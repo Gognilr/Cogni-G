@@ -4,11 +4,13 @@ import type { AutomaticMappingPlan } from '../shared/types/automatic-mapping';
 import type {
   FrozenMappingReceipt,
   GovernedMappingSnapshotEntry,
+  LegacyUnscopedMappingSnapshot,
   MappingBackfillResult,
   MappingExceptionConflictKind,
   MappingExceptionType,
   MappingRevisionGovernanceView,
   MappingRevisionImpactScope,
+  MappingScope,
   SourceMappingRevisionGovernanceSink,
   SourceMappingRevisionPublishedEvent,
 } from '../shared/types/mapping-revision';
@@ -52,9 +54,10 @@ export interface FrozenReceiptRow {
   batch_id: number;
   idempotency_key: string;
   request_sha256: string;
-  profile_id: string;
-  profile_version: number;
-  mapping_revision: number;
+  mapping_scope: MappingScope;
+  profile_id: string | null;
+  profile_version: number | null;
+  mapping_revision: number | null;
   mapping_snapshot_sha256: string | null;
   template_id: string | null;
   template_version: number | null;
@@ -430,14 +433,15 @@ export class MappingRevisionRepository implements SourceMappingRevisionGovernanc
 
   insertFrozenReceipt(input: Omit<FrozenReceiptRow, 'frozen_at'> & { frozen_at: string }): void {
     this.database.prepare(`INSERT INTO historian_import_mapping_receipts
-      (batch_id, idempotency_key, request_sha256, profile_id, profile_version, mapping_revision,
+      (batch_id, idempotency_key, request_sha256, mapping_scope, profile_id, profile_version, mapping_revision,
        mapping_snapshot_sha256, template_id, template_version, mapping_plan_json, mapping_plan_sha256,
        auto_apply_count, needs_confirmation_count, blocked_count, rule_approved_by_user_id,
        rule_approved_by_name, operator_user_id, operator_name, frozen_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       input.batch_id,
       input.idempotency_key,
       input.request_sha256,
+      input.mapping_scope,
       input.profile_id,
       input.profile_version,
       input.mapping_revision,
@@ -457,12 +461,27 @@ export class MappingRevisionRepository implements SourceMappingRevisionGovernanc
     );
   }
 
+  /** v60：按作用域枚举检索冻结回执（走 idx_hist_mapping_receipts_scope）。
+   *  存在的意义：LEGACY_UNSCOPED 回执没有 profile 三元组可供影响预览按 profile 定位，
+   *  必须留一条不依赖 profile 的检索路径，否则"无作用域"事实虽落库仍等于不可见。 */
+  listFrozenReceiptsByScope(scope: MappingScope, limit = 200): FrozenReceiptRow[] {
+    this.assertSchema();
+    return this.database.prepare(`SELECT * FROM historian_import_mapping_receipts
+      WHERE mapping_scope=? ORDER BY frozen_at DESC LIMIT ?`).all(scope, Math.max(1, Math.min(limit, 2000))) as FrozenReceiptRow[];
+  }
+
   frozenReceiptView(row: FrozenReceiptRow, idempotent: boolean): FrozenMappingReceipt {
-    const plan = parseJson<AutomaticMappingPlan>(
-      row.mapping_plan_json,
-      'MAPREV_RECEIPT_CORRUPT',
-      `文件导入回执 #${row.batch_id} 的映射计划`,
-    );
+    const plan = row.mapping_scope === 'LEGACY_UNSCOPED'
+      ? parseJson<LegacyUnscopedMappingSnapshot>(
+        row.mapping_plan_json,
+        'MAPREV_RECEIPT_CORRUPT',
+        `文件导入回执 #${row.batch_id} 的无作用域映射快照`,
+      )
+      : parseJson<AutomaticMappingPlan>(
+        row.mapping_plan_json,
+        'MAPREV_RECEIPT_CORRUPT',
+        `文件导入回执 #${row.batch_id} 的映射计划`,
+      );
     if (mappingSha256(plan) !== row.mapping_plan_sha256) {
       throw new MappingRevisionRepositoryError(
         'MAPREV_RECEIPT_CORRUPT',
@@ -471,6 +490,7 @@ export class MappingRevisionRepository implements SourceMappingRevisionGovernanc
     }
     return {
       batch_id: row.batch_id,
+      mapping_scope: row.mapping_scope,
       profile_id: row.profile_id,
       profile_version: row.profile_version,
       mapping_revision: row.mapping_revision,

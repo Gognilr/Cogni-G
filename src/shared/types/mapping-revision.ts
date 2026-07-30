@@ -92,15 +92,43 @@ export interface MappingRevisionGovernanceView {
   approved_at: string;
 }
 
+/** v60：每条冻结回执要么完整绑定来源档案三元组，要么显式声明"无作用域"——
+ *  数据库 CHECK 是唯一守恒来源，这里的联合类型只是把该守恒也带进 TS 类型系统。 */
+export type MappingScope = 'SCOPED' | 'LEGACY_UNSCOPED';
+
+/** LEGACY_UNSCOPED 回执实际生效的映射快照（旧兼容路径：无已发布 source profile）。
+ *  不复用 AutomaticMappingPlan——那套结构的 applied_mapping 强制要求 profile_id，
+ *  天然无法表达"无作用域"，故单独定义一个不依赖 profile 的最小快照形状。 */
+export interface LegacyUnscopedMappingEntry {
+  raw_tag: string;
+  field_code: string;
+  scale_factor: number;
+  offset_value: number;
+}
+
+export interface LegacyUnscopedMappingSnapshot {
+  local_only: true;
+  scope: 'LEGACY_UNSCOPED';
+  /** 本次实际生效的映射（可为空集——旧兼容路径也可能一个位号都没映上）。 */
+  applied_mappings: LegacyUnscopedMappingEntry[];
+  summary: {
+    total: number;
+    auto_apply: number;
+    needs_confirmation: number;
+    blocked: number;
+  };
+}
+
 export interface FrozenMappingReceipt {
   batch_id: number;
-  profile_id: string;
-  profile_version: number;
-  mapping_revision: number;
+  mapping_scope: MappingScope;
+  profile_id: string | null;
+  profile_version: number | null;
+  mapping_revision: number | null;
   mapping_snapshot_sha256: string | null;
   template_id: string | null;
   template_version: number | null;
-  mapping_plan: AutomaticMappingPlan;
+  mapping_plan: AutomaticMappingPlan | LegacyUnscopedMappingSnapshot;
   mapping_plan_sha256: string;
   auto_apply_count: number;
   needs_confirmation_count: number;

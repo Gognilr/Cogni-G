@@ -56,6 +56,11 @@ import {
   AutomaticMappingError,
 } from './automatic-mapping-decision-service';
 import type { AutomaticMappingPlan } from '../shared/types/automatic-mapping';
+// V6.1 B8：正式导入路径的映射版本冻结（接线；服务本身不在本文件重写）
+import { MappingRevisionRepository } from '../repositories/mapping-revision-repository';
+import { MappingRevisionService, MappingRevisionServiceError } from './mapping-revision-service';
+import type { MappingRevisionActor, MappingRevisionAuditSink } from '../shared/types/mapping-revision';
+import { auditRepository } from '../repositories/audit-repository';
 
 // 历史调用点/测试沿用本模块导出的两个纯工具，实现已迁至 file-adapters/shared（唯一实现）
 export { normalizeTimestamp, parseCsvLine };
@@ -120,6 +125,17 @@ export interface ImportOptions {
   adapterKind?: FileAdapterKind;
   /** Excel 专用：工作表名或序号。 */
   sheet?: string | number;
+  /**
+   * V6.1 B8：本次导入实际采纳的自动映射计划——取自同一份文件此前
+   * `previewFile(..., { automaticMapping })` 返回的 `plan`（status === 'READY'）原样提交。
+   * 不得在导入时重新生成：冻结的映射版本事实必须与用户审阅过的计划完全一致。
+   * 提供时：① AUTO_APPLY 决策直接驱动本次样本的位号映射（替代旧 historian_tag_mappings）；
+   * ② 导入成功后在同一事务内调用 mappingRevisionService.freezeImportReceipt() 冻结回执。
+   */
+  mappingPlan?: AutomaticMappingPlan | null;
+  /** V6.1 B8：冻结回执 / 幂等 key 的操作者数据库主键。IPC 边界必须传当前登录用户 id；
+   *  提供 mappingPlan 但缺失合法 operatorUserId 时导入将阻断（不允许匿名冻结事实）。 */
+  operatorUserId?: number;
 }
 
 export interface ImportReport {
@@ -144,6 +160,17 @@ export interface ImportReport {
   sourceDeclaredAt: string;           // 来源声明时间（ISO）
   lineageRecords: number;             // 聚合级血缘行数（= 字段数，绝不逐点建行）
   lineageSkipped: { fieldCode: string; reason: string }[]; // 未登记血缘的字段与原因（不静默）
+  // ── V6.1 B8 追加：映射版本冻结事实（v60 起每次导入都真实落一条冻结记录，不再有
+  //    "声明但不落库"的降级路径；schema 缺失现在是阻断式真故障，不是静默降级）──
+  mappingFreeze: {
+    /** v60 后恒为 true——冻结失败会使整个导入事务回滚并抛错，不会以 frozen:false 的形式返回。 */
+    frozen: true;
+    /** 本次冻结的作用域：SCOPED=有已发布 source profile + 映射计划；
+     *  LEGACY_UNSCOPED=旧兼容路径（无 profile/无计划），仍真实落库、三元组为 NULL。 */
+    scope: 'SCOPED' | 'LEGACY_UNSCOPED';
+    /** 保留字段以兼容既有调用方结构；v60 后冻结失败即抛错，故恒为 null。 */
+    reason: null;
+  };
 }
 
 export interface TagMapping {
@@ -618,7 +645,7 @@ export class HistorianImportService {
     const regressionRuntime = process.env.NODE_ENV === 'test'
       || process.argv.some(arg => /(?:^|[\\/])test[\\/][^\\/]+\.(?:js|cjs|mjs)$/i.test(arg));
     if (!regressionRuntime) return new Map<string, TagMappingEntry>();
-    const rows = getDatabase().prepare(`SELECT
+    const rows = this.databaseProvider().prepare(`SELECT
       h.tag_name AS raw_tag, h.field_code AS target_field_code,
       h.scale_factor AS value_scale, h.offset_value AS value_offset
       FROM historian_tag_mappings h
@@ -636,6 +663,44 @@ export class HistorianImportService {
   }
 
   /**
+   * V6.1 B8：以当前导入使用的数据库连接构造映射治理服务，审计事件复用全局 audit_logs
+   * （与其余服务同一写入器，见 constraint-rule-governance-service 等既有用法）。
+   */
+  private mappingRevisionService(db: ReturnType<typeof getDatabase>): MappingRevisionService {
+    const repository = new MappingRevisionRepository(db);
+    const auditSink: MappingRevisionAuditSink = {
+      write(event): void {
+        auditRepository.writeAuditLog({
+          action_code: event.actionCode,
+          action_target_type: event.targetType,
+          action_target_uuid: event.targetId,
+          operator_name: event.actor.operatorName,
+          detail_json: JSON.stringify(event.detail),
+        });
+      },
+    };
+    return new MappingRevisionService(repository, auditSink);
+  }
+
+  /**
+   * V6.1 B8：把已批准计划的 AUTO_APPLY 决策转换成 mapFields 可用的位号映射表。
+   * 键与 shared.mapTableFields 的查表键同口径（原始位号 trim，不做大小写/NFKC 归一——
+   * 那是治理侧 revision 精确匹配用的另一套归一，两者刻意分离，见 mapping-revision-repository）。
+   */
+  private mappingMapFromPlan(plan: AutomaticMappingPlan): Map<string, TagMappingEntry> {
+    const map = new Map<string, TagMappingEntry>();
+    for (const decision of plan.decisions) {
+      if (decision.disposition !== 'AUTO_APPLY' || !decision.applied_mapping) continue;
+      map.set(decision.raw_tag.trim(), {
+        field_code: decision.applied_mapping.field_code,
+        scale: decision.applied_mapping.scale_factor,
+        offset: decision.applied_mapping.offset_value,
+      });
+    }
+    return map;
+  }
+
+  /**
    * 主导入流程（V6.0 G1 收口版）。返回结果报告（含未映射位号汇总、失败行计数——不静默丢弃）。
    *
    * 顺序固定为文件适配器五签名 + 回执 + 血缘：
@@ -644,7 +709,9 @@ export class HistorianImportService {
    */
   async importFile(opts: ImportOptions): Promise<ImportReport> {
     const { filePath, layout } = opts;
-    const db = getDatabase();
+    // V6.1 B8：改用 databaseProvider（而非直接 getDatabase()），使专项测试可注入隔离库
+    // 验证"冻结与导入同事务、事务失败一并回滚"；生产默认值仍是 getDatabase，行为不变。
+    const db = this.databaseProvider();
 
     // 1. 解析（SHA-256 在适配器内一次读取算出，回执与血缘共用同一指纹）
     const { adapter, parsed } = await this.parse(filePath, MAX_DATA_ROWS + 2, {
@@ -662,7 +729,11 @@ export class HistorianImportService {
     if (!validation.ok) throw new Error(validation.errors.join('；'));
 
     // 3. 位号映射 + 行解析
-    const mappings = this.loadMappingMap();
+    // V6.1 B8：提供 mappingPlan 时，AUTO_APPLY 决策才是本次导入的权威映射来源
+    // （旧 historian_tag_mappings 仅在测试回归下兜底，见 loadMappingMap 注释）。
+    const mappings = opts.mappingPlan
+      ? this.mappingMapFromPlan(opts.mappingPlan)
+      : this.loadMappingMap();
     const mapped = adapter.mapFields(parsed, mappings, { layout, validation });
     const samples: ParsedSample[] = mapped.samples;
     const unmapped: UnmappedSample[] = mapped.unmapped;
@@ -707,19 +778,93 @@ export class HistorianImportService {
     const batchProcs = new Set<string>();
     for (const s of samples) { const p = fpMap.get(s.fieldCode) ?? null; if (p) batchProcs.add(p); }
     const batchProcessCode: string | null = batchProcs.size === 1 ? [...batchProcs][0] : null;
-    const batchId = writeImportReceipt({
-      fileName: parsed.fileName,
-      fileSha256: sha,
-      rowCount: dataRowCount,
-      timeFrom,
-      timeTo,
-      status: 'imported',
-      importedBy: opts.operatorName ?? declaration.declaredBy,
-      processCode: batchProcessCode,
-      // G1/v48：来源声明随回执落库（与 data_lineage_records 同一份声明，值必须一致）
-      sourceDeclaredBy: declaration.declaredBy,
-      sourceDeclaredAt: declaration.declaredAt,
-    }, db);
+
+    // V6.1 B8（v60 扩 schema 后）：批次回执写入 + 映射版本冻结在同一 SQLite 事务内
+    // 完成——绝不允许"先提交导入、后单独冻结"，且**每次导入都真实落一条冻结记录**：
+    // 有 mappingPlan → SCOPED；否则 → LEGACY_UNSCOPED（三元组 NULL，但仍如实记录本次
+    // 实际生效的映射快照）。冻结校验失败（计划过期/来源档案未审批等）或治理 schema
+    // 缺失（MAPREV_SCHEMA_NOT_READY，v60 后属真故障）都会使本事务整体回滚，
+    // 批次回执一并撤销，绝不留下无冻结事实的批次，也绝不静默降级。
+    const { batchId, mappingFreeze } = db.transaction((): {
+      batchId: number;
+      mappingFreeze: ImportReport['mappingFreeze'];
+    } => {
+      const insertedBatchId = writeImportReceipt({
+        fileName: parsed.fileName,
+        fileSha256: sha,
+        rowCount: dataRowCount,
+        timeFrom,
+        timeTo,
+        status: 'imported',
+        importedBy: opts.operatorName ?? declaration.declaredBy,
+        processCode: batchProcessCode,
+        // G1/v48：来源声明随回执落库（与 data_lineage_records 同一份声明，值必须一致）
+        sourceDeclaredBy: declaration.declaredBy,
+        sourceDeclaredAt: declaration.declaredAt,
+      }, db);
+
+      const actorUserId = opts.operatorUserId;
+      if (!Number.isInteger(actorUserId) || (actorUserId as number) <= 0) {
+        throw new Error('V6.1 B8：导入必须提供合法的操作者用户 id（operatorUserId）才能冻结映射版本事实');
+      }
+      const actor: MappingRevisionActor = {
+        userId: actorUserId as number,
+        operatorName: opts.operatorName ?? declaration.declaredBy,
+      };
+      // 幂等 key 与文件内容一一对应：同 sha 的文件已在上面被 dup 判重拦截，
+      // 这里的确定性 key 只用于同一批次重放冻结时的安全回读（见 freezeImportReceipt 幂等分支）。
+      const idempotencyKey = `import-batch-${sha}`;
+      let freezeOutcome: ImportReport['mappingFreeze'];
+      try {
+        if (opts.mappingPlan) {
+          this.mappingRevisionService(db).freezeImportReceipt({
+            idempotency_key: idempotencyKey,
+            mapping_scope: 'SCOPED',
+            batch_id: insertedBatchId,
+            mapping_plan: opts.mappingPlan,
+          }, actor);
+          freezeOutcome = { frozen: true, scope: 'SCOPED', reason: null };
+        } else {
+          // 旧兼容路径（无已发布 source profile / 无自动映射计划）：仍必须真实冻结，
+          // 快照记录本次实际生效的映射（取自 mapFields 实际用到的位号→字段映射，
+          // 空集也如实记录，不得用"没有计划"当借口跳过）。
+          const usedTags = new Set(mapped.samples.map(s => s.tag));
+          const appliedMappings = [...mappings.entries()]
+            .filter(([tag]) => usedTags.has(tag))
+            .map(([tag, m]) => ({
+              raw_tag: tag,
+              field_code: m.field_code,
+              scale_factor: m.scale,
+              offset_value: m.offset,
+            }));
+          const legacySnapshot = {
+            local_only: true as const,
+            scope: 'LEGACY_UNSCOPED' as const,
+            applied_mappings: appliedMappings,
+            summary: {
+              total: appliedMappings.length + mapped.unmappedTagCounts.length,
+              auto_apply: appliedMappings.length,
+              needs_confirmation: 0,
+              blocked: mapped.unmappedTagCounts.length,
+            },
+          };
+          this.mappingRevisionService(db).freezeImportReceipt({
+            idempotency_key: idempotencyKey,
+            mapping_scope: 'LEGACY_UNSCOPED',
+            batch_id: insertedBatchId,
+            mapping_plan: legacySnapshot,
+          }, actor);
+          freezeOutcome = { frozen: true, scope: 'LEGACY_UNSCOPED', reason: null };
+        }
+      } catch (error) {
+        // 冻结失败（含 v60 治理 schema 缺失）必须使整个导入事务回滚，不再降级：
+        // 批次已提交但映射版本未冻结的半闭环状态明令禁止。
+        throw error instanceof MappingRevisionServiceError
+          ? new Error(`映射版本冻结失败（${error.errorCode}）：${error.message}`)
+          : error;
+      }
+      return { batchId: insertedBatchId, mappingFreeze: freezeOutcome };
+    })();
 
     // 7. 分批事务写入（每 1 万行一批；INSERT OR IGNORE 借 UNIQUE(field_code, sampled_at) 幂等去重）
     let inserted = 0;
@@ -777,6 +922,7 @@ export class HistorianImportService {
       sourceDeclaredAt: declaration.declaredAt,
       lineageRecords: lineage.records,
       lineageSkipped: lineage.skipped,
+      mappingFreeze,
     };
   }
 
@@ -1213,7 +1359,7 @@ export class HistorianImportService {
   /** 字段 → 所属工艺（process_code，NULL=未分类）映射，单次查全表 */
   private fieldProcessMap(): Map<string, string | null> {
     const m = new Map<string, string | null>();
-    for (const r of getDatabase().prepare('SELECT field_code, process_code FROM field_dictionary').all() as { field_code: string; process_code: string | null }[]) {
+    for (const r of this.databaseProvider().prepare('SELECT field_code, process_code FROM field_dictionary').all() as { field_code: string; process_code: string | null }[]) {
       m.set(r.field_code, r.process_code ?? null);
     }
     return m;

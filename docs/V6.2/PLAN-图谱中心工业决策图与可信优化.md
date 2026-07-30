@@ -1,11 +1,13 @@
 # V6.2 · 图谱中心工业决策图与可信优化详细方案
 
-> 编制日期：2026-07-29  
-> 文档状态：**规划完成，未激活实施**  
-> 任务状态源：[list.md](list.md)  
+> 编制日期：2026-07-29｜修订日期：2026-07-30  
+> 文档状态：**路线图，未激活实施**（定位说明见 [list.md](list.md) 首部）  
+> 配套路线图：[list.md](list.md)  
 > 当前活跃战线仍为：[../V6.1/list.md](../V6.1/list.md)  
 > 编制模型：GPT-5.6 Sol（高推理，协调与集成）；源码/数据契约、化工现场语义、高级架构与安全治理分别经过独立只读复核。  
-> 范围声明：本方案只规定 V6.2 的产品、架构、数据、算法、安全和验收合同，不修改业务代码、不预占迁移号、不切换动态基线。
+> 复核模型：Claude Opus 5（2026-07-30，只读源码复核 + 修订收口）。§2.2 A～F 六项现状判断全部验证成立，行号已补入；B 项一处措辞补正，A 项补入一条初版遗漏缺陷。  
+> 范围声明：本方案只规定 V6.2 的产品、架构、数据、算法、安全和验收合同，不修改业务代码、不预占迁移号、不切换动态基线。  
+> 本轮范围变更：H3 拓扑感知时空 Challenger 推迟到 V6.3（理由见 §7.4）；O 相编号改为顺序 O1～O7；测试相 `Q1～Q8` 改名 `V1～V8`；验收矩阵前缀与 `list.md` 门名统一。
 
 ---
 
@@ -15,7 +17,7 @@
 
 1. **图谱中心怎样更专业、更好用**：不是继续增加菜单，而是把批次、时间、异常、质量、衡算、黄金参照、建议和审计放回同一张可回放的工艺状态图。
 2. **现有功能怎样更贴近化工现场**：先纠正跨量纲节点均值、简单流量求和、无条件黄金批次、脱离工况的稳态、只有最终值的建议等工业语义错误。
-3. **怎样让图谱更精确地服务大模型和极值优化**：建立一份可复现的生产证据快照和类型化上下文编译器，在其上发展局部机理 + ML 残差、图时序 Challenger、自适应不确定性、候选准入和稳健多目标优化。
+3. **怎样让图谱更精确地服务大模型和极值优化**：建立一份可复现的生产证据快照和类型化上下文编译器，在其上发展局部机理 + ML 残差、自适应不确定性、候选准入和稳健多目标优化。（图时序 Challenger 已推迟 V6.3，见 §7.4。）
 
 V6.2 的核心产品不是“更大的图”，而是下面这条可验证链：
 
@@ -39,7 +41,7 @@ V6.2 的核心产品不是“更大的图”，而是下面这条可验证链：
 |---|---|---|---|
 | 图谱中心还有什么大升级空间 | **专业工作面**：运行、分析、组态、审计四视图；批次回放、根因路径、工业就绪度、图上生成任务、版本差异 | W1～W6 | 操作员可在一个连续页面完成“选批次→看异常→理解原因→生成任务/查看建议”，无需菜单往返 |
 | 现有功能怎样更贴近现实生产 | **工业语义纠偏**：叠加、衡算、测点、稳态、黄金批次、事件周期、经济与动作包 | I1～I7 | 化工反例全部按正确口径通过或阻断，不再跨量纲平均、无基准衡算或无条件对标 |
-| 怎样提高给大模型和优化器的数据质量与预测准确性 | **可信上下文与稳健优化**：证据快照、四路编译、局部机理、时空 Challenger、不确定性、候选准入、携证据决策 | C1～C6、H1～H6、O0～O6 | 同一快照可重放；外发零原始 historian 泄漏；复杂模型只在同基准实证胜出后晋级；无可行候选时诚实拒答 |
+| 怎样提高给大模型和优化器的数据质量与预测准确性 | **可信上下文与稳健优化**：证据快照、四路编译、局部机理、灰箱残差 Challenger、不确定性、候选准入、携证据决策 | C1～C6、H1～H2、H4～H6、O1～O7 | 同一快照可重放；外发零原始 historian 泄漏；复杂模型只在同基准实证胜出后晋级；无可行候选时诚实拒答 |
 
 三组方案共享同一语义、快照、权限和证据底座，不允许各自建立平行数据真相。
 
@@ -64,15 +66,28 @@ V6.2 的核心产品不是“更大的图”，而是下面这条可验证链：
 
 ### 2.2 必须修正的现状
 
+> **2026-07-30 独立源码复核**：本节 A～F 六项判断经 Claude Opus 5 逐条对源码验证，全部成立，行号已补入。仅 B 项有一处措辞补正（见下）。A 项另发现一处初版遗漏，已补为第 4 条。
+
 #### A. 图谱叠加当前不是工业上可解释的节点状态
 
-`src/services/graph-data-overlay-service.ts` 的 `get()` 把同一节点绑定的全部实测数值直接 `mean()`，温度、压力、流量和组成可能被混合平均；黄金参照也执行同样平均。`valuesForTask()` 未读取阶段结果值，边查询没有按 `process_code` 过滤；返回名 `reconciliation_residual` 实际取的是协调调整量。
+`src/services/graph-data-overlay-service.ts` 的 `get()` 把同一节点绑定的全部实测数值直接 `mean()`（`:38`），温度、压力、流量和组成可能被混合平均；黄金参照也执行同样平均。具体四项缺陷：
+
+1. **跨字段均值**（`:38`）：`codes.map(c => actual[c]).filter(finite)` 后直接 `mean()`，量纲被压平。该文件 `:40` 的 `declaration` 自己就写着“节点均值”。
+2. **边查询无工艺过滤**（`:35`）：`SELECT edge_id,linked_flow_field_code FROM cp_graph_edges WHERE is_active=1`，当前工艺会显示其他工艺的边。
+3. **`reconciliation_residual` 名不符实**（`:13-21`、`:39`）：`adjustedResiduals()` 取 `adjustments[i]`，缺失时回退 `reconciled_values[i] - raw_values[i]`——两者都是**协调调整量**，不是残差。正式残差应引 `reconciliation_runs.residuals_json`。
+4. **遗留节点跨工艺可见**（`:34`，初版遗漏）：`(n.process_code=? OR n.process_code IS NULL)`。`cp_graph_nodes.process_code` 是后期 `ALTER TABLE` 追加的（`src/main/db-migrations.ts:4468`），未回填的遗留节点该列为 NULL，因此出现在**每一个**工艺的叠加里。这不是“全局公用节点”设计，而是向后兼容子句。修复须先裁定 NULL 节点归属（回填 or 显式标记），不是改 WHERE 就完。
+
+此外 `valuesForTask()`（`:6-11`）只读 `task_process_metric_values`/`task_raw_material_metric_values`/`task_product_result_values`，未读 `task_stage_result_values`（`src/main/db-schema.ts:165`）；批次内任务取 `ORDER BY updated_at DESC LIMIT 1`（`:27`）、黄金取 `ORDER BY pinned_at DESC LIMIT 1`（`:30`），均属“取最新”而非权威事实。
 
 **裁定**：删除跨字段原值均值。节点只显示明确选定的主指标，或按 MV/CV/QV/状态槽分开展示；比较统一使用逐字段标准化偏差，不能再把多个量纲压成一个“节点均值”。
 
+> 上述第 1～3 项和阶段结果值漏读**不依赖 V6.1 任何任务，也不依赖 V6.2 激活门**，且该服务唯一消费者是 `src/main/ipc/graph.ts:578`，影响面极小。已登记为 `list.md` §九 即办项，建议不等 V6.2 就修。
+
 #### B. 图谱物料衡算是组态级粗检查，不是装置级正式衡算
 
-`src/services/graph-rag-service.ts` 的 `validateMassBalance()`/任务衡算以进入和离开节点的流量直接求和，默认固定容差，缺少质量/摩尔/实际体积/标准体积、干湿基、组成、时间基准、回流、库存积累、反应和损失语义。
+`src/services/graph-rag-service.ts` 的 `validateMassBalance()`（`:161-177`）以进入和离开节点的流量直接求和，硬编码 5% 容差（`:177` `imbalanceRatio > 0.05`），缺少质量/摩尔/实际体积/标准体积、干湿基、组成、时间基准、回流、库存积累、反应和损失语义。
+
+> **措辞补正（2026-07-30）**：任务级衡算并非完全固定容差——`:224-242` 有解析链：启用的 G4 规则 `upper_bound` → `app_settings.dvr_residual_tol` → 默认 `0.05`。故准确表述是“`validateMassBalance()` 硬编码 5%，任务级容差可配但默认 5%”。这不改变本项裁定：容差可配不等于具备量纲、基准、库存和反应语义。
 
 `src/services/reconciliation-service.ts` 已具备输入、输出、库存、损失、系数、单位归一、精度、可观测性和批次训练资格，应该成为正式衡算事实源。
 
@@ -84,29 +99,29 @@ V6.2 的核心产品不是“更大的图”，而是下面这条可验证链：
 
 #### C. GraphRAG 和上下文构建存在重复与作用域漂移
 
-- `TaskContextBuilder.buildCausalTopology()` 组装一次图谱/因果上下文；
-- `GraphRagService.buildProcessGraphContext()` 再序列化一次；
-- `prompt-rendering-service.ts` 把该文本注入 `process_graph`；
-- `llm-gateway.ts` 仍有自己的动态摘要与图谱表达；
-- `src/services/local-context-builder.ts` 使用 `graphRepository.listAllNodes()`，未传工艺作用域。
+- `TaskContextBuilder.buildCausalTopology()`（`task-context-builder.ts:1098`）组装一次图谱/因果上下文；
+- `GraphRagService.buildProcessGraphContext()`（`graph-rag-service.ts:369`）再序列化一次；
+- `prompt-rendering-service.ts:276` 把该文本注入 `process_graph`；
+- `src/services/llm-gateway.ts` 自带 `[Spatial Topology Network]` + `[Spatio-Temporal Dynamics]` 两段独立的图谱与动态摘要表达（子图非空时由 `external-model-call-service.ts` 走该路径，为空时回退 JSON prompt 路径）；
+- `src/services/local-context-builder.ts:209` 使用 `graphRepository.listAllNodes()`，**未传工艺作用域**（该方法签名 `listAllNodes(processCode?)` 支持作用域，此处漏传）。
 
 **裁定**：引入统一 `GraphProjectionService` 和类型化 `CanonicalContextIR`。所有消费者只接收投影，不自行查库拼装；同一外发请求最多出现一个规范图谱块。
 
 #### D. 当前“因果边”不能直接称为时态因果机理证据
 
-`causal_edges` 只有 `(parent, child, p_value, sample_count, edge_type)`；`TaskContextBuilder` 还会合并 `dag_cached_topology`。它缺少工艺范围、时滞、工况、数据快照、估计器、置信区间、混杂假设、负对照、审批和撤销。
+`causal_edges` 只有 `(parent, child, p_value, sample_count, edge_type, updated_at)` 加一列后期 `ALTER` 追加的 `field_code`（`db-migrations.ts:3620`、`:456`）；`TaskContextBuilder` 还会合并 `dag_cached_topology`。它缺少工艺范围、时滞、工况、数据快照、估计器、置信区间、混杂假设、负对照、审批和撤销。建表注释自述用途是“专家驳回后 Laplace 平滑增量更新”，即 BBN 反馈权重，本就不是因果估计量。
 
 **裁定**：BBN 驳回标签、统计关联、物理拓扑、控制关系和机理因果分成不同边族；只有通过证据协议的断言才能进入约束或高级根因解释。
 
 #### E. 现有 Pareto 表述强于实现证据
 
-`src/services/econ-optimizer-service.ts` 的 `numPareto` 主要请求多组策略点；`ml/engines/reverse.py` 已返回 CVaR 基础，但未证明这些点构成完整非支配前沿，也未统一保存每个候选的 OOD、区间、约束和拒绝原因。
+`src/services/econ-optimizer-service.ts` 的 `numPareto`（`:26-27`、`:93-94`）注释自述是“保守/均衡/激进三组权重”，即多组加权单目标解，不是非支配集合；`ml/engines/reverse.py` 的 `compute_economic_cvar()`（`:18-63`）已有 CVaR 基础且无尾证据时显式返回 `unavailable`，但未证明这些点构成完整非支配前沿，也未统一保存每个候选的 OOD、区间、约束和拒绝原因。
 
 **裁定**：在实现并验证非支配集合之前，产品称“保守/均衡/积极策略点”；复用现有优化器，新增统一候选信封和候选准入服务，不再建设第二套寻优引擎。
 
 #### F. 权限与变更职责仍不足以支撑决策级发布
 
-`src/main/ipc-context.ts` 当前主要是 `admin/operator`；`ConfigurationChangeSetService` 虽有四眼复核，但配置域和业务角色有限，且 `registerAutoApplied()` 仍存在。`src/main/ipc/rule.ts` 存在“登记失败不阻断直接编辑”的兼容路径。
+`src/main/ipc-context.ts:56/66` 的 `role` 类型**只有** `'admin' | 'operator'` 两值；`ConfigurationChangeSetService` 虽有四眼复核，但 `ConfigurationDomain` 只有 `RULE | INDUSTRIAL_LIMIT | FIELD_CLASSIFICATION | ECONOMIC_PRICE_BOOK` 四域（`:21`）、`FOUR_EYES_DOMAINS` 只覆盖其中两域（`:25`），且 `registerAutoApplied()`（`:293`）仍存在并被 `audit.ts`、`economics.ts`、`rule.ts` 共 7 处以 `catch { /* 登记失败不阻断 */ }` 调用——即**变更登记失败时业务写入照常生效**。
 
 **裁定**：V6.2 激活后先完成资源级 ACL、职责分离和审计原子性；高风险语义、机理、因果、约束和模型资格不得自动应用，审计失败必须回滚业务写入。
 
@@ -297,7 +312,7 @@ type CanonicalContextIR = {
 
 ### 4.5 候选信封 `DecisionCandidateEnvelope`
 
-现有 What-if、反算、GPBO、DE/Pareto 统一输出：
+现有 What-if、反算、GPBO、DE 策略点统一输出：
 
 ```typescript
 type DecisionCandidateEnvelope = {
@@ -680,9 +695,13 @@ y_pred = approved_mechanism_baseline + learned_residual
 
 baseline 异常不能静默当 0。混合模型先作为 Challenger，与当前 Champion 和朴素基线使用同批次、同时间、同工况留出对照。
 
-### 7.4 拓扑感知时空 Challenger
+### 7.4 拓扑感知时空 Challenger（H3 — 本版本不立项，推迟 V6.3）
 
-前置 No-Go 条件：
+**2026-07-30 裁定**：H3 从 V6.2 移出。理由不是技术上不可行，而是投入产出在本产品形态下不成立——单机 Electron + 本机 Python、1k～10k 节点，图时序模型跑赢既有 XGBoost/GPR + 灰箱残差的先验概率低，而它会独占 Wave 4 的算力与验证预算（同批次/跨工况/跨时间留出 + 影子成对记录 + 熔断隔离）。同样的验证投入放在 H2 灰箱残差上收益更确定。
+
+本节保留作为 V6.3 立项的前置定义；其影子运行、成对记录与熔断要求已并入 H6（TC62-CHAMP），因为 H2 灰箱 Challenger 同样需要它们。
+
+前置 No-Go 条件（V6.3 立项时必须全部满足）：
 
 - 节点身份不稳定；
 - 图谱没有 revision；
@@ -859,25 +878,25 @@ V6.2 需要在现有 admin/operator 之上表达业务职责：
 
 **退出门**：operator 连续旅程、页面状态恢复、角色负向测试和大图性能通过。
 
-### Wave 4：混合与图时序 Challenger（H1～H6）
+### Wave 4：混合灰箱模型（H1、H2、H4～H6）
 
 局部机理先行；灰箱残差后行；图时序最后，且始终先作为 Challenger。
 
 **退出门**：批次/时间/OOD/工况留出预注册；复杂模型实证优于 Champion 和朴素基线；回退演练通过。
 
-### Wave 5：候选准入与稳健优化（O0～O4）
+### Wave 5：候选准入与稳健优化（O1～O5）
 
 先建立统一候选信封和准入，再扩展目标/场景；禁止先做炫目的 Pareto 页面。
 
 **退出门**：属性/对抗测试无 infeasible 输出；无 CVaR 证据时诚实失败；无控制写通道。
 
-### Wave 6：受控现场试点（O5、Q1～Q8）
+### Wave 6：受控现场试点（O6、V1～V8）
 
 只选低风险、可回退的少量工艺和问题，记录基线、建议、实际动作、实绩和人工负担。
 
 **退出门**：工艺负责人签字；产品声明与真实证据一致；完整 `npm run verify`、UI、在线 ML、性能和安全门全绿。
 
-### Wave 7：研究门（O6）
+### Wave 7：研究门（O7）
 
 安全策略学习另行 Go/No-Go。没有可验证环境、控制屏障、独立安全评审和零直控通道时不立项。
 
@@ -885,61 +904,92 @@ V6.2 需要在现有 admin/operator 之上表达业务职责：
 
 ## 10. 验收矩阵
 
-### 10.1 工业语义
+> **矩阵性质**：下表是各门的**必过反例样例，不是穷尽用例清单**。门名与 `list.md` §10.2 的门名一一对应，两份文档按同一前缀 join；每个门的完整用例集与编号在实施该任务时设计，规划阶段不预写连续区间（理由见 `list.md` §10.1）。
+>
+> 初版本矩阵使用 `TC62-CTX/HYB/GTS/CEG/OPT/DEC` 六个前缀，与 `list.md` 的门名不对接，已在 2026-07-30 修订中统一。
+>
+> **覆盖率坦白**：本矩阵目前只给出 20 个门的样例反例。以下 22 个门**尚无任何样例**，其反例须在实施对应任务时与用例编号一并设计，不得视为"验收已定义"：`TC62-GATE`（G0）、`TC62-BASE`（G1）、`TC62-VERSION`（G3）、`TC62-MEASURE`（I3）、`TC62-HEALTH`（I6）、`TC62-ACTION`（I7）、`TC62-VIEW`（W1）、`TC62-REPLAY`（W2）、`TC62-RCA`（W3）、`TC62-READY`（W4）、`TC62-GTASK`（W5）、`TC62-MOC`（W6）、`TC62-MECH`（H1）、`TC62-DB`（V1）、`TC62-CHEM`（V2）、`TC62-ACCURACY`（V3）、`TC62-SEC`（V4）、`TC62-PERF`（V5）、`TC62-UX`（V6）、`TC62-STRESS`（O4）、`TC62-PILOT`（O6）。其中 `TC62-CHEM`（V2 化工反例数据工厂）的具体夹具清单已在 §6.2"验收夹具"给出 8 条，实施时可直接采用。
 
-| 编号 | 场景 | 期望 |
+### 10.1 工业语义（门 TC62-SEM / OVERLAY / BAL / STEADY / GOLDEN）
+
+| 门 | 场景 | 期望 |
 |---|---|---|
-| TC62-SEM-001 | 同字段现场别名往返 | semantic ID 不变，revision 可追溯 |
-| TC62-SEM-002 | 两个来源同 tag、不同工艺 | 按 source profile + process 隔离 |
-| TC62-SEM-003 | 映射置信度低或多候选 | 阻断自动入模/衡算，进入例外队列 |
-| TC62-OVERLAY-001 | 节点含温度、压力、流量 | 不产生跨字段均值 |
-| TC62-BAL-001 | kg/h + t/h | 换算后闭合 |
-| TC62-BAL-002 | kg/h + kmol/h 且无分子量 | 阻断 |
-| TC62-BAL-003 | 储罐库存增加 | 正确计入 accumulation |
-| TC62-STEADY-001 | 平直坏仪表 | 不判为有效稳态 |
-| TC62-GOLDEN-001 | 产品相同但负荷/原料不同 | 不进入同一默认 cohort |
+| TC62-SEM | 同字段现场别名往返 | semantic ID 不变，revision 可追溯 |
+| TC62-SEM | 两个来源同 tag、不同工艺 | 按 source profile + process 隔离 |
+| TC62-SEM | 映射置信度低或多候选 | 阻断自动入模/衡算，进入例外队列 |
+| TC62-OVERLAY | 节点含温度、压力、流量 | 不产生跨字段均值（现状 `graph-data-overlay-service.ts:38` 会产生） |
+| TC62-OVERLAY | 当前工艺请求叠加 | 不含其他工艺的边（现状 `:35` 无工艺过滤） |
+| TC62-OVERLAY | 任务含阶段结果值 | 可叠加（现状 `:6-11` 漏读 `task_stage_result_values`） |
+| TC62-OVERLAY | 协调运行存在 | 调整量与残差字段名各自准确、不混用 |
+| TC62-OVERLAY | 遗留节点 `process_code` 为 NULL | 按 I1 裁定显式标记或回填，不静默出现在所有工艺 |
+| TC62-BAL | kg/h + t/h | 换算后闭合 |
+| TC62-BAL | kg/h + kmol/h 且无分子量 | 阻断 |
+| TC62-BAL | Nm³/h + 实际 m³/h 缺标准状态 | 阻断 |
+| TC62-BAL | 储罐库存增加 | 正确计入 accumulation |
+| TC62-BAL | 内部回流 | 不计入系统总进出 |
+| TC62-BAL | 精度不足/矩阵秩不足 | 返回 `NOT_OBSERVABLE`，不假通过 |
+| TC62-STEADY | 平直坏仪表 | 不判为有效稳态 |
+| TC62-GOLDEN | 产品相同但负荷/原料不同 | 不进入同一默认 cohort |
 
-### 10.2 上下文与外发
+### 10.2 上下文与外发（门 TC62-COMPILER / RETRIEVAL / TEMPORAL / LLMCTX / SNAPSHOT / PROOF）
 
-| 编号 | 场景 | 期望 |
+| 门 | 场景 | 期望 |
 |---|---|---|
-| TC62-CTX-001 | 同 snapshot/profile 重编译 | 字节级规范输出或 canonical hash 一致 |
-| TC62-CTX-002 | local context 请求工艺 A | 不含工艺 B 节点 |
-| TC62-CTX-003 | 云端 profile | C 类值、真实位号、文件路径为 0 |
-| TC62-CTX-004 | GraphRAG + prompt | 只出现一个 canonical graph block |
-| TC62-CTX-005 | 删除字段触发预算 | 有删减理由和最终 Token/bytes 重算 |
-| TC62-CTX-006 | 伪造 LLM evidence ID | 响应拒绝入库/降级 |
-| TC62-CTX-007 | snapshot 被撤销 | 下游 manifest 定向 stale |
+| TC62-COMPILER | 同 snapshot/profile 重编译 | 字节级规范输出或 canonical hash 一致 |
+| TC62-COMPILER | local context 请求工艺 A | 不含工艺 B 节点（现状 `local-context-builder.ts:209` 无作用域） |
+| TC62-RETRIEVAL | GraphRAG + prompt + gateway 同一请求 | 只出现一个 canonical graph block |
+| TC62-TEMPORAL | 派生统计量 | 每个值引用公式、单位和 schema hash |
+| TC62-LLMCTX | 云端 profile | C 类值、真实位号、文件路径为 0 |
+| TC62-LLMCTX | 删除字段触发预算 | 有删减理由和最终 Token/bytes 重算 |
+| TC62-LLMCTX | 伪造 LLM evidence ID | 响应拒绝入库/降级 |
+| TC62-SNAPSHOT | snapshot 被撤销 | 下游 manifest 定向 stale |
+| TC62-PROOF | 收据重放 | 输入/模型/约束/候选/人工决策 hash 可验证 |
 
-### 10.3 模型与因果
+### 10.3 模型与因果（门 TC62-HYBRID / CAUSAL / UQ / CHAMP）
 
-| 编号 | 场景 | 期望 |
+| 门 | 场景 | 期望 |
 |---|---|---|
-| TC62-HYB-001 | baseline + residual | 数值、单位和分量收据正确 |
-| TC62-HYB-002 | baseline NaN/越域 | 不静默当 0，降级或拒答 |
-| TC62-GTS-001 | Challenger 影子运行 | 与 Champion 同快照；不写 recommendation |
-| TC62-GTS-002 | Challenger 超时 | 不拖垮 Champion 主响应 |
-| TC62-CEG-001 | 旧 `causal_edges` 关联 | 只能标 legacy/BBN/hypothesis |
-| TC62-CEG-002 | 因果断言缺 lag/数据 hash | 不得晋级 validated |
-| TC62-CEG-003 | 跨工况符号冲突 | 降级并展示冲突证据 |
-| TC62-UQ-001 | OOD 或区间失效 | ABSTAIN，且给补证路径 |
+| TC62-HYBRID | baseline + residual | 数值、单位和分量收据正确 |
+| TC62-HYBRID | baseline NaN/越域 | 不静默当 0，降级或拒答 |
+| TC62-CAUSAL | 旧 `causal_edges` 关联 | 只能标 legacy/BBN/hypothesis |
+| TC62-CAUSAL | 因果断言缺 lag/数据 hash | 不得晋级 validated |
+| TC62-CAUSAL | 跨工况符号冲突 | 降级并展示冲突证据 |
+| TC62-UQ | OOD 或区间失效 | ABSTAIN，且给补证路径 |
+| TC62-CHAMP | Challenger 影子运行 | 与 Champion 同快照；不写 recommendation |
+| TC62-CHAMP | Challenger 超时/崩溃 | 熔断，不拖垮 Champion 主响应 |
+| TC62-CHAMP | Challenger 未过预注册门 | 不得晋级，无自动切换 |
 
-### 10.4 优化与决策
+> 原 `TC62-GTS-*`（图时序 Challenger 专项）随 H3 一并推迟到 V6.3。其影子运行与熔断要求已并入 TC62-CHAMP，因为灰箱 Challenger（H2）同样需要它们。
 
-| 编号 | 场景 | 期望 |
+### 10.4 优化与决策（门 TC62-CONSTRAINT / ADMISSION / ROBUST / SHADOW / GOV）
+
+| 门 | 场景 | 期望 |
 |---|---|---|
-| TC62-OPT-001 | 非 MV 字段被优化 | 拒绝 |
-| TC62-OPT-002 | 候选越 max step/rate | 拒绝并保存原因 |
-| TC62-OPT-003 | dominated 候选 | 从展示集剔除、原始评估仍可审计 |
-| TC62-OPT-004 | 无 CVaR 校准 | `RISK_UNAVAILABLE` |
-| TC62-OPT-005 | 全部候选不可行 | 返回“无可行方案”，不伪造建议 |
-| TC62-OPT-006 | 重复随机种子与快照 | 结果可重放 |
-| TC62-DEC-001 | renderer 提交 qualified | 服务端忽略/拒绝，自行推导 |
-| TC62-DEC-002 | 作者尝试批准自己的高危变更 | 阻断 |
-| TC62-DEC-003 | 审计写失败 | 业务事务回滚 |
-| TC62-DEC-004 | 搜索控制写 IPC | 0 个自动设定值通道 |
+| TC62-CONSTRAINT | 缺硬安全限 | fail-closed，不给候选 |
+| TC62-ADMISSION | 非 MV 字段被优化 | 拒绝 |
+| TC62-ADMISSION | 候选越 max step/rate | 拒绝并保存原因 |
+| TC62-ADMISSION | 无 CVaR 校准 | `RISK_UNAVAILABLE`，不用置信分数冒充 |
+| TC62-ADMISSION | 全部候选不可行 | 返回“无可行方案”，不伪造建议 |
+| TC62-ADMISSION | 重复随机种子与快照 | 结果可重放 |
+| TC62-ROBUST | dominated 候选 | 从展示集剔除、原始评估仍可审计 |
+| TC62-SHADOW | 搜索控制写 IPC | 0 个自动设定值通道 |
+| TC62-GOV | renderer 提交 qualified | 服务端忽略/拒绝，自行推导 |
+| TC62-GOV | 作者尝试批准自己的高危变更 | 阻断 |
+| TC62-GOV | 审计写失败 | 业务事务回滚 |
+| TC62-GOV | 高危配置域走 `registerAutoApplied()` | 阻断（现状 7 处以 `catch{不阻断}` 调用） |
 
 ### 10.5 性能与恢复
+
+#### 形态硬约束（先于任何性能指标）
+
+本产品是**单机 Electron + better-sqlite3 同步 API + 本机 Python**，不是服务端架构。这决定了性能门不是"调优目标"而是"可行性前提"：
+
+- better-sqlite3 的查询在主进程是**同步阻塞**的。百万 historian 点的回放查询若走主进程，必然冻结 UI —— 这与 V6.1 X4"DXF 同步解析移出主线程"是同一类问题，不是新问题。
+- 现有 `src/main/db-read-worker.ts` 是可用的读卸载机制，但**当前只实现了 `historicalParamStats` 和 `kAnonymity` 两种操作**。W2 批次回放与 C2 编译器所需的大区间读并不在其中。
+- 因此裁定：任何单次读取预期超过 10 万行的路径，必须走工作线程或强制分页；扩展 `db-read-worker` 的操作集属于 V5（性能门）的交付范围，**不得假设该机制已经通用**。
+- 编译器缓存键必须含 batch、window、graph revision、semantic revision；切批次/离页必须中止在途请求。
+
+#### 基准夹具
 
 建议固定基准夹具，而不是用日常小库证明性能：
 

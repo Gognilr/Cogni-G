@@ -4,12 +4,14 @@ import type { AutomaticMappingDecision, AutomaticMappingPlan } from '../shared/t
 import type {
   FrozenMappingReceipt,
   GovernedMappingSnapshotEntry,
+  LegacyUnscopedMappingSnapshot,
   MappingBackfillExceptionCounts,
   MappingBackfillResult,
   MappingExceptionConflictKind,
   MappingExceptionType,
   MappingRevisionActor,
   MappingRevisionAuditSink,
+  MappingScope,
 } from '../shared/types/mapping-revision';
 import {
   MappingRevisionRepository,
@@ -50,7 +52,32 @@ export const PreviewMappingRevisionImpactSchema = z.object({
 export const FreezeMappingReceiptSchema = z.object({
   idempotency_key: z.string().trim().regex(IDEMPOTENCY_KEY),
   batch_id: z.number().int().positive(),
+  /** v60：显式作用域声明，不靠"source_profile 是否为空"隐式猜测——调用方必须
+   *  明确知道自己在冻结哪种事实。缺省 SCOPED 保持旧调用点（未显式传参）零改动。 */
+  mapping_scope: z.enum(['SCOPED', 'LEGACY_UNSCOPED']).default('SCOPED'),
   mapping_plan: z.unknown(),
+}).strict();
+
+// ── v60：LEGACY_UNSCOPED 映射快照（旧兼容路径：无已发布 source profile）──────
+// 刻意不复用 AutomaticMappingPlanSchema：那套结构的 applied_mapping 强制要求
+// profile_id/profile_version/mapping_revision，天然表达不了"无作用域"。
+const LegacyUnscopedMappingEntrySchema = z.object({
+  raw_tag: z.string().trim().min(1).max(256),
+  field_code: z.string().trim().min(1).max(128).regex(IDENTIFIER),
+  scale_factor: z.number().finite(),
+  offset_value: z.number().finite(),
+}).strict();
+
+export const LegacyUnscopedMappingSnapshotSchema = z.object({
+  local_only: z.literal(true),
+  scope: z.literal('LEGACY_UNSCOPED'),
+  applied_mappings: z.array(LegacyUnscopedMappingEntrySchema).max(MAX_MAPPINGS),
+  summary: z.object({
+    total: z.number().int().nonnegative(),
+    auto_apply: z.number().int().nonnegative(),
+    needs_confirmation: z.number().int().nonnegative(),
+    blocked: z.number().int().nonnegative(),
+  }).strict(),
 }).strict();
 
 export const BackfillSelectedReceiptsSchema = z.object({
@@ -272,8 +299,19 @@ export class MappingRevisionService {
 
   freezeImportReceipt(raw: unknown, rawActor: MappingRevisionActor): FrozenMappingReceipt {
     this.repository.assertSchema();
-    const input = parseInput(FreezeMappingReceiptSchema, raw);
+    // 不走通用 parseInput<T>：mapping_scope 带 .default()，Output≠Input，
+    // 而 parseInput 的签名 (schema: z.ZodType<T>) 会强制 Input=Output=T，
+    // 与该 schema 的真实 Input 类型冲突（TS 对多参数 ZodType 泛型的已知局限）。
+    const parsedInput = FreezeMappingReceiptSchema.safeParse(raw);
+    if (!parsedInput.success) {
+      throw new MappingRevisionServiceError('MAPREV_INPUT_INVALID', issueMessage(parsedInput.error));
+    }
+    const input = parsedInput.data;
     const actor = parseInput(ActorSchema, rawActor);
+    if (input.mapping_scope === 'LEGACY_UNSCOPED') {
+      return this.freezeLegacyUnscopedReceipt(input, actor);
+    }
+    // ↓ SCOPED 分支：与扩 schema 前逐字节一致，未放松任何既有校验。
     const plan = validatePlan(input.mapping_plan);
     const profileRef = plan.source_profile as NonNullable<AutomaticMappingPlan['source_profile']>;
     const planHash = mappingSha256(plan);
@@ -351,6 +389,7 @@ export class MappingRevisionService {
         batch_id: input.batch_id,
         idempotency_key: input.idempotency_key,
         request_sha256: requestHash,
+        mapping_scope: 'SCOPED',
         profile_id: profileRef.profile_id,
         profile_version: profileRef.version,
         mapping_revision: profileRef.current_mapping_revision,
@@ -391,6 +430,103 @@ export class MappingRevisionService {
       }
       return this.repository.frozenReceiptView(stored, false);
     });
+  }
+
+  /**
+   * v60：LEGACY_UNSCOPED 分支——旧兼容导入（无已发布 source profile / 无自动映射计划）
+   * 仍然必须落一条真实、可检索的冻结事实，而不是"声明但不落库"。
+   * 三元组由数据库 CHECK 强制为 NULL；`mapping_plan_json` 记录本次实际生效的映射
+   * （可以是空集，见 `LegacyUnscopedMappingSnapshotSchema`）。
+   */
+  private freezeLegacyUnscopedReceipt(
+    input: { idempotency_key: string; batch_id: number; mapping_plan?: unknown },
+    actor: MappingRevisionActor,
+  ): FrozenMappingReceipt {
+    const snapshotParsed = LegacyUnscopedMappingSnapshotSchema.safeParse(input.mapping_plan);
+    if (!snapshotParsed.success) {
+      throw new MappingRevisionServiceError('MAPREV_PLAN_INVALID', issueMessage(snapshotParsed.error));
+    }
+    const snapshot: LegacyUnscopedMappingSnapshot = snapshotParsed.data;
+    const planHash = mappingSha256(snapshot);
+    const requestHash = mappingSha256({
+      operation: 'FREEZE_MAPPING_RECEIPT',
+      mapping_scope: 'LEGACY_UNSCOPED',
+      batch_id: input.batch_id,
+      mapping_plan_sha256: planHash,
+    });
+
+    const replay = this.repository.findFrozenReceiptByIdempotency(input.idempotency_key);
+    if (replay) {
+      if (replay.request_sha256 !== requestHash || replay.operator_user_id !== actor.userId) {
+        throw new MappingRevisionServiceError(
+          'MAPREV_IDEMPOTENCY_CONFLICT',
+          '同一 idempotency_key 已用于其他回执冻结请求',
+        );
+      }
+      return this.repository.frozenReceiptView(replay, true);
+    }
+
+    return this.repository.transaction(() => {
+      const batch = this.repository.getImportBatch(input.batch_id);
+      if (!batch) {
+        throw new MappingRevisionServiceError('MAPREV_RECEIPT_NOT_FOUND', `文件导入回执不存在：#${input.batch_id}`);
+      }
+      if (this.repository.getFrozenReceipt(input.batch_id)) {
+        throw new MappingRevisionServiceError(
+          'MAPREV_RECEIPT_ALREADY_FROZEN',
+          `文件导入回执 #${input.batch_id} 已冻结映射计划，不允许覆盖`,
+        );
+      }
+      const frozenAt = nowIso();
+      this.repository.insertFrozenReceipt({
+        batch_id: input.batch_id,
+        idempotency_key: input.idempotency_key,
+        request_sha256: requestHash,
+        mapping_scope: 'LEGACY_UNSCOPED',
+        profile_id: null,
+        profile_version: null,
+        mapping_revision: null,
+        mapping_snapshot_sha256: null,
+        template_id: null,
+        template_version: null,
+        mapping_plan_json: stableMappingJson(snapshot),
+        mapping_plan_sha256: planHash,
+        auto_apply_count: snapshot.summary.auto_apply,
+        needs_confirmation_count: snapshot.summary.needs_confirmation,
+        blocked_count: snapshot.summary.blocked,
+        rule_approved_by_user_id: null,
+        rule_approved_by_name: null,
+        operator_user_id: actor.userId,
+        operator_name: actor.operatorName,
+        frozen_at: frozenAt,
+      });
+      this.auditSink.write({
+        actionCode: 'MAPPING_RECEIPT_FROZEN',
+        targetType: 'historian_import_receipt',
+        targetId: String(input.batch_id),
+        actor,
+        detail: {
+          batch_id: input.batch_id,
+          mapping_scope: 'LEGACY_UNSCOPED',
+          mapping_plan_sha256: planHash,
+          summary: snapshot.summary,
+        },
+      });
+      const stored = this.repository.getFrozenReceipt(input.batch_id);
+      if (!stored) {
+        throw new MappingRevisionServiceError('MAPREV_RECEIPT_FREEZE_FAILED', '映射计划冻结后未能回读');
+      }
+      return this.repository.frozenReceiptView(stored, false);
+    });
+  }
+
+  /** v60：按作用域枚举列出冻结回执（只读）。存在的意义见仓储层
+   *  `listFrozenReceiptsByScope` 注释——LEGACY_UNSCOPED 回执没有 profile 三元组，
+   *  必须留一条不依赖 profile 的检索路径，否则"无作用域"事实虽落库仍等于不可见。 */
+  listReceiptsByScope(scope: MappingScope, limit = 200): FrozenMappingReceipt[] {
+    this.repository.assertSchema();
+    return this.repository.listFrozenReceiptsByScope(scope, limit)
+      .map(row => this.repository.frozenReceiptView(row, false));
   }
 
   backfillSelectedReceipts(raw: unknown, rawActor: MappingRevisionActor): MappingBackfillResult {
@@ -446,16 +582,18 @@ export class MappingRevisionService {
       }
       const receiptPlans = new Map<number, AutomaticMappingPlan>();
       for (const receipt of receiptRows) {
-        if (receipt.profile_id !== input.profile_id || receipt.profile_version !== input.profile_version) {
+        // v60：LEGACY_UNSCOPED 回执没有 profile 三元组（皆为 NULL），必然命中下面的
+        // 不等式判断——这里显式判 mapping_scope 只是让 TS 也能确认窄化到 SCOPED，
+        // 不改变运行期语义（原本 profile_id 不等式已能拦下 legacy 回执）。
+        if (receipt.mapping_scope !== 'SCOPED'
+          || receipt.profile_id !== input.profile_id || receipt.profile_version !== input.profile_version) {
           throw new MappingRevisionServiceError(
             'MAPREV_RECEIPT_SCOPE_CONFLICT',
-            `文件导入回执 #${receipt.batch_id} 不属于目标来源档案版本`,
+            `文件导入回执 #${receipt.batch_id} 不属于目标来源档案版本（或为无作用域回执，无法参与安全回灌）`,
           );
         }
-        receiptPlans.set(
-          receipt.batch_id,
-          this.repository.frozenReceiptView(receipt, false).mapping_plan,
-        );
+        const view = this.repository.frozenReceiptView(receipt, false);
+        receiptPlans.set(receipt.batch_id, view.mapping_plan as AutomaticMappingPlan);
       }
 
       const mappings = this.repository.readMappings(

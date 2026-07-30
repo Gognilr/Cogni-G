@@ -186,9 +186,10 @@ const DDL = `
     batch_id INTEGER PRIMARY KEY,
     idempotency_key TEXT NOT NULL UNIQUE,
     request_sha256 TEXT NOT NULL,
-    profile_id TEXT NOT NULL,
-    profile_version INTEGER NOT NULL,
-    mapping_revision INTEGER NOT NULL,
+    mapping_scope TEXT NOT NULL CHECK(mapping_scope IN ('SCOPED','LEGACY_UNSCOPED')),
+    profile_id TEXT,
+    profile_version INTEGER,
+    mapping_revision INTEGER,
     mapping_snapshot_sha256 TEXT,
     template_id TEXT,
     template_version INTEGER,
@@ -202,8 +203,17 @@ const DDL = `
     operator_user_id INTEGER NOT NULL,
     operator_name TEXT NOT NULL,
     frozen_at TEXT NOT NULL,
+    CHECK(
+      (mapping_scope='SCOPED'
+        AND profile_id IS NOT NULL AND profile_version IS NOT NULL AND mapping_revision IS NOT NULL)
+      OR
+      (mapping_scope='LEGACY_UNSCOPED'
+        AND profile_id IS NULL AND profile_version IS NULL AND mapping_revision IS NULL)
+    ),
     FOREIGN KEY(batch_id) REFERENCES historian_import_batches(batch_id)
   );
+  CREATE INDEX idx_hist_mapping_receipts_scope
+    ON historian_import_mapping_receipts(mapping_scope, frozen_at DESC);
   CREATE TABLE historian_mapping_backfill_operations (
     operation_id TEXT PRIMARY KEY,
     idempotency_key TEXT NOT NULL UNIQUE,

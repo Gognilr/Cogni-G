@@ -1,0 +1,487 @@
+/**
+ * V6.1 B4：批次组装服务。
+ *
+ * 只读依赖：`docs/V6.1/PLAN-导入流水线与生产批次闭环.md` 第六章、12 章 IPC 契约建议、13.2 反例。
+ *
+ * 职责边界（不得越界）：
+ *  · 草稿只能显式创建/更新，禁止在导入后自动猜批次（createDraft 的唯一入口是调用方
+ *    显式传入的对齐建议或受控表单事实）。
+ *  · 状态只用 `production_batches.status` 的 draft / ready_for_confirmation / confirmed，
+ *    不新增平行状态表、不新增迁移。
+ *  · 确认动作最终委托既有 `batchLineageService.confirm()`，本服务只做“确认前必要事实”
+ *    的结构化校验（`BATCH_CONFIRM_BLOCKED`），不重写确认算法本身。
+ *  · 所有写操作（建草稿/补正/确认）与审计写入必须在同一 SQLite 事务内，任一环节失败必须
+ *    整体回滚，不留下半草稿、半审计。
+ */
+import crypto from 'crypto';
+import { getDatabase } from '../main/database';
+import { auditRepository } from '../repositories/audit-repository';
+import { batchLineageService } from './batch-lineage-service';
+import type {
+  BatchAssemblyDraftFacts,
+  BatchAssemblyMaterialLink,
+  ConfirmBatchAssemblyInput,
+  ConfirmMissingItem,
+  CreateDraftInput,
+  CreateDraftResult,
+  PreflightResult,
+  UpdateDraftInput,
+  UpdateDraftResult,
+} from '../shared/types/batch-assembly';
+
+export class BatchAssemblyError extends Error {
+  constructor(public readonly errorCode: string, message: string) {
+    super(message);
+    this.name = 'BatchAssemblyError';
+  }
+}
+
+/** 结构化阻断：确认前必要事实不完整（PLAN 6.3）。 */
+export class BatchAssemblyBlockedError extends Error {
+  readonly errorCode = 'BATCH_CONFIRM_BLOCKED';
+  constructor(public readonly missing: ConfirmMissingItem[]) {
+    super('确认前必要事实不完整，禁止确认');
+    this.name = 'BatchAssemblyBlockedError';
+  }
+}
+
+interface BatchRow {
+  id: string;
+  process_code: string;
+  batch_no: string;
+  batch_type: string;
+  status: string;
+  parent_batch_id: string | null;
+  start_time: string | null;
+  end_time: string | null;
+  locked_at: string | null;
+  updated_at: string;
+}
+
+interface WindowRow {
+  id: string;
+  batch_id: string;
+  process_code: string;
+  window_start: string;
+  window_end: string;
+  confidence: number | null;
+  alignment_method: string | null;
+}
+
+type Db = ReturnType<typeof getDatabase>;
+
+const id = (value: unknown, name: string): string => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || text.length > 128) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', `${name} 无效`);
+  return text;
+};
+const optionalId = (value: unknown, name: string): string | null => {
+  if (value == null) return null;
+  return id(value, name);
+};
+const text256 = (value: unknown, name: string): string => {
+  const t = typeof value === 'string' ? value.trim() : '';
+  if (!t || t.length > 256) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', `${name} 无效`);
+  return t;
+};
+const isoOrNull = (value: unknown, name: string): string | null => {
+  if (value == null) return null;
+  const t = typeof value === 'string' ? value.trim() : '';
+  if (!t || !Number.isFinite(Date.parse(t))) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', `${name} 必须是合法 ISO 时间`);
+  return t;
+};
+const confidenceOf = (value: unknown): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
+    throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', 'confidence 必须在 0 到 1 之间');
+  }
+  return value;
+};
+const normalizeMaterialLinks = (value: unknown): BatchAssemblyMaterialLink[] => {
+  if (!Array.isArray(value)) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', 'materialLots 必须是数组');
+  if (value.length === 0) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '至少提供一条候选原料批');
+  if (value.length > 200) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '候选原料批不能超过 200 条');
+  const seen = new Set<string>();
+  return value.map(raw => {
+    const item = raw as Record<string, unknown>;
+    const materialLotId = id(item?.materialLotId, 'materialLotId');
+    if (seen.has(materialLotId)) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', `原料批 ${materialLotId} 重复提交`);
+    seen.add(materialLotId);
+    const relationType = item.relationType == null ? 'INPUT' : text256(item.relationType, 'relationType');
+    const quantity = item.quantity == null ? null : finiteOrThrow(item.quantity, 'quantity');
+    const unit = item.unit == null ? null : text256(item.unit, 'unit');
+    const ratio = item.ratio == null ? null : finiteOrThrow(item.ratio, 'ratio');
+    return { materialLotId, relationType, quantity, unit, ratio };
+  });
+};
+const finiteOrThrow = (value: unknown, name: string): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', `${name} 必须是有限数值`);
+  return value;
+};
+const uniqueIds = (value: unknown, name: string, max: number): string[] => {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', `${name} 必须是数组`);
+  if (value.length > max) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', `${name} 数量超过上限 ${max}`);
+  return [...new Set(value.map(v => id(v, name)))];
+};
+
+function validateFacts(raw: BatchAssemblyDraftFacts): Required<Pick<BatchAssemblyDraftFacts,
+  'processCode' | 'batchNo' | 'processWindowId' | 'confidence' | 'alignmentMethod'>> & BatchAssemblyDraftFacts {
+  if (!raw || typeof raw !== 'object') throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '草稿事实不能为空');
+  return {
+    ...raw,
+    processCode: text256(raw.processCode, 'processCode'),
+    batchNo: text256(raw.batchNo, 'batchNo'),
+    batchType: raw.batchType ? text256(raw.batchType, 'batchType') : 'production',
+    startTime: isoOrNull(raw.startTime, 'startTime'),
+    endTime: isoOrNull(raw.endTime, 'endTime'),
+    processWindowId: id(raw.processWindowId, 'processWindowId'),
+    materialLots: normalizeMaterialLinks(raw.materialLots),
+    labLineageIds: uniqueIds(raw.labLineageIds, 'labLineageIds', 500),
+    productBatchId: optionalId(raw.productBatchId, 'productBatchId'),
+    confidence: confidenceOf(raw.confidence),
+    alignmentMethod: text256(raw.alignmentMethod, 'alignmentMethod'),
+    note: raw.note == null ? null : text256(raw.note, 'note'),
+  };
+}
+
+function getBatch(db: Db, batchId: string): BatchRow {
+  const row = db.prepare('SELECT * FROM production_batches WHERE id=?').get(batchId) as BatchRow | undefined;
+  if (!row) throw new BatchAssemblyError('BATCH_ASSEMBLY_NOT_FOUND', `生产批次 ${batchId} 不存在`);
+  return row;
+}
+
+function assertDraftWritable(batch: BatchRow): void {
+  if (batch.locked_at || batch.status === 'confirmed') {
+    throw new BatchAssemblyError('BATCH_ALREADY_CONFIRMED', `生产批次 ${batch.batch_no} 已确认锁定，禁止静默覆盖`);
+  }
+}
+
+/** 过程时间窗必须已归属该批次、且同工艺；不做“把窗口挪给另一个批次”的操作。 */
+function assertWindowBelongs(db: Db, batch: BatchRow, windowId: string): WindowRow {
+  const win = db.prepare('SELECT * FROM batch_process_windows WHERE id=?').get(windowId) as WindowRow | undefined;
+  if (!win) throw new BatchAssemblyError('BATCH_ASSEMBLY_WINDOW_NOT_FOUND', `过程时间窗 ${windowId} 不存在`);
+  if (win.batch_id !== batch.id) {
+    throw new BatchAssemblyError('BATCH_ASSEMBLY_WINDOW_CONFLICT', `过程时间窗 ${windowId} 属于其他生产批次，禁止跨批次占用`);
+  }
+  if (win.process_code !== batch.process_code) {
+    throw new BatchAssemblyError('BATCH_ASSEMBLY_CROSS_PROCESS', `过程时间窗工艺 ${win.process_code} 与批次工艺 ${batch.process_code} 不一致，禁止跨工艺绑定`);
+  }
+  return win;
+}
+
+/** 原料批跨工艺污染防护：同一物料批已被其他工艺批次占用则阻断。 */
+function bindMaterialLots(db: Db, batch: BatchRow, links: BatchAssemblyMaterialLink[]): number {
+  let added = 0;
+  const now = new Date().toISOString();
+  for (const link of links) {
+    const lot = db.prepare('SELECT id FROM material_lots WHERE id=?').get(link.materialLotId);
+    if (!lot) throw new BatchAssemblyError('BATCH_ASSEMBLY_MATERIAL_NOT_FOUND', `原料批 ${link.materialLotId} 不存在`);
+    const conflict = db.prepare(`SELECT pb.process_code AS process_code FROM batch_material_links x
+      JOIN production_batches pb ON pb.id = x.batch_id
+      WHERE x.material_lot_id = ? AND x.batch_id <> ? AND pb.process_code <> ? LIMIT 1`)
+      .get(link.materialLotId, batch.id, batch.process_code) as { process_code: string } | undefined;
+    if (conflict) {
+      throw new BatchAssemblyError('BATCH_ASSEMBLY_CROSS_PROCESS_MATERIAL', `原料批 ${link.materialLotId} 已绑定到工艺 ${conflict.process_code} 的其他批次，禁止跨工艺复用`);
+    }
+    const relationType = link.relationType || 'INPUT';
+    const exists = db.prepare(`SELECT 1 FROM batch_material_links WHERE batch_id=? AND material_lot_id=? AND relation_type=?`)
+      .get(batch.id, link.materialLotId, relationType);
+    if (!exists) {
+      db.prepare(`INSERT INTO batch_material_links (batch_id,material_lot_id,relation_type,quantity,unit,ratio,source_type,created_at)
+        VALUES (?,?,?,?,?,?,?,?)`).run(batch.id, link.materialLotId, relationType, link.quantity ?? null, link.unit ?? null, link.ratio ?? null, 'BATCH_ASSEMBLY', now);
+      added++;
+    }
+  }
+  return added;
+}
+
+function removeMaterialLots(db: Db, batch: BatchRow, materialLotIds: string[]): number {
+  let removed = 0;
+  for (const lotId of materialLotIds) {
+    const changed = db.prepare(`DELETE FROM batch_material_links WHERE batch_id=? AND material_lot_id=? AND source_type='BATCH_ASSEMBLY'`)
+      .run(batch.id, lotId);
+    removed += changed.changes;
+  }
+  return removed;
+}
+
+/** 化验血缘绑定：已绑定到其他批次的记录一律阻断，不静默改绑。 */
+function bindLabLineage(db: Db, batch: BatchRow, labLineageIds: string[]): number {
+  let bound = 0;
+  for (const lineageId of labLineageIds) {
+    const row = db.prepare('SELECT id,batch_id FROM data_lineage_records WHERE id=?').get(lineageId) as { id: string; batch_id: string | null } | undefined;
+    if (!row) throw new BatchAssemblyError('BATCH_ASSEMBLY_LAB_NOT_FOUND', `化验血缘记录 ${lineageId} 不存在`);
+    if (row.batch_id && row.batch_id !== batch.id) {
+      throw new BatchAssemblyError('BATCH_ASSEMBLY_LAB_ALREADY_BOUND', `化验血缘记录 ${lineageId} 已绑定到其他生产批次`);
+    }
+    if (row.batch_id !== batch.id) {
+      db.prepare('UPDATE data_lineage_records SET batch_id=? WHERE id=?').run(batch.id, lineageId);
+      bound++;
+    }
+  }
+  return bound;
+}
+
+/** 产品批绑定：同工艺、类型为 product/output、且未绑定其他生产批次。 */
+function bindProductBatch(db: Db, batch: BatchRow, productBatchId: string | null): boolean {
+  if (!productBatchId) return false;
+  if (productBatchId === batch.id) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '产品批次不能与生产批次相同');
+  const product = db.prepare('SELECT id,process_code,batch_type,parent_batch_id FROM production_batches WHERE id=?')
+    .get(productBatchId) as { id: string; process_code: string; batch_type: string; parent_batch_id: string | null } | undefined;
+  if (!product) throw new BatchAssemblyError('BATCH_ASSEMBLY_PRODUCT_NOT_FOUND', `产品批次 ${productBatchId} 不存在`);
+  if (product.process_code !== batch.process_code) {
+    throw new BatchAssemblyError('BATCH_ASSEMBLY_CROSS_PROCESS', `产品批次工艺 ${product.process_code} 与生产批次工艺 ${batch.process_code} 不一致，禁止跨工艺绑定`);
+  }
+  if (!/^(product|output)$/i.test(product.batch_type)) {
+    throw new BatchAssemblyError('BATCH_ASSEMBLY_PRODUCT_TYPE_INVALID', `产品批次 ${productBatchId} 类型不是产品/产出批次`);
+  }
+  if (product.parent_batch_id && product.parent_batch_id !== batch.id) {
+    throw new BatchAssemblyError('BATCH_ASSEMBLY_PRODUCT_ALREADY_BOUND', `产品批次 ${productBatchId} 已关联到其他生产批次`);
+  }
+  if (product.parent_batch_id === batch.id) return false;
+  db.prepare('UPDATE production_batches SET parent_batch_id=?,updated_at=? WHERE id=?')
+    .run(batch.id, new Date().toISOString(), productBatchId);
+  return true;
+}
+
+interface MissingComputation {
+  batch: BatchRow;
+  missing: ConfirmMissingItem[];
+}
+
+/** PLAN 6.3 确认前必要事实清单；结果仅供只读判断，绝不在此处产生副作用写入。 */
+function computeMissing(db: Db, batchId: string): MissingComputation {
+  const batch = getBatch(db, batchId);
+  const missing: ConfirmMissingItem[] = [];
+  if (!batch.batch_no || !batch.process_code) {
+    missing.push({ field: 'batch_identity', reason: '缺少生产批号或工艺', action: '返回步骤1补全批次基本信息' });
+  }
+  const materialCount = (db.prepare('SELECT COUNT(*) n FROM batch_material_links WHERE batch_id=?').get(batchId) as { n: number }).n;
+  if (materialCount === 0) {
+    missing.push({ field: 'material_lot', reason: '缺少至少一条原料批关联', action: '返回步骤2关联原料批' });
+  }
+  const windows = db.prepare(`SELECT * FROM batch_process_windows WHERE batch_id=? AND process_code=? ORDER BY window_start,id`)
+    .all(batchId, batch.process_code) as WindowRow[];
+  if (windows.length === 0) {
+    missing.push({ field: 'process_window', reason: '缺少已确认过程时间窗', action: '返回步骤5确认稳态窗' });
+  }
+  let sampledWindow: WindowRow | null = null;
+  for (const win of windows) {
+    const sample = db.prepare(`SELECT 1 FROM historian_samples WHERE sampled_at >= ? AND sampled_at <= ? LIMIT 1`)
+      .get(win.window_start, win.window_end);
+    if (sample) { sampledWindow = win; break; }
+  }
+  if (windows.length > 0 && !sampledWindow) {
+    missing.push({ field: 'process_window_samples', reason: '过程时间窗内没有可用历史样本', action: '返回步骤3核实该时间窗内的历史数据覆盖' });
+  }
+  const evidenceWindow = sampledWindow ?? windows[0] ?? null;
+  if (evidenceWindow && (evidenceWindow.confidence == null || !evidenceWindow.alignment_method)) {
+    missing.push({ field: 'alignment_evidence', reason: '缺少对齐置信度或方法', action: '返回步骤5确认对齐建议的置信度与方法' });
+  }
+  const assessment = db.prepare(`SELECT grade,gate_status FROM data_quality_assessments WHERE batch_id=? ORDER BY assessed_at DESC,id DESC LIMIT 1`)
+    .get(batchId) as { grade: string; gate_status: string } | undefined;
+  if (!assessment) {
+    missing.push({ field: 'quality_gate', reason: '缺少质量门评估结论', action: '返回步骤4执行质量评估' });
+  } else if (assessment.gate_status === 'BLOCKED') {
+    missing.push({ field: 'quality_exceptions', reason: '质量门结论为阻断，存在未处理的阻断级例外', action: '返回步骤4处理阻断级例外' });
+  }
+  const unresolvedCritical = (db.prepare(`SELECT COUNT(*) n FROM data_quality_events WHERE batch_id=? AND resolved=0 AND severity='critical'`)
+    .get(batchId) as { n: number }).n;
+  if (unresolvedCritical > 0 && !missing.some(m => m.field === 'quality_exceptions')) {
+    missing.push({ field: 'quality_exceptions', reason: '存在未处理的阻断级质量例外', action: '返回步骤4处理阻断级例外' });
+  }
+  return { batch, missing };
+}
+
+/** 草稿写入后重算状态：draft ⇄ ready_for_confirmation；confirmed/locked 一律不动。 */
+function refreshStatus(db: Db, batchId: string): string {
+  const { batch, missing } = computeMissing(db, batchId);
+  if (batch.locked_at || batch.status === 'confirmed') return batch.status;
+  const nextStatus = missing.length === 0 ? 'ready_for_confirmation' : 'draft';
+  if (nextStatus !== batch.status) {
+    db.prepare('UPDATE production_batches SET status=?,updated_at=? WHERE id=?')
+      .run(nextStatus, new Date().toISOString(), batchId);
+  }
+  return nextStatus;
+}
+
+class BatchAssemblyService {
+  /**
+   * 从对齐建议（或受控表单）显式生成/更新生产批次草稿。
+   * 幂等靠 `batch_no` 自然键：已存在同批号（同工艺）则复用其 id 并按当前事实收敛写入，
+   * 不产生第二条生产批次；不同工艺复用同批号则阻断。
+   */
+  createDraft(raw: CreateDraftInput, operator: string): CreateDraftResult {
+    if (!raw || typeof raw !== 'object') throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '入参不能为空');
+    const idemKey = id(raw.idempotencyKey, 'idempotencyKey');
+    const facts = validateFacts(raw.suggestion);
+    const db = getDatabase();
+    return db.transaction(() => {
+      let batch = db.prepare('SELECT * FROM production_batches WHERE batch_no=?').get(facts.batchNo) as BatchRow | undefined;
+      let created = false;
+      const now = new Date().toISOString();
+      if (!batch) {
+        const newId = crypto.randomUUID();
+        db.prepare(`INSERT INTO production_batches
+          (id,process_code,batch_type,batch_no,parent_batch_id,start_time,end_time,status,product_code,
+           source_system,source_record_id,data_quality_grade,locked_at,locked_by,created_at,updated_at)
+          VALUES (?,?,?,?,NULL,?,?,'draft',NULL,'BATCH_ASSEMBLY',?,NULL,NULL,NULL,?,?)`)
+          .run(newId, facts.processCode, facts.batchType, facts.batchNo, facts.startTime, facts.endTime, idemKey, now, now);
+        batch = getBatch(db, newId);
+        created = true;
+      } else if (batch.process_code !== facts.processCode) {
+        throw new BatchAssemblyError('BATCH_ASSEMBLY_PROCESS_CONFLICT', `批号 ${facts.batchNo} 已属于工艺 ${batch.process_code}，禁止跨工艺复用`);
+      }
+      assertDraftWritable(batch);
+      assertWindowBelongs(db, batch, facts.processWindowId);
+      db.prepare('UPDATE batch_process_windows SET confidence=?,alignment_method=? WHERE id=?')
+        .run(facts.confidence, facts.alignmentMethod, facts.processWindowId);
+      const materialLinksAdded = bindMaterialLots(db, batch, facts.materialLots);
+      const labLineageBound = bindLabLineage(db, batch, facts.labLineageIds ?? []);
+      const productBound = bindProductBatch(db, batch, facts.productBatchId ?? null);
+      const status = refreshStatus(db, batch.id);
+      auditRepository.writeAuditLog({
+        action_code: created ? 'PRODUCTION_BATCH_DRAFT_CREATED' : 'PRODUCTION_BATCH_DRAFT_UPDATED',
+        action_target_type: 'production_batch',
+        action_target_uuid: batch.id,
+        operator_name: operator,
+        detail_json: JSON.stringify({
+          idempotency_key: idemKey,
+          process_code: facts.processCode,
+          batch_no: facts.batchNo,
+          process_window_id: facts.processWindowId,
+          material_lot_ids: facts.materialLots.map(m => m.materialLotId),
+          lab_lineage_ids: facts.labLineageIds ?? [],
+          product_batch_id: facts.productBatchId ?? null,
+          confidence: facts.confidence,
+          alignment_method: facts.alignmentMethod,
+          note: facts.note ?? null,
+          created,
+        }),
+      });
+      return { batchId: batch.id, created, status, materialLinksAdded, labLineageBound, productBound };
+    })();
+  }
+
+  /** 草稿补正：原料批增删、过程窗切换、置信度/方法更新、化验血缘与产品批关联。 */
+  updateDraft(raw: UpdateDraftInput, operator: string): UpdateDraftResult {
+    if (!raw || typeof raw !== 'object') throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '入参不能为空');
+    const batchId = id(raw.batchId, 'batchId');
+    const expectedUpdatedAt = text256(raw.expectedUpdatedAt, 'expectedUpdatedAt');
+    const patch = raw.patch ?? {};
+    const addLots = patch.addMaterialLots ? normalizeMaterialLinks(patch.addMaterialLots) : [];
+    const removeLotIds = uniqueIds(patch.removeMaterialLotIds, 'removeMaterialLotIds', 200);
+    const windowId = patch.processWindowId == null ? null : id(patch.processWindowId, 'processWindowId');
+    const confidence = patch.confidence == null ? null : confidenceOf(patch.confidence);
+    const alignmentMethod = patch.alignmentMethod == null ? null : text256(patch.alignmentMethod, 'alignmentMethod');
+    const labLineageIds = uniqueIds(patch.labLineageIds, 'labLineageIds', 500);
+    const productBatchId = patch.productBatchId === undefined ? undefined : optionalId(patch.productBatchId, 'productBatchId');
+    if ((confidence == null) !== (alignmentMethod == null)) {
+      throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', 'confidence 与 alignmentMethod 必须同时提供');
+    }
+    const db = getDatabase();
+    return db.transaction(() => {
+      const batch = getBatch(db, batchId);
+      assertDraftWritable(batch);
+      if (batch.updated_at !== expectedUpdatedAt) {
+        throw new BatchAssemblyError('BATCH_ASSEMBLY_STALE', '批次草稿已被其他操作修改，请重新读取后再补正');
+      }
+      const targetWindowId = windowId ?? undefined;
+      let materialLinksAdded = 0;
+      let materialLinksRemoved = 0;
+      if (addLots.length) materialLinksAdded = bindMaterialLots(db, batch, addLots);
+      if (removeLotIds.length) materialLinksRemoved = removeMaterialLots(db, batch, removeLotIds);
+      if (targetWindowId || confidence != null) {
+        const resolvedWindowId = targetWindowId ?? (db.prepare(
+          'SELECT id FROM batch_process_windows WHERE batch_id=? AND process_code=? ORDER BY window_start,id LIMIT 1',
+        ).get(batch.id, batch.process_code) as { id: string } | undefined)?.id;
+        if (!resolvedWindowId) throw new BatchAssemblyError('BATCH_ASSEMBLY_WINDOW_NOT_FOUND', '批次尚无可更新的过程时间窗，请先指定 processWindowId');
+        const win = assertWindowBelongs(db, batch, resolvedWindowId);
+        const nextConfidence = confidence ?? win.confidence;
+        const nextMethod = alignmentMethod ?? win.alignment_method;
+        db.prepare('UPDATE batch_process_windows SET confidence=?,alignment_method=? WHERE id=?')
+          .run(nextConfidence, nextMethod, resolvedWindowId);
+      }
+      const labLineageBound = labLineageIds.length ? bindLabLineage(db, batch, labLineageIds) : 0;
+      const productBound = productBatchId === undefined ? false : bindProductBatch(db, batch, productBatchId);
+      const status = refreshStatus(db, batch.id);
+      auditRepository.writeAuditLog({
+        action_code: 'PRODUCTION_BATCH_DRAFT_UPDATED',
+        action_target_type: 'production_batch',
+        action_target_uuid: batch.id,
+        operator_name: operator,
+        detail_json: JSON.stringify({
+          add_material_lot_ids: addLots.map(m => m.materialLotId),
+          remove_material_lot_ids: removeLotIds,
+          process_window_id: targetWindowId ?? null,
+          confidence: confidence ?? null,
+          alignment_method: alignmentMethod ?? null,
+          lab_lineage_ids: labLineageIds,
+          product_batch_id: productBatchId === undefined ? null : productBatchId,
+          note: patch.note ?? null,
+        }),
+      });
+      return { batchId: batch.id, status, materialLinksAdded, materialLinksRemoved, labLineageBound, productBound };
+    })();
+  }
+
+  /** 只读预检：返回确认前缺失的必要事实清单，不产生任何写入。 */
+  preflightConfirm(batchId: string): PreflightResult {
+    const target = id(batchId, 'batchId');
+    const db = getDatabase();
+    const { missing } = computeMissing(db, target);
+    return { batchId: target, ok: missing.length === 0, missing };
+  }
+
+  /**
+   * 校验通过后调用既有 `batchLineageService.confirm()`；本方法不重写确认算法，
+   * 只负责“确认前必要事实是否齐全”的结构化阻断与同事务审计。
+   */
+  confirmBatch(raw: ConfirmBatchAssemblyInput, operator: string): Record<string, unknown> {
+    if (!raw || typeof raw !== 'object') throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '入参不能为空');
+    const batchId = id(raw.batchId, 'batchId');
+    const processWindowId = id(raw.processWindowId, 'processWindowId');
+    const materialLotIds = uniqueIds(raw.materialLotIds, 'materialLotIds', 200);
+    if (!materialLotIds.length) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '确认批次至少需要一条原料批次');
+    const labLineageIds = uniqueIds(raw.labLineageIds, 'labLineageIds', 500);
+    const productBatchId = optionalId(raw.productBatchId, 'productBatchId');
+    const confidence = confidenceOf(raw.confidence);
+    const note = raw.note == null ? null : text256(raw.note, 'note');
+    const db = getDatabase();
+    return db.transaction(() => {
+      const batch = getBatch(db, batchId);
+      if (batch.locked_at || batch.status === 'confirmed') {
+        throw new BatchAssemblyError('BATCH_ALREADY_CONFIRMED', `生产批次 ${batch.batch_no} 已确认锁定，不能重复确认`);
+      }
+      assertWindowBelongs(db, batch, processWindowId);
+      const { missing } = computeMissing(db, batchId);
+      if (missing.length > 0) throw new BatchAssemblyBlockedError(missing);
+      const card = batchLineageService.confirm({
+        batch_id: batchId,
+        process_window_id: processWindowId,
+        material_lot_ids: materialLotIds,
+        lab_lineage_ids: labLineageIds,
+        product_batch_id: productBatchId,
+        confidence,
+        note,
+      }, operator);
+      auditRepository.writeAuditLog({
+        action_code: 'PRODUCTION_BATCH_ASSEMBLY_CONFIRMED',
+        action_target_type: 'production_batch',
+        action_target_uuid: batchId,
+        operator_name: operator,
+        detail_json: JSON.stringify({
+          process_window_id: processWindowId,
+          material_lot_ids: materialLotIds,
+          lab_lineage_ids: labLineageIds,
+          product_batch_id: productBatchId,
+          confidence,
+          note,
+        }),
+      });
+      return card;
+    })();
+  }
+}
+
+export const batchAssemblyService = new BatchAssemblyService();
