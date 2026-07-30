@@ -507,6 +507,11 @@
   <script src="pages/page-backup.js"></script>
   <script src="pages/page-context-view.js"></script>
   <script src="pages/page-ml-monitor.js"></script>
+  <!-- V6.1 P2：流水线原地工作台模块必须先于 page-data-gateway.js 加载（后者渲染时直接调用 GwPipelineShell）。 -->
+  <script src="pages/data-gateway/pipeline-exception-drawer.js"></script>
+  <script src="pages/data-gateway/pipeline-batch-assembly.js"></script>
+  <script src="pages/data-gateway/pipeline-batch-list.js"></script>
+  <script src="pages/data-gateway/pipeline-shell.js"></script>
   <script src="pages/page-data-gateway.js"></script>
   <script src="pages/page-attention-center.js"></script>
   <script src="pages/command-palette.js"></script>

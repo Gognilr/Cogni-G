@@ -18,7 +18,15 @@ function read(...parts) {
 function createV57UsersDb(file, role = 'admin') {
   databaseModule.initDatabase(file);
   const db = databaseModule.getDatabase();
-  db.exec(migration.V59_REVERSE_SQL + migration.V58_REVERSE_SQL);
+  // initDatabase 会迁到当前 head，所以要退回 v57 必须**从新到旧**逐包反演。
+  // ⚠ 每新增一个迁移版本包，都要在这里加一条 VNN_REVERSE_SQL：只改 user_version
+  // 不摘产物，会让 finalizeMigrationBaseline 重迁时撞上"table already exists"。
+  db.exec(
+    migration.V61_REVERSE_SQL
+    + migration.V60_REVERSE_SQL
+    + migration.V59_REVERSE_SQL
+    + migration.V58_REVERSE_SQL,
+  );
   db.pragma('user_version = 57');
   db.prepare(
     'INSERT INTO users(username,display_name,password_hash,role,is_active) VALUES(?,?,?,?,?)'

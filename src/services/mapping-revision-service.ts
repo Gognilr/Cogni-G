@@ -9,6 +9,7 @@ import type {
   MappingBackfillResult,
   MappingExceptionConflictKind,
   MappingExceptionType,
+  MappingReceiptFreezeActor,
   MappingRevisionActor,
   MappingRevisionAuditSink,
   MappingScope,
@@ -29,6 +30,19 @@ const MAX_SELECTED_RECEIPTS = 500;
 
 const ActorSchema = z.object({
   userId: z.number().int().positive(),
+  operatorName: z.string().trim().min(1).max(128),
+}).strict();
+
+/**
+ * 导入冻结专用 actor（运行时校验，类型见 `MappingReceiptFreezeActor`）：`userId` 可为 null。
+ *
+ * 只有这一条路径允许无登录态 —— 服务层直连调用（脚本、回归、离线工具）没有 currentUser，
+ * 而 v61 已把 `operator_user_id` 放开为可空、身份底线交给 NOT NULL 的 `operator_name`。
+ * 影响预览、规则发布、安全回灌等管理员写操作**继续使用严格的 ActorSchema**，
+ * 不得因为这里放开就一并放松。
+ */
+const FreezeActorSchema = z.object({
+  userId: z.number().int().positive().nullable(),
   operatorName: z.string().trim().min(1).max(128),
 }).strict();
 
@@ -297,7 +311,9 @@ export class MappingRevisionService {
     });
   }
 
-  freezeImportReceipt(raw: unknown, rawActor: MappingRevisionActor): FrozenMappingReceipt {
+  // 冻结是唯一允许无登录态的路径，故用放开后的 MappingReceiptFreezeActor；
+  // 影响预览 / 规则发布 / 安全回灌继续要求严格的 MappingRevisionActor。
+  freezeImportReceipt(raw: unknown, rawActor: MappingReceiptFreezeActor): FrozenMappingReceipt {
     this.repository.assertSchema();
     // 不走通用 parseInput<T>：mapping_scope 带 .default()，Output≠Input，
     // 而 parseInput 的签名 (schema: z.ZodType<T>) 会强制 Input=Output=T，
@@ -307,7 +323,7 @@ export class MappingRevisionService {
       throw new MappingRevisionServiceError('MAPREV_INPUT_INVALID', issueMessage(parsedInput.error));
     }
     const input = parsedInput.data;
-    const actor = parseInput(ActorSchema, rawActor);
+    const actor = parseInput(FreezeActorSchema, rawActor);
     if (input.mapping_scope === 'LEGACY_UNSCOPED') {
       return this.freezeLegacyUnscopedReceipt(input, actor);
     }
@@ -440,7 +456,7 @@ export class MappingRevisionService {
    */
   private freezeLegacyUnscopedReceipt(
     input: { idempotency_key: string; batch_id: number; mapping_plan?: unknown },
-    actor: MappingRevisionActor,
+    actor: MappingReceiptFreezeActor,
   ): FrozenMappingReceipt {
     const snapshotParsed = LegacyUnscopedMappingSnapshotSchema.safeParse(input.mapping_plan);
     if (!snapshotParsed.success) {

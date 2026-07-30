@@ -155,6 +155,10 @@ function _dgTabBtn(key, label) {
 }
 
 window.dgSwitchTab = function (key) {
+  // V6.1 P2 4.4：离开导入流水线 Tab 再回来时重新选择最近未完成回执，不沿用上次手动选中的回执。
+  if (_dgActiveTab === 'pipeline' && key !== 'pipeline' && window.GwPipelineShell) {
+    window.GwPipelineShell.forceReselect();
+  }
   _dgActiveTab = key;
   renderDataGateway();
 };
@@ -175,22 +179,12 @@ function _dgLoadTab(key) {
 function _dgContent() { return document.getElementById('dgTabContent'); }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// V6.0 G5p：日常操作只面对一条传送带；原有七个 Tab 退为专家工具。
-// 每个状态均来自真实 IPC；G4 仅给只读建议，F2 确认仍要求已存在的批次事实，前端不伪造。
+// V6.1 P2：导入流水线原地步骤面板。六步状态一律来自 window.api.pipeline.getState()，
+// 本文件不再自行推导 done/attention——聚合、回执选择器、传送带、原地面板均在
+// src/renderer/pages/data-gateway/pipeline-shell.js（window.GwPipelineShell）实现；
+// 本文件保留的 _dgPipeline* 辅助函数是该模块直接复用的既有会话态展示片段
+// （交接模板识别结果 / 模板导出结果 / 已确认生产批次一键建任务），不新写后端。
 // ═══════════════════════════════════════════════════════════════════════════
-function _dgPipelineStageHtml(index, title, desc, state, actionHtml) {
-  var palette = state === 'done' ? 'var(--success,var(--color-legacy-16a34a))' :
-    (state === 'attention' ? 'var(--warning,var(--color-legacy-d97706))' : 'var(--text-muted)');
-  var label = state === 'done' ? t('已完成') : (state === 'attention' ? t('需处理') : t('待接入'));
-  return '<div style="flex:1;min-width:145px;position:relative;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg-primary)">' +
-    '<div style="display:flex;align-items:center;gap:7px"><span class="mono" style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:' + palette + ';color:var(--bg-primary);font-size:calc(11px*var(--font-scale))">' + escapeHtml(String(index)) + '</span>' +
-      '<strong style="font-size:calc(12px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(title) + '</strong></div>' +
-    '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary);line-height:1.45">' + escapeHtml(desc) + '</div>' +
-    '<div style="margin-top:7px;font-size:calc(11px*var(--font-scale));color:' + palette + '">' + escapeHtml(label) + '</div>' +
-    (actionHtml ? '<div style="margin-top:8px">' + actionHtml + '</div>' : '') +
-  '</div>';
-}
-
 function _dgPipelineNoticeHtml() {
   if (!_dgPipelineHandoverPlan) return '';
   var p = _dgPipelineHandoverPlan;
@@ -228,50 +222,28 @@ function _dgPipelineTemplateExportNoticeHtml() {
   '</div>';
 }
 
+// V6.1 P2：不再并行拉 6 个 API 自算 done/attention；六步状态、回执选择器、原地面板全部
+// 委托给 GwPipelineShell，它只认 window.api.pipeline.getState(batchId) 的服务端事实。
+// 普通流程内不出现 dg.switchTab(...)——这正是本轮要废掉的「点按钮跳页签」。
 async function _dgRenderPipelineTab() {
   var el = _dgContent();
   if (!el) return;
-  el.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在读取导入流水线状态…')) + '</p></div>';
-  var batches = [], unmapped = [], windows = [], quality = null, productionBatches = [];
-  try {
-    var results = await Promise.all([
-      window.api.historian.listBatches(), window.api.historian.listUnmappedTags(),
-      window.api.historian.listWindows(undefined, 'candidate', _dgProcess || undefined),
-      window.api.dataQuality.dashboard({ processCode: _dgProcess || null }),
-      window.api.limsImport.listForAlignment({ process_code: _dgProcess || null, limit: 100 }),
-      window.api.batchLineage.list(_dgProcess || undefined)
-    ]);
-    batches = results[0] && results[0].ok ? (results[0].data || []) : [];
-    unmapped = results[1] && results[1].ok ? (results[1].data || []) : [];
-    windows = results[2] && results[2].ok ? (results[2].data || []) : [];
-    quality = results[3] && results[3].ok ? results[3].data : null;
-    _dgPipelineLimsCandidates = results[4] && results[4].ok ? (results[4].data || []) : [];
-    productionBatches = results[5] && results[5].ok ? (results[5].data || []) : [];
-  } catch (e) { /* 单项读取失败时仍保留可操作入口 */ }
-  var processed = batches.filter(function (b) { return b.status === 'processed'; }).length;
-  var qualityAttention = quality && quality.anomalies ? ((quality.anomalies.critical || 0) + (quality.anomalies.major || 0)) : 0;
-  var mappingState = unmapped.length ? 'attention' : (batches.length ? 'done' : 'attention');
-  var qualityState = qualityAttention ? 'attention' : (quality && quality.assessedEntities ? 'done' : 'attention');
-  var alignmentExceptions = _dgPipelineAlignmentResult ? (_dgPipelineAlignmentResult.exceptions || []).length : 0;
-  var alignmentSuggestions = _dgPipelineAlignmentResult ? (_dgPipelineAlignmentResult.suggestions || []).length : 0;
-  var steadyState = windows.length || alignmentExceptions ? 'attention' : ((processed || alignmentSuggestions) ? 'done' : 'attention');
-  var batchReadyState = alignmentSuggestions ? 'attention' : 'pending';
   el.innerHTML =
     _dgIntroCard({
-      what: t('按一次导入的实际进度推进：文件进入后自动识别、套用映射、汇总质量与稳态候选；只把机器不能确定的项送进例外队列。'),
+      what: t('按回执推进：每份导入回执从文件与来源、识别与模板、位号映射、质量检查、稳态与对齐到批次组装，六步状态实时从数据库聚合。'),
       input: t('DCS/PLC 历史导出、LIMS 化验文件、MES/ERP 人工导出，全部仅接受本地文件。'),
       output: t('时序与已导入 LIMS 数据进入历史库和质量门；批次对齐建议仍须在批次组装中人工确认。'),
       next: [{ tab: 'exceptions', label: t('查看例外队列') }]
     }) +
-    '<div style="display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;padding:4px 0">' +
-      _dgPipelineStageHtml(1, t('准备模板'), t('先下载 10 张 Excel 模板；模板内含随字段字典更新的只读字段参考。'), _dgPipelineTemplateExport && _dgPipelineTemplateExport.ok ? 'done' : 'attention', '<button class="gw-btn gw-btn-primary" ' + (_dgPipelineTemplateExporting ? 'disabled aria-busy="true" ' : '') + gwAction('dg.pipelineExportTemplates') + '>' + escapeHtml(_dgPipelineTemplateExporting ? t('正在导出…') : t('下载数据模板包')) + '</button>') +
-      _dgPipelineStageHtml(2, t('文件'), t('{n} 个历史导入批次；时序或 LIMS 文件均须先预览再写入。', { n: batches.length }), batches.length ? 'done' : 'attention', '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>') +
-      _dgPipelineStageHtml(3, t('识别'), t('交接模板按表头指纹严格匹配；MES/ERP 文件仅做只读预览。'), _dgPipelineHandoverPlan && _dgPipelineHandoverPlan.recognized ? 'done' : 'attention', '<button class="gw-btn" ' + gwAction('dg.pipelineRecognizeHandover') + '>' + escapeHtml(t('识别交接模板')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelinePreviewMesErp') + '>' + escapeHtml(t('预览 MES/ERP')) + '</button>') +
-      _dgPipelineStageHtml(4, t('映射'), unmapped.length ? t('有 {n} 个未映射位号，原始行已暂存，可补录后重跑。', { n: unmapped.length }) : t('未发现待补录位号。'), mappingState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'mapping') + '>' + escapeHtml(t('打开映射工具')) + '</button>') +
-      _dgPipelineStageHtml(5, t('质量检查'), qualityAttention ? t('{n} 条阻断/严重质量事件需要核查。', { n: qualityAttention }) : t('已按八项数据质量规则汇总现有评估。'), qualityState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'quality') + '>' + escapeHtml(t('查看质量详情')) + '</button>') +
-      _dgPipelineStageHtml(6, t('稳态/对齐'), alignmentExceptions ? t('{n} 条对齐歧义已进入例外队列。', { n: alignmentExceptions }) : (windows.length ? t('{n} 个稳态候选等待人工确认。', { n: windows.length }) : t('可运行稳态检测并生成只读批次对齐建议。')), steadyState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'steady') + '>' + escapeHtml(t('确认稳态窗')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelineRunAlignment') + '>' + escapeHtml(t('运行批次对齐')) + '</button>') +
-      _dgPipelineStageHtml(7, t('批次就绪'), alignmentSuggestions ? t('已有 {n} 条只读组装建议；须基于已有批次、过程窗和物料事实人工确认。', { n: alignmentSuggestions }) : t('等待批次对齐建议；不会生成、猜测或假定生产批次。'), batchReadyState, '') +
-    '</div>' + _dgPipelineTemplateExportNoticeHtml() + _dgPipelineNoticeHtml() + _dgPipelineMesErpHtml() + _dgPipelineLimsHtml() + _dgPipelineAlignmentPanelHtml() + _dgPipelineBatchTaskCardHtml(productionBatches);
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
+      '<button class="gw-btn gw-btn-primary" ' + (_dgPipelineTemplateExporting ? 'disabled aria-busy="true" ' : '') + gwAction('dg.pipelineExportTemplates') + '>' + escapeHtml(_dgPipelineTemplateExporting ? t('正在导出…') : t('下载数据模板包')) + '</button>' +
+      '<button class="gw-btn" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button>' +
+      '<button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>' +
+    '</div>' + _dgPipelineTemplateExportNoticeHtml() + _dgPipelineLimsHtml() +
+    '<div id="dgPipelineShellHost"></div>';
+  if (window.GwPipelineShell) {
+    window.GwPipelineShell.render(document.getElementById('dgPipelineShellHost'));
+  }
 }
 
 // F3 只消费 F2 已确认的批次事实，不展示候选或未确认批次的建任务入口。
@@ -787,8 +759,10 @@ window.dgDeleteBatch = function (batchId) {
 // Tab 2：位号映射
 // ═══════════════════════════════════════════════════════════════════════════
 
-async function _dgRenderMappingTab() {
-  var el = _dgContent();
+// container 可选：V6.1 P2 原地步骤面板（GwPipelineShell）把本函数挂到面板容器而非整页 Tab 区域，
+// 内部各子渲染仍按固定 ID（dgMappingList 等）操作，容器切换不影响其行为。
+async function _dgRenderMappingTab(container) {
+  var el = container || _dgContent();
   if (!el) return;
   // 字段字典（下拉）
   var fr = await window.api.dict.listFields(undefined, _dgProcess || undefined);
@@ -1044,6 +1018,7 @@ window.dgSaveMapping = async function () {
   if (tagEl) tagEl.value = '';
   _dgMapPage = 1;
   _dgLoadMappings();
+  if (window.GwPipelineShell) window.GwPipelineShell.notifyMutation();
 };
 
 window.dgToggleMapping = async function (id) {
@@ -1060,6 +1035,7 @@ window.dgToggleMapping = async function (id) {
   }, token);
   if (!r.ok) { showToast(gwApiErr(r, t('操作失败')), 'error'); return; }
   _dgLoadMappings();
+  if (window.GwPipelineShell) window.GwPipelineShell.notifyMutation();
 };
 
 window.dgDeleteMapping = function (id) {
@@ -1071,6 +1047,7 @@ window.dgDeleteMapping = function (id) {
     showToast(t('映射已删除'), 'success');
     _dgMapPage = 1;
     _dgLoadMappings();
+    if (window.GwPipelineShell) window.GwPipelineShell.notifyMutation();
   }, true);
 };
 
@@ -1087,14 +1064,16 @@ window.dgImportMappingCsv = async function () {
   if (r.data.errors.length > 0) console.warn('[映射CSV导入] 失败明细:', r.data.errors);
   _dgMapPage = 1;
   _dgLoadMappings();
+  if (window.GwPipelineShell) window.GwPipelineShell.notifyMutation();
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Tab 3：稳态样本
 // ═══════════════════════════════════════════════════════════════════════════
 
-async function _dgRenderSteadyTab() {
-  var el = _dgContent();
+// container 可选：见 _dgRenderMappingTab 顶部注释，原地稳态面板复用同一实现。
+async function _dgRenderSteadyTab(container) {
+  var el = container || _dgContent();
   if (!el) return;
   // 批次下拉
   var br = await window.api.historian.listBatches();
@@ -1190,6 +1169,7 @@ window.dgDetectWindows = async function () {
     showToast(t('识别完成：0 个稳态窗候选'), 'warning');
     _dgRenderNoWindowDiagnostics(r.data && r.data.diagnostics);
   }
+  if (window.GwPipelineShell) window.GwPipelineShell.notifyMutation();
 };
 
 // 0 候选诊断面板：指认是哪个关键字段卡住、为何卡住（采样过稀 vs 波动超容差）、怎么改
@@ -1339,6 +1319,7 @@ window.dgConfirmSelected = async function (mode) {
     showToast(t('已生成 {n} 条草稿任务（任务中心可见）', { n: (r.data.taskIds || []).length }), 'success');
   }
   _dgLoadWindows();
+  if (window.GwPipelineShell) window.GwPipelineShell.notifyMutation();
 };
 
 window.dgRejectSelected = async function () {
@@ -1351,6 +1332,7 @@ window.dgRejectSelected = async function () {
   }
   showToast(t('已拒绝 {n} 个候选窗（记录保留可复核）', { n: ids.length }), 'success');
   _dgLoadWindows();
+  if (window.GwPipelineShell) window.GwPipelineShell.notifyMutation();
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2845,8 +2827,9 @@ function _dgQStatCard(label, value, hint) {
   '</div>';
 }
 
-async function _dgRenderQualityTab() {
-  var el = _dgContent();
+// container 可选：见 _dgRenderMappingTab 顶部注释，原地质量面板复用同一实现。
+async function _dgRenderQualityTab(container) {
+  var el = container || _dgContent();
   if (!el) return;
   el.innerHTML =
     _dgIntroCard({
@@ -3125,6 +3108,7 @@ window.dgQApproveConfirm = async function () {
   if (r && r.ok) {
     showToast(t('已批准：候选 #{id} 可用于正式训练', { id: candidateId }), 'success');
     _dgQualityReload();
+    if (window.GwPipelineShell) window.GwPipelineShell.notifyMutation();
   } else {
     showToast(gwApiErr(r, t('批准失败')), 'error');
   }

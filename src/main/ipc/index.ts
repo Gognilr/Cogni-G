@@ -49,6 +49,7 @@ import { registerBatchAlignmentHandlers } from './batch-alignment';
 import { registerBatchLineageHandlers } from './batch-lineage';
 import { registerBatchAssemblyHandlers } from './batch-assembly';
 import { registerMappingRevisionHandlers } from './mapping-revision';
+import { registerPipelineHandlers } from './pipeline';
 import { registerLimsImportHandlers } from './lims-import';
 import { registerPredictionObservationHandlers } from './prediction-observation';
 import { registerRecommendationEffectivenessHandlers } from './recommendation-effectiveness';
@@ -153,6 +154,8 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerBatchLineageHandlers(ctx);
   registerBatchAssemblyHandlers(ctx);
   registerMappingRevisionHandlers(ctx);
+  // V6.1 P1：导入流水线六步状态只读聚合；进度一律由数据库事实派生，不存前端变量。
+  registerPipelineHandlers(ctx);
   registerPredictionObservationHandlers(ctx);
   registerRecommendationEffectivenessHandlers(ctx);
   registerCausalBenefitAttributionHandlers(ctx);

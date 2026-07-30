@@ -6,7 +6,7 @@
 > **本文件是 V6.1 唯一任务状态源**：实施任务开工时必须先将对应项由 ⬜ 改为 🔄，写明实际执行模型；只有代码、测试、文档和指定门禁全部通过后才能改为 ✅。  
 > 实现规格：[PLAN-导入流水线与生产批次闭环.md](PLAN-导入流水线与生产批次闭环.md)。  
 > 跨账号协调接手：[接手提示词-跨账号协调实施.md](接手提示词-跨账号协调实施.md)。
-> 当前源码基线：迁移 head v59；本轮主回归 `1222/0/29`。实施前必须重新核对实时 head、测试基线和工作区状态。
+> 当前源码基线：迁移 head 与主回归计数只认 [docs/CURRENT_BASELINE.md](../CURRENT_BASELINE.md)（2026-07-30 为 v61）。实施前必须重新核对实时 head、测试基线和工作区状态。
 
 ---
 
@@ -141,24 +141,24 @@
 |---|---|---|---|---|---|
 | D0 | ✅ | **V6.1 立项与施工图**：形成唯一状态源、源码证据、目标流程、接口/数据复用方案和验收矩阵。 | GPT-5.6 Sol，高推理 | 无 | 本文件与实现规格落库；`git diff --check` |
 | B1 | ✅ GPT-5.6 Terra（中等推理；协调者集成复核） | **交接模板出口接线**：流水线首步增加“下载数据模板包”；直接调用既有 `handoverTemplate.exportAll()`，展示10张模板、保存位置和字段参考数量。 | GPT-5.6 Terra，中等推理 | D0 | TC61-TPL-001/002 |
-| B2 | 🔄 GPT-5.6 Sol（高推理；子代理实现，协调者集成复核） | **受控事实导入服务**：为已识别的 02/05/06 等批次类模板增加预览、逐行校验、来源声明、SHA 幂等和事务写入；落现有物料批/生产批次草稿/时间窗/对应关系表。 | GPT-5.6 Sol，高推理 | B1 | TC61-FACT-001～006 |
-| B3 | 🔄 GPT-5.6 Sol（高推理；子代理实现，协调者集成复核） | **批次草稿与幂等契约**：业务批号唯一；同文件重复导入阻断；失败整包回滚；草稿可补正、已确认批次锁定不可静默覆盖。 | GPT-5.6 Sol，高推理 | B2 | TC61-IDEM-001～004 |
-| B4 | 🔄 GPT-5.6 Sol（高推理；子代理后端实现，协调者集成复核） | **批次组装服务补齐**：对齐建议可显式生成/更新生产批次草稿；原料批、过程窗、化验血缘、产品批和质量事件校验后调用既有确认能力。 | GPT-5.6 Sol，高推理 | B2、B3 | TC61-BATCH-001～007 |
+| B2 | ✅ GPT-5.6 Sol（高推理；子代理实现，Claude Opus 5 协调者集成复核 2026-07-30） | **受控事实导入服务**：为已识别的 02/05/06 等批次类模板增加预览、逐行校验、来源声明、SHA 幂等和事务写入；落现有物料批/生产批次草稿/时间窗/对应关系表。 | GPT-5.6 Sol，高推理 | B1 | TC61-FACT-001～006 |
+| B3 | ✅ GPT-5.6 Sol（高推理；子代理实现，Claude Opus 5 协调者集成复核 2026-07-30） | **批次草稿与幂等契约**：业务批号唯一；同文件重复导入阻断；失败整包回滚；草稿可补正、已确认批次锁定不可静默覆盖。 | GPT-5.6 Sol，高推理 | B2 | TC61-IDEM-001～004 |
+| B4 | ✅ GPT-5.6 Sol（高推理；子代理后端实现，Claude Opus 5 协调者集成复核 2026-07-30） | **批次组装服务补齐**：对齐建议可显式生成/更新生产批次草稿；原料批、过程窗、化验血缘、产品批和质量事件校验后调用既有确认能力。 | GPT-5.6 Sol，高推理 | B2、B3 | TC61-BATCH-001～007 |
 | B5 | ⬜ | **大批次流式摄入与查询性能门**：适配器→映射→质量→写库采用有界流/分块，避免完整样本常驻主进程；按批次/回执/时间窗设计覆盖索引与查询计划，建立 50 万行/200 万单元格/多回执百万测点基线。 | GPT-5.6 Sol，超高推理 | B2、B3 | TC61-SCALE-001～010 |
 | B6 | ✅ GPT-5.6 Sol（高推理；协调者安全复核） | **来源档案与作用域映射底座**：建立版本化 source profile，登记来源系统、厂区/装置、工艺、文件名规则、sheet/layout、时区、质量码和单位约定；映射按 profile+process+raw tag 作用域发布，兼容迁移现有全局 exact 映射。 | GPT-5.6 Sol，高推理 | D0 | TC61-SOURCE-001～008 |
-| B7 | 🔄 GPT-5.6 Sol（高推理；子代理实现，协调者安全复核） | **可解释自动映射决策引擎**：按“已审批精确映射→受控模板→规范化位号/字段名/别名+单位量纲+工艺图谱候选”级联；返回 method、reason、evidence、候选和处置级别，只自动应用确定性规则。 | GPT-5.6 Sol，高推理 | B6 | TC61-AUTOMAP-001～010 |
-| B8 | 🔄 GPT-5.6 Sol（超高推理；子代理实现，协调者迁移/安全复核） | **映射版本、审计与安全回灌**：规则变更保留 revision/审批/影响范围，导入回执冻结使用版本；回灌按选定回执执行，同键异值/重复/单位冲突进入例外事实，不再 `INSERT OR IGNORE` 后删除证据。 | GPT-5.6 Sol，超高推理 | B6、B7 | TC61-MAPREV-001～009 |
+| B7 | ✅ GPT-5.6 Sol（高推理；子代理实现，Claude Opus 5 协调者安全复核 2026-07-30） | **可解释自动映射决策引擎**：按“已审批精确映射→受控模板→规范化位号/字段名/别名+单位量纲+工艺图谱候选”级联；返回 method、reason、evidence、候选和处置级别，只自动应用确定性规则。 | GPT-5.6 Sol，高推理 | B6 | TC61-AUTOMAP-001～010 |
+| B8 | ✅ GPT-5.6 Sol（超高推理；子代理实现，Claude Opus 5 协调者迁移/安全复核并修正 v61 2026-07-30） | **映射版本、审计与安全回灌**：规则变更保留 revision/审批/影响范围，导入回执冻结使用版本；回灌按选定回执执行，同键异值/重复/单位冲突进入例外事实，不再 `INSERT OR IGNORE` 后删除证据。 | GPT-5.6 Sol，超高推理 | B6、B7 | TC61-MAPREV-001～009 |
 
 ### Phase 1 · 连续流水线工作台（P0）
 
 | ID | 状态 | 任务 | 负责模型建议 | 依赖 | 完成门 |
 |---|---|---|---|---|---|
-| P1 | ⬜ | **流水线状态聚合器**：按选中的文件导入回执聚合识别、映射、质量、稳态、对齐、批次草稿/确认状态；刷新后从数据库事实恢复。 | GPT-5.6 Sol，高推理 | B2、B4 | TC61-STATE-001～005 |
-| P2 | ⬜ | **原地步骤面板**：六步均在流水线内展开；去除普通流程对 `dg.switchTab(...)` 的依赖；完成一步自动刷新并推进下一步。 | GPT-5.6 Terra，中等推理 | P1 | TC61-PIPE-001～006 |
-| P3 | ⬜ | **例外抽屉**：未映射、质量异常、稳态候选、对齐歧义原地处理；关闭后恢复原导入回执、原步骤和滚动位置。 | GPT-5.6 Terra，中等推理 | P1、P2 | TC61-EXC-001～005 |
-| P4 | ⬜ | **生产批次组装面板**：展示草稿批次卡、来源证据、置信度和阻断项；允许受控修正并人工确认，禁止缺事实强制通过。 | GPT-5.6 Sol，高推理 + Terra UI | B4、P2 | TC61-UIBATCH-001～006 |
-| P5 | ⬜ | **批次列表内嵌**：流水线末步显示“草稿/待确认/已确认”生产批次，支持筛选、详情和继续处理；不再只有“已确认空列表”。 | GPT-5.6 Terra，中等推理 | P4 | TC61-LIST-001～004 |
-| P6 | ⬜ | **普通操作员三步导入面板**：选文件后自动识别来源/模板/工艺/布局并显示“自动处理、需确认、已阻断”摘要；operator 不显示 field_code、scale/offset 和手工表头签名，只处理例外后确认。 | GPT-5.6 Terra，中等推理 | B6、B7、P1、P3 | TC61-EASY-001～009 |
+| P1 | ✅ Claude Sonnet 5（子代理后端实现；Claude Opus 5 协调者集成与复核，2026-07-30） | **流水线状态聚合器**：按选中的文件导入回执聚合识别、映射、质量、稳态、对齐、批次草稿/确认状态；刷新后从数据库事实恢复。 | GPT-5.6 Sol，高推理 | B2、B4 | TC61-STATE-001～005 |
+| P2 | ✅ Claude Sonnet 5（子代理渲染层实现；Claude Opus 5 协调者集成与复核，2026-07-30） | **原地步骤面板**：六步均在流水线内展开；去除普通流程对 `dg.switchTab(...)` 的依赖；完成一步自动刷新并推进下一步。 | GPT-5.6 Terra，中等推理 | P1 | TC61-PIPE-001～006 |
+| P3 | ✅ Claude Opus 5（协调者直接实现，2026-07-30；子代理配额受限） | **例外抽屉**：未映射、质量异常、稳态候选、对齐歧义原地处理；关闭后恢复原导入回执、原步骤和滚动位置。 | GPT-5.6 Terra，中等推理 | P1、P2 | TC61-EXC-001～005 |
+| P4 | ✅ Claude Sonnet 5（子代理渲染层实现；Claude Opus 5 协调者集成、安全与治理门收口，2026-07-30） | **生产批次组装面板**：展示草稿批次卡、来源证据、置信度和阻断项；允许受控修正并人工确认，禁止缺事实强制通过。 | GPT-5.6 Sol，高推理 + Terra UI | B4、P2 | TC61-UIBATCH-001～006 |
+| P5 | ✅ Claude Sonnet 5（子代理渲染层实现；Claude Opus 5 协调者集成与复核，2026-07-30） | **批次列表内嵌**：流水线末步显示“草稿/待确认/已确认”生产批次，支持筛选、详情和继续处理；不再只有“已确认空列表”。 | GPT-5.6 Terra，中等推理 | P4 | TC61-LIST-001～004 |
+| P6 | 🔄 Claude Sonnet 5（子代理渲染层实现；Claude Opus 5 协调者 IPC 接线、集成与安全复核，2026-07-30 开工） | **普通操作员三步导入面板**：选文件后自动识别来源/模板/工艺/布局并显示“自动处理、需确认、已阻断”摘要；operator 不显示 field_code、scale/offset 和手工表头签名，只处理例外后确认。 | GPT-5.6 Terra，中等推理 | B6、B7、P1、P3 | TC61-EASY-001～009 |
 | P7 | ⬜ | **管理员数据源接入配置台**：首次未知来源由 admin 批量复核候选、配置单位换算/图谱绑定、发布 source profile 与映射版本；后续同来源自动复用，支持停用、影响预览和回滚。 | GPT-5.6 Terra，中等推理 + Sol 复核 | B6～B8 | TC61-ONBOARD-001～008 |
 | P8 | ⬜ | **DCS/LIMS 统一例外与规则沉淀**：将 UNMAPPED/AMBIGUOUS/UNIT_CONFLICT/PROCESS_CONFLICT/UNBOUND_FIELD/TEMPLATE_DRIFT/DUPLICATE_CONFLICT 统一进入可恢复队列；DCS 与 LIMS 人工确认均可受控沉淀复用。 | GPT-5.6 Sol，高推理 + Terra UI | B7、B8、P3 | TC61-MAPEXC-001～010 |
 
@@ -194,8 +194,8 @@
 
 | ID | 状态 | 任务 | 负责模型建议 | 依赖 | 完成门 |
 |---|---|---|---|---|---|
-| X1 | 🔄 GPT-5.6 Terra（中等推理；子代理前端实现，协调者安全复核） | **DXF 入口归位**：从只读工具栏移入编辑模式；入口和确认动作双重校验 `_pgEditMode`、管理员角色、许可证与 `graph.edit` token；存在未保存图谱变更时要求先保存或取消。 | GPT-5.6 Terra，中等推理 + Sol 复核 | D0 | TC61-DXF-001～004 |
-| X2 | 🔄 GPT-5.6 Sol（高推理；子代理后端实现，协调者 IPC/安全集成） | **DXF 单事务提交**：前端一次提交候选节点、边和临时 ID 映射；后端解析映射并在一个 SQLite 事务内写入，任一节点/边失败整体回滚，审计记录真实操作者、文件哈希和数量。 | GPT-5.6 Sol，高推理 | X1 | TC61-DXF-005～009 |
+| X1 | ✅ GPT-5.6 Terra（中等推理；子代理前端实现，Claude Opus 5 协调者安全复核 2026-07-30） | **DXF 入口归位**：从只读工具栏移入编辑模式；入口和确认动作双重校验 `_pgEditMode`、管理员角色、许可证与 `graph.edit` token；存在未保存图谱变更时要求先保存或取消。 | GPT-5.6 Terra，中等推理 + Sol 复核 | D0 | TC61-DXF-001～004 |
+| X2 | ✅ GPT-5.6 Sol（高推理；子代理后端实现，Claude Opus 5 协调者 IPC/安全集成 2026-07-30） | **DXF 单事务提交**：前端一次提交候选节点、边和临时 ID 映射；后端解析映射并在一个 SQLite 事务内写入，任一节点/边失败整体回滚，审计记录真实操作者、文件哈希和数量。 | GPT-5.6 Sol，高推理 | X1 | TC61-DXF-005～009 |
 | X3 | ⬜ | **DXF 工艺归属与输入边界**：提交绑定当前 `process_code` 并校验编辑范围；增加 strict schema、节点/边数量、有限坐标、名称长度、枚举、文件句柄/哈希和端点完整性校验。 | GPT-5.6 Sol，高推理 | X2、R3 | TC61-DXF-010～015 |
 | X4 | ⬜ | **DXF 稳定性与交互验收**：同步解析移出 Electron 主线程或采用工作线程；覆盖取消、失败恢复、重复提交、超大/恶意文件、键盘与双语，保证候选预览不破坏原画布。 | GPT-5.6 Sol，高推理 + Terra UI | X3 | TC61-DXF-016～021 |
 
@@ -253,6 +253,67 @@
 - 迁移与回归：迁移 head v59；新库、v58→v59、反向重迁、畸形同名表回滚均覆盖；主回归 `1222/0/29`，B1/B6 专项、IPC 契约、i18n、design lint、docs-truth 和门禁尾链均已通过。
 - 仍待完成：B2～B5、B7/B8 及后续流水线/批次/ML/DXF 项保持 ⬜；当前不得宣称普通操作员已可低干预形成生产批次，或来源自动识别已接入正式导入。
 
+### 2026-07-30 · B2/B3/B4/B7/B8/X1/X2 波次收口（Claude Opus 5 协调者）
+
+- 收口范围：B2、B3、B4、B7、B8、X1、X2 由 🔄 改 ✅。本轮协调者的独立复核集中在 B8 的迁移、类型契约和 IPC 安全面（下列三处缺陷均为本轮实测发现并修复）；B2/B3/B4/X1/X2 的证据是各自专项反例测试与整链门禁，未逐行重审其实现。
+- 接手时工作区的 v61 修正是半成品：迁移已写但类型层未跟进，`tsc` 报 4 处错误。已新增 `MappingReceiptFreezeActor`（仅"导入回执冻结"一条路径允许 `userId` 为 null，管理员写路径继续用严格 `MappingRevisionActor`），同步放开 `FrozenReceiptRow`、`FrozenMappingReceipt` 与审计事件的 actor 类型；`operator_name` 保持 NOT NULL 作为身份底线，IPC 层从登录态注入真实 userId。
+- 本轮修复的三处门禁欠账（均因 v60/v61 落地时未跑完整链而遗留）：
+  1. `mappingRevision:previewImpact/backfillSelectedReceipts/listReceiptsByScope` 入参未过 `parseIpcInput`，违反 `ipc-new-handler-gate` 规则②；已接入边界 schema，651 个 channel 全合规。
+  2. `test/rb-auth-navigation.js` 造 v57 存量库时只反演 v59+v58 就压低 `user_version`，v60/v61 产物残留导致重迁撞 `table source_mapping_revision_governance already exists`；已改为从新到旧逐包反演并加防再犯注释。
+  3. `test/rc-preload-governance.js` 悬空 preload 暴露基线仍是 128，而 B2 的 `handoverTemplate.previewFacts/commitFacts` 已后端先行暴露（→130）；基线抬到 130 并写明 P4/P6 接线后必须降回 128，只降不升。
+  4. `test/v61-b7-historian-runtime-preview.js` 把 electron app 存为 `electronApp`，运行时硬退出有效但静态守卫按 `app.exit(` 文本判定看不见，被判规则 A 缺陷；已改名并注释。
+- 新增覆盖：TC61-MAPREV-010（无登录态冻结记 `operator_user_id=null`、管理员写路径仍拒绝 null、`operatorName` 空白仍拒绝）；B8 测试夹具 DDL 与 v61 对齐。
+- 门禁结果：`npm run verify` 整链退出码 0，主回归 `1228/0/29`；V6.1 专项 B1、B2 6/6、B3 4/4、B4 7/7、B6、B7（含 runtime preview）、B8 10/10 + WIRE 11 项、X1、X2 全通过。`npm run test:ui` 本轮未跑（本波次无渲染层改动，X1 的前端入口沿用上一波已过的 UI 门）。
+- 数据库：迁移 head v61；v61 为 DROP+CREATE 重建，执行前断言回执表 `COUNT(*)=0`，非空则 loud 失败，不静默丢数据；`LATEST_PACK_ARTIFACTS` 与反向演练已登记 v61。
+- 仍待人工确认：B5（大批次流式摄入与性能门）未开工，当前不得宣称 50 万行/百万测点规模已验证；P1～P8、T1/T2、R1～R5、M1～M11、X3/X4、Q1～Q4 未完成，普通操作员仍不能在界面上完整走通"文件→生产批次→任务"。
+
+### 2026-07-30 · P1/P2 连续工作台第一段（Claude 协调者）
+
+- P1：新增 `src/shared/types/pipeline-state.ts`、`src/services/pipeline-state-service.ts`、`src/main/ipc/pipeline.ts`、`test/v61-p1-pipeline-state.js`。`pipeline:getState` 纯只读聚合六步状态，入参过 `parseIpcInput`，登录态即可调用（与既有只读 IPC 同惯例），回执不存在返回 `PIPELINE_RECEIPT_NOT_FOUND`。
+- 关联链复用既有三表 JOIN（`steady_state_windows` → `batch_process_windows` → `production_batches`），协调者已逐列核实列名存在；**未新增迁移、未建平行表**，迁移 head 仍为 v61。
+- 空结果集陷阱已防：回执尚未派生生产批次时质量步强制 `NOT_STARTED`，不把无关批次的未解决事件算到本回执头上；专项对此有独立反例断言。
+- P2：新增 `src/renderer/pages/data-gateway/pipeline-shell.js`（`GwPipelineShell` 命名空间）与 `test/v61-p2-pipeline-inplace.js`；`_dgRenderPipelineTab()` 改为薄壳，六步状态全部来自 `pipeline.getState`，**普通流程不再调用 `dg.switchTab(...)`**，映射/质量/稳态三个既有工具改为接受可选容器参数后原地内嵌，保存成功经 `notifyMutation()` 重取事实并自动推进下一步。
+- 协调者复核修正两处：①子代理写出面向用户的阶段代号「待确认（P4 提供原地确认）」，违反 R2 建立的 `user-facing-task-code-check` 门，已改为「草稿待确认」；②默认回执选择逐条串行 `getState`，回执累积后会打出 N 次 IPC 往返，已加 20 条扫描上界。
+- 按项目负责人 2026-07-30 指示改为分级验证：本波跑 `tsc`+`npm run build`+P1/P2 专项+i18n+design lint+内联 handler+IPC 新 handler 门+退出码普查+preload 治理+`npm run test:ui`，全部通过（UI 冒烟 171.4s、0 失败 0 警告；preload 悬空暴露仍为 130，说明 `pipeline.getState` 已被渲染层真实消费）。**本波未跑完整 `npm run verify`**，按新分级留到 Phase 1 收口时统一执行。
+- 仍待完成：P3 例外抽屉、P4 批次组装面板、P5 批次列表、P6 操作员三步面板、P7 管理员配置台、P8 统一例外队列。P2 已为 P3/P4 预留容器位与回调位（`#psExceptionDrawerSlot-<step>`、`#psBatchAssemblySlot`）。
+- 待验证项：`historian_mapping_exceptions.status` 目前全仓只写 `'OPEN'`，未解决例外数按该值计数；P8 定义终态流转后必须回来复核该查询。
+
+### 2026-07-30 · P3 例外抽屉（Claude Opus 5 协调者直接实现）
+
+- 新增 `src/renderer/pages/data-gateway/pipeline-exception-drawer.js`（`GwExceptionDrawer`）与 `test/v61-p3-exception-drawer.js`；`pipeline-shell.js` 的例外容器位改为真实入口，并新导出 `currentBatchId/currentStep/restoreContext` 三个上下文接口。
+- 抽屉壳**复用既有 `gwDrawer()`**（ui-components.js 已实现 Esc 关闭、focus-trap、关闭后焦点还给触发元素），不重造轮子；P3 只负责四类例外的内容装配与上下文还原。
+- 四类例外均复用既有工具，不新写后端、不新增 IPC：未映射位号→`_dgRenderMappingTab`、质量异常→`_dgRenderQualityTab`、稳态候选→`_dgRenderSteadyTab`、对齐歧义→`_dgPipelineAlignmentPanelHtml`。
+- 关闭还原三要素已实现且被测试锁定：打开前快照回执/展开步骤/`scrollTop`，关闭后先经 `restoreContext` 拨回上下文并重取聚合状态，再用双 `requestAnimationFrame` 还原滚动位置（新 DOM 未就位时直接写 `scrollTop` 会被浏览器截断成 0）。
+- 例外入口只在 `blockedCount + pendingCount > 0` 时出现，计数一律取自 `pipeline:getState`，数值经 `isFinite` 校验；抽屉内不自增自减计数冒充进度，测试对此有独立断言。
+- 专项证据：`node test/v61-p3-exception-drawer.js` 通过，并**故意把"无例外不显示入口"的边界条件改坏，确认 exit 1 后还原**；`npm run build`、i18n（新增 13 条英文词条）、内联 handler 仍为 0、阶段代号检查、design lint、P1 5/5、P2 契约均通过。已登记 `test:v61-p3-exception-drawer` 并接入 `verify:body`。
+- 已知取舍：步骤面板内嵌的既有工具与例外抽屉当前是通往同一工具的两条路径（面板=常规工作区，抽屉=聚焦例外队列）。P8「DCS/LIMS 统一例外队列」应把两者收敛为一条，本轮不提前重构，以免破坏 P2 已通过的契约。
+- 本波同样**未跑完整 `npm run verify`**，按 2026-07-30 分级约定留到 Phase 1 收口统一执行。
+
+### 2026-07-30 · P4 生产批次组装面板
+
+- 新增 `src/renderer/pages/data-gateway/pipeline-batch-assembly.js`（`GwBatchAssembly`）与 `test/v61-p4-batch-assembly-panel.js`；协调者集成 `pipeline-shell.js` 挂载（草稿行「继续组装」按钮 + 默认打开第一个未确认草稿）、`index.html` 脚本行、78 条英文词条与 preload 出口。
+- 确认链路按 PLAN 6.3 落地：每次加载先调**只读** `batchAssembly.preflightConfirm`，把后端结构化 `missing[]` 的 reason/action **逐条渲染成人语**（不 `JSON.stringify` 裸数组）；阻断字段为 `batch_identity`/`material_lot`/`process_window`/`process_window_samples`/`alignment_evidence`/`quality_gate`/`quality_exceptions`，全部由后端 `computeMissing` 派生，面板只透传不自造。
+- 「确认生产批次」仅在 `管理员 && 预检通过 && 非请求中` 时可点；提交时若竞态仍返回 `BATCH_CONFIRM_BLOCKED`，用新 `missing[]` 覆盖展示，**不静默通过**。`updateDraft` 一律回传批次卡的 `expectedUpdatedAt`，遇 `BATCH_ASSEMBLY_STALE` 只提示刷新重试，不重试、不覆盖。所有写操作在请求中锁内，并在动作处理器内二次校验管理员身份作纵深防御；无 force/ignoreMissing 之类绕过入口。
+- **协调者独立复核发现并修复一处治理漏洞（存量，非本任务引入）**：`scripts/design-lint.js` 用扁平 `readdirSync` 收集 `pages/*.js`，**不递归子目录**，导致 V6.1 P2 起拆分到 `pages/data-gateway/` 的 3 个新模块整体逃出该门（未转义插值、硬编码颜色、裸 px 字号、`toFixed` 冒充精度全不检查）。已改为递归；改完立即抓到 P4 模块 2 处硬编码 `toFixed(2)`，已改为走 `formatQuantityValue()` 纯函数（置信度是 0~1 内部评分、不是字典物理量，故不套 `formatQuantity(fieldCode, ...)`）。`inline-handler-census.js` 本来就递归，未受影响。
+- IPC 治理契约同步收口：`batchAssembly:createDraft/updateDraft/preflightConfirm/confirm` 与 `batchLineage:card` 已有真实渲染层消费者，5 项从 `BACKEND_ONLY_ALLOWLIST` 摘除，`rc-preload-governance.js` 的 `removed` 断言同步更新；悬空暴露计数仍为 130（未因 P4 上升），剩余两项是 B2 的 `handoverTemplate.previewFacts/commitFacts`，其消费者是 P6，届时须降回 128。
+- 专项证据：P4 专项通过并经"改坏断言→exit 1→改回"验证；`npm run build`、i18n（新增 78 条）、design lint（递归后）、阶段代号检查、内联 handler 仍 0、IPC 新 handler 门 652 channel、preload 治理、P1 5/5、P2/P3 契约、docs-truth 均通过。
+- **待 R3/R4 处理的角色问题（重要）**：`batch-assembly.ts` 的写操作要求 `requireAdmin()` + `graph.edit` token，因此 **operator 走到批次组装这一步只能查看批次卡与阻断项，无法补正事实或确认批次**，必须等管理员介入。这与裁定 17「operator 主流程可达」存在实质张力，不是渲染层能绕开的；R3/R4 必须明确该确认动作的授权模型（是否为 operator 开放受限确认、或明确定义为人工交接点）。
+- 其他已知取舍：原料批/化验血缘/产品批当前是**已知实体 ID 文本输入**而非下拉选择（缺检索型 IPC），后端对未知 ID 直接阻断、不静默造实体，但违反「能选择就不让输入」公约精神，建议 P7/P8 补轻量检索接口后升级为选择控件；`alignmentMethod` 沿用当前值回填，未开放更换（现有唯一枚举值为 `production_day_and_lag_window`）。
+- 本波同样未跑完整 `npm run verify`，按分级约定留到 Phase 1 收口统一执行。
+
+### 2026-07-30 · P5 批次列表内嵌
+
+- 新增 `src/renderer/pages/data-gateway/pipeline-batch-list.js`（`GwBatchList`）与 `test/v61-p5-batch-list.js`；协调者集成末步面板挂载、`index.html` 脚本行、21 条英文词条与测试注册。
+- 状态分组用**源码核实过的真实枚举** `draft`/`ready_for_confirmation`/`confirmed`（`batch-assembly-service.ts:300`、`batch-lineage-service.ts:76`；协调者另核 `handover-batch-ingestion-repository.ts` 三处 `status IN (...)` 与之一致）。未知取值归入「其他（原值）」并原样显示，不吞。任务标题里的"草稿/待确认/已确认"是产品说法，不等于数据库枚举。
+- F-07「已确认批次列表永久为空」已解决：两种空态文案与动作明确区分——数据库层面无批次 → 引导先完成导入与稳态识别、**不给**"清除筛选"；筛选后为空 → 报出总条数并提供"清除筛选"。测试对两条文案不相等有独立断言。
+- 支持状态/工艺/批号关键字筛选（纯前端过滤已拉取列表，不新增 IPC）、行内详情（消费既有 `batchLineage.card`，证据摘要人语呈现、无裸 JSON）、未确认批次「继续处理」直接挂载 P4 的 `GwBatchAssembly`；已确认批次不显示该入口。
+- **协调者改了子代理的挂载方案**：它建议挂在 `_paint()` 全局位置，那样前五步展开时页面底部会长期挂一份三态全量列表，与本步"本回执关联批次"表重复。改为只挂在末步面板内（`#psBatchListSlot`），符合任务原文"流水线末步显示"。
+- 如实保留的局限：后端 `batchLineage.list()` 硬编码 `LIMIT 500`，工艺筛选下拉的选项取自这 500 条内的 distinct `process_code`，某工艺批次全部落在 500 条之外时不会出现在下拉中。界面已如实提示"最多显示最近 500 条"，不在渲染层假装全量。
+- 专项证据：P5 专项通过并经"改坏断言→exit 1→改回"验证（改坏点：去掉 `status !== 'confirmed'` 排除后，已确认批次冒出"继续处理"入口即判红）；`npm run build`、i18n、design lint（递归后）、阶段代号、内联 handler 仍 0、IPC 门 652、preload 治理、P2/P3/P4 契约全过；`npm run test:ui` 245.0s、0 失败 0 警告。
+- 本波未跑完整 `npm run verify`，按分级约定留到 Phase 1 收口统一执行。
+
 ## 八、当前结论
 
-V6.1 已完成第一实施波 B1/B6：交接模板出口可达，版本化来源档案与作用域 exact 映射底座已落地。B7 尚未把服务端受控文件解析接入来源匹配，B2～T2 事实链也未完成；现有系统仍不能通过普通用户界面完整形成生产批次事实并用于生产任务创建。
+V6.1 已完成 Phase 0 的 B1、B2、B3、B4、B6、B7、B8 与 Phase 4 的 X1、X2：受控事实导入、批次草稿幂等、批次组装、来源档案、可解释自动映射、映射版本冻结与安全回灌，以及 DXF 编辑模式入口与单事务提交，均有专项反例测试并通过整链门禁。
+
+尚未完成：B5（大批次流式摄入与性能门）、整个 Phase 1 连续流水线工作台（P1～P8）、Phase 2 任务与权限（T1/T2、R1/R3/R4/R5，R2 仅完成文案子项）、Phase 3 批次感知 ML（M1～M11）、X3/X4 与 Phase 5 交付门（Q1～Q4）。因此现有系统仍不能通过普通用户界面完整形成生产批次事实并用于生产任务创建；后端能力已具备，前端连续工作台是下一个阻断面。

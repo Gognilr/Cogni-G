@@ -7898,6 +7898,8 @@ app.whenReady().then(async () => {
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      61: { drop: mig.V61_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('historian_import_mapping_receipts') WHERE name='operator_user_id' AND \"notnull\"=0" },
       60: { drop: mig.V60_REVERSE_SQL,
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_import_mapping_receipts'" },
       59: { drop: mig.V59_REVERSE_SQL,

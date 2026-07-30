@@ -28,6 +28,19 @@ export interface MappingRevisionActor {
   operatorName: string;
 }
 
+/**
+ * 导入冻结专用 actor：`userId` 可为 null。
+ *
+ * 只有「导入回执冻结」这一条路径允许无登录态 —— 服务层直连调用（脚本、回归、离线工具）
+ * 没有 currentUser，而 v61 已把 `operator_user_id` 放开为可空、身份底线交给
+ * NOT NULL 的 `operator_name`。影响预览、规则发布、安全回灌等管理员写操作继续使用
+ * 严格的 `MappingRevisionActor`，不得因为这里放开就一并放松。
+ */
+export interface MappingReceiptFreezeActor {
+  userId: number | null;
+  operatorName: string;
+}
+
 export interface MappingRevisionGovernanceInput {
   change_summary: string;
   approval_reason: string;
@@ -135,7 +148,8 @@ export interface FrozenMappingReceipt {
   blocked_count: number;
   rule_approved_by_user_id: number | null;
   rule_approved_by_name: string | null;
-  operator_user_id: number;
+  /** v61：可空。无登录态的服务层直连导入记 null，身份底线由 operator_name 承担。 */
+  operator_user_id: number | null;
   operator_name: string;
   frozen_at: string;
   idempotent: boolean;
@@ -170,7 +184,8 @@ export interface MappingRevisionAuditEvent {
     | 'MAPPING_BACKFILL_COMPLETED';
   targetType: 'historian_import_receipt' | 'mapping_backfill_operation';
   targetId: string;
-  actor: MappingRevisionActor;
+  /** 冻结路径的 userId 可为 null（见 MappingReceiptFreezeActor）；审计以 operatorName 为身份底线。 */
+  actor: MappingReceiptFreezeActor;
   detail: Record<string, unknown>;
 }
 

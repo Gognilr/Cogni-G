@@ -9,7 +9,9 @@
  * 记 file_sha256 与行数）。
  */
 import { ipcMain, dialog } from 'electron';
+import { z } from 'zod';
 import { IpcContext } from '../ipc-context';
+import { parseIpcInput } from '../ipc-policy';
 import { historianImportService } from '../../services/historian-import-service';
 import type { ImportOptions, SteadyWindowOptions } from '../../services/historian-import-service';
 import { supportedExtensions } from '../../services/file-adapters';
@@ -61,10 +63,34 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     return ipcOk(result.filePaths[0]);
   });
 
-  ipcMain.handle('historian:previewFile', async (_event, filePath: string, opts?: { adapterKind?: 'csv' | 'excel' | 'json'; sheet?: string | number }) => {
+  /**
+   * V6.1 P6：透传 `automaticMapping` 受控选择上下文，让操作员面板能拿到服务端算出的
+   * 映射决策计划（自动处理 / 需确认 / 已阻断 三类计数与逐项理由）。
+   *
+   * 安全边界：这里只接受**服务端可自行核验**的选择上下文（工艺、来源系统、厂区、装置、布局），
+   * 表头指纹、模板命中和字段映射一律由服务端从文件本体重新计算。B6 完成记录里
+   * "不向 renderer 暴露由前端自报文件指纹的 matchPreview" 针对的是前端自报指纹的接口，
+   * 与本入参无关；前端在此报不了指纹，也报不了映射结论。
+   */
+  const PreviewAutomaticMapping = z.object({
+    processCode: z.string().trim().min(1).max(64),
+    layout: z.enum(['wide', 'long']).optional(),
+    sourceSystemCode: z.string().trim().min(1).max(64).optional(),
+    plantCode: z.string().trim().min(1).max(64).nullable().optional(),
+    unitCode: z.string().trim().min(1).max(64).nullable().optional(),
+  });
+  const PreviewOpts = z.object({
+    adapterKind: z.enum(['csv', 'excel', 'json']).optional(),
+    sheet: z.union([z.string().trim().min(1).max(256), z.number().int().min(0).max(4096)]).optional(),
+    automaticMapping: PreviewAutomaticMapping.optional(),
+  }).optional();
+
+  ipcMain.handle('historian:previewFile', async (_event, filePath: string, opts?: unknown) => {
     if (!filePath || typeof filePath !== 'string') return ipcErr('INVALID_PARAM', 'filePath 不能为空');
+    const parsed = parseIpcInput(PreviewOpts, opts);
+    if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk(await historianImportService.previewFile(filePath, opts));
+      return ipcOk(await historianImportService.previewFile(filePath, parsed.data));
     } catch (e) {
       return ipcErr('PREVIEW_FAILED', (e as Error).message);
     }
@@ -81,9 +107,13 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     try {
       // G1 来源声明：声明人一律服务端权威（当前登录用户），渲染进程传入不作数；
       // 声明时间可由前端给（现场补录旧文件的场景），缺省为当前时间。
+      // V6.1 B8：映射版本冻结的操作者 userId 一律服务端权威取自登录态，
+      // 渲染进程传入不作数（与 operatorName / sourceDeclaredBy 同口径）。
+      const importActor = (() => { try { return _ctx.currentUser(); } catch { return null; } })();
       const report = await historianImportService.importFile({
         ...opts,
         operatorName: actorName(),
+        operatorUserId: importActor?.id ?? undefined,
         sourceDeclaredBy: actorName(),
         sourceDeclaredAt: opts.sourceDeclaredAt ?? null,
       });

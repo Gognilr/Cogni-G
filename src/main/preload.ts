@@ -233,10 +233,17 @@ contextBridge.exposeInMainWorld('api', {
     commitDxfImport: (payload: unknown, capabilityToken?: string) => ipcRenderer.invoke('blueprint:commitDxfImport', payload, capabilityToken),
   },
   // ── P0-B1：历史数据离线文件导入网关 ─────────────────────────────────────
+  // V6.1 P1：导入流水线六步状态只读聚合。进度全部由数据库事实派生，
+  // 渲染层不得再用会话态变量自算 done/attention（list.md 第三节裁定第 7 条）。
+  pipeline: {
+    getState:          (batchId: number)                                        => ipcRenderer.invoke('pipeline:getState', { batchId }),
+  },
   historian: {
     pickFile:          ()                                                       => ipcRenderer.invoke('historian:pickFile'),
     pickMappingCsv:    ()                                                       => ipcRenderer.invoke('historian:pickMappingCsv'),
-    previewFile:       (filePath: string)                                       => ipcRenderer.invoke('historian:previewFile', filePath),
+    // V6.1 P6：opts 可带 automaticMapping 受控选择上下文（工艺/来源/厂区/装置/布局），
+    // 服务端据此返回映射决策计划；表头指纹与映射结论一律服务端计算，前端报不了。
+    previewFile:       (filePath: string, opts?: unknown)                       => ipcRenderer.invoke('historian:previewFile', filePath, opts),
     importFile:        (opts: unknown, token?: string)                          => ipcRenderer.invoke('historian:importFile', opts, token),
     reprocessUnmapped: (batchId: number | undefined, token?: string)            => ipcRenderer.invoke('historian:reprocessUnmapped', batchId, token),
     listBatches:       ()                                                       => ipcRenderer.invoke('historian:listBatches'),
@@ -473,8 +480,18 @@ contextBridge.exposeInMainWorld('api', {
   },
   batchLineage: {
     list: (processCode?: string) => ipcRenderer.invoke('batchLineage:list', processCode),
+    // V6.1 P4：批次卡（来源证据、置信度、阻断项）由生产批次组装面板消费，不再是 backend-only。
+    card: (batchId: string) => ipcRenderer.invoke('batchLineage:card', batchId),
     confirm: (input: unknown, token: string) => ipcRenderer.invoke('batchLineage:confirm', input, token),
     bindQualityEvents: (batchId: string, eventIds: string[], token: string) => ipcRenderer.invoke('batchLineage:bindQualityEvents', batchId, eventIds, token),
+  },
+  // V6.1 P4：批次草稿组装写入口。createDraft/updateDraft/confirm 均需 Capability Token；
+  // preflightConfirm 是只读预检，用于在确认前列出阻断项。
+  batchAssembly: {
+    createDraft: (input: unknown, token: string) => ipcRenderer.invoke('batchAssembly:createDraft', input, token),
+    updateDraft: (input: unknown, token: string) => ipcRenderer.invoke('batchAssembly:updateDraft', input, token),
+    preflightConfirm: (batchId: string) => ipcRenderer.invoke('batchAssembly:preflightConfirm', batchId),
+    confirm: (input: unknown, token: string) => ipcRenderer.invoke('batchAssembly:confirm', input, token),
   },
   rulecheck: {
     checkMLOutput: (taskId: number, mlPrediction: unknown) => ipcRenderer.invoke('rule:checkMLOutput', taskId, mlPrediction),

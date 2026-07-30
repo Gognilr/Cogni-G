@@ -59,7 +59,7 @@ import type { AutomaticMappingPlan } from '../shared/types/automatic-mapping';
 // V6.1 B8：正式导入路径的映射版本冻结（接线；服务本身不在本文件重写）
 import { MappingRevisionRepository } from '../repositories/mapping-revision-repository';
 import { MappingRevisionService, MappingRevisionServiceError } from './mapping-revision-service';
-import type { MappingRevisionActor, MappingRevisionAuditSink } from '../shared/types/mapping-revision';
+import type { MappingReceiptFreezeActor, MappingRevisionAuditSink } from '../shared/types/mapping-revision';
 import { auditRepository } from '../repositories/audit-repository';
 
 // 历史调用点/测试沿用本模块导出的两个纯工具，实现已迁至 file-adapters/shared（唯一实现）
@@ -133,8 +133,9 @@ export interface ImportOptions {
    * ② 导入成功后在同一事务内调用 mappingRevisionService.freezeImportReceipt() 冻结回执。
    */
   mappingPlan?: AutomaticMappingPlan | null;
-  /** V6.1 B8：冻结回执 / 幂等 key 的操作者数据库主键。IPC 边界必须传当前登录用户 id；
-   *  提供 mappingPlan 但缺失合法 operatorUserId 时导入将阻断（不允许匿名冻结事实）。 */
+  /** V6.1 B8：冻结回执的操作者数据库主键。IPC 边界一律从当前登录用户注入；
+   *  服务层直连调用（脚本、回归、离线工具）无登录态时留空，回执记 operator_user_id=null，
+   *  身份底线由 NOT NULL 的 operator_name 承担（v61 已把该列放开为可空）。 */
   operatorUserId?: number;
 }
 
@@ -803,12 +804,16 @@ export class HistorianImportService {
         sourceDeclaredAt: declaration.declaredAt,
       }, db);
 
-      const actorUserId = opts.operatorUserId;
-      if (!Number.isInteger(actorUserId) || (actorUserId as number) <= 0) {
-        throw new Error('V6.1 B8：导入必须提供合法的操作者用户 id（operatorUserId）才能冻结映射版本事实');
-      }
-      const actor: MappingRevisionActor = {
-        userId: actorUserId as number,
+      // 操作者身份底线是 operator_name（本仓一直以名字追踪导入人，且 NOT NULL）。
+      // userId 是更强的锚点，但只有 IPC 层才拿得到 currentUser；服务层直连调用
+      // （脚本、回归、离线工具）没有登录态，此时记 null —— 不用 0 / -1 这类
+      // 含义不明的哨兵冒充真实用户。v61 已把该列放开为可空。
+      const rawActorUserId = opts.operatorUserId;
+      const actorUserId = Number.isInteger(rawActorUserId) && (rawActorUserId as number) > 0
+        ? (rawActorUserId as number)
+        : null;
+      const actor: MappingReceiptFreezeActor = {
+        userId: actorUserId,
         operatorName: opts.operatorName ?? declaration.declaredBy,
       };
       // 幂等 key 与文件内容一一对应：同 sha 的文件已在上面被 dup 判重拦截，
@@ -995,6 +1000,11 @@ export class HistorianImportService {
       deletedSamples = db.prepare('DELETE FROM historian_samples WHERE batch_id = ?').run(batchId).changes;
       db.prepare('DELETE FROM historian_unmapped_rows WHERE batch_id = ?').run(batchId);
       db.prepare("DELETE FROM steady_state_windows WHERE batch_id = ? AND status = 'candidate'").run(batchId);
+      // V6.1 B8：冻结回执以外键指向本回执，且导入现在一律冻结，
+      // 因此必须在删父行之前回收，否则 deleteBatch 必然撞 FOREIGN KEY constraint。
+      // 注：historian_mapping_exceptions.import_batch_id 刻意无外键（例外事实需在
+      // 回执撤销后仍可追溯），故不在此清理。
+      db.prepare('DELETE FROM historian_import_mapping_receipts WHERE batch_id = ?').run(batchId);
       db.prepare('DELETE FROM historian_import_batches WHERE batch_id = ?').run(batchId);
     })();
     return { deletedSamples, deletedLineage };

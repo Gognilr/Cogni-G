@@ -24,15 +24,19 @@
  * 事实虽然落库仍等于对外不可见，违背本次扩 schema 的初衷（上游失效要能传播到它）。
  */
 import { ipcMain } from 'electron';
+import { z } from 'zod';
 import { IpcContext } from '../ipc-context';
 import { capabilityManager } from '../ipc-capabilities';
 import { getDatabase } from '../database';
+import { parseIpcInput } from '../ipc-policy';
 import { ipcErr, ipcOk, type IpcResult } from '../ipc-result';
 import { auditRepository } from '../../repositories/audit-repository';
 import { MappingRevisionRepository } from '../../repositories/mapping-revision-repository';
 import {
+  BackfillSelectedReceiptsSchema,
   MappingRevisionService,
   MappingRevisionServiceError,
+  PreviewMappingRevisionImpactSchema,
 } from '../../services/mapping-revision-service';
 import type {
   MappingRevisionActor,
@@ -81,6 +85,16 @@ function requireBackfillWriteToken(ctx: IpcContext, capabilityToken?: string): I
   }
 }
 
+/**
+ * IPC 边界 schema：与服务内部的 zod 校验是两道独立门，不是重复劳动。
+ * 服务可被脚本/回归直连调用，IPC 必须在跨进程边界先拒绝畸形入参
+ * （`ipc-new-handler-gate` 规则②硬要求 parseIpcInput）。
+ */
+const ListReceiptsByScopeSchema = z.tuple([
+  z.enum(['SCOPED', 'LEGACY_UNSCOPED']),
+  z.number().int().positive().max(5_000).optional(),
+]);
+
 export function registerMappingRevisionHandlers(ctx: IpcContext): void {
   // ── 影响预览（只读，管理员）───────────────────────────────────────────────
   ipcMain.handle('mappingRevision:previewImpact', (_event, raw: unknown) => {
@@ -89,8 +103,10 @@ export function registerMappingRevisionHandlers(ctx: IpcContext): void {
     } catch (error) {
       return ipcErr('UNAUTHORIZED', (error as Error).message);
     }
+    const parsed = parseIpcInput(PreviewMappingRevisionImpactSchema, raw);
+    if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk(service().previewRevisionImpact(raw));
+      return ipcOk(service().previewRevisionImpact(parsed.data));
     } catch (error) {
       return mappingRevisionError(error, 'MAPPING_REVISION_PREVIEW_FAILED');
     }
@@ -102,8 +118,10 @@ export function registerMappingRevisionHandlers(ctx: IpcContext): void {
     (_event, raw: unknown, capabilityToken?: string) => {
       const auth = requireBackfillWriteToken(ctx, capabilityToken);
       if (auth) return auth;
+      const parsed = parseIpcInput(BackfillSelectedReceiptsSchema, raw);
+      if (!parsed.ok) return parsed.result;
       try {
-        return ipcOk(service().backfillSelectedReceipts(raw, actor(ctx)));
+        return ipcOk(service().backfillSelectedReceipts(parsed.data, actor(ctx)));
       } catch (error) {
         return mappingRevisionError(error, 'MAPPING_REVISION_BACKFILL_FAILED');
       }
@@ -119,12 +137,14 @@ export function registerMappingRevisionHandlers(ctx: IpcContext): void {
     } catch (error) {
       return ipcErr('UNAUTHORIZED', (error as Error).message);
     }
-    if (scope !== 'SCOPED' && scope !== 'LEGACY_UNSCOPED') {
-      return ipcErr('MAPPING_REVISION_SCOPE_INVALID', 'scope 必须是 SCOPED 或 LEGACY_UNSCOPED');
+    const parsed = parseIpcInput(ListReceiptsByScopeSchema, [scope, limit ?? undefined]);
+    if (!parsed.ok) {
+      // 保留原有稳定错误码：前端按码判断，不解析中文。
+      return ipcErr('MAPPING_REVISION_SCOPE_INVALID', 'scope 必须是 SCOPED 或 LEGACY_UNSCOPED，limit 必须是正整数');
     }
-    const parsedLimit = typeof limit === 'number' && Number.isInteger(limit) && limit > 0 ? limit : undefined;
+    const [scopeValue, parsedLimit] = parsed.data;
     try {
-      return ipcOk(service().listReceiptsByScope(scope, parsedLimit));
+      return ipcOk(service().listReceiptsByScope(scopeValue, parsedLimit));
     } catch (error) {
       return mappingRevisionError(error, 'MAPPING_REVISION_LIST_FAILED');
     }

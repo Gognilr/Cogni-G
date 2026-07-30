@@ -68,7 +68,8 @@ export interface FrozenReceiptRow {
   blocked_count: number;
   rule_approved_by_user_id: number | null;
   rule_approved_by_name: string | null;
-  operator_user_id: number;
+  /** v61：可空。无登录态的服务层直连导入记 null；operator_name 仍为 NOT NULL。 */
+  operator_user_id: number | null;
   operator_name: string;
   frozen_at: string;
 }

@@ -33,38 +33,6 @@ const BACKEND_ONLY_ALLOWLIST = Object.freeze([
     owner: 'R-C-preload-governance',
     reviewDate: '2026-10-28',
   },
-  {
-    channel: 'batchLineage:card',
-    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
-    owner: 'R-C-preload-governance',
-    reviewDate: '2026-10-28',
-  },
-  // V6.1 B4：批次组装服务端已交付（TC61-BATCH-001~007 通过），preload 出口与 renderer 消费者
-  // 由 P4「生产批次组装面板」一并交付。本豁免只声明"后端就绪"，不得据此宣称功能对用户可达。
-  {
-    channel: 'batchAssembly:createDraft',
-    reason: 'V6.1 B4 backend is delivered; the preload exposure and renderer consumer ship with V6.1 P4 (batch assembly panel).',
-    owner: 'V6.1-P4-batch-assembly-panel',
-    reviewDate: '2026-10-28',
-  },
-  {
-    channel: 'batchAssembly:updateDraft',
-    reason: 'V6.1 B4 backend is delivered; the preload exposure and renderer consumer ship with V6.1 P4 (batch assembly panel).',
-    owner: 'V6.1-P4-batch-assembly-panel',
-    reviewDate: '2026-10-28',
-  },
-  {
-    channel: 'batchAssembly:preflightConfirm',
-    reason: 'V6.1 B4 backend is delivered; the preload exposure and renderer consumer ship with V6.1 P4 (batch assembly panel).',
-    owner: 'V6.1-P4-batch-assembly-panel',
-    reviewDate: '2026-10-28',
-  },
-  {
-    channel: 'batchAssembly:confirm',
-    reason: 'V6.1 B4 backend is delivered; the preload exposure and renderer consumer ship with V6.1 P4 (batch assembly panel).',
-    owner: 'V6.1-P4-batch-assembly-panel',
-    reviewDate: '2026-10-28',
-  },
   // V6.1 B8：映射版本影响预览/安全回灌服务端已交付（v60 迁移 + TC61-MAPREV-001~009 + 导入冻结接线），
   // 管理员界面出口由 P7「管理员数据源接入配置台」交付。本豁免只声明后端就绪，不代表功能对用户可达。
   {

@@ -31,10 +31,21 @@ const MAX = (function () {
   return m ? parseInt(m.split('=')[1], 10) : null;
 })();
 
+// ⚠ 必须递归子目录：V6.1 P2 起渲染层按模块拆到 pages/data-gateway/ 等子目录，
+// 扁平 readdirSync 会让这些新模块整体逃出本门（未转义插值/硬编码颜色/裸 px 全不检查）。
+// 2026-07-30 发现该漏洞时 pages/data-gateway/ 下已有 3 个模块处于未扫描状态。
 function listJs(dir) {
-  return fs.readdirSync(dir)
-    .filter(f => f.endsWith('.js'))
-    .map(f => path.join(dir, f));
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules' || entry.name === 'dist') continue;
+      out.push(...listJs(abs));
+    } else if (entry.name.endsWith('.js')) {
+      out.push(abs);
+    }
+  }
+  return out;
 }
 
 const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [], inlineEventInterp: [], inlineEventInterpByFile: {}, dynamicInlineHandler: [], gwTagShortClass: [], rgbaLiteralByFile: {}, toFixedLiteralByFile: {} };

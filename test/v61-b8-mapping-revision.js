@@ -200,7 +200,7 @@ const DDL = `
     blocked_count INTEGER NOT NULL,
     rule_approved_by_user_id INTEGER,
     rule_approved_by_name TEXT,
-    operator_user_id INTEGER NOT NULL,
+    operator_user_id INTEGER,
     operator_name TEXT NOT NULL,
     frozen_at TEXT NOT NULL,
     CHECK(
@@ -576,6 +576,31 @@ function insertBatch(db, id, suffix) {
     WHERE action_code='MAPPING_BACKFILL_COMPLETED'`).get().n, 1);
   console.log('  ✓ TC61-MAPREV-009 回灌幂等回执、同步审计与失败回滚');
 
+  // v61：无登录态的服务层直连导入（脚本、回归、离线工具）冻结时记 operator_user_id=null，
+  // 身份底线由 NOT NULL 的 operator_name 承担；管理员写路径不得因此放松。
+  insertBatch(db, 4, '4');
+  const anonymousFrozen = mappingService.freezeImportReceipt({
+    idempotency_key: 'maprev-freeze-receipt-anonymous',
+    batch_id: 4,
+    mapping_plan: plan(2, [applied('T1', 2)]),
+  }, { userId: null, operatorName: '离线导入脚本' });
+  assert.strictEqual(anonymousFrozen.operator_user_id, null);
+  assert.strictEqual(anonymousFrozen.operator_name, '离线导入脚本');
+  assert.strictEqual(repository.getFrozenReceipt(4).operator_user_id, null);
+  expectCode('MAPREV_INPUT_INVALID', () => mappingService.backfillSelectedReceipts({
+    idempotency_key: 'maprev-backfill-anonymous',
+    profile_id: PROFILE_ID,
+    profile_version: 1,
+    mapping_revision: 2,
+    selected_receipt_ids: [1],
+  }, { userId: null, operatorName: '离线导入脚本' }));
+  expectCode('MAPREV_INPUT_INVALID', () => mappingService.freezeImportReceipt({
+    idempotency_key: 'maprev-freeze-receipt-noname',
+    batch_id: 4,
+    mapping_plan: plan(2, [applied('T1', 2)]),
+  }, { userId: null, operatorName: '   ' }));
+  console.log('  ✓ TC61-MAPREV-010 无登录态导入冻结记 null 用户，管理员写与操作者名底线不放松');
+
   db.close();
-  console.log('V6.1 B8 mapping revision tests passed (9/9).');
+  console.log('V6.1 B8 mapping revision tests passed (10/10).');
 })();
