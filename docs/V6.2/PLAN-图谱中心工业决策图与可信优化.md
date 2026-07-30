@@ -79,6 +79,8 @@ V6.2 的核心产品不是“更大的图”，而是下面这条可验证链：
 
 此外 `valuesForTask()`（`:6-11`）只读 `task_process_metric_values`/`task_raw_material_metric_values`/`task_product_result_values`，未读 `task_stage_result_values`（`src/main/db-schema.ts:165`）；批次内任务取 `ORDER BY updated_at DESC LIMIT 1`（`:27`）、黄金取 `ORDER BY pinned_at DESC LIMIT 1`（`:30`），均属“取最新”而非权威事实。
 
+> **2026-07-30 修复注记**：上述第 2、3 条与阶段结果值漏读已按 `list.md` §九 即办项修复——边经两端点节点推导工艺过滤、`reconciliation_residual` 改名 `reconciliation_adjustment`、`valuesForTask()` 补读 `task_stage_result_values`，并随附反向测试（明细见 `list.md` §十一）。第 1 条跨字段均值、第 4 条 NULL `process_code` 遗留节点与批次/黄金“取最新”口径仍属 I1 范围，本节其余裁定不变。
+
 **裁定**：删除跨字段原值均值。节点只显示明确选定的主指标，或按 MV/CV/QV/状态槽分开展示；比较统一使用逐字段标准化偏差，不能再把多个量纲压成一个“节点均值”。
 
 > 上述第 1～3 项和阶段结果值漏读**不依赖 V6.1 任何任务，也不依赖 V6.2 激活门**，且该服务唯一消费者是 `src/main/ipc/graph.ts:578`，影响面极小。已登记为 `list.md` §九 即办项，建议不等 V6.2 就修。

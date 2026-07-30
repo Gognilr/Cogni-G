@@ -242,18 +242,18 @@ V6.1 事实/ACL/特征/外发闭环
 
 ## 九、不等激活的即办项（present-tense 缺陷）
 
-以下四项是 `src/services/graph-data-overlay-service.ts` 当前源码的**现存缺陷**，不依赖 V6.1 任何任务，也不依赖 V6.2 激活门。把它们压在 I1 的大包里等 V6.2 意味着继续带病运行数年。该文件唯一消费者是 `src/main/ipc/graph.ts:578`，改动影响面极小。
+以下四项是本文件登记时 `src/services/graph-data-overlay-service.ts` 的**现存缺陷**，不依赖 V6.1 任何任务，也不依赖 V6.2 激活门。把它们压在 I1 的大包里等 V6.2 意味着继续带病运行数年。该文件唯一消费者是 `src/main/ipc/graph.ts:578`，改动影响面极小。第 1～3 项已于 2026-07-30 修复并随附反向测试，第 4 项仍存。
 
 建议由项目负责人裁定：作为 V6.1 的补丁项就地修复，或独立小版本发布。**本文件只登记事实，不占任务状态。**
 
-| # | 缺陷 | 源码位置 | 现象 | 修复代价 |
-|---|---|---|---|---|
-| 1 | 边查询无工艺过滤 | `graph-data-overlay-service.ts:35` | `SELECT ... FROM cp_graph_edges WHERE is_active=1` 没有 `process_code` 条件，当前工艺的叠加会显示其他工艺的边——跨工艺数据泄漏到 UI | 一行 WHERE，需确认 `cp_graph_edges` 的工艺列名 |
-| 2 | `reconciliation_residual` 名不符实 | 同文件 `:13-21`、`:39` | 返回字段名叫 residual，实际取的是 `adjustments[i]` 或 `reconciled-raw`，即**协调调整量**。下游 UI 与外发上下文会把调整量当残差解读 | 改名为 `reconciliation_adjustment`；正式残差另引 `reconciliation_runs.residuals_json` |
-| 3 | 漏读阶段结果值 | 同文件 `:6-11` | `valuesForTask()` 只读 `task_process_metric_values`/`task_raw_material_metric_values`/`task_product_result_values`，未读 `task_stage_result_values`（`src/main/db-schema.ts:165`），阶段结果值在叠加中永久不可见 | 加一段 UNION ALL |
-| 4 | 遗留节点跨工艺可见 | 同文件 `:34` | `(n.process_code=? OR n.process_code IS NULL)` —— `process_code` 是后期 `ALTER TABLE` 加的（`db-migrations.ts:4468`），未回填的遗留节点 `process_code` 为 NULL，因此**出现在每一个工艺的叠加里** | **不是改 WHERE 就完**：需先裁定 NULL 节点是"未回填遗留"还是"跨工艺公用"，再决定回填还是显式标记。此项须并入 I1 |
+| # | 缺陷 | 源码位置（修复前） | 现象 | 修复代价 | 状态 |
+|---|---|---|---|---|---|
+| 1 | 边查询无工艺过滤 | `graph-data-overlay-service.ts` 原 `:35` | `SELECT ... FROM cp_graph_edges WHERE is_active=1` 没有 `process_code` 条件，当前工艺的叠加会显示其他工艺的边——跨工艺数据泄漏到 UI | 一行 WHERE，需确认 `cp_graph_edges` 的工艺列名 | ✅ 2026-07-30 已修复（核实边表本无 `process_code` 列，改为经两端点节点推导工艺、双端 `EXISTS` 过滤；反向测试：OTHER 工艺边不进入叠加） |
+| 2 | `reconciliation_residual` 名不符实 | 同文件原 `:13-21`、`:39` | 返回字段名叫 residual，实际取的是 `adjustments[i]` 或 `reconciled-raw`，即**协调调整量**。下游 UI 与外发上下文会把调整量当残差解读 | 改名为 `reconciliation_adjustment`；正式残差另引 `reconciliation_runs.residuals_json` | ✅ 2026-07-30 已修复（改名 `reconciliation_adjustment`，渲染层消费点与英文词典同步；正式残差接入 `reconciliation_runs.residuals_json` 留待 I1） |
+| 3 | 漏读阶段结果值 | 同文件原 `:6-11` | `valuesForTask()` 只读 `task_process_metric_values`/`task_raw_material_metric_values`/`task_product_result_values`，未读 `task_stage_result_values`（`src/main/db-schema.ts:165`），阶段结果值在叠加中永久不可见 | 加一段 UNION ALL | ✅ 2026-07-30 已修复（补 `task_stage_result_values` 的 UNION ALL，`result_code` 即 field_code；反向测试：阶段化验值进入节点叠加） |
+| 4 | 遗留节点跨工艺可见 | 同文件 `:34` | `(n.process_code=? OR n.process_code IS NULL)` —— `process_code` 是后期 `ALTER TABLE` 加的（`db-migrations.ts:4468`），未回填的遗留节点 `process_code` 为 NULL，因此**出现在每一个工艺的叠加里** | **不是改 WHERE 就完**：需先裁定 NULL 节点是"未回填遗留"还是"跨工艺公用"，再决定回填还是显式标记。此项须并入 I1 | ⏸ 仍待数据裁定，已并入 I1 |
 
-第 1～3 项可立即修；第 4 项须先有数据裁定，已写入 I1 任务描述。
+第 1～3 项已于 2026-07-30 修复（明细见 §十一 完成记录）；第 4 项须先有数据裁定，已写入 I1 任务描述。
 
 ### 九-A、2026-07-30 独立源码审查追加（N 系列，已修复）
 
@@ -360,3 +360,11 @@ N-01 揭示的系统性模式：**同一防御机制在不同代码路径上强�
 - 本轮修订六项：①定位改路线图、未激活项统一 ⏸ 不用 ⬜；②门名与验收矩阵前缀统一、建立 §10.2 双向追溯表；③删除 550 条凭空用例区间，改门名 + 编号纪律（§10.1）；④Phase 6 `Q1～Q8` 改名 `V1～V8` 消除与 V6.1 `Q1～Q4` 的冲突；⑤`O0` 编号倒置改为顺序 O1～O7；⑥§三 前置表补"对应本文件任务"列并声明为权威前置源，任务行依赖补齐为其超集。
 - 本轮新增四项：§九 即办项（4 个现存缺陷，前 3 项不等激活即可修，第 4 项 NULL `process_code` 需数据裁定已并入 I1）；§10.3 三个最小可交付切片（建议激活时只承诺切片一）；H3 图时序 Challenger 改 🚫 推迟 V6.3 并说明理由；V5 增加 Electron 单机形态硬约束（`db-read-worker.ts` 现仅支持两种操作，百万测点回放需先扩展它）。
 - 门禁：`npm run test:docs-truth` 通过（34 项任务状态、19 条源码断言、170 表/1902 列）。仅文档修改，按共同契约分级验证，未重复完整 `npm run verify`。
+
+### 2026-07-30 · §九 即办项第 1～3 项修复（不占任务状态）
+
+- 执行：Kimi K3（代码助手）。修改 `src/services/graph-data-overlay-service.ts`、`src/renderer/pages/page-process-graph.js`、`src/renderer/locales/en.js`、`test/v60-e5a-graph-data-overlay.js`，并在本文件 §九 与详细方案 §2.2 注记事实变化；未动迁移、鉴权、活跃任务状态、Git 提交或远端。
+- 修复明细：①边查询原无工艺过滤——核实 `cp_graph_edges` 本无 `process_code` 列，改为按两端点节点推导工艺并双端 `EXISTS` 过滤（NULL `process_code` 遗留节点的边暂与节点查询同口径，等第 4 项裁定）；②`reconciliation_residual` 改名 `reconciliation_adjustment`（服务输出、渲染层消费点 `_pgAdjustmentColor`、状态栏文案与英文词典同步），正式残差引用 `reconciliation_runs.residuals_json` 留待 I1；③`valuesForTask()` 补读 `task_stage_result_values`（`result_code` 即 field_code，`current_value_number` 为当前值），UNION 顺序保持过程值/原料/产品优先，阶段结果值仅在无前序同名值时生效。
+- 反向测试（`test:v60-e5a-graph-data-overlay.js`）：OTHER 工艺边不进入 E5A 批次叠加；旧字段名 `reconciliation_residual` 不再出现；阶段化验值 7.5 进入采样点节点叠加。
+- 门禁：`tsc` 退出码 0；`npm run test:v60-e5a-graph-data-overlay` 通过；`npm run i18n:check` 通过；`npm run test:docs-truth` 通过。按共同契约 C+B+A 分级验证，未重复完整 `npm run verify`。
+- 未做：第 4 项 NULL `process_code` 遗留节点归属裁定（回填 vs 显式标记）仍在 I1；跨字段均值、批次/黄金"取最新"口径同为 I1 范围，未在本轮改动。

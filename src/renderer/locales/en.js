@@ -7997,6 +7997,9 @@ window.__I18N_EN = {
   'LICENSE_REQUIRED': 'A valid license is required.',
   'STATE_CONFLICT': 'The record was changed by another operation. Refresh and retry.',
   'RULE_EXECUTION_FAILED': 'Rule evaluation failed.',
+  // 提交 1baa762 新增的两处 t() 调用缺少英文对照，补齐以恢复 i18n 门禁。
+  '外发授权记录失败，请重试: ': 'Could not record the outbound authorization. Retry: ',
+  '任务状态推进失败，请在任务详情中手动处理': 'Could not advance the task status. Handle it manually in the task detail view.',
   // V6.1 B4 生产批次组装错误码（中文原文在 batch-assembly-service.ts 报错信息中）
   'BATCH_ASSEMBLY_INPUT_INVALID': 'Invalid batch assembly input.',
   'BATCH_ASSEMBLY_NOT_FOUND': 'Production batch not found.',
@@ -8683,9 +8686,9 @@ window.__I18N_EN = {
   '批次叠加：': 'Batch overlay: ',
   '节点均值': 'Node means',
   '流量宽度': 'Flow width',
-  '协调残差颜色': 'Reconciliation-residual colour',
+  '协调调整量颜色': 'Reconciliation-adjustment colour',
   '无同工艺黄金对照，按质量等级着色': 'No same-process golden control; coloured by quality grade',
-  '无协调运行，边残差不可用': 'No reconciliation run; edge residuals unavailable',
+  '无协调运行，边调整量不可用': 'No reconciliation run; edge adjustments unavailable',
   '批次数据叠加加载失败：': 'Failed to load batch data overlay: ',
   '验证报告': 'Verify report',
   '报告文件校验通过：已匹配本机登记的文件 SHA-256。': 'Report file verified: its SHA-256 matches a local registry record.',

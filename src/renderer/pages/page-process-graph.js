@@ -576,7 +576,7 @@ function _pgOverlayColor(node, grade) {
   if (node.relative_deviation != null) { var d = Math.abs(node.relative_deviation); return d <= .05 ? 'var(--color-success,#10B981)' : d <= .15 ? 'var(--color-warning,#F59E0B)' : 'var(--color-danger,#EF4444)'; }
   return ({ A:'var(--color-success,#10B981)', B:'var(--color-warning,#F59E0B)', C:'var(--color-warning,#F97316)', BLOCKED:'var(--color-danger,#EF4444)' })[grade] || 'var(--color-text-muted,#64748B)';
 }
-function _pgResidualColor(v) { if (v == null) return 'var(--color-text-muted,#64748B)'; return Math.abs(v) <= 1e-9 ? 'var(--color-success,#10B981)' : v > 0 ? 'var(--color-warning,#F59E0B)' : 'var(--color-danger,#EF4444)'; }
+function _pgAdjustmentColor(v) { if (v == null) return 'var(--color-text-muted,#64748B)'; return Math.abs(v) <= 1e-9 ? 'var(--color-success,#10B981)' : v > 0 ? 'var(--color-warning,#F59E0B)' : 'var(--color-danger,#EF4444)'; }
 window.pgLoadDataOverlay = async function () {
   var batchId = window.prompt(t('输入要叠加的已确认生产批次 ID（仅使用其真实实测数据）：'));
   if (!batchId || !batchId.trim()) return;
@@ -585,8 +585,8 @@ window.pgLoadDataOverlay = async function () {
     if (!r || !r.ok || !data || !data.available) { showToast((data && data.declaration) || gwApiErr(r, t('批次数据叠加不可用')), 'warning'); return; }
     var maxFlow = Math.max.apply(null, data.edges.map(function(e){ return Number(e.flow_value) || 0; }).filter(function(v){ return v > 0; }).concat([1]));
     data.nodes.forEach(function(n) { var cell = _pgGraph && _pgGraph.getCellById(n.node_id); if (!cell || n.measured_mean == null) return; var d = cell.getData() || {}; var roles = (n.roles || []).join('/'); var label = _pgNodeLabelText(d) + '\n' + t('均值') + ' ' + Number(n.measured_mean).toPrecision(5) + (roles ? '\n[' + roles + ']' : ''); cell.attr('body/fill', _pgOverlayColor(n, data.batch.quality_grade)); cell.attr('body/strokeWidth', 3); cell.attr('label/text', label); });
-    data.edges.forEach(function(e) { var cell = _pgGraph && _pgGraph.getCellById(e.edge_id); if (!cell || e.flow_value == null) return; var width = 1.5 + 7 * Math.min(1, Math.abs(Number(e.flow_value)) / maxFlow); var color = _pgResidualColor(e.reconciliation_residual); cell.attr('line/stroke', color); cell.attr('line/strokeWidth', width); cell.attr('line/targetMarker/fill', color); });
-    var status = document.getElementById('pgStatsLabel'); if (status) status.textContent = t('批次叠加：') + (data.batch.batch_no || data.batch.id) + ' · ' + t('节点均值') + ' / ' + t('流量宽度') + ' / ' + t('协调残差颜色') + (data.golden_available ? '' : ' · ' + t('无同工艺黄金对照，按质量等级着色')) + (data.reconciliation_available ? '' : ' · ' + t('无协调运行，边残差不可用'));
+    data.edges.forEach(function(e) { var cell = _pgGraph && _pgGraph.getCellById(e.edge_id); if (!cell || e.flow_value == null) return; var width = 1.5 + 7 * Math.min(1, Math.abs(Number(e.flow_value)) / maxFlow); var color = _pgAdjustmentColor(e.reconciliation_adjustment); cell.attr('line/stroke', color); cell.attr('line/strokeWidth', width); cell.attr('line/targetMarker/fill', color); });
+    var status = document.getElementById('pgStatsLabel'); if (status) status.textContent = t('批次叠加：') + (data.batch.batch_no || data.batch.id) + ' · ' + t('节点均值') + ' / ' + t('流量宽度') + ' / ' + t('协调调整量颜色') + (data.golden_available ? '' : ' · ' + t('无同工艺黄金对照，按质量等级着色')) + (data.reconciliation_available ? '' : ' · ' + t('无协调运行，边调整量不可用'));
     var clear = document.getElementById('pgClearOverlayBtn'); if (clear) clear.style.display = ''; _pgApplyFlowAnim();
   } catch (e) { showToast(t('批次数据叠加加载失败：') + String(e), 'error'); }
 };

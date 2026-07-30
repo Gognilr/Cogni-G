@@ -80,6 +80,12 @@ const BACKEND_ONLY_ALLOWLIST = Object.freeze([
     reviewDate: '2026-10-28',
   },
   {
+    channel: 'mappingRevision:listReceiptsByScope',
+    reason: 'V6.1 B8 backend is delivered; the preload exposure and admin renderer consumer ship with V6.1 P7 (source onboarding console).',
+    owner: 'V6.1-P7-source-onboarding-console',
+    reviewDate: '2026-10-28',
+  },
+  {
     channel: 'econ:registerConversionFormula',
     reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
     owner: 'R-C-preload-governance',
