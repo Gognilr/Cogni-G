@@ -25,6 +25,7 @@ import { registerPropertyHandlers } from './property';
 import { registerOcrHandlers } from './ocr';
 import { registerLlmExtractHandlers } from './llm-extract';
 import { registerDashboardHandlers } from './dashboard';
+import { registerMlReadinessHandlers } from './ml-readiness';
 import { registerUnitHandlers } from './unit';
 import { registerEconHandlers } from './econ';
 import { registerScaleupHandlers } from './scaleup';
@@ -49,6 +50,7 @@ import { registerBatchAlignmentHandlers } from './batch-alignment';
 import { registerBatchLineageHandlers } from './batch-lineage';
 import { registerBatchAssemblyHandlers } from './batch-assembly';
 import { registerMappingRevisionHandlers } from './mapping-revision';
+import { registerMappingExceptionHandlers } from './mapping-exception';
 import { registerPipelineHandlers } from './pipeline';
 import { registerLimsImportHandlers } from './lims-import';
 import { registerPredictionObservationHandlers } from './prediction-observation';
@@ -114,6 +116,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerLlmExtractHandlers(ctx);
   // W3 §B：驾驶舱能力解锁进度聚合（dashboard:* 命名空间，只读免 token）
   registerDashboardHandlers(ctx);
+  registerMlReadinessHandlers(ctx);
   // 方案B：单位录入主表（unit:* 命名空间，只读免 token）
   registerUnitHandlers(ctx);
   // V4.0 A 模块：经济效益推演（econ:* 命名空间，写走 econ.edit token，与既有 economics:* 并存）
@@ -154,6 +157,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerBatchLineageHandlers(ctx);
   registerBatchAssemblyHandlers(ctx);
   registerMappingRevisionHandlers(ctx);
+  registerMappingExceptionHandlers(ctx);
   // V6.1 P1：导入流水线六步状态只读聚合；进度一律由数据库事实派生，不存前端变量。
   registerPipelineHandlers(ctx);
   registerPredictionObservationHandlers(ctx);

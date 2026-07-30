@@ -116,10 +116,13 @@
   }
 
   function _emptyReceiptsHtml() {
+    var isOperator = typeof isOperatorRole === 'function' && isOperatorRole();
     return gwEmpty({
       icon: 'upload',
-      title: t('尚无导入回执'),
-      desc: t('先在专家工具中导入一份 DCS/PLC 历史文件或 LIMS 化验文件，系统会自动生成第一条回执，随后可在此原地推进六个步骤。'),
+      title: isOperator ? t('当前授权范围内暂无可见的文件导入回执') : t('尚无导入回执'),
+      desc: isOperator
+        ? t('可能尚未导入数据，或当前账号尚未获得目标工艺授权。请先使用三步导入，仍无数据时联系管理员核对授权范围。')
+        : t('请使用上方入口导入 DCS/PLC 历史文件或 LIMS 化验文件；系统生成文件导入回执后，可在此原地推进六个步骤。'),
       action: '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button> ' +
         '<button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>'
     });
@@ -213,8 +216,7 @@
     _container.innerHTML =
       _receiptCardHtml() +
       _conveyorHtml() +
-      '<div id="psPanelHost">' + (_expandedStep ? _panelShellHtml(_expandedStep) : '') + '</div>' +
-      (typeof _dgPipelineBatchTaskCardHtml === 'function' ? _dgPipelineBatchTaskCardHtml(_productionBatches) : '');
+      '<div id="psPanelHost">' + (_expandedStep ? _panelShellHtml(_expandedStep) : '') + '</div>';
     if (_expandedStep) _mountPanelBody(_expandedStep);
   }
 
@@ -409,7 +411,7 @@
       : t('关联 {n} 个生产批次，均已确认。', { n: linked.length });
     var rows = linked.map(function (b) {
       var actionCell = b.status === 'confirmed'
-        ? '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineCreateTaskFromBatch', b.id) + '>' + escapeHtml(t('一键创建任务')) + '</button>'
+        ? '<button class="gw-btn gw-btn-primary" ' + gwAction('ps.openTaskComposer', b.id) + '>' + escapeHtml(t('创建分析任务')) + '</button>'
         // ⚠ 面向用户的文案禁止出现 P4/G4 这类阶段开发代号（见 scripts/user-facing-task-code-check.js）。
         : '<button class="gw-btn' + (_assemblyBatchId === b.id ? ' gw-btn-primary' : '') + '" ' +
           gwAction('ps.openAssembly', b.id) + '>' + escapeHtml(t('继续组装')) + '</button>';
@@ -456,6 +458,11 @@
 
   gwRegisterActions({
     'ps.openAssembly': function (batchId) { window.dgPipelineOpenAssembly(batchId); },
+    'ps.openTaskComposer': function (batchId) {
+      if (window.GwBatchList && typeof window.GwBatchList.openTaskComposer === 'function') {
+        window.GwBatchList.openTaskComposer(batchId);
+      }
+    },
     'ps.switchReceipt': function (el) { window.dgSwitchReceipt(el.value); },
     'ps.toggleStep': function (step) { window.dgPipelineToggleStep(step); },
     'ps.closeStep': function () { window.dgPipelineToggleStep(_expandedStep); },

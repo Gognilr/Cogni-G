@@ -6,7 +6,7 @@
  *   1. 读取 .dxf 文件，用 dxf-parser npm 包解析
  *   2. 提取 INSERT 实体（图块插入点）→ 生成 cp_graph_nodes 候选
  *   3. 提取 LINE/LWPOLYLINE 线段 → 通过 Bounding Box 碰撞检测生成 cp_graph_edges 候选
- *   4. 返回 {nodes, edges, unmatchedLines, rawFilePath}
+ *   4. 返回 {nodes, edges, unmatchedLines}；本机路径不离开主进程
  *
  * 算法：
  *   - Bounding Box（AABB）：以插入点为中心，优先从 BLOCKS 段读取块图元计算实际包围盒；
@@ -71,8 +71,6 @@ export interface DxfParseResult {
   edges: DxfCandidateEdge[];
   /** 因碰撞检测失败而丢弃的线段数量 */
   unmatched_lines: number;
-  /** 解析的原始文件路径 */
-  raw_file_path: string;
   /** 解析的图层列表（调试用） */
   layers: string[];
 }
@@ -306,7 +304,6 @@ export function parseDxf(filePath: string): DxfParseResult {
     nodes:           candidateNodes,
     edges:           candidateEdges,
     unmatched_lines: unmatchedLines,
-    raw_file_path:   filePath,
     layers:          Array.from(layerSet).sort(),
   };
 }

@@ -21,9 +21,17 @@ import { taskContextBuilder } from '../../services/task-context-builder';
 import { biasCorrectionService } from '../../services/bias-correction-service';
 import { localKnowledgeRepository } from '../../repositories/local-knowledge-repository';
 import { buildTrustScoreCalibrationReport } from '../../services/trust-score-calibration-service';
+import {
+  deriveDagEvidenceSummary,
+  deriveTrainingSentinelReport,
+} from '../../services/derived-metric-service';
 import { reconciliationService } from '../../services/reconciliation-service';
 import { mechanismCorrelationService } from '../../services/mechanism-correlation-service';
-import { buildMonotonicMap, registerMlTrainingHandlers } from './ml-training';
+import {
+  rebuildMlPoolFromSqlite,
+  recordTrainingSnapshot,
+} from '../../services/ml-lineage-invalidation-service';
+import { buildMonotonicMap, getConfiguredMlValidation, registerMlTrainingHandlers } from './ml-training';
 
 type ExperimentPlanInput = {
   fields: Array<{ field_code: string; levels?: number; values?: number[] }>;
@@ -188,19 +196,24 @@ export function registerMlHandlers(ctx: IpcContext): void {
   // 贝叶斯 DAG 因果推断：查询结构化驳回样本数，返回解锁状态
   ipcMain.handle('ml:dagStatus', () => {
     const db = getDatabase();
-    const row = db.prepare(
-      `SELECT COUNT(*) as cnt FROM recommendations
-       WHERE rejection_tags_json IS NOT NULL
-         AND rejection_tags_json != ''
-         AND rejection_tags_json != '[]'`
-    ).get() as { cnt: number } | undefined;
-    const currentCount = row?.cnt ?? 0;
+    const evidence = deriveDagEvidenceSummary(db);
+    const currentCount = evidence.effective_event_count;
     const requiredCount = 200;
     return ipcOk({
       currentCount,
       requiredCount,
       unlocked: currentCount >= requiredCount,
+      production_ready: currentCount >= requiredCount
+        && evidence.independent_batch_count >= 2
+        && evidence.variable_count >= 2,
       progressPct: Math.min(100, Math.round((currentCount / requiredCount) * 100)),
+      evidence,
+      blockers: [
+        ...(currentCount < requiredCount ? [`STRUCTURED_EVENT_COUNT:${currentCount}/${requiredCount}`] : []),
+        ...(evidence.independent_batch_count < 2
+          ? [`INDEPENDENT_BATCH_COUNT:${evidence.independent_batch_count}/2`] : []),
+        ...(evidence.variable_count < 2 ? [`VARIABLE_COVERAGE:${evidence.variable_count}/2`] : []),
+      ],
     });
   });
 
@@ -217,35 +230,43 @@ export function registerMlHandlers(ctx: IpcContext): void {
     }
     const db = getDatabase();
     // 门控检查
-    const gateRow = db.prepare(
-      `SELECT COUNT(*) as cnt FROM recommendations
-       WHERE rejection_tags_json IS NOT NULL
-         AND rejection_tags_json != ''
-         AND rejection_tags_json != '[]'`
-    ).get() as { cnt: number } | undefined;
-    const currentCount = gateRow?.cnt ?? 0;
+    const dagEvidence = deriveDagEvidenceSummary(db);
+    const currentCount = dagEvidence.effective_event_count;
     if (currentCount < 200) {
       return ipcErr('INSUFFICIENT_DATA', `需要 200 条结构化驳回样本，当前 ${currentCount} 条`);
     }
     // 从归档任务收集特征数据
     const featureRows = db.prepare(`
-      SELECT t.id as task_id, mpv.field_code, CAST(mpv.actual_value AS REAL) as actual_value
+      SELECT
+        t.id as task_id,
+        t.production_batch_id,
+        mpv.field_code,
+        CAST(mpv.actual_value AS REAL) as actual_value
       FROM analysis_tasks t
       JOIN task_process_metric_values mpv ON mpv.task_id = t.id
       WHERE t.task_status = 'archived'
         AND (t.is_archived IS NULL OR t.is_archived = 0)
         AND mpv.actual_value IS NOT NULL
-      ORDER BY t.id
-    `).all() as Array<{ task_id: number; field_code: string; actual_value: number }>;
+      ORDER BY COALESCE(t.updated_at, t.created_at), t.id
+    `).all() as Array<{
+      task_id: number;
+      production_batch_id: string | null;
+      field_code: string;
+      actual_value: number;
+    }>;
 
     if (!featureRows.length) {
       return ipcErr('INSUFFICIENT_DATA', '没有足够的归档任务特征数据');
     }
-    // 按 task_id 分组
-    const taskMap = new Map<number, Record<string, number>>();
+    // 有真实生产批次时按批次去重；历史未绑定任务保留 task 粒度作为技术运行兼容，
+    // 但不会贡献 production_ready 的独立批次数。
+    const taskMap = new Map<string, Record<string, number>>();
     for (const r of featureRows) {
-      if (!taskMap.has(r.task_id)) taskMap.set(r.task_id, {});
-      taskMap.get(r.task_id)![r.field_code] = r.actual_value;
+      const evidenceKey = r.production_batch_id
+        ? `batch:${r.production_batch_id}`
+        : `legacy-task:${r.task_id}`;
+      if (!taskMap.has(evidenceKey)) taskMap.set(evidenceKey, {});
+      taskMap.get(evidenceKey)![r.field_code] = r.actual_value;
     }
     // 找出出现次数 >= 50% 且最多 30 列的特征（保证 PC 算法效率）
     const colCounts = new Map<string, number>();
@@ -370,34 +391,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
   ipcMain.handle('ml:trainSentinelCheck', async (_event) => {
     try {
       const db = getDatabase();
-      // #4：排除已被移入回收站(主表 is_archived=1)的归档任务，使哨兵计数与
-      //     trainFromArchived 实际取用的样本集(listArchivedTasks 已同样排除)保持一致。
-      const rows = db.prepare(
-        `SELECT original_task_id, creator_name, task_created_at FROM analysis_tasks_archive
-         WHERE NOT EXISTS (SELECT 1 FROM analysis_tasks a WHERE a.id = original_task_id AND a.is_archived = 1)
-         ORDER BY task_created_at`
-      ).all() as { original_task_id: number; creator_name: string; task_created_at: string }[];
-
-      // 按 task_created_at 秒级分组（取前 19 位 YYYY-MM-DD HH:MM:SS）
-      const bySecond = new Map<string, { creator: string; taskIds: number[] }>();
-      for (const r of rows) {
-        const sec = (r.task_created_at || '').slice(0, 19);
-        const g = bySecond.get(sec);
-        if (g) {
-          g.taskIds.push(r.original_task_id);
-        } else {
-          bySecond.set(sec, { creator: r.creator_name || '', taskIds: [r.original_task_id] });
-        }
-      }
-
-      const suspiciousBatches: Array<{ second: string; count: number; creator: string; taskIds: number[] }> = [];
-      for (const [second, data] of bySecond) {
-        if (data.taskIds.length >= 10) {
-          suspiciousBatches.push({ second, count: data.taskIds.length, creator: data.creator, taskIds: data.taskIds });
-        }
-      }
-
-      return ipcOk({ suspiciousBatches, totalTasks: rows.length });
+      return ipcOk(deriveTrainingSentinelReport(db));
     } catch (e) {
       return ipcErr('SENTINEL_ERROR', (e as Error).message);
     }
@@ -463,11 +457,43 @@ export function registerMlHandlers(ctx: IpcContext): void {
           balanceDowngradedCount++;
         }
       }
+      const task = taskRepository.getTaskById(taskId);
+      let taskWindow: { id: string; window_start: string; window_end: string } | undefined;
+      let taskLineageIds: string[] = [];
+      let taskImportReceiptIds: number[] = [];
+      if (task?.production_batch_id) {
+        const db = getDatabase();
+        taskWindow = db.prepare(`SELECT id,window_start,window_end FROM batch_process_windows
+          WHERE batch_id=? AND process_code=? ORDER BY confidence DESC,window_end DESC,id DESC LIMIT 1`)
+          .get(task.production_batch_id, processCode ?? task.process_code) as { id: string; window_start: string; window_end: string } | undefined;
+        const lineageRows = db.prepare(`SELECT DISTINCT u.lineage_id,l.import_batch_id
+          FROM data_usage_links u
+          LEFT JOIN data_lineage_records l ON l.id=u.lineage_id
+          WHERE u.consumer_type='task' AND u.consumer_id=? AND u.purpose='production_batch_task_context'
+          ORDER BY u.lineage_id`).all(String(taskId)) as Array<{ lineage_id: string; import_batch_id: number | null }>;
+        taskLineageIds = lineageRows.map(row => row.lineage_id);
+        taskImportReceiptIds = Array.from(new Set(lineageRows
+          .map(row => row.import_batch_id)
+          .filter((id): id is number => Number.isSafeInteger(id) && Number(id) > 0)));
+      }
+      // M2：身份元数据只作血缘、去重和 group_batch 切分；所有字段以下划线
+      // 开头，且不进入 featKeys/labelKeys，绝不可成为模型特征。
       const sample: Record<string, unknown> = {
         ...features,
         ...labels,
         _task_id: taskId,
         _task_type: taskType,
+        _production_batch_id: task?.production_batch_id ?? null,
+        _process_code: processCode ?? null,
+        _source_kind: 'task_context',
+        _source_lineage_ids: taskLineageIds,
+        _source_import_receipt_ids: taskImportReceiptIds,
+        _steady_state_window_id: taskWindow?.id ?? null,
+        _sampled_at: taskWindow?.window_end ?? null,
+        _window_start: taskWindow?.window_start ?? null,
+        _window_end: taskWindow?.window_end ?? null,
+        _quality_grade: task?.data_quality_grade ?? null,
+        _label_verification_status: sampleClass === 'A' ? 'VERIFIED' : 'UNVERIFIED',
         _sample_weight: sampleWeight,
         _sample_class: sampleClass,
       };
@@ -556,25 +582,50 @@ export function registerMlHandlers(ctx: IpcContext): void {
         dedupedBuilt.push(b);
       }
     }
-    if (manualExcludeCount > 0 || dedupeCount > 0) {
-      log.info(`[P6-10] 哨兵: 手动排除 ${manualExcludeCount} 条，去重 ${dedupeCount} 条近重复，剩余 ${dedupedBuilt.length} 条用于训练`);
+    // 同一生产批次的重复任务不得增加该物理批次的训练权重；保留反馈权重较高的一条。
+    const byProductionBatch = new Map<string, BuiltSample>();
+    const batchDedupedBuilt: BuiltSample[] = [];
+    let batchDedupeCount = 0;
+    for (const b of dedupedBuilt) {
+      const batchId = typeof b.sample._production_batch_id === 'string' ? b.sample._production_batch_id.trim() : '';
+      if (!batchId) { batchDedupedBuilt.push(b); continue; }
+      const prior = byProductionBatch.get(batchId);
+      if (!prior) { byProductionBatch.set(batchId, b); batchDedupedBuilt.push(b); continue; }
+      batchDedupeCount++;
+      const priorWeight = Number(prior.sample._sample_weight) || 0;
+      const weight = Number(b.sample._sample_weight) || 0;
+      if (weight > priorWeight) {
+        const index = batchDedupedBuilt.indexOf(prior);
+        if (index >= 0) batchDedupedBuilt[index] = b;
+        byProductionBatch.set(batchId, b);
+      }
+    }
+    if (manualExcludeCount > 0 || dedupeCount > 0 || batchDedupeCount > 0) {
+      log.info(`[P6-10] 哨兵: 手动排除 ${manualExcludeCount} 条，近重复去重 ${dedupeCount} 条，同生产批次去重 ${batchDedupeCount} 条，剩余 ${batchDedupedBuilt.length} 条用于训练`);
     }
     if (balanceDowngradedCount > 0) log.warn(`[I2] ${balanceDowngradedCount} 条 A 类样本因装置平衡未达要求降为 B 类训练权重`);
 
-    if (dedupedBuilt.length === 0) {
+    if (batchDedupedBuilt.length === 0) {
       return { ok: false, error: '未找到含特征的训练数据。请确认已有"反馈完成/复盘完成/已归档"的任务且包含工艺参数与产品质量数据' };
     }
 
     // #18/#25 P4b：按工艺分组——FCC 样本只进 FCC 池、各组各自派生 schema 训练，互不混池。
     const groups = new Map<string, BuiltSample[]>();
-    for (const b of dedupedBuilt) {
+    for (const b of batchDedupedBuilt) {
       const g = groups.get(b.pc);
       if (g) g.push(b); else groups.set(b.pc, [b]);
     }
 
     let anyStarted = false;
     let lastError = '';
-    const perProcess: Array<{ process_code: string; sample_count: number; ok: boolean; error?: string }> = [];
+    const perProcess: Array<{
+      process_code: string;
+      sample_count: number;
+      ok: boolean;
+      snapshot_id?: string;
+      error?: string;
+    }> = [];
+    const actor = ctx.actor();
     for (const [pc, groupBuilt] of groups) {
       const featureColSet = new Set<string>();
       const labelColSet = new Set<string>();
@@ -590,14 +641,46 @@ export function registerMlHandlers(ctx: IpcContext): void {
         const labelColsArr = [...labelColSet];
         await mlBridgeService.setSchema(
           featureColsArr, labelColsArr, buildMonotonicMap(featureColsArr, labelColsArr),
-          undefined, undefined, undefined, pc
+          undefined, undefined, undefined, pc, getConfiguredMlValidation(pc)
         );
       } catch (e) {
         log.warn(`[ml:trainFromArchived] 工艺 ${pc} setSchema 失败，将回退默认 schema: ${e}`);
       }
-      const r = await mlBridgeService.trainFromSamples(groupSamples, pc);
+      let recorded;
+      try {
+        const qualityVersions = Array.from(new Set(groupSamples.map(sample =>
+          typeof sample._quality_rule_version === 'string' && sample._quality_rule_version.trim()
+            ? sample._quality_rule_version.trim()
+            : 'not-declared',
+        ))).sort();
+        recorded = recordTrainingSnapshot({
+          processCode: pc,
+          samples: groupSamples,
+          featureFieldCodes: [...featureColSet],
+          targetFieldCodes: [...labelColSet],
+          qualityRuleVersion: `quality-rules:${qualityVersions.join(',')}`,
+          codeVersion: 'ml-snapshot-builder:v1',
+          modelSchemaVersion: `features:${[...featureColSet].sort().join(',')}|targets:${[...labelColSet].sort().join(',')}`,
+          createdByName: actor.name,
+        });
+      } catch (error) {
+        const message = `SQLite 训练快照写入失败：${error instanceof Error ? error.message : String(error)}`;
+        perProcess.push({ process_code: pc, sample_count: groupSamples.length, ok: false, error: message });
+        lastError = message;
+        continue;
+      }
+      // Python data_pool.json 仅作为运行缓存：每次从 SQLite 有效快照重建完整工艺池，
+      // 并 replace_pool，确保 stale/revoked 样本不会在 Python 进程中残留。
+      const sqlitePool = rebuildMlPoolFromSqlite(pc);
+      const r = await mlBridgeService.trainFromSamples(sqlitePool, pc, undefined, true);
       const ok = !!(r && typeof r === 'object' && (r as any).status !== 'error' && (r as any).ok !== false);
-      perProcess.push({ process_code: pc, sample_count: groupSamples.length, ok, error: ok ? undefined : ((r as any)?.error || '训练失败') });
+      perProcess.push({
+        process_code: pc,
+        sample_count: sqlitePool.length,
+        ok,
+        snapshot_id: recorded.snapshot_id,
+        error: ok ? undefined : ((r as any)?.error || '训练失败'),
+      });
       if (ok) anyStarted = true; else lastError = (r as any)?.error || lastError;
     }
 
@@ -616,10 +699,11 @@ export function registerMlHandlers(ctx: IpcContext): void {
     return {
       ok: true,
       status: 'training',
-      message: `已按 ${groups.size} 个工艺分组启动训练（共 ${dedupedBuilt.length} 条样本）`,
+      message: `已按 ${groups.size} 个工艺分组启动训练（共 ${batchDedupedBuilt.length} 条样本）`,
       _per_process: perProcess,
       _sentinel_manual: manualExcludeCount,
       _sentinel_deduped: dedupeCount,
+      _production_batch_deduped: batchDedupeCount,
     };
   });
 
@@ -946,6 +1030,8 @@ export function registerMlHandlers(ctx: IpcContext): void {
       )
       SELECT
         lf.task_id,
+        t.production_batch_id,
+        COALESCE(lf.feedback_time, lf.created_at) AS event_time,
         lf.actual_values_json,
         mp.prediction_json,
         CASE
@@ -962,11 +1048,14 @@ export function registerMlHandlers(ctx: IpcContext): void {
           ELSE NULL
         END AS adopted
       FROM latest_feedback lf
+      INNER JOIN analysis_tasks t ON t.id = lf.task_id
       INNER JOIN ml_prediction_results mp ON mp.task_id = lf.task_id
       ORDER BY COALESCE(lf.feedback_time, lf.created_at) DESC
       LIMIT 500
     `).all() as Array<{
       task_id: number;
+      production_batch_id: string | null;
+      event_time: string | null;
       actual_values_json: string | null;
       prediction_json: string | null;
       adopted: number | null;

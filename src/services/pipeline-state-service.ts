@@ -79,7 +79,8 @@ export class PipelineStateService {
         db
           .prepare(
             `SELECT COUNT(*) AS n FROM historian_mapping_exceptions
-             WHERE import_batch_id = ? AND status = 'OPEN'`
+             WHERE import_batch_id = ?
+               AND status IN ('OPEN','ASSIGNED','PENDING_APPROVAL')`
           )
           .get(batchId) as { n: number }
       ).n

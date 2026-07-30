@@ -1,5 +1,5 @@
 /**
- * V6.1 X2 · DXF 单事务提交服务
+ * V6.1 X2/X3 · DXF 单事务提交与严格输入边界
  *
  * 本服务只承担 X2 必需边界：
  * - 一次接收节点与基于 temp_id 的边；
@@ -7,9 +7,11 @@
  * - 节点、边、审计在 graphRepository.batchCommitDxf 的同一 SQLite 事务提交；
  * - 审计操作者只接受主进程会话快照，不接受 renderer 自报身份。
  *
- * process_code/ACL、完整 zod 数量与长度上限、受控文件句柄和幂等收据由 X3/X4
- * 继续补齐，本服务不提前扩张其范围。
+ * X3 在 X2 原子事务之上补齐 strict zod DTO、工艺归属、数量/坐标/枚举/临时端点
+ * 上限。受控文件句柄、确认 nonce 与重试回执由 dxf-import-handle-service 管理。
  */
+import * as crypto from 'crypto';
+import { z } from 'zod';
 import {
   graphRepository,
   type DxfBatchCommitResult,
@@ -35,37 +37,46 @@ const NODE_TYPES = [
 ] as const;
 const EDGE_TYPES = ['material', 'energy', 'signal'] as const;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
+export const DXF_MAX_NODES = 5000;
+export const DXF_MAX_EDGES = 10000;
+export const DXF_MAX_TEXT = 200;
+export const DXF_MAX_COORDINATE = 1_000_000;
 
-function isNodeType(value: string): value is typeof NODE_TYPES[number] {
-  return (NODE_TYPES as readonly string[]).includes(value);
-}
+const processCodeSchema = z.string().trim().min(1).max(100);
+const opaqueTokenSchema = z.string().trim().min(20).max(128).regex(/^[A-Za-z0-9_-]+$/);
+const tempIdSchema = z.string().trim().min(1).max(100)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/, '临时 ID 含不允许的字符');
+const optionalBoundedText = z.string().trim().max(DXF_MAX_TEXT).nullable().optional();
+const coordinateSchema = z.number().finite().min(-DXF_MAX_COORDINATE).max(DXF_MAX_COORDINATE);
 
-function isEdgeType(value: string): value is typeof EDGE_TYPES[number] {
-  return (EDGE_TYPES as readonly string[]).includes(value);
-}
+export const dxfImportCommitNodeSchema = z.object({
+  temp_id: tempIdSchema,
+  display_name: z.string().trim().min(1).max(DXF_MAX_TEXT),
+  node_type: z.enum(NODE_TYPES).default('unit'),
+  x: coordinateSchema,
+  y: coordinateSchema,
+  z: coordinateSchema.default(0),
+  node_code: optionalBoundedText,
+  parent_area_code: optionalBoundedText,
+}).strict();
 
-export interface DxfImportCommitNode {
-  temp_id: string;
-  display_name: string;
-  node_type?: string;
-  x: number;
-  y: number;
-  z?: number;
-  node_code?: string | null;
-  parent_area_code?: string | null;
-}
+export const dxfImportCommitEdgeSchema = z.object({
+  from_temp_id: tempIdSchema,
+  to_temp_id: tempIdSchema,
+  edge_type: z.enum(EDGE_TYPES).default('material'),
+}).strict();
 
-export interface DxfImportCommitEdge {
-  from_temp_id: string;
-  to_temp_id: string;
-  edge_type?: string;
-}
+export const dxfImportCommitPayloadSchema = z.object({
+  process_code: processCodeSchema,
+  file_handle: opaqueTokenSchema,
+  confirmation_nonce: opaqueTokenSchema,
+  confirmation_version: z.number().int().positive(),
+  expected_file_sha256: z.string().trim().regex(SHA256_RE).transform(value => value.toLowerCase()),
+  nodes: z.array(dxfImportCommitNodeSchema).min(1).max(DXF_MAX_NODES),
+  edges: z.array(dxfImportCommitEdgeSchema).max(DXF_MAX_EDGES),
+}).strict();
 
-export interface DxfImportCommitPayload {
-  expected_file_sha256: string;
-  nodes: DxfImportCommitNode[];
-  edges: DxfImportCommitEdge[];
-}
+export type DxfImportCommitPayload = z.infer<typeof dxfImportCommitPayloadSchema>;
 
 export interface DxfImportCommitActor {
   userId: number;
@@ -74,6 +85,7 @@ export interface DxfImportCommitActor {
 }
 
 export interface DxfImportCommitReceipt {
+  process_code: string;
   inserted_nodes: number;
   inserted_edges: number;
   node_ids: string[];
@@ -94,6 +106,7 @@ export class DxfImportCommitError extends Error {
 }
 
 interface DxfGraphCommitPort {
+  listProcesses(): Array<{ process_code: string }>;
   batchCommitDxf(
     nodes: DxfCommitNodeParams[],
     edges: DxfCommitEdgeParams[],
@@ -119,33 +132,12 @@ function fail(
   throw new DxfImportCommitError(code, message);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function requiredText(value: unknown, path: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     fail('DXF_INPUT_INVALID', `${path} 必须是非空字符串`);
   }
   return value.trim();
 }
-
-function optionalText(value: unknown, path: string): string | null | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  if (typeof value !== 'string') {
-    fail('DXF_INPUT_INVALID', `${path} 必须是字符串或 null`);
-  }
-  return value.trim();
-}
-
-function finiteNumber(value: unknown, path: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    fail('DXF_INPUT_INVALID', `${path} 必须是有限数值`);
-  }
-  return value;
-}
-
 function parseActor(actor: DxfImportCommitActor | IpcActor): DxfImportCommitActor {
   if (!actor || !Number.isInteger(actor.userId) || actor.userId <= 0) {
     fail('DXF_INPUT_INVALID', 'actor.userId 必须是正整数');
@@ -158,78 +150,84 @@ function parseActor(actor: DxfImportCommitActor | IpcActor): DxfImportCommitActo
 }
 
 function parsePayload(payload: unknown): {
+  payload: DxfImportCommitPayload;
+  processCode: string;
   expectedFileSha256: string;
   nodes: DxfCommitNodeParams[];
   edges: DxfCommitEdgeParams[];
 } {
-  if (!isRecord(payload)) {
-    fail('DXF_INPUT_INVALID', 'DXF 提交 payload 必须是对象');
+  const parsedResult = dxfImportCommitPayloadSchema.safeParse(payload);
+  if (!parsedResult.success) {
+    fail('DXF_INPUT_INVALID', parsedResult.error.issues
+      .map(issue => `${issue.path.join('.') || 'payload'}: ${issue.message}`)
+      .join('；'));
   }
-
-  const sha = requiredText(payload.expected_file_sha256, 'expected_file_sha256').toLowerCase();
-  if (!SHA256_RE.test(sha)) {
-    fail('DXF_INPUT_INVALID', 'expected_file_sha256 必须是 64 位十六进制 SHA-256');
-  }
-  if (!Array.isArray(payload.nodes) || payload.nodes.length === 0) {
-    fail('DXF_INPUT_INVALID', 'nodes 必须是非空数组');
-  }
-  if (!Array.isArray(payload.edges)) {
-    fail('DXF_INPUT_INVALID', 'edges 必须是数组');
-  }
+  const validated = parsedResult.data;
+  const processCode = validated.process_code;
 
   const tempIds = new Set<string>();
-  const nodes = payload.nodes.map((raw, index): DxfCommitNodeParams => {
-    if (!isRecord(raw)) {
-      fail('DXF_INPUT_INVALID', `nodes[${index}] 必须是对象`);
-    }
-    const tempId = requiredText(raw.temp_id, `nodes[${index}].temp_id`);
+  const nodes = validated.nodes.map((raw, index): DxfCommitNodeParams => {
+    const tempId = raw.temp_id;
     if (tempIds.has(tempId)) {
       fail('DXF_TEMP_ID_INVALID', `nodes[${index}].temp_id 重复：${tempId}`);
     }
     tempIds.add(tempId);
-
-    const rawNodeType = raw.node_type === undefined ? 'unit' : requiredText(raw.node_type, `nodes[${index}].node_type`);
-    if (!isNodeType(rawNodeType)) {
-      fail('DXF_INPUT_INVALID', `nodes[${index}].node_type 不受支持：${rawNodeType}`);
-    }
-
     return {
       tempId,
-      displayName: requiredText(raw.display_name, `nodes[${index}].display_name`),
-      nodeType: rawNodeType as DxfCommitNodeParams['nodeType'],
-      x: finiteNumber(raw.x, `nodes[${index}].x`),
-      y: finiteNumber(raw.y, `nodes[${index}].y`),
-      z: raw.z === undefined ? 0 : finiteNumber(raw.z, `nodes[${index}].z`),
-      nodeCode: optionalText(raw.node_code, `nodes[${index}].node_code`) ?? null,
-      parentAreaCode: optionalText(raw.parent_area_code, `nodes[${index}].parent_area_code`) ?? null,
-      linkedFieldCode: null,
+      displayName: raw.display_name,
+      nodeType: raw.node_type,
+      x: raw.x,
+      y: raw.y,
+      z: raw.z,
+      nodeCode: raw.node_code || null,
+      parentAreaCode: raw.parent_area_code || null,
+      linkedFieldCode: null, processCode,
     };
   });
 
-  const edges = payload.edges.map((raw, index): DxfCommitEdgeParams => {
-    if (!isRecord(raw)) {
-      fail('DXF_INPUT_INVALID', `edges[${index}] 必须是对象`);
-    }
-    const fromTempId = requiredText(raw.from_temp_id, `edges[${index}].from_temp_id`);
-    const toTempId = requiredText(raw.to_temp_id, `edges[${index}].to_temp_id`);
+  const edgeKeys = new Set<string>();
+  const edges = validated.edges.map((raw, index): DxfCommitEdgeParams => {
+    const fromTempId = raw.from_temp_id;
+    const toTempId = raw.to_temp_id;
     if (!tempIds.has(fromTempId) || !tempIds.has(toTempId)) {
       fail(
         'DXF_TEMP_ID_INVALID',
         `edges[${index}] 引用了 payload.nodes 中不存在的临时 ID：${fromTempId} -> ${toTempId}`,
       );
     }
-    const rawEdgeType = raw.edge_type === undefined ? 'material' : requiredText(raw.edge_type, `edges[${index}].edge_type`);
-    if (!isEdgeType(rawEdgeType)) {
-      fail('DXF_INPUT_INVALID', `edges[${index}].edge_type 不受支持：${rawEdgeType}`);
+    if (fromTempId === toTempId) {
+      fail('DXF_TEMP_ID_INVALID', `edges[${index}] 不允许自环临时端点`);
     }
+    const edgeKey = `${fromTempId}\u0000${toTempId}\u0000${raw.edge_type}`;
+    if (edgeKeys.has(edgeKey)) {
+      fail('DXF_TEMP_ID_INVALID', `edges[${index}] 重复`);
+    }
+    edgeKeys.add(edgeKey);
     return {
       fromTempId,
       toTempId,
-      edgeType: rawEdgeType as DxfCommitEdgeParams['edgeType'],
+      edgeType: raw.edge_type,
     };
   });
 
-  return { expectedFileSha256: sha, nodes, edges };
+  return {
+    payload: validated,
+    processCode,
+    expectedFileSha256: validated.expected_file_sha256,
+    nodes,
+    edges,
+  };
+}
+
+export function fingerprintDxfCommitPayload(input: unknown): string {
+  const payload = dxfImportCommitPayloadSchema.parse(input);
+  return crypto.createHash('sha256').update(JSON.stringify({
+    process_code: payload.process_code,
+    expected_file_sha256: payload.expected_file_sha256,
+    confirmation_version: payload.confirmation_version,
+    nodes: payload.nodes,
+    edges: payload.edges,
+  }), 'utf8').digest('hex');
 }
 
 export class DxfImportCommitService {
@@ -244,6 +242,9 @@ export class DxfImportCommitService {
   ): DxfImportCommitReceipt {
     const actor = parseActor(actorInput);
     const parsed = parsePayload(payload);
+    if (!this.graph.listProcesses().some(process => process.process_code === parsed.processCode)) {
+      fail('DXF_INPUT_INVALID', `工艺不存在或不可编辑：${parsed.processCode}`);
+    }
 
     const result = this.graph.batchCommitDxf(
       parsed.nodes,
@@ -259,6 +260,8 @@ export class DxfImportCommitService {
             operator_user_id: actor.userId,
             operator_username: actor.username,
             expected_file_sha256: parsed.expectedFileSha256,
+            confirmation_version: parsed.payload.confirmation_version,
+            process_code: parsed.processCode,
             node_count: commitResult.nodes.length,
             edge_count: commitResult.edges.length,
             node_ids: commitResult.nodes.map(node => node.node_id),
@@ -274,6 +277,7 @@ export class DxfImportCommitService {
       throw new Error('DXF 提交未生成事务内审计记录');
     }
     return {
+      process_code: parsed.processCode,
       inserted_nodes: result.nodes.length,
       inserted_edges: result.edges.length,
       node_ids: result.nodes.map(node => node.node_id),

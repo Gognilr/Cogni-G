@@ -133,6 +133,7 @@ export async function renderReportPdf(html: unknown, options: RenderReportPdfOpt
 }
 
 export function registerSystemHandlers(ctx: IpcContext): void {
+  type ReportEntityId = number | string;
   type ReportAccessRoot = { rootKey: string; bindingKey: string };
   type CodedError = Error & { errorCode?: string };
 
@@ -147,14 +148,24 @@ export function registerSystemHandlers(ctx: IpcContext): void {
     return id;
   };
 
+  const reportEntityId = (entityType: string, value: unknown): ReportEntityId => {
+    if (entityType === 'production_batch') {
+      const id = typeof value === 'string' ? value.trim() : '';
+      if (!id || id.length > 128) throw reportError('ENTITY_NOT_FOUND', '生产批次报告实体不存在');
+      return id;
+    }
+    return positiveReportId(value, '报告');
+  };
+
   /** 报告多态实体只按服务端可证明的 schema 关系解析，禁止信任 renderer 拼接的根 ID。 */
   const resolveReportEntity = (entityTypeRaw: unknown, entityIdRaw: unknown): ReportAccessRoot => {
     const entityType = String(entityTypeRaw || '').trim();
-    const entityId = positiveReportId(entityIdRaw, '报告');
+    const entityId = reportEntityId(entityType, entityIdRaw);
     const directKinds: Record<string, Parameters<IpcContext['assertEntityAccess']>[0]> = {
       task: 'task', analysis_task: 'task', recommendation: 'recommendation',
       decision_snapshot: 'decision_snapshot', external_call_audit: 'external_call_audit',
       project: 'project', scaleup_project: 'project', scaleup_run: 'scaleup_run',
+      production_batch: 'production_batch',
     };
     const directKind = directKinds[entityType];
     if (directKind) {
@@ -179,7 +190,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
     throw reportError('EVIDENCE_INCOMPLETE', '不支持或无法证明的报告实体类型');
   };
 
-  const resolveManifestRoot = (manifestIdRaw: unknown): { root: ReportAccessRoot; entityType: string; entityId: number } => {
+  const resolveManifestRoot = (manifestIdRaw: unknown): { root: ReportAccessRoot; entityType: string; entityId: ReportEntityId } => {
     const manifestId = positiveReportId(manifestIdRaw, 'manifest');
     const row = getDatabase().prepare(
       'SELECT entity_type, entity_id, task_id FROM decision_run_manifests WHERE id = ?',
@@ -197,8 +208,8 @@ export function registerSystemHandlers(ctx: IpcContext): void {
   };
 
   const assertSameReportRoot = (
-    left: { root: ReportAccessRoot; entityType: string; entityId: number },
-    right: { root: ReportAccessRoot; entityType: string; entityId: number },
+    left: { root: ReportAccessRoot; entityType: string; entityId: ReportEntityId },
+    right: { root: ReportAccessRoot; entityType: string; entityId: ReportEntityId },
     name: string,
   ): void => {
     const sameBinding = left.entityType === right.entityType
@@ -216,8 +227,8 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       return undefined;
     }
     const entityType = String(input.entity_type || '').trim();
-    const entityId = positiveReportId(input.entity_id, '报告');
     if (!entityType) throw reportError('EVIDENCE_INCOMPLETE', '报告登记缺少实体类型');
+    const entityId = reportEntityId(entityType, input.entity_id);
     const entityRoot = resolveReportEntity(entityType, entityId);
     const current = { root: entityRoot, entityType, entityId };
     if (input.manifest_id != null) {
@@ -227,10 +238,14 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       const reportId = positiveReportId(input.supersedes_report_id, '被替代报告');
       const old = getDatabase().prepare(
         'SELECT entity_type, entity_id, manifest_id FROM report_registry WHERE id = ?',
-      ).get(reportId) as { entity_type: string; entity_id: number; manifest_id: number | null } | undefined;
+      ).get(reportId) as { entity_type: string; entity_id: number | string; manifest_id: number | null } | undefined;
       if (!old) throw reportError('ENTITY_NOT_FOUND', '被替代报告不存在');
       const oldRoot = resolveReportEntity(old.entity_type, old.entity_id);
-      const previous = { root: oldRoot, entityType: old.entity_type, entityId: Number(old.entity_id) };
+      const previous = {
+        root: oldRoot,
+        entityType: old.entity_type,
+        entityId: old.entity_type === 'production_batch' ? String(old.entity_id) : Number(old.entity_id),
+      };
       assertSameReportRoot(current, previous, '被替代报告');
       if (old.manifest_id != null) assertSameReportRoot(previous, resolveManifestRoot(old.manifest_id), '历史报告 manifest');
     }

@@ -20,6 +20,10 @@
   'use strict';
 
   var KINDS = ['UNMAPPED_TAG', 'QUALITY_EVENT', 'STEADY_CANDIDATE', 'ALIGNMENT_AMBIGUITY'];
+  var MAPPING_KINDS = [
+    'UNMAPPED_TAG', 'AMBIGUOUS_MATCH', 'UNIT_CONFLICT', 'PROCESS_CONFLICT',
+    'UNBOUND_FIELD', 'TEMPLATE_DRIFT', 'DUPLICATE_CONFLICT',
+  ];
 
   // 步骤 → 该步骤对应的例外类别。未列出的步骤（文件与来源、识别与模板）当前没有
   // 可原地处理的例外事实：来源声明须在导入时填写，模板识别不追溯改写既有回执。
@@ -53,6 +57,10 @@
   // ── 打开前的上下文快照：关闭后据此还原 ───────────────────────────────────
   var _snapshot = null;
   var _handle = null;
+  var _mappingBatchId = null;
+  var _mappingItems = [];
+  var _mappingImpacts = Object.create(null);
+  var _mappingBusy = false;
 
   function _scroller() {
     // 数据接入页的滚动容器；取不到时回落到文档滚动元素，保证快照/还原始终有对象。
@@ -127,6 +135,10 @@
   function _mountBody(kind, batchId) {
     var body = document.getElementById('psExcBody');
     if (!body) return;
+    if (kind === 'UNMAPPED_TAG' && window.api && window.api.mappingException) {
+      _mountMappingQueue(body, batchId);
+      return;
+    }
     if (kind === 'UNMAPPED_TAG' && typeof _dgRenderMappingTab === 'function') {
       _dgRenderMappingTab(body);
       return;
@@ -151,6 +163,302 @@
     });
   }
 
+  function _mappingTypeLabel(type) {
+    var labels = {
+      UNMAPPED_TAG: t('未找到映射'),
+      AMBIGUOUS_MATCH: t('存在多个候选'),
+      UNIT_CONFLICT: t('单位冲突'),
+      PROCESS_CONFLICT: t('工艺冲突'),
+      UNBOUND_FIELD: t('字段未绑定图谱'),
+      TEMPLATE_DRIFT: t('模板发生漂移'),
+      DUPLICATE_CONFLICT: t('重复或异值冲突'),
+    };
+    return labels[type] || type;
+  }
+
+  function _mappingStatusLabel(status) {
+    var labels = {
+      OPEN: t('待处理'),
+      ASSIGNED: t('处理中'),
+      PENDING_APPROVAL: t('待管理员审批'),
+      RESOLVED: t('已解决'),
+      REJECTED: t('已驳回'),
+    };
+    return labels[status] || status;
+  }
+
+  function _isAdmin() {
+    return typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin';
+  }
+
+  async function _mappingToken() {
+    try {
+      return await requestCapabilityToken(
+        'historian.import',
+        t('指派、审批或关闭映射例外会写入治理事实，请再次输入密码'),
+      );
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function _mountMappingQueue(body, batchId) {
+    _mappingBatchId = batchId == null ? null : parseInt(String(batchId), 10);
+    body.innerHTML = '<div class="loading"><div class="spinner"></div><p>' +
+      escapeHtml(t('正在读取映射例外队列…')) + '</p></div>';
+    if (_mappingBatchId && isFinite(_mappingBatchId)) {
+      try {
+        await window.api.mappingException.materializeReceipt({ import_batch_id: _mappingBatchId });
+      } catch (e) { /* list 会给出真实结果；materialize 错误不伪造前端条目 */ }
+    }
+    await _reloadMappingQueue();
+  }
+
+  async function _reloadMappingQueue() {
+    if (_mappingBusy) return;
+    _mappingBusy = true;
+    var r = null;
+    try {
+      r = await window.api.mappingException.list({
+        import_batch_id: _mappingBatchId || undefined,
+        unresolved_only: true,
+        limit: 200,
+      });
+    } catch (e) { r = null; }
+    _mappingBusy = false;
+    _mappingItems = r && r.ok && Array.isArray(r.data) ? r.data : [];
+    _paintMappingQueue(r);
+  }
+
+  function _candidateHtml(item, candidate, index) {
+    var conflicts = Array.isArray(candidate.conflict_reasons) ? candidate.conflict_reasons : [];
+    var disabled = conflicts.length > 0 || item.status === 'PENDING_APPROVAL';
+    return '<div class="data-panel" style="margin-top:6px;padding:8px 10px">' +
+      '<div style="font-weight:600">' + escapeHtml(candidate.field_name || t('未命名字段')) + '</div>' +
+      '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' +
+      escapeHtml([candidate.field_unit, candidate.field_process_code].filter(Boolean).join(' · ') || t('单位和工艺信息缺失')) +
+      '</div><div style="margin-top:4px;font-size:calc(11px*var(--font-scale))">' +
+      escapeHtml(candidate.recommended_reason || '') + '</div>' +
+      (conflicts.length ? '<div style="margin-top:4px;color:var(--danger);font-size:calc(11px*var(--font-scale))">' +
+        escapeHtml(conflicts.join('；')) + '</div>' : '') +
+      (!disabled ? '<button class="gw-btn gw-btn-sm" style="margin-top:6px" ' +
+        gwAction('ps.excProposeCandidate', item.exception_id, String(index)) + '>' +
+        escapeHtml(t('选择此候选并提交审批')) + '</button>' : '') +
+      '</div>';
+  }
+
+  function _mappingItemHtml(item) {
+    var candidates = Array.isArray(item.candidates) ? item.candidates : [];
+    var assignee = item.assigned_to_name
+      ? t('负责人：{name}', { name: item.assigned_to_name })
+      : t('尚未指派负责人');
+    var noteId = 'psExcNote-' + item.exception_id;
+    var governance = '';
+    if (item.status === 'PENDING_APPROVAL' && _isAdmin()) {
+      var impact = _mappingImpacts[item.exception_id];
+      governance = '<div class="data-panel" style="margin-top:8px;padding:8px 10px">' +
+        (impact ? '<div>' + escapeHtml(t('影响预览：变更 {tags} 个位号，涉及 {receipts} 个历史回执', {
+          tags: impact.impact_scope.changed_raw_tags.length,
+          receipts: impact.impact_scope.affected_receipt_ids.length,
+        })) + '</div>' : '') +
+        '<input class="gw-input" id="psExcSummary-' + escapeHtml(item.exception_id) +
+        '" maxlength="1000" placeholder="' + escapeHtml(t('变更摘要')) + '" style="margin-top:6px">' +
+        '<textarea class="gw-textarea" id="psExcReason-' + escapeHtml(item.exception_id) +
+        '" maxlength="2000" placeholder="' + escapeHtml(t('审批理由')) + '" style="margin-top:6px"></textarea>' +
+        '<div style="margin-top:6px"><button class="gw-btn gw-btn-sm" ' +
+        gwAction('ps.excPreviewRule', item.exception_id) + '>' + escapeHtml(t('预览发布影响')) + '</button>' +
+        (impact ? '<button class="gw-btn gw-btn-sm gw-btn-primary" style="margin-left:6px" ' +
+          gwAction('ps.excApproveRule', item.exception_id) + '>' + escapeHtml(t('审批并发布新映射版本')) + '</button>' : '') +
+        '</div></div>';
+    }
+    var adminActions = _isAdmin() && item.status !== 'RESOLVED' && item.status !== 'REJECTED'
+      ? '<div style="margin-top:8px"><button class="gw-btn gw-btn-sm" ' +
+        gwAction('ps.excClaim', item.exception_id) + '>' + escapeHtml(t('由我负责')) + '</button>' +
+        '<button class="gw-btn gw-btn-sm" style="margin-left:6px" ' +
+        gwAction('ps.excFinish', item.exception_id, 'REJECTED') + '>' + escapeHtml(t('驳回并关闭')) + '</button>' +
+        '</div>'
+      : '';
+    return '<div class="gw-card" style="margin-bottom:10px;padding:12px">' +
+      '<div style="display:flex;justify-content:space-between;gap:10px">' +
+      '<div><strong>' + escapeHtml(_mappingTypeLabel(item.exception_type)) + '</strong>' +
+      '<span class="badge" style="margin-left:6px">' + escapeHtml(_mappingStatusLabel(item.status)) + '</span></div>' +
+      '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
+      escapeHtml(item.source_kind) + '</span></div>' +
+      '<div style="margin-top:6px">' + escapeHtml(t('来源项目：{tag}', { tag: item.raw_tag })) + '</div>' +
+      '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' +
+      escapeHtml(assignee) + '</div>' +
+      (candidates.length ? '<div style="margin-top:8px">' + candidates.map(function (candidate, index) {
+        return _candidateHtml(item, candidate, index);
+      }).join('') + '</div>' : '<div class="empty-hint" style="margin-top:8px">' +
+        escapeHtml(t('暂无可安全选择的候选，请由管理员补全字段、单位或图谱绑定。')) + '</div>') +
+      '<textarea class="gw-textarea" id="' + escapeHtml(noteId) + '" maxlength="2000" ' +
+      'placeholder="' + escapeHtml(t('填写处理意见')) + '" style="margin-top:8px"></textarea>' +
+      adminActions + governance +
+      '</div>';
+  }
+
+  function _paintMappingQueue(result) {
+    var body = document.getElementById('psExcBody');
+    if (!body) return;
+    if (!result || !result.ok) {
+      body.innerHTML = gwEmpty({
+        icon: 'alert',
+        title: t('读取映射例外失败'),
+        desc: t('请刷新后重试；队列状态不会只保存在当前页面。'),
+      });
+      return;
+    }
+    if (!_mappingItems.length) {
+      body.innerHTML = gwEmpty({
+        icon: 'check',
+        title: t('当前没有未解决的映射例外'),
+        desc: t('已解决和已驳回记录仍保留在数据库与审计中。'),
+      });
+      return;
+    }
+    body.innerHTML = '<div style="margin-bottom:8px;color:var(--text-secondary)">' +
+      escapeHtml(t('共 {n} 项未解决例外；人工选择只形成待审批规则，管理员发布后才会用于后续文件。', {
+        n: _mappingItems.length,
+      })) + '</div>' + _mappingItems.map(_mappingItemHtml).join('');
+  }
+
+  function _mappingItem(exceptionId) {
+    return _mappingItems.find(function (item) { return item.exception_id === exceptionId; }) || null;
+  }
+
+  function _noteValue(exceptionId) {
+    var el = document.getElementById('psExcNote-' + exceptionId);
+    return el ? String(el.value || '').trim() : '';
+  }
+
+  async function _proposeCandidate(exceptionId, indexValue) {
+    var item = _mappingItem(exceptionId);
+    var index = parseInt(String(indexValue), 10);
+    var candidate = item && isFinite(index) && item.candidates ? item.candidates[index] : null;
+    var note = _noteValue(exceptionId);
+    if (!item || !candidate || !note) {
+      showToast(t('请选择候选并填写处理意见'), 'error');
+      return;
+    }
+    var r = await window.api.mappingException.proposeRule({
+      exception_id: item.exception_id,
+      expected_row_revision: item.row_revision,
+      field_code: candidate.field_code,
+      scale_factor: 1,
+      offset_value: 0,
+      source_unit: item.source_unit,
+      target_unit: candidate.field_unit,
+      resolution_note: note,
+    });
+    if (!r || !r.ok) showToast(gwApiErr(r, t('提交待审批规则失败')), 'error');
+    else showToast(t('已提交管理员审批；规则尚未生效。'), 'success');
+    await _reloadMappingQueue();
+  }
+
+  async function _claim(exceptionId) {
+    var item = _mappingItem(exceptionId);
+    if (!item || !_isAdmin()) return;
+    var token = await _mappingToken();
+    if (!token) return;
+    var userId = parseInt(String(currentUserInfo && currentUserInfo.id), 10);
+    var userName = String((currentUserInfo && (currentUserInfo.display_name || currentUserInfo.username)) || '').trim();
+    if (!isFinite(userId) || userId <= 0 || !userName) {
+      showToast(t('当前管理员身份信息不完整，无法认领'), 'error');
+      return;
+    }
+    var r = await window.api.mappingException.assign({
+      exception_id: item.exception_id,
+      expected_row_revision: item.row_revision,
+      assigned_to_user_id: userId,
+      assigned_to_name: userName,
+      note: t('管理员主动认领'),
+    }, token);
+    if (!r || !r.ok) showToast(gwApiErr(r, t('认领例外失败')), 'error');
+    await _reloadMappingQueue();
+  }
+
+  async function _previewRule(exceptionId) {
+    var item = _mappingItem(exceptionId);
+    if (!item || !_isAdmin()) return;
+    var detail = await window.api.mappingException.get({ exception_id: item.exception_id });
+    if (!detail || !detail.ok || !detail.data) {
+      showToast(gwApiErr(detail, t('读取映射例外失败')), 'error');
+      return;
+    }
+    item = detail.data;
+    _mappingItems = _mappingItems.map(function (current) {
+      return current.exception_id === item.exception_id ? item : current;
+    });
+    var r = await window.api.mappingException.previewRuleImpact({
+      exception_id: item.exception_id,
+      expected_row_revision: item.row_revision,
+    });
+    if (!r || !r.ok) showToast(gwApiErr(r, t('预览发布影响失败')), 'error');
+    else _mappingImpacts[exceptionId] = r.data;
+    _paintMappingQueue({ ok: true });
+  }
+
+  async function _approveRule(exceptionId) {
+    var item = _mappingItem(exceptionId);
+    var impact = _mappingImpacts[exceptionId];
+    if (!item || !impact || !_isAdmin()) return;
+    var summaryEl = document.getElementById('psExcSummary-' + exceptionId);
+    var reasonEl = document.getElementById('psExcReason-' + exceptionId);
+    var summary = summaryEl ? String(summaryEl.value || '').trim() : '';
+    var reason = reasonEl ? String(reasonEl.value || '').trim() : '';
+    if (!summary || !reason) {
+      showToast(t('请填写变更摘要和审批理由'), 'error');
+      return;
+    }
+    var token = await _mappingToken();
+    if (!token) return;
+    var r = await window.api.mappingException.approveRule({
+      exception_id: item.exception_id,
+      expected_row_revision: item.row_revision,
+      idempotency_key: ['mapexc', item.exception_id, item.row_revision].join('-'),
+      expected_mapping_revision: impact.impact_scope.base_mapping_revision,
+      expected_impact_scope_sha256: impact.impact_scope_sha256,
+      change_summary: summary,
+      approval_reason: reason,
+    }, token);
+    if (!r || !r.ok) showToast(gwApiErr(r, t('审批映射规则失败')), 'error');
+    else {
+      showToast(t('新映射版本已发布；历史回执不会自动回灌。'), 'success');
+      delete _mappingImpacts[exceptionId];
+      if (window.GwPipelineShell) await window.GwPipelineShell.notifyMutation();
+    }
+    await _reloadMappingQueue();
+  }
+
+  async function _finish(exceptionId, outcome) {
+    var item = _mappingItem(exceptionId);
+    var note = _noteValue(exceptionId);
+    if (!item || !_isAdmin() || !note) {
+      showToast(t('请填写处理意见'), 'error');
+      return;
+    }
+    var token = await _mappingToken();
+    if (!token) return;
+    var r = await window.api.mappingException.finish({
+      exception_id: item.exception_id,
+      expected_row_revision: item.row_revision,
+      resolution_note: note,
+      outcome: outcome,
+    }, token);
+    if (!r || !r.ok) showToast(gwApiErr(r, t('关闭映射例外失败')), 'error');
+    else if (window.GwPipelineShell) await window.GwPipelineShell.notifyMutation();
+    await _reloadMappingQueue();
+  }
+
+  // 供 DCS/LIMS 预览面板提交持久化例外；调用方只传服务端 DTO，
+  // 本模块不在前端创建“已处理”状态。协调者在对应预览入口接线。
+  async function submitMappingException(input) {
+    if (!window.api || !window.api.mappingException) return null;
+    var r = await window.api.mappingException.submit(input);
+    if (r && r.ok && _handle) await _reloadMappingQueue();
+    return r;
+  }
+
   // ── 步骤面板上的例外入口 ────────────────────────────────────────────────
   // 只有该步骤确实存在阻断/待确认事实时才显示入口；数量一律来自 pipeline:getState，
   // 不做本地推导。无例外时返回空串，由 gwEmpty/摘要句负责空状态。
@@ -173,6 +481,11 @@
 
   gwRegisterActions({
     'ps.openException': function (kind) { open(kind, null); },
+    'ps.excProposeCandidate': function (exceptionId, index) { _proposeCandidate(exceptionId, index); },
+    'ps.excClaim': function (exceptionId) { _claim(exceptionId); },
+    'ps.excPreviewRule': function (exceptionId) { _previewRule(exceptionId); },
+    'ps.excApproveRule': function (exceptionId) { _approveRule(exceptionId); },
+    'ps.excFinish': function (exceptionId, outcome) { _finish(exceptionId, outcome); },
   });
 
   window.GwExceptionDrawer = {
@@ -181,6 +494,8 @@
     isOpen: isOpen,
     slotHtml: slotHtml,
     KINDS: KINDS,
+    MAPPING_KINDS: MAPPING_KINDS,
     STEP_TO_KIND: STEP_TO_KIND,
+    submitMappingException: submitMappingException,
   };
 })();

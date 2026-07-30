@@ -13,8 +13,10 @@ import { IpcContext } from '../ipc-context';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { getDatabase } from '../database';
 import { mlBridgeService } from '../../services/ml-bridge-service';
-import { distillationCorpusRepository } from '../../repositories/distillation-corpus-repository';
 import { queryAttentionOutstanding } from '../../services/attention-query-service';
+import { CapabilityGateProgress, evaluateCapabilityGates } from '../../services/capability-gate-contract';
+import { mlReadinessService } from '../../services/ml-readiness-service';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
 
 // B1 分析发现汇聚：一条「待办发现」的归一化形状（任务派生静态快照，非实时遥测）
 export interface AttentionFinding {
@@ -37,12 +39,33 @@ const ATTENTION_ACK_STATES = new Set(['open', 'acknowledged', 'muted', 'claimed'
 export interface CapabilityProgress {
   key: string;
   label: string;
-  current: number | null;      // ML 离线且 mlDependent 时为 null
+  current: number | null;
   threshold: number;
   unlocked: boolean;
   unlockedDesc: string;        // 解锁后可做什么（一句话价值）
   gotoPage: string;            // 「去补数据」跳转页
-  mlDependent: boolean;        // current 是否来自 ML 数据池样本数
+  mlDependent: boolean;
+  runnable: boolean;
+  production_ready: boolean;
+  metric: string;
+  statisticalUnit: string;
+  independenceRequirement: string;
+  runnableThresholdSource: string;
+  productionThresholdSource: string;
+  blockers: string[];
+  nextAction: string;
+  degradation: string;
+  contractVersion: string;
+  evidence_snapshot_id: string | null;
+  process_code: string;
+  effective_sample_count: number;
+  independent_batch_count: number;
+  verified_labels_by_target: Record<string, number>;
+  time_span_days: number;
+  raw_material_domain_count: number;
+  operating_domain_count: number;
+  quality_blockers: Array<{ code: string; count: number }>;
+  next_actions: Array<{ code: string; page: string; label: string }>;
 }
 
 export function registerDashboardHandlers(ctx: IpcContext): void {
@@ -130,8 +153,31 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
   });
 
   // W3 §B：能力解锁进度聚合（只读，免 token）
-  ipcMain.handle('dashboard:getCapabilityProgress', async () => {
+  ipcMain.handle('dashboard:getCapabilityProgress', async (_event, rawParams?: unknown) => {
     const db = getDatabase();
+    const actor = ctx.currentUser();
+    const requestedProcess = rawParams && typeof rawParams === 'object' && !Array.isArray(rawParams)
+      && typeof (rawParams as Record<string, unknown>).process_code === 'string'
+      ? String((rawParams as Record<string, unknown>).process_code).trim()
+      : '';
+    let processCode = requestedProcess;
+    if (actor.role === 'operator') {
+      if (!processCode) {
+        const scoped = db.prepare(`SELECT process_code FROM user_access_scopes
+          WHERE user_id=? AND process_code IS NOT NULL ORDER BY process_code LIMIT 1`)
+          .get(actor.id) as { process_code: string | null } | undefined;
+        processCode = scoped?.process_code || '';
+      }
+      try {
+        productionBatchAccessService.assertProcessScope(actor, processCode);
+      } catch (error) {
+        return ipcErr((error as { errorCode?: string }).errorCode || 'UNAUTHORIZED', (error as Error).message);
+      }
+    }
+    if (!processCode) {
+      const first = db.prepare(`SELECT process_code FROM process_defs ORDER BY process_code LIMIT 1`).get() as { process_code: string } | undefined;
+      processCode = first?.process_code || 'needle_coke';
+    }
 
     // ── ML 数据池样本数（缺省工艺）；离线则 sampleCount=null ──────────────
     let sampleCount: number | null = null;
@@ -148,7 +194,7 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
       }
     } catch { /* ML 离线：保持 sampleCount=null / mlAvailable=false */ }
 
-    // ── 结构化驳回样本数（DAG 门控，口径同 ipc/ml.ts:118）──────────────
+    // ── 结构化因果证据事件（DAG 的专属统计单位）─────────────────────────
     const rejRow = db.prepare(
       `SELECT COUNT(*) AS cnt FROM recommendations
         WHERE rejection_tags_json IS NOT NULL
@@ -157,44 +203,57 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
     ).get() as { cnt: number };
     const rejectionCount = rejRow.cnt;
 
-    // ── 反哺语料总数（Few-Shot/DPO 导出门控）──────────────────────────
-    let corpusTotal = 0;
-    try { corpusTotal = distillationCorpusRepository.getStats().total || 0; } catch { /* 表缺失等：0 */ }
+    // ── 审核通过的反哺语料（语料能力的专属统计单位）─────────────────────
+    let approvedCorpusCount: number | null = null;
+    try {
+      const row = db.prepare('SELECT COUNT(*) AS cnt FROM distillation_corpus WHERE validated=1').get() as { cnt: number };
+      approvedCorpusCount = Number(row?.cnt || 0);
+    } catch { /* 历史库不完整：降级为不可判定 */ }
 
-    const mlItem = (key: string, label: string, threshold: number, unlockedDesc: string, gotoPage: string): CapabilityProgress => ({
-      key, label, threshold, unlockedDesc, gotoPage,
-      mlDependent: true,
-      current: sampleCount,
-      unlocked: sampleCount !== null && sampleCount >= threshold,
+    // M1 只允许训练暂时消费现有 ML 池行数。SINDy/聚类需要 M3 分别派生
+    // 等间隔序列点和去重窗口，不能把 sampleCount 复用成两种统计单位。
+    const contracted = evaluateCapabilityGates({
+      metrics: {
+        effective_training_rows: sampleCount,
+        ordered_sequence_points: null,
+        deduplicated_window_rows: null,
+        structured_causal_events: rejectionCount,
+        closed_loop_prediction_events: null,
+        a_class_feedback_facts: null,
+        immutable_readiness_snapshots: null,
+        approved_corpus_events: approvedCorpusCount,
+      },
     });
+    const latestModel = db.prepare(`SELECT id FROM ml_model_registry
+      WHERE process_code=? ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END,id DESC LIMIT 1`)
+      .get(processCode) as { id: number } | undefined;
+    const readiness = Object.fromEntries(mlReadinessService.getAll(processCode, latestModel?.id, db).map(item => [item.capability, item]));
+    const items: CapabilityProgress[] = contracted.map((item: CapabilityGateProgress) => {
+      const derived = readiness[item.key];
+      return {
+      ...item,
+      current: derived.effective_sample_count,
+      runnable: derived.runnable,
+      production_ready: derived.production_ready,
+      blockers: derived.quality_blockers.map(blocker => blocker.code),
+      evidence_snapshot_id: derived.evidence_snapshot_id,
+      // 兼容既有驾驶舱卡形状：unlocked 只代表技术可运行，生产就绪必须单看 production_ready。
+      threshold: item.runnableMinimum || 1,
+      unlocked: derived.runnable,
+      unlockedDesc: item.degradation,
+      mlDependent: item.key === 'ml_train' || item.key === 'mechanism' || item.key === 'clustering',
+      process_code: derived.process_code,
+      effective_sample_count: derived.effective_sample_count,
+      independent_batch_count: derived.independent_batch_count,
+      verified_labels_by_target: derived.verified_labels_by_target,
+      time_span_days: derived.time_span_days,
+      raw_material_domain_count: derived.raw_material_domain_count,
+      operating_domain_count: derived.operating_domain_count,
+      quality_blockers: derived.quality_blockers,
+      next_actions: derived.next_actions,
+    }; });
 
-    const items: CapabilityProgress[] = [
-      // ML 训练：有效样本 ≥5（server.py train 门控 `len(df) < 5`）
-      mlItem('ml_train', 'ML 模型训练', 5,
-        '训练本地预测模型，输出预测值与不确定度', 'page-data-gateway'),
-      // 机理发现 SINDy：样本 ≥100（server.py `n < 100` 拦截）
-      mlItem('mechanism', '机理发现 (SINDy)', 100,
-        '从数据中自动发现控制方程与候选物理规律', 'page-ml-monitor'),
-      // K-Means 工况分群：≥300（server.py KMEANS_MIN_SAMPLES = 300）
-      mlItem('clustering', '工况自动分群', 300,
-        'K-Means 识别典型工况簇，分簇建模更精准', 'page-ml-monitor'),
-      // DAG 因果拓扑：结构化驳回 ≥200（ipc/ml.ts:128 requiredCount=200）
-      {
-        key: 'dag', label: 'DAG 因果拓扑', threshold: 200,
-        unlockedDesc: 'PC 算法重建因果有向图，洞察变量间因果链',
-        gotoPage: 'page-decision-center', mlDependent: false,
-        current: rejectionCount, unlocked: rejectionCount >= 200,
-      },
-      // 反哺语料导出：语料 ≥3（W3 §B0「反哺语料积累」起始门槛）
-      {
-        key: 'corpus_export', label: '反哺语料导出', threshold: 3,
-        unlockedDesc: '导出 Few-Shot / SFT / DPO 微调样本，迭代本地模型',
-        gotoPage: 'page-audit-center', mlDependent: false,
-        current: corpusTotal, unlocked: corpusTotal >= 3,
-      },
-    ];
-
-    return ipcOk({ mlAvailable, items });
+    return ipcOk({ mlAvailable, process_code: processCode, items });
   });
 
   // ── B1 分析发现汇聚中心 ───────────────────────────────────────────────────

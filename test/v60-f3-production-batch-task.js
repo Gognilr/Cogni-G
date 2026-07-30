@@ -21,14 +21,22 @@ app.whenReady().then(() => {
     const { taskRepository } = require(path.join(root, 'dist', 'repositories', 'task-repository'));
     const { TaskType, TaskSource, ConfidentialityLevel } = require(path.join(root, 'dist', 'shared', 'enums'));
     const now = '2026-07-26T00:00:00.000Z';
+    db.prepare(`INSERT INTO users (username,display_name,password_hash,role,is_active,created_at)
+      VALUES (?,?,?,?,1,?)`).run('f3-admin', 'F3 管理员', 'test-only-hash', 'admin', now);
+    const assigneeUserId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
     db.prepare(`INSERT INTO production_batches (id,process_code,batch_type,batch_no,start_time,end_time,status,data_quality_grade,locked_at,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run('f3-batch', 'F3-PC', 'process', 'F3-001', '2026-07-20T00:00:00.000Z', '2026-07-20T02:00:00.000Z', 'confirmed', 'A', now, now, now);
     db.prepare(`INSERT INTO batch_process_windows (id,batch_id,process_code,window_start,window_end,window_type,confidence,created_at)
       VALUES (?,?,?,?,?,?,?,?)`).run('f3-window', 'f3-batch', 'F3-PC', '2026-07-20T00:00:00.000Z', '2026-07-20T02:00:00.000Z', 'steady', 0.95, now);
     db.prepare('INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)').run('f3.csv', 'f3sha', now, 'processed');
     const importBatchId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
+    db.prepare('INSERT INTO field_dictionary (field_code,field_name,process_code) VALUES (?,?,?)').run('f3_temp', 'F3 温度', 'F3-PC');
+    db.prepare('INSERT INTO field_dictionary (field_code,field_name,process_code) VALUES (?,?,?)').run('other_temp', '其他工艺温度', 'OTHER-PC');
     db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(importBatchId, 'f3_temp', '2026-07-20T00:30:00.000Z', 100);
-    db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(importBatchId, 'f3_temp', '2026-07-20T01:30:00.000Z', 104);
+    db.prepare('INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)').run('f3-2.csv', 'f3sha2', now, 'processed');
+    const secondImportBatchId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
+    db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(secondImportBatchId, 'f3_temp', '2026-07-20T01:30:00.000Z', 104);
+    db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(secondImportBatchId, 'other_temp', '2026-07-20T01:00:00.000Z', 999);
     switchMode('PRODUCTION', { name: 'F3 test' }, db);
 
     assert.throws(() => taskRepository.createTask({
@@ -36,20 +44,38 @@ app.whenReady().then(() => {
       confidentiality_level: ConfidentialityLevel.NORMAL, target_summary: '', creator_name: 'F3',
     }), /必须绑定/, 'TC-BATCH-002: PRODUCTION 普通建任务入口不得绕过批次锚定');
 
-    const created = productionBatchTaskService.create({ batch_id: 'f3-batch', creator_name: 'F3' });
+    const preview = productionBatchTaskService.preview({ batch_id: 'f3-batch' });
+    assert.strictEqual(preview.field_count, 1, '创建前摘要必须排除重叠时间窗内的其他工艺字段');
+    assert.deepStrictEqual(preview.source_import_batches, [importBatchId, secondImportBatchId], '来源回执必须覆盖窗口内全部相关文件');
+    const created = productionBatchTaskService.create({
+      batch_id: 'f3-batch', creator_name: 'F3', creator_user_id: assigneeUserId,
+      responsible_user_id: assigneeUserId, executor_user_id: assigneeUserId,
+    });
+    assert.deepStrictEqual(created.source_import_batches, [importBatchId, secondImportBatchId]);
     const task = db.prepare('SELECT production_batch_id,process_code,runtime_mode,evidence_status,data_quality_grade FROM analysis_tasks WHERE id=?').get(created.task_id);
     assert.deepStrictEqual(task, { production_batch_id: 'f3-batch', process_code: 'F3-PC', runtime_mode: 'PRODUCTION', evidence_status: 'batch_confirmed', data_quality_grade: 'A' });
     const metric = db.prepare('SELECT actual_value,current_value,average_value,data_source,sampled_at FROM task_process_metric_values WHERE task_id=? AND field_code=?').get(created.task_id, 'f3_temp');
     assert.deepStrictEqual(metric, { actual_value: 102, current_value: 102, average_value: 102, data_source: 'historian', sampled_at: '2026-07-20T00:00:00.000Z' }, 'TC-BATCH-003: 不重复手填，过程窗样本自动聚合入任务上下文并附来源');
-    assert.throws(() => productionBatchTaskService.create({ batch_id: 'missing', creator_name: 'F3' }), /不存在/);
+    assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM task_process_metric_values WHERE task_id=? AND field_code=?').get(created.task_id, 'other_temp').n, 0, '重叠时间窗的其他工艺字段不得串入任务上下文');
+    const retried = productionBatchTaskService.create({
+      batch_id: 'f3-batch', creator_name: 'F3', creator_user_id: assigneeUserId,
+      responsible_user_id: assigneeUserId, executor_user_id: assigneeUserId,
+    });
+    assert.strictEqual(retried.task_id, created.task_id, '同批次同用途重试必须复用原任务');
+    assert.strictEqual(retried.reused, true);
+    assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM analysis_tasks WHERE production_batch_id=?').get('f3-batch').n, 1, '重复点击不得产生第二个生产任务');
+    assert.throws(() => productionBatchTaskService.create({
+      batch_id: 'missing', creator_name: 'F3', creator_user_id: assigneeUserId,
+      responsible_user_id: assigneeUserId, executor_user_id: assigneeUserId,
+    }), /不存在/);
     const taskIpc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'task.ts'), 'utf8');
     const preload = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
-    const gateway = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-data-gateway.js'), 'utf8');
+    const batchList = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'data-gateway', 'pipeline-batch-list.js'), 'utf8');
     assert.match(taskIpc, /task:createFromProductionBatch/, 'F3 IPC must be registered');
     assert.match(taskIpc, /parseIpcInput\(z\.object/, 'F3 IPC must validate its DTO');
     assert.match(preload, /createFromProductionBatch:\s*\(input/, 'F3 IPC must be exposed through preload');
-    assert.match(gateway, /pipelineCreateTaskFromBatch/, 'F2 confirmed batch card must expose the task action');
-    assert.match(gateway, /window\.api\.task\.createFromProductionBatch/, 'F2 batch card must call the F3 IPC');
+    assert.match(batchList, /previewFromProductionBatch/, 'confirmed batch card must show a server-derived preview before creation');
+    assert.match(batchList, /window\.api\.task\.createFromProductionBatch/, 'confirmed batch card must call the F3 IPC');
     console.log('V6.0 F3 production batch task regression passed');
   } finally {
     try { database && database.closeDatabase(); } catch (_) {}

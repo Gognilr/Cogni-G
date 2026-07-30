@@ -202,7 +202,7 @@
     rows += _kvRow(_t('来源位号/标签'), target.sourceTag ? _esc(target.sourceTag) : null);
     rows += _kvRow(_t('来源记录号'), target.sourceRecordId ? _esc(target.sourceRecordId) : null);
     rows += _kvRow(_t('文件校验(SHA256)'), target.sourceFileSha256 ? '<span class="mono-num" style="font-size:calc(11px * var(--font-scale))">' + _esc(target.sourceFileSha256) + '</span>' : null);
-    rows += _kvRow(_t('导入批次'), target.importBatchId != null ? _esc(String(target.importBatchId)) : null);
+    rows += _kvRow(_t('文件导入回执'), target.importBatchId != null ? _esc(String(target.importBatchId)) : null);
     rows += _kvRow(_t('申报人/时间'), (target.sourceDeclaredBy || target.sourceDeclaredAt) ? _esc([target.sourceDeclaredBy, target.sourceDeclaredAt].filter(Boolean).join(' · ')) : null);
     rows += _kvRow(_t('核验人/时间'), (target.verifiedBy || target.verifiedAt) ? _esc([target.verifiedBy, target.verifiedAt].filter(Boolean).join(' · ')) : null);
     rows += _kvRow(_t('核验说明'), target.verificationNote ? _esc(target.verificationNote) : null);

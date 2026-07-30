@@ -4,6 +4,7 @@ import { auditRepository } from '../repositories/audit-repository';
 
 export type EntityKind =
   | 'task'
+  | 'production_batch'
   | 'recommendation'
   | 'decision_snapshot'
   | 'external_call_audit'
@@ -23,18 +24,20 @@ export type EntityKind =
 
 export type EntityAction = 'read' | 'write' | 'execute' | 'delete' | 'export';
 export type EntityId = number | string;
-export type EntityRootKind = 'task' | 'project' | 'system';
+export type EntityRootKind = 'task' | 'production_batch' | 'project' | 'system';
 
 export interface EntityAccessResult {
   root_kind: EntityRootKind;
-  root_id: number;
+  root_id: EntityId;
   owner_user_id: number | null;
   allowed: true;
-  reason: 'admin' | 'owner' | 'global_authenticated';
+  reason: 'admin' | 'owner' | 'assignment' | 'scope' | 'global_authenticated';
 }
 
 type EntityResolution = Omit<EntityAccessResult, 'allowed' | 'reason'> & {
-  access_scope: 'owned' | 'global_authenticated';
+  access_scope: 'owned' | 'scope' | 'global_authenticated';
+  authorized_user_ids?: number[];
+  production_scope?: ProductionBatchScope;
 };
 
 /** 可被 IPC policy 稳定映射为 IpcResult.errorCode 的实体访问错误。 */
@@ -50,7 +53,13 @@ export class EntityAccessError extends Error {
   }
 }
 
-type ResolvedRow = { root_id: number; owner_user_id: number | null };
+type ResolvedRow = { root_id: EntityId; owner_user_id: number | null };
+
+export interface ProductionBatchScope {
+  plant_code: string | null;
+  unit_code: string | null;
+  process_code: string;
+}
 
 /**
  * S1 实体关系注册表。所有下级实体只信任数据库中的真实外键关系，不接受 renderer
@@ -61,43 +70,23 @@ type ResolvedRow = { root_id: number; owner_user_id: number | null };
  * global_authenticated；不能把 owner_user_id=null 含混地解释为 admin-only。
  */
 const ENTITY_RESOLVERS: Record<EntityKind, (id: EntityId) => EntityResolution | null> = {
-  task: (id) => resolveOne(
-    'SELECT id AS root_id, creator_user_id AS owner_user_id FROM analysis_tasks WHERE id = ?',
+  task: (id) => resolveTask(id),
+  production_batch: (id) => resolveProductionBatch(id),
+  recommendation: (id) => resolveTaskRelation(
+    'SELECT task_id FROM recommendations WHERE id = ?',
     id,
-    'task',
-    'owned',
   ),
-  recommendation: (id) => resolveOne(
-    `SELECT t.id AS root_id, t.creator_user_id AS owner_user_id
-       FROM recommendations r JOIN analysis_tasks t ON t.id = r.task_id
-      WHERE r.id = ?`,
+  decision_snapshot: (id) => resolveTaskRelation(
+    'SELECT task_id FROM decision_snapshots WHERE id = ?',
     id,
-    'task',
-    'owned',
   ),
-  decision_snapshot: (id) => resolveOne(
-    `SELECT t.id AS root_id, t.creator_user_id AS owner_user_id
-       FROM decision_snapshots s JOIN analysis_tasks t ON t.id = s.task_id
-      WHERE s.id = ?`,
+  external_call_audit: (id) => resolveTaskRelation(
+    'SELECT task_id FROM external_call_audits WHERE id = ?',
     id,
-    'task',
-    'owned',
   ),
-  external_call_audit: (id) => resolveOne(
-    `SELECT t.id AS root_id, t.creator_user_id AS owner_user_id
-       FROM external_call_audits a JOIN analysis_tasks t ON t.id = a.task_id
-      WHERE a.id = ?`,
+  outbound_approval: (id) => resolveTaskRelation(
+    'SELECT task_id FROM outbound_security_audits WHERE approval_uuid = ?',
     id,
-    'task',
-    'owned',
-  ),
-  outbound_approval: (id) => resolveOne(
-    `SELECT t.id AS root_id, t.creator_user_id AS owner_user_id
-       FROM outbound_security_audits o JOIN analysis_tasks t ON t.id = o.task_id
-      WHERE o.approval_uuid = ?`,
-    id,
-    'task',
-    'owned',
   ),
   project: (id) => resolveOne(
     'SELECT id AS root_id, NULL AS owner_user_id FROM scaleup_projects WHERE id = ?',
@@ -113,27 +102,157 @@ const ENTITY_RESOLVERS: Record<EntityKind, (id: EntityId) => EntityResolution | 
     'project',
     'global_authenticated',
   ),
-  whatif_snapshot: (id) => resolveOne(
-    `SELECT t.id AS root_id, t.creator_user_id AS owner_user_id
-       FROM whatif_runs w JOIN analysis_tasks t ON t.id = w.task_id
-      WHERE w.id = ?`,
+  whatif_snapshot: (id) => resolveTaskRelation(
+    'SELECT task_id FROM whatif_runs WHERE id = ?',
     id,
-    'task',
-    'owned',
   ),
   run_manifest: (id) => resolveRunManifest(id),
-  golden_batch: (id) => resolveOne(
-    `SELECT t.id AS root_id, t.creator_user_id AS owner_user_id
-       FROM golden_batches g JOIN analysis_tasks t ON t.id = g.task_id
-      WHERE g.id = ?`,
+  golden_batch: (id) => resolveTaskRelation(
+    'SELECT task_id FROM golden_batches WHERE id = ?',
     id,
-    'task',
-    'owned',
   ),
   process_event: (id) => resolveProcessEvent(id),
   prediction_observation: (id) => resolvePredictionObservation(id),
   training_session: (id) => resolveTrainingSession(id),
 };
+
+function resolveTask(id: EntityId): EntityResolution | null {
+  const row = getDatabase().prepare(`SELECT id,creator_user_id,responsible_user_id,executor_user_id
+    FROM analysis_tasks WHERE id=?`).get(id) as {
+      id: number;
+      creator_user_id: number | null;
+      responsible_user_id: number | null;
+      executor_user_id: number | null;
+    } | undefined;
+  if (!row) return null;
+  const authorized = [row.creator_user_id, row.responsible_user_id, row.executor_user_id]
+    .filter((value): value is number => Number.isInteger(value) && Number(value) > 0);
+  return {
+    root_kind: 'task',
+    root_id: row.id,
+    owner_user_id: row.responsible_user_id ?? row.creator_user_id ?? null,
+    authorized_user_ids: [...new Set(authorized)],
+    access_scope: 'owned',
+  };
+}
+
+function resolveTaskRelation(
+  sql: string,
+  id: EntityId | Array<EntityId | null>,
+): EntityResolution | null {
+  const row = (Array.isArray(id)
+    ? getDatabase().prepare(sql).get(...id)
+    : getDatabase().prepare(sql).get(id)) as { task_id: number | null } | undefined;
+  return row?.task_id == null ? null : resolveTask(row.task_id);
+}
+
+function resolveProductionBatch(id: EntityId): EntityResolution | null {
+  const row = getDatabase().prepare(`SELECT id,created_by_user_id,plant_code,unit_code,process_code
+    FROM production_batches WHERE id=?`).get(id) as {
+      id: string;
+      created_by_user_id: number | null;
+      plant_code: string | null;
+      unit_code: string | null;
+      process_code: string;
+    } | undefined;
+  if (!row) return null;
+  return {
+    root_kind: 'production_batch',
+    root_id: row.id,
+    owner_user_id: row.created_by_user_id,
+    access_scope: 'scope',
+    production_scope: {
+      plant_code: row.plant_code,
+      unit_code: row.unit_code,
+      process_code: row.process_code,
+    },
+  };
+}
+
+function normalizedScopeCode(value: string | null | undefined): string | null {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text || null;
+}
+
+function userHasProductionScope(userId: number, scope: ProductionBatchScope): boolean {
+  const normalized = {
+    plant_code: normalizedScopeCode(scope.plant_code),
+    unit_code: normalizedScopeCode(scope.unit_code),
+    process_code: normalizedScopeCode(scope.process_code),
+  };
+  if (!normalized.process_code) return false;
+  return Boolean(getDatabase().prepare(`SELECT 1
+    FROM users u
+    JOIN user_access_scopes s ON s.user_id=u.id
+    WHERE u.id=? AND u.is_active=1
+      AND (s.plant_code IS NULL OR s.plant_code=?)
+      AND (s.unit_code IS NULL OR s.unit_code=?)
+      AND (s.process_code IS NULL OR s.process_code=?)
+    LIMIT 1`).get(
+    userId,
+    normalized.plant_code,
+    normalized.unit_code,
+    normalized.process_code,
+  ));
+}
+
+export function assertProductionBatchScopeAccess(
+  actor: CurrentUser,
+  scope: ProductionBatchScope,
+  action: EntityAction,
+): void {
+  if (actor.role === 'admin') return;
+  if (userHasProductionScope(actor.id, scope)) return;
+  auditRefusal(actor, 'production_batch', '<new>', action, 'owner_mismatch');
+  throw new EntityAccessError('ENTITY_ACCESS_DENIED', '无权访问该厂区、装置或工艺范围');
+}
+
+export function assertUserAssignableToProductionBatch(userId: number, batchId: string): void {
+  const user = getDatabase().prepare(
+    "SELECT id,role,is_active FROM users WHERE id=?",
+  ).get(userId) as { id: number; role: string; is_active: number } | undefined;
+  if (!user || user.is_active !== 1) {
+    throw new EntityAccessError('ENTITY_ACCESS_DENIED', '责任人或执行人不存在或已停用');
+  }
+  if (user.role === 'admin') return;
+  const batch = resolveProductionBatch(batchId);
+  if (!batch?.production_scope || !userHasProductionScope(userId, batch.production_scope)) {
+    throw new EntityAccessError('ENTITY_ACCESS_DENIED', '责任人或执行人不在生产批次授权范围内');
+  }
+}
+
+export function listAccessibleProductionBatchIds(
+  actor: CurrentUser,
+  processCode?: string,
+  limit = 500,
+): string[] {
+  const bounded = Math.max(1, Math.min(limit, 500));
+  if (actor.role === 'admin') {
+    return (getDatabase().prepare(`SELECT id FROM production_batches
+      ${processCode ? 'WHERE process_code=?' : ''}
+      ORDER BY start_time DESC,created_at DESC LIMIT ?`).all(
+      ...(processCode ? [processCode, bounded] : [bounded]),
+    ) as Array<{ id: string }>).map(row => row.id);
+  }
+  let processFilter = '';
+  if (processCode) {
+    processFilter = 'AND b.process_code=?';
+  }
+  return (getDatabase().prepare(`SELECT b.id
+    FROM production_batches b
+    WHERE ${processFilter ? processFilter.slice(4) : '1=1'}
+      AND EXISTS (
+        SELECT 1 FROM users u
+        JOIN user_access_scopes s ON s.user_id=u.id
+        WHERE u.id=? AND u.is_active=1
+          AND (s.plant_code IS NULL OR s.plant_code=b.plant_code)
+          AND (s.unit_code IS NULL OR s.unit_code=b.unit_code)
+          AND (s.process_code IS NULL OR s.process_code=b.process_code)
+      )
+    ORDER BY b.start_time DESC,b.created_at DESC LIMIT ?`).all(
+    ...(processCode ? [processCode, actor.id, bounded] : [actor.id, bounded]),
+  ) as Array<{ id: string }>).map(row => row.id);
+}
 
 function resolvePredictionObservation(id: EntityId): EntityResolution | null {
   const row = getDatabase().prepare(
@@ -141,12 +260,7 @@ function resolvePredictionObservation(id: EntityId): EntityResolution | null {
   ).get(id) as { id: string; task_id: number | null; model_registry_id: number } | undefined;
   if (!row) return null;
   if (row.task_id != null) {
-    return resolveOne(
-      'SELECT id AS root_id, creator_user_id AS owner_user_id FROM analysis_tasks WHERE id = ?',
-      row.task_id,
-      'task',
-      'owned',
-    );
+    return resolveTask(row.task_id);
   }
   // 无任务归属的全局模型观察无法证明 operator 所有权，仅 admin 可访问。
   return {
@@ -170,12 +284,7 @@ function resolveProcessEvent(id: EntityId): EntityResolution | null {
       access_scope: 'global_authenticated',
     };
   }
-  return resolveOne(
-    'SELECT id AS root_id, creator_user_id AS owner_user_id FROM analysis_tasks WHERE id = ?',
-    event.task_id,
-    'task',
-    'owned',
-  );
+  return resolveTask(event.task_id);
 }
 
 function resolveTrainingSession(id: EntityId): EntityResolution | null {
@@ -193,12 +302,7 @@ function resolveTrainingSession(id: EntityId): EntityResolution | null {
     taskId = null;
   }
   if (taskId !== null) {
-    const taskResolution = resolveOne(
-      'SELECT id AS root_id, creator_user_id AS owner_user_id FROM analysis_tasks WHERE id = ?',
-      taskId,
-      'task',
-      'owned',
-    );
+    const taskResolution = resolveTask(taskId);
     if (taskResolution) return taskResolution;
   }
 
@@ -223,13 +327,11 @@ function resolveRunManifest(id: EntityId): EntityResolution | null {
   ).get(id) as { entity_type: string; entity_id: number; task_id: number | null } | undefined;
   if (!manifest) return null;
   if (manifest.entity_type === 'whatif_snapshot') {
-    return resolveOne(
-      `SELECT t.id AS root_id, t.creator_user_id AS owner_user_id
-         FROM whatif_runs w JOIN analysis_tasks t ON t.id = w.task_id
+    return resolveTaskRelation(
+      `SELECT w.task_id
+         FROM whatif_runs w
         WHERE w.id = ? AND ? = w.task_id`,
       [manifest.entity_id, manifest.task_id],
-      'task',
-      'owned',
     );
   }
   if (manifest.entity_type === 'scaleup_run') {
@@ -296,7 +398,9 @@ export function assertEntityAccess(
   id: EntityId,
   action: EntityAction,
 ): EntityAccessResult {
-  const validId = kind === 'outbound_approval' || kind === 'prediction_observation'
+  const validId = kind === 'outbound_approval'
+    || kind === 'prediction_observation'
+    || kind === 'production_batch'
     ? typeof id === 'string' && id.trim().length > 0
     : typeof id === 'number' && Number.isInteger(id) && id > 0;
   if (!validId) {
@@ -309,15 +413,28 @@ export function assertEntityAccess(
     throw new EntityAccessError('ENTITY_NOT_FOUND', '目标实体不存在');
   }
   if (actor.role === 'admin') {
-    const { access_scope: _, ...publicResolution } = resolution;
+    const { access_scope: _, authorized_user_ids: __, production_scope: ___, ...publicResolution } = resolution;
     return { ...publicResolution, allowed: true, reason: 'admin' };
   }
   if (resolution.access_scope === 'global_authenticated') {
-    const { access_scope: _, ...publicResolution } = resolution;
+    const { access_scope: _, authorized_user_ids: __, production_scope: ___, ...publicResolution } = resolution;
     return { ...publicResolution, allowed: true, reason: 'global_authenticated' };
   }
+  if (resolution.access_scope === 'scope' && resolution.production_scope
+    && userHasProductionScope(actor.id, resolution.production_scope)) {
+    const { access_scope: _, authorized_user_ids: __, production_scope: ___, ...publicResolution } = resolution;
+    return { ...publicResolution, allowed: true, reason: 'scope' };
+  }
+  if (resolution.authorized_user_ids?.includes(actor.id)) {
+    const { access_scope: _, authorized_user_ids: __, production_scope: ___, ...publicResolution } = resolution;
+    return {
+      ...publicResolution,
+      allowed: true,
+      reason: resolution.owner_user_id === actor.id ? 'owner' : 'assignment',
+    };
+  }
   if (resolution.owner_user_id === actor.id) {
-    const { access_scope: _, ...publicResolution } = resolution;
+    const { access_scope: _, authorized_user_ids: __, production_scope: ___, ...publicResolution } = resolution;
     return { ...publicResolution, allowed: true, reason: 'owner' };
   }
   auditRefusal(actor, kind, id, action, 'owner_mismatch');

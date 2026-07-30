@@ -51,7 +51,7 @@ export interface PipelineReceiptSummary {
   timeTo: string | null;
   rowCount: number;
   status: string;
-  /** 未解决例外数：historian_mapping_exceptions.status='OPEN' 且 import_batch_id=该回执。 */
+  /** 未解决例外数：OPEN / ASSIGNED / PENDING_APPROVAL 均未闭环。 */
   unresolvedExceptionCount: number;
 }
 

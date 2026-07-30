@@ -20,14 +20,17 @@ const removed = new Map([
 
 const current = analyzeProject({ root: ROOT, today: '2026-07-28' });
 assert.strictEqual(current.ok, true, JSON.stringify(current.errors, null, 2));
-// 128：2026-07-30 已降回原值。三段变化如下，保留以备后续追溯：
+// 122：2026-07-30 P7 管理员配置台接线后继续下降。四段变化如下，保留以备后续追溯：
 //  · B2 的 handoverTemplate.previewFacts / commitFacts 后端先行落地时曾把该数抬到 130；
 //  · P4 接线 batchAssembly:* 与 batchLineage:card，五个 channel 同时从 BACKEND_ONLY_ALLOWLIST
 //    摘除并获得真实消费者，故未再上抬；
 //  · P6「操作员三步导入面板」消费了 previewFacts/commitFacts，两项悬空清零，回到 128。
+//  · P7「管理员数据源接入配置台」被 index.html 正式加载并消费 sourceProfile 的
+//    list/saveDraft/publish/disable/listLegacyExactMappings 与 fieldMapping.publishRevision，
+//    六项悬空暴露清零；新增的 revision 历史/快照出口在同一波已有真实消费者，净值降至 122。
 // 这条基线"只降不升"：后端先行的新暴露必须在其消费者落地时把该数降回来，
 // 不允许长期上抬掩盖真正无人消费的悬空出口。
-assert.strictEqual(current.summary.exposedWithoutRenderer, 128);
+assert.strictEqual(current.summary.exposedWithoutRenderer, 122);
 for (const warning of current.warnings) {
   assert(Array.isArray(warning.classifications) && warning.classifications.length > 0);
   assert(Array.isArray(warning.references) && warning.references.length > 0);

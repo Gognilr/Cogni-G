@@ -105,6 +105,30 @@ export interface MappingRevisionGovernanceView {
   approved_at: string;
 }
 
+export interface MappingRevisionHistoryItem {
+  profile_id: string;
+  profile_version: number;
+  mapping_revision: number;
+  status: 'approved' | 'disabled';
+  snapshot_sha256: string;
+  mapping_count: number;
+  approved_by_user_id: number;
+  approved_by_name: string;
+  approved_at: string;
+  created_at: string;
+  is_current: boolean;
+  governance: MappingRevisionGovernanceView | null;
+}
+
+export type MappingRevisionSnapshotMapping =
+  Omit<GovernedMappingSnapshotEntry, 'raw_tag_normalized'>;
+
+export interface MappingRevisionSnapshotView extends MappingRevisionHistoryItem {
+  process_code: string;
+  /** 可直接作为下一次 preview/publish 的 mappings 输入；规范化位号由服务端重算。 */
+  mappings: MappingRevisionSnapshotMapping[];
+}
+
 /** v60：每条冻结回执要么完整绑定来源档案三元组，要么显式声明"无作用域"——
  *  数据库 CHECK 是唯一守恒来源，这里的联合类型只是把该守恒也带进 TS 类型系统。 */
 export type MappingScope = 'SCOPED' | 'LEGACY_UNSCOPED';

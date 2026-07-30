@@ -1270,12 +1270,14 @@ var ADMIN_PAGES = ['page-settings', 'page-license-center', 'page-design-gallery'
 var _adminUnlocked = false;  // 本次会话是否已验证（登出后重置，见 lockApp）
 
 // ── 角色分层（操作员瘦身）：操作员只见日常作业页，配置类页面隐藏并阻断直达 ──────
-// 配置层（工艺组态/规则/专家经验/审计/ML 监控/数据导入/系统设置/许可证…）仅管理员可见可入；
-// 操作员白名单仅含「任务 → 录数 → 分析结果 → 决策 → 反馈」作业闭环 + 复盘/上下文只读。
+// 配置层（工艺组态/规则/专家经验/审计/ML 监控/系统设置/许可证…）仅管理员可见可入；
+// 数据接入是生产主线入口，operator 只能进入它的低干预流水线与授权范围例外。
+// 操作员白名单包含「数据接入 → 任务 → 录数 → 分析结果 → 决策 → 反馈」作业闭环
+// + 复盘/上下文只读；数据接入页内的高级工具仍由页面内 R1/R4 闸和服务端 ACL 阻断。
 // 注：这是 UX 导航闸；真正的写操作安全边界仍由主进程 IPC（Capability Token / requireAdmin /
 // operator fail-closed）把关，本闸不替代它，仅降低操作员的认知负担与误入。
 var OPERATOR_VISIBLE_PAGES = [
-  'page-dashboard', 'page-task-center', 'page-decision-center', 'page-feedback-center',
+  'page-dashboard', 'page-data-gateway', 'page-task-center', 'page-decision-center', 'page-feedback-center',
   'page-case-review', 'page-economics-center', 'page-task-data-editor', 'page-context-view',
   'page-recycle-bin', 'page-training-center'
 ];

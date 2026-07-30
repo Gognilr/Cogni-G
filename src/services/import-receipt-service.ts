@@ -20,6 +20,7 @@ import type Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 import { recordOrigin } from './data-provenance-service';
 import type { QualityGrade, ValueKind, VerificationStatus } from './industrial-data-point';
+import { listImportReceiptConsumers } from './ml-lineage-invalidation-service';
 
 export class ImportReceiptError extends Error {
   readonly errorCode: string;
@@ -273,17 +274,18 @@ export function listBatchLineageIds(batchId: number, database?: Database.Databas
 export function purgeBatchLineage(batchId: number, database?: Database.Database): number {
   const d = db(database);
   const ids = listBatchLineageIds(batchId, d);
-  if (ids.length === 0) return 0;
-  if (hasTable(d, 'data_usage_links')) {
-    const placeholders = ids.map(() => '?').join(',');
-    const used = d.prepare(`SELECT COUNT(*) AS n FROM data_usage_links WHERE lineage_id IN (${placeholders})`).get(...ids) as { n: number };
-    if (used && used.n > 0) {
-      throw new ImportReceiptError(
-        'BATCH_LINEAGE_CONSUMED',
-        `批次 #${batchId} 的数据已被 ${used.n} 处下游消费（任务/经济/模型），删除会断开事实链；请先撤下游引用`,
-      );
-    }
+  const consumers = listImportReceiptConsumers(batchId, d);
+  if (consumers.length > 0) {
+    const details = consumers.slice(0, 20)
+      .map(item => `${item.consumer_type}:${item.consumer_id}${item.purpose ? `（${item.purpose}）` : ''}`)
+      .join('、');
+    const more = consumers.length > 20 ? `，另有 ${consumers.length - 20} 个` : '';
+    throw new ImportReceiptError(
+      'BATCH_LINEAGE_CONSUMED',
+      `文件导入回执 #${batchId} 已被 ${consumers.length} 个有效下游消费：${details}${more}；删除会断开事实链，请先撤销或重建这些消费对象`,
+    );
   }
+  if (ids.length === 0) return 0;
   if (hasTable(d, 'data_transformations')) {
     const placeholders = ids.map(() => '?').join(',');
     const trans = d.prepare(

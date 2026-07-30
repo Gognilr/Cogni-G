@@ -10,6 +10,7 @@ import { IpcContext } from '../ipc-context';
 import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { PipelineStateError, pipelineStateService } from '../../services/pipeline-state-service';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
 
 const GetStateInput = z.object({ batchId: z.number().int().positive() });
 
@@ -23,6 +24,7 @@ export function registerPipelineHandlers(ctx: IpcContext): void {
       return ipcErr('UNAUTHORIZED', (error as Error).message);
     }
     try {
+      productionBatchAccessService.assertImportBatch(ctx.currentUser(), parsed.data.batchId);
       return ipcOk(pipelineStateService.getState(parsed.data.batchId));
     } catch (error) {
       if (error instanceof PipelineStateError) return ipcErr(error.errorCode, error.message);

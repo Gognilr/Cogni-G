@@ -14,6 +14,7 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { getDatabase } from '../database';
 import { capabilityManager } from '../ipc-capabilities';
 import { z } from 'zod';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
 
 const IdentifierSchema = z.string().trim().min(1).max(128)
   .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
@@ -91,6 +92,7 @@ export function registerHandoverTemplateHandlers(ctx: IpcContext): void {
     const parsed = parseIpcInput(FactPreviewSchema, input); if (!parsed.ok) return parsed.result;
     try {
       ctx.requireAuth();
+      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.processCode);
       ctx.assertSafeFilePath(parsed.data.filePath);
       const operatorName = actorName();
       return ipcOk(await factService().preview({
@@ -111,6 +113,7 @@ export function registerHandoverTemplateHandlers(ctx: IpcContext): void {
     const parsed = parseIpcInput(FactCommitSchema, input); if (!parsed.ok) return parsed.result;
     try {
       ctx.requireAuth();
+      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.processCode);
       try {
         capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });
       } catch (error) {

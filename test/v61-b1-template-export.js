@@ -24,8 +24,10 @@ function extractFunction(marker) {
   throw new Error('函数括号未闭合：' + marker);
 }
 
-const templateStep = source.indexOf("_dgPipelineStageHtml(1, t('准备模板')");
-const fileStep = source.indexOf("_dgPipelineStageHtml(2, t('文件')");
+// P2 已把六步流水线拆入 GwPipelineShell；B1 的“首步”契约现在由流水线入口
+// 顶部操作顺序承载，不能再依赖已退役的 _dgPipelineStageHtml 结构。
+const templateStep = source.indexOf("gwAction('dg.pipelineExportTemplates')");
+const fileStep = source.indexOf("gwAction('dg.pipelineStartImport')");
 assert.ok(templateStep >= 0 && templateStep < fileStep, 'TC61-TPL-001：下载模板必须是流水线首步');
 assert.match(source, /window\.api\.handoverTemplate\.exportAll\(\)/, 'TC61-TPL-001：必须直接复用既有 exportAll IPC');
 assert.match(source, /data-action="dg\.pipelineExportTemplates"|gwAction\('dg\.pipelineExportTemplates'\)/, 'TC61-TPL-001：按钮必须经 action registry 触发');

@@ -260,7 +260,18 @@ export function registerAuditHandlers(ctx: IpcContext): void {
       const externalCount = mappings.filter(m => m.strategy_type !== 'P0_BLOCK').length;
       return desensitizationPipeline.computeReidentificationRisk(taskId, externalCount);
     } catch (e) {
-      return { risk_score: 0, risk_level: 'low', quasi_id_count: 0, k_anonymity_estimate: 99, explanation: String(e) };
+      return {
+        available: false,
+        risk_score: 1,
+        risk_level: 'high',
+        quasi_id_count: 0,
+        k_anonymity_estimate: 1,
+        evidence_event_count: 0,
+        independent_batch_count: 0,
+        duplicate_event_count: 0,
+        time_span_days: 0,
+        explanation: `重识别风险证据计算失败，已按高风险处理：${String(e)}`,
+      };
     }
   });
 

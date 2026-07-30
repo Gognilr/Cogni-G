@@ -2435,7 +2435,12 @@ async function _pgEnsureDxfEditAccess() {
 
 window.pgImportDxf = async function () {
   // DXF 候选会覆盖当前画布，因此入口必须与图谱编辑会话共享同一组前置门。
-  if (!await _pgEnsureDxfEditAccess()) return;
+  var dxfEditToken = await _pgEnsureDxfEditAccess();
+  if (!dxfEditToken) return;
+  if (!_pgCurrentProcessCode) {
+    showToast(t('请先选择当前工艺，再导入 DXF'), 'error');
+    return;
+  }
 
   // 当前编辑变更必须先落库；取消确认则原地保留当前画布，绝不清空。
   if (Object.keys(_pgPendingChanges).length > 0) {
@@ -2449,19 +2454,24 @@ window.pgImportDxf = async function () {
   // 1. 文件选择
   var pickResult;
   try {
-    pickResult = await window.api.blueprint.pickDxfFile();
+    pickResult = await window.api.blueprint.pickDxfFile({
+      process_code: _pgCurrentProcessCode,
+    }, dxfEditToken);
   } catch (e) {
     showToast(t('打开文件对话框失败：') + (e && e.message ? e.message : String(e)), 'error');
     return;
   }
   if (!pickResult || !pickResult.ok || pickResult.data.canceled) return;
-  var filePath = pickResult.data.filePath;
+  var fileHandle = pickResult.data.file_handle;
 
   // 2. 解析 DXF
   showToast(t('正在解析 DXF 图纸，请稍候…'), 'info');
   var parseResult;
   try {
-    parseResult = await window.api.blueprint.parseDxf(filePath);
+    parseResult = await window.api.blueprint.parseDxf({
+      process_code: _pgCurrentProcessCode,
+      file_handle: fileHandle,
+    }, dxfEditToken);
   } catch (e) {
     showToast(t('解析出错：') + (e && e.message ? e.message : String(e)), 'error');
     return;
@@ -2481,14 +2491,22 @@ window.pgImportDxf = async function () {
   }
 
   // 3. 将候选节点/边渲染到 AntV X6 画布（预览模式，不写库）
-  _pgRenderDxfCandidates(nodes, edges, filePath, dxfData.expected_file_sha256);
+  _pgRenderDxfCandidates(
+    nodes,
+    edges,
+    dxfData.file_handle,
+    dxfData.expected_file_sha256,
+    dxfData.confirmation_nonce,
+    dxfData.confirmation_version,
+    _pgCurrentProcessCode
+  );
 };
 
 /**
  * 将 DXF 候选节点/边渲染到 AntV X6 画布（覆盖当前图谱视图）。
  * 同时在画布顶部添加黄色提示条（含「确认入库」和「取消」按钮）。
  */
-function _pgRenderDxfCandidates(nodes, edges, filePath, expectedFileSha256) {
+function _pgRenderDxfCandidates(nodes, edges, fileHandle, expectedFileSha256, confirmationNonce, confirmationVersion, processCode) {
   if (!_pgGraph) return;
 
   // 清空当前画布
@@ -2498,8 +2516,11 @@ function _pgRenderDxfCandidates(nodes, edges, filePath, expectedFileSha256) {
   // 保存到模块级变量，供确认时使用
   _pgDxfCandidateNodes = nodes;
   _pgDxfCandidateEdges = edges;
-  _pgDxfFilePath = filePath;
+  _pgDxfFileHandle = fileHandle;
   _pgDxfFileSha256 = expectedFileSha256 || '';
+  _pgDxfConfirmationNonce = confirmationNonce || '';
+  _pgDxfConfirmationVersion = confirmationVersion || 0;
+  _pgDxfProcessCode = processCode || '';
 
   // 添加候选节点（黄色虚线样式，与正式节点区分）
   nodes.forEach(function (n) {
@@ -2559,8 +2580,11 @@ function _pgRenderDxfCandidates(nodes, edges, filePath, expectedFileSha256) {
 /** DXF 候选数据（模块级，供确认/取消共享） */
 var _pgDxfCandidateNodes = [];
 var _pgDxfCandidateEdges = [];
-var _pgDxfFilePath = '';
+var _pgDxfFileHandle = '';
 var _pgDxfFileSha256 = '';
+var _pgDxfConfirmationNonce = '';
+var _pgDxfConfirmationVersion = 0;
+var _pgDxfProcessCode = '';
 
 /**
  * 在画布容器内顶部显示黄色确认提示条。
@@ -2598,10 +2622,21 @@ function _pgShowDxfConfirmBanner(nodeCount, edgeCount) {
  * 用户点击「✕ 取消」：恢复原始图谱，移除提示条。
  */
 window.pgDxfCancelImport = async function () {
+  if (_pgDxfFileHandle && _pgDxfProcessCode) {
+    try {
+      await window.api.blueprint.cancelDxfImport({
+        process_code: _pgDxfProcessCode,
+        file_handle: _pgDxfFileHandle,
+      });
+    } catch (_) { /* 本地恢复不能因句柄已过期而失败 */ }
+  }
   _pgDxfCandidateNodes = [];
   _pgDxfCandidateEdges = [];
-  _pgDxfFilePath = '';
+  _pgDxfFileHandle = '';
   _pgDxfFileSha256 = '';
+  _pgDxfConfirmationNonce = '';
+  _pgDxfConfirmationVersion = 0;
+  _pgDxfProcessCode = '';
   var banner = document.getElementById('pgDxfBanner');
   if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
   // 重新加载真实图谱
@@ -2621,6 +2656,11 @@ window.pgDxfConfirmImport = async function () {
   // 确认动作必须重新核对编辑模式、角色、许可证和 graph.edit 会话令牌。
   var dxfEditToken = await _pgEnsureDxfEditAccess();
   if (!dxfEditToken) return;
+  if (!_pgDxfFileHandle || !_pgDxfConfirmationNonce || !_pgDxfConfirmationVersion
+      || !_pgDxfProcessCode || _pgDxfProcessCode !== _pgCurrentProcessCode) {
+    showToast(t('DXF 文件句柄或当前工艺已变化，请重新选择文件'), 'error');
+    return;
+  }
 
   // 从 X6 画布读取最新节点位置（用户可能已拖动）
   var nodePayload = [];
@@ -2652,6 +2692,10 @@ window.pgDxfConfirmImport = async function () {
 
   try {
     var commitResult = await window.api.blueprint.commitDxfImport({
+      process_code: _pgDxfProcessCode,
+      file_handle: _pgDxfFileHandle,
+      confirmation_nonce: _pgDxfConfirmationNonce,
+      confirmation_version: _pgDxfConfirmationVersion,
       expected_file_sha256: _pgDxfFileSha256,
       nodes: nodePayload,
       edges: edgePayload,
@@ -2666,8 +2710,11 @@ window.pgDxfConfirmImport = async function () {
     if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
     _pgDxfCandidateNodes = [];
     _pgDxfCandidateEdges = [];
-    _pgDxfFilePath = '';
+    _pgDxfFileHandle = '';
     _pgDxfFileSha256 = '';
+    _pgDxfConfirmationNonce = '';
+    _pgDxfConfirmationVersion = 0;
+    _pgDxfProcessCode = '';
 
     await _pgLoadAndRender();
     showToast(

@@ -19,6 +19,8 @@ import {
 } from './file-adapters';
 import { findReceiptBySha, normalizeSourceDeclaration, writeImportReceipt } from './import-receipt-service';
 import { recordOrigin } from './data-provenance-service';
+import { computeAutomaticMappingHeaderFingerprint } from './automatic-mapping-decision-service';
+import { SourceProfileService } from './source-profile-service';
 
 export class LimsImportError extends Error {
   readonly errorCode: string;
@@ -36,6 +38,15 @@ export interface LimsImportPreview {
   mapped: LimsMappedResult;
   quality: LimsImportedQuality;
   timeRange: { from: string | null; to: string | null };
+  mappingResolution: {
+    outcome: 'MATCHED' | 'NO_MATCH' | 'AMBIGUOUS' | 'NEEDS_CONFIRMATION' | 'NO_PROCESS_SCOPE';
+    profileId: string | null;
+    profileVersion: number | null;
+    mappingRevision: number | null;
+    approvedMappingsApplied: number;
+    sessionMappingsApplied: number;
+    unresolvedItems: string[];
+  };
 }
 
 export interface LimsImportInput {
@@ -96,21 +107,92 @@ const metadataOf = (record: LabRecord): Record<string, unknown> => ({
 });
 
 export class LimsImportService {
-  async preview(filePath: string, mappings: Record<string, LabItemMapping>): Promise<LimsImportPreview> {
+  async preview(
+    filePath: string,
+    mappings: Record<string, LabItemMapping>,
+    processCode?: string | null,
+  ): Promise<LimsImportPreview> {
     const parsed = await limsFileAdapter.parseLocalFile(filePath);
     const validation = limsFileAdapter.validateSchema(parsed);
-    const mapped = limsFileAdapter.mapFields(parsed, asMappings(mappings), { validation });
+    const itemProbe = limsFileAdapter.mapFields(parsed, new Map(), { validation });
+    const rawItems = itemProbe.unmappedItemCounts.map(item => item.itemName);
+    const effectiveMappings = asMappings(mappings);
+    const approvedMappings = new Map<string, LabItemMapping>();
+    let outcome: LimsImportPreview['mappingResolution']['outcome'] = 'NO_PROCESS_SCOPE';
+    let profileId: string | null = null;
+    let profileVersion: number | null = null;
+    let mappingRevision: number | null = null;
+
+    if (processCode && rawItems.length > 0) {
+      const sourceProfiles = new SourceProfileService(getDatabase(), { write: () => undefined });
+      const match = sourceProfiles.matchPreview({
+        file_name: path.basename(filePath),
+        process_code: processCode,
+        adapter_kind: 'lims',
+        layout: 'table',
+        header_row: parsed.headerRowIndex + 1,
+        header_fingerprint_sha256: computeAutomaticMappingHeaderFingerprint(parsed.header),
+      });
+      outcome = match.outcome;
+      if (match.outcome === 'MATCHED' && match.profile) {
+        const resolved = sourceProfiles.resolveExactMappings({
+          profile_id: match.profile.profile_id,
+          profile_version: match.profile.version,
+          process_code: processCode,
+          raw_tags: rawItems,
+        });
+        profileId = resolved.profile_id;
+        profileVersion = resolved.profile_version;
+        mappingRevision = resolved.mapping_revision;
+        const actualByNormalized = new Map(
+          rawItems.map(item => [item.normalize('NFKC').trim().toUpperCase(), item]),
+        );
+        for (const approved of resolved.matched) {
+          const actual = actualByNormalized.get(approved.raw_tag_normalized) ?? approved.raw_tag;
+          const mappedRule = {
+            field_code: approved.field_code,
+            scale: approved.scale_factor,
+            offset: approved.offset_value,
+          };
+          const sessionRule = effectiveMappings.get(actual);
+          if (sessionRule && (
+            sessionRule.field_code !== mappedRule.field_code
+            || (sessionRule.scale ?? 1) !== mappedRule.scale
+            || (sessionRule.offset ?? 0) !== mappedRule.offset
+          )) {
+            throw new LimsImportError(
+              'LIMS_APPROVED_MAPPING_CONFLICT',
+              `化验项目「${actual}」的本次选择与已审批映射 revision 冲突`,
+            );
+          }
+          approvedMappings.set(actual, mappedRule);
+          effectiveMappings.set(actual, mappedRule);
+        }
+      }
+    }
+
+    const mapped = limsFileAdapter.mapFields(parsed, effectiveMappings, { validation });
     const { sha256 } = readFileWithSha(filePath);
     return {
       fileName: path.basename(filePath), fileSha256: sha256, validation, mapped,
       quality: limsFileAdapter.getImportedQuality(mapped), timeRange: limsFileAdapter.extractTimeRange(mapped),
+      mappingResolution: {
+        outcome,
+        profileId,
+        profileVersion,
+        mappingRevision,
+        approvedMappingsApplied: approvedMappings.size,
+        sessionMappingsApplied: [...effectiveMappings.keys()]
+          .filter(item => !approvedMappings.has(item)).length,
+        unresolvedItems: mapped.unmappedItemCounts.map(item => item.itemName),
+      },
     };
   }
 
   async importFile(input: LimsImportInput): Promise<LimsImportResult> {
     const filePath = String(input?.filePath ?? '').trim();
     if (!filePath) throw new LimsImportError('LIMS_IMPORT_INVALID', 'filePath 不能为空');
-    const preview = await this.preview(filePath, input.mappings);
+    const preview = await this.preview(filePath, input.mappings, input.processCode);
     if (!preview.validation.ok) throw new LimsImportError('LIMS_SCHEMA_INVALID', preview.validation.errors.join('；'));
     if (!preview.quality.assessable || preview.quality.qualityScore === null) {
       throw new LimsImportError('LIMS_QUALITY_UNASSESSABLE', '文件没有任何可评分的有效化验读数，已阻断正式导入');

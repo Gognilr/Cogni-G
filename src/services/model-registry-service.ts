@@ -45,6 +45,8 @@ export interface RegisteredModelVersion {
 // evidence.job 仍沿用 job 属性名（保持 model-card-service 等消费方零改动），其结构即训练证据行。
 interface TrainingRunReceipt {
   id: number; process_code: string; status: string;
+  lineage_status?: 'active' | 'stale' | 'revoked';
+  lineage_invalidation_reason?: string | null;
   /** v42 列，A1 生产模式晋级门据此判定证据来源（LOCAL_TRAINING / IMPORTED_MODEL / LEGACY_MIGRATED）*/
   source_type?: string | null; source_reference?: string | null;
   dataset_snapshot_json: string; dataset_sha256: string; validation_json: string | null;
@@ -118,6 +120,12 @@ export class ModelRegistryService {
     const db = getDatabase();
     const job = db.prepare('SELECT * FROM model_training_runs WHERE id=?').get(runId) as TrainingRunReceipt | undefined;
     if (!job) throw new Error('训练证据不存在');
+    if (job.lineage_status && job.lineage_status !== 'active') {
+      throw new Error(
+        `训练证据已因上游数据${job.lineage_status === 'revoked' ? '撤销' : '变更'}而失效`
+        + `${job.lineage_invalidation_reason ? `：${job.lineage_invalidation_reason}` : ''}，禁止注册、验证或激活模型`,
+      );
+    }
     // v42 起 model_training_runs.status='validated' 已合并旧表 status='validated' AND execution_status='succeeded' 两条件。
     if (job.status !== 'validated') {
       throw new Error('仅已通过数据集验证的训练证据可注册模型');
@@ -246,6 +254,10 @@ export class ModelRegistryService {
   approve(modelIdRaw: unknown, note: unknown, actor: ModelRegistryActor): RegisteredModelVersion {
     const id = positiveId(modelIdRaw, 'modelId'); const memo = String(note ?? '').trim();
     if (!memo) throw new Error('模型审批必须填写审批意见');
+    const current = getDatabase().prepare('SELECT training_run_evidence_id FROM ml_model_registry WHERE id=?')
+      .get(id) as { training_run_evidence_id: number } | undefined;
+    if (!current) throw new Error('模型注册记录不存在');
+    this.verifyRun(current.training_run_evidence_id);
     // A-01③：生产模式下测试模型不得取得发布资格（Qualified）。非生产模式行为不变。
     assertModelPromotionAllowed(this.evidenceRowOf(id), 'approve');
     const db = getDatabase();

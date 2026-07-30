@@ -29,6 +29,7 @@ import {
   BatchAssemblyBlockedError,
   BatchAssemblyError,
 } from '../../services/batch-assembly-service';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
 
 const Id = z.string().trim().min(1).max(128);
 const MaterialLink = z.object({
@@ -40,6 +41,8 @@ const MaterialLink = z.object({
 });
 const DraftFacts = z.object({
   processCode: z.string().trim().min(1).max(256),
+  plantCode: z.string().trim().min(1).max(128).nullable().optional(),
+  unitCode: z.string().trim().min(1).max(128).nullable().optional(),
   batchNo: z.string().trim().min(1).max(256),
   batchType: z.string().trim().min(1).max(256).optional(),
   startTime: z.string().datetime({ offset: true }).nullable().optional(),
@@ -88,6 +91,8 @@ function toErr(e: unknown, fallback: string): ReturnType<typeof ipcErr> | (Retur
     return { ...ipcErr(e.errorCode, e.message), missing: e.missing };
   }
   if (e instanceof BatchAssemblyError) return ipcErr(e.errorCode, e.message);
+  const stableCode = (e as { errorCode?: unknown })?.errorCode;
+  if (typeof stableCode === 'string' && stableCode) return ipcErr(stableCode, (e as Error).message);
   return ipcErr(fallback, (e as Error).message);
 }
 
@@ -106,35 +111,51 @@ export function registerBatchAssemblyHandlers(ctx: IpcContext): void {
   ipcMain.handle('batchAssembly:createDraft', (_e, input: unknown, token: unknown) => {
     const p = parseIpcInput(CreateDraft, input);
     if (!p.ok) return p.result;
-    const auth = authorize(token);
-    if (auth) return auth;
-    try { return ipcOk(batchAssemblyService.createDraft(p.data, operator())); }
+    try {
+      const actor = ctx.currentUser();
+      productionBatchAccessService.assertCreate(actor, {
+        plant_code: p.data.suggestion.plantCode ?? null,
+        unit_code: p.data.suggestion.unitCode ?? null,
+        process_code: p.data.suggestion.processCode,
+      });
+      const auth = authorize(token);
+      if (auth) return auth;
+      return ipcOk(batchAssemblyService.createDraft(p.data, operator(), actor.id));
+    }
     catch (e) { return toErr(e, 'BATCH_ASSEMBLY_CREATE_DRAFT_FAILED'); }
   });
 
   ipcMain.handle('batchAssembly:updateDraft', (_e, input: unknown, token: unknown) => {
     const p = parseIpcInput(UpdateDraft, input);
     if (!p.ok) return p.result;
-    const auth = authorize(token);
-    if (auth) return auth;
-    try { return ipcOk(batchAssemblyService.updateDraft(p.data, operator())); }
+    try {
+      productionBatchAccessService.assert(ctx.currentUser(), p.data.batchId, 'write');
+      const auth = authorize(token);
+      if (auth) return auth;
+      return ipcOk(batchAssemblyService.updateDraft(p.data, operator()));
+    }
     catch (e) { return toErr(e, 'BATCH_ASSEMBLY_UPDATE_DRAFT_FAILED'); }
   });
 
   ipcMain.handle('batchAssembly:preflightConfirm', (_e, batchId: unknown) => {
     const p = parseIpcInput(Id, batchId);
     if (!p.ok) return p.result;
-    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    try { return ipcOk(batchAssemblyService.preflightConfirm(p.data)); }
+    try {
+      productionBatchAccessService.assert(ctx.currentUser(), p.data, 'read');
+      return ipcOk(batchAssemblyService.preflightConfirm(p.data));
+    }
     catch (e) { return toErr(e, 'BATCH_ASSEMBLY_PREFLIGHT_FAILED'); }
   });
 
   ipcMain.handle('batchAssembly:confirm', (_e, input: unknown, token: unknown) => {
     const p = parseIpcInput(ConfirmAssembly, input);
     if (!p.ok) return p.result;
-    const auth = authorize(token);
-    if (auth) return auth;
-    try { return ipcOk(batchAssemblyService.confirmBatch(p.data, operator())); }
+    try {
+      productionBatchAccessService.assert(ctx.currentUser(), p.data.batchId, 'write');
+      const auth = authorize(token);
+      if (auth) return auth;
+      return ipcOk(batchAssemblyService.confirmBatch(p.data, operator()));
+    }
     catch (e) { return toErr(e, 'BATCH_ASSEMBLY_CONFIRM_FAILED'); }
   });
 }

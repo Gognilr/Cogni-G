@@ -6,7 +6,7 @@ export type ReportFormat = 'pdf' | 'doc';
 
 export interface ReportRegistration {
   entity_type?: string;
-  entity_id?: number | null;
+  entity_id?: number | string | null;
   manifest_id?: number | null;
   report_type?: string;
   supersedes_report_id?: number | null;
@@ -20,10 +20,19 @@ export interface ReportRegistration {
 export class ReportRegistryService {
   register(html: string, format: ReportFormat, actor: { userId?: number | null; name?: string | null }, input?: ReportRegistration): number {
     const entityType = String(input?.entity_type || 'system_report').trim() || 'system_report';
-    const entityId = input?.entity_id == null ? 0 : Number(input.entity_id);
+    const rawEntityId = input?.entity_id == null ? 0 : input.entity_id;
+    const entityId = entityType === 'production_batch'
+      ? String(rawEntityId).trim()
+      : Number(rawEntityId);
     const manifestId = input?.manifest_id == null ? null : Number(input.manifest_id);
     const supersedes = input?.supersedes_report_id == null ? null : Number(input.supersedes_report_id);
-    if (!Number.isInteger(entityId) || entityId < 0) throw new Error('报告实体 id 不合法');
+    if (entityType === 'production_batch') {
+      if (typeof entityId !== 'string' || !entityId || entityId.length > 128) {
+        throw new Error('生产批次报告实体 id 不合法');
+      }
+    } else if (typeof entityId !== 'number' || !Number.isInteger(entityId) || entityId < 0) {
+      throw new Error('报告实体 id 不合法');
+    }
     if (manifestId != null && (!Number.isInteger(manifestId) || manifestId <= 0)) throw new Error('manifest_id 不合法');
     if (supersedes != null && (!Number.isInteger(supersedes) || supersedes <= 0)) throw new Error('supersedes_report_id 不合法');
     const reportType = String(input?.report_type || `${format}_export`).trim() || `${format}_export`;
@@ -46,7 +55,7 @@ export class ReportRegistryService {
     })();
   }
 
-  list(entityType?: string, entityId?: number): unknown[] {
+  list(entityType?: string, entityId?: number | string): unknown[] {
     const db = getDatabase();
     if (entityType && entityId != null) return db.prepare('SELECT * FROM report_registry WHERE entity_type=? AND entity_id=? ORDER BY id DESC').all(entityType, entityId);
     return db.prepare('SELECT * FROM report_registry ORDER BY id DESC LIMIT 200').all();

@@ -7,7 +7,11 @@ import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { auditRepository } from '../../repositories/audit-repository';
 import {
-  PublishSourceMappingRevisionSchema,
+  MappingRevisionRepository,
+  MappingRevisionRepositoryError,
+} from '../../repositories/mapping-revision-repository';
+import {
+  GovernedPublishSourceMappingRevisionSchema,
   ResolveExactMappingsSchema,
   SaveSourceProfileDraftSchema,
   SourceProfileError,
@@ -19,7 +23,8 @@ import {
 } from '../../services/source-profile-service';
 
 function service(): SourceProfileService {
-  return new SourceProfileService(getDatabase(), {
+  const database = getDatabase();
+  return new SourceProfileService(database, {
     write(event: SourceProfileAuditEvent): void {
       auditRepository.writeAuditLog({
         action_code: event.actionCode,
@@ -29,7 +34,7 @@ function service(): SourceProfileService {
         detail_json: JSON.stringify(event.detail),
       });
     },
-  });
+  }, new MappingRevisionRepository(database));
 }
 
 function actor(ctx: IpcContext): SourceProfileActor {
@@ -39,6 +44,7 @@ function actor(ctx: IpcContext): SourceProfileActor {
 
 function sourceError(error: unknown, fallbackCode: string) {
   if (error instanceof SourceProfileError) return ipcErr(error.errorCode, error.message);
+  if (error instanceof MappingRevisionRepositoryError) return ipcErr(error.errorCode, error.message);
   return ipcErr(fallbackCode, (error as Error).message);
 }
 
@@ -117,7 +123,7 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('fieldMapping:publishRevision', (_event, raw: unknown, capabilityToken?: string) => {
-    const parsed = parseIpcInput(PublishSourceMappingRevisionSchema, raw);
+    const parsed = parseIpcInput(GovernedPublishSourceMappingRevisionSchema, raw);
     if (!parsed.ok) return parsed.result;
     const auth = requireAdminWrite(ctx, capabilityToken);
     if (auth) return auth;

@@ -22,6 +22,7 @@ import { taskContextBuilder } from '../../services/task-context-builder';
 import { runManifestService } from '../../services/run-manifest-service';
 import { stableContentSha256, workflowService } from '../../services/workflow-service';
 import { productionBatchTaskService } from '../../services/production-batch-task-service';
+import { isProductionMode } from '../../services/runtime-mode-service';
 
 export function registerTaskHandlers(ctx: IpcContext): void {
 
@@ -35,6 +36,23 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     // W-33 / P0-#2：归属一律服务端权威——creator_user_id 取当前用户 id（稳定主键），
     // creator_name 取 display_name 作展示标签。绝不信任渲染进程传入的归属值。
     const cu = (() => { try { return ctx.currentUser(); } catch { return null; } })();
+    const productionBatchId = typeof params?.production_batch_id === 'string'
+      ? params.production_batch_id.trim()
+      : '';
+    if (productionBatchId) {
+      if (!cu) return ipcErr('UNAUTHORIZED', '未认证，请先登录');
+      try {
+        ctx.assertEntityAccess('production_batch', productionBatchId, 'execute');
+      } catch (error) {
+        return ipcErr((error as { errorCode?: string }).errorCode || 'ENTITY_ACCESS_DENIED', (error as Error).message);
+      }
+      if (isProductionMode(getDatabase())) {
+        return ipcErr(
+          'PRODUCTION_BATCH_TASK_CONTROLLED_PATH_REQUIRED',
+          '生产模式下必须通过受控的“从生产批次创建任务”入口生成上下文、血缘并显式分派责任人/执行人',
+        );
+      }
+    }
     if (cu && params) {
       params = { ...params, creator_user_id: cu.id, creator_name: params.creator_name || cu.display_name };
     }
@@ -53,20 +71,20 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       batch_id: z.string().trim().min(1).max(128),
       task_name: z.string().trim().min(1).max(200).optional(),
       target_summary: z.string().trim().max(4000).optional(),
+      idempotency_key: z.string().trim().min(8).max(128).optional(),
+      responsible_user_id: z.number().int().positive(),
+      executor_user_id: z.number().int().positive(),
     }), raw);
     if (!parsed.ok) return parsed.result;
-    const currentUser = (() => { try { return ctx.currentUser(); } catch { return null; } })();
+    let currentUser: ReturnType<typeof ctx.currentUser>;
+    try { currentUser = ctx.currentUser(); }
+    catch (error) { return ipcErr('UNAUTHORIZED', (error as Error).message); }
     try {
+      ctx.assertEntityAccess('production_batch', parsed.data.batch_id, 'execute');
       const result = productionBatchTaskService.create({
         ...parsed.data,
-        creator_name: currentUser?.display_name || opName(),
-        creator_user_id: currentUser?.id ?? null,
-      });
-      auditRepository.writeAuditLog({
-        action_code: 'PRODUCTION_BATCH_TASK_CREATED', action_target_type: 'analysis_task',
-        action_target_id: result.task_id, action_target_uuid: result.production_batch_id,
-        operator_name: opName(),
-        detail_json: JSON.stringify({ production_batch_id: result.production_batch_id, process_code: result.process_code, field_count: result.field_count }),
+        creator_name: currentUser.display_name || currentUser.username,
+        creator_user_id: currentUser.id,
       });
       return ipcOk(result);
     } catch (error) {
@@ -74,11 +92,26 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     }
   });
 
+  // T1：创建前摘要必须由服务端按已确认批次与最高置信度过程窗派生；renderer 只允许编辑
+  // 已派生的默认任务名称/目标摘要，不能自报字段数、来源回执或过程窗。
+  ipcMain.handle('task:previewFromProductionBatch', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({ batch_id: z.string().trim().min(1).max(128) }), raw);
+    if (!parsed.ok) return parsed.result;
+    try { ctx.requireAuth(); }
+    catch (error) { return ipcErr('UNAUTHORIZED', (error as Error).message); }
+    try {
+      ctx.assertEntityAccess('production_batch', parsed.data.batch_id, 'read');
+      return ipcOk(productionBatchTaskService.preview(parsed.data));
+    } catch (error) {
+      return ipcErr('PRODUCTION_BATCH_TASK_PREVIEW_FAILED', (error as Error).message);
+    }
+  });
+
   ipcMain.handle('task:list', (_event, params) => {
-    // W-33 / P0-#2：operator 只能看自己创建的任务（按 creator_user_id 稳定主键）；admin 看全部
+    // V6.1 R3：operator 可见自己创建、负责或执行的任务；admin 看全部。
     const cu = (() => { try { return ctx.currentUser(); } catch { return null; } })();
     if (cu && cu.role === 'operator') {
-      return taskRepository.listTasks({ ...(params || {}), creator_user_id: cu.id });
+      return taskRepository.listTasks({ ...(params || {}), creator_user_id: undefined, access_user_id: cu.id });
     }
     return taskRepository.listTasks(params);
   });
@@ -197,10 +230,13 @@ export function registerTaskHandlers(ctx: IpcContext): void {
   ipcMain.handle('task:archive', () => ipcErr('DEPRECATED', '请使用 task:transition 归档，并提供 expected_status 与 idempotency_key'));
 
   ipcMain.handle('task:listArchived', (_event, params: any) => {
-    // P0-#2：operator 仅可见自己创建的归档任务（按 creator_user_id）
+    // V6.1 R3：operator 可见自己创建、负责或执行的归档任务。
     const cu = (() => { try { return ctx.currentUser(); } catch { return null; } })();
     const p = { ...(params || {}) };
-    if (cu && cu.role === 'operator') p.creator_user_id = cu.id;
+    if (cu && cu.role === 'operator') {
+      p.creator_user_id = undefined;
+      p.access_user_id = cu.id;
+    }
     return taskRepository.listArchivedTasks(p);
   });
 
@@ -215,10 +251,13 @@ export function registerTaskHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('task:listSoftArchived', (_event, params: any) => {
-    // P0-#2：operator 仅可见自己创建的软归档任务（按 creator_user_id）
+    // V6.1 R3：operator 可见自己创建、负责或执行的软归档任务。
     const cu = (() => { try { return ctx.currentUser(); } catch { return null; } })();
     const p = { ...(params || {}) };
-    if (cu && cu.role === 'operator') p.creator_user_id = cu.id;
+    if (cu && cu.role === 'operator') {
+      p.creator_user_id = undefined;
+      p.access_user_id = cu.id;
+    }
     return taskRepository.listSoftArchivedTasks(p);
   });
 

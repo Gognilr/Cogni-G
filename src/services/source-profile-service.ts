@@ -125,6 +125,12 @@ export const SourceMappingEntrySchema = z.object({
   legacy_mapping_id: z.number().int().positive().nullable().optional(),
 }).strict();
 
+export const MappingRevisionGovernanceSchema = z.object({
+  change_summary: z.string().trim().min(1).max(1_000),
+  approval_reason: z.string().trim().min(1).max(2_000),
+  expected_impact_scope_sha256: z.string().trim().regex(SHA256).toLowerCase(),
+}).strict();
+
 export const PublishSourceMappingRevisionSchema = z.object({
   idempotency_key: z.string().trim().regex(IDEMPOTENCY_KEY),
   profile_id: z.string().uuid(),
@@ -132,12 +138,17 @@ export const PublishSourceMappingRevisionSchema = z.object({
   process_code: z.string().trim().min(1).max(128).regex(IDENTIFIER),
   expected_mapping_revision: z.number().int().nonnegative(),
   mappings: z.array(SourceMappingEntrySchema).min(1).max(MAX_MAPPINGS_PER_REVISION),
-  governance: z.object({
-    change_summary: z.string().trim().min(1).max(1_000),
-    approval_reason: z.string().trim().min(1).max(2_000),
-    expected_impact_scope_sha256: z.string().trim().regex(SHA256).toLowerCase(),
-  }).strict().optional(),
+  governance: MappingRevisionGovernanceSchema.optional(),
 }).strict();
+
+/**
+ * 正式 IPC 发布边界必须携带治理事实。上面的宽松 schema 仅保留给 B6 时代的
+ * 服务层直连兼容测试；生产 handler 不允许再走无治理发布路径。
+ */
+export const GovernedPublishSourceMappingRevisionSchema =
+  PublishSourceMappingRevisionSchema.extend({
+    governance: MappingRevisionGovernanceSchema,
+  }).strict();
 
 export const ResolveExactMappingsSchema = z.object({
   profile_id: z.string().uuid(),

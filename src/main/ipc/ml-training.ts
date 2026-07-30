@@ -12,6 +12,27 @@ import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
 
+export type MlValidationConfig = {
+  mode?: 'random_kfold' | 'group_batch' | 'time_rolling';
+  groupField?: string;
+  timeField?: string;
+  folds?: number;
+};
+
+// ml:trainFromArchived 会按工艺重新派生 feature/label schema；若不同时带回用户刚保存的
+// 验证策略，Python 端会被静默重置为 random_kfold。按工艺保留最近一次成功配置，确保
+// group_batch 真正消费 _production_batch_id，而不是只在配置页面短暂生效。
+const configuredValidationByProcess = new Map<string, MlValidationConfig>();
+
+function validationProcessKey(processCode?: string): string {
+  return typeof processCode === 'string' && processCode.trim() ? processCode.trim() : 'needle_coke';
+}
+
+export function getConfiguredMlValidation(processCode?: string): MlValidationConfig | undefined {
+  const value = configuredValidationByProcess.get(validationProcessKey(processCode));
+  return value ? { ...value } : undefined;
+}
+
 /** 将字段后缀映射为真实来源/变换，供 schema 变更写入 feature_lineage。 */
 export function classifyFeatureLineage(code: string): { transformation: string; source_table: string } {
   if (code.endsWith('__rate')) return { transformation: 'derivative_rate', source_table: 'task_process_metric_values' };
@@ -115,8 +136,13 @@ export function registerMlTrainingHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('ml:setSchema', async (_event, featureCols: string[], labelCols: string[], modelType?: string,
     baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string,
-    validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling'; groupField?: string; timeField?: string; folds?: number }) => {
+    validation?: MlValidationConfig) => {
     const result = await mlBridgeService.setSchema(featureCols, labelCols, buildMonotonicMap(featureCols, labelCols), modelType, baselines, chainedTargets, processCode, validation);
+    if (result?.ok) {
+      const key = validationProcessKey(processCode);
+      if (validation?.mode) configuredValidationByProcess.set(key, { ...validation });
+      else configuredValidationByProcess.delete(key);
+    }
     try {
       const db = getDatabase();
       const now = new Date().toISOString();

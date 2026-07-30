@@ -14,7 +14,14 @@ import { parseIpcInput } from '../ipc-policy';
 import {
   dxfImportCommitService,
   DxfImportCommitError,
+  dxfImportCommitPayloadSchema,
+  fingerprintDxfCommitPayload,
 } from '../../services/dxf-import-commit-service';
+import {
+  dxfImportHandleService,
+  DxfImportHandleError,
+} from '../../services/dxf-import-handle-service';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
 
 export function registerGraphHandlers(ctx: IpcContext): void {
 
@@ -435,7 +442,10 @@ export function registerGraphHandlers(ctx: IpcContext): void {
 
   // 阶段 A：列出已注册工艺定义（免令牌，读操作）
   ipcMain.handle('graph:listProcesses', () => {
-    return ipcOk(graphRepository.listProcesses());
+    return ipcOk(productionBatchAccessService.filterProcesses(
+      ctx.currentUser(),
+      graphRepository.listProcesses(),
+    ));
   });
 
   // 全局已绑定的 field_code → node_id（绑定选择器用于筛除已被占用字段，§3 全局唯一）
@@ -449,45 +459,94 @@ export function registerGraphHandlers(ctx: IpcContext): void {
 
   // ── Phase 10：DXF 蓝图导入 ──────────────────────────────────────────────────
 
+  const dxfProcessCodeSchema = z.string().trim().min(1).max(100);
+  const dxfHandleSchema = z.string().trim().min(20).max(128).regex(/^[A-Za-z0-9_-]+$/);
+  const dxfPickSchema = z.object({ process_code: dxfProcessCodeSchema }).strict();
+  const dxfParseSchema = z.object({
+    process_code: dxfProcessCodeSchema,
+    file_handle: dxfHandleSchema,
+  }).strict();
+  const dxfCancelSchema = dxfParseSchema;
+
+  function requireDxfProcess(processCode: string): void {
+    if (!graphRepository.listProcesses().some(process => process.process_code === processCode)) {
+      throw new DxfImportCommitError('DXF_INPUT_INVALID', `工艺不存在或不可编辑：${processCode}`);
+    }
+  }
+
+  function requireDxfSecurity(capabilityToken?: string): IpcResult<never> | null {
+    ctx.requireAdmin();
+    const { licenseService } = require('../../services/license-service') as typeof import('../../services/license-service');
+    licenseService.requireFeature('dxf.import');
+    return requireGraphEdit(capabilityToken);
+  }
+
   /**
    * blueprint:pickDxfFile
-   * 打开文件选择对话框，用户选择 .dxf 文件，返回文件路径。
+   * 打开文件选择对话框。绝对路径只保留在主进程，renderer 仅获得受控句柄。
    */
-  ipcMain.handle('blueprint:pickDxfFile', async (_event) => {
-    const result = await dialog.showOpenDialog({
-      title: '选择 P&ID 图纸文件',
-      filters: [
-        { name: 'AutoCAD DXF 图纸', extensions: ['dxf'] },
-        { name: '所有文件', extensions: ['*'] },
-      ],
-      properties: ['openFile'],
-    });
-    if (result.canceled || result.filePaths.length === 0) {
-      return ipcOk({ canceled: true, filePath: null });
+  ipcMain.handle('blueprint:pickDxfFile', async (
+    _event,
+    input: unknown,
+    capabilityToken?: string,
+  ) => {
+    try {
+      const authErr = requireDxfSecurity(capabilityToken);
+      if (authErr) return authErr;
+      const parsed = parseIpcInput(dxfPickSchema, input);
+      if (!parsed.ok) return parsed.result;
+      requireDxfProcess(parsed.data.process_code);
+      const result = await dialog.showOpenDialog({
+        title: '选择 P&ID 图纸文件',
+        filters: [
+          { name: 'AutoCAD DXF 图纸', extensions: ['dxf'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+        properties: ['openFile'],
+      });
+      if (result.canceled || result.filePaths.length === 0) {
+        return ipcOk({ canceled: true, file_handle: null });
+      }
+      return ipcOk({
+        canceled: false,
+        ...dxfImportHandleService.issue(
+          result.filePaths[0],
+          ctx.actor().userId,
+          parsed.data.process_code,
+        ),
+      });
+    } catch (e) {
+      const error = e as Error & { errorCode?: string };
+      return ipcErr(error.errorCode || 'DXF_PICK_FAILED', error.message);
     }
-    return ipcOk({ canceled: false, filePath: result.filePaths[0] });
   });
 
   /**
    * blueprint:parseDxf
    * 解析 .dxf 文件，返回节点和边候选列表（不写库，供人工确认）。
    */
-  ipcMain.handle('blueprint:parseDxf', async (_event, filePath: string) => {
-    // LIC-1：DXF/P&ID 图纸导入需要 enterprise 及以上许可证
+  ipcMain.handle('blueprint:parseDxf', async (
+    _event,
+    input: unknown,
+    capabilityToken?: string,
+  ) => {
     try {
-      const { licenseService: _ls } = require('../../services/license-service') as typeof import('../../services/license-service');
-      _ls.requireFeature('dxf.import');
-    } catch (e) {
-      return ipcErr('FEATURE_NOT_LICENSED', (e as Error).message);
-    }
-    if (!filePath || typeof filePath !== 'string') {
-      return ipcErr('INVALID_PARAM', '文件路径不能为空');
-    }
-    try {
+      const authErr = requireDxfSecurity(capabilityToken);
+      if (authErr) return authErr;
+      const parsed = parseIpcInput(dxfParseSchema, input);
+      if (!parsed.ok) return parsed.result;
+      requireDxfProcess(parsed.data.process_code);
+      const actor = ctx.actor();
+      const controlled = dxfImportHandleService.resolveForParse(
+        parsed.data.file_handle,
+        actor.userId,
+        parsed.data.process_code,
+      );
       // 文件大小护栏：parseDxf 为同步解析，超大图纸会阻塞主线程冻结界面。
       // 工艺 P&ID 通常仅数 MB，20MB 为宽松上限；超限直接拒绝并提示。
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const fs = require('fs') as typeof import('fs');
+      const filePath = controlled.file_path;
       const MAX_DXF_MB = 20;
       let sizeMB = 0;
       try { sizeMB = fs.statSync(filePath).size / (1024 * 1024); } catch { /* stat 失败交由 parseDxf 报错 */ }
@@ -504,9 +563,55 @@ export function registerGraphHandlers(ctx: IpcContext): void {
       if (actualFileSha256 !== expectedFileSha256) {
         return ipcErr('DXF_FILE_CHANGED', 'DXF 文件在解析期间发生变化，请重新选择文件');
       }
-      return ipcOk({ ...result, expected_file_sha256: expectedFileSha256 });
+      const confirmation = dxfImportHandleService.markParsed(
+        parsed.data.file_handle,
+        actor.userId,
+        parsed.data.process_code,
+        expectedFileSha256,
+      );
+      // 不信任解析库的动态输出：复用提交 strict schema，在候选进入 renderer 前
+      // 校验数量、名称、枚举、有限坐标与临时端点完整性。
+      const candidateBoundary = dxfImportCommitPayloadSchema.safeParse({
+        process_code: parsed.data.process_code,
+        file_handle: parsed.data.file_handle,
+        confirmation_nonce: confirmation.confirmation_nonce,
+        confirmation_version: confirmation.confirmation_version,
+        expected_file_sha256: confirmation.expected_file_sha256,
+        nodes: result.nodes.map(node => ({
+          temp_id: node.temp_id,
+          display_name: node.display_name,
+          node_type: node.node_type,
+          x: node.x,
+          y: node.y,
+          z: node.z,
+        })),
+        edges: result.edges.map(edge => ({
+          from_temp_id: edge.from_node_temp_id,
+          to_temp_id: edge.to_node_temp_id,
+          edge_type: edge.edge_type,
+        })),
+      });
+      if (!candidateBoundary.success) {
+        return ipcErr(
+          'DXF_INPUT_INVALID',
+          `DXF 候选超出安全边界：${candidateBoundary.error.issues.map(issue => issue.path.join('.')).join('、')}`,
+        );
+      }
+      return ipcOk({
+        nodes: candidateBoundary.data.nodes,
+        edges: candidateBoundary.data.edges.map(edge => ({
+          from_node_temp_id: edge.from_temp_id,
+          to_node_temp_id: edge.to_temp_id,
+          edge_type: edge.edge_type,
+        })),
+        unmatched_lines: result.unmatched_lines,
+        layers: result.layers,
+        file_handle: parsed.data.file_handle,
+        ...confirmation,
+      });
     } catch (e) {
-      return ipcErr('DXF_PARSE_FAILED', (e as Error).message);
+      const error = e as Error & { errorCode?: string };
+      return ipcErr(error.errorCode || 'DXF_PARSE_FAILED', error.message);
     }
   });
 
@@ -523,17 +628,55 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     capabilityToken?: string,
   ) => {
     try {
-      ctx.requireAdmin();
-      const { licenseService } = require('../../services/license-service') as typeof import('../../services/license-service');
-      licenseService.requireFeature('dxf.import');
-      const authErr = requireGraphEdit(capabilityToken);
+      const authErr = requireDxfSecurity(capabilityToken);
       if (authErr) return authErr;
-      return ipcOk(dxfImportCommitService.commit(payload, ctx.actor()));
+      const parsed = parseIpcInput(dxfImportCommitPayloadSchema, payload);
+      if (!parsed.ok) return parsed.result;
+      requireDxfProcess(parsed.data.process_code);
+      const actor = ctx.actor();
+      const payloadSha256 = fingerprintDxfCommitPayload(parsed.data);
+      const authorization = dxfImportHandleService.authorizeCommit({
+        file_handle: parsed.data.file_handle,
+        actor_user_id: actor.userId,
+        process_code: parsed.data.process_code,
+        expected_file_sha256: parsed.data.expected_file_sha256,
+        confirmation_nonce: parsed.data.confirmation_nonce,
+        confirmation_version: parsed.data.confirmation_version,
+        payload_sha256: payloadSha256,
+      });
+      if (authorization.replay_receipt) {
+        return ipcOk({ ...authorization.replay_receipt, idempotent_replay: true });
+      }
+      const receipt = dxfImportCommitService.commit(parsed.data, actor);
+      dxfImportHandleService.completeCommit(
+        parsed.data.file_handle,
+        actor.userId,
+        parsed.data.process_code,
+        payloadSha256,
+        receipt,
+      );
+      return ipcOk({ ...receipt, idempotent_replay: false });
     } catch (e) {
-      if (e instanceof DxfImportCommitError) {
+      if (e instanceof DxfImportCommitError || e instanceof DxfImportHandleError) {
         return ipcErr(e.errorCode, e.message);
       }
       return ipcErr('DB_ERROR', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('blueprint:cancelDxfImport', (
+    _event,
+    input: unknown,
+  ) => {
+    try {
+      ctx.requireAuth();
+      const parsed = parseIpcInput(dxfCancelSchema, input);
+      if (!parsed.ok) return parsed.result;
+      dxfImportHandleService.cancel(parsed.data.file_handle, ctx.actor().userId);
+      return ipcOk({ canceled: true });
+    } catch (e) {
+      const error = e as Error & { errorCode?: string };
+      return ipcErr(error.errorCode || 'DXF_CANCEL_FAILED', error.message);
     }
   });
 
@@ -575,9 +718,12 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     const parsed = parseIpcInput(z.string().trim().min(1), batchId);
     if (!parsed.ok) return parsed.result;
     try {
+      ctx.assertEntityAccess('production_batch', parsed.data, 'read');
       const { graphDataOverlayService } = require('../../services/graph-data-overlay-service') as typeof import('../../services/graph-data-overlay-service');
       return ipcOk(graphDataOverlayService.get(parsed.data));
-    } catch (err) { return ipcErr('GRAPH_OVERLAY_FAILED', (err as Error).message); }
+    } catch (err) {
+      return ipcErr((err as { errorCode?: string }).errorCode || 'GRAPH_OVERLAY_FAILED', (err as Error).message);
+    }
   });
 
   // ── Phase 5.5：旧表退役条件检查 + 执行 ──────────────────────────────────

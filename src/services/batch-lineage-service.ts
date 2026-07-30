@@ -51,7 +51,14 @@ class BatchLineageService {
     const productId = raw.product_batch_id == null ? null : id(raw.product_batch_id, 'product_batch_id');
     const db = getDatabase();
     return db.transaction(() => {
-      const batch = db.prepare('SELECT id,process_code,locked_at FROM production_batches WHERE id=?').get(batchId) as { id: string; process_code: string; locked_at: string | null } | undefined;
+      const batch = db.prepare(`SELECT id,plant_code,unit_code,process_code,locked_at
+        FROM production_batches WHERE id=?`).get(batchId) as {
+          id: string;
+          plant_code: string | null;
+          unit_code: string | null;
+          process_code: string;
+          locked_at: string | null;
+        } | undefined;
       if (!batch) throw new Error('生产批次不存在');
       if (batch.locked_at) throw new Error('生产批次已确认锁定，不能重复组装');
       const window = db.prepare('SELECT id,batch_id,process_code FROM batch_process_windows WHERE id=?').get(windowId) as { id: string; batch_id: string; process_code: string } | undefined;
@@ -59,16 +66,50 @@ class BatchLineageService {
       const linked = new Set((db.prepare('SELECT material_lot_id FROM batch_material_links WHERE batch_id=?').all(batchId) as Array<{ material_lot_id: string }>).map(x => x.material_lot_id));
       if (lots.some(x => !linked.has(x))) throw new Error('原料批次必须已通过对齐建议关联到该生产批次');
       if (productId) {
-        const product = db.prepare('SELECT id,process_code,batch_type,parent_batch_id FROM production_batches WHERE id=?').get(productId) as { id: string; process_code: string; batch_type: string; parent_batch_id: string | null } | undefined;
+        const product = db.prepare(`SELECT id,plant_code,unit_code,process_code,batch_type,parent_batch_id
+          FROM production_batches WHERE id=?`).get(productId) as {
+            id: string;
+            plant_code: string | null;
+            unit_code: string | null;
+            process_code: string;
+            batch_type: string;
+            parent_batch_id: string | null;
+          } | undefined;
         if (!product || product.process_code !== batch.process_code || !/^(product|output)$/i.test(product.batch_type)) throw new Error('产品批次不存在或不属于同一工艺');
+        if ((batch.plant_code && product.plant_code !== batch.plant_code)
+          || (batch.unit_code && product.unit_code !== batch.unit_code)) {
+          throw new Error('产品批次不属于同一厂区或装置作用域');
+        }
         if (product.parent_batch_id && product.parent_batch_id !== batchId) throw new Error('产品批次已关联到其他生产批次');
         db.prepare('UPDATE production_batches SET parent_batch_id=?,updated_at=? WHERE id=?').run(batchId, new Date().toISOString(), productId);
       }
       if (labIds.length) {
         const marks = labIds.map(() => '?').join(',');
-        const rows = db.prepare(`SELECT id,batch_id FROM data_lineage_records WHERE id IN (${marks})`).all(...labIds) as Array<{ id: string; batch_id: string | null }>;
+        const rows = db.prepare(`SELECT l.id,l.batch_id,l.entity_type,l.entity_id,l.field_code,
+          l.acquisition_source,l.import_batch_id,f.process_code AS field_process_code
+          FROM data_lineage_records l
+          LEFT JOIN field_dictionary f ON f.field_code=l.field_code
+          WHERE l.id IN (${marks})`).all(...labIds) as Array<{
+            id: string;
+            batch_id: string | null;
+            entity_type: string;
+            entity_id: string;
+            field_code: string | null;
+            acquisition_source: string;
+            import_batch_id: number | null;
+            field_process_code: string | null;
+          }>;
         if (rows.length !== labIds.length) throw new Error('存在未找到的化验血缘记录');
         if (rows.some(r => r.batch_id && r.batch_id !== batchId)) throw new Error('化验血缘记录已绑定到其他生产批次');
+        if (rows.some(r => !r.field_code || r.field_process_code !== batch.process_code)) {
+          throw new Error('化验血缘字段无法证明属于目标批次工艺');
+        }
+        if (rows.some(r => r.acquisition_source === 'FILE' && r.import_batch_id == null)) {
+          throw new Error('化验血缘缺少可验证的文件导入回执');
+        }
+        if (rows.some(r => /^(production_batch|batch)$/i.test(r.entity_type) && r.entity_id !== batchId)) {
+          throw new Error('化验血缘实体与目标生产批次不相容');
+        }
         db.prepare(`UPDATE data_lineage_records SET batch_id=? WHERE id IN (${marks})`).run(batchId, ...labIds);
       }
       const quality = db.prepare(`SELECT grade FROM data_quality_assessments WHERE batch_id=? ORDER BY assessed_at DESC,id DESC LIMIT 1`).get(batchId) as { grade: string } | undefined;
@@ -84,11 +125,37 @@ class BatchLineageService {
     if (!ids.length) throw new Error('至少选择一条质量例外');
     const db = getDatabase();
     return db.transaction(() => {
-      if (!db.prepare('SELECT 1 FROM production_batches WHERE id=?').get(target)) throw new Error('生产批次不存在');
+      const batch = db.prepare('SELECT id,process_code FROM production_batches WHERE id=?').get(target) as {
+        id: string;
+        process_code: string;
+      } | undefined;
+      if (!batch) throw new Error('生产批次不存在');
       const marks = ids.map(() => '?').join(',');
-      const rows = db.prepare(`SELECT id,batch_id FROM data_quality_events WHERE id IN (${marks})`).all(...ids) as Array<{ id: string; batch_id: string | null }>;
+      const rows = db.prepare(`SELECT e.id,e.batch_id,e.field_code,
+        a.entity_type,a.entity_id,a.batch_id AS assessment_batch_id,
+        f.process_code AS field_process_code
+        FROM data_quality_events e
+        LEFT JOIN data_quality_assessments a ON a.id=e.assessment_id
+        LEFT JOIN field_dictionary f ON f.field_code=e.field_code
+        WHERE e.id IN (${marks})`).all(...ids) as Array<{
+          id: string;
+          batch_id: string | null;
+          field_code: string | null;
+          entity_type: string | null;
+          entity_id: string | null;
+          assessment_batch_id: string | null;
+          field_process_code: string | null;
+        }>;
       if (rows.length !== ids.length) throw new Error('存在未找到的质量例外');
       if (rows.some(r => r.batch_id && r.batch_id !== target)) throw new Error('质量例外已绑定到其他批次');
+      if (rows.some(r => {
+        const assessmentMatches = r.assessment_batch_id === target
+          || (/^(production_batch|batch)$/i.test(r.entity_type || '') && r.entity_id === target);
+        return !assessmentMatches;
+      })) throw new Error('质量例外的 assessment/entity 无法证明属于目标生产批次');
+      if (rows.some(r => r.field_code && r.field_process_code !== batch.process_code)) {
+        throw new Error('质量例外字段不属于目标批次工艺');
+      }
       return { bound: db.prepare(`UPDATE data_quality_events SET batch_id=? WHERE id IN (${marks})`).run(target, ...ids).changes };
     })();
   }

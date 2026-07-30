@@ -889,9 +889,9 @@ async function _fetchCapabilityProgress() {
   return (r && r.ok && r.data) ? r.data : null;
 }
 
-// ── §B 能力解锁进度卡（W3 §B1）——返回内层 HTML，外壳由 #dashCapCard slot 充当 ───
+// ── §B 能力就绪度卡（V6.1 M1）——区分算法可运行与生产证据充分 ────────────
 function _capabilityCard(capData) {
-  var html = '<div class="dash-sec-title" style="align-items:baseline"><span class="bar"></span><span class="txt">' + t('能力解锁进度') + '</span><span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted);margin-left:8px;font-weight:400">' + t('系统能力随数据积累逐步解锁，当前进度如下') + '</span></div>';
+  var html = '<div class="dash-sec-title" style="align-items:baseline"><span class="bar"></span><span class="txt">' + t('能力就绪度') + '</span><span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted);margin-left:8px;font-weight:400">' + t('技术可运行与生产证据充分分开判定') + '</span></div>';
 
   if (!capData) {
     return html + '<div class="dash-na">' + t('暂不可用') + '</div>';
@@ -909,23 +909,37 @@ function _capabilityCard(capData) {
     var isNull = item.current === null || item.current === undefined;
     var current = isNull ? 0 : item.current;
     var pct = Math.min(100, Math.round(current / item.threshold * 100));
-    var unlocked = item.unlocked;
+    var runnable = item.runnable === true;
+    var productionReady = item.production_ready === true;
     var mlBlocked = item.mlDependent && mlOffline;
+    var labelTotal = Object.keys(item.verified_labels_by_target || {}).reduce(function(sum, key) {
+      return sum + (parseInt(String(item.verified_labels_by_target[key]), 10) || 0);
+    }, 0);
+    var readinessFacts = t('独立批次') + ' ' + (item.independent_batch_count || 0) +
+      ' · ' + t('已核验标签') + ' ' + labelTotal +
+      ' · ' + t('时间跨度') + ' ' + (item.time_span_days || 0) + ' ' + t('天') +
+      ' · ' + t('原料域') + ' ' + (item.raw_material_domain_count || 0) +
+      ' · ' + t('工况域') + ' ' + (item.operating_domain_count || 0);
+    var blockerText = (item.quality_blockers || []).slice(0, 3).map(function(blocker) {
+      return t(blocker.code) + ' ×' + blocker.count;
+    }).join('；');
+    var firstAction = item.next_actions && item.next_actions.length ? item.next_actions[0] : null;
 
-    var barColor = unlocked ? 'var(--success)' : 'var(--primary)';
+    var barColor = productionReady ? 'var(--success)' : (runnable ? 'var(--warning)' : 'var(--primary)');
     var statusHtml;
     if (mlBlocked) {
       statusHtml = '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + t('ML 离线') + '</span>';
-    } else if (unlocked) {
-      statusHtml = '<span style="font-size:calc(11px*var(--font-scale));color:var(--success);font-weight:600">' + icon('check-circle', { size: 12 }) + ' ' + t('已解锁') + '</span>';
+    } else if (productionReady) {
+      statusHtml = '<span style="font-size:calc(11px*var(--font-scale));color:var(--success);font-weight:600">' + icon('check-circle', { size: 12 }) + ' ' + t('生产证据已就绪') + '</span>';
+    } else if (runnable) {
+      statusHtml = '<span style="font-size:calc(11px*var(--font-scale));color:var(--warning);font-weight:600">' + t('仅技术可运行') + '</span>';
     } else {
-      var diff = item.threshold - current;
-      statusHtml = '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + t('还差 {n} 条', { n: diff }) + '</span>';
+      statusHtml = '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + t('未达到技术下限') + '</span>';
     }
 
     html +=
       '<div style="display:flex;align-items:flex-start;gap:10px;padding:7px 0;border-bottom:1px solid var(--border-color)">' +
-        '<div style="flex-shrink:0;padding-top:2px;color:' + (unlocked ? 'var(--success)' : 'var(--text-muted)') + '">' +
+        '<div style="flex-shrink:0;padding-top:2px;color:' + (productionReady ? 'var(--success)' : 'var(--text-muted)') + '">' +
           icon('cpu', { size: 16 }) +
         '</div>' +
         '<div style="flex:1;min-width:0">' +
@@ -937,11 +951,16 @@ function _capabilityCard(capData) {
             '<div style="height:100%;width:' + pct + '%;background:' + barColor + ';border-radius:2px;transition:width .4s"></div>' +
           '</div>' +
           '<div style="display:flex;align-items:center;justify-content:space-between">' +
-            '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
-              (mlBlocked ? t('ML 离线，进度暂不可用') : (escapeHtml(t('解锁后可：')) + escapeHtml(t(item.unlockedDesc)))) +
+            '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted);line-height:1.45">' +
+              (mlBlocked
+                ? t('ML 离线，技术运行状态暂不可判定')
+                : escapeHtml(t(item.statisticalUnit || item.unlockedDesc || ''))) +
+              '<br>' + escapeHtml(readinessFacts) +
+              (blockerText ? '<br><span style="color:var(--warning)">' + escapeHtml(blockerText) + '</span>' : '') +
+              (!productionReady && item.degradation ? '<br>' + escapeHtml(t(item.degradation)) : '') +
             '</span>' +
-            (!unlocked
-              ? '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))" ' + gwAction('dash.switchPage', item.gotoPage) + '>' + t('去补数据') + ' →</button>'
+            (!productionReady
+              ? '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))" ' + gwAction('dash.switchPage', (firstAction && firstAction.page) || item.gotoPage) + '>' + escapeHtml(t((firstAction && firstAction.label) || '补齐证据')) + ' →</button>'
               : '') +
           '</div>' +
         '</div>' +

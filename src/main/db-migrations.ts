@@ -2200,6 +2200,30 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
     statements: [],
     run: migrateV61ReceiptOperatorNullable,
   },
+  {
+    version: 62,
+    label: 'V6.1 P8：统一 DCS/LIMS 映射例外可恢复队列与审批状态机',
+    statements: [],
+    run: migrateV62MappingExceptionWorkflow,
+  },
+  {
+    version: 63,
+    label: 'V6.1 R3：统一实体作用域授权与生产批次责任人模型',
+    statements: [],
+    run: migrateV63ProductionBatchAccess,
+  },
+  {
+    version: 64,
+    label: 'V6.1 M5：训练快照、SQLite 样本池与上游失效传播',
+    statements: [],
+    run: migrateV64MlLineageInvalidation,
+  },
+  {
+    version: 65,
+    label: 'V6.1 B5：historian 大批次按时间窗/回执的覆盖索引',
+    statements: [],
+    run: migrateV65HistorianScaleIndexes,
+  },
 ];
 
 function requireExactColumns(
@@ -3073,6 +3097,783 @@ export const V61_REVERSE_SQL = `
     ON historian_import_mapping_receipts(profile_id, profile_version, mapping_revision);
   CREATE INDEX idx_hist_mapping_receipts_scope
     ON historian_import_mapping_receipts(mapping_scope, frozen_at DESC);
+`;
+
+const V62_EXCEPTION_TYPES = [
+  'UNMAPPED_TAG',
+  'AMBIGUOUS_MATCH',
+  'UNIT_CONFLICT',
+  'PROCESS_CONFLICT',
+  'UNBOUND_FIELD',
+  'TEMPLATE_DRIFT',
+  'DUPLICATE_CONFLICT',
+] as const;
+
+const V62_EXCEPTION_STATUSES = [
+  'OPEN',
+  'ASSIGNED',
+  'PENDING_APPROVAL',
+  'RESOLVED',
+  'REJECTED',
+] as const;
+
+const V62_EXCEPTION_COLUMNS = [
+  'exception_id', 'fingerprint_sha256', 'operation_id', 'import_batch_id', 'unmapped_row_id',
+  'source_kind', 'profile_id', 'profile_version', 'process_code', 'exception_type',
+  'conflict_kind', 'raw_tag', 'raw_tag_normalized', 'field_code', 'sampled_at',
+  'candidate_value', 'existing_sample_id', 'existing_value', 'source_unit', 'target_unit',
+  'candidates_json', 'proposed_rule_json', 'evidence_json', 'evidence_sha256', 'status',
+  'assigned_to_user_id', 'assigned_to_name', 'resolution_note', 'published_mapping_revision',
+  'row_revision', 'created_by_user_id', 'created_by_name', 'created_at', 'updated_at', 'resolved_at',
+] as const;
+
+function v62ExceptionTableSql(tableName: string): string {
+  return `CREATE TABLE ${tableName} (
+    exception_id TEXT PRIMARY KEY,
+    fingerprint_sha256 TEXT NOT NULL UNIQUE,
+    operation_id TEXT,
+    import_batch_id INTEGER,
+    unmapped_row_id INTEGER,
+    source_kind TEXT NOT NULL CHECK(source_kind IN ('BACKFILL','DCS','LIMS')),
+    profile_id TEXT,
+    profile_version INTEGER,
+    process_code TEXT,
+    exception_type TEXT NOT NULL CHECK(exception_type IN (
+      'UNMAPPED_TAG','AMBIGUOUS_MATCH','UNIT_CONFLICT','PROCESS_CONFLICT',
+      'UNBOUND_FIELD','TEMPLATE_DRIFT','DUPLICATE_CONFLICT'
+    )),
+    conflict_kind TEXT NOT NULL,
+    raw_tag TEXT NOT NULL,
+    raw_tag_normalized TEXT NOT NULL,
+    field_code TEXT,
+    sampled_at TEXT,
+    candidate_value REAL,
+    existing_sample_id INTEGER,
+    existing_value REAL,
+    source_unit TEXT,
+    target_unit TEXT,
+    candidates_json TEXT NOT NULL DEFAULT '[]'
+      CHECK(json_valid(candidates_json) AND json_type(candidates_json)='array'),
+    proposed_rule_json TEXT
+      CHECK(proposed_rule_json IS NULL OR json_valid(proposed_rule_json)),
+    evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
+    evidence_sha256 TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN (
+      'OPEN','ASSIGNED','PENDING_APPROVAL','RESOLVED','REJECTED'
+    )),
+    assigned_to_user_id INTEGER,
+    assigned_to_name TEXT,
+    resolution_note TEXT,
+    published_mapping_revision INTEGER,
+    row_revision INTEGER NOT NULL DEFAULT 1 CHECK(row_revision >= 1),
+    created_by_user_id INTEGER NOT NULL,
+    created_by_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    resolved_at TEXT,
+    CHECK(
+      (source_kind='BACKFILL'
+        AND operation_id IS NOT NULL AND import_batch_id IS NOT NULL AND unmapped_row_id IS NOT NULL)
+      OR
+      (source_kind='DCS'
+        AND operation_id IS NULL AND import_batch_id IS NOT NULL)
+      OR
+      (source_kind='LIMS' AND operation_id IS NULL)
+    ),
+    CHECK((profile_id IS NULL AND profile_version IS NULL)
+      OR (profile_id IS NOT NULL AND profile_version IS NOT NULL)),
+    CHECK((assigned_to_user_id IS NULL AND assigned_to_name IS NULL)
+      OR (assigned_to_user_id IS NOT NULL AND assigned_to_name IS NOT NULL)),
+    CHECK(status!='PENDING_APPROVAL' OR proposed_rule_json IS NOT NULL),
+    CHECK(status NOT IN ('RESOLVED','REJECTED') OR
+      (resolution_note IS NOT NULL AND length(trim(resolution_note)) > 0 AND resolved_at IS NOT NULL)),
+    CHECK(published_mapping_revision IS NULL OR
+      (status='RESOLVED' AND profile_id IS NOT NULL AND profile_version IS NOT NULL)),
+    FOREIGN KEY(operation_id) REFERENCES historian_mapping_backfill_operations(operation_id)
+      DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY(profile_id, profile_version) REFERENCES source_profiles(profile_id, version),
+    FOREIGN KEY(profile_id, profile_version, published_mapping_revision)
+      REFERENCES source_profile_mapping_revisions(profile_id, profile_version, mapping_revision)
+  )`;
+}
+
+function verifyV62MappingExceptionWorkflow(db: Database.Database): void {
+  requireExactColumns(db, '[v62]', 'historian_mapping_exceptions', [...V62_EXCEPTION_COLUMNS]);
+  requireForeignKeys(db, '[v62]', 'historian_mapping_exceptions', [
+    { parent: 'historian_mapping_backfill_operations', from: 'operation_id' },
+    { parent: 'source_profiles', from: 'profile_id' },
+    { parent: 'source_profile_mapping_revisions', from: 'published_mapping_revision' },
+  ]);
+  requireIndex(db, '[v62]', 'historian_mapping_exceptions', 'idx_hist_mapping_exceptions_batch');
+  requireIndex(db, '[v62]', 'historian_mapping_exceptions', 'idx_hist_mapping_exceptions_status');
+  requireIndex(db, '[v62]', 'historian_mapping_exceptions', 'idx_hist_mapping_exceptions_assignee');
+  requireIndex(db, '[v62]', 'historian_mapping_exceptions', 'idx_hist_mapping_exceptions_profile');
+  const ddl = String((db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='historian_mapping_exceptions'"
+  ).get() as { sql?: string } | undefined)?.sql || '');
+  for (const value of [...V62_EXCEPTION_TYPES, ...V62_EXCEPTION_STATUSES, 'BACKFILL', 'DCS', 'LIMS']) {
+    if (!ddl.includes(`'${value}'`)) {
+      throw new MigrationError(`[v62] historian_mapping_exceptions 缺少枚举约束 ${value}`);
+    }
+  }
+  if (!/source_kind='BACKFILL'[\s\S]*operation_id IS NOT NULL[\s\S]*unmapped_row_id IS NOT NULL/i.test(ddl)) {
+    throw new MigrationError('[v62] BACKFILL 来源未保持 operation/unmapped 成对引用约束');
+  }
+  const invalidJson = (db.prepare(`SELECT COUNT(*) AS n FROM historian_mapping_exceptions
+    WHERE json_valid(evidence_json)=0 OR json_valid(candidates_json)=0
+      OR json_type(candidates_json)!='array'
+      OR (proposed_rule_json IS NOT NULL AND json_valid(proposed_rule_json)=0)`).get() as { n: number }).n;
+  if (invalidJson > 0) {
+    throw new MigrationError(`[v62] 映射例外存在 ${invalidJson} 行非法 JSON`);
+  }
+  const orphans = db.prepare('PRAGMA foreign_key_check').all() as unknown[];
+  if (orphans.length > 0) {
+    throw new MigrationError(`[v62] 重建后 foreign_key_check 命中 ${orphans.length} 条`);
+  }
+}
+
+function migrateV62MappingExceptionWorkflow(db: Database.Database): void {
+  requireExactColumns(db, '[v62 preflight]', 'historian_mapping_exceptions', [
+    'exception_id', 'operation_id', 'import_batch_id', 'unmapped_row_id', 'exception_type',
+    'conflict_kind', 'raw_tag', 'raw_tag_normalized', 'field_code', 'sampled_at',
+    'candidate_value', 'existing_sample_id', 'existing_value', 'source_unit', 'target_unit',
+    'evidence_json', 'evidence_sha256', 'status', 'created_by_user_id', 'created_by_name',
+    'created_at',
+  ]);
+  requireForeignKeys(db, '[v62 preflight]', 'historian_mapping_exceptions', [
+    { parent: 'historian_mapping_backfill_operations', from: 'operation_id' },
+  ]);
+  const rows = db.prepare('SELECT * FROM historian_mapping_exceptions ORDER BY exception_id').all() as Array<{
+    exception_id: string;
+    operation_id: string;
+    import_batch_id: number;
+    unmapped_row_id: number;
+    exception_type: string;
+    conflict_kind: string;
+    raw_tag: string;
+    raw_tag_normalized: string;
+    field_code: string | null;
+    sampled_at: string;
+    candidate_value: number;
+    existing_sample_id: number | null;
+    existing_value: number | null;
+    source_unit: string | null;
+    target_unit: string | null;
+    evidence_json: string;
+    evidence_sha256: string;
+    status: string;
+    created_by_user_id: number;
+    created_by_name: string;
+    created_at: string;
+  }>;
+  for (const row of rows) {
+    if (!V62_EXCEPTION_TYPES.includes(row.exception_type as typeof V62_EXCEPTION_TYPES[number])) {
+      throw new MigrationError(`[v62] 存量例外 ${row.exception_id} 类型非法：${row.exception_type}`);
+    }
+    if (row.status !== 'OPEN') {
+      throw new MigrationError(`[v62] 存量例外 ${row.exception_id} 状态无法无损迁移：${row.status}`);
+    }
+    let evidence: unknown;
+    try {
+      evidence = JSON.parse(row.evidence_json);
+    } catch {
+      throw new MigrationError(`[v62] 存量例外 ${row.exception_id} evidence_json 已损坏`);
+    }
+    const actualHash = createHash('sha256').update(row.evidence_json, 'utf8').digest('hex');
+    if (actualHash !== row.evidence_sha256) {
+      throw new MigrationError(`[v62] 存量例外 ${row.exception_id} evidence hash 校验失败`);
+    }
+    if (!evidence || typeof evidence !== 'object') {
+      throw new MigrationError(`[v62] 存量例外 ${row.exception_id} evidence 必须是对象`);
+    }
+  }
+
+  db.exec(`
+    DROP INDEX IF EXISTS idx_hist_mapping_exceptions_batch;
+    DROP INDEX IF EXISTS idx_hist_mapping_exceptions_status;
+    ALTER TABLE historian_mapping_exceptions RENAME TO _v62_historian_mapping_exceptions_old;
+    ${v62ExceptionTableSql('historian_mapping_exceptions')};
+  `);
+  const operation = db.prepare(`SELECT profile_id, profile_version
+    FROM historian_mapping_backfill_operations WHERE operation_id=?`);
+  const profile = db.prepare(`SELECT process_code FROM source_profiles
+    WHERE profile_id=? AND version=?`);
+  const insert = db.prepare(`INSERT INTO historian_mapping_exceptions (
+    exception_id,fingerprint_sha256,operation_id,import_batch_id,unmapped_row_id,source_kind,
+    profile_id,profile_version,process_code,exception_type,conflict_kind,raw_tag,
+    raw_tag_normalized,field_code,sampled_at,candidate_value,existing_sample_id,existing_value,
+    source_unit,target_unit,candidates_json,proposed_rule_json,evidence_json,evidence_sha256,status,
+    assigned_to_user_id,assigned_to_name,resolution_note,published_mapping_revision,row_revision,
+    created_by_user_id,created_by_name,created_at,updated_at,resolved_at
+  ) VALUES (?,?,?,?,?,'BACKFILL',?,?,?,?,?,?,?,?,?,?,?,?,?,?,'[]',NULL,?,?,'OPEN',
+    NULL,NULL,NULL,NULL,1,?,?,?,?,NULL)`);
+  for (const row of rows) {
+    const op = operation.get(row.operation_id) as {
+      profile_id: string;
+      profile_version: number;
+    } | undefined;
+    if (!op) {
+      throw new MigrationError(`[v62] 存量例外 ${row.exception_id} 的 backfill operation 不存在`);
+    }
+    const profileRow = profile.get(op.profile_id, op.profile_version) as {
+      process_code: string;
+    } | undefined;
+    if (!profileRow) {
+      throw new MigrationError(`[v62] 存量例外 ${row.exception_id} 的来源档案不存在`);
+    }
+    const fingerprint = createHash('sha256')
+      .update(`BACKFILL\u0000${row.exception_id}\u0000${row.evidence_sha256}`, 'utf8')
+      .digest('hex');
+    insert.run(
+      row.exception_id,
+      fingerprint,
+      row.operation_id,
+      row.import_batch_id,
+      row.unmapped_row_id,
+      op.profile_id,
+      op.profile_version,
+      profileRow.process_code,
+      row.exception_type,
+      row.conflict_kind,
+      row.raw_tag,
+      row.raw_tag_normalized,
+      row.field_code,
+      row.sampled_at,
+      row.candidate_value,
+      row.existing_sample_id,
+      row.existing_value,
+      row.source_unit,
+      row.target_unit,
+      row.evidence_json,
+      row.evidence_sha256,
+      row.created_by_user_id,
+      row.created_by_name,
+      row.created_at,
+      row.created_at,
+    );
+  }
+  db.exec(`
+    DROP TABLE _v62_historian_mapping_exceptions_old;
+    CREATE INDEX idx_hist_mapping_exceptions_batch
+      ON historian_mapping_exceptions(import_batch_id, status, exception_type);
+    CREATE INDEX idx_hist_mapping_exceptions_status
+      ON historian_mapping_exceptions(status, updated_at DESC);
+    CREATE INDEX idx_hist_mapping_exceptions_assignee
+      ON historian_mapping_exceptions(assigned_to_user_id, status, updated_at DESC);
+    CREATE INDEX idx_hist_mapping_exceptions_profile
+      ON historian_mapping_exceptions(profile_id, profile_version, status, updated_at DESC);
+  `);
+  const migrated = db.prepare('SELECT exception_id,evidence_json,evidence_sha256 FROM historian_mapping_exceptions')
+    .all() as Array<{ exception_id: string; evidence_json: string; evidence_sha256: string }>;
+  if (migrated.length !== rows.length) {
+    throw new MigrationError(`[v62] 例外重建行数不一致（before=${rows.length}, after=${migrated.length}）`);
+  }
+  for (const row of rows) {
+    const after = migrated.find(item => item.exception_id === row.exception_id);
+    if (!after || after.evidence_json !== row.evidence_json || after.evidence_sha256 !== row.evidence_sha256) {
+      throw new MigrationError(`[v62] 存量例外 ${row.exception_id} 的 evidence/hash 未原样保留`);
+    }
+  }
+  verifyV62MappingExceptionWorkflow(db);
+}
+
+/**
+ * v62 反向演练只允许没有产生 P8 工作流事实时回到 v61。任何 DCS/LIMS 例外、
+ * 指派、候选、拟议规则或终态都属于生产事实，反向脚本 loud fail，绝不静默丢弃。
+ */
+export const V62_REVERSE_SQL = `
+  CREATE TEMP TABLE _v62_reverse_guard (id INTEGER);
+  CREATE TEMP TRIGGER _v62_reverse_guard_check BEFORE INSERT ON _v62_reverse_guard
+  WHEN EXISTS (
+    SELECT 1 FROM historian_mapping_exceptions
+    WHERE source_kind!='BACKFILL'
+       OR status!='OPEN'
+       OR candidates_json!='[]'
+       OR proposed_rule_json IS NOT NULL
+       OR assigned_to_user_id IS NOT NULL
+       OR assigned_to_name IS NOT NULL
+       OR resolution_note IS NOT NULL
+       OR published_mapping_revision IS NOT NULL
+       OR row_revision!=1
+       OR updated_at!=created_at
+       OR resolved_at IS NOT NULL
+  )
+  BEGIN
+    SELECT RAISE(ABORT, 'v62 reverse blocked: P8 workflow facts exist');
+  END;
+  INSERT INTO _v62_reverse_guard(id) VALUES (1);
+  DROP TRIGGER _v62_reverse_guard_check;
+  DROP TABLE _v62_reverse_guard;
+
+  DROP INDEX IF EXISTS idx_hist_mapping_exceptions_batch;
+  DROP INDEX IF EXISTS idx_hist_mapping_exceptions_status;
+  DROP INDEX IF EXISTS idx_hist_mapping_exceptions_assignee;
+  DROP INDEX IF EXISTS idx_hist_mapping_exceptions_profile;
+  ALTER TABLE historian_mapping_exceptions RENAME TO _v62_historian_mapping_exceptions_new;
+  CREATE TABLE historian_mapping_exceptions (
+    exception_id TEXT PRIMARY KEY,
+    operation_id TEXT NOT NULL,
+    import_batch_id INTEGER NOT NULL,
+    unmapped_row_id INTEGER NOT NULL,
+    exception_type TEXT NOT NULL,
+    conflict_kind TEXT NOT NULL,
+    raw_tag TEXT NOT NULL,
+    raw_tag_normalized TEXT NOT NULL,
+    field_code TEXT,
+    sampled_at TEXT NOT NULL,
+    candidate_value REAL NOT NULL,
+    existing_sample_id INTEGER,
+    existing_value REAL,
+    source_unit TEXT,
+    target_unit TEXT,
+    evidence_json TEXT NOT NULL,
+    evidence_sha256 TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_by_user_id INTEGER NOT NULL,
+    created_by_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(operation_id, unmapped_row_id, exception_type, conflict_kind),
+    FOREIGN KEY(operation_id) REFERENCES historian_mapping_backfill_operations(operation_id)
+      DEFERRABLE INITIALLY DEFERRED
+  );
+  INSERT INTO historian_mapping_exceptions (
+    exception_id,operation_id,import_batch_id,unmapped_row_id,exception_type,conflict_kind,
+    raw_tag,raw_tag_normalized,field_code,sampled_at,candidate_value,existing_sample_id,
+    existing_value,source_unit,target_unit,evidence_json,evidence_sha256,status,
+    created_by_user_id,created_by_name,created_at
+  )
+  SELECT exception_id,operation_id,import_batch_id,unmapped_row_id,exception_type,conflict_kind,
+    raw_tag,raw_tag_normalized,field_code,sampled_at,candidate_value,existing_sample_id,
+    existing_value,source_unit,target_unit,evidence_json,evidence_sha256,status,
+    created_by_user_id,created_by_name,created_at
+  FROM _v62_historian_mapping_exceptions_new;
+  DROP TABLE _v62_historian_mapping_exceptions_new;
+  CREATE INDEX idx_hist_mapping_exceptions_batch
+    ON historian_mapping_exceptions(import_batch_id, exception_type, status);
+  CREATE INDEX idx_hist_mapping_exceptions_status
+    ON historian_mapping_exceptions(status, created_at DESC);
+`;
+
+const V63_SCOPE_COLUMNS = [
+  'scope_id', 'user_id', 'plant_code', 'unit_code', 'process_code',
+  'granted_by_user_id', 'created_at',
+] as const;
+
+function verifyV63ProductionBatchAccess(db: Database.Database): void {
+  requireExactColumns(db, '[v63]', 'user_access_scopes', [...V63_SCOPE_COLUMNS]);
+  requireForeignKeys(db, '[v63]', 'user_access_scopes', [
+    { parent: 'users', from: 'user_id' },
+    { parent: 'users', from: 'granted_by_user_id' },
+  ]);
+  for (const [table, required] of [
+    ['production_batches', ['plant_code', 'unit_code', 'created_by_user_id']],
+    ['analysis_tasks', ['responsible_user_id', 'executor_user_id']],
+  ] as const) {
+    const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>)
+      .map(column => column.name);
+    for (const name of required) {
+      if (!columns.includes(name)) throw new MigrationError(`[v63] ${table} 缺少 ${name}`);
+    }
+  }
+  for (const [table, index] of [
+    ['user_access_scopes', 'ux_user_access_scopes_normalized'],
+    ['user_access_scopes', 'idx_user_access_scopes_lookup'],
+    ['production_batches', 'idx_production_batches_scope'],
+    ['analysis_tasks', 'idx_analysis_tasks_responsibility'],
+    ['analysis_tasks', 'idx_analysis_tasks_executor'],
+  ] as const) requireIndex(db, '[v63]', table, index);
+
+  const scopeSql = String((db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='user_access_scopes'",
+  ).get() as { sql?: string } | undefined)?.sql || '');
+  if (!/plant_code\s+IS\s+NOT\s+NULL[\s\S]*unit_code\s+IS\s+NOT\s+NULL[\s\S]*process_code\s+IS\s+NOT\s+NULL/i.test(scopeSql)) {
+    throw new MigrationError('[v63] user_access_scopes 缺少非空作用域 CHECK');
+  }
+  const usersTableExists = Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'").get(),
+  );
+  // M4 的 clean-v1 / missing-index-v2 是刻意裁剪到最小结构的迁移夹具，不含 users，
+  // 但 SQLite 仍允许保留指向未来父表的 FK DDL。真实应用库始终有 users；只有父表实际
+  // 存在时才执行孤儿扫描，避免把“夹具未建父表”误判成授权事实损坏。
+  if (usersTableExists) {
+    const invalidUsers = Number((db.prepare(`SELECT COUNT(*) AS n FROM user_access_scopes s
+      LEFT JOIN users u ON u.id=s.user_id
+      LEFT JOIN users g ON g.id=s.granted_by_user_id
+      WHERE u.id IS NULL OR g.id IS NULL`).get() as { n: number }).n);
+    if (invalidUsers > 0) throw new MigrationError(`[v63] user_access_scopes 存在 ${invalidUsers} 条孤儿授权`);
+  }
+}
+
+function migrateV63ProductionBatchAccess(db: Database.Database): void {
+  for (const [table, forbidden] of [
+    ['production_batches', ['plant_code', 'unit_code', 'created_by_user_id']],
+    ['analysis_tasks', ['responsible_user_id', 'executor_user_id']],
+  ] as const) {
+    const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>)
+      .map(column => column.name);
+    const overlap = forbidden.filter(name => columns.includes(name));
+    if (overlap.length > 0 && overlap.length < forbidden.length) {
+      throw new MigrationError(`[v63] ${table} 出现未登记的部分迁移列：${overlap.join(',')}`);
+    }
+  }
+  let scopeTableExists = Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_access_scopes'").get(),
+  );
+  if (scopeTableExists) {
+    // 老迁移专项会把 user_version 人工回拨后重跑后续链。若父表曾被旧包重建，
+    // SQLite 可能把空授权表的 FK 改写到临时旧表名。仅在零授权事实时允许重建
+    // 为正式 DDL；已有事实时 loud fail，不能靠重建掩盖授权关系风险。
+    requireExactColumns(db, '[v63 preflight]', 'user_access_scopes', [...V63_SCOPE_COLUMNS]);
+    const scopeForeignKeys = (
+      db.prepare('PRAGMA foreign_key_list(user_access_scopes)').all()
+    ) as Array<{ table: string; from: string }>;
+    const hasFormalForeignKeys = [
+      { table: 'users', from: 'user_id' },
+      { table: 'users', from: 'granted_by_user_id' },
+    ].every(expected => scopeForeignKeys.some(actual =>
+      actual.table === expected.table && actual.from === expected.from));
+    if (!hasFormalForeignKeys) {
+      const factCount = Number((db.prepare(
+        'SELECT COUNT(*) AS n FROM user_access_scopes',
+      ).get() as { n: number }).n);
+      if (factCount > 0) {
+        throw new MigrationError('[v63] user_access_scopes 已有授权事实但外键契约漂移，拒绝自动重建');
+      }
+      db.exec('DROP TABLE user_access_scopes');
+      scopeTableExists = false;
+    }
+  }
+  if (!scopeTableExists) {
+    db.exec(`
+      CREATE TABLE user_access_scopes (
+        scope_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        plant_code TEXT,
+        unit_code TEXT,
+        process_code TEXT,
+        granted_by_user_id INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        CHECK(plant_code IS NOT NULL OR unit_code IS NOT NULL OR process_code IS NOT NULL),
+        FOREIGN KEY(user_id) REFERENCES users(id),
+        FOREIGN KEY(granted_by_user_id) REFERENCES users(id)
+      );
+    `);
+  }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_user_access_scopes_normalized
+      ON user_access_scopes(
+        user_id,
+        COALESCE(plant_code,''),
+        COALESCE(unit_code,''),
+        COALESCE(process_code,'')
+      );
+    CREATE INDEX IF NOT EXISTS idx_user_access_scopes_lookup
+      ON user_access_scopes(user_id, process_code, unit_code, plant_code);
+  `);
+  const addColumnIfAbsent = (table: string, column: string, type: string) => {
+    const exists = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>)
+      .some(row => row.name === column);
+    if (!exists) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  };
+  addColumnIfAbsent('production_batches', 'plant_code', 'TEXT');
+  addColumnIfAbsent('production_batches', 'unit_code', 'TEXT');
+  addColumnIfAbsent('production_batches', 'created_by_user_id', 'INTEGER');
+  addColumnIfAbsent('analysis_tasks', 'responsible_user_id', 'INTEGER');
+  addColumnIfAbsent('analysis_tasks', 'executor_user_id', 'INTEGER');
+
+  const productionColumns = new Set(
+    (db.prepare('PRAGMA table_info(production_batches)').all() as Array<{ name: string }>).map(row => row.name),
+  );
+  const taskColumns = new Set(
+    (db.prepare('PRAGMA table_info(analysis_tasks)').all() as Array<{ name: string }>).map(row => row.name),
+  );
+  const productionOrder = productionColumns.has('created_at') ? 'created_at DESC' : 'id DESC';
+  const taskOrder = taskColumns.has('updated_at') ? 'updated_at DESC' : 'id DESC';
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_production_batches_scope
+      ON production_batches(process_code, unit_code, plant_code, status, ${productionOrder});
+    CREATE INDEX IF NOT EXISTS idx_analysis_tasks_responsibility
+      ON analysis_tasks(responsible_user_id, task_status, ${taskOrder});
+    CREATE INDEX IF NOT EXISTS idx_analysis_tasks_executor
+      ON analysis_tasks(executor_user_id, task_status, ${taskOrder});
+  `);
+  verifyV63ProductionBatchAccess(db);
+}
+
+/**
+ * v63 反向演练仅允许尚未产生授权、批次作用域、责任人或字符串批次报告事实的库回退。
+ * 任一事实存在即 loud fail，避免把访问边界静默降级为 v62 的全局可见/调用者所有。
+ */
+export const V63_REVERSE_SQL = `
+  CREATE TEMP TABLE _v63_reverse_guard (id INTEGER);
+  CREATE TEMP TRIGGER _v63_reverse_guard_check BEFORE INSERT ON _v63_reverse_guard
+  WHEN EXISTS (SELECT 1 FROM user_access_scopes)
+    OR EXISTS (
+      SELECT 1 FROM production_batches
+      WHERE plant_code IS NOT NULL OR unit_code IS NOT NULL OR created_by_user_id IS NOT NULL
+    )
+    OR EXISTS (
+      SELECT 1 FROM analysis_tasks
+      WHERE responsible_user_id IS NOT NULL OR executor_user_id IS NOT NULL
+    )
+    OR EXISTS (
+      SELECT 1 FROM report_registry WHERE entity_type='production_batch'
+    )
+  BEGIN
+    SELECT RAISE(ABORT, 'v63 reverse blocked: production batch access facts exist');
+  END;
+  INSERT INTO _v63_reverse_guard(id) VALUES (1);
+  DROP TRIGGER _v63_reverse_guard_check;
+  DROP TABLE _v63_reverse_guard;
+
+  DROP INDEX IF EXISTS idx_analysis_tasks_executor;
+  DROP INDEX IF EXISTS idx_analysis_tasks_responsibility;
+  DROP INDEX IF EXISTS idx_production_batches_scope;
+  DROP INDEX IF EXISTS idx_user_access_scopes_lookup;
+  DROP INDEX IF EXISTS ux_user_access_scopes_normalized;
+  DROP TABLE user_access_scopes;
+  ALTER TABLE analysis_tasks DROP COLUMN executor_user_id;
+  ALTER TABLE analysis_tasks DROP COLUMN responsible_user_id;
+  ALTER TABLE production_batches DROP COLUMN created_by_user_id;
+  ALTER TABLE production_batches DROP COLUMN unit_code;
+  ALTER TABLE production_batches DROP COLUMN plant_code;
+`;
+
+function verifyV64MlLineageInvalidation(db: Database.Database): void {
+  const tableExists = (name: string): boolean =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  const columnExists = (table: string, name: string): boolean =>
+    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some(row => row.name === name);
+  for (const table of ['ml_training_snapshots', 'ml_pool_samples', 'ml_lineage_consumptions', 'ml_upstream_invalidations']) {
+    if (!tableExists(table)) throw new MigrationError(`[v64] 缺少 ${table}`);
+  }
+  for (const table of ['model_training_candidates', 'model_training_runs', 'model_qualifications']) {
+    for (const column of ['lineage_status', 'lineage_invalidated_at', 'lineage_invalidation_reason']) {
+      if (!columnExists(table, column)) throw new MigrationError(`[v64] ${table}.${column} 缺失`);
+    }
+  }
+  requireForeignKeys(db, '[v64]', 'ml_pool_samples', [
+    { parent: 'ml_training_snapshots', from: 'snapshot_id' },
+  ]);
+  requireForeignKeys(db, '[v64]', 'ml_lineage_consumptions', [
+    { parent: 'ml_training_snapshots', from: 'snapshot_id' },
+    { parent: 'ml_upstream_invalidations', from: 'invalidation_id' },
+  ]);
+  for (const [table, index] of [
+    ['ml_training_snapshots', 'idx_ml_training_snapshots_scope'],
+    ['ml_pool_samples', 'idx_ml_pool_samples_rebuild'],
+    ['ml_pool_samples', 'idx_ml_pool_samples_batch'],
+    ['ml_lineage_consumptions', 'idx_ml_lineage_source'],
+    ['ml_lineage_consumptions', 'idx_ml_lineage_consumer'],
+    ['ml_upstream_invalidations', 'idx_ml_invalidations_source'],
+  ] as Array<[string, string]>) {
+    requireIndex(db, '[v64]', table, index);
+  }
+  const invalidHashes = (db.prepare(`SELECT COUNT(*) AS n FROM ml_training_snapshots
+    WHERE length(snapshot_sha256)!=64 OR json_valid(snapshot_json)=0
+       OR json_valid(production_batch_ids_json)=0 OR json_valid(import_receipt_ids_json)=0
+       OR json_valid(window_ids_json)=0 OR json_valid(label_ids_json)=0`).get() as { n: number }).n;
+  if (invalidHashes > 0) throw new MigrationError(`[v64] 训练快照存在 ${invalidHashes} 行非法 JSON/hash`);
+  const fk = db.pragma('foreign_key_check') as unknown[];
+  if (fk.length > 0) throw new MigrationError(`[v64] foreign_key_check 命中 ${fk.length} 条`);
+}
+
+function migrateV64MlLineageInvalidation(db: Database.Database): void {
+  const tableExists = (name: string): boolean =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  // 只校验 v64 **真正引用**的前置表：三张要 ALTER 补列的表，以及资格传播要 JOIN 的注册表。
+  // 曾经把 historian_import_batches / production_batches 也列进来，但 v64 对它们既不建外键
+  // 也不改结构——那两张表由基线 schema 建，最小 v1/v2 存量夹具升级时尚不存在，
+  // 于是整包在夹具路径上 loud 失败。上游来源是否存在由服务层写入时逐条校验，不在迁移期要求。
+  for (const parent of [
+    'model_training_candidates', 'model_training_runs', 'ml_model_registry', 'model_qualifications',
+  ]) {
+    if (!tableExists(parent)) throw new MigrationError(`[v64] 前置表 ${parent} 缺席`);
+  }
+  // 存量夹具会把 user_version 回拨后重迁，此时 v64 产物可能仍在。空表允许重建；
+  // 一旦已有 M5 事实就 loud 失败，绝不静默丢弃可追溯血缘。
+  for (const table of [
+    'ml_lineage_consumptions', 'ml_upstream_invalidations', 'ml_pool_samples', 'ml_training_snapshots',
+  ]) {
+    if (!tableExists(table)) continue;
+    const rows = (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    if (rows > 0) throw new MigrationError(`[v64] ${table} 已存在且有 ${rows} 行 M5 事实，拒绝重建`);
+    db.exec(`DROP TABLE ${table}`);
+  }
+  const addColumn = (table: string, column: string, ddl: string): void => {
+    const exists = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>)
+      .some(row => row.name === column);
+    if (!exists) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  };
+  for (const table of ['model_training_candidates', 'model_training_runs', 'model_qualifications']) {
+    addColumn(table, 'lineage_status',
+      "TEXT NOT NULL DEFAULT 'active' CHECK(lineage_status IN ('active','stale','revoked'))");
+    addColumn(table, 'lineage_invalidated_at', 'TEXT');
+    addColumn(table, 'lineage_invalidation_reason', 'TEXT');
+  }
+  db.exec(`
+    CREATE TABLE ml_training_snapshots (
+      snapshot_id TEXT PRIMARY KEY,
+      process_code TEXT NOT NULL,
+      snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json) AND json_type(snapshot_json)='object'),
+      snapshot_sha256 TEXT NOT NULL UNIQUE CHECK(length(snapshot_sha256)=64),
+      production_batch_ids_json TEXT NOT NULL CHECK(json_valid(production_batch_ids_json) AND json_type(production_batch_ids_json)='array'),
+      import_receipt_ids_json TEXT NOT NULL CHECK(json_valid(import_receipt_ids_json) AND json_type(import_receipt_ids_json)='array'),
+      window_ids_json TEXT NOT NULL CHECK(json_valid(window_ids_json) AND json_type(window_ids_json)='array'),
+      label_ids_json TEXT NOT NULL CHECK(json_valid(label_ids_json) AND json_type(label_ids_json)='array'),
+      quality_rule_version TEXT NOT NULL,
+      code_version TEXT NOT NULL,
+      model_schema_version TEXT NOT NULL,
+      lineage_status TEXT NOT NULL DEFAULT 'active'
+        CHECK(lineage_status IN ('active','stale','revoked')),
+      invalidated_at TEXT,
+      invalidation_reason TEXT,
+      created_by_name TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_ml_training_snapshots_scope
+      ON ml_training_snapshots(process_code,lineage_status,created_at DESC);
+
+    CREATE TABLE ml_pool_samples (
+      sample_id TEXT PRIMARY KEY,
+      snapshot_id TEXT NOT NULL,
+      process_code TEXT NOT NULL,
+      production_batch_id TEXT,
+      window_id TEXT,
+      label_identity TEXT,
+      sample_json TEXT NOT NULL CHECK(json_valid(sample_json) AND json_type(sample_json)='object'),
+      sample_sha256 TEXT NOT NULL CHECK(length(sample_sha256)=64),
+      lineage_status TEXT NOT NULL DEFAULT 'active'
+        CHECK(lineage_status IN ('active','stale','revoked')),
+      invalidated_at TEXT,
+      invalidation_reason TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(snapshot_id,sample_sha256),
+      FOREIGN KEY(snapshot_id) REFERENCES ml_training_snapshots(snapshot_id)
+    );
+    CREATE INDEX idx_ml_pool_samples_rebuild
+      ON ml_pool_samples(process_code,lineage_status,created_at,sample_id);
+    CREATE INDEX idx_ml_pool_samples_batch
+      ON ml_pool_samples(production_batch_id,lineage_status);
+
+    CREATE TABLE ml_upstream_invalidations (
+      invalidation_id TEXT PRIMARY KEY,
+      source_type TEXT NOT NULL
+        CHECK(source_type IN ('IMPORT_RECEIPT','PRODUCTION_BATCH','STEADY_WINDOW','LABEL','LINEAGE')),
+      source_id TEXT NOT NULL,
+      invalidation_type TEXT NOT NULL
+        CHECK(invalidation_type IN ('RECEIPT_DELETE','BATCH_REVOKE','QUALITY_DOWNGRADE','LABEL_CORRECTION','LINEAGE_INVALIDATION')),
+      target_status TEXT NOT NULL CHECK(target_status IN ('stale','revoked')),
+      reason TEXT NOT NULL,
+      impact_json TEXT NOT NULL CHECK(json_valid(impact_json) AND json_type(impact_json)='object'),
+      impact_sha256 TEXT NOT NULL CHECK(length(impact_sha256)=64),
+      invalidated_by TEXT NOT NULL,
+      invalidated_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_ml_invalidations_source
+      ON ml_upstream_invalidations(source_type,source_id,invalidated_at DESC);
+
+    CREATE TABLE ml_lineage_consumptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_type TEXT NOT NULL
+        CHECK(source_type IN ('IMPORT_RECEIPT','PRODUCTION_BATCH','STEADY_WINDOW','LABEL','LINEAGE')),
+      source_id TEXT NOT NULL,
+      consumer_type TEXT NOT NULL
+        CHECK(consumer_type IN ('POOL_SAMPLE','TRAINING_SNAPSHOT','TRAINING_CANDIDATE','TRAINING_RUN','MODEL_QUALIFICATION','DERIVED_ARTIFACT')),
+      consumer_id TEXT NOT NULL,
+      snapshot_id TEXT NOT NULL,
+      lineage_status TEXT NOT NULL DEFAULT 'active'
+        CHECK(lineage_status IN ('active','stale','revoked')),
+      invalidation_id TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(source_type,source_id,consumer_type,consumer_id,snapshot_id),
+      FOREIGN KEY(snapshot_id) REFERENCES ml_training_snapshots(snapshot_id),
+      FOREIGN KEY(invalidation_id) REFERENCES ml_upstream_invalidations(invalidation_id)
+    );
+    CREATE INDEX idx_ml_lineage_source
+      ON ml_lineage_consumptions(source_type,source_id,lineage_status);
+    CREATE INDEX idx_ml_lineage_consumer
+      ON ml_lineage_consumptions(consumer_type,consumer_id,lineage_status);
+  `);
+  verifyV64MlLineageInvalidation(db);
+}
+
+/**
+ * v64 可逆演练只允许尚无训练快照、SQLite 池样本或失效事件时摘除结构。
+ * 一旦产生 M5 事实即 loud fail，避免把可追溯关系静默降级回 Python 文件。
+ */
+export const V64_REVERSE_SQL = `
+  CREATE TEMP TABLE _v64_reverse_guard (id INTEGER);
+  CREATE TEMP TRIGGER _v64_reverse_guard_check BEFORE INSERT ON _v64_reverse_guard
+  WHEN EXISTS (SELECT 1 FROM ml_training_snapshots)
+    OR EXISTS (SELECT 1 FROM ml_pool_samples)
+    OR EXISTS (SELECT 1 FROM ml_lineage_consumptions)
+    OR EXISTS (SELECT 1 FROM ml_upstream_invalidations)
+    OR EXISTS (SELECT 1 FROM model_training_candidates WHERE lineage_status!='active')
+    OR EXISTS (SELECT 1 FROM model_training_runs WHERE lineage_status!='active')
+    OR EXISTS (SELECT 1 FROM model_qualifications WHERE lineage_status!='active')
+  BEGIN
+    SELECT RAISE(ABORT, 'v64 reverse blocked: ML lineage or invalidation facts exist');
+  END;
+  INSERT INTO _v64_reverse_guard(id) VALUES (1);
+  DROP TRIGGER _v64_reverse_guard_check;
+  DROP TABLE _v64_reverse_guard;
+
+  DROP TABLE ml_lineage_consumptions;
+  DROP TABLE ml_upstream_invalidations;
+  DROP TABLE ml_pool_samples;
+  DROP TABLE ml_training_snapshots;
+  ALTER TABLE model_qualifications DROP COLUMN lineage_invalidation_reason;
+  ALTER TABLE model_qualifications DROP COLUMN lineage_invalidated_at;
+  ALTER TABLE model_qualifications DROP COLUMN lineage_status;
+  ALTER TABLE model_training_runs DROP COLUMN lineage_invalidation_reason;
+  ALTER TABLE model_training_runs DROP COLUMN lineage_invalidated_at;
+  ALTER TABLE model_training_runs DROP COLUMN lineage_status;
+  ALTER TABLE model_training_candidates DROP COLUMN lineage_invalidation_reason;
+  ALTER TABLE model_training_candidates DROP COLUMN lineage_invalidated_at;
+  ALTER TABLE model_training_candidates DROP COLUMN lineage_status;
+`;
+
+/**
+ * v65（V6.1 B5）：historian 大批次查询索引补位。
+ *
+ * 基线只有 `idx_hist_field_time(field_code, sampled_at)`。用百万测点实测查询计划后，
+ * F-40 的原始判断需要修正——**带 `field_dictionary` JOIN 的时间窗聚合并不退化**：
+ * 无统计信息时 SQLite 以 `idx_field_process` 驱动外层，再对每个字段走
+ * `idx_hist_field_time` 的范围定位，已是最优形态，不需要再补覆盖索引。
+ *
+ * 真正没有可用索引的是另外两类（均已实测为全表扫描）：
+ *  · 不带字段 JOIN 的纯时间窗探测（如批次组装的过程窗有无样本判定）→ 补 `(sampled_at)`。
+ *  · 全部按 `batch_id` 的回执维度查询（计数、导出、删除）→ 补 `(batch_id, sampled_at)`。
+ *    `historian_samples.batch_id` 此前只有外键、没有索引。
+ *
+ * 只补真实缺口、不铺宽覆盖索引：historian_samples 是全库最大表，多余的宽索引等于
+ * 复制一份表数据，写入放大和体积代价直接落在大批次导入上。
+ *
+ * 纯索引迁移：不改表结构、不动任何一行数据，对存量库无损，反向也只是摘索引。
+ */
+function migrateV65HistorianScaleIndexes(db: Database.Database): void {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_samples'").get()) {
+    throw new MigrationError('[v65] 前置表 historian_samples 缺席');
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_hist_time ON historian_samples(sampled_at);
+    CREATE INDEX IF NOT EXISTS idx_hist_batch_time ON historian_samples(batch_id, sampled_at);
+  `);
+  verifyV65HistorianScaleIndexes(db);
+}
+
+function verifyV65HistorianScaleIndexes(db: Database.Database): void {
+  requireIndex(db, '[v65]', 'historian_samples', 'idx_hist_time');
+  requireIndex(db, '[v65]', 'historian_samples', 'idx_hist_batch_time');
+  // 基线索引必须仍在：B5 只补前导列不同的第二/第三条路径，不替换按字段取序列的既有路径。
+  requireIndex(db, '[v65]', 'historian_samples', 'idx_hist_field_time');
+}
+
+/** v65 是纯索引包，反向即摘除两条新索引（基线 idx_hist_field_time 保留）。 */
+export const V65_REVERSE_SQL = `
+  DROP INDEX IF EXISTS idx_hist_time;
+  DROP INDEX IF EXISTS idx_hist_batch_time;
 `;
 
 /**

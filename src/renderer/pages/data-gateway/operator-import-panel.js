@@ -142,7 +142,7 @@
     }
     if (!list.length) {
       return '<div class="data-panel" style="padding:10px 14px;margin-bottom:10px;color:var(--warning,var(--color-legacy-d97706))">' +
-        escapeHtml(t('尚未配置任何工艺，请先在工艺组态中心建立工艺后再导入。')) + '</div>';
+        escapeHtml(t('当前账号没有可用的工艺范围。请联系管理员分配工艺授权，或确认目标工艺已经配置。')) + '</div>';
     }
     var options = [{ value: '', label: t('请选择工艺') }].concat(list.map(function (p) {
       return { value: p.process_code, label: p.process_name || p.process_code };
@@ -511,6 +511,7 @@
           unitsConfirmed: true,
         },
         mappingPlan: plan,
+        processCode: _process,
       }, token);
     } catch (e) { r = null; }
     _tsImporting = false;

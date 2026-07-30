@@ -20,6 +20,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import * as os from 'os';
+import Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
 import { graphRepository } from '../repositories/graph-repository';
@@ -61,6 +63,11 @@ import { MappingRevisionRepository } from '../repositories/mapping-revision-repo
 import { MappingRevisionService, MappingRevisionServiceError } from './mapping-revision-service';
 import type { MappingReceiptFreezeActor, MappingRevisionAuditSink } from '../shared/types/mapping-revision';
 import { auditRepository } from '../repositories/audit-repository';
+import {
+  streamHistorianFile,
+  type HistorianStreamMetadata,
+  type HistorianStreamResult,
+} from './historian-stream-ingestion-service';
 
 // 历史调用点/测试沿用本模块导出的两个纯工具，实现已迁至 file-adapters/shared（唯一实现）
 export { normalizeTimestamp, parseCsvLine };
@@ -114,6 +121,8 @@ export interface PreviewResult {
 export interface ImportOptions {
   filePath: string;
   layout: HistorianLayout;
+  /** R4：IPC 操作员路径显式提交已授权工艺；服务层仍从实际字段独立派生回执 process_code。 */
+  processCode?: string;
   operatorName?: string;
   /** IPC 边界必须提供；服务直调的历史测试可使用受控适配器默认值。 */
   dataContract?: IndustrialDataContractInput;
@@ -137,6 +146,20 @@ export interface ImportOptions {
    *  服务层直连调用（脚本、回归、离线工具）无登录态时留空，回执记 operator_user_id=null，
    *  身份底线由 NOT NULL 的 operator_name 承担（v61 已把该列放开为可空）。 */
   operatorUserId?: number;
+  /** B5：长导入进度只报告计数，不跨边界暴露原始样本。 */
+  onProgress?: (progress: HistorianImportProgress) => void;
+  /** B5：取消仅在最终原子提交前生效；取消后 staging 会清理且不产生可见回执。 */
+  signal?: AbortSignal;
+}
+
+export interface HistorianImportProgress {
+  phase: 'parsing' | 'mapping' | 'writing' | 'committing';
+  processedRows: number;
+  totalRows: number;
+  badRows: number;
+  duplicateSamples: number;
+  conflictSamples: number;
+  cancellable: boolean;
 }
 
 export interface ImportReport {
@@ -710,225 +733,220 @@ export class HistorianImportService {
    */
   async importFile(opts: ImportOptions): Promise<ImportReport> {
     const { filePath, layout } = opts;
-    // V6.1 B8：改用 databaseProvider（而非直接 getDatabase()），使专项测试可注入隔离库
-    // 验证"冻结与导入同事务、事务失败一并回滚"；生产默认值仍是 getDatabase，行为不变。
     const db = this.databaseProvider();
-
-    // 1. 解析（SHA-256 在适配器内一次读取算出，回执与血缘共用同一指纹）
-    const { adapter, parsed } = await this.parse(filePath, MAX_DATA_ROWS + 2, {
-      adapterKind: opts.adapterKind, sheet: opts.sheet,
-    });
-    const sha = parsed.sha256;
-    const dataRowCount = parsed.dataRowCount;
-    if (dataRowCount < 1) throw new Error('文件不含任何数据行');
-    if (dataRowCount > MAX_DATA_ROWS) {
-      throw new Error(`数据行数超过单文件上限 ${MAX_DATA_ROWS.toLocaleString()} 行，请分多个文件导出后导入`);
-    }
-
-    // 2. 结构校验（布局由调用方指定，缺列/无位号列等阻断式报错）
-    const validation = adapter.validateSchema(parsed, { layout });
-    if (!validation.ok) throw new Error(validation.errors.join('；'));
-
-    // 3. 位号映射 + 行解析
-    // V6.1 B8：提供 mappingPlan 时，AUTO_APPLY 决策才是本次导入的权威映射来源
-    // （旧 historian_tag_mappings 仅在测试回归下兜底，见 loadMappingMap 注释）。
     const mappings = opts.mappingPlan
       ? this.mappingMapFromPlan(opts.mappingPlan)
       : this.loadMappingMap();
-    const mapped = adapter.mapFields(parsed, mappings, { layout, validation });
-    const samples: ParsedSample[] = mapped.samples;
-    const unmapped: UnmappedSample[] = mapped.unmapped;
-
-    // 4. 时间范围 + 导入完整度评分（五签名后两项）
-    const timeRange = adapter.extractTimeRange(mapped);
-    const timeFrom = timeRange.from;
-    const timeTo = timeRange.to;
-    const quality = adapter.getImportedQuality(mapped);
-    if (!quality.assessable || quality.qualityScore === null) {
-      throw new FileAdapterError('IMPORT_QUALITY_UNASSESSABLE', '文件没有任何可评分的有效读数，已阻断正式导入');
-    }
-
-    // 5. 来源声明（G1）：缺声明人即阻断，避免落库后 C1 血缘因证据不全再报约束错
-    const declaration = normalizeSourceDeclaration({
-      sourceDeclaredBy: opts.sourceDeclaredBy,
-      sourceDeclaredAt: opts.sourceDeclaredAt,
-      operatorName: opts.operatorName,
-    });
-
-    // 受控 historian IPC 的来源默认是“离线历史库导出”，但 IPC 会要求调用方显式
-    // 传递契约。保留此处的默认值只为既有服务级离线回归测试，不对 IPC 暴露。
-    const legacyContract: IndustrialDataContractInput = {
-      sourceSystem: 'historian_export', sourceRecord: parsed.fileName,
-      sourceTimezone: 'Asia/Shanghai', qualityCode: 'good', unitsConfirmed: true,
+    const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-g-historian-'));
+    const stagePath = path.join(stageDir, 'staging.sqlite');
+    const stage = new Database(stagePath);
+    let metadata: HistorianStreamMetadata | null = null;
+    let streamResult: HistorianStreamResult | null = null;
+    let stageClosed = false;
+    const reportProgress = (phase: HistorianImportProgress['phase'], processedRows: number, totalRows: number): void => {
+      opts.onProgress?.({
+        phase,
+        processedRows,
+        totalRows,
+        badRows: streamResult?.badRows ?? 0,
+        duplicateSamples: 0,
+        conflictSamples: 0,
+        cancellable: phase !== 'committing',
+      });
     };
-    // 采样时间必须来自文件中实际可解析的首个样本，而不是文件修改时间。
-    const dataContract = validateIndustrialDataContract(
-      opts.dataContract ?? legacyContract,
-      'historian_export', timeFrom || '', sha,
-    );
-    // 先完成来源/质量/单位准入，再检查重复文件；不能让重复 Hash 掩盖来源不明的安全错误。
-    const dup = findReceiptBySha(sha, db);
-    if (dup) {
-      throw new Error(`该文件已于 ${dup.imported_at} 导入（批次 #${dup.batch_id}）。如需补录未映射位号，请使用"仅重跑映射"功能。`);
-    }
+    try {
+      stage.exec(`
+        PRAGMA journal_mode=DELETE;
+        PRAGMA synchronous=NORMAL;
+        CREATE TABLE samples (
+          tag TEXT NOT NULL, field_code TEXT NOT NULL, sampled_at TEXT NOT NULL, value REAL NOT NULL
+        );
+        CREATE TABLE unmapped (
+          tag TEXT NOT NULL, sampled_at TEXT NOT NULL, value REAL NOT NULL
+        );
+      `);
+      const insertStageSample = stage.prepare(
+        'INSERT INTO samples(tag,field_code,sampled_at,value) VALUES (?,?,?,?)',
+      );
+      const insertStageUnmapped = stage.prepare(
+        'INSERT INTO unmapped(tag,sampled_at,value) VALUES (?,?,?)',
+      );
+      let progressTotal = 0;
+      streamResult = await streamHistorianFile({
+        filePath,
+        adapterKind: opts.adapterKind,
+        sheet: opts.sheet,
+        layout,
+        maxDataRows: MAX_DATA_ROWS,
+        mappings,
+        signal: opts.signal,
+        onMetadata(value) {
+          metadata = value;
+          progressTotal = value.dataRowCount;
+          reportProgress('parsing', 0, progressTotal);
+        },
+        onChunk(chunk) {
+          stage.transaction(() => {
+            for (const sample of chunk.samples) {
+              insertStageSample.run(sample.tag, sample.fieldCode, sample.sampledAt, sample.value);
+            }
+            for (const row of chunk.unmapped) {
+              insertStageUnmapped.run(row.tag, row.sampledAt, row.value);
+            }
+          })();
+          reportProgress('writing', chunk.processedRows, progressTotal);
+        },
+      });
+      if (!metadata || !streamResult) throw new Error('流式导入未返回完整文件元数据');
+      stage.close();
+      stageClosed = true;
 
-    // 6. 写导入回执（SHA-256 / 导入人 / 时间范围 / 行数 / 状态）
-    //   P3-02：批次 process_code 不再是死列——据本批已映射样本字段所属工艺回填：
-    //   全部样本字段唯一非空工艺 → 落定该工艺；跨工艺或全未分类 → NULL（不臆断）。
-    const fpMap = this.fieldProcessMap();
-    const batchProcs = new Set<string>();
-    for (const s of samples) { const p = fpMap.get(s.fieldCode) ?? null; if (p) batchProcs.add(p); }
-    const batchProcessCode: string | null = batchProcs.size === 1 ? [...batchProcs][0] : null;
-
-    // V6.1 B8（v60 扩 schema 后）：批次回执写入 + 映射版本冻结在同一 SQLite 事务内
-    // 完成——绝不允许"先提交导入、后单独冻结"，且**每次导入都真实落一条冻结记录**：
-    // 有 mappingPlan → SCOPED；否则 → LEGACY_UNSCOPED（三元组 NULL，但仍如实记录本次
-    // 实际生效的映射快照）。冻结校验失败（计划过期/来源档案未审批等）或治理 schema
-    // 缺失（MAPREV_SCHEMA_NOT_READY，v60 后属真故障）都会使本事务整体回滚，
-    // 批次回执一并撤销，绝不留下无冻结事实的批次，也绝不静默降级。
-    const { batchId, mappingFreeze } = db.transaction((): {
-      batchId: number;
-      mappingFreeze: ImportReport['mappingFreeze'];
-    } => {
-      const insertedBatchId = writeImportReceipt({
-        fileName: parsed.fileName,
-        fileSha256: sha,
-        rowCount: dataRowCount,
-        timeFrom,
-        timeTo,
-        status: 'imported',
-        importedBy: opts.operatorName ?? declaration.declaredBy,
-        processCode: batchProcessCode,
-        // G1/v48：来源声明随回执落库（与 data_lineage_records 同一份声明，值必须一致）
-        sourceDeclaredBy: declaration.declaredBy,
-        sourceDeclaredAt: declaration.declaredAt,
-      }, db);
-
-      // 操作者身份底线是 operator_name（本仓一直以名字追踪导入人，且 NOT NULL）。
-      // userId 是更强的锚点，但只有 IPC 层才拿得到 currentUser；服务层直连调用
-      // （脚本、回归、离线工具）没有登录态，此时记 null —— 不用 0 / -1 这类
-      // 含义不明的哨兵冒充真实用户。v61 已把该列放开为可空。
-      const rawActorUserId = opts.operatorUserId;
-      const actorUserId = Number.isInteger(rawActorUserId) && (rawActorUserId as number) > 0
-        ? (rawActorUserId as number)
-        : null;
-      const actor: MappingReceiptFreezeActor = {
-        userId: actorUserId,
-        operatorName: opts.operatorName ?? declaration.declaredBy,
+      const facts = metadata as HistorianStreamMetadata;
+      const result = streamResult as HistorianStreamResult;
+      const declaration = normalizeSourceDeclaration({
+        sourceDeclaredBy: opts.sourceDeclaredBy,
+        sourceDeclaredAt: opts.sourceDeclaredAt,
+        operatorName: opts.operatorName,
+      });
+      const legacyContract: IndustrialDataContractInput = {
+        sourceSystem: 'historian_export',
+        sourceRecord: facts.fileName,
+        sourceTimezone: 'Asia/Shanghai',
+        qualityCode: 'good',
+        unitsConfirmed: true,
       };
-      // 幂等 key 与文件内容一一对应：同 sha 的文件已在上面被 dup 判重拦截，
-      // 这里的确定性 key 只用于同一批次重放冻结时的安全回读（见 freezeImportReceipt 幂等分支）。
-      const idempotencyKey = `import-batch-${sha}`;
-      let freezeOutcome: ImportReport['mappingFreeze'];
-      try {
-        if (opts.mappingPlan) {
-          this.mappingRevisionService(db).freezeImportReceipt({
-            idempotency_key: idempotencyKey,
-            mapping_scope: 'SCOPED',
-            batch_id: insertedBatchId,
-            mapping_plan: opts.mappingPlan,
-          }, actor);
-          freezeOutcome = { frozen: true, scope: 'SCOPED', reason: null };
-        } else {
-          // 旧兼容路径（无已发布 source profile / 无自动映射计划）：仍必须真实冻结，
-          // 快照记录本次实际生效的映射（取自 mapFields 实际用到的位号→字段映射，
-          // 空集也如实记录，不得用"没有计划"当借口跳过）。
-          const usedTags = new Set(mapped.samples.map(s => s.tag));
-          const appliedMappings = [...mappings.entries()]
-            .filter(([tag]) => usedTags.has(tag))
-            .map(([tag, m]) => ({
-              raw_tag: tag,
-              field_code: m.field_code,
-              scale_factor: m.scale,
-              offset_value: m.offset,
-            }));
-          const legacySnapshot = {
-            local_only: true as const,
-            scope: 'LEGACY_UNSCOPED' as const,
-            applied_mappings: appliedMappings,
-            summary: {
-              total: appliedMappings.length + mapped.unmappedTagCounts.length,
-              auto_apply: appliedMappings.length,
-              needs_confirmation: 0,
-              blocked: mapped.unmappedTagCounts.length,
-            },
-          };
-          this.mappingRevisionService(db).freezeImportReceipt({
-            idempotency_key: idempotencyKey,
-            mapping_scope: 'LEGACY_UNSCOPED',
-            batch_id: insertedBatchId,
-            mapping_plan: legacySnapshot,
-          }, actor);
-          freezeOutcome = { frozen: true, scope: 'LEGACY_UNSCOPED', reason: null };
-        }
-      } catch (error) {
-        // 冻结失败（含 v60 治理 schema 缺失）必须使整个导入事务回滚，不再降级：
-        // 批次已提交但映射版本未冻结的半闭环状态明令禁止。
-        throw error instanceof MappingRevisionServiceError
-          ? new Error(`映射版本冻结失败（${error.errorCode}）：${error.message}`)
-          : error;
+      const dataContract = validateIndustrialDataContract(
+        opts.dataContract ?? legacyContract,
+        'historian_export',
+        result.timeFrom || '',
+        facts.sha256,
+      );
+      const duplicate = findReceiptBySha(facts.sha256, db);
+      if (duplicate) {
+        throw new Error(`该文件已于 ${duplicate.imported_at} 导入（批次 #${duplicate.batch_id}）。如需补录未映射位号，请使用"仅重跑映射"功能。`);
       }
-      return { batchId: insertedBatchId, mappingFreeze: freezeOutcome };
-    })();
-
-    // 7. 分批事务写入（每 1 万行一批；INSERT OR IGNORE 借 UNIQUE(field_code, sampled_at) 幂等去重）
-    let inserted = 0;
-    const insertSample = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
-    for (let i = 0; i < samples.length; i += TX_BATCH_SIZE) {
-      const chunk = samples.slice(i, i + TX_BATCH_SIZE);
-      db.transaction(() => {
-        for (const s of chunk) {
-          const info = insertSample.run(batchId, s.fieldCode, s.sampledAt, s.value);
-          inserted += info.changes;
-        }
-      })();
+      const fieldProcesses = this.fieldProcessMap();
+      const batchProcesses = new Set<string>();
+      for (const field of result.lineageFields) {
+        const processCode = fieldProcesses.get(field.fieldCode) ?? null;
+        if (processCode) batchProcesses.add(processCode);
+      }
+      const batchProcessCode = batchProcesses.size === 1 ? [...batchProcesses][0] : null;
+      const attachment = `hist_stage_${crypto.randomBytes(6).toString('hex')}`;
+      db.prepare(`ATTACH DATABASE ? AS ${attachment}`).run(stagePath);
+      try {
+        reportProgress('committing', facts.dataRowCount, facts.dataRowCount);
+        return db.transaction((): ImportReport => {
+          const batchId = writeImportReceipt({
+            fileName: facts.fileName,
+            fileSha256: facts.sha256,
+            rowCount: facts.dataRowCount,
+            timeFrom: result.timeFrom,
+            timeTo: result.timeTo,
+            status: 'imported',
+            importedBy: opts.operatorName ?? declaration.declaredBy,
+            processCode: batchProcessCode,
+            sourceDeclaredBy: declaration.declaredBy,
+            sourceDeclaredAt: declaration.declaredAt,
+          }, db);
+          const actor: MappingReceiptFreezeActor = {
+            userId: Number.isInteger(opts.operatorUserId) && (opts.operatorUserId as number) > 0
+              ? (opts.operatorUserId as number)
+              : null,
+            operatorName: opts.operatorName ?? declaration.declaredBy,
+          };
+          let mappingFreeze: ImportReport['mappingFreeze'];
+          try {
+            if (opts.mappingPlan) {
+              this.mappingRevisionService(db).freezeImportReceipt({
+                idempotency_key: `import-batch-${facts.sha256}`,
+                mapping_scope: 'SCOPED',
+                batch_id: batchId,
+                mapping_plan: opts.mappingPlan,
+              }, actor);
+              mappingFreeze = { frozen: true, scope: 'SCOPED', reason: null };
+            } else {
+              const usedTags = new Set(result.usedTags);
+              const appliedMappings = [...mappings.entries()]
+                .filter(([tag]) => usedTags.has(tag))
+                .map(([tag, mapping]) => ({
+                  raw_tag: tag,
+                  field_code: mapping.field_code,
+                  scale_factor: mapping.scale,
+                  offset_value: mapping.offset,
+                }));
+              this.mappingRevisionService(db).freezeImportReceipt({
+                idempotency_key: `import-batch-${facts.sha256}`,
+                mapping_scope: 'LEGACY_UNSCOPED',
+                batch_id: batchId,
+                mapping_plan: {
+                  local_only: true,
+                  scope: 'LEGACY_UNSCOPED',
+                  applied_mappings: appliedMappings,
+                  summary: {
+                    total: appliedMappings.length + result.unmappedTagCounts.length,
+                    auto_apply: appliedMappings.length,
+                    needs_confirmation: 0,
+                    blocked: result.unmappedTagCounts.length,
+                  },
+                },
+              }, actor);
+              mappingFreeze = { frozen: true, scope: 'LEGACY_UNSCOPED', reason: null };
+            }
+          } catch (error) {
+            throw error instanceof MappingRevisionServiceError
+              ? new Error(`映射版本冻结失败（${error.errorCode}）：${error.message}`)
+              : error;
+          }
+          const inserted = db.prepare(`INSERT OR IGNORE INTO historian_samples
+            (batch_id,field_code,sampled_at,value)
+            SELECT ?,field_code,sampled_at,value FROM ${attachment}.samples`).run(batchId).changes;
+          db.prepare(`INSERT INTO historian_unmapped_rows(batch_id,tag_name,sampled_at,value)
+            SELECT ?,tag,sampled_at,value FROM ${attachment}.unmapped`).run(batchId);
+          const lineage = recordAggregateFileLineage({
+            batchId,
+            fileName: facts.fileName,
+            fileSha256: facts.sha256,
+            sourceSystem: lineageSourceSystem(dataContract.sourceSystem),
+            declaredBy: declaration.declaredBy,
+            declaredAt: declaration.declaredAt,
+            fields: result.lineageFields,
+          }, db);
+          return {
+            batchId,
+            totalDataRows: facts.dataRowCount,
+            insertedSamples: inserted,
+            duplicateSamples: result.mappedReadings - inserted,
+            unmappedTags: result.unmappedTagCounts,
+            unmappedRowsStored: result.unmappedReadings,
+            badRows: result.badRows,
+            badRowExamples: result.badRowExamples,
+            timeFrom: result.timeFrom,
+            timeTo: result.timeTo,
+            qualityScore: result.qualityScore,
+            qualityBreakdown: {
+              mappingCoverage: result.mappingCoverage,
+              rowValidity: result.rowValidity,
+            },
+            dataContract,
+            adapterKind: facts.kind,
+            fileSha256: facts.sha256,
+            sourceDeclaredBy: declaration.declaredBy,
+            sourceDeclaredAt: declaration.declaredAt,
+            lineageRecords: lineage.records,
+            lineageSkipped: lineage.skipped,
+            mappingFreeze,
+          };
+        })();
+      } finally {
+        db.exec(`DETACH DATABASE ${attachment}`);
+      }
+    } finally {
+      if (!stageClosed) {
+        try { stage.close(); } catch { /* cleanup below is best effort after authoritative rollback */ }
+      }
+      try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch { /* startup temp cleanup handles crash residue */ }
     }
-    const duplicates = samples.length - inserted;
-
-    // 8. 未映射行暂存（同样分批）
-    const insertUnmapped = db.prepare('INSERT INTO historian_unmapped_rows (batch_id, tag_name, sampled_at, value) VALUES (?, ?, ?, ?)');
-    for (let i = 0; i < unmapped.length; i += TX_BATCH_SIZE) {
-      const chunk = unmapped.slice(i, i + TX_BATCH_SIZE);
-      db.transaction(() => { for (const u of chunk) insertUnmapped.run(batchId, u.tag, u.sampledAt, u.value); })();
-    }
-
-    // 9. 血缘接线（全局裁定 4）：时序数据按 import_batch × field_code **聚合级**登记，
-    //    每字段一行，绝不逐点建行。
-    const lineage = recordAggregateFileLineage({
-      batchId,
-      fileName: parsed.fileName,
-      fileSha256: sha,
-      sourceSystem: lineageSourceSystem(dataContract.sourceSystem),
-      declaredBy: declaration.declaredBy,
-      declaredAt: declaration.declaredAt,
-      fields: this.lineageFieldsOf(samples),
-    }, db);
-
-    return {
-      batchId,
-      totalDataRows: dataRowCount,
-      insertedSamples: inserted,
-      duplicateSamples: duplicates,
-      unmappedTags: mapped.unmappedTagCounts,
-      unmappedRowsStored: unmapped.length,
-      badRows: mapped.badRows,
-      badRowExamples: mapped.badRowExamples,
-      timeFrom,
-      timeTo,
-      qualityScore: quality.qualityScore,
-      qualityBreakdown: {
-        mappingCoverage: quality.mappingCoverage,
-        rowValidity: quality.rowValidity,
-      },
-      dataContract,
-      adapterKind: parsed.kind,
-      fileSha256: sha,
-      sourceDeclaredBy: declaration.declaredBy,
-      sourceDeclaredAt: declaration.declaredAt,
-      lineageRecords: lineage.records,
-      lineageSkipped: lineage.skipped,
-      mappingFreeze,
-    };
   }
 
   /** 聚合血缘的字段清单：每个 field_code 一项（首个位号 + 首个采样时间作定位证据）。 */
@@ -1556,9 +1574,19 @@ export class HistorianImportService {
 
     // 2. 已确认稳态窗（解析为 ms）
     const windows = (db.prepare(
-      "SELECT window_id, win_start, win_end, stats_json FROM steady_state_windows WHERE status = 'confirmed'"
-    ).all() as SteadyWindow[])
-      .map(w => ({ window_id: w.window_id, startMs: Date.parse(w.win_start), endMs: Date.parse(w.win_end), win_start: w.win_start, win_end: w.win_end, stats_json: w.stats_json }))
+      `SELECT w.window_id, w.batch_id, w.win_start, w.win_end, w.stats_json, w.process_code,
+              CASE WHEN COUNT(DISTINCT bpw.batch_id)=1 THEN MAX(bpw.batch_id) ELSE NULL END AS production_batch_id,
+              CASE WHEN COUNT(DISTINCT bpw.batch_id)=1 THEN MAX(pb.data_quality_grade) ELSE NULL END AS production_quality_grade,
+              COUNT(DISTINCT bpw.batch_id) AS production_batch_count,
+              GROUP_CONCAT(DISTINCT dl.id) AS source_lineage_ids
+         FROM steady_state_windows w
+         LEFT JOIN batch_process_windows bpw ON bpw.steady_state_window_id=w.window_id
+         LEFT JOIN production_batches pb ON pb.id=bpw.batch_id
+         LEFT JOIN data_lineage_records dl ON dl.entity_type='import_batch' AND dl.entity_id=CAST(w.batch_id AS TEXT)
+        WHERE w.status='confirmed'
+        GROUP BY w.window_id, w.batch_id, w.win_start, w.win_end, w.stats_json, w.process_code`
+    ).all() as Array<SteadyWindow & { production_batch_id: string | null; production_quality_grade: string | null; production_batch_count: number; source_lineage_ids: string | null }>)
+      .map(w => ({ ...w, startMs: Date.parse(w.win_start), endMs: Date.parse(w.win_end) }))
       .filter(w => isFinite(w.startMs) && isFinite(w.endMs) && w.endMs >= w.startMs);
 
     // 3. 已配对集合（幂等去重）
@@ -1571,34 +1599,72 @@ export class HistorianImportService {
     const codes = [...labelFields.keys()];
     const ph = codes.map(() => '?').join(',');
     const labSamples = db.prepare(
-      `SELECT field_code, sampled_at, value FROM historian_samples WHERE field_code IN (${ph}) AND value IS NOT NULL ORDER BY sampled_at`
-    ).all(...codes) as { field_code: string; sampled_at: string; value: number }[];
+      `SELECT s.id,s.batch_id,s.field_code,s.sampled_at,s.value,
+              GROUP_CONCAT(DISTINCT dl.id) AS source_lineage_ids,
+              MAX(dl.verification_status) AS label_verification_status
+         FROM historian_samples s
+         LEFT JOIN data_lineage_records dl ON dl.entity_type='historian_sample' AND dl.entity_id=CAST(s.id AS TEXT)
+        WHERE s.field_code IN (${ph}) AND s.value IS NOT NULL
+        GROUP BY s.id,s.batch_id,s.field_code,s.sampled_at,s.value
+        ORDER BY s.sampled_at`
+    ).all(...codes) as Array<{ id: number; batch_id: number; field_code: string; sampled_at: string; value: number; source_lineage_ids: string | null; label_verification_status: string | null }>;
 
     const paired: PairedLabel[] = [];
     const unpaired: UnpairedLabel[] = [];
     let alreadyCount = 0;
     // commit 用：每条配对化验值 → 一条池样本（窗特征 + 单标签），#13 按标签字段所属工艺分桶
-    const fp = opts?.commit ? this.fieldProcessMap() : new Map<string, string | null>();
+    const fp = this.fieldProcessMap();
     const commitByProcess = new Map<string | undefined, Record<string, unknown>[]>();
     const commitRecords: { field_code: string; sampled_at: string; window_id: number }[] = [];
 
     for (const s of labSamples) {
       if (already.has(s.field_code + '|' + s.sampled_at)) { alreadyCount++; continue; }
       const lf = labelFields.get(s.field_code)!;
+      const labelProc = fp.get(s.field_code) ?? null;
       const tMs = Date.parse(s.sampled_at);
       if (!isFinite(tMs)) continue;
       const tFeat = tMs - lf.lag * 60000;
-      const w = windows.find(x => tFeat >= x.startMs && tFeat <= x.endMs);
-      if (!w) {
+      const matchedWindows = windows.filter(x => tFeat >= x.startMs && tFeat <= x.endMs
+        && (!labelProc || x.process_code === labelProc));
+      if (matchedWindows.length !== 1) {
+        unpaired.push({ field_code: s.field_code, field_name: lf.name, label_value: s.value, label_sampled_at: s.sampled_at, lag_minutes: lf.lag, t_feat: new Date(tFeat).toISOString() });
+        continue;
+      }
+      const w = matchedWindows[0];
+      // 训练池中的每一行都必须锚定且只锚定一个真实生产批次；零批次和多批次都
+      // 不能以 null/猜测身份进入池，否则 group_batch 无法证明跨批次隔离。
+      if (Number(w.production_batch_count) !== 1 || !w.production_batch_id) {
         unpaired.push({ field_code: s.field_code, field_name: lf.name, label_value: s.value, label_sampled_at: s.sampled_at, lag_minutes: lf.lag, t_feat: new Date(tFeat).toISOString() });
         continue;
       }
       paired.push({ field_code: s.field_code, field_name: lf.name, label_value: s.value, label_sampled_at: s.sampled_at, lag_minutes: lf.lag, t_feat: new Date(tFeat).toISOString(), window_id: w.window_id, win_start: w.win_start, win_end: w.win_end });
       // 子集过滤：commit 且指定了 selected 时，仅入池入选者；未入选仍留在 paired 队列待下次。
       if (opts?.commit && (!selectedSet || selectedSet.has(s.field_code + '|' + s.sampled_at))) {
-        const labelProc = fp.get(s.field_code) ?? null; // 标签字段工艺 → 样本归属
         const { fields: stats, meta } = parseWindowStats(w.stats_json); // A3s：同上
-        const sample: Record<string, unknown> = { _sample_weight: 1, _source: 'historian_paired' };
+        const lineageIds = Array.from(new Set([
+          ...(w.source_lineage_ids ? w.source_lineage_ids.split(',').filter(Boolean) : []),
+          ...(s.source_lineage_ids ? s.source_lineage_ids.split(',').filter(Boolean) : []),
+        ]));
+        const importReceiptIds = Array.from(new Set([w.batch_id, s.batch_id]
+          .filter((id): id is number => Number.isSafeInteger(id) && Number(id) > 0)));
+        // M2：血缘与批次身份只用于训练治理/分组，不计入特征列。
+        const sample: Record<string, unknown> = {
+          _sample_weight: 1,
+          _source: 'historian_paired',
+          _source_kind: 'historian_label_pairing',
+          _production_batch_id: w.production_batch_id || null,
+          _import_receipt_id: w.batch_id ?? null,
+          _label_import_receipt_id: s.batch_id ?? null,
+          _source_import_receipt_ids: importReceiptIds,
+          _source_lineage_ids: lineageIds,
+          _steady_state_window_id: w.window_id,
+          _sampled_at: s.sampled_at,
+          _window_start: w.win_start,
+          _window_end: w.win_end,
+          _process_code: labelProc,
+          _quality_grade: w.production_quality_grade || null,
+          _label_verification_status: s.label_verification_status || 'UNVERIFIED',
+        };
         // B1c：A3s PELT 工况段只作 Mondrian 校准分层元数据，不计入特征列。
         if (typeof meta?.regime_index === 'number') sample.regime_index = meta.regime_index;
         for (const [field, st] of Object.entries(stats)) {

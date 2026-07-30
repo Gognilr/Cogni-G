@@ -14,7 +14,7 @@ const shell = fs.readFileSync(shellPath, 'utf8');
 // ── 定位 _dgRenderPipelineTab 函数体（下一个顶层函数/注释块之前）──────────────
 const fnStart = dg.indexOf('async function _dgRenderPipelineTab()');
 assert(fnStart !== -1, '应保留 _dgRenderPipelineTab 函数');
-const fnEnd = dg.indexOf('function _dgPipelineBatchTaskCardHtml', fnStart);
+const fnEnd = dg.indexOf('// V6.1 P6：同一入口下的两个视图。', fnStart);
 assert(fnEnd !== -1 && fnEnd > fnStart, '应能定位 _dgRenderPipelineTab 函数体结束边界');
 const fnBody = dg.slice(fnStart, fnEnd);
 

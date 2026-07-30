@@ -340,7 +340,8 @@ class TrainingEngine:
                         'reason': '当前模型没有 K4 独立评估工件；请重新训练，不能由历史聚合指标补造'}
             return {'ok': True, 'available': True, 'targets': self._model_card_evidence}
 
-    def add_samples(self, samples: list, training_run_id: str = None) -> dict:
+    def add_samples(self, samples: list, training_run_id: str = None,
+                    replace_pool: bool = False) -> dict:
         """追加 JSON 样本到数据池，异步触发训练"""
         if not samples:
             return {'ok': False, 'error': '样本列表为空'}
@@ -361,6 +362,12 @@ class TrainingEngine:
             self._status = self.STATUS_TRAINING
             self._progress = 0
             self._message = '准备训练数据…'
+            # V6.1 M5：正式批次感知入口由 SQLite 快照重建完整有效池后以 replace_pool
+            # 送入。data_pool.json 仅是 Python 运行缓存，不再是唯一事实源；失效样本因未
+            # 出现在 SQLite 重建结果中而被真正移出内存和缓存。
+            if replace_pool:
+                self._data_pool = []
+                self._next_sid = 1
             # 按 _task_id 去重：带任务 ID 的样本覆盖池中同 ID 旧样本，使"从归档训练"幂等，
             # 避免重复点击导致同一归档任务样本不断累积、污染训练分布。
             # （Excel 样本无 _task_id，不参与去重，原样保留。）
@@ -2545,6 +2552,9 @@ class TrainingEngine:
             return {'ok': False, 'error': 'validation_folds 必须是整数'}
         if validation_folds < 2 or validation_folds > 10:
             return {'ok': False, 'error': 'validation_folds 必须在 2 至 10 之间'}
+        # V6.1 M2：group_batch 只能消费样本身份元数据，禁止调用方拿任意业务列伪装批次。
+        if validation_mode == 'group_batch' and validation_group_field != '_production_batch_id':
+            return {'ok': False, 'error': 'group_batch 必须使用真实 _production_batch_id 元数据'}
         with self._lock:
             if not feature_cols or not label_cols:
                 self._schema_override = None
@@ -2621,6 +2631,10 @@ class TrainingEngine:
                 n_splits = min(requested, len(unique_groups))
                 splitter = GroupKFold(n_splits=n_splits)
                 splits = [(tr, vl) for tr, vl in splitter.split(np.arange(n_valid), groups=groups)]
+                for tr, vl in splits:
+                    if set(str(groups[i]) for i in tr) & set(str(groups[i]) for i in vl):
+                        info['warning'] = 'group_batch 检测到同一生产批次跨训练/验证集；已阻断'
+                        return [], info
             except Exception as e:
                 info['warning'] = f'group_batch 切分失败：{e}；未回退到随机验证'
                 return [], info

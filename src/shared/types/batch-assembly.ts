@@ -21,6 +21,8 @@ export interface BatchAssemblyMaterialLink {
 /** 来自 G4 对齐建议（或管理员受控表单）的批次草稿事实。 */
 export interface BatchAssemblyDraftFacts {
   processCode: string;
+  plantCode?: string | null;
+  unitCode?: string | null;
   /** 业务批号；生产批次的自然键，唯一定位草稿是否已存在。 */
   batchNo: string;
   batchType?: string;

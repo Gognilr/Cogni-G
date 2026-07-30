@@ -6,6 +6,8 @@
  */
 export type TrustScoreCalibrationSourceRow = {
   task_id: number;
+  production_batch_id?: string | null;
+  event_time?: string | null;
   prediction_json: string | null;
   actual_values_json: string | null;
   adopted: number | null;
@@ -35,6 +37,9 @@ export type TrustScoreCalibrationReport = {
   minimum_recommended_sample_count: number;
   adequate_sample_size: boolean;
   scored_task_count: number;
+  independent_batch_count: number;
+  duplicate_event_count: number;
+  time_span_days: number;
   outcome_task_count: number;
   adoption_task_count: number;
   bins: TrustScoreCalibrationBin[];
@@ -112,11 +117,33 @@ export function buildTrustScoreCalibrationReport(rows: TrustScoreCalibrationSour
   let scoredTaskCount = 0;
   let outcomeTaskCount = 0;
   let adoptionTaskCount = 0;
+  let duplicateEventCount = 0;
+  const seenEvidence = new Set<string>();
+  const independentBatches = new Set<string>();
+  const eventTimes: number[] = [];
 
-  for (const row of rows) {
+  const orderedRows = rows.map((row, index) => ({ row, index })).sort((a, b) => {
+    const aTime = a.row.event_time ? Date.parse(a.row.event_time) : NaN;
+    const bTime = b.row.event_time ? Date.parse(b.row.event_time) : NaN;
+    if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) return bTime - aTime;
+    if (Number.isFinite(aTime) !== Number.isFinite(bTime)) return Number.isFinite(bTime) ? 1 : -1;
+    return a.index - b.index;
+  });
+  for (const { row } of orderedRows) {
     const prediction = parsePrediction(row.prediction_json);
     const score = prediction?.trust_score ?? null;
     if (score === null) continue;
+    const evidenceKey = row.production_batch_id
+      ? `batch:${row.production_batch_id}`
+      : `legacy-task:${row.task_id}`;
+    if (seenEvidence.has(evidenceKey)) {
+      duplicateEventCount++;
+      continue;
+    }
+    seenEvidence.add(evidenceKey);
+    if (row.production_batch_id) independentBatches.add(row.production_batch_id);
+    const eventTime = row.event_time ? Date.parse(row.event_time) : NaN;
+    if (Number.isFinite(eventTime)) eventTimes.push(eventTime);
     const binIndex = Math.min(4, Math.floor(score * 5));
     const bin = bins[binIndex];
     bin.sample_count++;
@@ -155,6 +182,10 @@ export function buildTrustScoreCalibrationReport(rows: TrustScoreCalibrationSour
   }
 
   const available = scoredTaskCount > 0;
+  eventTimes.sort((a, b) => a - b);
+  const timeSpanDays = eventTimes.length < 2
+    ? 0
+    : Number(((eventTimes[eventTimes.length - 1] - eventTimes[0]) / 86_400_000).toFixed(3));
   return {
     ok: true,
     available,
@@ -167,6 +198,9 @@ export function buildTrustScoreCalibrationReport(rows: TrustScoreCalibrationSour
     minimum_recommended_sample_count: 20,
     adequate_sample_size: outcomeTaskCount >= 20,
     scored_task_count: scoredTaskCount,
+    independent_batch_count: independentBatches.size,
+    duplicate_event_count: duplicateEventCount,
+    time_span_days: timeSpanDays,
     outcome_task_count: outcomeTaskCount,
     adoption_task_count: adoptionTaskCount,
     bins,

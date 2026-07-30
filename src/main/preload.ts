@@ -21,6 +21,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 contextBridge.exposeInMainWorld('api', {
   task: {
     create: (params: unknown) => ipcRenderer.invoke('task:create', params),
+    previewFromProductionBatch: (input: unknown) => ipcRenderer.invoke('task:previewFromProductionBatch', input),
     createFromProductionBatch: (input: unknown) => ipcRenderer.invoke('task:createFromProductionBatch', input),
     list: (params: unknown) => ipcRenderer.invoke('task:list', params),
     getById: (taskId: number) => ipcRenderer.invoke('task:getById', taskId),
@@ -228,9 +229,10 @@ contextBridge.exposeInMainWorld('api', {
   },
   // ── Phase 10：DXF 蓝图导入 ───────────────────────────────────────────────
   blueprint: {
-    pickDxfFile:     ()                                   => ipcRenderer.invoke('blueprint:pickDxfFile'),
-    parseDxf:        (filePath: string)                   => ipcRenderer.invoke('blueprint:parseDxf', filePath),
+    pickDxfFile:     (input: { process_code: string }, capabilityToken?: string) => ipcRenderer.invoke('blueprint:pickDxfFile', input, capabilityToken),
+    parseDxf:        (input: { process_code: string; file_handle: string }, capabilityToken?: string) => ipcRenderer.invoke('blueprint:parseDxf', input, capabilityToken),
     commitDxfImport: (payload: unknown, capabilityToken?: string) => ipcRenderer.invoke('blueprint:commitDxfImport', payload, capabilityToken),
+    cancelDxfImport: (input: { process_code: string; file_handle: string }) => ipcRenderer.invoke('blueprint:cancelDxfImport', input),
   },
   // ── P0-B1：历史数据离线文件导入网关 ─────────────────────────────────────
   // V6.1 P1：导入流水线六步状态只读聚合。进度全部由数据库事实派生，
@@ -402,10 +404,26 @@ contextBridge.exposeInMainWorld('api', {
   // 是写操作，服务端另验 historian.import Capability Token，且只回灌显式选择的回执。
   mappingRevision: {
     previewImpact: (input: unknown) => ipcRenderer.invoke('mappingRevision:previewImpact', input),
+    listHistory: (input: unknown) => ipcRenderer.invoke('mappingRevision:listHistory', input),
+    getSnapshot: (input: unknown) => ipcRenderer.invoke('mappingRevision:getSnapshot', input),
     listReceiptsByScope: (scope: 'SCOPED' | 'LEGACY_UNSCOPED', limit?: number) =>
       ipcRenderer.invoke('mappingRevision:listReceiptsByScope', scope, limit),
     backfillSelectedReceipts: (input: unknown, capabilityToken: string) =>
       ipcRenderer.invoke('mappingRevision:backfillSelectedReceipts', input, capabilityToken),
+  },
+  mappingException: {
+    list: (input?: unknown) => ipcRenderer.invoke('mappingException:list', input || {}),
+    get: (input: unknown) => ipcRenderer.invoke('mappingException:get', input),
+    materializeReceipt: (input: unknown) => ipcRenderer.invoke('mappingException:materializeReceipt', input),
+    submit: (input: unknown) => ipcRenderer.invoke('mappingException:submit', input),
+    proposeRule: (input: unknown) => ipcRenderer.invoke('mappingException:proposeRule', input),
+    previewRuleImpact: (input: unknown) => ipcRenderer.invoke('mappingException:previewRuleImpact', input),
+    assign: (input: unknown, capabilityToken: string) =>
+      ipcRenderer.invoke('mappingException:assign', input, capabilityToken),
+    approveRule: (input: unknown, capabilityToken: string) =>
+      ipcRenderer.invoke('mappingException:approveRule', input, capabilityToken),
+    finish: (input: unknown, capabilityToken: string) =>
+      ipcRenderer.invoke('mappingException:finish', input, capabilityToken),
   },
   loop: {
     generateDeviationSummary: (taskId: number) => ipcRenderer.invoke('loop:generateDeviationSummary', taskId),
@@ -417,6 +435,7 @@ contextBridge.exposeInMainWorld('api', {
     build: (taskId: number) => ipcRenderer.invoke('context:build', taskId),
   },
   ml: {
+    readinessGet: (params: { process_code: string; capability: string; model_registry_id?: number }) => ipcRenderer.invoke('mlReadiness:get', params),
     predict: (taskId: number, contextJson: unknown) => ipcRenderer.invoke('ml:predict', taskId, contextJson),
     findSimilarArchived: (taskId: number, topN?: number) => ipcRenderer.invoke('ml:findSimilarArchived', taskId, topN),
     getPrediction: (taskId: number) => ipcRenderer.invoke('ml:getPrediction', taskId),
@@ -490,6 +509,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   batchLineage: {
     list: (processCode?: string) => ipcRenderer.invoke('batchLineage:list', processCode),
+    listAssignableUsers: (batchId: string) => ipcRenderer.invoke('batchLineage:listAssignableUsers', batchId),
     // V6.1 P4：批次卡（来源证据、置信度、阻断项）由生产批次组装面板消费，不再是 backend-only。
     card: (batchId: string) => ipcRenderer.invoke('batchLineage:card', batchId),
     confirm: (input: unknown, token: string) => ipcRenderer.invoke('batchLineage:confirm', input, token),
@@ -575,7 +595,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   // W3 §B：驾驶舱能力解锁进度（只读聚合）
   dashboard: {
-    getCapabilityProgress: () => ipcRenderer.invoke('dashboard:getCapabilityProgress'),
+    getCapabilityProgress: (processCode?: string) => ipcRenderer.invoke('dashboard:getCapabilityProgress', processCode ? { process_code: processCode } : undefined),
     sceneSummary: () => ipcRenderer.invoke('dashboard:sceneSummary'),
   },
   // B1：分析发现汇聚中心（只读聚合 + 处置态写入；任务派生静态快照，非实时）

@@ -168,6 +168,7 @@ async function renderMLMonitor() {
     await mlRefreshModelGovernance();
   } else if (mlMonitorTab === 'status') {
     await mlRefreshTrainStatus();
+    await mlRefreshReadiness();
     await mlLoadEquipmentLossSummary();
   } else if (mlMonitorTab === 'analysis') {
     mlLoadClusterInfo();
@@ -193,6 +194,7 @@ window.mlSwitchTab = async function(tab) {
     await mlRefreshModelGovernance();
   } else if (tab === 'status') {
     await mlRefreshTrainStatus();
+    await mlRefreshReadiness();
     await mlLoadEquipmentLossSummary();
   } else if (tab === 'analysis') {
     mlLoadClusterInfo();
@@ -273,6 +275,12 @@ function _buildStatusTabHtml() {
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('训练状态 / 清空数据池 / 指标角色配置 按所选工艺隔离生效') + '</span>' +
       '</div>'
     }) +
+    gwPanel({
+      title: t('能力就绪度'),
+      actions: '<button class="btn btn-outline btn-sm" ' + gwAction('ml.refreshReadiness') + '>' + t('刷新') + '</button>',
+      body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('算法可运行与生产证据充分分开判定；同一生产批次不会重复增加独立批次数') + '</div>' +
+        '<div id="mlReadinessPanel"><div class="loading"><div class="spinner"></div><p>' + t('正在聚合能力证据…') + '</p></div></div>'
+    }) +
     // 启动训练
     gwPanel({
       title: t('启动训练'),
@@ -320,6 +328,55 @@ function _mlUnwrapIpc(res) {
   if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
   return res;
 }
+
+async function mlRefreshReadiness() {
+  var panel = document.getElementById('mlReadinessPanel');
+  if (!panel) return;
+  panel.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + t('正在聚合能力证据…') + '</p></div>';
+  var processCode = _mlCurrentProcessCode || 'needle_coke';
+  try {
+    var capabilities = [
+      { key: 'ml_train', label: t('ML 模型训练') },
+      { key: 'mechanism', label: t('机理发现 (SINDy)') },
+      { key: 'clustering', label: t('工况自动分群') }
+    ];
+    var results = await Promise.all(capabilities.map(function(capability) {
+      return window.api.ml.readinessGet({ process_code: processCode, capability: capability.key });
+    }));
+    var html = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">';
+    capabilities.forEach(function(capability, index) {
+      var response = results[index];
+      var row = response && response.ok ? response.data : null;
+      if (!row) {
+        html += '<div class="data-panel" style="padding:12px"><b>' + escapeHtml(capability.label) + '</b><div style="color:var(--danger);margin-top:6px">' + t('就绪度暂不可用') + '</div></div>';
+        return;
+      }
+      var labels = Object.keys(row.verified_labels_by_target || {}).reduce(function(sum, key) {
+        return sum + (parseInt(String(row.verified_labels_by_target[key]), 10) || 0);
+      }, 0);
+      var state = row.production_ready ? t('生产证据已就绪') : (row.runnable ? t('仅技术可运行') : t('未达到技术下限'));
+      var color = row.production_ready ? 'var(--success)' : (row.runnable ? 'var(--warning)' : 'var(--text-muted)');
+      var blockers = (row.quality_blockers || []).slice(0, 3).map(function(blocker) {
+        return t(blocker.code) + ' ×' + blocker.count;
+      });
+      var actions = (row.next_actions || []).slice(0, 2).map(function(action) { return t(action.label); });
+      html += '<div class="data-panel" style="padding:12px">' +
+        '<div style="display:flex;justify-content:space-between;gap:8px"><b>' + escapeHtml(capability.label) + '</b><span style="color:' + color + '">' + escapeHtml(state) + '</span></div>' +
+        '<div style="margin-top:8px;color:var(--text-secondary);line-height:1.65">' +
+          escapeHtml(t('有效样本') + ' ' + row.effective_sample_count + ' · ' + t('独立批次') + ' ' + row.independent_batch_count) + '<br>' +
+          escapeHtml(t('已核验标签') + ' ' + labels + ' · ' + t('时间跨度') + ' ' + row.time_span_days + ' ' + t('天')) + '<br>' +
+          escapeHtml(t('原料域') + ' ' + row.raw_material_domain_count + ' · ' + t('工况域') + ' ' + row.operating_domain_count) +
+        '</div>' +
+        (blockers.length ? '<div style="margin-top:7px;color:var(--warning)">' + escapeHtml(blockers.join('；')) + '</div>' : '') +
+        (actions.length ? '<div style="margin-top:7px;color:var(--text-muted)">' + escapeHtml(t('下一动作：') + actions.join('；')) + '</div>' : '') +
+      '</div>';
+    });
+    panel.innerHTML = html + '</div>';
+  } catch (error) {
+    panel.innerHTML = '<div style="color:var(--danger);padding:12px">' + escapeHtml(t('就绪度加载失败：') + (error.message || '')) + '</div>';
+  }
+}
+window.mlRefreshReadiness = mlRefreshReadiness;
 
 function _mlFmtLossMoney(v) {
   var n = parseFloat(String(v));
@@ -747,6 +804,7 @@ window.mlOnProcessChange = async function(val) {
   // 切换工艺后回显「该工艺」已应用的 Schema（每工艺独立，无则保持空白）
   await _mlShowAppliedSchemaHint();
   await mlRefreshTrainStatus();
+  await mlRefreshReadiness();
 };
 
 // ── 训练状态刷新 ──────────────────────────────────────────────────────────────
@@ -1529,25 +1587,25 @@ window.mlTrainFromArchived = async function() {
   var batches = (sentinelRes && sentinelRes.ok && sentinelRes.data) ? (sentinelRes.data.suspiciousBatches || []) : [];
 
   if (batches.length > 0) {
-    // 发现疑似批量注入，显示哨兵警告弹窗
+    // 发现生产批次或来源血缘异常，默认排除且不允许在本弹窗绕过。
     window._mlSentinelBatches = batches;
     var totalTasks = (sentinelRes.data.totalTasks) || 0;
     var suspiciousCount = batches.reduce(function(a, b) { return a + b.count; }, 0);
     var safeCount = totalTasks - suspiciousCount;
 
     var batchHtml = batches.map(function(b, i) {
-      return '<label style="display:flex;align-items:center;gap:8px;margin:6px 0;cursor:pointer;">' +
-        '<input type="checkbox" id="mlSentBatch' + i + '" checked style="width:14px;height:14px;"> ' +
+      return '<label style="display:flex;align-items:center;gap:8px;margin:6px 0;">' +
+        '<input type="checkbox" id="mlSentBatch' + i + '" checked disabled style="width:14px;height:14px;"> ' +
         '<span>' + t('排除 ') + '<strong>' + b.count + '</strong>' + t(' 条（') + escapeHtml(b.second) + t('，创建者：') + escapeHtml(b.creator || t('未知')) + '）</span>' +
         '</label>';
     }).join('');
 
     var bodyHtml =
       '<div style="background:var(--warning-bg,#fef3c7);border:1px solid var(--warning-border,#f59e0b);border-radius:6px;padding:12px;margin-bottom:12px;">' +
-        '<div style="font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:6px">' + icon('alert',{color:'var(--warning)'}) + t('训练数据哨兵：发现疑似批量注入数据') + '</div>' +
-        '<div style="font-size:calc(12px * var(--font-scale,1));color:var(--text-secondary);">' + t('以下时间点单秒创建任务数 ≥ 10 条，可能为测试数据，默认排除：') + '</div>' +
+        '<div style="font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:6px">' + icon('alert',{color:'var(--warning)'}) + t('训练数据哨兵：发现来源或生产批次异常') + '</div>' +
+        '<div style="font-size:calc(12px * var(--font-scale,1));color:var(--text-secondary);">' + t('以下归档任务缺少真实生产批次或来源血缘，或同一生产批次重复归档，默认排除：') + '</div>' +
         '<div style="margin:8px 0;">' + batchHtml + '</div>' +
-        '<div style="font-size:calc(11px * var(--font-scale,1));color:var(--text-muted,#6b7280);">' + t('取消勾选可手动包含；此为提示，专家可自行决策') + '</div>' +
+        '<div style="font-size:calc(11px * var(--font-scale,1));color:var(--text-muted,#6b7280);">' + t('这些任务不能作为生产训练证据；请补齐批次与来源血缘后再重新归档。') + '</div>' +
       '</div>' +
       '<p style="margin:0;">' + t('其余 ') + '<strong>' + safeCount + '</strong>' + t(' 条归档任务将用于训练，是否继续？') + '</p>';
 
@@ -1840,7 +1898,14 @@ window.mlUpdateValidationMode = function() {
   if (fieldWrap) fieldWrap.style.opacity = mode === 'random_kfold' ? '0.58' : '1';
   if (field) {
     field.disabled = mode === 'random_kfold';
-    field.placeholder = mode === 'group_batch' ? t('例如：batch_code') : mode === 'time_rolling' ? t('例如：collected_at') : t('随机 K 折无需字段');
+    field.readOnly = mode === 'group_batch';
+    if (mode === 'group_batch') {
+      field.value = '_production_batch_id';
+      field.placeholder = '_production_batch_id';
+    } else {
+      if (field.value === '_production_batch_id') field.value = '';
+      field.placeholder = mode === 'time_rolling' ? t('例如：collected_at') : t('随机 K 折无需字段');
+    }
   }
   if (help) help.textContent = _mlValidationDescription({ mode: mode });
 };
@@ -1850,7 +1915,7 @@ function _mlReadValidationConfig() {
   var field = String(((document.getElementById('mlValidationField') || {}).value) || '').trim();
   var folds = parseInt(String(((document.getElementById('mlValidationFolds') || {}).value) || '5'), 10);
   if (!Number.isFinite(folds) || folds < 2 || folds > 10) return { error: t('验证折数必须在 2 到 10 之间') };
-  if (mode === 'group_batch' && !field) return { error: t('按批次/组留出需要填写分组字段') };
+  if (mode === 'group_batch') field = '_production_batch_id';
   if (mode === 'time_rolling' && !field) return { error: t('按时间滚动需要填写时间字段') };
   return { mode: mode, groupField: mode === 'group_batch' ? field : null, timeField: mode === 'time_rolling' ? field : null, folds: folds };
 }
@@ -5128,6 +5193,7 @@ gwRegisterActions({
   'ml.exportTemplate': function () { mlExportTemplate(); },
   'ml.clearData': function () { mlClearData(); },
   'ml.refreshTrainStatus': function () { mlRefreshTrainStatus(); },
+  'ml.refreshReadiness': function () { mlRefreshReadiness(); },
   'ml.loadEquipmentLossSummary': function () { mlLoadEquipmentLossSummary(); },
   // 设备健康经济损失卡的任务下拉（原 onchange="mlLoadEquipmentLossSummary(this.value)"）
   'ml.loadEquipmentLossSummarySelect': function (el) { mlLoadEquipmentLossSummary(el.value); },

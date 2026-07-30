@@ -47,6 +47,9 @@ export class BatchAssemblyBlockedError extends Error {
 
 interface BatchRow {
   id: string;
+  plant_code: string | null;
+  unit_code: string | null;
+  created_by_user_id: number | null;
   process_code: string;
   batch_no: string;
   batch_type: string;
@@ -78,6 +81,12 @@ const id = (value: unknown, name: string): string => {
 const optionalId = (value: unknown, name: string): string | null => {
   if (value == null) return null;
   return id(value, name);
+};
+const optionalScopeCode = (value: unknown, name: string): string | null => {
+  if (value == null) return null;
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || text.length > 128) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', `${name} 无效`);
+  return text;
 };
 const text256 = (value: unknown, name: string): string => {
   const t = typeof value === 'string' ? value.trim() : '';
@@ -130,6 +139,8 @@ function validateFacts(raw: BatchAssemblyDraftFacts): Required<Pick<BatchAssembl
   return {
     ...raw,
     processCode: text256(raw.processCode, 'processCode'),
+    plantCode: optionalScopeCode(raw.plantCode, 'plantCode'),
+    unitCode: optionalScopeCode(raw.unitCode, 'unitCode'),
     batchNo: text256(raw.batchNo, 'batchNo'),
     batchType: raw.batchType ? text256(raw.batchType, 'batchType') : 'production',
     startTime: isoOrNull(raw.startTime, 'startTime'),
@@ -209,10 +220,32 @@ function removeMaterialLots(db: Db, batch: BatchRow, materialLotIds: string[]): 
 function bindLabLineage(db: Db, batch: BatchRow, labLineageIds: string[]): number {
   let bound = 0;
   for (const lineageId of labLineageIds) {
-    const row = db.prepare('SELECT id,batch_id FROM data_lineage_records WHERE id=?').get(lineageId) as { id: string; batch_id: string | null } | undefined;
+    const row = db.prepare(`SELECT l.id,l.batch_id,l.entity_type,l.entity_id,l.field_code,
+      l.acquisition_source,l.import_batch_id,f.process_code AS field_process_code
+      FROM data_lineage_records l
+      LEFT JOIN field_dictionary f ON f.field_code=l.field_code
+      WHERE l.id=?`).get(lineageId) as {
+        id: string;
+        batch_id: string | null;
+        entity_type: string;
+        entity_id: string;
+        field_code: string | null;
+        acquisition_source: string;
+        import_batch_id: number | null;
+        field_process_code: string | null;
+      } | undefined;
     if (!row) throw new BatchAssemblyError('BATCH_ASSEMBLY_LAB_NOT_FOUND', `化验血缘记录 ${lineageId} 不存在`);
     if (row.batch_id && row.batch_id !== batch.id) {
       throw new BatchAssemblyError('BATCH_ASSEMBLY_LAB_ALREADY_BOUND', `化验血缘记录 ${lineageId} 已绑定到其他生产批次`);
+    }
+    if (!row.field_code || row.field_process_code !== batch.process_code) {
+      throw new BatchAssemblyError('BATCH_ASSEMBLY_CROSS_PROCESS', `化验血缘记录 ${lineageId} 的字段不属于目标批次工艺`);
+    }
+    if (row.acquisition_source === 'FILE' && row.import_batch_id == null) {
+      throw new BatchAssemblyError('BATCH_ASSEMBLY_LAB_NOT_FOUND', `化验血缘记录 ${lineageId} 缺少可验证的文件导入回执`);
+    }
+    if (/^(production_batch|batch)$/i.test(row.entity_type) && row.entity_id !== batch.id) {
+      throw new BatchAssemblyError('BATCH_ASSEMBLY_LAB_ALREADY_BOUND', `化验血缘记录 ${lineageId} 的实体与目标批次不相容`);
     }
     if (row.batch_id !== batch.id) {
       db.prepare('UPDATE data_lineage_records SET batch_id=? WHERE id=?').run(batch.id, lineageId);
@@ -226,11 +259,22 @@ function bindLabLineage(db: Db, batch: BatchRow, labLineageIds: string[]): numbe
 function bindProductBatch(db: Db, batch: BatchRow, productBatchId: string | null): boolean {
   if (!productBatchId) return false;
   if (productBatchId === batch.id) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '产品批次不能与生产批次相同');
-  const product = db.prepare('SELECT id,process_code,batch_type,parent_batch_id FROM production_batches WHERE id=?')
-    .get(productBatchId) as { id: string; process_code: string; batch_type: string; parent_batch_id: string | null } | undefined;
+  const product = db.prepare(`SELECT id,plant_code,unit_code,process_code,batch_type,parent_batch_id
+    FROM production_batches WHERE id=?`).get(productBatchId) as {
+      id: string;
+      plant_code: string | null;
+      unit_code: string | null;
+      process_code: string;
+      batch_type: string;
+      parent_batch_id: string | null;
+    } | undefined;
   if (!product) throw new BatchAssemblyError('BATCH_ASSEMBLY_PRODUCT_NOT_FOUND', `产品批次 ${productBatchId} 不存在`);
   if (product.process_code !== batch.process_code) {
     throw new BatchAssemblyError('BATCH_ASSEMBLY_CROSS_PROCESS', `产品批次工艺 ${product.process_code} 与生产批次工艺 ${batch.process_code} 不一致，禁止跨工艺绑定`);
+  }
+  if ((batch.plant_code && product.plant_code !== batch.plant_code)
+    || (batch.unit_code && product.unit_code !== batch.unit_code)) {
+    throw new BatchAssemblyError('BATCH_ASSEMBLY_CROSS_PROCESS', '产品批次不属于同一厂区/装置作用域');
   }
   if (!/^(product|output)$/i.test(product.batch_type)) {
     throw new BatchAssemblyError('BATCH_ASSEMBLY_PRODUCT_TYPE_INVALID', `产品批次 ${productBatchId} 类型不是产品/产出批次`);
@@ -311,7 +355,7 @@ class BatchAssemblyService {
    * 幂等靠 `batch_no` 自然键：已存在同批号（同工艺）则复用其 id 并按当前事实收敛写入，
    * 不产生第二条生产批次；不同工艺复用同批号则阻断。
    */
-  createDraft(raw: CreateDraftInput, operator: string): CreateDraftResult {
+  createDraft(raw: CreateDraftInput, operator: string, actorUserId: number | null = null): CreateDraftResult {
     if (!raw || typeof raw !== 'object') throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '入参不能为空');
     const idemKey = id(raw.idempotencyKey, 'idempotencyKey');
     const facts = validateFacts(raw.suggestion);
@@ -324,13 +368,23 @@ class BatchAssemblyService {
         const newId = crypto.randomUUID();
         db.prepare(`INSERT INTO production_batches
           (id,process_code,batch_type,batch_no,parent_batch_id,start_time,end_time,status,product_code,
-           source_system,source_record_id,data_quality_grade,locked_at,locked_by,created_at,updated_at)
-          VALUES (?,?,?,?,NULL,?,?,'draft',NULL,'BATCH_ASSEMBLY',?,NULL,NULL,NULL,?,?)`)
-          .run(newId, facts.processCode, facts.batchType, facts.batchNo, facts.startTime, facts.endTime, idemKey, now, now);
+           source_system,source_record_id,data_quality_grade,locked_at,locked_by,created_at,updated_at,
+           plant_code,unit_code,created_by_user_id)
+          VALUES (?,?,?,?,NULL,?,?,'draft',NULL,'BATCH_ASSEMBLY',?,NULL,NULL,NULL,?,?,?,?,?)`)
+          .run(newId, facts.processCode, facts.batchType, facts.batchNo, facts.startTime, facts.endTime,
+            idemKey, now, now, facts.plantCode ?? null, facts.unitCode ?? null, actorUserId);
         batch = getBatch(db, newId);
         created = true;
       } else if (batch.process_code !== facts.processCode) {
         throw new BatchAssemblyError('BATCH_ASSEMBLY_PROCESS_CONFLICT', `批号 ${facts.batchNo} 已属于工艺 ${batch.process_code}，禁止跨工艺复用`);
+      } else if ((facts.plantCode && batch.plant_code && facts.plantCode !== batch.plant_code)
+        || (facts.unitCode && batch.unit_code && facts.unitCode !== batch.unit_code)) {
+        throw new BatchAssemblyError('BATCH_ASSEMBLY_PROCESS_CONFLICT', `批号 ${facts.batchNo} 已属于其他厂区或装置`);
+      } else if ((facts.plantCode && !batch.plant_code) || (facts.unitCode && !batch.unit_code)) {
+        db.prepare(`UPDATE production_batches
+          SET plant_code=COALESCE(plant_code,?),unit_code=COALESCE(unit_code,?),updated_at=?
+          WHERE id=?`).run(facts.plantCode ?? null, facts.unitCode ?? null, now, batch.id);
+        batch = getBatch(db, batch.id);
       }
       assertDraftWritable(batch);
       assertWindowBelongs(db, batch, facts.processWindowId);

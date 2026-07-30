@@ -200,6 +200,8 @@ export class TaskRepository {
     process_code?: string;
     /** P0-#2 越权修复：operator 仅可见自己创建的任务（按 creator_user_id 稳定主键过滤）；admin 不传看全部 */
     creator_user_id?: number;
+    /** V6.1 R3：operator 可见自己创建、负责或执行的任务。 */
+    access_user_id?: number;
     limit?: number;
     offset?: number;
   }): { tasks: AnalysisTask[]; total: number } {
@@ -210,6 +212,10 @@ export class TaskRepository {
     if (params.creator_user_id != null) {
       conditions.push('creator_user_id = ?');
       values.push(params.creator_user_id);
+    }
+    if (params.access_user_id != null) {
+      conditions.push('(creator_user_id = ? OR responsible_user_id = ? OR executor_user_id = ?)');
+      values.push(params.access_user_id, params.access_user_id, params.access_user_id);
     }
     if (params.keyword) {
       conditions.push('(task_name LIKE ? OR task_code LIKE ? OR target_summary LIKE ?)');
@@ -468,6 +474,7 @@ export class TaskRepository {
     task_type?: string;
     /** P0-#2 越权修复：operator 仅可见自己创建的任务 */
     creator_user_id?: number;
+    access_user_id?: number;
     limit?: number;
     offset?: number;
   }): { tasks: AnalysisTask[]; total: number } {
@@ -478,6 +485,10 @@ export class TaskRepository {
     if (params.creator_user_id != null) {
       conditions.push('creator_user_id = ?');
       values.push(params.creator_user_id);
+    }
+    if (params.access_user_id != null) {
+      conditions.push('(creator_user_id = ? OR responsible_user_id = ? OR executor_user_id = ?)');
+      values.push(params.access_user_id, params.access_user_id, params.access_user_id);
     }
     if (params.keyword) {
       conditions.push('(task_name LIKE ? OR task_code LIKE ? OR target_summary LIKE ?)');
@@ -805,6 +816,7 @@ export class TaskRepository {
     date_to?: string;
     /** P0-#2 越权修复：operator 仅可见自己创建的任务 */
     creator_user_id?: number;
+    access_user_id?: number;
     limit?: number;
     offset?: number;
   }): { tasks: Array<Record<string, unknown>>; total: number } {
@@ -822,6 +834,18 @@ export class TaskRepository {
     if (params.creator_user_id != null) {
       conditions.push('creator_user_id = ?');
       values.push(params.creator_user_id);
+    }
+    if (params.access_user_id != null) {
+      conditions.push(`EXISTS (
+        SELECT 1 FROM analysis_tasks access_task
+        WHERE access_task.id=analysis_tasks_archive.original_task_id
+          AND (
+            access_task.creator_user_id=?
+            OR access_task.responsible_user_id=?
+            OR access_task.executor_user_id=?
+          )
+      )`);
+      values.push(params.access_user_id, params.access_user_id, params.access_user_id);
     }
     if (params.keyword) {
       conditions.push('(task_name LIKE ? OR task_code LIKE ?)');

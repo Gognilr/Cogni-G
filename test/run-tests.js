@@ -2612,6 +2612,15 @@ app.whenReady().then(async () => {
         const batch = xdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count) VALUES ('s44.csv','s44-sha-'||hex(randomblob(6)),0)").run();
         const stats = JSON.stringify({ S44_TEMP: { mean: 495.2, std: 1.1, slope: 0.1, n: 24 } });
         winId = xdb.prepare("INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status) VALUES (?,?,?,?,'confirmed')").run(batch.lastInsertRowid, WIN_START, WIN_END, stats).lastInsertRowid;
+        const productionBatchId = 'S44-PROD-' + String(Date.now());
+        xdb.prepare(`INSERT INTO production_batches
+          (id,process_code,batch_type,batch_no,status,start_time,end_time,data_quality_grade,created_at,updated_at)
+          VALUES (?,'needle_coke','production',?,'confirmed',?,?,'B',datetime('now'),datetime('now'))`)
+          .run(productionBatchId, productionBatchId, WIN_START, WIN_END);
+        xdb.prepare(`INSERT INTO batch_process_windows
+          (id,batch_id,process_code,window_start,window_end,window_type,steady_state_window_id,confidence,alignment_method,created_at)
+          VALUES (?,?, 'needle_coke',?,?,'steady',?,1,'test',datetime('now'))`)
+          .run('S44-WIN-' + String(winId), productionBatchId, WIN_START, WIN_END, winId);
         const lb = xdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count) VALUES ('s44lab.csv','s44lab-'||hex(randomblob(6)),0)").run();
         const insS = xdb.prepare("INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, 'S44_CTE', ?, ?)");
         insS.run(lb.lastInsertRowid, LAB_T_HIT, 5.5);
@@ -7331,8 +7340,13 @@ app.whenReady().then(async () => {
         };
         const taskIds = [];
         for (let i = 0; i < values.length; i++) {
+          const productionBatchId = 'S107-PB-' + i;
+          db.prepare(`INSERT OR IGNORE INTO production_batches
+            (id,process_code,batch_type,batch_no,status,created_at,updated_at)
+            VALUES (?,'S107_SOP_PC','production',?,'confirmed',datetime('now'),datetime('now'))`)
+            .run(productionBatchId, productionBatchId);
           const task = taskRepo.createTask({ task_name:'S107 A样本' + i, task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S107', target_summary:'sop envelope' });
-          db.prepare("UPDATE analysis_tasks SET process_code='S107_SOP_PC' WHERE id=?").run(task.id);
+          db.prepare("UPDATE analysis_tasks SET process_code='S107_SOP_PC',production_batch_id=? WHERE id=?").run(productionBatchId, task.id);
           insertMetric(task.id, values[i], 'A' + i);
           recommendRepo.saveExecutionFeedback({ task_id: task.id, recommendation_id: null, feedback_status:'completed', actual_execution_note:'ok', actual_result_summary:'ok', feedback_user:'S107', feedback_time:new Date().toISOString() });
           recommendRepo.updateTaskFeedbackSampleClass(task.id, 'A', 1.0);
@@ -7898,6 +7912,14 @@ app.whenReady().then(async () => {
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      65: { drop: mig.V65_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_hist_batch_time'" },
+      64: { drop: mig.V64_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_training_snapshots'" },
+      63: { drop: mig.V63_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_access_scopes'" },
+      62: { drop: mig.V62_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('historian_mapping_exceptions') WHERE name='fingerprint_sha256'" },
       61: { drop: mig.V61_REVERSE_SQL,
             check: "SELECT 1 FROM pragma_table_info('historian_import_mapping_receipts') WHERE name='operator_user_id' AND \"notnull\"=0" },
       60: { drop: mig.V60_REVERSE_SQL,
@@ -13019,16 +13041,21 @@ app.whenReady().then(async () => {
   {
     const enSrcA3 = fs.readFileSync(path.join(R, 'src', 'renderer', 'locales', 'en.js'), 'utf8');
     const dgSrcA3 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-data-gateway.js'), 'utf8');
+    const pipelineShellSrcA3 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'data-gateway', 'pipeline-shell.js'), 'utf8');
+    const evidenceDrawerSrcA3 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'evidence-drawer.js'), 'utf8');
     const processGraphSrcA3 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-process-graph.js'), 'utf8');
     const mlMonitorSrcA3 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
     const packageSrcA3 = fs.readFileSync(path.join(R, 'package.json'), 'utf8');
     const gateSrcA3 = fs.readFileSync(path.join(R, 'scripts', 'user-facing-task-code-check.js'), 'utf8');
 
     await t('SA3-1 数据接入主流程使用稳定业务术语，不展示 H1/G4/F2', () => {
-      assert(/已按八项数据质量规则汇总现有评估/.test(dgSrcA3), '质量门应使用八项数据质量规则的业务表述');
-      assert(/等待批次对齐建议/.test(dgSrcA3), '对齐空状态应直接说明所等待的业务结果');
+      const dataGatewayUserText = dgSrcA3 + '\n' + pipelineShellSrcA3 + '\n' + evidenceDrawerSrcA3;
+      assert(/关联 \{b\} 个生产批次，已评估 \{a\} 个/.test(dataGatewayUserText), '质量门应使用生产批次与评估事实的业务表述');
+      assert(/稳态与对齐/.test(dataGatewayUserText), '对齐空状态应直接说明所等待的业务结果');
       assert(/已确认生产批次/.test(dgSrcA3), '批次标题应使用生产批次业务名称');
-      assert(!/t\([^\r\n]*(?:H1|G4|F2)/.test(dgSrcA3), '数据接入用户文案不得展示阶段任务代号');
+      assert(/文件导入回执/.test(dataGatewayUserText), '文件导入事实必须统一显示为文件导入回执');
+      assert(!/t\([^\r\n]*(?:H1|G4|F2)/.test(dataGatewayUserText), '数据接入用户文案不得展示阶段任务代号');
+      assert(!/t\(['"](?:导入批次|暂无导入批次|已导入批次)/.test(dataGatewayUserText), '文件导入回执不得继续混称导入批次');
     });
 
     await t('SA3-2 模型、图谱、审计和变更详情去除已知阶段任务代号', () => {

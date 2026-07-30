@@ -9,6 +9,8 @@ import type {
   MappingExceptionConflictKind,
   MappingExceptionType,
   MappingRevisionGovernanceView,
+  MappingRevisionHistoryItem,
+  MappingRevisionSnapshotView,
   MappingRevisionImpactScope,
   MappingScope,
   SourceMappingRevisionGovernanceSink,
@@ -30,6 +32,7 @@ const REQUIRED_TABLES = [
   'cp_graph_nodes',
   'cp_graph_node_metrics',
 ] as const;
+const MAX_REVISION_MAPPINGS = 5_000;
 
 export class MappingRevisionRepositoryError extends Error {
   constructor(public readonly errorCode: string, message: string) {
@@ -48,6 +51,7 @@ export interface MappingRevisionRow {
   approved_by_user_id: number;
   approved_by_name: string;
   approved_at: string;
+  created_at: string;
 }
 
 export interface FrozenReceiptRow {
@@ -319,13 +323,115 @@ export class MappingRevisionRepository implements SourceMappingRevisionGovernanc
 
   getRevision(profileId: string, profileVersion: number, mappingRevision: number): MappingRevisionRow | null {
     return (this.database.prepare(`SELECT profile_id, profile_version, mapping_revision, status,
-      snapshot_sha256, mapping_count, approved_by_user_id, approved_by_name, approved_at
+      snapshot_sha256, mapping_count, approved_by_user_id, approved_by_name, approved_at, created_at
       FROM source_profile_mapping_revisions
       WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).get(
       profileId,
       profileVersion,
       mappingRevision,
     ) as MappingRevisionRow | undefined) ?? null;
+  }
+
+  listRevisionHistory(input: {
+    profile_id: string;
+    profile_version: number;
+    before_mapping_revision?: number;
+    limit: number;
+  }): MappingRevisionHistoryItem[] {
+    this.assertSchema();
+    const profile = this.getProfile(input.profile_id, input.profile_version);
+    if (!profile) {
+      throw new MappingRevisionRepositoryError(
+        'MAPREV_PROFILE_NOT_FOUND',
+        `来源档案不存在：${input.profile_id}@${input.profile_version}`,
+      );
+    }
+    const boundedLimit = Math.max(1, Math.min(input.limit, 200));
+    const rows = (input.before_mapping_revision === undefined
+      ? this.database.prepare(`SELECT profile_id, profile_version, mapping_revision, status,
+          snapshot_sha256, mapping_count, approved_by_user_id, approved_by_name, approved_at, created_at
+        FROM source_profile_mapping_revisions
+        WHERE profile_id=? AND profile_version=?
+        ORDER BY mapping_revision DESC
+        LIMIT ?`).all(input.profile_id, input.profile_version, boundedLimit)
+      : this.database.prepare(`SELECT profile_id, profile_version, mapping_revision, status,
+          snapshot_sha256, mapping_count, approved_by_user_id, approved_by_name, approved_at, created_at
+        FROM source_profile_mapping_revisions
+        WHERE profile_id=? AND profile_version=? AND mapping_revision<?
+        ORDER BY mapping_revision DESC
+        LIMIT ?`).all(
+        input.profile_id,
+        input.profile_version,
+        input.before_mapping_revision,
+        boundedLimit,
+      )) as MappingRevisionRow[];
+    return rows.map(row => ({
+      ...row,
+      is_current: row.mapping_revision === profile.current_mapping_revision,
+      governance: this.getGovernance(row.profile_id, row.profile_version, row.mapping_revision),
+    }));
+  }
+
+  readRevisionSnapshot(
+    profileId: string,
+    profileVersion: number,
+    mappingRevision: number,
+  ): MappingRevisionSnapshotView | null {
+    this.assertSchema();
+    const profile = this.getProfile(profileId, profileVersion);
+    if (!profile) {
+      throw new MappingRevisionRepositoryError(
+        'MAPREV_PROFILE_NOT_FOUND',
+        `来源档案不存在：${profileId}@${profileVersion}`,
+      );
+    }
+    const revision = this.getRevision(profileId, profileVersion, mappingRevision);
+    if (!revision) return null;
+    if (revision.mapping_count > MAX_REVISION_MAPPINGS) {
+      throw new MappingRevisionRepositoryError(
+        'MAPREV_MAPPING_LIMIT_EXCEEDED',
+        `映射 revision 超过 ${MAX_REVISION_MAPPINGS} 条读取上限`,
+      );
+    }
+    const actualCount = (this.database.prepare(`SELECT COUNT(*) AS count
+      FROM source_profile_mappings
+      WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).get(
+      profileId,
+      profileVersion,
+      mappingRevision,
+    ) as { count: number }).count;
+    if (actualCount !== revision.mapping_count) {
+      throw new MappingRevisionRepositoryError(
+        'MAPREV_SNAPSHOT_CORRUPT',
+        `映射 revision ${mappingRevision} 的映射数量与快照元数据不一致`,
+      );
+    }
+    if (actualCount > MAX_REVISION_MAPPINGS) {
+      throw new MappingRevisionRepositoryError(
+        'MAPREV_MAPPING_LIMIT_EXCEEDED',
+        `映射 revision 超过 ${MAX_REVISION_MAPPINGS} 条读取上限`,
+      );
+    }
+    const mappings = this.readMappings(profileId, profileVersion, mappingRevision);
+    const actualHash = mappingSha256({
+      profile_id: profileId,
+      profile_version: profileVersion,
+      process_code: profile.process_code,
+      mappings,
+    });
+    if (actualHash !== revision.snapshot_sha256) {
+      throw new MappingRevisionRepositoryError(
+        'MAPREV_SNAPSHOT_CORRUPT',
+        `映射 revision ${mappingRevision} 的快照 hash 校验失败`,
+      );
+    }
+    return {
+      ...revision,
+      process_code: profile.process_code,
+      is_current: mappingRevision === profile.current_mapping_revision,
+      governance: this.getGovernance(profileId, profileVersion, mappingRevision),
+      mappings: mappings.map(({ raw_tag_normalized: _normalized, ...mapping }) => mapping),
+    };
   }
 
   getGovernance(
@@ -628,6 +734,65 @@ export class MappingRevisionRepository implements SourceMappingRevisionGovernanc
   }
 
   insertException(input: MappingExceptionInsert): void {
+    const hasWorkflowSchema = Boolean(this.database.prepare(
+      "SELECT 1 FROM pragma_table_info('historian_mapping_exceptions') WHERE name='fingerprint_sha256'",
+    ).get());
+    if (hasWorkflowSchema) {
+      const operation = this.database.prepare(`SELECT profile_id,profile_version
+        FROM historian_mapping_backfill_operations WHERE operation_id=?`).get(input.operation_id) as {
+        profile_id: string;
+        profile_version: number;
+      } | undefined;
+      const profile = operation
+        ? this.getProfile(operation.profile_id, operation.profile_version)
+        : null;
+      const evidenceJson = stableMappingJson(input.evidence);
+      const candidates = Array.isArray(input.evidence.candidates) ? input.evidence.candidates : [];
+      const fingerprint = mappingSha256({
+        source_kind: 'BACKFILL',
+        operation_id: input.operation_id,
+        unmapped_row_id: input.unmapped_row_id,
+        exception_type: input.exception_type,
+        conflict_kind: input.conflict_kind,
+      });
+      this.database.prepare(`INSERT INTO historian_mapping_exceptions
+        (exception_id,fingerprint_sha256,operation_id,import_batch_id,unmapped_row_id,source_kind,
+         profile_id,profile_version,process_code,exception_type,conflict_kind,raw_tag,
+         raw_tag_normalized,field_code,sampled_at,candidate_value,existing_sample_id,existing_value,
+         source_unit,target_unit,candidates_json,proposed_rule_json,evidence_json,evidence_sha256,
+         status,assigned_to_user_id,assigned_to_name,resolution_note,published_mapping_revision,
+         row_revision,created_by_user_id,created_by_name,created_at,updated_at,resolved_at)
+        VALUES (?,?,?,?,?,'BACKFILL',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,
+          'OPEN',NULL,NULL,NULL,NULL,1,?,?,?,?,NULL)`).run(
+        input.exception_id,
+        fingerprint,
+        input.operation_id,
+        input.import_batch_id,
+        input.unmapped_row_id,
+        operation?.profile_id ?? null,
+        operation?.profile_version ?? null,
+        profile?.process_code ?? null,
+        input.exception_type,
+        input.conflict_kind,
+        input.raw_tag,
+        input.raw_tag_normalized,
+        input.field_code,
+        input.sampled_at,
+        input.candidate_value,
+        input.existing_sample_id,
+        input.existing_value,
+        input.source_unit,
+        input.target_unit,
+        stableMappingJson(candidates),
+        evidenceJson,
+        input.evidence_sha256,
+        input.created_by_user_id,
+        input.created_by_name,
+        input.created_at,
+        input.created_at,
+      );
+      return;
+    }
     this.database.prepare(`INSERT INTO historian_mapping_exceptions
       (exception_id, operation_id, import_batch_id, unmapped_row_id, exception_type, conflict_kind,
        raw_tag, raw_tag_normalized, field_code, sampled_at, candidate_value, existing_sample_id,

@@ -127,6 +127,19 @@ export class ModelQualificationService {
     const modelId = positiveId(modelIdRaw);
     const db = getDatabase();
     if (!db.prepare('SELECT 1 FROM ml_model_registry WHERE id=?').get(modelId)) throw new Error('模型注册记录不存在');
+    const lineage = db.prepare(`SELECT run.lineage_status,run.lineage_invalidation_reason
+      FROM ml_model_registry registry
+      INNER JOIN model_training_runs run ON run.id=registry.training_run_evidence_id
+      WHERE registry.id=?`).get(modelId) as {
+        lineage_status?: string;
+        lineage_invalidation_reason?: string | null;
+      } | undefined;
+    if (!lineage || (lineage.lineage_status && lineage.lineage_status !== 'active')) {
+      throw new Error(
+        `模型训练证据已失效，禁止生成新资格`
+        + `${lineage?.lineage_invalidation_reason ? `：${lineage.lineage_invalidation_reason}` : ''}`,
+      );
+    }
     const actor = typeof input.actor_name === 'string' ? input.actor_name.trim() : '';
     if (!actor) throw new Error('actor_name 不能为空');
 

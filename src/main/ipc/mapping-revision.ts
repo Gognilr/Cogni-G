@@ -34,6 +34,8 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { MappingRevisionRepository } from '../../repositories/mapping-revision-repository';
 import {
   BackfillSelectedReceiptsSchema,
+  GetMappingRevisionSnapshotSchema,
+  ListMappingRevisionHistorySchema,
   MappingRevisionService,
   MappingRevisionServiceError,
   PreviewMappingRevisionImpactSchema,
@@ -96,6 +98,31 @@ const ListReceiptsByScopeSchema = z.tuple([
 ]);
 
 export function registerMappingRevisionHandlers(ctx: IpcContext): void {
+  // ── 不可变 revision 历史与单版本快照（只读，管理员）─────────────────────
+  // “回退”只读取旧快照供管理员重新发布为 next revision；这里没有直接写回、
+  // 改状态或移动 current_mapping_revision 的通道。
+  ipcMain.handle('mappingRevision:listHistory', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(ListMappingRevisionHistorySchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAdmin();
+      return ipcOk(service().listRevisionHistory(parsed.data));
+    } catch (error) {
+      return mappingRevisionError(error, 'MAPPING_REVISION_HISTORY_FAILED');
+    }
+  });
+
+  ipcMain.handle('mappingRevision:getSnapshot', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(GetMappingRevisionSnapshotSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAdmin();
+      return ipcOk(service().getRevisionSnapshot(parsed.data));
+    } catch (error) {
+      return mappingRevisionError(error, 'MAPPING_REVISION_SNAPSHOT_FAILED');
+    }
+  });
+
   // ── 影响预览（只读，管理员）───────────────────────────────────────────────
   ipcMain.handle('mappingRevision:previewImpact', (_event, raw: unknown) => {
     try {

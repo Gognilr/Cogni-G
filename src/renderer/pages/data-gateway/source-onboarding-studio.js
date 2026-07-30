@@ -20,14 +20,8 @@
 // 权限边界：全部入口仅管理员可见；非管理员整个模块只渲染一行权限说明，不发起任何写请求、
 // 不渲染任何写按钮（角色判定沿用既有约定：currentUserInfo.role === 'admin'）。
 //
-// 已知残留事实（回报里同步说明，不在本文件内静默处理）：
-//  · src/main/ipc/source-profile.ts 构造 SourceProfileService 时未传入第三个可选参数
-//    mappingRevisionGovernanceSink，因此 fieldMapping:publishRevision 当前不接受 governance
-//    字段（若携带会被服务层拒绝 SOURCE_MAPPING_GOVERNANCE_NOT_READY）。本文件因此在调用
-//    publishRevision 时不携带 governance，"previewImpact 强制前置"完全由前端流程闭环保证
-//    （发布前必须有一次与当前草稿逐字节一致的成功预览），而不是由服务端 hash 比对兜底。
-//    一旦该 sink 接线，本文件的发布入参需要补上 governance（change_summary/approval_reason/
-//    expected_impact_scope_sha256 = 当前 _pubPreview.impact_scope_sha256）。
+// 映射 revision 不允许原地改写。回退通过“读取旧快照→影响预览→审批→发布新 revision”
+// 完成，旧版本和治理事实保持不可变；发布时后端再次校验影响范围 hash，防止预览后竞态。
 //
 // 用法：GwSourceOnboarding.render(container, opts)
 // ============================================================
@@ -63,6 +57,11 @@
   var _pubPreviewSignature = '';     // 生成 _pubPreview 时的入参快照（JSON），用于判定是否失效
   var _pubPreviewing = false;
   var _pubPublishing = false;
+  var _pubChangeSummary = '';
+  var _pubApprovalReason = '';
+  var _pubHistory = [];
+  var _pubHistoryLoaded = false;
+  var _pubHistoryLoading = false;
 
   // 安全回灌
   var _bfScope = 'SCOPED';
@@ -489,6 +488,7 @@
     'src.legacyUseInPublish': function (legacyIdStr) { _useLegacyInPublish(legacyIdStr); },
 
     'src.pubSelectProfile': function (el) { _pubSelectProfile(el && el.value ? el.value : ''); },
+    'src.pubUseHistory': function (revision) { _useHistoricalRevision(revision); },
     'src.pubAddRow': function () { _syncPubRowsFromDom(); _pubRows.push(_emptyPubRow()); _pubPreview = null; _paint(); },
     'src.pubRemoveRow': function (idxStr) {
       _syncPubRowsFromDom();
@@ -709,14 +709,25 @@
     '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
     '<div style="margin-top:8px"><button class="gw-btn gw-btn-sm" ' + gwAction('src.pubAddRow') + '>' + escapeHtml(t('新增一行')) + '</button></div>';
 
+    var governance = '<div class="data-panel" style="padding:12px 14px;margin-top:12px">' +
+      '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:8px">' + escapeHtml(t('发布审批说明')) + '</div>' +
+      '<label style="display:block;font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + escapeHtml(t('变更摘要')) + '</label>' +
+      gwInput({ id: 'srcPubChangeSummary', value: _pubChangeSummary, placeholder: t('说明本次新增、纠正或回退的映射范围') }) +
+      '<label style="display:block;font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin:8px 0 4px">' + escapeHtml(t('审批理由')) + '</label>' +
+      gwInput({ id: 'srcPubApprovalReason', value: _pubApprovalReason, placeholder: t('说明证据来源、核验结论和发布理由') }) +
+      '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' +
+        escapeHtml(t('发布时会把审批说明与最新影响范围哈希在同一事务内写入治理记录；影响范围变化会阻断发布。')) +
+      '</div></div>';
+
     var previewBtn = '<button class="gw-btn gw-btn-primary" ' + (_pubPreviewing ? 'disabled' : '') + ' ' + gwAction('src.previewMappingImpact') + '>' +
       escapeHtml(_pubPreviewing ? t('预览中…') : t('预览影响')) + '</button>';
     var publishBtn = '<button class="gw-btn" ' + (_pubPublishing ? 'disabled' : '') + ' ' + gwAction('src.confirmPublishMappingRevision') + '>' +
       escapeHtml(_pubPublishing ? t('发布中…') : t('确认发布映射版本')) + '</button>';
 
-    return head + infoCard + table +
+    return head + infoCard + _pubHistoryHtml() + table + governance +
       '<div style="margin-top:14px;display:flex;gap:8px;align-items:center">' + previewBtn + publishBtn + '</div>' +
       '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('必须先成功预览影响，且预览之后未再改动映射内容，才能发布；否则发布会被拒绝并提示重新预览。')) + '</div>' +
+      '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('已发布的映射版本不可原地改写；如需纠正，可选择历史快照，经影响预览和审批后发布新的映射版本。')) + '</div>' +
       _pubPreviewHtml();
   }
 
@@ -738,6 +749,38 @@
     '</div>';
   }
 
+  function _pubHistoryHtml() {
+    if (_pubHistoryLoading) {
+      return '<div class="data-panel" style="padding:10px 14px;margin-bottom:10px;color:var(--text-secondary)">' +
+        escapeHtml(t('正在读取映射版本历史…')) + '</div>';
+    }
+    if (!_pubHistoryLoaded || !_pubHistory.length) return '';
+    var rows = _pubHistory.map(function (item) {
+      var governance = item.governance;
+      var action = item.is_current
+        ? '<span class="gw-tag">' + escapeHtml(t('当前版本')) + '</span>'
+        : '<button class="gw-btn gw-btn-sm" ' + gwAction('src.pubUseHistory', String(item.mapping_revision)) + '>' +
+          escapeHtml(t('以此快照创建回退版本')) + '</button>';
+      return '<tr>' +
+        '<td class="mono">' + escapeHtml(String(item.mapping_revision)) + '</td>' +
+        '<td>' + escapeHtml(String(item.mapping_count)) + '</td>' +
+        '<td>' + escapeHtml(governance ? governance.change_summary : t('历史兼容版本')) + '</td>' +
+        '<td>' + escapeHtml(item.approved_by_name || '-') + '</td>' +
+        '<td class="mono">' + escapeHtml(item.approved_at || item.created_at || '-') + '</td>' +
+        '<td>' + action + '</td>' +
+      '</tr>';
+    }).join('');
+    return '<div class="data-panel" style="padding:10px 14px;margin-bottom:10px">' +
+      '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:8px">' + escapeHtml(t('映射版本历史')) + '</div>' +
+      '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-bottom:8px">' +
+        escapeHtml(t('回退不会改写旧版本；系统会把所选快照带入编辑区，经影响预览和审批后发布为新的映射版本。')) +
+      '</div><div class="table-wrapper"><table class="gw-table w-full text-left"><thead><tr>' +
+      '<th>' + escapeHtml(t('映射版本')) + '</th><th>' + escapeHtml(t('规则数')) + '</th>' +
+      '<th>' + escapeHtml(t('变更摘要')) + '</th><th>' + escapeHtml(t('审批人')) + '</th>' +
+      '<th>' + escapeHtml(t('审批时间')) + '</th><th></th></tr></thead><tbody>' + rows +
+      '</tbody></table></div></div>';
+  }
+
   function _syncPubRowsFromDom() {
     for (var i = 0; i < _pubRows.length; i++) {
       var get = function (id) { var el = document.getElementById(id); return el ? el.value : undefined; };
@@ -756,6 +799,10 @@
       if (tgtUnit !== undefined) _pubRows[i].target_unit = tgtUnit;
       if (legacyId !== undefined) _pubRows[i].legacy_mapping_id = legacyId;
     }
+    var changeSummary = document.getElementById('srcPubChangeSummary');
+    var approvalReason = document.getElementById('srcPubApprovalReason');
+    if (changeSummary) _pubChangeSummary = String(changeSummary.value || '');
+    if (approvalReason) _pubApprovalReason = String(approvalReason.value || '');
   }
 
   // 读取并校验当前映射行；返回 { errors:[], rows:[规范化后的 proposed mapping] }
@@ -800,8 +847,79 @@
     _pubRows = [_emptyPubRow()];
     _pubPreview = null;
     _pubPreviewSignature = '';
+    _pubChangeSummary = '';
+    _pubApprovalReason = '';
+    _pubHistory = [];
+    _pubHistoryLoaded = false;
     _paint();
-    if (_pubProfile) _ensureDictFields(_pubProfile.process_code).then(_paint);
+    if (_pubProfile) {
+      _ensureDictFields(_pubProfile.process_code).then(_paint);
+      _loadPubHistory();
+    }
+  }
+
+  async function _loadPubHistory() {
+    if (!_pubProfile || _pubHistoryLoading) return;
+    _pubHistoryLoading = true;
+    _paint();
+    var r = null;
+    try {
+      r = await window.api.mappingRevision.listHistory({
+        profile_id: _pubProfile.profile_id,
+        profile_version: _pubProfile.version,
+        limit: 200,
+      });
+    } catch (e) { r = null; }
+    _pubHistoryLoading = false;
+    _pubHistoryLoaded = true;
+    if (!r || !r.ok) {
+      _pubHistory = [];
+      showToast(gwApiErr(r, t('读取映射版本历史失败')), 'error');
+      _paint();
+      return;
+    }
+    _pubHistory = r.data || [];
+    _paint();
+  }
+
+  async function _useHistoricalRevision(revisionValue) {
+    if (!_pubProfile) return;
+    var mappingRevision = parseInt(String(revisionValue), 10);
+    if (!isFinite(mappingRevision) || mappingRevision <= 0) return;
+    var r = null;
+    try {
+      r = await window.api.mappingRevision.getSnapshot({
+        profile_id: _pubProfile.profile_id,
+        profile_version: _pubProfile.version,
+        mapping_revision: mappingRevision,
+      });
+    } catch (e) { r = null; }
+    if (!r || !r.ok) {
+      showToast(gwApiErr(r, t('读取映射版本快照失败')), 'error');
+      return;
+    }
+    var mappings = r.data && Array.isArray(r.data.mappings) ? r.data.mappings : [];
+    if (!mappings.length) {
+      showToast(t('该映射版本没有可恢复的规则'), 'error');
+      return;
+    }
+    _pubRows = mappings.map(function (mapping) {
+      return {
+        raw_tag: mapping.raw_tag,
+        field_code: mapping.field_code,
+        scale_factor: mapping.scale_factor,
+        offset_value: mapping.offset_value,
+        source_unit: mapping.source_unit || '',
+        target_unit: mapping.target_unit || '',
+        legacy_mapping_id: mapping.legacy_mapping_id,
+      };
+    });
+    _pubPreview = null;
+    _pubPreviewSignature = '';
+    _pubChangeSummary = t('恢复映射版本 {r} 的规则快照', { r: mappingRevision });
+    _pubApprovalReason = '';
+    showToast(t('旧版本快照已带入编辑区；请核对、预览影响并填写审批理由后发布新版本。'), 'info');
+    _paint();
   }
 
   async function _previewMappingImpact() {
@@ -844,6 +962,12 @@
       showToast(t('映射内容尚未预览或已发生变化，请先点击"预览影响"确认无误后再发布'), 'error');
       return;
     }
+    var changeSummary = String(_pubChangeSummary || '').trim();
+    var approvalReason = String(_pubApprovalReason || '').trim();
+    if (!changeSummary || !approvalReason) {
+      showToast(t('请填写变更摘要和审批理由'), 'error');
+      return;
+    }
     var token = await _requestToken();
     if (!token) return;
     _pubPublishing = true;
@@ -857,6 +981,11 @@
         process_code: _pubProfile.process_code,
         expected_mapping_revision: _pubProfile.current_mapping_revision,
         mappings: parsed.rows,
+        governance: {
+          change_summary: changeSummary,
+          approval_reason: approvalReason,
+          expected_impact_scope_sha256: _pubPreview.impact_scope_sha256,
+        },
       }, token);
     } catch (e) { r = null; }
     _pubPublishing = false;
@@ -865,8 +994,11 @@
     _pubRows = [_emptyPubRow()];
     _pubPreview = null;
     _pubPreviewSignature = '';
+    _pubChangeSummary = '';
+    _pubApprovalReason = '';
     await _ensureProfiles(true);
     _pubProfile = _profileByKey(_pubProfileKey);
+    await _loadPubHistory();
     _paint();
   }
 

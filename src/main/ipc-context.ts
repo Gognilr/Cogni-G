@@ -21,9 +21,8 @@ export interface IpcContext {
   actor(): IpcActor;
   /**
    * P0 越权修复：校验当前用户是否有权访问指定任务。
-   * admin 放行；operator 仅可访问自己创建的任务（creator_name === display_name）。
-   * 任务不存在时放行（交由下游返回 not-found，不在此泄露存在性）。
-   * 无权时抛出 Error（与 assertPositiveInt 等守卫一致，IPC 层捕获为 rejection）。
+   * admin 放行；operator 仅可访问自己创建、负责或执行的任务。
+   * 存在性与权限均由统一实体守卫 fail-closed 处理。
    */
   assertTaskAccess(taskId: number): void;
   /** V5.7 S1：由实体自身 ID 反查根实体并按当前主进程用户执行统一访问校验。 */
@@ -187,18 +186,16 @@ export function createIpcContext(): IpcContext {
     },
     assertTaskAccess(taskId: number): void {
       if (!_currentUser) throw new Error('未认证，请先登录');
-      if (_currentUser.role === 'admin') return;
-      // 延迟 require 避免与 repository 的加载顺序耦合
-      const { taskRepository } = require('../repositories/task-repository') as typeof import('../repositories/task-repository');
-      // P0-#2：归属判定改用稳定主键 creator_user_id（不再用可变/非唯一的 display_name）。
-      const { exists, creatorUserId } = taskRepository.getTaskCreatorUserId(taskId);
-      if (!exists) return; // 任务不存在：放行，下游自然返回 not-found（不泄露存在性）
-      // 无主任务（creatorUserId == null）→ operator 拒绝（仅 admin，fail-closed）
-      if (creatorUserId == null || creatorUserId !== _currentUser.id) {
-        throw new Error('权限不足：无权访问他人任务');
+      try {
+        assertEntityAccessForActor(_currentUser, 'task', taskId, 'read');
+      } catch (error) {
+        // 保持既有不泄露语义：不存在的任务交给下游返回 not-found；真实存在但未获
+        // creator/responsible/executor 授权的任务仍由统一实体守卫 fail-closed。
+        if ((error as { errorCode?: string }).errorCode === 'ENTITY_NOT_FOUND') return;
+        throw error;
       }
     },
-    assertEntityAccess(kind: EntityKind, id: number, action: EntityAction): EntityAccessResult {
+    assertEntityAccess(kind: EntityKind, id: EntityId, action: EntityAction): EntityAccessResult {
       if (!_currentUser) throw new Error('未认证，请先登录');
       return assertEntityAccessForActor(_currentUser, kind, id, action);
     },

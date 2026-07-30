@@ -264,7 +264,108 @@ window.updateCreateTaskTypeFields = function(type) {
 // 保密级别与运行模式两个字段完全独立，不互相联动（用户自主决策路由策略）
 // _ctSyncRoutingHint 已移除
 
-window.showCreateTaskModal = async function() {
+var _ctBatchAssignableUsers = Object.create(null);
+
+function _ctAssigneeOptions(users, placeholder) {
+  return '<option value="">' + escapeHtml(t(placeholder)) + '</option>' +
+    (Array.isArray(users) ? users : []).map(function(user) {
+      var label = [
+        user.display_name || user.username || ('#' + user.id),
+        user.username && user.display_name ? [' (', user.username, ')'].join('') : ''
+      ].join('');
+      return '<option value="' + escapeHtml(String(user.id)) + '">' + escapeHtml(label) + '</option>';
+    }).join('');
+}
+
+window.updateProductionBatchAssignees = async function(selectEl) {
+  var batchId = selectEl && selectEl.value ? String(selectEl.value) : '';
+  var responsible = document.getElementById('ctResponsibleUser');
+  var executor = document.getElementById('ctExecutorUser');
+  if (!batchId || !responsible || !executor) return;
+  responsible.disabled = true;
+  executor.disabled = true;
+  try {
+    if (!_ctBatchAssignableUsers[batchId]) {
+      var result = await window.api.batchLineage.listAssignableUsers(batchId);
+      _ctBatchAssignableUsers[batchId] = result && result.ok && Array.isArray(result.data) ? result.data : [];
+    }
+    responsible.innerHTML = _ctAssigneeOptions(_ctBatchAssignableUsers[batchId], '请选择责任人');
+    executor.innerHTML = _ctAssigneeOptions(_ctBatchAssignableUsers[batchId], '请选择执行人');
+  } catch (e) {
+    responsible.innerHTML = _ctAssigneeOptions([], '读取可分派人员失败');
+    executor.innerHTML = _ctAssigneeOptions([], '读取可分派人员失败');
+  }
+  responsible.disabled = false;
+  executor.disabled = false;
+};
+
+window.showCreateTaskModal = async function(requestedPath) {
+  // T2：这里的运行模式只决定表单分流；服务端 taskRepository 仍会按真实运行模式
+  // fail-closed，不能把 renderer 的状态当作生产权限依据。
+  var runtimeMode = null;
+  try {
+    var runtimeRes = await window.api.runtime.getMode();
+    var resolvedMode = runtimeRes && runtimeRes.ok && runtimeRes.data && runtimeRes.data.mode;
+    if (resolvedMode === 'DEVELOPMENT' || resolvedMode === 'PRODUCTION') runtimeMode = resolvedMode;
+  } catch (e) { /* 下方统一按无法确认模式处理。 */ }
+  // 模式读取失败或返回未知值时，renderer 也必须 fail-closed：不能假定 DEVELOPMENT
+  // 而展示研发任务入口，否则生产部署会短暂暴露一条最终才由后端拒绝的误导路径。
+  if (!runtimeMode) {
+    var modeBlockedBody = '<div class="empty-state"><div class="empty-state-title">' + escapeHtml(t('无法确认当前数据模式')) + '</div>' +
+      '<div class="empty-state-desc">' + escapeHtml(t('为避免把研发任务误作生产证据，当前已暂停新建任务。请重试读取运行模式。')) + '</div></div>';
+    var modeBlockedFooter = '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" ' + gwAction('task.retryCreateModal') + '>' + t('重试') + '</button>';
+    showModal(t('创建分析任务'), modeBlockedBody, modeBlockedFooter);
+    return;
+  }
+  var creationPath = runtimeMode === 'PRODUCTION' ? 'production_batch' : (requestedPath === 'production_batch' ? 'production_batch' : 'research');
+  var confirmedBatches = [];
+  if (creationPath === 'production_batch') {
+    try {
+      var batchesRes = await window.api.batchLineage.list();
+      var batches = batchesRes && batchesRes.ok && Array.isArray(batchesRes.data) ? batchesRes.data : [];
+      confirmedBatches = batches.filter(function(batch) { return batch && batch.status === 'confirmed'; });
+    } catch (e) { confirmedBatches = []; }
+    // PRODUCTION 不允许先给出一个必然失败的普通表单；必须先有已确认批次。
+    if (runtimeMode === 'PRODUCTION' && !confirmedBatches.length) {
+      var blockedBody = '<div class="empty-state"><div class="empty-state-title">' + escapeHtml(t('当前授权范围内暂无可用的已确认生产批次')) + '</div>' +
+        '<div class="empty-state-desc">' + escapeHtml(t('正式数据模式下新建任务必须绑定已确认生产批次。请先在导入流水线查看批次状态；若批次已由管理员确认仍不可见，请联系管理员核对工艺授权或任务分派。')) + '</div></div>';
+      var blockedFooter = '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
+        '<button class="btn btn-primary" ' + gwAction('task.goToImportPipeline') + '>' + t('前往导入流水线') + '</button>';
+      showModal(t('创建分析任务'), blockedBody, blockedFooter);
+      return;
+    }
+  }
+  if (creationPath === 'production_batch') {
+    _ctBatchAssignableUsers = Object.create(null);
+    var firstBatchId = confirmedBatches.length ? String(confirmedBatches[0].id) : '';
+    if (firstBatchId) {
+      try {
+        var assigneeRes = await window.api.batchLineage.listAssignableUsers(firstBatchId);
+        _ctBatchAssignableUsers[firstBatchId] = assigneeRes && assigneeRes.ok && Array.isArray(assigneeRes.data)
+          ? assigneeRes.data : [];
+      } catch (e) { _ctBatchAssignableUsers[firstBatchId] = []; }
+    }
+    var batchOptions = confirmedBatches.map(function(batch) {
+      var label = (batch.batch_no || batch.id) + ' · ' + (batch.process_code || t('未标注工艺'));
+      return '<option value="' + escapeHtml(String(batch.id)) + '">' + escapeHtml(label) + '</option>';
+    }).join('');
+    var batchPathSwitch = runtimeMode === 'DEVELOPMENT'
+      ? '<div class="form-group"><label class="form-label">' + t('创建方式') + '</label><select class="form-select" id="ctCreationPath" ' + gwAction.on('change', 'task.creationPathChange') + '><option value="research">' + t('创建研发任务') + '</option><option value="production_batch" selected>' + t('从生产批次创建') + '</option></select></div>'
+      : '';
+    var batchBody = batchPathSwitch +
+      '<div class="form-group"><label class="form-label">' + t('已确认生产批次 ★') + '</label><select class="form-select" id="ctProductionBatch" ' + gwAction.on('change', 'task.productionBatchChange') + '>' + batchOptions + '</select></div>' +
+      '<div class="form-row"><div class="form-group"><label class="form-label">' + t('责任人 ★') + '</label><select class="form-select" id="ctResponsibleUser">' + _ctAssigneeOptions(_ctBatchAssignableUsers[firstBatchId], '请选择责任人') + '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('执行人 ★') + '</label><select class="form-select" id="ctExecutorUser">' + _ctAssigneeOptions(_ctBatchAssignableUsers[firstBatchId], '请选择执行人') + '</select></div></div>' +
+      '<div class="form-group"><label class="form-label">' + t('任务名称 ★') + '</label><input class="form-input" id="ctName" maxlength="200" placeholder="' + escapeHtml(t('如：本批次工艺分析')) + '"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('目标摘要') + '</label><textarea class="form-textarea" id="ctTarget" maxlength="4000" rows="3" placeholder="' + escapeHtml(t('可补充本次分析目标；过程窗、字段和来源血缘将由批次事实自动灌入。')) + '"></textarea></div>' +
+      '<div class="form-group" style="margin-bottom:0;padding:8px 10px;background:var(--bg-secondary);border-radius:6px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' +
+        escapeHtml(t('将按所选已确认生产批次创建标准当前优化任务，并由服务端灌入任务上下文与来源血缘。')) + '</div>';
+    var batchFooter = '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" ' + gwAction('task.createTask') + '>' + t('创建并进入录入') + '</button>';
+    showModal(t('从生产批次创建任务'), '<div class="modal-form-compact">' + batchBody + '</div>', batchFooter, true);
+    return;
+  }
   var defaultType = 'target_achievement';
   // P0-A3：关联周期（可选）—— 仅当存在进行中周期时才显示该区块，避免无周期图谱的用户被打扰
   var cycleSectionHtml = '';
@@ -302,7 +403,8 @@ window.showCreateTaskModal = async function() {
   } catch (e) {
     // 周期数据获取失败不阻断建任务（降级哲学：不显示该可选区块）
   }
-  var body =
+  var developmentPathSwitch = '<div class="form-group"><label class="form-label">' + t('创建方式') + '</label><select class="form-select" id="ctCreationPath" ' + gwAction.on('change', 'task.creationPathChange') + '><option value="research" selected>' + t('创建研发任务') + '</option><option value="production_batch">' + t('从生产批次创建') + '</option></select><div style="margin-top:4px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('研发任务未绑定生产批次，属于非生产证据，不能作为正式生产批次事实使用。')) + '</div></div>';
+  var body = developmentPathSwitch +
     '<div class="form-group"><label class="form-label">' + t('任务名称 ★') + '</label><input class="form-input" id="ctName" placeholder="' + escapeHtml(t('简洁描述本次分析的主题，如：5月反应炉收率异常诊断')) + '"></div>' +
     '<div class="form-row">' +
       '<div class="form-group">' +
@@ -361,12 +463,50 @@ window.updateCreateTaskCycleHours = function(selectEl) {
 };
 
 window.createTask = async function() {
-  var name = document.getElementById('ctName').value.trim();
+  var nameEl = document.getElementById('ctName');
+  var name = nameEl ? nameEl.value.trim() : '';
+  var creationPathEl = document.getElementById('ctCreationPath');
+  var productionBatchEl = document.getElementById('ctProductionBatch');
+  var isProductionBatchTask = !!productionBatchEl || (creationPathEl && creationPathEl.value === 'production_batch');
+  var targetEl = document.getElementById('ctTarget');
+  var target = targetEl ? targetEl.value.trim() : '';
+  if (isProductionBatchTask) {
+    var productionBatchId = productionBatchEl ? productionBatchEl.value : '';
+    if (!productionBatchId) { showToast(t('请选择已确认生产批次'), 'error'); return; }
+    if (!name || name.length > 200 || target.length > 4000) {
+      showToast(t('任务名称或目标摘要不符合长度要求'), 'error'); return;
+    }
+    var responsibleUserId = parseInt(String((document.getElementById('ctResponsibleUser') || {}).value || ''), 10);
+    var executorUserId = parseInt(String((document.getElementById('ctExecutorUser') || {}).value || ''), 10);
+    if (!Number.isInteger(responsibleUserId) || responsibleUserId <= 0 ||
+        !Number.isInteger(executorUserId) || executorUserId <= 0) {
+      showToast(t('请选择有效的责任人和执行人'), 'error'); return;
+    }
+    try {
+      var batchCreated = await window.api.task.createFromProductionBatch({
+        batch_id: productionBatchId,
+        task_name: name,
+        target_summary: target || undefined,
+        responsible_user_id: responsibleUserId,
+        executor_user_id: executorUserId,
+        idempotency_key: 'task-center-batch-' + Date.now() + '-' + Math.random().toString(36).slice(2)
+      });
+      if (!batchCreated || !batchCreated.ok || !batchCreated.data) {
+        throw new Error((batchCreated && batchCreated.error && batchCreated.error.message) || t('从生产批次创建任务失败'));
+      }
+      closeModal();
+      showToast(batchCreated.data.reused ? t('已打开同批次此前创建的任务') : t('任务创建成功，请录入数据'), 'success');
+      currentEditTaskId = batchCreated.data.task_id;
+      switchPage('page-task-data-editor');
+    } catch (e) {
+      showToast(t('从生产批次创建任务失败') + ': ' + (e.message || ''), 'error');
+    }
+    return;
+  }
   var type = document.getElementById('ctType').value;
   var conf = document.getElementById('ctConf').value;
   var routingEl = document.getElementById('ctRouting');
   var forcedRoutingPolicy = (routingEl && routingEl.value) ? routingEl.value : null;
-  var target = document.getElementById('ctTarget') ? document.getElementById('ctTarget').value.trim() : '';
   var constraint = document.getElementById('ctConstraint') ? document.getElementById('ctConstraint').value.trim() : '';
   // P0-A3：关联周期（可选区块不存在时两元素均为 null，cycle_id/cycle_phase_hours 落 NULL）
   var cycleEl = document.getElementById('ctCycle');
@@ -2382,7 +2522,11 @@ gwRegisterActions({
   // 创建任务弹窗
   'task.cycleSelectChange': function (el) { updateCreateTaskCycleHours(el); },
   'task.typeSelectChange': function (el) { updateCreateTaskTypeFields(el.value); },
+  'task.creationPathChange': function (el) { showCreateTaskModal(el && el.value); },
+  'task.productionBatchChange': function (el) { updateProductionBatchAssignees(el); },
+  'task.retryCreateModal': function () { showCreateTaskModal(); },
   'task.createTask': function () { createTask(); },
+  'task.goToImportPipeline': function () { closeModal(); switchPage('page-data-gateway'); },
 
   // 任务详情 / 审计导出
   'task.exportAuditPdf': function (taskId) { exportAuditPdf(taskId); },

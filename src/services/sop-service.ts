@@ -255,28 +255,63 @@ export class SopService {
   private operationEnvelope(processCode: string, fieldCode: string): { p10: number | null; p90: number | null; sample_count: number; source: string } {
     const db = getDatabase();
     const rows = db.prepare(`
-      WITH a_tasks AS (
-        SELECT DISTINCT t.id
+      WITH ranked_a_events AS (
+        SELECT
+          t.id,
+          t.production_batch_id,
+          ROW_NUMBER() OVER (
+            PARTITION BY t.production_batch_id
+            ORDER BY MAX(COALESCE(f.feedback_time, f.created_at)) DESC, MAX(f.id) DESC, t.id DESC
+          ) AS batch_rank
           FROM analysis_tasks t
           JOIN execution_feedbacks f ON f.task_id = t.id
-         WHERE t.process_code = ? AND f.sample_class = 'A'
+         WHERE t.process_code = ?
+           AND f.sample_class = 'A'
+           AND t.production_batch_id IS NOT NULL
+         GROUP BY t.id, t.production_batch_id
+      ),
+      a_tasks AS (
+        SELECT id, production_batch_id
+        FROM ranked_a_events
+        WHERE batch_rank = 1
       ),
       values_union AS (
-        SELECT actual_value AS v FROM task_process_metric_values WHERE field_code = ? AND actual_value IS NOT NULL AND task_id IN (SELECT id FROM a_tasks)
+        SELECT a.production_batch_id, p.actual_value AS v
+        FROM task_process_metric_values p
+        JOIN a_tasks a ON a.id = p.task_id
+        WHERE p.field_code = ? AND p.actual_value IS NOT NULL
         UNION ALL
-        SELECT value_number AS v FROM task_raw_material_metric_values WHERE field_code = ? AND value_number IS NOT NULL AND task_id IN (SELECT id FROM a_tasks)
+        SELECT a.production_batch_id, r.value_number AS v
+        FROM task_raw_material_metric_values r
+        JOIN a_tasks a ON a.id = r.task_id
+        WHERE r.field_code = ? AND r.value_number IS NOT NULL
         UNION ALL
-        SELECT actual_value_number AS v FROM task_product_result_values WHERE field_code = ? AND actual_value_number IS NOT NULL AND task_id IN (SELECT id FROM a_tasks)
+        SELECT a.production_batch_id, q.actual_value_number AS v
+        FROM task_product_result_values q
+        JOIN a_tasks a ON a.id = q.task_id
+        WHERE q.field_code = ? AND q.actual_value_number IS NOT NULL
+      ),
+      batch_values AS (
+        SELECT production_batch_id, AVG(v) AS v
+        FROM values_union
+        GROUP BY production_batch_id
       )
-      SELECT v FROM values_union ORDER BY v
+      SELECT v FROM batch_values ORDER BY v
     `).all(processCode, fieldCode, fieldCode, fieldCode) as Array<{ v: number }>;
     const values = rows.map(r => Number(r.v)).filter(v => isFinite(v)).sort((a, b) => a - b);
-    if (values.length < 3) return { p10: null, p90: null, sample_count: values.length, source: 'A 类反馈样本不足' };
+    if (values.length < 3) {
+      return {
+        p10: null,
+        p90: null,
+        sample_count: values.length,
+        source: '独立生产批次 A 类反馈不足',
+      };
+    }
     return {
       p10: this.percentile(values, 0.1),
       p90: this.percentile(values, 0.9),
       sample_count: values.length,
-      source: '同工艺 A 类执行反馈样本',
+      source: '同工艺 A 类执行反馈（按生产批次去重）',
     };
   }
 

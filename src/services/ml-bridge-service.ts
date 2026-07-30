@@ -329,11 +329,17 @@ export class MLBridgeService {
   /**
    * 从 JSON 样本列表训练模型（异步，立即返回）
    */
-  async trainFromSamples(samples: Record<string, unknown>[], processCode?: string, trainingRunId?: string): Promise<{ ok: boolean; added?: number; total?: number; error?: string }> {
+  async trainFromSamples(
+    samples: Record<string, unknown>[],
+    processCode?: string,
+    trainingRunId?: string,
+    replacePool = false,
+  ): Promise<{ ok: boolean; added?: number; total?: number; error?: string }> {
     // #18/#25 P4b：按工艺路由训练池（缺省 → Python 端默认 needle_coke 引擎束）
     const payload: Record<string, unknown> = { samples };
     if (processCode) payload.process_code = processCode;
     if (trainingRunId) payload.training_run_id = trainingRunId;
+    if (replacePool) payload.replace_pool = true;
     return this.callMLService('/train', payload, ML_SERVICE_TIMEOUT);
   }
 

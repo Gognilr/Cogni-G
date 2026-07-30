@@ -74,6 +74,8 @@
   var _cardCache = Object.create(null); // batchId -> card() 结果缓存，避免重复展开时反复请求
   var _cardLoading = null;        // 正在加载详情的批次 id
   var _continueId = null;         // 当前挂载"继续处理"组装台的批次 id
+  // T1：只保存当前界面状态；字段数、来源回执和过程窗均由服务端 preview 派生。
+  var _taskComposer = null;
 
   function isEmbedded() { return !!_container; }
 
@@ -89,6 +91,7 @@
     _expandedId = null;
     _cardCache = Object.create(null);
     _continueId = null;
+    _taskComposer = null;
     container.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在读取生产批次列表…')) + '</p></div>';
     await _reload();
   }
@@ -267,7 +270,73 @@
         (isOpen ? '<div id="blContinueSlot-' + escapeHtml(String(row.id)) + '" data-bl-continue-slot="1" style="margin-top:8px"></div>' : '');
     }
 
-    return summary + continueSlot;
+    var taskSlot = '';
+    if (row.status === 'confirmed') {
+      var taskOpen = _taskComposer && _taskComposer.batchId === row.id;
+      taskSlot = '<div style="margin-top:8px"><button class="gw-btn gw-btn-primary" ' +
+        gwAction('bl.createTask', row.id) + ((taskOpen && _taskComposer.busy) ? ' disabled' : '') + '>' +
+        escapeHtml(taskOpen ? t('收起任务创建') : t('创建分析任务')) + '</button></div>' +
+        (taskOpen ? _taskComposerHtml() : '');
+    }
+    return summary + continueSlot + taskSlot;
+  }
+
+  function _taskComposerHtml() {
+    var state = _taskComposer;
+    if (!state) return '';
+    if (state.loading) return '<div style="margin-top:8px;font-size:calc(12px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('正在生成任务创建摘要…')) + '</div>';
+    if (state.error) return '<div style="margin-top:8px;color:var(--danger,var(--color-legacy-dc2626));font-size:calc(12px*var(--font-scale))">' + escapeHtml(state.error) + '</div>';
+    if (state.result) {
+      var r = state.result;
+      return '<div class="data-panel" style="margin-top:8px;padding:10px 12px"><div style="font-weight:600;margin-bottom:6px">' +
+        escapeHtml(t('任务已创建：{code}', { code: r.task_code || ('#' + r.task_id) })) + '</div><div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);margin-bottom:8px">' +
+        escapeHtml(r.reused ? t('已复用该生产批次此前创建的同用途任务，未重复写入上下文或血缘。') : t('任务上下文和来源血缘已按所选生产批次写入。')) +
+        '</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="gw-btn gw-btn-primary" ' + gwAction('bl.openCreatedTask', r.task_id) + '>' + escapeHtml(t('打开任务')) + '</button><button class="gw-btn" ' + gwAction('bl.stayPipeline') + '>' + escapeHtml(t('留在流水线')) + '</button><button class="gw-btn" ' + gwAction('bl.viewBatchCard', state.batchId) + '>' + escapeHtml(t('查看批次卡')) + '</button></div></div>';
+    }
+    var p = state.preview;
+    if (!p) return '';
+    var userOptions = function(placeholder) {
+      return '<option value="">' + escapeHtml(t(placeholder)) + '</option>' +
+        (state.users || []).map(function(user) {
+          var label = [
+            user.display_name || user.username || ('#' + user.id),
+            user.username && user.display_name ? [' (', user.username, ')'].join('') : ''
+          ].join('');
+          return '<option value="' + escapeHtml(String(user.id)) + '">' + escapeHtml(label) + '</option>';
+        }).join('');
+    };
+    return '<div class="data-panel" style="margin-top:8px;padding:10px 12px"><div style="font-weight:600;margin-bottom:8px">' + escapeHtml(t('创建前摘要')) + '</div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px;margin-bottom:10px;font-size:calc(12px*var(--font-scale))">' +
+      _detailRow(t('生产批号'), p.batch_no || p.production_batch_id) + _detailRow(t('工艺'), p.process_code) + _detailRow(t('数据质量等级'), p.data_quality_grade || t('尚无评估')) +
+      _detailRow(t('选定过程时间窗'), String(p.window_start) + ' ~ ' + String(p.window_end)) + _detailRow(t('字段数'), t('{n} 个', { n: p.field_count })) + _detailRow(t('来源文件回执数'), t('{n} 个', { n: (p.source_import_batches || []).length })) +
+      '</div><div style="display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:8px;margin-bottom:8px"><label style="font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('责任人 ★')) + '<select id="blTaskResponsible" class="gw-input" style="display:block;width:100%;margin-top:4px">' + userOptions('请选择责任人') + '</select></label><label style="font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('执行人 ★')) + '<select id="blTaskExecutor" class="gw-input" style="display:block;width:100%;margin-top:4px">' + userOptions('请选择执行人') + '</select></label></div><label style="display:block;margin-bottom:6px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('任务名称')) + '<input id="blTaskName" class="gw-input" maxlength="200" value="' + escapeHtml(p.default_task_name || '') + '" style="display:block;width:100%;margin-top:4px"></label><label style="display:block;margin-bottom:8px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('目标摘要')) + '<textarea id="blTaskTarget" class="gw-input" maxlength="4000" style="display:block;width:100%;min-height:64px;margin-top:4px">' + escapeHtml(p.default_target_summary || '') + '</textarea></label><button class="gw-btn gw-btn-primary" ' + gwAction('bl.submitTask', state.batchId) + (state.busy ? ' disabled' : '') + '>' + escapeHtml(state.busy ? t('正在创建任务…') : t('确认创建任务')) + '</button></div>';
+  }
+
+  function _openTaskComposer(batchId) {
+    if (_taskComposer && _taskComposer.batchId === batchId) { _taskComposer = null; _paint(); return; }
+    _expandedId = batchId;
+    _taskComposer = { batchId: batchId, loading: true, preview: null, users: [], error: '', result: null, busy: false };
+    _paint();
+    Promise.all([
+      window.api.task.previewFromProductionBatch({ batch_id: batchId }),
+      window.api.batchLineage.listAssignableUsers(batchId)
+    ]).then(function (results) {
+      if (!_taskComposer || _taskComposer.batchId !== batchId) return;
+      _taskComposer.loading = false;
+      var preview = results[0];
+      var users = results[1];
+      if (!preview || !preview.ok || !preview.data) _taskComposer.error = gwApiErr(preview, t('读取任务创建摘要失败'));
+      else if (!users || !users.ok || !Array.isArray(users.data) || !users.data.length) _taskComposer.error = gwApiErr(users, t('读取可分派人员失败'));
+      else {
+        _taskComposer.preview = preview.data;
+        _taskComposer.users = users.data;
+      }
+      _paint();
+    }).catch(function () {
+      if (!_taskComposer || _taskComposer.batchId !== batchId) return;
+      _taskComposer.loading = false;
+      _taskComposer.error = t('读取任务创建摘要失败');
+      _paint();
+    });
   }
 
   function _detailRow(k, v) {
@@ -361,10 +430,47 @@
       _continueId = (_continueId === batchId) ? null : batchId;
       _paint();
     },
+
+    'bl.createTask': function (batchId) { _openTaskComposer(batchId); },
+
+    'bl.submitTask': function (batchId) {
+      if (!_taskComposer || _taskComposer.batchId !== batchId || !_taskComposer.preview || _taskComposer.busy) return;
+      var nameEl = document.getElementById('blTaskName');
+      var targetEl = document.getElementById('blTaskTarget');
+      var responsibleUserId = parseInt(String((document.getElementById('blTaskResponsible') || {}).value || ''), 10);
+      var executorUserId = parseInt(String((document.getElementById('blTaskExecutor') || {}).value || ''), 10);
+      var taskName = nameEl ? String(nameEl.value || '').trim() : '';
+      var targetSummary = targetEl ? String(targetEl.value || '').trim() : '';
+      if (!taskName || taskName.length > 200 || targetSummary.length > 4000) { showToast(t('任务名称或目标摘要不符合长度要求'), 'error'); return; }
+      if (!Number.isInteger(responsibleUserId) || responsibleUserId <= 0 ||
+          !Number.isInteger(executorUserId) || executorUserId <= 0) {
+        showToast(t('请选择有效的责任人和执行人'), 'error'); return;
+      }
+      _taskComposer.busy = true;
+      _paint();
+      var idempotencyKey = 'pipeline-task-' + String(batchId) + '-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      window.api.task.createFromProductionBatch({ batch_id: batchId, task_name: taskName, target_summary: targetSummary, responsible_user_id: responsibleUserId, executor_user_id: executorUserId, idempotency_key: idempotencyKey }).then(function (r) {
+        if (!_taskComposer || _taskComposer.batchId !== batchId) return;
+        _taskComposer.busy = false;
+        if (!r || !r.ok || !r.data) { showToast(gwApiErr(r, t('从生产批次创建任务失败')), 'error'); _paint(); return; }
+        _taskComposer.result = r.data;
+        _paint();
+      }).catch(function () {
+        if (!_taskComposer || _taskComposer.batchId !== batchId) return;
+        _taskComposer.busy = false;
+        showToast(t('从生产批次创建任务失败'), 'error');
+        _paint();
+      });
+    },
+
+    'bl.openCreatedTask': function (taskId) { currentEditTaskId = Number(taskId); switchPage('page-task-data-editor'); },
+    'bl.stayPipeline': function () { _taskComposer = null; _paint(); },
+    'bl.viewBatchCard': function (batchId) { _taskComposer = null; _expandedId = batchId; _paint(); },
   });
 
   window.GwBatchList = {
     render: render,
     isEmbedded: isEmbedded,
+    openTaskComposer: _openTaskComposer,
   };
 })();

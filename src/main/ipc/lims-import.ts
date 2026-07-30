@@ -11,10 +11,18 @@ import { assertSelectedFileAccess, grantSelectedFile } from '../selected-file-ac
 
 const Mapping = z.object({ field_code: z.string().trim().min(1).max(128), scale: z.number().finite().optional(), offset: z.number().finite().optional() });
 const PickInput = z.undefined();
-const PreviewInput = z.object({ file_path: z.string().trim().min(1).max(4096), mappings: z.record(z.string().trim().min(1).max(256), Mapping) });
+const PreviewInput = z.object({
+  file_path: z.string().trim().min(1).max(4096),
+  mappings: z.record(z.string().trim().min(1).max(256), Mapping),
+  process_code: z.string().trim().min(1).max(64).nullable().optional(),
+});
 const ImportInput = PreviewInput.extend({ source_declared_at: z.string().trim().min(1).max(64).nullable().optional(), process_code: z.string().trim().min(1).max(64).nullable().optional(), capabilityToken: z.string().trim().min(1).max(4096).optional() });
 const AlignmentInput = z.object({ process_code: z.string().trim().min(1).max(64).nullable().optional(), limit: z.number().int().min(1).max(500).optional() }).optional();
-type PreviewData = { file_path: string; mappings: Record<string, { field_code: string; scale?: number; offset?: number }> };
+type PreviewData = {
+  file_path: string;
+  mappings: Record<string, { field_code: string; scale?: number; offset?: number }>;
+  process_code?: string | null;
+};
 type ImportData = PreviewData & { source_declared_at?: string | null; process_code?: string | null; capabilityToken?: string };
 type AlignmentData = { process_code?: string | null; limit?: number } | undefined;
 
@@ -48,7 +56,7 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
       const filePath = assertSelectedFileAccess(
         event.sender.id, data.file_path, ['xlsx', 'csv', 'json'], 25 * 1024 * 1024,
       );
-      return ipcOk(await limsImportService.preview(filePath, data.mappings));
+      return ipcOk(await limsImportService.preview(filePath, data.mappings, data.process_code));
     }
     catch (e) { return ipcErr('LIMS_PREVIEW_FAILED', (e as Error).message); }
   });

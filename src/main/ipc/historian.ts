@@ -21,6 +21,7 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
 import { getDatabase } from '../database';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function registerHistorianHandlers(_ctx: IpcContext): void {
@@ -35,6 +36,15 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
       return null;
     } catch (e) {
       return ipcErr('CAPABILITY_REQUIRED', (e as Error).message);
+    }
+  }
+
+  function requireAdmin(): IpcResult<never> | null {
+    try {
+      _ctx.requireAdmin();
+      return null;
+    } catch (error) {
+      return ipcErr('UNAUTHORIZED', (error as Error).message);
     }
   }
 
@@ -90,6 +100,12 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     const parsed = parseIpcInput(PreviewOpts, opts);
     if (!parsed.ok) return parsed.result;
     try {
+      if (parsed.data?.automaticMapping) {
+        productionBatchAccessService.assertProcessScope(
+          _ctx.currentUser(),
+          parsed.data.automaticMapping.processCode,
+        );
+      }
       return ipcOk(await historianImportService.previewFile(filePath, parsed.data));
     } catch (e) {
       return ipcErr('PREVIEW_FAILED', (e as Error).message);
@@ -105,6 +121,7 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     if (opts.layout !== 'wide' && opts.layout !== 'long') return ipcErr('INVALID_PARAM', 'layout 必须是 wide 或 long');
     if (!opts.dataContract || typeof opts.dataContract !== 'object') return ipcErr('INVALID_PARAM', '缺少工业数据准入契约；来源、质量、时区和单位确认均为必填');
     try {
+      productionBatchAccessService.assertProcessScope(_ctx.currentUser(), opts.processCode);
       // G1 来源声明：声明人一律服务端权威（当前登录用户），渲染进程传入不作数；
       // 声明时间可由前端给（现场补录旧文件的场景），缺省为当前时间。
       // V6.1 B8：映射版本冻结的操作者 userId 一律服务端权威取自登录态，
@@ -148,7 +165,13 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     try {
-      return ipcOk(historianImportService.reprocessUnmapped(batchId ? parseInt(String(batchId), 10) : undefined));
+      const id = batchId ? parseInt(String(batchId), 10) : undefined;
+      if (id) productionBatchAccessService.assertImportBatch(_ctx.currentUser(), id);
+      else {
+        const adminErr = requireAdmin();
+        if (adminErr) return adminErr;
+      }
+      return ipcOk(historianImportService.reprocessUnmapped(id));
     } catch (e) {
       return ipcErr('REPROCESS_FAILED', (e as Error).message);
     }
@@ -158,7 +181,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
 
   ipcMain.handle('historian:listBatches', () => {
     try {
-      return ipcOk(historianImportService.listBatches());
+      const rows = historianImportService.listBatches() as Array<{ process_code?: string | null }>;
+      return ipcOk(productionBatchAccessService.filterImportBatches(_ctx.currentUser(), rows));
     } catch (e) {
       return ipcErr('LIST_FAILED', (e as Error).message);
     }
@@ -168,6 +192,7 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     const id = parseInt(String(batchId), 10);
     if (!id || id <= 0) return ipcErr('INVALID_PARAM', 'batchId 无效');
     try {
+      productionBatchAccessService.assertImportBatch(_ctx.currentUser(), id);
       const db = getDatabase();
       const batch = db.prepare('SELECT * FROM historian_import_batches WHERE batch_id = ?').get(id) as Record<string, unknown> | undefined;
       if (!batch) return ipcErr('NOT_FOUND', '批次不存在');
@@ -191,6 +216,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   });
 
   ipcMain.handle('historian:deleteBatch', (_event, batchId: number, capabilityToken?: string) => {
+    const adminErr = requireAdmin();
+    if (adminErr) return adminErr;
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     const id = parseInt(String(batchId), 10);
@@ -229,6 +256,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   });
 
   ipcMain.handle('historian:upsertMapping', (_event, params: { tag_name: string; field_code: string; scale_factor?: number; offset_value?: number; enabled?: number }, capabilityToken?: string) => {
+    const adminErr = requireAdmin();
+    if (adminErr) return adminErr;
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     if (!params?.tag_name?.trim() || !params?.field_code?.trim()) {
@@ -242,6 +271,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   });
 
   ipcMain.handle('historian:deleteMapping', (_event, id: number, capabilityToken?: string) => {
+    const adminErr = requireAdmin();
+    if (adminErr) return adminErr;
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     const mid = parseInt(String(id), 10);
@@ -255,6 +286,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   });
 
   ipcMain.handle('historian:importMappingsCsv', (_event, filePath: string, capabilityToken?: string) => {
+    const adminErr = requireAdmin();
+    if (adminErr) return adminErr;
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     if (!filePath || typeof filePath !== 'string') return ipcErr('INVALID_PARAM', 'filePath 不能为空');
@@ -294,6 +327,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   });
 
   ipcMain.handle('historian:saveMappingTemplate', (_event, params: any, capabilityToken?: string) => {
+    const adminErr = requireAdmin();
+    if (adminErr) return adminErr;
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     try {
@@ -304,6 +339,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   });
 
   ipcMain.handle('historian:deleteMappingTemplate', (_event, templateId: number, capabilityToken?: string) => {
+    const adminErr = requireAdmin();
+    if (adminErr) return adminErr;
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     try {
@@ -321,6 +358,7 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     const id = parseInt(String(batchId), 10);
     if (!id || id <= 0) return ipcErr('INVALID_PARAM', 'batchId 无效');
     try {
+      productionBatchAccessService.assertImportBatch(_ctx.currentUser(), id);
       return ipcOk(historianImportService.detectSteadyWindows(id, opts, processScope ?? null));
     } catch (e) {
       return ipcErr('DETECT_FAILED', (e as Error).message);
@@ -329,8 +367,13 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
 
   ipcMain.handle('historian:listWindows', (_event, batchId?: number, status?: string, processCode?: string | null) => {
     try {
+      const id = batchId ? parseInt(String(batchId), 10) : undefined;
+      if (id) productionBatchAccessService.assertImportBatch(_ctx.currentUser(), id);
+      else if (_ctx.currentUser().role !== 'admin') {
+        return ipcErr('ENTITY_ACCESS_DENIED', '操作员只能查看授权文件导入回执内的稳态窗');
+      }
       return ipcOk(historianImportService.listWindows(
-        batchId ? parseInt(String(batchId), 10) : undefined,
+        id,
         status && typeof status === 'string' ? status : undefined,
         processCode && typeof processCode === 'string' ? processCode : undefined,
       ));
@@ -346,6 +389,7 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     if (mode !== 'ml_pool' && mode !== 'task') return ipcErr('INVALID_PARAM', 'mode 必须是 ml_pool 或 task');
     try {
       const ids = windowIds.map(i => parseInt(String(i), 10)).filter(i => i > 0);
+      productionBatchAccessService.assertSteadyWindows(_ctx.currentUser(), ids);
       // P0-#2：归属服务端权威——注入当前用户 id/display_name（覆盖渲染进程传入）
       const cu = (() => { try { return _ctx.currentUser(); } catch { return null; } })();
       const extraAuth = { ...(extra || {}), operatorName: cu?.display_name || cu?.username || actorName(), operatorUserId: cu?.id ?? null };
@@ -368,6 +412,7 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     const id = parseInt(String(windowId), 10);
     if (!id || id <= 0) return ipcErr('INVALID_PARAM', 'windowId 无效');
     try {
+      productionBatchAccessService.assertSteadyWindows(_ctx.currentUser(), [id]);
       const ok = historianImportService.rejectWindow(id);
       return ok ? ipcOk({ windowId: id }) : ipcErr('NOT_FOUND', `稳态窗 #${id} 不存在或已处理`);
     } catch (e) {

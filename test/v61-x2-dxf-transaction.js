@@ -13,6 +13,10 @@ let database;
 
 function payload(suffix, shaChar = 'a') {
   return {
+    process_code: 'X2-PC',
+    file_handle: (`x2-handle-${suffix}-00000000000000000000`).slice(0, 60),
+    confirmation_nonce: (`x2-nonce-${suffix}-00000000000000000000`).slice(0, 60),
+    confirmation_version: 1,
     expected_file_sha256: shaChar.repeat(64),
     nodes: [
       {
@@ -65,6 +69,7 @@ async function main() {
   database = require(path.join(root, 'dist', 'main', 'database'));
   database.initDatabase(path.join(testDir, 'x2-dxf.db'));
   const db = database.getDatabase();
+  db.prepare("INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES ('X2-PC', 'X2 工艺')").run();
   const {
     DxfImportCommitService,
     dxfImportCommitService,
@@ -165,8 +170,8 @@ async function main() {
   assert(/ctx\.requireAdmin\(\)/.test(graphIpc), 'DXF 提交 IPC 必须要求管理员');
   assert(/requireFeature\('dxf\.import'\)/.test(graphIpc), 'DXF 提交 IPC 必须校验许可证');
   assert(/requireGraphEdit\(capabilityToken\)/.test(graphIpc), 'DXF 提交 IPC 必须校验 graph.edit token');
-  assert(/dxfImportCommitService\.commit\(payload,\s*ctx\.actor\(\)\)/.test(graphIpc), 'IPC 必须使用真实会话操作者调用单事务服务');
-  assert(/expected_file_sha256:\s*expectedFileSha256/.test(graphIpc), '解析结果必须返回同文件字节 SHA-256');
+  assert(/dxfImportCommitService\.commit\(parsed\.data,\s*actor\)/.test(graphIpc), 'IPC 必须使用真实会话操作者调用单事务服务');
+  assert(/expectedFileSha256[\s\S]*markParsed/.test(graphIpc), '解析结果必须把同文件字节 SHA-256 绑定到受控句柄');
   assert(/commitDxfImport:\s*\(payload:\s*unknown,\s*capabilityToken\?:\s*string\)[\s\S]*invoke\('blueprint:commitDxfImport',\s*payload,\s*capabilityToken\)/.test(preload), 'preload 必须透传 capability token');
   const confirmStart = renderer.indexOf('window.pgDxfConfirmImport = async function');
   const confirmEnd = renderer.indexOf('// ═', confirmStart);

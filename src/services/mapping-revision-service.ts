@@ -12,10 +12,13 @@ import type {
   MappingReceiptFreezeActor,
   MappingRevisionActor,
   MappingRevisionAuditSink,
+  MappingRevisionHistoryItem,
+  MappingRevisionSnapshotView,
   MappingScope,
 } from '../shared/types/mapping-revision';
 import {
   MappingRevisionRepository,
+  MappingRevisionRepositoryError,
   mappingSha256,
   normalizeMappingRawTag,
   normalizeMappingUnit,
@@ -110,6 +113,19 @@ export const BackfillSelectedReceiptsSchema = z.object({
   }
 });
 
+export const ListMappingRevisionHistorySchema = z.object({
+  profile_id: z.string().uuid(),
+  profile_version: z.number().int().positive(),
+  before_mapping_revision: z.number().int().positive().optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+}).strict();
+
+export const GetMappingRevisionSnapshotSchema = z.object({
+  profile_id: z.string().uuid(),
+  profile_version: z.number().int().positive(),
+  mapping_revision: z.number().int().positive(),
+}).strict();
+
 const AppliedMappingSchema = z.object({
   field_code: z.string().trim().min(1).max(128),
   scale_factor: z.number().finite(),
@@ -199,7 +215,7 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-function validatePlan(raw: unknown): AutomaticMappingPlan {
+export function validateAutomaticMappingPlan(raw: unknown): AutomaticMappingPlan {
   const parsed = AutomaticMappingPlanSchema.safeParse(raw);
   if (!parsed.success) {
     throw new MappingRevisionServiceError('MAPREV_PLAN_INVALID', issueMessage(parsed.error));
@@ -311,6 +327,52 @@ export class MappingRevisionService {
     });
   }
 
+  listRevisionHistory(raw: unknown): MappingRevisionHistoryItem[] {
+    const input = parseInput(ListMappingRevisionHistorySchema, raw);
+    try {
+      return this.repository.listRevisionHistory({
+        profile_id: input.profile_id,
+        profile_version: input.profile_version,
+        before_mapping_revision: input.before_mapping_revision,
+        limit: input.limit ?? 50,
+      });
+    } catch (error) {
+      if (error instanceof MappingRevisionRepositoryError) {
+        throw new MappingRevisionServiceError(error.errorCode, error.message);
+      }
+      throw error;
+    }
+  }
+
+  getRevisionSnapshot(raw: unknown): MappingRevisionSnapshotView {
+    const input = parseInput(GetMappingRevisionSnapshotSchema, raw);
+    try {
+      const snapshot = this.repository.readRevisionSnapshot(
+        input.profile_id,
+        input.profile_version,
+        input.mapping_revision,
+      );
+      if (!snapshot) {
+        throw new MappingRevisionServiceError(
+          'MAPREV_REVISION_NOT_FOUND',
+          `映射 revision 不存在：${input.profile_id}@${input.profile_version}#${input.mapping_revision}`,
+        );
+      }
+      if (snapshot.mappings.length > MAX_MAPPINGS) {
+        throw new MappingRevisionServiceError(
+          'MAPREV_MAPPING_LIMIT_EXCEEDED',
+          `映射 revision 超过 ${MAX_MAPPINGS} 条读取上限`,
+        );
+      }
+      return snapshot;
+    } catch (error) {
+      if (error instanceof MappingRevisionRepositoryError) {
+        throw new MappingRevisionServiceError(error.errorCode, error.message);
+      }
+      throw error;
+    }
+  }
+
   // 冻结是唯一允许无登录态的路径，故用放开后的 MappingReceiptFreezeActor；
   // 影响预览 / 规则发布 / 安全回灌继续要求严格的 MappingRevisionActor。
   freezeImportReceipt(raw: unknown, rawActor: MappingReceiptFreezeActor): FrozenMappingReceipt {
@@ -328,7 +390,7 @@ export class MappingRevisionService {
       return this.freezeLegacyUnscopedReceipt(input, actor);
     }
     // ↓ SCOPED 分支：与扩 schema 前逐字节一致，未放松任何既有校验。
-    const plan = validatePlan(input.mapping_plan);
+    const plan = validateAutomaticMappingPlan(input.mapping_plan);
     const profileRef = plan.source_profile as NonNullable<AutomaticMappingPlan['source_profile']>;
     const planHash = mappingSha256(plan);
     const requestHash = mappingSha256({
