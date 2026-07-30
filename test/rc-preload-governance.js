@@ -20,12 +20,14 @@ const removed = new Map([
 
 const current = analyzeProject({ root: ROOT, today: '2026-07-28' });
 assert.strictEqual(current.ok, true, JSON.stringify(current.errors, null, 2));
-// 130：仍悬空的两项是 V6.1 B2 的 handoverTemplate.previewFacts / commitFacts（受控事实导入），
-// 其渲染层消费者是 P6「操作员三步导入面板」，尚未开工。
-// P4 已于 2026-07-30 接线 batchAssembly:* 与 batchLineage:card，这五个 channel 同时从
-// BACKEND_ONLY_ALLOWLIST 摘除并获得真实消费者，故本计数未因 P4 上升。
-// 这条基线"只降不升"：P6 接线后必须降回 128，不允许上抬掩盖新的悬空暴露。
-assert.strictEqual(current.summary.exposedWithoutRenderer, 130);
+// 128：2026-07-30 已降回原值。三段变化如下，保留以备后续追溯：
+//  · B2 的 handoverTemplate.previewFacts / commitFacts 后端先行落地时曾把该数抬到 130；
+//  · P4 接线 batchAssembly:* 与 batchLineage:card，五个 channel 同时从 BACKEND_ONLY_ALLOWLIST
+//    摘除并获得真实消费者，故未再上抬；
+//  · P6「操作员三步导入面板」消费了 previewFacts/commitFacts，两项悬空清零，回到 128。
+// 这条基线"只降不升"：后端先行的新暴露必须在其消费者落地时把该数降回来，
+// 不允许长期上抬掩盖真正无人消费的悬空出口。
+assert.strictEqual(current.summary.exposedWithoutRenderer, 128);
 for (const warning of current.warnings) {
   assert(Array.isArray(warning.classifications) && warning.classifications.length > 0);
   assert(Array.isArray(warning.references) && warning.references.length > 0);

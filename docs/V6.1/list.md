@@ -158,8 +158,8 @@
 | P3 | ✅ Claude Opus 5（协调者直接实现，2026-07-30；子代理配额受限） | **例外抽屉**：未映射、质量异常、稳态候选、对齐歧义原地处理；关闭后恢复原导入回执、原步骤和滚动位置。 | GPT-5.6 Terra，中等推理 | P1、P2 | TC61-EXC-001～005 |
 | P4 | ✅ Claude Sonnet 5（子代理渲染层实现；Claude Opus 5 协调者集成、安全与治理门收口，2026-07-30） | **生产批次组装面板**：展示草稿批次卡、来源证据、置信度和阻断项；允许受控修正并人工确认，禁止缺事实强制通过。 | GPT-5.6 Sol，高推理 + Terra UI | B4、P2 | TC61-UIBATCH-001～006 |
 | P5 | ✅ Claude Sonnet 5（子代理渲染层实现；Claude Opus 5 协调者集成与复核，2026-07-30） | **批次列表内嵌**：流水线末步显示“草稿/待确认/已确认”生产批次，支持筛选、详情和继续处理；不再只有“已确认空列表”。 | GPT-5.6 Terra，中等推理 | P4 | TC61-LIST-001～004 |
-| P6 | 🔄 Claude Sonnet 5（子代理渲染层实现；Claude Opus 5 协调者 IPC 接线、集成与安全复核，2026-07-30 开工） | **普通操作员三步导入面板**：选文件后自动识别来源/模板/工艺/布局并显示“自动处理、需确认、已阻断”摘要；operator 不显示 field_code、scale/offset 和手工表头签名，只处理例外后确认。 | GPT-5.6 Terra，中等推理 | B6、B7、P1、P3 | TC61-EASY-001～009 |
-| P7 | ⬜ | **管理员数据源接入配置台**：首次未知来源由 admin 批量复核候选、配置单位换算/图谱绑定、发布 source profile 与映射版本；后续同来源自动复用，支持停用、影响预览和回滚。 | GPT-5.6 Terra，中等推理 + Sol 复核 | B6～B8 | TC61-ONBOARD-001～008 |
+| P6 | ✅ Claude Sonnet 5（子代理渲染层实现；Claude Opus 5 协调者 IPC 接线、集成与安全复核，2026-07-30） | **普通操作员三步导入面板**：选文件后自动识别来源/模板/工艺/布局并显示“自动处理、需确认、已阻断”摘要；operator 不显示 field_code、scale/offset 和手工表头签名，只处理例外后确认。 | GPT-5.6 Terra，中等推理 | B6、B7、P1、P3 | TC61-EASY-001～009 |
+| P7 | 🔄 Claude Sonnet 5（子代理渲染层实现；Claude Opus 5 协调者 preload 接线、集成与安全复核，2026-07-30 开工） | **管理员数据源接入配置台**：首次未知来源由 admin 批量复核候选、配置单位换算/图谱绑定、发布 source profile 与映射版本；后续同来源自动复用，支持停用、影响预览和回滚。 | GPT-5.6 Terra，中等推理 + Sol 复核 | B6～B8 | TC61-ONBOARD-001～008 |
 | P8 | ⬜ | **DCS/LIMS 统一例外与规则沉淀**：将 UNMAPPED/AMBIGUOUS/UNIT_CONFLICT/PROCESS_CONFLICT/UNBOUND_FIELD/TEMPLATE_DRIFT/DUPLICATE_CONFLICT 统一进入可恢复队列；DCS 与 LIMS 人工确认均可受控沉淀复用。 | GPT-5.6 Sol，高推理 + Terra UI | B7、B8、P3 | TC61-MAPEXC-001～010 |
 
 ### Phase 2 · 任务创建与权限分层（P0/P1）
@@ -310,6 +310,18 @@
 - **协调者改了子代理的挂载方案**：它建议挂在 `_paint()` 全局位置，那样前五步展开时页面底部会长期挂一份三态全量列表，与本步"本回执关联批次"表重复。改为只挂在末步面板内（`#psBatchListSlot`），符合任务原文"流水线末步显示"。
 - 如实保留的局限：后端 `batchLineage.list()` 硬编码 `LIMIT 500`，工艺筛选下拉的选项取自这 500 条内的 distinct `process_code`，某工艺批次全部落在 500 条之外时不会出现在下拉中。界面已如实提示"最多显示最近 500 条"，不在渲染层假装全量。
 - 专项证据：P5 专项通过并经"改坏断言→exit 1→改回"验证（改坏点：去掉 `status !== 'confirmed'` 排除后，已确认批次冒出"继续处理"入口即判红）；`npm run build`、i18n、design lint（递归后）、阶段代号、内联 handler 仍 0、IPC 门 652、preload 治理、P2/P3/P4 契约全过；`npm run test:ui` 245.0s、0 失败 0 警告。
+- 本波未跑完整 `npm run verify`，按分级约定留到 Phase 1 收口统一执行。
+
+### 2026-07-30 · P6 操作员三步导入面板
+
+- 协调者先补了**真正的卡点**：服务端 `previewFile()` 早已支持 B7 的 `automaticMapping`，但 `historian:previewFile` handler 只透传 `{adapterKind, sheet}`，渲染层拿不到决策计划。已加 zod 校验并透传；入参只含服务端可自行核验的选择上下文（`processCode`/`layout`/`sourceSystemCode`/`plantCode`/`unitCode`），表头指纹、模板命中与字段映射一律服务端从文件本体重算，前端报不了。B6 记录中"不向 renderer 暴露前端自报文件指纹的 matchPreview"针对的是另一类接口，与本入参无关。已过 `ipc-new-handler-gate`（强制 `parseIpcInput`）、W1/W2 契约与 A1 DTO 契约。
+- 新增 `src/renderer/pages/data-gateway/operator-import-panel.js`（`GwOperatorImport`）与 `test/v61-p6-operator-import.js`。三类计数（自动处理/需确认/已阻断）取自服务端 `plan.summary`，模块不自行计数；`automaticMapping.status !== 'READY'` 时导入被直接拦住，`BLOCKED` 进不到确认步。
+- 裁定 23 落地：面板不渲染字段内部编码、缩放/偏移系数、手工表头签名哈希、来源档案内部编号、图节点编号、稳态算法参数与阶段代号；专项测试以禁露词表逐项断言源码不出现这些标识。
+- 裁定 27 落地：候选只做只读展示（人语名称/单位/样例值/推荐原因），**没有**"采纳候选并写映射"的按钮；未映射/单位冲突/跨工艺/未绑图一律只给「提交管理员处理」，为进程内本地标记，不写库、不新增 IPC、不创建 `field_dictionary`、不自动绑图。测试另断言面板禁止调用 `dict.upsertField`/`graph.bindMetric`/`fieldMapping.publishRevision`/`sourceProfile.publish`。
+- 集成方案由协调者定：同一入口下两个视图——「三步导入」（操作员低干预路径）与「流水线状态」（P2~P5 六步事实视图），默认视图按角色选（operator→三步导入，admin→流水线状态）。**代码内已注明这只是默认值、不是权限**；真正的入口可见性与服务端鉴权属 R1/R4，该切换不得被当作访问控制手段。
+- **协调者纠正了一处假绿风险**：子代理两次断连，第二次断在"改坏断言已确认 exit 1、正在还原"这一步，测试文件里**残留了故意改坏的断言**（真实文案被替换为不存在的字符串），跑起来直接红。协调者判定被改坏的是断言侧而非源码侧（面板确有「提交管理员处理」入口），已还原为真实检查并复跑通过。子代理未能交回报告，P6 的实现复核全部由协调者独立完成。
+- preload 悬空暴露 **130 → 128**：`handoverTemplate.previewFacts/commitFacts` 获得真实消费者，两项清零回到 B2 之前的原值；`rc-preload-governance.js` 断言与三段变化说明已同步。
+- 专项证据：P6 专项通过（含协调者亲历的"改坏→exit 1→还原→exit 0"）；`npm run build`、i18n（新增 53 条）、design lint、阶段代号、内联 handler 仍 0、IPC 三道契约门、preload 治理、P2~P5 专项全过；`npm run test:ui` 176.4s、0 失败、1 条既有 `init-admin` 环境警告（2026-07-29 记录已载明，非本轮引入）。
 - 本波未跑完整 `npm run verify`，按分级约定留到 Phase 1 收口统一执行。
 
 ## 八、当前结论

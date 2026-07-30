@@ -33,26 +33,6 @@ const BACKEND_ONLY_ALLOWLIST = Object.freeze([
     owner: 'R-C-preload-governance',
     reviewDate: '2026-10-28',
   },
-  // V6.1 B8：映射版本影响预览/安全回灌服务端已交付（v60 迁移 + TC61-MAPREV-001~009 + 导入冻结接线），
-  // 管理员界面出口由 P7「管理员数据源接入配置台」交付。本豁免只声明后端就绪，不代表功能对用户可达。
-  {
-    channel: 'mappingRevision:previewImpact',
-    reason: 'V6.1 B8 backend is delivered; the preload exposure and admin renderer consumer ship with V6.1 P7 (source onboarding console).',
-    owner: 'V6.1-P7-source-onboarding-console',
-    reviewDate: '2026-10-28',
-  },
-  {
-    channel: 'mappingRevision:backfillSelectedReceipts',
-    reason: 'V6.1 B8 backend is delivered; the preload exposure and admin renderer consumer ship with V6.1 P7 (source onboarding console).',
-    owner: 'V6.1-P7-source-onboarding-console',
-    reviewDate: '2026-10-28',
-  },
-  {
-    channel: 'mappingRevision:listReceiptsByScope',
-    reason: 'V6.1 B8 backend is delivered; the preload exposure and admin renderer consumer ship with V6.1 P7 (source onboarding console).',
-    owner: 'V6.1-P7-source-onboarding-console',
-    reviewDate: '2026-10-28',
-  },
   {
     channel: 'econ:registerConversionFormula',
     reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',

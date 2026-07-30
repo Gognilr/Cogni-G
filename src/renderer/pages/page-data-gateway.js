@@ -240,11 +240,55 @@ async function _dgRenderPipelineTab() {
       '<button class="gw-btn" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button>' +
       '<button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>' +
     '</div>' + _dgPipelineTemplateExportNoticeHtml() + _dgPipelineLimsHtml() +
-    '<div id="dgPipelineShellHost"></div>';
+    _dgPipelineViewSwitchHtml() +
+    (_dgPipelineView === 'operator'
+      ? '<div id="dgOperatorImportHost"></div>'
+      : '<div id="dgPipelineShellHost"></div>');
+  if (_dgPipelineView === 'operator') {
+    if (window.GwOperatorImport) {
+      window.GwOperatorImport.render(document.getElementById('dgOperatorImportHost'), { processCode: _dgProcess || undefined });
+    }
+    return;
+  }
   if (window.GwPipelineShell) {
     window.GwPipelineShell.render(document.getElementById('dgPipelineShellHost'));
   }
 }
+
+// V6.1 P6：同一入口下的两个视图。
+//  · 「三步导入」= 操作员低干预路径（选文件 → 识别摘要 → 只处理例外后确认）；
+//  · 「流水线状态」= 六步事实推进视图（P2~P5）。
+// 默认视图按角色选：operator 进来就该看到三步导入，admin 默认看流水线状态。
+// ⚠ 这里只是默认值，不是权限：R1/R4 才负责真正的入口可见性与服务端鉴权，
+// 本切换不得被当作访问控制手段。
+var _dgPipelineView = null;
+
+function _dgDefaultPipelineView() {
+  var role = '';
+  try { role = String((window.currentUser && window.currentUser.role) || ''); } catch (e) { role = ''; }
+  return role === 'admin' ? 'pipeline' : 'operator';
+}
+
+function _dgPipelineViewSwitchHtml() {
+  if (!_dgPipelineView) _dgPipelineView = _dgDefaultPipelineView();
+  var tab = function (key, label, desc) {
+    var active = _dgPipelineView === key;
+    return '<button class="gw-btn' + (active ? ' gw-btn-primary' : '') + '" ' +
+      gwAction('dg.pipelineSwitchView', key) + ' title="' + escapeHtml(desc) + '"' +
+      (active ? ' aria-current="true"' : '') + '>' + escapeHtml(label) + '</button>';
+  };
+  return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
+    tab('operator', t('三步导入'), t('选文件、看系统识别摘要、只处理少数例外后确认。')) +
+    tab('pipeline', t('流水线状态'), t('按导入回执查看六步事实推进与批次组装。')) +
+  '</div>';
+}
+
+window.dgPipelineSwitchView = function (view) {
+  if (view !== 'operator' && view !== 'pipeline') return;
+  if (_dgPipelineView === view) return;
+  _dgPipelineView = view;
+  _dgRenderPipelineTab();
+};
 
 // F3 只消费 F2 已确认的批次事实，不展示候选或未确认批次的建任务入口。
 function _dgPipelineBatchTaskCardHtml(batches) {
@@ -3135,6 +3179,7 @@ gwRegisterActions({
   'dg.hideAdvanced': function () { window.dgHideAdvanced(); },
   'dg.pipelineStartImport': function () { window.dgPipelineStartImport(); },
   'dg.pipelineExportTemplates': function () { window.dgPipelineExportTemplates(); },
+  'dg.pipelineSwitchView': function (view) { window.dgPipelineSwitchView(view); },
   'dg.pipelinePickLims': function () { window.dgPipelinePickLims(); },
   'dg.pipelineRefreshLimsPreview': function () { window.dgPipelineRefreshLimsPreview(); },
   'dg.pipelineImportLims': function () { window.dgPipelineImportLims(); },

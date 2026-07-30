@@ -397,6 +397,16 @@ contextBridge.exposeInMainWorld('api', {
     publishRevision: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('fieldMapping:publishRevision', input, capabilityToken),
     resolveExact: (input: unknown) => ipcRenderer.invoke('fieldMapping:resolveExact', input),
   },
+  // V6.1 P7：映射版本治理出口（管理员数据源接入配置台消费）。
+  // previewImpact / listReceiptsByScope 为只读管理员接口；backfillSelectedReceipts
+  // 是写操作，服务端另验 historian.import Capability Token，且只回灌显式选择的回执。
+  mappingRevision: {
+    previewImpact: (input: unknown) => ipcRenderer.invoke('mappingRevision:previewImpact', input),
+    listReceiptsByScope: (scope: 'SCOPED' | 'LEGACY_UNSCOPED', limit?: number) =>
+      ipcRenderer.invoke('mappingRevision:listReceiptsByScope', scope, limit),
+    backfillSelectedReceipts: (input: unknown, capabilityToken: string) =>
+      ipcRenderer.invoke('mappingRevision:backfillSelectedReceipts', input, capabilityToken),
+  },
   loop: {
     generateDeviationSummary: (taskId: number) => ipcRenderer.invoke('loop:generateDeviationSummary', taskId),
     generateExperienceDrafts: (taskId: number) => ipcRenderer.invoke('loop:generateExperienceDrafts', taskId),
