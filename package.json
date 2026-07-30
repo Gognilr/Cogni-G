@@ -104,7 +104,7 @@
     "test:v61-b2-handover-fact-ingestion": "electron --no-sandbox test/v61-b2-handover-fact-ingestion.js",
     "test:v61-b3-batch-idempotency": "electron --no-sandbox test/v61-b3-batch-idempotency.js",
     "test:v61-b4-batch-assembly": "electron --no-sandbox test/v61-b4-batch-assembly.js",
-    "test:v61-b5-stream-scale": "electron --no-sandbox test/v61-b5-stream-scale.js",
+    "test:v61-b5-stream-scale": "electron --no-sandbox test/v61-b5-stream-ingest.js && electron --no-sandbox test/v61-b5-query-scale.js",
     "test:v61-b6-source-profile": "node test/v61-b6-source-profile.js",
     "test:v61-b7-automatic-mapping": "node test/v61-b7-automatic-mapping.js",
     "test:v61-b7-historian-runtime-preview": "electron --no-sandbox test/v61-b7-historian-runtime-preview.js",

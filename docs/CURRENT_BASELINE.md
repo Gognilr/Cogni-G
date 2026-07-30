@@ -25,10 +25,10 @@
 
 ## 最近一次完整实测
 
-- 源码基点：`main@f9b7ad3` 加 V6.1 P7/P8/T1/T2/R1～R4/M1～M4/UX1 收口工作树（管理员来源治理、DCS/LIMS 统一例外与规则复用、任务模式分流、生产批次 ACL/责任分派、角色闭锁、批次感知训练身份、多维生产就绪与派生指标去重、术语/布局收口）；协调者未执行 commit/push。
+- 源码基点：`main@f9b7ad3` 加 V6.1 至 B5/M5/X3 的收口工作树（在前一波 P7/P8/T1/T2/R1～R4/M1～M4/UX1 基础上，新增大批次流式摄入与查询索引门、样本血缘与失效传播、DXF 工艺归属与输入边界）；协调者未执行 commit/push。
 - 锁定工具链：Node `24.14.1` / npm `11.11.0`。
-- `npm run verify`：主回归 `1228/0/29`，整链 `215.3s`、退出码 0（2026-07-30）；v63 正反迁移、P8/T1/T2/R3/R4/M1/M2/M3/M4 专项、i18n、design lint、IPC 新 handler 门、退出码普查、preload 治理、docs-truth、网关和供应链专项全绿。
-- `npm run test:ui`：`167.1s`（冒烟内部计时 `166.3s`），0 失败、0 警告。
+- `npm run verify`：主回归 `1228/0/29`，退出码 0（2026-07-30）；v64/v65 正反迁移、B5 摄入与查询规模、M5 血缘失效、X3 DXF 边界及既有 V6.1 专项、i18n、design lint、IPC 新 handler 门、退出码普查、preload 治理、docs-truth、网关和供应链专项全绿。
+- `npm run test:ui`：`166.6s`，0 失败、0 警告（2026-07-30）。
 - `npm run test:p0-c-ml-cold-start`：4 项通过。
 - `npm run test:v57-q1-online`：冷启动 3/3，隔离在线全链路 `13/0`，测试服务和临时目录已回收。
 - `npm run coverage:gate`：整体函数覆盖 `58.09%`，最低线 `50%`，通过。

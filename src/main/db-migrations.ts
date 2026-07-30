@@ -3853,8 +3853,12 @@ export const V64_REVERSE_SQL = `
  * 纯索引迁移：不改表结构、不动任何一行数据，对存量库无损，反向也只是摘索引。
  */
 function migrateV65HistorianScaleIndexes(db: Database.Database): void {
+  // historian_samples 由 legacy 基线（runLegacyBaseline）建，而基线只在 user_version < v1 时执行。
+  // 从最小 v1/v2 存量夹具升级的库根本没有这张表，此时无索引可建，直接 no-op——
+  // 不能 loud 失败把整包顶掉。真正跑过基线的库（全新安装与所有现场库）一定有该表，
+  // 且基线自身也已带上同名索引，两条路径互为兜底。
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_samples'").get()) {
-    throw new MigrationError('[v65] 前置表 historian_samples 缺席');
+    return;
   }
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_hist_time ON historian_samples(sampled_at);
@@ -5324,6 +5328,10 @@ function runLegacyBaseline(database: Database.Database, isFreshDb: boolean): voi
       FOREIGN KEY (batch_id) REFERENCES historian_import_batches(batch_id)
     )`,
     `CREATE INDEX IF NOT EXISTS idx_hist_field_time ON historian_samples(field_code, sampled_at)`,
+    // V6.1 B5：不带字段 JOIN 的纯时间窗探测与全部按回执的查询在此前没有任何可用索引，
+    // 百万测点下实测为全表扫描。存量库由 v65 补，新库/夹具由本基线直接带上。
+    `CREATE INDEX IF NOT EXISTS idx_hist_time ON historian_samples(sampled_at)`,
+    `CREATE INDEX IF NOT EXISTS idx_hist_batch_time ON historian_samples(batch_id, sampled_at)`,
 
     // 未映射行暂存表：位号无映射的行先存这里（不静默丢弃），
     // 补录映射后可"仅重跑映射"二次入库（同文件 SHA 重导被阻断的替代通道）。
