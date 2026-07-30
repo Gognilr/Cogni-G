@@ -8080,7 +8080,7 @@ app.whenReady().then(async () => {
     await t('v59 同名畸形来源档案表必须整包回滚并停在 v58', ()=>{
       const p=path.join(fx,'v59-malformed.db'); fs.copyFileSync(base,p);
       const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
-      d.exec(mig.V59_REVERSE_SQL);
+      d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
       d.exec('CREATE TABLE source_profiles (profile_id TEXT PRIMARY KEY)');
       d.pragma('user_version = 58');
       let e=null; try{ mig.finalizeMigrationBaseline(d); }catch(x){ e=x; }
@@ -8270,7 +8270,7 @@ app.whenReady().then(async () => {
       d.prepare("INSERT INTO users (username,display_name,password_hash,role) VALUES ('sq4u2','SQ4 U2','x','admin')").run();
       d.prepare("INSERT INTO sop_documents (title,process_code,content_json,status) VALUES ('SQ4 保留 SOP','SQ4_PC','{}','draft')").run();
       const usersBefore = d.prepare("SELECT COUNT(*) AS n FROM users").get().n;
-      d.exec(mig.V59_REVERSE_SQL);
+      d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
       d.exec(V43_RECREATE_RETIRED_SQL); d.pragma('user_version = 42'); dbMod.closeDatabase();
       dbMod.initDatabase(p); d=dbMod.getDatabase();
       assertEq(d.pragma('user_version',{simple:true}), LATEST, '应升到 LATEST');
@@ -8285,7 +8285,7 @@ app.whenReady().then(async () => {
     // —— 副本③ 专属表仍有未迁移记录 → 迁移阻断、schema 与数据不变 ——
     await t('SQ4-3 专属表仍有未迁移记录（stray experiment_records）→ v43 阻断、结构与数据不变', ()=>{
       const p=path.join(fxDir,'stray42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
-      d.exec(mig.V59_REVERSE_SQL);
+      d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
       d.exec(V43_RECREATE_RETIRED_SQL);
       d.prepare("INSERT INTO experiment_records (code,title,process_code,status) VALUES ('SQ4-STRAY','stray','SQ4_PC','completed')").run();
       d.pragma('user_version = 42'); dbMod.closeDatabase();
@@ -8303,7 +8303,7 @@ app.whenReady().then(async () => {
     //     但 experiment_training_jobs/training_staging_items 保留已被 model_training_runs 引用的迁移行 → v43 放行删表、证据保留。
     await t('SQ4-4 已迁移训练证据（豁免面）→ v43 放行删表、model_training_runs 保留', ()=>{
       const p=path.join(fxDir,'migrated42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
-      d.exec(mig.V59_REVERSE_SQL);
+      d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
       d.exec(V43_RECREATE_RETIRED_SQL);
       d.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('sq4mig','FEEDBACK','feedback:mig','{}','abc','consumed','SQ4')").run();
       d.prepare("INSERT INTO model_training_runs (candidate_id,process_code,source_type,source_reference,training_run_id,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name) VALUES (1,'sq4mig','LEGACY_MIGRATED','legacy:experiment_training_jobs:1','sq4mig-run','{}','abc','{}','{}','{}','validated','SQ4')").run();
@@ -8347,7 +8347,7 @@ app.whenReady().then(async () => {
     registry.validate(regId, actor); registry.approve(regId, 'SQ4 审批', actor); cards.generate(regId, actor);
     dbMod.closeDatabase();
     // 反向到 v41（drop 新表 + 还原 registry 结构 + 回填 training_job_id；experiment_* 业务行保留）
-    { const d=new BetterSqlite(chain); d.exec(mig.V59_REVERSE_SQL); d.exec(V42_REVERSE_SQL); d.pragma('user_version = 41'); d.close(); }
+    { const d=new BetterSqlite(chain); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL); d.exec(V42_REVERSE_SQL); d.pragma('user_version = 41'); d.close(); }
     // 真实升级链 v41 → v42（成功） → v43（因 experiment 业务数据阻断）
     let chainErr=null; try{ dbMod.initDatabase(chain); }catch(e){ chainErr=e; }
     try{ dbMod.closeDatabase(); }catch(_e){ /* 失败 init 可能未持有单例 */ }
@@ -8370,7 +8370,7 @@ app.whenReady().then(async () => {
       // 独立子目录，隔离 db-snapshots（避免其他副本的升级前快照混入本副本的备份断言）
       const odir=path.join(fxDir,'orphan'); fs.mkdirSync(odir,{recursive:true});
       const p=path.join(odir,'orphan42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
-      d.exec(mig.V59_REVERSE_SQL);
+      d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
       d.exec(V43_RECREATE_RETIRED_SQL);
       // orphan job：无对应 model_training_runs.source_reference（fresh 库 model_training_runs 为空）
       d.prepare("INSERT INTO experiment_training_jobs (staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (1,'sq4_pc','validated','{}','deadbeef','SQ4')").run();
@@ -12869,7 +12869,7 @@ app.whenReady().then(async () => {
     let upgErr = null;
     try {
       const u = new SqliteA1(upgPath);
-      u.exec(migA1.V59_REVERSE_SQL);
+      u.exec(migA1.V60_REVERSE_SQL + migA1.V59_REVERSE_SQL);
       u.exec('DROP TABLE IF EXISTS system_runtime_profiles');
       u.pragma(`user_version = ${A1_PACK_VERSION - 1}`);
       u.close();
@@ -12888,7 +12888,7 @@ app.whenReady().then(async () => {
     let failErr = null, failVer = null, viewKept = false;
     try {
       const f = new SqliteA1(failPath);
-      f.exec(migA1.V59_REVERSE_SQL);
+      f.exec(migA1.V60_REVERSE_SQL + migA1.V59_REVERSE_SQL);
       f.exec('DROP TABLE IF EXISTS system_runtime_profiles');
       f.exec('CREATE VIEW system_runtime_profiles AS SELECT 1 AS id'); // 埋雷：撞名 → 建表失败
       f.pragma(`user_version = ${A1_PACK_VERSION - 1}`);
@@ -15893,7 +15893,7 @@ app.whenReady().then(async () => {
       let revErr = null, revState = null;
       try {
         const d = new BetterSqliteF1(f1Up);
-        d.exec(migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
+        d.exec(migF1.V60_REVERSE_SQL + migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
         d.pragma('user_version = 46');
         revState = {
           hasBatches: !!d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='production_batches'").get(),
@@ -15957,7 +15957,7 @@ app.whenReady().then(async () => {
       let failThrew = null, failState = null;
       try {
         const d = new BetterSqliteF1(f1Fail);
-        d.exec(migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
+        d.exec(migF1.V60_REVERSE_SQL + migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
         d.prepare(`INSERT INTO data_lineage_records
           (id, entity_type, entity_id, value_kind, acquisition_source, verification_status, quality_grade, batch_id, created_at)
           VALUES ('SF1-ORPHAN-SEED','task','1','OBSERVED','INTERNAL','UNVERIFIED','A','SF1-GHOST-BATCH',datetime('now'))`).run();
@@ -16044,7 +16044,7 @@ app.whenReady().then(async () => {
       const j1Upgrade = path.join(j1Dir, 'upgrade.db');
       fs.copyFileSync(j1Base, j1Upgrade);
       let reverseErr = null;
-      try { const d = new BetterSqliteJ1(j1Upgrade); d.exec(migJ1.V59_REVERSE_SQL + V52_REVERSE_SQL); d.pragma('user_version = 51'); d.close(); } catch (e) { reverseErr = e; }
+      try { const d = new BetterSqliteJ1(j1Upgrade); d.exec(migJ1.V60_REVERSE_SQL + migJ1.V59_REVERSE_SQL + V52_REVERSE_SQL); d.pragma('user_version = 51'); d.close(); } catch (e) { reverseErr = e; }
       await t('SJ1-2 路径④反向脚本：四表摘净并回到 v51', () => {
         if (reverseErr) throw reverseErr;
         const d = new BetterSqliteJ1(j1Upgrade);
@@ -16063,7 +16063,7 @@ app.whenReady().then(async () => {
       const j1Fail = path.join(j1Dir, 'fail.db');
       fs.copyFileSync(j1Base, j1Fail);
       let seedErr = null;
-      try { const d = new BetterSqliteJ1(j1Fail); d.exec(migJ1.V59_REVERSE_SQL + V52_REVERSE_SQL); d.exec('CREATE TABLE conversion_formulas (id TEXT PRIMARY KEY)'); d.pragma('user_version = 51'); d.close(); } catch (e) { seedErr = e; }
+      try { const d = new BetterSqliteJ1(j1Fail); d.exec(migJ1.V60_REVERSE_SQL + migJ1.V59_REVERSE_SQL + V52_REVERSE_SQL); d.exec('CREATE TABLE conversion_formulas (id TEXT PRIMARY KEY)'); d.pragma('user_version = 51'); d.close(); } catch (e) { seedErr = e; }
       await t('SJ1-4 路径③失败夹具：v51 态预置畸形转换公式表', () => { if (seedErr) throw seedErr; });
       let failedMigration = null, failState = null;
       try { dbMod.initDatabase(j1Fail); } catch (e) { failedMigration = e; }
@@ -16128,7 +16128,7 @@ app.whenReady().then(async () => {
       const k1Upgrade = path.join(k1Dir, 'upgrade.db');
       fs.copyFileSync(k1Base, k1Upgrade);
       let reverseErr = null;
-      try { const d = new BetterSqliteK1(k1Upgrade); d.exec(migK1.V59_REVERSE_SQL + V50_REVERSE_SQL); d.pragma('user_version = 49'); d.close(); } catch (e) { reverseErr = e; }
+      try { const d = new BetterSqliteK1(k1Upgrade); d.exec(migK1.V60_REVERSE_SQL + migK1.V59_REVERSE_SQL + V50_REVERSE_SQL); d.pragma('user_version = 49'); d.close(); } catch (e) { reverseErr = e; }
       await t('SK1-3 路径④反向脚本：六表摘净并回到 v49', () => {
         if (reverseErr) throw reverseErr;
         const d = new BetterSqliteK1(k1Upgrade);
@@ -16147,7 +16147,7 @@ app.whenReady().then(async () => {
       const k1Fail = path.join(k1Dir, 'fail.db');
       fs.copyFileSync(k1Base, k1Fail);
       let seedErr = null;
-      try { const d = new BetterSqliteK1(k1Fail); d.exec(migK1.V59_REVERSE_SQL + V50_REVERSE_SQL); d.exec('CREATE TABLE model_qualifications (id TEXT PRIMARY KEY)'); d.pragma('user_version = 49'); d.close(); } catch (e) { seedErr = e; }
+      try { const d = new BetterSqliteK1(k1Fail); d.exec(migK1.V60_REVERSE_SQL + migK1.V59_REVERSE_SQL + V50_REVERSE_SQL); d.exec('CREATE TABLE model_qualifications (id TEXT PRIMARY KEY)'); d.pragma('user_version = 49'); d.close(); } catch (e) { seedErr = e; }
       await t('SK1-5 路径③失败夹具：v49 态预置畸形资格表', () => { if (seedErr) throw seedErr; });
       let failedMigration = null, failState = null;
       try { dbMod.initDatabase(k1Fail); } catch (e) { failedMigration = e; }
@@ -16467,7 +16467,7 @@ app.whenReady().then(async () => {
         fs.copyFileSync(g1Base, g1Up);
         try {
           const d = new BetterSqliteG1(g1Up);
-          d.exec(migG1.V59_REVERSE_SQL + V48_REVERSE_SQL);
+          d.exec(migG1.V60_REVERSE_SQL + migG1.V59_REVERSE_SQL + V48_REVERSE_SQL);
           d.pragma('user_version = 47');
           revStateG1 = {
             cols: d.prepare('PRAGMA table_info(historian_import_batches)').all().map(c => c.name),
@@ -16524,7 +16524,7 @@ app.whenReady().then(async () => {
         try {
           fs.copyFileSync(g1Base, g1Fail);
           const d = new BetterSqliteG1(g1Fail);
-          d.exec(migG1.V59_REVERSE_SQL + V48_REVERSE_SQL);
+          d.exec(migG1.V60_REVERSE_SQL + migG1.V59_REVERSE_SQL + V48_REVERSE_SQL);
           d.prepare(`INSERT INTO data_lineage_records
             (id, entity_type, entity_id, field_code, value_kind, acquisition_source, verification_status, quality_grade,
              source_system, source_file_sha256, source_locator, import_batch_id, source_declared_by, source_declared_at, created_at)
