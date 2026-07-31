@@ -1,0 +1,393 @@
+{
+  "fixture_version": "v62.g1.offline.v1",
+  "scope": "离线可复现部分：图谱叠加、全局物理校验、DVR 任务衡算、经济寻优 payload 组装。 XGBoost/GPR、OOD、Conformal、反算与 GPBO 策略点需在线 ml_server，见 v62-g1-characterization-online。",
+  "overlay": {
+    "available": true,
+    "batch": {
+      "process_code": "G1C",
+      "quality_grade": "A",
+      "status": "confirmed"
+    },
+    "golden_available": true,
+    "reconciliation_available": true,
+    "nodes": [
+      {
+        "alias": "FEED",
+        "measured_mean": null,
+        "golden_mean": null,
+        "relative_deviation": null,
+        "roles": [],
+        "measured_field_count": 0
+      },
+      {
+        "alias": "LEGACY",
+        "measured_mean": 5,
+        "golden_mean": null,
+        "relative_deviation": null,
+        "roles": [
+          "QV"
+        ],
+        "measured_field_count": 1
+      },
+      {
+        "alias": "MIX",
+        "measured_mean": 210,
+        "golden_mean": 150,
+        "relative_deviation": 0.4,
+        "roles": [
+          "CV",
+          "MV"
+        ],
+        "measured_field_count": 2
+      },
+      {
+        "alias": "PROD",
+        "measured_mean": null,
+        "golden_mean": null,
+        "relative_deviation": null,
+        "roles": [],
+        "measured_field_count": 0
+      },
+      {
+        "alias": "PUMP",
+        "measured_mean": null,
+        "golden_mean": null,
+        "relative_deviation": null,
+        "roles": [],
+        "measured_field_count": 0
+      },
+      {
+        "alias": "RX",
+        "measured_mean": 80,
+        "golden_mean": null,
+        "relative_deviation": null,
+        "roles": [
+          "QV"
+        ],
+        "measured_field_count": 1
+      },
+      {
+        "alias": "UP",
+        "measured_mean": null,
+        "golden_mean": null,
+        "relative_deviation": null,
+        "roles": [],
+        "measured_field_count": 0
+      }
+    ],
+    "edges": [
+      {
+        "alias": "E_FEED_MIX",
+        "flow_field_code": "g1c_f_in",
+        "flow_value": 100,
+        "reconciliation_adjustment": null
+      },
+      {
+        "alias": "E_MIX_RX",
+        "flow_field_code": "g1c_f_mid",
+        "flow_value": 100,
+        "reconciliation_adjustment": null
+      },
+      {
+        "alias": "E_PROD_UP",
+        "flow_field_code": null,
+        "flow_value": null,
+        "reconciliation_adjustment": null
+      },
+      {
+        "alias": "E_PUMP_UP",
+        "flow_field_code": null,
+        "flow_value": null,
+        "reconciliation_adjustment": null
+      },
+      {
+        "alias": "E_RX_PROD",
+        "flow_field_code": "g1c_f_out",
+        "flow_value": 80,
+        "reconciliation_adjustment": -2
+      }
+    ]
+  },
+  "global_physics": {
+    "mass_violations": [
+      {
+        "alias": "RX",
+        "f_in": 100,
+        "f_out": 80,
+        "imbalance_ratio": 0.2
+      },
+      {
+        "alias": "X_M",
+        "f_in": 50,
+        "f_out": 30,
+        "imbalance_ratio": 0.4
+      }
+    ],
+    "head_warnings": [
+      {
+        "from_alias": "PROD",
+        "to_alias": "UP",
+        "from_z": 4,
+        "to_z": 9
+      }
+    ]
+  },
+  "task_balance_variants": {
+    "as_seeded": {
+      "tol": 0.05,
+      "checked_nodes": 3,
+      "skipped_cyclic": [],
+      "violations": [
+        {
+          "alias": "RX",
+          "f_in": 100,
+          "f_out": 80,
+          "residual": 0.2,
+          "fields": [
+            {
+              "field_code": "g1c_f_mid",
+              "value": 100,
+              "direction": "in"
+            },
+            {
+              "field_code": "g1c_f_out",
+              "value": 80,
+              "direction": "out"
+            }
+          ]
+        },
+        {
+          "alias": "X_M",
+          "f_in": 100,
+          "f_out": 80,
+          "residual": 0.2,
+          "fields": [
+            {
+              "field_code": "g1c_f_in",
+              "value": 100,
+              "direction": "in"
+            },
+            {
+              "field_code": "g1c_f_out",
+              "value": 80,
+              "direction": "out"
+            }
+          ]
+        }
+      ]
+    },
+    "default_tolerance": {
+      "tol": 0.05,
+      "checked_nodes": 3,
+      "skipped_cyclic": [],
+      "violations": [
+        {
+          "alias": "RX",
+          "f_in": 100,
+          "f_out": 80,
+          "residual": 0.2,
+          "fields": [
+            {
+              "field_code": "g1c_f_mid",
+              "value": 100,
+              "direction": "in"
+            },
+            {
+              "field_code": "g1c_f_out",
+              "value": 80,
+              "direction": "out"
+            }
+          ]
+        },
+        {
+          "alias": "X_M",
+          "f_in": 100,
+          "f_out": 80,
+          "residual": 0.2,
+          "fields": [
+            {
+              "field_code": "g1c_f_in",
+              "value": 100,
+              "direction": "in"
+            },
+            {
+              "field_code": "g1c_f_out",
+              "value": 80,
+              "direction": "out"
+            }
+          ]
+        }
+      ]
+    },
+    "app_setting_tolerance": {
+      "tol": 0.3,
+      "checked_nodes": 3,
+      "skipped_cyclic": [],
+      "violations": []
+    },
+    "g4_rule_tolerance_wins": {
+      "tol": 0.03,
+      "checked_nodes": 3,
+      "skipped_cyclic": [],
+      "violations": [
+        {
+          "alias": "RX",
+          "f_in": 100,
+          "f_out": 80,
+          "residual": 0.2,
+          "fields": [
+            {
+              "field_code": "g1c_f_mid",
+              "value": 100,
+              "direction": "in"
+            },
+            {
+              "field_code": "g1c_f_out",
+              "value": 80,
+              "direction": "out"
+            }
+          ]
+        },
+        {
+          "alias": "X_M",
+          "f_in": 100,
+          "f_out": 80,
+          "residual": 0.2,
+          "fields": [
+            {
+              "field_code": "g1c_f_in",
+              "value": 100,
+              "direction": "in"
+            },
+            {
+              "field_code": "g1c_f_out",
+              "value": 80,
+              "direction": "out"
+            }
+          ]
+        }
+      ]
+    },
+    "cyclic_class_exempt": {
+      "tol": 0.03,
+      "checked_nodes": 2,
+      "skipped_cyclic": [
+        {
+          "alias": "RX"
+        }
+      ],
+      "violations": [
+        {
+          "alias": "X_M",
+          "f_in": 100,
+          "f_out": 80,
+          "residual": 0.2,
+          "fields": [
+            {
+              "field_code": "g1c_f_in",
+              "value": 100,
+              "direction": "in"
+            },
+            {
+              "field_code": "g1c_f_out",
+              "value": 80,
+              "direction": "out"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "econ_payload": {
+    "profit_single": {
+      "ok": true,
+      "payload": {
+        "process_code": "G1C",
+        "objective_kind": "economic",
+        "econ_sense": "maximize",
+        "econ_coeffs": {
+          "rm_fcc_slurry_density_20": -26000,
+          "rm_fuel_gas_heat_value": 950,
+          "h101_outlet_temp": -120,
+          "t101_settling_temp": -80,
+          "prod_needle_coke_true_density": 180000,
+          "prod_needle_coke_cte": -85000,
+          "prod_needle_coke_sulfur": -42000,
+          "prod_needle_coke_crystallite_size": 1800,
+          "g1c_f_out": 12.5,
+          "g1c_f_in": -3.5
+        },
+        "target_values": {}
+      }
+    },
+    "profit_three_strategy_points": {
+      "ok": true,
+      "payload": {
+        "process_code": "G1C",
+        "objective_kind": "economic",
+        "econ_sense": "maximize",
+        "econ_coeffs": {
+          "rm_fcc_slurry_density_20": -26000,
+          "rm_fuel_gas_heat_value": 950,
+          "h101_outlet_temp": -120,
+          "t101_settling_temp": -80,
+          "prod_needle_coke_true_density": 180000,
+          "prod_needle_coke_cte": -85000,
+          "prod_needle_coke_sulfur": -42000,
+          "prod_needle_coke_crystallite_size": 1800,
+          "g1c_f_out": 12.5,
+          "g1c_f_in": -3.5
+        },
+        "target_values": {},
+        "num_pareto_solutions": 3
+      }
+    },
+    "cost_with_bounds": {
+      "ok": true,
+      "payload": {
+        "process_code": "G1C",
+        "objective_kind": "economic",
+        "econ_sense": "minimize",
+        "econ_coeffs": {
+          "rm_fcc_slurry_density_20": 26000,
+          "h101_outlet_temp": 120,
+          "t101_settling_temp": 80,
+          "prod_needle_coke_cte": 85000,
+          "prod_needle_coke_sulfur": 42000,
+          "g1c_f_in": 3.5
+        },
+        "target_values": {},
+        "constraints": {
+          "g1c_f_in": [
+            80,
+            120
+          ]
+        }
+      }
+    },
+    "energy_seeded_links": {
+      "ok": true,
+      "payload": {
+        "process_code": "G1C",
+        "objective_kind": "economic",
+        "econ_sense": "minimize",
+        "econ_coeffs": {
+          "rm_fuel_gas_heat_value": 950,
+          "h101_outlet_temp": 120,
+          "t101_settling_temp": 80
+        },
+        "target_values": {}
+      }
+    },
+    "empty_process_blocked": {
+      "ok": false,
+      "error": "未指定工艺，经济寻优已阻断（不调用 ML、不落默认工艺）"
+    }
+  },
+  "builtin_mass_balance_rule": {
+    "present": true,
+    "enabled": 1,
+    "upper_bound": 5
+  },
+  "builtin_cyclic_classes": []
+}

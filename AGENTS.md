@@ -4,7 +4,7 @@
 >
 > **共同工程契约（开工必读）**：[docs/AI_ENGINEERING_CONTRACT.md](docs/AI_ENGINEERING_CONTRACT.md)
 >
-> **当前活跃战线**：V6.1，唯一任务状态源为 [docs/V6.1/list.md](docs/V6.1/list.md)
+> **当前活跃战线**：V6.2，唯一任务状态源为 [docs/V6.2/list.md](docs/V6.2/list.md)（V6.1 42 项已全部完成并归档）
 
 ## 强制阅读顺序
 
@@ -13,7 +13,7 @@
 1. 本文件。
 2. [AI 共同工程契约](docs/AI_ENGINEERING_CONTRACT.md)。
 3. [当前动态基线](docs/CURRENT_BASELINE.md)。
-4. [V6.1 唯一任务状态源](docs/V6.1/list.md)及本任务直接规格。
+4. [V6.2 唯一任务状态源](docs/V6.2/list.md)及本任务直接规格。
 5. 涉及陌生模块时，再按需阅读[仓库导览](docs/reference/AGENT_REPO_GUIDE.md)。
 
 共同契约承接 Claude 长期积累的工程纪律；本文件只保留 Codex 入口和协作规则。发生冲突时按共同契约的“事实来源优先级”裁定，不得用旧交接信息覆盖当前源码和动态基线。
@@ -30,7 +30,9 @@
 
 ## 当前工作路由
 
-- V6.1 实现与状态：[docs/V6.1/list.md](docs/V6.1/list.md)
+- V6.2 实现与状态：[docs/V6.2/list.md](docs/V6.2/list.md)
+- V6.2 详细方案：[docs/V6.2/PLAN-图谱中心工业决策图与可信优化.md](docs/V6.2/PLAN-图谱中心工业决策图与可信优化.md)
+- V6.1 已归档（前置事实与遗留人工确认项）：[docs/V6.1/list.md](docs/V6.1/list.md)
 - 当前审核事实：[docs/交付文档/工智策全栈审核报告-源码复核版-2026-07-28.md](docs/交付文档/工智策全栈审核报告-源码复核版-2026-07-28.md)
 - 当前整改计划：[docs/交付文档/工智策分阶段整改计划-2026-07-28.md](docs/交付文档/工智策分阶段整改计划-2026-07-28.md)
 - 架构、关键文件、数据库和 IPC 导航：[docs/reference/AGENT_REPO_GUIDE.md](docs/reference/AGENT_REPO_GUIDE.md)

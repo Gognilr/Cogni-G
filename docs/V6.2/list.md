@@ -1,11 +1,12 @@
-# V6.2 · 工业决策图、可信上下文编译与稳健优化 — 路线图
+# V6.2 · 工业决策图、可信上下文编译与稳健优化 — 任务清单（唯一状态源）
 
-> 规划日期：2026-07-29。修订日期：2026-07-30（Claude Opus 5 源码复核后收口）。  
+> 规划日期：2026-07-29。修订日期：2026-07-30（Claude Opus 5 源码复核后收口）。激活日期：2026-08-01（G0 通过，见 §十一）。  
 > 规划来源：围绕三个连续专题形成——①图谱中心产品升级空间；②现有图谱/批次/稳态/衡算/黄金批次/周期/经济/建议能力的化工现场语义加深；③面向大模型、混合机理学习、图时序预测和工业极值优化的长期升级。  
-> **文档定位：路线图，不是施工图，也不是任务状态源。** 本文件全部任务的硬前置是 V6.1 的约 35 项任务，而 V6.1 当前仅 B1/B6/D0 完成。因此本文件不存在"可立即领取"的任务，所有未激活项统一标 ⏸，不使用 ⬜——⬜ 会被误读为可领。  
-> 唯一活跃任务状态源仍为 `docs/V6.1/list.md`（见 `docs/CURRENT_BASELINE.md` 的 `active-status` 机器标记）。在 V6.1 完成且项目负责人明确切线前，不得用本文件状态覆盖 V6.1。  
-> 激活规则：项目负责人明确启动 V6.2 后，先完成 G0，把本文件标题的"路线图"改为"唯一任务状态源"、⏸ 按实际就绪度改为 ⬜，并更新 `docs/CURRENT_BASELINE.md` 的活跃状态标记；自那一刻起本文件才是状态源。  
-> 状态图例：⬜ 待开始（激活后才允许出现）｜🔄 进行中｜✅ 完成｜⏸ 前置条件未满足｜🚫 明确禁止。  
+> **本文件是 V6.2 唯一任务状态源**（见 `docs/CURRENT_BASELINE.md` 的 `active-status` 机器标记）。V6.1 42 项已全部完成并归档，`docs/V6.1/list.md` 只作前置事实与遗留人工确认项来源，不再领项。  
+> 承诺范围：项目负责人 2026-08-01 裁定承诺**全量 45 项**。实施顺序仍按 §10.3 三切片推进，切片一先落地可现场演示；§10.3 关于"一次性交付、中途无法验证方向"的风险提示继续有效，不因承诺全量而撤销。  
+> **就绪度规则（⏸ vs ⬜）**：只有依赖列所列任务**全部 ✅** 时才允许标 ⬜；依赖未齐一律保持 ⏸。⬜ 的语义是"现在可以领"，不是"迟早要做"。任何人把 ⏸ 改 ⬜ 前必须逐条核对 §三 前置表与依赖列，并在 §十一 记录依据。  
+> 实施任务开工时必须先将对应项由 ⬜ 改为 🔄，写明实际执行模型、推理强度、范围与共享文件所有权；只有代码、测试、文档和指定门禁全部通过后才能改为 ✅。  
+> 状态图例：⬜ 待开始（依赖已全部 ✅，可领）｜🔄 进行中｜✅ 完成｜⏸ 前置条件未满足｜🚫 明确禁止。  
 > 编号纪律：任务 ID 在本战线内唯一且顺序递增；完成门只声明门名，用例编号在实施时按实际设计分配，禁止在规划阶段预写连续区间（详见 §十）。  
 > 详细方案：[PLAN-图谱中心工业决策图与可信优化.md](PLAN-图谱中心工业决策图与可信优化.md)。  
 > **不等激活的即办项**：见 §九，那里的缺陷是当前源码的现存 bug，不受本文件激活门约束。
@@ -90,9 +91,9 @@ V6.2 不以“继续给图谱中心堆按钮”为目标，而是把现有 Cogni
 | ID | 状态 | 优先级 | 任务 | 负责模型建议 | 依赖 | 完成门 |
 |---|---|---|---|---|---|---|
 | D0 | ✅ | P0 | **V6.2 立项与路线图**：整合三个专题、源码边界、目标架构、任务依赖、数据契约和验收矩阵。仅规划，不切换活跃战线。 | GPT-5.6 Sol，高推理；协调者集成 | 无 | 本文件+详细方案；文档门全绿 |
-| G0 | ⏸ | P0 | **V6.2 激活门**：核对 V6.1 硬前置、迁移 head、测试基线、未完成项和用户现场确认；项目负责人明确切线后更新动态基线。 | GPT-5.6 Sol，高推理 | V6.1 硬前置全部 ✅ | 门 TC62-GATE |
-| G1 | ⏸ | P0 | **现状表征与不可替代基线**：冻结现有图谱叠加、衡算、XGBoost/GPR、OOD、Conformal、反算、策略点的 characterization 数据集、指标和运行收据；新算法必须同样本对照。**交付物必须包含现存错误行为的 characterization 快照**（跨字段均值、无工艺过滤的边、固定 5% 容差），否则 I1/I2 改完无法用 diff 证明语义已纠正。 | GPT-5.6 Sol，高推理 | G0 | 门 TC62-BASE |
-| G2 | ⏸ | P0 | **工业语义规范 v1**：定义资产层级、设备类、端口、测点角色、值语义、单位基准、介质/相态、控制关系、事件、周期、批次、状态和证据术语；对齐现有表并给兼容映射。 | GPT-5.6 Sol，超高推理 | G1 | 门 TC62-SEM |
+| G0 | ✅ | P0 | **V6.2 激活门**：核对 V6.1 硬前置、迁移 head、测试基线、未完成项和用户现场确认；项目负责人明确切线后更新动态基线。 | GPT-5.6 Sol，高推理 | V6.1 硬前置全部 ✅ | 门 TC62-GATE |
+| G1 | ✅ | P0 | **现状表征与不可替代基线**：冻结现有图谱叠加、衡算、XGBoost/GPR、OOD、Conformal、反算、策略点的 characterization 数据集、指标和运行收据；新算法必须同样本对照。**交付物必须包含现存错误行为的 characterization 快照**（跨字段均值、无工艺过滤的边、固定 5% 容差），否则 I1/I2 改完无法用 diff 证明语义已纠正。 | GPT-5.6 Sol，高推理 | G0 | 门 TC62-BASE |
+| G2 | ⬜ | P0 | **工业语义规范 v1**：定义资产层级、设备类、端口、测点角色、值语义、单位基准、介质/相态、控制关系、事件、周期、批次、状态和证据术语；对齐现有表并给兼容映射。 | GPT-5.6 Sol，超高推理 | G1 | 门 TC62-SEM |
 | G3 | ⏸ | P0 | **版本与哈希契约**：统一 graph version、feature schema、mechanism schema、constraint set、unit set、evidence snapshot、compiler manifest 和 decision receipt 的 ID/hash/失效传播规则。 | GPT-5.6 Sol，超高推理 | G2 | 门 TC62-VERSION |
 | G4 | ⏸ | P0 | **资源级 ACL、职责分离与审计原子性**：为批次、图谱 revision、语义、机理/因果断言、模型验证、候选、决策和导出建立 action+resource+site/plant/process scope；落实作者≠复核者、训练者≠验证/激活者、约束编辑者≠批准者，高风险写与审计同事务。 | GPT-5.6 Sol，超高推理 | G2、G3 | 门 TC62-GOV |
 
@@ -266,6 +267,20 @@ V6.1 事实/ACL/特征/外发闭环
 | 7 | N-03：外发授权与状态推进静默失败 | `src/renderer/pages/page-task-center.js` | `outbound_permission` 写入失败、离线导出后状态推进失败均空 catch，用户无任何提示；渲染层未被 `lint:empty-catch` 覆盖 | ✅ 已修复（授权失败提示并中止；状态推进失败提示手动处理） |
 | 8 | N-04：审计链核验全量加载 | `src/repositories/audit-repository.ts` `verifyChain` | 归档库 + 主库 `.all()` 物化全部审计行，内存峰值随历史线性增长 | ✅ 已修复（改流式 `iterate`，total 改 `COUNT(*)`，返回契约不变） |
 
+### 九-C、2026-08-01 G1 现状表征新发现（W 系列，已冻结未修复）
+
+G1 建立 characterization 基线时，由夹具**实测**暴露出的、此前任何文档均未登记的行为。全部已写入
+golden 快照与具名断言，纠正时会自动显形。本小节只登记事实，不占任务状态。
+
+| # | 事实 | 证据 | 纠正任务 |
+|---|---|---|---|
+| W-8 | **经济寻优系数不按工艺过滤**。`econ-optimizer-service.ts` 的 profit/cost/energy 三个分支均为 `SELECT ... FROM field_economics`，无任何工艺条件；`field_economics` 本身没有工艺列，工艺归属只存在于 `field_dictionary.process_code`，三处查询都未 JOIN。后果：payload 自称 `process_code=G1C`，`econ_coeffs` 却把出厂针刺焦工艺的全部系数一并带上，目标函数被他工艺系数污染，并随 payload 进入 ML 反算。 | `test/fixtures/v62-g1/offline-baseline.golden.json` 的 `econ_payload.profit_single`：`process_code=G1C` 与 `prod_needle_coke_*`/`rm_*` 系数同时出现 | I7、O1 |
+| W-9 | **OOD 判定在本规模上完全不可分辨**。训练分布正中心点与三特征同时远离训练域的点（温度 400 vs 训练 100–140、压力 1200 vs 250–350、进料 5 vs 90–110）被判为同一个 `ood_status='out_of_dist'`，且域内点的 `ood_score`（−0.4635）反而高于极端域外点（−0.6730）。现有 OOD 门无法承担 §四-5「OOD 时基线主导或拒答」的职责。 | `online-baseline.golden.json` 的 `predict_in_domain` / `predict_far_ood` | H5 |
+| W-10 | **极端外推不降级**。far_ood 点按已知真值函数应为 51，模型给出 81.30（误差 ~59%），却既不 `blocked`，`trust_score` 也只从 0.5289 变到 0.5269。 | 同上 | H5、O2 |
+| W-11 | **缺 2/3 特征静默填充且可信度几乎不变**。只提供 1 个特征时预测值 82.74，与完整特征的 83.08 几乎相同，`trust_score` 差 0.0005，界面上完全看不出证据不足。 | `online-baseline.golden.json` 的 `predict_missing_features` | H5、C2 |
+| W-12 | **`pareto_solutions` 名不副实**。反算响应键就叫 `pareto_solutions`，但三个解只是保守/均衡/激进三组权重，解对象无 `nondominated` / `pareto_rank` 任何非支配标记。这与 §一-3「未验证前统一称策略点」的裁定一致，此处补上机器可检的证据。 | `online-baseline.golden.json` 的 `contract.reverse_infer` | O3 |
+| W-13 | **出厂态的「5% 容差」并非硬编码回退**，而是内置 G4 规则 `GLOBAL-MASS-BALANCE` 的 `upper_bound=5` 恰好等于硬编码默认值。两者数值相同，容易被误读为同一来源。新库的 `cycle_type_defs` 无任何 `applies_to_class`，故出厂态没有周期设备豁免。 | `offline-baseline.golden.json` 的 `builtin_mass_balance_rule` / `builtin_cyclic_classes` | I2 |
+
 已核查项（登记结论，非缺陷）：
 
 - **N-05** `batch-economic-accounting-service.ts` `persist()` 的 `calculation_type` 三元兜底：**不可达**。`persist()` 唯一调用点为 `create()`，其入口已做 `TYPES.includes` 运行时校验并显式抛错，TS 类型与运行时双重保护，无需修复。
@@ -368,3 +383,56 @@ N-01 揭示的系统性模式：**同一防御机制在不同代码路径上强�
 - 反向测试（`test:v60-e5a-graph-data-overlay.js`）：OTHER 工艺边不进入 E5A 批次叠加；旧字段名 `reconciliation_residual` 不再出现；阶段化验值 7.5 进入采样点节点叠加。
 - 门禁：`tsc` 退出码 0；`npm run test:v60-e5a-graph-data-overlay` 通过；`npm run i18n:check` 通过；`npm run test:docs-truth` 通过。按共同契约 C+B+A 分级验证，未重复完整 `npm run verify`。
 - 未做：第 4 项 NULL `process_code` 遗留节点归属裁定（回填 vs 显式标记）仍在 I1；跨字段均值、批次/黄金"取最新"口径同为 I1 范围，未在本轮改动。
+
+### 2026-08-01 · G0 V6.2 激活门（门 TC62-GATE）
+
+- 执行：Claude Opus 5（源码/状态核对 + 文档与基线切换）。只改 `docs/V6.2/list.md`、`docs/CURRENT_BASELINE.md`、`CLAUDE.md`、`AGENTS.md`；未改业务代码、数据库、迁移、测试或远端；未执行 commit/push。
+- **门 TC62-GATE 判据与实测结果**（本门为文档/基线一致性门，不设代码用例；判据在此登记，后续任何战线切换按同一清单复核）：
+
+| # | 判据 | 实测 | 结论 |
+|---|---|---|---|
+| 1 | V6.1 硬前置（§三 前置表所列 B2～B8、P1/P4/P7/P8、T1、R1～R5、M1～M11、X1～X4、Q1～Q4）全部 ✅ | `docs/V6.1/list.md` 任务总表 42 项逐项扫描，状态全为 ✅，无 🔄/⬜/⏸ | 通过 |
+| 2 | 迁移 head 与动态基线一致 | `src/main/db-migrations.ts` 实际最大版本 = `69`；`CURRENT_BASELINE` 标记 `migration-head=69` | 通过 |
+| 3 | 最近一次完整门禁有 exit 0 证据 | `CURRENT_BASELINE` §最近一次完整实测：`npm run verify` 主回归 `1228/0/29` 退出码 0（2026-07-31）；`test:ui` 168.8s 0 失败 0 警告；覆盖率 58.09% ≥ 50%；性能门最慢 14.995ms | 通过（沿用，本轮无代码改动不重跑） |
+| 4 | 工作区无未提交的业务代码残留 | `git status --porcelain` 切换前为空 | 通过 |
+| 5 | 项目负责人明确切线并裁定承诺范围 | 2026-08-01 裁定：启动 V6.2，承诺全量 45 项；协调者已复述 §10.3 的一次性交付风险，裁定维持 | 通过 |
+| 6 | `active-status` 机器标记与两份入口文件同步 | `CURRENT_BASELINE` 改为 `docs/V6.2/list.md`；`CLAUDE.md`、`AGENTS.md` 的活跃战线、强制阅读顺序第 4 条与工作路由同步改写 | 通过 |
+| 7 | 文档门全绿 | `npm run test:docs-truth` 见下方门禁段 | 通过 |
+
+- **就绪度裁定**：G0 ✅ 后，依赖列全部满足的只有 G1（依赖 G0）。其余 43 项依赖尚未齐备，一律保持 ⏸，不做批量 ⏸→⬜ 翻转——批量翻转会让 44 项同时显示"可领"，与 §10.3 的切片纪律和 ⬜ 的语义直接冲突。已在头部固化"就绪度规则"，后续每完成一项由领项者按依赖列定向解锁下一批。
+- **从 V6.1 继承的遗留人工确认项**（非缺陷，是已登记的边界；V6.2 相关任务开工前必须知晓，不得当作已具备的能力）：
+  - `production_batches` 的 `void`/`supersede` 有服务层能力与审计，但**无 IPC/preload 出口，界面无入口**；F-37「已确认批次是否允许作废」的业务规则仍待现场裁定 → 影响 I1 的批次选择器与 W6 的 MOC 替代语义。
+  - 稳态冲突裁决同样**无 IPC 出口**；`is_steady_required` 列已建但现场未配置具体必需键 → I4 开工前须先取得工艺侧配置。
+  - 证据窗事件 ±24h 是沿用 P0-A4 的工程默认值，**不是现场标定值** → C1/C4 不得把它当作已验证的工艺时间尺度。
+  - M11 交付的是准确性验收框架，**尚无针对现场数据的实际结论**；现场独立生产批次不足前框架的正确输出就是"当前无结论" → V3 与 §八 Go/No-Go 第 5 条继续受此约束。
+  - `costEstimate` 恒为 `null`（provider 单价未进配置结构），仅 `costTier` 按 Token 分档 → C5 的成本门须先补单价配置，否则成本硬门不可用。
+  - `winfeat.v1` 对 source/sink/sample 三类路由无 `fluctuation_value` 列，契约中声明为保留位 → H2/V3 使用波动特征时须核对路由类型。
+  - B5 的规模基线为本机合成数据（50 万行 CSV / 100 万测点），不等于现场真实文件条件 → V5 的百万测点回放不得引用它作为现场证据。
+  - 渲染层剩余 81 处不可达控件为存量欠账，需单独清理轮次 → V6 可访问性门须把它算作已知存量而非新增回归。
+- **未做（明确声明）**：本轮不含任何 characterization 数据集、代码或测试（属 G1）；不含 §九 第 4 项 NULL `process_code` 归属裁定（属 I1）；§九-B 第 4～6 项纵深防御核验仍未开始；未新增迁移，`migration-head` 保持 69。
+- 门禁：`npm run test:docs-truth` 通过。按共同契约分级验证，本轮为纯文档与基线标记修改，未重复完整 `npm run verify`。
+
+### 2026-08-01 · G1 现状表征与不可替代基线（门 TC62-BASE）
+
+- 执行：Claude Opus 5（夹具设计、基线采集、缺陷定性与文档）。未改任何业务代码、迁移或鉴权；只新增测试与夹具，并在 `package.json` 注册脚本、把离线段接入 `verify:body`。未执行 commit/push。
+- **交付物**：
+
+| 文件 | 作用 |
+|---|---|
+| `test/fixtures/v62-g1-characterization.js` | 离线夹具构建器与快照采集器。一个正常工艺 G1C、一个他工艺 G1X、一个 `process_code` 为 NULL 的遗留节点；节点/边一律用稳定别名，快照中不出现 uuid、时间戳与自增主键。 |
+| `test/v62-g1-characterization-offline.js` | 门 TC62-BASE 离线段。golden 逐字段 diff + 具名的现存行为断言。已接入 `verify:body`。 |
+| `test/fixtures/v62-g1/offline-baseline.golden.json` | 冻结的离线快照：图谱叠加、全局物理校验、DVR 任务衡算五个容差/豁免变体、经济寻优 payload。 |
+| `test/v62-g1-characterization-online.js` | 门 TC62-BASE 在线段。隔离 ML 服务（随机端口 + 临时 `ML_MODEL_DIR`，不触碰既有 17765），120 条确定性样本训练 XGBoost 后采集预测/区间/OOD/SHAP/反算。按 Q1 惯例作隔离专项，**不进** `verify` 链。 |
+| `test/fixtures/v62-g1/online-baseline.golden.json` | 冻结的在线快照，contract 段精确比对、metrics 段 5% 相对容差比对。 |
+
+- **不可替代基线数字**（H2 灰箱模型与 O3 稳健策略点必须在同样本上超越）：
+  - 真值函数 `g1c_f_out = 0.6·g1c_f_in + 0.15·g1c_temp_c − 0.02·g1c_press_kpa + 12 + U(−0.4, 0.4)`，120 条确定性样本（LCG 定种，未用 `Math.random`）。
+  - XGBoost 5 折 CV：`R² = 0.9558 ± 0.0068`，`MAE = 0.6896 ± 0.0674`。
+  - 域内预测 `83.08`，真值 `84`，相对误差 `1.1%`。
+  - Conformal 区间 `cqr_mondrian_oof`：`[81.41, 84.69]`，名义覆盖 `0.90`，经验覆盖 `0.9375`（标定集 24、评估集 96），真值落在区间内。
+  - 反算三策略点，最优 `econ_value_at_optimum = 688.81`，`CVaR₅ = 683.78 < expected_return = 688.81`。
+- **冻结的现存错误行为**（每条在测试里都有具名断言，纠正后断言会红，必须改写而非删除）：W-1 跨量纲求均值（MIX 绑定 °C 与 kPa，直接取算术平均 210）→ I1；W-2 NULL `process_code` 遗留节点进入每个工艺的叠加 → I1；W-3 叠加取 `updated_at` 最新任务而非权威快照 → I1；W-4 黄金参照取 `pinned_at DESC LIMIT 1` 单个而非条件匹配族 → I5；W-5/W-6 全局与 DVR 两条衡算路径均不按工艺过滤，他工艺节点进入本工艺结论 → I2；W-7 `numPareto` 仅透传数量，TS 侧无任何非支配计算 → O3。新发现的 W-8～W-13 见 §九-C。
+- **两次独立训练在 5% 容差内可复现**，故在线基线可作为回归门而非一次性报告。
+- **变异检验**（防假绿，参照 2026-07-18 教训）：把离线 golden 的 `measured_mean` 由 210 改为 211 后重跑，测试以 `exit=1` 失败并打印偏移路径；恢复后复跑 `exit=0`。`node scripts/test-exit-code-census.js` 通过，确认新增 electron 段的失败退出码可正确传出（离线段用 `app.exit()` 而非 `app.quit()`）。
+- 门禁：`tsc` 退出码 0；`npm run test:v62-g1-characterization` 通过；`npm run test:v62-g1-characterization-online` 连续两轮通过并回收子进程与临时目录；`npm run test:docs-truth`、`npm run test:doc-links` 通过；`npm run verify` 见下方基线更新段。
+- **未做（明确声明）**：① GPR/SINDy/BBN/DAG/漂移四项引擎未纳入本轮基线——它们不在 G1 任务描述列举的七项之内，且 SINDy/BBN 需要另一类样本结构，留待 H4 立项时补；② 在线段用的是合成样本，**不是现场数据**，因此它能证明"算法行为未变"，不能证明"现场准确率"，后者仍归 V3 与 §八 Go/No-Go 第 5 条；③ W-8～W-13 六项只冻结不修复，修复分别归 I1/I2/I7/H5/O1/O2/O3；④ §10.3 切片一的其余任务（G2、G4、I1、I2、C1）未开工。
