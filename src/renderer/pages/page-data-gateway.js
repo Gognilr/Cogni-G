@@ -171,7 +171,7 @@ async function renderDataGateway() {
 function _dgTabBtn(key, label) {
   var active = _dgActiveTab === key;
   // 与保密与审计中心一致：复用 .audit-tab / .active 样式（高亮 = var(--accent) 下划线 + 文字色）
-  return '<div class="audit-tab' + (active ? ' active' : '') + '" ' + gwAction('dg.switchTab', key) + '>' +
+  return '<div class="audit-tab' + (active ? ' active' : '') + '" tabindex="0" role="tab" ' + gwAction('dg.switchTab', key) + '>' +
     escapeHtml(label) + '</div>';
 }
 
@@ -1909,7 +1909,7 @@ function _dgRenderViolationResults() {
     var hasHard = rep.segments.some(function (s) { return s.type === 'hard'; });
     var badgeColor = hasHard ? 'var(--error-color,var(--color-legacy-ef4444))' : 'var(--warning-color,var(--color-legacy-f59e0b))';
     var badge = hasHard ? t('硬越限') : t('软越限');
-    return '<tr style="cursor:pointer" ' + gwAction('dg.vioShowDetail', rep.field_code) + '>' +
+    return '<tr style="cursor:pointer" tabindex="0" role="button" ' + gwAction('dg.vioShowDetail', rep.field_code) + '>' +
       '<td>' + escapeHtml(rep.field_name || rep.field_code) + '<br>' +
         '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(rep.field_code) + '</span></td>' +
       '<td><span class="gw-tag" style="background:' + badgeColor + ';color:var(--color-legacy-fff)">' + escapeHtml(badge) + '</span></td>' +
@@ -2473,7 +2473,7 @@ function _labTemplateListHtml() {
     var tpl = _labTemplates[i];
     var active = _labSelectedTemplateId === tpl.template_id;
     rows +=
-      '<div ' + gwAction('dg.labSelectTemplate', tpl.template_id) + ' style="padding:9px 10px;border-radius:6px;cursor:pointer;margin-bottom:6px;transition:background .12s;' +
+      '<div tabindex="0" role="button" ' + gwAction('dg.labSelectTemplate', tpl.template_id) + ' style="padding:9px 10px;border-radius:6px;cursor:pointer;margin-bottom:6px;transition:background .12s;' +
         'background:' + (active ? 'var(--bg-active,var(--bg-secondary))' : 'transparent') + ';' +
         'border:1px solid ' + (active ? 'var(--accent-color,var(--border))' : 'var(--border)') + '">' +
         '<div style="font-size:calc(12px*var(--font-scale));font-weight:' + (active ? '600' : '500') + ';color:var(--text-primary)">' + escapeHtml(tpl.template_name) + '</div>' +

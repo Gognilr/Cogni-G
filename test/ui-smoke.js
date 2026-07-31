@@ -626,6 +626,109 @@ async function sweep(win, lang) {
   }
 }
 
+/**
+ * V6.1 Q2 · 键盘、响应式、字号与主题的**真实 DOM 验收**（含 X4 并入的画布项）。
+ *
+ * 这些都不是源码正则能证明的事：
+ *  · 补了 tabindex 不等于按 Enter 有反应（委托层只听 click，div 上的 Enter 不合成 click）；
+ *  · 窄窗与放大字号下的横向溢出只有在真实布局里才会出现；
+ *  · 暗色主题"切了"不等于"能看"——背景与文字同时变或都不变，都会得到看不见的界面。
+ */
+async function runQ2AccessibilityChecks(win) {
+  // ① 键盘：Q2 命名界面的控件必须可聚焦，且 Enter 真能触发动作。
+  currentLabel = 'q2-keyboard';
+  try {
+    const r = await win.evaluate(() => {
+      const probe = document.createElement('div');
+      probe.setAttribute('tabindex', '0');
+      probe.setAttribute('data-action', '__q2_probe__');
+      probe.textContent = 'probe';
+      document.body.appendChild(probe);
+      let fired = 0;
+      window.gwRegisterActions({ __q2_probe__: () => { fired++; } });
+      probe.focus();
+      const focused = document.activeElement === probe;
+      probe.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      probe.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      // 原生 button 不得被重复触发（浏览器自身会合成 click）
+      const btn = document.createElement('button');
+      btn.setAttribute('data-action', '__q2_probe__');
+      document.body.appendChild(btn);
+      const beforeBtn = fired;
+      btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      const btnExtra = fired - beforeBtn;
+      probe.remove(); btn.remove();
+      delete window._gwActionRegistry.__q2_probe__;
+      return { focused, fired, btnExtra };
+    });
+    if (!r.focused) await fail(win, 'q2-keyboard-focus', 'tabindex 元素无法获得焦点');
+    if (r.fired !== 2) {
+      await fail(win, 'q2-keyboard-activate',
+        `Enter/Space 未能触发 data-action（触发 ${r.fired} 次，应为 2）——补了 tabindex 却按不动，比够不到更像程序卡死`);
+    }
+    if (r.btnExtra !== 0) {
+      await fail(win, 'q2-keyboard-double',
+        `原生 button 上被重复合成点击 ${r.btnExtra} 次——浏览器已合成 click，再补一次等于双击提交`);
+    }
+    if (r.focused && r.fired === 2 && r.btnExtra === 0) logOk('Q2 键盘：可聚焦 + Enter/Space 可触发 + 原生控件不重复触发');
+  } catch (e) {
+    await fail(win, 'q2-keyboard', `键盘可达性检查异常：${String(e.message || e)}`);
+  }
+
+  // ② 响应式 + 字号：窄窗与大字号下不得出现横向溢出。
+  currentLabel = 'q2-responsive';
+  const sizes = [[1280, 800, 'normal'], [1024, 700, 'normal'], [1024, 700, 'large']];
+  for (const [w, h, fontSize] of sizes) {
+    try {
+      await win.setViewportSize({ width: w, height: h });
+      await win.evaluate((fs) => document.body.setAttribute('data-font-size', fs), fontSize);
+      await win.waitForTimeout(250);
+      const overflow = await win.evaluate(() => {
+        const de = document.documentElement;
+        return { scrollW: de.scrollWidth, clientW: de.clientWidth };
+      });
+      // 容 2px：滚动条与亚像素取整的正常误差。
+      if (overflow.scrollW > overflow.clientW + 2) {
+        await fail(win, 'q2-h-overflow',
+          `${w}x${h} / 字号 ${fontSize} 下出现横向溢出（scrollWidth ${overflow.scrollW} > clientWidth ${overflow.clientW}）`);
+      } else {
+        logOk(`Q2 响应式：${w}x${h} / 字号 ${fontSize} 无横向溢出`);
+      }
+    } catch (e) {
+      await fail(win, 'q2-responsive', `${w}x${h}/${fontSize} 布局检查异常：${String(e.message || e)}`);
+    }
+  }
+  await win.evaluate(() => document.body.setAttribute('data-font-size', 'normal'));
+  await win.setViewportSize({ width: 1280, height: 800 }).catch(() => {});
+
+  // ③ 主题：切暗色后背景必须真的变，且文字与背景不得同色（同色=看不见的界面）。
+  currentLabel = 'q2-theme';
+  try {
+    // ⚠ 不得用 eval 把函数字符串送进页面：CSP 是 script-src 'self' 且无 unsafe-eval
+    //   （P1-4 加固的成果），页面内 eval 会被直接拒绝。整个函数体内联传入即可。
+    const light = await win.evaluate(async () => {
+      await window.setTheme('light');
+      const cs = getComputedStyle(document.body);
+      return { bg: cs.backgroundColor, fg: cs.color };
+    });
+    const dark = await win.evaluate(async () => {
+      await window.setTheme('dark');
+      const cs = getComputedStyle(document.body);
+      return { bg: cs.backgroundColor, fg: cs.color };
+    });
+    if (light.bg === dark.bg) {
+      await fail(win, 'q2-theme-noop', `切换主题后背景色未变（${light.bg}）——主题开关是摆设`);
+    } else if (dark.bg === dark.fg || light.bg === light.fg) {
+      await fail(win, 'q2-theme-contrast', `主题下文字与背景同色（暗 ${dark.fg}/${dark.bg}，亮 ${light.fg}/${light.bg}）`);
+    } else {
+      logOk(`Q2 主题：亮 ${light.bg} / 暗 ${dark.bg} 均可读`);
+    }
+    await win.evaluate(() => window.setTheme('light'));
+  } catch (e) {
+    await fail(win, 'q2-theme', `主题检查异常：${String(e.message || e)}`);
+  }
+}
+
 async function main() {
   const t0 = Date.now();
   const userData = path.join(os.tmpdir(), 'gzt_smoke_' + Date.now());
@@ -726,6 +829,8 @@ async function main() {
   } catch (e) {
     await fail(win, 'v59-training-visibility', `培训入口角色/沙箱组合错误：${String(e.message || e)}`);
   }
+
+  await runQ2AccessibilityChecks(win);
 
   // ── 中文遍历 ──
   await sweep(win, 'zh');

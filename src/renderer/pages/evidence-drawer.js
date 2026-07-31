@@ -340,7 +340,7 @@
     opts = opts || {};
     if (!opts.entityType || opts.entityId == null || opts.entityId === '') return '';
     var label = opts.label || _t('来源');
-    return '<span class="gw-badge" ' +
+    return '<span class="gw-badge" tabindex="0" role="button" ' +
       gwAction('evidence.open', opts.entityType, String(opts.entityId), opts.fieldCode || '', opts.fieldName || '') +
       ' style="cursor:pointer;display:inline-flex;align-items:center;gap:3px" title="' + _esc(_t('查看数据来源与血缘')) + '">' +
       _icon('link', { size: 10 }) + _esc(label) +

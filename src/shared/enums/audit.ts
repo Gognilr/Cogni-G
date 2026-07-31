@@ -31,6 +31,20 @@ export enum AuditActionCode {
   DATABASE_BACKUP_RESTORED = 'DATABASE_BACKUP_RESTORED',
   /** V6.1 M7：人工裁决同键异值观测冲突（改写测量事实，必须留痕）。 */
   OBSERVATION_CONFLICT_RESOLVED = 'OBSERVATION_CONFLICT_RESOLVED',
+  /** V6.1 M6：训练候选冻结（数据集快照 + sha256 定版，此后不可原地改）。 */
+  TRAINING_CANDIDATE_FROZEN = 'TRAINING_CANDIDATE_FROZEN',
+  /** V6.1 M6：训练运行开始（准入通过、候选已原子消费、收据已建）。 */
+  TRAINING_RUN_STARTED = 'TRAINING_RUN_STARTED',
+  /** V6.1 M6：训练运行结束（成功/失败，写回收据状态与指标）。 */
+  TRAINING_RUN_FINISHED = 'TRAINING_RUN_FINISHED',
+  /** V6.1 M6：训练准入阻断（C/D/未评估、未批准 B 级或数据集哈希漂移）。 */
+  TRAINING_RUN_BLOCKED = 'TRAINING_RUN_BLOCKED',
+  /** V6.1 R5：生产批次作废（仅在无下游消费时可用）。 */
+  PRODUCTION_BATCH_VOIDED = 'PRODUCTION_BATCH_VOIDED',
+  /** V6.1 R5：生产批次被后继批次取代（历史证据仍指向原批次）。 */
+  PRODUCTION_BATCH_SUPERSEDED = 'PRODUCTION_BATCH_SUPERSEDED',
+  /** V6.1 R5：批次交付报告生成（快照定版 + 内容哈希）。 */
+  BATCH_DELIVERY_REPORT_GENERATED = 'BATCH_DELIVERY_REPORT_GENERATED',
 }
 
 export enum DesensitizationStrategyType {

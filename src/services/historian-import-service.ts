@@ -59,6 +59,11 @@ import {
   AutomaticMappingError,
 } from './automatic-mapping-decision-service';
 import { ingestObservations } from './observation-ingestion-service';
+import { openGatedTrainingRun, finishTrainingRun, assessableEntitiesForFeatureKeys } from './formal-training-run-service';
+import {
+  linkSteadyWindowToProductionBatch,
+  type SteadyWindowLinkResult,
+} from './steady-window-batch-link-service';
 import { assessQuality, loadFieldMeta, persistAssessment } from './data-quality-gate-service';
 import type { AutomaticMappingPlan } from '../shared/types/automatic-mapping';
 // V6.1 B8：正式导入路径的映射版本冻结（接线；服务本身不在本文件重写）
@@ -454,6 +459,37 @@ function linregStats(points: { tMs: number; v: number }[]): FieldWindowStats {
 }
 
 // ── 服务 ─────────────────────────────────────────────────────────────────────
+
+/** Q3：一次确认里"稳态窗 → 生产批次"链接的分类计数与待办明细。 */
+export interface SteadyLinkSummary {
+  linked: number;
+  already_linked: number;
+  /** 同时落在多个生产批次生产周期内 → 拒绝自动归属（不是 0 个，而是不能选）。 */
+  ambiguous: number;
+  /** 没有任何生产周期完整包含该窗 → 该窗暂不属于任何生产批次。 */
+  unmatched: number;
+  /** 已链接窗的批次去重清单（供调用方直接展示"这次确认关联了哪些生产批次"）。 */
+  production_batch_ids: string[];
+  /** 歧义窗明细：window_id → 候选批次，供操作员消歧。 */
+  ambiguous_windows: Array<{ window_id: number; candidate_batch_ids: string[] }>;
+}
+
+export function summarizeSteadyLinks(results: readonly SteadyWindowLinkResult[]): SteadyLinkSummary {
+  const batches = new Set<string>();
+  const ambiguousWindows: Array<{ window_id: number; candidate_batch_ids: string[] }> = [];
+  let linked = 0, already = 0, ambiguous = 0, unmatched = 0;
+  for (const r of results) {
+    if (r.status === 'LINKED') { linked++; if (r.productionBatchId) batches.add(r.productionBatchId); }
+    else if (r.status === 'ALREADY_LINKED') { already++; if (r.productionBatchId) batches.add(r.productionBatchId); }
+    else if (r.status === 'AMBIGUOUS') { ambiguous++; ambiguousWindows.push({ window_id: r.windowId, candidate_batch_ids: r.candidateBatchIds }); }
+    else unmatched++;
+  }
+  return {
+    linked, already_linked: already, ambiguous, unmatched,
+    production_batch_ids: [...batches].sort(),
+    ambiguous_windows: ambiguousWindows,
+  };
+}
 
 export class HistorianImportService {
   constructor(
@@ -1586,7 +1622,12 @@ export class HistorianImportService {
     windowIds: number[],
     mode: 'ml_pool' | 'task',
     extra?: { labels?: Record<number, Record<string, number>>; operatorName?: string; operatorUserId?: number | null }
-  ): Promise<{ confirmed: number; taskIds?: number[]; mlTotal?: number; warning?: string; warning_item?: ServiceMessageItem }> {
+  ): Promise<{
+    confirmed: number; taskIds?: number[]; mlTotal?: number;
+    warning?: string; warning_item?: ServiceMessageItem;
+    /** Q3：稳态窗 → 生产批次链接结果汇总（歧义/无匹配都是操作员待办，不是静默丢弃）。 */
+    batch_link?: SteadyLinkSummary;
+  }> {
     if (!Array.isArray(windowIds) || windowIds.length === 0) throw new Error('未选择任何稳态窗');
     const db = getDatabase();
     const windows = windowIds
@@ -1629,22 +1670,58 @@ export class HistorianImportService {
         }
       }
       // 逐工艺写入对应模型池；任一桶失败即抛错（不落 confirmed，可重试）
+      // V6.1 M6：入池即训练（Python /train 收样本并训练），因此必须过统一正式训练闸门——
+      // 冻结数据集 candidate → 质量准入 → 原子消费 → model_training_runs 收据，再调 ML。
       let mlTotal = 0;
       for (const [pc, subs] of byProcess) {
-        const res = await mlBridgeService.trainFromSamples(subs, pc);
+        const gate = openGatedTrainingRun(db, {
+          processCode: pc || 'needle_coke',
+          sourceKind: 'steady_window',
+          sourceReference: `steady_window:${windows.map(w => w.window_id).sort((a, b) => a - b).join(',')}`,
+          entities: assessableEntitiesForFeatureKeys(db, subs.flatMap(s => Object.keys(s))),
+          facts: {
+            sample_count: subs.length,
+            window_ids: windows.map(w => w.window_id).sort((a, b) => a - b),
+          },
+          createdBy: extra?.operatorName || '系统',
+          purpose: 'FORMAL',
+          trainingConfig: { entry: "confirmWindows('ml_pool')" },
+        });
+        let res;
+        try {
+          res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId);
+        } catch (e) {
+          finishTrainingRun(db, { runId: gate.run.runId, ok: false, actorName: extra?.operatorName || '系统',
+            failureReason: e instanceof Error ? e.message : String(e) });
+          throw e;
+        }
+        finishTrainingRun(db, {
+          runId: gate.run.runId, ok: !!res.ok, actorName: extra?.operatorName || '系统',
+          metrics: { added: res.added ?? null, total: res.total ?? null },
+          failureReason: res.ok ? null : (res.error || 'ML 数据池写入失败'),
+        });
         if (!res.ok) throw new Error(`ML 数据池写入失败${pc ? `（工艺 ${pc}）` : ''}: ${res.error || '未知错误'}（请确认 ML 服务在线）`);
         mlTotal = res.total ?? mlTotal;
       }
-      // ML 写入成功后才落 confirmed 标记
+      // ML 写入成功后才落 confirmed 标记。
+      // Q3：确认与"稳态窗 → 生产批次"链接必须同事务——链接是化验配对、六步状态、
+      // 批次质量摘要和就绪度四条下游链的唯一依据，确认成功而链接丢失会让它们全部静默恒空。
+      const links: SteadyWindowLinkResult[] = [];
       db.transaction(() => {
         for (const w of windows) {
           db.prepare("UPDATE steady_state_windows SET status = 'confirmed' WHERE window_id = ?").run(w.window_id);
+          links.push(linkSteadyWindowToProductionBatch(db, w.window_id));
         }
       })();
-      const warningTpl = '这些稳态窗未包含任何产品质量标签（产品/中间产物字段），仅特征入池不会训练出预测目标。建议先在「化验时滞配对」补标签后再训练。';
-      const warning = anyLabel ? undefined : warningTpl;
-      const warning_item = anyLabel ? undefined : { tpl: warningTpl, params: {} };
-      return { confirmed: windows.length, mlTotal, warning, warning_item };
+      const batch_link = summarizeSteadyLinks(links);
+      // 归属歧义比"没有标签"更要紧：它意味着这些窗的训练样本无法证明批次隔离，
+      // 因此优先提示，且**不**自动选一个批次了事。
+      const ambiguousTpl = '有稳态窗同时落在多个生产批次的生产周期内，已拒绝自动归属。请先在「批次组装」把生产周期边界改准，否则这些窗无法用于按批次分组的训练。';
+      const noLabelTpl = '这些稳态窗未包含任何产品质量标签（产品/中间产物字段），仅特征入池不会训练出预测目标。建议先在「化验时滞配对」补标签后再训练。';
+      const warningTpl = batch_link.ambiguous > 0 ? ambiguousTpl : (anyLabel ? null : noLabelTpl);
+      const warning = warningTpl ?? undefined;
+      const warning_item = warningTpl ? { tpl: warningTpl, params: {} } : undefined;
+      return { confirmed: windows.length, mlTotal, warning, warning_item, batch_link };
     }
 
     // mode='task'
@@ -1652,6 +1729,7 @@ export class HistorianImportService {
     const { TaskType, TaskSource, ConfidentialityLevel } = require('../shared/enums') as typeof import('../shared/enums');
     const fp = this.fieldProcessMap(); // #13：窗字段所属工艺 → 落定生成任务的 process_code
     const taskIds: number[] = [];
+    const taskModeLinks: SteadyWindowLinkResult[] = [];
     for (const w of windows) {
       const { fields: stats } = parseWindowStats(w.stats_json); // A3s：同上，__meta 不得落成幻影测点
       const task = taskRepository.createTask({
@@ -1679,10 +1757,13 @@ export class HistorianImportService {
       }
       this.fillTaskFromWindowStats(task.id, stats, w);
       db.prepare("UPDATE steady_state_windows SET status = 'confirmed', task_id = ? WHERE window_id = ?").run(task.id, w.window_id);
+      // Q3：task 模式确认的窗同样要落批次链接，否则由稳态窗生成的任务在
+      // 六步状态和批次质量摘要里照样看不到它属于哪个生产批次。
+      taskModeLinks.push(linkSteadyWindowToProductionBatch(db, w.window_id));
       batchTraceService.ensureTaskBatchTrace(task.id);
       taskIds.push(task.id);
     }
-    return { confirmed: windows.length, taskIds };
+    return { confirmed: windows.length, taskIds, batch_link: summarizeSteadyLinks(taskModeLinks) };
   }
 
   // ════ P0-D3 多速率时滞对齐 ═══════════════════════════════════════════════════
@@ -1831,9 +1912,36 @@ export class HistorianImportService {
     let committed = 0, mlTotal: number | undefined;
     if (opts?.commit && commitRecords.length > 0) {
       // 逐工艺写对应模型池；任一桶失败即抛错（不记 label_pairings，事务后置保证可重试）
+      // V6.1 M6：配对样本入池同样是训练入口，必须过统一闸门（冻结→准入→消费→收据）。
       let total = 0;
       for (const [pc, subs] of commitByProcess) {
-        const res = await mlBridgeService.trainFromSamples(subs, pc);
+        const gate = openGatedTrainingRun(db, {
+          processCode: pc || 'needle_coke',
+          sourceKind: 'label_pairing',
+          sourceReference: `label_pairing:${commitRecords.map(r => `${r.field_code}@${r.sampled_at}`).sort().join(',')}`.slice(0, 512),
+          entities: assessableEntitiesForFeatureKeys(db, subs.flatMap(s => Object.keys(s))),
+          facts: {
+            sample_count: subs.length,
+            window_ids: [...new Set(commitRecords.map(r => r.window_id))].sort((a, b) => a - b),
+            label_field_codes: [...new Set(commitRecords.map(r => r.field_code))].sort(),
+          },
+          createdBy: '系统',
+          purpose: 'FORMAL',
+          trainingConfig: { entry: 'pairLabelsWithFeatures(commit)' },
+        });
+        let res;
+        try {
+          res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId);
+        } catch (e) {
+          finishTrainingRun(db, { runId: gate.run.runId, ok: false, actorName: '系统',
+            failureReason: e instanceof Error ? e.message : String(e) });
+          throw e;
+        }
+        finishTrainingRun(db, {
+          runId: gate.run.runId, ok: !!res.ok, actorName: '系统',
+          metrics: { added: res.added ?? null, total: res.total ?? null },
+          failureReason: res.ok ? null : (res.error || 'ML 数据池写入失败'),
+        });
         if (!res.ok) throw new Error(`ML 数据池写入失败${pc ? `（工艺 ${pc}）` : ''}: ${res.error || '未知错误'}（请确认 ML 服务在线）`);
         total = res.total ?? total;
       }

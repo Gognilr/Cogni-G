@@ -553,11 +553,19 @@ export function registerGraphHandlers(ctx: IpcContext): void {
       if (sizeMB > MAX_DXF_MB) {
         return ipcErr('DXF_TOO_LARGE', `DXF 文件过大（${sizeMB.toFixed(1)}MB，上限 ${MAX_DXF_MB}MB）。超大图纸会阻塞界面，请拆分或精简后再导入。`);
       }
-      const { parseDxf } = require('../../services/dxf-parser') as typeof import('../../services/dxf-parser');
+      // V6.1 X4：同步解析移出主线程。大小护栏保留（防内存），但"多大算卡"取决于
+      // 实体数而非字节数——3MB 含十万实体的图纸照样冻界面，20MB 的简单图纸并不卡。
+      const { dxfParseWorkerService, DxfParseError } = require('../dxf-parse-worker-service') as typeof import('../dxf-parse-worker-service');
       const crypto = require('crypto') as typeof import('crypto');
       const fileBytesBefore = fs.readFileSync(filePath);
       const expectedFileSha256 = crypto.createHash('sha256').update(fileBytesBefore).digest('hex');
-      const result = parseDxf(filePath);
+      let result;
+      try {
+        result = await dxfParseWorkerService.parse(filePath).promise;
+      } catch (parseError) {
+        const code = parseError instanceof DxfParseError ? parseError.code : 'DXF_PARSE_FAILED';
+        return ipcErr(code, (parseError as Error).message);
+      }
       const fileBytesAfter = fs.readFileSync(filePath);
       const actualFileSha256 = crypto.createHash('sha256').update(fileBytesAfter).digest('hex');
       if (actualFileSha256 !== expectedFileSha256) {

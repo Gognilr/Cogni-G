@@ -6,6 +6,7 @@ import fs from 'fs';
 import { spawn, spawnSync } from 'child_process';
 import { IpcContext } from '../ipc-context';
 import { WINDOW_FEATURE_SCHEMA_VERSION, WINDOW_FEATURE_SCHEMA_V1_HASH } from '../../shared/ml/window-feature-schema';
+import { openGatedTrainingRun, finishTrainingRun, isTrainingAdmissionBlocked, assessableEntitiesForFeatureKeys } from '../../services/formal-training-run-service';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { taskRepository } from '../../repositories/task-repository';
 import { cycleRepository } from '../../repositories/cycle-repository';
@@ -398,7 +399,10 @@ export function registerMlHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('ml:trainFromArchived', async (event, capabilityToken?: string, excludeTaskIds?: unknown) => {
+  // V6.1 M6：`purpose` 显式区分正式训练与研发/实验训练。缺省 FORMAL——
+  // 默认走研发会让准入门形同虚设，宁可让不合格数据被挡下并给出人语原因。
+  ipcMain.handle('ml:trainFromArchived', async (event, capabilityToken?: string, excludeTaskIds?: unknown, purpose?: unknown) => {
+    const trainingPurpose: 'FORMAL' | 'RESEARCH' = purpose === 'RESEARCH' ? 'RESEARCH' : 'FORMAL';
     // DR-10：IPC 窗口 ID 来源校验
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0, operator_name: '未知', detail_json: JSON.stringify({ op: 'ml:trainFromArchived', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
@@ -624,6 +628,10 @@ export function registerMlHandlers(ctx: IpcContext): void {
       sample_count: number;
       ok: boolean;
       snapshot_id?: string;
+      /** V6.1 M6：本次训练收据 ID（贯穿 ML 调用、审计与模型注册）。 */
+      training_run_id?: string;
+      purpose?: string;
+      admission_grade?: string;
       error?: string;
     }> = [];
     const actor = ctx.actor();
@@ -650,6 +658,35 @@ export function registerMlHandlers(ctx: IpcContext): void {
       } catch (e) {
         log.warn(`[ml:trainFromArchived] 工艺 ${pc} setSchema 失败，将回退默认 schema: ${e}`);
       }
+      // V6.1 M6：正式训练闸门——冻结数据集 candidate → 质量准入 → 原子消费 → 收据。
+      // 这条入口此前直接调 ML：不冻结、不过准入、不写 model_training_runs，
+      // 于是 model-registry-service 拿来发资格的"训练证据"在新数据上根本不存在。
+      let gate: { candidate: { candidateId: number }; run: { runId: number; trainingRunId: string; purpose: string; admission: { grade: string; decision: string } } } | null = null;
+      try {
+        gate = openGatedTrainingRun(getDatabase(), {
+          processCode: pc,
+          sourceKind: 'task_archive',
+          sourceReference: `task_archive:${groupBuilt.map(b => b.sample._task_id).filter(v => typeof v === 'number').sort((a, b2) => (a as number) - (b2 as number)).join(',')}`,
+          entities: assessableEntitiesForFeatureKeys(getDatabase(), [...featureColSet]),
+          facts: {
+            sample_count: groupSamples.length,
+            feature_cols: [...featureColSet].sort(),
+            label_cols: [...labelColSet].sort(),
+            task_ids: groupBuilt.map(b => b.sample._task_id).filter(v => typeof v === 'number').sort((a, b2) => (a as number) - (b2 as number)),
+          },
+          createdBy: actor.name,
+          actorUserId: actor.userId ?? null,
+          purpose: trainingPurpose,
+          trainingConfig: { validation: getConfiguredMlValidation(pc) ?? null, entry: 'ml:trainFromArchived' },
+        });
+      } catch (error) {
+        const message = isTrainingAdmissionBlocked(error)
+          ? `训练准入未通过：${(error as Error).message}`
+          : `训练准入检查失败：${error instanceof Error ? error.message : String(error)}`;
+        perProcess.push({ process_code: pc, sample_count: groupSamples.length, ok: false, error: message });
+        lastError = message;
+        continue;
+      }
       let recorded;
       try {
         const qualityVersions = Array.from(new Set(groupSamples.map(sample =>
@@ -671,6 +708,8 @@ export function registerMlHandlers(ctx: IpcContext): void {
         });
       } catch (error) {
         const message = `SQLite 训练快照写入失败：${error instanceof Error ? error.message : String(error)}`;
+        // 收据已开；快照失败也必须写回失败态并释放候选，否则该数据集因 UNIQUE 约束永久不可重训。
+        try { finishTrainingRun(getDatabase(), { runId: gate.run.runId, ok: false, failureReason: message, actorName: actor.name }); } catch { /* 写回失败不覆盖原始错误 */ }
         perProcess.push({ process_code: pc, sample_count: groupSamples.length, ok: false, error: message });
         lastError = message;
         continue;
@@ -678,13 +717,25 @@ export function registerMlHandlers(ctx: IpcContext): void {
       // Python data_pool.json 仅作为运行缓存：每次从 SQLite 有效快照重建完整工艺池，
       // 并 replace_pool，确保 stale/revoked 样本不会在 Python 进程中残留。
       const sqlitePool = rebuildMlPoolFromSqlite(pc);
-      const r = await mlBridgeService.trainFromSamples(sqlitePool, pc, undefined, true);
+      // M6：同一 training_run_id 贯穿 ML 调用与收据，Python 侧据此关联本次训练。
+      const r = await mlBridgeService.trainFromSamples(sqlitePool, pc, gate.run.trainingRunId, true);
       const ok = !!(r && typeof r === 'object' && (r as any).status !== 'error' && (r as any).ok !== false);
+      try {
+        finishTrainingRun(getDatabase(), {
+          runId: gate.run.runId, ok, actorName: actor.name,
+          metrics: { sample_count: sqlitePool.length, snapshot_id: recorded.snapshot_id },
+          validation: { mode: getConfiguredMlValidation(pc)?.mode ?? 'random_kfold' },
+          failureReason: ok ? null : ((r as any)?.error || '训练失败'),
+        });
+      } catch (e) { log.warn(`[M6] 训练收据写回失败（训练结果不受影响）: ${e}`); }
       perProcess.push({
         process_code: pc,
         sample_count: sqlitePool.length,
         ok,
         snapshot_id: recorded.snapshot_id,
+        training_run_id: gate.run.trainingRunId,
+        purpose: gate.run.purpose,
+        admission_grade: gate.run.admission.grade,
         error: ok ? undefined : ((r as any)?.error || '训练失败'),
       });
       if (ok) anyStarted = true; else lastError = (r as any)?.error || lastError;

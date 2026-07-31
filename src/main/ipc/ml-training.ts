@@ -11,6 +11,10 @@ import { getDatabase } from '../database';
 import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
+import fs from 'fs';
+import path from 'path';
+import { createHash } from 'crypto';
+import { openGatedTrainingRun, finishTrainingRun, isTrainingAdmissionBlocked } from '../../services/formal-training-run-service';
 
 export type MlValidationConfig = {
   mode?: 'random_kfold' | 'group_batch' | 'time_rolling';
@@ -76,7 +80,50 @@ export function buildMonotonicMap(featureCols: string[], labelCols: string[]): R
 export function registerMlTrainingHandlers(ctx: IpcContext): void {
   ipcMain.handle('ml:trainFromExcel', async (_event, filePath: string) => {
     ctx.assertSafeFilePath(filePath);
-    return mlBridgeService.trainFromExcel(filePath);
+    // V6.1 M6：外部 Excel 数据集没有经过 H1 质量评估（等级恒为"未评估"），按准入规则
+    // 不得用于正式训练。这里**明确按研发/实验训练开跑并如实告知**——而不是伪装成正式
+    // 训练，也不是直接拒绝把功能砍掉。研发收据永远停在 candidate 状态，
+    // model-registry-service 的 `status='validated'` 前置因此不成立，产不出可晋级模型。
+    const db = getDatabase();
+    const actor = ctx.actor();
+    const fileSha = (() => {
+      try { return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex'); }
+      catch { return `unreadable:${path.basename(filePath)}`; }
+    })();
+    let gate;
+    try {
+      gate = openGatedTrainingRun(db, {
+        processCode: 'needle_coke',
+        sourceKind: 'excel_dataset',
+        sourceReference: `excel:${fileSha}`,
+        // Excel 列在 TS 侧不可知（解析在 Python），实体清单如实为空 → 等级"未评估"。
+        entities: [],
+        facts: { file_sha256: fileSha, file_name: path.basename(filePath) },
+        createdBy: actor.name,
+        actorUserId: actor.userId ?? null,
+        purpose: 'RESEARCH',
+        trainingConfig: { entry: 'ml:trainFromExcel' },
+      });
+    } catch (error) {
+      const message = isTrainingAdmissionBlocked(error)
+        ? `训练准入未通过：${(error as Error).message}`
+        : `训练准入检查失败：${error instanceof Error ? error.message : String(error)}`;
+      return { ok: false, error: message };
+    }
+    const result = await mlBridgeService.trainFromExcel(filePath);
+    const ok = !!(result && result.ok !== false);
+    try {
+      finishTrainingRun(db, {
+        runId: gate.run.runId, ok, actorName: actor.name,
+        failureReason: ok ? null : (result?.error || 'Excel 训练失败'),
+      });
+    } catch { /* 收据写回失败不改变训练结果 */ }
+    return {
+      ...result,
+      training_run_id: gate.run.trainingRunId,
+      purpose: 'RESEARCH',
+      admission_note: 'Excel 外部数据集未经数据质量评估，本次为研发训练，不产出可晋级模型',
+    };
   });
 
   ipcMain.handle('ml:validateExcel', async (_event, filePath: string) => {

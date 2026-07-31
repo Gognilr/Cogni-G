@@ -1,0 +1,339 @@
+'use strict';
+
+/* V6.1 M6 · 统一正式训练准入专项（TC61-MLADMIT-001～010）。
+ *
+ * 被测缺陷（本轮读源码实测确认，非文档转述）：
+ *   - 四条训练入口里只有反馈闭环会建 `model_training_candidates`；任务归档训练
+ *     （ipc/ml.ts trainFromArchived）、Excel 训练、稳态窗入池、化验配对四条中的后三条
+ *     直接调 ML——不冻结数据集、不过 evaluateCandidateAdmission、不写收据。
+ *   - `model_training_runs` 在运行期**全仓无人写入**（只有 v42 迁移回填过），
+ *     而 model-registry-service 拿它当"训练证据"发模型资格：于是"有训练证据"
+ *     这件事在任何新训练上都不成立。
+ *
+ * 判别力设计（吸取 M7/Q1 教训）：
+ *   - 002/004/007 分别锁住准入门、原子消费、失败释放三条核心，任一改坏必红。
+ *   - 009/010 走**真实服务入口**（confirmWindows('ml_pool') / pairLabelsWithFeatures），
+ *     并用捕获桩证明"准入不过时 ML 一次都没被调用"——闸门在 ML 之前，不是之后补记。
+ *   - 质量评估行由夹具直接写入：等级是准入判定的**输入**（真值表），
+ *     H1 如何算出等级不属本专项范围。
+ */
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { app } = require('electron');
+
+app.whenReady().then(async () => {
+  const root = path.resolve(__dirname, '..');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v61-m6-'));
+  let database;
+  try {
+    app.setPath('userData', dir);
+    database = require(path.join(root, 'dist', 'main', 'database'));
+    database.initDatabase(path.join(dir, 'm6.db'));
+    const db = database.getDatabase();
+
+    const svc = require(path.join(root, 'dist', 'services', 'formal-training-run-service'));
+    const histSvc = require(path.join(root, 'dist', 'services', 'historian-import-service')).historianImportService;
+    const graphRepo = require(path.join(root, 'dist', 'repositories', 'graph-repository')).graphRepository;
+    const mlBridge = require(path.join(root, 'dist', 'services', 'ml-bridge-service')).mlBridgeService;
+    const { ingestObservations } = require(path.join(root, 'dist', 'services', 'observation-ingestion-service'));
+
+    const nowIso = new Date().toISOString();
+    let assessSeq = 0;
+    /** 写一条质量评估（等级是准入判定的输入真值）。 */
+    const setGrade = (fieldCode, grade) => {
+      db.prepare(`INSERT INTO data_quality_assessments
+        (id, entity_type, entity_id, grade, overall_score, gate_status, rule_version, assessed_at, assessed_by)
+        VALUES (?,?,?,?,?,?,?,?,?)`).run(
+        `m6-assess-${++assessSeq}`, 'field_series', fieldCode, grade, 0.9,
+        grade === 'D' ? 'blocked' : 'passed', 'H1-v1',
+        new Date(Date.now() + assessSeq * 1000).toISOString(), 'M6测试');
+    };
+
+    db.prepare("INSERT INTO process_defs(process_code, process_name) VALUES ('M6-PC','M6 准入工艺')").run();
+    for (const [code, name, cat] of [['M6_TEMP', 'M6温度', 'process'], ['M6_PRES', 'M6压力', 'process'], ['M6_SOFT', 'M6软化点', 'product']]) {
+      graphRepo.upsertField({ field_code: code, field_name: name, unit: 'u', field_category: cat });
+    }
+    db.prepare("UPDATE field_dictionary SET process_code='M6-PC' WHERE field_code LIKE 'M6\\_%' ESCAPE '\\'").run();
+
+    const freezeInput = (ref, entities, facts) => ({
+      processCode: 'M6-PC', sourceKind: 'task_archive', sourceReference: ref,
+      entities, facts, createdBy: 'M6测试',
+    });
+
+    // ── TC61-MLADMIT-001：冻结候选——规范化快照、哈希、复用不重复建版 ─────────
+    let candA;
+    {
+      const entities = [{ entityType: 'field_series', entityId: 'M6_TEMP' }];
+      candA = svc.freezeTrainingCandidate(db, freezeInput('task_archive:1,2', entities, { sample_count: 2 }));
+      assert.ok(candA.candidateId > 0, '001: 必须建出候选');
+      assert.strictEqual(candA.reused, false, '001: 首次冻结不是复用');
+      assert.strictEqual(candA.status, 'ready', '001: 新候选必须是 ready');
+      assert.strictEqual(candA.datasetSha256, svc.datasetSha256(candA.snapshotJson), '001: 哈希必须由快照算出');
+      // 同一数据集再冻结 → 复用同一行，不重复建版（UNIQUE(process_code, dataset_sha256)）。
+      const again = svc.freezeTrainingCandidate(db, freezeInput('task_archive:1,2', entities, { sample_count: 2 }));
+      assert.strictEqual(again.candidateId, candA.candidateId, '001: 同数据集必须复用既有候选');
+      assert.strictEqual(again.reused, true, '001: 复用标记必须如实');
+      const n = db.prepare('SELECT COUNT(*) c FROM model_training_candidates').get().c;
+      assert.strictEqual(n, 1, '001: 复用不得多建一行');
+      // 键序不同但内容相同 → 同一哈希（规范化生效）。
+      assert.strictEqual(
+        svc.canonicalizeDatasetSnapshot({ b: 1, a: { d: 2, c: 3 } }),
+        svc.canonicalizeDatasetSnapshot({ a: { c: 3, d: 2 }, b: 1 }),
+        '001: 规范化必须消除键序差异');
+      const audit = db.prepare("SELECT COUNT(*) c FROM audit_logs WHERE action_code='TRAINING_CANDIDATE_FROZEN'").get().c;
+      assert.strictEqual(audit, 1, '001: 冻结必须留痕一次（复用不重复留痕）');
+      // 实体归约：派生列还原基字段；标量键与**字典里不存在的键**一律丢弃。
+      // 后者是实测踩过的坑——训练样本混着 regime_index 这类分层元数据，
+      // 落成幻影测点后等级恒为未评估，会把所有正式训练永久挡死。
+      const reduced = svc.assessableEntitiesForFeatureKeys(db,
+        ['M6_TEMP', 'M6_TEMP__std', 'M6_PRES__rate', 'dq_flag_count', 'regime_index', '_sample_weight', 'NOT_IN_DICT']);
+      assert.deepStrictEqual(reduced.map(e => e.entityId), ['M6_PRES', 'M6_TEMP'],
+        '001: 只有字典里真实存在的基字段才是可评估实体（派生列还原、标量/元数据/未登记键丢弃）');
+      console.log('TC61-MLADMIT-001 通过：候选冻结/哈希/复用/留痕/实体归约');
+    }
+
+    // ── TC61-MLADMIT-002：未评估数据不得正式训练（核心闸门） ─────────────────
+    {
+      let thrown = null;
+      try { svc.startTrainingRun(db, { candidateId: candA.candidateId, purpose: 'FORMAL', actorName: 'M6测试' }); }
+      catch (e) { thrown = e; }
+      assert.ok(thrown, '002: 未评估数据的正式训练必须被阻断');
+      assert.strictEqual(thrown.code, 'TRAINING_ADMISSION_BLOCKED', `002: 必须是准入阻断（实际 ${thrown.code}）`);
+      assert.strictEqual(thrown.grade, 'UNASSESSED', '002: 等级必须如实为未评估，不猜 A 也不猜 D');
+      const cand = db.prepare('SELECT status FROM model_training_candidates WHERE id=?').get(candA.candidateId);
+      assert.strictEqual(cand.status, 'ready', '002: 阻断不得消费候选');
+      const runs = db.prepare('SELECT COUNT(*) c FROM model_training_runs').get().c;
+      assert.strictEqual(runs, 0, '002: 阻断不得留下训练收据');
+      const blockedAudit = db.prepare("SELECT COUNT(*) c FROM audit_logs WHERE action_code='TRAINING_RUN_BLOCKED'").get().c;
+      assert.strictEqual(blockedAudit, 1, '002: 阻断本身必须可审计（否则"谁试过拿脏数据训练"无据可查）');
+      console.log('TC61-MLADMIT-002 通过：未评估 → 正式训练阻断、不消费、无收据、有阻断审计');
+    }
+
+    // ── TC61-MLADMIT-003：A 级放行 → 消费 + 收据 + 同一 training_run_id ──────
+    let runA;
+    {
+      setGrade('M6_TEMP', 'A');
+      runA = svc.startTrainingRun(db, { candidateId: candA.candidateId, purpose: 'FORMAL', actorName: 'M6测试', actorUserId: 7 });
+      assert.strictEqual(runA.admission.grade, 'A', '003: 等级必须取自评估记录');
+      assert.strictEqual(runA.candidateConsumed, true, '003: 正式训练必须消费候选');
+      const cand = db.prepare('SELECT status FROM model_training_candidates WHERE id=?').get(candA.candidateId);
+      assert.strictEqual(cand.status, 'consumed', '003: 候选必须落 consumed');
+      const run = db.prepare('SELECT * FROM model_training_runs WHERE id=?').get(runA.runId);
+      assert.ok(run, '003: 必须写出训练收据');
+      assert.strictEqual(run.training_run_id, runA.trainingRunId, '003: 收据必须带贯穿全链的 run ID');
+      assert.strictEqual(run.status, 'candidate', '003: 刚开跑的收据不得直接是 validated');
+      assert.strictEqual(run.dataset_sha256, candA.datasetSha256, '003: 收据必须钉住数据集哈希');
+      assert.strictEqual(JSON.parse(run.training_config_json).purpose, 'FORMAL', '003: 收据必须记录训练性质');
+      const started = db.prepare("SELECT detail_json FROM audit_logs WHERE action_code='TRAINING_RUN_STARTED'").all();
+      assert.strictEqual(started.length, 1, '003: 开跑必须留痕');
+      assert.strictEqual(JSON.parse(started[0].detail_json).training_run_id, runA.trainingRunId, '003: 审计必须带同一 run ID');
+      console.log('TC61-MLADMIT-003 通过：A 级放行、候选消费、收据与审计同一 run ID');
+    }
+
+    // ── TC61-MLADMIT-004：原子消费——重复点击只可能成功一次 ──────────────────
+    {
+      let thrown = null;
+      try { svc.startTrainingRun(db, { candidateId: candA.candidateId, purpose: 'FORMAL', actorName: 'M6测试' }); }
+      catch (e) { thrown = e; }
+      assert.ok(thrown, '004: 已消费候选不得再次开跑');
+      assert.strictEqual(thrown.decision, 'CANDIDATE_NOT_READY', `004: 必须以状态前置拒绝（实际 ${thrown.decision}）`);
+      const runs = db.prepare('SELECT COUNT(*) c FROM model_training_runs').get().c;
+      assert.strictEqual(runs, 1, '004: 重复开跑不得多出收据（原子消费的意义）');
+      console.log('TC61-MLADMIT-004 通过：候选原子消费，重复提交只成功一次');
+    }
+
+    // ── TC61-MLADMIT-005：B/C/D 真值表与专家批准 ─────────────────────────────
+    {
+      const mk = (fc, grade, ref) => {
+        graphRepo.upsertField({ field_code: fc, field_name: fc, unit: 'u', field_category: 'process' });
+        db.prepare('UPDATE field_dictionary SET process_code=? WHERE field_code=?').run('M6-PC', fc);
+        setGrade(fc, grade);
+        return svc.freezeTrainingCandidate(db, freezeInput(ref, [{ entityType: 'field_series', entityId: fc }], { sample_count: 1 }));
+      };
+      const expectBlocked = (cand, decision, msg) => {
+        let thrown = null;
+        try { svc.startTrainingRun(db, { candidateId: cand.candidateId, purpose: 'FORMAL', actorName: 'M6测试' }); }
+        catch (e) { thrown = e; }
+        assert.ok(thrown && thrown.code === 'TRAINING_ADMISSION_BLOCKED', msg);
+        assert.strictEqual(thrown.decision, decision, `${msg}（决策应为 ${decision}，实际 ${thrown && thrown.decision}）`);
+      };
+      expectBlocked(mk('M6_D1', 'D', 'ref:D'), 'BLOCKED', '005: D 级必须全禁');
+      expectBlocked(mk('M6_C1', 'C', 'ref:C'), 'RESEARCH_ONLY', '005: C 级禁止正式训练');
+      const candB = mk('M6_B1', 'B', 'ref:B');
+      expectBlocked(candB, 'PENDING_APPROVAL', '005: 未批准的 B 级禁止正式训练');
+      // 专家批准后放行（批准走既有 H2 通道，M6 不另造审批表）。
+      const admission = require(path.join(root, 'dist', 'services', 'training-admission-service'));
+      admission.approveTrainingCandidateWithAudit(db, {
+        candidateId: candB.candidateId, approvedBy: 'M6专家', note: 'B 级数据经复核可用于正式训练',
+      });
+      const runB = svc.startTrainingRun(db, { candidateId: candB.candidateId, purpose: 'FORMAL', actorName: 'M6测试' });
+      assert.strictEqual(runB.admission.decision, 'ALLOWED', '005: 批准后的 B 级必须放行');
+      // C 级可走研发训练（不是全禁，且不消费候选）。
+      const candC2 = mk('M6_C2', 'C', 'ref:C2');
+      const runC = svc.startTrainingRun(db, { candidateId: candC2.candidateId, purpose: 'RESEARCH', actorName: 'M6测试' });
+      assert.strictEqual(runC.candidateConsumed, false, '005: 研发训练不消费候选（同一数据集可反复试跑）');
+      console.log('TC61-MLADMIT-005 通过：A/B/C/D/未评估真值表与专家批准闭合');
+    }
+
+    // ── TC61-MLADMIT-006：数据集哈希漂移必须阻断 ─────────────────────────────
+    {
+      const cand = svc.freezeTrainingCandidate(db, freezeInput('ref:drift',
+        [{ entityType: 'field_series', entityId: 'M6_TEMP' }], { sample_count: 99 }));
+      // 原地篡改已定版快照（真实场景 = 有人手改库或迁移写错），哈希不再自洽。
+      db.prepare('UPDATE model_training_candidates SET dataset_snapshot_json=? WHERE id=?')
+        .run('{"tampered":true}', cand.candidateId);
+      let thrown = null;
+      try { svc.startTrainingRun(db, { candidateId: cand.candidateId, purpose: 'FORMAL', actorName: 'M6测试' }); }
+      catch (e) { thrown = e; }
+      assert.ok(thrown && thrown.code === 'TRAINING_ADMISSION_BLOCKED', '006: 哈希漂移必须阻断');
+      assert.match(thrown.message, /哈希漂移/, '006: 阻断原因必须点名哈希漂移');
+      const cand2 = db.prepare('SELECT status FROM model_training_candidates WHERE id=?').get(cand.candidateId);
+      assert.strictEqual(cand2.status, 'ready', '006: 漂移阻断不得消费候选');
+      console.log('TC61-MLADMIT-006 通过：快照定版后被改动即阻断');
+    }
+
+    // ── TC61-MLADMIT-007：写回结果——成功晋级、失败必须释放候选 ──────────────
+    {
+      const fin = svc.finishTrainingRun(db, { runId: runA.runId, ok: true, actorName: 'M6测试', metrics: { r2: 0.9 } });
+      assert.strictEqual(fin.status, 'validated', '007: 正式训练成功必须落 validated（模型注册的前置证据）');
+      const run = db.prepare('SELECT status, finished_at, training_metrics_json FROM model_training_runs WHERE id=?').get(runA.runId);
+      assert.strictEqual(run.status, 'validated');
+      assert.ok(run.finished_at, '007: 必须记录结束时间');
+      assert.strictEqual(JSON.parse(run.training_metrics_json).r2, 0.9, '007: 指标必须落收据');
+
+      // 失败路径：候选必须回到 ready，否则该数据集因 UNIQUE 约束永久不可重训。
+      const cand = svc.freezeTrainingCandidate(db, freezeInput('ref:retry',
+        [{ entityType: 'field_series', entityId: 'M6_TEMP' }], { sample_count: 5 }));
+      const run2 = svc.startTrainingRun(db, { candidateId: cand.candidateId, purpose: 'FORMAL', actorName: 'M6测试' });
+      const fin2 = svc.finishTrainingRun(db, { runId: run2.runId, ok: false, actorName: 'M6测试', failureReason: 'ML 服务离线' });
+      assert.strictEqual(fin2.status, 'failed', '007: 失败必须落 failed');
+      assert.strictEqual(fin2.candidateReleased, true, '007: 失败必须释放候选');
+      const after = db.prepare('SELECT status FROM model_training_candidates WHERE id=?').get(cand.candidateId);
+      assert.strictEqual(after.status, 'ready',
+        '007: 候选必须回到 ready——同数据集重新冻结只会拿回这一行，停在 consumed 等于永久不可重训');
+      // 重训必须真的能跑起来（不是只看状态字段）。
+      const retry = svc.startTrainingRun(db, { candidateId: cand.candidateId, purpose: 'FORMAL', actorName: 'M6测试' });
+      assert.ok(retry.runId !== run2.runId, '007: 释放后必须能真正重训');
+      svc.finishTrainingRun(db, { runId: retry.runId, ok: true, actorName: 'M6测试' });
+      console.log('TC61-MLADMIT-007 通过：成功晋级 validated、失败释放候选且可真正重训');
+    }
+
+    // ── TC61-MLADMIT-008：研发训练隔离——永不产出可晋级收据 ──────────────────
+    {
+      const cand = svc.freezeTrainingCandidate(db, freezeInput('ref:research',
+        [{ entityType: 'field_series', entityId: 'M6_TEMP' }], { sample_count: 3 }));
+      const run = svc.startTrainingRun(db, { candidateId: cand.candidateId, purpose: 'RESEARCH', actorName: 'M6测试' });
+      const fin = svc.finishTrainingRun(db, { runId: run.runId, ok: true, actorName: 'M6测试' });
+      assert.strictEqual(fin.status, 'candidate',
+        '008: 研发训练即便成功也不得落 validated，否则可被 model-registry 当成正式训练证据晋级');
+      const row = db.prepare('SELECT status FROM model_training_runs WHERE id=?').get(run.runId);
+      assert.strictEqual(row.status, 'candidate');
+      const stillReady = db.prepare('SELECT status FROM model_training_candidates WHERE id=?').get(cand.candidateId);
+      assert.strictEqual(stillReady.status, 'ready', '008: 研发训练不消费候选');
+      // 与 model-registry 的前置条件对齐：validated 收据数只应包含正式训练那几条。
+      const validated = db.prepare("SELECT COUNT(*) c FROM model_training_runs WHERE status='validated'").get().c;
+      const research = db.prepare("SELECT COUNT(*) c FROM model_training_runs WHERE json_extract(training_config_json,'$.purpose')='RESEARCH' AND status='validated'").get().c;
+      assert.strictEqual(research, 0, '008: 任何研发收据都不得出现在 validated 集合里');
+      assert.ok(validated >= 2, '008: 正式训练收据应已存在（对照基数）');
+      console.log('TC61-MLADMIT-008 通过：研发训练隔离，永不进入可晋级集合');
+    }
+
+    // ── TC61-MLADMIT-009：真实入口 confirmWindows('ml_pool') 必须先过闸门 ────
+    {
+      const DAY = 86400000, nowMs = Date.now();
+      const ln = (ms) => { const d = new Date(ms); const p = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+      const stats = JSON.stringify({ M6_TEMP: { mean: 500, std: 1, slope: 0, n: 30 }, M6_SOFT: { mean: 78, std: 0.5, slope: 0, n: 30 } });
+      db.prepare(`INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status, process_code)
+        VALUES (NULL,?,?,?, 'candidate','M6-PC')`).run(ln(nowMs - 5 * DAY), ln(nowMs - 5 * DAY + 3600000), stats);
+      const winId = db.prepare('SELECT window_id FROM steady_state_windows ORDER BY window_id DESC LIMIT 1').get().window_id;
+
+      // M6_SOFT 尚无质量评估 → 该数据集等级"未评估" → 正式训练必须被挡在 ML 之前。
+      let mlCalls = 0;
+      const orig = mlBridge.trainFromSamples;
+      mlBridge.trainFromSamples = async (s, pc, runId) => { mlCalls++; return { ok: true, total: s.length, _runId: runId }; };
+      let thrown = null;
+      try { await histSvc.confirmWindows([winId], 'ml_pool', { operatorName: 'M6测试' }); }
+      catch (e) { thrown = e; }
+      assert.ok(thrown, '009: 未评估数据经真实入口也必须被阻断');
+      assert.strictEqual(mlCalls, 0,
+        '009: 闸门必须在 ML 之前——被阻断时 ML 一次都不能被调用（否则是"先训练后补记"）');
+      const winStatus = db.prepare('SELECT status FROM steady_state_windows WHERE window_id=?').get(winId).status;
+      assert.strictEqual(winStatus, 'candidate', '009: 阻断不得把窗落成 confirmed');
+
+      // 补齐评估后放行，并证明 training_run_id 真的传给了 ML。
+      setGrade('M6_SOFT', 'A');
+      let passedRunId = null;
+      mlBridge.trainFromSamples = async (s, pc, runId) => { mlCalls++; passedRunId = runId; return { ok: true, total: s.length }; };
+      try {
+        const res = await histSvc.confirmWindows([winId], 'ml_pool', { operatorName: 'M6测试' });
+        assert.strictEqual(res.confirmed, 1, '009: 准入通过后必须正常确认');
+      } finally { mlBridge.trainFromSamples = orig; }
+      assert.strictEqual(mlCalls, 1, '009: 放行后 ML 恰好被调用一次');
+      assert.ok(passedRunId && /^run-/.test(passedRunId), `009: 必须把 training_run_id 传给 ML（实际 ${passedRunId}）`);
+      const receipt = db.prepare('SELECT status, process_code FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
+      assert.ok(receipt, '009: 该 run ID 必须有对应收据');
+      assert.strictEqual(receipt.status, 'validated', '009: 入池成功后收据必须写回');
+      assert.strictEqual(receipt.process_code, 'M6-PC', '009: 收据必须落在真实工艺上');
+      console.log('TC61-MLADMIT-009 通过：稳态窗入池真实入口先过闸门，run ID 贯穿 ML 与收据');
+    }
+
+    // ── TC61-MLADMIT-010：真实入口 pairLabelsWithFeatures(commit) 同样过闸门 ──
+    {
+      const before = db.prepare('SELECT COUNT(*) c FROM model_training_runs').get().c;
+      const win = db.prepare("SELECT window_id, win_start FROM steady_state_windows WHERE status='confirmed' ORDER BY window_id DESC LIMIT 1").get();
+      // 配对要求该窗恰好锚定一个真实生产批次（M2 纪律：零批次/多批次都不得入池）。
+      db.prepare(`INSERT INTO production_batches (id,batch_no,process_code,batch_type,status,created_at,updated_at)
+        VALUES ('M6-PB1','M6-B-001','M6-PC','process','confirmed',?,?)`).run(nowIso, nowIso);
+      db.prepare(`INSERT INTO batch_process_windows
+        (id,batch_id,process_code,window_start,window_end,window_type,steady_state_window_id,confidence,alignment_method,created_at)
+        VALUES ('M6-W-1','M6-PB1','M6-PC',?,?,'steady',?,0.9,'manual',?)`)
+        .run(win.win_start, win.win_start.slice(0, 11) + '23:59:59', win.window_id, nowIso);
+      const impId = db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at, status, row_count, imported_by)
+        VALUES ('m6-lab.csv',?,?, 'processed',1,'M6测试')`).run('c'.repeat(64), nowIso).lastInsertRowid;
+      // 化验时刻 = 窗起点 + 30 分钟，且**与 win_start 用同一分隔符**——窗匹配是字符串比较，
+      // 'T'(0x54) > ' '(0x20)，混用分隔符会让窗内样本被判到窗外（M10 已实测过这一类错筛）。
+      // ⚠ 必须真的做时间加法：早先写成"把分钟位硬置为 30"，当挂钟分钟 > 30 时
+      // labelAt 会落在窗起点之前 → 配对为 0，形成只在一天中某些时段红的时间依赖假失败。
+      const labelAt = (() => {
+        const [d, t] = win.win_start.split('T');
+        const [Y, M, D] = d.split('-').map(Number);
+        const [h, mi, s] = t.split(':').map(Number);
+        const dt = new Date(Y, M - 1, D, h, mi, s);
+        dt.setMinutes(dt.getMinutes() + 30);
+        const p = (n) => String(n).padStart(2, '0');
+        return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}T${p(dt.getHours())}:${p(dt.getMinutes())}:${p(dt.getSeconds())}`;
+      })();
+      db.transaction(() => ingestObservations(db, impId, [{ fieldCode: 'M6_SOFT', sampledAt: labelAt, value: 78.5 }]))();
+
+      let passedRunId = null;
+      const orig = mlBridge.trainFromSamples;
+      mlBridge.trainFromSamples = async (s, pc, runId) => { passedRunId = runId; return { ok: true, total: s.length }; };
+      let res;
+      try { res = await histSvc.pairLabelsWithFeatures({ commit: true }); }
+      finally { mlBridge.trainFromSamples = orig; }
+      assert.strictEqual(res.committed, 1, '010: 一条化验值必须配成一条样本');
+      assert.ok(passedRunId && /^run-/.test(passedRunId), '010: 配对入池必须带 training_run_id');
+      const after = db.prepare('SELECT COUNT(*) c FROM model_training_runs').get().c;
+      assert.strictEqual(after, before + 1, '010: 配对入池必须新增恰好一条收据');
+      const receipt = db.prepare('SELECT status, candidate_id FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
+      assert.strictEqual(receipt.status, 'validated', '010: 成功入池必须写回收据');
+      const cand = db.prepare('SELECT status, source_reference FROM model_training_candidates WHERE id=?').get(receipt.candidate_id);
+      assert.strictEqual(cand.status, 'consumed', '010: 正式训练必须消费候选');
+      assert.match(cand.source_reference, /^label_pairing:/, '010: 候选必须记录真实来源');
+      console.log('TC61-MLADMIT-010 通过：化验配对真实入口过闸门，候选/收据/来源可追溯');
+    }
+
+    console.log('\nV6.1 M6 专项全部通过（TC61-MLADMIT-001～010）');
+    process.exitCode = 0;
+  } catch (err) {
+    console.error('V6.1 M6 专项失败:', err && err.stack ? err.stack : err);
+    process.exitCode = 1;
+  } finally {
+    try { if (database) database.closeDatabase(); } catch { /* 忽略 */ }
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 忽略 */ }
+    app.exit(process.exitCode);
+  }
+});

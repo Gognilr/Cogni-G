@@ -201,7 +201,7 @@
     ];
     var body = tabs.map(function (tb) {
       var active = _section === tb[0];
-      return '<div class="audit-tab' + (active ? ' active' : '') + '" ' + gwAction('src.switchSection', tb[0]) + '>' + escapeHtml(tb[1]) + '</div>';
+      return '<div class="audit-tab' + (active ? ' active' : '') + '" tabindex="0" role="tab" ' + gwAction('src.switchSection', tb[0]) + '>' + escapeHtml(tb[1]) + '</div>';
     }).join('');
     return '<div class="audit-tabs" style="display:flex;align-items:center;flex-wrap:wrap;margin-bottom:10px">' + body + '</div>';
   }

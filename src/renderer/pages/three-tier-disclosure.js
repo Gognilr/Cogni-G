@@ -164,13 +164,13 @@
       var technicalKey = 'technical-' + (++_technicalSeq);
       _technicalModels[technicalKey] = model;
       l3 = '<div style="margin-top:5px;text-align:right">' +
-        '<span class="gw-badge" ' + gwAction('disclosure.openTechnical', technicalKey) +
+        '<span class="gw-badge" tabindex="0" role="button" ' + gwAction('disclosure.openTechnical', technicalKey) +
           ' style="cursor:pointer;display:inline-flex;align-items:center;gap:3px" title="' + _esc(_t('查看六格结论的技术依据')) + '">' +
           _icon('file-text', { size: 10 }) + _esc(_t('查看技术全文')) +
         '</span></div>';
     } else if (model.evidence) {
       l3 = '<div style="margin-top:5px;text-align:right">' +
-        '<span class="gw-badge" ' +
+        '<span class="gw-badge" tabindex="0" role="button" ' +
           gwAction('evidence.open', model.evidence.entityType, model.evidence.entityId, model.evidence.fieldCode || '', model.evidence.fieldName || '') +
           ' style="cursor:pointer;display:inline-flex;align-items:center;gap:3px" title="' + _esc(_t('查看数据来源与血缘')) + '">' +
           _icon('link', { size: 10 }) + _esc(_t('查看数据来源')) +

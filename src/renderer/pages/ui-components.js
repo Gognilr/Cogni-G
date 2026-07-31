@@ -914,6 +914,33 @@
 
   _ensureListener('click');   // click 占渲染点九成以上，直接装上
 
+  /**
+   * V6.1 Q2：键盘等价触发。
+   *
+   * `<button>` 上按 Enter/Space 浏览器会自动合成 click，但挂在 `<div>`/`<span>`/`<tr>`
+   * 上的 data-action **不会**——即便补了 tabindex 让它能被 Tab 聚焦，回车也毫无反应。
+   * 纯键盘用户看得到焦点框却按不动，比根本聚焦不到更容易误以为是程序卡了。
+   *
+   * 这里只对**非原生可聚焦宿主**补合成点击：原生控件交给浏览器，避免同一次按键
+   * 触发两遍（浏览器合成的 click + 这里再补一次 = 双击语义，会重复提交）。
+   * Space 需要 preventDefault，否则页面会同时滚动一屏。
+   */
+  var _NATIVE_KEY_TAGS = { BUTTON: 1, A: 1, INPUT: 1, SELECT: 1, TEXTAREA: 1 };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter' && ev.key !== ' ' && ev.key !== 'Spacebar') return;
+      if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      var el = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
+      if (!el) return;
+      if (_NATIVE_KEY_TAGS[el.tagName]) return;       // 原生控件由浏览器合成 click
+      if ((el.getAttribute('data-action-event') || 'click') !== 'click') return;
+      if (ev.key !== 'Enter') ev.preventDefault();    // Space 否则会滚动页面
+      // 传真实事件而非合成对象：动作处理器可能调用 preventDefault/stopPropagation，
+      // 给个假 ev 会在某些动作里抛 "not a function"，而那正是键盘路径才会踩到的坑。
+      _dispatch('click', ev);
+    });
+  }
+
   window.gwAction = gwAction;
   window.gwRegisterActions = gwRegisterActions;
   window._gwActionRegistry = _actionRegistry;      // 仅供测试断言注册表状态

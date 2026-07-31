@@ -271,7 +271,7 @@
       var s = _findStep(code) || { step: code, status: 'NOT_STARTED', blockedCount: 0, pendingCount: 0, detail: {} };
       var active = _expandedStep === code;
       var color = statusColor(s.status);
-      return '<div style="flex:1;min-width:140px;position:relative;padding:10px 12px;border:1px solid ' + (active ? 'var(--accent,var(--color-legacy-2563eb))' : 'var(--border)') + ';border-radius:8px;background:var(--bg-primary);cursor:pointer" ' +
+      return '<div style="flex:1;min-width:140px;position:relative;padding:10px 12px;border:1px solid ' + (active ? 'var(--accent,var(--color-legacy-2563eb))' : 'var(--border)') + ';border-radius:8px;background:var(--bg-primary);cursor:pointer" tabindex="0" role="button" aria-expanded="' + (active ? 'true' : 'false') + '" ' +
         gwAction('ps.toggleStep', code) + '>' +
         '<div style="display:flex;align-items:center;gap:7px"><span class="mono" style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:' + color + ';color:var(--bg-primary);font-size:calc(11px*var(--font-scale))">' + escapeHtml(String(idx + 1)) + '</span>' +
           '<strong style="font-size:calc(12px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(stepLabel(code)) + '</strong></div>' +

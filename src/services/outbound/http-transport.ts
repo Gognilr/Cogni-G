@@ -7,6 +7,12 @@ import { settingsRepository } from '../../repositories/settings-repository';
 import { normalizeProviderResponseText } from './provider-protocol';
 
 export const MAX_RESPONSE_BYTES = 50 * 1024 * 1024; // 50 MB — 防止超大响应 OOM
+/**
+ * V6.1 M8：外发请求体本地字节硬上限（UTF-8）。与 provider 的 Token 上限是两道独立的门——
+ * Token 是估算值，字节是事实值；只看 Token 会让超大 payload 以供应商 413 的形式暴露，
+ * 那时数据已经出境。8 MB 远高于受控聚合上下文的正常规模，命中即说明装配出了问题。
+ */
+export const MAX_OUTBOUND_REQUEST_BYTES = 8 * 1024 * 1024;
 
 export type TransportTimeoutStage = 'first_byte' | 'chunk_gap' | 'overall' | null;
 export type TransportDiagnostic = {

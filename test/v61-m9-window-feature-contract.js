@@ -145,6 +145,19 @@ app.whenReady().then(async () => {
       VALUES ('M9-NODE-1','reactor','M9 反应器','R-M9',0,0,'M9-PC',1)`).run();
     db.prepare(`INSERT INTO cp_graph_node_metrics (node_id, field_code, is_external_send)
       VALUES ('M9-NODE-1','M9_TEMP',1)`).run();
+    // V6.1 M6 起，稳态窗入池与化验配对都是正式训练入口，必须先过数据质量准入门。
+    // 这不是为了让测试变绿而放宽：夹具现在必须满足一条**真实的生产前置**——
+    // 没有质量评估的数据本来就不该进正式训练池。等级 A 是本专项的输入前提，
+    // H1 如何算出等级由 M7 专项负责。
+    {
+      let seq = 0;
+      for (const fc of ['M9_TEMP', 'M9_PRES', 'M9_SOFT']) {
+        db.prepare(`INSERT INTO data_quality_assessments
+          (id, entity_type, entity_id, grade, overall_score, gate_status, rule_version, assessed_at, assessed_by)
+          VALUES (?,'field_series',?,'A',0.95,'passed','H1-v1',?,'M9测试')`)
+          .run(`m9-assess-${++seq}`, fc, new Date().toISOString());
+      }
+    }
 
     const STD_TEMP = 1.2, MEAN_TEMP = 520.5, MEAN_PRES = 2.4, STD_PRES = 0.05;
     const statsJson = JSON.stringify({

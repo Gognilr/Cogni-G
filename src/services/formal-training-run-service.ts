@@ -1,0 +1,450 @@
+/**
+ * V6.1 M6 · 统一正式训练准入。
+ *
+ * 被测缺陷（读源码实测确认，非文档转述）：四条训练入口里只有反馈闭环
+ * （recommendation-effectiveness-service）会生成 `model_training_candidates`；
+ * 任务归档训练（ipc/ml.ts trainFromArchived）、Excel 训练（ipc/ml-training.ts
+ * trainFromExcel）、稳态窗入池与化验配对（historian-import-service）三条都是
+ * **直接调 ML**——不冻结数据集、不过 `evaluateCandidateAdmission`、不写
+ * `model_training_runs` 收据。而 `model_training_runs` 在运行期**全仓无人写入**
+ * （只有 v42 迁移回填过），model-registry-service 却拿它当"训练证据"发模型资格：
+ * 于是"有训练证据"这件事在新数据上根本不成立。
+ *
+ * 本模块是四条入口共用的唯一正式训练闸门，顺序不可换：
+ *   ① 冻结 candidate（数据集快照 + sha256 定版）
+ *   ② evaluateCandidateAdmission(purpose) —— C/D/未评估、未批准 B 级一律阻断
+ *   ③ 数据集哈希漂移校验 —— 快照被改而 sha 没变（或反之）即阻断
+ *   ④ 原子消费 candidate（`WHERE status='ready'` 单语句，重复点击只可能成功一次）
+ *   ⑤ 写 `model_training_runs` 收据 + 审计（与 ①～④ 同一事务）
+ *   ⑥ 事务提交后才调 ML —— 跨进程调用不能进事务，收据先落地才谈得上可追溯
+ *
+ * 研发/实验训练（RESEARCH）明确隔离：**不消费** candidate（同一数据集可反复试跑），
+ * 收据永远停在 `status='candidate'` 且 `training_config_json.purpose='RESEARCH'`，
+ * 因此 model-registry-service 的 `status='validated'` 前置永远不成立——
+ * 实验训练产不出可晋级模型，这正是"实验训练明确隔离"的机器含义。
+ */
+import { createHash } from 'crypto';
+import type Database from 'better-sqlite3';
+import { auditRepository } from '../repositories/audit-repository';
+import { AuditActionCode } from '../shared/enums/audit';
+import { classifyWindowFeatureKey } from '../shared/ml/window-feature-schema';
+import {
+  evaluateCandidateAdmission,
+  type AdmissionResult,
+  type EntityRef,
+  type TrainingPurpose,
+} from './training-admission-service';
+
+/** 数据集来源种类。库内 `source_type` 只有三档枚举，精确来源记在此键与 `source_reference`。 */
+export type TrainingSourceKind =
+  | 'task_archive'       // 已归档任务特征（ipc/ml.ts trainFromArchived）
+  | 'excel_dataset'      // 外部 Excel 训练集（ipc/ml-training.ts trainFromExcel）
+  | 'steady_window'      // 稳态窗入池（historian confirmWindows('ml_pool')）
+  | 'label_pairing';     // 化验标签配对（historian pairLabelsWithFeatures(commit)）
+
+/** 库内 `model_training_candidates.source_type` CHECK 只认这三档，不为 M6 改表。 */
+const SOURCE_TYPE_BY_KIND: Record<TrainingSourceKind, 'FEEDBACK' | 'IMPORTED_DATASET' | 'MANUAL_SELECTION'> = {
+  task_archive: 'MANUAL_SELECTION',
+  excel_dataset: 'IMPORTED_DATASET',
+  steady_window: 'MANUAL_SELECTION',
+  label_pairing: 'MANUAL_SELECTION',
+};
+
+/**
+ * 把训练特征列名归约成"可被质量门评估的实体清单"。
+ *
+ * 必须做这一步：训练特征里混着派生列（`__std`/`__rate`/`__cyc_*`）和标量上下文键
+ * （`dq_flag_count` 等），它们**不是测点序列**，H1 从不为它们出质量评估。
+ * 直接把特征列名当实体喂给准入门，等级会恒为"未评估"——**所有正式训练都被挡死**，
+ * 而表面看只是"数据没过质量门"，极难归因。这里按 M9 的 winfeat 注册表还原基字段，
+ * 去重排序；标量字面键归约为 null，如实丢弃。
+ */
+export function assessableEntitiesForFeatureKeys(
+  db: Database.Database,
+  keys: string[],
+): EntityRef[] {
+  const base = new Set<string>();
+  for (const key of keys) {
+    if (typeof key !== 'string' || !key.trim() || key.startsWith('_')) continue;
+    const { field } = classifyWindowFeatureKey(key.trim());
+    if (field) base.add(field);
+  }
+  if (base.size === 0) return [];
+  // 必须再过一遍字段字典：训练样本里还混着 `regime_index` 这类分层元数据键，
+  // 它们既不是注册后缀也不是标量字面键，归类会落到"基字段"上，从而变成
+  // 一个字典里根本不存在的幻影测点——等级恒为未评估，正式训练被永久挡死。
+  // 只有真实存在的 field_code 才是质量门评估过的实体。
+  const rows = db.prepare(
+    `SELECT field_code FROM field_dictionary WHERE field_code IN (${[...base].map(() => '?').join(',')})`
+  ).all(...base) as Array<{ field_code: string }>;
+  return rows.map(r => r.field_code).sort().map(fc => ({ entityType: 'field_series', entityId: fc }));
+}
+
+export interface FreezeCandidateInput {
+  processCode: string;
+  sourceKind: TrainingSourceKind;
+  /** 人可读的来源定位（如 `excel:<文件sha256>`、`steady_window:12,13`）。 */
+  sourceReference: string;
+  /** 参与质量准入判定的实体清单（H1 落库口径，如 field_series/<field_code>）。 */
+  entities: EntityRef[];
+  /** 数据集规模与身份证据（样本数、特征/标签列、窗口/批次 ID 等），进快照并参与哈希。 */
+  facts: Record<string, unknown>;
+  createdBy: string;
+}
+
+export interface FrozenCandidate {
+  candidateId: number;
+  datasetSha256: string;
+  snapshotJson: string;
+  /** true = 同一工艺同一数据集此前已冻结过，复用既有候选（不重复建版）。 */
+  reused: boolean;
+  status: string;
+}
+
+export class TrainingAdmissionBlockedError extends Error {
+  readonly code = 'TRAINING_ADMISSION_BLOCKED';
+  readonly decision: string;
+  readonly grade: string;
+  readonly candidateId: number;
+  constructor(message: string, candidateId: number, decision: string, grade: string) {
+    super(message);
+    this.name = 'TrainingAdmissionBlockedError';
+    this.candidateId = candidateId;
+    this.decision = decision;
+    this.grade = grade;
+  }
+}
+
+/** 判定任意异常是否为训练准入阻断（跨模块不依赖 instanceof）。 */
+export function isTrainingAdmissionBlocked(error: unknown): boolean {
+  return !!error && typeof error === 'object'
+    && (error as { code?: string }).code === 'TRAINING_ADMISSION_BLOCKED';
+}
+
+// ─── 快照规范化与哈希 ─────────────────────────────────────────────────────────
+
+type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]: JsonValue };
+
+function sortKeysDeep(v: JsonValue): JsonValue {
+  if (Array.isArray(v)) return v.map(sortKeysDeep);
+  if (v !== null && typeof v === 'object') {
+    const out: { [k: string]: JsonValue } = {};
+    for (const k of Object.keys(v).sort()) out[k] = sortKeysDeep((v as { [k: string]: JsonValue })[k]);
+    return out;
+  }
+  return v;
+}
+
+/**
+ * 数据集快照规范化：对象键递归字典序、数组保序。
+ * 数组保序是有意的——特征列顺序、窗口 ID 顺序本身就是数据集身份的一部分，
+ * 调用方若希望顺序无关必须自己先排序，本模块不替它决定什么算"同一数据集"。
+ */
+export function canonicalizeDatasetSnapshot(snapshot: Record<string, unknown>): string {
+  return JSON.stringify(sortKeysDeep(snapshot as JsonValue));
+}
+
+export function datasetSha256(canonicalJson: string): string {
+  return createHash('sha256').update(canonicalJson, 'utf8').digest('hex');
+}
+
+// ─── ① 冻结候选 ──────────────────────────────────────────────────────────────
+
+/**
+ * 冻结数据集为不可变 candidate。同工艺同哈希已存在时**复用**既有行
+ * （`UNIQUE(process_code, dataset_sha256)`），不重复建版也不改既有行的快照——
+ * 快照一旦定版就不许原地改，那正是哈希漂移的来源。
+ */
+export function freezeTrainingCandidate(
+  db: Database.Database,
+  input: FreezeCandidateInput,
+): FrozenCandidate {
+  const processCode = (input.processCode || '').trim();
+  if (!processCode) throw new Error('冻结训练候选必须指定工艺');
+  const createdBy = (input.createdBy || '').trim();
+  if (!createdBy) throw new Error('冻结训练候选必须带操作者身份');
+
+  const snapshot: Record<string, unknown> = {
+    source_kind: input.sourceKind,
+    source_reference: input.sourceReference,
+    process_code: processCode,
+    entities: (input.entities || []).map(e => ({ entityType: e.entityType, entityId: e.entityId })),
+    facts: input.facts || {},
+  };
+  const snapshotJson = canonicalizeDatasetSnapshot(snapshot);
+  const sha = datasetSha256(snapshotJson);
+
+  return db.transaction(() => {
+    const existing = db.prepare(
+      'SELECT id, status FROM model_training_candidates WHERE process_code=? AND dataset_sha256=?'
+    ).get(processCode, sha) as { id: number; status: string } | undefined;
+    if (existing) {
+      return { candidateId: existing.id, datasetSha256: sha, snapshotJson, reused: true, status: existing.status };
+    }
+    const now = new Date().toISOString();
+    const id = Number(db.prepare(`INSERT INTO model_training_candidates
+      (process_code, source_type, source_reference, dataset_snapshot_json, dataset_sha256,
+       status, created_by_name, created_at)
+      VALUES (?,?,?,?,?,'ready',?,?)`).run(
+      processCode, SOURCE_TYPE_BY_KIND[input.sourceKind], input.sourceReference,
+      snapshotJson, sha, createdBy, now,
+    ).lastInsertRowid);
+    auditRepository.writeAuditLog({
+      action_code: AuditActionCode.TRAINING_CANDIDATE_FROZEN,
+      action_target_type: 'model_training_candidate',
+      action_target_id: id,
+      operator_name: createdBy,
+      detail_json: JSON.stringify({
+        process_code: processCode, source_kind: input.sourceKind,
+        source_reference: input.sourceReference, dataset_sha256: sha,
+        entity_count: (input.entities || []).length,
+      }),
+    });
+    return { candidateId: id, datasetSha256: sha, snapshotJson, reused: false, status: 'ready' };
+  })();
+}
+
+// ─── ②～⑤ 准入 → 消费 → 收据 ────────────────────────────────────────────────
+
+export interface StartRunInput {
+  candidateId: number;
+  purpose: TrainingPurpose;
+  actorName: string;
+  actorUserId?: number | null;
+  /** 训练配置（特征/标签列、验证策略等），落 `training_config_json` 供复现。 */
+  trainingConfig?: Record<string, unknown>;
+}
+
+export interface StartedTrainingRun {
+  runId: number;
+  /** 贯穿 ML 调用、审计与后续注册的同一 ID。 */
+  trainingRunId: string;
+  candidateId: number;
+  purpose: TrainingPurpose;
+  processCode: string;
+  datasetSha256: string;
+  admission: AdmissionResult;
+  /** FORMAL 才消费候选；RESEARCH 不消费（同一数据集可反复试跑）。 */
+  candidateConsumed: boolean;
+}
+
+function newTrainingRunId(): string {
+  return `run-${Date.now().toString(36)}-${createHash('sha256')
+    .update(`${process.pid}:${Math.random()}:${Date.now()}`).digest('hex').slice(0, 12)}`;
+}
+
+/**
+ * 正式/研发训练闸门。整段在一个事务里：准入不过、哈希漂移或候选被并发消费时
+ * 什么都不留（除阻断审计另起事务写）；通过时候选消费与收据同生共死。
+ *
+ * ⚠ 本函数**不调 ML**。跨进程调用不能进事务；调用方必须在本函数返回后再调，
+ * 并在结束时调 `finishTrainingRun` 写回结果。
+ */
+export function startTrainingRun(
+  db: Database.Database,
+  input: StartRunInput,
+): StartedTrainingRun {
+  const actorName = (input.actorName || '').trim();
+  if (!actorName) throw new Error('训练运行必须带操作者身份');
+  const purpose: TrainingPurpose = input.purpose === 'RESEARCH' ? 'RESEARCH' : 'FORMAL';
+
+  const blockAndThrow = (candidateId: number, decision: string, grade: string, reason: string): never => {
+    // 阻断审计独立于主事务：主事务要整体回滚，但"有人试图在不合格数据上训练"
+    // 这件事必须留下来——否则阻断本身不可审计。
+    try {
+      auditRepository.writeAuditLog({
+        action_code: AuditActionCode.TRAINING_RUN_BLOCKED,
+        action_target_type: 'model_training_candidate',
+        action_target_id: candidateId,
+        operator_name: actorName,
+        detail_json: JSON.stringify({ purpose, decision, grade, reason }),
+      });
+    } catch { /* 审计失败不得掩盖阻断本身 */ }
+    throw new TrainingAdmissionBlockedError(reason, candidateId, decision, grade);
+  };
+
+  let blocked: { candidateId: number; decision: string; grade: string; reason: string } | null = null;
+  const started = db.transaction((): StartedTrainingRun | null => {
+    const cand = db.prepare(`SELECT id, process_code, dataset_snapshot_json, dataset_sha256, status
+      FROM model_training_candidates WHERE id=?`).get(input.candidateId) as {
+        id: number; process_code: string; dataset_snapshot_json: string; dataset_sha256: string; status: string;
+      } | undefined;
+    if (!cand) throw new Error(`训练候选 #${input.candidateId} 不存在`);
+
+    // ③ 哈希漂移：快照被原地改过（或哈希被改过）→ 这份"证据"已不可信，阻断。
+    const recomputed = datasetSha256(cand.dataset_snapshot_json);
+    if (recomputed !== cand.dataset_sha256) {
+      blocked = { candidateId: cand.id, decision: 'BLOCKED', grade: 'UNKNOWN',
+        reason: `训练候选 #${cand.id} 数据集哈希漂移（库内 ${cand.dataset_sha256}，重算 ${recomputed}）：快照定版后被改动，不得据此训练` };
+      return null;
+    }
+
+    // ② 质量准入
+    const admission = evaluateCandidateAdmission(db, input.candidateId, purpose);
+    if (!admission.allowed) {
+      blocked = { candidateId: cand.id, decision: admission.decision, grade: admission.grade, reason: admission.reason };
+      return null;
+    }
+
+    // ④ 原子消费（仅 FORMAL）。单语句带 status 前置条件，重复点击只可能成功一次。
+    let consumed = false;
+    if (purpose === 'FORMAL') {
+      const res = db.prepare("UPDATE model_training_candidates SET status='consumed' WHERE id=? AND status='ready'")
+        .run(input.candidateId);
+      if (res.changes !== 1) {
+        blocked = { candidateId: cand.id, decision: 'CANDIDATE_NOT_READY', grade: admission.grade,
+          reason: `训练候选 #${cand.id} 状态为 ${cand.status}，不可用于正式训练（已被消费或已驳回）` };
+        return null;
+      }
+      consumed = true;
+    } else if (cand.status !== 'ready') {
+      blocked = { candidateId: cand.id, decision: 'CANDIDATE_NOT_READY', grade: admission.grade,
+        reason: `训练候选 #${cand.id} 状态为 ${cand.status}，不可再用于训练` };
+      return null;
+    }
+
+    // ⑤ 收据 + 审计
+    const trainingRunId = newTrainingRunId();
+    const now = new Date().toISOString();
+    const config = { ...(input.trainingConfig || {}), purpose, admission_rule_version: admission.ruleVersion,
+      admission_grade: admission.grade, admission_decision: admission.decision };
+    const runId = Number(db.prepare(`INSERT INTO model_training_runs
+      (candidate_id, process_code, source_type, source_reference, training_run_id, training_config_json,
+       dataset_snapshot_json, dataset_sha256, training_metrics_json, validation_json, artifact_paths_json,
+       status, created_by_user_id, created_by_name, created_at, started_at)
+      VALUES (?,?,'LOCAL_TRAINING',?,?,?,?,?,'{}','{}','[]','candidate',?,?,?,?)`).run(
+      input.candidateId, cand.process_code, `candidate:${input.candidateId}`, trainingRunId,
+      JSON.stringify(config), cand.dataset_snapshot_json, cand.dataset_sha256,
+      input.actorUserId ?? null, actorName, now, now,
+    ).lastInsertRowid);
+    auditRepository.writeAuditLog({
+      action_code: AuditActionCode.TRAINING_RUN_STARTED,
+      action_target_type: 'model_training_run',
+      action_target_id: runId,
+      operator_name: actorName,
+      detail_json: JSON.stringify({
+        training_run_id: trainingRunId, candidate_id: input.candidateId, purpose,
+        process_code: cand.process_code, dataset_sha256: cand.dataset_sha256,
+        admission_grade: admission.grade, admission_decision: admission.decision,
+        candidate_consumed: consumed,
+      }),
+    });
+    return { runId, trainingRunId, candidateId: input.candidateId, purpose,
+      processCode: cand.process_code, datasetSha256: cand.dataset_sha256, admission, candidateConsumed: consumed };
+  })();
+
+  if (!started) {
+    const b = blocked as unknown as { candidateId: number; decision: string; grade: string; reason: string };
+    return blockAndThrow(b.candidateId, b.decision, b.grade, b.reason);
+  }
+  return started;
+}
+
+// ─── ⑥ 收尾 ──────────────────────────────────────────────────────────────────
+
+export interface FinishRunInput {
+  runId: number;
+  ok: boolean;
+  metrics?: Record<string, unknown>;
+  validation?: Record<string, unknown>;
+  artifactPaths?: string[];
+  failureReason?: string | null;
+  actorName: string;
+}
+
+export interface FinishedTrainingRun {
+  runId: number;
+  status: 'validated' | 'failed' | 'candidate';
+  /** 失败时候选是否已释放回 ready（否则同一数据集因 UNIQUE 约束将永久不可重训）。 */
+  candidateReleased: boolean;
+}
+
+/**
+ * 写回训练结果。
+ *
+ * 两条不显然但必须的规则：
+ *  · **RESEARCH 永不 validated**：收据停在 `candidate`，model-registry-service 的
+ *    `status='validated'` 前置因此永远不成立——实验训练产不出可晋级模型。
+ *  · **FORMAL 失败必须把候选放回 ready**：候选表是 `UNIQUE(process_code, dataset_sha256)`，
+ *    同一数据集重新冻结只会拿回这一行；若失败后仍停在 consumed，这份数据集将
+ *    **永久不可重训**。消费是为了防同一份数据被重复训练，不是为了惩罚一次失败。
+ */
+export function finishTrainingRun(
+  db: Database.Database,
+  input: FinishRunInput,
+): FinishedTrainingRun {
+  return db.transaction((): FinishedTrainingRun => {
+    const run = db.prepare(`SELECT id, candidate_id, training_run_id, training_config_json, status
+      FROM model_training_runs WHERE id=?`).get(input.runId) as {
+        id: number; candidate_id: number | null; training_run_id: string;
+        training_config_json: string | null; status: string;
+      } | undefined;
+    if (!run) throw new Error(`训练运行 #${input.runId} 不存在`);
+    let purpose: TrainingPurpose = 'FORMAL';
+    try {
+      const cfg = JSON.parse(run.training_config_json || '{}') as { purpose?: string };
+      if (cfg.purpose === 'RESEARCH') purpose = 'RESEARCH';
+    } catch { /* 配置不可解析时按 FORMAL 从严处理 */ }
+
+    const status: FinishedTrainingRun['status'] = input.ok
+      ? (purpose === 'FORMAL' ? 'validated' : 'candidate')
+      : 'failed';
+    const now = new Date().toISOString();
+    db.prepare(`UPDATE model_training_runs
+      SET status=?, training_metrics_json=?, validation_json=?, artifact_paths_json=?,
+          failure_reason=?, finished_at=?
+      WHERE id=?`).run(
+      status,
+      JSON.stringify(input.metrics || {}),
+      JSON.stringify(input.validation || {}),
+      JSON.stringify(input.artifactPaths || []),
+      input.ok ? null : ((input.failureReason || '训练失败').slice(0, 2000)),
+      now, input.runId,
+    );
+    let candidateReleased = false;
+    if (!input.ok && purpose === 'FORMAL' && run.candidate_id) {
+      const res = db.prepare("UPDATE model_training_candidates SET status='ready' WHERE id=? AND status='consumed'")
+        .run(run.candidate_id);
+      candidateReleased = res.changes === 1;
+    }
+    auditRepository.writeAuditLog({
+      action_code: AuditActionCode.TRAINING_RUN_FINISHED,
+      action_target_type: 'model_training_run',
+      action_target_id: input.runId,
+      operator_name: (input.actorName || '').trim() || '系统',
+      detail_json: JSON.stringify({
+        training_run_id: run.training_run_id, purpose, status,
+        failure_reason: input.ok ? null : (input.failureReason || '训练失败'),
+        candidate_released: candidateReleased,
+      }),
+    });
+    return { runId: input.runId, status, candidateReleased };
+  })();
+}
+
+// ─── 组合用法：一次训练的完整闸门 ────────────────────────────────────────────
+
+export interface GatedTrainingInput extends FreezeCandidateInput {
+  purpose: TrainingPurpose;
+  actorUserId?: number | null;
+  trainingConfig?: Record<string, unknown>;
+}
+
+/**
+ * 四条入口的统一用法：冻结 → 准入 → 消费 → 收据 → （调用方执行 ML）→ 写回。
+ * 返回已开跑的收据；调用方拿 `trainingRunId` 调 ML，无论成败都必须调 `finishTrainingRun`。
+ */
+export function openGatedTrainingRun(
+  db: Database.Database,
+  input: GatedTrainingInput,
+): { candidate: FrozenCandidate; run: StartedTrainingRun } {
+  const candidate = freezeTrainingCandidate(db, input);
+  const run = startTrainingRun(db, {
+    candidateId: candidate.candidateId,
+    purpose: input.purpose,
+    actorName: input.createdBy,
+    actorUserId: input.actorUserId ?? null,
+    trainingConfig: input.trainingConfig,
+  });
+  return { candidate, run };
+}

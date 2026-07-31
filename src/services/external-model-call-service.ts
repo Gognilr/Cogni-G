@@ -22,7 +22,8 @@ import { v4 as uuidv4 } from 'uuid';
 import crypto from 'crypto';
 import { stripRealFieldNames, stripStructuralIdentifiers, scrubOutboundText, scrubMessagesForOutbound, filterHardViolations } from './outbound/outbound-scrub';
 import { buildInputContext, buildKnowledgeContext, buildAnalysisOptions, buildSecurityContext, buildAnalysisHints, buildResamplingSuggestions, buildMLContextBlock, fetchRagBlocks } from './outbound/context-builders';
-import { MAX_RESPONSE_BYTES, loadRetryConfig, isRetryableHttpStatus, executeHttpAttempt, estimateTokens, pruneContextForTokenBudget, compactObject, extractExternalOnly, extractCoreOnly, sleep, TransportDiagnostic } from './outbound/http-transport';
+import { buildOutboundEnvelope, OutboundSessionBudget, type EnvelopeResult } from './outbound/context-envelope';
+import { MAX_RESPONSE_BYTES, MAX_OUTBOUND_REQUEST_BYTES, loadRetryConfig, isRetryableHttpStatus, executeHttpAttempt, estimateTokens, pruneContextForTokenBudget, compactObject, extractExternalOnly, extractCoreOnly, sleep, TransportDiagnostic } from './outbound/http-transport';
 import { buildProviderHeaders, buildProviderRequestBody } from './outbound/provider-protocol';
 import { applyLlmOutputPolicy, markAiHypothesis } from './llm-output-policy-service';
 import { getDatabase } from '../main/database';
@@ -783,9 +784,38 @@ export class ExternalModelCallService {
     const contextBudget = inputTokenLimit - apiMaxTokens - systemTokens - promptTokens - 600;
     // GD-2: 本地路径跳过 token 裁剪和字段名剥离（真实字段名保留以激活化工知识库）
     // 云端路径保持现有行为（GD-6：裁剪→剥离字段名，模式A精确复现）
+    // V6.1 M8：云端路径改用外发信封——递归到 metrics[] 过滤 is_external_send、
+    // core_only 用真实层键、Token+字节双门、最小上下文仍超即 fail-closed。
+    let outboundEnvelope: EnvelopeResult | null = null;
+    if (!isLocalProvider) {
+      outboundEnvelope = buildOutboundEnvelope(
+        desensitizedPackage as unknown as Record<string, unknown>,
+        { tokenBudget: contextBudget, maxRequestBytes: MAX_OUTBOUND_REQUEST_BYTES,
+          costPerKiloToken: undefined },
+      );
+      if (outboundEnvelope.report.blocked) {
+        // 旧实现在这里会把一份近乎空白的包照发不误——模型据此"分析"出建议，
+        // 本地看不出异常。超限必须在本地阻断，外部端点收到 0 次请求。
+        try {
+          auditRepository.writeAuditLog({
+            action_code: 'OUTBOUND_BUDGET_EXCEEDED',
+            action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+            detail_json: JSON.stringify({ request_id: requestId, ...outboundEnvelope.report }),
+          });
+        } catch { /* 审计失败不得掩盖阻断 */ }
+        return stopForMissingDecisionEvidence({
+          state: 'blocked',
+          reasonCode: 'OUTBOUND_BUDGET_EXCEEDED',
+          message: `外发上下文超出预算，已在本地阻断（${outboundEnvelope.report.blockReason}）。请缩小批次时间窗、减少分析目标或字段后重试。`,
+          mlStatus: 'passed',
+          ruleStatus: 'passed',
+          missingEvidence: ['outbound_context_within_budget'],
+        });
+      }
+    }
     const prunedPackage = isLocalProvider
       ? (desensitizedPackage as unknown as Record<string, unknown>)
-      : pruneContextForTokenBudget(desensitizedPackage as unknown as Record<string, unknown>, contextBudget);
+      : (outboundEnvelope as EnvelopeResult).payload;
 
     // T5：彻底移除真实字段名（仅云端路径；本地路径真实字段名是激活知识库的关键）
     // #16：在字段名脱敏之外，再剥离结构性标识符（设备位号 node_code / 设备·物料·区域·工段
@@ -856,8 +886,23 @@ export class ExternalModelCallService {
           desensitization_applied: true,
           field_summary: _fieldSummary,
           payload_hash: requestPayloadHash,
+          // V6.1 M8：外发审批必须带得起账——Token/费用估算、裁剪级别、裁剪前后测点数、
+          // 逐条裁剪原因与最终字节数。此前这两列恒为 null，"发了多少、裁了什么"无据可查。
+          payload_token_estimate: outboundEnvelope?.report.tokenEstimate,
+          payload_cost_estimate: outboundEnvelope?.report.costEstimate ?? undefined,
           escalation_reason: 'manual_override',
-          escalation_detail: { routing_stage: 1, note: 'Stage1 cloud call - auto-approved' },
+          escalation_detail: {
+            routing_stage: 1, note: 'Stage1 cloud call - auto-approved',
+            envelope: outboundEnvelope ? {
+              level: outboundEnvelope.report.level,
+              metrics_before: outboundEnvelope.report.metricsBefore,
+              metrics_after: outboundEnvelope.report.metricsAfter,
+              drops: outboundEnvelope.report.drops,
+              byte_size: outboundEnvelope.report.byteSize,
+              cost_tier: outboundEnvelope.report.costTier,
+              payload_sha256: outboundEnvelope.report.payloadSha256,
+            } : null,
+          },
           expires_minutes: 60,
         });
         // Stage 1：云端调用自动批准（出站审批人工闸开关由 require_outbound_approval 控制，Stage 2+ 生效）
@@ -933,6 +978,9 @@ export class ExternalModelCallService {
     // 在 Stage 2（现有五段式开方）之前先做一次"工况诊断"调用，把诊断结论块注入 Stage 2
     // 的 user 消息。两段共用同一脱敏映射（伪名一致性天然保证），各段输出短→根治截断。
     // 图谱 YAML 模式（_graphModeEnabled）是另一套单发结构化范式，不与两段式组合。
+    // V6.1 M8：会话累计 Token 账本。两段式诊断、工具轮与最终开方共用同一本账——
+    // 只看单条消息的预算，等于允许把一次会话拆成 N 段绕过上限。
+    const _sessionBudget = new OutboundSessionBudget(inputTokenLimit);
     let _diagnosisJson: string | null = null;      // Stage 1 诊断 JSON（供快照 + 决策中心诊断卡）
     let _toolTraceJson: string | null = null;      // G7：工具调用轨迹 JSON（供快照 + 决策中心审查）
     let _solutionStage: 'single' | 'solution' = 'single'; // Stage 2 语料的 call_stage 标记
@@ -952,6 +1000,18 @@ export class ExternalModelCallService {
       const _g1 = this.runCanaryGate(taskId, operatorName, requestId, isLocalProvider,
         _stage1Messages.map(m => m.content).join('\n'), startTime);
       if (_g1) return _g1;
+
+      // M8：诊断段先记账。发不起就不发——不是"先发了再说"。
+      const _s1Tokens = estimateTokens(_stage1Messages.map(m => m.content).join('\n'));
+      if (!isLocalProvider && !_sessionBudget.canAfford(_s1Tokens + apiMaxTokens)) {
+        return stopForMissingDecisionEvidence({
+          state: 'blocked', reasonCode: 'OUTBOUND_SESSION_BUDGET_EXCEEDED',
+          message: `两段式诊断段超出会话累计预算（本段约 ${_s1Tokens} Token，已用 ${_sessionBudget.used}/${inputTokenLimit}），已在本地阻断`,
+          mlStatus: 'passed', ruleStatus: 'passed',
+          missingEvidence: ['outbound_context_within_budget'],
+        });
+      }
+      if (!isLocalProvider) _sessionBudget.consume('stage1_diagnosis', _s1Tokens);
 
       const _s1 = await this.runDiagnosisStage({
         taskId, operatorName, requestId, isLocalProvider,
@@ -1043,6 +1103,39 @@ export class ExternalModelCallService {
       temperature: apiTemperature,
       stream: true,
     });
+
+    // V6.1 M8：最终请求体的双硬门。信封只管住了上下文包，而真正出境的 body 还含
+    // prompt、ML 块、两段式诊断块和工具结果块——必须在这里按**事实字节数**和
+    // **会话累计 Token** 再判一次，否则超限只会以供应商 413 的形式暴露，那时数据已出境。
+    if (!isLocalProvider) {
+      const _bodyBytes = Buffer.byteLength(JSON.stringify(apiBody), 'utf8');
+      const _finalTokens = estimateTokens(apiMessages.map(m => m.content).join('\n'));
+      const _overBytes = _bodyBytes > MAX_OUTBOUND_REQUEST_BYTES;
+      const _overSession = !_sessionBudget.canAfford(_finalTokens + apiMaxTokens);
+      if (_overBytes || _overSession) {
+        try {
+          auditRepository.writeAuditLog({
+            action_code: 'OUTBOUND_BUDGET_EXCEEDED',
+            action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+            detail_json: JSON.stringify({
+              request_id: requestId, stage: 'final_body', body_bytes: _bodyBytes,
+              max_request_bytes: MAX_OUTBOUND_REQUEST_BYTES, final_tokens: _finalTokens,
+              session_used: _sessionBudget.used, session_limit: inputTokenLimit,
+              session_rounds: _sessionBudget.history,
+            }),
+          });
+        } catch { /* 审计失败不得掩盖阻断 */ }
+        return stopForMissingDecisionEvidence({
+          state: 'blocked', reasonCode: 'OUTBOUND_BUDGET_EXCEEDED',
+          message: _overBytes
+            ? `最终请求体 ${_bodyBytes} 字节超本地硬上限 ${MAX_OUTBOUND_REQUEST_BYTES}，已在本地阻断（外部端点未收到请求）`
+            : `会话累计 Token 超出上限（本段约 ${_finalTokens}，已用 ${_sessionBudget.used}/${inputTokenLimit}），已在本地阻断`,
+          mlStatus: 'passed', ruleStatus: 'passed',
+          missingEvidence: ['outbound_context_within_budget'],
+        });
+      }
+      _sessionBudget.consume('final_solution', _finalTokens);
+    }
 
     // SENDING 行、开始审计、状态预推进和 prompt usage 必须一起建立。任何一步失败，
     // 整包回滚，数据库里不会遗留一条无人能收尾的 SENDING。
