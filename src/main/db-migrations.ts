@@ -2230,6 +2230,12 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
     statements: [],
     run: migrateV66ObservationDecoupling,
   },
+  {
+    version: 67,
+    label: 'V6.1 M10：analysis_tasks 标准证据时间窗（evidence_window_start/end/source）',
+    statements: [],
+    run: migrateV67TaskEvidenceWindow,
+  },
 ];
 
 function requireExactColumns(
@@ -4070,6 +4076,134 @@ export const V66_REVERSE_SQL = `
   DROP TABLE IF EXISTS historian_observation_conflicts;
   DROP TABLE IF EXISTS historian_observation_sources;
   DROP TABLE IF EXISTS historian_observations;
+`;
+
+// ─── v67：analysis_tasks 标准证据时间窗（M10 / PLAN §8.9 末段）────────────────────
+//
+// 问题（本轮实测确认的源码事实）：任务上根本没有「这批数据发生在什么时候」这一列。
+//   task-context-builder 的 buildEventTimeline 因此拿 `analysis_tasks.created_at`
+//   当历史参考时间，取它 ±24h 的 process_events。稳态窗任务的窗可能是 2026-06-27，
+//   任务却在今天才落库——查出来的是「今天前后的事件」，与该批数据毫无关系。
+//
+// 本包只补三列 + 一条索引，不建表、不改既有列、不动任何业务行的语义：
+//   evidence_window_start / evidence_window_end  证据窗（半闭区间按 <= 处理，与
+//     batch_process_windows / steady_state_windows 既有查询口径一致）；
+//   evidence_window_source                       窗从哪来（steady_window /
+//     batch_process_window），用于区分「有据可查」与「服务层回填」，不允许写 'created_at'。
+//
+// 三列均为裸列（不挂 FK）：与 v47 的 analysis_tasks 4 列同理——SQLite 的
+//   ALTER TABLE DROP COLUMN 不允许删「被外键定义引用的列」，挂 FK 会让本包的反向脚本
+//   只能靠重建 analysis_tasks 回退（SM2 串行纪律要求反向必须可执行）。
+//
+// 存量回填按「与写侧同一条选窗规则」执行，不臆造：
+//   ① 稳态窗任务：steady_state_windows.task_id 命中 → MIN(win_start)/MAX(win_end)。
+//      现行 mode='task' 是一窗一任务，MIN/MAX 即该窗本身；用聚合只是防御历史多窗数据。
+//   ② 生产批次任务：按 production_batch_id + 批次 process_code，复刻
+//      production-batch-task-service.prepare() 的 `ORDER BY confidence DESC,
+//      window_end DESC, id DESC LIMIT 1`，回填出的窗与该任务当初实际取数的窗一致。
+//   ③ 两者都不命中 → 三列保持 NULL。绝不用 created_at 兜底：那正是本包要消灭的错误口径，
+//      写进列里只会把「不知道」伪装成「知道」。
+
+function migrateV67TaskEvidenceWindow(db: Database.Database): void {
+  const cols = new Set(
+    (db.prepare('PRAGMA table_info(analysis_tasks)').all() as Array<{ name: string }>).map(c => c.name)
+  );
+  const addCol = (name: string, ddl: string): void => {
+    if (!cols.has(name)) db.exec(`ALTER TABLE analysis_tasks ADD COLUMN ${ddl}`);
+  };
+  addCol('evidence_window_start', 'evidence_window_start TEXT');
+  addCol('evidence_window_end', 'evidence_window_end TEXT');
+  addCol('evidence_window_source', 'evidence_window_source TEXT');
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_analysis_tasks_evidence_window
+             ON analysis_tasks(evidence_window_start, evidence_window_end)`);
+
+  const tableExists = (name: string): boolean =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+
+  // ① 稳态窗任务。只回填三列仍全空的任务，重迁时不覆盖服务层已写入的更精确的窗。
+  if (tableExists('steady_state_windows')) {
+    db.exec(`
+      UPDATE analysis_tasks SET
+        evidence_window_start = (SELECT MIN(w.win_start) FROM steady_state_windows w WHERE w.task_id = analysis_tasks.id),
+        evidence_window_end   = (SELECT MAX(w.win_end)   FROM steady_state_windows w WHERE w.task_id = analysis_tasks.id),
+        evidence_window_source = 'steady_window'
+      WHERE evidence_window_start IS NULL
+        AND EXISTS (SELECT 1 FROM steady_state_windows w
+                     WHERE w.task_id = analysis_tasks.id
+                       AND w.win_start IS NOT NULL AND w.win_end IS NOT NULL)
+    `);
+  }
+
+  // ② 生产批次任务。production_batch_id 由 v47 补出；最小 v1/v2 夹具升级链上
+  //    batch_process_windows / production_batches 由 v47 同包建出，此处必然存在，
+  //    但仍按既有成例显式判在，缺表即跳过该分支而不是整包炸掉。
+  {
+    const nowCols = new Set(
+      (db.prepare('PRAGMA table_info(analysis_tasks)').all() as Array<{ name: string }>).map(c => c.name)
+    );
+    if (nowCols.has('production_batch_id') && tableExists('batch_process_windows') && tableExists('production_batches')) {
+      db.exec(`
+        UPDATE analysis_tasks SET
+          evidence_window_start = (
+            SELECT w.window_start FROM batch_process_windows w
+              JOIN production_batches b ON b.id = w.batch_id
+             WHERE w.batch_id = analysis_tasks.production_batch_id AND w.process_code = b.process_code
+             ORDER BY w.confidence DESC, w.window_end DESC, w.id DESC LIMIT 1),
+          evidence_window_end = (
+            SELECT w.window_end FROM batch_process_windows w
+              JOIN production_batches b ON b.id = w.batch_id
+             WHERE w.batch_id = analysis_tasks.production_batch_id AND w.process_code = b.process_code
+             ORDER BY w.confidence DESC, w.window_end DESC, w.id DESC LIMIT 1),
+          evidence_window_source = 'batch_process_window'
+        WHERE evidence_window_start IS NULL
+          AND production_batch_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM batch_process_windows w
+              JOIN production_batches b ON b.id = w.batch_id
+             WHERE w.batch_id = analysis_tasks.production_batch_id AND w.process_code = b.process_code)
+      `);
+    }
+  }
+
+  verifyV67TaskEvidenceWindow(db);
+}
+
+function verifyV67TaskEvidenceWindow(db: Database.Database): void {
+  const context = '[v67]';
+  const cols = new Set(
+    (db.prepare('PRAGMA table_info(analysis_tasks)').all() as Array<{ name: string }>).map(c => c.name)
+  );
+  for (const name of ['evidence_window_start', 'evidence_window_end', 'evidence_window_source']) {
+    if (!cols.has(name)) throw new MigrationError(`${context} analysis_tasks 缺列 ${name}`);
+  }
+  requireIndex(db, context, 'analysis_tasks', 'idx_analysis_tasks_evidence_window');
+  // 回填不变式：起止必须同时有或同时无，且 source 只能取两个已定义值。
+  // 半个窗比没有窗更危险——消费方会拿它当完整区间去查事件。
+  const broken = db.prepare(`
+    SELECT COUNT(*) AS n FROM analysis_tasks
+     WHERE (evidence_window_start IS NULL) <> (evidence_window_end IS NULL)
+        OR (evidence_window_start IS NOT NULL AND evidence_window_start > evidence_window_end)
+        OR (evidence_window_source IS NOT NULL
+            AND evidence_window_source NOT IN ('steady_window','batch_process_window'))
+  `).get() as { n: number };
+  if (broken.n > 0) {
+    throw new MigrationError(`${context} 证据窗回填不一致（半窗/倒挂/未知来源）共 ${broken.n} 条`);
+  }
+}
+
+/**
+ * v67 是纯加列 + 加索引包，反向即摘掉三列与索引。
+ *
+ * DROP COLUMN 可行的前提已逐条核实：三列均为裸列（无 FK 引用）、不在任何索引以外的
+ * 表达式里、不参与任何触发器或生成列；唯一引用它们的 idx_analysis_tasks_evidence_window
+ * 在 DROP COLUMN 之前先摘掉（SQLite 拒绝删「被索引引用的列」）。
+ * 三列全为可空且无默认值，摘除后 v66 及以下的代码路径完全无感。
+ */
+export const V67_REVERSE_SQL = `
+  DROP INDEX IF EXISTS idx_analysis_tasks_evidence_window;
+  ALTER TABLE analysis_tasks DROP COLUMN evidence_window_start;
+  ALTER TABLE analysis_tasks DROP COLUMN evidence_window_end;
+  ALTER TABLE analysis_tasks DROP COLUMN evidence_window_source;
 `;
 
 /**

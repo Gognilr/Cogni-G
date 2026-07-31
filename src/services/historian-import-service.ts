@@ -1670,6 +1670,12 @@ export class HistorianImportService {
         db.prepare('UPDATE analysis_tasks SET process_code = ? WHERE id = ?').run([...wProcs][0], task.id);
       }
       db.prepare('UPDATE analysis_tasks SET linked_batch_code = ? WHERE id = ?').run(this.productionBatchCodeForWindow(w), task.id);
+      // M10：稳态窗任务的证据时间就是该窗本身，落列后历史上下文不再拿 created_at 当参考时间。
+      // 窗可能是数周前的历史数据，任务却在今天才生成，两者相差多远都可能。
+      {
+        const { persistTaskEvidenceWindow } = require('./task-evidence-window') as typeof import('./task-evidence-window');
+        persistTaskEvidenceWindow(db, task.id, w.win_start, w.win_end, 'steady_window');
+      }
       this.fillTaskFromWindowStats(task.id, stats, w);
       db.prepare("UPDATE steady_state_windows SET status = 'confirmed', task_id = ? WHERE window_id = ?").run(task.id, w.window_id);
       batchTraceService.ensureTaskBatchTrace(task.id);

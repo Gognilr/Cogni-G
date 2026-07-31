@@ -15,6 +15,9 @@ import { recommendationRepository } from '../repositories/recommendation-reposit
 import { eventRepository } from '../repositories/event-repository';
 import { evaluateComputeExpr } from './prop-correlation-service';
 import { goldenBatchComparisonService, GoldenDeltaBlock } from './golden-batch-comparison-service';
+import {
+  resolveTaskEvidenceWindow, expandEvidenceWindow, type TaskEvidenceWindow,
+} from './task-evidence-window';
 
 /**
  * 计算无量纲偏差比（实测/基准 - 1），结果四舍五入到 4 位小数。
@@ -262,6 +265,9 @@ function auditProvenanceBlocked(d: Database.Database, missing: string[]): void {
 export class TaskContextBuilder {
   build(taskDetail: TaskDetail): TaskContextPackage {
     const t = taskDetail.task;
+    // M10：整包共用一个证据窗解析结果——事件时间线与历史统计包必须站在同一时间轴上，
+    // 否则同一个包里会出现「按 A 时间段取的事件」配「按 B 时间段取的分位数」。
+    const evidenceWindow = resolveTaskEvidenceWindow(t.id);
 
     const contextPkg: TaskContextPackage = {
       task_summary: {
@@ -334,11 +340,11 @@ export class TaskContextBuilder {
         unit: p.unit,
       })),
       layer6_constraint_boundary: this.buildConstraintBoundary(taskDetail),
-      event_timeline: this.buildEventTimeline(taskDetail.task.id, taskDetail.task.created_at),
+      event_timeline: this.buildEventTimeline(taskDetail.task.id, evidenceWindow),
       data_quality: this.buildDataQuality(taskDetail.task.id),
       lag_config: this.buildLagConfig(),
       // TabLLM 式语义摘要：把关键异常信号转成自然语言句，提升 LLM 少样本理解力（报告 §5.1）
-      semantic_summary: this.buildSemanticSummary(taskDetail),
+      semantic_summary: this.buildSemanticSummary(taskDetail, evidenceWindow),
       // 结构因果拓扑：脱敏后的物料/能量/控制流向，供 LLM 沿真实流向反推根因（报告 §2.1/§6）
       causal_topology: this.buildCausalTopology(t.process_code || null),
     };
@@ -402,7 +408,7 @@ export class TaskContextBuilder {
 
     // P1-1 字段历史统计包：为外发数值字段附 {p10,p50,p90,recent_mean,n} 历史包络，
     // 让大模型知道当前值在本装置历史分布中的相对位置。脱敏阶段统计量随主值同变换（同因子）。
-    this.attachFieldStats(contextPkg);
+    this.attachFieldStats(contextPkg, evidenceWindow);
 
     // P1-2 因果证据注入：本装置已验证的字段间因果关系（DAG 数据推断 + BBN 专家修正），
     // 仅取与本任务相关字段两端均命中的边，供 LLM 沿真实因果链推根因。
@@ -667,8 +673,12 @@ export class TaskContextBuilder {
    * 仅对 is_external_send 字段挂载（屏蔽字段不外发，无需统计包）。
    * 任意环节失败静默退化，不阻断主流程。
    */
-  private attachFieldStats(contextPkg: TaskContextPackage): void {
+  private attachFieldStats(contextPkg: TaskContextPackage, evidenceWindow: TaskEvidenceWindow): void {
     try {
+      // M10：`recent_mean` 是「最近 10 个采样值的均值」。对一个证据窗在数周前的历史任务，
+      // 「最近」如果按当下解释，注入的是这批数据之后才发生的值——用未来解释过去。
+      // 有证据窗时把统计口径截止到窗末；无窗时保持全历史（口径不变，不臆造截止点）。
+      const asOf = evidenceWindow.end;
       const attach = (fieldCode: unknown, isExternal: unknown, mainValue: unknown, target: Record<string, unknown>): void => {
         if (typeof fieldCode !== 'string' || !fieldCode) return;
         if (!isExternal) return;
@@ -676,7 +686,7 @@ export class TaskContextBuilder {
         const mv = typeof mainValue === 'number' ? mainValue
           : (typeof mainValue === 'string' && mainValue !== '' && !isNaN(Number(mainValue)) ? Number(mainValue) : null);
         if (mv === null) return;
-        const stats = processRepository.getFieldHistoricalPercentiles(fieldCode);
+        const stats = processRepository.getFieldHistoricalPercentiles(fieldCode, asOf);
         if (!stats) return;
         target.hist = { p10: stats.p10, p50: stats.p50, p90: stats.p90, recent_mean: stats.recent_mean, n: stats.n };
       };
@@ -895,7 +905,19 @@ export class TaskContextBuilder {
    * P0-A4 事件时间线块：读 process_events（±24h 窗口），生成结构化数组 + 自然语言摘要。
    * 同时兼容旧表 task_process_events（legacy_id IS NOT NULL 的记录已迁移，legacy 路径仅作回退）。
    */
-  private buildEventTimeline(taskId: number, referenceTime?: string): {
+  /**
+   * P0-A4 工况事件时间线。
+   *
+   * M10 改口径：参考时间从 `analysis_tasks.created_at` 改为**任务标准证据窗**。
+   *   旧实现取 created_at ±24h。稳态窗任务的数据可能是数周前的，任务今天才落库，
+   *   查出来的是「今天前后的工况事件」——与这批数据毫无关系却被当作它的事件背景喂给模型。
+   *
+   * 无证据窗时（手工任务、DEVELOPMENT 未绑批次任务）**不再回落到任何时间戳**：
+   *   只取本任务显式绑定的事件（不含装置级共享事件），并在自然语言里如实说明范围受限。
+   *   旧实现在 referenceTime 缺失时会把 `includeDeviceLevel` 开着且不带时间边界，
+   *   等于把该装置有史以来的全部事件倒进上下文——比错窗更糟。
+   */
+  private buildEventTimeline(taskId: number, evidenceWindow: TaskEvidenceWindow): {
     structured: unknown[];
     natural_language: string;
   } {
@@ -907,25 +929,14 @@ export class TaskContextBuilder {
       };
       const SEV_ZH: Record<string, string> = { info: '一般', warning: '警告', critical: '严重' };
 
-      // ±24h 窗口：以 referenceTime（任务创建时间）为中心
-      let fromTime: string | undefined;
-      let toTime: string | undefined;
-      if (referenceTime) {
-        const ref = new Date(referenceTime);
-        if (!isNaN(ref.getTime())) {
-          const d24 = 24 * 60 * 60 * 1000;
-          fromTime = new Date(ref.getTime() - d24).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, '');
-          toTime   = new Date(ref.getTime() + d24).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, '');
-        }
-      }
+      // 证据窗前后各 24h：窗内是这批数据本身，前后 24h 覆盖诱因与后效。
+      const EVENT_MARGIN_MINUTES = 24 * 60;
+      const span = expandEvidenceWindow(evidenceWindow, EVENT_MARGIN_MINUTES);
 
-      // 任务绑定事件 + 装置级事件（共享）
-      const events = eventRepository.list({
-        taskId,
-        fromTime,
-        toTime,
-        includeDeviceLevel: true,
-      });
+      // 有窗 → 按窗查，含装置级共享事件；无窗 → 只查本任务显式绑定的事件，不猜时间。
+      const events = span
+        ? eventRepository.list({ taskId, fromTime: span.fromTime, toTime: span.toTime, includeDeviceLevel: true })
+        : eventRepository.list({ taskId, includeDeviceLevel: false });
 
       const structured = events.map(e => ({
         event_id:       e.event_id,
@@ -949,11 +960,13 @@ export class TaskContextBuilder {
         sentences.push(`${time} ${typeLabel}${desc}，严重度：${sevLabel}${e.ended_at ? '，持续至 ' + e.ended_at.slice(0, 16) : ''}`);
       }
 
+      if (sentences.length > 0) return { structured, natural_language: sentences.join('；') };
+      // 空结果必须说清「在哪个范围内没查到」，否则读者会默认查的是这批数据的时间段。
       return {
         structured,
-        natural_language: sentences.length > 0
-          ? sentences.join('；')
-          : '本批次及前后24h内无工况事件记录',
+        natural_language: span
+          ? `证据时间窗 ${evidenceWindow.start} ~ ${evidenceWindow.end} 及前后 24h 内无工况事件记录`
+          : '本任务未保存证据时间窗，仅检索了显式绑定到本任务的事件，未按时间段检索装置级事件；结果为空不代表该时段无事件',
       };
     } catch {
       return { structured: [], natural_language: '事件时间线加载失败，已跳过' };
@@ -1020,7 +1033,7 @@ export class TaskContextBuilder {
    * 不暴露绝对物理值；CPK 本身即无量纲过程能力指数，安全外发。
    * 失败不阻断主流程，返回空数组。
    */
-  private buildSemanticSummary(taskDetail: TaskDetail): string[] {
+  private buildSemanticSummary(taskDetail: TaskDetail, evidenceWindow: TaskEvidenceWindow): string[] {
     const out: string[] = [];
     try {
       const metrics = (taskDetail.process_metric_values || []).filter(m => m.is_external_send);
@@ -1069,9 +1082,9 @@ export class TaskContextBuilder {
         out.push(`本批次共 ${flags.length} 个数据质量标记（${parts.join('、')}），相关字段数值可信度需打折。`);
       }
 
-      // 5. 事件影响（P0-A4：改从 process_events 读取，±24h 窗口）
+      // 5. 事件影响（P0-A4 从 process_events 读取；M10 起窗口以证据窗为中心，不再以任务创建时间为中心）
       try {
-        const evTimeline = this.buildEventTimeline(taskDetail.task.id, taskDetail.task.created_at);
+        const evTimeline = this.buildEventTimeline(taskDetail.task.id, evidenceWindow);
         if (evTimeline.structured.length > 0) {
           out.push(`工况事件：${evTimeline.natural_language}`);
         }

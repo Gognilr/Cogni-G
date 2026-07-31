@@ -547,8 +547,15 @@ export class ProcessRepository {
    * recent_mean = 最近 10 条均值（historian 按 sampled_at DESC；任务实例按 task_id DESC 近似时序）。
    *
    * p25/p75 供 P1-3 黄金批次对照的 IQR 归一化使用（IQR=p75−p25）。
+   *
+   * M10 `asOf`（可选，任务证据窗末）：把 historian 侧的统计截止到该时刻。
+   *   证据窗在数周前的历史任务，「最近 10 条」若按当下解释，取的是这批数据**之后**才产生的值——
+   *   用未来解释过去。传入 asOf 后 recent 与分位数都只看窗末之前的历史。
+   *   截断后样本不足 10 条同样返回 null（不放宽阈值凑数）。
+   *   任务实例值那条退路按 task_id 近似时序，没有可靠时间列，故不做时间截断——
+   *   它本就是「样本不足时的近似口径」，此处如实保持，不假装它也按时间对齐。
    */
-  getFieldHistoricalPercentiles(fieldCode: string): {
+  getFieldHistoricalPercentiles(fieldCode: string, asOf?: string | null): {
     p10: number; p25: number; p50: number; p75: number; p90: number; recent_mean: number; n: number;
   } | null {
     const db = getDatabase();
@@ -560,9 +567,21 @@ export class ProcessRepository {
     };
 
     // 优先 historian_samples（DESC 便于取 recent，上限 5000 防超大表全表排序）
-    const histRows = db.prepare(
-      'SELECT value AS v FROM historian_samples WHERE field_code = ? AND value IS NOT NULL ORDER BY sampled_at DESC LIMIT 5000'
-    ).all(fieldCode) as { v: number }[];
+    // M10：asOf 与 sampled_at 同为本地朴素时间戳（historian 导入侧统一写入），
+    // 归一化到「去 'T'、截到秒」后比较，避免 'T'(0x54) 与 ' '(0x20) 混形静默错筛。
+    const asOfNorm = typeof asOf === 'string' && asOf.trim()
+      ? asOf.trim().replace('T', ' ').replace(/(\.\d+)?Z?$/, '').slice(0, 19)
+      : null;
+    const histRows = (asOfNorm
+      ? db.prepare(
+        `SELECT value AS v FROM historian_samples
+          WHERE field_code = ? AND value IS NOT NULL
+            AND substr(replace(sampled_at,'T',' '),1,19) <= ?
+          ORDER BY sampled_at DESC LIMIT 5000`
+      ).all(fieldCode, asOfNorm)
+      : db.prepare(
+        'SELECT value AS v FROM historian_samples WHERE field_code = ? AND value IS NOT NULL ORDER BY sampled_at DESC LIMIT 5000'
+      ).all(fieldCode)) as { v: number }[];
 
     let ordered: number[]; // recency DESC
     if (histRows.length >= 100) {

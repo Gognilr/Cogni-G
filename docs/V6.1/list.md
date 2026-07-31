@@ -187,7 +187,7 @@
 | M7 | ✅ Kimi-K3 首轮实现 → Claude Opus 5 协调者复核退回、整改并收口（2026-07-31：审出并修复 3 项 P0、3 项 P1 及 7 项次要缺陷；TC61-DQOBS 扩至 001～015，整链 `verify` exit 0） | **质量门与观测版本接线**：historian 导入后执行 H1 正式评估；缺必需稳态键不得成窗；canonical observation 与多回执来源/冲突修订分离，批次质量取受控范围最差等级。 | GPT-5.6 Sol，超高推理 | B2、B4、B8 | TC61-DQOBS-001～010 |
 | M8 | ⬜ | **批次外发上下文信封**：只允许聚合证据进入云端上下文；按当前六层嵌套 DTO 递归执行字段白名单和 Token+字节双硬门，current/T-1/T-2/rate/accel 与 actual 同策略脱敏；记录裁剪清单/哈希/Token/成本，两段式和工具轮计入总会话预算。 | GPT-5.6 Sol，超高推理 | M2、M3 | TC61-OUTBOUND-001～012 |
 | M9 | ⬜ | **稳态窗任务特征契约对齐**：定义并版本化 mean/std/min/max/slope/n、T-2/T-1/T0、setpoint deviation 和周期特征；任务落表、六层包、ML 训练/预测使用同一 schema，缺特征显式说明，不再训练有 `__std` 而预测静默缺失。 | GPT-5.6 Sol，超高推理 | M2、M7 | TC61-WINFEAT-001～012 |
-| M10 | ⬜ | **历史证据时间轴对齐**：任务保存标准 evidence_window_start/end；事件、质量、化验、维护、趋势和血缘按该窗口查询，禁止以任务创建时间替代历史发生时间。 | GPT-5.6 Sol，高推理 | B4、M2 | TC61-EVTIME-001～007 |
+| M10 | ✅ Claude Opus 5（协调者直接实现并完成全门禁，2026-07-31；v67 三列 + 单一解析口径 + 事件/统计两条消费链改口径；TC61-EVTIME-001～007，判别力自证 3 项） | **历史证据时间轴对齐**：任务保存标准 evidence_window_start/end；事件、质量、化验、维护、趋势和血缘按该窗口查询，禁止以任务创建时间替代历史发生时间。 | GPT-5.6 Sol，高推理 | B4、M2 | TC61-EVTIME-001～007 |
 | M11 | ⬜ | **自动任务准确性对照验收**：按真实生产批次分组留出，对比手工快照、当前 mean、mean+std/min/max/slope 和安全轨迹特征；固定 MAE/RMSE、区间覆盖、OOD、规则命中及字段缺失率，只有统计显著改善才能宣称准确率提升。 | GPT-5.6 Sol，超高推理 | M3、M7、M9、M10 | TC61-ACCURACY-001～010 |
 
 ### Phase 4 · DXF 编辑模式与原子写入（P0/P1）
@@ -234,6 +234,41 @@
 7. 协调者不 commit/push；由项目负责人手动处理 Git。
 
 ## 七、完成记录
+
+### 2026-07-31 · M10 历史证据时间轴对齐（Claude Opus 5 协调者直接实现）
+
+**被测缺陷（本轮读源码实测确认，非文档转述）**
+
+- `task-context-builder.buildEventTimeline(taskId, taskDetail.task.created_at)` 拿**任务创建时间**当历史参考时间，取它 ±24h 的 `process_events`。稳态窗任务的数据可能是数周前的，任务今天才落库——查出来的是「今天前后的事件」，与这批数据毫无关系，却作为它的工况事件背景进入六层包。这是裁定 34 与 PLAN §8.9 末段点名的那条链路。
+- **任务上根本没有「这批数据发生在什么时候」这一列**。`analysis_tasks` 的 30 余列里没有任何证据窗字段，所以下游消费方除了 `created_at` 之外无据可依——错的不只是那一处调用，是整条链路缺一个事实。
+- 附带查实：`buildEventTimeline` 在 `referenceTime` 缺失时会**开着 `includeDeviceLevel` 且不带任何时间边界**，把该装置有史以来的全部事件倒进上下文。手工任务走的正是这条分支。
+
+**交付**
+
+- **v67 迁移**：`analysis_tasks` 加 `evidence_window_start` / `evidence_window_end` / `evidence_window_source` 三列 + `idx_analysis_tasks_evidence_window`。三列均为裸列（与 v47 的 4 列同理：SQLite 的 `DROP COLUMN` 不允许删被外键引用的列，挂 FK 会让反向脚本只能靠重建 `analysis_tasks` 回退）。`V67_REVERSE_SQL` 先摘索引再摘列（顺序反了 SQLite 直接拒绝），已登记 `LATEST_PACK_ARTIFACTS`。
+- **存量回填与写侧同规则，不臆造**：稳态窗任务按 `steady_state_windows.task_id` 取 `MIN(win_start)/MAX(win_end)`；生产批次任务**逐字复刻** `production-batch-task-service.prepare()` 的 `ORDER BY confidence DESC, window_end DESC, id DESC LIMIT 1`，回填出的窗与该任务当初实际取数的窗一致。两者都不命中 → 三列保持 NULL。**绝不用 `created_at` 兜底**——那正是本项要消灭的口径，写进列里只是把「不知道」伪装成「知道」。迁移自带不变式守卫：半窗、倒挂窗、未知 source 一律 loud 失败。
+- **`src/services/task-evidence-window.ts`（新建）= 唯一口径**：`persistTaskEvidenceWindow`（写侧，建任务同事务内，且只在列为空时写——T1 的幂等重放不得二次改写证据时间）+ `resolveTaskEvidenceWindow`（读侧，列 → 稳态窗 → 批次过程窗 → `source:'none'` 四级）+ `expandEvidenceWindow`（扩边）。全模块**可执行代码里不出现 `created_at`**，并由专项以源码断言钉死。
+- **两处写侧接线**：`historian-import-service` 的 `confirmWindows(mode='task')` 与 `productionBatchTaskService.create()`，均在既有事务内落窗。
+- **两条读侧消费链改口径**：① 事件时间线以证据窗 ±24h 为查询区间，无窗时只取显式绑定到本任务的事件（不再倒灌装置级），且空结果的自然语言**如实说明范围受限**，不让「查不到」被读成「该时段无事件」；② `getFieldHistoricalPercentiles` 新增可选 `asOf`，`attachFieldStats` 传证据窗末——`recent_mean` 原本是「相对当下的最近 10 点」，对三个月前的证据窗等于**用未来解释过去**。任务实例值那条退路按 `task_id` 近似时序、无可靠时间列，故不做截断，并在注释中如实说明，不假装它也按时间对齐。
+- **顺带修一处静默错筛（源码，非测试）**：`eventRepository.list` 的时间边界是**裸字符串比较**，而 `started_at` 库里 `'T'` 分隔与空格分隔混存，`'T'`(0x54) > `' '`(0x20)——同一时刻的两种写法会落到边界两侧被静默错筛。已把两边统一归一化为「去 'T'、截到秒」后再比，并在注释里说明该归一化放弃了时间索引（本表是任务级小表，错筛的代价远高于扫描）。
+
+**刻意不做的两件事（写在这里，避免后续误判为遗漏）**
+
+- **不把 `evidence_window` 加进 `TaskContextPackage`**。该结构是外发六层包，加字段等于在 M8（外发信封白名单与双硬门）落地前擅自加宽外发面。证据窗是生产时间表，属敏感语义。M8 开工时按白名单统一决定是否放行。
+- **不为证据窗新增 IPC/preload 出口**。当前无界面消费方，为此造后端专用契约例外正是 F-35 批评过的欠账。
+
+**门禁**
+
+- 专项 `npm run test:v61-m10-evidence-time`：TC61-EVTIME-001～007 全过，exit 0；已接入 `verify:body`（挂在 `test:v61-q1-recovery` 之后）。
+- 协调者完整 `npm run verify` **退出码 0**，主回归 `1228/0/29`（本专项为独立进程，不计入该计数）。docs-truth、i18n、design lint、IPC 契约、preload 治理、退出码普查等整链门全绿。
+- **未跑 `npm run test:ui`**：本轮零渲染层改动（`git status` 可核），按共同契约的分级验证不重复长跑 UI 冒烟。
+- **判别力自证（三项，逐个改坏 → 确认变红 → 还原 → exit 0）**：① 把事件参考时间改回「当下 ±24h」→ 005 红（窗内事件取不到）；② 关掉 `asOf` 截断 → 007 红（`recent_mean` 被窗后数据顶到 900.2）；③ 摘掉生产批次任务的写侧落列 → 003 红（落到低置信度诱饵窗）。夹具刻意造三类事件（窗内 / 窗前 12h / 任务创建时刻附近离窗 90 天）与两个置信度不同的过程窗，旧口径必然「取到第三类、漏掉前两类、选错窗」，任一方向断反都会红。
+
+**数据库**：迁移 head `v66 → v67`。v67 不建表、不改既有列语义、不动任何业务行的值，对存量库无损；反向摘除已由 SM2 场景 1 实测。
+
+**修改文件**：`src/main/db-migrations.ts`（v67 + 反向 + 校验）、`src/services/task-evidence-window.ts`（新建）、`src/services/task-context-builder.ts`、`src/services/production-batch-task-service.ts`、`src/services/historian-import-service.ts`、`src/repositories/event-repository.ts`、`src/repositories/process-repository.ts`、`test/v61-m10-evidence-time.js`（新建）、`test/run-tests.js`（`LATEST_PACK_ARTIFACTS` 登记 v67）、`package.json`、`docs/CURRENT_BASELINE.md`、本文件。
+
+**仍待人工确认**：证据窗只对「稳态窗任务」与「生产批次任务」两条自动路径成立；手工任务按设计保持无窗，其历史上下文范围受限一事目前只在自然语言里声明，**界面尚无提示**（属 Q2 范围）。事件 ±24h 的边距是沿用既有 P0-A4 口径的工程默认值，不是现场标定值；不同装置的诱因/后效时间尺度是否合适，需现场工艺确认。`asOf` 截断只覆盖 historian 侧，任务实例值退路仍是全历史近似。协调者未执行 commit/push。
 
 ### 2026-07-31 · Q1 中断恢复与重复点击防护（GLM-5.2 首轮实现 → Claude Opus 5 协调者修复）
 
@@ -426,9 +461,9 @@
 
 ## 八、当前结论
 
-V6.1 已完成 Phase 0 的 B1～B8（全部），Phase 1 的 P1～P8，Phase 2 的 T1/T2、R1～R4，Phase 3 的 M1～M5 与 M7，Phase 4 的 X1～X3，Phase 5 的 Q1，以及 UX1：受控事实导入、完整导入流水线、DCS/LIMS 统一例外与审批规则复用、任务模式分流、生产批次 ACL/显式责任分派、授权角色闭锁、批次感知训练身份、多维生产就绪聚合、派生指标按真实批次/事件去重、观测与回执解耦及批次质量受控范围聚合、中断恢复与重复提交防护、管理员来源治理、普通用户专家菜单隔离、术语/空态统一、顶部状态栏去重与 DXF 编辑能力均有专项证据；本轮完整 `verify` 为 exit 0（主回归 1228/0/29）。
+V6.1 已完成 Phase 0 的 B1～B8（全部），Phase 1 的 P1～P8，Phase 2 的 T1/T2、R1～R4，Phase 3 的 M1～M5、M7 与 M10，Phase 4 的 X1～X3，Phase 5 的 Q1，以及 UX1：受控事实导入、完整导入流水线、DCS/LIMS 统一例外与审批规则复用、任务模式分流、生产批次 ACL/显式责任分派、授权角色闭锁、批次感知训练身份、多维生产就绪聚合、派生指标按真实批次/事件去重、观测与回执解耦及批次质量受控范围聚合、中断恢复与重复提交防护、管理员来源治理、普通用户专家菜单隔离、术语/空态统一、顶部状态栏去重与 DXF 编辑能力均有专项证据；本轮完整 `verify` 为 exit 0（主回归 1228/0/29）。
 
-尚未完成：R5、Phase 3 的 M6、M8～M11、X4 与 Phase 5 的 Q2～Q4。授权范围内的 operator 流水线与任务继续执行已有自动化闭环证据，但现场多账号验收、真实生产数据充分性和正式训练准入仍未收口；当前不得宣称 V6.1 已发布，也不得把“技术可运行”解释为“生产证据充分”。
+尚未完成：R5、Phase 3 的 M6、M8、M9、M11、X4 与 Phase 5 的 Q2～Q4。M10 已把任务证据时间轴落成数据库事实并接通事件与历史统计两条消费链，但**证据窗只覆盖稳态窗与生产批次两条自动路径**，手工任务按设计无窗；证据窗刻意未进外发六层包（等 M8 的白名单统一裁定），也未开 IPC 出口。授权范围内的 operator 流水线与任务继续执行已有自动化闭环证据，但现场多账号验收、真实生产数据充分性和正式训练准入仍未收口；当前不得宣称 V6.1 已发布，也不得把“技术可运行”解释为“生产证据充分”。
 
 M5 已交付样本血缘与失效传播的**服务层能力和自动阻断**（回执被消费即禁止删除）。M7 已接通观测冲突裁决与批次质量受控范围聚合，但**撤销/降级的自动触发链仍未接**：观测值经人工裁决 REPLACE 改写后，不会自动作废已消费该观测的训练快照（该触发点属 R5/M9，两者未开工）。因此仍不得宣称“上游失效已端到端自动传播”。M7 的冲突裁决无 IPC/preload 出口，未落地前不得宣称“冲突可由操作员裁决”。B5 的规模基线是本机合成数据，不替代现场大文件验收。
 

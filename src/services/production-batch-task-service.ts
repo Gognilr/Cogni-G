@@ -6,6 +6,7 @@ import { historianImportService } from './historian-import-service';
 import { recordConsumption } from './data-provenance-service';
 import { productionBatchAccessService } from './production-batch-access-service';
 import { auditRepository } from '../repositories/audit-repository';
+import { persistTaskEvidenceWindow } from './task-evidence-window';
 
 export interface CreateProductionBatchTaskInput {
   batch_id: string;
@@ -197,6 +198,9 @@ class ProductionBatchTaskService {
         input.executor_user_id,
         task.id,
       );
+      // M10：任务落库时同事务写下标准证据窗——就是本次实际取数的那个过程窗。
+      // 没有这一列，历史上下文只能拿 created_at 当参考时间，把「今天」当成「这批数据发生的时候」。
+      persistTaskEvidenceWindow(db, task.id, window.window_start, window.window_end, 'batch_process_window');
       historianImportService.fillTaskFromWindowStats(task.id, stats, {
         window_id: -1, batch_id: null, win_start: window.window_start, win_end: window.window_end,
         stats_json: '{}', status: 'confirmed', task_id: task.id, created_at: new Date().toISOString(), process_code: batch.process_code,

@@ -3,7 +3,7 @@
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
 <!-- current-baseline:active-status=docs/V6.1/list.md -->
-<!-- current-baseline:migration-head=66 -->
+<!-- current-baseline:migration-head=67 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
 <!-- current-baseline:gateway-electron=43.2.0 -->
@@ -25,10 +25,10 @@
 
 ## 最近一次完整实测
 
-- 源码基点：`main@f9b7ad3` 加 V6.1 至 B5/M5/X3 的收口工作树（在前一波 P7/P8/T1/T2/R1～R4/M1～M4/UX1 基础上，新增大批次流式摄入与查询索引门、样本血缘与失效传播、DXF 工艺归属与输入边界）；协调者未执行 commit/push。
+- 源码基点：`main@80d54e9` 加 V6.1 M10 收口工作树（在 M7/Q1 之后新增任务标准证据时间窗 v67、唯一解析口径与事件/历史统计两条消费链改口径）；协调者未执行 commit/push。
 - 锁定工具链：Node `24.14.1` / npm `11.11.0`。
-- `npm run verify`：主回归 `1228/0/29`，退出码 0（2026-07-30）；v64/v65 正反迁移、B5 摄入与查询规模、M5 血缘失效、X3 DXF 边界及既有 V6.1 专项、i18n、design lint、IPC 新 handler 门、退出码普查、preload 治理、docs-truth、网关和供应链专项全绿。
-- `npm run test:ui`：`166.6s`，0 失败、0 警告（2026-07-30）。
+- `npm run verify`：主回归 `1228/0/29`，退出码 0（2026-07-31）；v67 正反迁移、M10 证据时间轴专项（TC61-EVTIME-001～007，独立进程不计入主回归计数）及既有 V6.1 专项、i18n、design lint、IPC 新 handler 门、退出码普查、preload 治理、docs-truth、网关和供应链专项全绿。
+- `npm run test:ui`：`166.6s`，0 失败、0 警告（2026-07-30）。M10 轮次零渲染层改动，按分级验证未重复长跑。
 - `npm run test:p0-c-ml-cold-start`：4 项通过。
 - `npm run test:v57-q1-online`：冷启动 3/3，隔离在线全链路 `13/0`，测试服务和临时目录已回收。
 - `npm run coverage:gate`：整体函数覆盖 `58.09%`，最低线 `50%`，通过。

@@ -58,13 +58,21 @@ export class EventRepository {
       conditions.push('event_type = ?');
       bindings.push(params.eventType);
     }
+    // M10：时间边界比较必须两边同形。`started_at` 是调用方给的字符串，实际库里
+    // 'T' 分隔与空格分隔混存（IPC 传 ISO、旧迁移数据传空格形），而 'T'(0x54) > ' '(0x20)，
+    // 直接字符串比较会静默错筛——同一时刻的两种写法落到边界两侧。
+    // 这里对 `started_at` 与边界统一做「去 'T'、截到秒」归一化后再比。
+    // 归一化在列上，故走不了 idx_events_task 之外的时间索引；本表是任务级小表
+    // （单任务/单装置事件量级为十条到百条），全表扫描代价远低于错筛。
+    const normalizeTime = (value: string): string =>
+      value.trim().replace('T', ' ').replace(/(\.\d+)?Z?$/, '').slice(0, 19);
     if (params.fromTime) {
-      conditions.push('started_at >= ?');
-      bindings.push(params.fromTime);
+      conditions.push("substr(replace(started_at,'T',' '),1,19) >= ?");
+      bindings.push(normalizeTime(params.fromTime));
     }
     if (params.toTime) {
-      conditions.push('started_at <= ?');
-      bindings.push(params.toTime);
+      conditions.push("substr(replace(started_at,'T',' '),1,19) <= ?");
+      bindings.push(normalizeTime(params.toTime));
     }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
