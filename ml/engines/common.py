@@ -136,6 +136,9 @@ def _num_finite(x):
 #   {field_code}__cyc_* 后缀逐字一致，三方对齐，永不改名。
 _CYC_TRAJ_SUFFIXES = ('__cyc_max', '__cyc_min', '__cyc_mean', '__cyc_rise_rate', '__cyc_integral')
 
+# V6.1 M9：稳态窗统计特征后缀由特征契约镜像模块统一定义（winfeat.v1 · window.std）。
+from engines.window_feature_schema import WINDOW_STD_SUFFIX as _WINDOW_STD_SUFFIX
+
 
 def _compute_derivative_features(fc: str, metric: dict) -> dict:
     """P6-1 时序导数特征（特征契约·预测侧）。
@@ -281,6 +284,13 @@ def _extract_feature_row(context: dict) -> dict:
                     av = metric.get('actual_value')
                     if isinstance(av, (int, float)) and not isinstance(av, bool):
                         row[fc] = av
+                    # V6.1 M9（winfeat.v1 · window.std）：稳态窗落表把 std 写在
+                    # fluctuation_value 列。训练侧（historian 配对/任务特征上下文）均产出
+                    # {fc}__std 列，预测侧必须同源产出——此前不读该列，导致带 __std 特征
+                    # 的模型在预测时静默中位数填充（TC61-NEG-032 点名的契约断点）。
+                    flv = metric.get('fluctuation_value')
+                    if isinstance(flv, (int, float)) and not isinstance(flv, bool):
+                        row[fc + _WINDOW_STD_SUFFIX] = flv
                     # P6-1：时序导数特征（即便 actual_value 缺失，只要有 current_value/T-1
                     # 也能产出 rate/accel；公式见 _compute_derivative_features 契约说明）。
                     row.update(_compute_derivative_features(fc, metric))

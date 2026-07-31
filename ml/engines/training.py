@@ -11,6 +11,10 @@ from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_mod
     _compute_derivative_features, _spearman_rho, _select_pls_components,
     _search_xgb_hyperparams, _extract_feature_row)
 from engines.ood import _mspc_fit, _mspc_score
+from engines.window_feature_schema import (
+    SCHEMA_VERSION as _WF_SCHEMA_VERSION, SCHEMA_HASH as _WF_SCHEMA_HASH,
+    is_enabled_window_stat_feature_key as _wf_is_enabled_window_stat_key,
+    is_report_degraded_feature_key as _wf_is_report_degraded_key)
 from engines.applicability_domain import fit_applicability_domain, score_applicability_domain
 from engines.drift import detect_error_drift
 from engines.conformal import build_mondrian_calibration, select_margin
@@ -118,6 +122,9 @@ class TrainingEngine:
         self._q10_models = {}             # target -> q10 booster（预测区间下界）
         self._q90_models = {}             # target -> q90 booster（预测区间上界）
         self._feature_medians = {}        # feature -> median（缺失值中位数填充）
+        # V6.1 M9：模型工件所依据的稳态窗特征契约 {version, hash}（winfeat.v1…）。
+        # None = 契约建立前的旧模型（如实标记 legacy，不伪造对齐）。
+        self._window_feature_schema = None
         self._calibration_residuals = {}  # target -> sorted residuals（Conformal 校准）
         self._conformal_method = {}       # W3-6：target -> 'cv_oof' | 'in_sample'
         # V5.5 M2：区间校准与覆盖率评估元数据。校准样本与评估样本必须互斥，
@@ -703,6 +710,15 @@ class TrainingEngine:
             features = self._extract_features_from_context(context)
             if features is None:
                 return None
+            # V6.1 M9：特征契约对齐判定先于推理——契约漂移（版本/哈希不一致）时
+            # 特征派生规则可能已变，继续推理等于拿错值算，必须结构化阻断；
+            # 稳态窗特征缺失则不阻断但随结果显式 degraded（TC61-NEG-032）。
+            feature_alignment = self.compute_feature_alignment(context)
+            if feature_alignment['blockers']:
+                return {'blocked': True,
+                        'error': '特征契约不一致，拒绝在漂移契约上静默预测：'
+                                 + '; '.join(feature_alignment['blockers']),
+                        'feature_alignment': feature_alignment}
             X_scaled = self._scaler.transform(np.array([features]))
             _mspc_input = X_scaled[0].copy()  # G1：N 维基础特征（追加 _cluster_id 之前），供 MSPC 评分
 
@@ -936,6 +952,8 @@ class TrainingEngine:
                 'recommendation_status_hint': 'Conditional' if hierarchical_disagreement else 'UNCHANGED',
                 # P6-5: 灰箱退化语义——OOD 越界且有基线时，残差外推不可信，物理基线主导
                 'baseline_dominant': bool(_baseline_active and ood_status == 'out_of_dist'),
+                # V6.1 M9：特征契约对齐证据（缺失窗特征已中位数填充 → degraded=True）
+                'feature_alignment': feature_alignment,
             }
         except Exception as e:
             print(f'[ML Predict] {e}')
@@ -1845,6 +1863,10 @@ class TrainingEngine:
                 'model_card_evidence': model_card_evidence,    # K4：脱敏评估工件
                 'error_drift': error_drift,             # W3-6
                 'model_type': _model_type,
+                # V6.1 M9：本次训练依据的特征契约（调用方经 setSchema 声明优先；
+                # 未声明用内置镜像当前版本兜底——声明与镜像同版本时哈希必然一致）。
+                'window_feature_schema': schema.get('window_feature_schema')
+                    or {'version': _WF_SCHEMA_VERSION, 'hash': _WF_SCHEMA_HASH},
                 # ADV-4: 簇信息（可选，无分群时 null）
                 'kmeans_info': {
                     'n_clusters': n_clusters_new,
@@ -1905,6 +1927,7 @@ class TrainingEngine:
                 self._model_card_evidence = model_card_evidence
                 self._error_drift = error_drift             # W3-6
                 self._model_type = _model_type
+                self._window_feature_schema = meta.get('window_feature_schema')  # V6.1 M9
                 if ood_detector is not None:
                     self._ood_detector = ood_detector
                 self._mspc = mspc_model  # G1：MSPC 控制限（None=未拟合）
@@ -2356,6 +2379,61 @@ class TrainingEngine:
         return {'covered': covered, 'total': total, 'coverage': coverage,
                 'filled_cols': filled_cols[:50]}
 
+    def compute_feature_alignment(self, context: dict) -> dict:
+        """V6.1 M9：模型特征契约 vs 运行时 payload 的对齐判定（winfeat.v1）。
+
+        与 compute_input_coverage 的区别：coverage 只如实统计"多少列被中位数填充"，
+        本方法判定"被填充的列里有没有契约声明 missing_policy='report_degraded' 的列"
+        （v1 = window.std）——有则显式 degraded，结果不得再被表述为等价预测
+        （TC61-NEG-032：训练有 field__std 而预测 payload 缺该列时，不能静默补齐后宣称等价）。
+        判据取自契约条目本身，不硬编码特征族：window.mean 声明的是 median_fill_report，
+        缺失只计入 missing/missing_rate 与既有 input_coverage，不置 degraded。
+        模型工件契约与运行时契约版本/哈希不一致 → 结构化 blocker（调用方阻断，
+        不得静默对齐——未来版本的特征派生规则可能不同，对齐即错值）。
+        """
+        import math as _math
+        row = _extract_feature_row(context) if self._feature_cols else {}
+        missing, missing_window, missing_degrade = [], [], []
+        for col in (self._feature_cols or []):
+            val = row.get(col)
+            ok = isinstance(val, (int, float)) and not isinstance(val, bool) and _math.isfinite(float(val))
+            if not ok:
+                missing.append(col)
+                # 窗统计族缺失（mean+std）：信息项，供排查用。
+                if _wf_is_enabled_window_stat_key(col):
+                    missing_window.append(col)
+                # 降级判据只认契约声明的 missing_policy='report_degraded'（v1 = window.std）。
+                # 基础均值列声明的是 median_fill_report，缺失如实计入 missing/missing_rate
+                # 与既有 input_coverage，但不置 degraded——否则日常缺一列就报降级，
+                # __std 缺失这个真信号会被淹掉。
+                if _wf_is_report_degraded_key(col):
+                    missing_degrade.append(col)
+        total = len(self._feature_cols or [])
+        model_schema = self._window_feature_schema if isinstance(self._window_feature_schema, dict) else None
+        blockers = []
+        if model_schema is not None:
+            if model_schema.get('version') != _WF_SCHEMA_VERSION:
+                blockers.append('window_feature_schema_version_unsupported')
+            elif model_schema.get('hash') != _WF_SCHEMA_HASH:
+                blockers.append('window_feature_schema_hash_mismatch')
+        reasons = (['window_feature_median_filled'] if missing_degrade else []) + blockers
+        return {
+            'model_schema_version': (model_schema or {}).get('version'),
+            'model_schema_hash': (model_schema or {}).get('hash'),
+            'runtime_schema_version': _WF_SCHEMA_VERSION,
+            'runtime_schema_hash': _WF_SCHEMA_HASH,
+            # legacy 模型（无契约记录）无法证明一致，如实 False——不伪造对齐。
+            'schema_match': model_schema is not None and not blockers,
+            'missing_features': missing[:50],
+            'missing_window_features': missing_window[:50],
+            # 触发降级的列（missing_policy='report_degraded'），是 missing_window 的子集。
+            'missing_degrade_features': missing_degrade[:50],
+            'missing_rate': round(len(missing) / total, 4) if total > 0 else None,
+            'degraded': bool(missing_degrade) or bool(blockers),
+            'degrade_reasons': reasons,
+            'blockers': blockers,
+        }
+
     # ── 持久化辅助 ────────────────────────────
 
     def _load_persisted_state(self):
@@ -2413,6 +2491,8 @@ class TrainingEngine:
                 self._target_cols = meta.get('target_cols', [])
                 self._last_metrics = meta.get('metrics', {})
                 self._feature_medians = meta.get('feature_medians', {})
+                # V6.1 M9：恢复模型工件的特征契约身份；旧模型无此键 → None（legacy 如实标记）。
+                self._window_feature_schema = meta.get('window_feature_schema')
                 self._training_ref_stats = meta.get('psi_ref_stats', {})
                 self._calibration_residuals = meta.get('calibration_residuals', {})
                 self._conformal_method = meta.get('conformal_method', {})   # W3-6
@@ -2527,7 +2607,7 @@ class TrainingEngine:
                    monotonic: dict = None, hyperparam_search: bool = True, baselines: dict = None,
                    chained_targets: bool = False, validation_mode: str = 'random_kfold',
                    validation_group_field: str = None, validation_time_field: str = None,
-                   validation_folds: int = 5) -> dict:
+                   validation_folds: int = 5, window_feature_schema: dict = None) -> dict:
         """
         动态设置训练特征、标签列和算法类型。
         model_type 可选值：xgboost（默认）| random_forest | lightgbm | pls（G1 潜变量回归）
@@ -2555,6 +2635,15 @@ class TrainingEngine:
         # V6.1 M2：group_batch 只能消费样本身份元数据，禁止调用方拿任意业务列伪装批次。
         if validation_mode == 'group_batch' and validation_group_field != '_production_batch_id':
             return {'ok': False, 'error': 'group_batch 必须使用真实 _production_batch_id 元数据'}
+        # V6.1 M9：调用方声明的特征契约必须形态完整（version/hash 均为非空字符串），
+        # 畸形声明比不声明更糟——它会把错误的契约身份写进模型工件。
+        if window_feature_schema is not None:
+            if not isinstance(window_feature_schema, dict) \
+                    or not isinstance(window_feature_schema.get('version'), str) \
+                    or not window_feature_schema.get('version', '').strip() \
+                    or not isinstance(window_feature_schema.get('hash'), str) \
+                    or not window_feature_schema.get('hash', '').strip():
+                return {'ok': False, 'error': 'window_feature_schema 必须是 {version: str, hash: str} 且均非空'}
         with self._lock:
             if not feature_cols or not label_cols:
                 self._schema_override = None
@@ -2573,6 +2662,8 @@ class TrainingEngine:
                     'validation_group_field': (validation_group_field or '').strip() or None,
                     'validation_time_field': (validation_time_field or '').strip() or None,
                     'validation_folds': validation_folds,
+                    # V6.1 M9：训练侧声明的特征契约（未声明 → 训练落 meta 时用内置镜像当前版本兜底）。
+                    'window_feature_schema': window_feature_schema,
                 }
                 self._model_type = model_type
         return {'ok': True, 'feature_count': len(feature_cols), 'label_count': len(label_cols),

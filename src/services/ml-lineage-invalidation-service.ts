@@ -31,6 +31,11 @@ export interface RecordTrainingSnapshotInput {
   modelSchemaVersion: string;
   createdByName: string;
   consumers?: SnapshotConsumer[];
+  /**
+   * V6.1 M9：本次训练所依据的稳态窗特征契约哈希（winfeat.v1…，注册于
+   * ml_window_feature_schemas）。不传/null = 契约建立前的历史快照，如实留空不伪造。
+   */
+  windowFeatureSchemaHash?: string | null;
 }
 
 export interface RecordedTrainingSnapshot {
@@ -249,12 +254,14 @@ export function recordTrainingSnapshot(
     db.prepare(`INSERT OR IGNORE INTO ml_training_snapshots
       (snapshot_id,process_code,snapshot_json,snapshot_sha256,production_batch_ids_json,
        import_receipt_ids_json,window_ids_json,label_ids_json,quality_rule_version,code_version,
-       model_schema_version,created_by_name,created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+       model_schema_version,created_by_name,created_at,window_feature_schema_hash)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       snapshotId, processCode, snapshotJson, snapshotHash,
       JSON.stringify(productionBatchIds), JSON.stringify(importReceiptIds),
       JSON.stringify(windowIds), JSON.stringify(labelIds),
       qualityRuleVersion, codeVersion, modelSchemaVersion, createdByName, now,
+      typeof input.windowFeatureSchemaHash === 'string' && input.windowFeatureSchemaHash.trim()
+        ? input.windowFeatureSchemaHash.trim() : null,
     );
     const insertPool = db.prepare(`INSERT OR IGNORE INTO ml_pool_samples
       (sample_id,snapshot_id,process_code,production_batch_id,window_id,label_identity,

@@ -478,7 +478,8 @@ class MLHandler(BaseHTTPRequestHandler):
                 validation_folds = payload.get('validation_folds', 5)
                 result = _te.set_schema(
                     feature_cols, label_cols, model_type, monotonic, hyperparam_search, baselines, chained_targets,
-                    validation_mode, validation_group_field, validation_time_field, validation_folds
+                    validation_mode, validation_group_field, validation_time_field, validation_folds,
+                    window_feature_schema=payload.get('window_feature_schema')  # V6.1 M9：特征契约声明
                 )
 
             elif self.path == '/reverse_infer':

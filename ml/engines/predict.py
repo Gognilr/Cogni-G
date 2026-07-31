@@ -20,6 +20,23 @@ class PredictionEngine:
     def predict(self, context: dict) -> dict:
         # 优先尝试 XGBoost 模型
         ml_result = self._training.predict_with_model(context)
+        # V6.1 M9：特征契约漂移被结构化阻断时，绝不回退公式预测——回退等于换一条路
+        # 静默给出看似正常的结果，比直接失败更危险（TC61-NEG-032 的对齐纪律）。
+        if ml_result is not None and ml_result.get('blocked'):
+            return {
+                'prediction_json': json.dumps(
+                    {'predictions': [], 'source': 'blocked',
+                     'error': ml_result.get('error'),
+                     'feature_alignment': ml_result.get('feature_alignment'),
+                     'blocked_note': '模型特征契约与运行时不一致，已阻断预测；请核对模型工件与平台版本'},
+                    ensure_ascii=False),
+                'shap_json': json.dumps([], ensure_ascii=False),
+                'anomaly_flags_json': json.dumps([], ensure_ascii=False),
+                'model_version': f'{self._training._model_type}-v2.0.0',
+                'blocked': True,
+                'error': ml_result.get('error'),
+                'feature_alignment': ml_result.get('feature_alignment'),
+            }
         if ml_result is not None:
             return self._format_ml_prediction(ml_result, context)
         # 回退：公式预测（无训练模型）。审查 P2-01 修复：
@@ -70,6 +87,7 @@ class PredictionEngine:
         hierarchical_disagreement = bool(ml_result.get('hierarchical_disagreement', False))
         recommendation_status_hint = ml_result.get('recommendation_status_hint', 'UNCHANGED')
         baseline_dominant = bool(ml_result.get('baseline_dominant', False))  # P6-5
+        feature_alignment = ml_result.get('feature_alignment', None)  # V6.1 M9：特征契约对齐证据
 
         predictions = []
         for target, result in raw_predictions.items():
@@ -139,7 +157,8 @@ class PredictionEngine:
                  'hierarchical_disagreement': hierarchical_disagreement,
                  'recommendation_status_hint': recommendation_status_hint,
                  'input_coverage': input_coverage,   # GX-6: 输入完整率（缺失特征已中位数填充）
-                 'baseline_dominant': baseline_dominant},   # P6-5: OOD 越界灰箱退化标注
+                 'baseline_dominant': baseline_dominant,   # P6-5: OOD 越界灰箱退化标注
+                 'feature_alignment': feature_alignment},   # V6.1 M9：缺失窗特征显式降级证据
                 ensure_ascii=False),
             'shap_json': json.dumps(shap_values, ensure_ascii=False),
             'anomaly_flags_json': json.dumps(anomalies, ensure_ascii=False),
@@ -156,6 +175,8 @@ class PredictionEngine:
             'hierarchical_comparator': hierarchical_comparator,
             'hierarchical_disagreement': hierarchical_disagreement,
             'recommendation_status_hint': recommendation_status_hint,
+            # V6.1 M9：顶层暴露契约对齐证据——degraded=True 时调用方不得宣称等价预测。
+            'feature_alignment': feature_alignment,
         }
 
     def _compute_confidence_score(

@@ -79,6 +79,39 @@ interface MLPredictionOutput {
   aleatoric_uncertainty?: number | null;
   /** G4: 认知不确定性（模型知识缺口，0-1，OOD 偏离度估计）*/
   epistemic_uncertainty?: number | null;
+  /**
+   * V6.1 M9：Python 侧特征契约漂移阻断标记。true = 本次没有任何可用预测，
+   * `prediction_json.predictions` 恒为空数组、`source='blocked'`。
+   * ⚠ 这条标记必须在本服务边界就地转成异常——空 predictions 在下游
+   * `ruleEngineService.checkMLOutput` 里会走成「零违规 = 全部通过」，
+   * 于是 Python 侧的硬阻断跨进程后变成「ML 通过」，正是 M9 要禁的换路静默出数。
+   */
+  blocked?: boolean;
+  /** 阻断原因（人语），随 blocked 一起返回。 */
+  error?: string;
+  /** V6.1 M9：特征契约对齐证据（schema_match/degraded/missing_window_features…）。 */
+  feature_alignment?: Record<string, unknown> | null;
+}
+
+/**
+ * V6.1 M9：ML 侧判定「模型工件的特征契约与运行时不一致」时抛出。
+ * 与「ML 服务不可用」区分开——后者是环境问题可重试，本错误是**证据不可用**，
+ * 必须 fail-closed 阻断决策，不得回退公式预测、也不得当成空预测继续。
+ */
+export class MlFeatureContractBlockedError extends Error {
+  readonly code = 'ML_FEATURE_SCHEMA_DRIFT';
+  readonly featureAlignment: Record<string, unknown> | null;
+  constructor(message: string, featureAlignment: Record<string, unknown> | null) {
+    super(message);
+    this.name = 'MlFeatureContractBlockedError';
+    this.featureAlignment = featureAlignment;
+  }
+}
+
+/** 判定任意异常是否为特征契约阻断（跨模块边界不依赖 instanceof，避免多份类实例问题）。 */
+export function isMlFeatureContractBlocked(error: unknown): boolean {
+  return !!error && typeof error === 'object'
+    && (error as { code?: string }).code === 'ML_FEATURE_SCHEMA_DRIFT';
 }
 
 export interface ReconciliationEnginePayload {
@@ -158,6 +191,25 @@ export class MLBridgeService {
     }
   }
 
+  /**
+   * V6.1 M9：把 Python 侧的结构化阻断在进程边界就地转成异常。
+   *
+   * 不这么做的后果（本轮实测确认）：阻断响应的 `predictions` 是空数组，
+   * `ruleEngineService.checkMLOutput` 的守卫是 `!predictions`（空数组为真值），
+   * 于是循环零次、`passed=true`、summary「全部通过」——一次特征契约硬阻断
+   * 在决策链上表现为「ML 通过、零违规」，继续外发。
+   */
+  private assertFeatureContractNotBlocked(output: MLPredictionOutput | null | undefined): void {
+    if (!output || output.blocked !== true) return;
+    const alignment = (output.feature_alignment && typeof output.feature_alignment === 'object')
+      ? output.feature_alignment as Record<string, unknown>
+      : null;
+    throw new MlFeatureContractBlockedError(
+      output.error || '模型特征契约与运行时不一致，已阻断预测',
+      alignment,
+    );
+  }
+
   async predict(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
     // 中优先级3.2：先快速检查健康
     this.assertProcessCodeForPredict(context.task_id, 'predict');
@@ -174,6 +226,9 @@ export class MLBridgeService {
     };
 
     const output = await this.callMLService<MLPredictionOutput>('/predict', payload);
+    // V6.1 M9：契约漂移阻断必须在落库之前抛出——否则这条空预测会覆盖任务已保存的
+    // 有效基线预测，等于用「什么都没算出来」抹掉上一次真实结果。
+    this.assertFeatureContractNotBlocked(output);
 
     processRepository.saveMLPrediction(context.task_id, {
       task_id: context.task_id,
@@ -202,11 +257,15 @@ export class MLBridgeService {
     this.assertProcessCodeForPredict(context.task_id, 'predictEphemeral');
     const healthy = await this.isHealthy();
     if (!healthy) throw new Error('ML 服务不可用（健康检查失败）');
-    return this.callMLService<MLPredictionOutput>('/predict', {
+    const output = await this.callMLService<MLPredictionOutput>('/predict', {
       task_id: context.task_id,
       task_context: context.context_json,
       process_code: this.processCodeForTask(context.task_id),
     });
+    // V6.1 M9：反事实复算同样不得把阻断当成「预测出空结果」——调用方按异常降级为
+    // unverifiable，而不是拿一份空对照去宣称「施加建议后无变化」。
+    this.assertFeatureContractNotBlocked(output);
+    return output;
   }
 
   /**
@@ -461,10 +520,16 @@ export class MLBridgeService {
     chainedTargets?: boolean,
     processCode?: string,
     validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling'; groupField?: string; timeField?: string; folds?: number },
+    /**
+     * V6.1 M9：稳态窗特征契约 {version, hash}（winfeat.v1…）。Python 写进模型工件，
+     * 预测时据以判定契约一致性与缺失降级；不传则 Python 用其内置镜像当前版本兜底。
+     */
+    windowFeatureSchema?: { version: string; hash: string },
   ): Promise<{ ok: boolean; feature_count?: number; label_count?: number; error?: string }> {
     const payload: Record<string, unknown> = { feature_cols: featureCols, label_cols: labelCols };
     // #18/#25 P4b：按工艺路由 schema（缺省 → Python 端默认 needle_coke 引擎束）
     if (processCode) payload.process_code = processCode;
+    if (windowFeatureSchema) payload.window_feature_schema = windowFeatureSchema;
     if (monotonic && Object.keys(monotonic).length > 0) payload.monotonic = monotonic;
     // G1：算法选择（xgboost 默认 / random_forest / lightgbm / pls）。仅在显式指定时透传，
     // 不传则 Python 端默认 xgboost（向后兼容）。

@@ -109,6 +109,21 @@ app.whenReady().then(async () => {
     assert.strictEqual(networkCalls, 0);
     assert.strictEqual(recommendationWrites, 0);
 
+    // V6.1 M9：特征契约漂移与「服务不可用」必须分开记账。前者重试无意义——模型工件
+    // 的特征口径与当前平台不同，重跑多少次都只会算出错值，必须单独原因码 fail-closed。
+    replace(ml, 'predict', async () => {
+      const err = new Error('特征契约不一致，拒绝在漂移契约上静默预测：window_feature_schema_hash_mismatch');
+      err.code = 'ML_FEATURE_SCHEMA_DRIFT';
+      throw err;
+    });
+    const mlDrift = await svc.callExternalModel(createTask('M5 ML schema drift'), 'M5 Test', { forceProviderId: provider.id, suppressFinalTransition: true });
+    assert.strictEqual(mlDrift.decision_evidence.state, 'blocked');
+    assert.strictEqual(mlDrift.decision_evidence.ml_status, 'failed', '契约漂移是证据不可用，不是服务不可用');
+    assert.match(mlDrift.error_message, /ML_FEATURE_SCHEMA_DRIFT/);
+    assert.doesNotMatch(mlDrift.error_message, /ML_PREDICT_UNAVAILABLE/, '不得混进可重试的环境异常原因码');
+    assert.strictEqual(networkCalls, 0, '契约漂移必须在 provider/HTTP 前阻断');
+    assert.strictEqual(recommendationWrites, 0);
+
     replace(ml, 'predict', mlOk);
     replace(rules, 'checkMLOutput', () => { throw new Error('first rule crashed'); });
     const firstRule = await svc.callExternalModel(createTask('M5 first rule'), 'M5 Test', { forceProviderId: provider.id, suppressFinalTransition: true });

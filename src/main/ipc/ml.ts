@@ -5,6 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import { spawn, spawnSync } from 'child_process';
 import { IpcContext } from '../ipc-context';
+import { WINDOW_FEATURE_SCHEMA_VERSION, WINDOW_FEATURE_SCHEMA_V1_HASH } from '../../shared/ml/window-feature-schema';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { taskRepository } from '../../repositories/task-repository';
 import { cycleRepository } from '../../repositories/cycle-repository';
@@ -641,7 +642,10 @@ export function registerMlHandlers(ctx: IpcContext): void {
         const labelColsArr = [...labelColSet];
         await mlBridgeService.setSchema(
           featureColsArr, labelColsArr, buildMonotonicMap(featureColsArr, labelColsArr),
-          undefined, undefined, undefined, pc, getConfiguredMlValidation(pc)
+          undefined, undefined, undefined, pc, getConfiguredMlValidation(pc),
+          // V6.1 M9：训练侧声明本次特征契约（winfeat.v1）。Python 把它写进模型工件，
+          // 预测运行时按它判定"模型要求的特征与 payload 契约是否一致"（缺失显式降级）。
+          { version: WINDOW_FEATURE_SCHEMA_VERSION, hash: WINDOW_FEATURE_SCHEMA_V1_HASH }
         );
       } catch (e) {
         log.warn(`[ml:trainFromArchived] 工艺 ${pc} setSchema 失败，将回退默认 schema: ${e}`);
@@ -662,6 +666,8 @@ export function registerMlHandlers(ctx: IpcContext): void {
           codeVersion: 'ml-snapshot-builder:v1',
           modelSchemaVersion: `features:${[...featureColSet].sort().join(',')}|targets:${[...labelColSet].sort().join(',')}`,
           createdByName: actor.name,
+          // V6.1 M9：训练快照记录特征契约哈希，快照-契约可追溯（PLAN §8.8 模型注册时的 schema hash）。
+          windowFeatureSchemaHash: WINDOW_FEATURE_SCHEMA_V1_HASH,
         });
       } catch (error) {
         const message = `SQLite 训练快照写入失败：${error instanceof Error ? error.message : String(error)}`;

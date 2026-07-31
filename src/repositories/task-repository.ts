@@ -665,7 +665,7 @@ export class TaskRepository {
       // 即便实测值缺失，只要有 current_value/T-1 仍可产出 rate/accel）。
       const pmRows = db.prepare(
         `SELECT field_code, actual_value, current_value, value_t_minus_1, value_t_minus_2,
-                setpoint_value, sample_interval_mins
+                setpoint_value, sample_interval_mins, fluctuation_value
            FROM task_process_metric_values WHERE task_id = ?`
       ).all(taskId) as Array<{
         field_code: string;
@@ -675,12 +675,20 @@ export class TaskRepository {
         value_t_minus_2: number | null;
         setpoint_value: number | null;
         sample_interval_mins: number | null;
+        fluctuation_value: number | null;
       }>;
       for (const r of pmRows) {
         if (!r.field_code) continue;
         // 基础特征：工艺参数实测值（与既有契约一致，仅在 actual_value 为数值时写入）
         if (typeof r.actual_value === 'number' && Number.isFinite(r.actual_value)) {
           features[r.field_code] = r.actual_value;
+        }
+        // V6.1 M9（window_feature_schema winfeat.v1 · window.std）：稳态窗落表把 std 写在
+        // fluctuation_value 列，任务训练特征必须产出 {fc}__std——historian 配对训练样本带
+        // 该列，预测侧 _extract_feature_row 也读同列产出同键；任务路径不产出就是三侧契约
+        // 断点（训练有 __std 而预测/任务训练静默缺失）。
+        if (typeof r.fluctuation_value === 'number' && Number.isFinite(r.fluctuation_value)) {
+          features[`${r.field_code}__std`] = r.fluctuation_value;
         }
         // P6-1 时序导数三族（公式与预测侧 ml/server.py 逐字一致）
         const deriv = computeProcessDerivativeFeatures(r);

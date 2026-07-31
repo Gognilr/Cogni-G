@@ -186,7 +186,7 @@
 | M6 | ⬜ | **统一正式训练准入**：任务、Excel、稳态窗、标签配对全部先形成冻结 candidate；正式入口强制 `evaluateCandidateAdmission(FORMAL)`、原子消费 candidate、写 `model_training_runs` 和审计，再调用 ML；实验训练明确隔离。 | GPT-5.6 Sol，超高推理 | M2、M5 | TC61-MLADMIT-001～010 |
 | M7 | ✅ Kimi-K3 首轮实现 → Claude Opus 5 协调者复核退回、整改并收口（2026-07-31：审出并修复 3 项 P0、3 项 P1 及 7 项次要缺陷；TC61-DQOBS 扩至 001～015，整链 `verify` exit 0） | **质量门与观测版本接线**：historian 导入后执行 H1 正式评估；缺必需稳态键不得成窗；canonical observation 与多回执来源/冲突修订分离，批次质量取受控范围最差等级。 | GPT-5.6 Sol，超高推理 | B2、B4、B8 | TC61-DQOBS-001～010 |
 | M8 | ⬜ | **批次外发上下文信封**：只允许聚合证据进入云端上下文；按当前六层嵌套 DTO 递归执行字段白名单和 Token+字节双硬门，current/T-1/T-2/rate/accel 与 actual 同策略脱敏；记录裁剪清单/哈希/Token/成本，两段式和工具轮计入总会话预算。 | GPT-5.6 Sol，超高推理 | M2、M3 | TC61-OUTBOUND-001～012 |
-| M9 | ⬜ | **稳态窗任务特征契约对齐**：定义并版本化 mean/std/min/max/slope/n、T-2/T-1/T0、setpoint deviation 和周期特征；任务落表、六层包、ML 训练/预测使用同一 schema，缺特征显式说明，不再训练有 `__std` 而预测静默缺失。 | GPT-5.6 Sol，超高推理 | M2、M7 | TC61-WINFEAT-001～012 |
+| M9 | ✅ Kimi-K3 首轮实现 → Claude Opus 5 协调者独立复核并修复收口（2026-07-31：审出并修复 1 项 P0 跨语言阻断泄漏、1 项 P1 降级判据与契约自相矛盾；专项扩至 TC61-WINFEAT-001～013 + v57-m5 漂移用例，判别力自证 3 项，整链 `verify` exit 0） | **稳态窗任务特征契约对齐**：定义并版本化 mean/std/min/max/slope/n、T-2/T-1/T0、setpoint deviation 和周期特征；任务落表、六层包、ML 训练/预测使用同一 schema，缺特征显式说明，不再训练有 `__std` 而预测静默缺失。 | GPT-5.6 Sol，超高推理 | M2、M7 | TC61-WINFEAT-001～013 |
 | M10 | ✅ Claude Opus 5（协调者直接实现并完成全门禁，2026-07-31；v67 三列 + 单一解析口径 + 事件/统计两条消费链改口径；TC61-EVTIME-001～007，判别力自证 3 项） | **历史证据时间轴对齐**：任务保存标准 evidence_window_start/end；事件、质量、化验、维护、趋势和血缘按该窗口查询，禁止以任务创建时间替代历史发生时间。 | GPT-5.6 Sol，高推理 | B4、M2 | TC61-EVTIME-001～007 |
 | M11 | ⬜ | **自动任务准确性对照验收**：按真实生产批次分组留出，对比手工快照、当前 mean、mean+std/min/max/slope 和安全轨迹特征；固定 MAE/RMSE、区间覆盖、OOD、规则命中及字段缺失率，只有统计显著改善才能宣称准确率提升。 | GPT-5.6 Sol，超高推理 | M3、M7、M9、M10 | TC61-ACCURACY-001～010 |
 
@@ -217,7 +217,7 @@
 - B6/B7 是低干预入口底座；P6 不得在前端伪造“自动识别”，必须消费服务端来源档案和映射决策。B8/P8 完成前，映射变更和异常回灌不得作为生产可追溯闭环宣称完成。
 - P2/P3/P4 完成且经过独立复验后，R1 才允许把 operator 的专家入口隐藏。
 - M2 是 M3/M4/M5 的身份底座；未携带真实 `production_batch_id` 前不得启用 `group_batch` 资格声明。
-- M9 完成前，稳态窗任务只能称“均值/波动统计快照”，不得称“完整历史时序任务”；M11 通过真实批次留出前不得对外宣称比手工任务更准。
+- M9 已落地 winfeat.v1 契约：稳态窗任务的 mean/std 落表、训练与预测特征已版本化对齐，缺失显式降级（降级判据按契约声明的 `missing_policy`，不是特征族），契约漂移在 ML 服务边界 fail-closed 转异常、单列 `ML_FEATURE_SCHEMA_DRIFT` 原因码；但 source/sink/sample 路由未落 std 的缺口仍是契约内声明的保留位，6 处硬编码后缀清单尚未收编到注册表，且 M11 通过真实批次留出前不得对外宣称比手工任务更准。
 - X1/X2 是 DXF 写安全阻断项；完成前 DXF 不应作为只读模式下的正式图谱写入口对外宣称可用。
 - R3/R4 是角色可达性与数据隔离共同底座；不能靠开放页面解决闭锁，也不能靠隐藏页面代替批次 ACL。
 - M6/M7 完成前，现有 ML 池只能视为研发/历史兼容数据池，不得作为生产训练准入已闭环的证据。
@@ -269,6 +269,50 @@
 **修改文件**：`src/main/db-migrations.ts`（v67 + 反向 + 校验）、`src/services/task-evidence-window.ts`（新建）、`src/services/task-context-builder.ts`、`src/services/production-batch-task-service.ts`、`src/services/historian-import-service.ts`、`src/repositories/event-repository.ts`、`src/repositories/process-repository.ts`、`test/v61-m10-evidence-time.js`（新建）、`test/run-tests.js`（`LATEST_PACK_ARTIFACTS` 登记 v67）、`package.json`、`docs/CURRENT_BASELINE.md`、本文件。
 
 **仍待人工确认**：证据窗只对「稳态窗任务」与「生产批次任务」两条自动路径成立；手工任务按设计保持无窗，其历史上下文范围受限一事目前只在自然语言里声明，**界面尚无提示**（属 Q2 范围）。事件 ±24h 的边距是沿用既有 P0-A4 口径的工程默认值，不是现场标定值；不同装置的诱因/后效时间尺度是否合适，需现场工艺确认。`asOf` 截断只覆盖 historian 侧，任务实例值退路仍是全历史近似。协调者未执行 commit/push。
+
+### 2026-07-31 · M9 稳态窗任务特征契约对齐（Kimi-K3 首轮实现，独立复核待 Claude）
+
+**被测缺陷（本轮读源码实测确认，非文档转述）**
+
+- **三侧特征空间各写各的，无版本化契约**：训练侧 `pairLabelsWithFeatures()` 与 `confirmWindows('ml_pool')` 装配 `field`（mean）+ `field__std`（std）两列；预测侧 `common.py:_extract_feature_row()` 只取 `actual_value/value` + T-2/T-1 导数，从不读 `fluctuation_value`、从不产出 `__std`——带 `__std` 特征列的模型在预测时对该列静默中位数填充（`training.py` 既有 fill 逻辑），结果仍被当作正常预测返回。
+- **任务路径训练特征同样缺 `__std`**：`task-repository.buildFeatureContextForTask()` 不读 `fluctuation_value` 列，任务样本训练与 historian 配对训练的特征空间互不一致。
+- **落表口径无身份**：稳态窗任务把 mean/std 写进任务值表，但任务、训练快照、模型工件上都没有「这批特征按哪版契约产生」的记录，口径漂移后无法识别。
+
+**交付**
+
+- **版本化契约 `winfeat.v1`（双端唯一事实来源）**：`src/shared/ml/window-feature-schema.ts`（TS 权威）+ `ml/engines/window_feature_schema.py`（逐字镜像）。17 个条目逐项声明启用位/后缀/落表列/缺失策略：mean（`''`）、std（`__std`→`fluctuation_value`）启用；slope/min/max/n 为**已声明保留位**（声明≠可用，启用须升版本）；导数 `__rate/__accel/__dev`、周期 `__cyc_*`、标量三键沿用既有 P6-1/P0-D2 口径并纳入同一注册表。规范化 JSON（键递归字典序、数组保序、无空白）→ sha256，两端哈希钉死同一字面量（`a54d2891…1a4347`），任一字符漂移双侧专项同时红。
+- **v68 迁移**：新表 `ml_window_feature_schemas`（version PK + definition_json + schema_hash UNIQUE）；种子行直接取自共享模块（不在迁移里复制第二份定义）；同版本号哈希漂移 → 迁移 loud 失败。`ml_training_snapshots` 与 `analysis_tasks` 各加 `window_feature_schema_hash` 裸列（存量如实 NULL，不回填假哈希）。`V68_REVERSE_SQL` 摘表摘列，已登记 `LATEST_PACK_ARTIFACTS`。
+- **三侧对齐**：① 任务训练特征 `buildFeatureContextForTask` 读 `fluctuation_value` 产出 `{fc}__std`；② 预测侧 `_extract_feature_row` 同源产出 `{fc}__std`；③ 落表口径哈希随 `fillTaskFromWindowStats` 写入任务列（`confirmWindows` 与生产批次建任务共用此唯一路径）。
+- **缺失显式降级与漂移阻断（TC61-NEG-032）**：`training.py` 新增 `compute_feature_alignment(context)`——模型特征列中被中位数填充的若含启用窗统计族（mean/std），返回 `degraded:true` + 逐列点名 + `missing_rate`；模型工件契约版本/哈希与运行时不一致 → 结构化 `blockers`，`predict_with_model` 直接阻断且 `predict()` **不回退公式预测**（回退=换路静默出数，比失败更危险）。对齐证据随 `prediction_json` 与顶层 `feature_alignment` 一并返回；legacy 模型（无契约记录）如实 `schema_match:false`，不伪造对齐。
+- **哈希溯源链**：`setSchema` 全链接线（`ml.ts trainFromArchived` → `ml-bridge-service` → `server.py` → `set_schema`），训练落模型工件 meta + `recordTrainingSnapshot` 写快照列；任务/快照/模型三处可按哈希对表。
+
+**门禁**
+
+- 专项 `npm run test:v61-m9-window-feature`（JS 侧 001～008 + Python 运行时 009～012）全过，exit 0；已接入 `verify:body`（挂在 `test:v61-m10-evidence-time` 之后）。
+- 协调者完整 `npm run verify` **退出码 0**（含迁移安全链 SM2 的 v68 反向→重迁、docs-truth、i18n、IPC 契约等整链）。
+- **未跑 `npm run test:ui`**：本轮零渲染层改动，按分级验证不重复长跑 UI 冒烟。
+- **判别力自证（两侧，改坏→红→还原→绿，原始退出码实测）**：① 摘掉预测侧 `__std` 产出（`common.py`）→ Python 专项 **exit 1**（010 红）→ 还原 **exit 0**；② 摘掉任务训练特征 `__std` 产出（`task-repository.ts`）→ JS 专项 **exit 1**（004 红）→ 还原 **exit 0**。
+
+**数据库**：迁移 head `v67 → v68`。纯加表加列，不改既有列语义、不动业务行值；反向摘除已由 SM2 场景 1 与专项 002 双重实测。
+
+**修改文件**：`src/shared/ml/window-feature-schema.ts`（新建）、`ml/engines/window_feature_schema.py`（新建）、`src/main/db-migrations.ts`（v68 + 反向 + 校验）、`src/repositories/task-repository.ts`、`src/services/historian-import-service.ts`、`src/services/ml-lineage-invalidation-service.ts`、`src/services/ml-bridge-service.ts`、`src/main/ipc/ml.ts`、`ml/engines/common.py`、`ml/engines/training.py`、`ml/engines/predict.py`、`ml/server.py`、`test/v61-m9-window-feature-contract.js`（新建）、`test/v61-m9-window-feature-runtime.py`（新建）、`test/run-tests.js`、`package.json`、`docs/CURRENT_BASELINE.md`、本文件。
+
+**仍待人工确认**：source/sink/sample 路由的任务值表无 `fluctuation_value` 列，v1 契约将该缺口声明为保留位（schema note 已写明），是否为这三类路由也落 std 需产品/工艺裁定（届时升 `winfeat.v2`）。`degraded` 证据目前只到预测响应 JSON，界面尚无降级提示（属 Q2/M11 范围）。模型侧消费 `feature_alignment` 的 UI/外发策略接线属 M8/M11。协调者未执行 commit/push；独立复核待 Claude。
+
+#### 协调者独立复核与修复（Claude Opus 5，2026-07-31）
+
+**复核结论：首轮质量显著高于 M7/Q1 首轮。** 专项全部走真实服务入口（`confirmWindows`、`buildFeatureContextForTask`、`pairLabelsWithFeatures`、`recordTrainingSnapshot`、真实 `predict_with_model`），无逃生分支、无抄实现自证、无猜表；双端哈希钉死同一字面量是有效的跨语言锚。协调者独立复跑 `tsc`、专项 001～012、主回归（`1228/0/29`）、`docs-truth` 均 exit 0。但审出两条必须修的问题——**核心承诺在跨语言边界断了**。
+
+- **🔴 P0 阻断在 Python 侧成立，跨到 TS 就变成「ML 全部通过」（已修）**：阻断响应是 `{"predictions": [], "source": "blocked"}` + 顶层 `blocked: true`。TS 侧 `external-model-call-service` 只校验 `Array.isArray(parsed.predictions)`（空数组通过），`blocked` 无人读；`ruleEngineService.checkMLOutput` 的守卫是 `!predictions`，**空数组是真值**，于是循环零次、`passed=true`、summary「全部通过」。净效果：一次特征契约硬阻断在决策链上表现为「ML 通过、零违规」并继续外发，正是本任务立的「回退=换路静默出数」那条规矩被绕过，只是绕过点在语言边界另一侧。附带：`saveMLPrediction` 是 `INSERT OR REPLACE`，这条空预测还会**抹掉任务已保存的有效基线预测**。
+  修复取**服务边界 fail-closed**：`ml-bridge-service` 新增 `MlFeatureContractBlockedError`（`code='ML_FEATURE_SCHEMA_DRIFT'`）与 `isMlFeatureContractBlocked()`，`predict()` 在 `saveMLPrediction` **之前**、`predictEphemeral()` 在返回之前就地把 `blocked` 转成异常——一处收口覆盖全部调用方（含反事实复算，否则会拿空对照宣称「施加建议后无变化」）。`external-model-call-service` 单列原因码 `ML_FEATURE_SCHEMA_DRIFT` / `ml_status='failed'`，与可重试的 `ML_PREDICT_UNAVAILABLE` 分开记账：契约漂移重试多少次都只会算出错值，混进环境抖动就会被当成"重启一下就好"。
+  **可达性如实说明**：`blockers` 只在模型工件契约版本/哈希 ≠ 运行时时触发，当前全仓只有 `winfeat.v1`，因此是升 v2 或加载陈旧/被篡改工件那天才现形的**潜伏缺陷**——但修复前「绝不静默出数」这条承诺不成立，不能按已闭环记账。
+- **🟠 P1 降级判据与契约自身声明矛盾，`degraded` 常态误报（已修）**：`compute_feature_alignment` 按「family=window_stat 且 enabled」判降级，**这包含 window.mean**；而 mean 在契约表里声明的是 `missing_policy='median_fill_report'`，只有 std 是 `report_degraded`。加上 `classify` 把一切未命中后缀的裸键兜底归为 `window.mean`，后果是**任何一个基础特征列缺失（日常极常见）都会 `degraded: true`**，把 M9 真正要举的 `__std` 信号淹掉；同时让 `missing_policy` 这一列沦为装饰。已改为按契约条目自己的 `missing_policy` 判定（双端新增 `is_report_degraded_feature_key` / `isReportDegradedFeatureKey`，`SCHEMA` 字典未动 → **哈希不变，无需升版本**），并新增 `missing_degrade_features`（触发降级的列，是 `missing_window_features` 的子集）；基础列缺失仍如实计入 `missing/missing_rate` 与既有 `input_coverage`，只是不再置 `degraded`。
+- **专项补强**：JS 侧新增 **TC61-WINFEAT-013**——先落一次有效基线预测（没有它「未被覆盖」这条断言没有判别力），再喂阻断响应，硬断言 `predict()` 抛出且 `code==='ML_FEATURE_SCHEMA_DRIFT'`、**基线预测逐字未动**、`predictEphemeral` 同样阻断。`test/v57-m5-decision-evidence.js` 新增契约漂移用例，断言 `state='blocked'`、`ml_status='failed'`、命中 `ML_FEATURE_SCHEMA_DRIFT` 且**不得**命中 `ML_PREDICT_UNAVAILABLE`、provider/HTTP 零调用。Python 011 补基础列缺失用例（`missing_degrade_features==[]`、`degraded is False`）——首轮只测了 `__std` 缺失与 payload 齐备两种，所以 P1 没红。
+- **判别力自证（三项，改坏→红→还原→绿，原始退出码实测）**：① 摘掉 `assertFeatureContractNotBlocked` 调用 → TC-013 红（"契约阻断必须抛异常"）；② 关掉 `isContractDrift` 判定 → v57-m5 红（"契约漂移是证据不可用，不是服务不可用"）；③ 降级判据退回族判定 → Python 011 红，实测输出正是原缺陷形态：裸 `M9_TEMP` 缺失被判 `degraded: True`。三项还原后整链 exit 0。
+- **未修、如实登记的残留**：`ruleEngineService.checkMLOutput` 对**空 predictions** 仍返回「全部通过」（`!predictions` 守卫对空数组无效）。P0 修复后阻断响应已不再走到这里，故本轮不动它——`test/v57-m5-decision-evidence.js` 的正常路径夹具本身就用空 `predictions`，顺手改会牵动无关专项的基线。这是**既有隐患**（任何其它产出空预测的路径都会被记成「零违规通过」），登记待 M8/M11 一并裁定，不算 M9 欠账。
+- **契约"唯一事实来源"只在 3 个消费点成立**：`ml.ts:1426`、`health.ts:153`、`ml-training.ts:41`、`whatif-service.ts:495`、`page-ml-monitor.js:4041`、`app.js:708` 共 6 处硬编码后缀清单未收编。行为今天等价，但 `winfeat.v2` 启用 `__slope` 时要人肉找齐这 6 处，漏一处就是"派生列被当成可调参数/真实测点"——恰是本契约要消灭的漂移。属 v2 或 M8/M11 范围。
+- **其余小账**：`compute_feature_alignment` 每次预测重跑一遍 `_extract_feature_row`（`_extract_features_from_context` 刚算过），热路径重复开销；v68 的 `addCol(table, ddl)` 存在性检查硬编码列名不看 `ddl` 参数（当前两次调用同名所以对，复用即坑）。均未改。
+- **协调者修改文件**：`src/services/ml-bridge-service.ts`、`src/services/external-model-call-service.ts`、`src/shared/ml/window-feature-schema.ts`、`ml/engines/window_feature_schema.py`、`ml/engines/training.py`、`test/v61-m9-window-feature-contract.js`、`test/v61-m9-window-feature-runtime.py`、`test/v57-m5-decision-evidence.js`、本文件。**未新增迁移**（P0/P1 均不涉及 schema，head 仍 v68）。协调者未执行 commit/push。
 
 ### 2026-07-31 · Q1 中断恢复与重复点击防护（GLM-5.2 首轮实现 → Claude Opus 5 协调者修复）
 
@@ -461,10 +505,12 @@
 
 ## 八、当前结论
 
-V6.1 已完成 Phase 0 的 B1～B8（全部），Phase 1 的 P1～P8，Phase 2 的 T1/T2、R1～R4，Phase 3 的 M1～M5、M7 与 M10，Phase 4 的 X1～X3，Phase 5 的 Q1，以及 UX1：受控事实导入、完整导入流水线、DCS/LIMS 统一例外与审批规则复用、任务模式分流、生产批次 ACL/显式责任分派、授权角色闭锁、批次感知训练身份、多维生产就绪聚合、派生指标按真实批次/事件去重、观测与回执解耦及批次质量受控范围聚合、中断恢复与重复提交防护、管理员来源治理、普通用户专家菜单隔离、术语/空态统一、顶部状态栏去重与 DXF 编辑能力均有专项证据；本轮完整 `verify` 为 exit 0（主回归 1228/0/29）。
+V6.1 已完成 Phase 0 的 B1～B8（全部），Phase 1 的 P1～P8，Phase 2 的 T1/T2、R1～R4，Phase 3 的 M1～M5、M7、M9 与 M10，Phase 4 的 X1～X3，Phase 5 的 Q1，以及 UX1：受控事实导入、完整导入流水线、DCS/LIMS 统一例外与审批规则复用、任务模式分流、生产批次 ACL/显式责任分派、授权角色闭锁、批次感知训练身份、多维生产就绪聚合、派生指标按真实批次/事件去重、观测与回执解耦及批次质量受控范围聚合、中断恢复与重复提交防护、管理员来源治理、普通用户专家菜单隔离、术语/空态统一、顶部状态栏去重与 DXF 编辑能力均有专项证据；本轮完整 `verify` 为 exit 0（主回归 1228/0/29）。
 
-尚未完成：R5、Phase 3 的 M6、M8、M9、M11、X4 与 Phase 5 的 Q2～Q4。M10 已把任务证据时间轴落成数据库事实并接通事件与历史统计两条消费链，但**证据窗只覆盖稳态窗与生产批次两条自动路径**，手工任务按设计无窗；证据窗刻意未进外发六层包（等 M8 的白名单统一裁定），也未开 IPC 出口。授权范围内的 operator 流水线与任务继续执行已有自动化闭环证据，但现场多账号验收、真实生产数据充分性和正式训练准入仍未收口；当前不得宣称 V6.1 已发布，也不得把“技术可运行”解释为“生产证据充分”。
+尚未完成：R5、Phase 3 的 M6、M8、M11、X4 与 Phase 5 的 Q2～Q4。M10 已把任务证据时间轴落成数据库事实并接通事件与历史统计两条消费链，但**证据窗只覆盖稳态窗与生产批次两条自动路径**，手工任务按设计无窗；证据窗刻意未进外发六层包（等 M8 的白名单统一裁定），也未开 IPC 出口。授权范围内的 operator 流水线与任务继续执行已有自动化闭环证据，但现场多账号验收、真实生产数据充分性和正式训练准入仍未收口；当前不得宣称 V6.1 已发布，也不得把“技术可运行”解释为“生产证据充分”。
 
-M5 已交付样本血缘与失效传播的**服务层能力和自动阻断**（回执被消费即禁止删除）。M7 已接通观测冲突裁决与批次质量受控范围聚合，但**撤销/降级的自动触发链仍未接**：观测值经人工裁决 REPLACE 改写后，不会自动作废已消费该观测的训练快照（该触发点属 R5/M9，两者未开工）。因此仍不得宣称“上游失效已端到端自动传播”。M7 的冲突裁决无 IPC/preload 出口，未落地前不得宣称“冲突可由操作员裁决”。B5 的规模基线是本机合成数据，不替代现场大文件验收。
+M9 已落地稳态窗特征契约 winfeat.v1（三侧同 schema、缺失显式降级、漂移阻断），**M11 的特征契约前置已齐**；但 source/sink/sample 路由未落 std 的缺口仍是契约内声明的保留位（届时升 winfeat.v2），`feature_alignment.degraded` 证据目前只到预测响应 JSON，界面与外发策略接线属 M8/M11/Q2 范围。
+
+M5 已交付样本血缘与失效传播的**服务层能力和自动阻断**（回执被消费即禁止删除）。M7 已接通观测冲突裁决与批次质量受控范围聚合，但**撤销/降级的自动触发链仍未接**：观测值经人工裁决 REPLACE 改写后，不会自动作废已消费该观测的训练快照（M9 收口范围是特征契约，该触发点仍属 R5/后续裁定）。因此仍不得宣称“上游失效已端到端自动传播”。M7 的冲突裁决无 IPC/preload 出口，未落地前不得宣称“冲突可由操作员裁决”。B5 的规模基线是本机合成数据，不替代现场大文件验收。
 
 **M7、Q1 两项均系首轮交付经协调者复核后退回整改**：首轮专项分别以“全绿但无判别力”和“从未跑通过”的形态提交。两项现有的判别力自证（改坏→确认变红→还原）是本轮补上的，后续派单应把该自证记录列为交付物的组成部分。

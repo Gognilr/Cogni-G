@@ -23,6 +23,7 @@ import * as crypto from 'crypto';
 import * as os from 'os';
 import Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
+import { WINDOW_FEATURE_SCHEMA_V1_HASH } from '../shared/ml/window-feature-schema';
 import { mlBridgeService } from './ml-bridge-service';
 import { graphRepository } from '../repositories/graph-repository';
 import { batchTraceService } from './batch-trace-service';
@@ -2022,6 +2023,12 @@ export class HistorianImportService {
       // 任务备注追加窗口溯源信息
       db.prepare('UPDATE analysis_tasks SET expert_note = ? WHERE id = ?')
         .run(`数据来源：历史导入稳态窗 #${win.window_id}（${win.win_start} ~ ${win.win_end}）`, taskId);
+      // V6.1 M9：本任务是按 winfeat.v1 契约口径落表的窗统计任务（mean→actual/current/average、
+      // std→fluctuation_value），把契约哈希落在任务上——训练/预测两侧按同一哈希对齐特征，
+      // 哈希漂移时下游能识别"该任务的落表口径与当前契约不同"，而不是静默混用。
+      // 本函数是窗统计落任务的唯一路径（confirmWindows 与生产批次建任务共用），在此统一落列。
+      db.prepare('UPDATE analysis_tasks SET window_feature_schema_hash = ? WHERE id = ?')
+        .run(WINDOW_FEATURE_SCHEMA_V1_HASH, taskId);
     })();
   }
 

@@ -15,7 +15,7 @@ import { taskStateMachine } from './task-state-machine';
 import { taskContextBuilder } from './task-context-builder';
 import { desensitizationPipeline } from './desensitization-pipeline';
 import { ruleEngineService } from './rule-engine-service';
-import { mlBridgeService } from './ml-bridge-service';
+import { mlBridgeService, isMlFeatureContractBlocked } from './ml-bridge-service';
 import { recommendationVerifier } from './recommendation-verifier';
 import { isFormalRecommendationAllowed } from './runtime-mode-service';
 import { v4 as uuidv4 } from 'uuid';
@@ -466,13 +466,23 @@ export class ExternalModelCallService {
       } catch (mlErr) {
         const msg = (mlErr as Error).message || '未知 ML 异常';
         const isTimeout = /timeout|timed out|超时/i.test(msg) || (mlErr as Error).name === 'AbortError';
+        // V6.1 M9：特征契约漂移与「ML 服务不可用」不是一回事——后者重启服务即可恢复，
+        // 前者是模型工件与当前平台的特征口径不同，重试多少次都只会算出错值，
+        // 必须单独记原因码，不能混进 ML_PREDICT_UNAVAILABLE 里被当成环境抖动。
+        const isContractDrift = isMlFeatureContractBlocked(mlErr);
         return stopForMissingDecisionEvidence({
           state: 'blocked',
-          reasonCode: isTimeout ? 'ML_PREDICT_TIMEOUT' : 'ML_PREDICT_UNAVAILABLE',
-          message: `ML 预测不可用：${msg}`,
-          mlStatus: 'unavailable',
+          reasonCode: isContractDrift
+            ? 'ML_FEATURE_SCHEMA_DRIFT'
+            : (isTimeout ? 'ML_PREDICT_TIMEOUT' : 'ML_PREDICT_UNAVAILABLE'),
+          message: isContractDrift
+            ? `ML 特征契约与模型工件不一致，已阻断决策（重训或回滚模型后方可继续）：${msg}`
+            : `ML 预测不可用：${msg}`,
+          mlStatus: isContractDrift ? 'failed' : 'unavailable',
           ruleStatus: 'skipped',
-          missingEvidence: ['ml_prediction', 'first_rule_check', 'global_rule_check'],
+          missingEvidence: isContractDrift
+            ? ['valid_ml_prediction', 'first_rule_check', 'global_rule_check']
+            : ['ml_prediction', 'first_rule_check', 'global_rule_check'],
         });
       }
 
