@@ -5,7 +5,7 @@ const log = makeLogger('Svc/service');
  *
  * 职责：
  * 1. extractSubgraph()   — BFS 抽取子图并序列化为 YAML（供 {{process_graph}} 占位符注入）
- * 2. validateMassBalance() — 质量守恒验证（|ΣF_in − ΣF_out| / ΣF_in ≤ 5%）
+ * 2. validateMassBalance() — 图谱流量配置的显著异常提示（不构成正式衡算）
  * 3. validateHydraulicHead() — 液压头单调性验证（非反馈边 z_from ≥ z_to）
  * 4. buildProcessGraphContext() — 主入口，合并以上逻辑并写入审计日志
  * 5. runValidationPreview() — 纯计算版验证（不写审计日志），供 UI 展示使用
@@ -26,6 +26,9 @@ export interface MassBalanceViolation {
   f_out: number;
   /** 失衡比率 0~1，0.05 为 5% */
   imbalance_ratio: number;
+  /** GraphRAG 只做配置建议；不得映射为正式衡算 PASS 或训练事实。 */
+  advisory_only: true;
+  formal_balance_status: 'NOT_CHECKED';
 }
 
 export interface HydraulicHeadWarning {
@@ -38,6 +41,9 @@ export interface HydraulicHeadWarning {
 }
 
 export interface PhysicsValidationResult {
+  scope: 'CONFIGURATION_ADVISORY';
+  formal_balance_status: 'NOT_CHECKED';
+  diagnostic_codes: ['BAL_GRAPH_ADVISORY_ONLY'];
   mass_violations: MassBalanceViolation[];
   head_warnings: HydraulicHeadWarning[];
 }
@@ -67,6 +73,10 @@ export interface TaskBalanceViolation {
 }
 
 export interface TaskBalanceResult {
+  /** 仅基于图节点/边与任务流量的明显异常提示，不是正式物料衡算。 */
+  scope: 'CONFIGURATION_ADVISORY';
+  formal_balance_status: 'NOT_CHECKED';
+  diagnostic_codes: ['BAL_GRAPH_ADVISORY_ONLY'];
   /** 实际使用的残差阈值（0~1，与 G4 同源） */
   tol: number;
   /** 实际参与衡算的中间节点数（有进有出且流量数据齐备、非周期设备） */
@@ -95,7 +105,12 @@ export class GraphRagService {
       return '（工艺图谱为空，尚未在"工艺图谱"页面配置节点）';
     }
 
-    const lines: string[] = ['process_graph:'];
+    const lines: string[] = [
+      '# BAL_GRAPH_ADVISORY_ONLY: 图谱边流量只用于配置建议，不能形成正式衡算 PASS 或训练事实',
+      'process_graph:',
+      '  validation_scope: "CONFIGURATION_ADVISORY"',
+      '  formal_balance_status: "NOT_CHECKED"',
+    ];
 
     if (anchorNodeId) {
       const anchor = nodes.find(n => n.node_id === anchorNodeId);
@@ -153,8 +168,8 @@ export class GraphRagService {
   // ── 质量守恒验证器 ─────────────────────────────────────────────────────────
 
   /**
-   * 对图中每个"中间节点"（同时有入边和出边，且 flow_quantity 已填）
-   * 检验 |ΣF_in − ΣF_out| / ΣF_in ≤ 0.05（5% 容差）。
+   * 对图中每个"中间节点"（同时有入边和出边，且 flow_quantity 已填）做显著异常提示。
+   * 图边没有正式语义、基准、时间窗与证据，因此这个结果只能是配置建议，绝不产生 PASS。
    *
    * 端点节点（纯源头或纯终点）跳过校验，避免误报。
    */
@@ -175,7 +190,15 @@ export class GraphRagService {
 
       const imbalanceRatio = Math.abs(fIn - fOut) / fIn;
       if (imbalanceRatio > 0.05) {
-        violations.push({ node_id: node.node_id, display_name: node.display_name, f_in: fIn, f_out: fOut, imbalance_ratio: imbalanceRatio });
+        violations.push({
+          node_id: node.node_id,
+          display_name: node.display_name,
+          f_in: fIn,
+          f_out: fOut,
+          imbalance_ratio: imbalanceRatio,
+          advisory_only: true,
+          formal_balance_status: 'NOT_CHECKED',
+        });
       }
     }
 
@@ -257,7 +280,15 @@ export class GraphRagService {
    * 任何异常退化为空结果，绝不阻断主管线。
    */
   validateTaskBalance(taskId: number, options?: { writeFlags?: boolean }): TaskBalanceResult {
-    const result: TaskBalanceResult = { tol: 0.05, checked_nodes: 0, skipped_cyclic: [], violations: [] };
+    const result: TaskBalanceResult = {
+      scope: 'CONFIGURATION_ADVISORY',
+      formal_balance_status: 'NOT_CHECKED',
+      diagnostic_codes: ['BAL_GRAPH_ADVISORY_ONLY'],
+      tol: 0.05,
+      checked_nodes: 0,
+      skipped_cyclic: [],
+      violations: [],
+    };
     try {
       const db = getDatabase();
       const tol = this.getDvrResidualTol();
@@ -397,6 +428,9 @@ export class GraphRagService {
             f_out:           parseFloat(v.f_out.toFixed(4)),
             imbalance_ratio: `${(v.imbalance_ratio * 100).toFixed(2)}%`,
             severity:        'WARNING',
+            advisory_only:   true,
+            formal_balance_status: 'NOT_CHECKED',
+            diagnostic_code: 'BAL_GRAPH_ADVISORY_ONLY',
           }),
         });
       } catch { /* 审计写入失败不阻断主流程 */ }
@@ -443,10 +477,10 @@ export class GraphRagService {
     // 5. 序列化 YAML
     let yaml = this.serializeToYaml(subgraphNodes, subgraphEdges, anchorNodeId);
 
-    // 追加物理验证摘要（以 YAML 注释形式）
+    // 追加配置异常摘要（以 YAML 注释形式）；无论是否命中都已在 YAML 头声明不得当作正式衡算。
     const hasIssues = massViolations.length > 0 || headWarnings.length > 0;
     if (hasIssues) {
-      yaml += '\n\n# ─── 物理验证警告（请在推荐建议中重点关注以下问题）───';
+      yaml += '\n\n# ─── 图谱配置异常建议（非正式衡算，请在推荐建议中关注）───';
       for (const v of massViolations) {
         yaml += `\n# [质量不平衡] 节点「${v.display_name}」: 入流=${v.f_in.toFixed(2)}, 出流=${v.f_out.toFixed(2)}, 失衡率=${(v.imbalance_ratio * 100).toFixed(1)}%`;
       }
@@ -468,6 +502,9 @@ export class GraphRagService {
     const nodes = graphRepository.listAllNodes();
     const edges = graphRepository.listAllEdges();
     return {
+      scope: 'CONFIGURATION_ADVISORY',
+      formal_balance_status: 'NOT_CHECKED',
+      diagnostic_codes: ['BAL_GRAPH_ADVISORY_ONLY'],
       mass_violations: this.validateMassBalance(nodes, edges),
       head_warnings:   this.validateHydraulicHead(nodes, edges),
     };

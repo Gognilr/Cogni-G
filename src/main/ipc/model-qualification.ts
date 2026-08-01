@@ -32,6 +32,10 @@ const AssessSchema = z.object({
 
 /** V6.0 K3：资格是 model_qualifications 的独立事实账；绝不改写注册表生命周期。 */
 export function registerModelQualificationHandlers(ctx: IpcContext): void {
+  const failure = (error: unknown, fallback: string) => {
+    const value = error as { errorCode?: unknown; message?: unknown };
+    return ipcErr(typeof value?.errorCode === 'string' ? value.errorCode : fallback, String(value?.message || '模型资格操作失败'));
+  };
   const requireAdmin = (): ReturnType<typeof ipcErr> | null => {
     try { ctx.requireAdmin(); return null; } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
   };
@@ -54,7 +58,10 @@ export function registerModelQualificationHandlers(ctx: IpcContext): void {
     catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); }
     try {
       const { modelId, capabilityToken: _token, ...input } = parsed.data;
-      return ipcOk(modelQualificationService.assess(modelId, { ...input, actor_name: ctx.actor().name }));
-    } catch (e) { return ipcErr('MODEL_QUALIFICATION_ASSESS_FAILED', (e as Error).message); }
+      const user = ctx.currentUser();
+      return ipcOk(modelQualificationService.assess(modelId, {
+        ...input, actor_name: ctx.actor().name, actor_user_id: user.id, actor_role: user.role,
+      }));
+    } catch (e) { return failure(e, 'MODEL_QUALIFICATION_ASSESS_FAILED'); }
   });
 }

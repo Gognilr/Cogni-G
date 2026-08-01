@@ -17,13 +17,19 @@ import { randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
+import { GovernanceError, governanceService, type GovernanceAction } from './governance-service';
 
-export type ConfigurationDomain = 'RULE' | 'INDUSTRIAL_LIMIT' | 'FIELD_CLASSIFICATION' | 'ECONOMIC_PRICE_BOOK';
+export type ConfigurationDomain =
+  | 'RULE' | 'CONSTRAINT_RULE' | 'INDUSTRIAL_LIMIT' | 'FIELD_CLASSIFICATION' | 'ECONOMIC_PRICE_BOOK'
+  | 'GRAPH_REVISION' | 'FIELD_SEMANTIC' | 'MECHANISM_ASSERTION' | 'CAUSAL_ASSERTION' | 'MODEL_QUALIFICATION';
 export type ChangeSetStatus = 'DRAFT' | 'PENDING_REVIEW' | 'APPROVED' | 'APPLIED' | 'REJECTED' | 'CANCELLED';
 
-/** 强制双人复核的域（极值=物理安全边界；分级=外发白名单，安全关键）。 */
-const FOUR_EYES_DOMAINS: ReadonlySet<ConfigurationDomain> = new Set(['INDUSTRIAL_LIMIT', 'FIELD_CLASSIFICATION']);
-const DOMAINS: ReadonlySet<string> = new Set(['RULE', 'INDUSTRIAL_LIMIT', 'FIELD_CLASSIFICATION', 'ECONOMIC_PRICE_BOOK']);
+/** G4：所有受管域都影响约束、证据、外发或决策口径，一律四眼。 */
+const FOUR_EYES_DOMAINS: ReadonlySet<ConfigurationDomain> = new Set([
+  'RULE', 'CONSTRAINT_RULE', 'INDUSTRIAL_LIMIT', 'FIELD_CLASSIFICATION', 'ECONOMIC_PRICE_BOOK',
+  'GRAPH_REVISION', 'FIELD_SEMANTIC', 'MECHANISM_ASSERTION', 'CAUSAL_ASSERTION', 'MODEL_QUALIFICATION',
+]);
+const DOMAINS: ReadonlySet<string> = new Set(FOUR_EYES_DOMAINS);
 const DELETED_MARKER = { __deleted__: true } as const;
 const NON_TERMINAL: ReadonlyArray<ChangeSetStatus> = ['DRAFT', 'PENDING_REVIEW', 'APPROVED'];
 
@@ -100,10 +106,12 @@ export class ConfigurationChangeSetService {
     const db = getDatabase();
     const actor = normalizeActor(actorInput);
     const id = randomUUID(); const now = new Date().toISOString();
-    db.prepare(`INSERT INTO configuration_change_sets
-      (id,title,status,requires_four_eyes,requested_by,requested_by_user_id,created_at,updated_at)
-      VALUES (?,?,'DRAFT',0,?,?,?,?)`).run(id, nonEmpty(title, '标题'), actor.name, actor.userId, now, now);
-    this.audit('CONFIG_CHANGESET_CREATED', id, actor.name, { title, requested_by_user_id: actor.userId });
+    db.transaction(() => {
+      db.prepare(`INSERT INTO configuration_change_sets
+        (id,title,status,requires_four_eyes,requested_by,requested_by_user_id,created_at,updated_at)
+        VALUES (?,?,'DRAFT',0,?,?,?,?)`).run(id, nonEmpty(title, '标题'), actor.name, actor.userId, now, now);
+      this.audit('CONFIG_CHANGESET_CREATED', id, actor.name, { title, requested_by_user_id: actor.userId });
+    })();
     return this.getDetail(id)!;
   }
 
@@ -193,9 +201,11 @@ export class ConfigurationChangeSetService {
     if (preview.summary.items !== items.length) throw new Error('影响面预览已过期，请重新计算后再提交');
     this.assertNoTargetConflict(db, id, items);
     const fourEyes = items.some(it => FOUR_EYES_DOMAINS.has(it.configuration_domain)) ? 1 : 0;
-    db.prepare(`UPDATE configuration_change_sets SET status='PENDING_REVIEW', requires_four_eyes=?, updated_at=? WHERE id=?`)
-      .run(fourEyes, new Date().toISOString(), id);
-    this.audit('CONFIG_CHANGESET_SUBMITTED', id, actor.name, { items: items.length, requires_four_eyes: fourEyes });
+    db.transaction(() => {
+      db.prepare(`UPDATE configuration_change_sets SET status='PENDING_REVIEW', requires_four_eyes=?, updated_at=? WHERE id=?`)
+        .run(fourEyes, new Date().toISOString(), id);
+      this.audit('CONFIG_CHANGESET_SUBMITTED', id, actor.name, { items: items.length, requires_four_eyes: fourEyes });
+    })();
     return this.getDetail(id)!;
   }
 
@@ -204,14 +214,17 @@ export class ConfigurationChangeSetService {
     const head = this.mustHead(db, id);
     if (head.status !== 'PENDING_REVIEW') throw new Error(`仅 PENDING_REVIEW 态可批准，当前 ${head.status}`);
     const actor = normalizeActor(actorInput);
+    this.assertGovernedAction(actor, id, 'APPROVE');
     if (head.requires_four_eyes === 1 && this.isRequester(head, actor)) {
-      throw new Error('双人复核：批准人不得与发起人相同（发起≠批准）');
+      throw new GovernanceError('GOV_SELF_REVIEW_BLOCKED', '双人复核：批准人不得与发起人相同（发起≠批准）');
     }
     const now = new Date().toISOString();
-    db.prepare(`UPDATE configuration_change_sets
-      SET status='APPROVED', reviewed_by=?, reviewed_by_user_id=?, reviewed_at=?, review_note=?, updated_at=? WHERE id=?`)
-      .run(actor.name, actor.userId, now, note == null ? null : String(note).slice(0, 512), now, id);
-    this.audit('CONFIG_CHANGESET_APPROVED', id, actor.name, { requires_four_eyes: head.requires_four_eyes });
+    db.transaction(() => {
+      db.prepare(`UPDATE configuration_change_sets
+        SET status='APPROVED', reviewed_by=?, reviewed_by_user_id=?, reviewed_at=?, review_note=?, updated_at=? WHERE id=?`)
+        .run(actor.name, actor.userId, now, note == null ? null : String(note).slice(0, 512), now, id);
+      this.audit('CONFIG_CHANGESET_APPROVED', id, actor.name, { requires_four_eyes: head.requires_four_eyes });
+    })();
     return this.getDetail(id)!;
   }
 
@@ -220,12 +233,15 @@ export class ConfigurationChangeSetService {
     const head = this.mustHead(db, id);
     if (head.status !== 'PENDING_REVIEW' && head.status !== 'APPROVED') throw new Error(`仅 PENDING_REVIEW/APPROVED 态可否决，当前 ${head.status}`);
     const actor = normalizeActor(actorInput);
-    if (actor.role !== 'admin' && this.isRequester(head, actor)) throw new Error('发起人不可否决自己的变更集，请使用撤回');
+    this.assertGovernedAction(actor, id, 'REVIEW');
+    if (this.isRequester(head, actor)) throw new GovernanceError('GOV_SELF_REVIEW_BLOCKED', '发起人不可否决自己的变更集，请使用撤回');
     const now = new Date().toISOString();
-    db.prepare(`UPDATE configuration_change_sets
-      SET status='REJECTED', reviewed_by=?, reviewed_by_user_id=?, reviewed_at=?, review_note=?, updated_at=? WHERE id=?`)
-      .run(actor.name, actor.userId, now, note == null ? null : String(note).slice(0, 512), now, id);
-    this.audit('CONFIG_CHANGESET_REJECTED', id, actor.name, {});
+    db.transaction(() => {
+      db.prepare(`UPDATE configuration_change_sets
+        SET status='REJECTED', reviewed_by=?, reviewed_by_user_id=?, reviewed_at=?, review_note=?, updated_at=? WHERE id=?`)
+        .run(actor.name, actor.userId, now, note == null ? null : String(note).slice(0, 512), now, id);
+      this.audit('CONFIG_CHANGESET_REJECTED', id, actor.name, {});
+    })();
     return this.getDetail(id)!;
   }
 
@@ -235,8 +251,10 @@ export class ConfigurationChangeSetService {
     if (!NON_TERMINAL.includes(head.status)) throw new Error(`终态变更集不可撤回，当前 ${head.status}`);
     const actor = normalizeActor(actorInput);
     this.assertDraftOwner(head, actor);
-    db.prepare(`UPDATE configuration_change_sets SET status='CANCELLED', updated_at=? WHERE id=?`).run(new Date().toISOString(), id);
-    this.audit('CONFIG_CHANGESET_CANCELLED', id, actor.name, {});
+    db.transaction(() => {
+      db.prepare(`UPDATE configuration_change_sets SET status='CANCELLED', updated_at=? WHERE id=?`).run(new Date().toISOString(), id);
+      this.audit('CONFIG_CHANGESET_CANCELLED', id, actor.name, {});
+    })();
     return this.getDetail(id)!;
   }
 
@@ -246,6 +264,7 @@ export class ConfigurationChangeSetService {
     const head = this.mustHead(db, id);
     if (head.status !== 'APPROVED') throw new Error(`仅 APPROVED 态可生效，当前 ${head.status}`);
     const actor = normalizeActor(actorInput);
+    this.assertGovernedAction(actor, id, 'EXECUTE');
     const items = this.itemsOf(db, id);
     if (items.length === 0) throw new Error('空明细不可生效');
     const now = new Date().toISOString();
@@ -264,10 +283,10 @@ export class ConfigurationChangeSetService {
       db.prepare(`UPDATE configuration_change_sets
         SET status='APPLIED', configuration_version=?, applied_by=?, applied_by_user_id=?, applied_at=?, updated_at=? WHERE id=?`)
         .run(version, actor.name, actor.userId, now, now, id);
+      this.audit('CONFIG_CHANGESET_APPLIED', id, actor.name, { configuration_version: version, items: items.length });
       return version;
     });
-    const version = tx();
-    this.audit('CONFIG_CHANGESET_APPLIED', id, actor.name, { configuration_version: version, items: items.length });
+    tx();
     return this.getDetail(id)!;
   }
 
@@ -291,28 +310,9 @@ export class ConfigurationChangeSetService {
    * 任何失败都不得阻断主写入——调用方须 try/catch 包裹。
    */
   registerAutoApplied(domain: ConfigurationDomain, targetKey: string, before: unknown, after: unknown, actor: string): string {
-    const db = getDatabase();
     if (!DOMAINS.has(domain)) throw new Error(`未知配置域 ${domain}`);
-    const id = randomUUID(); const itemId = randomUUID(); const now = new Date().toISOString();
-    const tx = db.transaction(() => {
-      const version = (db.prepare(`SELECT COALESCE(MAX(configuration_version),0)+1 AS v FROM configuration_change_sets`).get() as { v: number }).v;
-      const fourEyes = FOUR_EYES_DOMAINS.has(domain) ? 1 : 0;
-      const afterJson = after === null ? JSON.stringify(DELETED_MARKER) : JSON.stringify(after);
-      const preview: ImpactPreview = {
-        computed_at: now,
-        summary: { items: 1, four_eyes_required: fourEyes === 1, flipped_batches: 0, security_sensitive: FOUR_EYES_DOMAINS.has(domain) },
-        by_item: [{ item_id: itemId, domain, target_key: targetKey, diff: this.diffFields((before as Record<string, unknown>) ?? null, (after === null ? DELETED_MARKER : after) as Record<string, unknown>), downstream: { auto_applied: true } }],
-      };
-      db.prepare(`INSERT INTO configuration_change_sets (id,title,status,requires_four_eyes,impact_preview_json,configuration_version,requested_by,reviewed_by,reviewed_at,applied_by,applied_at,review_note,created_at,updated_at)
-        VALUES (?,?,'APPLIED',?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(id, `[直接编辑] ${domain} · ${targetKey}`, fourEyes, JSON.stringify(preview), version,
-          actor, actor, now, actor, now, '直接编辑退化登记（未经复核流程）', now, now);
-      db.prepare(`INSERT INTO configuration_change_items (id,change_set_id,configuration_domain,target_key,before_json,after_json,created_at)
-        VALUES (?,?,?,?,?,?,?)`).run(itemId, id, domain, targetKey, before == null ? null : JSON.stringify(before), afterJson, now);
-    });
-    tx();
-    this.audit('CONFIG_CHANGESET_AUTO_APPLIED', id, actor, { domain, target_key: targetKey });
-    return id;
+    void targetKey; void before; void after; void actor;
+    throw new GovernanceError('GOV_HIGH_RISK_AUTO_APPLY_BLOCKED', `高风险配置域 ${domain} 禁止绕过变更集复核直接登记生效`);
   }
 
   // ── 查询 ─────────────────────────────────────────────────────────────────────
@@ -373,6 +373,15 @@ export class ConfigurationChangeSetService {
     if (head.status !== 'DRAFT' || actor.role === 'admin' || this.isRequester(head, actor)) return;
     throw new Error('无权读取他人的配置变更草稿');
   }
+  private assertGovernedAction(actor: NormalizedActor, resourceId: string, action: GovernanceAction): void {
+    if (actor.userId == null) {
+      throw new GovernanceError('GOV_IDENTIFIED_ACTOR_REQUIRED', '受管配置操作必须使用已认证的用户身份');
+    }
+    governanceService.assertResourceAccess(
+      { userId: actor.userId, name: actor.name, role: actor.role },
+      { action, resource_type: 'CONFIGURATION_CHANGE_SET', resource_id: resourceId },
+    );
+  }
   private itemsOf(db: Database.Database, id: string): ChangeSetItem[] {
     return db.prepare(`SELECT * FROM configuration_change_items WHERE change_set_id=? ORDER BY created_at, id`).all(id) as ChangeSetItem[];
   }
@@ -386,9 +395,7 @@ export class ConfigurationChangeSetService {
   }
 
   private audit(action: string, id: string, actor: string, detail: Record<string, unknown>): void {
-    try {
-      auditRepository.writeAuditLog({ action_code: action, action_target_type: 'configuration_change_set', action_target_uuid: id, operator_name: actor, detail_json: JSON.stringify(detail) });
-    } catch { /* 审计失败不阻断业务 */ }
+    auditRepository.writeAuditLog({ action_code: action, action_target_type: 'configuration_change_set', action_target_uuid: id, operator_name: actor, detail_json: JSON.stringify(detail) });
   }
 
   // ── 真相表读写映射（§2.2）──────────────────────────────────────────────────
@@ -408,8 +415,25 @@ export class ConfigurationChangeSetService {
         return { field_code: nonEmpty(after.field_code ?? '', 'field_code', 128), coeff_type: after.coeff_type == null ? 'per_unit_change' : String(after.coeff_type), value: num(after.value, 'value'), currency: after.currency == null ? 'CNY' : String(after.currency), note: after.note == null ? null : String(after.note) };
       case 'RULE':
         return { id: after.id == null ? null : num(after.id, 'id'), name: nonEmpty(after.name ?? '', 'name', 128), process_code: after.process_code == null ? null : String(after.process_code), expr_json: typeof after.expr_json === 'string' ? after.expr_json : JSON.stringify(after.expr_json ?? {}), severity: after.severity == null ? 'hard' : String(after.severity), enabled: after.enabled == null ? 1 : bit(after.enabled) };
+      case 'CONSTRAINT_RULE':
+        return {
+          rule_code: nonEmpty(after.rule_code ?? '', 'rule_code', 128),
+          rule_name: nonEmpty(after.rule_name ?? '', 'rule_name', 256),
+          rule_type: nonEmpty(after.rule_type ?? '', 'rule_type', 64),
+          target_scope_type: nonEmpty(after.target_scope_type ?? '', 'target_scope_type', 64),
+          target_scope_code: nonEmpty(after.target_scope_code ?? '', 'target_scope_code', 128),
+          trigger_expression: nonEmpty(after.trigger_expression ?? '', 'trigger_expression', 4000),
+          lower_bound: after.lower_bound == null ? null : num(after.lower_bound, 'lower_bound'),
+          upper_bound: after.upper_bound == null ? null : num(after.upper_bound, 'upper_bound'),
+          priority_level: nonEmpty(after.priority_level ?? 'medium', 'priority_level', 32),
+          hit_action: nonEmpty(after.hit_action ?? '', 'hit_action', 64),
+          rule_description: after.rule_description == null ? null : String(after.rule_description).slice(0, 4000),
+          enabled: after.enabled == null ? 1 : bit(after.enabled),
+          pack_id: after.pack_id == null ? null : String(after.pack_id).slice(0, 128),
+          source: after.source == null ? 'manual' : String(after.source).slice(0, 64),
+        };
       default:
-        throw new Error(`未知配置域 ${domain}`);
+        throw new GovernanceError('GOV_DOMAIN_NOT_IMPLEMENTED', `配置域 ${domain} 尚无权威真相表映射`);
     }
   }
 
@@ -426,8 +450,12 @@ export class ConfigurationChangeSetService {
         if (!Number.isFinite(idNum)) return null;
         return (db.prepare(`SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?`).get(idNum) as Record<string, unknown> | undefined) ?? null;
       }
+      case 'CONSTRAINT_RULE':
+        return (db.prepare(`SELECT rule_code,rule_name,rule_type,target_scope_type,target_scope_code,
+          trigger_expression,lower_bound,upper_bound,priority_level,hit_action,rule_description,enabled,pack_id,source
+          FROM constraint_rules WHERE rule_code=?`).get(key) as Record<string, unknown> | undefined) ?? null;
       default:
-        return null;
+        throw new GovernanceError('GOV_DOMAIN_NOT_IMPLEMENTED', `配置域 ${domain} 尚无权威真相表映射`);
     }
   }
 
@@ -456,19 +484,45 @@ export class ConfigurationChangeSetService {
           .run(key, after.coeff_type ?? 'per_unit_change', after.value, after.currency ?? 'CNY', after.note ?? null);
         return;
       case 'RULE': {
-        if (deleted) { const idNum = parseInt(key, 10); if (Number.isFinite(idNum)) db.prepare(`DELETE FROM expression_rules WHERE id=?`).run(idNum); return; }
         const idNum = parseInt(key, 10);
+        if (!Number.isSafeInteger(idNum) || idNum <= 0 || String(idNum) !== key) {
+          throw new GovernanceError('GOV_STABLE_TARGET_KEY_REQUIRED', '表达式规则 target_key 必须是受控的正整数 id');
+        }
+        if (deleted) { db.prepare(`DELETE FROM expression_rules WHERE id=?`).run(idNum); return; }
+        if (after.id != null && Number(after.id) !== idNum) {
+          throw new GovernanceError('GOV_TARGET_KEY_MISMATCH', '表达式规则 target_key 必须与 after.id 一致');
+        }
         if (Number.isFinite(idNum) && db.prepare(`SELECT 1 FROM expression_rules WHERE id=?`).get(idNum)) {
           db.prepare(`UPDATE expression_rules SET name=?,process_code=?,expr_json=?,severity=?,enabled=?,updated_at=datetime('now') WHERE id=?`)
             .run(after.name, after.process_code ?? null, after.expr_json, after.severity ?? 'hard', after.enabled ?? 1, idNum);
         } else {
-          db.prepare(`INSERT INTO expression_rules (name,process_code,expr_json,severity,enabled,created_at) VALUES (?,?,?,?,?,datetime('now'))`)
-            .run(after.name, after.process_code ?? null, after.expr_json, after.severity ?? 'hard', after.enabled ?? 1);
+          db.prepare(`INSERT INTO expression_rules (id,name,process_code,expr_json,severity,enabled,created_at) VALUES (?,?,?,?,?,?,datetime('now'))`)
+            .run(idNum, after.name, after.process_code ?? null, after.expr_json, after.severity ?? 'hard', after.enabled ?? 1);
         }
         return;
       }
+      case 'CONSTRAINT_RULE':
+        if (deleted) { db.prepare(`DELETE FROM constraint_rules WHERE rule_code=?`).run(key); return; }
+        if (String(after.rule_code) !== key) {
+          throw new GovernanceError('GOV_TARGET_KEY_MISMATCH', '约束规则 target_key 必须与 rule_code 一致');
+        }
+        db.prepare(`INSERT INTO constraint_rules
+          (rule_code,rule_name,rule_type,target_scope_type,target_scope_code,trigger_expression,
+           lower_bound,upper_bound,priority_level,hit_action,rule_description,enabled,pack_id,source)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(rule_code) DO UPDATE SET rule_name=excluded.rule_name,rule_type=excluded.rule_type,
+          target_scope_type=excluded.target_scope_type,target_scope_code=excluded.target_scope_code,
+          trigger_expression=excluded.trigger_expression,lower_bound=excluded.lower_bound,
+          upper_bound=excluded.upper_bound,priority_level=excluded.priority_level,
+          hit_action=excluded.hit_action,rule_description=excluded.rule_description,
+          enabled=excluded.enabled,pack_id=excluded.pack_id,source=excluded.source`)
+          .run(key, after.rule_name, after.rule_type, after.target_scope_type, after.target_scope_code ?? null,
+            after.trigger_expression, after.lower_bound ?? null, after.upper_bound ?? null,
+            after.priority_level, after.hit_action, after.rule_description ?? null, after.enabled ?? 1,
+            after.pack_id ?? null, after.source ?? 'manual');
+        return;
       default:
-        throw new Error(`未知配置域 ${domain}`);
+        throw new GovernanceError('GOV_DOMAIN_NOT_IMPLEMENTED', `配置域 ${domain} 尚无权威真相表映射`);
     }
   }
 

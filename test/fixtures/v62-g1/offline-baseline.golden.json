@@ -1,5 +1,5 @@
 {
-  "fixture_version": "v62.g1.offline.v1",
+  "fixture_version": "v62.g1.offline.v3",
   "scope": "离线可复现部分：图谱叠加、全局物理校验、DVR 任务衡算、经济寻优 payload 组装。 XGBoost/GPR、OOD、Conformal、反算与 GPBO 策略点需在线 ml_server，见 v62-g1-characterization-online。",
   "overlay": {
     "available": true,
@@ -8,71 +8,82 @@
       "quality_grade": "A",
       "status": "confirmed"
     },
-    "golden_available": true,
+    "golden_reference_status": "AVAILABLE",
     "reconciliation_available": true,
     "nodes": [
       {
         "alias": "FEED",
-        "measured_mean": null,
-        "golden_mean": null,
-        "relative_deviation": null,
-        "roles": [],
-        "measured_field_count": 0
-      },
-      {
-        "alias": "LEGACY",
-        "measured_mean": 5,
-        "golden_mean": null,
-        "relative_deviation": null,
-        "roles": [
-          "QV"
-        ],
-        "measured_field_count": 1
+        "primary_metric_field_code": null,
+        "primary_metric_selection": "NO_BOUND_METRIC",
+        "metric_slots": []
       },
       {
         "alias": "MIX",
-        "measured_mean": 210,
-        "golden_mean": 150,
-        "relative_deviation": 0.4,
-        "roles": [
-          "CV",
-          "MV"
-        ],
-        "measured_field_count": 2
+        "primary_metric_field_code": "g1c_temp_c",
+        "primary_metric_selection": "BINDING_SORT_ORDER",
+        "metric_slots": [
+          {
+            "field_code": "g1c_press_kpa",
+            "value": 300,
+            "unit": "u",
+            "role": "UNKNOWN",
+            "golden_value": 200,
+            "golden_delta": 100,
+            "standardized_deviation": null,
+            "golden_comparison_status": "AVAILABLE_SCALE_UNAVAILABLE",
+            "reconciliation_adjustment": null,
+            "reconciliation_residual": null
+          },
+          {
+            "field_code": "g1c_temp_c",
+            "value": 120,
+            "unit": "u",
+            "role": "UNKNOWN",
+            "golden_value": 100,
+            "golden_delta": 20,
+            "standardized_deviation": null,
+            "golden_comparison_status": "AVAILABLE_SCALE_UNAVAILABLE",
+            "reconciliation_adjustment": null,
+            "reconciliation_residual": null
+          }
+        ]
       },
       {
         "alias": "PROD",
-        "measured_mean": null,
-        "golden_mean": null,
-        "relative_deviation": null,
-        "roles": [],
-        "measured_field_count": 0
+        "primary_metric_field_code": null,
+        "primary_metric_selection": "NO_BOUND_METRIC",
+        "metric_slots": []
       },
       {
         "alias": "PUMP",
-        "measured_mean": null,
-        "golden_mean": null,
-        "relative_deviation": null,
-        "roles": [],
-        "measured_field_count": 0
+        "primary_metric_field_code": null,
+        "primary_metric_selection": "NO_BOUND_METRIC",
+        "metric_slots": []
       },
       {
         "alias": "RX",
-        "measured_mean": 80,
-        "golden_mean": null,
-        "relative_deviation": null,
-        "roles": [
-          "QV"
-        ],
-        "measured_field_count": 1
+        "primary_metric_field_code": "g1c_f_out",
+        "primary_metric_selection": "ONLY_BOUND_METRIC",
+        "metric_slots": [
+          {
+            "field_code": "g1c_f_out",
+            "value": 80,
+            "unit": "u",
+            "role": "UNKNOWN",
+            "golden_value": null,
+            "golden_delta": null,
+            "standardized_deviation": null,
+            "golden_comparison_status": "VALUE_UNAVAILABLE",
+            "reconciliation_adjustment": -2,
+            "reconciliation_residual": null
+          }
+        ]
       },
       {
         "alias": "UP",
-        "measured_mean": null,
-        "golden_mean": null,
-        "relative_deviation": null,
-        "roles": [],
-        "measured_field_count": 0
+        "primary_metric_field_code": null,
+        "primary_metric_selection": "NO_BOUND_METRIC",
+        "metric_slots": []
       }
     ],
     "edges": [
@@ -80,31 +91,50 @@
         "alias": "E_FEED_MIX",
         "flow_field_code": "g1c_f_in",
         "flow_value": 100,
-        "reconciliation_adjustment": null
+        "reconciliation_adjustment": null,
+        "reconciliation_residual": null
       },
       {
         "alias": "E_MIX_RX",
         "flow_field_code": "g1c_f_mid",
         "flow_value": 100,
-        "reconciliation_adjustment": null
+        "reconciliation_adjustment": null,
+        "reconciliation_residual": null
       },
       {
         "alias": "E_PROD_UP",
         "flow_field_code": null,
         "flow_value": null,
-        "reconciliation_adjustment": null
+        "reconciliation_adjustment": null,
+        "reconciliation_residual": null
       },
       {
         "alias": "E_PUMP_UP",
         "flow_field_code": null,
         "flow_value": null,
-        "reconciliation_adjustment": null
+        "reconciliation_adjustment": null,
+        "reconciliation_residual": null
       },
       {
         "alias": "E_RX_PROD",
         "flow_field_code": "g1c_f_out",
         "flow_value": 80,
-        "reconciliation_adjustment": -2
+        "reconciliation_adjustment": -2,
+        "reconciliation_residual": null
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "UNASSIGNED_PROCESS_NODES_EXCLUDED",
+        "count": 1
+      },
+      {
+        "code": "PRIMARY_METRIC_UNDECLARED",
+        "count": 4
+      },
+      {
+        "code": "RECONCILIATION_RESIDUAL_LABELS_MISSING",
+        "count": 1
       }
     ]
   },

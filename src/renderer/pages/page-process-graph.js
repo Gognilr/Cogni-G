@@ -27,6 +27,17 @@ var _pgFlowAnim = true;
 var _pgFlowRafId = null;     // rAF 句柄（null=未运行）
 var _pgFlowOffset = 0;       // 当前 dashoffset
 var _pgFlowLastTs = 0;       // 上一帧时间戳（节流用）
+// V6.2 I1：每次切换/清除/离页均使旧叠加请求失效，迟到响应不得回写新画布。
+var _pgOverlayRequestGeneration = 0;
+var _pgOverlaySnapshotId = null;
+function _pgInvalidateOverlayRequest() { _pgOverlayRequestGeneration += 1; return _pgOverlayRequestGeneration; }
+// 保持纯函数，供 UI 契约测试用 deferred promise 验证 A→B 乱序不会覆盖当前状态。
+function _pgCanApplyOverlayCandidates(request, current) {
+  return !!request && !!current && request.generation === current.generation && request.process_code === current.process_code;
+}
+function _pgCanApplyOverlayResponse(request, current) {
+  return !!request && !!current && request.generation === current.generation && request.snapshot_id === current.snapshot_id && (!current.process_code || request.process_code === current.process_code);
+}
 async function _pgLoadFlowAnimFlag() {
   try { var v = await window.api.setting.get('graph_flow_animation'); _pgFlowAnim = (v !== '0'); }
   catch (e) { _pgFlowAnim = true; }
@@ -124,6 +135,8 @@ function _pgUpdateSetDefaultBtnState() {
 
 // leave 钩子：switchPage() 离开此页时调用（Phase 6 UI-5 统一生命周期）
 window['leave_page-process-graph'] = function () {
+  _pgInvalidateOverlayRequest();
+  _pgOverlaySnapshotId = null;
   _pgCloseCtxMenu();
   _pgStopFlowRaf();   // #4：离开页面停掉流向动画 rAF，避免常驻空转
   if (_pgGraph) {
@@ -191,7 +204,11 @@ async function renderProcessGraph() {
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.zoomIn') + '  title="' + t('放大') + '">＋</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.zoomOut') + ' title="' + t('缩小') + '">－</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.reload') + '  title="' + t('刷新图谱') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('refresh', { size: 13 }) + t('刷新') + '</button>' +
-          '<button class="btn btn-outline btn-sm" ' + gwAction('pg.loadDataOverlay') + ' title="' + t('按真实批次实测、黄金对照与协调运行叠加图谱') + '">' + t('数据叠加') + '</button>' +
+          '<label for="pgOverlaySnapshotSelect" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);white-space:nowrap">' + t('权威证据快照：') + '</label>' +
+          '<select id="pgOverlaySnapshotSelect" ' + gwAction.on('change', 'pg.overlaySnapshotChange') + ' aria-describedby="pgOverlayStatus" ' +
+            'style="max-width:220px;font-size:calc(11px * var(--font-scale));background:var(--color-bg-surface);color:var(--color-text-primary);border:1px solid var(--color-border-base,rgba(255,255,255,0.12));border-radius:4px;padding:2px 6px">' +
+            '<option value="">' + t('正在加载可用证据快照…') + '</option></select>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('pg.loadDataOverlay') + ' title="' + t('按所选权威证据快照叠加图谱') + '">' + t('加载叠加') + '</button>' +
           '<button class="btn btn-outline btn-sm" id="pgClearOverlayBtn" ' + gwAction('pg.clearDataOverlay') + ' style="display:none" title="' + t('清除批次数据叠加并恢复图谱样式') + '">' + t('清除叠加') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.runPhysicsValidation') + ' title="' + t('物理合理性检查：物料是否守恒、流向是否顺重力（不写审计日志）') + '">' + t('物理合理性检查') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openPlantCalendar') + ' title="' + t('配置生产日、班次与检修期') + '">' + t('工厂日历') + '</button>' +
@@ -233,7 +250,9 @@ async function renderProcessGraph() {
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.exitEditMode') + ' title="' + t('退出编辑模式') + '">' + t('✕ 退出编辑') + '</button>' +
         '</div>' +
         '<div id="pgStatsLabel" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);padding:0 8px"></div>' +
+        '<div id="pgOverlayStatus" role="status" aria-live="polite" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);padding:0 8px"></div>' +
       '</div>' +
+      '<div id="pgOverlayDetails" class="data-panel" style="display:none;margin:8px 16px;padding:8px 10px;max-height:180px;overflow:auto"></div>' +
       // ── 图例说明 ─────────────────────────────────────────────
       '<div style="display:flex;align-items:center;gap:16px;padding:6px 16px;' +
            'background:var(--color-bg-base,#12151C);border-bottom:1px solid var(--color-border-subtle,rgba(255,255,255,0.04));flex-shrink:0;flex-wrap:wrap">' +
@@ -476,6 +495,7 @@ async function _pgInitGraph() {
 
   // ── 加载数据并渲染 ────────────────────────────────────────────────────────
   await _pgLoadAndRender();
+  await _pgLoadOverlayCandidates();
   // Q4：初始化后检查返回按钮
   _pgCheckReturnBtn();
 }
@@ -572,25 +592,114 @@ window.pgZoomReset = function () { if (_pgGraph) { try { _pgGraph.zoomTo(1); } c
 window.pgZoomFit = function () { if (_pgGraph) { try { _pgGraph.zoomToFit({ padding: 40, maxScale: 1.5 }); } catch (e) {} } };
 
 // E5a：只把后端事实包映射为画布样式；无测点、黄金或协调运行时不使用设计值补造。
-function _pgOverlayColor(node, grade) {
-  if (node.relative_deviation != null) { var d = Math.abs(node.relative_deviation); return d <= .05 ? 'var(--color-success,#10B981)' : d <= .15 ? 'var(--color-warning,#F59E0B)' : 'var(--color-danger,#EF4444)'; }
+function _pgOverlayColor(slot, grade) {
+  if (slot && slot.standardized_deviation != null) { var d = Math.abs(Number(slot.standardized_deviation)); return d <= 1 ? 'var(--color-success,#10B981)' : d <= 3 ? 'var(--color-warning,#F59E0B)' : 'var(--color-danger,#EF4444)'; }
   return ({ A:'var(--color-success,#10B981)', B:'var(--color-warning,#F59E0B)', C:'var(--color-warning,#F97316)', BLOCKED:'var(--color-danger,#EF4444)' })[grade] || 'var(--color-text-muted,#64748B)';
 }
 function _pgAdjustmentColor(v) { if (v == null) return 'var(--color-text-muted,#64748B)'; return Math.abs(v) <= 1e-9 ? 'var(--color-success,#10B981)' : v > 0 ? 'var(--color-warning,#F59E0B)' : 'var(--color-danger,#EF4444)'; }
-window.pgLoadDataOverlay = async function () {
-  var batchId = window.prompt(t('输入要叠加的已确认生产批次 ID（仅使用其真实实测数据）：'));
-  if (!batchId || !batchId.trim()) return;
+function _pgOverlayStatus(text) { var el = document.getElementById('pgOverlayStatus'); if (el) el.textContent = text || ''; }
+function _pgFormatOverlayQuantity(slot, value) {
+  if (value == null || !isFinite(Number(value))) return t('无观测值');
+  var text = typeof window.formatQuantity === 'function' ? window.formatQuantity(slot.field_code, Number(value)) : String(value);
+  return text + (slot.unit ? ' ' + slot.unit : '');
+}
+function _pgPrimaryMetricSlot(node) {
+  var slots = Array.isArray(node && node.metric_slots) ? node.metric_slots : [];
+  var code = node && node.primary_metric_field_code;
+  return slots.filter(function(slot) { return slot && slot.field_code === code; })[0] || null;
+}
+function _pgOverlaySummary(data, nodeCount) {
+  var a = data.authority || {}, b = data.batch || {};
+  return t('快照 {snapshot} · 批次 {batch} · 已叠加 {count} 个主指标；节点颜色表示标准化偏差，边颜色表示协调调整量。', {
+    snapshot: a.snapshot_id || t('未知'), batch: b.batch_no || b.id || t('未知'), count: nodeCount,
+  });
+}
+function _pgRenderOverlayDetails(data) {
+  var host = document.getElementById('pgOverlayDetails');
+  if (!host) return;
+  var authority = data.authority || {};
+  var rows = (Array.isArray(data.nodes) ? data.nodes : []).map(function(node) { return _pgPrimaryMetricSlot(node); }).filter(Boolean).slice(0, 24);
+  var slotRows = rows.map(function(slot) {
+    var quality = slot.quality || {};
+    var delta = _pgFormatOverlayQuantity(slot, slot.golden_delta);
+    var z = slot.standardized_deviation == null ? t('不可用') : String(slot.standardized_deviation);
+    var observed = slot.observed_at != null && String(slot.observed_at).trim()
+      ? String(slot.observed_at)
+      : slot.relative_sample_time_minutes != null
+        ? t('相对取样时间 {minutes} 分钟', { minutes: slot.relative_sample_time_minutes })
+        : t('未知');
+    return '<tr><td>' + escapeHtml(String(slot.field_name || slot.field_code || t('未知'))) + '</td><td>' + escapeHtml(_pgFormatOverlayQuantity(slot, slot.value)) + '</td><td>' + escapeHtml(String(slot.role || slot.slot || t('未知'))) + '</td><td>' + escapeHtml(String(quality.value_status || t('未知'))) + '</td><td>' + escapeHtml(observed) + '</td><td>' + escapeHtml(delta) + '</td><td>' + escapeHtml(z) + '</td></tr>';
+  }).join('');
+  var edgeRows = (Array.isArray(data.edges) ? data.edges : []).filter(function(edge) { return edge.reconciliation_adjustment != null || edge.reconciliation_residual != null; }).slice(0, 12).map(function(edge) {
+    return '<tr><td>' + escapeHtml(String(edge.flow_field_code || t('未绑定流量字段'))) + '</td><td>' + escapeHtml(edge.reconciliation_adjustment == null ? t('不可用') : String(edge.reconciliation_adjustment)) + '</td><td>' + escapeHtml(edge.reconciliation_residual == null ? t('不可用') : String(edge.reconciliation_residual)) + '</td><td>' + escapeHtml(edge.reconciliation_residual_zscore == null ? t('不可用') : String(edge.reconciliation_residual_zscore)) + '</td></tr>';
+  }).join('');
+  host.innerHTML = '<div style="font-weight:600;margin-bottom:6px">' + escapeHtml(t('证据快照 {snapshot}', { snapshot: authority.snapshot_id || t('未知') })) + '</div>' +
+    '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('主指标字段')) + '</th><th>' + escapeHtml(t('值与单位')) + '</th><th>' + escapeHtml(t('角色')) + '</th><th>' + escapeHtml(t('质量')) + '</th><th>' + escapeHtml(t('观测时间')) + '</th><th>' + escapeHtml(t('黄金差值')) + '</th><th>' + escapeHtml(t('标准化偏差')) + '</th></tr></thead><tbody>' + (slotRows || '<tr><td colspan="7">' + escapeHtml(t('没有可显示的主指标')) + '</td></tr>') + '</tbody></table></div>' +
+    '<div style="font-weight:600;margin:8px 0 6px">' + escapeHtml(t('边协调事实')) + '</div><div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('流量字段')) + '</th><th>' + escapeHtml(t('协调调整量')) + '</th><th>' + escapeHtml(t('正式残差')) + '</th><th>' + escapeHtml(t('残差标准分')) + '</th></tr></thead><tbody>' + (edgeRows || '<tr><td colspan="4">' + escapeHtml(t('没有已引用的协调运行')) + '</td></tr>') + '</tbody></table></div>';
+  host.style.display = '';
+}
+async function _pgLoadOverlayCandidates() {
+  var select = document.getElementById('pgOverlaySnapshotSelect');
+  if (!select || !window.api.graph.listDataOverlayCandidates) return;
+  var request = { generation: _pgOverlayRequestGeneration, process_code: _pgCurrentProcessCode || '' };
+  select.disabled = true;
+  select.innerHTML = '<option value="">' + escapeHtml(t('正在加载可用证据快照…')) + '</option>';
   try {
-    var r = await window.api.graph.getDataOverlay(batchId.trim()); var data = r && r.data;
-    if (!r || !r.ok || !data || !data.available) { showToast((data && data.declaration) || gwApiErr(r, t('批次数据叠加不可用')), 'warning'); return; }
+    var input = { limit: 100 };
+    if (_pgCurrentProcessCode) input.process_code = _pgCurrentProcessCode;
+    var r = await window.api.graph.listDataOverlayCandidates(input);
+    var current = { generation: _pgOverlayRequestGeneration, process_code: _pgCurrentProcessCode || '' };
+    if (!_pgCanApplyOverlayCandidates(request, current) || !document.getElementById('pgOverlaySnapshotSelect')) return;
+    var rows = r && r.ok && Array.isArray(r.data) ? r.data : [];
+    if (!r || !r.ok) {
+      select.innerHTML = '<option value="">' + escapeHtml(gwApiErr(r, t('可用证据快照加载失败'))) + '</option>';
+      _pgOverlayStatus(t('可用证据快照加载失败'));
+      return;
+    }
+    if (!rows.length) {
+      select.innerHTML = '<option value="">' + escapeHtml(t('当前工艺没有可用的权威证据快照')) + '</option>';
+      _pgOverlayStatus(t('当前工艺没有可用的权威证据快照'));
+      return;
+    }
+    select.innerHTML = '<option value="">' + escapeHtml(t('请选择权威证据快照')) + '</option>' + rows.map(function(row) {
+      var label = (row.batch_no || row.batch_id || t('未知')) + ' · ' + (row.process_code || t('未知')) + ' · ' + (row.snapshot_created_at || row.snapshot_id);
+      return '<option value="' + escapeHtml(String(row.snapshot_id || '')) + '">' + escapeHtml(label) + '</option>';
+    }).join('');
+    _pgOverlayStatus(t('请选择权威证据快照后加载叠加'));
+  } catch (e) {
+    select.innerHTML = '<option value="">' + escapeHtml(t('可用证据快照加载失败')) + '</option>';
+    _pgOverlayStatus(t('可用证据快照加载失败'));
+  } finally {
+    var currentFinally = { generation: _pgOverlayRequestGeneration, process_code: _pgCurrentProcessCode || '' };
+    if (_pgCanApplyOverlayCandidates(request, currentFinally) && document.getElementById('pgOverlaySnapshotSelect') === select) select.disabled = false;
+  }
+}
+window.pgLoadDataOverlay = async function () {
+  var select = document.getElementById('pgOverlaySnapshotSelect');
+  var snapshotId = select && select.value ? String(select.value).trim() : '';
+  if (!snapshotId) { _pgOverlayStatus(t('请先选择权威证据快照')); showToast(t('请先选择权威证据快照'), 'warning'); return; }
+  var generation = _pgInvalidateOverlayRequest();
+  _pgOverlaySnapshotId = snapshotId;
+  _pgOverlayStatus(t('正在加载证据快照叠加…'));
+  try {
+    var r = await window.api.graph.getDataOverlay({ snapshot_id: snapshotId }); var data = r && r.data;
+    var authority = data && data.authority || {};
+    if (!_pgCanApplyOverlayResponse(
+      { generation: generation, snapshot_id: snapshotId, process_code: authority.process_code || '' },
+      { generation: _pgOverlayRequestGeneration, snapshot_id: _pgOverlaySnapshotId, process_code: _pgCurrentProcessCode || '' },
+    ) || !_pgGraph) return;
+    if (!r || !r.ok || !data || !data.available) { var message = (data && data.declaration) || gwApiErr(r, t('证据快照叠加不可用')); _pgOverlayStatus(message); showToast(message, 'warning'); return; }
     var maxFlow = Math.max.apply(null, data.edges.map(function(e){ return Number(e.flow_value) || 0; }).filter(function(v){ return v > 0; }).concat([1]));
-    data.nodes.forEach(function(n) { var cell = _pgGraph && _pgGraph.getCellById(n.node_id); if (!cell || n.measured_mean == null) return; var d = cell.getData() || {}; var roles = (n.roles || []).join('/'); var label = _pgNodeLabelText(d) + '\n' + t('均值') + ' ' + Number(n.measured_mean).toPrecision(5) + (roles ? '\n[' + roles + ']' : ''); cell.attr('body/fill', _pgOverlayColor(n, data.batch.quality_grade)); cell.attr('body/strokeWidth', 3); cell.attr('label/text', label); });
-    data.edges.forEach(function(e) { var cell = _pgGraph && _pgGraph.getCellById(e.edge_id); if (!cell || e.flow_value == null) return; var width = 1.5 + 7 * Math.min(1, Math.abs(Number(e.flow_value)) / maxFlow); var color = _pgAdjustmentColor(e.reconciliation_adjustment); cell.attr('line/stroke', color); cell.attr('line/strokeWidth', width); cell.attr('line/targetMarker/fill', color); });
-    var status = document.getElementById('pgStatsLabel'); if (status) status.textContent = t('批次叠加：') + (data.batch.batch_no || data.batch.id) + ' · ' + t('节点均值') + ' / ' + t('流量宽度') + ' / ' + t('协调调整量颜色') + (data.golden_available ? '' : ' · ' + t('无同工艺黄金对照，按质量等级着色')) + (data.reconciliation_available ? '' : ' · ' + t('无协调运行，边调整量不可用'));
+    var rendered = 0;
+    data.nodes.forEach(function(n) { var cell = _pgGraph && _pgGraph.getCellById(n.node_id); var slot = _pgPrimaryMetricSlot(n); if (!cell || !slot) return; var d = cell.getData() || {}; var label = _pgNodeLabelText(d) + '\n' + String(slot.field_name || slot.field_code || t('主指标')) + ' ' + _pgFormatOverlayQuantity(slot, slot.value) + '\n[' + String(slot.role || slot.slot || t('未知')) + ' · ' + String((slot.quality && slot.quality.value_status) || t('未知')) + ']'; cell.attr('body/fill', _pgOverlayColor(slot, data.batch && data.batch.quality_grade)); cell.attr('body/strokeWidth', 3); cell.attr('label/text', label); rendered += 1; });
+    data.edges.forEach(function(e) { var cell = _pgGraph && _pgGraph.getCellById(e.edge_id); if (!cell || e.flow_value == null) return; var width = 1.5 + 7 * Math.min(1, Math.abs(Number(e.flow_value)) / maxFlow); var color = _pgAdjustmentColor(e.reconciliation_adjustment); cell.attr('line/stroke', color); cell.attr('line/strokeWidth', width); cell.attr('line/targetMarker/fill', color); cell.setData(Object.assign({}, cell.getData() || {}, { overlay_flow_value: e.flow_value, reconciliation_adjustment: e.reconciliation_adjustment, reconciliation_residual: e.reconciliation_residual, reconciliation_residual_zscore: e.reconciliation_residual_zscore, reconciliation_status: e.reconciliation_status })); });
+    var status = document.getElementById('pgStatsLabel'); if (status) status.textContent = _pgOverlaySummary(data, rendered);
+    _pgRenderOverlayDetails(data);
+    _pgOverlayStatus(t('主指标显示字段、单位、角色、质量与观测时间；黄金差值和标准化偏差可在节点详情查看。'));
     var clear = document.getElementById('pgClearOverlayBtn'); if (clear) clear.style.display = ''; _pgApplyFlowAnim();
-  } catch (e) { showToast(t('批次数据叠加加载失败：') + String(e), 'error'); }
+  } catch (e) { if (generation !== _pgOverlayRequestGeneration) return; var error = t('证据快照叠加加载失败：') + String(e); _pgOverlayStatus(error); showToast(error, 'error'); }
 };
-window.pgClearDataOverlay = function () { var btn = document.getElementById('pgClearOverlayBtn'); if (btn) btn.style.display = 'none'; _pgLoadAndRender(); };
+window.pgClearDataOverlay = function () { _pgInvalidateOverlayRequest(); _pgOverlaySnapshotId = null; var btn = document.getElementById('pgClearOverlayBtn'); if (btn) btn.style.display = 'none'; var detail = document.getElementById('pgOverlayDetails'); if (detail) { detail.innerHTML = ''; detail.style.display = 'none'; } _pgOverlayStatus(t('已清除证据快照叠加')); _pgLoadAndRender(); };
 
 // ── #4④：节点 hover 浮层 tooltip ─────────────────────────────────────────────
 var _pgTooltipEl = null;
@@ -3647,9 +3756,12 @@ async function _pgLoadProcessFilter() {
 
 /** 切换工艺过滤器时触发 */
 async function pgOnProcessFilterChange(val) {
+  _pgInvalidateOverlayRequest();
+  _pgOverlaySnapshotId = null;
   _pgCurrentProcessCode = val || '';
   _pgUpdateSetDefaultBtnState();
   await _pgLoadAndRender();
+  await _pgLoadOverlayCandidates();
   // #38-A：字典抽屉若已打开，切换工艺后同步刷新字段字典（跟随当前工艺）
   if (document.getElementById('pgDictPanel_field')) {
     try { await _pgDictLoadFields(); } catch (_e) {}
@@ -6560,6 +6672,7 @@ window._pgDoPropCorrDelete = async function(id) {
 gwRegisterActions({
   // ── 工具栏 ──────────────────────────────────────────────────────────────
   'pg.processFilterChange': function (el) { pgOnProcessFilterChange(el.value); },
+  'pg.overlaySnapshotChange': function () { _pgInvalidateOverlayRequest(); _pgOverlaySnapshotId = null; _pgOverlayStatus(t('已切换证据快照，请加载叠加')); },
   'pg.setDefaultProcess': function () { pgSetDefaultProcess(); },
   'pg.returnToEditor': function () { pgReturnToEditor(); },
   'pg.fitView': function () { pgFitView(); },

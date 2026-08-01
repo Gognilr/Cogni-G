@@ -7912,6 +7912,16 @@ app.whenReady().then(async () => {
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      74: { drop: mig.V74_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('production_evidence_snapshots') WHERE name='snapshot_contract_version'" },
+      73: { drop: mig.V73_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('reconciliation_models') WHERE name='definition_v2_json'" },
+      72: { drop: mig.V72_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'" },
+      71: { drop: mig.V71_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifact_versions'" },
+      70: { drop: mig.V70_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='field_semantic_revisions'" },
       69: { drop: mig.V69_REVERSE_SQL,
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_delivery_reports'" },
       68: { drop: mig.V68_REVERSE_SQL,
@@ -8364,19 +8374,31 @@ app.whenReady().then(async () => {
     dbMod.initDatabase(chain); let cdb = dbMod.getDatabase();
     cdb.exec(V43_RECREATE_RETIRED_SQL); // head=v43 已删 experiment_*，先建回以复刻 v42 前态
     const adminId = Number(cdb.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('sq4-admin','SQ4 Admin','x','admin')").run().lastInsertRowid);
-    const actor = { userId: adminId, name: 'SQ4 Admin' };
+    const validatorId = Number(cdb.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('sq4-validator','SQ4 Validator','x','admin')").run().lastInsertRowid);
+    const actor = { userId: adminId, name: 'SQ4 Admin', role: 'admin' };
+    const validatorActor = { userId: validatorId, name: 'SQ4 Validator', role: 'admin' };
+    const governance = require(path.join(R, 'dist/services/governance-service')).governanceService;
+    governance.grantAccess(actor, adminId, 'MODEL_TRAINER', {
+      action: 'CREATE', resource_type: 'MODEL_VALIDATION', resource_id: '*', scope: { process_code: 'sq4_pc' },
+    });
     const expId = Number(cdb.prepare("INSERT INTO experiment_records (code,title,process_code,status,owner_user_id,owner_name) VALUES ('SQ4-EXP','SQ4','sq4_pc','completed',?,'SQ4 Admin')").run(adminId).lastInsertRowid);
     const fbId = Number(cdb.prepare("INSERT INTO experiment_feedback_candidates (experiment_id,candidate_type,status,reason,created_by_name,training_eligible) VALUES (?,'model_calibration_candidate','confirmed','SQ4','SQ4 Admin',1)").run(expId).lastInsertRowid);
     const stagingId = Number(cdb.prepare("INSERT INTO training_staging_items (candidate_id,experiment_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (?,?,'sq4_pc','consumed',?,?, 'SQ4 Admin')").run(fbId, expId, snap, sha).lastInsertRowid);
     const jobId = Number(cdb.prepare(`INSERT INTO experiment_training_jobs (staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,model_version,validation_json,created_by_name,training_config_json,training_run_id,execution_status,training_metrics_json,artifact_paths_json)
       VALUES (?,'sq4_pc','validated',?,?,NULL,?,'SQ4 Admin',?,?,'succeeded',?,?)`).run(stagingId, snap, sha, JSON.stringify(validation), JSON.stringify(cfg), trainRunId, JSON.stringify(metrics), JSON.stringify(paths)).lastInsertRowid);
     const candId = Number(cdb.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('sq4_pc','FEEDBACK','feedback:sq4',?,?,'consumed','SQ4 Admin')").run(snap, sha).lastInsertRowid);
-    const runEvId = Number(cdb.prepare(`INSERT INTO model_training_runs (candidate_id,process_code,source_type,source_reference,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name)
-      VALUES (?,'sq4_pc','LEGACY_MIGRATED',?,?,?,?,?,?,?,?, 'validated','SQ4 Admin')`).run(candId, 'legacy:experiment_training_jobs:'+jobId, trainRunId, JSON.stringify(cfg), snap, sha, JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths)).lastInsertRowid);
+    const runEvId = Number(cdb.prepare(`INSERT INTO model_training_runs (candidate_id,process_code,source_type,source_reference,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name)
+      VALUES (?,'sq4_pc','LEGACY_MIGRATED',?,?,?,?,?,?,?,?, 'validated',?,'SQ4 Admin')`).run(candId, 'legacy:experiment_training_jobs:'+jobId, trainRunId, JSON.stringify(cfg), snap, sha, JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths), adminId).lastInsertRowid);
     const reg = registry.registerCandidate(runEvId, actor);
     const regId = reg.id; const evidenceSha = reg.evidence_sha256;
+    governance.grantAccess(actor, validatorId, 'MODEL_VALIDATOR', {
+      action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(regId), scope: {},
+    });
+    governance.grantAccess(actor, validatorId, 'MODEL_VALIDATOR', {
+      action: 'APPROVE', resource_type: 'MODEL_VALIDATION', resource_id: String(regId), scope: {},
+    });
     cdb.prepare('UPDATE experiment_training_jobs SET model_version=? WHERE id=?').run(reg.model_version, jobId);
-    registry.validate(regId, actor); registry.approve(regId, 'SQ4 审批', actor); cards.generate(regId, actor);
+    registry.validate(regId, validatorActor); registry.approve(regId, 'SQ4 审批', validatorActor); cards.generate(regId, validatorActor);
     dbMod.closeDatabase();
     // 反向到 v41（drop 新表 + 还原 registry 结构 + 回填 training_job_id；experiment_* 业务行保留）
     { const d=new BetterSqlite(chain); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL); d.exec(V42_REVERSE_SQL); d.pragma('user_version = 41'); d.close(); }
@@ -15476,7 +15498,7 @@ app.whenReady().then(async () => {
         assertEq(svcE2.dimensionOfUnit('t', se2db), 'M1', 't 应解析为质量量纲 M1');
         assertEq(svcE2.dimensionOfUnit('kg', se2db), 'M1', 'kg 应与 t 同量纲');
         assertEq(svcE2.dimensionOfUnit('m3', se2db), 'L3', 'm³ 应解析为体积量纲 L3');
-        assertEq(svcE2.dimensionOfUnit('%', se2db), null, '无换算族的纯录入单位应返回 null');
+        assertEq(svcE2.dimensionOfUnit('%', se2db), 'DIMLESS', 'v73 ratio 单位应解析为 DIMLESS');
         const res = econE2.calcForTask(tidOk, Number(bookE2));
         assertEq(res.raw_cost, 6000, '2t × 3000 元/t = 6000');
         assertEq(res.product_revenue, 12000, '1.5t × 8000 元/t = 12000');
@@ -15930,7 +15952,7 @@ app.whenReady().then(async () => {
       let revErr = null, revState = null;
       try {
         const d = new BetterSqliteF1(f1Up);
-        d.exec(migF1.V60_REVERSE_SQL + migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
+        d.exec(migF1.V74_REVERSE_SQL + migF1.V60_REVERSE_SQL + migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
         d.pragma('user_version = 46');
         revState = {
           hasBatches: !!d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='production_batches'").get(),
@@ -15994,7 +16016,7 @@ app.whenReady().then(async () => {
       let failThrew = null, failState = null;
       try {
         const d = new BetterSqliteF1(f1Fail);
-        d.exec(migF1.V60_REVERSE_SQL + migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
+        d.exec(migF1.V74_REVERSE_SQL + migF1.V60_REVERSE_SQL + migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
         d.prepare(`INSERT INTO data_lineage_records
           (id, entity_type, entity_id, value_kind, acquisition_source, verification_status, quality_grade, batch_id, created_at)
           VALUES ('SF1-ORPHAN-SEED','task','1','OBSERVED','INTERNAL','UNVERIFIED','A','SF1-GHOST-BATCH',datetime('now'))`).run();
@@ -17071,7 +17093,9 @@ app.whenReady().then(async () => {
     const runEngineSI1 = (payload) => {
       const script = "import json,sys; from engines.reconciliation import reconcile; print(json.dumps(reconcile(json.load(sys.stdin))))";
       const out = cpSI1.spawnSync(pySI1, ['-c', script], {
-        cwd: path.join(R, 'ml'), encoding: 'utf8', input: JSON.stringify(payload), timeout: 60000,
+        // Windows 冷启动首次加载 NumPy/SciPy 可受 Defender/IO 影响超过 60s；
+        // 只放宽执行预算，不改数学结果、非零退出或精度断言。
+        cwd: path.join(R, 'ml'), encoding: 'utf8', input: JSON.stringify(payload), timeout: 120000,
       });
       if (out.error) throw out.error;
       if (out.status !== 0) throw new Error(`reconciliation engine failed: ${(out.stderr || out.stdout || '').trim()}`);
@@ -17239,26 +17263,40 @@ app.whenReady().then(async () => {
         assertEq(productionEvidenceGateService.assess({ ...green(), ood: 'out_of_dist' }).status, 'BLOCKED', 'out_of_dist 归一为 OUT_OF_DOMAIN');
       });
 
-      await t('SN1-6 快照落库：六列索引投影与 evidence_json 七维一致 + MV 只在 json', () => {
+      await t('SN1-6 G4 正式快照：批次/模型由 DB 推导，未落权威表的五维 fail-closed', () => {
         const now = new Date().toISOString();
-        const r = db.prepare("INSERT INTO analysis_tasks (task_code,task_name,task_type,task_source,confidentiality_level,target_summary,creator_name,task_status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'draft',?,?)")
-          .run('N1-SNAP-' + Date.now(), 'N1 快照测试', 'diagnosis', 'manual', 1, 'x', 'tester', now, now);
+        const userId = Number(db.prepare("INSERT INTO users (username,display_name,password_hash,role,is_active,created_at) VALUES (?,?,?,?,1,?)")
+          .run('sn1-governed-' + Date.now(), 'SN1 Governed', 'x', 'admin', now).lastInsertRowid);
+        const batchId = 'SN1-BATCH-' + Date.now();
+        db.prepare(`INSERT INTO production_batches
+          (id,process_code,batch_type,batch_no,status,data_quality_grade,created_by_user_id,created_at,updated_at)
+          VALUES (?,'SN1-PC','process',?,'confirmed','A',?,?,?)`).run(batchId, batchId, userId, now, now);
+        const r = db.prepare("INSERT INTO analysis_tasks (task_code,task_name,task_type,task_source,confidentiality_level,target_summary,creator_name,creator_user_id,task_status,process_code,production_batch_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?, 'draft','SN1-PC',?,?,?)")
+          .run('N1-SNAP-' + Date.now(), 'N1 快照测试', 'diagnosis', 'manual', 1, 'x', 'tester', userId, batchId, now, now);
         const taskId = Number(r.lastInsertRowid);
-        const out = productionEvidenceGateService.snapshot({ task_id: taskId, dims: { ...green(), ood: 'in_dist' }, refs: { assessmentId: 'H1-x', ood_score: 0.2 } });
-        assertEq(out.status, 'QUALIFIED'); assertEq(out.ood_status, 'IN_DOMAIN', '快照 ood 列存大写 L1 枚举');
+        const gov = require(path.join(R, 'dist/services/governance-service')).governanceService;
+        const actor = { userId, name: 'SN1 Governed', role: 'admin' };
+        gov.grantAccess(actor, userId, 'PROCESS_ENGINEER', {
+          action: 'EXECUTE', resource_type: 'PRODUCTION_BATCH', resource_id: batchId, scope: {},
+        });
+        const out = productionEvidenceGateService.snapshot({ task_id: taskId, batch_id: batchId,
+          dims: { ...green(), ood: 'in_dist' }, refs: { assessmentId: 'H1-x', ood_score: 0.2 },
+          actor_user_id: userId, actor_name: actor.name, actor_role: actor.role });
+        assertEq(out.status, 'BLOCKED', 'renderer 全绿不得替代服务端证据');
+        assertEq(out.ood_status, null, '无权威 OOD 表引用时必须缺证');
         const row = db.prepare('SELECT * FROM production_evidence_snapshots WHERE id=?').get(out.id);
-        assertNotNull(row); assertEq(row.evidence_status, 'QUALIFIED');
-        assertEq(row.data_grade, 'A'); assertEq(row.model_status, 'QUALIFIED'); assertEq(row.ood_status, 'IN_DOMAIN');
-        assertEq(row.economic_status, 'ACTUAL_COMPLETE');
+        assertNotNull(row); assertEq(row.evidence_status, 'BLOCKED');
+        assertEq(row.data_grade, 'A'); assertEq(row.model_status, null); assertEq(row.ood_status, null);
+        assertEq(row.economic_status, 'DECLARED_MISSING'); assertEq(row.derivation_source, 'SERVER_DB_FACTS');
         assert(!('mv_status' in row), '快照表不得有 mv_status 列（裁定 0-1）');
         const j = JSON.parse(row.evidence_json);
         assertEq(j.gate_version, EVIDENCE_GATE_VERSION, 'evidence_json 带联判器版本号');
-        assertEq(j.dims.mv, 'MV_ACTIONABLE', 'MV 维只落 evidence_json');
-        assertEq(j.dims.ood, 'IN_DOMAIN', 'json 内 ood 已归一大写');
+        assertEq(j.dims.mv, 'NON_MV', '无权威 MV 来源时必须 fail-closed');
+        assertEq(j.dims.ood, null, 'json 内 OOD 不采信 renderer');
         assertEq(j.refs.assessmentId, 'H1-x', 'refs 原样落库');
-        // Blocked 快照：evidence_status 一票否决字段可被下游读取。
-        const b = productionEvidenceGateService.snapshot({ task_id: taskId, dims: { ...green(), ood: 'OUT_OF_DOMAIN' } });
-        assertEq(b.status, 'BLOCKED'); assertEq(b.ood_status, 'OUT_OF_DOMAIN');
+        const b = productionEvidenceGateService.snapshot({ task_id: taskId, batch_id: batchId,
+          dims: { ...green(), ood: 'OUT_OF_DOMAIN' }, actor_user_id: userId, actor_name: actor.name, actor_role: actor.role });
+        assertEq(b.status, 'BLOCKED'); assertEq(b.ood_status, null, 'renderer OUT_OF_DOMAIN 同样不是权威事实');
         assertEq(gateSvc.evaluate(gateSvc.normalizeDims({ ...green(), ood: 'OUT_OF_DOMAIN' })).status, 'BLOCKED', 'evaluate 纯函数导出可用');
       });
     }
@@ -17273,24 +17311,40 @@ app.whenReady().then(async () => {
     if (!ccs || !db) { skip('SG3c 依赖缺失'); }
     else {
       const throws = (fn, re) => { let e = null; try { fn(); } catch (x) { e = x; } assertNotNull(e, '应抛错'); if (re) assert(re.test(e.message), `错误信息应含 ${re}，实为 ${e && e.message}`); };
+      const addGovUser = (name, role) => Number(db.prepare(`INSERT INTO users
+        (username,display_name,password_hash,role,is_active,created_at) VALUES (?,?,?,?,1,datetime('now'))`)
+        .run(`sg3c-${name}-${Date.now()}-${Math.random()}`, name, 'x', role).lastInsertRowid);
+      const grantor = { userId: addGovUser('grantor', 'admin'), name: 'SG3c Grantor', role: 'admin' };
+      const alice = { userId: addGovUser('alice', 'operator'), name: 'alice', role: 'operator' };
+      const bob = { userId: addGovUser('bob', 'admin'), name: 'bob', role: 'admin' };
+      const carol = { userId: addGovUser('carol', 'admin'), name: 'carol', role: 'admin' };
+      const gov = require(path.join(R, 'dist/services/governance-service')).governanceService;
+      const authorizeFlow = (id) => {
+        for (const [actor, action] of [[alice, 'APPROVE'], [bob, 'APPROVE'], [carol, 'EXECUTE']]) {
+          gov.grantAccess(grantor, actor.userId, 'SAFETY_REVIEWER', {
+            action, resource_type: 'CONFIGURATION_CHANGE_SET', resource_id: id, scope: {},
+          });
+        }
+      };
 
       await t('SG3c-1 生命周期非法流转阻断（空明细/未算影响面/DRAFT 直接生效）', () => {
-        const d = ccs.createDraft('SG3c 极值收紧', 'alice');
+        const d = ccs.createDraft('SG3c 极值收紧', alice);
         assertEq(d.status, 'DRAFT');
-        throws(() => ccs.apply(d.id, 'alice'), /仅 APPROVED/);
-        throws(() => ccs.submitForReview(d.id, 'alice'), /空明细/);
-        ccs.addItem(d.id, { configuration_domain: 'INDUSTRIAL_LIMIT', target_key: 'sg3c_temp_01', after: { param_code: 'sg3c_temp_01', param_name: '测试温度', min_value: 0, max_value: 100, unit: '℃' } }, 'alice');
-        throws(() => ccs.submitForReview(d.id, 'alice'), /影响面/);
+        throws(() => ccs.apply(d.id, alice), /仅 APPROVED/);
+        throws(() => ccs.submitForReview(d.id, alice), /空明细/);
+        ccs.addItem(d.id, { configuration_domain: 'INDUSTRIAL_LIMIT', target_key: 'sg3c_temp_01', after: { param_code: 'sg3c_temp_01', param_name: '测试温度', min_value: 0, max_value: 100, unit: '℃' } }, alice);
+        throws(() => ccs.submitForReview(d.id, alice), /影响面/);
         ccs.previewImpact(d.id);
-        const s = ccs.submitForReview(d.id, 'alice');
+        const s = ccs.submitForReview(d.id, alice);
         assertEq(s.status, 'PENDING_REVIEW'); assertEq(s.requires_four_eyes, 1, '含极值项必须强制双人复核');
+        authorizeFlow(d.id);
         global.__sg3c_d1 = d.id;
       });
 
       await t('SG3c-2 双人复核：批准人=发起人被阻断，异人放行', () => {
         const id = global.__sg3c_d1;
-        throws(() => ccs.approve(id, 'alice'), /发起/);
-        const a = ccs.approve(id, 'bob');
+        throws(() => ccs.approve(id, alice), /发起/);
+        const a = ccs.approve(id, bob);
         assertEq(a.status, 'APPROVED'); assertEq(a.reviewed_by, 'bob');
       });
 
@@ -17303,24 +17357,24 @@ app.whenReady().then(async () => {
         const un3 = db.prepare("INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, 'SG3CU', 'SG3c单元', 'reactor', 0)").run(tk3, sg3).lastInsertRowid;
         const ins = db.prepare(`INSERT INTO task_process_metric_values (task_id,task_process_stage_id,task_process_unit_id,field_code,field_name,actual_value) VALUES (?,?,?,?,?,?)`);
         [50, 90, 110].forEach(v => ins.run(tk3, sg3, un3, 'sg3c_temp_02', '测试温度2', v));
-        const d = ccs.createDraft('SG3c 收紧 02', 'alice');
-        ccs.addItem(d.id, { configuration_domain: 'INDUSTRIAL_LIMIT', target_key: 'sg3c_temp_02', after: { param_code: 'sg3c_temp_02', param_name: '测试温度2', min_value: 0, max_value: 100, unit: '℃' } }, 'alice');
+        const d = ccs.createDraft('SG3c 收紧 02', alice);
+        ccs.addItem(d.id, { configuration_domain: 'INDUSTRIAL_LIMIT', target_key: 'sg3c_temp_02', after: { param_code: 'sg3c_temp_02', param_name: '测试温度2', min_value: 0, max_value: 100, unit: '℃' } }, alice);
         const imp = ccs.previewImpact(d.id);
         assertEq(imp.summary.flipped_batches, 1, '110 应由合规翻转为越界（1 条）');
-        ccs.cancel(d.id, 'alice'); // 本用例只验影响面计数；撤回释放对 sg3c_temp_02 的持有，避免与 SG3c-6（复用同目标）撞未终结冲突
+        ccs.cancel(d.id, alice); // 本用例只验影响面计数；撤回释放对 sg3c_temp_02 的持有，避免与 SG3c-6（复用同目标）撞未终结冲突
       });
 
       await t('SG3c-4 影响面：字段分级松绑标记 security_sensitive', () => {
         db.prepare(`INSERT OR REPLACE INTO field_classification (field_code,field_category,classification,restore_whitelist,external_send_allowed,notes) VALUES ('sg3c_cls_01','process_metric','C',0,0,NULL)`).run();
-        const d = ccs.createDraft('SG3c 分级松绑', 'alice');
-        ccs.addItem(d.id, { configuration_domain: 'FIELD_CLASSIFICATION', target_key: 'sg3c_cls_01', after: { field_code: 'sg3c_cls_01', classification: 'C', external_send_allowed: 1, restore_whitelist: 0 } }, 'alice');
+        const d = ccs.createDraft('SG3c 分级松绑', alice);
+        ccs.addItem(d.id, { configuration_domain: 'FIELD_CLASSIFICATION', target_key: 'sg3c_cls_01', after: { field_code: 'sg3c_cls_01', classification: 'C', external_send_allowed: 1, restore_whitelist: 0 } }, alice);
         const imp = ccs.previewImpact(d.id);
         assert(imp.summary.security_sensitive === true, '开启外发白名单必须标记安全敏感');
       });
 
       await t('SG3c-5 原子生效：写回真相表 + 版本 MAX+1 + 状态 APPLIED', () => {
         const id = global.__sg3c_d1;
-        const applied = ccs.apply(id, 'carol');
+        const applied = ccs.apply(id, carol);
         assertEq(applied.status, 'APPLIED'); assertNotNull(applied.configuration_version, '应分配配置版本');
         const row = db.prepare(`SELECT min_value,max_value FROM industrial_limits WHERE param_code='sg3c_temp_01'`).get();
         assertEq(row.max_value, 100, '真相表已按 after 写回');
@@ -17328,34 +17382,33 @@ app.whenReady().then(async () => {
       });
 
       await t('SG3c-6 基线漂移：复核后真相被他人改动 → apply 整包回滚、状态停 APPROVED', () => {
-        const d = ccs.createDraft('SG3c 漂移', 'alice');
-        ccs.addItem(d.id, { configuration_domain: 'INDUSTRIAL_LIMIT', target_key: 'sg3c_temp_02', after: { param_code: 'sg3c_temp_02', param_name: '测试温度2', min_value: 0, max_value: 80, unit: '℃' } }, 'alice');
-        ccs.previewImpact(d.id); ccs.submitForReview(d.id, 'alice'); ccs.approve(d.id, 'bob');
+        const d = ccs.createDraft('SG3c 漂移', alice);
+        ccs.addItem(d.id, { configuration_domain: 'INDUSTRIAL_LIMIT', target_key: 'sg3c_temp_02', after: { param_code: 'sg3c_temp_02', param_name: '测试温度2', min_value: 0, max_value: 80, unit: '℃' } }, alice);
+        ccs.previewImpact(d.id); ccs.submitForReview(d.id, alice); authorizeFlow(d.id); ccs.approve(d.id, bob);
         db.prepare(`UPDATE industrial_limits SET max_value=999 WHERE param_code='sg3c_temp_02'`).run();
-        throws(() => ccs.apply(d.id, 'bob'), /漂移/);
+        throws(() => ccs.apply(d.id, carol), /漂移/);
         assertEq(ccs.getDetail(d.id).status, 'APPROVED', '漂移回滚后状态停在 APPROVED');
         assertEq(db.prepare(`SELECT max_value FROM industrial_limits WHERE param_code='sg3c_temp_02'`).get().max_value, 999, '真相表未被半包写回污染');
       });
 
-      await t('SG3c-7 账套/规则单人流程：不强制双人，发起人可自审', () => {
-        const d = ccs.createDraft('SG3c 账套改价', 'alice');
-        ccs.addItem(d.id, { configuration_domain: 'ECONOMIC_PRICE_BOOK', target_key: 'sg3c_price_01', after: { field_code: 'sg3c_price_01', value: 3.5, currency: 'CNY' } }, 'alice');
+      await t('SG3c-7 账套同属高风险域：强制四眼，发起人自审阻断', () => {
+        const d = ccs.createDraft('SG3c 账套改价', alice);
+        ccs.addItem(d.id, { configuration_domain: 'ECONOMIC_PRICE_BOOK', target_key: 'sg3c_price_01', after: { field_code: 'sg3c_price_01', value: 3.5, currency: 'CNY' } }, alice);
         ccs.previewImpact(d.id);
-        const s = ccs.submitForReview(d.id, 'alice');
-        assertEq(s.requires_four_eyes, 0, '纯账套集不强制双人');
-        ccs.approve(d.id, 'alice'); // 发起人自审：非四眼域允许
-        const a = ccs.apply(d.id, 'alice');
+        const s = ccs.submitForReview(d.id, alice); authorizeFlow(d.id);
+        assertEq(s.requires_four_eyes, 1, '经济账套同样强制双人');
+        throws(() => ccs.approve(d.id, alice), /发起/);
+        ccs.approve(d.id, bob);
+        const a = ccs.apply(d.id, carol);
         assertEq(a.status, 'APPLIED');
         assertEq(db.prepare(`SELECT value FROM field_economics WHERE field_code='sg3c_price_01'`).get().value, 3.5, '账套价格已写回');
       });
 
-      await t('SG3c-8 退化登记防审计黑洞：auto-applied 变更集有版本与前后快照', () => {
+      await t('SG3c-8 高风险 auto-applied 旁路稳定阻断', () => {
         const before = ccs.currentConfigVersion();
-        const id = ccs.registerAutoApplied('INDUSTRIAL_LIMIT', 'sg3c_auto_01', null, { param_code: 'sg3c_auto_01', min_value: 1, max_value: 2 }, 'alice');
-        const detail = ccs.getDetail(id);
-        assertEq(detail.status, 'APPLIED'); assert(detail.configuration_version > before, '退化登记必须分配递增版本');
-        assertEq(detail.requires_four_eyes, 1, '极值域退化登记标记双人属性');
-        assertEq(detail.items.length, 1, '退化登记含单条前后快照明细');
+        throws(() => ccs.registerAutoApplied('INDUSTRIAL_LIMIT', 'sg3c_auto_01', null,
+          { param_code: 'sg3c_auto_01', min_value: 1, max_value: 2 }, 'alice'), /禁止绕过/);
+        assertEq(ccs.currentConfigVersion(), before, '阻断不得制造伪 APPLIED 版本');
       });
 
       if (runManifest) {

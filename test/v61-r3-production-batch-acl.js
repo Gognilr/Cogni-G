@@ -50,6 +50,7 @@ app.whenReady().then(() => {
     const admin = { id: adminId, username: 'r3-admin', display_name: 'R3 管理员', role: 'admin' };
     const operatorA = { id: operatorAId, username: 'r3-op-a', display_name: 'R3 操作员 A', role: 'operator' };
     const operatorB = { id: operatorBId, username: 'r3-op-b', display_name: 'R3 操作员 B', role: 'operator' };
+    const { governanceService } = require(path.join(root, 'dist', 'services', 'governance-service'));
 
     assert.strictEqual(guard.assertEntityAccess(operatorA, 'production_batch', 'r3-batch-a', 'read').reason, 'scope');
     assert.throws(
@@ -57,7 +58,11 @@ app.whenReady().then(() => {
       error => error && error.errorCode === 'ENTITY_ACCESS_DENIED',
       'TC61-BACL-001/002: operator must not read another process scope',
     );
-    assert.strictEqual(guard.assertEntityAccess(admin, 'production_batch', 'r3-batch-b', 'export').reason, 'admin');
+    governanceService.grantAccess(
+      { userId: adminId, name: 'R3 管理员', role: 'admin' }, adminId, 'AUDITOR',
+      { action: 'EXPORT', resource_type: 'PRODUCTION_BATCH', resource_id: 'r3-batch-b', scope: {} },
+    );
+    assert.strictEqual(guard.assertEntityAccess(admin, 'production_batch', 'r3-batch-b', 'export').reason, 'governance');
 
     const visible = productionBatchAccessService.list(operatorA);
     assert.deepStrictEqual(visible.map(row => row.id), ['r3-batch-a']);

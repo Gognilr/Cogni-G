@@ -2253,6 +2253,36 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
     statements: [],
     run: migrateV69BatchLifecycle,
   },
+  {
+    version: 70,
+    label: 'V6.2 G2：工业字段语义 v1（不可变 semantic_id、量类/基准/角色/映射状态）与追加式语义修订表',
+    statements: [],
+    run: migrateV70IndustrialSemantics,
+  },
+  {
+    version: 71,
+    label: 'V6.2 G3：版本与哈希契约（工件版本登记、依赖 DAG 与失效传播审计）',
+    statements: [],
+    run: migrateV71ArtifactVersionContract,
+  },
+  {
+    version: 72,
+    label: 'V6.2 G4：资源级 ACL、职责分离与服务端证据推导标记',
+    statements: [],
+    run: migrateV72Governance,
+  },
+  {
+    version: 73,
+    label: 'V6.2 I2：正式物料/能量衡算 v2 契约、运行分类与版本证据',
+    statements: [],
+    run: migrateV73ReconciliationV2,
+  },
+  {
+    version: 74,
+    label: 'V6.2 C1：权威生产证据快照 v2、不可变替代链与工件锚',
+    statements: [],
+    run: migrateV74ProductionEvidenceSnapshotV2,
+  },
 ];
 
 function requireExactColumns(
@@ -4365,6 +4395,1167 @@ function verifyV69BatchLifecycle(db: Database.Database): void {
         OR (superseded_by_batch_id = id)`).get() as { n: number };
   if (bad.n > 0) throw new MigrationError(`${context} 存在 ${bad.n} 行批次生命周期字段自相矛盾`);
 }
+
+/**
+ * v70：V6.2 G2 工业字段语义 v1。
+ *
+ * 设计要点：
+ *   ① `semantic_id` 是**一次性分配、永不重算**的身份。刻意不由 `field_code` 派生——
+ *      派生身份会在 field_code 重命名或加命名空间前缀时一起变，那就不是不可变身份了。
+ *      存量行用 `randomblob(16)` 一次性分配，重迁时因已有值而不覆盖（幂等）。
+ *   ② 兼容映射只做**无损**回填：`variable_role` → `decision_role` 按已存在的枚举逐值对应，
+ *      `phase_hint` → `phase` 同理。不猜 `quantity_kind`/`canonical_unit`——猜错会让不该
+ *      进衡算的字段进衡算，比留 UNKNOWN 危险得多，故一律留 UNKNOWN 由人显式声明。
+ *   ③ `lag_minutes`（P0-D3 化验标签时滞）**不**自动回填到 `expected_lag_min/max_s`：
+ *      前者是标签相对工艺数据的配对偏移，后者是物料停留时滞区间，语义不同。
+ *   ④ `field_semantic_revisions` 是追加式历史；无 UPDATE/DELETE 路径由服务层保证。
+ */
+function migrateV70IndustrialSemantics(db: Database.Database): void {
+  const cols = new Set(
+    (db.prepare('PRAGMA table_info(field_dictionary)').all() as Array<{ name: string }>).map(c => c.name)
+  );
+  const addCol = (name: string, ddl: string): void => {
+    if (!cols.has(name)) db.exec(`ALTER TABLE field_dictionary ADD COLUMN ${ddl}`);
+  };
+  addCol('semantic_id', 'semantic_id TEXT');
+  addCol('quantity_kind', "quantity_kind TEXT NOT NULL DEFAULT 'UNKNOWN'");
+  addCol('canonical_unit', 'canonical_unit TEXT');
+  addCol('value_semantics', "value_semantics TEXT NOT NULL DEFAULT 'INSTANT'");
+  addCol('instrument_role', "instrument_role TEXT NOT NULL DEFAULT 'NONE'");
+  addCol('decision_role', "decision_role TEXT NOT NULL DEFAULT 'UNKNOWN'");
+  addCol('medium', 'medium TEXT');
+  addCol('phase', "phase TEXT NOT NULL DEFAULT 'UNKNOWN'");
+  addCol('basis_mass_or_molar', 'basis_mass_or_molar TEXT');
+  addCol('basis_dry_or_wet', 'basis_dry_or_wet TEXT');
+  addCol('basis_actual_or_standard', 'basis_actual_or_standard TEXT');
+  addCol('basis_ref_temperature_c', 'basis_ref_temperature_c REAL');
+  addCol('basis_ref_pressure_kpa', 'basis_ref_pressure_kpa REAL');
+  addCol('sampling_period_s', 'sampling_period_s INTEGER');
+  addCol('expected_lag_min_s', 'expected_lag_min_s INTEGER');
+  addCol('expected_lag_max_s', 'expected_lag_max_s INTEGER');
+  addCol('control_relation', "control_relation TEXT NOT NULL DEFAULT 'NONE'");
+  addCol('mapping_status', "mapping_status TEXT NOT NULL DEFAULT 'DRAFT'");
+  addCol('mapping_confidence', 'mapping_confidence REAL NOT NULL DEFAULT 0');
+  addCol('semantic_revision', 'semantic_revision INTEGER NOT NULL DEFAULT 1');
+  addCol('source_profile_id', 'source_profile_id TEXT');
+  addCol('source_tag', 'source_tag TEXT');
+  addCol('asset_id', 'asset_id TEXT');
+
+  // ① 一次性分配不可变身份（已有值的行不动，保证重迁幂等）
+  db.exec("UPDATE field_dictionary SET semantic_id = lower(hex(randomblob(16))) WHERE semantic_id IS NULL");
+
+  // ①-b 身份分配与不可变性由**触发器**保证，不靠调用点自觉。
+  //     field_dictionary 现有四条写入路径（graph-repository.upsertField、database.ts 种子、
+  //     collab-pack-service、industry-pack-service），逐个去改既侵入又必然漏掉未来新增的路径；
+  //     而"不可变身份"一旦漏一次就不再是身份。故下沉到数据库层。
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS trg_field_dict_assign_semantic_id
+    AFTER INSERT ON field_dictionary
+    WHEN NEW.semantic_id IS NULL
+    BEGIN
+      UPDATE field_dictionary SET semantic_id = lower(hex(randomblob(16)))
+        WHERE field_code = NEW.field_code;
+    END
+  `);
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS trg_field_dict_semantic_id_immutable
+    BEFORE UPDATE OF semantic_id ON field_dictionary
+    WHEN OLD.semantic_id IS NOT NULL AND NEW.semantic_id IS NOT OLD.semantic_id
+    BEGIN
+      SELECT RAISE(ABORT, 'semantic_id 不可变：字段语义身份一经分配不得改写');
+    END
+  `);
+
+  // ② 无损兼容回填：仅对已有明确取值的旧列做逐值对应，其余留默认。
+  //    ⚠ 源列必须先探再用。`variable_role` 与 `phase_hint` 都是后期追加列，
+  //    **实测**在 `M4 clean-v1-to-current`（v1 fixture 整链升至 LATEST）的路径上，
+  //    执行到本包时 `phase_hint` 并不存在，直接 UPDATE 会以
+  //    `no such column: phase_hint` 整包回滚——即兼容映射反过来炸掉迁移本身。
+  //    源列不存在时本就无可回填，跳过即可，不得让可选的回填变成必需的依赖。
+  if (cols.has('variable_role')) {
+    db.exec(`UPDATE field_dictionary SET decision_role = variable_role
+               WHERE decision_role = 'UNKNOWN' AND variable_role IN ('MV','CV','QV','DV')`);
+    db.exec(`UPDATE field_dictionary SET decision_role = 'DERIVED'
+               WHERE decision_role = 'UNKNOWN' AND variable_role = 'DERIVED'`);
+  }
+  if (cols.has('phase_hint')) {
+    db.exec(`UPDATE field_dictionary SET phase = 'LIQUID' WHERE phase = 'UNKNOWN' AND lower(phase_hint) = 'liquid'`);
+    db.exec(`UPDATE field_dictionary SET phase = 'GAS'    WHERE phase = 'UNKNOWN' AND lower(phase_hint) IN ('vapor','gas')`);
+  }
+
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_field_dict_semantic_id ON field_dictionary(semantic_id) WHERE semantic_id IS NOT NULL');
+  // 索引只建在本包自己新增的列上。`process_code` 同样是后期追加列，把它写进索引
+  // 会让本包在缺该列的历史库上整包回滚（与上面 phase_hint 同型）。按工艺过滤走既有
+  // 的 idx_field_process 即可，不必在此复合。
+  db.exec('CREATE INDEX IF NOT EXISTS idx_field_dict_mapping_status ON field_dictionary(mapping_status)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_field_dict_source_scope ON field_dictionary(source_profile_id, source_tag)');
+
+  // ③ 追加式语义修订历史。semantic_json 存整份 IndustrialFieldSemanticV1，
+  //    semantic_sha256 供 G3 的失效传播按内容哈希定位受影响快照。
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS field_semantic_revisions (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      semantic_id     TEXT NOT NULL,
+      field_code      TEXT NOT NULL,
+      revision        INTEGER NOT NULL CHECK(revision>=1),
+      semantic_json   TEXT NOT NULL CHECK(json_valid(semantic_json) AND json_type(semantic_json)='object'),
+      semantic_sha256 TEXT NOT NULL CHECK(length(semantic_sha256)=64),
+      change_reason   TEXT NOT NULL,
+      changed_by      TEXT NOT NULL,
+      changed_at      TEXT NOT NULL,
+      UNIQUE(semantic_id, revision),
+      FOREIGN KEY (field_code) REFERENCES field_dictionary(field_code)
+    )
+  `);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_field_semantic_revisions_field ON field_semantic_revisions(field_code, revision DESC)');
+
+  verifyV70IndustrialSemantics(db);
+}
+
+function verifyV70IndustrialSemantics(db: Database.Database): void {
+  const context = '[v70]';
+  const cols = new Set(
+    (db.prepare('PRAGMA table_info(field_dictionary)').all() as Array<{ name: string }>).map(c => c.name)
+  );
+  for (const c of [
+    'semantic_id', 'quantity_kind', 'canonical_unit', 'value_semantics', 'instrument_role', 'decision_role',
+    'medium', 'phase', 'basis_mass_or_molar', 'basis_dry_or_wet', 'basis_actual_or_standard',
+    'basis_ref_temperature_c', 'basis_ref_pressure_kpa', 'sampling_period_s', 'expected_lag_min_s',
+    'expected_lag_max_s', 'control_relation', 'mapping_status', 'mapping_confidence', 'semantic_revision',
+    'source_profile_id', 'source_tag', 'asset_id',
+  ]) {
+    if (!cols.has(c)) throw new MigrationError(`${context} field_dictionary 缺列 ${c}`);
+  }
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='field_semantic_revisions'").get()) {
+    throw new MigrationError(`${context} 语义修订表缺失`);
+  }
+  for (const trigger of ['trg_field_dict_assign_semantic_id', 'trg_field_dict_semantic_id_immutable']) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?").get(trigger)) {
+      throw new MigrationError(`${context} 身份触发器缺失：${trigger}`);
+    }
+  }
+  // 不变式 1：每个字段都必须有不可变身份，且身份全局唯一。
+  const noIdentity = db.prepare('SELECT COUNT(*) AS n FROM field_dictionary WHERE semantic_id IS NULL').get() as { n: number };
+  if (noIdentity.n > 0) throw new MigrationError(`${context} 存在 ${noIdentity.n} 个字段未分配 semantic_id`);
+  const dupIdentity = db.prepare(`SELECT COUNT(*) AS n FROM (
+    SELECT semantic_id FROM field_dictionary GROUP BY semantic_id HAVING COUNT(*) > 1)`).get() as { n: number };
+  if (dupIdentity.n > 0) throw new MigrationError(`${context} 存在 ${dupIdentity.n} 个重复 semantic_id`);
+  // 不变式 2：枚举列不得出现规范外取值（回填错误会在此 loud 失败，不静默带病运行）。
+  const badEnum = db.prepare(`SELECT COUNT(*) AS n FROM field_dictionary WHERE
+       quantity_kind NOT IN ('TEMPERATURE','PRESSURE','MASS_FLOW','MOLAR_FLOW','VOLUME_FLOW','MASS','VOLUME','LEVEL','COMPOSITION','DENSITY','VISCOSITY','ENERGY','POWER','DURATION','RATIO','COUNT','CURRENCY','DIMENSIONLESS','UNKNOWN')
+    OR value_semantics NOT IN ('INSTANT','RATE','TOTAL','LAB_RESULT','STATE','SETPOINT')
+    OR instrument_role NOT IN ('PV','SP','OP','MODE','NONE')
+    OR decision_role   NOT IN ('MV','CV','QV','DV','STATE','DERIVED','UNKNOWN')
+    OR phase           NOT IN ('GAS','LIQUID','SOLID','MULTIPHASE','UNKNOWN')
+    OR mapping_status  NOT IN ('DRAFT','APPROVED','AMBIGUOUS','REVOKED')
+    OR control_relation NOT IN ('CASCADE_PRIMARY','CASCADE_SECONDARY','RATIO','FEEDFORWARD','SPLIT_RANGE','OVERRIDE','NONE')`).get() as { n: number };
+  if (badEnum.n > 0) throw new MigrationError(`${context} 存在 ${badEnum.n} 行语义枚举取值越界`);
+  // 不变式 3：声明为标准状态却缺参比温压 → 该字段进衡算必然算错，迁移期就拦。
+  const badStandard = db.prepare(`SELECT COUNT(*) AS n FROM field_dictionary
+     WHERE basis_actual_or_standard = 'STANDARD'
+       AND (basis_ref_temperature_c IS NULL OR basis_ref_pressure_kpa IS NULL)`).get() as { n: number };
+  if (badStandard.n > 0) throw new MigrationError(`${context} 存在 ${badStandard.n} 行声明标准状态但缺参比温压`);
+  // 不变式 4：置信度必须是 0~1 的有限数。
+  const badConfidence = db.prepare(`SELECT COUNT(*) AS n FROM field_dictionary
+     WHERE mapping_confidence < 0 OR mapping_confidence > 1 OR semantic_revision < 1`).get() as { n: number };
+  if (badConfidence.n > 0) throw new MigrationError(`${context} 存在 ${badConfidence.n} 行映射置信度或修订号越界`);
+}
+
+/**
+ * 供 TC62-SEM-027 直接在最小结构库上执行 v70 的测试入口。
+ *
+ * 存在理由：v70 的自足性（不依赖 `variable_role`/`phase_hint`/`process_code` 等可选旧列）
+ * 是本包踩过的真实坑，必须由专项用例直接断言，而不是等主回归的整链演练间接暴露。
+ * 不用于生产路径——生产迁移一律走 `finalizeMigrationBaseline`。
+ */
+export function migrateV70ForTest(db: Database.Database): void {
+  migrateV70IndustrialSemantics(db);
+}
+
+/**
+ * v71 · V6.2 G3 版本与哈希契约。
+ *
+ * 本包**只新建表**，不读任何既有列，因此在任何历史链路上都自足
+ * （v70 的教训：引用后期 ALTER 追加列会让整包在老库上回滚）。
+ * 唯一触碰既有表的是给 `decision_run_manifests` 追加一列外键式引用，
+ * 且在追加前先探表存在与列是否已有。
+ *
+ * 身份约束下沉到 CHECK 与触发器，而不是靠服务层自觉：
+ * `artifact_uid` 由 `kind@scope#sha256` 三段推导，CHECK 直接钉死这个等式，
+ * 于是任何绕过服务层的裸 INSERT 也造不出身份与内容不符的行。
+ */
+function migrateV71ArtifactVersionContract(db: Database.Database): void {
+  const KINDS = "'GRAPH_REVISION','FIELD_SEMANTIC_SET','UNIT_SET','CONSTRAINT_SET','FEATURE_SCHEMA','MECHANISM_SCHEMA','EVIDENCE_SNAPSHOT','COMPILER_MANIFEST','DECISION_RECEIPT'";
+
+  db.exec(`CREATE TABLE IF NOT EXISTS artifact_versions (
+    artifact_uid        TEXT PRIMARY KEY,
+    kind                TEXT NOT NULL,
+    scope_key           TEXT NOT NULL,
+    content_sha256      TEXT NOT NULL,
+    content_json        TEXT,
+    business_ref        TEXT,
+    status              TEXT NOT NULL DEFAULT 'ACTIVE',
+    superseded_by       TEXT,
+    created_by          TEXT NOT NULL,
+    created_at          TEXT NOT NULL,
+    invalidation_id     TEXT,
+    invalidated_at      TEXT,
+    invalidation_reason TEXT,
+    CHECK (kind IN (${KINDS})),
+    CHECK (status IN ('ACTIVE','SUPERSEDED','STALE','REVOKED')),
+    CHECK (length(content_sha256) = 64),
+    CHECK (length(trim(scope_key)) > 0),
+    CHECK (content_json IS NULL OR json_valid(content_json)),
+    CHECK (artifact_uid = kind || '@' || scope_key || '#' || content_sha256)
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_artifact_versions_kind_scope
+    ON artifact_versions(kind, scope_key, status)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_artifact_versions_business_ref
+    ON artifact_versions(business_ref)`);
+
+  // 依赖边只登记"下游钉了哪个上游"。种类层面的合法性（是否为已声明的直接上游）
+  // 由 `artifact-version.ts` 的 DAG 在服务层判定——把九种类的邻接表塞进 CHECK
+  // 会让每次契约演进都要改迁移，得不偿失；库层只保证不自指、不悬挂。
+  db.exec(`CREATE TABLE IF NOT EXISTS artifact_dependency_edges (
+    downstream_uid TEXT NOT NULL,
+    upstream_uid   TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    PRIMARY KEY (downstream_uid, upstream_uid),
+    CHECK (downstream_uid <> upstream_uid),
+    FOREIGN KEY (downstream_uid) REFERENCES artifact_versions(artifact_uid),
+    FOREIGN KEY (upstream_uid)   REFERENCES artifact_versions(artifact_uid)
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_artifact_edges_upstream
+    ON artifact_dependency_edges(upstream_uid)`);
+
+  db.exec(`CREATE TABLE IF NOT EXISTS artifact_invalidations (
+    invalidation_id TEXT PRIMARY KEY,
+    root_uid        TEXT NOT NULL,
+    trigger         TEXT NOT NULL,
+    target_status   TEXT NOT NULL,
+    reason          TEXT NOT NULL,
+    impact_json     TEXT NOT NULL,
+    impact_sha256   TEXT NOT NULL,
+    actor           TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    CHECK (target_status IN ('STALE','REVOKED')),
+    CHECK (json_valid(impact_json)),
+    CHECK (length(impact_sha256) = 64)
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_artifact_invalidations_root
+    ON artifact_invalidations(root_uid, created_at)`);
+
+  // ── 不可变性与状态单调性：三条触发器 ──────────────────────────────────────
+  // 与 G2 的 semantic_id 同一思路：身份与内容的保证不能依赖"所有写入方都记得走服务层"，
+  // 漏一次就不再是保证。可变的只有状态列与失效登记列。
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_artifact_version_immutable
+    BEFORE UPDATE OF artifact_uid, kind, scope_key, content_sha256, content_json, created_by, created_at
+    ON artifact_versions
+    WHEN OLD.artifact_uid IS NOT NEW.artifact_uid
+      OR OLD.kind IS NOT NEW.kind
+      OR OLD.scope_key IS NOT NEW.scope_key
+      OR OLD.content_sha256 IS NOT NEW.content_sha256
+      OR OLD.content_json IS NOT NEW.content_json
+      OR OLD.created_by IS NOT NEW.created_by
+      OR OLD.created_at IS NOT NEW.created_at
+    BEGIN
+      SELECT RAISE(ABORT, '工件版本的身份与内容不可变：改内容必须注册新版本');
+    END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_artifact_version_no_reactivate
+    BEFORE UPDATE OF status ON artifact_versions
+    WHEN NEW.status = 'ACTIVE' AND OLD.status <> 'ACTIVE'
+    BEGIN
+      SELECT RAISE(ABORT, '工件状态不得回到 ACTIVE：失效后重新生效只能表达为注册新版本');
+    END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_artifact_version_revoked_terminal
+    BEFORE UPDATE OF status ON artifact_versions
+    WHEN OLD.status = 'REVOKED' AND NEW.status <> 'REVOKED'
+    BEGIN
+      SELECT RAISE(ABORT, 'REVOKED 是终态：被撤销的工件不得降级为 STALE 或 SUPERSEDED');
+    END`);
+
+  // ── 既有清单接入 DAG ────────────────────────────────────────────────────────
+  // `decision_run_manifests` 是 COMPILER_MANIFEST 的存量形态。补一列指向工件登记，
+  // 让"这次运行钉了哪套定义"可从既有表直达 DAG，而不是再建一张平行清单表。
+  const hasManifests = !!db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_run_manifests'"
+  ).get();
+  if (hasManifests) {
+    const cols = new Set(
+      (db.prepare('PRAGMA table_info(decision_run_manifests)').all() as Array<{ name: string }>).map(c => c.name)
+    );
+    if (!cols.has('compiler_artifact_uid')) {
+      db.exec('ALTER TABLE decision_run_manifests ADD COLUMN compiler_artifact_uid TEXT');
+    }
+  }
+
+  verifyV71ArtifactVersionContract(db);
+}
+
+function verifyV71ArtifactVersionContract(db: Database.Database): void {
+  const context = '[v71]';
+  for (const table of ['artifact_versions', 'artifact_dependency_edges', 'artifact_invalidations']) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) {
+      throw new MigrationError(`${context} 缺表 ${table}`);
+    }
+  }
+  for (const trigger of [
+    'trg_artifact_version_immutable',
+    'trg_artifact_version_no_reactivate',
+    'trg_artifact_version_revoked_terminal',
+  ]) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?").get(trigger)) {
+      throw new MigrationError(`${context} 缺触发器 ${trigger}`);
+    }
+  }
+  // 不变式：身份必须等于 kind@scope#sha256（CHECK 已钉死，这里对存量数据再验一次，
+  // 因为 CHECK 只在写入时生效，从旧备份恢复的库不会被重新校验）。
+  const badUid = db.prepare(`SELECT COUNT(*) AS n FROM artifact_versions
+     WHERE artifact_uid <> kind || '@' || scope_key || '#' || content_sha256`).get() as { n: number };
+  if (badUid.n > 0) throw new MigrationError(`${context} 存在 ${badUid.n} 行工件身份与内容不符`);
+  // 不变式：依赖边不得悬挂——悬挂边会让失效传播漏掉真实下游。
+  const dangling = db.prepare(`SELECT COUNT(*) AS n FROM artifact_dependency_edges e
+     WHERE NOT EXISTS (SELECT 1 FROM artifact_versions v WHERE v.artifact_uid = e.downstream_uid)
+        OR NOT EXISTS (SELECT 1 FROM artifact_versions v WHERE v.artifact_uid = e.upstream_uid)`).get() as { n: number };
+  if (dangling.n > 0) throw new MigrationError(`${context} 存在 ${dangling.n} 条悬挂依赖边`);
+}
+
+/** 供专项直接在最小结构库上验证 v71 自足性的测试入口（同 v70 的理由）。 */
+export function migrateV71ForTest(db: Database.Database): void {
+  migrateV71ArtifactVersionContract(db);
+}
+
+function migrateV72Governance(db: Database.Database): void {
+  const context = '[v72]';
+  const tableExists = (name: string): boolean => Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)
+  );
+  const columns = (name: string): Set<string> => new Set(
+    (db.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>).map(row => row.name)
+  );
+  const addColumn = (table: string, column: string, ddl: string): void => {
+    if (!tableExists(table) || columns(table).has(column)) return;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  };
+
+  db.exec(`CREATE TABLE IF NOT EXISTS governance_acl_grants (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    business_duty TEXT NOT NULL CHECK(business_duty IN (
+      'PROCESS_ENGINEER','ANALYST','MODEL_TRAINER','MODEL_VALIDATOR',
+      'MODEL_ACTIVATOR','SAFETY_REVIEWER','DECISION_APPROVER','AUDITOR'
+    )),
+    action TEXT NOT NULL CHECK(action IN (
+      'READ','CREATE','EDIT','SUBMIT','REVIEW','APPROVE','VALIDATE','ACTIVATE','EXECUTE','EXPORT','DELETE'
+    )),
+    resource_type TEXT NOT NULL CHECK(resource_type IN (
+      'PRODUCTION_BATCH','GRAPH_REVISION','FIELD_SEMANTIC','MECHANISM_ASSERTION','CAUSAL_ASSERTION',
+      'MODEL_VALIDATION','DECISION_CANDIDATE','DECISION','EXPORT','CONFIGURATION_CHANGE_SET'
+    )),
+    resource_id TEXT NOT NULL CHECK(length(trim(resource_id)) > 0),
+    site_code TEXT CHECK(site_code IS NULL OR length(trim(site_code)) > 0),
+    plant_code TEXT CHECK(plant_code IS NULL OR length(trim(plant_code)) > 0),
+    process_code TEXT CHECK(process_code IS NULL OR length(trim(process_code)) > 0),
+    batch_id TEXT CHECK(batch_id IS NULL OR length(trim(batch_id)) > 0),
+    granted_by_user_id INTEGER NOT NULL,
+    granted_at TEXT NOT NULL,
+    revoked_at TEXT,
+    revoke_reason TEXT,
+    CHECK(resource_id <> '*' OR site_code IS NOT NULL OR plant_code IS NOT NULL OR process_code IS NOT NULL OR batch_id IS NOT NULL),
+    FOREIGN KEY(user_id) REFERENCES users(id),
+    FOREIGN KEY(granted_by_user_id) REFERENCES users(id)
+  )`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ux_governance_acl_active
+    ON governance_acl_grants(
+      user_id,business_duty,action,resource_type,resource_id,
+      COALESCE(site_code,''),COALESCE(plant_code,''),COALESCE(process_code,''),COALESCE(batch_id,'')
+    ) WHERE revoked_at IS NULL`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_governance_acl_lookup
+    ON governance_acl_grants(user_id,action,resource_type,resource_id,revoked_at)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_governance_acl_scope
+    ON governance_acl_grants(process_code,batch_id,plant_code,site_code)`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_governance_grant_immutable
+    BEFORE UPDATE OF user_id,business_duty,action,resource_type,resource_id,site_code,plant_code,process_code,batch_id,granted_by_user_id,granted_at
+    ON governance_acl_grants
+    BEGIN SELECT RAISE(ABORT, 'GOV_GRANT_IMMUTABLE'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_governance_conflicting_model_duties
+    BEFORE INSERT ON governance_acl_grants
+    WHEN (
+      NEW.business_duty='MODEL_TRAINER' AND EXISTS (
+        SELECT 1 FROM governance_acl_grants g WHERE g.user_id=NEW.user_id AND g.revoked_at IS NULL
+          AND g.business_duty IN ('MODEL_VALIDATOR','MODEL_ACTIVATOR')
+      )
+    ) OR (
+      NEW.business_duty IN ('MODEL_VALIDATOR','MODEL_ACTIVATOR') AND EXISTS (
+        SELECT 1 FROM governance_acl_grants g WHERE g.user_id=NEW.user_id AND g.revoked_at IS NULL
+          AND g.business_duty='MODEL_TRAINER'
+      )
+    ) BEGIN SELECT RAISE(ABORT, 'GOV_CONFLICTING_MODEL_DUTIES'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_governance_revocation_terminal
+    BEFORE UPDATE OF revoked_at,revoke_reason ON governance_acl_grants
+    WHEN OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL
+      OR NEW.revoke_reason IS NULL OR length(trim(NEW.revoke_reason))=0
+    BEGIN SELECT RAISE(ABORT, 'GOV_REVOCATION_TERMINAL'); END`);
+
+  // 配置域扩展只扩工作流外壳；G4 不创建图谱/机理/因果业务真相表。
+  if (tableExists('configuration_change_items')) {
+    const expected = ['id', 'change_set_id', 'configuration_domain', 'target_key', 'before_json', 'after_json', 'created_at'];
+    const actual = [...columns('configuration_change_items')];
+    if (actual.join('|') !== expected.join('|')) {
+      throw new MigrationError(`${context} configuration_change_items 结构漂移，拒绝重建`);
+    }
+    db.exec('DROP TABLE IF EXISTS configuration_change_items_v72');
+    db.exec(`CREATE TABLE configuration_change_items_v72 (
+      id TEXT PRIMARY KEY,
+      change_set_id TEXT NOT NULL,
+      configuration_domain TEXT NOT NULL CHECK(configuration_domain IN (
+        'RULE','CONSTRAINT_RULE','INDUSTRIAL_LIMIT','FIELD_CLASSIFICATION','ECONOMIC_PRICE_BOOK',
+        'GRAPH_REVISION','FIELD_SEMANTIC','MECHANISM_ASSERTION','CAUSAL_ASSERTION','MODEL_QUALIFICATION'
+      )),
+      target_key TEXT NOT NULL,
+      before_json TEXT,
+      after_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY(change_set_id) REFERENCES configuration_change_sets(id)
+    )`);
+    db.exec(`INSERT INTO configuration_change_items_v72
+      (id,change_set_id,configuration_domain,target_key,before_json,after_json,created_at)
+      SELECT id,change_set_id,configuration_domain,target_key,before_json,after_json,created_at
+      FROM configuration_change_items`);
+    db.exec('DROP TABLE configuration_change_items');
+    db.exec('ALTER TABLE configuration_change_items_v72 RENAME TO configuration_change_items');
+    db.exec('CREATE INDEX idx_config_change_items_set ON configuration_change_items(change_set_id)');
+  }
+
+  addColumn('configuration_change_sets', 'site_code', 'site_code TEXT');
+  addColumn('configuration_change_sets', 'plant_code', 'plant_code TEXT');
+  addColumn('configuration_change_sets', 'process_code', 'process_code TEXT');
+  addColumn('configuration_change_sets', 'batch_id', 'batch_id TEXT');
+  addColumn('model_qualifications', 'assessed_by_user_id', 'assessed_by_user_id INTEGER');
+  addColumn('model_validation_runs', 'executed_by_user_id', 'executed_by_user_id INTEGER');
+  addColumn('production_evidence_snapshots', 'derivation_source',
+    "derivation_source TEXT NOT NULL DEFAULT 'UNVERIFIED_LEGACY_INPUT'");
+  addColumn('production_evidence_snapshots', 'derived_model_registry_id', 'derived_model_registry_id INTEGER');
+
+  if (tableExists('configuration_change_sets')) {
+    db.exec(`CREATE TRIGGER IF NOT EXISTS trg_config_changeset_no_self_review
+      BEFORE UPDATE OF reviewed_by_user_id ON configuration_change_sets
+      WHEN NEW.requires_four_eyes=1 AND NEW.requested_by_user_id IS NOT NULL
+       AND NEW.reviewed_by_user_id=NEW.requested_by_user_id
+      BEGIN SELECT RAISE(ABORT, 'GOV_AUTHOR_REVIEWER_SEPARATION'); END`);
+  }
+  const registryCols = tableExists('ml_model_registry') ? columns('ml_model_registry') : new Set<string>();
+  const runCols = tableExists('model_training_runs') ? columns('model_training_runs') : new Set<string>();
+  if (registryCols.has('training_run_evidence_id') && registryCols.has('validated_by_user_id')
+    && registryCols.has('activated_by_user_id') && runCols.has('created_by_user_id')) {
+    db.exec(`CREATE TRIGGER IF NOT EXISTS trg_model_trainer_not_validator
+      BEFORE UPDATE OF validated_by_user_id ON ml_model_registry
+      WHEN NEW.validated_by_user_id IS NOT NULL AND NEW.validated_by_user_id=(
+        SELECT created_by_user_id FROM model_training_runs WHERE id=NEW.training_run_evidence_id
+      ) BEGIN SELECT RAISE(ABORT, 'GOV_TRAINER_VALIDATOR_SEPARATION'); END`);
+    db.exec(`CREATE TRIGGER IF NOT EXISTS trg_model_trainer_not_activator
+      BEFORE UPDATE OF activated_by_user_id ON ml_model_registry
+      WHEN NEW.activated_by_user_id IS NOT NULL AND NEW.activated_by_user_id=(
+        SELECT created_by_user_id FROM model_training_runs WHERE id=NEW.training_run_evidence_id
+      ) BEGIN SELECT RAISE(ABORT, 'GOV_TRAINER_ACTIVATOR_SEPARATION'); END`);
+  }
+
+  requireExactColumns(db, context, 'governance_acl_grants', [
+    'id', 'user_id', 'business_duty', 'action', 'resource_type', 'resource_id',
+    'site_code', 'plant_code', 'process_code', 'batch_id', 'granted_by_user_id',
+    'granted_at', 'revoked_at', 'revoke_reason',
+  ]);
+  requireForeignKeys(db, context, 'governance_acl_grants', [
+    { parent: 'users', from: 'user_id' }, { parent: 'users', from: 'granted_by_user_id' },
+  ]);
+  const governanceSql = String((db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'"
+  ).get() as { sql?: string } | undefined)?.sql || '');
+  for (const token of ['MODEL_TRAINER', 'GRAPH_REVISION', "resource_id <> '*'", 'length(trim(resource_id)) > 0']) {
+    if (!governanceSql.includes(token)) throw new MigrationError(`${context} governance_acl_grants 缺少约束 ${token}`);
+  }
+  for (const index of ['ux_governance_acl_active', 'idx_governance_acl_lookup', 'idx_governance_acl_scope']) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?").get(index)) {
+      throw new MigrationError(`${context} 缺索引 ${index}`);
+    }
+  }
+  for (const trigger of [
+    'trg_governance_grant_immutable', 'trg_governance_conflicting_model_duties',
+    'trg_governance_revocation_terminal',
+  ]) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?").get(trigger)) {
+      throw new MigrationError(`${context} 缺触发器 ${trigger}`);
+    }
+  }
+}
+
+function migrateV73ReconciliationV2(db: Database.Database): void {
+  const context = '[v73]';
+  const tableExists = (name: string): boolean => Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)
+  );
+  const columns = (name: string): Set<string> => new Set(
+    (db.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>).map(row => row.name)
+  );
+  const addColumn = (table: string, column: string, ddl: string): void => {
+    if (!columns(table).has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  };
+
+  for (const table of ['reconciliation_models', 'reconciliation_runs', 'field_type_dimensions', 'unit_conversions', 'governance_acl_grants']) {
+    if (!tableExists(table)) throw new MigrationError(`${context} 缺少前置表 ${table}`);
+  }
+
+  const governanceSql = String((db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'"
+  ).get() as { sql?: string } | undefined)?.sql || '');
+  if (!governanceSql.includes('RECONCILIATION_MODEL')) {
+    db.exec(`
+      DROP TRIGGER IF EXISTS trg_governance_grant_immutable;
+      DROP TRIGGER IF EXISTS trg_governance_conflicting_model_duties;
+      DROP TRIGGER IF EXISTS trg_governance_revocation_terminal;
+      DROP INDEX IF EXISTS ux_governance_acl_active;
+      DROP INDEX IF EXISTS idx_governance_acl_lookup;
+      DROP INDEX IF EXISTS idx_governance_acl_scope;
+      DROP TABLE IF EXISTS governance_acl_grants_v72;
+      ALTER TABLE governance_acl_grants RENAME TO governance_acl_grants_v72;
+      CREATE TABLE governance_acl_grants (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        business_duty TEXT NOT NULL CHECK(business_duty IN (
+          'PROCESS_ENGINEER','ANALYST','MODEL_TRAINER','MODEL_VALIDATOR',
+          'MODEL_ACTIVATOR','SAFETY_REVIEWER','DECISION_APPROVER','AUDITOR'
+        )),
+        action TEXT NOT NULL CHECK(action IN (
+          'READ','CREATE','EDIT','SUBMIT','REVIEW','APPROVE','VALIDATE','ACTIVATE','EXECUTE','EXPORT','DELETE'
+        )),
+        resource_type TEXT NOT NULL CHECK(resource_type IN (
+          'PRODUCTION_BATCH','GRAPH_REVISION','FIELD_SEMANTIC','MECHANISM_ASSERTION','CAUSAL_ASSERTION',
+          'MODEL_VALIDATION','RECONCILIATION_MODEL','DECISION_CANDIDATE','DECISION','EXPORT','CONFIGURATION_CHANGE_SET'
+        )),
+        resource_id TEXT NOT NULL CHECK(length(trim(resource_id)) > 0),
+        site_code TEXT CHECK(site_code IS NULL OR length(trim(site_code)) > 0),
+        plant_code TEXT CHECK(plant_code IS NULL OR length(trim(plant_code)) > 0),
+        process_code TEXT CHECK(process_code IS NULL OR length(trim(process_code)) > 0),
+        batch_id TEXT CHECK(batch_id IS NULL OR length(trim(batch_id)) > 0),
+        granted_by_user_id INTEGER NOT NULL,
+        granted_at TEXT NOT NULL,
+        revoked_at TEXT,
+        revoke_reason TEXT,
+        CHECK(resource_id <> '*' OR site_code IS NOT NULL OR plant_code IS NOT NULL OR process_code IS NOT NULL OR batch_id IS NOT NULL),
+        FOREIGN KEY(user_id) REFERENCES users(id),
+        FOREIGN KEY(granted_by_user_id) REFERENCES users(id)
+      );
+      INSERT INTO governance_acl_grants
+        (id,user_id,business_duty,action,resource_type,resource_id,site_code,plant_code,process_code,batch_id,
+         granted_by_user_id,granted_at,revoked_at,revoke_reason)
+        SELECT id,user_id,business_duty,action,resource_type,resource_id,site_code,plant_code,process_code,batch_id,
+          granted_by_user_id,granted_at,revoked_at,revoke_reason
+        FROM governance_acl_grants_v72;
+      DROP TABLE governance_acl_grants_v72;
+      CREATE UNIQUE INDEX ux_governance_acl_active
+        ON governance_acl_grants(
+          user_id,business_duty,action,resource_type,resource_id,
+          COALESCE(site_code,''),COALESCE(plant_code,''),COALESCE(process_code,''),COALESCE(batch_id,'')
+        ) WHERE revoked_at IS NULL;
+      CREATE INDEX idx_governance_acl_lookup
+        ON governance_acl_grants(user_id,action,resource_type,resource_id,revoked_at);
+      CREATE INDEX idx_governance_acl_scope
+        ON governance_acl_grants(process_code,batch_id,plant_code,site_code);
+      CREATE TRIGGER trg_governance_grant_immutable
+        BEFORE UPDATE OF user_id,business_duty,action,resource_type,resource_id,site_code,plant_code,process_code,batch_id,granted_by_user_id,granted_at
+        ON governance_acl_grants
+        BEGIN SELECT RAISE(ABORT, 'GOV_GRANT_IMMUTABLE'); END;
+      CREATE TRIGGER trg_governance_conflicting_model_duties
+        BEFORE INSERT ON governance_acl_grants
+        WHEN (
+          NEW.business_duty='MODEL_TRAINER' AND EXISTS (
+            SELECT 1 FROM governance_acl_grants g WHERE g.user_id=NEW.user_id AND g.revoked_at IS NULL
+              AND g.business_duty IN ('MODEL_VALIDATOR','MODEL_ACTIVATOR')
+          )
+        ) OR (
+          NEW.business_duty IN ('MODEL_VALIDATOR','MODEL_ACTIVATOR') AND EXISTS (
+            SELECT 1 FROM governance_acl_grants g WHERE g.user_id=NEW.user_id AND g.revoked_at IS NULL
+              AND g.business_duty='MODEL_TRAINER'
+          )
+        ) BEGIN SELECT RAISE(ABORT, 'GOV_CONFLICTING_MODEL_DUTIES'); END;
+      CREATE TRIGGER trg_governance_revocation_terminal
+        BEFORE UPDATE OF revoked_at,revoke_reason ON governance_acl_grants
+        WHEN OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL
+          OR NEW.revoke_reason IS NULL OR length(trim(NEW.revoke_reason))=0
+        BEGIN SELECT RAISE(ABORT, 'GOV_REVOCATION_TERMINAL'); END;
+    `);
+  }
+
+  addColumn('reconciliation_models', 'contract_version',
+    "contract_version INTEGER NOT NULL DEFAULT 1 CHECK(contract_version IN (1,2))");
+  addColumn('reconciliation_models', 'balance_kind',
+    "balance_kind TEXT NOT NULL DEFAULT 'MATERIAL' CHECK(balance_kind IN ('MATERIAL','ENERGY'))");
+  addColumn('reconciliation_models', 'system_boundary', 'system_boundary TEXT');
+  addColumn('reconciliation_models', 'definition_v2_json', 'definition_v2_json TEXT');
+  addColumn('reconciliation_models', 'applicable_modes_json', 'applicable_modes_json TEXT');
+  addColumn('reconciliation_models', 'applicable_cycle_phases_json', 'applicable_cycle_phases_json TEXT');
+  addColumn('reconciliation_models', 'valid_from', 'valid_from TEXT');
+  addColumn('reconciliation_models', 'valid_until', 'valid_until TEXT');
+  addColumn('reconciliation_models', 'definition_sha256', 'definition_sha256 TEXT');
+  addColumn('reconciliation_models', 'requested_by', 'requested_by TEXT');
+  addColumn('reconciliation_models', 'requested_by_user_id', 'requested_by_user_id INTEGER');
+  addColumn('reconciliation_models', 'approved_by_user_id', 'approved_by_user_id INTEGER');
+  addColumn('reconciliation_models', 'approval_note', 'approval_note TEXT');
+  addColumn('reconciliation_models', 'model_series_id', 'model_series_id TEXT');
+  addColumn('reconciliation_models', 'supersedes_model_id', 'supersedes_model_id TEXT');
+  db.exec(`UPDATE reconciliation_models SET model_series_id=id
+    WHERE model_series_id IS NULL OR length(trim(model_series_id))=0`);
+
+  addColumn('reconciliation_runs', 'classification', `classification TEXT CHECK(classification IS NULL OR classification IN (
+    'PASSED','DATA_ISSUE','INSTRUMENT_SUSPECT','PROCESS_IMBALANCE','NOT_OBSERVABLE'))`);
+  addColumn('reconciliation_runs', 'diagnostics_json', 'diagnostics_json TEXT');
+  addColumn('reconciliation_runs', 'evidence_json', 'evidence_json TEXT');
+  addColumn('reconciliation_runs', 'model_version', 'model_version INTEGER');
+  addColumn('reconciliation_runs', 'model_definition_sha256', 'model_definition_sha256 TEXT');
+  addColumn('reconciliation_runs', 'window_start', 'window_start TEXT');
+  addColumn('reconciliation_runs', 'window_end', 'window_end TEXT');
+  addColumn('reconciliation_runs', 'operating_mode', 'operating_mode TEXT');
+  addColumn('reconciliation_runs', 'cycle_phase', 'cycle_phase TEXT');
+
+  // V6.0 的指数表已预留 N（物质的量）的运行时量纲表示，但旧 DDL 没有 n_exp 列。
+  // 只扩既有注册表，不建立平行量纲或单位表。
+  addColumn('field_type_dimensions', 'n_exp', 'n_exp REAL NOT NULL DEFAULT 0');
+  db.prepare(`INSERT OR IGNORE INTO field_type_dimensions
+      (standard_field_type,m_exp,l_exp,t_exp,theta_exp,dimensionless,pack_id,n_exp)
+    VALUES (?,?,?,?,?,?,?,?)`).run('molar_flow', 0, 0, -1, 0, 0, 'v73', 1);
+  db.prepare(`INSERT OR IGNORE INTO field_type_dimensions
+      (standard_field_type,m_exp,l_exp,t_exp,theta_exp,dimensionless,pack_id,n_exp)
+    VALUES (?,?,?,?,?,?,?,?)`).run('volume_flow', 0, 3, -1, 0, 0, 'v73', 0);
+  db.prepare(`INSERT OR IGNORE INTO field_type_dimensions
+      (standard_field_type,m_exp,l_exp,t_exp,theta_exp,dimensionless,pack_id,n_exp)
+    VALUES (?,?,?,?,?,?,?,?)`).run('energy', 1, 2, -2, 0, 0, 'v73', 0);
+  db.prepare(`INSERT OR IGNORE INTO field_type_dimensions
+      (standard_field_type,m_exp,l_exp,t_exp,theta_exp,dimensionless,pack_id,n_exp)
+    VALUES (?,?,?,?,?,?,?,?)`).run('power', 1, 2, -3, 0, 0, 'v73', 0);
+
+  const unit = db.prepare(`INSERT OR IGNORE INTO unit_conversions
+    (from_unit,to_unit,factor,offset,dimension,pack_id) VALUES (?,?,?,?,?,'v73')`);
+  for (const row of [
+    ['mol/h', 'mol/h', 1, 0, 'molar_flow'], ['kmol/h', 'mol/h', 1000, 0, 'molar_flow'],
+    ['m3/h', 'm3/h', 1, 0, 'volume_flow'], ['nm3/h', 'm3/h', 1, 0, 'volume_flow'],
+    ['kg/m3', 'kg/m3', 1, 0, 'density'], ['g/cm3', 'kg/m3', 1000, 0, 'density'],
+    ['g/ml', 'kg/m3', 1000, 0, 'density'],
+    ['fraction', 'fraction', 1, 0, 'ratio'], ['%', 'fraction', 0.01, 0, 'ratio'],
+    ['kj', 'kj', 1, 0, 'energy'], ['mj', 'kj', 1000, 0, 'energy'],
+    ['gj', 'kj', 1_000_000, 0, 'energy'], ['kwh', 'kj', 3600, 0, 'energy'],
+    ['kw', 'kw', 1, 0, 'power'], ['mw', 'kw', 1000, 0, 'power'],
+    ['kj/h', 'kw', 1 / 3600, 0, 'power'],
+  ] as Array<[string, string, number, number, string]>) unit.run(...row);
+
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_reconciliation_models_v2
+    ON reconciliation_models(process_code,contract_version,status,valid_until)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_reconciliation_models_series
+    ON reconciliation_models(model_series_id,version DESC)`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ux_reconciliation_models_series_version
+    ON reconciliation_models(model_series_id,version) WHERE contract_version=2`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ux_reconciliation_models_series_active
+    ON reconciliation_models(model_series_id) WHERE contract_version=2 AND status='active'`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ux_reconciliation_models_series_draft
+    ON reconciliation_models(model_series_id) WHERE contract_version=2 AND status='draft'`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ux_reconciliation_models_supersedes
+    ON reconciliation_models(supersedes_model_id)
+    WHERE contract_version=2 AND supersedes_model_id IS NOT NULL`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_reconciliation_runs_classification
+    ON reconciliation_runs(batch_id,classification,created_at)`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_reconciliation_v2_active_contract
+    BEFORE INSERT ON reconciliation_models
+    WHEN NEW.contract_version=2 AND NEW.status='active' AND (
+      NEW.approved_by IS NULL OR length(trim(NEW.approved_by))=0 OR NEW.approved_at IS NULL
+      OR NEW.requested_by_user_id IS NULL OR NEW.approved_by_user_id IS NULL
+      OR NEW.requested_by_user_id=NEW.approved_by_user_id
+      OR NEW.system_boundary IS NULL OR length(trim(NEW.system_boundary))=0
+      OR NEW.definition_v2_json IS NULL OR NEW.definition_sha256 IS NULL
+      OR length(NEW.definition_sha256)<>64 OR NEW.valid_from IS NULL OR NEW.valid_until IS NULL
+      OR julianday(NEW.valid_from) IS NULL OR julianday(NEW.valid_until) IS NULL
+      OR julianday(NEW.valid_from)>=julianday(NEW.valid_until)
+    ) BEGIN SELECT RAISE(ABORT, 'BAL_V2_APPROVAL_CONTRACT_REQUIRED'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_reconciliation_v2_update_contract
+    BEFORE UPDATE ON reconciliation_models
+    WHEN NEW.contract_version=2 AND NEW.status='active' AND (
+      NEW.approved_by IS NULL OR length(trim(NEW.approved_by))=0 OR NEW.approved_at IS NULL
+      OR NEW.requested_by_user_id IS NULL OR NEW.approved_by_user_id IS NULL
+      OR NEW.requested_by_user_id=NEW.approved_by_user_id
+      OR NEW.system_boundary IS NULL OR length(trim(NEW.system_boundary))=0
+      OR NEW.definition_v2_json IS NULL OR NEW.definition_sha256 IS NULL
+      OR length(NEW.definition_sha256)<>64 OR NEW.valid_from IS NULL OR NEW.valid_until IS NULL
+      OR julianday(NEW.valid_from) IS NULL OR julianday(NEW.valid_until) IS NULL
+      OR julianday(NEW.valid_from)>=julianday(NEW.valid_until)
+    ) BEGIN SELECT RAISE(ABORT, 'BAL_V2_APPROVAL_CONTRACT_REQUIRED'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_reconciliation_v2_version_monotonic
+    BEFORE UPDATE OF definition_sha256,definition_v2_json ON reconciliation_models
+    WHEN OLD.contract_version=2 AND NEW.definition_sha256<>OLD.definition_sha256 AND NEW.version<=OLD.version
+    BEGIN SELECT RAISE(ABORT, 'BAL_V2_VERSION_NOT_INCREMENTED'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_reconciliation_v2_revision_insert
+    BEFORE INSERT ON reconciliation_models
+    WHEN NEW.contract_version=2 AND (
+      NEW.model_series_id IS NULL OR length(trim(NEW.model_series_id))=0
+      OR (NEW.supersedes_model_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM reconciliation_models previous
+        WHERE previous.id=NEW.supersedes_model_id
+          AND previous.contract_version=2
+          AND previous.model_series_id=NEW.model_series_id
+          AND previous.version<NEW.version
+      ))
+    ) BEGIN SELECT RAISE(ABORT, 'BAL_V2_REVISION_CHAIN_INVALID'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_reconciliation_v2_revision_update
+    BEFORE UPDATE OF model_series_id,supersedes_model_id ON reconciliation_models
+    WHEN OLD.contract_version=2 AND (
+      NEW.model_series_id IS NULL OR length(trim(NEW.model_series_id))=0
+      OR NEW.model_series_id<>OLD.model_series_id
+      OR NEW.supersedes_model_id IS NOT OLD.supersedes_model_id
+    ) BEGIN SELECT RAISE(ABORT, 'BAL_V2_REVISION_CHAIN_IMMUTABLE'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_reconciliation_v2_approved_immutable
+    BEFORE UPDATE OF process_code,name,version,input_definition_json,output_definition_json,
+      inventory_definition_json,loss_definition_json,tolerance,contract_version,balance_kind,
+      system_boundary,definition_v2_json,applicable_modes_json,applicable_cycle_phases_json,
+      valid_from,valid_until,definition_sha256,requested_by,requested_by_user_id,
+      model_series_id,supersedes_model_id
+    ON reconciliation_models
+    WHEN OLD.contract_version=2 AND OLD.status IN ('active','inactive')
+    BEGIN SELECT RAISE(ABORT, 'BAL_V2_APPROVED_REVISION_IMMUTABLE'); END`);
+
+  for (const [table, required] of [
+    ['reconciliation_models', ['contract_version','balance_kind','system_boundary','definition_v2_json','valid_from','valid_until','definition_sha256',
+      'requested_by','requested_by_user_id','approved_by_user_id','approval_note','model_series_id','supersedes_model_id']],
+    ['reconciliation_runs', ['classification','diagnostics_json','evidence_json','model_version','model_definition_sha256','window_start','window_end','operating_mode','cycle_phase']],
+  ] as Array<[string, string[]]>) {
+    const actual = columns(table);
+    for (const column of required) if (!actual.has(column)) throw new MigrationError(`${context} ${table} 缺列 ${column}`);
+  }
+}
+
+/**
+ * v74 · V6.2 C1 权威生产证据快照 v2。
+ *
+ * 只扩展既有 `production_evidence_snapshots`；大对象继续冻结在 evidence_json，
+ * 可检索身份/时间窗/四根锚/生命周期提升为列。`graph_snapshot_id` 仅作 nullable
+ * legacy 兼容位：G3 已证明 graph_snapshots 是死表，v2 写入必须保持 NULL。
+ */
+function migrateV74ProductionEvidenceSnapshotV2(db: Database.Database): void {
+  const context = '[v74]';
+  const tableExists = (name: string): boolean => Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)
+  );
+  const columns = (name: string): Set<string> => new Set(
+    (db.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>).map(row => row.name)
+  );
+  const addColumn = (table: string, column: string, ddl: string): void => {
+    if (!columns(table).has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  };
+
+  for (const table of [
+    'production_evidence_snapshots', 'analysis_tasks', 'production_batches',
+    'artifact_versions', 'artifact_dependency_edges', 'decision_run_manifests',
+  ]) {
+    if (!tableExists(table)) throw new MigrationError(`${context} 缺少前置表 ${table}`);
+  }
+
+  addColumn('production_evidence_snapshots', 'snapshot_contract_version',
+    'snapshot_contract_version INTEGER NOT NULL DEFAULT 1 CHECK(snapshot_contract_version IN (1,2))');
+  addColumn('production_evidence_snapshots', 'process_code', 'process_code TEXT');
+  addColumn('production_evidence_snapshots', 'evidence_window_start', 'evidence_window_start TEXT');
+  addColumn('production_evidence_snapshots', 'evidence_window_end', 'evidence_window_end TEXT');
+  addColumn('production_evidence_snapshots', 'evidence_timezone', 'evidence_timezone TEXT');
+  addColumn('production_evidence_snapshots', 'graph_snapshot_id', 'graph_snapshot_id INTEGER');
+  addColumn('production_evidence_snapshots', 'graph_artifact_uid', 'graph_artifact_uid TEXT');
+  addColumn('production_evidence_snapshots', 'graph_sha256', 'graph_sha256 TEXT');
+  addColumn('production_evidence_snapshots', 'semantic_artifact_uid', 'semantic_artifact_uid TEXT');
+  addColumn('production_evidence_snapshots', 'semantic_schema_sha256', 'semantic_schema_sha256 TEXT');
+  addColumn('production_evidence_snapshots', 'unit_artifact_uid', 'unit_artifact_uid TEXT');
+  addColumn('production_evidence_snapshots', 'unit_set_sha256', 'unit_set_sha256 TEXT');
+  addColumn('production_evidence_snapshots', 'constraint_artifact_uid', 'constraint_artifact_uid TEXT');
+  addColumn('production_evidence_snapshots', 'constraint_set_sha256', 'constraint_set_sha256 TEXT');
+  addColumn('production_evidence_snapshots', 'snapshot_sha256', 'snapshot_sha256 TEXT');
+  addColumn('production_evidence_snapshots', 'snapshot_status',
+    "snapshot_status TEXT NOT NULL DEFAULT 'BLOCKED' CHECK(snapshot_status IN ('VALID','STALE','REVOKED','BLOCKED'))");
+  addColumn('production_evidence_snapshots', 'artifact_uid', 'artifact_uid TEXT');
+  addColumn('production_evidence_snapshots', 'supersedes_snapshot_id', 'supersedes_snapshot_id TEXT');
+  addColumn('production_evidence_snapshots', 'superseded_by_snapshot_id', 'superseded_by_snapshot_id TEXT');
+  addColumn('production_evidence_snapshots', 'published_at', 'published_at TEXT');
+  addColumn('production_evidence_snapshots', 'invalidated_at', 'invalidated_at TEXT');
+  addColumn('production_evidence_snapshots', 'invalidation_reason', 'invalidation_reason TEXT');
+
+  addColumn('decision_run_manifests', 'evidence_snapshot_id', 'evidence_snapshot_id TEXT');
+  addColumn('decision_run_manifests', 'evidence_snapshot_artifact_uid', 'evidence_snapshot_artifact_uid TEXT');
+
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ux_production_evidence_v2_hash
+    ON production_evidence_snapshots(process_code,snapshot_sha256)
+    WHERE snapshot_contract_version=2`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ux_production_evidence_v2_artifact
+    ON production_evidence_snapshots(artifact_uid)
+    WHERE artifact_uid IS NOT NULL`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ux_production_evidence_v2_supersedes
+    ON production_evidence_snapshots(supersedes_snapshot_id)
+    WHERE supersedes_snapshot_id IS NOT NULL`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_production_evidence_v2_scope
+    ON production_evidence_snapshots(process_code,batch_id,snapshot_status,published_at)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_decision_manifest_evidence_snapshot
+    ON decision_run_manifests(evidence_snapshot_id)`);
+
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_production_evidence_v2_insert_contract
+    BEFORE INSERT ON production_evidence_snapshots
+    WHEN NEW.snapshot_contract_version=2 AND (
+      NEW.task_id IS NULL OR NEW.batch_id IS NULL OR NEW.process_code IS NULL
+      OR length(trim(NEW.process_code))=0
+      OR NEW.evidence_window_start IS NULL OR NEW.evidence_window_end IS NULL
+      OR NEW.evidence_timezone IS NULL OR length(trim(NEW.evidence_timezone))=0
+      OR julianday(NEW.evidence_window_start) IS NULL OR julianday(NEW.evidence_window_end) IS NULL
+      OR julianday(NEW.evidence_window_start)>=julianday(NEW.evidence_window_end)
+      OR NEW.graph_snapshot_id IS NOT NULL
+      OR NEW.graph_artifact_uid IS NULL OR NEW.semantic_artifact_uid IS NULL
+      OR NEW.unit_artifact_uid IS NULL OR NEW.constraint_artifact_uid IS NULL
+      OR NEW.graph_sha256 IS NULL OR length(NEW.graph_sha256)<>64
+      OR NEW.semantic_schema_sha256 IS NULL OR length(NEW.semantic_schema_sha256)<>64
+      OR NEW.unit_set_sha256 IS NULL OR length(NEW.unit_set_sha256)<>64
+      OR NEW.constraint_set_sha256 IS NULL OR length(NEW.constraint_set_sha256)<>64
+      OR NEW.snapshot_sha256 IS NULL OR length(NEW.snapshot_sha256)<>64
+      OR NEW.artifact_uid IS NULL OR NEW.published_at IS NULL
+      OR NEW.snapshot_status<>'VALID'
+      OR NEW.derivation_source<>'SERVER_DB_FACTS'
+      OR NEW.supersedes_snapshot_id=NEW.id
+      OR (NEW.supersedes_snapshot_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM production_evidence_snapshots predecessor
+        WHERE predecessor.id=NEW.supersedes_snapshot_id
+          AND predecessor.snapshot_contract_version=2
+          AND predecessor.process_code=NEW.process_code AND predecessor.batch_id=NEW.batch_id
+          AND predecessor.superseded_by_snapshot_id IS NULL
+          AND predecessor.snapshot_status<>'REVOKED'
+      ))
+      OR NOT EXISTS (
+        SELECT 1 FROM analysis_tasks task JOIN production_batches batch ON batch.id=NEW.batch_id
+        WHERE task.id=NEW.task_id AND task.production_batch_id=NEW.batch_id
+          AND task.process_code=NEW.process_code AND batch.process_code=NEW.process_code
+          AND lower(batch.status)='confirmed'
+      )
+      OR NOT EXISTS (SELECT 1 FROM artifact_versions v
+        WHERE v.artifact_uid=NEW.graph_artifact_uid AND v.kind='GRAPH_REVISION'
+          AND v.scope_key=NEW.process_code AND v.content_sha256=NEW.graph_sha256 AND v.status='ACTIVE')
+      OR NOT EXISTS (SELECT 1 FROM artifact_versions v
+        WHERE v.artifact_uid=NEW.semantic_artifact_uid AND v.kind='FIELD_SEMANTIC_SET'
+          AND v.scope_key=NEW.process_code AND v.content_sha256=NEW.semantic_schema_sha256 AND v.status='ACTIVE')
+      OR NOT EXISTS (SELECT 1 FROM artifact_versions v
+        WHERE v.artifact_uid=NEW.unit_artifact_uid AND v.kind='UNIT_SET'
+          AND v.content_sha256=NEW.unit_set_sha256 AND v.status='ACTIVE')
+      OR NOT EXISTS (SELECT 1 FROM artifact_versions v
+        WHERE v.artifact_uid=NEW.constraint_artifact_uid AND v.kind='CONSTRAINT_SET'
+          AND v.scope_key=NEW.process_code AND v.content_sha256=NEW.constraint_set_sha256 AND v.status='ACTIVE')
+      OR NOT EXISTS (SELECT 1 FROM artifact_versions v
+        WHERE v.artifact_uid=NEW.artifact_uid AND v.kind='EVIDENCE_SNAPSHOT'
+          AND v.content_sha256=NEW.snapshot_sha256 AND v.status='ACTIVE')
+    ) BEGIN SELECT RAISE(ABORT, 'C1_SNAPSHOT_V2_CONTRACT_REQUIRED'); END`);
+
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_production_evidence_v2_content_immutable
+    BEFORE UPDATE OF id,task_id,recommendation_id,batch_id,evidence_status,data_grade,model_status,
+      ood_status,rule_status,safety_status,economic_status,evidence_json,created_at,derivation_source,
+      derived_model_registry_id,snapshot_contract_version,process_code,evidence_window_start,
+      evidence_window_end,evidence_timezone,graph_snapshot_id,graph_artifact_uid,graph_sha256,
+      semantic_artifact_uid,semantic_schema_sha256,unit_artifact_uid,unit_set_sha256,
+      constraint_artifact_uid,constraint_set_sha256,snapshot_sha256,artifact_uid,published_at,
+      supersedes_snapshot_id
+    ON production_evidence_snapshots
+    WHEN OLD.snapshot_contract_version=2
+    BEGIN SELECT RAISE(ABORT, 'C1_SNAPSHOT_IMMUTABLE'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_production_evidence_v2_delete_immutable
+    BEFORE DELETE ON production_evidence_snapshots
+    WHEN OLD.snapshot_contract_version=2
+    BEGIN SELECT RAISE(ABORT, 'C1_SNAPSHOT_IMMUTABLE'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_production_evidence_v2_status_monotonic
+    BEFORE UPDATE OF snapshot_status ON production_evidence_snapshots
+    WHEN OLD.snapshot_contract_version=2 AND OLD.snapshot_status<>NEW.snapshot_status
+      AND NOT (
+        (OLD.snapshot_status='VALID' AND NEW.snapshot_status IN ('STALE','REVOKED'))
+        OR (OLD.snapshot_status IN ('STALE','BLOCKED') AND NEW.snapshot_status='REVOKED')
+      )
+    BEGIN SELECT RAISE(ABORT, 'C1_SNAPSHOT_STATUS_TRANSITION_INVALID'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_production_evidence_v2_supersede_chain
+    BEFORE UPDATE OF superseded_by_snapshot_id ON production_evidence_snapshots
+    WHEN OLD.snapshot_contract_version=2 AND (
+      OLD.superseded_by_snapshot_id IS NOT NULL OR NEW.superseded_by_snapshot_id IS NULL
+      OR NEW.superseded_by_snapshot_id=OLD.id
+      OR NOT EXISTS (
+        SELECT 1 FROM production_evidence_snapshots successor
+        WHERE successor.id=NEW.superseded_by_snapshot_id
+          AND successor.snapshot_contract_version=2
+          AND successor.supersedes_snapshot_id=OLD.id
+          AND successor.batch_id=OLD.batch_id AND successor.process_code=OLD.process_code
+      )
+    ) BEGIN SELECT RAISE(ABORT, 'C1_SNAPSHOT_SUPERSEDE_CHAIN_INVALID'); END`);
+
+  const required = [
+    'snapshot_contract_version','process_code','evidence_window_start','evidence_window_end','evidence_timezone',
+    'graph_snapshot_id','graph_artifact_uid','graph_sha256','semantic_artifact_uid','semantic_schema_sha256',
+    'unit_artifact_uid','unit_set_sha256','constraint_artifact_uid','constraint_set_sha256','snapshot_sha256',
+    'snapshot_status','artifact_uid','supersedes_snapshot_id','superseded_by_snapshot_id','published_at',
+    'invalidated_at','invalidation_reason',
+  ];
+  const actual = columns('production_evidence_snapshots');
+  for (const column of required) if (!actual.has(column)) throw new MigrationError(`${context} production_evidence_snapshots 缺列 ${column}`);
+}
+
+/** 供 C1 专项验证 fresh / reverse / re-forward。 */
+export function migrateV74ForTest(db: Database.Database): void {
+  migrateV74ProductionEvidenceSnapshotV2(db);
+}
+
+/** 供 I2 专项验证最小结构、自足迁移与反向重迁。 */
+export function migrateV73ForTest(db: Database.Database): void {
+  migrateV73ReconciliationV2(db);
+}
+
+/** 供 G4 专项直接验证最小结构自足性。 */
+export function migrateV72ForTest(db: Database.Database): void {
+  migrateV72Governance(db);
+}
+
+const V73_RESTORE_GOVERNANCE_V72_SQL = `
+  DROP TRIGGER IF EXISTS trg_governance_grant_immutable;
+  DROP TRIGGER IF EXISTS trg_governance_conflicting_model_duties;
+  DROP TRIGGER IF EXISTS trg_governance_revocation_terminal;
+  DROP INDEX IF EXISTS ux_governance_acl_active;
+  DROP INDEX IF EXISTS idx_governance_acl_lookup;
+  DROP INDEX IF EXISTS idx_governance_acl_scope;
+  DROP TABLE IF EXISTS governance_acl_grants_v73;
+  ALTER TABLE governance_acl_grants RENAME TO governance_acl_grants_v73;
+  CREATE TABLE governance_acl_grants (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    business_duty TEXT NOT NULL CHECK(business_duty IN (
+      'PROCESS_ENGINEER','ANALYST','MODEL_TRAINER','MODEL_VALIDATOR',
+      'MODEL_ACTIVATOR','SAFETY_REVIEWER','DECISION_APPROVER','AUDITOR'
+    )),
+    action TEXT NOT NULL CHECK(action IN (
+      'READ','CREATE','EDIT','SUBMIT','REVIEW','APPROVE','VALIDATE','ACTIVATE','EXECUTE','EXPORT','DELETE'
+    )),
+    resource_type TEXT NOT NULL CHECK(resource_type IN (
+      'PRODUCTION_BATCH','GRAPH_REVISION','FIELD_SEMANTIC','MECHANISM_ASSERTION','CAUSAL_ASSERTION',
+      'MODEL_VALIDATION','DECISION_CANDIDATE','DECISION','EXPORT','CONFIGURATION_CHANGE_SET'
+    )),
+    resource_id TEXT NOT NULL CHECK(length(trim(resource_id)) > 0),
+    site_code TEXT CHECK(site_code IS NULL OR length(trim(site_code)) > 0),
+    plant_code TEXT CHECK(plant_code IS NULL OR length(trim(plant_code)) > 0),
+    process_code TEXT CHECK(process_code IS NULL OR length(trim(process_code)) > 0),
+    batch_id TEXT CHECK(batch_id IS NULL OR length(trim(batch_id)) > 0),
+    granted_by_user_id INTEGER NOT NULL,
+    granted_at TEXT NOT NULL,
+    revoked_at TEXT,
+    revoke_reason TEXT,
+    CHECK(resource_id <> '*' OR site_code IS NOT NULL OR plant_code IS NOT NULL OR process_code IS NOT NULL OR batch_id IS NOT NULL),
+    FOREIGN KEY(user_id) REFERENCES users(id),
+    FOREIGN KEY(granted_by_user_id) REFERENCES users(id)
+  );
+  INSERT INTO governance_acl_grants
+    (id,user_id,business_duty,action,resource_type,resource_id,site_code,plant_code,process_code,batch_id,
+     granted_by_user_id,granted_at,revoked_at,revoke_reason)
+    SELECT id,user_id,business_duty,action,resource_type,resource_id,site_code,plant_code,process_code,batch_id,
+      granted_by_user_id,granted_at,revoked_at,revoke_reason
+    FROM governance_acl_grants_v73 WHERE resource_type<>'RECONCILIATION_MODEL';
+  DROP TABLE governance_acl_grants_v73;
+  CREATE UNIQUE INDEX ux_governance_acl_active
+    ON governance_acl_grants(
+      user_id,business_duty,action,resource_type,resource_id,
+      COALESCE(site_code,''),COALESCE(plant_code,''),COALESCE(process_code,''),COALESCE(batch_id,'')
+    ) WHERE revoked_at IS NULL;
+  CREATE INDEX idx_governance_acl_lookup
+    ON governance_acl_grants(user_id,action,resource_type,resource_id,revoked_at);
+  CREATE INDEX idx_governance_acl_scope
+    ON governance_acl_grants(process_code,batch_id,plant_code,site_code);
+  CREATE TRIGGER trg_governance_grant_immutable
+    BEFORE UPDATE OF user_id,business_duty,action,resource_type,resource_id,site_code,plant_code,process_code,batch_id,granted_by_user_id,granted_at
+    ON governance_acl_grants
+    BEGIN SELECT RAISE(ABORT, 'GOV_GRANT_IMMUTABLE'); END;
+  CREATE TRIGGER trg_governance_conflicting_model_duties
+    BEFORE INSERT ON governance_acl_grants
+    WHEN (
+      NEW.business_duty='MODEL_TRAINER' AND EXISTS (
+        SELECT 1 FROM governance_acl_grants g WHERE g.user_id=NEW.user_id AND g.revoked_at IS NULL
+          AND g.business_duty IN ('MODEL_VALIDATOR','MODEL_ACTIVATOR')
+      )
+    ) OR (
+      NEW.business_duty IN ('MODEL_VALIDATOR','MODEL_ACTIVATOR') AND EXISTS (
+        SELECT 1 FROM governance_acl_grants g WHERE g.user_id=NEW.user_id AND g.revoked_at IS NULL
+          AND g.business_duty='MODEL_TRAINER'
+      )
+    ) BEGIN SELECT RAISE(ABORT, 'GOV_CONFLICTING_MODEL_DUTIES'); END;
+  CREATE TRIGGER trg_governance_revocation_terminal
+    BEFORE UPDATE OF revoked_at,revoke_reason ON governance_acl_grants
+    WHEN OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL
+      OR NEW.revoke_reason IS NULL OR length(trim(NEW.revoke_reason))=0
+    BEGIN SELECT RAISE(ABORT, 'GOV_REVOCATION_TERMINAL'); END;
+`;
+
+export const V74_REVERSE_SQL = `
+  DROP TRIGGER IF EXISTS trg_production_evidence_v2_insert_contract;
+  DROP TRIGGER IF EXISTS trg_production_evidence_v2_content_immutable;
+  DROP TRIGGER IF EXISTS trg_production_evidence_v2_delete_immutable;
+  DROP TRIGGER IF EXISTS trg_production_evidence_v2_status_monotonic;
+  DROP TRIGGER IF EXISTS trg_production_evidence_v2_supersede_chain;
+  DROP INDEX IF EXISTS ux_production_evidence_v2_hash;
+  DROP INDEX IF EXISTS ux_production_evidence_v2_artifact;
+  DROP INDEX IF EXISTS ux_production_evidence_v2_supersedes;
+  DROP INDEX IF EXISTS idx_production_evidence_v2_scope;
+  DROP INDEX IF EXISTS idx_decision_manifest_evidence_snapshot;
+  ALTER TABLE decision_run_manifests DROP COLUMN evidence_snapshot_artifact_uid;
+  ALTER TABLE decision_run_manifests DROP COLUMN evidence_snapshot_id;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN invalidation_reason;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN invalidated_at;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN published_at;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN superseded_by_snapshot_id;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN supersedes_snapshot_id;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN artifact_uid;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN snapshot_status;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN snapshot_sha256;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN constraint_set_sha256;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN constraint_artifact_uid;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN unit_set_sha256;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN unit_artifact_uid;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN semantic_schema_sha256;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN semantic_artifact_uid;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN graph_sha256;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN graph_artifact_uid;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN graph_snapshot_id;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN evidence_timezone;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN evidence_window_end;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN evidence_window_start;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN process_code;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN snapshot_contract_version;
+`;
+
+export const V73_REVERSE_SQL = `
+  DROP TRIGGER IF EXISTS trg_reconciliation_v2_active_contract;
+  DROP TRIGGER IF EXISTS trg_reconciliation_v2_update_contract;
+  DROP TRIGGER IF EXISTS trg_reconciliation_v2_version_monotonic;
+  DROP TRIGGER IF EXISTS trg_reconciliation_v2_revision_insert;
+  DROP TRIGGER IF EXISTS trg_reconciliation_v2_revision_update;
+  DROP TRIGGER IF EXISTS trg_reconciliation_v2_approved_immutable;
+  DROP INDEX IF EXISTS idx_reconciliation_models_v2;
+  DROP INDEX IF EXISTS idx_reconciliation_models_series;
+  DROP INDEX IF EXISTS ux_reconciliation_models_series_version;
+  DROP INDEX IF EXISTS ux_reconciliation_models_series_active;
+  DROP INDEX IF EXISTS ux_reconciliation_models_series_draft;
+  DROP INDEX IF EXISTS ux_reconciliation_models_supersedes;
+  DROP INDEX IF EXISTS idx_reconciliation_runs_classification;
+  ${V73_RESTORE_GOVERNANCE_V72_SQL}
+  DELETE FROM unit_conversions WHERE pack_id='v73';
+  DELETE FROM field_type_dimensions WHERE pack_id='v73';
+  ALTER TABLE reconciliation_runs DROP COLUMN classification;
+  ALTER TABLE reconciliation_runs DROP COLUMN diagnostics_json;
+  ALTER TABLE reconciliation_runs DROP COLUMN evidence_json;
+  ALTER TABLE reconciliation_runs DROP COLUMN model_version;
+  ALTER TABLE reconciliation_runs DROP COLUMN model_definition_sha256;
+  ALTER TABLE reconciliation_runs DROP COLUMN window_start;
+  ALTER TABLE reconciliation_runs DROP COLUMN window_end;
+  ALTER TABLE reconciliation_runs DROP COLUMN operating_mode;
+  ALTER TABLE reconciliation_runs DROP COLUMN cycle_phase;
+  ALTER TABLE reconciliation_models DROP COLUMN contract_version;
+  ALTER TABLE reconciliation_models DROP COLUMN balance_kind;
+  ALTER TABLE reconciliation_models DROP COLUMN system_boundary;
+  ALTER TABLE reconciliation_models DROP COLUMN definition_v2_json;
+  ALTER TABLE reconciliation_models DROP COLUMN applicable_modes_json;
+  ALTER TABLE reconciliation_models DROP COLUMN applicable_cycle_phases_json;
+  ALTER TABLE reconciliation_models DROP COLUMN valid_from;
+  ALTER TABLE reconciliation_models DROP COLUMN valid_until;
+  ALTER TABLE reconciliation_models DROP COLUMN definition_sha256;
+  ALTER TABLE reconciliation_models DROP COLUMN requested_by;
+  ALTER TABLE reconciliation_models DROP COLUMN requested_by_user_id;
+  ALTER TABLE reconciliation_models DROP COLUMN approved_by_user_id;
+  ALTER TABLE reconciliation_models DROP COLUMN approval_note;
+  ALTER TABLE reconciliation_models DROP COLUMN supersedes_model_id;
+  ALTER TABLE reconciliation_models DROP COLUMN model_series_id;
+  ALTER TABLE field_type_dimensions DROP COLUMN n_exp;
+`;
+
+export const V72_REVERSE_SQL = `
+  DROP TRIGGER IF EXISTS trg_config_changeset_no_self_review;
+  DROP TRIGGER IF EXISTS trg_model_trainer_not_validator;
+  DROP TRIGGER IF EXISTS trg_model_trainer_not_activator;
+  DROP TRIGGER IF EXISTS trg_governance_grant_immutable;
+  DROP TRIGGER IF EXISTS trg_governance_conflicting_model_duties;
+  DROP TRIGGER IF EXISTS trg_governance_revocation_terminal;
+  DROP INDEX IF EXISTS ux_governance_acl_active;
+  DROP INDEX IF EXISTS idx_governance_acl_lookup;
+  DROP INDEX IF EXISTS idx_governance_acl_scope;
+  DROP TABLE IF EXISTS governance_acl_grants;
+  DROP TABLE IF EXISTS configuration_change_items_v71;
+  CREATE TABLE configuration_change_items_v71 (
+    id TEXT PRIMARY KEY,
+    change_set_id TEXT NOT NULL,
+    configuration_domain TEXT NOT NULL CHECK(configuration_domain IN ('RULE','INDUSTRIAL_LIMIT','FIELD_CLASSIFICATION','ECONOMIC_PRICE_BOOK')),
+    target_key TEXT NOT NULL,
+    before_json TEXT,
+    after_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(change_set_id) REFERENCES configuration_change_sets(id)
+  );
+  INSERT INTO configuration_change_items_v71
+    (id,change_set_id,configuration_domain,target_key,before_json,after_json,created_at)
+    SELECT id,change_set_id,configuration_domain,target_key,before_json,after_json,created_at
+    FROM configuration_change_items;
+  DROP TABLE configuration_change_items;
+  ALTER TABLE configuration_change_items_v71 RENAME TO configuration_change_items;
+  CREATE INDEX idx_config_change_items_set ON configuration_change_items(change_set_id);
+  ALTER TABLE configuration_change_sets DROP COLUMN site_code;
+  ALTER TABLE configuration_change_sets DROP COLUMN plant_code;
+  ALTER TABLE configuration_change_sets DROP COLUMN process_code;
+  ALTER TABLE configuration_change_sets DROP COLUMN batch_id;
+  ALTER TABLE model_qualifications DROP COLUMN assessed_by_user_id;
+  ALTER TABLE model_validation_runs DROP COLUMN executed_by_user_id;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN derivation_source;
+  ALTER TABLE production_evidence_snapshots DROP COLUMN derived_model_registry_id;
+`;
+
+/** v71 反向：先摘触发器与索引，再摘表，最后摘既有表上追加的列。 */
+export const V71_REVERSE_SQL = `
+  DROP TRIGGER IF EXISTS trg_artifact_version_immutable;
+  DROP TRIGGER IF EXISTS trg_artifact_version_no_reactivate;
+  DROP TRIGGER IF EXISTS trg_artifact_version_revoked_terminal;
+  DROP INDEX IF EXISTS idx_artifact_versions_kind_scope;
+  DROP INDEX IF EXISTS idx_artifact_versions_business_ref;
+  DROP INDEX IF EXISTS idx_artifact_edges_upstream;
+  DROP INDEX IF EXISTS idx_artifact_invalidations_root;
+  DROP TABLE IF EXISTS artifact_dependency_edges;
+  DROP TABLE IF EXISTS artifact_invalidations;
+  DROP TABLE IF EXISTS artifact_versions;
+  ALTER TABLE decision_run_manifests DROP COLUMN compiler_artifact_uid;
+`;
+
+/** v70 反向：先摘触发器与索引再摘列（两者都引用 semantic_id 列），最后摘修订表。 */
+export const V70_REVERSE_SQL = `
+  DROP TRIGGER IF EXISTS trg_field_dict_assign_semantic_id;
+  DROP TRIGGER IF EXISTS trg_field_dict_semantic_id_immutable;
+  DROP INDEX IF EXISTS ux_field_dict_semantic_id;
+  DROP INDEX IF EXISTS idx_field_dict_mapping_status;
+  DROP INDEX IF EXISTS idx_field_dict_source_scope;
+  DROP INDEX IF EXISTS idx_field_semantic_revisions_field;
+  DROP TABLE IF EXISTS field_semantic_revisions;
+  ALTER TABLE field_dictionary DROP COLUMN semantic_id;
+  ALTER TABLE field_dictionary DROP COLUMN quantity_kind;
+  ALTER TABLE field_dictionary DROP COLUMN canonical_unit;
+  ALTER TABLE field_dictionary DROP COLUMN value_semantics;
+  ALTER TABLE field_dictionary DROP COLUMN instrument_role;
+  ALTER TABLE field_dictionary DROP COLUMN decision_role;
+  ALTER TABLE field_dictionary DROP COLUMN medium;
+  ALTER TABLE field_dictionary DROP COLUMN phase;
+  ALTER TABLE field_dictionary DROP COLUMN basis_mass_or_molar;
+  ALTER TABLE field_dictionary DROP COLUMN basis_dry_or_wet;
+  ALTER TABLE field_dictionary DROP COLUMN basis_actual_or_standard;
+  ALTER TABLE field_dictionary DROP COLUMN basis_ref_temperature_c;
+  ALTER TABLE field_dictionary DROP COLUMN basis_ref_pressure_kpa;
+  ALTER TABLE field_dictionary DROP COLUMN sampling_period_s;
+  ALTER TABLE field_dictionary DROP COLUMN expected_lag_min_s;
+  ALTER TABLE field_dictionary DROP COLUMN expected_lag_max_s;
+  ALTER TABLE field_dictionary DROP COLUMN control_relation;
+  ALTER TABLE field_dictionary DROP COLUMN mapping_status;
+  ALTER TABLE field_dictionary DROP COLUMN mapping_confidence;
+  ALTER TABLE field_dictionary DROP COLUMN semantic_revision;
+  ALTER TABLE field_dictionary DROP COLUMN source_profile_id;
+  ALTER TABLE field_dictionary DROP COLUMN source_tag;
+  ALTER TABLE field_dictionary DROP COLUMN asset_id;
+`;
 
 /** v69 反向：先摘索引再摘列（SQLite 拒绝摘掉被索引引用的列），最后摘报告表。 */
 export const V69_REVERSE_SQL = `

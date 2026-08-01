@@ -4,12 +4,14 @@ import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { assertModelPromotionAllowed } from './runtime-mode-service';
 import { trainingEnvironmentFingerprint, TrainingEnvironmentFingerprint } from './training-environment-fingerprint';
+import { GovernanceError, governanceService } from './governance-service';
 
 export type ModelRegistryStatus = 'candidate' | 'validated' | 'approved' | 'active' | 'retired';
 
 export interface ModelRegistryActor {
   userId: number;
   name: string;
+  role: 'admin' | 'operator';
 }
 
 export interface RegisteredModelVersion {
@@ -45,6 +47,7 @@ export interface RegisteredModelVersion {
 // evidence.job 仍沿用 job 属性名（保持 model-card-service 等消费方零改动），其结构即训练证据行。
 interface TrainingRunReceipt {
   id: number; process_code: string; status: string;
+  created_by_user_id?: number | null;
   lineage_status?: 'active' | 'stale' | 'revoked';
   lineage_invalidation_reason?: string | null;
   /** v42 列，A1 生产模式晋级门据此判定证据来源（LOCAL_TRAINING / IMPORTED_MODEL / LEGACY_MIGRATED）*/
@@ -115,6 +118,13 @@ function positiveId(value: unknown, name: string): number {
  * 版本标识是不可变证据哈希，而非训练作业号或 ML 服务临时字符串。
  */
 export class ModelRegistryService {
+  private trainerUserId(job: TrainingRunReceipt, registry?: RegisteredModelVersion): number {
+    const id = job.created_by_user_id ?? registry?.created_by_user_id;
+    if (!Number.isSafeInteger(id) || Number(id) <= 0) {
+      throw new GovernanceError('GOV_TRAINER_IDENTITY_REQUIRED', '训练者身份缺失，禁止模型晋级');
+    }
+    return Number(id);
+  }
   private verifyRun(runIdRaw: unknown): VerifiedModelEvidence {
     const runId = positiveId(runIdRaw, 'trainingRunEvidenceId');
     const db = getDatabase();
@@ -210,6 +220,10 @@ export class ModelRegistryService {
     const evidence = this.verifyRun(trainingRunEvidenceId); const db = getDatabase();
     const existing = db.prepare('SELECT * FROM ml_model_registry WHERE training_run_evidence_id=?').get(evidence.job.id) as RegisteredModelVersion | undefined;
     if (existing) return existing;
+    governanceService.assertAccess(
+      actor,
+      { action: 'CREATE', resource_type: 'MODEL_VALIDATION', resource_id: `training:${evidence.job.id}`, scope: { process_code: evidence.job.process_code } },
+    );
     const tx = db.transaction(() => {
       const inserted = db.prepare(`INSERT INTO ml_model_registry
         (model_version,process_code,training_run_evidence_id,training_run_id,dataset_sha256,evidence_sha256,training_metrics_json,validation_json,artifact_paths_json,created_by_user_id,created_by_name)
@@ -218,12 +232,13 @@ export class ModelRegistryService {
         evidence.job.dataset_sha256, evidence.evidenceSha256, JSON.stringify(evidence.metrics),
         JSON.stringify(evidence.validation), JSON.stringify(evidence.artifacts), actor.userId, actor.name,
       );
-      return Number(inserted.lastInsertRowid);
+      const id = Number(inserted.lastInsertRowid);
+      auditRepository.writeAuditLog({ action_code: 'ML_MODEL_REGISTERED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name,
+        detail_json: JSON.stringify({ training_run_evidence_id: evidence.job.id, training_run_id: evidence.job.training_run_id, evidence_sha256: evidence.evidenceSha256 }) });
+      return id;
     });
     const id = tx();
     const row = db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion;
-    auditRepository.writeAuditLog({ action_code: 'ML_MODEL_REGISTERED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name,
-      detail_json: JSON.stringify({ training_run_evidence_id: evidence.job.id, training_run_id: evidence.job.training_run_id, evidence_sha256: evidence.evidenceSha256 }) });
     return row;
   }
 
@@ -234,12 +249,17 @@ export class ModelRegistryService {
     if (current.status !== 'candidate') throw new Error('仅 candidate 模型可执行验证');
     const evidence = this.verifyRun(current.training_run_evidence_id);
     if (current.evidence_sha256 !== evidence.evidenceSha256 || current.model_version !== evidence.modelVersion) throw new Error('模型注册证据已漂移，禁止验证');
-    const changed = db.prepare(`UPDATE ml_model_registry SET status='validated',validated_by_user_id=?,validated_by_name=?,validated_at=datetime('now') WHERE id=? AND status='candidate'`)
-      .run(actor.userId, actor.name, id);
-    if (changed.changes !== 1) throw new Error('模型状态已被并发修改');
+    governanceService.assertDifferentActors(this.trainerUserId(evidence.job, current), actor.userId,
+      'GOV_TRAINER_VALIDATOR_SEPARATION', '模型训练者不得验证自己的模型');
+    governanceService.assertResourceAccess(actor, { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(id) });
+    db.transaction(() => {
+      const changed = db.prepare(`UPDATE ml_model_registry SET status='validated',validated_by_user_id=?,validated_by_name=?,validated_at=datetime('now') WHERE id=? AND status='candidate'`)
+        .run(actor.userId, actor.name, id);
+      if (changed.changes !== 1) throw new Error('模型状态已被并发修改');
+      auditRepository.writeAuditLog({ action_code: 'ML_MODEL_VALIDATED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name,
+        detail_json: JSON.stringify({ evidence_sha256: current.evidence_sha256 }) });
+    })();
     const row = db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion;
-    auditRepository.writeAuditLog({ action_code: 'ML_MODEL_VALIDATED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name,
-      detail_json: JSON.stringify({ evidence_sha256: current.evidence_sha256 }) });
     return row;
   }
 
@@ -254,18 +274,23 @@ export class ModelRegistryService {
   approve(modelIdRaw: unknown, note: unknown, actor: ModelRegistryActor): RegisteredModelVersion {
     const id = positiveId(modelIdRaw, 'modelId'); const memo = String(note ?? '').trim();
     if (!memo) throw new Error('模型审批必须填写审批意见');
-    const current = getDatabase().prepare('SELECT training_run_evidence_id FROM ml_model_registry WHERE id=?')
-      .get(id) as { training_run_evidence_id: number } | undefined;
+    const current = getDatabase().prepare('SELECT * FROM ml_model_registry WHERE id=?')
+      .get(id) as RegisteredModelVersion | undefined;
     if (!current) throw new Error('模型注册记录不存在');
-    this.verifyRun(current.training_run_evidence_id);
+    const evidence = this.verifyRun(current.training_run_evidence_id);
+    governanceService.assertDifferentActors(this.trainerUserId(evidence.job, current), actor.userId,
+      'GOV_TRAINER_APPROVER_SEPARATION', '模型训练者不得审批自己的模型');
+    governanceService.assertResourceAccess(actor, { action: 'APPROVE', resource_type: 'MODEL_VALIDATION', resource_id: String(id) });
     // A-01③：生产模式下测试模型不得取得发布资格（Qualified）。非生产模式行为不变。
     assertModelPromotionAllowed(this.evidenceRowOf(id), 'approve');
     const db = getDatabase();
-    const changed = db.prepare(`UPDATE ml_model_registry SET status='approved',approved_by_user_id=?,approved_by_name=?,approved_at=datetime('now'),approval_note=? WHERE id=? AND status='validated'`)
-      .run(actor.userId, actor.name, memo, id);
-    if (changed.changes !== 1) throw new Error('仅 validated 模型可审批，或模型状态已变更');
+    db.transaction(() => {
+      const changed = db.prepare(`UPDATE ml_model_registry SET status='approved',approved_by_user_id=?,approved_by_name=?,approved_at=datetime('now'),approval_note=? WHERE id=? AND status='validated'`)
+        .run(actor.userId, actor.name, memo, id);
+      if (changed.changes !== 1) throw new Error('仅 validated 模型可审批，或模型状态已变更');
+      auditRepository.writeAuditLog({ action_code: 'ML_MODEL_APPROVED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name, detail_json: JSON.stringify({ note: memo }) });
+    })();
     const row = db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion;
-    auditRepository.writeAuditLog({ action_code: 'ML_MODEL_APPROVED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name, detail_json: JSON.stringify({ note: memo }) });
     return row;
   }
 
@@ -279,6 +304,9 @@ export class ModelRegistryService {
     if (!allowed.includes(current.status)) throw new Error(rollback ? '仅 approved 或 retired 模型可回滚' : '仅 approved 模型可激活');
     const evidence = this.verifyRun(current.training_run_evidence_id);
     if (evidence.evidenceSha256 !== current.evidence_sha256) throw new Error('模型证据已漂移，激活/回滚已阻断');
+    governanceService.assertDifferentActors(this.trainerUserId(evidence.job, current), actor.userId,
+      'GOV_TRAINER_ACTIVATOR_SEPARATION', '模型训练者不得激活自己的模型');
+    governanceService.assertResourceAccess(actor, { action: 'ACTIVATE', resource_type: 'MODEL_VALIDATION', resource_id: String(id) });
     // A-01③：生产模式下测试模型（未验证证据 / 退役模块迁来的历史收据 / 演示合成数据集）不得被激活。
     assertModelPromotionAllowed(evidence.job, 'activate');
     const tx = db.transaction(() => {
@@ -287,11 +315,11 @@ export class ModelRegistryService {
       const changed = db.prepare(`UPDATE ml_model_registry SET status='active',activated_by_user_id=?,activated_by_name=?,activated_at=datetime('now'),retired_at=NULL,retired_reason=NULL WHERE id=? AND status IN ('approved','retired')`)
         .run(actor.userId, actor.name, id);
       if (changed.changes !== 1) throw new Error('模型状态已被并发修改');
+      auditRepository.writeAuditLog({ action_code: rollback ? 'ML_MODEL_ROLLED_BACK' : 'ML_MODEL_ACTIVATED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name,
+        detail_json: JSON.stringify({ process_code: current.process_code, note: memo, evidence_sha256: current.evidence_sha256 }) });
     });
     tx();
     const row = db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion;
-    auditRepository.writeAuditLog({ action_code: rollback ? 'ML_MODEL_ROLLED_BACK' : 'ML_MODEL_ACTIVATED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name,
-      detail_json: JSON.stringify({ process_code: row.process_code, note: memo, evidence_sha256: row.evidence_sha256 }) });
     return row;
   }
 }

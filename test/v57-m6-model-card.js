@@ -20,9 +20,15 @@ app.whenReady().then(() => {
     const db = database.getDatabase();
     const registry = require(dist('services', 'model-registry-service')).modelRegistryService;
     const cards = require(dist('services', 'model-card-service')).modelCardService;
+    const governance = require(dist('services', 'governance-service')).governanceService;
     assert(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_model_cards'").get(), 'v35 must create model-card table');
     const adminId = Number(db.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('m6-admin', 'M6 Admin', 'x', 'admin')").run().lastInsertRowid);
-    const actor = { userId: adminId, name: 'M6 Admin' };
+    const validatorId = Number(db.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('m6-validator', 'M6 Validator', 'x', 'admin')").run().lastInsertRowid);
+    const actor = { userId: adminId, name: 'M6 Admin', role: 'admin' };
+    const validatorActor = { userId: validatorId, name: 'M6 Validator', role: 'admin' };
+    governance.grantAccess(actor, adminId, 'MODEL_TRAINER', {
+      action: 'CREATE', resource_type: 'MODEL_VALIDATION', resource_id: '*', scope: { process_code: 'm6_pc' },
+    });
     // V6.0 Q1：模型卡锚定通用训练证据（model_training_runs），注册以证据 id 为入参。
     const snapshot = JSON.stringify({ schema_version: 1, measurements: [
       { sample_id: 1, field_code: 'feed_density', value_number: 0.81 }, { sample_id: 2, field_code: 'feed_density', value_number: 0.94 },
@@ -35,15 +41,21 @@ app.whenReady().then(() => {
     const metrics = { status: { quality: { r2: 0.91, mae: 0.2, rmse: 0.3 } }, version: { version_id: 301, training_run_id: runId, sample_count: 2, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
     const validation = { receipt_type: 'dataset_validation', passed: true, dataset_sha256: sha };
     const jobId = Number(db.prepare(`INSERT INTO model_training_runs
-      (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name)
-      VALUES (?,'m6_pc','LOCAL_TRAINING',?,?,?,?,?,?,?,'validated','M6 Admin')`).run(
-      candidateId, runId, JSON.stringify({ feature_field_codes: ['feed_density'], target_field_codes: ['quality'], model_type: 'xgboost' }), snapshot, sha, JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths),
+      (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name)
+      VALUES (?,'m6_pc','LOCAL_TRAINING',?,?,?,?,?,?,?,'validated',?,'M6 Admin')`).run(
+      candidateId, runId, JSON.stringify({ feature_field_codes: ['feed_density'], target_field_codes: ['quality'], model_type: 'xgboost' }), snapshot, sha, JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths), adminId,
     ).lastInsertRowid);
     const model = registry.registerCandidate(jobId, actor);
-    registry.validate(model.id, actor);
-    registry.approve(model.id, 'M6 审批', actor);
+    governance.grantAccess(actor, validatorId, 'MODEL_VALIDATOR', {
+      action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(model.id), scope: {},
+    });
+    governance.grantAccess(actor, validatorId, 'MODEL_VALIDATOR', {
+      action: 'APPROVE', resource_type: 'MODEL_VALIDATION', resource_id: String(model.id), scope: {},
+    });
+    registry.validate(model.id, validatorActor);
+    registry.approve(model.id, 'M6 审批', validatorActor);
 
-    const card = cards.generate(model.id, actor);
+    const card = cards.generate(model.id, validatorActor);
     assert.strictEqual(card.model_registry_id, model.id, 'model card must be linked to registry ID, not free-form version text');
     assert.strictEqual(card.card_sha256, crypto.createHash('sha256').update(card.card_json).digest('hex'));
     const payload = JSON.parse(card.card_json);

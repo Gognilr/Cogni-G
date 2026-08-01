@@ -38,6 +38,10 @@ const SnapshotSchema = z.object({
  * N1：生产证据门联判 IPC。assess 纯判定只读；snapshot 落库须 capability（影响正式建议准入）。
  */
 export function registerProductionEvidenceGateHandlers(ctx: IpcContext): void {
+  const failure = (error: unknown, fallback: string) => {
+    const value = error as { errorCode?: unknown; message?: unknown };
+    return ipcErr(typeof value?.errorCode === 'string' ? value.errorCode : fallback, String(value?.message || '生产证据操作失败'));
+  };
   ipcMain.handle('productionEvidence:assess', (_e, raw: unknown) => {
     const parsed = parseIpcInput(AssessSchema, raw); if (!parsed.ok) return parsed.result;
     try { return ipcOk(productionEvidenceGateService.assess(parsed.data.dims)); }
@@ -54,8 +58,11 @@ export function registerProductionEvidenceGateHandlers(ctx: IpcContext): void {
     catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); }
     try {
       const { capabilityToken: _token, ...input } = parsed.data;
-      return ipcOk(productionEvidenceGateService.snapshot(input));
-    } catch (e) { return ipcErr('PRODUCTION_EVIDENCE_SNAPSHOT_FAILED', (e as Error).message); }
+      const user = ctx.currentUser();
+      return ipcOk(productionEvidenceGateService.snapshot({
+        ...input, actor_user_id: user.id, actor_name: ctx.actor().name, actor_role: user.role,
+      }));
+    } catch (e) { return failure(e, 'PRODUCTION_EVIDENCE_SNAPSHOT_FAILED'); }
   });
 
   ipcMain.handle('productionEvidence:get', (_e, raw: unknown) => {

@@ -37,6 +37,8 @@ app.whenReady().then(async () => {
     const adminId = Number(addUser.run('review-admin', 'Review Admin', 'x', 'admin').lastInsertRowid);
     const current = (id, username, display_name, role = 'operator') => ({ id, username, display_name, role });
     const serviceActor = (userId, name, role = 'operator') => ({ userId, name, role });
+    const governance = require(dist('services', 'governance-service')).governanceService;
+    const grantor = serviceActor(adminId, 'Review Admin', 'admin');
 
     db.prepare(`INSERT INTO production_batches
       (id,process_code,batch_type,batch_no,status,created_at,updated_at)
@@ -114,8 +116,12 @@ app.whenReady().then(async () => {
     assert.throws(() => gate.snapshot({
       task_id: ownerTask, recommendation_id: ownerRec, batch_id: 'B2-OTHER-B', dims: {},
     }), /批次必须等于/);
+    governance.grantAccess(grantor, adminId, 'PROCESS_ENGINEER', {
+      action: 'EXECUTE', resource_type: 'PRODUCTION_BATCH', resource_id: 'B2-OWNER-B', scope: {},
+    });
     assert.strictEqual(gate.snapshot({
       task_id: ownerTask, recommendation_id: ownerRec, batch_id: 'B2-OWNER-B', dims: {},
+      actor_user_id: adminId, actor_name: 'Review Admin', actor_role: 'admin',
     }).task_id, ownerTask);
 
     context.setCurrentUser(current(ownerId, 'review-owner', 'Review Owner'));
@@ -145,6 +151,12 @@ app.whenReady().then(async () => {
     changeSets.addItem(draft.id, limitItem, ownerActor);
     changeSets.previewImpact(draft.id, ownerActor);
     changeSets.submitForReview(draft.id, ownerActor);
+    governance.grantAccess(grantor, ownerId, 'SAFETY_REVIEWER', {
+      action: 'REVIEW', resource_type: 'CONFIGURATION_CHANGE_SET', resource_id: draft.id, scope: {},
+    });
+    governance.grantAccess(grantor, otherId, 'SAFETY_REVIEWER', {
+      action: 'REVIEW', resource_type: 'CONFIGURATION_CHANGE_SET', resource_id: draft.id, scope: {},
+    });
     assert.throws(() => changeSets.reject(draft.id, ownerActor, 'self reject'), /发起人不可否决/);
     assert.strictEqual(changeSets.reject(draft.id, otherActor, 'review reject').reviewed_by_user_id, otherId);
     const adminDraft = changeSets.createDraft('admin-editable', ownerActor);

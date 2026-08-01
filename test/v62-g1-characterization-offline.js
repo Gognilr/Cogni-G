@@ -67,29 +67,30 @@ app.whenReady().then(() => {
       }
     }
 
-    // ── ② 现存错误行为的具名断言（纠正后必须改写，不得删除） ─────────────
+    // ── ② 具名行为断言（已纠正项锁新语义，未纠正项继续锁现状） ─────────────
     const overlay = snapshot.overlay;
     assert.strictEqual(overlay.available, true, '叠加应可用');
 
-    // W-1 跨量纲求均值：MIX 绑定 °C(120) 与 kPa(300)，当前实现直接取算术平均 210。
-    //     纠正任务：I1（改为主显示指标 + 逐字段标准化偏差）。
+    // W-1（I1 已纠正）：MIX 绑定 °C(120) 与 kPa(300)，必须逐字段输出，禁止节点均值。
     const mix = overlay.nodes.find(n => n.alias === 'MIX');
-    assert.strictEqual(mix.measured_mean, 210, 'W-1 跨量纲均值现状必须为 (120+300)/2');
-    assert.strictEqual(mix.golden_mean, 150, 'W-1 黄金侧同样跨量纲：(100+200)/2');
-    assert.strictEqual(mix.relative_deviation, 0.4, 'W-1 偏差由两个无可比性的均值相除得到');
+    assert.ok(!('measured_mean' in mix), 'W-1 不得再输出跨量纲节点均值');
+    assert.deepStrictEqual(mix.metric_slots.map(slot => [slot.field_code, slot.value]), [
+      ['g1c_press_kpa', 300], ['g1c_temp_c', 120],
+    ], 'W-1 温度与压力必须保留为两个独立槽位');
 
-    // W-2 NULL process_code 遗留节点跨工艺可见：LEGACY 无工艺归属却进入 G1C 叠加。
-    //     纠正任务：I1（§九 第 4 项，须先做数据归属裁定）。
-    assert.ok(overlay.nodes.some(n => n.alias === 'LEGACY'), 'W-2 遗留节点当前会出现在每个工艺的叠加中');
+    // W-2（I1 已纠正）：无可靠回填依据的 NULL process_code 遗留节点 fail-closed 排除。
+    assert.ok(!overlay.nodes.some(n => n.alias === 'LEGACY'), 'W-2 遗留节点不得静默进入任一工艺叠加');
+    assert.ok(overlay.diagnostics.some(d => d.code === 'UNASSIGNED_PROCESS_NODES_EXCLUDED' && d.count >= 1),
+      'W-2 必须返回稳定的未归属排除诊断与数量');
 
-    // W-3 叠加按 updated_at DESC 取"最新更新任务"，同批多任务时结果会漂移。
-    //     纠正任务：I1（改读权威 evidence snapshot）。
-    assert.notStrictEqual(mix.measured_mean, 999, 'W-3 当前取的是 updated_at 最新的任务，不是权威快照');
+    // W-3（I1 已纠正）：decoy 任务 updated_at 更晚且值为 999，显式 snapshot 仍钉定 120。
+    assert.strictEqual(mix.metric_slots.find(slot => slot.field_code === 'g1c_temp_c').value, 120,
+      'W-3 叠加必须使用显式快照 task_id，不得按 updated_at 猜最新任务');
 
-    // W-4 黄金参照按 pinned_at DESC LIMIT 1 取单个"最新钉选"，不是条件匹配族。
-    //     纠正任务：I5（条件匹配黄金批次族）。
-    assert.strictEqual(overlay.golden_available, true, 'W-4 黄金可用');
-    assert.strictEqual(mix.golden_mean, 150, 'W-4 取的是 pinned_at 更新的那个黄金任务（10/10 的旧黄金被丢弃）');
+    // W-4 的“取最新”已由 I1 删除；完整条件匹配 cohort 仍归 I5。此处只锁显式快照引用。
+    assert.strictEqual(overlay.golden_reference_status, 'AVAILABLE', 'W-4 显式黄金快照引用应可用');
+    assert.strictEqual(mix.metric_slots.find(slot => slot.field_code === 'g1c_temp_c').golden_value, 100,
+      'W-4 不得因另一黄金任务 pinned_at 更晚而漂移');
 
     // W-5 全局物理校验不按工艺过滤：G1X 的 X_M 与 G1C 的 RX 一同出现在违规表。
     //     纠正任务：I2（衡算引擎 v2 以 ReconciliationService 为正式事实源）。

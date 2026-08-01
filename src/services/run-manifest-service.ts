@@ -21,6 +21,11 @@ export interface RunManifestInput {
   settings?: Record<string, unknown>;
   algorithmVersion?: string | null;
   sourceManifestId?: number | null;
+  /**
+   * V6.2 G3：本次运行所属工艺。给了就自动登记并钉住当时的图谱/语义/单位/约束版本；
+   * 不给则退回按 taskId 解析，仍解析不到就如实留空（不伪造一个"全局"锚）。
+   */
+  processCode?: string | null;
 }
 
 export interface DecisionRunManifest {
@@ -39,6 +44,8 @@ export interface DecisionRunManifest {
   algorithm_version: string | null;
   manifest_sha256: string;
   source_manifest_id: number | null;
+  /** V6.2 G3：本清单在工件登记中的身份；低于 v71 的库或无工艺归属时为 null。 */
+  compiler_artifact_uid: string | null;
   created_at: string;
   snapshot?: DecisionRunSnapshot;
 }
@@ -50,6 +57,15 @@ export interface DecisionRunSnapshot {
   encryption_mode: string;
   integrity_ok: boolean;
   created_at: string;
+}
+
+/** G3：本次清单钉住的根锚。`uids` 为 null 表示当前库/输入不足以登记版本，如实留空。 */
+interface ManifestAnchors {
+  processCode: string | null;
+  graphSha256: string | null;
+  ruleSetSha256: string | null;
+  unitSetSha256: string | null;
+  uids: { graph: string; semantics: string; units: string; constraints: string } | null;
 }
 
 function positiveId(value: unknown, name: string): number {
@@ -141,15 +157,19 @@ export class RunManifestService {
     const settings: Record<string, unknown> = 'config_version' in (baseSettings as Record<string, unknown>)
       ? { ...(baseSettings as Record<string, unknown>) }
       : { ...(baseSettings as Record<string, unknown>), config_version: this.readCurrentConfigVersion(db) };
+    // V6.2 G3：登记当时的根锚。此前 graph/rule/unit 三列在生产库里恒为 NULL
+    // （scaleup 显式传 null，whatif 与离线导入连传都不传），"上游变了→历史决策失效"
+    // 因此从来没有输入。这里补上，缺工艺时如实留空而不是编一个全局锚。
+    const anchors = this.resolveAnchors(db, input, taskId);
     const payload = {
       entity_type: input.entityType, entity_id: entityId, task_id: taskId,
       input_snapshot_sha256: stableContentSha256(input.inputSnapshot),
       model_version: input.modelVersion || null,
       model_pool_sha256: input.modelPool === undefined ? null : stableContentSha256(input.modelPool),
       graph_snapshot_id: input.graphSnapshotId == null ? null : positiveId(input.graphSnapshotId, 'graphSnapshotId'),
-      graph_sha256: input.graphSha256 || null,
-      rule_set_sha256: input.ruleSet === undefined ? null : stableContentSha256(input.ruleSet),
-      unit_set_sha256: input.unitSet === undefined ? null : stableContentSha256(input.unitSet),
+      graph_sha256: input.graphSha256 || anchors.graphSha256,
+      rule_set_sha256: input.ruleSet === undefined ? anchors.ruleSetSha256 : stableContentSha256(input.ruleSet),
+      unit_set_sha256: input.unitSet === undefined ? anchors.unitSetSha256 : stableContentSha256(input.unitSet),
       settings_json: stableJson(settings),
       algorithm_version: input.algorithmVersion || null,
       source_manifest_id: input.sourceManifestId == null ? null : positiveId(input.sourceManifestId, 'sourceManifestId'),
@@ -165,6 +185,7 @@ export class RunManifestService {
       payload.model_pool_sha256, payload.graph_snapshot_id, payload.graph_sha256, payload.rule_set_sha256,
       payload.unit_set_sha256, payload.settings_json, payload.algorithm_version, manifestSha, payload.source_manifest_id);
     const manifestId = Number(result.lastInsertRowid);
+    this.linkArtifactGraph(db, manifestId, manifestSha, anchors);
     const protectedPayload = protectSensitive({
       schema_version: 1,
       entity: { type: input.entityType, id: entityId, task_id: taskId, source_manifest_id: payload.source_manifest_id },
@@ -184,6 +205,66 @@ export class RunManifestService {
       VALUES (?, 1, ?, ?, ?)`)
       .run(manifestId, snapshotJson, snapshotSha, encryptionMode);
     return manifestId;
+  }
+
+  /**
+   * 解析本次运行的工艺，并登记/取回当时的四个根锚。
+   *
+   * 降级是**按能力**而不是按异常：低于 v71 的库本就没有工件登记表，跳过是正确行为；
+   * 但表存在时的任何失败都不吞——它意味着锚计算真的坏了，让外层事务整体回滚，
+   * 好过留下一条"看起来有版本其实没有"的清单。
+   */
+  private resolveAnchors(db: Database.Database, input: RunManifestInput, taskId: number | null): ManifestAnchors {
+    const empty: ManifestAnchors = { processCode: null, graphSha256: null, ruleSetSha256: null, unitSetSha256: null, uids: null };
+    const hasTable = (name: string): boolean =>
+      !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+    if (!hasTable('artifact_versions')) return empty;
+    const processCode = this.resolveProcessCode(db, input, taskId);
+    if (!processCode) return empty;
+    for (const table of ['cp_graph_nodes', 'field_dictionary', 'unit_conversions', 'constraint_rules']) {
+      if (!hasTable(table)) return empty;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { artifactVersionService } = require('./artifact-version-service') as typeof import('./artifact-version-service');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { parseArtifactUid } = require('../shared/contracts/artifact-version') as typeof import('../shared/contracts/artifact-version');
+    const uids = artifactVersionService.ensureCurrentAnchors(processCode, 'run-manifest', db);
+    const shaOf = (uid: string): string | null => parseArtifactUid(uid)?.sha256 ?? null;
+    return {
+      processCode,
+      graphSha256: shaOf(uids.graph),
+      ruleSetSha256: shaOf(uids.constraints),
+      unitSetSha256: shaOf(uids.units),
+      uids,
+    };
+  }
+
+  /** 工艺来源优先级：调用方显式 > 任务归属。两者都没有就是没有，不猜。 */
+  private resolveProcessCode(db: Database.Database, input: RunManifestInput, taskId: number | null): string | null {
+    const explicit = typeof input.processCode === 'string' ? input.processCode.trim() : '';
+    if (explicit) return explicit;
+    if (taskId == null) return null;
+    const cols = new Set((db.prepare('PRAGMA table_info(analysis_tasks)').all() as Array<{ name: string }>).map(c => c.name));
+    if (!cols.has('process_code')) return null;
+    const row = db.prepare('SELECT process_code FROM analysis_tasks WHERE id=?').get(taskId) as { process_code: string | null } | undefined;
+    const code = typeof row?.process_code === 'string' ? row.process_code.trim() : '';
+    return code || null;
+  }
+
+  /** 把清单本身注册成 COMPILER_MANIFEST 工件，并钉住四个根锚，使失效可沿 DAG 传播到它。 */
+  private linkArtifactGraph(db: Database.Database, manifestId: number, manifestSha: string, anchors: ManifestAnchors): void {
+    if (!anchors.uids) return;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { artifactVersionService } = require('./artifact-version-service') as typeof import('./artifact-version-service');
+    const uid = artifactVersionService.register({
+      kind: 'COMPILER_MANIFEST',
+      scopeKey: anchors.processCode,
+      contentSha256: manifestSha,
+      businessRef: `decision_run_manifests:${manifestId}`,
+      createdBy: 'run-manifest',
+      upstream: [anchors.uids.graph, anchors.uids.semantics, anchors.uids.units, anchors.uids.constraints],
+    }, db);
+    db.prepare('UPDATE decision_run_manifests SET compiler_artifact_uid=? WHERE id=?').run(uid, manifestId);
   }
 
   /** G3c 闭环：读当前生效配置版本号（MAX(configuration_version)）；表缺失或无 APPLIED 集时返回 null。 */

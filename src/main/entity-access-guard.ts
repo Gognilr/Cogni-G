@@ -1,6 +1,7 @@
 import { getDatabase } from './database';
 import type { CurrentUser } from './ipc-context';
 import { auditRepository } from '../repositories/audit-repository';
+import { governanceService } from '../services/governance-service';
 
 export type EntityKind =
   | 'task'
@@ -31,7 +32,7 @@ export interface EntityAccessResult {
   root_id: EntityId;
   owner_user_id: number | null;
   allowed: true;
-  reason: 'admin' | 'owner' | 'assignment' | 'scope' | 'global_authenticated';
+  reason: 'admin' | 'owner' | 'assignment' | 'scope' | 'global_authenticated' | 'governance';
 }
 
 type EntityResolution = Omit<EntityAccessResult, 'allowed' | 'reason'> & {
@@ -370,7 +371,7 @@ function auditRefusal(
   kind: EntityKind,
   id: EntityId,
   action: EntityAction,
-  reason: 'not_found' | 'owner_mismatch',
+  reason: 'not_found' | 'owner_mismatch' | 'action_not_allowed',
 ): void {
   // 最小披露：不写实体内容、根实体 ID、owner 或数据库查询结果。
   try {
@@ -412,9 +413,23 @@ export function assertEntityAccess(
     auditRefusal(actor, kind, id, action, 'not_found');
     throw new EntityAccessError('ENTITY_NOT_FOUND', '目标实体不存在');
   }
+  if (kind === 'production_batch' && (action === 'export' || action === 'delete')) {
+    governanceService.assertResourceAccess(
+      { userId: actor.id, name: actor.display_name || actor.username, role: actor.role },
+      { action: action === 'export' ? 'EXPORT' : 'DELETE', resource_type: 'PRODUCTION_BATCH', resource_id: String(id) },
+    );
+    const { access_scope: _, authorized_user_ids: __, production_scope: ___, ...publicResolution } = resolution;
+    return { ...publicResolution, allowed: true, reason: 'governance' };
+  }
   if (actor.role === 'admin') {
     const { access_scope: _, authorized_user_ids: __, production_scope: ___, ...publicResolution } = resolution;
     return { ...publicResolution, allowed: true, reason: 'admin' };
+  }
+  // G4：action 必须参与判定。保留现有低风险日常流程；生产批次导出/删除以及共享放大项目删除
+  // 不再因“已登录”或仅有生产作用域而自动放行，正式路径应走资源级治理授权。
+  if ((kind === 'project' || kind === 'scaleup_run') && action === 'delete') {
+    auditRefusal(actor, kind, id, action, 'action_not_allowed');
+    throw new EntityAccessError('ENTITY_ACCESS_DENIED', '该资源动作需要独立的业务职责授权');
   }
   if (resolution.access_scope === 'global_authenticated') {
     const { access_scope: _, authorized_user_ids: __, production_scope: ___, ...publicResolution } = resolution;

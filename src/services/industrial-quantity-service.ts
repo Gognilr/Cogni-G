@@ -40,6 +40,7 @@ interface DimRow {
   l_exp: number;
   t_exp: number;
   theta_exp: number;
+  n_exp?: number;
   dimensionless: number;
 }
 interface ConvRow {
@@ -117,16 +118,26 @@ export class IndustrialQuantityService {
     if (this.dimCache.has(standardFieldType)) return this.dimCache.get(standardFieldType) ?? null;
     let key: DimensionKey | null = null;
     try {
-      const row = database.prepare(
-        `SELECT m_exp, l_exp, t_exp, theta_exp, dimensionless
-           FROM field_type_dimensions WHERE standard_field_type = ?
-          ORDER BY (pack_id='builtin') DESC LIMIT 1`
-      ).get(standardFieldType) as DimRow | undefined;
+      let row: DimRow | undefined;
+      try {
+        row = database.prepare(
+          `SELECT m_exp, l_exp, t_exp, theta_exp, n_exp, dimensionless
+             FROM field_type_dimensions WHERE standard_field_type = ?
+            ORDER BY (pack_id='builtin') DESC LIMIT 1`
+        ).get(standardFieldType) as DimRow | undefined;
+      } catch {
+        // v72 及更早的测试夹具没有 n_exp；它们仍按 N=0 的旧量纲契约读取。
+        row = database.prepare(
+          `SELECT m_exp, l_exp, t_exp, theta_exp, 0 AS n_exp, dimensionless
+             FROM field_type_dimensions WHERE standard_field_type = ?
+            ORDER BY (pack_id='builtin') DESC LIMIT 1`
+        ).get(standardFieldType) as DimRow | undefined;
+      }
       if (row) {
         key = row.dimensionless === 1
           ? DIM_DIMLESS
           : dimensionKey({
-              m: row.m_exp, l: row.l_exp, t: row.t_exp, theta: row.theta_exp,
+              m: row.m_exp, l: row.l_exp, t: row.t_exp, theta: row.theta_exp, n: row.n_exp ?? 0,
               // 温差类型在注册表里与温度同指数（Θ1），靠 standard_field_type 区分绝对/差值
               delta: standardFieldType === 'temperature_delta',
             });
@@ -170,14 +181,21 @@ export class IndustrialQuantityService {
     if (!this.registeredDims) {
       const set = new Set<string>();
       try {
-        const rows = database.prepare(
-          'SELECT standard_field_type, m_exp, l_exp, t_exp, theta_exp, dimensionless FROM field_type_dimensions'
-        ).all() as Array<DimRow & { standard_field_type: string }>;
+        let rows: Array<DimRow & { standard_field_type: string }>;
+        try {
+          rows = database.prepare(
+            'SELECT standard_field_type, m_exp, l_exp, t_exp, theta_exp, n_exp, dimensionless FROM field_type_dimensions'
+          ).all() as Array<DimRow & { standard_field_type: string }>;
+        } catch {
+          rows = database.prepare(
+            'SELECT standard_field_type, m_exp, l_exp, t_exp, theta_exp, 0 AS n_exp, dimensionless FROM field_type_dimensions'
+          ).all() as Array<DimRow & { standard_field_type: string }>;
+        }
         for (const r of rows) {
           set.add(r.dimensionless === 1
             ? DIM_DIMLESS
             : dimensionKey({
-                m: r.m_exp, l: r.l_exp, t: r.t_exp, theta: r.theta_exp,
+                m: r.m_exp, l: r.l_exp, t: r.t_exp, theta: r.theta_exp, n: r.n_exp ?? 0,
                 delta: r.standard_field_type === 'temperature_delta',
               }));
         }
@@ -329,16 +347,50 @@ export class IndustrialQuantityService {
     if (exp.m === 1 && exp.n === 0) {
       // kg → mol：kg × 1000 / (g/mol)
       const dim = dimensionKey({ ...exp, m: 0, n: 1 });
-      return makeQuantity(q.value * 1000 / molarMass, 'mol', dim);
+      return makeQuantity(q.value * 1000 / molarMass, this.bridgeBaseUnit(q.baseUnit, 'kg', 'mol'), dim);
     }
     if (exp.n === 1 && exp.m === 0) {
       const dim = dimensionKey({ ...exp, n: 0, m: 1 });
-      return makeQuantity(q.value * molarMass / 1000, 'kg', dim);
+      return makeQuantity(q.value * molarMass / 1000, this.bridgeBaseUnit(q.baseUnit, 'mol', 'kg'), dim);
     }
     throw new DimensionError(
       'DIMENSION_MISMATCH',
       `molarBridge 只桥接质量(M1)↔物质的量(N1)，实为 ${q.dim}`
     );
+  }
+
+  private bridgeBaseUnit(baseUnit: string, from: 'kg' | 'mol', to: 'kg' | 'mol'): string {
+    const normalized = normalizeUnitCode(baseUnit);
+    if (normalized === from) return to;
+    if (normalized.startsWith(`${from}/`)) return `${to}${normalized.slice(from.length)}`;
+    return to;
+  }
+
+  /**
+   * 理想气体标准体积在两个**已批准参比状态**之间换算。
+   * 实际工况体积不能调用本函数：实际温压不在运行 payload 中自报，缺权威事实时由 I2 阻断。
+   */
+  convertStandardGasVolume(
+    value: number,
+    fromTemperatureC: number,
+    fromPressureKpa: number,
+    toTemperatureC: number,
+    toPressureKpa: number,
+  ): number {
+    for (const [label, input] of [
+      ['体积', value], ['来源参比温度', fromTemperatureC], ['来源参比压力', fromPressureKpa],
+      ['目标参比温度', toTemperatureC], ['目标参比压力', toPressureKpa],
+    ] as Array<[string, number]>) {
+      if (!Number.isFinite(input)) throw new DimensionError('NON_FINITE_VALUE', `${label}必须为有限数`);
+    }
+    const fromK = fromTemperatureC + 273.15;
+    const toK = toTemperatureC + 273.15;
+    if (fromK <= 0 || toK <= 0 || fromPressureKpa <= 0 || toPressureKpa <= 0) {
+      throw new DimensionError('CROSS_DIMENSION_CONVERSION', '标准气体体积换算要求正绝对温度与正绝对压力');
+    }
+    const converted = value * (fromPressureKpa / toPressureKpa) * (toK / fromK);
+    if (!Number.isFinite(converted)) throw new DimensionError('NON_FINITE_VALUE', '标准气体体积换算结果非有限');
+    return converted;
   }
 }
 

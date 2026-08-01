@@ -19,6 +19,7 @@ import { getIsAuthenticated } from './ipc-context';
 import { ipcErr, IPC_ERROR_CODES } from './ipc-result';
 import { markActivity } from './activity-monitor';
 import { referentialIntegrityService } from '../services/referential-integrity-service';
+import { HIGH_RISK_DIRECT_MUTATION_CHANNELS } from '../services/governance-service';
 
 /** 登录前仅允许窗口控制；认证通道按精确白名单开放。 */
 const PRE_AUTH_PREFIXES = ['window:'];
@@ -73,6 +74,9 @@ export function withAuthGate(register: () => void): void {
       }
       if (referentialIntegrityService.getRepairModeStatus().active && !isRepairModeChannelAllowed(channel)) {
         return ipcErr('DATABASE_REPAIR_MODE', '数据库存在引用孤儿，当前为只读修复模式；请先备份并按完整性报告修复后复检');
+      }
+      if (HIGH_RISK_DIRECT_MUTATION_CHANNELS.has(channel)) {
+        return ipcErr('GOV_CHANGESET_REQUIRED', '高风险配置修改必须通过配置变更集提交、独立复核并生效');
       }
       return listener(event, ...args);
     };

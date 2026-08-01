@@ -40,6 +40,8 @@ app.whenReady().then(async () => {
     const addUser = db.prepare('INSERT INTO users (username,display_name,password_hash,role) VALUES (?,?,?,?)');
     const operatorId = Number(addUser.run('t2-owner', 'T2 Owner', 'x', 'operator').lastInsertRowid);
     const adminId = Number(addUser.run('t2-admin', 'T2 Admin', 'x', 'admin').lastInsertRowid);
+    const validatorId = Number(addUser.run('t2-validator', 'T2 Validator', 'x', 'admin').lastInsertRowid);
+    const activatorId = Number(addUser.run('t2-activator', 'T2 Activator', 'x', 'admin').lastInsertRowid);
     const actor = (id, username, display_name, role) => ({ id, username, display_name, role });
     context.setCurrentUser(actor(operatorId, 't2-owner', 'T2 Owner', 'operator'));
 
@@ -84,6 +86,11 @@ app.whenReady().then(async () => {
     // 2) M3 模型发布链：以直接构造的通用训练证据（model_training_runs，validated + 真收据）驱动，
     //    注册候选 -> 验证 -> 审批 -> 激活，全部经真实 modelRegistry IPC + 一次性 capability。
     context.setCurrentUser(actor(adminId, 't2-admin', 'T2 Admin', 'admin'));
+    const governance = require(dist('services', 'governance-service')).governanceService;
+    const grantor = { userId: adminId, name: 'T2 Admin', role: 'admin' };
+    governance.grantAccess(grantor, adminId, 'MODEL_TRAINER', {
+      action: 'CREATE', resource_type: 'MODEL_VALIDATION', resource_id: '*', scope: { process_code: 't2_pc' },
+    });
     const snapshot = JSON.stringify({ schema_version: 1, process_code: 't2_pc', measurements: [{ sample_id: 1, field_code: 'calcination_temp', value_number: 1300 }, { sample_id: 1, field_code: 'prod_needle_coke_true_density', value_number: 2.16 }] });
     const sha = crypto.createHash('sha256').update(snapshot).digest('hex');
     const runId = 'training-run-t2';
@@ -92,20 +99,31 @@ app.whenReady().then(async () => {
     const validation = { receipt_type: 'dataset_validation', passed: true, dataset_sha256: sha };
     const candidateId = Number(db.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('t2_pc','FEEDBACK','feedback:t2',?,?,'consumed','T2 Admin')").run(snapshot, sha).lastInsertRowid);
     const evidenceId = Number(db.prepare(`INSERT INTO model_training_runs
-      (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name)
-      VALUES (?,'t2_pc','LOCAL_TRAINING',?,?,?,?,?,?,?,'validated','T2 Admin')`).run(
+      (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name)
+      VALUES (?,'t2_pc','LOCAL_TRAINING',?,?,?,?,?,?,?,'validated',?,'T2 Admin')`).run(
       candidateId, runId, JSON.stringify({ feature_field_codes: ['calcination_temp'], target_field_codes: ['prod_needle_coke_true_density'], model_type: 'xgboost' }),
-      snapshot, sha, JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths),
+      snapshot, sha, JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths), adminId,
     ).lastInsertRowid);
 
     const model = await invoke('modelRegistry:registerCandidate', evidenceId);
     assert.strictEqual(model.ok, true, model.errorMsg);
     const modelId = model.data.id;
     assert.match(model.data.model_version, /^m3-t2_pc-[a-f0-9]{16}$/, '模型版本必须是不可变证据哈希');
+    governance.grantAccess(grantor, validatorId, 'MODEL_VALIDATOR', {
+      action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(modelId), scope: {},
+    });
+    governance.grantAccess(grantor, validatorId, 'MODEL_VALIDATOR', {
+      action: 'APPROVE', resource_type: 'MODEL_VALIDATION', resource_id: String(modelId), scope: {},
+    });
+    governance.grantAccess(grantor, activatorId, 'MODEL_ACTIVATOR', {
+      action: 'ACTIVATE', resource_type: 'MODEL_VALIDATION', resource_id: String(modelId), scope: {},
+    });
+    context.setCurrentUser(actor(validatorId, 't2-validator', 'T2 Validator', 'admin'));
     assert.strictEqual((await invoke('modelRegistry:validate', modelId)).data.status, 'validated');
-    const approve = await invoke('modelRegistry:approve', modelId, 'T2 审批通过', capability.issue('model.registry.approve', adminId));
+    const approve = await invoke('modelRegistry:approve', modelId, 'T2 审批通过', capability.issue('model.registry.approve', validatorId));
     assert.strictEqual(approve.data.status, 'approved');
-    const active = await invoke('modelRegistry:activate', modelId, 'T2 激活', capability.issue('model.registry.activate', adminId));
+    context.setCurrentUser(actor(activatorId, 't2-activator', 'T2 Activator', 'admin'));
+    const active = await invoke('modelRegistry:activate', modelId, 'T2 激活', capability.issue('model.registry.activate', activatorId));
     assert.strictEqual(active.data.status, 'active');
     assert.strictEqual(db.prepare("SELECT COUNT(*) AS n FROM ml_model_registry WHERE process_code='t2_pc' AND status='active'").get().n, 1);
     assert(db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code IN ('ML_MODEL_REGISTERED','ML_MODEL_ACTIVATED')").get().n >= 2, '模型发布必须保留审计');

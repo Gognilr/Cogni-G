@@ -43,7 +43,10 @@ async function main() {
   insertMapping.run('P2', 'same', 'f2', '2026-07-28T00:00:01Z');
   insertMapping.run('P2', 'unique', 'f3', '2026-07-28T00:00:02Z');
 
-  const service = new DbReadWorkerService({ timeoutMs: 5_000 });
+  // Electron/worker cold start plus an 80k-row native SQLite scan can exceed the
+  // production default on a loaded Windows runner. Keep this functional fixture
+  // generous; the dedicated timeout/recycle contract below still uses 80ms.
+  const service = new DbReadWorkerService({ timeoutMs: 30_000 });
   let heartbeats = 0;
   const heartbeat = setInterval(() => { heartbeats++; }, 1);
   const stats = await service.getHistoricalParamStats(dbPath, 'temperature');
@@ -71,7 +74,9 @@ async function main() {
   let workerGeneration = 0;
   const fixture = path.join(__dirname, 'fixtures', 'rc-db-worker-fixture.js');
   const timeoutService = new DbReadWorkerService({
-    timeoutMs: 80,
+    // Leave enough time for a healthy Windows worker to start; the first fixture
+    // worker spins forever, so it still deterministically exercises timeout/recycle.
+    timeoutMs: 1_000,
     workerFactory: () => new Worker(fixture, { workerData: { hang: ++workerGeneration === 1 } }),
   });
   await assert.rejects(

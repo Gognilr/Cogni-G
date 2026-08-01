@@ -5,8 +5,8 @@
  * 用途：在**改变语义之前**冻结现有图谱叠加与衡算能力的真实输出，使 I1/I2/C1 改完后
  * 能用 golden diff 证明"语义确实变了、且只变了预期的那些"。
  *
- * 本文件刻意把**现存错误行为**也一并冻结（跨量纲字段求均值、无工艺过滤的全局衡算、
- * NULL process_code 遗留节点跨工艺可见、默认 5% 固定容差）。这些条目在快照里带
+ * 本文件刻意把**现存错误行为**也一并冻结（无工艺过滤的全局衡算、
+ * 默认 5% 固定容差）。I1 已纠正的跨量纲均值、NULL 节点和“取最新”则冻结纠正后输出。这些条目在快照里带
  * `__known_wrong` 标记并注明将由哪个 V6.2 任务纠正；纠正后必须**同步更新 golden
  * 并在该任务完成记录里逐条说明差异**，不允许静默重刷。
  *
@@ -15,7 +15,7 @@
 
 const path = require('path');
 
-const FIXTURE_VERSION = 'v62.g1.offline.v1';
+const FIXTURE_VERSION = 'v62.g1.offline.v3';
 const PROCESS = 'G1C';
 const FOREIGN_PROCESS = 'G1X';
 const BATCH_ID = 'g1c-batch-001';
@@ -97,6 +97,10 @@ function buildFixture(root) {
   // ── 生产批次与任务 ──────────────────────────────────────────────────────
   db.prepare(`INSERT INTO production_batches(id,process_code,batch_type,batch_no,status,data_quality_grade,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?)`).run(BATCH_ID, PROCESS, 'process', 'G1C-001', 'confirmed', 'A', now, now);
+  db.prepare(`INSERT INTO production_batches(id,process_code,batch_type,batch_no,status,data_quality_grade,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?)`).run('g1c-golden-old-batch', PROCESS, 'process', 'G1C-GOLD-OLD', 'confirmed', 'A', now, now);
+  db.prepare(`INSERT INTO production_batches(id,process_code,batch_type,batch_no,status,data_quality_grade,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?)`).run('g1c-golden-new-batch', PROCESS, 'process', 'G1C-GOLD-NEW', 'confirmed', 'A', now, now);
 
   const mkTask = (code, updatedAt, batchId) => {
     const id = Number(db.prepare(`INSERT INTO analysis_tasks(task_code,task_name,task_type,task_status,creator_name,target_summary,process_code,production_batch_id,created_at,updated_at)
@@ -108,11 +112,11 @@ function buildFixture(root) {
   };
 
   // 同一批次两个任务，updated_at 不同：表征叠加"取最新更新任务"的口径漂移面。
-  const taskStale = mkTask('g1c-stale', '2026-08-01T01:00:00Z', BATCH_ID);
+  const taskStale = mkTask('g1c-stale', '2026-08-01T23:00:00Z', BATCH_ID);
   const taskCurrent = mkTask('g1c-current', '2026-08-01T09:00:00Z', BATCH_ID);
   // 两个黄金任务，pinned_at 不同：表征"取最新钉选"的口径。
-  const goldenOld = mkTask('g1c-golden-old', '2026-08-01T02:00:00Z', null);
-  const goldenNew = mkTask('g1c-golden-new', '2026-08-01T03:00:00Z', null);
+  const goldenOld = mkTask('g1c-golden-old', '2026-08-01T02:00:00Z', 'g1c-golden-old-batch');
+  const goldenNew = mkTask('g1c-golden-new', '2026-08-01T03:00:00Z', 'g1c-golden-new-batch');
 
   const metric = (task, code, value) => db.prepare(`INSERT INTO task_process_metric_values(task_id,task_process_stage_id,task_process_unit_id,field_code,field_name,actual_value,unit)
     VALUES(?,?,?,?,?,?,?)`).run(task.id, task.stageId, task.unitId, code, code, value, 'u');
@@ -132,21 +136,32 @@ function buildFixture(root) {
   metric(goldenNew, 'g1c_temp_c', 100);
   metric(goldenNew, 'g1c_press_kpa', 200);
 
-  db.prepare('INSERT INTO golden_batches(task_id,label,pinned_at,is_active)VALUES(?,?,?,1)').run(goldenOld.id, 'old', '2026-07-01T00:00:00Z');
-  db.prepare('INSERT INTO golden_batches(task_id,label,pinned_at,is_active)VALUES(?,?,?,1)').run(goldenNew.id, 'new', '2026-07-20T00:00:00Z');
+  db.prepare('INSERT INTO golden_batches(task_id,production_batch_id,label,pinned_at,is_active)VALUES(?,?,?,?,1)').run(goldenOld.id, 'g1c-golden-old-batch', 'old', '2026-07-30T00:00:00Z');
+  db.prepare('INSERT INTO golden_batches(task_id,production_batch_id,label,pinned_at,is_active)VALUES(?,?,?,?,1)').run(goldenNew.id, 'g1c-golden-new-batch', 'new', '2026-07-20T00:00:00Z');
 
   // ── 数据协调运行（叠加只读 adjusted_values_json，不跑 Python） ──────────
   db.prepare(`INSERT INTO reconciliation_models(id,process_code,name,version,input_definition_json,output_definition_json,tolerance,status,created_at)
     VALUES(?,?,?,?,?,?,?,?,?)`).run('g1c-rm', PROCESS, 'g1c模型', 1, '[]', '[]', 0.05, 'active', now);
-  db.prepare(`INSERT INTO reconciliation_runs(id,model_id,batch_id,status,adjusted_values_json,created_at)
-    VALUES(?,?,?,?,?,?)`).run('g1c-rr', 'g1c-rm', BATCH_ID, 'PASSED',
+  db.prepare(`INSERT INTO reconciliation_runs(id,model_id,batch_id,status,residuals_json,adjusted_values_json,created_at)
+    VALUES(?,?,?,?,?,?,?)`).run('g1c-rr', 'g1c-rm', BATCH_ID, 'PASSED',
+    JSON.stringify({ u_hat: [-0.5], z_scores: [-1.25], eliminated: [] }),
     JSON.stringify({ labels: ['g1c_f_out'], raw_values: [80], reconciled_values: [78], adjustments: [-2] }), now);
+
+  // I1：显式权威快照钉定任务、黄金引用和协调运行，不再从批次猜最新行。
+  db.prepare(`INSERT INTO production_evidence_snapshots
+    (id,task_id,batch_id,evidence_status,data_grade,evidence_json,created_at,derivation_source)
+    VALUES(?,?,?,?,?,?,?,?)`).run('g1c-golden-snapshot', goldenNew.id, 'g1c-golden-new-batch', 'CONDITIONAL', 'A', '{"refs":{}}', now, 'SERVER_DB_FACTS');
+  db.prepare(`INSERT INTO production_evidence_snapshots
+    (id,task_id,batch_id,evidence_status,data_grade,evidence_json,created_at,derivation_source)
+    VALUES(?,?,?,?,?,?,?,?)`).run('g1c-overlay-snapshot', taskCurrent.id, BATCH_ID, 'CONDITIONAL', 'A', JSON.stringify({ refs: {
+      golden_evidence_snapshot_id: 'g1c-golden-snapshot', reconciliation_run_ids: ['g1c-rr'],
+    } }), now, 'SERVER_DB_FACTS');
 
   // ── 经济系数（buildEconomicPayload 为纯 TS/SQLite，可离线表征） ─────────
   db.prepare('INSERT INTO field_economics(field_code,coeff_type,value,currency)VALUES(?,?,?,?)').run('g1c_f_out', 'per_unit_change', 12.5, 'CNY');
   db.prepare('INSERT INTO field_economics(field_code,coeff_type,value,currency)VALUES(?,?,?,?)').run('g1c_f_in', 'per_unit_change', -3.5, 'CNY');
 
-  return { alias, taskCurrentId: taskCurrent.id, taskStaleId: taskStale.id, batchId: BATCH_ID };
+  return { alias, taskCurrentId: taskCurrent.id, taskStaleId: taskStale.id, batchId: BATCH_ID, snapshotId: 'g1c-overlay-snapshot' };
 }
 
 // ── 快照采集 ──────────────────────────────────────────────────────────────
@@ -156,27 +171,38 @@ const byAlias = arr => arr.slice().sort((a, b) => String(a.alias).localeCompare(
 
 function collectOverlay(root, ctx) {
   const svc = requireDist(root, 'services/graph-data-overlay-service').graphDataOverlayService;
-  const raw = svc.get(ctx.batchId);
+  const raw = svc.get(ctx.snapshotId);
   if (!raw.available) return { available: false, reason: raw.reason };
   return {
     available: true,
     batch: { process_code: raw.batch.process_code, quality_grade: raw.batch.quality_grade, status: raw.batch.status },
-    golden_available: raw.golden_available,
+    golden_reference_status: raw.golden_reference.status,
     reconciliation_available: raw.reconciliation_available,
     nodes: byAlias(raw.nodes.map(n => ({
       alias: ctx.alias.node.get(n.node_id) || `?${n.node_id}`,
-      measured_mean: round(n.measured_mean),
-      golden_mean: round(n.golden_mean),
-      relative_deviation: round(n.relative_deviation),
-      roles: n.roles,
-      measured_field_count: n.measured_field_count,
+      primary_metric_field_code: n.primary_metric_field_code,
+      primary_metric_selection: n.primary_metric_selection,
+      metric_slots: n.metric_slots.map(slot => ({
+        field_code: slot.field_code,
+        value: round(slot.value),
+        unit: slot.unit,
+        role: slot.role,
+        golden_value: round(slot.golden_value),
+        golden_delta: round(slot.golden_delta),
+        standardized_deviation: round(slot.standardized_deviation),
+        golden_comparison_status: slot.golden_comparison_status,
+        reconciliation_adjustment: round(slot.reconciliation_adjustment),
+        reconciliation_residual: round(slot.reconciliation_residual),
+      })).sort((a, b) => a.field_code.localeCompare(b.field_code)),
     }))),
     edges: byAlias(raw.edges.map(e => ({
       alias: ctx.alias.edge.get(e.edge_id) || `?${e.edge_id}`,
       flow_field_code: e.flow_field_code,
       flow_value: round(e.flow_value),
       reconciliation_adjustment: round(e.reconciliation_adjustment),
+      reconciliation_residual: round(e.reconciliation_residual),
     }))),
+    diagnostics: raw.diagnostics.map(diagnostic => ({ code: diagnostic.code, count: diagnostic.count })),
   };
 }
 

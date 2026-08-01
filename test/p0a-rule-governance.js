@@ -550,7 +550,7 @@ app.whenReady().then(async () => {
       auditRepository.writeAuditLog = originalAffiliatedAudit;
     }
 
-    // Successful mutations audit, and every capability is single-use.
+    // 低风险动作仍可直接成功；G4 受管规则/极值直写必须回滚，且 capability 仍是一次性。
     const successExperienceId = insertExperience('P0A_EXP_SUCCESS');
     const successExpressionId = insertExpression('P0A expression success');
     const successCaseId = insertCase('P0A_CASE_SUCCESS');
@@ -564,10 +564,12 @@ app.whenReady().then(async () => {
       'CAPABILITY_REQUIRED',
     );
     const successExpressionToken = capabilityManager.issue('rule:deleteExpressionRule', adminId);
-    assert.strictEqual(
-      (await invoke('rule:deleteExpressionRule', successExpressionId, successExpressionToken)).ok,
-      true,
+    expectCode(
+      await invoke('rule:deleteExpressionRule', successExpressionId, successExpressionToken),
+      'RULE_MUTATION_FAILED',
     );
+    assert(db.prepare('SELECT 1 FROM expression_rules WHERE id=?').get(successExpressionId),
+      'G4 高风险直删失败必须回滚真相行');
     expectCode(
       await invoke('rule:deleteExpressionRule', protectedExpressionId, successExpressionToken),
       'CAPABILITY_REQUIRED',
@@ -587,31 +589,37 @@ app.whenReady().then(async () => {
     );
 
     const successLimitToken = capabilityManager.issue('industrialLimits.edit', adminId);
-    assert.strictEqual((await invoke('industrialLimits:upsert', {
+    expectCode(await invoke('industrialLimits:upsert', {
       param_code: 'P0A_LIMIT_SUCCESS',
       param_name: 'Success',
       min_value: -10,
       max_value: 90,
       unit: 'C',
-    }, successLimitToken)).ok, true);
+    }, successLimitToken), 'INDUSTRIAL_LIMIT_MUTATION_FAILED');
+    assert.strictEqual(limitRow('P0A_LIMIT_SUCCESS'), undefined,
+      'G4 高风险直接 upsert 被阻时不得留下业务行');
     expectCode(await invoke('industrialLimits:upsert', {
       param_code: 'P0A_LIMIT_REPLAY',
       param_name: 'Replay',
       min_value: 0,
       max_value: 1,
     }, successLimitToken), 'CAPABILITY_REQUIRED');
+    db.prepare(`INSERT INTO industrial_limits
+      (param_code,param_name,min_value,max_value,unit,enabled)
+      VALUES ('P0A_LIMIT_SUCCESS','Fixture',-10,90,'C',1)`).run();
     const successEnabledToken = capabilityManager.issue('industrialLimits.edit', adminId);
-    assert.strictEqual(
-      (await invoke('industrialLimits:setEnabled', 'P0A_LIMIT_SUCCESS', false, successEnabledToken)).ok,
-      true,
+    expectCode(
+      await invoke('industrialLimits:setEnabled', 'P0A_LIMIT_SUCCESS', false, successEnabledToken),
+      'INDUSTRIAL_LIMIT_MUTATION_FAILED',
     );
-    assert.strictEqual(limitRow('P0A_LIMIT_SUCCESS').enabled, 0);
+    assert.strictEqual(limitRow('P0A_LIMIT_SUCCESS').enabled, 1,
+      'G4 高风险直接启停被阻时必须回滚');
     const successDeleteLimitToken = capabilityManager.issue('industrialLimits.edit', adminId);
-    assert.strictEqual(
-      (await invoke('industrialLimits:delete', 'P0A_LIMIT_SUCCESS', successDeleteLimitToken)).ok,
-      true,
+    expectCode(
+      await invoke('industrialLimits:delete', 'P0A_LIMIT_SUCCESS', successDeleteLimitToken),
+      'INDUSTRIAL_LIMIT_MUTATION_FAILED',
     );
-    assert.strictEqual(limitRow('P0A_LIMIT_SUCCESS'), undefined);
+    assert(limitRow('P0A_LIMIT_SUCCESS'), 'G4 高风险直接删除被阻时必须回滚');
 
     for (const action of [
       'CONSTRAINT_RULE_CREATED',
@@ -621,11 +629,7 @@ app.whenReady().then(async () => {
       'CONSTRAINT_RULE_DRAFT_IGNORED',
       'CONSTRAINT_RULES_IMPORTED',
       'EXPERT_EXPERIENCE_DELETED',
-      'EXPRESSION_RULE_DELETED',
       'CASE_REVIEW_MARKED_GOLDEN',
-      'INDUSTRIAL_LIMIT_UPSERT',
-      'INDUSTRIAL_LIMIT_UPDATED',
-      'INDUSTRIAL_LIMIT_DELETE',
     ]) {
       const row = db.prepare(
         'SELECT entry_hash FROM audit_logs WHERE action_code=? ORDER BY id DESC LIMIT 1',

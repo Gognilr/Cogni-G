@@ -1,0 +1,286 @@
+import { randomUUID } from 'crypto';
+import { getDatabase } from '../main/database';
+import { auditRepository } from '../repositories/audit-repository';
+
+export const GOVERNANCE_DUTIES = [
+  'PROCESS_ENGINEER', 'ANALYST', 'MODEL_TRAINER', 'MODEL_VALIDATOR',
+  'MODEL_ACTIVATOR', 'SAFETY_REVIEWER', 'DECISION_APPROVER', 'AUDITOR',
+] as const;
+export type GovernanceDuty = typeof GOVERNANCE_DUTIES[number];
+
+export const GOVERNANCE_ACTIONS = [
+  'READ', 'CREATE', 'EDIT', 'SUBMIT', 'REVIEW', 'APPROVE',
+  'VALIDATE', 'ACTIVATE', 'EXECUTE', 'EXPORT', 'DELETE',
+] as const;
+export type GovernanceAction = typeof GOVERNANCE_ACTIONS[number];
+
+export const GOVERNED_RESOURCE_TYPES = [
+  'PRODUCTION_BATCH', 'GRAPH_REVISION', 'FIELD_SEMANTIC',
+  'MECHANISM_ASSERTION', 'CAUSAL_ASSERTION', 'MODEL_VALIDATION',
+  'RECONCILIATION_MODEL', 'DECISION_CANDIDATE', 'DECISION', 'EXPORT', 'CONFIGURATION_CHANGE_SET',
+] as const;
+export type GovernedResourceType = typeof GOVERNED_RESOURCE_TYPES[number];
+
+export interface GovernanceScope {
+  site_code?: string | null;
+  plant_code?: string | null;
+  process_code?: string | null;
+  batch_id?: string | null;
+}
+
+export interface GovernanceActor {
+  userId: number;
+  name: string;
+  role: 'admin' | 'operator';
+}
+
+export interface GovernanceAccessRequest {
+  action: GovernanceAction;
+  resource_type: GovernedResourceType;
+  resource_id: string;
+  scope: GovernanceScope;
+}
+
+export class GovernanceError extends Error {
+  readonly errorCode: string;
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'GovernanceError';
+    this.errorCode = code;
+    this.code = code;
+  }
+}
+
+const POLICY: Readonly<Record<GovernedResourceType, Partial<Record<GovernanceAction, readonly GovernanceDuty[]>>>> = {
+  PRODUCTION_BATCH: {
+    READ: ['PROCESS_ENGINEER', 'ANALYST', 'AUDITOR'], EDIT: ['PROCESS_ENGINEER'],
+    EXECUTE: ['PROCESS_ENGINEER'], EXPORT: ['AUDITOR', 'DECISION_APPROVER'], DELETE: ['DECISION_APPROVER'],
+  },
+  GRAPH_REVISION: {
+    READ: ['PROCESS_ENGINEER', 'ANALYST', 'AUDITOR'], CREATE: ['PROCESS_ENGINEER'],
+    EDIT: ['PROCESS_ENGINEER'], SUBMIT: ['PROCESS_ENGINEER'], REVIEW: ['SAFETY_REVIEWER'],
+    APPROVE: ['SAFETY_REVIEWER'],
+  },
+  FIELD_SEMANTIC: {
+    READ: ['PROCESS_ENGINEER', 'ANALYST', 'AUDITOR'], EDIT: ['PROCESS_ENGINEER'],
+    SUBMIT: ['PROCESS_ENGINEER'], REVIEW: ['SAFETY_REVIEWER'], APPROVE: ['SAFETY_REVIEWER'],
+  },
+  MECHANISM_ASSERTION: {
+    READ: ['PROCESS_ENGINEER', 'ANALYST', 'AUDITOR'], CREATE: ['PROCESS_ENGINEER'],
+    EDIT: ['PROCESS_ENGINEER'], REVIEW: ['SAFETY_REVIEWER'], APPROVE: ['SAFETY_REVIEWER'],
+  },
+  CAUSAL_ASSERTION: {
+    READ: ['PROCESS_ENGINEER', 'ANALYST', 'AUDITOR'], CREATE: ['ANALYST', 'PROCESS_ENGINEER'],
+    EDIT: ['ANALYST', 'PROCESS_ENGINEER'], REVIEW: ['SAFETY_REVIEWER'], APPROVE: ['SAFETY_REVIEWER'],
+  },
+  MODEL_VALIDATION: {
+    READ: ['MODEL_TRAINER', 'MODEL_VALIDATOR', 'MODEL_ACTIVATOR', 'AUDITOR'],
+    CREATE: ['MODEL_TRAINER'], VALIDATE: ['MODEL_VALIDATOR'], REVIEW: ['MODEL_VALIDATOR'],
+    APPROVE: ['MODEL_VALIDATOR'], ACTIVATE: ['MODEL_ACTIVATOR'],
+  },
+  RECONCILIATION_MODEL: {
+    READ: ['PROCESS_ENGINEER', 'ANALYST', 'SAFETY_REVIEWER', 'AUDITOR'],
+    CREATE: ['PROCESS_ENGINEER'], EDIT: ['PROCESS_ENGINEER'], SUBMIT: ['PROCESS_ENGINEER'],
+    REVIEW: ['SAFETY_REVIEWER'], APPROVE: ['SAFETY_REVIEWER'], EXECUTE: ['PROCESS_ENGINEER'],
+  },
+  DECISION_CANDIDATE: {
+    READ: ['ANALYST', 'PROCESS_ENGINEER', 'DECISION_APPROVER', 'AUDITOR'],
+    CREATE: ['ANALYST', 'PROCESS_ENGINEER'], EDIT: ['ANALYST', 'PROCESS_ENGINEER'],
+    REVIEW: ['DECISION_APPROVER'], APPROVE: ['DECISION_APPROVER'],
+  },
+  DECISION: {
+    READ: ['PROCESS_ENGINEER', 'ANALYST', 'DECISION_APPROVER', 'AUDITOR'],
+    REVIEW: ['DECISION_APPROVER'], APPROVE: ['DECISION_APPROVER'],
+    EXECUTE: ['DECISION_APPROVER'], EXPORT: ['AUDITOR', 'DECISION_APPROVER'],
+  },
+  EXPORT: { READ: ['AUDITOR'], EXPORT: ['AUDITOR', 'DECISION_APPROVER'] },
+  CONFIGURATION_CHANGE_SET: {
+    READ: ['PROCESS_ENGINEER', 'SAFETY_REVIEWER', 'AUDITOR'], CREATE: ['PROCESS_ENGINEER'],
+    EDIT: ['PROCESS_ENGINEER'], SUBMIT: ['PROCESS_ENGINEER'], REVIEW: ['SAFETY_REVIEWER'],
+    APPROVE: ['SAFETY_REVIEWER'], EXECUTE: ['SAFETY_REVIEWER'],
+  },
+};
+
+/**
+ * 这些旧 IPC 会绕过配置变更集直接改写正式真相。全局闸统一拒绝，避免只修某个 handler
+ * 而漏掉 batch/toggle/CSV 等旁路。每个被拒通道都已有可用的配置变更集域。
+ */
+export const HIGH_RISK_DIRECT_MUTATION_CHANNELS: ReadonlySet<string> = new Set([
+  'field:setClassification', 'field:batchSet', 'field:markEconomicConfidential',
+  'field:deleteClassification', 'field:toggleClassificationEnabled', 'field:importSafetyCsv',
+  'industrialLimits:upsert', 'industrialLimits:delete', 'industrialLimits:setEnabled',
+  'rule:saveExpressionRule', 'rule:deleteExpressionRule',
+  'rule:createConstraintRule', 'rule:updateConstraintRule', 'rule:deleteConstraintRule',
+  'rule:confirmDraftRule', 'rule:ignoreDraftRule', 'rule:importConstraintRules',
+  'economics:upsert', 'economics:delete',
+]);
+
+const normalized = (value: string | null | undefined): string | null => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text || null;
+};
+
+function scopeContains(grant: GovernanceScope, requested: GovernanceScope): boolean {
+  for (const key of ['site_code', 'plant_code', 'process_code', 'batch_id'] as const) {
+    const g = normalized(grant[key]);
+    const r = normalized(requested[key]);
+    if (g !== null && g !== r) return false;
+  }
+  return true;
+}
+
+export class GovernanceService {
+  grantAccess(
+    grantor: GovernanceActor,
+    granteeUserId: number,
+    duty: GovernanceDuty,
+    request: GovernanceAccessRequest,
+  ): string {
+    if (grantor.role !== 'admin') throw new GovernanceError('GOV_GRANT_ADMIN_REQUIRED', '仅管理员可授予业务职责');
+    if (!Number.isSafeInteger(granteeUserId) || granteeUserId <= 0) throw new GovernanceError('GOV_INVALID_USER', '被授权用户无效');
+    if (!GOVERNANCE_DUTIES.includes(duty) || !GOVERNANCE_ACTIONS.includes(request.action)
+      || !GOVERNED_RESOURCE_TYPES.includes(request.resource_type)) {
+      throw new GovernanceError('GOV_INVALID_GRANT', '授权职责、动作或资源类型无效');
+    }
+    const resourceId = normalized(request.resource_id);
+    if (!resourceId) throw new GovernanceError('GOV_RESOURCE_REQUIRED', '资源标识不能为空');
+    if (!POLICY[request.resource_type]?.[request.action]?.includes(duty)) {
+      throw new GovernanceError('GOV_DUTY_ACTION_MISMATCH', '业务职责不能执行该资源动作');
+    }
+    if (grantor.userId === granteeUserId && ['REVIEW', 'APPROVE', 'VALIDATE', 'ACTIVATE'].includes(request.action)) {
+      throw new GovernanceError('GOV_SELF_GRANT_REVIEW_FORBIDDEN', '不得给自己授予复核、批准、验证或激活职责');
+    }
+    const db = getDatabase();
+    const user = db.prepare('SELECT is_active FROM users WHERE id=?').get(granteeUserId) as { is_active: number } | undefined;
+    if (!user || user.is_active !== 1) throw new GovernanceError('GOV_INVALID_USER', '被授权用户不存在或已停用');
+    const id = randomUUID();
+    const scope = request.scope || {};
+    db.transaction(() => {
+      db.prepare(`INSERT INTO governance_acl_grants
+        (id,user_id,business_duty,action,resource_type,resource_id,site_code,plant_code,process_code,batch_id,granted_by_user_id,granted_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        id, granteeUserId, duty, request.action, request.resource_type, resourceId,
+        normalized(scope.site_code), normalized(scope.plant_code), normalized(scope.process_code), normalized(scope.batch_id),
+        grantor.userId, new Date().toISOString(),
+      );
+      auditRepository.writeAuditLog({
+        action_code: 'GOVERNANCE_ACCESS_GRANTED', action_target_type: request.resource_type,
+        action_target_uuid: request.resource_id, operator_name: grantor.name,
+        detail_json: JSON.stringify({ grant_id: id, user_id: granteeUserId, duty, action: request.action, scope }),
+      });
+    })();
+    return id;
+  }
+
+  assertAccess(actor: GovernanceActor, request: GovernanceAccessRequest): { allowed: true; duty: GovernanceDuty; grant_id: string } {
+    if (!GOVERNANCE_ACTIONS.includes(request.action) || !GOVERNED_RESOURCE_TYPES.includes(request.resource_type)) {
+      throw new GovernanceError('GOV_INVALID_REQUEST', '治理动作或资源类型无效');
+    }
+    const resourceId = normalized(request.resource_id);
+    if (!resourceId) throw new GovernanceError('GOV_RESOURCE_REQUIRED', '资源标识不能为空');
+    const allowedDuties = POLICY[request.resource_type]?.[request.action];
+    if (!allowedDuties || allowedDuties.length === 0) {
+      throw new GovernanceError('GOV_ACTION_NOT_ALLOWED', '该资源不允许此动作');
+    }
+    const db = getDatabase();
+    const user = db.prepare('SELECT is_active FROM users WHERE id=?').get(actor.userId) as { is_active: number } | undefined;
+    if (!user || user.is_active !== 1) throw new GovernanceError('GOV_ACCESS_DENIED', '用户不存在或已停用');
+    const rows = db.prepare(`SELECT id,business_duty,site_code,plant_code,process_code,batch_id
+      FROM governance_acl_grants
+      WHERE user_id=? AND action=? AND resource_type=? AND resource_id IN (?, '*') AND revoked_at IS NULL`)
+      .all(actor.userId, request.action, request.resource_type, resourceId) as Array<{
+        id: string; business_duty: GovernanceDuty; site_code: string | null; plant_code: string | null;
+        process_code: string | null; batch_id: string | null;
+      }>;
+    const match = rows.find(row => allowedDuties.includes(row.business_duty)
+      && scopeContains(row, request.scope || {}));
+    if (!match) throw new GovernanceError('GOV_ACCESS_DENIED', '缺少匹配 action、resource 与生产作用域的业务授权');
+    return { allowed: true, duty: match.business_duty, grant_id: match.id };
+  }
+
+  /**
+   * 已落地实体必须由主进程按真实关系反查作用域；renderer/handler 传入的 scope 不作为授权事实。
+   * 尚未有业务表的机理、因果、候选和导出实体保持 fail-closed，等各任务落表后补 resolver。
+   */
+  resolveResourceScope(resourceType: GovernedResourceType, resourceId: string): GovernanceScope {
+    const db = getDatabase();
+    const id = normalized(resourceId);
+    if (!id) throw new GovernanceError('GOV_RESOURCE_REQUIRED', '资源标识不能为空');
+    if (resourceType === 'PRODUCTION_BATCH') {
+      const row = db.prepare(`SELECT plant_code,process_code,id AS batch_id FROM production_batches WHERE id=?`).get(id) as GovernanceScope | undefined;
+      if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '生产批次不存在');
+      return row;
+    }
+    if (resourceType === 'GRAPH_REVISION') {
+      const row = db.prepare(`SELECT scope_key AS process_code FROM artifact_versions
+        WHERE artifact_uid=? AND kind='GRAPH_REVISION'`).get(id) as GovernanceScope | undefined;
+      if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '图谱版本不存在');
+      return row;
+    }
+    if (resourceType === 'FIELD_SEMANTIC') {
+      const row = db.prepare(`SELECT process_code FROM field_dictionary
+        WHERE semantic_id=? OR field_code=? LIMIT 1`).get(id, id) as GovernanceScope | undefined;
+      if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '字段语义不存在');
+      return row;
+    }
+    if (resourceType === 'MODEL_VALIDATION') {
+      const numericId = Number(id);
+      if (!Number.isSafeInteger(numericId) || numericId <= 0) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '模型不存在');
+      const row = db.prepare('SELECT process_code FROM ml_model_registry WHERE id=?').get(numericId) as GovernanceScope | undefined;
+      if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '模型不存在');
+      return row;
+    }
+    if (resourceType === 'RECONCILIATION_MODEL') {
+      const row = db.prepare('SELECT process_code FROM reconciliation_models WHERE id=?').get(id) as GovernanceScope | undefined;
+      if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '正式衡算模型不存在');
+      return row;
+    }
+    if (resourceType === 'DECISION') {
+      const numericId = Number(id);
+      if (!Number.isSafeInteger(numericId) || numericId <= 0) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '决策不存在');
+      const row = db.prepare(`SELECT t.process_code,b.plant_code,t.production_batch_id AS batch_id
+        FROM recommendations r JOIN analysis_tasks t ON t.id=r.task_id
+        LEFT JOIN production_batches b ON b.id=t.production_batch_id WHERE r.id=?`).get(numericId) as GovernanceScope | undefined;
+      if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '决策不存在');
+      return row;
+    }
+    if (resourceType === 'CONFIGURATION_CHANGE_SET') {
+      const row = db.prepare(`SELECT site_code,plant_code,process_code,batch_id
+        FROM configuration_change_sets WHERE id=?`).get(id) as GovernanceScope | undefined;
+      if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '配置变更集不存在');
+      return row;
+    }
+    throw new GovernanceError('GOV_RESOURCE_NOT_IMPLEMENTED', '该治理资源尚无权威业务实体，拒绝授权');
+  }
+
+  assertResourceAccess(
+    actor: GovernanceActor,
+    request: Omit<GovernanceAccessRequest, 'scope'>,
+  ): { allowed: true; duty: GovernanceDuty; grant_id: string } {
+    return this.assertAccess(actor, { ...request, scope: this.resolveResourceScope(request.resource_type, request.resource_id) });
+  }
+
+  revokeAccess(grantor: GovernanceActor, grantId: string, reason: string): void {
+    if (grantor.role !== 'admin') throw new GovernanceError('GOV_GRANT_ADMIN_REQUIRED', '仅管理员可撤销业务职责');
+    const id = normalized(grantId); const note = normalized(reason);
+    if (!id || !note) throw new GovernanceError('GOV_REVOKE_REASON_REQUIRED', '授权与撤销原因不能为空');
+    const db = getDatabase();
+    db.transaction(() => {
+      const changed = db.prepare(`UPDATE governance_acl_grants SET revoked_at=?,revoke_reason=?
+        WHERE id=? AND revoked_at IS NULL`).run(new Date().toISOString(), note, id);
+      if (changed.changes !== 1) throw new GovernanceError('GOV_GRANT_NOT_FOUND', '有效授权不存在');
+      auditRepository.writeAuditLog({
+        action_code: 'GOVERNANCE_ACCESS_REVOKED', action_target_type: 'governance_acl_grant',
+        action_target_uuid: id, operator_name: grantor.name, detail_json: JSON.stringify({ reason: note }),
+      });
+    })();
+  }
+
+  assertDifferentActors(firstUserId: number | null | undefined, secondUserId: number, code: string, message: string): void {
+    if (firstUserId != null && Number(firstUserId) === secondUserId) throw new GovernanceError(code, message);
+  }
+}
+
+export const governanceService = new GovernanceService();

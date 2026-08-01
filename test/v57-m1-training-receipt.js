@@ -27,8 +27,12 @@ app.whenReady().then(() => {
     database.initDatabase(path.join(userData, 'm1.db'));
     const db = database.getDatabase();
     const registry = require(dist('services', 'model-registry-service')).modelRegistryService;
+    const governance = require(dist('services', 'governance-service')).governanceService;
     const adminId = Number(db.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('m1-admin', 'M1 Admin', 'x', 'admin')").run().lastInsertRowid);
-    const actor = { userId: adminId, name: 'M1 Admin' };
+    const actor = { userId: adminId, name: 'M1 Admin', role: 'admin' };
+    governance.grantAccess(actor, adminId, 'MODEL_TRAINER', {
+      action: 'CREATE', resource_type: 'MODEL_VALIDATION', resource_id: '*', scope: { process_code: 'm1_pc' },
+    });
 
     // 构造一条通用训练证据（model_training_runs）。overrides 用于制造“未完成验证/被篡改”的负例。
     const makeRun = (suffix, versionId, overrides = {}) => {
@@ -44,11 +48,11 @@ app.whenReady().then(() => {
         training_config_json: JSON.stringify({ feature_field_codes: ['yield'], target_field_codes: ['yield'], model_type: 'xgboost' }),
         dataset_snapshot_json: snapshot, dataset_sha256: sha,
         training_metrics_json: JSON.stringify(metrics), validation_json: JSON.stringify(validation),
-        artifact_paths_json: JSON.stringify(paths), status: 'validated', created_by_name: 'M1 Admin', ...overrides,
+        artifact_paths_json: JSON.stringify(paths), status: 'validated', created_by_user_id: adminId, created_by_name: 'M1 Admin', ...overrides,
       };
       return Number(db.prepare(`INSERT INTO model_training_runs
-        (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name)
-        VALUES (@candidate_id,@process_code,@source_type,@training_run_id,@training_config_json,@dataset_snapshot_json,@dataset_sha256,@training_metrics_json,@validation_json,@artifact_paths_json,@status,@created_by_name)`).run(row).lastInsertRowid);
+        (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name)
+        VALUES (@candidate_id,@process_code,@source_type,@training_run_id,@training_config_json,@dataset_snapshot_json,@dataset_sha256,@training_metrics_json,@validation_json,@artifact_paths_json,@status,@created_by_user_id,@created_by_name)`).run(row).lastInsertRowid);
     };
 
     // M1-1：尚未进入 validated 终态（仍为 candidate）的训练证据，不能注册出模型版本。

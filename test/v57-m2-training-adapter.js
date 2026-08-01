@@ -27,8 +27,12 @@ app.whenReady().then(() => {
     database.initDatabase(path.join(dir, 'm2.db'));
     const db = database.getDatabase();
     const registry = require(dist('services', 'model-registry-service')).modelRegistryService;
+    const governance = require(dist('services', 'governance-service')).governanceService;
     const adminId = Number(db.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('m2-admin', 'M2 Admin', 'x', 'admin')").run().lastInsertRowid);
-    const actor = { userId: adminId, name: 'M2 Admin' };
+    const actor = { userId: adminId, name: 'M2 Admin', role: 'admin' };
+    governance.grantAccess(actor, adminId, 'MODEL_TRAINER', {
+      action: 'CREATE', resource_type: 'MODEL_VALIDATION', resource_id: '*', scope: { process_code: 'm2_pc' },
+    });
 
     // 两个特征字段 + 一个目标，两条样品 —— 与旧用例同构，但收据落在通用训练证据表上。
     const makeRun = (suffix, versionId, overrides = {}) => {
@@ -48,11 +52,11 @@ app.whenReady().then(() => {
         training_config_json: JSON.stringify({ feature_field_codes: ['feed_density'], target_field_codes: ['product_quality'], model_type: 'xgboost' }),
         dataset_snapshot_json: snapshot, dataset_sha256: sha,
         training_metrics_json: JSON.stringify(metrics), validation_json: JSON.stringify(validation),
-        artifact_paths_json: JSON.stringify(paths), status: 'validated', created_by_name: 'M2 Admin', ...overrides,
+        artifact_paths_json: JSON.stringify(paths), status: 'validated', created_by_user_id: adminId, created_by_name: 'M2 Admin', ...overrides,
       };
       return Number(db.prepare(`INSERT INTO model_training_runs
-        (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name)
-        VALUES (@candidate_id,@process_code,@source_type,@training_run_id,@training_config_json,@dataset_snapshot_json,@dataset_sha256,@training_metrics_json,@validation_json,@artifact_paths_json,@status,@created_by_name)`).run(row).lastInsertRowid);
+        (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name)
+        VALUES (@candidate_id,@process_code,@source_type,@training_run_id,@training_config_json,@dataset_snapshot_json,@dataset_sha256,@training_metrics_json,@validation_json,@artifact_paths_json,@status,@created_by_user_id,@created_by_name)`).run(row).lastInsertRowid);
     };
 
     // M2-1：缺少 training_run_id（训练从未真正启动）→ fail-closed，不铸造版本。

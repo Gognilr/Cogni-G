@@ -15,7 +15,10 @@ import { configurationChangeSetService } from '../../services/configuration-chan
 import { boundedJsonRecord } from '../ipc-json-limits';
 
 const Id = z.string().trim().min(1).max(128);
-const Domain = z.enum(['RULE', 'INDUSTRIAL_LIMIT', 'FIELD_CLASSIFICATION', 'ECONOMIC_PRICE_BOOK']);
+const Domain = z.enum([
+  'RULE', 'CONSTRAINT_RULE', 'INDUSTRIAL_LIMIT', 'FIELD_CLASSIFICATION', 'ECONOMIC_PRICE_BOOK',
+  'GRAPH_REVISION', 'FIELD_SEMANTIC', 'MECHANISM_ASSERTION', 'CAUSAL_ASSERTION', 'MODEL_QUALIFICATION',
+]);
 const AddItem = z.object({
   changeSetId: Id,
   configuration_domain: Domain,
@@ -28,6 +31,10 @@ export function registerConfigChangeSetHandlers(ctx: IpcContext): void {
   const actor = () => ctx.actor();
   const consume = (token: string, op: string): ReturnType<typeof ipcErr> | null => {
     try { capabilityManager.consume(token, op); return null; } catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); }
+  };
+  const failure = (error: unknown, fallback: string) => {
+    const value = error as { errorCode?: unknown; message?: unknown };
+    return ipcErr(typeof value?.errorCode === 'string' ? value.errorCode : fallback, String(value?.message || '配置变更操作失败'));
   };
 
   ipcMain.handle('configChangeSet:list', (_e, raw?: unknown) => {
@@ -66,17 +73,17 @@ export function registerConfigChangeSetHandlers(ctx: IpcContext): void {
   ipcMain.handle('configChangeSet:approve', (_e, raw: unknown) => {
     const parsed = parseIpcInput(z.object({ id: Id, note: z.string().max(512).optional(), capabilityToken: Token }), raw); if (!parsed.ok) return parsed.result;
     const capErr = consume(parsed.data.capabilityToken, 'config.changeset.approve'); if (capErr) return capErr;
-    try { return ipcOk(configurationChangeSetService.approve(parsed.data.id, actor(), parsed.data.note)); } catch (e) { return ipcErr('CONFIG_CHANGESET_APPROVE_FAILED', (e as Error).message); }
+    try { return ipcOk(configurationChangeSetService.approve(parsed.data.id, actor(), parsed.data.note)); } catch (e) { return failure(e, 'CONFIG_CHANGESET_APPROVE_FAILED'); }
   });
   ipcMain.handle('configChangeSet:reject', (_e, raw: unknown) => {
     const parsed = parseIpcInput(z.object({ id: Id, note: z.string().max(512).optional(), capabilityToken: Token }), raw); if (!parsed.ok) return parsed.result;
     const capErr = consume(parsed.data.capabilityToken, 'config.changeset.reject'); if (capErr) return capErr;
-    try { return ipcOk(configurationChangeSetService.reject(parsed.data.id, actor(), parsed.data.note)); } catch (e) { return ipcErr('CONFIG_CHANGESET_REJECT_FAILED', (e as Error).message); }
+    try { return ipcOk(configurationChangeSetService.reject(parsed.data.id, actor(), parsed.data.note)); } catch (e) { return failure(e, 'CONFIG_CHANGESET_REJECT_FAILED'); }
   });
   ipcMain.handle('configChangeSet:apply', (_e, raw: unknown) => {
     const parsed = parseIpcInput(z.object({ id: Id, capabilityToken: Token }), raw); if (!parsed.ok) return parsed.result;
     const capErr = consume(parsed.data.capabilityToken, 'config.changeset.apply'); if (capErr) return capErr;
-    try { return ipcOk(configurationChangeSetService.apply(parsed.data.id, actor())); } catch (e) { return ipcErr('CONFIG_CHANGESET_APPLY_FAILED', (e as Error).message); }
+    try { return ipcOk(configurationChangeSetService.apply(parsed.data.id, actor())); } catch (e) { return failure(e, 'CONFIG_CHANGESET_APPLY_FAILED'); }
   });
   ipcMain.handle('configChangeSet:cancel', (_e, raw: unknown) => {
     const parsed = parseIpcInput(z.object({ id: Id }), raw); if (!parsed.ok) return parsed.result;

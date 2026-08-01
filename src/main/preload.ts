@@ -189,7 +189,8 @@ contextBridge.exposeInMainWorld('api', {
     validatePhysics: ()                                   => ipcRenderer.invoke('graph:validatePhysics'),
     // ── P0-D4 DVR 衡算校正（任务实际数据逐节点物料平衡）──
     validateTaskBalance: (taskId: number, writeFlags?: boolean) => ipcRenderer.invoke('graph:validateTaskBalance', taskId, writeFlags),
-    getDataOverlay: (batchId: string)                              => ipcRenderer.invoke('graph:getDataOverlay', batchId),
+    getDataOverlay: (input: { snapshot_id: string })               => ipcRenderer.invoke('graph:getDataOverlay', input),
+    listDataOverlayCandidates: (input?: { process_code?: string, limit?: number }) => ipcRenderer.invoke('graph:listDataOverlayCandidates', input || {}),
     extractSubgraph: (anchorNodeId: string, upDepth?: number, downDepth?: number) => ipcRenderer.invoke('graph:extractSubgraph', anchorNodeId, upDepth, downDepth),
     // ── Phase 5.5 旧表退役 ──
     getRetirementStatus: ()                               => ipcRenderer.invoke('graph:getRetirementStatus'),
@@ -501,6 +502,7 @@ contextBridge.exposeInMainWorld('api', {
   reconciliation: {
     listModels: (processCode?: string) => ipcRenderer.invoke('reconciliation:listModels', processCode),
     saveModel: (id: string | null, input: unknown, token: string) => ipcRenderer.invoke('reconciliation:saveModel', id, input, token),
+    approveModel: (id: string, note: string | null, token: string) => ipcRenderer.invoke('reconciliation:approveModel', id, note, token),
     run: (input: unknown) => ipcRenderer.invoke('reconciliation:run', input),
     listRuns: (modelId?: string, batchId?: string) => ipcRenderer.invoke('reconciliation:listRuns', modelId, batchId),
   },

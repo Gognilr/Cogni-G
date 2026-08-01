@@ -195,6 +195,43 @@ function createMinimalV1Fixture(filePath, opts = {}) {
       unit TEXT
     );
 
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'operator' CHECK(role IN ('admin','operator')),
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      last_login_at TEXT
+    );
+    CREATE INDEX idx_users_username ON users(username);
+    CREATE INDEX idx_users_role ON users(role);
+
+    -- v73 要求这两张平台单位/量纲表在存量库中已存在；它们属于
+    -- legacy 基线事实，fixture 只需提供足以承接后续迁移的最小结构。
+    CREATE TABLE field_type_dimensions (
+      standard_field_type TEXT NOT NULL,
+      m_exp REAL NOT NULL DEFAULT 0,
+      l_exp REAL NOT NULL DEFAULT 0,
+      t_exp REAL NOT NULL DEFAULT 0,
+      theta_exp REAL NOT NULL DEFAULT 0,
+      dimensionless INTEGER NOT NULL DEFAULT 0,
+      pack_id TEXT DEFAULT 'builtin',
+      UNIQUE(standard_field_type, pack_id)
+    );
+
+    CREATE TABLE unit_conversions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      from_unit TEXT NOT NULL,
+      to_unit TEXT NOT NULL,
+      factor REAL NOT NULL,
+      offset REAL NOT NULL DEFAULT 0,
+      dimension TEXT NOT NULL,
+      pack_id TEXT DEFAULT 'builtin',
+      UNIQUE(from_unit, dimension, pack_id)
+    );
+
     INSERT INTO cp_graph_nodes(node_id,node_name,node_type,process_code) VALUES
       ('N1','节点1','unit','P1'),
       ('N2','节点2','unit','P1');

@@ -721,16 +721,39 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   });
 
-  // E5a：图谱数据叠加只读事实包。批次未绑定实测任务时明确不可用，绝不回退设计流量。
-  ipcMain.handle('graph:getDataOverlay', (_event, batchId: unknown) => {
-    const parsed = parseIpcInput(z.string().trim().min(1), batchId);
+  // V6.2 I1：图谱数据叠加只接受显式 evidence snapshot，不按批次猜“最新任务”。
+  const overlayRequestSchema = z.object({ snapshot_id: z.string().trim().min(1) }).strict();
+  ipcMain.handle('graph:getDataOverlay', (_event, input: unknown) => {
+    const parsed = parseIpcInput(overlayRequestSchema, input);
     if (!parsed.ok) return parsed.result;
     try {
-      ctx.assertEntityAccess('production_batch', parsed.data, 'read');
       const { graphDataOverlayService } = require('../../services/graph-data-overlay-service') as typeof import('../../services/graph-data-overlay-service');
-      return ipcOk(graphDataOverlayService.get(parsed.data));
+      // 先解析最小批次根，再逐个过实体 ACL；通过前不投影节点、指标或黄金值。
+      for (const batchId of graphDataOverlayService.resolveAccessBatchIds(parsed.data.snapshot_id)) {
+        ctx.assertEntityAccess('production_batch', batchId, 'read');
+      }
+      return ipcOk(graphDataOverlayService.get(parsed.data.snapshot_id));
     } catch (err) {
       return ipcErr((err as { errorCode?: string }).errorCode || 'GRAPH_OVERLAY_FAILED', (err as Error).message);
+    }
+  });
+
+  // 选择器只返回已授权批次下的权威快照最小投影；空列表即当前没有可用权威事实。
+  const overlayCandidateSchema = z.object({
+    process_code: z.string().trim().min(1).optional(),
+    limit: z.number().int().min(1).max(500).optional(),
+  }).strict();
+  ipcMain.handle('graph:listDataOverlayCandidates', (_event, input: unknown) => {
+    const parsed = parseIpcInput(overlayCandidateSchema, input ?? {});
+    if (!parsed.ok) return parsed.result;
+    try {
+      const actor = ctx.currentUser();
+      const accessibleBatches = productionBatchAccessService.list(actor, parsed.data.process_code);
+      const batchIds = accessibleBatches.map(row => String(row.id || '')).filter(Boolean);
+      const { graphDataOverlayService } = require('../../services/graph-data-overlay-service') as typeof import('../../services/graph-data-overlay-service');
+      return ipcOk(graphDataOverlayService.listCandidates(batchIds, parsed.data.process_code, parsed.data.limit));
+    } catch (err) {
+      return ipcErr((err as { errorCode?: string }).errorCode || 'GRAPH_OVERLAY_CANDIDATES_FAILED', (err as Error).message);
     }
   });
 

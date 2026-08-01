@@ -981,7 +981,9 @@ export class ScaleupService {
       runManifestService.createOn(db, {
         entityType: 'scaleup_run', entityId: runId, taskId: taskRow.id,
         inputSnapshot: { project_id: projectId, from_level: fromLevel, to_level: toLevel, scale_ratio: scaleRatio, operating_point: operatingPoint, basis_task_id: taskRow.id },
-        modelVersion, modelPool: { process_code: fromPc }, graphSha256: null,
+        // G3：工艺显式传入，让清单钉住当时的图谱/语义/单位/约束版本。
+        // 此前这里写死 graphSha256: null，等于宣告"本次运行不知道自己依据了哪版图谱"。
+        modelVersion, modelPool: { process_code: fromPc }, processCode: fromPc,
         settings: { ci_k: k, extrapolation_limit: maxRatio }, algorithmVersion: 'v5.5-scaleup-v1',
       });
     })();
