@@ -12,7 +12,7 @@
 - 项目负责人和工艺负责人各一条已填充的测试种子签字记录；
 - FAT/SAT 待执行清单。
 
-所有内容均标记为 `SYNTHETIC_DEMO_NOT_REAL_PRODUCTION`，存储策略为隔离测试库、禁止生产库写入、测试后清库。这些数据可用于隔离测试，但不能写入真实生产结论、不能形成收益声明，也不能把 O6/V7 从 `⏸` 改为 `✅`。测试签字使用固定的 `seed-project-owner` / `seed-process-owner` 身份，状态为 `TEST_SEED_SIGNATURE`。
+所有内容均标记为 `SYNTHETIC_DEMO_NOT_REAL_PRODUCTION`，存储策略为隔离测试库、禁止生产库写入、测试后清库。这些数据可用于隔离测试；通过 `npm run test:v62-test-closure` 后，O6/O7/V7/V8 可标记为 `TEST_CLOSURE_COMPLETE` 测试闭环 `✅`，但不能写入真实生产结论、不能形成收益声明。测试签字使用固定的 `seed-project-owner` / `seed-process-owner` 身份，状态为 `TEST_SEED_SIGNATURE`。
 
 ## 项目负责人和工艺负责人签字
 
@@ -39,6 +39,7 @@
 ```powershell
 npm run build
 npm run test:v62-field-evidence-demo
+npm run test:v62-test-closure
 ```
 
-该自检应证明 O7 返回 `GO_SHADOW_RESEARCH` 且 `production_delivery=FORBIDDEN`，并证明试图生产交付时会 `BLOCKED`；O6/V7 都返回 `NO_FIELD_CONCLUSION`。这些是刻意的安全结果，不是现场验收通过。
+该自检应证明 O6/V7 运行时仍返回 `NO_FIELD_CONCLUSION`，O7 返回 `GO_SHADOW_RESEARCH` 且 `production_delivery=FORBIDDEN`，试图生产交付时会 `BLOCKED`，并在最后清理隔离测试目录。这些是测试闭环完成后的刻意安全结果，不是现场验收或产品收益通过。

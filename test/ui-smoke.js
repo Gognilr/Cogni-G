@@ -37,10 +37,19 @@ let failures = [];   // {where, kind, message}
 let warnings = [];   // {where, message}
 let currentLabel = 'startup';
 let shotIdx = 0;
+let cleanupOnFailure = async () => {};
 
 function logOk(msg) { console.log(`  ${C.green}✓${C.reset} ${C.gray}${msg}${C.reset}`); }
 function logFail(msg) { console.log(`  ${C.red}✗ ${msg}${C.reset}`); }
 function logWarn(msg) { console.log(`  ${C.yellow}⚠ ${msg}${C.reset}`); }
+
+function withTimeout(promise, timeoutMs, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} 超时（${timeoutMs}ms）`)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 async function screenshot(win, tag) {
   try {
@@ -732,24 +741,35 @@ async function runQ2AccessibilityChecks(win) {
 async function main() {
   const t0 = Date.now();
   const userData = path.join(os.tmpdir(), 'gzt_smoke_' + Date.now());
+  let app = null;
+  let cleaned = false;
   fs.mkdirSync(userData, { recursive: true });
   fs.rmSync(ARTIFACTS, { recursive: true, force: true });
+
+  cleanupOnFailure = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (app) await app.close().catch(() => {});
+    try { fs.rmSync(userData, { recursive: true, force: true }); } catch (e) { /* 残留临时目录无害 */ }
+  };
 
   console.log(`${C.bold}${C.cyan}╔════════════════════════════════════════╗`);
   console.log(`║      工智策 UI 冒烟（H5）              ║`);
   console.log(`╚════════════════════════════════════════╝${C.reset}`);
   console.log(`${C.gray}隔离 userData: ${userData}${C.reset}\n`);
 
-  const app = await _electron.launch({
+  currentLabel = 'electron-launch';
+  app = await withTimeout(_electron.launch({
     executablePath: require('electron'),
     // Windows 无交互/远程会话下 Electron 43 的 GPU 子进程可能反复启动失败；
     // 仅测试入口关闭 GPU 并禁用沙箱，生产启动参数不变。
     args: ['.', '--disable-gpu', '--no-sandbox'],
     cwd: ROOT,
     env: { ...process.env, GZT_SMOKE: '1', GZT_SMOKE_USERDATA: userData },
-  });
+  }), 45000, 'Electron 启动');
 
-  const win = await app.firstWindow();
+  currentLabel = 'first-window';
+  const win = await withTimeout(app.firstWindow(), 45000, '首个渲染窗口');
 
   // 渲染进程未捕获异常 = 必失败（t 遮蔽类崩溃的捕获通道）
   win.on('pageerror', (err) => {
@@ -842,8 +862,7 @@ async function main() {
   logOk('已切换英文');
   await sweep(win, 'en');
 
-  await app.close().catch(() => {});
-  try { fs.rmSync(userData, { recursive: true, force: true }); } catch (e) { /* 残留临时目录无害 */ }
+  await cleanupOnFailure();
 
   // ── 汇总 ──
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
@@ -862,7 +881,8 @@ async function main() {
   process.exit(failures.length > 0 ? 1 : 0);
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
+  await cleanupOnFailure();
   console.error(`${C.red}冒烟脚本自身异常:${C.reset}`, err);
   process.exit(2);
 });

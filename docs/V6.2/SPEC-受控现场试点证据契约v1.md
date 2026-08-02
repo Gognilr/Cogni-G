@@ -2,9 +2,13 @@
 
 ## 1. 目的
 
+测试闭环可以使用隔离种子验证完整链路，但不得把测试收据当作现场收益或生产授权。
+
 O6 把影子运行后的现场试点变成可复核的基线—建议成对证据。它复用现有 `production_evidence_snapshots`、建议/执行反馈和决策收据的引用，不新增平行试点事实表，不新增 DCS/MES 控制通道。契约只负责记录和判定，不把合成夹具、离线报告或模型预测冒充现场收益。
 
 ## 2. 最小记录
+
+本契约还支持仓内 `TEST_CLOSURE_COMPLETE` 测试闭环口径：隔离种子必须完成字段链路、同工艺作用域、聚合、确定性重放、拒答边界和清理动作；它不改变服务运行时的现场声明边界。
 
 每组 `comparison` 必须属于同一 `process_code`，并包含：
 
@@ -37,4 +41,4 @@ O6 把影子运行后的现场试点变成可复核的基线—建议成对证�
 
 - 契约：`src/shared/contracts/controlled-pilot.ts`；纯服务：`src/services/controlled-pilot-service.ts`。
 - 测试：`test/v62-o6-pilot.js` 使用合成夹具，仅验证 fail-closed、聚合和哈希确定性，不能替代真实现场数据。
-- 本 O6 代码门不增加迁移；现场试点的真实批次、真实用户和双负责人签字由项目负责人补录后，才可将 `docs/V6.2/list.md` 的 O6 从 `⏸` 改为 `✅`。
+- 本 O6 代码门不增加迁移；真实批次、真实用户和双负责人签字仍是 `FIELD_EVIDENCE_READY` 的生产声明附加门。隔离种子通过 `npm run test:v62-test-closure` 后，状态源可将 O6 标为测试闭环 `✅`，但服务结果仍保持 `NO_FIELD_CONCLUSION`。

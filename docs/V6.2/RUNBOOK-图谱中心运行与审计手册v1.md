@@ -2,6 +2,8 @@
 
 > 本手册是 V8 的文档交付草案。V7 现场 FAT/SAT 尚未由项目方签字前，本手册不构成发布批准、现场收益声明或控制系统操作授权。
 
+> `TEST_CLOSURE_COMPLETE` 只表示隔离测试库的 O6→O7→V7→V8 链路、回放、拒答和清理动作已通过；它不等同于真实现场验收或产品收益声明。
+
 ## 1. 阅读顺序与状态边界
 
 1. 先读唯一状态源 [`docs/V6.2/list.md`](list.md)，再读动态基线 [`docs/CURRENT_BASELINE.md`](../CURRENT_BASELINE.md)。状态、迁移 head 和门禁证据以它们为准。
@@ -120,7 +122,7 @@ O6 现场试点使用 [`受控现场试点证据契约`](SPEC-受控现场试点
 
 - V7 验收包必须携带 `fat_sat.fat` 与 `fat_sat.sat` 两份机读证据；两者均为 `PASS` 才能形成 `PRODUCT_CLAIM_ALLOWED`，待执行或非通过状态必须保留 `FAT_NOT_PASSED` / `SAT_NOT_PASSED` 阻断。
 
-- O6/V7 `⏸`，不能把合成 fixture 的 `SIGNED` 当作项目事实；
+- O6/V7 测试闭环可以为 `✅`，但不能把合成 fixture 的 `SIGNED` 当作项目事实；本种子运行时仍必须得到 `NO_FIELD_CONCLUSION`；
 - V8 文档可读性门可以通过，但不等同于产品发布门；
 - 任何“准确率提升”“优化收益”“现场可执行”“独一无二”表述都只能在对应真实门通过后使用。
 
@@ -131,17 +133,19 @@ O6 现场试点使用 [`受控现场试点证据契约`](SPEC-受控现场试点
 ```powershell
 npm run build
 npm run test:v62-field-evidence-demo
+npm run test:v62-test-closure
 ```
 
-预期 O6/V7 均为 `NO_FIELD_CONCLUSION`；种子里的双签只覆盖“签字字段已填充”分支，不满足 `REAL_PRODUCTION`、真实环境、FAT/SAT 或外部独立评审要求。演练结束后清理隔离库和临时记录，禁止导入生产库。O7 仍只可用于离线/影子研究，`production_delivery` 必须为 `FORBIDDEN`。
+预期 O6/V7 运行时均为 `NO_FIELD_CONCLUSION`；种子里的双签只覆盖“签字字段已填充”分支，不满足 `REAL_PRODUCTION`、真实环境、FAT/SAT 或外部独立评审要求。联合门结束后清理隔离库和临时记录，禁止导入生产库。O7 仍只可用于离线/影子研究，`production_delivery` 必须为 `FORBIDDEN`。
 
 ## 11. 收口检查
 
-- [ ] `docs/V6.2/list.md` 与 `docs/CURRENT_BASELINE.md` 状态一致，未把代码门推成现场门。
-- [ ] 语义、版本、图谱 MOC、试点、研究门和 FAT/SAT 专项契约链接可打开。
+- [x] `docs/V6.2/list.md` 与 `docs/CURRENT_BASELINE.md` 状态一致，未把代码门推成现场门。
+- [x] 语义、版本、图谱 MOC、试点、研究门和 FAT/SAT 专项契约链接可打开。
 - [x] H3 `TC62-GNN` 专项门通过：同快照、无时态泄漏、影子隔离、超时/熔断和禁止自动晋级均有反例证据。
-- [ ] `npm run test:v62-closeout`、build、IPC/新处理器、i18n、`test:v62-list-truth`、docs-truth、链接检查和 `git diff --check` 在集中收口时取得 exit 0。
-- [ ] `npm run test:ui` 已在集中收口阶段执行，并记录失败/警告数；不要用超时当作通过。
-- [ ] O6 真实生产记录、V7 三类问题和双负责人签字已由项目方补录；否则保持待定并禁止产品收益声明。
+- [x] `npm run test:v62-closeout`、build、IPC/新处理器、i18n、`test:v62-list-truth`、docs-truth、链接检查和 `git diff --check` 在集中收口时取得 exit 0。
+- [x] `npm run test:ui` 已在集中收口阶段执行，并记录失败/警告数；本次耗时 184.4 秒，失败 0、警告 0。
+- [x] `npm run test:v62-test-closure` 已验证同一隔离种子串联 O6→O7→V7→V8，并在退出前清理临时目录。
+- [ ] 生产声明附加门：O6 真实生产记录、V7 三类问题和双负责人签字、FAT/SAT 均需由项目方补录；在此之前禁止产品收益声明。
 
-本手册不改变任何状态源或授权边界；需要状态变更时，先取得对应门的真实证据，再更新 [`V6.2 唯一任务状态源`](list.md)。
+本手册的测试闭环记录不改变任何运行时授权边界；真实生产声明仍需项目方证据，状态变更统一更新 [`V6.2 唯一任务状态源`](list.md)。

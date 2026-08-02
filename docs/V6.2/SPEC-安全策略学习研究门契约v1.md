@@ -21,4 +21,4 @@ O7 只审查 constrained policy / safe RL 的离线回放或影子研究资格�
 - 无论结果如何，`production_delivery` 固定为 `FORBIDDEN`；结果不包含控制量、设定值或执行令牌。
 - 运行时缺失或类型错误的直控标记、控制通道或生产交付标记不得按安全默认放行；服务返回 `NO_GO` 或结构化 `BLOCKED`。`production_delivery_requested` 必须显式为布尔 `false` 才能进入 `GO_SHADOW_RESEARCH`。
 
-O7 的专项测试使用合成 gate fixture，只验证安全边界和稳定哈希，不能替代安全负责人签字或真实现场环境审查。由于 O7 依赖 O6 的现场试点状态，本轮只收口代码/研究契约，`docs/V6.2/list.md` 的 O7 继续保持 `⏸`。
+O7 的专项测试使用合成 gate fixture，只验证安全边界和稳定哈希，不能替代安全负责人签字或真实现场环境审查。`TEST_CLOSURE_COMPLETE` 可在隔离测试库中验证 O6→O7 联合链路并将任务状态收口为 `✅`；O7 运行时仍只能得到 `GO_SHADOW_RESEARCH`，`production_delivery` 固定为 `FORBIDDEN`，不构成生产交付批准。

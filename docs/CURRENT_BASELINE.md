@@ -275,17 +275,17 @@
 
 - O6 收口补强：`BLOCKED` 约束案例不再可能返回 `SIGNED`；缺失或类型混淆的 `shadow_only`/`direct_control_writes` 不进入签字路径，缺失显式 `direct_control_writes=false` 进入 `BLOCKED`，签字时间必须为显式可解析字符串。O7 对缺失/类型错误的直控标记、控制通道数组、生产交付标记或复核时间改为 `NO_GO`，不把缺失安全边界当作安全。
 - V7 收口补强：FAT/SAT 缺失或非 `PASS` 分别返回 `FAT_SAT_EVIDENCE_REQUIRED` / `FAT_NOT_PASSED` / `SAT_NOT_PASSED`，现场确认类型混淆返回 `REAL_ENVIRONMENT_FLAG_INVALID`，双负责人签字时间必须为显式可解析字符串；同一验收包的案例必须属于同一 `process_code`，跨工艺拼包返回 `CASE_PROCESS_SCOPE_MISMATCH`；结果收据携带规范化 `process_code`。
-- 按先编译后运行顺序，`npm run test:v62-o6-pilot` **8/8**、`npm run test:v62-o7-policy` **8/8**、`npm run test:v62-v7-acceptance` **8/8**、现场种子回放、`tsc` 和 docs-truth 均 exit 0。O6/O7/V7/V8 仍不改状态，真实批次、现场环境、独立签字和 FAT/SAT 仍是仓外依赖。
+- 按先编译后运行顺序，`npm run test:v62-o6-pilot` **8/8**、`npm run test:v62-o7-policy` **8/8**、`npm run test:v62-v7-acceptance` **8/8**、现场种子回放、`tsc` 和 docs-truth 均 exit 0。真实批次、现场环境、独立签字和 FAT/SAT 仍是生产声明附加门，不阻塞隔离种子测试闭环。
 
 ## V6.2 集中收口（2026-08-01）
 
 - 最终 `npm run verify` exit 0（约 385 秒）；主回归 **1228 passed / 0 failed / 29 skipped**。V6.2 closeout、build、IPC、i18n、docs/link、Electron exit-code 与 `git diff --check` 门均通过。
-- 状态源核对：H3 已于 2026-08-02 重新激活并完成 `TC62-GNN` 离线/影子回放安全门；`npm run test:v62-list-truth` 校验 V6.2 46 项任务中 42 项完成、O6/O7/V7/V8 4 项外部待定；这些 `⏸` 仍仅因真实生产现场证据、独立签字和 FAT/SAT 等仓外依赖未满足，代码/文档门已通过，未形成产品收益或正式发布声明。
-- 2026-08-02 集中 `npm run test:v62-closeout` exit 0；它包含 V6.2 状态真值、H3/H5/H6、O1～O7、O6/V7 现场证据演示种子回放、V1～V8、W5/W6 专项门，但不替代 O6/O7/V7/V8 所需的仓外证据。
+- 状态源核对：H3 已于 2026-08-02 重新激活并完成 `TC62-GNN` 离线/影子回放安全门；当前 `npm run test:v62-list-truth` 校验 V6.2 46 项任务全部完成测试闭环，并强制 O6→O7、V7→V8 依赖顺序。O6/O7/V7/V8 的运行时仍不形成现场/产品声明，真实生产证据继续作为生产声明附加门。
+- 2026-08-02 集中 `npm run test:v62-closeout` exit 0；它包含 V6.2 状态真值、H3/H5/H6、O1～O7、O6/V7 现场证据演示种子回放、`test:v62-test-closure` 联合闭环、V1～V8、W5/W6 专项门；另执行 `npm run test:ui`，中文/英文各 14 页，耗时 184.4 秒，失败 0、警告 0。上述门不授予生产交付或产品收益声明。
 - G1 offline golden 已刷新至 `v62.g1.offline.v4`，当前工艺 G1C 能耗绑定缺失时 fail-closed；未提交或推送，保留工作区既有改动。
 
 ## V6.2 现场证据演示种子（2026-08-02）
 
 - 新增 `test/fixtures/v62-field-evidence-demo.json`、`test/v62-field-evidence-demo.js` 和《现场证据演示种子数据 v1》；按内置 `needle_coke` 延迟焦化图谱的 PREP/COKE/FRAC/CALC 阶段、F-01/T-101/H-101/DC-101/C-101/V-101/K-201/T-201 节点和实际字段编码生成三组虚构批次、两名演示用户、四条用户记录、三类 FAT/SAT 案例、O7 影子回放字段及两条 `TEST_SEED_SIGNATURE` 测试签字记录。
-- 种子统一标记 `SYNTHETIC_DEMO_NOT_REAL_PRODUCTION`；`npm run test:v62-field-evidence-demo` 明确验证 O7 可进入 `GO_SHADOW_RESEARCH` 但 `production_delivery=FORBIDDEN`，任何生产交付请求为 `BLOCKED`，O6/V7 返回 `NO_FIELD_CONCLUSION`。测试签字只覆盖字段和流程，不生成真实授权，不写生产数据库、不形成收益声明，O6/O7/V7/V8 仍保持 `⏸`。
-- 门禁：`npm run build`、现场种子回放、`npm run test:v62-o7-policy`（8/8）、`npm run test:v62-v8-docs`（6/6）、`npm run test:docs-truth`、活跃文档链接检查和 `git diff --check` 均 exit 0。
+- 种子统一标记 `SYNTHETIC_DEMO_NOT_REAL_PRODUCTION`；`npm run test:v62-field-evidence-demo` 与 `npm run test:v62-test-closure` 明确验证 O7 可进入 `GO_SHADOW_RESEARCH` 但 `production_delivery=FORBIDDEN`，任何生产交付请求为 `BLOCKED`，O6/V7 返回 `NO_FIELD_CONCLUSION`。测试签字只覆盖字段和流程，不生成真实授权，不写生产数据库、不形成收益声明；四项任务状态的 `✅` 表示 `TEST_CLOSURE_COMPLETE`。
+- 门禁：`npm run build`、现场种子回放、`npm run test:v62-test-closure`、`npm run test:v62-o7-policy`（8/8）、`npm run test:v62-v8-docs`（6/6）、`npm run test:docs-truth`、活跃文档链接检查和 `git diff --check` 均 exit 0。

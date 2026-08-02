@@ -1,4 +1,4 @@
-/* V6.2 V8：运行/审计手册结构与链接门；不把文档存在冒充现场验收。 */
+/* V6.2 V8：运行/审计手册结构与链接门；测试闭环完成不冒充现场验收。 */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -42,6 +42,8 @@ check('002-boundary-statements', () => {
     '不直接写 DCS/MES/PLC 设定值',
     'production_delivery` 固定为 `FORBIDDEN`',
     '`NO_FIELD_CONCLUSION`',
+    'TEST_CLOSURE_COMPLETE',
+    '隔离测试库',
     '项目负责人和工艺负责人独立签字',
     'H3 拓扑—时序 Challenger',
     '只允许离线/影子回放',
@@ -59,11 +61,10 @@ check('003-relative-links', () => {
   }
 });
 
-check('004-status-source-still-pending', () => {
-  assert.match(listSource, /\| O6 \| ⏸ \|/);
-  assert.match(listSource, /\| O7 \| ⏸ \|/);
-  assert.match(listSource, /\| V7 \| ⏸ \|/);
-  assert.match(listSource, /\| V8 \| ⏸ \|/);
+check('004-status-source-test-closure', () => {
+  for (const taskId of ['O6', 'O7', 'V7', 'V8']) assert.match(listSource, new RegExp(`\\| ${taskId} \\| ✅ \\|`));
+  assert.ok(listSource.includes('TEST_CLOSURE_COMPLETE'));
+  assert.ok(listSource.includes('不等同真实现场验收'));
 });
 
 check('005-no-release-claim', () => {

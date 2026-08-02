@@ -1,6 +1,6 @@
 'use strict';
 
-/* V6.2 唯一状态源真值门：不替代现场证据，只防止任务状态、完成记录和依赖边界漂移。 */
+/* V6.2 唯一状态源真值门：不替代生产声明证据，只防止测试闭环状态、完成记录和依赖边界漂移。 */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -32,8 +32,10 @@ assert(taskRows.every(row => row.status === done || row.status === pending), '�
 const completed = taskRows.filter(row => row.status === done);
 const pendingRows = taskRows.filter(row => row.status === pending);
 const statusById = new Map(taskRows.map(row => [row.id, row.status]));
+if (statusById.get('O6') === pending) assert.strictEqual(statusById.get('O7'), pending, 'O7 不得早于 O6 现场试点');
 if (statusById.get('O7') === done) assert.strictEqual(statusById.get('O6'), done, 'O7 不得早于 O6 完成');
 if (statusById.get('V7') === done) assert.strictEqual(statusById.get('O6'), done, 'V7 不得早于 O6 完成');
+if (statusById.get('V7') === pending) assert.strictEqual(statusById.get('V8'), pending, 'V8 不得早于 V7 现场验收');
 if (statusById.get('V8') === done) assert.strictEqual(statusById.get('V7'), done, 'V8 不得早于 V7 完成');
 
 const completionStart = lines.findIndex(line => line.includes('完成记录'));
@@ -63,4 +65,4 @@ for (const row of pendingRows) {
 const h3Record = completionLines.find(line => line.startsWith('### ') && line.includes(' H3 '));
 assert(h3Record && completionLines.slice(completionLines.indexOf(h3Record)).some(line => line.includes('test:v62-h3-topology') && /通过|exit 0|\d+\/\d+/.test(line)), 'H3 专项门证据未登记');
 
-console.log(`[v62-list-truth] PASS ${taskRows.length} 项任务：${completed.length} 项已完成，${pendingRows.length} 项保持外部待定`);
+console.log(`[v62-list-truth] PASS ${taskRows.length} 项任务：${completed.length} 项测试闭环完成，${pendingRows.length} 项保持外部待定`);
