@@ -3867,9 +3867,10 @@ app.whenReady().then(async () => {
     else {
       await t('S59-7 buildLocalContextPack 注入介质安全参考（高压氢气→Hydrogen LEL/UEL）', () => {
         const tr = taskRepo.createTask({ task_name: 'S59本地', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S59测试', target_summary: 'local' });
+        xdb.prepare("UPDATE analysis_tasks SET process_code='S59' WHERE id=?").run(tr.id);
         // 确保库内有一条可燃介质边（S58-4 的"高压氢气"边通常仍在；此处再补一条确定存在）
-        const a = graphRepo.addNode({ displayName: 'S59源', nodeType: 'source', x: 0, y: 0 }).node_id;
-        const b = graphRepo.addNode({ displayName: 'S59炉', nodeType: 'reactor', x: 100, y: 0 }).node_id;
+        const a = graphRepo.addNode({ displayName: 'S59源', nodeType: 'source', processCode: 'S59', x: 0, y: 0 }).node_id;
+        const b = graphRepo.addNode({ displayName: 'S59炉', nodeType: 'reactor', processCode: 'S59', x: 100, y: 0 }).node_id;
         const e = graphRepo.addEdge({ fromNode: a, toNode: b, edgeType: 'material' });
         xdb.prepare("UPDATE cp_graph_edges SET medium='高压氢气' WHERE edge_id=?").run(e.edge_id);
         const pack = localCtx.buildLocalContextPack(tr.id, null, [], []);
@@ -4327,7 +4328,7 @@ app.whenReady().then(async () => {
         zdb.prepare("INSERT INTO prompt_template_versions (template_code, version_no, role_prompt, task_prompt, data_prompt, reasoning_prompt, output_prompt, created_by) VALUES ('S65_TPL','1','你是工艺分析助手','分析任务','{{context}}','逐步推理','仅返回 JSON','test')").run();
       }
       // callExternalModel 硬阻断要求图谱节点非空 → 种一个节点
-      graphRepo.addNode({ displayName: 'S65节点', nodeType: 'unit', nodeCode: 'S65-N1', parentAreaCode: '装置区', parentStageCode: '主工段' });
+      graphRepo.addNode({ displayName: 'S65节点', nodeType: 'unit', nodeCode: 'S65-N1', parentAreaCode: '装置区', parentStageCode: '主工段', processCode: 'S65_FB' });
 
       await t('S65-2 #1 NULL 工艺任务 callExternalModel → 跳过 ML 预测（不落预测）+ 写审计', async () => {
         const tk = taskRepo.createTask({ task_name: 'S65_NULLPC', task_type: 'target_achievement', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: '验证 NULL 工艺守门' });
@@ -7912,6 +7913,18 @@ app.whenReady().then(async () => {
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      82: { drop: mig.V82_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_candidate_admissions'" },
+      79: { drop: mig.V79_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('recommendations') WHERE name='action_package_json'" },
+      78: { drop: mig.V78_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='equipment_health_evidence'" },
+      77: { drop: mig.V77_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_proof_receipts'" },
+      76: { drop: mig.V76_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='steady_state_requirement_profiles'" },
+      75: { drop: mig.V75_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('field_dictionary') WHERE name='measurement_status'" },
       74: { drop: mig.V74_REVERSE_SQL,
             check: "SELECT 1 FROM pragma_table_info('production_evidence_snapshots') WHERE name='snapshot_contract_version'" },
       73: { drop: mig.V73_REVERSE_SQL,

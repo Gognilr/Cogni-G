@@ -1,0 +1,16 @@
+{
+  "contract": "chemical_counterexample_factory.v1",
+  "origin": "SYNTHETIC_COUNTEREXAMPLE",
+  "scenarios": [
+    { "id": "DIMENSION_MIX", "category": "cross_dimension", "input": ["temperature:200°C", "pressure:2MPa"], "expected": "BLOCKED_DIMENSION" },
+    { "id": "UNIT_CONVERSION", "category": "unit_conversion", "input": ["1t/h", "1000kg/h"], "expected": "NORMALIZED_EQUAL" },
+    { "id": "GAS_STANDARD_STATE", "category": "gas_standard_state", "input": ["100Nm³/h", "100m³/h"], "expected": "BLOCKED_REFERENCE_STATE" },
+    { "id": "INTERNAL_RECYCLE", "category": "recycle", "input": ["feed=100kg/h", "recycle=20kg/h", "product=80kg/h"], "expected": "RECYCLE_NOT_EXTERNAL_OUTPUT" },
+    { "id": "TANK_ACCUMULATION", "category": "inventory", "input": ["in=100kg/h", "out=80kg/h", "inventory_delta=20kg/h"], "expected": "BALANCED_WITH_INVENTORY" },
+    { "id": "REACTION_GENERATION", "category": "reaction", "input": ["reactant=100mol/h", "product=100mol/h"], "expected": "STOICHIOMETRIC_TERM_REQUIRED" },
+    { "id": "CYCLIC_EQUIPMENT", "category": "cycle_phase", "input": ["phase=REGENERATION", "flow=0"], "expected": "MODE_SPECIFIC" },
+    { "id": "MISSING_KEY_MEASUREMENT", "category": "missing_measurement", "input": ["feed=present", "product=missing"], "expected": "BLOCKED_UNOBSERVABLE" },
+    { "id": "EVENT_SWITCH", "category": "event_switch", "input": ["window=01:00-02:00", "switch=01:30"], "expected": "WINDOW_CONTAMINATED" },
+    { "id": "LAGGED_LAB", "category": "lab_lag", "input": ["sample=01:00", "result=04:00", "residence=120min"], "expected": "LABEL_ALIGNMENT_REQUIRED" }
+  ]
+}

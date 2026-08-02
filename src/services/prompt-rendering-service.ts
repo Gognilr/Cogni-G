@@ -250,13 +250,10 @@ export class PromptRenderingService {
       }
     } catch { /* 查询失败不阻断主流程 */ }
 
-    // Phase 5.4 GraphRAG：构建工艺图谱上下文（{{process_graph}} 占位符）
-    // 同时触发质量守恒 + 液压头物理验证，违规写入审计日志
-    let processGraphText = '（工艺图谱为空，尚未在"工艺图谱"页面配置节点）';
-    try {
-      const { graphRagService } = require('./graph-rag-service') as typeof import('./graph-rag-service');
-      processGraphText = graphRagService.buildProcessGraphContext(task.id);
-    } catch { /* 图谱服务异常不阻断主流程 */ }
+    // V6.2 C3：prompt renderer 不再独立查库/序列化图谱。
+    // GraphRAG、LLM gateway 和外发编排由同一 ContextRetrievalService/投影块收敛，
+    // 此处只保留占位文本，避免同一请求同时出现旧 process_graph 与 canonical graph block。
+    const processGraphText = '（工艺图谱由统一上下文检索器按授权工艺/快照注入；未取得作用域时不外发）';
 
     return {
       task: JSON.stringify({
@@ -436,8 +433,8 @@ export class PromptRenderingService {
       rejection_history: '[1] 任务「示例历史任务」（AT-EXAMPLE）\n    操作目标：进料量（提升产品收率）\n    驳回原因：设备产能受限\n\n[2] 任务「示例历史任务 2」（AT-EXAMPLE2）\n    操作目标：反应温度（优化选择性）\n    驳回原因：操作安全风险过高',
       // G3：预览占位（正式渲染时由 process_metric_definitions 安全范围填充）
       physical_constraints: '【系统安全约束指令 — 强制执行】\n以下参数的推荐值受物理安全阈值限制：\n  - 反应温度（示例 T001）推荐值必须在 [120.0, 200.0] 区间内\n  - 进料流量（示例 F002）推荐值必须在 [0.5, 10.0] 区间内',
-      // Phase 5.4：预览占位（正式渲染时由 GraphRagService 填充真实工艺图谱）
-      process_graph: 'process_graph:\n  nodes:\n    - id: "node-001"\n      name: "进料预热器"\n      type: "heat-exchanger"\n      z_level: 10.0\n    - id: "node-002"\n      name: "主反应器"\n      type: "reactor"\n      z_level: 5.0\n  edges:\n    - from: "进料预热器"\n      to: "主反应器"\n      type: "material"\n      flow: "120.5 kg/h"',
+      // C3：预览只保留统一检索器的授权占位，避免在 renderer 内生成第二份图谱块。
+      process_graph: '（工艺图谱由统一上下文检索器按授权工艺/快照注入；未取得作用域时不外发）',
       // ADV-3：预览占位（正式渲染时由 _buildCandidateSpaceText 计算工艺设计范围∩工业极值）
       candidate_space: '【候选值安全槽位 — 强制要求】\n以下参数的推荐值必须严格落在候选槽位内：\n  - 反应温度（T001）候选值槽位: [130.0, 195.0]\n  - 进料流量（F002）候选值槽位: [0.8, 9.0]\n注意：硬约束越界的建议会被系统拒绝或剔除。',
     };

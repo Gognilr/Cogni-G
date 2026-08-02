@@ -41,7 +41,7 @@ app.whenReady().then(async () => {
       db.prepare("INSERT INTO prompt_templates (template_code, template_name, task_type, model_type, is_default, active_version_no, enabled) VALUES ('M5_TPL','M5测试模板','target_achievement',NULL,1,'1',1)").run();
       db.prepare("INSERT INTO prompt_template_versions (template_code, version_no, role_prompt, task_prompt, data_prompt, reasoning_prompt, output_prompt, created_by) VALUES ('M5_TPL','1','角色','任务','{{context}}','推理','仅返回 JSON','test')").run();
     }
-    graphRepo.addNode({ displayName: 'M5节点', nodeType: 'unit', nodeCode: 'M5-N1', parentAreaCode: '测试区', parentStageCode: '测试段' });
+    graphRepo.addNode({ displayName: 'M5节点', nodeType: 'unit', nodeCode: 'M5-N1', parentAreaCode: '测试区', parentStageCode: '测试段', processCode: 'M5_PROCESS' });
     const provider = modelConfig.saveProvider({
       id: 'm5-local', name: 'M5 Local', provider_type: 'local', vendor: 'custom',
       endpoint_url: 'http://127.0.0.1:1/v1/chat/completions', model_name: 'stub', enabled: true, timeout_ms: 1000,

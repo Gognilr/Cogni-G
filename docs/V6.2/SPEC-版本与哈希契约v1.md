@@ -107,7 +107,7 @@
 | `UNIT_SET` | 单位与量纲集 | 全局 | 是 | ✅ G3 | G3 |
 | `CONSTRAINT_SET` | 约束规则集 | 工艺 | 是 | ✅ G3 | G3 / O1 |
 | `FEATURE_SCHEMA` | 特征契约 | 全局 | 是 | ✅ V6.1 M9 | M9 |
-| `MECHANISM_SCHEMA` | 机理片段规范 | 全局 | 是 | ❌ 占位 | H1 |
+| `MECHANISM_SCHEMA` | 机理片段规范 | 全局 | 是 | ✅ H1 | H1 |
 | `EVIDENCE_SNAPSHOT` | 生产证据快照 | 实例 | **是** | ✅ C1 v2 | C1 |
 | `COMPILER_MANIFEST` | 编译与运行清单 | 实例 | 是 | ✅ 存量 R2 | R2 / C2 |
 | `DECISION_RECEIPT` | 决策收据 | 实例 | **否** | ❌ 占位 | O5 / W7 |
@@ -116,8 +116,9 @@ G3 任务描述点名八类；第九类 `FIELD_SEMANTIC_SET` 是 G2 已交付的
 且 PLAN §4.4 的 `CanonicalContextIR.semantics.schema_sha256` 直接引用它。
 不纳入 DAG，语义修订就无法向下游传播失效。
 
-**`implemented: false` 的三类在服务层被拒绝注册**（错误码 `AV_KIND_NOT_IMPLEMENTED`）。
-契约冻结不等于能力具备，不允许用空内容冒充"机理/快照/收据已有版本"。
+**`implemented: false` 的工件在服务层被拒绝注册**（错误码 `AV_KIND_NOT_IMPLEMENTED`）。
+当前仅 `DECISION_RECEIPT` 仍未交付；H1 的 `MECHANISM_SCHEMA` 已登记七类声明式片段，
+但模板仍是 `SPEC_ONLY`，现场公式与参数必须通过新 revision/批准链后才能作为生产机理。
 
 ### 3.1 身份
 
@@ -268,8 +269,9 @@ ML 那边回答"这批样本还能用吗"，这边回答"这份结论依据的�
 1. **未迁移那 53 个文件的既有哈希调用。** 本轮只建立唯一实现并接管清单的三个锚。
    逐处替换会同时改动数十条业务路径的哈希值，属独立轮次；
    在那之前，`canonical-hash.ts` 是**新代码的强制入口**，不是存量的现状描述。
-2. **`DECISION_RECEIPT` / `MECHANISM_SCHEMA` 只有契约没有实体**，分属 O5 / H1；
-   `EVIDENCE_SNAPSHOT` 已由 C1 v2 实现。服务层对尚未交付的工件主动拒绝注册。
+2. **`DECISION_RECEIPT` 仍只有契约没有实体**，属 O5 / W7；
+   `MECHANISM_SCHEMA` 已由 H1 登记为全局声明式规范，但七类模板仍是 `SPEC_ONLY`，
+   不代表现场已经批准生产公式。`EVIDENCE_SNAPSHOT` 已由 C1 v2 实现。
 3. **未做资源级 ACL。** 谁能读写工件版本属 G4。当前 `artifact-version-service`
    不注册 IPC，无渲染层出口。
 4. **未接管 `graph_snapshots`。** 该表仍是死表；是否复活由 W6（MOC 图谱版本）裁定。

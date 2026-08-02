@@ -110,9 +110,9 @@ export const ARTIFACT_KIND_SPECS: Readonly<Record<ArtifactKind, ArtifactKindSpec
   },
   MECHANISM_SCHEMA: {
     kind: 'MECHANISM_SCHEMA', label: '机理片段规范', upstream: ['UNIT_SET'], scope: 'GLOBAL',
-    recomputable: true, implemented: false, ownerTask: 'H1',
-    note: '本版本只占位：H1 未开工，无生产方。注册该种类的工件会被服务层拒绝，'
-      + '不允许用空内容冒充"机理已有版本"。',
+    recomputable: true, implemented: true, ownerTask: 'H1',
+    note: 'H1 已交付七类局部机理片段的声明式规范、显式失败码与降级契约。'
+      + '模板仍是 SPEC_ONLY；现场公式与参数必须形成新 revision 并经过批准。',
   },
   EVIDENCE_SNAPSHOT: {
     kind: 'EVIDENCE_SNAPSHOT', label: '生产证据快照',

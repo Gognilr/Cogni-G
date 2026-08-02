@@ -76,6 +76,7 @@ import {
   type HistorianStreamMetadata,
   type HistorianStreamResult,
 } from './historian-stream-ingestion-service';
+import { SteadyAlignmentService, STEADY_ALIGNMENT_CONTRACT } from './steady-alignment-service';
 
 // 历史调用点/测试沿用本模块导出的两个纯工具，实现已迁至 file-adapters/shared（唯一实现）
 export { normalizeTimestamp, parseCsvLine };
@@ -389,6 +390,8 @@ export interface PairedLabel {
   window_id: number;
   win_start: string;
   win_end: string;
+  alignment_status?: 'READY' | 'DEGRADED' | 'BLOCKED';
+  alignment_policy_sha256?: string;
 }
 
 /** P0-D3：未找到稳态窗的化验值（数据导入中心展示为待处理队列） */
@@ -399,6 +402,9 @@ export interface UnpairedLabel {
   label_sampled_at: string;
   lag_minutes: number;
   t_feat: string;
+  reason_code?: string;
+  reason_detail?: string;
+  alignment_status?: 'READY' | 'DEGRADED' | 'BLOCKED';
 }
 
 export interface LabelPairingResult {
@@ -980,6 +986,7 @@ export class HistorianImportService {
             sourceSystem: lineageSourceSystem(dataContract.sourceSystem),
             declaredBy: declaration.declaredBy,
             declaredAt: declaration.declaredAt,
+            qualityCode: dataContract.qualityCode,
             fields: result.lineageFields,
           }, db);
           return {
@@ -1269,6 +1276,7 @@ export class HistorianImportService {
    */
   detectSteadyWindows(batchId: number, opts?: SteadyWindowOptions, processScope?: string | null): { windows: SteadyWindow[]; keyFields: string[]; diagnostics: SteadyDiagnostics } {
     const db = getDatabase();
+    const alignmentService = new SteadyAlignmentService(db);
     const windowHours = opts?.windowHours ?? parseFloat(this.getSetting('steady_window_hours') ?? '2');
     const stepMinutes = opts?.stepMinutes ?? parseFloat(this.getSetting('steady_step_minutes') ?? '30');
     if (!(windowHours > 0) || !(stepMinutes > 0)) throw new Error('稳态窗参数无效（窗长/步进必须 > 0）');
@@ -1284,8 +1292,13 @@ export class HistorianImportService {
     const procOf = (f: string): string | null => fpMap.get(f) ?? null;
 
     // 1. 关键字段集 K（为空 → 阻断提示，不静默全选）
-    const allKeyFields = (db.prepare('SELECT field_code FROM field_dictionary WHERE is_steady_key = 1').all() as { field_code: string }[])
-      .map(r => r.field_code);
+    const configuredProfiles = alignmentService.listProfiles();
+    const profileRequiredFields = configuredProfiles.flatMap(profile => profile.required_fields);
+    const allKeyFields = [...new Set([
+      ...(db.prepare('SELECT field_code FROM field_dictionary WHERE is_steady_key = 1').all() as { field_code: string }[])
+        .map(r => r.field_code),
+      ...profileRequiredFields,
+    ])].sort();
     if (allKeyFields.length === 0) {
       throw new Error('尚未指定任何稳态判定关键字段。请先在「工艺组态中心 → 字典管理 → 字段字典」中勾选参与稳态判定的关键字段（is_steady_key）');
     }
@@ -1351,7 +1364,10 @@ export class HistorianImportService {
     const scope = (processScope && String(processScope).trim()) ? String(processScope).trim() : null;
     let targets: Array<string | null>;
     if (scope) targets = [scope];
-    else { targets = [...procKeyMap.keys()]; if (targets.length === 0) targets = [null]; } // 仅共享键 → 单一未分类桶
+    else {
+      targets = [...new Set([...procKeyMap.keys(), ...configuredProfiles.map(profile => profile.process_code)])];
+      if (targets.length === 0) targets = [null];
+    } // 仅共享键 → 单一未分类桶
 
     // 单桶判稳扫描（双指针，每字段独立游标 + 失败归因诊断）。返回稳态合并段 + 字段诊断。
     const scanBucket = (gateKeysPresent: string[]): {
@@ -1428,25 +1444,42 @@ export class HistorianImportService {
     db.transaction(() => {
       for (const P of targets) {
         // 本桶判稳门：本工艺关键字段 + 共享键（P=null 桶仅用共享键）
-        const gateKeys = (P === null) ? sharedKeys : [...(procKeyMap.get(P) ?? []), ...sharedKeys];
+        const profileRequirement = alignmentService.resolveRequirement(P, null, 'DEFAULT');
+        const gateKeys = (P === null)
+          ? sharedKeys
+          : [...new Set([...(procKeyMap.get(P) ?? []), ...sharedKeys, ...profileRequirement.required_fields])];
         const gatePresent = gateKeys.filter(k => byField.has(k));
         for (const k of gatePresent) activeKeysUnion.add(k);
         for (const k of gateKeys) if (!byField.has(k)) missingUnion.add(k);
         if (gatePresent.length === 0) continue; // 本桶无任何关键字段数据 → 跳过
         // M7：本桶必需键（is_steady_required=1 且属于本工艺或共享）缺任一条 →
         //   生成 INSUFFICIENT_DATA 状态窗，不继续用剩余字段判稳形成候选（F-32）。
-        const bucketRequired = requiredKeyFields.filter(k => {
-          const p = procOf(k);
-          return P === null ? p === null : (p === P || p === null);
-        });
+        const bucketRequired = profileRequirement.source === 'EXPLICIT_PROFILE'
+          ? profileRequirement.required_fields
+          : requiredKeyFields.filter(k => {
+            const p = procOf(k);
+            return P === null ? p === null : (p === P || p === null);
+          });
         const missingRequired = bucketRequired.filter(k => !byField.has(k));
-        if (missingRequired.length > 0) {
+        const profileBlockingIssues = profileRequirement.issues.filter(item => item.blocking);
+        if (missingRequired.length > 0 || profileBlockingIssues.length > 0) {
           const insStats: Record<string, unknown> = {
             [STEADY_META_KEY]: {
               method: STEADY_METHOD_ID,
               status_reason: 'INSUFFICIENT_DATA',
+              i4_contract: STEADY_ALIGNMENT_CONTRACT,
+              alignment_status: 'BLOCKED',
+              requirement_profile_id: profileRequirement.profile_id,
               missing_required_keys: missingRequired,
               required_keys: bucketRequired,
+              alignment_reason_codes: [
+                ...(missingRequired.length > 0 ? ['REQUIRED_STEADY_FIELD_MISSING'] : []),
+                ...profileBlockingIssues.map(item => item.code),
+              ],
+              alignment_reason_detail: [
+                ...(missingRequired.length > 0 ? [`缺少必需稳态字段：${missingRequired.join(',')}`] : []),
+                ...profileBlockingIssues.map(item => item.detail),
+              ],
               window_hours: windowHours,
               detected_at: new Date().toISOString(),
             },
@@ -1463,7 +1496,23 @@ export class HistorianImportService {
         for (const k of gatePresent) bucketSeries.set(k, byField.get(k)!);
         const regimes = segmentOperatingRegimes(bucketSeries, { minSegment: MIN_WINDOW_POINTS });
         regimesByBucket.set(P, regimes);
+        const blockedSegments: Array<{ startMs: number; endMs: number; assessment: ReturnType<SteadyAlignmentService['assessWindow']> }> = [];
         for (const seg of merged) {
+          const fieldPoints: Record<string, number> = {};
+          for (const field of gatePresent) {
+            fieldPoints[field] = byField.get(field)?.filter(point => point.tMs >= seg.startMs && point.tMs <= seg.endMs).length ?? 0;
+          }
+          const assessment = alignmentService.assessWindow({
+            processCode: P,
+            startIso: toLocalIso(seg.startMs),
+            endIso: toLocalIso(seg.endMs),
+            observedFieldCodes: gatePresent,
+            fieldPoints,
+          });
+          if (assessment.status === 'BLOCKED') {
+            blockedSegments.push({ startMs: seg.startMs, endMs: seg.endMs, assessment });
+            continue;
+          }
           // stats 仅纳入本工艺字段 + 共享字段（杜绝跨工艺字段串入同一窗）
           const stats: Record<string, FieldWindowStats | SteadyWindowMeta> = {};
           for (const [field, arr] of byField) {
@@ -1490,6 +1539,19 @@ export class HistorianImportService {
             regime_total: regimes.length,
             window_hours: windowHours,
             detected_at: new Date().toISOString(),
+            i4_contract: STEADY_ALIGNMENT_CONTRACT,
+            alignment_status: assessment.status,
+            alignment_policy_sha256: assessment.alignment_policy_sha256,
+            requirement_profile_id: assessment.requirement.profile_id,
+            required_fields: assessment.requirement.required_fields,
+            missing_required_fields: [],
+            event_ids: assessment.event_ids,
+            event_blockers: assessment.event_blockers,
+            sampling_periods_s: assessment.sampling_periods_s,
+            lag_policy_sha256: null,
+            feature_schema_hash: WINDOW_FEATURE_SCHEMA_V1_HASH,
+            alignment_reason_codes: assessment.issues.map(item => item.code),
+            alignment_reason_detail: assessment.issues.map(item => item.detail),
           };
           const winStart = toLocalIso(seg.startMs);
           const winEnd = toLocalIso(seg.endMs);
@@ -1500,6 +1562,35 @@ export class HistorianImportService {
             stats_json: JSON.stringify(stats), status: 'candidate',
             task_id: null, created_at: new Date().toISOString(), process_code: P,
           });
+        }
+        for (const blocked of blockedSegments) {
+          const assessment = blocked.assessment;
+          const blockedStats = {
+            [STEADY_META_KEY]: {
+              method: STEADY_METHOD_ID,
+              segmentation: SEGMENT_METHOD_ID,
+              r_critical: CR_R_CRITICAL,
+              lambda: [CR_LAMBDA1, CR_LAMBDA2, CR_LAMBDA3] as [number, number, number],
+              regime_index: regimeIndexAt(regimes, blocked.startMs),
+              regime_total: regimes.length,
+              window_hours: windowHours,
+              detected_at: new Date().toISOString(),
+              i4_contract: STEADY_ALIGNMENT_CONTRACT,
+              alignment_status: 'BLOCKED' as const,
+              alignment_policy_sha256: assessment.alignment_policy_sha256,
+              requirement_profile_id: assessment.requirement.profile_id,
+              required_fields: assessment.requirement.required_fields,
+              missing_required_fields: [],
+              event_ids: assessment.event_ids,
+              event_blockers: assessment.event_blockers,
+              sampling_periods_s: assessment.sampling_periods_s,
+              lag_policy_sha256: null,
+              feature_schema_hash: WINDOW_FEATURE_SCHEMA_V1_HASH,
+              alignment_reason_codes: assessment.issues.map(item => item.code),
+              alignment_reason_detail: assessment.issues.map(item => item.detail),
+            },
+          };
+          insert.run(batchId, toLocalIso(blocked.startMs), toLocalIso(blocked.endMs), JSON.stringify(blockedStats), 'insufficient_data', P);
         }
       }
       db.prepare("UPDATE historian_import_batches SET status = 'processed' WHERE batch_id = ?").run(batchId);
@@ -1785,6 +1876,7 @@ export class HistorianImportService {
    */
   async pairLabelsWithFeatures(opts?: { commit?: boolean; selected?: Array<{ field_code: string; sampled_at: string }> }): Promise<LabelPairingResult> {
     const db = getDatabase();
+    const alignmentService = new SteadyAlignmentService(db);
     // 入选子集（commit 时按需过滤）；不传或空 → null 表示「全部入池」（向后兼容）
     const selectedSet = (opts?.selected && opts.selected.length > 0)
       ? new Set(opts.selected.map(x => x.field_code + '|' + x.sampled_at))
@@ -1850,21 +1942,85 @@ export class HistorianImportService {
       const labelProc = fp.get(s.field_code) ?? null;
       const tMs = Date.parse(s.sampled_at);
       if (!isFinite(tMs)) continue;
-      const tFeat = tMs - lf.lag * 60000;
-      const matchedWindows = windows.filter(x => tFeat >= x.startMs && tFeat <= x.endMs
-        && (!labelProc || x.process_code === labelProc));
-      if (matchedWindows.length !== 1) {
-        unpaired.push({ field_code: s.field_code, field_name: lf.name, label_value: s.value, label_sampled_at: s.sampled_at, lag_minutes: lf.lag, t_feat: new Date(tFeat).toISOString() });
+      // 调用对齐服务前先做同工艺作用域收窄；服务层仍会再次校验，
+      // 这里避免标签在任何兼容/降级路径误碰其它工艺的稳态窗。
+      const processScopedWindows = labelProc
+        ? windows.filter(x => x.process_code === labelProc)
+        : windows.filter(x => !x.process_code);
+      const alignment = alignmentService.alignLabelToWindows({
+        labelFieldCode: s.field_code,
+        processCode: labelProc,
+        labelSampledAt: s.sampled_at,
+        windows: processScopedWindows,
+      });
+      // 只有恰好一个窗口才允许继续；零窗口和多窗口都保留为未配对事实，
+      // 不得通过选择“第一条”或 null 猜测生产归属。
+      const matchedWindows = alignment.candidates;
+      const ambiguousWindowMatch = matchedWindows.length !== 1;
+      const candidate = ambiguousWindowMatch ? null : matchedWindows[0];
+      const fallbackLag = candidate?.lagMinutes ?? alignment.lag_minutes_min ?? lf.lag;
+      const fallbackTFeat = tMs - fallbackLag * 60000;
+      if (!candidate) {
+        const ambiguous = matchedWindows.length > 1;
+        unpaired.push({
+          field_code: s.field_code,
+          field_name: lf.name,
+          label_value: s.value,
+          label_sampled_at: s.sampled_at,
+          lag_minutes: fallbackLag,
+          t_feat: new Date(fallbackTFeat).toISOString(),
+          reason_code: alignment.reason_codes[0] ?? (ambiguous ? 'AMBIGUOUS_STEADY_WINDOW' : 'NO_STEADY_WINDOW'),
+          reason_detail: alignment.reason_detail[0] ?? null,
+          alignment_status: alignment.status,
+        });
         continue;
       }
-      const w = matchedWindows[0];
+      const w = windows.find(x => x.window_id === candidate.window_id);
+      if (!w) {
+        unpaired.push({
+          field_code: s.field_code,
+          field_name: lf.name,
+          label_value: s.value,
+          label_sampled_at: s.sampled_at,
+          lag_minutes: candidate.lagMinutes,
+          t_feat: new Date(tMs - candidate.lagMinutes * 60000).toISOString(),
+          reason_code: 'STEADY_WINDOW_NOT_FOUND',
+          reason_detail: `alignment candidate ${candidate.window_id} was not present in the loaded window set`,
+          alignment_status: alignment.status,
+        });
+        continue;
+      }
+      const lagMinutes = candidate.lagMinutes;
+      const tFeat = tMs - candidate.lagMinutes * 60000;
       // 训练池中的每一行都必须锚定且只锚定一个真实生产批次；零批次和多批次都
       // 不能以 null/猜测身份进入池，否则 group_batch 无法证明跨批次隔离。
       if (Number(w.production_batch_count) !== 1 || !w.production_batch_id) {
-        unpaired.push({ field_code: s.field_code, field_name: lf.name, label_value: s.value, label_sampled_at: s.sampled_at, lag_minutes: lf.lag, t_feat: new Date(tFeat).toISOString() });
+        unpaired.push({
+          field_code: s.field_code,
+          field_name: lf.name,
+          label_value: s.value,
+          label_sampled_at: s.sampled_at,
+          lag_minutes: lagMinutes,
+          t_feat: new Date(tFeat).toISOString(),
+          reason_code: 'PRODUCTION_BATCH_SCOPE_REQUIRED',
+          reason_detail: 'feature point must map to exactly one production batch before pairing',
+          alignment_status: alignment.status,
+        });
         continue;
       }
-      paired.push({ field_code: s.field_code, field_name: lf.name, label_value: s.value, label_sampled_at: s.sampled_at, lag_minutes: lf.lag, t_feat: new Date(tFeat).toISOString(), window_id: w.window_id, win_start: w.win_start, win_end: w.win_end });
+      paired.push({
+        field_code: s.field_code,
+        field_name: lf.name,
+        label_value: s.value,
+        label_sampled_at: s.sampled_at,
+        lag_minutes: lagMinutes,
+        t_feat: new Date(tFeat).toISOString(),
+        window_id: w.window_id,
+        win_start: w.win_start,
+        win_end: w.win_end,
+        alignment_status: alignment.status,
+        alignment_policy_sha256: alignment.policy_sha256,
+      });
       // 子集过滤：commit 且指定了 selected 时，仅入池入选者；未入选仍留在 paired 队列待下次。
       if (opts?.commit && (!selectedSet || selectedSet.has(s.field_code + '|' + s.sampled_at))) {
         const { fields: stats, meta } = parseWindowStats(w.stats_json); // A3s：同上
@@ -1891,6 +2047,9 @@ export class HistorianImportService {
           _process_code: labelProc,
           _quality_grade: w.production_quality_grade || null,
           _label_verification_status: s.label_verification_status || 'UNVERIFIED',
+          _steady_alignment_contract: STEADY_ALIGNMENT_CONTRACT,
+          _alignment_status: alignment.status,
+          _alignment_policy_sha256: alignment.policy_sha256,
         };
         // B1c：A3s PELT 工况段只作 Mondrian 校准分层元数据，不计入特征列。
         if (typeof meta?.regime_index === 'number') sample.regime_index = meta.regime_index;
@@ -1962,7 +2121,7 @@ export class HistorianImportService {
    * 单位口径不一致时（kg/h vs m³/h）结果仅作起点参考——故标注"估算"。
    * 任一环节缺数据则跳过该跳；无可估算返回 { minutes: null }。
    */
-  estimateResidenceTime(fieldCode: string): { minutes: number | null; hops: Array<{ node: string; volume: number; flow: number; minutes: number }>; note: string } {
+  estimateResidenceTime(fieldCode: string, processCode?: string | null): { minutes: number | null; hops: Array<{ node: string; volume: number; flow: number; minutes: number }>; note: string } {
     const db = getDatabase();
     const hops: Array<{ node: string; volume: number; flow: number; minutes: number }> = [];
     try {
@@ -1977,8 +2136,37 @@ export class HistorianImportService {
         }
         return null;
       };
-      // 起点节点：绑定该字段的节点
-      const start = db.prepare('SELECT node_id FROM cp_graph_node_metrics WHERE field_code = ? LIMIT 1').get(fieldCode) as { node_id: string } | undefined;
+      const nodeColumns = new Set((db.prepare('PRAGMA table_info(cp_graph_nodes)').all() as Array<{ name: string }>).map(row => row.name));
+      const hasNodeProcess = nodeColumns.has('process_code');
+      let scope = typeof processCode === 'string' ? processCode.trim() : '';
+      if (scope && !hasNodeProcess) {
+        return { minutes: null, hops, note: '图谱节点缺少工艺作用域，无法安全估算停留时间' };
+      }
+      // 没有显式工艺时，只允许从字段绑定反推唯一工艺；跨工艺绑定必须由调用方补充作用域。
+      if (!scope && hasNodeProcess) {
+        const boundProcesses = db.prepare(`
+          SELECT DISTINCT NULLIF(trim(n.process_code), '') AS process_code
+          FROM cp_graph_node_metrics m
+          JOIN cp_graph_nodes n ON n.node_id = m.node_id AND n.is_active = 1
+          WHERE m.field_code = ? AND NULLIF(trim(n.process_code), '') IS NOT NULL
+        `).all(fieldCode) as Array<{ process_code: string | null }>;
+        const distinctProcesses = boundProcesses.map(row => row.process_code).filter((value): value is string => Boolean(value));
+        if (distinctProcesses.length > 1) {
+          return { minutes: null, hops, note: '该字段绑定多个工艺，必须显式提供 processCode 后再估算' };
+        }
+        scope = distinctProcesses[0] || '';
+      }
+      const nodeScope = (alias: string): string => hasNodeProcess && scope ? ` AND ${alias}.process_code = ?` : '';
+      const scopeParams = (): string[] => hasNodeProcess && scope ? [scope] : [];
+
+      // 起点节点：绑定该字段的节点；有工艺作用域时同时约束节点归属。
+      const start = db.prepare(`
+        SELECT m.node_id
+        FROM cp_graph_node_metrics m
+        JOIN cp_graph_nodes n ON n.node_id = m.node_id AND n.is_active = 1
+        WHERE m.field_code = ?${nodeScope('n')}
+        LIMIT 1
+      `).get(fieldCode, ...scopeParams()) as { node_id: string } | undefined;
       if (!start) return { minutes: null, hops, note: '该字段未绑定图谱节点，无法估算' };
 
       const visited = new Set<string>();
@@ -1986,23 +2174,43 @@ export class HistorianImportService {
       let total = 0;
       while (cur && !visited.has(cur)) {
         visited.add(cur);
-        const node = db.prepare('SELECT node_id, display_name, class_attrs_json FROM cp_graph_nodes WHERE node_id = ? AND is_active = 1').get(cur) as { node_id: string; display_name: string; class_attrs_json: string | null } | undefined;
+        const node = db.prepare(`
+          SELECT node_id, display_name, class_attrs_json
+          FROM cp_graph_nodes n
+          WHERE node_id = ? AND is_active = 1${nodeScope('n')}
+        `).get(cur, ...scopeParams()) as { node_id: string; display_name: string; class_attrs_json: string | null } | undefined;
         if (!node) break;
         const vol = findVolume(node.class_attrs_json);
-        // 入边设计流量之和
-        const inEdges = db.prepare('SELECT flow_quantity FROM cp_graph_edges WHERE to_node = ? AND is_active = 1 AND flow_quantity IS NOT NULL').all(cur) as { flow_quantity: number }[];
+        // 入边设计流量之和；源节点与目标节点都必须属于同一工艺，避免跨工艺边污染估算。
+        const inEdges = db.prepare(`
+          SELECT e.flow_quantity
+          FROM cp_graph_edges e
+          JOIN cp_graph_nodes src ON src.node_id = e.from_node AND src.is_active = 1
+          JOIN cp_graph_nodes dst ON dst.node_id = e.to_node AND dst.is_active = 1
+          WHERE e.to_node = ? AND e.is_active = 1 AND e.flow_quantity IS NOT NULL
+            ${nodeScope('src')}${nodeScope('dst')}
+        `).all(cur, ...scopeParams(), ...scopeParams()) as { flow_quantity: number }[];
         const flow = inEdges.reduce((s, e) => s + (e.flow_quantity > 0 ? e.flow_quantity : 0), 0);
         if (vol != null && flow > 0) {
           const mins = (vol / flow) * 60;
           hops.push({ node: node.display_name, volume: vol, flow, minutes: Math.round(mins * 10) / 10 });
           total += mins;
         }
-        // 上游：取第一条入边的源节点（主路径近似）
-        const up = db.prepare('SELECT from_node FROM cp_graph_edges WHERE to_node = ? AND is_active = 1 ORDER BY created_at ASC LIMIT 1').get(cur) as { from_node: string } | undefined;
+        // 上游：取同一工艺第一条入边的源节点（主路径近似）。
+        const up = db.prepare(`
+          SELECT e.from_node
+          FROM cp_graph_edges e
+          JOIN cp_graph_nodes src ON src.node_id = e.from_node AND src.is_active = 1
+          JOIN cp_graph_nodes dst ON dst.node_id = e.to_node AND dst.is_active = 1
+          WHERE e.to_node = ? AND e.is_active = 1
+            ${nodeScope('src')}${nodeScope('dst')}
+          ORDER BY e.created_at ASC LIMIT 1
+        `).get(cur, ...scopeParams(), ...scopeParams()) as { from_node: string } | undefined;
         cur = up ? up.from_node : null;
       }
       if (hops.length === 0) return { minutes: null, hops, note: '上游路径缺少容积或设计流量数据，无法估算' };
-      return { minutes: Math.round(total), hops, note: '沿上游主路径累加 Σ(容积÷入边设计流量)×60；单位口径需人工核对，仅作起点' };
+      const scopeNote = scope ? `；process scope=${scope}` : '；未发现可用工艺作用域，按存量全局绑定兼容读取';
+      return { minutes: Math.round(total), hops, note: '沿上游主路径累加 Σ(容积÷入边设计流量)×60；单位口径需人工核对，仅作起点' + scopeNote };
     } catch (e) {
       return { minutes: null, hops, note: '估算异常：' + (e as Error).message };
     }

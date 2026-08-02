@@ -29,6 +29,8 @@ import { equipmentLossService } from '../../services/equipment-loss-service';
 import { fieldEconomicsDerivationService } from '../../services/field-economics-derivation-service';
 import { batchEconomicAccountingService, EconomicCalculationType } from '../../services/batch-economic-accounting-service';
 import { economicTraceabilityService } from '../../services/economic-traceability-service';
+import { economicResultService, EconomicResultError } from '../../services/economic-result-service';
+import { ECONOMIC_RESULT_KINDS, ECONOMIC_RESULT_LAYERS, type EconomicResultInput } from '../../shared/contracts/economic-result';
 import { breakEvenPurchasePriceService } from '../../services/break-even-purchase-price-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
@@ -43,6 +45,20 @@ const BatchRunInputSchema = z.object({
   overrides: z.record(z.number().finite()).optional(),
 });
 const BatchRunListSchema = z.number().int().positive();
+const EconomicResultSchema = z.object({
+  task_id: z.number().int().positive(),
+  layer: z.enum(ECONOMIC_RESULT_LAYERS),
+  kind: z.enum(ECONOMIC_RESULT_KINDS),
+  value: z.number().finite(),
+  currency: z.string().trim().regex(/^[A-Z][A-Z0-9_-]{0,15}$/),
+  components: z.record(z.number().finite()).optional(),
+  production_batch_id: z.string().trim().max(256).nullable().optional(),
+  source_run_id: z.string().trim().max(256).nullable().optional(),
+  evidence_snapshot_id: z.string().trim().max(256).nullable().optional(),
+  basis: z.record(z.unknown()),
+  confirmed_by: z.string().trim().max(256).nullable().optional(),
+  confirmation_evidence: z.record(z.unknown()).nullable().optional(),
+}).strict();
 const EconomicRunTraceSchema = z.string().uuid();
 const ConversionFormulaSchema = z.object({
   name: z.string().trim().min(1).max(128),
@@ -890,6 +906,30 @@ export function registerEconHandlers(ctx: IpcContext): void {
     ctx.assertEntityAccess('task', parsed.data, 'read');
     try { return ipcOk(batchEconomicAccountingService.listForTask(parsed.data)); }
     catch (e) { return ipcErr('BATCH_ECON_LIST_FAILED', (e as Error).message); }
+  });
+
+  /** V6.2 I7：写入预计机会、生产实绩或财务确认结果；三层共享既有经济运行事实。 */
+  ipcMain.handle('econ:recordResultLayer', (_event, input: unknown, token?: string) => {
+    const parsed = parseIpcInput(EconomicResultSchema, input); if (!parsed.ok) return parsed.result;
+    const authErr = requireEconToken(token); if (authErr) return authErr;
+    ctx.assertEntityAccess('task', parsed.data.task_id, 'write');
+    try {
+      const actor = ctx.actor();
+      return ipcOk(economicResultService.record(parsed.data as EconomicResultInput, actor.name));
+    } catch (error) {
+      if (error instanceof EconomicResultError) return ipcErr(error.errorCode, error.message);
+      throw error;
+    }
+  });
+
+  ipcMain.handle('econ:listResultLayers', (_event, taskId: unknown) => {
+    const parsed = parseIpcInput(BatchRunListSchema, taskId); if (!parsed.ok) return parsed.result;
+    ctx.assertEntityAccess('task', parsed.data, 'read');
+    try { return ipcOk(economicResultService.listForTask(parsed.data)); }
+    catch (error) {
+      if (error instanceof EconomicResultError) return ipcErr(error.errorCode, error.message);
+      throw error;
+    }
   });
 
   /** V6.0 J3：明细追溯为只读，不补造血缘；数量/价格/公式/封签均原样返回。 */

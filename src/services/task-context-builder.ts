@@ -103,6 +103,8 @@ export interface SixLayerPackOptions {
   /** 血缘行的实体维度（默认不限定，取该 field_code 的最新一条血缘）。 */
   entityType?: string;
   entityId?: string;
+  /** C3：上下文调用可显式限定工艺；缺省仅保留旧组态骨架的全局预览兼容。 */
+  processCode?: string;
   /** 显式库句柄（测试/多库场景）；不传走单例。 */
   database?: Database.Database;
 }
@@ -1111,11 +1113,15 @@ export class TaskContextBuilder {
   private buildCausalTopology(processCode: string | null): TaskContextPackage['causal_topology'] {
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const { graphRepository } = require('../repositories/graph-repository') as typeof import('../repositories/graph-repository');
-      const gNodes = graphRepository.listAllNodes().filter((n: { process_code?: string | null }) => !processCode || n.process_code === processCode);
+      const { contextRetrievalService } = require('./context-retrieval-service') as typeof import('./context-retrieval-service');
+      const scoped = contextRetrievalService.retrieve({
+        processCode,
+        allowConfigurationPreview: !processCode,
+        budget: { max_nodes: 5000, max_edges: 10000 },
+      });
+      const gNodes = scoped.nodes;
       if (!gNodes.length) return undefined;
-      const nodeIds = new Set(gNodes.map((n: { node_id: string }) => n.node_id));
-      const gEdges = graphRepository.listAllEdges().filter((e: { from_node: string; to_node: string }) => nodeIds.has(e.from_node) && nodeIds.has(e.to_node));
+      const gEdges = scoped.edges;
 
       // node_id → 抽象代号映射（不外发真实名/位号）
       const idMap = new Map<string, string>();
@@ -1201,9 +1207,34 @@ export class TaskContextBuilder {
    * 顶层附 `provenance_summary`。PRODUCTION 模式下任一字段查不到血缘来源 → 阻断式抛
    * RuntimeModeViolationError(B-03)；DEVELOPMENT/DEMO 标 Unknown 放行（既有行为不变）。
    */
+  /**
+   * V6.2 C2：共享的 CanonicalContextIR 编译入口。
+   *
+   * 用惰性 require 保持旧六层构建器与新编译器的依赖方向，C2 阶段只做内部只读双跑，
+   * 不改变现有 build() 消费者的载荷形状。
+   */
+  compileCanonicalContext(
+    input: import('./context-compiler-service').ContextCompilerInput,
+  ): import('../shared/contracts/canonical-context-ir').CompiledCanonicalContext {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { contextCompilerService } = require('./context-compiler-service') as typeof import('./context-compiler-service');
+    return contextCompilerService.compile(input);
+  }
+
+  /**
+   * V6.2 C4：动态摘要也必须走唯一编译器；调用方不得在 renderer/LLM 侧自行拼均值、斜率或时序。
+   */
+  compileTemporalSummary(
+    input: import('../shared/contracts/temporal-summary').TemporalSummaryInput,
+  ): import('../shared/contracts/temporal-summary').TemporalSummaryResult {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { temporalSummaryService } = require('./temporal-summary-service') as typeof import('./temporal-summary-service');
+    return temporalSummaryService.compile(input);
+  }
+
   buildSixLayerPack(options: SixLayerPackOptions = {}): TaskContextPackage {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { graphRepository } = require('../repositories/graph-repository') as typeof import('../repositories/graph-repository');
+    const { contextRetrievalService } = require('./context-retrieval-service') as typeof import('./context-retrieval-service');
     type GNode = import('../repositories/graph-repository').GraphNode;
     type GMetric = import('../repositories/graph-repository').GraphNodeMetric;
 
@@ -1222,11 +1253,13 @@ export class TaskContextBuilder {
       return unknownProvenance(production);
     };
 
-    const nodes: GNode[] = graphRepository.listAllNodes();
-    const metricsByNode = new Map<string, GMetric[]>();
-    for (const n of nodes) {
-      metricsByNode.set(n.node_id, graphRepository.listNodeMetrics(n.node_id));
-    }
+    const scoped = contextRetrievalService.loadScopedGraph({
+      database: options.database,
+      processCode: options.processCode ?? null,
+      allowConfigurationPreview: !options.processCode,
+    });
+    const nodes: GNode[] = scoped.nodes;
+    const metricsByNode = scoped.metrics_by_node as Map<string, GMetric[]>;
 
     const layer2: unknown[] = [];   // 原料质量（source）
     const layer4: unknown[] = [];   // 中间产出（sample）
@@ -1263,7 +1296,8 @@ export class TaskContextBuilder {
     const pushConstraint = (m: GMetric): void => {
       if (!m.is_external_send || constraintSeen.has(m.field_code)) return;
       constraintSeen.add(m.field_code);
-      const def = graphRepository.getField(m.field_code);
+      const def = d.prepare('SELECT safe_range_min, safe_range_max, constraint_type FROM field_dictionary WHERE field_code=?')
+        .get(m.field_code) as { safe_range_min: number | null; safe_range_max: number | null; constraint_type?: string | null } | undefined;
       const min = def?.safe_range_min ?? m.safe_range_min ?? null;
       const max = def?.safe_range_max ?? m.safe_range_max ?? null;
       layer6.push({

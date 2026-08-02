@@ -33,7 +33,9 @@ function deferred() {
     assert.match(page, /window\.api\.graph\.listDataOverlayCandidates\(input\)/);
     assert.match(page, /window\.api\.graph\.getDataOverlay\(\{ snapshot_id: snapshotId \}\)/);
     assert.doesNotMatch(page, /window\.prompt\(/);
-    assert.doesNotMatch(page, /batchLineage\.list/);
+    // `listAssignableUsers` is a separate, legitimate evidence-panel lookup;
+    // only the old direct batch list fallback is forbidden here.
+    assert.doesNotMatch(page, /window\.api\.batchLineage\.list\(/);
   });
 
   await tc('TC62-OVERLAY-UI-002', '选择器有可见标签、空态与可访问状态通告', () => {

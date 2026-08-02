@@ -19,6 +19,10 @@ export interface ModelProviderConfig {
   temperature: number;
   max_tokens: number;
   input_token_limit: number;
+  /** C5：云端输入价格（每 1k Token）；未配置时外发门 fail-closed。 */
+  cost_per_kilo_token?: number;
+  /** C5：单次请求成本上限；留空表示仅估算、不设置额外上限。 */
+  max_cost_per_call?: number;
   top_p: number;
   frequency_penalty: number;
   presence_penalty: number;
@@ -533,6 +537,8 @@ export class ModelConfigService {
       temperature: config.temperature ?? 0.7,
       max_tokens: config.max_tokens ?? 4096,
       input_token_limit: config.input_token_limit ?? 32768,
+      ...(config.cost_per_kilo_token !== undefined && { cost_per_kilo_token: config.cost_per_kilo_token }),
+      ...(config.max_cost_per_call !== undefined && { max_cost_per_call: config.max_cost_per_call }),
       top_p: config.top_p ?? 0.9,
       frequency_penalty: config.frequency_penalty ?? 0,
       presence_penalty: config.presence_penalty ?? 0,
@@ -694,6 +700,8 @@ export class ModelConfigService {
     temperature?: number;
     max_tokens?: number;
     input_token_limit?: number;
+    cost_per_kilo_token?: number;
+    max_cost_per_call?: number;
     system_prompt_prefix?: string;
   } {
     return {
@@ -706,6 +714,8 @@ export class ModelConfigService {
       temperature: provider.temperature,
       max_tokens: provider.max_tokens,
       input_token_limit: provider.input_token_limit || 32768,
+      ...(provider.cost_per_kilo_token !== undefined ? { cost_per_kilo_token: provider.cost_per_kilo_token } : {}),
+      ...(provider.max_cost_per_call !== undefined ? { max_cost_per_call: provider.max_cost_per_call } : {}),
       system_prompt_prefix: provider.system_prompt_prefix || undefined,
     };
   }

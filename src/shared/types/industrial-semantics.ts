@@ -131,6 +131,14 @@ export type EvidenceGrade = typeof EVIDENCE_GRADES[number];
 /** §6.3 消费顺序：有效主测点 → 已批准替代 → 经验证计算值 → 人工核验值 → 缺失。 */
 export const EVIDENCE_CONSUMPTION_ORDER: readonly EvidenceGrade[] = ['MEASURED', 'RECONCILED', 'DERIVED', 'MANUAL', 'ABSENT'];
 
+// ── 11. 测点运行状态（I3）──────────────────────────────────────────────────
+/**
+ * 测点静态状态。`UNKNOWN` 是 fail-closed 的初始值：未经过工艺/仪表人员确认的
+ * 字段不能因为“看起来像测点”而进入绑定或消费。
+ */
+export const MEASUREMENT_STATUSES = ['ACTIVE', 'MAINTENANCE', 'OUT_OF_SERVICE', 'UNKNOWN'] as const;
+export type MeasurementStatus = typeof MEASUREMENT_STATUSES[number];
+
 // ── 契约本体 ───────────────────────────────────────────────────────────────
 export interface IndustrialFieldSemanticV1 {
   field_code: string;
@@ -151,6 +159,16 @@ export interface IndustrialFieldSemanticV1 {
   sampling_period_s?: number | null;
   expected_lag_s?: { min: number; max: number } | null;
   control_relation: ControlRelation;
+  /** I3：仪表安装位置/端口；不得由 renderer 或 LLM 猜测。 */
+  installation_position?: string | null;
+  /** I3：仪表量程下界/上界；消费期对实测值做范围门。 */
+  instrument_range_min?: number | null;
+  instrument_range_max?: number | null;
+  /** I3：标定有效期（ISO-8601）；两端都声明后才可通过绑定门。 */
+  calibration_valid_from?: string | null;
+  calibration_valid_until?: string | null;
+  /** I3：测点当前运行状态。 */
+  measurement_status?: MeasurementStatus;
   mapping_status: MappingStatus;
   mapping_confidence: number;
   semantic_revision: number;

@@ -44,6 +44,7 @@ import { registerHandoverTemplateHandlers } from './handover-templates';
 import { registerMesErpHandlers } from './mes-erp';
 import { registerModelRegistryHandlers } from './model-registry';
 import { registerModelQualificationHandlers } from './model-qualification';
+import { registerModelChampionHandlers } from './model-champion';
 import { registerProductionEvidenceGateHandlers } from './production-evidence-gate';
 import { registerReconciliationHandlers } from './reconciliation';
 import { registerBatchAlignmentHandlers } from './batch-alignment';
@@ -57,6 +58,8 @@ import { registerPredictionObservationHandlers } from './prediction-observation'
 import { registerRecommendationEffectivenessHandlers } from './recommendation-effectiveness';
 import { registerCausalBenefitAttributionHandlers } from './causal-benefit-attribution';
 import { registerConfigChangeSetHandlers } from './config-change-set';
+import { registerMeasurementHandlers } from './measurement';
+import { registerGraphReadinessHandlers } from './graph-readiness';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -128,6 +131,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   // V5.7 M3：已验证训练制品的注册、审批、激活与回滚（全局 admin 发布边界）。
   registerModelRegistryHandlers(ctx);
   registerModelQualificationHandlers(ctx);
+  registerModelChampionHandlers(ctx);
   registerProductionEvidenceGateHandlers(ctx);
   registerRunManifestHandlers(ctx);
   // V5.5 G1：只读引用完整性扫描（不提供自动删除/修复）。
@@ -166,4 +170,6 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   // V6.0 G3c：配置变更集（configChangeSet:* 命名空间，submit/approve/apply 走一次性 token；
   // 极值/分级修改在服务层强制双人复核，发起≠批准阻断式）
   registerConfigChangeSetHandlers(ctx);
+  registerMeasurementHandlers(ctx);
+  registerGraphReadinessHandlers(ctx);
 }

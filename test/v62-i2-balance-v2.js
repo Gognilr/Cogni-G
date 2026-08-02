@@ -29,7 +29,7 @@ app.whenReady().then(async () => {
 
     const currentMigrationHead = Number(db.pragma('user_version', { simple: true }));
     assert.strictEqual(currentMigrationHead, migrations.LATEST_MIGRATION_VERSION, 'I2 must start at the current migration head');
-    assert(currentMigrationHead >= 74, 'I2 reverse/forward coverage expects the C1 v74 package');
+    assert(currentMigrationHead >= 75, 'I2 reverse/forward coverage expects the current v75 package');
     for (const column of ['contract_version', 'definition_v2_json', 'requested_by_user_id', 'approved_by_user_id',
       'model_series_id', 'supersedes_model_id']) {
       assert(db.prepare("SELECT 1 FROM pragma_table_info('reconciliation_models') WHERE name=?").get(column), `missing model column ${column}`);
@@ -48,7 +48,7 @@ app.whenReady().then(async () => {
     }
     assert(String(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'").get().sql)
       .includes('RECONCILIATION_MODEL'));
-    db.transaction(() => db.exec(migrations.V74_REVERSE_SQL))();
+    db.transaction(() => db.exec(migrations.V75_REVERSE_SQL + migrations.V74_REVERSE_SQL))();
     db.pragma('user_version = 73');
     assert(!db.prepare("SELECT 1 FROM pragma_table_info('production_evidence_snapshots') WHERE name='snapshot_contract_version'").get());
     db.transaction(() => db.exec(migrations.V73_REVERSE_SQL))();
@@ -69,6 +69,10 @@ app.whenReady().then(async () => {
     db.transaction(() => migrations.migrateV74ForTest(db))();
     db.pragma('user_version = 74');
     assert(db.prepare("SELECT 1 FROM pragma_table_info('production_evidence_snapshots') WHERE name='snapshot_contract_version'").get());
+    db.transaction(() => migrations.migrateV75ForTest(db))();
+    db.pragma('user_version = 75');
+    assert(db.prepare("SELECT 1 FROM pragma_table_info('field_dictionary') WHERE name='measurement_status'").get());
+    assert(db.prepare("SELECT 1 FROM pragma_table_info('source_profile_mappings') WHERE name='authority_rank'").get());
     assert.strictEqual(db.pragma('foreign_key_check').length, 0);
 
     const processCode = 'I2-V2-PC';

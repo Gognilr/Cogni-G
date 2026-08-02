@@ -56,6 +56,10 @@ export interface GovernedMappingSnapshotEntry {
   source_unit: string | null;
   target_unit: string | null;
   legacy_mapping_id: number | null;
+  /** I3：来源权威顺序，数值越小越优先；旧 v61 快照缺失时按 1000 解释。 */
+  authority_rank?: number;
+  /** I3：替代顺序，0 为主来源，正数为已批准替代；旧快照缺失时按 0 解释。 */
+  substitution_order?: number;
 }
 
 export interface MappingRevisionImpactScope {

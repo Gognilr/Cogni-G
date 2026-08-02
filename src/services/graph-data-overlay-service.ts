@@ -7,6 +7,8 @@
  */
 import { getDatabase } from '../main/database';
 import { industrialQuantityService } from './industrial-quantity-service';
+import { goldenCohortMemberSnapshotIds, goldenCohortService } from './golden-cohort-service';
+import type { GoldenCohortFieldEnvelope, GoldenCohortSelection } from '../shared/contracts/golden-cohort';
 
 type JsonObject = Record<string, unknown>;
 
@@ -53,11 +55,13 @@ interface ReconciliationContext {
 }
 
 interface GoldenContext {
-  status: 'AVAILABLE' | 'NOT_REFERENCED' | 'INVALID_REFERENCE' | 'PROCESS_MISMATCH' | 'BLOCKED_SAME_ORIGIN';
+  status: 'AVAILABLE' | 'COHORT_AVAILABLE' | 'NOT_REFERENCED' | 'INVALID_REFERENCE' | 'PROCESS_MISMATCH' | 'BLOCKED_SAME_ORIGIN';
   snapshot_id: string | null;
   batch_id: string | null;
   task_id: number | null;
   values: Map<string, TaskValue>;
+  envelopes: Map<string, GoldenCohortFieldEnvelope>;
+  cohort: GoldenCohortSelection | null;
 }
 
 export class GraphOverlayError extends Error {
@@ -84,8 +88,11 @@ function parseObject(raw: string | null | undefined): JsonObject | null {
 
 function snapshotRefs(authority: SnapshotAuthority): JsonObject {
   const evidence = parseObject(authority.evidence_json);
-  const refs = evidence?.refs;
-  return refs && typeof refs === 'object' && !Array.isArray(refs) ? refs as JsonObject : {};
+  const refs = evidence?.refs && typeof evidence.refs === 'object' && !Array.isArray(evidence.refs)
+    ? evidence.refs as JsonObject : {};
+  const consumer = evidence?.consumer_refs && typeof evidence.consumer_refs === 'object' && !Array.isArray(evidence.consumer_refs)
+    ? evidence.consumer_refs as JsonObject : {};
+  return { ...refs, ...consumer };
 }
 
 function stringRef(refs: JsonObject, key: string): string | null {
@@ -294,29 +301,45 @@ function reconciliationForSnapshot(authority: SnapshotAuthority): Reconciliation
 }
 
 function goldenForSnapshot(authority: SnapshotAuthority): GoldenContext {
-  const goldenSnapshotId = stringRef(snapshotRefs(authority), 'golden_evidence_snapshot_id');
+  const refs = snapshotRefs(authority);
+  if (Object.prototype.hasOwnProperty.call(refs, 'golden_cohort')) {
+    const resolved = goldenCohortService.resolveReference(authority.snapshot_id, refs.golden_cohort);
+    if (!resolved.ok) {
+      return {
+        status: 'INVALID_REFERENCE', snapshot_id: null, batch_id: null, task_id: null,
+        values: new Map(), envelopes: new Map(), cohort: null,
+      };
+    }
+    return {
+      status: 'COHORT_AVAILABLE', snapshot_id: null, batch_id: null, task_id: null,
+      values: new Map(),
+      envelopes: new Map(resolved.selection.envelopes.map(envelope => [envelope.field_code, envelope])),
+      cohort: resolved.selection,
+    };
+  }
+  const goldenSnapshotId = stringRef(refs, 'golden_evidence_snapshot_id');
   if (!goldenSnapshotId) {
-    return { status: 'NOT_REFERENCED', snapshot_id: null, batch_id: null, task_id: null, values: new Map() };
+    return { status: 'NOT_REFERENCED', snapshot_id: null, batch_id: null, task_id: null, values: new Map(), envelopes: new Map(), cohort: null };
   }
   if (goldenSnapshotId === authority.snapshot_id) {
-    return { status: 'BLOCKED_SAME_ORIGIN', snapshot_id: goldenSnapshotId, batch_id: authority.batch_id, task_id: authority.task_id, values: new Map() };
+    return { status: 'BLOCKED_SAME_ORIGIN', snapshot_id: goldenSnapshotId, batch_id: authority.batch_id, task_id: authority.task_id, values: new Map(), envelopes: new Map(), cohort: null };
   }
   let golden: SnapshotAuthority;
   try {
     golden = loadSnapshotAuthority(goldenSnapshotId);
   } catch {
-    return { status: 'INVALID_REFERENCE', snapshot_id: goldenSnapshotId, batch_id: null, task_id: null, values: new Map() };
+    return { status: 'INVALID_REFERENCE', snapshot_id: goldenSnapshotId, batch_id: null, task_id: null, values: new Map(), envelopes: new Map(), cohort: null };
   }
   if (golden.batch_process_code !== authority.batch_process_code) {
-    return { status: 'PROCESS_MISMATCH', snapshot_id: golden.snapshot_id, batch_id: golden.batch_id, task_id: golden.task_id, values: new Map() };
+    return { status: 'PROCESS_MISMATCH', snapshot_id: golden.snapshot_id, batch_id: golden.batch_id, task_id: golden.task_id, values: new Map(), envelopes: new Map(), cohort: null };
   }
   if (golden.task_id === authority.task_id || golden.batch_id === authority.batch_id) {
-    return { status: 'BLOCKED_SAME_ORIGIN', snapshot_id: golden.snapshot_id, batch_id: golden.batch_id, task_id: golden.task_id, values: new Map() };
+    return { status: 'BLOCKED_SAME_ORIGIN', snapshot_id: golden.snapshot_id, batch_id: golden.batch_id, task_id: golden.task_id, values: new Map(), envelopes: new Map(), cohort: null };
   }
   const pinned = getDatabase().prepare(`SELECT 1 FROM golden_batches
     WHERE task_id=? AND is_active=1 AND (production_batch_id IS NULL OR production_batch_id=?)`).get(golden.task_id, golden.batch_id);
   if (!pinned) {
-    return { status: 'INVALID_REFERENCE', snapshot_id: golden.snapshot_id, batch_id: golden.batch_id, task_id: golden.task_id, values: new Map() };
+    return { status: 'INVALID_REFERENCE', snapshot_id: golden.snapshot_id, batch_id: golden.batch_id, task_id: golden.task_id, values: new Map(), envelopes: new Map(), cohort: null };
   }
   return {
     status: 'AVAILABLE',
@@ -324,6 +347,8 @@ function goldenForSnapshot(authority: SnapshotAuthority): GoldenContext {
     batch_id: golden.batch_id,
     task_id: golden.task_id,
     values: valuesForTask(golden.task_id).values,
+    envelopes: new Map(),
+    cohort: null,
   };
 }
 
@@ -369,6 +394,37 @@ function compareGolden(
   };
 }
 
+function compareGoldenCohort(
+  actual: TaskValue | undefined,
+  envelope: GoldenCohortFieldEnvelope | undefined,
+): {
+  golden_value: number | null;
+  golden_delta: number | null;
+  standardized_deviation: number | null;
+  golden_comparison_status: string;
+} {
+  if (!actual || !envelope || envelope.median == null) {
+    return {
+      golden_value: null,
+      golden_delta: null,
+      standardized_deviation: null,
+      golden_comparison_status: envelope?.status === 'INCOMPARABLE_UNIT'
+        ? 'COHORT_BLOCKED_UNIT_MISMATCH' : 'COHORT_VALUE_UNAVAILABLE',
+    };
+  }
+  if ((actual.unit || '').trim().toLowerCase() !== (envelope.unit || '').trim().toLowerCase()) {
+    return { golden_value: null, golden_delta: null, standardized_deviation: null, golden_comparison_status: 'COHORT_BLOCKED_UNIT_MISMATCH' };
+  }
+  const delta = actual.value - envelope.median;
+  const standardized = envelope.iqr != null && envelope.iqr > 0 ? delta / envelope.iqr : null;
+  return {
+    golden_value: envelope.median,
+    golden_delta: delta,
+    standardized_deviation: standardized,
+    golden_comparison_status: standardized == null ? 'COHORT_AVAILABLE_IQR_UNAVAILABLE' : 'COHORT_AVAILABLE',
+  };
+}
+
 export class GraphDataOverlayService {
   /** Minimal authority resolution for IPC ACL checks before any overlay data is projected. */
   resolveAccessBatchIds(snapshotId: string): string[] {
@@ -380,13 +436,20 @@ export class GraphDataOverlayService {
     const ids = [root.batch_id];
     const evidence = parseObject(root.evidence_json);
     const refs = evidence?.refs && typeof evidence.refs === 'object' && !Array.isArray(evidence.refs)
-      ? evidence.refs as JsonObject
-      : {};
+      ? evidence.refs as JsonObject : {};
+    const consumer = evidence?.consumer_refs && typeof evidence.consumer_refs === 'object' && !Array.isArray(evidence.consumer_refs)
+      ? evidence.consumer_refs as JsonObject : {};
+    Object.assign(refs, consumer);
     const goldenSnapshotId = stringRef(refs, 'golden_evidence_snapshot_id');
     if (goldenSnapshotId) {
       const goldenRoot = getDatabase().prepare(`SELECT batch_id
         FROM production_evidence_snapshots WHERE id=?`).get(goldenSnapshotId) as { batch_id: string } | undefined;
       if (goldenRoot?.batch_id) ids.push(goldenRoot.batch_id);
+    }
+    for (const memberSnapshotId of goldenCohortMemberSnapshotIds(refs.golden_cohort)) {
+      const memberRoot = getDatabase().prepare(`SELECT batch_id
+        FROM production_evidence_snapshots WHERE id=?`).get(memberSnapshotId) as { batch_id: string } | undefined;
+      if (memberRoot?.batch_id) ids.push(memberRoot.batch_id);
     }
     return [...new Set(ids)];
   }
@@ -469,9 +532,12 @@ export class GraphDataOverlayService {
       if (!fieldCode) continue;
       const value = actual.get(fieldCode);
       const referenceValue = golden.status === 'AVAILABLE' ? golden.values.get(fieldCode) : undefined;
-      const comparison = golden.status === 'AVAILABLE'
-        ? compareGolden(fieldCode, value, referenceValue, row.precision_abs, row.dictionary_unit)
+      const comparison = golden.status === 'COHORT_AVAILABLE'
+        ? compareGoldenCohort(value, golden.envelopes.get(fieldCode))
+        : golden.status === 'AVAILABLE'
+          ? compareGolden(fieldCode, value, referenceValue, row.precision_abs, row.dictionary_unit)
         : { golden_value: null, golden_delta: null, standardized_deviation: null, golden_comparison_status: `GOLDEN_${golden.status}` };
+      const cohortEnvelope = golden.status === 'COHORT_AVAILABLE' ? golden.envelopes.get(fieldCode) : undefined;
       const rec = reconciliation.values.get(fieldCode);
       node.metric_slots.push({
         field_code: fieldCode,
@@ -497,6 +563,12 @@ export class GraphDataOverlayService {
         relative_sample_time_minutes: value?.relative_sample_time_minutes ?? null,
         source_kind: value?.source_kind ?? null,
         ...comparison,
+        golden_sample_count: cohortEnvelope?.n ?? null,
+        golden_envelope: cohortEnvelope ? {
+          min: cohortEnvelope.min, p10: cohortEnvelope.p10, p25: cohortEnvelope.p25,
+          median: cohortEnvelope.median, p75: cohortEnvelope.p75, p90: cohortEnvelope.p90, max: cohortEnvelope.max,
+          iqr: cohortEnvelope.iqr, status: cohortEnvelope.status,
+        } : null,
         reconciliation_adjustment: rec?.adjustment ?? null,
         reconciliation_residual: rec?.residual ?? null,
         reconciliation_residual_zscore: rec?.residual_zscore ?? null,
@@ -545,7 +617,7 @@ export class GraphDataOverlayService {
     const diagnostics: Array<Record<string, unknown>> = [];
     if (unassignedCount > 0) diagnostics.push({ code: 'UNASSIGNED_PROCESS_NODES_EXCLUDED', count: unassignedCount });
     if (primaryUndeclaredCount > 0) diagnostics.push({ code: 'PRIMARY_METRIC_UNDECLARED', count: primaryUndeclaredCount });
-    if (golden.status !== 'AVAILABLE') diagnostics.push({ code: `GOLDEN_${golden.status}`, count: 1 });
+    if (!['AVAILABLE', 'COHORT_AVAILABLE'].includes(golden.status)) diagnostics.push({ code: `GOLDEN_${golden.status}`, count: 1 });
     if (reconciliation.default_status === 'NOT_REFERENCED') diagnostics.push({ code: 'RECONCILIATION_RUN_NOT_REFERENCED', count: 1 });
     for (const code of reconciliation.diagnostic_codes) diagnostics.push({ code, count: 1 });
 
@@ -571,6 +643,8 @@ export class GraphDataOverlayService {
         status: golden.status,
         snapshot_id: golden.snapshot_id,
         batch_id: golden.batch_id,
+        sample_batch_count: golden.cohort?.sample_batch_count ?? (golden.status === 'AVAILABLE' ? 1 : 0),
+        selection_sha256: golden.cohort?.selection_sha256 ?? null,
       },
       reconciliation_available: reconciliation.values.size > 0,
       nodes: projectedNodes,

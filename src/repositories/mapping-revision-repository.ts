@@ -34,6 +34,11 @@ const REQUIRED_TABLES = [
 ] as const;
 const MAX_REVISION_MAPPINGS = 5_000;
 
+function hasColumn(database: Database.Database, table: string, column: string): boolean {
+  return (database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>)
+    .some(row => row.name === column);
+}
+
 export class MappingRevisionRepositoryError extends Error {
   constructor(public readonly errorCode: string, message: string) {
     super(message);
@@ -156,13 +161,20 @@ export function normalizeMappingUnit(value: string | null | undefined): string {
 }
 
 function mappingSignature(mapping: GovernedMappingSnapshotEntry): string {
-  return stableMappingJson({
+  const signature: Record<string, unknown> = {
     field_code: mapping.field_code,
     scale_factor: mapping.scale_factor,
     offset_value: mapping.offset_value,
     source_unit: mapping.source_unit,
     target_unit: mapping.target_unit,
-  });
+  };
+  // 旧 v61 快照没有 I3 策略字段时保持旧 hash；新 revision 一旦携带策略字段，
+  // 则把它们纳入影响范围和快照签名，避免只改来源优先级却不触发失效传播。
+  if (mapping.authority_rank !== undefined || mapping.substitution_order !== undefined) {
+    signature.authority_rank = mapping.authority_rank ?? 1000;
+    signature.substitution_order = mapping.substitution_order ?? 0;
+  }
+  return stableMappingJson(signature);
 }
 
 function parseJson<T>(value: string, code: string, label: string): T {
@@ -482,7 +494,13 @@ export class MappingRevisionRepository implements SourceMappingRevisionGovernanc
     profileVersion: number,
     mappingRevision: number,
   ): GovernedMappingSnapshotEntry[] {
-    return this.database.prepare(`SELECT raw_tag, raw_tag_normalized, field_code, scale_factor,
+    const hasMeasurementPolicy = hasColumn(this.database, 'source_profile_mappings', 'authority_rank')
+      && hasColumn(this.database, 'source_profile_mappings', 'substitution_order');
+    return this.database.prepare(hasMeasurementPolicy ? `SELECT raw_tag, raw_tag_normalized, field_code, scale_factor,
+      offset_value, source_unit, target_unit, legacy_mapping_id, authority_rank, substitution_order
+      FROM source_profile_mappings
+      WHERE profile_id=? AND profile_version=? AND mapping_revision=?
+      ORDER BY raw_tag_normalized` : `SELECT raw_tag, raw_tag_normalized, field_code, scale_factor,
       offset_value, source_unit, target_unit, legacy_mapping_id
       FROM source_profile_mappings
       WHERE profile_id=? AND profile_version=? AND mapping_revision=?

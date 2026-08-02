@@ -31,7 +31,9 @@ assert.strictEqual(current.ok, true, JSON.stringify(current.errors, null, 2));
 //  · I2/C1 保留 reconciliation.approveModel 作为主进程批准入口，当前由服务/IPC 契约与状态文档覆盖，净值为 123。
 // 这条基线仍要求精确计数：后端先行的新暴露必须有明确 owner、引用和后续消费者计划，
 // 不允许用宽松断言掩盖真正无人消费的悬空出口。
-assert.strictEqual(current.summary.exposedWithoutRenderer, 123);
+// Current V6.2 source audit: 137 renderer-consumable preload APIs. Keep this
+// exact so newly exposed, unclassified or abandoned APIs cannot pass silently.
+assert.strictEqual(current.summary.exposedWithoutRenderer, 137);
 for (const warning of current.warnings) {
   assert(Array.isArray(warning.classifications) && warning.classifications.length > 0);
   assert(Array.isArray(warning.references) && warning.references.length > 0);

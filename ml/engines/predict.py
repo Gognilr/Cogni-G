@@ -9,6 +9,7 @@ import baselines as _baselines
 from engines.common import ML_MODEL_DIR, _predict_model, _num_finite, _extract_feature_row
 from engines.ood import _mspc_score
 from engines.training import TrainingEngine
+from engines.uncertainty import apply_trust_policy, evaluate_uncertainty
 
 # ─────────────────────────────────────────────
 # 预测引擎（优先使用 XGBoost，回退到公式）
@@ -28,12 +29,14 @@ class PredictionEngine:
                     {'predictions': [], 'source': 'blocked',
                      'error': ml_result.get('error'),
                      'feature_alignment': ml_result.get('feature_alignment'),
+                     'hybrid_evidence': ml_result.get('hybrid_evidence'),
                      'blocked_note': '模型特征契约与运行时不一致，已阻断预测；请核对模型工件与平台版本'},
                     ensure_ascii=False),
                 'shap_json': json.dumps([], ensure_ascii=False),
                 'anomaly_flags_json': json.dumps([], ensure_ascii=False),
                 'model_version': f'{self._training._model_type}-v2.0.0',
                 'blocked': True,
+                'blocked_code': ml_result.get('blocked_code'),
                 'error': ml_result.get('error'),
                 'feature_alignment': ml_result.get('feature_alignment'),
             }
@@ -61,6 +64,9 @@ class PredictionEngine:
                                            'confidence_score': None,
                                            'trust_score': None,
                                            'trust_score_breakdown': None,
+                                           'uncertainty_decision': 'ABSTAIN',
+                                           'abstained': True,
+                                           'supplement_evidence': ['完成模型训练并提供独立 OOF 校准证据'],
                                            'no_model_note': '当前工艺无训练模型，预测为公式估算，置信度不可用'},
                                           ensure_ascii=False),
             'shap_json': json.dumps(shap_vals, ensure_ascii=False),
@@ -71,6 +77,9 @@ class PredictionEngine:
             'confidence_score': None,
             'trust_score': None,
             'trust_score_breakdown': None,
+            'uncertainty_decision': 'ABSTAIN',
+            'abstained': True,
+            'supplement_evidence': ['完成模型训练并提供独立 OOF 校准证据'],
         }
 
     def _format_ml_prediction(self, ml_result: dict, context: dict) -> dict:
@@ -88,6 +97,7 @@ class PredictionEngine:
         recommendation_status_hint = ml_result.get('recommendation_status_hint', 'UNCHANGED')
         baseline_dominant = bool(ml_result.get('baseline_dominant', False))  # P6-5
         feature_alignment = ml_result.get('feature_alignment', None)  # V6.1 M9：特征契约对齐证据
+        uncertainty = ml_result.get('uncertainty')
 
         predictions = []
         for target, result in raw_predictions.items():
@@ -121,6 +131,8 @@ class PredictionEngine:
                 'baseline_value': baseline_value,
                 'residual_correction': residual_correction,
             })
+            if isinstance(result, dict) and result.get('hybrid_evidence') is not None:
+                predictions[-1]['hybrid_evidence'] = result.get('hybrid_evidence')
         anomalies = self._detect_anomalies(context)
         # 单点标准化新颖度检测（非 PSI；PSI 需要两个样本窗口）
         standardized_novelty_info = self._compute_standardized_novelty(context)
@@ -135,15 +147,42 @@ class PredictionEngine:
             ]
         # GX-6：输入完整率——真实命中训练特征数/总特征数。中位数/0 填充的缺失特征在此如实计入。
         input_coverage = self._training.compute_input_coverage(context)
+        if not isinstance(uncertainty, dict):
+            # An older restored worker without H5 evidence is fail-closed.
+            uncertainty = evaluate_uncertainty(
+                raw_predictions,
+                ood_status=ood_status,
+                applicability_domain=applicability_domain,
+                feature_alignment=feature_alignment,
+                input_coverage=input_coverage,
+                hierarchical_disagreement=hierarchical_disagreement,
+                hierarchical_comparator=hierarchical_comparator,
+                context=context,
+            )
+        decision = str(uncertainty.get('decision') or 'ABSTAIN').upper()
+        if decision not in {'PREDICT', 'DEGRADED', 'CHECK_ONLY', 'ABSTAIN'}:
+            decision = 'ABSTAIN'
+            uncertainty = {
+                **uncertainty,
+                'decision': decision,
+                'reason_codes': list(uncertainty.get('reason_codes') or []) + ['UQ_DECISION_INVALID'],
+            }
         # P2-T2 综合可信度评分（3 维兼容）
         confidence_score = self._compute_confidence_score(ood_status, predictions, shap_values)
         # ADV-1: 5 维 TrustScore 几何平均
         trust_result = self._compute_trust_score_5d(
             ood_status, ood_score, predictions, shap_values, context
         )
+        trust_result = apply_trust_policy(trust_result, uncertainty)
+        confidence_cap = trust_result.get('confidence_cap')
+        if isinstance(confidence_cap, (int, float)) and isinstance(confidence_score, (int, float)):
+            confidence_score = round(min(confidence_score, float(confidence_cap)), 4)
+        visible_predictions = predictions if decision in {'PREDICT', 'DEGRADED'} else []
+        recommendation_status_hint = decision
+        abstained = decision == 'ABSTAIN'
         return {
             'prediction_json': json.dumps(
-                {'predictions': predictions, 'source': 'xgboost',
+                {'predictions': visible_predictions, 'source': 'xgboost',
                  'standardized_novelty_info': standardized_novelty_info,
                  'ood_status': ood_status, 'ood_score': ood_score,
                  'confidence_score': confidence_score,
@@ -156,6 +195,11 @@ class PredictionEngine:
                  'hierarchical_comparator': hierarchical_comparator,
                  'hierarchical_disagreement': hierarchical_disagreement,
                  'recommendation_status_hint': recommendation_status_hint,
+                 'uncertainty': uncertainty,
+                 'uncertainty_decision': decision,
+                 'abstain_reasons': uncertainty.get('reason_codes', []),
+                 'supplement_evidence': uncertainty.get('supplement_evidence', []),
+                 'abstained': abstained,
                  'input_coverage': input_coverage,   # GX-6: 输入完整率（缺失特征已中位数填充）
                  'baseline_dominant': baseline_dominant,   # P6-5: OOD 越界灰箱退化标注
                  'feature_alignment': feature_alignment},   # V6.1 M9：缺失窗特征显式降级证据
@@ -175,6 +219,12 @@ class PredictionEngine:
             'hierarchical_comparator': hierarchical_comparator,
             'hierarchical_disagreement': hierarchical_disagreement,
             'recommendation_status_hint': recommendation_status_hint,
+            'applicability_domain': applicability_domain,
+            'uncertainty': uncertainty,
+            'uncertainty_decision': decision,
+            'abstain_reasons': uncertainty.get('reason_codes', []),
+            'supplement_evidence': uncertainty.get('supplement_evidence', []),
+            'abstained': abstained,
             # V6.1 M9：顶层暴露契约对齐证据——degraded=True 时调用方不得宣称等价预测。
             'feature_alignment': feature_alignment,
         }

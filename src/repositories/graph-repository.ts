@@ -323,6 +323,23 @@ export interface GraphNodeMetric {
   normal_range_max: number | null;
   /** D1：单步最大允许变化量（只读摘要） */
   max_step_change: number | null;
+  // V6.2 I3：测点契约只读摘要（事实仍在 field_dictionary）
+  process_code: string | null;
+  semantic_id: string | null;
+  quantity_kind: string;
+  canonical_unit: string | null;
+  value_semantics: string;
+  instrument_role: string;
+  decision_role: string;
+  sampling_period_s: number | null;
+  installation_position: string | null;
+  instrument_range_min: number | null;
+  instrument_range_max: number | null;
+  calibration_valid_from: string | null;
+  calibration_valid_until: string | null;
+  measurement_status: string;
+  mapping_status: string;
+  mapping_confidence: number;
 }
 
 export interface BindMetricParams {
@@ -1146,7 +1163,12 @@ export class GraphRepository {
         d.field_name, d.unit, d.data_type, d.standard_field_type,
         d.sensitivity_level, d.safe_range_min, d.safe_range_max,
         d.variable_type, d.variable_role, d.is_manipulable, d.can_ml_input, d.can_econ_input,
-        d.normal_range_min, d.normal_range_max, d.max_step_change
+         d.normal_range_min, d.normal_range_max, d.max_step_change,
+         d.process_code, d.semantic_id, d.quantity_kind, d.canonical_unit,
+         d.value_semantics, d.instrument_role, d.decision_role, d.sampling_period_s,
+         d.installation_position, d.instrument_range_min, d.instrument_range_max,
+         d.calibration_valid_from, d.calibration_valid_until, d.measurement_status,
+         d.mapping_status, d.mapping_confidence
       FROM cp_graph_node_metrics m
       JOIN field_dictionary d ON d.field_code = m.field_code
       WHERE m.node_id = ?
@@ -1242,7 +1264,12 @@ export class GraphRepository {
       SELECT
         m.id, m.node_id, m.field_code, m.sort_order, m.is_external_send, m.created_at,
         d.field_name, d.unit, d.data_type, d.standard_field_type,
-        d.sensitivity_level, d.safe_range_min, d.safe_range_max
+        d.sensitivity_level, d.safe_range_min, d.safe_range_max,
+        d.process_code, d.semantic_id, d.quantity_kind, d.canonical_unit,
+        d.value_semantics, d.instrument_role, d.decision_role, d.sampling_period_s,
+        d.installation_position, d.instrument_range_min, d.instrument_range_max,
+        d.calibration_valid_from, d.calibration_valid_until, d.measurement_status,
+        d.mapping_status, d.mapping_confidence
       FROM cp_graph_node_metrics m
       JOIN field_dictionary d ON d.field_code = m.field_code
       WHERE m.node_id = ? AND m.field_code = ?

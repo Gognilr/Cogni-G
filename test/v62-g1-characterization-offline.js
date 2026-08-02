@@ -132,16 +132,14 @@ app.whenReady().then(() => {
     assert.ok(!('pareto_front' in econ.profit_three_strategy_points.payload), 'W-7 TS 侧无前沿计算');
     assert.strictEqual(econ.profit_single.payload.num_pareto_solutions, undefined, 'numPareto<2 时不带该键');
 
-    // W-8 经济系数不按工艺过滤（本轮表征新发现）：payload 的 process_code 是 G1C，
-    //     econ_coeffs 却把出厂针刺焦工艺的系数全量带上。`field_economics` 无工艺列，
-    //     工艺归属只存在于 field_dictionary.process_code，三个分支查询均未 JOIN。
-    //     后果：本工艺的寻优目标函数被他工艺系数污染，且这些系数会随 payload 进入 ML。
-    //     纠正任务：I7（经济与可执行建议口径）与 O1（约束编译，需按工艺作用域取系数）。
+    // W-8 收口：经济系数必须按 field_dictionary.process_code 作用域过滤；
+    //     G1C payload 只能含本工艺/显式全局字段，不能再带 needle_coke 他工艺系数。
+    //     没有 G1C 的 energy 绑定时也必须如实阻断，不得拿他工艺绑定冒充可用系数。
     const profitCoeffs = Object.keys(econ.profit_single.payload.econ_coeffs);
     assert.ok(profitCoeffs.includes('g1c_f_out'), 'W-8 本工艺系数在列');
     assert.ok(
-      profitCoeffs.some(code => code.startsWith('prod_needle_coke_') || code.startsWith('rm_')),
-      'W-8 他工艺出厂系数当前同样进入本工艺 payload'
+      !profitCoeffs.some(code => code.startsWith('prod_needle_coke_') || code.startsWith('rm_')),
+      'W-8 他工艺出厂系数不得进入本工艺 payload'
     );
     assert.strictEqual(econ.profit_single.payload.process_code, 'G1C', 'W-8 payload 自称 G1C 工艺');
 
@@ -156,7 +154,8 @@ app.whenReady().then(() => {
       Object.values(econ.cost_with_bounds.payload.econ_coeffs).every(v => v > 0),
       'C-4 成本系数取绝对值'
     );
-    assert.strictEqual(econ.energy_seeded_links.payload.econ_sense, 'minimize', 'C-4 能耗方向强制最小化');
+    assert.strictEqual(econ.energy_seeded_links.ok, false, 'C-4 无 G1C 能耗绑定时必须阻断，不得跨工艺借用绑定');
+    assert.match(econ.energy_seeded_links.error, /energy/, 'C-4 能耗阻断必须说明缺少当前工艺 energy 系数');
 
     console.log('[V6.2 G1] 离线现状表征基线通过（门 TC62-BASE 离线部分）');
   } finally {

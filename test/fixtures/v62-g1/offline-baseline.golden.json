@@ -1,5 +1,5 @@
 {
-  "fixture_version": "v62.g1.offline.v3",
+  "fixture_version": "v62.g1.offline.v4",
   "scope": "离线可复现部分：图谱叠加、全局物理校验、DVR 任务衡算、经济寻优 payload 组装。 XGBoost/GPR、OOD、Conformal、反算与 GPBO 策略点需在线 ml_server，见 v62-g1-characterization-online。",
   "overlay": {
     "available": true,
@@ -336,16 +336,8 @@
         "objective_kind": "economic",
         "econ_sense": "maximize",
         "econ_coeffs": {
-          "rm_fcc_slurry_density_20": -26000,
-          "rm_fuel_gas_heat_value": 950,
-          "h101_outlet_temp": -120,
-          "t101_settling_temp": -80,
-          "prod_needle_coke_true_density": 180000,
-          "prod_needle_coke_cte": -85000,
-          "prod_needle_coke_sulfur": -42000,
-          "prod_needle_coke_crystallite_size": 1800,
-          "g1c_f_out": 12.5,
-          "g1c_f_in": -3.5
+          "g1c_f_in": -3.5,
+          "g1c_f_out": 12.5
         },
         "target_values": {}
       }
@@ -357,16 +349,8 @@
         "objective_kind": "economic",
         "econ_sense": "maximize",
         "econ_coeffs": {
-          "rm_fcc_slurry_density_20": -26000,
-          "rm_fuel_gas_heat_value": 950,
-          "h101_outlet_temp": -120,
-          "t101_settling_temp": -80,
-          "prod_needle_coke_true_density": 180000,
-          "prod_needle_coke_cte": -85000,
-          "prod_needle_coke_sulfur": -42000,
-          "prod_needle_coke_crystallite_size": 1800,
-          "g1c_f_out": 12.5,
-          "g1c_f_in": -3.5
+          "g1c_f_in": -3.5,
+          "g1c_f_out": 12.5
         },
         "target_values": {},
         "num_pareto_solutions": 3
@@ -379,11 +363,6 @@
         "objective_kind": "economic",
         "econ_sense": "minimize",
         "econ_coeffs": {
-          "rm_fcc_slurry_density_20": 26000,
-          "h101_outlet_temp": 120,
-          "t101_settling_temp": 80,
-          "prod_needle_coke_cte": 85000,
-          "prod_needle_coke_sulfur": 42000,
           "g1c_f_in": 3.5
         },
         "target_values": {},
@@ -396,18 +375,8 @@
       }
     },
     "energy_seeded_links": {
-      "ok": true,
-      "payload": {
-        "process_code": "G1C",
-        "objective_kind": "economic",
-        "econ_sense": "minimize",
-        "econ_coeffs": {
-          "rm_fuel_gas_heat_value": 950,
-          "h101_outlet_temp": 120,
-          "t101_settling_temp": 80
-        },
-        "target_values": {}
-      }
+      "ok": false,
+      "error": "未找到可用的经济系数（energy），请先在工艺组态中心标注能耗字段经济系数，并在价格账套中把该字段绑定到能耗条目"
     },
     "empty_process_blocked": {
       "ok": false,

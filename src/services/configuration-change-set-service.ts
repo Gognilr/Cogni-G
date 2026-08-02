@@ -18,6 +18,8 @@ import type Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { GovernanceError, governanceService, type GovernanceAction } from './governance-service';
+import { artifactVersionService } from './artifact-version-service';
+import { contentSha256 } from '../shared/contracts/canonical-hash';
 
 export type ConfigurationDomain =
   | 'RULE' | 'CONSTRAINT_RULE' | 'INDUSTRIAL_LIMIT' | 'FIELD_CLASSIFICATION' | 'ECONOMIC_PRICE_BOOK'
@@ -432,6 +434,16 @@ export class ConfigurationChangeSetService {
           pack_id: after.pack_id == null ? null : String(after.pack_id).slice(0, 128),
           source: after.source == null ? 'manual' : String(after.source).slice(0, 64),
         };
+      case 'GRAPH_REVISION': {
+        const processCode = nonEmpty(after.process_code ?? '', 'process_code', 128);
+        const revisionId = nonEmpty(after.revision_id ?? '', 'revision_id', 256);
+        const content = asObj(after.content);
+        if (String(content.process_code ?? '') !== processCode) throw new GovernanceError('GOV_TARGET_KEY_MISMATCH', 'GRAPH_REVISION content.process_code 必须与 process_code 一致');
+        const computed = contentSha256(content);
+        const supplied = String(after.content_sha256 ?? computed).trim().toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(supplied) || supplied !== computed) throw new GovernanceError('GOV_GRAPH_REVISION_HASH_MISMATCH', 'GRAPH_REVISION content_sha256 与内容不一致');
+        return { revision_id: revisionId, process_code: processCode, content, content_sha256: supplied };
+      }
       default:
         throw new GovernanceError('GOV_DOMAIN_NOT_IMPLEMENTED', `配置域 ${domain} 尚无权威真相表映射`);
     }
@@ -454,6 +466,21 @@ export class ConfigurationChangeSetService {
         return (db.prepare(`SELECT rule_code,rule_name,rule_type,target_scope_type,target_scope_code,
           trigger_expression,lower_bound,upper_bound,priority_level,hit_action,rule_description,enabled,pack_id,source
           FROM constraint_rules WHERE rule_code=?`).get(key) as Record<string, unknown> | undefined) ?? null;
+      case 'GRAPH_REVISION': {
+        const row = db.prepare(`SELECT artifact_uid,content_sha256,content_json,status
+          FROM artifact_versions WHERE kind='GRAPH_REVISION' AND scope_key=? AND status='ACTIVE'
+          ORDER BY created_at DESC, artifact_uid DESC LIMIT 1`).get(key) as {
+            artifact_uid: string; content_sha256: string; content_json: string | null; status: string;
+          } | undefined;
+        if (!row) return null;
+        return {
+          process_code: key,
+          artifact_uid: row.artifact_uid,
+          content_sha256: row.content_sha256,
+          content: row.content_json ? JSON.parse(row.content_json) : null,
+          status: row.status,
+        };
+      }
       default:
         throw new GovernanceError('GOV_DOMAIN_NOT_IMPLEMENTED', `配置域 ${domain} 尚无权威真相表映射`);
     }
@@ -521,6 +548,20 @@ export class ConfigurationChangeSetService {
             after.priority_level, after.hit_action, after.rule_description ?? null, after.enabled ?? 1,
             after.pack_id ?? null, after.source ?? 'manual');
         return;
+      case 'GRAPH_REVISION': {
+        if (deleted) throw new GovernanceError('GOV_GRAPH_REVISION_DELETE_BLOCKED', 'GRAPH_REVISION 只能通过新版本替代，不允许删除当前版本');
+        if (String(after.process_code) !== key) throw new GovernanceError('GOV_TARGET_KEY_MISMATCH', 'GRAPH_REVISION target_key 必须与 process_code 一致');
+        const content = asObj(after.content);
+        const computed = contentSha256(content);
+        if (computed !== String(after.content_sha256)) throw new GovernanceError('GOV_GRAPH_REVISION_HASH_MISMATCH', 'GRAPH_REVISION 写回前哈希复核失败');
+        const uid = artifactVersionService.register({
+          kind: 'GRAPH_REVISION', scopeKey: key, content,
+          businessRef: `graph_revision:${String(after.revision_id)}`,
+          createdBy: 'configuration-change-set',
+        }, db);
+        artifactVersionService.supersedeOlder('GRAPH_REVISION', key, uid, db);
+        return;
+      }
       default:
         throw new GovernanceError('GOV_DOMAIN_NOT_IMPLEMENTED', `配置域 ${domain} 尚无权威真相表映射`);
     }

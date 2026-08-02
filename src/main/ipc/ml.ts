@@ -1,6 +1,7 @@
 ﻿import { makeLogger } from '../logger';
 const log = makeLogger('IPC/ML');
 import { ipcMain, dialog } from 'electron';
+import { z } from 'zod';
 import path from 'path';
 import fs from 'fs';
 import { spawn, spawnSync } from 'child_process';
@@ -18,6 +19,7 @@ import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../i
 import { licenseService } from '../../services/license-service';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { getDatabase } from '../database';
+import { parseIpcInput } from '../ipc-policy';
 import { getMlBundlePath, resolvePythonExe, startMlService, stopMlService, getMlRunMode, setMlBuildInProgress, resetMlRestartCount, setMlUserStopped, getMlStatus } from '../bootstrap';
 import { taskContextBuilder } from '../../services/task-context-builder';
 import { biasCorrectionService } from '../../services/bias-correction-service';
@@ -29,6 +31,9 @@ import {
 } from '../../services/derived-metric-service';
 import { reconciliationService } from '../../services/reconciliation-service';
 import { mechanismCorrelationService } from '../../services/mechanism-correlation-service';
+import { constraintCompilerService } from '../../services/constraint-compiler-service';
+import { candidateAdmissionService } from '../../services/candidate-admission-service';
+import type { CandidateIndependentPrediction, DecisionCandidateEnvelope } from '../../shared/contracts/candidate-admission';
 import {
   rebuildMlPoolFromSqlite,
   recordTrainingSnapshot,
@@ -40,6 +45,11 @@ type ExperimentPlanInput = {
   maxRows?: number;
 };
 
+const candidateAdmissionIpcSchema = z.object({
+  manifest_id: z.number().int().positive(),
+  candidates: z.array(z.record(z.string(), z.unknown())).min(1).max(100),
+}).strict();
+
 function csvCell(v: unknown): string {
   const s = String(v ?? '');
   return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -50,6 +60,61 @@ function linspace(lo: number, hi: number, n: number): number[] {
   const out: number[] = [];
   for (let i = 0; i < n; i++) out.push(Number((lo + (hi - lo) * i / (n - 1)).toFixed(6)));
   return out;
+}
+
+/** O2：只在主进程内把候选 MV 覆盖到现有任务上下文，供 predictEphemeral 独立复核。 */
+function applyCandidateOverrides(value: unknown, overrides: Record<string, number>): unknown {
+  if (Array.isArray(value)) return value.map(item => applyCandidateOverrides(item, overrides));
+  if (!value || typeof value !== 'object') return value;
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(source)) out[key] = applyCandidateOverrides(item, overrides);
+  const fieldCode = typeof source.field_code === 'string' ? source.field_code : '';
+  const next = fieldCode ? overrides[fieldCode] : undefined;
+  if (typeof next === 'number' && Number.isFinite(next)) {
+    for (const key of ['actual_value', 'current_value', 'value_number', 'value']) {
+      if (Object.prototype.hasOwnProperty.call(out, key) && typeof out[key] === 'number') out[key] = next;
+    }
+  }
+  return out;
+}
+
+function parseIndependentPrediction(raw: Record<string, unknown>, envelope: DecisionCandidateEnvelope): CandidateIndependentPrediction | null {
+  let parsed: Record<string, unknown> = {};
+  try { parsed = JSON.parse(String(raw.prediction_json || '{}')) as Record<string, unknown>; } catch { return null; }
+  const source = (parsed.predictions ?? parsed) as unknown;
+  const rows: Record<string, unknown> = {};
+  if (Array.isArray(source)) {
+    for (const item of source) {
+      if (!item || typeof item !== 'object') continue;
+      const row = item as Record<string, unknown>;
+      const code = typeof row.field_code === 'string' ? row.field_code : typeof row.field_name === 'string' ? row.field_name : '';
+      if (code) rows[code] = row;
+    }
+  } else if (source && typeof source === 'object') {
+    for (const [code, item] of Object.entries(source as Record<string, unknown>)) rows[code] = item;
+  }
+  const predicted_outcomes: Record<string, { point: number; lower?: number; upper?: number; unit: string }> = {};
+  for (const [code, expected] of Object.entries(envelope.predicted_outcomes)) {
+    const row = rows[code];
+    const obj = row && typeof row === 'object' ? row as Record<string, unknown> : {};
+    const point = typeof obj.predicted_value === 'number' ? obj.predicted_value
+      : typeof obj.value === 'number' ? obj.value
+        : typeof obj.point === 'number' ? obj.point : null;
+    if (point === null || !Number.isFinite(point)) continue;
+    const item: { point: number; lower?: number; upper?: number; unit: string } = { point, unit: expected.unit };
+    const lower = typeof obj.lower === 'number' ? obj.lower : typeof obj.q10 === 'number' ? obj.q10 : undefined;
+    const upper = typeof obj.upper === 'number' ? obj.upper : typeof obj.q90 === 'number' ? obj.q90 : undefined;
+    if (lower !== undefined && Number.isFinite(lower)) item.lower = lower;
+    if (upper !== undefined && Number.isFinite(upper)) item.upper = upper;
+    predicted_outcomes[code] = item;
+  }
+  const rawOod = String(raw.ood_status || 'unknown').toLowerCase();
+  const ood: CandidateIndependentPrediction['ood'] = rawOod === 'in_dist'
+    ? 'IN_DOMAIN' : rawOod === 'near_boundary' ? 'NEAR_BOUNDARY' : rawOod === 'out_of_dist' ? 'OUT_OF_DOMAIN' : 'UNKNOWN';
+  const interval_available = Object.keys(envelope.predicted_outcomes).length > 0
+    && Object.keys(envelope.predicted_outcomes).every(code => predicted_outcomes[code]?.lower !== undefined && predicted_outcomes[code]?.upper !== undefined);
+  return { predicted_outcomes, ood, interval_available, interval_reason: interval_available ? null : 'ML_OUTPUT_INTERVAL_MISSING', cvar_status: 'UNAVAILABLE' };
 }
 
 export function buildExperimentPlanCsvForTest(
@@ -874,6 +939,55 @@ export function registerMlHandlers(ctx: IpcContext): void {
     return mlBridgeService.reverseInferCancel(processCode);
   });
 
+  /** V6.2 O2：统一候选信封入口；独立预测只在主进程调用 predictEphemeral。 */
+  ipcMain.handle('ml:admitCandidates', async (_event, payload: unknown) => {
+    try {
+      ctx.requireAuth();
+      if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '候选准入调用过于频繁');
+      const parsed = parseIpcInput(candidateAdmissionIpcSchema, payload);
+      if (!parsed.ok) return parsed.result;
+      const manifestId = parsed.data.manifest_id;
+      const envelopes = parsed.data.candidates;
+      ctx.assertEntityAccess('run_manifest', manifestId, 'read');
+      const db = getDatabase();
+      const manifest = db.prepare(`SELECT m.task_id,m.evidence_snapshot_id,t.process_code
+        FROM decision_run_manifests m LEFT JOIN analysis_tasks t ON t.id=m.task_id WHERE m.id=?`).get(manifestId) as {
+        task_id: number | null; evidence_snapshot_id: string | null; process_code: string | null;
+      } | undefined;
+      if (!manifest?.task_id || !manifest.evidence_snapshot_id || !manifest.process_code) return ipcErr('CANDIDATE_SCOPE_INCOMPLETE', 'manifest 缺少 task/process/evidence 作用域');
+      ctx.assertEntityAccess('task', manifest.task_id, 'read');
+      const candidateEnvelopes = envelopes as unknown as DecisionCandidateEnvelope[];
+      const requiredFields = [...new Set(candidateEnvelopes.flatMap(envelope => Array.isArray(envelope.variables)
+        ? envelope.variables.map(variable => variable?.field_code).filter((field): field is string => typeof field === 'string' && field.trim().length > 0)
+        : []))];
+      const operation = candidateEnvelopes.some(envelope => envelope.source === 'DE_STRATEGY') ? 'STRATEGY_POINT' : 'GPBO';
+      const constraintSet = constraintCompilerService.compileForProcess(manifest.process_code, {
+        operation, taskId: manifest.task_id, snapshotRef: manifest.evidence_snapshot_id, requiredFields,
+      }, db);
+      const taskDetail = processRepository.getTaskDetail(manifest.task_id);
+      let baseContext: Record<string, unknown> | null = null;
+      try {
+        if (taskDetail) baseContext = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
+      } catch { baseContext = null; }
+      const result = await candidateAdmissionService.admitBatchWithPredictor({
+        manifest_id: manifestId,
+        actor: { user_id: ctx.currentUser().id, name: ctx.actor().name },
+        candidates: candidateEnvelopes.map(envelope => ({ envelope, constraint_set: constraintSet })),
+      }, async envelope => {
+        if (!baseContext) return null;
+        try {
+          const context = applyCandidateOverrides(JSON.parse(JSON.stringify(baseContext)), Object.fromEntries(envelope.variables.map(variable => [variable.field_code, variable.to_value])));
+          const output = await mlBridgeService.predictEphemeral({ task_id: manifest.task_id as number, context_json: context as Record<string, unknown> });
+          return parseIndependentPrediction(output as unknown as Record<string, unknown>, envelope);
+        } catch { return null; }
+      }, db);
+      return ipcOk(result);
+    } catch (error) {
+      const value = error as { code?: string; message?: string };
+      return ipcErr(value.code || 'CANDIDATE_ADMISSION_FAILED', value.message || '候选准入失败');
+    }
+  });
+
   ipcMain.handle('ml:driftStatus', async (_event, context: Record<string, unknown>, processCode?: string) => {
     return mlBridgeService.driftStatus(context, processCode);
   });
@@ -888,47 +1002,39 @@ export function registerMlHandlers(ctx: IpcContext): void {
       const db = getDatabase();
       const processCode = typeof opts?.processCode === 'string' && opts.processCode.trim() ? opts.processCode.trim() : '';
       if (!processCode) return ipcErr('PROCESS_CODE_REQUIRED', '主动采样必须先选择所属工艺，拒绝回退默认模型');
-      // bounds：工艺类特征字段的 safe_range（可调参数空间）
-      const bounds: Record<string, [number, number]> = {};
+      // O1：边界/步限/硬机理统一由主进程约束编译器生成，renderer/ML 不能覆盖工业事实源。
+      const constraintSet = constraintCompilerService.compileForProcess(processCode, { operation: 'GPBO' }, db);
+      if (constraintSet.status === 'BLOCKED') {
+        return ipcErr('CONSTRAINT_COMPILATION_FAILED', `候选域已阻断：${constraintSet.failure_codes.join(',')}`);
+      }
+      const bounds: Record<string, [number, number]> = { ...constraintSet.adapters.gpbo.bounds };
       const frows = db.prepare(
         "SELECT field_code, safe_range_min AS lo, safe_range_max AS hi, max_step_change, precision_abs FROM field_dictionary " +
         "WHERE (process_code = ? OR process_code IS NULL) AND field_category = 'process' " +
         "AND safe_range_min IS NOT NULL AND safe_range_max IS NOT NULL AND safe_range_max > safe_range_min"
       ).all(processCode) as Array<{ field_code: string; lo: number; hi: number; max_step_change: number | null; precision_abs: number | null }>;
-      for (const r of frows) bounds[r.field_code] = [r.lo, r.hi];
-      const maxStepChange: Record<string, number> = {};
+      const maxStepChange: Record<string, number> = { ...constraintSet.adapters.gpbo.max_step_change };
       const uncertainty: Record<string, number> = {};
       for (const r of frows) {
-        if (r.max_step_change !== null && Number.isFinite(r.max_step_change) && r.max_step_change >= 0) maxStepChange[r.field_code] = r.max_step_change;
         if (r.precision_abs !== null && Number.isFinite(r.precision_abs) && r.precision_abs >= 0) uncertainty[r.field_code] = r.precision_abs;
       }
       const precisionRows = db.prepare(
         "SELECT field_code, precision_abs FROM field_dictionary WHERE (process_code = ? OR process_code IS NULL) AND precision_abs IS NOT NULL"
       ).all(processCode) as Array<{ field_code: string; precision_abs: number }>;
       for (const row of precisionRows) if (Number.isFinite(row.precision_abs) && row.precision_abs >= 0) uncertainty[row.field_code] = row.precision_abs;
-      // limits：物理极值（启用项；越界候选剔除）
       const limits: Record<string, [number, number]> = {};
-      const lrows = db.prepare(
-        'SELECT param_code, min_value AS lo, max_value AS hi FROM industrial_limits WHERE enabled = 1'
-      ).all() as Array<{ param_code: string; lo: number; hi: number }>;
-      for (const r of lrows) limits[r.param_code] = [r.lo, r.hi];
+      for (const row of constraintSet.adapters.what_if.limits) limits[row.field_code] = [row.min, row.max];
       if (Object.keys(bounds).length === 0) {
         return ipcErr('NO_ADJUSTABLE_FIELDS', '无可调参数字段：请在字段字典为工艺类字段配置 safe_range（安全操作区间）');
       }
-      // 只允许已启用 hard 关联式进入约束；解析失败也下发“无效约束”标志，ML 端会 fail-closed，
-      // 不能因为一条坏配置而悄悄绕开安全外壳。
-      const mechanismRows = mechanismCorrelationService.list(processCode);
-      const mechanismConstraints = mechanismRows
-        .filter((row) => row.enabled === 1 && row.severity === 'hard')
-        .map((row) => {
-          try {
-            return { id: row.id, name: row.name, expr: mechanismCorrelationService.resolveAst(row), criterion_type: row.criterion_type,
-              deviation_pct: row.deviation_pct, range_lo: row.range_lo, range_hi: row.range_hi };
-          } catch (e) {
-            return { id: row.id, name: row.name, expr: null, criterion_type: row.criterion_type,
-              invalid_reason: (e as Error).message };
-          }
-        });
+      const mechanismConstraints = constraintSet.adapters.gpbo.mechanism_constraints.map((item, index) => ({
+        id: index + 1,
+        name: item.constraint_id,
+        expr: item.expr,
+        criterion_type: 'boolean' as const,
+        range_lo: null,
+        range_hi: null,
+      }));
       const currentValues: Record<string, number> = {};
       for (const [key, value] of Object.entries(opts?.currentValues || {})) {
         const numeric = typeof value === 'number' ? value : parseFloat(String(value));
@@ -948,6 +1054,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
         acquisition: opts?.acquisition || 'auto',
         top_k: Math.min(Math.max(parseInt(String(opts?.topK ?? 5), 10) || 5, 1), 10),
         ...(opts?.target ? { target: opts.target } : {}), process_code: processCode,
+        constraint_set_sha256: constraintSet.content_sha256,
       });
       // 主进程最终放行闸：即便 ML 服务发生契约回退，也绝不将没有通过区间校核的建议交给 UI。
       if (res.ok && Array.isArray(res.suggestions) && res.suggestions.some((item) => item.interval_validation?.passed !== true)) {

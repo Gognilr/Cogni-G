@@ -180,11 +180,11 @@ app.whenReady().then(() => {
       contract.ARTIFACT_VERSION_CODES.SCOPE_REQUIRED, 'TC62-VERSION-019');
     ok('TC62-VERSION-019 按工艺分版本的种类必须给 scopeKey');
 
-    throwsCode(() => svc.register({ kind: 'MECHANISM_SCHEMA', content: {}, createdBy: 't' }, db),
-      contract.ARTIFACT_VERSION_CODES.KIND_NOT_IMPLEMENTED, 'TC62-VERSION-020');
+    const mechanismUid = svc.register({ kind: 'MECHANISM_SCHEMA', content: { contract: 'mechanism_schema.v1', fragments: [] }, createdBy: 't' }, db);
+    assert.strictEqual(svc.get(mechanismUid, db).status, 'ACTIVE', 'TC62-VERSION-020: H1 交付后机理规范可登记');
     throwsCode(() => svc.register({ kind: 'DECISION_RECEIPT', content: {}, createdBy: 't' }, db),
       contract.ARTIFACT_VERSION_CODES.KIND_NOT_IMPLEMENTED, 'TC62-VERSION-020');
-    ok('TC62-VERSION-020 未交付的种类拒绝注册（契约冻结 ≠ 能力具备）');
+    ok('TC62-VERSION-020 H1 机理规范已可登记，未交付的决策收据仍拒绝注册');
 
     const graphUid = svc.register({ kind: 'GRAPH_REVISION', scopeKey: 'G3P', content: { n: [1] }, createdBy: 'tester' }, db);
     throwsCode(() => svc.register({

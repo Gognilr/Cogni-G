@@ -16,10 +16,11 @@ import { ipcOk, ipcErr } from '../ipc-result';
 import { configurationChangeSetService } from '../../services/configuration-change-set-service';
 
 export function registerEconomicsHandlers(ctx: IpcContext): void {
-  // G3c §3.3①：账套价格直接编辑落库后补记 auto-applied 变更集（防审计黑洞）。
+  // W6：高风险账套必须走配置变更集；统一调用点只用于 fail-closed，禁止吞掉治理拒绝。
   const autoRegister = (fieldCode: string, before: unknown, after: unknown): void => {
-    let actor = '系统'; try { actor = ctx.currentUser().display_name || ctx.currentUser().username; } catch { /* 未登录场景不阻断 */ }
-    try { configurationChangeSetService.registerAutoApplied('ECONOMIC_PRICE_BOOK', fieldCode, before, after, actor); } catch { /* 登记失败不阻断 */ }
+    const user = ctx.currentUser();
+    const actor = user.display_name || user.username;
+    configurationChangeSetService.registerAutoApplied('ECONOMIC_PRICE_BOOK', fieldCode, before, after, actor);
   };
 
   function requireEditToken(token?: string) {
@@ -69,20 +70,23 @@ export function registerEconomicsHandlers(ctx: IpcContext): void {
     try {
       const db = getDatabase();
       const code = p.field_code.trim();
-      const before = db.prepare(`SELECT field_code,coeff_type,value,currency,note FROM field_economics WHERE field_code=?`).get(code) ?? null;
-      db.prepare(`
-        INSERT INTO field_economics (field_code, coeff_type, value, currency, note, updated_at)
-             VALUES (?, ?, ?, ?, ?, datetime('now'))
-        ON CONFLICT(field_code) DO UPDATE SET
-             coeff_type  = excluded.coeff_type,
-             value       = excluded.value,
-             currency    = excluded.currency,
-             note        = excluded.note,
-             updated_at  = excluded.updated_at
-      `).run(code, coeffType, val, currency, note);
-      const after = db.prepare(`SELECT field_code,coeff_type,value,currency,note FROM field_economics WHERE field_code=?`).get(code) ?? null;
-      autoRegister(code, before, after);
-      return ipcOk({ field_code: code, value: val });
+      const result = db.transaction(() => {
+        const before = db.prepare(`SELECT field_code,coeff_type,value,currency,note FROM field_economics WHERE field_code=?`).get(code) ?? null;
+        db.prepare(`
+          INSERT INTO field_economics (field_code, coeff_type, value, currency, note, updated_at)
+               VALUES (?, ?, ?, ?, ?, datetime('now'))
+          ON CONFLICT(field_code) DO UPDATE SET
+               coeff_type  = excluded.coeff_type,
+               value       = excluded.value,
+               currency    = excluded.currency,
+               note        = excluded.note,
+               updated_at  = excluded.updated_at
+        `).run(code, coeffType, val, currency, note);
+        const after = db.prepare(`SELECT field_code,coeff_type,value,currency,note FROM field_economics WHERE field_code=?`).get(code) ?? null;
+        autoRegister(code, before, after);
+        return { field_code: code, value: val };
+      })();
+      return ipcOk(result);
     } catch (e) {
       return ipcErr('UPSERT_FAILED', (e as Error).message);
     }
@@ -97,11 +101,16 @@ export function registerEconomicsHandlers(ctx: IpcContext): void {
     try {
       const db = getDatabase();
       const code = fieldCode.trim();
-      const before = db.prepare(`SELECT field_code,coeff_type,value,currency,note FROM field_economics WHERE field_code=?`).get(code) ?? null;
-      const result = db.prepare('DELETE FROM field_economics WHERE field_code = ?').run(code);
-      if (result.changes === 0) return ipcErr('NOT_FOUND', `字段 ${fieldCode} 无经济系数记录`);
-      autoRegister(code, before, null);
-      return ipcOk({ field_code: code, deleted: true });
+      const deleted = db.transaction(() => {
+        const before = db.prepare(`SELECT field_code,coeff_type,value,currency,note FROM field_economics WHERE field_code=?`).get(code) ?? null;
+        const result = db.prepare('DELETE FROM field_economics WHERE field_code = ?').run(code);
+        if (result.changes === 0) return false;
+        autoRegister(code, before, null);
+        return true;
+      })();
+      return deleted
+        ? ipcOk({ field_code: code, deleted: true })
+        : ipcErr('NOT_FOUND', `字段 ${fieldCode} 无经济系数记录`);
     } catch (e) {
       return ipcErr('DELETE_FAILED', (e as Error).message);
     }

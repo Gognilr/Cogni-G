@@ -22,7 +22,8 @@ function createV57UsersDb(file, role = 'admin') {
   // ⚠ 每新增一个迁移版本包，都要在这里加一条 VNN_REVERSE_SQL：只改 user_version
   // 不摘产物，会让 finalizeMigrationBaseline 重迁时撞上"table already exists"。
   db.exec(
-    migration.V74_REVERSE_SQL
+    migration.V75_REVERSE_SQL
+    + migration.V74_REVERSE_SQL
     + migration.V72_REVERSE_SQL
     + migration.V71_REVERSE_SQL
     + migration.V70_REVERSE_SQL

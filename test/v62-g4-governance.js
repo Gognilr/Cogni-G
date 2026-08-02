@@ -9,6 +9,10 @@ const { app } = require('electron');
 
 const ROOT = path.resolve(__dirname, '..');
 const NOW = '2026-08-01T00:00:00.000Z';
+// Make the manually asserted server qualification newer than any qualification
+// row written by the preceding assessment calls. The production snapshot
+// intentionally selects the latest updated qualification as authoritative.
+const SERVER_QUALIFIED_AT = new Date(Date.now() + 60_000).toISOString();
 let passed = 0;
 const ok = (label) => { passed += 1; console.log(`  ✓ ${label}`); };
 const codeIs = (code) => (error) => error && (error.code === code || String(error.message).includes(code));
@@ -35,7 +39,7 @@ app.whenReady().then(() => {
       (id,change_set_id,configuration_domain,target_key,after_json,created_at)
       VALUES ('g4-old-item','g4-old-set','RULE','90001','{}',?)`).run(NOW);
     // 当前头已进入 v74；先摘 C1 的列/触发器，再验证 v72 的反向脚本。
-    db.transaction(() => db.exec(migrations.V74_REVERSE_SQL))();
+    db.transaction(() => db.exec(migrations.V75_REVERSE_SQL + migrations.V74_REVERSE_SQL))();
     db.transaction(() => db.exec(migrations.V72_REVERSE_SQL))();
     assert(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'").get());
     assert.strictEqual(db.prepare("SELECT configuration_domain FROM configuration_change_items WHERE id='g4-old-item'").get().configuration_domain, 'RULE');
@@ -215,7 +219,7 @@ app.whenReady().then(() => {
     db.prepare(`INSERT INTO model_qualifications
       (id,model_registry_id,qualification_status,engineering_complete,evidence_complete,validation_metrics_json,qualified_by,qualified_at,created_at,updated_at,assessed_by_user_id)
       VALUES ('g4-server-qualified',?,'QUALIFIED',1,1,'{}','server',?,?,?,?)`)
-      .run(modelId, '2026-08-02T00:00:00.000Z', '2026-08-02T00:00:00.000Z', '2026-08-02T00:00:00.000Z', validatorId);
+      .run(modelId, SERVER_QUALIFIED_AT, SERVER_QUALIFIED_AT, SERVER_QUALIFIED_AT, validatorId);
     gov.grantAccess(grantor, reviewerId, 'PROCESS_ENGINEER', {
       action: 'EXECUTE', resource_type: 'PRODUCTION_BATCH', resource_id: 'g4-batch-a', scope: {},
     });

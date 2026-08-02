@@ -131,11 +131,28 @@ def score_applicability_domain(np, artifact, x_scaled, mspc=None, mspc_score=Non
         pass
 
     evidence = [simca, leverage, knn]
-    unknown = [name for name, value in zip(('SIMCA', 'LEVERAGE', 'KNN'), evidence) if not value['available']]
-    known_levels = [value['level'] for value in evidence if value['available']]
-    level = 'UNKNOWN' if unknown else max(known_levels, key=lambda value: _RANK[value])
+    names = ('SIMCA', 'LEVERAGE', 'KNN')
+    unknown = [name for name, value in zip(names, evidence) if not value['available']]
+    known = [value for value in evidence if value['available']]
+    # A single sparse kNN outlier is not sufficient to reject a point that is
+    # inside both the multivariate SIMCA and leverage domains.  This consensus
+    # rule is important for small/regular industrial grids: kNN remains fully
+    # visible evidence, while OUT_OF_DOMAIN requires two independent detectors.
+    if unknown:
+        level = 'UNKNOWN'
+    else:
+        out_count = sum(value.get('level') == 'OUT_OF_DOMAIN' for value in known)
+        near_count = sum(value.get('level') == 'NEAR_BOUNDARY' for value in known)
+        if out_count >= 2:
+            level = 'OUT_OF_DOMAIN'
+        elif out_count == 1 or near_count > 0:
+            level = 'NEAR_BOUNDARY'
+        else:
+            level = 'IN_DOMAIN'
     reason_codes = (['AD_EVIDENCE_UNAVAILABLE_' + name for name in unknown] if unknown else [])
     if level == 'OUT_OF_DOMAIN':
         reason_codes.append('OUT_OF_DOMAIN')
-    return {'level': level, 'formal_recommendation_allowed': level != 'OUT_OF_DOMAIN' and not unknown,
+    elif any(value.get('level') == 'OUT_OF_DOMAIN' for value in known):
+        reason_codes.append('AD_SINGLE_DETECTOR_OUTLIER')
+    return {'level': level, 'formal_recommendation_allowed': level == 'IN_DOMAIN' and not unknown,
             'reason_codes': reason_codes, 'simca': simca, 'leverage': leverage, 'knn': knn}

@@ -27,6 +27,14 @@ import { MAX_RESPONSE_BYTES, MAX_OUTBOUND_REQUEST_BYTES, loadRetryConfig, isRetr
 import { buildProviderHeaders, buildProviderRequestBody } from './outbound/provider-protocol';
 import { applyLlmOutputPolicy, markAiHypothesis } from './llm-output-policy-service';
 import { getDatabase } from '../main/database';
+import { contextRetrievalService } from './context-retrieval-service';
+import {
+  buildC5OutboundContext,
+  validateC5FinalOutboundBody,
+  validateC5StructuredResponse,
+  type C5EvidenceReference,
+  type C5OutboundContextResult,
+} from './outbound/c5-outbound-gate';
 
 export interface ModelCallConfig {
   endpoint_url: string;
@@ -39,6 +47,10 @@ export interface ModelCallConfig {
   system_prompt_prefix?: string;
   /** 模型上下文窗口大小，用于自动裁剪过大的上下文 */
   input_token_limit?: number;
+  /** C5：供应商输入 Token 单价（每 1k Token）；云端未配置时 fail-closed。 */
+  cost_per_kilo_token?: number;
+  /** C5：单次请求成本上限；未配置表示仅做成本估算。 */
+  max_cost_per_call?: number;
 }
 
 export interface ModelCallResult {
@@ -317,12 +329,22 @@ export class ExternalModelCallService {
     // 注：外发确认（outbound_permission）门禁已下移到「GD-3 provider 路由」之后，
     // 仅对云端路径强制；本地路径数据不出本机，无需外发确认（见下方 isLocalProvider 分支）。
 
-    // 图谱硬阻断：cp_graph_nodes 为空时拒绝分析，要求操作员先完成工艺建模
+    // C3：图谱硬阻断只能检查当前任务的工艺作用域，不得回退到全库图谱。
     {
       let _gNodeCount = 0;
+      let _graphScopeReady = false;
       try {
-        const { graphRepository: _grc } = require('../repositories/graph-repository') as typeof import('../repositories/graph-repository');
-        _gNodeCount = _grc.listAllNodes().length;
+        const processCode = typeof task.process_code === 'string' && task.process_code.trim()
+          ? task.process_code.trim()
+          : null;
+        if (processCode) {
+          const scoped = contextRetrievalService.retrieve({
+            processCode,
+            budget: { max_nodes: 5000, max_edges: 10000 },
+          });
+          _gNodeCount = scoped.nodes.length;
+          _graphScopeReady = true;
+        }
       } catch (e) {
         const message = (e as Error).message;
         log.error(`[GraphGate] 图谱节点查询失败，拒绝分析: ${message}`);
@@ -341,7 +363,7 @@ export class ExternalModelCallService {
           duration_ms: Date.now() - startTime,
         };
       }
-      if (_gNodeCount === 0) {
+      if (_graphScopeReady && _gNodeCount === 0) {
         auditRepository.writeAuditLog({
           action_code: 'GRAPH_EMPTY_BLOCKED',
           action_target_type: 'analysis_task',
@@ -791,7 +813,7 @@ export class ExternalModelCallService {
       outboundEnvelope = buildOutboundEnvelope(
         desensitizedPackage as unknown as Record<string, unknown>,
         { tokenBudget: contextBudget, maxRequestBytes: MAX_OUTBOUND_REQUEST_BYTES,
-          costPerKiloToken: undefined },
+          costPerKiloToken: this.config.cost_per_kilo_token },
       );
       if (outboundEnvelope.report.blocked) {
         // 旧实现在这里会把一份近乎空白的包照发不误——模型据此"分析"出建议，
@@ -821,9 +843,68 @@ export class ExternalModelCallService {
     // #16：在字段名脱敏之外，再剥离结构性标识符（设备位号 node_code / 设备·物料·区域·工段
     // 真实名称 / plant_code / node_id）——这些此前裸露在六层包结构中随包出境，是"位号未脱敏"
     // 的根因，也是金丝雀对合规外发误拦的来源。一致性抽象别名（UNIT_n/区域n…）保留拓扑可读性。
-    const strippedPackage = isLocalProvider
+    let strippedPackage = isLocalProvider
       ? prunedPackage
       : stripStructuralIdentifiers(stripRealFieldNames(prunedPackage));
+
+    // V6.2 C5：M8 信封之后再过一次最终语义白名单。该层不重新查库拼装上下文，
+    // 只删除原始 historian 点、血缘/路径/结构身份，并把已登记 evidence ref
+    // 与结构化响应契约放进同一份可审计包。local 也走此契约，只是不套云端 C 类
+    // 外发限制；这样本地 provider 不能绕过 C2/C3/C4 的上下文边界。
+    let _c5Context: C5OutboundContextResult | null = null;
+    let _c5EvidenceRefs: C5EvidenceReference[] = [];
+    let _c5ResponseInstruction = '';
+    try {
+      const c5Classifications: Record<string, string> = {};
+      if (!isLocalProvider) {
+        try {
+          for (const row of auditRepository.listFieldClassifications()) {
+            c5Classifications[row.field_code] = row.external_send_allowed === 0 ? 'C' : row.classification;
+          }
+        } catch { /* 白名单读取失败由既有脱敏管线兜底，C5 仍继续做结构/预算门 */ }
+      }
+      const c5PayloadHash = crypto.createHash('sha256')
+        .update(JSON.stringify(strippedPackage), 'utf8').digest('hex');
+      _c5Context = buildC5OutboundContext({
+        payload: strippedPackage,
+        is_cloud: !isLocalProvider,
+        token_budget: Math.max(0, contextBudget),
+        max_request_bytes: MAX_OUTBOUND_REQUEST_BYTES,
+        cost_per_kilo_token: this.config.cost_per_kilo_token,
+        max_cost: this.config.max_cost_per_call,
+        field_classifications: c5Classifications,
+        derived_context_ref: { ref_id: `context:${c5PayloadHash.slice(0, 24)}`, sha256: c5PayloadHash },
+        expected_graph_block_count: 0,
+      });
+      if (!_c5Context.report.allowed) {
+        auditRepository.writeAuditLog({
+          action_code: 'C5_OUTBOUND_CONTEXT_BLOCKED',
+          action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+          detail_json: JSON.stringify({ request_id: requestId, report: _c5Context.report, canonical_hash: _c5Context.canonical_hash }),
+        });
+        return stopForMissingDecisionEvidence({
+          state: 'blocked',
+          reasonCode: _c5Context.report.blocked_reasons[0] || 'C5_OUTBOUND_CONTEXT_BLOCKED',
+          message: `C5 外发上下文门阻断：${_c5Context.report.blocked_reasons.join('、')}`,
+          mlStatus: 'passed', ruleStatus: 'passed',
+          missingEvidence: ['c5_outbound_context'],
+        });
+      }
+      strippedPackage = _c5Context.payload;
+      _c5EvidenceRefs = _c5Context.evidence_references;
+      _c5ResponseInstruction = _c5Context.response_instruction;
+    } catch (c5Err) {
+      auditRepository.writeAuditLog({
+        action_code: 'C5_OUTBOUND_CONTEXT_COMPILATION_FAILED',
+        action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+        detail_json: JSON.stringify({ request_id: requestId, message: (c5Err as Error).message }),
+      });
+      return stopForMissingDecisionEvidence({
+        state: 'blocked', reasonCode: 'C5_OUTBOUND_CONTEXT_COMPILATION_FAILED',
+        message: `C5 外发上下文编译失败：${(c5Err as Error).message}`,
+        mlStatus: 'passed', ruleStatus: 'passed', missingEvidence: ['c5_outbound_context'],
+      });
+    }
 
     const contextJson = JSON.stringify(strippedPackage, null, 2);
     // DR-7：外发 contextJson 的 SHA256 摘要（防篡改），写入 decision_snapshots.raw_input_hash
@@ -926,15 +1007,21 @@ export class ExternalModelCallService {
     let _graphMassViolations: Array<{ node_id: string; display_name: string; imbalance_ratio: number }> = [];
     let _graphHeadWarnings: Array<{ from_node_name: string; to_node_name: string }> = [];
     try {
-      const { graphRepository: gRepo } = require('../repositories/graph-repository') as typeof import('../repositories/graph-repository');
-      const gNodes = gRepo.listAllNodes();
+      const { contextRetrievalService } = require('./context-retrieval-service') as typeof import('./context-retrieval-service');
+      const processCode = typeof task.process_code === 'string' && task.process_code.trim() ? task.process_code.trim() : null;
+      if (!processCode) throw new Error('C3_PROCESS_SCOPE_REQUIRED');
+      const scoped = contextRetrievalService.retrieve({
+        processCode,
+        budget: { max_nodes: 5000, max_edges: 10000 },
+      });
+      const gNodes = scoped.nodes;
       if (gNodes.length > 0) {
         const { createObfuscationContext } = require('./obfuscation-engine') as typeof import('./obfuscation-engine');
         const { buildStructuredPrompt, buildTemporalSnapshots } = require('./llm-gateway') as typeof import('./llm-gateway');
         const { graphRagService: gRag } = require('./graph-rag-service') as typeof import('./graph-rag-service');
 
         _graphObfCtx = createObfuscationContext(taskId);
-        const gEdges = gRepo.listAllEdges();
+        const gEdges = scoped.edges;
         const massVio = gRag.validateMassBalance(gNodes, gEdges);
         const anchorId = massVio.length > 0 ? massVio[0].node_id : null;
         // 缓存物理校验结果，供下方图谱建议保存后判定 P1/P4
@@ -944,10 +1031,14 @@ export class ExternalModelCallService {
         let snNodes = gNodes;
         let snEdges = gEdges;
         if (anchorId) {
-          try {
-            const sub = gRepo.getSubgraph(anchorId, 2, 1);
-            if (sub.nodes.length > 1) { snNodes = sub.nodes; snEdges = sub.edges; }
-          } catch { /* 回退全图 */ }
+          const sub = contextRetrievalService.selectGraph(scoped, {
+            processCode,
+            anchorNodeId: anchorId,
+            upDepth: 2,
+            downDepth: 1,
+            budget: { max_nodes: 5000, max_edges: 10000 },
+          });
+          if (sub.nodes.length > 1) { snNodes = sub.nodes; snEdges = sub.edges; }
         }
 
         const tSnapshots = buildTemporalSnapshots(taskDetail.process_metric_values, gNodes);
@@ -968,7 +1059,13 @@ export class ExternalModelCallService {
 
     const apiMessages: Array<{ role: string; content: string }> = [];
     // 合并图谱 YAML 系统提示 + 原有系统前缀
-    const _combinedSystem = [apiSystemPrefix, renderedPrompt.system_text, _graphSystemPrompt].filter(Boolean).join('\n\n---\n\n');
+    const _combinedSystem = [
+      apiSystemPrefix,
+      renderedPrompt.system_text,
+      _graphSystemPrompt,
+      // 图谱模式有自己的严格四段输出契约；标准 V2 路径追加 C5 响应契约。
+      (!_graphModeEnabled ? _c5ResponseInstruction : ''),
+    ].filter(Boolean).join('\n\n---\n\n');
     if (_combinedSystem) {
       apiMessages.push({ role: 'system', content: _combinedSystem });
     }
@@ -1104,37 +1201,45 @@ export class ExternalModelCallService {
       stream: true,
     });
 
-    // V6.1 M8：最终请求体的双硬门。信封只管住了上下文包，而真正出境的 body 还含
-    // prompt、ML 块、两段式诊断块和工具结果块——必须在这里按**事实字节数**和
-    // **会话累计 Token** 再判一次，否则超限只会以供应商 413 的形式暴露，那时数据已出境。
-    if (!isLocalProvider) {
-      const _bodyBytes = Buffer.byteLength(JSON.stringify(apiBody), 'utf8');
-      const _finalTokens = estimateTokens(apiMessages.map(m => m.content).join('\n'));
-      const _overBytes = _bodyBytes > MAX_OUTBOUND_REQUEST_BYTES;
-      const _overSession = !_sessionBudget.canAfford(_finalTokens + apiMaxTokens);
-      if (_overBytes || _overSession) {
-        try {
-          auditRepository.writeAuditLog({
-            action_code: 'OUTBOUND_BUDGET_EXCEEDED',
-            action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
-            detail_json: JSON.stringify({
-              request_id: requestId, stage: 'final_body', body_bytes: _bodyBytes,
-              max_request_bytes: MAX_OUTBOUND_REQUEST_BYTES, final_tokens: _finalTokens,
-              session_used: _sessionBudget.used, session_limit: inputTokenLimit,
-              session_rounds: _sessionBudget.history,
-            }),
-          });
-        } catch { /* 审计失败不得掩盖阻断 */ }
-        return stopForMissingDecisionEvidence({
-          state: 'blocked', reasonCode: 'OUTBOUND_BUDGET_EXCEEDED',
-          message: _overBytes
-            ? `最终请求体 ${_bodyBytes} 字节超本地硬上限 ${MAX_OUTBOUND_REQUEST_BYTES}，已在本地阻断（外部端点未收到请求）`
-            : `会话累计 Token 超出上限（本段约 ${_finalTokens}，已用 ${_sessionBudget.used}/${inputTokenLimit}），已在本地阻断`,
-          mlStatus: 'passed', ruleStatus: 'passed',
-          missingEvidence: ['outbound_context_within_budget'],
+    // V6.2 C5：对实际 provider body 做最后一次字节/Token/成本/图谱块复验。
+    // M8 只负责上下文信封；这里检查 prompt、诊断块、工具结果和 provider 包装后的
+    // 完整序列化结果，任何失败都发生在 executeHttpAttempt 之前。
+    const _c5FinalGate = validateC5FinalOutboundBody({
+      body: apiBody,
+      messages: apiMessages,
+      is_cloud: !isLocalProvider,
+      token_budget: inputTokenLimit,
+      max_request_bytes: MAX_OUTBOUND_REQUEST_BYTES,
+      session_used_tokens: _sessionBudget.used,
+      reserved_output_tokens: isLocalProvider ? 0 : apiMaxTokens,
+      cost_per_kilo_token: this.config.cost_per_kilo_token,
+      max_cost: this.config.max_cost_per_call,
+      expected_graph_block_count: _graphModeEnabled ? 1 : 0,
+    });
+    if (!_c5FinalGate.allowed) {
+      try {
+        auditRepository.writeAuditLog({
+          action_code: 'OUTBOUND_BUDGET_EXCEEDED',
+          action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+          detail_json: JSON.stringify({
+            request_id: requestId,
+            stage: 'c5_final_body',
+            c5_context_hash: _c5Context?.canonical_hash ?? null,
+            c5_report: _c5FinalGate.report,
+            session_rounds: _sessionBudget.history,
+          }),
         });
-      }
-      _sessionBudget.consume('final_solution', _finalTokens);
+      } catch { /* 审计失败不得掩盖阻断 */ }
+      return stopForMissingDecisionEvidence({
+        state: 'blocked',
+        reasonCode: _c5FinalGate.report.blocked_reasons[0] || 'C5_FINAL_BODY_BLOCKED',
+        message: `C5 最终外发体门阻断：${_c5FinalGate.report.blocked_reasons.join('、')}`,
+        mlStatus: 'passed', ruleStatus: 'passed',
+        missingEvidence: ['c5_final_body_within_budget', 'c5_registered_evidence'],
+      });
+    }
+    if (!isLocalProvider) {
+      _sessionBudget.consume('final_solution', _c5FinalGate.report.final_body_tokens ?? _c5FinalGate.report.token_estimate);
     }
 
     // SENDING 行、开始审计、状态预推进和 prompt usage 必须一起建立。任何一步失败，
@@ -1526,6 +1631,41 @@ export class ExternalModelCallService {
         // ──────────────────────────────────────────────────────────────────────
 
         responsePayload = v2ProtocolAdapter.parseResponsePayload(contentToParse);
+        if (responsePayload) {
+          // V6.2 C5：响应只能引用外发前已登记的字段/证据。模型自造的 evidence id
+          // 不得进入 restore 或推荐落库；缺少证据可以降级，但非法引用必须先阻断。
+          const _c5ResponseCheck = validateC5StructuredResponse(
+            responsePayload,
+            _c5Context?.allowed_evidence_field_codes ?? [],
+            _c5EvidenceRefs,
+          );
+          if (!_c5ResponseCheck.valid) {
+            const _c5ResponseReason = _c5ResponseCheck.invalid_evidence_refs.length > 0
+              ? 'C5_RESPONSE_EVIDENCE_REFERENCE_NOT_REGISTERED'
+              : (_c5ResponseCheck.errors[0] || 'C5_RESPONSE_SCHEMA_INVALID');
+            try {
+              auditRepository.writeAuditLog({
+                action_code: 'C5_RESPONSE_EVIDENCE_BLOCKED',
+                action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+                detail_json: JSON.stringify({
+                  request_id: requestId,
+                  reason_code: _c5ResponseReason,
+                  errors: _c5ResponseCheck.errors,
+                  invalid_evidence_refs: _c5ResponseCheck.invalid_evidence_refs,
+                  missing_evidence_count: _c5ResponseCheck.missing_evidence_count,
+                  c5_context_hash: _c5Context?.canonical_hash ?? null,
+                }),
+              });
+            } catch { /* 审计失败不得掩盖响应阻断 */ }
+            return finishCreatedAuditAsFailure(stopForMissingDecisionEvidence({
+              state: 'blocked',
+              reasonCode: _c5ResponseReason,
+              message: `C5 响应证据门阻断：${_c5ResponseCheck.errors.join('、')}`,
+              mlStatus: 'passed', ruleStatus: 'passed',
+              missingEvidence: ['c5_registered_evidence_reference'],
+            }));
+          }
+        }
         if (responsePayload) {
           // O1：模型输出先经用途分类与自造数值启发式处理；策略元数据仅随审计/展示流转，
           // 不会把任何模型文本写入 task_* 事实表。正式候选仍须经过 restore 白名单和双规则门。

@@ -530,10 +530,11 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   });
 
   // 滞留时间估算（只读）：供字典 lag 输入旁一键填入
-  ipcMain.handle('historian:estimateResidence', (_event, fieldCode: string) => {
+  ipcMain.handle('historian:estimateResidence', (_event, fieldCode: string, processCode?: string | null) => {
     if (!fieldCode || typeof fieldCode !== 'string') return ipcErr('INVALID_PARAM', 'fieldCode 不能为空');
     try {
-      return ipcOk(historianImportService.estimateResidenceTime(fieldCode));
+      const scope = typeof processCode === 'string' && processCode.trim() ? processCode.trim() : undefined;
+      return ipcOk(historianImportService.estimateResidenceTime(fieldCode, scope));
     } catch (e) {
       return ipcErr('ESTIMATE_FAILED', (e as Error).message);
     }

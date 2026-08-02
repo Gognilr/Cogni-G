@@ -20,6 +20,9 @@ from engines.drift import detect_error_drift
 from engines.conformal import build_mondrian_calibration, select_margin
 from engines.model_card_evidence import build_evidence as build_model_card_evidence
 from engines.hierarchical_batch import fit_batch_comparator, compare_prediction as compare_batch_prediction
+from engines.uncertainty import (
+    build_adaptive_calibration, calibrate_interval, evaluate_uncertainty,
+)
 
 # ─────────────────────────────────────────────
 # 训练引擎
@@ -814,6 +817,27 @@ class TrainingEngine:
                         conf_hi = round(pred + margin, 4)
                     else:
                         conf_lo = conf_hi = None
+                # H5 adaptive interval selection is applied after the existing
+                # CQR/Mondrian path. The existing q10/q90 bounds remain the
+                # base interval; the OOF residual margin is the only added
+                # width and its source is recorded in interval_calibration.
+                _interval_evidence = self._interval_calibration.get(target)
+                if isinstance(_interval_evidence, dict):
+                    _interval_evidence = dict(_interval_evidence)
+                    _adaptive = _interval_evidence.get('adaptive')
+                    if isinstance(_adaptive, dict):
+                        _adaptive_result = calibrate_interval(
+                            pred, q10, q90, {'adaptive': _adaptive},
+                            context=context, process_code=self._process_code,
+                        )
+                        _interval_evidence['adaptive_status'] = _adaptive_result.get('status')
+                        _interval_evidence['adaptive_source'] = _adaptive_result.get('source')
+                        _interval_evidence['adaptive_scope_key'] = _adaptive_result.get('scope_key')
+                        _interval_evidence['adaptive_margin'] = _adaptive_result.get('margin')
+                        if _adaptive_result.get('status') == 'available':
+                            conf_lo = _adaptive_result.get('lower')
+                            conf_hi = _adaptive_result.get('upper')
+
                 results[target] = {
                     'value':   round(pred, 4),
                     'q10':     round(q10, 4) if q10 is not None else None,
@@ -823,7 +847,7 @@ class TrainingEngine:
                     # V5.5 M2：只有 isolated_oof 才表示校准/评估集互斥；unavailable
                     # 表示当前不应展示 Conformal 区间。
                     'conf_method': self._conformal_method.get(target),
-                    'interval_calibration': self._interval_calibration.get(target),
+                    'interval_calibration': _interval_evidence,
                     'cqr_source': cqr_source,
                     # P6-5：灰箱分解（无基线时 null）
                     'baseline_value':      round(_baseline_val, 4) if _bl else None,
@@ -862,6 +886,84 @@ class TrainingEngine:
                         ood_status = 'out_of_dist'
                 except Exception as e:
                     print(f'[ML OOD] 评分失败: {e}')
+
+            # H5: the auditable three-detector application domain is the
+            # authoritative OOD label. IsolationForest's signed score remains
+            # diagnostic evidence only and cannot classify a point as safe.
+            applicability_domain = score_applicability_domain(
+                np, self._applicability_domain, _mspc_input, self._mspc, _mspc_score)
+            _ad_level = str((applicability_domain or {}).get('level') or 'UNKNOWN').upper()
+            _ad_ood_map = {
+                'IN_DOMAIN': 'in_dist',
+                'NEAR_BOUNDARY': 'near_boundary',
+                'OUT_OF_DOMAIN': 'out_of_dist',
+                'UNKNOWN': 'unknown',
+            }
+            ood_status = _ad_ood_map.get(_ad_level, 'unknown')
+
+            # H2：已配置机理基线时，OOD 不是一个展示标签，而是组合策略。
+            # out_of_dist 只允许已批准基线主导；unknown/异常或组合非有限直接阻断，
+            # 绝不回退公式、0 或旧预测。
+            if self._baselines:
+                _schema_info = self._window_feature_schema if isinstance(self._window_feature_schema, dict) else None
+                _schema_hash = (_schema_info or {}).get('hash')
+                _hybrid_version = f'{self._model_type}-v2.0.0'
+                if not isinstance(_schema_hash, str) or not _schema_hash.strip():
+                        return {
+                            'blocked': True,
+                            'blocked_code': 'HYBRID_COMPOSITION_BLOCKED',
+                            'error': 'H2 灰箱组合阻断：模型缺少 feature schema hash',
+                        'hybrid_evidence': {
+                            'contract': 'hybrid_model.v1',
+                            'status': 'BLOCKED',
+                            'failure_code': 'SCHEMA_MISMATCH',
+                            'ood_status': ood_status,
+                        },
+                        'feature_alignment': feature_alignment,
+                    }
+                for _target, _result in results.items():
+                    if _target not in self._baselines:
+                        continue
+                    _composed = _baselines.compose_prediction(
+                        _result.get('baseline_value'),
+                        _result.get('residual_correction'),
+                        ood_status,
+                        True,
+                        _hybrid_version,
+                        _schema_hash,
+                    )
+                    _evidence = {
+                        'contract': 'hybrid_model.v1',
+                        'status': _composed.get('status'),
+                        'failure_code': _composed.get('failure_code'),
+                        'baseline_value': _composed.get('baseline_value'),
+                        'residual_value': _composed.get('residual_value'),
+                        'residual_applied': bool(_composed.get('residual_applied')),
+                        'ood_status': ood_status,
+                        'model_version': _hybrid_version,
+                        'feature_schema_hash': _schema_hash,
+                    }
+                    _result['hybrid_evidence'] = _evidence
+                    if _composed.get('status') == 'BLOCKED':
+                        return {
+                            'blocked': True,
+                            'blocked_code': 'HYBRID_COMPOSITION_BLOCKED',
+                            'error': f'H2 灰箱组合阻断[{_target}]：{_composed.get("failure_code")}',
+                            'hybrid_evidence': _evidence,
+                            'feature_alignment': feature_alignment,
+                        }
+                    if _composed.get('status') == 'BASELINE_ONLY':
+                        _result['value'] = round(float(_composed['value']), 4)
+                        _result['q10'] = None
+                        _result['q90'] = None
+                        _result['conf_lo'] = None
+                        _result['conf_hi'] = None
+                        _result['conf_method'] = None
+                        _result['interval_calibration'] = {
+                            'status': 'unavailable',
+                            'calibrated': False,
+                            'reason': 'H2_BASELINE_ONLY_OOD',
+                        }
 
             # ── G1 MSPC：T²/SPE 多变量监控 + 超限贡献图（与 OOD 并列，线性可解释口径）──
             mspc_result = None
@@ -937,6 +1039,21 @@ class TrainingEngine:
             except Exception as _ue:
                 print(f'[ML Uncertainty] 分解计算失败: {_ue}')
 
+            # H5: fuse quality, authoritative application domain, interval
+            # validity/width, hierarchical disagreement and hybrid evidence
+            # before handing the result to the renderer/bridge.
+            input_coverage = self.compute_input_coverage(context)
+            uncertainty = evaluate_uncertainty(
+                results,
+                ood_status=ood_status,
+                applicability_domain=applicability_domain,
+                feature_alignment=feature_alignment,
+                input_coverage=input_coverage,
+                hierarchical_disagreement=hierarchical_disagreement,
+                hierarchical_comparator=hierarchical_comparator,
+                context=context,
+            )
+
             return {
                 'predictions': results,
                 'ood_status': ood_status,
@@ -949,7 +1066,11 @@ class TrainingEngine:
                 'applicability_domain': applicability_domain,    # L1: SIMCA/杠杆/kNN 三重证据
                 'hierarchical_comparator': hierarchical_comparator,
                 'hierarchical_disagreement': hierarchical_disagreement,
-                'recommendation_status_hint': 'Conditional' if hierarchical_disagreement else 'UNCHANGED',
+                'recommendation_status_hint': uncertainty.get('decision'),
+                'uncertainty': uncertainty,
+                'uncertainty_decision': uncertainty.get('decision'),
+                'abstain_reasons': uncertainty.get('reason_codes', []),
+                'supplement_evidence': uncertainty.get('supplement_evidence', []),
                 # P6-5: 灰箱退化语义——OOD 越界且有基线时，残差外推不可信，物理基线主导
                 'baseline_dominant': bool(_baseline_active and ood_status == 'out_of_dist'),
                 # V6.1 M9：特征契约对齐证据（缺失窗特征已中位数填充 → degraded=True）
@@ -1345,11 +1466,18 @@ class TrainingEngine:
                 _y_eval_t = y_t
                 _base_t = np.zeros(n_valid, dtype=np.float32)
                 if target in baseline_specs:
-                    _bl = _baselines.fit_baseline(np, baseline_specs[target], feature_cols, X_raw[valid_mask], y_t)
-                    if _bl is not None:
-                        target_baselines[target] = _bl
-                        _base_t = _baselines.eval_baseline_batch(np, _bl, feature_cols, X_raw[valid_mask]).astype(np.float32)
-                        y_t = (y_t - _base_t).astype(np.float32)   # 残差成为训练目标
+                    _bl = _baselines.fit_baseline(
+                        np, baseline_specs[target], feature_cols, X_raw[valid_mask], y_t, target,
+                    )
+                    if _bl is None:
+                        raise ValueError(f'H2 基线 {target} 未生成，拒绝静默切换为纯 ML')
+                    target_baselines[target] = _bl
+                    _base_t = _baselines.eval_baseline_batch(
+                        np, _bl, feature_cols, X_raw[valid_mask],
+                    ).astype(np.float32)
+                    if not np.isfinite(_base_t).all():
+                        raise ValueError(f'H2 基线 {target} 输出含非有限数值')
+                    y_t = (y_t - _base_t).astype(np.float32)   # 残差成为训练目标
                 # G1：PLS 成分数（CV 自动选 2~min(10, n/5, 特征数)）
                 _pls_ncomp = _select_pls_components(np, PLSRegression, KFold, mae_fn, X_t, y_t) if _model_type == 'pls' else None
                 self._set_progress(25 + int(55 * i / n_targets),
@@ -1685,6 +1813,35 @@ class TrainingEngine:
                     )
                     interval_calibration[target] = _base_interval
 
+                # H5: keep a separate OOF absolute-residual calibration index
+                # for process/product/condition/cycle/time selection. Sparse
+                # groups remain unavailable instead of being presented as a
+                # subgroup coverage guarantee.
+                try:
+                    _adaptive_rows = df[valid_mask].to_dict(orient='records')
+                    _adaptive = build_adaptive_calibration(
+                        _y_eval_t, _oof_this, _adaptive_rows,
+                        nominal_coverage=_nominal,
+                        min_group_n=_min_calibration_n,
+                        process_code=self._process_code,
+                    ) if _oof_this is not None else {
+                        'contract': 'adaptive_uq.v1', 'status': 'unavailable',
+                        'reason': 'OOF_RESIDUALS_UNAVAILABLE',
+                    }
+                    _interval_payload = interval_calibration.get(target)
+                    if isinstance(_interval_payload, dict):
+                        _interval_payload['adaptive'] = _adaptive
+                        _interval_payload['adaptive_status'] = _adaptive.get('status')
+                        _interval_payload['adaptive_scope_axes'] = list(_adaptive.get('scope_axes') or [])
+                except Exception as _adaptive_error:
+                    _interval_payload = interval_calibration.get(target)
+                    if isinstance(_interval_payload, dict):
+                        _interval_payload['adaptive'] = {
+                            'contract': 'adaptive_uq.v1', 'status': 'unavailable',
+                            'reason': 'ADAPTIVE_CALIBRATION_BUILD_FAILED',
+                        }
+                    print(f'[ML] H5 adaptive UQ calibration build failed; existing interval retained: {_adaptive_error}')
+
                 # K4：模型卡仅消费独立评估折的真实 OOF 预测。点位无样本 ID、无原始特征。
                 _regime_values = (df['regime_index'].values[valid_mask]
                                   if 'regime_index' in df.columns else np.array([None] * n_valid, dtype=object))
@@ -1896,6 +2053,15 @@ class TrainingEngine:
                 'hierarchical_batch_field': batch_field,
                 # P6-5：灰箱物理基线（系数/形式可审计，无则空 dict）
                 'baselines': target_baselines,
+                # H2：模型工件明确记录组合契约；没有基线时不伪装成灰箱模型。
+                'hybrid_model': ({
+                    'contract': 'hybrid_model.v1',
+                    'formula': 'approved_mechanism_baseline + learned_residual',
+                    'baseline_targets': sorted(target_baselines.keys()),
+                    'residual_targets': sorted(models.keys()),
+                    'ood_policy': 'OUT_OF_DOMAIN => BASELINE_ONLY; missing_or_unknown_baseline => BLOCKED',
+                    'feature_schema': schema.get('window_feature_schema'),
+                } if target_baselines else None),
                 # P6-7：GPR permutation importance（GPR 算法时各目标特征重要性，其余算法为空 dict）
                 'gp_feature_importances': gp_feature_importances,
                 # P6-6：链式多目标（链序 + 各目标使用的前序链特征列），未启用时 None
@@ -2632,6 +2798,18 @@ class TrainingEngine:
             return {'ok': False, 'error': 'validation_folds 必须是整数'}
         if validation_folds < 2 or validation_folds > 10:
             return {'ok': False, 'error': 'validation_folds 必须在 2 至 10 之间'}
+        if baselines is not None and not isinstance(baselines, dict):
+            return {'ok': False, 'error': 'baselines 必须是按目标字段索引的对象'}
+        baseline_specs = baselines or {}
+        for baseline_target, baseline_spec in baseline_specs.items():
+            if baseline_target not in label_cols:
+                return {'ok': False, 'error': f'基线目标 {baseline_target} 不在 label_cols 中'}
+            try:
+                _baselines.validate_baseline_spec(baseline_spec, feature_cols, baseline_target)
+            except Exception as error:
+                return {'ok': False, 'error': str(error)}
+        if baseline_specs and window_feature_schema is None:
+            return {'ok': False, 'error': 'H2 灰箱模型必须显式声明 window_feature_schema，禁止训练/推理 schema 漂移'}
         # V6.1 M2：group_batch 只能消费样本身份元数据，禁止调用方拿任意业务列伪装批次。
         if validation_mode == 'group_batch' and validation_group_field != '_production_batch_id':
             return {'ok': False, 'error': 'group_batch 必须使用真实 _production_batch_id 元数据'}
@@ -2655,7 +2833,8 @@ class TrainingEngine:
                     'model_type': model_type,
                     'monotonic': monotonic or {},
                     'hyperparam_search': bool(hyperparam_search),
-                    'baselines': baselines or {},   # P6-5：{target: {type, features}}
+                    'baselines': baseline_specs,   # H2：{target: {type, features}}
+                    'hybrid_contract': ('hybrid_model.v1' if baseline_specs else None),
                     'chained_targets': bool(chained_targets),   # P6-6：链式多目标开关
                     # V5.5 M1：验证策略不从样本特征中猜测；group/time 字段由调用方显式指定。
                     'validation_mode': validation_mode,

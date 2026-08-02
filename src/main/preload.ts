@@ -157,6 +157,7 @@ contextBridge.exposeInMainWorld('api', {
     update:         (cycleId: number, params: unknown, token?: string)    => ipcRenderer.invoke('cycle:update', cycleId, params, token),
     delete:         (cycleId: number, token?: string)                     => ipcRenderer.invoke('cycle:delete', cycleId, token),
     resetHealthBaseline: (params: unknown, token?: string)                => ipcRenderer.invoke('cycle:resetHealthBaseline', params, token),
+    recordHealthEvidence: (params: unknown, token?: string)               => ipcRenderer.invoke('cycle:recordHealthEvidence', params, token),
   },
   plantCalendar: {
     list:       (processCode?: string)                         => ipcRenderer.invoke('plantCalendar:list', processCode),
@@ -180,6 +181,8 @@ contextBridge.exposeInMainWorld('api', {
     getSubgraph: (anchorNodeId: string, upDepth?: number, downDepth?: number) => ipcRenderer.invoke('graph:getSubgraph', anchorNodeId, upDepth, downDepth),
     // ── 全量 + 统计 ──
     listAll:    (processCode?: string)                    => ipcRenderer.invoke('graph:listAll', processCode),
+    // V6.2 W4：按工艺作用域读取逐项工业就绪度清单（只读，不输出总分）。
+    getReadiness: (processCode: string)                    => ipcRenderer.invoke('graphReadiness:get', { process_code: processCode }),
     // G2 拆分模块向后兼容：两个 adapter 仍调用 graph.list()，语义等同全图读取。
     list:       ()                                        => ipcRenderer.invoke('graph:listAll'),
     getStats:   ()                                        => ipcRenderer.invoke('graph:getStats'),
@@ -187,10 +190,23 @@ contextBridge.exposeInMainWorld('api', {
     listProcesses: ()                                     => ipcRenderer.invoke('graph:listProcesses'),
     // ── Phase 5.4 GraphRAG 物理验证 ──
     validatePhysics: ()                                   => ipcRenderer.invoke('graph:validatePhysics'),
+    // V6.2 O1：主进程唯一约束编译入口
+    compileConstraints: (input: { process_code: string; task_id?: number; snapshot_ref?: string | null; operation?: 'INSPECT' | 'WHAT_IF' | 'REVERSE' | 'GPBO' | 'STRATEGY_POINT'; required_fields?: string[]; require_balance?: boolean; require_cycle_mode?: boolean }) => ipcRenderer.invoke('graph:compileConstraints', input),
     // ── P0-D4 DVR 衡算校正（任务实际数据逐节点物料平衡）──
     validateTaskBalance: (taskId: number, writeFlags?: boolean) => ipcRenderer.invoke('graph:validateTaskBalance', taskId, writeFlags),
     getDataOverlay: (input: { snapshot_id: string })               => ipcRenderer.invoke('graph:getDataOverlay', input),
+    // V6.2 W3：同一权威快照的异常传播与根因证据路径（只读、内部 UI）。
+    rootCausePath: (input: unknown)                                => ipcRenderer.invoke('graph:rootCausePath', input),
+    // V6.2 H4：时态因果断言的只读历史与追加式修订。
+    listCausalAssertions: (processCode?: string)                    => ipcRenderer.invoke('graph:listCausalAssertions', processCode ? { process_code: processCode } : {}),
+    getCausalAssertionHistory: (assertionKey: string)                => ipcRenderer.invoke('graph:getCausalAssertionHistory', assertionKey),
+    appendCausalAssertion: (input: unknown, token?: string)          => ipcRenderer.invoke('graph:appendCausalAssertion', input, token),
     listDataOverlayCandidates: (input?: { process_code?: string, limit?: number }) => ipcRenderer.invoke('graph:listDataOverlayCandidates', input || {}),
+    getReplayTimeline: (input: { snapshot_id: string, window_start?: string | null, window_end?: string | null, bucket_count?: number, anchor_node_id?: string | null }) => ipcRenderer.invoke('graph:getReplayTimeline', input),
+    previewTaskGeneration: (input: unknown) => ipcRenderer.invoke('graph:previewTaskGeneration', input),
+    createTaskFromSubgraph: (input: unknown) => ipcRenderer.invoke('graph:createTaskFromSubgraph', input),
+    // V6.2 W6：只读图谱版本差异/MOC 预览，发布必须走配置变更集四眼流程。
+    previewVersionMoc: (input: unknown) => ipcRenderer.invoke('graph:previewVersionMoc', input),
     extractSubgraph: (anchorNodeId: string, upDepth?: number, downDepth?: number) => ipcRenderer.invoke('graph:extractSubgraph', anchorNodeId, upDepth, downDepth),
     // ── Phase 5.5 旧表退役 ──
     getRetirementStatus: ()                               => ipcRenderer.invoke('graph:getRetirementStatus'),
@@ -227,6 +243,15 @@ contextBridge.exposeInMainWorld('api', {
     getField:    (fieldCode: string)                      => ipcRenderer.invoke('dict:getField', fieldCode),
     listFields:  (category?: string, processCode?: string | null) => ipcRenderer.invoke('dict:listFields', category, processCode),
     deleteField: (fieldCode: string, token?: string)      => ipcRenderer.invoke('dict:deleteField', fieldCode, token),
+  },
+  // V6.2 I3：测点语义/计量状态。读写均由主进程管理员 + strict schema 门控制。
+  measurement: {
+    get:              (input: unknown)                         => ipcRenderer.invoke('measurement:get', input),
+    listExceptions:   (input?: unknown)                        => ipcRenderer.invoke('measurement:listExceptions', input || {}),
+    evaluateBinding:  (input: unknown)                         => ipcRenderer.invoke('measurement:evaluateBinding', input),
+    select:           (input: unknown)                         => ipcRenderer.invoke('measurement:select', input),
+    revise:           (input: unknown, token?: string)          => ipcRenderer.invoke('measurement:revise', input, token),
+    bind:             (input: unknown, token?: string)          => ipcRenderer.invoke('measurement:bind', input, token),
   },
   // ── Phase 10：DXF 蓝图导入 ───────────────────────────────────────────────
   blueprint: {
@@ -274,7 +299,7 @@ contextBridge.exposeInMainWorld('api', {
     // P0-D3 多速率时滞对齐
     previewLabelPairing: ()                                                      => ipcRenderer.invoke('historian:previewLabelPairing'),
     commitLabelPairing:  (token?: string, selected?: Array<{ field_code: string; sampled_at: string }>) => ipcRenderer.invoke('historian:commitLabelPairing', token, selected),
-    estimateResidence:   (fieldCode: string)                                     => ipcRenderer.invoke('historian:estimateResidence', fieldCode),
+    estimateResidence:   (fieldCode: string, processCode?: string | null)         => ipcRenderer.invoke('historian:estimateResidence', fieldCode, processCode),
     // G8 历史相似工况检索（MASS）
     findSimilarEpisodes: (fieldCode: string, tFrom: string, tTo: string, topK?: number) => ipcRenderer.invoke('historian:findSimilarEpisodes', fieldCode, tFrom, tTo, topK),
   },
@@ -291,6 +316,8 @@ contextBridge.exposeInMainWorld('api', {
   recommendation: {
     listByTask: (taskId: number) => ipcRenderer.invoke('recommendation:listByTask', taskId),
     getDetail: (recommendationId: number) => ipcRenderer.invoke('recommendation:getDetail', recommendationId),
+    buildActionPackage: (params: unknown) => ipcRenderer.invoke('recommendation:buildActionPackage', params),
+    getActionPackage: (recommendationId: number) => ipcRenderer.invoke('recommendation:getActionPackage', { recommendation_id: recommendationId }),
     decide: (params: unknown) => ipcRenderer.invoke('recommendation:decide', params),
     decideBatch: (params: unknown[]) => ipcRenderer.invoke('recommendation:decideBatch', params),
     saveFeedback: (params: unknown) => ipcRenderer.invoke('recommendation:saveFeedback', params),
@@ -455,6 +482,7 @@ contextBridge.exposeInMainWorld('api', {
     reverseInferSubmit: (payload: unknown) => ipcRenderer.invoke('ml:reverseInferSubmit', payload),
     reverseInferStatus: (processCode?: string) => ipcRenderer.invoke('ml:reverseInferStatus', processCode),
     reverseInferCancel: (processCode?: string) => ipcRenderer.invoke('ml:reverseInferCancel', processCode),
+    admitCandidates: (payload: unknown) => ipcRenderer.invoke('ml:admitCandidates', payload),
     driftStatus: (context: unknown, processCode?: string) => ipcRenderer.invoke('ml:driftStatus', context, processCode),
     trainingVersions: (processCode?: string) => ipcRenderer.invoke('ml:trainingVersions', processCode),
     getVersionSnapshot: (versionId: number, processCode?: string) => ipcRenderer.invoke('ml:getVersionSnapshot', versionId, processCode),
@@ -622,6 +650,8 @@ contextBridge.exposeInMainWorld('api', {
     listSnapshots:  (taskId: number, limit?: number) => ipcRenderer.invoke('econ:listSnapshots', taskId, limit),
     createBatchRun: (input: unknown, token?: string) => ipcRenderer.invoke('econ:createBatchRun', input, token),
     listBatchRuns:  (taskId: number) => ipcRenderer.invoke('econ:listBatchRuns', taskId),
+    recordResultLayer: (input: unknown, token?: string) => ipcRenderer.invoke('econ:recordResultLayer', input, token),
+    listResultLayers: (taskId: number) => ipcRenderer.invoke('econ:listResultLayers', taskId),
     getBatchRunTrace: (runId: string) => ipcRenderer.invoke('econ:getBatchRunTrace', runId),
     breakEvenPurchasePrice: (input: unknown) => ipcRenderer.invoke('econ:breakEvenPurchasePrice', input),
     marginalImpact: (recommendationId: number) => ipcRenderer.invoke('econ:marginalImpact', recommendationId),
@@ -728,6 +758,12 @@ contextBridge.exposeInMainWorld('api', {
     latest: (modelId: number) => ipcRenderer.invoke('modelQualification:latest', { modelId }),
     listLatest: (modelIds: number[]) => ipcRenderer.invoke('modelQualification:listLatest', { modelIds }),
     assess: (input: unknown) => ipcRenderer.invoke('modelQualification:assess', input),
+  },
+  modelChampion: {
+    evaluate: (input: { candidate_model_registry_id: number; champion_model_registry_id?: number; capabilityToken: string }) => ipcRenderer.invoke('modelChampion:evaluate', input),
+    promote: (candidate_model_registry_id: number, note: string, capabilityToken: string) => ipcRenderer.invoke('modelChampion:promote', { candidate_model_registry_id, note, capabilityToken }),
+    rollback: (process_code: string, reason: string, capabilityToken: string) => ipcRenderer.invoke('modelChampion:rollback', { process_code, reason, capabilityToken }),
+    autoRollback: (input: { process_code: string; signal: unknown; capabilityToken: string }) => ipcRenderer.invoke('modelChampion:autoRollback', input),
   },
   productionEvidence: {
     assess: (dims: unknown) => ipcRenderer.invoke('productionEvidence:assess', { dims }),

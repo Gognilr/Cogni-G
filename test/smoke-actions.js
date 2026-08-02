@@ -42,6 +42,9 @@ module.exports = {
     {
       desc: '字典管理抽屉 开/关（含物性关联式 Tab）',
       steps: [
+        // admin 默认进入运行视图；字典入口属于组态视图，先走真实视图选择器再点击。
+        { select: ['#pgViewMode', 'config'] },
+        { wait: 400 },
         { click: '[data-action="pg.toggleDictDrawer"]' },
         { wait: 800 },
         { click: '[data-action="pg.dictSwitchTab"][data-action-args=\'["propCorr"]\']' },

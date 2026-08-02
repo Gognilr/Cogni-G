@@ -71,10 +71,17 @@ export function registerEventHandlers(ctx: IpcContext): void {
     if (!p.started_at || typeof p.started_at !== 'string') return ipcErr('INVALID_PARAM', 'started_at 不能为空');
 
     const cu = (() => { try { return ctx.currentUser(); } catch { return null; } })();
+    const jsonText = (value: unknown): string | null => {
+      if (value == null) return null;
+      if (typeof value === 'string') return value;
+      try { return JSON.stringify(value); } catch { return null; }
+    };
 
     try {
       const row = eventRepository.create({
         task_id:                taskId,
+        process_code:           typeof p.process_code === 'string' ? p.process_code : null,
+        production_batch_id:    typeof p.production_batch_id === 'string' ? p.production_batch_id : null,
         event_type:             String(p.event_type),
         severity:               typeof p.severity === 'string' ? p.severity : 'info',
         started_at:             String(p.started_at),
@@ -82,6 +89,13 @@ export function registerEventHandlers(ctx: IpcContext): void {
         affected_node_ids_json: typeof p.affected_node_ids_json === 'string' ? p.affected_node_ids_json : null,
         description:            typeof p.description === 'string' ? p.description : null,
         source:                 'manual',
+        confirmation_status:    typeof p.confirmation_status === 'string' ? p.confirmation_status as any : undefined,
+        trigger_variable:       typeof p.trigger_variable === 'string' ? p.trigger_variable : null,
+        human_action:           typeof p.human_action === 'string' ? p.human_action : null,
+        recovery_action:        typeof p.recovery_action === 'string' ? p.recovery_action : null,
+        root_cause_status:      typeof p.root_cause_status === 'string' ? p.root_cause_status as any : undefined,
+        impact_scope_json:      jsonText(p.impact_scope_json),
+        feedback_ids_json:      jsonText(p.feedback_ids_json),
         created_by:             cu?.display_name ?? null,
       });
       return ipcOk(row);

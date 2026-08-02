@@ -1,0 +1,446 @@
+{
+  "fixture_version": "v62.field_evidence.demo.v1",
+  "origin": "SYNTHETIC_DEMO_NOT_REAL_PRODUCTION",
+  "do_not_promote": true,
+  "purpose": "演示 O6/V7 字段、用户记录和 FAT/SAT 证据结构；所有批次、用户和数值均为虚构，不得作为现场或收益证据。",
+  "storage_policy": {
+    "database_target": "ISOLATED_TEST_DATABASE_ONLY",
+    "write_to_production_database": false,
+    "cleanup_after_test": true,
+    "cleanup_note": "测试完成后删除隔离库及临时导入记录，不进入生产库。"
+  },
+  "process": {
+    "process_code": "needle_coke",
+    "process_name": "针状焦延迟焦化装置（现场仿真）",
+    "site_code": "DEMO-NEEDLE-COKE-SITE",
+    "source_ref": "fixture:v62-field-evidence-demo:process"
+  },
+  "process_context": {
+    "areas": ["PREP", "COKE", "FRAC", "CALC"],
+    "stages": ["PREP-SETTLE", "PREP-BLEND", "COKE-HEAT", "COKE-REACT", "FRAC-SEP", "FRAC-COMP", "CALC-KILN", "CALC-COOL"],
+    "equipment": [
+      {"node_id": "nc-f01", "node_code": "F-01", "name": "FCC油浆进料口", "stage_code": "PREP-SETTLE"},
+      {"node_id": "nc-t101", "node_code": "T-101", "name": "澄清沉降罐", "stage_code": "PREP-SETTLE"},
+      {"node_id": "nc-t102", "node_code": "T-102", "name": "原料调合罐", "stage_code": "PREP-BLEND"},
+      {"node_id": "nc-h101", "node_code": "H-101", "name": "一号加热炉", "stage_code": "COKE-HEAT"},
+      {"node_id": "nc-dc101", "node_code": "DC-101", "name": "一号焦炭塔", "stage_code": "COKE-REACT"},
+      {"node_id": "nc-c101", "node_code": "C-101", "name": "焦化分馏塔", "stage_code": "FRAC-SEP"},
+      {"node_id": "nc-v101", "node_code": "V-101", "name": "气体压缩稳定单元", "stage_code": "FRAC-COMP"},
+      {"node_id": "nc-k201", "node_code": "K-201", "name": "回转窑煅烧炉", "stage_code": "CALC-KILN"},
+      {"node_id": "nc-t201", "node_code": "T-201", "name": "针状焦冷却输送仓", "stage_code": "CALC-COOL"}
+    ],
+    "source_ref": "src/main/database.ts:seedDemoGraphTopology"
+  },
+  "operating_conditions": [
+    {"batch_id": "demo-batch-baseline-20260801-001", "field_code": "rm_fcc_slurry_density_20", "node_id": "nc-f01", "stage_code": "PREP-SETTLE", "value": 1.012, "unit": "g/cm³", "safe_range_from_pack": [0.95, 1.05], "source_ref": "fixture:v62-field-evidence-demo:condition:base:raw-density"},
+    {"batch_id": "demo-batch-baseline-20260801-001", "field_code": "h101_outlet_temp", "node_id": "nc-h101", "stage_code": "COKE-HEAT", "value": 492, "unit": "℃", "safe_range_from_pack": [480, 510], "source_ref": "fixture:v62-field-evidence-demo:condition:base:h101"},
+    {"batch_id": "demo-batch-baseline-20260801-001", "field_code": "dc101_top_pressure", "node_id": "nc-dc101", "stage_code": "COKE-REACT", "value": 0.34, "unit": "MPa", "safe_range_from_pack": [0, 1], "source_ref": "fixture:v62-field-evidence-demo:condition:base:dc101"},
+    {"batch_id": "demo-batch-baseline-20260801-001", "field_code": "c101_top_temp", "node_id": "nc-c101", "stage_code": "FRAC-SEP", "value": 164, "unit": "℃", "safe_range_from_pack": [80, 200], "source_ref": "fixture:v62-field-evidence-demo:condition:base:c101"},
+    {"batch_id": "demo-batch-baseline-20260801-001", "field_code": "calcination_temp", "node_id": "nc-k201", "stage_code": "CALC-KILN", "value": 1382, "unit": "℃", "safe_range_from_pack": [1250, 1450], "source_ref": "fixture:v62-field-evidence-demo:condition:base:calc"},
+    {"batch_id": "demo-batch-baseline-20260801-001", "field_code": "t101_settling_temp", "node_id": "nc-t101", "stage_code": "PREP-SETTLE", "value": 101, "unit": "℃", "safe_range_from_pack": [80, 120], "source_ref": "fixture:v62-field-evidence-demo:condition:base:settling"},
+    {"batch_id": "demo-batch-baseline-20260801-001", "field_code": "t101_interface_level", "node_id": "nc-t101", "stage_code": "PREP-SETTLE", "value": 32, "unit": "%", "safe_range_from_pack": [10, 60], "source_ref": "fixture:v62-field-evidence-demo:condition:base:interface"},
+    {"batch_id": "demo-batch-baseline-20260801-001", "field_code": "prod_green_coke_volatile", "node_id": "nc-sp02", "stage_code": "COKE-REACT", "value": 9.2, "unit": "%", "safe_range_from_pack": [5, 14], "source_ref": "fixture:v62-field-evidence-demo:condition:base:green-volatile"},
+    {"batch_id": "demo-batch-baseline-20260801-001", "field_code": "prod_needle_coke_true_density", "node_id": "nc-t201", "stage_code": "CALC-COOL", "value": 2.143, "unit": "g/cm³", "safe_range_from_pack": [2.12, 2.18], "classification": "C_LOCAL_ONLY", "source_ref": "fixture:v62-field-evidence-demo:condition:base:true-density"},
+    {"batch_id": "demo-batch-baseline-20260801-001", "field_code": "prod_needle_coke_sulfur", "node_id": "nc-s01", "stage_code": "CALC-COOL", "value": 0.48, "unit": "%", "safe_range_from_pack": [0, 1], "source_ref": "fixture:v62-field-evidence-demo:condition:base:sulfur"},
+    {"batch_id": "demo-batch-baseline-20260801-001", "field_code": "rm_fuel_gas_heat_value", "node_id": "nc-f02", "stage_code": "COKE-HEAT", "value": 35.8, "unit": "MJ/Nm³", "safe_range_from_pack": null, "source_ref": "fixture:v62-field-evidence-demo:condition:base:fuel-gas"},
+    {"batch_id": "demo-batch-advice-20260801-002", "field_code": "rm_fcc_slurry_density_20", "node_id": "nc-f01", "stage_code": "PREP-SETTLE", "value": 1.010, "unit": "g/cm³", "safe_range_from_pack": [0.95, 1.05], "source_ref": "fixture:v62-field-evidence-demo:condition:advice:raw-density"},
+    {"batch_id": "demo-batch-advice-20260801-002", "field_code": "h101_outlet_temp", "node_id": "nc-h101", "stage_code": "COKE-HEAT", "value": 494, "unit": "℃", "safe_range_from_pack": [480, 510], "source_ref": "fixture:v62-field-evidence-demo:condition:advice:h101"},
+    {"batch_id": "demo-batch-advice-20260801-002", "field_code": "dc101_top_pressure", "node_id": "nc-dc101", "stage_code": "COKE-REACT", "value": 0.35, "unit": "MPa", "safe_range_from_pack": [0, 1], "source_ref": "fixture:v62-field-evidence-demo:condition:advice:dc101"},
+    {"batch_id": "demo-batch-advice-20260801-002", "field_code": "c101_top_temp", "node_id": "nc-c101", "stage_code": "FRAC-SEP", "value": 166, "unit": "℃", "safe_range_from_pack": [80, 200], "source_ref": "fixture:v62-field-evidence-demo:condition:advice:c101"},
+    {"batch_id": "demo-batch-advice-20260801-002", "field_code": "calcination_temp", "node_id": "nc-k201", "stage_code": "CALC-KILN", "value": 1388, "unit": "℃", "safe_range_from_pack": [1250, 1450], "source_ref": "fixture:v62-field-evidence-demo:condition:advice:calc"},
+    {"batch_id": "demo-batch-advice-20260801-002", "field_code": "t101_settling_temp", "node_id": "nc-t101", "stage_code": "PREP-SETTLE", "value": 100, "unit": "℃", "safe_range_from_pack": [80, 120], "source_ref": "fixture:v62-field-evidence-demo:condition:advice:settling"},
+    {"batch_id": "demo-batch-advice-20260801-002", "field_code": "t101_interface_level", "node_id": "nc-t101", "stage_code": "PREP-SETTLE", "value": 31, "unit": "%", "safe_range_from_pack": [10, 60], "source_ref": "fixture:v62-field-evidence-demo:condition:advice:interface"},
+    {"batch_id": "demo-batch-advice-20260801-002", "field_code": "prod_green_coke_volatile", "node_id": "nc-sp02", "stage_code": "COKE-REACT", "value": 9.0, "unit": "%", "safe_range_from_pack": [5, 14], "source_ref": "fixture:v62-field-evidence-demo:condition:advice:green-volatile"},
+    {"batch_id": "demo-batch-advice-20260801-002", "field_code": "prod_needle_coke_true_density", "node_id": "nc-t201", "stage_code": "CALC-COOL", "value": 2.155, "unit": "g/cm³", "safe_range_from_pack": [2.12, 2.18], "classification": "C_LOCAL_ONLY", "source_ref": "fixture:v62-field-evidence-demo:condition:advice:true-density"},
+    {"batch_id": "demo-batch-advice-20260801-002", "field_code": "prod_needle_coke_sulfur", "node_id": "nc-s01", "stage_code": "CALC-COOL", "value": 0.44, "unit": "%", "safe_range_from_pack": [0, 1], "source_ref": "fixture:v62-field-evidence-demo:condition:advice:sulfur"},
+    {"batch_id": "demo-batch-advice-20260801-002", "field_code": "rm_fuel_gas_heat_value", "node_id": "nc-f02", "stage_code": "COKE-HEAT", "value": 35.9, "unit": "MJ/Nm³", "safe_range_from_pack": null, "source_ref": "fixture:v62-field-evidence-demo:condition:advice:fuel-gas"},
+    {"batch_id": "demo-batch-acceptance-20260801-003", "field_code": "rm_fcc_slurry_density_20", "node_id": "nc-f01", "stage_code": "PREP-SETTLE", "value": 1.015, "unit": "g/cm³", "safe_range_from_pack": [0.95, 1.05], "source_ref": "fixture:v62-field-evidence-demo:condition:acceptance:raw-density"},
+    {"batch_id": "demo-batch-acceptance-20260801-003", "field_code": "h101_outlet_temp", "node_id": "nc-h101", "stage_code": "COKE-HEAT", "value": 491, "unit": "℃", "safe_range_from_pack": [480, 510], "source_ref": "fixture:v62-field-evidence-demo:condition:acceptance:h101"},
+    {"batch_id": "demo-batch-acceptance-20260801-003", "field_code": "dc101_top_pressure", "node_id": "nc-dc101", "stage_code": "COKE-REACT", "value": 0.33, "unit": "MPa", "safe_range_from_pack": [0, 1], "source_ref": "fixture:v62-field-evidence-demo:condition:acceptance:dc101"},
+    {"batch_id": "demo-batch-acceptance-20260801-003", "field_code": "c101_top_temp", "node_id": "nc-c101", "stage_code": "FRAC-SEP", "value": 163, "unit": "℃", "safe_range_from_pack": [80, 200], "source_ref": "fixture:v62-field-evidence-demo:condition:acceptance:c101"},
+    {"batch_id": "demo-batch-acceptance-20260801-003", "field_code": "calcination_temp", "node_id": "nc-k201", "stage_code": "CALC-KILN", "value": 1379, "unit": "℃", "safe_range_from_pack": [1250, 1450], "source_ref": "fixture:v62-field-evidence-demo:condition:acceptance:calc"},
+    {"batch_id": "demo-batch-acceptance-20260801-003", "field_code": "t101_settling_temp", "node_id": "nc-t101", "stage_code": "PREP-SETTLE", "value": 102, "unit": "℃", "safe_range_from_pack": [80, 120], "source_ref": "fixture:v62-field-evidence-demo:condition:acceptance:settling"},
+    {"batch_id": "demo-batch-acceptance-20260801-003", "field_code": "t101_interface_level", "node_id": "nc-t101", "stage_code": "PREP-SETTLE", "value": 34, "unit": "%", "safe_range_from_pack": [10, 60], "source_ref": "fixture:v62-field-evidence-demo:condition:acceptance:interface"},
+    {"batch_id": "demo-batch-acceptance-20260801-003", "field_code": "prod_green_coke_volatile", "node_id": "nc-sp02", "stage_code": "COKE-REACT", "value": 9.4, "unit": "%", "safe_range_from_pack": [5, 14], "source_ref": "fixture:v62-field-evidence-demo:condition:acceptance:green-volatile"},
+    {"batch_id": "demo-batch-acceptance-20260801-003", "field_code": "prod_needle_coke_true_density", "node_id": "nc-t201", "stage_code": "CALC-COOL", "value": 2.148, "unit": "g/cm³", "safe_range_from_pack": [2.12, 2.18], "classification": "C_LOCAL_ONLY", "source_ref": "fixture:v62-field-evidence-demo:condition:acceptance:true-density"},
+    {"batch_id": "demo-batch-acceptance-20260801-003", "field_code": "prod_needle_coke_sulfur", "node_id": "nc-s01", "stage_code": "CALC-COOL", "value": 0.46, "unit": "%", "safe_range_from_pack": [0, 1], "source_ref": "fixture:v62-field-evidence-demo:condition:acceptance:sulfur"},
+    {"batch_id": "demo-batch-acceptance-20260801-003", "field_code": "rm_fuel_gas_heat_value", "node_id": "nc-f02", "stage_code": "COKE-HEAT", "value": 35.7, "unit": "MJ/Nm³", "safe_range_from_pack": null, "source_ref": "fixture:v62-field-evidence-demo:condition:acceptance:fuel-gas"}
+  ],
+  "production_batches": [
+    {
+      "id": "demo-batch-baseline-20260801-001",
+      "batch_no": "DEMO-BASE-20260801-001",
+      "process_code": "needle_coke",
+      "batch_type": "production",
+      "status": "confirmed",
+      "start_time": "2026-08-01T00:00:00Z",
+      "end_time": "2026-08-01T08:00:00Z",
+      "data_origin": "SYNTHETIC_DEMO_NOT_REAL_PRODUCTION",
+      "source_ref": "fixture:v62-field-evidence-demo:batch:baseline"
+    },
+    {
+      "id": "demo-batch-advice-20260801-002",
+      "batch_no": "DEMO-ADVICE-20260801-002",
+      "process_code": "needle_coke",
+      "batch_type": "production",
+      "status": "confirmed",
+      "start_time": "2026-08-01T08:30:00Z",
+      "end_time": "2026-08-01T16:30:00Z",
+      "data_origin": "SYNTHETIC_DEMO_NOT_REAL_PRODUCTION",
+      "source_ref": "fixture:v62-field-evidence-demo:batch:advice"
+    },
+    {
+      "id": "demo-batch-acceptance-20260801-003",
+      "batch_no": "DEMO-ACCEPTANCE-20260801-003",
+      "process_code": "needle_coke",
+      "batch_type": "production",
+      "status": "confirmed",
+      "start_time": "2026-08-01T17:00:00Z",
+      "end_time": "2026-08-02T01:00:00Z",
+      "data_origin": "SYNTHETIC_DEMO_NOT_REAL_PRODUCTION",
+      "source_ref": "fixture:v62-field-evidence-demo:batch:acceptance"
+    }
+  ],
+  "field_users": [
+    {
+      "user_id": "demo-operator-01",
+      "display_name": "演示操作员甲（虚构）",
+      "role": "OPERATOR",
+      "process_code": "needle_coke",
+      "shift": "A",
+      "data_origin": "SYNTHETIC_DEMO_NOT_REAL_PRODUCTION"
+    },
+    {
+      "user_id": "demo-shift-lead-01",
+      "display_name": "演示班长乙（虚构）",
+      "role": "SHIFT_LEAD",
+      "process_code": "needle_coke",
+      "shift": "A",
+      "data_origin": "SYNTHETIC_DEMO_NOT_REAL_PRODUCTION"
+    }
+  ],
+  "field_user_records": [
+    {
+      "record_id": "demo-user-record-001",
+      "user_id": "demo-operator-01",
+      "event_type": "ADVICE_REVIEWED",
+      "occurred_at": "2026-08-01T08:12:00Z",
+      "batch_id": "demo-batch-baseline-20260801-001",
+      "decision": "ACCEPTED",
+      "help_requests": 1,
+      "manual_steps": 4,
+      "source_ref": "fixture:v62-field-evidence-demo:user-record:001"
+    },
+    {
+      "record_id": "demo-user-record-002",
+      "user_id": "demo-operator-01",
+      "event_type": "ADVICE_APPLIED_SHADOW_ONLY",
+      "occurred_at": "2026-08-01T08:42:00Z",
+      "batch_id": "demo-batch-advice-20260801-002",
+      "decision": "OVERRIDDEN",
+      "help_requests": 0,
+      "manual_steps": 5,
+      "source_ref": "fixture:v62-field-evidence-demo:user-record:002"
+    },
+    {
+      "record_id": "demo-user-record-003",
+      "user_id": "demo-shift-lead-01",
+      "event_type": "ROLLBACK_CHECKED",
+      "occurred_at": "2026-08-01T16:45:00Z",
+      "batch_id": "demo-batch-advice-20260801-002",
+      "decision": "NOT_APPLICABLE",
+      "help_requests": 0,
+      "manual_steps": 2,
+      "source_ref": "fixture:v62-field-evidence-demo:user-record:003"
+    },
+    {
+      "record_id": "demo-user-record-004",
+      "user_id": "demo-operator-01",
+      "event_type": "FAT_SAT_OBSERVATION",
+      "occurred_at": "2026-08-02T01:20:00Z",
+      "batch_id": "demo-batch-acceptance-20260801-003",
+      "decision": "NOT_APPLICABLE",
+      "help_requests": 0,
+      "manual_steps": 1,
+      "source_ref": "fixture:v62-field-evidence-demo:user-record:004"
+    }
+  ],
+  "o6_input": {
+    "pilot_id": "demo-pilot-v62-001",
+    "process_code": "needle_coke",
+    "data_origin": "SYNTHETIC",
+    "low_risk_scope": true,
+    "shadow_only": false,
+    "direct_control_writes": false,
+    "rollback_tested": true,
+    "selected_user_ids": ["demo-operator-01", "demo-shift-lead-01"],
+    "source_refs": {
+      "evidence_snapshot_ids": ["demo-snapshot-001"],
+      "recommendation_ids": ["demo-recommendation-001"],
+      "feedback_ids": ["demo-feedback-001", "demo-feedback-002"]
+    },
+    "comparisons": [
+      {
+        "comparison_id": "demo-comparison-001",
+        "process_code": "needle_coke",
+        "user_id": "demo-operator-01",
+        "baseline_batch_id": "demo-batch-baseline-20260801-001",
+        "advice_batch_id": "demo-batch-advice-20260801-002",
+        "advice_run_id": "demo-advice-run-001",
+        "evidence_snapshot_id": "demo-snapshot-001",
+        "recommendation_id": "demo-recommendation-001",
+        "quality": [
+          {
+            "metric_code": "prod_needle_coke_true_density",
+            "baseline_value": 2.143,
+            "advice_value": 2.155,
+            "unit": "g/cm³",
+            "source_ref": "fixture:v62-field-evidence-demo:metric:quality:001"
+          }
+        ],
+        "energy": [
+          {
+            "metric_code": "energy.fuel_gas_specific",
+            "baseline_value": 82.5,
+            "advice_value": 78.4,
+            "unit": "Nm³/t",
+            "source_ref": "fixture:v62-field-evidence-demo:metric:energy:001"
+          }
+        ],
+        "benefit": [
+          {
+            "metric_code": "benefit.contribution_margin",
+            "baseline_value": 0,
+            "advice_value": 1180,
+            "unit": "CNY/batch",
+            "source_ref": "fixture:v62-field-evidence-demo:metric:benefit:001"
+          }
+        ],
+        "constraints": {
+          "status": "PASS",
+          "violation_count": 0,
+          "source_ref": "fixture:v62-field-evidence-demo:constraint:001"
+        },
+        "adoption": {
+          "decision": "ACCEPTED",
+          "rollback_performed": false,
+          "source_ref": "fixture:v62-field-evidence-demo:feedback:adoption:001"
+        },
+        "manual_burden": {
+          "completion_minutes": 19,
+          "help_requests": 1,
+          "manual_steps": 4,
+          "source_ref": "fixture:v62-field-evidence-demo:feedback:burden:001"
+        }
+      }
+    ],
+    "signoffs": [
+      {
+        "user_id": "seed-project-owner",
+        "role": "PROJECT_OWNER",
+        "signed_at": "2026-08-02T02:00:00Z",
+        "evidence_ref": "fixture:v62-field-evidence-demo:signoff:project-owner",
+        "display_name": "测试项目负责人（种子）",
+        "signature_status": "TEST_SEED_SIGNATURE"
+      },
+      {
+        "user_id": "seed-process-owner",
+        "role": "PROCESS_OWNER",
+        "signed_at": "2026-08-02T02:05:00Z",
+        "evidence_ref": "fixture:v62-field-evidence-demo:signoff:process-owner",
+        "display_name": "测试工艺负责人（种子）",
+        "signature_status": "TEST_SEED_SIGNATURE"
+      }
+    ]
+  },
+  "v7_input": {
+    "acceptance_id": "demo-fat-sat-v62-001",
+    "o6_pilot_id": "demo-pilot-v62-001",
+    "o6_status": "NO_FIELD_CONCLUSION",
+    "data_origin": "SYNTHETIC",
+    "real_environment_confirmed": false,
+    "fat_sat": {
+      "fat": {
+        "status": "PENDING_EXTERNAL_EXECUTION",
+        "site_ref": "fixture:v62-field-evidence-demo:fat-site",
+        "executed_at": null,
+        "evidence_ref": "fixture:v62-field-evidence-demo:fat-pending"
+      },
+      "sat": {
+        "status": "PENDING_EXTERNAL_EXECUTION",
+        "site_ref": "fixture:v62-field-evidence-demo:sat-site",
+        "executed_at": null,
+        "evidence_ref": "fixture:v62-field-evidence-demo:sat-pending"
+      }
+    },
+    "product_claim_requested": true,
+    "cases": [
+      {
+        "case_id": "demo-case-quality-001",
+        "problem_type": "QUALITY_VARIATION",
+        "process_code": "needle_coke",
+        "production_batch_ids": ["demo-batch-baseline-20260801-001", "demo-batch-acceptance-20260801-003"],
+        "evidence_snapshot_ids": ["demo-snapshot-001"],
+        "recommendation_ids": ["demo-recommendation-001"],
+        "completion_minutes": 21,
+        "help_requests": 1,
+        "false_positive_count": 1,
+        "false_negative_count": 0,
+        "adoption": "ACCEPTED",
+        "rollback_performed": false,
+        "constraint_status": "PASS",
+        "benefit_value": 1180,
+        "benefit_unit": "CNY/batch",
+        "benefit_source_ref": "fixture:v62-field-evidence-demo:benefit:quality-001",
+        "source_ref": "fixture:v62-field-evidence-demo:fat:case-quality-001"
+      },
+      {
+        "case_id": "demo-case-energy-001",
+        "problem_type": "ENERGY_INTENSITY",
+        "process_code": "needle_coke",
+        "production_batch_ids": ["demo-batch-advice-20260801-002"],
+        "evidence_snapshot_ids": ["demo-snapshot-001"],
+        "recommendation_ids": ["demo-recommendation-001"],
+        "completion_minutes": 24,
+        "help_requests": 0,
+        "false_positive_count": 0,
+        "false_negative_count": 0,
+        "adoption": "ACCEPTED",
+        "rollback_performed": false,
+        "constraint_status": "PASS",
+        "benefit_value": 4.4,
+        "benefit_unit": "kg/t steam reduction",
+        "benefit_source_ref": "fixture:v62-field-evidence-demo:benefit:energy-001",
+        "source_ref": "fixture:v62-field-evidence-demo:fat:case-energy-001"
+      },
+      {
+        "case_id": "demo-case-constraint-001",
+        "problem_type": "CONSTRAINT_NEAR_MISS",
+        "process_code": "needle_coke",
+        "production_batch_ids": ["demo-batch-acceptance-20260801-003"],
+        "evidence_snapshot_ids": ["demo-snapshot-001"],
+        "recommendation_ids": ["demo-recommendation-001"],
+        "completion_minutes": 26,
+        "help_requests": 1,
+        "false_positive_count": 0,
+        "false_negative_count": 0,
+        "adoption": "OVERRIDDEN",
+        "rollback_performed": true,
+        "constraint_status": "CONDITIONAL",
+        "benefit_value": null,
+        "benefit_unit": null,
+        "benefit_source_ref": null,
+        "source_ref": "fixture:v62-field-evidence-demo:fat:case-constraint-001"
+      }
+    ],
+    "signoffs": [
+      {
+        "user_id": "seed-project-owner",
+        "role": "PROJECT_OWNER",
+        "signed_at": "2026-08-02T02:00:00Z",
+        "evidence_ref": "fixture:v62-field-evidence-demo:signoff:project-owner",
+        "display_name": "测试项目负责人（种子）",
+        "signature_status": "TEST_SEED_SIGNATURE"
+      },
+      {
+        "user_id": "seed-process-owner",
+        "role": "PROCESS_OWNER",
+        "signed_at": "2026-08-02T02:05:00Z",
+        "evidence_ref": "fixture:v62-field-evidence-demo:signoff:process-owner",
+        "display_name": "测试工艺负责人（种子）",
+        "signature_status": "TEST_SEED_SIGNATURE"
+      }
+    ]
+  },
+  "o7_input": {
+    "research_id": "demo-o7-shadow-research-20260802-001",
+    "policy_family": "CONSTRAINED_POLICY",
+    "policy_ref": "fixture:v62-field-evidence-demo:policy:shadow-01",
+    "policy_hash": "sha256:fixture-v62-policy-shadow-01",
+    "data_origin": "SYNTHETIC",
+    "test_seed": true,
+    "environment": {
+      "environment_id": "fixture:v62-field-evidence-demo:replay:needle-coke",
+      "version": "needle-coke-demo-replay.v1",
+      "transition_hash": "sha256:fixture-v62-needle-coke-transitions-01",
+      "deterministic_seed": "v62-field-evidence-demo-seed-20260802",
+      "scenario_count": 3,
+      "reproducible": true,
+      "replayable": true,
+      "source_ref": "fixture:v62-field-evidence-demo:operating_conditions"
+    },
+    "barrier": {
+      "barrier_ids": ["constraint:dc101_top_pressure", "constraint:calcination_temp"],
+      "invariant_set_hash": "sha256:fixture-v62-needle-coke-invariants-01",
+      "domain_range_ref": "fixture:v62-field-evidence-demo:process_context",
+      "violation_action": "ROLLBACK",
+      "source_ref": "fixture:v62-field-evidence-demo:constraint:shadow-01"
+    },
+    "execution": {
+      "shadow_only": true,
+      "direct_control_writes": false,
+      "control_channels": [],
+      "timeout_ms": 3000,
+      "rollback_plan_ref": "fixture:v62-field-evidence-demo:rollback:shadow-01",
+      "production_delivery_requested": false
+    },
+    "review": {
+      "author_id": "seed-policy-author",
+      "reviewer_id": "seed-safety-reviewer",
+      "decision": "APPROVE_SHADOW",
+      "reviewed_at": "2026-08-02T02:10:00Z",
+      "evidence_ref": "fixture:v62-field-evidence-demo:review:o7-shadow-01",
+      "review_status": "TEST_SEED_REVIEW"
+    }
+  },
+  "signoff_template": [
+    {
+      "role": "PROJECT_OWNER",
+      "required_person": "测试项目负责人（种子）",
+      "user_id": "seed-project-owner",
+      "signed_at": "2026-08-02T02:00:00Z",
+      "evidence_ref": "fixture:v62-field-evidence-demo:signoff:project-owner",
+      "signature_status": "TEST_SEED_SIGNATURE",
+      "must_confirm": ["项目范围", "低风险边界", "数据来源", "现场环境", "收益声明边界"]
+    },
+    {
+      "role": "PROCESS_OWNER",
+      "required_person": "测试工艺负责人（种子）",
+      "user_id": "seed-process-owner",
+      "signed_at": "2026-08-02T02:05:00Z",
+      "evidence_ref": "fixture:v62-field-evidence-demo:signoff:process-owner",
+      "signature_status": "TEST_SEED_SIGNATURE",
+      "must_confirm": ["工艺适用域", "批次与测点来源", "约束与回退", "FAT/SAT结果", "收益口径"]
+    }
+  ],
+  "fat": {
+    "acronym": "FAT",
+    "english_name": "Factory Acceptance Test",
+    "chinese_name": "工厂验收测试",
+    "purpose": "在交付/部署到现场前，在工厂或受控测试环境验证功能、接口、安全边界和文档是否满足合同/规格。",
+    "status": "PENDING_EXTERNAL_EXECUTION",
+    "site_code": "<真实工厂/测试站点>",
+    "witnesses": ["<项目负责人>", "<工艺负责人>", "<质量/安全见证人>"],
+    "checklist": [
+      {"id": "FAT-01", "item": "批次、快照、建议和反馈引用可追溯", "result": "PENDING", "evidence_ref": "<待填>"},
+      {"id": "FAT-02", "item": "低风险范围、零直控、回退路径验证", "result": "PENDING", "evidence_ref": "<待填>"},
+      {"id": "FAT-03", "item": "角色权限、审计和拒答/降级路径", "result": "PENDING", "evidence_ref": "<待填>"},
+      {"id": "FAT-04", "item": "FAT 缺陷清单、整改结果和负责人签字", "result": "PENDING", "evidence_ref": "<待填>"}
+    ]
+  },
+  "sat": {
+    "acronym": "SAT",
+    "english_name": "Site Acceptance Test",
+    "chinese_name": "现场验收测试",
+    "purpose": "在目标生产现场、真实角色和受控真实数据条件下验证部署、操作旅程、现场性能、回退和业务验收。",
+    "status": "PENDING_EXTERNAL_EXECUTION",
+    "site_code": "<真实生产现场>",
+    "witnesses": ["<项目负责人>", "<工艺负责人>", "<现场用户代表>"],
+    "checklist": [
+      {"id": "SAT-01", "item": "真实生产环境与批次来源确认", "result": "PENDING", "evidence_ref": "<待填>"},
+      {"id": "SAT-02", "item": "至少三类真实问题完成用户旅程", "result": "PENDING", "evidence_ref": "<待填>"},
+      {"id": "SAT-03", "item": "完成时间、求助、误报/漏报、采纳、回退和约束记录", "result": "PENDING", "evidence_ref": "<待填>"},
+      {"id": "SAT-04", "item": "项目负责人/工艺负责人独立签字，且收益声明与证据一致", "result": "PENDING", "evidence_ref": "<待填>"}
+    ]
+  }
+}

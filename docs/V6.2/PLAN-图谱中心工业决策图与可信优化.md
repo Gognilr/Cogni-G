@@ -7,7 +7,7 @@
 > 编制模型：GPT-5.6 Sol（高推理，协调与集成）；源码/数据契约、化工现场语义、高级架构与安全治理分别经过独立只读复核。  
 > 复核模型：Claude Opus 5（2026-07-30，只读源码复核 + 修订收口）。§2.2 A～F 六项现状判断全部验证成立，行号已补入；B 项一处措辞补正，A 项补入一条初版遗漏缺陷。  
 > 范围声明：本方案只规定 V6.2 的产品、架构、数据、算法、安全和验收合同，不修改业务代码、不预占迁移号。动态基线已于 2026-08-01 随 G0 切换至本战线。  
-> 本轮范围变更：H3 拓扑感知时空 Challenger 推迟到 V6.3（理由见 §7.4）；O 相编号改为顺序 O1～O7；测试相 `Q1～Q8` 改名 `V1～V8`；验收矩阵前缀与 `list.md` 门名统一。
+> 本轮范围变更：H3 拓扑感知时空 Challenger 于 2026-08-02 按用户重新裁定激活，V6.2 先交付离线/影子回放安全门（完整训练与晋级仍不在本轮）；O 相编号改为顺序 O1～O7；测试相 `Q1～Q8` 改名 `V1～V8`；验收矩阵前缀与 `list.md` 门名统一。
 
 ---
 
@@ -17,7 +17,7 @@
 
 1. **图谱中心怎样更专业、更好用**：不是继续增加菜单，而是把批次、时间、异常、质量、衡算、黄金参照、建议和审计放回同一张可回放的工艺状态图。
 2. **现有功能怎样更贴近化工现场**：先纠正跨量纲节点均值、简单流量求和、无条件黄金批次、脱离工况的稳态、只有最终值的建议等工业语义错误。
-3. **怎样让图谱更精确地服务大模型和极值优化**：建立一份可复现的生产证据快照和类型化上下文编译器，在其上发展局部机理 + ML 残差、自适应不确定性、候选准入和稳健多目标优化。（图时序 Challenger 已推迟 V6.3，见 §7.4。）
+3. **怎样让图谱更精确地服务大模型和极值优化**：建立一份可复现的生产证据快照和类型化上下文编译器，在其上发展局部机理 + ML 残差、自适应不确定性、候选准入和稳健多目标优化；H3 先以同快照拓扑—时序影子回放安全门接入，见 §7.4。
 
 V6.2 的核心产品不是“更大的图”，而是下面这条可验证链：
 
@@ -75,7 +75,7 @@ V6.2 的核心产品不是“更大的图”，而是下面这条可验证链：
 1. **跨字段均值**（`:38`）：`codes.map(c => actual[c]).filter(finite)` 后直接 `mean()`，量纲被压平。该文件 `:40` 的 `declaration` 自己就写着“节点均值”。
 2. **边查询无工艺过滤**（`:35`）：`SELECT edge_id,linked_flow_field_code FROM cp_graph_edges WHERE is_active=1`，当前工艺会显示其他工艺的边。
 3. **`reconciliation_residual` 名不符实**（`:13-21`、`:39`）：`adjustedResiduals()` 取 `adjustments[i]`，缺失时回退 `reconciled_values[i] - raw_values[i]`——两者都是**协调调整量**，不是残差。正式残差应引 `reconciliation_runs.residuals_json`。
-4. **遗留节点跨工艺可见**（`:34`，初版遗漏）：`(n.process_code=? OR n.process_code IS NULL)`。`cp_graph_nodes.process_code` 是后期 `ALTER TABLE` 追加的（`src/main/db-migrations.ts:4468`），未回填的遗留节点该列为 NULL，因此出现在**每一个**工艺的叠加里。这不是“全局公用节点”设计，而是向后兼容子句。修复须先裁定 NULL 节点归属（回填 or 显式标记），不是改 WHERE 就完。
+4. **遗留节点跨工艺可见**（`:34`，初版遗漏）：`(n.process_code=? OR n.process_code IS NULL)`。`cp_graph_nodes.process_code` 是后期 `ALTER TABLE` 追加的（`src/main/db-migrations.ts:4468`），未回填的遗留节点该列为 NULL，因此出现在**每一个**工艺的叠加里。这不是“全局公用节点”设计，而是向后兼容子句。修复须先裁定 NULL 节点归属（回填 or 显式标记），不是改 WHERE 就完。**I1 已完成只读数据裁定：无可证明工艺映射的 NULL 节点不回填、不猜全局公用，节点及关联边 fail-closed 排除，并返回 `UNASSIGNED_PROCESS_NODES_EXCLUDED` 稳定诊断。**
 
 此外 `valuesForTask()`（`:6-11`）只读 `task_process_metric_values`/`task_raw_material_metric_values`/`task_product_result_values`，未读 `task_stage_result_values`（`src/main/db-schema.ts:165`）；批次内任务取 `ORDER BY updated_at DESC LIMIT 1`（`:27`）、黄金取 `ORDER BY pinned_at DESC LIMIT 1`（`:30`），均属“取最新”而非权威事实。
 
@@ -697,28 +697,21 @@ y_pred = approved_mechanism_baseline + learned_residual
 
 baseline 异常不能静默当 0。混合模型先作为 Challenger，与当前 Champion 和朴素基线使用同批次、同时间、同工况留出对照。
 
-### 7.4 拓扑感知时空 Challenger（H3 — 本版本不立项，推迟 V6.3）
+### 7.4 拓扑感知时空 Challenger（H3 — V6.2 离线/影子回放安全门）
 
-**2026-07-30 裁定**：H3 从 V6.2 移出。理由不是技术上不可行，而是投入产出在本产品形态下不成立——单机 Electron + 本机 Python、1k～10k 节点，图时序模型跑赢既有 XGBoost/GPR + 灰箱残差的先验概率低，而它会独占 Wave 4 的算力与验证预算（同批次/跨工况/跨时间留出 + 影子成对记录 + 熔断隔离）。同样的验证投入放在 H2 灰箱残差上收益更确定。
+**历史裁定与当前裁定**：2026-07-30 曾因单机 Electron + 本机 Python、1k～10k 节点和验证预算约束，将完整图时序模型推迟到 V6.3。2026-08-02 用户重新裁定推进 H3；本版本因此只承诺可验证的拓扑—时序 Challenger 回放安全门，不把回放门伪装成 GNN 训练完成、准确率提升或生产晋级。
 
-本节保留作为 V6.3 立项的前置定义；其影子运行、成对记录与熔断要求已并入 H6（TC62-CHAMP），因为 H2 灰箱 Challenger 同样需要它们。
+本轮实现以 [`H3 拓扑感知时空 Challenger 契约 v1`](SPEC-拓扑感知时空Challenger契约v1.md) 为准：
 
-前置 No-Go 条件（V6.3 立项时必须全部满足）：
+- 在同一不可变 evidence snapshot 上绑定 `GRAPH_REVISION`、节点/测点语义、历史观测、拓扑路径和 Champion/Challenger 成对结果；
+- 重算图拓扑、feature schema 和 snapshot hash，拒绝节点身份、字段绑定、路径方向或版本漂移；
+- 强制特征观测不晚于 cutoff、actual 晚于 cutoff、非 `VALID` 特征拒绝、预测区间有效且无 NaN/Infinity；
+- 记录预测、区间、实际值、延迟、失败、资源预算和约束违例，计算 MAE、回归比、区间覆盖率及平均/P95 延迟；
+- 只允许离线/影子运行；`production_delivery=FORBIDDEN`，不写 `recommendations`、不写控制通道、不影响 Champion 主响应；
+- 超时或失败进入 `CIRCUIT_OPEN`；工程约束反例进入 `HOLD`；边界、预算、hash 或时态失败进入 `BLOCKED`；
+- H3 结果固定交给 H6 继续判断，`auto_promotion=false`、`promotion_eligible=false`；任何晋级仍须 H6 预注册门和独立审批。
 
-- 节点身份不稳定；
-- 图谱没有 revision；
-- 字段语义或单位不完整；
-- 时态快照不能重放；
-- 训练与验证存在同批次泄漏。
-
-满足前置后，图时序模型也只能先影子运行：
-
-- Champion/Challenger 使用同一不可变输入快照；
-- 成对记录预测、区间、延迟、失败、资源和实际值；
-- Challenger 不写 `recommendations`，不影响主响应；
-- 超时/熔断与 Champion 隔离；
-- 不自动切换模型；
-- 只有在预注册 batch/time/OOD/极端工况和工程容差门胜出后，经独立审批才可晋级。
+本轮明确不包含：GNN/图时序训练器、生产数据库迁移、IPC/renderer、自动控制、自动模型切换和现场收益声明。专项门使用隔离的 `needle_coke` 演示种子，命令为 `npm run test:v62-h3-topology`。
 
 ### 7.5 自适应不确定性与拒答
 
@@ -961,7 +954,7 @@ V6.2 需要在现有 admin/operator 之上表达业务职责：
 | TC62-CHAMP | Challenger 超时/崩溃 | 熔断，不拖垮 Champion 主响应 |
 | TC62-CHAMP | Challenger 未过预注册门 | 不得晋级，无自动切换 |
 
-> 原 `TC62-GTS-*`（图时序 Challenger 专项）随 H3 一并推迟到 V6.3。其影子运行与熔断要求已并入 TC62-CHAMP，因为灰箱 Challenger（H2）同样需要它们。
+> 原 `TC62-GTS-*`（图时序 Challenger 专项）在 2026-07-30 曾随 H3 推迟到 V6.3；2026-08-02 H3 重新激活后，本版本以 `TC62-GNN` 覆盖同快照回放、时态防泄漏、影子隔离、熔断和禁止自动晋级。完整训练/晋级仍由 H6 及独立审批负责。
 
 ### 10.4 优化与决策（门 TC62-CONSTRAINT / ADMISSION / ROBUST / SHADOW / GOV）
 

@@ -45,10 +45,10 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     const user = ctx.currentUser();
     return user.display_name || user.username;
   };
-  // G3c §3.3①：受管四域的直接编辑 IPC 落库后补记一条 auto-applied 变更集，
-  // 保证任何配置改动都有版本 + 前后快照留痕（防审计黑洞）。失败绝不阻断主写入。
+  // W6：高风险域不得再依赖“先写真相、再补记”的 auto-applied 旁路。
+  // 保留统一调用点仅用于 fail-closed：registerAutoApplied 抛错时外层事务必须回滚。
   const autoRegister = (domain: ConfigurationDomain, targetKey: string, before: unknown, after: unknown): void => {
-    try { configurationChangeSetService.registerAutoApplied(domain, targetKey, before, after, actorName()); } catch { /* 登记失败不阻断直接编辑 */ }
+    configurationChangeSetService.registerAutoApplied(domain, targetKey, before, after, actorName());
   };
   const requireAuditAdmin = () => {
     try { ctx.requireAdmin(); return null; }
@@ -409,11 +409,14 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     if (!params.field_code) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'field_code 不能为空');
     if (!['A', 'B', 'C'].includes(params.classification)) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'classification 必须为 A、B 或 C');
     try {
-      const before = getDatabase().prepare(`SELECT field_code,field_category,classification,restore_whitelist,external_send_allowed,notes FROM field_classification WHERE field_code=?`).get(params.field_code) ?? null;
-      auditRepository.upsertFieldClassification(params);
-      const after = getDatabase().prepare(`SELECT field_code,field_category,classification,restore_whitelist,external_send_allowed,notes FROM field_classification WHERE field_code=?`).get(params.field_code) ?? null;
-      autoRegister('FIELD_CLASSIFICATION', params.field_code, before, after);
-      return ipcOk({ field_code: params.field_code, classification: params.classification });
+      const result = getDatabase().transaction(() => {
+        const before = getDatabase().prepare(`SELECT field_code,field_category,classification,restore_whitelist,external_send_allowed,notes FROM field_classification WHERE field_code=?`).get(params.field_code) ?? null;
+        auditRepository.upsertFieldClassification(params);
+        const after = getDatabase().prepare(`SELECT field_code,field_category,classification,restore_whitelist,external_send_allowed,notes FROM field_classification WHERE field_code=?`).get(params.field_code) ?? null;
+        autoRegister('FIELD_CLASSIFICATION', params.field_code, before, after);
+        return { field_code: params.field_code, classification: params.classification };
+      })();
+      return ipcOk(result);
     } catch (e: any) {
       return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, e.message || '字段分级设置失败');
     }

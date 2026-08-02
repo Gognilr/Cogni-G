@@ -130,6 +130,17 @@ function createMinimalV1Fixture(filePath, opts = {}) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    -- v79 在 execution_feedbacks 上追加反馈证据列与索引；最小 v1 库仍需
+    -- 提供这张既有事实表，不能把缺表误判成后续迁移失败。
+    CREATE TABLE execution_feedbacks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL,
+      recommendation_id INTEGER,
+      feedback_status TEXT NOT NULL DEFAULT 'not_started',
+      feedback_user TEXT NOT NULL DEFAULT 'fixture',
+      feedback_time TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE field_classification (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       field_code TEXT NOT NULL UNIQUE,

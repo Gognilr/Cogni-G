@@ -1,4 +1,5 @@
 import { getDatabase } from '../main/database';
+import type Database from 'better-sqlite3';
 import { Recommendation, ExecutionFeedback } from '../shared/types';
 import { ExpertDecisionStatus, FeedbackStatus } from '../shared/enums';
 import { auditRepository } from './audit-repository';
@@ -262,17 +263,39 @@ export class RecommendationRepository {
     deviation_reason?: string;
     feedback_user: string;
     actual_values_json?: string;
+    execution_trajectory_json?: string;
+    executed_at?: string;
+    observation_started_at?: string;
+    observation_ended_at?: string;
+    observation_window_json?: string;
+    production_batch_id?: string;
+    operating_snapshot_json?: string;
+    actual_quality_json?: string;
+    actual_energy_json?: string;
+    actual_revenue?: number | null;
+    abort_reason?: string;
+    feedback_evidence_status?: 'COMPLETE' | 'PARTIAL';
+    feedback_evidence_sha256?: string;
   }): ExecutionFeedback {
     const db = getDatabase();
     const now = new Date().toISOString();
     const result = db.prepare(`
       INSERT INTO execution_feedbacks (task_id, recommendation_id, feedback_status, actual_execution_note,
-        actual_result_summary, deviation_reason, feedback_user, feedback_time, actual_values_json, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        actual_result_summary, deviation_reason, feedback_user, feedback_time, actual_values_json,
+        execution_trajectory_json, executed_at, observation_started_at, observation_ended_at,
+        observation_window_json, production_batch_id, operating_snapshot_json, actual_quality_json,
+        actual_energy_json, actual_revenue, abort_reason, feedback_evidence_status, feedback_evidence_sha256,
+        created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(params.task_id, params.recommendation_id || null, FeedbackStatus.COMPLETED,
       params.actual_execution_note || null, params.actual_result_summary || null,
       params.deviation_reason || null, params.feedback_user, now,
-      params.actual_values_json || null, now, now);
+      params.actual_values_json || null, params.execution_trajectory_json || null,
+      params.executed_at || null, params.observation_started_at || null, params.observation_ended_at || null,
+      params.observation_window_json || null, params.production_batch_id || null,
+      params.operating_snapshot_json || null, params.actual_quality_json || null,
+      params.actual_energy_json || null, params.actual_revenue ?? null, params.abort_reason || null,
+      params.feedback_evidence_status || null, params.feedback_evidence_sha256 || null, now, now);
     return db.prepare('SELECT * FROM execution_feedbacks WHERE id = ?').get(result.lastInsertRowid) as ExecutionFeedback;
   }
 
@@ -290,12 +313,19 @@ export class RecommendationRepository {
    *   C（负样本，weight=2.0）: rejected_count / total >= 0.8
    *   B（混合，weight=0.5）:   介于两者之间
    */
-  updateTaskFeedbackSampleClass(taskId: number, sampleClass: 'A' | 'B' | 'C', sampleWeight: number): void {
-    const db = getDatabase();
+  updateTaskFeedbackSampleClass(taskId: number, sampleClass: 'A' | 'B' | 'C', sampleWeight: number, database?: Database.Database): void {
+    const db = database ?? getDatabase();
     const now = new Date().toISOString();
+    // I7：显式提交过但证据不完整的反馈不得直接成为 A 类训练样本。
+    // 旧反馈的 NULL 状态保留兼容，不把历史存量无证据地重写成“完整”。
+    const incomplete = (db.prepare(`SELECT 1 FROM execution_feedbacks
+      WHERE task_id=? AND feedback_evidence_status IS NOT NULL
+        AND feedback_evidence_status<>'COMPLETE' LIMIT 1`).get(taskId));
+    const effectiveClass = sampleClass === 'A' && incomplete ? null : sampleClass;
+    const effectiveWeight = effectiveClass == null ? null : sampleWeight;
     db.prepare(
       'UPDATE execution_feedbacks SET sample_class = ?, sample_weight = ?, updated_at = ? WHERE task_id = ?',
-    ).run(sampleClass, sampleWeight, now, taskId);
+    ).run(effectiveClass, effectiveWeight, now, taskId);
   }
 
   /**

@@ -1,7 +1,7 @@
 # V6.2 · 工业语义规范 v1（`IndustrialFieldSemanticV1`）
 
-> 冻结日期：2026-08-01（G2 完成，门 TC62-SEM 通过）。
-> 权威实现：`src/shared/types/industrial-semantics.ts`（术语与纯判定）、`src/services/industrial-semantic-service.ts`（读写与消费门）、迁移 `v70`（存储）。
+> 冻结日期：2026-08-01（G2/I3 完成，门 TC62-SEM、TC62-MEASURE 通过）。
+> 权威实现：`src/shared/types/industrial-semantics.ts`（术语与纯判定）、`src/services/industrial-semantic-service.ts`（读写与消费门）、`src/services/measurement-state-service.ts`（测点状态与观测选择）、迁移 `v70 + v75`（存储）。
 > 本文件与源码不一致时**以源码为准**，并按共同契约回来修本文件；`npm run test:v62-g2-semantics` 是两者一致性的机器证据。
 > 上游裁定：[PLAN §4.1](PLAN-图谱中心工业决策图与可信优化.md)。任务状态：[list.md](list.md) G2。
 
@@ -142,7 +142,7 @@ DRAFT ──人工批准──▶ APPROVED ──撤销──▶ REVOKED
 
 ## 四、与现有表的兼容映射
 
-### 4.1 `field_dictionary` 新增列（迁移 v70）
+### 4.1 `field_dictionary` 新增列（迁移 v70 + v75）
 
 | v1 契约字段 | 数据库列 | 兼容来源 | 回填策略 |
 |---|---|---|---|
@@ -156,6 +156,10 @@ DRAFT ──人工批准──▶ APPROVED ──撤销──▶ REVOKED
 | `basis.*` | `basis_mass_or_molar`、`basis_dry_or_wet`、`basis_actual_or_standard`、`basis_ref_temperature_c`、`basis_ref_pressure_kpa` | 无 | 全空待声明 |
 | `sampling_period_s` | `sampling_period_s` | 无 | 空 |
 | `expected_lag_s` | `expected_lag_min_s`、`expected_lag_max_s` | `lag_minutes` | **刻意不回填**：`lag_minutes` 是化验标签相对工艺数据的配对偏移（P0-D3），`expected_lag_s` 是物料停留时滞区间。语义不同，自动搬运会制造假精确 |
+| `installation_position` | `installation_position` | 无 | 空，必须由现场/工艺侧声明 |
+| `instrument_range_min` / `instrument_range_max` | 同名列 | 无 | 空，禁止从历史值猜量程 |
+| `calibration_valid_from` / `calibration_valid_until` | 同名列 | 无 | 空，标定有效期未配置时消费门拒绝 |
+| `measurement_status` | `measurement_status` | 无 | 默认 `UNKNOWN`；只有 `ACTIVE` 可通过计量状态门 |
 | `control_relation` | `control_relation` | 无 | 默认 `NONE` |
 | `mapping_status` | `mapping_status` | 无 | 默认 `DRAFT`——存量字段一律视为未批准，不假定既有配置已被审过 |
 | `mapping_confidence` | `mapping_confidence` | 无 | 默认 `0` |
@@ -171,6 +175,8 @@ DRAFT ──人工批准──▶ APPROVED ──撤销──▶ REVOKED
 | v1 需要 | 沿用 | 说明 |
 |---|---|---|
 | 来源档案作用域 | `source_profiles`、`source_profile_mappings`（V6.1 B6） | `UNIQUE(profile_id, profile_version, mapping_revision, process_code, raw_tag_normalized)` 已保证同 tag 在不同 profile/process 下互不干扰 |
+| 来源质量码约定 | `source_profiles.quality_code_json` | 未配置或未识别的质量码保持 `UNKNOWN`，不得当作 good 放行 |
+| 来源权威与替代顺序 | `source_profile_mappings.authority_rank`、`substitution_order`（迁移 v75） | `authority_rank` 越小越权威；`substitution_order=0` 为主来源，正数为已批准替代；不配置策略即拒绝消费 |
 | 映射修订与批准 | `source_profile_mapping_revisions` | v1 不另建映射版本表 |
 | 例外队列 | `historian_mapping_exceptions`（V6.1 B8/P8） | `AMBIGUOUS`/`REVOKED` 字段由 `listPendingSemanticExceptions()` 供给，不另建第二个队列 |
 | 单位换算与量纲 | `unit_conversions`、`field_type_dimensions`、`industrial-quantity-service` | v1 只声明 `canonical_unit`，换算仍走既有服务 |
@@ -190,6 +196,14 @@ DRAFT ──人工批准──▶ APPROVED ──撤销──▶ REVOKED
 
 **原子性**：当前事实（`field_dictionary`）与修订历史（`field_semantic_revisions`）在同一事务内同成同败。契约校验失败时两者都不动，不留"改了但没留痕"的半成品（TC62-SEM-021）。
 
+### 4.4 I3 测点消费事实
+
+I3 不建立第二套测点事实。`measurement-state-service` 读取已批准的来源档案、映射修订、`historian_observations`、导入回执和既有 `data_lineage_records`，把静态绑定契约与动态观测质量组合成一条可审计选择结果。
+
+- 静态绑定必须同时满足字段/工艺作用域、`mapping_status=APPROVED`、置信度、仪表角色、安装位置、有效量程、采样周期、标定有效期、`measurement_status=ACTIVE` 和来源策略。
+- 动态候选按 `substitution_order`、`authority_rank`、采样时间和稳定 ID 排序；质量码缺失/未知、坏质量、开放冲突、过期、未来时间、非有限值和越量程值一律拒绝。
+- 实测候选全部不可用时，只接受已批准的计算值或已核验人工值；再无可用证据返回 `ABSENT`，不以零值、最新任务或启发式猜测补齐。
+
 ---
 
 ## 五、消费门
@@ -204,6 +218,17 @@ DRAFT ──人工批准──▶ APPROVED ──撤销──▶ REVOKED
 | 可操纵 | `canBeManipulated` | 决策角色必须是 `MV` |
 
 四道门都先过**身份关**（量类已识别、规范单位非空）与**映射关**（状态为 `APPROVED` 且置信度达标）。
+
+### I3 测点计量消费门
+
+`measurementStateService.evaluateBinding()` 返回静态 `{ allowed, reasons[], calibration_status }`；`selectBestObservation()` 只消费通过静态门的候选，并按以下顺序 fail-closed 选择：
+
+1. 有效的主来源实测值；
+2. 有效且已批准的替代来源实测值；
+3. 已批准的计算值或已核验人工值；
+4. 无可用证据时返回 `ABSENT`。
+
+稳定原因码包括 `MEASURE_SOURCE_POLICY_MISSING`、`MEASURE_QUALITY_MISSING`、`MEASURE_QUALITY_BAD`、`MEASURE_SOURCE_CONFLICT_OPEN`、`MEASURE_STALE`、`MEASURE_FUTURE`、`MEASURE_VALUE_OUT_OF_RANGE`、`MEASURE_CALIBRATION_EXPIRED` 和 `MEASURE_ABSENT`。原因不短路，UI/审计可一次显示完整缺口。
 
 ### 稳定错误码
 
@@ -231,7 +256,7 @@ DRAFT ──人工批准──▶ APPROVED ──撤销──▶ REVOKED
 |---|---|---|
 | I1 图谱叠加 | `aggregationGate` 判定节点绑定字段能否合并展示 | G1 冻结的 W-1 跨量纲均值 |
 | I2 衡算引擎 v2 | `massBalanceGate` 作为进守恒式的前置 | G1 冻结的 W-5/W-6 无工艺过滤与固定容差 |
-| I3 测点语义 | `resolveBySourceTag` + `listPendingSemanticExceptions` 作为绑定与例外入口 | 绑定只有 `tag → field_code` |
+| I3 测点语义 | `measurementStateService.evaluateBinding`、`selectBestObservation`、`listExceptions`，以及管理员 strict-schema IPC 和图谱页证据入口 | 绑定只有 `tag → field_code`，消费不检查质量/冲突/新鲜度 |
 | I7 / O1 经济与约束 | `manipulationGate` + `process_code` 作用域取系数 | G1 冻结的 W-8 经济系数不按工艺过滤 |
 | G3 版本哈希 | `semantic_sha256` 与 `semantic_revision` 作为失效传播的输入 | 无 |
 | C2 四路编译 | 编译期即要求特征语义完备 | G1 冻结的 W-11 缺特征静默填充 |
@@ -240,8 +265,8 @@ DRAFT ──人工批准──▶ APPROVED ──撤销──▶ REVOKED
 
 ## 七、本规范明确未做的事
 
-1. **没有 IPC 出口**。G2 只交付服务端能力与契约；面向界面的绑定、批准与例外处理入口属 I3，届时补管理员鉴权、Capability Token 与 strict schema。未落地前不得宣称"工艺管理员可自助维护字段语义"。
+1. **G2 本身没有 IPC 出口**。I3 已补充管理员鉴权、Capability Token 与 strict schema 的测点读取、例外、绑定和修订入口，并在图谱页接入测点证据入口；这不等于所有存量兼容调用都已迁移，也不等于现场配置已完成。
 2. **没有对存量字段做语义标注**。新库 30 个出厂字段的 `quantity_kind` 全是 `UNKNOWN`、`mapping_status` 全是 `DRAFT`。这意味着**当前没有任何字段能通过衡算门**——这是正确输出，不是缺陷：在工艺侧声明语义之前，系统本来就不该假装知道哪个数能进守恒式。标注工作需要工艺人员参与，属 I3 与现场配置范围。
 3. **没有接管单位换算**。`canonical_unit` 只是声明，实际换算仍走 `industrial-quantity-service` 与 `unit_conversions`。
-4. **没有改动任何现有消费者**。`graph-data-overlay-service`、`graph-rag-service`、`econ-optimizer-service` 本轮一行未动，G1 冻结的 golden 因此保持不变。接入是 I1/I2/I7 的工作。
-5. **资产层级、事件族、周期相位、证据等级四类术语只定义未落库**。它们的存储分别属 I3（资产）、I6（事件与周期）、C1（证据等级）。本轮定义它们是为了让那些任务开工时有统一词汇，不是声称已实现。
+4. **G2/I3 没有改写衡算、经济和根因消费者**。`graph-data-overlay-service`、`graph-rag-service`、`econ-optimizer-service` 的正式消费接入仍分别属 I1/I2/I7；本轮只提供 I3 计量状态与证据选择事实。
+5. **完整资产层级、事件族、周期相位、证据等级仍未全部落库**。I3 只落地测点安装位置和计量状态；事件与周期属 I6，证据等级的快照归档属 C1，其余资产层级仍需后续任务与现场配置。

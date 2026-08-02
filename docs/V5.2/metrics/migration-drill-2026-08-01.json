@@ -1,0 +1,937 @@
+{
+  "date": "2026-08-01",
+  "latest": 82,
+  "workDir": "C:/Users/ADMINI~1/AppData/Local/Temp/cogni-g-migration-drill-dxQoms",
+  "ok": true,
+  "scenarios": [
+    {
+      "name": "clean-v1-to-current",
+      "ok": true,
+      "file": "C:/Users/ADMINI~1/AppData/Local/Temp/cogni-g-migration-drill-dxQoms/clean-v1.db",
+      "before": {
+        "version": 1,
+        "latest": 82,
+        "planRemaining": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82
+        ],
+        "retiredTablesGone": true,
+        "hasModelTrainingRuns": false,
+        "graphSnapshotsPrevSha": false,
+        "nodeMetricsIndexExists": true,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "after": {
+        "version": 82,
+        "latest": 82,
+        "planRemaining": [],
+        "retiredTablesGone": true,
+        "hasModelTrainingRuns": true,
+        "graphSnapshotsPrevSha": true,
+        "nodeMetricsIndexExists": true,
+        "nodeMetricsIndexUnique": true,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "error": null
+    },
+    {
+      "name": "missing-index-v2",
+      "ok": true,
+      "file": "C:/Users/ADMINI~1/AppData/Local/Temp/cogni-g-migration-drill-dxQoms/missing-index-v2.db",
+      "before": {
+        "version": 2,
+        "latest": 82,
+        "planRemaining": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82
+        ],
+        "retiredTablesGone": true,
+        "hasModelTrainingRuns": false,
+        "graphSnapshotsPrevSha": false,
+        "nodeMetricsIndexExists": false,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "after": {
+        "version": 82,
+        "latest": 82,
+        "planRemaining": [],
+        "retiredTablesGone": true,
+        "hasModelTrainingRuns": true,
+        "graphSnapshotsPrevSha": true,
+        "nodeMetricsIndexExists": true,
+        "nodeMetricsIndexUnique": true,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "error": null
+    },
+    {
+      "name": "duplicate-field-code-v2",
+      "ok": true,
+      "file": "C:/Users/ADMINI~1/AppData/Local/Temp/cogni-g-migration-drill-dxQoms/duplicate-field-code-v2.db",
+      "before": {
+        "version": 2,
+        "latest": 82,
+        "planRemaining": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82
+        ],
+        "retiredTablesGone": true,
+        "hasModelTrainingRuns": false,
+        "graphSnapshotsPrevSha": false,
+        "nodeMetricsIndexExists": true,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "after": {
+        "version": 2,
+        "latest": 82,
+        "planRemaining": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82
+        ],
+        "retiredTablesGone": true,
+        "hasModelTrainingRuns": false,
+        "graphSnapshotsPrevSha": false,
+        "nodeMetricsIndexExists": true,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "error": "[DB Migration] 应用 v3（W3-7 field_code 全局唯一 DB 约束（cp_graph_node_metrics backstop））失败，已回滚该包、user_version 仍为 v2：[DB Migration v3] field_code 全局唯一性不成立，检测到 1 个跨节点重复：dup_field(2 节点)。请先解绑重复绑定后重试迁移。"
+    },
+    {
+      "name": "dry-run-plan",
+      "ok": true,
+      "file": "C:/Users/ADMINI~1/AppData/Local/Temp/cogni-g-migration-drill-dxQoms/dry-run-v2.db",
+      "before": {
+        "version": 2,
+        "latest": 82,
+        "planRemaining": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82
+        ],
+        "retiredTablesGone": true,
+        "hasModelTrainingRuns": false,
+        "graphSnapshotsPrevSha": false,
+        "nodeMetricsIndexExists": false,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "after": {
+        "version": 2,
+        "latest": 82,
+        "planRemaining": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76,
+          77,
+          78,
+          79,
+          80,
+          81,
+          82
+        ],
+        "retiredTablesGone": true,
+        "hasModelTrainingRuns": false,
+        "graphSnapshotsPrevSha": false,
+        "nodeMetricsIndexExists": false,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "plan": [
+        {
+          "version": 3,
+          "label": "W3-7 field_code 全局唯一 DB 约束（cp_graph_node_metrics backstop）"
+        },
+        {
+          "version": 4,
+          "label": "V4.0 A5 原料替代候选表"
+        },
+        {
+          "version": 5,
+          "label": "V4.0 A8 碳排因子表"
+        },
+        {
+          "version": 6,
+          "label": "V4.0 D1 沙盘培训会话表"
+        },
+        {
+          "version": 7,
+          "label": "V4.0 B3 放大推演落工况点（风险敏感度复算依据）"
+        },
+        {
+          "version": 8,
+          "label": "V4.0 D2 经济条目/字段绑定/碳因子 pack_id 溯源列（行业包经济段）"
+        },
+        {
+          "version": 9,
+          "label": "V5.0 速赢项：historian 映射模板、批次谱系、SOP 文档"
+        },
+        {
+          "version": 10,
+          "label": "V5.0 V5-4 DOE 实验战役与轮次表"
+        },
+        {
+          "version": 11,
+          "label": "V5.0 V5-7 异常诊断会话日志表"
+        },
+        {
+          "version": 12,
+          "label": "V5.0 V5-1 HAZOP 研究与分析行表"
+        },
+        {
+          "version": 13,
+          "label": "V5.0 V5-2 MOC 变更管理：图谱快照 + 变更单表"
+        },
+        {
+          "version": 14,
+          "label": "V5.0 V5-9 离线协作包交换台账表"
+        },
+        {
+          "version": 15,
+          "label": "V4/V5 整改 O1：四张业务主表补业务单据号 code（PREFIX-YYYYMMDD-NNN）"
+        },
+        {
+          "version": 16,
+          "label": "V4/V5 整改 O1：graph_snapshots 补 prev_sha256 哈希链（MOC 快照防篡改，报告第十节#4）"
+        },
+        {
+          "version": 17,
+          "label": "V5.3 T1/T2 推演溯源与实测回录列"
+        },
+        {
+          "version": 18,
+          "label": "V5.3 X2 经济全表聚合覆盖索引"
+        },
+        {
+          "version": 19,
+          "label": "V5.3 E1 规则引擎 2.0 表达式约束规则表（跨字段关系 AST）"
+        },
+        {
+          "version": 20,
+          "label": "V5.3 W1 HAZOP 引导词覆盖范围快照"
+        },
+        {
+          "version": 21,
+          "label": "V5.3 X1 诊断症状关联字段"
+        },
+        {
+          "version": 22,
+          "label": "V5.4 M2 机理关联式库及推演和反哺扩展列"
+        },
+        {
+          "version": 23,
+          "label": "V5.5 W1/W3/E1/R1 工作流、HAZOP、实验记录与运行清单底座"
+        },
+        {
+          "version": 24,
+          "label": "V1.1.5.6 F1 单机专家复核语义"
+        },
+        {
+          "version": 25,
+          "label": "V1.1.5.6 F4 审计归档跨库锚点"
+        },
+        {
+          "version": 26,
+          "label": "V1.1.5.6 R1 运行清单内容快照"
+        },
+        {
+          "version": 27,
+          "label": "V1.1.5.6 P3 放大运行固化快照"
+        },
+        {
+          "version": 28,
+          "label": "V1.1.5.6 P5 DOE 战役因子与随机设计"
+        },
+        {
+          "version": 29,
+          "label": "V1.1.5.6 P8 受控实验与样品流转"
+        },
+        {
+          "version": 30,
+          "label": "V1.1.5.6 P6/P7 训练暂存与实测来源"
+        },
+        {
+          "version": 31,
+          "label": "V1.1.5.6 R3 报告注册表"
+        },
+        {
+          "version": 32,
+          "label": "V1.1.5.6 R4 批次谱系事件"
+        },
+        {
+          "version": 33,
+          "label": "V5.7 M2 实验训练适配执行收据"
+        },
+        {
+          "version": 34,
+          "label": "V5.7 M3 可追溯模型注册表"
+        },
+        {
+          "version": 35,
+          "label": "V5.7 M6 模型卡与工业验证证据门"
+        },
+        {
+          "version": 36,
+          "label": "V5.6 I1 工艺包放大模板按工艺隔离"
+        },
+        {
+          "version": 37,
+          "label": "V5.8 B1 经济字段正式核算必填标记"
+        },
+        {
+          "version": 38,
+          "label": "V5.8 B3 经济字段角色与计价资格契约"
+        },
+        {
+          "version": 39,
+          "label": "V5.8 R13 审计日志查询索引"
+        },
+        {
+          "version": 40,
+          "label": "V5.8 R5 规则检查不确定状态审计"
+        },
+        {
+          "version": 41,
+          "label": "V5.8 R13 历史裁剪审计表索引补偿"
+        },
+        {
+          "version": 42,
+          "label": "V6.0 Q1 训练解耦：通用训练候选/训练证据两表 + ml_model_registry 重建"
+        },
+        {
+          "version": 43,
+          "label": "V6.0 Q4 非核心模块退役：DROP 16 张 DOE/实验/HAZOP/MOC 专属表"
+        },
+        {
+          "version": 44,
+          "label": "V6.0 A1 运行模式：system_runtime_profiles（唯一 active 部分索引）"
+        },
+        {
+          "version": 45,
+          "label": "V6.0 QW1 审计仅追加强制：audit_logs UPDATE/DELETE 触发器守卫"
+        },
+        {
+          "version": 46,
+          "label": "V6.0 V45 合包：field_dictionary 9 列 + 血缘 3 表 + 质量 2 表"
+        },
+        {
+          "version": 47,
+          "label": "V6.0 F1 合包：批次最小集 4 表 + analysis_tasks 4 列 + 归宿列 + 协调 2 表 + 工厂日历"
+        },
+        {
+          "version": 48,
+          "label": "V6.0 G1：historian_import_batches 补 source_declared_by/source_declared_at + 存量回填"
+        },
+        {
+          "version": 49,
+          "label": "V6.0 F2：data_quality_events 批次实体化并补 production_batches 外键"
+        },
+        {
+          "version": 50,
+          "label": "V6.0 K1 合包：模型资格 3 表 + 生产证据快照 + 配置变更集"
+        },
+        {
+          "version": 51,
+          "label": "V6.0 M1：prediction_observations 预测—实绩闭环"
+        },
+        {
+          "version": 52,
+          "label": "V6.0 J1 合包：转换公式 + 经济运行/明细/批次结果"
+        },
+        {
+          "version": 53,
+          "label": "V6.0 M2 建议兑现五值与副作用证据"
+        },
+        {
+          "version": 54,
+          "label": "V6.0 C3a 配对相似批次因果收益归因"
+        },
+        {
+          "version": 55,
+          "label": "V6.0 外部审查 B1：批次经济结果引用/账型一致性与最新事实表结构收口"
+        },
+        {
+          "version": 56,
+          "label": "V6.0 外部审查 B2：配置变更集稳定用户归属"
+        },
+        {
+          "version": 57,
+          "label": "V6.0 外部审查 B5：经济事实来源、公式审批与追溯证据"
+        },
+        {
+          "version": 58,
+          "label": "外部审核整改 R-B：用户角色数据库约束"
+        },
+        {
+          "version": 59,
+          "label": "V6.1 B6：版本化来源档案与作用域精确映射"
+        },
+        {
+          "version": 60,
+          "label": "V6.1 B8：映射版本治理四表（回执冻结、影响审批、安全回灌、例外事实）"
+        },
+        {
+          "version": 61,
+          "label": "V6.1 B8 修正：导入冻结回执 operator_user_id 放开为可空（身份底线由 operator_name 承担）"
+        },
+        {
+          "version": 62,
+          "label": "V6.1 P8：统一 DCS/LIMS 映射例外可恢复队列与审批状态机"
+        },
+        {
+          "version": 63,
+          "label": "V6.1 R3：统一实体作用域授权与生产批次责任人模型"
+        },
+        {
+          "version": 64,
+          "label": "V6.1 M5：训练快照、SQLite 样本池与上游失效传播"
+        },
+        {
+          "version": 65,
+          "label": "V6.1 B5：historian 大批次按时间窗/回执的覆盖索引"
+        },
+        {
+          "version": 66,
+          "label": "V6.1 M7：观测与回执解耦（canonical observation + 多来源 + 冲突版本）、按工艺必需稳态键、批次质量聚合"
+        },
+        {
+          "version": 67,
+          "label": "V6.1 M10：analysis_tasks 标准证据时间窗（evidence_window_start/end/source）"
+        },
+        {
+          "version": 68,
+          "label": "V6.1 M9：稳态窗特征契约注册表与训练快照/任务特征 schema 哈希"
+        },
+        {
+          "version": 69,
+          "label": "V6.1 R5：生产批次纠错语义（作废/被取代四列）与批次交付报告实体"
+        },
+        {
+          "version": 70,
+          "label": "V6.2 G2：工业字段语义 v1（不可变 semantic_id、量类/基准/角色/映射状态）与追加式语义修订表"
+        },
+        {
+          "version": 71,
+          "label": "V6.2 G3：版本与哈希契约（工件版本登记、依赖 DAG 与失效传播审计）"
+        },
+        {
+          "version": 72,
+          "label": "V6.2 G4：资源级 ACL、职责分离与服务端证据推导标记"
+        },
+        {
+          "version": 73,
+          "label": "V6.2 I2：正式物料/能量衡算 v2 契约、运行分类与版本证据"
+        },
+        {
+          "version": 74,
+          "label": "V6.2 C1：权威生产证据快照 v2、不可变替代链与工件锚"
+        },
+        {
+          "version": 75,
+          "label": "V6.2 I3：测点安装/量程/标定状态与来源权威/替代顺序"
+        },
+        {
+          "version": 76,
+          "label": "V6.2 I4：稳态/产品/工况必需字段与对齐策略"
+        },
+        {
+          "version": 77,
+          "label": "V6.2 C6：携证据决策收据与不可变替代链"
+        },
+        {
+          "version": 78,
+          "label": "V6.2 I6：事件—周期—设备健康证据闭环"
+        },
+        {
+          "version": 79,
+          "label": "V6.2 I7：经济分层、结构化动作包与反馈证据"
+        },
+        {
+          "version": 80,
+          "label": "V6.2 H4：时态因果机理断言与追加式证据修订"
+        },
+        {
+          "version": 81,
+          "label": "V6.2 H6：Champion/Challenger 资格决策账"
+        },
+        {
+          "version": 82,
+          "label": "V6.2 O2：统一候选信封与准入追加式明细账"
+        }
+      ],
+      "error": null
+    }
+  ]
+}

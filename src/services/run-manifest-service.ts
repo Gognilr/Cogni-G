@@ -21,6 +21,9 @@ export interface RunManifestInput {
   settings?: Record<string, unknown>;
   algorithmVersion?: string | null;
   sourceManifestId?: number | null;
+  /** V6.2 C6：把正式生产证据快照作为本次运行清单的事实输入。 */
+  evidenceSnapshotId?: string | null;
+  evidenceSnapshotArtifactUid?: string | null;
   /**
    * V6.2 G3：本次运行所属工艺。给了就自动登记并钉住当时的图谱/语义/单位/约束版本；
    * 不给则退回按 taskId 解析，仍解析不到就如实留空（不伪造一个"全局"锚）。
@@ -46,6 +49,8 @@ export interface DecisionRunManifest {
   source_manifest_id: number | null;
   /** V6.2 G3：本清单在工件登记中的身份；低于 v71 的库或无工艺归属时为 null。 */
   compiler_artifact_uid: string | null;
+  evidence_snapshot_id: string | null;
+  evidence_snapshot_artifact_uid: string | null;
   created_at: string;
   snapshot?: DecisionRunSnapshot;
 }
@@ -65,7 +70,7 @@ interface ManifestAnchors {
   graphSha256: string | null;
   ruleSetSha256: string | null;
   unitSetSha256: string | null;
-  uids: { graph: string; semantics: string; units: string; constraints: string } | null;
+  uids: { graph: string; semantics: string; units: string; constraints: string; mechanism: string } | null;
 }
 
 function positiveId(value: unknown, name: string): number {
@@ -173,17 +178,32 @@ export class RunManifestService {
       settings_json: stableJson(settings),
       algorithm_version: input.algorithmVersion || null,
       source_manifest_id: input.sourceManifestId == null ? null : positiveId(input.sourceManifestId, 'sourceManifestId'),
+      evidence_snapshot_id: typeof input.evidenceSnapshotId === 'string' && input.evidenceSnapshotId.trim() ? input.evidenceSnapshotId.trim() : null,
+      evidence_snapshot_artifact_uid: typeof input.evidenceSnapshotArtifactUid === 'string' && input.evidenceSnapshotArtifactUid.trim() ? input.evidenceSnapshotArtifactUid.trim() : null,
     };
     const manifestSha = stableContentSha256(payload);
-    const result = db.prepare(`
-      INSERT INTO decision_run_manifests
-        (entity_type, entity_id, task_id, input_snapshot_sha256, model_version, model_pool_sha256,
-         graph_snapshot_id, graph_sha256, rule_set_sha256, unit_set_sha256, settings_json,
-         algorithm_version, manifest_sha256, source_manifest_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(payload.entity_type, entityId, taskId, payload.input_snapshot_sha256, payload.model_version,
-      payload.model_pool_sha256, payload.graph_snapshot_id, payload.graph_sha256, payload.rule_set_sha256,
-      payload.unit_set_sha256, payload.settings_json, payload.algorithm_version, manifestSha, payload.source_manifest_id);
+    const manifestColumns = new Set((db.prepare('PRAGMA table_info(decision_run_manifests)').all() as Array<{ name: string }>).map(row => row.name));
+    const hasEvidenceColumns = manifestColumns.has('evidence_snapshot_id') && manifestColumns.has('evidence_snapshot_artifact_uid');
+    const result = hasEvidenceColumns
+      ? db.prepare(`
+          INSERT INTO decision_run_manifests
+            (entity_type, entity_id, task_id, input_snapshot_sha256, model_version, model_pool_sha256,
+             graph_snapshot_id, graph_sha256, rule_set_sha256, unit_set_sha256, settings_json,
+             algorithm_version, manifest_sha256, source_manifest_id, evidence_snapshot_id, evidence_snapshot_artifact_uid)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(payload.entity_type, entityId, taskId, payload.input_snapshot_sha256, payload.model_version,
+        payload.model_pool_sha256, payload.graph_snapshot_id, payload.graph_sha256, payload.rule_set_sha256,
+        payload.unit_set_sha256, payload.settings_json, payload.algorithm_version, manifestSha, payload.source_manifest_id,
+        payload.evidence_snapshot_id, payload.evidence_snapshot_artifact_uid)
+      : db.prepare(`
+          INSERT INTO decision_run_manifests
+            (entity_type, entity_id, task_id, input_snapshot_sha256, model_version, model_pool_sha256,
+             graph_snapshot_id, graph_sha256, rule_set_sha256, unit_set_sha256, settings_json,
+             algorithm_version, manifest_sha256, source_manifest_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(payload.entity_type, entityId, taskId, payload.input_snapshot_sha256, payload.model_version,
+        payload.model_pool_sha256, payload.graph_snapshot_id, payload.graph_sha256, payload.rule_set_sha256,
+        payload.unit_set_sha256, payload.settings_json, payload.algorithm_version, manifestSha, payload.source_manifest_id);
     const manifestId = Number(result.lastInsertRowid);
     this.linkArtifactGraph(db, manifestId, manifestSha, anchors);
     const protectedPayload = protectSensitive({
@@ -195,6 +215,7 @@ export class RunManifestService {
       graph: { snapshot_id: payload.graph_snapshot_id, sha256: payload.graph_sha256 },
       rules: input.ruleSet === undefined ? [] : input.ruleSet,
       units: input.unitSet === undefined ? [] : input.unitSet,
+      evidence: { snapshot_id: payload.evidence_snapshot_id, artifact_uid: payload.evidence_snapshot_artifact_uid },
       settings,
       algorithm: { name: input.algorithmVersion || null, version: input.algorithmVersion || null },
     }, sensitiveCodes(db));
@@ -208,7 +229,7 @@ export class RunManifestService {
   }
 
   /**
-   * 解析本次运行的工艺，并登记/取回当时的四个根锚。
+   * 解析本次运行的工艺，并登记/取回当时的五个根锚。
    *
    * 降级是**按能力**而不是按异常：低于 v71 的库本就没有工件登记表，跳过是正确行为；
    * 但表存在时的任何失败都不吞——它意味着锚计算真的坏了，让外层事务整体回滚，
@@ -251,7 +272,7 @@ export class RunManifestService {
     return code || null;
   }
 
-  /** 把清单本身注册成 COMPILER_MANIFEST 工件，并钉住四个根锚，使失效可沿 DAG 传播到它。 */
+  /** 把清单本身注册成 COMPILER_MANIFEST 工件，并钉住五个根锚，使失效可沿 DAG 传播到它。 */
   private linkArtifactGraph(db: Database.Database, manifestId: number, manifestSha: string, anchors: ManifestAnchors): void {
     if (!anchors.uids) return;
     // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -262,7 +283,7 @@ export class RunManifestService {
       contentSha256: manifestSha,
       businessRef: `decision_run_manifests:${manifestId}`,
       createdBy: 'run-manifest',
-      upstream: [anchors.uids.graph, anchors.uids.semantics, anchors.uids.units, anchors.uids.constraints],
+      upstream: [anchors.uids.graph, anchors.uids.semantics, anchors.uids.units, anchors.uids.constraints, anchors.uids.mechanism],
     }, db);
     db.prepare('UPDATE decision_run_manifests SET compiler_artifact_uid=? WHERE id=?').run(uid, manifestId);
   }

@@ -14,6 +14,8 @@ import { IpcContext } from '../ipc-context';
 import { cycleRepository } from '../../repositories/cycle-repository';
 import { graphRepository } from '../../repositories/graph-repository';
 import { CYCLE_TYPES } from '../../services/equipment-health';
+import { equipmentHealthService } from '../../services/equipment-health-service';
+import { MAINTENANCE_QUALITY_STATUSES, type EquipmentHealthEvidenceInput } from '../../shared/contracts/equipment-health';
 import { historianImportService } from '../../services/historian-import-service';
 import { auditRepository } from '../../repositories/audit-repository';
 import { getDatabase } from '../database';
@@ -21,6 +23,26 @@ import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
+
+const HealthEvidenceSchema = z.object({
+  evidence_id: z.string().trim().min(1).max(128).optional(),
+  node_id: z.string().trim().min(1).max(128),
+  cycle_id: z.number().int().nonnegative().nullable().optional(),
+  process_code: z.string().trim().max(128).nullable().optional(),
+  observed_at: z.string().trim().min(1).max(64),
+  cumulative_throughput: z.number().finite().nonnegative().nullable().optional(),
+  throughput_unit: z.string().trim().max(128).nullable().optional(),
+  severe_exposure: z.record(z.number().finite()).optional(),
+  startup_count: z.number().int().nonnegative().optional(),
+  switch_count: z.number().int().nonnegative().optional(),
+  regeneration_count: z.number().int().nonnegative().optional(),
+  maintenance_quality: z.enum(MAINTENANCE_QUALITY_STATUSES).optional(),
+  performance_decay: z.record(z.unknown()).optional(),
+  uncertainty: z.record(z.unknown()).optional(),
+  source: z.string().trim().min(1).max(256),
+  source_record_id: z.string().trim().max(256).nullable().optional(),
+  created_by: z.string().trim().max(256).nullable().optional(),
+}).strict();
 
 export function registerCycleHandlers(ctx: IpcContext): void {
 
@@ -216,6 +238,27 @@ export function registerCycleHandlers(ctx: IpcContext): void {
       return ipcOk(true);
     } catch (e) {
       return ipcErr('UPDATE_FAILED', (e as Error).message);
+    }
+  });
+
+  /** I6：追加一条设备健康证据；正文不可更新/删除，修正由新 evidence_id 承载。 */
+  ipcMain.handle('cycle:recordHealthEvidence', async (_e, params: unknown, capabilityToken?: string) => {
+    const authErr = requireEdit(capabilityToken);
+    if (authErr) return authErr;
+    const parsed = parseIpcInput(HealthEvidenceSchema, params);
+    if (!parsed.ok) return parsed.result;
+    try {
+      const row = equipmentHealthService.recordEvidence(parsed.data as EquipmentHealthEvidenceInput);
+      auditRepository.writeAuditLog({
+        action_code: 'EQUIPMENT_HEALTH_EVIDENCE_RECORDED',
+        action_target_type: 'cp_graph_node',
+        action_target_uuid: row.node_id,
+        operator_name: operator(),
+        detail_json: JSON.stringify({ evidence_id: row.evidence_id, cycle_id: row.cycle_id, evidence_sha256: row.evidence_sha256 }),
+      });
+      return ipcOk(row);
+    } catch (e) {
+      return ipcErr('HEALTH_EVIDENCE_FAILED', (e as Error).message);
     }
   });
 }

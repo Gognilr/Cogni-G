@@ -43,6 +43,9 @@ export interface Recommendation {
   // F 真·多模型主流程：建议来源模型维度（单发为 NULL → 决策中心维持单视图）
   source_provider_id?: string | null;
   source_model_name?: string | null;
+  // V6.2 I7：结构化动作包正文与 canonical hash。
+  action_package_json?: string | null;
+  action_package_sha256?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -57,6 +60,20 @@ export interface ExecutionFeedback {
   deviation_reason: string | null;
   feedback_user: string;
   feedback_time: string;
+  // V6.2 I7：执行轨迹、观察窗、批次/工况快照和实绩证据。
+  execution_trajectory_json?: string | null;
+  executed_at?: string | null;
+  observation_started_at?: string | null;
+  observation_ended_at?: string | null;
+  observation_window_json?: string | null;
+  production_batch_id?: string | null;
+  operating_snapshot_json?: string | null;
+  actual_quality_json?: string | null;
+  actual_energy_json?: string | null;
+  actual_revenue?: number | null;
+  abort_reason?: string | null;
+  feedback_evidence_status?: 'COMPLETE' | 'PARTIAL' | null;
+  feedback_evidence_sha256?: string | null;
   created_at: string;
   updated_at: string;
 }

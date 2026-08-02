@@ -18,6 +18,8 @@ import { parseIpcInput } from '../ipc-policy';
 import { EntityAccessError } from '../entity-access-guard';
 import { executionFeedbackWorkflowService, FeedbackWorkflowError } from '../../services/execution-feedback-workflow-service';
 import { recommendationDecisionWorkflowService, DecisionWorkflowError } from '../../services/recommendation-decision-workflow-service';
+import { recommendationActionService, RecommendationActionError } from '../../services/recommendation-action-service';
+import { ACTION_DIRECTIONS } from '../../shared/contracts/recommendation-action';
 import { configurationChangeSetService } from '../../services/configuration-change-set-service';
 import {
   constraintRuleGovernanceService,
@@ -26,6 +28,38 @@ import {
   RuleGovernanceError,
 } from '../../services/constraint-rule-governance-service';
 import { safeXlsxIngestionService, xlsxRowsToRecords } from '../../services/safe-xlsx-ingestion-service';
+
+const RecommendationActionPackageSchema = z.object({
+  recommendation_id: z.number().int().positive(),
+  target_value: z.number().finite().nullable().optional(),
+  target_min: z.number().finite().nullable().optional(),
+  target_max: z.number().finite().nullable().optional(),
+  unit: z.string().trim().max(128).nullable().optional(),
+  direction: z.enum(ACTION_DIRECTIONS).optional(),
+  step_limit: z.number().finite().positive().nullable().optional(),
+  max_rate: z.number().finite().positive().nullable().optional(),
+  steps: z.array(z.record(z.unknown())).min(1).max(64),
+  observation: z.object({
+    duration_minutes: z.number().finite().positive(),
+    monitor_field_codes: z.array(z.string().trim().min(1).max(128)).min(1).max(128),
+  }).strict(),
+  stop_conditions: z.array(z.record(z.unknown())).min(1).max(64),
+  rollback_conditions: z.array(z.record(z.unknown())).min(1).max(64),
+  prerequisites: z.object({
+    interlocks: z.array(z.string().trim().min(1).max(256)).max(64),
+    permits: z.array(z.string().trim().min(1).max(256)).max(64),
+  }).strict(),
+  owner: z.object({
+    user_id: z.number().int().positive().nullable().optional(),
+    name: z.string().trim().min(1).max(128),
+    role: z.string().trim().max(128).nullable().optional(),
+  }).strict(),
+  approval_evidence: z.object({
+    decision_id: z.string().trim().min(1).max(256),
+    evidence_snapshot_id: z.string().trim().max(256).nullable().optional(),
+    proof_receipt_id: z.string().trim().max(256).nullable().optional(),
+  }).strict(),
+}).strict();
 
 export function registerRuleHandlers(ctx: IpcContext): void {
   const MAX_RULE_IMPORT_FILE_BYTES = 10 * 1024 * 1024;
@@ -394,13 +428,19 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       ctx.requireAuth();
       const capErr = consumeCapabilityOrErr(capabilityToken, 'rule.expression.edit', { targetType: 'expression_rule', targetId: typeof input?.id === 'number' ? input.id : 0 });
       if (capErr) return capErr;
-      const before = typeof input?.id === 'number' ? (getDatabase().prepare(`SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?`).get(input.id) ?? null) : null;
-      const view = expressionRuleService.save(input);
-      auditRepository.writeAuditLog({ action_code: input?.id ? 'EXPRESSION_RULE_UPDATED' : 'EXPRESSION_RULE_CREATED', action_target_type: 'expression_rule', action_target_id: view.id, operator_name: actorName(), detail_json: JSON.stringify({ id: view.id, name: view.name, severity: view.severity, process_code: view.process_code }) });
-      // G3c §3.3①：规则直接编辑落库后补记 auto-applied 变更集（防审计黑洞）。
-      try { const after = getDatabase().prepare(`SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?`).get(view.id) ?? null; configurationChangeSetService.registerAutoApplied('RULE', String(view.id), before, after, actorName()); } catch { /* 登记失败不阻断 */ }
+      const view = getDatabase().transaction(() => {
+        const before = typeof input?.id === 'number' ? (getDatabase().prepare(`SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?`).get(input.id) ?? null) : null;
+        const saved = expressionRuleService.save(input);
+        auditRepository.writeAuditLog({ action_code: input?.id ? 'EXPRESSION_RULE_UPDATED' : 'EXPRESSION_RULE_CREATED', action_target_type: 'expression_rule', action_target_id: saved.id, operator_name: actorName(), detail_json: JSON.stringify({ id: saved.id, name: saved.name, severity: saved.severity, process_code: saved.process_code }) });
+        const after = getDatabase().prepare(`SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?`).get(saved.id) ?? null;
+        configurationChangeSetService.registerAutoApplied('RULE', String(saved.id), before, after, actorName());
+        return saved;
+      })();
       return ipcOk(view);
     } catch (e) {
+      if ((e as { code?: string }).code === 'GOV_HIGH_RISK_AUTO_APPLY_BLOCKED') {
+        return ipcErr('GOV_HIGH_RISK_AUTO_APPLY_BLOCKED', (e as Error).message);
+      }
       return ipcErr(IPC_ERROR_CODES.SCHEMA_VALIDATION_FAILED, (e as Error).message);
     }
   });
@@ -461,6 +501,31 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     ctx.assertPositiveInt(recommendationId, 'recommendationId');
     ctx.assertEntityAccess('recommendation', recommendationId, 'read');
     return recommendationRepository.getRecommendationDetail(recommendationId);
+  });
+
+  ipcMain.handle('recommendation:buildActionPackage', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(RecommendationActionPackageSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.assertEntityAccess('recommendation', parsed.data.recommendation_id, 'write');
+      const user = ctx.currentUser();
+      return ipcOk(recommendationActionService.build(parsed.data as any, user.display_name || user.username));
+    } catch (error) {
+      if (error instanceof RecommendationActionError) return ipcErr(error.errorCode, error.message);
+      throw error;
+    }
+  });
+
+  ipcMain.handle('recommendation:getActionPackage', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({ recommendation_id: z.number().int().positive() }).strict(), raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.assertEntityAccess('recommendation', parsed.data.recommendation_id, 'read');
+      return ipcOk(recommendationActionService.get(parsed.data.recommendation_id));
+    } catch (error) {
+      if (error instanceof RecommendationActionError) return ipcErr(error.errorCode, error.message);
+      throw error;
+    }
   });
 
   ipcMain.handle('recommendation:decide', async (_event, firstArg: any, secondArg?: any) => {

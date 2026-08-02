@@ -199,6 +199,8 @@ export interface AggregateLineageInput {
   valueKind?: ValueKind;
   verificationStatus?: VerificationStatus;
   qualityGrade?: QualityGrade;
+  /** I3：来源档案/数据契约的原始质量码，沿用 data_lineage_records.quality_code。 */
+  qualityCode?: string | null;
 }
 
 export interface AggregateLineageResult {
@@ -243,6 +245,7 @@ export function recordAggregateFileLineage(
         acquisitionSource: 'FILE',
         verificationStatus: input.verificationStatus ?? 'UNVERIFIED',
         qualityGrade: input.qualityGrade ?? 'B',
+        qualityCode: input.qualityCode ?? null,
         sourceSystem: input.sourceSystem,
         sourceTag: f.tag ?? null,
         sourceFileSha256: input.fileSha256,

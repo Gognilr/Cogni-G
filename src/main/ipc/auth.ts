@@ -23,6 +23,7 @@ const ARGON2_PARAMS = { parallelism: 1, iterations: 3, memorySize: 65536, hashLe
 // 全局配置、行业包与破坏性系统操作不属于 operator 的任务级操作面；UI 隐藏不是授权边界。
 const ADMIN_ONLY_CAPABILITY_OPS = new Set([
   'graph.edit', 'graph.reset', 'pack.import', 'collab.import', 'demo.manage', 'model.qualification.assess',
+  'model.champion.evaluate', 'model.champion.promote', 'model.champion.rollback',
   'setting.setSuperDevPassword', 'setting.clearDatabase',
   'rule.expression.edit', 'rule:deleteConstraintRule', 'rule:confirmDraftRule',
   'rule:ignoreDraftRule', 'rule:importConstraintRules',

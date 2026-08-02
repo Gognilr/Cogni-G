@@ -40,7 +40,7 @@ app.whenReady().then(() => {
     const { auditRepository } = require(path.join(ROOT, 'dist/repositories/audit-repository'));
 
     assert.strictEqual(Number(db.pragma('user_version', { simple: true })), migrations.LATEST_MIGRATION_VERSION);
-    assert.strictEqual(migrations.LATEST_MIGRATION_VERSION, 74, 'C1 gate must run against v74');
+    assert(migrations.LATEST_MIGRATION_VERSION >= 74, 'C1 gate must run at or after the v74 snapshot head');
     for (const column of [
       'snapshot_contract_version', 'process_code', 'evidence_window_start', 'evidence_window_end',
       'evidence_timezone', 'graph_snapshot_id', 'graph_artifact_uid', 'graph_sha256',

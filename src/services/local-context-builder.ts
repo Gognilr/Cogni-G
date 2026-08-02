@@ -97,6 +97,18 @@ export function buildLocalContextPack(
   processMetricValues: ContextProcessMetricValue[],
 ): LocalContextPack {
 
+  // V6.2 C3：本地上下文也必须通过统一检索器取得过程作用域图，缺 process_code 时不退化为全库。
+  let scopedGraph: import('./context-retrieval-service').GraphRetrievalResult | null = null;
+  try {
+    const db = require('../main/database').getDatabase();
+    const task = db.prepare('SELECT process_code FROM analysis_tasks WHERE id=?').get(taskId) as { process_code?: string | null } | undefined;
+    const processCode = typeof task?.process_code === 'string' && task.process_code.trim() ? task.process_code.trim() : null;
+    if (processCode) {
+      const { contextRetrievalService } = require('./context-retrieval-service') as typeof import('./context-retrieval-service');
+      scopedGraph = contextRetrievalService.retrieve({ processCode, budget: { max_nodes: 20, max_edges: 100 } });
+    }
+  } catch { /* 缺作用域或图谱不可用时保持空图，不能跨工艺降级 */ }
+
   // ── 1. 解析 XGBoost 预测 + SHAP ──────────────────────────────────────────
   const evidenceItems: EvidenceItem[] = [];
 
@@ -205,8 +217,7 @@ export function buildLocalContextPack(
   // ── 4. 设备状态（cp_graph_nodes，含物理约束）────────────────────────────────
   const deviceStates: import('./local-context-builder').DeviceStateItem[] = [];
   try {
-    const { graphRepository } = require('../repositories/graph-repository') as typeof import('../repositories/graph-repository');
-    const nodes = graphRepository.listAllNodes();
+    const nodes = scopedGraph?.nodes ?? [];
     for (const n of nodes.slice(0, 20)) {  // 最多 20 个节点
       let constraintsSummary: string | null = null;
       if (n.physical_constraints_json) {
@@ -276,9 +287,9 @@ export function buildLocalContextPack(
         for (const [ak, row] of aliasIndex) { if (ak.length >= 2 && k.includes(ak)) return row; }
         return null;
       };
-      const edges = db.prepare(
-        `SELECT DISTINCT medium FROM cp_graph_edges WHERE medium IS NOT NULL AND TRIM(medium) <> '' AND is_active = 1`
-      ).all() as Array<{ medium: string }>;
+      const edges = (scopedGraph?.edges ?? [])
+        .filter(edge => typeof edge.medium === 'string' && edge.medium.trim())
+        .map(edge => ({ medium: edge.medium as string }));
       const seen = new Set<string>();
       for (const e of edges) {
         const m = matchMedium(e.medium);

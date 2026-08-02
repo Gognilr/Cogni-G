@@ -1,6 +1,7 @@
 import { getDatabase, getArchiveDatabase, AUDIT_CHAIN_GENESIS, computeAuditEntryHash } from '../main/database';
 import { AuditLog, ExternalCallAudit, DesensitizationRule, DesensitizationStrategyTemplate, TaskFieldMapping } from '../shared/types';
 import { AuditActionCode, CallStatus, DesensitizationStrategyType, TargetFieldCategory, TaskType } from '../shared/enums';
+import type Database from 'better-sqlite3';
 
 /** 策略模板可激活的合法 task_type 白名单 = 权威 TaskType 全集 ∪ 'global'（全局兜底）。
  *  随 TaskType 枚举自动扩展（V4.0 C2 起含 profit_max/energy_min/cost_min 价值优化 3 类）；
@@ -26,8 +27,10 @@ export class AuditRepository {
     action_target_uuid?: string | null;
     operator_name: string;
     detail_json?: string;
-  }): AuditLog {
-    const db = getDatabase();
+  }, database?: Database.Database): AuditLog {
+    // C6 等服务可能在注入的 SQLite 事务中写收据；允许显式传连接，
+    // 保持既有调用默认走全局连接，且保证业务行与审计链同一事务提交。
+    const db = database ?? getDatabase();
     const now = new Date().toISOString();
     const action_target_id = params.action_target_id ?? 0;
     const action_target_uuid = params.action_target_uuid ?? null;

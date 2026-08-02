@@ -87,10 +87,21 @@ interface MLPredictionOutput {
    * 于是 Python 侧的硬阻断跨进程后变成「ML 通过」，正是 M9 要禁的换路静默出数。
    */
   blocked?: boolean;
+  /** H2：灰箱组合策略阻断码，与 M9 特征契约阻断分开。 */
+  blocked_code?: string;
   /** 阻断原因（人语），随 blocked 一起返回。 */
   error?: string;
+  /** H2：基线/残差/ODD 组合收据。 */
+  hybrid_evidence?: Record<string, unknown> | null;
   /** V6.1 M9：特征契约对齐证据（schema_match/degraded/missing_window_features…）。 */
   feature_alignment?: Record<string, unknown> | null;
+  /** H5：自适应不确定性四档决策及其证据。 */
+  uncertainty_decision?: 'PREDICT' | 'DEGRADED' | 'CHECK_ONLY' | 'ABSTAIN';
+  uncertainty?: Record<string, unknown> | null;
+  abstain_reasons?: string[];
+  supplement_evidence?: string[];
+  abstained?: boolean;
+  applicability_domain?: Record<string, unknown> | null;
 }
 
 /**
@@ -112,6 +123,24 @@ export class MlFeatureContractBlockedError extends Error {
 export function isMlFeatureContractBlocked(error: unknown): boolean {
   return !!error && typeof error === 'object'
     && (error as { code?: string }).code === 'ML_FEATURE_SCHEMA_DRIFT';
+}
+
+/** H5 ABSTAIN must not be persisted as an apparently successful empty prediction. */
+export class MlPredictionAbstainedError extends Error {
+  readonly code = 'ML_UQ_ABSTAIN';
+  readonly reasonCodes: string[];
+  readonly supplementEvidence: string[];
+  constructor(output: MLPredictionOutput) {
+    super(`H5 自适应不确定性拒答：${(output.abstain_reasons || []).join('、') || '证据不足'}`);
+    this.name = 'MlPredictionAbstainedError';
+    this.reasonCodes = [...(output.abstain_reasons || [])];
+    this.supplementEvidence = [...(output.supplement_evidence || [])];
+  }
+}
+
+export function isMlPredictionAbstained(error: unknown): boolean {
+  return !!error && typeof error === 'object'
+    && (error as { code?: string }).code === 'ML_UQ_ABSTAIN';
 }
 
 export interface ReconciliationEnginePayload {
@@ -201,6 +230,9 @@ export class MLBridgeService {
    */
   private assertFeatureContractNotBlocked(output: MLPredictionOutput | null | undefined): void {
     if (!output || output.blocked !== true) return;
+    if (output.blocked_code === 'HYBRID_COMPOSITION_BLOCKED') {
+      throw new Error(output.error || 'H2 灰箱组合已阻断，未产生可用预测');
+    }
     const alignment = (output.feature_alignment && typeof output.feature_alignment === 'object')
       ? output.feature_alignment as Record<string, unknown>
       : null;
@@ -208,6 +240,13 @@ export class MLBridgeService {
       output.error || '模型特征契约与运行时不一致，已阻断预测',
       alignment,
     );
+  }
+
+  private assertPredictionNotAbstained(output: MLPredictionOutput | null | undefined): void {
+    if (!output) return;
+    if (output.abstained === true || output.uncertainty_decision === 'ABSTAIN') {
+      throw new MlPredictionAbstainedError(output);
+    }
   }
 
   async predict(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
@@ -229,6 +268,7 @@ export class MLBridgeService {
     // V6.1 M9：契约漂移阻断必须在落库之前抛出——否则这条空预测会覆盖任务已保存的
     // 有效基线预测，等于用「什么都没算出来」抹掉上一次真实结果。
     this.assertFeatureContractNotBlocked(output);
+    this.assertPredictionNotAbstained(output);
 
     processRepository.saveMLPrediction(context.task_id, {
       task_id: context.task_id,
@@ -265,6 +305,7 @@ export class MLBridgeService {
     // V6.1 M9：反事实复算同样不得把阻断当成「预测出空结果」——调用方按异常降级为
     // unverifiable，而不是拿一份空对照去宣称「施加建议后无变化」。
     this.assertFeatureContractNotBlocked(output);
+    this.assertPredictionNotAbstained(output);
     return output;
   }
 
@@ -359,6 +400,7 @@ export class MLBridgeService {
     top_k?: number;
     target?: string;
     process_code?: string;
+    constraint_set_sha256?: string;
     /**
      * EI 优化方向。独立主动采样入口历史上固定按最小化计算，故缺省仍为
      * minimize；DOE 战役必须传入其 objective_sense，避免“最大化”被反向推荐。

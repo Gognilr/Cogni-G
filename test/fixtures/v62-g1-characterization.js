@@ -15,7 +15,7 @@
 
 const path = require('path');
 
-const FIXTURE_VERSION = 'v62.g1.offline.v3';
+const FIXTURE_VERSION = 'v62.g1.offline.v4';
 const PROCESS = 'G1C';
 const FOREIGN_PROCESS = 'G1X';
 const BATCH_ID = 'g1c-batch-001';

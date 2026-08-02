@@ -16,6 +16,7 @@
  */
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
+import type Database from 'better-sqlite3';
 
 export interface EconOptimizeOptions {
   /** 优化方向；profit 默认 maximize，energy/cost 强制 minimize */
@@ -34,6 +35,9 @@ export interface EconPayloadResult {
 }
 
 export class EconOptimizerService {
+  constructor(private readonly database?: Database.Database) {}
+
+  private db(): Database.Database { return this.database ?? getDatabase(); }
 
   /**
    * 组装经济寻优 payload（不发请求，供 submit 与测试复用）。
@@ -47,21 +51,36 @@ export class EconOptimizerService {
     if (!processCode || !processCode.trim()) {
       return { ok: false, error: '未指定工艺，经济寻优已阻断（不调用 ML、不落默认工艺）' };
     }
-    const db = getDatabase();
+    const db = this.db();
 
     let rows: Array<{ field_code: string; value: number }>;
+    const fieldDictionaryColumns = new Set(
+      (db.prepare("SELECT name FROM pragma_table_info('field_dictionary')").all() as Array<{ name: string }>).map(row => row.name),
+    );
+    // W-8/O3：field_economics 没有 process_code，必须通过字段字典的工艺作用域过滤。
+    // 存量/测试库若尚无 process_code 列，保留兼容读取；正式库一旦存在作用域列，
+    // 不允许把另一个工艺的系数带入当前 payload。
+    const scopedEconomics = fieldDictionaryColumns.has('process_code');
+    const scopedJoin = scopedEconomics
+      ? ' LEFT JOIN field_dictionary fd_scope ON fd_scope.field_code = fe.field_code '
+      : '';
+    const scopedWhere = scopedEconomics
+      ? ' AND (fd_scope.field_code IS NULL OR fd_scope.process_code = ? OR fd_scope.process_code IS NULL) '
+      : '';
+    const scopedArgs = scopedEconomics ? [processCode.trim()] : [];
     if (opts.targetMetric === 'energy') {
       rows = db.prepare(`
-        SELECT fe.field_code, fe.value FROM field_economics fe
+        SELECT DISTINCT fe.field_code, fe.value FROM field_economics fe${scopedJoin}
           JOIN econ_field_links l ON l.field_code = fe.field_code
           JOIN econ_items i ON i.item_code = l.item_code AND i.item_type = 'energy'
-      `).all() as Array<{ field_code: string; value: number }>;
+        WHERE 1=1${scopedWhere}
+      `).all(...scopedArgs) as Array<{ field_code: string; value: number }>;
     } else if (opts.targetMetric === 'cost') {
-      rows = db.prepare('SELECT field_code, value FROM field_economics WHERE value < 0')
-        .all() as Array<{ field_code: string; value: number }>;
+      rows = db.prepare(`SELECT DISTINCT fe.field_code, fe.value FROM field_economics fe${scopedJoin}
+        WHERE fe.value < 0${scopedWhere}`).all(...scopedArgs) as Array<{ field_code: string; value: number }>;
     } else {
-      rows = db.prepare('SELECT field_code, value FROM field_economics')
-        .all() as Array<{ field_code: string; value: number }>;
+      rows = db.prepare(`SELECT DISTINCT fe.field_code, fe.value FROM field_economics fe${scopedJoin}
+        WHERE 1=1${scopedWhere}`).all(...scopedArgs) as Array<{ field_code: string; value: number }>;
     }
 
     const econCoeffs: Record<string, number> = {};

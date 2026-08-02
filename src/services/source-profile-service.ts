@@ -11,6 +11,11 @@ const IDEMPOTENCY_KEY = /^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$/;
 const SHA256 = /^[0-9a-f]{64}$/i;
 const MAX_MAPPINGS_PER_REVISION = 5_000;
 
+function hasColumn(database: Database.Database, table: string, column: string): boolean {
+  return (database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>)
+    .some(row => row.name === column);
+}
+
 const NullableIdentifier = z.string().trim().min(1).max(128).regex(IDENTIFIER).nullable().optional();
 const ActorSchema = z.object({
   userId: z.number().int().positive(),
@@ -123,6 +128,10 @@ export const SourceMappingEntrySchema = z.object({
   source_unit: z.string().trim().min(1).max(64).nullable().optional(),
   target_unit: z.string().trim().min(1).max(64).nullable().optional(),
   legacy_mapping_id: z.number().int().positive().nullable().optional(),
+  /** I3：来源权威顺序，数值越小越优先。 */
+  authority_rank: z.number().int().min(0).max(1_000_000).default(1000),
+  /** I3：替代顺序，0 为主来源，正数为已批准替代。 */
+  substitution_order: z.number().int().min(0).max(10_000).default(0),
 }).strict();
 
 export const MappingRevisionGovernanceSchema = z.object({
@@ -258,6 +267,8 @@ export interface SourceMappingView {
   source_unit: string | null;
   target_unit: string | null;
   legacy_mapping_id: number | null;
+  authority_rank?: number;
+  substitution_order?: number;
 }
 
 export interface PublishedMappingRevision {
@@ -759,6 +770,8 @@ export class SourceProfileService {
       source_unit: mapping.source_unit ?? null,
       target_unit: mapping.target_unit ?? null,
       legacy_mapping_id: mapping.legacy_mapping_id ?? null,
+      authority_rank: mapping.authority_rank ?? 1000,
+      substitution_order: mapping.substitution_order ?? 0,
     }));
     const duplicate = normalized.find((mapping, index) =>
       normalized.findIndex(candidate => candidate.raw_tag_normalized === mapping.raw_tag_normalized) !== index);
@@ -833,6 +846,8 @@ export class SourceProfileService {
         }
       }
 
+      const hasMeasurementPolicy = hasColumn(this.database, 'source_profile_mappings', 'authority_rank')
+        && hasColumn(this.database, 'source_profile_mappings', 'substitution_order');
       const snapshotMappings = normalized
         .map(mapping => ({
           raw_tag: mapping.raw_tag,
@@ -843,6 +858,10 @@ export class SourceProfileService {
           source_unit: mapping.source_unit,
           target_unit: mapping.target_unit,
           legacy_mapping_id: mapping.legacy_mapping_id,
+          ...(hasMeasurementPolicy ? {
+            authority_rank: mapping.authority_rank,
+            substitution_order: mapping.substitution_order,
+          } : {}),
         }))
         .sort((a, b) => a.raw_tag_normalized.localeCompare(b.raw_tag_normalized));
       const snapshotHash = sha256({
@@ -885,18 +904,26 @@ export class SourceProfileService {
         input.profile_id, input.profile_version, nextRevision, snapshotHash, normalized.length,
         actor.userId, actor.operatorName, now, now,
       );
-      const insert = this.database.prepare(`INSERT INTO source_profile_mappings
-        (mapping_id, profile_id, profile_version, mapping_revision, process_code, raw_tag,
-         raw_tag_normalized, field_code, scale_factor, offset_value, source_unit, target_unit,
-         legacy_mapping_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      const insert = hasMeasurementPolicy
+        ? this.database.prepare(`INSERT INTO source_profile_mappings
+          (mapping_id, profile_id, profile_version, mapping_revision, process_code, raw_tag,
+           raw_tag_normalized, field_code, scale_factor, offset_value, source_unit, target_unit,
+           legacy_mapping_id, created_at, authority_rank, substitution_order)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        : this.database.prepare(`INSERT INTO source_profile_mappings
+          (mapping_id, profile_id, profile_version, mapping_revision, process_code, raw_tag,
+           raw_tag_normalized, field_code, scale_factor, offset_value, source_unit, target_unit,
+           legacy_mapping_id, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
       for (const mapping of normalized) {
-        insert.run(
+        const values = [
           crypto.randomUUID(), input.profile_id, input.profile_version, nextRevision,
           input.process_code, mapping.raw_tag, mapping.raw_tag_normalized, mapping.field_code,
           mapping.scale_factor, mapping.offset_value, mapping.source_unit, mapping.target_unit,
           mapping.legacy_mapping_id, now,
-        );
+        ];
+        if (hasMeasurementPolicy) values.push(mapping.authority_rank, mapping.substitution_order);
+        insert.run(...values);
       }
       if (this.mappingRevisionGovernanceSink) {
         this.mappingRevisionGovernanceSink.write({
@@ -1019,11 +1046,19 @@ export class SourceProfileService {
   }
 
   private readMappings(profileId: string, version: number, revision: number): SourceMappingView[] {
-    return this.database.prepare(`SELECT profile_id, profile_version, mapping_revision, process_code,
+    const hasMeasurementPolicy = hasColumn(this.database, 'source_profile_mappings', 'authority_rank')
+      && hasColumn(this.database, 'source_profile_mappings', 'substitution_order');
+    const rows = this.database.prepare(hasMeasurementPolicy ? `SELECT profile_id, profile_version, mapping_revision, process_code,
+      raw_tag, raw_tag_normalized, field_code, scale_factor, offset_value, source_unit, target_unit,
+      legacy_mapping_id, authority_rank, substitution_order
+      FROM source_profile_mappings
+      WHERE profile_id=? AND profile_version=? AND mapping_revision=?
+      ORDER BY raw_tag_normalized` : `SELECT profile_id, profile_version, mapping_revision, process_code,
       raw_tag, raw_tag_normalized, field_code, scale_factor, offset_value, source_unit, target_unit,
       legacy_mapping_id
       FROM source_profile_mappings
       WHERE profile_id=? AND profile_version=? AND mapping_revision=?
       ORDER BY raw_tag_normalized`).all(profileId, version, revision) as SourceMappingView[];
+    return rows;
   }
 }

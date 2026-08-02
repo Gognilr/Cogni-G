@@ -2,7 +2,7 @@ import path from 'path';
 import { Worker } from 'worker_threads';
 import type Database from 'better-sqlite3';
 
-type ReadOperation = 'historicalParamStats' | 'kAnonymity';
+type ReadOperation = 'historicalParamStats' | 'kAnonymity' | 'historianWindowBuckets';
 type WorkerFactory = () => Worker;
 
 interface PendingJob {
@@ -65,6 +65,19 @@ export class DbReadWorkerService {
   ): Promise<{ k: number; vulnerable_fields: string[]; total_fields: number }> {
     return this.run('kAnonymity', dbPath, { taskId }) as Promise<{
       k: number; vulnerable_fields: string[]; total_fields: number;
+    }>;
+  }
+
+  getHistorianWindowBuckets(
+    dbPath: string,
+    taskId: number,
+    fieldCode: string,
+    start: string,
+    end: string,
+    bucketCount: number,
+  ): Promise<{ total_count: number; bucket_count: number; buckets: Array<{ bucket: number; start: string; end: string; n: number; min: number; max: number; first: number; last: number }> }> {
+    return this.run('historianWindowBuckets', dbPath, { taskId, fieldCode, start, end, bucketCount }) as Promise<{
+      total_count: number; bucket_count: number; buckets: Array<{ bucket: number; start: string; end: string; n: number; min: number; max: number; first: number; last: number }>;
     }>;
   }
 

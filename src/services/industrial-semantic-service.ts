@@ -19,7 +19,7 @@ import {
   type MappingStatus,
   type SemanticGateResult,
   QUANTITY_KINDS, VALUE_SEMANTICS, INSTRUMENT_ROLES, DECISION_ROLES, PHASES,
-  MAPPING_STATUSES, CONTROL_RELATIONS, MASS_OR_MOLAR, DRY_OR_WET, ACTUAL_OR_STANDARD,
+  MAPPING_STATUSES, CONTROL_RELATIONS, MASS_OR_MOLAR, DRY_OR_WET, ACTUAL_OR_STANDARD, MEASUREMENT_STATUSES,
   canEnterMassBalance, canAggregateTogether, canEnterModelInput, canBeManipulated,
 } from '../shared/types/industrial-semantics';
 
@@ -49,6 +49,8 @@ export class IndustrialSemanticService {
         medium, phase, basis_mass_or_molar, basis_dry_or_wet, basis_actual_or_standard,
         basis_ref_temperature_c, basis_ref_pressure_kpa, sampling_period_s,
         expected_lag_min_s, expected_lag_max_s, control_relation,
+        installation_position, instrument_range_min, instrument_range_max,
+        calibration_valid_from, calibration_valid_until, measurement_status,
         mapping_status, mapping_confidence, semantic_revision
       FROM field_dictionary WHERE field_code = ?`).get(fieldCode) as Record<string, unknown> | undefined;
     return row ? this.rowToSemantic(row) : undefined;
@@ -82,6 +84,12 @@ export class IndustrialSemanticService {
       sampling_period_s: num(row.sampling_period_s),
       expected_lag_s: lagMin != null && lagMax != null ? { min: lagMin, max: lagMax } : null,
       control_relation: row.control_relation as IndustrialFieldSemanticV1['control_relation'],
+      installation_position: (row.installation_position as string) ?? null,
+      instrument_range_min: num(row.instrument_range_min),
+      instrument_range_max: num(row.instrument_range_max),
+      calibration_valid_from: (row.calibration_valid_from as string) ?? null,
+      calibration_valid_until: (row.calibration_valid_until as string) ?? null,
+      measurement_status: row.measurement_status as IndustrialFieldSemanticV1['measurement_status'],
       mapping_status: row.mapping_status as MappingStatus,
       mapping_confidence: num(row.mapping_confidence) ?? 0,
       semantic_revision: num(row.semantic_revision) ?? 1,
@@ -144,6 +152,8 @@ export class IndustrialSemanticService {
           medium = ?, phase = ?, basis_mass_or_molar = ?, basis_dry_or_wet = ?, basis_actual_or_standard = ?,
           basis_ref_temperature_c = ?, basis_ref_pressure_kpa = ?, sampling_period_s = ?,
           expected_lag_min_s = ?, expected_lag_max_s = ?, control_relation = ?,
+          installation_position = ?, instrument_range_min = ?, instrument_range_max = ?,
+          calibration_valid_from = ?, calibration_valid_until = ?, measurement_status = ?,
           mapping_status = ?, mapping_confidence = ?, semantic_revision = ?, updated_at = ?
         WHERE field_code = ?`).run(
         next.process_code, next.asset_id ?? null, next.source_profile_id ?? null, next.source_tag ?? null,
@@ -152,6 +162,8 @@ export class IndustrialSemanticService {
         next.basis.actual_or_standard ?? null, next.basis.reference_temperature_c ?? null,
         next.basis.reference_pressure_kpa ?? null, next.sampling_period_s ?? null,
         next.expected_lag_s?.min ?? null, next.expected_lag_s?.max ?? null, next.control_relation,
+        next.installation_position ?? null, next.instrument_range_min ?? null, next.instrument_range_max ?? null,
+        next.calibration_valid_from ?? null, next.calibration_valid_until ?? null, next.measurement_status ?? 'UNKNOWN',
         next.mapping_status, next.mapping_confidence, next.semantic_revision, now, fieldCode
       );
       db.prepare(`INSERT INTO field_semantic_revisions
@@ -200,6 +212,12 @@ export class IndustrialSemanticService {
       expected_lag_min_s: semantic.expected_lag_s?.min ?? null,
       expected_lag_max_s: semantic.expected_lag_s?.max ?? null,
       control_relation: semantic.control_relation,
+      installation_position: semantic.installation_position ?? null,
+      instrument_range_min: semantic.instrument_range_min ?? null,
+      instrument_range_max: semantic.instrument_range_max ?? null,
+      calibration_valid_from: semantic.calibration_valid_from ?? null,
+      calibration_valid_until: semantic.calibration_valid_until ?? null,
+      measurement_status: semantic.measurement_status ?? 'UNKNOWN',
       mapping_status: semantic.mapping_status,
       mapping_confidence: semantic.mapping_confidence,
       semantic_revision: semantic.semantic_revision,
@@ -218,6 +236,7 @@ export class IndustrialSemanticService {
     enumGuard(PHASES, semantic.phase, 'phase');
     enumGuard(MAPPING_STATUSES, semantic.mapping_status, 'mapping_status');
     enumGuard(CONTROL_RELATIONS, semantic.control_relation, 'control_relation');
+    enumGuard(MEASUREMENT_STATUSES, semantic.measurement_status ?? 'UNKNOWN', 'measurement_status');
     if (semantic.basis.mass_or_molar) enumGuard(MASS_OR_MOLAR, semantic.basis.mass_or_molar, 'basis.mass_or_molar');
     if (semantic.basis.dry_or_wet) enumGuard(DRY_OR_WET, semantic.basis.dry_or_wet, 'basis.dry_or_wet');
     if (semantic.basis.actual_or_standard) enumGuard(ACTUAL_OR_STANDARD, semantic.basis.actual_or_standard, 'basis.actual_or_standard');
@@ -231,6 +250,21 @@ export class IndustrialSemanticService {
     }
     if (semantic.expected_lag_s && !(semantic.expected_lag_s.min <= semantic.expected_lag_s.max)) {
       throw new SemanticContractError('SEM_LAG_RANGE', 'expected_lag_s 的 min 不得大于 max');
+    }
+    const rangeMin = semantic.instrument_range_min;
+    const rangeMax = semantic.instrument_range_max;
+    if ((rangeMin != null || rangeMax != null)
+      && (!(Number.isFinite(rangeMin) && Number.isFinite(rangeMax)) || (rangeMin as number) >= (rangeMax as number))) {
+      throw new SemanticContractError('SEM_INSTRUMENT_RANGE', 'instrument_range_min/max 必须同时为有限数且下界小于上界');
+    }
+    const from = semantic.calibration_valid_from;
+    const until = semantic.calibration_valid_until;
+    if ((from != null || until != null)
+      && (!(from && until) || !Number.isFinite(Date.parse(from)) || !Number.isFinite(Date.parse(until)))) {
+      throw new SemanticContractError('SEM_CALIBRATION_DATE', '标定有效期必须同时提供可解析的 valid_from/valid_until');
+    }
+    if (from && until && Date.parse(from) > Date.parse(until)) {
+      throw new SemanticContractError('SEM_CALIBRATION_RANGE', '标定有效期起始时间不得晚于截止时间');
     }
   }
 

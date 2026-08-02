@@ -24,6 +24,7 @@ import {
 } from '../shared/contracts/artifact-version';
 import { contentSha256, hashRefFromHex } from '../shared/contracts/canonical-hash';
 import { WINDOW_FEATURE_SCHEMA_V1_HASH, WINDOW_FEATURE_SCHEMA_VERSION } from '../shared/ml/window-feature-schema';
+import { buildMechanismSchemaContent } from '../shared/contracts/mechanism-fragment';
 
 export class ArtifactVersionError extends Error {
   readonly code: string;
@@ -453,26 +454,29 @@ export class ArtifactVersionService {
   }
 
   /**
-   * 一步登记当前四个根锚（图谱 / 语义 / 单位 / 约束）并顶替旧版本。
+   * 一步登记当前根锚（图谱 / 语义 / 单位 / 约束 / 机理规范）并顶替旧版本。
    * 供 `run-manifest-service` 与后续 C1 快照复用，避免每个消费者各写一遍 SQL。
    */
   ensureCurrentAnchors(
     processCode: string,
     createdBy: string,
     database?: Database.Database,
-  ): { graph: string; semantics: string; units: string; constraints: string } {
+  ): { graph: string; semantics: string; units: string; constraints: string; mechanism: string } {
     const db = database ?? getDatabase();
     const pc = nonEmpty(processCode, 'processCode');
-    const register = (kind: ArtifactKind, scope: string, content: unknown): string => {
-      const uid = this.register({ kind, scopeKey: scope, content, createdBy }, db);
+    const register = (kind: ArtifactKind, scope: string, content: unknown, upstream: readonly string[] = []): string => {
+      const uid = this.register({ kind, scopeKey: scope, content, createdBy, upstream }, db);
       this.supersedeOlder(kind, scope, uid, db);
       return uid;
     };
+    const units = register('UNIT_SET', GLOBAL_SCOPE_KEY, computeUnitSetContent(db));
+    const mechanism = register('MECHANISM_SCHEMA', GLOBAL_SCOPE_KEY, buildMechanismSchemaContent(), [units]);
     return {
       graph: register('GRAPH_REVISION', pc, computeGraphRevisionContent(db, pc)),
       semantics: register('FIELD_SEMANTIC_SET', pc, computeFieldSemanticSetContent(db, pc)),
-      units: register('UNIT_SET', GLOBAL_SCOPE_KEY, computeUnitSetContent(db)),
+      units,
       constraints: register('CONSTRAINT_SET', pc, computeConstraintSetContent(db, pc)),
+      mechanism,
     };
   }
 }

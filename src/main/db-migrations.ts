@@ -2078,7 +2078,12 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       requireColumns(
         'economic_calculation_runs',
         ['id', 'batch_id', 'task_id', 'calculation_type', 'price_book_id', 'price_book_updated_at', 'price_snapshot_sha256', 'status', 'raw_cost', 'energy_cost', 'utility_cost', 'product_revenue', 'byproduct_revenue', 'contribution_margin', 'calculation_snapshot_json', 'created_at'],
-        ['source_evidence_sha256']
+        [
+          // v57 的证据列以及后续 I7 分层列都是合法的向前追加；旧库回退
+          // 到 v51/v43 后重迁时，v52 不能把这些已验证的后续列误报成同名漂移。
+          'source_evidence_sha256', 'economic_result_layer', 'economic_result_json',
+          'economic_result_sha256', 'source_run_id', 'confirmed_by', 'confirmed_at',
+        ]
       );
       requireColumns(
         'economic_calculation_lines',
@@ -2282,6 +2287,54 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
     label: 'V6.2 C1：权威生产证据快照 v2、不可变替代链与工件锚',
     statements: [],
     run: migrateV74ProductionEvidenceSnapshotV2,
+  },
+  {
+    version: 75,
+    label: 'V6.2 I3：测点安装/量程/标定状态与来源权威/替代顺序',
+    statements: [],
+    run: migrateV75MeasurementSemantics,
+  },
+  {
+    version: 76,
+    label: 'V6.2 I4：稳态/产品/工况必需字段与对齐策略',
+    statements: [],
+    run: migrateV76SteadyAlignment,
+  },
+  {
+    version: 77,
+    label: 'V6.2 C6：携证据决策收据与不可变替代链',
+    statements: [],
+    run: migrateV77DecisionProof,
+  },
+  {
+    version: 78,
+    label: 'V6.2 I6：事件—周期—设备健康证据闭环',
+    statements: [],
+    run: migrateV78EquipmentHealth,
+  },
+  {
+    version: 79,
+    label: 'V6.2 I7：经济分层、结构化动作包与反馈证据',
+    statements: [],
+    run: migrateV79RecommendationAction,
+  },
+  {
+    version: 80,
+    label: 'V6.2 H4：时态因果机理断言与追加式证据修订',
+    statements: [],
+    run: migrateV80CausalAssertionRevisions,
+  },
+  {
+    version: 81,
+    label: 'V6.2 H6：Champion/Challenger 资格决策账',
+    statements: [],
+    run: migrateV81ChampionDecisions,
+  },
+  {
+    version: 82,
+    label: 'V6.2 O2：统一候选信封与准入追加式明细账',
+    statements: [],
+    run: migrateV82CandidateAdmission,
   },
 ];
 
@@ -2660,11 +2713,22 @@ function verifyV59SourceProfiles(db: Database.Database): void {
     'idempotency_key', 'operation', 'request_sha256', 'actor_user_id', 'profile_id',
     'profile_version', 'result_revision', 'result_json', 'created_at',
   ]);
-  requireExactColumns(db, '[v59]', 'source_profile_mappings', [
+  const sourceMappingColumns = (db.prepare('PRAGMA table_info(source_profile_mappings)').all() as Array<{ name: string }>)
+    .map(row => row.name);
+  const expectedMappingColumns = [
     'mapping_id', 'profile_id', 'profile_version', 'mapping_revision', 'process_code',
     'raw_tag', 'raw_tag_normalized', 'field_code', 'scale_factor', 'offset_value',
     'source_unit', 'target_unit', 'legacy_mapping_id', 'created_at',
-  ]);
+  ];
+  // v75 在既有 v59 映射行上追加测量来源政策。v59 自己执行时仍要求旧结构，
+  // 迁移后终检则要求完整结构；这样老库能逐包前进，也不会把新列当成漂移。
+  const hasMeasurementPolicyColumns = sourceMappingColumns.includes('authority_rank')
+    && sourceMappingColumns.includes('substitution_order');
+  if (hasMeasurementPolicyColumns) expectedMappingColumns.push('authority_rank', 'substitution_order');
+  if (sourceMappingColumns.includes('authority_rank') !== sourceMappingColumns.includes('substitution_order')) {
+    throw new MigrationError('[v59] source_profile_mappings 权威/替代列未成对出现');
+  }
+  requireExactColumns(db, '[v59]', 'source_profile_mappings', expectedMappingColumns);
   requireForeignKeys(db, '[v59]', 'source_profile_mappings', [
     { parent: 'source_profile_mapping_revisions', from: 'profile_id' },
     { parent: 'source_profile_mapping_revisions', from: 'profile_version' },
@@ -5302,6 +5366,673 @@ export function migrateV74ForTest(db: Database.Database): void {
   migrateV74ProductionEvidenceSnapshotV2(db);
 }
 
+/**
+ * v75 · V6.2 I3 测点语义与计量状态。
+ *
+ * 继续沿用 G2 的 field_dictionary / field_semantic_revisions 作为测点静态事实，
+ * 沿用 V6.1 B6 的 source_profile_mappings 作为来源策略事实：authority_rank 越小
+ * 越权威，substitution_order=0 表示主来源，正数表示已批准替代。所有存量值均以
+ * UNKNOWN/空值或保守默认进入，迁移不猜安装位置、量程、标定有效期和来源优先级。
+ */
+function migrateV75MeasurementSemantics(db: Database.Database): void {
+  const tableExists = (table: string): boolean => !!db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"
+  ).get(table);
+  const columns = (table: string): Set<string> => new Set(
+    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(row => row.name)
+  );
+  const addColumn = (table: string, known: Set<string>, name: string, ddl: string): void => {
+    if (!known.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+    known.add(name);
+  };
+
+  if (!tableExists('field_dictionary')) throw new MigrationError('[v75] field_dictionary 缺失');
+  const fieldColumns = columns('field_dictionary');
+  addColumn('field_dictionary', fieldColumns, 'installation_position', 'installation_position TEXT');
+  addColumn('field_dictionary', fieldColumns, 'instrument_range_min', 'instrument_range_min REAL');
+  addColumn('field_dictionary', fieldColumns, 'instrument_range_max', 'instrument_range_max REAL');
+  addColumn('field_dictionary', fieldColumns, 'calibration_valid_from', 'calibration_valid_from TEXT');
+  addColumn('field_dictionary', fieldColumns, 'calibration_valid_until', 'calibration_valid_until TEXT');
+  addColumn('field_dictionary', fieldColumns, 'measurement_status', "measurement_status TEXT NOT NULL DEFAULT 'UNKNOWN'");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_field_dict_measurement_status ON field_dictionary(measurement_status)');
+
+  if (!tableExists('source_profile_mappings')) throw new MigrationError('[v75] source_profile_mappings 缺失');
+  const mappingColumns = columns('source_profile_mappings');
+  addColumn('source_profile_mappings', mappingColumns, 'authority_rank', 'authority_rank INTEGER NOT NULL DEFAULT 1000');
+  addColumn('source_profile_mappings', mappingColumns, 'substitution_order', 'substitution_order INTEGER NOT NULL DEFAULT 0');
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_source_mappings_measurement_priority
+    ON source_profile_mappings(process_code, field_code, substitution_order, authority_rank, mapping_revision DESC)`);
+
+  verifyV75MeasurementSemantics(db);
+}
+
+/**
+ * v76 · V6.2 I4。
+ *
+ * 稳态必需字段不能继续只靠全局 is_steady_required 表达：同一工艺的不同产品
+ * 和运行工况可能需要不同的判稳字段，同时多速率/标签时滞也必须冻结为配置事实。
+ * 不在迁移中猜任何现场值；空表表示尚未配置，服务端会显式降级或阻断。
+ */
+function migrateV76SteadyAlignment(db: Database.Database): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS steady_state_requirement_profiles (
+    profile_id              TEXT PRIMARY KEY,
+    process_code            TEXT NOT NULL,
+    product_field_code      TEXT NOT NULL DEFAULT '',
+    operating_condition_key TEXT NOT NULL DEFAULT 'DEFAULT',
+    required_fields_json    TEXT NOT NULL,
+    multi_rate_policy_json  TEXT NOT NULL DEFAULT '{}',
+    lag_policy_json         TEXT NOT NULL DEFAULT '{}',
+    feature_schema_hash     TEXT NOT NULL,
+    policy_sha256           TEXT NOT NULL,
+    enabled                 INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+    created_at              TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at              TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(process_code, product_field_code, operating_condition_key)
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_steady_requirement_process ON steady_state_requirement_profiles(process_code, enabled)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_steady_requirement_product ON steady_state_requirement_profiles(product_field_code, operating_condition_key, enabled)');
+  verifyV76SteadyAlignment(db);
+}
+
+function verifyV76SteadyAlignment(db: Database.Database): void {
+  const context = '[v76]';
+  const table = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='steady_state_requirement_profiles'").get();
+  if (!table) throw new MigrationError(`${context} steady_state_requirement_profiles 缺失`);
+  const columns = new Set((db.prepare('PRAGMA table_info(steady_state_requirement_profiles)').all() as Array<{ name: string }>).map(row => row.name));
+  for (const column of [
+    'profile_id', 'process_code', 'product_field_code', 'operating_condition_key',
+    'required_fields_json', 'multi_rate_policy_json', 'lag_policy_json',
+    'feature_schema_hash', 'policy_sha256', 'enabled', 'created_at', 'updated_at',
+  ]) {
+    if (!columns.has(column)) throw new MigrationError(`${context} steady_state_requirement_profiles 缺列 ${column}`);
+  }
+  requireIndex(db, context, 'steady_state_requirement_profiles', 'idx_steady_requirement_process');
+  requireIndex(db, context, 'steady_state_requirement_profiles', 'idx_steady_requirement_product');
+  const invalid = db.prepare(`SELECT COUNT(*) AS n FROM steady_state_requirement_profiles
+    WHERE trim(profile_id)='' OR trim(process_code)='' OR trim(required_fields_json)=''
+       OR length(policy_sha256) <> 64`).get() as { n: number };
+  if (invalid.n > 0) throw new MigrationError(`${context} 存在空 profile 或非法 policy_sha256`);
+}
+
+/** 供 I4 专项验证最小结构、自足迁移与反向重迁。 */
+export function migrateV76ForTest(db: Database.Database): void {
+  migrateV76SteadyAlignment(db);
+}
+
+/**
+ * v77 · V6.2 C6 携证据决策收据。
+ *
+ * 收据正文只引用既有 manifest/production evidence snapshot；历史正文和哈希
+ * 不可更新或删除，人工决策变化通过新行 + supersede 指针完成。
+ */
+function migrateV77DecisionProof(db: Database.Database): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS decision_proof_receipts (
+    receipt_id                TEXT PRIMARY KEY,
+    manifest_id               INTEGER NOT NULL,
+    evidence_snapshot_id     TEXT NOT NULL,
+    task_id                  INTEGER NOT NULL,
+    process_code             TEXT NOT NULL,
+    proof_status             TEXT NOT NULL CHECK(proof_status IN ('QUALIFIED','CONDITIONAL','EXPERIMENTAL','BLOCKED')),
+    human_decision_status    TEXT NOT NULL CHECK(human_decision_status IN ('PENDING','ACCEPTED','PARTIALLY_ACCEPTED','REJECTED','NOT_APPLICABLE')),
+    supersedes_receipt_id    TEXT,
+    superseded_by_receipt_id TEXT,
+    receipt_json             TEXT NOT NULL,
+    receipt_sha256           TEXT NOT NULL,
+    created_by_user_id       INTEGER,
+    created_by_name          TEXT NOT NULL,
+    created_at               TEXT NOT NULL,
+    FOREIGN KEY(manifest_id) REFERENCES decision_run_manifests(id),
+    FOREIGN KEY(evidence_snapshot_id) REFERENCES production_evidence_snapshots(id),
+    FOREIGN KEY(task_id) REFERENCES analysis_tasks(id),
+    FOREIGN KEY(supersedes_receipt_id) REFERENCES decision_proof_receipts(receipt_id)
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_decision_proof_manifest ON decision_proof_receipts(manifest_id, created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_decision_proof_task ON decision_proof_receipts(task_id, created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_decision_proof_snapshot ON decision_proof_receipts(evidence_snapshot_id)');
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_decision_proof_insert_contract
+    BEFORE INSERT ON decision_proof_receipts
+    WHEN trim(NEW.receipt_id)='' OR trim(NEW.evidence_snapshot_id)='' OR trim(NEW.process_code)=''
+      OR trim(NEW.receipt_json)='' OR trim(NEW.created_by_name)=''
+      OR length(NEW.receipt_sha256)<>64
+      OR (NEW.supersedes_receipt_id=NEW.receipt_id)
+      OR (NEW.supersedes_receipt_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM decision_proof_receipts predecessor
+        WHERE predecessor.receipt_id=NEW.supersedes_receipt_id
+          AND predecessor.manifest_id=NEW.manifest_id
+          AND predecessor.superseded_by_receipt_id IS NULL
+      ))
+    BEGIN SELECT RAISE(ABORT, 'C6_DECISION_RECEIPT_CONTRACT_REQUIRED'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_decision_proof_immutable_update
+    BEFORE UPDATE ON decision_proof_receipts
+    WHEN NEW.receipt_id<>OLD.receipt_id
+      OR NEW.manifest_id<>OLD.manifest_id
+      OR NEW.evidence_snapshot_id<>OLD.evidence_snapshot_id
+      OR NEW.task_id<>OLD.task_id
+      OR NEW.process_code<>OLD.process_code
+      OR NEW.proof_status<>OLD.proof_status
+      OR NEW.human_decision_status<>OLD.human_decision_status
+      OR NEW.supersedes_receipt_id IS NOT OLD.supersedes_receipt_id
+      OR NEW.receipt_json<>OLD.receipt_json
+      OR NEW.receipt_sha256<>OLD.receipt_sha256
+      OR NEW.created_by_user_id IS NOT OLD.created_by_user_id
+      OR NEW.created_by_name<>OLD.created_by_name
+      OR NEW.created_at<>OLD.created_at
+      OR OLD.superseded_by_receipt_id IS NOT NULL
+      OR NEW.superseded_by_receipt_id IS NULL
+      OR NOT EXISTS (
+        SELECT 1 FROM decision_proof_receipts successor
+        WHERE successor.receipt_id=NEW.superseded_by_receipt_id
+          AND successor.manifest_id=OLD.manifest_id
+          AND successor.supersedes_receipt_id=OLD.receipt_id
+      )
+    BEGIN SELECT RAISE(ABORT, 'C6_DECISION_RECEIPT_IMMUTABLE'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_decision_proof_immutable_delete
+    BEFORE DELETE ON decision_proof_receipts
+    BEGIN SELECT RAISE(ABORT, 'C6_DECISION_RECEIPT_IMMUTABLE'); END`);
+  verifyV77DecisionProof(db);
+}
+
+function verifyV77DecisionProof(db: Database.Database): void {
+  const context = '[v77]';
+  const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_proof_receipts'").get();
+  if (!table) throw new MigrationError(`${context} decision_proof_receipts 缺失`);
+  for (const index of ['idx_decision_proof_manifest', 'idx_decision_proof_task', 'idx_decision_proof_snapshot']) {
+    requireIndex(db, context, 'decision_proof_receipts', index);
+  }
+  for (const trigger of ['trg_decision_proof_insert_contract', 'trg_decision_proof_immutable_update', 'trg_decision_proof_immutable_delete']) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?").get(trigger)) {
+      throw new MigrationError(`${context} 缺少触发器 ${trigger}`);
+    }
+  }
+  const invalid = db.prepare(`SELECT COUNT(*) AS n FROM decision_proof_receipts
+    WHERE trim(receipt_id)='' OR trim(evidence_snapshot_id)='' OR trim(process_code)=''
+       OR length(receipt_sha256)<>64 OR trim(receipt_json)='' OR trim(created_by_name)=''`).get() as { n: number };
+  if (invalid.n > 0) throw new MigrationError(`${context} 存在不完整决策收据`);
+}
+
+/** 供 C6 专项验证 fresh / reverse / re-forward。 */
+export function migrateV77ForTest(db: Database.Database): void {
+  migrateV77DecisionProof(db);
+}
+
+/**
+ * v78 · V6.2 I6 事件—周期—设备健康证据闭环。
+ *
+ * 事件字段采用追加列保持旧事件可读；设备健康使用追加式证据表，
+ * 不把“运行天数”升级成伪健康结论。健康证据修正只能追加新行。
+ */
+function migrateV78EquipmentHealth(db: Database.Database): void {
+  // 最小 v1 fixture / 极早期存量库可能尚未承载 P0-A3/A4 的两张表；
+  // 先幂等补齐旧事实骨架，再追加 I6 字段，不能把“缺表”误报成迁移失败。
+  db.exec(`CREATE TABLE IF NOT EXISTS operation_cycles (
+    cycle_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    node_id TEXT NOT NULL,
+    cycle_type TEXT NOT NULL DEFAULT 'campaign',
+    cycle_no INTEGER,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    notes TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS process_events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER,
+    event_type TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'info',
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    affected_node_ids_json TEXT,
+    description TEXT,
+    source TEXT NOT NULL DEFAULT 'manual',
+    created_by TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    legacy_id INTEGER UNIQUE
+  )`);
+  const addColumn = (table: string, column: string, ddl: string): void => {
+    const columns = new Set(
+      (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(row => row.name)
+    );
+    if (!columns.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  };
+
+  addColumn('process_events', 'process_code', 'process_code TEXT');
+  addColumn('process_events', 'production_batch_id', 'production_batch_id TEXT');
+  addColumn('process_events', 'confirmation_status', "confirmation_status TEXT NOT NULL DEFAULT 'UNCONFIRMED'");
+  addColumn('process_events', 'trigger_variable', 'trigger_variable TEXT');
+  addColumn('process_events', 'human_action', 'human_action TEXT');
+  addColumn('process_events', 'recovery_action', 'recovery_action TEXT');
+  addColumn('process_events', 'root_cause_status', "root_cause_status TEXT NOT NULL DEFAULT 'UNKNOWN'");
+  addColumn('process_events', 'impact_scope_json', "impact_scope_json TEXT NOT NULL DEFAULT '{}' ");
+  addColumn('process_events', 'feedback_ids_json', "feedback_ids_json TEXT NOT NULL DEFAULT '[]'");
+
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_events_process_time
+    ON process_events(process_code, started_at)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_events_batch_time
+    ON process_events(production_batch_id, started_at)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_events_confirmation
+    ON process_events(confirmation_status, root_cause_status)`);
+
+  db.exec(`CREATE TABLE IF NOT EXISTS equipment_health_evidence (
+    evidence_id              TEXT PRIMARY KEY,
+    node_id                  TEXT NOT NULL,
+    cycle_id                 INTEGER,
+    process_code             TEXT,
+    observed_at              TEXT NOT NULL,
+    cumulative_throughput   REAL,
+    throughput_unit          TEXT,
+    severe_exposure_json     TEXT NOT NULL DEFAULT '{}',
+    startup_count            INTEGER NOT NULL DEFAULT 0,
+    switch_count             INTEGER NOT NULL DEFAULT 0,
+    regeneration_count       INTEGER NOT NULL DEFAULT 0,
+    maintenance_quality      TEXT NOT NULL DEFAULT 'UNKNOWN',
+    performance_decay_json   TEXT NOT NULL DEFAULT '{}',
+    uncertainty_json         TEXT NOT NULL DEFAULT '{}',
+    source                    TEXT NOT NULL,
+    source_record_id         TEXT,
+    created_by               TEXT,
+    evidence_sha256          TEXT NOT NULL,
+    created_at                TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (node_id) REFERENCES cp_graph_nodes(node_id),
+    FOREIGN KEY (cycle_id) REFERENCES operation_cycles(cycle_id)
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_health_evidence_node_time
+    ON equipment_health_evidence(node_id, observed_at, evidence_id)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_health_evidence_cycle_time
+    ON equipment_health_evidence(cycle_id, observed_at, evidence_id)`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_health_evidence_immutable_update
+    BEFORE UPDATE ON equipment_health_evidence
+    BEGIN SELECT RAISE(ABORT, 'I6_HEALTH_EVIDENCE_IMMUTABLE'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_health_evidence_immutable_delete
+    BEFORE DELETE ON equipment_health_evidence
+    BEGIN SELECT RAISE(ABORT, 'I6_HEALTH_EVIDENCE_IMMUTABLE'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_health_evidence_contract
+    BEFORE INSERT ON equipment_health_evidence
+    WHEN trim(NEW.evidence_id)='' OR trim(NEW.node_id)=''
+      OR trim(NEW.observed_at)='' OR trim(NEW.source)=''
+      OR length(NEW.evidence_sha256)<>64
+      OR NEW.startup_count < 0 OR NEW.switch_count < 0 OR NEW.regeneration_count < 0
+      OR NEW.maintenance_quality NOT IN ('UNKNOWN','ACCEPTED','DEGRADED','FAILED')
+    BEGIN SELECT RAISE(ABORT, 'I6_HEALTH_EVIDENCE_CONTRACT_REQUIRED'); END`);
+
+  verifyV78EquipmentHealth(db);
+}
+
+function verifyV78EquipmentHealth(db: Database.Database): void {
+  const context = '[v78]';
+  const eventColumns = new Set(
+    (db.prepare('PRAGMA table_info(process_events)').all() as Array<{ name: string }>).map(row => row.name)
+  );
+  for (const column of [
+    'process_code', 'production_batch_id', 'confirmation_status', 'trigger_variable',
+    'human_action', 'recovery_action', 'root_cause_status', 'impact_scope_json', 'feedback_ids_json',
+  ]) {
+    if (!eventColumns.has(column)) throw new MigrationError(`${context} process_events 缺列 ${column}`);
+  }
+  const healthColumns = new Set(
+    (db.prepare('PRAGMA table_info(equipment_health_evidence)').all() as Array<{ name: string }>).map(row => row.name)
+  );
+  for (const column of [
+    'evidence_id', 'node_id', 'cycle_id', 'process_code', 'observed_at', 'cumulative_throughput',
+    'throughput_unit', 'severe_exposure_json', 'startup_count', 'switch_count', 'regeneration_count',
+    'maintenance_quality', 'performance_decay_json', 'uncertainty_json', 'source', 'source_record_id',
+    'created_by', 'evidence_sha256', 'created_at',
+  ]) {
+    if (!healthColumns.has(column)) throw new MigrationError(`${context} equipment_health_evidence 缺列 ${column}`);
+  }
+  for (const index of ['idx_events_process_time', 'idx_events_batch_time', 'idx_events_confirmation',
+    'idx_health_evidence_node_time', 'idx_health_evidence_cycle_time']) {
+    const table = index.startsWith('idx_health_') ? 'equipment_health_evidence' : 'process_events';
+    requireIndex(db, context, table, index);
+  }
+  for (const trigger of ['trg_health_evidence_immutable_update', 'trg_health_evidence_immutable_delete', 'trg_health_evidence_contract']) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?").get(trigger)) {
+      throw new MigrationError(`${context} 缺少触发器 ${trigger}`);
+    }
+  }
+  const invalid = db.prepare(`SELECT COUNT(*) AS n FROM equipment_health_evidence
+    WHERE trim(evidence_id)='' OR trim(node_id)='' OR trim(observed_at)='' OR trim(source)=''
+       OR length(evidence_sha256)<>64 OR startup_count < 0 OR switch_count < 0 OR regeneration_count < 0
+       OR maintenance_quality NOT IN ('UNKNOWN','ACCEPTED','DEGRADED','FAILED')`).get() as { n: number };
+  if (invalid.n > 0) throw new MigrationError(`${context} 存在非法设备健康证据`);
+}
+
+/** 供 I6 专项验证 fresh / reverse / re-forward。 */
+export function migrateV78ForTest(db: Database.Database): void {
+  migrateV78EquipmentHealth(db);
+}
+
+/**
+ * v79 · V6.2 I7 经济分层、结构化动作包与反馈证据。
+ *
+ * I7 扩展既有建议、反馈和经济运行事实，不建立第二套建议/经济真相表。
+ * JSON 字段保留动作轨迹与批次/工况快照，哈希用于重放与训练准入反查。
+ */
+function migrateV79RecommendationAction(db: Database.Database): void {
+  const tableExists = (name: string): boolean =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  const addColumn = (table: string, column: string, ddl: string): void => {
+    if (!tableExists(table)) throw new MigrationError(`[v79] 前置表 ${table} 缺失`);
+    const columns = new Set(
+      (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(row => row.name),
+    );
+    if (!columns.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  };
+
+  addColumn('recommendations', 'action_package_json', 'action_package_json TEXT');
+  addColumn('recommendations', 'action_package_sha256', 'action_package_sha256 TEXT');
+
+  addColumn('execution_feedbacks', 'execution_trajectory_json', 'execution_trajectory_json TEXT');
+  addColumn('execution_feedbacks', 'executed_at', 'executed_at TEXT');
+  addColumn('execution_feedbacks', 'observation_started_at', 'observation_started_at TEXT');
+  addColumn('execution_feedbacks', 'observation_ended_at', 'observation_ended_at TEXT');
+  addColumn('execution_feedbacks', 'observation_window_json', 'observation_window_json TEXT');
+  addColumn('execution_feedbacks', 'production_batch_id', 'production_batch_id TEXT');
+  addColumn('execution_feedbacks', 'operating_snapshot_json', 'operating_snapshot_json TEXT');
+  addColumn('execution_feedbacks', 'actual_quality_json', 'actual_quality_json TEXT');
+  addColumn('execution_feedbacks', 'actual_energy_json', 'actual_energy_json TEXT');
+  addColumn('execution_feedbacks', 'actual_revenue', 'actual_revenue REAL');
+  addColumn('execution_feedbacks', 'abort_reason', 'abort_reason TEXT');
+  addColumn('execution_feedbacks', 'feedback_evidence_status', 'feedback_evidence_status TEXT');
+  addColumn('execution_feedbacks', 'feedback_evidence_sha256', 'feedback_evidence_sha256 TEXT');
+
+  addColumn('economic_calculation_runs', 'economic_result_layer', "economic_result_layer TEXT NOT NULL DEFAULT 'OPPORTUNITY_ESTIMATE'");
+  addColumn('economic_calculation_runs', 'economic_result_json', "economic_result_json TEXT NOT NULL DEFAULT '{}' ");
+  addColumn('economic_calculation_runs', 'economic_result_sha256', 'economic_result_sha256 TEXT');
+  addColumn('economic_calculation_runs', 'source_run_id', 'source_run_id TEXT');
+  addColumn('economic_calculation_runs', 'confirmed_by', 'confirmed_by TEXT');
+  addColumn('economic_calculation_runs', 'confirmed_at', 'confirmed_at TEXT');
+
+  // v52/v60 时代的 ACTUAL 运行没有 I7 分层列；按既有 calculation_type 回填，
+  // 不把历史 ACTUAL 误归到估计层。后续新写入由 service 显式绑定层级。
+  db.exec(`UPDATE economic_calculation_runs
+    SET economic_result_layer = CASE
+      WHEN calculation_type='ACTUAL' THEN 'PRODUCTION_ACTUAL'
+      ELSE 'OPPORTUNITY_ESTIMATE'
+    END
+    WHERE economic_result_layer='OPPORTUNITY_ESTIMATE'`);
+
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_recommendations_action_package
+    ON recommendations(action_package_sha256)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_feedback_evidence_status
+    ON execution_feedbacks(feedback_evidence_status, feedback_time)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_economic_result_layer
+    ON economic_calculation_runs(task_id, economic_result_layer, created_at)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_economic_source_run
+    ON economic_calculation_runs(source_run_id)`);
+
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_i7_economic_layer_insert_contract
+    BEFORE INSERT ON economic_calculation_runs
+    WHEN NEW.economic_result_layer NOT IN ('OPPORTUNITY_ESTIMATE','PRODUCTION_ACTUAL','FINANCE_CONFIRMED')
+      OR (NEW.economic_result_layer='FINANCE_CONFIRMED'
+        AND (trim(COALESCE(NEW.confirmed_by,''))=''
+          OR trim(COALESCE(NEW.confirmed_at,''))=''
+          OR length(COALESCE(NEW.economic_result_sha256,''))<>64))
+    BEGIN SELECT RAISE(ABORT, 'I7_ECONOMIC_RESULT_LAYER_REQUIRED'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_i7_economic_layer_legacy_actual
+    AFTER INSERT ON economic_calculation_runs
+    WHEN NEW.calculation_type='ACTUAL' AND NEW.economic_result_layer='OPPORTUNITY_ESTIMATE'
+    BEGIN
+      UPDATE economic_calculation_runs
+         SET economic_result_layer='PRODUCTION_ACTUAL'
+       WHERE id=NEW.id;
+    END`);
+
+  const invalid = db.prepare(`SELECT COUNT(*) AS n FROM economic_calculation_runs
+    WHERE economic_result_layer NOT IN ('OPPORTUNITY_ESTIMATE','PRODUCTION_ACTUAL','FINANCE_CONFIRMED')
+       OR trim(COALESCE(economic_result_json,''))=''`).get() as { n: number };
+  if (invalid.n > 0) throw new MigrationError('[v79] 存在非法经济分层或空经济结果正文');
+  for (const table of ['recommendations', 'execution_feedbacks', 'economic_calculation_runs']) {
+    if (!tableExists(table)) throw new MigrationError(`[v79] ${table} 未建立`);
+  }
+}
+
+/** 供 I7 专项验证 fresh / reverse / re-forward。 */
+export function migrateV79ForTest(db: Database.Database): void {
+  migrateV79RecommendationAction(db);
+}
+
+/**
+ * v80 · V6.2 H4 时态因果—机理断言与证据修订。
+ *
+ * 新表只追加 revision，不改写旧 causal_edges。旧边仍由消费者降级为
+ * CAUSAL_HYPOTHESIS；经过显式数据/代码 hash、lag、混杂、负对照和复核协议的
+ * 新断言才可能进入 CAUSAL_VALIDATED。
+ */
+function migrateV80CausalAssertionRevisions(db: Database.Database): void {
+  const context = '[v80]';
+  db.exec([
+    "CREATE TABLE IF NOT EXISTS causal_assertion_revisions (",
+    "  revision_id TEXT PRIMARY KEY,",
+    "  assertion_key TEXT NOT NULL,",
+    "  revision INTEGER NOT NULL CHECK(revision > 0),",
+    "  process_code TEXT NOT NULL,",
+    "  asset_scope_json TEXT NOT NULL CHECK(json_valid(asset_scope_json) AND json_type(asset_scope_json)='object'),",
+    "  parent_ref TEXT NOT NULL,",
+    "  child_ref TEXT NOT NULL,",
+    "  evidence_family TEXT NOT NULL CHECK(evidence_family IN ('MECHANISM','OPERATIONAL_EVENT','DAG_BBN','STATISTICAL_ASSOCIATION','MODEL_ATTRIBUTION','CAUSAL_HYPOTHESIS','CAUSAL_VALIDATED')),",
+    "  claim_level TEXT NOT NULL CHECK(claim_level IN ('OBSERVED','RELATED','INFERRED','VALIDATED')),",
+    "  lag_seconds REAL CHECK(lag_seconds IS NULL OR lag_seconds >= 0),",
+    "  condition_codes_json TEXT NOT NULL CHECK(json_valid(condition_codes_json) AND json_type(condition_codes_json)='array'),",
+    "  effect_json TEXT NOT NULL CHECK(json_valid(effect_json) AND json_type(effect_json)='object'),",
+    "  data_hash TEXT NOT NULL,",
+    "  code_hash TEXT NOT NULL,",
+    "  confounders_json TEXT NOT NULL CHECK(json_valid(confounders_json) AND json_type(confounders_json)='array'),",
+    "  negative_controls_json TEXT NOT NULL CHECK(json_valid(negative_controls_json) AND json_type(negative_controls_json)='array'),",
+    "  review_json TEXT NOT NULL CHECK(json_valid(review_json) AND json_type(review_json)='object'),",
+    "  supersedes_revision_id TEXT,",
+    "  status TEXT NOT NULL CHECK(status IN ('RECORDED','DEGRADED','VALIDATED')),",
+    "  degradation_code TEXT,",
+    "  assertion_json TEXT NOT NULL CHECK(json_valid(assertion_json) AND json_type(assertion_json)='object'),",
+    "  assertion_sha256 TEXT NOT NULL UNIQUE,",
+    "  created_by TEXT NOT NULL,",
+    "  created_at TEXT NOT NULL DEFAULT (datetime('now')),",
+    "  UNIQUE(assertion_key, revision),",
+    "  FOREIGN KEY(supersedes_revision_id) REFERENCES causal_assertion_revisions(revision_id)",
+    ");",
+    "CREATE INDEX IF NOT EXISTS idx_causal_assertion_latest ON causal_assertion_revisions(assertion_key, revision DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_causal_assertion_scope ON causal_assertion_revisions(process_code, parent_ref, child_ref, created_at DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_causal_assertion_family ON causal_assertion_revisions(evidence_family, claim_level, status);",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_causal_assertion_supersedes ON causal_assertion_revisions(supersedes_revision_id) WHERE supersedes_revision_id IS NOT NULL;",
+    "CREATE TRIGGER IF NOT EXISTS trg_causal_assertion_revision_immutable_update",
+    "BEFORE UPDATE ON causal_assertion_revisions BEGIN SELECT RAISE(ABORT, 'CAUSAL_ASSERTION_REVISION_IMMUTABLE'); END;",
+    "CREATE TRIGGER IF NOT EXISTS trg_causal_assertion_revision_immutable_delete",
+    "BEFORE DELETE ON causal_assertion_revisions BEGIN SELECT RAISE(ABORT, 'CAUSAL_ASSERTION_REVISION_IMMUTABLE'); END;",
+    "CREATE TRIGGER IF NOT EXISTS trg_causal_assertion_revision_chain",
+    "BEFORE INSERT ON causal_assertion_revisions",
+    "WHEN (NEW.revision = 1 AND NEW.supersedes_revision_id IS NOT NULL)",
+    "  OR (NEW.revision > 1 AND (NEW.supersedes_revision_id IS NULL OR NOT EXISTS (",
+    "    SELECT 1 FROM causal_assertion_revisions previous",
+    "    WHERE previous.revision_id=NEW.supersedes_revision_id",
+    "      AND previous.assertion_key=NEW.assertion_key",
+    "      AND previous.revision=NEW.revision-1",
+    "  )))",
+    "BEGIN SELECT RAISE(ABORT, 'CAUSAL_ASSERTION_REVISION_CHAIN_INVALID'); END;",
+  ].join('\n'));
+
+  const table = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='causal_assertion_revisions'").get() as { ok?: number } | undefined;
+  if (!table?.ok) throw new MigrationError(`${context} causal_assertion_revisions 未建立`);
+  const triggerNames = [
+    'trg_causal_assertion_revision_immutable_update',
+    'trg_causal_assertion_revision_immutable_delete',
+    'trg_causal_assertion_revision_chain',
+  ];
+  for (const trigger of triggerNames) {
+    const row = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='trigger' AND name=?").get(trigger) as { ok?: number } | undefined;
+    if (!row?.ok) throw new MigrationError(`${context} 缺少触发器 ${trigger}`);
+  }
+}
+
+/** 供 H4 专项验证 fresh / reverse / re-forward。 */
+export function migrateV80ForTest(db: Database.Database): void {
+  migrateV80CausalAssertionRevisions(db);
+}
+
+/**
+ * v81 · V6.2 H6 Champion/Challenger 资格决策账。
+ *
+ * `model_qualifications` 和 `model_validation_runs` 保持既有职责；本表只追加保存
+ * H6 的服务端判定、预注册门槛、同快照影子证据和拒绝原因。决策账不可更新/删除，
+ * 部署动作仍写入既有 `model_deployment_history`，避免建立第二套发布状态机。
+ */
+function migrateV81ChampionDecisions(db: Database.Database): void {
+  const context = '[v81]';
+  db.exec(`CREATE TABLE IF NOT EXISTS model_champion_decisions (
+    id TEXT PRIMARY KEY,
+    process_code TEXT NOT NULL,
+    candidate_model_registry_id INTEGER NOT NULL,
+    champion_model_registry_id INTEGER,
+    decision TEXT NOT NULL CHECK(decision IN ('PROMOTE_ELIGIBLE','HOLD','BLOCKED','ROLLBACK_REQUIRED')),
+    criteria_json TEXT NOT NULL CHECK(json_valid(criteria_json) AND json_type(criteria_json)='object'),
+    gate_results_json TEXT NOT NULL CHECK(json_valid(gate_results_json) AND json_type(gate_results_json)='object'),
+    evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json) AND json_type(evidence_json)='object'),
+    reason_codes_json TEXT NOT NULL CHECK(json_valid(reason_codes_json) AND json_type(reason_codes_json)='array'),
+    assessment_sha256 TEXT NOT NULL CHECK(length(assessment_sha256)=64),
+    evaluated_by_user_id INTEGER,
+    evaluated_by_name TEXT,
+    evaluated_at TEXT NOT NULL,
+    FOREIGN KEY(candidate_model_registry_id) REFERENCES ml_model_registry(id),
+    FOREIGN KEY(champion_model_registry_id) REFERENCES ml_model_registry(id)
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_model_champion_decisions_scope ON model_champion_decisions(process_code,evaluated_at,decision)');
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_model_champion_decisions_immutable_update
+    BEFORE UPDATE ON model_champion_decisions
+    BEGIN SELECT RAISE(ABORT, 'H6_CHAMPION_DECISION_IMMUTABLE'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_model_champion_decisions_immutable_delete
+    BEFORE DELETE ON model_champion_decisions
+    BEGIN SELECT RAISE(ABORT, 'H6_CHAMPION_DECISION_IMMUTABLE'); END`);
+  const table = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='model_champion_decisions'").get() as { ok?: number } | undefined;
+  if (!table?.ok) throw new MigrationError(`${context} model_champion_decisions 未建立`);
+  for (const trigger of ['trg_model_champion_decisions_immutable_update', 'trg_model_champion_decisions_immutable_delete']) {
+    const row = db.prepare('SELECT 1 AS ok FROM sqlite_master WHERE type=\'trigger\' AND name=?').get(trigger) as { ok?: number } | undefined;
+    if (!row?.ok) throw new MigrationError(`${context} 缺少触发器 ${trigger}`);
+  }
+}
+
+/** 供 H6 专项验证 fresh / replay。 */
+export function migrateV81ForTest(db: Database.Database): void {
+  migrateV81ChampionDecisions(db);
+}
+
+/**
+ * v82 · V6.2 O2 统一候选信封与准入追加式明细账。
+ *
+ * 每个候选保存完整信封、固定顺序检查、状态与稳定拒绝码；正文和哈希不可改删，
+ * 相同 manifest+candidate 的同一信封可幂等重放，换信封复用 candidate_id 必须失败。
+ */
+function migrateV82CandidateAdmission(db: Database.Database): void {
+  const context = '[v82]';
+  db.exec(`CREATE TABLE IF NOT EXISTS decision_candidate_admissions (
+    admission_id          TEXT PRIMARY KEY,
+    manifest_id           INTEGER NOT NULL,
+    candidate_id          TEXT NOT NULL,
+    process_code          TEXT NOT NULL,
+    snapshot_id           TEXT NOT NULL,
+    source                TEXT NOT NULL CHECK(source IN ('WHAT_IF','REVERSE','GPBO','DE_STRATEGY')),
+    envelope_sha256       TEXT NOT NULL,
+    constraint_set_sha256 TEXT NOT NULL,
+    status                TEXT NOT NULL CHECK(status IN ('ACCEPTED','CONDITIONAL','REJECTED')),
+    reason_codes_json     TEXT NOT NULL CHECK(json_valid(reason_codes_json) AND json_type(reason_codes_json)='array'),
+    checks_json           TEXT NOT NULL CHECK(json_valid(checks_json) AND json_type(checks_json)='array'),
+    envelope_json         TEXT NOT NULL CHECK(json_valid(envelope_json) AND json_type(envelope_json)='object'),
+    decision_json         TEXT NOT NULL CHECK(json_valid(decision_json) AND json_type(decision_json)='object'),
+    decision_sha256       TEXT NOT NULL,
+    created_by_user_id    INTEGER,
+    created_by_name       TEXT NOT NULL,
+    created_at            TEXT NOT NULL,
+    FOREIGN KEY(manifest_id) REFERENCES decision_run_manifests(id),
+    FOREIGN KEY(snapshot_id) REFERENCES production_evidence_snapshots(id),
+    UNIQUE(manifest_id, candidate_id, envelope_sha256)
+  )`);
+  const table = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='decision_candidate_admissions'").get() as { ok?: number } | undefined;
+  if (!table?.ok) throw new MigrationError(`${context} decision_candidate_admissions 未建立`);
+  // 先校验同名存量表，再建索引/触发器；否则畸形表会以“缺列”低层错误
+  // 中断，无法给出明确的 schema drift 诊断，也可能留下部分 DDL。
+  requireExactColumns(db, context, 'decision_candidate_admissions', [
+    'admission_id', 'manifest_id', 'candidate_id', 'process_code', 'snapshot_id', 'source',
+    'envelope_sha256', 'constraint_set_sha256', 'status', 'reason_codes_json', 'checks_json',
+    'envelope_json', 'decision_json', 'decision_sha256', 'created_by_user_id', 'created_by_name', 'created_at',
+  ]);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_candidate_admission_manifest ON decision_candidate_admissions(manifest_id, created_at, candidate_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_candidate_admission_snapshot ON decision_candidate_admissions(snapshot_id, process_code, status)');
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_candidate_admission_insert_contract
+    BEFORE INSERT ON decision_candidate_admissions
+    WHEN trim(NEW.admission_id)='' OR trim(NEW.candidate_id)='' OR trim(NEW.process_code)=''
+      OR trim(NEW.snapshot_id)='' OR length(NEW.envelope_sha256)<>64
+      OR length(NEW.constraint_set_sha256)<>64 OR length(NEW.decision_sha256)<>64
+      OR trim(NEW.envelope_json)='' OR trim(NEW.decision_json)='' OR trim(NEW.created_by_name)=''
+    BEGIN SELECT RAISE(ABORT, 'O2_CANDIDATE_ADMISSION_CONTRACT_REQUIRED'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_candidate_admission_immutable_update
+    BEFORE UPDATE ON decision_candidate_admissions
+    BEGIN SELECT RAISE(ABORT, 'O2_CANDIDATE_ADMISSION_IMMUTABLE'); END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_candidate_admission_immutable_delete
+    BEFORE DELETE ON decision_candidate_admissions
+    BEGIN SELECT RAISE(ABORT, 'O2_CANDIDATE_ADMISSION_IMMUTABLE'); END`);
+  requireForeignKeys(db, context, 'decision_candidate_admissions', [
+    { parent: 'decision_run_manifests', from: 'manifest_id' },
+    { parent: 'production_evidence_snapshots', from: 'snapshot_id' },
+  ]);
+  for (const index of ['idx_candidate_admission_manifest', 'idx_candidate_admission_snapshot']) {
+    if (!db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='index' AND name=?").get(index)) throw new MigrationError(`${context} 缺少索引 ${index}`);
+  }
+  for (const trigger of ['trg_candidate_admission_insert_contract', 'trg_candidate_admission_immutable_update', 'trg_candidate_admission_immutable_delete']) {
+    if (!db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='trigger' AND name=?").get(trigger)) throw new MigrationError(`${context} 缺少触发器 ${trigger}`);
+  }
+}
+
+/** 供 O2 专项验证 fresh / reverse / re-forward。 */
+export function migrateV82ForTest(db: Database.Database): void {
+  migrateV82CandidateAdmission(db);
+}
+
+export const V82_REVERSE_SQL = `
+  DROP TRIGGER IF EXISTS trg_candidate_admission_insert_contract;
+  DROP TRIGGER IF EXISTS trg_candidate_admission_immutable_update;
+  DROP TRIGGER IF EXISTS trg_candidate_admission_immutable_delete;
+  DROP INDEX IF EXISTS idx_candidate_admission_manifest;
+  DROP INDEX IF EXISTS idx_candidate_admission_snapshot;
+  DROP TABLE IF EXISTS decision_candidate_admissions;
+`;
+
+export const V81_REVERSE_SQL = `
+  DROP TRIGGER IF EXISTS trg_model_champion_decisions_immutable_update;
+  DROP TRIGGER IF EXISTS trg_model_champion_decisions_immutable_delete;
+  DROP INDEX IF EXISTS idx_model_champion_decisions_scope;
+  DROP TABLE IF EXISTS model_champion_decisions;
+`;
+
+function verifyV75MeasurementSemantics(db: Database.Database): void {
+  const context = '[v75]';
+  const fieldColumns = new Set(
+    (db.prepare('PRAGMA table_info(field_dictionary)').all() as Array<{ name: string }>).map(row => row.name)
+  );
+  for (const column of [
+    'installation_position', 'instrument_range_min', 'instrument_range_max',
+    'calibration_valid_from', 'calibration_valid_until', 'measurement_status',
+  ]) {
+    if (!fieldColumns.has(column)) throw new MigrationError(`${context} field_dictionary 缺列 ${column}`);
+  }
+  const mappingColumns = new Set(
+    (db.prepare('PRAGMA table_info(source_profile_mappings)').all() as Array<{ name: string }>).map(row => row.name)
+  );
+  for (const column of ['authority_rank', 'substitution_order']) {
+    if (!mappingColumns.has(column)) throw new MigrationError(`${context} source_profile_mappings 缺列 ${column}`);
+  }
+  requireIndex(db, context, 'field_dictionary', 'idx_field_dict_measurement_status');
+  requireIndex(db, context, 'source_profile_mappings', 'idx_source_mappings_measurement_priority');
+  const invalidStatus = db.prepare(`SELECT COUNT(*) AS n FROM field_dictionary
+    WHERE measurement_status NOT IN ('ACTIVE','MAINTENANCE','OUT_OF_SERVICE','UNKNOWN')`).get() as { n: number };
+  if (invalidStatus.n > 0) throw new MigrationError(`${context} measurement_status 取值越界`);
+  const invalidPolicy = db.prepare(`SELECT COUNT(*) AS n FROM source_profile_mappings
+    WHERE authority_rank < 0 OR substitution_order < 0`).get() as { n: number };
+  if (invalidPolicy.n > 0) throw new MigrationError(`${context} 来源权威/替代顺序不得为负数`);
+}
+
+/** 供 I3 专项直接验证最小结构、自足迁移与反向重迁。 */
+export function migrateV75ForTest(db: Database.Database): void {
+  migrateV75MeasurementSemantics(db);
+}
+
 /** 供 I2 专项验证最小结构、自足迁移与反向重迁。 */
 export function migrateV73ForTest(db: Database.Database): void {
   migrateV73ReconciliationV2(db);
@@ -5386,6 +6117,86 @@ const V73_RESTORE_GOVERNANCE_V72_SQL = `
     WHEN OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL
       OR NEW.revoke_reason IS NULL OR length(trim(NEW.revoke_reason))=0
     BEGIN SELECT RAISE(ABORT, 'GOV_REVOCATION_TERMINAL'); END;
+`;
+
+export const V75_REVERSE_SQL = `
+  DROP INDEX IF EXISTS idx_source_mappings_measurement_priority;
+  DROP INDEX IF EXISTS idx_field_dict_measurement_status;
+  ALTER TABLE source_profile_mappings DROP COLUMN substitution_order;
+  ALTER TABLE source_profile_mappings DROP COLUMN authority_rank;
+  ALTER TABLE field_dictionary DROP COLUMN measurement_status;
+  ALTER TABLE field_dictionary DROP COLUMN calibration_valid_until;
+  ALTER TABLE field_dictionary DROP COLUMN calibration_valid_from;
+  ALTER TABLE field_dictionary DROP COLUMN instrument_range_max;
+  ALTER TABLE field_dictionary DROP COLUMN instrument_range_min;
+  ALTER TABLE field_dictionary DROP COLUMN installation_position;
+`;
+
+export const V76_REVERSE_SQL = `
+  DROP INDEX IF EXISTS idx_steady_requirement_product;
+  DROP INDEX IF EXISTS idx_steady_requirement_process;
+  DROP TABLE IF EXISTS steady_state_requirement_profiles;
+`;
+
+export const V77_REVERSE_SQL = `
+  DROP TRIGGER IF EXISTS trg_decision_proof_insert_contract;
+  DROP TRIGGER IF EXISTS trg_decision_proof_immutable_update;
+  DROP TRIGGER IF EXISTS trg_decision_proof_immutable_delete;
+  DROP INDEX IF EXISTS idx_decision_proof_snapshot;
+  DROP INDEX IF EXISTS idx_decision_proof_task;
+  DROP INDEX IF EXISTS idx_decision_proof_manifest;
+  DROP TABLE IF EXISTS decision_proof_receipts;
+`;
+
+export const V78_REVERSE_SQL = `
+  DROP TRIGGER IF EXISTS trg_health_evidence_contract;
+  DROP TRIGGER IF EXISTS trg_health_evidence_immutable_update;
+  DROP TRIGGER IF EXISTS trg_health_evidence_immutable_delete;
+  DROP INDEX IF EXISTS idx_health_evidence_cycle_time;
+  DROP INDEX IF EXISTS idx_health_evidence_node_time;
+  DROP TABLE IF EXISTS equipment_health_evidence;
+  DROP INDEX IF EXISTS idx_events_confirmation;
+  DROP INDEX IF EXISTS idx_events_batch_time;
+  DROP INDEX IF EXISTS idx_events_process_time;
+  ALTER TABLE process_events DROP COLUMN feedback_ids_json;
+  ALTER TABLE process_events DROP COLUMN impact_scope_json;
+  ALTER TABLE process_events DROP COLUMN root_cause_status;
+  ALTER TABLE process_events DROP COLUMN recovery_action;
+  ALTER TABLE process_events DROP COLUMN human_action;
+  ALTER TABLE process_events DROP COLUMN trigger_variable;
+  ALTER TABLE process_events DROP COLUMN confirmation_status;
+  ALTER TABLE process_events DROP COLUMN production_batch_id;
+  ALTER TABLE process_events DROP COLUMN process_code;
+`;
+
+export const V79_REVERSE_SQL = `
+  DROP TRIGGER IF EXISTS trg_i7_economic_layer_legacy_actual;
+  DROP TRIGGER IF EXISTS trg_i7_economic_layer_insert_contract;
+  DROP INDEX IF EXISTS idx_economic_source_run;
+  DROP INDEX IF EXISTS idx_economic_result_layer;
+  DROP INDEX IF EXISTS idx_feedback_evidence_status;
+  DROP INDEX IF EXISTS idx_recommendations_action_package;
+  ALTER TABLE economic_calculation_runs DROP COLUMN confirmed_at;
+  ALTER TABLE economic_calculation_runs DROP COLUMN confirmed_by;
+  ALTER TABLE economic_calculation_runs DROP COLUMN source_run_id;
+  ALTER TABLE economic_calculation_runs DROP COLUMN economic_result_sha256;
+  ALTER TABLE economic_calculation_runs DROP COLUMN economic_result_json;
+  ALTER TABLE economic_calculation_runs DROP COLUMN economic_result_layer;
+  ALTER TABLE execution_feedbacks DROP COLUMN feedback_evidence_sha256;
+  ALTER TABLE execution_feedbacks DROP COLUMN feedback_evidence_status;
+  ALTER TABLE execution_feedbacks DROP COLUMN abort_reason;
+  ALTER TABLE execution_feedbacks DROP COLUMN actual_revenue;
+  ALTER TABLE execution_feedbacks DROP COLUMN actual_energy_json;
+  ALTER TABLE execution_feedbacks DROP COLUMN actual_quality_json;
+  ALTER TABLE execution_feedbacks DROP COLUMN operating_snapshot_json;
+  ALTER TABLE execution_feedbacks DROP COLUMN production_batch_id;
+  ALTER TABLE execution_feedbacks DROP COLUMN observation_window_json;
+  ALTER TABLE execution_feedbacks DROP COLUMN observation_ended_at;
+  ALTER TABLE execution_feedbacks DROP COLUMN observation_started_at;
+  ALTER TABLE execution_feedbacks DROP COLUMN executed_at;
+  ALTER TABLE execution_feedbacks DROP COLUMN execution_trajectory_json;
+  ALTER TABLE recommendations DROP COLUMN action_package_sha256;
+  ALTER TABLE recommendations DROP COLUMN action_package_json;
 `;
 
 export const V74_REVERSE_SQL = `
@@ -6120,6 +6931,7 @@ function _setMigrationSetting(db: Database.Database, key: string, value: string 
 const POST_MIGRATION_SENTINEL_TABLES = [
   'analysis_tasks', 'recommendations', 'field_classification', 'app_settings', 'audit_logs',
   'cp_graph_nodes', 'cp_graph_node_metrics', 'decision_snapshots',
+  'model_champion_decisions',
   // V6.0 Q4（v43 退役）：moc_requests / doe_campaigns / experiment_records 三张哨兵随退役删表一并摘除
   // （删了表却仍列为必备表会令 verifyPostMigration 硬停）。
   'workflow_action_logs', 'decision_run_manifests', // v23：工作流/复现底座
@@ -6186,6 +6998,9 @@ export function verifyPostMigration(database: Database.Database, appliedAny: boo
   verifyBatchEconomicResultSchema(database, '[DB Migration Verify]');
   verifyConfigChangeOwnershipSchema(database, '[DB Migration Verify]');
   verifyV59SourceProfiles(database);
+  verifyV75MeasurementSemantics(database);
+  verifyV76SteadyAlignment(database);
+  verifyV77DecisionProof(database);
 
   if (appliedAny) {
     const integrity = database.pragma('integrity_check', { simple: true }) as unknown as string;

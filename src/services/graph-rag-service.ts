@@ -11,11 +11,11 @@ const log = makeLogger('Svc/service');
  * 5. runValidationPreview() — 纯计算版验证（不写审计日志），供 UI 展示使用
  */
 
-import { graphRepository } from '../repositories/graph-repository';
 import type { GraphNode, GraphEdge } from '../repositories/graph-repository';
 import { auditRepository } from '../repositories/audit-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { getDatabase } from '../main/database';
+import { contextRetrievalService } from './context-retrieval-service';
 
 // ─── 类型定义 ─────────────────────────────────────────────────────────────────
 
@@ -294,8 +294,9 @@ export class GraphRagService {
       const tol = this.getDvrResidualTol();
       result.tol = tol;
 
-      const nodes = graphRepository.listAllNodes();
-      const edges = graphRepository.listAllEdges();
+      const scoped = contextRetrievalService.retrieve({ allowConfigurationPreview: true });
+      const nodes = scoped.nodes;
+      const edges = scoped.edges;
 
       // 周期设备类目集合（行业包可配置；NULL 的通用周期类型不限定类目，不计入）
       const cyclicClasses = new Set<string>();
@@ -398,9 +399,16 @@ export class GraphRagService {
    * @param taskId 关联任务 ID，用于审计日志写入
    */
   buildProcessGraphContext(taskId: number): string {
-    // 1. 加载全图
-    const nodes = graphRepository.listAllNodes();
-    const edges = graphRepository.listAllEdges();
+    // 1. 先解析任务工艺，再由 C3 检索器加载唯一作用域图；缺工艺不退化成全库图。
+    const task = getDatabase().prepare('SELECT process_code FROM analysis_tasks WHERE id=?').get(taskId) as { process_code?: string | null } | undefined;
+    const processCode = typeof task?.process_code === 'string' && task.process_code.trim() ? task.process_code.trim() : null;
+    if (!processCode) return '（任务缺少 process_code，已阻断无作用域图谱外发）';
+    const scoped = contextRetrievalService.retrieve({
+      processCode,
+      budget: { max_nodes: 5000, max_edges: 10000 },
+    });
+    const nodes = scoped.nodes;
+    const edges = scoped.edges;
 
     if (nodes.length === 0) {
       return '（工艺图谱为空，尚未在"工艺图谱"页面配置节点）';
@@ -465,7 +473,13 @@ export class GraphRagService {
     if (massViolations.length > 0) {
       anchorNodeId = massViolations[0].node_id;
       try {
-        const sub = graphRepository.getSubgraph(anchorNodeId, 2, 1);
+        const sub = contextRetrievalService.selectGraph(scoped, {
+          processCode,
+          anchorNodeId,
+          upDepth: 2,
+          downDepth: 1,
+          budget: { max_nodes: 5000, max_edges: 10000 },
+        });
         // 子图节点数合理时才使用（不要用只有 1 个节点的退化子图）
         if (sub.nodes.length > 1) {
           subgraphNodes = sub.nodes;
@@ -499,8 +513,10 @@ export class GraphRagService {
    * 供 IPC graph:validatePhysics 调用。
    */
   runValidationPreview(): PhysicsValidationResult {
-    const nodes = graphRepository.listAllNodes();
-    const edges = graphRepository.listAllEdges();
+    // 无任务上下文的 IPC 预览明确标注为全库组态预览；上下文/外发路径不允许走此分支。
+    const scoped = contextRetrievalService.retrieve({ allowConfigurationPreview: true });
+    const nodes = scoped.nodes;
+    const edges = scoped.edges;
     return {
       scope: 'CONFIGURATION_ADVISORY',
       formal_balance_status: 'NOT_CHECKED',
@@ -517,7 +533,11 @@ export class GraphRagService {
    * 供未来 GraphRAG 精确检索（Phase 5.5+）使用。
    */
   extractSubgraph(anchorNodeId: string, upDepth = 2, downDepth = 1): string {
-    const sub = graphRepository.getSubgraph(anchorNodeId, upDepth, downDepth);
+    const sub = contextRetrievalService.retrieveForAnchor(anchorNodeId, {
+      upDepth,
+      downDepth,
+      budget: { max_nodes: 5000, max_edges: 10000 },
+    });
     return this.serializeToYaml(sub.nodes, sub.edges, anchorNodeId);
   }
 }

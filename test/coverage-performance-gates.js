@@ -42,7 +42,7 @@ assert(evaluatePerformance({
 }, thresholds).length >= 3);
 
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-assert.strictEqual(pkg.scripts['test:quality-gates'], 'node test/coverage-performance-gates.js');
+assert.strictEqual(pkg.scripts['test:quality-gates'], 'node test/coverage-performance-gates.js && npm run test:v62-closeout');
 assert.strictEqual(pkg.scripts['coverage:gate'], 'node scripts/coverage-gate.js');
 assert.strictEqual(pkg.scripts['performance:gate'], 'node scripts/performance-gate.js');
 assert(pkg.scripts['verify:body'].includes('npm run test:remediation-auth-a11y'));

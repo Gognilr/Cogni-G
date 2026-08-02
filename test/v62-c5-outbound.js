@@ -1,0 +1,162 @@
+'use strict';
+
+/* V6.2 C5：最终外发体与结构化响应证据门专项测试。 */
+const assert = require('assert');
+const crypto = require('crypto');
+process.on('uncaughtException', error => {
+  console.error(error);
+  process.exit(1);
+});
+const {
+  buildC5OutboundContext,
+  validateC5FinalOutboundBody,
+  validateC5StructuredResponse,
+  countC5CanonicalGraphBlocks,
+} = require('../dist/services/outbound/c5-outbound-gate');
+
+const MAX_BYTES = 8 * 1024 * 1024;
+const derivedHash = crypto.createHash('sha256').update('c5-derived-context', 'utf8').digest('hex');
+const registeredHash = crypto.createHash('sha256').update('registered-temporal-summary', 'utf8').digest('hex');
+
+const payload = {
+  task_summary: { task_code: 'TASK-C5', target_summary: 'stability', constraint_summary: 'within safe range' },
+  layer2_raw_material: [
+    { field_code: 'RM_A', field_name: 'feed', actual_value: 12.4, is_external_send: true },
+    { field_code: 'SECRET_FIELD', field_name: 'private', actual_value: 99, is_external_send: false },
+  ],
+  layer3_process_dynamic: [{
+    plant_code: 'PLANT-001',
+    area_name: 'area-1',
+    node_id: 'NODE-001',
+    display_name: 'Reactor R-101',
+    metrics: [{ field_code: 'FLOW_A', field_name: 'flow', actual_value: 18.1, is_external_send: true }],
+  }],
+  temporal_summary: { fields: [{ field_code: 'FLOW_A', mean: 18, slope: 0.2 }] },
+  historian_points: [{ field_code: 'FLOW_A', sampled_at: '2026-08-01T00:00:00Z', value: 18 }],
+  provenance: { source_system: 'historian', file_path: 'C:\\private\\raw.csv' },
+  low_priority_summary: 'this key is retained only to prove deterministic unknown-key handling',
+};
+
+const input = {
+  payload,
+  is_cloud: true,
+  token_budget: 100000,
+  max_request_bytes: MAX_BYTES,
+  cost_per_kilo_token: 0.002,
+  max_cost: 100,
+  field_classifications: { SECRET_FIELD: 'C', RM_A: 'B', FLOW_A: 'B' },
+  evidence_references: [{
+    ref_id: 'temporal:flow-a',
+    ref_type: 'TEMPORAL_SUMMARY',
+    sha256: registeredHash,
+    status: 'REGISTERED',
+  }],
+  derived_context_ref: { ref_id: 'context:c5-test', sha256: derivedHash },
+  expected_graph_block_count: 0,
+};
+
+const context = buildC5OutboundContext(input);
+assert.strictEqual(context.contract, 'outbound_context.v6.2');
+assert.strictEqual(context.schema_version, 'v6.2-c5.1');
+assert.strictEqual(context.report.allowed, true);
+assert.strictEqual(context.report.cost_status, 'CONFIGURED');
+assert.match(context.report.payload_sha256, /^[0-9a-f]{64}$/);
+assert(context.payload.layer2_raw_material.some(item => item.field_code === 'RM_A'));
+assert(context.payload.layer3_process_dynamic, 'authorized process context must remain');
+const payloadJson = JSON.stringify(context.payload);
+for (const forbidden of ['SECRET_FIELD', 'historian_points', 'sampled_at', 'source_system', 'file_path', 'node_id', 'display_name', 'PLANT-001']) {
+  assert(!payloadJson.includes(forbidden), `cloud payload leaked ${forbidden}`);
+}
+assert(payloadJson.includes('FLOW_A'), 'authorized field code must remain available');
+const secretInventory = context.field_inventory.find(item => item.field_code === 'SECRET_FIELD');
+assert(secretInventory && secretInventory.included === false && secretInventory.classification === 'C');
+for (const reason of ['C5_CLASS_C_BLOCKED', 'C5_RAW_HISTORIAN_SERIES_BLOCKED', 'C5_PROVENANCE_IDENTIFIER_BLOCKED', 'C5_STRUCTURAL_IDENTIFIER_BLOCKED']) {
+  assert(context.report.drops.some(drop => drop.reason_code === reason), `missing drop reason ${reason}`);
+}
+assert(context.evidence_references.some(ref => ref.ref_id === 'context:c5-test'));
+assert(context.payload.evidence_registry && context.payload.response_schema === 'v6.2-c5-response.v1');
+assert(context.response_instruction.includes('evidence_fields'));
+
+const reordered = buildC5OutboundContext({
+  ...input,
+  payload: { ...payload, layer3_process_dynamic: [...payload.layer3_process_dynamic].reverse() },
+});
+assert.strictEqual(reordered.canonical_hash, context.canonical_hash, 'canonical context hash must be deterministic');
+
+const trimmed = buildC5OutboundContext({
+  payload: {
+    task_summary: { task_code: 'T-TRIM', summary: 'keep this protected field' },
+    negative_experience_summary: Array.from({ length: 240 }, (_, i) => `drop-${i}`),
+  },
+  is_cloud: true,
+  token_budget: 80,
+  max_request_bytes: MAX_BYTES,
+  cost_per_kilo_token: 0.002,
+  max_cost: 100,
+  derived_context_ref: { ref_id: 'context:trim', sha256: derivedHash },
+});
+assert.strictEqual(trimmed.report.allowed, true, `trimmed context was blocked: ${trimmed.report.blocked_reasons.join(',')}`);
+assert(trimmed.payload.task_summary, 'protected task summary must survive budget trimming');
+assert(trimmed.report.drops.some(drop => drop.reason_code === 'C5_BUDGET_LOW_PRIORITY_DROP'));
+
+const missingPrice = buildC5OutboundContext({ ...input, cost_per_kilo_token: undefined });
+assert(missingPrice.report.blocked_reasons.includes('C5_COST_PRICE_NOT_CONFIGURED'));
+assert.strictEqual(missingPrice.report.allowed, false);
+const localContext = buildC5OutboundContext({ ...input, is_cloud: false, cost_per_kilo_token: undefined });
+assert.strictEqual(localContext.report.allowed, true);
+assert.strictEqual(localContext.report.cost_status, 'NOT_APPLICABLE');
+
+const graphMarker = '[Section 2: Spatial Topology Network]';
+const graphBody = JSON.stringify({ messages: [{ role: 'user', content: graphMarker }] });
+assert.strictEqual(countC5CanonicalGraphBlocks(graphBody), 1);
+const finalBody = validateC5FinalOutboundBody({
+  body: graphBody,
+  messages: [{ role: 'user', content: graphMarker }],
+  is_cloud: true,
+  token_budget: 10000,
+  max_request_bytes: MAX_BYTES,
+  session_used_tokens: 0,
+  reserved_output_tokens: 100,
+  cost_per_kilo_token: 0.002,
+  max_cost: 100,
+  expected_graph_block_count: 1,
+});
+assert.strictEqual(finalBody.allowed, true, finalBody.report.blocked_reasons.join(','));
+const duplicateGraph = validateC5FinalOutboundBody({
+  body: JSON.stringify({ messages: [{ role: 'user', content: `${graphMarker}\n${graphMarker}` }] }),
+  messages: [{ role: 'user', content: `${graphMarker}\n${graphMarker}` }],
+  is_cloud: true,
+  token_budget: 10000,
+  max_request_bytes: MAX_BYTES,
+  cost_per_kilo_token: 0.002,
+  max_cost: 100,
+  expected_graph_block_count: 1,
+});
+assert(duplicateGraph.report.blocked_reasons.includes('C5_CANONICAL_GRAPH_BLOCK_COUNT_MISMATCH'));
+const unpricedFinal = validateC5FinalOutboundBody({
+  body: '{}', messages: [{ role: 'user', content: 'x' }], is_cloud: true,
+  token_budget: 10000, max_request_bytes: MAX_BYTES, expected_graph_block_count: 0,
+});
+assert(unpricedFinal.report.blocked_reasons.includes('C5_COST_PRICE_NOT_CONFIGURED'));
+
+const validResponse = validateC5StructuredResponse({
+  schema_version: 'v2',
+  recommendations: [{ suggestion_five_part: { evidence_fields: [{ field_code: 'FLOW_A' }] } }],
+  evidence_refs: [{ ref_id: context.evidence_references.find(ref => ref.ref_type === 'DERIVED_CONTEXT').ref_id }],
+}, context.allowed_evidence_field_codes, context.evidence_references);
+assert.strictEqual(validResponse.valid, true, validResponse.errors.join(','));
+const missingResponse = validateC5StructuredResponse({
+  schema_version: 'v2', recommendations: [{ suggestion_five_part: { evidence_fields: [] } }],
+}, context.allowed_evidence_field_codes, context.evidence_references);
+assert.strictEqual(missingResponse.valid, true);
+assert(missingResponse.missing_evidence_count > 0);
+const fabricatedResponse = validateC5StructuredResponse({
+  schema_version: 'v2', recommendations: [{ suggestion_five_part: { evidence_fields: [{ field_code: 'MODEL_INVENTED_FIELD' }] } }],
+  evidence_refs: [{ ref_id: 'model-invented-ref' }],
+}, context.allowed_evidence_field_codes, context.evidence_references);
+assert.strictEqual(fabricatedResponse.valid, false);
+assert(fabricatedResponse.invalid_evidence_refs.includes('MODEL_INVENTED_FIELD'));
+assert(fabricatedResponse.invalid_evidence_refs.includes('model-invented-ref'));
+
+console.log('V6.2 C5 outbound gate passed: whitelist/desensitization, raw historian blocking, budget/cost gates, single graph block, deterministic hash, and response evidence validation');
+process.exit(0);

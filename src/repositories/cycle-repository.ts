@@ -14,6 +14,8 @@
  */
 import { getDatabase } from '../main/database';
 import { isValidCycleType, getRunLengthDays } from '../services/equipment-health';
+import { equipmentHealthService } from '../services/equipment-health-service';
+import type { EquipmentHealthAssessment } from '../shared/contracts/equipment-health';
 import { plantCalendarService } from '../services/plant-calendar-service';
 
 export interface OperationCycle {
@@ -98,10 +100,12 @@ class CycleRepository {
     cycle_no?: number | null;
     started_at?: string;
     node_id?: string;
+    health?: EquipmentHealthAssessment;
   } {
     const out: {
       cycle_phase_hours?: number; run_length_days?: number;
       cycle_type?: string; cycle_no?: number | null; started_at?: string; node_id?: string;
+      health?: EquipmentHealthAssessment;
     } = {};
     if (typeof cyclePhaseHours === 'number' && Number.isFinite(cyclePhaseHours)) {
       out.cycle_phase_hours = cyclePhaseHours;
@@ -113,6 +117,14 @@ class CycleRepository {
     out.cycle_no = cycle.cycle_no;
     out.started_at = cycle.started_at;
     out.node_id = cycle.node_id;
+    const nodeProcess = getDatabase()
+      .prepare('SELECT process_code FROM cp_graph_nodes WHERE node_id = ?')
+      .get(cycle.node_id) as { process_code: string | null } | undefined;
+    out.health = equipmentHealthService.assess(cycle.node_id, {
+      cycleId: cycle.cycle_id,
+      processCode: nodeProcess?.process_code ?? null,
+      asOf: cycle.ended_at ?? undefined,
+    });
     // run_length_days = 周期节点 health_baseline_at → 本周期 started_at（历史事实，可复现）
     const node = getDatabase()
       .prepare('SELECT health_baseline_at FROM cp_graph_nodes WHERE node_id = ?')

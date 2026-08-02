@@ -1,0 +1,741 @@
+import type Database from 'better-sqlite3';
+import { getDatabase } from '../main/database';
+import {
+  collectFields,
+  evaluateExprAst,
+  validateExprAst,
+  type ExprNode,
+} from './expression-ast';
+import {
+  CONSTRAINT_COMPILER_VERSION,
+  CONSTRAINT_KINDS,
+  CONSTRAINT_OPERATIONS,
+  CONSTRAINT_SET_CONTRACT,
+  type CompiledConstraint,
+  type ConstraintKind,
+  type ConstraintOperation,
+  type ConstraintSet,
+  type ConstraintSetAdapters,
+  type ConstraintSource,
+  withConstraintSetHash,
+} from '../shared/contracts/constraint-set';
+
+type DB = Database.Database;
+type JsonScalar = string | number | boolean | null;
+
+export interface ConstraintFieldInput {
+  field_code: string;
+  field_name?: string | null;
+  process_code?: string | null;
+  field_category?: string | null;
+  data_type?: string | null;
+  unit?: string | null;
+  standard_field_type?: string | null;
+  dimension?: string | null;
+  safe_range_min?: number | null;
+  safe_range_max?: number | null;
+  constraint_type?: string | null;
+  variable_role?: string | null;
+  decision_role?: string | null;
+  is_manipulable?: number | boolean | null;
+  max_step_change?: number | null;
+  monotonic_json?: string | null;
+}
+
+export interface ConstraintLimitInput {
+  param_code: string;
+  param_name?: string | null;
+  min_value: number;
+  max_value: number;
+  unit?: string | null;
+  enabled?: number | boolean | null;
+}
+
+export interface ConstraintRuleInput {
+  id?: number | string | null;
+  rule_code?: string | null;
+  rule_name?: string | null;
+  rule_type?: string | null;
+  target_scope_type?: string | null;
+  target_scope_code?: string | null;
+  trigger_expression?: string | null;
+  lower_bound?: number | null;
+  upper_bound?: number | null;
+  priority_level?: number | null;
+  hit_action?: string | null;
+  rule_description?: string | null;
+  enabled?: number | boolean | null;
+  process_code?: string | null;
+}
+
+export interface ConstraintExpressionRuleInput {
+  id?: number | string | null;
+  name?: string | null;
+  process_code?: string | null;
+  expr_json: string | unknown;
+  severity?: string | null;
+  enabled?: number | boolean | null;
+}
+
+export interface ConstraintMechanismInput {
+  id?: number | string | null;
+  name?: string | null;
+  process_code?: string | null;
+  expr_json: string | unknown;
+  binding_json?: string | unknown | null;
+  severity?: string | null;
+  enabled?: number | boolean | null;
+  range_lo?: number | null;
+  range_hi?: number | null;
+}
+
+export interface ConstraintGraphNodeInput {
+  node_id: string;
+  process_code?: string | null;
+  linked_field_code?: string | null;
+  physical_constraints_json?: string | unknown | null;
+  equipment_class?: string | null;
+}
+
+export interface ConstraintBalanceInput {
+  id?: string | number | null;
+  process_code?: string | null;
+  balance_kind?: string | null;
+  status?: string | null;
+  contract_version?: number | string | null;
+  definition_v2_json?: string | unknown | null;
+  definition_sha256?: string | null;
+  approved_by_user_id?: number | null;
+  valid_until?: string | null;
+}
+
+export interface ConstraintCycleInput {
+  cycle_id: number;
+  cycle_type?: string | null;
+  phase?: string | null;
+  runtime_mode?: string | null;
+  started_at?: string | null;
+  ended_at?: string | null;
+}
+
+export interface ConstraintCompilerInput {
+  process_code: string;
+  operation?: ConstraintOperation;
+  task_id?: number | null;
+  snapshot_ref?: string | null;
+  fields?: ConstraintFieldInput[];
+  industrial_limits?: ConstraintLimitInput[];
+  constraint_rules?: ConstraintRuleInput[];
+  expression_rules?: ConstraintExpressionRuleInput[];
+  mechanism_correlations?: ConstraintMechanismInput[];
+  graph_nodes?: ConstraintGraphNodeInput[];
+  reconciliation_models?: ConstraintBalanceInput[];
+  cycle?: ConstraintCycleInput | null;
+  current_values?: Record<string, number>;
+  required_fields?: string[];
+  require_balance?: boolean;
+  require_cycle_mode?: boolean;
+  ood_evidence?: { ready: boolean; reason?: string | null } | null;
+}
+
+export interface CandidateEvaluation {
+  passed: boolean;
+  reasons: string[];
+  checked_constraint_ids: string[];
+  constraint_set_sha256: string;
+}
+
+export class ConstraintCompilerError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'ConstraintCompilerError';
+    this.code = code;
+  }
+}
+
+const OPTIMIZER_OPERATIONS = new Set<ConstraintOperation>(['WHAT_IF', 'REVERSE', 'GPBO', 'STRATEGY_POINT']);
+const HARD_SEVERITIES = new Set(['hard', 'HARD', 'critical', 'CRITICAL']);
+
+function finite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function asBool(value: unknown): boolean {
+  return value === true || value === 1 || value === '1';
+}
+
+function asText(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  return text || null;
+}
+
+function parseJson(value: unknown): unknown | null {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value); } catch { return null; }
+}
+
+function isHard(value: unknown, fallback = true): boolean {
+  const normalized = asText(value);
+  return normalized ? HARD_SEVERITIES.has(normalized) : fallback;
+}
+
+function source(type: string, id: string | number | null | undefined, revision: unknown = null): ConstraintSource {
+  return {
+    source_type: type,
+    source_id: id === null || id === undefined || String(id).trim() === '' ? `${type}:unknown` : String(id),
+    source_revision: asText(revision),
+  };
+}
+
+function scope(processCode: string, fieldCodes: string[] = [], nodeId: string | null = null, cycleId: number | null = null) {
+  return {
+    process_code: processCode,
+    field_codes: [...new Set(fieldCodes)].sort(),
+    node_id: nodeId,
+    cycle_id: cycleId,
+  };
+}
+
+function scalarMetadata(values: Record<string, unknown>): Record<string, JsonScalar> {
+  const out: Record<string, JsonScalar> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean' || finite(value)) out[key] = value as JsonScalar;
+  }
+  return out;
+}
+
+function constraintId(kind: ConstraintKind, sourceValue: ConstraintSource, fields: string[], suffix = ''): string {
+  const key = `${kind}|${sourceValue.source_type}|${sourceValue.source_id}|${fields.slice().sort().join(',')}|${suffix}`;
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0;
+  return `o1:${kind.toLowerCase()}:${Math.abs(hash).toString(36)}`;
+}
+
+function makeConstraint(args: {
+  kind: ConstraintKind;
+  hard?: boolean;
+  status?: 'READY' | 'BLOCKED';
+  processCode: string;
+  fields?: string[];
+  nodeId?: string | null;
+  cycleId?: number | null;
+  source: ConstraintSource;
+  operator: CompiledConstraint['operator'];
+  lower?: number | null;
+  upper?: number | null;
+  unit?: string | null;
+  dimension?: string | null;
+  expression?: unknown | null;
+  metadata?: Record<string, unknown>;
+  reason?: string | null;
+  suffix?: string;
+}): CompiledConstraint {
+  const fields = [...new Set(args.fields ?? [])].filter(Boolean).sort();
+  return {
+    constraint_id: constraintId(args.kind, args.source, fields, args.suffix),
+    kind: args.kind,
+    hard: args.hard !== false,
+    status: args.status ?? 'READY',
+    scope: scope(args.processCode, fields, args.nodeId ?? null, args.cycleId ?? null),
+    source: args.source,
+    operator: args.operator,
+    lower: args.lower ?? null,
+    upper: args.upper ?? null,
+    unit: args.unit ?? null,
+    dimension: args.dimension ?? null,
+    expression: args.expression ?? null,
+    metadata: scalarMetadata(args.metadata ?? {}),
+    reason: args.reason ?? null,
+  };
+}
+
+function sortConstraints(items: CompiledConstraint[]): CompiledConstraint[] {
+  return items.slice().sort((a, b) =>
+    `${a.kind}|${a.constraint_id}`.localeCompare(`${b.kind}|${b.constraint_id}`));
+}
+
+function parseMonotonic(value: unknown): Record<string, 1 | -1> | null {
+  const parsed = parseJson(value);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const out: Record<string, 1 | -1> = {};
+  for (const [key, direction] of Object.entries(parsed as Record<string, unknown>)) {
+    if ((direction === 1 || direction === -1) && key.trim()) out[key] = direction;
+    else return null;
+  }
+  return out;
+}
+
+function parseExpression(value: unknown): { ast: ExprNode | null; fields: string[]; error: string | null } {
+  const ast = parseJson(value);
+  if (!ast) return { ast: null, fields: [], error: 'EXPRESSION_JSON_INVALID' };
+  const checked = validateExprAst(ast);
+  if (!checked.ok) return { ast: null, fields: [], error: 'EXPRESSION_AST_INVALID' };
+  const typed = ast as ExprNode;
+  return { ast: typed, fields: collectFields(typed).sort(), error: null };
+}
+
+function emptyAdapters(): ConstraintSetAdapters {
+  return {
+    what_if: { bounds: {}, limits: [] },
+    reverse_inference: { feature_bounds: {}, mv_whitelist: [] },
+    gpbo: { bounds: {}, max_step_change: {}, mechanism_constraints: [] },
+    strategy_point: { mv_whitelist: [], bounds: {}, physical_constraints: [] },
+  };
+}
+
+function activeScope(processCode: string, rowProcess: unknown): boolean {
+  const value = asText(rowProcess);
+  return value === null || value === processCode;
+}
+
+function tableExists(db: DB, table: string): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table));
+}
+
+function columnExists(db: DB, table: string, column: string): boolean {
+  return Boolean(db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column));
+}
+
+function readTaskContext(db: DB, taskId: number | null | undefined, processCode: string): Partial<ConstraintCompilerInput> {
+  if (!taskId || !tableExists(db, 'analysis_tasks')) return {};
+  const task = db.prepare('SELECT * FROM analysis_tasks WHERE id=?').get(taskId) as Record<string, unknown> | undefined;
+  if (!task) throw new ConstraintCompilerError('TASK_NOT_FOUND', `任务 ${taskId} 不存在`);
+  const out: Partial<ConstraintCompilerInput> = {};
+  const cycleId = finite(task.cycle_id) ? task.cycle_id : null;
+  if (cycleId !== null && tableExists(db, 'operation_cycles')) {
+    const cycle = db.prepare('SELECT * FROM operation_cycles WHERE cycle_id=?').get(cycleId) as Record<string, unknown> | undefined;
+    if (cycle) {
+      out.cycle = {
+        cycle_id: cycleId,
+        cycle_type: asText(cycle.cycle_type),
+        phase: asText(task.cycle_phase_hours) ?? null,
+        runtime_mode: asText(task.runtime_mode) ?? asText(cycle.runtime_mode),
+        started_at: asText(cycle.started_at),
+        ended_at: asText(cycle.ended_at),
+      };
+    }
+  }
+  if (tableExists(db, 'task_process_metric_values')) {
+    const rows = db.prepare(
+      'SELECT field_code, actual_value FROM task_process_metric_values WHERE task_id = ? AND actual_value IS NOT NULL'
+    ).all(taskId) as Array<{ field_code: string; actual_value: number }>;
+    out.current_values = Object.fromEntries(rows.filter(row => finite(row.actual_value)).map(row => [row.field_code, row.actual_value]));
+  }
+  if (asText(task.process_code) && asText(task.process_code) !== processCode) {
+    throw new ConstraintCompilerError('PROCESS_SCOPE_MISMATCH', `任务 ${taskId} 不属于工艺 ${processCode}`);
+  }
+  return out;
+}
+
+function readSources(db: DB, input: ConstraintCompilerInput): ConstraintCompilerInput {
+  const processCode = input.process_code;
+  const out: ConstraintCompilerInput = { ...input };
+  const task = readTaskContext(db, input.task_id, processCode);
+  out.current_values = input.current_values ?? task.current_values ?? {};
+  out.cycle = input.cycle ?? task.cycle ?? null;
+
+  if (!input.fields && tableExists(db, 'field_dictionary')) {
+    const rows = db.prepare(
+      'SELECT * FROM field_dictionary WHERE (process_code = ? OR process_code IS NULL) ORDER BY field_code ASC'
+    ).all(processCode) as Array<Record<string, unknown>>;
+    const dimensions = tableExists(db, 'field_type_dimensions')
+      ? db.prepare('SELECT standard_field_type, m_exp, l_exp, t_exp, theta_exp, dimensionless FROM field_type_dimensions ORDER BY standard_field_type, pack_id').all() as Array<Record<string, unknown>>
+      : [];
+    const dimensionMap = new Map<string, string>();
+    for (const row of dimensions) {
+      const type = asText(row.standard_field_type);
+      if (!type || dimensionMap.has(type)) continue;
+      dimensionMap.set(type, [row.m_exp, row.l_exp, row.t_exp, row.theta_exp, row.dimensionless].map(String).join(','));
+    }
+    out.fields = rows.map(row => ({
+      field_code: String(row.field_code),
+      field_name: asText(row.field_name),
+      process_code: asText(row.process_code),
+      field_category: asText(row.field_category),
+      data_type: asText(row.data_type),
+      unit: asText(row.unit),
+      standard_field_type: asText(row.standard_field_type),
+      dimension: dimensionMap.get(String(row.standard_field_type ?? '')) ?? null,
+      safe_range_min: finite(row.safe_range_min) ? row.safe_range_min : null,
+      safe_range_max: finite(row.safe_range_max) ? row.safe_range_max : null,
+      constraint_type: asText(row.constraint_type),
+      variable_role: asText(row.variable_role),
+      decision_role: asText(row.decision_role),
+      is_manipulable: row.is_manipulable as number | null,
+      max_step_change: finite(row.max_step_change) ? row.max_step_change : null,
+      monotonic_json: asText(row.monotonic_json),
+    }));
+  } else out.fields = input.fields ?? [];
+
+  if (!input.industrial_limits && tableExists(db, 'industrial_limits')) {
+    out.industrial_limits = db.prepare(
+      'SELECT * FROM industrial_limits WHERE enabled = 1 ORDER BY param_code ASC'
+    ).all() as ConstraintLimitInput[];
+  } else out.industrial_limits = input.industrial_limits ?? [];
+  if (!input.constraint_rules && tableExists(db, 'constraint_rules')) {
+    out.constraint_rules = db.prepare('SELECT * FROM constraint_rules WHERE enabled = 1 ORDER BY id ASC').all() as ConstraintRuleInput[];
+  } else out.constraint_rules = input.constraint_rules ?? [];
+  if (!input.expression_rules && tableExists(db, 'expression_rules')) {
+    out.expression_rules = db.prepare('SELECT * FROM expression_rules WHERE enabled = 1 ORDER BY id ASC').all() as ConstraintExpressionRuleInput[];
+  } else out.expression_rules = input.expression_rules ?? [];
+  if (!input.mechanism_correlations && tableExists(db, 'mechanism_correlations')) {
+    out.mechanism_correlations = db.prepare('SELECT * FROM mechanism_correlations WHERE enabled = 1 ORDER BY id ASC').all() as ConstraintMechanismInput[];
+  } else out.mechanism_correlations = input.mechanism_correlations ?? [];
+  if (!input.graph_nodes && tableExists(db, 'cp_graph_nodes')) {
+    out.graph_nodes = db.prepare(
+      'SELECT node_id, process_code, linked_field_code, physical_constraints_json, equipment_class FROM cp_graph_nodes WHERE is_active = 1 AND (process_code = ? OR process_code IS NULL) ORDER BY node_id ASC'
+    ).all(processCode) as ConstraintGraphNodeInput[];
+  } else out.graph_nodes = input.graph_nodes ?? [];
+  if (!input.reconciliation_models && tableExists(db, 'reconciliation_models')) {
+    out.reconciliation_models = db.prepare(
+      'SELECT * FROM reconciliation_models WHERE process_code = ? ORDER BY version DESC, id DESC'
+    ).all(processCode) as ConstraintBalanceInput[];
+  } else out.reconciliation_models = input.reconciliation_models ?? [];
+  return out;
+}
+
+function extractPhysicalBounds(value: unknown, fieldCodes: Set<string>, out: Array<{ fieldCode: string; lower: number; upper: number; path: string }>, path = ''): void {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const object = value as Record<string, unknown>;
+  for (const [key, child] of Object.entries(object)) {
+    const nextPath = path ? `${path}.${key}` : key;
+    if (fieldCodes.has(key) && child && typeof child === 'object' && !Array.isArray(child)) {
+      const range = child as Record<string, unknown>;
+      const lower = range.lower ?? range.min ?? range.safe_range_min;
+      const upper = range.upper ?? range.max ?? range.safe_range_max;
+      if (finite(lower) && finite(upper)) out.push({ fieldCode: key, lower, upper, path: nextPath });
+    }
+    extractPhysicalBounds(child, fieldCodes, out, nextPath);
+  }
+}
+
+function hasExplicitMv(field: ConstraintFieldInput): boolean {
+  return asText(field.variable_role)?.toUpperCase() === 'MV'
+    || asText(field.decision_role)?.toUpperCase() === 'MV'
+    || asBool(field.is_manipulable);
+}
+
+export class ConstraintCompilerService {
+  compileForProcess(processCode: string, options: {
+    operation?: ConstraintOperation;
+    taskId?: number | null;
+    snapshotRef?: string | null;
+    requiredFields?: string[];
+    requireBalance?: boolean;
+    requireCycleMode?: boolean;
+    oodEvidence?: { ready: boolean; reason?: string | null } | null;
+  } = {}, db?: DB): ConstraintSet {
+    const normalized = processCode.trim();
+    if (!normalized) throw new ConstraintCompilerError('PROCESS_CODE_REQUIRED', 'process_code 不能为空');
+    return this.compile(readSources(db ?? getDatabase(), {
+      process_code: normalized,
+      operation: options.operation,
+      task_id: options.taskId ?? null,
+      snapshot_ref: options.snapshotRef ?? null,
+      required_fields: options.requiredFields,
+      require_balance: options.requireBalance,
+      require_cycle_mode: options.requireCycleMode,
+      ood_evidence: options.oodEvidence,
+    }));
+  }
+
+  compile(input: ConstraintCompilerInput): ConstraintSet {
+    const processCode = input.process_code.trim();
+    if (!processCode) throw new ConstraintCompilerError('PROCESS_CODE_REQUIRED', 'process_code 不能为空');
+    const operation = input.operation ?? 'INSPECT';
+    if (!CONSTRAINT_OPERATIONS.includes(operation)) throw new ConstraintCompilerError('OPERATION_INVALID', `不支持的约束操作 ${operation}`);
+    const fields = (input.fields ?? []).filter(field => activeScope(processCode, field.process_code)).slice().sort((a, b) => a.field_code.localeCompare(b.field_code));
+    const limits = (input.industrial_limits ?? []).filter(limit => limit.enabled === undefined || asBool(limit.enabled)).slice().sort((a, b) => a.param_code.localeCompare(b.param_code));
+    const failures: string[] = [];
+    const warnings: string[] = [];
+    const constraints: CompiledConstraint[] = [];
+    const adapters = emptyAdapters();
+    const fieldMap = new Map(fields.map(field => [field.field_code, field]));
+    const limitMap = new Map<string, ConstraintLimitInput>();
+
+    for (const limit of limits) {
+      const limitSource = source('industrial_limits', limit.param_code);
+      const valid = finite(limit.min_value) && finite(limit.max_value) && limit.min_value < limit.max_value;
+      if (!valid) {
+        failures.push(`INDUSTRIAL_LIMIT_INVALID:${limit.param_code}`);
+        constraints.push(makeConstraint({ kind: 'INDUSTRIAL_LIMIT', processCode, fields: [limit.param_code], source: limitSource, operator: 'between', hard: true, status: 'BLOCKED', lower: null, upper: null, unit: asText(limit.unit), reason: '工业极值必须是有限且 min < max' }));
+        continue;
+      }
+      limitMap.set(limit.param_code, limit);
+      constraints.push(makeConstraint({ kind: 'INDUSTRIAL_LIMIT', processCode, fields: [limit.param_code], source: limitSource, operator: 'between', lower: limit.min_value, upper: limit.max_value, unit: asText(limit.unit), metadata: { param_name: asText(limit.param_name) } }));
+    }
+
+    const bounds = new Map<string, { lower: number; upper: number; unit: string | null; ids: string[] }>();
+    for (const field of fields) {
+      const explicitMv = hasExplicitMv(field);
+      const fieldSource = source('field_dictionary', field.field_code);
+      const min = field.safe_range_min;
+      const max = field.safe_range_max;
+      const hasAnySafe = min !== null && min !== undefined || max !== null && max !== undefined;
+      let lower = finite(min) ? min : null;
+      let upper = finite(max) ? max : null;
+      if (hasAnySafe && (lower === null || upper === null || lower >= upper)) {
+        failures.push(`FIELD_SAFE_RANGE_INVALID:${field.field_code}`);
+        constraints.push(makeConstraint({ kind: 'FIELD_SAFE_RANGE', processCode, fields: [field.field_code], source: fieldSource, operator: 'between', hard: asText(field.constraint_type)?.toLowerCase() !== 'soft', status: 'BLOCKED', unit: asText(field.unit), dimension: asText(field.dimension), reason: '字段安全范围缺失或上下界无效' }));
+      } else if (lower !== null && upper !== null) {
+        const item = makeConstraint({ kind: 'FIELD_SAFE_RANGE', processCode, fields: [field.field_code], source: fieldSource, operator: 'between', hard: asText(field.constraint_type)?.toLowerCase() !== 'soft', lower, upper, unit: asText(field.unit), dimension: asText(field.dimension) });
+        constraints.push(item);
+        bounds.set(field.field_code, { lower, upper, unit: asText(field.unit), ids: [item.constraint_id] });
+      }
+      const limit = limitMap.get(field.field_code);
+      if (limit) {
+        const nextLower = Math.max(lower ?? -Infinity, limit.min_value);
+        const nextUpper = Math.min(upper ?? Infinity, limit.max_value);
+        const limitItem = constraints.find(item => item.kind === 'INDUSTRIAL_LIMIT' && item.scope.field_codes.includes(field.field_code));
+        if (nextLower >= nextUpper) {
+          failures.push(`CONSTRAINT_CONFLICT:${field.field_code}`);
+          constraints.push(makeConstraint({ kind: 'INDUSTRIAL_LIMIT', processCode, fields: [field.field_code], source: source('industrial_limits', field.field_code), operator: 'between', hard: true, status: 'BLOCKED', lower: limit.min_value, upper: limit.max_value, unit: asText(limit.unit), reason: '工业极值与字段安全范围没有非空交集' }));
+        } else {
+          const existing = bounds.get(field.field_code);
+          bounds.set(field.field_code, { lower: nextLower, upper: nextUpper, unit: asText(field.unit) ?? asText(limit.unit), ids: [...(existing?.ids ?? []), ...(limitItem ? [limitItem.constraint_id] : [])] });
+        }
+      }
+      if (finite(field.max_step_change) && field.max_step_change >= 0) {
+        constraints.push(makeConstraint({ kind: 'STEP_LIMIT', processCode, fields: [field.field_code], source: fieldSource, operator: 'delta_abs_max', upper: field.max_step_change, unit: asText(field.unit), dimension: asText(field.dimension), metadata: { max_step_change: field.max_step_change } }));
+      }
+      const monotonic = parseMonotonic(field.monotonic_json);
+      if (field.monotonic_json && !monotonic) {
+        failures.push(`MONOTONICITY_INVALID:${field.field_code}`);
+        constraints.push(makeConstraint({ kind: 'MONOTONICITY', processCode, fields: [field.field_code], source: fieldSource, operator: 'monotonic', hard: true, status: 'BLOCKED', reason: 'monotonic_json 不是合法的 {field: 1|-1} 映射' }));
+      } else if (monotonic) {
+        for (const [target, direction] of Object.entries(monotonic)) {
+          constraints.push(makeConstraint({ kind: 'MONOTONICITY', processCode, fields: [field.field_code, target], source: fieldSource, operator: 'monotonic', hard: true, metadata: { source_field: field.field_code, target_field: target, direction } }));
+        }
+      }
+    }
+
+    const mvWhitelist = fields.filter(hasExplicitMv).map(field => field.field_code).sort();
+    if (mvWhitelist.length > 0) {
+      constraints.push(makeConstraint({ kind: 'MV_WHITELIST', processCode, fields: mvWhitelist, source: source('field_dictionary', 'mv_whitelist'), operator: 'membership', metadata: { count: mvWhitelist.length } }));
+    } else if (OPTIMIZER_OPERATIONS.has(operation)) {
+      failures.push('MV_WHITELIST_MISSING');
+      constraints.push(makeConstraint({ kind: 'MV_WHITELIST', processCode, source: source('field_dictionary', 'mv_whitelist'), operator: 'membership', hard: true, status: 'BLOCKED', reason: '优化操作没有明确的 MV 白名单' }));
+    }
+    for (const fieldCode of input.required_fields ?? []) {
+      if (!mvWhitelist.includes(fieldCode)) failures.push(`NON_MV_FIELD:${fieldCode}`);
+      const field = fieldMap.get(fieldCode);
+      if (!field) failures.push(`FIELD_NOT_FOUND:${fieldCode}`);
+    }
+
+    for (const fieldCode of mvWhitelist) {
+      const field = fieldMap.get(fieldCode);
+      if (!field) continue;
+      if (OPTIMIZER_OPERATIONS.has(operation)) {
+        if (!asText(field.unit)) failures.push(`UNIT_MISSING:${fieldCode}`);
+        if (!asText(field.dimension)) failures.push(`DIMENSION_MISSING:${fieldCode}`);
+        if (!bounds.has(fieldCode)) failures.push(`BOUNDS_MISSING:${fieldCode}`);
+      }
+    }
+    for (const [fieldCode, bound] of bounds) {
+      const pair: [number, number] = [bound.lower, bound.upper];
+      adapters.what_if.bounds[fieldCode] = pair;
+      adapters.what_if.limits.push({ field_code: fieldCode, min: bound.lower, max: bound.upper, unit: bound.unit });
+      adapters.reverse_inference.feature_bounds[fieldCode] = pair;
+      adapters.gpbo.bounds[fieldCode] = pair;
+    }
+    adapters.reverse_inference.mv_whitelist = mvWhitelist.slice();
+    adapters.gpbo.max_step_change = Object.fromEntries(constraints.filter(item => item.kind === 'STEP_LIMIT' && item.upper !== null).flatMap(item => item.scope.field_codes.map(fieldCode => [fieldCode, item.upper as number])));
+    adapters.strategy_point.mv_whitelist = mvWhitelist.slice();
+    adapters.strategy_point.bounds = { ...adapters.gpbo.bounds };
+
+    for (const rule of (input.constraint_rules ?? []).filter(row => row.enabled === undefined || asBool(row.enabled)).filter(row => activeScope(processCode, row.process_code) && activeScope(processCode, row.target_scope_code))) {
+      const fieldsInRule = rule.trigger_expression ? parseExpression(rule.trigger_expression).fields : [];
+      const ruleHard = isHard(rule.hit_action, isHard(rule.rule_type, true));
+      const lower = finite(rule.lower_bound) ? rule.lower_bound : null;
+      const upper = finite(rule.upper_bound) ? rule.upper_bound : null;
+      const kind: ConstraintKind = asText(rule.rule_type)?.toLowerCase().includes('interlock') ? 'INTERLOCK' : 'EXPRESSION_RULE';
+      if (rule.trigger_expression && !parseExpression(rule.trigger_expression).ast) {
+        if (ruleHard) failures.push(`RULE_EXPRESSION_INVALID:${rule.id ?? rule.rule_code ?? 'unknown'}`);
+        constraints.push(makeConstraint({ kind, processCode, fields: fieldsInRule, source: source('constraint_rules', rule.id ?? rule.rule_code), operator: 'expression', hard: ruleHard, status: ruleHard ? 'BLOCKED' : 'READY', expression: null, reason: '约束规则表达式不可验证' }));
+      } else if (lower !== null || upper !== null) {
+        if ((lower !== null && upper !== null && lower >= upper) || (lower === null && upper === null)) {
+          if (ruleHard) failures.push(`RULE_BOUND_INVALID:${rule.id ?? rule.rule_code ?? 'unknown'}`);
+          constraints.push(makeConstraint({ kind, processCode, fields: fieldsInRule, source: source('constraint_rules', rule.id ?? rule.rule_code), operator: 'between', hard: ruleHard, status: ruleHard ? 'BLOCKED' : 'READY', lower, upper, reason: '规则上下界无效' }));
+        } else {
+          constraints.push(makeConstraint({ kind, processCode, fields: fieldsInRule, source: source('constraint_rules', rule.id ?? rule.rule_code), operator: lower !== null && upper !== null ? 'between' : lower !== null ? 'min' : 'max', hard: ruleHard, lower, upper, metadata: { rule_name: asText(rule.rule_name), priority_level: finite(rule.priority_level) ? rule.priority_level : null } }));
+        }
+      }
+    }
+
+    for (const rule of (input.expression_rules ?? []).filter(row => row.enabled === undefined || asBool(row.enabled)).filter(row => activeScope(processCode, row.process_code))) {
+      const parsed = parseExpression(rule.expr_json);
+      const hard = isHard(rule.severity, true);
+      const item = makeConstraint({ kind: 'EXPRESSION_RULE', processCode, fields: parsed.fields, source: source('expression_rules', rule.id ?? rule.name), operator: 'expression', hard, status: parsed.error && hard ? 'BLOCKED' : 'READY', expression: parsed.ast, reason: parsed.error ? '表达式必须通过布尔 AST 校验' : null });
+      constraints.push(item);
+      if (parsed.error && hard) failures.push(`${parsed.error}:${rule.id ?? rule.name ?? 'unknown'}`);
+    }
+
+    for (const mechanism of (input.mechanism_correlations ?? []).filter(row => row.enabled === undefined || asBool(row.enabled)).filter(row => activeScope(processCode, row.process_code))) {
+      const parsed = parseExpression(mechanism.expr_json);
+      const hard = isHard(mechanism.severity, false);
+      constraints.push(makeConstraint({ kind: 'MECHANISM_DOMAIN', processCode, fields: parsed.fields, source: source('mechanism_correlations', mechanism.id ?? mechanism.name), operator: 'expression', hard, status: parsed.error && hard ? 'BLOCKED' : 'READY', expression: parsed.ast, lower: finite(mechanism.range_lo) ? mechanism.range_lo : null, upper: finite(mechanism.range_hi) ? mechanism.range_hi : null, metadata: { range_lo: finite(mechanism.range_lo) ? mechanism.range_lo : null, range_hi: finite(mechanism.range_hi) ? mechanism.range_hi : null }, reason: parsed.error ? '机理域表达式不可验证' : null }));
+      if (parsed.error && hard) failures.push(`MECHANISM_EXPRESSION_INVALID:${mechanism.id ?? mechanism.name ?? 'unknown'}`);
+    }
+
+    const fieldCodes = new Set(fields.map(field => field.field_code));
+    for (const node of (input.graph_nodes ?? []).filter(row => activeScope(processCode, row.process_code))) {
+      const parsed = parseJson(node.physical_constraints_json);
+      if (node.physical_constraints_json && !parsed) {
+        failures.push(`EQUIPMENT_WORKSPACE_INVALID:${node.node_id}`);
+        constraints.push(makeConstraint({ kind: 'EQUIPMENT_WORKSPACE', processCode, fields: node.linked_field_code ? [node.linked_field_code] : [], nodeId: node.node_id, source: source('cp_graph_nodes', node.node_id), operator: 'between', hard: true, status: 'BLOCKED', reason: '设备工作区 JSON 不可解析' }));
+        continue;
+      }
+      const ranges: Array<{ fieldCode: string; lower: number; upper: number; path: string }> = [];
+      if (node.linked_field_code && parsed && typeof parsed === 'object') {
+        const object = parsed as Record<string, unknown>;
+        const lower = object.lower ?? object.min ?? object.safe_range_min;
+        const upper = object.upper ?? object.max ?? object.safe_range_max;
+        if (finite(lower) && finite(upper)) ranges.push({ fieldCode: node.linked_field_code, lower, upper, path: node.linked_field_code });
+      }
+      extractPhysicalBounds(parsed, fieldCodes, ranges);
+      for (const range of ranges) {
+        const item = makeConstraint({ kind: 'EQUIPMENT_WORKSPACE', processCode, fields: [range.fieldCode], nodeId: node.node_id, source: source('cp_graph_nodes', node.node_id), operator: 'between', lower: range.lower, upper: range.upper, metadata: { path: range.path, equipment_class: asText(node.equipment_class) } });
+        constraints.push(item);
+        const current = bounds.get(range.fieldCode);
+        if (current && Math.max(current.lower, range.lower) >= Math.min(current.upper, range.upper)) {
+          failures.push(`CONSTRAINT_CONFLICT:${range.fieldCode}`);
+        } else if (current) {
+          bounds.set(range.fieldCode, { ...current, lower: Math.max(current.lower, range.lower), upper: Math.min(current.upper, range.upper), ids: [...current.ids, item.constraint_id] });
+        }
+      }
+    }
+    adapters.strategy_point.physical_constraints = constraints.filter(item => ['EQUIPMENT_WORKSPACE', 'INTERLOCK', 'MASS_BALANCE', 'ENERGY_BALANCE', 'MECHANISM_DOMAIN'].includes(item.kind)).map(item => ({ constraint_id: item.constraint_id, kind: item.kind, fields: item.scope.field_codes, hard: item.hard }));
+
+    const balanceRows = (input.reconciliation_models ?? []).filter(row => activeScope(processCode, row.process_code));
+    const activeBalances = balanceRows.filter(row => ['active', 'approved', 'published'].includes(asText(row.status)?.toLowerCase() ?? '') && String(row.contract_version ?? '') === '2');
+    if (input.require_balance && activeBalances.length === 0) failures.push('BALANCE_MODEL_MISSING');
+    for (const balance of activeBalances) {
+      const definition = parseJson(balance.definition_v2_json);
+      const kind = asText(balance.balance_kind)?.toUpperCase() === 'ENERGY' ? 'ENERGY_BALANCE' : 'MASS_BALANCE';
+      const valid = Boolean(definition && typeof definition === 'object');
+      if (!valid) {
+        failures.push(`BALANCE_DEFINITION_INVALID:${balance.id ?? kind}`);
+      }
+      const item = makeConstraint({ kind, processCode, source: source('reconciliation_models', balance.id ?? kind, balance.definition_sha256), fields: [], operator: 'expression', hard: true, status: valid ? 'READY' : 'BLOCKED', expression: definition, reason: valid ? null : '守恒模型 definition_v2_json 不可解析' });
+      constraints.push(item);
+    }
+
+    if (input.require_cycle_mode) {
+      if (!input.cycle) {
+        failures.push('CYCLE_MODE_MISSING');
+        constraints.push(makeConstraint({ kind: 'CYCLE_MODE', processCode, source: source('analysis_tasks', input.task_id ?? 'cycle'), operator: 'membership', hard: true, status: 'BLOCKED', reason: '该优化操作要求显式周期/模式' }));
+      } else {
+        constraints.push(makeConstraint({ kind: 'CYCLE_MODE', processCode, cycleId: input.cycle.cycle_id, source: source('operation_cycles', input.cycle.cycle_id), operator: 'membership', metadata: { cycle_type: asText(input.cycle.cycle_type), phase: asText(input.cycle.phase), runtime_mode: asText(input.cycle.runtime_mode) } }));
+      }
+    }
+    if (input.ood_evidence) {
+      const ready = input.ood_evidence.ready === true;
+      constraints.push(makeConstraint({ kind: 'OOD_EVIDENCE', processCode, source: source('uq_evidence', input.task_id ?? 'request'), operator: 'membership', hard: true, status: ready ? 'READY' : 'BLOCKED', reason: ready ? null : input.ood_evidence.reason ?? '缺少 OOD/最小证据' }));
+      if (!ready) failures.push('OOD_EVIDENCE_MISSING');
+    }
+
+    for (const [fieldCode, bound] of bounds) {
+      const current = adapters.what_if.bounds[fieldCode];
+      if (current) {
+        current[0] = bound.lower;
+        current[1] = bound.upper;
+      }
+    }
+    adapters.what_if.limits = Object.entries(adapters.what_if.bounds).sort(([a], [b]) => a.localeCompare(b)).map(([field_code, pair]) => ({ field_code, min: pair[0], max: pair[1], unit: asText(fieldMap.get(field_code)?.unit) }));
+    adapters.reverse_inference.feature_bounds = Object.fromEntries(Object.entries(adapters.what_if.bounds).sort(([a], [b]) => a.localeCompare(b)));
+    adapters.gpbo.bounds = Object.fromEntries(Object.entries(adapters.what_if.bounds).sort(([a], [b]) => a.localeCompare(b)));
+    adapters.strategy_point.bounds = Object.fromEntries(Object.entries(adapters.what_if.bounds).sort(([a], [b]) => a.localeCompare(b)));
+    adapters.gpbo.mechanism_constraints = constraints.filter(item => item.kind === 'MECHANISM_DOMAIN').map(item => ({ constraint_id: item.constraint_id, expr: item.expression, hard: item.hard, fields: item.scope.field_codes }));
+
+    const uniqueFailures = [...new Set(failures)].sort();
+    const uniqueWarnings = [...new Set(warnings)].sort();
+    const status: ConstraintSet['status'] = uniqueFailures.length > 0 ? 'BLOCKED' : uniqueWarnings.length > 0 ? 'DEGRADED' : 'READY';
+    const base = {
+      contract: CONSTRAINT_SET_CONTRACT,
+      compiler_version: CONSTRAINT_COMPILER_VERSION,
+      process_code: processCode,
+      operation,
+      task_id: input.task_id ?? null,
+      snapshot_ref: input.snapshot_ref ?? null,
+      status,
+      constraints: sortConstraints(constraints),
+      mv_whitelist: mvWhitelist,
+      current_values: Object.fromEntries(Object.entries(input.current_values ?? {}).filter(([, value]) => finite(value)).sort(([a], [b]) => a.localeCompare(b))),
+      failure_codes: uniqueFailures,
+      warning_codes: uniqueWarnings,
+      adapters,
+    };
+    return withConstraintSetHash(base);
+  }
+
+  evaluateCandidate(set: ConstraintSet, candidate: Record<string, number>, options: { currentValues?: Record<string, number> } = {}): CandidateEvaluation {
+    const reasons = set.status === 'BLOCKED' ? set.failure_codes.slice() : [];
+    const checked = new Set<string>();
+    const baselineValues: Record<string, number> = { ...set.current_values, ...(options.currentValues ?? {}) };
+    const values: Record<string, number> = { ...baselineValues, ...candidate };
+    const candidateFields = Object.keys(candidate).sort();
+    if (set.status === 'BLOCKED') return { passed: false, reasons, checked_constraint_ids: [], constraint_set_sha256: set.content_sha256 };
+    for (const fieldCode of candidateFields) {
+      const value = candidate[fieldCode];
+      if (!finite(value)) reasons.push(`NON_FINITE_CANDIDATE:${fieldCode}`);
+      if (!set.mv_whitelist.includes(fieldCode)) reasons.push(`NON_MV_FIELD:${fieldCode}`);
+      const bound = set.adapters.what_if.bounds[fieldCode];
+      if (!bound) reasons.push(`BOUNDS_MISSING:${fieldCode}`);
+      else {
+        if (value < bound[0] || value > bound[1]) reasons.push(`OUT_OF_BOUNDS:${fieldCode}`);
+        for (const item of set.constraints.filter(row => row.scope.field_codes.includes(fieldCode) && ['FIELD_SAFE_RANGE', 'INDUSTRIAL_LIMIT', 'EQUIPMENT_WORKSPACE'].includes(row.kind))) checked.add(item.constraint_id);
+      }
+    }
+    for (const item of set.constraints) {
+      if (!item.hard || item.status === 'BLOCKED') continue;
+      if (item.kind === 'STEP_LIMIT') {
+        const fieldCode = item.scope.field_codes[0];
+        const baseline = baselineValues[fieldCode];
+        const next = candidate[fieldCode];
+        checked.add(item.constraint_id);
+        if (next !== undefined && !finite(baseline)) reasons.push(`STEP_BASELINE_MISSING:${fieldCode}`);
+        else if (next !== undefined && item.upper !== null && Math.abs(next - baseline) > item.upper) reasons.push(`STEP_LIMIT_EXCEEDED:${fieldCode}`);
+      } else if (item.operator === 'expression' && item.expression) {
+        checked.add(item.constraint_id);
+        const expression = item.expression as ExprNode;
+        const missing = collectFields(expression).filter(fieldCode => !finite(values[fieldCode]));
+        if (missing.length > 0) reasons.push(`EXPRESSION_VALUES_MISSING:${item.constraint_id}`);
+        else {
+          try { if (!evaluateExprAst(expression, values)) reasons.push(`EXPRESSION_VIOLATION:${item.constraint_id}`); }
+          catch { reasons.push(`EXPRESSION_EVALUATION_BLOCKED:${item.constraint_id}`); }
+        }
+      } else if (item.kind === 'MONOTONICITY') {
+        checked.add(item.constraint_id);
+        const sourceField = item.metadata.source_field;
+        const targetField = item.metadata.target_field;
+        const direction = item.metadata.direction;
+        if (typeof sourceField !== 'string' || typeof targetField !== 'string' || !finite(values[sourceField]) || !finite(values[targetField])) reasons.push(`MONOTONIC_VALUES_MISSING:${item.constraint_id}`);
+        else if (direction === 1 && values[sourceField] < values[targetField]) reasons.push(`MONOTONICITY_VIOLATION:${item.constraint_id}`);
+        else if (direction === -1 && values[sourceField] > values[targetField]) reasons.push(`MONOTONICITY_VIOLATION:${item.constraint_id}`);
+      }
+    }
+    return { passed: reasons.length === 0, reasons: [...new Set(reasons)].sort(), checked_constraint_ids: [...checked].sort(), constraint_set_sha256: set.content_sha256 };
+  }
+
+  toOptimizerPayload(set: ConstraintSet): Record<string, unknown> {
+    return {
+      bounds: set.adapters.gpbo.bounds,
+      feature_bounds: set.adapters.reverse_inference.feature_bounds,
+      limits: set.adapters.what_if.limits,
+      max_step_change: set.adapters.gpbo.max_step_change,
+      mechanism_constraints: set.adapters.gpbo.mechanism_constraints,
+      mv_whitelist: set.mv_whitelist,
+      current_values: set.current_values,
+      constraint_set_sha256: set.content_sha256,
+      constraint_status: set.status,
+      constraint_failures: set.failure_codes,
+    };
+  }
+}
+
+export const constraintCompilerService = new ConstraintCompilerService();
+
+export { CONSTRAINT_KINDS };

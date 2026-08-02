@@ -18,6 +18,16 @@ export interface CreateProductionBatchTaskInput {
   creator_user_id?: number | null;
   responsible_user_id: number;
   executor_user_id: number;
+  /** V6.2 W5：服务器生成的图上建任务上下文收据，落在既有 expert_note，不新增平行事实表。 */
+  graph_context?: {
+    contract: 'graph_task_generation.v1';
+    snapshot_id: string;
+    window_start: string;
+    window_end: string;
+    node_ids: string[];
+    anchor_node_id: string | null;
+    preview_sha256: string;
+  };
 }
 
 interface BatchRow { id: string; process_code: string; batch_no: string | null; status: string; data_quality_grade: string | null; }
@@ -129,10 +139,13 @@ class ProductionBatchTaskService {
       stats[row.field_code] = { mean: row.mean, std: Math.sqrt(variance), slope: 0, n: row.count };
     }
 
+    const graphContextNote = input.graph_context
+      ? `[graph_task_generation.v1] ${JSON.stringify(input.graph_context)}`
+      : null;
     return db.transaction(() => {
       // T1：同一生产批次只生成一个“当前优化”用途的生产任务。这里在事务内查询，
       // 即便 renderer 重复点击或首次响应丢失后重试，也不会重复写上下文/血缘。
-      const existing = db.prepare(`SELECT id,task_code,responsible_user_id,executor_user_id
+      const existing = db.prepare(`SELECT id,task_code,responsible_user_id,executor_user_id,expert_note
         FROM analysis_tasks
         WHERE production_batch_id=? AND task_type=? AND task_source=?
           AND evidence_status='batch_confirmed' AND (is_archived IS NULL OR is_archived=0)
@@ -142,8 +155,23 @@ class ProductionBatchTaskService {
           task_code: string;
           responsible_user_id: number | null;
           executor_user_id: number | null;
+          expert_note: string | null;
         } | undefined;
       if (existing) {
+        const existingGraphNote = existing.expert_note?.split('\n')
+          .find((line) => line.startsWith('[graph_task_generation.v1]')) ?? null;
+        if (graphContextNote && existingGraphNote && existingGraphNote !== graphContextNote) {
+          throw new Error('同一生产批次的既有任务已绑定不同图上子图上下文，禁止静默替换图谱版本或证据窗');
+        }
+        if (graphContextNote && !existingGraphNote) {
+          db.prepare(`UPDATE analysis_tasks
+            SET expert_note = CASE
+              WHEN expert_note IS NULL OR TRIM(expert_note) = '' THEN ?
+              ELSE expert_note || char(10) || ?
+            END,
+            updated_at=?
+            WHERE id=?`).run(graphContextNote, graphContextNote, new Date().toISOString(), existing.id);
+        }
         const unassigned = existing.responsible_user_id == null && existing.executor_user_id == null;
         if (!unassigned && (existing.responsible_user_id !== input.responsible_user_id
           || existing.executor_user_id !== input.executor_user_id)) {
@@ -186,6 +214,7 @@ class ProductionBatchTaskService {
         creator_name: input.creator_name || '系统',
         creator_user_id: input.creator_user_id ?? null,
         production_batch_id: batchId,
+        expert_note: graphContextNote ?? undefined,
       });
       db.prepare(`UPDATE analysis_tasks
         SET process_code=?,evidence_status=?,data_quality_grade=?,

@@ -291,7 +291,7 @@ app.whenReady().then(async () => {
       }
       graphRepository.addNode({
         displayName: 'P1 Multi Node', nodeType: 'unit', nodeCode: 'P1-MULTI-NODE',
-        parentAreaCode: 'P1', parentStageCode: 'P1',
+        parentAreaCode: 'P1', parentStageCode: 'P1', processCode: 'P1_PROCESS',
       });
       const providerA = modelConfigService.saveProvider({
         id: 'p1-provider-a', name: 'P1 Provider A', provider_type: 'local', vendor: 'custom',

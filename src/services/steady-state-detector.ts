@@ -501,4 +501,18 @@ export interface SteadyWindowMeta {
   /** 判窗窗长（小时） */
   window_hours: number;
   detected_at: string;
+  /** V6.2 I4：稳态/事件/多速率/标签时滞对齐契约元数据。 */
+  i4_contract?: string;
+  alignment_status?: 'READY' | 'DEGRADED' | 'BLOCKED';
+  alignment_policy_sha256?: string;
+  requirement_profile_id?: string | null;
+  required_fields?: string[];
+  missing_required_fields?: string[];
+  event_ids?: number[];
+  event_blockers?: Array<{ event_id: number; event_type: string; severity: string; started_at: string; ended_at: string | null }>;
+  sampling_periods_s?: Record<string, number | null>;
+  lag_policy_sha256?: string | null;
+  feature_schema_hash?: string;
+  alignment_reason_codes?: string[];
+  alignment_reason_detail?: string[];
 }

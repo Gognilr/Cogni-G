@@ -24,7 +24,7 @@ V6.2 不以“继续给图谱中心堆按钮”为目标，而是把现有 Cogni
 
 1. **专业**：节点、边、测点、介质、单位、时滞、控制角色、工况、周期和批次使用明确工业语义。
 2. **精确**：预测训练与推理使用同一版本化特征契约；不以更多原始点、更多字段或更大模型冒充准确率提升。
-3. **先进**：引入可组合局部机理、灰箱残差、自适应不确定性和风险约束的稳健多目标优化。拓扑感知时序 Challenger（H3）已推迟到 V6.3；"Pareto"一词在非支配集合实现并验证前不得用于产品表述，规划期统一称"策略点"。
+3. **先进**：引入可组合局部机理、灰箱残差、自适应不确定性和风险约束的稳健多目标优化。H3 在 V6.2 先交付拓扑—时序 Challenger 的离线/影子回放安全门，完整训练与生产晋级仍受 H6 和独立审批约束；"Pareto"一词在非支配集合实现并验证前不得用于产品表述，规划期统一称"策略点"。
 4. **可解释**：所有预测、根因和候选方案可追溯到生产快照、图谱版本、字段血缘、模型版本、约束检查和被拒绝方案。
 5. **失效安全**：缺证据、OOD、区间过宽、物理冲突、模型分歧或安全门失败时降级/拒答；大模型和学习策略不直接写 DCS。
 
@@ -79,7 +79,7 @@ V6.2 不以“继续给图谱中心堆按钮”为目标，而是把现有 Cogni
 5. **机理是边界，不是假精确**：局部机理模型必须声明适用域、参数来源、残差和不确定性；不可用时结构化降级。
 6. **LLM 只消费编译结果**：不让模型推测字段含义、单位、因果关系、缺失值或约束；响应必须引用 evidence ID。
 7. **极值优化改为稳健最优区**：质量、安全、收率、能耗、设备寿命、排放和经济性共同构成带不确定性的可行域。
-8. **复杂模型必须胜过基线**：混合灰箱模型只有在批次留出、跨工况和极端反例上优于既有 XGBoost/GPR 基线才可升级；本条同样约束 V6.3 的图时序模型。
+8. **复杂模型必须胜过基线**：混合灰箱模型只有在批次留出、跨工况和极端反例上优于既有 XGBoost/GPR 基线才可升级；本条同样约束 H3 的 Challenger，H3 回放门本身不构成准确率提升或晋级结论。
 9. **先影子、后建议、禁直控**：所有高级优化先离线回放，再影子运行，再人工批准建议；本版本不进入闭环自动控制。
 10. **所有写入同事务或 outbox**：快照、模型结果、证据收据、审计和状态必须同成同败或具备可重试提交语义。
 11. **一条候选准入链**：What-if、反算、GPBO、DE 策略点统一输出 `DecisionCandidateEnvelope`，由同一 `CandidateAdmissionService` 执行有限数、MV、单位、步长/斜率、工业极值、机理、OOD、区间、CVaR、证据门和非支配性检查。
@@ -102,46 +102,46 @@ V6.2 不以“继续给图谱中心堆按钮”为目标，而是把现有 Cogni
 
 | ID | 状态 | 优先级 | 任务 | 负责模型建议 | 依赖 | 完成门 |
 |---|---|---|---|---|---|---|
-| I1 | ✅ | P0 | **图谱叠加语义纠偏**：删除跨字段原始均值；补阶段结果值并按工艺过滤边；按主显示指标、MV/CV/QV/状态槽和逐字段标准化偏差展示；批次选择器读取权威 evidence snapshot，不再手输 ID、取最新任务或混用协调调整量/残差。**另须裁定 `process_code IS NULL` 遗留节点的归属**（见 §九-4，需数据回填决策，不是改 WHERE 就完）。 | GPT-5.6 Sol 高推理 + Terra UI | G2、V6.1 B2～B5/P1/P4/T1/R3/M5/M7/M10 | 门 TC62-OVERLAY |
+| I1 | ✅ | P0 | **图谱叠加语义纠偏**：删除跨字段原始均值；补阶段结果值并按工艺过滤边；按主显示指标、MV/CV/QV/状态槽和逐字段标准化偏差展示；批次选择器读取权威 evidence snapshot，不再手输 ID、取最新任务或混用协调调整量/残差。`process_code IS NULL` 节点已裁定为不回填、不猜全局公用，叠加时 fail-closed 排除并返回 `UNASSIGNED_PROCESS_NODES_EXCLUDED` 诊断。 | GPT-5.6 Sol 高推理 + Terra UI | G2、V6.1 B2～B5/P1/P4/T1/R3/M5/M7/M10 | 门 TC62-OVERLAY |
 | I2 | ✅ | P0 | **物料/能量衡算引擎 v2**：以现有 `ReconciliationService` 为正式事实源，补单位和标准状态换算、仪表不确定性、库存积累、反应/相变、损失项、回流和周期设备语义；GraphRAG 简单求和只作组态提醒，结果区分数据问题、仪表问题、不可观测和真实工艺失衡。 | GPT-5.6 Sol，超高推理 | G2、I1 | 门 TC62-BAL |
-| I3 | ⏸ | P0 | **测点语义与计量状态强化**：PV/SP/OP/MODE、安装位置、基准、量程、采样周期、质量码、标定有效期、权威来源和替代顺序纳入绑定与消费门。 | GPT-5.6 Sol 高推理 + Terra UI | G2、V6.1 B6～B8/P7/P8/M7 | 门 TC62-MEASURE |
-| I4 | ⏸ | P0 | **稳态/批次/时滞口径强化**：复用 V6.1 特征 schema 和证据窗；按工艺/产品/工况定义必需稳态字段，缺失阻断；事件、停留时间和多速率对齐进入判稳/标签配对。 | GPT-5.6 Sol，超高推理 | I3、V6.1 M7/M9/M10 | 门 TC62-STEADY |
-| I5 | ⏸ | P1 | **条件匹配黄金批次族**：黄金任务改为按产品、原料、负荷、季节、公用工程、催化剂/设备周期和运行模式匹配的可解释参照集合与包络。 | GPT-5.6 Sol，高推理 | I4、V6.1 M2/M3 | 门 TC62-GOLDEN |
-| I6 | ⏸ | P1 | **事件—周期—设备健康证据闭环**：现有事件补来源/动作/恢复/确认原因/影响；周期健康从仅运行天数扩展到处理量、严重工况暴露、启停/切换和检修质量。 | GPT-5.6 Sol 高推理 + Terra UI | I3、I4 | 门 TC62-HEALTH |
-| I7 | ⏸ | P1 | **经济与可执行建议口径**：区分预计机会损失/实际生产损失/财务确认收益；建议具备变量、方向、步长、速率、观察期、停止/回退条件、责任人和执行反馈。 | GPT-5.6 Sol 高推理 + Terra UI | I5、I6 | 门 TC62-ACTION |
+| I3 | ✅ | P0 | **测点语义与计量状态强化**：PV/SP/OP/MODE、安装位置、基准、量程、采样周期、质量码、标定有效期、权威来源和替代顺序纳入绑定与消费门。 | GPT-5.6 Sol 高推理 + Terra UI | G2、V6.1 B6～B8/P7/P8/M7 | 门 TC62-MEASURE |
+| I4 | ✅ | P0 | **稳态/批次/时滞口径强化**：复用 V6.1 特征 schema 和证据窗；按工艺/产品/工况定义必需稳态字段，缺失阻断；事件、停留时间和多速率对齐进入判稳/标签配对。 | GPT-5.6 Sol，超高推理 | I3、V6.1 M7/M9/M10 | 门 TC62-STEADY |
+| I5 | ✅ | P1 | **条件匹配黄金批次族**：黄金任务改为按产品、原料、负荷、季节、公用工程、催化剂/设备周期和运行模式匹配的可解释参照集合与包络。 | GPT-5.6 Sol，高推理 | I4、V6.1 M2/M3 | 门 TC62-GOLDEN |
+| I6 | ✅ | P1 | **事件—周期—设备健康证据闭环**：现有事件补来源/动作/恢复/确认原因/影响；周期健康从仅运行天数扩展到处理量、严重工况暴露、启停/切换和检修质量。 | GPT-5.6 Sol 高推理 + Terra UI | I3、I4 | 门 TC62-HEALTH |
+| I7 | ✅ | P1 | **经济与可执行建议口径**：区分预计机会损失/实际生产损失/财务确认收益；建议具备变量、方向、步长、速率、观察期、停止/回退条件、责任人和执行反馈。 | GPT-5.6 Sol 高推理 + Terra UI | I5、I6 | 门 TC62-ACTION |
 
 ### Phase 2 · 工业上下文编译器
 
 | ID | 状态 | 优先级 | 任务 | 负责模型建议 | 依赖 | 完成门 |
 |---|---|---|---|---|---|---|
 | C1 | ✅ | P0 | **权威生产证据快照 v2**：扩展/复用 `production_evidence_snapshots`，冻结批次、时间、图谱、字段血缘、质量、事件、周期、模型和约束引用；上游失效可定向标记 stale/revoked。 | GPT-5.6 Sol，超高推理 | G3、G4、V6.1 M5/M10 | 门 TC62-SNAPSHOT |
-| C2 | ⏸ | P0 | **统一图谱投影与一份事实四路编译**：新增唯一 `GraphProjectionService` 和类型化 `CanonicalContextIR`，同一 snapshot 编译数值特征包、物理/规则包、根因子图包和 LLM 语义包；扩展现有 `TaskContextBuilder`，禁止第三个 builder 或消费者再次独立查库拼装。 | GPT-5.6 Sol，超高推理 | C1、I2、I3 | 门 TC62-COMPILER |
-| C3 | ⏸ | P1 | **问题锚定与语义子图检索**：按目标、异常、物料流、控制关系、时滞、证据强度和 Token 成本选择最小充分子图；记录入选/排除原因，并消除 `TaskContextBuilder`、`GraphRagService`、`prompt-rendering-service`、`llm-gateway`、`local-context-builder` 五处重复/无作用域的图谱拼装。 | GPT-5.6 Sol，高推理 | C2 | 门 TC62-RETRIEVAL |
-| C4 | ⏸ | P0 | **安全动态摘要编译**：统一 mean/std/min/max/slope/n、T-2/T-1/T0、变点、周期相位和无量纲导数；所有派生值引用公式、单位和 schema hash。 | GPT-5.6 Sol，超高推理 | C2、V6.1 M8～M10 | 门 TC62-TEMPORAL |
-| C5 | ⏸ | P0 | **外发最小充分包与硬预算**：在 V6.1 M8 上增加语义优先级、最终 Token/字节复验、成本门、字段清单、删减理由、结构化响应 schema 和 evidence 引用校验；最终 HTTP body 只保留一个 canonical graph block，原始 historian 点不出境。 | GPT-5.6 Sol，超高推理 | C3、C4、V6.1 M8～M10 | 门 TC62-LLMCTX |
-| C6 | ⏸ | P0 | **携证据决策收据**：复用 `decision_run_manifests`、`production_evidence_snapshots` 和审计链，记录输入/图谱/规则/单位/模型/算法/裁剪/约束/不确定性/候选淘汰/人工决策。 | GPT-5.6 Sol，超高推理 | C1～C5 | 门 TC62-PROOF |
+| C2 | ✅ | P0 | **统一图谱投影与一份事实四路编译**：新增唯一 `GraphProjectionService` 和类型化 `CanonicalContextIR`，同一 snapshot 编译数值特征包、物理/规则包、根因子图包和 LLM 语义包；扩展现有 `TaskContextBuilder`，禁止第三个 builder 或消费者再次独立查库拼装。 | GPT-5.6 Sol，超高推理 | C1、I2、I3 | 门 TC62-COMPILER |
+| C3 | ✅ | P1 | **问题锚定与语义子图检索**：按目标、异常、物料流、控制关系、时滞、证据强度和 Token 成本选择最小充分子图；记录入选/排除原因，并消除 `TaskContextBuilder`、`GraphRagService`、`prompt-rendering-service`、`llm-gateway`、`local-context-builder` 五处重复/无作用域的图谱拼装。 | GPT-5.6 Sol，高推理 | C2 | 门 TC62-RETRIEVAL |
+| C4 | ✅ | P0 | **安全动态摘要编译**：统一 mean/std/min/max/slope/n、T-2/T-1/T0、变点、周期相位和无量纲导数；所有派生值引用公式、单位和 schema hash。 | GPT-5.6 Sol，超高推理 | C2、V6.1 M8～M10 | 门 TC62-TEMPORAL |
+| C5 | ✅ | P0 | **外发最小充分包与硬预算**：在 V6.1 M8 上增加语义优先级、最终 Token/字节复验、成本门、字段清单、删减理由、结构化响应 schema 和 evidence 引用校验；最终 HTTP body 只保留一个 canonical graph block，原始 historian 点不出境。 | GPT-5.6 Sol，超高推理 | C3、C4、V6.1 M8～M10 | 门 TC62-LLMCTX |
+| C6 | ✅ | P0 | **携证据决策收据**：复用 `decision_run_manifests`、`production_evidence_snapshots` 和审计链，记录输入/图谱/规则/单位/模型/算法/裁剪/约束/不确定性/候选淘汰/人工决策。 | GPT-5.6 Sol，超高推理 | C1～C5 | 门 TC62-PROOF |
 
 ### Phase 3 · 图谱中心专业工作面
 
 | ID | 状态 | 优先级 | 任务 | 负责模型建议 | 依赖 | 完成门 |
 |---|---|---|---|---|---|---|
-| W1 | ⏸ | P1 | **运行/分析/组态/审计四视图**：不新增平行中心，在现有页面按角色与工作目的重组工具；operator 只读运行，工程师分析，admin 组态，审计视图只读追溯。 | GPT-5.6 Terra，中等推理 + Sol 权限复核 | I1、V6.1 R1～R4/Q1～Q3 | 门 TC62-VIEW |
-| W2 | ⏸ | P1 | **生产批次时间轴与回放**：在现有数据叠加上增加证据窗时间轴，展示关键字段、事件、质量、化验、协调残差和黄金参照的演化；原始点留本地并按像素/窗口聚合。 | GPT-5.6 Sol 高推理 + Terra UI | I1、I4、C1、V6.1 B2～B5/P1/P4/T1/R3 | 门 TC62-REPLAY |
-| W3 | ⏸ | P1 | **异常传播与根因证据路径**：以异常节点为锚，显示上下游传播路径、事件、规则、SHAP、统计/因果证据及强度；相关、推断、已验证原因分级，不伪称因果。 | GPT-5.6 Sol 高推理 + Terra UI | I2、I4、C3 | 门 TC62-RCA |
-| W4 | ⏸ | P1 | **图谱工业就绪度体检**：拓扑、绑定、单位、量纲、标定、质量、流量边、约束、外发分级、模型覆盖和数据新鲜度形成可修复清单，不输出无依据总分。 | GPT-5.6 Sol 高推理 + Terra UI | I2、I3 | 门 TC62-READY |
-| W5 | ⏸ | P1 | **图上选子图生成任务**：选择授权生产批次、问题锚点、证据窗和目标，复用 `process.importSubgraph` 与 V6.1 T1 自动装配任务；展示字段/质量/外发漏斗和阻断项。 | GPT-5.6 Sol 高推理 + Terra UI | W3、C2、V6.1 T1/R3 | 门 TC62-GTASK |
-| W6 | ⏸ | P1 | **图谱版本差异与 MOC**：复用 `graph_snapshots` 和配置变更集，提供草稿、影响预览、物理/规则/模型重检、独立复核、发布和替代；历史任务永远引用原图版本。现有 `ConfigurationDomain` 只有 RULE/INDUSTRIAL_LIMIT/FIELD_CLASSIFICATION/ECONOMIC_PRICE_BOOK 四域、四眼只覆盖两域，须扩域并撤 `registerAutoApplied()` 高危路径。 | GPT-5.6 Sol，超高推理 + Terra UI | G3、G4、I2、V6.1 X1～X4/R3 | 门 TC62-MOC |
+| W1 | ✅ | P1 | **运行/分析/组态/审计四视图**：不新增平行中心，在现有页面按角色与工作目的重组工具；operator 只读运行，工程师分析，admin 组态，审计视图只读追溯。 | GPT-5.6 Terra，中等推理 + Sol 权限复核 | I1、V6.1 R1～R4/Q1～Q3 | 门 TC62-VIEW |
+| W2 | ✅ | P1 | **生产批次时间轴与回放**：在现有数据叠加上增加证据窗时间轴，展示关键字段、事件、质量、化验、协调残差和黄金参照的演化；原始点留本地并按像素/窗口聚合。 | GPT-5.6 Sol 高推理 + Terra UI | I1、I4、C1、V6.1 B2～B5/P1/P4/T1/R3 | 门 TC62-REPLAY |
+| W3 | ✅ | P1 | **异常传播与根因证据路径**：以异常节点为锚，显示上下游传播路径、事件、规则、SHAP、统计/因果证据及强度；相关、推断、已验证原因分级，不伪称因果。 | GPT-5.6 Sol 高推理 + Terra UI | I2、I4、C3 | 门 TC62-RCA |
+| W4 | ✅ | P1 | **图谱工业就绪度体检**：拓扑、绑定、单位、量纲、标定、质量、流量边、约束、外发分级、模型覆盖和数据新鲜度形成可修复清单，不输出无依据总分。 | GPT-5.6 Sol 高推理 + Terra UI | I2、I3 | 门 TC62-READY |
+| W5 | ✅ | P1 | **图上选子图生成任务**：选择授权生产批次、问题锚点、证据窗和目标，复用 `process.importSubgraph` 与 V6.1 T1 自动装配任务；展示字段/质量/外发漏斗和阻断项。 | GPT-5.6 Sol 高推理 + Terra UI | W3、C2、V6.1 T1/R3 | 门 TC62-GTASK |
+| W6 | ✅ | P1 | **图谱版本差异与 MOC**：复用活图谱 GRAPH_REVISION 工件和配置变更集，提供草稿、影响预览、物理/规则/模型重检、独立复核、发布和替代；历史任务永远引用原图版本。`ConfigurationDomain` 已扩展为十域并统一四眼，高危直写改为事务内 fail-closed。 | GPT-5.6 Sol，超高推理 + Terra UI | G3、G4、I2、V6.1 X1～X4/R3 | 门 TC62-MOC |
 
 ### Phase 4 · 混合机理与图谱感知预测
 
 | ID | 状态 | 优先级 | 任务 | 负责模型建议 | 依赖 | 完成门 |
 |---|---|---|---|---|---|---|
-| H1 | ⏸ | P1 | **局部机理片段规范**：为混合器、换热器、储罐、泵/压缩机、反应器、精馏/分离和周期设备定义输入、状态、方程、参数、适用域、误差和降级契约；不建设完整数字孪生。 | GPT-5.6 Sol，超高推理 | G2、I2、C1 | 门 TC62-MECH |
-| H2 | ⏸ | P1 | **机理基线+ML 残差灰箱模型**：现有模型学习机理与工厂实绩的残差；训练/推理同 schema，OOD 时基线主导或拒答，参数和残差可追溯。 | GPT-5.6 Sol，超高推理 | H1、C2、V6.1 M1～M7/M9～M11 | 门 TC62-HYBRID |
-| H3 | 🚫 | — | **拓扑感知时空 Challenger — 本版本不立项，推迟到 V6.3。** 理由：单机 Electron + 本机 Python、1k～10k 节点的部署形态下，图时序模型跑赢既有 XGBoost/GPR + 灰箱残差的先验概率低，而它会独占 Wave 4 的算力与验证预算。V6.2 只保留其 No-Go 前置定义（节点身份稳定、图谱有 revision、语义/单位完整、快照可重放、无同批次泄漏），供 V6.3 立项时复用。 | — | — | 不适用 |
-| H4 | ⏸ | P1 | **时态因果—机理断言与证据层**：新增追加式 assertion/evidence revision，记录工艺/资产范围、lag、工况、效应与区间、数据/代码 hash、混杂假设、负对照、复核和 supersedes；机理边、操作事件、DAG/BBN、统计关联和已验证因果严格分族，冲突时降级。现有 `causal_edges` 只有 (parent, child, p_value, sample_count, edge_type, updated_at) + 后补 field_code，只能标 legacy/BBN/hypothesis。 | GPT-5.6 Sol，超高推理 | G3、C3、H2 | 门 TC62-CAUSAL |
-| H5 | ⏸ | P0 | **自适应不确定性与拒答策略**：按工艺/产品/工况/时间校准预测区间；融合数据质量、OOD、区间宽度、模型分歧和机理残差，形成预测/降级/只核查/拒答四档。 | GPT-5.6 Sol，超高推理 | G1、H2 | 门 TC62-UQ |
-| H6 | ⏸ | P1 | **Champion/Challenger 资格与回退**：复用模型资格和部署历史；按批次留出、工程容差、OOD、影子表现和约束违例决定晋级，支持自动回退到已验证版本。 | GPT-5.6 Sol，高推理 | H2、H5、C6 | 门 TC62-CHAMP |
+| H1 | ✅ | P1 | **局部机理片段规范**：为混合器、换热器、储罐、泵/压缩机、反应器、精馏/分离和周期设备定义输入、状态、方程、参数、适用域、误差和降级契约；不建设完整数字孪生。 | GPT-5.6 Sol，超高推理 | G2、I2、C1 | 门 TC62-MECH |
+| H2 | ✅ | P1 | **机理基线+ML 残差灰箱模型**：现有模型学习机理与工厂实绩的残差；训练/推理同 schema，OOD 时基线主导或拒答，参数和残差可追溯。 | GPT-5.6 Sol，超高推理 | H1、C2、V6.1 M1～M7/M9～M11 | 门 TC62-HYBRID |
+| H3 | ✅ | P1 | **拓扑感知时空 Challenger**：在同一不可变 evidence snapshot 上，将图谱拓扑、节点/测点语义和时间序列编译为可重放的 Challenger 对照；仅允许离线/影子运行，记录成对预测、区间、延迟、失败、资源和实际值，超时/异常熔断，不写 `recommendations`、不写控制通道、不自动晋级。 | GPT-5.6 Sol，超高推理 | H2、H6、C1、W2、V3、V5 | 门 TC62-GNN |
+| H4 | ✅ | P1 | **时态因果—机理断言与证据层**：新增追加式 assertion/evidence revision，记录工艺/资产范围、lag、工况、效应与区间、数据/代码 hash、混杂假设、负对照、复核和 supersedes；机理边、操作事件、DAG/BBN、统计关联和已验证因果严格分族，冲突时降级。现有 `causal_edges` 只有 (parent, child, p_value, sample_count, edge_type, updated_at) + 后补 field_code，只能标 legacy/BBN/hypothesis。 | GPT-5.6 Sol，超高推理 | G3、C3、H2 | 门 TC62-CAUSAL |
+| H5 | ✅ | P0 | **自适应不确定性与拒答策略**：按工艺/产品/工况/时间校准预测区间；融合数据质量、OOD、区间宽度、模型分歧和机理残差，形成预测/降级/只核查/拒答四档。 | GPT-5.6 Sol，超高推理 | G1、H2 | 门 TC62-UQ |
+| H6 | ✅ | P1 | **Champion/Challenger 资格与回退**：复用模型资格和部署历史；按批次留出、工程容差、OOD、影子表现和约束违例决定晋级，支持自动回退到已验证版本。 | GPT-5.6 Sol，高推理 | H2、H5、C6 | 门 TC62-CHAMP |
 
 ### Phase 5 · 风险约束的工业优化
 
@@ -149,11 +149,11 @@ V6.2 不以“继续给图谱中心堆按钮”为目标，而是把现有 Cogni
 
 | ID | 状态 | 优先级 | 任务 | 负责模型建议 | 依赖 | 完成门 |
 |---|---|---|---|---|---|---|
-| O1 | ⏸ | P0 | **图谱约束编译器**：把硬安全限、设备工作区、联锁、速率/步长、守恒、单调性、周期和不可操纵字段编译给 What-if/反算/GPBO/策略点，缺硬约束 fail-closed。 | GPT-5.6 Sol，超高推理 | C2、H1、I7 | 门 TC62-CONSTRAINT |
-| O2 | ⏸ | P0 | **统一候选信封与准入服务**：所有 What-if/反算/GPBO/DE 策略点输出同一 `DecisionCandidateEnvelope`，复用现有 `predictEphemeral`、OOD、Conformal/Mondrian、CVaR 和生产证据门；按固定顺序持久化 ACCEPTED/CONDITIONAL/REJECTED 及每项拒绝原因。 | GPT-5.6 Sol，超高推理 | O1、H5、C6 | 门 TC62-ADMISSION |
-| O3 | ⏸ | P1 | **稳健多目标策略点与非支配筛选**：在现有 DE/GPBO 上联合质量、收率、能耗、成本、排放、设备寿命和安全裕度；先做可复核的 non-dominated filtering，再按输入/模型不确定性给保守、均衡、积极策略点。现有 `numPareto` 只是三组权重、不构成前沿，未证明前不称 Pareto 前沿。 | GPT-5.6 Sol，超高推理 | O1、O2、H5 | 门 TC62-ROBUST |
-| O4 | ⏸ | P1 | **场景与极端工况压力测试**：原料波动、公用工程扰动、仪表偏差、设备衰减、标签延迟和模型失配联合扰动；输出最坏情形、约束违例概率和放弃优化理由。 | GPT-5.6 Sol，超高推理 | O3 | 门 TC62-STRESS |
-| O5 | ⏸ | P0 | **影子运行与建议安全盾**：候选方案只读运行，不下发控制；统一候选准入、规则/机理/权限/不确定性/人工批准全通过后才允许显示为可执行建议，并携带观察期和回退条件。 | GPT-5.6 Sol 高推理 + Terra UI | O2、O3、O4、C6 | 门 TC62-SHADOW |
+| O1 | ✅ | P0 | **图谱约束编译器**：把硬安全限、设备工作区、联锁、速率/步长、守恒、单调性、周期和不可操纵字段编译给 What-if/反算/GPBO/策略点，缺硬约束 fail-closed。 | GPT-5.6 Sol，超高推理 | C2、H1、I7 | 门 TC62-CONSTRAINT |
+| O2 | ✅ | P0 | **统一候选信封与准入服务**：所有 What-if/反算/GPBO/DE 策略点输出同一 `DecisionCandidateEnvelope`，复用现有 `predictEphemeral`、OOD、Conformal/Mondrian、CVaR 和生产证据门；按固定顺序持久化 ACCEPTED/CONDITIONAL/REJECTED 及每项拒绝原因。 | GPT-5.6 Sol，超高推理 | O1、H5、C6 | 门 TC62-ADMISSION |
+| O3 | ✅ | P1 | **稳健多目标策略点与非支配筛选**：在现有 DE/GPBO 上联合质量、收率、能耗、成本、排放、设备寿命和安全裕度；先做可复核的 non-dominated filtering，再按输入/模型不确定性给保守、均衡、积极策略点。现有 `numPareto` 只是三组权重、不构成前沿，未证明前不称 Pareto 前沿。 | GPT-5.6 Sol，超高推理 | O1、O2、H5 | 门 TC62-ROBUST |
+| O4 | ✅ | P1 | **场景与极端工况压力测试**：原料波动、公用工程扰动、仪表偏差、设备衰减、标签延迟和模型失配联合扰动；输出最坏情形、约束违例概率和放弃优化理由。 | GPT-5.6 Sol，超高推理 | O3 | 门 TC62-STRESS |
+| O5 | ✅ | P0 | **影子运行与建议安全盾**：候选方案只读运行，不下发控制；统一候选准入、规则/机理/权限/不确定性/人工批准全通过后才允许显示为可执行建议，并携带观察期和回退条件。 | GPT-5.6 Sol 高推理 + Terra UI | O2、O3、O4、C6 | 门 TC62-SHADOW |
 | O6 | ⏸ | P1 | **受控现场试点**：选定少量工艺、批次和用户，以基线/建议对照记录质量、能耗、收益、约束、采纳率和人工负担；无现场签字不宣称优化收益。 | GPT-5.6 Sol 高推理 + Terra 现场表单 | O5、H6、V1～V6 | 门 TC62-PILOT |
 | O7 | ⏸ | P3 | **安全策略学习研究门**：只允许离线/影子研究 constrained policy 或安全 RL；必须有可验证环境、控制屏障/不变集、零直控通道和独立安全评审，本版本默认不进入生产交付。 | GPT-5.6 Sol，超高推理 | O6 后另行立项 | 独立研究 Go/No-Go |
 
@@ -163,12 +163,12 @@ V6.2 不以“继续给图谱中心堆按钮”为目标，而是把现有 Cogni
 
 | ID | 状态 | 优先级 | 任务 | 负责模型建议 | 依赖 | 完成门 |
 |---|---|---|---|---|---|---|
-| V1 | ⏸ | P0 | **迁移与 schema 契约门**：新库、当前 head 升级、反向重迁、畸形同名表、FK/check/index/hash 重算和历史 snapshot 可读。迁移号只取实施时 head+1（禁止在本文件预占号）。 | GPT-5.6 Sol，高推理 | G2/G3 及实际迁移 | 门 TC62-DB |
-| V2 | ⏸ | P0 | **化工反例数据工厂**：覆盖跨量纲节点、单位换算、气体标准状态、回流、储罐积累、反应生成/消耗、周期设备、缺关键测点、事件切换和时滞化验。 | GPT-5.6 Sol 高推理 + Terra 夹具 | I1～I6 | 门 TC62-CHEM |
-| V3 | ⏸ | P0 | **预测准确性与校准基准**：按真实 production batch 分组做时间留出、批次留出、工况留出和极端反例；记录 MAE/RMSE/覆盖率/OOD/拒答/规则命中/缺失率，不只看平均精度。 | GPT-5.6 Sol，超高推理 | G1、H2、H4～H6 | 门 TC62-ACCURACY |
-| V4 | ⏸ | P0 | **外发、安全和证据门**：原始值/位号/路径不出境，最终 body/token/bytes/cost 与审计一致；prompt injection、响应伪 evidence、越权批次、重放和审计故障均 fail-closed。 | GPT-5.6 Sol，超高推理 | C1～C6、O5 | 门 TC62-SEC |
-| V5 | ⏸ | P1 | **大图/长时序性能与恢复门**：固定 1k/10k 节点、百万测点和长批次夹具；验证增量编译、内存、P95、取消、崩溃恢复、缓存失效和无 Electron 主线程冻结。**形态硬约束**：单机 Electron + better-sqlite3 同步 API，任何超过 10 万行的读必须走工作线程或分页；现有 `src/main/db-read-worker.ts` 只支持 `historicalParamStats`/`kAnonymity` 两种操作，百万测点回放需先扩展它，此扩展属本任务范围而非假设已有。 | GPT-5.6 Sol 高推理 + Terra 性能夹具 | W2、C2～C5 | 门 TC62-PERF |
-| V6 | ⏸ | P1 | **角色、可用性和可访问性门**：operator/工程师/admin/审计员旅程，中英文、键盘、亮暗、1366×768、150% 缩放；高危组态与只读运行严格隔离。 | GPT-5.6 Terra，中等推理 + Sol ACL 复核 | W1～W6 | 门 TC62-UX |
+| V1 | ✅ | P0 | **迁移与 schema 契约门**：新库、当前 head 升级、反向重迁、畸形同名表、FK/check/index/hash 重算和历史 snapshot 可读。迁移号只取实施时 head+1（禁止在本文件预占号）。 | GPT-5.6 Sol，高推理 | G2/G3 及实际迁移 | 门 TC62-DB |
+| V2 | ✅ | P0 | **化工反例数据工厂**：覆盖跨量纲节点、单位换算、气体标准状态、回流、储罐积累、反应生成/消耗、周期设备、缺关键测点、事件切换和时滞化验。 | GPT-5.6 Sol 高推理 + Terra 夹具 | I1～I6 | 门 TC62-CHEM |
+| V3 | ✅ | P0 | **预测准确性与校准基准**：按真实 production batch 分组做时间留出、批次留出、工况留出和极端反例；记录 MAE/RMSE/覆盖率/OOD/拒答/规则命中/缺失率，不只看平均精度。 | GPT-5.6 Sol，超高推理 | G1、H2、H4～H6 | 门 TC62-ACCURACY |
+| V4 | ✅ | P0 | **外发、安全和证据门**：原始值/位号/路径不出境，最终 body/token/bytes/cost 与审计一致；prompt injection、响应伪 evidence、越权批次、重放和审计故障均 fail-closed。 | GPT-5.6 Sol，超高推理 | C1～C6、O5 | 门 TC62-SEC |
+| V5 | ✅ | P1 | **大图/长时序性能与恢复门**：固定 1k/10k 节点、百万测点和长批次夹具；验证增量编译、内存、P95、取消、崩溃恢复、缓存失效和无 Electron 主线程冻结。**形态硬约束**：单机 Electron + better-sqlite3 同步 API，任何超过 10 万行的读必须走工作线程或分页；现有 `src/main/db-read-worker.ts` 只支持 `historicalParamStats`/`kAnonymity` 两种操作，百万测点回放需先扩展它，此扩展属本任务范围而非假设已有。 | GPT-5.6 Sol 高推理 + Terra 性能夹具 | W2、C2～C5 | 门 TC62-PERF |
+| V6 | ✅ | P1 | **角色、可用性和可访问性门**：operator/工程师/admin/审计员旅程，中英文、键盘、亮暗、1366×768、150% 缩放；高危组态与只读运行严格隔离。 | GPT-5.6 Terra，中等推理 + Sol ACL 复核 | W1～W6 | 门 TC62-UX |
 | V7 | ⏸ | P1 | **现场验收与收益声明门**：至少三类真实生产问题，记录完成时间、求助次数、误报/漏报、采纳、回退、约束和收益；项目负责人/工艺负责人签字后才允许产品声明。 | GPT-5.6 Sol 高推理 + Terra 记录 | O6、V1～V6 | 现场 FAT/SAT |
 | V8 | ⏸ | P1 | **文档与运行手册收口**：语义词典、测点绑定、机理模型卡、上下文清单、拒答原因、影子运行、故障恢复、模型回退和审计取证。 | GPT-5.6 Terra，中等推理 | V7 | docs-truth + 链接检查 |
 
@@ -196,7 +196,8 @@ V6.1 事实/ACL/特征/外发闭环
 → C1 权威快照
 → C2 四路编译
 → C4 动态摘要
-→ H2 混合模型（H3 图模型已推迟到 V6.3，不在本链）
+→ H2 混合模型
+→ H3 拓扑—时序 Challenger 离线/影子回放
 → H5 不确定性与拒答
 → O1 约束编译
 → O2 候选准入
@@ -244,7 +245,7 @@ V6.1 事实/ACL/特征/外发闭环
 
 ## 九、不等激活的即办项（present-tense 缺陷）
 
-以下四项是本文件登记时 `src/services/graph-data-overlay-service.ts` 的**现存缺陷**，不依赖 V6.1 任何任务，也不依赖 V6.2 激活门。把它们压在 I1 的大包里等 V6.2 意味着继续带病运行数年。该文件唯一消费者是 `src/main/ipc/graph.ts:578`，改动影响面极小。第 1～3 项已于 2026-07-30 修复并随附反向测试，第 4 项仍存。
+以下四项是本文件登记时 `src/services/graph-data-overlay-service.ts` 的**现存缺陷**，不依赖 V6.1 任何任务，也不依赖 V6.2 激活门。把它们压在 I1 的大包里等 V6.2 意味着继续带病运行数年。该文件唯一消费者是 `src/main/ipc/graph.ts:578`，改动影响面极小。第 1～3 项已于 2026-07-30 修复并随附反向测试，第 4 项已在 I1 中完成数据裁定、fail-closed 修复及反向测试。
 
 建议由项目负责人裁定：作为 V6.1 的补丁项就地修复，或独立小版本发布。**本文件只登记事实，不占任务状态。**
 
@@ -253,9 +254,9 @@ V6.1 事实/ACL/特征/外发闭环
 | 1 | 边查询无工艺过滤 | `graph-data-overlay-service.ts` 原 `:35` | `SELECT ... FROM cp_graph_edges WHERE is_active=1` 没有 `process_code` 条件，当前工艺的叠加会显示其他工艺的边——跨工艺数据泄漏到 UI | 一行 WHERE，需确认 `cp_graph_edges` 的工艺列名 | ✅ 2026-07-30 已修复（核实边表本无 `process_code` 列，改为经两端点节点推导工艺、双端 `EXISTS` 过滤；反向测试：OTHER 工艺边不进入叠加） |
 | 2 | `reconciliation_residual` 名不符实 | 同文件原 `:13-21`、`:39` | 返回字段名叫 residual，实际取的是 `adjustments[i]` 或 `reconciled-raw`，即**协调调整量**。下游 UI 与外发上下文会把调整量当残差解读 | 改名为 `reconciliation_adjustment`；正式残差另引 `reconciliation_runs.residuals_json` | ✅ 2026-07-30 已修复（改名 `reconciliation_adjustment`，渲染层消费点与英文词典同步；正式残差接入 `reconciliation_runs.residuals_json` 留待 I1） |
 | 3 | 漏读阶段结果值 | 同文件原 `:6-11` | `valuesForTask()` 只读 `task_process_metric_values`/`task_raw_material_metric_values`/`task_product_result_values`，未读 `task_stage_result_values`（`src/main/db-schema.ts:165`），阶段结果值在叠加中永久不可见 | 加一段 UNION ALL | ✅ 2026-07-30 已修复（补 `task_stage_result_values` 的 UNION ALL，`result_code` 即 field_code；反向测试：阶段化验值进入节点叠加） |
-| 4 | 遗留节点跨工艺可见 | 同文件 `:34` | `(n.process_code=? OR n.process_code IS NULL)` —— `process_code` 是后期 `ALTER TABLE` 加的（`db-migrations.ts:4468`），未回填的遗留节点 `process_code` 为 NULL，因此**出现在每一个工艺的叠加里** | **不是改 WHERE 就完**：需先裁定 NULL 节点是"未回填遗留"还是"跨工艺公用"，再决定回填还是显式标记。此项须并入 I1 | ⏸ 仍待数据裁定，已并入 I1 |
+| 4 | 遗留节点跨工艺可见 | 同文件 `:34`（历史位置） | `(n.process_code=? OR n.process_code IS NULL)` —— `process_code` 是后期 `ALTER TABLE` 加的（`db-migrations.ts:4468`），未回填的遗留节点 `process_code` 为 NULL，因此**出现在每一个工艺的叠加里** | I1 只读核验无可证明工艺映射，决定不回填、不猜“全局公用”；节点及关联边严格排除，并以 `UNASSIGNED_PROCESS_NODES_EXCLUDED` 返回稳定计数诊断 | ✅ 2026-08-01 已由 I1 完成裁定、修复与反向测试 |
 
-第 1～3 项已于 2026-07-30 修复（明细见 §十一 完成记录）；第 4 项须先有数据裁定，已写入 I1 任务描述。
+第 1～3 项已于 2026-07-30 修复（明细见 §十一 完成记录）；第 4 项已于 2026-08-01 在 I1 中完成数据裁定、fail-closed 修复与反向测试。
 
 ### 九-A、2026-07-30 独立源码审查追加（N 系列，已修复）
 
@@ -343,7 +344,9 @@ N-01 揭示的系统性模式：**同一防御机制在不同代码路径上强�
 | TC62-READY | W4 | — | — |
 | TC62-GTASK | W5 | — | — |
 
-`TC62-GNN` 随 H3 一并推迟到 V6.3，本版本不设该门。V7/V8 使用现场 FAT/SAT 与 docs-truth，不设 TC62 门。
+| TC62-GNN | H3 | 拓扑—时序同快照回放、时态防泄漏、隔离、超时/熔断和禁止自动晋级 |
+
+`TC62-GNN` 是 H3 的代码/契约门，不等同于 GNN 训练完成、准确率提升、生产晋级或现场收益声明。V7/V8 使用现场 FAT/SAT 与 docs-truth，不设 TC62 门。
 
 ### 10.3 最小可交付切片
 
@@ -353,9 +356,16 @@ N-01 揭示的系统性模式：**同一防御机制在不同代码路径上强�
 |---|---|---|---|---|
 | **切片一 · 可信批次状态图** | G0、G1、G2（字段语义子集）、G4、I1、I2、C1 | "图谱中心怎样更专业" | H*、O*、W3～W6、C2～C6 | 图上按批次看到正确口径的节点状态与正式衡算结论，可现场演示 |
 | **切片二 · 可复现上下文** | C2～C6、C3、I3、I4、W2、W3、V4 | "怎样让大模型拿到更准的数据" | H*、O* | 同一快照四路投影可重放，外发零原始 historian 泄漏 |
-| **切片三 · 稳健建议** | H1、H2、H4～H6、O1～O6、V3、V5～V8 | "怎样做极值优化" | — | 影子验证过的候选与人工批准建议 |
+| **切片三 · 稳健建议** | H1～H6、O1～O6、V3、V5～V8 | "怎样做极值优化" | — | 影子验证过的候选与人工批准建议 |
 
 切片一不含任何机理/图模型/优化任务，却已覆盖本轮三个专题里最实在的那个（现有功能的工业语义错误）。**建议 V6.2 激活时只承诺切片一**，切片二/三在切片一现场反馈后再确认。
+
+### 2026-08-02 · H3 启动（用户重新裁定推进）
+
+- 状态：H3 由 `🚫` 改为 `🔄`；本轮只承诺拓扑—时序 Challenger 的离线/影子回放安全门，不扩展为生产模型晋级或自动控制。
+- 负责模型：GPT-5.6 Sol，超高推理；协调者独立集成共享契约、服务、专项测试和文档。
+- 文件所有权：`src/shared/contracts/topology-temporal-challenger.ts`、`src/services/topology-temporal-challenger-service.ts`、`src/services/index.ts`、`test/v62-h3-topology.js`、`package.json`、H3 契约/方案/运行手册和本状态源；保留工作区其他执行者改动，不清理、不覆盖无关文件。
+- 依赖/边界：复用 H2 的同快照与 fail-closed 纪律、H6 的 Champion/Challenger 晋级边界、C1/W2 的快照/回放事实；无数据库迁移、IPC、renderer 或生产写入。
 
 ## 十一、完成记录
 
@@ -374,16 +384,16 @@ N-01 揭示的系统性模式：**同一防御机制在不同代码路径上强�
 - **事实基础复核结论：详细方案 §2.2 的 A～F 六项现状判断全部与源码一致，未发现虚构。** 逐条证据：跨字段 `mean()`（`graph-data-overlay-service.ts:38`）、边查询无工艺过滤（`:35`）、`reconciliation_residual` 实为调整量（`:13-21`）、漏读 `task_stage_result_values`（`db-schema.ts:165`）、黄金取 `pinned_at DESC LIMIT 1`（`:30`）、`validateMassBalance` 硬编码 0.05（`graph-rag-service.ts:177`）、五处重复图谱拼装含无作用域的 `local-context-builder.ts:209`、`causal_edges` 仅 5 列 + 后补 `field_code`、`numPareto` 仅三组权重（`econ-optimizer-service.ts:26`）、role 仅 `admin|operator`（`ipc-context.ts:56`）、`registerAutoApplied` 7 处以 `catch{不阻断}` 调用、`ConfigurationDomain` 仅 4 域四眼仅 2 域。声称复用的 23 张表与 12 个服务全部存在；两个建议新建的服务确实不存在；MOC 退役属实（无 IPC/服务/仓储引用）；V6.1 前置 ID 全部真实且归属正确。
 - 补正一处：任务级衡算有容差解析链（G4 规则 `upper_bound` → `app_settings.dvr_residual_tol` → 0.05 默认，`graph-rag-service.ts:224-242`），故"默认固定容差"准确、"完全固定"不准确；不影响 I2 裁定。
 - 本轮修订六项：①定位改路线图、未激活项统一 ⏸ 不用 ⬜；②门名与验收矩阵前缀统一、建立 §10.2 双向追溯表；③删除 550 条凭空用例区间，改门名 + 编号纪律（§10.1）；④Phase 6 `Q1～Q8` 改名 `V1～V8` 消除与 V6.1 `Q1～Q4` 的冲突；⑤`O0` 编号倒置改为顺序 O1～O7；⑥§三 前置表补"对应本文件任务"列并声明为权威前置源，任务行依赖补齐为其超集。
-- 本轮新增四项：§九 即办项（4 个现存缺陷，前 3 项不等激活即可修，第 4 项 NULL `process_code` 需数据裁定已并入 I1）；§10.3 三个最小可交付切片（建议激活时只承诺切片一）；H3 图时序 Challenger 改 🚫 推迟 V6.3 并说明理由；V5 增加 Electron 单机形态硬约束（`db-read-worker.ts` 现仅支持两种操作，百万测点回放需先扩展它）。
+- 本轮新增四项：§九 即办项（4 个现存缺陷，前 3 项不等激活即可修，第 4 项 NULL `process_code` 需数据裁定已并入 I1）；§10.3 三个最小可交付切片（建议激活时只承诺切片一）；H3 图时序 Challenger 当日先改为 🚫 推迟 V6.3 并说明理由，后于 2026-08-02 按用户重新裁定激活为离线/影子回放安全门；V5 增加 Electron 单机形态硬约束（`db-read-worker.ts` 现仅支持两种操作，百万测点回放需先扩展它）。
 - 门禁：`npm run test:docs-truth` 通过（34 项任务状态、19 条源码断言、170 表/1902 列）。仅文档修改，按共同契约分级验证，未重复完整 `npm run verify`。
 
 ### 2026-07-30 · §九 即办项第 1～3 项修复（不占任务状态）
 
 - 执行：Kimi K3（代码助手）。修改 `src/services/graph-data-overlay-service.ts`、`src/renderer/pages/page-process-graph.js`、`src/renderer/locales/en.js`、`test/v60-e5a-graph-data-overlay.js`，并在本文件 §九 与详细方案 §2.2 注记事实变化；未动迁移、鉴权、活跃任务状态、Git 提交或远端。
-- 修复明细：①边查询原无工艺过滤——核实 `cp_graph_edges` 本无 `process_code` 列，改为按两端点节点推导工艺并双端 `EXISTS` 过滤（NULL `process_code` 遗留节点的边暂与节点查询同口径，等第 4 项裁定）；②`reconciliation_residual` 改名 `reconciliation_adjustment`（服务输出、渲染层消费点 `_pgAdjustmentColor`、状态栏文案与英文词典同步），正式残差引用 `reconciliation_runs.residuals_json` 留待 I1；③`valuesForTask()` 补读 `task_stage_result_values`（`result_code` 即 field_code，`current_value_number` 为当前值），UNION 顺序保持过程值/原料/产品优先，阶段结果值仅在无前序同名值时生效。
+- 修复明细：①边查询原无工艺过滤——核实 `cp_graph_edges` 本无 `process_code` 列，改为按两端点节点推导工艺并双端 `EXISTS` 过滤（NULL `process_code` 遗留节点的边当时暂与节点查询同口径，后由 I1 裁定并严格排除）；②`reconciliation_residual` 改名 `reconciliation_adjustment`（服务输出、渲染层消费点 `_pgAdjustmentColor`、状态栏文案与英文词典同步），正式残差引用 `reconciliation_runs.residuals_json` 留待 I1；③`valuesForTask()` 补读 `task_stage_result_values`（`result_code` 即 field_code，`current_value_number` 为当前值），UNION 顺序保持过程值/原料/产品优先，阶段结果值仅在无前序同名值时生效。
 - 反向测试（`test:v60-e5a-graph-data-overlay.js`）：OTHER 工艺边不进入 E5A 批次叠加；旧字段名 `reconciliation_residual` 不再出现；阶段化验值 7.5 进入采样点节点叠加。
 - 门禁：`tsc` 退出码 0；`npm run test:v60-e5a-graph-data-overlay` 通过；`npm run i18n:check` 通过；`npm run test:docs-truth` 通过。按共同契约 C+B+A 分级验证，未重复完整 `npm run verify`。
-- 未做：第 4 项 NULL `process_code` 遗留节点归属裁定（回填 vs 显式标记）仍在 I1；跨字段均值、批次/黄金"取最新"口径同为 I1 范围，未在本轮改动。
+- 未做（2026-07-30 当时记录）：第 4 项 NULL `process_code` 遗留节点归属裁定（回填 vs 显式标记）及跨字段均值、批次/黄金“取最新”口径均留待 I1；I1 已于 2026-08-01 完成该裁定与修复。
 
 ### 2026-08-01 · G0 V6.2 激活门（门 TC62-GATE）
 
@@ -575,3 +585,424 @@ N-01 揭示的系统性模式：**同一防御机制在不同代码路径上强�
 - 交付文件：`src/main/db-migrations.ts`、`src/shared/contracts/production-evidence-snapshot-v2.ts`、`src/services/production-evidence-gate-service.ts`、`src/services/artifact-version-service.ts`、`test/v62-c1-snapshot.js` 及直接受影响的迁移/契约测试与脚本。
 - 门禁证据：`npm run test:v62-c1-snapshot`、G2 **29/29**、G3 **40/40**、G4 **11/11**、I1 后端 **25/25** + UI **8/8**、I2 **18/18**、主回归 **1228 passed / 0 failed / 29 skipped**、`npm run build`、`npm run test:ipc-contract`、`test-exit-code-census`、`test:docs-truth`、`test:doc-links`、`git diff --check` 均通过；最终 `npm run verify` 取得 exit 0（约 312s）。
 - 完成边界：C1 只提供权威快照与证据门，尚未把四路编译或新的 renderer 交互提前并入；C2 仍等待 I3 等依赖，发布 Go/No-Go 仍不因本轮通过而自动成立。
+
+### 2026-08-01 · I3 测点语义与计量状态强化（门 TC62-MEASURE）
+
+- 状态：I3 ✅。迁移 head 推进到 `v75`；复用 `field_dictionary`、`field_semantic_revisions`、来源档案/映射和既有观测血缘，不建立平行测点事实表。
+- 计量契约：补充安装位置、仪表量程、标定有效期和 `measurement_status`；来源映射补充 `authority_rank`、`substitution_order`。消费门按主来源、批准替代、派生/人工核验顺序选择观测；质量码、冲突、过期、未来时间、量程和标定失败均 fail-closed，不以零值或猜测补齐。
+- 绑定与证据：新增严格 schema、管理员权限和 Capability Token 约束的 `measurement:get`、`measurement:listExceptions`、`measurement:evaluateBinding`、`measurement:select`、`measurement:revise`、`measurement:bind`；图谱页提供测点证据入口，展示绑定门、选择状态、来源和值及例外数。旧图谱接口保留兼容，不将兼容入口误报为 I3 语义通过。
+- 交付文件：`src/main/db-migrations.ts`、`src/services/measurement-state-service.ts`、`src/services/industrial-semantic-service.ts`、来源档案/映射与血缘相关服务、`src/main/ipc/measurement.ts`、`src/preload.ts`、`src/renderer/pages/page-process-graph.js`、`test/v62-i3-measurement.js` 及直接受影响迁移夹具。
+- 门禁证据：`npm run test:v62-i3-measurement` **14 项**、`npm run test:v62-i2-balance` **18/18**、`npm run test:v62-c1-snapshot`、`npm run test:v62-g4-governance` **11/11**、`npm run test:ipc-contract`、`npm run test:remediation-main-thread`、`npm run test:remediation-auth-a11y`、`npm run build`、受影响 G2/B6/B8/M7/I1 回归、`git diff --check` 均 exit 0。
+- 验证边界：本轮按项目负责人裁定未重复完整 `npm run verify`/`npm run test:ui`；这不等于发布 Go/No-Go。I4 仍负责稳态窗口、时滞与多速率对齐，现场位号/工艺语义配置仍需人工确认。I3 完成后按依赖规则解锁 I4、C2、W4；下一优先任务为 C2（其余按 §10.3 与依赖顺序推进）。
+
+### 2026-08-01 · C2 统一图谱投影与 CanonicalContextIR（门 TC62-COMPILER）
+
+- 状态：C2 ✅。以 C1 v2 不可变快照及四个显式工件锚为唯一输入，新增 `GraphProjectionService`、`ContextCompilerService` 和类型化 `CanonicalContextIR`；同一 IR 派生 `INTERNAL_NUMERIC`、`INTERNAL_PHYSICS`、`UI_REPLAY`、`UI_ROOT_CAUSE`、`OUTBOUND_LLM` 投影，旧六层消费者仍保持只读双跑边界，未提前切换。
+- 确定性与安全边界：编译前校验快照/工艺/批次/生命周期、快照哈希、工件 kind/scope/content hash 和图谱边界；同一 snapshot/profile/compiler/budget 重编译 canonical hash 相等；投影统一记录入选/排除原因、最终 bytes/tokens，超预算按稳定顺序裁剪。外发投影仅保留确定性别名、类型、单位、质量/证据引用和受控子图计数，不携带原始 historian 值、标签、路径、节点名或约束表达式。
+- 交付文件：`src/shared/contracts/canonical-context-ir.ts`、`src/services/graph-projection-service.ts`、`src/services/context-compiler-service.ts`、`src/services/task-context-builder.ts`、`src/services/index.ts`、`test/v62-c2-compiler.js`、`package.json`。
+- 门禁证据：`npm run test:v62-c2-compiler`、`npm run build` 均 exit 0；专项覆盖不可变锚、过程隔离、双编译确定性、四/五类投影、外发脱敏、裁剪记录、最终 token 复算、TaskContextBuilder 共享入口和错误过程/锚点阻断。按项目负责人裁定未逐项重复完整 `npm run verify` 或 `npm run test:ui`。
+- 完成边界：C2 暂不注册 G3 `COMPILER_MANIFEST` 工件（H1 的 `MECHANISM_SCHEMA` 尚未具备，当前 manifest 只作为内存确定性产物）；C3 负责把现有五处重复图谱检索收敛到该投影器，C4 负责动态摘要/时滞策略，外发消费者切换留待 C3/C4/C5 的门禁闭合。
+- 就绪度裁定：C3（依赖 C2）和 C4（依赖 C2 及 V6.1 M8～M10）均已满足依赖并解锁；按 §10.3 顺序继续推进 C3，C4 保持 ⬜。
+
+### 2026-08-01 · C3 问题锚定与语义子图检索（开工）
+
+- 执行模型：当前协调者 GPT-5，按用户裁定采用专项门与受影响回归，不在每个普通任务后重复完整门禁；C3 共享图谱投影器、旧消费者边界和测试文件由当前协调者单写，保留工作区既有差异。
+- 范围：先完成授权过程作用域、问题锚点、证据强度/时滞/Token 预算的确定性子图选择，再逐一切断 `TaskContextBuilder`、`GraphRagService`、`prompt-rendering-service`、`llm-gateway`、`local-context-builder` 的独立全图拼装。
+
+### 2026-08-01 · C3 问题锚定与语义子图检索（门 TC62-RETRIEVAL）
+
+- 状态：C3 ✅。新增 `ContextRetrievalService`，过程任务必须显式带 `process_code`；只有明确标记的配置预览路径允许全局读图，任务、外发和本地上下文均不再跨工艺回退。
+- 检索契约：按锚点、目标字段、上下游深度、证据/时滞元数据和稳定预算排序选择节点/边，逐项记录 `included/excluded` 与预算原因，最终 bytes/tokens 和 canonical hash 均由同一结果重算。
+- 收敛范围：`TaskContextBuilder`、`GraphRagService`、`external-model-call-service`、`prompt-rendering-service`、`local-context-builder` 统一复用检索器；prompt renderer 只保留授权占位，gateway 图谱块单次生成，旧配置校验继续使用显式 `CONFIGURATION_PREVIEW` 兼容边界。
+- 交付文件：`src/services/context-retrieval-service.ts`、上述五个消费者、`src/services/index.ts`、`test/v62-c3-retrieval.js`、`package.json`。
+- 门禁证据：`npm run test:v62-c3-retrieval`、`npm run test:v62-i2-balance`、`npm run test:v62-g1-characterization`、`npm run build` 均 exit 0；专项覆盖过程隔离、锚点/目标选择、排除原因、节点/边预算裁剪、token 复算、本地上下文隔离、单一 gateway 图谱块和旧入口源码断言。
+- 完成边界：C3 不负责动态时序摘要、稳态/时滞/多速率策略或最终外发 envelope 的完整切换；C4 已满足依赖并开工，C5/C6 仍按依赖保持未激活。
+
+### 2026-08-01 · C4 安全动态摘要编译（开工）
+
+- 范围：复用 V6.1 M8～M10 的特征 schema、证据窗和时间语义，统一编译统计量、趋势、T-2/T-1/T0、变点、周期相位与无量纲导数；每个派生值必须携带公式、单位、schema hash、证据窗和缺失/降级原因。
+- 边界：先建立纯服务与专项夹具，未切换 C5 外发 envelope，也不把缺失时滞/多速率策略默认为已对齐；动态摘要只消费显式作用域和已授权快照/观测。
+
+### 2026-08-01 · C4 安全动态摘要编译（门 TC62-TEMPORAL）
+
+- 状态：C4 ✅。新增版本化 `temporal_summary.v1` 契约与 `TemporalSummaryService`，按字段分别计算 mean/std/min/max/slope/n、最近三点 T-2/T-1/T0、PELT-BIC 变点、周期相位/相位比例及单位归一后的无量纲一阶/二阶差分；没有跨字段均值。
+- 安全规则：所有输入先校验 process/evidence window/显式时间戳/有限数/单位/质量；窗口外、坏质量、单位冲突、重复时间戳分别记录排除或阻断原因；不默认 120 分钟、不猜时滞或多速率对齐，缺策略只产生 `DEGRADED` 对齐状态。
+- 证据契约：每个派生值和变点携带公式 ID、公式文本、单位、来源观测 ID、`TEMPORAL_SUMMARY_SCHEMA_SHA256`；周期相位只有显式 cycle context 才计算；同输入重排 canonical hash 保持一致。
+- 交付文件：`src/shared/contracts/temporal-summary.ts`、`src/services/temporal-summary-service.ts`、`src/services/task-context-builder.ts`、`src/services/index.ts`、`test/v62-c4-temporal.js`、`package.json`。
+- 门禁证据：`npm run test:v62-c4-temporal`、`npm run build`、`git diff --check` 均 exit 0；未重复完整 `npm run verify`/`npm run test:ui`。C5 已满足依赖并开工，I4/W4 继续按依赖顺序等待各自实现。
+
+### 2026-08-01 · C5 外发最小充分包与硬预算（开工）
+
+- 范围：把 C2/C3/C4 的受控图谱、动态摘要、证据引用与 V6.1 M8 信封合并到最终 HTTP body；以最终序列化 body 复验字段白名单、脱敏、Token/字节/成本和单一 canonical graph block。
+- 边界：云端外发保持 fail-closed；本地 provider 不绕过上下文编译契约；结构化响应只接受已登记 evidence 引用，不把模型生成的 evidence 当事实。
+
+### 2026-08-01 · C5 外发最小充分包与硬预算（门 TC62-LLMCTX）
+
+- 状态：C5 ✅。新增 `c5-outbound-gate.ts`，在 M8 信封之后对最终外发上下文执行语义白名单、C 类字段/原始 historian 点/来源与结构标识清除、证据引用登记、低优先级预算裁剪及 Token/字节/成本复验；云端未配置输入 Token 单价或超出单次成本上限时 fail-closed，本地 provider 仍必须经过同一上下文编译边界。
+- 响应门：结构化响应只接受已登记的 evidence 引用和允许字段；伪造引用阻断并写入审计；最终 HTTP body 对 canonical graph block 做单一计数，避免重复图谱块出境。模型生成的 evidence 不进入事实层。
+- 交付文件：`src/services/outbound/c5-outbound-gate.ts`、`src/services/external-model-call-service.ts`、`src/services/model-config-service.ts`、`src/renderer/pages/page-model-config.js`、`src/renderer/locales/en.js`、`test/v62-c5-outbound.js`、`test/v57-m5-decision-evidence.js`、`test/p1-state-auth-audit.js`、`package.json`。
+- 门禁证据：`npm run test:v62-c5-outbound`、`npm run test:v61-m8-outbound-envelope`、`npm run test:v62-c3-retrieval`、`npm run test:v57-m5-decision-evidence`、`npm run test:p1-state-auth-audit`、`node scripts/i18n-check.js`、`node scripts/ipc-new-handler-gate.js`、`npm run build` 及完整 `npm run verify` 均 exit 0；主回归 `1228 passed / 0 failed / 29 skipped`。本轮未重复 `npm run test:ui`，发布 Go/No-Go 仍不由本轮自动成立。
+
+### 2026-08-01 · I4 稳态/批次/时滞口径强化（门 TC62-STEADY）
+
+- 状态：I4 ✅。迁移 head 推进到 `v76`，新增 `steady_state_requirement_profiles`，按工艺/产品/工况冻结必需字段、特征 schema、多速率策略和标签时滞策略；未配置现场 profile 时不伪造配置，保留历史窗口的显式 `DEGRADED` 兼容边界。
+- 判稳与配对：`SteadyAlignmentService` 将必需字段缺失、事件重叠、采样率冲突、时滞策略冲突和窗口工艺不一致结构化为阻断/降级原因；I4 新窗口只有满足 required fields、事件和对齐策略才进入配对。停留时间估算补充工艺作用域，跨工艺绑定不猜测，节点/入边/上游路径按同一作用域过滤。
+- 交付文件：`src/services/steady-alignment-service.ts`、`src/services/historian-import-service.ts`、`src/services/steady-state-detector.ts`、`src/main/db-migrations.ts`、`src/main/ipc/historian.ts`、`src/main/preload.ts`、`test/v62-i4-steady.js`、`package.json`。
+- 门禁证据：`npm run test:v62-i4-steady` **11 项**、`npm run test:v61-m9-window-feature`、`npm run build` 和主回归 `1228 passed / 0 failed / 29 skipped` 均 exit 0。按项目负责人裁定未重复完整 `npm run verify`/`npm run test:ui`；C6 携证据决策收据仍按依赖顺序推进，现场 profile、位号和停留时间单位仍需人工确认。
+
+### 2026-08-01 · C6 携证据决策收据（门 TC62-PROOF）
+
+- 状态：C6 ✅。迁移 head 推进到 `v77`，新增 `decision_proof_receipts`；复用既有 `decision_run_manifests`、`production_evidence_snapshots`、`audit_logs` 哈希链，不新建第二套事实快照或审计链。
+- 收据契约：新增 `decision_receipt.v1` 与 `DecisionProofService`，签封输入证据/版本、编译器、裁剪、约束、不确定性、候选入选/淘汰和人工决策；manifest 必须绑定同工艺有效证据快照，正文 canonical hash、schema hash 和引用均可复算，失配 fail-closed。
+- 替代与不可变：同一规范输入幂等；不同内容必须显式替代活动收据；人工接受/部分接受/拒绝通过新收据记录，旧收据保持不可变并带双向替代指针。数据库触发器同时封死正文修改、删除和非法替代链，收据写入与既有审计哈希链同事务。
+- 交付文件：`src/shared/contracts/decision-proof.ts`、`src/services/decision-proof-service.ts`、`src/services/run-manifest-service.ts`、`src/repositories/audit-repository.ts`、`src/main/db-migrations.ts`、`src/services/index.ts`、`test/v62-c6-proof.js`、`test/run-tests.js`、`package.json`。
+- 门禁证据：`npm run test:v62-c6-proof` **8/8**、`npm run test:v62-c5-outbound`、`npm run test:v62-c1-snapshot`、`npm run test:v62-i3-measurement`、`npm run test:v62-g3-version`、`npm run build` 和主回归 `1228 passed / 0 failed / 29 skipped` 均 exit 0。按项目负责人裁定未在本任务后重复完整 `npm run verify`/`npm run test:ui`；发布 Go/No-Go 仍需外部现场/发布证据。
+
+### 2026-08-01 · W4 图谱工业就绪度体检（开工占位）
+
+- 状态：W4 ✅，已按 TC62-READY 完成；只输出逐项 `READY/WARNING/BLOCKED/NOT_APPLICABLE` 与可修复清单，不计算无依据总分。
+- 执行模型：GPT-5；范围覆盖拓扑/工艺归属、物料/能量/信号/控制边、测点绑定/单位/量纲/变量角色、质量/标定/新鲜度、流股/库存/衡算、外发分级/脱敏、模型/schema/OOD、revision/变更/历史引用。
+- 共享文件边界：新增就绪度服务、契约、专项测试；新增 graph-readiness IPC/preload 与图谱页只读入口；不新增迁移、不改既有图谱查询语义，统一使用现有 I2/I3/G3/C1 数据事实。
+- 计划门禁：W4 专项服务/契约测试、IPC/UI 静态契约、`npm run build`、受影响回归、`test:docs-truth` 与 `git diff --check`；不在每个小修改后重复完整 `npm run verify`。
+
+### 2026-08-01 · W4 图谱工业就绪度体检（门 TC62-READY）
+
+- 状态：W4 ✅。新增 `graph_readiness.v1` 契约与只读 `GraphReadinessService`，按工艺作用域聚合拓扑归属、四类边、I3 测点绑定/质量/标定/新鲜度、I2 流股/库存/衡算/约束、外发分级、模型/schema/OOD 和 G3 revision/历史 manifest 八项检查。
+- 结果语义：每项固定返回 `READY/WARNING/BLOCKED/NOT_APPLICABLE`、证据计数/引用、影响、修复动作、责任角色和入口；报告只对稳定事实计算 `report_sha256`，不产生无物理意义的总分。缺工艺作用域、跨工艺/孤儿边、未知边类型、计量或外发安全缺口均 fail-closed。
+- 交付文件：`src/shared/contracts/graph-readiness.ts`、`src/services/graph-readiness-service.ts`、`src/main/ipc/graph-readiness.ts`、`src/main/ipc/index.ts`、`src/main/preload.ts`、`src/services/index.ts`、`src/renderer/pages/page-process-graph.js`、`src/renderer/locales/en.js`、`test/v62-w4-readiness.js`、`package.json`。
+- 门禁证据：`npm run test:v62-w4-readiness` **5/5**、`npm run build`、`npm run test:ipc-contract`、`node scripts/i18n-check.js`、`node scripts/ipc-new-handler-gate.js`、`npm run test:v57-p14-action-delegation` 和 `git diff --check` 均 exit 0；本轮按负责人裁定未重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · W1 运行/分析/组态/审计四视图（开工占位）
+
+- 执行模型：GPT-5，按现有 Vanilla JS 图谱页做中等推理实现；权限/负向路径由主线复核。
+- 范围：在现有图谱中心内增加四种工作目的视图与角色可达性矩阵；operator 仅运行视图，admin 可在运行/分析/组态/审计间切换；组态写入继续受既有管理员、实体作用域与 Capability Token 守卫，DXF 只在组态编辑模式可见。
+- 共享文件边界：`src/renderer/pages/process-graph-view.js`、`src/renderer/pages/page-process-graph.js`、W1 专项测试、`package.json`、本文件与 `docs/CURRENT_BASELINE.md`；不新增平行菜单、迁移或新的写入协议。
+- 计划门禁：W1 角色矩阵/负向静态契约、受影响 renderer build、i18n/IPC/UI 委托门、`test:docs-truth` 与 `git diff --check`；不在每个小修改后重复完整 `npm run verify`。
+
+### 2026-08-01 · W1 运行/分析/组态/审计四视图（门 TC62-VIEW）
+
+- 状态：W1 ✅。现有图谱中心新增工作目的视图切换器，不新增平行中心或路由；`operator` 仅可达运行视图，`admin` 可在运行/分析/组态/审计间切换，并为未来工程师、分析员、组态员、审计员/批准人角色保留显式矩阵。未知角色没有默认可达视图，按 fail-closed 处理。
+- 视图边界：运行视图保留授权批次/证据叠加等只读工作面；分析与审计视图隐藏组态写工具，审计视图同时隐藏图谱管理；组态视图才显示工厂日历、字典、事件、图谱管理和编辑入口。进入编辑模式仍要求组态视图 + 管理员角色 + 既有 `graph.edit` Capability Token；DXF 继续要求编辑模式、管理员、许可证和 token，导入先走现有候选/草稿环。
+- 交付文件：`src/renderer/pages/process-graph-view.js`、`src/renderer/pages/page-process-graph.js`、`src/renderer/locales/en.js`、`test/v62-w1-views.js`、`package.json`、`docs/CURRENT_BASELINE.md`。
+- 门禁证据：`npm run test:v62-w1-views` **8/8**、W4 受影响专项 **5/5**、`npm run build`、`npm run test:ipc-contract`、`npm run test:v57-p14-action-delegation`、`node scripts/keyboard-reachability-census.js`、`node scripts/design-lint.js --baseline=scripts/design-lint-baseline.json`、`node scripts/inline-handler-census.js`、`node scripts/user-facing-task-code-check.js`、`npm run test:docs-truth` 和 `git diff --check` 均 exit 0。设计 lint 首轮发现 W4 新增的 1 个裸字号和 3 个 rgba 增量，已改用字号缩放/设计 token 后复跑通过；本轮未重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · W2 生产批次时间轴与回放（开工记录）
+
+- 执行模型：GPT-5，按现有图谱页和 C2 `UI_REPLAY` 投影做中等推理实现；先收口服务端权威证据窗、批次/工艺/ACL 失效安全和本地 historian 聚合，再接页面时间轴。
+- 范围：复用 I1 显式 evidence snapshot、C1 v2 evidence window、I4 时间/事件口径、既有事件/质量/化验/协调/黄金事实；原始 historian 点只在主进程本地聚合，不通过 IPC 返回。
+- 共享文件边界：新增 W2 回放契约、只读服务、graph IPC/preload、现有图谱页/英文文案、W2 专项测试、`package.json`、本文件与 `docs/CURRENT_BASELINE.md`；不新增迁移、不新增平行事实表、不改变既有叠加语义。
+- 计划门禁：W2 服务/契约动态反例、IPC/UI 静态契约、renderer build、受影响 C2/I1/I4 回归、docs-truth 与 diff-check；不在每个小修改后重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · W2 生产批次时间轴与回放（门 TC62-REPLAY）
+
+- 状态：W2 ✅。在现有图谱中心叠加面内接入 `graph_replay_timeline.v1`；服务端严格接受 C1 v2、`VALID`、`SERVER_DB_FACTS` 权威快照，校验批次/任务/工艺作用域、证据窗、显式黄金快照和 ACL。未新增迁移，数据库 head 保持 `v77`。
+- 事实边界：回放先编译同一 C1 快照的 C2 `UI_REPLAY` 投影；historian 原始点只在主进程按证据窗和 8～300 桶本地聚合，响应只含 min/max/first/last/delta/rate/n，不返回原始点或 historian 表身份。事件、质量、化验、协调和黄金均来自快照或显式引用，缺窗、越界、旧快照、跨作用域和缺失锚点均 fail-closed。
+- 页面边界：复用既有数据叠加选择器和图谱页，不新建中心或路由；新增时间轴游标、关键字段/事件/质量/化验/协调/黄金 lane 展示，并用批次、工艺、快照代次和离页失效保护阻止迟到响应覆盖新状态。
+- 交付文件：`src/shared/contracts/graph-replay.ts`、`src/services/graph-replay-service.ts`、`src/main/ipc/graph.ts`、`src/main/preload.ts`、`src/services/index.ts`、`src/renderer/pages/page-process-graph.js`、`src/renderer/locales/en.js`、`test/v62-w2-replay.js`、`test/v62-w2-ui.js`、`package.json`。
+- 门禁证据：`npm run test:v62-w2-replay`（动态回放专项 exit 0；IPC/UI 静态契约 **10/10**）、`npm run build`、`npm run test:v62-c2-compiler`、`npm run test:v62-i1-overlay`（25/25 + UI 8/8）、`npm run test:v62-i4-steady`（11/11）、`npm run test:ipc-contract`、`node scripts/ipc-new-handler-gate.js`、`npm run test:v57-p14-action-delegation`（8/8）、`node scripts/i18n-check.js`、`node scripts/design-lint.js --baseline=scripts/design-lint-baseline.json`、`node scripts/keyboard-reachability-census.js`、`node scripts/inline-handler-census.js`、`npm run test:docs-truth`、`git diff --check` 均 exit 0；按项目负责人裁定，本轮未重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · V6.2 依赖就绪度重算
+
+- I5、I6、W3、H1 改为 ⬜：I5 的 I4 与 V6.1 M2/M3、I6 的 I3/I4、W3 的 I2/I4/C3、H1 的 G2/I2/C1 均已 ✅；V6.1 前置 42 项已归档完成。
+- I7 仍等待 I5/I6；W5 仍等待 W3；H2 及后续混合模型/优化/验证任务继续按依赖链保持 ⏸。
+
+### 2026-08-01 · I5 条件匹配黄金批次族（开工记录）
+
+- 范围：在现有 `golden_batches`、生产批次/原料批次、I4 稳态窗、任务周期与 C1 v2 快照事实之上，新增确定性的条件匹配服务；黄金参照改为同工艺且按产品/配方、原料族、负荷带、季节/公用工程、催化剂/设备周期、周期相位、活动列车和运行模式筛选的 cohort，不以 `pinned_at` 或“最新/最优任务”代替条件。
+- 输出：返回匹配/排除逐项理由、准入阻断项、样本批次数，并按字段输出中位数、分位包络、样本数、工况距离和不可比较原因；同一批次只计一次，跨工艺、未确认、无证据窗、数据质量/关键字段缺失、无质量实绩或未完成反馈的任务 fail-closed。
+- 集成边界：I1 叠加和 W2 回放只消费显式 C1 `golden_cohort` 引用；保留旧 `golden_evidence_snapshot_id` 兼容但不再从活跃黄金表猜最新任务；不新增平行黄金事实表，必要的 cohort 计算结果作为确定性只读投影返回。
+- 文件所有权：当前协调者单写 I5 服务/契约、I1 黄金引用接入、专项反例与 `package.json`；共享状态文档由协调者更新，保留工作区既有差异，不提交/推送。
+- 计划门禁：I5 动态反例、I1/W2 受影响回归、build、IPC/i18n/docs-truth/diff-check；按负责人裁定本轮不在普通修改后重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · I5 条件匹配黄金批次族（门 TC62-GOLDEN）
+
+- 状态：I5 ✅。新增 `golden_cohort.v1` 契约与 `GoldenCohortService`，黄金参照按过程、产品/配方、原料族、负荷带、季节/公用工程、催化剂/设备年龄、周期相位、活动列车和运行模式做全维度精确匹配；缺显式条件、数据质量/关键字段、衡算/安全、质量实绩、反馈或异常真实性证据时 fail-closed。
+- 选择与输出：候选来自 active `golden_batches` 的显式生产批次与 C1 v2 快照链，同一批次去重；输出入选/排除理由、准入阻断项、工况距离、不可比较原因、样本数和 min/p10/p25/median/p75/p90/max/IQR 包络。相同产品但负荷或原料族不同的批次不会进入同一默认 cohort。
+- 集成边界：I1 叠加和 W2 回放只接受 C1 `consumer_refs.golden_cohort` 显式引用，并验证 source/context/member/hash；旧 `golden_evidence_snapshot_id` 仅保留兼容路径，不再从活跃黄金表猜最新/最优任务。cohort 成员快照批次根一并纳入服务端 ACL。
+- 交付文件：`src/shared/contracts/golden-cohort.ts`、`src/services/golden-cohort-service.ts`、`src/services/graph-data-overlay-service.ts`、`src/services/graph-replay-service.ts`、`src/shared/contracts/graph-replay.ts`、`test/v62-i5-golden.js`、`package.json`。
+- 门禁证据：`npm run test:v62-i5-golden`、`npm run test:v62-i1-overlay`（25/25 + UI 8/8）、`npm run test:v62-w2-replay`（动态 + IPC/UI 10/10）、`npm run test:v62-c2-compiler` 和 `npm run build` 均 exit 0；动态专项覆盖显式 cohort、独立批次包络、负荷/原料反例、准入阻断、引用篡改、I1/W2 投影和 ACL 根。普通任务按负责人裁定未重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · V6.2 依赖就绪度重算（I5 收口后）
+
+- I6、W3、H1 保持 ⬜：I6 的 I3/I4、W3 的 I2/I4/C3、H1 的 G2/I2/C1 均已 ✅；I5 已完成，I7 仍等待 I6；W5 仍等待 W3；H2 及后续混合模型/优化/验证任务继续按依赖链保持 ⏸。
+
+### 2026-08-01 · I6 事件—周期—设备健康证据闭环（开工记录）
+
+- 范围：在既有 `process_events`、`operation_cycles`、`cp_graph_nodes` 和 `cycle_features` 之上补齐事件来源/确认/触发变量/人工动作/恢复动作/根因状态/影响范围及任务、批次、图谱节点、反馈关系；新增追加式设备健康证据，覆盖累计处理量、严重工况暴露、启停/切换/再生、检修质量、性能衰减和不确定性。
+- 安全边界：事件和健康证据按显式过程/节点/周期作用域校验；没有基准、健康证据或关系事实只返回 `PARTIAL/BLOCKED` 与原因，不把运行天数冒充完整健康结论；健康证据正文追加后不可更新/删除，修正走新证据行。
+- 文件所有权：当前协调者单写 I6 契约/服务、v78 迁移、事件/周期接入、专项反例与 `package.json`；共享状态文档由协调者更新，保留工作区既有差异，不提交/推送。
+- 计划门禁：I6 动态反例、事件/周期受影响回归、build、IPC/i18n/docs-truth/diff-check；按负责人裁定本轮不在普通修改后重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · I6 事件—周期—设备健康证据闭环（门 TC62-HEALTH）
+
+- 状态：I6 ✅。迁移 head 推进到 `v78`；`process_events` 新增过程/批次、确认、触发变量、人工动作、恢复动作、根因状态、影响范围和反馈引用，保留既有任务、来源、时间和节点关系。事件枚举与 JSON 关系字段由 Repository/IPC 校验，跨节点/跨工艺事件不会进入健康 assessment。
+- 健康证据：新增 `equipment_health_evidence` 追加式事实表，记录累计处理量、单位、严重工况暴露、启停/切换/再生计数、检修质量、性能衰减、不确定性、来源和正文 hash；数据库触发器封死原地修改/删除，同一 evidence hash 重放幂等，修正只能追加新证据行。
+- assessment：`EquipmentHealthService` 按显式节点/周期/工艺和 `as_of` 编译运行天数、处理量、严重事件暴露小时、事件派生切换计数、检修质量、性能衰减和不确定性；缺基准/证据/关系返回 `PARTIAL` 或 `BLOCKED`，不把运行天数冒充健康结论。现有 `cycle:getContext` 携带 assessment，新增 `cycle:recordHealthEvidence` 复用既有能力令牌与审计。
+- 交付文件：`src/shared/contracts/equipment-health.ts`、`src/services/equipment-health-service.ts`、`src/main/db-migrations.ts`、`src/repositories/event-repository.ts`、`src/repositories/cycle-repository.ts`、`src/main/ipc/events.ts`、`src/main/ipc/cycles.ts`、`src/main/preload.ts`、`test/v62-i6-health.js`、`test/run-tests.js`、`package.json`。
+- 门禁证据：`npm run test:v62-i6-health` **8/8**、`npm run build`、`npm run test:v57-s2d2-access`、`npm run test:v61-m10-evidence-time`、`npm run test:v61-m9-window-feature`、主回归 `1228 passed / 0 failed / 29 skipped` 均 exit 0；主回归的 v1→v78 最小迁移夹具、v78 反向/重迁登记均通过。本轮不重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · V6.2 依赖就绪度重算（I6 收口后）
+
+- I7、W3、H1 改为 ⬜：I7 的 I5/I6、W3 的 I2/I4/C3、H1 的 G2/I2/C1 均已 ✅，现可按依赖顺序领项；W5 仍等待 W3，H2 及后续混合模型/优化/验证任务继续保持 ⏸。
+
+### 2026-08-01 · I7 经济与可执行建议口径（开工记录）
+
+- 范围：在既有 recommendation、execution_feedbacks、economic_calculation_runs 事实表上补经济结果三层、结构化动作包和完整执行反馈证据；实际/财务层必须沿生产批次和前一层结果逐级取证，不把预计值伪装成生产或财务事实。
+- 安全边界：动作包从服务端读取当前值并校验字段可操纵性、单位、方向、步长/速率、观察期、停止/回退、联锁/许可、责任人和审批证据；反馈证据不完整时强制阻断 A 类样本；结果和动作正文使用 canonical hash 校验篡改。
+- 文件所有权：当前协调者单写 I7 契约/服务、v79 迁移、推荐/反馈/经济接入、专项反例、IPC/preload 和 `package.json`；共享状态文档由协调者更新，不提交/推送。
+- 计划门禁：TC62-ACTION、build、经济/反馈/访问受影响回归、IPC contract、IPC 新 handler、docs-truth、diff-check；本轮不重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · I7 经济与可执行建议口径（门 TC62-ACTION）
+
+- 状态：I7 ✅。迁移 head 推进到 `v79`，新增经济结果层/来源链、结构化动作包列和执行反馈证据列；经济结果严格区分 `OPPORTUNITY_ESTIMATE`、`PRODUCTION_ACTUAL`、`FINANCE_CONFIRMED`，实际生产与财务确认必须绑定已确认生产批次及逐级来源。
+- 动作包与反馈：服务端校验当前值、可操纵字段、单位、方向/目标、单步步长、最大速率、分段步骤、观察期、监测变量、停止/回退条件、联锁/许可、责任人与审批证据；反馈记录执行轨迹、执行时间、观察窗、批次/工况快照、质量/能耗/收益和中止原因，证据不完整时不得成为 A 类训练样本。
+- 交付文件：`src/shared/contracts/economic-result.ts`、`src/shared/contracts/recommendation-action.ts`、`src/services/economic-result-service.ts`、`src/services/recommendation-action-service.ts`、`src/services/execution-feedback-workflow-service.ts`、`src/main/db-migrations.ts`、`src/main/ipc/econ.ts`、`src/main/ipc/rule.ts`、`src/main/preload.ts`、`src/repositories/recommendation-repository.ts`、`src/shared/types/recommendation.ts`、`test/v62-i7-action.js`、`test/run-tests.js`、`package.json`。
+- 门禁证据：`npm run test:v62-i7-action` **6/6**、`npm run build`、`npm run test:v60-j2-batch-accounting`、`npm run test:v60-j3-economic-traceability`、`npm run test:v60-m2-effectiveness`、`npm run test:v57-w3-feedback-workflow`、`npm run test:v57-s2d2-access`、`npm run test:ipc-contract`、`node scripts/ipc-new-handler-gate.js`、`npm run test:docs-truth`、`git diff --check` 均 exit 0；本轮不重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · V6.2 依赖就绪度重算（I7 收口后）
+
+- I7 改为 ✅；W3、H1 保持 ⬜，两项的依赖已满足，下一项按依赖顺序进入 W3；W5 继续等待 W3，H2 及后续混合模型/优化/验证任务继续保持 ⏸。
+
+### 2026-08-01 · W3 异常传播与根因证据路径（开工记录）
+
+- 范围：以异常节点/字段为锚，沿 C2 的物理/控制投影和 C3 的检索证据编译上下游路径；合并事件、规则、SHAP、统计关联和因果证据，但每条边保留来源、强度、时滞、适用工况、证据数、区间和最近复核时间。
+- 事实边界：`PHYSICAL_FLOW`、`CONTROL_RELATION`、`MECHANISM_ASSERTION`、`EVENT_OBSERVATION` 是结构/观察证据；`STATISTICAL_ASSOCIATION`、`MODEL_ATTRIBUTION`、`CAUSAL_HYPOTHESIS`、`CAUSAL_VALIDATED` 分级输出，只有显式验证协议才允许 `CAUSAL_VALIDATED`，任何缺证据或越作用域请求 fail-closed。
+- 文件所有权：当前协调者单写 W3 contract/service、GraphRAG/C2 接入、图谱页面/文案、专项反例与 `package.json`；共享状态文档由协调者更新，不提交/推送。
+- 计划门禁：TC62-RCA 动态反例、C3/C2/W2/既有诊断受影响回归、build、IPC/i18n/docs-truth/diff-check；本轮不重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · W3 异常传播与根因证据路径（门 TC62-RCA）
+
+- 状态：W3 ✅。无新增迁移，数据库 head 保持 v79；以 C1 权威快照为唯一事实根，复用 C2 CanonicalContextIR/物理与控制投影、C3 受预算检索，新增根因证据路径契约与服务端只读 IPC/图谱页入口。
+- 证据分级：结构/观察证据与统计关联、模型归因、未验证因果假设分族；历史 causal_edges 只降级为 CAUSAL_HYPOTHESIS，SHAP 明确为模型归因，不生成 CAUSAL_VALIDATED，不跨工艺、不越快照作用域；缺快照、锚点或证据时返回 PARTIAL/BLOCKED。
+- 交付文件：src/shared/contracts/root-cause-evidence.ts、src/services/root-cause-evidence-path-service.ts、src/main/ipc/graph.ts、src/main/preload.ts、src/services/index.ts、src/renderer/pages/page-process-graph.js、src/renderer/locales/en.js、test/v62-w3-rca.js、package.json。
+- 门禁证据：TC62-RCA **8/8**；C3 retrieval、C2 compiler、W2 replay、V5.5 M4 diagnosis contract、build、IPC contract、IPC new-handler、i18n、docs-truth、git diff --check 均 exit 0；本轮不重复完整 npm run verify/npm run test:ui。
+
+### 2026-08-01 · V6.2 依赖就绪度重算（W3 收口后）
+
+- W3 改为 ✅；W5 由 ⏸ 改为 ⬜，其 W3/C2/V6.1 前置已满足；H1 保持 ⬜ 且 G2/I2/C1 已满足，下一项按阶段与依赖顺序进入 H1；H2 继续等待 H1，W6 及后续任务继续按依赖链保持 ⏸。
+
+### 2026-08-01 · H1 局部机理片段规范（开工记录）
+
+- 范围：冻结七类局部机理片段的输入、控制量、状态、输出、方程/受限 AST、参数来源与有效期、适用域、误差边界、批准链和降级动作；只交付声明式规范与安全评估，不建设完整数字孪生。
+- 文件所有权：当前协调者单写 H1 contract/service、G3 `MECHANISM_SCHEMA` 接入、专项反例与 `package.json`；共享状态文档由协调者更新，保留工作区既有差异，不提交/推送。
+- 计划门禁：TC62-MECH 动态反例、G3/H1/上下游受影响回归、build、IPC/i18n/docs-truth/diff-check；按负责人裁定不在普通修改后重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · H1 局部机理片段规范（门 TC62-MECH）
+
+- 状态：H1 ✅。无新增迁移，数据库 head 保持 `v79`；新增 `mechanism_fragment.v1` 与全局 `mechanism_schema.v1`，覆盖七类设备的输入/控制量/状态/输出、方程声明、受限 AST、参数来源与有效期、适用域、批准链、失败码和显式降级策略。
+- 安全边界：七类模板均保持 `SPEC_ONLY`，不把模板当作现场批准方程；未批准、缺输入/参数、单位或量纲不符、越域、参数失效、NaN 和无效方程均 fail-closed 或按声明动作只回退已批准基线，不补零、不把 residual 当机理。
+- G3 接入：`MECHANISM_SCHEMA` 已登记为 `UNIT_SET` 的直接下游，`run-manifest-service` 的 `COMPILER_MANIFEST` 持久化依赖包含该全局机理锚；C1 四路事实快照锚保持不变，避免把全局规范伪装成现场事实。
+- 交付文件：`src/shared/contracts/mechanism-fragment.ts`、`src/services/mechanism-fragment-service.ts`、`src/services/artifact-version-service.ts`、`src/services/run-manifest-service.ts`、`src/services/context-compiler-service.ts`、`src/shared/contracts/artifact-version.ts`、`src/services/index.ts`、`test/v62-h1-mechanism.js`、`test/v62-g3-version-contract.js`、`package.json` 及对应规范文档。
+- 门禁证据：TC62-MECH **11/11**；G3 **40/40**、C2、C1、W3 专项、`npm run build`、IPC contract、IPC new-handler、i18n、`test:docs-truth`、`git diff --check` 均 exit 0；按负责人裁定未重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · V6.2 依赖就绪度重算（H1 收口后）
+
+- H1 改为 ✅；H2 的 H1/C2/V6.1 M1～M7/M9～M11 前置已满足，改为 ⬜，下一项按 Phase 4 顺序进入 H2；O1 的 C2/H1/I7 前置也已满足，改为 ⬜，但暂不与 H2 并行写共享约束/模型边界。
+- H4、H5、H6 继续等待 H2 及其后续依赖；W5 保持 ⬜；W6、其余优化/验证任务继续按依赖链保持 ⏸。
+
+### 2026-08-01 · H2 机理基线 + ML 残差灰箱模型（开工记录）
+
+- 范围：复用现有 `ml/engines/training.py` 的残差架构，落实 `approved_mechanism_baseline + learned_residual` 的同 schema 训练/推理组合；OOD 时仅允许已批准基线主导，基线不可用或证据不足时拒答，不以 0 或旧预测值静默回退。
+- 文件所有权：当前协调者单写 `ml/baselines.py`、`ml/engines/training.py`、`ml/engines/predict.py`、`src/shared/contracts/hybrid-model.ts`、`src/services/hybrid-model-service.ts`、ML bridge、专项反例与 `package.json`；共享状态文档由协调者更新，保留工作区既有差异，不提交/推送。
+- 计划门禁：TC62-HYBRID 动态反例、H2 Python baseline/组合路径、G1 在线黄金回归、V6.1 M9 及训练准入受影响回归、build、IPC/i18n/docs-truth/diff-check；按负责人裁定不在普通修改后重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · H2 机理基线 + ML 残差灰箱模型（门 TC62-HYBRID）
+
+- 状态：H2 ✅。无新增迁移，数据库 head 保持 `v79`。新增 `hybrid_model.v1` 组合契约与 `HybridModelService`，训练/推理继续复用 Python residual architecture；模型工件记录基线、残差、OOD、schema hash 和模型版本，组合结果带确定性 canonical hash。
+- 安全边界：域内只计算 `baseline + residual`；`OUT_OF_DOMAIN` 仅允许已验证基线主导且不应用残差；未知 OOD、缺基线、基线/残差非有限、单位/量纲/schema 漂移和未批准机理均结构化阻断，绝不回退 0、公式或旧预测。Python baseline 的缺失/异常参数同样 fail-closed。
+- 交付文件：`ml/baselines.py`、`ml/engines/training.py`、`ml/engines/predict.py`、`src/shared/contracts/hybrid-model.ts`、`src/services/hybrid-model-service.ts`、`src/services/ml-bridge-service.ts`、`src/services/index.ts`、`test/v62-h2-hybrid.js`、`test/v62-h2-hybrid.py`、`package.json`。
+- 门禁证据：`npm run test:v62-h2-hybrid`：TS **11/11**、Python **8/8**；`npm run build`、V6.1 M9 window-feature、V6.1 M6 training-admission、IPC contract、IPC new-handler、i18n、`npm run test:docs-truth`、`git diff --check` 均 exit 0。
+- 复核说明：按原任务范围重跑 G1 在线黄金时发现其既有 XGBoost/量化区间/反算基线在相同合成样本间发生非确定性漂移；H2 无基线路径未改写该 golden，未以不稳定结果刷入基线。该既有问题仍由 H5/UQ 与后续基线治理处理，不作为 H2 核心组合门的通过依据。
+
+### 2026-08-01 · V6.2 依赖就绪度重算（H2 收口后）
+
+- H2 改为 ✅；H4、H5 的 G3/C3/H2 或 G1/H2 前置已满足，均改为 ⬜，按 Phase 4 顺序下一项进入 H4。H6 继续等待 H5；O1 保持 ⬜，不与 H4 并行写共享约束/因果事实边界。
+
+### 2026-08-01 · H4 时态因果—机理断言与证据层（开工记录）
+
+- 范围：新增 `causal_assertion_revisions` 追加式 revision 表，记录工艺/资产范围、lag、工况、效应与区间、数据/代码 hash、混杂假设、负对照、复核、supersedes 与 canonical hash；旧 `causal_edges` 保持兼容，不改写其 legacy 语义。
+- 文件所有权：当前协调者单写 H4 contract/service、v80 迁移、根因证据读取接入、Graph IPC/preload、专项反例与 `package.json`；共享状态文档由协调者更新，保留工作区既有差异，不提交/推送。
+- 计划门禁：TC62-CAUSAL 动态反例、迁移/服务/根因回归、build、IPC contract/new-handler、docs-truth、diff-check；按负责人裁定不在普通修改后重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · H6 Champion/Challenger 资格与回退（开工记录）
+
+- 范围：复用 `model_qualifications`、五类 `model_validation_runs` 和 `model_deployment_history`，建立服务端只读证据判定、同快照影子对照、预注册门、晋级、部署历史和熔断回退；不让 Challenger 写 recommendations，不自动晋级。
+- 文件所有权：协调者单写 H6 contract/service、v81 追加式决策账、model Champion IPC/preload、专项反例和状态文档；保留工作区既有差异，不提交/推送。
+- 计划门禁：`TC62-CHAMP` 五个反例/正例、build、IPC contract/new-handler、V5.7 模型注册与 V6.0 资格回归、docs-truth、diff-check。
+- 状态：H6 ✅。新增 `champion_challenger.v1`、`ChampionChallengerService` 和 v81 `model_champion_decisions` 追加式决策账；预注册门固定为批次/时间留出、工程容差、OOD、同快照影子、零 recommendation 写入和约束违例率，未通过不得晋级。晋级写入 `model_deployment_history`，熔断可回退到同工艺已验证 Qualified 版本。
+- 门禁证据：`npm run test:v62-h6-champion` **5/5**；`npm run build`、`npm run ipc:contract`、`npm run ipc:new-handler-gate`、`npm run test:v57-m3-model-registry`、`npm run test:v57-t2-core-e2e`、`npm exec -- electron --no-sandbox test/v60-k2-model-qualification.js`、`npm run test:v62-g4-governance`、`npm run test:docs-truth`、`git diff --check` 均 exit 0。
+
+### 2026-08-01 · V6.2 依赖就绪度重算（H6 收口后）
+
+- H6 改为 ✅；O1 的 C2/H1/I7 前置全部满足，开始进入图谱约束编译器；O2～O7 及 V3～V8 继续按依赖链推进，暂不提前宣称优化/现场收益。
+
+### 2026-08-01 · H5 自适应不确定性与拒答（开工及门 TC62-UQ）
+
+- 范围：建立 `adaptive_uq.v1` 内核，使用独立 OOF 残差按工艺/产品/工况/负载/阶段/周期/时间选择校准区间；融合数据质量、三重应用域、区间宽度、模型分歧、机理残差和硬约束，统一输出 `PREDICT`、`DEGRADED`、`CHECK_ONLY`、`ABSTAIN`。
+- 交付：新增 `ml/engines/uncertainty.py`、H5 Python/在线专项；训练/预测与 SIMCA+杠杆+kNN 应用域接入；`MLPredictionOutput`、ML bridge 拒答异常和 `SPEC-自适应不确定性与拒答契约v1.md`；`package.json` 新增 `test:v62-h5-uq`。
+- 安全边界：单个稀疏 kNN 异常不单独判域外，至少两个独立检测器越界才为 `OUT_OF_DOMAIN`；域外、D 级数据、关键特征缺失、无效区间或灰箱阻断均不向下游提供可用预测，bridge 以 `ML_UQ_ABSTAIN` 阻止落库和反事实优化。
+- 门禁证据：`npm run test:v62-h5-uq` Python **6/6**、隔离 ML 在线 **3/3**；`npm run build`、`npm run test:ipc-contract`、`npm run test:v61-m9-window-feature`、`npm run ipc:new-handler-gate`、`npm run i18n:check`、`npm run test:docs-truth`、`git diff --check`、`npm exec -- electron --no-sandbox test/v61-m6-training-admission.js` 均 exit 0。H5 状态改为 ✅。
+
+### 2026-08-01 · V6.2 依赖就绪度重算（H5 收口后）
+
+- H5 改为 ✅；H6 的 H2/H5/C6 前置已满足并改为 ⬜，按 Phase 4 进入 Champion/Challenger 资格与回退；O1 仍保持 ⬜，待 H6 与共享候选准入边界明确后进入。
+
+### 2026-08-01 · H4 时态因果—机理断言与证据层（门 TC62-CAUSAL）
+
+- 状态：H4 ✅。数据库迁移 head 推进到 `v80`；新增 `causal_assertion.v1`、`CausalAssertionService` 和 Graph IPC/preload 入口。revision 链只允许追加，数据库触发器拒绝 update/delete 与断链写入。
+- 证据分族：MECHANISM、OPERATIONAL_EVENT、DAG_BBN、STATISTICAL_ASSOCIATION、MODEL_ATTRIBUTION、CAUSAL_HYPOTHESIS、CAUSAL_VALIDATED 分开保存；完整 lag、hash、混杂、负对照和批准复核协议缺失时不得晋级 `VALIDATED`，相反效应冲突显式降级。
+- 根因接入：RootCauseEvidencePathService 仅消费每个 assertion key 的最新修订；旧 `causal_edges` 仍固定映射为 `CAUSAL_HYPOTHESIS`，降级断言不会冒充已验证因果。
+- 交付文件：`src/shared/contracts/causal-assertion.ts`、`src/services/causal-assertion-service.ts`、`src/main/db-migrations.ts`、`src/services/root-cause-evidence-path-service.ts`、`src/main/ipc/graph.ts`、`src/main/preload.ts`、`src/services/index.ts`、`test/v62-h4-causal.js`、`package.json` 与 `docs/CURRENT_BASELINE.md`。
+- 门禁证据：`npm run test:v62-h4-causal` **8/8**、`npm run build`、`npm run test:ipc-contract`、`node scripts/ipc-new-handler-gate.js`、`npm run test:v62-w3-rca`、`npm run test:docs-truth`、`git diff --check` 均 exit 0。
+
+### 2026-08-01 · V6.2 依赖就绪度重算（H4 收口后）
+
+- H4 改为 ✅；H5 的 G1/H2 前置已满足，按 Phase 4 继续进入 H5。H6 继续等待 H5；O1 保持 ⬜，避免与 H5 并行写共享约束/候选准入边界。
+
+### 2026-08-01 · O1 图谱约束编译器（门 TC62-CONSTRAINT）
+
+- 状态：O1 ✅。新增 `constraint_set.v2` 与 `ConstraintCompilerService`，把工业极值、安全范围、设备工作区/联锁、MV 白名单、步长/速率、单位维度、守恒、机理域、周期/模式、单调性、规则和 OOD 证据统一编译为确定性约束集；缺失硬约束、范围冲突、非法规则 AST 或非 MV 候选均 fail-closed。
+- 消费链：Graph IPC/preload 提供约束编译；`ml:suggestSampling` 的 GPBO 边界、步长、What-if 限制和机理约束统一取自同一 `ConstraintSet`，输出内容哈希用于重放；反算/策略点适配器已在合同中固定，候选实际准入由 O2 继续收口。
+- 门禁证据：`npm run test:v62-o1-constraints` **6/6**、`npm run build`、`npm run ipc:contract`、`npm run ipc:new-handler-gate`、`npm run test:v60-c2b-constrained-bo`、`npm run test:docs-truth`、`git diff --check` 均 exit 0。
+
+### 2026-08-01 · O2 统一候选信封与准入服务（门 TC62-ADMISSION）
+
+- 状态：O2 ✅。新增 `decision_candidate_envelope.v1`、`candidate_admission.v1`、`CandidateAdmissionService` 和 v82 `decision_candidate_admissions` 追加式明细账；What-if/反算/GPBO/DE 共享快照、模型、feature schema、约束 hash、MV 变量、预测区间、OOD、CVaR 和目标值字段。
+- 准入顺序固定为有限数、MV、单位/量纲、步长/速率、工业/设备边界、物理/机理、独立 `predictEphemeral`、OOD、Conformal/Mondrian 区间、CVaR、生产证据、重复与非支配；硬失败为 `REJECTED`，证据不足为 `CONDITIONAL`，全通过才为 `ACCEPTED`，全部不可行返回原因而不伪造建议。
+- 持久化与入口：`ml:admitCandidates` 由主进程编译 O1 约束并执行独立反事实预测；v82 账支持反向重迁、同输入幂等、换信封复用 candidate ID 拒绝，正文/状态/删除由 DB 触发器封死。
+- 门禁证据：`npm run test:v62-o2-admission` **8/8**、`npm run build`、`npm run ipc:contract`、`npm run ipc:new-handler-gate`、`npm run test:docs-truth`、`git diff --check` 均 exit 0。
+
+### 2026-08-01 · O3 稳健多目标策略点与非支配筛选（门 TC62-ROBUST）
+
+- 状态：O3 ✅。新增 `robust_strategy.v1` 与 `RobustOptimizationService`，按显式目标方向、区间 worst-case、设备安全裕度、输入不确定性和 CVaR 安全分数做真实 non-dominated filtering，确定性选择保守/均衡/积极策略点；候选不足或风险未校准时如实返回缺失标签/warning。
+- W-8 收口：经济寻优通过 `field_dictionary.process_code` 过滤 `field_economics`，当前工艺/显式全局字段才可进入 payload，其他工艺系数不再污染目标函数。
+- G1 回归基线同步：W-8 收口后刷新 `test/fixtures/v62-g1/offline-baseline.golden.json` 至 `v62.g1.offline.v4`；`npm run test:v62-g1-characterization` 已通过，缺少当前工艺 G1C 能耗绑定时明确阻断，不再跨工艺借用系数。
+- 门禁证据：`npm run test:v62-o3-robust` **5/5**、`npm run build`、`npm run test:docs-truth`、`git diff --check` 均 exit 0；未将既有三组权重解宣称为 Pareto 前沿。
+
+### 2026-08-01 · O4 场景与极端工况压力测试（开工记录）
+
+- 范围：在 O3 策略点之后增加确定性的六类联合扰动矩阵与逐候选场景评估；独立输出最坏目标、硬约束违例概率、模型失配/标签延迟风险和放弃优化理由，不把合成场景当作现场概率或收益证据。
+- 文件所有权：协调者单写 O4 contract/service、专项夹具、`package.json`、`docs/V6.2/list.md` 与 `docs/CURRENT_BASELINE.md`；不新增控制写入通道、不修改既有 O3 结果账，保留工作区既有差异，不提交/推送。
+- 计划门禁：TC62-STRESS 动态反例、build、O3 回归、docs-truth、diff-check；不在本任务普通修改后重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · O4 场景与极端工况压力测试（门 TC62-STRESS）
+
+- 状态：O4 ✅。新增 `stress_scenario.v1` 与 `StressScenarioService`，固定生成基线、六类单因子、联合中等和联合极端场景；按 O3 目标方向输出最坏目标，按 O1 硬约束余量计算经验/加权违例概率。
+- 失效安全：缺场景评估、目标值、约束余量或非有限值计入违例并放弃；模型失配、标签延迟或超出调用方阈值时给出明确放弃原因；阈值内仍有越限只输出 `CONDITIONAL`，不发放执行许可。
+- 交付文件：`src/shared/contracts/stress-scenario.ts`、`src/services/stress-scenario-service.ts`、`src/services/index.ts`、`test/v62-o4-stress.js`、`package.json`、`docs/V6.2/SPEC-场景压力测试契约v1.md` 与 `docs/CURRENT_BASELINE.md`。
+- 门禁证据：`npm run test:v62-o4-stress` **7/7**、`npm run build`、`node --check test/v62-o4-stress.js`、`npm run test:docs-truth`、`git diff --check` 均 exit 0；O4 不新增数据库迁移、不新增控制写入通道，未将经验矩阵当作现场频率/收益证据。
+
+### 2026-08-01 · O5 影子运行与建议安全盾（开工记录）
+
+- 范围：新增服务端派生的 `SHADOW_ONLY/REVIEW_REQUIRED/EXECUTABLE_SUGGESTION/BLOCKED` 安全盾判定；组合 O2 准入、O3 稳健、O4 压力、规则/机理、权限/UQ、C6 人工批准和动作包观察/回退条件。
+- 文件所有权：协调者单写 O5 contract/service、专项门禁、`package.json`、状态文档；不改控制通道、不让 renderer 自报资格、不新增平行事实表，保留工作区既有差异，不提交/推送。
+- 计划门禁：TC62-SHADOW 反例、O2/O3/O4 回归、build、IPC/文档事实门、diff-check；普通修改阶段不重复完整 `npm run verify`/`npm run test:ui`。
+
+### 2026-08-01 · O5 影子运行与建议安全盾（门 TC62-SHADOW）
+
+- 状态：O5 ✅。新增 `recommendation_safety_shield.v1`、`SafetyShieldService` 和 `ShadowRunReceipt`；主进程来源、候选信封/影子哈希、只读模式、零推荐写入、零控制写入、零写通道均由服务端重新核验。
+- 十门判定固定组合 O2 候选准入、O3 稳健策略、O4 压力测试、规则、机理、实体权限/capability、H5 UQ、C6 人工批准和 I7 动作包；仅 `EXECUTABLE_SUGGESTION` 可执行级展示，必须携带观察期、监测变量、停止和回退条件，任何状态都不开放 DCS/MES 直控。
+- 交付文件：`src/shared/contracts/safety-shield.ts`、`src/services/safety-shield-service.ts`、`src/services/index.ts`、`test/v62-o5-safety-shield.js`、`package.json`、`docs/V6.2/SPEC-影子运行与建议安全盾契约v1.md` 与 `docs/CURRENT_BASELINE.md`。
+- 门禁证据：`npm run test:v62-o5-safety-shield` **7/7**、`npm run build`、`node --check test/v62-o5-safety-shield.js`、`npm run test:docs-truth`、`git diff --check` 均 exit 0；不新增迁移/平行事实表，不接受 renderer 自报门禁事实。
+
+### 2026-08-01 · V1 迁移与 schema 契约门（门 TC62-DB）
+
+- 状态：V1 ✅。当前迁移 head 为 `v82`；新库完整初始化到 head，`production_evidence_snapshots` 历史快照表可读；`getMigrationPlan(81)` 只返回 v82，head 后无隐式迁移包。
+- O2 v82 追加式准入账补充精确列序校验、FK 校验、index/trigger/hash 契约；畸形同名表在建索引前明确以 schema drift 阻断，不接受 `CREATE IF NOT EXISTS` 假绿。
+- 门禁证据：`npm run test:v62-v1-db` **5/5**、`npm run build`、`node --check test/v62-v1-db.js` 均 exit 0；专项覆盖 fresh、reverse→re-forward、FK/check/index/trigger、hash 列和畸形同名表。
+
+### 2026-08-01 · V2 化工反例数据工厂门（门 TC62-CHEM）
+
+- 状态：V2 ✅。新增 `chemical_counterexample_factory.v1` 合成夹具，覆盖十类跨量纲、单位、气体状态、回流、库存、反应、周期、缺测、事件切换和化验时滞反例；夹具只用于可重复的 fail-closed 回归，不冒充现场数据。
+- 门禁证据：`npm run test:v62-v2-chem` **5/5**、`npm run build`、`node --check test/v62-v2-chem.js` 均 exit 0；既有 I2 真实边界回归保持为独立事实来源。
+
+### 2026-08-01 · V3 预测准确性与校准基准门（门 TC62-ACCURACY）
+
+- 状态：V3 ✅。新增 `accuracy_benchmark.v1` 与分层基准服务，固定时间、批次、工况、极端和训练基线切分，计算 MAE/RMSE、拒答率、区间覆盖、OOD、规则命中和缺失率；非真实 production batch、批次数不足或未签字时明确返回 `NO_FIELD_CONCLUSION`。
+- 门禁证据：`npm run test:v62-v3-accuracy` **6/6**、`npm run build`、`node --check test/v62-v3-accuracy.js` 均 exit 0；本轮不宣称现场准确率或收益。
+
+### 2026-08-01 · V4 外发、安全和证据门（门 TC62-SEC）
+
+- 状态：V4 ✅。复用 C5/O5 的服务端门禁并新增安全回归，覆盖云端最小化、prompt-as-data、单一 canonical graph block、伪造证据拒绝和主进程影子隔离；原始值、位号、路径、renderer 影子收据和控制写入均 fail-closed。
+- 门禁证据：`npm run test:v62-v4-security`、`npm run build`、`node --check test/v62-v4-security.js` 均 exit 0；C5/O5 专项回归留在最终集中收口。
+
+### 2026-08-01 · V5 大图/长时序性能与恢复门（门 TC62-PERF）
+
+- 状态：V5 ✅（代码门）。超过十万行的 historian 聚合已扩展到只读工作线程，返回有界窗口桶而不回传原始点；本地 120,000 点夹具验证线程心跳、96 桶聚合和非法桶数 fail-closed。百万点、固定硬件 P95 与现场恢复数据仍不得在本轮被冒充为已签字事实。
+- 门禁证据：`npm run test:v62-v5-performance` **2/2**、`npm run build`、`node --check test/v62-v5-performance.js` 均 exit 0。
+
+### 2026-08-01 · W5 图上选子图生成任务（门 TC62-GTASK）
+
+- 状态：W5 ✅。图谱运行/分析视图支持授权子图选择、问题锚点、证据时间窗和目标摘要；主进程重新读取 Graph Data Overlay、Replay、ACL、字段分类/质量与外发分级，输出本地/云端/任务漏斗和阻断项。
+- 创建链路：服务端预览哈希通过后，主进程再次复核并复用既有 `productionBatchTaskService`，图上下文收据写入既有 `analysis_tasks.expert_note`，再调用既有 `process.importSubgraph`；任务复用时拒绝不同图上下文和静默改派。
+- 交付文件：`src/shared/contracts/graph-task-generation.ts`、`src/services/graph-task-generation-service.ts`、`src/main/ipc/graph.ts`、`src/main/preload.ts`、`src/renderer/pages/page-process-graph.js`、`src/services/production-batch-task-service.ts`、`test/v62-w5-graph-task.js`、`docs/V6.2/SPEC-图上选子图生成任务契约v1.md` 与 `package.json`。
+- 门禁证据：`npm run test:v62-w5-graph-task` **6/6**、`npm run build`、`node --check test/v62-w5-graph-task.js`、`node --check src/renderer/pages/page-process-graph.js` 均 exit 0；未新增迁移、平行任务表或控制通道。
+
+### 2026-08-01 · W6 图谱版本差异与 MOC（门 TC62-MOC）
+
+- 状态：W6 ✅。不恢复退役 `graph_snapshots/moc_requests` 中心；以活图谱规范化投影和 G3 `GRAPH_REVISION` 工件作为版本事实，新增确定性节点/边/字段绑定差异、物理/规则/模型重检、作者≠独立复核人、外部 MOC 影子和替代收据。
+- 治理接线：`GRAPH_REVISION` 已纳入配置变更集的四眼域，可在既有草稿→影响预览→批准→原子 apply 流程中注册新版本并将旧 ACTIVE 标为 `SUPERSEDED`；历史任务引用保持不变。字段分级、经济账套、表达式规则直写不再吞掉治理异常，失败回滚并提示走配置变更集。
+- 交付文件：`src/shared/contracts/graph-version-moc.ts`、`src/services/graph-version-moc-service.ts`、`src/services/configuration-change-set-service.ts`、`src/main/ipc/graph.ts`、`src/main/preload.ts`、`src/renderer/pages/page-process-graph.js`、`test/v62-w6-moc.js`、`test/v62-w6-moc-db.js`、`docs/V6.2/SPEC-图谱版本差异与MOC契约v1.md` 与 `package.json`。
+- 门禁证据：`npm run test:v62-w6-moc` **7/7**、`npm run test:v62-w6-moc-db`、`npm run test:v62-g4-governance`、`npm run test:p0a-rule-governance`、`npm run build`、两个 W6 Node 语法检查均 exit 0；无新增迁移、平行 MOC 表或控制通道。
+
+### 2026-08-01 · V6 角色、可用性与可访问性门（门 TC62-UX）
+
+- 状态：V6 ✅。新增角色/可用性门契约和静态回归；四视图继续共享工艺图谱画布，operator/分析/审计只读，组态高危编辑保持 admin + Capability Token，W6 版本差异入口明确只读预览。
+- 文案与交互：补齐 W5/W6 英文词典；视图选择器、状态反馈、弹窗关闭、组态入口和字典抽屉保持语言无关 action 委托。冒烟动作先切换 admin 到组态视图再访问字典入口，未放宽角色权限。
+- 交付文件：`docs/V6.2/SPEC-角色可用性与可访问性门契约v1.md`、`test/v62-v6-ux.js`、`test/smoke-actions.js`、`src/renderer/locales/en.js`、`package.json`。
+- 门禁证据：`npm run test:v62-v6-ux` **6/6**、`npm run test:v62-w1-views` **8/8**、`node scripts/i18n-check.js` exit 0；`npm run test:ui` 真实 Chromium 中英文各 14 页、键盘、1280×800/1024×700 普通与大字号、亮暗主题均通过（失败 0、警告 0，耗时约 170 秒）。1366×768/150% 现场环境确认仍属于 V7/FAT-SAT，不冒充自动门事实。
+
+### 2026-08-01 · O6 受控现场试点证据契约（代码门，现场状态保持 ⏸）
+
+- 状态：O6 仍为 `⏸`。新增 `controlled_pilot.v1` 证据契约和纯服务，复用现有生产证据快照/建议/反馈引用，不新增迁移、平行试点表或控制写入通道。
+- 代码门行为：质量、能耗、收益分别按同单位聚合；约束、采纳、回退、完成时间、求助次数和人工步骤均有来源；低风险/零直控/回退验证/真实生产批次/项目负责人≠工艺负责人双签全部满足才可返回 `SIGNED`。合成/混合数据、缺真实批次、缺独立双签或回退未验证明确返回 `NO_FIELD_CONCLUSION`，影子运行返回 `SHADOW_ONLY`。
+- 演示种子：新增 `test/fixtures/v62-field-evidence-demo.json`、`test/v62-field-evidence-demo.js` 和《现场证据演示种子数据 v1》；按实际 `needle_coke` 工艺编码、节点、阶段和测点生成三组虚构批次、两名演示用户、四条用户记录、三类 FAT/SAT 案例及两条 `TEST_SEED_SIGNATURE` 测试签字记录，明确标记 `SYNTHETIC_DEMO_NOT_REAL_PRODUCTION`，自检不得形成现场结论。
+- 交付文件：`src/shared/contracts/controlled-pilot.ts`、`src/services/controlled-pilot-service.ts`、`test/v62-o6-pilot.js`、`docs/V6.2/SPEC-受控现场试点证据契约v1.md` 与 `package.json`。
+- 门禁证据：`npm run test:v62-o6-pilot` **8/8**、`npm run test:v62-field-evidence-demo`、`npm run build`、`node --check test/v62-o6-pilot.js` 均 exit 0；测试中的 REAL_PRODUCTION 字段是契约夹具，演示种子也明确保持 SYNTHETIC，不是项目现场事实。待项目负责人补录真实批次/用户/签字后，才可将 O6 改为 ✅。
+
+### 2026-08-01 · O7 安全策略学习研究门（代码门，研究状态保持 ⏸）
+
+- 状态：O7 仍为 `⏸`，因为任务依赖 O6 现场试点后另行立项。新增 `safety_policy_research_gate.v1`，只审查离线/影子 constrained policy 或 safe RL，不新增控制通道。
+- 代码门行为：环境必须可复现/可回放并有转移哈希、确定性 seed 和场景数；必须有控制屏障、不变集、适用域、超时、回退、作者≠复核人；直控、控制通道、生产交付请求或非影子边界直接 `BLOCKED`。即使 `GO_SHADOW_RESEARCH`，`production_delivery` 仍固定 `FORBIDDEN`。
+- 种子演练：现场证据演示种子可复用 `needle_coke` 图谱和三组现场记录做可复现离线/影子回放；O7 测试种子评审只验证 `GO_SHADOW_RESEARCH` 与生产交付 `BLOCKED` 路径，不替代 O6 现场试点或独立安全评审，O7 正式状态仍保持 `⏸`。
+- 交付文件：`src/shared/contracts/safety-policy-research-gate.ts`、`src/services/safety-policy-research-gate-service.ts`、`test/v62-o7-policy-gate.js`、`docs/V6.2/SPEC-安全策略学习研究门契约v1.md` 与 `package.json`。
+- 门禁证据：`npm run test:v62-o7-policy` **8/8**、`npm run build`、`node --check test/v62-o7-policy-gate.js` 均 exit 0；合成 gate fixture 不替代安全负责人评审。
+
+### 2026-08-01 · V7 现场 FAT/SAT 与收益声明契约（代码门，现场状态保持 ⏸）
+
+- 状态：V7 仍为 `⏸`。新增 `field_acceptance.v1`，严格要求 O6 `SIGNED`、真实生产环境、FAT 与 SAT 均 `PASS`、至少三类问题、完整现场指标和项目负责人≠工艺负责人双签，才允许 `PRODUCT_CLAIM_ALLOWED`。
+- 现场声明边界：缺真实数据、缺三类问题、缺独立签字、约束阻断或 O6 未签字均不得形成产品声明；测试夹具只证明拒答/阻断路径。
+- 种子演练：已补三组 `needle_coke` 虚构批次、两名演示用户、四条用户记录、三类 FAT/SAT 问题样例、两条 `TEST_SEED_SIGNATURE` 及待执行的 `fat_sat.fat/sat` 证据对象；可继续编写并回放 V7 的完整字段链路，但预期仍为 `NO_FIELD_CONCLUSION`，不改变现场状态。
+- 交付文件：`src/shared/contracts/field-acceptance.ts`、`src/services/field-acceptance-service.ts`、`test/v62-v7-field-acceptance.js`、`docs/V6.2/SPEC-现场FAT-SAT与收益声明契约v1.md` 与 `package.json`。
+- 门禁证据：`npm run test:v62-v7-acceptance` **8/8**、`npm run build`、`node --check test/v62-v7-field-acceptance.js` 均 exit 0；当前没有项目方实际 FAT/SAT 记录和签字，V7 不改 ✅。
+
+### 2026-08-01 · V8 文档与运行手册（文档门，依赖 V7 保持 ⏸）
+
+- 状态：V8 仍为 `⏸`，因为 V7 现场 FAT/SAT 尚未完成。新增《图谱中心运行与审计手册 v1》，覆盖语义词典、测点绑定、局部机理/模型卡、上下文清单、拒答降级、影子运行、故障恢复/模型回退、审计取证和现场交接。
+- 手册明确：文档门不等同发布批准；O6/V7 缺真实生产证据或双签时保持待定；H3 仅允许离线/影子回放且不自动晋级；任何模型/优化/影子策略不直接写 DCS/MES/PLC。
+- 种子演练：运行手册新增隔离测试种子演练步骤，说明 `TEST_SEED_SIGNATURE`、FAT/SAT 待执行和清库边界；该步骤只扩展可复现的文档/审计演练，不把 V8 依赖的 V7 现场门改为完成。
+- 交付文件：`docs/V6.2/RUNBOOK-图谱中心运行与审计手册v1.md`、`test/v62-v8-docs.js` 与 `package.json`。
+- 门禁证据：`npm run test:v62-v8-docs` **6/6**、`npm run test:v62-list-truth` 均 exit 0；必备章节、状态边界、8+ 个相对链接、待定状态检查、V6.2 46 项任务/完成记录覆盖及 I1 NULL 工艺节点裁定事实检查通过。V7 现场门未通过前，V8 不改 ✅。
+
+### 2026-08-01 · V6.2 集中收口
+
+- 截至当日，全部可在仓库内验证的 V6.2 任务门均已完成；按 2026-08-01 当时裁定 H3 `🚫` 推迟 V6.3，O6/O7/V7/V8 `⏸` 因真实生产现场证据、独立签字/FAT-SAT 等仓外依赖保持待定。2026-08-02 H3 已重新激活并完成 TC62-GNN，当前仅 O6/O7/V7/V8 仍保持 `⏸`；这些状态不构成产品收益或正式发布声明。
+- 最终 `npm run verify` exit 0（约 385 秒）；主回归 **1228 passed / 0 failed / 29 skipped**。V6.2 closeout、build、IPC、i18n、docs/link、Electron exit-code 与 `git diff --check` 门均通过；本轮未提交或推送。
+
+### 2026-08-02 · H3 拓扑感知时空 Challenger（TC62-GNN）
+
+- 状态：H3 由 `🔄` 改为 `✅`。完成范围是离线/影子回放安全门，不包含 GNN 训练器、生产晋级、自动控制、IPC/renderer 或现场收益声明。
+- 交付：`topology_temporal_challenger.v1` 共享契约、纯 TypeScript `TopologyTemporalChallengerService`、H6 handoff、H3 专项契约文档和运行手册边界；服务无数据库/IPC/生产写入。
+- 关键门：同一不可变 snapshot、图/字段/快照 hash、拓扑路径方向、cutoff 前特征、`VALID` 质量、有效区间、资源预算、timeout、`production_delivery=FORBIDDEN`、recommendation/控制写入阻断和 `auto_promotion=false`。
+- 反例门：`npm run test:v62-h3-topology` **13/13**；覆盖错误契约版本、合成/服务端来源漂移、缺质量/反馈标记、未来特征泄漏、hash 漂移、生产/控制/recommendation 写入、超时熔断、工程约束 HOLD、区间错误、资源超限及输入重排稳定重放。
+- 受影响文档/回归：`npm run test:v62-v8-docs` **6/6**、`npm run test:docs-truth`、`npm run test:doc-links`、现场种子回放、O7 **8/8**、`tsc`、`node --check` 和 `git diff --check` 均 exit 0；未重复完整 `verify`，遵循项目负责人关于逐项门禁的节约规则。
+
+### 2026-08-02 · O6/O7/V7 代码门复核
+
+- O6 补强 `BLOCKED` 约束案例、缺失/类型混淆直控边界、低风险/回退布尔字段和签字时间类型的 fail-closed；O7 补强缺失/类型错误直控标记、控制通道数组、生产交付标记（含缺失标记）和复核时间类型的 `NO_GO`；V7 补强 FAT/SAT 双证据、现场确认类型、双负责人签字时间类型和同一验收包的 `process_code` 作用域，跨工艺案例返回 `CASE_PROCESS_SCOPE_MISMATCH`。
+- `npm run test:v62-o6-pilot` **8/8**、`npm run test:v62-o7-policy` **8/8**、`npm run test:v62-v7-acceptance` **8/8**、`npm run test:v62-field-evidence-demo` 和 `tsc` 均 exit 0。
+- O6/O7/V7/V8 继续保持 `⏸`：测试种子只证明代码、回放和拒答路径，不替代真实生产批次、现场环境、独立签字、安全评审或 FAT/SAT。
+
+### 2026-08-02 · V6.2 集中专项 closeout 复核
+
+- `npm run test:v62-closeout` exit 0；覆盖 V6.2 状态真值门、H3/H5/H6、O1～O7、O6/V7 现场证据演示种子回放、V1～V8、W5/W6 及 W6 数据库专项门。该门证明仓内代码/契约回归通过，不改变 O6/O7/V7/V8 的外部待定状态。
