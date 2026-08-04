@@ -611,6 +611,13 @@ contextBridge.exposeInMainWorld('api', {
     hasPassword:    () => ipcRenderer.invoke('auth:hasUsers'),
     verifyPassword: (password: string) => ipcRenderer.invoke('auth:verifyPassword', password),
   },
+  // V6.3 S4：生产范围授权（user_access_scopes，管理员专用）
+  accessScope: {
+    listDictionary: () => ipcRenderer.invoke('accessScope:listDictionary'),
+    listForUser:    (userId: number) => ipcRenderer.invoke('accessScope:listForUser', userId),
+    grant:          (p: unknown) => ipcRenderer.invoke('accessScope:grant', p),
+    revoke:         (scopeId: number) => ipcRenderer.invoke('accessScope:revoke', scopeId),
+  },
   // P3-T1: 许可证管理命名空间
   license: {
     getStatus: () => ipcRenderer.invoke('auth:getLicenseStatus'),
@@ -764,6 +771,10 @@ contextBridge.exposeInMainWorld('api', {
     promote: (candidate_model_registry_id: number, note: string, capabilityToken: string) => ipcRenderer.invoke('modelChampion:promote', { candidate_model_registry_id, note, capabilityToken }),
     rollback: (process_code: string, reason: string, capabilityToken: string) => ipcRenderer.invoke('modelChampion:rollback', { process_code, reason, capabilityToken }),
     autoRollback: (input: { process_code: string; signal: unknown; capabilityToken: string }) => ipcRenderer.invoke('modelChampion:autoRollback', input),
+  },
+  modelValidation: {
+    record: (input: unknown) => ipcRenderer.invoke('modelValidation:record', input),
+    list: (model_registry_id: number) => ipcRenderer.invoke('modelValidation:list', { model_registry_id }),
   },
   productionEvidence: {
     assess: (dims: unknown) => ipcRenderer.invoke('productionEvidence:assess', { dims }),
@@ -943,6 +954,8 @@ contextBridge.exposeInMainWorld('api', {
     approve:     (approvalUuid: string, operator: string, note?: string) => ipcRenderer.invoke('outbound:approve', approvalUuid, operator, note),
     reject:      (approvalUuid: string, operator: string, note?: string) => ipcRenderer.invoke('outbound:reject', approvalUuid, operator, note),
     listAudits:  (taskId: number)                           => ipcRenderer.invoke('outbound:listAudits', taskId),
+    /** S6：跨任务待批队列（外发审批界面用）。 */
+    listPending: ()                                         => ipcRenderer.invoke('outbound:listPending'),
   },
 
   /** GD-4 反哺语料管理（RAG / Few-Shot / SFT / DPO 超集） */

@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
+import { modelValidationRunRepository } from '../repositories/model-validation-run-repository';
+import { governanceService } from './governance-service';
 import {
   CHAMPION_ACTIONS,
   CHAMPION_CHALLENGER_CONTRACT,
@@ -128,6 +130,29 @@ function activeCriteria(): ChampionChallengerCriteria {
 export interface ChampionEvaluateOptions {
   champion_model_registry_id?: unknown;
   actor?: ModelRegistryActor;
+}
+
+/** S5：`model_validation_runs` 唯一的应用层写入请求形状；renderer 只传候选证据，
+ *  actor、trainer 独立性和治理鉴权全部由服务端重算，不接受 renderer 声称的角色。 */
+export interface ValidationRunRecordInput {
+  model_registry_id: unknown;
+  /** 调用方必须显式声明预期工艺，服务端据此拒绝跨工艺引用，而不是隐式信任 model_registry_id。 */
+  process_code: unknown;
+  validation_type: unknown;
+  /** 必须是 64 位十六进制内容哈希（与系统内 dataset_sha256 同一约定），拒绝任意文本引用。 */
+  dataset_snapshot_id: unknown;
+  metrics: unknown;
+  pass: unknown;
+}
+
+export interface ValidationRunRecord {
+  id: string;
+  model_registry_id: number;
+  validation_type: string;
+  dataset_snapshot_id: string;
+  pass: boolean;
+  executed_at: string;
+  executed_by_user_id: number;
 }
 
 export class ChampionChallengerService {
@@ -409,6 +434,115 @@ export class ChampionChallengerService {
     if (!breached) return { rolled_back: false, reason_codes: ['CIRCUIT_NOT_OPEN'] };
     const reason = String(signal?.reason || 'H6 shadow/constraint circuit breaker opened').trim();
     return this.rollback(processCode, reason, actor, 'CIRCUIT_BREAKER_ROLLBACK');
+  }
+
+  /** metrics 结构随 validation_type 不同；这里复用 factGate 读侧同一套字段名约定，
+   *  拒绝缺少可判定字段或字段类型/量纲非法的记录，避免"写进去但读不出来"的伪证据。 */
+  private assertMetricsShape(type: typeof VALIDATION_TYPES[number], metrics: Record<string, unknown>): void {
+    const invalid = (why: string): never => { throw new ChampionChallengerError('VALIDATION_METRICS_INVALID', `${type} 验证 metrics 结构非法：${why}`); };
+    if (type === 'BATCH_HOLDOUT' || type === 'TIME_HOLDOUT') {
+      const mae = targetMetrics(metrics, 'mae');
+      if (Object.keys(mae).length === 0) invalid('必须包含至少一个目标的有限非负 mae_by_target/metrics_by_target.mae');
+      return;
+    }
+    if (type === 'ENGINEERING_TOLERANCE') {
+      const tolerance = metrics.max_abs_error_by_target;
+      if (!tolerance || typeof tolerance !== 'object' || Array.isArray(tolerance)) invalid('必须包含 max_abs_error_by_target 对象');
+      const entries = Object.entries(tolerance as Record<string, unknown>);
+      if (entries.length === 0 || entries.some(([, v]) => finiteNumber(v) === null || (finiteNumber(v) as number) < 0)) {
+        invalid('max_abs_error_by_target 每个目标必须是有限非负数值');
+      }
+      return;
+    }
+    if (type === 'OOD') {
+      const rate = metricNumber(metrics, 'observed_ood_rate', 'ood_rate');
+      if (rate === null || rate < 0 || rate > 1) invalid('必须包含 [0,1] 区间的有限 observed_ood_rate/ood_rate');
+      return;
+    }
+    // SHADOW
+    const samples = metricNumber(metrics, 'sample_count', 'n', 'observations');
+    const failureRate = metricNumber(metrics, 'failure_rate', 'shadow_failure_rate');
+    const constraintRate = metricNumber(metrics, 'constraint_violation_rate', 'constraint_violations_rate');
+    const sameSnapshot = metricBoolean(metrics, 'same_snapshot', 'snapshot_match');
+    const recWritten = metricNumber(metrics, 'recommendations_written', 'recommendation_writes');
+    if (samples === null || samples < 0) invalid('必须包含非负 sample_count/n/observations');
+    if (failureRate === null || failureRate < 0 || failureRate > 1) invalid('必须包含 [0,1] 区间的 failure_rate/shadow_failure_rate');
+    if (constraintRate === null || constraintRate < 0 || constraintRate > 1) invalid('必须包含 [0,1] 区间的 constraint_violation_rate/constraint_violations_rate');
+    if (sameSnapshot === null) invalid('必须包含布尔值 same_snapshot/snapshot_match');
+    if (recWritten === null || recWritten < 0) invalid('必须包含非负 recommendations_written/recommendation_writes');
+  }
+
+  /**
+   * S5：`model_validation_runs` 的唯一应用层写入口。写入前重算训练者/验证者独立性与
+   * governance ACL（VALIDATE 动作、MODEL_VALIDATION 资源），拒绝训练者自验、跨工艺引用、
+   * 缺少数据集快照绑定、metrics 结构非法与重复登记；写入与审计同一事务，审计失败则整
+   * 条记录连同 id 一起回滚，不占用 id、不留半写状态。
+   */
+  recordValidationRun(input: ValidationRunRecordInput, actor: ModelRegistryActor): ValidationRunRecord {
+    const modelId = positiveId(input.model_registry_id, 'model_registry_id');
+    const model = this.registry(modelId);
+
+    const declaredProcess = typeof input.process_code === 'string' ? input.process_code.trim() : '';
+    if (!declaredProcess) throw new ChampionChallengerError('PROCESS_CODE_REQUIRED', '登记验证记录必须声明工艺代码');
+    if (declaredProcess !== model.process_code) {
+      throw new ChampionChallengerError('CROSS_PROCESS_REFERENCE', `声明工艺 ${declaredProcess} 与模型注册工艺 ${model.process_code} 不一致，禁止跨工艺引用验证记录`);
+    }
+
+    if (!(VALIDATION_TYPES as readonly string[]).includes(String(input.validation_type))) {
+      throw new ChampionChallengerError('VALIDATION_TYPE_INVALID', 'validation_type 必须是 TIME_HOLDOUT/BATCH_HOLDOUT/OOD/ENGINEERING_TOLERANCE/SHADOW 之一');
+    }
+    const validationType = input.validation_type as typeof VALIDATION_TYPES[number];
+
+    const snapshotId = typeof input.dataset_snapshot_id === 'string' ? input.dataset_snapshot_id.trim() : '';
+    if (!/^[a-f0-9]{64}$/i.test(snapshotId)) {
+      throw new ChampionChallengerError('DATASET_SNAPSHOT_ID_INVALID', 'dataset_snapshot_id 必须是 64 位十六进制内容哈希，禁止裸文本/可猜测引用充当数据集快照绑定');
+    }
+
+    if (!input.metrics || typeof input.metrics !== 'object' || Array.isArray(input.metrics)) {
+      throw new ChampionChallengerError('VALIDATION_METRICS_INVALID', 'metrics 必须是对象');
+    }
+    const metrics = input.metrics as Record<string, unknown>;
+    this.assertMetricsShape(validationType, metrics);
+
+    if (typeof input.pass !== 'boolean') throw new ChampionChallengerError('VALIDATION_PASS_INVALID', 'pass 必须是布尔值');
+
+    // 训练者不得自验：先查真实训练者身份，再核验 governance ACL 是否授予验证职责。
+    const trainer = this.trainerUserId(model);
+    governanceService.assertDifferentActors(trainer, actor.userId, 'VALIDATION_ACTOR_NOT_INDEPENDENT', '验证执行者不得是该模型的训练者本人');
+    try {
+      governanceService.assertResourceAccess(actor, { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(modelId) });
+    } catch (error) {
+      const value = error as { errorCode?: unknown; message?: unknown };
+      throw new ChampionChallengerError(typeof value?.errorCode === 'string' ? value.errorCode : 'VALIDATION_ACTOR_UNAUTHORIZED', String(value?.message || '验证执行者缺少 MODEL_VALIDATION 的 VALIDATE 治理授权'));
+    }
+
+    const db = getDatabase();
+    if (modelValidationRunRepository.findDuplicate(modelId, validationType, snapshotId, db)) {
+      throw new ChampionChallengerError('VALIDATION_RUN_DUPLICATE', '相同模型、验证类型与数据集快照的验证记录已存在，禁止重复登记；如需修正请登记新的快照');
+    }
+
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const tx = db.transaction(() => {
+      modelValidationRunRepository.insert({
+        id, model_registry_id: modelId, validation_type: validationType, dataset_snapshot_id: snapshotId,
+        metrics_json: JSON.stringify(metrics), pass: input.pass ? 1 : 0, executed_at: now,
+        executed_by: actor.name, executed_by_user_id: actor.userId,
+      }, db);
+      auditRepository.writeAuditLog({
+        action_code: 'MODEL_VALIDATION_RUN_RECORDED', action_target_type: 'model_validation_runs', action_target_uuid: id,
+        operator_name: actor.name,
+        detail_json: JSON.stringify({ model_registry_id: modelId, process_code: declaredProcess, validation_type: validationType, dataset_snapshot_id: snapshotId, pass: input.pass === true }),
+      }, db);
+    });
+    tx();
+    return { id, model_registry_id: modelId, validation_type: validationType, dataset_snapshot_id: snapshotId, pass: input.pass === true, executed_at: now, executed_by_user_id: actor.userId };
+  }
+
+  listValidationRuns(modelIdRaw: unknown): ReturnType<typeof modelValidationRunRepository.listByModel> {
+    const modelId = positiveId(modelIdRaw, 'model_registry_id');
+    this.registry(modelId);
+    return modelValidationRunRepository.listByModel(modelId);
   }
 }
 

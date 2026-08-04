@@ -664,13 +664,17 @@ export class ExternalModelCallService {
 
     // P3-1：读取调用模式（single | two_stage）。读取失败/旧库无列 → single（向下兼容）。
     // G7：读取工具调用回路开关（默认关闭）。
+    // S6：读取出站人工审批开关。这是安全闸，读取失败必须 fail-closed（视为需要审批），
+    // 不得像 call_mode/tool_loop_enabled 那样静默降级为"不需要"。
     let _callMode: 'single' | 'two_stage' = 'single';
     let _toolLoopEnabled = false;
+    let _requireOutboundApproval = true;
     try {
       const _rc = routingPolicyRepository.getConfig();
       _callMode = _rc.call_mode;
       _toolLoopEnabled = !!_rc.tool_loop_enabled;
-    } catch { _callMode = 'single'; _toolLoopEnabled = false; }
+      _requireOutboundApproval = !!_rc.require_outbound_approval;
+    } catch { _callMode = 'single'; _toolLoopEnabled = false; /* _requireOutboundApproval 保持 true（fail-closed） */ }
 
     // ── 云端路径门禁（本地路径不出网，全部跳过）：外发确认 + DP 预算 ──────────────
     if (!isLocalProvider) {
@@ -924,43 +928,56 @@ export class ExternalModelCallService {
       } catch { /* 证据块构建失败不阻断主流程 */ }
     }
 
-    // GD-2: T3 出站审计记录（仅云端路径）；本地路径在 GD-5 血缘里标注"原始数据未出本机"
+    // GD-2/S6: T3 出站审计记录 + 人工审批闸（仅云端路径）；本地路径在 GD-5 血缘里标注"原始数据未出本机"。
+    // 安全红线（S6）：
+    //   1) require_outbound_approval=true 时必须取得真人批准后才可外发，不得自批准。
+    //   2) escalation_reason 必须反映 GD-3 路由的真实升级原因，不得硬编码。
+    //   3) 审批记录创建/批准/消费的写入失败一律 fail-closed（阻断外发），不得吞异常继续。
+    //   4) 审批人不得是发起人——由 outboundSecurityRepository.approve() 校验 escalation_detail.requested_by。
+    //   5) 消费审批与"外发已获准"的审计落账必须原子（同一 SQLite 事务）。
     let _outboundApprovalUuid: string | null = null;
     if (!isLocalProvider) {
+      const { outboundSecurityRepository: _osr } = require('../repositories/outbound-security-repository') as typeof import('../repositories/outbound-security-repository');
+
+      // A2 修复：从 task_field_mappings 取真实字段分级计数（告别 0/0/0 占位符）
+      let _fieldSummary = { total: 0, a: 0, b: 0, c_blocked: 0, map: [] as import('../repositories/outbound-security-repository').DesensFieldEntry[] };
       try {
-        const { outboundSecurityRepository: _osr } = require('../repositories/outbound-security-repository') as typeof import('../repositories/outbound-security-repository');
+        const db = require('../main/database').getDatabase() as import('better-sqlite3').Database;
+        const mappings = db.prepare(
+          `SELECT tfm.original_field_code, tfm.original_field_name, tfm.desensitized_value,
+                  COALESCE(fc.classification, 'B') as classification
+           FROM task_field_mappings tfm
+           LEFT JOIN field_classification fc ON fc.field_code = tfm.original_field_code
+           WHERE tfm.task_id = ? AND tfm.strategy_type != 'FIELD_ALIAS'
+           ORDER BY tfm.created_at DESC LIMIT 100`
+        ).all(taskId) as Array<{ original_field_code: string; original_field_name: string; desensitized_value: string; classification: string }>;
 
-        // A2 修复：从 task_field_mappings 取真实字段分级计数（告别 0/0/0 占位符）
-        let _fieldSummary = { total: 0, a: 0, b: 0, c_blocked: 0, map: [] as import('../repositories/outbound-security-repository').DesensFieldEntry[] };
-        try {
-          const db = require('../main/database').getDatabase() as import('better-sqlite3').Database;
-          const mappings = db.prepare(
-            `SELECT tfm.original_field_code, tfm.original_field_name, tfm.desensitized_value,
-                    COALESCE(fc.classification, 'B') as classification
-             FROM task_field_mappings tfm
-             LEFT JOIN field_classification fc ON fc.field_code = tfm.original_field_code
-             WHERE tfm.task_id = ? AND tfm.strategy_type != 'FIELD_ALIAS'
-             ORDER BY tfm.created_at DESC LIMIT 100`
-          ).all(taskId) as Array<{ original_field_code: string; original_field_name: string; desensitized_value: string; classification: string }>;
+        const seen = new Set<string>();
+        for (const m of mappings) {
+          if (seen.has(m.original_field_code)) continue;
+          seen.add(m.original_field_code);
+          const cls = m.classification as 'A' | 'B' | 'C';
+          _fieldSummary.total++;
+          if (cls === 'A') _fieldSummary.a++;
+          else if (cls === 'C') _fieldSummary.c_blocked++;
+          else _fieldSummary.b++;
+          _fieldSummary.map.push({
+            real_label: m.original_field_name || m.original_field_code,
+            alias: m.desensitized_value || '',
+            class: cls,
+          });
+        }
+      } catch { /* 字段统计失败时回退 0/0/0（仅影响审批弹窗展示，不是安全门），不阻断 */ }
 
-          const seen = new Set<string>();
-          for (const m of mappings) {
-            if (seen.has(m.original_field_code)) continue;
-            seen.add(m.original_field_code);
-            const cls = m.classification as 'A' | 'B' | 'C';
-            _fieldSummary.total++;
-            if (cls === 'A') _fieldSummary.a++;
-            else if (cls === 'C') _fieldSummary.c_blocked++;
-            else _fieldSummary.b++;
-            _fieldSummary.map.push({
-              real_label: m.original_field_name || m.original_field_code,
-              alias: m.desensitized_value || '',
-              class: cls,
-            });
-          }
-        } catch { /* 字段统计失败时回退 0/0/0，不阻断 */ }
+      // 真实来源：GD-3 编排器给出的升级原因（_escalationReason）；从未发生升级、
+      // 一开始就路由到云端时（cloud_only / forceProviderId），如实标注为策略直连，
+      // 不得再冒用 'manual_override' 这种"人工强制升级"的假身份。
+      const _honestEscalationReason: import('../repositories/outbound-security-repository').OutboundEscalationReason =
+        _escalationReason ?? 'policy_direct_cloud';
 
-        const _approval = _osr.createApproval({
+      let _approval: import('../repositories/outbound-security-repository').OutboundApproval;
+      try {
+        _approval = _osr.createApproval({
           task_id: taskId,
           snapshot_id: snapshotId,
           target_provider_id: _resolvedProviderId,
@@ -971,9 +988,15 @@ export class ExternalModelCallService {
           // 逐条裁剪原因与最终字节数。此前这两列恒为 null，"发了多少、裁了什么"无据可查。
           payload_token_estimate: outboundEnvelope?.report.tokenEstimate,
           payload_cost_estimate: outboundEnvelope?.report.costEstimate ?? undefined,
-          escalation_reason: 'manual_override',
+          escalation_reason: _honestEscalationReason,
           escalation_detail: {
-            routing_stage: 1, note: 'Stage1 cloud call - auto-approved',
+            routing_stage: 1,
+            // S6：发起人身份留痕，供 approve() 拒绝"发起人自批"。
+            requested_by: operatorName,
+            approval_mode: _requireOutboundApproval ? 'human_required' : 'auto_policy',
+            note: _requireOutboundApproval
+              ? 'Stage1 cloud call - awaiting human approval (require_outbound_approval=true)'
+              : 'Stage1 cloud call - auto-approved by explicit policy (require_outbound_approval=false)',
             envelope: outboundEnvelope ? {
               level: outboundEnvelope.report.level,
               metrics_before: outboundEnvelope.report.metricsBefore,
@@ -986,11 +1009,97 @@ export class ExternalModelCallService {
           },
           expires_minutes: 60,
         });
-        // Stage 1：云端调用自动批准（出站审批人工闸开关由 require_outbound_approval 控制，Stage 2+ 生效）
-        _osr.approve(_approval.approval_uuid, operatorName || '系统', 'Stage1 automatic pre-approval');
-        _osr.consumeApproval(_approval.approval_uuid);
-        _outboundApprovalUuid = _approval.approval_uuid;
-      } catch { /* T3 写入失败不阻断主流程 */ }
+      } catch (createErr) {
+        // fail-closed：审批记录都建不起来，绝不允许照发。
+        try {
+          auditRepository.writeAuditLog({
+            action_code: 'OUTBOUND_APPROVAL_CREATE_FAILED', action_target_type: 'analysis_task',
+            action_target_id: taskId, operator_name: operatorName,
+            detail_json: JSON.stringify({ request_id: requestId, message: (createErr as Error).message }),
+          });
+        } catch { /* 审计写入失败不得掩盖阻断结论 */ }
+        return stopForMissingDecisionEvidence({
+          state: 'blocked', reasonCode: 'OUTBOUND_APPROVAL_CREATE_FAILED',
+          message: `出站审批记录创建失败，已阻断外发：${(createErr as Error).message}`,
+          mlStatus: 'passed', ruleStatus: 'passed', missingEvidence: ['outbound_approval'],
+        });
+      }
+
+      if (_requireOutboundApproval) {
+        // 人工闸开启：阻塞等待 outbound:approve/reject（IPC，actor 只取主进程会话），
+        // 不得自动放行。轮询到批准单过期为止；超时/拒绝一律终止本次外发。
+        const _deadlineMs = _approval.expires_at
+          ? new Date(_approval.expires_at.replace(' ', 'T') + 'Z').getTime()
+          : Date.now() + 60 * 60 * 1000;
+        const _pollIntervalMs = 300;
+        let _decisionStatus: string = _approval.status;
+        while (Date.now() < _deadlineMs) {
+          const _rec = _osr.getApproval(_approval.approval_uuid);
+          _decisionStatus = _rec ? _rec.status : 'expired';
+          if (_decisionStatus !== 'pending') break;
+          await sleep(_pollIntervalMs);
+        }
+        if (_decisionStatus === 'pending') {
+          // 轮询到截止时间仍未决 → 视为过期，主动落地状态，避免悬空 pending。
+          try { _osr.reject(_approval.approval_uuid, '系统', '等待人工审批超时，自动终止外发'); } catch { /* 状态落地失败不改变阻断结论 */ }
+          _decisionStatus = 'expired';
+        }
+        if (_decisionStatus !== 'approved') {
+          const _reasonCode = _decisionStatus === 'rejected' ? 'OUTBOUND_APPROVAL_REJECTED' : 'OUTBOUND_APPROVAL_TIMEOUT';
+          try {
+            auditRepository.writeAuditLog({
+              action_code: _reasonCode, action_target_type: 'analysis_task', action_target_id: taskId,
+              operator_name: operatorName,
+              detail_json: JSON.stringify({ request_id: requestId, approval_uuid: _approval.approval_uuid, status: _decisionStatus }),
+            });
+          } catch { /* 审计写入失败不得掩盖阻断结论 */ }
+          return {
+            success: false, request_id: requestId, call_status: CallStatus.CANCELLED, audit_id: 0,
+            error_message: _decisionStatus === 'rejected'
+              ? '外发已被人工拒绝，本次分析未发起云端调用'
+              : '等待人工审批超时，本次分析未发起云端调用；请重新发起分析',
+            duration_ms: Date.now() - startTime,
+          };
+        }
+      }
+
+      // 消费审批 + 落账审计必须原子：任一环节失败（含审计写入失败）整体回滚，不得已消费未记账、
+      // 也不得记账后仍照发。自动策略批准（require_outbound_approval=false）在同一事务内完成"批准+消费"，
+      // 且 actor 明确标注为系统策略，不冒充人工审批、也不复用发起人身份。
+      try {
+        const _commit = getDatabase().transaction(() => {
+          if (!_requireOutboundApproval) {
+            const _ar = _osr.approve(_approval.approval_uuid, 'system:auto-policy', '策略放行（require_outbound_approval=false），非人工审批');
+            if (!_ar.ok) throw new Error(_ar.reason || '策略自动批准失败');
+          }
+          const _cr = _osr.consumeApproval(_approval.approval_uuid);
+          if (!_cr.allowed) throw new Error(_cr.reason || '审批单不可用，拒绝外发');
+          auditRepository.writeAuditLog({
+            action_code: 'OUTBOUND_APPROVAL_CONSUMED', action_target_type: 'analysis_task', action_target_id: taskId,
+            operator_name: operatorName,
+            detail_json: JSON.stringify({
+              request_id: requestId, approval_uuid: _approval.approval_uuid,
+              approval_mode: _requireOutboundApproval ? 'human_required' : 'auto_policy',
+              escalation_reason: _honestEscalationReason,
+            }),
+          });
+        });
+        _commit();
+      } catch (consumeErr) {
+        try {
+          auditRepository.writeAuditLog({
+            action_code: 'OUTBOUND_APPROVAL_CONSUME_FAILED', action_target_type: 'analysis_task', action_target_id: taskId,
+            operator_name: operatorName,
+            detail_json: JSON.stringify({ request_id: requestId, approval_uuid: _approval.approval_uuid, message: (consumeErr as Error).message }),
+          });
+        } catch { /* 审计写入失败不得掩盖阻断结论 */ }
+        return stopForMissingDecisionEvidence({
+          state: 'blocked', reasonCode: 'OUTBOUND_APPROVAL_CONSUME_FAILED',
+          message: `出站审批落账失败，已阻断外发：${(consumeErr as Error).message}`,
+          mlStatus: 'passed', ruleStatus: 'passed', missingEvidence: ['outbound_approval'],
+        });
+      }
+      _outboundApprovalUuid = _approval.approval_uuid;
     }
 
     const _contextLabel = isLocalProvider

@@ -16,6 +16,14 @@ import crypto from 'crypto';
 import { getDatabase } from '../main/database';
 import type { EscalationReason } from '../shared/types/ai-envelope';
 
+/**
+ * S6：outbound_security_audits.escalation_reason 记录的是"这次外发为什么会发生"的真实来源。
+ * 除 GD-3 编排器已定义的升级原因外，还存在"从一开始就是云端路径"（cloud_only 策略、
+ * forceProviderId 直连云端 provider）这种并未真实升级、却仍需要诚实标注来源的情形——
+ * 用 'policy_direct_cloud' 表达，不得借用 'manual_override'（人工强制升级）冒名。
+ */
+export type OutboundEscalationReason = EscalationReason | 'policy_direct_cloud';
+
 export type ApprovalStatus =
   | 'pending'    // 待人工审批
   | 'approved'   // 已批准（可发送）
@@ -50,7 +58,7 @@ export interface CreateApprovalParams {
   payload_cost_estimate?: number;
   skeleton_included?: boolean;
   skeleton_text?: string;
-  escalation_reason: EscalationReason;
+  escalation_reason: OutboundEscalationReason;
   escalation_detail: Record<string, unknown>;
   /** 审批有效期（分钟），默认 10 分钟 */
   expires_minutes?: number;
@@ -164,6 +172,18 @@ export class OutboundSecurityRepository {
       this._setStatus(approvalUuid, 'expired');
       return { ok: false, reason: '审批单已过期，请重新发起分析' };
     }
+    // S6：审批人不得是本次外发的发起人。发起人身份在 createApproval() 时已落入
+    // escalation_detail_json.requested_by（主进程会话派生，非 renderer 自报）。
+    // system:auto-policy 是策略自动放行的固定标签，不代表任何真人，不受此约束。
+    if (operator && operator !== 'system:auto-policy') {
+      try {
+        const detail = rec.escalation_detail_json ? JSON.parse(rec.escalation_detail_json) as Record<string, unknown> : null;
+        const requestedBy = detail && typeof detail.requested_by === 'string' ? detail.requested_by : null;
+        if (requestedBy && requestedBy === operator) {
+          return { ok: false, reason: '审批人不得为本次外发的发起人' };
+        }
+      } catch { /* 详情解析失败时不做发起人比对（不阻断正常人工审批） */ }
+    }
     const db = getDatabase();
     db.prepare(`
       UPDATE outbound_security_audits
@@ -225,6 +245,19 @@ export class OutboundSecurityRepository {
     db.prepare(
       `UPDATE outbound_security_audits SET status='completed', send_result=? WHERE approval_uuid=?`
     ).run(result, approvalUuid);
+  }
+
+  /**
+   * S6：全库待批队列（跨任务），供「外发人工审批」界面渲染。
+   * 只返回真正等待人工决策的 pending 单——已由策略自动放行的记录不会停留在 pending
+   * （createApproval → 同一调用内立即 approve+consume），因此这里天然只含
+   * require_outbound_approval=true 时创建、尚未处理的审批单。
+   */
+  listPending(limit = 100): OutboundApproval[] {
+    const db = getDatabase();
+    return db.prepare(
+      `SELECT * FROM outbound_security_audits WHERE status='pending' ORDER BY created_at ASC LIMIT ?`
+    ).all(limit) as OutboundApproval[];
   }
 
   /** 按任务列出审批记录（最近 50 条）。 */

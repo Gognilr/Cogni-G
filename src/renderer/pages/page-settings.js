@@ -94,6 +94,7 @@ function renderSettingsTabContent(allSettings, currentTheme) {
   } else if (currentSettingsTab === 'ai_routing') {
     tabEl.innerHTML = renderAiRoutingSection();
     _renderAiRoutingCard();         // Phase 8：异步渲染 AI 路由策略卡
+    _renderOutboundPendingQueue();  // S6：异步渲染外发待批队列
   } else if (currentSettingsTab === 'ml_bundle') {
     tabEl.innerHTML = renderMlBundleSection(allSettings);
     _checkSettingsMlBundleStatus(); // 异步刷新打包状态
@@ -640,6 +641,13 @@ function renderAiRoutingSection() {
       '<div class="settings-card-body" id="aiRoutingCardBody">' +
         '<div class="settings-row"><div class="settings-label"><span>' + t('加载中…') + '</span></div></div>' +
       '</div>' +
+    '</div>' +
+    // S6：外发人工审批闸——发起→待批→批准/拒绝→外发或终止的用户可达旅程。
+    '<div class="settings-card" id="settingsOutboundApprovalCard">' +
+      '<div class="settings-card-header">' + t('外发人工审批') + '</div>' +
+      '<div class="settings-card-body" id="outboundApprovalCardBody">' +
+        '<div class="settings-row"><div class="settings-label"><span>' + t('加载中…') + '</span></div></div>' +
+      '</div>' +
     '</div>';
 }
 
@@ -1084,6 +1092,17 @@ async function _renderAiRoutingCard() {
       '</label>' +
     '</div>' +
 
+    // S6：出站人工审批闸。开启后每次云端外发都必须由非发起人在「外发人工审批」处批准，
+    // 关闭则按显式策略自动放行（仍写审计，不再伪装成人工批准）。
+    '<div class="settings-row" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">' +
+      '<div class="settings-label"><span>' + t('出站人工审批') + '</span><span>' + t('开启后每次云端外发调用都需人工批准（审批人不得是发起人）；关闭则按策略自动放行，仍留痕审计') + '</span></div>' +
+      '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale))">' +
+        '<input type="checkbox" id="aiRoutingRequireOutboundApproval" style="width:auto;margin:0"' + (routingCfg.require_outbound_approval ? ' checked' : '') +
+          ' ' + gwAction.on('change', 'settings.requireOutboundApprovalChange') + '> ' +
+        t('启用') +
+      '</label>' +
+    '</div>' +
+
     // 反哺语料库（快速入口）—— 问题#5：统计面板归位到「保密与审计中心 → 反哺语料」页，
     // 这里只保留一个跳转入口，不再用左下角 toast 弹出残缺统计。
     '<div class="settings-row" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">' +
@@ -1137,6 +1156,180 @@ window._setRoutingMode = async function(mode) {
     showToast(t('路由策略已切换为：') + t({ cloud_only:'纯云端', local_only:'纯本地', hybrid:'混合' }[mode]), 'success');
     _renderAiRoutingCard(); // 刷新卡片
   } catch (e) { showToast(t('切换失败：') + (e.message || ''), 'error'); }
+};
+
+// ── S6：外发人工审批闸——跨任务待批队列 + 批准/拒绝旅程 ─────────────────────────
+// 「发起 → 待批 → 批准/拒绝 → 外发或终止」在此收口：external-model-call-service
+// 开启 require_outbound_approval 后会阻塞等待此处的批准/拒绝写回 outbound_security_audits，
+// 审批人身份完全由主进程会话派生（IPC 层 actorName()），此处传的 operator 参数会被忽略。
+async function _renderOutboundPendingQueue() {
+  var bodyEl = document.getElementById('outboundApprovalCardBody');
+  if (!bodyEl) return;
+
+  var list = [];
+  try {
+    var _r = await window.api.outbound.listPending();
+    var _data = _r && (_r.data !== undefined ? _r.data : _r);
+    if (Array.isArray(_data)) list = _data;
+  } catch (e) { /* 加载失败按空列表展示，下方仍可点「刷新」重试 */ }
+
+  if (list.length === 0) {
+    bodyEl.innerHTML =
+      '<div class="settings-row">' +
+        '<div class="settings-label"><span>' + t('暂无待批外发请求') + '</span><span>' + t('开启「出站人工审批」后，云端调用会在这里等待批准') + '</span></div>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('outbound.refreshPending') + '>' + t('刷新') + '</button>' +
+      '</div>';
+    return;
+  }
+
+  var rows = list.map(function(rec) {
+    var fieldSummary = t('共 {total} 字段：A 类 {a} / B 类 {b} / C 类屏蔽 {c}', {
+      total: rec.field_total_count || 0, a: rec.field_a_count || 0, b: rec.field_b_count || 0, c: rec.field_c_blocked_count || 0,
+    });
+    return '<tr>' +
+      '<td>' + escapeHtml(String(rec.task_id)) + '</td>' +
+      '<td>' + escapeHtml(rec.target_provider_id || '') + '</td>' +
+      '<td style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(fieldSummary) + '</td>' +
+      '<td>' + escapeHtml(rec.escalation_reason || '') + '</td>' +
+      '<td>' + formatDate(rec.created_at) + '</td>' +
+      '<td>' + formatDate(rec.expires_at) + '</td>' +
+      '<td style="white-space:nowrap">' +
+        '<button class="btn btn-primary btn-sm" ' + gwAction('outbound.approvePending', rec.approval_uuid) + '>' + t('批准') + '</button> ' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('outbound.rejectPending', rec.approval_uuid) + '>' + t('拒绝') + '</button> ' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('outbound.showPendingDetail', rec.approval_uuid) + '>' + t('详情') + '</button> ' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('outbound.showAuditTrail', rec.task_id) + '>' + t('审计轨迹') + '</button>' +
+      '</td>' +
+    '</tr>';
+  }).join('');
+
+  bodyEl.innerHTML =
+    '<div class="settings-row">' +
+      '<div class="settings-label"><span>' + t('待批外发请求') + '</span><span>' + t('审批人不得是发起人；过期或被拒绝的请求将自动终止，不会外发；点「详情」核实内容后再批准，点「审计轨迹」查看该任务的完整外发历史') + '</span></div>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('outbound.refreshPending') + '>' + t('刷新') + '</button>' +
+    '</div>' +
+    '<div style="overflow-x:auto;margin-top:8px">' +
+      '<table class="data-table"><thead><tr>' +
+        '<th>' + t('任务ID') + '</th><th>' + t('目标模型') + '</th><th>' + t('字段脱敏摘要') + '</th>' +
+        '<th>' + t('来源原因') + '</th><th>' + t('发起时间') + '</th><th>' + t('过期时间') + '</th><th>' + t('操作') + '</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table>' +
+    '</div>';
+}
+window._renderOutboundPendingQueue = _renderOutboundPendingQueue;
+
+window._approveOutboundPending = function(approvalUuid) {
+  showConfirmModal(t('确定批准该外发请求吗？批准后将立即发往云端模型。'), async function() {
+    try {
+      var result = await window.api.outbound.approve(approvalUuid, '', '');
+      if (!result || !result.ok) { showToast(t('批准失败: ') + gwApiErr(result, t('未知错误')), 'error'); return; }
+      showToast(t('已批准，正在发往云端模型'), 'success');
+      _renderOutboundPendingQueue();
+    } catch (e) { showToast(t('批准失败: ') + (e.message || t('未知错误')), 'error'); }
+  }, false);
+};
+
+window._rejectOutboundPending = function(approvalUuid) {
+  showPromptModal(t('请输入拒绝理由（可选）:'), t('拒绝理由'), async function(reason) {
+    try {
+      var result = await window.api.outbound.reject(approvalUuid, '', reason || '');
+      if (!result || !result.ok) { showToast(t('拒绝失败: ') + gwApiErr(result, t('未知错误')), 'error'); return; }
+      showToast(t('已拒绝，本次外发将被终止'), 'success');
+      _renderOutboundPendingQueue();
+    } catch (e) { showToast(t('拒绝失败: ') + (e.message || t('未知错误')), 'error'); }
+  });
+};
+
+// S6：详情弹窗——审批人在批准前核实内容（脱敏字段映射、发起人、来源原因、有效期）。
+// 消费 outbound:getPending，取代此前"接了 approve/reject 却没有可看的凭据"的半旅程。
+window._showOutboundPendingDetail = async function(approvalUuid) {
+  var loadingBody = '<div class="loading"><div class="spinner"></div><p>' + t('加载中...') + '</p></div>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>';
+  showModal(t('外发审批详情'), loadingBody, footer, true);
+
+  var modalBodyEl = document.querySelector('#globalModal .modal-body');
+  try {
+    var _r = await window.api.outbound.getPending(approvalUuid);
+    var rec = _r && (_r.data !== undefined ? _r.data : _r);
+    if (!rec || (_r && _r.ok === false)) {
+      if (modalBodyEl) modalBodyEl.innerHTML = '<div class="empty-state" style="color:var(--danger)"><p>' + t('加载失败: ') + escapeHtml(gwApiErr(_r, t('未知错误'))) + '</p></div>';
+      return;
+    }
+
+    var detail = null;
+    try { detail = rec.escalation_detail_json ? JSON.parse(rec.escalation_detail_json) : null; } catch (e) { detail = null; }
+    var requestedBy = (detail && detail.requested_by) ? String(detail.requested_by) : t('未知');
+    var approvalMode = (detail && detail.approval_mode === 'auto_policy') ? t('策略自动放行') : t('需人工批准');
+
+    var fieldMap = [];
+    try { fieldMap = rec.desens_field_map_json ? JSON.parse(rec.desens_field_map_json) : []; } catch (e) { fieldMap = []; }
+    var fieldRows = fieldMap.slice(0, 50).map(function(f) {
+      return '<tr><td>' + escapeHtml(f.real_label || '') + '</td><td>' + escapeHtml(f.alias || '') + '</td><td>' + escapeHtml(f.class || '') + '</td></tr>';
+    }).join('');
+
+    var row = function(label, value) {
+      return '<div class="settings-row"><div class="settings-label"><span>' + label + '</span></div><span>' + value + '</span></div>';
+    };
+    var html =
+      row(t('任务ID'), escapeHtml(String(rec.task_id))) +
+      row(t('目标模型'), escapeHtml(rec.target_provider_id || '')) +
+      row(t('状态'), escapeHtml(rec.status || '')) +
+      row(t('来源原因'), escapeHtml(rec.escalation_reason || '')) +
+      row(t('审批模式'), escapeHtml(approvalMode)) +
+      row(t('发起人'), escapeHtml(requestedBy)) +
+      row(t('发起时间'), formatDate(rec.created_at)) +
+      row(t('过期时间'), formatDate(rec.expires_at)) +
+      row(t('字段脱敏摘要'), escapeHtml(t('共 {total} 字段：A 类 {a} / B 类 {b} / C 类屏蔽 {c}', {
+        total: rec.field_total_count || 0, a: rec.field_a_count || 0, b: rec.field_b_count || 0, c: rec.field_c_blocked_count || 0,
+      }))) +
+      (fieldRows
+        ? '<div style="margin-top:10px;overflow-x:auto"><table class="data-table"><thead><tr><th>' + t('真实字段') + '</th><th>' + t('脱敏代号') + '</th><th>' + t('分级') + '</th></tr></thead><tbody>' + fieldRows + '</tbody></table></div>'
+        : '');
+
+    if (modalBodyEl) modalBodyEl.innerHTML = html;
+  } catch (e) {
+    if (modalBodyEl) modalBodyEl.innerHTML = '<div class="empty-state" style="color:var(--danger)"><p>' + t('加载失败: ') + escapeHtml(e.message || '') + '</p></div>';
+  }
+};
+
+// S6：审计轨迹弹窗——消费 outbound:listAudits，展示该任务全部外发审批历史
+// （谁发起、谁批准/拒绝、何时消费、发送结果），是"可审计"面向用户的真实出口。
+window._showOutboundAuditTrail = async function(taskId) {
+  var loadingBody = '<div class="loading"><div class="spinner"></div><p>' + t('加载中...') + '</p></div>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>';
+  showModal(t('外发审批审计轨迹') + '（' + t('任务') + ' #' + escapeHtml(String(taskId)) + '）', loadingBody, footer, true);
+
+  var modalBodyEl = document.querySelector('#globalModal .modal-body');
+  try {
+    var _r = await window.api.outbound.listAudits(taskId);
+    var list = _r && (_r.data !== undefined ? _r.data : _r);
+    if (!Array.isArray(list)) list = [];
+    if (!modalBodyEl) return;
+    if (list.length === 0) {
+      modalBodyEl.innerHTML = '<div class="empty-state"><p>' + t('该任务暂无外发审批记录') + '</p></div>';
+      return;
+    }
+    var rows = list.map(function(rec) {
+      var detail = null;
+      try { detail = rec.escalation_detail_json ? JSON.parse(rec.escalation_detail_json) : null; } catch (e) { detail = null; }
+      var requestedBy = (detail && detail.requested_by) ? String(detail.requested_by) : '';
+      return '<tr>' +
+        '<td>' + escapeHtml(rec.status || '') + '</td>' +
+        '<td>' + escapeHtml(rec.escalation_reason || '') + '</td>' +
+        '<td>' + escapeHtml(requestedBy) + '</td>' +
+        '<td>' + escapeHtml(rec.operator_name || '') + '</td>' +
+        '<td>' + formatDate(rec.approval_at) + '</td>' +
+        '<td>' + formatDate(rec.sent_at) + '</td>' +
+        '<td>' + escapeHtml(rec.send_result || '') + '</td>' +
+        '<td>' + formatDate(rec.created_at) + '</td>' +
+      '</tr>';
+    }).join('');
+    modalBodyEl.innerHTML =
+      '<div style="overflow-x:auto"><table class="data-table"><thead><tr>' +
+        '<th>' + t('状态') + '</th><th>' + t('来源原因') + '</th><th>' + t('发起人') + '</th><th>' + t('审批人') + '</th>' +
+        '<th>' + t('审批时间') + '</th><th>' + t('发送时间') + '</th><th>' + t('发送结果') + '</th><th>' + t('创建时间') + '</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  } catch (e) {
+    if (modalBodyEl) modalBodyEl.innerHTML = '<div class="empty-state" style="color:var(--danger)"><p>' + t('加载失败: ') + escapeHtml(e.message || '') + '</p></div>';
+  }
 };
 
 // ── ML 智能引擎打包 ────────────────────────────────────────────────────────────
@@ -1261,7 +1454,8 @@ async function renderUserManagementTab(tabEl) {
           ? '<button class="btn btn-outline btn-xs" ' + gwAction('settings.showChangePasswordModal') + '>' + t('修改密码') + '</button>'
           : '<button class="btn btn-outline btn-xs" ' + gwAction('settings.resetPassword', u.id, u.username) + ' style="margin-right:4px">' + t('重置密码') + '</button>' +
           (u.role !== 'admin'
-            ? '<button class="btn btn-outline btn-xs" ' + gwAction('settings.promoteToAdmin', u.id, u.display_name) + ' style="margin-right:4px">' + t('升为管理员') + '</button>'
+            ? '<button class="btn btn-outline btn-xs" ' + gwAction('settings.manageScopes', u.id, u.display_name) + ' style="margin-right:4px">' + t('生产范围授权') + '</button>' +
+              '<button class="btn btn-outline btn-xs" ' + gwAction('settings.promoteToAdmin', u.id, u.display_name) + ' style="margin-right:4px">' + t('升为管理员') + '</button>'
             : '') +
           (u.is_active
             ? '<button class="btn btn-danger btn-xs" ' + gwAction('settings.deactivateUser', u.id, u.display_name) + '>' + t('停用') + '</button>'
@@ -1323,6 +1517,84 @@ window._doResetPassword = async function(id) {
   var res = await window.api.auth.resetPassword(id, pwd);
   if (!res || res.ok === false) { showToast(t('重置失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal(); showToast(t('密码已重置'), 'success');
+};
+
+// ── V6.3 S4 生产范围授权（user_access_scopes）──────────────────────────────────
+// 授权对象已由用户管理表格锁定（id 来自服务端 listUsers，不是自由输入）；
+// 厂区/装置/工艺一律来自 accessScope:listDictionary 的服务端字典下拉，不出现裸输入框。
+
+window._scopeModalUserId = null;
+window._scopeModalDictionary = null;
+
+function _scopeSelectOptions(codes) {
+  return (codes || []).map(function(c) { return { value: c, label: c }; });
+}
+
+async function _renderScopeModalBody(userId, displayName) {
+  var listRes = await window.api.accessScope.listForUser(userId).catch(function() { return null; });
+  var dictRes = window._scopeModalDictionary || await window.api.accessScope.listDictionary().catch(function() { return null; });
+  window._scopeModalDictionary = dictRes;
+  if (!dictRes || dictRes.ok === false) {
+    return '<p style="color:var(--danger)">' + escapeHtml(gwApiErr(dictRes, t('权限不足'))) + '</p>';
+  }
+  var scopes = (listRes && listRes.ok !== false && listRes.data) ? listRes.data : [];
+  var dict = dictRes.data || { plants: [], units: [], processes: [] };
+
+  var rows = scopes.length
+    ? scopes.map(function(s) {
+        var parts = [];
+        if (s.process_code) parts.push(t('工艺') + '：' + escapeHtml(s.process_code));
+        if (s.plant_code) parts.push(t('厂区') + '：' + escapeHtml(s.plant_code));
+        if (s.unit_code) parts.push(t('装置') + '：' + escapeHtml(s.unit_code));
+        if (!parts.length) parts.push(t('（不限定，等同全域）'));
+        return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">' +
+          '<span style="font-size:calc(12px * var(--font-scale))">' + parts.join('　') + '</span>' +
+          '<button class="btn btn-danger btn-xs" ' + gwAction('settings.revokeScope', s.scope_id, userId, displayName) + '>' + t('回收') + '</button>' +
+        '</div>';
+      }).join('')
+    : '<p style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('该用户当前没有任何生产范围授权，无法创建或列出生产批次。') + '</p>';
+
+  var processOptions = (dict.processes || []).map(function(p) { return { value: p.code, label: p.name ? (p.name + '（' + p.code + '）') : p.code }; });
+
+  return '<div style="display:flex;flex-direction:column;gap:14px">' +
+    '<div><h4 style="margin:0 0 6px;font-size:calc(12px * var(--font-scale))">' + t('已授予的范围') + '</h4>' + rows + '</div>' +
+    '<div>' +
+      '<h4 style="margin:0 0 6px;font-size:calc(12px * var(--font-scale))">' + t('新增授权') + '</h4>' +
+      '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:0 0 8px">' + t('至少选择一项；未选定的维度视为不限定（该维度全放行）。') + '</p>' +
+      gwField({ label: t('工艺'), control: gwSelect({ id: 'scopeGrantProcess', placeholder: t('不限定'), options: processOptions }) }) +
+      gwField({ label: t('厂区'), control: gwSelect({ id: 'scopeGrantPlant', placeholder: t('不限定'), options: _scopeSelectOptions(dict.plants) }) }) +
+      gwField({ label: t('装置'), control: gwSelect({ id: 'scopeGrantUnit', placeholder: t('不限定'), options: _scopeSelectOptions(dict.units) }) }) +
+    '</div>' +
+  '</div>';
+}
+
+window.settingsManageScopes = async function(id, displayName) {
+  window._scopeModalUserId = id;
+  window._scopeModalDictionary = null;
+  showModal(t('生产范围授权 — ') + escapeHtml(displayName), '<p style="color:var(--text-muted)">' + t('加载中…') + '</p>', '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('关闭') + '</button>');
+  var body = await _renderScopeModalBody(id, displayName);
+  showModal(t('生产范围授权 — ') + escapeHtml(displayName), body,
+    '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('关闭') + '</button>' +
+    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('settings.doGrantScope', id, displayName) + '>' + t('授予') + '</button>'
+  );
+};
+
+window._doGrantScope = async function(userId, displayName) {
+  var processCode = ((document.getElementById('scopeGrantProcess') || {}).value || '') || null;
+  var plantCode = ((document.getElementById('scopeGrantPlant') || {}).value || '') || null;
+  var unitCode = ((document.getElementById('scopeGrantUnit') || {}).value || '') || null;
+  if (!processCode && !plantCode && !unitCode) { showToast(t('请至少选择工艺、厂区或装置中的一项'), 'error'); return; }
+  var res = await window.api.accessScope.grant({ userId: userId, plantCode: plantCode, unitCode: unitCode, processCode: processCode });
+  if (!res || res.ok === false) { showToast(t('授权失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+  showToast(t('已授权'), 'success');
+  window.settingsManageScopes(userId, displayName);
+};
+
+window.settingsRevokeScope = async function(scopeId, userId, displayName) {
+  var res = await window.api.accessScope.revoke(scopeId);
+  if (!res || res.ok === false) { showToast(t('回收失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+  showToast(t('已回收'), 'success');
+  window.settingsManageScopes(userId, displayName);
 };
 
 window.settingsPromoteToAdmin = async function(id, displayName) {
@@ -1648,12 +1920,28 @@ gwRegisterActions({
   'settings.routingThresholdChange': function (el) { window._saveRoutingConfig({ trust_escalation_threshold: parseFloat(el.value) }); },
   'settings.routingCallModeChange': function (el) { window._saveRoutingConfig({ call_mode: el.value }); },
   'settings.routingToolLoopChange': function (el) { window._saveRoutingConfig({ tool_loop_enabled: el.checked }); },
+  // S6：出站人工审批开关——保存后立即刷新待批队列（关闭时旧的待批单仍需人工处理完）。
+  'settings.requireOutboundApprovalChange': function (el) {
+    window._saveRoutingConfig({ require_outbound_approval: el.checked }).then(function (saved) {
+      if (saved && typeof window._renderOutboundPendingQueue === 'function') window._renderOutboundPendingQueue();
+    });
+  },
   // 原多语句内联：跳转前先设定语料 Tab
   'settings.goToCorpusStats': function () { auditCenterTab = 'corpus'; switchPage('page-audit-center'); },
+
+  // S6：外发人工审批闸——待批队列的批准/拒绝/刷新
+  'outbound.approvePending': function (approvalUuid) { window._approveOutboundPending(approvalUuid); },
+  'outbound.rejectPending': function (approvalUuid) { window._rejectOutboundPending(approvalUuid); },
+  'outbound.refreshPending': function () { window._renderOutboundPendingQueue(); },
+  'outbound.showPendingDetail': function (approvalUuid) { window._showOutboundPendingDetail(approvalUuid); },
+  'outbound.showAuditTrail': function (taskId) { window._showOutboundAuditTrail(taskId); },
 
   // 用户管理
   'settings.createUser': function () { settingsCreateUser(); },
   'settings.resetPassword': function (id, username) { settingsResetPassword(id, username); },
+  'settings.manageScopes': function (id, displayName) { settingsManageScopes(id, displayName); },
+  'settings.doGrantScope': function (id, displayName) { window._doGrantScope(id, displayName); },
+  'settings.revokeScope': function (scopeId, userId, displayName) { settingsRevokeScope(scopeId, userId, displayName); },
   'settings.promoteToAdmin': function (id, displayName) { settingsPromoteToAdmin(id, displayName); },
   'settings.deactivateUser': function (id, displayName) { settingsDeactivateUser(id, displayName); },
   'settings.activateUser': function (id) { settingsActivateUser(id); },

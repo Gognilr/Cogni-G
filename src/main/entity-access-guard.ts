@@ -197,15 +197,55 @@ function userHasProductionScope(userId: number, scope: ProductionBatchScope): bo
   ));
 }
 
+/**
+ * S4 策略矩阵：admin 保留既有全域直通（不因缺少显式 scope 行而被拒绝）；
+ * 非 admin 必须命中 `user_access_scopes` 中的真实授权行，否则 fail-closed。
+ *
+ * S4 记账决定：admin 直通短路本身予以保留（详见 docs/V6.3/list.md S4 与
+ * src/main/ipc/access-scope.ts 顶部注释）——收紧它是系统级架构变更，超出
+ * S4 的有界任务范围。但在本函数这一具名生产批次范围判定入口，若 admin
+ * 并无匹配的显式 scope 行（即真正吃到了直通，而非恰好持有授权），
+ * 尽力记一笔审计（失败不阻断，保持"不能因记账反而削弱既有 admin 直通"）。
+ * 这一记账刻意只做在 S4 直接拥有的这个函数上，不改动 `assertEntityAccess`
+ * 里覆盖全部实体种类的通用 admin 早退分支，避免把行为变更扩散到本任务
+ * 文件所有权之外的模块。
+ */
 export function assertProductionBatchScopeAccess(
   actor: CurrentUser,
   scope: ProductionBatchScope,
   action: EntityAction,
 ): void {
-  if (actor.role === 'admin') return;
+  if (actor.role === 'admin') {
+    if (!userHasProductionScope(actor.id, scope)) {
+      auditAdminScopeBypass(actor, scope, action);
+    }
+    return;
+  }
   if (userHasProductionScope(actor.id, scope)) return;
   auditRefusal(actor, 'production_batch', '<new>', action, 'owner_mismatch');
   throw new EntityAccessError('ENTITY_ACCESS_DENIED', '无权访问该厂区、装置或工艺范围');
+}
+
+function auditAdminScopeBypass(
+  actor: CurrentUser,
+  scope: ProductionBatchScope,
+  action: EntityAction,
+): void {
+  try {
+    auditRepository.writeAuditLog({
+      action_code: 'production_batch_scope_admin_bypass',
+      action_target_type: 'production_batch',
+      action_target_id: 0,
+      operator_name: actor.username,
+      detail_json: JSON.stringify({
+        actor_user_id: actor.id,
+        operation: action,
+        scope,
+      }),
+    });
+  } catch {
+    // 记账失败不得削弱既有 admin 全域直通；仅尽力留痕。
+  }
 }
 
 export function assertUserAssignableToProductionBatch(userId: number, batchId: string): void {

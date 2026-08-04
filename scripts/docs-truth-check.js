@@ -337,6 +337,16 @@ function validateCurrentBaseline(source) {
   const gatewayElectron = requireMarker('gateway-electron');
 
   if (activeStatus && !exists(activeStatus)) errors.push(`CURRENT_BASELINE 活跃状态源不存在：${activeStatus}`);
+  if (activeStatus && exists(activeStatus)) {
+    const activeStatusText = read(path.join(ROOT, activeStatus));
+    const activeHeader = activeStatusText.split(/\r?\n/).slice(0, 24).join('\n');
+    if (!activeHeader.includes('唯一任务状态源')) {
+      errors.push(`CURRENT_BASELINE 活跃状态源未在文档头部声明“唯一任务状态源”：${activeStatus}`);
+    }
+    if (/文档状态：\*\*(?:规划态|尚未激活)/.test(activeHeader)) {
+      errors.push(`CURRENT_BASELINE 指向的活跃状态源仍自称规划态/尚未激活：${activeStatus}`);
+    }
+  }
   const versions = [...migrationVersions(source)].map(Number);
   const actualHead = versions.length ? String(Math.max(...versions)) : null;
   if (migrationHead && migrationHead !== actualHead) {

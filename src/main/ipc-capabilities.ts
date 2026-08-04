@@ -135,6 +135,7 @@ export const HIGH_RISK_OPS = new Set([
   'model.champion.evaluate', // V6.2 H6：写入不可变 Champion/Challenger 判定账
   'model.champion.promote', // V6.2 H6：通过预注册门和人工二次认证后晋级 Challenger
   'model.champion.rollback', // V6.2 H6：已验证版本回退/熔断回退
+  'model.validation.record', // V6.3 S5：写入 model_validation_runs 唯一入口，直接影响晋级门可通过性
   'prediction.observation.edit', // V6.0 M1：预测—实绩事实回录，影响模型真实绩效口径
   'recommendation.effectiveness.edit', // V6.0 M2：建议兑现事实回录，影响训练候选口径
   'causal.attribution.run', // V6.0 C3a：写入配对批次因果归因证据

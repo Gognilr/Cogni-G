@@ -22,6 +22,9 @@ release/
 *.asar
 *.tsbuildinfo
 
+# ===== SBOM / provenance（现场按需重新生成，见 scripts/gen-sbom.py） =====
+sbom-out/
+
 # ===== Python =====
 __pycache__/
 *.pyc

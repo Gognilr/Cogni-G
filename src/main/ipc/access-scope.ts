@@ -1,0 +1,230 @@
+/**
+ * access-scope.ts  V6.3 S4
+ *
+ * `user_access_scopes` 的唯一具名写入面。修复前该表在迁移建立后无任何写入路径，
+ * `entity-access-guard.ts` 的 `userHasProductionScope()` fail-closed，导致每个非
+ * admin 用户在生产批次上恒被拒绝且产品内无授权入口（docs/V6.3/list.md S4）。
+ *
+ * 策略矩阵：
+ *  - 授予（grant）/回收（revoke）/查询（list*）均要求 `ctx.requireAdmin()`；不复用
+ *    `setting:*` 或任何单键写路径，不接受渲染进程自报 actor。
+ *  - 授予对象（用户）、厂区、装置、工艺范围一律来自服务端字典
+ *    （`accessScope:listDictionary`）：工艺取 `graph_repository.listProcesses()`
+ *    的正式工艺定义；厂区/装置取 `production_batches`/`source_profiles` 中已出现的
+ *    真实历史编码去重后的下拉集合。三者均不接受自由文本，命中字典之外的值一律
+ *    SCHEMA_VALIDATION_FAILED，从服务端强制"选择优于输入"，不仅是 UI 约束。
+ *  - 非 admin 用户没有任何授权面自服务：所有写入口一律 `requireAdmin()`。
+ *  - admin 本身不需要 scope 行即可访问全部生产批次（entity-access-guard.ts 既有
+ *    "admin 全域直通"短路，S4 决定保留，见该文件 `assertProductionBatchScopeAccess`
+ *    的记账说明）。
+ */
+import { ipcMain } from 'electron';
+import { z } from 'zod';
+import { IpcContext } from '../ipc-context';
+import { ipcErr, ipcOk, IPC_ERROR_CODES } from '../ipc-result';
+import { parseIpcInput } from '../ipc-policy';
+import { getDatabase } from '../database';
+import { userRepository } from '../../repositories/user-repository';
+import { graphRepository } from '../../repositories/graph-repository';
+import {
+  accessScopeRepository,
+  AccessScopeAlreadyExistsError,
+} from '../../repositories/access-scope-repository';
+import { writeAuthAudit, AuthAuditUnavailableError } from './auth';
+
+const OptionalCode = z.string().trim().min(1).max(128).nullable().optional();
+
+const GrantScope = z.object({
+  userId: z.number().int().positive(),
+  plantCode: OptionalCode,
+  unitCode: OptionalCode,
+  processCode: OptionalCode,
+});
+
+/** zod 的 optional() 输出 `undefined`；数据库列与仓储契约一律要求显式 `null`。 */
+function normalizeCode(value: string | null | undefined): string | null {
+  return value ? value : null;
+}
+
+const ScopeId = z.number().int().positive();
+
+function auditUnavailable(error: unknown) {
+  if (error instanceof AuthAuditUnavailableError
+    || (error && typeof error === 'object' && (error as { errorCode?: string }).errorCode === 'AUDIT_UNAVAILABLE')) {
+    return ipcErr(IPC_ERROR_CODES.AUDIT_UNAVAILABLE, '审计记录提交失败，操作已阻断');
+  }
+  return null;
+}
+
+/** 服务端字典：厂区/装置取业务表中已出现的真实历史编码，不接受渲染进程自由文本。 */
+function scopeDictionary() {
+  const db = getDatabase();
+  const distinctCodes = (sql: string): string[] => (db.prepare(sql).all() as Array<{ code: string | null }>)
+    .map(row => row.code)
+    .filter((code): code is string => typeof code === 'string' && code.trim().length > 0);
+  const plants = new Set<string>([
+    ...distinctCodes("SELECT DISTINCT plant_code AS code FROM production_batches WHERE plant_code IS NOT NULL"),
+    ...distinctCodes("SELECT DISTINCT plant_code AS code FROM source_profiles WHERE plant_code IS NOT NULL"),
+  ]);
+  const units = new Set<string>([
+    ...distinctCodes("SELECT DISTINCT unit_code AS code FROM production_batches WHERE unit_code IS NOT NULL"),
+    ...distinctCodes("SELECT DISTINCT unit_code AS code FROM source_profiles WHERE unit_code IS NOT NULL"),
+  ]);
+  const processes = graphRepository.listProcesses().map(p => ({ code: p.process_code, name: p.process_name }));
+  return {
+    plants: [...plants].sort(),
+    units: [...units].sort(),
+    processes,
+  };
+}
+
+export function registerAccessScopeHandlers(ctx: IpcContext): void {
+
+  /** 授权对象/厂区/装置/工艺下拉字典（管理员专用，不对外暴露原始 SQL 结果之外的字段）。 */
+  // 入参标记为可选：既满足 ipc-new-handler-gate 规则②（必须经 parseIpcInput 校验），
+  // 又让 ipc-contract-check 的 handlerRequired 归零，与 preload 的零参调用 arity 一致。
+  ipcMain.handle('accessScope:listDictionary', (_event, input?: unknown) => {
+    const parsed = parseIpcInput(z.undefined(), input);
+    if (!parsed.ok) return parsed.result;
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try {
+      const users = userRepository.listAll()
+        .filter(u => u.is_active === 1)
+        .map(u => ({ id: u.id, username: u.username, display_name: u.display_name, role: u.role }));
+      return ipcOk({ ...scopeDictionary(), users });
+    } catch (e) {
+      return ipcErr('ACCESS_SCOPE_DICTIONARY_FAILED', (e as Error).message);
+    }
+  });
+
+  /*
+   * 全域授权总览（`accessScope:listAll`）在 V6.3 S4 集成阶段被移除：
+   * 它没有任何 renderer / 测试 / 文档消费者，属于 R2 明令禁止的
+   * UNCLASSIFIED_PRELOAD_EXPOSURE。授权查询由 `accessScope:listForUser`
+   * 承担，授予/回收的可审计性由审计日志承担。若后续确需全域总览，
+   * 必须连同页面旅程一起提交，不得先挂一个不可达的 API。
+   */
+
+  /** 指定用户的授权记录（管理员专用，用于用户管理页的授权抽屉）。 */
+  ipcMain.handle('accessScope:listForUser', (_event, userId: unknown) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const parsed = parseIpcInput(ScopeId, userId);
+    if (!parsed.ok) return parsed.result;
+    try {
+      if (!userRepository.findById(parsed.data)) return ipcErr('NOT_FOUND', '目标用户不存在');
+      return ipcOk(accessScopeRepository.listForUser(parsed.data));
+    } catch (e) {
+      return ipcErr('ACCESS_SCOPE_LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  /** 授予作用域：具名 admin IPC，字典校验 + 授予与审计同事务。 */
+  ipcMain.handle('accessScope:grant', (_event, input: unknown) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const parsed = parseIpcInput(GrantScope, input);
+    if (!parsed.ok) return parsed.result;
+    const userId = parsed.data.userId;
+    const plantCode = normalizeCode(parsed.data.plantCode);
+    const unitCode = normalizeCode(parsed.data.unitCode);
+    const processCode = normalizeCode(parsed.data.processCode);
+    if (!plantCode && !unitCode && !processCode) {
+      return ipcErr('INVALID_PARAM', '至少需要选择厂区、装置或工艺中的一项范围');
+    }
+    const target = userRepository.findById(userId);
+    if (!target) return ipcErr('NOT_FOUND', '目标用户不存在');
+    if (target.is_active !== 1) return ipcErr('INVALID_PARAM', '不能为已停用账户授予作用域');
+    const dictionary = scopeDictionary();
+    if (plantCode && !dictionary.plants.includes(plantCode)) {
+      return ipcErr('INVALID_PARAM', '厂区编码不在可选字典范围内');
+    }
+    if (unitCode && !dictionary.units.includes(unitCode)) {
+      return ipcErr('INVALID_PARAM', '装置编码不在可选字典范围内');
+    }
+    if (processCode && !dictionary.processes.some(p => p.code === processCode)) {
+      return ipcErr('INVALID_PARAM', '工艺编码不在可选字典范围内');
+    }
+    let actorId: number;
+    let actorName: string;
+    try {
+      const actor = ctx.currentUser();
+      actorId = actor.id;
+      actorName = actor.display_name || actor.username;
+    } catch (e) {
+      return ipcErr('UNAUTHORIZED', (e as Error).message);
+    }
+    try {
+      const created = getDatabase().transaction(() => {
+        const row = accessScopeRepository.grant({
+          user_id: userId,
+          plant_code: plantCode,
+          unit_code: unitCode,
+          process_code: processCode,
+          granted_by_user_id: actorId,
+        });
+        writeAuthAudit({
+          action_code: 'ACCESS_SCOPE_GRANTED',
+          action_target_type: 'user',
+          action_target_id: userId,
+          operator_name: actorName,
+          detail_json: JSON.stringify({
+            scope_id: row.scope_id,
+            plant_code: row.plant_code,
+            unit_code: row.unit_code,
+            process_code: row.process_code,
+          }),
+        });
+        return row;
+      })();
+      return ipcOk(created);
+    } catch (error) {
+      if (error instanceof AccessScopeAlreadyExistsError) {
+        return ipcErr(error.errorCode, error.message);
+      }
+      const blocked = auditUnavailable(error);
+      if (blocked) return blocked;
+      return ipcErr('ACCESS_SCOPE_GRANT_FAILED', (error as Error).message);
+    }
+  });
+
+  /** 回收作用域：立即生效——`userHasProductionScope()` 每次都直接查库，不存在缓存。 */
+  ipcMain.handle('accessScope:revoke', (_event, scopeId: unknown) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const parsed = parseIpcInput(ScopeId, scopeId);
+    if (!parsed.ok) return parsed.result;
+    const existing = accessScopeRepository.findById(parsed.data);
+    if (!existing) return ipcErr('NOT_FOUND', '授权记录不存在');
+    let actorName: string;
+    try {
+      const actor = ctx.currentUser();
+      actorName = actor.display_name || actor.username;
+    } catch (e) {
+      return ipcErr('UNAUTHORIZED', (e as Error).message);
+    }
+    try {
+      getDatabase().transaction(() => {
+        const removed = accessScopeRepository.revoke(parsed.data);
+        if (!removed) throw Object.assign(new Error('授权记录不存在'), { errorCode: 'NOT_FOUND', messageCode: 'NOT_FOUND' });
+        writeAuthAudit({
+          action_code: 'ACCESS_SCOPE_REVOKED',
+          action_target_type: 'user',
+          action_target_id: existing.user_id,
+          operator_name: actorName,
+          detail_json: JSON.stringify({
+            scope_id: existing.scope_id,
+            plant_code: existing.plant_code,
+            unit_code: existing.unit_code,
+            process_code: existing.process_code,
+          }),
+        });
+      })();
+      return ipcOk({ scope_id: parsed.data });
+    } catch (error) {
+      if (error && typeof error === 'object' && (error as { errorCode?: string }).errorCode === 'NOT_FOUND') {
+        return ipcErr('NOT_FOUND', '授权记录不存在');
+      }
+      const blocked = auditUnavailable(error);
+      if (blocked) return blocked;
+      return ipcErr('ACCESS_SCOPE_REVOKE_FAILED', (error as Error).message);
+    }
+  });
+}

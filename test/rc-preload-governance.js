@@ -31,9 +31,18 @@ assert.strictEqual(current.ok, true, JSON.stringify(current.errors, null, 2));
 //  · I2/C1 保留 reconciliation.approveModel 作为主进程批准入口，当前由服务/IPC 契约与状态文档覆盖，净值为 123。
 // 这条基线仍要求精确计数：后端先行的新暴露必须有明确 owner、引用和后续消费者计划，
 // 不允许用宽松断言掩盖真正无人消费的悬空出口。
-// Current V6.2 source audit: 137 renderer-consumable preload APIs. Keep this
+//  · V6.3 S4/S5/S6 一波（2026-08-03）把该数从 137 降至 133，四处变化逐条如下，
+//    全部是"接上真实消费者"或"删除不可达出口"，没有一处是放宽断言换来的：
+//     - S6 审批卡消费 outbound.approve / outbound.reject（−2）；
+//     - S6 收尾把 outbound.getPending 接入审批单详情弹窗、outbound.listAudits
+//       接入任务审批轨迹弹窗（−2），四个 outbound IPC 至此全部具备页面旅程；
+//     - S4 的 accessScope.listAll 因全仓零消费者，已连同 handler 一并删除，
+//       未计入本数（新增出口若无消费者，正确做法是不新增，而不是抬基线）；
+//     - S4 的 listDictionary/listForUser/grant/revoke 与 S5 的 modelValidation.record/list
+//       均在同波接入用户管理页与模型治理卡，故不抬升本数。
+// Current source audit: 133 renderer-consumable preload APIs. Keep this
 // exact so newly exposed, unclassified or abandoned APIs cannot pass silently.
-assert.strictEqual(current.summary.exposedWithoutRenderer, 137);
+assert.strictEqual(current.summary.exposedWithoutRenderer, 133);
 for (const warning of current.warnings) {
   assert(Array.isArray(warning.classifications) && warning.classifications.length > 0);
   assert(Array.isArray(warning.references) && warning.references.length > 0);

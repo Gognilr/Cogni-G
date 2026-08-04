@@ -17487,6 +17487,22 @@ app.whenReady().then(async () => {
     }
   }
 
+  // V6.3 S5：model_validation_runs 唯一应用层写入口的静态门。完整先红后绿动态场景
+  // （训练者自验/缺快照/metrics结构非法/重复登记/审计故障/跨工艺引用/晋级门无记录时
+  // 恒不可通过）在独立进程 test/v63-s5-validation-run.js 中验证，此处只做低风险存在性
+  // 普查，不共享本文件的单一 db 连接与既有用户/任务状态。
+  await t('V6.3 S5 model_validation_runs 唯一写入口存在（IPC + preload + 能力门 + 独立动态红绿测试）', () => {
+    const preloadSrc = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf8');
+    assert(preloadSrc.includes('modelValidation: {') && preloadSrc.includes("ipcRenderer.invoke('modelValidation:record'"), 'preload 必须暴露 modelValidation.record');
+    const ipcSrc = fs.readFileSync(path.join(R, 'src/main/ipc/model-validation.ts'), 'utf8');
+    assert(ipcSrc.includes("ipcMain.handle('modelValidation:record'"), 'IPC 注册器必须提供 modelValidation:record');
+    const capsSrc = fs.readFileSync(path.join(R, 'src/main/ipc-capabilities.ts'), 'utf8');
+    assert(capsSrc.includes("'model.validation.record'"), 'model.validation.record 必须登记为高危 op');
+    const champSrc = fs.readFileSync(path.join(R, 'src/services/champion-challenger-service.ts'), 'utf8');
+    assert(champSrc.includes('recordValidationRun(') && champSrc.includes('VALIDATION_ACTOR_NOT_INDEPENDENT') && champSrc.includes('CROSS_PROCESS_REFERENCE') && champSrc.includes('VALIDATION_RUN_DUPLICATE'), '唯一写入口必须拒绝训练者自验/跨工艺引用/重复登记');
+    assert(fs.existsSync(path.join(R, 'test/v63-s5-validation-run.js')), '独立先红后绿动态测试必须存在：node test/v63-s5-validation-run.js');
+  });
+
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}
   testResourcesClosed = true;

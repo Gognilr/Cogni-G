@@ -2,7 +2,7 @@
 
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
-<!-- current-baseline:active-status=docs/V6.2/list.md -->
+<!-- current-baseline:active-status=docs/V6.3/list.md -->
 <!-- current-baseline:migration-head=82 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
@@ -14,8 +14,8 @@
 
 | 事实 | 当前值 | 权威来源 |
 |---|---|---|
-| 唯一活跃任务状态源 | `docs/V6.2/list.md` | 任务领项、完成状态与完成记录 |
-| 上一战线 | `docs/V6.1/list.md`（42/42 ✅，2026-08-01 归档） | 只作前置事实与遗留人工确认项来源，不再领项 |
+| 唯一活跃任务状态源 | `docs/V6.3/list.md` | 任务领项、四轴状态与完成记录 |
+| 上一战线 | `docs/V6.2/list.md`（46/46 仓库测试闭环，2026-08-03 归档） | 只作历史实现与外部待证边界来源，不再领项；不外推现场/发布结论 |
 | 数据库迁移 head | `v82` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS` |
 | ML 服务端口 | `17765` | `src/main/bootstrap.ts` 与 `ml/server.py` |
 | 主应用 Electron 版本 | `43.2.0`（精确锁定） | 根 `package.json` 与 `package-lock.json` |
@@ -26,6 +26,8 @@
 
 ## 最近一次完整实测
 
+- 战线切换：2026-08-03 经项目负责人“继续完成 6.3”明确裁定启动 V6.3。切线基点为 `bc4d03e`；数据库迁移 head `v82`，Node `24.14.1`、npm `11.11.0`、Electron `43.2.0`、Python `3.11.9` 均与机器标记/依赖清单一致。切线时无未提交业务源码或迁移差异，已有 V6.3 独立复核文档与清单增补作为受保护输入保留。
+- V6.3 A0 沿用最近一次全项目源码复核的完整门事实：`npm run verify` exit 0（405.7s）、coverage 57.66%（79/137）、10 万规模性能最慢 14.267ms、UI 中英文各 14 页失败/警告均 0、CdpGateway 与 ML 冷启动门通过；独立复核另确认完整门有 29 处跳过，其中 19 处因 `ml_server` 离线，故它们已登记为 V6.3 Q1/C1 待整改，不能被 A0 外推为在线 ML 全链已证。A0 只改入口、基线和 docs-truth，不机械重跑完整 `verify`。
 - 战线切换：2026-08-01 经项目负责人裁定启动 V6.2（承诺范围为全量 45 项，实施仍按 `docs/V6.2/list.md` §10.3 三切片顺序推进）。G0 只改文档与基线标记；G1 新增 characterization 测试与夹具，未改业务代码、数据库或迁移；G2 新增迁移 v70（字段语义身份层），未改任何既有消费者；G3 新增迁移 v71（工件版本登记与失效传播），并把 `decision_run_manifests` 此前恒为 NULL 的 `graph_sha256`/`rule_set_sha256`/`unit_set_sha256` 三列接上真实版本锚（**历史行不回填**）。
 - V6.2 G0～G3 轮次实测（2026-08-01，Node `24.14.1` / npm `11.11.0`）：`npm run verify` 退出码 0；主回归 `1228/0/29`（共计 1257，与 V6.1 收口轮持平——G1/G2/G3 新增的都是独立进程的专项段，不计入主回归计数）；`npm run test:v62-g1-characterization` 通过；`npm run test:v62-g2-semantics` 29 项通过；`npm run test:v62-g3-version` 40 项通过；`npm run test:v62-g1-characterization-online` 连续两轮通过（隔离 ML 服务，子进程与临时目录已回收，**不进** `verify` 链）；v70/v71 正反迁移、v1 fixture 整链升级与最小/空结构库自足性均通过；`test:docs-truth` 通过（34 项任务状态、19 条源码断言，DDL 事实源 `188 表 / 2092 列`）；`test:doc-links` 活跃范围零断链；`test-exit-code-census` 通过。本轮未改渲染层，未重复 `npm run test:ui`。
 - V6.2 G4 轮次实测（2026-08-01）：迁移 head 推进到 v72；门 `TC62-GOV` **11/11**、`npm run build`、主回归 `1228/0/29` 及受影响的模型、批次 ACL、配置治理、runtime、remediation、文档、发布供应链和质量专项均 exit 0。最后一次聚合 `npm run verify` 在执行器 `1804.1s` 上限处超时且未取得退出码，故这里**不登记完整门通过**；超时后无本轮 Node 子进程残留。项目负责人已裁定后续普通任务不逐项重复完整门，改为专项+受影响回归+build，完整门集中到高风险切片/发布收口执行；发布 Go/No-Go 仍未满足。
@@ -43,6 +45,16 @@
 - 本地源码整改门：`Go`。正式生产结论仍取决于产品/现场证据和提交后的源码包一致性检查；Windows 代码签名按项目负责人指示不纳入本轮。
 
 测试计数属于一次门禁的证据，不是源码可静态推导的事实。每次完整门禁后更新本节的命令、计数、退出码与 commit；机器标记由 docs-truth 强制防漂移。
+
+## V6.3 S4/S5/S6/B1 轮次实测（2026-08-03）
+
+- 迁移 head 保持 `v82`，本轮未新增迁移。S4 裁定历史非 admin 用户不补默认 scope（fail-closed，由管理员显式授予）；S5 裁定建立 `model_validation_runs` 正式写入路径而非判其 legacy，四个读方零改动。
+- `npm run verify` 退出码 `0`，主回归 `1229/0/29`（较上一轮 `1228` 增 1，来自 S5 在 `run-tests.js` 追加的写入口存在性静态检查）。29 处跳过中仍有 19 处因 `ml_server` 离线，已登记 V6.3 Q1/C1，不得据本轮 exit 0 外推在线 ML 全链已证。
+- 三个新完成门已挂入 `verify:body` 并在链内取得 exit 0：`test:v63-s4-scope-grant`（TC63-SCOPE-GRANT）、`test:v63-s5-validation-run`（TC63-VALIDATION-RUN）、`test:v63-s6-outbound-gate`（TC63-OUTBOUND-GATE）。三者均为真实 IPC/服务层动态反例，非夹具直插。
+- `ipc-new-handler-gate`：`702` 个 channel（基线 601 + 新增 146 全合规）。`rc-preload-governance` 的悬空 preload 精确计数由 `137` 降至 `133`，四处变化理由已逐条写入该测试注释。
+- 门禁纪律记录（本轮新增，接续上文 ①～③）：④协调者以 `npm run verify > log 2>&1` 后另起一行 `echo "VERIFY_EXIT=$?" > file` 起后台，工具回报的"exit 0"仍是整段脚本的退出码，真实退出码需从文件读取——**前两轮均因此被误判为通过，实际为 `exit 1`**；这与 ① 是同一个陷阱的不同表现形式，结论是**任何形式的尾部命令都会掩盖门禁退出码，必须单独落盘并回读**。⑤`ipc-new-handler-gate` 规则②与 `ipc-contract-check` 的 arity 检查存在真实冲突：无参 handler 若写成零参即缺 `parseIpcInput`，若写成必需入参则与 preload 零参调用 arity 不符；唯一同时满足的写法是 `(_event, input?: unknown)` + `parseIpcInput(z.undefined(), input)`（`handlerRequired` 只统计非可选参数）。存量 handler 靠基线豁免规避规则②，照抄存量写法会踩雷，已登记 Q1。
+- 本轮未跑 `npm run test:ui`：S4/S5/S6 均新增了渲染层旅程（用户管理授权抽屉、模型验证登记/查看、外发待批队列与详情/审计轨迹弹窗），其真实 DOM 点击验收仍未取得，四轴中的"运行时可达"轴不因本轮 exit 0 而闭合。
+- `npm run sbom` 当前 `exit 1`：`ml/.venv` 与 `ml/requirements.lock` 版本漂移（锁钉 `llvmlite==0.48.0`，装的是 `0.47.0` 等 7 个包），脚本正确 fail-closed 拒绝以错版本许可证充数。该脚本**尚未接入任何门禁链**——在漂移解决前接入等于主动打死发布门。
 
 ## V6.2 C1 轮次实测（2026-08-01）
 

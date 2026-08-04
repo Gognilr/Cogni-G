@@ -15,6 +15,8 @@ import path from 'path';
 import os from 'os';
 import { IpcContext } from '../ipc-context';
 import { ipcOk, ipcErr } from '../ipc-result';
+import { z } from 'zod';
+import { parseIpcInput } from '../ipc-policy';
 import { RateLimiter } from '../utils/rate-limiter';
 import { routingPolicyRepository } from '../../repositories/routing-policy-repository';
 import { localKnowledgeRepository } from '../../repositories/local-knowledge-repository';
@@ -172,6 +174,23 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       return ipcOk(outboundSecurityRepository.listByTask(taskId));
     } catch (e) {
       return ipcErr('OUTBOUND_LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  /**
+   * S6：跨任务待批队列（外发审批界面用）。要求已登录会话——待批单含脱敏字段摘要，
+   * 不对未认证 renderer 开放；具体单据的批准/拒绝仍各自走 assertOutboundApprovalAccess。
+   */
+  // 入参可选：满足 ipc-new-handler-gate 规则②的同时，让 handlerRequired 归零，
+  // 与 preload 的零参调用保持 arity 一致（同 accessScope:listDictionary）。
+  ipcMain.handle('outbound:listPending', (_event, input?: unknown) => {
+    const parsed = parseIpcInput(z.undefined(), input);
+    if (!parsed.ok) return parsed.result;
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try {
+      return ipcOk(outboundSecurityRepository.listPending());
+    } catch (e) {
+      return ipcErr('OUTBOUND_LIST_PENDING_FAILED', (e as Error).message);
     }
   });
 

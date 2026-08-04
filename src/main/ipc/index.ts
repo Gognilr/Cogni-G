@@ -45,6 +45,7 @@ import { registerMesErpHandlers } from './mes-erp';
 import { registerModelRegistryHandlers } from './model-registry';
 import { registerModelQualificationHandlers } from './model-qualification';
 import { registerModelChampionHandlers } from './model-champion';
+import { registerModelValidationHandlers } from './model-validation';
 import { registerProductionEvidenceGateHandlers } from './production-evidence-gate';
 import { registerReconciliationHandlers } from './reconciliation';
 import { registerBatchAlignmentHandlers } from './batch-alignment';
@@ -60,6 +61,7 @@ import { registerCausalBenefitAttributionHandlers } from './causal-benefit-attri
 import { registerConfigChangeSetHandlers } from './config-change-set';
 import { registerMeasurementHandlers } from './measurement';
 import { registerGraphReadinessHandlers } from './graph-readiness';
+import { registerAccessScopeHandlers } from './access-scope';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -132,6 +134,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerModelRegistryHandlers(ctx);
   registerModelQualificationHandlers(ctx);
   registerModelChampionHandlers(ctx);
+  registerModelValidationHandlers(ctx);
   registerProductionEvidenceGateHandlers(ctx);
   registerRunManifestHandlers(ctx);
   // V5.5 G1：只读引用完整性扫描（不提供自动删除/修复）。
@@ -172,4 +175,6 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerConfigChangeSetHandlers(ctx);
   registerMeasurementHandlers(ctx);
   registerGraphReadinessHandlers(ctx);
+  // V6.3 S4：user_access_scopes 唯一具名写入面（accessScope:* 命名空间，全部 admin-only）。
+  registerAccessScopeHandlers(ctx);
 }

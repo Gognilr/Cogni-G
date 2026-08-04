@@ -5094,6 +5094,8 @@ window.mlRefreshModelGovernance = async function() {
       if (row.status === 'validated') actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.registryApprove', row.id) + '>' + t('申请人工批准') + '</button>';
       if (row.status === 'approved') actions += '<button class="btn btn-primary btn-xs" ' + gwAction('ml.registryActivate', row.id) + '>' + t('激活正式版本') + '</button>';
       actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.showModelCard', row.id) + '>' + t('查看模型卡') + '</button>';
+      actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.recordValidationRun', row.id, row.process_code) + '>' + t('登记验证记录') + '</button>';
+      actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.listValidationRuns', row.id) + '>' + t('查看验证记录') + '</button>';
       return '<section style="border:1px solid var(--border);border-radius:var(--radius-md);padding:14px;margin-bottom:12px">' +
         '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><b class="mono">' + escapeHtml(row.model_version || ('#' + row.id)) + '</b><div style="margin-top:4px;color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺：')) + escapeHtml(row.process_code || '-') + ' · ' + escapeHtml(t('注册状态：')) + escapeHtml(_mlGovernanceStatusLabel(row.status)) + '</div></div>' + productionStatusBadge(productionStatus, formalOk ? t('允许进入正式建议链') : t('尚未满足正式建议模型门')) + '</div>' +
         '<ol style="columns:2;min-width:280px;margin:12px 0;padding-left:18px;font-size:calc(12px * var(--font-scale))">' + gateRows + '</ol><div style="display:flex;gap:8px;flex-wrap:wrap">' + actions + '</div></section>';
@@ -5165,6 +5167,145 @@ window.mlShowModelCard = async function(modelId) {
   showModal(t('模型卡'), body, '<button class="btn btn-primary" ' + gwAction('ml.closeModal') + '>' + t('关闭') + '</button>');
 };
 
+// ── V6.3 S5：model_validation_runs 唯一应用层写入口的用户旅程 ──────────────────
+var _MLVAL_TYPES = [
+  { value: 'BATCH_HOLDOUT', label: '批次外验证' },
+  { value: 'TIME_HOLDOUT', label: '时间外验证' },
+  { value: 'OOD', label: 'OOD 覆盖' },
+  { value: 'ENGINEERING_TOLERANCE', label: '工程精度' },
+  { value: 'SHADOW', label: 'Shadow 影子对照' },
+];
+
+function _mlValMetricsFieldsHtml(targets) {
+  return (targets || []).map(function(f) {
+    return '<div style="display:flex;align-items:center;gap:6px;margin:2px 0">' +
+      '<label style="flex:1;font-size:calc(11px * var(--font-scale))">' + escapeHtml(f.field_name || f.field_code) + '</label>' +
+      '<input type="number" step="any" class="gw-input mlValTargetInput" data-target="' + escapeHtml(f.field_code) + '" style="width:110px" placeholder="' + escapeHtml(t('数值')) + '">' +
+    '</div>';
+  }).join('') || '<div style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + escapeHtml(t('字段字典中暂无产品/中间产物目标字段')) + '</div>';
+}
+
+function _mlValMetricsAreaHtml(type, targets) {
+  if (type === 'BATCH_HOLDOUT' || type === 'TIME_HOLDOUT') {
+    return '<div style="margin-top:8px"><div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + escapeHtml(t('各目标 MAE（平均绝对误差）')) + '</div>' + _mlValMetricsFieldsHtml(targets) + '</div>';
+  }
+  if (type === 'ENGINEERING_TOLERANCE') {
+    return '<div style="margin-top:8px"><div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + escapeHtml(t('各目标最大允许误差')) + '</div>' + _mlValMetricsFieldsHtml(targets) + '</div>';
+  }
+  if (type === 'OOD') {
+    return '<div style="margin-top:8px"><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('观测 OOD 比例（0~1）')) + '</label><input type="number" step="any" min="0" max="1" id="mlValOodRate" class="gw-input" style="width:140px"></div>';
+  }
+  return '<div style="margin-top:8px;display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
+    '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('样本数')) + '<input type="number" step="1" min="0" id="mlValShadowSamples" class="gw-input" style="width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('失败率（0~1）')) + '<input type="number" step="any" min="0" max="1" id="mlValShadowFailureRate" class="gw-input" style="width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('约束违规率（0~1）')) + '<input type="number" step="any" min="0" max="1" id="mlValShadowConstraintRate" class="gw-input" style="width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('建议写入次数')) + '<input type="number" step="1" min="0" id="mlValShadowRecWritten" class="gw-input" style="width:100%" value="0"></label>' +
+    '<label style="display:flex;align-items:center;gap:6px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary);grid-column:1 / -1"><input type="checkbox" id="mlValShadowSameSnapshot" checked> ' + escapeHtml(t('与 Champion 使用同一数据集快照')) + '</label>' +
+  '</div>';
+}
+
+window.mlRecordValidationRun = async function(modelId, processCode) {
+  var body = '<div style="line-height:1.6">' +
+    '<p style="color:var(--text-secondary)">' + escapeHtml(t('验证执行者不得是该模型的训练者本人，且必须持有验证职责授权；记录一旦登记不可修改，只能追加新记录。')) + '</p>' +
+    '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('验证类型')) + '</label>' +
+    '<select id="mlValType" class="gw-select" style="width:100%;margin-bottom:8px" ' + gwAction.on('change', 'ml.valRunTypeChanged') + '>' +
+      _MLVAL_TYPES.map(function(o) { return '<option value="' + escapeHtml(o.value) + '">' + escapeHtml(t(o.label)) + '</option>'; }).join('') +
+    '</select>' +
+    '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('数据集快照内容哈希（64 位十六进制，绑定本次验证证据）')) + '</label>' +
+    '<input id="mlValSnapshot" class="gw-input" style="width:100%;font-family:var(--font-mono);margin-bottom:8px" maxlength="64" placeholder="' + escapeHtml(t('例如：训练/验证快照的 SHA-256')) + '">' +
+    '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale));margin-bottom:4px"><input type="checkbox" id="mlValPass" checked> ' + escapeHtml(t('本次验证判定为通过')) + '</label>' +
+    '<div id="mlValMetricsArea">' + _mlValMetricsAreaHtml('BATCH_HOLDOUT', []) + '</div>' +
+  '</div>';
+  showModal(t('登记模型验证记录'), body, '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" ' + gwAction('ml.submitValidationRun', modelId, processCode) + '>' + t('登记记录') + '</button>');
+  var targets = [];
+  try {
+    var dictRes = await window.api.dict.listFields();
+    var fields = (dictRes && dictRes.data) ? dictRes.data : (Array.isArray(dictRes) ? dictRes : []);
+    targets = fields.filter(function(f) { return f.field_category === 'product' || f.field_category === 'intermediate'; });
+  } catch (_) { targets = []; }
+  window._mlValTargets = targets;
+  var area = document.getElementById('mlValMetricsArea');
+  var typeEl = document.getElementById('mlValType');
+  if (area && typeEl) area.innerHTML = _mlValMetricsAreaHtml(typeEl.value, targets);
+};
+
+window.mlValRunTypeChanged = function(el) {
+  var area = document.getElementById('mlValMetricsArea');
+  if (area) area.innerHTML = _mlValMetricsAreaHtml(el.value, window._mlValTargets || []);
+};
+
+function _mlValCollectTargetMetrics() {
+  var out = {};
+  Array.prototype.forEach.call(document.querySelectorAll('.mlValTargetInput'), function(input) {
+    var v = parseFloat(input.value);
+    if (input.value !== '' && isFinite(v)) out[input.getAttribute('data-target')] = v;
+  });
+  return out;
+}
+
+window.mlSubmitValidationRun = async function(modelId, processCode) {
+  var typeEl = document.getElementById('mlValType');
+  var snapshotEl = document.getElementById('mlValSnapshot');
+  var passEl = document.getElementById('mlValPass');
+  if (!typeEl || !snapshotEl || !passEl) return;
+  var type = typeEl.value;
+  var snapshot = String(snapshotEl.value || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(snapshot)) { showToast(t('数据集快照必须是 64 位十六进制内容哈希'), 'error'); return; }
+  var metrics;
+  if (type === 'BATCH_HOLDOUT' || type === 'TIME_HOLDOUT') {
+    var mae = _mlValCollectTargetMetrics();
+    if (!Object.keys(mae).length) { showToast(t('至少填写一个目标的 MAE'), 'error'); return; }
+    metrics = { mae_by_target: mae };
+  } else if (type === 'ENGINEERING_TOLERANCE') {
+    var tol = _mlValCollectTargetMetrics();
+    if (!Object.keys(tol).length) { showToast(t('至少填写一个目标的最大允许误差'), 'error'); return; }
+    metrics = { max_abs_error_by_target: tol };
+  } else if (type === 'OOD') {
+    var rate = parseFloat((document.getElementById('mlValOodRate') || {}).value);
+    if (!isFinite(rate) || rate < 0 || rate > 1) { showToast(t('请填写 0~1 之间的观测 OOD 比例'), 'error'); return; }
+    metrics = { observed_ood_rate: rate };
+  } else {
+    var samples = parseFloat((document.getElementById('mlValShadowSamples') || {}).value);
+    var failureRate = parseFloat((document.getElementById('mlValShadowFailureRate') || {}).value);
+    var constraintRate = parseFloat((document.getElementById('mlValShadowConstraintRate') || {}).value);
+    var recWritten = parseFloat((document.getElementById('mlValShadowRecWritten') || {}).value);
+    var sameSnapshot = !!(document.getElementById('mlValShadowSameSnapshot') || {}).checked;
+    if (![samples, failureRate, constraintRate, recWritten].every(isFinite)) { showToast(t('请完整填写 Shadow 验证的样本数/失败率/约束违规率/建议写入次数'), 'error'); return; }
+    metrics = { sample_count: samples, failure_rate: failureRate, constraint_violation_rate: constraintRate, recommendations_written: recWritten, same_snapshot: sameSnapshot };
+  }
+  var res = await window.withCapability('model.validation.record', t('登记验证记录会写入不可变账并直接影响晋级门可通过性，请二次验证'), function(token) {
+    return window.api.modelValidation.record({
+      model_registry_id: parseInt(modelId, 10), process_code: processCode, validation_type: type,
+      dataset_snapshot_id: snapshot, metrics: metrics, pass: !!passEl.checked, capabilityToken: token,
+    });
+  });
+  if (!res) return;
+  if (!res.ok) { showToast(res.errorMsg || t('验证记录登记失败'), 'error'); return; }
+  closeModal(); showToast(t('验证记录已登记'), 'success'); mlRefreshModelGovernance();
+};
+
+function _mlValTypeLabel(type) {
+  var hit = _MLVAL_TYPES.filter(function(o) { return o.value === type; })[0];
+  return hit ? t(hit.label) : type;
+}
+
+window.mlListValidationRuns = async function(modelId) {
+  var res = await window.api.modelValidation.list(parseInt(modelId, 10));
+  if (!res || !res.ok) { showToast((res && res.errorMsg) || t('读取验证记录失败'), 'error'); return; }
+  var rows = Array.isArray(res.data) ? res.data : [];
+  var body = rows.length ? ('<table class="gw-table" style="width:100%"><thead><tr><th>' + escapeHtml(t('类型')) + '</th><th>' + escapeHtml(t('数据集快照')) + '</th><th>' + escapeHtml(t('结论')) + '</th><th>' + escapeHtml(t('登记人')) + '</th><th>' + escapeHtml(t('登记时间')) + '</th></tr></thead><tbody>' +
+    rows.map(function(r) {
+      var snap = String(r.dataset_snapshot_id || '');
+      return '<tr><td>' + escapeHtml(_mlValTypeLabel(r.validation_type)) + '</td>' +
+        '<td class="mono" title="' + escapeHtml(snap) + '">' + escapeHtml(snap.slice(0, 10)) + '…</td>' +
+        '<td>' + (Number(r.pass) === 1 ? ('<span style="color:var(--success)">' + escapeHtml(t('通过')) + '</span>') : ('<span style="color:var(--danger)">' + escapeHtml(t('未通过')) + '</span>')) + '</td>' +
+        '<td>' + escapeHtml(r.executed_by || '-') + '</td>' +
+        '<td>' + escapeHtml(r.executed_at || '-') + '</td></tr>';
+    }).join('') + '</tbody></table>')
+    : ('<p style="color:var(--text-muted)">' + escapeHtml(t('该模型尚无已登记的验证记录')) + '</p>');
+  showModal(t('模型验证记录'), body, '<button class="btn btn-primary" ' + gwAction('ml.closeModal') + '>' + t('关闭') + '</button>');
+};
+
 gwRegisterActions({
   // 服务状态栏
   'ml.checkHealth': function () { mlCheckHealth(); },
@@ -5183,6 +5324,10 @@ gwRegisterActions({
   'ml.registryApprove': function (id) { mlRegistryApprove(id); },
   'ml.registryActivate': function (id) { mlRegistryActivate(id); },
   'ml.showModelCard': function (id) { mlShowModelCard(id); },
+  'ml.recordValidationRun': function (id, processCode) { mlRecordValidationRun(id, processCode); },
+  'ml.submitValidationRun': function (id, processCode) { mlSubmitValidationRun(id, processCode); },
+  'ml.valRunTypeChanged': function (el) { mlValRunTypeChanged(el); },
+  'ml.listValidationRuns': function (id) { mlListValidationRuns(id); },
 
   // 当前工艺选择（原 onchange="mlOnProcessChange(this.value)"，改用 el.value）
   'ml.onProcessChange': function (el) { mlOnProcessChange(el.value); },
