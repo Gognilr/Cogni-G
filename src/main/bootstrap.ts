@@ -528,6 +528,9 @@ export function runCallingModelWatchdog(): void {
  */
 export function bootstrapApp(): boolean {
   try {
+    // S2：应用启动前先处理上次恢复崩溃留下的精确命名 quarantine/rollback，
+    // 再打开数据库，避免把半切换状态当成当前正式库继续运行。
+    backupService.recoverInterruptedRestores();
     initDatabase();
     const integrityReport = referentialIntegrityService.refreshRepairMode();
     if (integrityReport.repair_mode.active) {

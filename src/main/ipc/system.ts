@@ -254,30 +254,31 @@ export function registerSystemHandlers(ctx: IpcContext): void {
 
   // ── 备份 IPC ──────────────────────────────────────────────────────────────
 
-  ipcMain.handle('backup:create', async (_event, password: string, operatorName: string) => {
-    ctx.requireAuth();
-    return backupService.createBackup(password, operatorName);
+  ipcMain.handle('backup:create', async (_event, password: string, capabilityToken?: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, (e as Error).message); }
+    const actor = ctx.actor();
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'backup:create', { targetType: 'system', targetId: 0, operatorName: actor.name });
+    if (capErr) return capErr;
+    return backupService.createBackup(password, actor.name);
   });
 
-  ipcMain.handle('backup:restore', async (event, password: string, operatorName: string, capabilityToken?: string) => {
-    // DR-10：IPC 窗口 ID 来源校验
-    if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
-      auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'backup:restore', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
+  ipcMain.handle('backup:restore', async (event, password: string, capabilityToken?: string) => {
+    // DR-10：IPC 窗口 ID 来源校验；操作者不再从渲染进程参数读取。
+    if (ctx.mainWindowId !== null && (!event?.sender || event.sender.id !== ctx.mainWindowId)) {
+      auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0, operator_name: '未知', detail_json: JSON.stringify({ op: 'backup:restore', senderId: event?.sender?.id, mainWindowId: ctx.mainWindowId }) });
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源，请求已拒绝');
     }
-    ctx.requireAuth();
-    // T4 Capability 强制验证（B-4：统一守卫）
-    const capErr = consumeCapabilityOrErr(capabilityToken, 'backup:restore', { targetType: 'system', targetId: 0, operatorName });
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, (e as Error).message); }
+    const actor = ctx.actor();
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'backup:restore', { targetType: 'system', targetId: 0, operatorName: actor.name });
     if (capErr) return capErr;
-    // DR-4：令牌桶限流
     if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) {
-      auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'system', action_target_id: 0, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'backup:restore' }) });
+      auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'system', action_target_id: 0, operator_name: actor.name, detail_json: JSON.stringify({ op: 'backup:restore' }) });
       return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '调用过于频繁，请稍后再试（每分钟最多 30 次）');
     }
-    // 问题#16：未显式传密码时回退到已存储的统一备份密码
     const effectivePwd = (password && password.length > 0) ? password : (backupService.getStoredPassword() || '');
     if (!effectivePwd) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, '未设置统一备份密码，请先设置备份密码或手动输入该备份的密码');
-    return backupService.restoreBackup(effectivePwd, operatorName);
+    return backupService.restoreBackup(effectivePwd, actor.name);
   });
 
   ipcMain.handle('backup:verify', (_event, filePath: string) => {
@@ -289,19 +290,25 @@ export function registerSystemHandlers(ctx: IpcContext): void {
     return { ok: true, data: { hasPassword: backupService.hasStoredPassword() } };
   });
 
-  ipcMain.handle('backup:setPassword', (_event, password: string) => {
-    ctx.requireAuth();
-    const r = backupService.setStoredPassword(password);
+  ipcMain.handle('backup:setPassword', (_event, password: string, capabilityToken?: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, (e as Error).message); }
+    const actor = ctx.actor();
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'backup:setPassword', { targetType: 'system', targetId: 0, operatorName: actor.name });
+    if (capErr) return capErr;
+    const r = backupService.setStoredPassword(password, actor.name);
     if (!r.success) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, r.error || '保存失败');
     return { ok: true, data: { hasPassword: true } };
   });
 
   // 创建备份（使用已存储的统一密码，无需每次输入）
-  ipcMain.handle('backup:createWithStored', async (_event, operatorName: string) => {
-    ctx.requireAuth();
+  ipcMain.handle('backup:createWithStored', async (_event, capabilityToken?: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, (e as Error).message); }
+    const actor = ctx.actor();
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'backup:createWithStored', { targetType: 'system', targetId: 0, operatorName: actor.name });
+    if (capErr) return capErr;
     const password = backupService.getStoredPassword();
     if (!password) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, '尚未设置统一备份密码，请先在上方设置备份密码');
-    return backupService.createBackup(password, operatorName);
+    return backupService.createBackup(password, actor.name);
   });
 
   ipcMain.handle('backup:listHistory', () => {

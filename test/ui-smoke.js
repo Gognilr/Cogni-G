@@ -763,7 +763,7 @@ async function main() {
     executablePath: require('electron'),
     // Windows 无交互/远程会话下 Electron 43 的 GPU 子进程可能反复启动失败；
     // 仅测试入口关闭 GPU 并禁用沙箱，生产启动参数不变。
-    args: ['.', '--disable-gpu', '--no-sandbox'],
+    args: ['--disable-gpu', '--no-sandbox', `--user-data-dir=${userData}`, '.'],
     cwd: ROOT,
     env: { ...process.env, GZT_SMOKE: '1', GZT_SMOKE_USERDATA: userData },
   }), 45000, 'Electron 启动');

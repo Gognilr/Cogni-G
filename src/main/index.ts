@@ -11,7 +11,6 @@ import {
   setIsQuitting,
   setIsAuthenticated,
 } from './ipc-context';
-import { registerAllIpcHandlers } from './ipc/index';
 import { applySandboxRedirectAtStartup, getSharedUiPreference, setSharedUiPreference } from './sandbox-mode';
 import { makeLogger } from './logger';
 import { PRODUCT_VERSION_LABEL } from '../shared/product-version';
@@ -38,8 +37,10 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 // 用完全隔离的数据库。必须在 WINDOW_STATE_FILE 计算与 requestSingleInstanceLock
 // 之前执行（单实例锁文件位于 userData 内，重定向后冒烟实例与生产实例互不冲突）。
 if (process.env.GZT_SMOKE_USERDATA) {
-  try { app.setPath('userData', process.env.GZT_SMOKE_USERDATA); } catch { /* 忽略 */ }
-} else {
+  // Electron 43 在 ready 前调用 app.setPath('userData') 会阻塞 app.whenReady()。
+  // UI 冒烟由 --user-data-dir 在 Electron 进程启动阶段完成隔离；这里仅保留
+  // 标记，不能再重复改写 userData。
+} else if (process.env.GZT_SMOKE !== '1') {
   // ── H6 训练沙箱模式：userData 级重定向（与冒烟正交，冒烟优先时跳过沙箱）──────
   // 必须同样在 WINDOW_STATE_FILE 计算与单实例锁之前执行：沙箱进程与生产进程使用
   // 不同的 userData（亦即不同的单实例锁文件），互不冲突；核心不变量"沙箱进程从不
@@ -400,6 +401,7 @@ app.whenReady().then(() => {
   createAppMenu();
   createWindow();
   createTray();
+  const { registerAllIpcHandlers } = require('./ipc/index') as typeof import('./ipc/index');
   registerAllIpcHandlers(ctx);
 
   app.on('activate', () => {

@@ -74,14 +74,12 @@ async function renderBackup() {
       // 创建备份 panel
       '<div id="bkPanel1_create">' +
         '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:14px">' + t('将当前数据库完整导出为加密备份文件，使用统一备份密码加密。') + '</p>' +
-        '<div class="form-group"><label class="form-label">' + t('操作人') + '</label><input class="form-input" id="backupOp" placeholder="' + escapeHtml(t('输入操作人姓名')) + '" value="' + escapeHtml(currentOperatorName) + '"></div>' +
         (hasBackupPwd ? '' : '<div class="backup-warning" style="margin-bottom:12px"><strong>' + t('提示') + '</strong> ' + t('请先在「备份密码」页签设置备份密码。') + '</div>') +
         '<button class="btn btn-primary" ' + gwAction('bk.createBackup') + ' style="width:100%"' + (hasBackupPwd ? '' : ' disabled') + '>' + t('创建备份') + '</button>' +
       '</div>' +
       // 恢复备份 panel（初始隐藏）
       '<div id="bkPanel1_restore" style="display:none">' +
         '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:14px">' + t('从加密备份文件恢复数据，默认使用统一备份密码。恢复操作将覆盖当前数据库中的所有数据。') + '</p>' +
-        '<div class="form-group"><label class="form-label">' + t('操作人') + '</label><input class="form-input" id="restoreOp" placeholder="' + escapeHtml(t('输入操作人姓名')) + '" value="' + escapeHtml(currentOperatorName) + '"></div>' +
         '<details style="margin-bottom:12px"><summary style="cursor:pointer;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('该备份使用了不同的密码？点此手动输入') + '</summary>' +
           '<div class="form-group" style="margin-top:8px"><div style="position:relative"><input class="form-input" id="restorePwd" type="password" placeholder="' + escapeHtml(t('留空则使用统一备份密码')) + '" style="padding-right:36px"><span class="auth-toggle-pwd" ' + gwAction('bk.togglePwdVisibility', 'restorePwd') + ' title="' + escapeHtml(t('显示/隐藏密码')) + '">' + icon('eye',{size:14}) + '</span></div></div>' +
         '</details>' +
@@ -598,7 +596,9 @@ window.saveBackupPassword = async function() {
   if (!/[a-z]/.test(pwd)) { showToast(t('备份密码须包含小写字母'), 'error'); return; }
   if (!/[0-9]/.test(pwd)) { showToast(t('备份密码须包含数字'), 'error'); return; }
   try {
-    var res = await window.api.backup.setPassword(pwd);
+    var capToken = await requestCapabilityToken('backup:setPassword', t('设置备份密码将改变本机备份恢复凭据'));
+    if (!capToken) return;
+    var res = await window.api.backup.setPassword(pwd, capToken);
     if (res && res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('备份密码已保存（创建/恢复/自动备份将统一使用）'), 'success');
     renderBackup(); // 刷新状态徽标 + 解锁创建按钮
@@ -606,13 +606,14 @@ window.saveBackupPassword = async function() {
 };
 
 window.createBackup = async function() {
-  var op = document.getElementById('backupOp').value.trim() || currentOperatorName;
+  var capToken = await requestCapabilityToken('backup:createWithStored', t('创建备份将导出当前数据库与 ML 资产'));
+  if (!capToken) return;
   showProgress(t('正在创建加密备份'));
   updateProgress(10, t('读取数据库文件...'));
   try {
     updateProgress(30, t('PBKDF2 密钥派生...'));
     // 使用已存储的统一备份密码（无需每次输入）
-    var result = await window.api.backup.createWithStored(op);
+    var result = await window.api.backup.createWithStored(capToken);
     hideProgress();
     if (result && result.ok === false) { showToast(t('备份失败：') + gwApiErr(result, t('未知错误')), 'error'); return; }
     var data = (result && result.data) ? result.data : result;
@@ -631,7 +632,6 @@ window.createBackup = async function() {
 window.restoreBackup = function() {
   var overrideEl = document.getElementById('restorePwd');
   var pwd = overrideEl ? overrideEl.value : '';
-  var op = document.getElementById('restoreOp').value.trim() || currentOperatorName;
   showConfirmModal(t('确定要恢复备份吗？当前数据将被覆盖！'), async function() {
     var capToken = await requestCapabilityToken('backup:restore', t('恢复备份将覆盖当前所有数据，此操作不可撤销'));
     if (!capToken) return;
@@ -639,7 +639,7 @@ window.restoreBackup = function() {
     updateProgress(15, t('验证备份文件完整性...'));
     try {
       updateProgress(40, t('解密数据...'));
-      var result = await window.api.backup.restore(pwd, op, capToken);
+      var result = await window.api.backup.restore(pwd, capToken);
       hideProgress();
       if (result && result.canceled) return;   // W-35: 用户取消文件对话框
       if (result && !result.success) { showToast(t('恢复失败：') + (result.error || ''), 'error'); return; }

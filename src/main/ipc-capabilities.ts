@@ -9,7 +9,7 @@
  * 3. Token 有效期 30 秒，同一 op 的 token 同时只允许一个（前端再次申请时旧 token 作废）
  *
  * 高危操作（op）列表：
- *   task:delete / task:deleteWithCascade / backup:restore /
+ *   task:delete / task:deleteWithCascade / backup:create / backup:restore /
  *   model:callExternalModel / model:enqueue /
  *   desensitization:restore / cdp:export / ml:trainFromArchived
  */
@@ -29,7 +29,10 @@ export interface IpcPolicy {
 
 /** 仅列出真正改变全局约束、外发模型或历史证据的操作；普通录入不在此表。 */
 export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
-  'backup:restore': { auth: 'login', stepUp: 'single_use', capabilityOp: 'backup:restore', entity: 'system', audit: 'BACKUP_RESTORE' },
+  'backup:create': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'backup:create', entity: 'system', audit: 'BACKUP_CREATE' },
+  'backup:createWithStored': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'backup:createWithStored', entity: 'system', audit: 'BACKUP_CREATE' },
+  'backup:setPassword': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'backup:setPassword', entity: 'system', audit: 'BACKUP_PASSWORD_SET' },
+  'backup:restore': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'backup:restore', entity: 'system', audit: 'BACKUP_RESTORE' },
   'setting:setMultiple': { auth: 'login', stepUp: 'single_use', capabilityOp: 'setting.setMultiple', entity: 'system', audit: 'GLOBAL_SETTINGS_BATCH_UPDATED' },
   'rule:saveExpressionRule': { auth: 'login', stepUp: 'single_use', capabilityOp: 'rule.expression.edit', entity: 'system', audit: 'EXPRESSION_RULE_SAVED' },
   'rule:createConstraintRule': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule.expression.edit', entity: 'system', audit: 'CONSTRAINT_RULE_CREATED' },
@@ -104,6 +107,9 @@ interface CapabilityEntry {
 export const HIGH_RISK_OPS = new Set([
   'task:delete',
   'task:deleteWithCascade',
+  'backup:create',
+  'backup:createWithStored',
+  'backup:setPassword',
   'backup:restore',
   'model:callExternalModel',
   'model:enqueue',

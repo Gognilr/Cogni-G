@@ -10,6 +10,7 @@ import baselines as _baselines
 from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_model, _num_finite,
     _compute_derivative_features, _spearman_rho, _select_pls_components,
     _search_xgb_hyperparams, _extract_feature_row)
+from engines.safe_artifact_loader import safe_joblib_load, verify_ml_artifacts, write_trust_manifest
 from engines.ood import _mspc_fit, _mspc_score
 from engines.window_feature_schema import (
     SCHEMA_VERSION as _WF_SCHEMA_VERSION, SCHEMA_HASH as _WF_SCHEMA_HASH,
@@ -2233,6 +2234,9 @@ class TrainingEngine:
             # 主动采样等"按样本量解锁"的功能被误锁（用户现象：训练当时解锁、重启后又锁）。
             # 改为无条件持久化当前内存数据池（写盘幂等，内容恒为本次训练实际使用的样本）。
             self._save_data_pool()
+            # S2：训练产生的全部可持久化工件（含 JSON 版本快照）必须以同目录
+            # 哈希清单原子发布；下次预热不会加载清单外或被篡改的 pickle。
+            write_trust_manifest(self._model_dir)
 
             print(f'[ML] 训练完成: {list(models.keys())} 样本={len(df)} CV-R²={avg_r2}')
 
@@ -2640,15 +2644,20 @@ class TrainingEngine:
                 meta = json.load(f)
             joblib = modules['joblib']
 
+            # S2：模型目录必须先通过应用生成的哈希清单，之后才允许任何
+            # joblib/pickle 反序列化。这里保留 joblib 依赖句柄只用于训练路径，
+            # 恢复路径一律走 safe_joblib_load。
+            verify_ml_artifacts(self._model_dir)
+
             if not os.path.exists(self.SCALER_FILE):
                 return
-            scaler = joblib.load(self.SCALER_FILE)
+            scaler = safe_joblib_load(self.SCALER_FILE, self._model_dir, 'scaler')
 
             models = {}
             for target in meta.get('target_cols', []):
                 model_path = self.MODEL_FILE_PREFIX + target + '.pkl'
                 if os.path.exists(model_path):
-                    models[target] = joblib.load(model_path)
+                    models[target] = safe_joblib_load(model_path, self._model_dir, 'model')
 
             if models:
                 self._models = models
@@ -2674,9 +2683,9 @@ class TrainingEngine:
                     q10_path = self.MODEL_FILE_PREFIX + target + '_q10.pkl'
                     q90_path = self.MODEL_FILE_PREFIX + target + '_q90.pkl'
                     if os.path.exists(q10_path):
-                        q10_models[target] = joblib.load(q10_path)
+                        q10_models[target] = safe_joblib_load(q10_path, self._model_dir, 'model')
                     if os.path.exists(q90_path):
-                        q90_models[target] = joblib.load(q90_path)
+                        q90_models[target] = safe_joblib_load(q90_path, self._model_dir, 'model')
                 self._q10_models = q10_models
                 self._q90_models = q90_models
                 self._model_type = meta.get('model_type', 'xgboost')
@@ -2696,7 +2705,7 @@ class TrainingEngine:
                 # 加载 OOD 检测器（可选）
                 if os.path.exists(self.OOD_DETECTOR_FILE):
                     try:
-                        self._ood_detector = joblib.load(self.OOD_DETECTOR_FILE)
+                        self._ood_detector = safe_joblib_load(self.OOD_DETECTOR_FILE, self._model_dir, 'detector')
                         print('[ML] 已恢复 OOD 检测器')
                     except Exception as e:
                         print(f'[ML] OOD 检测器加载失败（跳过）: {e}')
@@ -2717,7 +2726,7 @@ class TrainingEngine:
                                 for target in meta.get('target_cols', []):
                                     c_path = os.path.join(self.CLUSTER_DIR, f'c{c}_{target}.pkl')
                                     if os.path.exists(c_path):
-                                        c_models[target] = joblib.load(c_path)
+                                        c_models[target] = safe_joblib_load(c_path, self._model_dir, 'cluster')
                                 if c_models:
                                     self._cluster_models[c] = c_models
                         if self._cluster_feature_active:

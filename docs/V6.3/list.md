@@ -55,7 +55,7 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 |---|---|---:|---|---|---|
 | A0 | ✅ | P0 | V6.3 激活门与四轴状态源 | 项目负责人明确切线 | TC63-GATE |
 | S1 | ⬜ | P0 | 设置控制面分区、秘密迁移与密钥轮换 | A0 | TC63-SETTINGS |
-| S2 | ⬜ | P0 | 备份恢复授权、签名信任链与安全 ML 工件 | A0 | TC63-BACKUP-TRUST |
+| S2 | 🔄 | P0 | 备份恢复授权、签名信任链与安全 ML 工件 | A0 | TC63-BACKUP-TRUST |
 | S3 | ⬜ | P0 | 候选准入治理、权限与审计原子性 | A0 | TC63-CANDIDATE-GOV |
 | S4 | ✅ | P0 | 资源作用域授权面：`user_access_scopes` 可授予、可回收、可审计 | A0 | TC63-SCOPE-GRANT |
 | S5 | ✅ | P0 | 模型验证记录写入路径与晋级门可通过性 | A0 | TC63-VALIDATION-RUN |
@@ -372,7 +372,7 @@ S1～S6 可在文件所有权无冲突时并行设计，但共享 `system.ts`、
 ## 8. 激活与当前裁定
 
 - V6.3 方案：**已立项并激活。**
-- 当前任务状态：**A0、S4、S5、S6 仓库轴已完成；B1 实施中未完成；S1、S2、S3、H1、C1、D1 已满足依赖，尚未占位。**
+- 当前任务状态：**A0、S4、S5、S6 仓库轴已完成；S2 实施中；B1 实施中未完成；S1、S3、H1、C1、D1 已满足依赖，尚未占位。**
 - 当前正式发布：**No-Go。**
 - 当前真实现场结论：**`NO_FIELD_CONCLUSION`。**
 - 当前 O7 生产交付：**`FORBIDDEN`。**
@@ -458,3 +458,11 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 
 - `test/v57-t3-fault-injection.js` 挂了 npm 脚本却**不在 `verify:body` 任何位置**，且已因自身数据不自洽（任务 `process_code='T3_PROCESS'`，节点建在 `parentAreaCode:'T3'`，图谱作用域门查出 0 节点硬阻断）长期失败无人发现。一个故障注入安全测试从不运行，正是 Q1 要收的问题。
 - `ipc-new-handler-gate` 规则②与 `ipc-contract-check` arity 检查存在真实冲突，且存量 handler 靠基线豁免规避规则②——照抄存量写法必然踩雷。唯一同时满足的写法已记入动态基线。
+
+### 2026-08-04 · S2 备份信任链与安全 ML 工件开工占位
+
+- 状态/依赖：A0 已 `✅`，S2 由 `⬜` 改为 `🔄`；S1/S3 本轮不占位，不与 S2 并行改动共享安全入口。
+- 执行模型：Codex（GPT-5，高推理），协调者单写 S2 实现、测试、共享 IPC/Capability/preload 集成与状态记录，不使用子代理。
+- 文件所有权：S2 负责 `src/services/backup-service.ts`、`ml/engines/training.py` 的安全加载边界及 `test/v63-s2-*`；`src/main/ipc/system.ts` 仅限现有 `backup:*` 注册区；共享的 `src/main/ipc/auth.ts`、`src/main/ipc-capabilities.ts`、`src/main/ipc-auth-gate.ts`、`src/main/preload.ts`、`package.json`/`verify:body`、`test/run-tests.js`、`src/main/db-migrations.ts` 和本状态文档由协调者独占集成。
+- 直接规格：全量备份、备份密码变更、恢复均 admin-only + single-use step-up；actor 只取主进程会话；主库/归档库/ML 文件绑定同一 backup ID、format version、publisher 与 manifest hash；逐文件 SHA-256 与签名；quarantine 后完成签名、SQLite/schema、ML dry-run 和审计校验才切换；禁止未受信 pickle/joblib 进入受信加载路径；切换、回滚、清理和重启恢复保持幂等。
+- 计划门：先以真实 IPC/服务动态用例固定 operator 恢复、伪三件套、篡改、未知扩展、恶意 pickle、跨版本和审计失败等红色反例，再接入修复；随后运行 build、IPC contract/new-handler、既有备份/本地秘密回归、S2 专项门及完整 `npm run verify`。preload 或页面行为变化时追加 `npm run test:ui`。未分配迁移号；当前 head 为 `v82`，若实现确需迁移只在实际开工时取 `v83` 并补 fresh/upgrade/malformed/replay 反例。

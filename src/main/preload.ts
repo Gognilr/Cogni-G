@@ -395,12 +395,12 @@ contextBridge.exposeInMainWorld('api', {
     listArbitration: (taskId: number) => ipcRenderer.invoke('model:listArbitration', taskId),
   },
   backup: {
-    create: (password: string, operatorName: string) => ipcRenderer.invoke('backup:create', password, operatorName),
-    restore: (password: string, operatorName: string, capabilityToken: string) => ipcRenderer.invoke('backup:restore', password, operatorName, capabilityToken),
+    create: (password: string, capabilityToken: string) => ipcRenderer.invoke('backup:create', password, capabilityToken),
+    restore: (password: string, capabilityToken: string) => ipcRenderer.invoke('backup:restore', password, capabilityToken),
     // 问题#16：统一备份密码
     hasPassword: () => ipcRenderer.invoke('backup:hasPassword'),
-    setPassword: (password: string) => ipcRenderer.invoke('backup:setPassword', password),
-    createWithStored: (operatorName: string) => ipcRenderer.invoke('backup:createWithStored', operatorName),
+    setPassword: (password: string, capabilityToken: string) => ipcRenderer.invoke('backup:setPassword', password, capabilityToken),
+    createWithStored: (capabilityToken: string) => ipcRenderer.invoke('backup:createWithStored', capabilityToken),
     verify: (filePath: string) => ipcRenderer.invoke('backup:verify', filePath),
     listHistory: () => ipcRenderer.invoke('backup:listHistory'),
     getArchiveStatus: () => ipcRenderer.invoke('backup:getArchiveStatus'),
