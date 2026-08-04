@@ -400,7 +400,10 @@ app.whenReady().then(() => {
 
   createAppMenu();
   createWindow();
-  createTray();
+  // UI 冒烟实例不建托盘：冒烟进程用完即杀，残留托盘图标会污染桌面，
+  // 且托盘与生产实例共用同一图标资源，容易让人误以为生产实例还在运行。
+  // 与 bootstrap.ts 中 GZT_SMOKE=1 跳过 ML 服务启动是同一约定。
+  if (process.env.GZT_SMOKE !== '1') createTray();
   const { registerAllIpcHandlers } = require('./ipc/index') as typeof import('./ipc/index');
   registerAllIpcHandlers(ctx);
 

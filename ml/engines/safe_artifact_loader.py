@@ -9,6 +9,7 @@ import json
 import os
 import re
 import tempfile
+import types
 from pathlib import Path
 
 TRUST_MANIFEST_NAME = "cognig-ml-trust-manifest.v1.json"
@@ -38,6 +39,18 @@ _ALLOWED_BUILTIN_GLOBALS = {
     "object", "range", "reversed", "set", "slice", "sorted", "str", "sum",
     "tuple", "type", "zip",
 }
+# pickle protocol >= 4 的 STACK_GLOBAL 允许 name 是一条以点号分隔的属性链，
+# find_class 会用 pickle._getattribute 逐级 getattr 穿透，可以从白名单模块
+# （如 numpy）内部"借道"取出其间接 import 的 os/sys/builtins 等危险对象
+# （例如 module="numpy", name="_distributor_init.os.system"）。
+# 本白名单里没有任何合法工件需要嵌套/点号属性链，因此一律拒绝含点号的 name，
+# 从根上堵死这条穿透路径；不做"只挡中间层是 module"的部分放行。
+_DANGEROUS_MODULES = {
+    "os", "posix", "nt", "subprocess", "sys", "importlib", "builtins",
+    "io", "ctypes", "pickle", "pickletools", "shutil", "socket", "code",
+    "codecs", "marshal", "runpy", "platform", "webbrowser",
+}
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _sha256(path: Path) -> str:
@@ -109,13 +122,52 @@ def verify_ml_artifacts(model_dir: str):
 
 
 def _is_allowed_global(module: str, name: str) -> bool:
-    if name in _BLOCKED_GLOBALS or name.lower() in _BLOCKED_GLOBALS:
+    if not isinstance(module, str) or not isinstance(name, str):
         return False
+    if not module or not name:
+        return False
+    # 逐段核验：即便后面统一拒绝多段 name，这里仍对每一段做黑名单比对，
+    # 防止 _BLOCKED_GLOBALS 只做整串比较而漏掉某一段本身就是危险名字。
+    segments = name.split(".")
+    for seg in segments:
+        if not _IDENTIFIER_RE.fullmatch(seg):
+            return False
+        if seg in _BLOCKED_GLOBALS or seg.lower() in _BLOCKED_GLOBALS:
+            return False
+    if len(segments) > 1:
+        # 本白名单没有任何合法工件依赖点号属性链（嵌套类/子属性）；
+        # protocol>=4 的 STACK_GLOBAL 点号穿透正是本函数要堵死的攻击面。
+        return False
+    if module in _DANGEROUS_MODULES:
+        return False
+    module_segments = module.split(".")
+    for seg in module_segments:
+        if not _IDENTIFIER_RE.fullmatch(seg):
+            return False
     if module == "builtins":
         return name in _ALLOWED_BUILTIN_GLOBALS
-    if module in {"os", "posix", "nt", "subprocess", "sys", "importlib"}:
-        return False
     return any(module == prefix or module.startswith(prefix + ".") for prefix in _ALLOWED_MODULE_PREFIXES)
+
+
+def _verify_resolved_global(module: str, name: str, obj) -> None:
+    """对 super().find_class() 的返回结果做二次核验，防止白名单判断和
+    实际解析结果之间存在任何未预料的偏差（例如 __getattr__ 钩子、
+    描述符或 C 扩展在取属性时产生的旁路对象）。"""
+    home_module = getattr(obj, "__module__", None)
+    if home_module is None:
+        self_obj = getattr(obj, "__self__", None)
+        if isinstance(self_obj, types.ModuleType):
+            home_module = self_obj.__name__
+        elif self_obj is not None:
+            home_module = getattr(type(self_obj), "__module__", None)
+    if isinstance(obj, types.ModuleType):
+        raise RuntimeError(f"pickle 全局对象解析为模块本身，拒绝: {module}.{name}")
+    if home_module is not None:
+        top = home_module.split(".", 1)[0]
+        if top in _DANGEROUS_MODULES:
+            raise RuntimeError(f"pickle 全局对象归属危险模块，拒绝: {module}.{name} -> {home_module}")
+        if not any(home_module == prefix or home_module.startswith(prefix + ".") for prefix in _ALLOWED_MODULE_PREFIXES) and home_module != "builtins":
+            raise RuntimeError(f"pickle 全局对象归属不在白名单内，拒绝: {module}.{name} -> {home_module}")
 
 
 def safe_joblib_load(path: str, model_dir: str = None, artifact_kind: str = "model"):
@@ -138,7 +190,9 @@ def safe_joblib_load(path: str, model_dir: str = None, artifact_kind: str = "mod
         def find_class(self, module, name):
             if not _is_allowed_global(module, name):
                 raise RuntimeError(f"pickle 全局对象不在白名单内: {module}.{name}")
-            return super().find_class(module, name)
+            obj = super().find_class(module, name)
+            _verify_resolved_global(module, name, obj)
+            return obj
 
     try:
         with file_path.open("rb") as handle:

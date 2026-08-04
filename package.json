@@ -222,7 +222,7 @@
     "test:v63-s5-validation-run": "electron --no-sandbox test/v63-s5-validation-run.js",
     "test:v63-s6-outbound-gate": "electron --no-sandbox test/v63-s6-outbound-gate.js",
     "test:v63-s2-backup-trust": "electron --no-sandbox test/v63-s2-backup-trust.js",
-    "test:v63-s2-safe-artifact-loader": "python test/v63-s2-safe-artifact-loader.py"
+    "test:v63-s2-safe-artifact-loader": ".\\ml\\.venv\\Scripts\\python.exe test\\v63-s2-safe-artifact-loader.py"
   },
   "build": {
     "appId": "com.gongzhice.client",
