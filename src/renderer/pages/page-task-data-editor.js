@@ -1234,7 +1234,7 @@ var _editorFlowAnim = true;
 async function _loadEditorFlowAnim() {
   var rm = false;
   try { rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
-  try { var v = await window.api.setting.get('graph_flow_animation'); _editorFlowAnim = (v !== '0') && !rm; }
+  try { var vResult = await window.api.settingsControl.getPreference('graph_flow_animation'); var v = vResult && vResult.ok ? vResult.data : vResult; _editorFlowAnim = (v !== '0') && !rm; }
   catch (e) { _editorFlowAnim = !rm; }
 }
 
@@ -2083,7 +2083,7 @@ async function loadEditorGraphImportPanel(taskId, taskType, taskProcessCode, det
       // 否则回退第一个工艺（按 sort_order，_graphImportProcesses 已排序）。
       // 不用「全部工艺」——否则跨工艺节点会一并默认勾选，导入时触发「单一工艺」阻断报错。
       var _defImportProc = '';
-      try { _defImportProc = await window.api.setting.get('graph_default_process_code'); } catch (_e) { /* 读取失败回退 */ }
+      try { var _defImportProcResult = await window.api.settingsControl.getPreference('graph_default_process_code'); _defImportProc = _defImportProcResult && _defImportProcResult.ok ? _defImportProcResult.data : _defImportProcResult; } catch (_e) { /* 读取失败回退 */ }
       if (_defImportProc && nodeProcSet[_defImportProc]) {
         _graphImportProcessCode = _defImportProc;
       } else {

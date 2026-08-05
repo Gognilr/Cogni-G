@@ -1,0 +1,4252 @@
+{
+  "schemaVersion": 1,
+  "generatedFrom": "scripts/ipc-contract-check.js#analyzeProject",
+  "snapshotDate": "2026-08-05",
+  "expectedPreloadOnlyCount": 136,
+  "policy": "Conservative classification: references in tests, docs, scripts, or non-renderer source are evidence context, never page-consumer evidence.",
+  "entries": [
+    {
+      "api": "task.getByCode",
+      "channel": "task:getByCode",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 28,
+          "note": "analyzeProject reports this task:getByCode bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/S2-跨任务权限接入清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "task.delete",
+      "channel": "task:delete",
+      "category": "deprecated",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 30,
+          "note": "analyzeProject reports this task:delete bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/CLAUDE_完成记录_归档.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/UI审查-28项整改方案-任务文档.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "pending-retirement",
+      "replacement": "task.deleteWithCascade",
+      "retirementPlan": "Confirm the cascade-delete page journey and then remove the legacy preload method and handler in the owning cleanup lane."
+    },
+    {
+      "api": "task.listArchived",
+      "channel": "task:listArchived",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 35,
+          "note": "analyzeProject reports this task:listArchived bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/S2-跨任务权限接入清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.saveDeviceAreas",
+      "channel": "process:saveDeviceAreas",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 46,
+          "note": "analyzeProject reports this process:saveDeviceAreas bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.saveProcessStages",
+      "channel": "process:saveProcessStages",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 47,
+          "note": "analyzeProject reports this process:saveProcessStages bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.saveProcessUnits",
+      "channel": "process:saveProcessUnits",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 48,
+          "note": "analyzeProject reports this process:saveProcessUnits bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.saveMetricValues",
+      "channel": "process:saveMetricValues",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 49,
+          "note": "analyzeProject reports this process:saveMetricValues bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/待测试追踪表.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.saveStageResultValues",
+      "channel": "process:saveStageResultValues",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 50,
+          "note": "analyzeProject reports this process:saveStageResultValues bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.saveProductResultValues",
+      "channel": "process:saveProductResultValues",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 51,
+          "note": "analyzeProject reports this process:saveProductResultValues bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.listFieldTemplates",
+      "channel": "process:listFieldTemplates",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 53,
+          "note": "analyzeProject reports this process:listFieldTemplates bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/deprecated/V3.0_PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.checkFieldDesensitization",
+      "channel": "process:checkFieldDesensitization",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 54,
+          "note": "analyzeProject reports this process:checkFieldDesensitization bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/deprecated/V3.0_PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.saveEvent",
+      "channel": "process:saveEvent",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 55,
+          "note": "analyzeProject reports this process:saveEvent bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/CLAUDE_完成记录_归档.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.listEvents",
+      "channel": "process:listEvents",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 56,
+          "note": "analyzeProject reports this process:listEvents bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/S2-跨任务权限接入清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.deleteEvent",
+      "channel": "process:deleteEvent",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 57,
+          "note": "analyzeProject reports this process:deleteEvent bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.listLagConfigs",
+      "channel": "process:listLagConfigs",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 60,
+          "note": "analyzeProject reports this process:listLagConfigs bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.saveLagConfig",
+      "channel": "process:saveLagConfig",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 61,
+          "note": "analyzeProject reports this process:saveLagConfig bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.updateLagConfig",
+      "channel": "process:updateLagConfig",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 62,
+          "note": "analyzeProject reports this process:updateLagConfig bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.deleteLagConfig",
+      "channel": "process:deleteLagConfig",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 63,
+          "note": "analyzeProject reports this process:deleteLagConfig bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.getHistoricalParamStats",
+      "channel": "process:getHistoricalParamStats",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 64,
+          "note": "analyzeProject reports this process:getHistoricalParamStats bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/TECHNICAL_SPEC.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "process.updateCatalogMetric",
+      "channel": "process:updateCatalogMetric",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 80,
+          "note": "analyzeProject reports this process:updateCatalogMetric bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "audit.updateStrategyTemplate",
+      "channel": "audit:updateStrategyTemplate",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 102,
+          "note": "analyzeProject reports this audit:updateStrategyTemplate bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/Capability覆盖审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "audit.getActiveTemplateForTaskType",
+      "channel": "audit:getActiveTemplateForTaskType",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 107,
+          "note": "analyzeProject reports this audit:getActiveTemplateForTaskType bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "audit.listTaskFieldMappings",
+      "channel": "audit:listTaskFieldMappings",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 108,
+          "note": "analyzeProject reports this audit:listTaskFieldMappings bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2a-audit-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "field.listRestoreAuditLogs",
+      "channel": "field:listRestoreAuditLogs",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 128,
+          "note": "analyzeProject reports this field:listRestoreAuditLogs bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2a-audit-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s4-audit-disclosure.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "cycle.getTimeCoordinate",
+      "channel": "cycle:getTimeCoordinate",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 154,
+          "note": "analyzeProject reports this cycle:getTimeCoordinate bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/待测试追踪表.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "cycle.update",
+      "channel": "cycle:update",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 157,
+          "note": "analyzeProject reports this cycle:update bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/核心能力提升-总体开发方案.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "cycle.recordHealthEvidence",
+      "channel": "cycle:recordHealthEvidence",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 160,
+          "note": "analyzeProject reports this cycle:recordHealthEvidence bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-i6-health.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/CURRENT_BASELINE.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.2/list.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "plantCalendar.coordinate",
+      "channel": "plantCalendar:coordinate",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 165,
+          "note": "analyzeProject reports this plantCalendar:coordinate bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "graph.getNode",
+      "channel": "graph:getNode",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 170,
+          "note": "analyzeProject reports this graph:getNode bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/阶段A-交接说明.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "graph.getEdge",
+      "channel": "graph:getEdge",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 176,
+          "note": "analyzeProject reports this graph:getEdge bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "graph.getSubgraph",
+      "channel": "graph:getSubgraph",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 181,
+          "note": "analyzeProject reports this graph:getSubgraph bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/CLAUDE_完成记录_归档.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "graph.compileConstraints",
+      "channel": "graph:compileConstraints",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 194,
+          "note": "analyzeProject reports this graph:compileConstraints bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-o1-constraints.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.2/SPEC-约束编译器契约v1.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "graph.listCausalAssertions",
+      "channel": "graph:listCausalAssertions",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 201,
+          "note": "analyzeProject reports this graph:listCausalAssertions bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-h4-causal.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "graph.getCausalAssertionHistory",
+      "channel": "graph:getCausalAssertionHistory",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 202,
+          "note": "analyzeProject reports this graph:getCausalAssertionHistory bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-h4-causal.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "graph.appendCausalAssertion",
+      "channel": "graph:appendCausalAssertion",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 203,
+          "note": "analyzeProject reports this graph:appendCausalAssertion bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-h4-causal.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "graph.extractSubgraph",
+      "channel": "graph:extractSubgraph",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 210,
+          "note": "analyzeProject reports this graph:extractSubgraph bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "graph.batchUpdatePositions",
+      "channel": "graph:batchUpdatePositions",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 221,
+          "note": "analyzeProject reports this graph:batchUpdatePositions bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/工艺组态画布-分阶段施工计划.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "dict.getField",
+      "channel": "dict:getField",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 243,
+          "note": "analyzeProject reports this dict:getField bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/工艺组态画布-分阶段施工计划.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "desensitization.preview",
+      "channel": "desensitization:preview",
+      "category": "deprecated",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 314,
+          "note": "analyzeProject reports this desensitization:preview bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2a-audit-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/CLAUDE_完成记录_归档.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "pending-retirement",
+      "replacement": "desensitization.previewFull",
+      "retirementPlan": "Retain only the full structured preview journey after compatibility review, then remove the legacy preload method and handler."
+    },
+    {
+      "api": "desensitization.process",
+      "channel": "desensitization:process",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 317,
+          "note": "analyzeProject reports this desensitization:process bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2a-audit-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "desensitization.restore",
+      "channel": "desensitization:restore",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 318,
+          "note": "analyzeProject reports this desensitization:restore bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2a-audit-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/Capability覆盖审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "desensitization.getMappings",
+      "channel": "desensitization:getMappings",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 319,
+          "note": "analyzeProject reports this desensitization:getMappings bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2a-audit-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "desensitization.pipelineRestore",
+      "channel": "desensitization:pipelineRestore",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 321,
+          "note": "analyzeProject reports this desensitization:pipelineRestore bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2a-audit-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "recommendation.getDetail",
+      "channel": "recommendation:getDetail",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 325,
+          "note": "analyzeProject reports this recommendation:getDetail bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2a-rule-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "recommendation.buildActionPackage",
+      "channel": "recommendation:buildActionPackage",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 326,
+          "note": "analyzeProject reports this recommendation:buildActionPackage bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-i7-action.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "recommendation.getActionPackage",
+      "channel": "recommendation:getActionPackage",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 327,
+          "note": "analyzeProject reports this recommendation:getActionPackage bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-i7-action.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "recommendation.saveFeedback",
+      "channel": "recommendation:saveFeedback",
+      "category": "deprecated",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 330,
+          "note": "analyzeProject reports this recommendation:saveFeedback bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/ui-smoke.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2a-rule-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-w3-feedback-workflow.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "pending-retirement",
+      "replacement": "workflow.submitExecutionFeedback",
+      "retirementPlan": "Migrate any non-renderer compatibility caller to the workflow transaction, then remove the legacy preload method and handler."
+    },
+    {
+      "api": "prompt.rollbackVersion",
+      "channel": "prompt:rollbackVersion",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 372,
+          "note": "analyzeProject reports this prompt:rollbackVersion bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "prompt.getActiveTemplate",
+      "channel": "prompt:getActiveTemplate",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 373,
+          "note": "analyzeProject reports this prompt:getActiveTemplate bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "prompt.getUsageByTask",
+      "channel": "prompt:getUsageByTask",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 374,
+          "note": "analyzeProject reports this prompt:getUsageByTask bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2b-prompt-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "prompt.renderPreview",
+      "channel": "prompt:renderPreview",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 375,
+          "note": "analyzeProject reports this prompt:renderPreview bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "prompt.renderTemplate",
+      "channel": "prompt:renderTemplate",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 376,
+          "note": "analyzeProject reports this prompt:renderTemplate bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2b-prompt-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "prompt.isSeedVersion",
+      "channel": "prompt:isSeedVersion",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 377,
+          "note": "analyzeProject reports this prompt:isSeedVersion bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "prompt.canDeleteVersion",
+      "channel": "prompt:canDeleteVersion",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 378,
+          "note": "analyzeProject reports this prompt:canDeleteVersion bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "prompt.deleteVersion",
+      "channel": "prompt:deleteVersion",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 379,
+          "note": "analyzeProject reports this prompt:deleteVersion bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "model.setConfig",
+      "channel": "model:setConfig",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 384,
+          "note": "analyzeProject reports this model:setConfig bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/Capability覆盖审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/list.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "model.getConfig",
+      "channel": "model:getConfig",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 385,
+          "note": "analyzeProject reports this model:getConfig bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/PLAN-整改实施方案.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "model.callExternalModel",
+      "channel": "model:callExternalModel",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 386,
+          "note": "analyzeProject reports this model:callExternalModel bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/generate-report.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/task-ab-fullcycle.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "model.getProvider",
+      "channel": "model:getProvider",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 390,
+          "note": "analyzeProject reports this model:getProvider bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/new/1/Windows应用程序极限严格审查报告.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "model.getActiveConfig",
+      "channel": "model:getActiveConfig",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 396,
+          "note": "analyzeProject reports this model:getActiveConfig bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/new/1/Windows应用程序极限严格审查报告.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "backup.create",
+      "channel": "backup:create",
+      "category": "backend_only",
+      "owner": "platform-security-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 405,
+          "note": "analyzeProject reports this backup:create bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-w6-integrity-repair.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v63-s2-backup-trust.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "backup.verify",
+      "channel": "backup:verify",
+      "category": "backend_only",
+      "owner": "platform-security-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 411,
+          "note": "analyzeProject reports this backup:verify bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-t3-fault-injection-report.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-t3-fault-injection.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "fieldMapping.resolveExact",
+      "channel": "fieldMapping:resolveExact",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 435,
+          "note": "analyzeProject reports this fieldMapping:resolveExact bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v61-b6-source-profile.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "ml.predict",
+      "channel": "ml:predict",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 474,
+          "note": "analyzeProject reports this ml:predict bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2b-ml-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.1/list.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "ml.reverseInfer",
+      "channel": "ml:reverseInfer",
+      "category": "deprecated",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 487,
+          "note": "analyzeProject reports this ml:reverseInfer bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V4.0/PLAN-实现规格.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V4.0/V4.0升级合理性评审与详细实施方案-源码复核版.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "pending-retirement",
+      "replacement": "ml.reverseInferSubmit/ml.reverseInferStatus",
+      "retirementPlan": "Verify no external compatibility caller relies on the synchronous entry, then remove its preload exposure and retire the handler."
+    },
+    {
+      "api": "ml.admitCandidates",
+      "channel": "ml:admitCandidates",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 492,
+          "note": "analyzeProject reports this ml:admitCandidates bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v63-s3-candidate-governance.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/CURRENT_BASELINE.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.2/SPEC-统一候选信封与准入契约v1.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "ml.updateBbn",
+      "channel": "ml:updateBbn",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 522,
+          "note": "analyzeProject reports this ml:updateBbn bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "reconciliation.listModels",
+      "channel": "reconciliation:listModels",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 538,
+          "note": "analyzeProject reports this reconciliation:listModels bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "reconciliation.saveModel",
+      "channel": "reconciliation:saveModel",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 539,
+          "note": "analyzeProject reports this reconciliation:saveModel bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "reconciliation.approveModel",
+      "channel": "reconciliation:approveModel",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 540,
+          "note": "analyzeProject reports this reconciliation:approveModel bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/rc-preload-governance.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/CURRENT_BASELINE.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.2/list.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "reconciliation.run",
+      "channel": "reconciliation:run",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 541,
+          "note": "analyzeProject reports this reconciliation:run bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "reconciliation.listRuns",
+      "channel": "reconciliation:listRuns",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 542,
+          "note": "analyzeProject reports this reconciliation:listRuns bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "batchLineage.confirm",
+      "channel": "batchLineage:confirm",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 552,
+          "note": "analyzeProject reports this batchLineage:confirm bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.1/list.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "batchLineage.bindQualityEvents",
+      "channel": "batchLineage:bindQualityEvents",
+      "category": "backend_only",
+      "owner": "production-workflow-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 553,
+          "note": "analyzeProject reports this batchLineage:bindQualityEvents bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "cdp.import",
+      "channel": "cdp:import",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 569,
+          "note": "analyzeProject reports this cdp:import bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "cdp.verify",
+      "channel": "cdp:verify",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 570,
+          "note": "analyzeProject reports this cdp:verify bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/new/1/Windows应用程序极限严格审查报告.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "cdp.listExports",
+      "channel": "cdp:listExports",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 571,
+          "note": "analyzeProject reports this cdp:listExports bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2a-model-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "update.getVersion",
+      "channel": "update:getVersion",
+      "category": "backend_only",
+      "owner": "platform-security-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 584,
+          "note": "analyzeProject reports this update:getVersion bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "settingsControl.setDpBudgetLimit",
+      "channel": "settingsControl:setDpBudgetLimit",
+      "category": "backend_only",
+      "owner": "platform-security-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 605,
+          "note": "analyzeProject reports this settingsControl:setDpBudgetLimit bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v63-s1-settings-control.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "source_contract_reference_only",
+          "file": "src/main/ipc-capabilities.ts",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "settingsControl.migrateSecrets",
+      "channel": "settingsControl:migrateSecrets",
+      "category": "backend_only",
+      "owner": "platform-security-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 614,
+          "note": "analyzeProject reports this settingsControl:migrateSecrets bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v63-s1-settings-control.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "settingsControl.rotateSecrets",
+      "channel": "settingsControl:rotateSecrets",
+      "category": "backend_only",
+      "owner": "platform-security-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 615,
+          "note": "analyzeProject reports this settingsControl:rotateSecrets bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v63-s1-settings-control.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "auth.hasPassword",
+      "channel": "auth:hasUsers",
+      "category": "deprecated",
+      "owner": "platform-security-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 634,
+          "note": "analyzeProject reports this auth:hasUsers bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/new/进度条启动页代码汇总.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "pending-retirement",
+      "replacement": "auth.hasUsers",
+      "retirementPlan": "Remove the backward-compatible renderer alias from preload after startup/auth compatibility tests no longer reference the old name."
+    },
+    {
+      "api": "econ.recordResultLayer",
+      "channel": "econ:recordResultLayer",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 683,
+          "note": "analyzeProject reports this econ:recordResultLayer bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-i7-action.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "econ.listResultLayers",
+      "channel": "econ:listResultLayers",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 684,
+          "note": "analyzeProject reports this econ:listResultLayers bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-i7-action.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "econ.marginalImpactDistribution",
+      "channel": "econ:marginalImpactDistribution",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 688,
+          "note": "analyzeProject reports this econ:marginalImpactDistribution bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2d1-econ-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.0/整改分工-2026-07-04.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.1/list.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "econ.listLegacyFieldLinks",
+      "channel": "econ:listLegacyFieldLinks",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 705,
+          "note": "analyzeProject reports this econ:listLegacyFieldLinks bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/待测试追踪表.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "scaleup.completeProject",
+      "channel": "scaleup:completeProject",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 737,
+          "note": "analyzeProject reports this scaleup:completeProject bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/S2-跨任务权限接入清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "scaleup.archiveProject",
+      "channel": "scaleup:archiveProject",
+      "category": "backend_only",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 738,
+          "note": "analyzeProject reports this scaleup:archiveProject bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/S2-跨任务权限接入清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "pack.exportDemoPack",
+      "channel": "pack:exportDemoPack",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 756,
+          "note": "analyzeProject reports this pack:exportDemoPack bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.0/整改分工-2026-07-04.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "modelRegistry.registerCandidate",
+      "channel": "modelRegistry:registerCandidate",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 777,
+          "note": "analyzeProject reports this modelRegistry:registerCandidate bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-t2-core-e2e-coverage.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-t2-core-e2e.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "modelRegistry.rollback",
+      "channel": "modelRegistry:rollback",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 781,
+          "note": "analyzeProject reports this modelRegistry:rollback bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/交付文档/IPC接口域清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "modelRegistry.getCard",
+      "channel": "modelRegistry:getCard",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 783,
+          "note": "analyzeProject reports this modelRegistry:getCard bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/交付文档/IPC接口域清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "modelRegistry.recordIndustrialValidation",
+      "channel": "modelRegistry:recordIndustrialValidation",
+      "category": "deprecated",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 784,
+          "note": "analyzeProject reports this modelRegistry:recordIndustrialValidation bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/list.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "pending-retirement",
+      "replacement": "modelValidation.record",
+      "retirementPlan": "Move any compatibility caller to the append-only validation-run path, then retire this mismatched card-field entry."
+    },
+    {
+      "api": "modelRegistry.releaseGate",
+      "channel": "modelRegistry:releaseGate",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 785,
+          "note": "analyzeProject reports this modelRegistry:releaseGate bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/T4-生产就绪核查包.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "modelQualification.latest",
+      "channel": "modelQualification:latest",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 788,
+          "note": "analyzeProject reports this modelQualification:latest bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v60-k3-model-governance-ui.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "modelChampion.evaluate",
+      "channel": "modelChampion:evaluate",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 793,
+          "note": "analyzeProject reports this modelChampion:evaluate bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-h6-champion.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "modelChampion.promote",
+      "channel": "modelChampion:promote",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 794,
+          "note": "analyzeProject reports this modelChampion:promote bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-h6-champion.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "modelChampion.rollback",
+      "channel": "modelChampion:rollback",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 795,
+          "note": "analyzeProject reports this modelChampion:rollback bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-h6-champion.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "modelChampion.autoRollback",
+      "channel": "modelChampion:autoRollback",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 796,
+          "note": "analyzeProject reports this modelChampion:autoRollback bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v62-h6-champion.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "productionEvidence.assess",
+      "channel": "productionEvidence:assess",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 803,
+          "note": "analyzeProject reports this productionEvidence:assess bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "productionEvidence.snapshot",
+      "channel": "productionEvidence:snapshot",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 804,
+          "note": "analyzeProject reports this productionEvidence:snapshot bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v60-external-review-b2.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "predictionObservation.recordPrediction",
+      "channel": "predictionObservation:recordPrediction",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 809,
+          "note": "analyzeProject reports this predictionObservation:recordPrediction bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v60-external-review-b2.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "predictionObservation.recordActual",
+      "channel": "predictionObservation:recordActual",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 810,
+          "note": "analyzeProject reports this predictionObservation:recordActual bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v60-external-review-b2.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "predictionObservation.get",
+      "channel": "predictionObservation:get",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 811,
+          "note": "analyzeProject reports this predictionObservation:get bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v60-external-review-b2.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "predictionObservation.coverage",
+      "channel": "predictionObservation:coverage",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 812,
+          "note": "analyzeProject reports this predictionObservation:coverage bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "causalAttribution.attribute",
+      "channel": "causalAttribution:attribute",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 820,
+          "note": "analyzeProject reports this causalAttribution:attribute bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v60-external-review-b2.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "causalAttribution.list",
+      "channel": "causalAttribution:list",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 821,
+          "note": "analyzeProject reports this causalAttribution:list bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v60-external-review-b2.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "manifest.get",
+      "channel": "manifest:get",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 839,
+          "note": "analyzeProject reports this manifest:get bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2c-manifest-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/S2-跨任务权限接入清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/list.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "manifest.compare",
+      "channel": "manifest:compare",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 840,
+          "note": "analyzeProject reports this manifest:compare bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2c-manifest-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/S2-跨任务权限接入清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.3/审核复核-Claude-2026-08-02.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "integrity.scanOrphans",
+      "channel": "integrity:scanOrphans",
+      "category": "backend_only",
+      "owner": "platform-security-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 844,
+          "note": "analyzeProject reports this integrity:scanOrphans bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-w1-w2-ipc-contract.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "integrity.refreshRepairMode",
+      "channel": "integrity:refreshRepairMode",
+      "category": "backend_only",
+      "owner": "platform-security-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 846,
+          "note": "analyzeProject reports this integrity:refreshRepairMode bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-w6-integrity-repair.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "diag.sessions",
+      "channel": "diag:sessions",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 852,
+          "note": "analyzeProject reports this diag:sessions bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.0/PLAN-实现规格.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "runtime.listProfiles",
+      "channel": "runtime:listProfiles",
+      "category": "backend_only",
+      "owner": "platform-security-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 868,
+          "note": "analyzeProject reports this runtime:listProfiles bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/list.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "runtime.switchMode",
+      "channel": "runtime:switchMode",
+      "category": "backend_only",
+      "owner": "platform-security-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 869,
+          "note": "analyzeProject reports this runtime:switchMode bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/list.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "provenance.record",
+      "channel": "provenance:record",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 886,
+          "note": "analyzeProject reports this provenance:record bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "provenance.recordTransformation",
+      "channel": "provenance:recordTransformation",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 887,
+          "note": "analyzeProject reports this provenance:recordTransformation bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "provenance.recordConsumption",
+      "channel": "provenance:recordConsumption",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 888,
+          "note": "analyzeProject reports this provenance:recordConsumption bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/run-tests.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V6.0/ChatGPT外部审查报告-批次2.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "labReport.parseFile",
+      "channel": "labReport:parseFile",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 905,
+          "note": "analyzeProject reports this labReport:parseFile bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "prop.lookup",
+      "channel": "prop:lookup",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 927,
+          "note": "analyzeProject reports this prop:lookup bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/CLAUDE_完成记录_归档.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "local.clearHealthCache",
+      "channel": "local:clearHealthCache",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1012,
+          "note": "analyzeProject reports this local:clearHealthCache bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "orchestrator.applyDecision",
+      "channel": "orchestrator:applyDecision",
+      "category": "deprecated",
+      "owner": "decision-product-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1019,
+          "note": "analyzeProject reports this orchestrator:applyDecision bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "pending-retirement",
+      "replacement": "R1 DecisionPipeline start entry already consumed by the renderer",
+      "retirementPlan": "Confirm the R1 pipeline is the sole decision entry, then remove the legacy preload bridge and retire the parallel handler."
+    },
+    {
+      "api": "localReport.generate",
+      "channel": "localReport:generate",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1024,
+          "note": "analyzeProject reports this localReport:generate bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2b-phase8-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "rag.distillRule",
+      "channel": "rag:distillRule",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1029,
+          "note": "analyzeProject reports this rag:distillRule bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "rag.retrieve",
+      "channel": "rag:retrieve",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1030,
+          "note": "analyzeProject reports this rag:retrieve bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/deprecated/PHASE8_DESIGN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "fewShot.retrieve",
+      "channel": "fewShot:retrieve",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1037,
+          "note": "analyzeProject reports this fewShot:retrieve bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V2.0/PLAN.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "fewShot.validate",
+      "channel": "fewShot:validate",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1038,
+          "note": "analyzeProject reports this fewShot:validate bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "dpo.listPairs",
+      "channel": "dpo:listPairs",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1044,
+          "note": "analyzeProject reports this dpo:listPairs bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/S2-跨任务权限接入清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "finetune.getProviderInfo",
+      "channel": "finetune:getProviderInfo",
+      "category": "backend_only",
+      "owner": "ml-governance-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1049,
+          "note": "analyzeProject reports this finetune:getProviderInfo bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "goldenBatch.isGolden",
+      "channel": "goldenBatch:isGolden",
+      "category": "backend_only",
+      "owner": "platform-ipc-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1056,
+          "note": "analyzeProject reports this goldenBatch:isGolden bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2d1-golden-graph-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/CLAUDE_完成记录_归档.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "event.update",
+      "channel": "event:update",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1064,
+          "note": "analyzeProject reports this event:update bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2d2-events-trace-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V3.0/核心能力提升-总体开发方案.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/IPC边界审计.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "trace.impact",
+      "channel": "trace:impact",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1070,
+          "note": "analyzeProject reports this trace:impact bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.0/PLAN-实现规格.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "trace.addEdge",
+      "channel": "trace:addEdge",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1071,
+          "note": "analyzeProject reports this trace:addEdge bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2d2-events-trace-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.0/PLAN-实现规格.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "trace.deleteEdge",
+      "channel": "trace:deleteEdge",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1072,
+          "note": "analyzeProject reports this trace:deleteEdge bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.0/PLAN-实现规格.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "trace.listEvents",
+      "channel": "trace:listEvents",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1074,
+          "note": "analyzeProject reports this trace:listEvents bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2d2-events-trace-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/S2-跨任务权限接入清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "trace.appendEvent",
+      "channel": "trace:appendEvent",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1075,
+          "note": "analyzeProject reports this trace:appendEvent bridge without a direct renderer call"
+        },
+        {
+          "kind": "test_contract_reference_only",
+          "file": "test/v57-s2d2-events-trace-access.js",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.7/S2-跨任务权限接入清单.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/reference/ipc-ml-reference.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    },
+    {
+      "api": "sop.update",
+      "channel": "sop:update",
+      "category": "backend_only",
+      "owner": "knowledge-graph-owner",
+      "reviewDate": "2026-10-31",
+      "evidence": [
+        {
+          "kind": "preload_exposure",
+          "file": "src/main/preload.ts",
+          "line": 1081,
+          "note": "analyzeProject reports this sop:update bridge without a direct renderer call"
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.0/PLAN-实现规格.md",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/ipc-audit-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        },
+        {
+          "kind": "documented_contract_reference_only",
+          "file": "docs/V5.2/metrics/module-deps-2026-07-10.json",
+          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
+        }
+      ],
+      "disposition": "needs-review-before-removal",
+      "removeFromPreload": true,
+      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+    }
+  ]
+}

@@ -46,7 +46,10 @@ async function renderSettings() {
   var el = getPageContentEl();
   if (!el) return;
   var allSettings = {};
-  try { allSettings = await window.api.setting.getAll() || {}; } catch (e) { /* ignore */ }
+  try {
+    var settingResult = await window.api.settingsControl.listPreferences();
+    allSettings = settingResult && settingResult.ok ? (settingResult.data || {}) : (settingResult || {});
+  } catch (e) { /* ignore */ }
   var currentTheme = allSettings.theme || 'dark';
 
   var groups = _settingsNavGroups();

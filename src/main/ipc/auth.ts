@@ -25,6 +25,7 @@ const ADMIN_ONLY_CAPABILITY_OPS = new Set([
   'graph.edit', 'graph.reset', 'pack.import', 'collab.import', 'demo.manage', 'model.qualification.assess',
   'model.champion.evaluate', 'model.champion.promote', 'model.champion.rollback',
   'setting.setSuperDevPassword', 'setting.clearDatabase',
+  'settings.control.admin',
   'backup:create', 'backup:createWithStored', 'backup:setPassword', 'backup:restore',
   'rule.expression.edit', 'rule:deleteConstraintRule', 'rule:confirmDraftRule',
   'rule:ignoreDraftRule', 'rule:importConstraintRules',

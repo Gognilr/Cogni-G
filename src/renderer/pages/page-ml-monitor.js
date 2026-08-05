@@ -77,11 +77,12 @@ function _mlSchemaSettingKey() {
   return _mlCurrentProcessCode ? (_ML_SCHEMA_SETTING_KEY + '__' + _mlCurrentProcessCode) : _ML_SCHEMA_SETTING_KEY;
 }
 async function _mlSaveAppliedSchema(snapshot) {
-  try { await window.api.setting.set(_mlSchemaSettingKey(), JSON.stringify(snapshot || {})); } catch (e) { /* 设置写入失败不影响主流程 */ }
+  try { await window.api.settingsControl.setPreference(_mlSchemaSettingKey(), JSON.stringify(snapshot || {})); } catch (e) { /* 设置写入失败不影响主流程 */ }
 }
 async function _mlLoadAppliedSchema() {
   try {
-    var raw = await window.api.setting.get(_mlSchemaSettingKey());
+    var rawResult = await window.api.settingsControl.getPreference(_mlSchemaSettingKey());
+    var raw = rawResult && rawResult.ok ? rawResult.data : rawResult;
     if (raw == null || raw === '') return null;
     var obj = (typeof raw === 'string') ? JSON.parse(raw) : raw;
     if (obj && (Array.isArray(obj.featureCols) || Array.isArray(obj.labelCols))) return obj;
@@ -3347,7 +3348,10 @@ window.mlDagLoadStatus = async function() {
 
     // 读取 DAG 因果拓扑融合联动开关状态
     var fusionOn = false;
-    try { fusionOn = (await window.api.setting.get('dag_topology_fusion_enabled')) === '1'; } catch (e) { /* 默认关 */ }
+    try {
+      var fusionResult = await window.api.settingsControl.getDagFusionEnabled();
+      fusionOn = fusionResult && fusionResult.ok ? !!fusionResult.data : !!fusionResult;
+    } catch (e) { /* 默认关 */ }
 
     // 进度条
     var barColor = unlocked ? 'var(--color-legacy-00e676)' : (pct >= 60 ? 'var(--color-legacy-ffd600)' : 'var(--accent)');
@@ -3422,7 +3426,14 @@ window.mlDagLoadStatus = async function() {
 /** 切换 DAG 因果拓扑融合联动开关 */
 window.mlToggleDagFusion = async function(checked) {
   try {
-    await window.api.setting.set('dag_topology_fusion_enabled', checked ? '1' : '0');
+    if (!currentUserInfo || currentUserInfo.role !== 'admin') { showToast(t('仅管理员可修改因果拓扑融合开关'), 'error'); return; }
+    var result = await window.withCapability(
+      'settings.control.admin', t('修改因果拓扑融合开关需要管理员二次验证'),
+      function(token) { return window.api.settingsControl.setDagFusionEnabled(!!checked, token); }
+    );
+    if (result === null) return;
+    window.clearCapabilityTokenCache('settings.control.admin');
+    if (!result || result.ok === false) throw new Error(result && result.errorMsg || t('设置失败'));
     showToast(checked ? t('因果拓扑融合已开启，将注入后续分析') : t('因果拓扑融合已关闭'), checked ? 'success' : 'info');
     mlDagLoadStatus(); // 刷新卡片以更新开关文案
   } catch (e) {

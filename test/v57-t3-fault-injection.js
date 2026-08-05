@@ -74,7 +74,9 @@ app.whenReady().then(async () => {
       db.prepare("INSERT INTO prompt_templates (template_code,template_name,task_type,model_type,is_default,active_version_no,enabled) VALUES ('T3_TPL','T3 模板','target_achievement',NULL,1,'1',1)").run();
       db.prepare("INSERT INTO prompt_template_versions (template_code,version_no,role_prompt,task_prompt,data_prompt,reasoning_prompt,output_prompt,created_by) VALUES ('T3_TPL','1','role','task','{{context}}','reason','json','test')").run();
     }
-    graphRepository.addNode({ displayName: 'T3 节点', nodeType: 'unit', nodeCode: 'T3-NODE', parentAreaCode: 'T3', parentStageCode: 'T3' });
+    // 图谱作用域必须与任务的 process_code 一致；仅写 parentAreaCode 会让
+    // I1/G3 的 fail-closed 过滤排除该节点，导致“离线 ML”反例未真正进入 IPC。
+    graphRepository.addNode({ displayName: 'T3 节点', nodeType: 'unit', nodeCode: 'T3-NODE', parentAreaCode: 'T3', parentStageCode: 'T3', processCode: 'T3_PROCESS' });
     const mlTask = taskRepository.createTask({ task_name: 'T3 ML offline', task_type: 'target_achievement', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'T3 Owner', creator_user_id: ownerId, target_summary: 'offline' });
     db.prepare("UPDATE analysis_tasks SET process_code='T3_PROCESS' WHERE id=?").run(mlTask.id);
     externalModelCallService.setConfig({ endpoint_url: 'http://127.0.0.1:1', timeout_ms: 1000 });
@@ -120,7 +122,7 @@ app.whenReady().then(async () => {
     const auditBefore = Number(db.prepare('SELECT COUNT(*) n FROM audit_logs').get().n);
     const verify = handlers.get('backup:verify')({}, partial);
     assert.strictEqual(verify.valid, false, '中断备份不得被识别为可恢复文件');
-    assert.match(verify.error, /过小|不完整|格式无效/);
+    assert.match(verify.error, /过小|不完整|格式无效|体积超出读取上限/);
     assert.strictEqual(Number(db.prepare('SELECT COUNT(*) n FROM audit_logs').get().n), auditBefore, '失败验证不得伪造备份历史或审计写入');
     assert.strictEqual(backupService.verifyBackupIntegrity(partial).valid, false);
     matrix.push({ name: '备份中断/部分文件阻断', file: 'backup:verify', outcome: 'passed', detail: 'IPC 返回 valid=false，未写入备份历史' });

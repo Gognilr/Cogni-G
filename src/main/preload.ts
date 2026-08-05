@@ -266,6 +266,13 @@ contextBridge.exposeInMainWorld('api', {
   pipeline: {
     getState:          (batchId: number)                                        => ipcRenderer.invoke('pipeline:getState', { batchId }),
   },
+  // V6.3 R1：唯一决策编排控制面；R2 负责把这些方法接入现有决策中心旅程。
+  decisionPipeline: {
+    start:             (input: unknown)                                         => ipcRenderer.invoke('decisionPipeline:start', input),
+    get:               (runId: string)                                          => ipcRenderer.invoke('decisionPipeline:get', { run_id: runId }),
+    cancel:            (runId: string)                                          => ipcRenderer.invoke('decisionPipeline:cancel', { run_id: runId }),
+    retry:             (runId: string, idempotencyKey: string)                  => ipcRenderer.invoke('decisionPipeline:retry', { run_id: runId, idempotency_key: idempotencyKey }),
+  },
   historian: {
     pickFile:          ()                                                       => ipcRenderer.invoke('historian:pickFile'),
     pickMappingCsv:    ()                                                       => ipcRenderer.invoke('historian:pickMappingCsv'),
@@ -582,14 +589,30 @@ contextBridge.exposeInMainWorld('api', {
     listHistory: () => ipcRenderer.invoke('update:listHistory'),
   },
   setting: {
-    get: (key: string) => ipcRenderer.invoke('setting:get', key),
-    getAll: () => ipcRenderer.invoke('setting:getAll'),
-    set: (key: string, value: string) => ipcRenderer.invoke('setting:set', key, value),
-    setMultiple: (settings: Record<string, string>) => ipcRenderer.invoke('setting:setMultiple', settings),
     selectDirectory: () => ipcRenderer.invoke('setting:selectDirectory'),
     getSuperDevPasswordStatus: () => ipcRenderer.invoke('setting:getSuperDevPasswordStatus'),
     setSuperDevPassword: (p: unknown) => ipcRenderer.invoke('setting:setSuperDevPassword', p),
     clearDatabase: (p: unknown) => ipcRenderer.invoke('setting:clearDatabase', p),
+  },
+  // V6.3 S1：公开偏好与受控系统参数仅通过具名设置控制面进入主进程。
+  settingsControl: {
+    listPreferences: () => ipcRenderer.invoke('settingsControl:listPreferences'),
+    getPreference: (key: string) => ipcRenderer.invoke('settingsControl:getPreference', { key }),
+    setPreference: (key: string, value: string) => ipcRenderer.invoke('settingsControl:setPreference', { key, value }),
+    setPreferences: (values: Record<string, string>) => ipcRenderer.invoke('settingsControl:setPreferences', { values }),
+    getBackupPolicy: () => ipcRenderer.invoke('settingsControl:getBackupPolicy'),
+    setBackupPolicy: (p: { enabled: boolean; retention_count: number; path: string; capabilityToken: string }) => ipcRenderer.invoke('settingsControl:setBackupPolicy', p),
+    setDpBudgetLimit: (limit: number, capabilityToken: string) => ipcRenderer.invoke('settingsControl:setDpBudgetLimit', { limit, capabilityToken }),
+    getCanaryMode: () => ipcRenderer.invoke('settingsControl:getCanaryMode'),
+    setCanaryMode: (mode: 'block' | 'warn', capabilityToken: string) => ipcRenderer.invoke('settingsControl:setCanaryMode', { mode, capabilityToken }),
+    getCorpusQualityWeights: () => ipcRenderer.invoke('settingsControl:getCorpusQualityWeights'),
+    setCorpusQualityWeights: (value: string, capabilityToken: string) => ipcRenderer.invoke('settingsControl:setCorpusQualityWeights', { value, capabilityToken }),
+    getDagFusionEnabled: () => ipcRenderer.invoke('settingsControl:getDagFusionEnabled'),
+    setDagFusionEnabled: (enabled: boolean, capabilityToken: string) => ipcRenderer.invoke('settingsControl:setDagFusionEnabled', { enabled, capabilityToken }),
+    getNodeCodeRule: () => ipcRenderer.invoke('settingsControl:getNodeCodeRule'),
+    setNodeCodeRule: (value: string, capabilityToken: string) => ipcRenderer.invoke('settingsControl:setNodeCodeRule', { value, capabilityToken }),
+    migrateSecrets: (capabilityToken: string) => ipcRenderer.invoke('settingsControl:migrateSecrets', { capabilityToken }),
+    rotateSecrets: (names: string[], capabilityToken: string) => ipcRenderer.invoke('settingsControl:rotateSecrets', { names, capabilityToken }),
   },
   auth: {
     // ── W-33 多用户接口 ──────────────────────────────────

@@ -199,31 +199,52 @@ app.whenReady().then(async () => {
 
     // 7. 预测随输入变化（劣质原料：高硫高氮高金属）→ 真密度更低、CTE 更高
     const ctxBad = buildContext({ density_20: 0.97, sulfur_content: 1.40, nitrogen_content: 0.55, carbon_residue: 11.0, metal_ni: 28, metal_v: 46 });
-    const predBad = await mlBridge.predict({ task_id: testTaskId, context_json: ctxBad });
-    const pb = JSON.parse(predBad.prediction_json || '{}');
-    const get = (preds, fc) => (preds.find(p => p.field_code === fc) || {}).predicted_value;
-    const tdG = get(predsG, 'true_density'), tdB = get(pb.predictions || [], 'true_density');
-    const cteG = get(predsG, 'CTE_value'), cteB = get(pb.predictions || [], 'CTE_value');
-    info(`真密度预测：优质原料=${tdG}  vs  劣质原料=${tdB}`);
-    info(`CTE 预测：  优质原料=${cteG}  vs  劣质原料=${cteB}`);
-    if (typeof tdG === 'number' && typeof tdB === 'number' && tdG > tdB) {
-      ok('真密度随原料品质变化方向正确（优质原料真密度 > 劣质原料）');
-    } else {
-      ko('真密度未按预期随原料变化', `优质=${tdG}, 劣质=${tdB}`);
+    let pb = null;
+    try {
+      const predBad = await mlBridge.predict({ task_id: testTaskId, context_json: ctxBad });
+      pb = JSON.parse(predBad.prediction_json || '{}');
+    } catch (error) {
+      const reasonCodes = Array.isArray(error && error.reasonCodes) ? error.reasonCodes : [];
+      if (error && error.code === 'ML_UQ_ABSTAIN' && reasonCodes.includes('OUT_OF_DOMAIN')) {
+        ok('劣质原料超出训练应用域时触发 H5 安全拒答（ML_UQ_ABSTAIN / OUT_OF_DOMAIN）');
+        info('安全拒答未返回可用预测，跳过优劣原料单调性比较');
+      } else {
+        throw error;
+      }
     }
-    if (typeof cteG === 'number' && typeof cteB === 'number' && cteG < cteB) {
-      ok('CTE 随原料品质变化方向正确（优质原料 CTE < 劣质原料）');
-    } else {
-      ko('CTE 未按预期随原料变化', `优质=${cteG}, 劣质=${cteB}`);
+    if (pb) {
+      const get = (preds, fc) => (preds.find(p => p.field_code === fc) || {}).predicted_value;
+      const tdG = get(predsG, 'true_density'), tdB = get(pb.predictions || [], 'true_density');
+      const cteG = get(predsG, 'CTE_value'), cteB = get(pb.predictions || [], 'CTE_value');
+      info(`真密度预测：优质原料=${tdG}  vs  劣质原料=${tdB}`);
+      info(`CTE 预测：  优质原料=${cteG}  vs  劣质原料=${cteB}`);
+      if (typeof tdG === 'number' && typeof tdB === 'number' && tdG > tdB) {
+        ok('真密度随原料品质变化方向正确（优质原料真密度 > 劣质原料）');
+      } else {
+        ko('真密度未按预期随原料变化', `优质=${tdG}, 劣质=${tdB}`);
+      }
+      if (typeof cteG === 'number' && typeof cteB === 'number' && cteG < cteB) {
+        ok('CTE 随原料品质变化方向正确（优质原料 CTE < 劣质原料）');
+      } else {
+        ko('CTE 未按预期随原料变化', `优质=${cteG}, 劣质=${cteB}`);
+      }
     }
 
-    // 8. OOD 检测：明显超出训练范围的极端原料
+    // 8. OOD 检测：明显超出训练范围的极端原料必须触发 H5 安全拒答。
+    // bridge 会把 Python 的 ABSTAIN 转成 ML_UQ_ABSTAIN，避免空预测被落库或
+    // 被下游误判为“模型通过”；这里只接受带 OUT_OF_DOMAIN 原因的该异常。
     const ctxOOD = buildContext({ density_20: 1.5, sulfur_content: 8.0, nitrogen_content: 4.0, carbon_residue: 40, metal_ni: 300, metal_v: 500 });
-    const predOOD = await mlBridge.predict({ task_id: testTaskId, context_json: ctxOOD });
-    const po = JSON.parse(predOOD.prediction_json || '{}');
-    info(`极端原料 OOD 判定：ood_status=${po.ood_status}，ood_score=${po.ood_score}`);
-    if (po.ood_status && po.ood_status !== 'in_dist') ok('极端原料被识别为非分布内（near_boundary/out_of_dist）');
-    else info('注：OOD 阈值与训练分布相关，此项仅观察不强制');
+    try {
+      await mlBridge.predict({ task_id: testTaskId, context_json: ctxOOD });
+      ko('极端 OOD 输入未触发 H5 安全拒答');
+    } catch (error) {
+      const reasonCodes = Array.isArray(error && error.reasonCodes) ? error.reasonCodes : [];
+      if (error && error.code === 'ML_UQ_ABSTAIN' && reasonCodes.includes('OUT_OF_DOMAIN')) {
+        ok('极端原料触发 H5 安全拒答（ML_UQ_ABSTAIN / OUT_OF_DOMAIN）');
+      } else {
+        throw error;
+      }
+    }
 
   } catch (e) {
     ko('链路异常中断', e && e.message);

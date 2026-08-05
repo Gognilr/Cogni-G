@@ -10,6 +10,7 @@ import { industrialLimitsRepository } from '../repositories/industrial-limits-re
 import { settingsRepository } from '../repositories/settings-repository';
 import { TargetFieldCategory } from '../shared/enums';
 import { decryptLocalSecret, encryptLocalSecret } from './local-secret-protection';
+import { protectedSettingsSecretService } from './protected-settings-secret-service';
 
 interface AffineParams {
   a: number;
@@ -59,32 +60,17 @@ export interface FidelityScoreResult {
 export class DesensitizationPipeline {
   private affineParamsCache = new Map<string, AffineParams>(); // key: `${taskId}:${fieldCode}`
   private taskSaltCache = new Map<number, { scale: number; offset: number }>();
-  private hmacKeyCache: Buffer | null = null; // 持久化 HMAC 密钥缓存
   // P0：C 类（external_send_allowed=0）字段强制外发阻断的分级缓存（每次 desensitize 清空）
   private outboundBlockCache = new Map<string, boolean>();
 
   /**
    * T8 HMAC 稳定伪名：获取或生成持久化 HMAC 密钥
-   * 首次生成后存储至 app_settings.desens_hmac_key（base64 编码）
+   * 密钥由受保护版本存储提供；轮换后新伪名使用 active 版本，旧版本仍可验证。
    */
   private getHmacKey(): Buffer {
-    if (this.hmacKeyCache) return this.hmacKeyCache;
-    try {
-      const { settingsRepository } = require('../repositories/settings-repository');
-      const stored = settingsRepository.get('desens_hmac_key');
-      if (stored) {
-        this.hmacKeyCache = Buffer.from(stored, 'base64');
-      } else {
-        const key = crypto.randomBytes(32);
-        settingsRepository.set('desens_hmac_key', key.toString('base64'));
-        this.hmacKeyCache = key;
-      }
-    } catch (e) {
-      // 降级：会话内生成临时密钥（重启后伪名不一致，但不影响功能正确性）
-      log.warn(`[Pipeline] getHmacKey 降级为临时密钥:: ${e}`);
-      this.hmacKeyCache = crypto.randomBytes(32);
-    }
-    return this.hmacKeyCache;
+    const active = protectedSettingsSecretService.getHmacKeyring().find(item => item.active);
+    if (!active) throw new Error('脱敏 HMAC active key 不存在');
+    return active.key;
   }
 
   /**

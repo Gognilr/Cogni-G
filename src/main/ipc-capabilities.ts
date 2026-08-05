@@ -34,6 +34,12 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'backup:setPassword': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'backup:setPassword', entity: 'system', audit: 'BACKUP_PASSWORD_SET' },
   'backup:restore': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'backup:restore', entity: 'system', audit: 'BACKUP_RESTORE' },
   'setting:setMultiple': { auth: 'login', stepUp: 'single_use', capabilityOp: 'setting.setMultiple', entity: 'system', audit: 'GLOBAL_SETTINGS_BATCH_UPDATED' },
+  'settingsControl:setBackupPolicy': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'settings.control.admin', entity: 'system', audit: 'BACKUP_POLICY_UPDATED' },
+  'settingsControl:setDpBudgetLimit': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'settings.control.admin', entity: 'system', audit: 'DP_BUDGET_LIMIT_UPDATED' },
+  'settingsControl:setCanaryMode': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'settings.control.admin', entity: 'system', audit: 'OUTBOUND_CANARY_MODE_UPDATED' },
+  'settingsControl:setCorpusQualityWeights': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'settings.control.admin', entity: 'system', audit: 'CORPUS_QUALITY_WEIGHTS_UPDATED' },
+  'settingsControl:setDagFusionEnabled': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'settings.control.admin', entity: 'system', audit: 'DAG_TOPOLOGY_FUSION_UPDATED' },
+  'settingsControl:setNodeCodeRule': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'settings.control.admin', entity: 'system', audit: 'NODE_CODE_RULE_UPDATED' },
   'rule:saveExpressionRule': { auth: 'login', stepUp: 'single_use', capabilityOp: 'rule.expression.edit', entity: 'system', audit: 'EXPRESSION_RULE_SAVED' },
   'rule:createConstraintRule': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule.expression.edit', entity: 'system', audit: 'CONSTRAINT_RULE_CREATED' },
   'rule:updateConstraintRule': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule.expression.edit', entity: 'system', audit: 'CONSTRAINT_RULE_UPDATED' },
@@ -133,6 +139,7 @@ export const HIGH_RISK_OPS = new Set([
   'setting.setSuperDevPassword', // #14：设置/更改超级开发者密码（高危，影响清库权限）
   'setting.clearDatabase',       // #14：一键清库（极高危，批量删除数据，需超级密码 + 二次确认）
   'setting.setMultiple',         // V5.6 F2：全局设置批量修改
+  'settings.control.admin',      // V6.3 S1：具名设置控制面（秘密、备份、DP 与系统参数）
   'rule.expression.edit',        // V5.6 F2：表达式规则会改变规则引擎拦截语义
   'model.activate',              // V5.6 F2：切换默认外部模型
   'model.registry.approve',      // V5.7 M3：审批可追溯训练制品进入发布候选

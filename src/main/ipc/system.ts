@@ -13,7 +13,6 @@ import { PRODUCT_VERSION_LABEL } from '../../shared/product-version';
 import { auditRepository } from '../../repositories/audit-repository';
 import { taskRepository } from '../../repositories/task-repository';
 import { processRepository } from '../../repositories/process-repository';
-import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../ipc-capabilities';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { ipcOk } from '../ipc-result';
@@ -24,7 +23,6 @@ import { argon2id, argon2Verify } from 'hash-wasm';
 import crypto from 'crypto';
 import { reportRegistryService, ReportRegistration } from '../../services/report-registry-service';
 import { reportEvidenceService } from '../../services/report-evidence-service';
-import { getSharedUiPreference, setSharedUiPreference } from '../sandbox-mode';
 import { safeXlsxIngestionService, xlsxRowsToRecords } from '../../services/safe-xlsx-ingestion-service';
 
 /** R3：报告只接受本地静态标记；移除可执行/远程资源，隐藏窗口再由 CSP 与导航拦截双重约束。 */
@@ -657,50 +655,6 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
 
   ipcMain.handle('update:listHistory', () => {
     return offlineUpdateService.listHistory();
-  });
-
-  // ── 设置 IPC ──────────────────────────────────────────────────────────────
-
-  ipcMain.handle('setting:get', (_event, key: string) => {
-    if (key === 'theme') {
-      const shared = getSharedUiPreference('theme');
-      if (shared) return shared;
-      const legacy = settingsRepository.get(key);
-      if (legacy && ['dark', 'light', 'system'].includes(legacy)) setSharedUiPreference('theme', legacy);
-      return legacy;
-    }
-    return settingsRepository.get(key);
-  });
-
-  ipcMain.handle('setting:getAll', () => {
-    const settings = settingsRepository.getAll();
-    const sharedTheme = getSharedUiPreference('theme');
-    if (sharedTheme) settings.theme = sharedTheme;
-    else if (settings.theme && ['dark', 'light', 'system'].includes(settings.theme)) setSharedUiPreference('theme', settings.theme);
-    return settings;
-  });
-
-  ipcMain.handle('setting:set', (_event, key: string, value: string) => {
-    ctx.assertNonEmptyString(key, 'key');
-    ctx.assertString(value, 'value');
-    if (key.length > 128) throw new Error('设置键名过长');
-    if (value.length > 65536) throw new Error('设置值过长');
-    if (key === 'theme') setSharedUiPreference('theme', value);
-    settingsRepository.set(key, value);
-    return true;
-  });
-
-  ipcMain.handle('setting:setMultiple', (_event, settings: Record<string, string>, capabilityToken?: string) => {
-    ctx.requireAuth();
-    const capErr = consumeCapabilityOrErr(capabilityToken, 'setting.setMultiple', { targetType: 'system', targetId: 0 });
-    if (capErr) return capErr;
-    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('settings 必须是对象');
-    for (const [k, v] of Object.entries(settings)) {
-      ctx.assertNonEmptyString(k, '设置键名');
-      ctx.assertString(v, `设置值[${k}]`);
-    }
-    settingsRepository.setMultiple(settings);
-    return true;
   });
 
   // 选择目录（备份中心"浏览"按钮等使用）；返回目录绝对路径或 null

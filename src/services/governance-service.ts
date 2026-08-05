@@ -246,6 +246,22 @@ export class GovernanceService {
       if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '决策不存在');
       return row;
     }
+    if (resourceType === 'DECISION_CANDIDATE') {
+      const numericId = Number(id);
+      if (!Number.isSafeInteger(numericId) || numericId <= 0) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '候选运行清单不存在');
+      const row = db.prepare(`SELECT
+          COALESCE(b.plant_code,t.plant_code) AS plant_code,
+          t.process_code,
+          COALESCE(s.batch_id,t.production_batch_id) AS batch_id
+        FROM decision_run_manifests m
+        JOIN analysis_tasks t ON t.id=m.task_id
+        JOIN production_evidence_snapshots s ON s.id=m.evidence_snapshot_id
+          AND s.task_id=m.task_id AND s.process_code=t.process_code AND s.snapshot_status='VALID'
+        LEFT JOIN production_batches b ON b.id=COALESCE(s.batch_id,t.production_batch_id)
+        WHERE m.id=?`).get(numericId) as GovernanceScope | undefined;
+      if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '候选运行清单不存在或生产证据作用域无效');
+      return row;
+    }
     if (resourceType === 'CONFIGURATION_CHANGE_SET') {
       const row = db.prepare(`SELECT site_code,plant_code,process_code,batch_id
         FROM configuration_change_sets WHERE id=?`).get(id) as GovernanceScope | undefined;

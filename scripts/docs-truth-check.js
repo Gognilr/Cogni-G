@@ -27,6 +27,9 @@ const PLAN_PATH = path.join(DOC_ROOT, 'PLAN-整改实施方案.md');
 const CURRENT_BASELINE_PATH = path.join(ROOT, 'docs', 'CURRENT_BASELINE.md');
 const SHARED_CONTRACT_PATH = path.join(ROOT, 'docs', 'AI_ENGINEERING_CONTRACT.md');
 const REPO_GUIDE_PATH = path.join(ROOT, 'docs', 'reference', 'AGENT_REPO_GUIDE.md');
+const V63_LIST_PATH = path.join(ROOT, 'docs', 'V6.3', 'list.md');
+const V62_LIST_PATH = path.join(ROOT, 'docs', 'V6.2', 'list.md');
+const V62_PLAN_PATH = path.join(ROOT, 'docs', 'V6.2', 'PLAN-图谱中心工业决策图与可信优化.md');
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.git', 'release', '.venv', '__pycache__']);
 
 function read(file) { return fs.readFileSync(file, 'utf8'); }
@@ -404,6 +407,93 @@ function validateCurrentBaseline(source) {
   return errors;
 }
 
+/**
+ * V6.3 D1 文档真值门。
+ *
+ * 这里故意只检查“当前语义”而不是把历史完成记录抹平：V6.2 的方案已经
+ * 激活并归档，历史记录可以保留当时的版本/门禁收据；当前动态值仍只能来自
+ * CURRENT_BASELINE。退役表的迁移建表和 referential-integrity 孤儿检查是
+ * 兼容边界，除此之外不得重新出现 graph_snapshots 的业务读写。
+ */
+function validateV63DocsTruth(input = {}) {
+  const v63List = input.v63List ?? read(V63_LIST_PATH);
+  const v62List = input.v62List ?? read(V62_LIST_PATH);
+  const v62Plan = input.v62Plan ?? read(V62_PLAN_PATH);
+  const baseline = input.baseline ?? read(CURRENT_BASELINE_PATH);
+  const source = input.source ?? sourceCorpus();
+  const errors = [];
+  const add = message => errors.push(`V6.3 D1：${message}`);
+
+  // V6.2 方案的顶部和交付边界必须表达同一个“已激活、已归档”语义，
+  // 不能再把已通过 G0 的战线写成尚未激活的规划。
+  const planHead = v62Plan.split(/\r?\n/).slice(0, 20).join('\n');
+  const boundaryIndex = v62Plan.indexOf('## 14. 交付边界');
+  const planBoundary = boundaryIndex >= 0 ? v62Plan.slice(boundaryIndex) : '';
+  if (!/文档状态：\*\*已激活实施\*\*/.test(planHead)) add('V6.2 方案头部没有“已激活实施”状态');
+  if (!planBoundary) add('V6.2 方案缺少“## 14. 交付边界”');
+  if (/当前不代表[\s\S]{0,220}V6\.2 已激活/.test(planBoundary)) {
+    add('V6.2 方案交付边界仍否认已激活状态');
+  }
+  if (planBoundary && !/已激活实施后的历史方案|已激活.*历史.*边界/.test(planBoundary)) {
+    add('V6.2 方案交付边界没有声明其为已激活后的历史/完成边界记录');
+  }
+  if (planBoundary && !/不重新激活 V6\.2|不得再次.*待激活规划/.test(planBoundary)) {
+    add('V6.2 方案交付边界没有把后续工作路由到当前 V6.3');
+  }
+
+  // 退役兼容表只允许出现在明确的 legacy/dead/死表/退役语境中；
+  // 当前版本事实必须能追溯到 GRAPH_REVISION。
+  const graphPlanLines = v62Plan.split(/\r?\n/).filter(line => line.includes('graph_snapshots'));
+  if (!graphPlanLines.some(line => /(legacy|dead|死表|退役|兼容)/i.test(line))) {
+    add('V6.2 方案未将 graph_snapshots 标为 legacy/dead compatibility');
+  }
+  for (const line of graphPlanLines) {
+    if (/(复用|冻结图谱定义版本|图谱定义版本)/.test(line) && !/(legacy|dead|死表|退役|兼容)/i.test(line)) {
+      add(`V6.2 方案把 graph_snapshots 当作当前版本表：${line.trim()}`);
+    }
+  }
+  if (!/(?:GRAPH_REVISION[\s\S]{0,180}(?:事实源|版本事实|当前图谱版本|活图谱)|(?:事实源|版本事实|当前图谱版本|活图谱)[\s\S]{0,180}GRAPH_REVISION)/.test(v62Plan)) {
+    add('V6.2 方案没有明确 GRAPH_REVISION 是当前图谱版本事实源');
+  }
+  const graphReadWrite = /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|FROM|JOIN)\s+[`"']?graph_snapshots\b/i;
+  for (const item of source) {
+    const name = path.basename(item.file);
+    if (name === 'db-migrations.ts' || name === 'referential-integrity-service.ts') continue;
+    const activeSql = item.text.split(/\r?\n/).some(line => graphReadWrite.test(line.replace(/\/\/.*$/, '')));
+    if (activeSql) add(`源码重新读写退役 graph_snapshots（仅允许迁移兼容和孤儿检查）：${path.relative(ROOT, item.file).replace(/\\/g, '/')}`);
+  }
+  if (!source.some(item => /GRAPH_REVISION/.test(item.text))) add('源码未找到 GRAPH_REVISION 当前版本事实实现');
+
+  // 四轴状态必须在当前状态快照中显式存在，且仓库门通过不能替现场/发布门。
+  const currentHead = v63List.split(/\r?\n/).slice(0, 125).join('\n');
+  for (const axis of ['仓库实现/测试', '运行时可达', '现场验收', '发布批准']) {
+    if (!currentHead.includes(axis)) add(`V6.3 当前状态缺少四轴轴名：${axis}`);
+  }
+  if (!currentHead.includes('## 2. 四轴状态规则')) add('V6.3 list.md 缺少四轴状态规则章节');
+  if (!/`?✅`?\s*不自动改变其他三个状态轴/.test(currentHead)) add('V6.3 list.md 未声明测试 ✅ 不自动改变其他三个状态轴');
+  if (!/\|\s*现场验收\s*\|[^\n]*NO_FIELD_CONCLUSION/.test(currentHead)) add('V6.3 当前现场轴没有保持 NO_FIELD_CONCLUSION');
+  if (!/\|\s*发布批准\s*\|[^\n]*No-Go/.test(currentHead)) add('V6.3 当前发布轴没有保持 No-Go');
+  if (/\|\s*现场验收\s*\|[^\n]*(?:✅|已通过|已完成)/.test(currentHead)) add('V6.3 当前状态把现场验收冒充为已完成');
+  if (/\|\s*发布批准\s*\|[^\n]*(?:✅|已通过|已完成)/.test(currentHead)) add('V6.3 当前状态把发布批准冒充为已完成');
+  if (!/V6\.2[^\n]*(?:归档|历史实现|不再领项)/.test(currentHead)) add('V6.3 入口没有把 V6.2 标为历史归档且不再领项');
+
+  // 当前状态区不得写死动态版本/迁移/门禁数字；历史完成记录仍可作为证据摘录保留。
+  const dynamicPatterns = [
+    /(?:迁移|migration)\s*head\s*(?:为|是|[:=])\s*v?\d+/i,
+    /\bhead\s+v\d+\b/i,
+    /\d+\s*(?:passed|failed|失败|警告|秒|表|列|断言|assertions?)\b/i,
+  ];
+  for (const pattern of dynamicPatterns) {
+    if (pattern.test(currentHead)) add(`V6.3 当前状态区写死动态基线事实：${pattern}`);
+  }
+  if (!/动态版本、迁移 head、门禁计数和耗时[^\n]*CURRENT_BASELINE/.test(v63List)) {
+    add('V6.3 list.md 未声明动态版本/迁移/门禁计数只维护在 CURRENT_BASELINE');
+  }
+  if (!baseline.includes('current-baseline:migration-head=')) add('CURRENT_BASELINE 未提供迁移 head 机器标记');
+
+  return errors;
+}
+
 function runSelfTest() {
   const source = [{ file: 'fixture.ts', text: "CREATE TABLE present_table (id INTEGER); ipcMain.handle('present:channel', () => {}); function presentMethod() {} const m = { version: 32 };" }];
   const failures = validateDeclarations([
@@ -433,6 +523,51 @@ function runSelfTest() {
   }
   if (probe.has('unique')) throw new Error('自检失败：UNIQUE 约束子句被误当成列');
   if (probe.size !== expected.length) throw new Error(`自检失败：列提取多出 ${[...probe].filter(c => !expected.includes(c))}`);
+
+  const d1Fixture = {
+    v62Plan: [
+      '# 方案\n',
+      '> 文档状态：**已激活实施**\n',
+      '## 14. 交付边界\n',
+      '这是已激活实施后的历史方案与完成边界记录；本节不重新激活 V6.2。\n',
+      '`graph_snapshots` 仅作 legacy/dead compatibility；当前事实来自活图谱 `GRAPH_REVISION`。\n',
+    ].join(''),
+    v62List: 'V6.2 G0 已通过；graph_snapshots 是死表，GRAPH_REVISION 是版本事实。',
+    v63List: [
+      '# V6.3 唯一任务状态源\n',
+      '> V6.2 已归档，不再领项。\n',
+      '> 动态版本、迁移 head、门禁计数和耗时的当前值只维护在 `CURRENT_BASELINE.md`。\n',
+      '## 2. 四轴状态规则\n',
+      '仓库实现/测试；运行时可达；现场验收；发布批准。✅ 不自动改变其他三个状态轴。\n',
+      '全局审计快照：\n',
+      '| 现场验收 | `NO_FIELD_CONCLUSION` |\n',
+      '| 发布批准 | No-Go |\n',
+    ].join(''),
+    baseline: '<!-- current-baseline:migration-head=v82 -->',
+    source: [{ file: path.join(ROOT, 'src', 'services', 'fixture.ts'), text: 'const kind = "GRAPH_REVISION";' }],
+  };
+  const d1Good = validateV63DocsTruth(d1Fixture);
+  if (d1Good.length) throw new Error(`D1 自检有效夹具误报：${d1Good.join('; ')}`);
+  const d1Bad = validateV63DocsTruth({
+    ...d1Fixture,
+    v62Plan: d1Fixture.v62Plan.replace('不重新激活 V6.2', '当前不代表：\n- V6.2 已激活'),
+  });
+  if (!d1Bad.some(item => item.includes('否认已激活状态'))) throw new Error('D1 自检未拦截 V6.2 激活语义矛盾');
+  const d1GraphBad = validateV63DocsTruth({
+    ...d1Fixture,
+    v62Plan: `${d1Fixture.v62Plan}\n复用 graph_snapshots 作为当前版本表。`,
+  });
+  if (!d1GraphBad.some(item => item.includes('当作当前版本表'))) throw new Error('D1 自检未拦截退役表复用');
+  const d1HeadBad = validateV63DocsTruth({
+    ...d1Fixture,
+    v63List: `${d1Fixture.v63List}\n迁移 head: v99`,
+  });
+  if (!d1HeadBad.some(item => item.includes('写死动态基线'))) throw new Error('D1 自检未拦截迁移 head 写死');
+  const d1FieldBad = validateV63DocsTruth({
+    ...d1Fixture,
+    v63List: d1Fixture.v63List.replace('NO_FIELD_CONCLUSION', '✅ 已完成'),
+  });
+  if (!d1FieldBad.some(item => item.includes('现场轴'))) throw new Error('D1 自检未拦截 field closure 冒充');
   console.log('[docs-truth-check] 自检通过：不存在的表、IPC、方法与迁移均会失败；列提取覆盖 CREATE/ALTER 且排除约束子句。');
 }
 
@@ -449,6 +584,7 @@ function main() {
     ...validateStrongClaims(docs, completion.statuses),
     ...validateArchitectureColumns(source),
     ...validateCurrentBaseline(source),
+    ...validateV63DocsTruth({ source }),
   ];
   if (errors.length) {
     console.error('[docs-truth-check] 文档真实性门失败：');

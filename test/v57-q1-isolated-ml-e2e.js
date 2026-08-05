@@ -18,8 +18,38 @@ const { spawn } = require('child_process');
 
 const repoRoot = path.resolve(__dirname, '..');
 const mlRoot = path.join(repoRoot, 'ml');
-const python = path.join(mlRoot, '.venv', 'Scripts', 'python.exe');
+const python = process.env.COGNIG_TEST_ML_PYTHON
+  ? path.resolve(process.env.COGNIG_TEST_ML_PYTHON)
+  : path.join(mlRoot, '.venv', 'Scripts', 'python.exe');
 const electron = path.join(repoRoot, 'node_modules', 'electron', 'dist', 'electron.exe');
+const evidencePath = (process.env.COGNIG_ONLINE_ML_GATE_EVIDENCE || '').trim();
+const gateStartedAt = new Date();
+const gateStartedNs = process.hrtime.bigint();
+let gatePhase = 'preflight';
+
+function writeGateEvidence(gateStatus, decision, reasonCode, detail = null) {
+  const evidence = {
+    schema: 'cognig-online-ml-gate-v1',
+    gate: 'online_ml',
+    gate_status: gateStatus,
+    decision,
+    reason_code: reasonCode,
+    phase: gatePhase,
+    started_at: gateStartedAt.toISOString(),
+    finished_at: new Date().toISOString(),
+    duration_ms: Number((process.hrtime.bigint() - gateStartedNs) / 1000000n),
+    git_commit: process.env.GITHUB_SHA || null,
+    runner: { os: process.platform, arch: process.arch, node: process.version },
+    detail,
+  };
+  const serialized = `${JSON.stringify(evidence, null, 2)}\n`;
+  if (evidencePath) {
+    const resolved = path.resolve(repoRoot, evidencePath);
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    fs.writeFileSync(resolved, serialized, 'utf8');
+  }
+  console.log(`[Q1_GATE] ${JSON.stringify(evidence)}`);
+}
 
 function requireFile(filePath, label) {
   if (!fs.existsSync(filePath)) throw new Error(`${label}不存在：${filePath}`);
@@ -43,6 +73,7 @@ async function waitForHealth(child, url) {
   const deadline = Date.now() + 45000;
   let lastError = '服务未响应';
   while (Date.now() < deadline) {
+    if (child.spawnError) throw new Error(`隔离 ML 服务无法启动：${child.spawnError.message}`);
     if (child.exitCode !== null) throw new Error(`隔离 ML 服务提前退出，exit=${child.exitCode}`);
     try {
       const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(2000) });
@@ -57,10 +88,23 @@ async function waitForHealth(child, url) {
   throw new Error(`隔离 ML 服务 45 秒内未就绪：${lastError}`);
 }
 
+function runElectronTest(script, environment) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(electron, ['--disable-gpu', '--no-sandbox', script], {
+      cwd: repoRoot,
+      env: environment,
+      stdio: 'inherit'
+    });
+    child.once('error', reject);
+    child.once('exit', code => resolve(code));
+  });
+}
+
 async function waitForSettledReadiness(child, url) {
   const deadline = Date.now() + 240000;
   let last = null;
   while (Date.now() < deadline) {
+    if (child.spawnError) throw new Error(`隔离 ML 服务无法启动：${child.spawnError.message}`);
     if (child.exitCode !== null) throw new Error(`隔离 ML 服务提前退出，exit=${child.exitCode}`);
     try {
       const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(2000) });
@@ -108,9 +152,12 @@ async function runColdStartProbe(attempt) {
 
   let child;
   try {
+    gatePhase = `cold_start_${attempt}_spawn`;
     child = spawn(python, ['server.py'], { cwd: mlRoot, env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.once('error', error => { child.spawnError = error; });
     child.stdout.on('data', chunk => process.stdout.write(`[Q1 cold ${attempt}] ${chunk}`));
     child.stderr.on('data', chunk => process.stderr.write(`[Q1 cold ${attempt}] ${chunk}`));
+    gatePhase = `cold_start_${attempt}_health`;
     await waitForHealth(child, url);
 
     // warming 查询并发门：即使预热恰好已经完成，24 个状态查询也必须快速返回，
@@ -130,6 +177,7 @@ async function runColdStartProbe(attempt) {
       }
     }
 
+    gatePhase = `cold_start_${attempt}_readiness`;
     const settled = await waitForSettledReadiness(child, url);
     if (settled.service_state === 'failed') {
       throw new Error(`冷启动预热失败：${settled.readiness_code} ${settled.readiness_message}`);
@@ -149,6 +197,7 @@ async function runColdStartProbe(attempt) {
 }
 
 async function main() {
+  gatePhase = 'preflight';
   requireFile(python, 'Python 虚拟环境');
   requireFile(electron, 'Electron 测试运行器');
   requireFile(path.join(repoRoot, 'dist', 'services', 'ml-bridge-service.js'), '构建产物（请先 npm run build）');
@@ -175,13 +224,17 @@ async function main() {
   try {
     console.log(`[Q1] 启动隔离 ML 服务：${url}`);
     console.log(`[Q1] 隔离模型目录：${modelDir}`);
+    gatePhase = 'online_service_spawn';
     mlProcess = spawn(python, ['server.py'], { cwd: mlRoot, env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
+    mlProcess.once('error', error => { mlProcess.spawnError = error; });
     mlProcess.stdout.on('data', chunk => process.stdout.write(`[Q1 ML] ${chunk}`));
     mlProcess.stderr.on('data', chunk => process.stderr.write(`[Q1 ML] ${chunk}`));
 
+    gatePhase = 'online_service_health';
     const health = await waitForHealth(mlProcess, url);
     if (health.model_loaded !== false) throw new Error('空隔离目录意外加载了既有模型');
     if (!fs.existsSync(modelDir)) throw new Error('隔离服务未初始化 ML_MODEL_DIR');
+    gatePhase = 'online_service_readiness';
     const settled = await waitForSettledReadiness(mlProcess, url);
     if (settled.service_state === 'failed' || settled.ml_available !== true) {
       throw new Error(`第三次冷启动预热失败：${JSON.stringify(settled)}`);
@@ -198,28 +251,41 @@ async function main() {
       COGNIPLANT_TEST_CLEANUP: '1',
       COGNIPLANT_TEST_USER_DATA_DIR: userDataDir,
     };
-    const result = await new Promise((resolve, reject) => {
-      // Windows 远程/无头会话可能无法创建 Chromium GPU 进程；这些参数仅用于
-      // 测试子进程，不改变生产启动路径。
-      const child = spawn(electron, ['--disable-gpu', '--no-sandbox', 'test/ml-e2e.js'], {
-        cwd: repoRoot,
-        env: e2eEnvironment,
-        stdio: 'inherit'
-      });
-      child.once('error', reject);
-      child.once('exit', code => resolve(code));
-    });
+    // Windows 远程/无头会话可能无法创建 Chromium GPU 进程；参数只用于测试子进程。
+    gatePhase = 'isolated_ml_matrix';
+    const result = await runElectronTest('test/ml-e2e.js', e2eEnvironment);
     if (result !== 0) throw new Error(`隔离在线矩阵失败，Electron exit=${result}`);
     console.log(`[Q1] 隔离在线矩阵通过（port=${port}）`);
+
+    // 默认 verify 的离线 skip 保持兼容；只有本显式在线门把主回归中的
+    // "ml_server 离线"升级为失败，证明原 19 个 ML 段没有被 warning/skip 吞掉。
+    gatePhase = 'strict_online_main_regression';
+    const regressionResult = await runElectronTest('test/run-tests.js', {
+      ...e2eEnvironment,
+      COGNIG_REQUIRE_ONLINE_ML: '1',
+    });
+    if (regressionResult !== 0) {
+      throw new Error(`显式在线主回归失败，Electron exit=${regressionResult}`);
+    }
+    console.log('[Q1] 显式在线主回归通过（ML 离线 skip 严格模式）');
   } finally {
     await stopOwnedProcess(mlProcess);
     fs.rmSync(temporaryDir, { recursive: true, force: true });
     if (fs.existsSync(temporaryDir)) throw new Error(`临时目录清理失败：${temporaryDir}`);
     console.log(`[Q1] 已停止本次启动的隔离服务并删除临时目录（port=${port}）`);
   }
+  gatePhase = 'complete';
+  writeGateEvidence('PASSED', 'GO', 'ONLINE_ML_VERIFIED');
 }
 
 main().catch(error => {
+  const detail = error instanceof Error ? error.message : String(error);
+  const blockedPhase = gatePhase === 'preflight' || /(?:^|_)(?:spawn|health|readiness)$/.test(gatePhase);
+  if (blockedPhase) {
+    writeGateEvidence('BLOCKED', 'NO_GO', 'ONLINE_ML_GATE_BLOCKED', detail);
+  } else {
+    writeGateEvidence('FAILED', 'NO_GO', 'ONLINE_ML_GATE_FAILED', detail);
+  }
   console.error(`[Q1] FAIL: ${error instanceof Error ? error.stack : String(error)}`);
   process.exitCode = 1;
 });

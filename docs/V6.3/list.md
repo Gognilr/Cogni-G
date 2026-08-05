@@ -7,6 +7,8 @@
 > 审核事实来源：[`工智策全项目审核报告-源码复核版-2026-08-02.md`](工智策全项目审核报告-源码复核版-2026-08-02.md)；独立复核与增补事实见 [`审核复核-Claude-2026-08-02.md`](审核复核-Claude-2026-08-02.md)（该复核证实原报告 11 条完全属实、2 条细节需修正，并新增 S4～S6 三条存量功能断链）。
 >
 > 本清单不预占迁移号、不虚构测试数量、不自动提交或推送。实施时继续遵守 [`../AI_ENGINEERING_CONTRACT.md`](../AI_ENGINEERING_CONTRACT.md)。
+>
+> 动态版本、迁移 head、门禁计数和耗时的当前值只维护在 [`../CURRENT_BASELINE.md`](../CURRENT_BASELINE.md)；本清单下方历史完成记录中的数值是不可变证据摘录，不是当前基线，也不得被复制为新的状态事实。
 
 ---
 
@@ -40,10 +42,10 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 
 | 轴 | 2026-08-05 状态 |
 |---|---|
-| 仓库实现/测试 | V6.3 S2、S4、S5、S6 已取得各自仓库完成门；其余任务按下表推进 |
-| 运行时可达 | O1→O2→O3→O4→O5→C6 未闭环，No-Go |
+| 仓库实现/测试 | V6.3 S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1 已取得各自仓库完成门；其余任务按下表推进 |
+| 运行时可达 | R1 主进程 IPC 与反例门、R2 决策中心页面渲染/冒烟已取得专项证据，但真实启动/取消/重试点击、授权任务/批次选择、逐场景独立重算执行器、真实杀进程恢复与 preload 全量收缩仍未闭环，No-Go |
 | 现场验收 | `NO_FIELD_CONCLUSION` |
-| 发布批准 | S1、S3 与 F1 等 P0/发布前置未闭合，No-Go |
+| 发布批准 | R2、F1 等 P0/发布前置未闭合，No-Go |
 
 激活后的任务状态标记沿用：`⬜` 未开始、`🔄` 实施中、`✅` 该任务声明的仓库门通过、`⏸` 仓外依赖待证、`🚫` 明确禁止。`✅` 不自动改变其他三个状态轴。
 
@@ -54,20 +56,20 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 | ID | 状态 | 优先级 | 任务 | 依赖 | 完成门 |
 |---|---|---:|---|---|---|
 | A0 | ✅ | P0 | V6.3 激活门与四轴状态源 | 项目负责人明确切线 | TC63-GATE |
-| S1 | ⬜ | P0 | 设置控制面分区、秘密迁移与密钥轮换 | A0 | TC63-SETTINGS |
+| S1 | ✅ | P0 | 设置控制面分区、秘密迁移与密钥轮换 | A0 | TC63-SETTINGS |
 | S2 | ✅ | P0 | 备份恢复授权、签名信任链与安全 ML 工件 | A0 | TC63-BACKUP-TRUST |
-| S3 | ⬜ | P0 | 候选准入治理、权限与审计原子性 | A0 | TC63-CANDIDATE-GOV |
+| S3 | ✅ | P0 | 候选准入治理、权限与审计原子性 | A0 | TC63-CANDIDATE-GOV |
 | S4 | ✅ | P0 | 资源作用域授权面：`user_access_scopes` 可授予、可回收、可审计 | A0 | TC63-SCOPE-GRANT |
 | S5 | ✅ | P0 | 模型验证记录写入路径与晋级门可通过性 | A0 | TC63-VALIDATION-RUN |
 | S6 | ✅ | P0 | 外发人工审批闸生效、配置项接线与审批审计原子性 | A0 | TC63-OUTBOUND-GATE |
-| R1 | ⏸ | P0 | 唯一 DecisionPipelineOrchestrator | S3 | TC63-PIPELINE |
-| R2 | ⏸ | P0 | 决策旅程 UI、IPC 可达性与 preload 收缩 | R1、S1 | TC63-REACHABILITY |
+| R1 | ✅ | P0 | 唯一 DecisionPipelineOrchestrator | S3 | TC63-PIPELINE |
+| R2 | 🔄 | P0 | 决策旅程 UI、IPC 可达性与 preload 收缩 | R1、S1 | TC63-REACHABILITY |
 | U1 | ⏸ | P1 | 离线更新签名协议或正式退役 | A0、S1 | TC63-UPDATE |
-| H1 | ⬜ | P1 | 结构化语义哈希收敛与版本化兼容 | A0 | TC63-HASH |
-| C1 | ⬜ | P1 | 分层 CI 与去重发布证据链 | A0 | TC63-CI |
-| D1 | ⬜ | P1 | 文档真值、退役事实与四轴状态门 | A0 | TC63-DOCS-TRUTH |
-| Q1 | ⏸ | P1 | 安全反例、关键覆盖率和 Windows reparse 门 | S1～S6 | TC63-SEC-TEST |
-| B1 | 🔄 | P1 | root/gateway/ML SBOM、许可证与 provenance | A0 | TC63-SBOM |
+| H1 | ✅ | P1 | 结构化语义哈希收敛与版本化兼容 | A0 | TC63-HASH |
+| C1 | ✅ | P1 | 分层 CI 与去重发布证据链 | A0 | TC63-CI |
+| D1 | ✅ | P1 | 文档真值、退役事实与四轴状态门 | A0 | TC63-DOCS-TRUTH |
+| Q1 | 🔄 | P1 | 安全反例、关键覆盖率和 Windows reparse 门 | S1～S6 | TC63-SEC-TEST |
+| B1 | ✅ | P1 | root/gateway/ML SBOM、许可证与 provenance | A0 | TC63-SBOM |
 | M1 | ⏸ | P2 | critical 热点增量拆分与不恶化门 | R1、R2 | TC63-MAINT |
 | F1 | ⏸ | P0/EXT | 真实现场、签名发布与最终 Go/No-Go | 全部必需仓库门 | TC63-RELEASE + FAT/SAT |
 
@@ -208,7 +210,7 @@ TC63-PIPELINE 完成条件：通过真实 Electron IPC E2E 生成可重放 C6 �
 
 - 在现有中心内接入 R1，不新建平行决策中心。
 - 用户可选择授权任务/批次、查看候选漏斗、压力结论、安全盾、拒绝原因、动作包和收据。
-- 逐项分类 137 个 preload-only API：`product_ui`、`backend_only`、`tooling`、`deprecated`。
+- 按当前 IPC contract 动态集合逐项分类 preload-only API（本轮为 136 项）：`product_ui`、`backend_only`、`tooling`、`deprecated`。
 - backend-only 移出 preload；product UI 项登记 owner/review date/页面旅程；到期无消费者硬失败。
 - 扩展 critical renderer contract，覆盖 V6.2/V6.3 决策关键路径。
 
@@ -372,14 +374,14 @@ S1～S6 可在文件所有权无冲突时并行设计，但共享 `system.ts`、
 ## 8. 激活与当前裁定
 
 - V6.3 方案：**已立项并激活。**
-- 当前任务状态：**A0、S2、S4、S5、S6 仓库轴已完成；B1 实施中未完成；S1、S3、H1、C1、D1 已满足依赖，尚未占位。**
+- 当前任务状态：**A0、S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1 仓库轴已完成；R2 已进入实现但仍在补真实点击、授权选择与 preload 收缩；Q1 已启动 Windows reparse 窄切片但尚未完成全范围，U1、M1、F1 按依赖与仓外证据继续保持 `⏸`。**
 - 当前正式发布：**No-Go。**
 - 当前真实现场结论：**`NO_FIELD_CONCLUSION`。**
 - 当前 O7 生产交付：**`FORBIDDEN`。**
 
 补充裁定（据 [`审核复核-Claude-2026-08-02.md`](审核复核-Claude-2026-08-02.md)）：
 
-- 发布阻断项由 4 条 P0 增至 **7 条**（新增 S4、S5、S6 对应的存量功能断链）。S4、S5、S6 已于 2026-08-03、S2 已于 2026-08-05 取得各自仓库轴完成门，**剩余 3 条 P0 阻断项为 S1、S3 与 F1**。2026-08-05 的 `npm run test:ui` 已覆盖备份页以及 S4～S6 新增旅程并取得 0 失败/0 警告，但这不外推为 R1/R2 决策全旅程、真实现场或正式发布已闭合；整体发布继续 No-Go。
+- 发布阻断项由 4 条 P0 增至 **7 条**（新增 S4、S5、S6 对应的存量功能断链）。S4、S5、S6 已于 2026-08-03、S2 已于 2026-08-05 取得各自仓库轴完成门；本轮 S1、S3、R1 已通过真实 IPC/反例专项门，R2 已接入现有决策中心但尚未取得完整可达门，**剩余 P0 阻断项为 R2 与 F1**。2026-08-05 的 `npm run test:ui` 已覆盖备份页、设置/治理旅程及决策中心页面渲染并取得 0 失败/0 警告，但这不外推为 R1/R2 决策全旅程、真实启动/取消/重试点击、授权任务/批次选择、逐场景独立重算、真实杀进程恢复、真实现场或正式发布已闭合；整体发布继续 No-Go。
 - 原报告两处细节需按复核修正：`scripts/gen-sbom.py` 的输出路径**不是乱码**，真实缺陷是指向不存在的仓库根级 `交付文档/`；`page-ml-monitor.js` 的"5 个 inline event"是评分器把注释计入的**误报**，内联事件实际为 0，该误报本身按 P2 登记在 M1 的工具修正范围内。
 
 A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳过 S1～S6 直接做 R1/R2 UI 或新算法。
@@ -421,6 +423,29 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 - 共享受控文件（`src/main/preload.ts`、`test/run-tests.js`）：允许子代理只做本任务相关的最小追加，禁止重排、禁止改动他人条目；协调者在集成阶段逐条复核并解冲突。
 - 计划门：四项各自的具名完成门先由子代理自证，协调者再统一跑一次完整 `npm run verify`；未取得 exit 0 前，任何一项都不得改 `✅`。
 
+### 2026-08-05 · R1 唯一决策编排器仓库轴完成（Codex 协调线）
+
+- 新增 `src/services/decision-pipeline-orchestrator.ts` 作为唯一主进程编排入口，按 `O1_CONSTRAINTS → O2_ADMISSION → O3_ROBUST → O4_STRESS → O5_SHIELD → C6_RECEIPT` 顺序执行。输入只接受 manifest/意图/候选/目标方向；manifest、task、process、VALID 生产证据快照、版本指纹、actor、治理 scope 和安全结论均由主进程重算。
+- 新增 `decisionPipeline:start/get/cancel/retry` 真实 Electron IPC 与最小 preload 控制面；每步通过既有追加式审计链落 `RUNNING`、step receipt、失败码、`COMPLETED/CANCELLED/SUPERSEDED`，幂等键冲突、取消、retry/supersede、旧版本重放和会话切换均 fail-closed。`predictEphemeral` 在 SQLite 事务外完成，候选与审计仅在预测返回后进入短事务；O5 固定 `direct_control_allowed=false`、空控制写通道。
+- 负向与正向覆盖：renderer 伪造 process/snapshot/constraint hash 被权威事实覆盖；同键异请求、ML 等待中取消且无半落账、retry/supersede、版本漂移、DCS/MES/PLC 直控、registry 作用域/权威状态、O2 审计写失败、失败尾审计故障、规则/机理冲突、无可行候选和 OOD/缺区间均由 `test/v63-r1-pipeline.js` 的真实 Electron IPC/服务动态用例验证。O4 明确声明 `CONSERVATIVE_O3_INTERVAL_REUSE`、`independent_ml_recalculation=false` 与 `INDEPENDENT_STRESS_EXECUTOR_UNAVAILABLE`，并把边界元数据纳入最终内容哈希；没有把保守复用伪装成独立逐场景重算。
+- 门禁（仓库轴完成证据）：`npm run test:v63-r1-pipeline` exit 0；`npm run ipc:contract` exit 0（preload 716、handlers 719）；`node scripts/ipc-new-handler-gate.js` exit 0；`node test/rc-preload-governance.js` 在审计新增四个 preload 方法后更新精确计数 136→140 并 exit 0；`npm run test:quality-gates` exit 0（70.2s）；最新 `npm run verify` exit 0（426.2s），主回归 `1229/0/29`（共 1258）。本轮无新增迁移，head 保持 `v82`，未执行 Git commit/push。
+- 四轴边界：R1 现标记 `✅` 仅表示 TC63-PIPELINE 的仓库实现/测试轴通过；O4 仍等待未来统一逐场景机理/ML 扰动执行器，专项没有真实杀进程后的生产重启恢复和页面旅程证据，故运行时可达轴继续由 R2 收口，现场验收、签名发布和最终 Go/No-Go 不联动，整体发布继续 No-Go。
+
+### 2026-08-05 · R2 决策中心 UI 窄切片（Codex 协调线，🔄）
+
+- 在现有 `src/renderer/pages/page-decision-center.js` 任务详情内嵌 R1 流水线，不创建平行中心；通过现有 `gwAction`/`gwRegisterActions` 接入 `decisionPipeline.start/get/cancel/retry`，以结构化字段提交候选载荷，明确 renderer 输入不构成授权边界。
+- 页面固定渲染 `O1_CONSTRAINTS`、`O2_ADMISSION`、`O3_ROBUST`、`O4_STRESS`、`O5_SHIELD`、`C6_RECEIPT` 六步状态，展示候选漏斗、稳健筛选、O4 保守区间复用边界、安全盾/禁止直控、拒绝原因、步骤 hash 与 C6 收据；API 失败统一 fail-closed 为“流水线已安全阻断”，动态错误和拒绝原因均 `escapeHtml`。
+- 新增 `test/v63-r2-decision-ui.js`，并将 `test:v63-r2-decision-ui` 纳入 `test:quality-gates`；该 contract 以 VM 验证四个真实 API、action registry、六步渲染、摘要字段与 XSS/fail-closed 行为。`npm run test:quality-gates` exit 0（75.7s，含 R2 UI、preload 分类、Q1 在线 ML 契约与 Windows reparse 动态门）；`npm run test:ui` exit 0（170.3s，中文/英文各 14 页，0 失败/0 警告）；纳入分类门禁后的完整 `npm run verify` exit 0（505.6s，主回归 1229/0/29）；`npm run ipc:contract` exit 0（renderer 580 methods/922 calls，preload 716，handlers 719，preload-only 136）；`node scripts/r2-preload-classification-gate.js --json`、`node test/v63-r2-preload-classification.js`、`node test/rc-preload-governance.js`、`node scripts/ipc-new-handler-gate.js`、`npm run i18n:check`、`npm run design:lint`、`npm run build` 均 exit 0。
+- 新增 `scripts/r2-preload-classifications.json`、`scripts/r2-preload-classification-gate.js` 与 `test/v63-r2-preload-classification.js`，按当前 `analyzeProject()` 精确覆盖 136 项；每项都有 category、owner、reviewDate、证据和处置。分类统计为 `backend_only=129`、`deprecated=7`、`product_ui=0`、`tooling=0`。所有 backend-only 明确标记 `removeFromPreload=true` 但仍为 `needs-review-before-removal`，测试/文档/脚本引用只作 reference-only 证据，不能冒充页面消费者；14 assertions 与 gate 均 exit 0。
+- 尚未满足 TC63-REACHABILITY：冒烟仅证明页面加载/遍历，不证明真实窗口内启动、刷新、取消、失败重试的点击旅程；当前表单仍手填 manifest/model ID，未提供授权任务/批次选择器；136 项已完成机器可校验归档（`backend_only=129`、`deprecated=7`、`product_ui=0`、`tooling=0`），但 129 个 backend-only 尚未移出 preload、7 个 deprecated 尚未实际退役。因此 R2 保持 `🔄`，运行时可达轴 No-Go，现场验收、签名发布和最终 Go/No-Go 不联动。
+
+### 2026-08-05 · Q1 Windows reparse 动态门窄切片（Codex 协调线，🔄）
+
+- 修改 `test/p0b-safe-xlsx.js`，将文件 symlink/目录 junction 的夹具创建与真实服务验证分离；创建能力不足只输出结构化 `status=BLOCKED decision=NO-GO`，服务安全断言失败仍保持普通失败，不得伪装成 runner 能力不足。
+- 新增 `scripts/windows-reparse-gate.js` 与 `test/v63-q1-windows-reparse-gate.js`；严格模式要求真实 directory-junction 夹具，能力不足 exit 2/No-Go，安全实现失败 exit 1。`node test/v63-q1-windows-reparse-gate.js`、`node test/p0b-safe-xlsx.js`、`node scripts/windows-reparse-gate.js` 均 exit 0；当前 runner 文件 symlink 为 EPERM（明确 BLOCKED），目录 junction 真实执行并被 `safeXlsxIngestionService` 拒绝，最终 `WINDOWS_REPARSE_GATE status=GO`。
+- 已将 `test:v63-q1-windows-reparse-gate` 接入 `test:quality-gates` 与 `verify:release`；更新后的 `npm run test:quality-gates` exit 0（75.7s）。这只闭合 Q1 的 Windows reparse 窄切片；关键函数覆盖率、权限反例全量审计、run-tests 拆分和 renderer/主线程/ML 长时序性能仍未闭合，Q1 保持 `🔄`。
+- 新增 `COGNIG_REQUIRE_ONLINE_ML=1` 严格语义：默认 `npm test` 仍为 `1229/0/29`，离线显式严格运行得到 `1229/19/10`，原 19 个 `ml_server 离线` skip 全部转为 `ML_REQUIRED_BUT_OFFLINE`；`test/v63-q1-online-ml-gate.js` 对缺 Python 启动故障注入生成 `cognig-online-ml-gate-v1` 的 `BLOCKED/NO_GO` 证据并 exit 0（契约通过）。`v57-q1-isolated-ml-e2e.js` 已接入三次冷启、隔离 `ml-e2e` 与严格主回归，nightly workflow 将在线证据纳入 artifact inventory；真实在线全门尚未重跑，故不能外推 Q1 或在线 ML 全链已闭合。
+
 ### 2026-08-03 · S4/S5/S6 仓库轴完成、B1 未完成（Claude 协调线）
 
 完整门：`npm run verify` **exit 0**，主回归 `1229/0/29`；三个新门已挂入 `verify:body` 并在链内取得 exit 0。迁移 head 保持 `v82`，本轮未新增迁移。详细计数与门禁纪律见 [`../CURRENT_BASELINE.md`](../CURRENT_BASELINE.md) 的「V6.3 S4/S5/S6/B1 轮次实测」。
@@ -449,10 +474,10 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 - 四个 outbound IPC 全部接入旅程：`approve`/`reject` 接审批卡，收尾轮把 `getPending` 接入审批单详情弹窗、`listAudits` 接入任务审批轨迹弹窗。悬空 preload 计数由 `137` → `133`。
 - 交接修正：前一执行线只留下文本 grep 级 characterization，已整体重写为服务/IPC 级动态反例。
 
-**B1（TC63-SBOM）🔄 未完成**
+**B1（TC63-SBOM）✅ 已完成仓库轴**
 
-- 已完成：`scripts/gen-sbom.py` 全量重写，三套 CycloneDX 1.5 产物（client 410 / gateway 538 / ml 27 组件）+ provenance 绑定 commit 与工具链 + 849 份许可证全文；fail-closed 经实测（删除 `requirements.lock` 即中止）。原审核报告的"输出乱码"指控**再次证伪**（控制台代码页显示问题，JSON 为正常 UTF-8），真实缺陷"输出路径指向不存在的根级 `交付文档/`"已修。
-- 未完成，故不改 `✅`：①`npm run sbom` 当前 `exit 1`，因 `ml/.venv` 与 `ml/requirements.lock` 版本漂移（7 个包），需先重建 venv；②规格要求的"接入门禁"未做——在漂移解决前接入 `verify:release` 等于主动打死发布门；③`npm audit` 因本机注册表不实现 audit API 而记 `available: false`，需可用注册表或离线审计库。
+- 已完成：`scripts/gen-sbom.py` 支持受控 wheelhouse、PEP 639 license 元数据、精确 Name/Version/license 解析、lock hash 校验、路径/reparse 防护和完整许可证文本输出；`scripts/ml-release-build.js` 为 wheelhouse 下载与隔离安装固定 UTF-8 环境。真实 wheelhouse 生成三套 CycloneDX 1.5 产物（client 410 / gateway 538 / ml 27 组件），无缺失文件或未知高风险许可证；`test:v63-b1-sbom` 与 `test:p0-e-release` 均 exit 0，后者校验 6 个发布文件/27 个哈希依赖。
+- `test:quality-gates` 已接入 B1/S1/S3/C1/H1 专项回归；`npm audit` 在本机注册表不提供 audit API，仍记录为 `available: false`，不被解释为零风险。正式 release 上传、签名发布包和现场/最终 Go-No-Go 仍属于 F1 仓外边界。
 
 **本轮登记给 Q1 的两条门禁工具缺陷**
 
@@ -477,3 +502,33 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 - 发布来源：新增确定性的 `scripts/generate-ml-trust-manifests.js`，只从 Git 跟踪且已校验 HEAD blob 的 release staging 生成 canonical trust manifest；已有 staging 只校验、不自签，运行期 `userData` 不生成信任根。生成器已纳入 `scripts/ml-artifact-manifest.js` 的 provenance 输入，P0-E fixture 同步证明 6 个发布文件和 27 个哈希依赖。
 - 完成门：`npm run build` exit 0；`test:v63-s2-backup-trust` exit 0（48.2s）；`test:v63-s2-safe-artifact-loader` exit 0（1.8s）；`test:v63-s2-release-model-trust` **8/8**、exit 0（16.2s）；`test:p0-e-release` exit 0（15.6s，6 文件/27 哈希）；`test:p0-c-ml-cold-start`、`test:v57-s5-local-protection`、`test:p1-state-auth-audit`、`test:remediation-auth-a11y`、`test:remediation-main-thread`、IPC contract/new-handler 与 i18n 均 exit 0。最终 `npm run verify` exit 0（472s），主回归 **1229 passed / 0 failed / 29 skipped**（共 1258）；最终 `npm run test:ui` exit 0（170.6s），中英文各 14 页及备份页旅程 **0 失败 / 0 警告**。本轮无迁移，head 保持 `v82`。
 - 诚实边界：没有 journal 的历史 restore 残留无法安全自动判定，继续 fail-closed 并要求人工取证；当前环境未安装可选 LightGBM，已登记 loader allowlist 但未取得其动态兼容证据。仓库门与本机 UI 门不构成真实现场、Authenticode、签名发布包或最终 Go/No-Go 证据，F1 继续 `⏸`。
+
+### 2026-08-05 · S1/S3/B1 仓库轴与共享控制面集成完成（Codex 协调线）
+
+- S1 已将 renderer 通用 `setting:get/getAll/set/setMultiple` 收缩为严格 allowlist 的 `settingsControl:*` 控制面；秘密迁移/Ed25519-HMAC 轮换、具名备份/DP/金丝雀/质量权重/DAG/位号策略写入均经主进程 actor、admin capability 与事务审计。普通设置与危险设置不再共用旁路。
+- S3 已将 `ml:admitCandidates` 接入 `DECISION_CANDIDATE CREATE` 治理、manifest→task→VALID production snapshot→batch 的服务端作用域推导、会话 actor 冻结、候选/审计同事务、幂等与 ID 复用阻断。
+- B1 已完成受控 wheelhouse SBOM、PEP 639/许可证/hash 校验和 provenance 接线；三套 SBOM 组件数为 client 410、gateway 538、ML 27，`test:v63-b1-sbom` 与 `test:p0-e-release` 均 exit 0。`npm audit` 因本机注册表不提供 audit API 保持 `available:false`，不外推为零风险。
+- 本轮已通过：`npm run build`、`npm run ipc:contract`、`node scripts/ipc-new-handler-gate.js`、`node scripts/test-exit-code-census.js`、`npm run test:quality-gates`、`npm run test:v63-s1-settings-control`（21 assertions）、`npm run test:v63-s3-candidate-governance`、`npm run test:v62-o2-admission`、`npm run test:v62-g4-governance`、`npm run test:v63-b1-sbom`、`npm run test:p0-e-release`，以及最新 `npm run test:ui`（170.1s，中英文各 14 页及备份页，0 失败/0 警告）。`rc-preload-governance` 当前精确计数为 136，新增的 3 个仅由测试/源码契约引用的 S1 管理操作已纳入精确断言。最终 `npm run verify` 已 exit 0（403.9s），主回归 `1229 passed / 0 failed / 29 skipped`（共 1258）。
+- 无新增迁移，head 保持 `v82`；未执行 Git commit/push。仓库门不构成现场验收、签名发布或最终 Go/No-Go 证据，F1 继续 `⏸`。
+
+### 2026-08-05 · H1/C1/D1 仓库轴收口（Codex 协调线）
+
+**H1（TC63-HASH）✅ 仓库轴**
+
+- `src/shared/contracts/canonical-hash.ts` 新增唯一版本化语义哈希入口 `semanticHashRef(domain, value, version)`，使用显式 domain separator、版本号和 NUL 边界；`parseSemanticHashRef` 与 `verifySemanticHash` 支持显式 legacy dual-verify，并以 `BACKFILL_CURRENT` 要求追加回填/supersede，禁止覆盖历史收据。
+- workflow/run manifest 的重复 canonicalize 已收敛到共享实现；决策收据保留不可变 `receipt_sha256`，并派生 `receipt_semantic_hash`，历史行读取时可验证而不原地改写。对象键序、数组顺序、数值/Date/Unicode 规则与反例均写入专项测试。
+- `scripts/semantic-hash-gate.js` 盘点生产 `createHash` 调用并冻结现有 17 处直接结构化 SHA；新增同类 `JSON.stringify` 直哈希 fail-closed。剩余 41 处分类为存量语义/收据调用，未做机械迁移，避免误改文件、密钥、审计链和协议兼容哈希；后续迁移必须携显式双轨计划。
+- 门禁：`npm run test:v63-h1-semantic-hash` exit 0（11 assertions，含真实红色静态夹具）；`npm run test:v62-g3-version`、`npm run test:v62-c6-proof`、`npm run test:v57-w3-feedback-workflow`、`npm run test:v57-w5-workflow-concurrency`、`npm run build` 和 `git diff --check` 均 exit 0。
+
+**C1（TC63-CI）✅ 仓库轴**
+
+- 新增 PR/push 快门、nightly 全门和 release-only workflow；所有 action 固定完整 SHA。release 在同一 commit 上只执行一次 `verify:nightly`，由 `verify-ci-evidence.js` 校验 commit/layer/exit/log hash 后才进入 ML staging、签名和 artifact inventory。
+- `scripts/ci-evidence-runner.js` 原样透传失败码并保存耗时、结构化 JSON、日志和 SHA-256；`ci-artifact-inventory.js` 拒绝符号链接并逐文件哈希。`verify:release` 不再重复完整 verify/coverage/performance/UI/ML/gateway。
+- 门禁：`npm run test:v63-c1-ci` exit 0；`npm run ci:pr` exit 0（本地 23.9s，build/docs truth/doc-links/IPC/security/P0-D/P0-E 全通过）；未触发 GitHub Actions、nightly runner、真实 Windows 签名或 Authenticode，发布轴继续 No-Go。
+
+**D1（TC63-DOCS-TRUTH）✅ 仓库轴**
+
+- V6.2 方案交付边界已改为“已激活实施后的历史方案与完成边界记录”，明确不重新激活 V6.2，后续新增工作转入 V6.3；`graph_snapshots` 明确为 legacy/dead compatibility，当前图谱版本事实改由活图谱 `GRAPH_REVISION` 工件承载。
+- docs-truth 增加 V6.3 D1 机器检查：激活语义冲突、退役表业务读写、四轴状态与 `✅` 不联动现场/发布、当前状态区迁移 head/门禁数字写死、`NO_FIELD_CONCLUSION`/发布 No-Go 伪完成及负向自检夹具。
+- 门禁：`npm run test:docs-truth` exit 0（含 D1 自检、34 项状态、19 条源码断言、DDL 196 表/2195 列）；`npm run test:doc-links` exit 0（活跃范围 0 断链）；`git diff --check` exit 0。动态版本、迁移 head、门禁计数和耗时仍只维护在 `docs/CURRENT_BASELINE.md`。
+- H1/C1/D1 均只闭合仓库实现/测试轴；运行时可达、现场验收和发布批准轴不因本轮自动改变。未执行 Git commit/push。

@@ -11,10 +11,13 @@ async function renderBackup() {
 
   // 读取自动备份配置
   var s = {};
-  try { s = await window.api.setting.getAll(); } catch (e) { /* ignore */ }
-  var autoBackupHours = s.auto_backup_hours || '0';
-  var backupRetention = s.backup_retention_count || '7';
-  var backupPath      = s.backup_path || '';
+  try {
+    var policyResult = await window.api.settingsControl.getBackupPolicy();
+    s = policyResult && policyResult.ok ? (policyResult.data || {}) : (policyResult || {});
+  } catch (e) { /* ignore */ }
+  var autoBackupHours = s.enabled ? '1' : '0';
+  var backupRetention = String(s.retention_count || 7);
+  var backupPath      = s.path || '';
   // 问题#16：统一备份密码是否已设置
   var hasBackupPwd = false;
   try { var hp = await window.api.backup.hasPassword(); hasBackupPwd = !!(hp && hp.data && hp.data.hasPassword); } catch (e) { /* ignore */ }
@@ -662,10 +665,38 @@ window.selectAutoBackupDir = async function() {
     if (dir) {
       var inp = document.getElementById('backupAutoPathInput');
       if (inp) inp.value = dir;
-      await window.api.setting.set('backup_path', dir);
+      var saved = await window.saveBackupPolicyField('backup_path', dir);
+      if (saved === false) return;
       showToast(t('备份目录已设置'), 'success');
     }
   } catch (e) { showToast(t('选择失败: ') + (e.message || ''), 'error'); }
+};
+
+window.saveBackupPolicyField = async function(key, value) {
+  var policyResult = await window.api.settingsControl.getBackupPolicy();
+  var policy = policyResult && policyResult.ok ? (policyResult.data || {}) : (policyResult || {});
+  if (key === 'auto_backup_hours') policy.enabled = String(value) === '1';
+  else if (key === 'backup_retention_count') policy.retention_count = parseInt(value, 10);
+  else if (key === 'backup_path') policy.path = String(value || '');
+  if (!policy || !Number.isInteger(policy.retention_count) || policy.retention_count < 1 || policy.retention_count > 100) {
+    throw new Error(t('保留备份数量必须为 1-100 的整数'));
+  }
+  if (!currentUserInfo || currentUserInfo.role !== 'admin') {
+    showToast(t('仅管理员可修改自动备份策略'), 'error');
+    return false;
+  }
+  var result = await window.withCapability(
+    'settings.control.admin',
+    t('修改自动备份策略需要管理员二次验证'),
+    function(token) { return window.api.settingsControl.setBackupPolicy({
+      enabled: !!policy.enabled, retention_count: policy.retention_count, path: policy.path || '', capabilityToken: token,
+    }); }
+  );
+  if (result === null) return false;
+  if (!result || result.ok === false) throw new Error(result && result.errorMsg || t('保存失败'));
+  window.clearCapabilityTokenCache('settings.control.admin');
+  showToast(t('自动备份策略已保存'), 'success');
+  return true;
 };
 
 // ── P1-4 事件委托注册（bk.* 命名空间）────────────────────────────────────────
@@ -682,7 +713,7 @@ gwRegisterActions({
   'bk.restoreBackup': function () { restoreBackup(); },
 
   // 自动备份设置（原内联 saveSetting('key', this.value) → key 走渲染参数，值现取现读）
-  'bk.saveSetting': function (key, el) { saveSetting(key, el.value); },
+  'bk.saveSetting': function (key, el) { saveBackupPolicyField(key, el.value); },
   'bk.selectAutoBackupDir': function () { selectAutoBackupDir(); },
 
   // 备份历史（原多语句内联：_backupHistPage--/++ 紧跟 loadBackupHistory()）

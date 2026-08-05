@@ -75,7 +75,7 @@
     lang = (lang === 'en') ? 'en' : 'zh';
     window.__lang = lang;
     try { localStorage.setItem('__lang_hint', lang); } catch (e) { /* ignore */ }
-    try { if (window.api && window.api.setting) await window.api.setting.set('ui_language', lang); } catch (e) { /* ignore */ }
+    try { if (window.api && window.api.settingsControl) await window.api.settingsControl.setPreference('ui_language', lang); } catch (e) { /* ignore */ }
     // 顶栏副标题/标题等由 navigateTo 渲染时走 t()，这里重应用静态标记 + 重渲染当前页
     window.applyStaticI18n();
     try {

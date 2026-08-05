@@ -12,6 +12,7 @@ import { auditRepository } from '../repositories/audit-repository';
 import {
   canonicalJson,
   contentSha256,
+  semanticHashRef,
 } from '../shared/contracts/canonical-hash';
 import {
   DECISION_RECEIPT_CONTRACT,
@@ -74,6 +75,8 @@ export interface DecisionProofReceipt {
   supersedes_receipt_id: string | null;
   superseded_by_receipt_id: string | null;
   receipt_sha256: string;
+  /** H1 versioned/domain-separated identity; legacy receipt_sha256 remains immutable. */
+  receipt_semantic_hash: string;
   receipt: DecisionReceiptBody;
   created_by_user_id: number | null;
   created_by_name: string;
@@ -209,6 +212,7 @@ function receiptFromRow(row: ReceiptRow): DecisionProofReceipt {
     supersedes_receipt_id: row.supersedes_receipt_id,
     superseded_by_receipt_id: row.superseded_by_receipt_id,
     receipt_sha256: row.receipt_sha256,
+    receipt_semantic_hash: semanticHashRef('decision.receipt', parsed),
     receipt: parsed,
     created_by_user_id: row.created_by_user_id,
     created_by_name: row.created_by_name,
@@ -363,6 +367,7 @@ export class DecisionProofService {
           proof_status: proofStatus,
           human_decision_status: humanDecision.status,
           receipt_sha256: receiptSha,
+          receipt_semantic_hash: semanticHashRef('decision.receipt', body),
           supersedes_receipt_id: supersedesReceiptId,
         }),
       }, db);

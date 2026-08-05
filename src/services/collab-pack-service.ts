@@ -2,8 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { getDatabase } from '../main/database';
-import { settingsRepository } from '../repositories/settings-repository';
-import { licenseService } from './license-service';
+import { protectedSettingsSecretService } from './protected-settings-secret-service';
 
 // ── V5.0 V5-9 · 离线协作包（.cgxpack）─────────────────────────────────────────
 // 内网物理隔离的多台单机之间，用带完整性(sha256)与真实性(可选口令 HMAC)校验的
@@ -736,27 +735,8 @@ export class CollabPackService {
   }
 
   private getOrCreateMachineSigningKey(): { privateKeyPem: string; publicKeyPem: string; fingerprint: string } {
-    const raw = settingsRepository.get('collab_machine_signing_key_v1');
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as { privateKeyPem?: string; publicKeyPem?: string };
-        if (parsed.privateKeyPem && parsed.publicKeyPem) {
-          return { privateKeyPem: parsed.privateKeyPem, publicKeyPem: parsed.publicKeyPem, fingerprint: keyFingerprint(parsed.publicKeyPem) };
-        }
-      } catch { /* 重新生成 */ }
-    }
-    const pair = crypto.generateKeyPairSync('ed25519');
-    const privateKeyPem = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-    const publicKeyPem = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
-    const fingerprint = keyFingerprint(publicKeyPem);
-    settingsRepository.set('collab_machine_signing_key_v1', JSON.stringify({
-      privateKeyPem,
-      publicKeyPem,
-      fingerprint,
-      machine_fingerprint: licenseService.getMachineFingerprint(),
-      created_at: new Date().toISOString(),
-    }));
-    return { privateKeyPem, publicKeyPem, fingerprint };
+    const key = protectedSettingsSecretService.getCollabMachineSigningKey();
+    return { privateKeyPem: key.privateKeyPem, publicKeyPem: key.publicKeyPem, fingerprint: key.fingerprint };
   }
 
   private verifyMachineSignature(file: CgxFile): { verified: boolean | null; fingerprint: string | null } {

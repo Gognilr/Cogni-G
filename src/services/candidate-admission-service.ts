@@ -25,6 +25,7 @@ import { auditRepository } from '../repositories/audit-repository';
 import { evaluate as evaluateEvidence, normalizeDims, type RawSevenDims } from './production-evidence-gate-service';
 import { constraintCompilerService } from './constraint-compiler-service';
 import type { ConstraintSet } from '../shared/contracts/constraint-set';
+import type { GovernanceDuty, GovernanceScope } from './governance-service';
 
 type DB = Database.Database;
 
@@ -58,6 +59,8 @@ export interface CandidateAdmissionInput {
 export interface CandidateAdmissionBatchInput {
   manifest_id: number;
   actor: { user_id?: number | null; name: string };
+  /** 仅由主进程在治理校验后附加；renderer 的 IPC schema 不接受该字段。 */
+  governance?: { grant_id: string; duty: GovernanceDuty; scope: GovernanceScope };
   candidates: CandidateAdmissionInput[];
 }
 
@@ -406,6 +409,7 @@ export class CandidateAdmissionService {
     input: CandidateAdmissionBatchInput,
     resolver: CandidatePredictionResolver,
     database?: DB,
+    beforePersist?: () => void,
   ): Promise<CandidateAdmissionBatchResult> {
     const candidates: CandidateAdmissionInput[] = [];
     for (const candidate of input.candidates) {
@@ -413,6 +417,7 @@ export class CandidateAdmissionService {
       try { independentPrediction = await resolver(candidate.envelope); } catch { independentPrediction = null; }
       candidates.push({ ...candidate, independent_prediction: independentPrediction });
     }
+    beforePersist?.();
     return this.admitBatch({ ...input, candidates }, database);
   }
 
@@ -443,7 +448,10 @@ export class CandidateAdmissionService {
     });
     const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_candidate_admissions'").get();
     if (!table) throw new CandidateAdmissionError('ADMISSION_SCHEMA_MISSING', '候选准入账尚未迁移到当前版本');
-    const persisted = db.transaction(() => decisions.map((decision, index) => this.persistDecision(db, input.manifest_id, input.candidates[index].envelope, decision, actorName, input.actor.user_id ?? null)))();
+    const persisted = db.transaction(() => decisions.map((decision, index) => this.persistDecision(
+      db, input.manifest_id, input.candidates[index].envelope, decision, actorName,
+      input.actor.user_id ?? null, input.governance,
+    )))();
     const accepted = persisted.filter(item => item.status === 'ACCEPTED').length;
     const conditional = persisted.filter(item => item.status === 'CONDITIONAL').length;
     const rejected = persisted.length - accepted - conditional;
@@ -461,7 +469,15 @@ export class CandidateAdmissionService {
     };
   }
 
-  private persistDecision(db: DB, manifestId: number, envelope: DecisionCandidateEnvelope, decision: CandidateAdmissionDecision, actorName: string, actorUserId: number | null): CandidateAdmissionDecision {
+  private persistDecision(
+    db: DB,
+    manifestId: number,
+    envelope: DecisionCandidateEnvelope,
+    decision: CandidateAdmissionDecision,
+    actorName: string,
+    actorUserId: number | null,
+    governance?: CandidateAdmissionBatchInput['governance'],
+  ): CandidateAdmissionDecision {
     const envelopeSha = safeEnvelopeHash(envelope);
     const existing = db.prepare(`SELECT admission_id,envelope_sha256,decision_json FROM decision_candidate_admissions
       WHERE manifest_id=? AND candidate_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(manifestId, text(envelope.candidate_id)) as StoredAdmissionRow | undefined;
@@ -489,7 +505,20 @@ export class CandidateAdmissionService {
       action_target_type: 'decision_candidate_admission',
       action_target_uuid: decision.admission_id,
       operator_name: actorName,
-      detail_json: canonicalJson({ manifest_id: manifestId, candidate_id: decision.candidate_id, status: decision.status, reason_codes: decision.reason_codes, envelope_sha256: envelopeSha, decision_sha256: decisionHash }),
+      detail_json: canonicalJson({
+        manifest_id: manifestId,
+        candidate_id: decision.candidate_id,
+        status: decision.status,
+        reason_codes: decision.reason_codes,
+        envelope_sha256: envelopeSha,
+        decision_sha256: decisionHash,
+        actor_user_id: actorUserId,
+        governance: governance ? {
+          grant_id: governance.grant_id,
+          duty: governance.duty,
+          scope: governance.scope,
+        } : null,
+      }),
     }, db);
     return decision;
   }

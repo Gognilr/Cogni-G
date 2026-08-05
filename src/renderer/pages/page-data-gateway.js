@@ -1243,8 +1243,8 @@ async function _dgRenderSteadyTab(container) {
     return '<option value="' + escapeHtml(b.batch_id) + '" ' + (b.batch_id === pre ? 'selected' : '') + '>#' + escapeHtml(b.batch_id) + ' · ' + escapeHtml(b.file_name) + ' (' + escapeHtml(b.sample_count) + ')</option>';
   }).join('');
   // 参数（读 app_settings 持久值）
-  var sr = await window.api.setting.getAll();
-  var st = (sr && sr.ok && sr.data) ? sr.data : {};
+  var sr = await window.api.settingsControl.listPreferences();
+  var st = (sr && sr.ok && sr.data) ? sr.data : (sr || {});
   var winH = st.steady_window_hours || '2';
   var stepM = st.steady_step_minutes || '30';
   var slopeT = st.steady_slope_tol || '0.5';
@@ -1308,7 +1308,7 @@ window.dgDetectWindows = async function () {
   if (!token) return;
   // 持久化参数
   try {
-    await window.api.setting.setMultiple({
+    await window.api.settingsControl.setPreferences({
       steady_window_hours: String(opts.windowHours),
       steady_step_minutes: String(opts.stepMinutes),
       steady_slope_tol: String(opts.slopeTol),

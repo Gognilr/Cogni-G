@@ -62,6 +62,7 @@ import { registerConfigChangeSetHandlers } from './config-change-set';
 import { registerMeasurementHandlers } from './measurement';
 import { registerGraphReadinessHandlers } from './graph-readiness';
 import { registerAccessScopeHandlers } from './access-scope';
+import { registerSettingsControlHandlers } from './settings-control';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -177,4 +178,6 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerGraphReadinessHandlers(ctx);
   // V6.3 S4：user_access_scopes 唯一具名写入面（accessScope:* 命名空间，全部 admin-only）。
   registerAccessScopeHandlers(ctx);
+  // V6.3 S1：将公开偏好、受控系统参数和秘密生命周期收敛到具名设置控制面。
+  registerSettingsControlHandlers(ctx);
 }

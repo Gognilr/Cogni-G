@@ -13,6 +13,14 @@ const { loadReleaseContract } = require('./ml-supply-chain');
 const ROOT = path.resolve(__dirname, '..');
 const TEMP_PREFIX = 'cognig-ml-release-';
 
+function pythonUtf8Env() {
+  return {
+    ...process.env,
+    PYTHONUTF8: '1',
+    PYTHONIOENCODING: 'utf-8'
+  };
+}
+
 function releaseError(message) {
   const error = new Error(message);
   error.code = 'ML_RELEASE_BUILD_ERROR';
@@ -281,7 +289,7 @@ function prepareWheelhouse(options, contract) {
       '--only-binary=:all:',
       '--dest', destination,
       '-r', contract.lockPath
-    ]);
+    ], { env: pythonUtf8Env() });
     assertWheelhouse(destination);
   } catch (error) {
     fs.rmSync(destination, { recursive: true, force: true });
@@ -308,7 +316,7 @@ function buildArtifactInTemp(options, contract) {
       '--only-binary=:all:',
       '--no-cache-dir',
       '-r', contract.lockPath
-    ]);
+    ], { env: pythonUtf8Env() });
     run(isolatedPython, ['-m', 'pip', 'check']);
     const pyinstallerVersion = run(isolatedPython, ['-m', 'PyInstaller', '--version'], { capture: true });
     if (pyinstallerVersion !== contract.toolchain.pyinstaller_version) {

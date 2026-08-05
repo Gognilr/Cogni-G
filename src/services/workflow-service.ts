@@ -1,6 +1,6 @@
-import { createHash } from 'crypto';
 import Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
+import { contentSha256 } from '../shared/contracts/canonical-hash';
 
 /** 可审计动作的操作者快照；名称/角色落库，避免后续用户资料变更篡改历史阅读口径。 */
 export interface WorkflowActor {
@@ -41,20 +41,9 @@ export interface WorkflowTransitionParams {
   update: (db: Database.Database) => void;
 }
 
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === 'object') {
-    const normalized: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      normalized[key] = canonicalize((value as Record<string, unknown>)[key]);
-    }
-    return normalized;
-  }
-  return value;
-}
-
+/** Historical unversioned workflow digest. New semantic protocols must use semanticHashRef(). */
 export function stableContentSha256(value: unknown): string {
-  return createHash('sha256').update(JSON.stringify(canonicalize(value))).digest('hex');
+  return contentSha256(value);
 }
 
 function positiveInt(value: unknown, label: string): number {

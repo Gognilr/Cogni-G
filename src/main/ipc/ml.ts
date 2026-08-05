@@ -33,6 +33,7 @@ import { reconciliationService } from '../../services/reconciliation-service';
 import { mechanismCorrelationService } from '../../services/mechanism-correlation-service';
 import { constraintCompilerService } from '../../services/constraint-compiler-service';
 import { candidateAdmissionService } from '../../services/candidate-admission-service';
+import { governanceService } from '../../services/governance-service';
 import type { CandidateIndependentPrediction, DecisionCandidateEnvelope } from '../../shared/contracts/candidate-admission';
 import {
   rebuildMlPoolFromSqlite,
@@ -943,19 +944,31 @@ export function registerMlHandlers(ctx: IpcContext): void {
   ipcMain.handle('ml:admitCandidates', async (_event, payload: unknown) => {
     try {
       ctx.requireAuth();
+      const actor = ctx.actor();
       if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '候选准入调用过于频繁');
       const parsed = parseIpcInput(candidateAdmissionIpcSchema, payload);
       if (!parsed.ok) return parsed.result;
       const manifestId = parsed.data.manifest_id;
       const envelopes = parsed.data.candidates;
-      ctx.assertEntityAccess('run_manifest', manifestId, 'read');
+      ctx.assertEntityAccess('run_manifest', manifestId, 'execute');
       const db = getDatabase();
       const manifest = db.prepare(`SELECT m.task_id,m.evidence_snapshot_id,t.process_code
         FROM decision_run_manifests m LEFT JOIN analysis_tasks t ON t.id=m.task_id WHERE m.id=?`).get(manifestId) as {
         task_id: number | null; evidence_snapshot_id: string | null; process_code: string | null;
       } | undefined;
       if (!manifest?.task_id || !manifest.evidence_snapshot_id || !manifest.process_code) return ipcErr('CANDIDATE_SCOPE_INCOMPLETE', 'manifest 缺少 task/process/evidence 作用域');
-      ctx.assertEntityAccess('task', manifest.task_id, 'read');
+      ctx.assertEntityAccess('task', manifest.task_id, 'execute');
+      const governanceScope = governanceService.resolveResourceScope('DECISION_CANDIDATE', String(manifestId));
+      const governance = governanceService.assertAccess({
+        userId: actor.userId,
+        name: actor.name,
+        role: actor.role,
+      }, {
+        action: 'CREATE',
+        resource_type: 'DECISION_CANDIDATE',
+        resource_id: String(manifestId),
+        scope: governanceScope,
+      });
       const candidateEnvelopes = envelopes as unknown as DecisionCandidateEnvelope[];
       const requiredFields = [...new Set(candidateEnvelopes.flatMap(envelope => Array.isArray(envelope.variables)
         ? envelope.variables.map(variable => variable?.field_code).filter((field): field is string => typeof field === 'string' && field.trim().length > 0)
@@ -971,7 +984,8 @@ export function registerMlHandlers(ctx: IpcContext): void {
       } catch { baseContext = null; }
       const result = await candidateAdmissionService.admitBatchWithPredictor({
         manifest_id: manifestId,
-        actor: { user_id: ctx.currentUser().id, name: ctx.actor().name },
+        actor: { user_id: actor.userId, name: actor.name },
+        governance: { ...governance, scope: governanceScope },
         candidates: candidateEnvelopes.map(envelope => ({ envelope, constraint_set: constraintSet })),
       }, async envelope => {
         if (!baseContext) return null;
@@ -980,7 +994,14 @@ export function registerMlHandlers(ctx: IpcContext): void {
           const output = await mlBridgeService.predictEphemeral({ task_id: manifest.task_id as number, context_json: context as Record<string, unknown> });
           return parseIndependentPrediction(output as unknown as Record<string, unknown>, envelope);
         } catch { return null; }
-      }, db);
+      }, db, () => {
+        const current = ctx.actor();
+        if (current.userId !== actor.userId) {
+          const error = new Error('候选准入期间主进程会话已切换，拒绝以旧会话落账') as Error & { code: string };
+          error.code = 'SESSION_ACTOR_CHANGED';
+          throw error;
+        }
+      });
       return ipcOk(result);
     } catch (error) {
       const value = error as { code?: string; message?: string };

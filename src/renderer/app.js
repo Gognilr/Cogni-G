@@ -1709,7 +1709,8 @@ function getPageContentEl() {
 
 async function loadOperatorName() {
   try {
-    var s = await window.api.setting.getAll();
+    var sResult = await window.api.settingsControl.listPreferences();
+    var s = (sResult && sResult.ok && sResult.data) ? sResult.data : (sResult || {});
     if (s && s.operator_name) currentOperatorName = s.operator_name;
   } catch (e) { /* ignore */ }
 }
@@ -2511,7 +2512,8 @@ window.setDensity = function(density) {
 
 async function applyStoredSettings() {
   try {
-    var s = await window.api.setting.getAll();
+    var sResult = await window.api.settingsControl.listPreferences();
+    var s = (sResult && sResult.ok && sResult.data) ? sResult.data : (sResult || {});
     if (s) {
       // 存量迁移：eye-care 已废弃，自动降级为 dark（不回写存储，下次手动设置时覆盖）
       var storedTheme = s.theme || 'dark';
@@ -2779,13 +2781,13 @@ window.setTheme = async function(theme) {
   applyTheme(theme);
   // 同步写 localStorage hint，供下次冷启动的内联脚本消除闪烁
   try { localStorage.setItem('__theme_hint', theme); } catch (_e) { /* ignore */ }
-  try { await window.api.setting.set('theme', theme); } catch (e) { /* ignore */ }
+  try { await window.api.settingsControl.setPreference('theme', theme); } catch (e) { /* ignore */ }
   if (currentPage === 'page-settings') renderSettings();
 };
 
 window.setFontSize = async function(size) {
   applyFontSize(size);
-  try { await window.api.setting.set('font_size', size); } catch (e) { /* ignore */ }
+  try { await window.api.settingsControl.setPreference('font_size', size); } catch (e) { /* ignore */ }
 };
 
 // ── 改造二：侧边栏折叠/展开 ──────────────────────────────────────────────────
@@ -2793,13 +2795,14 @@ window.toggleSidebar = function() {
   var app = document.getElementById('app');
   if (!app) return;
   var collapsed = app.classList.toggle('sidebar-collapsed');
-  try { window.api.setting.set('sidebar_collapsed', collapsed ? '1' : '0'); } catch(e) {}
+  try { window.api.settingsControl.setPreference('sidebar_collapsed', collapsed ? '1' : '0'); } catch(e) {}
 };
 
 // 启动时恢复折叠状态
 (async function restoreSidebarState() {
   try {
-    var v = await window.api.setting.get('sidebar_collapsed');
+    var vResult = await window.api.settingsControl.getPreference('sidebar_collapsed');
+    var v = vResult && vResult.ok ? vResult.data : vResult;
     if (v === '1') {
       var app = document.getElementById('app');
       if (app) app.classList.add('sidebar-collapsed');
@@ -2838,7 +2841,8 @@ window.cycleTheme = async function() {
   // 读当前存储值（比 classList 更可靠，能识别 system）
   var current = 'dark';
   try {
-    var stored = await window.api.setting.get('theme');
+    var storedResult = await window.api.settingsControl.getPreference('theme');
+    var stored = storedResult && storedResult.ok ? storedResult.data : storedResult;
     if (stored === 'light' || stored === 'system') current = stored;
     else if (stored === 'eye-care') current = 'dark';  // 存量迁移
   } catch (_e) { /* 降级为 dark */ }
@@ -2937,7 +2941,12 @@ var _silentSettingKeys = new Set([
 ]);
 window.saveSetting = async function(key, value, inputEl) {
   try {
-    await window.api.setting.set(key, value);
+    var settingResult = await window.api.settingsControl.setPreference(key, value);
+    if (settingResult && settingResult.ok === false) {
+      var settingError = new Error(settingResult.errorMsg || t('保存失败'));
+      settingError.errorCode = settingResult.errorCode;
+      throw settingError;
+    }
     if (key === 'operator_name') currentOperatorName = value || t('当前用户');
     if (inputEl) inputEl.classList.remove('setting-modified');
     return true;  // 调用方可 await 并判断成功
@@ -2971,7 +2980,7 @@ window.savePageState = function(pageId) {
     var json = JSON.stringify(state);
     var key = _pageStateKey(pageId);
     _pageStateCache[key] = json;
-    window.api.setting.set(key, json).catch(function() {});
+    window.api.settingsControl.setPreference(key, json).catch(function() {});
   } catch (e) { console.warn('[pageState] save error', pageId, e); }
 };
 
@@ -2982,7 +2991,8 @@ window.restorePageState = async function(pageId) {
     var key = _pageStateKey(pageId);
     var json = _pageStateCache[key];
     if (!json) {
-      json = await window.api.setting.get(key);
+      var jsonResult = await window.api.settingsControl.getPreference(key);
+      json = jsonResult && jsonResult.ok ? jsonResult.data : jsonResult;
       if (json) _pageStateCache[key] = json;
     }
     if (!json) return;
@@ -2994,14 +3004,15 @@ window.restorePageState = async function(pageId) {
 function _saveLastPage(pageId) {
   if (!currentUserInfo) return;
   var key = 'ui_last_page:' + currentUserInfo.id;
-  window.api.setting.set(key, pageId).catch(function() {});
+  window.api.settingsControl.setPreference(key, pageId).catch(function() {});
 }
 
 window._restoreLastPage = async function() {
   if (!currentUserInfo) return null;
   try {
     var key = 'ui_last_page:' + currentUserInfo.id;
-    return await window.api.setting.get(key);
+    var result = await window.api.settingsControl.getPreference(key);
+    return result && result.ok ? result.data : result;
   } catch (e) { return null; }
 };
 

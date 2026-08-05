@@ -220,11 +220,9 @@ async function renderAuditCenter() {
     var activations = await window.api.audit.listTemplateActivations();
     window._templateActivationMap = {};
     (activations || []).forEach(function(a) { window._templateActivationMap[a.task_type] = a; });
-    // 向后兼容：global 行作为兜底，同时兼容旧 settings 键
+    // global 激活行是唯一事实源；旧 active_strategy_template_id 不再作为 renderer 旁路。
     if (!window._templateActivationMap['global']) {
-      var allSettings = await window.api.setting.getAll();
-      var storedId = allSettings['active_strategy_template_id'];
-      if (storedId && storedId.trim() !== '') activeTemplateId = parseInt(storedId, 10) || null;
+      activeTemplateId = null;
     } else {
       activeTemplateId = window._templateActivationMap['global'].template_id;
     }
@@ -237,8 +235,8 @@ async function renderAuditCenter() {
     } catch (e) { privacyTaskList = []; }
     // 出境泄漏金丝雀模式（从系统设置迁入：与脱敏/k-匿名/DP 预算同属外发治理）
     try {
-      var _pvSettings = await window.api.setting.getAll();
-      window._canaryMode = _pvSettings.canary_mode || 'block';
+      var _pvSettingsResult = await window.api.settingsControl.getCanaryMode();
+      window._canaryMode = _pvSettingsResult && _pvSettingsResult.ok ? _pvSettingsResult.data : (_pvSettingsResult || 'block');
     } catch (e) { window._canaryMode = 'block'; }
   }
 
@@ -1536,8 +1534,18 @@ window.resetDpBudgetToday = function() {
 // 出境泄漏金丝雀模式切换（从系统设置迁入）
 window.saveCanaryMode = async function(mode) {
   if (mode !== 'block' && mode !== 'warn') return;
-  var ok = await window.saveSetting('canary_mode', mode);
-  if (ok) {
+  if (!currentUserInfo || currentUserInfo.role !== 'admin') { showToast(t('仅管理员可修改外发哨兵模式'), 'error'); return; }
+  var result = await window.withCapability(
+    'settings.control.admin', t('修改外发哨兵模式需要管理员二次验证'),
+    function(token) { return window.api.settingsControl.setCanaryMode(mode, token); }
+  );
+  if (result === null) return;
+  window.clearCapabilityTokenCache('settings.control.admin');
+  if (!result || result.ok === false) {
+    showToast(t('保存失败：') + gwApiErr(result, t('未知错误')), 'error');
+    return;
+  }
+  if (result.ok) {
     window._canaryMode = mode;
     showToast(t('外发泄漏哨兵模式已保存：') + (mode === 'block' ? t('拦截') : t('仅警告')), 'success');
     renderAuditCenter();
@@ -1692,8 +1700,6 @@ function _buildActivationSlot(taskType, label, activation, templates) {
 window.activateStrategyTemplate = async function(templateId) {
   try {
     await window.api.audit.activateTemplateForTaskType('global', templateId, currentOperatorName);
-    // 同时更新旧 settings 键（兼容未迁移的管道代码）
-    await window.api.setting.set('active_strategy_template_id', String(templateId));
     showToast(t('策略模板已激活（全局兜底）'), 'success');
     renderAuditCenter();
   } catch (e) { showToast(t('激活失败: ') + (e.message || ''), 'error'); }
@@ -1701,7 +1707,6 @@ window.activateStrategyTemplate = async function(templateId) {
 window.deactivateStrategyTemplate = async function() {
   try {
     await window.api.audit.deactivateTemplateForTaskType('global', currentOperatorName);
-    await window.api.setting.set('active_strategy_template_id', '');
     showToast(t('全局兜底策略已取消'), 'info');
     renderAuditCenter();
   } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
@@ -1738,9 +1743,6 @@ window._doActivateForType = async function(taskType) {
   var tplId = parseInt(sel.value, 10);
   try {
     await window.api.audit.activateTemplateForTaskType(taskType, tplId, currentOperatorName);
-    if (taskType === 'global') {
-      await window.api.setting.set('active_strategy_template_id', String(tplId));
-    }
     closeModal();
     showToast(t('激活成功'), 'success');
     renderAuditCenter();
@@ -1779,9 +1781,6 @@ window._doActivateMultiTypes = async function(templateId) {
   try {
     for (var i = 0; i < selected.length; i++) {
       await window.api.audit.activateTemplateForTaskType(selected[i], templateId, currentOperatorName);
-      if (selected[i] === 'global') {
-        await window.api.setting.set('active_strategy_template_id', String(templateId));
-      }
     }
     closeModal();
     showToast(t('已激活给 ') + selected.length + t(' 个任务类型'), 'success');
@@ -1794,7 +1793,6 @@ window.deactivateForTaskType = function(taskType) {
   showConfirmModal(t('确定停用「') + lbl + t('」的模板激活？'), async function() {
     try {
       await window.api.audit.deactivateTemplateForTaskType(taskType, currentOperatorName);
-      if (taskType === 'global') await window.api.setting.set('active_strategy_template_id', '');
       showToast(t('已停用'), 'info');
       renderAuditCenter();
     } catch(e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
@@ -2228,7 +2226,8 @@ async function _loadCorpusQualityWeights() {
   if (!panel) return;
   var weights = Object.assign({}, _corpusQualityDefaults);
   try {
-    var raw = await window.api.setting.get('corpus_quality_weights');
+    var weightsResult = await window.api.settingsControl.getCorpusQualityWeights();
+    var raw = weightsResult && weightsResult.ok ? weightsResult.data : weightsResult;
     if (raw) { var parsed = JSON.parse(raw); Object.keys(weights).forEach(function(key) { if (typeof parsed[key] === 'number' && isFinite(parsed[key])) weights[key] = parsed[key]; }); }
   } catch (e) { /* 未保存或异常设置均回退默认权重 */ }
   panel.innerHTML = '<div style="display:flex;justify-content:space-between;gap:12px;align-items:start;flex-wrap:wrap;margin-bottom:10px">' +
@@ -2248,8 +2247,17 @@ window._saveCorpusQualityWeights = async function() {
     if (!isFinite(value)) { showToast(t('权重必须是有效数字'), 'warning'); return; }
     weights[key] = value;
   }
-  try { await window.api.setting.set('corpus_quality_weights', JSON.stringify(weights)); showToast(t('质量评分权重已保存'), 'success'); }
-  catch (e) { showToast(t('保存失败：') + (e.message || ''), 'error'); }
+  try {
+    if (!currentUserInfo || currentUserInfo.role !== 'admin') { showToast(t('仅管理员可修改质量评分权重'), 'error'); return; }
+    var result = await window.withCapability(
+      'settings.control.admin', t('修改质量评分权重需要管理员二次验证'),
+      function(token) { return window.api.settingsControl.setCorpusQualityWeights(JSON.stringify(weights), token); }
+    );
+    if (result === null) return;
+    window.clearCapabilityTokenCache('settings.control.admin');
+    if (!result || result.ok === false) throw new Error(result && result.errorMsg || t('保存失败'));
+    showToast(t('质量评分权重已保存'), 'success');
+  } catch (e) { window.clearCapabilityTokenCache('settings.control.admin'); showToast(t('保存失败：') + (e.message || ''), 'error'); }
 };
 
 window._recalcCorpusQualityScores = async function() {

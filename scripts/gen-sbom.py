@@ -45,14 +45,16 @@ import shutil
 import subprocess
 import sys
 import uuid
+import zipfile
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GATEWAY_DIR = os.path.join(ROOT, 'CdpGateway')
 ML_DIR = os.path.join(ROOT, 'ml')
 OUT_DIR = os.path.join(ROOT, 'sbom-out')
-SCRIPT_VERSION = '2.0.0'  # 本脚本自身版本（区别于产品版本），随本次修复递增
+SCRIPT_VERSION = '2.1.0'  # 本脚本自身版本（区别于产品版本），随本次修复递增
 UUID_NAMESPACE = uuid.UUID('7c2d9a2e-0b6a-4b8a-9b8a-6c2d9a2e0b6a')
+WHEELHOUSE_ENV = 'COGNIG_ML_WHEELHOUSE'
 
 # 已知的高风险著佐权豁免登记：(生态, 包名) -> 理由。新增豁免必须写清可验证理由，
 # 不得批量豁免整类许可证。
@@ -176,6 +178,8 @@ LICENSE_TEXT_SIGNATURES = (
     # 这段开场白是 MIT 协议的标准措辞，足以作为识别信号，但要单列一个不同的
     # license-status 供人工复核，不能和「package.json 明确声明」混为一谈。
     (re.compile(r'Permission is hereby granted, free of charge, to any person obtaining a copy', re.IGNORECASE), 'MIT'),
+    (re.compile(r'Redistribution and use in source and binary forms.*?All rights reserved', re.IGNORECASE | re.DOTALL), 'BSD-2-Clause'),
+    (re.compile(r'Apache License.*?LLVM Exceptions', re.IGNORECASE | re.DOTALL), 'Apache-2.0 WITH LLVM-exception'),
 )
 
 
@@ -186,6 +190,20 @@ def sniff_license_from_text(text):
         if pattern.search(text):
             return spdx
     return None
+
+
+def combine_license_texts(texts):
+    """从 wheel/dist-info 提供的完整许可文本中提取保守的 SPDX 表达式。
+
+    这里仅把可识别的全文签名作为补充事实源；无法识别时继续返回 None，
+    让发布门保持 fail-closed，而不是用包名猜许可证。
+    """
+    expressions = []
+    for text in texts:
+        value = sniff_license_from_text(text)
+        if value and value not in expressions:
+            expressions.append(value)
+    return ' AND '.join(expressions) if expressions else None
 
 
 def classify_license(ecosystem, name, license_str):
@@ -468,6 +486,59 @@ def find_venv_site_packages():
     return None
 
 
+def parse_metadata_license(metadata_text):
+    """读取 PEP  metadata 中的许可证字段，兼容 PEP 639 的 License-Expression。"""
+    license_values = []
+    license_files = []
+    for line in metadata_text.splitlines():
+        if line.startswith('License-Expression:'):
+            value = line.split(':', 1)[1].strip()
+            if value:
+                license_values.append(value)
+        elif line.startswith('License:'):
+            value = line.split(':', 1)[1].strip()
+            if value and value.upper() != 'UNKNOWN':
+                license_values.append(value)
+        elif line.startswith('Classifier: License ::'):
+            value = line.split('::', 1)[1].strip()
+            if value and value not in license_values:
+                license_values.append(value)
+        elif line.startswith('License-File:'):
+            value = line.split(':', 1)[1].strip()
+            if value:
+                license_files.append(value)
+    return (license_values[0] if license_values else None), license_files
+
+
+def is_reparse_path(path):
+    """Windows reparse/junction 也必须作为不受信输入拒绝。"""
+    if os.path.islink(path):
+        return True
+    try:
+        attributes = getattr(os.stat(path, follow_symlinks=False), 'st_file_attributes', 0)
+        return bool(attributes & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+    except OSError:
+        return False
+
+
+def find_wheelhouse():
+    """返回受控 wheelhouse；未提供时返回 None，让调用方退回 exact-version venv。"""
+    raw = os.environ.get(WHEELHOUSE_ENV)
+    if not raw:
+        return None
+    candidate = os.path.abspath(raw)
+    if not os.path.isabs(raw) or not os.path.isdir(candidate) or is_reparse_path(candidate):
+        raise ValueError(f'{WHEELHOUSE_ENV} 必须是普通绝对目录：{raw}')
+    entries = sorted(os.listdir(candidate))
+    if not entries:
+        raise ValueError(f'{WHEELHOUSE_ENV} 不能为空：{candidate}')
+    for entry in entries:
+        full = os.path.join(candidate, entry)
+        if not os.path.isfile(full) or is_reparse_path(full) or not entry.lower().endswith('.whl'):
+            raise ValueError(f'{WHEELHOUSE_ENV} 只能包含普通 wheel 文件：{entry}')
+    return candidate
+
+
 def read_dist_info_license(site_packages, name, version):
     if not site_packages:
         return None, None
@@ -479,24 +550,87 @@ def read_dist_info_license(site_packages, name, version):
     for c in candidates:
         meta_path = os.path.join(site_packages, c, 'METADATA')
         if os.path.isfile(meta_path):
-            license_val, license_files = None, []
             with open(meta_path, encoding='utf-8', errors='replace') as f:
-                for line in f:
-                    # 部分老旧 setuptools 打包会把 License 字段字面写成 "UNKNOWN"
-                    # （历史遗留占位符，不是真的没声明）；此时应继续看
-                    # Classifier: License :: 分类器，那里往往才是真实值。
-                    usable = bool(license_val) and license_val.strip().upper() != 'UNKNOWN'
-                    if line.startswith('License:') and not usable:
-                        v = line.split(':', 1)[1].strip()
-                        if v:
-                            license_val = v
-                    elif line.startswith('License-File:'):
-                        license_files.append(line.split(':', 1)[1].strip())
-                    elif line.startswith('Classifier: License ::') and not usable:
-                        license_val = line.split('::')[-1].strip()
+                metadata_text = f.read()
+            license_val, declared_files = parse_metadata_license(metadata_text)
+            license_files = [(lf, os.path.join(site_packages, c, lf)) for lf in declared_files]
+            if not license_val:
+                texts = []
+                for _, license_path in license_files:
+                    if os.path.isfile(license_path):
+                        try:
+                            with open(license_path, encoding='utf-8', errors='replace') as f:
+                                texts.append(f.read())
+                        except OSError:
+                            pass
+                license_val = combine_license_texts(texts)
             dist_dir = os.path.join(site_packages, c)
-            return license_val, [(lf, os.path.join(dist_dir, lf)) for lf in license_files]
+            return license_val, license_files
     return None, None
+
+
+def read_wheel_license(wheelhouse, name, version, expected_hashes):
+    """从 hash lock 允许的 wheel 中读取精确版本的 metadata 与许可证全文。"""
+    expected = {str(value).lower() for value in expected_hashes}
+    package_name = name.replace('_', '-').lower()
+    for filename in sorted(os.listdir(wheelhouse)):
+        if not filename.lower().endswith('.whl'):
+            continue
+        wheel_path = os.path.join(wheelhouse, filename)
+        wheel_hash = sha256_file(wheel_path)
+        if not wheel_hash or (expected and wheel_hash.lower() not in expected):
+            continue
+        try:
+            with zipfile.ZipFile(wheel_path) as archive:
+                metadata_names = sorted(
+                    entry for entry in archive.namelist()
+                    if entry.endswith('.dist-info/METADATA') and not entry.startswith('/')
+                )
+                if not metadata_names:
+                    continue
+                metadata_name = None
+                metadata_text = None
+                for candidate in metadata_names:
+                    candidate_text = archive.read(candidate).decode('utf-8', 'replace')
+                    fields = {}
+                    for line in candidate_text.splitlines():
+                        if ':' in line:
+                            key, value = line.split(':', 1)
+                            fields.setdefault(key.strip().lower(), []).append(value.strip())
+                    actual_name = (fields.get('name') or [''])[0].replace('_', '-').lower()
+                    actual_version = (fields.get('version') or [''])[0]
+                    if actual_name == package_name and actual_version == version:
+                        metadata_name = candidate
+                        metadata_text = candidate_text
+                        break
+                if not metadata_name or metadata_text is None:
+                    continue
+                license_value, declared_files = parse_metadata_license(metadata_text)
+                license_texts = []
+                logical_files = []
+                for declared in declared_files:
+                    normalized = declared.replace('\\', '/').lstrip('/')
+                    candidates = [normalized, f'{metadata_name.rsplit("/", 1)[0]}/{normalized}']
+                    selected = next((candidate for candidate in candidates if candidate in archive.namelist()), None)
+                    if selected is None:
+                        continue
+                    try:
+                        text = archive.read(selected).decode('utf-8', 'replace')
+                    except UnicodeDecodeError:
+                        text = archive.read(selected).decode('latin-1', 'replace')
+                    license_texts.append(text)
+                    logical_files.append((selected, text))
+                if not license_value:
+                    license_value = combine_license_texts(license_texts)
+                return {
+                    'license': license_value,
+                    'files': logical_files,
+                    'filename': filename,
+                    'sha256': wheel_hash,
+                }
+        except (OSError, zipfile.BadZipFile, KeyError):
+            continue
+    return None
 
 
 def build_ml_sbom(license_out_dir):
@@ -526,10 +660,16 @@ def build_ml_sbom(license_out_dir):
                 direct_names.add(m.group(1).lower())
 
     site_packages = find_venv_site_packages()
+    try:
+        wheelhouse = find_wheelhouse()
+    except ValueError as error:
+        return None, None, [f'[ml] 受控 wheelhouse 无效：{error}']
     verify = {
         'generated_at': now_iso(),
         'venv_available': site_packages is not None,
         'site_packages': site_packages,
+        'wheelhouse': wheelhouse,
+        'metadata_source': 'wheelhouse' if wheelhouse else 'exact-version-venv',
         'packages': [],
     }
 
@@ -537,18 +677,30 @@ def build_ml_sbom(license_out_dir):
     for name_lower, e in sorted(entries.items()):
         name, version = e['name'], e['version']
         direct = name_lower in direct_names or any('-r ml/requirements.txt' in v for v in e['via'])
-        license_str, license_files = read_dist_info_license(site_packages, name, version)
+        wheel_info = read_wheel_license(wheelhouse, name, version, e['hashes']) if wheelhouse else None
+        if wheelhouse:
+            license_str = wheel_info.get('license') if wheel_info else None
+            license_files = wheel_info.get('files', []) if wheel_info else []
+            metadata_found = wheel_info is not None
+        else:
+            license_str, license_files = read_dist_info_license(site_packages, name, version)
+            metadata_found = license_str is not None or license_files is not None
 
-        installed_ok = license_str is not None or license_files is not None
         verify['packages'].append({
             'name': name, 'locked_version': version,
-            'metadata_found': installed_ok,
+            'metadata_found': metadata_found,
             'license_declared': license_str,
+            'wheel_filename': wheel_info.get('filename') if wheel_info else None,
+            'wheel_sha256': wheel_info.get('sha256') if wheel_info else None,
         })
 
         status, detail = classify_license('pypi', name, license_str)
         if status in ('unknown', 'high_risk'):
-            problems.append(f'[ml] {name}=={version} 许可证判定为 {status}：{detail or "(无声明；venv 未构建或包缺 METADATA)"}')
+            suffix = '(未找到与 requirements.lock hash 匹配的 wheel metadata)' if wheelhouse and not wheel_info else '(无声明；没有精确版本的 venv metadata)'
+            problems.append(f'[ml] {name}=={version} 许可证判定为 {status}：{detail or suffix}')
+
+        if wheelhouse and not wheel_info:
+            problems.append(f'[ml] {name}=={version} 未找到 requirements.lock 允许 hash 对应的 wheel')
 
         hashes = [{'alg': 'SHA-256', 'content': h} for h in e['hashes']]
         comp = {
@@ -574,18 +726,22 @@ def build_ml_sbom(license_out_dir):
         comp_list.append(comp)
 
         if license_out_dir and license_files:
-            for _, src_path in license_files:
-                if os.path.isfile(src_path):
-                    os.makedirs(license_out_dir, exist_ok=True)
-                    out_path = os.path.join(license_out_dir, f'{name}-{version}.LICENSE.txt')
-                    if not os.path.isfile(out_path):
-                        try:
-                            with open(src_path, encoding='utf-8', errors='replace') as sf:
+            os.makedirs(license_out_dir, exist_ok=True)
+            out_path = os.path.join(license_out_dir, f'{name}-{version}.LICENSE.txt')
+            if not os.path.isfile(out_path):
+                try:
+                    chunks = []
+                    for logical_name, source in license_files:
+                        if isinstance(source, str) and os.path.isfile(source):
+                            with open(source, encoding='utf-8', errors='replace') as sf:
                                 text = sf.read()
-                            with open(out_path, 'w', encoding='utf-8', newline='\n') as f:
-                                f.write(text)
-                        except Exception:
-                            pass
+                        else:
+                            text = str(source)
+                        chunks.append(f'===== {logical_name} =====\n{text.rstrip()}\n')
+                    with open(out_path, 'w', encoding='utf-8', newline='\n') as f:
+                        f.write('\n'.join(chunks))
+                except (OSError, UnicodeError):
+                    pass
 
     bom = {
         'bomFormat': 'CycloneDX',

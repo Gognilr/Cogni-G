@@ -340,7 +340,11 @@ function analyzeProject(options = {}) {
         const relative = rel(root, file);
         return relative !== 'src/main/preload.ts'
           && !relative.startsWith('src/main/ipc/')
-          && relative !== 'scripts/ipc-contract-check.js';
+          && relative !== 'scripts/ipc-contract-check.js'
+          // R2's classification ledger describes the analyzer output. Counting the
+          // ledger as a tooling consumer would make it self-justifying and could
+          // hide a genuinely unreferenced preload exposure after other evidence is removed.
+          && relative !== 'scripts/r2-preload-classifications.json';
       })
       .map(file => ({
         classification: group.classification,

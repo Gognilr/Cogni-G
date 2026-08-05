@@ -263,6 +263,220 @@ function _renderRecommendationEconImpact(impact) {
   '</div>';
 }
 
+// V6.3 R2：R1 决策流水线的现有中心入口。renderer 仅组装用户意图与候选载荷；
+// manifest、权限、版本、证据和 O1～O5 结论仍由主进程重算，表单校验不构成授权边界。
+var _decisionPipelineUi = {};
+var _DECISION_PIPELINE_STEPS = [
+  ['O1_CONSTRAINTS', 'O1 · 约束编译'],
+  ['O2_ADMISSION', 'O2 · 候选准入'],
+  ['O3_ROBUST', 'O3 · 稳健筛选'],
+  ['O4_STRESS', 'O4 · 压力测试'],
+  ['O5_SHIELD', 'O5 · 安全盾'],
+  ['C6_RECEIPT', 'C6 · 决策收据']
+];
+
+function _decisionPipelineApiError(result, fallback) {
+  if (result && result.errorCode) return String(result.errorCode) + (result.errorMsg ? '：' + String(result.errorMsg) : '');
+  if (result && result.errorMsg) return String(result.errorMsg);
+  if (result && result.message) return String(result.message);
+  return fallback;
+}
+
+function _decisionPipelineStep(state, code) {
+  var steps = state && Array.isArray(state.steps) ? state.steps : [];
+  return steps.filter(function(step) { return step && step.step === code; })[0] || null;
+}
+
+function _decisionPipelineReasons(state) {
+  var reasons = [];
+  function add(value) {
+    (Array.isArray(value) ? value : []).forEach(function(item) {
+      var text = String(item || '').trim();
+      if (text && reasons.indexOf(text) < 0) reasons.push(text);
+    });
+  }
+  var o2 = (_decisionPipelineStep(state, 'O2_ADMISSION') || {}).output || {};
+  (Array.isArray(o2.decisions) ? o2.decisions : []).forEach(function(item) { add(item && item.reason_codes); });
+  add(o2.no_feasible_reason_codes);
+  var o3 = (_decisionPipelineStep(state, 'O3_ROBUST') || {}).output || {};
+  (Array.isArray(o3.rejected) ? o3.rejected : []).forEach(function(item) { add(item && item.reason_codes); });
+  var o4 = (_decisionPipelineStep(state, 'O4_STRESS') || {}).output || {};
+  (Array.isArray(o4.candidate_results) ? o4.candidate_results : []).forEach(function(item) { add(item && item.abandonment_reasons); });
+  var o5 = (_decisionPipelineStep(state, 'O5_SHIELD') || {}).output || {};
+  add(o5.reason_codes);
+  if (state && state.failure_code) add([state.failure_code]);
+  return reasons;
+}
+
+function _decisionPipelineSummary(code, output) {
+  output = output || {};
+  if (code === 'O1_CONSTRAINTS') {
+    return t('约束状态：{status}', { status: output.status || t('已通过') });
+  }
+  if (code === 'O2_ADMISSION') {
+    var decisions = Array.isArray(output.decisions) ? output.decisions : [];
+    var accepted = decisions.filter(function(item) { return item && item.status !== 'REJECTED'; }).length;
+    return t('候选漏斗：{accepted}/{total} 进入下一步', { accepted: accepted, total: decisions.length });
+  }
+  if (code === 'O3_ROBUST') {
+    return t('稳健候选：{retained}/{total}', { retained: output.retained_count || 0, total: output.considered_count || 0 });
+  }
+  if (code === 'O4_STRESS') {
+    var stressMode = output.independent_ml_recalculation === false ? t('保守区间复用，非逐场景独立重算') : t('逐场景重算');
+    return t('压力结论：{kept}/{total} 未放弃；{mode}', {
+      kept: Math.max(0, Number(output.candidate_count || 0) - (Array.isArray(output.abandoned_candidate_ids) ? output.abandoned_candidate_ids.length : 0)),
+      total: output.candidate_count || 0,
+      mode: stressMode
+    });
+  }
+  if (code === 'O5_SHIELD') {
+    return t('安全盾：{status}；禁止直接控制：{blocked}', { status: output.status || t('未知'), blocked: output.direct_control_allowed === false ? t('是') : t('未确认') });
+  }
+  return t('收据标识：{id}', { id: output.receipt_id || t('尚未生成') });
+}
+
+function _renderDecisionPipelinePanel(taskId, taskObj, recs, mlPredRaw) {
+  var ui = _decisionPipelineUi[taskId] || {};
+  var state = ui.state || null;
+  var firstRec = Array.isArray(recs) && recs.length ? recs[0] : {};
+  var prediction = {};
+  try {
+    var parsed = mlPredRaw && mlPredRaw.prediction_json ? JSON.parse(mlPredRaw.prediction_json) : {};
+    prediction = Array.isArray(parsed.predictions) && parsed.predictions.length ? parsed.predictions[0] : {};
+  } catch (_e) { prediction = {}; }
+  var variableCode = firstRec.action_target_code || prediction.field_code || '';
+  var fromValue = firstRec.current_value != null ? firstRec.current_value : (prediction.current_value != null ? prediction.current_value : '');
+  var toValue = firstRec.suggested_range_min != null && firstRec.suggested_range_max != null
+    ? (Number(firstRec.suggested_range_min) + Number(firstRec.suggested_range_max)) / 2
+    : (prediction.predicted_value != null ? prediction.predicted_value : '');
+  var objectiveCode = prediction.field_code || firstRec.action_target_code || '';
+  var objectivePoint = prediction.predicted_value != null ? prediction.predicted_value : toValue;
+  var reasons = _decisionPipelineReasons(state);
+  var status = state ? String(state.status || 'UNKNOWN') : t('尚未启动');
+  var statusClass = state && state.status === 'COMPLETED' ? 'tag-success' : (state && (state.status === 'FAILED' || state.status === 'CANCELLED') ? 'tag-danger' : 'tag-draft');
+  var html = '<div class="data-panel" id="decisionPipelinePanel" style="margin-bottom:12px">' +
+    '<div class="data-panel-head" style="align-items:flex-start;gap:8px;flex-wrap:wrap">' +
+      '<div><div class="data-panel-title">' + icon('shield', { size: 14, cls: 'data-panel-title-icon' }) + t('决策流水线') + '</div>' +
+      '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:3px">' + escapeHtml(t('权限、版本、证据与安全结论由主进程重新核验；本页输入不构成授权。')) + '</div></div>' +
+      '<span class="gw-tag ' + statusClass + '" style="margin-left:auto"><span class="dot"></span>' + escapeHtml(status) + '</span>' +
+      (state && state.run_id ? '<button class="btn btn-outline btn-sm" ' + gwAction('dec.pipelineRefresh', taskId) + '>' + t('刷新状态') + '</button>' : '') +
+      (state && state.status === 'RUNNING' ? '<button class="btn btn-danger btn-sm" ' + gwAction('dec.pipelineCancel', taskId) + '>' + t('取消流水线') + '</button>' : '') +
+      (state && (state.status === 'FAILED' || state.status === 'CANCELLED') ? '<button class="btn btn-outline btn-sm" ' + gwAction('dec.pipelineRetry', taskId) + '>' + t('重试流水线') + '</button>' : '') +
+    '</div><div class="data-panel-body">';
+  if (ui.error) {
+    html += '<div role="alert" style="padding:8px 10px;margin-bottom:10px;border:1px solid var(--danger);border-radius:6px;color:var(--danger);background:color-mix(in srgb,var(--danger) 7%,transparent)">' +
+      '<strong>' + t('流水线已安全阻断') + '</strong><div style="margin-top:3px;font-size:calc(11px * var(--font-scale));word-break:break-word">' + escapeHtml(ui.error) + '</div></div>';
+  }
+  html += '<div style="display:grid;grid-template-columns:repeat(3,minmax(150px,1fr));gap:8px;margin-bottom:10px">' +
+    '<label style="font-size:calc(11px * var(--font-scale))">' + t('运行清单 ID') + '<input id="decisionPipelineManifest" class="form-input" type="number" min="1" step="1" placeholder="' + escapeHtml(t('选择授权任务对应的清单')) + '" style="margin-top:4px;width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale))">' + t('模型注册 ID') + '<input id="decisionPipelineModel" class="form-input" type="number" min="1" step="1" placeholder="' + escapeHtml(t('权威模型注册记录')) + '" style="margin-top:4px;width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale))">' + t('策略偏好') + '<select id="decisionPipelineStrategy" class="form-input" style="margin-top:4px;width:100%"><option value="BALANCED">' + t('平衡') + '</option><option value="CONSERVATIVE">' + t('保守') + '</option><option value="AGGRESSIVE">' + t('积极') + '</option></select></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale))">' + t('可调字段') + '<input id="decisionPipelineVariable" class="form-input" value="' + escapeHtml(String(variableCode)) + '" style="margin-top:4px;width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale))">' + t('当前值') + '<input id="decisionPipelineFrom" class="form-input" type="number" step="any" value="' + escapeHtml(String(fromValue)) + '" style="margin-top:4px;width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale))">' + t('候选值') + '<input id="decisionPipelineTo" class="form-input" type="number" step="any" value="' + escapeHtml(String(toValue)) + '" style="margin-top:4px;width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale))">' + t('目标字段') + '<input id="decisionPipelineObjective" class="form-input" value="' + escapeHtml(String(objectiveCode)) + '" style="margin-top:4px;width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale))">' + t('目标预测值') + '<input id="decisionPipelinePoint" class="form-input" type="number" step="any" value="' + escapeHtml(String(objectivePoint)) + '" style="margin-top:4px;width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale))">' + t('优化方向') + '<select id="decisionPipelineSense" class="form-input" style="margin-top:4px;width:100%"><option value="maximize">' + t('最大化') + '</option><option value="minimize">' + t('最小化') + '</option></select></label>' +
+  '</div>' +
+  '<label style="display:block;font-size:calc(11px * var(--font-scale));margin-bottom:8px">' + t('决策目标') + '<input id="decisionPipelineGoal" class="form-input" value="' + escapeHtml(String((taskObj && (taskObj.target_summary || taskObj.task_name)) || t('在安全边界内优化当前任务'))) + '" maxlength="1000" style="margin-top:4px;width:100%"></label>' +
+  '<button class="btn btn-primary btn-sm" ' + (ui.busy ? 'disabled' : gwAction('dec.pipelineStart', taskId)) + '>' + (ui.busy ? t('流水线运行中…') : t('启动决策流水线')) + '</button>' +
+  '<div style="display:grid;grid-template-columns:repeat(3,minmax(180px,1fr));gap:8px;margin-top:12px">';
+  _DECISION_PIPELINE_STEPS.forEach(function(item) {
+    var step = _decisionPipelineStep(state, item[0]);
+    var stepStatus = step ? step.status : (state && state.status === 'FAILED' ? t('未执行') : t('等待'));
+    html += '<div style="border:1px solid var(--border);border-radius:6px;padding:8px;background:var(--bg-secondary)">' +
+      '<div style="display:flex;gap:6px;align-items:center"><strong>' + escapeHtml(t(item[1])) + '</strong><span class="gw-tag ' + (step ? 'tag-success' : 'tag-draft') + '" style="margin-left:auto">' + escapeHtml(stepStatus) + '</span></div>' +
+      '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:6px">' + escapeHtml(step ? _decisionPipelineSummary(item[0], step.output) : t('等待主进程权威结果')) + '</div>' +
+      (step && step.output_sha256 ? '<div class="mono-num" style="font-size:calc(9px * var(--font-scale));color:var(--text-muted);margin-top:4px" title="' + escapeHtml(step.output_sha256) + '">' + escapeHtml(step.output_sha256.slice(0, 16)) + '…</div>' : '') +
+    '</div>';
+  });
+  html += '</div>' +
+    '<div style="margin-top:10px;font-size:calc(11px * var(--font-scale))"><strong>' + t('拒绝原因') + '：</strong>' + (reasons.length ? escapeHtml(reasons.join('；')) : escapeHtml(t('暂无'))) + '</div>' +
+    '<div style="margin-top:5px;font-size:calc(11px * var(--font-scale))"><strong>' + t('收据标识') + '：</strong><span class="mono-num">' + escapeHtml(state && state.receipt_id ? state.receipt_id : t('尚未生成')) + '</span></div>' +
+  '</div></div>';
+  return html;
+}
+
+function _decisionPipelineInputValue(id) {
+  var el = document.getElementById(id);
+  return el ? String(el.value || '').trim() : '';
+}
+
+async function _decisionPipelineHash(value) {
+  var bytes = new TextEncoder().encode(value);
+  var digest = await window.crypto.subtle.digest('SHA-256', bytes);
+  return Array.prototype.map.call(new Uint8Array(digest), function(v) { return v.toString(16).padStart(2, '0'); }).join('');
+}
+
+async function _startDecisionPipeline(taskId) {
+  var ui = _decisionPipelineUi[taskId] || (_decisionPipelineUi[taskId] = {});
+  try {
+    var manifestId = parseInt(_decisionPipelineInputValue('decisionPipelineManifest'), 10);
+    var modelId = parseInt(_decisionPipelineInputValue('decisionPipelineModel'), 10);
+    var fromValue = parseFloat(_decisionPipelineInputValue('decisionPipelineFrom'));
+    var toValue = parseFloat(_decisionPipelineInputValue('decisionPipelineTo'));
+    var point = parseFloat(_decisionPipelineInputValue('decisionPipelinePoint'));
+    var variable = _decisionPipelineInputValue('decisionPipelineVariable');
+    var objective = _decisionPipelineInputValue('decisionPipelineObjective');
+    var goal = _decisionPipelineInputValue('decisionPipelineGoal');
+    var strategy = _decisionPipelineInputValue('decisionPipelineStrategy') || 'BALANCED';
+    var sense = _decisionPipelineInputValue('decisionPipelineSense') || 'maximize';
+    if (!Number.isSafeInteger(manifestId) || manifestId <= 0 || !Number.isSafeInteger(modelId) || modelId <= 0 || !variable || !objective || !goal || !isFinite(fromValue) || !isFinite(toValue) || !isFinite(point)) {
+      throw new Error(t('请填写有效的清单、模型、字段和有限数值'));
+    }
+    ui.busy = true; ui.error = null;
+    await viewDecisionDetail(taskId);
+    var now = Date.now();
+    var candidateId = 'ui-' + taskId + '-' + now;
+    var unit = fieldUnit(variable) || '';
+    var objectiveUnit = fieldUnit(objective) || '';
+    var featureHash = await _decisionPipelineHash(variable + ':' + objective);
+    var request = {
+      manifest_id: manifestId,
+      idempotency_key: 'decision-ui-' + taskId + '-' + now,
+      intent: { goal: goal, preferred_strategy: strategy },
+      candidates: [{
+        contract: 'decision_candidate_envelope.v1', candidate_id: candidateId, source: 'WHAT_IF', snapshot_id: 'renderer-untrusted',
+        process_code: 'RENDERER_UNTRUSTED', model_registry_id: modelId, feature_schema_sha256: featureHash,
+        constraint_set_sha256: featureHash, variables: [{ field_code: variable, from_value: fromValue, to_value: toValue, unit: unit }],
+        predicted_outcomes: Object.fromEntries([[objective, { point: point, unit: objectiveUnit }]]), ood: 'UNKNOWN',
+        cvar_status: 'UNAVAILABLE', objective_values: Object.fromEntries([[objective, point]])
+      }],
+      objective_senses: Object.fromEntries([[objective, sense]])
+    };
+    var result = await window.api.decisionPipeline.start(request);
+    if (!result || result.ok !== true) throw new Error(_decisionPipelineApiError(result, t('主进程拒绝启动流水线')));
+    ui.state = result.data; ui.error = null;
+  } catch (error) {
+    ui.error = error && error.message ? error.message : t('主进程拒绝启动流水线');
+    showToast(t('流水线已安全阻断') + '：' + ui.error, 'error');
+  } finally {
+    ui.busy = false;
+    await viewDecisionDetail(taskId);
+  }
+}
+
+async function _operateDecisionPipeline(taskId, operation) {
+  var ui = _decisionPipelineUi[taskId] || (_decisionPipelineUi[taskId] = {});
+  var runId = ui.state && ui.state.run_id;
+  if (!runId) { ui.error = t('缺少可操作的流水线标识'); await viewDecisionDetail(taskId); return; }
+  try {
+    ui.busy = true; ui.error = null;
+    var result;
+    if (operation === 'get') result = await window.api.decisionPipeline.get(runId);
+    else if (operation === 'cancel') result = await window.api.decisionPipeline.cancel(runId);
+    else result = await window.api.decisionPipeline.retry(runId, 'decision-ui-retry-' + taskId + '-' + Date.now());
+    if (!result || result.ok !== true) throw new Error(_decisionPipelineApiError(result, t('流水线操作失败')));
+    ui.state = result.data;
+  } catch (error) {
+    ui.error = error && error.message ? error.message : t('流水线操作失败');
+    showToast(t('流水线已安全阻断') + '：' + ui.error, 'error');
+  } finally {
+    ui.busy = false;
+    await viewDecisionDetail(taskId);
+  }
+}
+
 window.viewDecisionDetail = async function(taskId) {
   window._currentDecisionTaskId = taskId;
   // #12：点开即清未读（决策中心落点）。fire-and-forget，列表返回时按新状态重渲。
@@ -387,6 +601,9 @@ window.viewDecisionDetail = async function(taskId) {
         '<strong style="color:var(--text-primary)">' + escapeHtml(formatDate(taskObj.analysis_completed_at)) + '</strong>' +
       '</div>';
     }
+
+    // V6.3 R2：沿用现有决策详情，不创建平行中心；六步状态均来自 decisionPipeline IPC。
+    body += _renderDecisionPipelinePanel(taskId, taskObj, recs, mlPredRaw);
 
     // B2：推理血缘卡（Phase 8 GD-5）
     try {
@@ -2140,7 +2357,7 @@ var _decisionFlowAnim = true;
 async function _loadDecisionFlowAnim() {
   var rm = false;
   try { rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
-  try { var v = await window.api.setting.get('graph_flow_animation'); _decisionFlowAnim = (v !== '0') && !rm; }
+  try { var vResult = await window.api.settingsControl.getPreference('graph_flow_animation'); var v = vResult && vResult.ok ? vResult.data : vResult; _decisionFlowAnim = (v !== '0') && !rm; }
   catch (e) { _decisionFlowAnim = !rm; }
 }
 
@@ -2256,6 +2473,10 @@ gwRegisterActions({
   // 决策列表
   'dec.viewDetail': function (taskId) { viewDecisionDetail(taskId); },
   'dec.toggleManagementSummary': function () { _decisionManagementSummary = !_decisionManagementSummary; if (window._currentDecisionTaskId) viewDecisionDetail(window._currentDecisionTaskId); },
+  'dec.pipelineStart': function (taskId) { _startDecisionPipeline(taskId); },
+  'dec.pipelineRefresh': function (taskId) { _operateDecisionPipeline(taskId, 'get'); },
+  'dec.pipelineCancel': function (taskId) { _operateDecisionPipeline(taskId, 'cancel'); },
+  'dec.pipelineRetry': function (taskId) { _operateDecisionPipeline(taskId, 'retry'); },
   'dec.pagePrev': function () { _decisionPage--; renderDecisionCenter(); },
   'dec.pageNext': function () { _decisionPage++; renderDecisionCenter(); },
 

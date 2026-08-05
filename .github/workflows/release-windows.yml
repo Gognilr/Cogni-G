@@ -63,9 +63,13 @@ jobs:
           & "$env:COGNIG_PYTHON_EXE" -m venv ml\.venv
           & "ml\.venv\Scripts\python.exe" -m pip install --no-index --find-links "$env:COGNIG_ML_WHEELHOUSE" --require-hashes --only-binary=:all: --no-cache-dir -r ml\requirements.lock
 
-      - name: Repository verify
+      - name: Verify the full release candidate commit once
         shell: pwsh
-        run: npm run verify
+        run: node scripts/ci-evidence-runner.js --layer release-candidate --output .ci-evidence/release-candidate.json -- npm.cmd run verify:nightly
+
+      - name: Bind release to the successful commit evidence
+        shell: pwsh
+        run: node scripts/verify-ci-evidence.js --evidence .ci-evidence/release-candidate.json --layer release-candidate --commit "${{ github.sha }}"
 
       - name: Build manifest-sealed ML artifact
         shell: pwsh
@@ -84,9 +88,9 @@ jobs:
           "CSC_LINK=$env:WINDOWS_CSC_LINK" >> $env:GITHUB_ENV
           "CSC_KEY_PASSWORD=$env:WINDOWS_CSC_KEY_PASSWORD" >> $env:GITHUB_ENV
 
-      - name: Full release gate and package verified staging
+      - name: Run release-only gates and package verified staging
         shell: pwsh
-        run: npm run verify:release
+        run: node scripts/ci-evidence-runner.js --layer release --output .ci-evidence/release.json -- npm.cmd run verify:release
 
       - name: Build signed CdpGateway installer
         shell: pwsh
@@ -112,6 +116,18 @@ jobs:
               }
             }
           }
+
+      - name: Hash signed release artifacts
+        shell: pwsh
+        run: node scripts/ci-artifact-inventory.js --output .ci-evidence/release-artifacts.json -- release CdpGateway/dist-build .ci-evidence/release-candidate.json .ci-evidence/release-candidate.log .ci-evidence/release.json .ci-evidence/release.log
+
+      - name: Upload gate evidence and failure logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cognig-release-evidence-${{ github.sha }}
+          if-no-files-found: warn
+          path: .ci-evidence/**
 
       - name: Upload signed client, gateway and evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -1,0 +1,76 @@
+name: ci-nightly
+
+on:
+  schedule:
+    - cron: "17 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-stack:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      COGNIG_ML_WHEELHOUSE: ${{ runner.temp }}\cognig-wheelhouse
+      COGNIG_ONLINE_ML_GATE_EVIDENCE: .ci-evidence\online-ml-gate.json
+
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node 24.14.1
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.14.1
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            CdpGateway/package-lock.json
+
+      - name: Set up Python 3.11.9
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: 3.11.9
+          architecture: x64
+
+      - name: Install locked dependencies
+        shell: pwsh
+        run: |
+          npm ci
+          npm --prefix CdpGateway ci
+          $python = (python -c "import os,sys; print(os.path.abspath(sys.executable))").Trim()
+          npm run ml:wheelhouse:prepare -- --python "$python" --wheelhouse "$env:COGNIG_ML_WHEELHOUSE"
+          & "$python" -m venv ml\.venv
+          & "ml\.venv\Scripts\python.exe" -m pip install --no-index --find-links "$env:COGNIG_ML_WHEELHOUSE" --require-hashes --only-binary=:all: --no-cache-dir -r ml\requirements.lock
+
+      - name: Run complete nightly layer with evidence
+        shell: pwsh
+        run: node scripts/ci-evidence-runner.js --layer nightly --output .ci-evidence/nightly.json -- npm.cmd run verify:nightly
+
+      - name: Hash nightly evidence artifacts
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path .ci-evidence\nightly.json) {
+            $artifacts = @('.ci-evidence/nightly.json', '.ci-evidence/nightly.log')
+            if (Test-Path .ci-evidence\online-ml-gate.json) {
+              $artifacts += '.ci-evidence/online-ml-gate.json'
+            }
+            node scripts/ci-artifact-inventory.js --output .ci-evidence/nightly-artifacts.json -- @artifacts
+          }
+
+      - name: Upload nightly evidence and failure log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-nightly-evidence-${{ github.sha }}
+          if-no-files-found: error
+          path: .ci-evidence/**

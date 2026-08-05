@@ -86,7 +86,7 @@ assert.match(rootPackage.scripts.postinstall, /ensure-electron-binary\.js/);
 assert.match(rootPackage.scripts.postinstall, /rebuild-electron-native\.js/);
 assert.match(gatewayPackage.scripts.postinstall, /ensure-electron-binary\.js/);
 assert.match(rootPackage.scripts['verify:body'], /test:p0d-electron-runtime/);
-assert.match(rootPackage.scripts['verify:release'], /test:p0d-electron-runtime/);
+assert.match(rootPackage.scripts['verify:nightly'], /npm run verify/);
 
 for (const [relativePath, label] of [
   ['node_modules/electron', '主应用'],

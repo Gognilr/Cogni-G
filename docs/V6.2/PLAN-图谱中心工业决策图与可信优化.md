@@ -60,7 +60,7 @@ V6.2 的核心产品不是“更大的图”，而是下面这条可验证链：
 | 本地数值模型 | `src/services/ml-bridge-service.ts`，`ml/engines/training.py`、`reverse.py` | 复用 XGBoost/GPR、残差基线、反算、CVaR、GPBO/DE，不新造平行优化器 |
 | 模型证据与观察闭环 | `model_validation_runs`、`prediction_observations`、`model_qualifications`、`model_deployment_history` | 支撑 batch/time/OOD/shadow 验证、Champion/Challenger 和预测—实绩闭环 |
 | 生产证据门 | `src/services/production-evidence-gate-service.ts` 的七维联判与四态结果 | 作为候选和建议准入的一层；`QUALIFIED` 只表示声明范围证据通过，不代表自动执行 |
-| 决策运行清单与快照 | `decision_run_manifests`、`production_evidence_snapshots`、`graph_snapshots`、`decision_snapshots` | 扩展为编译 manifest 和决策收据，避免重复建表 |
+| 决策运行清单与快照 | `decision_run_manifests`、`production_evidence_snapshots`、`decision_snapshots`；`graph_snapshots` 仅作 legacy/dead compatibility | 扩展为编译 manifest 和决策收据；当前图谱版本必须来自 `GRAPH_REVISION`，不复活或复用退役快照表 |
 | 配置变更工作流 | `src/services/configuration-change-set-service.ts` | 扩展变更域和职责分离；不恢复 V6.0 已退役的独立 MOC 中心 |
 | 脱敏、路由和审计 | `src/services/desensitization-pipeline.ts`、`external-model-call-service.ts`、审计哈希链 | 所有云端上下文仍走分级、脱敏、预算和最终 body 审计 |
 
@@ -165,7 +165,8 @@ flowchart LR
 
 ### 3.2 事实与定义分离
 
-- `graph_snapshots`：冻结图谱定义版本；
+- `graph_snapshots`：legacy/dead compatibility 表，仅保留历史引用和孤儿检查；不再作为当前图谱版本事实源；
+- `GRAPH_REVISION`：由活图谱规范化内容登记的当前图谱版本事实，历史运行清单必须显式绑定其工件 uid/hash；
 - `production_evidence_snapshots`：冻结某任务/批次/证据窗的运行事实；
 - `decision_run_manifests`：冻结编译器、规则、单位、模型和算法版本；
 - `decision receipt`：冻结最终候选、拒绝原因、人工选择和报告哈希。
@@ -460,9 +461,9 @@ UI 不允许只用颜色暗示“因果强度”；必须显示类型、时滞�
 
 ### 5.6 图谱版本差异与外部 MOC
 
-V6.0 已退役独立 MOC/HAZOP 中心，V6.2 不恢复旧页面、旧 IPC 或旧表。方案为：
+V6.0 已退役独立 MOC/HAZOP 中心，V6.2 不恢复旧页面、旧 IPC 或旧表。`graph_snapshots` 同样只保留 legacy/dead compatibility，不再复用为当前版本表；方案为：
 
-- 复用 `graph_snapshots` 和 `configuration_change_sets`；
+- 以活图谱计算并登记 `GRAPH_REVISION`，复用 `configuration_change_sets` 承载草稿、影响预览与四眼审批；
 - 新增图谱/语义/机理/因果/约束变更域；
 - 内部完成草稿、diff、影响预览、规则/物理/模型重检和四眼复核；
 - 企业已有 MOC 时只保存外部单号、状态和证据附件哈希；
@@ -792,7 +793,7 @@ baseline 异常不能静默当 0。混合模型先作为 Challenger，与当前 
 | 需求 | 优先复用 | 允许的最小扩展 | 禁止 |
 |---|---|---|---|
 | 字段语义当前事实 | `field_dictionary` | 补不可变 semantic ID、规范量、标准版本、当前批准 revision；追加式 revision 表保存历史 | 新建第二张活跃字段字典 |
-| 图谱定义版本 | `graph_snapshots` | 补父 revision、状态、批准和 supersedes 元数据 | 恢复旧 `moc_requests` |
+| 图谱定义版本 | 活图谱规范化投影 + `GRAPH_REVISION` 工件/`artifact_versions`；`graph_snapshots` 仅作 legacy/dead compatibility | 补父 revision、状态、批准和 supersedes 元数据 | 恢复旧 `moc_requests`，或把 `graph_snapshots` 重新作为当前事实表 |
 | 生产运行快照 | `production_evidence_snapshots` | 补 snapshot/hash/compiler/status/revocation 结构；大对象仍可 JSON + 索引列 | 为四个消费者各建一套快照 |
 | 编译/决策清单 | `decision_run_manifests` | 补 compiler/profile/candidate/receipt 引用或独立附属明细表 | renderer 自报证据状态 |
 | 血缘 | `data_lineage_records/data_usage_links` | 补必要的来源类型和 snapshot usage | 无血缘复制任务值 |
@@ -1108,13 +1109,11 @@ V6.2 需要在现有 admin/operator 之上表达业务职责：
 
 ## 14. 交付边界
 
-本方案和 [list.md](list.md) 共同构成 V6.2 的规划基线。当前不代表：
+本方案和 [list.md](list.md) 共同构成 **V6.2 已激活实施后的历史方案与完成边界记录**。V6.2 已于 2026-08-01 通过 G0 并进入实施；本节不重新激活 V6.2，也不替代当前 V6.3 的唯一状态源。下列事实仍不得由本方案文字冒充：
 
-- V6.2 已激活；
-- 任何代码或迁移已实现；
-- V6.1 已完成；
-- 新模型已提升准确率；
-- 现场试点已通过；
+- 方案中的设计意图自动等同于任何代码或迁移已经实现；
+- 新模型已经提升准确率；
+- 现场试点、FAT/SAT 或发布审批已经通过；
 - 已生成 Git 提交或推送远端。
 
-项目负责人明确切线后，协调者必须先执行 `list.md` 的 G0，并以当时源码、迁移 head、测试基线和现场数据重新确认所有前置条件。
+V6.2 的实现结论以当时源码、专项测试和完成记录为准；动态版本、迁移 head、门禁计数和耗时以 [`../CURRENT_BASELINE.md`](../CURRENT_BASELINE.md) 为唯一当前事实源。后续新增工作必须转入 V6.3 的 [`../V6.3/list.md`](../V6.3/list.md)，不得再次把本历史方案当作待激活规划。

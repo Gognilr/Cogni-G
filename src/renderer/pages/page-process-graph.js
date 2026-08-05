@@ -56,7 +56,7 @@ function _pgCanApplyOverlayResponse(request, current) {
 var _pgRootCauseRequestGeneration = 0;
 function _pgInvalidateRootCauseRequest() { _pgRootCauseRequestGeneration += 1; return _pgRootCauseRequestGeneration; }
 async function _pgLoadFlowAnimFlag() {
-  try { var v = await window.api.setting.get('graph_flow_animation'); _pgFlowAnim = (v !== '0'); }
+  try { var vResult = await window.api.settingsControl.getPreference('graph_flow_animation'); var v = vResult && vResult.ok ? vResult.data : vResult; _pgFlowAnim = (v !== '0'); }
   catch (e) { _pgFlowAnim = true; }
 }
 // Q10：工具栏「流向动画」按钮态回显（开=主色填充，关=描边）。
@@ -132,7 +132,7 @@ function _pgStopFlowRaf() {
 // Q10：就地实时开关——翻转标志 + 持久化 + 启停动画（不重渲，保住未保存的编辑）。
 window.pgToggleFlowAnim = async function() {
   _pgFlowAnim = !_pgFlowAnim;
-  try { await window.api.setting.set('graph_flow_animation', _pgFlowAnim ? '1' : '0'); } catch (e) { /* 持久化失败不阻断视觉切换 */ }
+  try { await window.api.settingsControl.setPreference('graph_flow_animation', _pgFlowAnim ? '1' : '0'); } catch (e) { /* 持久化失败不阻断视觉切换 */ }
   _pgApplyFlowAnim();
   _pgUpdateFlowAnimBtn();
 };
@@ -630,7 +630,8 @@ async function _pgInitGraph() {
   // #5(a)：若已配置「默认工艺」，进入页面即过滤到它（避免「全部工艺」节点重叠一团）；
   //         未配置 → 保持 '' = 全部工艺（向后兼容）。持久配置，与「不记忆上次临时选择」不冲突。
   try {
-    var _defProc = await window.api.setting.get('graph_default_process_code');
+    var _defProcResult = await window.api.settingsControl.getPreference('graph_default_process_code');
+    var _defProc = _defProcResult && _defProcResult.ok ? _defProcResult.data : _defProcResult;
     _pgDefaultProcessCode = _defProc || '';
     if (_defProc) _pgCurrentProcessCode = _defProc;
   } catch (_e) { /* 读取失败保持全部工艺 */ }
@@ -4477,7 +4478,7 @@ async function pgOnProcessFilterChange(val) {
 // #5(a)：把当前选中工艺存为「默认工艺」（进入本页默认显示它）；选「全部工艺」时存空=清除默认。
 window.pgSetDefaultProcess = async function() {
   try {
-    await window.api.setting.set('graph_default_process_code', _pgCurrentProcessCode || '');
+    await window.api.settingsControl.setPreference('graph_default_process_code', _pgCurrentProcessCode || '');
     _pgDefaultProcessCode = _pgCurrentProcessCode || '';
     _pgUpdateSetDefaultBtnState();
     showToast(_pgCurrentProcessCode
@@ -5070,8 +5071,8 @@ var _PG_DEFAULT_CODE_RULE = {
 /** 获取当前生效的编号规则（settings 优先，否则用默认值） */
 async function _pgGetCodeRule() {
   try {
-    // setting:get 返回原始字符串（非 IpcResult），null/'' 表示未设置
-    var val = await window.api.setting.get('node_code_rule_json');
+    var valResult = await window.api.settingsControl.getNodeCodeRule();
+    var val = valResult && valResult.ok ? valResult.data : valResult;
     if (val && typeof val === 'string') {
       return Object.assign({}, _PG_DEFAULT_CODE_RULE, JSON.parse(val));
     }
@@ -5189,7 +5190,14 @@ window._pgSaveCodeRule = async function() {
   });
   var rule = { pattern: pattern, seq_start: seqStart, seq_step: seqStep, prefixes: prefixes };
   try {
-    await window.api.setting.set('node_code_rule_json', JSON.stringify(rule));
+    if (!currentUserInfo || currentUserInfo.role !== 'admin') { showToast(t('仅管理员可修改编号规则'), 'error'); return; }
+    var result = await window.withCapability(
+      'settings.control.admin', t('修改编号规则需要管理员二次验证'),
+      function(token) { return window.api.settingsControl.setNodeCodeRule(JSON.stringify(rule), token); }
+    );
+    if (result === null) return;
+    window.clearCapabilityTokenCache('settings.control.admin');
+    if (!result || result.ok === false) throw new Error(result && result.errorMsg || t('保存失败'));
     window._pgCurrentCodeRule = rule;
     showToast(t('编号规则已保存'), 'success');
   } catch (e) { showToast(t('保存失败：') + (e.message || ''), 'error'); }
@@ -5197,7 +5205,17 @@ window._pgSaveCodeRule = async function() {
 
 window._pgResetCodeRule = async function() {
   window._pgCurrentCodeRule = JSON.parse(JSON.stringify(_PG_DEFAULT_CODE_RULE));
-  try { await window.api.setting.set('node_code_rule_json', ''); } catch (e) { /* ignore */ }
+  if (currentUserInfo && currentUserInfo.role === 'admin') {
+    try {
+      var result = await window.withCapability(
+        'settings.control.admin', t('恢复编号规则需要管理员二次验证'),
+        function(token) { return window.api.settingsControl.setNodeCodeRule('', token); }
+      );
+      if (result === null) return;
+      window.clearCapabilityTokenCache('settings.control.admin');
+      if (!result || result.ok === false) throw new Error(result && result.errorMsg || t('恢复失败'));
+    } catch (e) { showToast(t('恢复失败：') + (e.message || ''), 'error'); return; }
+  } else { showToast(t('仅管理员可恢复编号规则'), 'error'); return; }
   // 重新渲染规则编辑器面板
   var panel = document.getElementById('pgAreaStagePanel2');
   if (panel) panel.innerHTML = _pgBuildCodeRuleEditorHtml();

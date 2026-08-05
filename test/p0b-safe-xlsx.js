@@ -10,6 +10,7 @@ const XLSX = require('xlsx');
 const AdmZip = require('adm-zip');
 
 const root = path.resolve(__dirname, '..');
+const requireWindowsReparseFixture = process.env.COGNIG_REQUIRE_WINDOWS_REPARSE_FIXTURE === '1';
 const {
   safeXlsxIngestionService,
   xlsxRowsToRecords,
@@ -86,8 +87,40 @@ function replaceZipEntryName(buffer, from, to) {
   return out;
 }
 
+class ReparseGateBlockedError extends Error {
+  constructor(reasons) {
+    super(`P0-B Windows reparse dynamic gate BLOCKED: ${reasons.join('; ')}`);
+    this.name = 'ReparseGateBlockedError';
+    this.reasons = reasons;
+  }
+}
+
+function isReparseCreationDenied(error) {
+  return ['EPERM', 'EACCES', 'UNKNOWN', 'EINVAL', 'ENOTSUP'].includes(error && error.code);
+}
+
+async function runReparseFixture(label, createFixture, verifyFixture, state) {
+  try {
+    createFixture();
+  } catch (error) {
+    if (!isReparseCreationDenied(error)) throw error;
+    const reason = `${label}: ${error.code || 'UNKNOWN'} ${error.message || ''}`.trim();
+    state.blocked.push(reason);
+    console.log(`P0-B REPARSE_FIXTURE status=BLOCKED decision=NO-GO fixture=${label} reason=${JSON.stringify(reason)}`);
+    return false;
+  }
+
+  // Creation and verification are deliberately separated. A permission error
+  // from the service under test must not be misclassified as runner incapability.
+  await verifyFixture();
+  state.executed.push(label);
+  console.log(`P0-B REPARSE_FIXTURE status=PASS fixture=${label}`);
+  return true;
+}
+
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-p0b-xlsx-'));
+  const reparseState = { executed: [], blocked: [] };
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     assert.strictEqual(pkg.dependencies.xlsx, 'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz');
@@ -147,27 +180,34 @@ function replaceZipEntryName(buffer, from, to) {
     await expectCode(() => safeXlsxIngestionService.parseFile(oversized), 'XLSX_FILE_TOO_LARGE');
 
     const symlink = path.join(dir, 'link.xlsx');
-    try {
-      fs.symlinkSync(normal, symlink, 'file');
-      await expectCode(() => safeXlsxIngestionService.parseFile(symlink), 'XLSX_SYMLINK_FORBIDDEN');
-    } catch (error) {
-      if (!['EPERM', 'EACCES', 'UNKNOWN'].includes(error.code)) throw error;
-      console.warn('P0-B symlink fixture skipped: OS 未授予创建符号链接权限');
-    }
+    await runReparseFixture(
+      'file-symlink',
+      () => fs.symlinkSync(normal, symlink, 'file'),
+      () => expectCode(() => safeXlsxIngestionService.parseFile(symlink), 'XLSX_SYMLINK_FORBIDDEN'),
+      reparseState,
+    );
 
     // A directory junction/reparse component must be rejected as well, rather
-    // than only checking the final filename. This is best-effort on hosts that
-    // deny link creation to the current test account.
+    // than only checking the final filename.
     const junction = path.join(dir, 'junction-root');
-    try {
-      fs.symlinkSync(dir, junction, 'junction');
-      await expectCode(
+    await runReparseFixture(
+      'directory-junction',
+      () => fs.symlinkSync(dir, junction, 'junction'),
+      () => expectCode(
         () => safeXlsxIngestionService.parseFile(path.join(junction, 'normal.xlsx')),
         'XLSX_SYMLINK_FORBIDDEN',
-      );
-    } catch (error) {
-      if (!['EPERM', 'EACCES', 'UNKNOWN', 'EINVAL'].includes(error.code)) throw error;
-      console.warn('P0-B junction fixture skipped: OS 未授予创建 junction 权限');
+      ),
+      reparseState,
+    );
+
+    if (requireWindowsReparseFixture) {
+      const reasons = [];
+      if (process.platform !== 'win32') reasons.push(`runner platform is ${process.platform}, Windows is required`);
+      if (!reparseState.executed.includes('directory-junction')) {
+        reasons.push('controlled Windows directory-junction fixture did not execute');
+      }
+      if (reasons.length > 0) throw new ReparseGateBlockedError([...reasons, ...reparseState.blocked]);
+      console.log(`P0-B WINDOWS_REPARSE_GATE status=GO executed=${reparseState.executed.join(',')}`);
     }
 
     // Deterministically replace the path immediately after open(). The service
@@ -283,5 +323,5 @@ function replaceZipEntryName(buffer, from, to) {
   }
 })().catch(error => {
   console.error(error);
-  process.exitCode = 1;
+  process.exitCode = error instanceof ReparseGateBlockedError ? 2 : 1;
 });

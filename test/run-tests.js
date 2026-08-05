@@ -45,6 +45,7 @@ const C = {
   cyan:'\x1b[36m',  gray:'\x1b[90m', blue:'\x1b[34m',
 };
 const PASS=`${C.green}✓${C.reset}`, FAIL=`${C.red}✗${C.reset}`, SKIP=`${C.yellow}⊘${C.reset}`;
+const REQUIRE_ONLINE_ML = process.env.COGNIG_REQUIRE_ONLINE_ML === '1';
 
 let total=0, passed=0, failed=0, skipped=0;
 const failures=[];
@@ -70,7 +71,13 @@ process.once('exit', cleanupTestDirAfterElectronExit);
 function section(name){ console.log(`\n${C.bold}${C.blue}── ${name} ${'─'.repeat(Math.max(0,52-name.length))}${C.reset}`); }
 function ok(msg) { total++; passed++;  console.log(`  ${PASS} ${C.gray}${msg}${C.reset}`); }
 function ko(msg,e){ total++; failed++;  const d=e instanceof Error?e.message:String(e); console.log(`  ${FAIL} ${C.red}${msg}${C.reset}`); if(d&&d!=='false') console.log(`     ${C.yellow}↳ ${d.slice(0,180)}${C.reset}`); failures.push({msg,detail:d}); }
-function skip(msg){ total++; skipped++; console.log(`  ${SKIP} ${C.yellow}${msg}${C.reset}`); }
+function skip(msg){
+  if (REQUIRE_ONLINE_ML && /^ml_server 离线/.test(msg)) {
+    ko(msg, new Error(`ML_REQUIRED_BUT_OFFLINE: ${msg}`));
+    return;
+  }
+  total++; skipped++; console.log(`  ${SKIP} ${C.yellow}${msg}${C.reset}`);
+}
 async function t(name,fn){ try{ await fn(); ok(name); }catch(e){ ko(name,e); } }
 function assert(c,m)    { if(!c) throw new Error(m||'Assertion failed'); }
 function assertEq(a,b,m){ if(a!==b) throw new Error(`${m||''}: ${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`); }
@@ -12262,6 +12269,7 @@ app.whenReady().then(async () => {
       const protocol = read('src/services/outbound/provider-protocol.ts');
       const external = read('src/services/external-model-call-service.ts');
       const system = read('src/main/ipc/system.ts');
+      const settingsControl = read('src/services/settings-control-service.ts');
       const runner = read('test/run-tests.js');
       assert(cfg.includes('normalizeProviderEndpoint(provider)') && cfg.includes('recommendedProviderTimeoutMs(provider)'), '正式调用须复用端点归一化并采用负载超时下限');
       for (const stage of ["'first_byte'", "'chunk_gap'", "'overall'"]) assert(transport.includes(`diag.timeoutStage = ${stage}`), `缺超时阶段 ${stage}`);
@@ -12270,7 +12278,7 @@ app.whenReady().then(async () => {
       assert(transport.includes("parsed.type === 'content_block_delta'") && transport.includes("delta?.type === 'text_delta'"), 'Anthropic SSE text_delta must be parsed');
       assert((external.match(/buildProviderRequestBody\(this\.config/g) || []).length === 4, 'main, correction, diagnosis and tool-round calls must share the provider body adapter');
       assert(!/headers\['Authorization'\]\s*=\s*`Bearer/.test(external), 'formal calls must not bypass provider-specific auth');
-      assert(system.includes("getSharedUiPreference('theme')") && system.includes("setSharedUiPreference('theme', value)"), '主题必须读写真实 userData 共享白名单');
+      assert(settingsControl.includes("getSharedUiPreference('theme')") && settingsControl.includes("setSharedUiPreference('theme', value)"), '主题必须读写真实 userData 共享白名单');
       assert(runner.includes("COGNIPLANT_TEST_ML_SERVICE_URL = 'http://127.0.0.1:17766'"), '回归必须默认隔离已安装应用的常驻 ML 服务');
     });
   }

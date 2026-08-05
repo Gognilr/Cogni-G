@@ -42,12 +42,12 @@ assert(evaluatePerformance({
 }, thresholds).length >= 3);
 
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-assert.strictEqual(pkg.scripts['test:quality-gates'], 'node test/coverage-performance-gates.js && npm run test:v62-closeout');
+assert.strictEqual(pkg.scripts['test:quality-gates'], 'node test/coverage-performance-gates.js && npm run test:v62-closeout && npm run test:v63-b1-sbom && npm run test:v63-s1-settings-control && npm run test:v63-s3-candidate-governance && npm run test:v63-c1-ci && npm run test:v63-h1-semantic-hash && npm run test:v57-t3-fault-injection && npm run test:v63-r1-pipeline && npm run test:v63-r2-decision-ui && npm run test:v63-r2-preload-classification && npm run test:v63-q1-online-ml-gate && npm run test:v63-q1-windows-reparse-gate');
 assert.strictEqual(pkg.scripts['coverage:gate'], 'node scripts/coverage-gate.js');
 assert.strictEqual(pkg.scripts['performance:gate'], 'node scripts/performance-gate.js');
 assert(pkg.scripts['verify:body'].includes('npm run test:remediation-auth-a11y'));
 assert(pkg.scripts['verify:body'].includes('npm run test:remediation-main-thread'));
-assert(pkg.scripts['verify:release'].includes('npm run coverage:gate'));
-assert(pkg.scripts['verify:release'].includes('npm run performance:gate'));
+assert(pkg.scripts['verify:nightly'].includes('npm run coverage:gate'));
+assert(pkg.scripts['verify:nightly'].includes('npm run performance:gate'));
 
 console.log('coverage/performance gate contracts: PASS');

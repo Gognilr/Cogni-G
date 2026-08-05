@@ -2034,8 +2034,10 @@ window.openTaskReport = async function(taskId) {
       snapshots: Array.isArray(_reportData[6]) ? _reportData[6] : [],
       auditLogs: Array.isArray(_reportData[7]) ? _reportData[7] : []
     };
-    var wmSetting = await window.api.setting.get('watermark_text');
-    var wmDateFmt  = await window.api.setting.get('watermark_date_format');
+    var wmSettingResult = await window.api.settingsControl.getPreference('watermark_text');
+    var wmDateFmtResult  = await window.api.settingsControl.getPreference('watermark_date_format');
+    var wmSetting = wmSettingResult && wmSettingResult.ok ? wmSettingResult.data : wmSettingResult;
+    var wmDateFmt = wmDateFmtResult && wmDateFmtResult.ok ? wmDateFmtResult.data : wmDateFmtResult;
     var operatorName = currentOperatorName || '—';
     // F9：按选定格式生成日期字符串
     var _d = new Date();

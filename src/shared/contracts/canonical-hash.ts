@@ -35,6 +35,30 @@ export type HashRef = string;
 export const HASH_ALGORITHM = 'sha256' as const;
 export const HASH_REF_PATTERN = /^sha256:[0-9a-f]{64}$/;
 
+/**
+ * Versioned semantic hashes are deliberately distinct from byte/file hashes and
+ * from the historical unversioned `sha256:<hex>` content reference.
+ *
+ * Wire form: `semantic-sha256:v<version>:<domain>:<hex>`.
+ * `domain` is restricted to an ASCII token so parsing is unambiguous across
+ * TypeScript, Python and persisted receipts.
+ */
+export const SEMANTIC_HASH_SCHEME = 'semantic-sha256' as const;
+export const SEMANTIC_HASH_VERSION = 1 as const;
+export const SEMANTIC_DOMAIN_PATTERN = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/;
+export const SEMANTIC_HASH_REF_PATTERN = /^semantic-sha256:v([1-9][0-9]*):([a-z][a-z0-9]*(?:[.-][a-z0-9]+)*):([0-9a-f]{64})$/;
+export type SemanticHashRef = string;
+
+export interface SemanticHashVerification {
+  ok: boolean;
+  matched: 'current' | 'legacy' | null;
+  current: SemanticHashRef;
+  /** Present only when legacy verification was explicitly enabled. */
+  legacy: HashRef | null;
+  /** A legacy match must be appended/backfilled as a new version, never overwritten in place. */
+  action: 'NONE' | 'BACKFILL_CURRENT' | 'REJECT';
+}
+
 export class CanonicalHashError extends Error {
   readonly code: string;
   readonly path: string;
@@ -55,6 +79,9 @@ export const CANONICAL_HASH_CODES = {
   NON_PLAIN_OBJECT: 'CANON_NON_PLAIN_OBJECT',
   DEPTH_EXCEEDED: 'CANON_DEPTH_EXCEEDED',
   INVALID_HASH_REF: 'CANON_INVALID_HASH_REF',
+  INVALID_SEMANTIC_DOMAIN: 'CANON_INVALID_SEMANTIC_DOMAIN',
+  INVALID_SEMANTIC_VERSION: 'CANON_INVALID_SEMANTIC_VERSION',
+  INVALID_SEMANTIC_HASH_REF: 'CANON_INVALID_SEMANTIC_HASH_REF',
   PYTHON_MIRROR_UNSAFE: 'CANON_PYTHON_MIRROR_UNSAFE',
 } as const;
 
@@ -216,6 +243,92 @@ export function assertHashRef(value: unknown, label: string): HashRef {
 export function verifyContentHash(value: unknown, expected: string): boolean {
   const actual = isHashRef(expected) ? contentHashRef(value) : contentSha256(value);
   return actual === String(expected).trim().toLowerCase();
+}
+
+function semanticDomain(value: unknown): string {
+  const domain = typeof value === 'string' ? value.trim() : '';
+  if (!SEMANTIC_DOMAIN_PATTERN.test(domain) || domain.length > 96) {
+    throw new CanonicalHashError(
+      CANONICAL_HASH_CODES.INVALID_SEMANTIC_DOMAIN, 'domain',
+      'semantic hash domain must be a lowercase ASCII token (max 96 characters)',
+    );
+  }
+  return domain;
+}
+
+function semanticVersion(value: unknown): number {
+  const version = typeof value === 'number' ? value : Number.NaN;
+  if (!Number.isSafeInteger(version) || version < 1 || version > 9999) {
+    throw new CanonicalHashError(
+      CANONICAL_HASH_CODES.INVALID_SEMANTIC_VERSION, 'version',
+      'semantic hash version must be an integer between 1 and 9999',
+    );
+  }
+  return version;
+}
+
+/**
+ * The only entrypoint for a new structured semantic identity/receipt.
+ *
+ * Hash preimage (UTF-8):
+ * `COGNI-G\0SEMANTIC\0<domain>\0v<version>\0<canonical-json>`.
+ * The NUL separators make concatenation boundaries unambiguous. Domain and
+ * version are outside the business payload so two protocols cannot collide
+ * even when their JSON happens to be identical.
+ *
+ * Unicode is intentionally preserved byte-for-byte (no NFC/NFKC folding).
+ * Callers that own a human-text normalization policy must apply it before this
+ * boundary and version that policy. Arrays remain ordered; Date is rejected;
+ * finite JSON numbers and -0 normalization follow `canonicalize` above.
+ */
+export function semanticHashRef(
+  domainInput: string,
+  value: unknown,
+  versionInput: number = SEMANTIC_HASH_VERSION,
+): SemanticHashRef {
+  const domain = semanticDomain(domainInput);
+  const version = semanticVersion(versionInput);
+  const preimage = `COGNI-G\u0000SEMANTIC\u0000${domain}\u0000v${version}\u0000${canonicalJson(value)}`;
+  return `${SEMANTIC_HASH_SCHEME}:v${version}:${domain}:${sha256Hex(preimage)}`;
+}
+
+export function parseSemanticHashRef(value: unknown): { version: number; domain: string; sha256: string } | null {
+  if (typeof value !== 'string') return null;
+  const match = SEMANTIC_HASH_REF_PATTERN.exec(value.trim());
+  if (!match) return null;
+  const version = Number(match[1]);
+  if (!Number.isSafeInteger(version) || version < 1 || version > 9999) return null;
+  return { version, domain: match[2], sha256: match[3] };
+}
+
+/**
+ * Compatibility verifier for an append-only migration.
+ *
+ * Legacy acceptance is opt-in and only accepts the historical canonical
+ * content digest (raw 64 hex or `sha256:<hex>`). A legacy match returns
+ * `BACKFILL_CURRENT`: persist `current` alongside the old receipt or create a
+ * superseding row. It must never be used to overwrite the historical digest.
+ */
+export function verifySemanticHash(
+  domain: string,
+  value: unknown,
+  expectedInput: string,
+  options: { version?: number; allowLegacy?: boolean } = {},
+): SemanticHashVerification {
+  const version = options.version ?? SEMANTIC_HASH_VERSION;
+  const current = semanticHashRef(domain, value, version);
+  const expected = String(expectedInput || '').trim().toLowerCase();
+  if (expected === current) {
+    return { ok: true, matched: 'current', current, legacy: null, action: 'NONE' };
+  }
+  if (options.allowLegacy === true) {
+    const legacy = contentHashRef(value);
+    if (expected === legacy || expected === legacy.slice(7)) {
+      return { ok: true, matched: 'legacy', current, legacy, action: 'BACKFILL_CURRENT' };
+    }
+    return { ok: false, matched: null, current, legacy, action: 'REJECT' };
+  }
+  return { ok: false, matched: null, current, legacy: null, action: 'REJECT' };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

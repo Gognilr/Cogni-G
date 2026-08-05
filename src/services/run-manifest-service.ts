@@ -4,6 +4,7 @@ import os from 'os';
 import { safeStorage } from 'electron';
 import { getDatabase } from '../main/database';
 import { stableContentSha256 } from './workflow-service';
+import { canonicalJson } from '../shared/contracts/canonical-hash';
 
 export type ManifestEntityType = 'scaleup_run' | 'whatif_snapshot' | 'offline_import';
 
@@ -79,17 +80,8 @@ function positiveId(value: unknown, name: string): number {
   return id;
 }
 
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === 'object') {
-    const normalized: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) normalized[key] = canonicalize((value as Record<string, unknown>)[key]);
-    return normalized;
-  }
-  return value;
-}
-
-function stableJson(value: unknown): string { return JSON.stringify(canonicalize(value)); }
+/** Historical storage bytes now share the canonical implementation; their hash format remains unchanged. */
+function stableJson(value: unknown): string { return canonicalJson(value); }
 
 /**
  * R1 内容快照只在本机保存。优先使用 OS safeStorage；无桌面 keystore 的测试/降级环境
