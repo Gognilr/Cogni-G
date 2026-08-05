@@ -93,6 +93,11 @@ export class BackupTrustService {
   private getOrCreateAnchor(): StoredTrustAnchor {
     const existing = this.loadAnchor();
     if (existing) return existing;
+    // 只有“从未设置”才是首次安装。已经存在但无法解密、结构非法或密钥对不匹配
+    // 表示本机信任根损坏；此时生成新锚会让所有历史备份无提示地永久失信。
+    if (settingsRepository.get(TRUST_ANCHOR_SETTING_KEY) !== null) {
+      throw new Error('备份发布者信任锚已存在但损坏；已拒绝静默生成新信任根');
+    }
     return this.createAnchor();
   }
 

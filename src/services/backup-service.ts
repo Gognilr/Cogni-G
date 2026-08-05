@@ -38,7 +38,9 @@ const BACKUP_FILE_EXTENSION = '.cdbenc';
 const BACKUP_MAGIC = Buffer.from('CDBKP01');
 const BACKUP_VERSION = 2;
 const MAX_HEADER_LENGTH = 1024 * 1024;
-const MAX_DB_SIZE = 4 * 1024 * 1024 * 1024;
+// Node fs.readFile/Buffer 的单文件可靠上限低于旧的 4 GiB 声明；体积门必须在分配前成立。
+const MAX_NODE_READFILE_SIZE = (2 * 1024 * 1024 * 1024) - 1;
+const MAX_ASSET_PAYLOAD_SIZE = MAX_NODE_READFILE_SIZE - MAX_HEADER_LENGTH - 4;
 const MAX_ML_FILES = 5000;
 const ML_TRUST_MANIFEST_NAME = 'cognig-ml-trust-manifest.v1.json';
 const ML_TRUST_MANIFEST_SCHEMA = 'cognig.ml.artifact-trust.v1';
@@ -58,6 +60,34 @@ function sha256(value: Buffer | string): string {
 function appMajor(version: string): number {
   const n = Number(String(version || '').split('.')[0]);
   return Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+interface ParsedSemver { major: number; minor: number; patch: number; prerelease: string[] }
+
+function parseSemver(value: string): ParsedSemver | null {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(value);
+  if (!match) return null;
+  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), prerelease: match[4] ? match[4].split('.') : [] };
+}
+
+function compareSemver(left: ParsedSemver, right: ParsedSemver): number {
+  for (const key of ['major', 'minor', 'patch'] as const) {
+    if (left[key] !== right[key]) return left[key] < right[key] ? -1 : 1;
+  }
+  if (left.prerelease.length === 0 || right.prerelease.length === 0) {
+    return left.prerelease.length === right.prerelease.length ? 0 : (left.prerelease.length === 0 ? 1 : -1);
+  }
+  const count = Math.max(left.prerelease.length, right.prerelease.length);
+  for (let i = 0; i < count; i += 1) {
+    const a = left.prerelease[i]; const b = right.prerelease[i];
+    if (a === undefined || b === undefined) return a === undefined ? -1 : 1;
+    if (a === b) continue;
+    const aNumeric = /^\d+$/.test(a); const bNumeric = /^\d+$/.test(b);
+    if (aNumeric && bNumeric) return Number(a) < Number(b) ? -1 : 1;
+    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+    return a < b ? -1 : 1;
+  }
+  return 0;
 }
 
 function normalizeRelativePath(value: string): string {
@@ -209,6 +239,33 @@ type RestoreResult = {
   state: RestorePhase;
   assets: Record<RestoreAssetKey, RestoreAssetStatus>;
 };
+
+type RestoreJournalPhase = 'VALIDATED' | 'SWAPPING' | 'POST_SWAP_VALIDATED' | 'COMMITTED' | 'ROLLING_BACK' | 'ROLLED_BACK' | 'ROLLBACK_FAILED';
+type RestoreJournalAssetState = 'PREPARED' | 'ORIGINAL_MOVE_INTENT' | 'ORIGINAL_MOVED' | 'STAGE_MOVE_INTENT' | 'SWAPPED' | 'ROLLED_BACK';
+
+interface RestoreJournalAsset {
+  destination: string;
+  stage: string;
+  rollback: string;
+  recursive: boolean;
+  hadOriginal: boolean;
+  state: RestoreJournalAssetState;
+  error?: string;
+}
+
+interface RestoreJournal {
+  schema: 'cognig.bundle-restore-journal.v1';
+  version: 1;
+  restoreId: string;
+  backupId: string;
+  manifestHash: string;
+  phase: RestoreJournalPhase;
+  sequence: number;
+  createdAt: string;
+  updatedAt: string;
+  assets: Record<RestoreAssetKey, RestoreJournalAsset>;
+  lastError?: string;
+}
 
 interface SignedManifestContext {
   manifest: BackupManifest;
@@ -373,7 +430,7 @@ export class BackupService {
     role: BackupAssetRole,
     trust: BackupTrustMetadata,
   ): void {
-    if (!Number.isSafeInteger(payload.size) || payload.size <= 0 || payload.size > MAX_DB_SIZE) {
+    if (!Number.isSafeInteger(payload.size) || payload.size <= 0 || payload.size > MAX_ASSET_PAYLOAD_SIZE) {
       throw new Error(`${role} 原始内容大小超出合理范围`);
     }
     if (payload.buffer.length !== payload.size || sha256(payload.buffer) !== payload.checksum) {
@@ -437,12 +494,15 @@ export class BackupService {
   }
 
   private async writeEncryptedBackup(targetFilePath: string, password: string, actorName: string): Promise<void> {
+    const archiveBackupPath = targetFilePath.replace(/\.cdbenc$/, '.archive.cdbenc');
+    const mlBackupPath = targetFilePath.replace(/\.cdbenc$/, '') + '.mlbak';
+    const outputs = [targetFilePath, archiveBackupPath, mlBackupPath];
+    if (outputs.some((file) => fs.existsSync(file))) throw new Error('目标备份三件套已有文件；已拒绝覆盖');
     const main = await this.snapshotDatabase();
     const archive = await this.snapshotArchiveDatabase();
     const mlFiles = this.readMlSnapshot();
     const backupId = crypto.randomUUID();
     const createdAt = new Date().toISOString();
-    const mlBackupPath = targetFilePath.replace(/\.cdbenc$/, '') + '.mlbak';
     const mlPayload = this.buildMlPayload(backupId, mlFiles);
     const manifestContext = this.createSignedManifest(
       backupId,
@@ -454,34 +514,40 @@ export class BackupService {
       path.basename(mlBackupPath),
     );
 
-    this.writeEncryptedPayload(targetFilePath, password, main, 'main', this.trustMetadata('main', manifestContext));
-    const archiveBackupPath = targetFilePath.replace(/\.cdbenc$/, '.archive.cdbenc');
-    this.writeEncryptedPayload(archiveBackupPath, password, archive, 'archive', this.trustMetadata('archive', manifestContext));
-    this.createMlAssetsBackup(targetFilePath, password, {
-      trust: this.trustMetadata('ml_assets', manifestContext),
-      payload: mlPayload,
-      checksum: sha256(mlPayload),
-    });
+    try {
+      this.writeEncryptedPayload(targetFilePath, password, main, 'main', this.trustMetadata('main', manifestContext));
+      this.writeEncryptedPayload(archiveBackupPath, password, archive, 'archive', this.trustMetadata('archive', manifestContext));
+      this.createMlAssetsBackup(targetFilePath, password, {
+        trust: this.trustMetadata('ml_assets', manifestContext),
+        payload: mlPayload,
+        checksum: sha256(mlPayload),
+      });
 
-    auditRepository.writeAuditLog({
-      action_code: AuditActionCode.DATABASE_BACKUP_CREATED,
-      action_target_type: 'system',
-      action_target_id: 0,
-      operator_name: actorName,
-      detail_json: JSON.stringify({
-        event: 'database_backup_created',
-        backup_file: path.basename(targetFilePath),
-        backup_id: backupId,
-        original_file: main.fileName,
-        original_size: main.size,
-        checksum: main.checksum,
-        algorithm: ALGORITHM,
-        pbkdf2_iterations: PBKDF2_ITERATIONS,
-        archive_backup_file: path.basename(archiveBackupPath),
-        manifest_hash: manifestContext.signed.manifestHash,
-        publisher_id: manifestContext.signed.publisherId,
-      }),
-    });
+      auditRepository.writeAuditLog({
+        action_code: AuditActionCode.DATABASE_BACKUP_CREATED,
+        action_target_type: 'system',
+        action_target_id: 0,
+        operator_name: actorName,
+        detail_json: JSON.stringify({
+          event: 'database_backup_created',
+          backup_file: path.basename(targetFilePath),
+          backup_id: backupId,
+          original_file: main.fileName,
+          original_size: main.size,
+          checksum: main.checksum,
+          algorithm: ALGORITHM,
+          pbkdf2_iterations: PBKDF2_ITERATIONS,
+          archive_backup_file: path.basename(archiveBackupPath),
+          manifest_hash: manifestContext.signed.manifestHash,
+          publisher_id: manifestContext.signed.publisherId,
+        }),
+      });
+    } catch (error) {
+      // 文件系统与 SQLite 无法组成同一事务；审计或任一写入失败时删除本次新建的
+      // 全部输出，绝不留下“看似完整但没有审计收据”的备份集。
+      for (const output of outputs) removePathAndSidecars(output, false);
+      throw error;
+    }
   }
 
   validatePasswordStrength(password: string): string | null {
@@ -497,14 +563,17 @@ export class BackupService {
     if (err) return { success: false, error: err };
     try {
       const stored = encryptLocalSecret(password, 'backup-password');
-      settingsRepository.set(BACKUP_PASSWORD_SETTING_KEY, stored.value);
-      auditRepository.writeAuditLog({
-        action_code: 'BACKUP_PASSWORD_SET',
-        action_target_type: 'system',
-        action_target_id: 0,
-        operator_name: actorName,
-        detail_json: JSON.stringify({ event: 'backup_password_set', storage_mode: stored.mode }),
-      });
+      const db = getDatabase();
+      db.transaction(() => {
+        settingsRepository.set(BACKUP_PASSWORD_SETTING_KEY, stored.value);
+        auditRepository.writeAuditLog({
+          action_code: 'BACKUP_PASSWORD_SET',
+          action_target_type: 'system',
+          action_target_id: 0,
+          operator_name: actorName,
+          detail_json: JSON.stringify({ event: 'backup_password_set', storage_mode: stored.mode }),
+        }, db);
+      })();
       return { success: true };
     } catch (e) {
       return { success: false, error: '保存备份密码失败：' + (e as Error).message };
@@ -579,6 +648,140 @@ export class BackupService {
     };
   }
 
+  private restoreJournalPath(): string {
+    return path.join(path.dirname(getDatabasePath()), '.cognig-bundle-restore-journal.v1.json');
+  }
+
+  /**
+   * journal 位于待替换数据库之外。每次状态转换都先写临时文件、fsync，再以 rename
+   * 原子替换旧版本；崩溃最多留下 .next，旧 journal 仍是可恢复的保守状态。
+   */
+  private persistRestoreJournal(journal: RestoreJournal): void {
+    journal.sequence += 1;
+    journal.updatedAt = new Date().toISOString();
+    const target = this.restoreJournalPath();
+    const temporary = `${target}.next`;
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(temporary, 'w');
+      fs.writeFileSync(fd, canonicalJson(journal), 'utf8');
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = null;
+      fs.renameSync(temporary, target);
+    } finally {
+      if (fd !== null) try { fs.closeSync(fd); } catch { /* no-op */ }
+      try { fs.rmSync(temporary, { force: true }); } catch { /* no-op */ }
+    }
+  }
+
+  private readRestoreJournal(): RestoreJournal | null {
+    const target = this.restoreJournalPath();
+    if (!fs.existsSync(target)) return null;
+    let parsed: unknown;
+    try { parsed = JSON.parse(fs.readFileSync(target, 'utf8')); }
+    catch (e) { throw new Error(`恢复 journal 损坏，拒绝启动: ${(e as Error).message}`); }
+    const journal = parsed as Partial<RestoreJournal>;
+    const destinations: Record<RestoreAssetKey, string> = {
+      main: getDatabasePath(),
+      archive: getArchiveDatabasePath(),
+      ml_assets: getMlModelsDirPath(),
+    };
+    const validPhases: RestoreJournalPhase[] = ['VALIDATED', 'SWAPPING', 'POST_SWAP_VALIDATED', 'COMMITTED', 'ROLLING_BACK', 'ROLLED_BACK', 'ROLLBACK_FAILED'];
+    if (journal.schema !== 'cognig.bundle-restore-journal.v1' || journal.version !== 1
+      || typeof journal.restoreId !== 'string' || !/^[0-9]+-[0-9a-f]{8}$/.test(journal.restoreId)
+      || typeof journal.backupId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(journal.backupId)
+      || typeof journal.manifestHash !== 'string' || !/^[0-9a-f]{64}$/.test(journal.manifestHash)
+      || !journal.phase || !validPhases.includes(journal.phase)
+      || !journal.assets || canonicalJson(Object.keys(journal.assets).sort()) !== canonicalJson(['archive', 'main', 'ml_assets'])
+      || !Number.isSafeInteger(journal.sequence) || (journal.sequence as number) < 0) {
+      throw new Error('恢复 journal schema/字段非法，拒绝启动');
+    }
+    for (const key of Object.keys(destinations) as RestoreAssetKey[]) {
+      const asset = journal.assets[key];
+      const recursive = key === 'ml_assets';
+      const expectedStage = `${destinations[key]}.restore-stage-quarantine-${journal.restoreId}`;
+      const expectedRollback = `${destinations[key]}.restore-rollback-${journal.restoreId}`;
+      if (!asset || asset.destination !== destinations[key] || asset.stage !== expectedStage
+        || asset.rollback !== expectedRollback || asset.recursive !== recursive
+        || typeof asset.hadOriginal !== 'boolean'
+        || !['PREPARED', 'ORIGINAL_MOVE_INTENT', 'ORIGINAL_MOVED', 'STAGE_MOVE_INTENT', 'SWAPPED', 'ROLLED_BACK'].includes(asset.state)) {
+        throw new Error(`恢复 journal ${key} 路径或状态非法，拒绝启动`);
+      }
+    }
+    return journal as RestoreJournal;
+  }
+
+  private removeRestoreJournal(): void {
+    fs.rmSync(this.restoreJournalPath(), { force: true });
+    fs.rmSync(`${this.restoreJournalPath()}.next`, { force: true });
+  }
+
+  private cleanupCommittedRestore(journal: RestoreJournal): void {
+    for (const key of Object.keys(journal.assets) as RestoreAssetKey[]) {
+      const asset = journal.assets[key];
+      removePathAndSidecars(asset.stage, asset.recursive);
+      removePathAndSidecars(asset.rollback, asset.recursive);
+    }
+    this.removeRestoreJournal();
+  }
+
+  /** 非显式 COMMITTED 的 bundle 一律恢复到 journal 记录的三资产原状态。 */
+  private rollbackRestoreJournal(journal: RestoreJournal): void {
+    closeDatabase();
+    closeArchiveDatabase();
+    journal.phase = 'ROLLING_BACK';
+    this.persistRestoreJournal(journal);
+    let failure: Error | null = null;
+    for (const key of ['ml_assets', 'archive', 'main'] as RestoreAssetKey[]) {
+      const asset = journal.assets[key];
+      try {
+        if (asset.state === 'ROLLED_BACK') {
+          if (asset.hadOriginal !== fs.existsSync(asset.destination) || fs.existsSync(asset.rollback)) {
+            throw new Error('已记录回滚状态与文件系统不一致');
+          }
+          continue;
+        }
+        if (asset.hadOriginal) {
+          if (fs.existsSync(asset.rollback)) {
+            if (fs.existsSync(asset.destination)) removePathAndSidecars(asset.destination, asset.recursive);
+            movePathAndSidecars(asset.rollback, asset.destination, asset.recursive);
+          } else if (asset.state === 'PREPARED' || asset.state === 'ORIGINAL_MOVE_INTENT') {
+            if (!fs.existsSync(asset.destination)) throw new Error('原资产与 rollback 均缺失');
+          } else {
+            throw new Error('需要原资产但 rollback 证据缺失');
+          }
+          if (!fs.existsSync(asset.destination)) throw new Error('原资产恢复后仍不存在');
+        } else {
+          if (fs.existsSync(asset.rollback)) throw new Error('journal 声明无原资产但发现 rollback');
+          if (fs.existsSync(asset.destination)) removePathAndSidecars(asset.destination, asset.recursive);
+        }
+        asset.state = 'ROLLED_BACK';
+        delete asset.error;
+        this.persistRestoreJournal(journal);
+      } catch (e) {
+        asset.error = (e as Error).message;
+        failure = failure || new Error(`${key} 回滚失败: ${(e as Error).message}`);
+        // 不再处理后续资产，保留尚未移动的 rollback/stage 作为重试证据。
+        break;
+      }
+    }
+    if (failure) {
+      journal.phase = 'ROLLBACK_FAILED';
+      journal.lastError = failure.message;
+      this.persistRestoreJournal(journal);
+      throw failure;
+    }
+    for (const key of Object.keys(journal.assets) as RestoreAssetKey[]) {
+      removePathAndSidecars(journal.assets[key].stage, journal.assets[key].recursive);
+    }
+    journal.phase = 'ROLLED_BACK';
+    delete journal.lastError;
+    this.persistRestoreJournal(journal);
+    this.removeRestoreJournal();
+  }
+
   private manifestFromHeader(header: BackupHeader, expectedRole?: BackupAssetRole): BackupManifest {
     const trust = header.trust;
     if (!trust || trust.schema !== 'cognig.backup.header-trust.v2') throw new Error('备份缺少受支持的签名信任头');
@@ -591,6 +794,11 @@ export class BackupService {
     const manifest = parsed as BackupManifest;
     if (manifest.schema !== 'cognig.backup.manifest.v2' || manifest.manifestVersion !== 2 || manifest.formatVersion !== 2) {
       throw new Error('备份 manifest 版本不受支持');
+    }
+    if (typeof manifest.appVersion !== 'string' || typeof manifest.product?.version !== 'string'
+      || manifest.appVersion !== manifest.product.version || header.appVersion !== manifest.appVersion
+      || !parseSemver(manifest.appVersion)) {
+      throw new Error('备份应用版本字段不一致或不是合法 semver');
     }
     if (manifest.backupId !== trust.backupId || manifest.publisher?.publisherId !== trust.publisherId
       || manifest.publisher?.keyId !== trust.publisherKeyId || manifest.publisher?.fingerprint !== trust.publisherFingerprint) {
@@ -761,10 +969,19 @@ export class BackupService {
 
   private manifestCompatible(manifest: BackupManifest): void {
     const currentVersion = this.migrationVersion(getDatabase());
-    const currentMajor = appMajor(getAppVersion());
-    if (manifest.product?.id !== 'cognig' || manifest.product.major !== currentMajor) throw new Error('备份产品主版本不兼容');
+    const runningSemver = parseSemver(getAppVersion());
+    const backupSemver = parseSemver(manifest.appVersion);
+    if (!runningSemver || !backupSemver) throw new Error('当前应用或备份产品版本不是合法 semver');
+    if (manifest.product?.id !== 'cognig' || manifest.product.major !== backupSemver.major
+      || backupSemver.major !== runningSemver.major) throw new Error('备份产品主版本不兼容');
+    if (compareSemver(backupSemver, runningSemver) > 0) throw new Error(`备份来自更高产品版本 ${manifest.appVersion}，旧客户端拒绝降级恢复`);
     if (!Number.isInteger(manifest.migration.mainVersion) || !Number.isInteger(manifest.migration.archiveVersion)
+      || !Number.isInteger(manifest.migration.minSupported) || !Number.isInteger(manifest.migration.maxSupported)
       || manifest.migration.mainVersion < 0 || manifest.migration.archiveVersion < 0
+      || manifest.migration.minSupported < 0 || manifest.migration.maxSupported < 0
+      || manifest.migration.minSupported > manifest.migration.maxSupported
+      || manifest.migration.mainVersion < manifest.migration.minSupported
+      || manifest.migration.archiveVersion < manifest.migration.minSupported
       || manifest.migration.mainVersion > currentVersion || manifest.migration.archiveVersion > currentVersion
       || currentVersion < manifest.migration.minSupported
       || manifest.migration.maxSupported < manifest.migration.mainVersion
@@ -790,6 +1007,10 @@ export class BackupService {
       });
       if (result.canceled || result.filePaths.length === 0) return { success: false, error: '用户取消了恢复操作', state, assets };
 
+      if (fs.existsSync(this.restoreJournalPath())) {
+        return { success: false, error: '发现未完成的恢复 journal；请重启应用完成整组回滚后再恢复', state: 'FAILED', assets };
+      }
+
       const backupPath = result.filePaths[0];
       const dbPath = getDatabasePath();
       const archivePath = getArchiveDatabasePath();
@@ -805,23 +1026,9 @@ export class BackupService {
       };
       const destinations: Record<RestoreAssetKey, string> = { main: dbPath, archive: archivePath, ml_assets: mlDir };
       const stages: Record<RestoreAssetKey, string> = { main: mainStage, archive: archiveStage, ml_assets: mlStage };
+      let journal: RestoreJournal | null = null;
       const cleanupStage = () => {
         for (const [key, staged] of Object.entries(stages)) removePathAndSidecars(staged, key === 'ml_assets');
-      };
-      const rollbackAll = () => {
-        closeDatabase();
-        closeArchiveDatabase();
-        for (const key of Object.keys(destinations) as RestoreAssetKey[]) {
-          try {
-            if (assets[key].swapped && fs.existsSync(destinations[key])) removePathAndSidecars(destinations[key], key === 'ml_assets');
-            if (fs.existsSync(rollback[key])) movePathAndSidecars(rollback[key], destinations[key], key === 'ml_assets');
-            assets[key].rolledBack = true;
-            assets[key].phase = 'ROLLED_BACK';
-          } catch (e) {
-            assets[key].error = `回滚失败: ${(e as Error).message}`;
-          }
-        }
-        try { initDatabase(dbPath); getArchiveDatabase(); } catch (e) { log.error(`[backup] 回滚后重连失败: ${e}`); }
       };
 
       try {
@@ -858,13 +1065,42 @@ export class BackupService {
           detail_json: JSON.stringify({ event: 'database_backup_restore_preflight', backup_file: path.basename(backupPath), backup_id: manifest.backupId, manifest_hash: main.header.trust.manifestHash }),
         });
 
+        journal = {
+          schema: 'cognig.bundle-restore-journal.v1',
+          version: 1,
+          restoreId: token,
+          backupId: manifest.backupId,
+          manifestHash: main.header.trust.manifestHash,
+          phase: 'VALIDATED',
+          sequence: 0,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          assets: {
+            main: { destination: dbPath, stage: mainStage, rollback: rollback.main, recursive: false, hadOriginal: fs.existsSync(dbPath), state: 'PREPARED' },
+            archive: { destination: archivePath, stage: archiveStage, rollback: rollback.archive, recursive: false, hadOriginal: fs.existsSync(archivePath), state: 'PREPARED' },
+            ml_assets: { destination: mlDir, stage: mlStage, rollback: rollback.ml_assets, recursive: true, hadOriginal: fs.existsSync(mlDir), state: 'PREPARED' },
+          },
+        };
+        this.persistRestoreJournal(journal);
+
         state = 'SWAPPING';
+        journal.phase = 'SWAPPING';
+        this.persistRestoreJournal(journal);
+        closeDatabase();
+        closeArchiveDatabase();
         for (const key of Object.keys(destinations) as RestoreAssetKey[]) {
           assets[key].phase = 'SWAPPING';
-          closeDatabase();
-          closeArchiveDatabase();
-          if (fs.existsSync(destinations[key])) movePathAndSidecars(destinations[key], rollback[key], key === 'ml_assets');
+          const journalAsset = journal.assets[key];
+          journalAsset.state = 'ORIGINAL_MOVE_INTENT';
+          this.persistRestoreJournal(journal);
+          if (journalAsset.hadOriginal) movePathAndSidecars(destinations[key], rollback[key], key === 'ml_assets');
+          journalAsset.state = 'ORIGINAL_MOVED';
+          this.persistRestoreJournal(journal);
+          journalAsset.state = 'STAGE_MOVE_INTENT';
+          this.persistRestoreJournal(journal);
           movePathAndSidecars(stages[key], destinations[key], key === 'ml_assets');
+          journalAsset.state = 'SWAPPED';
+          this.persistRestoreJournal(journal);
           assets[key].swapped = true;
         }
 
@@ -872,6 +1108,10 @@ export class BackupService {
         const restoredIntegrity = getDatabase().pragma('integrity_check', { simple: true }) as string;
         const archiveIntegrity = getArchiveDatabase().pragma('integrity_check', { simple: true }) as string;
         if (restoredIntegrity !== 'ok' || archiveIntegrity !== 'ok') throw new Error(`恢复后完整性检查失败（主库=${restoredIntegrity}，归档库=${archiveIntegrity}）`);
+        // 对正式目的地再做一次 ML 清单/hash 检查；不能用 quarantine 的成功外推 swap 后仍可用。
+        this.validateMlDryRun(mlDir, manifest.mlFiles);
+        journal.phase = 'POST_SWAP_VALIDATED';
+        this.persistRestoreJournal(journal);
         auditRepository.writeAuditLog({
           action_code: AuditActionCode.DATABASE_BACKUP_RESTORED,
           action_target_type: 'system',
@@ -879,53 +1119,65 @@ export class BackupService {
           operator_name: actorName,
           detail_json: JSON.stringify({ event: 'database_backup_restored', backup_file: path.basename(backupPath), backup_id: manifest.backupId, original_file: main.header.originalFileName, original_size: main.header.originalFileSize, checksum: main.header.dbChecksum, backup_created_at: main.header.createdAt, manifest_hash: main.header.trust.manifestHash }),
         });
-        for (const key of Object.keys(rollback) as RestoreAssetKey[]) removePathAndSidecars(rollback[key], key === 'ml_assets');
+        // 审计已写入新主库、主库/归档/ML 均已从正式路径验证后，才显式提交。
+        // 一旦 COMMITTED 持久化，启动恢复只清理 rollback，不再反向恢复旧资产。
+        journal.phase = 'COMMITTED';
+        this.persistRestoreJournal(journal);
         state = 'COMMITTED';
         for (const key of Object.keys(assets) as RestoreAssetKey[]) assets[key].phase = 'COMMITTED';
+        try { this.cleanupCommittedRestore(journal); }
+        catch (e) { log.warn(`[backup] 已提交恢复的清理延后到下次启动: ${(e as Error).message}`); }
         return { success: true, state, assets };
       } catch (error) {
         const message = (error as Error).message;
-        state = (Object.keys(assets) as RestoreAssetKey[]).some((key) => assets[key].swapped) ? 'ROLLED_BACK' : 'FAILED';
+        state = 'FAILED';
         for (const key of Object.keys(assets) as RestoreAssetKey[]) {
           if (!assets[key].error) assets[key].error = message;
-          if (assets[key].swapped) assets[key].phase = 'ROLLED_BACK';
         }
-        if ((Object.keys(assets) as RestoreAssetKey[]).some((key) => assets[key].swapped)) rollbackAll();
-        cleanupStage();
-        return { success: false, error: `恢复失败，已回滚整套资产: ${message}`, state, assets };
+        if (journal) {
+          try {
+            journal.lastError = message;
+            this.persistRestoreJournal(journal);
+            this.rollbackRestoreJournal(journal);
+            state = 'ROLLED_BACK';
+            for (const key of Object.keys(assets) as RestoreAssetKey[]) {
+              assets[key].rolledBack = true;
+              assets[key].phase = 'ROLLED_BACK';
+            }
+            try { initDatabase(dbPath); getArchiveDatabase(); } catch (e) { log.error(`[backup] 回滚后重连失败: ${e}`); }
+          } catch (rollbackError) {
+            return { success: false, error: `恢复失败且整组回滚未完成，journal 已保留供重启重试: ${message}; ${(rollbackError as Error).message}`, state: 'FAILED', assets };
+          }
+        } else {
+          cleanupStage();
+        }
+        return { success: false, error: state === 'ROLLED_BACK' ? `恢复失败，已回滚整套资产: ${message}` : `恢复失败: ${message}`, state, assets };
       }
     } catch (err) {
       return { success: false, error: `恢复失败: ${(err as Error).message}`, state, assets };
     }
   }
 
-  /** 在启动前清理/恢复上一次崩溃留下的精确命名 quarantine/rollback。 */
+  /** 在数据库打开前按外置 bundle journal 恢复；失败必须阻断启动并保留重试证据。 */
   recoverInterruptedRestores(): void {
-    const recover = (destination: string, recursive: boolean) => {
-      const parent = path.dirname(destination);
-      const base = path.basename(destination);
-      if (!fs.existsSync(parent)) return;
-      for (const entry of fs.readdirSync(parent)) {
-        if (entry.startsWith(`${base}.restore-rollback-`)) {
-          const rollback = path.join(parent, entry);
-          if (!fs.existsSync(destination)) {
-            try { movePathAndSidecars(rollback, destination, recursive); } catch (e) { log.warn(`[backup] 无法恢复 rollback ${rollback}: ${(e as Error).message}`); }
-          } else {
-            removePathAndSidecars(rollback, recursive);
-          }
-        }
-        if (entry.startsWith(`${base}.restore-stage-quarantine-`)) {
-          removePathAndSidecars(path.join(parent, entry), recursive);
-        }
-      }
-    };
-    try {
-      recover(getDatabasePath(), false);
-      recover(getArchiveDatabasePath(), false);
-      recover(getMlModelsDirPath(), true);
-    } catch (e) {
-      log.warn(`[backup] 恢复遗留 quarantine 处理失败: ${(e as Error).message}`);
+    const journal = this.readRestoreJournal();
+    if (!journal) {
+      // 旧实现没有 bundle journal，无法区分 destination 是旧资产还是已 swap 的新资产。
+      // 绝不能继续沿用“destination 存在就删除 rollback”的静默提交行为。
+      const legacy = [getDatabasePath(), getArchiveDatabasePath(), getMlModelsDirPath()].flatMap((destination) => {
+        const parent = path.dirname(destination);
+        const base = path.basename(destination);
+        if (!fs.existsSync(parent)) return [];
+        return fs.readdirSync(parent).filter((entry) => entry.startsWith(`${base}.restore-rollback-`) || entry.startsWith(`${base}.restore-stage-quarantine-`));
+      });
+      if (legacy.length > 0) throw new Error(`发现无 bundle journal 的旧恢复残留，无法安全判定原状态，已阻断启动: ${legacy.join(', ')}`);
+      return;
     }
+    if (journal.phase === 'COMMITTED') {
+      this.cleanupCommittedRestore(journal);
+      return;
+    }
+    this.rollbackRestoreJournal(journal);
   }
 
   /** 在 sibling（.cdbenc 路径）旁边创建 .mlbak ML 资产加密备份。 */
@@ -947,6 +1199,11 @@ export class BackupService {
   verifyBackupIntegrity(filePath: string): BackupVerifyResult {
     try {
       if (!fs.existsSync(filePath)) return { valid: false, header: null, error: '备份文件不存在' };
+      const stat = fs.lstatSync(filePath);
+      if (stat.isSymbolicLink() || !stat.isFile()) return { valid: false, header: null, error: '备份路径不是受支持的普通文件（链接/reparse 已拒绝）' };
+      if (!Number.isSafeInteger(stat.size) || stat.size < 8 || stat.size > MAX_NODE_READFILE_SIZE) {
+        return { valid: false, header: null, error: `备份文件体积超出读取上限 ${MAX_NODE_READFILE_SIZE}` };
+      }
       const buffer = fs.readFileSync(filePath);
       if (buffer.length < 8) return { valid: false, header: null, error: '备份文件格式无效（文件过小）' };
       const headerLength = buffer.readUInt32BE(0);
@@ -955,7 +1212,7 @@ export class BackupService {
       const header = this.deserializeHeader(buffer.subarray(4, 4 + headerLength));
       if (!header.magic.equals(BACKUP_MAGIC)) return { valid: false, header: null, error: '备份文件格式无效（魔术字节不匹配）' };
       if (header.version !== BACKUP_VERSION) return { valid: false, header: null, error: `不支持的备份版本: ${header.version}` };
-      if (!Number.isInteger(header.originalFileSize) || header.originalFileSize <= 0 || header.originalFileSize > MAX_DB_SIZE) return { valid: false, header: null, error: '备份文件格式无效（原始文件大小超出合理范围）' };
+      if (!Number.isInteger(header.originalFileSize) || header.originalFileSize <= 0 || header.originalFileSize > MAX_ASSET_PAYLOAD_SIZE) return { valid: false, header: null, error: '备份文件格式无效（原始文件大小超出合理范围）' };
       const expectedSize = 4 + headerLength + header.originalFileSize;
       if (buffer.length !== expectedSize) return { valid: false, header: null, error: `文件大小不匹配: 预期${expectedSize}字节, 实际${buffer.length}字节` };
       const manifest = this.manifestFromHeader(header);

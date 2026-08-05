@@ -10,46 +10,80 @@ import os
 import re
 import tempfile
 import types
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 TRUST_MANIFEST_NAME = "cognig-ml-trust-manifest.v1.json"
 TRUST_MANIFEST_SCHEMA = "cognig.ml.artifact-trust.v1"
 
-_ALLOWED_MODULE_PREFIXES = (
-    "builtins",
-    "collections",
-    "copyreg",
-    "math",
-    "operator",
-    "numpy",
-    "scipy",
-    "sklearn",
-    "xgboost",
-    "lightgbm",
-    "joblib.numpy_pickle",
-)
-_BLOCKED_GLOBALS = {
-    "eval", "exec", "compile", "__import__", "open", "input", "globals", "locals",
-    "getattr", "setattr", "delattr", "system", "popen", "spawn", "call", "check_call",
-    "check_output", "run", "loads", "load_module",
+# 只允许仓库训练路径实际持久化的精确全局对象。禁止按 numpy/sklearn 等整个
+# 模块前缀放行：这些包内含大量与模型恢复无关的可调用对象，模块归属正确并不
+# 等于对象适合反序列化。新增模型族时必须在这里和 _ALLOWED_RESULT_TYPES 同时登记，
+# 并用真实 joblib 正向夹具证明兼容性。
+_ALLOWED_GLOBALS = frozenset({
+    # pickle/joblib/numpy 的纯重建原语
+    ("builtins", "bytearray"),
+    ("builtins", "bytes"),
+    ("builtins", "complex"),
+    ("builtins", "dict"),
+    ("builtins", "frozenset"),
+    ("builtins", "list"),
+    ("builtins", "object"),
+    ("builtins", "set"),
+    ("builtins", "slice"),
+    ("builtins", "tuple"),
+    ("collections", "OrderedDict"),
+    ("copyreg", "_reconstructor"),
+    ("joblib.numpy_pickle", "NumpyArrayWrapper"),
+    ("numpy", "dtype"),
+    ("numpy", "ndarray"),
+    ("numpy.core.multiarray", "_reconstruct"),
+    ("numpy.core.multiarray", "scalar"),
+    ("numpy._core.multiarray", "_reconstruct"),
+    ("numpy._core.multiarray", "scalar"),
+    ("numpy.random._pickle", "__bit_generator_ctor"),
+    ("numpy.random._pickle", "__randomstate_ctor"),
+    # 训练引擎明确支持的顶层模型及其内部持久化类型
+    ("sklearn.preprocessing._data", "StandardScaler"),
+    ("sklearn.ensemble._iforest", "IsolationForest"),
+    ("sklearn.ensemble._forest", "RandomForestRegressor"),
+    ("sklearn.cross_decomposition._pls", "PLSRegression"),
+    ("sklearn.gaussian_process._gpr", "GaussianProcessRegressor"),
+    ("sklearn.gaussian_process.kernels", "ConstantKernel"),
+    ("sklearn.gaussian_process.kernels", "Product"),
+    ("sklearn.gaussian_process.kernels", "RBF"),
+    ("sklearn.gaussian_process.kernels", "Sum"),
+    ("sklearn.gaussian_process.kernels", "WhiteKernel"),
+    ("sklearn.tree._classes", "DecisionTreeRegressor"),
+    ("sklearn.tree._classes", "ExtraTreeRegressor"),
+    ("sklearn.tree._tree", "Tree"),
+    # 现有兼容回归夹具；产品训练路径不据此开放 sklearn 其它模型族。
+    ("sklearn.linear_model._base", "LinearRegression"),
+    ("xgboost.core", "Booster"),
+    ("xgboost.sklearn", "XGBRegressor"),
+    ("lightgbm.basic", "Booster"),
+    ("lightgbm.sklearn", "LGBMRegressor"),
+})
+
+_ALLOWED_RESULT_TYPES = {
+    "scaler": frozenset({("sklearn.preprocessing._data", "StandardScaler")}),
+    "detector": frozenset({("sklearn.ensemble._iforest", "IsolationForest")}),
+    "model": frozenset({
+        ("sklearn.ensemble._forest", "RandomForestRegressor"),
+        ("sklearn.cross_decomposition._pls", "PLSRegression"),
+        ("sklearn.gaussian_process._gpr", "GaussianProcessRegressor"),
+        ("sklearn.linear_model._base", "LinearRegression"),
+        ("xgboost.core", "Booster"),
+        ("xgboost.sklearn", "XGBRegressor"),
+        ("lightgbm.basic", "Booster"),
+        ("lightgbm.sklearn", "LGBMRegressor"),
+    }),
 }
-_ALLOWED_BUILTIN_GLOBALS = {
-    "bool", "bytearray", "bytes", "complex", "dict", "enumerate", "filter",
-    "float", "frozenset", "int", "len", "list", "map", "max", "min",
-    "object", "range", "reversed", "set", "slice", "sorted", "str", "sum",
-    "tuple", "type", "zip",
-}
-# pickle protocol >= 4 的 STACK_GLOBAL 允许 name 是一条以点号分隔的属性链，
-# find_class 会用 pickle._getattribute 逐级 getattr 穿透，可以从白名单模块
-# （如 numpy）内部"借道"取出其间接 import 的 os/sys/builtins 等危险对象
-# （例如 module="numpy", name="_distributor_init.os.system"）。
-# 本白名单里没有任何合法工件需要嵌套/点号属性链，因此一律拒绝含点号的 name，
-# 从根上堵死这条穿透路径；不做"只挡中间层是 module"的部分放行。
-_DANGEROUS_MODULES = {
-    "os", "posix", "nt", "subprocess", "sys", "importlib", "builtins",
-    "io", "ctypes", "pickle", "pickletools", "shutil", "socket", "code",
-    "codecs", "marshal", "runpy", "platform", "webbrowser",
-}
+_ALLOWED_RESULT_TYPES["cluster"] = _ALLOWED_RESULT_TYPES["model"]
+
+MAX_MANIFEST_FILES = 5000
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+MAX_ARTIFACT_BYTES = 4 * 1024 * 1024 * 1024
+MAX_TOTAL_ARTIFACT_BYTES = 4 * 1024 * 1024 * 1024
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -62,8 +96,13 @@ def _sha256(path: Path) -> str:
 
 
 def _is_allowed_artifact_path(relative_path: str) -> bool:
-    normalized = relative_path.replace("\\", "/").strip("/")
-    if not normalized or normalized.startswith("../") or "/../" in normalized:
+    if not isinstance(relative_path, str) or not relative_path or "\\" in relative_path:
+        return False
+    pure = PurePosixPath(relative_path)
+    if pure.is_absolute() or any(part in {"", ".", ".."} for part in pure.parts):
+        return False
+    normalized = pure.as_posix()
+    if normalized != relative_path or ":" in pure.parts[0]:
         return False
     suffix = Path(normalized).suffix.lower()
     if suffix == ".json":
@@ -85,17 +124,22 @@ def _load_manifest(model_dir: str):
     manifest_path = root / TRUST_MANIFEST_NAME
     if not manifest_path.is_file():
         raise RuntimeError(f"ML 信任清单缺失: {manifest_path}")
+    if manifest_path.is_symlink() or manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+        raise RuntimeError("ML 信任清单不是普通文件或体积超过上限")
     try:
         with manifest_path.open("r", encoding="utf-8") as handle:
             manifest = json.load(handle)
     except Exception as exc:
         raise RuntimeError(f"ML 信任清单无法解析: {exc}") from exc
-    if not isinstance(manifest, dict) or manifest.get("schema") != TRUST_MANIFEST_SCHEMA:
+    if not isinstance(manifest, dict) or manifest.get("schema") != TRUST_MANIFEST_SCHEMA or manifest.get("version") != 1:
         raise RuntimeError("ML 信任清单 schema 不受支持")
     entries = manifest.get("files")
-    if not isinstance(entries, list) or len(entries) > 5000:
+    if not isinstance(entries, list) or len(entries) > MAX_MANIFEST_FILES:
         raise RuntimeError("ML 信任清单 files 非法")
     by_path = {}
+    pending = []
+    seen_paths = set()
+    total_size = 0
     for item in entries:
         if not isinstance(item, dict):
             raise RuntimeError("ML 信任清单条目非法")
@@ -104,11 +148,20 @@ def _load_manifest(model_dir: str):
         digest = item.get("sha256")
         if not isinstance(rel, str) or not _is_allowed_artifact_path(rel):
             raise RuntimeError(f"ML 工件路径/类型不在白名单内: {rel}")
-        if rel in by_path or not isinstance(size, int) or size < 0 or not re.fullmatch(r"[0-9a-f]{64}", str(digest)):
+        if rel in seen_paths or not isinstance(size, int) or isinstance(size, bool) or size < 0 \
+                or size > MAX_ARTIFACT_BYTES or not re.fullmatch(r"[0-9a-f]{64}", str(digest)):
             raise RuntimeError(f"ML 信任清单条目重复或字段非法: {rel}")
-        normalized = rel.replace("\\", "/")
-        target = (root / Path(normalized)).resolve()
-        if root not in target.parents or not target.is_file():
+        seen_paths.add(rel)
+        total_size += size
+        if total_size > MAX_TOTAL_ARTIFACT_BYTES:
+            raise RuntimeError("ML 信任清单工件总体积超过上限")
+        pending.append((rel, size, digest))
+
+    for rel, size, digest in pending:
+        normalized = PurePosixPath(rel).as_posix()
+        candidate = root.joinpath(*PurePosixPath(normalized).parts)
+        target = candidate.resolve()
+        if target != candidate or root not in target.parents or target.is_symlink() or not target.is_file():
             raise RuntimeError(f"ML 工件不在信任目录内或文件缺失: {rel}")
         if target.stat().st_size != size or _sha256(target) != digest:
             raise RuntimeError(f"ML 工件哈希不匹配: {rel}")
@@ -126,27 +179,17 @@ def _is_allowed_global(module: str, name: str) -> bool:
         return False
     if not module or not name:
         return False
-    # 逐段核验：即便后面统一拒绝多段 name，这里仍对每一段做黑名单比对，
-    # 防止 _BLOCKED_GLOBALS 只做整串比较而漏掉某一段本身就是危险名字。
     segments = name.split(".")
     for seg in segments:
         if not _IDENTIFIER_RE.fullmatch(seg):
             return False
-        if seg in _BLOCKED_GLOBALS or seg.lower() in _BLOCKED_GLOBALS:
-            return False
     if len(segments) > 1:
-        # 本白名单没有任何合法工件依赖点号属性链（嵌套类/子属性）；
-        # protocol>=4 的 STACK_GLOBAL 点号穿透正是本函数要堵死的攻击面。
-        return False
-    if module in _DANGEROUS_MODULES:
         return False
     module_segments = module.split(".")
     for seg in module_segments:
         if not _IDENTIFIER_RE.fullmatch(seg):
             return False
-    if module == "builtins":
-        return name in _ALLOWED_BUILTIN_GLOBALS
-    return any(module == prefix or module.startswith(prefix + ".") for prefix in _ALLOWED_MODULE_PREFIXES)
+    return (module, name) in _ALLOWED_GLOBALS
 
 
 def _verify_resolved_global(module: str, name: str, obj) -> None:
@@ -162,12 +205,20 @@ def _verify_resolved_global(module: str, name: str, obj) -> None:
             home_module = getattr(type(self_obj), "__module__", None)
     if isinstance(obj, types.ModuleType):
         raise RuntimeError(f"pickle 全局对象解析为模块本身，拒绝: {module}.{name}")
-    if home_module is not None:
-        top = home_module.split(".", 1)[0]
-        if top in _DANGEROUS_MODULES:
-            raise RuntimeError(f"pickle 全局对象归属危险模块，拒绝: {module}.{name} -> {home_module}")
-        if not any(home_module == prefix or home_module.startswith(prefix + ".") for prefix in _ALLOWED_MODULE_PREFIXES) and home_module != "builtins":
-            raise RuntimeError(f"pickle 全局对象归属不在白名单内，拒绝: {module}.{name} -> {home_module}")
+    if home_module is not None and home_module != module:
+        # numpy 2 将 numpy.core 的对象归属规范化为 numpy._core；两者已分别精确登记。
+        aliases = {"numpy.core.multiarray", "numpy._core.multiarray"}
+        if {home_module, module} != aliases:
+            raise RuntimeError(f"pickle 全局对象归属与登记不一致，拒绝: {module}.{name} -> {home_module}")
+
+
+def _verify_result_type(value, artifact_kind: str, relative: str) -> None:
+    allowed = _ALLOWED_RESULT_TYPES.get(artifact_kind)
+    if allowed is None:
+        raise RuntimeError(f"未知 ML 工件用途: {artifact_kind}")
+    actual = (type(value).__module__, type(value).__name__)
+    if actual not in allowed:
+        raise RuntimeError(f"ML 工件顶层类型未登记: {relative}: {actual[0]}.{actual[1]}")
 
 
 def safe_joblib_load(path: str, model_dir: str = None, artifact_kind: str = "model"):
@@ -196,14 +247,22 @@ def safe_joblib_load(path: str, model_dir: str = None, artifact_kind: str = "mod
 
     try:
         with file_path.open("rb") as handle:
+            # 对即将反序列化的同一个打开句柄再次核验，避免清单预检与打开文件之间
+            # 的替换窗口；哈希完成后 rewind，再由 NumpyUnpickler 消费同一对象。
+            stat = os.fstat(handle.fileno())
+            if stat.st_size != entry["size"]:
+                raise RuntimeError("打开后的 ML 工件体积与清单不一致")
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+            if digest.hexdigest() != entry["sha256"]:
+                raise RuntimeError("打开后的 ML 工件哈希与清单不一致")
+            handle.seek(0)
             value = SafeNumpyUnpickler(str(file_path), handle, mmap_mode=None).load()
     except Exception as exc:
         raise RuntimeError(f"受限 ML 工件加载失败: {relative}: {exc}") from exc
 
-    if artifact_kind == "scaler" and not callable(getattr(value, "transform", None)):
-        raise RuntimeError(f"缩放器类型不符合预期: {relative}")
-    if artifact_kind in {"model", "detector", "cluster"} and not callable(getattr(value, "predict", None)):
-        raise RuntimeError(f"模型类型不符合预期: {relative}")
+    _verify_result_type(value, artifact_kind, relative)
     return value
 
 
@@ -212,6 +271,7 @@ def write_trust_manifest(model_dir: str, metadata: dict = None):
     root = Path(model_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
     files = []
+    total_size = 0
     for current, dirs, names in os.walk(root, followlinks=False):
         dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(current, d)))
         for name in sorted(names):
@@ -223,7 +283,13 @@ def write_trust_manifest(model_dir: str, metadata: dict = None):
             relative = target.relative_to(root).as_posix()
             if not _is_allowed_artifact_path(relative):
                 raise RuntimeError(f"ML 工件扩展名/路径不在白名单内: {relative}")
-            files.append({"rel_path": relative, "size": target.stat().st_size, "sha256": _sha256(target)})
+            size = target.stat().st_size
+            if size > MAX_ARTIFACT_BYTES:
+                raise RuntimeError(f"ML 工件体积超过上限: {relative}")
+            files.append({"rel_path": relative, "size": size, "sha256": _sha256(target)})
+            total_size += size
+            if len(files) > MAX_MANIFEST_FILES or total_size > MAX_TOTAL_ARTIFACT_BYTES:
+                raise RuntimeError("ML 工件数量或总体积超过上限")
     manifest = {
         "schema": TRUST_MANIFEST_SCHEMA,
         "version": 1,
