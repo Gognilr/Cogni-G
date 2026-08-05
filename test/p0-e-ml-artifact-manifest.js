@@ -52,7 +52,7 @@ function makeRepository(name) {
   }, null, 2)}\n`);
   fs.writeFileSync(path.join(root, 'ml', 'ml_server.spec'), "a = Analysis(['server.py'])\n");
   fs.writeFileSync(path.join(root, 'ml', 'server.py'), 'print("server")\n');
-  for (const script of ['ml-capabilities.js', 'probe-ml-artifact.py', 'ml-release-build.js']) {
+  for (const script of ['ml-capabilities.js', 'probe-ml-artifact.py', 'generate-ml-trust-manifests.js', 'ml-release-build.js']) {
     fs.writeFileSync(path.join(root, 'scripts', script), `# fixture ${script}\n`);
   }
   fs.writeFileSync(path.join(root, 'package.json'), '{"name":"fixture","version":"1.0.0"}\n');
@@ -112,7 +112,7 @@ try {
   assert.strictEqual(manifest.git_tree, git(repo, ['rev-parse', 'HEAD^{tree}']), '必须绑定 HEAD tree');
   assert.strictEqual(manifest.python_target_version, '3.11.9');
   assert.strictEqual(manifest.pyinstaller_version, '6.21.0');
-  for (const key of ['release_toolchain', 'requirements_source', 'requirements_lock', 'pyinstaller_spec', 'ml_server_source', 'capabilities_contract', 'artifact_probe', 'release_builder', 'package_json', 'package_lock']) {
+  for (const key of ['release_toolchain', 'requirements_source', 'requirements_lock', 'pyinstaller_spec', 'ml_server_source', 'capabilities_contract', 'artifact_probe', 'trust_manifest_generator', 'release_builder', 'package_json', 'package_lock']) {
     assert.match(manifest.inputs[key].sha256, /^[a-f0-9]{64}$/);
   }
   const second = generate(repo, staging);

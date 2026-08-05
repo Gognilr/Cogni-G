@@ -29,6 +29,7 @@ const REPO_INPUTS = Object.freeze({
   ml_server_source: 'ml/server.py',
   capabilities_contract: 'scripts/ml-capabilities.js',
   artifact_probe: 'scripts/probe-ml-artifact.py',
+  trust_manifest_generator: 'scripts/generate-ml-trust-manifests.js',
   release_builder: 'scripts/ml-release-build.js',
   package_json: 'package.json',
   package_lock: 'package-lock.json'

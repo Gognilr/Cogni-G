@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import types
 from pathlib import Path, PurePosixPath
@@ -85,6 +86,18 @@ MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 4 * 1024 * 1024 * 1024
 MAX_TOTAL_ARTIFACT_BYTES = 4 * 1024 * 1024 * 1024
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+
+def _is_reparse_point(path: Path) -> bool:
+    """Windows junction/symlink 等 reparse point 判定；其它平台恒为 False。"""
+    if os.name != "nt":
+        return False
+    try:
+        attributes = getattr(path.lstat(), "st_file_attributes", 0)
+    except OSError:
+        return False
+    return bool(attributes & _FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def _sha256(path: Path) -> str:
@@ -120,11 +133,15 @@ def _is_allowed_artifact_path(relative_path: str) -> bool:
 
 
 def _load_manifest(model_dir: str):
-    root = Path(model_dir).resolve()
+    raw_root = Path(os.path.abspath(model_dir))
+    if raw_root.is_symlink() or _is_reparse_point(raw_root):
+        raise RuntimeError(f"ML 信任目录不得是符号链接或 reparse point: {raw_root}")
+    root = raw_root.resolve()
     manifest_path = root / TRUST_MANIFEST_NAME
     if not manifest_path.is_file():
         raise RuntimeError(f"ML 信任清单缺失: {manifest_path}")
-    if manifest_path.is_symlink() or manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+    if manifest_path.is_symlink() or _is_reparse_point(manifest_path) \
+            or manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
         raise RuntimeError("ML 信任清单不是普通文件或体积超过上限")
     try:
         with manifest_path.open("r", encoding="utf-8") as handle:
@@ -161,7 +178,8 @@ def _load_manifest(model_dir: str):
         normalized = PurePosixPath(rel).as_posix()
         candidate = root.joinpath(*PurePosixPath(normalized).parts)
         target = candidate.resolve()
-        if target != candidate or root not in target.parents or target.is_symlink() or not target.is_file():
+        if target != candidate or root not in target.parents or target.is_symlink() \
+                or _is_reparse_point(candidate) or _is_reparse_point(target) or not target.is_file():
             raise RuntimeError(f"ML 工件不在信任目录内或文件缺失: {rel}")
         if target.stat().st_size != size or _sha256(target) != digest:
             raise RuntimeError(f"ML 工件哈希不匹配: {rel}")
@@ -268,17 +286,23 @@ def safe_joblib_load(path: str, model_dir: str = None, artifact_kind: str = "mod
 
 def write_trust_manifest(model_dir: str, metadata: dict = None):
     """训练完成后写入清单；写入采用同目录临时文件 + replace，避免半文件。"""
-    root = Path(model_dir).resolve()
-    root.mkdir(parents=True, exist_ok=True)
+    raw_root = Path(os.path.abspath(model_dir))
+    if raw_root.is_symlink() or _is_reparse_point(raw_root):
+        raise RuntimeError(f"ML 信任目录不得是符号链接或 reparse point: {raw_root}")
+    raw_root.mkdir(parents=True, exist_ok=True)
+    root = raw_root.resolve()
     files = []
     total_size = 0
     for current, dirs, names in os.walk(root, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if not os.path.islink(os.path.join(current, d)))
+        reparse_dirs = [d for d in dirs if Path(current, d).is_symlink() or _is_reparse_point(Path(current, d))]
+        if reparse_dirs:
+            raise RuntimeError(f"ML 工件目录包含符号链接或 reparse point: {reparse_dirs[0]}")
+        dirs[:] = sorted(dirs)
         for name in sorted(names):
             if name == TRUST_MANIFEST_NAME:
                 continue
             target = Path(current) / name
-            if target.is_symlink() or not target.is_file():
+            if target.is_symlink() or _is_reparse_point(target) or not target.is_file():
                 raise RuntimeError(f"ML 工件不是普通文件: {target}")
             relative = target.relative_to(root).as_posix()
             if not _is_allowed_artifact_path(relative):

@@ -1,4 +1,7 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { app } from 'electron';
 import { settingsRepository } from '../repositories/settings-repository';
 import { decryptLocalSecret, encryptLocalSecret } from './local-secret-protection';
 
@@ -13,6 +16,8 @@ const TRUST_ANCHOR_SETTING_KEY = 'backup_trust_anchor_v1';
 const TRUST_ANCHOR_SECRET_PURPOSE = 'backup-trust-anchor-v1';
 const PUBLISHER_ID = 'cognig-local-backup-publisher';
 const ANCHOR_VERSION = 1;
+const TRUST_ANCHOR_FILE_NAME = 'backup-trust-anchor.v1.enc';
+const MAX_ANCHOR_FILE_SIZE = 128 * 1024;
 
 export interface BackupPublisherIdentity {
   publisherId: string;
@@ -51,11 +56,47 @@ function isValidAnchor(value: unknown): value is StoredTrustAnchor {
 }
 
 export class BackupTrustService {
-  private loadAnchor(): StoredTrustAnchor | null {
-    const stored = settingsRepository.get(TRUST_ANCHOR_SETTING_KEY);
-    if (!stored) return null;
+  private anchorFilePath(): string {
+    return path.join(app.getPath('userData'), TRUST_ANCHOR_FILE_NAME);
+  }
+
+  private persistAnchorEnvelope(value: string): void {
+    const target = this.anchorFilePath();
+    const temporary = `${target}.next`;
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    let fd: number | null = null;
     try {
-      const plain = decryptLocalSecret(stored, TRUST_ANCHOR_SECRET_PURPOSE);
+      fd = fs.openSync(temporary, 'w', 0o600);
+      fs.writeFileSync(fd, value, 'utf8');
+      fs.fsyncSync(fd);
+      fs.closeSync(fd); fd = null;
+      fs.renameSync(temporary, target);
+      try { fs.chmodSync(target, 0o600); } catch { /* Windows ACL 由 userData/safeStorage 边界承接 */ }
+    } finally {
+      if (fd !== null) try { fs.closeSync(fd); } catch { /* no-op */ }
+      try { fs.rmSync(temporary, { force: true }); } catch { /* no-op */ }
+    }
+  }
+
+  private readAnchorEnvelope(): { value: string; source: 'file' | 'setting' } | null {
+    const target = this.anchorFilePath();
+    if (fs.existsSync(target)) {
+      const stat = fs.lstatSync(target);
+      if (stat.isSymbolicLink() || !stat.isFile() || stat.size <= 0 || stat.size > MAX_ANCHOR_FILE_SIZE) {
+        throw new Error('外置备份信任锚文件类型或体积非法');
+      }
+      return { value: fs.readFileSync(target, 'utf8'), source: 'file' };
+    }
+    const legacy = settingsRepository.get(TRUST_ANCHOR_SETTING_KEY);
+    return legacy === null ? null : { value: legacy, source: 'setting' };
+  }
+
+  private loadAnchor(): StoredTrustAnchor | null {
+    let envelope: { value: string; source: 'file' | 'setting' } | null;
+    try { envelope = this.readAnchorEnvelope(); } catch { return null; }
+    if (!envelope) return null;
+    try {
+      const plain = decryptLocalSecret(envelope.value, TRUST_ANCHOR_SECRET_PURPOSE);
       const parsed = JSON.parse(plain) as unknown;
       if (!isValidAnchor(parsed)) return null;
       const publicFingerprint = publicKeyFingerprint(parsed.publicKeyPem);
@@ -66,6 +107,12 @@ export class BackupTrustService {
       );
       if (publicFingerprint !== parsed.fingerprint || privateFingerprint !== parsed.fingerprint
         || parsed.keyId !== `backup-v1:${parsed.fingerprint.slice(0, 24)}`) return null;
+      // 旧版本锚位于将被 restore swap 的主库中；首次成功读取后迁到外置 userData 文件，
+      // 保证恢复替换主库不会同时替换其验证根。
+      if (envelope.source === 'setting') this.persistAnchorEnvelope(envelope.value);
+      // 单向迁移：外置文件已经 fsync + 原子落盘后才删除旧 setting；删除失败时本次
+      // 加载 fail-closed，后续读取外置锚时会继续重试清除旧副本。
+      if (settingsRepository.get(TRUST_ANCHOR_SETTING_KEY) !== null) settingsRepository.delete(TRUST_ANCHOR_SETTING_KEY);
       return parsed;
     } catch {
       return null;
@@ -86,7 +133,7 @@ export class BackupTrustService {
       publicKeyPem,
     };
     const stored = encryptLocalSecret(JSON.stringify(anchor), TRUST_ANCHOR_SECRET_PURPOSE);
-    settingsRepository.set(TRUST_ANCHOR_SETTING_KEY, stored.value);
+    this.persistAnchorEnvelope(stored.value);
     return anchor;
   }
 
@@ -95,7 +142,7 @@ export class BackupTrustService {
     if (existing) return existing;
     // 只有“从未设置”才是首次安装。已经存在但无法解密、结构非法或密钥对不匹配
     // 表示本机信任根损坏；此时生成新锚会让所有历史备份无提示地永久失信。
-    if (settingsRepository.get(TRUST_ANCHOR_SETTING_KEY) !== null) {
+    if (fs.existsSync(this.anchorFilePath()) || settingsRepository.get(TRUST_ANCHOR_SETTING_KEY) !== null) {
       throw new Error('备份发布者信任锚已存在但损坏；已拒绝静默生成新信任根');
     }
     return this.createAnchor();

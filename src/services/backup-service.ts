@@ -42,6 +42,7 @@ const MAX_HEADER_LENGTH = 1024 * 1024;
 const MAX_NODE_READFILE_SIZE = (2 * 1024 * 1024 * 1024) - 1;
 const MAX_ASSET_PAYLOAD_SIZE = MAX_NODE_READFILE_SIZE - MAX_HEADER_LENGTH - 4;
 const MAX_ML_FILES = 5000;
+const MAX_RESTORE_JOURNAL_SIZE = 2 * 1024 * 1024;
 const ML_TRUST_MANIFEST_NAME = 'cognig-ml-trust-manifest.v1.json';
 const ML_TRUST_MANIFEST_SCHEMA = 'cognig.ml.artifact-trust.v1';
 
@@ -113,6 +114,14 @@ function removePathAndSidecars(target: string, recursive: boolean): void {
 function removeSidecars(target: string): void {
   for (const suffix of ['-wal', '-shm']) {
     try { fs.rmSync(`${target}${suffix}`, { force: true }); } catch { /* no-op */ }
+  }
+}
+
+function pathEntryExists(target: string): boolean {
+  try { fs.lstatSync(target); return true; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
   }
 }
 
@@ -241,7 +250,7 @@ type RestoreResult = {
 };
 
 type RestoreJournalPhase = 'VALIDATED' | 'SWAPPING' | 'POST_SWAP_VALIDATED' | 'COMMITTED' | 'ROLLING_BACK' | 'ROLLED_BACK' | 'ROLLBACK_FAILED';
-type RestoreJournalAssetState = 'PREPARED' | 'ORIGINAL_MOVE_INTENT' | 'ORIGINAL_MOVED' | 'STAGE_MOVE_INTENT' | 'SWAPPED' | 'ROLLED_BACK';
+type RestoreJournalAssetState = 'PREPARED' | 'ORIGINAL_MOVE_INTENT' | 'ORIGINAL_MOVED' | 'STAGE_MOVE_INTENT' | 'SWAPPED' | 'ROLLBACK_MOVE_INTENT' | 'ROLLED_BACK';
 
 interface RestoreJournalAsset {
   destination: string;
@@ -318,20 +327,29 @@ export class BackupService {
     }
   }
 
-  private listMlModelFiles(modelsDir: string): { relPath: string; absPath: string }[] {
-    const results: { relPath: string; absPath: string }[] = [];
+  private listMlModelFiles(modelsDir: string): Array<{ relPath: string; absPath: string; size: number; artifactType: 'json' | 'joblib' }> {
+    const results: Array<{ relPath: string; absPath: string; size: number; artifactType: 'json' | 'joblib' }> = [];
     if (!fs.existsSync(modelsDir)) return results;
+    const rootStat = fs.lstatSync(modelsDir);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) throw new Error('ML 资产根目录不是普通目录或属于 reparse point');
+    let totalSize = 0;
     const walk = (dir: string, rel: string): void => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const abs = path.join(dir, entry.name);
         const rel2 = rel ? `${rel}/${entry.name}` : entry.name;
-        if (entry.isSymbolicLink()) throw new Error(`ML 资产目录包含符号链接，已拒绝: ${rel2}`);
-        if (entry.isDirectory()) walk(abs, rel2);
-        else if (entry.isFile()) {
+        const stat = fs.lstatSync(abs);
+        if (entry.isSymbolicLink() || stat.isSymbolicLink()) throw new Error(`ML 资产目录包含符号链接/reparse，已拒绝: ${rel2}`);
+        if (stat.isDirectory()) walk(abs, rel2);
+        else if (stat.isFile()) {
           if (entry.name === ML_TRUST_MANIFEST_NAME) continue;
           if (!isAllowedMlArtifact(rel2)) throw new Error(`ML 资产扩展名/路径不在白名单内: ${rel2}`);
-          results.push({ relPath: rel2, absPath: abs });
-        }
+          if (!Number.isSafeInteger(stat.size) || stat.size < 0 || stat.size > MAX_ASSET_PAYLOAD_SIZE) {
+            throw new Error(`ML 资产单文件体积超过读取上限: ${rel2}`);
+          }
+          totalSize += stat.size;
+          if (!Number.isSafeInteger(totalSize) || totalSize > MAX_ASSET_PAYLOAD_SIZE) throw new Error('ML 资产总量超过读取上限');
+          results.push({ relPath: rel2, absPath: abs, size: stat.size, artifactType: path.posix.extname(rel2).toLowerCase() === '.json' ? 'json' : 'joblib' });
+        } else throw new Error(`ML 资产包含非普通文件，已拒绝: ${rel2}`);
       }
     };
     walk(modelsDir, '');
@@ -340,14 +358,23 @@ export class BackupService {
   }
 
   private readMlSnapshot(): MlFileSnapshot[] {
-    return this.listMlModelFiles(getMlModelsDirPath()).map((file) => {
+    const files = this.listMlModelFiles(getMlModelsDirPath());
+    // 在读取任何模型字节前，把 payload manifest 的固定开销也计入总量门。
+    const projectedManifest = canonicalJson({
+      schema: 'cognig.ml.payload.v2', version: 2, backup_id: '00000000-0000-4000-8000-000000000000',
+      files: files.map((file) => ({ rel_path: file.relPath, size: file.size, sha256: '0'.repeat(64), artifact_type: file.artifactType })),
+    });
+    const projectedSize = 4 + Buffer.byteLength(projectedManifest, 'utf8') + files.reduce((sum, file) => sum + file.size, 0);
+    if (!Number.isSafeInteger(projectedSize) || projectedSize > MAX_ASSET_PAYLOAD_SIZE) throw new Error('ML 资产 payload 总体积超过读取上限');
+    return files.map((file) => {
+      // 缩小预检到读取间的替换窗口：对即将读取的同一路径再次核对普通文件与大小。
+      const stat = fs.lstatSync(file.absPath);
+      if (stat.isSymbolicLink() || !stat.isFile() || stat.size !== file.size) throw new Error(`ML 资产在读取前发生替换: ${file.relPath}`);
       const buffer = fs.readFileSync(file.absPath);
       return {
         ...file,
         buffer,
-        size: buffer.length,
         sha256: sha256(buffer),
-        artifactType: path.posix.extname(file.relPath).toLowerCase() === '.json' ? 'json' : 'joblib',
       };
     });
   }
@@ -676,11 +703,13 @@ export class BackupService {
     }
   }
 
-  private readRestoreJournal(): RestoreJournal | null {
-    const target = this.restoreJournalPath();
-    if (!fs.existsSync(target)) return null;
+  private parseRestoreJournalFile(source: string): RestoreJournal {
+    const stat = fs.lstatSync(source);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size <= 0 || stat.size > MAX_RESTORE_JOURNAL_SIZE) {
+      throw new Error(`恢复 journal 不是受支持的普通文件或体积非法，拒绝启动: ${source}`);
+    }
     let parsed: unknown;
-    try { parsed = JSON.parse(fs.readFileSync(target, 'utf8')); }
+    try { parsed = JSON.parse(fs.readFileSync(source, 'utf8')); }
     catch (e) { throw new Error(`恢复 journal 损坏，拒绝启动: ${(e as Error).message}`); }
     const journal = parsed as Partial<RestoreJournal>;
     const destinations: Record<RestoreAssetKey, string> = {
@@ -706,11 +735,41 @@ export class BackupService {
       if (!asset || asset.destination !== destinations[key] || asset.stage !== expectedStage
         || asset.rollback !== expectedRollback || asset.recursive !== recursive
         || typeof asset.hadOriginal !== 'boolean'
-        || !['PREPARED', 'ORIGINAL_MOVE_INTENT', 'ORIGINAL_MOVED', 'STAGE_MOVE_INTENT', 'SWAPPED', 'ROLLED_BACK'].includes(asset.state)) {
+        || !['PREPARED', 'ORIGINAL_MOVE_INTENT', 'ORIGINAL_MOVED', 'STAGE_MOVE_INTENT', 'SWAPPED', 'ROLLBACK_MOVE_INTENT', 'ROLLED_BACK'].includes(asset.state)) {
         throw new Error(`恢复 journal ${key} 路径或状态非法，拒绝启动`);
       }
     }
     return journal as RestoreJournal;
+  }
+
+  private readRestoreJournal(): RestoreJournal | null {
+    const target = this.restoreJournalPath();
+    const pending = `${target}.next`;
+    const hasTarget = pathEntryExists(target);
+    const hasPending = pathEntryExists(pending);
+    if (!hasTarget && !hasPending) return null;
+
+    if (!hasTarget) {
+      // 首次 journal 已完成 write+fsync、但在 rename 前硬崩溃：严格验证 .next 后
+      // 原子接管为正式 journal。此时尚未开始任何 swap，可按 VALIDATED 状态保守回滚。
+      const adopted = this.parseRestoreJournalFile(pending);
+      fs.renameSync(pending, target);
+      return adopted;
+    }
+
+    const current = this.parseRestoreJournalFile(target);
+    if (hasPending) {
+      // 两者并存意味着更新 journal 在 rename 前崩溃。旧 target 是最后明确持久化状态，
+      // 必须据它保守回滚；但 .next 仍需完整验证，不能把损坏/链接文件静默删除。
+      const next = this.parseRestoreJournalFile(pending);
+      if (next.restoreId !== current.restoreId || next.backupId !== current.backupId
+        || next.manifestHash !== current.manifestHash || next.sequence <= current.sequence) {
+        throw new Error('恢复 journal 与 .next 身份或序列不一致，拒绝启动');
+      }
+      fs.rmSync(pending);
+      if (pathEntryExists(pending)) throw new Error('恢复 journal .next 清理失败，拒绝启动');
+    }
+    return current;
   }
 
   private removeRestoreJournal(): void {
@@ -718,11 +777,18 @@ export class BackupService {
     fs.rmSync(`${this.restoreJournalPath()}.next`, { force: true });
   }
 
+  private removeRestoreArtifactStrict(target: string, recursive: boolean): void {
+    removePathAndSidecars(target, recursive);
+    if (fs.existsSync(target) || (!recursive && (fs.existsSync(`${target}-wal`) || fs.existsSync(`${target}-shm`)))) {
+      throw new Error(`恢复工件清理失败: ${target}`);
+    }
+  }
+
   private cleanupCommittedRestore(journal: RestoreJournal): void {
     for (const key of Object.keys(journal.assets) as RestoreAssetKey[]) {
       const asset = journal.assets[key];
-      removePathAndSidecars(asset.stage, asset.recursive);
-      removePathAndSidecars(asset.rollback, asset.recursive);
+      this.removeRestoreArtifactStrict(asset.stage, asset.recursive);
+      this.removeRestoreArtifactStrict(asset.rollback, asset.recursive);
     }
     this.removeRestoreJournal();
   }
@@ -745,17 +811,23 @@ export class BackupService {
         }
         if (asset.hadOriginal) {
           if (fs.existsSync(asset.rollback)) {
-            if (fs.existsSync(asset.destination)) removePathAndSidecars(asset.destination, asset.recursive);
+            asset.state = 'ROLLBACK_MOVE_INTENT';
+            this.persistRestoreJournal(journal);
+            if (fs.existsSync(asset.destination)) this.removeRestoreArtifactStrict(asset.destination, asset.recursive);
             movePathAndSidecars(asset.rollback, asset.destination, asset.recursive);
           } else if (asset.state === 'PREPARED' || asset.state === 'ORIGINAL_MOVE_INTENT') {
             if (!fs.existsSync(asset.destination)) throw new Error('原资产与 rollback 均缺失');
+          } else if (asset.state === 'ROLLBACK_MOVE_INTENT' && fs.existsSync(asset.destination)) {
+            // 上次进程可能已完成 rollback -> destination，只在状态落盘前崩溃。
           } else {
             throw new Error('需要原资产但 rollback 证据缺失');
           }
           if (!fs.existsSync(asset.destination)) throw new Error('原资产恢复后仍不存在');
         } else {
           if (fs.existsSync(asset.rollback)) throw new Error('journal 声明无原资产但发现 rollback');
-          if (fs.existsSync(asset.destination)) removePathAndSidecars(asset.destination, asset.recursive);
+          asset.state = 'ROLLBACK_MOVE_INTENT';
+          this.persistRestoreJournal(journal);
+          if (fs.existsSync(asset.destination)) this.removeRestoreArtifactStrict(asset.destination, asset.recursive);
         }
         asset.state = 'ROLLED_BACK';
         delete asset.error;
@@ -774,7 +846,7 @@ export class BackupService {
       throw failure;
     }
     for (const key of Object.keys(journal.assets) as RestoreAssetKey[]) {
-      removePathAndSidecars(journal.assets[key].stage, journal.assets[key].recursive);
+      this.removeRestoreArtifactStrict(journal.assets[key].stage, journal.assets[key].recursive);
     }
     journal.phase = 'ROLLED_BACK';
     delete journal.lastError;

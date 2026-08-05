@@ -9164,12 +9164,39 @@ app.whenReady().then(async () => {
       assert(backupSrc.includes(".archive.cdbenc"), '归档库应生成配对加密备份');
       assert(backupSrc.includes("'.archive.cdbenc'"), '恢复时应处理归档库配对文件');
     });
-    await t('V5.6-F6 恢复必须在三类资产全部 staging 校验后统一交换并可整套回滚', () => {
+    await t('V5.6-F6 恢复必须在三类资产全部 staging 校验后经持久化 bundle 状态机统一交换/回滚', () => {
+      const journalCore = backupSrc.slice(
+        backupSrc.indexOf('private restoreJournalPath()'),
+        backupSrc.indexOf('private manifestFromHeader('),
+      );
+      const restoreFlow = backupSrc.slice(
+        backupSrc.indexOf('async restoreBackup('),
+        backupSrc.indexOf('/** 在数据库打开前按外置 bundle journal'),
+      );
+      const restartRecovery = backupSrc.slice(
+        backupSrc.indexOf('recoverInterruptedRestores(): void'),
+        backupSrc.indexOf('/** 在 sibling（.cdbenc 路径）旁边创建'),
+      );
       assert(backupSrc.includes('decryptBackupFile'), '恢复必须先完成解密与 checksum 校验');
       assert(backupSrc.includes('validateStagedSqlite'), '主库和归档库必须在 staging 期执行 SQLite 完整性检查');
       assert(backupSrc.includes('prepareMlAssets'), 'ML 资产必须先解析到 staging，不能恢复后静默补做');
-      assert(backupSrc.includes('restore-stage-') && backupSrc.includes('restore-rollback-'), '恢复必须有 staging 与 rollback set');
-      assert(backupSrc.includes('rollbackAll') && backupSrc.includes('已回滚整套资产'), '交换或复开失败必须回滚整套资产');
+      ['mainStage', 'archiveStage', 'mlStage'].forEach(name => assert(restoreFlow.includes(name), `恢复必须建立 ${name} quarantine`));
+      assert(backupSrc.includes('restore-stage-quarantine-') && backupSrc.includes('restore-rollback-'), '恢复必须有三资产 staging 与 rollback set');
+      assert(journalCore.includes("'.cognig-bundle-restore-journal.v1.json'"), '恢复状态必须写入待替换数据库之外的固定 bundle journal');
+      assert(backupSrc.includes("schema: 'cognig.bundle-restore-journal.v1'"), 'bundle journal 必须有版本化 schema');
+      assert(journalCore.includes('fs.fsyncSync(fd)') && journalCore.includes('fs.renameSync(temporary, target)'), 'journal 状态转换必须 fsync 后原子替换');
+      assert(journalCore.includes("journal.phase = 'ROLLING_BACK'") && restartRecovery.includes('this.rollbackRestoreJournal(journal)'), '非提交状态必须走整组 rollback 状态机');
+      assert(restartRecovery.indexOf("journal.phase === 'COMMITTED'") < restartRecovery.indexOf('this.rollbackRestoreJournal(journal)'), '启动时只有显式 COMMITTED 可清理，其余状态必须整组回滚');
+      const restoredAudit = restoreFlow.indexOf('AuditActionCode.DATABASE_BACKUP_RESTORED');
+      const committed = restoreFlow.indexOf("journal.phase = 'COMMITTED'");
+      const cleanup = restoreFlow.indexOf('this.cleanupCommittedRestore(journal)');
+      assert(restoredAudit >= 0 && restoredAudit < committed && committed < cleanup, '正式恢复审计完成后才可持久化 COMMITTED，再清理 rollback/journal');
+      assert(journalCore.includes("journal.phase = 'ROLLBACK_FAILED'") && journalCore.includes('journal.lastError = failure.message')
+        && journalCore.indexOf("journal.phase = 'ROLLBACK_FAILED'") < journalCore.indexOf('throw failure'), '回滚失败必须持久化 ROLLBACK_FAILED/错误后抛出并保留重试证据');
+      ['main', 'archive', 'ml_assets'].forEach(key => assert(journalCore.includes(`${key}:`), `bundle journal 必须记录 ${key} 资产状态`));
+      ['PREPARED', 'ORIGINAL_MOVE_INTENT', 'ORIGINAL_MOVED', 'STAGE_MOVE_INTENT', 'SWAPPED', 'ROLLBACK_MOVE_INTENT', 'ROLLED_BACK'].forEach(state => {
+        assert(backupSrc.includes(`'${state}'`), `恢复状态机必须保留 ${state} 状态`);
+      });
       assert(backupSrc.includes('assets: Record<RestoreAssetKey, RestoreAssetStatus>'), 'IPC 返回必须包含各资产状态');
       assert(!backupSrc.includes('archive restore skipped'), '归档恢复失败不得降级为仅告警');
       assert(!backupSrc.includes('try { this.restoreMlAssetsBackup'), 'ML 恢复失败不得静默忽略');

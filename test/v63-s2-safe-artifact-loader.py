@@ -4,6 +4,8 @@ import json
 import os
 import pickle
 import shutil
+import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -232,6 +234,45 @@ with tempfile.TemporaryDirectory(prefix="cogni-v63-s2-ml-paths-") as tmp5:
         assert "路径" in str(exc) or "白名单" in str(exc), str(exc)
 
 print("V6.3 S2 duplicate/canonical/traversal path checks passed")
+
+
+# 根目录本身不得通过 junction/symlink 绕过信任目录身份。Windows 使用目录
+# junction 动态执行且创建失败即测试失败；其它平台执行等价目录 symlink 反例。
+with tempfile.TemporaryDirectory(prefix="cogni-v63-s2-ml-reparse-") as tmp_reparse:
+    reparse_parent = Path(tmp_reparse)
+    ordinary_root = reparse_parent / "ordinary"
+    ordinary_root.mkdir()
+    (ordinary_root / "cognig-ml-trust-manifest.v1.json").write_text(json.dumps({
+        "schema": "cognig.ml.artifact-trust.v1",
+        "version": 1,
+        "files": [],
+    }), encoding="utf-8")
+    verified_root, verified_entries = verify_ml_artifacts(str(ordinary_root))
+    assert verified_root == ordinary_root.resolve() and verified_entries == {}, "普通目录正向校验失败"
+
+    linked_root = reparse_parent / "linked-root"
+    if os.name == "nt":
+        created = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(linked_root), str(ordinary_root)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        assert created.returncode == 0 and linked_root.exists(), \
+            f"Windows junction 动态夹具创建失败: {created.stdout} {created.stderr}"
+        junction_attributes = getattr(linked_root.lstat(), "st_file_attributes", 0)
+        assert junction_attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400), \
+            "Windows 动态夹具未带 FILE_ATTRIBUTE_REPARSE_POINT"
+    else:
+        linked_root.symlink_to(ordinary_root, target_is_directory=True)
+    try:
+        try:
+            verify_ml_artifacts(str(linked_root))
+            raise AssertionError("junction/symlink 根目录意外通过信任校验")
+        except RuntimeError as exc:
+            assert "reparse point" in str(exc) or "符号链接" in str(exc), str(exc)
+    finally:
+        if linked_root.exists() or linked_root.is_symlink():
+            linked_root.rmdir() if os.name == "nt" else linked_root.unlink()
+
+print("V6.3 S2 ordinary root accepted and reparse root rejected")
 
 
 # schema 版本、数量、总体积与逐文件哈希均在反序列化前 fail closed。

@@ -38,12 +38,12 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 
 全局审计快照：
 
-| 轴 | 2026-08-03 状态 |
+| 轴 | 2026-08-05 状态 |
 |---|---|
-| 仓库实现/测试 | V6.2 当前门禁通过 |
+| 仓库实现/测试 | V6.3 S2、S4、S5、S6 已取得各自仓库完成门；其余任务按下表推进 |
 | 运行时可达 | O1→O2→O3→O4→O5→C6 未闭环，No-Go |
 | 现场验收 | `NO_FIELD_CONCLUSION` |
-| 发布批准 | P0 未修复，No-Go |
+| 发布批准 | S1、S3 与 F1 等 P0/发布前置未闭合，No-Go |
 
 激活后的任务状态标记沿用：`⬜` 未开始、`🔄` 实施中、`✅` 该任务声明的仓库门通过、`⏸` 仓外依赖待证、`🚫` 明确禁止。`✅` 不自动改变其他三个状态轴。
 
@@ -55,7 +55,7 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 |---|---|---:|---|---|---|
 | A0 | ✅ | P0 | V6.3 激活门与四轴状态源 | 项目负责人明确切线 | TC63-GATE |
 | S1 | ⬜ | P0 | 设置控制面分区、秘密迁移与密钥轮换 | A0 | TC63-SETTINGS |
-| S2 | 🔄 | P0 | 备份恢复授权、签名信任链与安全 ML 工件 | A0 | TC63-BACKUP-TRUST |
+| S2 | ✅ | P0 | 备份恢复授权、签名信任链与安全 ML 工件 | A0 | TC63-BACKUP-TRUST |
 | S3 | ⬜ | P0 | 候选准入治理、权限与审计原子性 | A0 | TC63-CANDIDATE-GOV |
 | S4 | ✅ | P0 | 资源作用域授权面：`user_access_scopes` 可授予、可回收、可审计 | A0 | TC63-SCOPE-GRANT |
 | S5 | ✅ | P0 | 模型验证记录写入路径与晋级门可通过性 | A0 | TC63-VALIDATION-RUN |
@@ -372,14 +372,14 @@ S1～S6 可在文件所有权无冲突时并行设计，但共享 `system.ts`、
 ## 8. 激活与当前裁定
 
 - V6.3 方案：**已立项并激活。**
-- 当前任务状态：**A0、S4、S5、S6 仓库轴已完成；S2 实施中；B1 实施中未完成；S1、S3、H1、C1、D1 已满足依赖，尚未占位。**
+- 当前任务状态：**A0、S2、S4、S5、S6 仓库轴已完成；B1 实施中未完成；S1、S3、H1、C1、D1 已满足依赖，尚未占位。**
 - 当前正式发布：**No-Go。**
 - 当前真实现场结论：**`NO_FIELD_CONCLUSION`。**
 - 当前 O7 生产交付：**`FORBIDDEN`。**
 
 补充裁定（据 [`审核复核-Claude-2026-08-02.md`](审核复核-Claude-2026-08-02.md)）：
 
-- 发布阻断项由 4 条 P0 增至 **7 条**（新增 S4、S5、S6 对应的存量功能断链）。其中 S4、S5、S6 已于 2026-08-03 取得仓库轴完成门，**剩余 4 条 P0 阻断项为 S1、S2、S3 与 F1**；但仓库轴完成不解除发布 No-Go，运行时可达轴（三项新增旅程均未过 `npm run test:ui`）与现场、发布两轴均未闭合。
+- 发布阻断项由 4 条 P0 增至 **7 条**（新增 S4、S5、S6 对应的存量功能断链）。S4、S5、S6 已于 2026-08-03、S2 已于 2026-08-05 取得各自仓库轴完成门，**剩余 3 条 P0 阻断项为 S1、S3 与 F1**。2026-08-05 的 `npm run test:ui` 已覆盖备份页以及 S4～S6 新增旅程并取得 0 失败/0 警告，但这不外推为 R1/R2 决策全旅程、真实现场或正式发布已闭合；整体发布继续 No-Go。
 - 原报告两处细节需按复核修正：`scripts/gen-sbom.py` 的输出路径**不是乱码**，真实缺陷是指向不存在的仓库根级 `交付文档/`；`page-ml-monitor.js` 的"5 个 inline event"是评分器把注释计入的**误报**，内联事件实际为 0，该误报本身按 P2 登记在 M1 的工具修正范围内。
 
 A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳过 S1～S6 直接做 R1/R2 UI 或新算法。
@@ -466,3 +466,14 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 - 文件所有权：S2 负责 `src/services/backup-service.ts`、`ml/engines/training.py` 的安全加载边界及 `test/v63-s2-*`；`src/main/ipc/system.ts` 仅限现有 `backup:*` 注册区；共享的 `src/main/ipc/auth.ts`、`src/main/ipc-capabilities.ts`、`src/main/ipc-auth-gate.ts`、`src/main/preload.ts`、`package.json`/`verify:body`、`test/run-tests.js`、`src/main/db-migrations.ts` 和本状态文档由协调者独占集成。
 - 直接规格：全量备份、备份密码变更、恢复均 admin-only + single-use step-up；actor 只取主进程会话；主库/归档库/ML 文件绑定同一 backup ID、format version、publisher 与 manifest hash；逐文件 SHA-256 与签名；quarantine 后完成签名、SQLite/schema、ML dry-run 和审计校验才切换；禁止未受信 pickle/joblib 进入受信加载路径；切换、回滚、清理和重启恢复保持幂等。
 - 计划门：先以真实 IPC/服务动态用例固定 operator 恢复、伪三件套、篡改、未知扩展、恶意 pickle、跨版本和审计失败等红色反例，再接入修复；随后运行 build、IPC contract/new-handler、既有备份/本地秘密回归、S2 专项门及完整 `npm run verify`。preload 或页面行为变化时追加 `npm run test:ui`。未分配迁移号；当前 head 为 `v82`，若实现确需迁移只在实际开工时取 `v83` 并补 fresh/upgrade/malformed/replay 反例。
+
+### 2026-08-05 · S2 仓库轴与备份页运行时旅程完成（Codex 接替协调线）
+
+- 接替与协作：在 Claude 已完成部分实现后由 Codex 接替集成；按项目负责人要求，三个边界任务分别交给 GPT-5.6 子代理并统一使用**中等推理**，协调者复核共享文件、补齐恢复状态机/发布信任清单/i18n/主回归契约并独立执行最终门禁。未启动 S1、S3 或其他新任务。
+- 授权与 actor：`backup:create`、`backup:createWithStored`、`backup:setPassword`、`backup:restore` 全部收敛为 admin-only + `auth:requestCapability` 单次 step-up；actor 仅由主进程会话派生，preload/renderer 不再提交 `operatorName`。
+- 三资产信任链：主库、归档库和 ML 资产绑定同一 `backupId`、版本、publisher、canonical manifest/hash 与 Ed25519 签名；恢复在 swap/反序列化前验证路径、重复项、扩展名、数量、体积、SHA-256、产品/迁移兼容性及三件套一致性。备份 trust anchor 已移出可被恢复替换的主库，使用 `safeStorage`/本机秘密封装并以 fsync + 原子改名持久化；既有库设置只允许单向迁移，损坏时 fail-closed。
+- 恢复状态机：新增具名 journal，切换前先持久化 intent；覆盖 `PREPARED`、原件移动、stage 切换、回滚及 `ROLLBACK_FAILED` 重试等阶段。只有明确 `COMMITTED` 才清理 rollback；所有非提交启动路径恢复三资产。专项动态覆盖主库切换中崩溃、三资产已切换但最终审计前崩溃、回滚失败后下次启动重试、无原件资产、重复恢复、journal 路径篡改与 `.next` 中断恢复。
+- 安全 ML 工件：`ml/engines/safe_artifact_loader.py` 对 manifest schema/version、canonical POSIX 相对路径、重复/穿越、数量、单文件/总量、hash/size 和 Windows reparse/junction 做 fail-closed 校验；以同一打开句柄在受限 `NumpyUnpickler` 前再次校验，并按工件类型限制精确 `(module, name)` global 与顶层对象类型。实际仓库 StandardScaler、IsolationForest 和 XGBoost Booster 兼容性已动态证明；备份快照在读取前完成 reparse/体积预检。
+- 发布来源：新增确定性的 `scripts/generate-ml-trust-manifests.js`，只从 Git 跟踪且已校验 HEAD blob 的 release staging 生成 canonical trust manifest；已有 staging 只校验、不自签，运行期 `userData` 不生成信任根。生成器已纳入 `scripts/ml-artifact-manifest.js` 的 provenance 输入，P0-E fixture 同步证明 6 个发布文件和 27 个哈希依赖。
+- 完成门：`npm run build` exit 0；`test:v63-s2-backup-trust` exit 0（48.2s）；`test:v63-s2-safe-artifact-loader` exit 0（1.8s）；`test:v63-s2-release-model-trust` **8/8**、exit 0（16.2s）；`test:p0-e-release` exit 0（15.6s，6 文件/27 哈希）；`test:p0-c-ml-cold-start`、`test:v57-s5-local-protection`、`test:p1-state-auth-audit`、`test:remediation-auth-a11y`、`test:remediation-main-thread`、IPC contract/new-handler 与 i18n 均 exit 0。最终 `npm run verify` exit 0（472s），主回归 **1229 passed / 0 failed / 29 skipped**（共 1258）；最终 `npm run test:ui` exit 0（170.6s），中英文各 14 页及备份页旅程 **0 失败 / 0 警告**。本轮无迁移，head 保持 `v82`。
+- 诚实边界：没有 journal 的历史 restore 残留无法安全自动判定，继续 fail-closed 并要求人工取证；当前环境未安装可选 LightGBM，已登记 loader allowlist 但未取得其动态兼容证据。仓库门与本机 UI 门不构成真实现场、Authenticode、签名发布包或最终 Go/No-Go 证据，F1 继续 `⏸`。

@@ -45,11 +45,51 @@ app.whenReady().then(async () => {
     const { auditRepository } = require(path.join(root, 'dist', 'repositories', 'audit-repository'));
     const { settingsRepository } = require(path.join(root, 'dist', 'repositories', 'settings-repository'));
 
-    // 损坏但已存在的信任锚必须硬失败；只有真正不存在时才允许首次生成。
-    settingsRepository.set('backup_trust_anchor_v1', 'corrupt-existing-anchor');
+    // 旧 setting 锚单向迁到外置 userData 文件；迁移后即使主库 setting 消失仍可验证。
     const { backupTrustService } = require(path.join(root, 'dist', 'services', 'backup-trust-service'));
+    const { encryptLocalSecret } = require(path.join(root, 'dist', 'services', 'local-secret-protection'));
+    const legacyPair = crypto.generateKeyPairSync('ed25519');
+    const legacyPrivate = legacyPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const legacyPublic = legacyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const legacyFingerprint = sha256(legacyPair.publicKey.export({ type: 'spki', format: 'der' }));
+    const legacyAnchor = {
+      version: 1, publisherId: 'cognig-local-backup-publisher',
+      keyId: `backup-v1:${legacyFingerprint.slice(0, 24)}`, fingerprint: legacyFingerprint,
+      privateKeyPem: legacyPrivate, publicKeyPem: legacyPublic,
+    };
+    const legacyEnvelope = encryptLocalSecret(JSON.stringify(legacyAnchor), 'backup-trust-anchor-v1').value;
+    settingsRepository.set('backup_trust_anchor_v1', legacyEnvelope);
+    const migratedIdentity = backupTrustService.getPublisherIdentity();
+    const anchorFile = path.join(dir, 'backup-trust-anchor.v1.enc');
+    assert(fs.existsSync(anchorFile), '旧 setting 信任锚必须迁到外置原子文件');
+    assert.strictEqual(settingsRepository.get('backup_trust_anchor_v1'), null, '迁移落盘后必须删除旧 setting 秘密副本');
+    assert.deepStrictEqual(backupTrustService.getPublisherIdentity(), migratedIdentity);
+
+    // 损坏但已存在的外置信任锚必须硬失败，不能静默生成新锚。
+    fs.writeFileSync(anchorFile, 'corrupt-existing-anchor');
     assert.throws(() => backupTrustService.getPublisherIdentity(), /信任锚.*损坏|拒绝静默生成/);
-    settingsRepository.delete('backup_trust_anchor_v1');
+    fs.writeFileSync(anchorFile, legacyEnvelope);
+
+    // 超限稀疏 ML 工件必须在 readFileSync 前由扫描阶段体积门拒绝。
+    const mlOversizedDir = mlPaths.getMlModelsDir();
+    fs.mkdirSync(mlOversizedDir, { recursive: true });
+    const oversizedMl = path.join(mlOversizedDir, 'feature_scaler.pkl');
+    const oversizedMlFd = fs.openSync(oversizedMl, 'w');
+    fs.ftruncateSync(oversizedMlFd, 2 * 1024 * 1024 * 1024);
+    fs.closeSync(oversizedMlFd);
+    const originalReadFile = fs.readFileSync;
+    let oversizedMlReadAttempted = false;
+    fs.readFileSync = (target, ...args) => {
+      if (path.resolve(String(target)) === path.resolve(oversizedMl)) {
+        oversizedMlReadAttempted = true;
+        throw new Error('不应读取超限 ML 工件');
+      }
+      return originalReadFile(target, ...args);
+    };
+    assert.throws(() => backupService.readMlSnapshot(), /体积|读取上限/);
+    fs.readFileSync = originalReadFile;
+    assert.strictEqual(oversizedMlReadAttempted, false, 'ML 单文件体积门必须先于 readFileSync');
+    fs.rmSync(mlOversizedDir, { recursive: true, force: true });
 
     const password = 'S2BackupA1';
     const first = path.join(backupDir, 's2-first.cdbenc');
@@ -91,6 +131,19 @@ app.whenReady().then(async () => {
     const oversizedVerify = backupService.verifyBackupIntegrity(oversized);
     assert.strictEqual(oversizedVerify.valid, false);
     assert(/体积|上限/.test(oversizedVerify.error), oversizedVerify.error);
+    let linkedBackup = path.join(backupDir, 's2-linked.cdbenc');
+    try {
+      fs.symlinkSync(first, linkedBackup, 'file');
+    } catch (error) {
+      if (error.code !== 'EPERM') throw error;
+      // Windows 未启用开发者模式时文件 symlink 需特权；目录 junction 可无特权创建，
+      // 同样属于必须在读取前拒绝的 reparse point。
+      linkedBackup = path.join(dir, 's2-backup-junction');
+      fs.symlinkSync(backupDir, linkedBackup, 'junction');
+    }
+    const linkedVerify = backupService.verifyBackupIntegrity(linkedBackup);
+    assert.strictEqual(linkedVerify.valid, false);
+    assert(/普通文件|链接|reparse/.test(linkedVerify.error), linkedVerify.error);
 
     // 红：签名仍合法、migration head 相同但产品 minor/patch 更高，也不能被旧客户端接受。
     const { canonicalJson } = require(path.join(root, 'dist', 'shared', 'contracts', 'canonical-hash'));
@@ -217,6 +270,150 @@ app.whenReady().then(async () => {
     assert(fs.readFileSync(dbPath).equals(beforeDb), '预审计失败不得切换正式主库');
     assert(!fs.readdirSync(dir).some(name => name.includes('restore-stage-quarantine-')), `失败后 quarantine 必须清理: ${fs.readdirSync(dir).join(',')}`);
 
+    // 外置 bundle journal 动态反例。全部路径位于隔离 userData/ML 目录，不触碰仓库模型。
+    const archivePath = database.getArchiveDatabasePath();
+    const mlDir = mlPaths.getMlModelsDir();
+    const journalPath = path.join(path.dirname(dbPath), '.cognig-bundle-restore-journal.v1.json');
+    const writeCrashJournal = (token, phase, states, hadOriginal, outputPath = journalPath, sequence = 7) => {
+      const destinations = { main: dbPath, archive: archivePath, ml_assets: mlDir };
+      const assets = {};
+      for (const key of ['main', 'archive', 'ml_assets']) {
+        assets[key] = {
+          destination: destinations[key],
+          stage: `${destinations[key]}.restore-stage-quarantine-${token}`,
+          rollback: `${destinations[key]}.restore-rollback-${token}`,
+          recursive: key === 'ml_assets',
+          hadOriginal: hadOriginal[key],
+          state: states[key],
+        };
+      }
+      fs.writeFileSync(outputPath, JSON.stringify({
+        schema: 'cognig.bundle-restore-journal.v1', version: 1, restoreId: token,
+        backupId: firstVerify.header.backupId, manifestHash: firstVerify.header.manifestHash,
+        phase, sequence, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), assets,
+      }));
+      return assets;
+    };
+    const reopen = () => { database.initDatabase(dbPath); database.getArchiveDatabase(); };
+
+    // 首次 journal 在 rename 前硬崩溃只留下合法 .next：启动严格验证后接管并回滚。
+    database.closeArchiveDatabase(); database.closeDatabase();
+    const nextOnlyToken = '1000000000000-91a2b3c4';
+    const nextOnlyAssets = writeCrashJournal(nextOnlyToken, 'VALIDATED',
+      { main: 'PREPARED', archive: 'PREPARED', ml_assets: 'PREPARED' },
+      { main: true, archive: true, ml_assets: false }, `${journalPath}.next`, 1);
+    fs.copyFileSync(dbPath, nextOnlyAssets.main.stage);
+    fs.copyFileSync(archivePath, nextOnlyAssets.archive.stage);
+    fs.mkdirSync(nextOnlyAssets.ml_assets.stage, { recursive: true });
+    backupService.recoverInterruptedRestores();
+    assert(!fs.existsSync(journalPath) && !fs.existsSync(`${journalPath}.next`), '接管 .next 后必须完成幂等清理');
+    reopen();
+
+    // target 与合法的更高序列 .next 并存：以旧 target 保守回滚并清理 .next。
+    database.closeArchiveDatabase(); database.closeDatabase();
+    const bothToken = '1000000000005-e1f2a3b4';
+    const bothAssets = writeCrashJournal(bothToken, 'VALIDATED',
+      { main: 'PREPARED', archive: 'PREPARED', ml_assets: 'PREPARED' },
+      { main: true, archive: true, ml_assets: false }, journalPath, 4);
+    writeCrashJournal(bothToken, 'SWAPPING',
+      { main: 'ORIGINAL_MOVE_INTENT', archive: 'PREPARED', ml_assets: 'PREPARED' },
+      { main: true, archive: true, ml_assets: false }, `${journalPath}.next`, 5);
+    fs.copyFileSync(dbPath, bothAssets.main.stage);
+    fs.copyFileSync(archivePath, bothAssets.archive.stage);
+    fs.mkdirSync(bothAssets.ml_assets.stage, { recursive: true });
+    backupService.recoverInterruptedRestores();
+    assert(!fs.existsSync(journalPath) && !fs.existsSync(`${journalPath}.next`));
+    reopen();
+
+    // 损坏或 reparse .next 必须 fail-closed，不能被当作临时垃圾静默删除。
+    fs.writeFileSync(`${journalPath}.next`, '{broken');
+    assert.throws(() => backupService.recoverInterruptedRestores(), /journal 损坏|拒绝启动/);
+    fs.rmSync(`${journalPath}.next`, { force: true });
+    fs.symlinkSync(backupDir, `${journalPath}.next`, 'junction');
+    assert.throws(() => backupService.recoverInterruptedRestores(), /普通文件|体积非法|拒绝启动/);
+    fs.unlinkSync(`${journalPath}.next`);
+
+    // 中途崩溃：main 已 swap，archive/ML 尚未 swap；启动必须恢复旧 main，另两项保持原样。
+    database.closeArchiveDatabase(); database.closeDatabase();
+    const oldMain = fs.readFileSync(dbPath); const oldArchive = fs.readFileSync(archivePath);
+    const midToken = '1000000000001-a1b2c3d4';
+    const midAssets = writeCrashJournal(midToken, 'SWAPPING',
+      { main: 'SWAPPED', archive: 'PREPARED', ml_assets: 'PREPARED' },
+      { main: true, archive: true, ml_assets: false });
+    fs.renameSync(dbPath, midAssets.main.rollback);
+    fs.writeFileSync(dbPath, Buffer.from('new-main-not-committed'));
+    fs.copyFileSync(archivePath, midAssets.archive.stage);
+    fs.mkdirSync(midAssets.ml_assets.stage, { recursive: true });
+    backupService.recoverInterruptedRestores();
+    assert(fs.readFileSync(dbPath).equals(oldMain), 'main 中途 swap 后必须恢复旧字节');
+    assert(fs.readFileSync(archivePath).equals(oldArchive), '尚未 swap 的 archive 必须保持旧字节');
+    assert(!fs.existsSync(mlDir), '原本不存在的 ML 目录不得被回滚凭空创建');
+    assert(!fs.existsSync(journalPath));
+    backupService.recoverInterruptedRestores(); // 第二次启动幂等
+    reopen();
+
+    // 三件套均已 swap、但新主库审计前崩溃：仍必须整组回滚，不能按 destination 存在静默提交。
+    database.closeArchiveDatabase(); database.closeDatabase();
+    const fullMain = fs.readFileSync(dbPath); const fullArchive = fs.readFileSync(archivePath);
+    const fullToken = '1000000000002-b1c2d3e4';
+    const fullAssets = writeCrashJournal(fullToken, 'POST_SWAP_VALIDATED',
+      { main: 'SWAPPED', archive: 'SWAPPED', ml_assets: 'SWAPPED' },
+      { main: true, archive: true, ml_assets: false });
+    fs.renameSync(dbPath, fullAssets.main.rollback); fs.writeFileSync(dbPath, Buffer.from('new-main-no-audit'));
+    fs.renameSync(archivePath, fullAssets.archive.rollback); fs.writeFileSync(archivePath, Buffer.from('new-archive-no-audit'));
+    fs.mkdirSync(mlDir, { recursive: true }); fs.writeFileSync(path.join(mlDir, 'new.json'), '{}');
+    backupService.recoverInterruptedRestores();
+    assert(fs.readFileSync(dbPath).equals(fullMain));
+    assert(fs.readFileSync(archivePath).equals(fullArchive));
+    assert(!fs.existsSync(mlDir));
+    reopen();
+
+    // 回滚失败：不得误报 ROLLED_BACK/COMMITTED，journal 与 rollback 保留；第二次启动可重试成功。
+    database.closeArchiveDatabase(); database.closeDatabase();
+    const retryMain = fs.readFileSync(dbPath);
+    const retryToken = '1000000000003-c1d2e3f4';
+    const retryAssets = writeCrashJournal(retryToken, 'SWAPPING',
+      { main: 'SWAPPED', archive: 'PREPARED', ml_assets: 'PREPARED' },
+      { main: true, archive: true, ml_assets: false });
+    fs.renameSync(dbPath, retryAssets.main.rollback); fs.writeFileSync(dbPath, Buffer.from('new-main-retry'));
+    const originalRename = fs.renameSync;
+    let injected = false;
+    fs.renameSync = (source, target) => {
+      if (!injected && source === retryAssets.main.rollback && target === dbPath) { injected = true; throw new Error('S2 injected rollback rename fault'); }
+      return originalRename(source, target);
+    };
+    assert.throws(() => backupService.recoverInterruptedRestores(), /回滚失败|rollback rename fault/);
+    fs.renameSync = originalRename;
+    const failedJournal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+    assert.strictEqual(failedJournal.phase, 'ROLLBACK_FAILED');
+    assert(fs.existsSync(retryAssets.main.rollback), '回滚失败必须保留 rollback 证据');
+    backupService.recoverInterruptedRestores();
+    assert(fs.readFileSync(dbPath).equals(retryMain));
+    assert(!fs.existsSync(journalPath));
+
+    // journal 路径被篡改时 fail-closed，绝不按不可信绝对路径执行 rm/rename。
+    const tamperToken = '1000000000004-d1e2f3a4';
+    const tamperAssets = writeCrashJournal(tamperToken, 'SWAPPING',
+      { main: 'PREPARED', archive: 'PREPARED', ml_assets: 'PREPARED' },
+      { main: true, archive: true, ml_assets: false });
+    const sentinel = path.join(dir, 'must-not-delete.txt'); fs.writeFileSync(sentinel, 'safe');
+    const tamperedJournal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+    tamperedJournal.assets.main.destination = sentinel;
+    fs.writeFileSync(journalPath, JSON.stringify(tamperedJournal));
+    assert.throws(() => backupService.recoverInterruptedRestores(), /路径或状态非法|拒绝启动/);
+    assert.strictEqual(fs.readFileSync(sentinel, 'utf8'), 'safe');
+    fs.rmSync(journalPath, { force: true }); fs.rmSync(sentinel, { force: true });
+    for (const asset of Object.values(tamperAssets)) fs.rmSync(asset.stage, { recursive: asset.recursive, force: true });
+    reopen();
+
+    // 正常恢复可连续执行两次；每次均需显式 COMMITTED，且不留下 rollback/journal。
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [first] });
+    const restoreOne = await backupService.restoreBackup(password, 'S2 管理员');
+    assert.strictEqual(restoreOne.success, true); assert.strictEqual(restoreOne.state, 'COMMITTED');
+    const restoreTwo = await backupService.restoreBackup(password, 'S2 管理员');
+    assert.strictEqual(restoreTwo.success, true); assert.strictEqual(restoreTwo.state, 'COMMITTED');
+    assert(!fs.existsSync(journalPath));
+
     // 静态契约：backup preload 不再暴露 operatorName，避免以后又把自报 actor 接回来。
     const preload = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
     const backupBlock = preload.slice(preload.indexOf('backup: {'), preload.indexOf('template: {'));
@@ -228,6 +425,7 @@ app.whenReady().then(async () => {
     ipcMain.handle = originalHandle;
     BrowserWindow.getFocusedWindow = originalFocused;
     dialog.showOpenDialog = originalOpen;
+    dialog.showSaveDialog = originalSave;
     try { if (context) context.setCurrentUser(null); } catch (_) {}
     try { if (database) database.closeArchiveDatabase(); } catch (_) {}
     try { if (database) database.closeDatabase(); } catch (_) {}

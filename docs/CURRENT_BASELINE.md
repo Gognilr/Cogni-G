@@ -26,6 +26,7 @@
 
 ## 最近一次完整实测
 
+- V6.3 S2 最终实测（2026-08-05）：迁移 head 保持 `v82`。`npm run verify` exit 0（472s），主回归 `1229/0/29`（共 1258）；S2 备份信任、安全 loader、release trust manifest、P0-E、ML 冷启动及受影响的本地保护/auth/audit/main-thread/IPC/i18n 门均 exit 0。最终 `npm run test:ui` exit 0（170.6s），中英文各 14 页及备份页旅程 0 失败、0 警告。该事实只闭合 S2 声明的仓库门与本机 UI 旅程，不外推在线 ML 全链、现场验收、签名发布或最终 Go/No-Go。
 - 战线切换：2026-08-03 经项目负责人“继续完成 6.3”明确裁定启动 V6.3。切线基点为 `bc4d03e`；数据库迁移 head `v82`，Node `24.14.1`、npm `11.11.0`、Electron `43.2.0`、Python `3.11.9` 均与机器标记/依赖清单一致。切线时无未提交业务源码或迁移差异，已有 V6.3 独立复核文档与清单增补作为受保护输入保留。
 - V6.3 A0 沿用最近一次全项目源码复核的完整门事实：`npm run verify` exit 0（405.7s）、coverage 57.66%（79/137）、10 万规模性能最慢 14.267ms、UI 中英文各 14 页失败/警告均 0、CdpGateway 与 ML 冷启动门通过；独立复核另确认完整门有 29 处跳过，其中 19 处因 `ml_server` 离线，故它们已登记为 V6.3 Q1/C1 待整改，不能被 A0 外推为在线 ML 全链已证。A0 只改入口、基线和 docs-truth，不机械重跑完整 `verify`。
 - 战线切换：2026-08-01 经项目负责人裁定启动 V6.2（承诺范围为全量 45 项，实施仍按 `docs/V6.2/list.md` §10.3 三切片顺序推进）。G0 只改文档与基线标记；G1 新增 characterization 测试与夹具，未改业务代码、数据库或迁移；G2 新增迁移 v70（字段语义身份层），未改任何既有消费者；G3 新增迁移 v71（工件版本登记与失效传播），并把 `decision_run_manifests` 此前恒为 NULL 的 `graph_sha256`/`rule_set_sha256`/`unit_set_sha256` 三列接上真实版本锚（**历史行不回填**）。
@@ -45,6 +46,13 @@
 - 本地源码整改门：`Go`。正式生产结论仍取决于产品/现场证据和提交后的源码包一致性检查；Windows 代码签名按项目负责人指示不纳入本轮。
 
 测试计数属于一次门禁的证据，不是源码可静态推导的事实。每次完整门禁后更新本节的命令、计数、退出码与 commit；机器标记由 docs-truth 强制防漂移。
+
+## V6.3 S2 轮次实测（2026-08-05）
+
+- S2 完成 admin + single-use step-up 的备份/密码/恢复授权，主进程会话 actor，签名三资产、外置 trust anchor、quarantine 前置校验、幂等 restore journal/rollback，以及 fail-closed 的安全 ML loader；发布 staging 新增确定性 trust manifest 生成与 provenance 绑定。迁移 head 保持 `v82`，未新增迁移。
+- 专项门：`npm run build` exit 0；`test:v63-s2-backup-trust` exit 0（48.2s）；`test:v63-s2-safe-artifact-loader` exit 0（1.8s）；`test:v63-s2-release-model-trust` **8/8**、exit 0（16.2s）；`test:p0-e-release` exit 0（15.6s，6 文件/27 哈希）；`test:p0-c-ml-cold-start`、本地保护、state/auth/audit、auth/a11y、main-thread、IPC contract/new-handler 和 i18n 均 exit 0。
+- 完整门：最终 `npm run verify` exit 0（472s），主回归 **1229 passed / 0 failed / 29 skipped**（共 1258）；最终 `npm run test:ui` exit 0（170.6s），中英文各 14 页及备份页旅程 **0 失败 / 0 警告**。
+- 未外推边界：没有 journal 的历史 restore 残留继续 fail-closed、需人工取证；本机未安装可选 LightGBM，未取得其动态兼容证据；19 项离线 ML 跳过仍由 Q1/C1 跟踪。仓库/UI 门不授予现场、签名发布或最终 Go/No-Go。
 
 ## V6.3 S4/S5/S6/B1 轮次实测（2026-08-03）
 

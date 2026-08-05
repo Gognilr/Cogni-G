@@ -43,11 +43,6 @@ function isWithin(candidate, parent) {
   return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`));
 }
 
-function normalizedRealPath(value) {
-  const resolved = path.resolve(value);
-  return process.platform === 'win32' ? resolved.toLocaleLowerCase('en-US') : resolved;
-}
-
 function assertPlainPath(target, kind, root) {
   let stat;
   try {
@@ -58,7 +53,9 @@ function assertPlainPath(target, kind, root) {
   const expectedType = kind.includes('目录') ? stat.isDirectory() : stat.isFile();
   if (stat.isSymbolicLink() || !expectedType) fail(`${kind}必须是普通路径，拒绝 symlink/reparse：${target}`);
   const resolved = fs.realpathSync.native(target);
-  if (normalizedRealPath(resolved) !== normalizedRealPath(target)) fail(`${kind}经 reparse 后改变路径：${target}`);
+  const expectedReal = path.join(fs.realpathSync.native(path.dirname(target)), path.basename(target));
+  const normalize = value => process.platform === 'win32' ? value.toLocaleLowerCase('en-US') : value;
+  if (normalize(resolved) !== normalize(expectedReal)) fail(`${kind}经 reparse 后改变路径：${target}`);
   if (root && !isWithin(path.resolve(target), root)) fail(`${kind}越过模型根目录：${target}`);
   return stat;
 }
