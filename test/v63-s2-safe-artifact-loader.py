@@ -284,29 +284,30 @@ existing_files = [
     existing_root / "ood_detector.pkl",
     existing_root / "xgb_model_prod_light_hc_density_20.pkl",
 ]
-if all(path.is_file() for path in existing_files):
-    with tempfile.TemporaryDirectory(prefix="cogni-v63-s2-ml-existing-") as tmp6:
-        root6 = Path(tmp6)
-        entries6 = []
-        for source in existing_files:
-            target = root6 / source.name
-            shutil.copyfile(source, target)
-            entries6.append({
-                "rel_path": target.name,
-                "size": target.stat().st_size,
-                "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
-            })
-        (root6 / "cognig-ml-trust-manifest.v1.json").write_text(json.dumps({
-            "schema": "cognig.ml.artifact-trust.v1",
-            "version": 1,
-            "files": entries6,
-        }), encoding="utf-8")
+missing_existing = [str(path) for path in existing_files if not path.is_file()]
+assert not missing_existing, f"仓库合法 ML 工件缺失，无法验证兼容性: {missing_existing}"
+with tempfile.TemporaryDirectory(prefix="cogni-v63-s2-ml-existing-") as tmp6:
+    root6 = Path(tmp6)
+    entries6 = []
+    for source in existing_files:
+        target = root6 / source.name
+        shutil.copyfile(source, target)
+        entries6.append({
+            "rel_path": target.name,
+            "size": target.stat().st_size,
+            "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+        })
+    (root6 / "cognig-ml-trust-manifest.v1.json").write_text(json.dumps({
+        "schema": "cognig.ml.artifact-trust.v1",
+        "version": 1,
+        "files": entries6,
+    }), encoding="utf-8")
 
-        existing_scaler = safe_joblib_load(str(root6 / existing_files[0].name), str(root6), "scaler")
-        existing_detector = safe_joblib_load(str(root6 / existing_files[1].name), str(root6), "detector")
-        existing_model = safe_joblib_load(str(root6 / existing_files[2].name), str(root6), "model")
-        assert type(existing_scaler).__name__ == "StandardScaler"
-        assert type(existing_detector).__name__ == "IsolationForest"
-        assert type(existing_model).__name__ == "Booster"
+    existing_scaler = safe_joblib_load(str(root6 / existing_files[0].name), str(root6), "scaler")
+    existing_detector = safe_joblib_load(str(root6 / existing_files[1].name), str(root6), "detector")
+    existing_model = safe_joblib_load(str(root6 / existing_files[2].name), str(root6), "model")
+    assert type(existing_scaler).__name__ == "StandardScaler"
+    assert type(existing_detector).__name__ == "IsolationForest"
+    assert type(existing_model).__name__ == "Booster"
 
 print("V6.3 S2 current repository joblib artifacts remain compatible")

@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { generateArtifactManifest, verifyArtifactManifest } = require('./ml-artifact-manifest');
+const { generateTrustManifests, verifyTrustManifests } = require('./generate-ml-trust-manifests');
 const { loadReleaseContract } = require('./ml-supply-chain');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -261,6 +262,10 @@ function copyTrackedModels(destination) {
   }
 }
 
+function sourceDateEpoch() {
+  return Number.parseInt(run('git', ['show', '-s', '--format=%ct', 'HEAD'], { capture: true }), 10);
+}
+
 function prepareWheelhouse(options, contract) {
   const python = assertPython(path.resolve(options.python || process.env.COGNIG_PYTHON_EXE || ''), contract);
   const destination = path.resolve(options.wheelhouse || process.env.COGNIG_ML_WHEELHOUSE || '');
@@ -324,7 +329,9 @@ function buildArtifactInTemp(options, contract) {
     const staging = path.join(tempRoot, 'staging');
     fs.mkdirSync(staging);
     copyDirectoryStrict(pyinstallerOutput, path.join(staging, 'ml_server'), 'PyInstaller 输出');
-    copyTrackedModels(path.join(staging, 'ml_models'));
+    const stagedModels = path.join(staging, 'ml_models');
+    copyTrackedModels(stagedModels);
+    generateTrustManifests({ modelsRoot: stagedModels, sourceDateEpoch: sourceDateEpoch() });
     const executable = assertPlainFile(
       path.join(staging, 'ml_server', process.platform === 'win32' ? 'ml_server.exe' : 'ml_server'),
       'ML 入口程序'
@@ -375,6 +382,7 @@ function buildRelease(options, contract) {
     assertCleanRepository();
     const staging = assertPlainDirectory(path.resolve(suppliedStaging), 'COGNIG_ML_STAGING');
     const manifest = assertPlainFile(path.join(staging, 'ml-artifact.manifest.json'), 'ML artifact manifest');
+    verifyTrustManifests({ modelsRoot: path.join(staging, 'ml_models'), sourceDateEpoch: sourceDateEpoch() });
     verifyArtifactManifest({ root: ROOT, staging, manifest });
     built = { tempRoot: null, staging, manifest };
   } else {
@@ -396,8 +404,10 @@ function buildRelease(options, contract) {
       COGNIG_RELEASE_OUTPUT: releaseOutput
     };
     verifyArtifactManifest({ root: ROOT, staging: built.staging, manifest: built.manifest });
+    verifyTrustManifests({ modelsRoot: path.join(built.staging, 'ml_models'), sourceDateEpoch: sourceDateEpoch() });
     run(builder, ['--config', path.join(ROOT, 'scripts', 'electron-builder-release.cjs')], { env: releaseEnv });
     verifyArtifactManifest({ root: ROOT, staging: built.staging, manifest: built.manifest });
+    verifyTrustManifests({ modelsRoot: path.join(built.staging, 'ml_models'), sourceDateEpoch: sourceDateEpoch() });
     writeReleaseArtifactChecksums(releaseOutput);
   } finally {
     if (built.tempRoot) safeRemoveTemp(built.tempRoot);

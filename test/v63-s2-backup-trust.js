@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { argon2id } = require('hash-wasm');
 const { app, dialog, BrowserWindow, ipcMain } = require('electron');
 
 function sha256(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
@@ -26,23 +27,48 @@ app.whenReady().then(async () => {
   const originalHandle = ipcMain.handle;
   const originalFocused = BrowserWindow.getFocusedWindow;
   const originalOpen = dialog.showOpenDialog;
+  const originalSave = dialog.showSaveDialog;
   let database;
   let context;
+  let mlPaths;
+  let originalGetMlModelsDir;
   try {
     app.setPath('userData', dir);
     database = require(path.join(root, 'dist', 'main', 'database'));
     database.initDatabase(database.getDatabasePath());
     database.getArchiveDatabase();
     const db = database.getDatabase();
+    mlPaths = require(path.join(root, 'dist', 'main', 'ml-paths'));
+    originalGetMlModelsDir = mlPaths.getMlModelsDir;
+    mlPaths.getMlModelsDir = () => path.join(dir, 'ml-models');
     const { backupService } = require(path.join(root, 'dist', 'services', 'backup-service'));
     const { auditRepository } = require(path.join(root, 'dist', 'repositories', 'audit-repository'));
     const { settingsRepository } = require(path.join(root, 'dist', 'repositories', 'settings-repository'));
+
+    // 损坏但已存在的信任锚必须硬失败；只有真正不存在时才允许首次生成。
+    settingsRepository.set('backup_trust_anchor_v1', 'corrupt-existing-anchor');
+    const { backupTrustService } = require(path.join(root, 'dist', 'services', 'backup-trust-service'));
+    assert.throws(() => backupTrustService.getPublisherIdentity(), /信任锚.*损坏|拒绝静默生成/);
+    settingsRepository.delete('backup_trust_anchor_v1');
 
     const password = 'S2BackupA1';
     const first = path.join(backupDir, 's2-first.cdbenc');
     const second = path.join(backupDir, 's2-second.cdbenc');
     await backupService.writeEncryptedBackup(first, password, 'S2 主进程管理员');
     await backupService.writeEncryptedBackup(second, password, 'S2 主进程管理员');
+
+    // 审计失败不得留下看似完整的未审计三件套。
+    const unaudited = path.join(backupDir, 's2-unaudited.cdbenc');
+    const originalCreateAudit = auditRepository.writeAuditLog;
+    auditRepository.writeAuditLog = (entry, databaseHandle) => {
+      if (entry.action_code === 'DATABASE_BACKUP_CREATED') throw new Error('S2 injected create audit fault');
+      return originalCreateAudit.call(auditRepository, entry, databaseHandle);
+    };
+    await assert.rejects(backupService.writeEncryptedBackup(unaudited, password, 'S2 管理员'), /create audit fault/);
+    auditRepository.writeAuditLog = originalCreateAudit;
+    assert(!fs.existsSync(unaudited));
+    assert(!fs.existsSync(unaudited.replace(/\.cdbenc$/, '.archive.cdbenc')));
+    assert(!fs.existsSync(unaudited.replace(/\.cdbenc$/, '.mlbak')));
 
     const firstArchive = first.replace(/\.cdbenc$/, '.archive.cdbenc');
     const firstMl = first.replace(/\.cdbenc$/, '.mlbak');
@@ -56,6 +82,41 @@ app.whenReady().then(async () => {
     assert.strictEqual(firstVerify.header.backupId, mlVerify.header.backupId);
     assert.strictEqual(firstVerify.header.manifestHash, archiveVerify.header.manifestHash);
     assert.strictEqual(firstVerify.header.manifestHash, mlVerify.header.manifestHash);
+
+    // 红：稀疏超限文件必须在 readFileSync/Buffer 分配前由 stat 体积门拒绝。
+    const oversized = path.join(backupDir, 's2-oversized.cdbenc');
+    const oversizedFd = fs.openSync(oversized, 'w');
+    fs.ftruncateSync(oversizedFd, 2 * 1024 * 1024 * 1024);
+    fs.closeSync(oversizedFd);
+    const oversizedVerify = backupService.verifyBackupIntegrity(oversized);
+    assert.strictEqual(oversizedVerify.valid, false);
+    assert(/体积|上限/.test(oversizedVerify.error), oversizedVerify.error);
+
+    // 红：签名仍合法、migration head 相同但产品 minor/patch 更高，也不能被旧客户端接受。
+    const { canonicalJson } = require(path.join(root, 'dist', 'shared', 'contracts', 'canonical-hash'));
+    const future = path.join(backupDir, 's2-future-version.cdbenc');
+    const originalRaw = fs.readFileSync(first);
+    const originalHeaderLength = originalRaw.readUInt32BE(0);
+    const decodedForVersion = backupService.decryptBackupFile(first, password);
+    const currentParts = app.getVersion().split('.').map(Number);
+    const futureVersion = `${currentParts[0]}.${currentParts[1] + 1}.0`;
+    const futureManifest = JSON.parse(JSON.stringify(decodedForVersion.manifest));
+    futureManifest.appVersion = futureVersion;
+    futureManifest.product.version = futureVersion;
+    futureManifest.product.major = currentParts[0];
+    const futureManifestJson = canonicalJson(futureManifest);
+    const futureSigned = backupTrustService.signManifest(sha256(futureManifestJson));
+    const futureHeader = { ...decodedForVersion.header, appVersion: futureVersion, trust: {
+      ...decodedForVersion.header.trust,
+      manifestJson: futureManifestJson,
+      manifestHash: futureSigned.manifestHash,
+      manifestSignature: futureSigned.signature,
+    } };
+    const futureHeaderBuffer = backupService.serializeHeader(futureHeader);
+    const futureHeaderLength = Buffer.alloc(4); futureHeaderLength.writeUInt32BE(futureHeaderBuffer.length, 0);
+    fs.writeFileSync(future, Buffer.concat([futureHeaderLength, futureHeaderBuffer, originalRaw.subarray(4 + originalHeaderLength)]));
+    const futureDecoded = backupService.decryptBackupFile(future, password);
+    assert.throws(() => backupService.manifestCompatible(futureDecoded.manifest), /更高产品版本|降级恢复/);
 
     // 绿色：签名集内的 ML 资产先进入临时 quarantine，再完成路径/hash dry-run。
     const mainDecoded = backupService.decryptBackupFile(first, password);
@@ -85,21 +146,57 @@ app.whenReady().then(async () => {
     ipcMain.handle = (channel, handler) => handlers.set(channel, handler);
     context = require(path.join(root, 'dist', 'main', 'ipc-context'));
     const system = require(path.join(root, 'dist', 'main', 'ipc', 'system'));
+    const auth = require(path.join(root, 'dist', 'main', 'ipc', 'auth'));
     const ctx = context.createIpcContext();
     system.registerSystemHandlers(ctx);
+    auth.registerAuthHandlers(ctx);
     const { capabilityManager } = require(path.join(root, 'dist', 'main', 'ipc-capabilities'));
-    context.setCurrentUser({ id: 2001, username: 's2-operator', display_name: 'S2 操作员', role: 'operator' });
-    const operatorToken = capabilityManager.issue('backup:setPassword', 2001);
+    const { userRepository } = require(path.join(root, 'dist', 'repositories', 'user-repository'));
+    const accountPassword = 'S2AccountPassA1!';
+    const passwordHash = await argon2id({ password: accountPassword, salt: crypto.randomBytes(16), parallelism: 1, iterations: 3, memorySize: 65536, hashLength: 32, outputType: 'encoded' });
+    const operator = userRepository.create({ username: 's2-operator', display_name: 'S2 操作员', password_hash: passwordHash, role: 'operator' });
+    const admin = userRepository.create({ username: 's2-admin', display_name: 'S2 管理员', password_hash: passwordHash, role: 'admin' });
+
+    // 真实 auth:requestCapability：operator 对四项备份高危操作均无申请入口；
+    // admin 可申请，签发 token 对应 op 且严格一次消费。
+    const backupOps = ['backup:create', 'backup:createWithStored', 'backup:setPassword', 'backup:restore'];
+    context.setCurrentUser(operator);
+    for (const op of backupOps) {
+      const denied = await handlers.get('auth:requestCapability')({}, accountPassword, op);
+      assert.strictEqual(denied.ok, false, `operator 不得申请 ${op}`);
+      assert.strictEqual(denied.errorCode, 'UNAUTHORIZED');
+    }
+    context.setCurrentUser(admin);
+    for (const op of backupOps) {
+      const granted = await handlers.get('auth:requestCapability')({}, accountPassword, op);
+      assert.strictEqual(granted.ok, true, `admin 应可申请 ${op}`);
+      assert.strictEqual(granted.data.op, op);
+      capabilityManager.consume(granted.data.token, op);
+      assert.throws(() => capabilityManager.consume(granted.data.token, op), /capability token|二次验证/);
+    }
+
+    context.setCurrentUser(operator);
+    const operatorToken = capabilityManager.issue('backup:setPassword', operator.id);
     const operatorResult = handlers.get('backup:setPassword')({}, password, operatorToken, '伪造管理员');
     assert.strictEqual(operatorResult.ok, false);
     assert.strictEqual(operatorResult.errorCode, 'UNAUTHORIZED');
 
-    context.setCurrentUser({ id: 2002, username: 's2-admin', display_name: 'S2 管理员', role: 'admin' });
-    const adminToken = capabilityManager.issue('backup:setPassword', 2002);
+    context.setCurrentUser(admin);
+    const adminToken = capabilityManager.issue('backup:setPassword', admin.id);
     const adminResult = handlers.get('backup:setPassword')({}, password, adminToken, '伪造操作人');
     assert.strictEqual(adminResult.ok, true);
     const passwordAudit = db.prepare("SELECT operator_name FROM audit_logs WHERE action_code='BACKUP_PASSWORD_SET' ORDER BY id DESC LIMIT 1").get();
     assert.strictEqual(passwordAudit.operator_name, 'S2 管理员', '审计 actor 必须由主进程会话派生');
+    const storedBeforeAuditFault = settingsRepository.get('backup_password_enc');
+    const originalPasswordAudit = auditRepository.writeAuditLog;
+    auditRepository.writeAuditLog = (entry, databaseHandle) => {
+      if (entry.action_code === 'BACKUP_PASSWORD_SET') throw new Error('S2 injected password audit fault');
+      return originalPasswordAudit.call(auditRepository, entry, databaseHandle);
+    };
+    const failedPassword = backupService.setStoredPassword('ChangedPassA2', 'S2 管理员');
+    auditRepository.writeAuditLog = originalPasswordAudit;
+    assert.strictEqual(failedPassword.success, false);
+    assert.strictEqual(settingsRepository.get('backup_password_enc'), storedBeforeAuditFault, '密码设置与审计必须同一 SQLite 事务回滚');
     const replay = handlers.get('backup:setPassword')({}, password, adminToken);
     assert.strictEqual(replay.ok, false, 'single-use capability 不得重放');
 
@@ -134,6 +231,7 @@ app.whenReady().then(async () => {
     try { if (context) context.setCurrentUser(null); } catch (_) {}
     try { if (database) database.closeArchiveDatabase(); } catch (_) {}
     try { if (database) database.closeDatabase(); } catch (_) {}
+    try { if (mlPaths && originalGetMlModelsDir) mlPaths.getMlModelsDir = originalGetMlModelsDir; } catch (_) {}
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
   }
 }).then(() => app.quit()).catch((error) => {
