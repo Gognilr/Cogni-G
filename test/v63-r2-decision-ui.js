@@ -9,11 +9,32 @@ const vm = require('vm');
 const root = path.resolve(__dirname, '..');
 const pagePath = path.join(root, 'src', 'renderer', 'pages', 'page-decision-center.js');
 const source = fs.readFileSync(pagePath, 'utf8');
+const pipelineSource = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'pipeline.ts'), 'utf8');
+const preloadSource = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
+const pipelineOptionsSource = pipelineSource.slice(
+  pipelineSource.indexOf("ipcMain.handle('decisionPipeline:options'"),
+  pipelineSource.indexOf("ipcMain.handle('decisionPipeline:start'"),
+);
 
-for (const method of ['start', 'get', 'cancel', 'retry']) {
+for (const method of ['options', 'start', 'get', 'cancel', 'retry']) {
   assert.match(source, new RegExp(`window\\.api\\.decisionPipeline\\.${method}\\s*\\(`), `页面必须调用 decisionPipeline.${method}`);
 }
+assert.match(preloadSource, /decisionPipeline:options/, 'preload 必须暴露只读 decisionPipeline:options');
+assert(pipelineOptionsSource.length > 0, 'pipeline registrar 必须注册 options handler');
+assert.match(pipelineOptionsSource, /ctx\.requireAuth\(\)[\s\S]*ctx\.assertTaskAccess\(parsed\.data\.task_id\)/, 'options 必须先认证并验证任务访问');
+assert.match(pipelineOptionsSource, /s\.snapshot_status='VALID'/, 'options 只能返回 VALID 生产证据清单');
+assert.match(pipelineOptionsSource, /ctx\.assertEntityAccess\('run_manifest', manifest\.id, 'execute'\)/, '每个清单必须经过 entity-access-guard execute');
+assert.match(pipelineOptionsSource, /status IN \('active','approved'\)/, '模型必须限制为 active/approved');
+assert.match(pipelineOptionsSource, /DECISION_PIPELINE_OPTIONS_UNAVAILABLE/, '未知和越权任务必须使用统一不泄露错误');
+assert.match(pipelineOptionsSource, /getLatestForManifest\(manifest\.id\)/, 'options 必须使用编排器审计重放一致恢复流水线状态');
+assert.match(pipelineOptionsSource, /active_run: activeRun/, 'options 必须把最近状态交给页面做 RUNNING/FAILED/CANCELLED 恢复');
+assert.match(source, /active_run/, 'renderer 必须消费主进程返回的 active_run');
 assert.match(source, /body \+= _renderDecisionPipelinePanel\(taskId, taskObj, recs, mlPredRaw\)/, '流水线必须嵌入现有决策详情');
+assert.match(source, /<select id="decisionPipelineManifest"/, 'manifest 必须使用安全下拉而非手填 ID');
+assert.match(source, /<select id="decisionPipelineModel"/, 'model 必须使用安全下拉而非手填 ID');
+assert.doesNotMatch(source, /<input id="decisionPipeline(?:Manifest|Model)"/, '不得保留 manifest/model 手填输入框');
+assert.match(source, /id="decisionTaskSelector"/, '决策中心必须提供授权任务/批次选择器');
+assert.match(source, /gwAction\.on\('change', 'dec\.selectTask'\)/, '授权任务/批次选择器必须走委托 action');
 assert.doesNotMatch(source, /window\.open\([^)]*decision|renderParallelDecisionCenter/, '不得新建平行决策中心');
 assert.match(source, /权限、版本、证据与安全结论由主进程重新核验/, '页面必须声明 renderer 不是授权边界');
 
@@ -33,7 +54,6 @@ const sandbox = {
   escapeHtml,
   gwAction: (name, arg) => `data-action="${escapeHtml(name)}" data-arg="${escapeHtml(arg)}"`,
   gwRegisterActions: actions => { registered = actions; },
-  fieldUnit: () => '',
   showToast: () => {},
 };
 sandbox.window.window = sandbox.window;
@@ -41,7 +61,7 @@ vm.createContext(sandbox);
 vm.runInContext(source, sandbox, { filename: pagePath });
 
 assert(registered, '页面必须注册 gwAction action registry');
-for (const action of ['dec.pipelineStart', 'dec.pipelineRefresh', 'dec.pipelineCancel', 'dec.pipelineRetry']) {
+for (const action of ['dec.pipelineStart', 'dec.pipelineRefresh', 'dec.pipelineCancel', 'dec.pipelineRetry', 'dec.selectTask']) {
   assert.strictEqual(typeof registered[action], 'function', `${action} 必须通过 gwRegisterActions 注册`);
 }
 
@@ -57,7 +77,14 @@ const completed = {
   run_id: 'dpr-ui-contract', status: 'COMPLETED', receipt_id: 'receipt-ui-1', failure_code: null,
   steps: Object.keys(stepOutputs).map(step => ({ step, status: 'PASSED', output_sha256: 'a'.repeat(64), output: stepOutputs[step] })),
 };
-sandbox._decisionPipelineUi[7] = { state: completed, error: '<script>must-escape</script>' };
+sandbox._decisionPipelineUi[7] = {
+  state: completed,
+  error: '<script>must-escape</script>',
+  options: {
+    manifests: [{ id: 101, model_version: 'model-v1', evidence_snapshot_id: 'snapshot-v1' }],
+    models: [{ id: 202, model_version: 'model-v1', status: 'active' }],
+  },
+};
 const html = sandbox._renderDecisionPipelinePanel(7, { task_name: 'R2 task' }, [], null);
 
 for (const step of ['O1', 'O2', 'O3', 'O4', 'O5', 'C6']) assert(html.includes(step), `必须渲染 ${step} 状态`);
@@ -67,5 +94,8 @@ assert(html.includes('流水线已安全阻断'), '错误必须以 fail-closed �
 assert(!html.includes('<script>must-escape</script>'), '错误文本必须 escapeHtml');
 assert(!html.includes('<unsafe-reason>'), '拒绝原因必须 escapeHtml');
 assert(html.includes('&lt;unsafe-reason&gt;'), '转义后的拒绝原因必须可见');
+assert(html.includes('<select id="decisionPipelineManifest"'), '必须渲染 manifest selector');
+assert(html.includes('<select id="decisionPipelineModel"'), '必须渲染 model selector');
+assert(html.includes('snapshot-v1'), 'manifest selector 必须展示主进程返回的证据快照');
 
 console.log('V6.3 R2 decision UI contract: real API/actions/six steps/fail-closed passed');

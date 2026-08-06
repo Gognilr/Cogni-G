@@ -8,7 +8,7 @@ const { validateClassifications } = require('../scripts/r2-preload-classificatio
 
 const ROOT = path.resolve(__dirname, '..');
 const LEDGER = path.join(ROOT, 'scripts', 'r2-preload-classifications.json');
-const TODAY = '2026-08-05';
+const TODAY = '2026-08-06';
 const project = analyzeProject({ today: TODAY });
 const ledger = JSON.parse(fs.readFileSync(LEDGER, 'utf8'));
 
@@ -18,10 +18,11 @@ function clone(value) { return JSON.parse(JSON.stringify(value)); }
 function validate(value, today = TODAY) { return validateClassifications(value, { today, project }); }
 
 check(project.ok, 'current IPC contract must be clean');
-check(project.summary.exposedWithoutRenderer === 136, 'analyzeProject() must expose the exact current 136-item preload-only set');
+check(project.summary.exposedWithoutRenderer === 0, 'analyzeProject() must expose the exact current zero-item preload-only set');
 const clean = validate(ledger);
 check(clean.ok, clean.errors.join('\n'));
-check(clean.ledgerCount === 136 && clean.currentCount === 136, 'ledger must exactly cover the live set');
+check(clean.ledgerCount === 136 && clean.activeCount === 0 && clean.currentCount === 0 && clean.retiredCount === 136, 'ledger must retain 136 historical entries while exactly covering zero live entries and 136 retired APIs');
+check(ledger.retiredFromPreload.length === 136 && ledger.retiredFromPreload.every(api => ledger.entries.some(entry => entry.api === api && ['deprecated', 'backend_only'].includes(entry.category))), 'retired preload history must name all 136 retired APIs');
 check(!ledger.entries.some(entry => entry.api.startsWith('decisionPipeline.')), 'the four consumed decisionPipeline APIs must be absent');
 
 const missing = clone(ledger); missing.entries.pop();

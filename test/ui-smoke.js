@@ -481,7 +481,7 @@ async function runV52S1FirstInstallChecks(win) {
         out.econOk = !!(econ && (econ.ok || econ.success || econ.data));
       }
     } catch (e) { out.errors.push('econ:' + e.message); }
-    out.feedbackApiReady = !!(window.api.recommendation && typeof window.api.recommendation.saveFeedback === 'function' && typeof window.api.recommendation.getFeedbacks === 'function');
+    out.feedbackApiReady = !!(window.api.workflow && typeof window.api.workflow.submitExecutionFeedback === 'function' && window.api.recommendation && typeof window.api.recommendation.getFeedbacks === 'function');
     out.reportApiReady = !!(window.api.report && typeof window.api.report.exportPdf === 'function' && typeof window.api.report.exportDoc === 'function');
     const pageIds = ['page-task-center', 'page-ml-monitor', 'page-rules-center', 'page-economics-center', 'page-feedback-center'];
     for (const pageId of pageIds) {

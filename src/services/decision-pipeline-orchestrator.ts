@@ -317,6 +317,17 @@ export class DecisionPipelineOrchestrator {
     return ids.length ? this.get(ids[ids.length - 1]) : null;
   }
 
+  /**
+   * R2 页面恢复用的只读快照：主进程按 manifest 返回最近一次流水线状态。
+   *
+   * 页面不能自行拼接 run_id，也不能直接读取 audit_logs；由编排器复用同一套
+   * 审计重放逻辑，才能把 RUNNING/FAILED/CANCELLED 状态安全地交给受权任务页。
+   */
+  getLatestForManifest(manifestId: number): DecisionPipelineState | null {
+    if (!Number.isSafeInteger(manifestId) || manifestId <= 0) return null;
+    return this.latestForManifest(manifestId);
+  }
+
   private async execute(request: DecisionPipelineInput, initial: DecisionPipelineState, actor: PipelineActor, authorization: PipelineAuthorization, manifest: ReturnType<DecisionPipelineOrchestrator['manifestFacts']>, sessionGuard?: () => void): Promise<DecisionPipelineState> {
     let state = initial;
     const outputs = new Map(state.steps.map(step => [step.step, step.output]));

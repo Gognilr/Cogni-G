@@ -12,9 +12,8 @@ app.whenReady().then(() => {
   const root = path.resolve(__dirname, '..');
   const dist = (...parts) => path.join(root, 'dist', ...parts);
   const preloadSource = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
-  assert(preloadSource.includes('modelChampion: {'), 'H6 preload must expose modelChampion API');
   for (const channel of ['modelChampion:evaluate', 'modelChampion:promote', 'modelChampion:rollback', 'modelChampion:autoRollback']) {
-    assert(preloadSource.includes(channel), `H6 preload must expose ${channel}`);
+    assert(!preloadSource.includes(channel), `R2 backend-only H6 bridge must stay out of preload: ${channel}`);
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v62-h6-'));
   let database;

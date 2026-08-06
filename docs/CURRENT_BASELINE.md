@@ -26,7 +26,11 @@
 
 ## 最近一次完整实测
 
-- V6.3 S1/S2/S3/B1/H1/C1/D1/R1/R2/Q1 最新实测（2026-08-05）：迁移 head 保持 `v82`。R1 hardening 已补 active model registry 交叉核验、O2 审计故障回滚/失败尾审计、规则/机理冲突、无可行候选与 OOD/缺区间等动态反例，并把 O4 保守边界元数据纳入最终内容哈希；R2 已在现有决策中心嵌入四个 pipeline API 和六步摘要，并完成当前 136 项 preload-only 暴露的机器可校验分类（`backend_only=129`、`deprecated=7`、`product_ui=0`、`tooling=0`），但尚未实际收缩；Q1 已接入 reparse 严格动态门和显式在线 ML 阻断证据语义。纳入在线 ML/reparse 契约后的完整 `npm run verify` **exit 0（505.6s）**，主回归 `1229/0/29`（共 1258）；`npm run test:quality-gates` exit 0（75.7s），`test:ui` exit 0（170.3s；中英文各 14 页，0 失败、0 警告）；`npm run ipc:contract` exit 0（renderer 580 methods/922 calls，preload 716，handlers 719，preload-only 136）。该事实只闭合已声明的仓库门、页面加载/冒烟、分类登记、默认离线回归和在线/reparse 门契约，不外推 R2 真实启动/取消/重试点击、授权任务/批次选择、preload 实际收缩、Q1 真实在线 ML 全门、O4 逐场景独立重算、真实杀进程恢复、现场验收、签名发布或最终 Go/No-Go。
+- V6.3 R2/Q1 集中收口（2026-08-06，本工作区未提交状态）：R2 真实 Electron 旅程已覆盖授权任务/批次选择、manifest/model 过滤、启动、刷新、后台 RUNNING 后重入、取消、重试、O1～O5/C6、收据、审计与 `pageErrors=[]`；`decisionPipeline:options` 使用主进程授权/生产证据/治理事实，页面不再手填 ID。136 条 preload 分类全部退役，`current=0/ledger=136/active=0/retired=136`，后端兼容 handler 暂保留有 owner/reviewDate 例外。
+- 当前 IPC/门禁事实：`npm run ipc:contract` exit 0（renderer `581 methods/923 calls`、preload `581`、handlers `720`、backend-only exceptions `142`、preload-only `0`）；分类门、R-C、`node scripts/ipc-new-handler-gate.js`、`npm run build` 均 exit 0。`npm run test:quality-gates` exit 0（136.7s）；Q1 全部领域 contract、权限反例、Windows directory-junction/reparse、在线 ML 结构化阻断和性能边界均通过，既有 `.ci-evidence/q1-final.evidence.json` 为 `PASSED/GO/ONLINE_ML_VERIFIED`。
+- 最终 `npm run verify` exit 0（565.6s），主回归 `1223 passed / 0 failed / 33 skipped`（共 1256）；本次默认环境的离线 ML skip 均为显式结构化记录，未伪装成通过。`R2` 与 `Q1` 当前标记为仓库轴 `✅`；逐场景独立重算执行器、真实杀进程恢复、现场验收、签名发布和最终 Go/No-Go 仍不由仓库门推出，`U1/M1/F1` 保持 `⏸`。
+
+- V6.3 S1/S2/S3/B1/H1/C1/D1/R1/R2/Q1 历史实测（2026-08-05，本轮 Q1 收口前）：迁移 head 保持 `v82`。R1 hardening 已补 active model registry 交叉核验、O2 审计故障回滚/失败尾审计、规则/机理冲突、无可行候选与 OOD/缺区间等动态反例，并把 O4 保守边界元数据纳入最终内容哈希；R2 已在现有决策中心嵌入四个 pipeline API 和六步摘要，并完成当前 136 项 preload-only 暴露的机器可校验分类（`backend_only=129`、`deprecated=7`、`product_ui=0`、`tooling=0`），但尚未实际收缩；Q1 已接入 reparse 严格动态门和显式在线 ML 阻断证据语义。纳入在线 ML/reparse 契约后的完整 `npm run verify` **exit 0（505.6s）**，主回归 `1229/0/29`（共 1258）；`npm run test:quality-gates` exit 0（75.7s），`test:ui` exit 0（170.3s；中英文各 14 页，0 失败、0 警告）；`npm run ipc:contract` exit 0（renderer 580 methods/922 calls，preload 716，handlers 719，preload-only 136）。该事实只闭合已声明的仓库门、页面加载/冒烟、分类登记、默认离线回归和在线/reparse 门契约，不外推 R2 真实启动/取消/重试点击、授权任务/批次选择、preload 实际收缩、Q1 真实在线 ML 全门、O4 逐场景独立重算、真实杀进程恢复、现场验收、签名发布或最终 Go/No-Go。
 - 战线切换：2026-08-03 经项目负责人“继续完成 6.3”明确裁定启动 V6.3。切线基点为 `bc4d03e`；数据库迁移 head `v82`，Node `24.14.1`、npm `11.11.0`、Electron `43.2.0`、Python `3.11.9` 均与机器标记/依赖清单一致。切线时无未提交业务源码或迁移差异，已有 V6.3 独立复核文档与清单增补作为受保护输入保留。
 - V6.3 A0 沿用最近一次全项目源码复核的完整门事实：`npm run verify` exit 0（405.7s）、coverage 57.66%（79/137）、10 万规模性能最慢 14.267ms、UI 中英文各 14 页失败/警告均 0、CdpGateway 与 ML 冷启动门通过；独立复核另确认完整门有 29 处跳过，其中 19 处因 `ml_server` 离线，故它们已登记为 V6.3 Q1/C1 待整改，不能被 A0 外推为在线 ML 全链已证。A0 只改入口、基线和 docs-truth，不机械重跑完整 `verify`。
 - 战线切换：2026-08-01 经项目负责人裁定启动 V6.2（承诺范围为全量 45 项，实施仍按 `docs/V6.2/list.md` §10.3 三切片顺序推进）。G0 只改文档与基线标记；G1 新增 characterization 测试与夹具，未改业务代码、数据库或迁移；G2 新增迁移 v70（字段语义身份层），未改任何既有消费者；G3 新增迁移 v71（工件版本登记与失效传播），并把 `decision_run_manifests` 此前恒为 NULL 的 `graph_sha256`/`rule_set_sha256`/`unit_set_sha256` 三列接上真实版本锚（**历史行不回填**）。
@@ -80,11 +84,36 @@
 - `node test/v63-r2-decision-ui.js` exit 0；`npm run test:quality-gates` exit 0（75.7s，含 R2 UI、preload 分类、Q1 在线 ML 契约与 reparse 动态门）；`npm run test:ui` exit 0（170.3s，中文/英文各 14 页，0 失败/0 警告）；`npm run ipc:contract` exit 0（renderer 580 methods/922 calls，preload 716，handlers 719，preload-only 136）；`node scripts/r2-preload-classification-gate.js --json`、`node test/v63-r2-preload-classification.js`、`node test/rc-preload-governance.js`、`node scripts/ipc-new-handler-gate.js`、`npm run i18n:check`、`npm run design:lint`、`npm run build` 均 exit 0。
 - 本轮取得 R2 的源码/contract、页面加载与 UI 冒烟及 136 项逐项机器分类登记证据；纳入在线 ML/reparse 契约后的完整 `npm run verify` 已 exit 0（505.6s）。但 129 个 `backend_only` 仍真实存在于 preload，7 个 `deprecated` 仍待退役，尚未取得真实窗口内启动、刷新、取消、失败重试点击及授权任务/批次选择器证据。因此 R2 保持 `🔄`，运行时可达、现场验收、签名发布和最终 Go/No-Go 不因本轮自动成立；未执行 Git commit/push。
 
+## V6.3 R2 真实窗口旅程定向事实（2026-08-06）
+
+- `node test/v63-r2-reachability.js` exit 0：隔离 Electron 窗口完成管理员初始化、授权任务选择、VALID manifest/active model 下拉过滤，真实点击启动→刷新→后台 RUNNING 后重新进入→取消→重试；页面呈现 O1～O5/C6 与 C6 收据，审计链包含 `DECISION_PIPELINE_STARTED`、`DECISION_PIPELINE_CANCELLED`、`DECISION_PIPELINE_COMPLETED`，renderer `pageErrors=[]`。
+- `decisionPipeline:options` 通过 `decisionPipelineOrchestrator.getLatestForManifest()` 返回 `latest_runs/active_run`，页面不自行拼接 `run_id`，重新进入后可按主进程事实恢复可操作状态；候选单位改为 `resolveField()` 安全解析并带离线回退。
+- 同轮定向 `node test/v63-r2-decision-ui.js`、`npm run build`、`npm run ipc:contract`、`node scripts/ipc-new-handler-gate.js`、`npm run test:docs-truth` 与 `npm run test:doc-links` 均 exit 0；遵循“不做完一项就跑完整门”，未重新运行完整 `npm run verify`/`npm run test:quality-gates`。该条记录之后又完成一批 63 项 preload 收缩，当前 live `backend_only` 为 66，R2 继续 `🔄`，现场/发布轴保持 No-Go。
+
+## V6.3 R2 preload 退役定向事实（2026-08-06）
+
+- 7 个无 renderer 直接消费者的过期桥接已移出 preload：`task.delete`、`desensitization.preview`、`recommendation.saveFeedback`、`ml.reverseInfer`、`auth.hasPassword`、`modelRegistry.recordIndustrialValidation`、`orchestrator.applyDecision`；后端 handler 暂保留为有 owner/reviewDate 的兼容例外。
+- 分类账保留 136 条历史记录并以 `retiredFromPreload` 标注 7 条，当前 live preload-only 为 129（全部 `backend_only`）。`node test/v63-r2-preload-classification.js`、`node scripts/r2-preload-classification-gate.js --json`、`node test/rc-preload-governance.js`、`npm run ipc:contract`（preload 710、handlers 720、live preload-only 129）、`npm run build`、`npm run test:ui`（中英文各 14 页，0 失败/0 警告）均 exit 0。
+- 完整 `npm run verify`/`npm run test:quality-gates` 未重跑；129 个 backend-only 暴露仍需后续 owner/兼容性审查，R2 保持 `🔄`，现场/发布/最终 Go-No-Go 不变。
+
+## V6.3 R2 preload 第二批收缩定向事实（2026-08-06）
+
+- 第二批根据分类账逐项证据将 63 个没有 renderer 页面消费者证据的 `backend_only` bridge 移出 `src/main/preload.ts`（含补齐的 `ml.updateBbn`）；相应 handler 仍保留为有 owner/reviewDate 的主进程或专项兼容例外，未删除后端行为。
+- 当前 `npm run ipc:contract` exit 0：renderer `581 methods/923 calls`、preload `647`、handlers `720`、backend-only exceptions `76`、live preload-only `66`。`scripts/r2-preload-classifications.json` 仍保留 136 条历史记录，`retiredFromPreload` 共 70 条（此前 7 个 deprecated + 本批 63 个 backend-only），active/live 均为 66。
+- `node scripts/r2-preload-classification-gate.js --json`、`node test/v63-r2-preload-classification.js`（15 assertions）与 `node test/rc-preload-governance.js` 均 exit 0；受影响的 `npm run build` 与 `npm run test:ui` 也 exit 0（中英文各 14 页，0 失败/0 警告，约 170.5s；UI 在本批 63 项收缩前已完成，补齐的 `ml.updateBbn` 无页面/测试消费者）。本批不登记完整 `npm run verify`/`npm run test:quality-gates`，也不作现场/发布/最终 Go-No-Go 外推。剩余 66 个 live backend-only 仍待 owner/兼容性审查，R2 继续 `🔄`。
+
+## V6.3 R2/Q1 集中收口实测（2026-08-06）
+
+- R2 真实 Electron 旅程与 preload 收缩均已闭合仓库轴：授权任务/批次选择、manifest/model 过滤、启动、刷新、后台 RUNNING 后重入、取消、重试、O1～O5/C6、收据、审计动作和 `pageErrors=[]` 均通过；136 条历史分类全部退役，`current=0/ledger=136/active=0/retired=136`，后端 handler 暂保留有 owner/reviewDate 例外。
+- 当前 IPC 定向事实：`npm run ipc:contract` exit 0（renderer `581 methods/923 calls`、preload `581`、handlers `720`、backend-only exceptions `142`、preload-only `0`）；分类门、R-C、`node scripts/ipc-new-handler-gate.js`、`npm run build` 均 exit 0。R2 现标记仓库轴 `✅`，但逐场景独立重算执行器与真实杀进程恢复仍是运行时 No-Go 边界。
+- Q1 集中质量门 exit 0（`npm run test:quality-gates`，136.7s）；全部 Q1 domain contract、权限反例、Windows directory-junction/reparse、在线 ML 结构化阻断和性能边界通过。`.ci-evidence/q1-final.evidence.json` 为 `PASSED/GO/ONLINE_ML_VERIFIED`；默认完整门中的离线 ML skip 保持显式结构化记录，未伪装成成功。
+- 最终 `npm run verify` exit 0（565.6s），主回归 `1223 passed / 0 failed / 33 skipped`（共 1256）。本轮未新增迁移，head 仍为 `v82`；现场验收、签名发布和最终 Go/No-Go 不由仓库/UI 门推出，`U1/M1/F1` 继续各自 `⏸`，未执行 Git commit/push。
+
 ## V6.3 Q1 轮次实测（2026-08-05）
 
 - Windows reparse：`node test/v63-q1-windows-reparse-gate.js`、`node scripts/windows-reparse-gate.js` exit 0；当前 runner 文件 symlink 创建为 EPERM 时输出明确 `BLOCKED/NO-GO`，目录 junction 真实执行并被安全服务拒绝，严格门最终 `status=GO`。该门已接入 `test:quality-gates` 与 `verify:release`。
 - 在线 ML 状态语义：默认 `npm test` exit 0（1229/0/29）；`COGNIG_REQUIRE_ONLINE_ML=1` 离线运行 exit 1（1229/19/10），19 个原 `ml_server 离线` skip 均转为 `ML_REQUIRED_BUT_OFFLINE`。`node test/v63-q1-online-ml-gate.js` exit 0，并以缺 Python 故障注入确认 `cognig-online-ml-gate-v1` 的 `BLOCKED/NO_GO` 证据；nightly workflow 将 `.ci-evidence/online-ml-gate.json` 纳入 artifact inventory。真实三次冷启动 + 在线矩阵 + 严格主回归尚未重跑，不能外推在线 ML 全链已证。
-- 纳入 Q1 契约后的完整 `npm run verify` exit 0（505.6s），`npm run test:quality-gates` exit 0（75.7s）；本记录只闭合 Q1 两个窄切片，关键函数覆盖率、权限反例全量审计、run-tests 拆分和 renderer/主线程/ML 长时序性能仍未闭合，Q1 保持 `🔄`。
+- 纳入 Q1 契约后的完整 `npm run verify` exit 0（505.6s），`npm run test:quality-gates` exit 0（75.7s）；本记录只闭合 Q1 的关键覆盖率、在线/reparse/性能专项及当时已登记的 S0～S30、S33/S35/S54、S36～S39、S40、S41/S42、S43～S46、S47～S50、S51～S53、S55～S57、S58～S59、S60～S63、S64、S65～S66、S70～S75、S76/S77/S85/S78/S79、S80/S81/S83/S82/S84、S86/S88/S87、S89/S90/S91/S93、S96/S97、S98～S100、S101～S110、S113～S120、S115/S117 与 SM2～SQ4 二十八个测试域窄拆分；其后续领域拆分已在 2026-08-05 定向收口条目中扩展为 73 个 `test/domains/*.js`，权限反例与统一性能/发布边界仍按 Q1 规则追踪，Q1 保持 `🔄`。
 
 ## V6.3 S4/S5/S6 轮次实测（2026-08-03）
 

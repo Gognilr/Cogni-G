@@ -9632,4 +9632,10 @@ window.__I18N_EN = {
   "主进程拒绝启动流水线": "The main process rejected the pipeline start",
   "缺少可操作的流水线标识": "No actionable pipeline ID is available",
   "流水线操作失败": "Pipeline operation failed",
+  "当前任务没有同时满足权限、VALID 证据与版本约束的清单和模型": "The current task has no manifest and model that satisfy authorization, VALID evidence, and version constraints together",
+  "所选清单或模型不在主进程授权选项中": "The selected manifest or model is not in the main-process authorization options",
+  "授权清单或模型加载失败": "Failed to load authorized manifests or models",
+  "暂无匹配的权威模型": "No matching authoritative model is available",
+  "暂无可执行运行清单": "No executable run manifest is available",
+  "清单与模型选择已安全阻断": "Manifest and model selection safely blocked",
 };

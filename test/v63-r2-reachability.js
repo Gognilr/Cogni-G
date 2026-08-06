@@ -1,0 +1,349 @@
+'use strict';
+
+/**
+ * V6.3 R2 TC63-REACHABILITY：真实 Electron 窗口旅程。
+ *
+ * 本门不替代 R1 IPC E2E，也不把 renderer 内部函数当作用户行为：
+ *   1. 首次安装并登录真实窗口；
+ *   2. 通过主进程当前数据库连接植入最小、受权、VALID 夹具；
+ *   3. 真实选择授权任务/批次，点击启动与刷新；
+ *   4. 在主进程后台制造 RUNNING，重新进入页面后点击取消，再点击失败/取消重试。
+ *
+ * 夹具只存在于临时 userData，ML 预测替身只在本测试的主进程内注入；
+ * 所有实际动作仍从 Chromium DOM 事件经 preload → IPC → service 完成。
+ */
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { _electron } = require('playwright');
+
+const ROOT = path.resolve(__dirname, '..');
+const ADMIN = { displayName: 'R2 UI 管理员', username: 'r2uiadmin', password: 'R2Ui@12345' };
+const NOW = '2026-08-06T00:00:00.000Z';
+const sha = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
+
+function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+
+function makeRequest(manifestId, modelId, idempotencyKey, supersedesRunId = null) {
+  return {
+    manifest_id: manifestId,
+    idempotency_key: idempotencyKey,
+    intent: { goal: '在安全边界内验证 R2 UI 可达旅程', preferred_strategy: 'BALANCED' },
+    candidates: [{
+      contract: 'decision_candidate_envelope.v1',
+      candidate_id: `r2-ui-${idempotencyKey}`,
+      source: 'GPBO',
+      snapshot_id: 'renderer-fake-snapshot',
+      process_code: 'RENDERER-FAKE-PC',
+      model_registry_id: modelId,
+      feature_schema_sha256: sha('r2-ui-features'),
+      constraint_set_sha256: sha('r2-ui-constraints'),
+      variables: [{ field_code: 'MV_TEMP', from_value: 486, to_value: 490, unit: 'C', max_step: 10, max_rate: 10 }],
+      predicted_outcomes: { MV_TEMP: { point: 490, lower: 480, upper: 500, unit: 'C' } },
+      ood: 'IN_DOMAIN',
+      cvar: 0.1,
+      cvar_status: 'CALIBRATED',
+      objective_values: { MV_TEMP: 490 },
+      random_seed: 7,
+    }],
+    objective_senses: { MV_TEMP: 'maximize' },
+    ...(supersedesRunId ? { supersedes_run_id: supersedesRunId } : {}),
+  };
+}
+
+async function seedFixture(app) {
+  return app.evaluate(({ app: electronApp }, args) => {
+    const req = process.mainModule.require.bind(process.mainModule);
+    const sha = value => req('crypto').createHash('sha256').update(String(value)).digest('hex');
+    const dbModule = req(req('path').join(args.root, 'dist', 'main', 'database'));
+    const db = dbModule.getDatabase();
+    const { governanceService } = req(req('path').join(args.root, 'dist', 'services', 'governance-service'));
+    const { mlBridgeService } = req(req('path').join(args.root, 'dist', 'services', 'ml-bridge-service'));
+    const actor = { userId: 1, name: args.actorName, role: 'admin' };
+    const taskCode = 'R2-UI-TASK';
+    const batchId = 'r2-ui-batch';
+    const snapshotId = 'r2-ui-snapshot';
+    const now = args.now;
+
+    const ids = db.transaction(() => {
+      db.prepare(`INSERT OR IGNORE INTO production_batches
+        (id,process_code,batch_type,batch_no,start_time,end_time,status,plant_code,created_by_user_id,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
+        batchId, 'needle_coke', 'process', 'R2-UI-001', now, now, 'confirmed', 'R2-UI-PLANT', 1, now, now,
+      );
+      let task = db.prepare('SELECT id FROM analysis_tasks WHERE task_code=?').get(taskCode);
+      if (!task) {
+        const result = db.prepare(`INSERT INTO analysis_tasks
+          (task_code,task_name,task_type,task_source,linked_batch_code,plant_code,shift_code,
+           operator_name,creator_name,creator_user_id,responsible_user_id,executor_user_id,
+           confidentiality_level,outbound_permission,task_status,target_summary,review_status,
+           feedback_status,is_archived,analysis_completed_at,process_code,production_batch_id)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+          taskCode, 'R2 UI 可达测试任务', 'process_optimization', 'r2_reachability_fixture', batchId,
+          'R2-UI-PLANT', 'A', args.actorName, args.actorName, 1, 1, 1, 'internal', 0,
+          'awaiting_expert_decision', '验证真实决策流水线页面旅程', 'review_completed', 'pending', 0, now, 'needle_coke', batchId,
+        );
+        task = { id: Number(result.lastInsertRowid) };
+      }
+      const taskId = Number(task.id);
+      db.prepare(`INSERT OR REPLACE INTO production_evidence_snapshots
+        (id,task_id,batch_id,process_code,evidence_status,data_grade,model_status,ood_status,rule_status,
+         safety_status,economic_status,evidence_json,snapshot_status,snapshot_sha256,
+         evidence_window_start,evidence_window_end,evidence_timezone,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        snapshotId, taskId, batchId, 'needle_coke', 'QUALIFIED', 'A', 'QUALIFIED', 'IN_DOMAIN',
+        'corroborated', 'WITHIN', 'ACTUAL_COMPLETE',
+        JSON.stringify({ dims: { mv: 'MV_ACTIONABLE', physicsCheckPassed: true } }), 'VALID', sha('r2-ui-snapshot'),
+        now, now, 'UTC', now,
+      );
+
+      const training = db.prepare(`INSERT OR IGNORE INTO model_training_runs
+        (process_code,source_type,source_reference,training_run_id,dataset_snapshot_json,dataset_sha256,
+         training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name,created_at)
+        VALUES ('needle_coke','LOCAL_TRAINING','r2-ui-fixture','r2-ui-training','{}',?,'{}','{}','{}','validated',1,?,?)`)
+        .run(sha('r2-ui-dataset'), args.actorName, now);
+      const trainingId = Number((db.prepare("SELECT id FROM model_training_runs WHERE training_run_id='r2-ui-training'").get() || {}).id || training.lastInsertRowid);
+      db.prepare(`INSERT OR IGNORE INTO ml_model_registry
+        (model_version,process_code,training_run_evidence_id,training_run_id,dataset_sha256,evidence_sha256,
+         training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name,created_at)
+        VALUES ('r2-ui-model','needle_coke',?,'r2-ui-training',?,?, '{}','{}','{}','active',1,?,?)`)
+        .run(trainingId, sha('r2-ui-dataset'), sha('r2-ui-model-evidence'), args.actorName, now);
+      const modelId = Number(db.prepare("SELECT id FROM ml_model_registry WHERE model_version='r2-ui-model'").get().id);
+      // O1 的 GPBO 编译要求工艺存在明确的 MV 白名单、单位、量纲和安全范围。
+      db.prepare(`INSERT OR REPLACE INTO field_dictionary
+        (field_code,field_name,process_code,field_category,data_type,unit,standard_field_type,
+         safe_range_min,safe_range_max,max_step_change,variable_role,is_manipulable)
+        VALUES ('MV_TEMP','R2 可调温度','needle_coke','process','number','C','temperature',0,1000,10,'MV',1)`).run();
+      db.prepare(`INSERT OR IGNORE INTO field_type_dimensions
+        (standard_field_type,m_exp,l_exp,t_exp,theta_exp,dimensionless,pack_id)
+        VALUES ('temperature',0,0,0,1,0,'r2-ui')`).run();
+
+      // whatif_snapshot manifests are entity-scoped through whatif_runs; the
+      // entity-access guard rejects a manifest whose entity_id has no matching
+      // whatif run, even for the admin fixture actor.
+      let whatif = db.prepare('SELECT id FROM whatif_runs WHERE task_id=? LIMIT 1').get(taskId);
+      if (!whatif) {
+        const result = db.prepare(`INSERT INTO whatif_runs
+          (task_id,overrides_json,result_json,created_at)
+          VALUES (?, '{}', '{}', ?)`)
+          .run(taskId, now);
+        whatif = { id: Number(result.lastInsertRowid) };
+      }
+      const whatifId = Number(whatif.id);
+
+      const manifest = db.prepare(`INSERT INTO decision_run_manifests
+        (entity_type,entity_id,task_id,evidence_snapshot_id,input_snapshot_sha256,model_version,model_pool_sha256,
+         graph_sha256,rule_set_sha256,unit_set_sha256,algorithm_version,settings_json,manifest_sha256,created_at)
+        VALUES ('whatif_snapshot',?,?,?,?,?,?,?,?,?,'r2-ui-algorithm','{}',?,?)`).run(
+        whatifId, taskId, snapshotId, sha('r2-ui-input'), 'r2-ui-model', sha('r2-ui-pool'), sha('r2-ui-graph'),
+        sha('r2-ui-rules'), sha('r2-ui-units'), sha('r2-ui-manifest'), now,
+      );
+      const manifestId = Number(manifest.lastInsertRowid);
+      db.prepare(`INSERT OR REPLACE INTO ml_prediction_results
+        (task_id,prediction_json,shap_json,anomaly_flags_json,model_version,computed_at)
+        VALUES (?,?,?,?,?,?)`).run(
+        taskId,
+        JSON.stringify({ predictions: [{ field_code: 'MV_TEMP', field_name: 'R2 可调温度', current_value: 486, predicted_value: 490, lower: 480, upper: 500, unit: 'C' }] }),
+        '{}', '{}', 'r2-ui-model', now,
+      );
+      return { taskId, manifestId, modelId };
+    })();
+
+    const scope = governanceService.resolveResourceScope('DECISION_CANDIDATE', String(ids.manifestId));
+    try {
+      governanceService.grantAccess(actor, 1, 'ANALYST', {
+        action: 'CREATE', resource_type: 'DECISION_CANDIDATE', resource_id: String(ids.manifestId), scope,
+      });
+    } catch (error) {
+      if (!String(error && error.message || error).includes('已存在')) throw error;
+    }
+    mlBridgeService.predictEphemeral = async () => ({
+      prediction_json: JSON.stringify({ predictions: [{ field_code: 'MV_TEMP', predicted_value: 490, lower: 480, upper: 500, unit: 'C' }] }),
+      ood_status: 'in_dist',
+    });
+    return ids;
+  }, { root: ROOT, actorName: ADMIN.displayName, now: NOW });
+}
+
+async function patchMl(app, delayMs) {
+  await app.evaluate(({ app: electronApp }, { delay }) => {
+    const req = process.mainModule.require.bind(process.mainModule);
+    const { mlBridgeService } = req(req('path').join(electronApp.getAppPath(), 'dist', 'services', 'ml-bridge-service'));
+    mlBridgeService.predictEphemeral = async () => {
+      if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+      return {
+        prediction_json: JSON.stringify({ predictions: [{ field_code: 'MV_TEMP', predicted_value: 490, lower: 480, upper: 500, unit: 'C' }] }),
+        ood_status: 'in_dist',
+      };
+    };
+  }, { delay: delayMs });
+}
+
+async function latestRun(app, manifestId) {
+  return app.evaluate(({ app: electronApp }, id) => {
+    const req = process.mainModule.require.bind(process.mainModule);
+    const db = req(req('path').join(electronApp.getAppPath(), 'dist', 'main', 'database')).getDatabase();
+    const rows = db.prepare(`SELECT action_target_uuid AS run_id, detail_json
+      FROM audit_logs WHERE action_target_type='decision_pipeline_run'
+        AND action_code='DECISION_PIPELINE_STARTED' ORDER BY id DESC`).all();
+    for (const row of rows) {
+      try { const detail = JSON.parse(row.detail_json || '{}'); if (Number(detail.manifest_id) === Number(id)) return row.run_id; }
+      catch (_) { /* ignore malformed unrelated audit row */ }
+    }
+    return null;
+  }, manifestId);
+}
+
+async function backgroundStart(app, fixture, supersedesRunId, delayMs) {
+  return app.evaluate(({ app: electronApp }, args) => {
+    const req = process.mainModule.require.bind(process.mainModule);
+    const path = req('path');
+    const { decisionPipelineOrchestrator } = req(path.join(electronApp.getAppPath(), 'dist', 'services', 'decision-pipeline-orchestrator'));
+    const { governanceService } = req(path.join(electronApp.getAppPath(), 'dist', 'services', 'governance-service'));
+    const { mlBridgeService } = req(path.join(electronApp.getAppPath(), 'dist', 'services', 'ml-bridge-service'));
+    mlBridgeService.predictEphemeral = async () => {
+      await new Promise(resolve => setTimeout(resolve, args.delayMs));
+      return { prediction_json: JSON.stringify({ predictions: [{ field_code: 'MV_TEMP', predicted_value: 490, lower: 480, upper: 500, unit: 'C' }] }), ood_status: 'in_dist' };
+    };
+    const actor = { userId: 1, name: args.actorName, role: 'admin' };
+    const scope = governanceService.resolveResourceScope('DECISION_CANDIDATE', String(args.fixture.manifestId));
+    const grant = governanceService.assertAccess(actor, {
+      action: 'CREATE', resource_type: 'DECISION_CANDIDATE', resource_id: String(args.fixture.manifestId), scope,
+    });
+    const request = args.request;
+    globalThis.__r2ReachabilityPending = decisionPipelineOrchestrator.start(request, actor, { ...grant, scope })
+      .catch(error => ({ error: String(error && error.message || error) }));
+    const db = req(path.join(electronApp.getAppPath(), 'dist', 'main', 'database')).getDatabase();
+    const row = db.prepare("SELECT action_target_uuid AS run_id FROM audit_logs WHERE action_code='DECISION_PIPELINE_STARTED' ORDER BY id DESC LIMIT 1").get();
+    return row ? row.run_id : null;
+  }, { fixture, request: makeRequest(fixture.manifestId, fixture.modelId, `r2-bg-${Date.now()}`, supersedesRunId), delayMs, actorName: ADMIN.displayName });
+}
+
+async function main() {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-v63-r2-ui-'));
+  let app;
+  try {
+    app = await _electron.launch({
+      executablePath: require('electron'),
+      args: ['--disable-gpu', '--no-sandbox', `--user-data-dir=${userData}`, '.'],
+      cwd: ROOT,
+      env: { ...process.env, GZT_SMOKE: '1', GZT_SMOKE_USERDATA: userData },
+    });
+    const win = await app.firstWindow();
+    const pageErrors = [];
+    win.on('pageerror', error => pageErrors.push(String(error && error.message || error)));
+
+    await win.waitForSelector('#authInitForm', { state: 'visible', timeout: 40000 });
+    await win.fill('#initDisplayName', ADMIN.displayName);
+    await win.fill('#initUsername', ADMIN.username);
+    await win.fill('#initPassword', ADMIN.password);
+    await win.fill('#initPasswordConfirm', ADMIN.password);
+    await win.click('#authSubmitBtn');
+    await win.waitForFunction(() => {
+      const hidden = (id) => { const node = document.getElementById(id); return !node || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden'; };
+      return hidden('authOverlay') && hidden('startupOverlay');
+    }, { timeout: 40000 });
+
+    const fixture = await seedFixture(app);
+    await win.evaluate(() => window.switchPage('page-decision-center'));
+    await win.waitForSelector('#decisionTaskSelector', { state: 'visible', timeout: 15000 });
+    const taskOption = win.locator(`#decisionTaskSelector option[value="${fixture.taskId}"]`);
+    await taskOption.waitFor({ state: 'attached', timeout: 10000 });
+    await win.selectOption('#decisionTaskSelector', String(fixture.taskId));
+    await win.waitForSelector('#decisionPipelinePanel', { state: 'visible', timeout: 20000 });
+    await win.waitForSelector('#decisionPipelineManifest option', { state: 'attached', timeout: 10000 });
+    await win.waitForSelector('#decisionPipelineModel option', { state: 'attached', timeout: 10000 });
+    // 初始化管理员后首用向导仍可能留在全局 dialog；将其关闭后再走真实页面点击，
+    // 避免测试以 overlay 拦截误判流水线按钮不可达。
+    await win.evaluate(() => {
+      try { if (typeof closeModal === 'function') closeModal(); } catch (_) { /* ignore */ }
+      document.querySelectorAll('dialog[open]').forEach((dialog) => {
+        try { dialog.close(); } catch (_) { /* ignore */ }
+        if (dialog.parentNode) dialog.parentNode.removeChild(dialog);
+      });
+    });
+    await win.waitForTimeout(500);
+    const selectors = await win.evaluate(() => ({
+      selectedTask: String(window._currentDecisionTaskId || ''),
+      manifestCount: document.querySelectorAll('#decisionPipelineManifest option[value]:not([value=""])').length,
+      modelCount: document.querySelectorAll('#decisionPipelineModel option[value]:not([value=""])').length,
+      startDisabled: document.querySelector('[data-action="dec.pipelineStart"]')?.hasAttribute('disabled') || false,
+    }));
+    assert.strictEqual(selectors.selectedTask, String(fixture.taskId));
+    assert(selectors.manifestCount > 0 && selectors.modelCount > 0, '真实授权任务必须返回可执行 manifest/model 下拉选项');
+    assert.strictEqual(selectors.startDisabled, false, '存在授权选项时启动按钮不得被禁用');
+
+    await win.click('[data-action="dec.pipelineStart"]');
+    try {
+      await win.waitForFunction(() => document.querySelector('#decisionPipelinePanel')?.textContent.includes('COMPLETED'), { timeout: 30000 });
+    } catch (error) {
+      const diagnostics = await win.evaluate(() => ({
+        text: document.querySelector('#decisionPipelinePanel')?.textContent,
+        state: window._decisionPipelineUi && window._decisionPipelineUi[window._currentDecisionTaskId],
+      }));
+      const audit = await app.evaluate(({ app: electronApp }) => {
+        const req = process.mainModule.require.bind(process.mainModule);
+        const db = req(req('path').join(electronApp.getAppPath(), 'dist', 'main', 'database')).getDatabase();
+        return db.prepare("SELECT action_code,detail_json FROM audit_logs WHERE action_target_type='decision_pipeline_run' ORDER BY id DESC LIMIT 8").all();
+      });
+      console.error('R2 start diagnostics:', diagnostics, audit);
+      throw error;
+    }
+    const afterStart = await win.evaluate(() => ({
+      state: window._decisionPipelineUi && window._decisionPipelineUi[window._currentDecisionTaskId]?.state,
+      statusText: document.querySelector('#decisionPipelinePanel')?.textContent,
+      sixSteps: ['O1', 'O2', 'O3', 'O4', 'O5', 'C6'].every(code => document.querySelector('#decisionPipelinePanel')?.textContent.includes(code)),
+      receipt: document.querySelector('#decisionPipelinePanel')?.textContent.includes('收据标识'),
+    }));
+    assert(afterStart.sixSteps && afterStart.state && afterStart.state.receipt_id, '真实启动点击后页面必须呈现 O1-O5/C6 与收据状态');
+
+    await win.click('[data-action="dec.pipelineRefresh"]');
+    await win.waitForFunction(() => document.querySelector('#decisionPipelinePanel')?.textContent.includes('COMPLETED'), { timeout: 15000 });
+    const afterRefresh = await win.evaluate(() => window._decisionPipelineUi && window._decisionPipelineUi[window._currentDecisionTaskId]?.state?.status);
+    assert.strictEqual(afterRefresh, 'COMPLETED', '真实刷新点击后必须回读主进程完成状态');
+
+    const completedRunId = await latestRun(app, fixture.manifestId);
+    assert(completedRunId, '启动后必须存在可重放的流水线 run_id');
+    const backgroundRunId = await backgroundStart(app, fixture, completedRunId, 4000);
+    assert(backgroundRunId, '后台运行夹具必须先落 RUNNING 审计，再进入页面');
+
+    await win.click('[data-action="dec.closeDetail"]');
+    await win.waitForSelector('#decisionTaskSelector', { state: 'visible', timeout: 15000 });
+    await win.selectOption('#decisionTaskSelector', String(fixture.taskId));
+    await win.waitForSelector('[data-action="dec.pipelineCancel"]', { state: 'visible', timeout: 15000 });
+    await win.click('[data-action="dec.pipelineCancel"]');
+    await win.waitForFunction(() => document.querySelector('#decisionPipelinePanel')?.textContent.includes('CANCELLED'), { timeout: 15000 });
+    const afterCancel = await win.evaluate(() => window._decisionPipelineUi && window._decisionPipelineUi[window._currentDecisionTaskId]?.state?.status);
+    assert.strictEqual(afterCancel, 'CANCELLED', '真实取消点击后必须呈现主进程 CANCELLED 状态');
+
+    await patchMl(app, 0);
+    await win.waitForSelector('[data-action="dec.pipelineRetry"]', { state: 'visible', timeout: 10000 });
+    await win.click('[data-action="dec.pipelineRetry"]');
+    await win.waitForFunction(() => document.querySelector('#decisionPipelinePanel')?.textContent.includes('COMPLETED'), { timeout: 30000 });
+    const afterRetry = await win.evaluate(() => window._decisionPipelineUi && window._decisionPipelineUi[window._currentDecisionTaskId]?.state?.status);
+    assert.strictEqual(afterRetry, 'COMPLETED', '真实重试点击后必须呈现主进程 COMPLETED 状态');
+    assert.strictEqual(pageErrors.length, 0, `R2 真实旅程不应出现 renderer pageerror: ${pageErrors.slice(0, 3).join(' | ')}`);
+
+    const output = await app.evaluate(({ app: electronApp }, manifestId) => {
+      const req = process.mainModule.require.bind(process.mainModule);
+      const db = req(req('path').join(electronApp.getAppPath(), 'dist', 'main', 'database')).getDatabase();
+      const rows = db.prepare("SELECT action_code FROM audit_logs WHERE action_target_type='decision_pipeline_run' ORDER BY id DESC LIMIT 80").all();
+      return { manifestId, actions: rows.map(row => row.action_code) };
+    }, fixture.manifestId);
+    for (const action of ['DECISION_PIPELINE_STARTED', 'DECISION_PIPELINE_CANCELLED', 'DECISION_PIPELINE_COMPLETED']) {
+      assert(output.actions.includes(action), `审计链必须包含 ${action}`);
+    }
+    console.log('V6.3 R2 TC63-REACHABILITY: real task selector/start/refresh/cancel/retry UI journey passed');
+    return 0;
+  } finally {
+    if (app) await app.close().catch(() => {});
+    try { fs.rmSync(userData, { recursive: true, force: true }); } catch (_) { /* 临时目录清理失败不覆盖主断言 */ }
+  }
+}
+
+main().then(code => { process.exit(code); }).catch(error => {
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+});

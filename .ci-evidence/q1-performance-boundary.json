@@ -1,0 +1,45 @@
+{
+  "schema": "cognig-q1-performance-boundary-v1",
+  "gate": "q1_performance_boundary",
+  "gate_status": "PASSED",
+  "decision": "GO",
+  "reason_code": "Q1_PERFORMANCE_BOUNDARY_VERIFIED",
+  "phase": "complete",
+  "started_at": "2026-08-06T01:33:29.332Z",
+  "finished_at": "2026-08-06T01:33:33.960Z",
+  "duration_ms": 4628,
+  "git_commit": null,
+  "runner": {
+    "os": "win32",
+    "arch": "x64",
+    "node": "v24.14.1"
+  },
+  "detail": null,
+  "checks": {
+    "renderer": {
+      "initialCount": 21,
+      "totalHeight": "2.4e+06px",
+      "scrollMs": 60.7,
+      "heartbeat": 8,
+      "setupMs": 65,
+      "pageErrors": []
+    },
+    "main_thread": {
+      "exit": 0,
+      "signal": null,
+      "tail": "\r\n[R-C] SQLite worker heartbeat / snapshot / timeout / recycle PASS\n"
+    },
+    "ml_state_machine": {
+      "exit": 0,
+      "stdout": "{\"status\": \"PASS\", \"concurrent_submit\": \"REVERSE_BUSY\", \"cancelled_status\": \"cancelled\", \"recovered_status\": \"done\"}\r\n"
+    },
+    "ml_concurrency": {
+      "requests": 24,
+      "elapsed_ms": 37.06
+    },
+    "ml_recovery": {
+      "status": "ok",
+      "service_state": "warming"
+    }
+  }
+}

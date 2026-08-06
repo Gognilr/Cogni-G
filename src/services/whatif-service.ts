@@ -244,6 +244,14 @@ export class WhatIfService {
       out = await mlBridgeService.predictEphemeral({ task_id: input.taskId, context_json: modCtx });
     } catch (e) {
       warnings.push(`ML 推演失败：${(e as Error).message}`);
+      // H5 拒答仍携带 GX-6 输入覆盖证据。拒答本身必须保留，同时把“真实数据只覆盖
+      // N/M 特征”披露给操作员；不能因 fail-closed 提前返回而把补证路径吞掉。
+      const coverage = e && typeof e === 'object'
+        ? (e as { inputCoverage?: { coverage?: number; covered?: number; total?: number } }).inputCoverage
+        : null;
+      if (coverage && typeof coverage.coverage === 'number' && coverage.coverage < 0.8) {
+        warnings.push(`模型输入仅 ${coverage.covered}/${coverage.total} 个特征来自真实数据（覆盖率 ${Math.round(coverage.coverage * 100)}%），其余按训练中位数填充；H5 已拒答，请补齐关键参数后重试`);
+      }
       return this.coefficientFallback(input, baseEcon, baseValues, warnings);
     }
 

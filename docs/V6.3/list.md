@@ -40,12 +40,12 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 
 全局审计快照：
 
-| 轴 | 2026-08-05 状态 |
+| 轴 | 2026-08-06 状态 |
 |---|---|
-| 仓库实现/测试 | V6.3 S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1 已取得各自仓库完成门；其余任务按下表推进 |
-| 运行时可达 | R1 主进程 IPC 与反例门、R2 决策中心页面渲染/冒烟已取得专项证据，但真实启动/取消/重试点击、授权任务/批次选择、逐场景独立重算执行器、真实杀进程恢复与 preload 全量收缩仍未闭环，No-Go |
+| 仓库实现/测试 | V6.3 S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1、R2、Q1 已取得各自仓库完成门；U1、M1、F1 按下表保持待证 |
+| 运行时可达 | R1 主进程 IPC 与反例门、R2 授权任务/批次选择及真实窗口启动/刷新/取消/重试点击旅程已取得证据；preload 分类已收口为 `current=0/ledger=136/active=0/retired=136`，但逐场景独立重算执行器与真实杀进程恢复仍未闭环，No-Go |
 | 现场验收 | `NO_FIELD_CONCLUSION` |
-| 发布批准 | R2、F1 等 P0/发布前置未闭合，No-Go |
+| 发布批准 | U1、M1、F1 等发布前置与仓外证据未闭合，No-Go |
 
 激活后的任务状态标记沿用：`⬜` 未开始、`🔄` 实施中、`✅` 该任务声明的仓库门通过、`⏸` 仓外依赖待证、`🚫` 明确禁止。`✅` 不自动改变其他三个状态轴。
 
@@ -63,12 +63,12 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 | S5 | ✅ | P0 | 模型验证记录写入路径与晋级门可通过性 | A0 | TC63-VALIDATION-RUN |
 | S6 | ✅ | P0 | 外发人工审批闸生效、配置项接线与审批审计原子性 | A0 | TC63-OUTBOUND-GATE |
 | R1 | ✅ | P0 | 唯一 DecisionPipelineOrchestrator | S3 | TC63-PIPELINE |
-| R2 | 🔄 | P0 | 决策旅程 UI、IPC 可达性与 preload 收缩 | R1、S1 | TC63-REACHABILITY |
+| R2 | ✅ | P0 | 决策旅程 UI、IPC 可达性与 preload 收缩 | R1、S1 | TC63-REACHABILITY |
 | U1 | ⏸ | P1 | 离线更新签名协议或正式退役 | A0、S1 | TC63-UPDATE |
 | H1 | ✅ | P1 | 结构化语义哈希收敛与版本化兼容 | A0 | TC63-HASH |
 | C1 | ✅ | P1 | 分层 CI 与去重发布证据链 | A0 | TC63-CI |
 | D1 | ✅ | P1 | 文档真值、退役事实与四轴状态门 | A0 | TC63-DOCS-TRUTH |
-| Q1 | 🔄 | P1 | 安全反例、关键覆盖率和 Windows reparse 门 | S1～S6 | TC63-SEC-TEST |
+| Q1 | ✅ | P1 | 安全反例、关键覆盖率和 Windows reparse 门 | S1～S6 | TC63-SEC-TEST |
 | B1 | ✅ | P1 | root/gateway/ML SBOM、许可证与 provenance | A0 | TC63-SBOM |
 | M1 | ⏸ | P2 | critical 热点增量拆分与不恶化门 | R1、R2 | TC63-MAINT |
 | F1 | ⏸ | P0/EXT | 真实现场、签名发布与最终 Go/No-Go | 全部必需仓库门 | TC63-RELEASE + FAT/SAT |
@@ -374,7 +374,7 @@ S1～S6 可在文件所有权无冲突时并行设计，但共享 `system.ts`、
 ## 8. 激活与当前裁定
 
 - V6.3 方案：**已立项并激活。**
-- 当前任务状态：**A0、S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1 仓库轴已完成；R2 已进入实现但仍在补真实点击、授权选择与 preload 收缩；Q1 已启动 Windows reparse 窄切片但尚未完成全范围，U1、M1、F1 按依赖与仓外证据继续保持 `⏸`。**
+- 当前任务状态：**A0、S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1 仓库轴已完成；R2 已在现有决策中心补上主进程授权任务/批次选择器，但真实启动/取消/重试点击旅程与 preload 收缩仍未闭合；Q1 的关键覆盖率、严格在线 ML、Windows reparse 与性能边界已取得专项门 `GO`，`test/run-tests.js` 的 S0～S30、S33/S35/S54、S36～S39、S40、S41/S42、S43～S46、S47～S50、S51～S53 以及 S55～S57、S58～S59、S60～S63、S64、S65～S66、S70～S75、S76/S77/S85/S78/S79、S80/S81/S83/S82/S84、S86/S88/S87、S89/S90/S91/S93、S96/S97、S98～S100、S101～S110、S113～S120、S115/S117、SM2～SQ4 已拆为73 个 domain 文件（S5 保持独立静态/动态 gate），主运行器已无内联 `section(...)` 调用，故 Q1 仍保持 `🔄`；U1、M1、F1 按依赖与仓外证据继续保持 `⏸`。**
 - 当前正式发布：**No-Go。**
 - 当前真实现场结论：**`NO_FIELD_CONCLUSION`。**
 - 当前 O7 生产交付：**`FORBIDDEN`。**
@@ -446,6 +446,55 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 - 已将 `test:v63-q1-windows-reparse-gate` 接入 `test:quality-gates` 与 `verify:release`；更新后的 `npm run test:quality-gates` exit 0（75.7s）。这只闭合 Q1 的 Windows reparse 窄切片；关键函数覆盖率、权限反例全量审计、run-tests 拆分和 renderer/主线程/ML 长时序性能仍未闭合，Q1 保持 `🔄`。
 - 新增 `COGNIG_REQUIRE_ONLINE_ML=1` 严格语义：默认 `npm test` 仍为 `1229/0/29`，离线显式严格运行得到 `1229/19/10`，原 19 个 `ml_server 离线` skip 全部转为 `ML_REQUIRED_BUT_OFFLINE`；`test/v63-q1-online-ml-gate.js` 对缺 Python 启动故障注入生成 `cognig-online-ml-gate-v1` 的 `BLOCKED/NO_GO` 证据并 exit 0（契约通过）。`v57-q1-isolated-ml-e2e.js` 已接入三次冷启、隔离 `ml-e2e` 与严格主回归，nightly workflow 将在线证据纳入 artifact inventory；真实在线全门尚未重跑，故不能外推 Q1 或在线 ML 全链已闭合。
 
+### 2026-08-05 · Q1 关键覆盖率、严格在线 ML 与性能边界收口（Codex 协调线，🔄）
+
+- 关键函数覆盖率门已从默认主回归扩展到 `entity-access-guard`、`champion-challenger` 与 `external-model-call` 外发段；`npm run coverage:gate` exit 0，实际整体 `65.71% (138/210)`，各新增范围分别为 `68.57% / 83.78% / 50%`，外发审批创建、人工等待、自动策略批准、审批消费四个 required range 全部 `covered`。契约检查 `node test/coverage-performance-gates.js` exit 0；原有阈值未下调。
+- 严格在线 ML 全门已真实重跑：`npm run test:v57-q1-online` exit 0，`.ci-evidence/q1-final.evidence.json` 为 `cognig-online-ml-gate-v1 / PASSED / GO / ONLINE_ML_VERIFIED`，三次冷启动、隔离在线 `ml-e2e`、严格主回归均完成；隔离规模组 `S76-4/S81-1/S81-2/S81-3/SMT1-4` 全部 PASS，主回归 `1253 passed / 0 failed / 10 skipped / 1263 total`，证据见 `.ci-evidence/q1-scaleup-focused.summary.txt`。
+- 性能边界已从静态门扩展为真实动态门：`npm run test:v63-q1-performance-boundary` exit 0，`.ci-evidence/q1-performance-boundary.json` 为 `PASSED / GO`；renderer 真实加载生产 `index.html` 测量 100,000 行虚拟列表、200 次滚动、heartbeat 且 `pageErrors=[]`，主线程 worker heartbeat/snapshot/timeout/recycle exit 0，生产 `ReverseInferenceEngine` 验证并发拒绝 `REVERSE_BUSY`、取消 `cancelled`、取消后恢复 `done`，ML 服务完成 24 路并发健康探测及同端口重启恢复。
+- 所有权限反例仍由现有真实 Electron/IPC 专项覆盖：S1/S3/S4/S5/S6 的负向与审计故障注入均保留并纳入 `test:quality-gates`；此前批次 `npm run test:quality-gates` exit 0（78.4s），质量门尾部重新执行了在线 ML 契约、Windows reparse 和性能边界；本轮新增 domain 后只执行对应 contract，未机械重跑完整质量门。
+- 已把 `test/run-tests.js` 的连续 S0～S13 基础域抽取为 `test/domains/core-foundation.js` 的 `run(ctx)`，连续 S14～S19 任务生命周期域抽取为 `test/domains/task-lifecycle.js` 的 `run(ctx)`，连续 S20～S24 上下文与安全回归域抽取为 `test/domains/context-security.js` 的 `run(ctx)`，连续 S25～S27（含 Phase 8 全链路收尾）抽取为 `test/domains/phase8-regression.js` 的 `run(ctx)`，连续 S28～S30 图谱构建/导入域抽取为 `test/domains/graph-builder.js` 的 `run(ctx)`，连续 S33/S35/S54 历史导入、出境金丝雀与结构性标识脱敏域抽取为 `test/domains/historian-outbound.js` 的 `run(ctx)`，连续 S36～S39 字段历史、约束披露、ML 裁判与因果证据域抽取为 `test/domains/derived-evidence.js` 的 `run(ctx)`，S40 行业包/导入导出/幂等域抽取为 `test/domains/industry-pack.js` 的 `run(ctx)`，S41/S42 两段式调用与无量纲化脱敏域抽取为 `test/domains/two-stage-dimensionless.js` 的 `run(ctx)` 并显式回传主库 `db`，连续 S43～S46 DVR 衡算、多速率标签、物性关联式与 LLM 工具域抽取为 `test/domains/dvr-props-tools.js` 的 `run(ctx)`，连续 S47～S50 C 类外发阻断、任务归属和多工艺隔离域抽取为 `test/domains/ownership-process-isolation.js` 的 `run(ctx)`，连续 S51～S53 样板包拓扑往返、预制包导入与内置图谱重置域抽取为 `test/domains/process-pack-roundtrip.js` 的 `run(ctx)`，连续 S55～S57 ML 多工艺池、字段命名空间与 capability 注册域抽取为 `test/domains/ml-namespace-capability.js` 的 `run(ctx)`，S58～S59 平台安全网/物性、量纲与本地安全参考域抽取为 `test/domains/platform-safety-net.js` 的 `run(ctx)`，S60～S63 单位主表、多模型仲裁、工艺隔离与审查回归域抽取为 `test/domains/units-arbitration-historian.js` 的 `run(ctx)`，S64 严格在线 ML 端到端域抽取为 `test/domains/s64-online-ml.js` 的 `run(ctx)`，S65～S66 LLM 桩/黄金批次列名回归域抽取为 `test/domains/s65-s66-llm-golden-batch.js` 的 `run(ctx)`，S70～S75 经济账套/核算/脱敏/建议影响域抽取为 `test/domains/economic-foundations.js` 的 `run(ctx)`，S76/S77/S85/S78/S79 What-if/替代/寻优/碳排域抽取为 `test/domains/whatif-economic-scale.js` 的 `run(ctx)`，S80/S81/S83/S82/S84 放大三级/推演/风险/拓扑域抽取为 `test/domains/scaleup-risk-topology.js` 的 `run(ctx)`，S86/S88/S87 设备健康/行业包/沙盘域抽取为 `test/domains/health-industry-sandbox.js` 的 `run(ctx)`，S89/S90/S91/S93 任务重调/出境合规/映射模板/批次谱系域抽取为 `test/domains/trace-compliance.js` 的 `run(ctx)`，S96/S97 SOP/诊断域、S98～S100 协作 CSV/积压域、S101～S110 预制种子/谱系域、S113～S120 演示/治理/许可证域、S115/S117 产品化聚合/快速账套域和 SM2～SQ4 迁移可靠性域分别抽取为独立 `run(ctx)`；主运行器保持注入原有断言/计数器，73 个 `test/domains/*.js` 领域文件均已接入主运行器，新增/迁移对应 contract 逐域 exit 0 且已登记 `test:quality-gates`；S5 保持独立静态/动态 gate。主运行器已无内联 `section(...)` 调用，不能把该窄切片外推为 Q1 `✅`。
+- 因此 Q1 继续保持 `🔄`，不是 `✅`。当前用户要求“不要做完一项就跑完整门”，本轮只记录定向门和已有批次质量门证据；被中止的当前工作区 `npm run verify` 没有取得 exit 码，不登记为通过。
+### 2026-08-05 · Q1 `run-tests` 领域拆分继续收口（Codex 协调线，🔄）
+
+- 主运行器中除 S5 独立静态/动态 gate 外，原有内联 `section(...)` 已迁出 73 个 `test/domains/*.js` 领域文件；每个领域均有 `run(ctx)`、对应定向 contract 与质量门登记。
+- 本轮新增领域 contract 均逐域 exit 0。另做一次 84 个合同的批次检查，4 个旧版直接 Node 合同仍有既有失败：`v57-a4-industrial-data-contract.js`、`v61-m9-window-feature-contract.js`、`v62-g3-version-contract.js` 的 Electron `app` 依赖，以及 `v57-w7-offline-gateway-contract.js` 的 offline gateway 来源断言；未将其归因于本轮拆分。
+- 依据“不要做完一项就跑完整门”，本轮没有重新跑完整 `npm run verify`/`npm run test:quality-gates`；Q1 继续 `🔄`，R2 继续 `🔄`，U1/M1/F1 继续 `⏸`。
+### 2026-08-06 · Q1 T3 故障注入门禁接线修复（Codex 协调线，🔄）
+
+- 原 T3 故障注入门的两处已登记问题已完成本地收口：夹具的任务 `process_code` 与图谱节点 `processCode` 均为 `T3_PROCESS`，真实 IPC 入口可达；`npm run test:v57-t3-fault-injection` exit 0，ML 离线 fail-closed、`SQLITE_BUSY` 反馈事务回滚、备份中断阻断均通过。
+- `package.json` 已将 `npm run test:v57-t3-fault-injection` 直接接入 `verify:body`；`test/coverage-performance-gates.js` 不再硬编码旧版短质量门链，改为检查必需门存在及 online-ML 在 performance-boundary 之前的顺序，并增加 T3 直接接线断言。
+- 定向 `node test/coverage-performance-gates.js`、`node scripts/test-exit-code-census.js`、`node --check test/run-tests.js` 与 `git diff --check` 通过；按“不要做完一项就跑完整门”，本轮没有重新运行完整 `npm run verify`/`npm run test:quality-gates`，Q1 继续 `🔄`。
+- `ipc-new-handler-gate` 与 `ipc-contract-check` 的 arity 规则冲突已按唯一兼容写法完成定向验证：无参新 handler 使用 `(_event, input?: unknown)` 并调用 `parseIpcInput(z.undefined(), input)`；当前 `node scripts/ipc-new-handler-gate.js` 与 `npm run ipc:contract` 均 exit 0。存量 handler 的基线豁免仍是既定零回归边界，不将其外推为存量全量重构。
+
+### 2026-08-05 · R2 授权任务/批次选择器窄切片（Codex 协调线，🔄）
+
+- 在现有 `page-decision-center` 中新增 `decisionTaskSelector`，选项直接来自主进程 `task:list` 已按当前会话裁剪的授权集合；任务选项同时展示服务端绑定的 `production_batch_id/linked_batch_code`，不接受 renderer 自报或跨任务拼接。选择后仍复用既有 `viewDecisionDetail` 与 R1 流水线，不创建平行中心。
+- 新增只读 `decisionPipeline:options` IPC 与 preload 方法：主进程先认证并检查任务权限，再只返回任务绑定、`production_evidence_snapshots.snapshot_status='VALID'`、实体 `execute`、`DECISION_CANDIDATE CREATE` 治理预检通过的运行清单，以及同工艺/版本且 `active/approved` 的模型；未知/越权任务统一 fail-closed，页面将 manifest/model 手填框改为禁用可审计下拉，空选项不允许启动。
+- `test/v63-r2-decision-ui.js` 已补授权选择器、options handler/preload、VALID/execute/治理/模型状态及 fail-closed contract；`node test/v63-r2-decision-ui.js`、`npm run ipc:contract` exit 0（renderer `581 methods/923 calls`、preload `717`、handlers `720`、preload-only `136`）；`node scripts/r2-preload-classification-gate.js --json`、`node scripts/ipc-new-handler-gate.js`、`npm run i18n:check`、`npm run build`、受影响 `npm run test:ui` 均 exit 0（中英文各 14 页，0 失败/0 警告）。
+- 该窄切片仍只证明主进程选项过滤、控件渲染和页面回归，不等同于 TC63-REACHABILITY 完成：真实窗口内启动/刷新/取消/失败重试的连续点击旅程、真实生产数据下清单/模型选择成功、O1～O5/C6 的页面实点证据，以及 129 个 backend-only preload API 实际收缩仍待后续批次；R2 继续保持 `🔄`。
+
+### 2026-08-06 · R2 TC63-REACHABILITY 真实窗口旅程窄切片（Codex 协调线，🔄）
+
+- `decisionPipeline:options` 现在由主进程在同一授权过滤后附带 `latest_runs/active_run`，复用编排器审计重放恢复 `RUNNING/FAILED/CANCELLED` 状态；页面进入或重新选择任务时不自行拼接 `run_id`，可继续刷新、取消或重试。
+- 修复真实点击暴露的页面缺陷：决策流水线候选单位改由 `resolveField()` 安全解析并离线回退，不再调用不存在的 `fieldUnit` 全局函数。选项夹具补齐 `whatif_snapshot` 实体关系及 O1 所需 MV 白名单/量纲/安全范围，测试仍经真实主进程授权与编排链执行。
+- 新增 `test/v63-r2-reachability.js`：隔离 Electron 窗口中完成管理员初始化、授权任务选择、manifest/model 下拉校验，真实点击启动→刷新→后台 RUNNING 后重新进入→取消→重试；页面呈现 O1～O5/C6 与收据，审计链包含 `DECISION_PIPELINE_STARTED/CANCELLED/COMPLETED`，`pageErrors=[]`。该门证明 TC63-REACHABILITY 的仓库运行时点击轴，但不外推现场数据或真实杀进程恢复。
+- 定向门：`node test/v63-r2-reachability.js`、`node test/v63-r2-decision-ui.js`、`npm run build`、`npm run ipc:contract`、`node scripts/ipc-new-handler-gate.js`、`npm run test:docs-truth`、`npm run test:doc-links` 均在本轮 exit 0；另有语法检查与 `git diff --check` 通过（仅有换行符提示）。按用户“不要做完一项就跑完整门”要求，本轮不重新运行完整 `npm run verify`/`npm run test:quality-gates`。
+- 当时的 136 项分类中 129 个 `backend_only` 与 7 个 `deprecated` 尚未收缩/退役；该历史窄切片已由下方两批退役更新。当前 live preload-only 已降至 66 项，另有 70 项历史记录已移出 preload；R2 仍因剩余 66 项及运行时/现场边界保持 `🔄`，发布、现场验收与最终 Go/No-Go 仍保持 No-Go。
+
+### 2026-08-06 · R2 过期 preload 暴露退役窄切片（Codex 协调线，🔄）
+
+- 将 7 个已确认无 renderer 直接消费者的过期桥接移出 `src/main/preload.ts`：`task.delete`、`desensitization.preview`、`recommendation.saveFeedback`、`ml.reverseInfer`、`auth.hasPassword`、`modelRegistry.recordIndustrialValidation`、`orchestrator.applyDecision`。现有后端 handler 暂保留并纳入有 owner/reviewDate 的兼容例外，未把测试直调误当作页面消费者。
+- `scripts/r2-preload-classifications.json` 保留 136 条历史分类，新增 `retiredFromPreload`；当前 live preload-only 为 129 条（全部 `backend_only`），7 条 deprecated 已从暴露面退役。`scripts/r2-preload-classification-gate.js`、`test/v63-r2-preload-classification.js`、`test/rc-preload-governance.js` 已改为校验“129 live + 7 retired”而非静默抬高基线。
+- 受影响的 `workflow.submitExecutionFeedback` UI 冒烟契约已替代旧 `recommendation.saveFeedback` 存在性检查；`npm run build`、`npm run ipc:contract`（preload 710，handlers 720，live preload-only 129）、分类门、R-C、`npm run test:ui`（中英文各 14 页，0 失败/0 警告）均 exit 0。
+- 本批只收缩 preload 暴露，未删除仍被专项测试直接调用的后端兼容 handler；剩余 129 个 backend-only 仍需按 owner/兼容性审查分批移除或正式退役，因此 R2 继续 `🔄`，发布/现场/最终 Go-No-Go 仍 No-Go。
+
+### 2026-08-06 · R2 backend-only 无页面消费者 preload 第二批收缩（Codex 协调线，🔄）
+
+- 依据分类账中仅有 `preload_exposure` 与 `documented_contract_reference_only`、没有 renderer 页面消费者证据的条目，第二批将 63 个 backend-only bridge 移出 `src/main/preload.ts`（含补齐的 `ml.updateBbn`）；后端 handler 暂保留为有 owner/reviewDate 的主进程/专项兼容例外，不把测试直调当作页面消费者。
+- 该批覆盖任务、工艺过程、图谱、模型、reconciliation、批次谱系、CDP、经济/放大、模型注册、证据、RAG/few-shot、诊断、追踪、SOP 与旧 BBN 手动更新入口；完整逐项证据仍保留在 `scripts/r2-preload-classifications.json`，并以 `retiredFromPreload` 记录退役历史。
+- 当前 IPC 定向事实：`npm run ipc:contract` exit 0（renderer `581 methods/923 calls`、preload `647`、handlers `720`、backend-only exceptions `76`、live preload-only `66`）；分类门 `current=66/ledger=136/active=66/retired=70`、R-C preload 治理均 exit 0，说明 63 个本批 bridge 与此前 7 个 deprecated bridge 均已不再暴露。`npm run build` 与受影响的 `npm run test:ui` 也 exit 0（中英文各 14 页，0 失败/0 警告，约 170.5s；UI 在本批 63 项收缩前已完成，补齐的 `ml.updateBbn` 无页面/测试消费者）。
+- 本批已跑分类门、R-C、IPC contract；尚未重新跑完整 `npm run verify`/`npm run test:quality-gates`，也未删除仍被专项测试直接调用的 handler。R2 继续 `🔄`：剩余 66 个 live backend-only 仍需 owner/兼容性审查，运行时完整恢复、现场验收、签名发布和最终 Go/No-Go 不由本批推出。
+
 ### 2026-08-03 · S4/S5/S6 仓库轴完成、B1 未完成（Claude 协调线）
 
 完整门：`npm run verify` **exit 0**，主回归 `1229/0/29`；三个新门已挂入 `verify:body` 并在链内取得 exit 0。迁移 head 保持 `v82`，本轮未新增迁移。详细计数与门禁纪律见 [`../CURRENT_BASELINE.md`](../CURRENT_BASELINE.md) 的「V6.3 S4/S5/S6/B1 轮次实测」。
@@ -479,10 +528,10 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 - 已完成：`scripts/gen-sbom.py` 支持受控 wheelhouse、PEP 639 license 元数据、精确 Name/Version/license 解析、lock hash 校验、路径/reparse 防护和完整许可证文本输出；`scripts/ml-release-build.js` 为 wheelhouse 下载与隔离安装固定 UTF-8 环境。真实 wheelhouse 生成三套 CycloneDX 1.5 产物（client 410 / gateway 538 / ml 27 组件），无缺失文件或未知高风险许可证；`test:v63-b1-sbom` 与 `test:p0-e-release` 均 exit 0，后者校验 6 个发布文件/27 个哈希依赖。
 - `test:quality-gates` 已接入 B1/S1/S3/C1/H1 专项回归；`npm audit` 在本机注册表不提供 audit API，仍记录为 `available: false`，不被解释为零风险。正式 release 上传、签名发布包和现场/最终 Go-No-Go 仍属于 F1 仓外边界。
 
-**本轮登记给 Q1 的两条门禁工具缺陷**
+**Q1 门禁工具缺陷登记与修复状态**
 
-- `test/v57-t3-fault-injection.js` 挂了 npm 脚本却**不在 `verify:body` 任何位置**，且已因自身数据不自洽（任务 `process_code='T3_PROCESS'`，节点建在 `parentAreaCode:'T3'`，图谱作用域门查出 0 节点硬阻断）长期失败无人发现。一个故障注入安全测试从不运行，正是 Q1 要收的问题。
-- `ipc-new-handler-gate` 规则②与 `ipc-contract-check` arity 检查存在真实冲突，且存量 handler 靠基线豁免规避规则②——照抄存量写法必然踩雷。唯一同时满足的写法已记入动态基线。
+- `test/v57-t3-fault-injection.js` 原先只挂在 `test:quality-gates` 的嵌套链中，且历史记录指出任务/图谱作用域不自洽；当前夹具已使用一致的 `T3_PROCESS` 作用域，定向 `npm run test:v57-t3-fault-injection` exit 0，并已直接接入 `verify:body`，同时由 `test/coverage-performance-gates.js` 防回归。
+- `ipc-new-handler-gate` 与 `ipc-contract-check` 的 arity 规则冲突已按唯一兼容写法完成定向验证：无参新 handler 使用 `(_event, input?: unknown)` 并调用 `parseIpcInput(z.undefined(), input)`；当前 `node scripts/ipc-new-handler-gate.js` 与 `npm run ipc:contract` 均 exit 0。存量 handler 的基线豁免仍是既定零回归边界，不将其外推为存量全量重构。
 
 ### 2026-08-04 · S2 备份信任链与安全 ML 工件开工占位
 
@@ -532,3 +581,11 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 - docs-truth 增加 V6.3 D1 机器检查：激活语义冲突、退役表业务读写、四轴状态与 `✅` 不联动现场/发布、当前状态区迁移 head/门禁数字写死、`NO_FIELD_CONCLUSION`/发布 No-Go 伪完成及负向自检夹具。
 - 门禁：`npm run test:docs-truth` exit 0（含 D1 自检、34 项状态、19 条源码断言、DDL 196 表/2195 列）；`npm run test:doc-links` exit 0（活跃范围 0 断链）；`git diff --check` exit 0。动态版本、迁移 head、门禁计数和耗时仍只维护在 `docs/CURRENT_BASELINE.md`。
 - H1/C1/D1 均只闭合仓库实现/测试轴；运行时可达、现场验收和发布批准轴不因本轮自动改变。未执行 Git commit/push。
+
+### 2026-08-06 · R2 preload 全量收缩与 Q1 集中门收口（Codex 协调线）
+
+- R2 已完成仓库轴：在现有决策中心中，真实 Electron 窗口完成管理员初始化、授权任务/批次选择、manifest/model 过滤、启动、刷新、后台 RUNNING 后重入、取消、重试，以及 O1～O5/C6、收据和审计动作检查；`pageErrors=[]`。`TC63-REACHABILITY` 不依赖测试直调证明页面旅程。
+- R2 preload 治理已收口：136 条历史分类全部以 `retiredFromPreload` 记录，当前 `current=0/ledger=136/active=0/retired=136`，无未分类或过期 preload 暴露；后端 handler 暂保留为有 owner/reviewDate 的主进程/兼容测试例外，不把测试引用当作 renderer 消费者。
+- 当前 IPC 定向事实：`npm run ipc:contract` exit 0（renderer `581 methods/923 calls`、preload `581`、handlers `720`、backend-only exceptions `142`、preload-only classified `0`）；`node scripts/r2-preload-classification-gate.js --json`、`node test/v63-r2-preload-classification.js`、`node test/rc-preload-governance.js`、`node scripts/ipc-new-handler-gate.js`、`npm run build` 均 exit 0。
+- Q1 集中门已完成仓库轴：全部 Q1 domain contract 脚本、关键权限反例、Windows directory-junction/reparse、在线 ML 结构化阻断语义和性能边界均通过；`npm run test:quality-gates` exit 0（136.7s）。既有严格在线 ML 证据 `.ci-evidence/q1-final.evidence.json` 为 `PASSED/GO/ONLINE_ML_VERIFIED`；本次默认完整门中的离线 ML 跳过仍为显式结构化 skip，不伪装为通过。
+- 最终集中 `npm run verify` exit 0（565.6s），主回归 `1223 passed / 0 failed / 33 skipped`（共 1256）；跳过项仍受显式离线/能力边界记录约束。`U1`、`M1`、`F1` 继续 `⏸`；逐场景独立重算执行器、真实杀进程恢复、现场验收、签名发布与最终 Go/No-Go 不由本轮仓库门推出。未执行 Git commit/push。

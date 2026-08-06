@@ -4,6 +4,28 @@
     "dist/main/ipc/auth.js": 55,
     "dist/repositories/user-repository.js": 75,
     "dist/services/task-state-machine.js": 70,
-    "dist/services/external-model-call-service.js": 30
+    "dist/services/external-model-call-service.js": 30,
+    "dist/main/entity-access-guard.js": 50,
+    "dist/services/champion-challenger-service.js": 60
+  },
+  "requiredPoints": {
+    "dist/services/external-model-call-service.js": [
+      {
+        "name": "outbound_approval_create",
+        "marker": "_approval = _osr.createApproval({"
+      },
+      {
+        "name": "human_approval_wait",
+        "marker": "const _deadlineMs = _approval.expires_at"
+      },
+      {
+        "name": "auto_policy_approval",
+        "marker": "const _ar = _osr.approve(_approval.approval_uuid, 'system:auto-policy'"
+      },
+      {
+        "name": "outbound_approval_consume",
+        "marker": "const _cr = _osr.consumeApproval(_approval.approval_uuid);"
+      }
+    ]
   }
 }

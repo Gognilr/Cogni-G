@@ -14,12 +14,88 @@ const ts = require('typescript');
 
 const ROOT = path.resolve(__dirname, '..');
 
+// R2 已移出 preload、但本批仍被直接主进程/专项兼容测试调用的 handler。
+// 这些不是 renderer 暴露；在 owning cleanup lane 删除 handler 前保留有期限例外。
+const RETIRED_PRELOAD_HANDLER_CHANNELS = Object.freeze([
+  'ml:updateBbn',
+  'audit:getActiveTemplateForTaskType', 'batchLineage:confirm', 'batchLineage:bindQualityEvents',
+  'cycle:getTimeCoordinate', 'cycle:update', 'diag:sessions', 'econ:listLegacyFieldLinks',
+  'graph:getNode', 'graph:getEdge', 'graph:getSubgraph', 'graph:extractSubgraph', 'graph:batchUpdatePositions',
+  'pack:exportDemoPack', 'labReport:parseFile', 'modelRegistry:rollback', 'modelRegistry:getCard', 'modelRegistry:releaseGate',
+  'model:getConfig', 'model:getProvider', 'model:getActiveConfig', 'cdp:import', 'cdp:verify',
+  'dpo:listPairs', 'finetune:getProviderInfo', 'rag:distillRule', 'rag:retrieve', 'fewShot:retrieve', 'fewShot:validate',
+  'local:clearHealthCache', 'plantCalendar:coordinate', 'predictionObservation:coverage',
+  'process:saveDeviceAreas', 'process:saveProcessStages', 'process:saveProcessUnits', 'process:saveMetricValues',
+  'process:saveStageResultValues', 'process:saveProductResultValues', 'process:listFieldTemplates',
+  'process:checkFieldDesensitization', 'process:saveEvent', 'process:listEvents', 'process:deleteEvent',
+  'process:listLagConfigs', 'process:saveLagConfig', 'process:updateLagConfig', 'process:deleteLagConfig',
+  'process:getHistoricalParamStats', 'process:updateCatalogMetric', 'productionEvidence:assess', 'prop:lookup',
+  'reconciliation:listModels', 'reconciliation:saveModel', 'reconciliation:run', 'reconciliation:listRuns',
+  'scaleup:completeProject', 'scaleup:archiveProject', 'sop:update', 'update:getVersion', 'task:getByCode',
+  'task:listArchived', 'trace:impact', 'trace:deleteEdge',
+  'audit:updateStrategyTemplate', 'audit:listTaskFieldMappings', 'field:listRestoreAuditLogs',
+  'cycle:recordHealthEvidence', 'graph:compileConstraints', 'graph:listCausalAssertions',
+  'graph:getCausalAssertionHistory', 'graph:appendCausalAssertion', 'dict:getField',
+  'desensitization:process', 'desensitization:restore', 'desensitization:getMappings', 'desensitization:pipelineRestore',
+  'recommendation:getDetail', 'recommendation:buildActionPackage', 'recommendation:getActionPackage',
+  'prompt:rollbackVersion', 'prompt:getActiveTemplate', 'prompt:getUsageByTask', 'prompt:renderPreview',
+  'prompt:renderTemplate', 'prompt:isSeedVersion', 'prompt:canDeleteVersion', 'prompt:deleteVersion',
+  'model:setConfig', 'model:callExternalModel', 'backup:create', 'backup:verify', 'fieldMapping:resolveExact',
+  'ml:predict', 'ml:admitCandidates', 'reconciliation:approveModel', 'cdp:listExports',
+  'settingsControl:setDpBudgetLimit', 'settingsControl:migrateSecrets', 'settingsControl:rotateSecrets',
+  'econ:recordResultLayer', 'econ:listResultLayers', 'econ:marginalImpactDistribution',
+  'modelRegistry:registerCandidate', 'modelQualification:latest', 'modelChampion:evaluate',
+  'modelChampion:promote', 'modelChampion:rollback', 'modelChampion:autoRollback',
+  'productionEvidence:snapshot', 'predictionObservation:recordPrediction', 'predictionObservation:recordActual',
+  'predictionObservation:get', 'causalAttribution:attribute', 'causalAttribution:list',
+  'manifest:get', 'manifest:compare', 'integrity:scanOrphans', 'integrity:refreshRepairMode',
+  'runtime:listProfiles', 'runtime:switchMode', 'provenance:record', 'provenance:recordTransformation',
+  'provenance:recordConsumption', 'localReport:generate', 'goldenBatch:isGolden', 'event:update',
+  'trace:addEdge', 'trace:listEvents', 'trace:appendEvent',
+]);
+
 const BACKEND_ONLY_ALLOWLIST = Object.freeze([
   {
     channel: 'task:archive',
     reason: 'The legacy direct archive channel is deliberately retained only to return a stable rejection; archiving must use task:transition with CAS and idempotency.',
     owner: 'W5-workflow-concurrency',
     reviewDate: '2026-10-15',
+  },
+  {
+    channel: 'task:delete',
+    reason: 'R2 retired the legacy preload bridge; the handler remains temporarily for direct main-process compatibility tests until the owning cleanup lane removes it.',
+    owner: 'R2-preload-retirement',
+    reviewDate: '2026-10-31',
+  },
+  {
+    channel: 'desensitization:preview',
+    reason: 'R2 retired the legacy preload bridge in favor of previewFull; the handler remains temporarily for direct compatibility tests until the owning cleanup lane removes it.',
+    owner: 'R2-preload-retirement',
+    reviewDate: '2026-10-31',
+  },
+  {
+    channel: 'recommendation:saveFeedback',
+    reason: 'R2 retired the legacy preload bridge in favor of workflow.submitExecutionFeedback; the handler remains temporarily for direct compatibility tests.',
+    owner: 'R2-preload-retirement',
+    reviewDate: '2026-10-31',
+  },
+  {
+    channel: 'ml:reverseInfer',
+    reason: 'R2 retired the synchronous legacy preload bridge in favor of reverseInferSubmit/status; the handler remains temporarily for direct compatibility tests.',
+    owner: 'R2-preload-retirement',
+    reviewDate: '2026-10-31',
+  },
+  {
+    channel: 'modelRegistry:recordIndustrialValidation',
+    reason: 'R2 retired the legacy preload bridge in favor of modelValidation.record; the handler remains temporarily for direct compatibility until cleanup.',
+    owner: 'R2-preload-retirement',
+    reviewDate: '2026-10-31',
+  },
+  {
+    channel: 'orchestrator:applyDecision',
+    reason: 'R2 retired the legacy parallel decision preload bridge; the handler remains temporarily for direct compatibility until DecisionPipeline cleanup.',
+    owner: 'R2-preload-retirement',
+    reviewDate: '2026-10-31',
   },
   {
     channel: 'plantCalendar:get',
@@ -57,6 +133,12 @@ const BACKEND_ONLY_ALLOWLIST = Object.freeze([
     owner: 'R-C-preload-governance',
     reviewDate: '2026-10-28',
   },
+  ...RETIRED_PRELOAD_HANDLER_CHANNELS.map(channel => ({
+    channel,
+    reason: 'R2 retired this preload bridge; the handler remains temporarily for direct main-process or compatibility tests until the owning cleanup lane removes it.',
+    owner: 'R2-preload-retirement',
+    reviewDate: '2026-10-31',
+  })),
 ]);
 
 const CHANNEL_ALIAS_ALLOWLIST = Object.freeze([
@@ -69,12 +151,6 @@ const CHANNEL_ALIAS_ALLOWLIST = Object.freeze([
   {
     channel: 'report:exportDoc',
     reason: 'The legacy exportDoc method and the registered-report exportDocRegistered method intentionally share one handler with an optional registration argument.',
-    owner: 'A1-ipc-dto',
-    reviewDate: '2026-10-14',
-  },
-  {
-    channel: 'auth:hasUsers',
-    reason: 'auth.hasPassword is a documented backward-compatible renderer alias for auth.hasUsers and does not create a second security boundary.',
     owner: 'A1-ipc-dto',
     reviewDate: '2026-10-14',
   },

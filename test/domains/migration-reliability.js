@@ -1,0 +1,597 @@
+'use strict';
+
+/**
+ * V6.3 Q1：迁移可靠性领域（SM2/SM3/SM4/SQ1/SQ4）。
+ * 反向 SQL 常量由主运行器注入，确保迁移夹具仍使用同一共享版本契约。
+ */
+async function runMigrationReliability({
+  R, path, testDir, fs, db, dbMod, crypto, C,
+  section, t, skip, assert, assertEq, assertGt, assertNotNull,
+  V42_REVERSE_SQL, V43_RECREATE_RETIRED_SQL, V47_REVERSE_SQL, V48_REVERSE_SQL,
+  V49_REVERSE_SQL, V50_REVERSE_SQL, V51_REVERSE_SQL, V52_REVERSE_SQL,
+  V53_REVERSE_SQL, V54_REVERSE_SQL, V55_REVERSE_SQL, V56_REVERSE_SQL, V57_REVERSE_SQL,
+}) {
+  // ══ SM2 迁移升级可靠性（V5.2 M2：升级前快照 + R-1 硬停）══════════════════════
+  section('SM2 迁移升级可靠性 (M2)');
+  {
+    const mig = require(path.join(R,'dist/main/db-migrations'));
+    const BetterSqlite = require('better-sqlite3');
+    const LATEST = mig.LATEST_MIGRATION_VERSION;
+
+    // —— 纯函数（dry-run 预览 D-1 / 版本常量 / 错误类型）——
+    await t('LATEST_MIGRATION_VERSION ≥ 16 且为整数', ()=>assert(Number.isInteger(LATEST)&&LATEST>=16,`latest=${LATEST}`));
+    await t('getMigrationPlan(latest)=空', ()=>assertEq(mig.getMigrationPlan(LATEST).length,0));
+    await t('getMigrationPlan(latest-1) 恰含最新包', ()=>{ const p=mig.getMigrationPlan(LATEST-1); assertEq(p.length,1); assertEq(p[0].version,LATEST); });
+    await t('getMigrationPlan(0) 覆盖全部 v2+ 且升序', ()=>{ const p=mig.getMigrationPlan(0); assertGt(p.length,0); assertEq(p[0].version,2); assertEq(p[p.length-1].version,LATEST); });
+    await t('MigrationError 是 Error 子类且 name 正确', ()=>{ const e=new mig.MigrationError('x'); assert(e instanceof Error); assertEq(e.name,'MigrationError'); });
+
+    // —— 主库应已迁到最新版，再次 finalize 幂等（no-op、不抛错、版本不变）——
+    await t('主库 user_version = LATEST', ()=>assertEq(db.pragma('user_version',{simple:true}),LATEST));
+    await t('finalizeMigrationBaseline 幂等', ()=>{ mig.finalizeMigrationBaseline(db); assertEq(db.pragma('user_version',{simple:true}),LATEST); });
+
+    // 造 fixture：把主库 VACUUM INTO 出干净单文件（v=LATEST）
+    const fixDir = path.join(testDir,'m2fix');
+    fs.mkdirSync(fixDir,{recursive:true});
+    const baseFix = path.join(fixDir,'base.db');
+    db.exec(`VACUUM INTO '${baseFix.replace(/'/g,"''")}'`);
+
+    // —— 场景1（B-1 升级前快照 + happy path 重迁）——
+    // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
+    // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
+    const LATEST_PACK_ARTIFACTS = {
+      82: { drop: mig.V82_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_candidate_admissions'" },
+      79: { drop: mig.V79_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('recommendations') WHERE name='action_package_json'" },
+      78: { drop: mig.V78_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='equipment_health_evidence'" },
+      77: { drop: mig.V77_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_proof_receipts'" },
+      76: { drop: mig.V76_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='steady_state_requirement_profiles'" },
+      75: { drop: mig.V75_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('field_dictionary') WHERE name='measurement_status'" },
+      74: { drop: mig.V74_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('production_evidence_snapshots') WHERE name='snapshot_contract_version'" },
+      73: { drop: mig.V73_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('reconciliation_models') WHERE name='definition_v2_json'" },
+      72: { drop: mig.V72_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'" },
+      71: { drop: mig.V71_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifact_versions'" },
+      70: { drop: mig.V70_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='field_semantic_revisions'" },
+      69: { drop: mig.V69_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_delivery_reports'" },
+      68: { drop: mig.V68_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_window_feature_schemas'" },
+      67: { drop: mig.V67_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('analysis_tasks') WHERE name='evidence_window_start'" },
+      66: { drop: mig.V66_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_observations'" },
+      65: { drop: mig.V65_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_hist_batch_time'" },
+      64: { drop: mig.V64_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_training_snapshots'" },
+      63: { drop: mig.V63_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_access_scopes'" },
+      62: { drop: mig.V62_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('historian_mapping_exceptions') WHERE name='fingerprint_sha256'" },
+      61: { drop: mig.V61_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('historian_import_mapping_receipts') WHERE name='operator_user_id' AND \"notnull\"=0" },
+      60: { drop: mig.V60_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_import_mapping_receipts'" },
+      59: { drop: mig.V59_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('source_profile_mappings') WHERE name='raw_tag_normalized'" },
+      58: { drop: mig.V58_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='users' AND sql LIKE '%CHECK(role IN (%'" },
+      57: { drop: V57_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('conversion_formulas') WHERE name='created_by_user_id'" },
+      56: { drop: V56_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('configuration_change_sets') WHERE name='requested_by_user_id'" },
+      55: { drop: V55_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_batch_economic_results_run_type_insert'" },
+      54: { drop: V54_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='causal_attribution_reports'" },
+      53: { drop: V53_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recommendation_effectiveness'" },
+      52: { drop: V52_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='economic_calculation_runs'" },
+      51: { drop: V51_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='prediction_observations'" },
+      50: { drop: V50_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_qualifications'" },
+      49: { drop: V49_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_foreign_key_list('data_quality_events') WHERE \"table\"='production_batches' AND \"from\"='batch_id'" },
+      // v48（V6.0 G1）：产物 = historian_import_batches.source_declared_by / source_declared_at 两列。
+      48: { drop: V48_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('historian_import_batches') WHERE name='source_declared_by'" },
+      // v47（V6.0 F1 合包）：产物 = 批次最小集 4 表 + analysis_tasks 4 列 + 归宿列 2 个 +
+      // 协调 2 表 + 工厂日历表 + data_lineage_records.batch_id 的 production_batches FK。
+      // FK 补回不可逆（SQLite 无 DROP CONSTRAINT）→ drop 段用同一套建表重建法把
+      // data_lineage_records 还原成 v46 无 FK 形态；随后按 索引→列→子表→父表 序清干净。
+      47: { drop: V47_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_foreign_key_list('data_lineage_records') WHERE \"table\"='production_batches' AND \"from\"='batch_id'" },
+      // v46（V6.0 V45 合包）：产物 = field_dictionary 9 列 + 血缘 3 表 + 质量 2 表。
+      46: { drop: "ALTER TABLE field_dictionary DROP COLUMN variable_type; ALTER TABLE field_dictionary DROP COLUMN variable_role; ALTER TABLE field_dictionary DROP COLUMN is_manipulable; ALTER TABLE field_dictionary DROP COLUMN can_ml_input; ALTER TABLE field_dictionary DROP COLUMN can_econ_input; ALTER TABLE field_dictionary DROP COLUMN normal_range_min; ALTER TABLE field_dictionary DROP COLUMN normal_range_max; ALTER TABLE field_dictionary DROP COLUMN max_step_change; ALTER TABLE field_dictionary DROP COLUMN metadata_version; DROP TABLE IF EXISTS data_lineage_records; DROP TABLE IF EXISTS data_transformations; DROP TABLE IF EXISTS data_usage_links; DROP TABLE IF EXISTS data_quality_assessments; DROP TABLE IF EXISTS data_quality_events",
+            check: "SELECT 1 FROM pragma_table_info('field_dictionary') WHERE name='metadata_version'" },
+      // v45（V6.0 QW1 审计仅追加）：产物 = audit_logs 上两只 BEFORE 守卫触发器。
+      45: { drop: 'DROP TRIGGER IF EXISTS trg_audit_logs_append_only_update; DROP TRIGGER IF EXISTS trg_audit_logs_append_only_delete',
+            check: "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_audit_logs_append_only_delete'" },
+      // v44（V6.0 A1 运行模式）：产物 = system_runtime_profiles 表 + 唯一 active 部分索引。
+      44: { drop: 'DROP TABLE IF EXISTS system_runtime_profiles',
+            check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_runtime_profile_one_active'" },
+      // v43 是纯 DROP（退役 16 表）。其“反向产物”= 把 16 表重建回来（→ 回退成 v42 态）；
+      // 重迁 v43 后 check 断言退役表确已再次删除（NOT EXISTS 命中返回 1）。
+      43: { drop: V43_RECREATE_RETIRED_SQL,
+            check: "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='experiment_records')" },
+      42: { drop: V42_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_training_runs'" },
+      18: { drop: 'DROP INDEX IF EXISTS idx_task_metric_values_field_value',
+            check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_task_metric_values_field_value'" },
+      19: { drop: 'DROP TABLE IF EXISTS expression_rules',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='expression_rules'" },
+      20: { drop: 'ALTER TABLE hazop_studies DROP COLUMN guideword_coverage_json',
+            check: "SELECT 1 FROM pragma_table_info('hazop_studies') WHERE name='guideword_coverage_json'" },
+      21: { drop: 'ALTER TABLE causal_edges DROP COLUMN field_code',
+            check: "SELECT 1 FROM pragma_table_info('causal_edges') WHERE name='field_code'" },
+      22: { drop: 'DROP TABLE IF EXISTS mechanism_correlations; ALTER TABLE scaleup_runs DROP COLUMN family_tag; ALTER TABLE scaleup_runs DROP COLUMN mechanism_json; ALTER TABLE distillation_corpus DROP COLUMN quality_score; ALTER TABLE distillation_corpus DROP COLUMN quality_scored_at',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mechanism_correlations'" },
+      23: { drop: 'DROP TABLE IF EXISTS workflow_action_logs; DROP TABLE IF EXISTS experiment_feedback_candidates; DROP TABLE IF EXISTS experiment_attachments; ALTER TABLE experiment_measurements DROP COLUMN reviewed_by_user_id; ALTER TABLE experiment_measurements DROP COLUMN reviewed_by_name; ALTER TABLE experiment_measurements DROP COLUMN reviewed_at; ALTER TABLE experiment_measurements DROP COLUMN review_note; DROP TABLE IF EXISTS experiment_measurements; DROP TABLE IF EXISTS experiment_samples; DROP TABLE IF EXISTS experiment_assignments; DROP TABLE IF EXISTS experiment_records; DROP TABLE IF EXISTS decision_run_manifests; DROP TABLE IF EXISTS whatif_runs; ALTER TABLE hazop_rows DROP COLUMN reviewed_by_user_id; ALTER TABLE hazop_rows DROP COLUMN reviewed_by_name; ALTER TABLE hazop_rows DROP COLUMN reviewed_at; ALTER TABLE hazop_studies DROP COLUMN version_no; ALTER TABLE hazop_studies DROP COLUMN parent_study_id; ALTER TABLE hazop_studies DROP COLUMN approved_by_user_id; ALTER TABLE hazop_studies DROP COLUMN approved_by_name; ALTER TABLE hazop_studies DROP COLUMN approved_at; ALTER TABLE hazop_studies DROP COLUMN content_sha256; DROP INDEX IF EXISTS idx_sop_documents_parent; ALTER TABLE sop_documents DROP COLUMN parent_sop_id; ALTER TABLE sop_documents DROP COLUMN issued_by_user_id; ALTER TABLE sop_documents DROP COLUMN issued_by_name; ALTER TABLE sop_documents DROP COLUMN issued_at; ALTER TABLE sop_documents DROP COLUMN content_sha256; ALTER TABLE moc_requests DROP COLUMN requester_user_id; ALTER TABLE moc_requests DROP COLUMN approver_user_id; ALTER TABLE moc_requests DROP COLUMN self_approval_exception; ALTER TABLE scaleup_projects DROP COLUMN completed_at; ALTER TABLE scaleup_projects DROP COLUMN completed_by_user_id; ALTER TABLE scaleup_projects DROP COLUMN completed_by_name; ALTER TABLE scaleup_projects DROP COLUMN archived_at; ALTER TABLE scaleup_projects DROP COLUMN archived_by_user_id; ALTER TABLE scaleup_projects DROP COLUMN archived_by_name',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='experiment_records'" },
+      24: { drop: "ALTER TABLE experiment_measurements DROP COLUMN review_mode; ALTER TABLE moc_requests DROP COLUMN review_mode; ALTER TABLE sop_documents DROP COLUMN review_mode; ALTER TABLE sop_documents DROP COLUMN created_by_user_id; ALTER TABLE sop_documents DROP COLUMN created_by_name",
+            check: "SELECT 1 FROM pragma_table_info('experiment_measurements') WHERE name='review_mode'" },
+      25: { drop: 'DROP TABLE IF EXISTS audit_archive_anchors',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_archive_anchors'" },
+      26: { drop: 'DROP TABLE IF EXISTS decision_run_snapshots',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_run_snapshots'" },
+      27: { drop: 'ALTER TABLE scaleup_runs DROP COLUMN run_snapshot_json',
+            check: "SELECT 1 FROM pragma_table_info('scaleup_runs') WHERE name='run_snapshot_json'" },
+      28: { drop: "DROP TABLE IF EXISTS doe_campaign_constraints; DROP TABLE IF EXISTS doe_campaign_factors; ALTER TABLE doe_runs DROP COLUMN random_order; ALTER TABLE doe_runs DROP COLUMN design_type",
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='doe_campaign_factors'" },
+      29: { drop: "DROP TABLE IF EXISTS experiment_sample_events; ALTER TABLE experiment_records DROP COLUMN protocol_snapshot_json; ALTER TABLE experiment_records DROP COLUMN acceptance_criteria_json; ALTER TABLE experiment_records DROP COLUMN acceptance_result_json; ALTER TABLE experiment_records DROP COLUMN deviation_json; ALTER TABLE experiment_records DROP COLUMN method_version; ALTER TABLE experiment_records DROP COLUMN instrument_calibration_status",
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='experiment_sample_events'" },
+      30: { drop: "DROP TABLE IF EXISTS experiment_training_jobs; DROP TABLE IF EXISTS training_staging_items; ALTER TABLE doe_runs DROP COLUMN source_measurement_id; ALTER TABLE doe_runs DROP COLUMN source_type; ALTER TABLE doe_runs DROP COLUMN source_operator_name; ALTER TABLE doe_runs DROP COLUMN source_reason",
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='training_staging_items'" },
+      31: { drop: 'DROP TABLE IF EXISTS report_registry',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_registry'" },
+      32: { drop: 'DROP TABLE IF EXISTS batch_lineage_events',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_lineage_events'" },
+      35: { drop: 'DROP TABLE IF EXISTS ml_model_cards',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_model_cards'" },
+      36: { drop: 'DROP TABLE IF EXISTS process_pack_scaleup_templates',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='process_pack_scaleup_templates'" },
+      37: { drop: 'ALTER TABLE econ_field_links DROP COLUMN required_for_formal_calc',
+            check: "SELECT 1 FROM pragma_table_info('econ_field_links') WHERE name='required_for_formal_calc'" },
+      38: { drop: "ALTER TABLE econ_field_links DROP COLUMN measurement_role; ALTER TABLE econ_field_links DROP COLUMN pricing_eligibility",
+            check: "SELECT 1 FROM pragma_table_info('econ_field_links') WHERE name='measurement_role'" },
+      39: { drop: 'DROP INDEX IF EXISTS idx_audit_logs_target_time; DROP INDEX IF EXISTS idx_audit_logs_time',
+            check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_audit_logs_target_time'" },
+      41: { drop: 'DROP INDEX IF EXISTS idx_audit_logs_target_time; DROP INDEX IF EXISTS idx_audit_logs_time',
+            check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_audit_logs_target_time'" },
+    };
+    const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
+    const s1 = path.join(fixDir,'s1.db');
+    fs.copyFileSync(baseFix,s1);
+    let s1snapOk=false, s1err=null;
+    if(!latestArtifact){
+      s1err=new Error(`SM2 场景1 未登记 v${LATEST} 迁移包产物，请在 LATEST_PACK_ARTIFACTS 补登记`);
+    }else{
+      { const d=new BetterSqlite(s1);
+        d.exec(latestArtifact.drop);
+        d.pragma(`user_version = ${LATEST-1}`); d.close(); }
+      try{
+        dbMod.initDatabase(s1);                 // 触发升级前快照 + 重迁到 LATEST
+        const d2=dbMod.getDatabase();
+        const ver=d2.pragma('user_version',{simple:true});
+        const snapDir=path.join(fixDir,'db-snapshots');
+        const snaps=fs.existsSync(snapDir)?fs.readdirSync(snapDir):[];
+        const pre=snaps.filter(f=>f.startsWith(`pre-upgrade-v${LATEST-1}-to-v${LATEST}-`)&&f.endsWith('.db'));
+        const artifactBack=d2.prepare(latestArtifact.check).get();
+        s1snapOk = ver===LATEST && pre.length===1 && !!artifactBack;
+      }catch(e){ s1err=e; }
+    }
+    await t('场景1 升级前快照已生成(pre-upgrade-*)且重迁至 LATEST',()=>{ if(s1err) throw s1err; assert(s1snapOk,'期望快照生成+版本达标+产物回补'); });
+
+    // —— 场景2（R-1 硬停）——
+    // 显式钉死 v16→v17：回退到 16 但保留 v17 已加的 scaleup_runs 列 → 重迁 v17 ALTER 撞
+    // "duplicate column" → MigrationError。历史包已冻结（v17 永远是该 ALTER 包），本场景对
+    // 后续新增迁移版本永久稳定（失败发生在 v17，走不到 v18+）。
+    const s2 = path.join(fixDir,'s2.db');
+    fs.copyFileSync(baseFix,s2);
+    { const d=new BetterSqlite(s2); d.pragma('user_version = 16'); d.close(); }
+    const fallbackFile=path.join(process.cwd(),'chemical-decision.db');
+    const fallbackPre=fs.existsSync(fallbackFile);
+    let threw=null;
+    try{ dbMod.initDatabase(s2); }catch(e){ threw=e; }
+    await t('场景2 迁移失败抛 MigrationError（不落 fallback 空库）',()=>{
+      assertNotNull(threw,'应抛错而非静默 fallback');
+      assertEq(threw.name,'MigrationError','错误类型');
+      assert(fallbackPre || !fs.existsSync(fallbackFile),'不得在 cwd 新建 fallback 空库');
+    });
+    await t('场景2 失败后 fixture user_version 未前进（整包回滚）',()=>{
+      const d=new BetterSqlite(s2); const v=d.pragma('user_version',{simple:true}); d.close();
+      assertEq(v,16,'版本应仍为回退值 16（v17 整包回滚）');
+    });
+
+    // 复原主库单例（前两次 initDatabase 已把全局 db 指向 fixture / 关闭）
+    try{ db = dbMod.initDatabase(path.join(testDir,'gongzhice.db')); }catch(e){ console.log(`${C.yellow}⚠ SM2 复原主库失败: ${e.message}${C.reset}`); }
+  }
+
+  // ══ SM3 迁移后校验（V5.2 M3：integrity/哨兵表/版本终检）══════════════════════
+  section('SM3 迁移后校验 (M3)');
+  {
+    const mig = require(path.join(R,'dist/main/db-migrations'));
+    const BetterSqlite = require('better-sqlite3');
+    const LATEST = mig.LATEST_MIGRATION_VERSION;
+    const PENDING_KEY = 'migration_pending__unique_idx_node_metrics_field';
+
+    // 健康主库：两种模式均通过（appliedAny=true 含 integrity_check）
+    await t('verifyPostMigration(db,false) 健康库通过', ()=>{ mig.verifyPostMigration(db,false); });
+    await t('verifyPostMigration(db,true) 健康库通过(含 integrity_check)', ()=>{ mig.verifyPostMigration(db,true); });
+    await t('主库唯一索引已建立且无 pending 标记（v3 净数据 happy path）', ()=>{
+      const idx=db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_node_metrics_field'").get();
+      assertNotNull(idx,'唯一索引应存在');
+      const row=db.prepare('SELECT setting_value FROM app_settings WHERE setting_key=?').get(PENDING_KEY);
+      assert(!row,'不应有 pending 标记');
+    });
+
+    const fx=path.join(testDir,'m3fix'); fs.mkdirSync(fx,{recursive:true});
+    const base=path.join(fx,'base.db'); db.exec(`VACUUM INTO '${base.replace(/'/g,"''")}'`);
+
+    await t('哨兵表缺失 → 抛 MigrationError', ()=>{
+      // V6.0 Q4：moc_requests 已随 v43 退役、不再是哨兵；改用仍在册的哨兵表 whatif_runs 验证缺失阻断。
+      const p=path.join(fx,'nosentinel.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.exec('DROP TABLE whatif_runs');
+      let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
+      assertNotNull(e,'应抛错'); assertEq(e.name,'MigrationError');
+    });
+    await t('user_version < LATEST → 抛 MigrationError', ()=>{
+      const p=path.join(fx,'lowver.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma(`user_version = ${LATEST-1}`);
+      let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
+      assertNotNull(e,'应抛错'); assertEq(e.name,'MigrationError');
+    });
+    await t('user_version > LATEST → fail-closed 阻断旧程序写入', ()=>{
+      const p=path.join(fx,'hiver.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma(`user_version = ${LATEST+1}`);
+      let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
+      assertNotNull(e,'高版本库必须阻断'); assertEq(e.name,'MigrationError');
+    });
+    await t('v59 同名畸形来源档案表必须整包回滚并停在 v58', ()=>{
+      const p=path.join(fx,'v59-malformed.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
+      d.exec('CREATE TABLE source_profiles (profile_id TEXT PRIMARY KEY)');
+      d.pragma('user_version = 58');
+      let e=null; try{ mig.finalizeMigrationBaseline(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true});
+      const cols=d.prepare('PRAGMA table_info(source_profiles)').all().map(x=>x.name).join(',');
+      const siblings=d.prepare(`SELECT COUNT(*) AS n FROM sqlite_master
+        WHERE type='table' AND name IN ('source_profile_operations','source_profile_mapping_revisions','source_profile_mappings')`).get().n;
+      d.close();
+      assertNotNull(e,'v59 畸形同名表必须阻断'); assertEq(e.name,'MigrationError');
+      assertEq(ver,58,'v59 失败后必须停在 v58');
+      assertEq(cols,'profile_id','畸形表必须原样保留');
+      assertEq(siblings,0,'失败不得残留半包来源档案表');
+    });
+    await t('foreign_key_check 具名历史豁免仅告警不阻断（decision_snapshots）', ()=>{
+      // decision_snapshots 是显式历史兼容白名单；其它表不得继承此豁免。
+      const p=path.join(fx,'orphan.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.prepare("INSERT INTO decision_snapshots(snapshot_id,task_id) VALUES('SM3-orphan',9999999)").run();
+      let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
+      assert(!e,'具名历史表孤儿应仅告警');
+    });
+    await t('foreign_key_check 正式事实表孤儿在无迁移启动也必须阻断', ()=>{
+      const p=path.join(fx,'formal-orphan.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.prepare(`INSERT INTO recommendation_effectiveness
+        (recommendation_id,task_id,updated_at) VALUES (-990001,-990002,?)`).run(new Date().toISOString());
+      let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
+      assertNotNull(e,'正式事实表 FK 孤儿必须阻断'); assertEq(e.name,'MigrationError');
+    });
+    await t('v3 遇跨节点重复 field_code 整包回滚且不推进版本', ()=>{
+      const p=path.join(fx,'v3-duplicate.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec('DROP INDEX idx_node_metrics_field');
+      const sample=d.prepare('SELECT field_code FROM cp_graph_node_metrics LIMIT 1').get();
+      d.prepare(`INSERT INTO cp_graph_nodes(node_id,node_type,display_name,x,y)
+        VALUES ('SM3-v3-duplicate-node','unit','v3 duplicate fixture',0,0)`).run();
+      d.prepare(`INSERT INTO cp_graph_node_metrics(node_id,field_code)
+        VALUES ('SM3-v3-duplicate-node',?)`).run(sample.field_code);
+      d.pragma('user_version = 2');
+      let e=null; try{ mig.finalizeMigrationBaseline(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true}); d.close();
+      assertNotNull(e,'重复 field_code 必须阻断 v3'); assertEq(e.name,'MigrationError');
+      assertEq(ver,2,'v3 失败后 user_version 必须保持 v2');
+    });
+    await t('legacy 基线非幂等错误必须抛出且不得 stamp v1', ()=>{
+      const p=path.join(fx,'legacy-malformed.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec('DROP TABLE property_correlations; CREATE TABLE property_correlations(id INTEGER PRIMARY KEY)');
+      d.pragma('user_version = 0');
+      let e=null; try{ mig.migrateOldTables(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true}); d.close();
+      assertNotNull(e,'畸形存量表不得被 legacy 基线吞错'); assertEq(e.name,'MigrationError');
+      assertEq(ver,0,'legacy 基线失败不得推进版本');
+    });
+    await t('v53 同名畸形表必须回滚并停在 v52', ()=>{
+      const p=path.join(fx,'v53-malformed.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec(V55_REVERSE_SQL);
+      d.exec(V54_REVERSE_SQL);
+      d.exec(V53_REVERSE_SQL);
+      d.exec(`CREATE TABLE recommendation_effectiveness(
+        recommendation_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, updated_at TEXT NOT NULL)`);
+      d.pragma('user_version = 52');
+      let e=null; try{ mig.finalizeMigrationBaseline(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true});
+      const cols=d.prepare('PRAGMA table_info(recommendation_effectiveness)').all().map(x=>x.name).join(',');
+      d.close();
+      assertNotNull(e,'v53 畸形表必须阻断'); assertEq(e.name,'MigrationError');
+      assertEq(ver,52,'v53 失败后必须停在 v52'); assertEq(cols,'recommendation_id,task_id,updated_at');
+    });
+    await t('v54 同名畸形表必须回滚并停在 v53', ()=>{
+      const p=path.join(fx,'v54-malformed.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec(V55_REVERSE_SQL);
+      d.exec(V54_REVERSE_SQL);
+      d.exec(`CREATE TABLE causal_attribution_reports(
+        id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, created_at TEXT NOT NULL)`);
+      d.pragma('user_version = 53');
+      let e=null; try{ mig.finalizeMigrationBaseline(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true});
+      const cols=d.prepare('PRAGMA table_info(causal_attribution_reports)').all().map(x=>x.name).join(',');
+      d.close();
+      assertNotNull(e,'v54 畸形表必须阻断'); assertEq(e.name,'MigrationError');
+      assertEq(ver,53,'v54 失败后必须停在 v53'); assertEq(cols,'id,task_id,created_at');
+    });
+    await t('v55 迁移前发现批次经济孤儿必须回滚并保留原行', ()=>{
+      const p=path.join(fx,'v55-orphan.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec(V55_REVERSE_SQL);
+      d.prepare(`INSERT INTO batch_economic_results
+        (id,batch_id,created_at,updated_at) VALUES ('SM3-v55-orphan','missing-batch',?,?)`)
+        .run(new Date().toISOString(),new Date().toISOString());
+      d.pragma('user_version = 54');
+      let e=null; try{ mig.finalizeMigrationBaseline(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true});
+      const kept=!!d.prepare("SELECT 1 FROM batch_economic_results WHERE id='SM3-v55-orphan'").get();
+      d.close();
+      assertNotNull(e,'v55 存量孤儿必须阻断'); assertEq(e.name,'MigrationError');
+      assertEq(ver,54,'v55 失败后必须停在 v54'); assertEq(kept,true,'失败不得删除原始孤儿行');
+    });
+  }
+
+  // ══ SM4 存量库升级演练（V5.2 M4：fixture + dry-run）══════════════════════
+  section('SM4 存量库升级演练 (M4)');
+  {
+    const { runMigrationDrill } = require(path.join(R,'scripts/migration-drill'));
+    const drill = runMigrationDrill({ workDir: path.join(testDir,'m4fix'), writeReport: false, keep: true });
+    const byName = Object.fromEntries(drill.scenarios.map(s => [s.name, s]));
+
+    await t('M4 clean-v1-to-current：v1 fixture 升至 LATEST 且哨兵结构齐全', ()=>{
+      const s = byName['clean-v1-to-current'];
+      assertNotNull(s, '应有 clean-v1-to-current 场景');
+      assertEq(s.ok, true, s.error || '场景应通过');
+      assertEq(s.before.version, 1, '起点应为 v1');
+      assertEq(s.after.version, drill.latest, '终点应为 LATEST');
+      assertEq(s.after.retiredTablesGone, true, 'v43 退役表（moc/doe/experiment）升级后应不存在');
+      assertEq(s.after.hasModelTrainingRuns, true, 'model_training_runs 应落地');
+      assertEq(s.after.graphSnapshotsPrevSha, true, 'graph_snapshots.prev_sha256 应落地');
+    });
+
+    await t('M4 missing-index-v2：缺索引 fixture 经 v3 补唯一索引', ()=>{
+      const s = byName['missing-index-v2'];
+      assertNotNull(s, '应有 missing-index-v2 场景');
+      assertEq(s.ok, true, s.error || '场景应通过');
+      assertEq(s.before.nodeMetricsIndexExists, false, '起点应缺 idx_node_metrics_field');
+      assertEq(s.after.nodeMetricsIndexUnique, true, '终点应为唯一索引');
+      assert(!s.after.pendingUniqueIndex, '干净数据不应留下 pending 标记');
+    });
+
+    await t('M4 duplicate-field-code-v2：重复 field_code 阻断 v3 且原库不推进', ()=>{
+      const s = byName['duplicate-field-code-v2'];
+      assertNotNull(s, '应有 duplicate-field-code-v2 场景');
+      assertEq(s.ok, true, s.error || '场景应通过');
+      assertEq(s.after.version, 2, '脏数据必须停在 v2，禁止假成功推进版本');
+      assertEq(s.after.nodeMetricsIndexUnique, false, '阻断后应保留原非唯一索引与原数据');
+      assert(!s.after.pendingUniqueIndex, '阻断式迁移不再用 pending 标记伪装约束已落地');
+      assert(/field_code/.test(s.error || ''), '错误应点名 field_code 唯一性冲突');
+    });
+
+    await t('M4 dry-run-plan：getMigrationPlan 只预览不推进 user_version', ()=>{
+      const s = byName['dry-run-plan'];
+      assertNotNull(s, '应有 dry-run-plan 场景');
+      assertEq(s.ok, true, s.error || '场景应通过');
+      assertEq(s.before.version, 2, '起点应为 v2');
+      assertEq(s.after.version, 2, 'dry-run 不应修改 user_version');
+      assertEq(s.plan[0].version, 3, 'v2 后第一包应为 v3');
+      assertEq(s.plan[s.plan.length-1].version, drill.latest, '预览末尾应到 LATEST');
+    });
+  }
+
+  // ══ SQ1 v42 训练解耦迁移（V6.0 Q1）——v43 退役后不再独立可测，覆盖并入 SQ4 ══════════
+  // v43（Q4）退役并删除了 experiment_* 系表，而 SQ1 依赖“init 到 head 后再向 experiment_* 表插入”
+  // 构造 v42 前态——该路径在 head=v43 下必然崩溃（表已删）。v42 迁移本身未改动（已 Fable 评审入 main），
+  // 其“证据连续性 + 孤儿 job 不迁 + 中途失败回滚”已由 SQ4 的 v41→v42→v43 真实升级链等价覆盖（更贴近生产升级路径）。
+  section('SQ1 v42 训练解耦迁移 (Q1)');
+  {
+    for (let _i = 0; _i < 10; _i++) skip('SQ1 已并入 SQ4（v43 退役 experiment_* 表后无法独立构造 v42 前态）');
+  }
+
+  // ══ SQ4 v43 非核心模块退役删表（V6.0 Q4：TC-SAFE-005 五副本 + 证据连续性）══════════
+  section('SQ4 v43 退役删表 (Q4)');
+  {
+    const BetterSqlite = require('better-sqlite3');
+    const mig = require(path.join(R,'dist/main/db-migrations'));
+    const registry = require(path.join(R,'dist/services/model-registry-service')).modelRegistryService;
+    const cards = require(path.join(R,'dist/services/model-card-service')).modelCardService;
+    const LATEST = mig.LATEST_MIGRATION_VERSION;
+    const fxDir = path.join(testDir,'sq4'); fs.mkdirSync(fxDir,{recursive:true});
+    const RETIRED = ['doe_campaign_constraints','doe_campaign_factors','doe_runs','doe_campaigns','experiment_training_jobs','training_staging_items','experiment_sample_events','experiment_feedback_candidates','experiment_attachments','experiment_measurements','experiment_samples','experiment_assignments','experiment_records','hazop_rows','hazop_studies','moc_requests'];
+    const hasTable = (d,n)=>!!d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(n);
+
+    // —— 副本① 空库全量建到 head：无退役表残留 ——
+    await t('SQ4-1 空库全量建到 head：退役表零残留 + user_version=LATEST + fk_check=0', ()=>{
+      const p=path.join(fxDir,'fresh.db'); dbMod.initDatabase(p); const d=dbMod.getDatabase();
+      assertEq(d.pragma('user_version',{simple:true}), LATEST, 'user_version 应=LATEST');
+      const residual = RETIRED.filter(n=>hasTable(d,n));
+      assertEq(residual.length, 0, '退役表应零残留：'+residual.join(','));
+      assert(hasTable(d,'sop_documents'),'sop_documents 应保留');
+      assert(hasTable(d,'model_training_runs'),'model_training_runs 应保留');
+      assertEq(d.pragma('foreign_key_check').length, 0, 'fk_check 应=0');
+      dbMod.closeDatabase();
+    });
+
+    // —— 副本② v42 库 Demo 清理后专属表全空 → 完整删除、共享/SOP/核心数据不变 ——
+    await t('SQ4-2 v42 专属表全空 → v43 完整删除；共享表/SOP/核心数据不变', ()=>{
+      const p=path.join(fxDir,'empty42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
+      d.prepare("INSERT INTO users (username,display_name,password_hash,role) VALUES ('sq4u2','SQ4 U2','x','admin')").run();
+      d.prepare("INSERT INTO sop_documents (title,process_code,content_json,status) VALUES ('SQ4 保留 SOP','SQ4_PC','{}','draft')").run();
+      const usersBefore = d.prepare("SELECT COUNT(*) AS n FROM users").get().n;
+      d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
+      d.exec(V43_RECREATE_RETIRED_SQL); d.pragma('user_version = 42'); dbMod.closeDatabase();
+      dbMod.initDatabase(p); d=dbMod.getDatabase();
+      assertEq(d.pragma('user_version',{simple:true}), LATEST, '应升到 LATEST');
+      assertEq(RETIRED.filter(n=>hasTable(d,n)).length, 0, '退役表应删净');
+      assert(hasTable(d,'sop_documents'),'sop_documents 表应保留');
+      assertEq(d.prepare("SELECT COUNT(*) AS n FROM sop_documents WHERE title='SQ4 保留 SOP'").get().n, 1, 'SOP 数据应不变');
+      assertEq(d.prepare("SELECT COUNT(*) AS n FROM users").get().n, usersBefore, '核心用户数据应不变');
+      assertEq(d.pragma('foreign_key_check').length, 0, '删表后 fk_check 应=0');
+      dbMod.closeDatabase();
+    });
+
+    // —— 副本③ 专属表仍有未迁移记录 → 迁移阻断、schema 与数据不变 ——
+    await t('SQ4-3 专属表仍有未迁移记录（stray experiment_records）→ v43 阻断、结构与数据不变', ()=>{
+      const p=path.join(fxDir,'stray42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
+      d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
+      d.exec(V43_RECREATE_RETIRED_SQL);
+      d.prepare("INSERT INTO experiment_records (code,title,process_code,status) VALUES ('SQ4-STRAY','stray','SQ4_PC','completed')").run();
+      d.pragma('user_version = 42'); dbMod.closeDatabase();
+      let err=null; try{ dbMod.initDatabase(p); }catch(e){ err=e; }
+      try{ dbMod.closeDatabase(); }catch(_e){ /* 失败 init 可能未持有单例 */ }
+      assertNotNull(err,'应抛 MigrationError'); assertEq(err.name,'MigrationError');
+      const c=new BetterSqlite(p);
+      assertEq(c.pragma('user_version',{simple:true}), 42, '失败应停在 v42（整包回滚）');
+      assert(hasTable(c,'experiment_records'),'experiment_records 应仍在（未删）');
+      assertEq(c.prepare("SELECT COUNT(*) AS n FROM experiment_records WHERE code='SQ4-STRAY'").get().n, 1, 'stray 行应原样保留');
+      c.close();
+    });
+
+    // —— 副本④ 存在模型训练外键引用（Q1 空表豁免面）：experiment_records 已清空，
+    //     但 experiment_training_jobs/training_staging_items 保留已被 model_training_runs 引用的迁移行 → v43 放行删表、证据保留。
+    await t('SQ4-4 已迁移训练证据（豁免面）→ v43 放行删表、model_training_runs 保留', ()=>{
+      const p=path.join(fxDir,'migrated42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
+      d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
+      d.exec(V43_RECREATE_RETIRED_SQL);
+      d.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('sq4mig','FEEDBACK','feedback:mig','{}','abc','consumed','SQ4')").run();
+      d.prepare("INSERT INTO model_training_runs (candidate_id,process_code,source_type,source_reference,training_run_id,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name) VALUES (1,'sq4mig','LEGACY_MIGRATED','legacy:experiment_training_jobs:1','sq4mig-run','{}','abc','{}','{}','{}','validated','SQ4')").run();
+      d.prepare("INSERT INTO training_staging_items (id,candidate_id,experiment_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (1,1,1,'sq4mig','consumed','{}','abc','SQ4')").run();
+      d.prepare("INSERT INTO experiment_training_jobs (id,staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (1,1,'sq4mig','validated','{}','abc','SQ4')").run();
+      d.pragma('user_version = 42'); dbMod.closeDatabase();
+      dbMod.initDatabase(p); d=dbMod.getDatabase();
+      assertEq(d.pragma('user_version',{simple:true}), LATEST, '已迁移证据应放行到 head');
+      assertEq(RETIRED.filter(n=>hasTable(d,n)).length, 0, '退役表（含被引用 job/staging）应删净');
+      assertEq(d.prepare('SELECT COUNT(*) AS n FROM model_training_runs').get().n, 1, '已迁移训练证据应保留');
+      assertEq(d.pragma('foreign_key_check').length, 0, '删表后 fk_check 应=0');
+      dbMod.closeDatabase();
+    });
+
+    // —— 副本④b 真实升级链（v41→v42→v43，等价覆盖 SQ1 证据连续性）：
+    //     v41 建完整注册链（含 experiment_* 业务数据）→ 升级到 head：v42 迁移训练证据成功（证据连续），
+    //     v43 因 experiment_records 等仍有业务数据（未做 Demo 清理）而安全阻断、整包回滚停在 v42。
+    const snap = JSON.stringify({ schema_version:1, measurements:[{ sample_id:1, field_code:'feed_density', value_number:1.2 }, { sample_id:1, field_code:'quality', value_number:97.5 }] });
+    const sha = crypto.createHash('sha256').update(snap).digest('hex');
+    const trainRunId = 'sq4-run-1';
+    const paths = { snapshot_path:'/real/ml/version_snapshots/sq4.json', artifact_paths:{ model_meta:'/real/ml/model_meta.json', scaler:'/real/ml/scaler.pkl', models:['/real/ml/sq4.pkl'] } };
+    const metrics = { status:{ quality:{ r2:0.9 } }, version:{ version_id:701, training_run_id:trainRunId, sample_count:1, target_count:1, snapshot_path:paths.snapshot_path, artifact_paths:paths.artifact_paths } };
+    const validation = { receipt_type:'dataset_validation', passed:true, dataset_sha256:sha };
+    const cfg = { feature_field_codes:['feed_density'], target_field_codes:['quality'], model_type:'xgboost' };
+    const chain = path.join(fxDir,'chain.db');
+    dbMod.initDatabase(chain); let cdb = dbMod.getDatabase();
+    cdb.exec(V43_RECREATE_RETIRED_SQL); // head=v43 已删 experiment_*，先建回以复刻 v42 前态
+    const adminId = Number(cdb.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('sq4-admin','SQ4 Admin','x','admin')").run().lastInsertRowid);
+    const validatorId = Number(cdb.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('sq4-validator','SQ4 Validator','x','admin')").run().lastInsertRowid);
+    const actor = { userId: adminId, name: 'SQ4 Admin', role: 'admin' };
+    const validatorActor = { userId: validatorId, name: 'SQ4 Validator', role: 'admin' };
+    const governance = require(path.join(R, 'dist/services/governance-service')).governanceService;
+    governance.grantAccess(actor, adminId, 'MODEL_TRAINER', {
+      action: 'CREATE', resource_type: 'MODEL_VALIDATION', resource_id: '*', scope: { process_code: 'sq4_pc' },
+    });
+    const expId = Number(cdb.prepare("INSERT INTO experiment_records (code,title,process_code,status,owner_user_id,owner_name) VALUES ('SQ4-EXP','SQ4','sq4_pc','completed',?,'SQ4 Admin')").run(adminId).lastInsertRowid);
+    const fbId = Number(cdb.prepare("INSERT INTO experiment_feedback_candidates (experiment_id,candidate_type,status,reason,created_by_name,training_eligible) VALUES (?,'model_calibration_candidate','confirmed','SQ4','SQ4 Admin',1)").run(expId).lastInsertRowid);
+    const stagingId = Number(cdb.prepare("INSERT INTO training_staging_items (candidate_id,experiment_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (?,?,'sq4_pc','consumed',?,?, 'SQ4 Admin')").run(fbId, expId, snap, sha).lastInsertRowid);
+    const jobId = Number(cdb.prepare(`INSERT INTO experiment_training_jobs (staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,model_version,validation_json,created_by_name,training_config_json,training_run_id,execution_status,training_metrics_json,artifact_paths_json)
+      VALUES (?,'sq4_pc','validated',?,?,NULL,?,'SQ4 Admin',?,?,'succeeded',?,?)`).run(stagingId, snap, sha, JSON.stringify(validation), JSON.stringify(cfg), trainRunId, JSON.stringify(metrics), JSON.stringify(paths)).lastInsertRowid);
+    const candId = Number(cdb.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('sq4_pc','FEEDBACK','feedback:sq4',?,?,'consumed','SQ4 Admin')").run(snap, sha).lastInsertRowid);
+    const runEvId = Number(cdb.prepare(`INSERT INTO model_training_runs (candidate_id,process_code,source_type,source_reference,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name)
+      VALUES (?,'sq4_pc','LEGACY_MIGRATED',?,?,?,?,?,?,?,?, 'validated',?,'SQ4 Admin')`).run(candId, 'legacy:experiment_training_jobs:'+jobId, trainRunId, JSON.stringify(cfg), snap, sha, JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths), adminId).lastInsertRowid);
+    const reg = registry.registerCandidate(runEvId, actor);
+    const regId = reg.id; const evidenceSha = reg.evidence_sha256;
+    governance.grantAccess(actor, validatorId, 'MODEL_VALIDATOR', {
+      action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(regId), scope: {},
+    });
+    governance.grantAccess(actor, validatorId, 'MODEL_VALIDATOR', {
+      action: 'APPROVE', resource_type: 'MODEL_VALIDATION', resource_id: String(regId), scope: {},
+    });
+    cdb.prepare('UPDATE experiment_training_jobs SET model_version=? WHERE id=?').run(reg.model_version, jobId);
+    registry.validate(regId, validatorActor); registry.approve(regId, 'SQ4 审批', validatorActor); cards.generate(regId, validatorActor);
+    dbMod.closeDatabase();
+    // 反向到 v41（drop 新表 + 还原 registry 结构 + 回填 training_job_id；experiment_* 业务行保留）
+    { const d=new BetterSqlite(chain); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL); d.exec(V42_REVERSE_SQL); d.pragma('user_version = 41'); d.close(); }
+    // 真实升级链 v41 → v42（成功） → v43（因 experiment 业务数据阻断）
+    let chainErr=null; try{ dbMod.initDatabase(chain); }catch(e){ chainErr=e; }
+    try{ dbMod.closeDatabase(); }catch(_e){ /* 失败 init 可能未持有单例 */ }
+    await t('SQ4-4b 升级链：v42 迁移证据落地（证据连续）+ v43 因 experiment 业务数据安全阻断（停 v42）', ()=>{
+      assertNotNull(chainErr,'v43 应因 experiment_records 未清理而阻断'); assertEq(chainErr.name,'MigrationError');
+      const c=new BetterSqlite(chain);
+      assertEq(c.pragma('user_version',{simple:true}), 42, 'v42 已提交、v43 回滚 → 停在 v42');
+      const row=c.prepare("SELECT evidence_sha256, training_run_evidence_id FROM ml_model_registry WHERE id=?").get(regId);
+      assertNotNull(row,'注册行应存在'); assertEq(row.evidence_sha256, evidenceSha,'v42 后 evidence_sha256 应不变（证据连续）');
+      assertNotNull(row.training_run_evidence_id,'应改指 training_run_evidence_id');
+      assertEq(c.prepare("SELECT COUNT(*) AS n FROM model_training_runs").get().n, 1, 'v42 应迁移出 1 条训练证据');
+      const cardJoin=c.prepare("SELECT c2.id FROM ml_model_cards c2 JOIN ml_model_registry reg ON reg.id=c2.model_registry_id WHERE c2.model_registry_id=?").get(regId);
+      assertNotNull(cardJoin,'模型卡外键应可 JOIN 重建后的 registry');
+      assert(hasTable(c,'experiment_records'),'v43 阻断后 experiment_records 应仍在（未删）');
+      c.close();
+    });
+
+    // —— 副本⑤ 迁移中途失败（orphan job，未迁移记录触发豁免面外阻断）→ 整包回滚 + 迁移前备份可恢复 ——
+    await t('SQ4-5 orphan job 触发 v43 阻断 → 整包回滚 + 升级前备份存在且可恢复', ()=>{
+      // 独立子目录，隔离 db-snapshots（避免其他副本的升级前快照混入本副本的备份断言）
+      const odir=path.join(fxDir,'orphan'); fs.mkdirSync(odir,{recursive:true});
+      const p=path.join(odir,'orphan42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
+      d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
+      d.exec(V43_RECREATE_RETIRED_SQL);
+      // orphan job：无对应 model_training_runs.source_reference（fresh 库 model_training_runs 为空）
+      d.prepare("INSERT INTO experiment_training_jobs (staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (1,'sq4_pc','validated','{}','deadbeef','SQ4')").run();
+      d.pragma('user_version = 42'); dbMod.closeDatabase();
+      let err=null; try{ dbMod.initDatabase(p); }catch(e){ err=e; }
+      try{ dbMod.closeDatabase(); }catch(_e){ /* 失败 init 可能未持有单例 */ }
+      assertNotNull(err,'应抛 MigrationError'); assertEq(err.name,'MigrationError');
+      const c=new BetterSqlite(p);
+      assertEq(c.pragma('user_version',{simple:true}), 42, '失败应停在 v42（整包回滚）');
+      assert(hasTable(c,'experiment_training_jobs'),'experiment_training_jobs 应未删（回滚）');
+      c.close();
+      // 迁移前备份（M2 pre-upgrade 快照）应已生成且可恢复为 v42 前态
+      const snapDir = path.join(odir,'db-snapshots');
+      // 快照名含「目标版本=当前 LATEST」，故只钉起点 v42，目标版本随迁移阶梯推进不写死
+      const snaps = fs.existsSync(snapDir) ? fs.readdirSync(snapDir).filter(f=>f.startsWith('pre-upgrade-v42-to-v')&&f.endsWith('.db')) : [];
+      assertGt(snaps.length, 0, '应生成升级前快照');
+      const bk = new BetterSqlite(path.join(snapDir, snaps[snaps.length-1]));
+      assertEq(bk.pragma('user_version',{simple:true}), 42, '备份应为迁移前 v42 态');
+      assert(hasTable(bk,'experiment_training_jobs'),'备份应含退役前的 experiment_training_jobs');
+      assertEq(bk.prepare("SELECT COUNT(*) AS n FROM experiment_training_jobs").get().n, 1, '备份应保留 orphan 记录（可恢复）');
+      bk.close();
+    });
+
+    // 复原主库单例
+    try{ db = dbMod.initDatabase(path.join(testDir,'gongzhice.db')); }catch(e){ console.log(`${C.yellow}⚠ SQ4 复原主库失败: ${e.message}${C.reset}`); }
+  }
+  return { db };
+}
+
+module.exports = { run: runMigrationReliability };
+

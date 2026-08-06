@@ -25,6 +25,36 @@ assert.deepStrictEqual(evaluateCoverage(coverage), []);
 const absent = aggregateCoverage([], { overallFunctionPercent: 1, files: { [target]: 1 } }, root);
 assert(evaluateCoverage(absent).some((message) => message.includes('未出现在')));
 
+const externalTarget = 'dist/services/external-model-call-service.js';
+const externalSource = fs.readFileSync(path.join(root, externalTarget), 'utf8');
+const pointMarker = '_approval = _osr.createApproval({';
+const pointOffset = externalSource.indexOf(pointMarker);
+assert(pointOffset >= 0, 'coverage fixture marker must exist in the compiled target');
+const pointThresholds = {
+  overallFunctionPercent: 1,
+  files: { [externalTarget]: 1 },
+  requiredPoints: { [externalTarget]: [{ name: 'outbound_create', marker: pointMarker }] },
+};
+const coveredPoint = aggregateCoverage([{ result: [{
+  url: pathToFileURL(path.join(root, externalTarget)).href,
+  functions: [{ functionName: 'callExternalModel', ranges: [{ startOffset: 0, endOffset: externalSource.length, count: 1 }] }],
+}] }], pointThresholds, root);
+assert.deepStrictEqual(evaluateCoverage(coveredPoint), []);
+const missedPoint = aggregateCoverage([{ result: [{
+  url: pathToFileURL(path.join(root, externalTarget)).href,
+  functions: [{ functionName: 'callExternalModel', ranges: [
+    { startOffset: 0, endOffset: externalSource.length, count: 1 },
+    { startOffset: pointOffset, endOffset: pointOffset + pointMarker.length, count: 0 },
+  ] }],
+}] }], pointThresholds, root);
+assert(evaluateCoverage(missedPoint).some((message) => message.includes('缺少 V8 执行证据')));
+const missingMarker = aggregateCoverage([], {
+  overallFunctionPercent: 0,
+  files: { [externalTarget]: 0 },
+  requiredPoints: { [externalTarget]: [{ name: 'renamed_range', marker: '__COVERAGE_MARKER_MUST_NOT_EXIST__' }] },
+}, root);
+assert(evaluateCoverage(missingMarker).some((message) => message.includes('标记缺失或不唯一')));
+
 const thresholds = {
   minimumScale: 100000,
   minimumQueryCount: 1,
@@ -42,11 +72,41 @@ assert(evaluatePerformance({
 }, thresholds).length >= 3);
 
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-assert.strictEqual(pkg.scripts['test:quality-gates'], 'node test/coverage-performance-gates.js && npm run test:v62-closeout && npm run test:v63-b1-sbom && npm run test:v63-s1-settings-control && npm run test:v63-s3-candidate-governance && npm run test:v63-c1-ci && npm run test:v63-h1-semantic-hash && npm run test:v57-t3-fault-injection && npm run test:v63-r1-pipeline && npm run test:v63-r2-decision-ui && npm run test:v63-r2-preload-classification && npm run test:v63-q1-online-ml-gate && npm run test:v63-q1-windows-reparse-gate');
+const coverageThresholds = JSON.parse(fs.readFileSync(path.join(root, 'scripts', 'coverage-thresholds.json'), 'utf8'));
+assert(coverageThresholds.overallFunctionPercent >= 50, 'overall coverage threshold must not be relaxed');
+assert(coverageThresholds.files['dist/services/external-model-call-service.js'] >= 30, 'existing external-model threshold must not be relaxed');
+assert(coverageThresholds.files['dist/main/entity-access-guard.js'] > 0, 'entity access guard must be in the real V8 gate');
+assert(coverageThresholds.files['dist/services/champion-challenger-service.js'] > 0, 'champion/challenger must be in the real V8 gate');
+assert.strictEqual(coverageThresholds.requiredPoints['dist/services/external-model-call-service.js'].length, 4, 'outbound approval segment must keep four strict execution points');
+const qualityGates = pkg.scripts['test:quality-gates'];
+for (const requiredGate of [
+  'node test/coverage-performance-gates.js',
+  'npm run test:v62-closeout',
+  'npm run test:v63-b1-sbom',
+  'npm run test:v63-s1-settings-control',
+  'npm run test:v63-s3-candidate-governance',
+  'npm run test:v63-c1-ci',
+  'npm run test:v63-h1-semantic-hash',
+  'npm run test:v57-t3-fault-injection',
+  'npm run test:v63-r1-pipeline',
+  'npm run test:v63-r2-decision-ui',
+  'npm run test:v63-r2-preload-classification',
+  'npm run test:v63-q1-online-ml-gate',
+  'npm run test:v63-q1-windows-reparse-gate',
+  'npm run test:v63-q1-performance-boundary',
+]) {
+  assert(qualityGates.includes(requiredGate), `test:quality-gates 缺少必需门：${requiredGate}`);
+}
+assert(
+  qualityGates.indexOf('npm run test:v63-q1-online-ml-gate') < qualityGates.indexOf('npm run test:v63-q1-performance-boundary'),
+  'online ML gate must run before performance boundary',
+);
 assert.strictEqual(pkg.scripts['coverage:gate'], 'node scripts/coverage-gate.js');
 assert.strictEqual(pkg.scripts['performance:gate'], 'node scripts/performance-gate.js');
+assert.strictEqual(pkg.scripts['test:v63-q1-performance-boundary'], 'node test/v63-q1-performance-boundary.js');
 assert(pkg.scripts['verify:body'].includes('npm run test:remediation-auth-a11y'));
 assert(pkg.scripts['verify:body'].includes('npm run test:remediation-main-thread'));
+assert(pkg.scripts['verify:body'].includes('npm run test:v57-t3-fault-injection'));
 assert(pkg.scripts['verify:nightly'].includes('npm run coverage:gate'));
 assert(pkg.scripts['verify:nightly'].includes('npm run performance:gate'));
 

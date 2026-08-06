@@ -102,6 +102,8 @@ interface MLPredictionOutput {
   supplement_evidence?: string[];
   abstained?: boolean;
   applicability_domain?: Record<string, unknown> | null;
+  /** GX-6：模型实际命中特征数；即使 H5 拒答也必须随异常保留，供上层披露证据缺口。 */
+  input_coverage?: Record<string, unknown> | null;
 }
 
 /**
@@ -130,11 +132,15 @@ export class MlPredictionAbstainedError extends Error {
   readonly code = 'ML_UQ_ABSTAIN';
   readonly reasonCodes: string[];
   readonly supplementEvidence: string[];
+  readonly inputCoverage: Record<string, unknown> | null;
   constructor(output: MLPredictionOutput) {
     super(`H5 自适应不确定性拒答：${(output.abstain_reasons || []).join('、') || '证据不足'}`);
     this.name = 'MlPredictionAbstainedError';
     this.reasonCodes = [...(output.abstain_reasons || [])];
     this.supplementEvidence = [...(output.supplement_evidence || [])];
+    this.inputCoverage = output.input_coverage && typeof output.input_coverage === 'object'
+      ? { ...output.input_coverage }
+      : null;
   }
 }
 

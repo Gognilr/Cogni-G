@@ -40,12 +40,13 @@ assert.strictEqual(current.ok, true, JSON.stringify(current.errors, null, 2));
 //       未计入本数（新增出口若无消费者，正确做法是不新增，而不是抬基线）；
 //     - S4 的 listDictionary/listForUser/grant/revoke 与 S5 的 modelValidation.record/list
 //       均在同波接入用户管理页与模型治理卡，故不抬升本数。
-// Current source audit: 136 preload APIs without a direct renderer call. The
+// Current source audit: zero live preload APIs without a direct renderer call;
+// all 136 historical bridges were retired from preload in the R2 cleanup batches.
 // V6.3 S1 settings-control namespace adds three test/source contract-only admin
 // operations; R1 added four backend control methods and R2 now consumes those
 // four from the existing decision center. Keep this exact so new unclassified
 // or abandoned APIs cannot pass silently.
-assert.strictEqual(current.summary.exposedWithoutRenderer, 136);
+assert.strictEqual(current.summary.exposedWithoutRenderer, 0);
 for (const warning of current.warnings) {
   assert(Array.isArray(warning.classifications) && warning.classifications.length > 0);
   assert(Array.isArray(warning.references) && warning.references.length > 0);

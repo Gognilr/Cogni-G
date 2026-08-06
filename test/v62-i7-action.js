@@ -108,7 +108,7 @@ function expectCode(fn, code) {
 
 const db = createDb();
 try {
-  assert.strictEqual(migrations.LATEST_MIGRATION_VERSION, 79, 'I7 must advance the migration head to v79');
+  assert.ok(migrations.LATEST_MIGRATION_VERSION >= 79, 'I7 migration package must remain part of the current migration head');
   migrations.migrateV79ForTest(db);
   for (const column of ['action_package_json', 'action_package_sha256']) {
     assert(db.prepare("SELECT 1 FROM pragma_table_info('recommendations') WHERE name=?").get(column));
@@ -202,8 +202,8 @@ try {
   const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'preload.ts'), 'utf8');
   assert(ipc.includes("ipcMain.handle('recommendation:buildActionPackage'") && ipc.includes("ipcMain.handle('recommendation:getActionPackage'") && ipc.includes('RecommendationActionPackageSchema'));
   assert(econIpc.includes("ipcMain.handle('econ:recordResultLayer'") && econIpc.includes("ipcMain.handle('econ:listResultLayers'") && econIpc.includes('EconomicResultSchema'));
-  assert(preload.includes('buildActionPackage') && preload.includes('getActionPackage') && preload.includes('recordResultLayer') && preload.includes('listResultLayers'));
-  ok('TC62-ACTION-005 action/economic IPC and preload expose schema-checked contracts');
+  assert(!preload.includes("ipcRenderer.invoke('recommendation:buildActionPackage'") && !preload.includes("ipcRenderer.invoke('recommendation:getActionPackage'") && !preload.includes("ipcRenderer.invoke('econ:recordResultLayer'") && !preload.includes("ipcRenderer.invoke('econ:listResultLayers'"));
+  ok('TC62-ACTION-005 action/economic handlers retain schema-checked contracts without backend-only preload bridges');
 
   const reverseDb = createDb();
   migrations.migrateV79ForTest(reverseDb);

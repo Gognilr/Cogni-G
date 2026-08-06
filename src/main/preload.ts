@@ -25,14 +25,11 @@ contextBridge.exposeInMainWorld('api', {
     createFromProductionBatch: (input: unknown) => ipcRenderer.invoke('task:createFromProductionBatch', input),
     list: (params: unknown) => ipcRenderer.invoke('task:list', params),
     getById: (taskId: number) => ipcRenderer.invoke('task:getById', taskId),
-    getByCode: (taskCode: string) => ipcRenderer.invoke('task:getByCode', taskCode),
     update: (taskId: number, updates: Record<string, unknown>) => ipcRenderer.invoke('task:update', taskId, updates),
-    delete: (taskId: number, capabilityToken: string) => ipcRenderer.invoke('task:delete', taskId, capabilityToken),
     clone: (taskId: number, creatorName: string) => ipcRenderer.invoke('task:clone', taskId, creatorName),
     transition: (taskId: number, toStatus: string, operatorName: string, options?: { expected_status?: string; idempotency_key?: string }) => ipcRenderer.invoke('task:transition', taskId, toStatus, operatorName, options),
     setUnread: (taskId: number, unread: boolean) => ipcRenderer.invoke('task:setUnread', taskId, unread),
     getDetail: (taskId: number) => ipcRenderer.invoke('task:getDetail', taskId),
-    listArchived: (params?: unknown) => ipcRenderer.invoke('task:listArchived', params),
     softArchive: (taskId: number) => ipcRenderer.invoke('task:softArchive', taskId),
     restoreArchived: (taskId: number) => ipcRenderer.invoke('task:restoreArchived', taskId),
     listSoftArchived: (params?: unknown) => ipcRenderer.invoke('task:listSoftArchived', params),
@@ -43,25 +40,9 @@ contextBridge.exposeInMainWorld('api', {
   process: {
     saveRawMaterial: (taskId: number, material: unknown) => ipcRenderer.invoke('process:saveRawMaterial', taskId, material),
     saveRawMaterialMetrics: (taskId: number, rawMaterialId: number, metrics: unknown[]) => ipcRenderer.invoke('process:saveRawMaterialMetrics', taskId, rawMaterialId, metrics),
-    saveDeviceAreas: (taskId: number, areas: unknown[]) => ipcRenderer.invoke('process:saveDeviceAreas', taskId, areas),
-    saveProcessStages: (taskId: number, deviceAreaId: number, stages: unknown[]) => ipcRenderer.invoke('process:saveProcessStages', taskId, deviceAreaId, stages),
-    saveProcessUnits: (taskId: number, stageId: number, units: unknown[]) => ipcRenderer.invoke('process:saveProcessUnits', taskId, stageId, units),
-    saveMetricValues: (taskId: number, stageId: number, unitId: number, metrics: unknown[]) => ipcRenderer.invoke('process:saveMetricValues', taskId, stageId, unitId, metrics),
-    saveStageResultValues: (taskId: number, stageId: number, results: unknown[]) => ipcRenderer.invoke('process:saveStageResultValues', taskId, stageId, results),
-    saveProductResultValues: (taskId: number, products: unknown[]) => ipcRenderer.invoke('process:saveProductResultValues', taskId, products),
     // Phase 5 clean-cut：四层模板 preload 条目已删除
-    listFieldTemplates: () => ipcRenderer.invoke('process:listFieldTemplates'),
-    checkFieldDesensitization: (params: unknown) => ipcRenderer.invoke('process:checkFieldDesensitization', params),
-    saveEvent: (taskId: number, event: unknown) => ipcRenderer.invoke('process:saveEvent', taskId, event),
-    listEvents: (taskId: number) => ipcRenderer.invoke('process:listEvents', taskId),
-    deleteEvent: (id: number) => ipcRenderer.invoke('process:deleteEvent', id),
     saveDataQualityFlag: (taskId: number, flag: unknown) => ipcRenderer.invoke('process:saveDataQualityFlag', taskId, flag),
     listDataQualityFlags: (taskId: number) => ipcRenderer.invoke('process:listDataQualityFlags', taskId),
-    listLagConfigs: () => ipcRenderer.invoke('process:listLagConfigs'),
-    saveLagConfig: (config: unknown) => ipcRenderer.invoke('process:saveLagConfig', config),
-    updateLagConfig: (id: number, data: unknown) => ipcRenderer.invoke('process:updateLagConfig', id, data),
-    deleteLagConfig: (id: number) => ipcRenderer.invoke('process:deleteLagConfig', id),
-    getHistoricalParamStats: (fieldCode: string) => ipcRenderer.invoke('process:getHistoricalParamStats', fieldCode),
     deleteRawMaterialMetricValue: (id: number) => ipcRenderer.invoke('process:deleteRawMaterialMetricValue', id),
     deleteProductResultValue: (id: number) => ipcRenderer.invoke('process:deleteProductResultValue', id),
     deleteRawMaterial: (id: number) => ipcRenderer.invoke('process:deleteRawMaterial', id),
@@ -77,7 +58,6 @@ contextBridge.exposeInMainWorld('api', {
     deleteRawMaterialCatalog: (id: number) => ipcRenderer.invoke('process:deleteRawMaterialCatalog', id),
     listCatalogMetrics: (catalogId: number) => ipcRenderer.invoke('process:listCatalogMetrics', catalogId),
     createCatalogMetric: (data: unknown) => ipcRenderer.invoke('process:createCatalogMetric', data),
-    updateCatalogMetric: (id: number, data: unknown) => ipcRenderer.invoke('process:updateCatalogMetric', id, data),
     deleteCatalogMetric: (id: number) => ipcRenderer.invoke('process:deleteCatalogMetric', id),
     // CogniGraph Phase 4：图谱子图导入任务实例
     importSubgraph: (taskId: number, nodeIds: string[]) => ipcRenderer.invoke('process:importSubgraph', taskId, nodeIds),
@@ -99,13 +79,10 @@ contextBridge.exposeInMainWorld('api', {
     deleteDesensitizationRule: (id: number, capabilityToken?: string) => ipcRenderer.invoke('audit:deleteDesensitizationRule', id, capabilityToken),
     listStrategyTemplates: () => ipcRenderer.invoke('audit:listStrategyTemplates'),
     createStrategyTemplate: (data: unknown) => ipcRenderer.invoke('audit:createStrategyTemplate', data),
-    updateStrategyTemplate: (id: number, data: unknown) => ipcRenderer.invoke('audit:updateStrategyTemplate', id, data),
     // F6：策略模板按任务类型激活映射
     listTemplateActivations: () => ipcRenderer.invoke('audit:listTemplateActivations'),
     activateTemplateForTaskType: (taskType: string, templateId: number, operator: string) => ipcRenderer.invoke('audit:activateTemplateForTaskType', taskType, templateId, operator),
     deactivateTemplateForTaskType: (taskType: string, operator: string) => ipcRenderer.invoke('audit:deactivateTemplateForTaskType', taskType, operator),
-    getActiveTemplateForTaskType: (taskType: string) => ipcRenderer.invoke('audit:getActiveTemplateForTaskType', taskType),
-    listTaskFieldMappings: (taskId: number) => ipcRenderer.invoke('audit:listTaskFieldMappings', taskId),
     listDecisionSnapshots: (taskId: number) => ipcRenderer.invoke('audit:listDecisionSnapshots', taskId),
     computeKAnonymity: (taskId: number) => ipcRenderer.invoke('audit:computeKAnonymity', taskId),
     upsertRuleForField: (category: string, fieldCode: string, strategyType: string, allowExternalSend: boolean, configJson?: string) =>
@@ -125,7 +102,6 @@ contextBridge.exposeInMainWorld('api', {
     markEconomicConfidential: () => ipcRenderer.invoke('field:markEconomicConfidential'),
     deleteClassification: (fieldCode: string) => ipcRenderer.invoke('field:deleteClassification', fieldCode),
     toggleClassificationEnabled: (fieldCode: string, enabled: boolean) => ipcRenderer.invoke('field:toggleClassificationEnabled', fieldCode, enabled),
-    listRestoreAuditLogs: (taskId: number) => ipcRenderer.invoke('field:listRestoreAuditLogs', taskId),
     // 「填表批量导入」工具：分级矩阵 + 物理极值（导出模板 / 选 CSV 导入）
     exportSafetyTemplate: () => ipcRenderer.invoke('field:exportSafetyTemplate'),
     importSafetyCsv: () => ipcRenderer.invoke('field:importSafetyCsv'),
@@ -151,34 +127,27 @@ contextBridge.exposeInMainWorld('api', {
     listInProgress: ()                                                    => ipcRenderer.invoke('cycle:listInProgress'),
     listTypes:      ()                                                    => ipcRenderer.invoke('cycle:listTypes'),
     getContext:     (cycleId: number | null, cyclePhaseHours?: number | null) => ipcRenderer.invoke('cycle:getContext', cycleId, cyclePhaseHours),
-    getTimeCoordinate: (cycleId: number, at?: string)                         => ipcRenderer.invoke('cycle:getTimeCoordinate', cycleId, at),
     start:          (params: unknown, token?: string)                     => ipcRenderer.invoke('cycle:start', params, token),
     end:            (cycleId: number, endedAt?: string, token?: string)   => ipcRenderer.invoke('cycle:end', cycleId, endedAt, token),
-    update:         (cycleId: number, params: unknown, token?: string)    => ipcRenderer.invoke('cycle:update', cycleId, params, token),
     delete:         (cycleId: number, token?: string)                     => ipcRenderer.invoke('cycle:delete', cycleId, token),
     resetHealthBaseline: (params: unknown, token?: string)                => ipcRenderer.invoke('cycle:resetHealthBaseline', params, token),
-    recordHealthEvidence: (params: unknown, token?: string)               => ipcRenderer.invoke('cycle:recordHealthEvidence', params, token),
   },
   plantCalendar: {
     list:       (processCode?: string)                         => ipcRenderer.invoke('plantCalendar:list', processCode),
     upsert:     (id: string | null, input: unknown, token?: string) => ipcRenderer.invoke('plantCalendar:upsert', id, input, token),
-    coordinate: (processCode: string, at: string, cycle?: unknown) => ipcRenderer.invoke('plantCalendar:coordinate', processCode, at, cycle),
   },
   graph: {
     // ── 节点操作 ──
     addNode:    (params: unknown, token?: string)                         => ipcRenderer.invoke('graph:addNode', params, token),
-    getNode:    (nodeId: string)                                          => ipcRenderer.invoke('graph:getNode', nodeId),
     updateNode: (nodeId: string, params: unknown, token?: string)         => ipcRenderer.invoke('graph:updateNode', nodeId, params, token),
     deleteNode: (nodeId: string, token?: string)                          => ipcRenderer.invoke('graph:deleteNode', nodeId, token),
     listNodes:  ()                                                        => ipcRenderer.invoke('graph:listNodes'),
     // ── 边操作 ──
     addEdge:    (params: unknown, token?: string)                         => ipcRenderer.invoke('graph:addEdge', params, token),
-    getEdge:    (edgeId: string)                                          => ipcRenderer.invoke('graph:getEdge', edgeId),
     updateEdge: (edgeId: string, params: unknown, token?: string)         => ipcRenderer.invoke('graph:updateEdge', edgeId, params, token),
     deleteEdge: (edgeId: string, token?: string)                          => ipcRenderer.invoke('graph:deleteEdge', edgeId, token),
     listEdges:  ()                                        => ipcRenderer.invoke('graph:listEdges'),
     // ── 子图查询（GraphRAG 核心 API）──
-    getSubgraph: (anchorNodeId: string, upDepth?: number, downDepth?: number) => ipcRenderer.invoke('graph:getSubgraph', anchorNodeId, upDepth, downDepth),
     // ── 全量 + 统计 ──
     listAll:    (processCode?: string)                    => ipcRenderer.invoke('graph:listAll', processCode),
     // V6.2 W4：按工艺作用域读取逐项工业就绪度清单（只读，不输出总分）。
@@ -191,23 +160,18 @@ contextBridge.exposeInMainWorld('api', {
     // ── Phase 5.4 GraphRAG 物理验证 ──
     validatePhysics: ()                                   => ipcRenderer.invoke('graph:validatePhysics'),
     // V6.2 O1：主进程唯一约束编译入口
-    compileConstraints: (input: { process_code: string; task_id?: number; snapshot_ref?: string | null; operation?: 'INSPECT' | 'WHAT_IF' | 'REVERSE' | 'GPBO' | 'STRATEGY_POINT'; required_fields?: string[]; require_balance?: boolean; require_cycle_mode?: boolean }) => ipcRenderer.invoke('graph:compileConstraints', input),
     // ── P0-D4 DVR 衡算校正（任务实际数据逐节点物料平衡）──
     validateTaskBalance: (taskId: number, writeFlags?: boolean) => ipcRenderer.invoke('graph:validateTaskBalance', taskId, writeFlags),
     getDataOverlay: (input: { snapshot_id: string })               => ipcRenderer.invoke('graph:getDataOverlay', input),
     // V6.2 W3：同一权威快照的异常传播与根因证据路径（只读、内部 UI）。
     rootCausePath: (input: unknown)                                => ipcRenderer.invoke('graph:rootCausePath', input),
     // V6.2 H4：时态因果断言的只读历史与追加式修订。
-    listCausalAssertions: (processCode?: string)                    => ipcRenderer.invoke('graph:listCausalAssertions', processCode ? { process_code: processCode } : {}),
-    getCausalAssertionHistory: (assertionKey: string)                => ipcRenderer.invoke('graph:getCausalAssertionHistory', assertionKey),
-    appendCausalAssertion: (input: unknown, token?: string)          => ipcRenderer.invoke('graph:appendCausalAssertion', input, token),
     listDataOverlayCandidates: (input?: { process_code?: string, limit?: number }) => ipcRenderer.invoke('graph:listDataOverlayCandidates', input || {}),
     getReplayTimeline: (input: { snapshot_id: string, window_start?: string | null, window_end?: string | null, bucket_count?: number, anchor_node_id?: string | null }) => ipcRenderer.invoke('graph:getReplayTimeline', input),
     previewTaskGeneration: (input: unknown) => ipcRenderer.invoke('graph:previewTaskGeneration', input),
     createTaskFromSubgraph: (input: unknown) => ipcRenderer.invoke('graph:createTaskFromSubgraph', input),
     // V6.2 W6：只读图谱版本差异/MOC 预览，发布必须走配置变更集四眼流程。
     previewVersionMoc: (input: unknown) => ipcRenderer.invoke('graph:previewVersionMoc', input),
-    extractSubgraph: (anchorNodeId: string, upDepth?: number, downDepth?: number) => ipcRenderer.invoke('graph:extractSubgraph', anchorNodeId, upDepth, downDepth),
     // ── Phase 5.5 旧表退役 ──
     getRetirementStatus: ()                               => ipcRenderer.invoke('graph:getRetirementStatus'),
     retireOldTables:     (token?: string)                 => ipcRenderer.invoke('graph:retireOldTables', token),
@@ -218,7 +182,6 @@ contextBridge.exposeInMainWorld('api', {
     listAllBoundMetrics: ()                               => ipcRenderer.invoke('graph:listAllBoundMetrics'),
     bindMetric:          (params: unknown, token?: string)                => ipcRenderer.invoke('graph:bindMetric', params, token),
     unbindMetric:        (nodeId: string, fieldCode: string, token?: string) => ipcRenderer.invoke('graph:unbindMetric', nodeId, fieldCode, token),
-    batchUpdatePositions:(updates: unknown[], token?: string)             => ipcRenderer.invoke('graph:batchUpdatePositions', updates, token),
     // Q1b：区域/工段管理
     listAreaDefs:   ()                                    => ipcRenderer.invoke('graph:listAreaDefs'),
     upsertAreaDef:  (params: unknown, token?: string)     => ipcRenderer.invoke('graph:upsertAreaDef', params, token),
@@ -240,7 +203,6 @@ contextBridge.exposeInMainWorld('api', {
   // ── CogniGraph Builder P0：字段字典（全局 field_code 注册表）────────────────
   dict: {
     upsertField: (params: unknown, token?: string)        => ipcRenderer.invoke('dict:upsertField', params, token),
-    getField:    (fieldCode: string)                      => ipcRenderer.invoke('dict:getField', fieldCode),
     listFields:  (category?: string, processCode?: string | null) => ipcRenderer.invoke('dict:listFields', category, processCode),
     deleteField: (fieldCode: string, token?: string)      => ipcRenderer.invoke('dict:deleteField', fieldCode, token),
   },
@@ -268,6 +230,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   // V6.3 R1：唯一决策编排控制面；R2 负责把这些方法接入现有决策中心旅程。
   decisionPipeline: {
+    options:           (taskId: number)                                         => ipcRenderer.invoke('decisionPipeline:options', { task_id: taskId }),
     start:             (input: unknown)                                         => ipcRenderer.invoke('decisionPipeline:start', input),
     get:               (runId: string)                                          => ipcRenderer.invoke('decisionPipeline:get', { run_id: runId }),
     cancel:            (runId: string)                                          => ipcRenderer.invoke('decisionPipeline:cancel', { run_id: runId }),
@@ -311,23 +274,14 @@ contextBridge.exposeInMainWorld('api', {
     findSimilarEpisodes: (fieldCode: string, tFrom: string, tTo: string, topK?: number) => ipcRenderer.invoke('historian:findSimilarEpisodes', fieldCode, tFrom, tTo, topK),
   },
   desensitization: {
-    preview: (taskId: number) => ipcRenderer.invoke('desensitization:preview', taskId),
     previewFull: (taskId: number) => ipcRenderer.invoke('desensitization:previewFull', taskId),
     confirmOutboundFields: (taskId: number, confirmations: unknown[]) => ipcRenderer.invoke('desensitization:confirmOutboundFields', taskId, confirmations),
-    process: (taskId: number, operatorName: string, externalCallId?: number) => ipcRenderer.invoke('desensitization:process', taskId, operatorName, externalCallId),
-    restore: (taskId: number, desensitizedResult: unknown, operatorName: string, capabilityToken: string) => ipcRenderer.invoke('desensitization:restore', taskId, desensitizedResult, operatorName, capabilityToken),
-    getMappings: (taskId: number) => ipcRenderer.invoke('desensitization:getMappings', taskId),
     pipelineProcess: (taskId: number) => ipcRenderer.invoke('desensitization:pipelineProcess', taskId),
-    pipelineRestore: (taskId: number, modelResult: unknown) => ipcRenderer.invoke('desensitization:pipelineRestore', taskId, modelResult),
   },
   recommendation: {
     listByTask: (taskId: number) => ipcRenderer.invoke('recommendation:listByTask', taskId),
-    getDetail: (recommendationId: number) => ipcRenderer.invoke('recommendation:getDetail', recommendationId),
-    buildActionPackage: (params: unknown) => ipcRenderer.invoke('recommendation:buildActionPackage', params),
-    getActionPackage: (recommendationId: number) => ipcRenderer.invoke('recommendation:getActionPackage', { recommendation_id: recommendationId }),
     decide: (params: unknown) => ipcRenderer.invoke('recommendation:decide', params),
     decideBatch: (params: unknown[]) => ipcRenderer.invoke('recommendation:decideBatch', params),
-    saveFeedback: (params: unknown) => ipcRenderer.invoke('recommendation:saveFeedback', params),
     getFeedbacks: (taskId: number) => ipcRenderer.invoke('recommendation:getFeedbacks', taskId),
   },
   workflow: {
@@ -369,31 +323,18 @@ contextBridge.exposeInMainWorld('api', {
     getVersionDetail: (templateCode: string, versionNo: string) => ipcRenderer.invoke('prompt:getVersionDetail', templateCode, versionNo),
     createVersion: (data: unknown) => ipcRenderer.invoke('prompt:createVersion', data),
     activateVersion: (templateCode: string, versionNo: string) => ipcRenderer.invoke('prompt:activateVersion', templateCode, versionNo),
-    rollbackVersion: (templateCode: string, targetVersionNo: string) => ipcRenderer.invoke('prompt:rollbackVersion', templateCode, targetVersionNo),
-    getActiveTemplate: (taskType: string, modelType?: string) => ipcRenderer.invoke('prompt:getActiveTemplate', taskType, modelType),
-    getUsageByTask: (taskId: number) => ipcRenderer.invoke('prompt:getUsageByTask', taskId),
-    renderPreview: (templateCode: string, versionNo: string, taskType: string) => ipcRenderer.invoke('prompt:renderPreview', templateCode, versionNo, taskType),
-    renderTemplate: (templateCode: string, versionNo: string, taskId: number, modelType?: string) => ipcRenderer.invoke('prompt:renderTemplate', templateCode, versionNo, taskId, modelType),
-    isSeedVersion: (templateCode: string, versionNo: string) => ipcRenderer.invoke('prompt:isSeedVersion', templateCode, versionNo),
-    canDeleteVersion: (templateCode: string, versionNo: string) => ipcRenderer.invoke('prompt:canDeleteVersion', templateCode, versionNo),
-    deleteVersion: (templateCode: string, versionNo: string) => ipcRenderer.invoke('prompt:deleteVersion', templateCode, versionNo),
     getProcessDomainBlock: () => ipcRenderer.invoke('prompt:getProcessDomainBlock'),
     setProcessDomainBlock: (processCode: string, text: string) => ipcRenderer.invoke('prompt:setProcessDomainBlock', processCode, text),
   },
   model: {
-    setConfig: (config: unknown) => ipcRenderer.invoke('model:setConfig', config),
-    getConfig: () => ipcRenderer.invoke('model:getConfig'),
-    callExternalModel: (taskId: number, operatorName: string, capabilityToken: string) => ipcRenderer.invoke('model:callExternalModel', taskId, operatorName, capabilityToken),
     enqueue: (taskId: number, operatorName: string, capabilityToken: string, providerIds?: string[]) => ipcRenderer.invoke('model:enqueue', taskId, operatorName, capabilityToken, providerIds),
     queueStatus: () => ipcRenderer.invoke('model:queueStatus'),
     listProviders: () => ipcRenderer.invoke('model:listProviders'),
-    getProvider: (id: string) => ipcRenderer.invoke('model:getProvider', id),
     saveProvider: (config: unknown) => ipcRenderer.invoke('model:saveProvider', config),
     deleteProvider: (id: string) => ipcRenderer.invoke('model:deleteProvider', id),
     setDefaultProvider: (id: string) => ipcRenderer.invoke('model:setDefaultProvider', id),
     testConnection: (id: string) => ipcRenderer.invoke('model:testConnection', id),
     diagnoseConnection: (id: string) => ipcRenderer.invoke('model:diagnoseConnection', id),
-    getActiveConfig: () => ipcRenderer.invoke('model:getActiveConfig'),
     resetProviders: () => ipcRenderer.invoke('model:resetProviders'),
     listConfigs: () => ipcRenderer.invoke('model:listConfigs'),
     upsertConfig: (config: unknown) => ipcRenderer.invoke('model:upsertConfig', config),
@@ -402,13 +343,11 @@ contextBridge.exposeInMainWorld('api', {
     listArbitration: (taskId: number) => ipcRenderer.invoke('model:listArbitration', taskId),
   },
   backup: {
-    create: (password: string, capabilityToken: string) => ipcRenderer.invoke('backup:create', password, capabilityToken),
     restore: (password: string, capabilityToken: string) => ipcRenderer.invoke('backup:restore', password, capabilityToken),
     // 问题#16：统一备份密码
     hasPassword: () => ipcRenderer.invoke('backup:hasPassword'),
     setPassword: (password: string, capabilityToken: string) => ipcRenderer.invoke('backup:setPassword', password, capabilityToken),
     createWithStored: (capabilityToken: string) => ipcRenderer.invoke('backup:createWithStored', capabilityToken),
-    verify: (filePath: string) => ipcRenderer.invoke('backup:verify', filePath),
     listHistory: () => ipcRenderer.invoke('backup:listHistory'),
     getArchiveStatus: () => ipcRenderer.invoke('backup:getArchiveStatus'),
   },
@@ -432,7 +371,6 @@ contextBridge.exposeInMainWorld('api', {
   },
   fieldMapping: {
     publishRevision: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('fieldMapping:publishRevision', input, capabilityToken),
-    resolveExact: (input: unknown) => ipcRenderer.invoke('fieldMapping:resolveExact', input),
   },
   // V6.1 P7：映射版本治理出口（管理员数据源接入配置台消费）。
   // previewImpact / listReceiptsByScope 为只读管理员接口；backfillSelectedReceipts
@@ -471,7 +409,6 @@ contextBridge.exposeInMainWorld('api', {
   },
   ml: {
     readinessGet: (params: { process_code: string; capability: string; model_registry_id?: number }) => ipcRenderer.invoke('mlReadiness:get', params),
-    predict: (taskId: number, contextJson: unknown) => ipcRenderer.invoke('ml:predict', taskId, contextJson),
     findSimilarArchived: (taskId: number, topN?: number) => ipcRenderer.invoke('ml:findSimilarArchived', taskId, topN),
     getPrediction: (taskId: number) => ipcRenderer.invoke('ml:getPrediction', taskId),
     trainFromArchived: (capabilityToken: string, excludeTaskIds?: number[]) => ipcRenderer.invoke('ml:trainFromArchived', capabilityToken, excludeTaskIds),
@@ -484,12 +421,10 @@ contextBridge.exposeInMainWorld('api', {
     trainStatus: (processCode?: string) => ipcRenderer.invoke('ml:trainStatus', processCode),
     modelCardEvidence: (processCode?: string) => ipcRenderer.invoke('ml:modelCardEvidence', processCode),
     setSchema: (featureCols: string[], labelCols: string[], modelType?: string, baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string, validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling'; groupField?: string; timeField?: string; folds?: number }) => ipcRenderer.invoke('ml:setSchema', featureCols, labelCols, modelType, baselines, chainedTargets, processCode, validation),
-    reverseInfer: (payload: unknown) => ipcRenderer.invoke('ml:reverseInfer', payload),
     // #24 异步反算：提交 / 轮询 / 取消
     reverseInferSubmit: (payload: unknown) => ipcRenderer.invoke('ml:reverseInferSubmit', payload),
     reverseInferStatus: (processCode?: string) => ipcRenderer.invoke('ml:reverseInferStatus', processCode),
     reverseInferCancel: (processCode?: string) => ipcRenderer.invoke('ml:reverseInferCancel', processCode),
-    admitCandidates: (payload: unknown) => ipcRenderer.invoke('ml:admitCandidates', payload),
     driftStatus: (context: unknown, processCode?: string) => ipcRenderer.invoke('ml:driftStatus', context, processCode),
     trainingVersions: (processCode?: string) => ipcRenderer.invoke('ml:trainingVersions', processCode),
     getVersionSnapshot: (versionId: number, processCode?: string) => ipcRenderer.invoke('ml:getVersionSnapshot', versionId, processCode),
@@ -518,9 +453,6 @@ contextBridge.exposeInMainWorld('api', {
     dagStatus: () => ipcRenderer.invoke('ml:dagStatus'),
     /** 贝叶斯 DAG：运行 PC 算法因果推断（需已解锁） */
     dagAnalysis: () => ipcRenderer.invoke('ml:dagAnalysis'),
-    /** DR-8：BBN 条件概率增量更新（手动触发；驳回时由主进程自动触发） */
-    updateBbn: (parent: string, child: string, rejectionType: string, fieldCode?: string) =>
-      ipcRenderer.invoke('ml:updateBbn', parent, child, rejectionType, fieldCode),
     /** T8：读取 causal_edges 所有 BBN 驳回驱动边（供 DAG Tab 叠加显示） */
     getCausalEdges: () => ipcRenderer.invoke('ml:getCausalEdges'),
     /** G3 增益矩阵：中心差分计算 ∂target/∂param（ephemeral，不落库） */
@@ -534,13 +466,6 @@ contextBridge.exposeInMainWorld('api', {
     /** G2 EWMA 化验偏差滚动校正：清零偏差状态（重训后自动调用，也可手动触发） */
     clearBiasState: () => ipcRenderer.invoke('ml:clearBiasState'),
   },
-  reconciliation: {
-    listModels: (processCode?: string) => ipcRenderer.invoke('reconciliation:listModels', processCode),
-    saveModel: (id: string | null, input: unknown, token: string) => ipcRenderer.invoke('reconciliation:saveModel', id, input, token),
-    approveModel: (id: string, note: string | null, token: string) => ipcRenderer.invoke('reconciliation:approveModel', id, note, token),
-    run: (input: unknown) => ipcRenderer.invoke('reconciliation:run', input),
-    listRuns: (modelId?: string, batchId?: string) => ipcRenderer.invoke('reconciliation:listRuns', modelId, batchId),
-  },
   batchAlignment: {
     suggest: (input: unknown) => ipcRenderer.invoke('batchAlignment:suggest', input),
   },
@@ -549,8 +474,6 @@ contextBridge.exposeInMainWorld('api', {
     listAssignableUsers: (batchId: string) => ipcRenderer.invoke('batchLineage:listAssignableUsers', batchId),
     // V6.1 P4：批次卡（来源证据、置信度、阻断项）由生产批次组装面板消费，不再是 backend-only。
     card: (batchId: string) => ipcRenderer.invoke('batchLineage:card', batchId),
-    confirm: (input: unknown, token: string) => ipcRenderer.invoke('batchLineage:confirm', input, token),
-    bindQualityEvents: (batchId: string, eventIds: string[], token: string) => ipcRenderer.invoke('batchLineage:bindQualityEvents', batchId, eventIds, token),
   },
   // V6.1 P4：批次草稿组装写入口。createDraft/updateDraft/confirm 均需 Capability Token；
   // preflightConfirm 是只读预检，用于在确认前列出阻断项。
@@ -566,9 +489,6 @@ contextBridge.exposeInMainWorld('api', {
   },
   cdp: {
     export: (taskId: number, dir: string, options: unknown, capabilityToken: string) => ipcRenderer.invoke('cdp:export', taskId, dir, options, capabilityToken),
-    import: (filePath: string) => ipcRenderer.invoke('cdp:import', filePath),
-    verify: (filePath: string) => ipcRenderer.invoke('cdp:verify', filePath),
-    listExports: (taskId: number) => ipcRenderer.invoke('cdp:listExports', taskId),
     pickResultFile: () => ipcRenderer.invoke('cdp:pickResultFile'),
   },
   report: {
@@ -581,7 +501,6 @@ contextBridge.exposeInMainWorld('api', {
     pickAndVerify: (lang?: 'zh' | 'en') => ipcRenderer.invoke('report:pickAndVerify', { lang }),
   },
   update: {
-    getVersion: () => ipcRenderer.invoke('update:getVersion'),
     getDisplayVersion: () => ipcRenderer.invoke('update:getDisplayVersion'),
     verify: (filePath: string) => ipcRenderer.invoke('update:verify', filePath),
     apply: (filePath: string, operatorName?: string) => ipcRenderer.invoke('update:apply', filePath, operatorName),
@@ -602,7 +521,6 @@ contextBridge.exposeInMainWorld('api', {
     setPreferences: (values: Record<string, string>) => ipcRenderer.invoke('settingsControl:setPreferences', { values }),
     getBackupPolicy: () => ipcRenderer.invoke('settingsControl:getBackupPolicy'),
     setBackupPolicy: (p: { enabled: boolean; retention_count: number; path: string; capabilityToken: string }) => ipcRenderer.invoke('settingsControl:setBackupPolicy', p),
-    setDpBudgetLimit: (limit: number, capabilityToken: string) => ipcRenderer.invoke('settingsControl:setDpBudgetLimit', { limit, capabilityToken }),
     getCanaryMode: () => ipcRenderer.invoke('settingsControl:getCanaryMode'),
     setCanaryMode: (mode: 'block' | 'warn', capabilityToken: string) => ipcRenderer.invoke('settingsControl:setCanaryMode', { mode, capabilityToken }),
     getCorpusQualityWeights: () => ipcRenderer.invoke('settingsControl:getCorpusQualityWeights'),
@@ -611,8 +529,6 @@ contextBridge.exposeInMainWorld('api', {
     setDagFusionEnabled: (enabled: boolean, capabilityToken: string) => ipcRenderer.invoke('settingsControl:setDagFusionEnabled', { enabled, capabilityToken }),
     getNodeCodeRule: () => ipcRenderer.invoke('settingsControl:getNodeCodeRule'),
     setNodeCodeRule: (value: string, capabilityToken: string) => ipcRenderer.invoke('settingsControl:setNodeCodeRule', { value, capabilityToken }),
-    migrateSecrets: (capabilityToken: string) => ipcRenderer.invoke('settingsControl:migrateSecrets', { capabilityToken }),
-    rotateSecrets: (names: string[], capabilityToken: string) => ipcRenderer.invoke('settingsControl:rotateSecrets', { names, capabilityToken }),
   },
   auth: {
     // ── W-33 多用户接口 ──────────────────────────────────
@@ -631,7 +547,6 @@ contextBridge.exposeInMainWorld('api', {
     // T4 Capability Token：二次验证当前用户密码后签发（30s TTL）
     requestCapability: (password: string, op: string) => ipcRenderer.invoke('auth:requestCapability', password, op),
     // ── 向后兼容（已废弃，避免调用报错）─────────────────
-    hasPassword:    () => ipcRenderer.invoke('auth:hasUsers'),
     verifyPassword: (password: string) => ipcRenderer.invoke('auth:verifyPassword', password),
   },
   // V6.3 S4：生产范围授权（user_access_scopes，管理员专用）
@@ -680,12 +595,9 @@ contextBridge.exposeInMainWorld('api', {
     listSnapshots:  (taskId: number, limit?: number) => ipcRenderer.invoke('econ:listSnapshots', taskId, limit),
     createBatchRun: (input: unknown, token?: string) => ipcRenderer.invoke('econ:createBatchRun', input, token),
     listBatchRuns:  (taskId: number) => ipcRenderer.invoke('econ:listBatchRuns', taskId),
-    recordResultLayer: (input: unknown, token?: string) => ipcRenderer.invoke('econ:recordResultLayer', input, token),
-    listResultLayers: (taskId: number) => ipcRenderer.invoke('econ:listResultLayers', taskId),
     getBatchRunTrace: (runId: string) => ipcRenderer.invoke('econ:getBatchRunTrace', runId),
     breakEvenPurchasePrice: (input: unknown) => ipcRenderer.invoke('econ:breakEvenPurchasePrice', input),
     marginalImpact: (recommendationId: number) => ipcRenderer.invoke('econ:marginalImpact', recommendationId),
-    marginalImpactDistribution: (recommendationId: number, opts?: { samples?: number; seed?: number }) => ipcRenderer.invoke('econ:marginalImpactDistribution', recommendationId, opts),
     whatif:         (params: unknown) => ipcRenderer.invoke('econ:whatif', params),
     saveWhatif:     (params: unknown, token?: string) => ipcRenderer.invoke('econ:saveWhatif', params, token),
     replayWhatif:   (sourceManifestId: number, token?: string) => ipcRenderer.invoke('econ:replayWhatif', sourceManifestId, token),
@@ -702,7 +614,6 @@ contextBridge.exposeInMainWorld('api', {
     upsertItem:      (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertItem', params, token),
     deleteItem:      (itemCode: string, token?: string)         => ipcRenderer.invoke('econ:deleteItem', itemCode, token),
     listBooks:       ()                                         => ipcRenderer.invoke('econ:listBooks'),
-    listLegacyFieldLinks: ()                                    => ipcRenderer.invoke('econ:listLegacyFieldLinks'),
     upsertBook:      (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertBook', params, token),
     activateBook:    (bookId: number, token?: string)           => ipcRenderer.invoke('econ:activateBook', bookId, token),
     deleteBook:      (bookId: number, token?: string)           => ipcRenderer.invoke('econ:deleteBook', bookId, token),
@@ -734,8 +645,6 @@ contextBridge.exposeInMainWorld('api', {
     createProject: (params: unknown, token?: string)   => ipcRenderer.invoke('scaleup:createProject', params, token),
     upsertLevel:   (params: unknown, token?: string)   => ipcRenderer.invoke('scaleup:upsertLevel', params, token),
     deleteProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:deleteProject', projectId, token),
-    completeProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:completeProject', projectId, token),
-    archiveProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:archiveProject', projectId, token),
     run:      (params: unknown, token?: string)       => ipcRenderer.invoke('scaleup:run', params, token),
     listRuns: (projectId: number)                     => ipcRenderer.invoke('scaleup:listRuns', projectId),
     setFamilyTag: (runId: number, tag: string | null, token?: string) => ipcRenderer.invoke('scaleup:setFamilyTag', runId, tag, token),
@@ -753,7 +662,6 @@ contextBridge.exposeInMainWorld('api', {
   // G0：行业包导入导出（管理员；导入需 Capability Token op=pack.import）
   pack: {
     export:           (manifest?: unknown)                              => ipcRenderer.invoke('pack:export', manifest),
-    exportDemoPack:    ()                                                => ipcRenderer.invoke('pack:exportDemoPack'),
     selectAndPreview: ()                                                => ipcRenderer.invoke('pack:selectAndPreview'),
     import:           (text: string, options?: unknown, token?: string) => ipcRenderer.invoke('pack:import', text, options, token),
     listBundled:      ()                                                => ipcRenderer.invoke('pack:listBundled'),
@@ -774,51 +682,29 @@ contextBridge.exposeInMainWorld('api', {
   },
   modelRegistry: {
     list: (processCode?: string) => ipcRenderer.invoke('modelRegistry:list', processCode),
-    registerCandidate: (trainingRunEvidenceId: number) => ipcRenderer.invoke('modelRegistry:registerCandidate', trainingRunEvidenceId),
     validate: (modelId: number) => ipcRenderer.invoke('modelRegistry:validate', modelId),
     approve: (modelId: number, note: string, token: string) => ipcRenderer.invoke('modelRegistry:approve', modelId, note, token),
     activate: (modelId: number, note: string, token: string) => ipcRenderer.invoke('modelRegistry:activate', modelId, note, token),
-    rollback: (modelId: number, reason: string, token: string) => ipcRenderer.invoke('modelRegistry:rollback', modelId, reason, token),
     generateCard: (modelId: number) => ipcRenderer.invoke('modelRegistry:generateCard', modelId),
-    getCard: (modelId: number) => ipcRenderer.invoke('modelRegistry:getCard', modelId),
-    recordIndustrialValidation: (modelId: number, record: unknown, token: string) => ipcRenderer.invoke('modelRegistry:recordIndustrialValidation', modelId, record, token),
-    releaseGate: (modelId: number) => ipcRenderer.invoke('modelRegistry:releaseGate', modelId),
   },
   modelQualification: {
-    latest: (modelId: number) => ipcRenderer.invoke('modelQualification:latest', { modelId }),
     listLatest: (modelIds: number[]) => ipcRenderer.invoke('modelQualification:listLatest', { modelIds }),
     assess: (input: unknown) => ipcRenderer.invoke('modelQualification:assess', input),
-  },
-  modelChampion: {
-    evaluate: (input: { candidate_model_registry_id: number; champion_model_registry_id?: number; capabilityToken: string }) => ipcRenderer.invoke('modelChampion:evaluate', input),
-    promote: (candidate_model_registry_id: number, note: string, capabilityToken: string) => ipcRenderer.invoke('modelChampion:promote', { candidate_model_registry_id, note, capabilityToken }),
-    rollback: (process_code: string, reason: string, capabilityToken: string) => ipcRenderer.invoke('modelChampion:rollback', { process_code, reason, capabilityToken }),
-    autoRollback: (input: { process_code: string; signal: unknown; capabilityToken: string }) => ipcRenderer.invoke('modelChampion:autoRollback', input),
   },
   modelValidation: {
     record: (input: unknown) => ipcRenderer.invoke('modelValidation:record', input),
     list: (model_registry_id: number) => ipcRenderer.invoke('modelValidation:list', { model_registry_id }),
   },
   productionEvidence: {
-    assess: (dims: unknown) => ipcRenderer.invoke('productionEvidence:assess', { dims }),
-    snapshot: (input: unknown) => ipcRenderer.invoke('productionEvidence:snapshot', input),
     get: (id: string) => ipcRenderer.invoke('productionEvidence:get', { id }),
     listByTask: (task_id: number, limit?: number) => ipcRenderer.invoke('productionEvidence:listByTask', { task_id, limit }),
   },
   predictionObservation: {
-    recordPrediction: (input: unknown) => ipcRenderer.invoke('predictionObservation:recordPrediction', input),
-    recordActual: (input: unknown) => ipcRenderer.invoke('predictionObservation:recordActual', input),
-    get: (id: string) => ipcRenderer.invoke('predictionObservation:get', { id }),
-    coverage: (model_registry_id: number, target_field_code?: string) => ipcRenderer.invoke('predictionObservation:coverage', { model_registry_id, target_field_code }),
     summaryForTask: (task_id: number) => ipcRenderer.invoke('predictionObservation:summaryForTask', { task_id }),
   },
   recommendationEffectiveness: {
     upsert: (input: unknown) => ipcRenderer.invoke('recommendationEffectiveness:upsert', input),
     list: (task_id: number) => ipcRenderer.invoke('recommendationEffectiveness:list', { task_id }),
-  },
-  causalAttribution: {
-    attribute: (input: unknown) => ipcRenderer.invoke('causalAttribution:attribute', input),
-    list: (task_id: number) => ipcRenderer.invoke('causalAttribution:list', { task_id }),
   },
   // V6.0 G3c：配置变更集（草稿→影响面预览→双人复核→版本化生效）
   configChangeSet: {
@@ -835,21 +721,14 @@ contextBridge.exposeInMainWorld('api', {
     cancel: (id: string) => ipcRenderer.invoke('configChangeSet:cancel', { id }),
     cloneAsDraft: (id: string) => ipcRenderer.invoke('configChangeSet:cloneAsDraft', { id }),
   },
-  manifest: {
-    get: (entityType: 'scaleup_run' | 'whatif_snapshot' | 'offline_import', entityId: number) => ipcRenderer.invoke('manifest:get', entityType, entityId),
-    compare: (manifestId: number, current: unknown) => ipcRenderer.invoke('manifest:compare', manifestId, current),
-  },
   integrity: {
     getRepairMode: () => ipcRenderer.invoke('integrity:getRepairMode'),
-    scanOrphans: (maxRows?: number) => ipcRenderer.invoke('integrity:scanOrphans', maxRows),
     orphanReport: (maxRows?: number) => ipcRenderer.invoke('integrity:orphanReport', maxRows),
-    refreshRepairMode: (maxRows?: number) => ipcRenderer.invoke('integrity:refreshRepairMode', maxRows),
   },
   // V5.0 V5-7：异常诊断向导（diag:* 命名空间，只读+轻量会话日志，全免 token）
   diag: {
     symptoms: ()                        => ipcRenderer.invoke('diag:symptoms'),
     run:      (symptoms: string[])      => ipcRenderer.invoke('diag:run', symptoms),
-    sessions: ()                        => ipcRenderer.invoke('diag:sessions'),
     alignmentSuggestions: ()             => ipcRenderer.invoke('diag:alignmentSuggestions'),
   },
   // V5.0 V5-9：离线协作包（collab:* 命名空间，导出/提交导入需 Capability Token op=collab.import，admin-only）
@@ -860,13 +739,11 @@ contextBridge.exposeInMainWorld('api', {
     commitImport: (filePath: string, resolutions?: unknown, token?: string) => ipcRenderer.invoke('collab:commitImport', filePath, resolutions, token),
     log:          ()                                                        => ipcRenderer.invoke('collab:log'),
   },
-  // V6.0 A1：运行模式（DEMO/DEVELOPMENT/PRODUCTION）。getMode/listProfiles 只读免 token；
-  // switchMode 需 admin + Capability Token op=runtime.switchMode（一次性消费）。
+  // V6.0 A1：运行模式（DEMO/DEVELOPMENT/PRODUCTION）。getMode 只读免 token；
+  // runtime.listProfiles/switchMode 已按 R2 backend-only 退役，仅保留主进程事实与专项兼容 handler。
   // A2 顶部状态条：启动时 getMode() 取初值，再用 onRuntimeModeChanged() 订阅切换事件即可。
   runtime: {
     getMode:      ()                                    => ipcRenderer.invoke('runtime:getMode'),
-    listProfiles: ()                                    => ipcRenderer.invoke('runtime:listProfiles'),
-    switchMode:   (mode: string, token?: string)        => ipcRenderer.invoke('runtime:switchMode', mode, token),
   },
   onRuntimeModeChanged: (callback: (payload: { mode: string }) => void) => {
     ipcRenderer.removeAllListeners('runtime:modeChanged');
@@ -880,12 +757,9 @@ contextBridge.exposeInMainWorld('api', {
     candidates:      (opts?: unknown)                                  => ipcRenderer.invoke('dataQuality:candidates', opts),
     approveTraining: (candidateId: number, note: string, token?: string) => ipcRenderer.invoke('dataQuality:approveTraining', { candidateId, note, capabilityToken: token }),
   },
-  // V6.0 C1：数据血缘（provenance:* 命名空间）。trace*/ofEntity/get 只读免 token；
-  // record* 三个写口需 Capability Token op=provenance.edit（会话级可复用）。
+  // V6.0 C1：数据血缘（provenance:* 命名空间）。renderer 只保留 trace*/ofEntity 读取；
+  // record* 三个 backend-only 写口已按 R2 退役 preload bridge，主进程 handler 保留兼容。
   provenance: {
-    record:                (params: unknown, token?: string) => ipcRenderer.invoke('provenance:record', { ...(params as object), capabilityToken: token }),
-    recordTransformation:  (params: unknown, token?: string) => ipcRenderer.invoke('provenance:recordTransformation', { ...(params as object), capabilityToken: token }),
-    recordConsumption:     (params: unknown, token?: string) => ipcRenderer.invoke('provenance:recordConsumption', { ...(params as object), capabilityToken: token }),
     traceBack:             (lineageId: string, maxDepth?: number) => ipcRenderer.invoke('provenance:traceBack', { lineageId, maxDepth }),
     traceForward:          (lineageId: string, maxDepth?: number) => ipcRenderer.invoke('provenance:traceForward', { lineageId, maxDepth }),
     ofEntity:              (entityType: string, entityId: string) => ipcRenderer.invoke('provenance:ofEntity', { entityType, entityId }),
@@ -902,7 +776,6 @@ contextBridge.exposeInMainWorld('api', {
     listTemplates:   ()                                                     => ipcRenderer.invoke('labReport:listTemplates'),
     upsertTemplate:  (params: unknown, token?: string)                      => ipcRenderer.invoke('labReport:upsertTemplate', { ...params as object, capabilityToken: token }),
     deleteTemplate:  (templateId: number, token?: string)                   => ipcRenderer.invoke('labReport:deleteTemplate', { template_id: templateId, capabilityToken: token }),
-    parseFile:       (filePath: string)                                     => ipcRenderer.invoke('labReport:parseFile', filePath),
     applyAndPreview: (filePath: string, mapping: unknown, anchor?: unknown) => ipcRenderer.invoke('labReport:applyAndPreview', { file_path: filePath, mapping, anchor }),
     writeToTask:     (taskId: number, filePath: string, templateId: number, dataContract: unknown, token?: string) => ipcRenderer.invoke('labReport:writeToTask', { task_id: taskId, file_path: filePath, template_id: templateId, data_contract: dataContract, capabilityToken: token }),
     writeToHistorian:(filePath: string, templateId: number, dataContract: unknown, token?: string) => ipcRenderer.invoke('labReport:writeToHistorian', { file_path: filePath, template_id: templateId, data_contract: dataContract, capabilityToken: token }),
@@ -924,7 +797,6 @@ contextBridge.exposeInMainWorld('api', {
     listCorrelations: ()                                                              => ipcRenderer.invoke('prop:listCorrelations'),
     upsertCorrelation:(params: unknown, token?: string)                               => ipcRenderer.invoke('prop:upsertCorrelation', params, token),
     deleteCorrelation:(id: number, token?: string)                                    => ipcRenderer.invoke('prop:deleteCorrelation', id, token),
-    lookup:           (fluid: string, T_C: number, P_MPa: number)                     => ipcRenderer.invoke('prop:lookup', { fluid, T_C, P_MPa }),
   },
   // P0-B2：OCR 录入（读操作免 token；图像文件路径由 dialog.showOpenDialog 在渲染进程选取）
   ocr: {
@@ -1009,51 +881,39 @@ contextBridge.exposeInMainWorld('api', {
   /** Stage 1 · 8.2 本地模型健康检查（连通性 / 已加载模型 / 延迟） */
   local: {
     ping:             (providerId: string, endpointUrl: string) => ipcRenderer.invoke('local:ping', providerId, endpointUrl),
-    clearHealthCache: (providerId?: string)                     => ipcRenderer.invoke('local:clearHealthCache', providerId),
   },
 
   /** Stage 2 · 8.4/8.5 AI 编排器（路由决策 + provider 切换） */
   orchestrator: {
     getStatus:     ()                                    => ipcRenderer.invoke('orchestrator:getStatus'),
     preview:       (taskId: number, interactive?: boolean) => ipcRenderer.invoke('orchestrator:preview', taskId, interactive),
-    applyDecision: (decision: unknown, operator: string) => ipcRenderer.invoke('orchestrator:applyDecision', decision, operator),
   },
 
   /** Stage 2 · 8.6 本地化二次报告生成（hybrid 模式后处理） */
-  localReport: {
-    generate: (input: unknown) => ipcRenderer.invoke('localReport:generate', input),
-  },
 
   /** Stage 3 · 8.9 RAG 规则蒸馏（代理 Python 向量库） */
   rag: {
-    distillRule: (corpusUuid: string, ruleText: string, category?: string) => ipcRenderer.invoke('rag:distillRule', corpusUuid, ruleText, category),
-    retrieve:    (query: string, topK?: number)                             => ipcRenderer.invoke('rag:retrieve', query, topK),
     rebuild:     ()                                                          => ipcRenderer.invoke('rag:rebuild'),
     status:      ()                                                          => ipcRenderer.invoke('rag:status'),
   },
 
   /** Stage 3 · 8.10 Few-Shot 范例银行 */
   fewShot: {
-    retrieve: (taskType: string, topK?: number)                  => ipcRenderer.invoke('fewShot:retrieve', taskType, topK),
-    validate: (corpusUuid: string, operator: string)             => ipcRenderer.invoke('fewShot:validate', corpusUuid, operator),
   },
 
   /** Stage 4 · 8.12 DPO 偏好采集（云端裁判） */
   dpo: {
     judgeAndStore: (input: unknown, operator: string)            => ipcRenderer.invoke('dpo:judgeAndStore', input, operator),
-    listPairs:     (taskType?: string, limit?: number)           => ipcRenderer.invoke('dpo:listPairs', taskType, limit),
   },
 
   /** Stage 4 · 8.13 微调热插拔验证（GD-7） */
   finetune: {
-    getProviderInfo: (providerId: string)                        => ipcRenderer.invoke('finetune:getProviderInfo', providerId),
     verifyHotswap:   (providerId: string)                        => ipcRenderer.invoke('finetune:verifyHotswap', providerId),
   },
 
   /** P1-3 黄金批次对照（最优历史任务的字段值对比参照） */
   goldenBatch: {
     list:     ()                                       => ipcRenderer.invoke('goldenBatch:list'),
-    isGolden: (taskId: number)                         => ipcRenderer.invoke('goldenBatch:isGolden', taskId),
     pin:      (taskId: number, label?: string)         => ipcRenderer.invoke('goldenBatch:pin', taskId, label),
     unpin:    (id: number)                             => ipcRenderer.invoke('goldenBatch:unpin', id),
   },
@@ -1061,24 +921,17 @@ contextBridge.exposeInMainWorld('api', {
   event: {
     list:   (params: unknown)                                      => ipcRenderer.invoke('event:list', params),
     create: (params: unknown, token?: string)                      => ipcRenderer.invoke('event:create', params, token),
-    update: (eventId: number, params: unknown, token?: string)     => ipcRenderer.invoke('event:update', eventId, params, token),
     delete: (eventId: number, token?: string)                      => ipcRenderer.invoke('event:delete', eventId, token),
   },
   trace: {
     up:      (kind: string, code: string)                           => ipcRenderer.invoke('trace:up', kind, code),
     down:    (kind: string, code: string)                           => ipcRenderer.invoke('trace:down', kind, code),
-    impact:  (kind: string, code: string)                           => ipcRenderer.invoke('trace:impact', kind, code),
-    addEdge: (params: unknown, token?: string)                      => ipcRenderer.invoke('trace:addEdge', params, token),
-    deleteEdge: (id: number, token?: string)                        => ipcRenderer.invoke('trace:deleteEdge', id, token),
     seedAll: (token?: string)                                       => ipcRenderer.invoke('trace:seedAll', token),
-    listEvents: (taskId?: number)                                   => ipcRenderer.invoke('trace:listEvents', taskId),
-    appendEvent: (params: unknown, token?: string)                  => ipcRenderer.invoke('trace:appendEvent', params, token),
   },
   sop: {
     list:       (processCode?: string)                              => ipcRenderer.invoke('sop:list', processCode),
     get:        (id: number)                                        => ipcRenderer.invoke('sop:get', id),
     generate:   (goldenTaskId: number, token?: string)              => ipcRenderer.invoke('sop:generate', goldenTaskId, token),
-    update:     (params: unknown, token?: string)                   => ipcRenderer.invoke('sop:update', params, token),
     issue:      (id: number, token?: string)                        => ipcRenderer.invoke('sop:issue', id, token),
     createRevision: (id: number, token?: string)                    => ipcRenderer.invoke('sop:createRevision', id, token),
     reportHtml: (id: number, lang?: string)                         => ipcRenderer.invoke('sop:reportHtml', id, lang),

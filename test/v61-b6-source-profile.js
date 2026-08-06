@@ -12,10 +12,10 @@ const historianSource = fs.readFileSync(path.join(root, 'src', 'services', 'hist
 for (const contract of [
   ['sourceProfile.disable', 'sourceProfile:disable'],
   ['sourceProfile.listLegacyExactMappings', 'sourceProfile:listLegacyExactMappings'],
-  ['fieldMapping.resolveExact', 'fieldMapping:resolveExact'],
 ]) {
   assert(preloadSource.includes(contract[1]), `B6 preload 缺少 ${contract[0]} → ${contract[1]}`);
 }
+assert(!preloadSource.includes("ipcRenderer.invoke('fieldMapping:resolveExact'"), 'R2 legacy exact mapping bridge must stay out of preload');
 assert(!preloadSource.includes("ipcRenderer.invoke('sourceProfile:matchPreview'"),
   'B6 不得把 renderer 自报元数据的 matchPreview 暴露为可信入口');
 assert(!/SELECT\s+tag_name,\s*field_code,\s*scale_factor,\s*offset_value\s+FROM\s+historian_tag_mappings\s+WHERE\s+enabled\s*=\s*1/i.test(historianSource),

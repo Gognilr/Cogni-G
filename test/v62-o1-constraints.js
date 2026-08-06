@@ -53,7 +53,7 @@ app.whenReady().then(() => {
     const compiler = new ConstraintCompilerService();
     const preload = fs.readFileSync(path.join(ROOT, 'src/main/preload.ts'), 'utf8');
     const graph = fs.readFileSync(path.join(ROOT, 'src/main/ipc/graph.ts'), 'utf8');
-    assert(preload.includes("'graph:compileConstraints'"), 'preload must expose O1 channel');
+    assert(!preload.includes("'graph:compileConstraints'"), 'R2 backend-only O1 channel must stay out of preload');
     assert(graph.includes("ipcMain.handle('graph:compileConstraints'"), 'graph IPC handler missing');
     ok('TC62-CONSTRAINT-001主进程约束入口存在');
 

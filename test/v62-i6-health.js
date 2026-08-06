@@ -200,8 +200,8 @@ try {
   const cycleIpc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ipc', 'cycles.ts'), 'utf8');
   const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'preload.ts'), 'utf8');
   assert(cycleIpc.includes("ipcMain.handle('cycle:recordHealthEvidence'"));
-  assert(preload.includes('recordHealthEvidence'));
-  ok('TC62-HEALTH-007 existing cycle IPC/preload exposes append-only health evidence and context assessment');
+  assert(!preload.includes("ipcRenderer.invoke('cycle:recordHealthEvidence'"));
+  ok('TC62-HEALTH-007 cycle append-only health evidence remains a main-process handler without a renderer bridge');
 
   const reverseDb = createDb();
   migrateV78ForTest(reverseDb);

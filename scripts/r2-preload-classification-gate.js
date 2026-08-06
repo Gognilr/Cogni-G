@@ -13,6 +13,7 @@ const DECISION_PIPELINE_APIS = new Set([
   'decisionPipeline.cancel',
   'decisionPipeline.retry',
 ]);
+const CURRENT_PRELOAD_ONLY_COUNT = 0;
 
 function validDate(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value || '') && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
@@ -40,20 +41,27 @@ function validateClassifications(ledger, options = {}) {
   const project = options.project || analyzeProject({ today });
   const errors = [];
   const entries = ledger && ledger.entries;
+  const retiredFromPreload = Array.isArray(ledger && ledger.retiredFromPreload) ? ledger.retiredFromPreload : [];
 
   if (!project.ok) errors.push(`ipc-contract analysis is not clean (${project.summary.errors} errors)`);
   if (!ledger || ledger.schemaVersion !== 1) errors.push('schemaVersion must be 1');
-  if (!ledger || ledger.expectedPreloadOnlyCount !== 136) errors.push('expectedPreloadOnlyCount must remain the current R2 snapshot value 136');
+  if (!ledger || ledger.expectedPreloadOnlyCount !== CURRENT_PRELOAD_ONLY_COUNT) errors.push(`expectedPreloadOnlyCount must match the current live R2 preload-only count ${CURRENT_PRELOAD_ONLY_COUNT}`);
   if (!Array.isArray(entries)) return { ok: false, errors: [...errors, 'entries must be an array'], stats: {} };
 
   const current = new Map(project.warnings.map(item => [item.api, item]));
   const seen = new Set();
-  const stats = { product_ui: 0, backend_only: 0, tooling: 0, deprecated: 0 };
+  const retired = new Set();
+  const stats = { product_ui: 0, backend_only: 0, tooling: 0, deprecated: 0, retired: 0 };
 
-  if (project.summary.exposedWithoutRenderer !== 136) {
-    errors.push(`current analyzeProject() preload-only count is ${project.summary.exposedWithoutRenderer}, expected 136; regenerate and review the ledger`);
+  for (const api of retiredFromPreload) {
+    if (typeof api !== 'string' || !api.trim() || retired.has(api)) errors.push(`retiredFromPreload contains an invalid or duplicate api: ${String(api)}`);
+    retired.add(api);
   }
-  if (entries.length !== 136) errors.push(`ledger has ${entries.length} entries, expected exactly 136`);
+
+  if (project.summary.exposedWithoutRenderer !== CURRENT_PRELOAD_ONLY_COUNT) {
+    errors.push(`current analyzeProject() preload-only count is ${project.summary.exposedWithoutRenderer}, expected ${CURRENT_PRELOAD_ONLY_COUNT}; regenerate and review the ledger`);
+  }
+  if (entries.length !== 136) errors.push(`ledger has ${entries.length} historical entries, expected exactly 136`);
 
   for (const entry of entries) {
     if (!entry || typeof entry.api !== 'string') {
@@ -64,12 +72,17 @@ function validateClassifications(ledger, options = {}) {
     seen.add(entry.api);
     if (DECISION_PIPELINE_APIS.has(entry.api)) errors.push(`${entry.api}: already has a renderer consumer and must not be in the preload-only ledger`);
 
+    const isRetired = retired.has(entry.api);
     const live = current.get(entry.api);
-    if (!live) errors.push(`${entry.api}: not present in current analyzeProject() preload-only output`);
+    if (isRetired) {
+      stats.retired += 1;
+      if (!['deprecated', 'backend_only'].includes(entry.category)) errors.push(`${entry.api}: retiredFromPreload entries must remain category=deprecated or backend_only`);
+      if (live) errors.push(`${entry.api}: retiredFromPreload entry is still exposed in current preload`);
+    } else if (!live) errors.push(`${entry.api}: not present in current analyzeProject() preload-only output`);
     else if (entry.channel !== live.channel) errors.push(`${entry.api}: channel drift (${entry.channel} != ${live.channel})`);
 
     if (!ALLOWED_CATEGORIES.has(entry.category)) errors.push(`${entry.api}: unknown category ${entry.category}`);
-    else stats[entry.category] += 1;
+    else if (!isRetired) stats[entry.category] += 1;
     if (typeof entry.owner !== 'string' || entry.owner.trim().length < 3) errors.push(`${entry.api}: owner is required`);
     if (!validDate(entry.reviewDate)) errors.push(`${entry.api}: reviewDate must be a real YYYY-MM-DD date`);
     else if (entry.reviewDate < today) errors.push(`${entry.api}: reviewDate ${entry.reviewDate} is expired as of ${today}`);
@@ -104,8 +117,10 @@ function validateClassifications(ledger, options = {}) {
     }
   }
 
-  for (const api of current.keys()) if (!seen.has(api)) errors.push(`${api}: missing from classification ledger`);
-  return { ok: errors.length === 0, errors, stats, currentCount: current.size, ledgerCount: entries.length, today };
+  for (const api of current.keys()) if (!seen.has(api) || retired.has(api)) errors.push(`${api}: missing from active classification ledger`);
+  const activeCount = entries.filter(entry => entry && typeof entry.api === 'string' && !retired.has(entry.api)).length;
+  if (activeCount !== current.size) errors.push(`active ledger count ${activeCount} does not match current preload-only count ${current.size}`);
+  return { ok: errors.length === 0, errors, stats, currentCount: current.size, ledgerCount: entries.length, activeCount, retiredCount: retired.size, today };
 }
 
 function main(argv = process.argv.slice(2)) {
@@ -115,7 +130,7 @@ function main(argv = process.argv.slice(2)) {
   if (argv.includes('--json')) console.log(JSON.stringify(result, null, 2));
   else {
     console.log(`[r2-preload] current=${result.currentCount} ledger=${result.ledgerCount} review-date=${result.today}`);
-    console.log(`[r2-preload] product_ui=${result.stats.product_ui || 0} backend_only=${result.stats.backend_only || 0} tooling=${result.stats.tooling || 0} deprecated=${result.stats.deprecated || 0}`);
+    console.log(`[r2-preload] product_ui=${result.stats.product_ui || 0} backend_only=${result.stats.backend_only || 0} tooling=${result.stats.tooling || 0} deprecated=${result.stats.deprecated || 0} retired=${result.retiredCount || 0}`);
     for (const error of result.errors) console.error(`[r2-preload][ERROR] ${error}`);
     console.log(result.ok ? '[r2-preload] PASS' : `[r2-preload] FAIL (${result.errors.length})`);
   }

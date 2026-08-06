@@ -26,7 +26,9 @@ app.whenReady().then(async () => {
   try {
     // preload 是 renderer 唯一的允许面；以下静态断言防止 E2E 通过隐藏 IPC 绕过它。
     const preload = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
-    for (const channel of ['task:create', 'rule:checkMLOutput', 'recommendation:decide', 'workflow:submitExecutionFeedback', 'modelRegistry:registerCandidate']) {
+    assert(!preload.includes("'modelRegistry:registerCandidate'"), 'R2 retired modelRegistry:registerCandidate from preload; direct handler compatibility remains covered below');
+    for (const channel of ['task:create', 'rule:checkMLOutput', 'recommendation:decide', 'workflow:submitExecutionFeedback']) {
+      // modelRegistry:registerCandidate is intentionally exercised through the direct handler below.
       assert(preload.includes(`'${channel}'`), `preload 必须公开 ${channel}`);
     }
     assert(!/recommendationRepository\./.test(preload), 'preload 不得暴露 repository');
