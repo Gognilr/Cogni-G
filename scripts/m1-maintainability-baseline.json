@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "description": "V6.3 M1 TC63-MAINT incremental baseline captured before the graph IPC registrar split.",
+  "capturedFrom": "scripts/maintainability-score.js",
+  "critical": {
+    "fileLines": {
+      "src/main/db-migrations.ts": 8508,
+      "src/renderer/pages/page-process-graph.js": 7574,
+      "src/renderer/pages/page-ml-monitor.js": 5447,
+      "src/renderer/pages/page-task-data-editor.js": 4665
+    },
+    "ipcHandlers": {
+      "src/main/ipc/graph.ts": 59,
+      "src/main/ipc/audit.ts": 49,
+      "src/main/ipc/econ.ts": 47
+    },
+    "repositoryPrepare": {
+      "src/repositories/graph-repository.ts": 62,
+      "src/repositories/process-repository.ts": 76,
+      "src/repositories/audit-repository.ts": 69
+    }
+  },
+  "dimensions": {
+    "functionLines": 1930,
+    "cyclomatic": 578,
+    "pageDomSignals": 4100,
+    "repositorySqlLines": 29
+  },
+  "inline": {
+    "handlers": 0,
+    "scripts": 0
+  },
+  "targets": {
+    "graph-ipc": {
+      "metric": "ipcHandlers",
+      "file": "src/main/ipc/graph.ts",
+      "before": 59,
+      "max": 58,
+      "reason": "M1 首个增量拆分目标：资源/权限域 registrar 拆分后 graph.ts handler 数必须下降。"
+    }
+  }
+}

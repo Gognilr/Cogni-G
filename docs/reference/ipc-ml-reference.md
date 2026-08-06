@@ -3,7 +3,7 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-08-06T04:06:50.083Z
+- 生成时间：2026-08-06T06:08:20.978Z
 - 命名空间：87　preload 方法：577　handler：715　ML 端点：33
 
 ## 一、IPC 通道（window.api）

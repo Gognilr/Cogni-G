@@ -426,16 +426,20 @@ function render(snapshot) {
   return L.join('\n');
 }
 
-const snapshot = collect();
-const markdown = render(snapshot);
-if (STDOUT_ONLY) {
-  process.stdout.write(markdown);
-} else {
-  fs.mkdirSync(path.dirname(OUTPUT_DOC_PATH), { recursive: true });
-  fs.mkdirSync(path.dirname(OUTPUT_JSON_PATH), { recursive: true });
-  fs.writeFileSync(OUTPUT_DOC_PATH, markdown, 'utf8');
-  fs.writeFileSync(OUTPUT_JSON_PATH, JSON.stringify(snapshot, null, 2), 'utf8');
-  console.log(`Wrote ${rel(OUTPUT_DOC_PATH)}`);
-  console.log(`Wrote ${rel(OUTPUT_JSON_PATH)}`);
-  console.log(JSON.stringify({ score: snapshot.score, level: snapshot.level }, null, 2));
+if (require.main === module) {
+  const snapshot = collect();
+  const markdown = render(snapshot);
+  if (STDOUT_ONLY) {
+    process.stdout.write(markdown);
+  } else {
+    fs.mkdirSync(path.dirname(OUTPUT_DOC_PATH), { recursive: true });
+    fs.mkdirSync(path.dirname(OUTPUT_JSON_PATH), { recursive: true });
+    fs.writeFileSync(OUTPUT_DOC_PATH, markdown, 'utf8');
+    fs.writeFileSync(OUTPUT_JSON_PATH, JSON.stringify(snapshot, null, 2), 'utf8');
+    console.log(`Wrote ${rel(OUTPUT_DOC_PATH)}`);
+    console.log(`Wrote ${rel(OUTPUT_JSON_PATH)}`);
+    console.log(JSON.stringify({ score: snapshot.score, level: snapshot.level }, null, 2));
+  }
 }
+
+module.exports = { collect, render, THRESHOLDS, WEIGHTS, severity, level };

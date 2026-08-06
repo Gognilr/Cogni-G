@@ -42,10 +42,10 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 
 | 轴 | 2026-08-06 状态 |
 |---|---|
-| 仓库实现/测试 | V6.3 S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1、R2、Q1、U1 已取得各自仓库完成门；M1、F1 按下表保持待证 |
+| 仓库实现/测试 | V6.3 S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1、R2、Q1、U1、M1 已取得各自仓库完成门；F1 按下表保持待证 |
 | 运行时可达 | R1 主进程 IPC 与反例门、R2 授权任务/批次选择及真实窗口启动/刷新/取消/重试点击旅程已取得证据；preload 分类已收口为 `current=0/ledger=136/active=0/retired=136`，但逐场景独立重算执行器与真实杀进程恢复仍未闭环，No-Go |
 | 现场验收 | `NO_FIELD_CONCLUSION` |
-| 发布批准 | M1、F1 等发布前置与仓外证据未闭合，No-Go；U1 仅完成仓库退役门，不构成签名发布批准 |
+| 发布批准 | F1 等发布前置与仓外证据未闭合，No-Go；U1/M1 仅完成仓库门，不构成签名发布批准 |
 
 激活后的任务状态标记沿用：`⬜` 未开始、`🔄` 实施中、`✅` 该任务声明的仓库门通过、`⏸` 仓外依赖待证、`🚫` 明确禁止。`✅` 不自动改变其他三个状态轴。
 
@@ -70,7 +70,7 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 | D1 | ✅ | P1 | 文档真值、退役事实与四轴状态门 | A0 | TC63-DOCS-TRUTH |
 | Q1 | ✅ | P1 | 安全反例、关键覆盖率和 Windows reparse 门 | S1～S6 | TC63-SEC-TEST |
 | B1 | ✅ | P1 | root/gateway/ML SBOM、许可证与 provenance | A0 | TC63-SBOM |
-| M1 | ⏸ | P2 | critical 热点增量拆分与不恶化门 | R1、R2 | TC63-MAINT |
+| M1 | ✅ | P2 | critical 热点增量拆分与不恶化门 | R1、R2 | TC63-MAINT |
 | F1 | ⏸ | P0/EXT | 真实现场、签名发布与最终 Go/No-Go | 全部必需仓库门 | TC63-RELEASE + FAT/SAT |
 
 说明：
@@ -374,7 +374,7 @@ S1～S6 可在文件所有权无冲突时并行设计，但共享 `system.ts`、
 ## 8. 激活与当前裁定
 
 - V6.3 方案：**已立项并激活。**
-- 当前任务状态：**A0、S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1、R2、Q1、U1 的仓库轴已取得各自完成门；逐场景独立重算执行器与真实杀进程恢复仍未闭合，M1、F1 按依赖与仓外证据继续保持 `⏸`。**
+- 当前任务状态：**A0、S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1、R2、Q1、U1、M1 的仓库轴已取得各自完成门；逐场景独立重算执行器与真实杀进程恢复仍未闭合，F1 按依赖与仓外证据继续保持 `⏸`。**
 - 当前正式发布：**No-Go。**
 - 当前真实现场结论：**`NO_FIELD_CONCLUSION`。**
 - 当前 O7 生产交付：**`FORBIDDEN`。**
@@ -588,7 +588,7 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 - R2 preload 治理已收口：136 条历史分类全部以 `retiredFromPreload` 记录，当前 `current=0/ledger=136/active=0/retired=136`，无未分类或过期 preload 暴露；后端 handler 暂保留为有 owner/reviewDate 的主进程/兼容测试例外，不把测试引用当作 renderer 消费者。
 - 当前 IPC 定向事实：`npm run ipc:contract` exit 0（renderer `581 methods/923 calls`、preload `581`、handlers `720`、backend-only exceptions `142`、preload-only classified `0`）；`node scripts/r2-preload-classification-gate.js --json`、`node test/v63-r2-preload-classification.js`、`node test/rc-preload-governance.js`、`node scripts/ipc-new-handler-gate.js`、`npm run build` 均 exit 0。
 - Q1 集中门已完成仓库轴：全部 Q1 domain contract 脚本、关键权限反例、Windows directory-junction/reparse、在线 ML 结构化阻断语义和性能边界均通过；`npm run test:quality-gates` exit 0（136.7s）。既有严格在线 ML 证据 `.ci-evidence/q1-final.evidence.json` 为 `PASSED/GO/ONLINE_ML_VERIFIED`；本次默认完整门中的离线 ML 跳过仍为显式结构化 skip，不伪装为通过。
-- 最终集中 `npm run verify` exit 0（565.6s），主回归 `1223 passed / 0 failed / 33 skipped`（共 1256）；跳过项仍受显式离线/能力边界记录约束。`U1`、`M1`、`F1` 继续 `⏸`；逐场景独立重算执行器、真实杀进程恢复、现场验收、签名发布与最终 Go/No-Go 不由本轮仓库门推出。未执行 Git commit/push。
+- 最终集中 `npm run verify` exit 0（565.6s），主回归 `1223 passed / 0 failed / 33 skipped`（共 1256）；跳过项仍受显式离线/能力边界记录约束。`U1`、`M1` 已取得各自仓库完成门，`F1` 继续 `⏸`；逐场景独立重算执行器、真实杀进程恢复、现场验收、签名发布与最终 Go/No-Go 不由本轮仓库门推出。未执行 Git commit/push。
 
 ### 2026-08-06 · U1 自动更新正式退役（Codex 协调线）
 
@@ -596,3 +596,9 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 - 设置页已删除文件选择、包验证、应用升级、自动回滚和升级历史操作，改为“版本与安装”只读说明：自动更新正式退役；生产只接受项目负责人批准的 Windows 签名安装包，由部署人员按发布清单执行；应用不下载、校验、解压、应用或自动回滚更新包。历史 `app_update_logs` 表保留为旧数据结构，但运行时不再有写入/读取 API。
 - 新增具名门 `test:v63-u1-update-retirement`，并挂入 `test:v63-q1-backup-release-governance` 的质量门；同时更新产品版本静态契约、备份/发布治理领域、报告生成器和通用压缩包反例，防止 update handler、preload、UI 控制器、误导性发布文案或自动更新日志写入回归。
 - 定向验证：`npm run build`、`npm run i18n:check`、`npm run ipc:contract`（renderer `577 methods/919 calls`、preload `577`、handlers `715`、backend-only exceptions `141`）、`npm run ipc:reference`（新轨 `528` / 旧轨 `187`）、`node scripts/ipc-new-handler-gate.js`、`node scripts/r2-preload-classification-gate.js`、`node test/v63-r2-preload-classification.js`、`node test/rc-preload-governance.js`、`npm run design:lint`、`npm run test:docs-truth`、`npm run test:doc-links`、`npm run test:ui`（197.2s，14 页中英文，0 失败/0 警告）、`node test/v55-g4-product-version-static.js`、`node test/v63-u1-update-retirement.js`、`node test/v63-q1-backup-release-governance-contract.js` 和 `git diff --check` 均 exit 0；完整 `npm run verify`/`npm run test:quality-gates` 未在本项后重复运行，待与后续 M1 或发布收口集中执行。U1 仅闭合仓库实现/测试轴，不改变运行时独立重算、真实杀进程恢复、现场验收、签名发布和最终 Go/No-Go 边界；未执行 Git commit/push。
+
+### 2026-08-06 · M1 critical 热点增量拆分与不恶化门完成（Codex 协调线）
+
+- 开工先建立 `scripts/m1-maintainability-baseline.json` 和 `npm run test:v63-m1-maintainability` 增量门：fileLines、IPC handlers、Repository prepare 禁止新增或恶化 critical；报告型函数/圈复杂度/页面 DOM/最长 SQL 最差值不得上升；真实 `inline-handler-census` 的 handlers/scripts 必须保持 0。
+- 首个具名热点按资源与权限域拆分：新增 `src/main/ipc/graph-catalog.ts`，由三个 registrar 分别承载区域/工段、产品定义/指标、设备类目，继续接收 `graph.edit` 主进程 capability 回调；`src/main/ipc/graph.ts` 的 graph handler 由 **59 降至 44**，15 个既有 channel 名称、参数与鉴权行为保持不变。评分总分仍为 40/E，仅登记存量 debt，不以清零存量冒充完成。
+- 完成门：`npm run test:v63-m1-graph-registrar`、`npm run test:v63-m1-maintainability`、`npm run build`、`npm run ipc:contract`、`node scripts/ipc-new-handler-gate.js`、`npm run test:v63-q1-graph-builder`、`npm run test:v62-i1-overlay`、`npm run test:v62-w5-graph-task`、`npm run test:v57-s2d1-access`、`npm run test:ui`（170.6s，中英文各 14 页，0 失败/0 警告）均取得 exit 0；`git diff --check`、docs truth/link 与设计门随后复核通过。完整 `npm run verify`/`npm run test:quality-gates` 未在本项后机械重跑，遵循项目负责人“不做完一项就跑完整门”的裁定。F1 现场、签名发布和最终 Go-No-Go 仍保持 No-Go/待证；未执行 Git commit/push。

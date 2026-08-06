@@ -24,6 +24,8 @@
     "i18n:fill": "node scripts/i18n-fill.js",
     "i18n:wrap": "node scripts/i18n-wrap.js",
     "design:lint": "node scripts/design-lint.js --baseline=scripts/design-lint-baseline.json",
+    "test:v63-m1-maintainability": "node scripts/maintainability-incremental-gate.js",
+    "test:v63-m1-graph-registrar": "node test/v63-m1-graph-registrar.js",
     "ipc:contract": "node scripts/ipc-contract-check.js",
     "ipc:reference": "node scripts/ipc-reference-gen.js",
     "lint:empty-catch": "node scripts/empty-catch-census.js",

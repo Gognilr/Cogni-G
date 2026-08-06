@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-08-06T04:06:50.083Z",
+  "generated_at": "2026-08-06T06:08:20.978Z",
   "note": "本清单由 scripts/ipc-reference-gen.js 从源码自动生成，勿手改；用于本地接口治理，非公网 API。",
   "summary": {
     "namespaces": 87,
@@ -678,7 +678,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:223",
-        "handler_at": "src/main/ipc/graph.ts:816"
+        "handler_at": "src/main/ipc/graph.ts:657"
       },
       {
         "api": "blueprint.commitDxfImport",
@@ -690,7 +690,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:222",
-        "handler_at": "src/main/ipc/graph.ts:774"
+        "handler_at": "src/main/ipc/graph.ts:615"
       },
       {
         "api": "blueprint.parseDxf",
@@ -702,7 +702,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:221",
-        "handler_at": "src/main/ipc/graph.ts:669"
+        "handler_at": "src/main/ipc/graph.ts:510"
       },
       {
         "api": "blueprint.pickDxfFile",
@@ -714,7 +714,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:220",
-        "handler_at": "src/main/ipc/graph.ts:629"
+        "handler_at": "src/main/ipc/graph.ts:470"
       }
     ],
     "cdp": [
@@ -1373,7 +1373,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:207",
-        "handler_at": "src/main/ipc/graph.ts:1299"
+        "handler_at": "src/main/ipc/graph.ts:1140"
       },
       {
         "api": "dict.listFields",
@@ -1385,7 +1385,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:206",
-        "handler_at": "src/main/ipc/graph.ts:1291"
+        "handler_at": "src/main/ipc/graph.ts:1132"
       },
       {
         "api": "dict.upsertField",
@@ -1397,7 +1397,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:205",
-        "handler_at": "src/main/ipc/graph.ts:1261"
+        "handler_at": "src/main/ipc/graph.ts:1102"
       }
     ],
     "dpo": [
@@ -2116,7 +2116,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:146",
-        "handler_at": "src/main/ipc/graph.ts:272"
+        "handler_at": "src/main/ipc/graph.ts:275"
       },
       {
         "api": "graph.addNode",
@@ -2128,7 +2128,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:141",
-        "handler_at": "src/main/ipc/graph.ts:196"
+        "handler_at": "src/main/ipc/graph.ts:199"
       },
       {
         "api": "graph.bindMetric",
@@ -2140,7 +2140,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:183",
-        "handler_at": "src/main/ipc/graph.ts:1334"
+        "handler_at": "src/main/ipc/graph.ts:1175"
       },
       {
         "api": "graph.createTaskFromSubgraph",
@@ -2151,7 +2151,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:172",
-        "handler_at": "src/main/ipc/graph.ts:1053"
+        "handler_at": "src/main/ipc/graph.ts:894"
       },
       {
         "api": "graph.deleteAreaDef",
@@ -2163,7 +2163,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:188",
-        "handler_at": "src/main/ipc/graph.ts:436"
+        "handler_at": "src/main/ipc/graph-catalog.ts:46"
       },
       {
         "api": "graph.deleteEdge",
@@ -2175,7 +2175,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:148",
-        "handler_at": "src/main/ipc/graph.ts:357"
+        "handler_at": "src/main/ipc/graph.ts:360"
       },
       {
         "api": "graph.deleteEquipmentClass",
@@ -2187,7 +2187,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:201",
-        "handler_at": "src/main/ipc/graph.ts:1416"
+        "handler_at": "src/main/ipc/graph-catalog.ts:204"
       },
       {
         "api": "graph.deleteNode",
@@ -2199,7 +2199,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:143",
-        "handler_at": "src/main/ipc/graph.ts:247"
+        "handler_at": "src/main/ipc/graph.ts:250"
       },
       {
         "api": "graph.deleteProductDef",
@@ -2211,7 +2211,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:194",
-        "handler_at": "src/main/ipc/graph.ts:519"
+        "handler_at": "src/main/ipc/graph-catalog.ts:129"
       },
       {
         "api": "graph.deleteProductMetric",
@@ -2223,7 +2223,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:197",
-        "handler_at": "src/main/ipc/graph.ts:560"
+        "handler_at": "src/main/ipc/graph-catalog.ts:170"
       },
       {
         "api": "graph.deleteStageDef",
@@ -2235,7 +2235,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:191",
-        "handler_at": "src/main/ipc/graph.ts:475"
+        "handler_at": "src/main/ipc/graph-catalog.ts:85"
       },
       {
         "api": "graph.getDataOverlay",
@@ -2246,7 +2246,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:165",
-        "handler_at": "src/main/ipc/graph.ts:889"
+        "handler_at": "src/main/ipc/graph.ts:730"
       },
       {
         "api": "graph.getReadiness",
@@ -2268,7 +2268,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:170",
-        "handler_at": "src/main/ipc/graph.ts:1020"
+        "handler_at": "src/main/ipc/graph.ts:861"
       },
       {
         "api": "graph.getRetirementStatus",
@@ -2277,7 +2277,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:176",
-        "handler_at": "src/main/ipc/graph.ts:1136"
+        "handler_at": "src/main/ipc/graph.ts:977"
       },
       {
         "api": "graph.getStats",
@@ -2286,7 +2286,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:157",
-        "handler_at": "src/main/ipc/graph.ts:597"
+        "handler_at": "src/main/ipc/graph.ts:438"
       },
       {
         "api": "graph.list",
@@ -2295,7 +2295,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:156",
-        "handler_at": "src/main/ipc/graph.ts:572"
+        "handler_at": "src/main/ipc/graph.ts:413"
       },
       {
         "api": "graph.listAll",
@@ -2306,7 +2306,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:152",
-        "handler_at": "src/main/ipc/graph.ts:572"
+        "handler_at": "src/main/ipc/graph.ts:413"
       },
       {
         "api": "graph.listAllBoundMetrics",
@@ -2315,7 +2315,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:182",
-        "handler_at": "src/main/ipc/graph.ts:593"
+        "handler_at": "src/main/ipc/graph.ts:434"
       },
       {
         "api": "graph.listAreaDefs",
@@ -2324,7 +2324,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:186",
-        "handler_at": "src/main/ipc/graph.ts:410"
+        "handler_at": "src/main/ipc/graph-catalog.ts:20"
       },
       {
         "api": "graph.listDataOverlayCandidates",
@@ -2335,7 +2335,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:169",
-        "handler_at": "src/main/ipc/graph.ts:997"
+        "handler_at": "src/main/ipc/graph.ts:838"
       },
       {
         "api": "graph.listEdges",
@@ -2344,7 +2344,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:149",
-        "handler_at": "src/main/ipc/graph.ts:376"
+        "handler_at": "src/main/ipc/graph.ts:379"
       },
       {
         "api": "graph.listEquipmentClasses",
@@ -2353,7 +2353,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:199",
-        "handler_at": "src/main/ipc/graph.ts:1394"
+        "handler_at": "src/main/ipc/graph-catalog.ts:182"
       },
       {
         "api": "graph.listNodeMetrics",
@@ -2364,7 +2364,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:181",
-        "handler_at": "src/main/ipc/graph.ts:1316"
+        "handler_at": "src/main/ipc/graph.ts:1157"
       },
       {
         "api": "graph.listNodes",
@@ -2373,7 +2373,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:144",
-        "handler_at": "src/main/ipc/graph.ts:266"
+        "handler_at": "src/main/ipc/graph.ts:269"
       },
       {
         "api": "graph.listProcesses",
@@ -2382,7 +2382,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:159",
-        "handler_at": "src/main/ipc/graph.ts:585"
+        "handler_at": "src/main/ipc/graph.ts:426"
       },
       {
         "api": "graph.listProductDefs",
@@ -2393,7 +2393,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:192",
-        "handler_at": "src/main/ipc/graph.ts:488"
+        "handler_at": "src/main/ipc/graph-catalog.ts:98"
       },
       {
         "api": "graph.listProductMetrics",
@@ -2404,7 +2404,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:195",
-        "handler_at": "src/main/ipc/graph.ts:533"
+        "handler_at": "src/main/ipc/graph-catalog.ts:143"
       },
       {
         "api": "graph.listStageDefs",
@@ -2415,7 +2415,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:189",
-        "handler_at": "src/main/ipc/graph.ts:447"
+        "handler_at": "src/main/ipc/graph-catalog.ts:57"
       },
       {
         "api": "graph.previewTaskGeneration",
@@ -2426,7 +2426,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:171",
-        "handler_at": "src/main/ipc/graph.ts:1041"
+        "handler_at": "src/main/ipc/graph.ts:882"
       },
       {
         "api": "graph.previewVersionMoc",
@@ -2437,7 +2437,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:174",
-        "handler_at": "src/main/ipc/graph.ts:1088"
+        "handler_at": "src/main/ipc/graph.ts:929"
       },
       {
         "api": "graph.resetToBuiltin",
@@ -2448,7 +2448,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:179",
-        "handler_at": "src/main/ipc/graph.ts:1215"
+        "handler_at": "src/main/ipc/graph.ts:1056"
       },
       {
         "api": "graph.retireOldTables",
@@ -2459,7 +2459,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:177",
-        "handler_at": "src/main/ipc/graph.ts:1158"
+        "handler_at": "src/main/ipc/graph.ts:999"
       },
       {
         "api": "graph.rootCausePath",
@@ -2470,7 +2470,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:167",
-        "handler_at": "src/main/ipc/graph.ts:923"
+        "handler_at": "src/main/ipc/graph.ts:764"
       },
       {
         "api": "graph.unbindMetric",
@@ -2483,7 +2483,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:184",
-        "handler_at": "src/main/ipc/graph.ts:1360"
+        "handler_at": "src/main/ipc/graph.ts:1201"
       },
       {
         "api": "graph.updateEdge",
@@ -2496,7 +2496,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:147",
-        "handler_at": "src/main/ipc/graph.ts:325"
+        "handler_at": "src/main/ipc/graph.ts:328"
       },
       {
         "api": "graph.updateNode",
@@ -2509,7 +2509,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:142",
-        "handler_at": "src/main/ipc/graph.ts:229"
+        "handler_at": "src/main/ipc/graph.ts:232"
       },
       {
         "api": "graph.upsertAreaDef",
@@ -2521,7 +2521,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:187",
-        "handler_at": "src/main/ipc/graph.ts:418"
+        "handler_at": "src/main/ipc/graph-catalog.ts:28"
       },
       {
         "api": "graph.upsertEquipmentClass",
@@ -2533,7 +2533,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:200",
-        "handler_at": "src/main/ipc/graph.ts:1402"
+        "handler_at": "src/main/ipc/graph-catalog.ts:190"
       },
       {
         "api": "graph.upsertProductDef",
@@ -2545,7 +2545,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:193",
-        "handler_at": "src/main/ipc/graph.ts:498"
+        "handler_at": "src/main/ipc/graph-catalog.ts:108"
       },
       {
         "api": "graph.upsertProductMetric",
@@ -2557,7 +2557,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:196",
-        "handler_at": "src/main/ipc/graph.ts:541"
+        "handler_at": "src/main/ipc/graph-catalog.ts:151"
       },
       {
         "api": "graph.upsertStageDef",
@@ -2569,7 +2569,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:190",
-        "handler_at": "src/main/ipc/graph.ts:457"
+        "handler_at": "src/main/ipc/graph-catalog.ts:67"
       },
       {
         "api": "graph.validatePhysics",
@@ -2578,7 +2578,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:161",
-        "handler_at": "src/main/ipc/graph.ts:838"
+        "handler_at": "src/main/ipc/graph.ts:679"
       },
       {
         "api": "graph.validateTaskBalance",
@@ -2590,7 +2590,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:164",
-        "handler_at": "src/main/ipc/graph.ts:875"
+        "handler_at": "src/main/ipc/graph.ts:716"
       }
     ],
     "handoverTemplate": [
