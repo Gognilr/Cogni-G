@@ -500,13 +500,6 @@ contextBridge.exposeInMainWorld('api', {
     exportDocRegistered: (html: string, taskCode: string, registration: unknown, lang?: 'zh' | 'en') => ipcRenderer.invoke('report:exportDoc', html, taskCode, registration, lang),
     pickAndVerify: (lang?: 'zh' | 'en') => ipcRenderer.invoke('report:pickAndVerify', { lang }),
   },
-  update: {
-    getDisplayVersion: () => ipcRenderer.invoke('update:getDisplayVersion'),
-    verify: (filePath: string) => ipcRenderer.invoke('update:verify', filePath),
-    apply: (filePath: string, operatorName?: string) => ipcRenderer.invoke('update:apply', filePath, operatorName),
-    rollback: (targetVersion?: string) => ipcRenderer.invoke('update:rollback', targetVersion),
-    listHistory: () => ipcRenderer.invoke('update:listHistory'),
-  },
   setting: {
     selectDirectory: () => ipcRenderer.invoke('setting:selectDirectory'),
     getSuperDevPasswordStatus: () => ipcRenderer.invoke('setting:getSuperDevPasswordStatus'),
@@ -831,6 +824,10 @@ contextBridge.exposeInMainWorld('api', {
   // 应用级控制：ML 引擎打包完成后自动重启应用（优雅退出 + relaunch）
   app: {
     relaunch: () => ipcRenderer.invoke('app:relaunch'),
+    getDisplayVersion: async () => {
+      const result = await ipcRenderer.invoke('app:getDisplayVersion');
+      return result?.ok ? result.data : undefined;
+    },
   },
 
   // ── Phase 8 Stage 0：全局契约层（routing / outbound / corpus / knowledge / lineage）──

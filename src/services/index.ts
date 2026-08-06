@@ -201,7 +201,6 @@ export { desensitizationPipeline } from './desensitization-pipeline';
 export { ruleEngineService } from './rule-engine-service';
 export { mlBridgeService } from './ml-bridge-service';
 export { cdpExportService } from './cdp-export-service';
-export { offlineUpdateService } from './offline-update-service';
 export { initializeSeedData } from './seed-data';
 export { graphRagService } from './graph-rag-service';
 export type { MassBalanceViolation, HydraulicHeadWarning, PhysicsValidationResult } from './graph-rag-service';

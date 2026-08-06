@@ -82,7 +82,7 @@
     "test:v63-q1-service-authorization-ipc": "node test/v63-q1-service-authorization-ipc-contract.js",
     "test:v63-q1-installation-license-repository": "node test/v63-q1-installation-license-repository-contract.js",
     "test:v63-q1-page-auth-safety": "node test/v63-q1-page-auth-safety-contract.js",
-    "test:v63-q1-backup-release-governance": "node test/v63-q1-backup-release-governance-contract.js",
+    "test:v63-q1-backup-release-governance": "node test/v63-q1-backup-release-governance-contract.js && node test/v63-u1-update-retirement.js",
     "test:v63-q1-whatif-scaleup-ui": "node test/v63-q1-whatif-scaleup-ui-contract.js",
     "test:v63-q1-simulation-feedback": "node test/v63-q1-simulation-feedback-contract.js",
     "test:v63-q1-economic-expression-rules": "node test/v63-q1-economic-expression-rules-contract.js",
@@ -309,6 +309,7 @@
     "test:v63-r2-decision-ui": "node test/v63-r2-decision-ui.js",
     "test:v63-r2-reachability": "npm run build && node test/v63-r2-reachability.js",
     "test:v63-r2-preload-classification": "node test/v63-r2-preload-classification.js",
+    "test:v63-u1-update-retirement": "node test/v63-u1-update-retirement.js",
     "test:v63-q1-online-ml-gate": "node test/v63-q1-online-ml-gate.js",
     "test:v63-q1-windows-reparse-gate": "node test/v63-q1-windows-reparse-gate.js && node scripts/windows-reparse-gate.js"
   },

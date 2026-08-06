@@ -42,10 +42,10 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 
 | 轴 | 2026-08-06 状态 |
 |---|---|
-| 仓库实现/测试 | V6.3 S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1、R2、Q1 已取得各自仓库完成门；U1、M1、F1 按下表保持待证 |
+| 仓库实现/测试 | V6.3 S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1、R2、Q1、U1 已取得各自仓库完成门；M1、F1 按下表保持待证 |
 | 运行时可达 | R1 主进程 IPC 与反例门、R2 授权任务/批次选择及真实窗口启动/刷新/取消/重试点击旅程已取得证据；preload 分类已收口为 `current=0/ledger=136/active=0/retired=136`，但逐场景独立重算执行器与真实杀进程恢复仍未闭环，No-Go |
 | 现场验收 | `NO_FIELD_CONCLUSION` |
-| 发布批准 | U1、M1、F1 等发布前置与仓外证据未闭合，No-Go |
+| 发布批准 | M1、F1 等发布前置与仓外证据未闭合，No-Go；U1 仅完成仓库退役门，不构成签名发布批准 |
 
 激活后的任务状态标记沿用：`⬜` 未开始、`🔄` 实施中、`✅` 该任务声明的仓库门通过、`⏸` 仓外依赖待证、`🚫` 明确禁止。`✅` 不自动改变其他三个状态轴。
 
@@ -64,7 +64,7 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 | S6 | ✅ | P0 | 外发人工审批闸生效、配置项接线与审批审计原子性 | A0 | TC63-OUTBOUND-GATE |
 | R1 | ✅ | P0 | 唯一 DecisionPipelineOrchestrator | S3 | TC63-PIPELINE |
 | R2 | ✅ | P0 | 决策旅程 UI、IPC 可达性与 preload 收缩 | R1、S1 | TC63-REACHABILITY |
-| U1 | ⏸ | P1 | 离线更新签名协议或正式退役 | A0、S1 | TC63-UPDATE |
+| U1 | ✅ | P1 | 离线更新签名协议或正式退役 | A0、S1 | TC63-UPDATE |
 | H1 | ✅ | P1 | 结构化语义哈希收敛与版本化兼容 | A0 | TC63-HASH |
 | C1 | ✅ | P1 | 分层 CI 与去重发布证据链 | A0 | TC63-CI |
 | D1 | ✅ | P1 | 文档真值、退役事实与四轴状态门 | A0 | TC63-DOCS-TRUTH |
@@ -76,7 +76,7 @@ V6.3 激活后，每项任务必须同时区分以下状态，不再用一个 `�
 说明：
 
 - V6.3 已激活；`⬜` 只表示依赖已经满足、当前可领，不表示已经开工。
-- U1 若裁定正式退役，其完成门应证明入口、文案、preload/handler 和历史误导均已清除，不要求建设自动安装器。
+- U1 已裁定正式退役；完成门证明入口、文案、preload/handler 和历史误导均已清除，只保留经批准的人工签名安装流程，不建设自动安装器。
 - F1 的现场部分必须保持 `⏸`，直到仓外证据真实到位；不得用测试种子改成 `✅`。
 - S4、S5、S6 与 S1～S3 同为 P0，但性质不同：S1～S3 是**收紧过宽的权限面**，S4～S6 是**修复已承诺却在产品中不可用的存量功能**。它们的测试之所以长期为绿，是因为夹具直接写库或直接调 service，绕过了产品中并不存在的写入路径；因此这三项的完成门一律要求"**先证明缺陷（红），再证明修复（绿）**"，且负向用例必须从真实 IPC 发起。
 - S4、S5、S6 之间无共享文件冲突，可并行；但三者都触及 `test/` 入口与关键覆盖率清单，集成由协调者串行完成。
@@ -225,7 +225,7 @@ TC63-REACHABILITY 完成条件：核心旅程 UI 实点通过；O1/O2/O3/O4/O5/C
 
 反例门：无签名、错发布者、篡改、文件名伪版本、降级、跨架构、Zip Slip/Bomb、operator 调用、残留暂存。
 
-TC63-UPDATE 完成条件：产品不能把任意 Zip 称为有效升级；若建设，只有可信签名和允许版本路径可进入安装阶段。
+TC63-UPDATE 完成条件：建设路径必须证明产品不能把任意 Zip 称为有效升级，且只有可信签名和允许版本路径可进入安装阶段；退役路径必须证明 update apply/rollback 的 handler、preload、UI 控制器和运行时更新日志读写均已移除或封闭，只保留经批准的人工签名安装流程。本轮采用退役路径。
 
 ### H1 · 结构化语义哈希收敛与版本化兼容
 
@@ -374,7 +374,7 @@ S1～S6 可在文件所有权无冲突时并行设计，但共享 `system.ts`、
 ## 8. 激活与当前裁定
 
 - V6.3 方案：**已立项并激活。**
-- 当前任务状态：**A0、S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1 仓库轴已完成；R2 已在现有决策中心补上主进程授权任务/批次选择器，但真实启动/取消/重试点击旅程与 preload 收缩仍未闭合；Q1 的关键覆盖率、严格在线 ML、Windows reparse 与性能边界已取得专项门 `GO`，`test/run-tests.js` 的 S0～S30、S33/S35/S54、S36～S39、S40、S41/S42、S43～S46、S47～S50、S51～S53 以及 S55～S57、S58～S59、S60～S63、S64、S65～S66、S70～S75、S76/S77/S85/S78/S79、S80/S81/S83/S82/S84、S86/S88/S87、S89/S90/S91/S93、S96/S97、S98～S100、S101～S110、S113～S120、S115/S117、SM2～SQ4 已拆为73 个 domain 文件（S5 保持独立静态/动态 gate），主运行器已无内联 `section(...)` 调用，故 Q1 仍保持 `🔄`；U1、M1、F1 按依赖与仓外证据继续保持 `⏸`。**
+- 当前任务状态：**A0、S1、S2、S3、S4、S5、S6、B1、H1、C1、D1、R1、R2、Q1、U1 的仓库轴已取得各自完成门；逐场景独立重算执行器与真实杀进程恢复仍未闭合，M1、F1 按依赖与仓外证据继续保持 `⏸`。**
 - 当前正式发布：**No-Go。**
 - 当前真实现场结论：**`NO_FIELD_CONCLUSION`。**
 - 当前 O7 生产交付：**`FORBIDDEN`。**
@@ -589,3 +589,10 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 - 当前 IPC 定向事实：`npm run ipc:contract` exit 0（renderer `581 methods/923 calls`、preload `581`、handlers `720`、backend-only exceptions `142`、preload-only classified `0`）；`node scripts/r2-preload-classification-gate.js --json`、`node test/v63-r2-preload-classification.js`、`node test/rc-preload-governance.js`、`node scripts/ipc-new-handler-gate.js`、`npm run build` 均 exit 0。
 - Q1 集中门已完成仓库轴：全部 Q1 domain contract 脚本、关键权限反例、Windows directory-junction/reparse、在线 ML 结构化阻断语义和性能边界均通过；`npm run test:quality-gates` exit 0（136.7s）。既有严格在线 ML 证据 `.ci-evidence/q1-final.evidence.json` 为 `PASSED/GO/ONLINE_ML_VERIFIED`；本次默认完整门中的离线 ML 跳过仍为显式结构化 skip，不伪装为通过。
 - 最终集中 `npm run verify` exit 0（565.6s），主回归 `1223 passed / 0 failed / 33 skipped`（共 1256）；跳过项仍受显式离线/能力边界记录约束。`U1`、`M1`、`F1` 继续 `⏸`；逐场景独立重算执行器、真实杀进程恢复、现场验收、签名发布与最终 Go/No-Go 不由本轮仓库门推出。未执行 Git commit/push。
+
+### 2026-08-06 · U1 自动更新正式退役（Codex 协调线）
+
+- 已按项目负责人裁定选择 U1 的**正式退役**路径：删除 `src/services/offline-update-service.ts` 及其服务索引出口，移除 `update:getVersion`、`update:getDisplayVersion`、`update:verify`、`update:apply`、`update:rollback`、`update:listHistory` 的主进程 handler 与 preload 暴露；版本展示迁移为独立的 `app:getDisplayVersion`，不再把版本信息与更新能力混在 `update` 命名空间。
+- 设置页已删除文件选择、包验证、应用升级、自动回滚和升级历史操作，改为“版本与安装”只读说明：自动更新正式退役；生产只接受项目负责人批准的 Windows 签名安装包，由部署人员按发布清单执行；应用不下载、校验、解压、应用或自动回滚更新包。历史 `app_update_logs` 表保留为旧数据结构，但运行时不再有写入/读取 API。
+- 新增具名门 `test:v63-u1-update-retirement`，并挂入 `test:v63-q1-backup-release-governance` 的质量门；同时更新产品版本静态契约、备份/发布治理领域、报告生成器和通用压缩包反例，防止 update handler、preload、UI 控制器、误导性发布文案或自动更新日志写入回归。
+- 定向验证：`npm run build`、`npm run i18n:check`、`npm run ipc:contract`（renderer `577 methods/919 calls`、preload `577`、handlers `715`、backend-only exceptions `141`）、`npm run ipc:reference`（新轨 `528` / 旧轨 `187`）、`node scripts/ipc-new-handler-gate.js`、`node scripts/r2-preload-classification-gate.js`、`node test/v63-r2-preload-classification.js`、`node test/rc-preload-governance.js`、`npm run design:lint`、`npm run test:docs-truth`、`npm run test:doc-links`、`npm run test:ui`（197.2s，14 页中英文，0 失败/0 警告）、`node test/v55-g4-product-version-static.js`、`node test/v63-u1-update-retirement.js`、`node test/v63-q1-backup-release-governance-contract.js` 和 `git diff --check` 均 exit 0；完整 `npm run verify`/`npm run test:quality-gates` 未在本项后重复运行，待与后续 M1 或发布收口集中执行。U1 仅闭合仓库实现/测试轴，不改变运行时独立重算、真实杀进程恢复、现场验收、签名发布和最终 Go/No-Go 边界；未执行 Git commit/push。

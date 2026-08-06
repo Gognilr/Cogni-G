@@ -31,7 +31,7 @@ const RETIRED_PRELOAD_HANDLER_CHANNELS = Object.freeze([
   'process:listLagConfigs', 'process:saveLagConfig', 'process:updateLagConfig', 'process:deleteLagConfig',
   'process:getHistoricalParamStats', 'process:updateCatalogMetric', 'productionEvidence:assess', 'prop:lookup',
   'reconciliation:listModels', 'reconciliation:saveModel', 'reconciliation:run', 'reconciliation:listRuns',
-  'scaleup:completeProject', 'scaleup:archiveProject', 'sop:update', 'update:getVersion', 'task:getByCode',
+  'scaleup:completeProject', 'scaleup:archiveProject', 'sop:update', 'task:getByCode',
   'task:listArchived', 'trace:impact', 'trace:deleteEdge',
   'audit:updateStrategyTemplate', 'audit:listTaskFieldMappings', 'field:listRestoreAuditLogs',
   'cycle:recordHealthEvidence', 'graph:compileConstraints', 'graph:listCausalAssertions',

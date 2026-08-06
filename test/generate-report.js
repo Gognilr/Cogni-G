@@ -76,11 +76,11 @@ function buildHtml(results) {
     { id:'SEC-2', level:'🟠 High',     desc:'Backup 完整性公式错误（多计16B）', result:'已修复' },
     { id:'SEC-3', level:'🟡 Medium',   desc:'前后端密码验证不一致（6 vs 8位）', result:'已修复' },
     { id:'SEC-4', level:'⚪ Low',      desc:'--border-color CSS变量未定义', result:'已修复' },
-    { id:'SEC-5', level:'🔴 Critical', desc:'Zip Slip 路径逃逸（升级包解压）', result:'已修复' },
+    { id:'SEC-5', level:'🔴 Critical', desc:'Zip Slip 路径逃逸（历史更新包路径）', result:'更新能力已正式退役' },
     { id:'SEC-6', level:'⚪ Low',      desc:'主题保存失败弹toast（低频路径）', result:'已修复' },
     { id:'FIX-1', level:'🟠 High',     desc:'escapeHtml 未转义单引号（XSS）', result:'已修复' },
-    { id:'FIX-2', level:'🟠 High',     desc:'非zip格式被标记有效升级包', result:'已修复' },
-    { id:'FIX-3', level:'⚪ Low',      desc:'升级历史落盘操作员绝对路径', result:'已修复' },
+    { id:'FIX-2', level:'🟠 High',     desc:'非zip格式被标记有效升级包', result:'更新能力已正式退役' },
+    { id:'FIX-3', level:'⚪ Low',      desc:'升级历史落盘操作员绝对路径', result:'更新日志 API 已退役' },
     { id:'FIX-4', level:'⚪ Low',      desc:'恢复后无SQLite完整性自检', result:'已修复' },
     { id:'FIX-5', level:'🟠 High',     desc:'request_payload_preview落盘业务明文', result:'已修复' },
     { id:'FIX-6', level:'🟠 High',     desc:'操作人保存Toast在失败前已弹出', result:'已修复' },
@@ -391,7 +391,7 @@ ${caseDetail}
   <tbody>
     <tr><td>端到端 UI 自动化</td><td>当前测试为后端逻辑测试，无浏览器级 DOM 点击自动化</td></tr>
     <tr><td>网络隔离测试</td><td>model:callExternalModel 依赖真实 API Key，CI 环境不执行</td></tr>
-    <tr><td>升级包数字签名</td><td>已修复路径逃逸和格式伪装；完整签名校验需私钥基础设施，待排期</td></tr>
+    <tr><td>自动更新</td><td>已正式退役；生产仅接受项目负责人批准的 Windows 签名安装包，由部署人员按发布清单安装与回退，应用不执行自动安装或自动回滚</td></tr>
     <tr><td>审计 PDF 隐私分级</td><td>默认路径已有 dialog 保护；完整"脱敏导出模式"为待排期项</td></tr>
   </tbody>
 </table>

@@ -226,7 +226,7 @@ async function run(ctx) {
 
   // ⑤ Zip Slip 路径校验核心逻辑
   {
-    // 直接复现 offline-update-service.ts 的防护逻辑
+    // 保留通用压缩包解压边界的反例，防止未来重新引入不安全的文件摄入路径。
     function isSlipSafe(destDir, entryName) {
       const resolvedDest = path.resolve(destDir);
       const destBase = resolvedDest.endsWith(path.sep) ? resolvedDest : resolvedDest + path.sep;

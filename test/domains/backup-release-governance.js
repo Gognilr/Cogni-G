@@ -7,8 +7,10 @@ async function runBackupReleaseGovernance({ R, path, fs, section, t, skip, asser
   section('SMF4/F5 备份更新真实性与工程契约 (V5.2 F4/F5)');
   {
     const backupSrc = fs.readFileSync(path.join(R, 'src/services/backup-service.ts'), 'utf8');
-    const updateSrc = fs.readFileSync(path.join(R, 'src/services/offline-update-service.ts'), 'utf8');
     const preloadSrc = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf8');
+    const systemSrc = fs.readFileSync(path.join(R, 'src/main/ipc/system.ts'), 'utf8');
+    const settingsPageSrc = fs.readFileSync(path.join(R, 'src/renderer/pages/page-settings.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(R, 'src/renderer/app.js'), 'utf8');
     const authIpcSrc = fs.readFileSync(path.join(R, 'src/main/ipc/auth.ts'), 'utf8');
     const phase8Src = fs.readFileSync(path.join(R, 'src/main/ipc/phase8.ts'), 'utf8');
     const startBat = fs.readFileSync(path.join(R, 'start.bat'), 'utf8');
@@ -58,12 +60,21 @@ async function runBackupReleaseGovernance({ R, path, fs, section, t, skip, asser
       assert(!backupSrc.includes('archive restore skipped'), '归档恢复失败不得降级为仅告警');
       assert(!backupSrc.includes('try { this.restoreMlAssetsBackup'), 'ML 恢复失败不得静默忽略');
     });
-    await t('F4-2 离线更新只接受实际支持的 ZIP，并明确暂存而非伪称已升级/回滚', () => {
-      assert(updateSrc.includes("if (ext !== '.zip')"), '仅接受实现了安全解压的 zip');
-      assert(updateSrc.includes("updateLogStatus(log.id, 'staged')"), '解压结果应记为 staged');
-      assert(updateSrc.includes('staged: true'), '调用方应能识别仅暂存');
-      assert(updateSrc.includes('当前版本不具备自动安装能力'), '不得把解压报告为升级完成');
-      assert(updateSrc.includes("updateLogStatus(log.id, 'manual_required')"), '回滚应标记人工处理');
+    await t('U1 自动更新正式退役：无 update handler/preload，保留人工签名安装说明', () => {
+      assert(!fs.existsSync(path.join(R, 'src/services/offline-update-service.ts')), '自动更新服务文件必须退役');
+      ['update:getVersion', 'update:getDisplayVersion', 'update:verify', 'update:apply', 'update:rollback', 'update:listHistory']
+        .forEach(channel => {
+          assert(!systemSrc.includes(channel), `主进程不得注册已退役通道: ${channel}`);
+          assert(!preloadSrc.includes(channel), `preload 不得暴露已退役通道: ${channel}`);
+        });
+      assert(systemSrc.includes("ipcMain.handle('app:getDisplayVersion'"), '版本展示必须迁移到 app 命名空间');
+      assert(preloadSrc.includes("ipcRenderer.invoke('app:getDisplayVersion')") && preloadSrc.includes('result?.ok ? result.data'), 'preload 只保留版本展示能力并解包 IpcResult');
+      assert(!/\n\s*update:\s*\{/.test(preloadSrc), 'preload 不得保留 update 命名空间');
+      assert(!settingsPageSrc.includes('window.api.update'), '设置页不得调用退役 update API');
+      assert(settingsPageSrc.includes('自动更新已正式退役'), '设置页必须明确自动更新已退役');
+      assert(settingsPageSrc.includes('批准的 Windows 签名安装包'), '设置页必须保留人工签名安装流程');
+      assert(settingsPageSrc.includes('应用不提供自动回滚'), '设置页必须明确回退由部署人员执行');
+      assert(appSrc.includes('window.api.app.getDisplayVersion'), '状态栏版本展示必须使用 app API');
       assertEq(pkg.dependencies['adm-zip'], '0.6.0', 'zip 解压依赖必须精确锁定已审计版本');
     });
     await t('F5-1 preload 与 IPC 不再保留已知悬空/废弃通道', () => {
@@ -102,4 +113,3 @@ async function runBackupReleaseGovernance({ R, path, fs, section, t, skip, asser
 }
 
 module.exports = { run: runBackupReleaseGovernance };
-

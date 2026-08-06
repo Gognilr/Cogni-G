@@ -4,7 +4,7 @@
 
 // P0/V1 左树重构（2026-06-27）：横向 10 Tab → 左侧分组导航树 + 右侧聚焦内容。
 // 旧「通用设置」杂物间拆为 外观与语言/安全与通知/报告水印 三项；ML 引擎打包 + AI 混合推理并入「AI 与计算」组。
-// 各非 general 渲染函数（model_config/storage/backup/update/license/users/health/sandbox/danger_zone）一行不动。
+// 各非 general 渲染函数（model_config/storage/backup/release/license/users/health/sandbox/danger_zone）按各自边界维护。
 var currentSettingsTab = 'appearance';
 
 // 导航分组配置（单一事实来源）。admin 专属项整组只在管理员下出现。
@@ -27,7 +27,7 @@ function _settingsNavGroups() {
       { key: 'demo_data', icon: 'zap',     label: '演示数据' },
     ] },
     { title: '系统', items: [
-      { key: 'update',  icon: 'refresh',  label: '系统升级' },
+      { key: 'release', icon: 'package',  label: '版本与安装' },
       { key: 'health',  icon: 'activity', label: '系统体检' },
       { key: 'license', icon: 'key',      label: '许可证' },
     ] },
@@ -115,9 +115,9 @@ function renderSettingsTabContent(allSettings, currentTheme) {
   } else if (currentSettingsTab === 'demo_data') {
     tabEl.innerHTML = renderDemoDataSection();
     _refreshSettingsDemoStatus();
-  } else if (currentSettingsTab === 'update') {
+  } else if (currentSettingsTab === 'release') {
     tabEl.innerHTML = loading;
-    renderUpdateTab();
+    renderReleaseTab(tabEl);
   } else if (currentSettingsTab === 'license') {
     tabEl.innerHTML = loading;
     renderLicenseSettingsTab(tabEl);
@@ -842,140 +842,31 @@ async function renderStorageMaintenanceTab() {
   tabEl.innerHTML = html;
 }
 
-async function renderUpdateTab() {
-  var tabEl = document.getElementById('settingsTabContent');
+async function renderReleaseTab(tabEl) {
   if (!tabEl) return;
   var version = 'V1.1.5.6（5.6）';
-  try { var v = await window.api.update.getDisplayVersion(); version = v || version; } catch (e) { /* ignore */ }
+  try {
+    var v = await window.api.app.getDisplayVersion();
+    version = v || version;
+  } catch (e) { /* 版本展示失败时使用产品标签回退 */ }
+  if (currentSettingsTab !== 'release') return;
   tabEl.style.display = 'flex';
   tabEl.style.flexDirection = 'column';
   tabEl.style.flex = '1';
-  var html = '<div class="data-panel" style="margin-bottom:16px;flex-shrink:0">' +
-    '<div class="data-panel-head"><div class="data-panel-title">' + t('系统升级') + '</div><div class="card-subtitle">' + t('当前版本: ') + escapeHtml(version) + '</div></div>' +
-    '<div class="card-body" style="padding:16px">' +
-      '<div class="form-row" style="margin-bottom:12px">' +
-        '<div class="form-group" style="flex:1"><label class="form-label">' + t('升级包文件 (.cdupdate)') + '</label>' +
-          '<div style="display:flex;gap:8px;align-items:center">' +
-            '<input class="form-input" id="updateFilePath" placeholder="' + t('选择升级包文件...') + '" readonly style="flex:1">' +
-            '<button class="btn btn-outline btn-sm" ' + gwAction('settings.selectUpdateFile') + '>' + t('选择文件') + '</button>' +
-          '</div>' +
+  tabEl.innerHTML =
+    '<div class="data-panel" style="margin-bottom:16px;flex-shrink:0">' +
+      '<div class="data-panel-head"><div class="data-panel-title">' + t('版本与安装') + '</div><div class="card-subtitle">' + t('当前版本: ') + escapeHtml(version) + '</div></div>' +
+      '<div class="card-body" style="padding:16px;line-height:1.8">' +
+        '<div style="display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1px solid var(--warning);background:color-mix(in srgb, var(--warning) 8%, transparent);border-radius:6px;margin-bottom:14px">' +
+          icon('alert', { size: 18, color: 'var(--warning)' }) +
+          '<div><strong>' + t('自动更新已正式退役') + '</strong><div style="margin-top:4px;color:var(--text-secondary)">' + t('应用不会下载、校验、解压、应用或自动回滚更新包。') + '</div></div>' +
         '</div>' +
+        '<div class="settings-row"><div class="settings-label"><span>' + t('批准的安装流程') + '</span><span>' + t('生产环境仅接受项目负责人批准的 Windows 签名安装包，由部署人员按发布清单执行安装。') + '</span></div></div>' +
+        '<div class="settings-row"><div class="settings-label"><span>' + t('安装前核对') + '</span><span>' + t('部署前应核对 Authenticode、SHA-256、SBOM、provenance 与备份记录。') + '</span></div></div>' +
+        '<div class="settings-row"><div class="settings-label"><span>' + t('回退方式') + '</span><span>' + t('回退由部署人员使用批准的签名回退包执行，应用不提供自动回滚。') + '</span></div></div>' +
+        '<div style="margin-top:14px;padding:10px 14px;background:var(--bg-secondary);border-radius:6px;color:var(--text-secondary)">' + t('如需升级或回退，请联系项目负责人或部署人员。') + '</div>' +
       '</div>' +
-      '<div class="form-row" style="margin-bottom:12px">' +
-        '<div class="form-group"><label class="form-label">' + t('操作人') + '</label><input class="form-input" id="updateOperator" placeholder="' + t('输入操作人姓名') + '" style="width:200px"></div>' +
-      '</div>' +
-      '<div style="display:flex;gap:8px">' +
-        '<button class="btn btn-outline btn-sm" ' + gwAction('settings.verifyUpdatePackage') + '>' + t('验证升级包') + '</button>' +
-        '<button class="btn btn-warning btn-sm" ' + gwAction('settings.applyUpdate') + '>' + t('应用升级') + '</button>' +
-        '<button class="btn btn-danger btn-sm" ' + gwAction('settings.rollbackUpdate') + '>' + t('回滚版本') + '</button>' +
-      '</div>' +
-      '<div id="updateStatus" style="margin-top:12px;font-size:calc(12px * var(--font-scale))"></div>' +
-    '</div>' +
-  '</div>' +
-  '<div class="data-panel" style="flex:1;display:flex;flex-direction:column;min-height:200px">' +
-    '<div class="data-panel-head" style="flex-shrink:0"><div class="data-panel-title">' + t('升级历史') + '</div></div>' +
-    '<div id="updateHistory" style="flex:1;overflow:auto;padding:8px 16px"><div class="loading"><div class="spinner"></div><p>' + t('加载中...') + '</p></div></div>' +
-  '</div>';
-  tabEl.innerHTML = html;
-  loadUpdateHistory();
-}
-
-window.selectUpdateFile = function() {
-  var input = document.createElement('input');
-  input.type = 'file';
-  input.accept = '.cdupdate,.zip';
-  // 此 input 从未插入 DOM（纯文件选择用途），data-action 委托无从依附；改用
-  // addEventListener 而非 .onchange 属性赋值，行为完全等价，且不落入内联处理器普查文本扫描。
-  input.addEventListener('change', function() {
-    if (input.files && input.files.length > 0) {
-      document.getElementById('updateFilePath').value = input.files[0].name;
-      window._selectedUpdatePath = input.files[0].path || input.files[0].name;
-    }
-  });
-  input.click();
-};
-
-window.verifyUpdatePackage = async function() {
-  var filePath = window._selectedUpdatePath;
-  if (!filePath) { showToast(t('请先选择升级包文件'), 'error'); return; }
-  var statusEl = document.getElementById('updateStatus');
-  statusEl.innerHTML = '<span style="color:var(--text-secondary)">' + t('正在验证...') + '</span>';
-  try {
-    var result = await window.api.update.verify(filePath);
-    if (result.valid) {
-      statusEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--success)">' + icon('check', { size: 14, color: 'var(--success)' }) + t('验证通过 - 版本: ') + escapeHtml(result.version || '?') + ', SHA256: ' + escapeHtml(result.checksum || '') + '</span>';
-    } else {
-      statusEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--danger)">' + icon('alert', { size: 14, color: 'var(--danger)' }) + t('验证失败: ') + escapeHtml(result.error || t('无效的升级包')) + '</span>';
-    }
-  } catch (e) { statusEl.innerHTML = '<span style="color:var(--danger)">' + t('验证失败: ') + escapeHtml(e.message || '') + '</span>'; }
-};
-
-window.applyUpdate = function() {
-  var filePath = window._selectedUpdatePath;
-  if (!filePath) { showToast(t('请先选择升级包文件'), 'error'); return; }
-  var operatorName = document.getElementById('updateOperator').value.trim() || currentOperatorName;
-  showConfirmModal(t('确定要应用此升级包吗？应用后建议重启应用。'), async function() {
-    var statusEl = document.getElementById('updateStatus');
-    statusEl.innerHTML = '<span style="color:var(--warning)">' + t('正在应用升级，请勿关闭...') + '</span>';
-    try {
-      var result = await window.api.update.apply(filePath, operatorName);
-      if (result.success) {
-        statusEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--success)">' + icon('check', { size: 14, color: 'var(--success)' }) + escapeHtml(result.message || t('升级成功')) + t('。请重启应用以生效。') + '</span>';
-      } else {
-        statusEl.innerHTML = '<span style="color:var(--danger)">' + escapeHtml(result.message || t('升级失败')) + '</span>';
-      }
-      loadUpdateHistory();
-    } catch (e) { statusEl.innerHTML = '<span style="color:var(--danger)">' + t('升级失败: ') + escapeHtml(e.message || '') + '</span>'; }
-  }, false);
-};
-
-window.rollbackUpdate = function() {
-  showPromptModal(t('请输入要回滚到的目标版本号（留空回滚到上一个版本）:'), t('版本号，如 v1.0.0'), function(targetVersion) {
-    showConfirmModal(t('确定要回滚版本吗？'), async function() {
-      var statusEl = document.getElementById('updateStatus');
-      statusEl.innerHTML = '<span style="color:var(--warning)">' + t('正在回滚...') + '</span>';
-      try {
-        var result = await window.api.update.rollback(targetVersion || undefined);
-        if (result.success) {
-          statusEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--success)">' + icon('check', { size: 14, color: 'var(--success)' }) + escapeHtml(result.message || t('回滚成功')) + t('。请重启应用以生效。') + '</span>';
-        } else {
-          statusEl.innerHTML = '<span style="color:var(--danger)">' + escapeHtml(result.message || t('回滚失败')) + '</span>';
-        }
-        loadUpdateHistory();
-      } catch (e) { statusEl.innerHTML = '<span style="color:var(--danger)">' + t('回滚失败: ') + escapeHtml(e.message || '') + '</span>'; }
-    }, false);
-  });
-};
-
-async function loadUpdateHistory() {
-  var historyEl = document.getElementById('updateHistory');
-  if (!historyEl) return;
-  try {
-    var logs = await window.api.update.listHistory();
-    if (!logs || logs.length === 0) {
-      historyEl.innerHTML = '<div class="empty-state"><p>' + t('暂无升级记录') + '</p></div>';
-      return;
-    }
-    var html = '<table class="data-table"><thead><tr>' +
-      '<th>' + t('从版本') + '</th><th>' + t('到版本') + '</th><th>' + t('状态') + '</th><th>' + t('操作人') + '</th><th>' + t('时间') + '</th><th>' + t('备注') + '</th>' +
-    '</tr></thead><tbody>';
-    logs.forEach(function(log) {
-      var statusTag = log.status === 'success' ? '<span class="tag tag-success">' + t('成功') + '</span>' :
-        (log.status === 'failed' ? '<span class="tag tag-failed">' + t('失败') + '</span>' : '<span class="tag tag-draft">' + escapeHtml(log.status || '') + '</span>');
-      html += '<tr>' +
-        '<td>' + escapeHtml(log.from_version || '') + '</td>' +
-        '<td>' + escapeHtml(log.to_version || '') + '</td>' +
-        '<td>' + statusTag + '</td>' +
-        '<td>' + escapeHtml(log.operator_name || '') + '</td>' +
-        '<td>' + formatDate(log.updated_at || log.created_at) + '</td>' +
-        '<td>' + escapeHtml(log.error_message ? gwApiErr({ ok: false, errorMsg: log.error_message }, '') : '') + '</td>' +
-      '</tr>';
-    });
-    html += '</tbody></table>';
-    historyEl.innerHTML = html;
-  } catch (e) {
-    historyEl.innerHTML = '<div class="empty-state" style="color:var(--danger)"><p>' + t('加载失败: ') + escapeHtml(e.message || '') + '</p></div>';
-  }
+    '</div>';
 }
 
 
@@ -1909,12 +1800,6 @@ gwRegisterActions({
 
   // 存储维护
   'settings.refreshStorageMaintenance': function () { renderStorageMaintenanceTab(); },
-
-  // 系统升级
-  'settings.selectUpdateFile': function () { selectUpdateFile(); },
-  'settings.verifyUpdatePackage': function () { verifyUpdatePackage(); },
-  'settings.applyUpdate': function () { applyUpdate(); },
-  'settings.rollbackUpdate': function () { rollbackUpdate(); },
 
   // AI 混合推理策略
   'settings.setRoutingMode': function (mode) { _setRoutingMode(mode); },

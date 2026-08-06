@@ -2271,7 +2271,7 @@ window.submitAuth = async function() {
       } catch (e) { showToast(t('完整性报告读取失败'), 'error'); }
     }, 300);
     // 一次性读取正式产品显示版本，供状态栏动态显示。
-    try { window._appVersion = await window.api.update.getDisplayVersion(); } catch (e) { /* 回退默认 */ }
+    try { window._appVersion = await window.api.app.getDisplayVersion(); } catch (e) { /* 回退默认 */ }
     // 方案B：用 DB units 主表水合录入单位下拉（含行业包自带单位族）；失败保留硬编码 fallback
     await _hydrateUnitOptions();
     refreshLicenseStatus();

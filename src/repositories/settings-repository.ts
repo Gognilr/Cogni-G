@@ -119,32 +119,6 @@ export class SettingsRepository {
     db.prepare('DELETE FROM model_configs WHERE id = ?').run(id);
   }
 
-  saveUpdateLog(log: { from_version: string; to_version: string; update_file_path?: string; update_hash?: string; operator_name?: string }): { id: number } {
-    const db = getDatabase();
-    // 安全修复：只保存文件名，去除绝对路径（防止路径泄露操作员环境信息）
-    const safeFilePath = log.update_file_path
-      ? require('path').basename(log.update_file_path)
-      : null;
-    const result = db.prepare(`
-      INSERT INTO app_update_logs (from_version, to_version, update_file_path, update_hash, operator_name)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(log.from_version, log.to_version, safeFilePath, log.update_hash ?? null, log.operator_name ?? null);
-    return { id: Number(result.lastInsertRowid) };
-  }
-
-  listUpdateLogs(): Array<{ id: number; from_version: string; to_version: string; update_file_path: string | null; status: string; updated_at: string; operator_name: string | null }> {
-    const db = getDatabase();
-    return db.prepare('SELECT id, from_version, to_version, update_file_path, status, updated_at, operator_name FROM app_update_logs ORDER BY updated_at DESC').all() as Array<{ id: number; from_version: string; to_version: string; update_file_path: string | null; status: string; updated_at: string; operator_name: string | null }>;
-  }
-
-  updateLogStatus(id: number, status: string, errorMessage?: string): void {
-    const db = getDatabase();
-    if (errorMessage) {
-      db.prepare('UPDATE app_update_logs SET status = ?, error_message = ?, updated_at = datetime("now") WHERE id = ?').run(status, errorMessage, id);
-    } else {
-      db.prepare('UPDATE app_update_logs SET status = ?, updated_at = datetime("now") WHERE id = ?').run(status, id);
-    }
-  }
 }
 
 export const settingsRepository = new SettingsRepository();

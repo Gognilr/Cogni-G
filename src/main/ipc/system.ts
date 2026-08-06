@@ -8,7 +8,6 @@ import { IpcContext } from '../ipc-context';
 import { settingsRepository } from '../../repositories/settings-repository';
 import { backupService } from '../../services/backup-service';
 import { archiveMaintenanceService } from '../../services/archive-maintenance-service';
-import { offlineUpdateService } from '../../services/offline-update-service';
 import { PRODUCT_VERSION_LABEL } from '../../shared/product-version';
 import { auditRepository } from '../../repositories/audit-repository';
 import { taskRepository } from '../../repositories/task-repository';
@@ -631,30 +630,12 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
     }
   });
 
-  // ── 离线更新 IPC ──────────────────────────────────────────────────────────
-
-  ipcMain.handle('update:getVersion', () => {
-    return offlineUpdateService.getCurrentVersion();
-  });
-
-  ipcMain.handle('update:getDisplayVersion', () => {
-    return offlineUpdateService.getDisplayVersion();
-  });
-
-  ipcMain.handle('update:verify', (_event, filePath: string) => {
-    return offlineUpdateService.verifyUpdatePackage(filePath);
-  });
-
-  ipcMain.handle('update:apply', async (_event, filePath: string, operatorName?: string) => {
-    return offlineUpdateService.applyUpdate(filePath, operatorName);
-  });
-
-  ipcMain.handle('update:rollback', (_event, targetVersion?: string) => {
-    return offlineUpdateService.rollback(targetVersion);
-  });
-
-  ipcMain.handle('update:listHistory', () => {
-    return offlineUpdateService.listHistory();
+  // ── 应用版本信息（U1：自动更新已正式退役）──────────────────────────────────
+  // 版本展示不是更新能力，独立挂在 app 命名空间；不再注册任何 update:* handler。
+  ipcMain.handle('app:getDisplayVersion', (_event, input?: unknown) => {
+    const parsed = parseIpcInput(z.undefined(), input);
+    if (!parsed.ok) return parsed.result;
+    return ipcOk(PRODUCT_VERSION_LABEL);
   });
 
   // 选择目录（备份中心"浏览"按钮等使用）；返回目录绝对路径或 null

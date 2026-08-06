@@ -15,16 +15,17 @@ const indexHtml = read('src/renderer/index.html');
 const settingsPage = read('src/renderer/pages/page-settings.js');
 const systemIpc = read('src/main/ipc/system.ts');
 const mainIndex = read('src/main/index.ts');
-const updateService = read('src/services/offline-update-service.ts');
 
 assert.match(appJs, /getDisplayVersion\(\)/);
+assert.match(appJs, /window\.api\.app\.getDisplayVersion\(\)/);
 assert.doesNotMatch(appJs, /window\._appVersion \|\| '2\.3\.1'/);
 assert.match(indexHtml, /V1\.1\.5\.6（5\.6）/);
-assert.match(settingsPage, /getDisplayVersion\(\)/);
-assert.match(systemIpc, /update:getDisplayVersion/);
+assert.match(settingsPage, /window\.api\.app\.getDisplayVersion\(\)/);
+assert.match(settingsPage, /自动更新已正式退役/);
+assert.match(systemIpc, /app:getDisplayVersion/);
+assert.doesNotMatch(systemIpc, /update:(?:getVersion|getDisplayVersion|verify|apply|rollback|listHistory)/);
 assert.match(systemIpc, /PRODUCT_VERSION_LABEL/);
 assert.match(mainIndex, /工智策 \$\{PRODUCT_VERSION_LABEL\}/);
 assert.match(mainIndex, /V5\.5 为研发任务战线代号/);
-assert.match(updateService, /\\d\+\\.\\d\+\\.\\d\+\(\?:\\\.\\d\+\)\?/);
 
 console.log('✓ V5.5 G4 正式产品展示版本静态契约通过');

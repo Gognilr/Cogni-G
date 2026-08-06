@@ -1,7 +1,7 @@
 {
   "description": "P2-1 步骤A：IPC handler channel 冻结基线。基线内 channel 存量豁免（零回归承诺），此后新出现的 channel 必须满足 ipc-new-handler-gate.js 的三条合规规则。用 --update 重写（日常不应再需要，除非确认新增 channel 已合规并想收窄基线范围）。",
   "generatedAt": "2026-07-18T11:01:20.164Z",
-  "count": 602,
+  "count": 595,
   "channels": [
     "app:relaunch",
     "attention:getOutstanding",
@@ -594,12 +594,6 @@
     "unit:delete",
     "unit:listAll",
     "unit:listForSelect",
-    "update:apply",
-    "update:getDisplayVersion",
-    "update:getVersion",
-    "update:listHistory",
-    "update:rollback",
-    "update:verify",
     "window:close",
     "window:maximize",
     "window:minimize",
