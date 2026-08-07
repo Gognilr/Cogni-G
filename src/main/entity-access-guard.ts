@@ -206,9 +206,9 @@ function userHasProductionScope(userId: number, scope: ProductionBatchScope): bo
  * S4 的有界任务范围。但在本函数这一具名生产批次范围判定入口，若 admin
  * 并无匹配的显式 scope 行（即真正吃到了直通，而非恰好持有授权），
  * 尽力记一笔审计（失败不阻断，保持"不能因记账反而削弱既有 admin 直通"）。
- * 这一记账刻意只做在 S4 直接拥有的这个函数上，不改动 `assertEntityAccess`
- * 里覆盖全部实体种类的通用 admin 早退分支，避免把行为变更扩散到本任务
- * 文件所有权之外的模块。
+ * S4 当轮的记账只做在本函数上；`assertEntityAccess` 通用 admin 早退分支的
+ * 记账缺口作为 O-2 登记，已于 2026-08-06 补齐（见该函数内 `auditAdminEntityBypass`），
+ * 两处判据一致：只有在非 admin 路径本来就不会放行时才算真正吃到直通。
  */
 export function assertProductionBatchScopeAccess(
   actor: CurrentUser,
@@ -433,6 +433,85 @@ function auditRefusal(
   }
 }
 
+/**
+ * 复算「同一 actor 若不是 admin，本次是否仍会被放行」。必须与下方非 admin 判定链
+ * 逐条同序：任何一方改判定规则而另一方不改，记账就会失真（漏记或误记）。
+ * 返回放行理由；返回 null 表示非 admin 路径会拒绝——即 admin 真正吃到了全域直通。
+ */
+function nonAdminGrantReason(
+  actor: CurrentUser,
+  kind: EntityKind,
+  resolution: EntityResolution,
+  action: EntityAction,
+): EntityAccessResult['reason'] | null {
+  if ((kind === 'project' || kind === 'scaleup_run') && action === 'delete') return null;
+  if (resolution.access_scope === 'global_authenticated') return 'global_authenticated';
+  if (resolution.access_scope === 'scope' && resolution.production_scope
+    && userHasProductionScope(actor.id, resolution.production_scope)) return 'scope';
+  if (resolution.authorized_user_ids?.includes(actor.id)) {
+    return resolution.owner_user_id === actor.id ? 'owner' : 'assignment';
+  }
+  if (resolution.owner_user_id === actor.id) return 'owner';
+  return null;
+}
+
+/**
+ * 直通记账的抑制窗口。`assertEntityAccess` 挂在大量只读 IPC 上，逐次写审计会把
+ * 哈希链审计表变成读放大来源。故同一 (actor, kind, id, action) 在窗口内只记一次。
+ *
+ * 这是**有损**的：一条记录代表「该窗口内至少发生过一次」，不是精确次数。窗口值写进
+ * detail_json，读账的人必须能从记录本身看出这一点，不能事后靠猜。
+ */
+const ADMIN_BYPASS_AUDIT_WINDOW_MS = 60_000;
+const ADMIN_BYPASS_AUDIT_MAX_KEYS = 2000;
+const adminBypassLastAudited = new Map<string, number>();
+
+/** 供测试重置抑制窗口；生产路径不调用。 */
+export function __resetAdminBypassAuditWindow(): void {
+  adminBypassLastAudited.clear();
+}
+
+function shouldAuditAdminBypass(key: string, now: number): boolean {
+  const last = adminBypassLastAudited.get(key);
+  if (last != null && now - last < ADMIN_BYPASS_AUDIT_WINDOW_MS) return false;
+  if (adminBypassLastAudited.size >= ADMIN_BYPASS_AUDIT_MAX_KEYS) {
+    // 满了就整表丢弃而不是逐条淘汰：抑制表丢失只会让记账变密（更保守），不会漏记。
+    adminBypassLastAudited.clear();
+  }
+  adminBypassLastAudited.set(key, now);
+  return true;
+}
+
+function auditAdminEntityBypass(
+  actor: CurrentUser,
+  kind: EntityKind,
+  id: EntityId,
+  action: EntityAction,
+  resolution: EntityResolution,
+): void {
+  const now = Date.now();
+  if (!shouldAuditAdminBypass(`${actor.id}|${kind}|${String(id)}|${action}`, now)) return;
+  try {
+    auditRepository.writeAuditLog({
+      action_code: 'entity_access_admin_bypass',
+      action_target_type: kind,
+      action_target_id: typeof id === 'number' ? id : 0,
+      operator_name: actor.username,
+      detail_json: JSON.stringify({
+        actor_user_id: actor.id,
+        operation: action,
+        target_type: kind,
+        target_id: id,
+        root_kind: resolution.root_kind,
+        access_scope: resolution.access_scope,
+        suppressed_repeat_window_ms: ADMIN_BYPASS_AUDIT_WINDOW_MS,
+      }),
+    });
+  } catch {
+    // 与 S4 同一纪律：记账失败不得反过来削弱既有 admin 直通，仅尽力留痕。
+  }
+}
+
 export function assertEntityAccess(
   actor: CurrentUser,
   kind: EntityKind,
@@ -462,6 +541,13 @@ export function assertEntityAccess(
     return { ...publicResolution, allowed: true, reason: 'governance' };
   }
   if (actor.role === 'admin') {
+    // V6.3 O-2：通用 admin 早退分支补记账。行为不变——admin 仍然全域直通，收紧它是
+    // 系统级授权架构变更，不在本项范围内。这里只解决"直通不留痕"：仅当同一 actor 走
+    // 非 admin 路径**本来就不会被放行**时才算真正吃到直通，才记一笔；admin 恰好是 owner、
+    // 被指派人、命中生产范围或对象本就 global_authenticated 时不记，避免把日常访问淹没成噪声。
+    if (!nonAdminGrantReason(actor, kind, resolution, action)) {
+      auditAdminEntityBypass(actor, kind, id, action, resolution);
+    }
     const { access_scope: _, authorized_user_ids: __, production_scope: ___, ...publicResolution } = resolution;
     return { ...publicResolution, allowed: true, reason: 'admin' };
   }

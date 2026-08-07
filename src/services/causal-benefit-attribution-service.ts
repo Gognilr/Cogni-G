@@ -7,6 +7,7 @@
  * economic, feedback, feature, or matching evidence returns unavailable.
  */
 import crypto from 'crypto';
+import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
 
@@ -90,7 +91,7 @@ export class CausalBenefitAttributionService {
       control_contribution_margin: selected.contribution_margin, actual_benefit: actualBenefit,
       matching: match.matches[0], covariate_balance_report: report,
       declaration: 'actual_benefit=处理批次完整 ACTUAL 贡献边际−配对未处理相似批次完整 ACTUAL 贡献边际；禁止使用执行后−执行前差分。' };
-    const hash = crypto.createHash('sha256').update(JSON.stringify(evidence)).digest('hex'); const now = new Date().toISOString();
+    const hash = semanticHashRef('causal.benefit-evidence', evidence); const now = new Date().toISOString();
     db.prepare(`INSERT INTO causal_attribution_reports (id,task_id,recommendation_id,treated_batch_id,control_batch_id,actual_benefit,balance_json,evidence_json,evidence_sha256,status,created_at)
       VALUES (?,?,?,?,?,?,?,?,?,'AVAILABLE',?)`).run(crypto.randomUUID(), taskId, treated.recommendation_id, treated.production_batch_id, selected.production_batch_id, actualBenefit, JSON.stringify(report), JSON.stringify(evidence), hash, now);
     return { available: true, ...evidence, evidence_sha256: hash };

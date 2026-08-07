@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "aromatics",
-    "created_at": "2026-07-15T00:48:30.704Z"
+    "created_at": "2026-08-06T14:09:02.520Z"
   },
   "payload": {
     "equipment_classes": [
@@ -1602,5 +1602,5 @@
       ]
     }
   },
-  "sha256": "cd649a3ce9b2e213039a1c30d75f4918ecad2a1017689a8dd5769113658ad205"
+  "sha256": "semantic-sha256:v1:pack.content:cdaf2375ffe9b9888f72e2aba41975663a706d29dd57740372d5c7d2501aaa4e"
 }

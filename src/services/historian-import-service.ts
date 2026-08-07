@@ -20,6 +20,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import * as os from 'os';
 import Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
@@ -651,7 +652,7 @@ export class HistorianImportService {
       .filter(Boolean)
       .sort();
     if (normalized.length === 0) throw new Error('headers 不能为空');
-    return crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+    return semanticHashRef('historian.mapping-header-signature', normalized);
   }
 
   listMappingTemplates(): HistorianMappingTemplate[] {

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import type {
@@ -176,7 +177,8 @@ export function normalizeMappingCandidateToken(value: string): string {
  */
 export function computeAutomaticMappingHeaderFingerprint(headers: string[]): string {
   const normalized = headers.map(header => String(header).normalize('NFKC').trim());
-  return crypto.createHash('sha256').update(JSON.stringify(normalized), 'utf8').digest('hex');
+  // 裸摘要而非完整引用：`header_fingerprint_sha256` 列上有 length=64 且非十六进制字符禁入的 CHECK。
+  return semanticSha256Hex('mapping.header-fingerprint', normalized);
 }
 
 function isSafeFileNameRegex(pattern: string): boolean {

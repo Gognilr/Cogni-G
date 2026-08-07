@@ -1,5 +1,6 @@
 import { taskRepository } from '../repositories/task-repository';
 import crypto from 'crypto';
+import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import fs from 'fs';
 import path from 'path';
 
@@ -172,7 +173,9 @@ export class CdpExportService {
       return {
         valid: true,
         header: result.payload.header as Record<string, unknown>,
-        hash: crypto.createHash('sha256').update(JSON.stringify(result.payload)).digest('hex').substring(0, 16),
+        // 仅供界面展示的短指纹，**不是**完整性凭据——文件完整性已由第 154 行的字节级
+        // checksum 判定，那一步不通过时 importTask 早就抛错了，走不到这里。
+        hash: semanticSha256Hex('cdp.verify-display-fingerprint', result.payload).substring(0, 16),
       };
     } catch {
       return { valid: false };

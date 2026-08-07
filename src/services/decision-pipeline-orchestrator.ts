@@ -184,12 +184,20 @@ export class DecisionPipelineOrchestrator {
     }
   }
 
+  /**
+   * V6.3 O-4：流水线状态一律读 `decision_pipeline_run_events`（v83 追加式台账），
+   * 不再读 `audit_logs`。
+   *
+   * 原因是硬事实而非洁癖：`archive-maintenance-service.archiveOldAuditLogs()` 会把
+   * 90 天前的审计行搬进 archive.db 并从主库删除，而编排器只读主库。继续读审计表意味着
+   * 归档一发生，同一 manifest + 幂等键就会被判为全新请求——`SUPERSEDE_REQUIRED` 保护
+   * 与历史 run 读取一起失效。审计行照旧写、照旧可归档，状态另存一份不参与归档的台账。
+   */
   private rows(runId?: string): Array<{ action_code: string; detail_json: string | null; created_at: string }> {
     const params: unknown[] = [...PIPELINE_ACTIONS];
-    let where = `action_target_type=? AND action_code IN (${PIPELINE_ACTIONS.map(() => '?').join(',')})`;
-    params.unshift(PIPELINE_TARGET);
-    if (runId) { where += ' AND action_target_uuid=?'; params.push(runId); }
-    return this.db().prepare(`SELECT action_code,detail_json,created_at FROM audit_logs WHERE ${where} ORDER BY id ASC`).all(...params) as Array<{ action_code: string; detail_json: string | null; created_at: string }>;
+    let where = `action_code IN (${PIPELINE_ACTIONS.map(() => '?').join(',')})`;
+    if (runId) { where += ' AND run_id=?'; params.push(runId); }
+    return this.db().prepare(`SELECT action_code,detail_json,created_at FROM decision_pipeline_run_events WHERE ${where} ORDER BY id ASC`).all(...params) as Array<{ action_code: string; detail_json: string | null; created_at: string }>;
   }
 
   get(runId: unknown): DecisionPipelineState | null {
@@ -235,16 +243,29 @@ export class DecisionPipelineOrchestrator {
     throw new DecisionPipelineError('PIPELINE_REPLAY_UNAVAILABLE', '起始收据缺少可重放请求', runId);
   }
 
+  /**
+   * 审计行与运行台账**同一事务**写入。两者必须同生共死：只写台账会让审计链缺一环，
+   * 只写审计会让状态在归档后消失，任一半写都会把 O-4 的缺陷换个形式留下。
+   */
   private write(action: string, detail: PipelineAuditDetail, actor: PipelineActor): void {
+    const body = canonicalJson(detail);
+    const db = this.db();
     try {
-      auditRepository.writeAuditLog({
-        action_code: action,
-        action_target_type: PIPELINE_TARGET,
-        action_target_id: detail.manifest_id,
-        action_target_uuid: detail.run_id,
-        operator_name: actor.name,
-        detail_json: canonicalJson(detail),
-      }, this.db());
+      db.transaction(() => {
+        auditRepository.writeAuditLog({
+          action_code: action,
+          action_target_type: PIPELINE_TARGET,
+          action_target_id: detail.manifest_id,
+          action_target_uuid: detail.run_id,
+          operator_name: actor.name,
+          detail_json: body,
+        }, db);
+        db.prepare(`INSERT INTO decision_pipeline_run_events
+          (run_id, manifest_id, action_code, detail_json, operator_name, created_at)
+          VALUES (?,?,?,?,?,?)`).run(
+          detail.run_id, detail.manifest_id, action, body, actor.name, new Date().toISOString(),
+        );
+      })();
     } catch (error) {
       throw new DecisionPipelineError('PIPELINE_AUDIT_WRITE_FAILED', `${action} 审计落账失败：${(error as Error).message}`, detail.run_id);
     }
@@ -422,13 +443,27 @@ export class DecisionPipelineOrchestrator {
         if (!point) throw new DecisionPipelineError('O5_CANDIDATE_MISSING', '没有可进入安全盾的策略点', state.run_id);
         const envelope = request.candidates.find(candidate => candidate.candidate_id === point.candidate_id) as DecisionCandidateEnvelope;
         const envelopeSha = contentSha256(envelope);
+        // 当前仓库没有独立的影子执行器：下面这些"观测值"（completed / 零写通道 / 零写次数）
+        // 是编排器按"本流水线全程只读、且不存在任何控制写通道"这一结构事实做出的静态断言，
+        // 不是某个执行器真实跑完一轮后回报的测量结果。零写次数本身是可信的——O5 只决定
+        // 显示/复核等级，链路里根本没有 DCS/MES/PLC 写入口；但"跑完过一次影子运行"并非事实。
+        // 因此与 O4 同一纪律：结论照常给出，来源如实标注，并写进最终内容哈希，
+        // 绝不让 C6 收据把静态断言冒充成独立影子执行证据。
         const shadow = safetyShieldService.runShadow({ candidate_id: point.candidate_id, envelope_sha256: envelopeSha, evidence_origin: 'MAIN_PROCESS', read_only: true, completed: true, result_sha256: contentSha256({ run_id: state.run_id, candidate_id: point.candidate_id, o3: robust.content_sha256, o4: stress.content_sha256 }), attempted_write_channels: [], recommendation_write_count: 0, control_write_count: 0 });
         const admissionOutput = o2 as unknown as { decisions: Array<{ candidate_id: string; status: 'ACCEPTED' | 'CONDITIONAL' | 'REJECTED' }>; independent_predictions: Record<string, CandidateIndependentPrediction | null> };
         const admission = admissionOutput.decisions.find(item => item.candidate_id === point.candidate_id);
         const authoritativePrediction = admissionOutput.independent_predictions[point.candidate_id];
         const stressResult = stress.candidate_results.find(item => item.candidate_id === point.candidate_id);
         const shield = safetyShieldService.evaluate({ candidate_id: point.candidate_id, envelope_sha256: envelopeSha, evidence_origin: 'MAIN_PROCESS', shadow, candidate_admission: admission?.status ?? 'REJECTED', robust_strategy: point.condition_codes.length ? 'CONDITIONAL' : 'ROBUST', stress_test: stressResult?.status ?? 'ABANDONED', rule_check: { status: manifest.rule_check, evidence_ref: (o1 as { content_sha256?: string }).content_sha256 ?? null }, mechanism_check: { status: manifest.mechanism_check, evidence_ref: manifest.evidence_snapshot_id }, permission: { status: 'PASS', evidence_ref: authorization.grant_id, scope_match: true, capability_verified: true }, uncertainty_mode: authoritativePrediction?.ood === 'IN_DOMAIN' ? 'PREDICT' : authoritativePrediction?.ood === 'NEAR_BOUNDARY' ? 'DEGRADED' : 'ABSTAIN', human_approval: { status: 'PENDING', author_user_id: actor.userId, approver_user_id: null, decision_id: null, proof_receipt_id: null }, action_package: null });
-        o5 = shield as unknown as Record<string, unknown>;
+        const { content_sha256: _shieldBaseSha256, ...shieldBody } = shield;
+        const shieldWithProvenance = {
+          ...shieldBody,
+          shadow_evidence_mode: 'ORCHESTRATOR_STATIC_ASSERTION',
+          independent_shadow_execution: false,
+          shadow_evidence_source: 'NO_CONTROL_WRITE_CHANNEL_STRUCTURAL_FACT',
+          shadow_evidence_warnings: ['INDEPENDENT_SHADOW_EXECUTOR_UNAVAILABLE'],
+        };
+        o5 = { ...shieldWithProvenance, content_sha256: contentSha256(shieldWithProvenance) } as unknown as Record<string, unknown>;
         state = await this.recordStep(state, 'O5_SHIELD', o5, actor); outputs.set('O5_SHIELD', o5);
         if (shield.status === 'BLOCKED') throw new DecisionPipelineError('O5_SAFETY_BLOCKED', shield.reason_codes.join(','), state.run_id);
       }

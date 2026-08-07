@@ -32,7 +32,10 @@ for (const prefix of orderedPrefixes) {
   cursor=next;
   assert.ok(!runnerSource.includes(prefix), '主运行器不得残留经济域 section：'+prefix);
 }
-for (const injected of ['econ_price_books', 'calcForTask', 'listSnapshots', 'crypto.createHash', 'classification', 'desensitizationPipeline', 'marginalImpact', 'promptRepo']) {
+// 'semanticHashRef'：经济快照封签校验能力的当前入口。V6.3 O-6 收口前这里是
+// 'crypto.createHash'——守的是同一件事（经济域夹具必须真的验封签），换实现就得换令牌，
+// 否则这条契约要么恒红、要么退化成守着一个没人用的字符串。
+for (const injected of ['econ_price_books', 'calcForTask', 'listSnapshots', 'semanticHashRef', 'classification', 'desensitizationPipeline', 'marginalImpact', 'promptRepo']) {
   assert.ok(domainSource.includes(injected), '经济域必须保留关键契约：'+injected);
 }
 for (const forbidden of ["section('S64 ", "section('S65 ", "section('S66 ", "section('S76 ", "section('S77 ", 'S81', 'SMT1', 'SGX6']) {

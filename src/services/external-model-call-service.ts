@@ -1,6 +1,7 @@
 ﻿import { makeLogger } from '../main/logger';
 const log = makeLogger('Svc/ExtModel');
 import { TaskType, CallStatus, AuditActionCode, TaskStatus, RecommendationType, GoalType, ActionTargetType, ActionDirection, PriorityLevel, RiskLevel, ConfidenceLevel, ExpertDecisionStatus } from '../shared/enums';
+import { semanticHashRef, semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import { promptTemplateRepository } from '../repositories/prompt-template-repository';
 import { isSandboxActive } from '../main/sandbox-mode';
 import { taskRepository } from '../repositories/task-repository';
@@ -233,6 +234,18 @@ function aggregateFinalConfidence(params: {
   if (totalW === 0) return null;
   const weighted = components.reduce((s, c) => s + (c.v as number) * c.w, 0);
   return Math.round((weighted / totalW) * 10000) / 10000;
+}
+
+/**
+ * C5 派生上下文身份：以裁剪后的包本身为语义载荷（不是某串序列化字节），走 canonicalJson
+ * 规范化——键序由规范化决定，不受字面量书写顺序影响。
+ *
+ * 返回的是**裸 64 位十六进制**而非完整语义引用：C5 证据引用契约的 `sha256` 由
+ * `isSha256()` 校验，不匹配就**静默丢弃**这条派生上下文证据（不报错、不降级）。
+ * 域分隔仍保留在哈希预映射里，只是不出现在这个字段的取值形态上。
+ */
+function c5DerivedContextSha256(payload: unknown): string {
+  return semanticSha256Hex('outbound.c5-derived-context', payload);
 }
 
 export class ExternalModelCallService {
@@ -771,7 +784,8 @@ export class ExternalModelCallService {
     // requestPayloadStr / hash / preview 仅用于审计日志，不发往外部 API
     // 安全修复：preview 只保存结构化摘要（层名+字段数），不落盘任何业务值，防止敏感上下文二次存入审计表
     const requestPayloadStr = JSON.stringify(requestPayload);
-    const requestPayloadHash = `sha256:${crypto.createHash('sha256').update(requestPayloadStr).digest('hex').slice(0, 16)}`;
+    // 摘要对准实际发出的那串字节；不再截断到 16 位（截断后既无法比对也谈不上防篡改）。
+    const requestPayloadHash = semanticHashRef('outbound.request-payload', requestPayloadStr);
     const payloadSummaryParts: string[] = [];
     try {
       const payloadAny = requestPayload as unknown as Record<string, unknown>;
@@ -867,8 +881,7 @@ export class ExternalModelCallService {
           }
         } catch { /* 白名单读取失败由既有脱敏管线兜底，C5 仍继续做结构/预算门 */ }
       }
-      const c5PayloadHash = crypto.createHash('sha256')
-        .update(JSON.stringify(strippedPackage), 'utf8').digest('hex');
+      const c5PayloadHash = c5DerivedContextSha256(strippedPackage);
       _c5Context = buildC5OutboundContext({
         payload: strippedPackage,
         is_cloud: !isLocalProvider,
@@ -911,8 +924,8 @@ export class ExternalModelCallService {
     }
 
     const contextJson = JSON.stringify(strippedPackage, null, 2);
-    // DR-7：外发 contextJson 的 SHA256 摘要（防篡改），写入 decision_snapshots.raw_input_hash
-    const rawInputHash = crypto.createHash('sha256').update(contextJson, 'utf8').digest('hex');
+    // DR-7：实际外发字节的防篡改摘要，写入 decision_snapshots.raw_input_hash。
+    const rawInputHash = semanticHashRef('outbound.decision-raw-input', contextJson);
     const mlBlock = buildMLContextBlock(mlPrediction, firstRuleResult);
     const analysisHints = buildAnalysisHints(strippedPackage);
     const resampleBlock = buildResamplingSuggestions(mlPrediction, strippedPackage);

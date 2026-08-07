@@ -121,7 +121,9 @@ check('TC61-OUTBOUND-006', () => {
   assert.strictEqual(r.report.blocked, false);
   assert.strictEqual(r.report.metricsAfter, r.report.metricsBefore, '006: full 级别不丢测点');
   assert.ok(r.report.tokenEstimate > 0 && r.report.byteSize > 0, '006: 必须给出 Token 与字节事实');
-  assert.match(r.report.payloadSha256, /^[0-9a-f]{64}$/, '006: 必须给出 payload 哈希');
+  // O-6 收口后改为域分隔的语义哈希引用：断言完整形态，不接受裸 64 位十六进制退化。
+  assert.match(r.report.payloadSha256, /^semantic-sha256:v1:outbound\.context-envelope-payload:[0-9a-f]{64}$/,
+    '006: 必须给出带域与版本的 payload 语义哈希引用');
 });
 
 // ── TC61-OUTBOUND-007：预算收紧 → 依次降级，级别与原因可解释 ────────────────
@@ -191,8 +193,11 @@ check('TC61-OUTBOUND-012', () => {
   for (const k of ['level', 'blocked', 'metricsBefore', 'metricsAfter', 'drops', 'tokenEstimate', 'byteSize', 'payloadSha256', 'costEstimate', 'costTier']) {
     assert.ok(rep[k] !== undefined, `012: 报告缺字段 ${k}`);
   }
+  // O-6 收口：摘要改走 semanticHashRef，对准**实际外发的那串字节**。这里用同一入口独立
+  // 复算，而不是照抄实现里的表达式——照抄只能证明代码等于自己。
+  const { semanticHashRef } = require(path.join(root, 'dist', 'shared', 'contracts', 'canonical-hash'));
   assert.strictEqual(rep.payloadSha256,
-    require('crypto').createHash('sha256').update(JSON.stringify(r.payload), 'utf8').digest('hex'),
+    semanticHashRef('outbound.context-envelope-payload', JSON.stringify(r.payload)),
     '012: 哈希必须是真实 payload 的哈希（审批凭它防篡改）');
   assert.strictEqual(rep.byteSize, Buffer.byteLength(JSON.stringify(r.payload), 'utf8'),
     '012: 字节数必须是 UTF-8 事实值');

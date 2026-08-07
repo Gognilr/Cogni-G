@@ -34,6 +34,13 @@ export class ArchiveMaintenanceService {
    * 归档 90 天前的审计日志到 archive.db。
    * 归档策略：INSERT OR IGNORE（主键冲突时跳过），然后从主库删除。
    * 每次最多处理 5000 条，避免单次事务过大。
+   *
+   * ⚠ 归档会把审计行**从主库删除**。任何"业务状态只写审计表、只读主库"的模块都会在
+   * 90 天后静默失效——这正是 V6.3 O-4 暴露的缺陷：决策流水线的运行状态与幂等台账曾只
+   * 存在于此，归档后 `SUPERSEDE_REQUIRED` 保护连同历史 run 一起消失。修法是把状态迁到
+   * 独立的追加式表（`decision_pipeline_run_events`，v83），而不是给归档开豁免口子——
+   * 一开豁免，哈希链的连续前缀语义就没了。
+   * 新增功能若要把状态写进 `audit_logs`，必须同时在别处保存一份不参与归档的权威状态。
    */
   archiveOldAuditLogs(): { archived: number } {
     const mainDb = getDatabase();

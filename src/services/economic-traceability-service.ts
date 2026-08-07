@@ -1,6 +1,7 @@
 /** V6.0 J3：经济明细追溯与转换公式注册。表达式只复用受限 AST 核心。 */
 import crypto from 'crypto';
 import { getDatabase } from '../main/database';
+import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import { ExprNode, evaluateExprNumeric, validateExprAst } from './expression-ast';
 import { isProductionMode } from './runtime-mode-service';
 import { industrialQuantityService } from './industrial-quantity-service';
@@ -73,7 +74,8 @@ export class EconomicTraceabilityService {
       id: crypto.randomUUID(), name, input_schema_json: JSON.stringify(input.input_schema), output_dimension: outputDimension,
       output_unit: outputUnit, expression: astJson, version: Number(existing.version || 0) + 1, validation_status: 'DRAFT',
       approved_by: null, approved_at: null, created_at: now, created_by_user_id: actor.userId, created_by_name: actor.name,
-      ast_sha256: crypto.createHash('sha256').update(astJson).digest('hex'), approval_reason: null,
+      // 摘要对准落库的 expression 字节（astJson），域分隔由 semanticHashRef 负责。
+      ast_sha256: semanticHashRef('econ.conversion-formula-ast', astJson), approval_reason: null,
     };
     db.prepare(`INSERT INTO conversion_formulas
       (id,name,input_schema_json,output_dimension,expression,version,validation_status,approved_by,approved_at,created_at,
@@ -123,7 +125,9 @@ export class EconomicTraceabilityService {
       output_dimension: row.output_dimension,
       output_unit: row.output_unit,
       value,
-      input_sha256: crypto.createHash('sha256').update(JSON.stringify(Object.keys(inputSchema).sort().map(code => [code, values[code]]))).digest('hex'),
+      // 输入身份：按 code 字典序的 [code, value] 对；semanticHashRef 内部走 canonicalJson，
+      // 非有限数会 loud fail 而不是被 JSON.stringify 悄悄写成 null。
+      input_sha256: semanticHashRef('econ.conversion-formula-input', Object.keys(inputSchema).sort().map(code => [code, values[code]])),
     };
   }
 

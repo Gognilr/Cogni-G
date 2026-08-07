@@ -2,9 +2,19 @@
   "version": 1,
   "description": "V6.3 M1 TC63-MAINT incremental baseline captured before the graph IPC registrar split.",
   "capturedFrom": "scripts/maintainability-score.js",
+  "appendOnlyRegistries": {
+    "src/main/migrations/registry.ts": {
+      "metric": "linesPerEntry",
+      "entryPattern": "^  v\\d+,$",
+      "maxLinesPerEntry": 3,
+      "capturedLines": 188,
+      "capturedEntries": 82,
+      "reason": "迁移已按版本拆到 src/main/migrations/vNNN.ts，registry.ts 只做汇总：一个版本一行 import + 一行数组项。按**行数/登记项数**度量正好守住这条边界——追加迁移使比值持平，而任何人把迁移体写回 registry.ts 都会让比值立刻飙升。该比值与其余 critical 条目同样严格只降不升。",
+      "residualLimitation": "追加一个极小的迁移会小幅拉低比值、等于预存额度。这需要一个带测试的真实迁移包，代价高、收益约一个平均包的行数，故接受；但不得表述为'本度量不可能被规避'。"
+    }
+  },
   "critical": {
     "fileLines": {
-      "src/main/db-migrations.ts": 8508,
       "src/renderer/pages/page-process-graph.js": 7574,
       "src/renderer/pages/page-ml-monitor.js": 5447,
       "src/renderer/pages/page-task-data-editor.js": 4665

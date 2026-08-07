@@ -1,5 +1,6 @@
 /** V6.0 J2：三账分离的最小批次核算；不替代 ERP/财务正式利润核算。 */
 import crypto from 'crypto';
+import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import { getDatabase } from '../main/database';
 import { economicCalcService, EconCalcResult, CostLine } from './economic-calc-service';
 
@@ -32,8 +33,10 @@ function primary(lines: CostLine[]): CostLine | null {
     .sort((a, b) => Math.abs(b.cost) - Math.abs(a.cost))[0] || null;
 }
 
-function sha(value: unknown): string {
-  return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// 域必须由调用方给：本文件的两处摘要一个是"证据谱系"、一个是"价格快照选型"，
+// 语义完全不同。共用一个无域助手时，两者只要载荷字节偶然相同就会撞出同一摘要。
+function sha(domain: string, value: unknown): string {
+  return semanticHashRef(domain, value);
 }
 
 export class BatchEconomicAccountingService {
@@ -99,7 +102,7 @@ export class BatchEconomicAccountingService {
     const priceRows = resolvedBookId == null ? [] : db.prepare('SELECT item_code,unit_price,unit FROM econ_prices WHERE book_id=? ORDER BY item_code').all(resolvedBookId);
     if (input.calculation_type === 'ACTUAL' && !price?.effective_from) explicitMissing.push('ACTUAL 价格账套缺少 effective_from，不能证明批次时点价格口径');
     const evidenceRows = [...sourceLineage.values()].sort((a, b) => a.field_code.localeCompare(b.field_code));
-    const sourceEvidenceSha256 = sha({ batch_id: batchId, calculation_type: input.calculation_type, lineage: evidenceRows });
+    const sourceEvidenceSha256 = sha('econ.batch-source-evidence', { batch_id: batchId, calculation_type: input.calculation_type, lineage: evidenceRows });
     const priceSnapshot = { book_id: resolvedBookId ?? null, book_updated_at: price?.updated_at ?? null, effective_from: price?.effective_from ?? null, prices: priceRows };
     const snapshot = {
       scope: 'RULE_15_MINIMUM',
@@ -127,7 +130,7 @@ export class BatchEconomicAccountingService {
         (id,batch_id,task_id,calculation_type,price_book_id,price_book_updated_at,price_snapshot_sha256,status,raw_cost,energy_cost,utility_cost,product_revenue,byproduct_revenue,contribution_margin,calculation_snapshot_json,created_at,source_evidence_sha256)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         runId, batchId, input.task_id, input.calculation_type, resolvedBookId,
-        price?.updated_at ?? null, sha({ price_snapshot: priceSnapshot, selected: { raw, energy, product } }), status,
+        price?.updated_at ?? null, sha('econ.batch-price-snapshot', { price_snapshot: priceSnapshot, selected: { raw, energy, product } }), status,
         rawCost, energyCost, null, productRevenue, null, productRevenue - rawCost - energyCost, JSON.stringify(snapshot), now, sourceEvidenceSha256,
       );
       const insert = db.prepare(`INSERT INTO economic_calculation_lines

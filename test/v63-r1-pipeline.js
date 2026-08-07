@@ -117,6 +117,14 @@ app.whenReady().then(async () => {
     const { content_sha256: o4ContentSha, ...o4Body } = o4;
     assert.strictEqual(o4ContentSha, contentSha256(o4Body), 'O4 content hash 必须绑定 conservative 来源与警告');
 
+    // O5 与 O4 同一纪律：仓库没有独立影子执行器，影子观测是编排器的结构性静态断言，
+    // 必须如实标注并写进内容哈希，不得让 C6 收据把它冒充成真实跑过一轮的影子执行证据。
+    assert.strictEqual(o5.shadow_evidence_mode, 'ORCHESTRATOR_STATIC_ASSERTION');
+    assert.strictEqual(o5.independent_shadow_execution, false, '不得把编排器静态断言冒充独立影子执行');
+    assert(o5.shadow_evidence_warnings.includes('INDEPENDENT_SHADOW_EXECUTOR_UNAVAILABLE'));
+    const { content_sha256: o5ContentSha, ...o5Body } = o5;
+    assert.strictEqual(o5ContentSha, contentSha256(o5Body), 'O5 content hash 必须绑定影子证据来源与警告');
+
     const replay = await invoke('decisionPipeline:start', request);
     assert.strictEqual(replay.ok, true);
     assert.strictEqual(replay.data.run_id, completed.data.run_id);
@@ -218,7 +226,83 @@ app.whenReady().then(async () => {
     assert.strictEqual(stale.ok, false);
     assert.strictEqual(stale.errorCode, 'STALE_VERSION_REPLAY');
 
+    // ── O-4：审计归档不得清空流水线状态 ────────────────────────────────────
+    // 缺陷原状：运行状态、幂等台账与 step receipt 只存在于主库 audit_logs，而
+    // archive-maintenance-service 会把 90 天前的审计行搬进 archive.db 并从主库删除；
+    // 编排器只读主库，归档一发生，同一 manifest+幂等键会被判为全新请求，
+    // SUPERSEDE_REQUIRED 保护与历史 run 读取一并失效。
+    // 这里跑**真实**的 archiveOldAuditLogs()，只在夹具里模拟"时间过了 90 天"
+    // （临时摘掉 append-only 触发器改 created_at，随即恢复）——被测行为本身没有被替身。
+    {
+      const orchestrator = new DecisionPipelineOrchestrator(db);
+      const pipelineActor = { userId: 1, name: 'R1 Admin', role: 'admin' };
+      const o4Scope = governanceService.resolveResourceScope('DECISION_CANDIDATE', String(manifestId));
+      const o4Grant = governanceService.assertAccess(grantor, { action: 'CREATE', resource_type: 'DECISION_CANDIDATE', resource_id: String(manifestId), scope: o4Scope });
+      const authorization = { ...o4Grant, scope: o4Scope };
+
+      // 上一段把 predictEphemeral 换成了 OOD 桩以制造"无可行候选"，且末尾恢复成了
+      // 真实 ML 桥（本机无 ml_server）。O-4 要观察的是一个**跑通的** run，故此处重新装回
+      // 与本测试开头相同的确定性预测桩。
+      mlBridgeService.predictEphemeral = async () => ({
+        prediction_json: JSON.stringify({ predictions: [{ field_code: 'QUALITY', predicted_value: 0.9, lower: 0.8, upper: 1.0 }] }),
+        ood_status: 'in_dist',
+      });
+
+      // 本 manifest 已有活动收据，新 run 必须显式替代前驱；取台账里最后一条 STARTED。
+      const priorRunId = db.prepare(
+        "SELECT run_id FROM decision_pipeline_run_events WHERE manifest_id=? AND action_code='DECISION_PIPELINE_STARTED' ORDER BY id DESC LIMIT 1",
+      ).get(manifestId).run_id;
+      const survivorRequest = { ...request, idempotency_key: 'r1-archive-survive-0007', candidates: [envelope('r1-archive-survive')], supersedes_run_id: priorRunId };
+      const survivorState = await orchestrator.start(survivorRequest, pipelineActor, authorization);
+      assert.strictEqual(survivorState.status, 'COMPLETED', 'O4 前置：被观察的 run 必须已完成');
+      assert(survivorState.steps.length > 0, 'O4 前置：被观察的 run 必须有 step receipt');
+      const survivor = survivorState.run_id;
+      const eventCount = db.prepare('SELECT COUNT(*) AS n FROM decision_pipeline_run_events WHERE run_id=?').get(survivor).n;
+      assert(eventCount > 0, 'O4 前置：运行台账必须与审计同事务写入');
+
+      const { archiveMaintenanceService } = require(path.join(root, 'dist', 'services', 'archive-maintenance-service'));
+      db.exec('DROP TRIGGER IF EXISTS trg_audit_logs_append_only_update');
+      db.prepare("UPDATE audit_logs SET created_at = datetime('now','-200 days')").run();
+      db.exec(`CREATE TRIGGER trg_audit_logs_append_only_update
+        BEFORE UPDATE ON audit_logs FOR EACH ROW WHEN OLD.entry_hash IS NOT NULL
+        BEGIN SELECT RAISE(ABORT, 'audit_logs 仅追加：已封链行（entry_hash 已生成）不可修改'); END`);
+      const archived = archiveMaintenanceService.archiveOldAuditLogs();
+      assert(archived.archived > 0, 'O4 前置：归档必须真的搬走了审计行');
+      assert.strictEqual(
+        db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_target_type='decision_pipeline_run'").get().n,
+        0, 'O4 前置：流水线审计行确实已被移出主库——缺陷的触发条件成立',
+      );
+
+      // 台账不参与归档：状态、步骤与幂等保护必须原样存活。
+      assert.strictEqual(
+        db.prepare('SELECT COUNT(*) AS n FROM decision_pipeline_run_events WHERE run_id=?').get(survivor).n,
+        eventCount, 'O4：运行台账不得随审计归档被清除',
+      );
+      const after = orchestrator.get(survivor);
+      assert.strictEqual(after.status, survivorState.status, 'O4：归档后运行状态必须可读且一致');
+      assert.strictEqual(after.receipt_id, survivorState.receipt_id, 'O4：归档后收据引用必须保留');
+      assert.strictEqual(after.steps.length, survivorState.steps.length, 'O4：归档后 step receipt 不得丢失');
+
+      // 幂等：同一 manifest + 幂等键必须仍然命中原 run，而不是被当成全新请求。
+      const replay = await orchestrator.start(survivorRequest, pipelineActor, authorization);
+      assert.strictEqual(replay.run_id, survivor, 'O4：归档后幂等键必须仍然命中原 run，不得新建');
+
+      // supersede 保护：不带 supersedes_run_id 的新请求归档后仍必须被拦住。
+      await assert.rejects(
+        () => orchestrator.start({ ...request, idempotency_key: 'r1-post-archive-0008', candidates: [envelope('r1-post-archive')], supersedes_run_id: null }, pipelineActor, authorization),
+        error => error.code === 'SUPERSEDE_REQUIRED',
+        'O4：归档后 SUPERSEDE_REQUIRED 保护必须仍然成立',
+      );
+
+      // 台账本身追加式：不可改、不可删。
+      assert.throws(() => db.prepare('UPDATE decision_pipeline_run_events SET operator_name=? WHERE run_id=?').run('x', survivor),
+        /O4_PIPELINE_RUN_EVENT_IMMUTABLE/, 'O4：运行台账必须不可原地修改');
+      assert.throws(() => db.prepare('DELETE FROM decision_pipeline_run_events WHERE run_id=?').run(survivor),
+        /O4_PIPELINE_RUN_EVENT_IMMUTABLE/, 'O4：运行台账必须不可删除');
+    }
+
     mlBridgeService.predictEphemeral = originalPredict;
+
     console.log('V6.3 R1 TC63-PIPELINE: Electron IPC/O1-O5/C6/idempotency/stale replay/no-control passed');
     setTimeout(() => app.exit(0), 50);
   } finally {

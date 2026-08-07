@@ -91,9 +91,13 @@ async function main() {
   assert(/is_steady_required/.test(importSrc), 'M7：稳态检测必须读按工艺必需键');
   assert(/insufficient_data/.test(importSrc), 'M7：缺必需键必须生成 insufficient_data 状态');
 
-  const migSrc = fs.readFileSync(path.join(root, 'src', 'main', 'db-migrations.ts'), 'utf8');
+  // 迁移已按版本拆到 src/main/migrations/vNNN.ts。除了查 v66 模块本身，还要查 registry
+  // 真的装了它——只查模块存在会漏掉"文件建了但没进登记表"，那种情况迁移根本不会跑。
+  const migSrc = fs.readFileSync(path.join(root, 'src', 'main', 'migrations', 'v066.ts'), 'utf8');
   assert(/migrateV66ObservationDecoupling/.test(migSrc), 'M7：v66 迁移必须登记');
   assert(/is_steady_required/.test(migSrc), 'M7：按工艺必需稳态键列必须建立');
+  const registrySrc = fs.readFileSync(path.join(root, 'src', 'main', 'migrations', 'registry.ts'), 'utf8');
+  assert(/^\s*v066,$/m.test(registrySrc), 'M7：v66 未装进迁移登记表');
 
   const { ingestObservations, resolveObservationConflict } = require(
     path.join(root, 'dist', 'services', 'observation-ingestion-service'));

@@ -24,7 +24,7 @@
  *  4. 预算按整个会话累计（两段式诊断、工具轮、最终开方共用一个账本）；
  *  5. 裁剪顺序确定且可解释，逐条给出原因与数量，随审计落库。
  */
-import { createHash } from 'crypto';
+import { semanticHashRef } from '../../shared/contracts/canonical-hash';
 import { estimateTokens, compactObject } from './http-transport';
 
 /** 六层包里"永不裁剪"的键：丢了它们，模型看到的就是没有边界的世界。 */
@@ -208,7 +208,8 @@ export function buildOutboundEnvelope(
         level, blocked, blockReason,
         metricsBefore, metricsAfter: countMetrics(payload), drops,
         tokenEstimate, byteSize,
-        payloadSha256: createHash('sha256').update(json, 'utf8').digest('hex'),
+        // 摘要对准**实际外发的那串字节**（json），域分隔与版本标记走 semanticHashRef。
+        payloadSha256: semanticHashRef('outbound.context-envelope-payload', json),
         costEstimate: typeof limits.costPerKiloToken === 'number'
           ? Number(((tokenEstimate / 1000) * limits.costPerKiloToken).toFixed(6)) : null,
         costTier: costTierOf(tokenEstimate),

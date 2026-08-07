@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 import {
@@ -443,13 +444,15 @@ export function evaluateMlReadiness(
   }
 
   const evidenceSnapshotId = gathered.metric_count > 0 || evidenceRows.length || Object.keys(gathered.verified_labels_by_target).length
-    ? `m3:${crypto.createHash('sha256').update(JSON.stringify({
+    // 裸摘要：承载形状是 `m3:<hex>`，前缀已由 `m3:` 承担命名空间，再套一层引用串只会让
+    // 这个 ID 变成 `m3:semantic-sha256:v1:...`，对既有解析方毫无意义。
+    ? `m3:${semanticSha256Hex('ml.readiness-evidence-snapshot', {
       contract: CAPABILITY_GATE_CONTRACT_VERSION,
       process_code: request.process_code,
       capability: request.capability,
       model_registry_id: request.model_registry_id || null,
       evidence: gathered.evidence_facts,
-    })).digest('hex')}`
+    })}`
     : null;
 
   return {

@@ -20,6 +20,7 @@
  */
 import crypto from 'crypto';
 import { getDatabase } from '../main/database';
+import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import { ServiceMessageItem, createWarnCollector } from './service-messages';
 import { goldenBatchRepository, GoldenBatch } from '../repositories/golden-batch-repository';
 import {
@@ -748,7 +749,9 @@ export class EconomicCalcService {
     const calc = this.calcForTask(taskId, bookId);
     if (calc.status !== 'complete') throw new Error(`经济输入不完整，不能生成正式毛利快照：${calc.missing_inputs.map(x => x.code).join(', ')}`);
     const breakdownJson = JSON.stringify(calc);
-    const sha256 = crypto.createHash('sha256').update(breakdownJson, 'utf8').digest('hex');
+    // 摘要对准**落库的那串字节**（breakdown_json 存的就是 breakdownJson），故以该字符串
+    // 为语义载荷；域分隔与版本标记由 semanticHashRef 负责，不再自拼 createHash。
+    const sha256 = semanticHashRef('econ.calc-snapshot', breakdownJson);
     const r = db.prepare(`
       INSERT INTO econ_calc_snapshots
         (task_id, book_id, raw_cost, energy_cost, product_revenue, gross_margin, breakdown_json, sha256)

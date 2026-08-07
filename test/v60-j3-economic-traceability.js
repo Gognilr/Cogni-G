@@ -27,7 +27,9 @@ app.whenReady().then(() => {
     const raw = trace.lines.find(x => x.item_code === 'j3-raw'); const product = trace.lines.find(x => x.item_code === 'j3-product');
     assert.strictEqual(raw.quantity_trace_status, 'TRACEABLE'); assert.strictEqual(raw.quantity_lineage_id, 'j3-lineage');
     assert.strictEqual(product.quantity_trace_status, 'UNTRACED_DECLARED'); assert.strictEqual(product.error_code, 'QUANTITY_LINEAGE_UNAVAILABLE');
-    assert(trace.run.calculation_snapshot.price_snapshot.prices.some(x => x.item_code === 'j3-raw')); assert.match(trace.run.price_snapshot_sha256, /^[a-f0-9]{64}$/);
+    assert(trace.run.calculation_snapshot.price_snapshot.prices.some(x => x.item_code === 'j3-raw')); // 断言到**域**而不只是形状：域写错（例如误用 econ.batch-source-evidence）以前查不出来。
+// 此处无法独立复算——哈希载荷含 selected 段，快照未暴露它；复算证明在 semanticHashRef 自身的门里。
+assert.match(trace.run.price_snapshot_sha256, /^semantic-sha256:v1:econ\.batch-price-snapshot:[a-f0-9]{64}$/);
     const ast = { t:'bin',op:'*',l:{t:'field',code:'mass'},r:{t:'const',v:1000} };
     assert.throws(() => economicTraceabilityService.registerFormula({ name:'bad', input_schema:{mass:{unit:'t',dimension:'M1'}}, output_dimension:'M1', output_unit:'kg', expression:{ t:'fn',name:'evil',args:[] } }, { userId: 101, name: 'J3-maker' }), /AST/);
     const draft = economicTraceabilityService.registerFormula({ name:'t-to-kg', input_schema:{mass:{unit:'t',dimension:'M1'}}, output_dimension:'M1', output_unit:'kg', expression:ast }, { userId: 101, name: 'J3-maker' });
@@ -50,7 +52,9 @@ app.whenReady().then(() => {
     const formulaLine = formulaTrace.lines.find(x => x.item_code === 'j3-raw');
     assert.strictEqual(formulaLine.formula_id, linkedDraft.id, 'Approved 公式必须接入经济明细');
     assert.strictEqual(formulaLine.quantity, 10000, '转换公式必须实际改变计价数量');
-    assert.match(formulaLine.formula_input_sha256, /^[a-f0-9]{64}$/, '公式输入封签必须随明细落库');
+    // O-6 收口：封签改为带域与版本的语义哈希引用；断言完整形态，不接受裸十六进制退化。
+    assert.match(formulaLine.formula_input_sha256,
+      /^semantic-sha256:v1:econ\.conversion-formula-input:[a-f0-9]{64}$/, '公式输入封签必须随明细落库');
     console.log('V6.0 J3 economic traceability regression passed');
   } finally { try { database && database.closeDatabase(); } catch (_) {} try { fs.rmSync(dir,{recursive:true,force:true}); } catch (_) {} app.quit(); }
 }).catch(e => { console.error(e); app.exit(1); });

@@ -7,6 +7,7 @@
  * 普通 DCS/LIMS 文件仍由既有 Excel/LIMS 适配器处理。
  */
 import * as crypto from 'crypto';
+import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as XLSX from 'xlsx';
@@ -66,7 +67,7 @@ function canonicalKey(header: string): string {
 
 export function computeHandoverHeaderSignature(headers: readonly unknown[]): string {
   const normalized = headers.map(normalizeHeader).filter(Boolean).sort();
-  return crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+  return semanticHashRef('handover.template-header-signature', normalized);
 }
 
 export class HandoverTemplateService {

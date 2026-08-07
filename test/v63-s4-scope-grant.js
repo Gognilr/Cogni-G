@@ -254,6 +254,60 @@ app.whenReady().then(async () => {
       1, 'S4_ADMIN_BYPASS_IS_ACCOUNTED：admin 未持有显式 scope 时的直通必须留痕',
     );
 
+    // ── O-2：assertEntityAccess 通用 admin 早退分支同样必须记账 ───────────
+    //    判据与 S4 一致：只有非 admin 路径本来就不会放行时才算真正吃到直通。
+    const guard = require(path.join(root, 'dist', 'main', 'entity-access-guard'));
+    guard.__resetAdminBypassAuditWindow();
+    const bypassCount = () => Number(
+      db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='entity_access_admin_bypass'").get().n,
+    );
+    assert.strictEqual(bypassCount(), 0, 'O2_BASELINE_NO_BYPASS_ROWS');
+
+    // ① 别人拥有的任务：非 admin 路径会被 owner_mismatch 拒绝 → admin 直通必须留痕。
+    const foreignTaskId = Number(db.prepare(`INSERT INTO analysis_tasks
+      (task_code,task_name,task_type,task_status,creator_name,creator_user_id,responsible_user_id,target_summary)
+      VALUES ('O2-T','O2 任务','analysis','draft','S4 操作员',?,?,'O2')`).run(operatorId, operatorId).lastInsertRowid);
+    guard.assertEntityAccess(admin, 'task', foreignTaskId, 'read');
+    assert.strictEqual(bypassCount(), 1, 'O2_ADMIN_BYPASS_IS_ACCOUNTED：他人任务上的 admin 直通必须留痕');
+    const bypassDetail = JSON.parse(db.prepare(
+      "SELECT detail_json FROM audit_logs WHERE action_code='entity_access_admin_bypass' ORDER BY id DESC LIMIT 1",
+    ).get().detail_json);
+    assert.strictEqual(bypassDetail.target_type, 'task');
+    assert.strictEqual(bypassDetail.target_id, foreignTaskId);
+    assert.strictEqual(bypassDetail.operation, 'read');
+    assert.strictEqual(bypassDetail.suppressed_repeat_window_ms, 60000,
+      'O2_SUPPRESSION_WINDOW_MUST_BE_DISCLOSED：抑制窗口是有损记账，必须写进记录本身');
+
+    // ② 抑制窗口内重复访问不重复记账（记录含义是"窗口内至少一次"）。
+    guard.assertEntityAccess(admin, 'task', foreignTaskId, 'read');
+    assert.strictEqual(bypassCount(), 1, 'O2_SUPPRESSION_WINDOW_DEDUPES');
+
+    // ③ 同实体不同动作是不同事件，必须各记一笔。
+    guard.assertEntityAccess(admin, 'task', foreignTaskId, 'write');
+    assert.strictEqual(bypassCount(), 2, 'O2_ACTION_IS_PART_OF_THE_EVENT_KEY');
+
+    // ④ 非 admin 路径本就放行的对象（global_authenticated）不记账，避免淹没成噪声。
+    const o2ProjectId = Number(db.prepare("INSERT INTO scaleup_projects (name,status) VALUES ('O2 Project','active')").run().lastInsertRowid);
+    guard.assertEntityAccess(admin, 'project', o2ProjectId, 'read');
+    assert.strictEqual(bypassCount(), 2, 'O2_NO_NOISE_WHEN_NON_ADMIN_PATH_WOULD_ALSO_ALLOW');
+
+    // ⑤ admin 自己是责任人时同样不算直通。
+    const ownTaskId = Number(db.prepare(`INSERT INTO analysis_tasks
+      (task_code,task_name,task_type,task_status,creator_name,creator_user_id,responsible_user_id,target_summary)
+      VALUES ('O2-T2','O2 自有任务','analysis','draft','S4 管理员',?,?,'O2')`).run(adminId, adminId).lastInsertRowid);
+    guard.assertEntityAccess(admin, 'task', ownTaskId, 'read');
+    assert.strictEqual(bypassCount(), 2, 'O2_OWNER_ADMIN_IS_NOT_A_BYPASS');
+
+    // ⑥ 记账失败不得反过来削弱既有 admin 直通（fail-open 是这一处的正确取向）。
+    auditRepository.writeAuditLog = () => { throw new Error('injected audit failure'); };
+    try {
+      guard.__resetAdminBypassAuditWindow();
+      const stillAllowed = guard.assertEntityAccess(admin, 'task', foreignTaskId, 'execute');
+      assert.strictEqual(stillAllowed.reason, 'admin', 'O2_AUDIT_FAILURE_MUST_NOT_BREAK_ADMIN_PASSTHROUGH');
+    } finally {
+      auditRepository.writeAuditLog = originalWriteAudit;
+    }
+
     // ── 源码级防回归：具名 IPC，不复用 setting:* 或任何单键写路径 ─────────
     const accessScopeSource = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'access-scope.ts'), 'utf8');
     assert(!/setting:(get|set)/.test(accessScopeSource), 'S4 must not reuse setting:* single-key write path');

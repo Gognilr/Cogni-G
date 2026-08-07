@@ -288,8 +288,35 @@ export function semanticHashRef(
 ): SemanticHashRef {
   const domain = semanticDomain(domainInput);
   const version = semanticVersion(versionInput);
-  const preimage = `COGNI-G\u0000SEMANTIC\u0000${domain}\u0000v${version}\u0000${canonicalJson(value)}`;
+  const preimage = semanticPreimage(domain, version, value);
   return `${SEMANTIC_HASH_SCHEME}:v${version}:${domain}:${sha256Hex(preimage)}`;
+}
+
+/** 预映射只此一处成形，`semanticHashRef` 与 `semanticSha256Hex` 因此不可能算出不同摘要。 */
+function semanticPreimage(domain: string, version: number, value: unknown): string {
+  return `COGNI-G\u0000SEMANTIC\u0000${domain}\u0000v${version}\u0000${canonicalJson(value)}`;
+}
+
+/**
+ * 与 `semanticHashRef` 完全同一预映射，但只返回裸 64 位十六进制摘要。
+ *
+ * **这不是绕过语义引用的口子。** 只在承载位置本身不接受带前缀的字符串时使用：
+ *   1. 列上有 `length(x)=64` / `NOT GLOB '*[^0-9a-f]*'` 约束；
+ *   2. 摘要要拼进有固定形状的标识（如 `i7-<32hex>`）；
+ *   3. 同一列已被别的模块按裸摘要写入与重算，改成引用串会让对方的重算校验恒不相等。
+ * 其余场合一律存完整引用串——前缀里的域与版本是可读的自证信息，丢掉就退回"一串没人
+ * 知道怎么算出来的十六进制"。
+ *
+ * 域分隔仍然生效：两个不同域即使载荷字节相同也不会撞出同一摘要。
+ */
+export function semanticSha256Hex(
+  domainInput: string,
+  value: unknown,
+  versionInput: number = SEMANTIC_HASH_VERSION,
+): string {
+  const domain = semanticDomain(domainInput);
+  const version = semanticVersion(versionInput);
+  return sha256Hex(semanticPreimage(domain, version, value));
 }
 
 export function parseSemanticHashRef(value: unknown): { version: number; domain: string; sha256: string } | null {

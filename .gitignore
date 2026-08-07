@@ -25,6 +25,14 @@ release/
 # ===== SBOM / provenance（现场按需重新生成，见 scripts/gen-sbom.py） =====
 sbom-out/
 
+# ===== CI / 门禁运行证据（每次运行重新生成，不入库） =====
+# 这些 JSON 由 test:v63-q1-performance-boundary、test:v63-q1-online-ml-gate 等门在
+# 每次运行时重写（含 started_at/duration_ms 等运行期字段）。一旦入库，完整门就会在
+# 运行自己的门时改动被跟踪文件，被 scripts/verify-runner.js 判为 VERIFY_SOURCE_POLLUTION
+# 并以退出码 74 硬失败。正式证据由 CI workflow 以 artifact 形式上传（见 .github/workflows），
+# 由 scripts/ci-artifact-inventory.js 逐文件哈希，不依赖仓库内的副本。
+.ci-evidence/
+
 # ===== Python =====
 __pycache__/
 *.pyc

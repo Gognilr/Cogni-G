@@ -18,6 +18,7 @@ import {
   championCriteriaSha256,
 } from '../shared/contracts/champion-challenger';
 import { ModelRegistryActor, modelRegistryService } from './model-registry-service';
+import { datasetSha256 } from './formal-training-run-service';
 
 export class ChampionChallengerError extends Error {
   readonly errorCode: string;
@@ -473,10 +474,41 @@ export class ChampionChallengerService {
   }
 
   /**
+   * V6.3 O-3：把 `dataset_snapshot_id` 从"名义绑定"做实。
+   *
+   * S5 当轮只校验 64 位十六进制格式，手打 64 个字符即可通过；本方法要求该哈希必须
+   * 是同工艺下**已登记的数据集快照**——即 `model_training_candidates` 里由
+   * `freezeTrainingCandidate()` 从真实数据集内容算出的 `dataset_sha256`。调用方
+   * 无法自选这个值：它由内容决定，改内容就换哈希。
+   *
+   * 再按 `startFormalTrainingRun()` 同一纪律重算一次：库内快照正文被原地改过（或哈希
+   * 被改过）时判为漂移并阻断，不让一份已不可信的"证据"支撑晋级。
+   *
+   * 复用既有登记表而非新建快照表：`model_training_candidates` 本就是全仓数据集冻结的
+   * 权威入口（UNIQUE(process_code, dataset_sha256)、正文不可原地改），另起一张表只会
+   * 制造第二个事实源。这与 O-3 登记时"需新增快照登记表与迁移"的初判不同——那是登记
+   * 时尚未核到既有登记表所致，此处以源码事实为准，本轮不新增迁移。
+   */
+  private assertDatasetSnapshotBound(snapshotId: string, processCode: string): void {
+    const row = getDatabase().prepare(
+      'SELECT id, dataset_snapshot_json, dataset_sha256 FROM model_training_candidates WHERE process_code=? AND dataset_sha256=?',
+    ).get(processCode, snapshotId) as { id: number; dataset_snapshot_json: string; dataset_sha256: string } | undefined;
+    if (!row) {
+      throw new ChampionChallengerError('DATASET_SNAPSHOT_NOT_REGISTERED',
+        `dataset_snapshot_id ${snapshotId} 在工艺 ${processCode} 下没有对应的已冻结数据集快照；验证记录必须引用真实冻结的训练候选，不接受自造哈希`);
+    }
+    const recomputed = datasetSha256(row.dataset_snapshot_json);
+    if (recomputed !== row.dataset_sha256) {
+      throw new ChampionChallengerError('DATASET_SNAPSHOT_HASH_DRIFT',
+        `训练候选 #${row.id} 数据集哈希漂移（库内 ${row.dataset_sha256}，重算 ${recomputed}）：快照定版后被改动，不得据此登记验证记录`);
+    }
+  }
+
+  /**
    * S5：`model_validation_runs` 的唯一应用层写入口。写入前重算训练者/验证者独立性与
    * governance ACL（VALIDATE 动作、MODEL_VALIDATION 资源），拒绝训练者自验、跨工艺引用、
-   * 缺少数据集快照绑定、metrics 结构非法与重复登记；写入与审计同一事务，审计失败则整
-   * 条记录连同 id 一起回滚，不占用 id、不留半写状态。
+   * 数据集快照未登记/哈希漂移（O-3 起为真实绑定，非格式校验）、metrics 结构非法与重复
+   * 登记；写入与审计同一事务，审计失败则整条记录连同 id 一起回滚，不占用 id、不留半写状态。
    */
   recordValidationRun(input: ValidationRunRecordInput, actor: ModelRegistryActor): ValidationRunRecord {
     const modelId = positiveId(input.model_registry_id, 'model_registry_id');
@@ -493,10 +525,11 @@ export class ChampionChallengerService {
     }
     const validationType = input.validation_type as typeof VALIDATION_TYPES[number];
 
-    const snapshotId = typeof input.dataset_snapshot_id === 'string' ? input.dataset_snapshot_id.trim() : '';
-    if (!/^[a-f0-9]{64}$/i.test(snapshotId)) {
+    const snapshotId = typeof input.dataset_snapshot_id === 'string' ? input.dataset_snapshot_id.trim().toLowerCase() : '';
+    if (!/^[a-f0-9]{64}$/.test(snapshotId)) {
       throw new ChampionChallengerError('DATASET_SNAPSHOT_ID_INVALID', 'dataset_snapshot_id 必须是 64 位十六进制内容哈希，禁止裸文本/可猜测引用充当数据集快照绑定');
     }
+    this.assertDatasetSnapshotBound(snapshotId, declaredProcess);
 
     if (!input.metrics || typeof input.metrics !== 'object' || Array.isArray(input.metrics)) {
       throw new ChampionChallengerError('VALIDATION_METRICS_INVALID', 'metrics 必须是对象');

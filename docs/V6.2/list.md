@@ -143,7 +143,7 @@ V6.2 不以“继续给图谱中心堆按钮”为目标，而是把现有 Cogni
 | H3 | ✅ | P1 | **拓扑感知时空 Challenger**：在同一不可变 evidence snapshot 上，将图谱拓扑、节点/测点语义和时间序列编译为可重放的 Challenger 对照；仅允许离线/影子运行，记录成对预测、区间、延迟、失败、资源和实际值，超时/异常熔断，不写 `recommendations`、不写控制通道、不自动晋级。 | GPT-5.6 Sol，超高推理 | H2、H6、C1、W2、V3、V5 | 门 TC62-GNN |
 | H4 | ✅ | P1 | **时态因果—机理断言与证据层**：新增追加式 assertion/evidence revision，记录工艺/资产范围、lag、工况、效应与区间、数据/代码 hash、混杂假设、负对照、复核和 supersedes；机理边、操作事件、DAG/BBN、统计关联和已验证因果严格分族，冲突时降级。现有 `causal_edges` 只有 (parent, child, p_value, sample_count, edge_type, updated_at) + 后补 field_code，只能标 legacy/BBN/hypothesis。 | GPT-5.6 Sol，超高推理 | G3、C3、H2 | 门 TC62-CAUSAL |
 | H5 | ✅ | P0 | **自适应不确定性与拒答策略**：按工艺/产品/工况/时间校准预测区间；融合数据质量、OOD、区间宽度、模型分歧和机理残差，形成预测/降级/只核查/拒答四档。 | GPT-5.6 Sol，超高推理 | G1、H2 | 门 TC62-UQ |
-| H6 | ✅ | P1 | **Champion/Challenger 资格与回退**：复用模型资格和部署历史；按批次留出、工程容差、OOD、影子表现和约束违例决定晋级，支持自动回退到已验证版本。 | GPT-5.6 Sol，高推理 | H2、H5、C6 | 门 TC62-CHAMP |
+| H6 | ✅ | P1 | **⚠ Champion/Challenger 资格与回退**：复用模型资格和部署历史；按批次留出、工程容差、OOD、影子表现和约束违例决定晋级，支持自动回退到已验证版本。<br>**⚠ 四轴修正（V6.3 O-1 补记，2026-08-06）**：本 `✅` 只覆盖**仓库实现/测试轴**。立项时 `model_validation_runs` 全仓零写入，晋级门在真实部署下恒不可通过；V6.3 S5 补齐了唯一应用层写入口 `championChallengerService.recordValidationRun()`，V6.3 O-3 又把 `dataset_snapshot_id` 做实为对已冻结训练候选的真实绑定，但证据仍只到 service 层——**运行时可达轴未闭合**（无真实窗口内的登记/晋级点击旅程），现场验收与发布批准轴不联动。 | GPT-5.6 Sol，高推理 | H2、H5、C6 | 门 TC62-CHAMP |
 
 ### Phase 5 · 风险约束的工业优化
 

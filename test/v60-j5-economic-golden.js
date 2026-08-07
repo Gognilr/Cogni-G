@@ -89,13 +89,18 @@ app.whenReady().then(() => {
     assert.deepStrictEqual(projection(economicCalcService.calcForTask(taskId, bookId)), expected, 'live replay must equal the J5 golden');
     const snap = economicCalcService.snapshot(taskId, bookId);
     const row = db.prepare('SELECT raw_cost,energy_cost,product_revenue,gross_margin,breakdown_json,sha256 FROM econ_calc_snapshots WHERE id=?').get(snap.id);
-    assert.strictEqual(crypto.createHash('sha256').update(row.breakdown_json, 'utf8').digest('hex'), row.sha256, 'sealed snapshot hash must verify');
+    // O-6 收口：封签改走 semanticHashRef（域分隔 + 版本标记），载荷仍是落库的 breakdown_json
+    // 字节本身。这里用同一入口独立复算，仍然是"改了正文封签就对不上"的验证。
+    const { semanticHashRef } = require(path.join(root, 'dist', 'shared', 'contracts', 'canonical-hash'));
+    assert.strictEqual(semanticHashRef('econ.calc-snapshot', row.breakdown_json), row.sha256, 'sealed snapshot hash must verify');
     const replayedSnapshot = projection(JSON.parse(row.breakdown_json));
     assert.deepStrictEqual(replayedSnapshot, expected, 'snapshot payload must replay to the same golden result');
     assert.deepStrictEqual({ raw_cost: row.raw_cost, energy_cost: row.energy_cost, product_revenue: row.product_revenue, gross_margin: row.gross_margin },
       { raw_cost: expected.raw_cost, energy_cost: expected.energy_cost, product_revenue: expected.product_revenue, gross_margin: expected.gross_margin },
       'snapshot summary columns must agree with replay payload');
-    assert.notStrictEqual(crypto.createHash('sha256').update(row.breakdown_json + 'tampered', 'utf8').digest('hex'), row.sha256, 'tampered payload must fail its seal');
+    // 篡改断言必须与封签走同一算法，否则拿裸 sha256 比语义引用——不篡改也恒不相等，
+    // 这条断言就变成了永远通过的摆设。
+    assert.notStrictEqual(semanticHashRef('econ.calc-snapshot', row.breakdown_json + 'tampered'), row.sha256, 'tampered payload must fail its seal');
 
     // Repricing changes a live run, never the sealed historical replay.
     db.prepare('UPDATE econ_prices SET unit_price=? WHERE book_id=? AND item_code=?').run(2100, bookId, suffix + '_raw');

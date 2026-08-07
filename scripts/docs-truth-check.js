@@ -92,6 +92,12 @@ function schemaTables(source) {
  * 覆盖 CREATE TABLE 体（括号配平扫描 + 顶层逗号切分）与 ALTER TABLE … ADD COLUMN。
  */
 const DDL_FILES = ['db-schema.ts', 'db-migrations.ts', 'database.ts'];
+// 迁移已按版本拆到 src/main/migrations/vNNN.ts。这里必须按**目录**收，不能再按单文件名收——
+// 漏掉这个目录会让表/列事实源大幅缩水，而缩水的表现是"文档里写的表不存在"这类反向报错，
+// 排查方向完全指错。
+const DDL_DIRS = [`${path.sep}src${path.sep}main${path.sep}migrations${path.sep}`];
+const isDdlSource = file => DDL_FILES.some(name => file.endsWith(`${path.sep}${name}`))
+  || DDL_DIRS.some(dir => file.includes(dir));
 const DDL_CONSTRAINT_KEYWORDS = new Set(['primary', 'foreign', 'unique', 'check', 'constraint', 'key']);
 
 function schemaColumns(source) {
@@ -100,7 +106,7 @@ function schemaColumns(source) {
     if (!columns.has(table)) columns.set(table, new Set());
     columns.get(table).add(column);
   };
-  const ddl = source.filter(item => DDL_FILES.some(name => item.file.endsWith(`${path.sep}${name}`)));
+  const ddl = source.filter(item => isDdlSource(item.file));
   for (const { text } of ddl) {
     const create = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z][a-z0-9_]*)\s*\(/gi;
     let match;
@@ -145,13 +151,21 @@ function handlerChannels(source) {
   return channels;
 }
 
+/**
+ * 登记的迁移版本号。
+ *
+ * 拆分后版本号分散在 `src/main/migrations/vNNN.ts` 各自的 `migration` 常量里，只读
+ * `db-migrations.ts` 会得到空集——而空集会让所有 `docs-truth:migration=N` 断言**恒失败**，
+ * 表现成"文档写的迁移不存在"，方向指反。故按迁移目录收，并要求至少收到一个版本。
+ */
 function migrationVersions(source) {
   const versions = new Set();
-  const migration = source.find(item => item.file.endsWith(`${path.sep}db-migrations.ts`));
-  if (!migration) return versions;
+  const files = source.filter(item => item.file.includes(`${path.sep}src${path.sep}main${path.sep}migrations${path.sep}v`));
   const expression = /\bversion\s*:\s*(\d+)\b/g;
-  let match;
-  while ((match = expression.exec(migration.text))) versions.add(match[1]);
+  for (const { text } of files) {
+    let match;
+    while ((match = expression.exec(text))) versions.add(match[1]);
+  }
   return versions;
 }
 
@@ -458,7 +472,10 @@ function validateV63DocsTruth(input = {}) {
   const graphReadWrite = /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|FROM|JOIN)\s+[`"']?graph_snapshots\b/i;
   for (const item of source) {
     const name = path.basename(item.file);
+    // 迁移兼容与孤儿检查是本门允许触碰退役表的两处。迁移已按版本拆到 migrations/ 目录，
+    // 豁免必须跟着搬，否则拆分本身会把这条门变成对所有历史迁移的误报。
     if (name === 'db-migrations.ts' || name === 'referential-integrity-service.ts') continue;
+    if (isDdlSource(item.file) && item.file.includes(`${path.sep}migrations${path.sep}`)) continue;
     const activeSql = item.text.split(/\r?\n/).some(line => graphReadWrite.test(line.replace(/\/\/.*$/, '')));
     if (activeSql) add(`源码重新读写退役 graph_snapshots（仅允许迁移兼容和孤儿检查）：${path.relative(ROOT, item.file).replace(/\\/g, '/')}`);
   }

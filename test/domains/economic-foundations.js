@@ -285,7 +285,10 @@ async function run(ctx) {
         assertEq(row.energy_cost, calc.energy_cost, 'energy_cost 一致');
         assertEq(row.product_revenue, calc.product_revenue, 'product_revenue 一致');
         assertEq(row.gross_margin, calc.gross_margin, 'gross_margin 一致');
-        const expectedHash = crypto.createHash('sha256').update(row.breakdown_json, 'utf8').digest('hex');
+        // O-6 收口：封签改走 semanticHashRef（域分隔 + 版本标记），载荷仍是落库的
+        // breakdown_json 字节本身。用同一入口独立复算，不照抄实现表达式。
+        const { semanticHashRef: semHash72 } = require(path.join(R, 'dist/shared/contracts/canonical-hash'));
+        const expectedHash = semHash72('econ.calc-snapshot', row.breakdown_json);
         assertEq(row.sha256, expectedHash, 'sha256 应覆盖 breakdown_json');
         assertEq(ref.sha256, expectedHash, '返回 sha256 与落库一致');
       });

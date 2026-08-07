@@ -15,6 +15,7 @@
  *     存 app_settings JSON（前向兼容；prompt_domain_block 已被 prompt-rendering 消费）。
  */
 import crypto from 'crypto';
+import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import type Database from 'better-sqlite3';
 import { invalidateQuantityMetadataCaches } from './quantity-cache-epoch';
 
@@ -182,9 +183,16 @@ export const BUILTIN_PACK_ID = 'builtin-needle-coke';
 export const PACK_SCHEMA_VERSION = 1;
 
 // ── 散列 / 序列化 ──────────────────────────────────────────────────────────
-/** 对 payload 做稳定字符串化后求 SHA256（键序固定 = JSON.stringify 默认序）*/
+/**
+ * 行业包内容摘要。
+ *
+ * **这条同时是 `.cgpack` 磁盘格式的一部分**——摘要写在文件里，`parsePackFile` 拿它做
+ * 防篡改/防损坏校验。改算法即改格式：`resources/industry-packs/*.cgpack` 必须用
+ * `node scripts/build-industry-packs.js` 重新生成，用户自己手上导出的旧包会在导入时
+ * 被判"内容散列不匹配"。这是明确取舍——旧包**响亮失败**，不会被静默当成有效包收下。
+ */
 export function computePackHash(payload: PackPayload): string {
-  return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  return semanticHashRef('pack.content', payload);
 }
 
 /** 把 IndustryPack 序列化为 .cgpack 文件文本（带 sha256）*/
@@ -244,7 +252,7 @@ function isUsableScaleupTemplate(value: unknown): value is PackScaleupTemplate {
 }
 
 function scaleupTemplateHash(template: PackScaleupTemplate): string {
-  return crypto.createHash('sha256').update(JSON.stringify(template)).digest('hex');
+  return semanticHashRef('pack.scaleup-template', template);
 }
 
 /**

@@ -29,7 +29,16 @@ async function run(ctx) {
         const parsed = packSvc.parsePackFile(text);
         assertEq(parsed.manifest.pack_id, 'builtin-needle-coke-demo', 'pack_id 应为演示包标识');
         assertEq(parsed.manifest.process_code, 'needle_coke', 'process_code 应为 needle_coke');
-        assert(/^[0-9a-f]{64}$/.test(parsed.sha256), 'sha256 应为 64 位十六进制');
+        assert(
+          /^semantic-sha256:v1:pack\.content:[0-9a-f]{64}$/.test(parsed.sha256),
+          `sha256 应为 pack.content 域的语义哈希引用，实际 ${parsed.sha256}`,
+        );
+        // 只查形状证明不了"校验通过"——必须验证篡改真的会被拒。
+        const tampered = JSON.parse(text);
+        tampered.payload.graph_nodes.push({ node_code: 'S113_TAMPER', node_name: '注入节点', node_type: 'unit' });
+        let rejected = false;
+        try { packSvc.parsePackFile(JSON.stringify(tampered)); } catch { rejected = true; }
+        assert(rejected, '篡改 payload 后 parsePackFile 必须判散列不匹配；不抛错说明校验形同虚设');
       });
 
       await t('S113-3 提交的预制资源 needle-coke-demo.cgpack 存在、可解析、无价格泄漏', () => {

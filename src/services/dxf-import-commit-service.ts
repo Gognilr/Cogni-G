@@ -11,6 +11,7 @@
  * 上限。受控文件句柄、确认 nonce 与重试回执由 dxf-import-handle-service 管理。
  */
 import * as crypto from 'crypto';
+import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import { z } from 'zod';
 import {
   graphRepository,
@@ -221,13 +222,15 @@ function parsePayload(payload: unknown): {
 
 export function fingerprintDxfCommitPayload(input: unknown): string {
   const payload = dxfImportCommitPayloadSchema.parse(input);
-  return crypto.createHash('sha256').update(JSON.stringify({
+  // 裸摘要而非完整引用：下游 `dxfImportHandleService.authorizeCommit` 用 `normalizeSha256()`
+  // 硬校验 64 位十六进制，带前缀会被判成 DXF_HANDLE_MISMATCH。
+  return semanticSha256Hex('dxf.commit-payload', {
     process_code: payload.process_code,
     expected_file_sha256: payload.expected_file_sha256,
     confirmation_version: payload.confirmation_version,
     nodes: payload.nodes,
     edges: payload.edges,
-  }), 'utf8').digest('hex');
+  });
 }
 
 export class DxfImportCommitService {

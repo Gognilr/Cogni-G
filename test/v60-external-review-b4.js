@@ -149,7 +149,14 @@ app.whenReady().then(async () => {
       const ledger = JSON.parse(row.adjusted_values_json);
       assert.deepStrictEqual(ledger.raw_values, [1000, null], '证据账必须保留未测 null');
       assert.strictEqual(ledger.normalized_unit, 'kg/h');
-      assert.match(ledger.evidence_hash, /^[a-f0-9]{64}$/);
+      // 不照抄实现表达式，而是用同一入口对账里存下的 evidence 段独立复算——
+      // 只断言形状证明不了这个哈希算的是不是这份证据。
+      const { semanticHashRef } = require(path.join(root, 'dist', 'shared', 'contracts', 'canonical-hash'));
+      assert.strictEqual(
+        ledger.evidence_hash,
+        semanticHashRef('reconciliation.evidence-ledger', ledger.evidence),
+        'evidence_hash 必须等于对 evidence 段的独立复算',
+      );
     } finally {
       mlBridgeService.reconcile = originalReconcile;
     }

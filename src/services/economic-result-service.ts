@@ -10,7 +10,7 @@ import {
   type EconomicResultLayer,
   type EconomicResultRecord,
 } from '../shared/contracts/economic-result';
-import { canonicalJson } from '../shared/contracts/canonical-hash';
+import { canonicalJson, semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import { auditRepository } from '../repositories/audit-repository';
 
 export class EconomicResultError extends Error {
@@ -148,7 +148,9 @@ export class EconomicResultService {
       confirmed_by: confirmedBy,
       confirmed_at: confirmedAt,
     });
-    const runId = `i7-${crypto.createHash('sha256').update(JSON.stringify({ ...runIdSeed, resultHash })).digest('hex').slice(0, 32)}`;
+    // 裸摘要并截断到 32 位：这是主键的固定形状 `i7-<32hex>`，不是防篡改摘要——
+    // 完整性由 `economic_result_sha256` 单独承担，此处截断只影响碰撞概率，不削弱任何校验。
+    const runId = `i7-${semanticSha256Hex('econ.result-run-id', { ...runIdSeed, resultHash }).slice(0, 32)}`;
     const same = db.prepare('SELECT * FROM economic_calculation_runs WHERE id=?').get(runId) as EconomicRunRow | undefined;
     if (same) return parseResult(same);
     const body: EconomicResultRecord = {

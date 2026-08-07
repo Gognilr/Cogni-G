@@ -14,6 +14,7 @@
  */
 import crypto from 'crypto';
 import { getDatabase } from '../main/database';
+import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import type { EscalationReason } from '../shared/types/ai-envelope';
 
 /**
@@ -107,13 +108,15 @@ export class OutboundSecurityRepository {
     const db = getDatabase();
     const uuid = crypto.randomUUID();
     const expiresMinutes = params.expires_minutes ?? 10;
-    const signSource = JSON.stringify({
+    // H1：语义身份一律走 semanticHashRef（域分隔 + 版本标记），不再自拼
+    // createHash + JSON.stringify——后者的键序由字面量书写顺序决定，挪个字段位置就换哈希，
+    // 且不同协议的 JSON 恰好相同时摘要会相撞。
+    const systemSign = semanticHashRef('outbound.approval-system-sign', {
       task_id: params.task_id,
       payload_hash: params.payload_hash,
       provider: params.target_provider_id,
       ts: Date.now(),
     });
-    const systemSign = crypto.createHash('sha256').update(signSource).digest('hex');
 
     db.prepare(`
       INSERT INTO outbound_security_audits

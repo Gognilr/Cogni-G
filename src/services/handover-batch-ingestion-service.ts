@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import path from 'path';
+import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import type Database from 'better-sqlite3';
 import {
   computeHandoverHeaderSignature,
@@ -160,7 +161,7 @@ export class HandoverBatchIngestionService {
       return acc;
     }, { creates: 0, reuses: 0, updates: 0 });
     const acceptedRows = normalizedRows.map(row => row.rowNumber).sort((a, b) => a - b);
-    const planHash = sha256({
+    const planHash = sha256('handover.ingestion-plan', {
       fileSha256: context.parsed.sha256,
       templateId: context.templateId,
       processCode: context.processCode,
@@ -235,7 +236,7 @@ export class HandoverBatchIngestionService {
         '受控事实文件必须整包确认全部有效行，不允许跳过部分行形成不完整批次',
       );
     }
-    const commitmentHash = sha256({
+    const commitmentHash = sha256('handover.ingestion-commitment', {
       fileSha256: preview.fileSha256,
       expectedPlanHash,
       acceptedRows: accepted,
@@ -875,8 +876,11 @@ function stableValue(value: unknown): unknown {
   return value;
 }
 
-function sha256(value: unknown): string {
-  return crypto.createHash('sha256').update(JSON.stringify(stableValue(value)), 'utf8').digest('hex');
+// 裸摘要而非完整语义引用：`expectedPlanHash` 要过第 216 行的 `SHA256.test()`，
+// 带前缀的引用串会被判成"非法 SHA-256"直接抛错。域分隔仍在预映射里生效，
+// 计划哈希与承诺哈希因此不会因载荷偶然相同而互相冒充。
+function sha256(domain: string, value: unknown): string {
+  return semanticSha256Hex(domain, stableValue(value));
 }
 
 function asServiceError(error: unknown): HandoverBatchIngestionError {

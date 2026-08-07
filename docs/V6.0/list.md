@@ -143,7 +143,7 @@
 | # | 状态 | 任务 | 负责 | 依赖 |
 |---|------|------|------|------|
 | K1 | ✅ | **v48 合包迁移**：资格 3 表 + production_evidence_snapshots + 配置变更集表（DDL=DB 清单 §10/§13 + G3c 设计） | GPT-5 Codex（中等推理；实际迁移 v50） | 无 |
-| K2 ⚠ | ✅ | **model-qualification-service**：数据资格/时间外/批次外/OOD/工程精度/Shadow 六门 + **Data Readiness Gate**（真实批次/时间跨度/原料工况覆盖/标签未达预声明门槛 → 最多 validated，engineering_complete 与 evidence_complete 分开记账）；TC-MODEL-006 三场景全过 | GPT-5 Codex（中等推理） | K1 |
+| K2 ⚠ | ✅ | **model-qualification-service**：数据资格/时间外/批次外/OOD/工程精度/Shadow 六门 + **Data Readiness Gate**（真实批次/时间跨度/原料工况覆盖/标签未达预声明门槛 → 最多 validated，engineering_complete 与 evidence_complete 分开记账）；TC-MODEL-006 三场景全过<br>**⚠ 四轴修正（V6.3 O-1 补记，2026-08-06）**：本 `✅` 只覆盖**仓库实现/测试轴**。六门中依赖 `model_validation_runs` 的部分在立项时无任何写入方，真实部署下恒判缺证；V6.3 S5/O-3 补齐真实写入口与数据集快照绑定后仍只证到 service 层——**运行时可达轴未闭合**，现场验收与发布批准轴不联动。 | GPT-5 Codex（中等推理） | K1 |
 | K3 | ✅ | **模型门 + 晋级流水线 UI**：approved/active 且 Qualified 才进正式链；模型治理页按 E7 流水线渲染 11 关卡（红门点开见缺失证据、可一键发起验证）。**⚑ 绑定裁定（2026-07-24）**：`window.api.modelRegistry.*`（Q1 建的 `ml_model_registry`/`training_run_evidence` 后端）自 Q3 删 DOE 中心后**零渲染层消费者**——此页即其唯一归宿，K3 必须把它作为模型治理页数据源接入（模型注册表列表/active 版本/晋级发起），**不得另建 Wave 0 临时列表**（Rule 2）；接入前该后端非死代码（整个 ML 训练飞轮在写这张表），只是暂无视图 | GPT-5 Codex（中等推理） | K2 |
 | K4 ⚠ | ✅ | **模型卡三联 + Williams 图**（跃迁书 §B5/§B2）：Skill Score（对朴素基线）/ 区间覆盖率校准图（逐工况）/ 误差比工艺允许偏差；Williams 图（杠杆 vs 标准化残差）进模型卡与推理结果页 | GPT-5 Codex（中等推理） | K2 |
 | L1 ⚠ | ✅ | **OOD 三级 + AD 三重奏**（跃迁书 §B2）：IN_DOMAIN/NEAR_BOUNDARY/OUT_OF_DOMAIN；SIMCA（已有）+ 杠杆 h>3p/n + kNN 距离三重判据；OUT 阻断正式建议、只出"线下 DOE/小试/专家复核"提示（无实验中心入口，TC-OOD-003） | GPT-5 Codex（中等推理） | 无 |

@@ -26,6 +26,7 @@ let passed = 0;
 const ok = (label) => { passed += 1; console.log(`  ✓ ${label}`); };
 const codeIs = (code) => (error) => error && (error.code === code || error.errorCode === code || String(error.message).includes(code));
 
+/** 自造哈希：只用于反例，证明手打 64 位十六进制不再能充当数据集绑定（O-3）。 */
 const sha = (seed) => crypto.createHash('sha256').update(String(seed)).digest('hex');
 
 app.whenReady().then(() => {
@@ -118,13 +119,33 @@ app.whenReady().then(() => {
     assert.throws(() => champ.promote(secondCandidate.id, 'red attempt', activator), codeIs('CHAMPION_PROMOTION_BLOCKED'), 'promote must stay blocked while the fact table is empty');
     ok('TC63-S5-001 promotion gate is provably unreachable before any real writer exists (red)');
 
+    // ── O-3：数据集快照必须是真实冻结的训练候选，哈希由内容决定，调用方无法自选 ──
+    //    仍然走真实入口 freezeTrainingCandidate（全仓数据集冻结的权威路径），不直插
+    //    model_training_candidates 来"证明"绑定成立。
+    const { freezeTrainingCandidate } = require(dist('services', 'formal-training-run-service'));
+    const frozen = new Map();
+    const snap = (seed, processCode = PROCESS) => {
+      const key = `${processCode}::${seed}`;
+      if (!frozen.has(key)) {
+        frozen.set(key, freezeTrainingCandidate(db, {
+          processCode,
+          sourceKind: 'steady_window',
+          sourceReference: `steady_window:${seed}`,
+          entities: [{ entityType: 'field_series', entityId: 'quality' }],
+          facts: { sample_count: 100, seed },
+          createdBy: 'S5 冻结者',
+        }).datasetSha256);
+      }
+      return frozen.get(key);
+    };
+
     // ── 反例：全部经由真实服务层入口 championChallengerService.recordValidationRun 发起 ──
     console.log('\n── TC63-S5 negative cases via real service-layer entry point ──');
     const validInput = (overrides) => Object.assign({
       model_registry_id: secondCandidate.id,
       process_code: PROCESS,
       validation_type: 'BATCH_HOLDOUT',
-      dataset_snapshot_id: sha('s5-batch-1'),
+      dataset_snapshot_id: snap('s5-batch-1'),
       metrics: { mae_by_target: { quality: 0.9 }, rmse_by_target: { quality: 1.1 } },
       pass: true,
     }, overrides || {});
@@ -136,9 +157,23 @@ app.whenReady().then(() => {
     assert.throws(() => champ.recordValidationRun(validInput({ dataset_snapshot_id: 'not-a-real-hash' }), validator), codeIs('DATASET_SNAPSHOT_ID_INVALID'), 'non-hash dataset snapshot reference must be rejected');
     ok('TC63-S5-003 missing/unbound dataset snapshot rejected');
 
+    // O-3：格式合法但从未冻结过的哈希必须被拒——这正是 S5 当轮"名义绑定"的漏洞。
+    assert.throws(() => champ.recordValidationRun(validInput({ dataset_snapshot_id: sha('s5-hand-typed') }), validator),
+      codeIs('DATASET_SNAPSHOT_NOT_REGISTERED'), 'O3: a well-formed but never-frozen hash must not pass as a dataset binding');
+    // O-3：同一份快照冻结在别的工艺下，也不得被本工艺的验证记录引用。
+    assert.throws(() => champ.recordValidationRun(validInput({ dataset_snapshot_id: snap('s5-other-process', OTHER_PROCESS) }), validator),
+      codeIs('DATASET_SNAPSHOT_NOT_REGISTERED'), 'O3: a snapshot frozen under another process must not bind here');
+    // O-3：快照正文被原地改过 → 哈希漂移，阻断，不让不可信证据支撑晋级。
+    const driftSha = snap('s5-drift');
+    db.prepare('UPDATE model_training_candidates SET dataset_snapshot_json=? WHERE dataset_sha256=?')
+      .run('{"tampered":true}', driftSha);
+    assert.throws(() => champ.recordValidationRun(validInput({ dataset_snapshot_id: driftSha }), validator),
+      codeIs('DATASET_SNAPSHOT_HASH_DRIFT'), 'O3: in-place edited snapshot must be blocked by recomputation');
+    ok('TC63-S5-003b O-3 dataset binding is real: unregistered / cross-process / drifted snapshots all rejected');
+
     assert.throws(() => champ.recordValidationRun(validInput({ metrics: {} }), validator), codeIs('VALIDATION_METRICS_INVALID'), 'BATCH_HOLDOUT without mae_by_target must be rejected');
-    assert.throws(() => champ.recordValidationRun(validInput({ validation_type: 'OOD', dataset_snapshot_id: sha('s5-ood-bad'), metrics: { unrelated: 1 } }), validator), codeIs('VALIDATION_METRICS_INVALID'), 'OOD without observed_ood_rate must be rejected');
-    assert.throws(() => champ.recordValidationRun(validInput({ validation_type: 'SHADOW', dataset_snapshot_id: sha('s5-shadow-bad'), metrics: { sample_count: 10 } }), validator), codeIs('VALIDATION_METRICS_INVALID'), 'SHADOW missing required fields must be rejected');
+    assert.throws(() => champ.recordValidationRun(validInput({ validation_type: 'OOD', dataset_snapshot_id: snap('s5-ood-bad'), metrics: { unrelated: 1 } }), validator), codeIs('VALIDATION_METRICS_INVALID'), 'OOD without observed_ood_rate must be rejected');
+    assert.throws(() => champ.recordValidationRun(validInput({ validation_type: 'SHADOW', dataset_snapshot_id: snap('s5-shadow-bad'), metrics: { sample_count: 10 } }), validator), codeIs('VALIDATION_METRICS_INVALID'), 'SHADOW missing required fields must be rejected');
     ok('TC63-S5-004 structurally invalid metrics rejected per validation_type');
 
     assert.throws(() => champ.recordValidationRun(validInput({ process_code: OTHER_PROCESS }), validator), codeIs('CROSS_PROCESS_REFERENCE'), 'declared process_code must match the model registry process_code');
@@ -151,7 +186,7 @@ app.whenReady().then(() => {
     const before = db.prepare('SELECT COUNT(*) AS n FROM model_validation_runs').get().n;
     const originalWriteAuditLog = audit.writeAuditLog;
     audit.writeAuditLog = () => { throw new Error('TC63-S5 injected audit failure'); };
-    assert.throws(() => champ.recordValidationRun(validInput({ dataset_snapshot_id: sha('s5-audit-fail') }), validator), /injected audit failure/, 'audit failure must propagate, not be swallowed');
+    assert.throws(() => champ.recordValidationRun(validInput({ dataset_snapshot_id: snap('s5-audit-fail') }), validator), /injected audit failure/, 'audit failure must propagate, not be swallowed');
     audit.writeAuditLog = originalWriteAuditLog;
     const after = db.prepare('SELECT COUNT(*) AS n FROM model_validation_runs').get().n;
     assert.strictEqual(after, before, 'audit failure must roll back the validation-run insert atomically (fail-closed, no half-write)');
@@ -161,7 +196,7 @@ app.whenReady().then(() => {
     console.log('\n── TC63-S5 green: compliant writes unlock the gate ──');
     const record = (candidateId, type, seed, metrics) => champ.recordValidationRun({
       model_registry_id: candidateId, process_code: PROCESS, validation_type: type,
-      dataset_snapshot_id: sha(seed), metrics, pass: true,
+      dataset_snapshot_id: snap(seed), metrics, pass: true,
     }, validator);
 
     record(secondCandidate.id, 'BATCH_HOLDOUT', 's5-batch-1', { mae_by_target: { quality: 0.9 }, rmse_by_target: { quality: 1.1 } });

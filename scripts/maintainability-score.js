@@ -211,10 +211,25 @@ function scanRepositories(files) {
   }).sort((a, b) => (b.prepares + b.maxSqlLines) - (a.prepares + a.maxSqlLines));
 }
 
+/**
+ * 剥注释（与 scripts/inline-handler-census.js 同一处理）：块注释、整行行注释、
+ * HTML 注释。评分器此前直接在原文上匹配，把文档/注释里的 `onclick="fn()"` 示例
+ * 也计入内联事件残量，报告维度会因为改注释措辞而变化——即 V6.3 登记的 O-5 误报。
+ */
+function stripCommentsForInlineScan(src) {
+  return src
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+}
+
 function scanRendererPages(files) {
-  const RE_INLINE_EV = /\bon(?:click|change|input|blur|focus|keydown|keyup|keypress|submit|dblclick|mousedown|mouseup|mouseover|mouseout|mousemove|contextmenu|wheel|drop|dragover|dragstart)\s*=\s*["']/g;
+  // 与 census 同一语义：`(?<![.\w$])` 排除 `el.onchange = fn` 这类 JS 属性赋值
+  // （函数对象，不受 CSP script-src 'unsafe-inline' 约束），只统计标签属性位置的内联事件。
+  const RE_INLINE_EV = /(?<![.\w$])\bon(?:click|change|input|blur|focus|keydown|keyup|keypress|submit|dblclick|mousedown|mouseup|mouseover|mouseout|mousemove|contextmenu|wheel|drop|dragover|dragstart)\s*=\s*["']/g;
   return files.map(file => {
     const src = read(file);
+    const inlineScanSrc = stripCommentsForInlineScan(src);
     const tagLiterals = (src.match(/<\/?[a-zA-Z][\w-]*(?:\s|>|\/)/g) || []).length;
     const createElement = (src.match(/\.createElement\s*\(/g) || []).length;
     const htmlWrites = (src.match(/\.innerHTML\s*[+]?=|insertAdjacentHTML\s*\(/g) || []).length;
@@ -223,7 +238,7 @@ function scanRendererPages(files) {
       file: rel(file),
       lines: linesOf(src).length,
       domSignals: tagLiterals + createElement * 3 + htmlWrites * 5 + templateJoins * 5,
-      inlineEvents: (src.match(RE_INLINE_EV) || []).length,
+      inlineEvents: (inlineScanSrc.match(RE_INLINE_EV) || []).length,
       innerHTMLWrites: htmlWrites,
       tagLiterals,
     };

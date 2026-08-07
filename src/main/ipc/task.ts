@@ -16,6 +16,7 @@ import { ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
 import crypto from 'crypto';
+import { semanticHashRef } from '../../shared/contracts/canonical-hash';
 import { ruleEngineService } from '../../services/rule-engine-service';
 import { recommendationVerifier } from '../../services/recommendation-verifier';
 import { taskContextBuilder } from '../../services/task-context-builder';
@@ -470,7 +471,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
             files: sourceFiles,
             recommendation_count: allRecs.length,
             recommendation_fields: [...new Set(allRecs.map(rec => rec.action_target_code))].sort(),
-            recommendations_sha256: crypto.createHash('sha256').update(JSON.stringify(allRecs)).digest('hex'),
+            recommendations_sha256: semanticHashRef('task.offline-import-recommendations', allRecs),
           },
           modelVersion: sourceFiles.map(file => String(file.model_version)).join(','),
           modelPool: sourceFiles.map(file => ({ name: file.model_name, version: file.model_version })),

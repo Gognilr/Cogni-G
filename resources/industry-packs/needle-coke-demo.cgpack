@@ -6,7 +6,7 @@
     "version": "1.0.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
-    "created_at": "2026-07-04T04:07:08.129Z",
+    "created_at": "2026-08-06T14:08:36.011Z",
     "process_code": "needle_coke"
   },
   "payload": {
@@ -2593,15 +2593,15 @@
       "levels": [
         {
           "level": "lab",
-          "scale_basis_json": "{\"reactor_volume_l\":5,\"batch_kg\":2,\"heat_flux_kw_m2\":18,\"residence_h\":4}"
+          "scale_basis_json": "{\"volume_m3\":0.005,\"batch_size_kg\":2}"
         },
         {
           "level": "pilot",
-          "scale_basis_json": "{\"reactor_volume_l\":500,\"batch_kg\":180,\"heat_flux_kw_m2\":16,\"residence_h\":5}"
+          "scale_basis_json": "{\"volume_m3\":0.5,\"batch_size_kg\":180}"
         },
         {
           "level": "prod",
-          "scale_basis_json": "{\"reactor_volume_l\":50000,\"batch_kg\":18000,\"heat_flux_kw_m2\":14,\"residence_h\":6}"
+          "scale_basis_json": "{\"volume_m3\":50,\"batch_size_kg\":18000}"
         }
       ],
       "suggested_fields": [
@@ -3574,5 +3574,5 @@
     "lag_defaults": [],
     "prompt_domain_block": "【行业领域背景】本装置为针状焦延迟焦化生产线（FCC油浆 → 沉降调合 → 加热焦化 → 分馏稳定 → 煅烧成型）。核心质量目标是成品针状焦的真密度、晶粒尺寸(Lc)与热膨胀系数(CTE)。关键操作参数包括加热炉出口温度、焦炭塔塔顶压力、回转窑煅烧温度、循环比等。请结合延迟焦化与煅烧工艺机理给出分析与建议。"
   },
-  "sha256": "94bf866ce4b60b344bcfc856b838ebf49713459fa3f5f9254191472ced6e6f8a"
+  "sha256": "semantic-sha256:v1:pack.content:b23d7908b9dabbc1d95945dd9caa4146a1b0b3180baebff1f095817c7f8d24b2"
 }

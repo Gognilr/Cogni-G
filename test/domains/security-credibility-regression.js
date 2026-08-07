@@ -93,7 +93,11 @@ async function runSecurityCredibilityRegression({
       }
     });
     await t('S58-13 偏置校正批量取每任务最新预测且 v41 补偿审计索引', () => {
-      assert(src('src/services/bias-correction-service.ts').includes('ROW_NUMBER() OVER') && src('src/main/db-migrations.ts').includes('version: 41'), '偏置批量查询或审计索引补偿迁移缺失');
+      // 迁移已按版本拆到 src/main/migrations/vNNN.ts：这里既查 v41 模块自己声明了 version: 41，
+      // 也查 registry 真的把它装进了登记表——只查前者会漏掉"文件建了但没人跑"。
+      assert(src('src/services/bias-correction-service.ts').includes('ROW_NUMBER() OVER'), '偏置批量查询缺失');
+      assert(src('src/main/migrations/v041.ts').includes('version: 41'), 'v41 补偿审计索引迁移模块缺失');
+      assert(/^\s*v041,$/m.test(src('src/main/migrations/registry.ts')), 'v41 未装进迁移登记表');
       assertNotNull(db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_audit_logs_target_time'").get(), '审计目标时间索引必须存在');
     });
   }

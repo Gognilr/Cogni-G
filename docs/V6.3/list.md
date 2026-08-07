@@ -386,6 +386,8 @@ S1～S6 可在文件所有权无冲突时并行设计，但共享 `system.ts`、
 
 A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳过 S1～S6 直接做 R1/R2 UI 或新算法。
 
+各任务仓库轴完成后仍然存在的显式开放项，统一登记在下方 [§10 遗留开放项](#10-v63-收口后的遗留开放项)；仓库轴 `✅` 不代表这些项已消失。
+
 ---
 
 ## 9. 实施记录
@@ -602,3 +604,118 @@ A0 取得具名文档门 exit 0 后，按依赖和风险顺序推进；不得跳
 - 开工先建立 `scripts/m1-maintainability-baseline.json` 和 `npm run test:v63-m1-maintainability` 增量门：fileLines、IPC handlers、Repository prepare 禁止新增或恶化 critical；报告型函数/圈复杂度/页面 DOM/最长 SQL 最差值不得上升；真实 `inline-handler-census` 的 handlers/scripts 必须保持 0。
 - 首个具名热点按资源与权限域拆分：新增 `src/main/ipc/graph-catalog.ts`，由三个 registrar 分别承载区域/工段、产品定义/指标、设备类目，继续接收 `graph.edit` 主进程 capability 回调；`src/main/ipc/graph.ts` 的 graph handler 由 **59 降至 44**，15 个既有 channel 名称、参数与鉴权行为保持不变。评分总分仍为 40/E，仅登记存量 debt，不以清零存量冒充完成。
 - 完成门：`npm run test:v63-m1-graph-registrar`、`npm run test:v63-m1-maintainability`、`npm run build`、`npm run ipc:contract`、`node scripts/ipc-new-handler-gate.js`、`npm run test:v63-q1-graph-builder`、`npm run test:v62-i1-overlay`、`npm run test:v62-w5-graph-task`、`npm run test:v57-s2d1-access`、`npm run test:ui`（170.6s，中英文各 14 页，0 失败/0 警告）均取得 exit 0；`git diff --check`、docs truth/link 与设计门随后复核通过。完整 `npm run verify`/`npm run test:quality-gates` 未在本项后机械重跑，遵循项目负责人“不做完一项就跑完整门”的裁定。F1 现场、签名发布和最终 Go-No-Go 仍保持 No-Go/待证；未执行 Git commit/push。
+
+### 2026-08-06 · V6.3 独立复核与收口整改（Claude Opus 5 审核线）
+
+项目负责人要求对 V6.3 全量交付做独立审核。本轮为**只读复核 + 三项定向整改**，不领新任务、不改动任何任务的四轴状态。复核范围为 `bc4d03e..HEAD` 的全部差异，逐项核对源码事实与既有完成记录，而非复述完成记录。
+
+**复核结论：实现是实的，收口不完整。** S1 的公开偏好正向 allowlist、S2 的精确 `(module, name)` 反序列化白名单与全部模型恢复路径改走 `safe_joblib_load`、S6 的开关接线/去除吞异常/发起人不得自批/主进程 actor、S4 的服务端字典强校验与授予回收同事务、S5 的训练者自验阻断与查重、R2 页面全部动态插值经 `escapeHtml` 与真实窗口点击旅程、H1/C1/D1 的门均为实质检查而非橡皮图章、覆盖率门只升不降并新增 marker 定位的必覆盖点——这些均逐行核到源码，不属于假完成。
+
+**阻断级问题（本轮已修）**：`.ci-evidence/*.json` 被提交入库，而 `test:v63-q1-performance-boundary` 等门在每次运行时重写其中的运行期字段。于是完整门每跑一次就改动被跟踪文件，被 `scripts/verify-runner.js` 判为 `VERIFY_SOURCE_POLLUTION` 并以退出码 74 硬失败——链内所有门实际都通过，退出码仍不是 0。这意味着此前登记的“最终 `npm run verify` exit 0”在这些证据文件入库后的 commit 上不可复现。
+
+本轮整改（不扩范围，只修上述三项）：
+
+1. **完整门自污染**：`.ci-evidence/` 移出 git 跟踪并加入 `.gitignore`（与既有 `sbom-out/` 同一处理）。正式证据继续由 CI workflow 以 artifact 上传、由 `scripts/ci-artifact-inventory.js` 逐文件哈希，不依赖仓库内副本。
+2. **M1 门未通电**：`test:v63-m1-graph-registrar` 与 `test:v63-m1-maintainability` 此前不被任何其他 script 引用，既不在 `verify:body`、`test:quality-gates`，也不在 `verify:nightly`、`ci:pr`——增量门存在但永不自动运行，挡不住任何回归。本轮已接入 `test:quality-gates` 尾部，经 `verify:body` 生效。
+3. **O5 影子运行证据未如实标注**：`decision-pipeline-orchestrator.ts` 向 `safetyShieldService.runShadow()` 传入的 `completed=true`、空写通道、零写次数是编排器的结构性静态断言（链路确无 DCS/MES/PLC 写入口），并非任何执行器真实跑完一轮的观测；此前无任何标注，C6 收据据此签封了一次从未发生的 COMPLETED 影子运行。本轮按 O4 既有纪律处理：结论照常给出，来源如实标注为 `shadow_evidence_mode=ORCHESTRATOR_STATIC_ASSERTION`、`independent_shadow_execution=false`、`shadow_evidence_warnings=[INDEPENDENT_SHADOW_EXECUTOR_UNAVAILABLE]`，并纳入 O5 最终内容哈希；`test/v63-r1-pipeline.js` 同步新增四条断言防回归，不让该标注再次成为无门保护的口头承诺。
+
+未纳入本轮范围、改为显式登记的项见 [§10 遗留开放项](#10-v63-收口后的遗留开放项)。本轮不改变 R1～M1 任何任务的仓库轴结论，也不改变运行时可达、现场验收与发布批准三轴；现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go，`F1` 继续 `⏸`。未执行 Git commit/push。
+
+---
+
+### 2026-08-06 · O 系列遗留开放项收口（Claude Opus 5 审核线，第二轮）
+
+项目负责人要求把 §10 登记的 O-1～O-6 全部解决。六项均已落地，每项都带反例门，不接受"改了但没门保护"的收口方式。
+
+**O-1 · H6/K2 四轴标注**（文档）
+- `docs/V6.2/list.md` 的 H6 与 `docs/V6.0/list.md` 的 K2 已就地补注：两处历史 `✅` 只覆盖仓库实现/测试轴，运行时可达轴未闭合，现场验收与发布批准轴不联动。这正是本清单 §7 列为禁止假完成的那一条，此前一直未落地。
+
+**O-2 · `assertEntityAccess` 通用 admin 直通记账**（`src/main/entity-access-guard.ts`）
+- 行为不变：admin 仍然全域直通（收紧它是系统级授权架构变更，不在本项范围）。补的是"直通不留痕"：新增 `nonAdminGrantReason()` 复算"同一 actor 若不是 admin 本次是否仍会放行"，仅在**本来不会放行**时写 `entity_access_admin_bypass`。判据与 S4 的 `assertProductionBatchScopeAccess` 完全一致。
+- `assertEntityAccess` 挂在大量只读 IPC 上，逐次写审计会把哈希链审计表变成读放大来源，故同一 `(actor, kind, id, action)` 设 60s 抑制窗口。这是**有损**记账：一条记录代表"该窗口内至少一次"，窗口值写进 `detail_json` 的 `suppressed_repeat_window_ms`，读账人从记录本身即可看出，不靠事后猜。
+- 反例进 `test/v63-s4-scope-grant.js`：他人任务上的直通必须留痕并披露窗口、窗口内去重、同实体不同动作各记一笔、`global_authenticated` 与 admin 自有任务不记（不制造噪声）、注入记账失败时直通不得被削弱。
+
+**O-3 · `dataset_snapshot_id` 做实绑定**（`src/services/champion-challenger-service.ts`）
+- 新增 `assertDatasetSnapshotBound()`：该哈希必须是**同工艺下已冻结的**数据集快照，即 `model_training_candidates.dataset_sha256`——由 `freezeTrainingCandidate()` 从真实数据集内容算出，调用方无法自选；再按 `startFormalTrainingRun()` 同一纪律重算一次，正文被原地改过即判 `DATASET_SNAPSHOT_HASH_DRIFT` 阻断。
+- **对 O-3 登记时判断的更正**：登记时写的"需新增快照登记表与对应迁移"不成立。`model_training_candidates` 本就是全仓数据集冻结的权威入口（`UNIQUE(process_code, dataset_sha256)`、正文不可原地改），另起一张表只会制造第二个事实源。本项因此**未新增迁移**。
+- 反例进 `test/v63-s5-validation-run.js`：格式合法但从未冻结的哈希（即 S5 当轮的原漏洞）、冻结在别的工艺下的快照、正文被改过的快照，三者全部被拒；全部绿路径改为经真实 `freezeTrainingCandidate()` 取得快照，不再手造 `sha(seed)`。
+
+**O-4 · 流水线状态迁出可归档审计表**（迁移 `v83` + `src/services/decision-pipeline-orchestrator.ts`）
+- 新增 `decision_pipeline_run_events` 追加式台账（不可改、不可删触发器 + 双索引），**不参与归档**；编排器的 `rows()` 改为只读本表，`write()` 把审计行与台账行放进**同一事务**——只写台账会让审计链缺一环，只写审计会让状态在归档后消失，任一半写都是把缺陷换个形式留下。
+- 存量库回填：把 `audit_logs` 中既有的流水线事件按序搬入台账，否则本迁移等于一次性作废历史 run。`action_target_uuid` 是后期 ALTER 追加的可选列，按仓库纪律先 `PRAGMA table_info` 探列，缺列则跳过回填，不让迁移在老库上整包回滚。
+- `audit_logs` 那一份保持不变，审计链完整性与 90 天冷热分离都不受影响。`archive-maintenance-service.ts` 顶部补了警示：新增功能若要把状态写进 `audit_logs`，必须同时在别处保存一份不参与归档的权威状态——不给归档开豁免口子，一开豁免哈希链的连续前缀语义就没了。
+- 反例进 `test/v63-r1-pipeline.js`：跑**真实**的 `archiveOldAuditLogs()`（只在夹具里模拟"过了 200 天"，被测行为没有替身），先断言流水线审计行确已被移出主库（缺陷触发条件成立），再断言状态/收据引用/step receipt 原样可读、幂等键仍命中原 run、`SUPERSEDE_REQUIRED` 保护仍成立、台账本身不可改不可删。
+
+**O-5 · 可维护性评分器内联事件误报**（`scripts/maintainability-score.js`）
+- 评分器此前直接在原文匹配 `onclick="`，把注释与文档示例一并计入，报告维度会因为改注释措辞而变化。现改为与权威 `inline-handler-census.js` 同一语义：先剥注释，再用 `(?<![.\w$])` 排除 `el.onchange = fn` 这类 JS 属性赋值。
+- 实测：旧写法在 7 个渲染层文件上误报 16 处，修正后为 0，与 census 的权威计数一致。
+
+**O-6 · 语义哈希门可绕过写法**（`scripts/semantic-hash-gate.js`）
+- 补一条轻量数据流检测：收集同文件内由 `JSON.stringify` 直接赋值的绑定名，再看 sha256 摘要是否 `update()` 了它们——即 `const body = JSON.stringify(v); createHash('sha256').update(body)` 这一与内联写法语义相同、却不被相邻正则命中的绕过路径。
+- **覆盖边界如实声明**（门内注释与运行输出都会打印）：只跟踪**同文件内的直接赋值**，不做跨函数、跨模块、经参数或经成员的传播分析。正确表述是"相邻写法与同文件一次赋值间接写法已被拦截"，不得说成"任意间接写法都已被阻止"。
+- 检测扩展后**新暴露 6 处存量站点**，此前不被本门看见。反例已实测：在门外目录构造一处新的间接写法，门 exit 1。
+- **首次处置被负责人否决并已重做**：我最初把这 6 处按存量冻结进基线、不改算法，理由是"摘要已写入 `decision_snapshots.raw_input_hash`、外发请求哈希、公式 `ast_sha256` 等已落库/已外发的数据，换算法会让历史行整体失配，必须走显式双验证迁移计划"。项目负责人当场指出该理由不成立——**系统尚未进入生产环境，库里全是种子数据，没有需要保护的历史行**。"必须走双验证迁移计划"在当前阶段是自造门槛。
+- 重做结果：7 处摘要全部迁到 `semanticHashRef(domain, value)`，冻结条目随之从基线移除，间接站点计数由 6 归 **0**，总存量由 23 降到 **15**。域与载荷选择如下——载荷是"落库/外发的那串字节"时以该字符串为语义载荷（摘要要对准实际发生的事），无序列化形态时直接交对象走 `canonicalJson`：
+  - `outbound.approval-system-sign`（对象）、`econ.calc-snapshot`（`breakdown_json` 字节）、`econ.conversion-formula-ast`（`expression` 字节）、`econ.conversion-formula-input`（有序 `[code,value]` 对）、`outbound.request-payload`（实际发出的字节）、`outbound.decision-raw-input`（实际外发的 `contextJson`）、`outbound.context-envelope-payload`（实际外发的 `json`）、`outbound.c5-derived-context`（裁剪后的包对象）。
+  - 顺带修正两处实现缺陷：`requestPayloadHash` 原先截断到 16 位十六进制，截断只为日志好看却让摘要既无法比对也谈不上防篡改，已改为完整引用；`c5PayloadHash` 送进 C5 证据引用契约时必须是裸 64 位十六进制（`isSha256` 不匹配就**静默丢弃**这条派生上下文证据），故取语义引用中的摘要部分喂给它，域分隔仍保留在预映射里。
+- 测试同步改为**用同一入口独立复算**而不是照抄实现表达式（照抄只能证明代码等于自己）：`v61-m8-outbound-envelope`（006/012）、`v60-j5-economic-golden`、`v60-j3-economic-traceability` 三处断言更新，均取得 exit 0。
+- **剩余 15 处存量已于同日第三轮一并清完**（负责人指示"一块清理掉"）。14 个文件 15 处全部迁移，`LEGACY_DIRECT_BASELINE` **清空为 `{}`**，生产 `createHash` 调用总数由 74 降至 **59**；门 exit 0 且直哈希站点计数为 0。基线为空的含义写入门头注释：不是"全仓不可能再出现直哈希"，而是**没有既存条目可供新写法搭便车**，要新增只能显式加回并写明理由。
+  - 承载位置自由 → 存**完整语义引用串**：`task.offline-import-recommendations`、`causal.benefit-evidence`、`reconciliation.evidence-ledger`、`econ.batch-source-evidence`、`econ.batch-price-snapshot`、`handover.template-header-signature`、`historian.mapping-header-signature`、`pack.scaleup-template`、`pack.content`。
+  - 承载位置**硬校验裸 64 位十六进制**，或摘要要拼进固定形状的标识 → 新增 `semanticSha256Hex(domain, value)`，取同一预映射的裸摘要：`mapping.header-fingerprint`（列 CHECK `length=64` + 非十六进制字符禁入）、`dxf.commit-payload`（`normalizeSha256()` 抛 `DXF_HANDLE_MISMATCH`）、`handover.ingestion-plan` / `handover.ingestion-commitment`（`SHA256.test()` 判 `FACT_PLAN_HASH_INVALID`）、`econ.result-run-id`（主键形状 `i7-<32hex>`）、`ml.readiness-evidence-snapshot`（ID 形状 `m3:<hex>`）、`cdp.verify-display-fingerprint`（界面短指纹）。该函数的注释明确它**不是绕过语义引用的口子**，只列这三类承载约束。
+  - `semanticHashRef` 与 `semanticSha256Hex` 现共用唯一的 `semanticPreimage()`，两者不可能算出不同摘要；O-6 第二轮在 `external-model-call-service` 里那个 `parseSemanticHashRef(semanticHashRef(...))` 的局部绕行也一并收敛到该入口。
+  - **两个共用助手按语义拆域**：`batch-economic-accounting` 的 `sha()` 同时算"证据谱系"与"价格快照选型"，`handover-batch-ingestion` 的 `sha256()` 同时算"计划哈希"与"承诺哈希"。无域共用时两者只要载荷字节偶然相同就会撞出同一摘要，现改为域由调用方显式给出。
+  - **`recommendation-effectiveness` 是唯一不该用语义引用的一处**：`model_training_candidates.dataset_sha256` 与 `formal-training-run-service` 共用，对方（含 O-3 的 `assertDatasetSnapshotBound`）按 `datasetSha256(dataset_snapshot_json)` 重算比对。写成带前缀的引用串会让重算恒不相等，**直接把本行判成 `DATASET_SNAPSHOT_HASH_DRIFT`**。已改为走同一套 `canonicalizeDatasetSnapshot` + `datasetSha256`，并把落库的 `dataset_snapshot_json` 同步换成规范化 JSON——顺带修掉旧写法的键序依赖（裸 `JSON.stringify` 的键顺序即对象字面量书写顺序）。
+  - **`pack.content` 是磁盘交换格式，本轮是有意的破坏性变更**：摘要写在 `.cgpack` 文件里、由 `parsePackFile` 做防篡改校验。19 个随包资源已用 `scripts/build-industry-packs.js`（18 个）与 `npx electron scripts/build-needle-coke-demo-pack.js`（针状焦演示包，需 Electron 从库导出）重新生成并逐个复验通过。**用户自己手上导出的旧 `.cgpack` 会在导入时被判"内容散列不匹配"**——这是明确取舍：旧包响亮失败，不会被静默当成有效包收下。
+  - `test/domains/demo-governance-license.js` 的 S113-2 原名为"往返 sha256 校验通过"，实测只断言了摘要形状——**形状对不证明校验有效**。已补真反例：篡改 `payload.graph_nodes` 后 `parsePackFile` 必须抛错，不抛则判失败。
+
+**本轮被动暴露的门设计张力（登记为 O-7，已于同日第四轮根治）**
+- O-4 新增迁移使 `src/main/db-migrations.ts` 从 8508 行增至 8601 行，触发 M1 增量门的 `fileLines` critical 恶化断言。该文件是**追加式迁移登记表**，新迁移只能追加进 `VERSIONED_MIGRATIONS`，行数随每个迁移包结构性增长——把它按普通 critical 文件冻结，等于冻结此后所有迁移。
+- 首轮处理是权宜：加 `appendOnlyRegistryNote` 允许该条目随落地的迁移包同步上调。**它把判断责任交给了人**——门每次仍会红，靠复核者判断"这次上调是不是迁移引起的"，而这正是最容易被走过场的环节。
+- **根治**（O-7 收口）：该文件移出 `critical.fileLines`，改由新的 `appendOnlyRegistries` 段按 **`行数 ÷ 登记项数`** 度量（登记项由 `entryPattern` 从源码实际数出，当前 `8601 行 / 82 项 = 104.9`，基线 `105`）。结构性增长同时抬高分子分母、比值持平；单包臃肿或往文件里塞非迁移内容只抬分子、比值上升即判红。该比值与其余 critical 条目一样**严格只降不升**，不再需要任何人工判断。
+- 同时堵掉新口径自身的两个口子：`entryPattern` 匹配不到任何登记项时**响亮失败**（否则"登记成追加式登记表 + 写错正则"就成了绕过整条 `fileLines` 判定的静默通道）；声明的文件不存在时同样判红。
+- **反例门** `test/v63-m1-maintainability-metric.js`（7/7，已接入 `test:quality-gates`）用合成登记表驱动真实门脚本，证明四件事：结构性增长不红、单包臃肿必红、非迁移内容膨胀必红、正则写错必红。为此给门加了 `M1_GATE_BASELINE` / `M1_GATE_REGISTRY_ROOT` 两个仅测试用的覆盖点——没有它们就只能靠临时改真实基线来验证门会不会红，而那正是最容易把门改瘫还没人发现的做法。
+- **残余边界（如实记录，不得表述为"本度量不可能被规避"）**：追加一个极小的迁移包会小幅拉低比值，等于预存额度。这需要一个带测试的真实迁移包，代价高、收益约一个平均包的行数，故接受。
+
+**O-7 的另一条路也已走完：`db-migrations.ts` 按版本拆模块**（同日第五轮，负责人指示）
+
+- 收口 O-7 时明确记过"本项只改度量口径，该文件仍是 8601 行单文件，按版本拆模块未做"。现已补做：**8601 行 → 285 行**（运行器），迁移内容拆到 `src/main/migrations/` 下 88 个模块。
+- 结构：`vNNN.ts`（一个版本一个模块，含该版本 DDL、条件逻辑、校验器与反向 SQL，82 个）· `registry.ts`（唯一汇总入口）· `types.ts`（跨版本类型与 `MigrationError`）· `helpers.ts`（被两个及以上版本用到的结构校验助手）· `settings.ts`（v3 与运行器共用的 advisory 标记）· `legacy-baseline.ts`（已冻结的 v0→v1 基线）· `retired-noncore.ts`（v43 退役表工具）。
+- **`registry.ts` 加载时断言版本连续递增**：新建了 `vNNN.ts` 却忘了登记，或版本缺号/重复/乱序，都会在模块加载时当场抛错，而不是等到升级用户库时才暴露。
+- `settings.ts` 是为**打破环**而拆的：v3 迁移写 advisory 标记、运行器的迁移后校验读同一标记，若留在运行器里就形成"运行器 → registry → vNNN → 运行器"的循环依赖，而这个环恰好会让 `LATEST_MIGRATION_VERSION` 在特定加载顺序下变成 `undefined`——属于只在打包态才炸的那类问题。
+- 拆分前后**跨版本依赖只有一处**（v55 复用 v53/v54 的结构校验器），拆开后它从"藏在同文件里的隐式耦合"变成文件头的显式 import。各模块头注已同步改写，不再声称"不得引用其他版本"。
+- **等价性证明不止于"测试都过了"**：拆分前后分别从空库跑到 head，`sqlite_master` 全量 DDL 规范化后取哈希，两次完全相同（`ec4e267d…9516e9`，598 个对象，`user_version=83`）。这证明的是**结果结构逐字节一致**，而不只是"没触发已有断言"。另 `test:v62-v1-db` 7/7（含 v82/v83 正反迁移）。
+- **三处门禁脚本按单文件名读迁移源，必须同步改为目录感知**，否则拆分会静默削弱它们：`docs-truth-check.js` 的 DDL 事实源（漏掉即表/列大幅缩水，报错方向指反；改后仍为 **197 表 / 2202 列**，与拆分前一字不差）与 `migrationVersions()`（漏掉即所有 `docs-truth:migration=N` 断言恒失败）、退役表 `graph_snapshots` 的迁移豁免；`user-facing-task-code-check.js` 扫描的迁移抛错文案。
+- M1 基线的追加式登记表口径随之改指 `registry.ts`（`189 行 / 82 项 = 2.3`，基线 `3`）——正好守住"registry 只做汇总"这条边界：追加迁移比值持平，任何人把迁移体写回 registry 都会让比值立刻飙升。`db-migrations.ts` 就此**完全退出 critical 文件清单**，critical 文件由 4 个降到 3 个。反例门相应加固为 8/8（新增：真实基线里追加式登记表不得同时出现在 `critical.fileLines`；声明的 `entryPattern` 必须能在真实源码上数出与基线相当的登记项，正则与实现不得脱节）。
+- **残余**：`migrations/` 目录合计 9352 行，比原先的 8600 行多约 750 行，全部是 88 个文件各自的模块头注与 import。这是拆分的固有成本，不是新增逻辑。
+
+本轮迁移 head 由 `v82` 升至 `v83`。同样不改变任何任务的运行时可达、现场验收与发布批准轴：现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go，`F1` 继续 `⏸`。未执行 Git commit/push。
+
+---
+
+## 10. V6.3 收口后的遗留开放项
+
+由独立复核登记（2026-08-06，Claude Opus 5），O-1～O-6 已于同日第二轮全部收口，O-6 的存量清零于第三轮完成；O-7 为收口过程中新暴露，已于第四轮根治（记录见 §9「O 系列遗留开放项收口」）。**本节现已无开放项**——但见表下「收口后仍然成立的边界」，那些是必须继续如实表述的事实，不是已解决的问题。本节保留原始事实与处置，供后续复核对照——**不删除历史条目**，只标注处置结果。
+
+| 编号 | 来源 | 事实 | 处置 | 状态 |
+|---|---|---|---|---|
+| O-1 | §4 S5、§7 | H6、K2 的历史 `✅` 四轴标注始终未修正，`docs/V6.2/list.md` 在 V6.3 全程未被修改。§7 已把“只补 `model_validation_runs` 写入口却不同步修正 H6/K2 历史 `✅` 与四轴状态”列为禁止的假完成，当时正处于该状态 | 在 V6.2/V6.0 归档清单中为 H6、K2 补“运行时可达轴未闭合”标注 | ✅ 已修（2026-08-06，两处就地补注） |
+| O-2 | §9 S4 完成记录 | `src/main/entity-access-guard.ts` 的 `assertEntityAccess` 通用 admin 早退分支无记账；S4 只覆盖了 `assertProductionBatchScopeAccess` 一处，其余实体种类的 admin 直通不留痕 | 按 S4 同一模式补记账，或显式裁定不记并写明理由 | ✅ 已修（`entity_access_admin_bypass`，判据与 S4 一致，60s 抑制窗口在记录中显式披露；反例在 `test/v63-s4-scope-grant.js`） |
+| O-3 | §9 S5 完成记录 | `dataset_snapshot_id` 是名义绑定：只校验 64 位十六进制格式，未与真实数据集字节二次核验，手打即可通过 | 原判“需新增快照登记表与对应迁移”**已更正**：`model_training_candidates` 即既有权威登记表，不新建第二事实源 | ✅ 已修（绑定到已冻结候选 + 重算哈希漂移阻断；反例在 `test/v63-s5-validation-run.js`，本项未新增迁移） |
+| O-4 | 独立复核新发现 | `DecisionPipelineOrchestrator` 的运行状态、幂等台账与 step receipt 唯一存放在主库 `audit_logs`，且编排器只读主库；`archive-maintenance-service.archiveOldAuditLogs()` 会把 90 天前的审计行搬入 `archive.db` 并从主库删除。归档后同一 manifest 与幂等键会被判为全新请求，`SUPERSEDE_REQUIRED` 保护与历史 run 读取一并失效。C6 收据存放于 `decision_proof_receipts` 真表，不受影响 | 把流水线状态迁出可归档的审计表（不给归档开豁免口子） | ✅ 已修（迁移 `v83` 新增追加式 `decision_pipeline_run_events`，审计与台账同事务写入、含存量回填；反例跑真实归档服务，在 `test/v63-r1-pipeline.js`） |
+| O-5 | §8 补充裁定 | 可维护性评分器把注释计入 inline event 的误报未修正。`npm run test:v63-m1-maintainability` 以真实 `inline-handler-census` 计数规避了该误报，故门可信，但评分器报告本身会误报 | 按原定 P2 修正评分器，或在报告中标注该维度不可作为事实 | ✅ 已修（复用 census 的剥注释 + 属性赋值排除语义；实测误报 16→0，与 census 一致） |
+| O-6 | 独立复核新发现 | `scripts/semantic-hash-gate.js` 的直哈希检测要求 `createHash('sha256')` 与 `.update(JSON.stringify(` 在有限字符距离内相邻；先把 `JSON.stringify` 结果存入变量再哈希即可绕过 | 扩展检测；扩展前不得把它表述为“新增结构化直哈希已被完全阻止” | ✅ 已修（补同文件一次赋值间接写法；**存量直哈希已全部清零**：第二轮迁 7 处使间接站点 6→0、总量 23→15，第三轮按负责人指示"一块清理掉"迁完剩余 15 处，基线清空为 `{}`，生产 `createHash` 74→59。**覆盖边界仍有限**：跨函数/跨模块传播未分析，门内注释与输出如实打印） |
+| O-7 | 本轮 O-4 落地时暴露 | M1 增量门把 `src/main/db-migrations.ts` 当作普通 critical 文件冻结行数，而它是追加式迁移登记表，每个迁移包都会使其结构性增长；门因此会在**每次新增迁移时**报 critical 恶化 | 需要区分「追加式登记表的结构性增长」与「真实可维护性恶化」，例如按登记表条目数而非文件行数度量，或把迁移包拆成按版本的独立模块 | ✅ 已修（改按**行数 ÷ 登记项数**摊薄度量，比值与其余 critical 条目同样只降不升，取消人工判断环节；反例门 `test:v63-m1-maintainability-metric` 7/7 已接入 `test:quality-gates`） |
+
+**收口后仍然成立的边界**（不是开放项，是必须继续如实表述的事实）：
+
+- O-6 的门只覆盖相邻写法与同文件一次赋值间接写法。要做实任意间接写法需 AST + 作用域分析，属独立任务；在此之前不得表述为“任意绕过已被阻止”。
+- 存量直哈希已清零（`LEGACY_DIRECT_BASELINE = {}`），但这**只等于"没有既存条目可搭便车"**，不等于全仓不可能再出现直哈希——本门的检测覆盖边界（上一条）没有因此扩大。
+- `semanticSha256Hex` 取裸摘要的 9 处，其域分隔只存在于哈希预映射里、**不出现在取值形态上**。这些字段单看是一串普通十六进制，读值的人无法自证它算的是什么；能自证的只有存完整引用串的那 9 处。
+- `.cgpack` 是磁盘交换格式，`pack.content` 换算法即**破坏格式兼容**。随包 19 个资源已重新生成，但用户此前自行导出的旧包会在导入时失败。这是有意取舍，不是遗漏。
+- O-2 的记账带 60s 抑制窗口，是有损记账；一条记录代表“该窗口内至少一次”，不代表精确次数。
+- O-1 补注的是四轴标注，H6/K2 的运行时可达轴本身**仍未闭合**——标注属实不等于问题已解决。
+- O-7 的摊薄度量可被"追加一个极小迁移包"小幅预存额度，只是代价高于收益，不是不可能。
+- ~~O-7 只解决了度量口径，按版本拆模块没走~~ → 已于同日第五轮补做（见 §9）。现存事实：`db-migrations.ts` 285 行，迁移在 `src/main/migrations/` 88 个模块中，`migrations/` 合计 9352 行，比拆分前多约 750 行的模块头注与 import。
+- 拆分只改变了**代码组织**，没有改变任何一条 SQL 或迁移逻辑——DDL 结果指纹逐字节相同。"文件好读了"不等于"迁移更正确了"。
+
+登记纪律：本节各项只能由实际修复或项目负责人的显式裁定移除，不得因某一任务标记 `✅` 而自动清除。

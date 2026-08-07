@@ -16,7 +16,16 @@ const SERVICE_ROOTS = [
   path.join(ROOT, 'src', 'services'),
   path.join(ROOT, 'src', 'main', 'ipc')
 ];
-const MIGRATIONS_PATH = path.join(ROOT, 'src', 'main', 'db-migrations.ts');
+// 迁移已按版本拆到 src/main/migrations/vNNN.ts：抛错文案随之分散，只扫 db-migrations.ts
+// 会让这道门形同虚设（它扫的是"会直接展示给用户的迁移异常"，而异常正在那些模块里）。
+const MIGRATION_PATHS = [
+  path.join(ROOT, 'src', 'main', 'db-migrations.ts'),
+  ...(fs.existsSync(path.join(ROOT, 'src', 'main', 'migrations'))
+    ? fs.readdirSync(path.join(ROOT, 'src', 'main', 'migrations'))
+      .filter(name => name.endsWith('.ts'))
+      .map(name => path.join(ROOT, 'src', 'main', 'migrations', name))
+    : []),
+];
 
 const FORBIDDEN_CODE_RE = /(^|[^A-Za-z0-9_])(?:H1|H4|G2|G4|G6|G7|F2|K2|K4|M2|M3|Q2|L3|P0-D3|P0-D4|P6-2|P6-6|P6-8)(?=$|[^A-Za-z0-9_])/;
 const UI_ALLOWLIST = new Set([
@@ -77,15 +86,16 @@ function main() {
   serviceFiles.forEach(file => scanServiceFile(file, hits));
 
   // 迁移标签需要保留版本溯源，只检查会直接展示的迁移异常。
-  const migrationLines = fs.readFileSync(MIGRATIONS_PATH, 'utf8').split(/\r?\n/);
-  migrationLines.forEach((line, index) => {
-    if (!/throw new (?:MigrationError|Error)\b/.test(line)) return;
-    for (const value of stringLiterals(line)) {
-      if (/[一-龥]/.test(value) && FORBIDDEN_CODE_RE.test(value)) {
-        hits.push(`${path.relative(ROOT, MIGRATIONS_PATH)}:${index + 1} "${value.slice(0, 100)}"`);
+  for (const migrationPath of MIGRATION_PATHS) {
+    fs.readFileSync(migrationPath, 'utf8').split(/\r?\n/).forEach((line, index) => {
+      if (!/throw new (?:MigrationError|Error)\b/.test(line)) return;
+      for (const value of stringLiterals(line)) {
+        if (/[一-龥]/.test(value) && FORBIDDEN_CODE_RE.test(value)) {
+          hits.push(`${path.relative(ROOT, migrationPath)}:${index + 1} "${value.slice(0, 100)}"`);
+        }
       }
-    }
-  });
+    });
+  }
 
   console.log('===== 用户文案阶段任务代号门禁 =====');
   if (hits.length) {

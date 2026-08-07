@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
+import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import { getDatabase } from '../main/database';
 import { mlBridgeService, type ReconciliationEngineResult } from './ml-bridge-service';
 import { industrialQuantityService } from './industrial-quantity-service';
@@ -622,7 +623,7 @@ export class ReconciliationService {
           adjustments: result.adjustments ?? null,
           model_version: model.version,
           evidence: evidenceLedger,
-          evidence_hash: crypto.createHash('sha256').update(JSON.stringify(evidenceLedger)).digest('hex'),
+          evidence_hash: semanticHashRef('reconciliation.evidence-ledger', evidenceLedger),
         }), now(), classification, JSON.stringify([]), JSON.stringify(evidenceLedger), Number(model.version), null);
       auditRepository.writeAuditLog({
         action_code: 'RECONCILIATION_EXECUTED', action_target_type: 'reconciliation_run', action_target_uuid: runId,
