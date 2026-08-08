@@ -55,6 +55,11 @@ export function seedNeedleCokeEconomicDemo(database: Database.Database): void {
  * 350 任务与 ML/经验全链路仍留给 G6 产品化载入。
  */
 export function seedNeedleCokeOperationalDemo(database: Database.Database): void {
+  // G1：孤儿工艺数据一致性修复——与本函数其余内容无直接关联，但 database.ts 已把
+  // 本函数接进每次启动的种子链路，故复用此入口即可让清理在每次启动时幂等重跑，
+  // 不需要再新增一个独立的调用点（该做法不新增 src/main/database.ts 的改动面）。
+  cleanupOrphanProcessGraphData(database);
+
   try {
     const processExists = database.prepare("SELECT 1 FROM process_defs WHERE process_code=? LIMIT 1").get(DEMO_PROCESS_CODE);
     if (!processExists) return;
@@ -68,6 +73,192 @@ export function seedNeedleCokeOperationalDemo(database: Database.Database): void
       seedDemoScaleup(database);
       // Q3（V6.0 退役）：DOE/HAZOP/MOC 演示种子已随四中心退役移除。
       seedDemoKnowledgeAndCorpus(database);
+      // D2：表达式约束示例种子（跨字段比较 / 算术偏置 / 多条件 AND-OR）。
+      seedExpressionRuleDemos(database);
+    });
+    tx();
+  } catch {
+    /* 演示种子失败不阻断启动 */
+  }
+}
+
+/**
+ * G1：孤儿工艺数据清理 + 一致性修复入口。
+ *
+ * 根因（docs/V6.4/解决方案.md §4②三/四）：实机存在 7 个 `process_code='alkylation'`
+ * 的活跃图谱节点（node_id 前缀 `alk-*`），但 `process_defs` 里从未有 `alkylation` 这
+ * 一行、`cp_graph_area_defs` 也没有它引用的 `ALK-RXN`/`ALK-FRAC`/`ALK-SEP` 三个区域。
+ * 节点创建于 2026-06-17，早于库里任何一次 `INDUSTRY_PACK_IMPORTED` 审计（最早
+ * 2026-06-29）——是某次早期导入/试验遗留的残留，不是本产品预期的正式工艺。
+ *
+ * 处置口径：由于孤儿数据没有对应的区域/工段/字段字典等配套定义，"补建 process_defs
+ * 认领为正式工艺"这条路没有可信输入（认领等于伪造一套配置去凑数）；因此本函数统一走
+ * "软删除"分支——只把无对应 `process_defs` 的活跃节点及其边置为 `is_active=0`，不删行
+ * （保留可审计痕迹，且与 `graph-repository.softDeleteNode` 的既有软删语义一致）。
+ * 开发阶段无生产数据，直接清理，不做存量兼容分支。
+ *
+ * 幂等：每次启动都重新查一遍活跃孤儿节点，已清理过的库本查询返回空集，函数是空操作。
+ *
+ * 与「新增门」的关系：本函数是"检查 + 修复"半边；另半边——阻止孤儿数据再次产生的
+ * 一致性门——落在 scripts/process-data-consistency-gate.js（独立于应用启动路径的
+ * 只读检查脚本，供 CI/发布前跑），选择的是 list.md 里"外键或启动期自检，二选一"
+ * 中的**启动期自检**分支：本函数即自检+修复的实现体，FK 路线需要新迁移，未采用。
+ */
+export interface OrphanProcessGraphNode {
+  node_id: string;
+  process_code: string;
+  node_code: string | null;
+  display_name: string;
+}
+
+/**
+ * G1：只读一致性检查——列出所有"活跃图谱节点引用了 `process_defs` 里不存在的 `process_code`"
+ * 的行。被 `cleanupOrphanProcessGraphData`（修复半边）与
+ * `scripts/process-data-consistency-gate.js`（CI/发布前只读门）共用同一条查询，
+ * 避免两处各写一份 SQL 后来漂移出不一致的判定口径。
+ */
+export function findOrphanProcessGraphNodes(database: Database.Database): OrphanProcessGraphNode[] {
+  return database.prepare(`
+    SELECT node_id, process_code, node_code, display_name
+    FROM cp_graph_nodes
+    WHERE is_active = 1 AND process_code IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM process_defs p WHERE p.process_code = cp_graph_nodes.process_code)
+    ORDER BY process_code, node_id
+  `).all() as OrphanProcessGraphNode[];
+}
+
+export function cleanupOrphanProcessGraphData(database: Database.Database): {
+  orphanProcessCodes: string[];
+  deactivatedNodeIds: string[];
+  deactivatedEdgeIds: string[];
+} {
+  const result = { orphanProcessCodes: [] as string[], deactivatedNodeIds: [] as string[], deactivatedEdgeIds: [] as string[] };
+  try {
+    const orphanNodes = findOrphanProcessGraphNodes(database);
+    if (!orphanNodes.length) return result;
+
+    result.orphanProcessCodes = [...new Set(orphanNodes.map(r => r.process_code))];
+
+    const tx = database.transaction(() => {
+      for (const processCode of result.orphanProcessCodes) {
+        const nodeIds = (database.prepare(
+          `SELECT node_id FROM cp_graph_nodes WHERE is_active = 1 AND process_code = ?`
+        ).all(processCode) as Array<{ node_id: string }>).map(r => r.node_id);
+        if (!nodeIds.length) continue;
+
+        const placeholders = nodeIds.map(() => '?').join(',');
+        const edgeIds = (database.prepare(
+          `SELECT edge_id FROM cp_graph_edges WHERE is_active = 1 AND (from_node IN (${placeholders}) OR to_node IN (${placeholders}))`
+        ).all(...nodeIds, ...nodeIds) as Array<{ edge_id: string }>).map(r => r.edge_id);
+
+        if (edgeIds.length) {
+          const edgePlaceholders = edgeIds.map(() => '?').join(',');
+          database.prepare(
+            `UPDATE cp_graph_edges SET is_active = 0, updated_at = datetime('now') WHERE edge_id IN (${edgePlaceholders})`
+          ).run(...edgeIds);
+          result.deactivatedEdgeIds.push(...edgeIds);
+        }
+
+        database.prepare(
+          `UPDATE cp_graph_nodes SET is_active = 0, updated_at = datetime('now') WHERE is_active = 1 AND process_code = ?`
+        ).run(processCode);
+        result.deactivatedNodeIds.push(...nodeIds);
+      }
+    });
+    tx();
+    return result;
+  } catch {
+    /* 一致性修复失败不阻断启动——下次启动会重新尝试（幂等查询） */
+    return result;
+  }
+}
+
+/**
+ * D2：表达式约束示例种子（`expression_rules`）。
+ *
+ * 根因：`expression_rules` 表自 v019 建表以来从未有过任何 INSERT 种子（全仓库仅
+ * `expression-rule-service.ts`／`configuration-change-set-service.ts` 两处用户写入路径）；
+ * 19 个随包行业包 payload 里也没有这一段。用户新建首个表达式约束前，弹窗和文档一样
+ * 空，看不出这个功能"长什么样"。
+ *
+ * 覆盖三种形态（要求 3~5 条）：
+ *   ① 跨字段比较：R1/R2（加热炉出口温度 > 分馏塔顶温度，两台炉各一条）；
+ *   ② 带算术偏置：R3（压缩机出口压力 ≥ 一号焦炭塔顶压力 + 常量）；
+ *   ③ 多条件 OR：R4（三台焦炭塔顶压力任一超过 0.9 MPa）。
+ * 字段全部取自实机 `field_dictionary` 已有的真实 `field_code`（见 `database.ts` 的
+ * `BUILTIN_NEEDLE_COKE_NODE_IDS`/`metricSeeds` 一节），不新造字段。
+ *
+ * `enabled=0`：示例仅供用户参考格式，不参与真实拦截，由用户看懂后自行启用。
+ * `source='demo_seed'`：**仅当 `expression_rules.source` 列存在时才写入**——该列目前
+ * 尚未随任何已登记迁移建出（v019 建表 DDL 没有这一列），需要协调者新增一支迁移补列
+ * （见任务报告"需要新增迁移"一节）。列到位前本函数照常插入其余字段，只是暂不打
+ * `source` 标记；列一旦补上，无需再改这段代码，下次启动即自动带上标记。
+ */
+export function seedExpressionRuleDemos(database: Database.Database): void {
+  try {
+    const processExists = database.prepare("SELECT 1 FROM process_defs WHERE process_code=? LIMIT 1").get(DEMO_PROCESS_CODE);
+    if (!processExists) return;
+
+    const hasSourceColumn = hasColumn(database, 'expression_rules', 'source');
+
+    type DemoRule = { name: string; severity: 'hard' | 'soft'; expr: unknown };
+    const rules: DemoRule[] = [
+      {
+        name: '演示·一号加热炉出口温度应高于分馏塔顶温度',
+        severity: 'hard',
+        expr: { t: 'bin', op: '>', l: { t: 'field', code: 'h101_outlet_temp' }, r: { t: 'field', code: 'c101_top_temp' } },
+      },
+      {
+        name: '演示·二号加热炉出口温度应高于分馏塔顶温度',
+        severity: 'soft',
+        expr: { t: 'bin', op: '>', l: { t: 'field', code: 'h102_outlet_temp' }, r: { t: 'field', code: 'c101_top_temp' } },
+      },
+      {
+        name: '演示·压缩机出口压力须比一号焦炭塔顶压力高至少 0.3 MPa',
+        severity: 'hard',
+        expr: {
+          t: 'bin', op: '>=',
+          l: { t: 'field', code: 'v101_discharge_press' },
+          r: { t: 'bin', op: '+', l: { t: 'field', code: 'dc101_top_pressure' }, r: { t: 'const', v: 0.3 } },
+        },
+      },
+      {
+        name: '演示·任一焦炭塔顶压力超过 0.9 MPa 需联锁复核',
+        severity: 'hard',
+        expr: {
+          t: 'bin', op: 'or',
+          l: {
+            t: 'bin', op: 'or',
+            l: { t: 'bin', op: '>', l: { t: 'field', code: 'dc101_top_pressure' }, r: { t: 'const', v: 0.9 } },
+            r: { t: 'bin', op: '>', l: { t: 'field', code: 'dc102_top_pressure' }, r: { t: 'const', v: 0.9 } },
+          },
+          r: { t: 'bin', op: '>', l: { t: 'field', code: 'dc103_top_pressure' }, r: { t: 'const', v: 0.9 } },
+        },
+      },
+    ];
+
+    const existing = new Set(
+      (database.prepare(`SELECT name FROM expression_rules WHERE process_code = ?`).all(DEMO_PROCESS_CODE) as Array<{ name: string }>)
+        .map(r => r.name),
+    );
+
+    const insertWithSource = database.prepare(
+      `INSERT INTO expression_rules (name, process_code, expr_json, severity, enabled, source) VALUES (?, ?, ?, ?, 0, ?)`,
+    );
+    const insertWithoutSource = database.prepare(
+      `INSERT INTO expression_rules (name, process_code, expr_json, severity, enabled) VALUES (?, ?, ?, ?, 0)`,
+    );
+
+    const tx = database.transaction(() => {
+      for (const rule of rules) {
+        if (existing.has(rule.name)) continue;
+        const exprJson = JSON.stringify(rule.expr);
+        if (hasSourceColumn) {
+          insertWithSource.run(rule.name, DEMO_PROCESS_CODE, exprJson, rule.severity, 'demo_seed');
+        } else {
+          insertWithoutSource.run(rule.name, DEMO_PROCESS_CODE, exprJson, rule.severity);
+        }
+      }
     });
     tx();
   } catch {
@@ -249,8 +440,10 @@ function seedDemoGoldenBatch(database: Database.Database, taskId: number): void 
 
 function seedDemoBatchGenealogy(database: Database.Database, taskId: number): void {
   const rows: Array<[string, string, string, string, string]> = [
-    ['raw', 'RM-DEMO-FCC-20260704', 'batch', 'NC-GOLDEN-BATCH-20260704', '演示原料批次进入黄金生产批次'],
-    ['batch', 'NC-GOLDEN-BATCH-20260704', 'product', 'PROD-DEMO-NC-20260704', '演示黄金批次产出针状焦产品批次'],
+    // B3：种类词汇以 batch-trace-service.BatchKind 为唯一事实源（material/production/product）。
+    // 此处曾写 raw/batch，与遍历用的词汇对不上，两条边落库却永远追溯不到——不得再引入别名。
+    ['material', 'RM-DEMO-FCC-20260704', 'production', 'NC-GOLDEN-BATCH-20260704', '演示原料批次进入黄金生产批次'],
+    ['production', 'NC-GOLDEN-BATCH-20260704', 'product', 'PROD-DEMO-NC-20260704', '演示黄金批次产出针状焦产品批次'],
   ];
   const ins = database.prepare(`
     INSERT OR IGNORE INTO batch_genealogy (parent_kind, parent_code, child_kind, child_code, task_id, source, note)

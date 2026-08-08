@@ -27,7 +27,6 @@ const PLAN_PATH = path.join(DOC_ROOT, 'PLAN-整改实施方案.md');
 const CURRENT_BASELINE_PATH = path.join(ROOT, 'docs', 'CURRENT_BASELINE.md');
 const SHARED_CONTRACT_PATH = path.join(ROOT, 'docs', 'AI_ENGINEERING_CONTRACT.md');
 const REPO_GUIDE_PATH = path.join(ROOT, 'docs', 'reference', 'AGENT_REPO_GUIDE.md');
-const V63_LIST_PATH = path.join(ROOT, 'docs', 'V6.3', 'list.md');
 const V62_LIST_PATH = path.join(ROOT, 'docs', 'V6.2', 'list.md');
 const V62_PLAN_PATH = path.join(ROOT, 'docs', 'V6.2', 'PLAN-图谱中心工业决策图与可信优化.md');
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.git', 'release', '.venv', '__pycache__']);
@@ -137,6 +136,27 @@ function schemaColumns(source) {
     }
     const alter = /ALTER\s+TABLE\s+([a-z][a-z0-9_]*)\s+ADD\s+COLUMN\s+`?([a-z][a-z0-9_]*)`?/gi;
     while ((match = alter.exec(text))) add(match[1], match[2]);
+  }
+  // V6.4 B2：DROP COLUMN 也必须参与推算，否则本门统计的是"历史上声明过的列"而不是
+  // "head 上实际存在的列"——被迁移删掉的列会永远留在事实源里，架构书写着它照样过门，
+  // 而按它写 SQL 会在运行时 `no such column`（这正是本门当初为之而建的 BUG-1 同型）。
+  // DROP 必须在全部 CREATE/ADD 收完之后统一处理：迁移目录里各版本的先后不由文件序保证。
+  //
+  // ⚠ 必须先剔除 `VNN_REVERSE_SQL` 回滚脚本区。那里面的 DROP COLUMN 描述的是**回滚**动作，
+  // 删的正是该版本刚加上、在 head 上真实存在的列；若一并计入，本门会把大量现存列判成
+  // 不存在，方向恰好反了（首版就踩了这个坑，列数一次掉了 2 列都是这么来的）。
+  // 回滚脚本有两种写法：模板字符串（```…`;``）与字符串数组（`[…];`），都要剔干净。
+  const stripReverseSql = text => text
+    .replace(/REVERSE_SQL[^=]*=\s*`[\s\S]*?`\s*;/g, '')
+    .replace(/REVERSE_SQL[^=]*=\s*\[[\s\S]*?\]\s*;/g, '');
+  for (const { text } of ddl) {
+    const drop = /ALTER\s+TABLE\s+([a-z][a-z0-9_]*)\s+DROP\s+COLUMN\s+`?([a-z][a-z0-9_]*)`?/gi;
+    let match;
+    const forwardOnly = stripReverseSql(text);
+    while ((match = drop.exec(forwardOnly))) {
+      const set = columns.get(match[1]);
+      if (set) set.delete(match[2]);
+    }
   }
   return columns;
 }
@@ -422,21 +442,37 @@ function validateCurrentBaseline(source) {
 }
 
 /**
- * V6.3 D1 文档真值门。
+ * 活跃战线文档真值门（V6.3 D1 起源，V6.4 A0 起改为跟随 active-status）。
  *
- * 这里故意只检查“当前语义”而不是把历史完成记录抹平：V6.2 的方案已经
- * 激活并归档，历史记录可以保留当时的版本/门禁收据；当前动态值仍只能来自
- * CURRENT_BASELINE。退役表的迁移建表和 referential-integrity 孤儿检查是
- * 兼容边界，除此之外不得重新出现 graph_snapshots 的业务读写。
+ * 这里故意只检查“当前语义”而不是把历史完成记录抹平：已归档战线的方案可以
+ * 保留当时的版本/门禁收据；当前动态值仍只能来自 CURRENT_BASELINE。退役表的
+ * 迁移建表和 referential-integrity 孤儿检查是兼容边界，除此之外不得重新出现
+ * graph_snapshots 的业务读写。
+ *
+ * 【为什么不再写死 docs/V6.3/list.md】原实现按单一路径读当前战线清单，切线到
+ * V6.4 后这些断言会继续守着已归档的 V6.3，而真正在领项的清单反而无人看守——
+ * 门守的是“活跃战线清单必须四轴齐备、不冒充现场/发布通过、不写死动态数字”这项
+ * 能力，不是某个文件名。故改为从 CURRENT_BASELINE 的 active-status 机器标记解析。
  */
-function validateV63DocsTruth(input = {}) {
-  const v63List = input.v63List ?? read(V63_LIST_PATH);
+function activeListPathFromBaseline(baseline) {
+  const match = baseline.match(/<!--\s*current-baseline:active-status=([^>]+?)\s*-->/);
+  return match ? match[1].trim() : null;
+}
+
+function validateActiveLineDocsTruth(input = {}) {
+  const baseline = input.baseline ?? read(CURRENT_BASELINE_PATH);
+  const activeRel = input.activeRel ?? activeListPathFromBaseline(baseline);
+  const activeLabel = input.activeLabel
+    ?? (activeRel && activeRel.match(/docs\/(V[\d.]+)\//) ? activeRel.match(/docs\/(V[\d.]+)\//)[1] : '活跃战线');
+  const activeList = input.activeList
+    ?? (activeRel && exists(activeRel) ? read(path.join(ROOT, activeRel)) : '');
   const v62List = input.v62List ?? read(V62_LIST_PATH);
   const v62Plan = input.v62Plan ?? read(V62_PLAN_PATH);
-  const baseline = input.baseline ?? read(CURRENT_BASELINE_PATH);
   const source = input.source ?? sourceCorpus();
   const errors = [];
-  const add = message => errors.push(`V6.3 D1：${message}`);
+  const add = message => errors.push(`活跃战线文档真值门：${message}`);
+  if (!activeRel) add('CURRENT_BASELINE 缺少 active-status 机器标记，无法定位活跃战线清单');
+  if (activeRel && !activeList) add(`活跃战线清单读取为空：${activeRel}`);
 
   // V6.2 方案的顶部和交付边界必须表达同一个“已激活、已归档”语义，
   // 不能再把已通过 G0 的战线写成尚未激活的规划。
@@ -482,17 +518,23 @@ function validateV63DocsTruth(input = {}) {
   if (!source.some(item => /GRAPH_REVISION/.test(item.text))) add('源码未找到 GRAPH_REVISION 当前版本事实实现');
 
   // 四轴状态必须在当前状态快照中显式存在，且仓库门通过不能替现场/发布门。
-  const currentHead = v63List.split(/\r?\n/).slice(0, 125).join('\n');
+  const currentHead = activeList.split(/\r?\n/).slice(0, 125).join('\n');
   for (const axis of ['仓库实现/测试', '运行时可达', '现场验收', '发布批准']) {
-    if (!currentHead.includes(axis)) add(`V6.3 当前状态缺少四轴轴名：${axis}`);
+    if (!currentHead.includes(axis)) add(`${activeLabel} 当前状态缺少四轴轴名：${axis}`);
   }
-  if (!currentHead.includes('## 2. 四轴状态规则')) add('V6.3 list.md 缺少四轴状态规则章节');
-  if (!/`?✅`?\s*不自动改变其他三个状态轴/.test(currentHead)) add('V6.3 list.md 未声明测试 ✅ 不自动改变其他三个状态轴');
-  if (!/\|\s*现场验收\s*\|[^\n]*NO_FIELD_CONCLUSION/.test(currentHead)) add('V6.3 当前现场轴没有保持 NO_FIELD_CONCLUSION');
-  if (!/\|\s*发布批准\s*\|[^\n]*No-Go/.test(currentHead)) add('V6.3 当前发布轴没有保持 No-Go');
-  if (/\|\s*现场验收\s*\|[^\n]*(?:✅|已通过|已完成)/.test(currentHead)) add('V6.3 当前状态把现场验收冒充为已完成');
-  if (/\|\s*发布批准\s*\|[^\n]*(?:✅|已通过|已完成)/.test(currentHead)) add('V6.3 当前状态把发布批准冒充为已完成');
-  if (!/V6\.2[^\n]*(?:归档|历史实现|不再领项)/.test(currentHead)) add('V6.3 入口没有把 V6.2 标为历史归档且不再领项');
+  if (!currentHead.includes('## 2. 四轴状态规则')) add(`${activeLabel} list.md 缺少四轴状态规则章节`);
+  if (!/`?✅`?\s*不自动改变其他三个状态轴/.test(currentHead)) add(`${activeLabel} list.md 未声明测试 ✅ 不自动改变其他三个状态轴`);
+  if (!/\|\s*现场验收\s*\|[^\n]*NO_FIELD_CONCLUSION/.test(currentHead)) add(`${activeLabel} 当前现场轴没有保持 NO_FIELD_CONCLUSION`);
+  if (!/\|\s*发布批准\s*\|[^\n]*No-Go/.test(currentHead)) add(`${activeLabel} 当前发布轴没有保持 No-Go`);
+  if (/\|\s*现场验收\s*\|[^\n]*(?:✅|已通过|已完成)/.test(currentHead)) add(`${activeLabel} 当前状态把现场验收冒充为已完成`);
+  if (/\|\s*发布批准\s*\|[^\n]*(?:✅|已通过|已完成)/.test(currentHead)) add(`${activeLabel} 当前状态把发布批准冒充为已完成`);
+  // 上一战线必须被显式标为归档且不再领项；此处不写死具体版本号，但要求被点名的
+  // 版本不能是活跃战线自己（否则“V6.4 已归档、不再领项”这种自指句就能骗过门）。
+  const archiveLine = currentHead.split(/\r?\n/).find(line => {
+    if (!/(?:归档|历史实现|不再领项)/.test(line)) return false;
+    return (line.match(/V\d+\.\d+/g) || []).some(version => version !== activeLabel);
+  });
+  if (!archiveLine) add(`${activeLabel} 入口没有把上一战线标为历史归档且不再领项`);
 
   // 当前状态区不得写死动态版本/迁移/门禁数字；历史完成记录仍可作为证据摘录保留。
   const dynamicPatterns = [
@@ -501,10 +543,10 @@ function validateV63DocsTruth(input = {}) {
     /\d+\s*(?:passed|failed|失败|警告|秒|表|列|断言|assertions?)\b/i,
   ];
   for (const pattern of dynamicPatterns) {
-    if (pattern.test(currentHead)) add(`V6.3 当前状态区写死动态基线事实：${pattern}`);
+    if (pattern.test(currentHead)) add(`${activeLabel} 当前状态区写死动态基线事实：${pattern}`);
   }
-  if (!/动态版本、迁移 head、门禁计数和耗时[^\n]*CURRENT_BASELINE/.test(v63List)) {
-    add('V6.3 list.md 未声明动态版本/迁移/门禁计数只维护在 CURRENT_BASELINE');
+  if (!/动态版本、迁移 head、门禁计数和耗时[^\n]*CURRENT_BASELINE/.test(activeList)) {
+    add(`${activeLabel} list.md 未声明动态版本/迁移/门禁计数只维护在 CURRENT_BASELINE`);
   }
   if (!baseline.includes('current-baseline:migration-head=')) add('CURRENT_BASELINE 未提供迁移 head 机器标记');
 
@@ -541,6 +583,40 @@ function runSelfTest() {
   if (probe.has('unique')) throw new Error('自检失败：UNIQUE 约束子句被误当成列');
   if (probe.size !== expected.length) throw new Error(`自检失败：列提取多出 ${[...probe].filter(c => !expected.includes(c))}`);
 
+  // V6.4 B2 增补：被 DROP 掉的列必须从事实源里消失。没有这条，迁移删列后本门仍会
+  // 认为该列存在，架构书继续断言它也照样通过——那就退化成"守历史声明"而不是"守当前 schema"。
+  const dropFixture = [{
+    file: `x${path.sep}db-schema.ts`,
+    text: `CREATE TABLE IF NOT EXISTS drop_tbl (id INTEGER PRIMARY KEY, keep_col TEXT, gone_col REAL);
+    ALTER TABLE drop_tbl DROP COLUMN gone_col;`,
+  }];
+  const dropped = schemaColumns(dropFixture).get('drop_tbl');
+  if (dropped.has('gone_col')) throw new Error('自检失败：DROP COLUMN 后该列仍留在事实源');
+  if (!dropped.has('keep_col') || !dropped.has('id')) throw new Error('自检失败：DROP COLUMN 误删了其它列');
+  // 顺序无关：DROP 写在 ADD 之前（跨文件时真实存在这种顺序）也必须生效
+  const outOfOrder = [{
+    file: `x${path.sep}db-schema.ts`,
+    text: 'ALTER TABLE later_tbl DROP COLUMN tmp_col;',
+  }, {
+    file: `y${path.sep}db-schema.ts`,
+    text: 'CREATE TABLE later_tbl (id INTEGER); ALTER TABLE later_tbl ADD COLUMN tmp_col TEXT;',
+  }];
+  if (schemaColumns(outOfOrder).get('later_tbl').has('tmp_col')) {
+    throw new Error('自检失败：跨文件先 DROP 后 ADD 的顺序下漏删');
+  }
+  // 回滚脚本里的 DROP 不得被当作 head 上的删除——它删的正是该版本刚加、现在真实存在的列。
+  const reverseFixture = [{
+    file: `x${path.sep}db-schema.ts`,
+    text: `CREATE TABLE rev_tbl (id INTEGER);
+    ALTER TABLE rev_tbl ADD COLUMN live_col TEXT;
+export const V99_REVERSE_SQL = [
+  'ALTER TABLE rev_tbl DROP COLUMN live_col',
+];`,
+  }];
+  if (!schemaColumns(reverseFixture).get('rev_tbl').has('live_col')) {
+    throw new Error('自检失败：把 REVERSE_SQL 里的回滚 DROP 误当成 head 上的删除');
+  }
+
   const d1Fixture = {
     v62Plan: [
       '# 方案\n',
@@ -550,7 +626,9 @@ function runSelfTest() {
       '`graph_snapshots` 仅作 legacy/dead compatibility；当前事实来自活图谱 `GRAPH_REVISION`。\n',
     ].join(''),
     v62List: 'V6.2 G0 已通过；graph_snapshots 是死表，GRAPH_REVISION 是版本事实。',
-    v63List: [
+    activeLabel: 'V6.3',
+    activeRel: 'docs/V6.3/list.md',
+    activeList: [
       '# V6.3 唯一任务状态源\n',
       '> V6.2 已归档，不再领项。\n',
       '> 动态版本、迁移 head、门禁计数和耗时的当前值只维护在 `CURRENT_BASELINE.md`。\n',
@@ -563,29 +641,54 @@ function runSelfTest() {
     baseline: '<!-- current-baseline:migration-head=v82 -->',
     source: [{ file: path.join(ROOT, 'src', 'services', 'fixture.ts'), text: 'const kind = "GRAPH_REVISION";' }],
   };
-  const d1Good = validateV63DocsTruth(d1Fixture);
+  const d1Good = validateActiveLineDocsTruth(d1Fixture);
   if (d1Good.length) throw new Error(`D1 自检有效夹具误报：${d1Good.join('; ')}`);
-  const d1Bad = validateV63DocsTruth({
+  const d1Bad = validateActiveLineDocsTruth({
     ...d1Fixture,
     v62Plan: d1Fixture.v62Plan.replace('不重新激活 V6.2', '当前不代表：\n- V6.2 已激活'),
   });
   if (!d1Bad.some(item => item.includes('否认已激活状态'))) throw new Error('D1 自检未拦截 V6.2 激活语义矛盾');
-  const d1GraphBad = validateV63DocsTruth({
+  const d1GraphBad = validateActiveLineDocsTruth({
     ...d1Fixture,
     v62Plan: `${d1Fixture.v62Plan}\n复用 graph_snapshots 作为当前版本表。`,
   });
   if (!d1GraphBad.some(item => item.includes('当作当前版本表'))) throw new Error('D1 自检未拦截退役表复用');
-  const d1HeadBad = validateV63DocsTruth({
+  const d1HeadBad = validateActiveLineDocsTruth({
     ...d1Fixture,
-    v63List: `${d1Fixture.v63List}\n迁移 head: v99`,
+    activeList: `${d1Fixture.activeList}\n迁移 head: v99`,
   });
   if (!d1HeadBad.some(item => item.includes('写死动态基线'))) throw new Error('D1 自检未拦截迁移 head 写死');
-  const d1FieldBad = validateV63DocsTruth({
+  const d1FieldBad = validateActiveLineDocsTruth({
     ...d1Fixture,
-    v63List: d1Fixture.v63List.replace('NO_FIELD_CONCLUSION', '✅ 已完成'),
+    activeList: d1Fixture.activeList.replace('NO_FIELD_CONCLUSION', '✅ 已完成'),
   });
   if (!d1FieldBad.some(item => item.includes('现场轴'))) throw new Error('D1 自检未拦截 field closure 冒充');
-  console.log('[docs-truth-check] 自检通过：不存在的表、IPC、方法与迁移均会失败；列提取覆盖 CREATE/ALTER 且排除约束子句。');
+
+  // V6.4 A0 新增：门跟随 active-status 后，必须自证三件事——
+  // ①标记缺失时响亮失败，不静默跳过；②活跃战线换成别的版本时断言真的跟着换；
+  // ③“上一战线已归档”不能用自指句糊弄（写“V6.3 已归档”而自己就是 V6.3）。
+  const markerMissing = validateActiveLineDocsTruth({ ...d1Fixture, activeRel: null, activeList: '', activeLabel: undefined });
+  if (!markerMissing.some(item => item.includes('无法定位活跃战线清单'))) {
+    throw new Error('自检未拦截 active-status 标记缺失');
+  }
+  const followsMarker = validateActiveLineDocsTruth({
+    ...d1Fixture,
+    activeLabel: undefined,
+    activeRel: 'docs/V9.9/list.md',
+    activeList: d1Fixture.activeList.replace('NO_FIELD_CONCLUSION', '✅ 已完成'),
+  });
+  if (!followsMarker.some(item => item.startsWith('活跃战线文档真值门：V9.9 '))) {
+    throw new Error('自检未证明四轴断言跟随 active-status 指向的清单');
+  }
+  const selfArchive = validateActiveLineDocsTruth({
+    ...d1Fixture,
+    activeList: d1Fixture.activeList.replace('> V6.2 已归档，不再领项。\n', '> V6.3 已归档，不再领项。\n'),
+  });
+  if (!selfArchive.some(item => item.includes('没有把上一战线标为历史归档'))) {
+    throw new Error('自检未拦截自指归档句');
+  }
+
+  console.log('[docs-truth-check] 自检通过：不存在的表、IPC、方法与迁移均会失败；列提取覆盖 CREATE/ALTER 且排除约束子句；活跃战线门跟随 active-status 且拒绝自指归档。');
 }
 
 function main() {
@@ -601,7 +704,7 @@ function main() {
     ...validateStrongClaims(docs, completion.statuses),
     ...validateArchitectureColumns(source),
     ...validateCurrentBaseline(source),
-    ...validateV63DocsTruth({ source }),
+    ...validateActiveLineDocsTruth({ source }),
   ];
   if (errors.length) {
     console.error('[docs-truth-check] 文档真实性门失败：');

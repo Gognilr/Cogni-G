@@ -119,9 +119,15 @@ export function registerModelHandlers(ctx: IpcContext): void {
     return maskProvider(modelConfigService.saveProvider(config));
   });
 
+  // V6.4 B1：这两个通道原本返回**裸布尔**，失败路径返回 `IpcResult`，形成"布尔 or 对象"
+  // 的混合契约。渲染层只能靠 `x === false` 猜，而失败对象永远不等于 false —— 于是
+  // 「已设为默认」这种假成功提示是必然结果，不是偶发。统一为：成功 ipcOk(true)，
+  // 业务性拒绝走 ipcErr + 具体原因码，渲染层不再需要猜返回形态。
   ipcMain.handle('model:deleteProvider', (_event, id: string) => {
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    return modelConfigService.deleteProvider(id);
+    const deleted = modelConfigService.deleteProvider(id);
+    if (!deleted) return ipcErr('PROVIDER_NOT_DELETABLE', '此 Provider 不可删除（内置预设只能重置，不能删除）');
+    return ipcOk(true);
   });
 
   ipcMain.handle('model:setDefaultProvider', (_event, id: string, capabilityToken?: string) => {
@@ -129,7 +135,19 @@ export function registerModelHandlers(ctx: IpcContext): void {
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     const capErr = consumeCapabilityOrErr(capabilityToken, 'model.activate', { targetType: 'system', targetId: 0 });
     if (capErr) return capErr;
-    return modelConfigService.setDefaultProvider(id);
+    const activated = modelConfigService.setDefaultProvider(id);
+    if (!activated) return ipcErr('PROVIDER_NOT_ACTIVATABLE', '该 Provider 不存在或未启用，无法设为默认');
+    // V6.4 B1：`IPC_POLICIES` 早已为本通道声明 audit='MODEL_PROVIDER_ACTIVATED'，但成功路径
+    // 从未写过这条审计（全仓库该动作码只出现在策略表那一行）。默认模型决定后续所有外发
+    // 请求的去向，属于必须留痕的治理动作，这里补上。
+    auditRepository.writeAuditLog({
+      action_code: 'MODEL_PROVIDER_ACTIVATED',
+      action_target_type: 'system',
+      action_target_id: 0,
+      operator_name: actorName() || '未知',
+      detail_json: JSON.stringify({ provider_id: id }),
+    });
+    return ipcOk(true);
   });
 
   ipcMain.handle('model:testConnection', async (_event, id: string) => {

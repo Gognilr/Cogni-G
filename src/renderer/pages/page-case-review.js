@@ -13,6 +13,8 @@ var _caseGoldenBookId = '';
 var _caseV5Token = { trace: null, sop: null };
 var _caseTraceKind = 'production';
 var _caseTraceCode = '';
+var _caseTraceCodes = [];
+var _caseTraceCodesLoading = false;
 var _caseTraceTree = null;
 var _caseSopRows = [];
 
@@ -234,6 +236,7 @@ async function renderCaseReview() {
   html += '</div></div>';
   el.innerHTML = html;
   _caseLoadSops();
+  _caseLoadTraceCodes();
 }
 
 function _renderV5CaseToolsPanel() {
@@ -247,12 +250,12 @@ function _renderV5CaseToolsPanel() {
             '<option value="material"' + (_caseTraceKind === 'material' ? ' selected' : '') + '>' + t('原料批次') + '</option>' +
             '<option value="product"' + (_caseTraceKind === 'product' ? ' selected' : '') + '>' + t('产品批次') + '</option>' +
           '</select>' +
-          '<input id="caseTraceCode" class="gw-input" style="width:180px" placeholder="' + escapeHtml(t('输入批次码')) + '" value="' + escapeHtml(_caseTraceCode) + '">' +
+          '<span id="caseTraceCodeBox">' + _renderTraceCodeSelect() + '</span>' +
           '<button class="gw-btn" ' + gwAction('case.trace', 'down') + '>' + t('向下追溯') + '</button>' +
           '<button class="gw-btn" ' + gwAction('case.trace', 'up') + '>' + t('向上追溯') + '</button>' +
           '<button class="gw-btn" ' + gwAction('case.seedGenealogy') + '>' + t('回填任务批次边') + '</button>' +
         '</div>' +
-        '<div id="caseTraceTree" style="font-size:calc(12px * var(--font-scale));max-height:180px;overflow:auto">' + (_caseTraceTree ? _renderTraceNode(_caseTraceTree) : '<span style="color:var(--text-muted)">' + t('输入批次码后查看上下游关系') + '</span>') + '</div>' +
+        '<div id="caseTraceTree" style="font-size:calc(12px * var(--font-scale));max-height:180px;overflow:auto">' + (_caseTraceTree ? _renderTraceNode(_caseTraceTree) : '<span style="color:var(--text-muted)">' + t('选择批次码后查看上下游关系') + '</span>') + '</div>' +
       '</div>' +
       '<div>' +
         '<div style="font-weight:700;margin-bottom:8px">' + t('SOP 文档') + '</div>' +
@@ -260,6 +263,44 @@ function _renderV5CaseToolsPanel() {
       '</div>' +
     '</div>' +
   '</div>';
+}
+
+// B3：批次码改为「从库里已有的批次中选择」，不再手输。手输的失败态（打错一个字符）与
+// 「这个批次真的没有上下游」在界面上完全同形，用户无从分辨，这正是问题 6 的第二半。
+// 选项来自 trace:listBatchCodes；尚未成边的批次也列出（标注「未成边」），否则新库里
+// 选择器恒空，「回填任务批次边」也就无从下手。
+function _renderTraceCodeSelect() {
+  if (_caseTraceCodesLoading) {
+    return '<select class="gw-select" style="width:220px" disabled><option>' + t('加载批次…') + '</option></select>';
+  }
+  if (!_caseTraceCodes.length) {
+    return '<select class="gw-select" style="width:220px" disabled><option>' + t('该种类下暂无批次') + '</option></select>';
+  }
+  return '<select id="caseTraceCode" class="gw-select" style="width:220px" ' + gwAction.on('change', 'case.setTraceCode') + '>' +
+    '<option value=""' + (_caseTraceCode ? '' : ' selected') + '>' + t('请选择批次码') + '</option>' +
+    _caseTraceCodes.map(function (row) {
+      var suffix = row.edge_count > 0 ? '' : '（' + t('未成边') + '）';
+      return '<option value="' + escapeHtml(row.code) + '"' + (row.code === _caseTraceCode ? ' selected' : '') + '>' + escapeHtml(row.code) + suffix + '</option>';
+    }).join('') +
+  '</select>';
+}
+
+async function _caseLoadTraceCodes() {
+  _caseTraceCodesLoading = true;
+  var box = document.getElementById('caseTraceCodeBox');
+  if (box) box.innerHTML = _renderTraceCodeSelect();
+  var r = await window.api.trace.listCodes(_caseTraceKind);
+  _caseTraceCodesLoading = false;
+  if (!r || !r.ok) {
+    _caseTraceCodes = [];
+    showToast(gwApiErr(r, t('批次列表加载失败')), 'error');
+  } else {
+    _caseTraceCodes = Array.isArray(r.data) ? r.data : [];
+  }
+  // 换了种类之后旧选中的码通常已不在候选里，必须清掉，否则按钮会拿着一个界面上看不见的值去追溯。
+  if (!_caseTraceCodes.some(function (row) { return row.code === _caseTraceCode; })) _caseTraceCode = '';
+  box = document.getElementById('caseTraceCodeBox');
+  if (box) box.innerHTML = _renderTraceCodeSelect();
 }
 
 function _renderTraceNode(node) {
@@ -297,9 +338,9 @@ async function _caseRequestToken(op, reason) {
 }
 
 window.caseTrace = async function(direction) {
-  var input = document.getElementById('caseTraceCode');
-  _caseTraceCode = input ? input.value.trim() : _caseTraceCode;
-  if (!_caseTraceCode) { showToast(t('请输入批次码'), 'error'); return; }
+  var picker = document.getElementById('caseTraceCode');
+  if (picker) _caseTraceCode = String(picker.value || '').trim();
+  if (!_caseTraceCode) { showToast(t('请先选择批次码'), 'error'); return; }
   var r = direction === 'up' ? await window.api.trace.up(_caseTraceKind, _caseTraceCode) : await window.api.trace.down(_caseTraceKind, _caseTraceCode);
   if (!r || !r.ok) { showToast(gwApiErr(r, t('追溯失败')), 'error'); return; }
   _caseTraceTree = r.data;
@@ -313,6 +354,7 @@ window.caseSeedGenealogy = async function() {
   var r = await window.api.trace.seedAll(token);
   if (!r || !r.ok) { showToast(gwApiErr(r, t('批次边回填失败')), 'error'); return; }
   showToast(t('批次边回填完成：新增 {n} 条', { n: r.data.inserted }), 'success');
+  _caseLoadTraceCodes();
 };
 
 async function _caseLoadSops() {
@@ -731,7 +773,8 @@ gwRegisterActions({
   // 原多语句内联：分页 +-1 紧跟重渲染
   'case.pagePrev': function () { _casePage--; renderCaseReview(); },
   'case.pageNext': function () { _casePage++; renderCaseReview(); },
-  'case.setTraceKind': function (el) { _caseTraceKind = el.value; },
+  'case.setTraceKind': function (el) { _caseTraceKind = el.value; _caseLoadTraceCodes(); },
+  'case.setTraceCode': function (el) { _caseTraceCode = el.value; },
   'case.trace': function (direction) { caseTrace(direction); },
   'case.seedGenealogy': function () { caseSeedGenealogy(); },
   // 原两处内联（关联任务预览取消 + 详情弹窗关闭）共用同一全局函数

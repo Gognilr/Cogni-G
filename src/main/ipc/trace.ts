@@ -5,6 +5,11 @@ import { capabilityManager } from '../ipc-capabilities';
 import { batchTraceService } from '../../services/batch-trace-service';
 import { batchLineageEventService, BatchLineageEventInput } from '../../services/batch-lineage-event-service';
 import { getDatabase } from '../database';
+import { parseIpcInput } from '../ipc-policy';
+import { z } from 'zod';
+
+/** B3：批次种类的唯一合法枚举，与 batch-trace-service.BatchKind、v85 的 CHECK 约束同源。 */
+const BatchKindSchema = z.enum(['material', 'production', 'product']);
 
 export function registerTraceHandlers(ctx: IpcContext): void {
   function requireTraceToken(token?: string) {
@@ -23,6 +28,13 @@ export function registerTraceHandlers(ctx: IpcContext): void {
   ipcMain.handle('trace:down', (_event, kind: string, code: string) => {
     try { return ipcOk(batchTraceService.traceDown(kind, code)); }
     catch (e) { return ipcErr('TRACE_DOWN_FAILED', (e as Error).message); }
+  });
+  // B3：批次码候选列表（只读）。界面据此把手输框换成选择器。
+  ipcMain.handle('trace:listBatchCodes', (_event, kind: unknown) => {
+    const parsed = parseIpcInput(BatchKindSchema, kind);
+    if (!parsed.ok) return parsed.result;
+    try { return ipcOk(batchTraceService.listBatchCodes(parsed.data)); }
+    catch (e) { return ipcErr('TRACE_LIST_CODES_FAILED', (e as Error).message); }
   });
   ipcMain.handle('trace:impact', (_event, kind: string, code: string) => {
     try { return ipcOk(batchTraceService.impactSet(kind, code)); }

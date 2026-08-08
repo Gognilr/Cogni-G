@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "pta",
-    "created_at": "2026-08-06T14:09:02.528Z"
+    "created_at": "2026-08-07T14:44:13.395Z"
   },
   "payload": {
     "equipment_classes": [
@@ -1403,7 +1403,27 @@
         "pta_px_conversion",
         "pta_o2_content"
       ]
-    }
+    },
+    "expression_rules": [
+      {
+        "name": "演示·加氢精制温度应高于尾气氧含量",
+        "process_code": "pta",
+        "severity": "soft",
+        "enabled": 0,
+        "expr_json": {
+          "t": "bin",
+          "op": ">",
+          "l": {
+            "t": "field",
+            "code": "pta_hyd_temp"
+          },
+          "r": {
+            "t": "field",
+            "code": "pta_o2_content"
+          }
+        }
+      }
+    ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:caca4cd721f76ad1cb0e243a23c39198df145d3b9d504e4da5d7c2f718697da6"
+  "sha256": "semantic-sha256:v1:pack.content:a121e76e06029f89cc73e0362e5ba283dab4c4c8a8e14b6acbbc7b95aba8be43"
 }

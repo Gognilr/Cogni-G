@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "styrene_butadiene",
-    "created_at": "2026-08-06T14:09:02.534Z"
+    "created_at": "2026-08-07T14:44:13.402Z"
   },
   "payload": {
     "equipment_classes": [
@@ -1318,7 +1318,27 @@
         "sbx_eb_dehydro_pressure",
         "sbx_sm_distill_vac"
       ]
-    }
+    },
+    "expression_rules": [
+      {
+        "name": "演示·EB 脱氢反应温度应高于脱氢反应压力",
+        "process_code": "styrene_butadiene",
+        "severity": "soft",
+        "enabled": 0,
+        "expr_json": {
+          "t": "bin",
+          "op": ">",
+          "l": {
+            "t": "field",
+            "code": "sbx_eb_dehydro_temp"
+          },
+          "r": {
+            "t": "field",
+            "code": "sbx_eb_dehydro_pressure"
+          }
+        }
+      }
+    ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:cda8598892d8804390fd3fdc35157b61d3ebf232323d043325f0ad287db43751"
+  "sha256": "semantic-sha256:v1:pack.content:d5468f5200e26794171f5d4380e8cceba9cfafe6268cfd4f27da4d23e0ee1c4f"
 }

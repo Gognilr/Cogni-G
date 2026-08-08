@@ -753,8 +753,12 @@ function _exprFieldSelectHtml(selectedCode) {
 window.toggleExpressionRuleEnabled = async function(ruleId, currentEnabled) {
   var rule = (_exprRulesCache || []).filter(function(r) { return r.id === ruleId; })[0];
   if (!rule) { showToast(t('规则已失效，请刷新后重试'), 'error'); return; }
+  // V6.4 B1：saveExpressionRule 需要 rule.expression.edit 二次验证（handler 一直在校验，
+  // 此前 preload 把 token 丢了，所以启用/停用表达式约束是 100% 失败的）。
+  var toggleToken = await _rulesRequestAdminWriteToken(t('启用或停用表达式约束会立即改变规则引擎的拦截行为，请输入密码确认'));
+  if (!toggleToken) return;
   try {
-    var res = await window.api.rule.saveExpressionRule({ id: rule.id, name: rule.name, process_code: rule.process_code, expr: rule.expr, severity: rule.severity, enabled: !currentEnabled });
+    var res = await window.api.rule.saveExpressionRule({ id: rule.id, name: rule.name, process_code: rule.process_code, expr: rule.expr, severity: rule.severity, enabled: !currentEnabled }, toggleToken);
     if (res && res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     renderRulesCenter();
   } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
@@ -888,27 +892,30 @@ function _exprOperandHtml(i, side, row) {
   var arithKey = side + 'Arith';
   var isArithField = (row[arithKey + 'Type'] || 'const') === 'field';
   var arithPre = 'exprRow' + i + '_' + arithKey;
-  return '<span style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap">' +
-    '<select class="gw-select" id="' + pre + 'Type" style="width:64px" ' + gwAction.on('change', 'rules.exprOperandTypeChange', i, side) + '>' +
+  // U2（TC64-EXPR-LAYOUT）：操作数曾用固定像素宽（150px/140px 等），窄屏/高缩放下
+  // 字段名被截断且整行推挤出容器造成横向滚动。字段下拉改弹性度量（flex:1 1 140px;min-width:0），
+  // 让它在 .expr-condition-row 的 grid 列内随可用空间收缩，并补 title 承载被截断的全名。
+  return '<span class="expr-operand" style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;min-width:0;width:100%">' +
+    '<select class="gw-select" id="' + pre + 'Type" style="flex:0 0 auto;width:64px" ' + gwAction.on('change', 'rules.exprOperandTypeChange', i, side) + '>' +
       '<option value="field"' + (isField ? ' selected' : '') + '>' + t('字段') + '</option>' +
       '<option value="const"' + (!isField ? ' selected' : '') + '>' + t('数值') + '</option>' +
     '</select>' +
-    '<select class="gw-select" id="' + pre + 'Field" style="width:150px;' + (isField ? '' : 'display:none') + '" ' + gwAction.on('change', 'rules.exprUpdatePreview') + '>' + _exprFieldSelectHtml(row[side + 'Field']) + '</select>' +
-    '<input class="gw-input" id="' + pre + 'Const" type="number" step="any" style="width:80px;' + (isField ? 'display:none' : '') + '" value="' + escapeHtml(row[side + 'Const'] !== '' && row[side + 'Const'] != null ? String(row[side + 'Const']) : '') + '" placeholder="' + t('数值') + '" ' + gwAction.on('input', 'rules.exprUpdatePreview') + '>' +
-    '<select class="gw-select" id="' + pre + 'ArithOp" style="width:52px" ' + gwAction.on('change', 'rules.exprArithOpChange', i, side) + '>' +
+    '<select class="gw-select" id="' + pre + 'Field" title="' + escapeHtml(_exprFieldName(row[side + 'Field']) || t('— 选择字段 —')) + '" style="flex:1 1 140px;min-width:0;' + (isField ? '' : 'display:none') + '" ' + gwAction.on('change', 'rules.exprUpdatePreview') + '>' + _exprFieldSelectHtml(row[side + 'Field']) + '</select>' +
+    '<input class="gw-input" id="' + pre + 'Const" type="number" step="any" style="flex:0 1 80px;min-width:0;' + (isField ? 'display:none' : '') + '" value="' + escapeHtml(row[side + 'Const'] !== '' && row[side + 'Const'] != null ? String(row[side + 'Const']) : '') + '" placeholder="' + t('数值') + '" ' + gwAction.on('input', 'rules.exprUpdatePreview') + '>' +
+    '<select class="gw-select" id="' + pre + 'ArithOp" style="flex:0 0 auto;width:52px" ' + gwAction.on('change', 'rules.exprArithOpChange', i, side) + '>' +
       '<option value="">' + t('无') + '</option>' +
       '<option value="+"' + (arithOp === '+' ? ' selected' : '') + '>+</option>' +
       '<option value="-"' + (arithOp === '-' ? ' selected' : '') + '>-</option>' +
       '<option value="*"' + (arithOp === '*' ? ' selected' : '') + '>×</option>' +
       '<option value="/"' + (arithOp === '/' ? ' selected' : '') + '>÷</option>' +
     '</select>' +
-    '<span id="' + pre + 'ArithWrap" style="display:' + (arithOp ? 'inline-flex' : 'none') + ';gap:4px;align-items:center">' +
-      '<select class="gw-select" id="' + arithPre + 'Type" style="width:64px" ' + gwAction.on('change', 'rules.exprOperandTypeChange', i, arithKey) + '>' +
+    '<span id="' + pre + 'ArithWrap" style="display:' + (arithOp ? 'flex' : 'none') + ';gap:4px;align-items:center;flex-wrap:wrap;min-width:0">' +
+      '<select class="gw-select" id="' + arithPre + 'Type" style="flex:0 0 auto;width:64px" ' + gwAction.on('change', 'rules.exprOperandTypeChange', i, arithKey) + '>' +
         '<option value="field"' + (isArithField ? ' selected' : '') + '>' + t('字段') + '</option>' +
         '<option value="const"' + (!isArithField ? ' selected' : '') + '>' + t('数值') + '</option>' +
       '</select>' +
-      '<select class="gw-select" id="' + arithPre + 'Field" style="width:140px;' + (isArithField ? '' : 'display:none') + '" ' + gwAction.on('change', 'rules.exprUpdatePreview') + '>' + _exprFieldSelectHtml(row[arithKey + 'Field']) + '</select>' +
-      '<input class="gw-input" id="' + arithPre + 'Const" type="number" step="any" style="width:70px;' + (isArithField ? 'display:none' : '') + '" value="' + escapeHtml(row[arithKey + 'Const'] !== '' && row[arithKey + 'Const'] != null ? String(row[arithKey + 'Const']) : '') + '" placeholder="' + t('数值') + '" ' + gwAction.on('input', 'rules.exprUpdatePreview') + '>' +
+      '<select class="gw-select" id="' + arithPre + 'Field" title="' + escapeHtml(_exprFieldName(row[arithKey + 'Field']) || t('— 选择字段 —')) + '" style="flex:1 1 120px;min-width:0;' + (isArithField ? '' : 'display:none') + '" ' + gwAction.on('change', 'rules.exprUpdatePreview') + '>' + _exprFieldSelectHtml(row[arithKey + 'Field']) + '</select>' +
+      '<input class="gw-input" id="' + arithPre + 'Const" type="number" step="any" style="flex:0 1 70px;min-width:0;' + (isArithField ? 'display:none' : '') + '" value="' + escapeHtml(row[arithKey + 'Const'] !== '' && row[arithKey + 'Const'] != null ? String(row[arithKey + 'Const']) : '') + '" placeholder="' + t('数值') + '" ' + gwAction.on('input', 'rules.exprUpdatePreview') + '>' +
     '</span>' +
   '</span>';
 }
@@ -1041,6 +1048,15 @@ function _exprContainsFn(node) {
 }
 
 window._exprUpdatePreview = function() {
+  // U2：字段下拉改弹性宽度后文本可能被裁切，title 需要跟随用户的选择实时刷新
+  // （不止渲染时的初始值），否则切换字段后 title 仍停在上一次渲染时的旧字段名。
+  var container = document.getElementById('exprRowsContainer');
+  if (container) {
+    Array.prototype.forEach.call(container.querySelectorAll('select[id$="Field"]'), function(sel) {
+      var opt = sel.options[sel.selectedIndex];
+      sel.title = (opt && opt.value) ? opt.text : t('— 选择字段 —');
+    });
+  }
   var previewEl = document.getElementById('exprPreview');
   if (!previewEl) return;
   var rows = [];
@@ -1134,8 +1150,11 @@ window.saveExpressionRuleFromEditor = async function(ruleId) {
   if (!ast) { showToast(t('请完善所有条件行（字段/数值均需选择，比较符必填）'), 'error'); return; }
   var payload = { name: name, process_code: scope || null, expr: ast, severity: severity, enabled: enabled };
   if (ruleId) payload.id = ruleId;
+  // V6.4 B1：同上——保存表达式约束需要 rule.expression.edit 二次验证。
+  var saveToken = await _rulesRequestAdminWriteToken(t('保存表达式约束会改变规则引擎的拦截条件，请输入密码确认'));
+  if (!saveToken) return;
   try {
-    var res = await window.api.rule.saveExpressionRule(payload);
+    var res = await window.api.rule.saveExpressionRule(payload, saveToken);
     if (res && res.ok === false) { showToast(gwApiErr(res, t('保存失败')), 'error'); return; }
     closeModal();
     showToast(t('表达式约束已保存'), 'success');

@@ -7,6 +7,7 @@ import { recordConsumption } from './data-provenance-service';
 import { productionBatchAccessService } from './production-batch-access-service';
 import { auditRepository } from '../repositories/audit-repository';
 import { persistTaskEvidenceWindow } from './task-evidence-window';
+import { autopublishEvidenceSnapshot } from './evidence-snapshot-autopublish';
 
 export interface CreateProductionBatchTaskInput {
   batch_id: string;
@@ -16,8 +17,19 @@ export interface CreateProductionBatchTaskInput {
   idempotency_key?: string;
   creator_name: string;
   creator_user_id?: number | null;
+  /** D1：权威快照的发布者身份要经资源级授权校验，故角色必须由主进程会话显式带入。 */
+  creator_role?: 'admin' | 'operator';
   responsible_user_id: number;
   executor_user_id: number;
+  /**
+   * U4（TC64-TASK-CREATE）：三者此前是硬编码写死（task_type=CURRENT_OPTIMIZATION、
+   * confidentiality_level=NORMAL、forced_routing_policy 根本不设），
+   * 生产批次数据往往比研发数据更敏感却被永远标成"普通"密级——是真实功能限制，不是设计取舍。
+   * 现允许调用方显式指定，缺省时仍回退到原有默认值，不改变既有调用方行为。
+   */
+  task_type?: TaskType;
+  confidentiality_level?: ConfidentialityLevel;
+  forced_routing_policy?: string | null;
   /** V6.2 W5：服务器生成的图上建任务上下文收据，落在既有 expert_note，不新增平行事实表。 */
   graph_context?: {
     contract: 'graph_task_generation.v1';
@@ -55,6 +67,8 @@ export interface ProductionBatchTaskResult {
   production_batch_id: string;
   process_code: string;
   field_count: number;
+  /** D1：同事务发布的权威证据快照 id。复用既有任务时为 null（快照在首次建任务时已冻结）。 */
+  evidence_snapshot_id?: string | null;
   source_import_batches: number[];
   reused: boolean;
   assignment_updated: boolean;
@@ -205,16 +219,23 @@ class ProductionBatchTaskService {
           responsible_user_id: input.responsible_user_id,
           executor_user_id: input.executor_user_id };
       }
+      // U4：三项此前恒为写死值；这里改为"调用方显式指定则用之，否则回退旧默认值"，
+      // 服务端仍是最终守门——枚举外的值一律回退，绝不让脏值落库。
+      const taskType = input.task_type && Object.values(TaskType).includes(input.task_type)
+        ? input.task_type : TaskType.CURRENT_OPTIMIZATION;
+      const confidentialityLevel = input.confidentiality_level && Object.values(ConfidentialityLevel).includes(input.confidentiality_level)
+        ? input.confidentiality_level : ConfidentialityLevel.NORMAL;
       const task = taskRepository.createTask({
         task_name: input.task_name?.trim() || `生产批次 ${batch.batch_no || batch.id} 分析任务`,
-        task_type: TaskType.CURRENT_OPTIMIZATION,
+        task_type: taskType,
         task_source: TaskSource.MANUAL_CREATE,
-        confidentiality_level: ConfidentialityLevel.NORMAL,
+        confidentiality_level: confidentialityLevel,
         target_summary: input.target_summary?.trim() || `由已确认生产批次 ${batch.batch_no || batch.id} 自动生成的六层分析上下文`,
         creator_name: input.creator_name || '系统',
         creator_user_id: input.creator_user_id ?? null,
         production_batch_id: batchId,
         expert_note: graphContextNote ?? undefined,
+        forced_routing_policy: input.forced_routing_policy ?? null,
       });
       db.prepare(`UPDATE analysis_tasks
         SET process_code=?,evidence_status=?,data_quality_grade=?,
@@ -240,6 +261,34 @@ class ProductionBatchTaskService {
           WHERE entity_type='import_batch' AND entity_id=? AND field_code IN (${rows.map(() => '?').join(',')})`).all(String(importBatchId), ...rows.map(r => r.field_code)) as Array<{ id: string }>;
         if (lineage.length) recordConsumption({ lineageIds: lineage.map(r => r.id), consumerType: 'task', consumerId: String(task.id), purpose: 'production_batch_task_context' }, db);
       }
+      // D1：权威证据快照在**同一事务**内发布。这是全部前置事实（任务、冻结证据窗、
+      // 事实值、血缘消费记录）都齐备的最早时刻；被阻断则整包回滚，不留"任务已建、
+      // 证据未冻结"的中间态——那正是工艺组态里快照下拉恒空的成因。
+      const snapshot = autopublishEvidenceSnapshot(db, {
+        task_id: task.id,
+        batch_id: batchId,
+        process_code: batch.process_code,
+        window_start: window.window_start,
+        window_end: window.window_end,
+        actor_user_id: input.creator_user_id ?? 0,
+        actor_name: input.creator_name || '系统',
+        actor_role: input.creator_role === 'admin' ? 'admin' : 'operator',
+      });
+      auditRepository.writeAuditLog({
+        action_code: 'PRODUCTION_EVIDENCE_SNAPSHOT_AUTOPUBLISHED',
+        action_target_type: 'analysis_task',
+        action_target_id: task.id,
+        action_target_uuid: batchId,
+        operator_name: input.creator_name,
+        detail_json: JSON.stringify({
+          snapshot_id: snapshot.snapshot_id,
+          artifact_uid: snapshot.artifact_uid,
+          snapshot_sha256: snapshot.snapshot_sha256,
+          evidence_timezone: snapshot.timezone,
+          evidence_timezone_source: snapshot.timezone_source,
+          anchors: snapshot.anchors,
+        }),
+      });
       auditRepository.writeAuditLog({
         action_code: 'PRODUCTION_BATCH_TASK_CREATED',
         action_target_type: 'analysis_task',
@@ -258,6 +307,7 @@ class ProductionBatchTaskService {
       });
       return { task_id: task.id, task_code: task.task_code, production_batch_id: batchId,
         process_code: batch.process_code, field_count: rows.length,
+        evidence_snapshot_id: snapshot.snapshot_id,
         source_import_batches: sourceImportBatches, reused: false, assignment_updated: false,
         responsible_user_id: input.responsible_user_id,
         executor_user_id: input.executor_user_id };

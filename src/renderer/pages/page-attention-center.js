@@ -123,6 +123,7 @@ async function _renderAttentionList() {
     ];
     var actions = [
       '<button class="btn btn-primary btn-sm" ' + gwAction('attn.bulkHandle') + '>' + escapeHtml(t('一键确认当前筛选')) + '</button>',
+      '<button class="btn btn-outline btn-sm" ' + gwAction('attn.bulkHandlePage') + '>' + escapeHtml(t('仅确认本页')) + '</button>',
       '<label class="attn-muted-toggle" title="' + escapeHtml(t('显示已静默的发现')) + '">' +
         '<input type="checkbox"' + (_attnFilter.showMuted ? ' checked' : '') +
         ' ' + gwAction.on('change', 'attn.toggleMuted') + '> ' +
@@ -182,6 +183,8 @@ function _attnRowHtml(f) {
   } else {
     if (!claimed) btns.push('<button class="btn btn-outline btn-sm" ' + gwAction('attn.setAck', key, 'claimed') + '>' + escapeHtml(t('认领')) + '</button>');
     btns.push('<button class="btn btn-success btn-sm" ' + gwAction('attn.setAck', key, 'acknowledged') + '>' + escapeHtml(t('确认')) + '</button>');
+    // B4：同一任务往往一次产出多条发现，逐条点是把噪音清理成本转嫁给用户。
+    btns.push('<button class="btn btn-outline btn-sm" ' + gwAction('attn.bulkHandleTask', parseInt(String(f.taskId), 10)) + '>' + escapeHtml(t('确认该任务全部')) + '</button>');
     btns.push('<button class="btn btn-outline btn-sm" ' + gwAction('attn.setAck', key, 'muted') + '>' + escapeHtml(t('静默')) + '</button>');
   }
 
@@ -233,20 +236,67 @@ function _attnSetSeverity(val) {
   _renderAttentionList();
 }
 
-// 一键处理只作用于当前筛选的开放发现，复用既有 confirmed 状态和审计 IPC；
-// 不采纳建议、不提交反馈，也不绕过决策工作流。
+// B4：一键确认作用于**服务端认定的当前筛选全集**，不再遍历渲染层缓存里的当前页。
+// 旧实现只处理已加载的一页（默认 20 条），提示却写"当前筛选"，待办超过一页时按几次都
+// 降不到 0——功能名不副实。条数与范围现在都由服务端同一个 CTE 给出。
+// 本操作只标记已确认，不采纳建议、不提交反馈、不改任务状态。
 async function _attnBulkHandleCurrent() {
+  var pending = (_attnCache && _attnCache.counts) ? _attnCache.counts.total : 0;
+  if (!pending) { showToast(t('当前筛选没有可确认的发现'), 'info'); return; }
+  showConfirmModal(t('将确认当前筛选的 {n} 条发现（含未加载的后续页）。此操作只标记已确认，不会自动采纳建议或改变任务状态。', { n: pending }), async function() {
+    var res = await window.api.attention.bulkAck({
+      severity: _attnFilter.severity || '',
+      showMuted: !!_attnFilter.showMuted,
+    });
+    if (!res || res.ok === false) { showToast(gwApiErr(res, t('批量确认失败')), 'error'); return; }
+    var d = res.data || {};
+    // 如实回报：无权限的条数单独说，不混进"已确认"里。
+    if (d.denied > 0) {
+      showToast(t('已确认 {n} 条；另有 {d} 条因无权限未处理', { n: d.acked, d: d.denied }), 'warning');
+    } else {
+      showToast(t('已确认 {n} 条发现', { n: d.acked }), 'success');
+    }
+    await _renderAttentionList();
+    if (window.refreshAttentionBadge) window.refreshAttentionBadge();
+  });
+}
+
+// 次要操作：只确认当前这一页——保留是因为"先处理眼前这批"是真实需求，
+// 但它必须自报是"本页"，不能再冒充"当前筛选"。
+async function _attnBulkHandlePage() {
   var all = (_attnCache && _attnCache.findings) || [];
   var targets = all.filter(function(f) {
-    return (!_attnFilter.severity || f.severity === _attnFilter.severity) &&
-      f.ackState !== 'muted' && f.ackState !== 'acknowledged';
+    return f.ackState !== 'muted' && f.ackState !== 'acknowledged';
   });
-  if (!targets.length) { showToast(t('当前筛选没有可确认的发现'), 'info'); return; }
-  showConfirmModal(t('将确认当前筛选的 {n} 条发现。此操作只标记已确认，不会自动采纳建议或改变任务状态。', { n: targets.length }), async function() {
+  if (!targets.length) { showToast(t('本页没有可确认的发现'), 'info'); return; }
+  showConfirmModal(t('将确认本页的 {n} 条发现。', { n: targets.length }), async function() {
+    var acked = 0;
+    var failed = 0;
     for (var i = 0; i < targets.length; i++) {
-      await window.api.attention.setAck({ findingKey: targets[i].findingKey, state: 'acknowledged' });
+      var r = await window.api.attention.setAck({ findingKey: targets[i].findingKey, state: 'acknowledged' });
+      if (r && r.ok === false) failed++; else acked++;
     }
-    showToast(t('已确认 {n} 条发现', { n: targets.length }), 'success');
+    if (failed) showToast(t('已确认 {n} 条；{d} 条失败', { n: acked, d: failed }), 'warning');
+    else showToast(t('已确认 {n} 条发现', { n: acked }), 'success');
+    await _renderAttentionList();
+    if (window.refreshAttentionBadge) window.refreshAttentionBadge();
+  });
+}
+
+// B4：按任务批量确认。范围仍由服务端裁定（当前筛选 ∩ 该任务），渲染层只传 taskId。
+async function _attnBulkHandleTask(taskId) {
+  var id = parseInt(String(taskId), 10);
+  if (!Number.isFinite(id) || id <= 0) return;
+  showConfirmModal(t('将确认该任务下当前筛选内所有未处理的发现。'), async function() {
+    var res = await window.api.attention.bulkAck({
+      severity: _attnFilter.severity || '',
+      showMuted: !!_attnFilter.showMuted,
+      taskId: id,
+    });
+    if (!res || res.ok === false) { showToast(gwApiErr(res, t('批量确认失败')), 'error'); return; }
+    var d = res.data || {};
+    if (d.denied > 0) showToast(t('已确认 {n} 条；另有 {d} 条因无权限未处理', { n: d.acked, d: d.denied }), 'warning');
+    else showToast(t('已确认 {n} 条发现', { n: d.acked }), 'success');
     await _renderAttentionList();
     if (window.refreshAttentionBadge) window.refreshAttentionBadge();
   });
@@ -274,6 +324,8 @@ gwRegisterActions({
   'attn.popupGoto': function (taskId) { closeModal(); _attnGoto(taskId); },
   'attn.setSeverity': function (val) { _attnSetSeverity(val); },
   'attn.bulkHandle': function () { _attnBulkHandleCurrent(); },
+  'attn.bulkHandlePage': function () { _attnBulkHandlePage(); },
+  'attn.bulkHandleTask': function (taskId) { _attnBulkHandleTask(taskId); },
   'attn.toggleMuted': function (el) { _attnFilter.showMuted = el.checked; _attnFilter.page = 1; _renderAttentionList(); },
   'attn.prevPage': function () { _attnFilter.page = Math.max(1, _attnFilter.page - 1); _renderAttentionList(); },
   'attn.nextPage': function () { _attnFilter.page++; _renderAttentionList(); },

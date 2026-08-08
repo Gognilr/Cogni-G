@@ -2,8 +2,8 @@
 
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
-<!-- current-baseline:active-status=docs/V6.3/list.md -->
-<!-- current-baseline:migration-head=83 -->
+<!-- current-baseline:active-status=docs/V6.4/list.md -->
+<!-- current-baseline:migration-head=90 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
 <!-- current-baseline:gateway-electron=43.2.0 -->
@@ -14,9 +14,10 @@
 
 | 事实 | 当前值 | 权威来源 |
 |---|---|---|
-| 唯一活跃任务状态源 | `docs/V6.3/list.md` | 任务领项、四轴状态与完成记录 |
-| 上一战线 | `docs/V6.2/list.md`（46/46 仓库测试闭环，2026-08-03 归档） | 只作历史实现与外部待证边界来源，不再领项；不外推现场/发布结论 |
-| 数据库迁移 head | `v83` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS` |
+| 唯一活跃任务状态源 | `docs/V6.4/list.md` | 任务领项、四轴状态与完成记录 |
+| 上一战线 | `docs/V6.3/list.md`（安全控制面与仓库门收口，2026-08-07 归档） | 只作历史实现与外部待证边界来源，不再领项；`F1` 仍 `⏸`，不外推现场/发布结论 |
+| 上上一战线 | `docs/V6.2/list.md`（46/46 仓库测试闭环，2026-08-03 归档） | 同上，仅历史来源 |
+| 数据库迁移 head | `v90` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS` |
 | ML 服务端口 | `17765` | `src/main/bootstrap.ts` 与 `ml/server.py` |
 | 主应用 Electron 版本 | `43.2.0`（精确锁定） | 根 `package.json` 与 `package-lock.json` |
 | CdpGateway Electron 版本 | `43.2.0`（精确锁定） | `CdpGateway/package.json` 与 `CdpGateway/package-lock.json` |
@@ -26,6 +27,9 @@
 
 ## 最近一次完整实测
 
+- V6.4 Q1 收口（2026-08-07，Claude Opus 5）：迁移 head 由 `v89` 推进到 **`v90`**（`scaleup_runs` 补 `cross_scope_json` / `cross_scope_hash`，跨装置口径披露的正文与内容哈希**分列存放**——同处一个 JSON 时"改正文顺手改摘要"不需要多写一行代码，分列后才抓得住）。放大推演现在会在两级工艺不一致时显式警示、如实标注"`to` 级工艺未参与任何数值计算 / 未做字段映射"并纳入 `semanticHashRef` 内容哈希；新增 `scaleup_field_mappings` 的建议—人工确认闭环（只有 `CONFIRMED` 进入推演口径，DDL 强制确认人与确认时刻）；`to` 级的字段范围 / 表达式约束 / 设备能力接成**可行性边界**并给出可实现性判定；规模基准两套键都缺时**响亮拒绝**，不再按 1 倍静默估算。**先红后绿**：把编译产物回退成修复前形态实测 `5/18 exit 1`（④ 的红点原文 `实际 ok=true（scale_ratio=null）`），还原后 `18/18 exit 0`。实测：`npm run build` exit 0；`test:v64-q1-scaleup-scope` exit 0（18/18）；**主回归 exit 0（1223/0/33，共 1256）**；`ipc:contract`（renderer 588/933、preload 588、handlers 726、preload-only 0）、`ipc-new-handler-gate`（726 channel）、`r2-preload-classification-gate`、`test:v64-b1-preload-stepup`、`i18n:check`、`design:lint`、`inline-handler-census`、`docs-truth-check`（DDL 事实源 197 表 / **2204** 列，+2 恰为本次两列）、`doc-link-check` 均 exit 0；15 个 `test:v64-*` 门逐个 exit 0。**完整 `npm run verify` 本轮实测 exit 1，不据此宣称完整门通过**——卡点是两条与 Q1 无关的既有红点，已登记为 `docs/V6.4/list.md` §7 的 O64-3（D1 的 fail-closed 快照自动发布 × O64-1 的聚合值无血缘 ⇒ 多样本窗口下建生产任务 100% 失败）与 O64-4（M1 只降不升门被 U1/G2/U3 的页面行数增长顶红，未调基线）。同轮另修两个由完整门逼出的既有缺陷：D3 把 `recycle_ratio` 正确标为 MV 后 O1 编译对**无量纲量**恒判缺单位（判据改为守"是否真的知道量纲"，`RATIO/DIMENSIONLESS/COUNT` 视为显式无量纲）、`v60-f3` 夹具从未走过 `grantAccess` 授权。四轴不变：现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。未执行 Git commit/push。
+- V6.4 B2/B3 迁移推进（2026-08-07，Claude Opus 5）：迁移 head 由 `v83` 推进到 **`v85`**。`v84` 删除外发审计的 Token 计价列 `payload_cost_estimate`（负责人裁定删除 Token 计价整维：本产品的决策边际经济指工艺经济，不是 LLM API 花费）；`v85` 把 `batch_genealogy` 的旧种类词汇 `raw/batch` **归一**为 `material/production`，并用建表重建法给两个 kind 列补 CHECK 约束。`v85` 的 RENAME 用 `PRAGMA legacy_alter_table` 包住——`ALTER TABLE … RENAME` 会重解析整个 schema，老库升级链里一处既有的损坏触发器会在此炸出与本迁移无关的报错。同轮修掉 `v84` 在老库升级链上的 fail-closed 误伤（该表由 `legacy-baseline` 建、只对 version=0 的库跑，停在 v1/v2 的历史 fixture 本就没有它），并给迁移可靠性门补登记 v84/v85 的迁移包产物（删列包的产物是「该列不存在」，须用 `NOT EXISTS` 判定）。实测：主回归 `test/run-tests.js` **exit 0（1223/0/33，共 1256）**、`test:v64-b1-model-default` / `test:v64-b2-cost-removal` / `test:v64-b3-genealogy` 均 exit 0、`ipc:contract` / `ipc-new-handler-gate` / `i18n:check` / `design:lint` / `docs-truth-check` / `doc-link-check` 均 exit 0。**完整 `npm run verify` 本轮未跑，不据此宣称完整门通过。**
+- V6.4 A0 切线（2026-08-07，经项目负责人"按照计划开工"明确裁定）：活跃状态源由 `docs/V6.3/list.md` 切到 `docs/V6.4/list.md`。切线时迁移 head 保持 `v83`（现读 `src/main/migrations/registry.ts`，最高 `v083`），Node `24.14.1` / npm `11.11.0` / Electron `43.2.0` 与机器标记一致；工作区除 V6.4 文档与本次 A0 改动外，仅保留负责人自己对 `docs/V6.0/60天上线手册_v1.md` 的既有修改，未清理。**A0 同时修掉一个路径写死的门**：`scripts/docs-truth-check.js` 的活跃战线四轴/动态事实断言原按 `docs/V6.3/list.md` 单一路径读取，切线后会继续守着已归档清单而让真正在领项的清单无人看守；已改为从 `current-baseline:active-status` 解析（函数更名 `validateV63DocsTruth` → `validateActiveLineDocsTruth`），并补三条自检反例：标记缺失响亮失败、断言真的跟随标记改向、"上一战线已归档"不接受自指句。A0 只改入口、基线、活跃清单与该门，不改业务源码，按共同契约分级验证走文档级，不机械重跑完整 `verify`。
 - V6.3 O 系列遗留开放项收口（2026-08-06，Claude Opus 5 审核线第二轮，本工作区未提交状态）：`docs/V6.3/list.md` §10 登记的 O-1～O-6 六项全部落地，每项均带反例门。迁移 head 由 `v82` 推进到 **`v83`**（O-4 新增追加式 `decision_pipeline_run_events`，含 `audit_logs` 存量回填，回填前按仓库纪律 `PRAGMA table_info` 探 `action_target_uuid` 可选列）。要点：O-2 为 `assertEntityAccess` 通用 admin 早退分支补 `entity_access_admin_bypass` 记账（判据与 S4 一致，仅在非 admin 路径本不会放行时记；60s 抑制窗口为**有损**记账并在 `detail_json` 中显式披露）；O-3 把 `dataset_snapshot_id` 绑定到既有 `model_training_candidates.dataset_sha256` 并重算校验哈希漂移，**未新增迁移**（登记时"需新建快照登记表"的判断已更正）；O-4 编排器改为只读不参与归档的台账、审计行与台账行同事务写入；O-5 评分器复用 census 的剥注释与属性赋值排除语义，实测误报 16→0；O-6 语义哈希门补同文件一次赋值间接写法，覆盖边界（不做跨函数/跨模块流分析）在门内注释与运行输出中如实打印。**O-6 的首次处置被负责人否决并已重做**：新暴露的 6 处存量原以"摘要已落库/已外发，换算法会让历史行失配"为由冻结，该理由不成立（系统未进入生产、库里全是种子数据），7 处摘要已全部迁到 `semanticHashRef`，间接站点计数 6→0、总存量 23→15；顺带修正 `requestPayloadHash` 截断到 16 位（无法比对也谈不上防篡改）与 `c5PayloadHash` 送进 C5 证据契约会因非 64 位十六进制被静默丢弃两处实现缺陷。剩余 15 处相邻写法存量同样无历史数据顾虑，只是尚未逐个复核语义域与落库形态。
 - V6.3 直哈希存量清零（2026-08-06 同日第三轮，负责人指示"一块清理掉"）：剩余 15 处全部迁完，`scripts/semantic-hash-gate.js` 的 `LEGACY_DIRECT_BASELINE` **清空为 `{}`**，生产 `createHash` 调用由 74 降至 **59**，直哈希站点计数 0。承载位置自由的 9 处存完整 `semanticHashRef` 引用串；承载位置硬校验裸 64 位十六进制或摘要要拼进固定形状标识（`i7-<32hex>`、`m3:<hex>`）的 9 处走新增的 `semanticSha256Hex(domain, value)`——与 `semanticHashRef` 共用唯一的 `semanticPreimage()`，两者不可能算出不同摘要。三处非机械迁移必须记住：①`batch-economic-accounting` 的 `sha()` 与 `handover-batch-ingestion` 的 `sha256()` 各自服务两种语义，**共用无域助手时载荷字节偶然相同即撞哈希**，已改为域由调用方给；②`recommendation-effectiveness` 的 `dataset_sha256` 与 `formal-training-run-service` 共用同一列、对方按 `datasetSha256()` 重算比对，**写成引用串会让 O-3 的 `assertDatasetSnapshotBound` 恒判 `DATASET_SNAPSHOT_HASH_DRIFT`**，故改走同一套 `canonicalizeDatasetSnapshot` + `datasetSha256`（顺带修掉旧写法的键序依赖）；③`pack.content` 是 `.cgpack` **磁盘交换格式**，换算法即破坏格式兼容，19 个随包资源已用 `scripts/build-industry-packs.js` 与 `npx electron scripts/build-needle-coke-demo-pack.js` 重生成并逐个复验，用户手上导出的旧包会响亮失败——有意取舍。另修 `test/domains/demo-governance-license.js` 的 S113-2：名为"往返 sha256 校验通过"却只断言摘要形状，已补篡改 `payload.graph_nodes` 必须被 `parsePackFile` 拒绝的真反例。本轮完整 `npm run verify` **exit 0**（退出码单独落盘后回读；主回归 `1223 passed / 0 failed / 33 skipped`，共 1256；日志无 `SOURCE_POLLUTION`）。四轴不变：现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go，`F1` 继续 `⏸`；本轮无新增迁移，head 保持 `v83`；未执行 Git commit/push。
 - 同轮门禁纪律（累计第 4～5 次）：后台任务通知两次回报 "exit code 0"，落盘退出码实为 `1 / 1`——**通知不可作为门禁结论**。两轮红点**都是只断言取值形状的哈希断言**（`assert.match(x, /^[a-f0-9]{64}$/)`），名字写着"校验通过"却既不证明哈希算的是这份数据、也不证明篡改会被拒。已就地做实而不是把正则改宽：`v60-external-review-b4` 改为用同一入口对 `ledger.evidence` 独立复算；`v60-j3-economic-traceability` 因哈希载荷含未暴露的 `selected` 段无法复算，改为至少断言到**域**（域写错以前查不出来）；`demo-governance-license` S113-2 补真篡改反例。教训：跨模块换哈希实现前，除了 grep 旧实现的名字字符串，还要 grep 被改字段的形状正则——它们会成批失败，而那正是把它们做实的时机。

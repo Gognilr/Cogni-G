@@ -16,6 +16,7 @@ import { getDatabase } from '../database';
 import { capabilityManager } from '../ipc-capabilities';
 import { licenseService } from '../../services/license-service';
 import { scaleupService } from '../../services/scaleup-service';
+import { scaleupFieldMappingService } from '../../services/scaleup-field-mapping-service';
 import { mechanismCorrelationService } from '../../services/mechanism-correlation-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { executePolicy, parseIpcInput } from '../ipc-policy';
@@ -75,6 +76,16 @@ export function registerScaleupHandlers(ctx: IpcContext): void {
     } catch (e) {
       return ipcErr('CAPABILITY_REQUIRED', (e as Error).message);
     }
+  }
+
+  /**
+   * 许可证守卫的抛出形态。抽成独立函数而不是在每个 handler 里就地拼错误对象：
+   * `ipc-new-handler-gate` 规则③禁止在 handler 体内手搓带 errorCode 却缺 messageCode 的
+   * 裸对象——那会绕过 ipcErr 工厂给 messageCode 的默认值，使前端拿不到可本地化的原因码。
+   */
+  function throwIfUnlicensed(): never | void {
+    const err = requireScaleupLicense();
+    if (err) throw Object.assign(new Error(err.errorMsg), { errorCode: err.errorCode, messageCode: err.errorCode });
   }
 
   /** V5.4 M2：机理关联式库（读取免 token，写复用 scaleup.edit）。 */
@@ -381,6 +392,104 @@ export function registerScaleupHandlers(ctx: IpcContext): void {
     }
     try { return ipcOk(scaleupService.getFamilySummary(pid)); }
     catch (e) { return ipcErr('FAMILY_SUMMARY_FAILED', (e as Error).message); }
+  });
+
+  // ── V6.4 Q1：跨装置口径披露与级别间字段映射 ───────────────────────────────
+  // 纪律：建议（SUGGESTED）只是候选，绝不进入计算；只有人工确认（CONFIRMED，DB 强制
+  // 带确认人与确认时刻）才被推演取用。因此四个写通道全部要 scaleup.edit token。
+
+  /** Q1-A：读取某次推演固化的跨装置口径披露 + 内容哈希校验结果（只读，免 token）。 */
+  ipcMain.handle('scaleup:crossScope', (_event, runId: unknown) => {
+    const licErr = requireScaleupLicense(); if (licErr) return licErr;
+    const parsed = parseIpcInput(z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]), runId);
+    if (!parsed.ok) return parsed.result;
+    const rid = parseInt(String(parsed.data), 10);
+    ctx.assertEntityAccess('scaleup_run', rid, 'read');
+    try {
+      return ipcOk({
+        cross_scope: scaleupService.getCrossScope(rid),
+        verification: scaleupService.verifyCrossScopeHash(rid),
+      });
+    } catch (e) { return ipcErr('CROSS_SCOPE_READ_FAILED', (e as Error).message); }
+  });
+
+  /** Q1-B：列出某工艺对的全部映射（含建议/已确认/已否决，只读，免 token）。 */
+  ipcMain.handle('scaleup:listFieldMappings', (_event, input: unknown) => {
+    const licErr = requireScaleupLicense(); if (licErr) return licErr;
+    const parsed = parseIpcInput(
+      z.object({ from_process_code: z.string().trim().min(1), to_process_code: z.string().trim().min(1) }),
+      input,
+    );
+    if (!parsed.ok) return parsed.result;
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('AUTH_REQUIRED', (e as Error).message); }
+    try {
+      return ipcOk({
+        mappings: scaleupFieldMappingService.listMappings(parsed.data.from_process_code, parsed.data.to_process_code),
+        counts: scaleupFieldMappingService.countByStatus(parsed.data.from_process_code, parsed.data.to_process_code),
+        from_field_codes: scaleupFieldMappingService.processFieldCodes(parsed.data.from_process_code),
+        to_field_codes: scaleupFieldMappingService.processFieldCodes(parsed.data.to_process_code),
+      });
+    } catch (e) { return ipcErr('LIST_FIELD_MAPPINGS_FAILED', (e as Error).message); }
+  });
+
+  /** Q1-B：按 field_dictionary 语义生成建议。只写 SUGGESTED，不改任何已有行。 */
+  ipcMain.handle('scaleup:suggestFieldMappings', (_event, input: unknown, token?: string) => {
+    return executePolicy(ctx, 'scaleup:suggestFieldMappings', token, input,
+      z.object({
+        project_id: z.number().int().positive(),
+        from_process_code: z.string().trim().min(1),
+        to_process_code: z.string().trim().min(1),
+      }),
+      data => scaleupFieldMappingService.suggestMappings(data.from_process_code, data.to_process_code), {
+        licenseGuard: throwIfUnlicensed,
+        entityGuard: data => { ctx.assertEntityAccess('project', data.project_id, 'write'); },
+      });
+  });
+
+  /** Q1-B：人工确认一条映射。确认人取服务端会话，不接受前端传入。 */
+  ipcMain.handle('scaleup:confirmFieldMapping', (_event, input: unknown, token?: string) => {
+    return executePolicy(ctx, 'scaleup:confirmFieldMapping', token, input,
+      z.object({ project_id: z.number().int().positive(), mapping_id: z.number().int().positive() }),
+      data => {
+        const user = ctx.currentUser();
+        return scaleupFieldMappingService.confirmMapping(data.mapping_id, { userId: user.id, name: user.display_name || user.username });
+      }, {
+        licenseGuard: throwIfUnlicensed,
+        entityGuard: data => { ctx.assertEntityAccess('project', data.project_id, 'write'); },
+      });
+  });
+
+  /** Q1-B：人工否决一条映射（保留行以抑制重复建议）。 */
+  ipcMain.handle('scaleup:rejectFieldMapping', (_event, input: unknown, token?: string) => {
+    return executePolicy(ctx, 'scaleup:rejectFieldMapping', token, input,
+      z.object({ project_id: z.number().int().positive(), mapping_id: z.number().int().positive() }),
+      data => {
+        const user = ctx.currentUser();
+        return scaleupFieldMappingService.rejectMapping(data.mapping_id, { userId: user.id, name: user.display_name || user.username });
+      }, {
+        licenseGuard: throwIfUnlicensed,
+        entityGuard: data => { ctx.assertEntityAccess('project', data.project_id, 'write'); },
+      });
+  });
+
+  /** Q1-B：人工指定一条映射（用于自动建议给不出唯一答案的字段），落地即已确认。 */
+  ipcMain.handle('scaleup:setFieldMapping', (_event, input: unknown, token?: string) => {
+    return executePolicy(ctx, 'scaleup:setFieldMapping', token, input,
+      z.object({
+        project_id: z.number().int().positive(),
+        from_process_code: z.string().trim().min(1),
+        to_process_code: z.string().trim().min(1),
+        from_field_code: z.string().trim().min(1),
+        to_field_code: z.string().trim().min(1),
+        note: z.string().nullable().optional(),
+      }),
+      data => {
+        const user = ctx.currentUser();
+        return scaleupFieldMappingService.upsertManualMapping(data, { userId: user.id, name: user.display_name || user.username });
+      }, {
+        licenseGuard: throwIfUnlicensed,
+        entityGuard: data => { ctx.assertEntityAccess('project', data.project_id, 'write'); },
+      });
   });
 
   /**

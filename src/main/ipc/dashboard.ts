@@ -13,10 +13,19 @@ import { IpcContext } from '../ipc-context';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { getDatabase } from '../database';
 import { mlBridgeService } from '../../services/ml-bridge-service';
-import { queryAttentionOutstanding } from '../../services/attention-query-service';
+import { queryAttentionOutstanding, bulkAckAttention } from '../../services/attention-query-service';
 import { CapabilityGateProgress, evaluateCapabilityGates } from '../../services/capability-gate-contract';
 import { mlReadinessService } from '../../services/ml-readiness-service';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
+import { parseIpcInput } from '../ipc-policy';
+import { z } from 'zod';
+
+/** B4：批量确认的入参契约。severity 只接受列表用的三档；taskId 为可选的「按任务确认」收窄。 */
+const AttentionBulkAckSchema = z.object({
+  severity: z.enum(['critical', 'high', 'medium']).optional().or(z.literal('')),
+  showMuted: z.boolean().optional(),
+  taskId: z.number().int().positive().optional(),
+}).strict();
 
 // B1 分析发现汇聚：一条「待办发现」的归一化形状（任务派生静态快照，非实时遥测）
 export interface AttentionFinding {
@@ -265,6 +274,23 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
     const db = getDatabase();
     const actor = ctx.currentUser();
     return ipcOk(queryAttentionOutstanding(db, actor, rawParams));
+  });
+
+  // B4：按当前筛选批量确认。范围判定在服务端用与列表同一个 CTE 完成，不接受渲染层传来的
+  // findingKey 清单——那等于让渲染层决定"当前筛选"是什么，正是旧实现只确认当前页的成因。
+  // 权限逐条走 assertEntityAccess，无权者跳过并如实回报条数，绝不因为是批量就放宽。
+  ipcMain.handle('attention:bulkAck', (_event, rawParams?: unknown) => {
+    const parsed = parseIpcInput(AttentionBulkAckSchema, rawParams ?? {});
+    if (!parsed.ok) return parsed.result;
+    const db = getDatabase();
+    const actor = ctx.currentUser();
+    try {
+      return ipcOk(bulkAckAttention(db, actor, parsed.data, (recommendationId: number) => {
+        ctx.assertEntityAccess('recommendation', recommendationId, 'write');
+      }));
+    } catch (e) {
+      return ipcErr('ACK_BULK_FAILED', (e as Error).message);
+    }
   });
 
   // 设置某条发现的处置态（确认/静默/认领/恢复）。低危用户操作，免 Capability Token，

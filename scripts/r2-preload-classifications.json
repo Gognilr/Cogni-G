@@ -3274,7 +3274,7 @@
       ],
       "disposition": "needs-review-before-removal",
       "removeFromPreload": true,
-      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
+      "removalBlockedBy": "V6.4 D1: the snapshot is now published automatically by the main process inside the production-batch task-creation transaction (services/evidence-snapshot-autopublish.ts). The renderer must NOT gain a write path to it; the earlier reason 'no renderer consumer' understated this - the correct reason is that a renderer-reachable publish entry would reintroduce the manual, skippable step D1 removed."
     },
     {
       "api": "predictionObservation.recordPrediction",

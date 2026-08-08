@@ -293,9 +293,11 @@ contextBridge.exposeInMainWorld('api', {
     getConstraintRuleDetail: (ruleId: number) => ipcRenderer.invoke('rule:getConstraintRuleDetail', ruleId),
     updateConstraintRule: (ruleId: number, data: unknown, capabilityToken?: string) => ipcRenderer.invoke('rule:updateConstraintRule', ruleId, data, capabilityToken),
     deleteConstraintRule: (ruleId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:deleteConstraintRule', ruleId, capabilityToken),
-    // V5.3 E1 表达式约束规则（规则引擎 2.0）：list/save 免 token，delete 需 Capability 二次确认
+    // V5.3 E1 表达式约束规则（规则引擎 2.0）：list 免 token；save/delete 均需 Capability 二次确认。
+    // V6.4 B1 更正：原注释写着"save 免 token"，与 IPC_POLICIES 和 handler 都矛盾——
+    // handler 一直在 consumeCapabilityOrErr，桥接却不传，于是保存表达式约束 100% 失败。
     listExpressionRules: (processCode?: string | null) => ipcRenderer.invoke('rule:listExpressionRules', processCode),
-    saveExpressionRule: (input: unknown) => ipcRenderer.invoke('rule:saveExpressionRule', input),
+    saveExpressionRule: (input: unknown, capabilityToken?: string) => ipcRenderer.invoke('rule:saveExpressionRule', input, capabilityToken),
     deleteExpressionRule: (ruleId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:deleteExpressionRule', ruleId, capabilityToken),
     confirmDraftRule: (ruleId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:confirmDraftRule', ruleId, capabilityToken),
     ignoreDraftRule: (ruleId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:ignoreDraftRule', ruleId, capabilityToken),
@@ -322,7 +324,7 @@ contextBridge.exposeInMainWorld('api', {
     getVersionWinRates: (templateCode: string) => ipcRenderer.invoke('prompt:getVersionWinRates', templateCode),
     getVersionDetail: (templateCode: string, versionNo: string) => ipcRenderer.invoke('prompt:getVersionDetail', templateCode, versionNo),
     createVersion: (data: unknown) => ipcRenderer.invoke('prompt:createVersion', data),
-    activateVersion: (templateCode: string, versionNo: string) => ipcRenderer.invoke('prompt:activateVersion', templateCode, versionNo),
+    activateVersion: (templateCode: string, versionNo: string, capabilityToken?: string) => ipcRenderer.invoke('prompt:activateVersion', templateCode, versionNo, capabilityToken),
     getProcessDomainBlock: () => ipcRenderer.invoke('prompt:getProcessDomainBlock'),
     setProcessDomainBlock: (processCode: string, text: string) => ipcRenderer.invoke('prompt:setProcessDomainBlock', processCode, text),
   },
@@ -332,7 +334,7 @@ contextBridge.exposeInMainWorld('api', {
     listProviders: () => ipcRenderer.invoke('model:listProviders'),
     saveProvider: (config: unknown) => ipcRenderer.invoke('model:saveProvider', config),
     deleteProvider: (id: string) => ipcRenderer.invoke('model:deleteProvider', id),
-    setDefaultProvider: (id: string) => ipcRenderer.invoke('model:setDefaultProvider', id),
+    setDefaultProvider: (id: string, capabilityToken?: string) => ipcRenderer.invoke('model:setDefaultProvider', id, capabilityToken),
     testConnection: (id: string) => ipcRenderer.invoke('model:testConnection', id),
     diagnoseConnection: (id: string) => ipcRenderer.invoke('model:diagnoseConnection', id),
     resetProviders: () => ipcRenderer.invoke('model:resetProviders'),
@@ -549,6 +551,12 @@ contextBridge.exposeInMainWorld('api', {
     grant:          (p: unknown) => ipcRenderer.invoke('accessScope:grant', p),
     revoke:         (scopeId: number) => ipcRenderer.invoke('accessScope:revoke', scopeId),
   },
+  // D1：业务职责授权（governance_acl_grants）。此前 grantAccess 零调用者，等于该层永久不可达。
+  governance: {
+    listDuties: (userId: number) => ipcRenderer.invoke('governance:listDuties', userId),
+    grantDuty:  (p: unknown) => ipcRenderer.invoke('governance:grantDuty', p),
+    revokeDuty: (p: unknown) => ipcRenderer.invoke('governance:revokeDuty', p),
+  },
   // P3-T1: 许可证管理命名空间
   license: {
     getStatus: () => ipcRenderer.invoke('auth:getLicenseStatus'),
@@ -570,6 +578,8 @@ contextBridge.exposeInMainWorld('api', {
   attention: {
     getOutstanding: (params?: { limit?: number; offset?: number; severity?: string; showMuted?: boolean }) => ipcRenderer.invoke('attention:getOutstanding', params),
     setAck: (params: { findingKey: string; state: string; note?: string }) => ipcRenderer.invoke('attention:setAck', params),
+    // B4：按筛选（可再按任务）在服务端单事务内批量确认，范围不由渲染层缓存决定。
+    bulkAck: (params?: { severity?: string; showMuted?: boolean; taskId?: number }) => ipcRenderer.invoke('attention:bulkAck', params),
   },
   // H4：经济性标注（系数属 C 级商业机密，永不出境，仅本地展示层使用）
   economics: {
@@ -651,6 +661,15 @@ contextBridge.exposeInMainWorld('api', {
     diffTopology: (projectId: number, levelA: string, levelB: string) => ipcRenderer.invoke('scaleup:diffTopology', projectId, levelA, levelB),
     recordActuals: (params: unknown, token?: string) => ipcRenderer.invoke('scaleup:recordActuals', params, token),
     getActualCandidates: (runId: number, taskId?: number) => ipcRenderer.invoke('scaleup:getActualCandidates', runId, taskId),
+    // V6.4 Q1：跨装置口径披露（读）与级别间字段映射（建议/确认/否决/人工指定，写需 token）。
+    // 四个写通道在 IPC_POLICIES 里都声明了 scaleup.edit step-up，故必须透传 token——
+    // 漏传就是 B1 那类"100% 失败却提示成功"的缺陷，preload-stepup-token-gate 会报红。
+    crossScope: (runId: number) => ipcRenderer.invoke('scaleup:crossScope', runId),
+    listFieldMappings: (params: unknown) => ipcRenderer.invoke('scaleup:listFieldMappings', params),
+    suggestFieldMappings: (params: unknown, token?: string) => ipcRenderer.invoke('scaleup:suggestFieldMappings', params, token),
+    confirmFieldMapping: (params: unknown, token?: string) => ipcRenderer.invoke('scaleup:confirmFieldMapping', params, token),
+    rejectFieldMapping: (params: unknown, token?: string) => ipcRenderer.invoke('scaleup:rejectFieldMapping', params, token),
+    setFieldMapping: (params: unknown, token?: string) => ipcRenderer.invoke('scaleup:setFieldMapping', params, token),
   },
   // G0：行业包导入导出（管理员；导入需 Capability Token op=pack.import）
   pack: {
@@ -923,6 +942,7 @@ contextBridge.exposeInMainWorld('api', {
   trace: {
     up:      (kind: string, code: string)                           => ipcRenderer.invoke('trace:up', kind, code),
     down:    (kind: string, code: string)                           => ipcRenderer.invoke('trace:down', kind, code),
+    listCodes: (kind: string)                                       => ipcRenderer.invoke('trace:listBatchCodes', kind),
     seedAll: (token?: string)                                       => ipcRenderer.invoke('trace:seedAll', token),
   },
   sop: {

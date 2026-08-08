@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "ammonia",
-    "created_at": "2026-08-06T14:09:02.524Z"
+    "created_at": "2026-08-07T14:44:13.391Z"
   },
   "payload": {
     "equipment_classes": [
@@ -1443,7 +1443,27 @@
         "nh3_space_velocity",
         "nh3_recycle_inert"
       ]
-    }
+    },
+    "expression_rules": [
+      {
+        "name": "演示·空速应高于氨冷凝温度",
+        "process_code": "ammonia",
+        "severity": "soft",
+        "enabled": 0,
+        "expr_json": {
+          "t": "bin",
+          "op": ">",
+          "l": {
+            "t": "field",
+            "code": "nh3_space_velocity"
+          },
+          "r": {
+            "t": "field",
+            "code": "nh3_condenser_temp"
+          }
+        }
+      }
+    ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:994b4240c70942e4b263597370e19d8e7f1f4510bdd6b3e34076689b3149404e"
+  "sha256": "semantic-sha256:v1:pack.content:741e3e7d24679534cc7ee59e8a4ad4ee5080eda3efa93480ad9097968949aab7"
 }

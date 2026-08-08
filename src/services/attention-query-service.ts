@@ -149,3 +149,69 @@ export function queryAttentionOutstanding(
 
   return { findings, total: countRow.total, counts, limit: normalized.limit, offset: normalized.offset };
 }
+
+export interface AttentionBulkAckResult {
+  matched: number;
+  acked: number;
+  denied: number;
+  deniedFindingKeys: string[];
+}
+
+/**
+ * B4：按**当前筛选**批量确认。
+ *
+ * 原实现的"一键确认当前筛选"只遍历渲染层缓存里的当前页（limit 默认 20），却在提示里说
+ * "当前筛选"，于是待办超过一页时按几次都降不到 0——功能名不副实。这里把范围判定搬到
+ * 服务端：用与列表**同一个** CTE 选出候选，范围一致由构造保证，而不是靠两处各写一遍。
+ *
+ * ⚠ 权限不放宽：逐条走与单条路径同等的 `assertEntityAccess`，无权的**跳过并如实计数**，
+ * 不静默吞掉、也不因为一条无权就整批失败。批量不是跳过 ACL 的理由。
+ */
+export function bulkAckAttention(
+  db: Database.Database,
+  actor: AttentionQueryActor,
+  rawParams: unknown,
+  assertWritable: (recommendationId: number) => void,
+): AttentionBulkAckResult {
+  const normalized = normalizeParams(rawParams);
+  const params = rawParams && typeof rawParams === 'object' ? rawParams as { taskId?: unknown } : {};
+  const taskIdRaw = parseInt(String(params.taskId == null ? 0 : params.taskId), 10);
+  const taskId = Number.isSafeInteger(taskIdRaw) && taskIdRaw > 0 ? taskIdRaw : 0;
+  const adminScope = actor.role === 'admin' ? 1 : 0;
+
+  const rows = db.prepare(`${CANDIDATE_CTE}
+    SELECT id FROM candidates
+     WHERE (? = '' OR severity = ?)
+       AND (? = 1 OR ack_state != 'muted')
+       AND ack_state NOT IN ('acknowledged','muted')
+       AND (? = 0 OR task_id = ?)
+  `).all(
+    adminScope, actor.id,
+    normalized.severity, normalized.severity,
+    normalized.showMuted ? 1 : 0,
+    taskId, taskId,
+  ) as Array<{ id: number }>;
+
+  const denied: string[] = [];
+  const writable: number[] = [];
+  for (const row of rows) {
+    try { assertWritable(row.id); writable.push(row.id); }
+    catch { denied.push(`rec:${row.id}`); }
+  }
+
+  const upsert = db.prepare(
+    `INSERT INTO attention_acks (finding_key, ack_state, ack_user_id, ack_user_name, note, updated_at)
+     VALUES (?, 'acknowledged', ?, ?, NULL, datetime('now'))
+     ON CONFLICT(finding_key) DO UPDATE SET
+       ack_state = 'acknowledged', ack_user_id = excluded.ack_user_id,
+       ack_user_name = excluded.ack_user_name, updated_at = datetime('now')`,
+  );
+  // 单事务：批量确认要么整体生效要么整体不生效，不留"确认了一半"的中间态——
+  // 那种中间态在界面上与"按钮没反应"无法区分，正是本项要根治的现象。
+  const actorName = (db.prepare('SELECT display_name FROM users WHERE id = ?').get(actor.id) as { display_name: string } | undefined)?.display_name ?? null;
+  db.transaction(() => {
+    for (const id of writable) upsert.run(`rec:${id}`, actor.id, actorName);
+  })();
+
+  return { matched: rows.length, acked: writable.length, denied: denied.length, deniedFindingKeys: denied.slice(0, 20) };
+}

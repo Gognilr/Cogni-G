@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "sulfur_recovery",
-    "created_at": "2026-08-06T14:09:02.532Z"
+    "created_at": "2026-08-07T14:44:13.400Z"
   },
   "payload": {
     "equipment_classes": [
@@ -1112,7 +1112,27 @@
         "sru_converter2_temp",
         "sru_tail_gas_so2"
       ]
-    }
+    },
+    "expression_rules": [
+      {
+        "name": "演示·酸性气燃烧炉温度应高于尾气 SO₂ 排放",
+        "process_code": "sulfur_recovery",
+        "severity": "soft",
+        "enabled": 0,
+        "expr_json": {
+          "t": "bin",
+          "op": ">",
+          "l": {
+            "t": "field",
+            "code": "sru_furnace_temp"
+          },
+          "r": {
+            "t": "field",
+            "code": "sru_tail_gas_so2"
+          }
+        }
+      }
+    ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:7b17c0db92453dcc8a7cad3cbef4255f6acbcc0c923c7c5e3c629ec9d60d90e2"
+  "sha256": "semantic-sha256:v1:pack.content:ae3c3b82d9cd6e5f2fe899926a2e5c88eb0d372def67f464871cfde66dc8998e"
 }

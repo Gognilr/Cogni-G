@@ -341,15 +341,34 @@ async function mlRefreshReadiness() {
       { key: 'mechanism', label: t('机理发现 (SINDy)') },
       { key: 'clustering', label: t('工况自动分群') }
     ];
+    // 经 window._mlReadinessGetFn 间接调用：contextBridge 暴露的 window.api 是深冻结的，
+    // 测试无法直接替身来构造"一张成功卡+多张失败卡混排"的场景验证 U3 等高/字号骨架。
+    // 兜底分支必须写成**真实调用**而非取函数引用——`ipc-contract-check` 只把
+    // `window.api.x.y(...)` 算作 renderer 消费者，取引用会让它被判成无消费者的 preload-only 暴露。
+    var readinessGetFn = window._mlReadinessGetFn || function (params) { return window.api.ml.readinessGet(params); };
     var results = await Promise.all(capabilities.map(function(capability) {
-      return window.api.ml.readinessGet({ process_code: processCode, capability: capability.key });
+      return readinessGetFn({ process_code: processCode, capability: capability.key });
     }));
-    var html = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">';
+    // U3（TC64-READINESS-CARD）：三张卡片曾各写各的骨架（失败分支短一大截、字号继承
+    // body 的 13px 而非同页其它面板用的 11/12px 档位），同行卡片明显大小不一。
+    // 统一：卡片根节点走 flex 列布局撑满行高，字号一律走 font-scale 档位，
+    // 失败分支复用同一骨架（标题行 + 状态行 + 明细占位）而不是塌缩成两行。
+    // 卡片外层保持纯 block（grid item 本身不建立新的格式化上下文），flex 列布局挪到
+    // 内层 wrapper（height:100%）——Chromium 对"grid item 自身又是 flex 容器"的
+    // align-items:stretch 场合不总是把 stretch 后的行高传导给该 flex 容器自身的
+    // used height，实测会退化成按内容自身高度渲染，三卡因此又不等高。外层保持 block
+    // 可稳定拿到 grid 的 stretch 结果，内层 wrapper 显式 height:100% 再接手撑满。
+    var html = '<div class="ml-readiness-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;align-items:stretch">';
     capabilities.forEach(function(capability, index) {
       var response = results[index];
       var row = response && response.ok ? response.data : null;
+      var cardOpen = '<div class="data-panel ml-readiness-card" style="padding:12px;font-size:calc(12px * var(--font-scale))"><div style="display:flex;flex-direction:column;height:100%">';
+      var cardClose = '</div></div>';
       if (!row) {
-        html += '<div class="data-panel" style="padding:12px"><b>' + escapeHtml(capability.label) + '</b><div style="color:var(--danger);margin-top:6px">' + t('就绪度暂不可用') + '</div></div>';
+        html += cardOpen +
+          '<div style="display:flex;justify-content:space-between;gap:8px;font-weight:600">' + escapeHtml(capability.label) + '<span style="color:var(--danger)">' + escapeHtml(t('就绪度暂不可用')) + '</span></div>' +
+          '<div style="margin-top:8px;color:var(--text-secondary);line-height:1.65;font-size:calc(11px * var(--font-scale));flex:1">—</div>' +
+        cardClose;
         return;
       }
       var labels = Object.keys(row.verified_labels_by_target || {}).reduce(function(sum, key) {
@@ -361,16 +380,16 @@ async function mlRefreshReadiness() {
         return t(blocker.code) + ' ×' + blocker.count;
       });
       var actions = (row.next_actions || []).slice(0, 2).map(function(action) { return t(action.label); });
-      html += '<div class="data-panel" style="padding:12px">' +
-        '<div style="display:flex;justify-content:space-between;gap:8px"><b>' + escapeHtml(capability.label) + '</b><span style="color:' + color + '">' + escapeHtml(state) + '</span></div>' +
-        '<div style="margin-top:8px;color:var(--text-secondary);line-height:1.65">' +
+      html += cardOpen +
+        '<div style="display:flex;justify-content:space-between;gap:8px;font-weight:600"><span>' + escapeHtml(capability.label) + '</span><span style="color:' + color + '">' + escapeHtml(state) + '</span></div>' +
+        '<div style="margin-top:8px;color:var(--text-secondary);line-height:1.65;font-size:calc(11px * var(--font-scale));flex:1">' +
           escapeHtml(t('有效样本') + ' ' + row.effective_sample_count + ' · ' + t('独立批次') + ' ' + row.independent_batch_count) + '<br>' +
           escapeHtml(t('已核验标签') + ' ' + labels + ' · ' + t('时间跨度') + ' ' + row.time_span_days + ' ' + t('天')) + '<br>' +
           escapeHtml(t('原料域') + ' ' + row.raw_material_domain_count + ' · ' + t('工况域') + ' ' + row.operating_domain_count) +
+          (blockers.length ? '<div style="margin-top:7px;color:var(--warning)">' + escapeHtml(blockers.join('；')) + '</div>' : '') +
+          (actions.length ? '<div style="margin-top:7px;color:var(--text-muted)">' + escapeHtml(t('下一动作：') + actions.join('；')) + '</div>' : '') +
         '</div>' +
-        (blockers.length ? '<div style="margin-top:7px;color:var(--warning)">' + escapeHtml(blockers.join('；')) + '</div>' : '') +
-        (actions.length ? '<div style="margin-top:7px;color:var(--text-muted)">' + escapeHtml(t('下一动作：') + actions.join('；')) + '</div>' : '') +
-      '</div>';
+      cardClose;
     });
     panel.innerHTML = html + '</div>';
   } catch (error) {

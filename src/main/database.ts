@@ -18,6 +18,7 @@ import {
 } from './db-migrations';
 import { createCoreSchema } from './db-schema';
 import { seedNeedleCokeEconomicDemo, seedNeedleCokeOperationalDemo } from './db-seeds-demo';
+import { seedNeedleCokeFieldSemantics } from './db-seeds-semantics';
 // V6.0 A1 运行模式：此处刻意只用两个纯读/幂等函数（ensureRuntimeProfile / isDemoSeedAllowed），
 // 二者都接受显式 Database 句柄，故不依赖本模块的 getDatabase() 单例（循环 import 在 CJS 下
 // 按调用期解析，安全）。
@@ -368,7 +369,11 @@ function seedBuiltinNeedleCokeDemo(database: Database.Database): void {
   // 与 seedDemoGraphTopology 之后调用，确保区域/工段/字典/节点已存在再回填）
   seedProcessDefs(database);
 
-  // L3 针状焦经济演示地基：虚构价格账套 + 条目/绑定/边际系数。只补缺，不覆盖用户数据。
+  // D3：字段语义身份回填（须在 importBuiltinNeedleCokePack 之后——字段字典行由行业包建出，
+  // 这里只给已存在的行补语义，不新建字段）。只写仍未标注的行，绝不覆盖用户已标注的语义。
+  seedNeedleCokeFieldSemantics(database);
+
+  // L3 针状焦经济演示地基：虚构价格账套 + 条目/绑定/边际系数。只补缺，不覆盖用户数据。
   seedNeedleCokeEconomicDemo(database);
 
   // L3 针状焦业务演示地基：放大/黄金批次/谱系小样本。

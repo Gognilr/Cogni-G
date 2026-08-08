@@ -3077,6 +3077,46 @@ function updateMqIndicator(status) {
   }
 }
 
+/**
+ * V6.4 B2：阻断码 → 人语说明 + 修复入口。
+ *
+ * 起因是实机上云端分析被 C5 成本门（`C5_COST_PRICE_NOT_CONFIGURED`）拦下，而失败弹窗
+ * 给的四条固定排查指引里**没有一条命中真实原因**，用户被引去检查 Prompt 模板格式。
+ * 成本门已在 B2 中整维删除，但这层"不看原因码、只念固定台词"的缺陷是独立的：
+ * 换成下一个阻断码照样误导。故改为按 `error_message` 里出现的原因码分支。
+ *
+ * 匹配不到任何已知码时，退回通用四条——**不假装认识它**，并明确提示去审计中心看原始记录。
+ */
+var _BLOCK_REASON_GUIDE = [
+  { code: 'C5_CONTEXT_TOKEN_BUDGET_EXCEEDED', text: '外发上下文超出 Token 预算：请缩小任务涉及的测点范围，或在系统设置里调高该模型的上下文预算。' },
+  { code: 'C5_CONTEXT_BYTE_BUDGET_EXCEEDED', text: '外发上下文超出字节上限：同上，先缩小范围再重试。' },
+  { code: 'C5_FINAL_BODY_BYTES_EXCEEDED', text: '最终请求体超出字节上限：提示词模板可能过长，请精简模板或减少附带证据。' },
+  { code: 'C5_FINAL_BODY_TOKEN_BUDGET_EXCEEDED', text: '最终请求体超出本次会话剩余 Token：请开新任务或调高上下文预算。' },
+  { code: 'C5_MULTIPLE_GRAPH_BLOCKS_REQUESTED', text: '请求里出现了多个图谱块：这是内部装配异常，请把任务号提供给维护方。' },
+  { code: 'C5_INVALID_REGISTERED_EVIDENCE_REFERENCE', text: '引用了未登记的证据：请在证据抽屉里重新选择已登记的证据后重试。' },
+  { code: 'C5_CANONICAL_GRAPH_BLOCK_COUNT_MISMATCH', text: '图谱块数量与预期不符：请刷新工艺组态后重试。' },
+  { code: 'C5_FINAL_BODY_NOT_JSON', text: '最终请求体不是合法 JSON：提示词模板可能被改坏，请在提示词中心回滚到可用版本。' },
+  { code: 'DP_BUDGET', text: '今日外发调用次数已达上限：明日重置，或在系统设置里调整差分隐私预算。' },
+  { code: 'CAPABILITY_REQUIRED', text: '缺少二次验证：请重新发起并在弹窗中输入密码。' },
+  { code: 'UNAUTHORIZED', text: '当前账号无权发起该操作：请联系管理员授权。' },
+];
+
+function _blockReasonGuidance(errMsg) {
+  var text = String(errMsg || '');
+  var hits = _BLOCK_REASON_GUIDE.filter(function (item) { return text.indexOf(item.code) >= 0; });
+  if (hits.length) {
+    return '<b>' + t('已识别的阻断原因：') + '</b><br>' +
+      hits.map(function (item) {
+        return '<code style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(item.code) + '</code> — ' + escapeHtml(t(item.text));
+      }).join('<br>');
+  }
+  return '<b>' + t('排查思路：') + '</b><br>' +
+    t('① 确认「模型配置中心」中已配置并启用大模型') + '<br>' +
+    t('② 确认「提示词中心」中对应任务类型有已启用的模板') + '<br>' +
+    t('③ 确认 API Key 正确且账户有余额') + '<br>' +
+    t('④ 以上都正常时，请到「审计中心 → 外发记录」查看本次调用的原始阻断记录') ;
+}
+
 // 主进程通知任务完成
 function onModelCallComplete(result) {
   if (!result) return;
@@ -3096,6 +3136,9 @@ function onModelCallComplete(result) {
   } else {
     var errMsg = result.error_message || t('未知错误');
     showToast(t('任务 #') + taskId + t(' 分析失败'), 'error', 4000);
+    // V6.4 B2：排查指引改为按真实阻断码分支（见 _blockReasonGuidance）。原来的四条
+    // 固定指引在实机上一条都没命中真实原因——当时的真因是 C5 成本门，指引却在说
+    // "检查 Prompt 模板格式"，把排查方向整个带偏。
     showModal(
       t('模型分析失败 — 任务 #') + taskId,
       '<div style="display:flex;flex-direction:column;gap:12px">' +
@@ -3104,11 +3147,7 @@ function onModelCallComplete(result) {
           escapeHtml(errMsg) +
         '</div>' +
         '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
-          '<b>' + t('排查思路：') + '</b><br>' +
-          t('① 确认「模型配置中心」中已配置并启用大模型') + '<br>' +
-          t('② 确认「提示词中心」中对应任务类型有已启用的模板') + '<br>' +
-          t('③ 确认 API Key 正确且账户有余额') + '<br>' +
-          t('④ 若提示"响应解析失败"，请检查提示词输出格式要求') +
+          _blockReasonGuidance(errMsg) +
         '</div>' +
       '</div>',
       '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>' +

@@ -31,6 +31,9 @@ import {
   AccessScopeAlreadyExistsError,
 } from '../../repositories/access-scope-repository';
 import { writeAuthAudit, AuthAuditUnavailableError } from './auth';
+import {
+  governanceService, GOVERNANCE_DUTIES, GOVERNANCE_ACTIONS, GOVERNED_RESOURCE_TYPES,
+} from '../../services/governance-service';
 
 const OptionalCode = z.string().trim().min(1).max(128).nullable().optional();
 
@@ -225,6 +228,87 @@ export function registerAccessScopeHandlers(ctx: IpcContext): void {
       const blocked = auditUnavailable(error);
       if (blocked) return blocked;
       return ipcErr('ACCESS_SCOPE_REVOKE_FAILED', (error as Error).message);
+    }
+  });
+
+  /*
+   * V6.4 D1：业务职责授权（governance_acl_grants）。
+   *
+   * 这一层此前是**死层**：`governanceService.grantAccess()` 在全仓库零调用者，而
+   * `assertResourceAccess()` 有十余处调用者且一律 fail-closed——也就是说凡是走业务职责
+   * 校验的能力（权威证据快照、决策候选流水线、配置变更集、模型验证……）对**所有用户**
+   * 永久不可达，包括管理员，因为该校验没有 admin 旁路。权威证据快照下拉恒空的最后一环
+   * 就卡在这里：数据链打通、根锚登记好之后，仍然没有任何路径能把职责授出去。
+   *
+   * 这里只补授予/回收/查询三个具名 admin 入口，不改授权语义、不加 admin 旁路——
+   * 职责分离（自授复核/批准/验证/激活仍被拒）由 governanceService 原样把守。
+   */
+  const GovernanceGrant = z.object({
+    userId: z.number().int().positive(),
+    duty: z.enum(GOVERNANCE_DUTIES),
+    action: z.enum(GOVERNANCE_ACTIONS),
+    resourceType: z.enum(GOVERNED_RESOURCE_TYPES),
+    resourceId: z.string().trim().min(1).max(256),
+  }).strict();
+
+  ipcMain.handle('governance:grantDuty', (_event, input: unknown) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const parsed = parseIpcInput(GovernanceGrant, input);
+    if (!parsed.ok) return parsed.result;
+    let actor: { id: number; display_name?: string; username: string; role: string };
+    try { actor = ctx.currentUser(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try {
+      // 作用域由主进程按真实业务关系反查，不接受渲染层自报——自报作用域等于自选管辖范围。
+      const scope = governanceService.resolveResourceScope(parsed.data.resourceType, parsed.data.resourceId);
+      const grantId = governanceService.grantAccess(
+        { userId: actor.id, name: actor.display_name || actor.username, role: 'admin' },
+        parsed.data.userId,
+        parsed.data.duty,
+        {
+          action: parsed.data.action,
+          resource_type: parsed.data.resourceType,
+          resource_id: parsed.data.resourceId,
+          scope,
+        },
+      );
+      return ipcOk({ grant_id: grantId });
+    } catch (error) {
+      return ipcErr((error as { errorCode?: string }).errorCode || 'GOVERNANCE_GRANT_FAILED', (error as Error).message);
+    }
+  });
+
+  ipcMain.handle('governance:listDuties', (_event, userId: unknown) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const parsed = parseIpcInput(ScopeId, userId);
+    if (!parsed.ok) return parsed.result;
+    try {
+      return ipcOk(getDatabase().prepare(
+        `SELECT id, business_duty, action, resource_type, resource_id, site_code, plant_code,
+                process_code, batch_id, granted_at, revoked_at
+           FROM governance_acl_grants WHERE user_id = ? ORDER BY granted_at DESC LIMIT 200`,
+      ).all(parsed.data));
+    } catch (error) {
+      return ipcErr('GOVERNANCE_LIST_FAILED', (error as Error).message);
+    }
+  });
+
+  ipcMain.handle('governance:revokeDuty', (_event, input: unknown) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const parsed = parseIpcInput(z.object({
+      grantId: z.string().trim().min(1).max(128),
+      reason: z.string().trim().min(1).max(512),
+    }).strict(), input);
+    if (!parsed.ok) return parsed.result;
+    let actor: { id: number; display_name?: string; username: string };
+    try { actor = ctx.currentUser(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try {
+      governanceService.revokeAccess(
+        { userId: actor.id, name: actor.display_name || actor.username, role: 'admin' },
+        parsed.data.grantId, parsed.data.reason,
+      );
+      return ipcOk({ grant_id: parsed.data.grantId });
+    } catch (error) {
+      return ipcErr((error as { errorCode?: string }).errorCode || 'GOVERNANCE_REVOKE_FAILED', (error as Error).message);
     }
   });
 }

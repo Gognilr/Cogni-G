@@ -14,6 +14,7 @@ import {
 import { applySandboxRedirectAtStartup, getSharedUiPreference, setSharedUiPreference } from './sandbox-mode';
 import { makeLogger } from './logger';
 import { PRODUCT_VERSION_LABEL } from '../shared/product-version';
+import { resolveAppUserModelId, migrateLegacyUserDataDir, resolveAssetPath } from './product-identity';
 
 const log = makeLogger('App');
 
@@ -21,6 +22,30 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let _renderCrashCount = 0; // 渲染进程崩溃自愈计数（防重载风暴，成功加载后归零）
 let _quitBackupAttempted = false; // W4-3：退出备份仅触发一次
+
+// ── A1：产品身份 + userData 一次性搬迁（必须最先做）─────────────────────────
+// setAppUserModelId 必须在任何窗口创建之前：Windows 用 AppUserModelID 决定"这个窗口属于
+// 哪个应用"，不设置时开发态会归到 electron.exe，任务栏显示 Electron 图标、固定到任务栏
+// 也固定错对象。ID 与 package.json 的 build.appId 单一来源，不在两处硬编码。
+//
+// 紧接着做 userData 搬迁，且必须在 `WINDOW_STATE_FILE` 计算、`applySandboxRedirectAtStartup()`
+// 以及 database/logger/ml-paths/backup-trust-service 任何一个被 require **之前**——
+// 它们都在模块顶层就把路径解析好了，晚一步就晚了。
+{
+  const appUserModelId = resolveAppUserModelId();
+  if (appUserModelId) app.setAppUserModelId(appUserModelId);
+  else log.warn('[A1] 未能从 package.json 读到 build.appId，跳过 setAppUserModelId（任务栏图标可能归错应用）');
+
+  // 冒烟/沙箱走的是独立 userData，与老目录搬迁无关，跳过以免把冒烟目录当成"新目录已存在"。
+  if (!process.env.GZT_SMOKE_USERDATA && process.env.GZT_SMOKE !== '1') {
+    const migration = migrateLegacyUserDataDir();
+    if (migration.migrated) {
+      log.info(`[A1] 用户数据目录已搬迁：${migration.legacyPath} → ${migration.targetPath}`);
+    } else if (migration.reason === 'target_exists') {
+      log.warn(`[A1] 新旧用户数据目录同时存在，按新目录启动、旧目录原样保留：${migration.legacyPath}`);
+    }
+  }
+}
 
 // ── 防止非聚焦 / 被遮挡窗口冻结合成帧与定时器（必须在 app ready 前设置）─────────
 // 根因（CDP 实测确认）：登录后启动动画在 DOM 层已正常跑完并把遮罩置 display:none，
@@ -188,7 +213,8 @@ function createWindow(): void {
     minWidth: 800,
     minHeight: 480,
     title: '工智策 - 化工工艺智能决策客户端',
-    icon: path.join(__dirname, '..', '..', 'img', 'gongzhice_windows_icon.ico'),
+    // A1：打包态从 resources/ 取实体文件，不依赖 asar 内读取。
+    icon: resolveAssetPath(path.join('img', 'gongzhice_windows_icon.ico')),
     autoHideMenuBar: true,
     frame: false,
     // 问题#1：消除登录页出现前的暗色空窗闪烁。
@@ -308,7 +334,7 @@ function createWindow(): void {
 
 function createTray(): void {
   // Q2：托盘使用 32px 图标，HiDPI 显示更清晰
-  const iconPath = path.join(__dirname, '..', '..', 'img', 'png', 'gongzhice_icon_32.png');
+  const iconPath = resolveAssetPath(path.join('img', 'png', 'gongzhice_icon_32.png'));
   try {
     tray = new Tray(iconPath);
   } catch {

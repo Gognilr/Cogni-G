@@ -37,6 +37,9 @@ export interface ConstraintFieldInput {
   constraint_type?: string | null;
   variable_role?: string | null;
   decision_role?: string | null;
+  /** v70 语义身份层的量类。`RATIO`/`DIMENSIONLESS`/`COUNT` 是**显式声明的无量纲**。 */
+  quantity_kind?: string | null;
+  canonical_unit?: string | null;
   is_manipulable?: number | boolean | null;
   max_step_change?: number | null;
   monotonic_json?: string | null;
@@ -364,6 +367,8 @@ function readSources(db: DB, input: ConstraintCompilerInput): ConstraintCompiler
       constraint_type: asText(row.constraint_type),
       variable_role: asText(row.variable_role),
       decision_role: asText(row.decision_role),
+      quantity_kind: asText(row.quantity_kind),
+      canonical_unit: asText(row.canonical_unit),
       is_manipulable: row.is_manipulable as number | null,
       max_step_change: finite(row.max_step_change) ? row.max_step_change : null,
       monotonic_json: asText(row.monotonic_json),
@@ -410,6 +415,24 @@ function extractPhysicalBounds(value: unknown, fieldCodes: Set<string>, out: Arr
     }
     extractPhysicalBounds(child, fieldCodes, out, nextPath);
   }
+}
+
+/**
+ * 该字段是否**显式声明**为无量纲量。
+ *
+ * v70 的量类枚举里 `RATIO` / `DIMENSIONLESS` / `COUNT` 表示"这个量本来就没有单位"，
+ * 与"单位不知道"（`UNKNOWN` 或整列留空）是两件完全不同的事。优化操作要求 MV 字段带
+ * 单位与量纲，目的是防止"拿不知道单位的数去比边界"；对确实无量纲的量套这条要求，
+ * 逼出来的只能是一个假单位。
+ *
+ * V6.4 Q1 收口时由 R2 真实窗口旅程逼出来：D3 把 `recycle_ratio`（循环比）的
+ * `decision_role` 正确标成 `MV`，它随之进入 MV 白名单，于是每次 O1 编译都报
+ * `UNIT_MISSING:recycle_ratio` + `DIMENSION_MISSING:recycle_ratio` 并整条流水线 BLOCKED。
+ * 判据改为守"是否真的知道它的量纲"这项能力：显式无量纲即算已知，`UNKNOWN` 仍然报缺。
+ */
+function isDeclaredDimensionless(field: ConstraintFieldInput): boolean {
+  const kind = asText(field.quantity_kind)?.toUpperCase();
+  return kind === 'RATIO' || kind === 'DIMENSIONLESS' || kind === 'COUNT';
 }
 
 function hasExplicitMv(field: ConstraintFieldInput): boolean {
@@ -529,8 +552,11 @@ export class ConstraintCompilerService {
       const field = fieldMap.get(fieldCode);
       if (!field) continue;
       if (OPTIMIZER_OPERATIONS.has(operation)) {
-        if (!asText(field.unit)) failures.push(`UNIT_MISSING:${fieldCode}`);
-        if (!asText(field.dimension)) failures.push(`DIMENSION_MISSING:${fieldCode}`);
+        // 显式无量纲的量（比值/计数）没有单位是**正确状态**，不是信息缺失；
+        // 量类为 UNKNOWN 或未标注的字段仍然照旧报缺。
+        const dimensionless = isDeclaredDimensionless(field);
+        if (!asText(field.unit) && !dimensionless) failures.push(`UNIT_MISSING:${fieldCode}`);
+        if (!asText(field.dimension) && !dimensionless) failures.push(`DIMENSION_MISSING:${fieldCode}`);
         if (!bounds.has(fieldCode)) failures.push(`BOUNDS_MISSING:${fieldCode}`);
       }
     }

@@ -188,9 +188,10 @@ check('TC61-OUTBOUND-011', () => {
 // ── TC61-OUTBOUND-012：报告字段齐备且自洽（审计与界面的数据源） ──────────────
 check('TC61-OUTBOUND-012', () => {
   const pkg = buildPkg(30, 0.5);
-  const r = env.buildOutboundEnvelope(pkg, { tokenBudget: 1000000, maxRequestBytes: 8 * 1024 * 1024, costPerKiloToken: 0.002 });
+  // V6.4 B2：计价维已删除，信封不再接受 costPerKiloToken，也不再产出 costEstimate。
+  const r = env.buildOutboundEnvelope(pkg, { tokenBudget: 1000000, maxRequestBytes: 8 * 1024 * 1024 });
   const rep = r.report;
-  for (const k of ['level', 'blocked', 'metricsBefore', 'metricsAfter', 'drops', 'tokenEstimate', 'byteSize', 'payloadSha256', 'costEstimate', 'costTier']) {
+  for (const k of ['level', 'blocked', 'metricsBefore', 'metricsAfter', 'drops', 'tokenEstimate', 'byteSize', 'payloadSha256', 'costTier']) {
     assert.ok(rep[k] !== undefined, `012: 报告缺字段 ${k}`);
   }
   // O-6 收口：摘要改走 semanticHashRef，对准**实际外发的那串字节**。这里用同一入口独立
@@ -201,7 +202,7 @@ check('TC61-OUTBOUND-012', () => {
     '012: 哈希必须是真实 payload 的哈希（审批凭它防篡改）');
   assert.strictEqual(rep.byteSize, Buffer.byteLength(JSON.stringify(r.payload), 'utf8'),
     '012: 字节数必须是 UTF-8 事实值');
-  assert.ok(rep.costEstimate > 0, '012: 给了单价就必须给出费用估算');
+  assert.ok(!('costEstimate' in rep), '012: V6.4 B2 已删除计价维，信封报告不应再带 costEstimate');
   assert.ok(['low', 'medium', 'high'].includes(rep.costTier), '012: 费用等级必须是三档之一');
 });
 

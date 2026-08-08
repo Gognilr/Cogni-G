@@ -162,11 +162,15 @@ async function runExpressionScaleupParsing({
         const runWithActual = Number(insertRun.run(project.id, predict, risk, econ).lastInsertRowid);
         zdb.prepare("UPDATE scaleup_runs SET actual_json=?, verified_at=datetime('now') WHERE id=?").run(JSON.stringify({ smt4_yield: { value: 82, measured_at: '2026-07-12', source_task_id: 202 }, smt4_purity: { value: 101, measured_at: '2026-07-12', source_task_id: 202 } }), runWithActual);
 
-        await t('SMT4-1 未回录 run 产出八个章节键、免责声明和设备定位说明', () => {
+        await t('SMT4-1 未回录 run 产出必备章节键、免责声明和设备定位说明', () => {
           const report = scaleSvcT4.buildFeasibilityReport(runWithoutActual);
           const keys = Object.keys(report.sections);
-          assertEq(keys.length, 8, '报告必须保留八个章节键');
-          for (const key of ['basic_information_and_provenance', 'prediction_results', 'equipment_risks', 'economic_estimate', 'pi_similarity_and_topology_difference', 'actual_comparison', 'conclusion_and_limitations', 'mechanism_check']) assert(keys.includes(key), `应包含 ${key}`);
+          // V6.4 Q1：原断言写死 `keys.length === 8`，新增一个**正当**章节即转红。
+          // 它要守的能力是"这些必备章节一个都不能少"，不是"章节总数恰好是 8"，
+          // 故改为必备集合的**包含**判定（少一个仍会红），总数不再冻结。
+          const required = ['basic_information_and_provenance', 'prediction_results', 'equipment_risks', 'economic_estimate', 'pi_similarity_and_topology_difference', 'actual_comparison', 'conclusion_and_limitations', 'mechanism_check', 'cross_process_scope_and_feasibility'];
+          for (const key of required) assert(keys.includes(key), `应包含 ${key}`);
+          assert(keys.length >= required.length, `章节数不得少于必备集合：${keys.length} < ${required.length}`);
           assert(report.disclaimer.includes('本报告基于模型推演生成') || report.disclaimer.includes('This report is generated from model simulation'), '免责声明必须存在');
           assert(report.html.includes(report.disclaimer), '免责声明必须写入 HTML 页脚');
           assert(report.html.includes('node_bound') && (report.html.includes('Normalized') || report.html.includes('已归一')), '风险清单应保留匹配方式及单位归一标注');

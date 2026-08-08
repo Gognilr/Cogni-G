@@ -5,21 +5,26 @@
   var VIEW_DEFINITIONS = {
     run: {
       labelKey: '运行视图',
+      // U1：选项后缀——让人在**选之前**就知道该选哪个，而不是选完看说明才知道选错了。
+      optionSuffixKey: '看现场',
       descriptionKey: '选择授权批次、回放状态、查看异常/质量/建议并生成任务',
       readOnly: true,
     },
     analysis: {
       labelKey: '分析视图',
+      optionSuffixKey: '查原因',
       descriptionKey: '沿根因路径、黄金参照、What-if 与证据检查进行分析',
       readOnly: true,
     },
     config: {
       labelKey: '组态视图',
+      optionSuffixKey: '改配置',
       descriptionKey: '编辑拓扑、DXF、字段语义、单位和约束草稿；发布仍需复核',
       readOnly: false,
     },
     audit: {
       labelKey: '审计视图',
+      optionSuffixKey: '追证据',
       descriptionKey: '只读追溯图谱版本、快照、模型、候选、人工决策并导出重放',
       readOnly: true,
     },

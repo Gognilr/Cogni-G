@@ -38,6 +38,8 @@ import { runManifestService } from './run-manifest-service';
 import { workflowService, WorkflowActor } from './workflow-service';
 import { EvidenceEnvelope, heuristicEvidence, insufficientEvidence } from './evidence-contract';
 import { ServiceMessageItem, createWarnCollector, interpolateMessage } from './service-messages';
+import { scaleupFieldMappingService, ResolvedFieldMapping } from './scaleup-field-mapping-service';
+import { semanticHashRef } from '../shared/contracts/canonical-hash';
 
 export type ScaleupLevelName = 'lab' | 'pilot' | 'prod';
 export type ScaleupProjectStatus = 'active' | 'completed' | 'archived';
@@ -127,6 +129,69 @@ export interface ScaleupPrediction {
   base_q90: number | null;
 }
 
+/**
+ * V6.4 Q1-A/B/C′：一次推演的**跨装置口径披露**。
+ *
+ * 三件事装在一起，因为它们回答的是同一个问题——"这次推演到底算的是哪个装置的哪些量"：
+ *   · `disclosure`：如实说明作用域（`to` 级工艺未参与计算）；
+ *   · `field_mapping`：逐字段给出两级口径，未建映射的**标为无映射而不省略**；
+ *   · `feasibility`：把 `to` 级的字段范围 / 表达式约束 / 设备能力当作**可行性边界**来判定。
+ *
+ * 整块内容经 `semanticHashRef` 得到 `content_hash`，与正文**分列存放**（见迁移 v90）。
+ */
+export interface ScaleupCrossScope {
+  schema_version: 1;
+  from_level: string;
+  to_level: string;
+  from_process_code: string;
+  to_process_code: string | null;
+  /** 两级绑定的工艺是否不同。 */
+  cross_process: boolean;
+  /** 计算实际发生的字段空间。恒为 from 级——这是本功能的设计事实，不是缺陷。 */
+  computation_scope: 'FROM_LEVEL_FIELD_SPACE';
+  /**
+   * `to` 级工艺是否参与了数值计算。恒 `false`：C 方案（用 `to` 级自己的模型做预测）
+   * 已被剔除，理由是命题自相矛盾——需要放大推演正是因为 `to` 级还没有数据可训模型。
+   * `to` 级在本功能里的角色是提供**可行性边界**，不是提供模型。
+   */
+  to_process_participated_in_computation: false;
+  /** 面向用户的如实标注句。纳入内容哈希，篡改任一句都会使校验失败。 */
+  disclosure: string[];
+  field_mapping: {
+    mapping_table_available: boolean;
+    confirmed_count: number;
+    /** 建议态计数只作提示：建议**绝不参与计算**。 */
+    suggested_pending_count: number;
+    unmapped_count: number;
+    entries: Array<{
+      from_field_code: string;
+      from_value: number | null;
+      value_origin: 'operating_point' | 'prediction_mean';
+      to_field_code: string | null;
+      to_field_name: string | null;
+      to_unit: string | null;
+      /** `IDENTITY` = 两级同工艺，字段天然对齐，不需要也不存在映射行。 */
+      mapping_status: 'IDENTITY' | 'CONFIRMED' | 'UNMAPPED';
+      unit_conversion_required: boolean;
+      note: string | null;
+    }>;
+  };
+  feasibility: {
+    verdict: 'FEASIBLE' | 'INFEASIBLE' | 'NOT_ASSESSED';
+    assessed_field_count: number;
+    reasons: string[];
+    violations: Array<{
+      kind: string;
+      to_field_code: string | null;
+      value: number | null;
+      bound: string;
+      severity: 'critical' | 'warn';
+      note: string;
+    }>;
+  };
+  content_hash: string;
+}
+
 export interface ScaleupRunResult {
   ok: boolean;
   run_id?: number;
@@ -139,6 +204,8 @@ export interface ScaleupRunResult {
   ood?: boolean;
   ood_status?: string;
   confidence?: number | null;
+  /** V6.4 Q1：跨装置口径披露（同工艺时同样返回，只是 cross_process=false）。 */
+  cross_scope?: ScaleupCrossScope;
   warnings?: string[];
   warning_items?: ServiceMessageItem[];
   error?: string;
@@ -507,6 +574,8 @@ export interface ScaleupFeasibilityReport {
     pi_similarity_and_topology_difference: Record<string, unknown>;
     actual_comparison: Record<string, unknown>;
     mechanism_check: Record<string, unknown>;
+    /** V6.4 Q1：跨装置作用域披露、两级字段口径与 to 级可实现性判定。 */
+    cross_process_scope_and_feasibility: Record<string, unknown>;
     conclusion_and_limitations: Record<string, unknown>;
   };
   disclaimer: string;
@@ -554,12 +623,25 @@ function normalizeScaleBasis(input: unknown): string | null {
   return Object.keys(out).length > 0 ? JSON.stringify(out) : null;
 }
 
-/** 从 scale_basis_json 取规模基准量：优先 volume_m3，回退 throughput_tph */
+/** 规模基准的现行契约键与其单位；缺失时的报错要能直接告诉用户填哪一个。 */
+export const SCALE_BASIS_REQUIRED_KEYS: Array<{ key: string; unit: string; label: string }> = [
+  { key: 'volume_m3', unit: 'm³', label: '容积' },
+  { key: 'throughput_tph', unit: 't/h', label: '处理量' },
+];
+
+/**
+ * 从 scale_basis_json 取规模基准量：优先 volume_m3，回退 throughput_tph，再回退旧键 reactor_volume_l。
+ *
+ * 返回 `null` 表示**两套键都没有可用值**。此时放大倍数无从计算——
+ * V6.4 Q1 之前这里只 warn 并让 `scaleRatio` 按 1 计，等于"没放大也照算"：
+ * CI 不放大、外推域判定恒不触发，而结果看上去与真做了放大的推演一模一样。
+ * 现在由 `runScaleup` 据此**响亮拒绝**，不再给出这种无声降级的结果。
+ */
 function scaleBasis(json: string | null): number | null {
   if (!json) return null;
   try {
     const o = JSON.parse(json) as Record<string, unknown>;
-    for (const key of ['volume_m3', 'throughput_tph']) {
+    for (const { key } of SCALE_BASIS_REQUIRED_KEYS) {
       const v = parseFloat(String(o[key]));
       if (isFinite(v) && v > 0) return v;
     }
@@ -568,6 +650,13 @@ function scaleBasis(json: string | null): number | null {
     if (isFinite(legacyLiters) && legacyLiters > 0) return legacyLiters / 1000;
   } catch { /* 降级 null */ }
   return null;
+}
+
+/** 规模基准缺失时的统一错误文案（服务层与 UI 共用同一句，避免两处各写一套指引）。 */
+export function scaleBasisMissingError(level: string): string {
+  const keys = SCALE_BASIS_REQUIRED_KEYS.map((k) => `${k.label} ${k.key}（${k.unit}）`).join(' 或 ');
+  return `${level} 级规模基准缺失：请在三级档案中至少填写 ${keys}`
+    + `（旧键 reactor_volume_l 亦可识别）。放大倍数无从计算，推演已阻断——不按 1 倍静默估算。`;
 }
 
 function settingNum(key: string, dflt: number): number {
@@ -843,14 +932,13 @@ export class ScaleupService {
     }
 
     // 2. scale_ratio（to/from 规模基准比）
+    //    V6.4 Q1：基准缺失**不再降级按 1 计**。按 1 计会让 CI 不放大、外推域判定恒不触发，
+    //    而结果与真做了放大的推演在界面上无从分辨——那是"没放大也照算"的假结果。
     const fromBasis = scaleBasis(from.scale_basis_json);
+    if (fromBasis === null) return { ok: false, error: scaleBasisMissingError(fromLevel) };
     const toBasis = scaleBasis(to.scale_basis_json);
-    let scaleRatio: number | null = null;
-    if (fromBasis !== null && toBasis !== null) {
-      scaleRatio = toBasis / fromBasis;
-    } else {
-      warn('两级规模基准（volume_m3/throughput_tph）不全，放大倍数按 1 计，CI 未做尺度放大');
-    }
+    if (toBasis === null) return { ok: false, error: scaleBasisMissingError(toLevel) };
+    const scaleRatio: number = toBasis / fromBasis;
 
     // 3. 取特征载体任务：只允许同工艺、已达到可分析状态、且含有效关键层数值的任务。
     //    未传时也只从合格候选中按最近完成时间选取，绝不以最大 id 静默兜底。
@@ -905,7 +993,7 @@ export class ScaleupService {
 
     // 6. CI 放大：ci_width = base_width × (1 + k·ln(max(ratio,1)))
     const k = settingNum('scaleup_ci_k', 0.5);
-    const ratioForCI = Math.max(scaleRatio ?? 1, 1);
+    const ratioForCI = Math.max(scaleRatio, 1);
     const amplify = 1 + k * Math.log(ratioForCI);
 
     const predictions: Record<string, ScaleupPrediction> = {};
@@ -938,8 +1026,8 @@ export class ScaleupService {
     // 7. OOD/外推判定（红线二）：ML OOD 或放大倍数超可信外推域，二者任一即警示
     const mlOod = out.ood_status !== 'in_dist';   // near_boundary/out_of_dist/unknown 均按 OOD 保守处理
     const maxRatio = settingNum('scaleup_extrapolation_ratio', 10);
-    const extrapolated = scaleRatio !== null && scaleRatio > maxRatio;
-    if (extrapolated) warn('放大倍数 {ratio}× 超出可信外推域（上限 {maxRatio}×），结果仅供参考', { ratio: scaleRatio!.toFixed(1), maxRatio });
+    const extrapolated = scaleRatio > maxRatio;
+    if (extrapolated) warn('放大倍数 {ratio}× 超出可信外推域（上限 {maxRatio}×），结果仅供参考', { ratio: scaleRatio.toFixed(1), maxRatio });
     if (mlOod) warn('工况点超出模型训练域（OOD），推演结果仅供参考');
     const ood = mlOod || extrapolated;
 
@@ -963,6 +1051,13 @@ export class ScaleupService {
       }));
     assertScaleupResultJson('mechanism_json', mechanismResults);
 
+    // 8b. V6.4 Q1：跨装置口径披露 + to 级可行性边界判定。
+    //     两级工艺不同时这里是**唯一**会说实话的地方——此前既不报错、结果也看着正常。
+    const crossScope = this.buildCrossProcessScope({
+      fromLevel, toLevel, fromProcessCode: fromPc, toProcessCode: (to.process_code || '').trim() || null,
+      operatingPoint, predictions, warn,
+    });
+
     // 9. 落库（predict_json 强制含 CI；operating_point 随 run 落库供 B3 敏感度复算；
     //    V5.3 T1：落基准任务/模型版本/本次 CI k 值/外推上限，令推演依据事后可还原）
     const modelVersion = out.model_version ?? null;
@@ -972,15 +1067,19 @@ export class ScaleupService {
     db.transaction(() => {
       const ins = db.prepare(`
         INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json,
-                                  basis_task_id, model_version, ci_k_used, extrapolation_limit_used, mechanism_json, run_snapshot_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  basis_task_id, model_version, ci_k_used, extrapolation_limit_used, mechanism_json, run_snapshot_json,
+                                  cross_scope_json, cross_scope_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(projectId, fromLevel, toLevel, scaleRatio, JSON.stringify(predictions), ood ? 1 : 0, JSON.stringify(operatingPoint),
-             taskRow.id, modelVersion, k, maxRatio, JSON.stringify(mechanismResults), JSON.stringify(runSnapshot));
+             taskRow.id, modelVersion, k, maxRatio, JSON.stringify(mechanismResults), JSON.stringify(runSnapshot),
+             JSON.stringify(crossScope), crossScope.content_hash);
       runId = Number(ins.lastInsertRowid);
       // R2：业务 run 和 manifest 必须同一事务提交，不能留下“有推演、无复现证据”的半成品。
       runManifestService.createOn(db, {
         entityType: 'scaleup_run', entityId: runId, taskId: taskRow.id,
-        inputSnapshot: { project_id: projectId, from_level: fromLevel, to_level: toLevel, scale_ratio: scaleRatio, operating_point: operatingPoint, basis_task_id: taskRow.id },
+        // Q1：跨装置作用域披露一并进入清单输入快照——它是"这次算的是什么"的一部分，
+        // 而清单的 input_snapshot_sha256 给了它一个独立于 scaleup_runs 行的锚。
+        inputSnapshot: { project_id: projectId, from_level: fromLevel, to_level: toLevel, scale_ratio: scaleRatio, operating_point: operatingPoint, basis_task_id: taskRow.id, cross_scope_hash: crossScope.content_hash },
         // G3：工艺显式传入，让清单钉住当时的图谱/语义/单位/约束版本。
         // 此前这里写死 graphSha256: null，等于宣告"本次运行不知道自己依据了哪版图谱"。
         modelVersion, modelPool: { process_code: fromPc }, processCode: fromPc,
@@ -999,6 +1098,7 @@ export class ScaleupService {
       ood,
       ood_status: out.ood_status || 'unknown',
       confidence: typeof out.confidence_score === 'number' ? out.confidence_score : null,
+      cross_scope: crossScope,
       warnings,
       warning_items: warningItems,
     };
@@ -1185,13 +1285,41 @@ export class ScaleupService {
       };
     });
     const equipmentRisks = Array.isArray(risk?.equipment_risks) ? risk!.equipment_risks : [];
+    // Q1-A：披露句直接取 run 上固化的那一份并做哈希校验，**不在报告里重算一遍**——
+    // 报告重算等于允许"报告说的"和"当时记的"不一致。校验不通过时如实写进限制条款。
+    const crossScope = this.getCrossScope(run.id);
+    const crossScopeVerify = this.verifyCrossScopeHash(run.id);
+    const crossScopeLimitations: string[] = [];
+    if (!crossScope) {
+      crossScopeLimitations.push(L(
+        '该次推演未固化跨装置口径披露（在该能力落地之前执行），不得据此认为两级字段口径已核对。',
+        'This run has no frozen cross-device scope disclosure (executed before this capability landed); do not assume field alignment was verified.',
+      ));
+    } else {
+      if (!crossScopeVerify.matches) {
+        crossScopeLimitations.push(L(
+          '跨装置口径披露的内容哈希校验未通过，该段披露可能已被改动，不可作为证据。',
+          'The cross-device scope disclosure failed content-hash verification and cannot be used as evidence.',
+        ));
+      }
+      if (crossScope.cross_process) crossScopeLimitations.push(...crossScope.disclosure);
+      if (crossScope.feasibility.verdict === 'INFEASIBLE') {
+        crossScopeLimitations.push(L(
+          '可实现性判定为「在目标装置上不可实现」：推演结果落在 to 级装置的硬边界之外。',
+          'Feasibility verdict is NOT ACHIEVABLE on the target unit: results fall outside the to-level hard boundaries.',
+        ));
+      }
+    }
     const limitations = [
       L('预测结果含置信区间，应结合试验与工程复核后使用。', 'Predictions include confidence intervals and must be used with experimental and engineering review.'),
       run.ood === 1 ? L('本次推演触发 OOD/外推提示，结论仅供参考。', 'This run triggered an OOD/extrapolation warning; conclusions are for reference only.') : null,
       equipmentRisks.length > 0 ? L('设备风险为筛查提示，不构成设备设计校核结论。', 'Equipment risks are screening prompts, not equipment design-verification conclusions.') : null,
+      ...crossScopeLimitations,
       ...comparisonWarnings,
     ].filter((x): x is string => !!x);
-    const verdict = run.ood === 1 || equipmentRisks.some((x: unknown) => (x as { severity?: string }).severity === 'critical')
+    const verdict = crossScope?.feasibility.verdict === 'INFEASIBLE'
+      ? L('不建议推进：可实现性判定为在目标装置上不可实现。', 'Not recommended: feasibility verdict is NOT ACHIEVABLE on the target unit.')
+      : run.ood === 1 || equipmentRisks.some((x: unknown) => (x as { severity?: string }).severity === 'critical')
       ? L('建议谨慎推进：需先完成风险与工程复核。', 'Proceed with caution: complete risk and engineering review first.')
       : L('具备进一步评估基础：仍需结合实测与工程复核。', 'Suitable for further evaluation: measurement and engineering review are still required.');
 
@@ -1212,6 +1340,17 @@ export class ScaleupService {
         evidence: mechanismResults.length
           ? heuristicEvidence('仅适用于当前 run 已绑定的机理关联式、字段映射和判据；用于一致性提示，不构成设计校核或人工结论。', mechanismResults.length)
           : insufficientEvidence('未配置或未命中机理关联式，不能作机理一致性结论。', 0),
+      },
+      cross_process_scope_and_feasibility: {
+        available: !!crossScope,
+        content_hash: crossScope?.content_hash ?? null,
+        content_hash_verified: crossScopeVerify.matches,
+        content_hash_reason: crossScopeVerify.reason,
+        cross_process: crossScope?.cross_process ?? null,
+        to_process_participated_in_computation: crossScope ? crossScope.to_process_participated_in_computation : null,
+        disclosure: crossScope?.disclosure ?? [],
+        field_mapping: crossScope?.field_mapping ?? null,
+        feasibility: crossScope?.feasibility ?? null,
       },
       conclusion_and_limitations: { verdict, limitations },
     };
@@ -1239,6 +1378,17 @@ export class ScaleupService {
           : `${L('超限⚠', 'Exceeded ⚠')} (${entry.severity === 'hard' ? L('硬约束', 'Hard') : L('软约束', 'Soft')})`;
       return [entry.name, number(entry.basis_value), number(entry.target_value), entry.deviation_pct === undefined ? L('不适用', 'N/A') : `${number(entry.deviation_pct)}%`, criterion, conclusion];
     });
+    const feasibilityVerdictLabel = !crossScope ? L('未提供', 'Not provided')
+      : crossScope.feasibility.verdict === 'INFEASIBLE' ? L('在目标装置上不可实现', 'Not achievable on target unit')
+        : crossScope.feasibility.verdict === 'FEASIBLE' ? L('在已判定范围内可实现', 'Achievable within assessed scope')
+          : L('未判定', 'Not assessed');
+    const mappingStatusLabel = (status: string) => status === 'CONFIRMED' ? L('已确认映射', 'Confirmed')
+      : status === 'IDENTITY' ? L('同工艺，天然对齐', 'Same process, aligned')
+        : L('无映射', 'No mapping');
+    const mappingRows = (crossScope?.field_mapping.entries || []).map((entry) => [
+      entry.from_field_code, entry.from_value, entry.to_field_code || L('无映射', 'No mapping'),
+      mappingStatusLabel(entry.mapping_status), entry.note || '',
+    ]);
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>
 body{font-family:SimSun,"Segoe UI",sans-serif;color:#1a2332;line-height:1.55;padding:0 4mm 22mm;}h1,h2{font-family:SimHei,"Segoe UI",sans-serif;}h1{font-size:22px;text-align:center;}h2{font-size:16px;border-bottom:1px solid #c8d0db;padding-bottom:4px;margin-top:22px;}table{border-collapse:collapse;width:100%;margin:8px 0 14px;}th,td{border:1px solid #d7dee8;padding:5px 7px;font-size:11px;text-align:left;vertical-align:top;}th{background:#f2f5f9;}ul{padding-left:20px;}.report-disclaimer{position:fixed;bottom:0;left:0;right:0;padding:6px 14mm;background:#f7f8fa;border-top:1px solid #d7dee8;color:#5c6573;font-size:9px;text-align:center;}</style></head><body>
 <h1>${escapeReportHtml(title)}</h1><p>${escapeReportHtml(projectName)} · Run #${run.id}</p>
@@ -1250,6 +1400,17 @@ ${section(L('⑤ π 相似性与拓扑差异', '5. Pi Similarity and Topology Di
 ${section(L('⑥ 实测对比', '6. Actual Comparison'), `<p>${escapeReportHtml(L('回录时间：', 'Verified at: '))}${escapeReportHtml(val(run.verified_at))}</p>${table([L('字段', 'Field'), L('预测均值', 'Predicted Mean'), L('CI 区间', 'CI Interval'), L('实测值', 'Actual'), L('命中 CI', 'Within CI')], actualComparison.map((x) => [x.field_code, x.prediction_mean, `${x.ci_low} ~ ${x.ci_high}`, val(x.actual), x.ci_hit === null ? L('未回录', 'Not recorded') : yesNo(x.ci_hit)]))}`)}
 ${section(L('⑦ 结论与限制', '7. Conclusion and Limitations'), `<p>${escapeReportHtml(verdict)}</p><ul>${limitations.map((x) => `<li>${escapeReportHtml(x)}</li>`).join('')}</ul>`)}
 ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? table([L('关联式', 'Correlation'), L('基准值', 'Basis'), L('目标值', 'Target'), L('偏差%', 'Deviation %'), L('判据', 'Criterion'), L('结论', 'Conclusion')], mechanismRows) : `<p>${escapeReportHtml(L('未启用机理关联式', 'No mechanism correlations enabled'))}</p>`)}
+${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Achievability'), crossScope
+    ? `<ul>${crossScope.disclosure.map((line) => `<li>${escapeReportHtml(line)}</li>`).join('')}</ul>`
+      + `<p>${escapeReportHtml(L('可实现性判定：', 'Feasibility verdict: '))}${escapeReportHtml(feasibilityVerdictLabel)}`
+      + `　${escapeReportHtml(L('披露内容哈希校验：', 'Disclosure hash check: '))}${escapeReportHtml(crossScopeVerify.matches ? L('通过', 'Passed') : crossScopeVerify.reason)}</p>`
+      + table([L('from 级字段', 'From Field'), L('取值', 'Value'), L('to 级字段', 'To Field'), L('映射状态', 'Mapping'), L('说明', 'Note')], mappingRows)
+      + (crossScope.feasibility.violations.length
+        ? table([L('类别', 'Type'), L('to 级字段', 'To Field'), L('数值', 'Value'), L('边界', 'Boundary'), L('严重度', 'Severity'), L('说明', 'Note')],
+          crossScope.feasibility.violations.map((v) => [v.kind, v.to_field_code, v.value, v.bound, v.severity, v.note]))
+        : `<p>${escapeReportHtml(L('未发现越界项', 'No boundary violations found'))}</p>`)
+      + `<ul>${crossScope.feasibility.reasons.map((line) => `<li>${escapeReportHtml(line)}</li>`).join('')}</ul>`
+    : `<p>${escapeReportHtml(L('该次推演未固化跨装置口径披露', 'This run has no frozen cross-device scope disclosure'))}</p>`)}
 <footer class="report-disclaimer">${escapeReportHtml(disclaimer)}</footer></body></html>`;
     return { report_type: 'scaleup_feasibility', title, language: lang, file_name: `scaleup_feasibility_run_${run.id}`, sections, disclaimer, html };
   }
@@ -1367,6 +1528,304 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
   }
 
   /** P3：把报告依赖的可变上下文与 run 一同冻结；敏感原始任务值仍留在既有本地任务/manifest 链路，不能扩散进报告快照。 */
+  /** Q1 内容哈希的唯一域名。域写错以前查不出来，故域名与结构一起被门锁住。 */
+  private static readonly CROSS_SCOPE_HASH_DOMAIN = 'scaleup-cross-process-scope';
+
+  /**
+   * V6.4 Q1-A/B/C′：构造一次推演的跨装置口径披露。
+   *
+   * 三条纪律写在这里，别处不得绕过：
+   *   1. **如实披露优先于好看**：`to` 级工艺没参与计算就明说，不用"已考虑放大效应"之类
+   *      模糊话术把它盖住。
+   *   2. **只有 CONFIRMED 映射进入口径换算**：`SUGGESTED` 一条都不取（见字段映射服务）。
+   *   3. **未建映射的字段标为无映射，不省略**：省略会让报告看起来"每个字段都有 to 级口径"。
+   */
+  private buildCrossProcessScope(input: {
+    fromLevel: string;
+    toLevel: string;
+    fromProcessCode: string;
+    toProcessCode: string | null;
+    operatingPoint: Record<string, number>;
+    predictions: Record<string, ScaleupPrediction>;
+    warn: ScaleupWarn;
+  }): ScaleupCrossScope {
+    const { fromLevel, toLevel, fromProcessCode, toProcessCode, operatingPoint, predictions, warn } = input;
+    const crossProcess = !!toProcessCode && toProcessCode !== fromProcessCode;
+    const disclosure: string[] = [];
+    const reasons: string[] = [];
+    // 可行性判定过程中产生的说明只进 reasons，不灌进 run 的 warnings——
+    // 那里是给用户看"这次推演有什么风险"的，塞满判定细节会把真正的警示挤没。
+    const localWarnings: string[] = [];
+
+    const mappings: Map<string, ResolvedFieldMapping> = crossProcess && toProcessCode
+      ? scaleupFieldMappingService.resolveConfirmedMappings(fromProcessCode, toProcessCode)
+      : new Map<string, ResolvedFieldMapping>();
+    const counts = crossProcess && toProcessCode
+      ? scaleupFieldMappingService.countByStatus(fromProcessCode, toProcessCode)
+      : { SUGGESTED: 0, CONFIRMED: 0, REJECTED: 0 };
+    let mappingTableAvailable = false;
+    try {
+      mappingTableAvailable = !!getDatabase()
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scaleup_field_mappings'").get();
+    } catch { mappingTableAvailable = false; }
+
+    // 逐字段口径：工况点字段 + 预测目标字段，一个不落。
+    const entries: ScaleupCrossScope['field_mapping']['entries'] = [];
+    const seen = new Set<string>();
+    const pushEntry = (fieldCode: string, value: number | null, origin: 'operating_point' | 'prediction_mean') => {
+      if (seen.has(fieldCode)) return;
+      seen.add(fieldCode);
+      if (!crossProcess) {
+        entries.push({
+          from_field_code: fieldCode, from_value: value, value_origin: origin,
+          to_field_code: fieldCode, to_field_name: null, to_unit: null,
+          mapping_status: 'IDENTITY', unit_conversion_required: false,
+          note: '两级绑定同一工艺，字段天然对齐，无需映射',
+        });
+        return;
+      }
+      const mapped = mappings.get(fieldCode);
+      if (!mapped) {
+        entries.push({
+          from_field_code: fieldCode, from_value: value, value_origin: origin,
+          to_field_code: null, to_field_name: null, to_unit: null,
+          mapping_status: 'UNMAPPED', unit_conversion_required: false,
+          note: '无映射：该字段尚未建立经人工确认的 to 级对应字段，其 to 级口径未知',
+        });
+        return;
+      }
+      entries.push({
+        from_field_code: fieldCode, from_value: value, value_origin: origin,
+        to_field_code: mapped.to_field_code, to_field_name: mapped.to_field_name, to_unit: mapped.to_unit,
+        mapping_status: 'CONFIRMED', unit_conversion_required: mapped.unit_conversion_required,
+        note: mapped.unit_conversion_note,
+      });
+    };
+    for (const [fieldCode, value] of Object.entries(operatingPoint)) pushEntry(fieldCode, value, 'operating_point');
+    for (const [fieldCode, prediction] of Object.entries(predictions)) pushEntry(fieldCode, prediction.mean, 'prediction_mean');
+
+    const unmappedCount = entries.filter((e) => e.mapping_status === 'UNMAPPED').length;
+
+    // ── A：如实披露 ────────────────────────────────────────────────────────
+    if (crossProcess) {
+      disclosure.push(`跨装置推演：${fromLevel} 级绑定工艺 ${fromProcessCode}，${toLevel} 级绑定工艺 ${toProcessCode}，两者不同。`);
+      disclosure.push(`本次预测全程在 ${fromLevel} 级工艺（${fromProcessCode}）的字段空间内完成，${toLevel} 级工艺未参与任何数值计算。`);
+      disclosure.push(`${toLevel} 级档案的唯一计算作用是提供规模基准，用于按放大倍数放宽置信区间；它不提供模型、不改变预测均值。`);
+      if (unmappedCount > 0) {
+        disclosure.push(`共 ${unmappedCount} 个字段未做字段映射，其 ${toLevel} 级口径未知，不得按同名或位置对应解读。`);
+      }
+      if (counts.SUGGESTED > 0) {
+        disclosure.push(`另有 ${counts.SUGGESTED} 条系统建议映射尚未经人工确认，建议不参与本次任何计算。`);
+      }
+      warn('跨装置推演：{toLevel} 级工艺未参与计算，{unmapped} 个字段无 to 级口径映射，结论只在 {fromLevel} 级字段空间内成立', {
+        toLevel, fromLevel, unmapped: unmappedCount,
+      });
+    } else {
+      disclosure.push(`${fromLevel} 级与 ${toLevel} 级绑定同一工艺（${fromProcessCode}），字段口径天然对齐，无需跨装置字段映射。`);
+      disclosure.push(`预测仍在该工艺的字段空间内完成；${toLevel} 级档案提供规模基准用于放宽置信区间。`);
+    }
+
+    // ── C′：to 级可行性边界 ───────────────────────────────────────────────
+    const feasibility = this.assessToLevelFeasibility({
+      toProcessCode, entries, reasons, localWarnings,
+    });
+    if (feasibility.verdict === 'INFEASIBLE') {
+      warn('可实现性判定：推演结果落在 {toLevel} 级装置的边界之外（{n} 项越界），该工况在目标装置上不可实现', {
+        toLevel, n: feasibility.violations.filter((v) => v.severity === 'critical').length,
+      });
+    }
+
+    const payload = {
+      schema_version: 1 as const,
+      from_level: fromLevel,
+      to_level: toLevel,
+      from_process_code: fromProcessCode,
+      to_process_code: toProcessCode,
+      cross_process: crossProcess,
+      computation_scope: 'FROM_LEVEL_FIELD_SPACE' as const,
+      to_process_participated_in_computation: false as const,
+      disclosure,
+      field_mapping: {
+        mapping_table_available: mappingTableAvailable,
+        confirmed_count: entries.filter((e) => e.mapping_status === 'CONFIRMED').length,
+        suggested_pending_count: counts.SUGGESTED,
+        unmapped_count: unmappedCount,
+        entries,
+      },
+      feasibility,
+    };
+    return { ...payload, content_hash: semanticHashRef(ScaleupService.CROSS_SCOPE_HASH_DOMAIN, payload) };
+  }
+
+  /**
+   * C′：把 `to` 级工艺的**字段范围 / 表达式约束 / 设备能力**当作可行性边界来判定。
+   *
+   * 这才是 `to` 级工艺在放大推演里的正确角色。C 方案（用 `to` 级自己的模型做预测）已被
+   * 剔除，理由是命题自相矛盾——需要放大推演正是因为 `to` 级还没有数据可训模型。
+   *
+   * 单位不同的字段**不判**：本系统不自动换算，凭原值去比 to 级边界会给出错误结论。
+   * 不判就如实登记为未判定，而不是当作"没问题"。
+   */
+  private assessToLevelFeasibility(input: {
+    toProcessCode: string | null;
+    entries: ScaleupCrossScope['field_mapping']['entries'];
+    reasons: string[];
+    localWarnings: string[];
+  }): ScaleupCrossScope['feasibility'] {
+    const { toProcessCode, entries, reasons, localWarnings } = input;
+    const violations: ScaleupCrossScope['feasibility']['violations'] = [];
+    if (!toProcessCode) {
+      reasons.push('to 级未绑定工艺，无可用可行性边界，未做判定。');
+      return { verdict: 'NOT_ASSESSED', assessed_field_count: 0, reasons, violations };
+    }
+    const db = getDatabase();
+    const assessable: Array<{ toField: string; value: number; origin: 'operating_point' | 'prediction_mean' }> = [];
+    for (const entry of entries) {
+      if (!entry.to_field_code || entry.from_value === null || !Number.isFinite(entry.from_value)) continue;
+      if (entry.mapping_status === 'UNMAPPED') continue;
+      if (entry.unit_conversion_required) {
+        reasons.push(`字段 ${entry.from_field_code} → ${entry.to_field_code} 两级规范单位不同，未做换算故未判定可实现性。`);
+        continue;
+      }
+      assessable.push({ toField: entry.to_field_code, value: entry.from_value, origin: entry.value_origin });
+    }
+    if (assessable.length === 0) {
+      reasons.push('没有可判定的字段（无已确认映射或值不可用），未做判定。');
+      return { verdict: 'NOT_ASSESSED', assessed_field_count: 0, reasons, violations };
+    }
+
+    // ① 字段范围：字典安全范围（soft/hard）+ 工业极值表（硬物理极限）
+    const dictStmt = db.prepare('SELECT safe_range_min, safe_range_max, constraint_type, unit FROM field_dictionary WHERE field_code = ?');
+    const limitStmt = db.prepare('SELECT min_value, max_value, unit FROM industrial_limits WHERE param_code = ? AND enabled = 1');
+    for (const item of assessable) {
+      const dict = dictStmt.get(item.toField) as { safe_range_min: number | null; safe_range_max: number | null; constraint_type: string | null; unit: string | null } | undefined;
+      if (dict) {
+        const hard = (dict.constraint_type || 'soft') === 'hard';
+        if (typeof dict.safe_range_max === 'number' && item.value > dict.safe_range_max) {
+          violations.push({
+            kind: 'to_field_range', to_field_code: item.toField, value: item.value,
+            bound: `≤ ${dict.safe_range_max}${dict.unit ? ` ${dict.unit}` : ''}`,
+            severity: hard ? 'critical' : 'warn',
+            note: `to 级字段 ${item.toField} 上限 ${dict.safe_range_max}，本次${item.origin === 'prediction_mean' ? '预测均值' : '工况值'} ${item.value} 越界（${hard ? '硬' : '软'}约束）`,
+          });
+        }
+        if (typeof dict.safe_range_min === 'number' && item.value < dict.safe_range_min) {
+          violations.push({
+            kind: 'to_field_range', to_field_code: item.toField, value: item.value,
+            bound: `≥ ${dict.safe_range_min}${dict.unit ? ` ${dict.unit}` : ''}`,
+            severity: hard ? 'critical' : 'warn',
+            note: `to 级字段 ${item.toField} 下限 ${dict.safe_range_min}，本次${item.origin === 'prediction_mean' ? '预测均值' : '工况值'} ${item.value} 越界（${hard ? '硬' : '软'}约束）`,
+          });
+        }
+      }
+      const limit = limitStmt.get(item.toField) as { min_value: number | null; max_value: number | null; unit: string | null } | undefined;
+      if (limit) {
+        if (typeof limit.max_value === 'number' && item.value > limit.max_value) {
+          violations.push({
+            kind: 'to_field_physical_limit', to_field_code: item.toField, value: item.value,
+            bound: `≤ ${limit.max_value}${limit.unit ? ` ${limit.unit}` : ''}`, severity: 'critical',
+            note: `to 级字段 ${item.toField} 物理极值上限 ${limit.max_value}，本次值 ${item.value} 越界`,
+          });
+        }
+        if (typeof limit.min_value === 'number' && item.value < limit.min_value) {
+          violations.push({
+            kind: 'to_field_physical_limit', to_field_code: item.toField, value: item.value,
+            bound: `≥ ${limit.min_value}${limit.unit ? ` ${limit.unit}` : ''}`, severity: 'critical',
+            note: `to 级字段 ${item.toField} 物理极值下限 ${limit.min_value}，本次值 ${item.value} 越界`,
+          });
+        }
+      }
+    }
+
+    // ② to 级表达式约束 ③ to 级设备能力：直接复用既有判定器，只是把工艺换成 to 级、值换成
+    //    映射后的 to 级字段。不另写一套判据——两套判据迟早给出不同结论。
+    const toOperating: Record<string, number> = {};
+    const toPredictions: Record<string, { mean: number }> = {};
+    for (const item of assessable) {
+      if (item.origin === 'operating_point') toOperating[item.toField] = item.value;
+      else toPredictions[item.toField] = { mean: item.value };
+    }
+    for (const flag of this.assessExpressionRisk(toProcessCode, toOperating, toPredictions, localWarnings)) {
+      violations.push({
+        kind: 'to_expression_rule', to_field_code: flag.field_code, value: flag.operating_value,
+        bound: String(flag.ref), severity: flag.severity === 'critical' ? 'critical' : 'warn', note: flag.note,
+      });
+    }
+    for (const flag of this.assessEquipmentRisk(toProcessCode, toOperating, toPredictions, localWarnings)) {
+      violations.push({
+        kind: `to_${flag.kind}`, to_field_code: flag.field_code, value: flag.operating_value,
+        bound: String(flag.design_value), severity: flag.severity === 'critical' ? 'critical' : 'warn', note: flag.note,
+      });
+    }
+    if (localWarnings.length) reasons.push(...localWarnings.map((w) => `边界判定提示：${w}`));
+
+    const critical = violations.filter((v) => v.severity === 'critical').length;
+    if (critical > 0) {
+      reasons.push(`共 ${critical} 项落在 to 级装置的硬边界之外，判定为在目标装置上不可实现。`);
+      return { verdict: 'INFEASIBLE', assessed_field_count: assessable.length, reasons, violations };
+    }
+    reasons.push(`已按 to 级字段范围、表达式约束与设备能力判定 ${assessable.length} 个字段，未发现越界。`);
+    return { verdict: 'FEASIBLE', assessed_field_count: assessable.length, reasons, violations };
+  }
+
+  /** 读取某次推演的跨装置口径披露；无该列或未写入时返回 null（不伪造）。 */
+  getCrossScope(runIdRaw: unknown): ScaleupCrossScope | null {
+    const runId = parseInt(String(runIdRaw), 10);
+    if (!Number.isFinite(runId)) throw new Error('runId 不合法');
+    const db = getDatabase();
+    let row: { cross_scope_json: string | null } | undefined;
+    try {
+      row = db.prepare('SELECT cross_scope_json FROM scaleup_runs WHERE id = ?').get(runId) as typeof row;
+    } catch { return null; }
+    if (!row || !row.cross_scope_json) return null;
+    try { return JSON.parse(row.cross_scope_json) as ScaleupCrossScope; } catch { return null; }
+  }
+
+  /**
+   * 校验跨装置口径披露的内容哈希。
+   *
+   * 判据是**独立复算**：把正文里的 `content_hash` 摘掉后按同一域重新算，与列上存的摘要比对。
+   * 篡改披露正文（哪怕只改一个字）都会使 `matches` 为 false——这正是完成门 ① 要的反例。
+   */
+  verifyCrossScopeHash(runIdRaw: unknown): {
+    run_id: number;
+    available: boolean;
+    matches: boolean;
+    stored_hash: string | null;
+    recomputed_hash: string | null;
+    embedded_hash: string | null;
+    reason: string;
+  } {
+    const runId = parseInt(String(runIdRaw), 10);
+    if (!Number.isFinite(runId)) throw new Error('runId 不合法');
+    const db = getDatabase();
+    let row: { cross_scope_json: string | null; cross_scope_hash: string | null } | undefined;
+    try {
+      row = db.prepare('SELECT cross_scope_json, cross_scope_hash FROM scaleup_runs WHERE id = ?').get(runId) as typeof row;
+    } catch {
+      return { run_id: runId, available: false, matches: false, stored_hash: null, recomputed_hash: null, embedded_hash: null, reason: 'CROSS_SCOPE_COLUMNS_MISSING' };
+    }
+    if (!row) throw new Error(`放大推演记录 ${runId} 不存在`);
+    if (!row.cross_scope_json || !row.cross_scope_hash) {
+      return { run_id: runId, available: false, matches: false, stored_hash: row.cross_scope_hash ?? null, recomputed_hash: null, embedded_hash: null, reason: 'CROSS_SCOPE_NOT_RECORDED' };
+    }
+    let parsed: Record<string, unknown>;
+    try { parsed = JSON.parse(row.cross_scope_json) as Record<string, unknown>; }
+    catch {
+      return { run_id: runId, available: true, matches: false, stored_hash: row.cross_scope_hash, recomputed_hash: null, embedded_hash: null, reason: 'CROSS_SCOPE_JSON_UNPARSABLE' };
+    }
+    const embedded = typeof parsed.content_hash === 'string' ? parsed.content_hash : null;
+    const { content_hash: _omit, ...rest } = parsed as { content_hash?: unknown } & Record<string, unknown>;
+    void _omit;
+    const recomputed = semanticHashRef(ScaleupService.CROSS_SCOPE_HASH_DOMAIN, rest);
+    const matches = recomputed === row.cross_scope_hash && recomputed === embedded;
+    return {
+      run_id: runId, available: true, matches,
+      stored_hash: row.cross_scope_hash, recomputed_hash: recomputed, embedded_hash: embedded,
+      reason: matches ? 'CROSS_SCOPE_HASH_VERIFIED' : 'CROSS_SCOPE_HASH_MISMATCH',
+    };
+  }
+
   private buildRunSnapshot(
     projectId: number,
     fromLevel: string,

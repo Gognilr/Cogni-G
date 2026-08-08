@@ -65,6 +65,14 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'scaleup:createProject': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_PROJECT_CREATED' },
   'scaleup:upsertLevel': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_LEVEL_UPSERTED' },
   'scaleup:run': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_RUN_CREATED' },
+  // V6.4 Q1-B：级别间字段映射的人工确认是"这两个装置的这两个参数是同一个量"这一断言的
+  // 唯一来源，只有它允许进入推演口径换算，故与其余放大写操作同级鉴权。
+  // 不声明 audit：确认人/确认时刻是映射表自身的一等列（DDL 强制非空），不随 audit_logs
+  // 的 90 天归档消失；再往审计表写一份反而制造两个可能不一致的真相源。
+  'scaleup:suggestFieldMappings': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project' },
+  'scaleup:confirmFieldMapping': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project' },
+  'scaleup:rejectFieldMapping': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project' },
+  'scaleup:setFieldMapping': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project' },
   // V6.0 G3c：配置变更集四关口（submit/approve/reject/apply 各消费独立一次性 token）。
   'configChangeSet:submit': { auth: 'login', stepUp: 'single_use', capabilityOp: 'config.changeset.submit', entity: 'system', audit: 'CONFIG_CHANGESET_SUBMITTED' },
   'configChangeSet:approve': { auth: 'login', stepUp: 'single_use', capabilityOp: 'config.changeset.approve', entity: 'system', audit: 'CONFIG_CHANGESET_APPROVED' },

@@ -49,10 +49,6 @@ export interface C5OutboundBudgetReport {
   byte_size: number;
   max_tokens: number;
   max_bytes: number;
-  cost_estimate: number | null;
-  cost_per_kilo_token: number | null;
-  max_cost: number | null;
-  cost_status: 'CONFIGURED' | 'NOT_CONFIGURED' | 'NOT_APPLICABLE' | 'EXCEEDED';
   payload_sha256: string;
   final_body_sha256?: string;
   final_body_bytes?: number;
@@ -81,8 +77,6 @@ export interface C5OutboundContextInput {
   is_cloud: boolean;
   token_budget: number;
   max_request_bytes: number;
-  cost_per_kilo_token?: number;
-  max_cost?: number;
   field_classifications?: Record<string, C5FieldClassification | string>;
   evidence_references?: C5EvidenceReference[];
   derived_context_ref?: { ref_id: string; sha256: string };
@@ -97,8 +91,6 @@ export interface C5FinalBodyInput {
   max_request_bytes: number;
   session_used_tokens?: number;
   reserved_output_tokens?: number;
-  cost_per_kilo_token?: number;
-  max_cost?: number;
   expected_graph_block_count: number;
 }
 
@@ -426,19 +418,9 @@ export function buildC5OutboundContext(input: C5OutboundContextInput): C5Outboun
   const payloadJson = JSON.stringify(trimmed.payload);
   const tokenEstimate = trimmed.tokenEstimate;
   const byteSize = trimmed.byteSize;
-  const costPerK = typeof input.cost_per_kilo_token === 'number' && Number.isFinite(input.cost_per_kilo_token) && input.cost_per_kilo_token >= 0
-    ? input.cost_per_kilo_token : null;
-  const costEstimate = costPerK === null ? null : Number(((tokenEstimate / 1000) * costPerK).toFixed(6));
-  const costStatus: C5OutboundBudgetReport['cost_status'] = !input.is_cloud
-    ? 'NOT_APPLICABLE'
-    : costPerK === null
-      ? 'NOT_CONFIGURED'
-      : (typeof input.max_cost === 'number' && costEstimate !== null && costEstimate > input.max_cost ? 'EXCEEDED' : 'CONFIGURED');
   const blockedReasons: string[] = [];
   if (tokenBudget <= 0 || tokenEstimate > tokenBudget) blockedReasons.push('C5_CONTEXT_TOKEN_BUDGET_EXCEEDED');
   if (maxBytes <= 0 || byteSize > maxBytes) blockedReasons.push('C5_CONTEXT_BYTE_BUDGET_EXCEEDED');
-  if (input.is_cloud && costStatus === 'NOT_CONFIGURED') blockedReasons.push('C5_COST_PRICE_NOT_CONFIGURED');
-  if (costStatus === 'EXCEEDED') blockedReasons.push('C5_COST_LIMIT_EXCEEDED');
   if ((input.expected_graph_block_count ?? 0) > 1) blockedReasons.push('C5_MULTIPLE_GRAPH_BLOCKS_REQUESTED');
   if ((input.evidence_references ?? []).some(ref => !validEvidenceReference(ref))) blockedReasons.push('C5_INVALID_REGISTERED_EVIDENCE_REFERENCE');
   const report: C5OutboundBudgetReport = {
@@ -448,10 +430,6 @@ export function buildC5OutboundContext(input: C5OutboundContextInput): C5Outboun
     byte_size: byteSize,
     max_tokens: tokenBudget,
     max_bytes: maxBytes,
-    cost_estimate: costEstimate,
-    cost_per_kilo_token: costPerK,
-    max_cost: typeof input.max_cost === 'number' ? input.max_cost : null,
-    cost_status: costStatus,
     payload_sha256: sha256(payloadJson),
     graph_block_count: input.expected_graph_block_count ?? 0,
     expected_graph_block_count: input.expected_graph_block_count ?? 0,
@@ -497,20 +475,10 @@ export function validateC5FinalOutboundBody(input: C5FinalBodyInput): C5FinalBod
   const sessionUsed = Number.isFinite(input.session_used_tokens) ? Math.max(0, Math.floor(input.session_used_tokens as number)) : 0;
   const reservedOutput = Number.isFinite(input.reserved_output_tokens) ? Math.max(0, Math.floor(input.reserved_output_tokens as number)) : 0;
   const sessionRemaining = input.token_budget - sessionUsed;
-  const costPerK = typeof input.cost_per_kilo_token === 'number' && Number.isFinite(input.cost_per_kilo_token) && input.cost_per_kilo_token >= 0
-    ? input.cost_per_kilo_token : null;
-  const costEstimate = costPerK === null ? null : Number(((bodyTokens / 1000) * costPerK).toFixed(6));
-  const costStatus: C5OutboundBudgetReport['cost_status'] = !input.is_cloud
-    ? 'NOT_APPLICABLE'
-    : costPerK === null
-      ? 'NOT_CONFIGURED'
-      : (typeof input.max_cost === 'number' && costEstimate !== null && costEstimate > input.max_cost ? 'EXCEEDED' : 'CONFIGURED');
   const blockedReasons: string[] = [];
   if (bodyBytes > input.max_request_bytes) blockedReasons.push('C5_FINAL_BODY_BYTES_EXCEEDED');
   if (bodyTokens + reservedOutput > sessionRemaining) blockedReasons.push('C5_FINAL_BODY_TOKEN_BUDGET_EXCEEDED');
   if (graphBlockCount !== expectedGraphBlockCount) blockedReasons.push('C5_CANONICAL_GRAPH_BLOCK_COUNT_MISMATCH');
-  if (input.is_cloud && costStatus === 'NOT_CONFIGURED') blockedReasons.push('C5_COST_PRICE_NOT_CONFIGURED');
-  if (costStatus === 'EXCEEDED') blockedReasons.push('C5_COST_LIMIT_EXCEEDED');
   let bodyJson: unknown = null;
   try { bodyJson = JSON.parse(input.body); } catch { blockedReasons.push('C5_FINAL_BODY_NOT_JSON'); }
   if (!bodyJson || typeof bodyJson !== 'object') blockedReasons.push('C5_FINAL_BODY_SCHEMA_INVALID');
@@ -521,10 +489,6 @@ export function validateC5FinalOutboundBody(input: C5FinalBodyInput): C5FinalBod
     byte_size: bodyBytes,
     max_tokens: Math.max(0, sessionRemaining - reservedOutput),
     max_bytes: input.max_request_bytes,
-    cost_estimate: costEstimate,
-    cost_per_kilo_token: costPerK,
-    max_cost: typeof input.max_cost === 'number' ? input.max_cost : null,
-    cost_status: costStatus,
     payload_sha256: sha256(input.body),
     final_body_sha256: sha256(input.body),
     final_body_bytes: bodyBytes,

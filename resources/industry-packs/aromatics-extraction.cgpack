@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "aromatics",
-    "created_at": "2026-08-06T14:09:02.520Z"
+    "created_at": "2026-08-07T14:44:13.387Z"
   },
   "payload": {
     "equipment_classes": [
@@ -1600,7 +1600,27 @@
         "arx_benzene_col_top_temp",
         "arx_solvent_water"
       ]
-    }
+    },
+    "expression_rules": [
+      {
+        "name": "演示·汽提塔底温度应高于溶剂含水",
+        "process_code": "aromatics",
+        "severity": "soft",
+        "enabled": 0,
+        "expr_json": {
+          "t": "bin",
+          "op": ">",
+          "l": {
+            "t": "field",
+            "code": "arx_stripper_bottom_temp"
+          },
+          "r": {
+            "t": "field",
+            "code": "arx_solvent_water"
+          }
+        }
+      }
+    ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:cdaf2375ffe9b9888f72e2aba41975663a706d29dd57740372d5c7d2501aaa4e"
+  "sha256": "semantic-sha256:v1:pack.content:87bbdab83d7cef72c802e0d8900c92bb243de18559391e86bd84d70452527c39"
 }

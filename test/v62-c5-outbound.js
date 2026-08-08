@@ -42,8 +42,6 @@ const input = {
   is_cloud: true,
   token_budget: 100000,
   max_request_bytes: MAX_BYTES,
-  cost_per_kilo_token: 0.002,
-  max_cost: 100,
   field_classifications: { SECRET_FIELD: 'C', RM_A: 'B', FLOW_A: 'B' },
   evidence_references: [{
     ref_id: 'temporal:flow-a',
@@ -59,7 +57,12 @@ const context = buildC5OutboundContext(input);
 assert.strictEqual(context.contract, 'outbound_context.v6.2');
 assert.strictEqual(context.schema_version, 'v6.2-c5.1');
 assert.strictEqual(context.report.allowed, true);
-assert.strictEqual(context.report.cost_status, 'CONFIGURED');
+// V6.4 B2：Token 计价整维删除。原断言守的是 cost_status===CONFIGURED，属于守实现细节；
+// 能力删除后它必然红。改为守当前能力：报告不得再携带任何成本字段，云端未配价格
+// 也不得再产生成本类阻断——否则等于悄悄把计价放回来。
+for (const costKey of ['cost_status', 'cost_estimate', 'cost_per_kilo_token', 'max_cost']) {
+  assert.ok(!(costKey in context.report), `V6.4 B2 已删除计价维，报告不应再带 ${costKey}`);
+}
 assert.match(context.report.payload_sha256, /^[0-9a-f]{64}$/);
 assert(context.payload.layer2_raw_material.some(item => item.field_code === 'RM_A'));
 assert(context.payload.layer3_process_dynamic, 'authorized process context must remain');
@@ -91,20 +94,25 @@ const trimmed = buildC5OutboundContext({
   is_cloud: true,
   token_budget: 80,
   max_request_bytes: MAX_BYTES,
-  cost_per_kilo_token: 0.002,
-  max_cost: 100,
   derived_context_ref: { ref_id: 'context:trim', sha256: derivedHash },
 });
 assert.strictEqual(trimmed.report.allowed, true, `trimmed context was blocked: ${trimmed.report.blocked_reasons.join(',')}`);
 assert(trimmed.payload.task_summary, 'protected task summary must survive budget trimming');
 assert(trimmed.report.drops.some(drop => drop.reason_code === 'C5_BUDGET_LOW_PRIORITY_DROP'));
 
-const missingPrice = buildC5OutboundContext({ ...input, cost_per_kilo_token: undefined });
-assert(missingPrice.report.blocked_reasons.includes('C5_COST_PRICE_NOT_CONFIGURED'));
-assert.strictEqual(missingPrice.report.allowed, false);
-const localContext = buildC5OutboundContext({ ...input, is_cloud: false, cost_per_kilo_token: undefined });
+// V6.4 B2：原用例断言"云端未配单价必须被拦下"。该阻断已按负责人裁定整维删除——
+// 理由是模型调用费用属于副线，不该卡死主链路。用例反转为守新能力：**必须放行**。
+// 这不是把断言改宽：下面同时锁住 token/字节预算仍会拦，护栏没有被一起拆掉。
+const missingPrice = buildC5OutboundContext({ ...input });
+assert.strictEqual(missingPrice.report.allowed, true,
+  `云端未配价格不应再被阻断，实得 ${missingPrice.report.blocked_reasons.join(',')}`);
+assert.ok(!missingPrice.report.blocked_reasons.some(r => /COST/i.test(r)), '不得再出现成本类阻断码');
+const tokenStarved = buildC5OutboundContext({ ...input, token_budget: 1 });
+assert.ok(tokenStarved.report.blocked_reasons.includes('C5_CONTEXT_TOKEN_BUDGET_EXCEEDED'),
+  'token 预算护栏必须仍然生效——删的是钱不是量');
+const localContext = buildC5OutboundContext({ ...input, is_cloud: false });
 assert.strictEqual(localContext.report.allowed, true);
-assert.strictEqual(localContext.report.cost_status, 'NOT_APPLICABLE');
+assert.ok(!('cost_status' in localContext.report), 'V6.4 B2：本地路径同样不再有成本口径');
 
 const graphMarker = '[Section 2: Spatial Topology Network]';
 const graphBody = JSON.stringify({ messages: [{ role: 'user', content: graphMarker }] });
@@ -117,8 +125,6 @@ const finalBody = validateC5FinalOutboundBody({
   max_request_bytes: MAX_BYTES,
   session_used_tokens: 0,
   reserved_output_tokens: 100,
-  cost_per_kilo_token: 0.002,
-  max_cost: 100,
   expected_graph_block_count: 1,
 });
 assert.strictEqual(finalBody.allowed, true, finalBody.report.blocked_reasons.join(','));
@@ -128,8 +134,6 @@ const duplicateGraph = validateC5FinalOutboundBody({
   is_cloud: true,
   token_budget: 10000,
   max_request_bytes: MAX_BYTES,
-  cost_per_kilo_token: 0.002,
-  max_cost: 100,
   expected_graph_block_count: 1,
 });
 assert(duplicateGraph.report.blocked_reasons.includes('C5_CANONICAL_GRAPH_BLOCK_COUNT_MISMATCH'));
@@ -137,7 +141,15 @@ const unpricedFinal = validateC5FinalOutboundBody({
   body: '{}', messages: [{ role: 'user', content: 'x' }], is_cloud: true,
   token_budget: 10000, max_request_bytes: MAX_BYTES, expected_graph_block_count: 0,
 });
-assert(unpricedFinal.report.blocked_reasons.includes('C5_COST_PRICE_NOT_CONFIGURED'));
+// V6.4 B2：同上反转——终 body 门不再因未配价格阻断，但字节上限必须仍然拦得住。
+assert.ok(!unpricedFinal.report.blocked_reasons.some(r => /COST/i.test(r)),
+  `终 body 门不应再有成本类阻断，实得 ${unpricedFinal.report.blocked_reasons.join(',')}`);
+const oversizedFinal = validateC5FinalOutboundBody({
+  body: '{}', messages: [{ role: 'user', content: 'x' }], is_cloud: true,
+  token_budget: 10000, max_request_bytes: 1, expected_graph_block_count: 0,
+});
+assert.ok(oversizedFinal.report.blocked_reasons.includes('C5_FINAL_BODY_BYTES_EXCEEDED'),
+  '终 body 字节护栏必须仍然生效');
 
 const validResponse = validateC5StructuredResponse({
   schema_version: 'v2',

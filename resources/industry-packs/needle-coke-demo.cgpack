@@ -6,7 +6,7 @@
     "version": "1.0.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
-    "created_at": "2026-08-06T14:08:36.011Z",
+    "created_at": "2026-08-07T14:44:22.205Z",
     "process_code": "needle_coke"
   },
   "payload": {
@@ -2305,6 +2305,120 @@
         "rule_description": "气体压缩稳定单元（V-101）出口压力为焦化富气稳定分离提供压力条件并关联压缩机/容器承压安全，越出设计安全边界须阻断并人工复核"
       }
     ],
+    "expression_rules": [
+      {
+        "name": "演示·一号加热炉出口温度应高于分馏塔顶温度",
+        "process_code": "needle_coke",
+        "expr_json": {
+          "t": "bin",
+          "op": ">",
+          "l": {
+            "t": "field",
+            "code": "h101_outlet_temp"
+          },
+          "r": {
+            "t": "field",
+            "code": "c101_top_temp"
+          }
+        },
+        "severity": "hard",
+        "enabled": 0
+      },
+      {
+        "name": "演示·二号加热炉出口温度应高于分馏塔顶温度",
+        "process_code": "needle_coke",
+        "expr_json": {
+          "t": "bin",
+          "op": ">",
+          "l": {
+            "t": "field",
+            "code": "h102_outlet_temp"
+          },
+          "r": {
+            "t": "field",
+            "code": "c101_top_temp"
+          }
+        },
+        "severity": "soft",
+        "enabled": 0
+      },
+      {
+        "name": "演示·压缩机出口压力须比一号焦炭塔顶压力高至少 0.3 MPa",
+        "process_code": "needle_coke",
+        "expr_json": {
+          "t": "bin",
+          "op": ">=",
+          "l": {
+            "t": "field",
+            "code": "v101_discharge_press"
+          },
+          "r": {
+            "t": "bin",
+            "op": "+",
+            "l": {
+              "t": "field",
+              "code": "dc101_top_pressure"
+            },
+            "r": {
+              "t": "const",
+              "v": 0.3
+            }
+          }
+        },
+        "severity": "hard",
+        "enabled": 0
+      },
+      {
+        "name": "演示·任一焦炭塔顶压力超过 0.9 MPa 需联锁复核",
+        "process_code": "needle_coke",
+        "expr_json": {
+          "t": "bin",
+          "op": "or",
+          "l": {
+            "t": "bin",
+            "op": "or",
+            "l": {
+              "t": "bin",
+              "op": ">",
+              "l": {
+                "t": "field",
+                "code": "dc101_top_pressure"
+              },
+              "r": {
+                "t": "const",
+                "v": 0.9
+              }
+            },
+            "r": {
+              "t": "bin",
+              "op": ">",
+              "l": {
+                "t": "field",
+                "code": "dc102_top_pressure"
+              },
+              "r": {
+                "t": "const",
+                "v": 0.9
+              }
+            }
+          },
+          "r": {
+            "t": "bin",
+            "op": ">",
+            "l": {
+              "t": "field",
+              "code": "dc103_top_pressure"
+            },
+            "r": {
+              "t": "const",
+              "v": 0.9
+            }
+          }
+        },
+        "severity": "hard",
+        "enabled": 0
+      }
+    ],
     "industrial_limits": [
       {
         "param_code": "c101_top_temp",
@@ -3574,5 +3688,5 @@
     "lag_defaults": [],
     "prompt_domain_block": "【行业领域背景】本装置为针状焦延迟焦化生产线（FCC油浆 → 沉降调合 → 加热焦化 → 分馏稳定 → 煅烧成型）。核心质量目标是成品针状焦的真密度、晶粒尺寸(Lc)与热膨胀系数(CTE)。关键操作参数包括加热炉出口温度、焦炭塔塔顶压力、回转窑煅烧温度、循环比等。请结合延迟焦化与煅烧工艺机理给出分析与建议。"
   },
-  "sha256": "semantic-sha256:v1:pack.content:b23d7908b9dabbc1d95945dd9caa4146a1b0b3180baebff1f095817c7f8d24b2"
+  "sha256": "semantic-sha256:v1:pack.content:7793a55ccf5f0cbf630b8e330e66ad2c8915ba9d84ebc21f3b7a4d5709cbb192"
 }

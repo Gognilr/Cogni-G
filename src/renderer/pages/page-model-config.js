@@ -201,8 +201,6 @@ function renderProviderDetailPanel(p) {
           '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('采样温度') + ' Temperature</label><input class="form-input" id="mpDetailTemp" type="number" step="0.1" min="0" max="2" value="' + (p.temperature != null ? p.temperature : 0.7) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
           '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('Max Tokens (输出)') + '</label><input class="form-input" id="mpDetailMaxTokens" type="number" value="' + (p.max_tokens || 4096) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
           '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px" title="' + escapeHtml(t('模型上下文窗口大小，用于自动压缩过大的上下文')) + '">' + t('输入 Token 上限') + '</label><input class="form-input" id="mpDetailInputLimit" type="number" value="' + (p.input_token_limit || 32768) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
-          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px" title="' + escapeHtml(t('云端输入价格，每 1000 Token')) + '">' + t('输入 Token 单价/千') + '</label><input class="form-input" id="mpDetailCostPerK" type="number" min="0" step="0.000001" value="' + (p.cost_per_kilo_token != null ? p.cost_per_kilo_token : '') + '" placeholder="' + escapeHtml(t('云端必填；本地可留空')) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
-          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px" title="' + escapeHtml(t('单次外发成本硬上限；留空仅估算')) + '">' + t('单次成本上限') + '</label><input class="form-input" id="mpDetailMaxCost" type="number" min="0" step="0.000001" value="' + (p.max_cost_per_call != null ? p.max_cost_per_call : '') + '" placeholder="' + escapeHtml(t('可选')) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
           '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('超时(ms)') + '</label><input class="form-input" id="mpDetailTimeout" type="number" value="' + (p.timeout_ms || 30000) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
         '</div>' +
       '</div>' +
@@ -335,8 +333,6 @@ window.saveProviderDetail = async function(id) {
     temperature: document.getElementById('mpDetailTemp') ? safeParseFloat(document.getElementById('mpDetailTemp').value, 0.7) : (p && p.temperature || 0.7),
     max_tokens: document.getElementById('mpDetailMaxTokens') ? safeParseInt(document.getElementById('mpDetailMaxTokens').value, 4096) : (p && p.max_tokens || 4096),
     input_token_limit: document.getElementById('mpDetailInputLimit') ? safeParseInt(document.getElementById('mpDetailInputLimit').value, 32768) : (p && p.input_token_limit || 32768),
-    cost_per_kilo_token: document.getElementById('mpDetailCostPerK') && document.getElementById('mpDetailCostPerK').value !== '' ? safeParseFloat(document.getElementById('mpDetailCostPerK').value, 0) : undefined,
-    max_cost_per_call: document.getElementById('mpDetailMaxCost') && document.getElementById('mpDetailMaxCost').value !== '' ? safeParseFloat(document.getElementById('mpDetailMaxCost').value, 0) : undefined,
     timeout_ms: document.getElementById('mpDetailTimeout') ? safeParseInt(document.getElementById('mpDetailTimeout').value, 30000) : (p && p.timeout_ms || 30000),
     enabled: p ? p.enabled : true,
     is_default: p ? p.is_default : false,
@@ -429,11 +425,30 @@ window.diagnoseProviderFromDetail = async function(id) {
   }
 };
 
+// V6.4 B1：设为默认模型此前 100% 失败却提示成功，两个独立缺陷叠在一起——
+// ①preload 没有透传 capability token，handler 恒返回 CAPABILITY_REQUIRED；
+// ②这里用 `ok === false` 判失败，而失败时拿到的是 IpcResult 对象（`{ok:false,…}`），
+//   对象永远不等于 false，于是必定落到成功分支。修法是走 _mcFailed() 统一识别。
+//
+// `model.activate` 是 single_use 能力：token 一次性消费，不能用会话缓存的
+// withCapability（缓存的 token 第二次必被拒），故直接 requestCapabilityToken。
+function _mcFailed(res, prefix) {
+  // 兼容三种返回形态：IpcResult 失败对象、裸 false（旧契约）、以及 null/undefined。
+  if (res && typeof res === 'object' && res.ok === false) {
+    showToast(prefix + (typeof gwApiErr === 'function' ? gwApiErr(res, t('未知错误')) : (res.errorMsg || t('未知错误'))), 'error');
+    return true;
+  }
+  if (res === false) { showToast(prefix + t('后端拒绝了本次操作'), 'error'); return true; }
+  if (res == null) { showToast(prefix + t('未收到后端响应'), 'error'); return true; }
+  return false;
+}
+
 window.setDefaultProvider = async function(id) {
   try {
-    var ok = await window.api.model.setDefaultProvider(id);
-    // 安全修复（按钮报告 #4）：后端返回 false 时明确提示，不能只要 Promise resolve 就认为成功
-    if (ok === false) { showToast(t('设置默认失败（Provider 不存在或不可设为默认）'), 'error'); return; }
+    var token = await requestCapabilityToken('model.activate', t('切换默认外部模型会改变后续所有分析的调用去向，请输入密码确认'));
+    if (!token) return; // 用户取消二次验证：不提示成功，也不提示失败
+    var res = await window.api.model.setDefaultProvider(id, token);
+    if (_mcFailed(res, t('设置默认失败：'))) return;
     showToast(t('已设为默认'), 'success');
     var providers = await window.api.model.listProviders();
     window._providersCache = providers;
@@ -445,9 +460,9 @@ window.setDefaultProvider = async function(id) {
 window.deleteProvider = function(id) {
   showConfirmModal(t('确定要删除此 Provider 吗？'), async function() {
     try {
-      var ok = await window.api.model.deleteProvider(id);
-      // 安全修复（按钮报告 #4）：后端返回 false（内置 Provider 不可删除）时明确告知
-      if (ok === false) { showToast(t('此 Provider 不可删除（仅自定义 Provider 可删）'), 'error'); return; }
+      var res = await window.api.model.deleteProvider(id);
+      // 同页同款误判：内置 Provider 不可删除时后端返回失败，原来一样被判成成功
+      if (_mcFailed(res, t('删除失败：'))) return;
       showToast(t('Provider 已删除'), 'success');
       _selectedProviderId = null;
       renderModelConfig();

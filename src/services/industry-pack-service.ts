@@ -18,6 +18,7 @@ import crypto from 'crypto';
 import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import type Database from 'better-sqlite3';
 import { invalidateQuantityMetadataCaches } from './quantity-cache-epoch';
+import { validateExprAst, type ExprNode } from './expression-ast';
 
 // ── 行业包格式类型 ──────────────────────────────────────────────────────────
 export interface PackManifest {
@@ -59,6 +60,14 @@ export interface PackConstraintRule {
   upper_bound: number | null; priority_level: string; hit_action: string; rule_description: string | null;
 }
 export interface PackIndustrialLimit { param_code: string; param_name: string; min_value: number; max_value: number; unit: string | null; }
+/**
+ * D2：表达式约束段。`expr_json` 存**已解析的 AST 对象**（不是字符串）——payload 本身
+ * 已是 JSON，没有理由把它再转义成一层字符串；导入时才序列化回 `expression_rules.expr_json`
+ * 这一 TEXT 列（与 DB 表结构一致，DB 内其它使用方也一律按字符串读）。
+ */
+export interface PackExpressionRule {
+  name: string; process_code?: string | null; expr_json: ExprNode; severity?: 'hard' | 'soft'; enabled?: number;
+}
 export interface PackEquipmentClass { class_code: string; class_name: string; icon: string | null; attr_template: unknown[]; ports: string[]; sort_order: number; }
 export interface PackAreaDef { area_code: string; area_name: string; area_segment: number; sort_order: number; process_code?: string | null; }
 export interface PackStageDef { stage_code: string; stage_name: string; area_code: string | null; sort_order: number; process_code?: string | null; }
@@ -133,6 +142,8 @@ export interface PackPayload {
   product_defs?: PackProduct[];
   raw_material_catalog?: PackRawMaterial[];
   constraint_rules?: PackConstraintRule[];
+  // D2：跨字段表达式约束示例（可选段；老包缺段按空处理，向后兼容，parsePackFile 不因此拒绝）。
+  expression_rules?: PackExpressionRule[];
   industrial_limits?: PackIndustrialLimit[];
   cycle_types?: PackCycleType[];
   units?: PackUnit[]; // 方案B：行业包自带录入单位族（可选同步换算因子）
@@ -330,6 +341,26 @@ function tableCount(db: Database.Database, table: string): number {
   catch { return 0; }
 }
 
+/** D2：列是否存在（用于 `expression_rules.source` 这类尚未随迁移落地的可选列的探测式写入）。 */
+function hasColumnCached(db: Database.Database, table: string, column: string): boolean {
+  try {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    return cols.some(c => c.name === column);
+  } catch { return false; }
+}
+
+/** D2：递归重写表达式 AST 里所有 field 节点的 code（配合 cloneWithProcessPrefix 的工艺改名）。*/
+function prefixExprFieldCodes(node: ExprNode, prefix: (code: string) => string): ExprNode {
+  switch (node.t) {
+    case 'field': return { t: 'field', code: prefix(node.code) };
+    case 'const': return node;
+    case 'not': return { t: 'not', x: prefixExprFieldCodes(node.x, prefix) };
+    case 'fn': return { t: 'fn', name: node.name, args: node.args.map(a => prefixExprFieldCodes(a, prefix)) };
+    case 'bin': return { t: 'bin', op: node.op, l: prefixExprFieldCodes(node.l, prefix), r: prefixExprFieldCodes(node.r, prefix) };
+    default: return node;
+  }
+}
+
 /** 某工艺 process_code 是否已存在于 process_defs（#8 工艺级冲突检测）。*/
 export function processExists(db: Database.Database, processCode: string): boolean {
   try { return !!db.prepare('SELECT 1 FROM process_defs WHERE process_code = ?').get(processCode); }
@@ -367,6 +398,13 @@ export function cloneWithProcessPrefix(pack: IndustryPack, newProcessCode: strin
   (p.constraint_rules || []).forEach(r => {
     r.rule_code = pfReq(r.rule_code);
     if (SCOPE_PREFIXED.has(r.target_scope_type)) r.target_scope_code = pfReq(r.target_scope_code);
+  });
+  // D2：表达式约束的 process_code 整体替换；expr_json 里引用的每个 field.code 都来自
+  // 本包 field_dictionary（AST 里没有跨包字段的合法用例），故一律前缀重写——遗漏这一步会
+  // 让克隆后的规则继续指向旧工艺已被前缀改名、新工艺下已不存在的 field_code。
+  (p.expression_rules || []).forEach(er => {
+    er.process_code = newProcessCode;
+    er.expr_json = prefixExprFieldCodes(er.expr_json, pfReq);
   });
   (p.product_defs || []).forEach(pr => { pr.product_code = pfReq(pr.product_code); (pr.metrics || []).forEach(mt => { mt.field_code = pfReq(mt.field_code); }); });
   (p.raw_material_catalog || []).forEach(rm => { rm.material_code = pfReq(rm.material_code); (rm.metrics || []).forEach(mt => { mt.field_code = pfReq(mt.field_code); }); });
@@ -557,6 +595,44 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
         } else {
           db.prepare(`INSERT INTO constraint_rules (rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, pack_id, rule_code, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`)
             .run(...vals, r.rule_code);
+          s.inserted++;
+        }
+      }
+    }
+
+    // —— 表达式约束（D2）——————————————————————————————————————————
+    // 唯一键取 (process_code, name)（表内无专属编码列，与 constraint_rules.rule_code 不同构）。
+    // 结构不合法（AST 校验不过）的条目一律跳过而非报错整段回滚——包内其它段仍应导入成功，
+    // 用坏一条示例数据不该拖累整包（parsePackFile 的 sha256 篡改检测已守住"整包被动手脚"这一层）。
+    if (p.expression_rules && p.expression_rules.length) {
+      const s = stat('expression_rules');
+      // `source` 列尚未随任何已登记迁移建出（v019 建表 DDL 没有它，见 D2 任务报告的迁移申请）；
+      // 探测式写入——列存在则打 'demo_seed' 溯源标记，列不存在则照常插入其余字段。
+      const hasSourceCol = hasColumnCached(db, 'expression_rules', 'source');
+      if (onlyIfEmpty && tableCount(db, 'expression_rules') > 0) { s.skipped += p.expression_rules.length; }
+      else for (const er of p.expression_rules) {
+        const erProcessCode = er.process_code ?? pack.manifest.process_code ?? null;
+        const checked = validateExprAst(er.expr_json);
+        if (!checked.ok) { s.skipped++; continue; }
+        const exprJsonText = JSON.stringify(er.expr_json);
+        const severity = er.severity === 'soft' ? 'soft' : 'hard';
+        const enabled = er.enabled ?? 0; // 行业包内的示例规则默认不启用，语义与 D2 演示种子一致
+        const exists = erProcessCode == null
+          ? db.prepare('SELECT id FROM expression_rules WHERE name = ? AND process_code IS NULL').get(er.name) as { id: number } | undefined
+          : db.prepare('SELECT id FROM expression_rules WHERE name = ? AND process_code = ?').get(er.name, erProcessCode) as { id: number } | undefined;
+        if (exists) {
+          if (strategy === 'overwrite') {
+            db.prepare(`UPDATE expression_rules SET expr_json=?, severity=?, enabled=?, updated_at=datetime('now') WHERE id=?`)
+              .run(exprJsonText, severity, enabled, exists.id);
+            s.overwritten++;
+          } else { s.skipped++; }
+        } else if (hasSourceCol) {
+          db.prepare(`INSERT INTO expression_rules (name, process_code, expr_json, severity, enabled, source) VALUES (?, ?, ?, ?, ?, 'demo_seed')`)
+            .run(er.name, erProcessCode, exprJsonText, severity, enabled);
+          s.inserted++;
+        } else {
+          db.prepare(`INSERT INTO expression_rules (name, process_code, expr_json, severity, enabled) VALUES (?, ?, ?, ?, ?)`)
+            .run(er.name, erProcessCode, exprJsonText, severity, enabled);
           s.inserted++;
         }
       }
@@ -892,6 +968,12 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
           ORDER BY rule_code`, pc, pc, pc, pc)
     : q<any>('SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description FROM constraint_rules ORDER BY rule_code'))
     .map(r => ({ rule_code: r.rule_code, rule_name: r.rule_name, rule_type: r.rule_type, target_scope_type: r.target_scope_type, target_scope_code: r.target_scope_code, trigger_expression: r.trigger_expression, lower_bound: r.lower_bound ?? null, upper_bound: r.upper_bound ?? null, priority_level: r.priority_level, hit_action: r.hit_action, rule_description: r.rule_description ?? null }));
+  // D2：表达式约束（process_code 是本表自带列，不必像 constraint_rules 那样经 field_dictionary 派生）。
+  const expression_rules: PackExpressionRule[] = (pc
+    ? q<any>('SELECT name, process_code, expr_json, severity, enabled FROM expression_rules WHERE process_code=? ORDER BY id', pc)
+    : q<any>('SELECT name, process_code, expr_json, severity, enabled FROM expression_rules ORDER BY id'))
+    .map(r => ({ name: r.name, process_code: r.process_code ?? null, expr_json: safeJson<ExprNode | null>(r.expr_json, null), severity: r.severity === 'soft' ? 'soft' as const : 'hard' as const, enabled: r.enabled ?? 0 }))
+    .filter(r => r.expr_json !== null) as PackExpressionRule[];
   const cycle_types: PackCycleType[] = q<any>("SELECT code, label, applies_to_class, sort_order FROM cycle_type_defs WHERE COALESCE(pack_id, '') <> 'builtin' ORDER BY sort_order, code")
     .map(r => ({ code: r.code, label: r.label, applies_to_class: r.applies_to_class ?? null, sort_order: r.sort_order ?? 0 }));
 
@@ -975,7 +1057,9 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
 
   const payload: PackPayload = {
     equipment_classes, area_defs, stage_defs, field_dictionary, field_classification,
-    product_defs, raw_material_catalog, constraint_rules, industrial_limits, cycle_types,
+    product_defs, raw_material_catalog, constraint_rules,
+    expression_rules: expression_rules.length ? expression_rules : undefined,
+    industrial_limits, cycle_types,
     units: units.length ? units : undefined,
     economics,
     scaleup_template,
@@ -1293,6 +1377,41 @@ export const BUILTIN_NEEDLE_COKE_PACK: IndustryPack = {
       lower_bound: r[6] as number | null, upper_bound: r[7] as number | null,
       priority_level: r[8] as string, hit_action: r[9] as string, rule_description: r[10] as string,
     })),
+    // D2：表达式约束示例（跨字段关系 AST，enabled=0——只做样板，不参与真实拦截）。
+    // 与 src/main/db-seeds-demo.ts 的 seedExpressionRuleDemos 使用完全相同的 4 条定义
+    // （name/expr_json 逐字一致）：首次安装时本段经 importBuiltinNeedleCokePack 先落库，
+    // seedNeedleCokeOperationalDemo 随后调用 seedExpressionRuleDemos 时按 name 幂等跳过，
+    // 不会产生重复行；两处任一以后修改内容都必须同步改另一处，否则示例会不一致。
+    expression_rules: [
+      {
+        name: '演示·一号加热炉出口温度应高于分馏塔顶温度', process_code: 'needle_coke', severity: 'hard', enabled: 0,
+        expr_json: { t: 'bin', op: '>', l: { t: 'field', code: 'h101_outlet_temp' }, r: { t: 'field', code: 'c101_top_temp' } },
+      },
+      {
+        name: '演示·二号加热炉出口温度应高于分馏塔顶温度', process_code: 'needle_coke', severity: 'soft', enabled: 0,
+        expr_json: { t: 'bin', op: '>', l: { t: 'field', code: 'h102_outlet_temp' }, r: { t: 'field', code: 'c101_top_temp' } },
+      },
+      {
+        name: '演示·压缩机出口压力须比一号焦炭塔顶压力高至少 0.3 MPa', process_code: 'needle_coke', severity: 'hard', enabled: 0,
+        expr_json: {
+          t: 'bin', op: '>=',
+          l: { t: 'field', code: 'v101_discharge_press' },
+          r: { t: 'bin', op: '+', l: { t: 'field', code: 'dc101_top_pressure' }, r: { t: 'const', v: 0.3 } },
+        },
+      },
+      {
+        name: '演示·任一焦炭塔顶压力超过 0.9 MPa 需联锁复核', process_code: 'needle_coke', severity: 'hard', enabled: 0,
+        expr_json: {
+          t: 'bin', op: 'or',
+          l: {
+            t: 'bin', op: 'or',
+            l: { t: 'bin', op: '>', l: { t: 'field', code: 'dc101_top_pressure' }, r: { t: 'const', v: 0.9 } },
+            r: { t: 'bin', op: '>', l: { t: 'field', code: 'dc102_top_pressure' }, r: { t: 'const', v: 0.9 } },
+          },
+          r: { t: 'bin', op: '>', l: { t: 'field', code: 'dc103_top_pressure' }, r: { t: 'const', v: 0.9 } },
+        },
+      },
+    ] as PackExpressionRule[],
     // 注：针状焦工艺拓扑图谱（nc-* 节点/边 + 测点绑定）由 database.ts:seedDemoGraphTopology(#10)
     // 统一播种，是其单一来源，本 pack 不再重复定义 graph_nodes/edges/node_metrics（避免双源覆盖）。
     cycle_types: [

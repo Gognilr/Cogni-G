@@ -271,7 +271,9 @@
       var s = _findStep(code) || { step: code, status: 'NOT_STARTED', blockedCount: 0, pendingCount: 0, detail: {} };
       var active = _expandedStep === code;
       var color = statusColor(s.status);
-      return '<div style="flex:1;min-width:140px;position:relative;padding:10px 12px;border:1px solid ' + (active ? 'var(--accent,var(--color-legacy-2563eb))' : 'var(--border)') + ';border-radius:8px;background:var(--bg-primary);cursor:pointer" tabindex="0" role="button" aria-expanded="' + (active ? 'true' : 'false') + '" ' +
+      // U6：步骤卡片补 hover/focus 可点提示（ps-step-card 定义于 styles.css），
+      // 与既有内联样式并存——内联只管布局与激活态边框，交互态反馈交给 CSS 伪类。
+      return '<div class="ps-step-card" style="flex:1;min-width:140px;position:relative;padding:10px 12px;border:1px solid ' + (active ? 'var(--accent,var(--color-legacy-2563eb))' : 'var(--border)') + ';border-radius:8px;background:var(--bg-primary);cursor:pointer" tabindex="0" role="button" aria-expanded="' + (active ? 'true' : 'false') + '" ' +
         gwAction('ps.toggleStep', code) + '>' +
         '<div style="display:flex;align-items:center;gap:7px"><span class="mono" style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:' + color + ';color:var(--bg-primary);font-size:calc(11px*var(--font-scale))">' + escapeHtml(String(idx + 1)) + '</span>' +
           '<strong style="font-size:calc(12px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(stepLabel(code)) + '</strong></div>' +
@@ -381,8 +383,14 @@
     var notice = (s && s.status === 'NEEDS_ACTION')
       ? '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('来源声明不完整；来源声明人与声明时间须在导入文件时填写，本页暂不支持追溯补录。')) + '</div>'
       : '';
+    // U6：第 1 步「文件与来源」此前只有只读信息，看得见摸不着；补齐导入按钮，
+    // 复用 page-data-gateway.js 已注册的 dg.pipelineStartImport / dg.pipelinePickLims。
+    var actions = '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button>' +
+      '<button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>' +
+    '</div>';
     return row(t('文件名'), r.fileName) + row(t('来源声明人'), r.sourceDeclaredBy) + row(t('来源声明时间'), r.sourceDeclaredAt) +
-      row(t('导入人'), r.importedBy) + row(t('导入时间'), r.importedAt) + notice + _psExceptionDrawerSlotHtml('source');
+      row(t('导入人'), r.importedBy) + row(t('导入时间'), r.importedAt) + notice + actions + _psExceptionDrawerSlotHtml('source');
   }
 
   function _templatePanelHtml() {

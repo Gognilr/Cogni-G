@@ -48,10 +48,6 @@ export interface ModelCallConfig {
   system_prompt_prefix?: string;
   /** 模型上下文窗口大小，用于自动裁剪过大的上下文 */
   input_token_limit?: number;
-  /** C5：供应商输入 Token 单价（每 1k Token）；云端未配置时 fail-closed。 */
-  cost_per_kilo_token?: number;
-  /** C5：单次请求成本上限；未配置表示仅做成本估算。 */
-  max_cost_per_call?: number;
 }
 
 export interface ModelCallResult {
@@ -830,8 +826,7 @@ export class ExternalModelCallService {
     if (!isLocalProvider) {
       outboundEnvelope = buildOutboundEnvelope(
         desensitizedPackage as unknown as Record<string, unknown>,
-        { tokenBudget: contextBudget, maxRequestBytes: MAX_OUTBOUND_REQUEST_BYTES,
-          costPerKiloToken: this.config.cost_per_kilo_token },
+        { tokenBudget: contextBudget, maxRequestBytes: MAX_OUTBOUND_REQUEST_BYTES },
       );
       if (outboundEnvelope.report.blocked) {
         // 旧实现在这里会把一份近乎空白的包照发不误——模型据此"分析"出建议，
@@ -887,8 +882,6 @@ export class ExternalModelCallService {
         is_cloud: !isLocalProvider,
         token_budget: Math.max(0, contextBudget),
         max_request_bytes: MAX_OUTBOUND_REQUEST_BYTES,
-        cost_per_kilo_token: this.config.cost_per_kilo_token,
-        max_cost: this.config.max_cost_per_call,
         field_classifications: c5Classifications,
         derived_context_ref: { ref_id: `context:${c5PayloadHash.slice(0, 24)}`, sha256: c5PayloadHash },
         expected_graph_block_count: 0,
@@ -1000,7 +993,6 @@ export class ExternalModelCallService {
           // V6.1 M8：外发审批必须带得起账——Token/费用估算、裁剪级别、裁剪前后测点数、
           // 逐条裁剪原因与最终字节数。此前这两列恒为 null，"发了多少、裁了什么"无据可查。
           payload_token_estimate: outboundEnvelope?.report.tokenEstimate,
-          payload_cost_estimate: outboundEnvelope?.report.costEstimate ?? undefined,
           escalation_reason: _honestEscalationReason,
           escalation_detail: {
             routing_stage: 1,
@@ -1334,8 +1326,6 @@ export class ExternalModelCallService {
       max_request_bytes: MAX_OUTBOUND_REQUEST_BYTES,
       session_used_tokens: _sessionBudget.used,
       reserved_output_tokens: isLocalProvider ? 0 : apiMaxTokens,
-      cost_per_kilo_token: this.config.cost_per_kilo_token,
-      max_cost: this.config.max_cost_per_call,
       expected_graph_block_count: _graphModeEnabled ? 1 : 0,
     });
     if (!_c5FinalGate.allowed) {
@@ -2360,8 +2350,26 @@ export class ExternalModelCallService {
       return { success: true, request_id: requestId, call_status: CallStatus.SUCCESS, audit_id: 0,
         duration_ms: durationMs, recommendation_count: perModel.reduce((s, p) => s + p.recCount, 0) };
     } else {
+      // V6.4 B2：此前这里返回一句与真实原因完全无关的固定文案（"检查模型配置 / Prompt
+      // 模板格式"），而每个模型的真实失败原因只写进 `task_model_arbitration`，用户看不到。
+      // 实机上云端分析被 C5 成本门拦下时，用户拿到的就是这条无关指引，排查方向被带偏。
+      // 成本门虽已删除，但这一层仍会吞掉**下一个**阻断码，属独立缺陷，故单独修：
+      // 把逐模型的真实 errorMessage 去重后按 provider 列出，固定文案退化为兜底。
+      const reasons: string[] = [];
+      const seen = new Set<string>();
+      for (const unit of perModel) {
+        const message = (unit.errorMessage || '').trim();
+        if (!message) continue;
+        const line = `${unit.modelKey || unit.providerId}：${message}`;
+        if (seen.has(line)) continue;
+        seen.add(line);
+        reasons.push(line);
+      }
+      const detail = reasons.length
+        ? `所有所选模型均未产出可用建议。逐模型原因：${reasons.join('；')}`
+        : '所有所选模型均未产出可用建议，且未回传任何原因——请查看审计中心的外发记录定位。';
       return { success: false, request_id: requestId, call_status: CallStatus.FAILED, audit_id: 0,
-        error_message: '所有所选模型均未产出可用建议。任务不会进入待决策，请点击「重试」重新调用，或检查模型配置 / Prompt 模板格式。',
+        error_message: `${detail} 任务不会进入待决策，可点击「重试」重新调用。`,
         duration_ms: durationMs, recommendation_count: 0 };
     }
   }

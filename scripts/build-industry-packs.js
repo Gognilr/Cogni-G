@@ -2859,6 +2859,33 @@ function dedupeMetricsByField(pack) {
   });
 }
 
+/**
+ * D2：为每个预制工艺包补一条 `expression_rules` 跨字段比较示例。
+ *
+ * 这 18 个包（针状焦内置工艺不在此列，其专属 3~5 条示例见 industry-pack-service.ts 的
+ * BUILTIN_NEEDLE_COKE_PACK）没有专属工艺机理复核，不适合像针状焦那样手写"真实可用"的
+ * 因果判据；这里按各包自带 field_dictionary 的 `safe_range_min/max` 取跨度最大的一对
+ * process 类字段，生成"高位字段 > 低位字段"的跨字段比较示例——数值上一定与两个字段各自
+ * 声明的安全区间自洽，`severity='soft'` + `enabled=0`，仅作为"这里能配置表达式约束"的
+ * 样板，不代表已核实的工艺因果关系，用户仍需按本厂实际机理复核后再启用。
+ */
+function applyDemoExpressionRule(pack) {
+  const dict = (pack.payload.field_dictionary || [])
+    .filter((f) => f.field_category === 'process' && typeof f.safe_range_min === 'number' && typeof f.safe_range_max === 'number');
+  if (dict.length < 2) return; // 没有两个可用字段就不杜撰
+  const sorted = dict.slice().sort((a, b) => a.safe_range_min - b.safe_range_min);
+  const low = sorted[0];
+  const high = sorted[sorted.length - 1];
+  if (low.field_code === high.field_code) return;
+  pack.payload.expression_rules = [{
+    name: `演示·${high.field_name}应高于${low.field_name}`,
+    process_code: pack.manifest.process_code,
+    severity: 'soft',
+    enabled: 0,
+    expr_json: { t: 'bin', op: '>', l: { t: 'field', code: high.field_code }, r: { t: 'field', code: low.field_code } },
+  }];
+}
+
 function assertBootstrapTemplate(pack) {
   const p = pack.payload;
   const econ = p.economics || {};
@@ -2905,6 +2932,7 @@ function main() {
   for (const { file, pack } of PACKS) {
     applyBootstrapEconomicsAndScaleup(pack);
     dedupeMetricsByField(pack);
+    applyDemoExpressionRule(pack);
     assertBootstrapTemplate(pack);
     const text = serializePack(pack);
     const dest = path.join(OUT_DIR, file);
@@ -2912,7 +2940,8 @@ function main() {
     const p = pack.payload;
     console.log(`✓ ${file}  [${pack.manifest.process_code}]  ` +
       `节点${(p.graph_nodes||[]).length} 边${(p.graph_edges||[]).length} 测点${(p.node_metrics||[]).length} ` +
-      `字段${(p.field_dictionary||[]).length} 经济条目${(p.economics.items||[]).length} 约束${(p.constraint_rules||[]).length}`);
+      `字段${(p.field_dictionary||[]).length} 经济条目${(p.economics.items||[]).length} 约束${(p.constraint_rules||[]).length} ` +
+      `表达式${(p.expression_rules||[]).length}`);
   }
   console.log(`\n已生成 ${PACKS.length} 个预制工艺包 → ${OUT_DIR}`);
 }

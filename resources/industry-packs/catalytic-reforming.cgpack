@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "reforming",
-    "created_at": "2026-08-06T14:09:02.518Z"
+    "created_at": "2026-08-07T14:44:13.385Z"
   },
   "payload": {
     "equipment_classes": [
@@ -1536,7 +1536,27 @@
         "crf_recycle_h2_purity",
         "crf_space_velocity"
       ]
-    }
+    },
+    "expression_rules": [
+      {
+        "name": "演示·重整反应器入口温度应高于重整反应压力",
+        "process_code": "reforming",
+        "severity": "soft",
+        "enabled": 0,
+        "expr_json": {
+          "t": "bin",
+          "op": ">",
+          "l": {
+            "t": "field",
+            "code": "crf_reactor_inlet_temp"
+          },
+          "r": {
+            "t": "field",
+            "code": "crf_reactor_pressure"
+          }
+        }
+      }
+    ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:fa990c56b94278d4c5ee0c8227364b69698259a687f3e1c661e0ade7692a35d9"
+  "sha256": "semantic-sha256:v1:pack.content:0291a58f033ac484c24c2f843c01160f9c1adeed8833bc82882ff60ba0e52669"
 }

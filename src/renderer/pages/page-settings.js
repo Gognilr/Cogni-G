@@ -1450,6 +1450,8 @@ async function _renderScopeModalBody(userId, displayName) {
 
   var processOptions = (dict.processes || []).map(function(p) { return { value: p.code, label: p.name ? (p.name + '（' + p.code + '）') : p.code }; });
 
+  var dutyBlock = await _renderGovernanceDutyBlock(userId, displayName);
+
   return '<div style="display:flex;flex-direction:column;gap:14px">' +
     '<div><h4 style="margin:0 0 6px;font-size:calc(12px * var(--font-scale))">' + t('已授予的范围') + '</h4>' + rows + '</div>' +
     '<div>' +
@@ -1459,8 +1461,81 @@ async function _renderScopeModalBody(userId, displayName) {
       gwField({ label: t('厂区'), control: gwSelect({ id: 'scopeGrantPlant', placeholder: t('不限定'), options: _scopeSelectOptions(dict.plants) }) }) +
       gwField({ label: t('装置'), control: gwSelect({ id: 'scopeGrantUnit', placeholder: t('不限定'), options: _scopeSelectOptions(dict.units) }) }) +
     '</div>' +
+    dutyBlock +
   '</div>';
 }
+
+// ── V6.4 D1 业务职责授权（governance_acl_grants）────
+// 生产范围授权回答的是“这个人能碰哪些厂区/装置/工艺”，业务职责授权回答的是
+// “这个人在某个具体资源上担的是什么职责、能做哪个动作”。后者此前**没有任何写入路径**：
+// grantAccess 全仓库零调用者，而十余处 assertResourceAccess 一律 fail-closed，
+// 于是权威证据快照、决策候选流水线、配置变更集等能力对所有人永久不可达（管理员也没有旁路）。
+// 这里补上具名 admin 入口；职责分离规则（不得自授复核/批准/验证/激活）仍由服务端把守。
+async function _renderGovernanceDutyBlock(userId, displayName) {
+  var listRes = await window.api.governance.listDuties(userId).catch(function() { return null; });
+  var grants = (listRes && listRes.ok !== false && Array.isArray(listRes.data)) ? listRes.data : [];
+  var live = grants.filter(function(g) { return !g.revoked_at; });
+  var batchRes = await window.api.batchLineage.list({ limit: 200 }).catch(function() { return null; });
+  var batchRows = (batchRes && batchRes.ok !== false && batchRes.data)
+    ? (Array.isArray(batchRes.data) ? batchRes.data : (batchRes.data.rows || batchRes.data.items || []))
+    : [];
+  var batchOptions = batchRows.map(function(b) {
+    var id = String(b.id || b.batch_id || '');
+    var label = (b.batch_no || id) + (b.process_code ? '（' + b.process_code + '）' : '');
+    return { value: id, label: label };
+  }).filter(function(o) { return o.value; });
+
+  var granted = live.length
+    ? live.map(function(g) {
+        return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">' +
+          '<span style="font-size:calc(12px * var(--font-scale))">' +
+            escapeHtml(g.business_duty) + '　' + escapeHtml(g.action) + '　' +
+            escapeHtml(g.resource_type) + '：' + escapeHtml(String(g.resource_id || '')) +
+          '</span>' +
+          '<button class="btn btn-danger btn-xs" ' + gwAction('settings.revokeDuty', String(g.id), userId, displayName) + '>' + t('回收') + '</button>' +
+        '</div>';
+      }).join('')
+    : '<p style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('该用户当前没有任何业务职责授权。没有职责授权就无法发布权威证据快照、推进决策候选或提交配置变更集。') + '</p>';
+
+  return '<div>' +
+    '<h4 style="margin:0 0 6px;font-size:calc(12px * var(--font-scale))">' + t('业务职责授权') + '</h4>' +
+    granted +
+    '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:8px 0">' + t('生产批次的「执行」职责由工艺工程师承担；由已确认批次建任务时自动冻结权威证据快照，需要该职责。') + '</p>' +
+    gwField({ label: t('生产批次'), control: gwSelect({ id: 'dutyGrantBatch', placeholder: t('请选择生产批次'), options: batchOptions }) }) +
+    gwField({ label: t('业务职责'), control: gwSelect({ id: 'dutyGrantDuty', placeholder: t('请选择业务职责'), options: [
+      { value: 'PROCESS_ENGINEER', label: t('工艺工程师') },
+      { value: 'ANALYST', label: t('分析员') },
+      { value: 'AUDITOR', label: t('审计员') }
+    ] }) }) +
+    gwField({ label: t('动作'), control: gwSelect({ id: 'dutyGrantAction', placeholder: t('请选择动作'), options: [
+      { value: 'EXECUTE', label: t('执行') },
+      { value: 'READ', label: t('查看') },
+      { value: 'EDIT', label: t('编辑') }
+    ] }) }) +
+    '<button class="btn btn-primary btn-sm" ' + gwAction('settings.doGrantDuty', userId, displayName) + '>' + t('授予业务职责') + '</button>' +
+  '</div>';
+}
+
+window._doGrantDuty = async function(userId, displayName) {
+  var resourceId = ((document.getElementById('dutyGrantBatch') || {}).value || '');
+  var duty = ((document.getElementById('dutyGrantDuty') || {}).value || '');
+  var action = ((document.getElementById('dutyGrantAction') || {}).value || '');
+  if (!resourceId || !duty || !action) { showToast(t('请先选择生产批次、业务职责与动作'), 'error'); return; }
+  var res = await window.api.governance.grantDuty({
+    userId: userId, duty: duty, action: action,
+    resourceType: 'PRODUCTION_BATCH', resourceId: resourceId
+  });
+  if (!res || res.ok === false) { showToast(t('业务职责授权失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+  showToast(t('已授予业务职责'), 'success');
+  window.settingsManageScopes(userId, displayName);
+};
+
+window.settingsRevokeDuty = async function(grantId, userId, displayName) {
+  var res = await window.api.governance.revokeDuty({ grantId: String(grantId), reason: '管理员在用户管理中回收' });
+  if (!res || res.ok === false) { showToast(t('回收失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+  showToast(t('已回收业务职责'), 'success');
+  window.settingsManageScopes(userId, displayName);
+};
 
 window.settingsManageScopes = async function(id, displayName) {
   window._scopeModalUserId = id;
@@ -1829,6 +1904,8 @@ gwRegisterActions({
   'settings.resetPassword': function (id, username) { settingsResetPassword(id, username); },
   'settings.manageScopes': function (id, displayName) { settingsManageScopes(id, displayName); },
   'settings.doGrantScope': function (id, displayName) { window._doGrantScope(id, displayName); },
+  'settings.doGrantDuty': function (id, displayName) { window._doGrantDuty(id, displayName); },
+  'settings.revokeDuty': function (grantId, id, displayName) { window.settingsRevokeDuty(grantId, id, displayName); },
   'settings.revokeScope': function (scopeId, userId, displayName) { settingsRevokeScope(scopeId, userId, displayName); },
   'settings.promoteToAdmin': function (id, displayName) { settingsPromoteToAdmin(id, displayName); },
   'settings.deactivateUser': function (id, displayName) { settingsDeactivateUser(id, displayName); },

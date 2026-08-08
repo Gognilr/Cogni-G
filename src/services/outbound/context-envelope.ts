@@ -51,7 +51,6 @@ export interface EnvelopeLimits {
   /** 本地请求体字节硬上限（UTF-8）。 */
   maxRequestBytes: number;
   /** 每千 Token 成本（可选，仅用于费用等级估算，不参与判定）。 */
-  costPerKiloToken?: number;
 }
 
 export interface EnvelopeDrop {
@@ -70,7 +69,6 @@ export interface EnvelopeReport {
   tokenEstimate: number;
   byteSize: number;
   payloadSha256: string;
-  costEstimate: number | null;
   costTier: 'low' | 'medium' | 'high';
 }
 
@@ -210,8 +208,6 @@ export function buildOutboundEnvelope(
         tokenEstimate, byteSize,
         // 摘要对准**实际外发的那串字节**（json），域分隔与版本标记走 semanticHashRef。
         payloadSha256: semanticHashRef('outbound.context-envelope-payload', json),
-        costEstimate: typeof limits.costPerKiloToken === 'number'
-          ? Number(((tokenEstimate / 1000) * limits.costPerKiloToken).toFixed(6)) : null,
         costTier: costTierOf(tokenEstimate),
       },
     };

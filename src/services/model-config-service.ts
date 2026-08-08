@@ -19,10 +19,6 @@ export interface ModelProviderConfig {
   temperature: number;
   max_tokens: number;
   input_token_limit: number;
-  /** C5：云端输入价格（每 1k Token）；未配置时外发门 fail-closed。 */
-  cost_per_kilo_token?: number;
-  /** C5：单次请求成本上限；留空表示仅估算、不设置额外上限。 */
-  max_cost_per_call?: number;
   top_p: number;
   frequency_penalty: number;
   presence_penalty: number;
@@ -386,6 +382,10 @@ export class ModelConfigService {
             return p;
           });
 
+          // X2：预设 id 归一 + 重复行清理（幂等）。放在其余迁移之后，
+          // 因为它按 vendor+model_name 认领，需要上面的 model_name 迁移先跑完。
+          if (this.normalizePresetIds()) needsSave = true;
+
           if (needsSave) {
             this.saveToStorage();
           }
@@ -399,16 +399,76 @@ export class ModelConfigService {
     this.initPresets();
   }
 
+  /**
+   * X2：预设 provider 的**稳定标识**。
+   *
+   * 原实现是 `provider_${vendor}_${下标}`——下标是数组里的位置，预设数组一改顺序或长度，
+   * 同一个预设就换了 id，与库里已存的旧行对不上，于是两套预设并存（实机已出现 20 个
+   * provider，含 `provider_ollama_0`/`_1`、`provider_deepseek_9`/`_0`）。
+   * 现按 vendor + 模型名归一化生成，**与下标无关**：预设怎么排、加几个删几个，
+   * 同一个预设的 id 恒定。
+   */
+  private static presetId(p: { vendor: string; model_name: string }): string {
+    const normalize = (value: string): string => String(value || '')
+      .trim().toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    return `provider_${normalize(p.vendor)}_${normalize(p.model_name)}`;
+  }
+
   private initPresets(): void {
     const now = new Date().toISOString();
-    this.providers = PRESET_PROVIDERS.map((p, i) => ({
+    this.providers = PRESET_PROVIDERS.map(p => ({
       ...p,
-      id: `provider_${p.vendor}_${i}`,
+      id: ModelConfigService.presetId(p),
       api_key: '',
       created_at: now,
       updated_at: now,
     }));
     this.saveToStorage();
+  }
+
+  /**
+   * X2：把已落库的旧式下标 id 归一到稳定 id，并清理由此产生的重复行。
+   *
+   * 幂等；只处理"能在 PRESET_PROVIDERS 里按 vendor+model_name 认领回来"的行——认不回来的
+   * 是用户自建 provider，一律原样保留（用户自建的 id 不归本规则管，动它就是丢用户配置）。
+   * 同一稳定 id 出现多行时保留**信息最全**的那行（有 api_key > 已启用 > 更早创建），
+   * 而不是简单保留第一行：第一行可能恰好是那个从没配过 key 的空壳。
+   */
+  private normalizePresetIds(): boolean {
+    const presetKey = new Map<string, string>();
+    for (const p of PRESET_PROVIDERS) {
+      presetKey.set(`${p.vendor}|${p.model_name}`, ModelConfigService.presetId(p));
+    }
+    let changed = false;
+    const remapped = this.providers.map(p => {
+      const stable = presetKey.get(`${p.vendor}|${p.model_name}`);
+      if (!stable || stable === p.id) return p;
+      changed = true;
+      return { ...p, id: stable };
+    });
+
+    const byId = new Map<string, ModelProviderConfig>();
+    const score = (p: ModelProviderConfig): number =>
+      (p.api_key ? 4 : 0) + (p.enabled ? 2 : 0) + (p.is_default ? 1 : 0);
+    for (const p of remapped) {
+      const existing = byId.get(p.id);
+      if (!existing) { byId.set(p.id, p); continue; }
+      changed = true;
+      const keep = score(p) > score(existing) ? p : existing;
+      const drop = keep === p ? existing : p;
+      // 合并而不是丢弃：被淘汰那行若独有 api_key / 启用状态，仍应保留下来。
+      byId.set(p.id, {
+        ...keep,
+        api_key: keep.api_key || drop.api_key,
+        enabled: keep.enabled || drop.enabled,
+        is_default: keep.is_default || drop.is_default,
+        created_at: (keep.created_at < drop.created_at ? keep.created_at : drop.created_at),
+      });
+    }
+    if (changed) this.providers = Array.from(byId.values());
+    return changed;
   }
 
   private saveToStorage(): void {
@@ -537,8 +597,6 @@ export class ModelConfigService {
       temperature: config.temperature ?? 0.7,
       max_tokens: config.max_tokens ?? 4096,
       input_token_limit: config.input_token_limit ?? 32768,
-      ...(config.cost_per_kilo_token !== undefined && { cost_per_kilo_token: config.cost_per_kilo_token }),
-      ...(config.max_cost_per_call !== undefined && { max_cost_per_call: config.max_cost_per_call }),
       top_p: config.top_p ?? 0.9,
       frequency_penalty: config.frequency_penalty ?? 0,
       presence_penalty: config.presence_penalty ?? 0,
@@ -700,8 +758,6 @@ export class ModelConfigService {
     temperature?: number;
     max_tokens?: number;
     input_token_limit?: number;
-    cost_per_kilo_token?: number;
-    max_cost_per_call?: number;
     system_prompt_prefix?: string;
   } {
     return {
@@ -714,8 +770,6 @@ export class ModelConfigService {
       temperature: provider.temperature,
       max_tokens: provider.max_tokens,
       input_token_limit: provider.input_token_limit || 32768,
-      ...(provider.cost_per_kilo_token !== undefined ? { cost_per_kilo_token: provider.cost_per_kilo_token } : {}),
-      ...(provider.max_cost_per_call !== undefined ? { max_cost_per_call: provider.max_cost_per_call } : {}),
       system_prompt_prefix: provider.system_prompt_prefix || undefined,
     };
   }

@@ -37,6 +37,19 @@ app.whenReady().then(() => {
     const secondImportBatchId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
     db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(secondImportBatchId, 'f3_temp', '2026-07-20T01:30:00.000Z', 104);
     db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(secondImportBatchId, 'other_temp', '2026-07-20T01:00:00.000Z', 999);
+    // V6.4 Q1 收口时补：D1 让"由已确认批次建任务"在同事务内自动发布权威证据快照，
+    // 而快照发布要过 `governance_acl_grants`（fail-closed，无 admin 旁路）。本夹具建于 V6.0，
+    // 那时这层还不存在，于是 D1 落地后本用例就红在"缺少匹配的业务授权"。
+    // 这是 §7 O64-2 登记的"授予路径已补、各下游链路未逐条验证"里的一条：修法是让夹具里的
+    // 用户**真的被授权**（走真实 grantAccess，不直插表），不是把服务端的 fail-closed 放开。
+    const { governanceService } = require(path.join(root, 'dist', 'services', 'governance-service'));
+    governanceService.grantAccess(
+      { userId: assigneeUserId, name: 'F3 管理员', role: 'admin' }, assigneeUserId, 'PROCESS_ENGINEER',
+      {
+        action: 'EXECUTE', resource_type: 'PRODUCTION_BATCH', resource_id: 'f3-batch',
+        scope: governanceService.resolveResourceScope('PRODUCTION_BATCH', 'f3-batch'),
+      },
+    );
     switchMode('PRODUCTION', { name: 'F3 test' }, db);
 
     assert.throws(() => taskRepository.createTask({

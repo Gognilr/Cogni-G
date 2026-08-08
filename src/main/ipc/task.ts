@@ -24,6 +24,7 @@ import { runManifestService } from '../../services/run-manifest-service';
 import { stableContentSha256, workflowService } from '../../services/workflow-service';
 import { productionBatchTaskService } from '../../services/production-batch-task-service';
 import { isProductionMode } from '../../services/runtime-mode-service';
+import { TaskType, ConfidentialityLevel } from '../../shared/enums';
 
 export function registerTaskHandlers(ctx: IpcContext): void {
 
@@ -68,6 +69,10 @@ export function registerTaskHandlers(ctx: IpcContext): void {
 
   // V6.0 F3：仅将已由 F2 确认的生产批次装配为任务；用户归属始终取服务端会话。
   ipcMain.handle('task:createFromProductionBatch', (_event, raw: unknown) => {
+    // U4（TC64-TASK-CREATE）：生产批次路径的 task_type/confidentiality_level/forced_routing_policy
+    // 此前根本没在 schema 里——不是服务端不接受用户选择，是渲染层想传都传不进来。
+    // 三项均可选，缺省时 service 侧仍回退到既有写死值（当前优化 / 普通 / 跟随全局），
+    // 不改变旧调用方（如脚本、测试夹具不传这三项）的行为。
     const parsed = parseIpcInput(z.object({
       batch_id: z.string().trim().min(1).max(128),
       task_name: z.string().trim().min(1).max(200).optional(),
@@ -75,6 +80,9 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       idempotency_key: z.string().trim().min(8).max(128).optional(),
       responsible_user_id: z.number().int().positive(),
       executor_user_id: z.number().int().positive(),
+      task_type: z.nativeEnum(TaskType).optional(),
+      confidentiality_level: z.nativeEnum(ConfidentialityLevel).optional(),
+      forced_routing_policy: z.enum(['cloud_only', 'local_only', 'hybrid']).nullable().optional(),
     }), raw);
     if (!parsed.ok) return parsed.result;
     let currentUser: ReturnType<typeof ctx.currentUser>;
@@ -86,6 +94,8 @@ export function registerTaskHandlers(ctx: IpcContext): void {
         ...parsed.data,
         creator_name: currentUser.display_name || currentUser.username,
         creator_user_id: currentUser.id,
+        // D1：快照发布者身份要过资源级授权，角色只能由主进程会话给出。
+        creator_role: currentUser.role === 'admin' ? 'admin' : 'operator',
       });
       return ipcOk(result);
     } catch (error) {

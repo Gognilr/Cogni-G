@@ -92,6 +92,37 @@ export class BatchTraceService {
       : getDatabase().prepare('SELECT * FROM batch_genealogy WHERE parent_kind=? AND parent_code=? AND child_kind=? AND child_code=?').get(parentKind, parentCode, childKind, childCode)) as BatchGenealogyEdge;
   }
 
+  /**
+   * B3：列出某一种类下**库里真实存在**的批次码，供界面做「选择而不是手输」。
+   *
+   * 手输批次码是问题 6 的第二半：即便枚举收口了，用户也无从知道该输什么，输错只得到一个
+   * 空白结果，与「功能坏了」无法区分。候选来源分两路并集：
+   *   · 谱系表里已经成边的码（parent/child 两侧都算）；
+   *   · 尚未成边、但业务表里已存在的码（原料批次来自 task_raw_materials，生产批次来自
+   *     analysis_tasks.linked_batch_code）——否则新库永远选不出东西来，回填按钮也就没得可点。
+   * 产品批次目前只存在于谱系边上，无独立业务表，故只走第一路。
+   */
+  listBatchCodes(kind: string): Array<{ code: string; edge_count: number }> {
+    const k = normalizeKind(kind);
+    const db = getDatabase();
+    const extra = k === 'material'
+      ? `SELECT DISTINCT TRIM(material_batch_code) AS code FROM task_raw_materials
+          WHERE material_batch_code IS NOT NULL AND TRIM(material_batch_code) <> ''`
+      : k === 'production'
+        ? `SELECT DISTINCT TRIM(linked_batch_code) AS code FROM analysis_tasks
+            WHERE linked_batch_code IS NOT NULL AND TRIM(linked_batch_code) <> ''`
+        : null;
+    return db.prepare(`
+      SELECT code, SUM(edge_count) AS edge_count FROM (
+        SELECT parent_code AS code, 1 AS edge_count FROM batch_genealogy WHERE parent_kind = @kind
+        UNION ALL
+        SELECT child_code AS code, 1 AS edge_count FROM batch_genealogy WHERE child_kind = @kind
+        ${extra ? `UNION ALL SELECT code, 0 AS edge_count FROM (${extra})` : ''}
+      )
+       GROUP BY code ORDER BY edge_count DESC, code ASC LIMIT 500
+    `).all({ kind: k }) as Array<{ code: string; edge_count: number }>;
+  }
+
   deleteEdge(id: number): { deleted: boolean } {
     const n = parseInt(String(id), 10);
     if (!Number.isFinite(n) || n <= 0) throw new Error('id 无效');

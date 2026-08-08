@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "fermentation",
-    "created_at": "2026-08-06T14:09:02.535Z"
+    "created_at": "2026-08-07T14:44:13.403Z"
   },
   "payload": {
     "equipment_classes": [
@@ -1334,7 +1334,27 @@
         "ferm_agitation",
         "ferm_aeration"
       ]
-    }
+    },
+    "expression_rules": [
+      {
+        "name": "演示·搅拌功率应高于补料速率",
+        "process_code": "fermentation",
+        "severity": "soft",
+        "enabled": 0,
+        "expr_json": {
+          "t": "bin",
+          "op": ">",
+          "l": {
+            "t": "field",
+            "code": "ferm_agitation"
+          },
+          "r": {
+            "t": "field",
+            "code": "ferm_feed_rate"
+          }
+        }
+      }
+    ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:3e49f470fb07589b355bfc3d14fb33598fd2e470617b6457d65a1f638ccbfdcc"
+  "sha256": "semantic-sha256:v1:pack.content:09b2156786ad19ff0e190f90e093814d9f2cb25a41d181f32398661d9f9ffaef"
 }

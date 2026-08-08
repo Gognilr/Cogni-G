@@ -275,10 +275,6 @@ async function _dgRenderPipelineTab() {
     }) +
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
       '<button class="gw-btn gw-btn-primary" ' + (_dgPipelineTemplateExporting ? 'disabled aria-busy="true" ' : '') + gwAction('dg.pipelineExportTemplates') + '>' + escapeHtml(_dgPipelineTemplateExporting ? t('正在导出…') : t('下载数据模板包')) + '</button>' +
-      (isAdmin
-        ? '<button class="gw-btn" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button>' +
-          '<button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>'
-        : '') +
     '</div>' + _dgPipelineTemplateExportNoticeHtml() + _dgPipelineLimsHtml() +
     _dgPipelineViewSwitchHtml() +
     (_dgPipelineView === 'operator'
@@ -302,11 +298,17 @@ async function _dgRenderPipelineTab() {
 // ⚠ 这里只是默认值，不是权限：R1/R4 才负责真正的入口可见性与服务端鉴权，
 // 本切换不得被当作访问控制手段。
 var _dgPipelineView = null;
+// U6：admin 默认视图改为「三步导入」，但记住用户上次的手动选择——下次进页直接沿用，
+// 不强行拉回默认值。键名按既有 onboarding-wizard.js 的 localStorage 用法风格。
+var _DG_PIPELINE_VIEW_LS_KEY = 'gw.dataGateway.pipelineView';
 
 function _dgDefaultPipelineView() {
   var role = '';
   try { role = String((typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role) || ''); } catch (e) { role = ''; }
-  return role === 'admin' ? 'pipeline' : 'operator';
+  if (role !== 'admin') return 'operator';
+  var saved = null;
+  try { saved = window.localStorage.getItem(_DG_PIPELINE_VIEW_LS_KEY); } catch (e) { saved = null; }
+  return (saved === 'operator' || saved === 'pipeline') ? saved : 'operator';
 }
 
 function _dgPipelineViewSwitchHtml() {
@@ -321,9 +323,13 @@ function _dgPipelineViewSwitchHtml() {
       gwAction('dg.pipelineSwitchView', key) + ' title="' + escapeHtml(desc) + '"' +
       (active ? ' aria-current="true"' : '') + '>' + escapeHtml(label) + '</button>';
   };
+  // U6：两个主导入操作提升到视图切换同一行、用主按钮样式，替代此前藏在上方独立工具行的弱样式按钮。
   return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
     tab('operator', t('三步导入'), t('选文件、看系统识别摘要、只处理少数例外后确认。')) +
     tab('pipeline', t('流水线状态'), t('按导入回执查看六步事实推进与批次组装。')) +
+    '<span style="flex:1"></span>' +
+    '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button>' +
+    '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>' +
   '</div>';
 }
 
@@ -336,6 +342,7 @@ window.dgPipelineSwitchView = function (view) {
   }
   if (_dgPipelineView === view) return;
   _dgPipelineView = view;
+  try { window.localStorage.setItem(_DG_PIPELINE_VIEW_LS_KEY, view); } catch (e) { /* 隐私模式等：不持久化，仅本次会话生效 */ }
   _dgRenderPipelineTab();
 };
 

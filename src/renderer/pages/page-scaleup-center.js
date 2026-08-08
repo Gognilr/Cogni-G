@@ -16,6 +16,10 @@ var _scaleupDetailCache = null; // 最近一次 getProject 详情（按 level �
 var _scaleupSobolResult = {}; // run_id -> GlobalSensitivityReport（W2：Sobol 一阶指数结果，随风险结果面板渲染）
 var _scaleupFamilyPage = 1;
 var _scaleupFamilyPageSize = 5;
+// U7：推演族速览筛选（级别对 + 族标签）与族下钻——点某族行后下方推演记录列表按该族过滤。
+var _scaleupFamilyFilterLevel = '';   // "from|to" 组合，'' = 不筛选
+var _scaleupFamilyFilterTag = '';     // family_tag，'' = 不筛选
+var _scaleupFamilyRunFilter = null;   // 族下钻后对推演记录列表生效：{from_level, to_level, family_tag}
 // O4：scaleup.edit token 走 app.js 共享会话缓存；前端不再自算 TTL。
 var SCALEUP_LEVELS = [
   { key: 'lab', label: '小试' },
@@ -89,6 +93,68 @@ function _scaleupFmtRatio(v) {
   var n = parseFloat(String(v));
   if (!isFinite(n)) return '-';
   return (n * 100).toFixed(2) + '%';
+}
+
+// ── Q1：跨装置口径披露 + 两级字段口径 + to 级可实现性判定 ─────────────────────
+// 这一段是"结果看着正常但 to 级压根没参与计算"这个静默陷阱的唯一出口，因此：
+//   · 披露句原样展示，不做摘要、不折叠隐藏；
+//   · 未建映射的字段照样列出来并标「无映射」——省略会让人以为每个字段都有 to 级口径；
+//   · 可实现性否定判定用 danger 标签，不用中性色。
+function _scaleupCrossScopeHtml(run) {
+  var scope = null;
+  try { scope = run && run.cross_scope_json ? JSON.parse(run.cross_scope_json) : null; } catch (e) { scope = null; }
+  if (!scope) return '';
+  var f = scope.feasibility || {};
+  var verdictTag = f.verdict === 'INFEASIBLE'
+    ? '<span class="gw-tag tag-danger">' + t('可实现性：在目标装置上不可实现') + '</span>'
+    : f.verdict === 'FEASIBLE'
+      ? '<span class="gw-tag tag-success">' + t('可实现性：在已判定范围内可实现') + '</span>'
+      : '<span class="gw-tag tag-draft">' + t('可实现性：未判定') + '</span>';
+  var scopeTag = scope.cross_process
+    ? '<span class="gw-tag tag-warning">' + t('跨装置推演') + '</span>'
+    : '<span class="gw-tag">' + t('同工艺推演') + '</span>';
+  var disclosureHtml = (scope.disclosure || []).map(function(line) {
+    return '<li>' + escapeHtml(String(line)) + '</li>';
+  }).join('');
+  var statusLabel = function(status) {
+    if (status === 'CONFIRMED') return t('已确认映射');
+    if (status === 'IDENTITY') return t('同工艺，天然对齐');
+    return t('无映射');
+  };
+  var mapRows = ((scope.field_mapping || {}).entries || []).map(function(entry) {
+    var cls = entry.mapping_status === 'UNMAPPED' ? 'tag-warning' : (entry.mapping_status === 'CONFIRMED' ? 'tag-success' : '');
+    return '<tr style="border-top:1px solid var(--border)">' +
+      '<td style="padding:4px 8px">' + escapeHtml(window.gwFieldLabel(entry.from_field_code)) + '</td>' +
+      '<td style="padding:4px 8px;text-align:right" class="mono-num">' + escapeHtml(entry.from_value == null ? '-' : String(entry.from_value)) + '</td>' +
+      '<td style="padding:4px 8px">' + escapeHtml(entry.to_field_name || entry.to_field_code || t('无映射')) + '</td>' +
+      '<td style="padding:4px 8px"><span class="gw-tag ' + cls + '">' + escapeHtml(statusLabel(entry.mapping_status)) + '</span></td>' +
+      '<td style="padding:4px 8px;color:var(--text-muted)">' + escapeHtml(entry.note || '') + '</td>' +
+    '</tr>';
+  }).join('');
+  var violationHtml = (f.violations || []).length
+    ? '<ul style="margin:6px 0 0 18px;color:var(--danger)">' + (f.violations || []).map(function(v) {
+      return '<li>' + escapeHtml(String(v.note || '')) + '</li>';
+    }).join('') + '</ul>'
+    : '';
+  return '<div class="data-panel" style="margin-top:10px;padding:10px;border:1px solid var(--border);border-radius:6px">' +
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">' +
+      '<b style="font-size:calc(12px * var(--font-scale))">' + t('跨装置口径与可实现性') + '</b>' + scopeTag + verdictTag +
+      // 披露被改动过在界面上也必须看得见，不能只有导出报告才说——用户是在这里读结论的。
+      '<span id="suScopeHash' + escapeHtml(String(run.id)) + '"></span>' +
+    '</div>' +
+    (disclosureHtml ? '<ul style="margin:0 0 8px 18px;font-size:calc(11px * var(--font-scale));line-height:1.7;color:var(--text-muted)">' + disclosureHtml + '</ul>' : '') +
+    (mapRows
+      ? '<table style="width:100%;border-collapse:collapse;font-size:calc(11px * var(--font-scale))">' +
+        '<thead><tr style="background:var(--surface-hover)">' +
+          '<th style="padding:4px 8px;text-align:left;font-weight:600">' + t('from 级字段') + '</th>' +
+          '<th style="padding:4px 8px;text-align:right;font-weight:600">' + t('取值') + '</th>' +
+          '<th style="padding:4px 8px;text-align:left;font-weight:600">' + t('to 级字段') + '</th>' +
+          '<th style="padding:4px 8px;text-align:left;font-weight:600">' + t('映射状态') + '</th>' +
+          '<th style="padding:4px 8px;text-align:left;font-weight:600">' + t('说明') + '</th>' +
+        '</tr></thead><tbody>' + mapRows + '</tbody></table>'
+      : '') +
+    violationHtml +
+  '</div>';
 }
 
 // M4：放大推演 What-if 结果中的机理校核，仅标色提示，不影响推演状态。
@@ -573,6 +639,10 @@ function _scaleupRenderRuns(detail, canManage) {
         '<div class="text-gray-500" style="padding:12px;font-size:calc(12px * var(--font-scale))">' + t('选择从级别后自动加载字段') + '</div>' +
       '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('推演结果必须显示置信区间；超训练域会以 OOD 警示展示。') + '</div>' +
+      // Q1-B：两级绑定不同工艺时，字段口径必须先建映射再解读结果。入口就放在推演按钮旁边，
+      // 而不是藏在别的页面——用户是在这里发现"两级不是一个装置"的。
+      '<button class="gw-btn-outline" style="margin-bottom:8px" ' + gwAction('scaleup.showFieldMappingModal') + '>' +
+        icon('link', { size: 13 }) + ' ' + t('级别间字段映射') + '</button>' +
       (canManage ? '<button id="suRunBtn" class="gw-btn primary" ' + gwAction('scaleup.run') + '>' + icon('play', { size: 14 }) + ' ' + t('开始推演') + '</button>' : '') +
     '</div>' +
     '<div>' +
@@ -727,6 +797,18 @@ window.scaleupRenderRunsBox = async function(projectId) {
     box.innerHTML = piBanner + '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'activity', title: t('暂无推演记录') }) + '</div>';
     return;
   }
+  // U7：族下钻——点击推演族速览中的某行后，本列表只展示该族（级别对 + 族标签）的推演记录。
+  if (_scaleupFamilyRunFilter) {
+    var fFrom = _scaleupFamilyRunFilter.from_level, fTo = _scaleupFamilyRunFilter.to_level, fTag = _scaleupFamilyRunFilter.family_tag || '';
+    runs = runs.filter(function(r) { return r.from_level === fFrom && r.to_level === fTo && (r.family_tag || '') === fTag; });
+    var filterLabel = t('族过滤：{from} → {to}', { from: t(_scaleupLevelLabel(fFrom)), to: t(_scaleupLevelLabel(fTo)) }) + (fTag ? ' · ' + escapeHtml(fTag) : '');
+    piBanner += '<div class="gw-tag tag-success" style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;margin-bottom:10px;border-radius:6px">' +
+      escapeHtml(filterLabel) + '<button class="gw-btn-outline" style="padding:0 6px;font-size:calc(10px * var(--font-scale))" ' + gwAction('scaleup.familyRowClear') + '>✕ ' + t('清除') + '</button></div>';
+  }
+  if (!runs.length) {
+    box.innerHTML = piBanner + '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'activity', title: t('该族筛选下暂无推演记录') }) + '</div>';
+    return;
+  }
   box.innerHTML = piBanner + runs.map(function(run) {
     var pred = {};
     try { pred = run.predict_json ? JSON.parse(run.predict_json) : {}; } catch (e) { pred = {}; }
@@ -785,8 +867,32 @@ window.scaleupRenderRunsBox = async function(projectId) {
       ciExtraLine +
       '<div class="detail-grid" style="margin-top:10px">' + (cards || '<div class="text-gray-500">' + t('无预测目标') + '</div>') + '</div>' +
       _scaleupWhatIfMechanismCheckHtml(mechanism) +
+      _scaleupCrossScopeHtml(run) +
     '</div>';
   }).join('');
+  // Q1：逐条核验跨装置披露的内容哈希。校验由主进程独立复算，前端只呈现结论——
+  // 让渲染层自己算等于把"能否发现篡改"交给可被篡改的那一层。
+  await window.scaleupStampCrossScopeVerification(runs);
+};
+
+window.scaleupStampCrossScopeVerification = async function(runs) {
+  for (const run of (runs || [])) {
+    if (!run || !run.cross_scope_json) continue;
+    var slot = document.getElementById('suScopeHash' + run.id);
+    if (!slot) continue;
+    var verified = null;
+    try {
+      var data = _scaleupUnwrap(await window.api.scaleup.crossScope(run.id));
+      verified = data && data.verification ? !!data.verification.matches : null;
+    } catch (e) { verified = null; }
+    if (verified === true) {
+      slot.innerHTML = '<span class="gw-tag tag-success" title="' + escapeHtml(t('披露内容哈希校验通过')) + '">' + t('披露可信') + '</span>';
+    } else if (verified === false) {
+      slot.innerHTML = '<span class="gw-tag tag-danger">' + t('披露内容哈希校验未通过，该段披露可能已被改动') + '</span>';
+    } else {
+      slot.innerHTML = '<span class="gw-tag tag-draft">' + t('披露校验状态未知') + '</span>';
+    }
+  }
 };
 
 // Q3（V6.0 退役）：放大推演 ↔ 实验记录关联入口已随实验设计中心退役整体移除。
@@ -826,27 +932,84 @@ window.scaleupSaveFamilyTag = async function(runId) {
   } catch (e) { showToast(t('保存失败：') + (e.message || ''), 'error'); }
 };
 
-// ── D1-UI：项目族汇总小面板（消费 familySummary，按当前项目过滤）────────────
+// ── D1-UI / U7：项目族汇总小面板（消费 familySummary，按当前项目过滤）──────
+// U7 三处修复：① 补级别对 + 族标签筛选下拉（族标签复用已缓存的 window._scaleupFamilyTagOptions，
+// 此前该缓存写了从未读）；② 族行可点击、下方推演记录列表按该族过滤（下钻）；
+// ③ 空态区分"项目内 0 条推演"与"有推演但同级别对不足 2 条聚合门槛"，并给「开始推演」入口。
 window.scaleupRenderFamilySummaryBox = async function(projectId) {
   var box = document.getElementById('scaleupFamilySummaryBox');
   if (!box) return;
-  var families = [];
-  try { families = _scaleupUnwrap(await window.api.scaleup.familySummary(projectId)) || []; } catch (e) { families = []; }
+  var familiesRaw = [];
+  var totalRunCount = 0;
+  try {
+    var results = await Promise.all([
+      window.api.scaleup.familySummary(projectId),
+      window.api.scaleup.listRuns(projectId)
+    ]);
+    familiesRaw = _scaleupUnwrap(results[0]) || [];
+    totalRunCount = (_scaleupUnwrap(results[1]) || []).length;
+  } catch (e) { familiesRaw = []; }
   try { window._scaleupFamilyTagOptions = _scaleupUnwrap(await window.api.scaleup.listFamilyTags(projectId)) || []; } catch (e) { window._scaleupFamilyTagOptions = []; }
-  if (!families.length) {
-    box.innerHTML = gwEmpty({ icon: 'activity', title: t('暂无可聚合的推演族'), desc: t('同一项目 + 级别对至少 2 条推演才会聚合展示') });
+
+  if (!familiesRaw.length) {
+    var emptyDesc = totalRunCount === 0
+      ? t('该项目尚无任何推演记录，请先在左侧向导发起一次放大推演。')
+      : t('已有 {n} 条推演记录，但暂无同一级别对达到聚合所需的至少 2 条；再补充一次同级别对推演即可聚合展示。', { n: totalRunCount });
+    box.innerHTML = gwEmpty({
+      icon: 'activity',
+      title: totalRunCount === 0 ? t('暂无推演记录') : t('暂无可聚合的推演族'),
+      desc: emptyDesc,
+      action: '<button class="gw-btn gw-btn-primary" ' + gwAction('scaleup.focusRunWizard') + '>' + t('开始推演') + '</button>'
+    });
     return;
   }
+
+  // 级别对候选来自未筛选的全量族列表，保证筛选后下拉选项不随结果收缩而消失。
+  var levelPairs = [];
+  var seenLevel = {};
+  familiesRaw.forEach(function(f) {
+    var key = String(f.from_level) + '|' + String(f.to_level);
+    if (!seenLevel[key]) { seenLevel[key] = true; levelPairs.push({ key: key, from: f.from_level, to: f.to_level }); }
+  });
+  var tagOptions = window._scaleupFamilyTagOptions || [];
+
+  var families = familiesRaw.filter(function(f) {
+    if (_scaleupFamilyFilterLevel && (String(f.from_level) + '|' + String(f.to_level)) !== _scaleupFamilyFilterLevel) return false;
+    if (_scaleupFamilyFilterTag && String(f.family_tag || '') !== _scaleupFamilyFilterTag) return false;
+    return true;
+  });
+
+  var filterHtml = '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">' +
+    '<select class="gw-select" style="width:160px;height:30px;font-size:calc(11px * var(--font-scale))" ' + gwAction.on('change', 'scaleup.familyFilterLevel') + ' title="' + escapeHtml(t('按级别对筛选推演族')) + '">' +
+      '<option value="">' + escapeHtml(t('全部级别对')) + '</option>' +
+      levelPairs.map(function(p) { return '<option value="' + escapeHtml(p.key) + '"' + (p.key === _scaleupFamilyFilterLevel ? ' selected' : '') + '>' + escapeHtml(t(_scaleupLevelLabel(p.from)) + ' → ' + t(_scaleupLevelLabel(p.to))) + '</option>'; }).join('') +
+    '</select>' +
+    '<select class="gw-select" style="width:160px;height:30px;font-size:calc(11px * var(--font-scale))" ' + gwAction.on('change', 'scaleup.familyFilterTag') + ' title="' + escapeHtml(t('按族标签筛选推演族')) + '">' +
+      '<option value="">' + escapeHtml(t('全部族标签')) + '</option>' +
+      tagOptions.map(function(tag) { return '<option value="' + escapeHtml(tag) + '"' + (tag === _scaleupFamilyFilterTag ? ' selected' : '') + '>' + escapeHtml(tag) + '</option>'; }).join('') +
+    '</select>' +
+    (_scaleupFamilyRunFilter ? '<span class="gw-tag tag-success">' + escapeHtml(t('已按族过滤推演记录')) + ' <button class="gw-btn-outline" style="margin-left:4px;padding:0 6px;font-size:calc(10px * var(--font-scale))" ' + gwAction('scaleup.familyRowClear') + '>✕</button></span>' : '') +
+  '</div>';
+
+  if (!families.length) {
+    box.innerHTML = filterHtml + gwEmpty({ icon: 'activity', title: t('筛选条件下暂无推演族'), desc: t('调整级别对或族标签筛选试试。') });
+    return;
+  }
+
   var totalPages = Math.max(1, Math.ceil(families.length / _scaleupFamilyPageSize));
   if (_scaleupFamilyPage > totalPages) _scaleupFamilyPage = totalPages;
   var start = (_scaleupFamilyPage - 1) * _scaleupFamilyPageSize;
   var pageFamilies = families.slice(start, start + _scaleupFamilyPageSize);
-  box.innerHTML = '<div style="display:flex;flex-direction:column;gap:6px">' + pageFamilies.map(function(f) {
+  box.innerHTML = filterHtml + '<div style="display:flex;flex-direction:column;gap:6px">' + pageFamilies.map(function(f) {
     var tagChip = f.family_tag ? '<span class="gw-tag tag-success">' + escapeHtml(String(f.family_tag)) + '</span>' : '<span class="gw-tag">' + t('未标记') + '</span>';
     var ratioText = (f.ci_width_ratio == null) ? t('未收窄') : (Math.round((1 - f.ci_width_ratio) * 100)) + '%';
     var top1 = (f.deviation_top3 && f.deviation_top3[0]) ? f.deviation_top3[0] : null;
     var devText = top1 ? escapeHtml(String(top1.field_name)) + ' ' + (top1.deviation_rate * 100).toFixed(1) + '%' : t('未回录');
-    return '<div class="gw-card" style="padding:10px 12px;border:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:calc(12px * var(--font-scale))">' +
+    var isActive = !!(_scaleupFamilyRunFilter && _scaleupFamilyRunFilter.from_level === f.from_level && _scaleupFamilyRunFilter.to_level === f.to_level && (_scaleupFamilyRunFilter.family_tag || '') === (f.family_tag || ''));
+    // U7：族行可点击、下方推演记录按该族过滤（下钻）；ps-step-card 复用导入流水线卡片的 hover/focus 样式。
+    return '<div class="gw-card ps-step-card" tabindex="0" role="button" aria-pressed="' + (isActive ? 'true' : 'false') + '" ' +
+      'style="padding:10px 12px;border:1px solid ' + (isActive ? 'var(--accent)' : 'var(--border)') + ';display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:calc(12px * var(--font-scale));cursor:pointer" ' +
+      gwAction('scaleup.familyRowClick', f.from_level, f.to_level, f.family_tag || '') + '>' +
       '<span class="gw-tag">' + escapeHtml(String(f.from_level) + ' → ' + String(f.to_level)) + '</span>' +
       tagChip +
       '<span style="color:var(--text-muted)">' + t('推演次数') + ' ' + fmtInt(f.run_count) + '</span>' +
@@ -1651,10 +1814,15 @@ window.scaleupShowLevelModal = async function(level) {
   var body = '<div class="form-group"><label class="form-label">' + t('工艺搜索') + '</label><input id="suProcessSearch" class="form-input" type="text" placeholder="' + escapeHtml(t('输入关键词过滤')) + '" ' + gwAction.on('input', 'scaleup.filterProcessInput') + '></div>' +
     '<div class="form-group"><label class="form-label">' + t('绑定工艺') + '</label><select id="suProcess" class="gw-select" style="width:100%">' + opts + '</select></div>' +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
-      '<div class="form-group"><label class="form-label">' + t('容积') + ' m3</label><input id="suVolume" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.volume_m3 == null ? '' : String(oldBasis.volume_m3)) + '"></div>' +
-      '<div class="form-group"><label class="form-label">' + t('处理量') + ' t/h</label><input id="suThroughput" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.throughput_tph == null ? '' : String(oldBasis.throughput_tph)) + '"></div>' +
-      '<div class="form-group"><label class="form-label">' + t('几何比') + '</label><input id="suGeom" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.geom_ratio == null ? '' : String(oldBasis.geom_ratio)) + '"></div>' +
-      '<div class="form-group"><label class="form-label">' + t('批量') + ' kg</label><input id="suBatch" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.batch_size_kg == null ? '' : String(oldBasis.batch_size_kg)) + '"></div>' +
+      // Q1：规模基准键在此统一为现行契约（volume_m3 / throughput_tph）并**在标签上标出单位**。
+      // 旧档案的 reactor_volume_l 已在预填时换算为 m³，保存后落现行键，不再两套键并存。
+      '<div class="form-group"><label class="form-label">' + t('容积') + '（m³）</label><input id="suVolume" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.volume_m3 == null ? '' : String(oldBasis.volume_m3)) + '"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('处理量') + '（t/h）</label><input id="suThroughput" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.throughput_tph == null ? '' : String(oldBasis.throughput_tph)) + '"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('几何比') + '（' + t('无量纲') + '）</label><input id="suGeom" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.geom_ratio == null ? '' : String(oldBasis.geom_ratio)) + '"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('批量') + '（kg）</label><input id="suBatch" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.batch_size_kg == null ? '' : String(oldBasis.batch_size_kg)) + '"></div>' +
+    '</div>' +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' +
+      t('容积与处理量至少填一项：放大倍数由这两级的规模基准之比算出。两项都不填时推演会被阻断，不会按 1 倍估算。') +
     '</div>' +
     '<div class="form-group"><label class="form-label">' + t('数据状态') + '</label><textarea id="suNote" class="form-textarea" placeholder="' + escapeHtml(t('例如：已导入 2026Q2 稳态样本')) + '">' + escapeHtml(oldNote) + '</textarea></div>';
   var footer = '<button class="btn btn-outline" ' + gwAction('scaleup.closeModal') + '>' + t('取消') + '</button>' +
@@ -1682,6 +1850,12 @@ window.scaleupSaveLevel = async function(level) {
   put('suThroughput', 'throughput_tph');
   put('suGeom', 'geom_ratio');
   put('suBatch', 'batch_size_kg');
+  // Q1：规模基准两个现行键都空即**响亮失败**，不放行到"推演时按 1 倍静默估算"。
+  // 服务层同样会拒（scaleBasisMissingError），这里只是把话说在用户还看着表单的时候。
+  if (basis.volume_m3 == null && basis.throughput_tph == null) {
+    showToast(t('请至少填写容积（m³）或处理量（t/h）：两者都为空时无法计算放大倍数，推演会被阻断'), 'error');
+    return;
+  }
   var tok = await ensureScaleupToken();
   if (!tok) return;
   var res = await window.api.scaleup.upsertLevel({
@@ -1695,6 +1869,173 @@ window.scaleupSaveLevel = async function(level) {
   closeModal();
   showToast(t('保存成功'), 'success');
   renderScaleupCenter();
+};
+
+// ── Q1-B：级别间字段映射（建议 → 人工确认/否决）──────────────────────────────
+// 纪律：建议只是候选，绝不参与计算。界面必须让"建议"和"已确认"一眼可分，
+// 否则用户会以为系统已经替他把两个装置的参数对上了——而那正是本项要根治的病。
+function _scaleupMappingLevelPair() {
+  var fromLevel = (document.getElementById('suFrom') || {}).value || 'lab';
+  var toLevel = (document.getElementById('suTo') || {}).value || 'pilot';
+  var levels = (_scaleupDetailCache || {}).levels || {};
+  return {
+    fromLevel: fromLevel, toLevel: toLevel,
+    fromPc: (levels[fromLevel] || {}).process_code || '',
+    toPc: (levels[toLevel] || {}).process_code || ''
+  };
+}
+
+window.scaleupShowFieldMappingModal = async function() {
+  var pair = _scaleupMappingLevelPair();
+  var title = t('级别间字段映射') + ' · ' + t(_scaleupLevelLabel(pair.fromLevel)) + ' → ' + t(_scaleupLevelLabel(pair.toLevel));
+  if (!pair.fromPc || !pair.toPc) {
+    showModal(title, '<div style="padding:8px;line-height:1.7">' +
+      escapeHtml(t('两级都必须先绑定工艺，才能建立字段映射。请先在三级数据管理中补全绑定。')) + '</div>',
+      '<button class="btn btn-outline" ' + gwAction('scaleup.closeModal') + '>' + t('关闭') + '</button>');
+    return;
+  }
+  if (pair.fromPc === pair.toPc) {
+    showModal(title, '<div style="padding:8px;line-height:1.7">' +
+      escapeHtml(t('两级绑定同一工艺，字段口径天然对齐，无需也不允许建立跨装置映射。')) + '</div>',
+      '<button class="btn btn-outline" ' + gwAction('scaleup.closeModal') + '>' + t('关闭') + '</button>');
+    return;
+  }
+  showModal(title, '<div id="suMapBody" style="padding:8px">' + t('加载中…') + '</div>',
+    '<button class="btn btn-outline" ' + gwAction('scaleup.closeModal') + '>' + t('关闭') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('scaleup.suggestFieldMappings') + '>' + t('按语义生成建议') + '</button>');
+  await window.scaleupRenderFieldMappingBody();
+};
+
+window.scaleupRenderFieldMappingBody = async function() {
+  var box = document.getElementById('suMapBody');
+  if (!box) return;
+  var pair = _scaleupMappingLevelPair();
+  var data = null;
+  try {
+    data = _scaleupUnwrap(await window.api.scaleup.listFieldMappings({
+      from_process_code: pair.fromPc, to_process_code: pair.toPc
+    }));
+  } catch (e) { data = null; }
+  if (!data) { box.innerHTML = '<div style="color:var(--danger)">' + escapeHtml(t('映射列表加载失败')) + '</div>'; return; }
+  var rows = data.mappings || [];
+  var statusTag = function(status) {
+    if (status === 'CONFIRMED') return '<span class="gw-tag tag-success">' + t('已确认（参与推演口径）') + '</span>';
+    if (status === 'REJECTED') return '<span class="gw-tag tag-draft">' + t('已否决') + '</span>';
+    return '<span class="gw-tag tag-warning">' + t('待确认（不参与计算）') + '</span>';
+  };
+  var body = rows.length
+    ? '<table style="width:100%;border-collapse:collapse;font-size:calc(11px * var(--font-scale))">' +
+      '<thead><tr style="background:var(--surface-hover)">' +
+        '<th style="padding:5px 8px;text-align:left;font-weight:600">' + t('from 级字段') + '</th>' +
+        '<th style="padding:5px 8px;text-align:left;font-weight:600">' + t('to 级字段') + '</th>' +
+        '<th style="padding:5px 8px;text-align:left;font-weight:600">' + t('量类') + '</th>' +
+        '<th style="padding:5px 8px;text-align:left;font-weight:600">' + t('状态') + '</th>' +
+        '<th style="padding:5px 8px;text-align:left;font-weight:600">' + t('判定依据') + '</th>' +
+        '<th style="padding:5px 8px;text-align:left;font-weight:600">' + t('操作') + '</th>' +
+      '</tr></thead><tbody>' +
+      rows.map(function(row) {
+        var confirmedBy = row.confirmed_by_name ? (t('确认人') + '：' + escapeHtml(String(row.confirmed_by_name))) : '';
+        return '<tr style="border-top:1px solid var(--border)">' +
+          '<td style="padding:5px 8px">' + escapeHtml(window.gwFieldLabel(row.from_field_code)) + '</td>' +
+          '<td style="padding:5px 8px">' + escapeHtml(window.gwFieldLabel(row.to_field_code)) + '</td>' +
+          '<td style="padding:5px 8px">' + escapeHtml(String(row.quantity_kind || '-')) + '</td>' +
+          '<td style="padding:5px 8px">' + statusTag(row.mapping_status) + '<div style="color:var(--text-muted)">' + confirmedBy + '</div></td>' +
+          '<td style="padding:5px 8px;color:var(--text-muted)">' + escapeHtml(String(row.suggestion_reason || '')) +
+            (row.unit_conversion_note ? '<div style="color:var(--warning)">' + escapeHtml(String(row.unit_conversion_note)) + '</div>' : '') + '</td>' +
+          '<td style="padding:5px 8px;white-space:nowrap">' +
+            (row.mapping_status !== 'CONFIRMED'
+              ? '<button class="gw-btn-outline" style="font-size:calc(10px * var(--font-scale))" ' + gwAction('scaleup.confirmFieldMapping', row.id) + '>' + t('确认') + '</button> '
+              : '') +
+            (row.mapping_status !== 'REJECTED'
+              ? '<button class="gw-btn-outline" style="font-size:calc(10px * var(--font-scale))" ' + gwAction('scaleup.rejectFieldMapping', row.id) + '>' + t('否决') + '</button>'
+              : '') +
+          '</td>' +
+        '</tr>';
+      }).join('') + '</tbody></table>'
+    : '<div style="color:var(--text-muted);line-height:1.7">' + escapeHtml(t('尚无任何映射。点「按语义生成建议」后，系统会按字段字典的量类、值语义与基准口径给出候选；候选须逐条人工确认后才会进入推演口径。')) + '</div>';
+  // 人工指定：自动建议在"语义未标注"和"多个同分候选"两种情形下按纪律不给答案，
+  // 若不给人工出口，这两种字段就永远没有 to 级口径——那等于把死胡同留给用户。
+  // 两端都是下拉（选择优于输入），不让业务用户手打 field_code。
+  var fieldOpts = function(codes, placeholder) {
+    return '<option value="">' + escapeHtml(placeholder) + '</option>' + (codes || []).map(function(code) {
+      return '<option value="' + escapeHtml(code) + '">' + escapeHtml(window.gwFieldLabel(code)) + '</option>';
+    }).join('');
+  };
+  var manual = '<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">' +
+    '<div style="font-weight:600;margin-bottom:6px;font-size:calc(11px * var(--font-scale))">' + t('人工指定映射') + '</div>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
+      '<select id="suMapFrom" class="gw-select">' + fieldOpts(data.from_field_codes, t('选择 from 级字段')) + '</select>' +
+      '<select id="suMapTo" class="gw-select">' + fieldOpts(data.to_field_codes, t('选择 to 级字段')) + '</select>' +
+    '</div>' +
+    '<input id="suMapNote" class="form-input" style="margin-top:6px" type="text" placeholder="' + escapeHtml(t('指定理由（建议填写，便于他人复核这条断言）')) + '">' +
+    '<button class="gw-btn-outline" style="margin-top:6px" ' + gwAction('scaleup.setFieldMapping') + '>' + t('保存并确认该映射') + '</button>' +
+  '</div>';
+  box.innerHTML =
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.7;margin-bottom:8px">' +
+      escapeHtml(t('已确认 {c} 条 · 待确认 {s} 条 · 已否决 {r} 条。只有已确认的映射进入推演口径换算；待确认的建议不参与任何计算。', {
+        c: String((data.counts || {}).CONFIRMED || 0), s: String((data.counts || {}).SUGGESTED || 0), r: String((data.counts || {}).REJECTED || 0)
+      })) +
+    '</div>' + body + manual;
+};
+
+window.scaleupSetFieldMapping = async function() {
+  var pair = _scaleupMappingLevelPair();
+  var fromFc = (document.getElementById('suMapFrom') || {}).value || '';
+  var toFc = (document.getElementById('suMapTo') || {}).value || '';
+  if (!fromFc || !toFc) { showToast(t('请同时选择 from 级与 to 级字段'), 'error'); return; }
+  var tok = await ensureScaleupToken();
+  if (!tok) return;
+  var res = await window.api.scaleup.setFieldMapping({
+    project_id: _scaleupProjectId,
+    from_process_code: pair.fromPc, to_process_code: pair.toPc,
+    from_field_code: fromFc, to_field_code: toFc,
+    note: (document.getElementById('suMapNote') || {}).value || null
+  }, tok);
+  if (!_scaleupUnwrap(res)) { showToast(_scaleupErr(res, t('保存映射失败')), 'error'); return; }
+  showToast(t('已保存并确认该映射'), 'success');
+  await window.scaleupRenderFieldMappingBody();
+};
+
+window.scaleupSuggestFieldMappings = async function() {
+  var pair = _scaleupMappingLevelPair();
+  var tok = await ensureScaleupToken();
+  if (!tok) return;
+  var res = await window.api.scaleup.suggestFieldMappings({
+    project_id: _scaleupProjectId, from_process_code: pair.fromPc, to_process_code: pair.toPc
+  }, tok);
+  var data = _scaleupUnwrap(res);
+  if (!data) { showToast(_scaleupErr(res, t('生成建议失败')), 'error'); return; }
+  var extra = [];
+  if (data.unresolved_semantics && data.unresolved_semantics.length) {
+    extra.push(t('{n} 个字段语义未标注，无法判定同量', { n: String(data.unresolved_semantics.length) }));
+  }
+  if (data.ambiguous && data.ambiguous.length) {
+    extra.push(t('{n} 个字段有多个同分候选，需人工指定', { n: String(data.ambiguous.length) }));
+  }
+  showToast(t('新增 {n} 条建议（待人工确认）', { n: String(data.inserted) }) + (extra.length ? '；' + extra.join('；') : ''), 'success');
+  await window.scaleupRenderFieldMappingBody();
+};
+
+window.scaleupConfirmFieldMapping = async function(mappingId) {
+  var id = parseInt(String(mappingId), 10);
+  if (!isFinite(id)) { showToast(t('映射 id 不合法'), 'error'); return; }
+  var tok = await ensureScaleupToken();
+  if (!tok) return;
+  var res = await window.api.scaleup.confirmFieldMapping({ project_id: _scaleupProjectId, mapping_id: id }, tok);
+  if (!_scaleupUnwrap(res)) { showToast(_scaleupErr(res, t('确认失败')), 'error'); return; }
+  showToast(t('已确认，该映射将进入推演口径'), 'success');
+  await window.scaleupRenderFieldMappingBody();
+};
+
+window.scaleupRejectFieldMapping = async function(mappingId) {
+  var id = parseInt(String(mappingId), 10);
+  if (!isFinite(id)) { showToast(t('映射 id 不合法'), 'error'); return; }
+  var tok = await ensureScaleupToken();
+  if (!tok) return;
+  var res = await window.api.scaleup.rejectFieldMapping({ project_id: _scaleupProjectId, mapping_id: id }, tok);
+  if (!_scaleupUnwrap(res)) { showToast(_scaleupErr(res, t('否决失败')), 'error'); return; }
+  showToast(t('已否决，不再重复建议'), 'success');
+  await window.scaleupRenderFieldMappingBody();
 };
 
 window.scaleupRun = async function() {
@@ -2261,7 +2602,32 @@ gwRegisterActions({
   'scaleup.familyPrev': function () { _scaleupFamilyPage = Math.max(1, _scaleupFamilyPage - 1); scaleupRenderFamilySummaryBox(_scaleupProjectId); },
   'scaleup.familyNext': function () { _scaleupFamilyPage++; scaleupRenderFamilySummaryBox(_scaleupProjectId); },
   'scaleup.familyPageSize': function (el) { _scaleupFamilyPageSize = parseInt(el.value, 10); _scaleupFamilyPage = 1; scaleupRenderFamilySummaryBox(_scaleupProjectId); },
+  // U7：级别对 + 族标签筛选下拉；族行下钻/清除会联动重渲染下方推演记录列表。
+  'scaleup.familyFilterLevel': function (el) { _scaleupFamilyFilterLevel = el.value || ''; _scaleupFamilyPage = 1; scaleupRenderFamilySummaryBox(_scaleupProjectId); },
+  'scaleup.familyFilterTag': function (el) { _scaleupFamilyFilterTag = el.value || ''; _scaleupFamilyPage = 1; scaleupRenderFamilySummaryBox(_scaleupProjectId); },
+  'scaleup.familyRowClick': function (fromLevel, toLevel, familyTag) {
+    var same = _scaleupFamilyRunFilter && _scaleupFamilyRunFilter.from_level === fromLevel && _scaleupFamilyRunFilter.to_level === toLevel && (_scaleupFamilyRunFilter.family_tag || '') === (familyTag || '');
+    _scaleupFamilyRunFilter = same ? null : { from_level: fromLevel, to_level: toLevel, family_tag: familyTag || '' };
+    scaleupRenderFamilySummaryBox(_scaleupProjectId);
+    scaleupRenderRunsBox(_scaleupProjectId);
+  },
+  'scaleup.familyRowClear': function () {
+    _scaleupFamilyRunFilter = null;
+    scaleupRenderFamilySummaryBox(_scaleupProjectId);
+    scaleupRenderRunsBox(_scaleupProjectId);
+  },
+  'scaleup.focusRunWizard': function () {
+    var el = document.getElementById('suFrom');
+    if (el && el.scrollIntoView) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    if (el && el.focus) { el.focus(); }
+  },
   'scaleup.showLevelModal': function (level) { scaleupShowLevelModal(level); },
+  // Q1-B：级别间字段映射（建议 → 人工确认/否决）。写操作各自取一次 scaleup.edit token。
+  'scaleup.showFieldMappingModal': function () { scaleupShowFieldMappingModal(); },
+  'scaleup.suggestFieldMappings': function () { scaleupSuggestFieldMappings(); },
+  'scaleup.confirmFieldMapping': function (mappingId) { scaleupConfirmFieldMapping(mappingId); },
+  'scaleup.rejectFieldMapping': function (mappingId) { scaleupRejectFieldMapping(mappingId); },
+  'scaleup.setFieldMapping': function () { scaleupSetFieldMapping(); },
   'scaleup.loadTargetFields': function () { scaleupLoadTargetFields(); },
   'scaleup.onBasisTaskChange': function () { scaleupOnBasisTaskChange(); },
   'scaleup.fillCurrentValues': function () { scaleupFillCurrentValues(); },

@@ -68,6 +68,13 @@ export { migrateV80ForTest } from './migrations/v080';
 export { migrateV81ForTest, V81_REVERSE_SQL } from './migrations/v081';
 export { migrateV82ForTest, V82_REVERSE_SQL } from './migrations/v082';
 export { migrateV83ForTest, V83_REVERSE_SQL } from './migrations/v083';
+export { migrateV84ForTest, V84_REVERSE_SQL } from './migrations/v084';
+export { migrateV85ForTest, V85_REVERSE_SQL } from './migrations/v085';
+export { migrateV86ForTest, V86_REVERSE_SQL, NODE_UNIQUE_INDEX_NAME, NODE_UNIQUE_NULL_SENTINEL } from './migrations/v086';
+export { migrateV87ForTest, V87_REVERSE_SQL } from './migrations/v087';
+export { migrateV88ForTest, V88_REVERSE_SQL, FIELD_SEMANTIC_ENUM_TRIGGERS } from './migrations/v088';
+export { migrateV89ForTest, V89_REVERSE_SQL, SCALEUP_FIELD_MAPPING_TABLE } from './migrations/v089';
+export { migrateV90ForTest, V90_REVERSE_SQL } from './migrations/v090';
 
 /**
  * 注册表最新版本（= 全新库建成 / 存量库升级完成后应达到的 user_version）。

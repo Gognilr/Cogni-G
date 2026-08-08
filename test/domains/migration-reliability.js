@@ -39,6 +39,28 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.4 Q1：v90 的产物是 scaleup_runs 的跨装置口径披露两列。
+      90: { drop: mig.V90_REVERSE_SQL.join('; '),
+            check: "SELECT 1 FROM pragma_table_info('scaleup_runs') WHERE name='cross_scope_hash'" },
+      // V6.4 Q1-B：v89 的产物是放大推演级别间字段映射表。
+      89: { drop: mig.V89_REVERSE_SQL.join('; '),
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='scaleup_field_mappings'" },
+      // V6.4 D3：v88 的产物是字段语义枚举守卫触发器。
+      88: { drop: mig.V88_REVERSE_SQL.join('; '),
+            check: "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_field_dictionary_semantic_enum_update'" },
+      // V6.4 D2：v87 的产物是 expression_rules.source 列。
+      87: { drop: mig.V87_REVERSE_SQL.join('; '),
+            check: "SELECT 1 FROM pragma_table_info('expression_rules') WHERE name='source'" },
+      // V6.4 X2：v86 的产物是节点位号唯一索引。
+      86: { drop: mig.V86_REVERSE_SQL.join('; '),
+            check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_cp_graph_nodes_process_code_unique'" },
+      // V6.4 B3：v85 的产物是 batch_genealogy 上的 kind CHECK 约束（回滚 SQL 建表重建去掉它）。
+      85: { drop: mig.V85_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_genealogy' AND sql LIKE '%CHECK%'" },
+      // V6.4 B2：v84 是**删列**包，产物是"该列不存在"，故 check 用 NOT EXISTS——
+      // 沿用其它包的"查到即通过"写法会把删列包判成永远失败。
+      84: { drop: mig.V84_REVERSE_SQL.join('; '),
+            check: "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM pragma_table_info('outbound_security_audits') WHERE name='payload_cost_estimate')" },
       83: { drop: mig.V83_REVERSE_SQL,
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_pipeline_run_events'" },
       82: { drop: mig.V82_REVERSE_SQL,

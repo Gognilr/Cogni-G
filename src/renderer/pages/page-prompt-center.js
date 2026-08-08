@@ -192,8 +192,14 @@ function renderPromptTemplateDetail() {
 }
 
 window.activatePromptVersion = async function(templateCode, versionNo) {
+  // V6.4 B1：`prompt.activate` 是 single_use 能力，handler 一直在 consumeCapabilityOrErr，
+  // 而 preload 从未透传 token —— 与「设为默认模型」同一个缺陷，激活 Prompt 版本此前
+  // 100% 失败；这里连返回值都没检查，所以同样只会看到「版本已激活」的假成功。
+  var token = await requestCapabilityToken('prompt.activate', t('激活 Prompt 版本会改变后续所有模型调用使用的提示词，请输入密码确认'));
+  if (!token) return;
   try {
-    await window.api.prompt.activateVersion(templateCode, versionNo);
+    var res = await window.api.prompt.activateVersion(templateCode, versionNo, token);
+    if (res && res.ok === false) { showToast(t('激活失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('版本已激活'), 'success');
     selectPromptTemplate(templateCode);
   } catch (e) { showToast(t('激活失败: ') + (e.message || ''), 'error'); }

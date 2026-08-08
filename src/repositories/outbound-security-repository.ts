@@ -56,7 +56,6 @@ export interface CreateApprovalParams {
   field_summary: OutboundFieldSummary;
   payload_hash: string;
   payload_token_estimate?: number;
-  payload_cost_estimate?: number;
   skeleton_included?: boolean;
   skeleton_text?: string;
   escalation_reason: OutboundEscalationReason;
@@ -82,7 +81,6 @@ export interface OutboundApproval {
   desens_field_map_json: string | null;
   payload_hash: string;
   payload_token_estimate: number | null;
-  payload_cost_estimate: number | null;
   skeleton_included: number;
   skeleton_text: string | null;
   escalation_reason: string | null;
@@ -123,12 +121,12 @@ export class OutboundSecurityRepository {
         (approval_uuid, task_id, snapshot_id, target_provider_id, target_provider_type,
          target_endpoint, desensitization_required, desensitization_applied,
          field_total_count, field_a_count, field_b_count, field_c_blocked_count,
-         desens_field_map_json, payload_hash, payload_token_estimate, payload_cost_estimate,
+         desens_field_map_json, payload_hash, payload_token_estimate,
          skeleton_included, skeleton_text, escalation_reason, escalation_detail_json,
          system_sign, status, expires_at, created_at)
       VALUES (?, ?, ?, ?, 'cloud', ?, 1, ?,
               ?, ?, ?, ?,
-              ?, ?, ?, ?,
+              ?, ?, ?,
               ?, ?, ?, ?,
               ?, 'pending', datetime('now', '+' || ? || ' minutes'), datetime('now'))
     `).run(
@@ -145,7 +143,6 @@ export class OutboundSecurityRepository {
       JSON.stringify(params.field_summary.map),
       params.payload_hash,
       params.payload_token_estimate ?? null,
-      params.payload_cost_estimate ?? null,
       params.skeleton_included ? 1 : 0,
       params.skeleton_text ?? null,
       params.escalation_reason,

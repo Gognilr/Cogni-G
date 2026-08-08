@@ -206,7 +206,11 @@ function _pgRenderViewModeOptions() {
   var definitions = model.definitions || {};
   select.innerHTML = allowed.map(function (mode) {
     var def = definitions[mode] || {};
-    return '<option value="' + escapeHtml(mode) + '">' + escapeHtml(_pgViewText(def.labelKey, mode)) + '</option>';
+    // U1：光写「运行视图/分析视图/组态视图/审计视图」四个词，选之前无从判断该选哪个。
+    // 每项补一句功能后缀，把"这个视图能干什么"放进选项本身，而不是只放在选完之后的说明里。
+    var suffix = _pgViewText(def.optionSuffixKey, '');
+    var label = _pgViewText(def.labelKey, mode) + (suffix ? '（' + suffix + '）' : '');
+    return '<option value="' + escapeHtml(mode) + '">' + escapeHtml(label) + '</option>';
   }).join('');
   if (!_pgIsViewAllowed(_pgViewMode)) {
     _pgViewMode = (model.defaultMode && model.defaultMode(_pgRole())) || allowed[0] || 'run';
@@ -242,7 +246,12 @@ function _pgApplyViewMode() {
   var hint = document.getElementById('pgViewModeHint');
   var role = document.getElementById('pgViewRoleLabel');
   if (label) label.textContent = _pgViewText(def.labelKey, _pgViewMode);
-  if (hint) hint.textContent = _pgViewText(def.descriptionKey, '');
+  // U1：说明改两行钳制后仍可能放不下，title 挂全文兜底（钳制只是视觉截断，不丢信息）。
+  if (hint) {
+    var hintText = _pgViewText(def.descriptionKey, '');
+    hint.textContent = hintText;
+    if (hintText) hint.setAttribute('title', hintText); else hint.removeAttribute('title');
+  }
   if (role) role.textContent = _pgRole() ? (_pgViewText('角色', '角色') + '：' + _pgRole()) : '';
   var selector = document.getElementById('pgViewMode');
   if (selector) selector.value = _pgViewMode;
@@ -291,14 +300,18 @@ async function renderProcessGraph() {
       // ── 工具栏 ──────────────────────────────────────────────
       '<div class="pg-toolbar" style="display:flex;align-items:center;gap:10px;padding:10px 16px;flex-wrap:wrap;row-gap:8px;' +
            'background:var(--color-bg-surface,#1C1F2A);border-bottom:1px solid var(--color-border-base,rgba(255,255,255,0.08));flex-shrink:0">' +
-        '<span style="font-size:calc(13px * var(--font-scale));font-weight:500;color:var(--color-text-primary,#DDE3EC);letter-spacing:0.02em">' + t('可视化工艺组态中心') + '</span>' +
+        // U1：页壳已经在标题栏写了「工艺组态」，工具栏再写一遍「可视化工艺组态中心」是同一件事说两遍，
+        // 白占一整行工具栏宽度、把真正需要读的视图说明挤成省略号。标题只保留页壳那一处。
         '<span id="pgModeLabel" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-left:4px">' + t('只读模式') + '</span>' +
         '<label for="pgViewMode" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-left:8px;white-space:nowrap">' + t('工作视图：') + '</label>' +
         '<select id="pgViewMode" ' + gwAction.on('change', 'pg.viewModeChange') + ' aria-describedby="pgViewModeHint" ' +
           'style="font-size:calc(11px * var(--font-scale));background:var(--color-bg-surface);color:var(--color-text-primary);border:1px solid var(--color-border-base);border-radius:4px;padding:2px 6px;cursor:pointer"></select>' +
         '<span id="pgViewModeLabel" style="font-size:calc(11px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5)"></span>' +
         '<span id="pgViewRoleLabel" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)"></span>' +
-        '<span id="pgViewModeHint" role="status" aria-live="polite" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);max-width:360px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></span>' +
+        // U1：原来是 white-space:nowrap + 单行省略，在"大"字号档（--font-scale:1.42）下
+        // 视图说明只剩前几个字，等于把唯一解释"这个视图能干什么"的文案裁掉。改两行钳制 +
+        // title 全文兜底：宽度不够时换行而不是截断，鼠标悬停仍可读到完整句子。
+        '<span id="pgViewModeHint" role="status" aria-live="polite" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);max-width:360px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35"></span>' +
         // 阶段 A：工艺过滤下拉
         '<label style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-left:8px;white-space:nowrap">' + t('工艺：') + '</label>' +
         '<select id="pgProcessFilter" ' + gwAction.on('change', 'pg.processFilterChange') + ' ' +
@@ -684,10 +697,16 @@ async function _pgLoadAndRender() {
     // 清空旧内容
     _pgGraph.clearCells();
 
+    // G2：「全部工艺」下先按工艺算分区偏移。各工艺的 x/y 是各自独立布置的，
+    // 直接照原坐标画必然叠成一团（代码里早就承认过这件事，只是当时用"设默认工艺"回避）。
+    _pgComputeProcessPartitions(nodes);
+
     // 批量添加节点
     nodes.forEach(function (nd) {
       _pgGraph.addNode(_pgBuildNodeConfig(nd));
     });
+    // G2：分区标题带（在节点之后加，保证压在节点层之下不挡交互）
+    _pgAddPartitionLabels();
 
     // 批量添加边
     edges.forEach(function (ed) {
@@ -747,7 +766,15 @@ function _pgOverlayColor(slot, grade) {
   return ({ A:'var(--color-success,#10B981)', B:'var(--color-warning,#F59E0B)', C:'var(--color-warning,#F97316)', BLOCKED:'var(--color-danger,#EF4444)' })[grade] || 'var(--color-text-muted,#64748B)';
 }
 function _pgAdjustmentColor(v) { if (v == null) return 'var(--color-text-muted,#64748B)'; return Math.abs(v) <= 1e-9 ? 'var(--color-success,#10B981)' : v > 0 ? 'var(--color-warning,#F59E0B)' : 'var(--color-danger,#EF4444)'; }
-function _pgOverlayStatus(text) { var el = document.getElementById('pgOverlayStatus'); if (el) el.textContent = text || ''; }
+// D1：状态区可带一个去处按钮。空态只说"没有"是死路，必须能一键走到产生它的地方。
+function _pgOverlayStatus(text, cta) {
+  var el = document.getElementById('pgOverlayStatus');
+  if (!el) return;
+  if (!cta) { el.textContent = text || ''; return; }
+  el.innerHTML = escapeHtml(text || '')
+    + ' <button class="btn btn-outline btn-sm" style="margin-left:6px" ' + gwAction(cta.action) + '>'
+    + escapeHtml(cta.label) + '</button>';
+}
 function _pgFormatOverlayQuantity(slot, value) {
   if (value == null || !isFinite(Number(value))) return t('无观测值');
   var text = typeof window.formatQuantity === 'function' ? window.formatQuantity(slot.field_code, Number(value)) : String(value);
@@ -1028,8 +1055,13 @@ async function _pgLoadOverlayCandidates() {
       return;
     }
     if (!rows.length) {
+      // D1：空态必须说清"这东西从哪来"并给出去处。原来只写一句"没有可用快照"，
+      // 与"功能坏了"无法区分，用户也无从知道快照是由"确认生产批次后建任务"自动冻结的。
       select.innerHTML = '<option value="">' + escapeHtml(t('当前工艺没有可用的权威证据快照')) + '</option>';
-      _pgOverlayStatus(t('当前工艺没有可用的权威证据快照'));
+      _pgOverlayStatus(
+        t('权威证据快照由「导入流水线 → 确认生产批次 → 由该批次建任务」时自动冻结，不需要手动创建；当前工艺还没有走完这条链。'),
+        { action: 'pg.gotoIngestPipeline', label: t('前往导入流水线') }
+      );
       return;
     }
     select.innerHTML = '<option value="">' + escapeHtml(t('请选择权威证据快照')) + '</option>' + rows.map(function(row) {
@@ -1283,11 +1315,117 @@ window.pgOnThemeChange = function () {
 function _pgNodeLabelText(nd) {
   var code = (nd.node_code || '').trim();
   var name = (nd.display_name || '').trim();
-  if (code && name && code !== name) return code + '\n' + name;
-  return name || code || nd.node_id || '';
+  // G2：`node_code` 跨工艺重复本身合法（位号在装置内唯一即可，与 field_code 全局唯一是两回事）。
+  // 要解决的不是重名，是「全部工艺」叠画时同位号无法分辨——只在分区生效时加工艺短名前缀。
+  var prefix = '';
+  if (!_pgCurrentProcessCode && nd.process_code && _pgPartitionOffsets[String(nd.process_code)]) {
+    var shortName = _pgProcessShortName(nd.process_code);
+    if (shortName) prefix = '[' + shortName + '] ';
+  }
+  if (code && name && code !== name) return prefix + code + '\n' + name;
+  return prefix + (name || code || nd.node_id || '');
 }
 
 // ── 构建节点配置对象 ─────────────────────────────────────────────────────────
+// ── G2：「全部工艺」按工艺分区 ────────────────────────────────────────────────
+// 偏移只作用在渲染配置上，**绝不回写库里的坐标**——库里的 x/y 是该工艺自己的版图，
+// 是组态视图编辑的对象；为了并排显示去改它，等于用显示需求污染事实。
+var _pgPartitionOffsets = {};   // process_code -> { dx, dy }
+var _pgPartitionBoxes = [];     // [{ process_code, x, y, w, h, color }]
+var _PG_PARTITION_GAP = 320;    // 分区之间的水平间隔（画布单位）
+var _PG_PARTITION_COLORS = [
+  'var(--color-legacy-4f8cff)', 'var(--color-legacy-f5a524)', 'var(--color-legacy-38b2ac)',
+  'var(--color-legacy-b794f4)', 'var(--color-legacy-f56565)', 'var(--color-legacy-68d391)'
+];
+
+function _pgProcessShortName(processCode) {
+  var code = String(processCode || '');
+  if (!code) return '';
+  var parts = code.split('_');
+  // needle_coke → NC；alkylation → ALK。取首字母缩写；单段则取前 3 个字符。
+  return (parts.length > 1
+    ? parts.map(function (p) { return (p[0] || '').toUpperCase(); }).join('')
+    : code.slice(0, 3).toUpperCase());
+}
+
+function _pgPartitionColor(index) {
+  return _PG_PARTITION_COLORS[index % _PG_PARTITION_COLORS.length];
+}
+
+/** 按工艺算包围盒并在 x 方向依次平移；只在「全部工艺」下生效。 */
+function _pgComputeProcessPartitions(nodes) {
+  _pgPartitionOffsets = {};
+  _pgPartitionBoxes = [];
+  if (_pgCurrentProcessCode) return;   // 单工艺视图沿用原坐标，不动
+
+  var groups = {};
+  var order = [];
+  (nodes || []).forEach(function (nd) {
+    var pc = String(nd.process_code || '');
+    if (!groups[pc]) { groups[pc] = []; order.push(pc); }
+    groups[pc].push(nd);
+  });
+  if (order.length <= 1) return;       // 只有一个工艺时不必分区
+
+  var cursorX = 0;
+  order.forEach(function (pc, index) {
+    var list = groups[pc];
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    list.forEach(function (nd) {
+      var x = typeof nd.x === 'number' ? nd.x : 0;
+      var y = typeof nd.y === 'number' ? nd.y : 0;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    });
+    if (!isFinite(minX)) { minX = 0; maxX = 0; minY = 0; maxY = 0; }
+    var width = (maxX - minX) + 200;   // 200 ≈ 一个节点宽，保证右边缘节点整体在区内
+    var height = (maxY - minY) + 120;
+    // dx 把本工艺的左边缘推到 cursorX；dy 统一把顶边对齐到 0，避免工艺间竖向错位。
+    var dx = cursorX - minX;
+    var dy = -minY;
+    _pgPartitionOffsets[pc] = { dx: dx, dy: dy };
+    _pgPartitionBoxes.push({
+      process_code: pc, x: cursorX, y: 0, w: width, h: height, color: _pgPartitionColor(index)
+    });
+    cursorX += width + _PG_PARTITION_GAP;
+  });
+}
+
+function _pgPartitionOffsetOf(nd) {
+  var pc = String((nd && nd.process_code) || '');
+  return _pgPartitionOffsets[pc] || { dx: 0, dy: 0 };
+}
+
+/** 每个分区上方标工艺名分隔标签——没有它，并排之后仍然不知道哪一片是哪个工艺。 */
+function _pgAddPartitionLabels() {
+  if (!_pgGraph || !_pgPartitionBoxes.length) return;
+  _pgPartitionBoxes.forEach(function (box) {
+    _pgGraph.addNode({
+      id: '__pg_partition_' + box.process_code,
+      x: box.x,
+      y: -70,
+      width: Math.max(160, box.w),
+      height: 34,
+      zIndex: 1,
+      shape: 'rect',
+      attrs: {
+        body: { fill: 'transparent', stroke: box.color, strokeWidth: 1, strokeDasharray: '4 3', rx: 4 },
+        label: {
+          text: (window.gwProcessDisplayName ? window.gwProcessDisplayName(box.process_code) : box.process_code),
+          fill: box.color,
+          fontSize: 13,
+          fontFamily: 'var(--font-family-base, Inter, sans-serif)',
+          refX: 10,
+          textAnchor: 'start'
+        }
+      },
+      data: { __partitionLabel: true }
+    });
+  });
+}
+
 function _pgBuildNodeConfig(nd) {
   var typeColor = _PG_NODE_TYPE_COLORS[nd.node_type] || 'rgba(255,255,255,0.12)';
   // 主题感知的具体色值（白底深字 / 暗底浅字随主题翻转，避免 var() 在 SVG 里失效变黑）
@@ -1298,11 +1436,15 @@ function _pgBuildNodeConfig(nd) {
   // pidSymbolFor 含下划线归一 + 关键字就近匹配，行业包自定义 equipment_class 多数也能命中）；
   // 仅真正无法匹配的未知类型回退原 rect/ellipse 几何图形，零回归。
   var sym = (typeof pidSymbolFor === 'function') ? pidSymbolFor(nd.node_type) : null;
+  // G2：分区偏移只在这里加到渲染坐标上，库里的 x/y 一个字节都不动。
+  var _off = _pgPartitionOffsetOf(nd);
+  var _nx = (typeof nd.x === 'number' ? nd.x : 0) + _off.dx;
+  var _ny = (typeof nd.y === 'number' ? nd.y : 0) + _off.dy;
   if (sym) {
     return {
       id:    nd.node_id,
-      x:     typeof nd.x === 'number' ? nd.x : 0,
-      y:     typeof nd.y === 'number' ? nd.y : 0,
+      x:     _nx,
+      y:     _ny,
       width: sym.w,
       height: sym.h,
       shape: 'pid',
@@ -1334,8 +1476,8 @@ function _pgBuildNodeConfig(nd) {
 
   return {
     id:    nd.node_id,
-    x:     typeof nd.x === 'number' ? nd.x : 0,
-    y:     typeof nd.y === 'number' ? nd.y : 0,
+    x:     _nx,
+    y:     _ny,
     width: cfg.w,
     height: cfg.h,
     shape: isEllipse ? 'ellipse' : 'rect',
@@ -7394,6 +7536,8 @@ window._pgDoPropCorrDelete = async function(id) {
  * 尾参 el（el.value/el.checked）；原显式传 event 的改读尾参 ev。
  * ══════════════════════════════════════════════════════════════════════════ */
 gwRegisterActions({
+  // D1：权威证据快照空态的去处——快照由导入流水线走到"确认批次 → 建任务"时自动冻结。
+  'pg.gotoIngestPipeline': function () { switchPage('page-data-gateway'); },
   // ── 工具栏 ──────────────────────────────────────────────────────────────
   'pg.processFilterChange': function (el) { pgOnProcessFilterChange(el.value); },
   'pg.viewModeChange': function (el) { pgOnViewModeChange(el.value); },
