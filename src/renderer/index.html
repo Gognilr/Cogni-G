@@ -507,6 +507,10 @@
   <script src="pages/page-backup.js"></script>
   <script src="pages/page-context-view.js"></script>
   <script src="pages/page-ml-monitor.js"></script>
+  <!-- V6.4 O64-4：模型治理页搬出的两个 Tab 模块。两者只声明函数、加载时不执行渲染，
+       故与 page-ml-monitor.js 的先后无关；放在其后仅为阅读顺序。 -->
+  <script src="pages/ml-monitor/dag-causal-tab.js"></script>
+  <script src="pages/ml-monitor/diagnosis-tab.js"></script>
   <!-- V6.1 P2：流水线原地工作台模块必须先于 page-data-gateway.js 加载（后者渲染时直接调用 GwPipelineShell）。 -->
   <script src="pages/data-gateway/pipeline-exception-drawer.js"></script>
   <script src="pages/data-gateway/pipeline-batch-assembly.js"></script>

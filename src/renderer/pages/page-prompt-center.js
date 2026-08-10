@@ -395,7 +395,10 @@ window.createPromptVersion = async function(templateCode) {
     return;
   }
   try {
-    await window.api.prompt.createVersion(data);
+    // 服务端对未鉴权、超长段与未知占位符返回 IpcResult 错误而不是抛异常；
+    // 不显式判 ok 就会走到下面的成功分支——V6.4 B1 修过的同型缺陷，别再犯。
+    var res = await window.api.prompt.createVersion(data);
+    if (res && res.ok === false) { showToast(t('创建失败: ') + gwApiErr(res, t('未知错误')), 'error'); return; }
     closeDrawer();
     showToast(t('版本创建成功'), 'success');
     selectPromptTemplate(templateCode);

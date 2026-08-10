@@ -10,6 +10,14 @@ const { app } = require('electron');
 const root = path.resolve(__dirname, '..');
 const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
 
+// V6.4 O64-3 收口时补：本文件的静态断言在模块顶层执行，一旦失败 Electron 会打出
+// “App threw an error during load”后**挂住不退出**——整条 verify 表现为卡死而不是失败，
+// 比单纯的红更难归因（本轮就在这里卡了一次）。改为显式落非零退出码。
+process.on('uncaughtException', (error) => {
+  console.error(String((error && error.stack) || error));
+  process.exit(1);
+});
+
 // TC61-ROLE-001：数据接入进入 operator 页面白名单，直达不再被配置页总闸误拦。
 const appSource = read('src/renderer/app.js');
 const operatorPages = appSource.match(/var OPERATOR_VISIBLE_PAGES = \[([\s\S]*?)\];/)?.[1] || '';
@@ -55,7 +63,10 @@ assert(/当前授权范围内暂无可见的文件导入回执/.test(pipelineShe
 assert(/当前授权范围内暂无可用的已确认生产批次/.test(taskCenter)
   && /核对工艺授权或任务分派/.test(taskCenter),
 '无可见批次必须说明授权/分派缺口');
-assert(/runtimeMode === 'PRODUCTION' && !confirmedBatches\.length[\s\S]{0,900}showModal/.test(taskCenter),
+// V6.4 O64-3 收口时修：与 v61-t2 同一处令牌失效——U4 把已确认批次改存 `_ctConfirmedBatchesCache`，
+// 断言硬编码旧局部变量名 `confirmedBatches` 后恒红（且本文件在 assert 抛错后 Electron 不退出，
+// 表现为整条 verify 卡住而不是失败，比单纯的红更难归因）。判据改为守能力，不锁变量名。
+assert(/runtimeMode === 'PRODUCTION' && !\w*[Cc]onfirmedBatch\w*\.length[\s\S]{0,900}showModal/.test(taskCenter),
   'PRODUCTION 无可见批次时必须在创建表单前阻断');
 
 app.whenReady().then(() => {

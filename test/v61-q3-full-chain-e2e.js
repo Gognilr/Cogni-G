@@ -420,10 +420,20 @@ async function main() {
   }, OPERATOR);
   assert(db.prepare('SELECT locked_at FROM production_batches WHERE id=?').get(green.id).locked_at,
     '008: 批次确认必须落锁');
+  // V6.4 O64-3 收口时补：D1 之后建任务同事务发布权威快照，发布者身份要过
+  // `governance_acl_grants`（fail-closed，无 admin 旁路）。§7 O64-2 的下游链路之一，
+  // 走真实 grantAccess，不直插表。
+  const { governanceService } = require(path.join(root, 'dist', 'services', 'governance-service'));
+  governanceService.grantAccess(
+    { userId, name: OPERATOR, role: 'admin' }, userId, 'PROCESS_ENGINEER',
+    { action: 'EXECUTE', resource_type: 'PRODUCTION_BATCH', resource_id: green.id,
+      scope: governanceService.resolveResourceScope('PRODUCTION_BATCH', green.id) },
+  );
   const taskInput = {
     batch_id: green.id, task_name: 'Q3 全链任务', target_summary: '全链 E2E 目标',
     idempotency_key: 'q3-e2e-task-001', creator_name: OPERATOR,
-    creator_user_id: userId, responsible_user_id: userId, executor_user_id: userId,
+    creator_user_id: userId, creator_role: 'admin',
+    responsible_user_id: userId, executor_user_id: userId,
   };
   const task1 = productionBatchTaskService.create(taskInput);
   assert.ok(task1.task_id, '008: 建任务必须成功');

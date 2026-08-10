@@ -149,6 +149,18 @@ app.whenReady().then(async () => {
         rows.push({ fieldCode: 'M10_PRES', sampledAt: at, value: 2.4 + i * 0.01 });
       }
       db.transaction(() => ingestObservations(db, impId, rows))();
+      // V6.4 O64-1/O64-3：真实导入路径在 ingestObservations 之后紧跟 recordAggregateFileLineage
+      // （historian-import-service 同一处）。夹具只写观测而不登记血缘，窗口聚合值就没有可追溯
+      // 上游，派生血缘只能落 UNVERIFIED、权威快照必被阻断。这里补齐的是夹具，不是放宽服务端。
+      const { recordAggregateFileLineage } = require(path.join(root, 'dist', 'services', 'import-receipt-service'));
+      const lin = recordAggregateFileLineage({
+        batchId: Number(impId), fileName: 'm10-fixture.csv', fileSha256: 'a'.repeat(64),
+        sourceSystem: 'DCS_FILE_EXPORT', declaredBy: 'M10测试', declaredAt: ts,
+        qualityCode: 'GOOD', qualityGrade: 'A',
+        fields: [{ fieldCode: 'M10_TEMP', tag: 'TI-M10', firstTimestamp: bWinStart },
+                 { fieldCode: 'M10_PRES', tag: 'PI-M10', firstTimestamp: bWinStart }],
+      }, db);
+      assert.strictEqual(lin.records, 2, `聚合血缘应登记 2 行：${JSON.stringify(lin.skipped)}`);
     }
 
     // R3 起建任务必须显式分派，且责任人/执行人须在该批次工艺的授权范围内。
@@ -159,10 +171,24 @@ app.whenReady().then(async () => {
     const opId = addUser('m10-op', 'M10 操作员', 'operator');
     db.prepare(`INSERT INTO user_access_scopes (user_id,process_code,granted_by_user_id,created_at)
       VALUES (?,?,?,?)`).run(opId, 'M10-PC', adminId, ts);
+    // D1 起权威快照在同事务内自动发布，发布者身份要过 governance_acl_grants（fail-closed，
+    // 无 admin 旁路），且必须是真实在用的用户——原夹具不传 creator_user_id（默认 0），
+    // 落到 D1 之后就红在"用户不存在或已停用"。这是 §7 O64-2 登记的下游链路之一。
+    // 批次起止时间：C1 要证明证据窗落在批次时间边界内，原夹具建批次时没写这两列。
+    db.prepare(`UPDATE production_batches SET start_time=?,end_time=?,locked_at=?,locked_by=?,data_quality_grade='A'
+      WHERE id='M10-PB1'`).run(bWinStart, bWinEnd, ts, 'M10 管理员');
+    const { governanceService } = require(path.join(root, 'dist', 'services', 'governance-service'));
+    governanceService.grantAccess(
+      { userId: adminId, name: 'M10 管理员', role: 'admin' }, adminId, 'PROCESS_ENGINEER',
+      { action: 'EXECUTE', resource_type: 'PRODUCTION_BATCH', resource_id: 'M10-PB1',
+        scope: governanceService.resolveResourceScope('PRODUCTION_BATCH', 'M10-PB1') },
+    );
 
     const batchTask = productionBatchTaskService.create({
       batch_id: 'M10-PB1',
-      creator_name: 'M10测试',
+      creator_name: 'M10 管理员',
+      creator_user_id: adminId,
+      creator_role: 'admin',
       responsible_user_id: opId,
       executor_user_id: opId,
     });

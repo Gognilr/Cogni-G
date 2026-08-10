@@ -22,7 +22,11 @@ function createV57UsersDb(file, role = 'admin') {
   // ⚠ 每新增一个迁移版本包，都要在这里加一条 VNN_REVERSE_SQL：只改 user_version
   // 不摘产物，会让 finalizeMigrationBaseline 重迁时撞上"table already exists"。
   db.exec(
-    migration.V75_REVERSE_SQL
+    // V6.4：v88（D3 的语义枚举运行时守卫）在 v70 新增的那些列上建了触发器。
+    // 反演必须**从新到旧**：先摘触发器再摘列，否则 DROP COLUMN 之后 SQLite 重解析 schema
+    // 时会报 `no such column: NEW.quantity_kind`（本轮完整门就卡在这里）。
+    migration.V88_REVERSE_SQL.map(sql => `${sql};`).join(' ')
+    + migration.V75_REVERSE_SQL
     + migration.V74_REVERSE_SQL
     + migration.V72_REVERSE_SQL
     + migration.V71_REVERSE_SQL

@@ -23,6 +23,7 @@ import {
 } from './artifact-version-service';
 import { ARTIFACT_KIND_SPECS, GLOBAL_SCOPE_KEY, artifactUid, type ArtifactKind } from '../shared/contracts/artifact-version';
 import { canonicalJson, canonicalize, contentSha256 } from '../shared/contracts/canonical-hash';
+import { WINDOW_AGGREGATE_ENTITY_TYPE } from './window-aggregate-lineage-service';
 
 /**
  * N1：生产证据门（正式证据门）。
@@ -362,6 +363,9 @@ interface TaskFactCandidateV2 {
 
 interface LineageCandidateV2 {
   id: string;
+  /** V6.4 O64-1：派生聚合血缘用 (entity_type, entity_id) 显式声明它属于哪条任务事实。 */
+  entity_type: string;
+  entity_id: string;
   field_code: string | null;
   current_value_json: string | null;
   unit: string | null;
@@ -372,6 +376,21 @@ interface LineageCandidateV2 {
   value_kind: string;
   batch_id: string | null;
   field_process_code: string | null;
+}
+
+/** 任务事实 + 命中的血缘行 → 快照事实。取值口径只有这一处实现。 */
+function factFromLineage(candidate: TaskFactCandidateV2, row: LineageCandidateV2): SnapshotFactV2 {
+  return {
+    field_code: candidate.field_code,
+    value: primitiveLineageValue(row.current_value_json) as number | string | boolean | null,
+    unit: row.unit?.trim() || null,
+    observed_at: row.timestamp,
+    effective_at: candidate.observed_at,
+    quality_code: row.quality_code,
+    quality_grade: row.quality_grade,
+    verification_status: row.verification_status,
+    lineage_id: row.id,
+  };
 }
 
 function blockedReason(
@@ -556,7 +575,7 @@ export function collectAuthoritativeSnapshotFactsV2(
   }
   if (reasons.length > 0) return { ok: false, status: 'BLOCKED', reasons };
 
-  const lineage = db.prepare(`SELECT DISTINCT l.id,l.field_code,l.current_value_json,l.unit,l.timestamp,
+  const lineage = db.prepare(`SELECT DISTINCT l.id,l.entity_type,l.entity_id,l.field_code,l.current_value_json,l.unit,l.timestamp,
       l.quality_code,l.quality_grade,l.verification_status,l.value_kind,l.batch_id,
       dictionary.process_code AS field_process_code
     FROM data_usage_links usage
@@ -603,24 +622,22 @@ export function collectAuthoritativeSnapshotFactsV2(
         { field_code: candidate.field_code, source: `${candidate.source_kind}:${candidate.source_row_id}` }));
       continue;
     }
+    // V6.4 O64-1：窗口聚合事实带**显式声明**——派生血缘的 entity_id 就是
+    // 「任务 + 值表来源 + 字段」这把此前缺失的逐行 FK。命中唯一一条声明行时按声明取，
+    // 这不是"猜最新一条"，而是读取写入方自己留下的绑定；未声明时行为一字未变。
+    const declared = valid.filter(row => row.entity_type === WINDOW_AGGREGATE_ENTITY_TYPE
+      && row.entity_id === `${input.task_id}:${candidate.source_kind}:${candidate.field_code}`);
+    if (declared.length === 1) {
+      facts.push(factFromLineage(candidate, declared[0]));
+      continue;
+    }
     if (valid.length > 1) {
       reasons.push(blockedReason('C1_LINEAGE_AMBIGUOUS',
         `字段 ${candidate.field_code} 有 ${valid.length} 条等价血缘，缺少逐行 FK，拒绝猜测`,
         { field_code: candidate.field_code, source: `${candidate.source_kind}:${candidate.source_row_id}` }));
       continue;
     }
-    const row = valid[0];
-    facts.push({
-      field_code: candidate.field_code,
-      value: primitiveLineageValue(row.current_value_json) as number | string | boolean | null,
-      unit: row.unit?.trim() || null,
-      observed_at: row.timestamp,
-      effective_at: candidate.observed_at,
-      quality_code: row.quality_code,
-      quality_grade: row.quality_grade,
-      verification_status: row.verification_status,
-      lineage_id: row.id,
-    });
+    facts.push(factFromLineage(candidate, valid[0]));
   }
   if (reasons.length > 0) return { ok: false, status: 'BLOCKED', reasons };
   facts.sort((a, b) => a.field_code.localeCompare(b.field_code) || a.lineage_id.localeCompare(b.lineage_id));

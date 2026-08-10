@@ -22,7 +22,10 @@ assert(/window\.api\.task\.createFromProductionBatch\(/.test(code), '从批次�
 assert(/idempotency_key: 'task-center-batch-/.test(code), '批次创建请求必须携带幂等关联键');
 
 // TC61-TASK-008 / NEG：PRODUCTION 无批次时只能引导回流水线，不能先渲染普通表单再失败。
-assert(/runtimeMode === 'PRODUCTION' && !confirmedBatches\.length/.test(code), 'PRODUCTION 无批次必须在表单前阻断');
+// V6.4 O64-3 收口时修：U4 把已确认批次改存到 `_ctConfirmedBatchesCache`（切换创建方式不再销毁重建），
+// 本断言原先硬编码旧局部变量名 `confirmedBatches`，能力还在、令牌对不上，于是恒红。
+// 判据改为守"PRODUCTION 且无已确认批次时先阻断"这个性质本身，不锁死持有它的变量叫什么。
+assert(/runtimeMode === 'PRODUCTION' && !\w*[Cc]onfirmedBatch\w*\.length/.test(code), 'PRODUCTION 无批次必须在表单前阻断');
 assert(/暂无可用的已确认生产批次/.test(code), '必须显示无可用批次的明确空态');
 assert(/前往导入流水线/.test(code) && /task\.goToImportPipeline/.test(code), '空态必须提供前往导入流水线动作');
 assert(/'task\.goToImportPipeline': function \(\) \{ closeModal\(\); switchPage\('page-data-gateway'\); \}/.test(code), '导入流水线动作必须关闭空态并打开数据接入页');

@@ -159,7 +159,14 @@ async function runPresentationSafetyRegression({
       const rule = read('src/services/rule-engine-service.ts');
       const econ = read('src/renderer/pages/page-economics-center.js');
       const scaleupPage = read('src/renderer/pages/page-scaleup-center.js');
-      const mlPage = read('src/renderer/pages/page-ml-monitor.js');
+      // V6.4 O64-4：模型治理页的诊断/因果 Tab 已搬到 pages/ml-monitor/ 下，
+      // 本断言守的是"该页代码里存在这段渲染边界"，故按目录读全量（见 dashboard-diagnostics 同处理）。
+      const mlPage = [
+        read('src/renderer/pages/page-ml-monitor.js'),
+        ...fsx.readdirSync(pathx.join(repoRoot, 'src/renderer/pages/ml-monitor'))
+          .filter(f => f.endsWith('.js'))
+          .map(f => read('src/renderer/pages/ml-monitor/' + f)),
+      ].join('\n');
       const gatewayPage = read('src/renderer/pages/page-data-gateway.js');
       const scaleupService = read('src/services/scaleup-service.ts');
       const historianService = read('src/services/historian-import-service.ts');

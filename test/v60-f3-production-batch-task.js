@@ -24,19 +24,36 @@ app.whenReady().then(() => {
     db.prepare(`INSERT INTO users (username,display_name,password_hash,role,is_active,created_at)
       VALUES (?,?,?,?,1,?)`).run('f3-admin', 'F3 管理员', 'test-only-hash', 'admin', now);
     const assigneeUserId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
-    db.prepare(`INSERT INTO production_batches (id,process_code,batch_type,batch_no,start_time,end_time,status,data_quality_grade,locked_at,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run('f3-batch', 'F3-PC', 'process', 'F3-001', '2026-07-20T00:00:00.000Z', '2026-07-20T02:00:00.000Z', 'confirmed', 'A', now, now, now);
+    // V6.4 O64-3 收口时补 locked_by：批次确认是具名行为，而窗口聚合值的派生血缘正是以
+    // 「谁在何时确认锁定了这个批次」作为核验凭据。原夹具只写了 locked_at，没有锁定人，
+    // 按新口径就是"凭据不齐"，派生行只能是 UNVERIFIED。补的是夹具的残缺，不是放宽服务端。
+    db.prepare(`INSERT INTO production_batches (id,process_code,batch_type,batch_no,start_time,end_time,status,data_quality_grade,locked_at,locked_by,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run('f3-batch', 'F3-PC', 'process', 'F3-001', '2026-07-20T00:00:00.000Z', '2026-07-20T02:00:00.000Z', 'confirmed', 'A', now, 'F3 管理员', now, now);
     db.prepare(`INSERT INTO batch_process_windows (id,batch_id,process_code,window_start,window_end,window_type,confidence,created_at)
       VALUES (?,?,?,?,?,?,?,?)`).run('f3-window', 'f3-batch', 'F3-PC', '2026-07-20T00:00:00.000Z', '2026-07-20T02:00:00.000Z', 'steady', 0.95, now);
     db.prepare('INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)').run('f3.csv', 'f3sha', now, 'processed');
     const importBatchId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
-    db.prepare('INSERT INTO field_dictionary (field_code,field_name,process_code) VALUES (?,?,?)').run('f3_temp', 'F3 温度', 'F3-PC');
+    // 单位不可省：C1 要求任务事实与血缘的单位都非空且相等，无单位的字段本就不该成为权威证据。
+    db.prepare('INSERT INTO field_dictionary (field_code,field_name,process_code,unit) VALUES (?,?,?,?)').run('f3_temp', 'F3 温度', 'F3-PC', '℃');
     db.prepare('INSERT INTO field_dictionary (field_code,field_name,process_code) VALUES (?,?,?)').run('other_temp', '其他工艺温度', 'OTHER-PC');
     db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(importBatchId, 'f3_temp', '2026-07-20T00:30:00.000Z', 100);
     db.prepare('INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)').run('f3-2.csv', 'f3sha2', now, 'processed');
     const secondImportBatchId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
     db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(secondImportBatchId, 'f3_temp', '2026-07-20T01:30:00.000Z', 104);
     db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(secondImportBatchId, 'other_temp', '2026-07-20T01:00:00.000Z', 999);
+    // V6.4 O64-1/O64-3：两条回执的聚合级血缘走真实登记服务补齐（不直插表）。原夹具直接写
+    // historian_samples 而从未登记过血缘，于是窗口聚合值没有可追溯上游，派生血缘只能落
+    // UNVERIFIED、快照必被 C1_LINEAGE_UNVERIFIED 阻断。这同样是夹具的残缺：现场数据一定经
+    // 导入回执进来，回执必带聚合血缘。
+    const { recordAggregateFileLineage } = require(path.join(root, 'dist', 'services', 'import-receipt-service'));
+    for (const [receiptId, fileName, sha] of [[importBatchId, 'f3.csv', 'f3sha'], [secondImportBatchId, 'f3-2.csv', 'f3sha2']]) {
+      const lin = recordAggregateFileLineage({
+        batchId: receiptId, fileName, fileSha256: sha, sourceSystem: 'DCS_FILE_EXPORT',
+        declaredBy: 'F3 管理员', declaredAt: now, qualityCode: 'GOOD', qualityGrade: 'A',
+        fields: [{ fieldCode: 'f3_temp', tag: 'TI-F3', firstTimestamp: '2026-07-20T00:30:00.000Z' }],
+      }, db);
+      assert.strictEqual(lin.records, 1, `回执 ${receiptId} 的聚合血缘必须登记成功：${JSON.stringify(lin.skipped)}`);
+    }
     // V6.4 Q1 收口时补：D1 让"由已确认批次建任务"在同事务内自动发布权威证据快照，
     // 而快照发布要过 `governance_acl_grants`（fail-closed，无 admin 旁路）。本夹具建于 V6.0，
     // 那时这层还不存在，于是 D1 落地后本用例就红在"缺少匹配的业务授权"。

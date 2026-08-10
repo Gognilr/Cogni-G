@@ -391,12 +391,18 @@ function seedDemoGoldenMeasurements(database: Database.Database, taskId: number)
     ['h101_outlet_temp', 'H-101 出口温度', 486, '℃'],
     ['t101_settling_temp', 'T-101 沉降温度', 428, '℃'],
   ];
+  const pExists = database.prepare(`
+    SELECT 1 FROM task_process_metric_values
+     WHERE task_id=? AND field_code=? AND data_source='demo_seed' LIMIT 1
+  `);
   const pIns = database.prepare(`
-    INSERT OR IGNORE INTO task_process_metric_values
+    INSERT INTO task_process_metric_values
       (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, setpoint_value, actual_value, average_value, unit, process_state, data_source)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'steady', 'demo_seed')
   `);
-  for (const r of processRows) pIns.run(taskId, stageId, unitId, r[0], r[1], r[2], r[2], r[2], r[3]);
+  for (const r of processRows) {
+    if (!pExists.get(taskId, r[0])) pIns.run(taskId, stageId, unitId, r[0], r[1], r[2], r[2], r[2], r[3]);
+  }
 
   const raw = database.prepare('SELECT id FROM task_raw_materials WHERE task_id=? AND material_batch_code=?').get(taskId, 'RM-DEMO-FCC-20260704') as { id: number } | undefined;
   const rawId = raw?.id ?? Number(database.prepare(`
@@ -409,12 +415,18 @@ function seedDemoGoldenMeasurements(database: Database.Database, taskId: number)
     ['rm_fcc_slurry_density_20', '油浆 20℃ 密度', 1.083, 'g/cm3'],
     ['rm_fuel_gas_heat_value', '燃料气低位热值', 38.5, 'MJ/Nm3'],
   ];
+  const rExists = database.prepare(`
+    SELECT 1 FROM task_raw_material_metric_values
+     WHERE task_id=? AND task_raw_material_id=? AND field_code=? AND data_source='demo_seed' LIMIT 1
+  `);
   const rIns = database.prepare(`
-    INSERT OR IGNORE INTO task_raw_material_metric_values
+    INSERT INTO task_raw_material_metric_values
       (task_id, task_raw_material_id, field_code, field_name, value_number, unit, data_source)
     VALUES (?, ?, ?, ?, ?, ?, 'demo_seed')
   `);
-  for (const r of rawRows) rIns.run(taskId, rawId, r[0], r[1], r[2], r[3]);
+  for (const r of rawRows) {
+    if (!rExists.get(taskId, rawId, r[0])) rIns.run(taskId, rawId, r[0], r[1], r[2], r[3]);
+  }
 
   type QRow = [string, string, number, string];
   const productRows: QRow[] = [
@@ -423,12 +435,18 @@ function seedDemoGoldenMeasurements(database: Database.Database, taskId: number)
     ['prod_needle_coke_sulfur', '针状焦硫含量', 0.42, '%'],
     ['prod_needle_coke_crystallite_size', '晶粒尺寸', 34.2, 'nm'],
   ];
+  const qExists = database.prepare(`
+    SELECT 1 FROM task_product_result_values
+     WHERE task_id=? AND field_code=? AND data_source='demo_seed' LIMIT 1
+  `);
   const qIns = database.prepare(`
-    INSERT OR IGNORE INTO task_product_result_values
+    INSERT INTO task_product_result_values
       (task_id, field_code, field_name, actual_value_number, unit, grade_result, conclusion_flag, data_source)
     VALUES (?, ?, ?, ?, ?, 'A', 'pass', 'demo_seed')
   `);
-  for (const r of productRows) qIns.run(taskId, r[0], r[1], r[2], r[3]);
+  for (const r of productRows) {
+    if (!qExists.get(taskId, r[0])) qIns.run(taskId, r[0], r[1], r[2], r[3]);
+  }
 }
 
 function seedDemoGoldenBatch(database: Database.Database, taskId: number): void {

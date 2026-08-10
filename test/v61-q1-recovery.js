@@ -167,8 +167,9 @@ app.whenReady().then(async () => {
     // 注意 confirm 的 process_window_id 指的是 batch_process_windows.id（TEXT），
     // 不是 steady_state_windows.window_id（INTEGER）——两者是不同实体，不能混用同一个值。
     const ts = '2026-01-01T00:00:00';
-    db.prepare(`INSERT INTO production_batches (id, batch_no, process_code, batch_type, status, created_at, updated_at)
-      VALUES ('Q1-PB1', 'Q1-B-001', 'Q1-PC', 'process', 'draft', ?, ?)`).run(ts, ts);
+    // 起止时间不可省：C1 要用它证明证据窗落在批次时间边界内（原夹具没写这两列）。
+    db.prepare(`INSERT INTO production_batches (id, batch_no, process_code, batch_type, status, start_time, end_time, created_at, updated_at)
+      VALUES ('Q1-PB1', 'Q1-B-001', 'Q1-PC', 'process', 'draft', '2026-01-01T08:00:00', '2026-01-01T08:45:00', ?, ?)`).run(ts, ts);
     db.prepare(`INSERT INTO material_lots (id, material_code, material_name, created_at)
       VALUES ('Q1-ML1', 'MC-Q1', 'Q1 原料', ?)`).run(ts);
     db.prepare(`INSERT INTO batch_material_links (batch_id, material_lot_id, relation_type, created_at)
@@ -222,6 +223,15 @@ app.whenReady().then(async () => {
     const taskSvc = require(path.join(root, 'dist', 'services', 'production-batch-task-service')).productionBatchTaskService;
     db.prepare(`INSERT INTO users (id, username, display_name, password_hash, role, is_active)
       VALUES (901, 'q1_admin', 'Q1 管理员', 'x', 'admin', 1)`).run();
+    // V6.4 O64-3 收口时补：D1 之后建任务会同事务发布权威快照，发布者身份要过
+    // `governance_acl_grants`（fail-closed，无 admin 旁路）。这是 §7 O64-2 登记的
+    // "授予路径已补、各下游链路未逐条验证"里的又一条。走真实 grantAccess，不直插表。
+    const { governanceService } = require(path.join(root, 'dist', 'services', 'governance-service'));
+    governanceService.grantAccess(
+      { userId: 901, name: 'Q1 管理员', role: 'admin' }, 901, 'PROCESS_ENGINEER',
+      { action: 'EXECUTE', resource_type: 'PRODUCTION_BATCH', resource_id: 'Q1-PB1',
+        scope: governanceService.resolveResourceScope('PRODUCTION_BATCH', 'Q1-PB1') },
+    );
     const taskInput = {
       batch_id: 'Q1-PB1',
       task_name: 'Q1 测试任务',

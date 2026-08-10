@@ -60,6 +60,11 @@ import {
   AutomaticMappingError,
 } from './automatic-mapping-decision-service';
 import { ingestObservations } from './observation-ingestion-service';
+import {
+  recordWindowAggregateLineage,
+  type WindowAggregateFactInput,
+  type WindowAggregateLineageResult,
+} from './window-aggregate-lineage-service';
 import { openGatedTrainingRun, finishTrainingRun, assessableEntitiesForFeatureKeys } from './formal-training-run-service';
 import {
   linkSteadyWindowToProductionBatch,
@@ -2230,8 +2235,23 @@ export class HistorianImportService {
   /**
    * 将已核验时间窗的统计值落入既有六层任务值表。
    * F3 复用此唯一落表路径，避免为生产批次另建一套任务上下文写入逻辑。
+   *
+   * V6.4 O64-1/O64-3：落表的同一个事务里为每条聚合事实补一条 `value_kind='CALCULATED'`
+   * 的派生血缘（见 window-aggregate-lineage-service）。这里是"窗口均值变成任务事实"的
+   * 唯一入口，血缘只能在这里生成——放到调用方就会出现"某条路径落了事实却没落血缘"。
+   * 失败与降级如实回报，不静默：`options.onLineage` 让调用方拿到逐字段结果。
    */
-  fillTaskFromWindowStats(taskId: number, stats: Record<string, FieldWindowStats>, win: SteadyWindow): void {
+  fillTaskFromWindowStats(
+    taskId: number,
+    stats: Record<string, FieldWindowStats>,
+    win: SteadyWindow,
+    options?: {
+      productionBatchId?: string | null;
+      upstreamImportBatchIds?: number[];
+      performedBy?: string | null;
+      onLineage?: (result: WindowAggregateLineageResult) => void;
+    },
+  ): void {
     const db = getDatabase();
     interface BoundInfo { node_id: string; node_type: string; display_name: string; node_code: string | null; parent_area_code: string | null; parent_stage_code: string | null; field_name: string; unit: string | null; is_external_send: number }
     const bindStmt = db.prepare(`
@@ -2267,6 +2287,9 @@ export class HistorianImportService {
       g.fields.push({ code, name: meta?.field_name || code, unit: meta?.unit ?? null, ext: bind?.is_external_send ?? 0, st });
     }
 
+    // 逐条落库的聚合事实清单，落表后在同一事务里为它们补派生血缘（O64-1/O64-3）。
+    const aggregateFacts: WindowAggregateFactInput[] = [];
+
     db.transaction(() => {
       // 设备字段：area → stage → unit → metric_values
       const areaIds = new Map<string, number>();
@@ -2299,6 +2322,8 @@ export class HistorianImportService {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(taskId, stageId, unitId, f.code, f.name, f.unit, f.ext, f.st.mean, f.st.mean, f.st.mean, f.st.std,
                  win.win_start, 'historian');
+          aggregateFacts.push({ field_code: f.code, unit: f.unit, value: f.st.mean,
+            sampled_at: win.win_start, sample_count: f.st.n, source_kind: 'PROCESS' });
         }
       }
 
@@ -2314,12 +2339,16 @@ export class HistorianImportService {
         }
         db.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, unit, is_external_send, sampled_at, data_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(taskId, matId, code, node.field_name, st.mean, node.unit, node.is_external_send, win.win_start, 'historian');
+        aggregateFacts.push({ field_code: code, unit: node.unit, value: st.mean,
+          sampled_at: win.win_start, sample_count: st.n, source_kind: 'RAW_MATERIAL' });
       }
 
       // sink 字段 → 产品质量结果
       for (const { node, code, st } of sinkFields) {
         db.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, current_value_number, unit, sampled_at, data_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(taskId, code, node.field_name, st.mean, st.mean, node.unit, win.win_start, 'historian');
+        aggregateFacts.push({ field_code: code, unit: node.unit, value: st.mean,
+          sampled_at: win.win_start, sample_count: st.n, source_kind: 'PRODUCT_RESULT' });
       }
 
       // sample 字段 → 中间产物结果（挂兜底 stage：取已建任一 stage，无则建一个）
@@ -2334,6 +2363,9 @@ export class HistorianImportService {
         for (const { node, code, st } of sampleFields) {
           db.prepare('INSERT INTO task_stage_result_values (task_id, task_process_stage_id, result_code, result_name, current_value_number, unit) VALUES (?, ?, ?, ?, ?, ?)')
             .run(taskId, stageId, code, node.field_name, st.mean, node.unit);
+          // STAGE_RESULT 表没有 sampled_at 列，血缘时刻取窗口起点（C1 对该来源不校验时刻相等）。
+          aggregateFacts.push({ field_code: code, unit: node.unit, value: st.mean,
+            sampled_at: null, sample_count: st.n, source_kind: 'STAGE_RESULT' });
         }
       }
 
@@ -2346,6 +2378,18 @@ export class HistorianImportService {
       // 本函数是窗统计落任务的唯一路径（confirmWindows 与生产批次建任务共用），在此统一落列。
       db.prepare('UPDATE analysis_tasks SET window_feature_schema_hash = ? WHERE id = ?')
         .run(WINDOW_FEATURE_SCHEMA_V1_HASH, taskId);
+
+      // O64-1/O64-3：聚合事实的派生血缘与事实本身同事务落库。均值不再冒充某条原始观测，
+      // 它自己是一条 CALCULATED 血缘，上游经 data_transformations 连回导入回执聚合行。
+      const lineage = recordWindowAggregateLineage(db, aggregateFacts, {
+        taskId,
+        productionBatchId: options?.productionBatchId ?? null,
+        window: { start: win.win_start, end: win.win_end, windowId: win.window_id ?? null },
+        upstreamImportBatchIds: options?.upstreamImportBatchIds ?? (win.batch_id != null ? [win.batch_id] : []),
+        statistic: 'mean',
+        performedBy: options?.performedBy ?? null,
+      });
+      if (options?.onLineage) options.onLineage(lineage);
     })();
   }
 

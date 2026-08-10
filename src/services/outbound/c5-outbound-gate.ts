@@ -378,12 +378,19 @@ function trimPayloadToBudget(
 
 function makeResponseInstruction(fieldCodes: string[]): string {
   const codes = fieldCodes.slice(0, 200).join(', ') || '无已登记字段';
+  // V6.4 P1：这条指令是**全局** system 消息，对所有任务类型下发同一份文本，
+  // 因此它不能枚举根字段清单——原文要求"根对象必须包含 …、diagnostic_findings"，
+  // 而 diagnostic_findings 只存在于复盘诊断模板，七个非诊断模板的输出契约里根本没有该字段，
+  // 等于 system 与 user 对同一次输出给了两套互相矛盾的字段清单。
+  // 输出结构的唯一权威源是模板的 output_prompt（user 消息）；C5 在这里只守它真正负责的
+  // 那件事：证据引用不得凭空捏造。字段名也必须用 schema 里真实存在的键
+  // （原文的 `evidence_missing` 不是任何模板的字段，模型只能忽略或编造）。
   return [
     `【C5 结构化响应契约 ${C5_RESPONSE_SCHEMA_VERSION}】`,
-    '根对象必须包含 schema_version、result_summary、recommendations、predicted_results、risk_analysis、explanations、diagnostic_findings。',
+    '输出的 JSON 结构以用户消息中的输出格式契约为准，不得增删根字段。',
     'recommendations[].suggestion_five_part.evidence_fields[].field_code 只能引用已登记字段；不得创建 evidence_id、字段或数值作为事实。',
     `已登记 evidence field_code：${codes}`,
-    '缺少证据时填 evidence_fields: [] 并说明 evidence_missing，不得用自然语言伪造证据引用。',
+    '缺少证据时填 evidence_fields: [] 并在该建议的 evidence.model_reasoning_summary 中说明原因，不得用自然语言伪造证据引用。',
   ].join('\n');
 }
 

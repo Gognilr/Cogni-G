@@ -297,6 +297,10 @@ app.whenReady().then(() => {
     // 断言会在零行上空过——这正是 2026-07-18 假绿教训的同型陷阱。
     // 故按仓库既有手法（摘产物 + 回拨 user_version + 重迁）造真正的存量场景。
     console.log('\n── TC62-SEM 存量库升级演练 ──');
+    // 反向脚本必须**从新到旧**执行：v88（D3 的语义枚举运行时守卫）在 v70 的这些列上建了
+    // 触发器，先摘列会让触发器悬空——SQLite 在 DROP COLUMN 之后重解析 schema 时直接报
+    // `no such column: NEW.quantity_kind`。这不是 v70 反向脚本的缺陷，是回滚顺序问题。
+    for (const sql of migrations.V88_REVERSE_SQL) db.exec(sql);
     db.exec(migrations.V70_REVERSE_SQL);
     const droppedCols = new Set(db.prepare('PRAGMA table_info(field_dictionary)').all().map(c => c.name));
     assert.ok(!droppedCols.has('semantic_id') && !droppedCols.has('mapping_status'),

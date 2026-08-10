@@ -26,6 +26,7 @@
  * 绝不覆盖用户或行业包已经标注过的语义——语义是人做的判断，种子无权改写它。
  */
 import Database from 'better-sqlite3';
+import { industrialSemanticService } from '../services/industrial-semantic-service';
 
 /** 与 v070 CHECK 约束同源的枚举（写枚举外的值会被 CHECK 拒绝，迁移期也会 loud 失败）。 */
 export type QuantityKind =
@@ -149,7 +150,17 @@ export function seedNeedleCokeFieldSemantics(database: Database.Database): { fil
           basis_ref_pressure_kpa: seed.basis_ref_pressure_kpa ?? null,
           basis_mass_or_molar: seed.basis_mass_or_molar ?? null,
         }).changes;
-        if (changes > 0) result.filled += changes; else result.skipped += 1;
+        if (changes > 0) {
+          result.filled += changes;
+          // V6.4 O64 收口时补：语义台账（`semantic_revision` + `field_semantic_revisions`）是
+          // "谁在何时把这个字段标成什么"的唯一记录。种子直接 UPDATE 却不登记修订，等于让这
+          // 26 次判断在台账里查无此事（`TC62-SEM-019` 据此判红）。走服务的唯一入口登记，
+          // 与人工修订共用同一份规范化 JSON 与哈希，不另起一套算法。
+          industrialSemanticService.recordSeedRevision(
+            database, seed.field_code, '系统内置种子',
+            '内置针状焦工艺字段语义身份种子（D3）：按字段真实物理含义标注，填不准的保留 UNKNOWN',
+          );
+        } else result.skipped += 1;
       }
     });
     tx();

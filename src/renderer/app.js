@@ -1388,7 +1388,13 @@ var _pageRuntimeScripts = {
     '../../node_modules/@antv/x6/dist/index.js',
     '../../node_modules/@antv/x6-plugin-export/dist/index.js',
     'pages/pid-symbols.js', 'pages/pg-node-types.js', 'pages/process-graph-api.js',
-    'pages/process-graph-state.js', 'pages/process-graph-view.js', 'pages/page-process-graph.js'
+    'pages/process-graph-state.js', 'pages/process-graph-view.js',
+    // V6.4 O64-4：从 page-process-graph.js 搬出的字典 Tab 模块。只声明函数、
+    // 加载时不执行渲染，故与主文件先后无关；漏登记的表现是「字典管理里某个 Tab
+    // 点开就报未定义」，因此必须与主文件同处这份清单，不能只在 index.html 里补。
+    'pages/process-graph/dict-equipment-class-tab.js',
+    'pages/process-graph/dict-unit-property-tab.js',
+    'pages/page-process-graph.js'
   ]
 };
 function _loadRuntimeScript(src) {

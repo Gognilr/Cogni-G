@@ -745,8 +745,14 @@ export class ExternalModelCallService {
     const ragBlocks = await fetchRagBlocks(task, taskDetail);
 
     try {
+      // V6.4 P2-B：第 4 参数此前恒为 undefined，导致 `security_context.desensitized`
+      // 在云端恒为 false —— 我们向模型汇报"这份数据没脱敏"，而它其实脱过，模型可能
+      // 据此把脱敏值当真实量级推理。脱敏包在上方十几行已算出，这里按 provider 分流：
+      // 云端传脱敏包（true），本地不传（false，数据本就未脱敏，不能谎报已脱敏）。
       renderedPrompt = promptRenderingService.renderTemplate(
-        activeVersion, taskDetail, this.config.model_type, undefined, boundCtx, ragBlocks,
+        activeVersion, taskDetail, this.config.model_type,
+        isLocalProvider ? undefined : (desensitizedPackage as unknown as Record<string, unknown>),
+        boundCtx, ragBlocks,
       );
     } catch (err) {
       return {

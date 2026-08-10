@@ -1,5 +1,20 @@
 'use strict';
 /**
+ * ⚠ 已废弃 —— 不是门，不得作为验证证据（V6.4 P1，2026-08-09）
+ *
+ * 这个脚本有三个问题，任何一个都足以让它给出假绿：
+ *   ①占位符检测失败只打红字，结尾仍无条件 `process.exit(0)`；
+ *   ②只测正式渲染路径，预览路径的 `{{similar_cases}}` / `{{few_shot_examples}}`
+ *     残留在它眼皮底下活了很久；
+ *   ③连的是**真实用户库**（AppData/Roaming/…），不是隔离夹具。
+ *
+ * 能力已由 `npm run test:v64-p1-prompt-wiring`（TC64-PROMPT-WIRING）完整覆盖并加强：
+ * 内存库夹具、占位符双向闭合、正式与预览两条路径各断言一次、真实退出码。
+ *
+ * 保留原因：本轮删除操作被环境策略拒绝，退役需负责人手动执行 —— 见
+ * docs/V6.4/list.md 的 P1 完成记录。在此之前请勿引用本文件的输出。
+ *
+ * ── 以下为原始内容 ──
  * 验证 Prompt 占位符实际内容
  * 确认 {{similar_cases}} / {{rejection_history}} / {{physical_constraints}} / {{candidate_space}}
  * 在真实任务上被正确替换为有意义的内容

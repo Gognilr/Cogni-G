@@ -26,8 +26,20 @@ export function registerPromptHandlers(ctx: IpcContext): void {
     return promptManagementService.getVersionDetail(templateCode, versionNo);
   });
 
+  // V6.4 P1：创建版本会把任意文本写进最终出境 prompt，此前该入口既不鉴权也不校验，
+  // 与同文件 activateVersion（capability token）、setProcessDomainBlock（requireAdmin +
+  // 字符上限）的门槛明显不一致。UI 虽把 output_prompt 设为 readonly 并标注"系统固定"，
+  // 但前端只读不等于服务端拒绝。
+  // 这里只加 requireAuth 而不要 capability token：高危动作是**激活**（已由 token 守住），
+  // 创建的是未激活草稿版本；再加一道 step-up 会打断提示词中心的正常编辑流，收益不抵成本。
+  // 输入校验（长度、未知占位符）落在 service 层，覆盖所有调用路径。
   ipcMain.handle('prompt:createVersion', (_event, data: any) => {
-    return promptManagementService.createVersion(data);
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try {
+      return promptManagementService.createVersion(data);
+    } catch (e) {
+      return ipcErr('INVALID_PARAM', (e as Error).message);
+    }
   });
 
   ipcMain.handle('prompt:activateVersion', (_event, templateCode: string, versionNo: string, capabilityToken?: string) => {

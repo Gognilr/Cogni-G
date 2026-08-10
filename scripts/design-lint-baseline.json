@@ -1,6 +1,6 @@
 {
   "version": 4,
-  "description": "2026-07-12 R4 阶段三收尾：新增 gwTagShortClass（零容忍，绝对数门槛，不登记基线）与 rgbaLiteralByFile（pages/*.js 内联样式 rgba() census，只降不升）两条规则；ml-monitor/decision-center 已迁移至 color-mix() 语义令牌，故未登记（=0，任何回潮即挡）。其余 font-size/hardcoded-color/HTML 插值/H4 内联事件/动态 handler 残留仍为 0。2026-07-23 QW2：新增 toFixedLiteralByFile（pages/*.js + app.js 硬编码 `.toFixed(数字字面量)` census，规则 #17，只降不升）——登记值=当日存量扫描结果，新增 formatQuantity()/format-quantity.js 不计入（无字面量位数）。任何新增均视为回潮，除非本文件经审慎评审后更新。",
+  "description": "2026-07-12 R4 阶段三收尾：新增 gwTagShortClass（零容忍，绝对数门槛，不登记基线）与 rgbaLiteralByFile（pages/*.js 内联样式 rgba() census，只降不升）两条规则；ml-monitor/decision-center 已迁移至 color-mix() 语义令牌，故未登记（=0，任何回潮即挡）。其余 font-size/hardcoded-color/HTML 插值/H4 内联事件/动态 handler 残留仍为 0。2026-07-23 QW2：新增 toFixedLiteralByFile（pages/*.js + app.js 硬编码 `.toFixed(数字字面量)` census，规则 #17，只降不升）——登记值=当日存量扫描结果，新增 formatQuantity()/format-quantity.js 不计入（无字面量位数）。任何新增均视为回潮，除非本文件经审慎评审后更新。2026-08-08 V6.4 O64-4：page-ml-monitor.js 拆出两个 Tab 模块，`toFixedLiteralByFile` 的存量随代码搬迁而**总量守恒地重分配**——page-ml-monitor.js 52 → 36，新增 ml-monitor/dag-causal-tab.js 15、ml-monitor/diagnosis-tab.js 1，36+15+1=52 与拆分前一字不差。这是债务搬家，不是新增额度：搬迁的函数体一个字节未改，没有任何一处 toFixed 是本轮新写的；若日后有人借拆文件之名让总量上升，对照本条的算式即可看出。这些字面量本身多为 p 值、得分、边权等无量纲统计量，formatQuantity() 面向带单位的工艺量，不适用，故只搬不改。",
   "counts": {
     "barePxFont": 0,
     "hardcodedColor": 0,
@@ -50,7 +50,9 @@
     "src\\renderer\\pages\\page-decision-center.js": 2,
     "src\\renderer\\pages\\page-doe-center.js": 5,
     "src\\renderer\\pages\\page-economics-center.js": 7,
-    "src\\renderer\\pages\\page-ml-monitor.js": 52,
+    "src\\renderer\\pages\\ml-monitor\\dag-causal-tab.js": 15,
+    "src\\renderer\\pages\\ml-monitor\\diagnosis-tab.js": 1,
+    "src\\renderer\\pages\\page-ml-monitor.js": 36,
     "src\\renderer\\pages\\page-process-graph.js": 7,
     "src\\renderer\\pages\\page-rules-center.js": 2,
     "src\\renderer\\pages\\page-scaleup-center.js": 28,

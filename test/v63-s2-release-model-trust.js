@@ -34,8 +34,14 @@ function git(args, options = {}) {
   });
 }
 
+// V6.4：受跟踪文件里现在**包含**已发布的信任清单本身（`ml/models/needle_coke/` 下那一份）。
+// 它是生成器的**产物**而不是输入：连它一起拷进临时 staging，`writeExclusive`（flag 'wx'，
+// 故意不覆盖既有清单）必然 EEXIST，本用例因此 100% 失败。拷贝时排除产物，
+// 生成器"不静默覆盖既有清单"这条安全性质保持原样不动。
 function copyTrackedModels(modelsRoot) {
-  const files = git(['ls-files', '-z', '--', 'ml/models']).split('\0').filter(Boolean);
+  const files = git(['ls-files', '-z', '--', 'ml/models']).split('\0')
+    .filter(Boolean)
+    .filter(relative => path.posix.basename(relative) !== MANIFEST_NAME);
   assert(files.length > 0, '仓库必须有受跟踪模型');
   for (const relative of files) {
     const target = path.join(modelsRoot, ...relative.slice('ml/models/'.length).split('/'));

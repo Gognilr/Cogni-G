@@ -69,6 +69,8 @@ V6.3 收口的是**安全控制面与仓库门**，其四轴中的"运行时可�
 | **A1** | ✅ | P2 | Windows AUMID + 产品身份统一 + userData 一次性迁移 | 1 | A0 | TC64-AUMID | Opus ⚠ |
 | **Q1** | ✅ | P2 | 放大推演跨装置：如实披露 + 字段映射 + `to` 级可行性边界 | 7 | A0 + D3 | TC64-SCALEUP-SCOPE | Opus ⚠ |
 | **X2** | ✅ | P2 | 相邻缺陷（重复失活节点唯一约束 / 预设 id 稳定化） | — | A0 | TC64-ADJACENT | Sonnet ⚠ |
+| **P1** | ✅ | P0 | 提示词链路接线修复（RAG 孤儿块 / 预览残留 / 双份输出契约 / few-shot 越界 / createVersion 裸奔） | 审查新暴露 | A0 | TC64-PROMPT-WIRING | Opus ⚠ |
+| **P2** | ✅ | P0 | 出境提示词内容治理（脱敏标志误报 / 无关规则占 43% 并枚举位号 / 空块与重复标题） | P1 渲染复核暴露 | P1 | TC64-PROMPT-CONTENT | Opus ⚠ |
 
 说明：
 
@@ -336,6 +338,58 @@ V6.3 收口的是**安全控制面与仓库门**，其四轴中的"运行时可�
 
 ---
 
+### P1 · 提示词链路接线修复
+
+来源：2026-08-09 负责人要求审查产品内 LLM 提示词模板，只读复核暴露五项缺陷。**共同点是"块建好了但没接上"**，不是文案质量问题。
+
+范围（按此顺序落地，负责人 2026-08-09 明确"全部修"）：
+
+1. **RAG 双块是孤儿占位符**。`fetchRagBlocks()` 每次云端调用都 `await` 检索本厂资料 / 行业参考并注入 `plant_doc_evidence` / `industry_ref_knowledge` 两个渲染上下文键，但九个出厂模板一个都没引用它们，全仓无第二个消费者 → G9 知识包检索完即丢。连带 `V2_OUTPUT_SCHEMA` 要求的 `citations` 恒空（模型手上从来没有文档）。
+2. **预览路径必然残留占位符**。`buildPreviewContext()` 的键集合缺 `similar_cases` / `few_shot_examples`，而 `COMMON_DATA_PROMPT` 引用了它们，`renderSegment()` 只替换存在的键 → 提示词中心点"预览"直接显示 `{{similar_cases}}` 原文。
+3. **system 与 user 下发两份互相矛盾的输出契约**。C5 `makeResponseInstruction()` 写"根对象必须包含 …、diagnostic_findings"，而非诊断模板的 V2 schema 根本没有该字段；C5 说"说明 `evidence_missing`"、V2 说"在 `reasoning` 中说明"，两个字段名都不在 schema 里（真实字段是 `model_reasoning_summary`）。
+4. **few-shot 注入不分路径**。`few-shot-bank-service.ts` 文件头写"仅在 `provider_type=local` 时激活；云端路径不注入"，但 `_buildFewShotBlock()` 无条件调用，`buildRenderContext()` 连 provider 都拿不到 → 云端照样注入。语料取自 `desensitized_prompt`（**不是泄露**），但每条按各自 taskId 脱敏，坐标系与本次不同，等于给模型塞另一套量纲的数字，还白烧 token 挤占 C5 预算。
+5. **`prompt:createVersion` 裸奔**。无 `requireAuth`、无长度上限、无占位符校验，与同文件 `activateVersion`（capability token）、`setProcessDomainBlock`（requireAdmin + 8000 字上限）形成对比。UI 把 `output_prompt` 设为 readonly 并标注"系统固定"，但后端接受任意值——前端只读不等于服务端拒绝。
+
+不在本项范围（负责人未要求，且属文案权衡而非缺陷）：九个 `role_prompt` 高度同构、硬约束在五处重复陈述。这两条已在审查中如实告知，留待负责人决定。
+
+完成门 TC64-PROMPT-WIRING（**守能力，不守字符串**）：
+
+- ①**双向占位符闭合**：出厂模板引用的占位符集合 ⊆ 渲染上下文键集合，**且反向**——渲染上下文提供的每个键都必须至少被一个出厂模板引用。反向断言是抓住 ①的那一条，硬编码键名列表则等于没修。
+- ②正式渲染与**预览渲染**的输出都不得残留 `{{...}}`（两条路径各断言一次）。
+- ③C5 响应契约指令中出现的每个根字段名，必须在对应任务类型模板的 `output_prompt` 里真实存在。
+- ④云端路径（`boundCtx` 非空）渲染结果不含 few-shot 块标记；本地路径含。
+- ⑤`prompt:createVersion` 未鉴权调用必须被拒；超长段、未知占位符必须被拒。
+- 既有 `test/verify-prompt-placeholders.js` 是**诊断脚本不是门**（占位符检测失败只打红字，结尾仍 `process.exit(0)`；且连的是真实用户库而非隔离夹具）。本项不复用它，另建门；是否退役该脚本随本项一并处置。
+
+验证等级：C（触及外发链路与 IPC 鉴权，若改动波及 C5 出站门则升 D）。
+
+---
+
+### P2 · 出境提示词内容治理
+
+来源：P1 收口后按负责人要求**实际渲染一份完整出境 prompt 逐段复核**（而不是读源码片段）暴露的四项。夹具：单字段任务（`c101_top_temp`）+ 云端路径（`boundCtx` 非空），`user_text` 共 8449 字。
+
+范围（按 B→A→C→D 顺序，负责人 2026-08-09 裁定"按你的建议做完"）：
+
+- **B｜云端 `security_context.desensitized` 恒为 `false`（确定的 bug）**。`external-model-call-service.ts` 调 `renderTemplate` 时第 4 参数传 `undefined`，而脱敏包在其上方十几行已算出。于是我们在**告诉模型"这份数据没脱敏"，而它其实脱过**——模型可能据此把脱敏值当真实量级推理。**这条是 P1 该发现而没发现的**：P1 删 `input_context` 时动的正是 `contextData = desensitizedContext ?? …`，它一直走右分支恰恰因为参数没传，当时只确认"这个键没人引用"就删了，没往上追一层。
+- **A｜知识约束段占 `user_text` 的 42.9%（3628/8449 字），其中 21/30 条与本任务无关，并枚举 14 种真实装置位号**。`buildKnowledgeContextFromDB` 做了相关性评分（命中任务字段 +20）但**只用于排序、不做过滤**，`slice(0, 30)` 全发。无关条目带出 `C-101 / K-201 / DC-101,102,103 / H-101,102 / V-101 / T-102,103,201 / COKE-HEAT / CALC-KILN`。而 system 策略明写"不得推测、还原、枚举…真实装置/物料标识"——**我们自己在 user 段枚举了它们**，再靠 `scrubOutboundText` 事后清洗；先塞后洗与不塞不等价：清洗是正则替换，漏一个即泄露，且金丝雀扫的是清洗**之后**的文本，正好扫不出这类残留。
+- **C｜few-shot 空标题仍下发云端**。修复 4 让云端不注入内容，但模板里的标题行照发，给云端模型留下一个空壳标题且注明"本地模型专用"。实为**双标题**：`fewShotBankService._format()` 生成的块自带 `【Few-Shot 参考示例…】`，模板里那行是第二个。
+- **D｜两层标题重复 + 约束说明重复**。`物理安全约束（…）：`＋`【系统安全约束指令 — 强制执行】`、`候选调整值安全槽位（…）：`＋`【候选值安全槽位 — 强制要求】`；另 `task.constraint_summary` 与 `knowledge_context.task_constraint_note` 是同一句话，原样出现两次。
+
+完成门 TC64-PROMPT-CONTENT：
+
+- ①B 云端渲染的 `security_context.desensitized` 必须为 `true`，且本地路径仍为 `false`（两侧各断言一次，只验一侧会让"恒 true"也过）。
+- ②A 单字段任务的知识段**不得出现与该任务无关的规则**：以具体位号/字段名取反例（`calcination_temp`、`K-201`、`DC-102` 等必须消失），并断言保留的条数 = 命中条 + 通配全局条。**不接受"条数变少了"这种弱断言**——按 `slice(N)` 调小 N 同样能让条数变少，但留下的仍是无关规则。
+- ③C 云端渲染不得出现 few-shot 标题字样；本地路径有内容时标题只能出现一次（防双标题回归）。
+- ④D 两个约束块的标题各只出现一次；`task_constraint_note` 不再重复下发。
+- ⑤回归护栏：A 的过滤**不得误伤通配全局安全网**（`target_scope_type='global'` 与 `target_scope_code='*'` 必须仍在）——这些是与具体参数无关的平台级守则，删掉它们等于卸掉安全网。
+
+**已知不在本项范围的边界（不得宣称已闭合）**：命中本任务字段的规则，其描述文本里仍会带该装置的位号（如命中 `c101_top_temp` 时出现"焦化分馏塔（C-101）"），这部分继续由既有 `scrubOutboundText` 兜底。本项把位号种类从 14 降到命中项自身，**不等于知识段已做脱敏**；知识段整体纳入脱敏管线是独立改动，不在此登记为已完成。专家经验段有同型的"位置维度只加分不过滤"问题，本项未动（经验条目数量级远小于规则，且已按 `applicable_goal_type` 硬过滤）。
+
+验证等级：**D**（改变外发内容的构成）。
+
+---
+
 ## 5. 实施纪律（本轮特别强调）
 
 1. **先红后绿**：B1～B4、D1、G1、Q1、X2 的完成门必须先跑出失败用例再修。当前有**七条**"必然失败"的现成红点——①设默认模型不带 token；②无单价云端 provider 发起分析（`C5_COST_PRICE_NOT_CONFIGURED`）；③按 `production` 追溯种子批次；④多页待办一键确认；⑤工艺一致性检查（7 个 alkylation 孤儿节点）；⑥两套规模基准键都缺失时推演仍按 1 计；⑦`field_dictionary` 30 行 `quantity_kind` 全为 `UNKNOWN`。别浪费它们。
@@ -462,6 +516,7 @@ V6.3 收口的是**安全控制面与仓库门**，其四轴中的"运行时可�
 - 鉴权：四个写通道（`suggestFieldMappings` / `confirmFieldMapping` / `rejectFieldMapping` / `setFieldMapping`）在 `IPC_POLICIES` 声明 `scaleup.edit` session step-up，preload 全部透传 token（`preload-stepup-token-gate` 已覆盖，38 个通道全绿）。**有意不声明 `audit`**：确认人/确认时刻是映射表自身的一等列且 DDL 强制非空，不随 `audit_logs` 的 90 天归档消失；再往审计表写一份反而制造两个可能不一致的真相源。
 - 实测门（退出码单独落盘后回读，无尾接命令）：`npm run build` exit 0；`node test/v64-q1-scaleup-scope.js`（electron）exit 0（**18/18**）；**主回归 `npx electron --no-sandbox test/run-tests.js` exit 0（1223 / 0 / 33，共 1256）**；`npm run ipc:contract` exit 0（renderer 588 methods/933 calls、preload 588、handlers 726、preload-only 0）；`node scripts/ipc-new-handler-gate.js` exit 0（726 channel）；`node scripts/r2-preload-classification-gate.js` exit 0（current=0）；`npm run test:v64-b1-preload-stepup` exit 0；`npm run i18n:check` exit 0（新增 47 条英文词条）；`node scripts/design-lint.js`、`node scripts/inline-handler-census.js` 均 exit 0；`node scripts/docs-truth-check.js` exit 0（DDL 事实源 197 表 / **2204** 列，+2 恰为本次新增两列）；`node scripts/doc-link-check.js` exit 0；`npm run test:v63-q1-expression-scaleup-parsing` exit 0。门已接链：`test:v64-q1-scaleup-scope` 接入 `test:quality-gates` 尾部。
 - **完整 `npm run verify` 的真实结果：exit 1，不宣称完整门通过。** 退出码单独落盘后回读，未使用任何尾接命令。链内 **主回归 `1223 passed / 0 failed / 33 skipped`（共 1256）已 exit 0**；卡点是两条**与 Q1 无关的既有红点**，已登记为 §7 的 **O64-3**（D1 的 fail-closed 快照自动发布 × O64-1 的聚合值无血缘 ⇒ 多样本窗口下建生产任务 100% 失败，`test:v61-t1-batch-task-pipeline` exit 1）与 **O64-4**（M1 只降不升门被 U1/G2/U3 的行数增长顶红：`page-process-graph.js` 7574→7718、`page-ml-monitor.js` 5447→5466、`pageDomSignals` 4100→4102）。因 `test:quality-gates` 在 M1 处即中止，链尾 15 个 `test:v64-*` 门已**逐个单独执行并全部 exit 0**（含本项 `test:v64-q1-scaleup-scope`）。**没有取得 exit 0 就不写"完整门通过"。**
+  - **后续（2026-08-08）**：O64-3 与 O64-4 均已收口，**完整 `npm run verify` 已取得 exit 0**（见 §7 各条收口记录）。本段保留 Q1 收口当时的实测原状，不做事后改写——当时确实是 exit 1。
 - **收口过程中顺带修掉两个由完整门逼出来的真实缺陷（都不是 Q1 引入的，但都做了根因修复而非调基线）**：
   - **D3 让 O1 约束编译对循环比恒判缺单位**：D3 把 `recycle_ratio` 的 `decision_role` 正确标成 `MV`，它随之进入 MV 白名单；而 `constraint-compiler-service` 对 MV 字段一律要求 `unit` + `dimension`，循环比是**无量纲量**、`canonical_unit` 本就为 NULL，于是每次 O1 编译都吐 `UNIT_MISSING:recycle_ratio` + `DIMENSION_MISSING:recycle_ratio` 并把整条决策流水线判成 `O1_CONSTRAINTS_BLOCKED`。`test:v63-r2-reachability` 因此 exit 1（真实窗口点击启动后永远等不到 COMPLETED）。修法是让判据守"是否真的知道它的量纲"这项能力：`quantity_kind ∈ {RATIO, DIMENSIONLESS, COUNT}` 是**显式声明的无量纲**，缺单位是正确状态；`UNKNOWN` 或未标注仍照旧报缺。**不是**给循环比编一个假单位，也**不是**把 D3 的 `MV` 标注改回去（循环比确实是可操作变量）。修后 `test:v63-r2-reachability` exit 0、`test:v62-c2-compiler` exit 0、主回归仍 1223/0/33。
   - **`v60-f3` 夹具从未被授予业务职责**：见 §7 O64-3 第四条。
@@ -472,18 +527,24 @@ V6.3 收口的是**安全控制面与仓库门**，其四轴中的"运行时可�
 
 实施过程中由门逼出来的、**不属于原登记 13 项范围**的事实。登记在此是为了不让它们随本轮收口一起消失。
 
+> **2026-08-08 状态**：O64-1 / O64-3 / O64-4 均已收口（各自条目下有收口记录），**完整 `npm run verify` 首次取得 exit 0**（退出码单独落盘后回读；主回归 `1223 passed / 0 failed / 33 skipped`，共 1256；日志无 `SOURCE_POLLUTION`）。O64-2 仍开放但本轮又推进了五条下游链路（见其条目）。
+>
+> 打通 `verify` 链的过程中还暴露出**八条此前从未被跑到的既有失败**——它们都在 t1 之后的链段，而 t1 一直红着让整条链提前中止，于是这些红点长期无人知晓。逐条列在 O64-5。
+
 ### O64-1 · 聚合事实没有自己的血缘，导致多样本窗口的权威快照结构上不可得
 
 - 事实：`historian-import-service.fillTaskFromWindowStats()` 把窗口**均值**写进 `task_process_metric_values.actual_value`，`sampled_at` 取窗口起点；而 `collectValidatedSnapshotReferencesV2()` 要求每条任务事实都能找到一条血缘，其**值、单位、时刻**与任务事实完全相等。只有"窗口内恰好一个样本"时均值等于样本值，两者才自然对得上。
 - 影响：窗口内有多个样本时，权威证据快照必然 `C1_FACT_INVALID` / `C1_LINEAGE_*` 阻断——而这才是现场的常态。D1 的门用单样本窗口证明了链路可达，**不代表多样本窗口可达**。
 - 这不是 D1 引入的，是 D1 首次把它暴露出来。根治需要"聚合事实自带血缘"：为窗口聚合值生成一条 `value_kind=CALCULATED` 的派生血缘记录（上游指向参与聚合的原始样本），而不是让聚合值去冒充某一条原始观测。
 - 不在本轮范围内草率改：它动的是血缘语义的定义，改错会让"证据"这个词失去意义。
+- **✅ 2026-08-08 已收口**（负责人指示"哪条最优你按哪条"，选定路线①：给聚合值生成派生血缘）。落地与实测见下方 O64-3 的收口记录——两条登记同一根因，一并解决。
 
 ### O64-2 · 业务职责授权层此前整层不可达（已在 D1 修复，但影响面远大于 D1）
 
 - 事实：`governanceService.grantAccess()` 修复前**全仓库零调用者**，`governance_acl_grants` 因此恒空；而 `assertResourceAccess()` 有十余处调用者、一律 fail-closed 且**没有 admin 旁路**。
 - 影响面不止权威快照：决策候选流水线（`ipc/pipeline.ts`）、模型验证（`champion-challenger-service`）、配置变更集（`configuration-change-set-service`）、ML 候选（`ipc/ml.ts`）都走同一道校验，此前对所有用户同样不可达。
 - D1 补的是**授予路径**本身（IPC + 用户管理界面），已使这些能力在原理上可达；但**各条链路各自是否真的走得通尚未逐条验证**，不得由 D1 的门外推。
+- **2026-08-08 进展（仍不视为收口）**：为打通完整 `verify`，又逐条补齐了五处此前从未走过业务职责授权的链路，全部走真实 `governanceService.grantAccess`、不直插表、不放宽服务端 fail-closed：`v60-f3`（Q1 轮已补）、`v61-m10-evidence-time`、`v61-q1-recovery`、`v61-q3-full-chain-e2e`、`v63-s4-scope-grant`。其中 `v63-s4` 暴露了一条值得记住的边界：**`user_access_scopes`（工艺作用域）与 `governance_acl_grants`（业务职责）是两层**，只授前者的用户在建任务（同事务发布权威快照）时仍会被挡住。`ipc/pipeline.ts`、`champion-challenger-service`、`configuration-change-set-service`、`ipc/ml.ts` 四条链路**依然未逐条验证**。
 
 ### O64-3 · D1 的 fail-closed 自动发布 × O64-1，使多样本窗口下「由已确认批次建任务」100% 失败
 
@@ -494,12 +555,54 @@ V6.3 收口的是**安全控制面与仓库门**，其四轴中的"运行时可�
 - **本轮不动它，理由是实质性的**：它要改的是"聚合值的血缘语义"——要么给窗口聚合值生成 `value_kind=CALCULATED` 的派生血缘（上游指向参与聚合的原始样本），要么放弃 D1 的"不允许任务已建、证据未冻结"的中间态禁令。前者是 O64-1 已经写明的根治方向且动的是"证据"这个词的定义，后者要推翻负责人对 D1 的裁定。两者都不该由 Q1 顺手决定。
 - 因此：**完整 `npm run verify` 在本轮无法取得 exit 0**，卡点不在 Q1。详见 Q1 完成记录中的实测登记。
 
+#### ✅ 收口记录（2026-08-08，Claude Opus 5）
+
+- **路线选定：①给聚合值生成派生血缘**。负责人把两条互斥路线的取舍交回执行者判断，选①的理由是实质性的：路线②（放弃 D1 的"任务已建即证据已冻结"禁令）**并不解决问题**——多样本窗口照样永远拿不到有效快照，只是把失败推后，同时还削弱了 D1 刚建立的不变量。让均值停止冒充某条原始观测，只有①做得到。
+- 新增 `src/services/window-aggregate-lineage-service.ts`：为每条窗口聚合事实登记一条 `value_kind='CALCULATED'` 的血缘节点（值/单位/时刻/批次逐项与任务事实对齐），并用 `data_transformations` 连回上游。三条纪律写进文件头：
+  - **不逐点建行**。全局裁定 4 规定时序血缘只到 `import_batch × field_code` 聚合级，故上游指向回执聚合行，样本数、统计量与窗口边界写进变换的 `parameters_json`。O64-1 原文写"上游指向参与聚合的原始样本"，逐样本建行会**直接违反裁定 4**，这里取等价表达并在门里单列一条"不得逐样本建血缘行"的断言。
+  - **不伪造来源**。上游一条都找不到（样本直接写库、从未走过导入回执）时派生行照样落库，但一律 `UNVERIFIED`、不建变换边，并如实回报原因；随后被 `C1_LINEAGE_UNVERIFIED` 挡住是应有结果。
+  - **核验状态不凭空提升**。上游回执行仍是 `UNVERIFIED`，本模块一个字节都不改它们（全仓库确实没有任何路径把回执行提升上来，逐条原始样本没人核验过）。派生行能称 `VERIFIED`，凭据是**另一件事**：该批次已由具名操作者在质量门通过后确认锁定（`status='confirmed'` + `locked_by` + `locked_at` + 等级在 A/B/C），凭据不齐一律 fail-closed。
+- 落表入口 `historian-import-service.fillTaskFromWindowStats()` 在**同一个事务**内登记派生血缘——事实已落库而血缘没落库，就是 D1 明令禁止的中间态换了个位置。四处任务值表（PROCESS / RAW_MATERIAL / PRODUCT_RESULT / STAGE_RESULT）逐条登记；降级结果经 `onLineage` 回传并写进 `PRODUCTION_BATCH_TASK_CREATED` 审计的 `window_aggregate_lineage`，"快照发出来了但某些字段其实是 UNVERIFIED"这件事不再无人可见。
+- **顺带补上了 C1 缺失的那把逐行 FK**：派生血缘的 `entity_id` 就是 `任务:值表来源:字段`，`collectAuthoritativeSnapshotFactsV2` 命中唯一一条这样的声明行时按声明取值。这不是"猜最新一条"，而是读取写入方自己留下的绑定；未声明时行为一字未变，`C1_LINEAGE_AMBIGUOUS` 等原有阻断语义全部保留。取值口径同时抽成唯一实现 `factFromLineage()`。
+- 反例门 `test/v64-o64-3-window-aggregate-lineage.js`（**14/14 exit 0**，已接入 `test:quality-gates`）：夹具刻意造**三个样本、均值 103 不等于任何一条样本值**的窗口，并把这件事本身单列成第一条断言——单样本窗口证明不了任何东西。上游血缘走真实 `recordAggregateFileLineage`，批次走真实 `confirmBatch`，授权走真实 `grantAccess`，全程不直插血缘表。**先红后绿**：把编译产物里的 `recordWindowAggregateLineage` 换成空操作后实测 **4/14 exit 1**，红点原文 `建任务失败：权威证据快照被阻断，已回滚建任务……C1_LINEAGE_BATCH_MISMATCH / C1_LINEAGE_UNVERIFIED`；还原后 **14/14 exit 0**。另含三条反例：删掉派生血缘的消费链接后必须重新阻断在 `C1_LINEAGE_*`、批次未确认锁定时只能 `UNVERIFIED`、无上游时不建变换边也不许自称已核验。
+- **`test:v61-t1-batch-task-pipeline` 由 exit 1 转 exit 0**（O64-3 登记的那条卡点）。剩余失败的三处都是同一类**夹具残缺**，逐条按真实服务补齐而非放宽服务端：①`v60-f3` 的批次只写了 `locked_at` 没有 `locked_by`（确认是具名行为）；②该夹具直接写 `historian_samples` 而从未登记回执血缘（现场数据一定经导入回执进来，真实导入路径在 `ingestObservations` 之后紧跟 `recordAggregateFileLineage`）；③`f3_temp` 在字段字典里没有单位，而 C1 要求事实与血缘的单位都非空且相等——无单位的字段本就不该成为权威证据。注意 f3 夹具的窗内是 100 与 104 两个样本、均值 102，**它本身就是多样本场景**，此前一直红在这里。
+- **同轮修掉一处此前从未被跑到的既有失败**：`test:v61-m10-evidence-time` 在 D1 落地后就红了，只因 `verify` 链在 t1 处提前中止而从未暴露。三处夹具残缺：不传 `creator_user_id`（默认 0 → `C1_AUTOPUBLISH_THREW: 用户不存在或已停用`，属 O64-2 的下游链路之一）、批次没写 `start_time`/`end_time`（`C1_BATCH_WINDOW_MISSING`）、只写观测不登记回执血缘。修后 **7/7 exit 0**。
+- 实测（退出码均单独落盘后回读）：`npm run build` exit 0；`test/v64-o64-3-window-aggregate-lineage.js` exit 0（14/14）；`test:v61-t1-batch-task-pipeline` exit 0；`test:v61-m10-evidence-time` exit 0；`test:v64-d1-evidence-reach` exit 0（10/10，单样本路径未被打瘫）；`test:v62-c1-snapshot` / `test:v63-q1-c1-provenance` / `test:v63-q1-n1-production-evidence` / `test:v63-q1-derived-evidence` / `test:v62-c6-proof` 均 exit 0；**主回归 exit 0（1223/0/33，共 1256）**。本项**未新增迁移**（复用 v46 建的三张血缘表与既有 `DERIVED` 数据类别）。
+- 残余边界（如实登记，不当成已解决）：①派生血缘的上游粒度是回执聚合行，"哪几条样本参与了这次聚合"要靠 `parameters_json` 里的窗口与样本数回 `historian_samples` 复算，不是逐点边；②`VERIFIED` 的语义是"该批次被具名确认锁定"，不是"每条原始样本都被人核验过"，这一句写进了 `verification_note` 随行落库；③统计量当前只有 `mean` 一种口径，换口径必须同时改变换参数里的 `statistic`。
+
 ### O64-4 · M1 可维护性"只降不升"门被 U1/G2/U3 的行数增长顶红
 
 - 同一次完整门里 `test:v63-m1-maintainability` **exit 1**，三条 critical 恶化：`page-process-graph.js` 7574 → **7718**（U1 标题去重 + G2 按工艺分区布局）、`page-ml-monitor.js` 5447 → **5466**（U3 就绪度卡片骨架统一）、`pageDomSignals` 最差值 4100 → **4102**（同为 U3，热点仍是 `page-ml-monitor.js`）。
 - 这三项**都不是 Q1 引入的**：Q1 在 `page-ml-monitor.js` 上只有一处一行的根因修复，已刻意做成行数中性（替换等量注释）；`page-scaleup-center.js` 不在 critical 清单里。
 - 门的规则是"critical 文件严格只降不升"，且明令**不得为过门调大基线**。所以正确处置是给这三处做补偿性重构（把 U1/G2 新增的分区布局与 U3 的卡片骨架拆成独立模块），而不是改 `scripts/m1-maintainability-baseline.json` 里的数字。
 - 未在本轮做：拆 7718 行与 5466 行的页面属于独立重构，风险与工作面都不在 Q1 的判断域内；且 U1/G2/U3 的功能改动本身是正当的，需要的是补偿而不是回退。
+
+#### ✅ 收口记录（2026-08-08，Claude Opus 5）
+
+- 补偿性重构，**基线一个数字未动**（门里另加三条断言把 `5447 / 7574 / 4100` 钉死，防止后来者"顺手调大"）：
+  - `page-ml-monitor.js` **5466 → 4802**：拆出 `src/renderer/pages/ml-monitor/dag-causal-tab.js`（因果关系分析 Tab）与 `ml-monitor/diagnosis-tab.js`（异常诊断 Tab），经 `index.html` 装载。
+  - `page-process-graph.js` **7718 → 7209**：拆出 `src/renderer/pages/process-graph/dict-equipment-class-tab.js` 与 `process-graph/dict-unit-property-tab.js`（字典管理的设备类目 / 单位 / 物性关联式三个 Tab）。**这是全仓库唯一的懒加载页**，模块必须登记在 `app.js` 的 `_pageRuntimeScripts` 而不是 `index.html`，门里为此单列断言（含"必须排在主文件之前"与"不得写进 index.html"两条）。
+  - `pageDomSignals` 最差值 **4102 → 3481**（热点由 `page-ml-monitor.js` 转为 `page-process-graph.js`，两者都在基线之下）。
+  - 搬迁纪律：函数体一个字节未改，仍是非模块脚本的顶层声明（因此仍是全局），调用方（Tab 分发与 `gwRegisterActions` 注册表）零改动。
+- **`design-lint` 的 `toFixedLiteralByFile` 存量按总量守恒重分配**，不是新开额度：`page-ml-monitor.js` 52 → 36、新增 `dag-causal-tab.js` 15 与 `diagnosis-tab.js` 1，**36+15+1=52 与拆分前一字不差**，算式写进基线文件的 `description`，门里单列一条守恒断言。这些字面量本身多是 p 值、得分、边权等无量纲统计量，`formatQuantity()` 面向带单位的工艺量、不适用，故只搬不改。
+- **拆文件真的打瘫了三条按单文件路径读源码的既有断言**（正是"拆文件会打瘫按路径写死的门"那一类）：`SMX1-UI-2`、`SMX1-UI-3`（`test/domains/dashboard-diagnostics.js`）与 `V59-UX02-4`（`test/domains/presentation-safety-regression.js`）都在 `page-ml-monitor.js` 里定位诊断相关函数体。修法是把读取改成**目录感知**（主文件 + `pages/ml-monitor/*.js` 全量拼接）——它们守的是"这套实现存在于模型治理页的代码里"，不是"它恰好在某个文件名里"。
+- 反例门 `test/v64-o64-4-page-split.js`（**10/10 exit 0**，已接入 `test:quality-gates`）：静态一段查拆分事实、装载登记、M1 口径（**直接调 `scripts/maintainability-score.js` 的 `collect()`，不复制度量公式**）与 design-lint 存量守恒；动态一段在**真实 Electron 窗口**里点开四个 Tab（走真实 `data-action` 事件委托），并断言搬出的函数在运行时可见。**先红后绿**：把 `app.js` 里两行懒加载登记摘掉后实测 **6/10 exit 1**，红点原文 `_pgDictRenderEquipClassPanel 未装载：'undefined' !== 'function'` 与页面未捕获错误 `_pgDictLoadEquipClasses is not defined`——这正是"函数还在仓库里、静态断言全绿、运行时却 undefined"那种静默失效；还原后 **10/10 exit 0**。
+- 实测：`test:v63-m1-maintainability` **exit 0（`failures: []`）**、`test:v63-m1-maintainability-metric` exit 0、`npm run design:lint` exit 0、`node scripts/inline-handler-census.js` exit 0、`npm run i18n:check` exit 0、`npm run renderer:build` / `renderer:check` exit 0、`test:v64-u234-ui` exit 0（18/18）、`test:v64-u1-g2-process-graph` exit 0（11/11）、**主回归 exit 0（1223/0/33）**。
+- 残余边界：拆出的四个模块只是**整段搬迁**，没有降低这两页的内在复杂度；`page-process-graph.js` 仍有 7209 行、`page-ml-monitor.js` 仍有 4802 行，都远高于 4000 行的 critical 阈值。历史债依旧在，本轮只是把 U1/G2/U3 的增量还了回去。
+
+### O64-5 · 打通 verify 链后暴露的八条既有失败（2026-08-08 已全部修复）
+
+`test:v61-t1-batch-task-pipeline` 长期红着，`verify:body` 在它那里就中止，链尾大量测试**从未被执行过**。
+O64-3 修好 t1 之后，它们一个接一个露头。**八条没有一条是本轮改动引入的**，逐条按根因修、不放宽判据：
+
+1. `test:v61-m10-evidence-time`：夹具不传 `creator_user_id`（默认 0 → `用户不存在或已停用`）、批次缺 `start_time/end_time`、只写观测不登记回执血缘。
+2. `test:v61-t2-task-center-routing` 与 3. `test:v61-r4-role-closure`：两处断言把 U4 重构前的**局部变量名** `confirmedBatches` 硬编码成过门令牌，U4 改存 `_ctConfirmedBatchesCache` 后能力还在、令牌对不上，恒红。判据改为守"PRODUCTION 且无已确认批次时先阻断"这个性质。`r4` 还有个更坏的表现：静态断言在模块顶层失败时 Electron 打出 `App threw an error during load` 后**挂住不退出**，整条 verify 表现为卡死而不是失败——已补 `uncaughtException` 钩子硬落非零退出码。
+4. `test:v61-q1-recovery`：缺业务职责授权 + 批次缺起止时间。
+5. `test:v61-q3-full-chain-e2e`：缺业务职责授权；另暴露派生血缘的上游只认导入回执聚合行会让**化验值字段**（`q3_yield`，LIMS 逐值级血缘）永远"无上游"→ 恒 UNVERIFIED → 快照恒阻断。已把上游改为「该窗内该字段已登记的全部来源」取并集：时序走回执聚合行、逐值级走落在窗内的逐值行，派生行自身排除以免把上次聚合当上游。
+6. `test:v62-g2-semantics` 的两条：①`TC62-SEM-019` 判红是**对的**——D3 的语义种子直接 UPDATE 了 26 个字段却没登记修订，`semantic_revision` 还停在 1，台账里查不到这 26 次判断的来源。修法是让种子经 `industrialSemanticService.recordSeedRevision()` 登记（与人工修订共用同一份规范化 JSON 与哈希，不另起算法），而不是放宽断言。②存量库升级演练直接 `db.exec(V70_REVERSE_SQL)`，而 v88 在 v70 那些列上建了触发器，先摘列会让 SQLite 重解析 schema 时报 `no such column: NEW.quantity_kind`——**反向脚本必须从新到旧执行**，已先跑 `V88_REVERSE_SQL`。同一根因也打瘫了 `test:remediation-auth-a11y` 的造库函数（它的注释早就写着"每新增一个迁移包都要在这里加一条"，而 v76 之后无人添加）。
+7. `test:v63-s2-release-model-trust`：受跟踪文件里现在含**已发布的信任清单本身**，夹具连产物一起拷进临时 staging，`writeExclusive`（flag `wx`，故意不覆盖既有清单）必然 EEXIST。拷贝时排除产物，生成器"不静默覆盖"的安全性质不动。
+8. `scripts/test-exit-code-census.js` 抓出 `test:v64-b1-model-default` 与 `test:v64-u234-ui` 只设 `process.exitCode` 而无硬退出——Electron 下 `app.quit()` 会吞掉它，**断言失败仍 exit 0**。两处已补 `process.exit(1)`。这两个门此前的"绿"不能证明它们真的绿过。
+- 教训（与 2026-07-18 那次同型）：**一条长链上游红着，下游的绿是没有意义的**——它们根本没跑。修 t1 的收益远大于一条测试。
 
 ### U1 · 工艺组态标题去重与四视图说明可读（2026-08-07，Claude Opus 5）
 
@@ -592,3 +695,66 @@ V6.3 收口的是**安全控制面与仓库门**，其四轴中的"运行时可�
 - 门用**真实函数**跑（把实现段在受控上下文里求值后直接调用），不做"源码里出现某几个词就算过"的形状断言：齐全/缺失/多条反馈取最新三种情形各跑一次。
 - 实测：`node test/v64-u5-report-time.js` exit 0（**7/7**）；`npm run i18n:check` exit 0（新增 7 条词条）；`design:lint` / `inline-handler-census` exit 0；门已接入 `test:quality-gates`。
 - 边界：U5 是渲染层文案与取数口径的修正，**未改任何导出件的二进制格式或登记结构**；导出时间本就已写进 `report_registry.generated_at`，本项补的是回显。
+
+### P1 · 提示词链路接线修复（2026-08-09，Claude Opus 5）
+
+- 触发：负责人要求审查产品内 LLM 提示词模板。只读复核的结论是**文案不是主要问题**（`OUTBOUND_SYSTEM_POLICY` 的注入防御/屏蔽字段/输出格式三层写得扎实），五项缺陷全部是"块建好了但没接上"。负责人裁定"全部修，按 1→5 顺序落地"。
+- 文件所有权：`src/services/prompt-rendering-service.ts`、`src/services/seed-data.ts`、`src/services/prompt-management-service.ts`、`src/services/outbound/c5-outbound-gate.ts`、`src/main/ipc/prompt.ts`、`src/renderer/pages/page-prompt-center.js`、`test/v64-p1-prompt-wiring.js`（新）、`test/verify-prompt-placeholders.js`（加废弃声明）、`package.json`（新增脚本 + 接链 1 处）。**未新增迁移，head 保持 `v90`。**
+- **先红后绿：4/12 → 13/13**。红点逐条对应审查结论，不是补写的：孤儿键 `input_context、process_graph、plant_doc_evidence、industry_ref_knowledge`；预览残留 `similar_cases、few_shot_examples`；C5 要求的 `diagnostic_findings` 在七个非诊断模板里都不存在；`evidence_missing` 无处定义；超长段与未知占位符"Missing expected exception"。
+- **①RAG 双块是孤儿占位符**：`fetchRagBlocks()` 每次云端调用都真去检索本厂资料/行业参考，注入两个上下文键，而九个出厂模板一个都没引用 → 检索完即丢，`citations` 恒空。已把两块接进 `COMMON_DATA_PROMPT`。**同时清掉两个真孤儿**：`input_context`（六层数据在 `userContent` 里已作为独立 JSON 附加，模板再引一份是同一份数据外发两遍、白占 C5 预算）与 `process_graph`（值只是一句"由统一检索器注入"的说明文，C3 早已把图谱路径收敛走），以及随之成为死代码的 `buildInputContext()`。存量库靠既有的 `updateSeedOutputPrompts()` 覆盖（它只刷 `is_system_seed=1` 的 v1），无需迁移。
+- **②预览必然残留占位符**：`buildPreviewContext()` 键集合缺 `similar_cases`/`few_shot_examples`，而 `renderSegment()` 只替换存在的键 → 提示词中心点"预览"直接显示 `{{原文}}`。已补齐，并新增 `PROMPT_PLACEHOLDER_KEYS` 常量把**白名单/正式渲染/预览渲染三方锁死**，任一侧单独增删即红。
+- **③system 与 user 下发两份矛盾契约**：C5 `makeResponseInstruction()` 是**全局** system 文本，却枚举"根对象必须包含 …、diagnostic_findings"，而该字段只存在于复盘诊断模板。已改为"结构以用户消息的输出契约为准，不得增删根字段"——输出结构的唯一权威源是模板的 `output_prompt`。同时把两处指向不存在字段的措辞（C5 的 `evidence_missing`、V2 schema 的"在 `reasoning` 中说明"）统一改为真实字段 `evidence.model_reasoning_summary`。
+- **④few-shot 注入不分路径**：`few-shot-bank-service.ts` 文件头声明"仅 `provider_type=local` 激活"，但调用无条件、`buildRenderContext()` 也拿不到 provider——云端一直在注入。判据改用 `boundCtx` 非空（与同方法内 `physical_constraints`/`candidate_space` 的云端判据**同源**，不新增参数）。**这不是泄露**：语料取自 `desensitized_prompt`；问题是每条按各自 taskId 脱敏，坐标系与本次不同，等于给模型塞另一套量纲的数字，还白占预算（C5 超限时删的是真实数据数组尾项，不是这些块）。
+- **⑤`prompt:createVersion` 裸奔**：无鉴权、无长度上限、无占位符校验，与同文件 `activateVersion`（capability token）、`setProcessDomainBlock`（requireAdmin + 8000 字上限）门槛不一致；UI 把 `output_prompt` 设为 readonly 并标注"系统固定"，但**前端只读不等于服务端拒绝**。已加 `requireAuth` + service 层校验。**校验刻意放在 service 而非 handler**：模板文本最终原样进入出境 prompt，任何绕过 handler 的路径都得受同一道约束；也因此门的 ⑤a/⑤b 走服务层真实调用，在"handler 校验、service 裸奔"时会红。
+- **裁定：createVersion 只加 requireAuth，不加 capability token。** 高危动作是*激活*（已由 token 守住），创建的是未激活草稿；再加一道 step-up 会打断提示词中心的正常编辑流，收益不抵成本。这是取舍不是遗漏，若负责人认为草稿也需 step-up，改动点是 `ipc/prompt.ts` 一处 + renderer 取 token。
+- **连带修掉一个 B1 同型缺陷**：handler 改为返回 `ipcErr` 后，renderer 原本的 `try/catch` 写法会把失败当成"版本创建成功"（不抛异常就走成功分支）。已在 `page-prompt-center.js` 显式判 `res.ok === false`，与同文件 `activatePromptVersion` 口径一致。
+- 门自身踩的两个坑（已写进门内注释，避免下一个人重踩）：①`returnedObjectKeys` 最初抓到方法内箭头函数的 `return {`（`buildRenderContext` 里的 `mapBound` 返回 `{v, drop}`），改为按缩进 4 空格定位顶层 return；②键行形如 `key: JSON.stringify({`，行尾括号深度不为 0，按行尾深度判断会把这类键整片漏掉，改用**行首**深度。③ 的断言最初红在修复者自己的注释上（复述被删原文时被当成违规），已改为剥注释后只看实际下发文本——**指令门只能看实际外发的字节**。
+- **三个 `test/*prompt*` 一次性脚本的处置（负责人 2026-08-09 裁定"一块处置"）**。共同问题：连的是**真实用户库**（`AppData/Roaming/chemical-process-decision-client`）而不是隔离夹具、不被任何链引用、无有效退出码。**删除操作被环境策略连续两次拒绝（`Remove-Item` 与 `rm` 各一次），未绕过**；实际退役需负责人手动执行下面三条：
+
+  ```bash
+  git rm test/verify-prompt-placeholders.js test/verify-prompts.js test/fix-prompts.js
+  ```
+
+  | 文件 | 性质 | 本轮实际处置 |
+  |---|---|---|
+  | `verify-prompt-placeholders.js` | 假绿：占位符检测失败只打红字，结尾仍无条件 `process.exit(0)`；只测正式路径，**预览残留因此长期无人发现** | 已加醒目废弃声明 |
+  | `verify-prompts.js` | 纯打印无断言，恒 `exit 0`；只读（只 SELECT） | 已加醒目废弃声明 |
+  | `fix-prompts.js` | **最危险：会写真实用户库**（按注释是"修复 App DB 中的提示词模板，补入新占位符"），且文件本身**编码已损坏**（中文注释在 UTF-8 下是乱码，实为 GBK） | **未改动** —— 重写非 UTF-8 文件会连带破坏其余字节（参见仓库既有的"改文件毁行尾/编码"教训），风险高于收益。**建议直接删除，不要尝试修复它** |
+
+  三者要查的事已由 TC64-PROMPT-WIRING 以内存库夹具 + 占位符双向闭合 + 正式/预览两路径断言完整覆盖，且会真的红。处置后 `node scripts/test-exit-code-census.js`（唯一扫 `test/` 全目录的门）、`test:docs-truth`、`test:doc-links` 均 exit 0。
+- 实测（退出码均单独落盘后回读，无任何尾接命令）：`npm run test:v64-p1-prompt-wiring` exit 0（**13/13**，先红 4/12）；`npm run build` exit 0；`node test/v56-f8-outbound-prompt-contract.js`、`test:v62-c5-outbound`、`i18n:check`、`design:lint`、`ipc:contract`（renderer 588/933、preload 588、handlers 726、preload-only 0）、`ipc-new-handler-gate`、`test:v57-s2b-access` 均 exit 0。**完整 `npm run verify` exit 0**，主回归 `1223 passed / 0 failed / 33 skipped`（共 1256，与基线持平），日志无 `SOURCE_POLLUTION`。新门接链后**重跑完整门**（链变了，旧的 exit 0 不能代表新链）。
+- **收尾：硬约束重复陈述收敛（负责人 2026-08-09 追加裁定"按你建议来"）**。原分布共 7 处静态重复 + 4 处权威陈述，且措辞不统一（"拒绝或剔除"／"应避免生成"／"不得生成"／"不得超出"四种）。
+  - **改的理由是一致性不是省预算**：这些套话合计约 150–200 字，对 C5 预算影响很小——**此前把它说成"挤占真实数据"是夸大了量级，已更正**。真实问题是同一条约束用四种强度措辞下发，模型对其效力产生歧义。
+  - 删除判据：只删**在别处已有更强形式**（带具体数值、或位于 system 层）的重复；**保留所有携带独立信息的半句**。例如"建议幅度须在ML预测置信区间内、不违反硬约束"只删后半，"ML预测的置信区间不得超出硬约束"讲的是**区间上下界而非点值**，属独立信息，改写保留。共删 7 处，无一处删掉新信息。
+  - 措辞统一：`OUTBOUND_SYSTEM_POLICY` 里最弱的祈使句"越界建议应避免生成"改为事实陈述"越界建议会被系统拒绝或剔除，不要生成"——与另三处对齐，且事实陈述（告知后果）比祈使句更有效。
+  - **删减的真实风险是删过头**：真正起作用的不是模板里的静态套话，而是紧贴具体界值/槽位的**就近后果说明**（模型看到 `[100, 200]` 的同时就看到越界后果）与 system 层纪律。门新增 ③c 守住这三处，并**分块断言**（两个块共用一个正则的话，删掉其中一个不会被发现）。
+  - ③c 刻意打在**正式渲染**而非预览上——预览用的是静态占位文本，验它等于没验真正外发的路径；为此夹具落一条真实 `industrial_limits` 逼出动态块，并断言"插入极值后必须生成候选槽位块"，防止该断言在夹具失效时退化成摆设。
+  - **反例已实测**：临时删掉候选槽位块的"拒绝或剔除"后，门 **13/14 exit 1**，红点精确指向该块；还原后 14/14 exit 0。
+  - **未做也无法做的事**：本轮没有 A/B 评测能力，**不能证明删减后模型的约束遵守率不变**。依据是"现代模型对重复指令收益递减"这一判断，加上保留了全部就近约束与 system 层纪律。若日后 `getVersionWinRates` 积累到真实对比数据，这是可回溯复核的。
+- 四轴不变：现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。未执行 Git commit/push。
+- 边界：本项只修接线与指令一致性，**未改脱敏管线、未改 C5 预算/字节门的判定逻辑、未改 RAG 检索实现**；RAG 双块现在真的进 prompt 了，但其召回质量（查询串构造、片段长度）不在本项范围。审查中提到的另一条——九个 `role_prompt` 高度同构——负责人未要求处置，本项未动（真正的角色约束在 `OUTBOUND_SYSTEM_POLICY`，模板里那句边际价值低，但删它需要逐模板判断是否有残余信息，收益不明确）。
+
+### P2 · 出境提示词内容治理（2026-08-09，Claude Opus 5）
+
+- 触发：P1 收口后**实际渲染一份完整出境 prompt 逐段读**（而不是读源码片段）——这一步是 P1 没做而应该做的，四项缺陷全部是读渲染产物才看得见的。
+- 文件所有权：`src/services/prompt-rendering-service.ts`、`src/services/seed-data.ts`、`src/services/external-model-call-service.ts`、`test/v64-p2-prompt-content.js`（新）、`package.json`（新增脚本 + 接链 1 处）。**未新增迁移，head 保持 `v90`。**
+- **先红后绿：5/10 → 11/11**（补入调用方断言后总数 11）。
+- **治理效果（同一夹具：单字段任务 + 云端路径）**：
+
+  | 指标 | 前 | 后 |
+  |---|---:|---:|
+  | `user_text` 总长 | 8449 | **5971**（−29.3%） |
+  | 知识段字数 / 占比 | 3628 / 42.9% | **1237 / 20.7%** |
+  | 规则条数 | 30（21 条无关） | **9**（1 命中 + 8 通配，无关 **0**） |
+  | 真实装置位号种类 | 14 | **1**（仅命中项自身） |
+  | few-shot 空标题 | 有 | 无 |
+
+- **B**：`renderTemplate` 第 4 参数按 provider 分流——**不能无条件传脱敏包**，否则本地路径会反过来谎报"已脱敏"；本地不传（false），云端传（true）。
+- **A**：保留判据三选一——`target_scope_type='global'`、`target_scope_code='*'`、或 scope 命中任务的区/工段/单元/字段。前两类是**平台级安全网，任何情况下不过滤**。顺带补空态文案：过滤后可能一条不剩，退化成空串会让知识段看起来像渲染出错。
+- **C/D**：删掉 few-shot 的**第二个**标题（`fewShotBankService._format()` 生成的块本就自带 `【Few-Shot 参考示例…】`，模板那行是重复的）、两处与动态块重叠的段标题，以及与 `task.constraint_summary` 完全重复的 `task_constraint_note`。
+- **门的两处先红验证**：②A 天然先红（红点列出全部 21 条无关规则）；**①B 的调用方断言是修复之后才加的**，故单独把参数改回 `undefined` 实测 **10/11 exit 1**、红点精确指向调用方，再还原。
+- **补掉一个差点重犯的坑**：③C 的"标题只出现一次"原本是**恒真断言**——内存库没语料、本地路径产不出块，0 次也满足"≤1"。已在夹具插入真实 few-shot 语料，并加断言"块必须真的产出且含夹具语料"。这与 P1 收尾轮 ③c 是同一类问题（断言打在没被逼出的路径上）。
+- **②A 刻意不验"条数变少了"**：把 `slice(30)` 调成 `slice(9)` 同样能让条数变少，留下的却仍是无关规则。改为按具体位号取反例（`K-201`/`DC-102`/`calcination_temp` 等必须消失）+ 断言保留条数恰等于「命中条 + 通配条」。
+- 实测（退出码均单独落盘后回读）：`test:v64-p2-prompt-content` exit 0（11/11）；`test:v64-p1-prompt-wiring` **14/14 未被撞红**；`build`、`v56-f8-outbound-prompt-contract`、`test:v62-c5-outbound` 均 exit 0。**完整 `npm run verify` exit 0**，主回归 `1223 passed / 0 failed / 33 skipped`（共 1256，持平），日志无 `SOURCE_POLLUTION`，两个门均在链内取得绿。
+- 四轴不变：现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。未执行 Git commit/push。
+- **未闭合边界（不得外推）**：①命中本任务字段的规则，其描述仍带该装置位号（本例剩 `C-101`），继续由 `scrubOutboundText` 兜底——**位号 14→1 不等于知识段已脱敏**，知识段整体纳入脱敏管线是独立改动；②专家经验段有同型的"位置维度只加分不过滤"问题，本项未动（条目数量级远小于规则，且已按 `applicable_goal_type` 硬过滤）；③本项只减少无关内容，**未做任何输出质量评测**，不能断言模型表现变好。

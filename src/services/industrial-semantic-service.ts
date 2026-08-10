@@ -13,6 +13,7 @@
  * 属 I3 范围，届时按共同契约补管理员鉴权、Capability Token 与 strict schema。
  */
 import crypto from 'crypto';
+import type Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 import {
   type IndustrialFieldSemanticV1,
@@ -41,9 +42,12 @@ const enumGuard = <T extends string>(allowed: readonly T[], value: unknown, colu
 };
 
 export class IndustrialSemanticService {
-  /** 读取单个字段的完整语义。字段不存在返回 undefined，不抛异常也不造默认值。 */
-  get(fieldCode: string): IndustrialFieldSemanticV1 | undefined {
-    const row = getDatabase().prepare(`SELECT
+  /**
+   * 读取单个字段的完整语义。字段不存在返回 undefined，不抛异常也不造默认值。
+   * `database` 仅供**启动期种子**使用——那时全局连接可能还没交接完成，必须能显式传入。
+   */
+  get(fieldCode: string, database?: Database.Database): IndustrialFieldSemanticV1 | undefined {
+    const row = (database ?? getDatabase()).prepare(`SELECT
         field_code, semantic_id, process_code, asset_id, source_profile_id, source_tag,
         quantity_kind, canonical_unit, value_semantics, instrument_role, decision_role,
         medium, phase, basis_mass_or_molar, basis_dry_or_wet, basis_actual_or_standard,
@@ -174,6 +178,41 @@ export class IndustrialSemanticService {
     })();
 
     return next;
+  }
+
+  /**
+   * V6.4：把**内置种子写下的语义**登记为一次修订。
+   *
+   * 为什么必须有这一步：`semantic_revision` 与 `field_semantic_revisions` 是"谁在何时把这个
+   * 字段标成什么"的唯一台账。D3 的种子直接 UPDATE 了 26 个字段的语义却没登记修订，台账里
+   * 因此查不到这 26 次判断的来源——`TC62-SEM-019` 正是据此判红（它守的是"未经修订的字段
+   * 必须仍是 UNKNOWN"，而这 26 行 revision 还停在 1）。
+   *
+   * 与 {@link revise} 共用同一份 `canonicalJson` 与同一套哈希：语义台账不允许有第二种算法。
+   * 这里不做 patch、不改语义内容——语义已由种子写入，本方法只补台账并推进 revision。
+   */
+  recordSeedRevision(
+    database: Database.Database,
+    fieldCode: string,
+    changedBy: string,
+    changeReason: string,
+  ): number {
+    if (!changedBy?.trim()) throw new SemanticContractError('SEM_NO_ACTOR', '语义修订必须记录操作者');
+    if (!changeReason?.trim()) throw new SemanticContractError('SEM_NO_REASON', '语义修订必须记录原因');
+    const current = this.get(fieldCode, database);
+    if (!current) throw new SemanticContractError('SEM_FIELD_NOT_FOUND', `字段不存在：${fieldCode}`);
+    const next: IndustrialFieldSemanticV1 = { ...current, semantic_revision: current.semantic_revision + 1 };
+    const json = this.canonicalJson(next);
+    const sha256 = crypto.createHash('sha256').update(json).digest('hex');
+    const now = new Date().toISOString();
+    database.prepare('UPDATE field_dictionary SET semantic_revision = ?, updated_at = ? WHERE field_code = ?')
+      .run(next.semantic_revision, now, fieldCode);
+    database.prepare(`INSERT INTO field_semantic_revisions
+        (semantic_id, field_code, revision, semantic_json, semantic_sha256, change_reason, changed_by, changed_at)
+      VALUES (?,?,?,?,?,?,?,?)`).run(
+      next.semantic_id, fieldCode, next.semantic_revision, json, sha256, changeReason.trim(), changedBy.trim(), now,
+    );
+    return next.semantic_revision;
   }
 
   /** 读取某字段的全部语义修订（新→旧）。用于"revision 可追溯"的对质。 */

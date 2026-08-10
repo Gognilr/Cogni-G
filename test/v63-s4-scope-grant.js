@@ -44,11 +44,13 @@ app.whenReady().then(async () => {
     const operatorId = addUser('s4-operator', 'S4 操作员', 'operator');
 
     // 生产批次夹具（业务数据本身，不是被审计的 user_access_scopes 写入路径）。
+    // locked_by 不可省：批次确认是具名行为，窗口聚合值的派生血缘以"谁确认锁定了这个批次"
+    // 为核验凭据（V6.4 O64-1/O64-3）。
     db.prepare(`INSERT INTO production_batches
-      (id,process_code,batch_type,batch_no,start_time,end_time,status,data_quality_grade,locked_at,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
+      (id,process_code,batch_type,batch_no,start_time,end_time,status,data_quality_grade,locked_at,locked_by,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       's4-batch', 'S4-PC', 'process', 'S4-001',
-      '2026-08-01T00:00:00.000Z', '2026-08-01T02:00:00.000Z', 'confirmed', 'A', now, now, now,
+      '2026-08-01T00:00:00.000Z', '2026-08-01T02:00:00.000Z', 'confirmed', 'A', now, 'S4 管理员', now, now,
     );
     db.prepare(`INSERT INTO batch_process_windows
       (id,batch_id,process_code,window_start,window_end,window_type,confidence,created_at)
@@ -58,10 +60,18 @@ app.whenReady().then(async () => {
     db.prepare('INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)')
       .run('s4.csv', 's4sha', now, 'processed');
     const importBatchId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
-    db.prepare('INSERT INTO field_dictionary (field_code,field_name,process_code) VALUES (?,?,?)')
-      .run('s4_temp', 'S4 温度', 'S4-PC');
+    // 单位不可省：C1 要求任务事实与血缘的单位都非空且相等。
+    db.prepare('INSERT INTO field_dictionary (field_code,field_name,process_code,unit) VALUES (?,?,?,?)')
+      .run('s4_temp', 'S4 温度', 'S4-PC', '℃');
     db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)')
       .run(importBatchId, 's4_temp', '2026-08-01T00:30:00.000Z', 100);
+    // 回执聚合血缘走真实登记服务：现场数据一定经导入回执进来，夹具直写样本会让窗口聚合值
+    // 没有可追溯上游，派生血缘只能落 UNVERIFIED（V6.4 O64-1/O64-3）。
+    require(path.join(root, 'dist', 'services', 'import-receipt-service')).recordAggregateFileLineage({
+      batchId: importBatchId, fileName: 's4.csv', fileSha256: 's4sha', sourceSystem: 'DCS_FILE_EXPORT',
+      declaredBy: 'S4 管理员', declaredAt: now, qualityCode: 'GOOD', qualityGrade: 'A',
+      fields: [{ fieldCode: 's4_temp', tag: 'TI-S4', firstTimestamp: '2026-08-01T00:30:00.000Z' }],
+    }, db);
     // 需要有一个已存在的历史 plant_code/unit_code 字典事实，才能证明字典校验拒绝字典外自由文本。
     db.prepare('UPDATE production_batches SET plant_code=?,unit_code=? WHERE id=?').run('S4-PLANT-A', 'S4-UNIT-A', 's4-batch');
 
@@ -192,10 +202,22 @@ app.whenReady().then(async () => {
     const greenCard = await invoke('batchLineage:card', 's4-batch');
     assert.strictEqual(greenCard.ok, true, 'S4_GREEN_SCOPE_CARD_READABLE');
 
+    // V6.4 O64-3 收口时补：`user_access_scopes`（工艺作用域）与 `governance_acl_grants`
+    // （业务职责）是两层，D1 起建任务会同事务发布权威快照，发布者必须两层都有。
+    // 本夹具只授了前者，于是绿点被 fail-closed 挡住——§7 O64-2 的下游链路之一。
+    // 用 admin 走真实 grantAccess 授予，负向用例（越作用域批次）不受影响。
+    const { governanceService } = require(path.join(root, 'dist', 'services', 'governance-service'));
+    governanceService.grantAccess(
+      { userId: adminId, name: 'S4 管理员', role: 'admin' }, operatorId, 'PROCESS_ENGINEER',
+      { action: 'EXECUTE', resource_type: 'PRODUCTION_BATCH', resource_id: 's4-batch',
+        scope: governanceService.resolveResourceScope('PRODUCTION_BATCH', 's4-batch') },
+    );
+
     const greenCreate = await invoke('task:createFromProductionBatch', {
       batch_id: 's4-batch', responsible_user_id: operatorId, executor_user_id: operatorId,
     });
-    assert.strictEqual(greenCreate.ok, true, 'S4_GREEN_SCOPE_CREATE_AND_ASSIGN_SUCCEEDS');
+    assert.strictEqual(greenCreate.ok, true,
+      `S4_GREEN_SCOPE_CREATE_AND_ASSIGN_SUCCEEDS：${JSON.stringify(greenCreate)}`);
     assert.strictEqual(greenCreate.data.responsible_user_id, operatorId);
     assert.strictEqual(greenCreate.data.executor_user_id, operatorId);
 

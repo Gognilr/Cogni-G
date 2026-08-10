@@ -4,6 +4,7 @@ import { taskRepository } from '../repositories/task-repository';
 import { TaskSource, TaskType, ConfidentialityLevel } from '../shared/enums';
 import { historianImportService } from './historian-import-service';
 import { recordConsumption } from './data-provenance-service';
+import type { WindowAggregateLineageResult } from './window-aggregate-lineage-service';
 import { productionBatchAccessService } from './production-batch-access-service';
 import { auditRepository } from '../repositories/audit-repository';
 import { persistTaskEvidenceWindow } from './task-evidence-window';
@@ -251,9 +252,18 @@ class ProductionBatchTaskService {
       // M10：任务落库时同事务写下标准证据窗——就是本次实际取数的那个过程窗。
       // 没有这一列，历史上下文只能拿 created_at 当参考时间，把「今天」当成「这批数据发生的时候」。
       persistTaskEvidenceWindow(db, task.id, window.window_start, window.window_end, 'batch_process_window');
+      // O64-1/O64-3：把批次与上游回执一并交给落表入口，让窗口聚合值在同事务内拿到
+      // 自己的 CALCULATED 派生血缘。没有这一步，多样本窗口下的任务事实永远找不到
+      // 值/单位/时刻全等的血缘，权威快照 100% 阻断（这条产品主路径在常态下不可用）。
+      const aggregateLineage: WindowAggregateLineageResult[] = [];
       historianImportService.fillTaskFromWindowStats(task.id, stats, {
         window_id: -1, batch_id: null, win_start: window.window_start, win_end: window.window_end,
         stats_json: '{}', status: 'confirmed', task_id: task.id, created_at: new Date().toISOString(), process_code: batch.process_code,
+      }, {
+        productionBatchId: batchId,
+        upstreamImportBatchIds: sourceImportBatches,
+        performedBy: input.creator_name || '系统',
+        onLineage: result => aggregateLineage.push(result),
       });
 
       for (const importBatchId of sourceImportBatches) {
@@ -303,6 +313,13 @@ class ProductionBatchTaskService {
           responsible_user_id: input.responsible_user_id,
           executor_user_id: input.executor_user_id,
           idempotency_key: input.idempotency_key || null,
+          // O64-1/O64-3：派生血缘的逐字段结果记进审计——降级（无上游、未核验）必须留痕，
+          // 否则"快照发出来了但其中若干字段的血缘其实是 UNVERIFIED"这件事没人看得见。
+          window_aggregate_lineage: aggregateLineage.map(result => ({
+            recorded: result.recorded.length,
+            verified: result.recorded.filter(row => row.verification_status === 'VERIFIED').length,
+            skipped: result.skipped,
+          })),
         }),
       });
       return { task_id: task.id, task_code: task.task_code, production_batch_id: batchId,

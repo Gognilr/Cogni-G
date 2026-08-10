@@ -1,1681 +1,1351 @@
 {
   "version_id": 1,
-  "trained_at": "2026-06-29T09:58:44.157829+00:00",
+  "trained_at": "2026-08-09T02:39:45.521277+00:00",
   "source": "json_samples",
-  "pool_sha256": "428d3ff907d333821fe41b7fe740e7aff00bbb906ddcf1940ce4cbb9865eaf75",
-  "sample_count": 400,
+  "pool_sha256": "d2e99fd6b2148e9bab49f1d03abdf2c14edd37540c1343751cffae32edefed1f",
+  "sample_count": 320,
   "sample_ids": [
     {
-      "_sid": 1,
+      "_sid": 401,
       "_task_id": null
     },
     {
-      "_sid": 2,
+      "_sid": 402,
       "_task_id": null
     },
     {
-      "_sid": 3,
+      "_sid": 403,
       "_task_id": null
     },
     {
-      "_sid": 4,
+      "_sid": 404,
       "_task_id": null
     },
     {
-      "_sid": 5,
+      "_sid": 405,
       "_task_id": null
     },
     {
-      "_sid": 6,
+      "_sid": 406,
       "_task_id": null
     },
     {
-      "_sid": 7,
+      "_sid": 407,
       "_task_id": null
     },
     {
-      "_sid": 8,
+      "_sid": 408,
       "_task_id": null
     },
     {
-      "_sid": 9,
+      "_sid": 409,
       "_task_id": null
     },
     {
-      "_sid": 10,
+      "_sid": 410,
       "_task_id": null
     },
     {
-      "_sid": 11,
+      "_sid": 411,
       "_task_id": null
     },
     {
-      "_sid": 12,
+      "_sid": 412,
       "_task_id": null
     },
     {
-      "_sid": 13,
+      "_sid": 413,
       "_task_id": null
     },
     {
-      "_sid": 14,
+      "_sid": 414,
       "_task_id": null
     },
     {
-      "_sid": 15,
+      "_sid": 415,
       "_task_id": null
     },
     {
-      "_sid": 16,
+      "_sid": 416,
       "_task_id": null
     },
     {
-      "_sid": 17,
+      "_sid": 417,
       "_task_id": null
     },
     {
-      "_sid": 18,
+      "_sid": 418,
       "_task_id": null
     },
     {
-      "_sid": 19,
+      "_sid": 419,
       "_task_id": null
     },
     {
-      "_sid": 20,
+      "_sid": 420,
       "_task_id": null
     },
     {
-      "_sid": 21,
+      "_sid": 421,
       "_task_id": null
     },
     {
-      "_sid": 22,
+      "_sid": 422,
       "_task_id": null
     },
     {
-      "_sid": 23,
+      "_sid": 423,
       "_task_id": null
     },
     {
-      "_sid": 24,
+      "_sid": 424,
       "_task_id": null
     },
     {
-      "_sid": 25,
+      "_sid": 425,
       "_task_id": null
     },
     {
-      "_sid": 26,
+      "_sid": 426,
       "_task_id": null
     },
     {
-      "_sid": 27,
+      "_sid": 427,
       "_task_id": null
     },
     {
-      "_sid": 28,
+      "_sid": 428,
       "_task_id": null
     },
     {
-      "_sid": 29,
+      "_sid": 429,
       "_task_id": null
     },
     {
-      "_sid": 30,
+      "_sid": 430,
       "_task_id": null
     },
     {
-      "_sid": 31,
+      "_sid": 431,
       "_task_id": null
     },
     {
-      "_sid": 32,
+      "_sid": 432,
       "_task_id": null
     },
     {
-      "_sid": 33,
+      "_sid": 433,
       "_task_id": null
     },
     {
-      "_sid": 34,
+      "_sid": 434,
       "_task_id": null
     },
     {
-      "_sid": 35,
+      "_sid": 435,
       "_task_id": null
     },
     {
-      "_sid": 36,
+      "_sid": 436,
       "_task_id": null
     },
     {
-      "_sid": 37,
+      "_sid": 437,
       "_task_id": null
     },
     {
-      "_sid": 38,
+      "_sid": 438,
       "_task_id": null
     },
     {
-      "_sid": 39,
+      "_sid": 439,
       "_task_id": null
     },
     {
-      "_sid": 40,
+      "_sid": 440,
       "_task_id": null
     },
     {
-      "_sid": 41,
+      "_sid": 441,
       "_task_id": null
     },
     {
-      "_sid": 42,
+      "_sid": 442,
       "_task_id": null
     },
     {
-      "_sid": 43,
+      "_sid": 443,
       "_task_id": null
     },
     {
-      "_sid": 44,
+      "_sid": 444,
       "_task_id": null
     },
     {
-      "_sid": 45,
+      "_sid": 445,
       "_task_id": null
     },
     {
-      "_sid": 46,
+      "_sid": 446,
       "_task_id": null
     },
     {
-      "_sid": 47,
+      "_sid": 447,
       "_task_id": null
     },
     {
-      "_sid": 48,
+      "_sid": 448,
       "_task_id": null
     },
     {
-      "_sid": 49,
+      "_sid": 449,
       "_task_id": null
     },
     {
-      "_sid": 50,
+      "_sid": 450,
       "_task_id": null
     },
     {
-      "_sid": 51,
+      "_sid": 451,
       "_task_id": null
     },
     {
-      "_sid": 52,
+      "_sid": 452,
       "_task_id": null
     },
     {
-      "_sid": 53,
+      "_sid": 453,
       "_task_id": null
     },
     {
-      "_sid": 54,
+      "_sid": 454,
       "_task_id": null
     },
     {
-      "_sid": 55,
+      "_sid": 455,
       "_task_id": null
     },
     {
-      "_sid": 56,
+      "_sid": 456,
       "_task_id": null
     },
     {
-      "_sid": 57,
+      "_sid": 457,
       "_task_id": null
     },
     {
-      "_sid": 58,
+      "_sid": 458,
       "_task_id": null
     },
     {
-      "_sid": 59,
+      "_sid": 459,
       "_task_id": null
     },
     {
-      "_sid": 60,
+      "_sid": 460,
       "_task_id": null
     },
     {
-      "_sid": 61,
+      "_sid": 461,
       "_task_id": null
     },
     {
-      "_sid": 62,
+      "_sid": 462,
       "_task_id": null
     },
     {
-      "_sid": 63,
+      "_sid": 463,
       "_task_id": null
     },
     {
-      "_sid": 64,
+      "_sid": 464,
       "_task_id": null
     },
     {
-      "_sid": 65,
+      "_sid": 465,
       "_task_id": null
     },
     {
-      "_sid": 66,
+      "_sid": 466,
       "_task_id": null
     },
     {
-      "_sid": 67,
+      "_sid": 467,
       "_task_id": null
     },
     {
-      "_sid": 68,
+      "_sid": 468,
       "_task_id": null
     },
     {
-      "_sid": 69,
+      "_sid": 469,
       "_task_id": null
     },
     {
-      "_sid": 70,
+      "_sid": 470,
       "_task_id": null
     },
     {
-      "_sid": 71,
+      "_sid": 471,
       "_task_id": null
     },
     {
-      "_sid": 72,
+      "_sid": 472,
       "_task_id": null
     },
     {
-      "_sid": 73,
+      "_sid": 473,
       "_task_id": null
     },
     {
-      "_sid": 74,
+      "_sid": 474,
       "_task_id": null
     },
     {
-      "_sid": 75,
+      "_sid": 475,
       "_task_id": null
     },
     {
-      "_sid": 76,
+      "_sid": 476,
       "_task_id": null
     },
     {
-      "_sid": 77,
+      "_sid": 477,
       "_task_id": null
     },
     {
-      "_sid": 78,
+      "_sid": 478,
       "_task_id": null
     },
     {
-      "_sid": 79,
+      "_sid": 479,
       "_task_id": null
     },
     {
-      "_sid": 80,
+      "_sid": 480,
       "_task_id": null
     },
     {
-      "_sid": 81,
+      "_sid": 481,
       "_task_id": null
     },
     {
-      "_sid": 82,
+      "_sid": 482,
       "_task_id": null
     },
     {
-      "_sid": 83,
+      "_sid": 483,
       "_task_id": null
     },
     {
-      "_sid": 84,
+      "_sid": 484,
       "_task_id": null
     },
     {
-      "_sid": 85,
+      "_sid": 485,
       "_task_id": null
     },
     {
-      "_sid": 86,
+      "_sid": 486,
       "_task_id": null
     },
     {
-      "_sid": 87,
+      "_sid": 487,
       "_task_id": null
     },
     {
-      "_sid": 88,
+      "_sid": 488,
       "_task_id": null
     },
     {
-      "_sid": 89,
+      "_sid": 489,
       "_task_id": null
     },
     {
-      "_sid": 90,
+      "_sid": 490,
       "_task_id": null
     },
     {
-      "_sid": 91,
+      "_sid": 491,
       "_task_id": null
     },
     {
-      "_sid": 92,
+      "_sid": 492,
       "_task_id": null
     },
     {
-      "_sid": 93,
+      "_sid": 493,
       "_task_id": null
     },
     {
-      "_sid": 94,
+      "_sid": 494,
       "_task_id": null
     },
     {
-      "_sid": 95,
+      "_sid": 495,
       "_task_id": null
     },
     {
-      "_sid": 96,
+      "_sid": 496,
       "_task_id": null
     },
     {
-      "_sid": 97,
+      "_sid": 497,
       "_task_id": null
     },
     {
-      "_sid": 98,
+      "_sid": 498,
       "_task_id": null
     },
     {
-      "_sid": 99,
+      "_sid": 499,
       "_task_id": null
     },
     {
-      "_sid": 100,
+      "_sid": 500,
       "_task_id": null
     },
     {
-      "_sid": 101,
+      "_sid": 501,
       "_task_id": null
     },
     {
-      "_sid": 102,
+      "_sid": 502,
       "_task_id": null
     },
     {
-      "_sid": 103,
+      "_sid": 503,
       "_task_id": null
     },
     {
-      "_sid": 104,
+      "_sid": 504,
       "_task_id": null
     },
     {
-      "_sid": 105,
+      "_sid": 505,
       "_task_id": null
     },
     {
-      "_sid": 106,
+      "_sid": 506,
       "_task_id": null
     },
     {
-      "_sid": 107,
+      "_sid": 507,
       "_task_id": null
     },
     {
-      "_sid": 108,
+      "_sid": 508,
       "_task_id": null
     },
     {
-      "_sid": 109,
+      "_sid": 509,
       "_task_id": null
     },
     {
-      "_sid": 110,
+      "_sid": 510,
       "_task_id": null
     },
     {
-      "_sid": 111,
+      "_sid": 511,
       "_task_id": null
     },
     {
-      "_sid": 112,
+      "_sid": 512,
       "_task_id": null
     },
     {
-      "_sid": 113,
+      "_sid": 513,
       "_task_id": null
     },
     {
-      "_sid": 114,
+      "_sid": 514,
       "_task_id": null
     },
     {
-      "_sid": 115,
+      "_sid": 515,
       "_task_id": null
     },
     {
-      "_sid": 116,
+      "_sid": 516,
       "_task_id": null
     },
     {
-      "_sid": 117,
+      "_sid": 517,
       "_task_id": null
     },
     {
-      "_sid": 118,
+      "_sid": 518,
       "_task_id": null
     },
     {
-      "_sid": 119,
+      "_sid": 519,
       "_task_id": null
     },
     {
-      "_sid": 120,
+      "_sid": 520,
       "_task_id": null
     },
     {
-      "_sid": 121,
+      "_sid": 521,
       "_task_id": null
     },
     {
-      "_sid": 122,
+      "_sid": 522,
       "_task_id": null
     },
     {
-      "_sid": 123,
+      "_sid": 523,
       "_task_id": null
     },
     {
-      "_sid": 124,
+      "_sid": 524,
       "_task_id": null
     },
     {
-      "_sid": 125,
+      "_sid": 525,
       "_task_id": null
     },
     {
-      "_sid": 126,
+      "_sid": 526,
       "_task_id": null
     },
     {
-      "_sid": 127,
+      "_sid": 527,
       "_task_id": null
     },
     {
-      "_sid": 128,
+      "_sid": 528,
       "_task_id": null
     },
     {
-      "_sid": 129,
+      "_sid": 529,
       "_task_id": null
     },
     {
-      "_sid": 130,
+      "_sid": 530,
       "_task_id": null
     },
     {
-      "_sid": 131,
+      "_sid": 531,
       "_task_id": null
     },
     {
-      "_sid": 132,
+      "_sid": 532,
       "_task_id": null
     },
     {
-      "_sid": 133,
+      "_sid": 533,
       "_task_id": null
     },
     {
-      "_sid": 134,
+      "_sid": 534,
       "_task_id": null
     },
     {
-      "_sid": 135,
+      "_sid": 535,
       "_task_id": null
     },
     {
-      "_sid": 136,
+      "_sid": 536,
       "_task_id": null
     },
     {
-      "_sid": 137,
+      "_sid": 537,
       "_task_id": null
     },
     {
-      "_sid": 138,
+      "_sid": 538,
       "_task_id": null
     },
     {
-      "_sid": 139,
+      "_sid": 539,
       "_task_id": null
     },
     {
-      "_sid": 140,
+      "_sid": 540,
       "_task_id": null
     },
     {
-      "_sid": 141,
+      "_sid": 541,
       "_task_id": null
     },
     {
-      "_sid": 142,
+      "_sid": 542,
       "_task_id": null
     },
     {
-      "_sid": 143,
+      "_sid": 543,
       "_task_id": null
     },
     {
-      "_sid": 144,
+      "_sid": 544,
       "_task_id": null
     },
     {
-      "_sid": 145,
+      "_sid": 545,
       "_task_id": null
     },
     {
-      "_sid": 146,
+      "_sid": 546,
       "_task_id": null
     },
     {
-      "_sid": 147,
+      "_sid": 547,
       "_task_id": null
     },
     {
-      "_sid": 148,
+      "_sid": 548,
       "_task_id": null
     },
     {
-      "_sid": 149,
+      "_sid": 549,
       "_task_id": null
     },
     {
-      "_sid": 150,
+      "_sid": 550,
       "_task_id": null
     },
     {
-      "_sid": 151,
+      "_sid": 551,
       "_task_id": null
     },
     {
-      "_sid": 152,
+      "_sid": 552,
       "_task_id": null
     },
     {
-      "_sid": 153,
+      "_sid": 553,
       "_task_id": null
     },
     {
-      "_sid": 154,
+      "_sid": 554,
       "_task_id": null
     },
     {
-      "_sid": 155,
+      "_sid": 555,
       "_task_id": null
     },
     {
-      "_sid": 156,
+      "_sid": 556,
       "_task_id": null
     },
     {
-      "_sid": 157,
+      "_sid": 557,
       "_task_id": null
     },
     {
-      "_sid": 158,
+      "_sid": 558,
       "_task_id": null
     },
     {
-      "_sid": 159,
+      "_sid": 559,
       "_task_id": null
     },
     {
-      "_sid": 160,
+      "_sid": 560,
       "_task_id": null
     },
     {
-      "_sid": 161,
+      "_sid": 561,
       "_task_id": null
     },
     {
-      "_sid": 162,
+      "_sid": 562,
       "_task_id": null
     },
     {
-      "_sid": 163,
+      "_sid": 563,
       "_task_id": null
     },
     {
-      "_sid": 164,
+      "_sid": 564,
       "_task_id": null
     },
     {
-      "_sid": 165,
+      "_sid": 565,
       "_task_id": null
     },
     {
-      "_sid": 166,
+      "_sid": 566,
       "_task_id": null
     },
     {
-      "_sid": 167,
+      "_sid": 567,
       "_task_id": null
     },
     {
-      "_sid": 168,
+      "_sid": 568,
       "_task_id": null
     },
     {
-      "_sid": 169,
+      "_sid": 569,
       "_task_id": null
     },
     {
-      "_sid": 170,
+      "_sid": 570,
       "_task_id": null
     },
     {
-      "_sid": 171,
+      "_sid": 571,
       "_task_id": null
     },
     {
-      "_sid": 172,
+      "_sid": 572,
       "_task_id": null
     },
     {
-      "_sid": 173,
+      "_sid": 573,
       "_task_id": null
     },
     {
-      "_sid": 174,
+      "_sid": 574,
       "_task_id": null
     },
     {
-      "_sid": 175,
+      "_sid": 575,
       "_task_id": null
     },
     {
-      "_sid": 176,
+      "_sid": 576,
       "_task_id": null
     },
     {
-      "_sid": 177,
+      "_sid": 577,
       "_task_id": null
     },
     {
-      "_sid": 178,
+      "_sid": 578,
       "_task_id": null
     },
     {
-      "_sid": 179,
+      "_sid": 579,
       "_task_id": null
     },
     {
-      "_sid": 180,
+      "_sid": 580,
       "_task_id": null
     },
     {
-      "_sid": 181,
+      "_sid": 581,
       "_task_id": null
     },
     {
-      "_sid": 182,
+      "_sid": 582,
       "_task_id": null
     },
     {
-      "_sid": 183,
+      "_sid": 583,
       "_task_id": null
     },
     {
-      "_sid": 184,
+      "_sid": 584,
       "_task_id": null
     },
     {
-      "_sid": 185,
+      "_sid": 585,
       "_task_id": null
     },
     {
-      "_sid": 186,
+      "_sid": 586,
       "_task_id": null
     },
     {
-      "_sid": 187,
+      "_sid": 587,
       "_task_id": null
     },
     {
-      "_sid": 188,
+      "_sid": 588,
       "_task_id": null
     },
     {
-      "_sid": 189,
+      "_sid": 589,
       "_task_id": null
     },
     {
-      "_sid": 190,
+      "_sid": 590,
       "_task_id": null
     },
     {
-      "_sid": 191,
+      "_sid": 591,
       "_task_id": null
     },
     {
-      "_sid": 192,
+      "_sid": 592,
       "_task_id": null
     },
     {
-      "_sid": 193,
+      "_sid": 593,
       "_task_id": null
     },
     {
-      "_sid": 194,
+      "_sid": 594,
       "_task_id": null
     },
     {
-      "_sid": 195,
+      "_sid": 595,
       "_task_id": null
     },
     {
-      "_sid": 196,
+      "_sid": 596,
       "_task_id": null
     },
     {
-      "_sid": 197,
+      "_sid": 597,
       "_task_id": null
     },
     {
-      "_sid": 198,
+      "_sid": 598,
       "_task_id": null
     },
     {
-      "_sid": 199,
+      "_sid": 599,
       "_task_id": null
     },
     {
-      "_sid": 200,
+      "_sid": 600,
       "_task_id": null
     },
     {
-      "_sid": 201,
+      "_sid": 601,
       "_task_id": null
     },
     {
-      "_sid": 202,
+      "_sid": 602,
       "_task_id": null
     },
     {
-      "_sid": 203,
+      "_sid": 603,
       "_task_id": null
     },
     {
-      "_sid": 204,
+      "_sid": 604,
       "_task_id": null
     },
     {
-      "_sid": 205,
+      "_sid": 605,
       "_task_id": null
     },
     {
-      "_sid": 206,
+      "_sid": 606,
       "_task_id": null
     },
     {
-      "_sid": 207,
+      "_sid": 607,
       "_task_id": null
     },
     {
-      "_sid": 208,
+      "_sid": 608,
       "_task_id": null
     },
     {
-      "_sid": 209,
+      "_sid": 609,
       "_task_id": null
     },
     {
-      "_sid": 210,
+      "_sid": 610,
       "_task_id": null
     },
     {
-      "_sid": 211,
+      "_sid": 611,
       "_task_id": null
     },
     {
-      "_sid": 212,
+      "_sid": 612,
       "_task_id": null
     },
     {
-      "_sid": 213,
+      "_sid": 613,
       "_task_id": null
     },
     {
-      "_sid": 214,
+      "_sid": 614,
       "_task_id": null
     },
     {
-      "_sid": 215,
+      "_sid": 615,
       "_task_id": null
     },
     {
-      "_sid": 216,
+      "_sid": 616,
       "_task_id": null
     },
     {
-      "_sid": 217,
+      "_sid": 617,
       "_task_id": null
     },
     {
-      "_sid": 218,
+      "_sid": 618,
       "_task_id": null
     },
     {
-      "_sid": 219,
+      "_sid": 619,
       "_task_id": null
     },
     {
-      "_sid": 220,
+      "_sid": 620,
       "_task_id": null
     },
     {
-      "_sid": 221,
+      "_sid": 621,
       "_task_id": null
     },
     {
-      "_sid": 222,
+      "_sid": 622,
       "_task_id": null
     },
     {
-      "_sid": 223,
+      "_sid": 623,
       "_task_id": null
     },
     {
-      "_sid": 224,
+      "_sid": 624,
       "_task_id": null
     },
     {
-      "_sid": 225,
+      "_sid": 625,
       "_task_id": null
     },
     {
-      "_sid": 226,
+      "_sid": 626,
       "_task_id": null
     },
     {
-      "_sid": 227,
+      "_sid": 627,
       "_task_id": null
     },
     {
-      "_sid": 228,
+      "_sid": 628,
       "_task_id": null
     },
     {
-      "_sid": 229,
+      "_sid": 629,
       "_task_id": null
     },
     {
-      "_sid": 230,
+      "_sid": 630,
       "_task_id": null
     },
     {
-      "_sid": 231,
+      "_sid": 631,
       "_task_id": null
     },
     {
-      "_sid": 232,
+      "_sid": 632,
       "_task_id": null
     },
     {
-      "_sid": 233,
+      "_sid": 633,
       "_task_id": null
     },
     {
-      "_sid": 234,
+      "_sid": 634,
       "_task_id": null
     },
     {
-      "_sid": 235,
+      "_sid": 635,
       "_task_id": null
     },
     {
-      "_sid": 236,
+      "_sid": 636,
       "_task_id": null
     },
     {
-      "_sid": 237,
+      "_sid": 637,
       "_task_id": null
     },
     {
-      "_sid": 238,
+      "_sid": 638,
       "_task_id": null
     },
     {
-      "_sid": 239,
+      "_sid": 639,
       "_task_id": null
     },
     {
-      "_sid": 240,
+      "_sid": 640,
       "_task_id": null
     },
     {
-      "_sid": 241,
+      "_sid": 641,
       "_task_id": null
     },
     {
-      "_sid": 242,
+      "_sid": 642,
       "_task_id": null
     },
     {
-      "_sid": 243,
+      "_sid": 643,
       "_task_id": null
     },
     {
-      "_sid": 244,
+      "_sid": 644,
       "_task_id": null
     },
     {
-      "_sid": 245,
+      "_sid": 645,
       "_task_id": null
     },
     {
-      "_sid": 246,
+      "_sid": 646,
       "_task_id": null
     },
     {
-      "_sid": 247,
+      "_sid": 647,
       "_task_id": null
     },
     {
-      "_sid": 248,
+      "_sid": 648,
       "_task_id": null
     },
     {
-      "_sid": 249,
+      "_sid": 649,
       "_task_id": null
     },
     {
-      "_sid": 250,
+      "_sid": 650,
       "_task_id": null
     },
     {
-      "_sid": 251,
+      "_sid": 651,
       "_task_id": null
     },
     {
-      "_sid": 252,
+      "_sid": 652,
       "_task_id": null
     },
     {
-      "_sid": 253,
+      "_sid": 653,
       "_task_id": null
     },
     {
-      "_sid": 254,
+      "_sid": 654,
       "_task_id": null
     },
     {
-      "_sid": 255,
+      "_sid": 655,
       "_task_id": null
     },
     {
-      "_sid": 256,
+      "_sid": 656,
       "_task_id": null
     },
     {
-      "_sid": 257,
+      "_sid": 657,
       "_task_id": null
     },
     {
-      "_sid": 258,
+      "_sid": 658,
       "_task_id": null
     },
     {
-      "_sid": 259,
+      "_sid": 659,
       "_task_id": null
     },
     {
-      "_sid": 260,
+      "_sid": 660,
       "_task_id": null
     },
     {
-      "_sid": 261,
+      "_sid": 661,
       "_task_id": null
     },
     {
-      "_sid": 262,
+      "_sid": 662,
       "_task_id": null
     },
     {
-      "_sid": 263,
+      "_sid": 663,
       "_task_id": null
     },
     {
-      "_sid": 264,
+      "_sid": 664,
       "_task_id": null
     },
     {
-      "_sid": 265,
+      "_sid": 665,
       "_task_id": null
     },
     {
-      "_sid": 266,
+      "_sid": 666,
       "_task_id": null
     },
     {
-      "_sid": 267,
+      "_sid": 667,
       "_task_id": null
     },
     {
-      "_sid": 268,
+      "_sid": 668,
       "_task_id": null
     },
     {
-      "_sid": 269,
+      "_sid": 669,
       "_task_id": null
     },
     {
-      "_sid": 270,
+      "_sid": 670,
       "_task_id": null
     },
     {
-      "_sid": 271,
+      "_sid": 671,
       "_task_id": null
     },
     {
-      "_sid": 272,
+      "_sid": 672,
       "_task_id": null
     },
     {
-      "_sid": 273,
+      "_sid": 673,
       "_task_id": null
     },
     {
-      "_sid": 274,
+      "_sid": 674,
       "_task_id": null
     },
     {
-      "_sid": 275,
+      "_sid": 675,
       "_task_id": null
     },
     {
-      "_sid": 276,
+      "_sid": 676,
       "_task_id": null
     },
     {
-      "_sid": 277,
+      "_sid": 677,
       "_task_id": null
     },
     {
-      "_sid": 278,
+      "_sid": 678,
       "_task_id": null
     },
     {
-      "_sid": 279,
+      "_sid": 679,
       "_task_id": null
     },
     {
-      "_sid": 280,
+      "_sid": 680,
       "_task_id": null
     },
     {
-      "_sid": 281,
+      "_sid": 681,
       "_task_id": null
     },
     {
-      "_sid": 282,
+      "_sid": 682,
       "_task_id": null
     },
     {
-      "_sid": 283,
+      "_sid": 683,
       "_task_id": null
     },
     {
-      "_sid": 284,
+      "_sid": 684,
       "_task_id": null
     },
     {
-      "_sid": 285,
+      "_sid": 685,
       "_task_id": null
     },
     {
-      "_sid": 286,
+      "_sid": 686,
       "_task_id": null
     },
     {
-      "_sid": 287,
+      "_sid": 687,
       "_task_id": null
     },
     {
-      "_sid": 288,
+      "_sid": 688,
       "_task_id": null
     },
     {
-      "_sid": 289,
+      "_sid": 689,
       "_task_id": null
     },
     {
-      "_sid": 290,
+      "_sid": 690,
       "_task_id": null
     },
     {
-      "_sid": 291,
+      "_sid": 691,
       "_task_id": null
     },
     {
-      "_sid": 292,
+      "_sid": 692,
       "_task_id": null
     },
     {
-      "_sid": 293,
+      "_sid": 693,
       "_task_id": null
     },
     {
-      "_sid": 294,
+      "_sid": 694,
       "_task_id": null
     },
     {
-      "_sid": 295,
+      "_sid": 695,
       "_task_id": null
     },
     {
-      "_sid": 296,
+      "_sid": 696,
       "_task_id": null
     },
     {
-      "_sid": 297,
+      "_sid": 697,
       "_task_id": null
     },
     {
-      "_sid": 298,
+      "_sid": 698,
       "_task_id": null
     },
     {
-      "_sid": 299,
+      "_sid": 699,
       "_task_id": null
     },
     {
-      "_sid": 300,
+      "_sid": 700,
       "_task_id": null
     },
     {
-      "_sid": 301,
+      "_sid": 701,
       "_task_id": null
     },
     {
-      "_sid": 302,
+      "_sid": 702,
       "_task_id": null
     },
     {
-      "_sid": 303,
+      "_sid": 703,
       "_task_id": null
     },
     {
-      "_sid": 304,
+      "_sid": 704,
       "_task_id": null
     },
     {
-      "_sid": 305,
+      "_sid": 705,
       "_task_id": null
     },
     {
-      "_sid": 306,
+      "_sid": 706,
       "_task_id": null
     },
     {
-      "_sid": 307,
+      "_sid": 707,
       "_task_id": null
     },
     {
-      "_sid": 308,
+      "_sid": 708,
       "_task_id": null
     },
     {
-      "_sid": 309,
+      "_sid": 709,
       "_task_id": null
     },
     {
-      "_sid": 310,
+      "_sid": 710,
       "_task_id": null
     },
     {
-      "_sid": 311,
+      "_sid": 711,
       "_task_id": null
     },
     {
-      "_sid": 312,
+      "_sid": 712,
       "_task_id": null
     },
     {
-      "_sid": 313,
+      "_sid": 713,
       "_task_id": null
     },
     {
-      "_sid": 314,
+      "_sid": 714,
       "_task_id": null
     },
     {
-      "_sid": 315,
+      "_sid": 715,
       "_task_id": null
     },
     {
-      "_sid": 316,
+      "_sid": 716,
       "_task_id": null
     },
     {
-      "_sid": 317,
+      "_sid": 717,
       "_task_id": null
     },
     {
-      "_sid": 318,
+      "_sid": 718,
       "_task_id": null
     },
     {
-      "_sid": 319,
+      "_sid": 719,
       "_task_id": null
     },
     {
-      "_sid": 320,
-      "_task_id": null
-    },
-    {
-      "_sid": 321,
-      "_task_id": null
-    },
-    {
-      "_sid": 322,
-      "_task_id": null
-    },
-    {
-      "_sid": 323,
-      "_task_id": null
-    },
-    {
-      "_sid": 324,
-      "_task_id": null
-    },
-    {
-      "_sid": 325,
-      "_task_id": null
-    },
-    {
-      "_sid": 326,
-      "_task_id": null
-    },
-    {
-      "_sid": 327,
-      "_task_id": null
-    },
-    {
-      "_sid": 328,
-      "_task_id": null
-    },
-    {
-      "_sid": 329,
-      "_task_id": null
-    },
-    {
-      "_sid": 330,
-      "_task_id": null
-    },
-    {
-      "_sid": 331,
-      "_task_id": null
-    },
-    {
-      "_sid": 332,
-      "_task_id": null
-    },
-    {
-      "_sid": 333,
-      "_task_id": null
-    },
-    {
-      "_sid": 334,
-      "_task_id": null
-    },
-    {
-      "_sid": 335,
-      "_task_id": null
-    },
-    {
-      "_sid": 336,
-      "_task_id": null
-    },
-    {
-      "_sid": 337,
-      "_task_id": null
-    },
-    {
-      "_sid": 338,
-      "_task_id": null
-    },
-    {
-      "_sid": 339,
-      "_task_id": null
-    },
-    {
-      "_sid": 340,
-      "_task_id": null
-    },
-    {
-      "_sid": 341,
-      "_task_id": null
-    },
-    {
-      "_sid": 342,
-      "_task_id": null
-    },
-    {
-      "_sid": 343,
-      "_task_id": null
-    },
-    {
-      "_sid": 344,
-      "_task_id": null
-    },
-    {
-      "_sid": 345,
-      "_task_id": null
-    },
-    {
-      "_sid": 346,
-      "_task_id": null
-    },
-    {
-      "_sid": 347,
-      "_task_id": null
-    },
-    {
-      "_sid": 348,
-      "_task_id": null
-    },
-    {
-      "_sid": 349,
-      "_task_id": null
-    },
-    {
-      "_sid": 350,
-      "_task_id": null
-    },
-    {
-      "_sid": 351,
-      "_task_id": null
-    },
-    {
-      "_sid": 352,
-      "_task_id": null
-    },
-    {
-      "_sid": 353,
-      "_task_id": null
-    },
-    {
-      "_sid": 354,
-      "_task_id": null
-    },
-    {
-      "_sid": 355,
-      "_task_id": null
-    },
-    {
-      "_sid": 356,
-      "_task_id": null
-    },
-    {
-      "_sid": 357,
-      "_task_id": null
-    },
-    {
-      "_sid": 358,
-      "_task_id": null
-    },
-    {
-      "_sid": 359,
-      "_task_id": null
-    },
-    {
-      "_sid": 360,
-      "_task_id": null
-    },
-    {
-      "_sid": 361,
-      "_task_id": null
-    },
-    {
-      "_sid": 362,
-      "_task_id": null
-    },
-    {
-      "_sid": 363,
-      "_task_id": null
-    },
-    {
-      "_sid": 364,
-      "_task_id": null
-    },
-    {
-      "_sid": 365,
-      "_task_id": null
-    },
-    {
-      "_sid": 366,
-      "_task_id": null
-    },
-    {
-      "_sid": 367,
-      "_task_id": null
-    },
-    {
-      "_sid": 368,
-      "_task_id": null
-    },
-    {
-      "_sid": 369,
-      "_task_id": null
-    },
-    {
-      "_sid": 370,
-      "_task_id": null
-    },
-    {
-      "_sid": 371,
-      "_task_id": null
-    },
-    {
-      "_sid": 372,
-      "_task_id": null
-    },
-    {
-      "_sid": 373,
-      "_task_id": null
-    },
-    {
-      "_sid": 374,
-      "_task_id": null
-    },
-    {
-      "_sid": 375,
-      "_task_id": null
-    },
-    {
-      "_sid": 376,
-      "_task_id": null
-    },
-    {
-      "_sid": 377,
-      "_task_id": null
-    },
-    {
-      "_sid": 378,
-      "_task_id": null
-    },
-    {
-      "_sid": 379,
-      "_task_id": null
-    },
-    {
-      "_sid": 380,
-      "_task_id": null
-    },
-    {
-      "_sid": 381,
-      "_task_id": null
-    },
-    {
-      "_sid": 382,
-      "_task_id": null
-    },
-    {
-      "_sid": 383,
-      "_task_id": null
-    },
-    {
-      "_sid": 384,
-      "_task_id": null
-    },
-    {
-      "_sid": 385,
-      "_task_id": null
-    },
-    {
-      "_sid": 386,
-      "_task_id": null
-    },
-    {
-      "_sid": 387,
-      "_task_id": null
-    },
-    {
-      "_sid": 388,
-      "_task_id": null
-    },
-    {
-      "_sid": 389,
-      "_task_id": null
-    },
-    {
-      "_sid": 390,
-      "_task_id": null
-    },
-    {
-      "_sid": 391,
-      "_task_id": null
-    },
-    {
-      "_sid": 392,
-      "_task_id": null
-    },
-    {
-      "_sid": 393,
-      "_task_id": null
-    },
-    {
-      "_sid": 394,
-      "_task_id": null
-    },
-    {
-      "_sid": 395,
-      "_task_id": null
-    },
-    {
-      "_sid": 396,
-      "_task_id": null
-    },
-    {
-      "_sid": 397,
-      "_task_id": null
-    },
-    {
-      "_sid": 398,
-      "_task_id": null
-    },
-    {
-      "_sid": 399,
-      "_task_id": null
-    },
-    {
-      "_sid": 400,
+      "_sid": 720,
       "_task_id": null
     }
   ],
   "feature_cols": [
-    "rm_fcc_slurry_density_20",
-    "rm_fcc_slurry_sulfur",
-    "rm_fcc_slurry_ccr",
-    "rm_fcc_slurry_ash",
-    "rm_fuel_gas_heat_value",
-    "rm_fuel_gas_h2s",
-    "c101_top_temp",
-    "calcination_temp",
+    "density_20",
+    "sulfur_content",
+    "nitrogen_content",
+    "carbon_residue",
+    "metal_ni",
+    "metal_v",
+    "h101_outlet_temp",
+    "h102_outlet_temp",
     "dc101_top_pressure",
     "dc102_top_pressure",
     "dc103_top_pressure",
-    "h101_outlet_temp",
-    "h102_outlet_temp",
     "recycle_ratio",
-    "t101_interface_level",
-    "t101_settling_temp",
-    "v101_discharge_press",
-    "v101_interstage_temp",
-    "density_20",
-    "true_density"
+    "c101_top_temp",
+    "calcination_temp"
   ],
   "label_cols": [
-    "prod_needle_coke_true_density",
-    "prod_needle_coke_cte",
-    "prod_needle_coke_sulfur",
-    "prod_needle_coke_crystallite_size",
-    "prod_light_hc_density_20"
+    "true_density",
+    "CTE_value",
+    "sulfur_content_product",
+    "ash_content"
   ],
   "chosen_params": {
-    "prod_needle_coke_true_density": {
-      "max_depth": 4,
+    "true_density": {
+      "max_depth": 6,
       "eta": 0.15,
       "min_child_weight": 6,
-      "subsample": 0.9,
+      "subsample": 0.7,
       "colsample_bytree": 0.9
     },
-    "prod_needle_coke_cte": {
+    "CTE_value": {
       "max_depth": 3,
       "eta": 0.15,
       "min_child_weight": 3,
       "subsample": 0.9,
       "colsample_bytree": 0.8
     },
-    "prod_needle_coke_sulfur": {
-      "max_depth": 4,
+    "sulfur_content_product": {
+      "max_depth": 3,
       "eta": 0.15,
-      "min_child_weight": 6,
+      "min_child_weight": 3,
       "subsample": 0.9,
-      "colsample_bytree": 0.9
+      "colsample_bytree": 0.8
     },
-    "prod_needle_coke_crystallite_size": {
-      "max_depth": 4,
+    "ash_content": {
+      "max_depth": 6,
       "eta": 0.15,
       "min_child_weight": 6,
-      "subsample": 0.9,
-      "colsample_bytree": 0.9
-    },
-    "prod_light_hc_density_20": {
-      "max_depth": 4,
-      "eta": 0.15,
-      "min_child_weight": 6,
-      "subsample": 0.9,
+      "subsample": 0.7,
       "colsample_bytree": 0.9
     }
   },
   "schema": {
     "model_type": "xgboost",
     "hyperparam_search": true,
-    "chained_targets": false
+    "chained_targets": false,
+    "validation_mode": "random_kfold",
+    "validation_group_field": null,
+    "validation_time_field": null,
+    "validation_folds": 5
   },
   "chain_order": []
 }

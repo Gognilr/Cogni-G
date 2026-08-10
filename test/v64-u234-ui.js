@@ -372,7 +372,9 @@ async function main() {
   const failed = checks.filter(c => !c.ok);
   for (const c of checks) console.log(`${c.ok ? '  ✓' : '  ✗'} ${c.name}${c.ok ? '' : ` —— ${c.error}`}`);
   console.log(`[TC64-U234] ${checks.length - failed.length}/${checks.length} 通过`);
-  if (failed.length) process.exitCode = 1;
+  // 退出码必须硬落：本文件 require('electron')，只设 process.exitCode 会被 app.quit()
+  // 吞掉，断言失败仍 exit 0（2026-07-18 实测，scripts/test-exit-code-census.js 规则 A）。
+  if (failed.length) { process.exitCode = 1; process.exit(1); }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+main().catch(error => { console.error(error); process.exitCode = 1; process.exit(1); });

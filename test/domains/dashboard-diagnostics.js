@@ -152,7 +152,15 @@ async function runDashboardDiagnostics({
   section('SMX1-UI 诊断字段对齐前端静态断言');
   {
     const pdcX1 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-decision-center.js'), 'utf8');
-    const pmlX1 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
+    // V6.4 O64-4：模型治理页已把「异常诊断」「因果分析」两个 Tab 搬到
+    // src/renderer/pages/ml-monitor/ 下。本断言守的是"这套实现存在于模型治理页的代码里"，
+    // 不是"它恰好在某个文件名里"，故按目录读全量——否则拆文件会静默削弱本门。
+    const pmlX1 = [
+      fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8'),
+      ...fs.readdirSync(path.join(R, 'src', 'renderer', 'pages', 'ml-monitor'))
+        .filter(f => f.endsWith('.js'))
+        .map(f => fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'ml-monitor', f), 'utf8')),
+    ].join('\n');
 
     await t('SMX1-UI-1 打标 Drawer 含「关联字段」下拉，选中值随 tag 对象并入 field_code', () => {
       assert(/rejection-field-selectors/.test(pdcX1), 'Drawer 应含关联字段下拉容器 rejection-field-selectors');

@@ -1,4 +1,16 @@
 'use strict';
+/**
+ * ⚠ 已废弃 —— 不是门，不得作为验证证据（V6.4 P1，2026-08-09）
+ *
+ * 一次性排查脚本：只 SELECT 打印 data_prompt 尾部，无任何断言，结尾恒 `process.exit(0)`，
+ * 且连的是**真实用户库**（AppData/Roaming/…）而不是隔离夹具。
+ *
+ * 它要查的事（占位符是否真的进了模板）已由 `npm run test:v64-p1-prompt-wiring`
+ * 以内存库夹具 + 占位符双向闭合断言覆盖，且那条会真的红。
+ *
+ * 保留原因：本轮删除操作被环境策略两次拒绝，退役需负责人手动执行 ——
+ * 见 docs/V6.4/list.md 的 P1 完成记录。
+ */
 const { app } = require('electron');
 const os = require('os'), path = require('path');
 app.setPath('userData', path.join(os.homedir(), 'AppData', 'Roaming', 'chemical-process-decision-client'));
