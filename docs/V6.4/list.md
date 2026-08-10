@@ -71,6 +71,7 @@ V6.3 收口的是**安全控制面与仓库门**，其四轴中的"运行时可�
 | **X2** | ✅ | P2 | 相邻缺陷（重复失活节点唯一约束 / 预设 id 稳定化） | — | A0 | TC64-ADJACENT | Sonnet ⚠ |
 | **P1** | ✅ | P0 | 提示词链路接线修复（RAG 孤儿块 / 预览残留 / 双份输出契约 / few-shot 越界 / createVersion 裸奔） | 审查新暴露 | A0 | TC64-PROMPT-WIRING | Opus ⚠ |
 | **P2** | ✅ | P0 | 出境提示词内容治理（脱敏标志误报 / 无关规则占 43% 并枚举位号 / 空块与重复标题） | P1 渲染复核暴露 | P1 | TC64-PROMPT-CONTENT | Opus ⚠ |
+| **A2** | ✅ | P1 | 数据目录可配置（现场可把库放到非系统盘／IT 有备份的卷），目标不可用时 fail-closed 不回落 | 现场部署提问 | A1-F | TC64-DATADIR | Opus ⚠ |
 | **A1-F** | ✅ | P0 | A1 userData 一次性搬迁从未生效（Electron 先建目录 → `target_exists` 恒真），升级用户开到空库；同轮修 `pre-upgrade-*` 快照无上限增长 | 实机启动暴露 | A1 | TC64-AUMID（扩） + SM2 场景 1b | Opus ⚠ |
 | **P3** | ✅ | P0 | 知识段纳入脱敏管线（渲染产物即已清洗，含两处 `desensitized` 错标）+ 专家经验位置维度过滤 | P2 遗留的两条未闭合边界 | P2 | TC64-PROMPT-DESENS | Opus ⚠ |
 
@@ -392,6 +393,31 @@ V6.3 收口的是**安全控制面与仓库门**，其四轴中的"运行时可�
 
 ---
 
+### A2 · 数据目录可配置
+
+来源：负责人问"新机器安装后库也建在 C 盘吗，这样安全吗"。核实后先**收回**我先前列的两条——现场是**独立工作组机器 + 共用一个 Windows 账号**，故 ①Roaming 漫游同步、②每个 Windows 账号一个独立库，**均不成立**。真实收益只剩两条，且都不是"安全"：系统盘容量；**IT 备份策略通常不覆盖 `%APPDATA%`**——当前位置下机器一坏数据就没了，除非有人记得手动导备份。静态加密仍建议交给 BitLocker，不上 SQLCipher（无人值守机器的密钥只能放同一台机器上，等于钥匙插在锁上）。
+
+设计（沿用仓库已有的 `sandbox-mode.ts` 启动期重定向模式，不另发明）：
+
+- **指针文件放在默认 userData**（`%APPDATA%\工智策\data-location.json`）——它必然存在且与被指向的数据目录解耦；数据目录本身不能存这个配置（鸡生蛋）。与沙箱的 `FLAG_FILE` 同构。
+- 启动**极早期**读指针 → `app.setPath('userData', <配置目录>)`，必须早于 database/logger/ml-paths 任一被 require（与 A1 同一约束），并**早于 A1 旧目录搬迁**——搬迁的目标应当是"实际存数据的地方"。
+- **fail-closed 是本项的核心性质**：指针存在但目标不可用时**必须中止启动并明确告知**，绝不静默回落到默认目录。回落＝重新上演刚修完的"我的数据全没了"，而且这次磁盘上是真没有。
+- 判据用**主库文件是否在目标位置**，与 A1-F 同源：配置动作本身会先完成数据搬迁、**搬成功之后才写指针**，所以"有指针却没有主库"必定是异常（盘掉线、目录被删），不是合法的中间态。
+- 变更入口放应用内（管理员 + capability），执行"校验目标 → 整体搬迁 → 原子写指针 → 要求重启"。装机时配置不做：NSIS 阶段无法搬迁既有数据，且 Program Files 运行期对非管理员不可写。
+
+完成门 TC64-DATADIR：
+
+- ①无指针 → 用默认目录，行为与现状完全一致。
+- ②指针指向可用目录且主库在位 → userData 解析到该目录。
+- ③**指针存在但目标盘/目录不可用 → 必须抛错中止**，且错误必须含配置路径。**不接受"回落默认目录"**——此时用默认目录会新建空库，用户看到的是"数据全没了"而磁盘上真的没有。
+- ④指针存在、目录在但**主库缺失** → 同样中止（配置流程保证写指针时主库已就位，故此态必为异常）。
+- ⑤搬迁：整棵子树跟着走（`ml/`、`db-snapshots/`、备份信任锚、归档库逐个断言），**且指针必须在搬迁成功之后才写**——反例：搬迁中途失败时指针不得已被写入，否则下次启动直接进 ③ 的中止态且数据在旧位置。
+- ⑥指针文件损坏（非法 JSON／路径为空） → 中止并提示，不得当作"无配置"静默用默认目录（那同样会新建空库）。
+
+验证等级：**D**（启动路径 + 用户数据落盘位置）。
+
+---
+
 ### A1-F · userData 一次性搬迁从未生效（A1 回归）
 
 来源：2026-08-10 实机启动应用，界面数据几乎为空。实测两个 userData 目录并存，`%APPDATA%\工智策\chemical-decision.db` 是当天新建的空库（`analysis_tasks=1 / recommendations=0 / cp_graph_nodes=18 / users=1`），而 `%APPDATA%\chemical-process-decision-client\chemical-decision.db` 完好（`324 / 782 / 50 / 3`）。启动日志第一行即 A1 自己打的 `新旧用户数据目录同时存在，按新目录启动`。
@@ -672,6 +698,24 @@ O64-3 修好 t1 之后，它们一个接一个露头。**八条没有一条是�
 8. `scripts/test-exit-code-census.js` 抓出 `test:v64-b1-model-default` 与 `test:v64-u234-ui` 只设 `process.exitCode` 而无硬退出——Electron 下 `app.quit()` 会吞掉它，**断言失败仍 exit 0**。两处已补 `process.exit(1)`。这两个门此前的"绿"不能证明它们真的绿过。
 - 教训（与 2026-07-18 那次同型）：**一条长链上游红着，下游的绿是没有意义的**——它们根本没跑。修 t1 的收益远大于一条测试。
 
+### O64-7 · 打包路径此前完全不可用（两个缺陷，已修；正式发布门仍未验证）
+
+由负责人 2026-08-10 要求"发一个安装版本去另一台机器做功能测试"逼出来。**这份工作区自 A1 以来一次包都没成功打出来过**，两个缺陷各自都能单独让打包在第一步失败：
+
+1. **`npm run dist` 在锁定工具链上起不来**：`scripts/ml-release-build.js` 有三处 `spawnSync('npm.cmd' / 'electron-builder.cmd')`，而 Node 20+ 为缓解命令注入（CVE-2024-27980）**禁止不带 shell 启动批处理**，实测直接 `EINVAL`。掩盖它的是 `ml:release:check` ——该子命令的 npm 版本是从**契约常量**里读的、不真的起 npm，所以它一直是绿的。已改为绕开批处理外壳、用当前 Node 直接跑 `npm-cli.js` / `electron-builder/out/cli/cli.js`；**没有加 `shell: true`**——那等于把刚被缓解掉的注入面在发布路径上重新打开。
+2. **`package.json` 的 `build.extraResources[0]` 带了 `_comment` 键**（A1 轮加的说明文字），electron-builder 的 FileSet schema 是 `additionalProperties: false`，打包在**配置校验阶段**就整体失败，报 `configuration.extraResources.0 should be one of these: string`。说明文字已挪进 `src/main/product-identity.ts` 的文件头（那里本来就在讲图标与 AUMID），内容一字未丢。
+
+**为什么两个缺陷能同时活这么久**：`npm run dist` 只在 `verify:release` 链里，而完整 `npm run verify` **不包含它**。也就是说日常门禁再绿，也从不触碰打包这条路径。
+
+**本轮只证明了本地未签名包能打出来**，`npm run verify:release`（含 `source:package` + 源码包一致性 + reparse 门 + `dist`）**未跑**，因为它另外还硬性要求 `assertCleanRepository()`（完全 clean 的 commit）与受控离线 wheelhouse（`COGNIG_PYTHON_EXE` / `COGNIG_ML_WHEELHOUSE`），两者都不在执行者手里。**发布轴仍为 No-Go，本项不改变它。**
+
+### O64-6 · `test:v63-r2-reachability` 贴着 40s 界值，链内偶发超时（未收口）
+
+- 事实：A2 轮首次完整 `verify` **exit 1**，停在 `test:v63-r2-reachability`，报 `page.waitForFunction: Timeout 40000ms exceeded`——等的是"创建初始管理员后 `authOverlay` / `startupOverlay` 消失"。**单独复跑绿；第二次完整 `verify` 同一步也绿（整链 exit 0）**。
+- **不判定为偶发**，理由是数字对得上：这个文件正是 2026-08-10 A1-F 轮修过 `waitForFunction` 参数位置的文件之一——修之前 options 写在第 2 位、超时静默回落默认 30s，修之后才是真的 40s。也就是说它**在 30s 下一直是过的**，说明真实耗时本就贴着界值，链内负载稍高即翻车。
+- 已排除的方向：A2 改动不在启动/登录路径上（`#authInitForm` 已出现并完成填写，卡的是点提交之后），且 `GZT_SMOKE=1` 下 A2/A1 的 userData 处理整段跳过。
+- 未做的事：**没有测过这一步的真实耗时分布**。正确做法是先量（在该 wait 前后打点、跑若干轮取分位数），再决定是"应用启动确实慢了、该修应用"还是"预算给少了、该调门"。**在没量之前直接把 40000 调大就是掩盖**，与本轮反复在纠的"名不副实"同型，故不动。
+
 ### U1 · 工艺组态标题去重与四视图说明可读（2026-08-07，Claude Opus 5）
 
 - 文件：`src/renderer/pages/page-process-graph.js`、`src/renderer/pages/process-graph-view.js`、`src/renderer/locales/en.js`、`docs/V6.1/操作手册-数据工厂与生产批次闭环.md`、`test/v64-u1-g2-process-graph.js`（新，与 G2 合门）。
@@ -830,6 +874,35 @@ O64-3 修好 t1 之后，它们一个接一个露头。**八条没有一条是�
 
 ---
 
+### A2 · 数据目录可配置（2026-08-10，Claude Opus 5）
+
+- 触发：负责人实机提问"本地数据库存放位置的设置放到哪了？是系统初始化时设置吗？系统设置里能不能改（重启生效那种）"。核实结论：启动期重定向与 fail-closed 判据**已在**（`src/main/data-location.ts` + `index.ts` 极早期调用，早于 A1 搬迁），**但没有任何应用内入口**——只能手工在默认 userData 下写 `data-location.json`。本轮补的就是缺的那一半。
+- 交付：`src/main/ipc/data-location.ts`（`dataLocation:getStatus / browse / change / resetToDefault`）+ preload 命名空间 + 系统设置「存储维护」Tab 顶部的**数据存放位置**卡片。写路径 = `requireAdmin` + 一次性 `datadir.change` token（已同时登记进 `HIGH_RISK_OPS` 与 `ADMIN_ONLY_CAPABILITY_OPS`——只登记前者的话 operator 也签得出令牌）+ 审计。
+- **三处顺序是本项的全部难点，都不是随手写对的**：
+  - **审计写在关库之前**。关了就写不进去了，故记的是"发起变更"这个事实，不在此假装已经成功。
+  - **停 ML → 关库 → 搬 → 写指针 → 重启**。Windows 上主库连接还开着、ML 子进程还占着 `ml/` 时，整目录搬迁必 EBUSY。
+  - **搬迁失败要把库重新打开**。库已经关了，直接返回错误会留下一个"数据一个字节没动、界面却连不上库"的状态；重开失败才退化为重启。
+- **沙箱态一律拒绝**：沙箱本身就是一次 userData 重定向，两层叠加后"指针指向哪"与"实际在哪"必然对不上，正是 A1-F 那类事故的温床。
+- `resetToDefault` **先搬回默认目录、搬成功之后才删指针**。反过来（先删指针再搬）一旦搬失败，就成了"指针没了、数据还在外面"，下次启动在默认目录新建空库——正是 A2 全篇在防的那件事。
+- **同轮修掉一个既有缺陷（不是新功能）**：`moveDirectoryContents` 中途失败**不回滚**。`changeDataDir` 的错误文案对用户承诺"配置未写入、下次启动仍使用原数据目录、数据未丢失"，而逐项搬迁天然有"搬了 k 个、第 k+1 个炸了"的中间态——不回滚这句话就是假的，后果是应用带着**半个数据目录**重启，比直接失败难查得多。现改为失败时把已搬走的条目整体退回；**回滚本身再失败时，错误里同时给出两个路径**，让人能手工救。A1-F 与 A2 共用这份实现，两侧同时受益。
+- **先红后绿（四条新断言逐条回退，退出码单独落盘后回读）**：
+  - 去掉回滚 → **13/16 exit 1**（红点：`a.db 没有退回原目录——原目录此刻是残缺的`）。
+  - `datadir.change` 移出 `ADMIN_ONLY_CAPABILITY_OPS` → 13/16（红点：`operator 也能拿到令牌`）。
+  - `resetToDefault` 的沙箱门删掉 → 13/16（红点指名该 handler，不是笼统报"沙箱门缺失"——分块取片断言，整文件查会让"两个门写在同一个 handler 里、另一个裸奔"照样通过）。
+  - 关库挪到搬迁之后 → **14/16**（红点：`关库必须在搬迁之前`）。
+  - 全部还原后 **16/16**。
+- **一条断言当场被自己证伪并改掉**：「注册调用存在」原写成宽正则 `/registerDataLocationHandlers\(ctx\)/`，把注册整行**注释掉**实测仍是绿的——注释同样匹配。已改为行首锚定 `/^[ 	]*registerDataLocationHandlers\(ctx\);/m`，回退后如实转红。这正是"先红后绿"本身的价值：不逐条回退就发现不了。
+- **顺带修掉 `scripts/init-and-seed.js` 的两个真问题**（它是负责人重建种子的入口，不修就会持续复发）：
+  - userData 目录**写死**成 `chemical-process-decision-client`——那是 A1 改名**之前**的目录名，今天跑一次是往一个应用根本不会打开的目录灌种子，得到的结论会是"种子跑了但界面还是空的"。改为与应用同源解析（`resolveProductName()`）并跟随 A2 指针。
+  - 内嵌的是 2026-06-05 签发的 **8 键**旧证，缺 `econ.advanced` / `scaleup` / `doe`。渲染层语义是「有有效证 = 按 `features` 白名单显隐」，**漏键 = 入口静默消失且不报任何错**——负责人本轮报的"左侧推演工具里没有放大推演菜单"就是它，而每跑一次该脚本就把坑重挖一遍。已换成 `scripts/.keys/license_flagship_1784528309029.json` 的 11 键证（已用应用同款公钥独立验签通过）。
+  - **修好路径解析反而放大了风险**：该脚本第二步是 `DELETE FROM analysis_tasks` 等十余张业务表，此前打的是空目录、跑错也不伤人，现在对准的是**正在用的那个库**。故补一道显式闸：先打印目标目录与将被清空的行数，没有 `COGNIG_SEED_CONFIRM=1` 一律 `exit 2` 不动手。
+- 实测：`TC64-DATADIR` **16/16**（链内取得绿）；`TC64-AUMID` 11/11（共用搬家实现受影响，单独复验）；`ipc:contract`（renderer 592 methods/937 calls、preload 592、handlers 730、preload-only **0**）、`ipc-new-handler-gate`（730 channel）、`i18n:check`、`design:lint`、`inline-handler-census` 均 exit 0。**完整 `npm run verify` exit 0**（退出码单独落盘后回读；主回归 `1224 通过 / 0 失败 / 33 跳过`，共 1257，与上一轮持平；无 `SOURCE_POLLUTION`）。**`npm run test:ui` exit 0**（169.6s，中英文各 14 页，0 失败 / 0 警告）。未新增迁移，head 保持 `v90`。
+- **过程记录（首轮 exit 1，不援引）**：第一次完整门停在 `test:v63-r2-reachability`，报 `page.waitForFunction: Timeout 40000ms exceeded`（等"创建初始管理员后遮罩消失"）。单独复跑绿、第二次完整门同一步也绿。**不据此判定为偶发**：该文件正是上一轮修过 `waitForFunction` 参数位置的文件之一，实际超时预算从 30s 变成了真 40s，说明它本就贴着界值；本项改动不在启动/登录路径上（`#authInitForm` 已出现并完成填写）。已登记为下方开放项 **O64-6**，不当作已解决。
+- 四轴不变：现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。未执行 Git commit/push。
+- **未闭合边界（不得外推）**：①应用内变更入口的门**只验到接线与鉴权（源码断言）**——真跑一次 `dataLocation:change` 会关掉测试进程自己的库、搬走目录并重启进程，门内不可行；**"按钮点下去真能把库搬到 D 盘、且重启后打开的是新位置"必须由负责人在实机走一次**，本项不代表该结论。②跨卷（C:→D:）仍只由 EXDEV 桩逼出，真实跨卷还涉及权限、长路径、卷影/加密属性。③沙箱态拒绝、失败后重开库两条同样是源码断言，未在运行期逼出。
+
+---
+
 ### A1-F · userData 搬迁从未生效 + 升级前快照无上限增长（2026-08-10，Claude Opus 5）
 
 - 触发：实机启动应用，界面数据几乎为空。两个 userData 目录并存，新目录是当天新建的空库（`analysis_tasks=1 / recommendations=0 / cp_graph_nodes=18 / users=1`），旧目录完好（`324 / 782 / 50 / 3`）。**数据一字未丢，是开错库**。
@@ -844,6 +917,8 @@ O64-3 修好 t1 之后，它们一个接一个露头。**八条没有一条是�
 - **自查纠错两处**：①场景 1b 最初断言"滚动池剩 2 份"，但 `initDatabase` 每次都会给健康库补一份 `snapshot-*`，总数不是常数——已改为**按文件名**钉死预置的两份仍在；②门里最初写死数字 3，已改为从 `database.ts` 导出的 `PRE_UPGRADE_SNAPSHOT_KEEP` 读取，避免有人调值时静默漂移。
 - 实测：`TC64-AUMID` 11/11；主回归 `1224 / 0 / 33`（较上一轮 +1，即新增的场景 1b）。**完整 `npm run verify` exit 0**（落盘回读）。未新增迁移（head 仍 v90）。
 - **过程记录（一次 74 不是失败）**：A1-F 首轮 verify 返回 **74（`VERIFY_SOURCE_POLLUTION`）**——body 已全绿（`1223/0/33`、四门齐绿），但负责人在运行期间提交了工作区，runner 的前后 `git status` 快照对不上即判 74。工作区转 clean 后重跑取得 exit 0。**74 不等于门禁通过**，故按规矩重跑而非援引首轮结果。
+- **同轮附带修掉一个把自己伪装成偶发的真 bug**：最终门首跑挂在 `v64-o64-4-page-split`，报 `Timeout 30000ms exceeded`——而调用点写的是 `{ timeout: 40000 }`。**这个对不上就是线索**：Playwright 签名是 `waitForFunction(fn, arg, options)`，options 写在第 2 位会被当成传给页面函数的 `arg`，超时静默回落默认 30s。全仓 **10 处 `waitForFunction` 全是这么写的**，写下的超时从未生效；其中 5 处写 40000、实际 30000，`page-split` 就卡在这 10 秒差额上。**差点当偶发重跑了事**——单独复跑确实是绿的，若就此认定"偶发"，这个缺陷会一直留着并周期性地把完整门染红。
+- **上一条里有一处我刻意没"顺手修好"**：`v64-u234-ui.js` 两处写 `15000`，按参数位置修正后会变成真的 15s，**比它一直实际享有的 30s 更紧**。已保留 30s 并在代码里写明理由：作者从未观察过 15s 下的表现，收紧是新引入的风险而不是修复；借修参数位置之名改变实际行为，与本轮反复在纠的"名不副实"是同一类问题。
 - 四轴不变：现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。未执行 Git commit/push。
 - **未闭合边界（不得外推）**：①`%APPDATA%` 下的目录改名/删除在本环境被策略拦截，**实机上的目录恢复由负责人手工执行**，本项只保证"删掉空的新目录后下次启动会自动搬迁"这条代码路径正确，未在真机上跑过一次完整搬迁；②轮转上限取 3 是判断不是实测最优，若后续出现"需要回滚较久远迁移"的真实场景，应改为外部归档而不是调大这个数。
 

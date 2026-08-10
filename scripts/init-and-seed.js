@@ -10,14 +10,25 @@
  */
 const { app } = require('electron');
 const path = require('path');
-const os   = require('os');
 
+// 旗舰版许可证（11 键）。
+// ⚠ 这里曾内嵌 2026-06-05 签发的 **8 键**旧证，缺 `econ.advanced` / `scaleup` / `doe`——
+//   而渲染层语义是「有有效证 = 按 features 白名单显隐」，漏键 = 对应入口静默消失、不报错。
+//   现象就是「左侧放大推演菜单没了」，而且每跑一次本脚本就把坑重挖一遍。
+//   新增 LicenseFeature 时，这份内嵌证必须与 `scripts/make-license.js` 的 features 清单同步重签。
 const LICENSE_JSON = `{
-  "payload": "eyJ2ZXJzaW9uIjoxLCJ0aWVyIjoiZmxhZ3NoaXAiLCJsaWNlbnNlZSI6IuW3peaZuuetlumXreeOr+a1i+ivleaOiOadgyIsImZlYXR1cmVzIjpbIm1sLnRyYWluIiwib2ZmbGluZS5jZHAiLCJtdWx0aS5tb2RlbC5kaXNwYXRjaCIsImNhdXNhbC5kYWciLCJjb2duaWdyYXBoLmVkaXQiLCJncmFwaHJhZy5pbmZlcmVuY2UiLCJkeGYuaW1wb3J0IiwiYWN0aXZlLnNhbXBsaW5nIl0sImlzc3VlZF9hdCI6IjIwMjYtMDYtMDVUMTU6MjI6MjcuNjY1WiIsImV4cGlyZXNfYXQiOiIyMDI3LTA2LTA1VDIzOjU5OjU5LjAwMFoiLCJncmFjZV9kYXlzIjozMH0=",
-  "signature": "A8DfoYc/zw8J52AW85Q6rgq+LOMWfqlTL6J5dQXIEsU76kqxd3sUwTl3432zCZgj94HlhencST6wZK9Glv+WDg=="
+  "payload": "eyJ2ZXJzaW9uIjoxLCJ0aWVyIjoiZmxhZ3NoaXAiLCJsaWNlbnNlZSI6IuW3peaZuuetlumXreeOr+a1i+ivleaOiOadgyIsImZlYXR1cmVzIjpbIm1sLnRyYWluIiwib2ZmbGluZS5jZHAiLCJtdWx0aS5tb2RlbC5kaXNwYXRjaCIsImNhdXNhbC5kYWciLCJjb2duaWdyYXBoLmVkaXQiLCJncmFwaHJhZy5pbmZlcmVuY2UiLCJkeGYuaW1wb3J0IiwiYWN0aXZlLnNhbXBsaW5nIiwiZWNvbi5hZHZhbmNlZCIsInNjYWxldXAiLCJkb2UiXSwiaXNzdWVkX2F0IjoiMjAyNi0wNy0yMFQwNjoxODoyOS4wMjhaIiwiZXhwaXJlc19hdCI6IjIwMjctMDctMjBUMjM6NTk6NTkuMDAwWiIsImdyYWNlX2RheXMiOjMwLCJhdXRob3JpemVkX3BhY2tzIjpbIioiXX0=",
+  "signature": "yxLZsViEzTCuabYRrGRubVorLMeVk6vS7+ieqZg/MtFsYYoWHS4ImU67TRlBimAHwVcBqO8Xc2AxAYYcew8fAw=="
 }`;
 
-app.setPath('userData', path.join(os.homedir(), 'AppData', 'Roaming', 'chemical-process-decision-client'));
+// userData 目录必须与应用**同源解析**，不能再写死目录名。
+// 这里曾硬编码 `chemical-process-decision-client`——那是 V6.4 A1 改名之前的目录，
+// 今天跑一次就会往一个应用根本不会打开的目录里灌种子，然后得出"种子跑了但界面还是空的"。
+// A2 指针（数据目录被搬到别的盘）同样要跟随，否则种子写进默认目录、应用读的却是配置目录。
+const { resolveProductName } = require(path.join(__dirname, '..', 'dist', 'main', 'product-identity'));
+const { applyConfiguredDataDirAtStartup } = require(path.join(__dirname, '..', 'dist', 'main', 'data-location'));
+app.setPath('userData', path.join(app.getPath('appData'), resolveProductName()));
+applyConfiguredDataDirAtStartup();
 app.commandLine.appendSwitch('disable-gpu');
 
 const C = {
@@ -32,6 +43,26 @@ const head = m => console.log(`\x1b[1m── ${m} ──\x1b[0m`);
 app.whenReady().then(async () => {
   const R = path.join(__dirname, '..');
   const dbMod = require(path.join(R, 'dist/main/database'));
+
+  // ⛔ 本脚本 Step 2 会 `DELETE FROM analysis_tasks` 等十余张业务表。
+  // 在目录名写死成已废弃的 `chemical-process-decision-client` 的年代，它打的是一个
+  // 应用根本不会打开的空目录，跑错了也没人受伤；改为与应用同源解析之后，它对准的是
+  // **你正在用的那个库**。所以这里补一道显式闸：先把目标目录和将被清空的行数打出来，
+  // 没有 `COGNIG_SEED_CONFIRM=1` 一律不动手。
+  const targetDir = app.getPath('userData');
+  head('目标数据目录');
+  info(targetDir);
+  if (process.env.COGNIG_SEED_CONFIRM !== '1') {
+    try {
+      dbMod.initDatabase();
+      const probe = dbMod.getDatabase();
+      const n = (t) => { try { return probe.prepare(`SELECT COUNT(*) c FROM ${t}`).get().c; } catch { return '?'; } };
+      fail(`该目录现有 analysis_tasks=${n('analysis_tasks')}、recommendations=${n('recommendations')}、users=${n('users')} —— 它们会被清空`);
+      probe.close();
+    } catch (e) { fail('无法读取目标库以核对将被清空的数据', e); }
+    info('确认无误后加环境变量重跑：COGNIG_SEED_CONFIRM=1 npx electron scripts/init-and-seed.js');
+    process.exit(2);
+  }
 
   try {
     // ── Step 1: 初始化 DB ────────────────────────────────────────────────────

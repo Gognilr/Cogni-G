@@ -82,6 +82,33 @@ function run(executable, args, options = {}) {
   return options.capture ? String(result.stdout || '').trim() : '';
 }
 
+/**
+ * Windows 上**不能**直接 spawn `.cmd`：Node 20+ 为缓解命令注入（CVE-2024-27980）
+ * 禁止了不带 shell 的批处理启动，`spawnSync('npm.cmd')` 直接 EINVAL。
+ * 本脚本原先三处走 `npm.cmd` / `electron-builder.cmd`，因此在**当前锁定的 Node 24
+ * 工具链上 `npm run dist` 一次都跑不起来**（`check` 子命令读的是契约常量、不真的起 npm，
+ * 所以它一直是绿的，掩盖了这件事）。
+ *
+ * 修法是绕开批处理外壳、直接用当前 Node 跑对应的 JS 入口，**不是加 `shell: true`**——
+ * 那等于把刚被缓解掉的注入面重新打开，而这里是发布路径。
+ */
+function nodeScript(...segments) {
+  return path.join(...segments);
+}
+
+/** npm 的 JS 入口。POSIX 上 `npm` 本身就是可执行文件，无需绕道。 */
+function npmCommand() {
+  if (process.platform !== 'win32') return { executable: 'npm', prefix: [] };
+  const cli = nodeScript(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  if (!fs.existsSync(cli)) releaseError(`未找到 npm CLI 入口：${cli}`);
+  return { executable: process.execPath, prefix: [cli] };
+}
+
+function runNpm(args, options = {}) {
+  const { executable, prefix } = npmCommand();
+  return run(executable, [...prefix, ...args], options);
+}
+
 function assertPython(python, contract) {
   const executable = assertPlainFile(python, 'COGNIG_PYTHON_EXE');
   const probe = run(executable, ['-c', 'import json,platform,sys; print(json.dumps({"version":platform.python_version(),"arch":platform.machine(),"prefix":sys.prefix}))'], { capture: true });
@@ -123,8 +150,7 @@ function assertNodeToolchain(contract) {
   if (nodeVersion !== contract.toolchain.node_version) {
     releaseError(`Node 版本不匹配：需要 ${contract.toolchain.node_version}，实际 ${nodeVersion}`);
   }
-  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const npmVersion = run(npm, ['--version'], { capture: true });
+  const npmVersion = runNpm(['--version'], { capture: true });
   if (npmVersion !== contract.toolchain.npm_version) {
     releaseError(`npm 版本不匹配：需要 ${contract.toolchain.npm_version}，实际 ${npmVersion}`);
   }
@@ -397,9 +423,9 @@ function buildRelease(options, contract) {
     built = buildArtifactInTemp(options, contract);
   }
   try {
-    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    run(npm, ['run', 'build']);
-    const builder = path.join(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'electron-builder.cmd' : 'electron-builder');
+    runNpm(['run', 'build']);
+    // 同上：不走 `node_modules/.bin/electron-builder.cmd`，直接跑它的 JS 入口。
+    const builder = path.join(ROOT, 'node_modules', 'electron-builder', 'out', 'cli', 'cli.js');
     assertPlainFile(builder, 'electron-builder');
     const packageJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
     const commit = run('git', ['rev-parse', 'HEAD'], { capture: true });
@@ -413,7 +439,7 @@ function buildRelease(options, contract) {
     };
     verifyArtifactManifest({ root: ROOT, staging: built.staging, manifest: built.manifest });
     verifyTrustManifests({ modelsRoot: path.join(built.staging, 'ml_models'), sourceDateEpoch: sourceDateEpoch() });
-    run(builder, ['--config', path.join(ROOT, 'scripts', 'electron-builder-release.cjs')], { env: releaseEnv });
+    run(process.execPath, [builder, '--config', path.join(ROOT, 'scripts', 'electron-builder-release.cjs')], { env: releaseEnv });
     verifyArtifactManifest({ root: ROOT, staging: built.staging, manifest: built.manifest });
     verifyTrustManifests({ modelsRoot: path.join(built.staging, 'ml_models'), sourceDateEpoch: sourceDateEpoch() });
     writeReleaseArtifactChecksums(releaseOutput);

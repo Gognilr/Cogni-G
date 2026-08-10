@@ -801,7 +801,9 @@ async function main() {
     const s = document.getElementById('startupOverlay');
     const hidden = (el) => !el || getComputedStyle(el).display === 'none' || getComputedStyle(el).visibility === 'hidden' || el.style.display === 'none';
     return hidden(a) && hidden(s);
-  }, { timeout: 40000 });
+    // Playwright 签名是 waitForFunction(fn, arg, options)：options 写在第 2 位会被当成
+    // 传给页面函数的 arg，超时静默回落到默认 30s。这里写的 40s 此前从未生效。
+  }, undefined, { timeout: 40000 });
   await win.waitForTimeout(800);
   logOk('启动动画退场，进入主界面');
 

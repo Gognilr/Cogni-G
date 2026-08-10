@@ -790,14 +790,83 @@ window.deleteModelConfig = function(id, name) {
 };
 
 // ── P2-T10 SQLite 冷热分离运维状态（只读）────────────────────────────────────
+// A2：用户在目录对话框里选中的新数据目录（尚未提交）。放模块级而不是塞进 DOM，
+// 是因为真实路径不该进 DOM 属性——重渲染就丢，且属性里的路径会被下一次 innerHTML 带走。
+var _dataDirPending = '';
+
+/**
+ * A2：数据存放位置卡片。
+ *
+ * 单独成函数并**独立于归档状态**渲染：归档状态取不到时整个 Tab 早退，
+ * 会连带把数据目录入口一起藏掉——而"库在哪、怎么挪"恰恰是排查存储问题时最先要看的。
+ */
+async function _renderDataLocationCard() {
+  var loc = null;
+  try {
+    var r = await window.api.dataLocation.getStatus();
+    if (r && r.ok) loc = r.data;
+  } catch (e) { /* 下面按不可用渲染 */ }
+
+  if (!loc) {
+    return '<div class="data-panel" style="margin-bottom:16px">' +
+      '<div class="data-panel-head"><div class="data-panel-title">' + t('数据存放位置') + '</div></div>' +
+      '<div class="card-body" style="padding:16px;color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' +
+        t('数据目录状态读取失败') + '</div></div>';
+  }
+
+  var pathLine = function (label, value) {
+    return '<div style="display:flex;gap:12px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--border)">' +
+      '<span style="flex:0 0 96px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(label) + '</span>' +
+      '<span style="flex:1;font-family:var(--font-mono);font-size:calc(12px * var(--font-scale));color:var(--text-primary);word-break:break-all">' + escapeHtml(value) + '</span>' +
+    '</div>';
+  };
+
+  var body =
+    '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.7;margin-bottom:12px">' +
+      t('数据库、ML 模型、备份信任锚与升级前快照全部存放在该目录。默认位置在系统盘的用户数据区，通常<strong>不在 IT 的备份范围内</strong>；把它移到数据盘可以同时解决系统盘容量与"机器一坏数据就没了"两个问题。') +
+    '</div>' +
+    pathLine(t('当前目录'), loc.dataDir) +
+    pathLine(t('主库文件'), loc.mainDbPath) +
+    (loc.isDefault ? '' : pathLine(t('默认目录'), loc.defaultDir));
+
+  if (loc.sandboxActive) {
+    body += '<div style="margin-top:12px;padding:10px 14px;background:color-mix(in srgb, var(--warning) 10%, transparent);border-left:3px solid var(--warning);border-radius:4px;font-size:calc(12px * var(--font-scale))">' +
+      t('当前处于沙箱模式，数据目录不可变更。请先退出沙箱回到生产模式。') + '</div>';
+  } else {
+    body +=
+      '<div style="margin-top:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+        '<input class="setting-input" id="dataDirTargetInput" readonly' +
+          ' style="flex:1;min-width:240px;font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))"' +
+          ' value="' + escapeHtml(_dataDirPending) + '"' +
+          ' placeholder="' + t('尚未选择新目录') + '">' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('settings.dataDirBrowse') + ' style="display:inline-flex;align-items:center;gap:4px">' +
+          icon('folder', { size: 13 }) + t('选择目录…') + '</button>' +
+        '<button class="gw-btn primary" ' + gwAction('settings.dataDirChange') + '>' + t('搬迁并重启') + '</button>' +
+        (loc.isDefault ? '' :
+          '<button class="btn btn-outline btn-sm" ' + gwAction('settings.dataDirReset') + '>' + t('恢复到默认目录') + '</button>') +
+      '</div>' +
+      '<div style="margin-top:10px;padding:10px 14px;background:var(--bg-secondary);border-radius:6px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
+        t('变更会把整个数据目录搬到新位置，随后<strong>应用立即重启</strong>；需要管理员二次验证。请选择<strong>空目录</strong>，并确认该盘常在（移动硬盘/网络盘断开时应用会拒绝启动并提示，而不是新建一个空库让你以为数据丢了）。') +
+      '</div>';
+  }
+
+  return '<div class="data-panel" style="margin-bottom:16px">' +
+    '<div class="data-panel-head"><div><div class="data-panel-title">' + t('数据存放位置') + '</div>' +
+      '<div class="card-subtitle">' + (loc.isDefault ? t('当前使用默认目录') : t('当前使用自定义目录')) + '</div></div></div>' +
+    '<div class="card-body" style="padding:16px">' + body + '</div>' +
+  '</div>';
+}
+
 async function renderStorageMaintenanceTab() {
   var tabEl = document.getElementById('settingsTabContent');
   if (!tabEl) return;
+  var locHtml = await _renderDataLocationCard();
   var st = null;
   try { st = await window.api.backup.getArchiveStatus(); } catch (e) { /* ignore */ }
 
   if (!st) {
-    tabEl.innerHTML = '<div class="data-panel"><div class="data-panel-head"><div class="data-panel-title">' + t('存储维护') + '</div></div>' +
+    tabEl.innerHTML = locHtml +
+      '<div class="data-panel"><div class="data-panel-head"><div class="data-panel-title">' + t('存储维护') + '</div></div>' +
       '<div class="card-body" style="padding:20px"><div class="empty-state"><p>' + t('运维状态加载失败') + '</p></div></div></div>';
     return;
   }
@@ -839,8 +908,50 @@ async function renderStorageMaintenanceTab() {
       '</div>' +
     '</div>' +
   '</div>';
-  tabEl.innerHTML = html;
+  tabEl.innerHTML = locHtml + html;
 }
+
+// ── A2：数据目录变更（选目录 → 搬迁并重启 / 恢复默认）────────────────────────
+window.dataDirBrowse = async function () {
+  try {
+    var r = await window.api.dataLocation.browse();
+    if (!r || !r.ok) { showToast(t('选择目录失败：') + gwApiErr(r, t('未知')), 'error'); return; }
+    if (r.data.canceled || !r.data.dir) return;
+    _dataDirPending = r.data.dir;
+    var inp = document.getElementById('dataDirTargetInput');
+    if (inp) inp.value = _dataDirPending;
+  } catch (e) { showToast(t('选择目录失败：') + (e.message || ''), 'error'); }
+};
+
+window.dataDirChange = async function () {
+  if (!_dataDirPending) { showToast(t('请先选择新的数据目录'), 'warning'); return; }
+  var target = _dataDirPending;
+  showConfirmModal(
+    t('确定把数据目录搬到该位置？搬迁完成后应用会立即重启。') + '\n' + target,
+    async function () {
+      var res = await window.withCapability('datadir.change',
+        t('变更数据目录会移动全部数据并重启应用，请输入密码确认'),
+        function (tok) { return window.api.dataLocation.change({ targetDir: target }, tok); });
+      if (res === null) return; // 用户取消二次验证
+      // datadir.change 是一次性 token：成功、拒绝或异常后都不得留在缓存里复用。
+      window.clearCapabilityTokenCache('datadir.change');
+      if (!res || !res.ok) { showToast(t('数据目录变更失败：') + gwApiErr(res, t('未知')), 'error'); return; }
+      _dataDirPending = '';
+      showToast(t('数据已搬迁，正在重启…'), 'info');
+    });
+};
+
+window.dataDirReset = async function () {
+  showConfirmModal(t('确定把数据搬回默认目录？完成后应用会立即重启。'), async function () {
+    var res = await window.withCapability('datadir.change',
+      t('恢复默认数据目录会移动全部数据并重启应用，请输入密码确认'),
+      function (tok) { return window.api.dataLocation.resetToDefault(tok); });
+    if (res === null) return;
+    window.clearCapabilityTokenCache('datadir.change');
+    if (!res || !res.ok) { showToast(t('恢复默认目录失败：') + gwApiErr(res, t('未知')), 'error'); return; }
+    showToast(t('数据已搬回默认目录，正在重启…'), 'info');
+  });
+};
 
 async function renderReleaseTab(tabEl) {
   if (!tabEl) return;
@@ -1875,6 +1986,10 @@ gwRegisterActions({
 
   // 存储维护
   'settings.refreshStorageMaintenance': function () { renderStorageMaintenanceTab(); },
+  // A2：数据存放位置
+  'settings.dataDirBrowse': function () { dataDirBrowse(); },
+  'settings.dataDirChange': function () { dataDirChange(); },
+  'settings.dataDirReset': function () { dataDirReset(); },
 
   // AI 混合推理策略
   'settings.setRoutingMode': function (mode) { _setRoutingMode(mode); },

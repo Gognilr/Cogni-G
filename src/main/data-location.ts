@@ -1,0 +1,253 @@
+/**
+ * V6.4 A2：数据目录可配置。
+ *
+ * 现场诉求不是"安全"，是两件很具体的事：库别占系统盘；库要落在 IT 备份策略覆盖得到的卷上
+ * （`%APPDATA%` 通常不在备份范围内，机器一坏数据就没了）。
+ *
+ * ── 设计约束（三条都是被前面的事故教出来的）────────────────────────────────
+ * ① **指针文件必须放在默认 userData**，不能放数据目录里——数据目录在哪正是它要回答的问题。
+ *    与 `sandbox-mode.ts` 的 `FLAG_FILE` 同构，那是本仓库已验证过的启动期重定向模式。
+ * ② **必须在任何 userData 消费者被 require 之前生效**（database / logger / ml-paths /
+ *    backup-trust-service 都在模块顶层解析路径），且要**早于 A1 旧目录搬迁**——搬迁的目标
+ *    应当是"实际存数据的地方"。
+ * ③ **fail-closed，绝不回落默认目录**。这是本模块最重要的性质：目标盘掉线时若静默回落，
+ *    用户看到的是一个全新空库，也就是 A1-F 那场"我的数据全没了"再演一遍——而且这次磁盘上
+ *    是真的没有。宁可开不起来并说清楚原因，也不能装作没事。
+ *
+ * 判据与 A1-F 同源：**看主库文件在不在目标位置**。配置动作本身先搬迁、**搬成功之后才写指针**，
+ * 所以"有指针却没有主库"必定是异常态（盘掉线／目录被删），不是合法的中间态。
+ */
+import { app } from 'electron';
+import path from 'path';
+import fs from 'fs';
+import { MAIN_DB_FILE_NAME, moveDirectoryContents } from './user-data-layout';
+
+/** 指针文件名（位于**默认** userData 目录内）。 */
+export const DATA_LOCATION_FILE_NAME = 'data-location.json';
+
+export interface DataLocationPointer {
+  /** 用户配置的数据目录绝对路径。 */
+  data_dir: string;
+  /** 写入时间，仅供排查。 */
+  configured_at?: string;
+}
+
+export type DataLocationReason =
+  | 'no_pointer'        // 未配置，用默认目录（现状行为）
+  | 'redirected';       // 已配置且校验通过
+
+export interface DataLocationResult {
+  reason: DataLocationReason;
+  /** 实际生效的数据目录。 */
+  dataDir: string;
+  /** 默认目录（指针文件所在处）。 */
+  defaultDir: string;
+}
+
+export class DataLocationError extends Error {
+  readonly errorCode = 'DATA_LOCATION_UNAVAILABLE';
+  constructor(message: string) {
+    super(message);
+    this.name = 'DataLocationError';
+  }
+}
+
+/** 指针文件路径。必须在 setPath 之前取，故显式接收默认目录而不是再查一次 userData。 */
+export function pointerFilePath(defaultDir: string): string {
+  return path.join(defaultDir, DATA_LOCATION_FILE_NAME);
+}
+
+/**
+ * 读取并校验指针。**任何异常都抛错，不返回"当作没配置"**——指针文件损坏时若静默用默认
+ * 目录，同样会新建空库，与目标盘掉线是同一类后果。
+ */
+export function readPointer(defaultDir: string): DataLocationPointer | null {
+  const file = pointerFilePath(defaultDir);
+  if (!fs.existsSync(file)) return null;
+
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, 'utf-8');
+  } catch (error) {
+    throw new DataLocationError(
+      `数据目录配置文件无法读取：${file}（${(error as Error).message}）。`
+      + '已中止启动——继续启动会落到默认目录并新建一个空库，你会以为数据丢了。'
+      + '请修复该文件的访问权限，或删除它以恢复使用默认数据目录。',
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new DataLocationError(
+      `数据目录配置文件内容损坏（不是合法 JSON）：${file}。`
+      + '已中止启动——继续启动会落到默认目录并新建一个空库。'
+      + '请修正该文件，或删除它以恢复使用默认数据目录（默认目录中的数据不受影响）。',
+    );
+  }
+
+  const dir = (parsed as DataLocationPointer | null)?.data_dir;
+  if (typeof dir !== 'string' || dir.trim() === '') {
+    throw new DataLocationError(
+      `数据目录配置文件缺少有效的 data_dir：${file}。`
+      + '已中止启动，理由同上；删除该文件即可恢复使用默认数据目录。',
+    );
+  }
+  return { data_dir: dir.trim(), configured_at: (parsed as DataLocationPointer).configured_at };
+}
+
+/**
+ * 启动期解析出的**默认** userData 目录。
+ *
+ * 重定向生效后 `app.getPath('userData')` 返回的是配置目录，默认目录（指针文件所在处）
+ * 就再也问不出来了。重新按 `appData + 产品名` 推一遍会变成第二个事实源，且会被沙箱重定向
+ * 带偏；所以在唯一一次能正确取到它的时刻记下来。
+ */
+let startupDefaultDir: string | null = null;
+
+/**
+ * 指针文件所在的默认目录。启动期重定向未跑过时（冒烟／沙箱／测试）回落当前 userData——
+ * 那种情形下两者本就相同。
+ */
+export function defaultUserDataDir(): string {
+  return startupDefaultDir || app.getPath('userData');
+}
+
+/**
+ * A2 启动期重定向。必须在 index.ts 顶部、早于 A1 旧目录搬迁与任何 userData 消费者。
+ *
+ * 冒烟／沙箱走各自独立的 userData，与本机数据目录配置正交，由调用方跳过。
+ */
+export function applyConfiguredDataDirAtStartup(): DataLocationResult {
+  const defaultDir = app.getPath('userData');
+  startupDefaultDir = defaultDir;
+  const pointer = readPointer(defaultDir);
+  if (!pointer) {
+    return { reason: 'no_pointer', dataDir: defaultDir, defaultDir };
+  }
+
+  const target = path.resolve(pointer.data_dir);
+  if (path.resolve(defaultDir) === target) {
+    // 指向默认目录本身：等价于未配置，但保留指针（用户可能只是显式写了一遍）。
+    return { reason: 'no_pointer', dataDir: defaultDir, defaultDir };
+  }
+
+  if (!fs.existsSync(target)) {
+    throw new DataLocationError(
+      `已配置的数据目录不存在：${target}。`
+      + '常见原因是该盘符未挂载（移动硬盘／网络盘未连接）或目录被移动、删除。'
+      + '**已中止启动，绝不改用默认目录**——那样会新建一个空库，让你以为数据丢了，而数据其实在上述路径里。'
+      + '请接好该盘或恢复该目录后重试；确实要改回默认目录，请删除默认目录下的 '
+      + `${DATA_LOCATION_FILE_NAME}。`,
+    );
+  }
+
+  // 判据与 A1-F 同源：主库在不在。配置流程保证"先搬完再写指针"，故此态必为异常。
+  if (!fs.existsSync(path.join(target, MAIN_DB_FILE_NAME))) {
+    throw new DataLocationError(
+      `已配置的数据目录存在，但其中没有主库文件：${path.join(target, MAIN_DB_FILE_NAME)}。`
+      + '配置流程是「先完成搬迁、搬成功后才写配置」，所以这个状态说明数据目录被清空或只搬了一半。'
+      + '**已中止启动，绝不改用默认目录并新建空库**。'
+      + `请从备份恢复，或删除默认目录下的 ${DATA_LOCATION_FILE_NAME} 以改回默认数据目录。`,
+    );
+  }
+
+  // 可写性：只读盘上启动会在后续写库时才炸，那时报错离根因很远。
+  try {
+    const probe = path.join(target, `.write-probe-${process.pid}`);
+    fs.writeFileSync(probe, '');
+    fs.rmSync(probe, { force: true });
+  } catch (error) {
+    throw new DataLocationError(
+      `已配置的数据目录不可写：${target}（${(error as Error).message}）。`
+      + '已中止启动——带着只读的数据目录跑下去，会在后续任意一次写库时炸，那时的报错离根因很远。',
+    );
+  }
+
+  app.setPath('userData', target);
+  return { reason: 'redirected', dataDir: target, defaultDir };
+}
+
+export interface ChangeDataDirResult {
+  movedFrom: string;
+  movedTo: string;
+  /** 目标已存在同名项而跳过的条目（正常应为空或仅 Electron 脚手架）。 */
+  skipped: string[];
+}
+
+/**
+ * 变更数据目录：**先整体搬迁，搬成功之后才写指针**。
+ *
+ * 顺序不能反。若先写指针再搬，搬到一半失败就会留下"指针指向新目录、数据还在旧目录"的状态，
+ * 下次启动直接撞上 `applyConfiguredDataDirAtStartup` 的中止分支，而用户并不知道数据在哪。
+ * 反过来（先搬后写）即使写指针失败，数据在新目录、指针仍指旧处，下次启动仍能正常打开旧目录，
+ * 最坏结果只是"这次改动没生效"，可重试。
+ *
+ * 调用方负责：管理员鉴权、关闭数据库连接、以及成功后要求重启（进程内已解析的路径不会回溯生效）。
+ */
+export function changeDataDir(currentDataDir: string, defaultDir: string, rawTarget: string): ChangeDataDirResult {
+  const target = path.resolve(rawTarget.trim());
+  if (!path.isAbsolute(target)) {
+    throw new DataLocationError('数据目录必须是绝对路径。');
+  }
+  if (path.resolve(currentDataDir) === target) {
+    throw new DataLocationError('新数据目录与当前数据目录相同，无需变更。');
+  }
+  // 搬到自己的子目录里会在遍历过程中自我吞噬。
+  const rel = path.relative(path.resolve(currentDataDir), target);
+  if (rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+    throw new DataLocationError(`新数据目录不能位于当前数据目录内部：${target}`);
+  }
+
+  // 目标所在盘必须已挂载。盘不在时 mkdir 会失败，但报错信息对现场没有指导性。
+  const root = path.parse(target).root;
+  if (root && !fs.existsSync(root)) {
+    throw new DataLocationError(`目标盘不存在或未挂载：${root}。请先接好该盘再配置。`);
+  }
+
+  if (fs.existsSync(path.join(target, MAIN_DB_FILE_NAME))) {
+    throw new DataLocationError(
+      `目标目录里已经有一个主库：${path.join(target, MAIN_DB_FILE_NAME)}。`
+      + '合并两个库没有正确答案，不替你做主。请换一个空目录，或先自行处置该目录中的数据。',
+    );
+  }
+
+  let skipped: string[];
+  try {
+    fs.mkdirSync(target, { recursive: true });
+    skipped = moveDirectoryContents(currentDataDir, target);
+  } catch (error) {
+    throw new DataLocationError(
+      `数据搬迁失败：${currentDataDir} → ${target}（${(error as Error).message}）。`
+      + '**配置未写入**，下次启动仍使用原数据目录，数据未丢失。请确认目标盘可写、空间充足后重试。',
+    );
+  }
+
+  // 搬成功了才写指针。原子写：先落临时文件再覆盖，避免半截 JSON 把下次启动卡在损坏分支。
+  const pointer: DataLocationPointer = { data_dir: target, configured_at: new Date().toISOString() };
+  const file = pointerFilePath(defaultDir);
+  const tmp = `${file}.tmp-${process.pid}`;
+  try {
+    fs.mkdirSync(defaultDir, { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(pointer, null, 2), { encoding: 'utf-8' });
+    fs.copyFileSync(tmp, file);
+  } catch (error) {
+    throw new DataLocationError(
+      `数据已搬到 ${target}，但配置文件写入失败（${(error as Error).message}）。`
+      + `请手工在 ${file} 写入 {"data_dir":"${target.replace(/\\/g, '\\\\')}"}，或把数据搬回原位置。`,
+    );
+  } finally {
+    try { if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true }); } catch { /* 不覆盖原错误 */ }
+  }
+
+  return { movedFrom: currentDataDir, movedTo: target, skipped };
+}
+
+/** 清除配置，改回默认数据目录。数据搬回默认目录由调用方用 `changeDataDir` 完成。 */
+export function clearPointer(defaultDir: string): void {
+  const file = pointerFilePath(defaultDir);
+  try { if (fs.existsSync(file)) fs.rmSync(file, { force: true }); } catch (error) {
+    throw new DataLocationError(`数据目录配置文件删除失败：${file}（${(error as Error).message}）`);
+  }
+}

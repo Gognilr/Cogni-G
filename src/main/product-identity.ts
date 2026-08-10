@@ -8,11 +8,17 @@
  *
  * 这里把 appId 从 `package.json` 的 `build.appId` **读出来**而不是再抄一遍——两处硬编码
  * 迟早对不上，而对不上的表现（图标偶尔正确、固定后又变回去）极难归因。
+ *
+ * 配套的打包约定（原写在 `package.json` 的 `build.extraResources[0]._comment` 里，
+ * 但 electron-builder 的 FileSet schema 不接受额外键，整个打包会在校验阶段直接失败，
+ * 故挪到这里）：**图标必须落到 `resources/img/` 而不是留在 asar 内**——
+ * Tray / nativeImage 从 asar 读图标在 Windows 上不可靠，表现为托盘图标空白，
+ * 或任务栏图标回退到 Electron 默认图标。
  */
 import { app } from 'electron';
 import path from 'path';
 import fs from 'fs';
-import { MAIN_DB_FILE_NAME } from './user-data-layout';
+import { MAIN_DB_FILE_NAME, moveDirectoryContents } from './user-data-layout';
 
 /** 迁移前的 userData 目录名（= 迁移前 `app.getName()` 的取值，即 package.json 的 name）。 */
 export const LEGACY_USER_DATA_DIR_NAME = 'chemical-process-decision-client';
@@ -125,15 +131,11 @@ export function migrateLegacyUserDataDir(): UserDataMigrationResult {
     return { migrated: false, reason: 'target_in_use', skipped: [], ...base };
   }
 
-  const skipped: string[] = [];
+  let skipped: string[] = [];
   try {
-    fs.mkdirSync(targetPath, { recursive: true });
-    for (const entry of fs.readdirSync(legacyPath)) {
-      const from = path.join(legacyPath, entry);
-      const to = path.join(targetPath, entry);
-      if (fs.existsSync(to)) { skipped.push(entry); continue; }
-      fs.renameSync(from, to);
-    }
+    // 与 A2 数据目录变更共用同一份搬家实现：两份各自演化迟早分叉，而分叉的表现是
+    // "某一侧悄悄漏搬了某个子目录"。
+    skipped = moveDirectoryContents(legacyPath, targetPath);
     // 搬空后清掉旧目录；删不掉不算失败——下次启动只会再走一遍空搬迁，无副作用。
     try { fs.rmdirSync(legacyPath); } catch { /* 目录非空或被占用，保留 */ }
   } catch (error) {

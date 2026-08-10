@@ -56,7 +56,8 @@ async function main() {
     await win.waitForFunction(() => {
       const hidden = (id) => { const node = document.getElementById(id); return !node || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden'; };
       return hidden('authOverlay') && hidden('startupOverlay');
-    }, { timeout: 40000 });
+      // waitForFunction(fn, arg, options)：options 放第 2 位会被当作 arg，超时回落默认 30s。
+    }, undefined, { timeout: 40000 });
 
     // ── 取一个当前不是默认的 provider 作为目标 ──────────────────────────────
     const target = await win.evaluate(async () => {

@@ -9752,4 +9752,37 @@ window.__I18N_EN = {
   "请同时选择 from 级与 to 级字段": "Select both a from-level and a to-level field",
   "保存映射失败": "Failed to save the mapping",
   "已保存并确认该映射": "Mapping saved and confirmed",
+
+  // ── V6.4 A2：数据存放位置 ──
+  "数据存放位置": "Data Location",
+  "数据目录状态读取失败": "Failed to read the data directory status",
+  "数据库、ML 模型、备份信任锚与升级前快照全部存放在该目录。默认位置在系统盘的用户数据区，通常<strong>不在 IT 的备份范围内</strong>；把它移到数据盘可以同时解决系统盘容量与\"机器一坏数据就没了\"两个问题。":
+    "The database, ML models, backup trust anchor and pre-upgrade snapshots all live in this directory. The default location sits in the user profile on the system drive, which is usually <strong>outside the IT backup scope</strong>; moving it to a data volume addresses both system-drive capacity and \"one dead machine, all data gone\".",
+  "当前目录": "Current directory",
+  "主库文件": "Main database file",
+  "默认目录": "Default directory",
+  "当前处于沙箱模式，数据目录不可变更。请先退出沙箱回到生产模式。":
+    "Sandbox mode is active, so the data directory cannot be changed. Leave the sandbox and return to production mode first.",
+  "尚未选择新目录": "No new directory selected yet",
+  "选择目录…": "Choose directory…",
+  "搬迁并重启": "Move and restart",
+  "恢复到默认目录": "Restore default directory",
+  "变更会把整个数据目录搬到新位置，随后<strong>应用立即重启</strong>；需要管理员二次验证。请选择<strong>空目录</strong>，并确认该盘常在（移动硬盘/网络盘断开时应用会拒绝启动并提示，而不是新建一个空库让你以为数据丢了）。":
+    "The change moves the whole data directory to the new location and then <strong>restarts the application immediately</strong>; administrator re-authentication is required. Pick an <strong>empty directory</strong> on a volume that stays connected (if a removable or network drive is missing, the application refuses to start and says so, rather than creating an empty database that looks like data loss).",
+  "当前使用默认目录": "Using the default directory",
+  "当前使用自定义目录": "Using a custom directory",
+  "选择目录失败：": "Failed to choose a directory: ",
+  "请先选择新的数据目录": "Choose the new data directory first",
+  "确定把数据目录搬到该位置？搬迁完成后应用会立即重启。":
+    "Move the data directory to this location? The application restarts as soon as the move completes.",
+  "变更数据目录会移动全部数据并重启应用，请输入密码确认":
+    "Changing the data directory moves all data and restarts the application; enter your password to confirm",
+  "数据目录变更失败：": "Failed to change the data directory: ",
+  "数据已搬迁，正在重启…": "Data moved, restarting…",
+  "确定把数据搬回默认目录？完成后应用会立即重启。":
+    "Move the data back to the default directory? The application restarts once done.",
+  "恢复默认数据目录会移动全部数据并重启应用，请输入密码确认":
+    "Restoring the default data directory moves all data and restarts the application; enter your password to confirm",
+  "恢复默认目录失败：": "Failed to restore the default directory: ",
+  "数据已搬回默认目录，正在重启…": "Data moved back to the default directory, restarting…",
 };

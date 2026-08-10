@@ -144,6 +144,7 @@ export const HIGH_RISK_OPS = new Set([
   'historian.import',    // P0-B1：历史数据导入网关写操作（导入/删批次/映射/确认稳态窗）
   'pack.import',         // G0：行业包导入（整段写入十余张行业知识表，高危）
   'sandbox.wipe',        // H6：退出沙箱并清空沙箱目录（破坏性，删除整个沙箱数据，需二次确认）
+  'datadir.change',      // V6.4 A2：变更数据目录（整棵 userData 子树搬到别的盘 + 重启，admin-only 一次性消费）
   'setting.setSuperDevPassword', // #14：设置/更改超级开发者密码（高危，影响清库权限）
   'setting.clearDatabase',       // #14：一键清库（极高危，批量删除数据，需超级密码 + 二次确认）
   'setting.setMultiple',         // V5.6 F2：全局设置批量修改

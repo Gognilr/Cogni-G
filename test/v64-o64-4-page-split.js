@@ -138,7 +138,9 @@ async function main() {
     await win.waitForFunction(() => {
       const hidden = id => { const n = document.getElementById(id); return !n || getComputedStyle(n).display === 'none' || getComputedStyle(n).visibility === 'hidden'; };
       return hidden('authOverlay') && hidden('startupOverlay');
-    }, { timeout: 40000 });
+      // waitForFunction(fn, arg, options)：options 放第 2 位会被当作 arg，超时回落默认 30s。
+      // 本轮完整 verify 就是在这里 30s 超时的（报错写 30000、代码写 40000，对不上即此因）。
+    }, undefined, { timeout: 40000 });
     // 首启向导会在登录后 ~900ms 自动弹出并以 <dialog open> 拦掉所有点击，与本门待验证的
     // 性质无关。标记"已看过"只能阻止后续弹出，本次已排入队列的那一次仍会来，故等它出现后
     // 再统一清掉残留 <dialog>（reduced-motion 下 showModal 的关闭动画从不触发，旧节点会滞留）。
@@ -206,7 +208,7 @@ async function main() {
       await win.waitForFunction(() => {
         const el = document.getElementById('mlTabContent') || document.querySelector('#page-ml-monitor .page-content');
         return !!el && /异常诊断向导/.test(el.textContent || '');
-      }, { timeout: 30000 });
+      }, undefined, { timeout: 30000 });
       const ok = await win.evaluate(() => typeof window._buildDiagnosisTabHtml === 'function'
         && typeof window._renderDiagSymptomPanel === 'function');
       assert(ok, '搬出的诊断函数在运行时不可见——模块未被装载');
@@ -234,12 +236,12 @@ async function main() {
       await win.waitForFunction(() => {
         const el = document.getElementById('pgDictPanel_equipclass');
         return !!el && (el.innerHTML || '').length > 0;
-      }, { timeout: 30000 });
+      }, undefined, { timeout: 30000 });
       await clickBySelector('#pgDictTabBtn_unit');
       await win.waitForFunction(() => {
         const el = document.getElementById('pgDictPanel_unit');
         return !!el && (el.innerHTML || '').length > 0;
-      }, { timeout: 30000 });
+      }, undefined, { timeout: 30000 });
     });
 
     check('⑦ 整段旅程无未捕获的页面错误', () => {

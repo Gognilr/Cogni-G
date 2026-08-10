@@ -56,7 +56,8 @@ async function main() {
     await win.waitForFunction(() => {
       const hidden = (id) => { const node = document.getElementById(id); return !node || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden'; };
       return hidden('authOverlay') && hidden('startupOverlay');
-    }, { timeout: 40000 });
+      // waitForFunction(fn, arg, options)：options 放第 2 位会被当作 arg，超时回落默认 30s。
+    }, undefined, { timeout: 40000 });
     // 首次使用向导会在登录后 ~900ms 自动弹出（app.js onboardingMaybeAutoShow），与本门要打开的
     // 创建任务/表达式约束弹窗抢 showModal，导致后续断言读到向导的标题而非目标弹窗。与 U2/U3/U4
     // 三项待验证的性质无关，提前标记"已看过"抑制它。
@@ -203,7 +204,10 @@ async function main() {
     await win.waitForFunction(() => {
       const sec = document.getElementById('ctPathSection');
       return sec && !sec.querySelector('.spinner');
-    }, { timeout: 15000 });
+      // 同上：options 此前放在 arg 位，写的 15000 从未生效、实际一直是默认 30s。
+      // 这里**保持既有的实际行为（30s）**，不借修参数位置之名把预算收紧到 15s——
+      // 作者从未观察过 15s 下的表现，收紧属于新引入的风险，不是修复。
+    }, undefined, { timeout: 30000 });
 
     const afterSwitch = await win.evaluate(() => {
       const dialog = document.getElementById('globalModal');
@@ -317,7 +321,10 @@ async function main() {
     await win.waitForFunction(() => {
       const panel = document.getElementById('mlReadinessPanel');
       return panel && panel.querySelectorAll('.ml-readiness-card').length === 3;
-    }, { timeout: 15000 });
+      // 同上：options 此前放在 arg 位，写的 15000 从未生效、实际一直是默认 30s。
+      // 这里**保持既有的实际行为（30s）**，不借修参数位置之名把预算收紧到 15s——
+      // 作者从未观察过 15s 下的表现，收紧属于新引入的风险，不是修复。
+    }, undefined, { timeout: 30000 });
 
     const readinessLayout = await win.evaluate(() => {
       const cards = Array.from(document.querySelectorAll('#mlReadinessPanel .ml-readiness-card'));

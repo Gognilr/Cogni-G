@@ -685,6 +685,14 @@ contextBridge.exposeInMainWorld('api', {
     enter:     (params: unknown)               => ipcRenderer.invoke('sandbox:enter', params),
     exit:      (params: unknown, token?: string) => ipcRenderer.invoke('sandbox:exit', params, token),
   },
+  // V6.4 A2：数据目录变更（change/resetToDefault 需 Capability Token op=datadir.change + admin，
+  // 成功后主进程自动重启；getStatus/browse 只读，browse 仍要 admin 才弹系统目录对话框）
+  dataLocation: {
+    getStatus:      ()                                   => ipcRenderer.invoke('dataLocation:getStatus'),
+    browse:         ()                                   => ipcRenderer.invoke('dataLocation:browse'),
+    change:         (params: unknown, token?: string)    => ipcRenderer.invoke('dataLocation:change', params, token),
+    resetToDefault: (token?: string)                     => ipcRenderer.invoke('dataLocation:resetToDefault', undefined, token),
+  },
   // V4.0 D1：操作员虚拟推演培训（仅沙箱模式可用，非沙箱由主进程返回 SANDBOX_ONLY）
   training: {
     start:        (params: unknown)                                  => ipcRenderer.invoke('training:start', params),

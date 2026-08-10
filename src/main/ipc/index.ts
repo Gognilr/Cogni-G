@@ -20,6 +20,7 @@ import { registerGoldenBatchHandlers } from './golden-batch';
 import { registerIndustryPackHandlers } from './industry-pack';
 import { registerEventHandlers } from './events';
 import { registerSandboxHandlers } from './sandbox';
+import { registerDataLocationHandlers } from './data-location';
 import { registerLabReportHandlers } from './lab-report';
 import { registerPropertyHandlers } from './property';
 import { registerOcrHandlers } from './ocr';
@@ -109,6 +110,8 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerEventHandlers(ctx);
   // H6：训练沙箱模式（sandbox:* 命名空间）
   registerSandboxHandlers(ctx);
+  // V6.4 A2：数据目录变更（dataLocation:* 命名空间，change/reset = admin + datadir.change token + 重启）
+  registerDataLocationHandlers(ctx);
   // P0-B3：化验报告（LIMS）模板解析（labReport:* 命名空间）
   registerLabReportHandlers(ctx);
   // V6.0 G2：表格型 LIMS 本地文件预览/导入；严格复用 LimsFileAdapter 与 historian.import 门。

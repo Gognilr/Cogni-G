@@ -24,7 +24,7 @@ const ARGON2_PARAMS = { parallelism: 1, iterations: 3, memorySize: 65536, hashLe
 const ADMIN_ONLY_CAPABILITY_OPS = new Set([
   'graph.edit', 'graph.reset', 'pack.import', 'collab.import', 'demo.manage', 'model.qualification.assess',
   'model.champion.evaluate', 'model.champion.promote', 'model.champion.rollback',
-  'setting.setSuperDevPassword', 'setting.clearDatabase',
+  'setting.setSuperDevPassword', 'setting.clearDatabase', 'datadir.change',
   'settings.control.admin',
   'backup:create', 'backup:createWithStored', 'backup:setPassword', 'backup:restore',
   'rule.expression.edit', 'rule:deleteConstraintRule', 'rule:confirmDraftRule',

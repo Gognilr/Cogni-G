@@ -15,6 +15,7 @@ import { applySandboxRedirectAtStartup, getSharedUiPreference, setSharedUiPrefer
 import { makeLogger } from './logger';
 import { PRODUCT_VERSION_LABEL } from '../shared/product-version';
 import { resolveAppUserModelId, migrateLegacyUserDataDir, resolveAssetPath } from './product-identity';
+import { applyConfiguredDataDirAtStartup } from './data-location';
 
 const log = makeLogger('App');
 
@@ -38,12 +39,28 @@ let _quitBackupAttempted = false; // W4-3：退出备份仅触发一次
 
   // 冒烟/沙箱走的是独立 userData，与老目录搬迁无关，跳过以免把冒烟目录当成"新目录已存在"。
   if (!process.env.GZT_SMOKE_USERDATA && process.env.GZT_SMOKE !== '1') {
-    const migration = migrateLegacyUserDataDir();
-    if (migration.migrated) {
-      log.info(`[A1] 用户数据目录已搬迁：${migration.legacyPath} → ${migration.targetPath}`
-        + (migration.skipped.length > 0 ? `（目标已存在同名项，跳过：${migration.skipped.join('、')}）` : ''));
-    } else if (migration.reason === 'target_in_use') {
-      log.warn(`[A1] 新旧用户数据目录各自都有主库，按新目录启动、旧目录原样保留：${migration.legacyPath}`);
+    // A2/A1 的失败都必须**中止启动**，但同样必须让用户**看见原因**：静默崩溃和静默开空库
+    // 一样糟——用户不知道数据其实好好地待在配置路径或旧目录里，只会以为数据没了。
+    // showErrorBox 在 app ready 之前即可用，正好覆盖这段极早期的失败。
+    try {
+      // A2：数据目录配置必须在 A1 旧目录搬迁**之前**生效——搬迁的目标应当是"实际存数据的地方"。
+      const dataLoc = applyConfiguredDataDirAtStartup();
+      if (dataLoc.reason === 'redirected') {
+        log.info(`[A2] 数据目录已按配置重定向：${dataLoc.dataDir}（默认目录 ${dataLoc.defaultDir}）`);
+      }
+
+      const migration = migrateLegacyUserDataDir();
+      if (migration.migrated) {
+        log.info(`[A1] 用户数据目录已搬迁：${migration.legacyPath} → ${migration.targetPath}`
+          + (migration.skipped.length > 0 ? `（目标已存在同名项，跳过：${migration.skipped.join('、')}）` : ''));
+      } else if (migration.reason === 'target_in_use') {
+        log.warn(`[A1] 新旧用户数据目录各自都有主库，按新目录启动、旧目录原样保留：${migration.legacyPath}`);
+      }
+    } catch (error) {
+      const message = (error as Error).message || String(error);
+      try { log.error(`[A2/A1] 数据目录解析失败，已中止启动：${message}`); } catch { /* 日志目录可能就是不可用的那个 */ }
+      try { dialog.showErrorBox('无法定位数据目录，已中止启动', message); } catch { /* 无 GUI 时退化为日志 */ }
+      app.exit(1);
     }
   }
 }
