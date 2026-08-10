@@ -5,6 +5,7 @@ import { taskRepository } from '../repositories/task-repository';
 import { recommendationRepository } from '../repositories/recommendation-repository';
 import { processRepository } from '../repositories/process-repository';
 import { settingsRepository } from '../repositories/settings-repository';
+import { scrubOutboundText } from './outbound/outbound-scrub';
 import { PromptTemplateVersion, RenderedPromptMetadata } from '../shared/types';
 
 export interface RenderedPrompt {
@@ -111,13 +112,32 @@ export class PromptRenderingService {
     // 无回退到全局键（D4 定稿：软件未落地真实生产，无老单工艺装机需兼容）——
     // 命中即用、无则空。多工艺装机下各工艺领域块互不串味。
     const domainBlock = this._resolveDomainBlock(taskDetail.task.process_code ?? null);
-    const systemText = [OUTBOUND_SYSTEM_POLICY, domainBlock, segments.role_prompt].filter(Boolean).join('\n\n');
+    const systemTextRaw = [OUTBOUND_SYSTEM_POLICY, domainBlock, segments.role_prompt].filter(Boolean).join('\n\n');
 
     const uiLang = settingsRepository.get('ui_language') ?? 'zh';
-    const userText = uiLang === 'en'
+    const userTextRaw = uiLang === 'en'
       ? `${userTextBase}\n\n[Language instruction] Please write all conclusions, recommendations, and reasoning in English. Field codes, chemical formulas, and numeric values should remain unchanged.`
       : userTextBase;
+
+    // ── V6.4 P3-E：脱敏是本方法的出口不变量，不再只靠发送前一步兜底 ──
+    // 此前 scrubOutboundText 只在 scrubMessagesForOutbound（实际发送的前一步）执行，
+    // 本方法的产物是**未清洗**的：知识段原样带 `焦化分馏塔（C-101）`。模型侧确实被
+    // 消息层拦住了，但产物本身还有两个持久化出口，它们拿到的是未清洗文本：
+    //   ① external_call_audits.rendered_prompt；
+    //   ② distillation_corpus.desensitized_prompt（同行写死 desens_state:'desensitized'）——
+    //      字段名与状态都声称已脱敏，内容却带真实位号，而这张表是 few-shot 语料来源。
+    // 选在渲染出口做而不是只补知识段：逐块打补丁的写法下次新增块又会漏，出口做一次
+    // 才是可断言的不变量，两处持久化也随之名副其实。
+    // 本地路径不清洗——数据不出本机，保留真实名才能激活本机化工知识库（与
+    // scrubMessagesForOutbound 的 isLocalProvider 分支同判据：boundCtx 非空即云端）。
+    // 幂等：别名编号按 node_code 排序确定，与消息层重复执行不会产生第二套代号。
+    // 不触碰 field_code（位号含短横、字段码是蛇形，无子串交集），restore() 回填链路不受影响。
+    const cloud = !!boundCtx;
+    const systemText = cloud ? scrubOutboundText(taskDetail.task.id, systemTextRaw) : systemTextRaw;
+    const userText = cloud ? scrubOutboundText(taskDetail.task.id, userTextRaw) : userTextRaw;
+
     // 预览、hash 与语料关联均覆盖完整出境指令；实际 API 按 system/user 分层发送。
+    // hash 打在清洗后的文本上：它锚定的必须是真正外发/存档的那一份。
     const renderedText = `[system]\n${systemText}\n\n[user]\n${userText}`;
 
     const renderedHash = promptTemplateRepository.computeRenderedPromptHash(renderedText);
@@ -468,7 +488,8 @@ export class PromptRenderingService {
    *   3分 applicable_goal_type = task_type（类型精确匹配）
    *   1分 applicable_goal_type IS NULL（通用，不限任务类型）
    *   -∞  applicable_goal_type = 其他类型（直接排除）
-   * 附加加分：applicable_area/stage/unit_code 与当前任务中的代码吻合各+2分
+   * 位置维度（P3-F）：声明了 applicable_area/stage/unit_code 中任一项的，必须至少命中
+   * 任务的区/工段/单元之一，否则整条剔除；三项全 NULL 的通用经验无条件保留。命中项各 +2 分。
    *
    * 约束规则无任务类型字段，全取已启用规则按优先级+任务字段相关性排序。
    */
@@ -562,10 +583,23 @@ export class PromptRenderingService {
             } else {
               return null; // 其他任务类型，直接排除
             }
+            // V6.4 P3-F：位置维度此前**只加分、不过滤**——与规则侧 P2-A 修复前完全同型。
+            // 一条挂在别的装置区/工段/单元的经验照样进出境文本，并把那台设备的位号带出去。
+            // 保留判据：
+            //   ① 三个位置维度全为 NULL → 通用经验，无条件保留（与规则侧 `*` 同构的安全网）；
+            //   ② 声明了任一位置维度 → 必须至少命中任务的区/工段/单元之一，否则整条剔除。
+            // 用"命中其一"而非"声明的全部都要命中"：任务的 process_units 未必登记全，
+            // 全命中会把区已对上、单元只是没登记的经验也误删。剩余的位号泄露由 P3-E
+            // 的出口清洗覆盖，两条修复是互补的——本条管相关性，E 管标识。
+            const hitArea = !!e.applicable_area_code && taskAreaCodes.has(e.applicable_area_code);
+            const hitStage = !!e.applicable_stage_code && taskStageCodes.has(e.applicable_stage_code);
+            const hitUnit = !!e.applicable_unit_code && taskUnitCodes.has(e.applicable_unit_code);
+            const hasScope = !!(e.applicable_area_code || e.applicable_stage_code || e.applicable_unit_code);
+            if (hasScope && !(hitArea || hitStage || hitUnit)) return null;
             // 位置维度加分：与任务实际存在的代码吻合
-            if (e.applicable_area_code && taskAreaCodes.has(e.applicable_area_code)) score += 2;
-            if (e.applicable_stage_code && taskStageCodes.has(e.applicable_stage_code)) score += 2;
-            if (e.applicable_unit_code && taskUnitCodes.has(e.applicable_unit_code)) score += 2;
+            if (hitArea) score += 2;
+            if (hitStage) score += 2;
+            if (hitUnit) score += 2;
             return { e, score };
           })
           .filter((x): x is { e: typeof allExps[0]; score: number } => x !== null)
@@ -586,7 +620,7 @@ export class PromptRenderingService {
             return `[${e.experience_type}|相关度${score}分|${scopeTag}] 《${e.experience_title}》(${e.owner_expert_name})\n  ${trigger}推荐: ${e.recommended_action}${forbidden}${body}`;
           }).join('\n\n');
         } else {
-          expText = `无与任务类型「${taskType}」匹配的专家经验`;
+          expText = `无与本任务相关的专家经验（库中经验的任务类型或适用装置区/工段/单元均不匹配「${taskType}」任务）`;
         }
       }
     } catch (_err) {

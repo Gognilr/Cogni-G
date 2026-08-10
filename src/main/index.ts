@@ -40,9 +40,10 @@ let _quitBackupAttempted = false; // W4-3：退出备份仅触发一次
   if (!process.env.GZT_SMOKE_USERDATA && process.env.GZT_SMOKE !== '1') {
     const migration = migrateLegacyUserDataDir();
     if (migration.migrated) {
-      log.info(`[A1] 用户数据目录已搬迁：${migration.legacyPath} → ${migration.targetPath}`);
-    } else if (migration.reason === 'target_exists') {
-      log.warn(`[A1] 新旧用户数据目录同时存在，按新目录启动、旧目录原样保留：${migration.legacyPath}`);
+      log.info(`[A1] 用户数据目录已搬迁：${migration.legacyPath} → ${migration.targetPath}`
+        + (migration.skipped.length > 0 ? `（目标已存在同名项，跳过：${migration.skipped.join('、')}）` : ''));
+    } else if (migration.reason === 'target_in_use') {
+      log.warn(`[A1] 新旧用户数据目录各自都有主库，按新目录启动、旧目录原样保留：${migration.legacyPath}`);
     }
   }
 }

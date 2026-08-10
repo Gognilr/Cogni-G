@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { app } from 'electron';
+import { MAIN_DB_FILE_NAME, ARCHIVE_DB_FILE_NAME } from './user-data-layout';
 import { importBuiltinNeedleCokePack, BUILTIN_NEEDLE_COKE_PACK, BUILTIN_PACK_ID } from '../services/industry-pack-service';
 // 平台级基准数据 seed（自本文件抽出，2026-07-01）：import 供内部 createAllTables 调用，
 // 同时 re-export 保持 `import { seedX } from './database'` 的既有外部调用点不变。
@@ -38,13 +39,13 @@ let archiveDb: Database.Database | null = null;
 
 export function getDatabasePath(): string {
   const userDataPath = app.getPath('userData');
-  return path.join(userDataPath, 'chemical-decision.db');
+  return path.join(userDataPath, MAIN_DB_FILE_NAME);
 }
 
 /** P2-T10 冷热分离：获取归档库路径（与主库同目录）*/
 export function getArchiveDatabasePath(): string {
   const userDataPath = app.getPath('userData');
-  return path.join(userDataPath, 'chemical-decision-archive.db');
+  return path.join(userDataPath, ARCHIVE_DB_FILE_NAME);
 }
 
 /**
@@ -373,7 +374,7 @@ function seedBuiltinNeedleCokeDemo(database: Database.Database): void {
   // 这里只给已存在的行补语义，不新建字段）。只写仍未标注的行，绝不覆盖用户已标注的语义。
   seedNeedleCokeFieldSemantics(database);
 
-  // L3 针状焦经济演示地基：虚构价格账套 + 条目/绑定/边际系数。只补缺，不覆盖用户数据。
+  // L3 针状焦经济演示地基：虚构价格账套 + 条目/绑定/边际系数。只补缺，不覆盖用户数据。
   seedNeedleCokeEconomicDemo(database);
 
   // L3 针状焦业务演示地基：放大/黄金批次/谱系小样本。

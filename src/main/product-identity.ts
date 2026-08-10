@@ -12,6 +12,7 @@
 import { app } from 'electron';
 import path from 'path';
 import fs from 'fs';
+import { MAIN_DB_FILE_NAME } from './user-data-layout';
 
 /** 迁移前的 userData 目录名（= 迁移前 `app.getName()` 的取值，即 package.json 的 name）。 */
 export const LEGACY_USER_DATA_DIR_NAME = 'chemical-process-decision-client';
@@ -53,9 +54,16 @@ export function resolveProductName(): string {
 
 export interface UserDataMigrationResult {
   migrated: boolean;
-  reason: 'no_legacy_dir' | 'target_exists' | 'same_path' | 'renamed';
+  /**
+   * `target_in_use` = 目标目录里已经有主库（真的被用过），不合并、不覆盖；
+   * `moved` = 逐项搬入完成。原 `target_exists` 已废弃：它把 Electron 预建的空目录
+   * 也算作"已迁过"，是 A1-F 的根因，语义上必须与"真的被用过"区分开。
+   */
+  reason: 'no_legacy_dir' | 'target_in_use' | 'same_path' | 'moved';
   legacyPath: string;
   targetPath: string;
+  /** 因目标已存在同名项而跳过的条目（正常只会是 Electron 自建的脚手架，如 lockfile）。 */
+  skipped: string[];
 }
 
 export class UserDataMigrationError extends Error {
@@ -75,42 +83,67 @@ export class UserDataMigrationError extends Error {
  * 打开看到的是一个全新空库——现象是"我的数据全没了"，而磁盘上其实一个字节都没丢，
  * 这种故障最伤信任，也最容易被误判成数据损坏。
  *
- * 必须在**任何 userData 消费者被 require 之前**调用（database / logger / ml-paths /
- * backup-trust-service / sandbox-mode 都在模块顶层就解析路径）。
+ * 应尽早调用（database / logger / ml-paths / backup-trust-service / sandbox-mode 都在模块
+ * 顶层解析路径），但**"抢在自己模块之前"救不了这个函数**——见下面 A1-F。
  *
- * 三种情形：
+ * ── A1-F（2026-08-10 实机暴露并修正）────────────────────────────────────────
+ * 原实现以 `fs.existsSync(targetPath)` 判断"是否已经迁过"，而 **Electron 在主模块被求值
+ * 之前就把 userData 目录建好了**（最小复现：只含 `productName` 的空应用，主模块第一行
+ * `fs.existsSync(app.getPath('userData'))` 即为 `true`）。于是该分支恒真，整体搬迁那条路
+ * **一次都没执行过**，交付即死代码；实机表现就是原注释预判的那种"我的数据全没了"——
+ * 现象预判对了，却没防住，因为**目录不是我们的代码建的**。
+ *
+ * 改用两条判据：
+ *   · 目标目录里有没有**主库文件** —— 它是应用写出的第一份不可再生状态，Electron 不会
+ *     代建。有 = 这个目录真的被用过（或已迁完），不合并不覆盖；无 = 只是空脚手架。
+ *   · 搬迁改为**逐项搬入**：目标目录此刻已经存在，`renameSync` 到已存在目录在 Windows 上
+ *     必失败。同名项一律跳过——此时目标里只可能是 Electron 自建的脚手架（`lockfile` 还
+ *     正被本进程占用，抢它只会抛异常），而真正要救的 DB / `ml/` / `db-snapshots/` /
+ *     备份信任锚都不会撞名。
+ *
+ * 四种情形：
+ *   · 路径相同      → 未改名，无事可做；
  *   · 旧目录不存在  → 全新安装，无事可做；
- *   · 新目录已存在  → 已经迁过（或用户已在新目录用起来了），**不动旧目录**，按新目录启动；
- *   · 旧有新无      → `renameSync` 整体搬迁（同盘符是原子的，不会搬到一半）。
+ *   · 目标已有主库  → 真的被用过，**不动旧目录**，按目标启动（两个真实库不替用户合并）；
+ *   · 其余          → 逐项搬入，搬完尝试清掉空的旧目录。
  *
  * 失败必须抛出并中止启动：静默落到空库就是上面说的那种最伤人的故障。
  */
 export function migrateLegacyUserDataDir(): UserDataMigrationResult {
   const targetPath = app.getPath('userData');
   const legacyPath = path.join(app.getPath('appData'), LEGACY_USER_DATA_DIR_NAME);
-  const base: Omit<UserDataMigrationResult, 'migrated' | 'reason'> = { legacyPath, targetPath };
+  const base: Omit<UserDataMigrationResult, 'migrated' | 'reason' | 'skipped'> = { legacyPath, targetPath };
 
   if (path.resolve(legacyPath) === path.resolve(targetPath)) {
-    return { migrated: false, reason: 'same_path', ...base };
+    return { migrated: false, reason: 'same_path', skipped: [], ...base };
   }
   if (!fs.existsSync(legacyPath)) {
-    return { migrated: false, reason: 'no_legacy_dir', ...base };
+    return { migrated: false, reason: 'no_legacy_dir', skipped: [], ...base };
   }
-  if (fs.existsSync(targetPath)) {
-    // 两者都在：不合并、不覆盖。合并两个库没有正确答案，交给人判断比替人做主安全。
-    return { migrated: false, reason: 'target_exists', ...base };
+  if (fs.existsSync(path.join(targetPath, MAIN_DB_FILE_NAME))) {
+    // 目标已被真正用起来了：合并两个库没有正确答案，交给人判断比替人做主安全。
+    return { migrated: false, reason: 'target_in_use', skipped: [], ...base };
   }
+
+  const skipped: string[] = [];
   try {
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.renameSync(legacyPath, targetPath);
+    fs.mkdirSync(targetPath, { recursive: true });
+    for (const entry of fs.readdirSync(legacyPath)) {
+      const from = path.join(legacyPath, entry);
+      const to = path.join(targetPath, entry);
+      if (fs.existsSync(to)) { skipped.push(entry); continue; }
+      fs.renameSync(from, to);
+    }
+    // 搬空后清掉旧目录；删不掉不算失败——下次启动只会再走一遍空搬迁，无副作用。
+    try { fs.rmdirSync(legacyPath); } catch { /* 目录非空或被占用，保留 */ }
   } catch (error) {
     throw new UserDataMigrationError(
       `用户数据目录迁移失败：无法把 ${legacyPath} 搬到 ${targetPath}（${(error as Error).message}）。`
       + '已中止启动以免落到空库——你的数据仍在原目录，一个字节都没丢。'
-      + '请关闭所有本程序实例后重试；若仍失败，可手工把该目录改名为新路径再启动。',
+      + '请关闭所有本程序实例后重试；若仍失败，可手工把该目录内容移入新路径再启动。',
     );
   }
-  return { migrated: true, reason: 'renamed', ...base };
+  return { migrated: true, reason: 'moved', skipped, ...base };
 }
 
 /**
