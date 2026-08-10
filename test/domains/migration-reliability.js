@@ -217,6 +217,56 @@ async function runMigrationReliability({
     }
     await t('场景1 升级前快照已生成(pre-upgrade-*)且重迁至 LATEST',()=>{ if(s1err) throw s1err; assert(s1snapOk,'期望快照生成+版本达标+产物回补'); });
 
+    // —— 场景1b（A1-F 同轮）：升级前快照必须自成一池轮转，且不得误伤滚动池 ——
+    // 原行为是**永不清理**（V5.2 B-1 刻意如此），实测一个月攒 97 MB 且仍在涨。改为按
+    // PRE_UPGRADE_SNAPSHOT_KEEP 轮转后，必须钉死三件事，否则下次有人调回"永不清理"或
+    // 把两个池子写串了都没人知道：
+    //   ① 超出上限的旧升级前快照会被清掉（否则等于没改）；
+    //   ② **新生成的那份必须还在**——先删后建会让"迁移前一定有备份"这条失效；
+    //   ③ 滚动池 snapshot-* 不得被这次轮转误伤（两池靠前缀互斥）。
+    let s1bErr=null, s1bKept=null, s1bRollingKept=null, s1bNewestKept=false;
+    try{
+      const snapDir=path.join(fixDir,'db-snapshots');
+      const KEEP=dbMod.PRE_UPGRADE_SNAPSHOT_KEEP;
+      assert(Number.isInteger(KEEP)&&KEEP>0,'PRE_UPGRADE_SNAPSHOT_KEEP 必须导出为正整数，门才能守住它');
+      // 造 KEEP+3 份"陈旧"的升级前快照（mtime 依次更老），外加 2 份滚动池快照。
+      fs.mkdirSync(snapDir,{recursive:true});
+      for(let i=0;i<KEEP+3;i++){
+        const f=path.join(snapDir,`pre-upgrade-v1-to-v2-stale-${i}.db`);
+        fs.writeFileSync(f,'STALE');
+        const old=Date.now()-(i+10)*86400000;
+        fs.utimesSync(f,new Date(old),new Date(old));
+      }
+      for(let i=0;i<2;i++){
+        const f=path.join(snapDir,`snapshot-rolling-${i}.db`);
+        fs.writeFileSync(f,'ROLL');
+        const old=Date.now()-(i+50)*86400000;
+        fs.utimesSync(f,new Date(old),new Date(old));
+      }
+      // 再跑一次升级 → 触发一份新的升级前快照 + 轮转
+      const s1b=path.join(fixDir,'s1b.db');
+      fs.copyFileSync(baseFix,s1b);
+      { const d=new BetterSqlite(s1b); d.exec(latestArtifact.drop);
+        d.pragma(`user_version = ${LATEST-1}`); d.close(); }
+      dbMod.initDatabase(s1b);
+      const after=fs.readdirSync(snapDir);
+      s1bKept=after.filter(f=>f.startsWith('pre-upgrade-')&&f.endsWith('.db'));
+      // 滚动池数量不是常数：initDatabase 每次都会给健康库补一份 snapshot-*，
+      // 所以只能按**文件名**钉死"我造的那两份还在"，不能断言总数。
+      s1bRollingKept=['snapshot-rolling-0.db','snapshot-rolling-1.db'].filter(f=>after.includes(f));
+      s1bNewestKept=s1bKept.some(f=>!f.includes('stale-'));
+    }catch(e){ s1bErr=e; }
+    await t('场景1b 升级前快照自成一池按上限轮转，保住新生成的那份且不误伤滚动池',()=>{
+      if(s1bErr) throw s1bErr;
+      assertEq(s1bKept.length,dbMod.PRE_UPGRADE_SNAPSHOT_KEEP,
+        `升级前快照应轮转至上限 ${dbMod.PRE_UPGRADE_SNAPSHOT_KEEP} 份，实际 ${s1bKept.length} 份：`
+        +'数量不减说明轮转没生效（回到无上限增长），数量更少说明连新生成的也删了');
+      assert(s1bNewestKept,
+        '本次新生成的升级前快照被轮掉了——先删后建会让"迁移前一定有备份"这条验收失效');
+      assertEq(s1bRollingKept.length,2,
+        `滚动池 snapshot-* 被升级前轮转误伤：预置的 2 份只剩 ${s1bRollingKept.length} 份（${s1bRollingKept.join('、')}）`);
+    });
+
     // —— 场景2（R-1 硬停）——
     // 显式钉死 v16→v17：回退到 16 但保留 v17 已加的 scaleup_runs 列 → 重迁 v17 ALTER 撞
     // "duplicate column" → MigrationError。历史包已冻结（v17 永远是该 ALTER 包），本场景对

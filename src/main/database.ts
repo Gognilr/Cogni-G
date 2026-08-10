@@ -115,16 +115,41 @@ export function closeArchiveDatabase(): void {
 // 产出一份干净单文件快照（轮转保留最近 N 份）；②若 quick_check 发现损坏，自动回滚到最近健康
 // 快照（损坏库改名封存、绝不直接删）。自包含、无需密码/UI；快照目录 = 主库同级 db-snapshots/。
 const DB_SNAPSHOT_KEEP = 5;
+/**
+ * A1-F 同轮（2026-08-10）：升级前快照的独立保留上限。
+ *
+ * 原行为是**永不清理**，且这是刻意的——V5.2 B-1 验收明写"独立于滚动池、不被 5 份轮转
+ * 清理"。但那条验收要的是「每次破坏性迁移之前必须有一份备份」，不是「永久保留全部历史
+ * 备份」。实测一台开发机在一个月内攒了 11 份共 97 MB 且仍在涨，现场机器上这是无上限的
+ * 磁盘增长。这里给它一个**独立于滚动池的、更宽的**上限，验收意图不变。
+ *
+ * 取 3 而不是 5：回滚到 5 次升级之前的状态在实践中没有价值——那要连带丢掉这期间写入的
+ * 全部数据。真正有用的只有"最近这次升级搞坏了，退回去"，3 份是给"短时间内连跑两次升级"
+ * 留的余量。
+ *
+ * **代价（如实登记）**：此后无法回滚任意久远的某次迁移。若到 v90 才发现 v57 那包写错，
+ * `v41→v57` 的快照已被轮掉。需要那种可追溯性的场合，应当另做外部归档，而不是靠这个池子
+ * 无限堆积。
+ */
+export const PRE_UPGRADE_SNAPSHOT_KEEP = 3;
 function _dbSnapshotDir(dbPath: string): string {
   return path.join(path.dirname(dbPath), 'db-snapshots');
 }
-function _listSnapshots(dir: string): string[] {
+/**
+ * 按前缀列出快照，新→旧。两个池子靠前缀严格互斥：滚动池是 `snapshot-`，升级前池是
+ * `pre-upgrade-`，后者不以前者开头，所以滚动轮转永远碰不到升级前快照（V5.2 B-1 的隔离
+ * 要求由这里保证，不是靠调用方自觉）。
+ */
+function _listSnapshotsByPrefix(dir: string, prefix: string): string[] {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir)
-    .filter(f => f.startsWith('snapshot-') && f.endsWith('.db'))
+    .filter(f => f.startsWith(prefix) && f.endsWith('.db'))
     .map(f => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
     .sort((a, b) => b.t - a.t)
     .map(x => path.join(dir, x.f));
+}
+function _listSnapshots(dir: string): string[] {
+  return _listSnapshotsByPrefix(dir, 'snapshot-');
 }
 function _takeRollingSnapshot(dbPath: string): void {
   try {
@@ -198,8 +223,10 @@ function guardDatabaseHealth(dbPath: string): void {
 /**
  * V5.2 M2（审计 B-1）：存量库升级前专属快照。
  * 仅当库已完成基线（user_version≥1）且注册表有更高版本待应用时触发，在迁移执行**前**落一份
- * 带 `from→to` 版本标签、**独立于滚动池、不被 5 份轮转清理**的快照（文件名前缀 `pre-upgrade-`，
- * 而滚动清理只匹配 `snapshot-` 前缀）。
+ * 带 `from→to` 版本标签、**独立于滚动池**的快照（文件名前缀 `pre-upgrade-`，而滚动清理只匹配
+ * `snapshot-` 前缀）。
+ * A1-F 同轮修正：原为**永不清理**，实测一个月攒 97 MB 且仍在涨；改为按 `PRE_UPGRADE_SNAPSHOT_KEEP`
+ * 自成一池轮转（仍不受 `DB_SNAPSHOT_KEEP` 影响）。取舍见该常量注释。
  * 失败**不吞错**（审计 R-2/M2 验收：保留现场日志与备份路径）——抛 MigrationError 让启动硬停、
  * 拒绝在"无升级前备份"的情况下执行破坏性迁移，原库保持不动。
  */
@@ -216,8 +243,21 @@ function _takePreUpgradeSnapshot(
     const plan = getMigrationPlan(fromVersion).map(p => `v${p.version}`).join(',');
     log.info(
       `[DB Migration] 升级前快照已生成：${path.basename(target)}`
-      + `（v${fromVersion}→v${toVersion}，待应用 ${plan}；独立保留、不参与滚动轮转）`
+      + `（v${fromVersion}→v${toVersion}，待应用 ${plan}；不参与 ${DB_SNAPSHOT_KEEP} 份滚动池，`
+      + `按自身上限保留最近 ${PRE_UPGRADE_SNAPSHOT_KEEP} 份）`
     );
+    // 轮转必须在新快照**落盘成功之后**：先删后建一旦建失败，就成了"备份比原来还少"，
+    // 而本函数的整个存在意义就是"迁移前一定有备份"。
+    // 清理失败只记日志、不抛：它是磁盘卫生，不是安全属性；生成失败才必须硬停（见下方 catch）。
+    try {
+      const stale = _listSnapshotsByPrefix(dir, 'pre-upgrade-').slice(PRE_UPGRADE_SNAPSHOT_KEEP);
+      for (const old of stale) fs.unlinkSync(old);
+      if (stale.length > 0) {
+        log.info(`[DB Migration] 升级前快照轮转：已清理 ${stale.length} 份超出上限的旧快照`);
+      }
+    } catch (e) {
+      log.warn(`[DB Migration] 升级前快照轮转失败（不阻断迁移）：${(e as Error).message}`);
+    }
   } catch (e) {
     const msg =
       `[DB Migration] 升级前快照生成失败，拒绝在无备份下执行 v${fromVersion}→v${toVersion} 迁移。`
