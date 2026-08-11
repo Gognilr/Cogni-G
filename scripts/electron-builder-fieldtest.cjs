@@ -1,0 +1,63 @@
+'use strict';
+
+/**
+ * **现场功能测试包**的 electron-builder 配置——**不是发布配置，永远不要用它出正式包**。
+ *
+ * 与 `electron-builder-release.cjs` 的区别，以及为什么要单独存在：
+ *
+ * - 正式配置只消费 `ml-release-build.js` 注入的、经 `ml-artifact.manifest.json` 逐文件
+ *   验证过的 staging，并**明令禁止**任何 `extraResources` 直接读 `ml/dist` / `ml/models`
+ *   （见 `electron-release-config.js` 的 `releaseConfigError('release 配置不得绕过 manifest…')`）。
+ *   那道闸是为了防止正式包混进未经验证的本地产物，**本文件不碰它、也不放宽它**。
+ * - 但正式路径还要求「完全 clean 的 commit」+「受控离线 wheelhouse」，这在需要拿一个包
+ *   去另一台无 Python 的机器做功能验证时并不成立——而那件事本身是正当的。
+ *
+ * 本配置只消费 `prepare-fieldtest-ml-staging.js` 摆好的 staging（侧车 + 模型 + **重新生成
+ * 并复验过的**信任清单），产出一个**未签名、无 provenance、无 SBOM 绑定**的功能测试包。
+ * 对应的四轴事实：可用于验证功能，**发布轴仍为 No-Go**。
+ *
+ * 必须显式设 `COGNIG_FIELD_TEST_BUILD=1` 才生效——防的不是攻击者，是三个月后
+ * 有人顺手 `--config scripts/electron-builder-fieldtest.cjs` 就把产物当发布包发出去。
+ */
+
+const fs = require('fs');
+const path = require('path');
+const packageJson = require('../package.json');
+const { verifyTrustManifests } = require('./generate-ml-trust-manifests');
+
+if (process.env.COGNIG_FIELD_TEST_BUILD !== '1') {
+  throw new Error(
+    '拒绝构建：本配置只产出**未签名的现场功能测试包**，不是发布产物。'
+    + '确认用途后设 COGNIG_FIELD_TEST_BUILD=1 再运行；正式发布请走 npm run verify:release。',
+  );
+}
+
+const staging = process.env.COGNIG_FIELD_TEST_STAGING;
+if (!staging || !path.isAbsolute(staging)) {
+  throw new Error('COGNIG_FIELD_TEST_STAGING 必须是 prepare-fieldtest-ml-staging.js 产出的绝对路径');
+}
+
+const exeName = process.platform === 'win32' ? 'ml_server.exe' : 'ml_server';
+const sidecarExe = path.join(staging, 'ml_server', exeName);
+const stagedModels = path.join(staging, 'ml_models');
+if (!fs.existsSync(sidecarExe)) throw new Error(`staging 里没有 ML 侧车：${sidecarExe}`);
+if (!fs.existsSync(stagedModels)) throw new Error(`staging 里没有模型目录：${stagedModels}`);
+
+// 打包前再验一次信任清单：staging 是外部传进来的目录，配置文件不该信任调用方说它验过了。
+// 清单与工件对不上时，目标机器上的表现是"ML 服务在、一加载模型就被拒"——那时离根因很远。
+const sourceDateEpoch = Number.parseInt(process.env.COGNIG_FIELD_TEST_EPOCH || '', 10);
+if (!Number.isInteger(sourceDateEpoch) || sourceDateEpoch < 0) {
+  throw new Error('COGNIG_FIELD_TEST_EPOCH 必须与生成清单时使用的值一致（prepare 脚本会打印）');
+}
+verifyTrustManifests({ modelsRoot: stagedModels, sourceDateEpoch });
+
+module.exports = {
+  ...packageJson.build,
+  extraResources: [
+    // 与 `getMlBundlePath()` / `seedBundledMlModels()` 期望的打包态布局逐字对齐：
+    //   resources/cognig-ml-release/ml_server/ml_server.exe（+ _internal/）
+    //   resources/cognig-ml-release/ml_models/<process_code>/…
+    { from: staging, to: 'cognig-ml-release/', filter: ['**/*'] },
+    ...(Array.isArray(packageJson.build.extraResources) ? packageJson.build.extraResources : []),
+  ],
+};
