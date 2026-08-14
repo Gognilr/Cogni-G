@@ -16,7 +16,9 @@ import { ipcOk, ipcErr } from '../ipc-result';
 import { configurationChangeSetService } from '../../services/configuration-change-set-service';
 
 export function registerEconomicsHandlers(ctx: IpcContext): void {
-  // W6：高风险账套必须走配置变更集；统一调用点只用于 fail-closed，禁止吞掉治理拒绝。
+  // V6.4 R3（负责人 2026-08-13 裁定「高风险配置不走变更集」）：账套系数直接编辑是正式路径，
+  // 由 requireEditToken 的 graph.edit 令牌授权；registerAutoApplied 补记 APPLIED 快照留痕。
+  // 必须在调用方事务内调用，且不得 try/catch 吞掉——补记失败要连带主写入一起回滚。
   const autoRegister = (fieldCode: string, before: unknown, after: unknown): void => {
     const user = ctx.currentUser();
     const actor = user.display_name || user.username;

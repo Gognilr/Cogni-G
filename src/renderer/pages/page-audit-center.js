@@ -791,7 +791,7 @@ window._saveFieldClassification = async function() {
   if (!code) { showToast(t('字段编码不能为空'), 'error'); return; }
   try {
     var res = await window.api.field.setClassification({ field_code: code, field_category: cat, classification: cls, notes: notes });
-    if (res && res.ok === false) { showToast(res.error || t('保存失败'), 'error'); return; }
+    if (res && res.ok === false) { showToast(gwApiErr(res, t('保存失败')), 'error'); return; }
     closeModal();
     showToast(t('已保存字段分级'), 'success');
     _loadFieldClassificationMatrix();
@@ -822,7 +822,7 @@ window.deleteFieldClassificationRow = function(fieldCode) {
   showConfirmModal(t('确定删除字段「') + fieldCode + t('」的分级配置？删除后该字段将按默认 B 类处理。'), async function() {
     try {
       var res = await window.api.field.deleteClassification(fieldCode);
-      if (res && res.ok === false) { showToast(res.error || t('删除失败'), 'error'); return; }
+      if (res && res.ok === false) { showToast(gwApiErr(res, t('删除失败')), 'error'); return; }
       showToast(t('已删除'), 'success');
       _loadFieldClassificationMatrix();
     } catch (e) {

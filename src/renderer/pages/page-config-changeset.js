@@ -9,11 +9,15 @@
 
 var _ccsSelectedId = null;
 var _ccsDomain = 'INDUSTRIAL_LIMIT';
+var _ccsProcessOptions = null;
+var _ccsFieldOptions = null;
 
+// 服务层还支持 CONSTRAINT_RULE / GRAPH_REVISION；这两个域当前没有变更集 UI 表单，
+// 走各自的直接 IPC / 行业包路径。不要把“服务端已支持”误报成“本页可编辑”。
 var CCS_DOMAIN_LABELS = {
   INDUSTRIAL_LIMIT: '物理极值',
   FIELD_CLASSIFICATION: '字段分级',
-  RULE: '约束规则',
+  RULE: '表达式约束',
   ECONOMIC_PRICE_BOOK: '账套价格',
 };
 var CCS_STATUS_LABELS = {
@@ -22,7 +26,7 @@ var CCS_STATUS_LABELS = {
 };
 
 function _ccsUnwrap(r) { return (r && r.ok && r.data !== undefined) ? r.data : (r && r.ok === undefined ? r : null); }
-function _ccsErr(r) { return (r && r.ok === false) ? (r.error || r.message || t('操作失败')) : null; }
+function _ccsErr(r) { return (r && r.ok === false) ? gwApiErr(r, t('操作失败')) : null; }
 
 function _ccsStatusBadge(status) {
   var key = String(status || 'DRAFT').toUpperCase();
@@ -72,6 +76,37 @@ function _ccsCard(r, impact) {
     + '</div>';
 }
 
+async function _ccsLoadFormOptions() {
+  if (_ccsProcessOptions === null) {
+    _ccsProcessOptions = [];
+    try {
+      var pr = await window.api.graph.listProcesses();
+      var processes = (pr && pr.ok && Array.isArray(pr.data)) ? pr.data : (Array.isArray(pr) ? pr : []);
+      _ccsProcessOptions = processes.map(function (p) {
+        return { code: p.process_code, name: p.process_name || p.process_code };
+      }).filter(function (p) { return p.code; });
+    } catch (e) { _ccsProcessOptions = []; }
+  }
+  if (_ccsFieldOptions === null) {
+    _ccsFieldOptions = [];
+    try {
+      var fr = await window.api.dict.listFields();
+      var fields = (fr && fr.ok && Array.isArray(fr.data)) ? fr.data : (Array.isArray(fr) ? fr : []);
+      _ccsFieldOptions = fields.map(function (f) {
+        return { code: f.field_code, name: f.field_name || f.field_code };
+      }).filter(function (f) { return f.code; });
+    } catch (e) { _ccsFieldOptions = []; }
+  }
+}
+
+function _ccsOptionList(options, emptyLabel) {
+  var html = '<option value="">' + t(emptyLabel) + '</option>';
+  (options || []).forEach(function (option) {
+    html += '<option value="' + escapeHtml(option.code) + '">' + escapeHtml(option.name || option.code) + '</option>';
+  });
+  return html;
+}
+
 // 规则 #16 L2：六格影响面证据卡
 function _ccsSixGrid(r, s) {
   function cell(label, val) { return '<div class="ccs-grid-cell"><span class="ccs-grid-k">' + t(label) + '</span><span class="ccs-grid-v">' + escapeHtml(String(val)) + '</span></div>'; }
@@ -119,7 +154,10 @@ async function _ccsRenderDetail(el) {
   }
   html += '</div>';
 
-  if (isDraft) { html += _ccsAddItemForm(); }
+  if (isDraft) {
+    await _ccsLoadFormOptions();
+    html += _ccsAddItemForm();
+  }
 
   // L3 全文 diff 抽屉入口
   if (impact) { html += '<div class="ccs-actions-row"><button class="btn btn-outline" ' + gwAction('ccs.showL3') + '>' + t('查看完整影响详情') + '</button></div>'; }
@@ -147,9 +185,9 @@ async function _ccsRenderDetail(el) {
 
 function _ccsAfterSummary(domain, after) {
   if (domain === 'INDUSTRIAL_LIMIT') return t('区间 [{min}, {max}] {unit}', { min: after.min_value, max: after.max_value, unit: after.unit || '' });
-  if (domain === 'FIELD_CLASSIFICATION') return t('分级 {c}｜外发 {s}', { c: after.classification, s: after.external_send_allowed ? t('允许') : t('禁止') });
-  if (domain === 'ECONOMIC_PRICE_BOOK') return t('系数 {v} {cur}', { v: after.value, cur: after.currency || 'CNY' });
-  if (domain === 'RULE') return t('{n}｜{sev}｜{en}', { n: after.name || '', sev: after.severity || 'hard', en: after.enabled ? t('启用') : t('停用') });
+  if (domain === 'FIELD_CLASSIFICATION') return t('类目 {cat}｜分级 {c}｜外发 {s}｜备注 {note}', { cat: after.field_category || '—', c: after.classification, s: after.external_send_allowed ? t('允许') : t('禁止'), note: after.notes || '—' });
+  if (domain === 'ECONOMIC_PRICE_BOOK') return t('系数类型 {type}｜数值 {v} {cur}｜备注 {note}', { type: after.coeff_type || '—', v: after.value, cur: after.currency || 'CNY', note: after.note || '—' });
+  if (domain === 'RULE') return t('{n}｜{sev}｜{en}｜工艺 {process}｜表达式已结构化', { n: after.name || '', sev: after.severity || 'hard', en: after.enabled ? t('启用') : t('停用'), process: after.process_code || '—' });
   return '';
 }
 
@@ -167,17 +205,31 @@ function _ccsAddItemForm() {
       + _ccsRow('单位', '<input id="ccsUnit" type="text" placeholder="℃">');
   } else if (d === 'FIELD_CLASSIFICATION') {
     fields = _ccsRow('字段编码 (field_code)', '<input id="ccsKey" type="text">')
+      + _ccsRow('字段类目', '<select id="ccsFieldCategory"><option value="process">工艺参数</option><option value="raw_material">原料字段</option><option value="intermediate">中间产物</option><option value="product">产品字段</option><option value="metric">指标字段</option><option value="process_metric">process_metric</option></select>')
       + _ccsRow('分级', '<select id="ccsClass"><option value="A">A</option><option value="B" selected>B</option><option value="C">C</option></select>')
       + _ccsRow('允许外发', '<input id="ccsSend" type="checkbox">')
-      + _ccsRow('恢复白名单', '<input id="ccsRestore" type="checkbox">');
+      + _ccsRow('恢复白名单', '<input id="ccsRestore" type="checkbox">')
+      + _ccsRow('备注', '<textarea id="ccsNotes" rows="2" maxlength="2000"></textarea>');
   } else if (d === 'ECONOMIC_PRICE_BOOK') {
     fields = _ccsRow('字段编码 (field_code)', '<input id="ccsKey" type="text">')
+      + _ccsRow('系数类型', '<select id="ccsCoeffType"><option value="per_unit_change">per_unit_change</option><option value="percentage_change">percentage_change</option><option value="fixed_amount">fixed_amount</option><option value="per_batch">per_batch</option><option value="per_ton">per_ton</option></select>')
       + _ccsRow('经济系数值', '<input id="ccsVal" type="number" step="any">')
-      + _ccsRow('币种', '<input id="ccsCur" type="text" value="CNY">');
+      + _ccsRow('币种', '<input id="ccsCur" type="text" value="CNY">')
+      + _ccsRow('备注', '<textarea id="ccsNote" rows="2" maxlength="2000"></textarea>');
   } else if (d === 'RULE') {
     fields = _ccsRow('规则 ID', '<input id="ccsKey" type="number">')
       + _ccsRow('规则名称', '<input id="ccsName" type="text">')
       + _ccsRow('严重级', '<select id="ccsSev"><option value="hard" selected>hard</option><option value="soft">soft</option></select>')
+      + _ccsRow('工艺作用域', '<select id="ccsProcessCode">' + _ccsOptionList(_ccsProcessOptions, '— 无工艺作用域 —') + '</select>')
+      + '<div class="ccs-structured-editor"><div class="ccs-structured-title">' + t('表达式（结构化构建，禁止裸 JSON）') + '</div>'
+      + _ccsRow('左操作数', '<select id="ccsExprLeftType" ' + gwAction.on('change', 'ccs.exprOperandTypeChange', 'Left') + '><option value="field" selected>字段</option><option value="const">数值</option></select>'
+        + '<select id="ccsExprLeftField">' + _ccsOptionList(_ccsFieldOptions, '— 选择字段 —') + '</select>'
+        + '<input id="ccsExprLeftConst" type="number" step="any" style="display:none">')
+      + _ccsRow('比较符', '<select id="ccsExprOp"><option value=">">大于 &gt;</option><option value=">=">大于等于 ≥</option><option value="<">小于 &lt;</option><option value="<=">小于等于 ≤</option><option value="==">等于 =</option><option value="!=">不等于 ≠</option></select>')
+      + _ccsRow('右操作数', '<select id="ccsExprRightType" ' + gwAction.on('change', 'ccs.exprOperandTypeChange', 'Right') + '><option value="field">字段</option><option value="const" selected>数值</option></select>'
+        + '<select id="ccsExprRightField" style="display:none">' + _ccsOptionList(_ccsFieldOptions, '— 选择字段 —') + '</select>'
+        + '<input id="ccsExprRightConst" type="number" step="any">')
+      + '</div>'
       + _ccsRow('启用', '<input id="ccsEnabled" type="checkbox" checked>');
   }
   return '<div class="data-panel ccs-addform"><h4 class="ccs-h4">' + t('添加变更项') + '</h4>'
@@ -193,6 +245,24 @@ function _ccsRow(label, control) {
 function _ccsVal(id) { var e = document.getElementById(id); return e ? e.value : ''; }
 function _ccsChk(id) { var e = document.getElementById(id); return !!(e && e.checked); }
 
+function _ccsExprOperand(side) {
+  var type = _ccsVal('ccsExpr' + side + 'Type') || 'field';
+  if (type === 'const') {
+    var value = parseFloat(_ccsVal('ccsExpr' + side + 'Const'));
+    return Number.isFinite(value) ? { t: 'const', v: value } : null;
+  }
+  var code = _ccsVal('ccsExpr' + side + 'Field').trim();
+  return code ? { t: 'field', code: code } : null;
+}
+
+function _ccsToggleExprOperand(side) {
+  var type = _ccsVal('ccsExpr' + side + 'Type') || 'field';
+  var field = document.getElementById('ccsExpr' + side + 'Field');
+  var constant = document.getElementById('ccsExpr' + side + 'Const');
+  if (field) field.style.display = type === 'field' ? '' : 'none';
+  if (constant) constant.style.display = type === 'const' ? '' : 'none';
+}
+
 function _ccsCollectAfter(domain) {
   if (_ccsChk('ccsDelete')) return { key: _ccsVal('ccsKey').trim(), after: null };
   if (domain === 'INDUSTRIAL_LIMIT') {
@@ -201,15 +271,18 @@ function _ccsCollectAfter(domain) {
   }
   if (domain === 'FIELD_CLASSIFICATION') {
     var fk = _ccsVal('ccsKey').trim();
-    return { key: fk, after: { field_code: fk, classification: _ccsVal('ccsClass'), external_send_allowed: _ccsChk('ccsSend') ? 1 : 0, restore_whitelist: _ccsChk('ccsRestore') ? 1 : 0 } };
+    return { key: fk, after: { field_code: fk, field_category: _ccsVal('ccsFieldCategory') || 'process_metric', classification: _ccsVal('ccsClass'), external_send_allowed: _ccsChk('ccsSend') ? 1 : 0, restore_whitelist: _ccsChk('ccsRestore') ? 1 : 0, notes: _ccsVal('ccsNotes').trim() || null } };
   }
   if (domain === 'ECONOMIC_PRICE_BOOK') {
     var ek = _ccsVal('ccsKey').trim();
-    return { key: ek, after: { field_code: ek, value: parseFloat(_ccsVal('ccsVal')), currency: _ccsVal('ccsCur').trim() || 'CNY' } };
+    return { key: ek, after: { field_code: ek, coeff_type: _ccsVal('ccsCoeffType') || 'per_unit_change', value: parseFloat(_ccsVal('ccsVal')), currency: _ccsVal('ccsCur').trim() || 'CNY', note: _ccsVal('ccsNote').trim() || null } };
   }
   if (domain === 'RULE') {
     var rk = _ccsVal('ccsKey').trim();
-    return { key: rk, after: { id: parseInt(rk, 10), name: _ccsVal('ccsName').trim(), severity: _ccsVal('ccsSev'), enabled: _ccsChk('ccsEnabled') ? 1 : 0 } };
+    var left = _ccsExprOperand('Left');
+    var right = _ccsExprOperand('Right');
+    var expr = left && right ? { t: 'bin', op: _ccsVal('ccsExprOp') || '>', l: left, r: right } : {};
+    return { key: rk, after: { id: parseInt(rk, 10), name: _ccsVal('ccsName').trim(), process_code: _ccsVal('ccsProcessCode').trim() || null, expr_json: JSON.stringify(expr), severity: _ccsVal('ccsSev'), enabled: _ccsChk('ccsEnabled') ? 1 : 0 } };
   }
   return { key: '', after: null };
 }
@@ -239,6 +312,7 @@ function _ccsCollectAfter(domain) {
     'ccs.openDetail': function (id) { _ccsSelectedId = id; reload(); },
     'ccs.backToList': function () { _ccsSelectedId = null; reload(); },
     'ccs.domainChange': function () { _ccsDomain = _ccsVal('ccsDomain') || 'INDUSTRIAL_LIMIT'; reload(); },
+    'ccs.exprOperandTypeChange': function (side) { _ccsToggleExprOperand(side); },
     'ccs.addItem': async function () {
       var collected = _ccsCollectAfter(_ccsDomain);
       if (!collected.key) { if (window.showToast) showToast(t('请填写目标编码'), 'error'); return; }

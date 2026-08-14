@@ -74,6 +74,13 @@ V6.3 收口的是**安全控制面与仓库门**，其四轴中的"运行时可�
 | **A2** | ✅ | P1 | 数据目录可配置（现场可把库放到非系统盘／IT 有备份的卷），目标不可用时 fail-closed 不回落 | 现场部署提问 | A1-F | TC64-DATADIR | Opus ⚠ |
 | **A1-F** | ✅ | P0 | A1 userData 一次性搬迁从未生效（Electron 先建目录 → `target_exists` 恒真），升级用户开到空库；同轮修 `pre-upgrade-*` 快照无上限增长 | 实机启动暴露 | A1 | TC64-AUMID（扩） + SM2 场景 1b | Opus ⚠ |
 | **P3** | ✅ | P0 | 知识段纳入脱敏管线（渲染产物即已清洗，含两处 `desensitized` 错标）+ 专家经验位置维度过滤 | P2 遗留的两条未闭合边界 | P2 | TC64-PROMPT-DESENS | Opus ⚠ |
+| **R1** | ✅ | P0 | What-if 单点/扫描把覆盖值写进 `TaskContextPackage` 里**不存在**的扁平键，滑块与响应曲线对预测零影响 | 2026-08-13 复核 | — | TC64-WHATIF-OVERRIDE | Opus ⚠ |
+| **R2** | ✅ | P0 | 异常诊断 Tab 用 `.success` 判 `IpcResult`，症状加载与诊断执行恒失败 | 2026-08-13 复核 | — | TC64-DIAG-REACH | Haiku |
+| **R3** | ✅ | P0 | 高风险配置直改解封（负责人裁定**不走变更集**）：网关硬拦 + `registerAutoApplied` 双层堵死 18 个通道 | 2026-08-13 复核 + 负责人裁定 | — | TC64-HIGHRISK-DIRECT | Opus ⚠ |
+| **R4** | ✅ | P0 | 变更集"半张表单覆盖整行"静默清空未在表单里的列（表达式清空、分级类目重置、系数类型重置） | 2026-08-13 复核 | R3 | TC64-CCS-PARTIAL | Codex 主协调（服务层 + 渲染层 + 门） |
+| **R5** | ✅ | P1 | `historian_samples.sampled_at` 同列混存壁钟与 UTC 两种口径，SQL 字符串范围查询按本地口径构造 | 2026-08-13 复核 | — | TC64-TS-CANON | Opus ⚠ |
+| **R6** | ✅ | P1 | 数据目录搬迁整目录搬（含 Chromium 运行期句柄）+ 跨卷复制中途失败残留不回收，重试被静默跳过 | 2026-08-13 复核 | — | TC64-MOVE-SAFETY | Opus ⚠ |
+| **R7** | ✅ | P2 | 四处失败分支读 `res.error`（`ipcErr` 实为 `errorMsg`），真实原因被替换成无信息文案 | 2026-08-13 复核 | R3 | TC64-ERRFIELD | Codex 主协调（渲染层 + 门） |
 
 说明：
 
@@ -82,6 +89,9 @@ V6.3 收口的是**安全控制面与仓库门**，其四轴中的"运行时可�
 - 唯一被主动剔除的是问题 7 的 C 方案（用 `to` 级自己的模型做预测），理由是**命题自相矛盾**而非排期——详见 Q1 规格。剔除范围要写进完成记录，不得悄悄漏掉。
 - B1～B4 一律要求"**先证明缺陷（红），再证明修复（绿）**"，且负向用例必须从真实 IPC 发起——夹具直接调 service 或直接写库不算（V6.3 S4~S6 的教训）。
 - 本清单不预占迁移号。B2 删列、B3 加 CHECK、D1 建表、Q1 建映射表、X2 加唯一约束**都需要迁移**，实施时必须从 `src/main/migrations/registry.ts` **现读实际 head** 再 +1，并优先考虑合包以免版本号碎片化。
+- **R1～R7 是 2026-08-13 全项目复核（Claude Opus 5，只读）暴露的既有缺陷**，一条都不是本战线改动引入的。共同点是**仓库门全绿但功能是死的或结果是错的**——与 §1 归纳的 V6.4 主题同型，因此并入本战线而不另立。**七项预计均不需要迁移**（R5 按第 6 条纪律不做存量回填），实施前仍须现读 `registry.ts` 确认。
+- **R3 的范围由负责人 2026-08-13 裁定**：高风险配置**不强制走变更集**。因此 R3 是"解封直改"，不是"补齐变更集入口"。变更集作为**可选**的复核流程保留，但不再是这些配置的唯一通道；R4 修的是变更集自身的数据破坏缺陷，与该裁定不冲突。
+- R1～R7 由 ChatGPT 执行、主协调者复核。模型建议列仍按能力档标注：`⚠` 项不得下放给机械编辑代理，交付后由主协调者按本节第 2 条（门要守能力不守实现）逐条复核。
 
 ---
 
@@ -484,6 +494,226 @@ PROBE 主模块求值时目录是否已存在 = true
 
 ---
 
+### R1 · What-if 覆盖打在不存在的键，滑块与响应曲线对预测零影响
+
+**根因（已实证，非推测）**：
+
+1. `taskContextBuilder.build()` 的返回类型 `TaskContextPackage`（`src/shared/types/process.ts:259`）**没有** `process_metric_values` 这个键——工艺参数嵌在 `layer3_process_dynamic[].stages[].units[].metrics[]`。
+2. `ml:whatIfPoint`（`src/main/ipc/ml.ts:1854`）与 `ml:whatIfSweep`（`:1793`）都只遍历 `modCtx['process_metric_values']`。该键恒为 `undefined`，于是走兜底分支**新建一个顶层数组**把覆盖值塞进去。
+3. ML 侧 `_extract_feature_row`（`ml/engines/common.py:250`）的工艺参数**只**取自 `layer3_process_dynamic[...].metrics[].actual_value`，从不读顶层 `process_metric_values`。
+
+**用户可见后果**：ML 监控页 What-if 面板拖动任何滑块，"联动预测"数字不变；点响应曲线，20 个采样点得到一条水平直线，而界面把它当作"该参数对目标无影响"的结论呈现——**错误结论比无结论更坏**。
+
+**同类缺陷本仓库已修过两次，这两处是漏网**：`ml:computeGainMatrix` 的 `#B3-4`（`ml.ts:1675` 注释原文："±扰动对模型输入零影响 → 中心差分恒为 0 → 整张增益矩阵全 ≈0"）与 `#22②`（`ml.ts:1596`）。**正确实现已存在**：`whatif-service.ts:376` 的 `applyNestedOverrides`。
+
+范围：
+
+1. 抽出**唯一实现**的嵌套覆盖函数（复用 `whatif-service.ts` 的 `applyNestedOverrides` 语义，或提为共享工具），让 `whatIfPoint`、`whatIfSweep`、`computeGainMatrix` 三处共用——三份各自演化的覆盖代码正是本缺陷的成因。
+2. 覆盖函数必须**返回未命中的 field_code 列表**。当前两处的兜底"没命中就 push 一条新记录"是伪装成健壮性的静默失败：字段不在图谱里就该**如实告诉用户"该字段不在本任务的工艺拓扑中，无法参与 What-if"**，而不是编一条模型根本不读的记录。
+3. 顺带核对 `_wiState.sliders` 的字段来源（`page-ml-monitor.js`）与 layer3 实际字段集是否一致，避免修好覆盖后大量字段落进"未命中"。
+
+完成门 **TC64-WHATIF-OVERRIDE**（先红后绿）：
+
+- ① **先证明缺陷**：用真实任务上下文调 `whatIfPoint`，对同一字段传两个差异极大的覆盖值，断言修复前**两次预测完全相同**（这就是当前行为，本门据此才证明得了任何事）。
+- ② 修复后断言两次预测不同，且第二次的输入特征行里该 `field_code` 等于覆盖值（读 `_extract_feature_row` 的等价路径或 ML 回执，不靠"源码里出现 layer3 字符串"的形状断言）。
+- ③ `whatIfSweep` 的 20 点曲线断言**至少两点预测不等**（修复前必然全等）。
+- ④ 未命中字段必须出现在返回的未命中列表里，且不得被 push 进上下文包。
+- ⑤ 反例：把嵌套覆盖改回只写扁平键，① 必须转红。
+
+验证等级：**C**（单模块 + ML 契约）；`npm run build` + 本门 + `test:v63-q1-s64-online-ml`（若本机 ML 在线）+ 主回归。
+
+---
+
+### R2 · 异常诊断 Tab 判据错配 `IpcResult`，症状加载与诊断恒失败
+
+**根因**：`src/renderer/pages/ml-monitor/diagnosis-tab.js:38` 与 `:162` 判 `!res.success`，而 `src/main/ipc/diag.ts:10/15` 返回 `ipcOk(...)`（`{ok, data, timestamp}`，**无 `success` 字段**）。判据永真 → 每次都抛 `t('加载失败')`。下一行又在读 `res.data`（IpcResult 的字段），可见是判据写错而非形状不符。
+
+**同文件 `:90` 的 `alignmentSuggestions` 判的是 `res.ok`**——一个文件里两种写法并存，是遗漏无疑。全仓扫描确认 `IpcResult × .success` 的错配只有这两处（`handoverTemplate.exportAll` 写 `r.ok || r.success`，兼容，不动）。
+
+**用户可见后果**：点开「异常诊断」Tab（入口 `page-ml-monitor.js:156`，进入即调 `mlDiagLoadSymptoms()`）立即显示"症状清单加载失败：加载失败"——**连失败原因都是假的**，真实原因是判据本身。
+
+范围：两处判据改为 `!res || !res.ok`，错误文案改用 `gwApiErr(res, ...)`（`ui-components.js:957`，与 `:90` 一致）。**不要**顺手改 `diag.ts` 的返回形状——那会打瘫 `:90` 已经写对的那条。
+
+完成门 **TC64-DIAG-REACH**（先红后绿）：在真实 Electron 窗口打开模型治理页 → 切「异常诊断」Tab → 断言 ①症状面板渲染出至少一个分组且**不含"加载失败"**；②勾选一个症状点「开始诊断」后结果面板出现证据等级行；③`pageErrors=[]`。反例：把判据改回 `.success`，① 必须转红。
+
+验证等级：**B**（渲染层）；`build` + `i18n:check` + `design:lint` + 本门。
+
+---
+
+### R3 · 高风险配置直改解封（负责人裁定：不走变更集）
+
+#### ✅ 完成记录（2026-08-13，Claude Opus 5，高推理强度）
+
+文件所有权：`src/services/governance-service.ts`、`src/services/configuration-change-set-service.ts`、`src/main/ipc/rule.ts`、`src/main/ipc/audit.ts`、`src/main/ipc/economics.ts`、`test/v64-r3-highrisk-direct.js`（新）、`test/v62-g4-governance.js`、`test/domains/g3c-configuration-change-set.js`、`test/v60-x1-renderer-build.js`、`package.json`。**未新增迁移**（head 保持 `v90`）。`src/main/ipc-auth-gate.ts` 最终未改动——拦截分支原样保留，只把清单清空。
+
+- **两层堵死，只摘一层完全无效**。① `ipc-auth-gate.ts:78` 对 18 个通道无条件返回 `GOV_CHANGESET_REQUIRED`；② `registerAutoApplied()` 无条件抛 `GOV_HIGH_RISK_AUTO_APPLY_BLOCKED`，而 7 个调用点（`ipc/audit.ts` ×5、`ipc/rule.ts` ×2、`ipc/economics.ts` ×2）**全部在 `db.transaction()` 内**——只摘网关，写操作仍在事务里抛错回滚。**反例实测**：只解封网关、第二层保持抛错 → **6/27 exit 1，五个域真相表全部无行**。这条反例比正例更有价值，它把"修一半等于没修"变成可复现的事实。
+- **解封不降低安全性**：18 个 handler 的 `requireAdmin` / zod / 一次性 Capability Token / 事务内 before-after 快照 / 审计日志一律未动。门第三组专门守这个：无令牌、伪造令牌、**非 admin（真建 operator 账号并切换登录）** 三种情形逐一断言仍被拒。
+- **`registerAutoApplied` 恢复为补记而非拒绝**，三条实现约束写进函数头：不自开事务（调用方已在事务内，补记失败必须连带主写入回滚）、不要求业务职责授权（否则重演 O64-2 的整层不可达）、**不谎报复核**——旧实现把 `reviewed_by` 填成操作者自己，等于在台账上伪造一次复核；现在 `reviewed_by`/`reviewed_at` 留空、`requires_four_eyes` 记 0、`review_note` 明写未经复核，而"该域按策略本应四眼"这件事不丢，写进 `impact_preview.four_eyes_required_by_policy`。
+- **门逼出两个复核阶段没看见的事实**：①**约束规则的 8 个通道一个都没调 `registerAutoApplied`**（原以为只有 `field:*` 的 5 个漏了）——直改写进真相表却零台账痕迹，已给 create/update/delete 三个单条通道补上（在 handler 外层包事务，service 内部事务降级为 SAVEPOINT，补记与主写入同事务）；②**`field:deleteClassification` 连审计日志都不写**，而它改的是外发边界，已补齐。
+- **既有断言按裁定改判，不是删**：`v62-g4-governance` TC62-GOV-007 由「必须抛错」改为「必须留痕且不写真相表、不谎报复核」；同门 TC62-GOV-011 由「清单非空」改为「**机制**仍在」（清单为空是裁定结果，机制没了才是回归）；`test/domains/g3c` SG3c-8 同型改判。`test/v63-q1-g3c` 契约门只断言源码含 `registerAutoApplied` 字符串，无需改。实测 `test:v62-g4-governance` **11/11 exit 0**、`test:v63-q1-g3c-configuration-change-set` exit 0。
+- **门 TC64-HIGHRISK-DIRECT 先红后绿**（退出码均单独落盘后回读）：修复前 **6/27 exit 1**（红点原文 `GOV_CHANGESET_REQUIRED` 与 `高风险配置域 INDUSTRIAL_LIMIT 禁止绕过变更集复核直接登记生效`）→ 修复后 **27/27 exit 0**。两条反例：把任一通道填回清单 → **21/27 exit 1**（红点 `仍被 IPC 网关硬拦`）；只修网关那一层 → **6/27 exit 1**。已接入 `test:quality-gates` 链尾。
+- **门自身的两处夹具缺陷当场修掉**（都属"断言打在空跑路径上"）：①`auth:createUser` 的参数名是 `displayName` 而非 `display_name`，传错只得到 `INVALID_PARAM`，于是 operator 切换从未发生、后面两条越权断言全是空跑——已补一条"角色确实切换成功"的前置断言把它钉死；②`registerAutoApplied` 在红态下抛错会中止整个门，前面几十条 check 一条都打不出来，已在 `evaluate` 内自兜异常，**红态下必须能完整报告**。
+- **同轮修掉一条 O64-7 遗留的既有失败**（登记为 §7 的 O64-8）：`test/v60-x1-renderer-build.js` 的判据硬编码 `run(npm, ['run','build'])` 这个**函数调用字面形式**，而 O64-7 为绕开 Node 20+ 批处理限制把它改成 `runNpm(['run','build'])`——能力还在、令牌对不上，断言恒红。已改为匹配传给 npm 的**参数数组**本身（能力的真实载体），反例实测：把 build 从发布流程摘掉 → exit 1，还原 → exit 0。用 `git show HEAD:` 对照确证它在本轮改动之前就红，**未使用 `git stash`**（工作区有他人改动，不冒险）。
+
+**⚠ 完整 `npm run verify` 本轮未取得 exit 0，不得据此宣称完整门通过。** 两轮实测退出码均为 **1**（落盘回读；**两轮后台通知都回报 "exit code 0"，累计第 6、7 次通知与落盘不一致**）：第一轮卡在 `renderer:check`（即 O64-8，已修）；第二轮卡在 `test:v60-review-b3`，红点 `actual '2026-02-28T11:00:00' / expected '2026-02-28T02:00:00Z'`——**这属于 R5 的收尾而非 R3**：`normalizeTimestamp` 已被并发执行者统一为壁钟口径（`formatUtcIso`→`formatLocalIso`），但该断言仍守着旧的 UTC 期望值。两条卡点都与 R3 的改动面无交集。
+
+**⚠ 本轮证据受并发施工影响，效力有限。** 实测发现另一执行者在 12:49–12:53 并发改动同一工作区（`src/services/file-adapters/shared.ts` 及 `test/v64-r1/r2/r5/r6-*.js`），而第二轮 `verify` 正好跑在那个区间。虽然跑前跑后 `git status --porcelain` 快照一致、日志无 `SOURCE_POLLUTION`，但**该 exit 1 是在一个混合状态上取得的**，其中 R5 的实现改动已生效、配套断言尚未同步。R3 自身的专项门与两条反例是在 11:4x–11:5x 的稳定状态下取得的，不受影响。**R3 的仓库轴据专项门判定为 ✅；完整门通过与否须在工作区收敛后由单一执行者重跑认定。**
+
+#### 补正（2026-08-13 同日，复核轮）：漏了第三处守旧语义的门
+
+R3 当轮改判了 `v62-g4-governance` 与 `test/domains/g3c-configuration-change-set.js`，**漏掉 `test/p0a-rule-governance.js`**——它有四组断言守着"高风险直改必被阻断并回滚"（表达式规则直删、工业限值 upsert / setEnabled / delete）。之所以拖到复核轮才暴露，是因为前五次完整 `verify` 依次卡在更上游（`renderer:check` -> `review-b3` -> `review-b2` -> `test-exit-code-census`），`remediation-core` 一直没被执行到——**又一次"长链上游红着，下游的绿毫无意义"**。
+
+- 四组已按裁定改判：由「期望失败 + 断言真相行未变」改为「期望成功 + 断言真相行确实变了 + 表达式规则直删留下 APPLIED 变更集快照」。
+- **同段内另有三处 `INDUSTRIAL_LIMIT_MUTATION_FAILED` 刻意不动**：它们在 `writeAuditLog` 注入失败的 try 块内，守的是"审计失败必须回滚业务写"，与本裁定无关——改它们等于把一条真防线一起删掉。
+- 一处夹具连带修正：工业限值 upsert 改判为成功后，原先为补位而手工 `INSERT` 的 `P0A_LIMIT_SUCCESS` 会主键冲突，已删除该 INSERT 并注明原因。
+- 实测 `p0a-rule-governance` 由 exit 1 转 **exit 0**。随后全仓扫描 `GOV_CHANGESET_REQUIRED` / `GOV_HIGH_RISK_AUTO_APPLY_BLOCKED` / 「禁止绕过」/「高风险…阻」，确认**旧语义断言已清零**（`v62-g4` 剩余一处是本轮新写的"网关必须保留拦截分支"，`v64-r3` 里的是 `notStrictEqual` 反向断言，`g3c:96` 测的是变更集内四眼复核，均应保留）。
+- **教训**：裁定推翻一个行为时，必须**一次性全仓搜完守着该行为的断言**，而不是等门一轮轮把它们逼出来——每轮完整 `verify` 十几分钟，逐轮试错的代价远高于一次彻底的搜索。
+
+四轴不变：现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。未执行 Git commit/push。
+
+**负责人 2026-08-13 裁定**：高风险配置**不必强制走配置变更集**。因此本项是解封直改路径，不是补齐变更集入口。
+
+**根因是两层堵死，缺一层都不通**：
+
+1. **网关层**：`src/main/ipc-auth-gate.ts:78` 对 `HIGH_RISK_DIRECT_MUTATION_CHANNELS`（`src/services/governance-service.ts:110`，18 个通道）**无条件返回** `GOV_CHANGESET_REQUIRED`，在 listener 之前拦截。
+2. **服务层**：`configuration-change-set-service.ts:314` 的 `registerAutoApplied()` 被改成**无条件抛** `GOV_HIGH_RISK_AUTO_APPLY_BLOCKED`（函数体里 `void` 掉全部入参）。而 `audit.ts:51/652/683/718`、`economics.ts:23`、`rule.ts:436/467` 都在**事务内**调用它——即使摘掉网关拦截，这些写操作仍会在事务里抛错回滚。
+
+**被堵死的 18 个通道每一个都还有活的 UI 入口**：规则中心的约束规则增删改/导入/草稿确认与忽略、表达式约束保存与删除（`page-rules-center.js:401` 等）、字段分级全部写操作（`page-audit-center.js:793` 起）、工业限值增删改（`page-rules-center.js:1419` 起）。用户先过一遍二次验证弹窗，然后必定失败。
+
+**这些 handler 的鉴权链条是完整的，解封不降低安全性**：逐个核对确认它们都已有 `requireAdmin`（或 `authorizeConstraintMutation`）+ zod schema 校验 + `consumeCapabilityOrErr` 一次性令牌 + 事务内 before/after 快照 + `writeAuditLog`。堵死的只是最后那道"补记变更集痕迹"。
+
+范围：
+
+1. **网关**：`HIGH_RISK_DIRECT_MUTATION_CHANNELS` 清空为空集合（**保留常量与 `ipc-auth-gate.ts` 的判断分支**，供将来按需重新纳管；直接删机制会让下次想拦时无处可挂），并在常量处写明裁定出处与日期。
+2. **服务层**：`registerAutoApplied()` **恢复其原本语义**——把已落库的改动补记为一条 `status='APPLIED'` 的变更集（写 `configuration_change_sets` + `configuration_change_items` 的 before/after 快照 + 一条 `CONFIG_CHANGESET_AUTO_APPLIED` 审计），**不写真相表**（真相已由调用方写完）。这是"§3.3 ① 防审计黑洞"的原始设计，不是新功能。三条实现约束：
+   - **不得自开事务**：调用方全部已在 `db.transaction()` 内。用裸 `db.prepare().run()`。
+   - **不得要求业务职责授权**：直改路径已有 admin + 一次性令牌；在这里再加一道 `assertGovernedAction` 会重演 O64-2 的"整层不可达"。
+   - `configuration_version` 取 `MAX+1`，与 `apply()` 同一序列，保证版本号连续可查。
+3. **清死代码**：`rule.ts:441-443` 捕获 `GOV_HIGH_RISK_AUTO_APPLY_BLOCKED` 并转 `ipcErr` 的分支解封后不可达，删除；`audit.ts:49-52` 与 `economics.ts:19-24` 的注释（"高风险域不得再依赖 auto-applied 旁路"）与裁定相反，须改写而不是留着误导下一个人。
+4. **补齐缺失的登记点**：`field:*` 六个通道中**只有 `field:setClassification` 调了 `autoRegister`**（`audit.ts:416`）。`batchSet` / `markEconomicConfidential` / `deleteClassification` / `toggleClassificationEnabled` / `importSafetyCsv` 只写 `audit_logs`。解封后要么补齐，要么在代码注释里**明确声明**这几条只留审计日志痕迹——不得让"有的域有快照、有的没有"成为无人知晓的默认。
+5. **同步测试**：`test/v62-g4-governance.js:155`（断言 `registerAutoApplied` 必抛）、`:237-238`（断言网关引用了清单且清单非空）、`test/domains/g3c-configuration-change-set.js:111`、`test/v63-q1-g3c-configuration-change-set-contract.js:30` 都断言的是"堵死"这个行为。**按裁定改判据，不是删断言**：改为断言 `registerAutoApplied` 成功登记一条 APPLIED 变更集且**不修改真相表**。
+
+完成门 **TC64-HIGHRISK-DIRECT**（先红后绿，负向用例必须**从真实 IPC 发起**）：
+
+- ① **先证明缺陷**：修复前，经真实 IPC 调 `rule:createConstraintRule`（带合法 admin 会话与有效令牌）必须失败于 `GOV_CHANGESET_REQUIRED`。
+- ② 修复后同一调用成功，且 `constraint_rules` 真的多出该行。
+- ③ 每类域各取一条（约束规则 / 表达式规则 / 字段分级 / 工业限值 / 账套系数）验证直改成功且**各留下一条 APPLIED 变更集快照**（`before_json`/`after_json` 与真相表实际前后值逐字段相等）。
+- ④ **安全不回退**：不带令牌、令牌过期、非 admin 三种情形逐一断言仍被拒（这是解封最容易顺手弄丢的东西）。
+- ⑤ `registerAutoApplied` **不得写真相表**：构造一次 before≠after 的调用，断言它只增变更集行、真相表一字未动。
+- ⑥ 反例：把 `HIGH_RISK_DIRECT_MUTATION_CHANNELS` 填回任一通道，① 必须转红。
+
+验证等级：**D**（鉴权与治理边界）；完整 `npm run verify` + `test:ui`。
+
+---
+
+### R4 · 变更集"半张表单覆盖整行"，静默清空未在表单里的列
+
+**根因**：`page-config-changeset.js:196` 的 `_ccsCollectAfter` 只收表单上那几个字段 → 服务端 `normalizeAfter`（`configuration-change-set-service.ts:404`）对缺失项**填默认值** → `writeTruth` 整行 UPSERT。三处实测后果：
+
+| 域 | 表单收集的字段 | 被静默覆盖的列 |
+|---|---|---|
+| `RULE`（表达式规则） | id / 名称 / 严重级 / 启用 | `expr_json` → `"{}"`（**表达式整条清空**）、`process_code` → `null` |
+| `FIELD_CLASSIFICATION` | 字段码 / 分级 / 外发 / 白名单 | `field_category` → 一律 `process_metric`、`notes` → 清空 |
+| `ECONOMIC_PRICE_BOOK` | 字段码 / 系数值 / 币种 | `coeff_type` → `per_unit_change`、`note` → 清空 |
+
+**复核环节挡不住**：影响面摘要 `_ccsAfterSummary`（`:148`）只展示名称/严重级/启用，被清掉的列不在展示里——双人复核看到的是"只改了启用状态"。
+
+**门为什么没抓到**：`test/v62-g4-governance.js:122-129` 直接调 service 并传**完整** after 对象，而唯一的真实生产者是那个只填 4 个字段的表单。夹具比现实更完整，属"反事实夹具"同族。
+
+范围（**推荐路线：服务端合并语义 + 表单补全，两条都要**）：
+
+1. **服务端**（根治）：`normalizeAfter` 的缺省填充语义改为**与真相表当前行合并**——未在 `after` 中出现的列保持原值，只有显式传入的列才覆盖。新建（真相表无该行）时才用默认值。理由：单靠改表单，下一个新增域又会重蹈覆辙；把不变量放在服务端，UI 传多传少都不会毁数据。
+2. **表单**（可用性）：`RULE` 域补 `expr_json` 的结构化编辑入口与 `process_code` 下拉（**禁裸 JSON**，按共同契约二·3；可复用规则中心已有的表达式行编辑器）、`FIELD_CLASSIFICATION` 补 `field_category` 下拉与备注、`ECONOMIC_PRICE_BOOK` 补 `coeff_type` 下拉与备注。
+3. **标签名不实**：变更集里的 `RULE` 域标签是「约束规则」（`page-config-changeset.js:16`），但它写的是 `expression_rules`（表达式约束），与规则中心的「约束规则」（`constraint_rules`）不是一张表。改为「表达式约束」。
+4. **域清单与服务端能力对齐**：服务端已实现 `CONSTRAINT_RULE` 与 `GRAPH_REVISION` 两个域（`normalizeAfter`/`writeTruth`/`readTruth` 齐全），渲染层零引用。R3 解封后它们不再是死路，但**清单不一致本身要有明确结论**：要么补 UI，要么在服务端域清单处注明"不由变更集 UI 覆盖，走直改路径"。不得沉默。
+
+完成门 **TC64-CCS-PARTIAL**（先红后绿）：
+
+- ① **先证明缺陷**：预置一条 `expr_json` 非空、`process_code` 非空的表达式规则 → 用**渲染层表单实际产生的那个 4 字段 payload** 走 `addItem`→`submit`→`approve`→`apply` → 断言修复前 `expr_json` 变成 `"{}"`、`process_code` 变成 `null`。
+- ② 修复后同一 payload 只改动启用状态，`expr_json` 与 `process_code` **逐字节不变**。
+- ③ 分级域、账套域各一条同型断言。
+- ④ 新建路径不受影响：真相表无该行时仍按默认值建行。
+- ⑤ 反例：把合并语义改回"缺失即默认"，① 必须转红。
+
+验证等级：**C**（写真相表，但不含迁移与鉴权改动）；`build` + 本门 + `test:v62-g4-governance` + 主回归。
+
+---
+
+### R5 · `sampled_at` 同列混存壁钟与 UTC 两种口径
+
+**根因**：`src/services/file-adapters/shared.ts:36` 的 `normalizeTimestamp` 有两条出口——
+
+- 无时区文本（`2026-08-13 10:00:00`）→ **本地壁钟** `2026-08-13T10:00:00`（无 `Z`）；
+- `Date` 实例或带 `Z`/偏移的 ISO → **UTC** `formatUtcIso()` → `...Z`。
+
+Excel 走 `cellDates: true`（`src/services/xlsx-parse-worker.ts:93`），日期格式单元格进 `excel-adapter.ts:105` 变 `Date`。**已实测**（本机 UTC+9）：同一个在 Excel 里显示为 `2026-08-13 10:00` 的值，日期单元格落库 `2026-08-13T01:00:00Z`，同列的文本单元格落库 `2026-08-13T10:00:00`——**同一列、同一时刻、两种表示、差一个本地时区偏移**（CST 下 8 小时）。
+
+**为什么这是硬缺陷而不是风格问题**：`historian-import-service.ts:2500` 的注释明写"本地 ISO 同格式字符串比较安全"，并用 `toLocal()` 构造**无 Z** 的 SQL 范围边界。带 `Z` 的行因此要么落在窗口外（取不到），要么被偏移后的时间窗命中（**取到错值**）——查 01:00 返回的是实际发生在 10:00 的样本。同样影响 `cycle_features` 窗口取数（`:2719`）与 C1 血缘的"时刻全等"匹配。
+
+范围：
+
+1. **定一个口径并写进单一实现**。推荐**壁钟为准**（与既有 SQL 比较、`toLocal()` 边界构造和现场"DCS 导出不带时区"的现实一致，改动面最小）：`normalizeTimestamp` 收到 `Date` 时改用 `getFullYear()/getMonth()...` 取**本地字段**输出无 `Z` 形；收到带 `Z`/偏移的 ISO 时先换算到本地再输出无 `Z` 形。**口径必须写进函数头注释并由门钉住**——两条出口各写各的正是本缺陷的成因。
+2. **禁止再出现第二种形状**：给 `normalizeTimestamp` 的返回加断言（或在门里对全部出口做属性测试），任何带 `Z`/偏移的返回值都判红。
+3. **存量数据不回填**（共同契约与 §5 第 6 条：库里全是种子数据）。功能测试包里若已导入过 Excel 时序，**重导即可**；这一条要写进完成记录，不得含糊成"已兼容"。
+4. 顺带核对 `lims-adapter.ts:278/286`、`mes-erp-adapter.ts:76`、`handover-batch-ingestion-service.ts:731` 四个调用方在口径统一后的行为，确认没有别处依赖 `Z` 后缀做判断。
+
+完成门 **TC64-TS-CANON**（先红后绿）：
+
+- ① **先证明缺陷**：构造一个 Excel（一列日期格式单元格、一列同值文本单元格）→ 导入 → 断言修复前两条 `sampled_at` **不相等**（这就是当前行为）。
+- ② 修复后两条逐字节相等，且都无 `Z` 后缀。
+- ③ `queryTemporal` 对经日期单元格导入的样本能取到正确值（修复前取不到或取到偏移 N 小时的样本，N=本地 UTC 偏移，门里按 `getTimezoneOffset()` 动态算，**不写死 8**）。
+- ④ 属性断言：对一组覆盖全部输入形态的时间串，`normalizeTimestamp` 的返回全部匹配同一形状。
+- ⑤ 反例：把 `Date` 分支改回 `formatUtcIso`，① 必须转红。
+
+验证等级：**C**（数据口径，无迁移）；`build` + 本门 + `test:v63-q1-historian-outbound` + `test:v63-q1-g1-file-adapters` + `test:v63-q1-g2-lims-adapter` + 主回归。
+
+---
+
+### R6 · 数据目录搬迁：整目录搬 + 跨卷残留不回收
+
+**两个独立缺陷，都在 `src/main/user-data-layout.ts`：**
+
+1. **搬的是 userData 全部条目**（`:63` 的 `readdirSync(from)` 无过滤），包含 Chromium 运行期文件（`Cache`、`Network`、`Cookies`、`Local Storage\leveldb`、`GPUCache`、`lockfile`）。`:66` 的"同名跳过"规则只在**目标已存在同名项**时生效，而 A2 的典型场景是搬到一个**新空目录**，于是这些正被本进程持有句柄的文件全部进入 rename 路径。这正是 A2 完成记录里登记的未闭合边界①的**具体机理**。
+2. **跨卷分支残留不回收**：`:36` 的 `cpSync` 复制到一半失败时，该条目没进 `moved` 数组，回滚循环（`:72`）不管它，**目标目录留下半份拷贝**，而错误文案却说"已回滚，`from` 保持原样"。用户重试时 `:66` 的 `existsSync(dst)` 为真 → **该条目被当成"已存在"跳过** → 本次搬迁报成功，但那份数据其实还留在旧目录。主库文件有 `data-location.ts:209`（`changeDataDir` 搬迁前的"目标已有主库"闸）与 `:147`（启动期"目标缺主库"闸）两道独立守卫兜底，`ml/` 与 `db-snapshots/` 一道都没有。
+
+范围：
+
+1. **改为显式白名单**：只搬应用自己的数据（主库、归档库、`ml/`、`db-snapshots/`、备份信任锚、日志目录），Chromium 缓存本就该在新位置重建。白名单常量与 `MAIN_DB_FILE_NAME` 同处 `user-data-layout.ts`（**唯一事实源**），新增需要随迁的数据目录时只改这一处。**A1-F 的旧目录搬迁与 A2 的数据目录变更共用该白名单**——两份各自演化的清单迟早分叉。
+2. **失败路径清残留**：`moveEntry` 的 `cpSync` 分支失败时先 `rmSync(dst, {recursive:true, force:true})` 再抛；`moveDirectoryContents` 的 catch 里同样要清掉**当前失败条目**的目标侧残留，然后才回滚已搬项。清理失败时错误文案必须同时给出两个路径（现有 `rollbackFailed` 分支的写法是对的，扩展到本情形）。
+3. **跳过项要能被调用方判别**：`skipped` 当前混合了"Electron 脚手架，正常"与"上次失败的残留，危险"两种语义。白名单化后 skipped 理应恒空，非空即异常——`changeDataDir` 应据此拒绝并说明，而不是当成正常返回值。
+
+完成门 **TC64-MOVE-SAFETY**（先红后绿）：
+
+- ① 白名单：源目录预置 `Cache/`、`GPUCache/`、`Cookies` 与主库、`ml/`、`db-snapshots/`，断言搬迁后目标只有后三类、前三类留在原地。
+- ② 跨卷失败清残留：桩掉 `renameSync` 抛 `EXDEV`、`cpSync` 在第二个条目上抛错，断言目标目录**不含**该条目的任何残留，且源目录完整。
+- ③ 重试语义：接 ② 之后再跑一次搬迁，断言该条目**真的被搬走**（修复前会被 skip 而静默漏搬）。
+- ④ skipped 非空时 `changeDataDir` 必须拒绝并给出路径。
+- ⑤ 反例：去掉残留清理，③ 必须转红。
+
+验证等级：**C**（本地文件系统语义，不含鉴权与迁移）；`build` + 本门 + `test:v64-a2-data-location` + `test:v64-a1-product-identity`。
+
+**仍不闭合的边界（不得由本项外推）**：A2 完成记录登记的"实机把库搬到 D 盘、重启后打开新位置"仍**必须由负责人在真机走一次**。本项把"运行期句柄导致必然失败"这个机理消掉，但不构成实机证据。
+
+---
+
+### R7 · 失败分支读错错误字段，真实原因被替换成无信息文案
+
+**根因**：`ipcErr()` 产出的是 `errorMsg` / `errorCode` / `messageCode`（`src/main/ipc-result.ts:56`），**没有 `error` 字段**。四处失败分支读 `res.error`：
+
+- `src/renderer/pages/page-audit-center.js:794`、`:825`
+- `src/renderer/pages/page-config-changeset.js:25`（`_ccsErr` 读 `r.error || r.message`）
+- `src/renderer/pages/page-process-graph.js:4569`
+
+**与 R3 叠加**：字段分级被网关拦下时，真实原因"高风险配置修改必须通过配置变更集提交"被丢掉，用户只看到"保存失败"——与 §1 归纳的"反馈失真"完全同型。R3 解封后这条依然要修：任何后续失败（令牌过期、schema 不合法）同样会被吞成同一句无信息文案。
+
+范围：四处统一改用 `gwApiErr(res, fallback)`（`ui-components.js:957`，已处理 `messageCode` 翻译与 `errorMsg` 回退）。**顺带核对**：`gwApiErr` 已覆盖 `res.error` 作为第二回退，所以改造不会让任何现存正确路径变差。
+
+完成门 **TC64-ERRFIELD**：静态断言四处不再出现 `.error ||` 形式的裸取值；动态取其中一处，构造一次真实 `ipcErr`（如令牌过期），断言 toast 文案包含服务端给的原因而非 fallback。反例：改回 `res.error`，动态断言转红。
+
+验证等级：**B**（渲染层）；`build` + `i18n:check` + `design:lint` + 本门。
+
+---
+
 ## 5. 实施纪律（本轮特别强调）
 
 1. **先红后绿**：B1～B4、D1、G1、Q1、X2 的完成门必须先跑出失败用例再修。当前有**七条**"必然失败"的现成红点——①设默认模型不带 token；②无单价云端 provider 发起分析（`C5_COST_PRICE_NOT_CONFIGURED`）；③按 `production` 追溯种子批次；④多页待办一键确认；⑤工艺一致性检查（7 个 alkylation 孤儿节点）；⑥两套规模基准键都缺失时推演仍按 1 计；⑦`field_dictionary` 30 行 `quantity_kind` 全为 `UNKNOWN`。别浪费它们。
@@ -709,12 +939,30 @@ O64-3 修好 t1 之后，它们一个接一个露头。**八条没有一条是�
 
 **本轮只证明了本地未签名包能打出来**，`npm run verify:release`（含 `source:package` + 源码包一致性 + reparse 门 + `dist`）**未跑**，因为它另外还硬性要求 `assertCleanRepository()`（完全 clean 的 commit）与受控离线 wheelhouse（`COGNIG_PYTHON_EXE` / `COGNIG_ML_WHEELHOUSE`），两者都不在执行者手里。**发布轴仍为 No-Go，本项不改变它。**
 
+#### 补充：把 ML 侧车打进功能测试包（负责人追加要求"新环境没有 Python"）
+
+- 新增 `scripts/prepare-fieldtest-ml-staging.js` + `scripts/electron-builder-fieldtest.cjs`，产出**含 ML 侧车的未签名功能测试包**。两者都**不碰也不放宽发布路径**：`electron-release-config.js` 里"release 配置不得绕过 manifest 读取 `ml/dist` / `ml/models`"那道闸原样保留，正式发布仍只能走 `ml-release-build.js`。为防止三个月后有人顺手拿这份配置当发布产物，配置在 `COGNIG_FIELD_TEST_BUILD=1` 缺失时**直接抛错**。
+- **先修掉两个会让"打进去也没用"的坑**：
+  1. `ml/dist/ml_server/ml_server.exe` 是 2026-07-15 冻结的，而 `ml/server.py` 2026-07-31 改过——**打包态没有源码回退**（`startMlService` 的陈旧自愈只在开发模式下改走脚本模式），直接打进去在目标机上表现为"ML 服务在、新功能报 404"。已用 `ml/.venv`（PyInstaller 6.21.0 / Python 3.11.9）按 `ml_server.spec` 重新冻结，并在两个脚本里各加一道**硬失败**：冻结产物比 `server.py` 旧就拒绝打包。
+  2. **仓库里现成的模型信任清单严重不全**：`ml/models/needle_coke` 的清单只登记了 **2 个文件**（目录里 45 个），`fcc` / `alkylation` 根本没有清单。而 `ml/engines/safe_artifact_loader.py` 是**按清单白名单 fail-closed** 加载的——照搬的后果是"ML 起来了但一加载模型就被拒"。已改为在 staging 上**重新生成**清单（与正式路径同一个 `generateTrustManifests`），实测 `needle_coke` 由 2 → **45**。
+- **判据与生成器同口径**：只有真带 `.pkl`/`.joblib` 的目录才该有清单。首版校验写严了，把只有 `data_pool.json` 的 `alkylation` 与**空目录** `fcc` 判成"未生成清单"而误停——已改正，并让脚本**如实打印**"这些工艺目录随包但没有模型、不可预测"，避免"包里有 fcc 目录"被误读成 fcc 模型已随包。
+- 实测：冻结 exe（38.0 MB + `_internal`，合计 557 MB）单独启动取得 `ML_READY / model_loaded=true / sample_count=320`；打包后**再从包内路径启动一次**同样取得 `ML_READY`，包内清单以同一 epoch 复验通过。产物 `release/工智策 Setup 1.1.5.exe`，**335.9 MB**、`SHA-256 866a70ba8c2f4d68b1242792b417dcc1c743560365a7e07a925893878d1136fc`、`NotSigned`。
+- **仍不改变发布轴**：无签名、无 provenance、无 SBOM 绑定，清单只保证"加载器能按哈希白名单校验这批文件"，**不构成可复现构建证明**。`npm run verify:release` 依然未跑。
+
 ### O64-6 · `test:v63-r2-reachability` 贴着 40s 界值，链内偶发超时（未收口）
 
 - 事实：A2 轮首次完整 `verify` **exit 1**，停在 `test:v63-r2-reachability`，报 `page.waitForFunction: Timeout 40000ms exceeded`——等的是"创建初始管理员后 `authOverlay` / `startupOverlay` 消失"。**单独复跑绿；第二次完整 `verify` 同一步也绿（整链 exit 0）**。
 - **不判定为偶发**，理由是数字对得上：这个文件正是 2026-08-10 A1-F 轮修过 `waitForFunction` 参数位置的文件之一——修之前 options 写在第 2 位、超时静默回落默认 30s，修之后才是真的 40s。也就是说它**在 30s 下一直是过的**，说明真实耗时本就贴着界值，链内负载稍高即翻车。
 - 已排除的方向：A2 改动不在启动/登录路径上（`#authInitForm` 已出现并完成填写，卡的是点提交之后），且 `GZT_SMOKE=1` 下 A2/A1 的 userData 处理整段跳过。
 - 未做的事：**没有测过这一步的真实耗时分布**。正确做法是先量（在该 wait 前后打点、跑若干轮取分位数），再决定是"应用启动确实慢了、该修应用"还是"预算给少了、该调门"。**在没量之前直接把 40000 调大就是掩盖**，与本轮反复在纠的"名不副实"同型，故不动。
+
+### O64-8 · O64-7 改了发布路径却没跑主链 verify，`renderer:check` 就此恒红（2026-08-13 已修）
+
+- 由 R3 的完整 `verify` 逼出。`test/v60-x1-renderer-build.js` 的判据硬编码 `run(npm, ['run','build'])` 这个**函数调用的字面形式**；而 O64-7 为绕开 Node 20+ 的批处理限制（CVE-2024-27980 缓解使 `spawnSync('npm.cmd')` 直接 `EINVAL`）把调用改成用当前 Node 直跑 `npm-cli.js`、外层函数更名为 `runNpm([...])`——**能力还在、令牌对不上**，断言恒红。
+- **为什么潜伏到现在**：这条断言在 `verify` 主链的 `renderer:check` 里，而 O64-7 那轮的完成记录明写"`npm run verify:release` 未跑"——它跑的是打包路径，没跑主链。于是从 2026-08-10 起，任何一次完整 `verify` 都会停在这里，**它下游的所有链段都不会被执行**（与 O64-5 完全同型：一条长链上游红着，下游的绿是没有意义的）。
+- 修法按"门要守能力不守实现"：改为匹配传给 npm 的**参数数组** `['run', 'build']` 本身——它才是"跑一次 build、因而带上渲染产物"这件事的真实载体，换外层封装不会失配，真把 build 从发布流程摘掉则必然失配。反例实测：把该调用改成 `['run','noop-not-build']` → exit 1，还原 → exit 0。
+- 用 `git show HEAD:` 逐文件对照确证它在 R3 改动之前就红，**未使用 `git stash`**——当时工作区有他人的并发改动，stash 会把别人的工作一起卷走。
+- **教训（第三次登记同型）**：改动正确的实现会撞出一批"守着旧实现细节而不是守着能力"的断言。除了 grep 旧实现的名字字符串，**还要 grep 被改函数的调用形状**——O64-7 只检查了自己改的文件能不能跑通，没检查有谁在断言它长什么样。
 
 ### U1 · 工艺组态标题去重与四视图说明可读（2026-08-07，Claude Opus 5）
 
@@ -941,3 +1189,67 @@ O64-3 修好 t1 之后，它们一个接一个露头。**八条没有一条是�
 - 实测：`test:v64-p3-prompt-desens` exit 0（9/9）；`test:v64-p1-prompt-wiring` **14/14**、`test:v64-p2-prompt-content` **11/11** 均未被撞红。**完整 `npm run verify` exit 0**（落盘回读），主回归 `1223 通过 / 0 失败 / 33 跳过`（共 1256，持平），日志无 `SOURCE_POLLUTION`，三个提示词门均在链内取得绿。未新增迁移（head 仍 v90）。
 - 四轴不变：现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。未执行 Git commit/push。
 - **未闭合边界（不得外推）**：`scrubOutboundText` 是按 DB 清单做字符串替换，只覆盖已登记的位号 / C 类字段名 / 物料名。本项把"渲染产物已按该清单清洗"变成可断言的出口不变量，**不等于出境文本已无任何敏感信息**——自由文本里未登记的厂区专有名词不在其内，出境金丝雀仍是独立兜底防线。另 P2 边界③（未做输出质量评测）本项同样未动。
+
+### R1 · What-if 嵌套过程指标覆盖（2026-08-13，ChatGPT 主协调 + 并行执行代理）
+
+- 文件所有权：`src/main/ipc/ml.ts`、`src/services/whatif-service.ts`、`test/v64-r1-whatif-override.js`。未修改 R3 文件、`package.json` 或迁移；迁移 head 保持 `v90`。
+- 修复：抽出唯一 `applyNestedOverrides()`，由 `ml:whatIfPoint`、`ml:whatIfSweep`、`ml:computeGainMatrix` 及 `WhatIfService.run()` 共用；只写 `layer3_process_dynamic[].stages[].units[].metrics[]` 的 `actual_value/current_value`，未命中字段返回 `unmatched_field_codes`，不再伪造顶层 `process_metric_values`。
+- **先红后绿**：修复前真实 IPC 门 `npx electron --no-sandbox test/v64-r1-whatif-override.js` 对两个极值覆盖得到相同预测，exit 1；修复后同门 exit 0。临时回退为 flat-only 后同一门再次 exit 1。门覆盖单点输入特征、20 点扫描至少两点变化、增益矩阵非零和未命中字段不入平面数组。
+- 实测：`npm run build` exit 0；R1 门 exit 0；`test:v57-s2b-ml-access` exit 0；`test:v63-q1-s64-online-ml` exit 0。主回归 `npm test` exit 1（`1223/1/33`），唯一失败为 R3 尚未收口的 SG3c-8 旧断言，不属于 R1 文件。
+- 边界：未运行完整 `npm run verify`；不把受控 ML 回执门外推为真实 ML 现场结论。现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go；未执行 Git commit/push。
+
+### R2 · 异常诊断 Tab `IpcResult` 判据修复（2026-08-13，ChatGPT 主协调 + 并行执行代理）
+
+- 文件所有权：`src/renderer/pages/ml-monitor/diagnosis-tab.js`、`test/v64-r2-contract.js`、`test/v64-r2-diagnosis.js`。保持 `src/main/ipc/diag.ts` 返回形状不变。
+- 修复：症状加载和诊断执行两处由 `.success` 改为 `!res || !res.ok`，失败文案统一走 `gwApiErr(res, fallback)`。
+- **先红后绿**：修复前 `node test/v64-r2-contract.js` 用真实 `{ok,data}` 回执进入“症状清单加载失败”，exit 1；修复后合同门 exit 0，且把 `.ok` 反向改回 `.success` 会再次变红。`npm run build`、`npm run i18n:check`、`npm run design:lint`、既有诊断合同门均 exit 0。
+- **状态仍为 `🔄` 而非 `✅`**：真实 Electron 门 `npx electron --no-sandbox test/v64-r2-diagnosis.js` 在首窗口启动阶段超时，exit 124，未取得症状分组、诊断结果和 `pageErrors=[]` 的窗口证据。不得把合同门绿外推成真实 UI 门绿；超时不改松判据。
+- 未运行完整 `npm run verify`、`npm test` 之外的 UI 全链路；未执行 Git commit/push。现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。
+
+#### ✅ 独立复核补正（2026-08-13，Claude Opus 5）：动态门"超时"不是环境慢，是三个夹具缺陷叠加
+
+上条把 `test/v64-r2-diagnosis.js` 的红判成"首窗口启动阶段超时"并据此保留 `🔄`——**判断偏了，但保留 `🔄` 的决定是对的**（没把合同门的绿外推成 UI 门的绿）。逐条定位后，该门在触达被测功能之前就死掉，三处**任何一处**都足以让它红：
+
+1. **测试账号密码不合策略**：`'R2@12345'` 没有小写字母，而 `validateAccountPassword` 要求 ≥8 位且同时含大写/小写/数字。创建初始管理员被 `WEAK_PASSWORD` 拒绝 → `authOverlay` 永不消失 → 稳定卡满 40s。**表现得像环境慢，实际是门从未登录成功**；连跑两次均为同一处红，不是偶发。
+2. **「异常诊断」是研究级 Tab，默认不渲染**：只有点开「高级分析」后才出现（基础 4 个常显）。门直接定位该 Tab，必然 10s 超时。已改为先探测、必要时点开再定位。
+3. **全局模态拦截点击**：进页面后 `<dialog id="globalModal">` 覆盖在上层，Playwright 报 `intercepts pointer events` 并一直重试。已在点击前显式关闭，而不是加长等待——等再久它也不会自己消失。
+- 修正后该门 **exit 0**，产出 `{"ok":true,"symptomGroups":17,"pageErrors":[]}`——**这是 R2 第一次真正跑到被测功能**。反例：把 `diagnosis-tab.js:38` 的判据改回 `.success`，门按原判据转红，红点原文 `症状清单仍进入失败分支：症状清单加载失败：加载失败`；还原后复绿。故 R2 仓库轴改判 **✅**。
+- **教训**：一个门稳定红在"超时"上时，先确认它有没有走到被测功能——超时是症状，不是根因。这三处都属"夹具前提在真机不成立"（与 A1-F 的反事实夹具同族）：门看起来在验诊断 Tab，实际连登录都没过。
+
+### R5 · `sampled_at` canonical wall-clock 统一（2026-08-13，ChatGPT 主协调 + 并行执行代理）
+
+- 文件所有权：`src/services/file-adapters/shared.ts`、`test/v64-r5-ts-canon.js`。未新增迁移、回填或第二种时间形状；迁移 head 保持 `v90`。
+- 修复：`Date` 与带 `Z`/offset 的 ISO 都用本地 getters 输出，未带时区文本保留墙上时钟；所有出口统一为 `YYYY-MM-DDTHH:mm:ss`，不带 `Z` 或 offset。测试用 `getTimezoneOffset()` 动态计算期望，不写死 UTC+8。
+- **先红后绿**：修复前 `node test/v64-r5-ts-canon.js` 观测到 Date=`2026-08-13T01:00:00Z`、文本=`2026-08-13T10:00:00`，exit 1；修复后两者均为 `2026-08-13T10:00:00`，门 exit 0。真实 XLSX worker、Date/text 边界和多种输入形态均通过。
+- 实测：`npm run build` exit 0；`test:v63-q1-historian-outbound`、`test:v63-q1-g1-file-adapters`、`test:v63-q1-g2-lims-adapter` 均 exit 0；主回归 `npm test` 的唯一失败仍为 R3 SG3c-8。独立 `queryTemporal` 运行时门未取得证据（普通 Node 加载受 Electron 主模块依赖阻断），不宣称该条已实跑。
+- **存量数据纪律**：本项没有回填旧库；功能测试机若已有 Excel 时序样本，基于旧时间轴的稳态窗/配对结论作废，必须在修复后重新导入再判断。现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go；未执行 Git commit/push。
+
+### R6 · userData 搬迁白名单与失败清理（2026-08-13，ChatGPT 主协调 + 并行执行代理）
+
+- 文件所有权：`src/main/user-data-layout.ts`、`src/main/data-location.ts`、`test/v64-r6-move-safety.js`，并最小校正 `test/v64-a2-data-location.js` 与 `test/v64-a1-product-identity.js` 的旧契约断言。未修改 `package.json` 或迁移；迁移 head 保持 `v90`。
+- 修复：显式白名单仅迁移主库、归档库、`ml/`、`db-snapshots/`、备份信任锚和 `logs/`；Chromium `Cache/GPUCache/Cookies/Network/Local Storage/lockfile` 留在源目录且不计入 `skipped`。目标冲突先预检，跨卷 `cpSync` 失败清理目标残留后再回滚已迁项目；`changeDataDir` 对白名单冲突拒绝并包含路径。
+- **先红后绿**：修复前 `node test/v64-r6-move-safety.js` exit 1，分别暴露缓存被搬走、部分目标残留、重试静默 skip、冲突未拒绝；修复后 `TC64-MOVE-SAFETY` 5/5 exit 0。
+- 实测：`npm run build`、`npx tsc --noEmit` exit 0；`npm run test:v64-a2-data-location` 16/16；`npm run test:v64-a1-product-identity` 11/11；R6 门 exit 0。A1 旧门已按新白名单契约改为断言 `lockfile` 不计入应用数据冲突，未把任意 `.db` 加入白名单。
+- 边界：未进行真实 C:→D: 物理卷和应用重启后的现场验收；两者仍由负责人实机确认，不能由 EXDEV 桩替代。现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go；未执行 Git commit/push。
+
+### R4 · 变更集部分提交保护（2026-08-13，Codex 主协调）
+
+- 文件所有权：`src/services/configuration-change-set-service.ts`、`src/renderer/pages/page-config-changeset.js`、`src/renderer/locales/en.js`、`test/v64-r4-partial.js`、`package.json`。服务端按当前真相行合并部分 `after`，仅新行走默认值；渲染层补齐表达式结构化编辑器与工艺作用域、字段类目与备注、系数类型与备注，并把 `RULE` 标签改为「表达式约束」；`CONSTRAINT_RULE` / `GRAPH_REVISION` 的服务端支持与当前变更集 UI 未覆盖关系已写明。未新增迁移、未回填存量，迁移 head 保持 `v90`。
+- **先红后绿**：修复前 `node test/v64-r4-partial.js` exit 1，`2/6`，第一组红点按当前错误行为观测到 `process_code=null`、`expr_json` 缺失，随后 FIELD 类目/备注与 ECON 系数类型/备注也被重置；修复后同一门 exit 0，`TC64-CCS-PARTIAL 6/6`。把服务端合并语义回退为“缺失即默认”后，门按原断言转红（`3/6`，`mutationRed=true`）。`test:v62-g4-governance` exit 0（11/11），`npm test` exit 0（1224 通过 / 0 失败 / 33 跳过）。
+- 其余门：`npm run build`、`npm run i18n:check`、`npm run design:lint` 均 exit 0；未宣称完整 `npm run verify` 或真实现场/发布验收。现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go；未执行 Git commit/push。
+
+#### ✅ 独立复核补正（2026-08-13，Claude Opus 5）：合并语义打瘫了一条安全断言
+
+R4 的合并语义本身是对的（根治位置正确、门用真实表单 payload 而非 service 夹具），但它**引入了一个只有完整 `verify` 才看得见的安全回归**——`test/v60-external-review-b2.js:173` 的 `dangerous JSON keys must be rejected` 转红。R4 交付时只跑了 `npm test` 主回归，而 b2 属 `verify` 链、不在主回归内，因此没被发现。
+
+- **机制**：该断言把 `JSON.parse('{"__proto__":{…}}')` 经真实 IPC 传给 `configChangeSet:addItem`。**结构化克隆会把这个键剥掉**，服务端实际收到的是**空对象**。合并语义落地前，空 `after` 会在 `nonEmpty(after.name ?? '', 'name')` 处抛错而被拒——**这条防线是偶然的**，靠的是"该域必填字段缺失"；改为以真相行作基线后，空 patch 合并出一份完全合法的 after，非法载荷就此静默通过。
+- **顺带更正一条长期误解**：这条断言名叫"危险键必须被拒"，但它实际验的是**非法/空 payload 被拒**——危险键在到达服务端之前就已经没了。名不副实的断言与本轮反复在纠的是同一类问题，故在代码注释里写明真实语义，不改断言名（改名会让它与 b2 里其余同族断言失去对应）。
+- **修法（两条都保留）**：①`normalizeAfter` 构造 patch 时**显式拒绝** `__proto__`/`constructor`/`prototype`——不再依赖字段完整性这条偶然防线，直接调 service 的路径（IPC 不会剥离）同样被挡；②**空 patch 一律拒绝**，一个不声明任何字段的变更项本身就没有业务意义。
+- 实测：`npm run build` exit 0；`v60-external-review-b2` 由 exit 1 转 **exit 0**；`test/v64-r4-partial.js` 未被打瘫，仍 **6/6 exit 0**。
+- **独立反例复核**：把合并语义回退为"缺失即默认"后 R4 门确实 exit 1，但红态表现是 harness 崩溃（`NOT NULL constraint failed: expression_rules.expr_json`，0/1），**与 R4 完成记录所述的"按原断言转红 3/6"不一致**。门能抓到缺陷这点成立，红态不够干净这点按实测登记。
+
+### R7 · IPC 错误字段统一（2026-08-13，Codex 主协调）
+
+- 文件所有权：`src/renderer/pages/page-audit-center.js`、`src/renderer/pages/page-config-changeset.js`、`src/renderer/pages/page-process-graph.js`、`test/v64-r7-errfield.js`、`package.json`。四处失败分支统一经 `gwApiErr(res, fallback)`，真实 `ipcErr` 的 `errorMsg`、`errorCode`、`messageCode` 能抵达用户提示，同时保留旧 `error` 字段回退兼容。
+- **先红后绿**：修复前 `node test/v64-r7-errfield.js` exit 1，`1/3`，静态门首先暴露 `audit-center` 裸读 `res.error`，动态门随后只得到 fallback「操作失败」；修复后同一门 exit 0，`TC64-ERRFIELD 3/3`。把四处调用改回裸 `res.error` 后，真实 `ipcErr` 动态断言按原判据转红（`mutationRed=true`）。
+- 其余门：`npm run build`、`npm run i18n:check`、`npm run design:lint` 均 exit 0；未宣称完整 `npm run verify` 或真实现场/发布验收。现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go；未执行 Git commit/push。

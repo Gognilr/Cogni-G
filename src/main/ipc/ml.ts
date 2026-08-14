@@ -40,6 +40,7 @@ import {
   recordTrainingSnapshot,
 } from '../../services/ml-lineage-invalidation-service';
 import { buildMonotonicMap, getConfiguredMlValidation, registerMlTrainingHandlers } from './ml-training';
+import { applyNestedOverrides } from '../../services/whatif-service';
 
 type ExperimentPlanInput = {
   fields: Array<{ field_code: string; levels?: number; values?: number[] }>;
@@ -1662,6 +1663,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
 
     // 中心差分：每个参数字段 2 次 predictEphemeral
     const gains: Record<string, Record<string, number | null>> = {};
+    const unmatchedFieldCodes = new Set<string>();
     const DELTA_PCT = 0.02; // 2% of safe_range
 
     for (const p of params) {
@@ -1670,51 +1672,17 @@ export function registerMlHandlers(ctx: IpcContext): void {
 
       const makeCtx = (overrideVal: number) => {
         const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-        let patched = false;
-        // 【#B3-4 修复】扰动必须打到 ML 特征抽取实际读取的嵌套路径：server.py 的
-        //   _extract_feature_row 工艺参数只取自 layer3_process_dynamic[].stages[].units[].metrics[]
-        //   的 actual_value，从不读扁平 process_metric_values。此前 makeCtx 仅改扁平数组 →
-        //   ±扰动对模型输入零影响 → 中心差分 (v₊−v₋)/2δ 恒为 0 → 整张增益矩阵全 ≈0。
-        const layer3 = modCtx['layer3_process_dynamic'];
-        if (Array.isArray(layer3)) {
-          for (const area of layer3 as Array<Record<string, unknown>>) {
-            const stages = Array.isArray(area['stages']) ? (area['stages'] as Array<Record<string, unknown>>) : [];
-            for (const stage of stages) {
-              const stageUnits = Array.isArray(stage['units']) ? (stage['units'] as Array<Record<string, unknown>>) : [];
-              for (const unit of stageUnits) {
-                const unitMetrics = Array.isArray(unit['metrics']) ? (unit['metrics'] as Array<Record<string, unknown>>) : [];
-                for (const metric of unitMetrics) {
-                  if (metric['field_code'] === p.fieldCode) {
-                    metric['actual_value'] = overrideVal;
-                    metric['current_value'] = overrideVal;
-                    patched = true;
-                  }
-                }
-              }
-            }
-          }
-        }
-        // 兼容保留：同步维护扁平 process_metric_values（历史/其它读取路径），但它不是特征抽取依据
-        if (Array.isArray(modCtx['process_metric_values'])) {
-          for (const m of modCtx['process_metric_values'] as Record<string, unknown>[]) {
-            if (m['field_code'] === p.fieldCode) {
-              m['actual_value'] = overrideVal;
-              m['current_value'] = overrideVal;
-              patched = true;
-            }
-          }
-        }
-        if (!patched) {
-          if (!Array.isArray(modCtx['process_metric_values'])) modCtx['process_metric_values'] = [];
-          (modCtx['process_metric_values'] as Record<string, unknown>[]).push({ field_code: p.fieldCode, actual_value: overrideVal, current_value: overrideVal });
-        }
-        return modCtx;
+        const unmatched = applyNestedOverrides(modCtx, { [p.fieldCode]: overrideVal });
+        for (const fieldCode of unmatched) unmatchedFieldCodes.add(fieldCode);
+        return { modCtx, unmatched };
       };
 
       try {
+        const plusCtx = makeCtx(p.currentValue + delta);
+        const minusCtx = makeCtx(p.currentValue - delta);
         const [outPlus, outMinus] = await Promise.all([
-          mlBridgeService.predictEphemeral({ task_id: taskId, context_json: makeCtx(p.currentValue + delta) }),
-          mlBridgeService.predictEphemeral({ task_id: taskId, context_json: makeCtx(p.currentValue - delta) }),
+          mlBridgeService.predictEphemeral({ task_id: taskId, context_json: plusCtx.modCtx }),
+          mlBridgeService.predictEphemeral({ task_id: taskId, context_json: minusCtx.modCtx }),
         ]);
 
         const predsPlus = normalizePredMap(outPlus.prediction_json);
@@ -1753,6 +1721,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
         safeRangeMax: targetMeta[tc].safeRangeMax,
       })),
       gains,
+      unmatched_field_codes: Array.from(unmatchedFieldCodes),
     };
   });
 
@@ -1786,23 +1755,11 @@ export function registerMlHandlers(ctx: IpcContext): void {
     // 逐点预测（ephemeral，不落库）
     type SweepPoint = { value: number; predictions: Record<string, { pred: number; q10: number | null; q90: number | null; is_ood: boolean }> };
     const results: SweepPoint[] = [];
+    const unmatchedFieldCodes = new Set<string>();
 
     for (const sv of sweepValues) {
       const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-      let patched = false;
-      if (Array.isArray(modCtx['process_metric_values'])) {
-        for (const m of modCtx['process_metric_values'] as Record<string, unknown>[]) {
-          if (m['field_code'] === sweepFieldCode) {
-            m['actual_value'] = sv;
-            m['current_value'] = sv;
-            patched = true;
-          }
-        }
-      }
-      if (!patched) {
-        if (!Array.isArray(modCtx['process_metric_values'])) modCtx['process_metric_values'] = [];
-        (modCtx['process_metric_values'] as Record<string, unknown>[]).push({ field_code: sweepFieldCode, actual_value: sv, current_value: sv });
-      }
+      for (const fc of applyNestedOverrides(modCtx, { [sweepFieldCode]: sv })) unmatchedFieldCodes.add(fc);
 
       try {
         const out = await mlBridgeService.predictEphemeral({ task_id: taskId, context_json: modCtx });
@@ -1838,6 +1795,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
       unit: fieldRow?.unit ?? '',
       range: [lo, hi],
       results,
+      unmatched_field_codes: Array.from(unmatchedFieldCodes),
     };
   });
 
@@ -1850,23 +1808,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
     const contextPkg = taskContextBuilder.build(taskDetail);
 
     const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-    const patchedFields = new Set<string>();
-    if (Array.isArray(modCtx['process_metric_values'])) {
-      for (const m of modCtx['process_metric_values'] as Record<string, unknown>[]) {
-        const fc = m['field_code'] as string;
-        if (fc && fc in overrideValues) {
-          m['actual_value'] = overrideValues[fc];
-          m['current_value'] = overrideValues[fc];
-          patchedFields.add(fc);
-        }
-      }
-    }
-    for (const [fc, val] of Object.entries(overrideValues)) {
-      if (!patchedFields.has(fc)) {
-        if (!Array.isArray(modCtx['process_metric_values'])) modCtx['process_metric_values'] = [];
-        (modCtx['process_metric_values'] as Record<string, unknown>[]).push({ field_code: fc, actual_value: val, current_value: val });
-      }
-    }
+    const unmatchedFieldCodes = applyNestedOverrides(modCtx, overrideValues);
 
     try {
       const out = await mlBridgeService.predictEphemeral({ task_id: taskId, context_json: modCtx });
@@ -1889,7 +1831,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
       if (Object.keys(predictions).length === 0) {
         return { ok: false, error: await diagnoseEmptyTargets(taskId) };
       }
-      return { ok: true, predictions, ood_flags: oodFlags };
+      return { ok: true, predictions, ood_flags: oodFlags, unmatched_field_codes: unmatchedFieldCodes };
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : '预测失败';
       return { ok: false, error: msg };

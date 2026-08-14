@@ -257,14 +257,15 @@ async function main() {
     const to = path.join(dir, 'to');
     fs.mkdirSync(from, { recursive: true });
     // 名字决定 readdirSync 顺序：a/b 先搬成功，c 上炸。
-    fs.writeFileSync(path.join(from, 'a.db'), 'A');
-    fs.writeFileSync(path.join(from, 'b.db'), 'B');
-    fs.writeFileSync(path.join(from, 'c.db'), 'C');
+    fs.writeFileSync(path.join(from, 'chemical-decision-archive.db'), 'A');
+    fs.writeFileSync(path.join(from, 'chemical-decision.db'), 'B');
+    fs.mkdirSync(path.join(from, 'db-snapshots'), { recursive: true });
+    fs.writeFileSync(path.join(from, 'db-snapshots', 'snapshot.db'), 'C');
 
     const realRename = fs.renameSync;
     let boom = 0;
     fs.renameSync = function (src, dst) {
-      if (String(src).endsWith('c.db') && boom === 0) {
+      if (String(src).endsWith('db-snapshots') && boom === 0) {
         boom++;
         const e = new Error('EPERM: operation not permitted');
         e.code = 'EPERM';
@@ -279,10 +280,11 @@ async function main() {
 
     assert.ok(boom > 0, '桩没被调用，本条会退化成恒真断言');
     assert.ok(err, '中途失败必须抛出，不能吞掉');
-    for (const f of ['a.db', 'b.db', 'c.db']) {
+    for (const f of ['chemical-decision-archive.db', 'chemical-decision.db', 'db-snapshots']) {
       assert.ok(fs.existsSync(path.join(from, f)), `${f} 没有退回原目录——原目录此刻是残缺的`);
     }
-    assert.ok(!fs.existsSync(path.join(to, 'a.db')) && !fs.existsSync(path.join(to, 'b.db')),
+    assert.ok(!fs.existsSync(path.join(to, 'chemical-decision-archive.db'))
+      && !fs.existsSync(path.join(to, 'chemical-decision.db')),
       '已搬走的条目仍留在目标目录，数据被劈成两半');
   });
 

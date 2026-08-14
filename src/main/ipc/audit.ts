@@ -45,8 +45,10 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     const user = ctx.currentUser();
     return user.display_name || user.username;
   };
-  // W6：高风险域不得再依赖“先写真相、再补记”的 auto-applied 旁路。
-  // 保留统一调用点仅用于 fail-closed：registerAutoApplied 抛错时外层事务必须回滚。
+  // V6.4 R3（负责人 2026-08-13 裁定「高风险配置不走变更集」）：直接编辑是**正式路径**，
+  // 由本 handler 的 requireAdmin + 一次性令牌授权；registerAutoApplied 负责补记一条
+  // APPLIED 变更集快照留痕。**必须在调用方事务内调用**——补记失败要连带主写入一起回滚，
+  // 否则就出现"真相改了、痕迹没留下"的审计黑洞（这也是不 try/catch 吞掉它的原因）。
   const autoRegister = (domain: ConfigurationDomain, targetKey: string, before: unknown, after: unknown): void => {
     configurationChangeSetService.registerAutoApplied(domain, targetKey, before, after, actorName());
   };
@@ -422,6 +424,21 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     }
   });
 
+  /**
+   * V6.4 R3 · 批量分级通道的留痕范围（**明确声明，不是遗漏**）。
+   *
+   * `field:batchSet` / `field:markEconomicConfidential` / `field:importSafetyCsv` 三个
+   * **批量**通道只写 `audit_logs`，**不补记 APPLIED 变更集逐行快照**。单条通道
+   * （setClassification / deleteClassification / toggleClassificationEnabled）则两者都有。
+   *
+   * 取舍理由：这三个通道的 repository 方法是整批写入的，要拿到逐条 before/after 必须改
+   * 其签名（返回逐行前后值），属独立改动面；而按整批登记一条汇总快照又会让
+   * `before_json`/`after_json` 失去"这一行改前改后是什么"的语义——那正是快照的全部价值。
+   *
+   * **已知代价**：`audit_logs` 会被归档服务按 90 天清理，因此这三个通道的痕迹是**有期限的**，
+   * 而变更集台账不归档。若将来需要长期可追溯的批量分级历史，正确做法是改 repository
+   * 取逐行前后值后补记，而不是给归档开豁免。
+   */
   ipcMain.handle('field:batchSet', (_event, items: Array<{
     field_code: string; field_category: string; classification: 'A' | 'B' | 'C'; notes?: string;
   }>) => {
@@ -456,11 +473,27 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     }
   });
 
+  // V6.4 R3：本通道此前**连审计日志都不写**——删掉一条分级行会改变该字段的外发边界，
+  // 却在两张台账上都不留痕。补齐为与 setClassification 同构：事务内取 before 快照 →
+  // 删除 → 补记 APPLIED 变更集 → 写审计。
   ipcMain.handle('field:deleteClassification', (_event, fieldCode: string) => {
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!fieldCode || typeof fieldCode !== 'string') return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'field_code 不能为空');
     try {
-      const deleted = auditRepository.deleteFieldClassification(fieldCode);
+      const deleted = getDatabase().transaction(() => {
+        const before = getDatabase().prepare(`SELECT field_code,field_category,classification,restore_whitelist,external_send_allowed,notes FROM field_classification WHERE field_code=?`).get(fieldCode) ?? null;
+        const ok = auditRepository.deleteFieldClassification(fieldCode);
+        if (!ok) return false;
+        autoRegister('FIELD_CLASSIFICATION', fieldCode, before, null);
+        auditRepository.writeAuditLog({
+          action_code: 'FIELD_CLASSIFICATION_DELETED',
+          action_target_type: 'field_classification',
+          action_target_id: 0,
+          operator_name: actorName(),
+          detail_json: JSON.stringify({ field_code: fieldCode, before }),
+        });
+        return true;
+      })();
       if (!deleted) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, '未找到该字段分级记录');
       return ipcOk({ field_code: fieldCode });
     } catch (e: any) {
@@ -470,11 +503,28 @@ export function registerAuditHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('field:toggleClassificationEnabled', (_event, fieldCode: string, enabled: boolean) => {
     // I3：禁用 C 类分级行=放行该字段外发（CLAUDE.md 铁律），属外发边界，仅管理员。
+    // V6.4 R3：同样补齐 before/after 快照与审计——这条比删除更容易被忽视，
+    // 因为它"只是改了个开关"，而那个开关的语义就是允不允许外发。
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!fieldCode || typeof fieldCode !== 'string') return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'field_code 不能为空');
     try {
-      const ok = auditRepository.setFieldClassificationEnabled(fieldCode, !!enabled);
-      if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, '未找到该字段分级记录');
+      const changed = getDatabase().transaction(() => {
+        const snap = () => getDatabase().prepare(`SELECT field_code,field_category,classification,restore_whitelist,external_send_allowed,notes FROM field_classification WHERE field_code=?`).get(fieldCode) ?? null;
+        const before = snap();
+        const ok = auditRepository.setFieldClassificationEnabled(fieldCode, !!enabled);
+        if (!ok) return false;
+        const after = snap();
+        autoRegister('FIELD_CLASSIFICATION', fieldCode, before, after);
+        auditRepository.writeAuditLog({
+          action_code: 'FIELD_CLASSIFICATION_TOGGLED',
+          action_target_type: 'field_classification',
+          action_target_id: 0,
+          operator_name: actorName(),
+          detail_json: JSON.stringify({ field_code: fieldCode, enabled: !!enabled }),
+        });
+        return true;
+      })();
+      if (!changed) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, '未找到该字段分级记录');
       return ipcOk({ field_code: fieldCode, enabled: !!enabled });
     } catch (e: any) {
       return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, e.message || '字段分级启用状态切换失败');

@@ -217,7 +217,15 @@ export function changeDataDir(currentDataDir: string, defaultDir: string, rawTar
   try {
     fs.mkdirSync(target, { recursive: true });
     skipped = moveDirectoryContents(currentDataDir, target);
+    if (skipped.length > 0) {
+      throw new DataLocationError(
+        `数据搬迁拒绝：目标目录已存在白名单应用数据：${skipped
+          .map((entry) => path.join(target, entry))
+          .join('、')}。源路径 ${currentDataDir} 保持不变。`,
+      );
+    }
   } catch (error) {
+    if (error instanceof DataLocationError) throw error;
     throw new DataLocationError(
       `数据搬迁失败：${currentDataDir} → ${target}（${(error as Error).message}）。`
       + '**配置未写入**，下次启动仍使用原数据目录，数据未丢失。请确认目标盘可写、空间充足后重试。',

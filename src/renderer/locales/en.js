@@ -9785,4 +9785,10 @@ window.__I18N_EN = {
     "Restoring the default data directory moves all data and restarts the application; enter your password to confirm",
   "恢复默认目录失败：": "Failed to restore the default directory: ",
   "数据已搬回默认目录，正在重启…": "Data moved back to the default directory, restarting…",
+
+  // V6.4 R4: configuration change-set structured fields
+  '表达式（结构化构建，禁止裸 JSON）': 'Expression (structured builder; raw JSON is not allowed)',
+  '{n}｜{sev}｜{en}｜工艺 {process}｜表达式已结构化': '{n} | {sev} | {en} | Process {process} | Structured expression',
+  '类目 {cat}｜分级 {c}｜外发 {s}｜备注 {note}': 'Category {cat} | Class {c} | External send {s} | Note {note}',
+  '系数类型 {type}｜数值 {v} {cur}｜备注 {note}': 'Coefficient type {type} | Value {v} {cur} | Note {note}',
 };

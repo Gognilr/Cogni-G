@@ -31,13 +31,17 @@ export const DEFAULT_IMPORT_MAX_ROWS = 500_001;
 export const DEFAULT_IMPORT_MAX_COLUMNS = 2_048;
 export const DEFAULT_IMPORT_MAX_CELL_CHARS = 65_536;
 
-/** 时间戳规范化：仅接受列明格式，不调用宿主机的宽松日期解析。
- *  无时区日期按工厂壁钟保存；带 Z/偏移的 ISO 统一为 UTC。 */
+/**
+ * 时间戳唯一 canonical wall-clock 口径：所有出口均为 `YYYY-MM-DDTHH:mm:ss`，不带 `Z` 或 offset。
+ * Excel `cellDates: true` 的 Date 代表源文件显示的墙上时钟，因此使用本地 getters；
+ * 带 Z/offset 的 ISO 先解析为瞬时值，再使用本地 getters；无时区字符串按原墙上时钟保存。
+ * 不要在调用方引入第二种时间形状，否则同一 Excel 时刻会在 Date/文本两条路径间错位。
+ */
 export function normalizeTimestamp(raw: unknown): string | null {
   if (raw == null) return null;
   if (raw instanceof Date) {
     if (isNaN(raw.getTime())) return null;
-    return formatUtcIso(raw);
+    return formatLocalIso(raw);
   }
   const s = String(raw).trim();
   if (!s) return null;
@@ -51,7 +55,7 @@ export function normalizeTimestamp(raw: unknown): string | null {
   }
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(s)) return null;
   const parsed = new Date(s);
-  return Number.isFinite(parsed.getTime()) ? formatUtcIso(parsed) : null;
+  return Number.isFinite(parsed.getTime()) ? formatLocalIso(parsed) : null;
 }
 
 function isRealCalendarTime(y: number, m: number, d: number, h: number, min: number, sec: number): boolean {
@@ -66,8 +70,8 @@ function formatParts(y: number, m: number, d: number, h: number, min: number, se
   return `${String(y).padStart(4, '0')}-${p(m)}-${p(d)}T${p(h)}:${p(min)}:${p(sec)}`;
 }
 
-function formatUtcIso(d: Date): string {
-  return `${formatParts(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds())}Z`;
+function formatLocalIso(d: Date): string {
+  return formatParts(d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
 }
 
 /** 严格有限数值解析：仍使用 parseFloat，但必须先消费完整数值词法。 */

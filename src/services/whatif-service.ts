@@ -72,6 +72,48 @@ interface CoeffRow {
   value: number;
 }
 
+/**
+ * R1 / TC64-WHATIF-OVERRIDE：What-if 只允许覆盖 ML 特征实际读取的工艺拓扑。
+ *
+ * TaskContextPackage 没有扁平 process_metric_values；工艺指标位于
+ * layer3_process_dynamic[].stages[].units[].metrics[]。未命中的字段必须如实
+ * 返回，不能伪造一条 ML 不会读取的顶层记录来掩盖覆盖失败。
+ */
+export function applyNestedOverrides(
+  modCtx: Record<string, unknown>,
+  overrides: Record<string, number>,
+): string[] {
+  const hit = new Set<string>();
+  const layer3 = modCtx['layer3_process_dynamic'];
+  if (Array.isArray(layer3)) {
+    for (const area of layer3 as Array<Record<string, unknown>>) {
+      const stages = Array.isArray(area['stages'])
+        ? area['stages'] as Array<Record<string, unknown>>
+        : [];
+      for (const stage of stages) {
+        const units = Array.isArray(stage['units'])
+          ? stage['units'] as Array<Record<string, unknown>>
+          : [];
+        for (const unit of units) {
+          const metrics = Array.isArray(unit['metrics'])
+            ? unit['metrics'] as Array<Record<string, unknown>>
+            : [];
+          for (const metric of metrics) {
+            const fc = typeof metric['field_code'] === 'string' ? metric['field_code'] as string : '';
+            if (!fc || !Object.prototype.hasOwnProperty.call(overrides, fc)) continue;
+            const value = parseFloat(String(overrides[fc]));
+            if (!isFinite(value)) continue;
+            metric['actual_value'] = value;
+            metric['current_value'] = value;
+            hit.add(fc);
+          }
+        }
+      }
+    }
+  }
+  return Object.keys(overrides).filter((fc) => !hit.has(fc));
+}
+
 export class WhatIfService {
   private latestSeq = new Map<number, number>();
   private inFlight = new Map<number, Promise<WhatIfResult>>();
@@ -236,7 +278,7 @@ export class WhatIfService {
 
     const contextPkg = taskContextBuilder.build(detail) as unknown as Record<string, unknown>;
     const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-    const unmatched = this.applyNestedOverrides(modCtx, input.overrides);
+    const unmatched = applyNestedOverrides(modCtx, input.overrides);
     for (const fc of unmatched) warnings.push(`字段 ${fc} 未命中六层包工艺参数，覆盖未生效`);
 
     let out;
@@ -371,32 +413,6 @@ export class WhatIfService {
     return ruleEngineService.checkMLOutput(taskId, {
       predictions: Object.entries(values).map(([field_code, predicted_value]) => ({ field_code, predicted_value })),
     });
-  }
-
-  private applyNestedOverrides(modCtx: Record<string, unknown>, overrides: Record<string, number>): string[] {
-    const hit = new Set<string>();
-    const layer3 = modCtx['layer3_process_dynamic'];
-    if (Array.isArray(layer3)) {
-      for (const area of layer3 as Array<Record<string, unknown>>) {
-        const stages = Array.isArray(area['stages']) ? area['stages'] as Array<Record<string, unknown>> : [];
-        for (const stage of stages) {
-          const units = Array.isArray(stage['units']) ? stage['units'] as Array<Record<string, unknown>> : [];
-          for (const unit of units) {
-            const metrics = Array.isArray(unit['metrics']) ? unit['metrics'] as Array<Record<string, unknown>> : [];
-            for (const metric of metrics) {
-              const fc = typeof metric['field_code'] === 'string' ? metric['field_code'] as string : '';
-              if (!fc || !Object.prototype.hasOwnProperty.call(overrides, fc)) continue;
-              const value = parseFloat(String(overrides[fc]));
-              if (!isFinite(value)) continue;
-              metric['actual_value'] = value;
-              metric['current_value'] = value;
-              hit.add(fc);
-            }
-          }
-        }
-      }
-    }
-    return Object.keys(overrides).filter((fc) => !hit.has(fc));
   }
 
   private normalizePredictions(raw: unknown): Record<string, number> {

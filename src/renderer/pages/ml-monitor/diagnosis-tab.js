@@ -35,7 +35,7 @@ async function mlDiagLoadSymptoms() {
   if (!panel) return;
   try {
     var res = await window.api.diag.symptoms();
-    if (!res || !res.success) throw new Error((res && res.error && res.error.message) || t('加载失败'));
+    if (!res || !res.ok) throw new Error(gwApiErr(res, t('加载失败')));
     _diagSymptomGroups = res.data || { causal: [], temperature: [], pressure: [], quality: [] };
     _renderDiagSymptomPanel();
   } catch (e) {
@@ -159,7 +159,7 @@ window.mlDiagRun = async function() {
   if (rp) rp.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + t('反向推理根因中…') + '</p></div>';
   try {
     var res = await window.api.diag.run(symptoms);
-    if (!res || !res.success) throw new Error((res && res.error && res.error.message) || t('诊断失败'));
+    if (!res || !res.ok) throw new Error(gwApiErr(res, t('诊断失败')));
     _renderDiagResult(res.data);
   } catch (e) {
     if (rp) rp.innerHTML = '<div style="color:var(--danger);padding:12px">' + escapeHtml(t('诊断失败：') + (e.message || '')) + '</div>';

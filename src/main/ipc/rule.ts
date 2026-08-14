@@ -80,6 +80,21 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, (error as Error).message);
     }
   };
+  /**
+   * V6.4 R3：约束规则直改的 before/after 快照。
+   *
+   * **列必须与 `configuration-change-set-service.readTruth()` 的 CONSTRAINT_RULE 分支逐字一致**——
+   * 两处取不同列会让同一条规则的"直改快照"和"变更集快照"形状不同，
+   * 后续任何 before/after 比对都会把这种差异误判成真实改动。
+   */
+  const readConstraintTruth = (ruleCode: string): Record<string, unknown> | null => {
+    return (getDatabase().prepare(
+      `SELECT rule_code,rule_name,rule_type,target_scope_type,target_scope_code,
+              trigger_expression,lower_bound,upper_bound,priority_level,hit_action,
+              rule_description,enabled,pack_id,source
+         FROM constraint_rules WHERE rule_code=?`,
+    ).get(ruleCode) as Record<string, unknown> | undefined) ?? null;
+  };
   const authorizeConstraintMutation = <T>(
     channel: string,
     schema: ZodType<T>,
@@ -120,7 +135,17 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     );
     if (!auth.ok) return auth.result;
     try {
-      return ipcOk(constraintRuleGovernanceService.createConstraintRule(auth.data, ctx.actor()));
+      // V6.4 R3：约束规则此前只写 audit_logs、不留变更集台账（`audit_logs` 会被 90 天归档
+      // 清理，台账不会）。这里在外层再包一个事务——service 内部的 db.transaction 会因此
+      // 降级为 SAVEPOINT，补记与主写入仍在同一事务，"规则改了、痕迹没留下"不可能发生。
+      const saved = getDatabase().transaction(() => {
+        const created = constraintRuleGovernanceService.createConstraintRule(auth.data, ctx.actor());
+        configurationChangeSetService.registerAutoApplied(
+          'CONSTRAINT_RULE', created.rule_code, null, readConstraintTruth(created.rule_code), actorName(),
+        );
+        return created;
+      })();
+      return ipcOk(saved);
     } catch (error) {
       return governanceFailure(error, 'RULE_MUTATION_FAILED');
     }
@@ -152,11 +177,23 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     );
     if (!auth.ok) return auth.result;
     try {
-      return ipcOk(constraintRuleGovernanceService.updateConstraintRule(
-        auth.data.ruleId,
-        auth.data.patch,
-        ctx.actor(),
-      ));
+      const updated = getDatabase().transaction(() => {
+        const prevCode = (ruleRepository.getConstraintRuleDetail(auth.data.ruleId) || {}).rule_code || null;
+        const before = prevCode ? readConstraintTruth(prevCode) : null;
+        const result = constraintRuleGovernanceService.updateConstraintRule(
+          auth.data.ruleId,
+          auth.data.patch,
+          ctx.actor(),
+        );
+        const code = (ruleRepository.getConstraintRuleDetail(auth.data.ruleId) || {}).rule_code || prevCode;
+        if (code) {
+          configurationChangeSetService.registerAutoApplied(
+            'CONSTRAINT_RULE', code, before, readConstraintTruth(code), actorName(),
+          );
+        }
+        return result;
+      })();
+      return ipcOk(updated);
     } catch (error) {
       return governanceFailure(error, 'RULE_MUTATION_FAILED');
     }
@@ -169,7 +206,16 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     );
     if (!auth.ok) return auth.result;
     try {
-      return ipcOk(constraintRuleGovernanceService.deleteConstraintRule(auth.data.ruleId, ctx.actor()));
+      const removed = getDatabase().transaction(() => {
+        const code = (ruleRepository.getConstraintRuleDetail(auth.data.ruleId) || {}).rule_code || null;
+        const before = code ? readConstraintTruth(code) : null;
+        const result = constraintRuleGovernanceService.deleteConstraintRule(auth.data.ruleId, ctx.actor());
+        if (code) {
+          configurationChangeSetService.registerAutoApplied('CONSTRAINT_RULE', code, before, null, actorName());
+        }
+        return result;
+      })();
+      return ipcOk(removed);
     } catch (error) {
       return governanceFailure(error, 'RULE_MUTATION_FAILED');
     }
@@ -438,9 +484,9 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       })();
       return ipcOk(view);
     } catch (e) {
-      if ((e as { code?: string }).code === 'GOV_HIGH_RISK_AUTO_APPLY_BLOCKED') {
-        return ipcErr('GOV_HIGH_RISK_AUTO_APPLY_BLOCKED', (e as Error).message);
-      }
+      // V6.4 R3：此处原有一个 GOV_HIGH_RISK_AUTO_APPLY_BLOCKED 分支，随
+      // registerAutoApplied 恢复正常语义后已不可达，一并删除（保留会让读代码的人
+      // 以为这条路还可能被治理拦截）。
       return ipcErr(IPC_ERROR_CODES.SCHEMA_VALIDATION_FAILED, (e as Error).message);
     }
   });

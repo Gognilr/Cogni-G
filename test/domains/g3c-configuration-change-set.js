@@ -106,11 +106,21 @@ async function run({
         assertEq(db.prepare(`SELECT value FROM field_economics WHERE field_code='sg3c_price_01'`).get().value, 3.5, '账套价格已写回');
       });
 
-      await t('SG3c-8 高风险 auto-applied 旁路稳定阻断', () => {
+      // V6.4 R3（负责人 2026-08-13 裁定「高风险配置不走变更集」）：本用例原先守的是
+      // "auto-applied 旁路稳定阻断"。裁定后直改是正式路径，registerAutoApplied 恢复为
+      // **补记痕迹**。判据随之改向——守的能力从「拒绝」变成「留痕且不越权写真相表」。
+      await t('SG3c-8 直改退化登记：留痕但不写真相表、不谎报复核', () => {
         const before = ccs.currentConfigVersion();
-        throws(() => ccs.registerAutoApplied('INDUSTRIAL_LIMIT', 'sg3c_auto_01', null,
-          { param_code: 'sg3c_auto_01', min_value: 1, max_value: 2 }, 'alice'), /禁止绕过/);
-        assertEq(ccs.currentConfigVersion(), before, '阻断不得制造伪 APPLIED 版本');
+        const id = ccs.registerAutoApplied('INDUSTRIAL_LIMIT', 'sg3c_auto_01', null,
+          { param_code: 'sg3c_auto_01', param_name: 'auto', min_value: 1, max_value: 2 }, 'alice');
+        assert(id, '必须返回退化登记的变更集 id');
+        const head = db.prepare('SELECT status, reviewed_by, review_note FROM configuration_change_sets WHERE id=?').get(id);
+        assertEq(head.status, 'APPLIED');
+        assertEq(head.reviewed_by, null, '退化登记不得谎报复核人');
+        assert(String(head.review_note || '').includes('未经复核'), '须如实标注未经复核');
+        assertEq(db.prepare(`SELECT 1 FROM industrial_limits WHERE param_code='sg3c_auto_01'`).get(), undefined,
+          'registerAutoApplied 只登记痕迹，真相表必须由调用方自己写');
+        assertEq(ccs.currentConfigVersion(), before + 1, '登记一次即推进一个配置版本');
       });
 
       if (runManifest) {

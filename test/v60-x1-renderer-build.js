@@ -25,8 +25,17 @@ const pkg = JSON.parse(read(packagePath));
 assert.strictEqual(typeof pkg.scripts['renderer:build'], 'string', '必须提供 renderer:build');
 assert.strictEqual(typeof pkg.scripts['renderer:check'], 'string', '必须提供 renderer:check');
 assert(pkg.scripts.build.includes('renderer:build'), '常规 build 必须先编译渲染层');
+// 判据守的是**能力**——"打包这条路会跑一次 npm run build，因而带上渲染产物"——
+// 而不是发布器里某个函数调用的字面写法。
+// 原judgement 硬编码 `run(npm, ['run','build'])`：O64-7 为绕开 Node 20+ 的批处理限制
+// （CVE-2024-27980 缓解使 spawnSync('npm.cmd') 直接 EINVAL）把调用改成用当前 Node 直跑
+// npm-cli.js、外层函数更名为 runNpm 后，**能力还在、令牌对不上**，该断言就此恒红；
+// 而 O64-7 那轮没重跑完整 verify，红点一直潜伏到 V6.4 R3 才被跑出来。
+// 现在匹配传给 npm 的**参数数组**本身：它才是"跑一次 build"这件事的真实载体，
+// 换外层封装不会让它失配，真把 build 从发布流程里摘掉则必然失配。
+const releaseBuildSource = read(releaseBuildPath);
 const distBuildsRenderer = pkg.scripts.dist.includes('npm run build')
-  || (pkg.scripts.dist.includes('ml-release-build.js') && /run\(npm,\s*\['run',\s*'build'\]\)/.test(read(releaseBuildPath)));
+  || (pkg.scripts.dist.includes('ml-release-build.js') && /\[\s*'run',\s*'build'\s*\]/.test(releaseBuildSource));
 assert(distBuildsRenderer, '打包必须直接或通过受控发布器消费含渲染产物的 build');
 assert(pkg.scripts.dev.includes('npm run build'), 'dev 必须先刷新编译产物，不能加载陈旧 bundle');
 assert(`${pkg.scripts.verify || ''} ${pkg.scripts['verify:body'] || ''}`.includes('renderer:check'), 'verify 必须覆盖渲染构建与专项守卫');

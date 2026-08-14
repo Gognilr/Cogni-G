@@ -104,18 +104,27 @@ const POLICY: Readonly<Record<GovernedResourceType, Partial<Record<GovernanceAct
 };
 
 /**
- * 这些旧 IPC 会绕过配置变更集直接改写正式真相。全局闸统一拒绝，避免只修某个 handler
- * 而漏掉 batch/toggle/CSV 等旁路。每个被拒通道都已有可用的配置变更集域。
+ * 全局闸的"必须走配置变更集"黑名单。**当前为空 —— 这是裁定结果，不是遗漏。**
+ *
+ * V6.4 R3（负责人 2026-08-13 裁定）：高风险配置**不强制走配置变更集**。
+ *
+ * 此前这里登记了 18 个通道（字段分级 6 + 工业限值 3 + 规则 8 + 账套 1），由
+ * `ipc-auth-gate.ts` 无条件返回 `GOV_CHANGESET_REQUIRED`。实际后果是**这些配置在产品里
+ * 整体不可写**：18 个通道每一个都还有活的 UI 入口，用户过完二次验证弹窗后必定失败，
+ * 而变更集页面只覆盖 4 个域、且没有 `CONSTRAINT_RULE` 的编辑表单——约束规则于是只剩
+ * 行业包导入一条写入路径。
+ *
+ * **解封不等于没有管控**：这些 handler 各自的 `requireAdmin` + zod 校验 +
+ * 一次性 Capability Token + 事务内 before/after 快照 + 审计日志一律保留，
+ * 并由 `configurationChangeSetService.registerAutoApplied()` 补记一条 APPLIED 变更集
+ * 快照（`status='APPLIED'`、`reviewed_by` 为空、`review_note` 明写未经复核）——
+ * 改了什么、谁改的、改前改后是什么，全都留痕，只是不再前置阻断。
+ *
+ * **机制刻意保留而不是删除**：将来若要把某个通道重新纳管，往这个集合里加回通道名即可，
+ * `ipc-auth-gate.ts` 的判断分支原样还在。删掉机制会让下次想拦时无处可挂。
+ * 反例门 `test/v64-r3-highrisk-direct.js` 会在此集合被重新填入时转红。
  */
-export const HIGH_RISK_DIRECT_MUTATION_CHANNELS: ReadonlySet<string> = new Set([
-  'field:setClassification', 'field:batchSet', 'field:markEconomicConfidential',
-  'field:deleteClassification', 'field:toggleClassificationEnabled', 'field:importSafetyCsv',
-  'industrialLimits:upsert', 'industrialLimits:delete', 'industrialLimits:setEnabled',
-  'rule:saveExpressionRule', 'rule:deleteExpressionRule',
-  'rule:createConstraintRule', 'rule:updateConstraintRule', 'rule:deleteConstraintRule',
-  'rule:confirmDraftRule', 'rule:ignoreDraftRule', 'rule:importConstraintRules',
-  'economics:upsert', 'economics:delete',
-]);
+export const HIGH_RISK_DIRECT_MUTATION_CHANNELS: ReadonlySet<string> = new Set([]);
 
 const normalized = (value: string | null | undefined): string | null => {
   const text = typeof value === 'string' ? value.trim() : '';

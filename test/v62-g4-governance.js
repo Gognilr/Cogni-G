@@ -152,8 +152,17 @@ app.whenReady().then(() => {
       action: 'APPROVE', resource_type: 'CONFIGURATION_CHANGE_SET', resource_id: selfSet.id, scope: {},
     });
     assert.throws(() => changes.approve(selfSet.id, author, 'self'), codeIs('GOV_SELF_REVIEW_BLOCKED'));
-    assert.throws(() => changes.registerAutoApplied('RULE', '99003', null, {}, 'legacy'), codeIs('GOV_HIGH_RISK_AUTO_APPLY_BLOCKED'));
-    ok('TC62-GOV-007 author≠reviewer and high-risk auto-apply is rejected');
+    // V6.4 R3（负责人 2026-08-13 裁定「高风险配置不走变更集」）：registerAutoApplied 由
+    // "无条件抛错"恢复为"补记一条 APPLIED 快照"。判据随裁定改向——守的能力从
+    // 「拒绝直改」变成「直改必须留痕且不得篡改真相表」，不是把断言删掉了事。
+    const autoId = changes.registerAutoApplied('RULE', '99003', null, { id: 99003, name: 'auto', expr_json: {} }, 'legacy');
+    const autoHead = db.prepare('SELECT status, requires_four_eyes, reviewed_by, review_note FROM configuration_change_sets WHERE id=?').get(autoId);
+    assert.strictEqual(autoHead.status, 'APPLIED');
+    assert.strictEqual(autoHead.reviewed_by, null, '退化登记不得谎报复核人');
+    assert(String(autoHead.review_note || '').includes('未经复核'), '退化登记须如实标注未经复核');
+    assert.strictEqual(db.prepare('SELECT 1 FROM expression_rules WHERE id=99003').get(), undefined,
+      'registerAutoApplied 只登记痕迹，不得写真相表');
+    ok('TC62-GOV-007 author≠reviewer; direct-edit auto-apply is recorded without touching truth');
 
     const rollbackSet = changes.createDraft('audit rollback', author);
     changes.addItem(rollbackSet.id, { configuration_domain: 'RULE', target_key: '99001', after: {
@@ -232,12 +241,13 @@ app.whenReady().then(() => {
     assert.deepStrictEqual(stored, { derivation_source: 'SERVER_DB_FACTS', data_grade: 'A', model_status: 'QUALIFIED' });
     ok('TC62-GOV-010 unimplemented OOD/rule/safety/economic/MV facts fail closed despite renderer all-green input');
 
-    const source = fs.readFileSync(path.join(ROOT, 'src/services/governance-service.ts'), 'utf8');
+    // V6.4 R3：清单按裁定清空为空集，但**拦截机制必须保留**——将来要重新纳管某个通道时
+    // 往集合里加回通道名即可。这里守的正是"机制还在"，而不是"清单里有多少条"。
     const authGate = fs.readFileSync(path.join(ROOT, 'src/main/ipc-auth-gate.ts'), 'utf8');
-    assert(authGate.includes('HIGH_RISK_DIRECT_MUTATION_CHANNELS'));
-    for (const channel of governance.HIGH_RISK_DIRECT_MUTATION_CHANNELS) assert(source.includes(`'${channel}'`), channel);
-    assert(source.includes('rule:importConstraintRules') && source.includes('field:importSafetyCsv'));
-    ok('TC62-GOV-011 central multipath gate covers batch/toggle/import side paths');
+    assert(authGate.includes('HIGH_RISK_DIRECT_MUTATION_CHANNELS'), '网关必须保留清单引用');
+    assert(authGate.includes('GOV_CHANGESET_REQUIRED'), '网关必须保留拦截分支');
+    assert(governance.HIGH_RISK_DIRECT_MUTATION_CHANNELS instanceof Set, '清单必须仍是可扩充的 Set');
+    ok('TC62-GOV-011 central multipath gate mechanism retained while list is intentionally empty');
 
     console.log(`\n✅ TC62-GOV passed: ${passed}`);
   } finally {

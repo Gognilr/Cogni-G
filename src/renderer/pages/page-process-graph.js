@@ -4566,7 +4566,7 @@ window.pgSavePlantCalendar = async function (processCode) {
   for (var j = 0; j < 2; j++) { var startAt = val('pgCalMaintStart' + j); var endAt = val('pgCalMaintEnd' + j); if (startAt || endAt) maintenance.push({ start: startAt, end: endAt }); }
   var token = await _pgRequestEditToken(); if (!token) return;
   var res = await window.api.plantCalendar.upsert(window._pgPlantCalendarId, { process_code: processCode, name: val('pgCalName'), production_day_start: val('pgCalDayStart'), timezone: val('pgCalTimezone'), shifts: shifts, maintenance_windows: maintenance, cycle_basis: val('pgCalBasis'), status: 'active' }, token);
-  if (!res || res.ok === false) { showToast(t('保存工厂日历失败：') + ((res && res.error) || t('未知错误')), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存工厂日历失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal(); showToast(t('工厂日历已保存'), 'success');
 };
 

@@ -18,6 +18,10 @@ ml/venv/
 dist/
 dist-build/
 out/
+# PyInstaller 中间产物。`dist/` 会连带忽略 ml/dist，但 build/ 目录此前没人管：
+# 一次冻结就会留下 PYZ-00.pyz、ml_server.pkg、ml_server.exe 三份各约 36 MB 的二进制
+# 和 16 万行的 xref-ml_server.html，误提交即永久进历史。
+ml/build/
 release/
 *.asar
 *.tsbuildinfo

@@ -44,7 +44,19 @@ async function main() {
     assert.strictEqual(adapters.normalizeTimestamp('2026-02-30 10:00:00'), null);
     assert.strictEqual(adapters.normalizeTimestamp('01/02/2026'), null);
     assert.strictEqual(adapters.normalizeTimestamp('2026-02-28 10:00:00'), '2026-02-28T10:00:00');
-    assert.strictEqual(adapters.normalizeTimestamp('2026-02-28T10:00:00+08:00'), '2026-02-28T02:00:00Z');
+    // V6.4 R5：normalizeTimestamp 已统一为**唯一壁钟口径**（所有出口无 Z / 无 offset）。
+    // 期望值必须按运行机器时区**动态**算——原判据写死 '2026-02-28T02:00:00Z'，
+    // 既守着已被淘汰的 UTC 形状，又会在任何非 UTC+8 的机器上假失败。
+    const withOffset = '2026-02-28T10:00:00+08:00';
+    const instant = new Date(withOffset);
+    const pad2 = n => String(n).padStart(2, '0');
+    const expectedWallClock = `${instant.getFullYear()}-${pad2(instant.getMonth() + 1)}-${pad2(instant.getDate())}`
+      + `T${pad2(instant.getHours())}:${pad2(instant.getMinutes())}:${pad2(instant.getSeconds())}`;
+    const normalizedWithOffset = adapters.normalizeTimestamp(withOffset);
+    assert.strictEqual(normalizedWithOffset, expectedWallClock, '带 offset 的 ISO 必须归一到同一壁钟口径');
+    // 口径唯一性本身也要守住：出现第二种形状就是 R5 修复被回退了。
+    assert(!/Z$/.test(normalizedWithOffset) && !/[+-]\d{2}:\d{2}$/.test(normalizedWithOffset),
+      `归一结果不得保留 Z/offset，实得 ${normalizedWithOffset}`);
 
     const json = path.join(root, 'dangerous.json');
     fs.writeFileSync(json, '{"rows":[{"__proto__":{"polluted":true}}]}');

@@ -563,13 +563,22 @@ app.whenReady().then(async () => {
       await invoke('rule:deleteExpertExperience', protectedExperienceId, successExpToken),
       'CAPABILITY_REQUIRED',
     );
+    // V6.4 R3（负责人 2026-08-13 裁定「高风险配置不走变更集」）：直改是正式路径。
+    // 本组断言原先守的是"高风险直删必被阻断并回滚"，判据随裁定改向——
+    // 守的能力从「拒绝」变成「成功落库且留下 APPLIED 变更集快照」。
+    // 注意上方审计注入段（rollback 组）的同名断言**不受影响**，那验的是
+    // "审计失败必须回滚业务写"，与本裁定无关。
     const successExpressionToken = capabilityManager.issue('rule:deleteExpressionRule', adminId);
-    expectCode(
-      await invoke('rule:deleteExpressionRule', successExpressionId, successExpressionToken),
-      'RULE_MUTATION_FAILED',
+    assert.strictEqual(
+      (await invoke('rule:deleteExpressionRule', successExpressionId, successExpressionToken)).ok,
+      true,
+      'R3：表达式规则直删应成功',
     );
-    assert(db.prepare('SELECT 1 FROM expression_rules WHERE id=?').get(successExpressionId),
-      'G4 高风险直删失败必须回滚真相行');
+    assert(!db.prepare('SELECT 1 FROM expression_rules WHERE id=?').get(successExpressionId),
+      'R3：直删成功后真相行必须消失');
+    assert(db.prepare(
+      "SELECT 1 FROM configuration_change_items WHERE configuration_domain='RULE' AND target_key=?",
+    ).get(String(successExpressionId)), 'R3：直改必须留下 APPLIED 变更集快照');
     expectCode(
       await invoke('rule:deleteExpressionRule', protectedExpressionId, successExpressionToken),
       'CAPABILITY_REQUIRED',
@@ -589,37 +598,36 @@ app.whenReady().then(async () => {
     );
 
     const successLimitToken = capabilityManager.issue('industrialLimits.edit', adminId);
-    expectCode(await invoke('industrialLimits:upsert', {
+    assert.strictEqual((await invoke('industrialLimits:upsert', {
       param_code: 'P0A_LIMIT_SUCCESS',
       param_name: 'Success',
       min_value: -10,
       max_value: 90,
       unit: 'C',
-    }, successLimitToken), 'INDUSTRIAL_LIMIT_MUTATION_FAILED');
-    assert.strictEqual(limitRow('P0A_LIMIT_SUCCESS'), undefined,
-      'G4 高风险直接 upsert 被阻时不得留下业务行');
+    }, successLimitToken)).ok, true, 'R3：工业限值直改 upsert 应成功');
+    assert(limitRow('P0A_LIMIT_SUCCESS'), 'R3：upsert 成功后必须留下业务行');
     expectCode(await invoke('industrialLimits:upsert', {
       param_code: 'P0A_LIMIT_REPLAY',
       param_name: 'Replay',
       min_value: 0,
       max_value: 1,
     }, successLimitToken), 'CAPABILITY_REQUIRED');
-    db.prepare(`INSERT INTO industrial_limits
-      (param_code,param_name,min_value,max_value,unit,enabled)
-      VALUES ('P0A_LIMIT_SUCCESS','Fixture',-10,90,'C',1)`).run();
+    // 补位 INSERT 已删除：upsert 改判为成功后该行已真实存在，再插入会主键冲突。
     const successEnabledToken = capabilityManager.issue('industrialLimits.edit', adminId);
-    expectCode(
-      await invoke('industrialLimits:setEnabled', 'P0A_LIMIT_SUCCESS', false, successEnabledToken),
-      'INDUSTRIAL_LIMIT_MUTATION_FAILED',
+    assert.strictEqual(
+      (await invoke('industrialLimits:setEnabled', 'P0A_LIMIT_SUCCESS', false, successEnabledToken)).ok,
+      true,
+      'R3：工业限值直接启停应成功',
     );
-    assert.strictEqual(limitRow('P0A_LIMIT_SUCCESS').enabled, 1,
-      'G4 高风险直接启停被阻时必须回滚');
+    assert.strictEqual(limitRow('P0A_LIMIT_SUCCESS').enabled, 0,
+      'R3：启停成功后 enabled 必须落到 0');
     const successDeleteLimitToken = capabilityManager.issue('industrialLimits.edit', adminId);
-    expectCode(
-      await invoke('industrialLimits:delete', 'P0A_LIMIT_SUCCESS', successDeleteLimitToken),
-      'INDUSTRIAL_LIMIT_MUTATION_FAILED',
+    assert.strictEqual(
+      (await invoke('industrialLimits:delete', 'P0A_LIMIT_SUCCESS', successDeleteLimitToken)).ok,
+      true,
+      'R3：工业限值直接删除应成功',
     );
-    assert(limitRow('P0A_LIMIT_SUCCESS'), 'G4 高风险直接删除被阻时必须回滚');
+    assert.strictEqual(limitRow('P0A_LIMIT_SUCCESS'), undefined, 'R3：删除成功后业务行必须消失');
 
     for (const action of [
       'CONSTRAINT_RULE_CREATED',

@@ -1,0 +1,238 @@
+'use strict';
+
+/**
+ * TC64-MOVE-SAFETY：V6.4 R6 数据目录搬迁安全门。
+ *
+ * 本文件的第一组断言故意描述修复前的错误行为：旧实现会搬迁 Chromium
+ * 运行时目录；在修复前运行本门必须失败，不能为了让旧实现变绿而放宽断言。
+ */
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const root = path.resolve(__dirname, '..');
+const layout = require(path.join(root, 'dist', 'main', 'user-data-layout'));
+const location = require(path.join(root, 'dist', 'main', 'data-location'));
+
+const failed = [];
+const passed = [];
+function check(name, fn) {
+  try {
+    fn();
+    passed.push(name);
+  } catch (error) {
+    failed.push(`${name}: ${error && error.message}`);
+  }
+}
+
+function tempPair(label) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `cogni-r6-${label}-`));
+  const from = path.join(dir, 'from');
+  const to = path.join(dir, 'to');
+  fs.mkdirSync(from, { recursive: true });
+  fs.mkdirSync(to, { recursive: true });
+  return { dir, from, to };
+}
+
+function writeFile(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+function cleanup(dir) {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+check('TC64-MOVE-SAFETY-1：缓存和运行时文件必须留在源目录', () => {
+  const { dir, from, to } = tempPair('whitelist');
+  try {
+    for (const entry of ['Cache', 'GPUCache', 'Cookies', 'Network', 'Local Storage', 'lockfile']) {
+      const file = path.join(from, entry, 'runtime.txt');
+      writeFile(file, entry);
+    }
+    writeFile(path.join(from, 'chemical-decision.db'), 'MAIN');
+    writeFile(path.join(from, 'chemical-decision-archive.db'), 'ARCHIVE');
+    writeFile(path.join(from, 'ml', 'models', 'model.json'), 'MODEL');
+    writeFile(path.join(from, 'db-snapshots', 'snapshot.db'), 'SNAP');
+    writeFile(path.join(from, 'backup-trust-anchor.v1.enc'), 'ANCHOR');
+    writeFile(path.join(from, 'logs', 'main.log'), 'LOG');
+
+    const skipped = layout.moveDirectoryContents(from, to);
+    assert.deepStrictEqual(skipped, [], '白名单搬迁后 skipped 必须为空');
+    for (const entry of ['Cache', 'GPUCache', 'Cookies', 'Network', 'Local Storage', 'lockfile']) {
+      assert.ok(fs.existsSync(path.join(from, entry)), `${entry} 必须留在源目录`);
+      assert.ok(!fs.existsSync(path.join(to, entry)), `${entry} 不得进入目标目录`);
+    }
+    for (const entry of [
+      'chemical-decision.db',
+      'chemical-decision-archive.db',
+      'ml',
+      'db-snapshots',
+      'backup-trust-anchor.v1.enc',
+      'logs',
+    ]) {
+      assert.ok(fs.existsSync(path.join(to, entry)), `${entry} 必须迁移到目标目录`);
+    }
+  } finally {
+    cleanup(dir);
+  }
+});
+
+check('TC64-MOVE-SAFETY-2：cpSync 第二项失败不得留下部分目标且必须完整回滚', () => {
+  const { dir, from, to } = tempPair('partial');
+  const realRename = fs.renameSync;
+  const realCpSync = fs.cpSync;
+  try {
+    writeFile(path.join(from, 'chemical-decision-archive.db'), 'ARCHIVE');
+    writeFile(path.join(from, 'chemical-decision.db'), 'MAIN');
+    writeFile(path.join(from, 'db-snapshots', 'snapshot.db'), 'SNAP');
+
+    fs.renameSync = function (src, dst) {
+      if (String(src).startsWith(from)) {
+        const error = new Error('EXDEV: simulated cross-volume rename');
+        error.code = 'EXDEV';
+        throw error;
+      }
+      return realRename.call(fs, src, dst);
+    };
+    fs.cpSync = function (src, dst, options) {
+      if (path.basename(src) === 'chemical-decision.db') {
+        fs.mkdirSync(dst, { recursive: true });
+        writeFile(path.join(dst, 'partial.tmp'), 'PARTIAL');
+        const error = new Error('EIO: simulated copy failure on second item');
+        error.code = 'EIO';
+        throw error;
+      }
+      return realCpSync.call(fs, src, dst, options);
+    };
+
+    assert.throws(
+      () => layout.moveDirectoryContents(from, to),
+      /搬迁|copy|EIO|simulated/i,
+      '第二项 cpSync 失败必须抛出'
+    );
+    for (const entry of [
+      'chemical-decision-archive.db',
+      'chemical-decision.db',
+      'db-snapshots',
+    ]) {
+      assert.ok(fs.existsSync(path.join(from, entry)), `${entry} 必须回滚到源目录`);
+    }
+    assert.ok(!fs.existsSync(path.join(to, 'chemical-decision-archive.db')), '已完成项不得残留在目标目录');
+    assert.ok(!fs.existsSync(path.join(to, 'chemical-decision.db')), '失败项的部分目标不得残留');
+  } finally {
+    fs.renameSync = realRename;
+    fs.cpSync = realCpSync;
+    cleanup(dir);
+  }
+});
+
+check('TC64-MOVE-SAFETY-3：失败后重试必须真正迁移失败项，不能被残留目标静默跳过', () => {
+  const { dir, from, to } = tempPair('retry');
+  const realRename = fs.renameSync;
+  const realCpSync = fs.cpSync;
+  let injected = false;
+  try {
+    writeFile(path.join(from, 'chemical-decision-archive.db'), 'ARCHIVE');
+    writeFile(path.join(from, 'chemical-decision.db'), 'MAIN');
+
+    fs.renameSync = function (src, dst) {
+      if (String(src).startsWith(from)) {
+        const error = new Error('EXDEV: simulated cross-volume rename');
+        error.code = 'EXDEV';
+        throw error;
+      }
+      return realRename.call(fs, src, dst);
+    };
+    fs.cpSync = function (src, dst, options) {
+      if (!injected && path.basename(src) === 'chemical-decision.db') {
+        injected = true;
+        fs.mkdirSync(dst, { recursive: true });
+        writeFile(path.join(dst, 'partial.tmp'), 'PARTIAL');
+        const error = new Error('EIO: simulated retryable copy failure');
+        error.code = 'EIO';
+        throw error;
+      }
+      return realCpSync.call(fs, src, dst, options);
+    };
+    assert.throws(() => layout.moveDirectoryContents(from, to), /搬迁|copy|EIO|simulated/i);
+  } finally {
+    fs.renameSync = realRename;
+    fs.cpSync = realCpSync;
+  }
+
+  try {
+    const skipped = layout.moveDirectoryContents(from, to);
+    assert.deepStrictEqual(skipped, [], '重试不得因失败残留而产生 skipped');
+    assert.strictEqual(fs.readFileSync(path.join(to, 'chemical-decision.db'), 'utf8'), 'MAIN');
+    assert.ok(!fs.existsSync(path.join(from, 'chemical-decision.db')), '重试后失败项必须从源目录移走');
+    assert.strictEqual(fs.readFileSync(path.join(to, 'chemical-decision-archive.db'), 'utf8'), 'ARCHIVE');
+  } finally {
+    cleanup(dir);
+  }
+});
+
+check('TC64-MOVE-SAFETY-4：changeDataDir 遇到白名单冲突必须 reject 并包含冲突路径', () => {
+  const { dir, from, to } = tempPair('skipped');
+  try {
+    writeFile(path.join(from, 'chemical-decision.db'), 'MAIN');
+    writeFile(path.join(from, 'ml', 'models', 'model.json'), 'MODEL');
+    writeFile(path.join(to, 'ml', 'existing.txt'), 'TARGET');
+
+    let error = null;
+    try {
+      location.changeDataDir(from, from, to);
+    } catch (caught) {
+      error = caught;
+    }
+    assert.ok(error, 'skipped 非空时 changeDataDir 必须拒绝');
+    assert.ok(error.message.includes(path.join(to, 'ml')), `错误必须包含冲突路径：${error.message}`);
+    assert.ok(fs.existsSync(path.join(from, 'chemical-decision.db')), '拒绝后源数据必须保留');
+    assert.ok(!fs.existsSync(path.join(to, 'chemical-decision.db')), '拒绝后目标不得留下已迁移主库');
+  } finally {
+    cleanup(dir);
+  }
+});
+
+check('TC64-MOVE-SAFETY-5：目标清理失败的错误必须同时包含源、目标路径', () => {
+  const { dir, from, to } = tempPair('cleanup-error');
+  const realRename = fs.renameSync;
+  const realCpSync = fs.cpSync;
+  const realRmSync = fs.rmSync;
+  try {
+    writeFile(path.join(from, 'chemical-decision.db'), 'MAIN');
+    fs.renameSync = function () {
+      const error = new Error('EXDEV: simulated cross-volume rename');
+      error.code = 'EXDEV';
+      throw error;
+    };
+    fs.cpSync = function (src, dst) {
+      fs.mkdirSync(dst, { recursive: true });
+      writeFile(path.join(dst, 'partial.tmp'), 'PARTIAL');
+      const error = new Error('EIO: simulated copy failure');
+      error.code = 'EIO';
+      throw error;
+    };
+    fs.rmSync = function (target, options) {
+      if (String(target).startsWith(to)) throw new Error('EPERM: simulated cleanup failure');
+      return realRmSync.call(fs, target, options);
+    };
+
+    assert.throws(() => layout.moveDirectoryContents(from, to), (error) => {
+      assert.ok(error.message.includes(from), `错误缺少源路径：${error.message}`);
+      assert.ok(error.message.includes(to), `错误缺少目标路径：${error.message}`);
+      return true;
+    });
+  } finally {
+    fs.renameSync = realRename;
+    fs.cpSync = realCpSync;
+    fs.rmSync = realRmSync;
+    cleanup(dir);
+  }
+});
+
+console.log(`TC64-MOVE-SAFETY：通过 ${passed.length}，失败 ${failed.length}`);
+for (const name of passed) console.log(`  PASS ${name}`);
+for (const name of failed) console.log(`  FAIL ${name}`);
+process.exitCode = failed.length ? 1 : 0;

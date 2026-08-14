@@ -125,7 +125,7 @@ export class ConfigurationChangeSetService {
     const domain = input.configuration_domain;
     if (!DOMAINS.has(domain)) throw new Error(`未知配置域 ${domain}`);
     const targetKey = nonEmpty(input.target_key, 'target_key');
-    const after = input.after === null ? DELETED_MARKER : this.normalizeAfter(domain, asObj(input.after));
+    const after = input.after === null ? DELETED_MARKER : this.normalizeAfter(db, domain, targetKey, asObj(input.after));
     // 编辑期即时从真相表读当前行作 before（apply 时再做一次漂移校验）
     const before = this.readTruth(db, domain, targetKey);
     const itemId = randomUUID(); const now = new Date().toISOString();
@@ -307,14 +307,77 @@ export class ConfigurationChangeSetService {
   }
 
   /**
-   * 退化 auto-applied 登记（§3.3 ①，防审计黑洞）：受管四域的直接编辑 IPC 调用此方法，
-   * 把「已经落库」的改动补记为一条 APPLIED 变更集（不再写真相表，仅留版本 + 前后快照痕迹）。
-   * 任何失败都不得阻断主写入——调用方须 try/catch 包裹。
+   * 退化 auto-applied 登记（§3.3 ①，防审计黑洞）：受管域的**直接编辑** IPC 调用此方法，
+   * 把「已经落库」的改动补记为一条 APPLIED 变更集——只留版本与前后快照痕迹，
+   * **不写真相表**（真相已由调用方写完，这里再写一次就是双重写入）。
+   *
+   * V6.4 R3（负责人 2026-08-13 裁定「高风险配置不走变更集」）恢复本实现。此前它被改成
+   * 无条件抛 `GOV_HIGH_RISK_AUTO_APPLY_BLOCKED`，而 7 个调用点全都在 `db.transaction()`
+   * **内**——于是即便摘掉 `ipc-auth-gate.ts` 的网关拦截，写操作仍会在事务里抛错回滚。
+   * 两层堵死是这条路"怎么修都不通"的真正原因，改动这里时务必记住。
+   *
+   * ── 三条实现约束（都不是风格问题）─────────────────────────────────────────
+   * ① **不自开事务**。7 个调用点（`ipc/audit.ts` ×5、`ipc/rule.ts` ×2、`ipc/economics.ts` ×2）
+   *    已全部在事务内，用裸 prepare/run 让补记与主写入同生共死：补记失败必须连带主写入
+   *    一起回滚，"真相改了、痕迹没留下"正是本方法要防的审计黑洞。
+   *    **前置条件：调用方必须已在事务内**，事务外调用会失去该保护。
+   * ② **不要求业务职责授权**。直改路径已有 admin + 一次性令牌；在这里再加一道
+   *    `assertGovernedAction` 会重演 O64-2 那种"授权层整层不可达"。
+   * ③ **不谎报复核**。直改本就没有复核环节，故 `reviewed_by` / `reviewed_at` 一律留空、
+   *    `requires_four_eyes` 记 0，`review_note` 明写未经复核。该域按策略本应四眼这件事
+   *    不丢——写进 impact_preview 的 `four_eyes_required_by_policy` / `satisfied`。
+   *    （旧实现把 `reviewed_by` 填成操作者自己，等于在台账上伪造了一次复核。）
    */
   registerAutoApplied(domain: ConfigurationDomain, targetKey: string, before: unknown, after: unknown, actor: string): string {
     if (!DOMAINS.has(domain)) throw new Error(`未知配置域 ${domain}`);
-    void targetKey; void before; void after; void actor;
-    throw new GovernanceError('GOV_HIGH_RISK_AUTO_APPLY_BLOCKED', `高风险配置域 ${domain} 禁止绕过变更集复核直接登记生效`);
+    const db = getDatabase();
+    const key = nonEmpty(targetKey, 'target_key');
+    const id = randomUUID();
+    const itemId = randomUUID();
+    const now = new Date().toISOString();
+    const afterValue = after === null ? DELETED_MARKER : after;
+    const fourEyesByPolicy = FOUR_EYES_DOMAINS.has(domain);
+    const version = (db.prepare(
+      `SELECT COALESCE(MAX(configuration_version),0)+1 AS v FROM configuration_change_sets`,
+    ).get() as { v: number }).v;
+    const preview: ImpactPreview = {
+      computed_at: now,
+      summary: {
+        items: 1,
+        four_eyes_required: false,
+        flipped_batches: 0,
+        security_sensitive: fourEyesByPolicy,
+      },
+      by_item: [{
+        item_id: itemId,
+        domain,
+        target_key: key,
+        diff: this.diffFields(
+          (before as Record<string, unknown>) ?? null,
+          afterValue as Record<string, unknown>,
+        ),
+        downstream: {
+          auto_applied: true,
+          four_eyes_required_by_policy: fourEyesByPolicy,
+          four_eyes_satisfied: false,
+        },
+      }],
+    };
+    db.prepare(`INSERT INTO configuration_change_sets
+      (id,title,status,requires_four_eyes,impact_preview_json,configuration_version,
+       requested_by,applied_by,applied_at,review_note,created_at,updated_at)
+      VALUES (?,?,'APPLIED',0,?,?,?,?,?,?,?,?)`)
+      .run(id, `[直接编辑] ${domain} · ${key}`, JSON.stringify(preview), version,
+        actor, actor, now, '直接编辑退化登记：未经复核流程，由操作者的 admin 权限与一次性令牌授权', now, now);
+    db.prepare(`INSERT INTO configuration_change_items
+      (id,change_set_id,configuration_domain,target_key,before_json,after_json,created_at)
+      VALUES (?,?,?,?,?,?,?)`)
+      .run(itemId, id, domain, key,
+        before == null ? null : JSON.stringify(before), JSON.stringify(afterValue), now);
+    this.audit('CONFIG_CHANGESET_AUTO_APPLIED', id, actor, {
+      domain, target_key: key, configuration_version: version, four_eyes_required_by_policy: fourEyesByPolicy,
+    });
+    return id;
   }
 
   // ── 查询 ─────────────────────────────────────────────────────────────────────
@@ -401,22 +464,55 @@ export class ConfigurationChangeSetService {
   }
 
   // ── 真相表读写映射（§2.2）──────────────────────────────────────────────────
-  private normalizeAfter(domain: ConfigurationDomain, after: Record<string, unknown>): Record<string, unknown> {
+  private normalizeAfter(
+    db: Database.Database,
+    domain: ConfigurationDomain,
+    targetKey: string,
+    input: Record<string, unknown>,
+  ): Record<string, unknown> {
+    // 变更集明细是“部分表单 patch”，不是整行替换。已有真相行先作为基线合并，
+    // 只有新建行才允许走默认值；这样新增域或新增字段不会再因为 UI 少传一列而静默清空。
+    const current = this.readTruth(db, domain, targetKey);
+    const patch: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(input)) {
+      // 危险键必须**显式**拒绝。合并语义落地前，`{"__proto__":{…}}` 这类载荷之所以被挡下，
+      // 靠的是"该域必填字段缺失 → nonEmpty 抛错"这条**偶然**防线；一旦以真相行作基线合并，
+      // 缺的字段被补齐，偶然防线就失效了（实测：`v60-external-review-b2` 的
+      // "dangerous JSON keys must be rejected" 因此转红）。这里把它变成不依赖字段完整性的硬契约。
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        throw new Error(`after 含危险键 ${key}，已拒绝`);
+      }
+      if (value !== undefined) patch[key] = value;
+    }
+    // 空 patch 必须拒绝，不能当成"什么都不改"。
+    // 危险键载荷（如 `{"__proto__":{…}}`）经 IPC 结构化克隆后到达服务端时**已被剥成空对象**，
+    // 合并语义落地前它之所以被挡下，靠的是"该域必填字段缺失 → nonEmpty 抛错"；以真相行作基线后
+    // 空 patch 会合并出一份完全合法的 after，非法载荷就此静默通过（实测：`v60-external-review-b2`
+    // 的 "dangerous JSON keys must be rejected" 转红）。一个不声明任何字段的变更项本身也没有业务意义。
+    if (Object.keys(patch).length === 0) {
+      throw new Error('after 未声明任何字段，变更项无效');
+    }
+    const after: Record<string, unknown> = current ? { ...current, ...patch } : patch;
+    const existing = current !== null;
+    const defaultForNew = (key: string, fallback: unknown): unknown => (
+      !existing && (after[key] === undefined || after[key] === null) ? fallback : after[key]
+    );
     switch (domain) {
       case 'INDUSTRIAL_LIMIT': {
         const min = num(after.min_value, 'min_value'); const max = num(after.max_value, 'max_value');
         if (min >= max) throw new Error('min_value 必须小于 max_value');
-        return { param_code: nonEmpty(after.param_code ?? '', 'param_code', 128), param_name: nonEmpty(after.param_name ?? after.param_code ?? '', 'param_name', 128), min_value: min, max_value: max, unit: after.unit == null ? null : String(after.unit).slice(0, 16), enabled: after.enabled == null ? 1 : bit(after.enabled) };
+        return { param_code: nonEmpty(after.param_code ?? targetKey, 'param_code', 128), param_name: nonEmpty(after.param_name ?? after.param_code ?? targetKey, 'param_name', 128), min_value: min, max_value: max, unit: after.unit == null ? null : String(after.unit).slice(0, 16), enabled: bit(defaultForNew('enabled', 1)) };
       }
       case 'FIELD_CLASSIFICATION': {
-        const cls = String(after.classification ?? 'B');
+        const cls = String(defaultForNew('classification', 'B'));
         if (!['A', 'B', 'C'].includes(cls)) throw new Error('classification 必须为 A/B/C');
-        return { field_code: nonEmpty(after.field_code ?? '', 'field_code', 128), field_category: after.field_category == null ? 'process_metric' : String(after.field_category), classification: cls, restore_whitelist: bit(after.restore_whitelist), external_send_allowed: after.external_send_allowed == null ? 1 : bit(after.external_send_allowed), notes: after.notes == null ? null : String(after.notes) };
+        const category = defaultForNew('field_category', 'process_metric');
+        return { field_code: nonEmpty(after.field_code ?? targetKey, 'field_code', 128), field_category: category == null ? null : String(category), classification: cls, restore_whitelist: bit(defaultForNew('restore_whitelist', 0)), external_send_allowed: bit(defaultForNew('external_send_allowed', 1)), notes: after.notes == null ? null : String(after.notes) };
       }
       case 'ECONOMIC_PRICE_BOOK':
-        return { field_code: nonEmpty(after.field_code ?? '', 'field_code', 128), coeff_type: after.coeff_type == null ? 'per_unit_change' : String(after.coeff_type), value: num(after.value, 'value'), currency: after.currency == null ? 'CNY' : String(after.currency), note: after.note == null ? null : String(after.note) };
+        return { field_code: nonEmpty(after.field_code ?? targetKey, 'field_code', 128), coeff_type: String(defaultForNew('coeff_type', 'per_unit_change')), value: num(after.value, 'value'), currency: String(defaultForNew('currency', 'CNY')), note: after.note == null ? null : String(after.note) };
       case 'RULE':
-        return { id: after.id == null ? null : num(after.id, 'id'), name: nonEmpty(after.name ?? '', 'name', 128), process_code: after.process_code == null ? null : String(after.process_code), expr_json: typeof after.expr_json === 'string' ? after.expr_json : JSON.stringify(after.expr_json ?? {}), severity: after.severity == null ? 'hard' : String(after.severity), enabled: after.enabled == null ? 1 : bit(after.enabled) };
+        return { id: after.id == null ? null : num(after.id, 'id'), name: nonEmpty(after.name ?? '', 'name', 128), process_code: after.process_code == null ? null : String(after.process_code), expr_json: typeof after.expr_json === 'string' ? after.expr_json : JSON.stringify(defaultForNew('expr_json', {})), severity: String(defaultForNew('severity', 'hard')), enabled: bit(defaultForNew('enabled', 1)) };
       case 'CONSTRAINT_RULE':
         return {
           rule_code: nonEmpty(after.rule_code ?? '', 'rule_code', 128),
@@ -427,12 +523,12 @@ export class ConfigurationChangeSetService {
           trigger_expression: nonEmpty(after.trigger_expression ?? '', 'trigger_expression', 4000),
           lower_bound: after.lower_bound == null ? null : num(after.lower_bound, 'lower_bound'),
           upper_bound: after.upper_bound == null ? null : num(after.upper_bound, 'upper_bound'),
-          priority_level: nonEmpty(after.priority_level ?? 'medium', 'priority_level', 32),
+          priority_level: nonEmpty(defaultForNew('priority_level', 'medium'), 'priority_level', 32),
           hit_action: nonEmpty(after.hit_action ?? '', 'hit_action', 64),
           rule_description: after.rule_description == null ? null : String(after.rule_description).slice(0, 4000),
-          enabled: after.enabled == null ? 1 : bit(after.enabled),
+          enabled: bit(defaultForNew('enabled', 1)),
           pack_id: after.pack_id == null ? null : String(after.pack_id).slice(0, 128),
-          source: after.source == null ? 'manual' : String(after.source).slice(0, 64),
+          source: String(defaultForNew('source', 'manual')).slice(0, 64),
         };
       case 'GRAPH_REVISION': {
         const processCode = nonEmpty(after.process_code ?? '', 'process_code', 128);
