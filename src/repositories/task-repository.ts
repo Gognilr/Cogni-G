@@ -92,11 +92,16 @@ export class TaskRepository {
     cycle_phase_hours?: number | null;
     /** V6.0 F3：生产任务的权威批次锚点；PRODUCTION 下不得为空。 */
     production_batch_id?: string | null;
+    /** 任务所属工艺。生产批次任务若未显式传入，则从批次权威字段派生。 */
+    process_code?: string | null;
   }): AnalysisTask {
     const db = getDatabase();
     const runtimeMode = getActiveMode(db);
     const productionBatchId = typeof params.production_batch_id === 'string' && params.production_batch_id.trim()
       ? params.production_batch_id.trim() : null;
+    const requestedProcessCode = typeof params.process_code === 'string' && params.process_code.trim()
+      ? params.process_code.trim() : null;
+    let processCode = requestedProcessCode;
     if (runtimeMode === 'PRODUCTION' && !productionBatchId) {
       throw new Error('PRODUCTION 模式创建任务必须绑定已确认的生产批次');
     }
@@ -108,6 +113,11 @@ export class TaskRepository {
       if (runtimeMode === 'PRODUCTION' && batch.status !== 'confirmed') {
         throw new Error('PRODUCTION 模式只能绑定已确认的生产批次');
       }
+      if (requestedProcessCode && requestedProcessCode !== batch.process_code) {
+        throw new Error(`任务工艺 ${requestedProcessCode} 与生产批次工艺 ${batch.process_code} 不一致`);
+      }
+      // 批次是生产任务工艺归属的权威来源；即使调用方省略 process_code，也不允许新任务落 NULL。
+      processCode = batch.process_code;
       batchGrade = batch.data_quality_grade;
     }
     const taskCode = this.generateTaskCode();
@@ -134,8 +144,8 @@ export class TaskRepository {
         task_code, task_name, task_type, task_source, confidentiality_level,
         target_summary, constraint_summary, expert_note, creator_name, creator_user_id,
         task_status, outbound_permission, created_at, updated_at, forced_routing_policy,
-        cycle_id, cycle_phase_hours, production_batch_id, runtime_mode, data_quality_grade
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0, ?, ?, ?, ?, ?, ?, ?, ?)
+        cycle_id, cycle_phase_hours, production_batch_id, process_code, runtime_mode, data_quality_grade
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const result = stmt.run(
@@ -143,7 +153,7 @@ export class TaskRepository {
       params.confidentiality_level, params.target_summary,
       params.constraint_summary || null, params.expert_note || null,
       params.creator_name, creatorUserId, now, now, forcedPolicy, cycleId, cyclePhase,
-      productionBatchId, runtimeMode, batchGrade
+      productionBatchId, processCode, runtimeMode, batchGrade
     );
 
     return this.getTaskById(result.lastInsertRowid as number)!;

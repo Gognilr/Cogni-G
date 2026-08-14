@@ -235,6 +235,7 @@ class ProductionBatchTaskService {
         creator_name: input.creator_name || '系统',
         creator_user_id: input.creator_user_id ?? null,
         production_batch_id: batchId,
+        process_code: batch.process_code,
         expert_note: graphContextNote ?? undefined,
         forced_routing_policy: input.forced_routing_policy ?? null,
       });

@@ -1,0 +1,16 @@
+{
+  "extends": "needle-coke.json",
+  "dataset_id": "needle-coke-3y",
+  "dataset_version": "2.0.0",
+  "epoch": "2023-09-01T00:00:00",
+  "span_days": 1095,
+  "field_precision": {
+    "calcination_temp": 0.5
+  },
+  "calendar": {
+    "cycle_hours": 24,
+    "sample_interval_min": 30,
+    "shifts": ["白班", "夜班"],
+    "maintenance_windows": []
+  }
+}

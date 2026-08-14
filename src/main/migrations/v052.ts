@@ -114,6 +114,9 @@ export const migration: VersionedMigration = {
         // 到 v51/v43 后重迁时，v52 不能把这些已验证的后续列误报成同名漂移。
         'source_evidence_sha256', 'economic_result_layer', 'economic_result_json',
         'economic_result_sha256', 'source_run_id', 'confirmed_by', 'confirmed_at',
+        // V6.5 S6 的 pack/origin 溯源列同样属于已验证的后续追加；迁移可靠性
+        // 夹具会从当前 head 回退 user_version 后重迁 v52，不能把后续列当成畸形漂移。
+        'pack_id', 'data_origin',
       ]
     );
     requireColumns(

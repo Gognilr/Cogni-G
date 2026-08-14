@@ -65,7 +65,14 @@ import {
   type WindowAggregateFactInput,
   type WindowAggregateLineageResult,
 } from './window-aggregate-lineage-service';
-import { openGatedTrainingRun, finishTrainingRun, assessableEntitiesForFeatureKeys } from './formal-training-run-service';
+import {
+  openGatedTrainingRun,
+  freezeTrainingCandidate,
+  startTrainingRun,
+  finishTrainingRun,
+  assessableEntitiesForFeatureKeys,
+} from './formal-training-run-service';
+import { approveTrainingCandidateWithAudit } from './training-admission-service';
 import {
   linkSteadyWindowToProductionBatch,
   type SteadyWindowLinkResult,
@@ -1829,6 +1836,11 @@ export class HistorianImportService {
     const taskModeLinks: SteadyWindowLinkResult[] = [];
     for (const w of windows) {
       const { fields: stats } = parseWindowStats(w.stats_json); // A3s：同上，__meta 不得落成幻影测点
+      // #13：先从窗内字段确定唯一工艺，再把工艺归属随任务创建一并落库。
+      // 跨工艺或全未分类仍保持 NULL，不能靠时间窗或调用方名称臆断。
+      const wProcs = new Set<string>();
+      for (const field of Object.keys(stats)) { const p = fp.get(field); if (p) wProcs.add(p); }
+      const processCode = wProcs.size === 1 ? [...wProcs][0] : null;
       const task = taskRepository.createTask({
         task_name: `历史稳态窗 ${w.win_start.replace('T', ' ')} ~ ${w.win_end.slice(11)}`,
         task_type: TaskType.CURRENT_OPTIMIZATION,
@@ -1837,14 +1849,8 @@ export class HistorianImportService {
         target_summary: `由历史数据稳态窗（批次 #${w.batch_id ?? '-'}，${Object.keys(stats).length} 个字段）自动生成的分析任务`,
         creator_name: extra?.operatorName || '历史导入网关',
         creator_user_id: extra?.operatorUserId ?? null, // P0-#2：归属主键（IPC 层从 currentUser 注入）
+        process_code: processCode,
       });
-      // #13：窗内字段唯一非空工艺 → 落定任务 process_code（与 importSubgraph 1任务=1工艺同构）；
-      // 跨工艺或全未分类 → 保持 NULL（不臆断归属）。
-      const wProcs = new Set<string>();
-      for (const field of Object.keys(stats)) { const p = fp.get(field); if (p) wProcs.add(p); }
-      if (wProcs.size === 1) {
-        db.prepare('UPDATE analysis_tasks SET process_code = ? WHERE id = ?').run([...wProcs][0], task.id);
-      }
       db.prepare('UPDATE analysis_tasks SET linked_batch_code = ? WHERE id = ?').run(this.productionBatchCodeForWindow(w), task.id);
       // M10：稳态窗任务的证据时间就是该窗本身，落列后历史上下文不再拿 created_at 当参考时间。
       // 窗可能是数周前的历史数据，任务却在今天才生成，两者相差多远都可能。
@@ -1880,7 +1886,12 @@ export class HistorianImportService {
    * @param opts.selected 仅入池这些化验值（按 {field_code, sampled_at} 标识）；不传=入池全部可配对。
    *        未入选者仍出现在返回的 paired 队列、不记 label_pairings，下次仍可配对入池。
    */
-  async pairLabelsWithFeatures(opts?: { commit?: boolean; selected?: Array<{ field_code: string; sampled_at: string }> }): Promise<LabelPairingResult> {
+  async pairLabelsWithFeatures(opts?: {
+    commit?: boolean;
+    selected?: Array<{ field_code: string; sampled_at: string }>;
+    /** 仅由明确声明的演示种子调用；B 级候选仍先冻结、再走批准审计、再消费。 */
+    trainingApproval?: { approvedBy: string; note: string };
+  }): Promise<LabelPairingResult> {
     const db = getDatabase();
     const alignmentService = new SteadyAlignmentService(db);
     // 入选子集（commit 时按需过滤）；不传或空 → null 表示「全部入池」（向后兼容）
@@ -1912,7 +1923,8 @@ export class HistorianImportService {
         GROUP BY w.window_id, w.batch_id, w.win_start, w.win_end, w.stats_json, w.process_code`
     ).all() as Array<SteadyWindow & { production_batch_id: string | null; production_quality_grade: string | null; production_batch_count: number; source_lineage_ids: string | null }>)
       .map(w => ({ ...w, startMs: Date.parse(w.win_start), endMs: Date.parse(w.win_end) }))
-      .filter(w => isFinite(w.startMs) && isFinite(w.endMs) && w.endMs >= w.startMs);
+      .filter(w => isFinite(w.startMs) && isFinite(w.endMs) && w.endMs >= w.startMs)
+      .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
 
     // 3. 已配对集合（幂等去重）
     const already = new Set<string>();
@@ -2080,20 +2092,55 @@ export class HistorianImportService {
       // V6.1 M6：配对样本入池同样是训练入口，必须过统一闸门（冻结→准入→消费→收据）。
       let total = 0;
       for (const [pc, subs] of commitByProcess) {
-        const gate = openGatedTrainingRun(db, {
-          processCode: pc || 'needle_coke',
-          sourceKind: 'label_pairing',
-          sourceReference: `label_pairing:${commitRecords.map(r => `${r.field_code}@${r.sampled_at}`).sort().join(',')}`.slice(0, 512),
-          entities: assessableEntitiesForFeatureKeys(db, subs.flatMap(s => Object.keys(s))),
-          facts: {
-            sample_count: subs.length,
-            window_ids: [...new Set(commitRecords.map(r => r.window_id))].sort((a, b) => a - b),
-            label_field_codes: [...new Set(commitRecords.map(r => r.field_code))].sort(),
-          },
-          createdBy: '系统',
-          purpose: 'FORMAL',
-          trainingConfig: { entry: 'pairLabelsWithFeatures(commit)' },
-        });
+        const processCode = pc || 'needle_coke';
+        const sourceReference = `label_pairing:${commitRecords.map(r => `${r.field_code}@${r.sampled_at}`).sort().join(',')}`.slice(0, 512);
+        const entities = assessableEntitiesForFeatureKeys(db, subs.flatMap(s => Object.keys(s)));
+        const facts = {
+          sample_count: subs.length,
+          window_ids: [...new Set(commitRecords.map(r => r.window_id))].sort((a, b) => a - b),
+          label_field_codes: [...new Set(commitRecords.map(r => r.field_code))].sort(),
+        };
+        const trainingConfig = { entry: 'pairLabelsWithFeatures(commit)' };
+        const gate = opts?.trainingApproval
+          ? (() => {
+            const candidate = freezeTrainingCandidate(db, {
+              processCode,
+              sourceKind: 'label_pairing',
+              sourceReference,
+              entities,
+              facts,
+              createdBy: '系统',
+            });
+            try {
+              approveTrainingCandidateWithAudit(db, {
+                candidateId: candidate.candidateId,
+                approvedBy: opts.trainingApproval!.approvedBy,
+                note: opts.trainingApproval!.note,
+              });
+            } catch (error) {
+              // A 级不需要批准；B 级必须成功落批准审计；C/D/未评估继续抛出真实阻断。
+              if ((error as { errorCode?: string }).errorCode !== 'APPROVAL_NOT_NEEDED') throw error;
+            }
+            return {
+              candidate,
+              run: startTrainingRun(db, {
+                candidateId: candidate.candidateId,
+                purpose: 'FORMAL',
+                actorName: '系统',
+                trainingConfig,
+              }),
+            };
+          })()
+          : openGatedTrainingRun(db, {
+            processCode,
+            sourceKind: 'label_pairing',
+            sourceReference,
+            entities,
+            facts,
+            createdBy: '系统',
+            purpose: 'FORMAL',
+            trainingConfig,
+          });
         let res;
         try {
           res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId);

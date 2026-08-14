@@ -2,8 +2,8 @@
 
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
-<!-- current-baseline:active-status=docs/V6.4/list.md -->
-<!-- current-baseline:migration-head=90 -->
+<!-- current-baseline:active-status=docs/V6.5/list.md -->
+<!-- current-baseline:migration-head=91 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
 <!-- current-baseline:gateway-electron=43.2.0 -->
@@ -14,10 +14,10 @@
 
 | 事实 | 当前值 | 权威来源 |
 |---|---|---|
-| 唯一活跃任务状态源 | `docs/V6.4/list.md` | 任务领项、四轴状态与完成记录 |
-| 上一战线 | `docs/V6.3/list.md`（安全控制面与仓库门收口，2026-08-07 归档） | 只作历史实现与外部待证边界来源，不再领项；`F1` 仍 `⏸`，不外推现场/发布结论 |
-| 上上一战线 | `docs/V6.2/list.md`（46/46 仓库测试闭环，2026-08-03 归档） | 同上，仅历史来源 |
-| 数据库迁移 head | `v90` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS` |
+| 唯一活跃任务状态源 | `docs/V6.5/list.md` | 任务领项、四轴状态与完成记录 |
+| 上一战线 | `docs/V6.4/list.md`（产品可用性与主链路修复，2026-08-14 归档） | 只作历史实现与外部待证边界来源，不再领项；其第三/四轴结论原样继承 |
+| 上上一战线 | `docs/V6.3/list.md`（安全控制面与仓库门收口，2026-08-07 归档） | 同上；`F1` 仍 `⏸`，不外推现场/发布结论 |
+| 数据库迁移 head | `v91` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；活动用户库仍按本轮纪律保持 `v90`，V6.5 隔离门禁在临时库验证迁移到 `v91` |
 | ML 服务端口 | `17765` | `src/main/bootstrap.ts` 与 `ml/server.py` |
 | 主应用 Electron 版本 | `43.2.0`（精确锁定） | 根 `package.json` 与 `package-lock.json` |
 | CdpGateway Electron 版本 | `43.2.0`（精确锁定） | `CdpGateway/package.json` 与 `CdpGateway/package-lock.json` |
@@ -25,7 +25,20 @@
 | 常规完工门 | `npm run verify` | 根 `package.json` |
 | 发布门 | `npm run verify:release` | 根 `package.json` |
 
-## 最近一次完整实测
+## 最近一次完整实测（V6.5 R0 复核修正，2026-08-15）
+
+- 主协调者独立复核 S2-S12 并直接修正三条：七个 `test:v65-*` 门此前未被任何门链引用，现按耗时分级接入（`test:v65-light` → `test:quality-gates` → `verify`；`test:v65-heavy` → `verify:nightly`），并摘掉脚本内嵌的 `npm run build`；`v091.ts` 正向与 `V91_REVERSE_SQL` 的 `RENAME` 补上 `PRAGMA legacy_alter_table`；S7 反例门的死变量改为 `redRunnableCount === 6` + 免疫能力集合断言。
+- **完整 `npm run verify` 本轮实测 exit 0**，主回归 `1224 通过 / 0 失败 / 33 跳过 / 共 1257`；日志内确认三条 V6.5 收据在链上产出，尾部即为新接入的最后一道门。`test-exit-code-census`、`test:v63-q1-migration-reliability`、`docs-truth-check`、`doc-link-check`、`git diff --check` 均 exit 0。
+- 新断言的反例验证：期望值临时改为 `7` 后整门复跑实测 exit 1 并抛 `AssertionError`，改回后 exit 0——同时坐实断言非恒真、且该测试的 `finally { app.quit() }` 形态未吞退出码。
+- 复核暴露但未在本轮修复的六项已登记为 `docs/V6.5/list.md` 的 R1~R6（DAG 证据时间跨度坍缩至 `0.002` 天、准入批次工况域实为 2 类、断言对象错位、产物归桶失真、披露补正、现场产物尚未产出）。活动用户库仍保持 `v90` 未被改写；四轴不变，现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。未执行 Git commit/push。
+
+## 上一轮完整实测（V6.5 S2-S12，2026-08-14）
+- V6.5 S2-S12 已按 `docs/V6.5/list.md` 的依赖顺序完成，所有条目均有对应的隔离门证据；三年场景 `needle-coke-3y` 覆盖 `2023-09-01` 至 `2026-08-30`，当前规范数据集 SHA-256 为 `563b7564a059c67dcfe78af10ef737b3dd85b03880b059847278bd876c9db7a0`。
+- V6.5 专项门均 exit 0：`test:v65-s2-seed-entry`、`test:v65-s3-s5-corpus`、`test:v65-s6-demo-isolation`、`test:v65-s7-s10-capability`、`test:v65-s11-economic-audit`、`test:v65-s12-delivery`；S6 的先红隔离断言真实为 `generated=6/residue=6`，S7/S8 的质量、OOD、缺配置反例均由服务返回阻断码后恢复通过。
+- 完整 `npm run verify` 本轮真实 exit 0（593.7s），主回归 `1224 passed / 0 failed / 33 skipped`，共 `1257` 项；`npm run build`、`npm run offline:guard`、`npm run test:docs-truth`、`npm run test:doc-links` 与 `git diff --check` 均 exit 0。
+- 仓库迁移 head 为 `v91`；活动用户库未被本轮演示数据门改写，仍按既有事实保持 `v90`，v91 仅在隔离门与迁移夹具中验证。所有新数据均为 `SYNTHETIC_DEMO`，不外推为现场、生产、发布或最终 Go/No-Go 结论；未执行 Git commit/push。
+
+## 更早的完整实测（V6.4 R1-R7，2026-08-13）
 
 - V6.4 R1～R7 全线收口 + 独立复核（2026-08-13，ChatGPT/Codex 实施，Claude Opus 5 主导 R3 与全量复核）：**完整 `npm run verify` 取得 exit 0**（退出码单独落盘后回读；主回归 `通过 1224 / 失败 0 / 跳过 33`，共 1257，与上一轮持平；跑前跑后 `git status --porcelain` 一致；日志无 `SOURCE_POLLUTION`）。**未新增迁移，head 保持 `v90`。** 本轮闭合 2026-08-13 全项目复核暴露的七项既有缺陷：R1 What-if 覆盖打在 `TaskContextPackage` 不存在的扁平键（滑块与响应曲线对预测零影响，`applyNestedOverrides` 提为唯一实现并由三处调用点共用）、R2 异常诊断 Tab 用 `.success` 判 `IpcResult` 恒失败、R3 高风险配置直改解封（负责人裁定不走变更集）、R4 变更集"半张表单覆盖整行"静默清空未传字段、R5 `sampled_at` 壁钟/UTC 双口径混存、R6 数据目录搬迁整目录搬 + 跨卷残留不回收、R7 四处失败分支读错错误字段。**新增 8 个反例门并全部接入 `test:quality-gates`**（`TC64-WHATIF-OVERRIDE` / `TC64-R2`（合同 + 真实窗口两段）/ `TC64-HIGHRISK-DIRECT` 27/27 / `TC64-CCS-PARTIAL` 6/6 / `TC64-TS-CANON` / `TC64-MOVE-SAFETY` 5/5 / `TC64-ERRFIELD` 3/3），本轮为它们**第一次在链内被执行**。**复核轮的主要产出不是代码而是验证覆盖面**：前五次完整 `verify` 依次卡在 `renderer:check` → `review-b3` → `review-b2` → `test-exit-code-census` → `remediation-core`，每修好一段才露出下一段——五条卡点里 **4 条是既有缺陷或旧语义断言，没有一条是 R1～R7 的实现错误**：①`v60-x1-renderer-build` 判据硬编码 `run(npm, ['run','build'])` 的函数调用字面形式，O64-7 改名 `runNpm` 后恒红，其下游整条链自 2026-08-10 起从未执行（登记为 O64-8）；②R5 统一时间口径后 `review-b3` 仍守旧 UTC 期望值；③R4 的合并语义使 `review-b2` 的"危险 JSON 键必须被拒"失效——该断言实际验的是**空 payload 被拒**（危险键经 IPC 结构化克隆已被剥离），改前靠"必填字段缺失"这条**偶然**防线，已补显式危险键拒绝 + 空 patch 契约；④`p0a-rule-governance` 四组断言守着被 R3 裁定推翻的"高风险直改必被阻断"（同段内三处审计注入回滚断言刻意保留）；⑤接链使 `v64-r2-diagnosis` 的退出码缺陷由"报告-only 豁免"升级为硬失败（`process.exitCode` 会被吞，已补 `process.exit(1)`）。**另修正 R2 门的三个夹具缺陷**：测试密码无小写字母导致创建管理员被 `WEAK_PASSWORD` 拒（表现为稳定卡满 40s，像环境慢实为从未登录成功）、「异常诊断」是研究级 Tab 需先点开「高级分析」、全局模态拦截点击——**修正后该门第一次真正跑到被测功能**（`symptomGroups=17`、`pageErrors=[]`）。**过程记录**：六轮完整门中前五轮落盘退出码均为 `1`，而**后台任务通知连续回报 "exit code 0"**（累计第 6～10 次），退出码一律以落盘文件回读为准。另实测一段并发施工（另一执行者 12:49–12:53 改动同一工作区，第二轮 `verify` 正好跑在该区间），该轮结论已作废不援引；最终 exit 0 取自工作区收敛后的单一执行者重跑。四轴不变：现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。未执行 Git commit/push。
 - V6.4 A2 数据目录可配置 · 应用内变更入口（2026-08-10，Claude Opus 5）：**完整 `npm run verify` 取得 exit 0**（退出码单独落盘后回读；主回归 `1224 通过 / 0 失败 / 33 跳过`，共 1257，与上一轮持平；无 `SOURCE_POLLUTION`；`TC64-DATADIR` 16/16 在链内取得绿）。**`npm run test:ui` exit 0**（169.6s，中英文各 14 页，0 失败 / 0 警告）。**未新增迁移，head 保持 `v90`。** 触发是负责人实机提问"数据库存放位置的设置在哪、系统设置里能不能改"。核实后确认启动期重定向与 fail-closed 判据**已在**（`data-location.ts` + `index.ts` 极早期调用、早于 A1 搬迁），缺的是**应用内入口**——此前只能手工写 `data-location.json`。本轮补 `dataLocation:*` 四通道（`getStatus/browse/change/resetToDefault`）+ 系统设置「存储维护」的数据存放位置卡片；写路径 `requireAdmin` + 一次性 `datadir.change` token（**同时**登记进 `HIGH_RISK_OPS` 与 `ADMIN_ONLY_CAPABILITY_OPS`，只登记前者 operator 也签得出令牌）+ 审计。**三处顺序是全部难点**：审计写在关库之前（关了就写不进去）、停 ML→关库→搬→写指针→重启（Windows 上连接开着必 EBUSY）、搬迁失败要重开库（否则留下"数据没动、界面却连不上库"）。沙箱态一律拒绝（沙箱本身就是一次 userData 重定向，两层叠加后指针与实际位置必然对不上）。**同轮修掉一个既有缺陷**：`moveDirectoryContents` 中途失败**不回滚**，而 `changeDataDir` 的错误文案承诺"数据未丢失"——搬到一半失败会让两边各留一半，应用带着半个数据目录重启；现改为整体退回，回滚再失败时错误同时给出两个路径。**先红后绿**：去回滚→13/16、`datadir.change` 移出 admin-only→13/16、`resetToDefault` 沙箱门删掉→13/16、关库挪到搬迁之后→14/16，还原后 16/16。**一条断言当场被自己证伪**：「注册调用存在」原写宽正则，把注册整行**注释掉**实测仍绿（注释同样匹配），已改行首锚定后如实转红——不逐条回退就发现不了。**顺带修 `scripts/init-and-seed.js` 两个真问题**：①userData 目录写死成 A1 改名前的 `chemical-process-decision-client`，今天跑一次是往应用根本不会打开的目录灌种子；②内嵌的是 8 键旧证，缺 `econ.advanced`/`scaleup`/`doe`——**漏键 = 入口静默消失且不报错**，负责人报的"左侧没有放大推演菜单"就是它，每跑一次该脚本就重挖一遍。修好路径解析反而**放大了风险**（该脚本第二步是 `DELETE FROM analysis_tasks`，此前打空目录无害、现在对准真库），故补 `COGNIG_SEED_CONFIRM=1` 显式闸，不确认只打印目标目录与将被清空的行数即 `exit 2`。**过程记录（首轮 exit 1，不援引）**：第一次完整门停在 `test:v63-r2-reachability` 的 `Timeout 40000ms exceeded`，单独复跑与第二次完整门同一步均绿；**不判定为偶发**——该文件正是上一轮修过 `waitForFunction` 参数位置的，真实预算从 30s 变成真 40s，说明本就贴着界值，已登记为 `docs/V6.4/list.md` §7 的 O64-6，未量过耗时分布前不调数字。**未闭合边界**：①应用内变更入口只验到接线与鉴权（源码断言）——真跑一次会关掉测试进程自己的库并重启，**"按钮点下去真能把库搬到 D 盘、重启后打开新位置"必须由负责人在实机走一次**；②跨卷仍只由 EXDEV 桩逼出；③沙箱拒绝与失败重开库同为源码断言。四轴不变：现场 `NO_FIELD_CONCLUSION`，发布 No-Go。未执行 Git commit/push。

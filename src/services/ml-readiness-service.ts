@@ -152,13 +152,16 @@ function normalizeThresholds(raw: unknown, request: MlReadinessRequest): MlReadi
  * M3 不接受 IPC 传入的阈值，也不制造全工艺统一常量；缺配置时必须保持 production_ready=false。
  */
 function loadThresholds(db: Database.Database, request: MlReadinessRequest): MlReadinessThresholds | null {
-  if (!request.model_registry_id || !tableExists(db, 'model_qualifications')) return null;
-  const row = db.prepare(`SELECT validation_metrics_json
-    FROM model_qualifications
-    WHERE model_registry_id=?
-    ORDER BY updated_at DESC,rowid DESC LIMIT 1`).get(request.model_registry_id) as { validation_metrics_json?: string } | undefined;
-  const metrics = parseObject(row?.validation_metrics_json);
-  return normalizeThresholds(metrics?.['ml_readiness_configuration'], request);
+  if (!request.model_registry_id || !tableExists(db, 'ml_readiness_configuration')) return null;
+  // V6.5 S8：配置表是唯一冻结来源。即使旧 qualification JSON 仍然带有同名
+  // 段，删除/停用此表记录也必须让 production_ready fail-closed，不能回退旧快照。
+  const row = db.prepare(`SELECT thresholds_json
+    FROM ml_readiness_configuration
+    WHERE process_code=? AND model_registry_id=? AND capability=? AND active=1
+    ORDER BY created_at DESC,id DESC LIMIT 1`).get(
+    request.process_code, request.model_registry_id, request.capability,
+  ) as { thresholds_json?: string } | undefined;
+  return normalizeThresholds(row?.thresholds_json, request);
 }
 
 function addBlocker(blockers: Map<string, number>, code: string, count = 1): void {

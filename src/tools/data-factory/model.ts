@@ -156,6 +156,8 @@ export interface Scenario {
   lab: LabCfg;
   economics: { prices: PriceCfg[] };
   defects: DefectSpec[];  // DF2 缺陷注入清单（八类病理）；无病理时为空数组
+  /** 可复用既有场景结构但产生新的 dataset_id/时间轴；解析器会先展开该文件。 */
+  extends?: string;
 }
 
 // ─── 缺陷注入契约（DF2 stage ⑤） ───────────────────────────────────────────

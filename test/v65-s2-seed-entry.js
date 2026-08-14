@@ -1,0 +1,76 @@
+'use strict';
+
+// TC65-SEED-ENTRY：只使用隔离临时库；不触碰活动库。
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { app } = require('electron');
+const { startV65MlContractStub } = require('./helpers/v65-ml-contract-stub');
+
+const root = path.join(__dirname, '..');
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-v65-s2-'));
+app.setPath('userData', tempDir);
+
+function readPlan() {
+  const mod = require(path.join(root, 'dist', 'tools', 'seed-factory', 'service'));
+  return mod.seedFactoryService.preview({ scenario: 'needle-coke', spanDays: 3, seed: 654321, dryRun: true });
+}
+
+async function runOne(dbPath) {
+  const database = require(path.join(root, 'dist', 'main', 'database'));
+  database.initDatabase(dbPath);
+  const mod = require(path.join(root, 'dist', 'tools', 'seed-factory', 'service'));
+  const report = await mod.seedFactoryService.generate({ scenario: 'needle-coke', spanDays: 3, seed: 654321, dryRun: false });
+  const db = database.getDatabase();
+  const keyCounts = {
+    historian: Number(db.prepare("SELECT COUNT(*) n FROM historian_samples WHERE batch_id IN (SELECT batch_id FROM historian_import_batches WHERE source_declared_by='V65_SYNTHETIC_DEMO')").get().n),
+    batches: Number(db.prepare("SELECT COUNT(*) n FROM production_batches WHERE source_system='V65_SYNTHETIC_DEMO'").get().n),
+    tasks: Number(db.prepare("SELECT COUNT(*) n FROM analysis_tasks WHERE target_summary LIKE 'V65_SYNTHETIC_DEMO：%'").get().n),
+    feedbacks: Number(db.prepare("SELECT COUNT(*) n FROM execution_feedbacks WHERE feedback_user='V65_SYNTHETIC_DEMO'").get().n),
+    predictions: Number(db.prepare("SELECT COUNT(*) n FROM prediction_observations WHERE id LIKE 'V65_SYNTHETIC_DEMO-PRED-%'").get().n),
+  };
+  database.closeDatabase();
+  return { report, keyCounts };
+}
+
+async function main() {
+  await app.whenReady();
+  const mlStub = await startV65MlContractStub();
+  const plan = readPlan();
+  assert.strictEqual(plan.halfDaySlices, 6);
+  assert.strictEqual(plan.seed, 654321);
+  assert.strictEqual(plan.marker, 'V65_SYNTHETIC_DEMO');
+
+  const before = fs.readdirSync(tempDir).sort();
+  const dryPlan = readPlan();
+  const after = fs.readdirSync(tempDir).sort();
+  assert.deepStrictEqual(after, before, 'S2 dry-run 不应创建数据库/输出文件');
+  assert.deepStrictEqual(dryPlan, plan, 'S2 同一 seed 的 dry-run 计划必须稳定');
+
+  const first = await runOne(path.join(tempDir, 'one', 'chemical-decision.db'));
+  const second = await runOne(path.join(tempDir, 'two', 'chemical-decision.db'));
+  assert.deepStrictEqual(second.keyCounts, first.keyCounts, 'S2 同一 seed 的关键行数必须完全可复现');
+  assert.strictEqual(first.report.plan.seed, second.report.plan.seed);
+  assert.strictEqual(first.report.datasetSha256, second.report.datasetSha256, 'S2 同一 seed 的数据工厂摘要必须稳定');
+  assert.ok(first.keyCounts.historian > 0 && first.keyCounts.batches > 0 && first.keyCounts.feedbacks === 300 && first.keyCounts.predictions === 800);
+
+  for (const file of [
+    'rebuild_needle_coke_tasks.py',
+    'rebuild_ml_import_center.py',
+    'rebuild_experience_lab_desens.py',
+    'rebuild_perf_report_actuals.py',
+  ]) {
+    const text = fs.readFileSync(path.join(root, 'tools', 'seeds', file), 'utf8');
+    assert.match(text, /DEPRECATED \(V6\.5 S2\)/, `${file} 缺少退役声明`);
+  }
+  assert.ok(fs.existsSync(path.join(root, 'tools', 'seeds', 'GIT-RM-LIST.txt')));
+  console.log(JSON.stringify({ gate: 'TC65-SEED-ENTRY', plan, keyCounts: first.keyCounts, result: 'GREEN' }));
+  await mlStub.close();
+  app.quit();
+}
+
+main().catch(error => {
+  console.error(error && error.stack ? error.stack : error);
+  try { app.exit(1); } catch (_) { process.exit(1); }
+});

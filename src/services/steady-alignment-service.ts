@@ -357,7 +357,39 @@ export class SteadyAlignmentService {
     const candidates: LabelWindowCandidate[] = [];
     const reasonCodes: string[] = [];
     const reasonDetail: string[] = [];
-    for (const window of input.windows) {
+    // 大批量配对时，窗口通常按时间升序且互不重叠。先把候选范围裁到
+    // [label-lag.max, label-lag.min]，避免每个标签都重新扫描整段历史窗口。
+    // 若调用方传入的窗口不是单调序列，则退回原来的全量扫描语义。
+    let candidateStart = 0;
+    let candidateEnd = input.windows.length;
+    const ordered = input.windows.length < 2 || input.windows.every((window, index) => {
+      if (index === 0) return true;
+      const previous = input.windows[index - 1];
+      return Date.parse(previous.win_start) <= Date.parse(window.win_start)
+        && Date.parse(previous.win_end) <= Date.parse(window.win_end);
+    });
+    if (ordered) {
+      const upperBoundMs = labelMs - lag.min * 60_000;
+      let low = 0;
+      let high = input.windows.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (Date.parse(input.windows[mid].win_start) <= upperBoundMs) low = mid + 1;
+        else high = mid;
+      }
+      candidateEnd = low;
+      const lowerBoundMs = labelMs - lag.max * 60_000;
+      low = 0;
+      high = candidateEnd;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (Date.parse(input.windows[mid].win_end) < lowerBoundMs) low = mid + 1;
+        else high = mid;
+      }
+      candidateStart = low;
+    }
+    for (let windowIndex = candidateStart; windowIndex < candidateEnd; windowIndex++) {
+      const window = input.windows[windowIndex];
       const startMs = Date.parse(window.win_start);
       const endMs = Date.parse(window.win_end);
       if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) continue;

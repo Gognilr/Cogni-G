@@ -317,6 +317,7 @@ app.whenReady().then(async () => {
         task_type: taskType, task_source:'manual',
         confidentiality_level:'normal', creator_name:SEED_CREATOR,
         target_summary:'三塔两炉油系针状焦原料优选与操作优化',
+        process_code:'needle_coke',
       });
       const tid = tr.id;
 

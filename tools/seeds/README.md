@@ -1,4 +1,16 @@
-# 针状焦种子数据重建工具（tools/seeds）
+# 针状焦种子数据重建工具（tools/seeds，已退役）
+
+> **V6.5 S2 退役声明（2026-08-14）**：本目录下的历史 Python 脚本不再是可执行种子入口。它们直接连接 SQLite，已经与 v90 schema 和服务层证据不变量脱节；任何继续运行都会重新引入工艺归属、稳态窗关联、血缘快照和反馈分级缺陷。请勿再对活动库执行。
+
+唯一受支持入口：
+
+```text
+electron --no-sandbox dist/tools/seed-factory/cli.js --scenario needle-coke --span-days 1095 --seed 76543210
+```
+
+该入口由 `src/tools/seed-factory/` 的 TypeScript 服务编译得到，生成过程受演示运行模式门控制，后续 V6.5 数据工厂与业务链均从这里进入。`--dry-run` 只解析参数和生成计划，不初始化数据库、不写文件、不写库。
+
+本轮不直接删除旧文件；交付给负责人执行的 `git rm` 清单见 [`GIT-RM-LIST.txt`](GIT-RM-LIST.txt)。
 
 > 用途：开发/功能测试用的一次性种子脚本。**不是**应用启动时的自动 seed（`src/services/seed-data.ts` 才是），
 > 这里是按需手动跑、用于把"分析任务 + ML 监控中心 + 数据导入中心"灌成可测试的满数据态。

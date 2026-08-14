@@ -2,7 +2,13 @@ import { promptTemplateRepository } from '../repositories/prompt-template-reposi
 import { settingsRepository } from '../repositories/settings-repository';
 import { auditRepository } from '../repositories/audit-repository';
 import { getDatabase } from '../main/database';
-import { TaskType, DesensitizationStrategyType, TargetFieldCategory, ScenarioType } from '../shared/enums';
+import { isDemoSeedAllowed } from './runtime-mode-service';
+import {
+  TaskType, TaskSource, TaskStatus, ConfidentialityLevel,
+  RecommendationType, GoalType, ActionTargetType, ActionDirection,
+  PriorityLevel, RiskLevel, ConfidenceLevel, ExpertDecisionStatus,
+  DesensitizationStrategyType, TargetFieldCategory, ScenarioType,
+} from '../shared/enums';
 
 // 所有任务类型共用的 V2 JSON 输出格式说明，模型必须严格遵守
 const V2_OUTPUT_SCHEMA = `
@@ -397,6 +403,7 @@ SHAP贡献度高的原料指标应生成对应建议，贡献度低的可合并�
   initializeDefaultTemplateActivations();
   initializeSteadyPairingDemo();
   initializeLabReportTemplatesDemo();
+  initializeClosedLoopFeedbackDemo();
 }
 
 /**
@@ -489,8 +496,8 @@ function initializeSteadyPairingDemo(): void {
     const times = rows.map(r => r.sampledAt).sort();
     // 批次状态直接置 processed（已含确认窗），避免「稳态样本」页签把它显示成「待识别」
     const batchId = db.prepare(
-      'INSERT INTO historian_import_batches (file_name, file_sha256, row_count, time_from, time_to, status, imported_by) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(MARKER, 'seed-steady-pairing-demo', rows.length, times[0], times[times.length - 1], 'processed', 'system_seed').lastInsertRowid as number;
+      'INSERT INTO historian_import_batches (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(MARKER, 'seed-steady-pairing-demo', rows.length, times[0], times[times.length - 1], 'processed', 'system_seed', 'needle_coke').lastInsertRowid as number;
 
     const ins = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
 
@@ -507,8 +514,8 @@ function initializeSteadyPairingDemo(): void {
     db.transaction(() => {
       for (const r of rows) ins.run(batchId, r.fieldCode, r.sampledAt, r.value);
       db.prepare(
-        "INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status) VALUES (?, ?, ?, ?, 'confirmed')"
-      ).run(batchId, winStart, winEnd, JSON.stringify(stats));
+        "INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status, process_code) VALUES (?, ?, ?, ?, 'confirmed', ?)"
+      ).run(batchId, winStart, winEnd, JSON.stringify(stats), 'needle_coke');
     })();
   } catch { /* 演示种子失败不阻断主播种 */ }
 }
@@ -612,7 +619,7 @@ function initializeLabReportTemplatesDemo(): void {
       'INSERT INTO lab_report_templates (template_name, file_type, mapping_json, anchor_json, enabled) VALUES (?, ?, ?, ?, 1)'
     );
     const insBatch = db.prepare(
-      "INSERT INTO historian_import_batches (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, template_id, template_name) VALUES (?, ?, ?, ?, ?, 'imported', '化验报告导入', ?, ?)"
+      "INSERT INTO historian_import_batches (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code, template_id, template_name) VALUES (?, ?, ?, ?, ?, 'imported', '化验报告导入', ?, ?, ?)"
     );
     const insSample = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
     const setLag = db.prepare('UPDATE field_dictionary SET lag_minutes = ? WHERE field_code = ? AND (lag_minutes IS NULL OR lag_minutes = 0)');
@@ -627,7 +634,7 @@ function initializeLabReportTemplatesDemo(): void {
         const times = samples.map(s => s.sampledAt).sort();
         const pseudoSha = 'seed-lab-' + tp.batchMarker;
         const batchId = insBatch.run(
-          tp.batchMarker, pseudoSha, samples.length, times[0], times[times.length - 1], tplId, tp.name
+          tp.batchMarker, pseudoSha, samples.length, times[0], times[times.length - 1], 'needle_coke', tplId, tp.name
         ).lastInsertRowid as number;
 
         for (const r of tp.results) setLag.run(r.lag, r.field_code);
@@ -635,6 +642,127 @@ function initializeLabReportTemplatesDemo(): void {
       }
     })();
   } catch { /* 演示种子失败不阻断主播种 */ }
+}
+
+/**
+ * V6.5 S1：通过任务/建议/反馈真实闭环生成 A/B/C 三类反馈样本。
+ *
+ * 这里故意不直接 UPDATE execution_feedbacks.sample_class：分类事实必须由
+ * closedLoopService.completeReview() 根据建议决策比例计算，再交给
+ * recommendationRepository.updateTaskFeedbackSampleClass() 落库。该组数据只在
+ * DEMO/DEVELOPMENT 写入，且所有任务都带固定 SYNTHETIC_DEMO 标记，供后续演示清理。
+ */
+function initializeClosedLoopFeedbackDemo(): void {
+  try {
+    const db = getDatabase();
+    if (!isDemoSeedAllowed('seed:v65-s1-feedback', db)) return;
+
+    // 使用延迟 require，避免种子模块与闭环服务之间形成启动期循环加载。
+    const { taskRepository } = require('../repositories/task-repository') as typeof import('../repositories/task-repository');
+    const { recommendationRepository } = require('../repositories/recommendation-repository') as typeof import('../repositories/recommendation-repository');
+    const { closedLoopService } = require('./closed-loop-service') as typeof import('./closed-loop-service');
+
+    const cases = [
+      { suffix: 'A', total: 1, rejected: 0, expectedClass: 'A' as const, expectedWeight: 1.0 },
+      { suffix: 'B', total: 3, rejected: 1, expectedClass: 'B' as const, expectedWeight: 0.5 },
+      { suffix: 'C', total: 5, rejected: 4, expectedClass: 'C' as const, expectedWeight: 2.0 },
+    ];
+
+    for (const sample of cases) {
+      const sampleSummary = `SYNTHETIC_DEMO：针状焦工艺反馈样本 ${sample.suffix}`;
+      const existing = db.prepare(
+        'SELECT id FROM analysis_tasks WHERE task_source=? AND target_summary=? LIMIT 1',
+      ).get(TaskSource.SYSTEM_DEMO_SEED, sampleSummary) as { id: number } | undefined;
+      let task = existing ? taskRepository.getTaskById(existing.id) : null;
+      if (!task) {
+        task = taskRepository.createTask({
+          task_name: `针状焦 S1 ${sample.suffix} 类反馈闭环示例`,
+          task_type: TaskType.CURRENT_OPTIMIZATION,
+          task_source: TaskSource.SYSTEM_DEMO_SEED,
+          confidentiality_level: ConfidentialityLevel.NORMAL,
+          target_summary: sampleSummary,
+          expert_note: '[SYNTHETIC_DEMO][V65-S1] 仅用于验证 A/B/C 样本分级规则',
+          creator_name: '系统演示种子',
+          process_code: 'needle_coke',
+        });
+      }
+
+      let recommendations = recommendationRepository.listRecommendationsByTask(task.id);
+      if (recommendations.length === 0) {
+        recommendationRepository.saveRecommendations(task.id, Array.from({ length: sample.total }, (_, index) => ({
+          task_id: task!.id,
+          recommendation_code: `S1-${sample.suffix}-${String(index + 1).padStart(3, '0')}`,
+          recommendation_type: RecommendationType.PROCESS_ADJUSTMENT,
+          goal_type: GoalType.QUALITY_TARGET,
+          goal_text: `SYNTHETIC_DEMO ${sample.suffix} 类反馈验证 ${index + 1}`,
+          action_target_type: ActionTargetType.METRIC,
+          action_target_code: 'h101_outlet_temp',
+          action_target_name: 'H101 outlet temperature',
+          action_direction: ActionDirection.INCREASE,
+          suggested_range_min: 1,
+          suggested_range_max: 2,
+          unit: '℃',
+          priority_level: PriorityLevel.MEDIUM,
+          risk_level: RiskLevel.LOW,
+          constraint_notes: 'SYNTHETIC_DEMO only',
+          risk_notes: null,
+          evidence_rules_json: null,
+          evidence_experiences_json: null,
+          evidence_cases_json: null,
+          evidence_fields_json: null,
+          model_reasoning_summary: 'SYNTHETIC_DEMO; S1 sample-class fixture',
+          confidence_level: ConfidenceLevel.MEDIUM,
+          expert_decision_status: ExpertDecisionStatus.PENDING,
+          final_execution_value: null,
+          expert_feedback_note: null,
+        })));
+        recommendations = recommendationRepository.listRecommendationsByTask(task.id);
+      }
+      if (recommendations.length !== sample.total) continue;
+
+      recommendations.forEach((recommendation, index) => {
+        if (recommendation.expert_decision_status !== ExpertDecisionStatus.PENDING) return;
+        const rejected = index < sample.rejected;
+        recommendationRepository.decideRecommendation(recommendation.id, {
+          expert_decision_status: rejected ? ExpertDecisionStatus.REJECTED : ExpertDecisionStatus.ACCEPTED,
+          final_execution_value: rejected ? undefined : 1.5,
+          expert_feedback_note: rejected ? 'SYNTHETIC_DEMO：构造驳回比例' : 'SYNTHETIC_DEMO：构造采纳样本',
+          rejection_tags_json: rejected ? JSON.stringify([{ category: 'synthetic_demo', label: 'S1 fixture rejection' }]) : null,
+        });
+      });
+
+      if (recommendationRepository.getExecutionFeedbacksByTask(task.id).length === 0) {
+        recommendationRepository.saveExecutionFeedback({
+          task_id: task.id,
+          recommendation_id: recommendations[0].id,
+          actual_execution_note: 'SYNTHETIC_DEMO：S1 feedback fixture',
+          actual_result_summary: `SYNTHETIC_DEMO ${sample.suffix} 类反馈结果`,
+          deviation_reason: sample.rejected > 0 ? 'SYNTHETIC_DEMO：构造驳回比例' : undefined,
+          feedback_user: '系统演示种子',
+          actual_values_json: JSON.stringify({ process_code: 'needle_coke', fixture: 'V65-S1' }),
+          feedback_evidence_status: 'COMPLETE',
+        });
+      }
+
+      task = taskRepository.getTaskById(task.id) || task;
+      if (task.task_status === TaskStatus.REVIEW_COMPLETED) continue;
+      if (task.task_status !== TaskStatus.REVIEWING) {
+        taskRepository.updateTaskStatus(task.id, TaskStatus.REVIEWING);
+      }
+      closedLoopService.completeReview(task.id, '系统演示种子');
+
+      // 该断言只用于防止未来改动让本 helper 静默生成错误权重；实际写入仍来自 completeReview。
+      const feedback = recommendationRepository.getExecutionFeedbacksByTask(task.id);
+      if (!feedback.every(row => {
+        const classified = row as typeof row & { sample_class?: string | null; sample_weight?: number | null };
+        return classified.sample_class === sample.expectedClass && classified.sample_weight === sample.expectedWeight;
+      })) {
+        throw new Error(`S1 synthetic feedback classification mismatch: ${sampleSummary}`);
+      }
+    }
+  } catch {
+    // 演示种子失败不阻断主播种；TC65-SEED-DEFECT 会在隔离库中暴露具体缺陷。
+  }
 }
 
 /**

@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+# DEPRECATED (V6.5 S2): 本脚本已退役，不得再作为种子入口运行。
+# 唯一受支持的仓内入口：electron --no-sandbox dist/tools/seed-factory/cli.js。
+# 保留本文件仅为迁移审计和 git rm 清单的可追溯占位；不要向活动库执行。
 """
 #23 实绩对照（预测精度审计）种子：给若干 execution_feedbacks 补 actual_values_json。
 

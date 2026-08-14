@@ -160,6 +160,9 @@ export function seedUnits(database: Database.Database): void {
     // 换算表里有、上面录入组里没有的单位（补齐以满足正向契约）：display + group
     const reconcile: Array<[string, string]> = [['psi', '压力'], ['g/s', '流量'], ['km', '长度/尺寸']];
 
+    const extraReconcile: Array<[string, string]> = [
+      ['mm/m', '璐ㄩ噺/姣斾緥'], ['10⁻⁶/℃', '璐ㄩ噺/姣斾緥'],
+    ];
     const existsU = database.prepare(`SELECT 1 FROM units WHERE unit_code=? AND pack_id='builtin' LIMIT 1`);
     const insU = database.prepare(
       `INSERT INTO units (unit_code, display_label, group_label, dimension, convertible, sort_order, pack_id)
@@ -185,6 +188,7 @@ export function seedUnits(database: Database.Database): void {
       };
       for (const [group, units] of groups) for (const u of units) put(u, group);
       for (const [display, group] of reconcile) put(display, group);
+      for (const [display, group] of extraReconcile) put(display, group);
     });
     tx();
   } catch { /* 种子失败不阻断启动 */ }

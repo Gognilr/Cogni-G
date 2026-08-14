@@ -37,6 +37,56 @@ export interface IngestResult {
   rejected: number;
 }
 
+interface ObservationStatements {
+  findObs: Database.Statement;
+  insertObs: Database.Statement;
+  insertSource: Database.Statement;
+  insertConflict: Database.Statement;
+  findOpenConflict: Database.Statement;
+  upsertSample: Database.Statement;
+  findExistingBatch: Database.Statement;
+}
+
+// 反复导入小批次时复用原生 SQL 句柄，避免每次调用都等待 V8 GC 释放
+// better-sqlite3 Statement；不缓存业务数据，也不改变事务边界。
+const statementCache = new WeakMap<object, ObservationStatements>();
+
+function getObservationStatements(db: Database.Database): ObservationStatements {
+  const cached = statementCache.get(db);
+  if (cached) return cached;
+  const statements: ObservationStatements = {
+    findObs: db.prepare(
+      'SELECT observation_id, value FROM historian_observations WHERE field_code = ? AND sampled_at = ?',
+    ),
+    insertObs: db.prepare(
+      'INSERT INTO historian_observations (field_code, sampled_at, value) VALUES (?, ?, ?)',
+    ),
+    insertSource: db.prepare(
+      'INSERT OR IGNORE INTO historian_observation_sources (observation_id, batch_id) VALUES (?, ?)',
+    ),
+    insertConflict: db.prepare(`
+      INSERT INTO historian_observation_conflicts
+        (field_code, sampled_at, existing_value, incoming_value, existing_batch, incoming_batch)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `),
+    findOpenConflict: db.prepare(`
+      SELECT conflict_id FROM historian_observation_conflicts
+       WHERE field_code = ? AND sampled_at = ? AND incoming_value = ?
+         AND incoming_batch = ? AND status = 'OPEN'
+    `),
+    upsertSample: db.prepare(`
+      INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)
+       ON CONFLICT(field_code, sampled_at)
+       DO UPDATE SET batch_id = excluded.batch_id, value = excluded.value
+    `),
+    findExistingBatch: db.prepare(
+      'SELECT batch_id FROM historian_observation_sources WHERE observation_id = ? ORDER BY id LIMIT 1',
+    ),
+  };
+  statementCache.set(db, statements);
+  return statements;
+}
+
 /**
  * 把一批观测写入 canonical 层。必须在调用方的事务内执行（本函数不自带事务，
  * 以便与导入回执/血缘同事务提交，满足裁定 20「业务写与审计同一提交语义」）。
@@ -50,37 +100,11 @@ export function ingestObservations(
   batchId: number,
   rows: Iterable<ObservationInput>,
 ): IngestResult {
-  const findObs = db.prepare(
-    'SELECT observation_id, value FROM historian_observations WHERE field_code = ? AND sampled_at = ?'
-  );
-  const insertObs = db.prepare(
-    'INSERT INTO historian_observations (field_code, sampled_at, value) VALUES (?, ?, ?)'
-  );
-  const insertSource = db.prepare(
-    'INSERT OR IGNORE INTO historian_observation_sources (observation_id, batch_id) VALUES (?, ?)'
-  );
-  const insertConflict = db.prepare(
-    `INSERT INTO historian_observation_conflicts
-       (field_code, sampled_at, existing_value, incoming_value, existing_batch, incoming_batch)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  );
+  const { findObs, insertObs, insertSource, insertConflict, findOpenConflict, upsertSample, findExistingBatch } = getObservationStatements(db);
   // 冲突去重：同一 (字段, 时刻, 新值, 来源回执) 已有未裁决记录时不再重复入队。
   // 回灌可以对同一批暂存行反复重跑，无此判据会把裁决队列刷成同一件事的成百上千条。
-  const findOpenConflict = db.prepare(
-    `SELECT conflict_id FROM historian_observation_conflicts
-      WHERE field_code = ? AND sampled_at = ? AND incoming_value = ?
-        AND incoming_batch = ? AND status = 'OPEN'`
-  );
   // 兼容投影：historian_samples 必须镜像 canonical。用 upsert 而非裸 INSERT——
   // 裸 INSERT 在投影残留（samples 有行、observations 无行）时会撞 UNIQUE 并回滚整个导入事务。
-  const upsertSample = db.prepare(
-    `INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)
-       ON CONFLICT(field_code, sampled_at)
-       DO UPDATE SET batch_id = excluded.batch_id, value = excluded.value`
-  );
-  const findExistingBatch = db.prepare(
-    'SELECT batch_id FROM historian_observation_sources WHERE observation_id = ? ORDER BY id LIMIT 1'
-  );
 
   const result: IngestResult = { reused: 0, created: 0, conflicts: 0, sourcesAdded: 0, rejected: 0 };
 

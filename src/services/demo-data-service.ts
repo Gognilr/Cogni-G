@@ -3,8 +3,12 @@ import { seedNeedleCokeEconomicDemo, seedNeedleCokeOperationalDemo } from '../ma
 import { assertDemoSeedAllowed } from './runtime-mode-service';
 
 const DEMO_PACK_ID = 'builtin-needle-coke-demo';
+const V65_SYNTHETIC_PACK_ID = 'v65-needle-coke-3y';
+const V65_SYNTHETIC_MARKER = 'V65_SYNTHETIC_DEMO';
+const V65_SYNTHETIC_ORIGIN = 'SYNTHETIC_DEMO';
 const DEMO_BOOK_NAME = '针状焦演示账套（虚构）';
 const DEMO_GOLDEN_TASK_CODE = 'DEMO-NC-GOLDEN-001';
+const S1_FEEDBACK_TASK_SUMMARY_PATTERN = 'SYNTHETIC_DEMO：针状焦工艺反馈样本 %';
 
 export interface DemoDataInstallResult {
   pack_id: string;
@@ -112,6 +116,17 @@ export class DemoDataService {
         del('demo_tasks', 'DELETE FROM analysis_tasks WHERE id = ?', tid);
       }
 
+      // V6.5 S1：闭环分类演示任务也属于同一演示包，清理时按固定前缀逆向删除其拥有的子表。
+      const s1Tasks = db.prepare(
+        "SELECT id FROM analysis_tasks WHERE task_source='system_demo_seed' AND target_summary LIKE ?",
+      ).all(S1_FEEDBACK_TASK_SUMMARY_PATTERN) as Array<{ id: number }>;
+      for (const { id: tid } of s1Tasks) {
+        del('s1_feedbacks', 'DELETE FROM execution_feedbacks WHERE task_id = ?', tid);
+        del('s1_recommendations', 'DELETE FROM recommendations WHERE task_id = ?', tid);
+        del('s1_case_reviews', 'DELETE FROM case_reviews WHERE linked_task_id = ?', tid);
+        del('s1_tasks', 'DELETE FROM analysis_tasks WHERE id = ?', tid);
+      }
+
       // 经济演示地基：字段系数（按演示 note 前缀）、绑定/条目（按 pack_id）、价格账套（按演示名）
       del('field_economics', "DELETE FROM field_economics WHERE note LIKE '演示边际系数%'");
       if (hasCol('econ_field_links', 'pack_id')) {
@@ -129,9 +144,208 @@ export class DemoDataService {
       }
     });
     tx();
+    const synthetic = this.clearSyntheticSeedData();
+    for (const [table, count] of Object.entries(synthetic.removed)) {
+      removed[table] = (removed[table] || 0) + count;
+    }
 
     return {
       pack_id: DEMO_PACK_ID,
+      cleared_at: new Date().toISOString(),
+      removed,
+      summary: this.needleCokeSummary(),
+    };
+  }
+
+  /**
+   * V6.5 S6: 按演示包边界清理 seed-factory 生成的数据。
+   *
+   * canonical observation 表受 v66 exact-schema 保护，不能追加 pack_id；这两张表
+   * 通过 historian_import_batches 的回执关系清理。其余 V6.5 产物必须走统一
+   * pack_id/data_origin 标记，子表先删、父表后删，避免留下可继续被能力门消费的孤儿。
+   */
+  clearSyntheticSeedData(packId: string = V65_SYNTHETIC_PACK_ID): DemoDataClearResult {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(packId)) throw new Error('演示包 pack_id 不合法');
+    const db = getDatabase();
+    const removed: Record<string, number> = {};
+    const tableExists = (table: string): boolean => !!db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"
+    ).get(table);
+    const columns = (table: string): Set<string> => tableExists(table)
+      ? new Set((db.prepare(`PRAGMA table_info("${table.replace(/"/g, '""')}")`).all() as Array<{ name: string }>).map(row => row.name))
+      : new Set<string>();
+    const has = (table: string, column: string): boolean => columns(table).has(column);
+    const ident = (table: string): string => `"${table.replace(/"/g, '""')}"`;
+    const addRemoved = (table: string, count: number): void => {
+      if (count > 0) removed[table] = (removed[table] || 0) + count;
+    };
+    const deleteWhere = (table: string, where: string, ...params: unknown[]): void => {
+      if (!tableExists(table)) return;
+      addRemoved(table, Number(db.prepare(`DELETE FROM ${ident(table)} WHERE ${where}`).run(...params).changes || 0));
+    };
+    const deleteIn = (table: string, column: string, values: readonly unknown[]): void => {
+      if (!tableExists(table) || values.length === 0 || !has(table, column)) return;
+      const placeholders = values.map(() => '?').join(',');
+      deleteWhere(table, `${ident(column)} IN (${placeholders})`, ...values);
+    };
+    const deleteForeignKeyChildren = (parentTable: string, parentColumn: string, values: readonly unknown[]): void => {
+      if (!tableExists(parentTable) || values.length === 0) return;
+      const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+        .all() as Array<{ name: string }>;
+      for (const { name: childTable } of tables) {
+        const foreignKeys = db.prepare(`PRAGMA foreign_key_list(${ident(childTable)})`).all() as Array<{ table: string; from: string; to: string }>;
+        for (const foreignKey of foreignKeys) {
+          if (foreignKey.table === parentTable && foreignKey.to === parentColumn) {
+            deleteIn(childTable, foreignKey.from, values);
+          }
+        }
+      }
+    };
+    const collect = (table: string, column: string, ...args: unknown[]): unknown[] => {
+      const where = typeof args[0] === 'string' ? String(args.shift()) : 'pack_id=?';
+      const params = args;
+      if (!tableExists(table) || !has(table, column)) return [];
+      const rows = db.prepare(`SELECT ${ident(column)} AS value FROM ${ident(table)} WHERE ${where}`).all(...params) as Array<{ value: unknown }>;
+      return rows.map(row => row.value).filter(value => value !== null && value !== undefined);
+    };
+    const marked = (table: string): boolean => has(table, 'pack_id');
+    const deleteMarked = (table: string): void => {
+      if (marked(table)) deleteWhere(table, 'pack_id=?', packId);
+    };
+
+    const tx = db.transaction(() => {
+      const importBatchIds = collect('historian_import_batches', 'batch_id', 'pack_id=?', packId);
+      const windowIds = collect('steady_state_windows', 'window_id', 'pack_id=?', packId);
+      const batchIds = collect('production_batches', 'id', 'pack_id=?', packId);
+      const taskIds = collect('analysis_tasks', 'id', 'pack_id=?', packId);
+      const lineageIds = collect('data_lineage_records', 'id', 'pack_id=?', packId);
+      const runIds = collect('economic_calculation_runs', 'id', 'pack_id=?', packId);
+      const modelIds = collect('ml_model_registry', 'id', 'pack_id=?', packId);
+      const candidateIds = collect('model_training_candidates', 'id', 'pack_id=?', packId);
+      const trainingRunIds = collect('model_training_runs', 'id', 'pack_id=?', packId);
+      const trainingSnapshotIds = collect('ml_training_snapshots', 'snapshot_id', 'pack_id=?', packId);
+      const cycleIds = collect('operation_cycles', 'cycle_id', 'pack_id=?', packId);
+      const rawMaterialIds = collect('task_raw_materials', 'id', 'pack_id=?', packId);
+      const bookIds = collect('econ_price_books', 'id', 'pack_id=?', packId);
+      const itemCodes = collect('econ_items', 'item_code', 'pack_id=?', packId);
+      const historianMappingIds = collect('historian_tag_mappings', 'id', 'pack_id=?', packId);
+      const syntheticProfileIds = collect('source_profiles', 'profile_id',
+        '(applicable_scope=? OR created_by_name=?)', 'V6.5 SYNTHETIC_DEMO', V65_SYNTHETIC_MARKER);
+      const observationIds = importBatchIds.length && tableExists('historian_observation_sources')
+        ? (db.prepare(`SELECT DISTINCT observation_id AS value FROM historian_observation_sources
+             WHERE batch_id IN (${importBatchIds.map(() => '?').join(',')})`).all(...importBatchIds) as Array<{ value: unknown }>)
+          .map(row => row.value)
+        : [];
+
+      // 经济运行与证据/闭环子表。
+      deleteIn('economic_calculation_lines', 'run_id', runIds);
+      deleteIn('batch_economic_results', 'batch_id', batchIds);
+      deleteIn('batch_economic_results', 'actual_run_id', runIds);
+      deleteIn('batch_economic_results', 'estimated_run_id', runIds);
+      deleteIn('batch_economic_results', 'scenario_run_id', runIds);
+      deleteMarked('econ_calc_snapshots');
+      deleteMarked('economic_calculation_runs');
+      deleteMarked('production_evidence_snapshots');
+
+      deleteMarked('execution_feedbacks');
+      deleteMarked('recommendations');
+      deleteMarked('task_field_mappings');
+      deleteIn('case_reviews', 'linked_task_id', taskIds);
+      deleteIn('golden_batches', 'task_id', taskIds);
+      deleteIn('task_raw_material_metric_values', 'task_raw_material_id', rawMaterialIds);
+      deleteMarked('task_raw_material_metric_values');
+      deleteMarked('task_product_result_values');
+      deleteMarked('task_raw_materials');
+
+      deleteMarked('prediction_observations');
+      deleteMarked('ml_prediction_results');
+      deleteMarked('pred_bias_state');
+      deleteMarked('ml_lineage_consumptions');
+      deleteIn('ml_lineage_consumptions', 'snapshot_id', trainingSnapshotIds);
+      deleteMarked('ml_pool_samples');
+      deleteMarked('ml_training_snapshots');
+      deleteMarked('model_qualifications');
+      deleteMarked('model_validation_runs');
+      deleteIn('ml_model_cards', 'model_registry_id', modelIds);
+      deleteIn('model_deployment_history', 'model_registry_id', modelIds);
+      deleteMarked('ml_model_registry');
+      deleteIn('model_training_runs', 'id', trainingRunIds);
+      deleteIn('model_training_runs', 'candidate_id', candidateIds);
+      deleteMarked('model_training_candidates');
+
+      // analysis_tasks 的其余子表已先处理，随后才允许删除任务本身。
+      deleteMarked('analysis_tasks');
+      deleteIn('execution_feedbacks', 'task_id', taskIds);
+      deleteIn('recommendations', 'task_id', taskIds);
+
+      // canonical observation 通过 import receipt 反向清理；若仍被其他回执引用则保留。
+      deleteIn('historian_observation_conflicts', 'existing_batch', importBatchIds);
+      deleteIn('historian_observation_conflicts', 'incoming_batch', importBatchIds);
+      deleteIn('historian_observation_sources', 'batch_id', importBatchIds);
+      deleteIn('batch_process_windows', 'steady_state_window_id', windowIds);
+      deleteIn('label_pairings', 'window_id', windowIds);
+      deleteIn('historian_import_mapping_receipts', 'batch_id', importBatchIds);
+      deleteIn('historian_mapping_exceptions', 'import_batch_id', importBatchIds);
+      deleteIn('historian_observations', 'observation_id', observationIds.filter(id => !db.prepare(
+        'SELECT 1 FROM historian_observation_sources WHERE observation_id=? LIMIT 1'
+      ).get(id)));
+      deleteMarked('historian_samples');
+      deleteForeignKeyChildren('steady_state_windows', 'window_id', windowIds);
+      deleteMarked('steady_state_windows');
+      deleteForeignKeyChildren('historian_import_batches', 'batch_id', importBatchIds);
+      deleteMarked('historian_import_batches');
+
+      deleteMarked('data_lineage_records');
+      deleteIn('data_lineage_records', 'id', lineageIds);
+      deleteMarked('batch_process_windows');
+      deleteIn('batch_process_windows', 'batch_id', batchIds);
+      deleteMarked('batch_material_links');
+      deleteIn('batch_material_links', 'batch_id', batchIds);
+      deleteMarked('material_lots');
+      deleteForeignKeyChildren('production_batches', 'id', batchIds);
+      deleteMarked('production_batches');
+
+      deleteMarked('cp_cluster_labels');
+      deleteMarked('causal_edges');
+      deleteMarked('feature_lineage');
+      deleteMarked('expert_experiences');
+      deleteMarked('distillation_corpus');
+      deleteMarked('cycle_features');
+      deleteMarked('operation_cycles');
+      deleteMarked('quality_lag_configs');
+      deleteMarked('label_pairings');
+      // source-profile 治理表没有统一 pack_id，但 S6 生成器用唯一作用域/创建者标记；先拆子表再允许删除旧 exact 映射。
+      deleteIn('historian_mapping_exceptions', 'profile_id', syntheticProfileIds);
+      deleteIn('source_mapping_revision_governance', 'profile_id', syntheticProfileIds);
+      deleteIn('source_profile_operations', 'profile_id', syntheticProfileIds);
+      deleteIn('source_profile_mappings', 'profile_id', syntheticProfileIds);
+      deleteIn('source_profile_mappings', 'legacy_mapping_id', historianMappingIds);
+      deleteIn('source_profile_mapping_revisions', 'profile_id', syntheticProfileIds);
+      deleteIn('source_profiles', 'profile_id', syntheticProfileIds);
+      deleteForeignKeyChildren('historian_tag_mappings', 'id', historianMappingIds);
+      deleteMarked('historian_tag_mappings');
+
+      // 价格与经济字典是演示包边界的一部分；batch_economic_results 不加标记列，已按批次/运行反向删除。
+      deleteMarked('econ_prices');
+      deleteIn('econ_field_links', 'item_code', itemCodes);
+      deleteMarked('econ_field_links');
+      deleteMarked('econ_items');
+      deleteMarked('econ_price_books');
+      deleteMarked('field_dictionary');
+      deleteMarked('ml_readiness_configuration');
+
+      // seed-factory 只创建这四个隔离账号；删除其授权即可，保留账号本身不影响生产数据外键。
+      if (tableExists('users')) {
+        const userIds = (db.prepare(`SELECT id FROM users WHERE username IN
+          ('v65_model_validator','v65_process_engineer','v65_operator','v65_quality_reviewer')`).all() as Array<{ id: number }>).map(row => row.id);
+        deleteIn('governance_acl_grants', 'user_id', userIds);
+        deleteIn('user_access_scopes', 'user_id', userIds);
+      }
+    });
+    tx();
+
+    return {
+      pack_id: packId,
       cleared_at: new Date().toISOString(),
       removed,
       summary: this.needleCokeSummary(),

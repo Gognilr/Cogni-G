@@ -214,12 +214,37 @@ export class ModelQualificationService {
       };
     const materialFacts = db.prepare(`SELECT COUNT(DISTINCT links.material_lot_id) AS n FROM batch_material_links links
       INNER JOIN production_batches batch ON batch.id=links.batch_id WHERE batch.process_code=?`).get(lineage.process_code) as { n: number };
-    // G4 不把历史 qualification JSON 当“冻结配置”，因为旧记录可能源自 renderer。
-    // 受管阈值表尚未交付时保持 fail-closed：工程门可到 VALIDATED，但不得生成 QUALIFIED。
-    const frozenConfig: Record<string, unknown> | null = null;
-    const frozenTargets: string[] = [];
-    const frozenNumber = (_key: string): number => Number.NaN;
-    const frozenValid = false;
+    // V6.5 S8：只接受按 process + model + schema + capability 冻结在配置表里的
+    // 服务端阈值。旧 qualification JSON 即使残留同名字段，也不能成为回退来源。
+    let frozenConfig: Record<string, unknown> | null = null;
+    const configurationRow = db.prepare(`SELECT thresholds_json
+      FROM ml_readiness_configuration
+      WHERE process_code=? AND model_registry_id=? AND capability='model_qualification' AND active=1
+      ORDER BY created_at DESC,id DESC LIMIT 1`).get(lineage.process_code, modelId) as { thresholds_json?: string } | undefined;
+    if (configurationRow?.thresholds_json) {
+      try {
+        const parsed = JSON.parse(configurationRow.thresholds_json) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) frozenConfig = parsed as Record<string, unknown>;
+      } catch { frozenConfig = null; }
+    }
+    const frozenTargets = Array.isArray(frozenConfig?.target_fields)
+      ? Array.from(new Set(frozenConfig.target_fields.map(String).filter(Boolean))) : [];
+    const frozenNumber = (key: string): number => {
+      const value = Number(frozenConfig?.[key]);
+      return Number.isFinite(value) ? value : Number.NaN;
+    };
+    const toleranceConfig = frozenConfig?.engineering_tolerance_by_target;
+    const frozenTolerances = toleranceConfig && typeof toleranceConfig === 'object' && !Array.isArray(toleranceConfig)
+      ? Object.fromEntries(Object.entries(toleranceConfig as Record<string, unknown>).map(([key, value]) => [key, Number(value)]))
+      : Object.fromEntries(frozenTargets.map(target => [target, 1]));
+    const frozenValid = !!frozenConfig && frozenTargets.length > 0
+      && Number.isFinite(frozenNumber('min_independent_batches')) && frozenNumber('min_independent_batches') > 0
+      && Number.isFinite(frozenNumber('min_time_span_days')) && frozenNumber('min_time_span_days') > 0
+      && Number.isFinite(frozenNumber('min_raw_material_domains')) && frozenNumber('min_raw_material_domains') > 0
+      && Number.isFinite(frozenNumber('min_operating_domains')) && frozenNumber('min_operating_domains') > 0
+      && Number.isFinite(frozenNumber('min_verified_labels_per_target')) && frozenNumber('min_verified_labels_per_target') > 0
+      && Number.isFinite(frozenNumber('max_ood_rate')) && frozenNumber('max_ood_rate') >= 0 && frozenNumber('max_ood_rate') <= 1
+      && Object.values(frozenTolerances).every(value => Number.isFinite(Number(value)) && Number(value) > 0);
     const labelFacts = Object.fromEntries(frozenTargets.map(target => {
       const row = db.prepare(`SELECT COUNT(*) AS n FROM prediction_observations
         WHERE model_registry_id=? AND target_field_code=? AND actual_value IS NOT NULL`).get(modelId, target) as { n: number };
@@ -244,7 +269,7 @@ export class ModelQualificationService {
       min_raw_material_domains: frozenNumber('min_raw_material_domains'),
       min_operating_domains: frozenNumber('min_operating_domains'),
       min_verified_labels_per_target: frozenNumber('min_verified_labels_per_target'),
-      engineering_tolerance_by_target: Object.fromEntries(frozenTargets.map(target => [target, 1])),
+      engineering_tolerance_by_target: frozenTolerances,
       max_ood_rate: frozenNumber('max_ood_rate'),
     };
     const readinessMissing = frozenValid

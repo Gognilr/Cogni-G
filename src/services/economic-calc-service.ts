@@ -226,7 +226,7 @@ export interface GoldenBatchEconRow extends GoldenBatch {
   warning_items?: ServiceMessageItem[];
 }
 
-interface PriceRow { item_code: string; unit_price: number; unit: string | null }
+export interface PriceRow { item_code: string; unit_price: number; unit: string | null; effective_at?: string }
 interface LinkRow {
   field_code: string; item_code: string; link_role: string;
   item_type: string; name: string; default_unit: string | null; required_for_formal_calc?: number;
@@ -260,6 +260,40 @@ function normUnit(u: string): string {
 export class EconomicCalcService {
 
   /**
+   * S11: economic calculations consume the price version effective at the task's
+   * production-batch time, never the calculation execution time.
+   */
+  getTaskEffectiveAt(taskId: number): string {
+    const row = getDatabase().prepare(`
+      SELECT COALESCE(p.start_time, t.created_at) AS effective_at
+        FROM analysis_tasks t
+        LEFT JOIN production_batches p ON p.id = t.production_batch_id
+       WHERE t.id = ?
+    `).get(taskId) as { effective_at: string | null } | undefined;
+    return row?.effective_at || new Date().toISOString();
+  }
+
+  /** S11: return the last effective price for every item at a task timestamp. */
+  getEffectivePriceRowsForTask(taskId: number, bookId: number): PriceRow[] {
+    const db = getDatabase();
+    const effectiveAt = this.getTaskEffectiveAt(taskId);
+    return db.prepare(`
+      SELECT p.item_code, p.unit_price, p.unit, p.effective_at
+        FROM econ_prices p
+       WHERE p.book_id = ?
+         AND datetime(p.effective_at) <= datetime(?)
+         AND datetime(p.effective_at) = (
+           SELECT MAX(datetime(p2.effective_at))
+             FROM econ_prices p2
+            WHERE p2.book_id = p.book_id
+              AND p2.item_code = p.item_code
+              AND datetime(p2.effective_at) <= datetime(?)
+         )
+       ORDER BY p.item_code
+    `).all(bookId, effectiveAt, effectiveAt) as PriceRow[];
+  }
+
+  /**
    * 核算某任务在某账套下的成本/收入/毛利。bookId 省略 = 当前激活账套。
    * 缺账套/缺价/缺换算均降级（warnings + 该行按 0），绝不抛错中断。
    */
@@ -284,7 +318,7 @@ export class EconomicCalcService {
     // 2. 价格映射（C 级，仅本地）
     const prices = new Map<string, PriceRow>();
     if (book) {
-      const rows = db.prepare('SELECT item_code, unit_price, unit FROM econ_prices WHERE book_id = ?').all(book.id) as PriceRow[];
+      const rows = this.getEffectivePriceRowsForTask(taskId, book.id);
       for (const r of rows) prices.set(r.item_code, r);
     }
 
@@ -537,7 +571,9 @@ export class EconomicCalcService {
        WHERE l.field_code = ?
        LIMIT 1
     `);
-    const priceStmt = db.prepare('SELECT item_code, unit_price, unit FROM econ_prices WHERE book_id = ? AND item_code = ?');
+    const prices = book
+      ? new Map(this.getEffectivePriceRowsForTask(taskId, book.id).map((row) => [row.item_code, row] as const))
+      : new Map<string, PriceRow>();
     const fieldUnitStmt = db.prepare('SELECT unit, field_name FROM field_dictionary WHERE field_code = ?');
     const nodeStmt = db.prepare(`
       SELECT n.node_code, n.parent_area_code
@@ -563,7 +599,7 @@ export class EconomicCalcService {
       }
       const baseValueRow = baseValueStmt.get(taskId, fieldCode, taskId, fieldCode, taskId, fieldCode) as { v: number } | undefined;
 
-      const price = book ? (priceStmt.get(book.id, link.item_code) as PriceRow | undefined) : undefined;
+      const price = prices.get(link.item_code);
       const fieldUnitRow = fieldUnitStmt.get(link.field_code) as { unit: string | null; field_name: string | null } | undefined;
       const fieldUnit = (fieldUnitRow && fieldUnitRow.unit) ? fieldUnitRow.unit : '';
       const fieldName = (fieldUnitRow && fieldUnitRow.field_name) ? fieldUnitRow.field_name : link.field_code;

@@ -99,11 +99,12 @@ export class BatchEconomicAccountingService {
     const productRevenue = product ? product.cost : 0;
     const resolvedBookId = input.price_book_id ?? calc.book_id;
     const price = resolvedBookId == null ? undefined : db.prepare('SELECT updated_at,effective_from FROM econ_price_books WHERE id=?').get(resolvedBookId) as { updated_at?: string; effective_from?: string | null } | undefined;
-    const priceRows = resolvedBookId == null ? [] : db.prepare('SELECT item_code,unit_price,unit FROM econ_prices WHERE book_id=? ORDER BY item_code').all(resolvedBookId);
+    const taskEffectiveAt = economicCalcService.getTaskEffectiveAt(input.task_id);
+    const priceRows = resolvedBookId == null ? [] : economicCalcService.getEffectivePriceRowsForTask(input.task_id, resolvedBookId);
     if (input.calculation_type === 'ACTUAL' && !price?.effective_from) explicitMissing.push('ACTUAL 价格账套缺少 effective_from，不能证明批次时点价格口径');
     const evidenceRows = [...sourceLineage.values()].sort((a, b) => a.field_code.localeCompare(b.field_code));
     const sourceEvidenceSha256 = sha('econ.batch-source-evidence', { batch_id: batchId, calculation_type: input.calculation_type, lineage: evidenceRows });
-    const priceSnapshot = { book_id: resolvedBookId ?? null, book_updated_at: price?.updated_at ?? null, effective_from: price?.effective_from ?? null, prices: priceRows };
+    const priceSnapshot = { book_id: resolvedBookId ?? null, book_updated_at: price?.updated_at ?? null, effective_from: price?.effective_from ?? null, task_effective_at: taskEffectiveAt, prices: priceRows };
     const snapshot = {
       scope: 'RULE_15_MINIMUM',
       declaration: '仅主原料成本、主要能耗、主产品收入；不追八项全算；缺项显式声明。',

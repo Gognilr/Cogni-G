@@ -8,6 +8,33 @@ import type Database from 'better-sqlite3';
  *  与 app.js taskTypeLabels / 前端激活面板对齐，越界值阻断式报错，杜绝脏 task_type 落库。 */
 const VALID_ACTIVATION_TASK_TYPES: ReadonlySet<string> = new Set<string>([...Object.values(TaskType), 'global']);
 
+interface AuditWriteStatements {
+  last: Database.Statement;
+  insert: Database.Statement;
+  update: Database.Statement;
+  select: Database.Statement;
+}
+
+const auditWriteStatementCache = new WeakMap<object, AuditWriteStatements>();
+
+function getAuditWriteStatements(db: Database.Database): AuditWriteStatements {
+  const cached = auditWriteStatementCache.get(db);
+  if (cached) return cached;
+  const statements: AuditWriteStatements = {
+    last: db.prepare('SELECT entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1'),
+    insert: db.prepare(`
+      INSERT INTO audit_logs
+        (action_code, action_target_type, action_target_id, action_target_uuid,
+         operator_name, detail_json, created_at, prev_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `),
+    update: db.prepare('UPDATE audit_logs SET entry_hash = ? WHERE id = ?'),
+    select: db.prepare('SELECT * FROM audit_logs WHERE id = ?'),
+  };
+  auditWriteStatementCache.set(db, statements);
+  return statements;
+}
+
 export class AuditRepository {
   /** F4：旧归档缺链字段时只出具只读迁移报告，绝不重写或伪造历史哈希。 */
   getArchiveVerificationReport(): { status: 'verifiable' | 'legacy_unverifiable'; archived_total: number; missing_chain_fields: number } {
@@ -27,29 +54,25 @@ export class AuditRepository {
     action_target_uuid?: string | null;
     operator_name: string;
     detail_json?: string;
+    /** 仅供合成历史审计种子使用；普通业务调用省略后取当前时间。 */
+    created_at?: string;
   }, database?: Database.Database): AuditLog {
     // C6 等服务可能在注入的 SQLite 事务中写收据；允许显式传连接，
     // 保持既有调用默认走全局连接，且保证业务行与审计链同一事务提交。
     const db = database ?? getDatabase();
-    const now = new Date().toISOString();
+    const now = params.created_at || new Date().toISOString();
     const action_target_id = params.action_target_id ?? 0;
     const action_target_uuid = params.action_target_uuid ?? null;
     const detail_json = params.detail_json || null;
+    const statements = getAuditWriteStatements(db);
 
     // H2 哈希链：在事务内原子性获取 prev_hash 并写入，better-sqlite3 同步串行天然无竞态
     const writeWithHash = db.transaction(() => {
-      const lastRow = db.prepare(
-        'SELECT entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1'
-      ).get() as { entry_hash: string | null } | undefined;
+      const lastRow = statements.last.get() as { entry_hash: string | null } | undefined;
       const prevHash = lastRow?.entry_hash ?? AUDIT_CHAIN_GENESIS;
 
       // AUTOINCREMENT 让 id 未知，先插入再查 id 计算 hash，最后回填
-      const ins = db.prepare(`
-        INSERT INTO audit_logs
-          (action_code, action_target_type, action_target_id, action_target_uuid,
-           operator_name, detail_json, created_at, prev_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
+      const ins = statements.insert.run(
         params.action_code, params.action_target_type, action_target_id,
         action_target_uuid, params.operator_name, detail_json, now, prevHash,
       );
@@ -58,8 +81,8 @@ export class AuditRepository {
         prevHash, newId, params.action_code, params.action_target_type,
         action_target_id, action_target_uuid, params.operator_name, detail_json, now,
       );
-      db.prepare('UPDATE audit_logs SET entry_hash = ? WHERE id = ?').run(entryHash, newId);
-      return db.prepare('SELECT * FROM audit_logs WHERE id = ?').get(newId) as AuditLog;
+      statements.update.run(entryHash, newId);
+      return statements.select.get(newId) as AuditLog;
     });
     return writeWithHash();
   }

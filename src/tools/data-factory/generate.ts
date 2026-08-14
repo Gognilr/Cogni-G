@@ -123,8 +123,15 @@ export function stableStringify(value: unknown): string {
 
 export function loadScenario(scenarioPath: string): { scenario: Scenario; raw: Buffer; dir: string } {
   const raw = fs.readFileSync(scenarioPath);
-  const scenario = JSON.parse(raw.toString('utf8')) as Scenario;
-  return { scenario, raw, dir: path.dirname(path.resolve(scenarioPath)) };
+  const parsed = JSON.parse(raw.toString('utf8')) as Scenario;
+  if (parsed.extends) {
+    const parentPath = path.resolve(path.dirname(path.resolve(scenarioPath)), parsed.extends);
+    const parent = loadScenario(parentPath);
+    const scenario = { ...parent.scenario, ...parsed } as Scenario;
+    delete scenario.extends;
+    return { scenario, raw, dir: path.dirname(path.resolve(scenarioPath)) };
+  }
+  return { scenario: parsed, raw, dir: path.dirname(path.resolve(scenarioPath)) };
 }
 
 /** 主编排：解析 → 拓扑 → 调度 → 组批 → 机理 → 缺陷(pass-through) → 出文件 → manifest+ledger。 */

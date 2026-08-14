@@ -4,7 +4,7 @@
 >
 > **共同工程契约（开工必读）**：[docs/AI_ENGINEERING_CONTRACT.md](docs/AI_ENGINEERING_CONTRACT.md)
 >
-> **当前活跃战线**：V6.4，唯一任务状态源为 [docs/V6.4/list.md](docs/V6.4/list.md)（V6.3 安全控制面与仓库门收口已完成并归档；现场与发布边界仍独立待证）
+> **当前活跃战线**：V6.5，唯一任务状态源为 [docs/V6.5/list.md](docs/V6.5/list.md)（V6.4 产品可用性与主链路修复已完成并归档；现场与发布边界仍独立待证）
 
 ## 强制阅读顺序
 
@@ -13,7 +13,7 @@
 1. 本文件。
 2. [AI 共同工程契约](docs/AI_ENGINEERING_CONTRACT.md)。
 3. [当前动态基线](docs/CURRENT_BASELINE.md)。
-4. [V6.4 唯一任务状态源](docs/V6.4/list.md)及本任务直接规格。
+4. [V6.5 唯一任务状态源](docs/V6.5/list.md)及本任务直接规格。
 5. 涉及陌生模块时，再按需阅读[仓库导览](docs/reference/AGENT_REPO_GUIDE.md)。
 
 共同契约保存本项目长期积累的工程纪律；本文件只保留 Claude Code 入口和模型调度规则。发生冲突时按共同契约的“事实来源优先级”裁定，不得用旧交接信息覆盖当前源码和动态基线。
@@ -38,8 +38,9 @@
 
 ## 当前工作路由
 
-- V6.4 实现与状态：[docs/V6.4/list.md](docs/V6.4/list.md)
-- V6.4 问题原始清单与排查结论：[docs/V6.4/问题.md](docs/V6.4/问题.md)、[docs/V6.4/解决方案.md](docs/V6.4/解决方案.md)
+- V6.5 实现与状态：[docs/V6.5/list.md](docs/V6.5/list.md)
+- V6.5 种子数据实测底账与生成方案：[docs/V6.5/种子数据现状与补全方案.md](docs/V6.5/种子数据现状与补全方案.md)
+- V6.4 已归档（历史实现与外部待证边界）：[docs/V6.4/list.md](docs/V6.4/list.md)
 - V6.3 已归档（历史实现与外部待证边界）：[docs/V6.3/list.md](docs/V6.3/list.md)
 - V6.3 全项目审核事实：[docs/V6.3/工智策全项目审核报告-源码复核版-2026-08-02.md](docs/V6.3/工智策全项目审核报告-源码复核版-2026-08-02.md)
 - V6.3 独立复核与增补：[docs/V6.3/审核复核-Claude-2026-08-02.md](docs/V6.3/审核复核-Claude-2026-08-02.md)

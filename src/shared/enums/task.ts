@@ -16,6 +16,7 @@ export enum TaskSource {
   MANUAL_CREATE = 'manual_create',
   HISTORY_COPY = 'history_copy',
   CASE_TRANSFER = 'case_transfer',
+  SYSTEM_DEMO_SEED = 'system_demo_seed',
 }
 
 export enum TaskStatus {

@@ -1,0 +1,11 @@
+V6.5 S2 旧 Python 种子退役后的删除清单
+====================================
+
+以下文件已经在文件头声明 DEPRECATED。本轮保留文件以便审计旧入口和避免隐式删除用户资产；负责人确认迁移完成后可执行：
+
+git rm tools/seeds/rebuild_needle_coke_tasks.py
+git rm tools/seeds/rebuild_ml_import_center.py
+git rm tools/seeds/rebuild_experience_lab_desens.py
+git rm tools/seeds/rebuild_perf_report_actuals.py
+
+不得删除 src/tools/seed-factory/ 下的新 TypeScript 入口及其专项测试。

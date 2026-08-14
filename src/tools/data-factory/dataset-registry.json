@@ -25,5 +25,14 @@
     "tc_groups": ["TC-DEFECT-INJECTION"],
     "expected_dataset_sha256": "bcf843fd18a4c0852a1b2c108d963e192edf435c39bdb2c3f96140d22da3e863",
     "note": "DF2 八类病理注入夹具：质量门/H1 数据病理识别的已知真值锚点数据集"
+  },
+  {
+    "dataset_id": "needle-coke-3y",
+    "scenario_file": "needle-coke-3y.json",
+    "dataset_version": "2.0.0",
+    "waves": ["V6.5"],
+    "tc_groups": ["TC65-TIMELINE"],
+    "expected_dataset_sha256": "563b7564a059c67dcfe78af10ef737b3dd85b03880b059847278bd876c9db7a0",
+    "note": "V6.5 三年合成时序骨架；首次生成后由 TC65-TIMELINE 固定本数据集摘要，旧 needle-coke 锚点不变"
   }
 ]

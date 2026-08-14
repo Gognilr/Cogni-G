@@ -325,6 +325,27 @@ function createAllTables(database: Database.Database): void {
   // 必须在主 schema CREATE 之后、种子/回填之前——种子与回填依赖基线 ALTER 补出的列。
   finalizeMigrationBaseline(database);
 
+  // V6.5 seed-factory only: place synthetic historical audit rows before the
+  // runtime bootstrap audit so archive-maintenance can move a valid chain prefix.
+  // The flag is set by the isolated seed-factory CLI/gate, never by production startup.
+  if (process.env.COGNIG_SEED_FACTORY_AUDIT_TIMELINE === '1') {
+    const auditCount = (database.prepare('SELECT COUNT(*) AS n FROM audit_logs').get() as { n: number }).n;
+    if (auditCount === 0) {
+      const insertHistorical = database.prepare(`
+        INSERT INTO audit_logs
+          (action_code, action_target_type, action_target_id, operator_name, detail_json, created_at)
+        VALUES ('V65_SYNTHETIC_DEMO_HISTORICAL_AUDIT', 'system', ?, 'V65_SYNTHETIC_DEMO', ?, ?)
+      `);
+      for (let month = 0; month < 36; month += 1) {
+        insertHistorical.run(
+          month + 1,
+          JSON.stringify({ pack_id: 'v65-needle-coke-3y', data_origin: 'SYNTHETIC_DEMO', month }),
+          new Date(Date.UTC(2023, 4 + month, 1)).toISOString(),
+        );
+      }
+    }
+  }
+
   // ── V6.0 A1：运行模式档案就位（须在迁移之后、任何种子之前）────────────────────
   // 新库按 COGNIG_RUNTIME_MODE 环境变量或默认 DEVELOPMENT 落一条 active 档案；
   // PRODUCTION 下写「生产初始化」审计（TC-RUNTIME-001）并整段跳过下方演示种子。

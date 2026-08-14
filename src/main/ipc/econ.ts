@@ -177,8 +177,9 @@ export function quickSetupForProcess(input: QuickSetupInput): QuickSetupResult {
 
     db.prepare('DELETE FROM econ_prices WHERE book_id = ?').run(bid);
     const insertPrice = db.prepare(
-      'INSERT INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)'
+      'INSERT INTO econ_prices (book_id, item_code, unit_price, unit, effective_at) VALUES (?, ?, ?, ?, ?)'
     );
+    const effectiveAt = new Date().toISOString();
 
     for (const item of linkedItems) {
       let assignedPrice: number | null = null;
@@ -205,7 +206,7 @@ export function quickSetupForProcess(input: QuickSetupInput): QuickSetupResult {
       }
 
       if (assignedPrice !== null && source !== null) {
-        insertPrice.run(bid, item.item_code, assignedPrice, item.unit || null);
+        insertPrice.run(bid, item.item_code, assignedPrice, item.unit || null, effectiveAt);
         prices.push({
           item_code: item.item_code,
           item_name: item.name,
@@ -229,7 +230,7 @@ export function quickSetupForProcess(input: QuickSetupInput): QuickSetupResult {
 
       if (fallback) {
         const unit = fallback.unit || item.unit || null;
-        insertPrice.run(bid, item.item_code, fallback.unit_price, unit);
+        insertPrice.run(bid, item.item_code, fallback.unit_price, unit, effectiveAt);
         prices.push({
           item_code: item.item_code,
           item_name: item.name,
@@ -451,7 +452,7 @@ export function registerEconHandlers(ctx: IpcContext): void {
     try {
       const db = getDatabase();
       const rows = db.prepare(`
-        SELECT ep.book_id, ep.item_code, ep.unit_price,
+        SELECT ep.book_id, ep.item_code, ep.unit_price, ep.effective_at,
                COALESCE(NULLIF(ep.unit, ''), ei.default_unit) AS unit,
                ei.name AS item_name, ei.item_type
           FROM econ_prices ep
@@ -470,7 +471,7 @@ export function registerEconHandlers(ctx: IpcContext): void {
     const authErr = requireEconToken(token);
     if (authErr) return authErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
-    const p = params as { book_id?: unknown; item_code?: string; unit_price?: unknown; unit?: string };
+    const p = params as { book_id?: unknown; item_code?: string; unit_price?: unknown; unit?: string; effective_at?: string };
     const bookId = parseInt(String(p.book_id), 10);
     if (!isFinite(bookId)) return ipcErr('INVALID_PARAM', 'book_id 不合法');
     const code = (typeof p.item_code === 'string') ? p.item_code.trim() : '';
@@ -478,6 +479,7 @@ export function registerEconHandlers(ctx: IpcContext): void {
     const price = parseFloat(String(p.unit_price));
     if (!isFinite(price)) return ipcErr('INVALID_PARAM', '单价必须是有效数字');
     const unit = (typeof p.unit === 'string' && p.unit.trim()) ? p.unit.trim() : null;
+    const effectiveAt = (typeof p.effective_at === 'string' && p.effective_at.trim()) ? p.effective_at.trim() : new Date().toISOString();
     try {
       const db = getDatabase();
       const bookOk = db.prepare('SELECT id FROM econ_price_books WHERE id = ?').get(bookId);
@@ -485,11 +487,11 @@ export function registerEconHandlers(ctx: IpcContext): void {
       const itemOk = db.prepare('SELECT item_code FROM econ_items WHERE item_code = ?').get(code);
       if (!itemOk) return ipcErr('NOT_FOUND', `条目 ${code} 不存在（请先在条目目录创建）`);
       db.prepare(`
-        INSERT INTO econ_prices (book_id, item_code, unit_price, unit)
-             VALUES (?, ?, ?, ?)
-        ON CONFLICT(book_id, item_code) DO UPDATE SET
+        INSERT INTO econ_prices (book_id, item_code, unit_price, unit, effective_at)
+             VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(book_id, item_code,effective_at) DO UPDATE SET
              unit_price = excluded.unit_price, unit = excluded.unit
-      `).run(bookId, code, price, unit);
+      `).run(bookId, code, price, unit, effectiveAt);
       return ipcOk({ book_id: bookId, item_code: code });
     } catch (e) {
       return ipcErr('UPSERT_FAILED', (e as Error).message);

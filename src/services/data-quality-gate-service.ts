@@ -551,7 +551,11 @@ export function loadFieldMeta(database: Database.Database, fieldCode: string): F
   }
   const unitStr = meta.unit;
   if (unitStr) {
-    const u = database.prepare('SELECT 1 FROM units WHERE unit_code = ? LIMIT 1').get(unitStr);
+    // units.unit_code 使用平台归一编码（例如 ℃ -> c），而 field_dictionary.unit
+    // 保留现场显示单位。两者都命中才表示单位已登记；不能把显示单位误报为未登记。
+    const u = database.prepare(
+      'SELECT 1 FROM units WHERE unit_code = ? OR display_label = ? LIMIT 1'
+    ).get(unitStr, unitStr);
     meta.unitRegistered = !!u;
   }
   return meta;

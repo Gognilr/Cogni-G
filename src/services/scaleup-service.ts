@@ -1452,6 +1452,11 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
         SELECT id, task_code, task_name, created_at
           FROM analysis_tasks
          WHERE process_code = ?
+           AND (
+             EXISTS (SELECT 1 FROM task_process_metric_values WHERE task_id = analysis_tasks.id AND actual_value IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM task_raw_material_metric_values WHERE task_id = analysis_tasks.id AND value_number IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM task_product_result_values WHERE task_id = analysis_tasks.id AND actual_value_number IS NOT NULL)
+           )
       ORDER BY created_at DESC, id DESC LIMIT 1
       `).get(processCode) as { id: number; task_code: string; task_name: string; created_at: string } | undefined;
     }
