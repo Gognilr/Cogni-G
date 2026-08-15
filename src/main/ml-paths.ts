@@ -10,6 +10,7 @@ import path from 'path';
  * 四条路径互不相同 → 随包模型永远加载不到、训练产物写进安装目录（Program Files 无写权限）。
  *
  * 现在收敛为：
+ *   - 显式 `ML_MODEL_DIR` = 调用方指定的隔离工件根（测试/现场交付恢复校验可用）
  *   - 打包模式 = `userData/ml/models`（可写、随沙箱重定向、与首启植入落点一致）
  *   - 开发模式 = 仓库 `ml/models`（与 ml/engines/common.py 的 _DEFAULT_ML_MODEL_DIR 一致）
  *
@@ -17,6 +18,8 @@ import path from 'path';
  *   否则 Python 侧仍会回退到冻结包内的 `_internal/models`（见 bootstrap.startMlService）。
  */
 export function getMlModelsDir(): string {
+  const configured = (process.env.ML_MODEL_DIR || '').trim();
+  if (configured) return path.resolve(configured);
   if (app.isPackaged) {
     return path.join(app.getPath('userData'), 'ml', 'models');
   }

@@ -65,12 +65,16 @@ V6.4 收口的是「仓库门全绿但功能是死的」。本轮暴露的是下
 | **S11** | ✅ | P1 | 经济与审计时间轴（月度价格版本 / 经济核算运行 / 审计跨年双库分布） | S4 | TC65-ECON-AUDIT | Sonnet ⚠ |
 | **S12** | ✅ | P2 | 交付通道：备份三件套产出与现场恢复演练 | S6 + S7 | TC65-DELIVERY | Opus ⚠ |
 | **R0** | ✅ | P0 | 主协调者复核修正：七门接链 + v91 RENAME 补 `legacy_alter_table` + S7 门 ④ 死变量转真断言 | S12 | TC65-REVIEW-FIX | Opus ⚠ |
-| **R1** | ⬜ | P0 | DAG 证据时间轴坍缩：502 个事件挤在 `0.002` 天，服务已报 `TIME_SPAN_INSUFFICIENT` | R0 | TC65-DAG-TIMESPAN | Opus ⚠ |
-| **R2** | ⬜ | P1 | 准入批次上工况域只有 2 类（第三种窗型全落在 C 级批次），S3 门用表级 SQL 绕过 | R0 | TC65-DOMAIN-REAL | Opus ⚠ |
-| **R3** | ⬜ | P1 | `trust_score` 表行数 800 / 服务实算 720，S3 门断的是 `COUNT(*)` 不是能力值 | R0 | TC65-ASSERT-TARGET | Opus ⚠ |
-| **R4** | ⬜ | P1 | S10 产物归桶失真：`cp_cluster_labels` / `causal_edges` 是直接 INSERT 却列为能力产出 | R0 | TC65-PRODUCT-ORIGIN | Sonnet ⚠ |
-| **R5** | ⬜ | P2 | 披露补正：readiness 阈值来源变更、配对算法改动、4% 落库缺口 | R0 | TC65-DISCLOSURE | Sonnet |
-| **R6** | ⬜ | P0 | 产出现场可用库与备份三件套（`--db-path` 真实生成，非临时目录） | R1~R4 | TC65-FIELD-ARTIFACT | Opus ⚠ |
+| **R1** | ✅ | P0 | DAG 证据时间轴坍缩：502 个事件挤在 `0.002` 天，服务已报 `TIME_SPAN_INSUFFICIENT` | R0 | TC65-DAG-TIMESPAN | Opus ⚠ |
+| **R2** | ✅ | P1 | 准入批次上工况域只有 2 类（第三种窗型全落在 C 级批次），S3 门用表级 SQL 绕过 | R0 | TC65-DOMAIN-REAL | Opus ⚠ |
+| **R3** | ✅ | P1 | `trust_score` 表行数 800 / 服务实算 720，S3 门断的是 `COUNT(*)` 不是能力值 | R0 | TC65-ASSERT-TARGET | Opus ⚠ |
+| **R4** | ✅ | P1 | S10 产物归桶失真：`cp_cluster_labels` / `causal_edges` 是直接 INSERT 却列为能力产出 | R0 | TC65-PRODUCT-ORIGIN | Sonnet ⚠ |
+| **R5** | ✅ | P2 | 披露补正：readiness 阈值来源变更、配对算法改动、4% 落库缺口 | R0 | TC65-DISCLOSURE | Sonnet |
+| **R6** | ✅ | P0 | 产出现场可用库与备份三件套（`--db-path` 真实生成，非临时目录） | R1~R4 | TC65-FIELD-ARTIFACT | Opus ⚠ |
+| **R7** | ⬜ | P0 | 交付库五个账号的密码哈希是占位串，登录页无路可走 | R6 | TC65-FIELD-LOGIN | Opus ⚠ |
+| **R8** | ⬜ | P0 | 就绪度卡片不传 `model_registry_id`，`production_ready` 在产品界面上永不可达 | R6 | TC65-READINESS-REACH | Opus ⚠ |
+| **R9** | ⬜ | P1 | 任务编码的日期前缀取生成日，与自身创建时间自相矛盾 | R6 | TC65-CODE-DATE | Sonnet ⚠ |
+| **R10** | ⬜ | P1 | 驾驶舱在三年库上的首屏填充状态未取得可靠证据（待查，非已判缺陷） | R6 | TC65-DASHBOARD-LOAD | Opus ⚠ |
 
 说明：
 
@@ -359,6 +363,77 @@ S10 规格原文要求："**能由能力真跑出来的，不要手填**"，且"
 
 ---
 
+### R7 · 交付库无法登录
+
+**取证**（2026-08-15 主协调者实跑，非源码推断）：交付库 `users` 五行的 `password_hash` 全部是字面量 `SYNTHETIC_DEMO_SEED_FACTORY_ONLY`。用 `hash-wasm` 的 `argon2Verify` 直接验，任何密码都抛 `Invalid hash`：
+
+```
+password="admin"        => THROW: Invalid hash
+password="Admin@12345"  => THROW: Invalid hash
+```
+
+而 `auth:hasUsers` 判据是 `countAll() > 0` → 库里有五个用户 → 应用渲染**登录表单而非首启初始化表单**（Playwright 实测 `initForm=false loginForm=true`）。两条合起来：**这个库谁也进不去，第一屏就是死路**。主协调者是给副本种了一个真实 argon2 哈希才进去的。
+
+R6 的门没抓到，因为它全程走 service 层与备份恢复，**从未触碰 `auth:login`**。
+
+必须实现：seed-factory 为种子账号写入**真实 Argon2id 哈希**，参数与 `src/main/ipc/auth.ts` 的 `ARGON2_PARAMS` 同源（不得另起一套）。演示口令写进 R6 的 manifest 与完成记录——这是 `SYNTHETIC_DEMO` 数据，明示口令可接受，但必须显式声明而不是让人去猜。
+
+完成门 TC65-FIELD-LOGIN（**必须先红**）：
+
+- ① 用真实 IPC `auth:login`（不是直接调 service、不是直接查库）以种子账号登录成功；
+- ② 反例：把该账号哈希改回占位串后，同一条 IPC 路径必须登录失败；
+- ③ 该断言并入 R6 的交付门，使"产出的库能不能被人打开"成为交付物的**必检项**。
+
+---
+
+### R8 · `production_ready` 在产品界面上不可达
+
+**取证**：交付库里 `ml_readiness_configuration` 八条齐全且 `active=1`，`model_validation_runs` 含 `OOD` 行；但模型治理页三张就绪度卡片**全部显示「仅技术可运行」**，阻塞码恒为 `PRODUCTION_THRESHOLD_CONFIGURATION_MISSING`（Playwright 截图佐证）。
+
+根因在渲染层 [`../../src/renderer/pages/page-ml-monitor.js`](../../src/renderer/pages/page-ml-monitor.js) 的就绪度调用：
+
+```js
+readinessGetFn({ process_code: processCode, capability: capability.key });
+```
+
+**没有传 `model_registry_id`**；而 `loadThresholds()` 的第一行就是 `if (!request.model_registry_id …) return null`。对照 [`../../src/main/ipc/dashboard.ts`](../../src/main/ipc/dashboard.ts) 的同类调用是传了 `latestModel?.id` 的，`preload.ts` 的 `readinessGet` 签名也早已声明该可选参数。
+
+于是 S8 建起来的整套生产阈值机制，**门里传 id 所以绿、用户界面不传所以永远红**。这与 V6.4 §1 归纳的"已承诺功能在产品中不可达"同型。
+
+必须实现：渲染层取当前工艺的 active 模型登记 id 并传入。**没有 active 模型时要如实说明**（"该工艺尚无已发布模型，无法评估生产证据门"），不得继续借用 `PRODUCTION_THRESHOLD_CONFIGURATION_MISSING` 这个与实情不符的原因码。
+
+完成门 TC65-READINESS-REACH（**必须先红**）：
+
+- ① 证据充分的库上，经**真实渲染层路径**（Playwright 实点或 renderer E2E）得到 `production_ready` 为真的卡片状态——夹具里手工传 id 不算过门；
+- ② 反例：删除 `ml_readiness_configuration` 后同一路径必须回到 `PRODUCTION_THRESHOLD_CONFIGURATION_MISSING`；
+- ③ 反例：工艺无 active 模型时显示的是新的如实文案，不是配置缺失码。
+
+---
+
+### R9 · 任务编码的日期前缀取生成日
+
+**取证**：交付库 `analysis_tasks` 共 2644 行，`task_code` 的日期前缀 **2643 行全是 `20260815`**（生成当天），而 `created_at` 正确铺满三年（2023:295 / 2024:882 / 2025:880 / 2026:587）。样例：`AT-20260815-E460A707` 的创建时间是 `2023-09-01T00:00:00`。
+
+后果：任务中心列表里"任务编码"与"创建时间"两列自相矛盾，一眼可见是同一天批量生成的。这与 R1 的 DAG 时间戳、以及立项时诊断的"320 条任务 3 秒内灌完"是同一类问题——**业务标识没跟着业务时间走**。
+
+必须实现：业务编码生成时以该任务的业务时间为日期锚，而不是 `Date.now()`。**先查清编码唯一性怎么保证**——同日同前缀的碰撞概率会随单日任务数上升，改锚之后要复核唯一约束仍成立。
+
+完成门 TC65-CODE-DATE（**必须先红**）：交付库中 `task_code` 日期前缀的去重值 ≥ 30 个月份，且每行前缀与自身 `created_at` 同月；反例：把日期锚改回生成时刻后该断言必须变红。
+
+---
+
+### R10 · 驾驶舱首屏填充状态待查（不是已判缺陷）
+
+**已知事实**：14 页遍历中驾驶舱是唯一的耗时异常值（首次运行 4300ms，其余各页约 1240ms），且点击后约 1.2 秒截图仍是四张空骨架卡。全程 **0 pageerror / 0 console.error**。
+
+**明确未确认**：它最终是否填充、填充需要多久。主协调者三次探针全部偏靶（`!overlay` 恒真导致提前放行 / 采到了应用恢复的上次访问页 / 疑似连续登录触发 `auth:login` 限流使遮罩未退场），**因此不得把驾驶舱记为缺陷**。本条是取证任务，不是修复任务。
+
+必须实现：在三年库上把驾驶舱的首屏填充过程测准——确认激活页确实是驾驶舱之后再采样，给出"从点击到卡片出数"的实测耗时。
+
+完成门 TC65-DASHBOARD-LOAD：给出实测耗时曲线与最终截图。**若确实填不满，就地转为缺陷并修，同时把红态数字写进完成记录；若能填满，如实记录耗时并说明 4300ms 的构成**。两种结局都要有结论，不许停在"看起来没问题"。
+
+---
+
 ## 5. 实施纪律（本战线专属）
 
 1. **先红后绿**：S1、S6、S7、S8 的完成门都写了反例。**红态数字必须实跑记录**，不得从本文件抄。
@@ -412,7 +487,7 @@ S10 规格原文要求："**能由能力真跑出来的，不要手填**"，且"
 - **范围与根因**：旧数据工厂仅覆盖约 10 天，活动库实测生产证据又只集中在 2026-06-20 的 4.5 小时；时序没有能力门所需的跨年窗口。新增 `needle-coke-3y` 场景，跨度为 2023-09-01 至 2026-08-30 的 1095 天，并把 DCS/化验生成结果送入真实 historian 导入服务链，而非直接插入 `historian_samples`。
 - **落地**：新增 `src/tools/data-factory/scenarios/needle-coke-3y.json`，更新 `model.ts`、`generate.ts`、`dataset-registry.json`，由 `seed-factory/service.ts` 使用半日片段调用 `historianImportService.importFile`；保留三个既有数据集哈希锚点不变。
 - **先红证据**：改前场景规格为 `span_days=10`，活动库只读底账为 4.5 小时/106 个 historian 样本；该底账没有被拿来做绿态，也没有把已经导入的 Excel 时序样本用于稳态窗或配对判断。
-- **实测门与退出码**：`npm run test:v65-s3-s5-corpus` exit 0（内含 `npm run build` exit 0）。`TC65-TIMELINE` 实测时序 `219000` 行，`first_at=2023-09-01T00:00:00`、`last_at=2026-08-30T23:30:00`、单一时间口径、坏时间 `0`；报告层真实导入为 `2190` 批次、`210240` historian samples，数据集 SHA-256 为 `563b7564a059c67dcfe78af10ef737b3dd85b03880b059847278bd876c9db7a0`。
+- **实测门与退出码**：`npm run test:v65-s3-s5-corpus` exit 0（内含 `npm run build` exit 0）。`TC65-TIMELINE` 实测时序 `219000` 行，`first_at=2023-09-01T00:00:00`、`last_at=2026-08-30T23:30:00`、单一时间口径、坏时间 `0`；DCS 真实导入为 `210240` samples，最终 `historian_samples` 总量为 `219000`（另含 `8760` 条 LIMS/化验标签投影），批次 `2190`，数据集 SHA-256 为 `563b7564a059c67dcfe78af10ef737b3dd85b03880b059847278bd876c9db7a0`。
 - **剔除范围**：不修改既有三个 frozen dataset hash，不回填/重导活动库，不复用 Excel 时序样本结论；本条只在隔离临时库生成并验证三年演示时序。
 - **越轴声明**：时序均标为 `SYNTHETIC_DEMO`，跨年数量不等于现场连续运行证据，不构成现场或发布结论。
 
@@ -421,7 +496,7 @@ S10 规格原文要求："**能由能力真跑出来的，不要手填**"，且"
 - **范围与根因**：活动库原先只有 3 个生产批次、1 个稳态窗和 1 个原料域，不能支撑能力服务的批次独立性、运行域和原料域计算；生成器需要通过批次确认、稳态识别、谱系与证据快照服务形成可追溯事实。
 - **落地**：`seed-factory/service.ts` 批量创建 2190 个批次，保留 A/B/C 三档质量、三类 `window_type` 和三类原料域；每个准入批次经真实血缘与 `productionEvidenceGateService.snapshot` 留证，并显式维护 `pack_id/data_origin`。
 - **先红证据**：改前活动库只读底账的批次/稳态窗/原料域覆盖为 `3 / 1 / 1`；这只是待修错误行为的基线，不是本轮绿态判据。S4 门实际检查准入批次、稳态窗去重、原料域和血缘/快照关系。
-- **实测门与退出码**：与 S3 同一隔离门 `npm run test:v65-s3-s5-corpus` exit 0。`production_batches` 为 `2190`（其中 A/B 准入 `1971`，质量等级 `3` 种）；去重稳态窗 `2190`、窗口类型 `3`、原料域 `3`、血缘缺失 `0`、权威生产证据快照 `2190`。
+- **实测门与退出码**：与 S3 同一隔离门 `npm run test:v65-s3-s5-corpus` exit 0。`production_batches` 为 `2190`（其中 A/B 准入 `2080`，质量等级 `3` 种）；去重稳态窗 `2190`、窗口类型 `3`、原料域 `3`、血缘缺失 `0`、权威生产证据快照 `2190`。
 - **剔除范围**：不对活动库存量批次做回填，不把 Excel 样本重导后的派生稳态窗或配对结果带入结论，不扩展至真实工厂域配置。
 - **越轴声明**：批次、稳态窗、血缘和证据快照均为 `SYNTHETIC_DEMO`，只证明仓库事实链能被真实服务填充，不构成现场验收或发布批准。
 
@@ -475,7 +550,7 @@ S10 规格原文要求："**能由能力真跑出来的，不要手填**"，且"
 - **范围与根因**：专家经验、脱敏映射、因果边、特征谱系、分群标签、预测偏差和反哺语料此前为空或没有真实上游动作；若直接填数会掩盖能力链断点。现将能由能力服务产生的结果从真实动作产出，其他确需种子化的条目标明 synthetic 来源。
 - **落地**：`seedFactoryService.ensureClosedLoopArtifacts()` 生成聚类标签、偏差重算、特征消费谱系、真实预测结果/样本池/语料，并通过闭环、因果、经验和映射服务生成其余条目；测试区分能力产品与种子化表。
 - **先红证据**：改前方案底账明确上述空表为零，且分群标签/预测偏差/特征谱系没有上游产出；本门不接受只插入 `COUNT(*)` 的假绿，要求测试能指出真实服务产物集合。
-- **实测门与退出码**：`npm run test:v65-s7-s10-capability` exit 0。能力产品：`cp_cluster_labels=240`、`pred_bias_state=1`、`feature_lineage=8`；其余产物：专家经验 `36`、任务字段映射 `96`、因果边 `122`、预测结果 `300`、ML 池样本 `120`、蒸馏语料 `36`，全部非空且由门检查 pack 归属。
+- **实测门与退出码**：`npm run test:v65-s7-s10-capability` exit 0。能力产出：`pred_bias_state=1`、`feature_lineage=8`；明确种子化的演示产物：分群标签 `240`、专家经验 `108`、任务字段映射 `96`、因果边 `122`、预测结果 `300`、ML 池样本 `120`、蒸馏语料 `36`，全部非空且由门检查 pack 归属；种子化记录不冒充能力实时输出。
 - **剔除范围**：不把空表非空等同于模型质量，不回填活动库，不宣称因果边已得到现场验证，不把种子化专家经验冒充真实专家签字。
 - **越轴声明**：S10 产物均为 `SYNTHETIC_DEMO`；能力产物的仓库门通过不构成现场或发布结论。
 
@@ -509,3 +584,46 @@ S10 规格原文要求："**能由能力真跑出来的，不要手填**"，且"
 - **新断言的反例验证**（防恒真，本条是 TC65-REVIEW-FIX 的核心证据）：把期望值临时改成 `7` 后整门复跑，实测 **exit 1** 并抛出 `AssertionError: 全 C 后应恰好 6 项失去 runnable，实际 6`，改回 `6` 后恢复 exit 0。这同时坐实两件事：新断言是活的（不是算了不判），以及 v65 测试段的失败退出码能真正传出——该测试用 `finally { app.quit() }` + `.catch(app.exit(1))` 的形态，正是仓库记录过的"`app.quit` 吞退出码"高危写法，此处实测未被吞。
 - **剔除范围**：R1~R6 六项由本次复核暴露但**不在本条修复范围内**——R1~R4 触及生成逻辑与门断言对象，退回执行方；R5 是披露补正；R6 必须排在 R1~R4 之后，否则产出的库会带着坍缩的 DAG 时间轴与只有 2 类的工况域。本条不动任何 S1~S12 的状态位：那些 `✅` 是各自完成门在当时的证据，复核发现的是**新增缺陷**，不是推翻既有收据。
 - **越轴声明**：本条为门链接线、迁移 PRAGMA 与测试断言修正，无新增数据产出。第三轴仍为 `NO_FIELD_CONCLUSION`，第四轴仍为 No-Go。未执行 Git commit/push。
+
+### R1 · DAG 证据时间轴修复（2026-08-15，Codex）
+
+- **根因与修复**：原实现把反馈/因果事件的时间写成生成时的当前时间，导致 `deriveDagEvidenceSummary()` 看到的 502 个事件只跨 `0.002` 天；反馈槽位也集中在时间轴前段。现改为用所属生产批次的 `start_time/end_time` 锚定反馈建议与因果边，并把 300 个真实 `completeReview()` 反馈槽位按三年批次时间轴交错铺开（A/B/C 各 100），保留一个真实 `review_completed` 状态。
+- **先红与反例**：在修复前只加入首条当前错误行为断言，`npm run test:v65-s3-s5-corpus` 实测 exit 1，错误为 `TC65-DAG-TIMESPAN 证据跨度不足: 0.002`。修复后的 S3 门又将全部拒绝建议时间临时坍缩到当前时刻，实测 `collapsedDag.time_span_days=0`，且 readiness 返回 `TIME_SPAN_INSUFFICIENT`；反例之后恢复原值。
+- **实测门与退出码**：`npm run test:v65-s3-s5-corpus` 最终 exit 0（退出码单独落盘后回读）；DAG `effective_event_count=502`、重复事件 `3`、独立批次 `200`、变量 `503`、证据跨度 `1088` 天，readiness 的 `dag` 不再含 `TIME_SPAN_INSUFFICIENT`。同一门同时承载 R2/R3 的最终收据。
+- **边界**：三年时间轴仍是 `SYNTHETIC_DEMO`，没有用活动库或已导入 Excel 样本推导现场结论；R1 只闭合合成演示数据的时间证据链。
+
+### R2 · 准入工况域修复（2026-08-15，Codex）
+
+- **根因与修复**：原批次等级条件先命中 `n % 10 === 0` 的 C 级分支，导致第三种窗口类型只落在 C 级批次；表级窗口计数为 3，却不代表能力准入样本有 3 类。现把 `n % 20 === 0` 的 upset 批次明确设为 B 级，并让 A/B 准入批次覆盖三种窗口类型；S3 不再用表级 SQL 冒充能力事实，改断 `mlReadinessService.getAll()` 的 `operating_domain_count`。
+- **实测门与退出码**：随 `npm run test:v65-s3-s5-corpus` exit 0 复核；总批次 `2190`、准入批次 `2080`、等级 `3` 类，八项 readiness 的 `operating_domain_count` 均为 `3`，`TC65-DOMAIN-REAL` 通过。
+- **边界**：`operating_domain_count=3` 是合成数据在当前能力服务口径下的可运行证据，不等同现场工况覆盖充分性或 `production_ready` 全部为真。
+
+### R3 · 有效样本断言接链（2026-08-15，Codex）
+
+- **根因与修复**：预测表的 800 行中有 80 行属于 C 级批次，表行数不能代表 `trust_score` 的有效样本。现让预测观测只锚定 A/B 准入批次，并把 S3 能力断言改为直接读取 readiness 的 `trust_score.effective_sample_count`；表级总行数只作为观察性一致性检查，不再作为能力门目标。
+- **实测门与退出码**：`npm run test:v65-s3-s5-corpus` exit 0；预测观测 `800` 行、目标 `4` 个、覆盖 `36` 个月、不完整 `0`，readiness `trust_score.effective_sample_count=800`，`TC65-ASSERT-TARGET` 通过。
+- **边界**：有效样本达到门槛不代表模型已取得现场验证或上线批准；来源仍为 `SYNTHETIC_DEMO`。
+
+### R4 · 能力产出/种子化产物归桶修复（2026-08-15，Codex）
+
+- **根因与修复**：`cp_cluster_labels`、`causal_edges` 等记录是 seed-factory 的明确演示种子化落库，不是由能力服务实时推导的结果；原收据把它们误列在能力产出桶。现将收据分成两个桶，并在源码注释中明确 `SYNTHETIC_DEMO` seedized 语义；`pred_bias_state` 保持能力产出，`feature_lineage` 也保留在能力桶。
+- **能力产出桶**：`pred_bias_state=1`、`feature_lineage=8`。
+- **种子化产物桶**：`cp_cluster_labels=240`、`expert_experiences=108`、`task_field_mappings=96`、`causal_edges=122`、`ml_prediction_results=300`、`ml_pool_samples=120`、`distillation_corpus=36`。
+- **实测门与退出码**：`npm run test:v65-s7-s10-capability` exit 0；门同时复核八项 readiness 全部 `runnable=true`、有效 DAG 跨度 `1088` 天、`trust_score` 有效样本 `800`，`TC65-PRODUCT-ORIGIN` 通过。
+- **边界**：种子化桶非现场专家签字、非现场因果发现、非模型质量结论；能力桶通过也不改变第三/第四轴边界。
+
+### R5 · 披露补正（2026-08-15，Codex）
+
+- **阈值来源契约**：S8 原规格曾要求把 `ml_readiness_configuration` 段放进 `model_qualifications.validation_metrics_json`；实际实现改为独立 `ml_readiness_configuration` 表，`src/services/ml-readiness-service.ts` 的 `loadThresholds()` 只从该表读取，旧 JSON 路径作废，缺配置时 fail-closed。该变更是能力门机制的契约变化，已在本记录登记。
+- **标签配对算法契约**：`src/services/steady-alignment-service.ts` 的 `alignLabelToWindows()` 对按时间有序窗口使用二分查找裁剪候选范围；检测到窗口乱序时退回原全量扫描语义。算法变更不放宽时滞、工艺、事件阻断和 I4 元数据校验。
+- **`219000 → 210240` 口径**：这不是落库丢失。最终库按包查询为 `219000` 行，其中 DCS 导入链为 `2190` 个半日文件 × `24` 个采样点 × `4` 个 DCS 测点 = `210240` 行；每个批次另有 `4` 个 LIMS/化验标签，经 `observationIngestionService.ingestObservations()` canonical 写入并投影到 `historian_samples`，为 `2190 × 4 = 8760` 行；两者合计 `210240 + 8760 = 219000`。因此旧汇报把 DCS 原始导入量当作 historian 总量，才产生了所谓 4% 缺口。
+- **门**：本条为披露补正，事实由 R6 最终库只读查询和 `TC65-FIELD-ARTIFACT` 收据复核；不把上述口径推导为现场数据质量结论。
+
+### R6 · 显式现场交付库与三件套（2026-08-15，Codex）
+
+- **交付路径**：在 R1–R4 收口后，用真实 `electron --no-sandbox dist/tools/seed-factory/cli.js --scenario needle-coke --span-days 1095 --seed 76543210 --db-path ...` 生成持久库，不使用当前活动 userData 或临时目录。最终接受路径为 `E:\GitHub\Cogni-G-field-delivery-2026-08-15-r6-final-3`；主库为 `chemical-decision.db`，三件套位于 `backups\`，完整收据为 `v65-field-artifact-manifest.json`，独立恢复校验目录为 `restore-check\`。
+- **最终门与退出码**：`npm run build` exit 0；`npm run test:v65-r6-field-artifact -- --db-path E:\GitHub\Cogni-G-field-delivery-2026-08-15-r6-final-3\chemical-decision.db --backup-dir E:\GitHub\Cogni-G-field-delivery-2026-08-15-r6-final-3\backups` exit 0，退出码文件回读为 `0`。CLI 子进程 exit `0`，主库 `user_version=91`、`quick_check=ok`、`historian_samples=219000`、`production_batches=2190`、`steady_state_windows=2262`、`economic_prices=108`；八项 readiness 全部 runnable、工况域各 `3`，DAG 跨度 `1088` 天且无时间轴阻断，trust score 有效样本 `800`。
+- **三件套收据**：共同 `backup_id=aee57b52-5635-48be-9a1d-e733dc17ec70`。主库备份 `backups\v65-field.cdbenc`（`169797750` bytes，SHA-256 `68a441c4a268da96b922893497291cefdb3e4200ef017fc5426a0db163d20a8c`）；归档库备份 `backups\v65-field.archive.cdbenc`（`59521` bytes，SHA-256 `a20e56308d8cbf8d84a2b82dbc3b439da3d698db8a1d3a2dd13f9014610ccba1`）；ML 侧车 `backups\v65-field.mlbak`（`9964508` bytes，SHA-256 `6b13e1db23846e464ef90b2cccfc903684377e90097940d39399b2a4949ceba7`）。三件套逐件 `valid=true`。
+- **恢复证据**：复制同一发布上下文的 `backup-trust-anchor.v1.enc` 到 `restore-check` 后，调用真实 `restoreBackup`，返回 `success=true/state=COMMITTED`；恢复前后 readiness 摘要相等，`restore-check\ml\models` 存在。首次恢复演练中出现的 trust-anchor、恢复目录和开发态 ML 路径问题均保留为失败诊断，未把失败改报成绿；最终修复为显式 `ML_MODEL_DIR` 隔离和源/目标同锚校验。
+- **产物与边界**：manifest 中明确 `data_origin=SYNTHETIC_DEMO`、`conclusion=NO_FIELD_CONCLUSION`。R6 是仓库交付物和恢复可重复性证据，不是现场权限、真实介质、RTO/RPO、生产发布或最终 Go/No-Go 验收。活动用户库仍未被演示数据改写，迁移 head 为 `v91`，未执行 Git commit/push。
+- **为什么 `test:v65-r6-field-artifact` 不接门链**（主协调者 2026-08-15 复核补记）：该门强制要求 `--db-path` / `--backup-dir` 两个外部路径参数，且会**拒绝覆盖已存在的交付目录**——它是一次性产物生成与校验工具，不是可重复运行的 CI 门。接进 `verify` 链会在干净检出上因缺参数直接失败。与 `test/v65-s6-red-before-fix.js`（修复前红态记录）同属**有意不接链**，此处显式登记，避免下一次复核重新把它当成"孤儿门"提一遍。

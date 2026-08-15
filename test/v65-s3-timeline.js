@@ -22,6 +22,7 @@ async function main() {
   const database = require(path.join(root, 'dist', 'main', 'database'));
   const { seedFactoryService } = require(path.join(root, 'dist', 'tools', 'seed-factory', 'service'));
   const { deriveDagEvidenceSummary } = require(path.join(root, 'dist', 'services', 'derived-metric-service'));
+  const { mlReadinessService } = require(path.join(root, 'dist', 'services', 'ml-readiness-service'));
   const dbPath = path.join(tempDir, 'chemical-decision.db');
   database.initDatabase(dbPath);
   const report = await seedFactoryService.generate({
@@ -63,20 +64,60 @@ async function main() {
       SUM(CASE WHEN predicted_lower IS NULL OR predicted_upper IS NULL OR actual_value IS NULL THEN 1 ELSE 0 END) AS incomplete
     FROM prediction_observations WHERE pack_id='v65-needle-coke-3y'`);
   const dag = deriveDagEvidenceSummary(db, 'needle_coke');
+  const modelId = Number(db.prepare("SELECT id FROM ml_model_registry WHERE pack_id=? AND process_code=? ORDER BY id LIMIT 1")
+    .get('v65-needle-coke-3y', 'needle_coke').id);
+  assert.ok(modelId > 0, 'TC65-DOMAIN-REAL/TC65-ASSERT-TARGET 必须找到本次生成的模型登记');
+  const readiness = mlReadinessService.getAll('needle_coke', modelId, db);
+  const readinessByCapability = new Map(readiness.map(result => [result.capability, result]));
+  const dagReadiness = readinessByCapability.get('dag');
+  const trustReadiness = readinessByCapability.get('trust_score');
+  assert.ok(dagReadiness && trustReadiness, `readiness 缺少 DAG/trust_score: ${JSON.stringify(readiness)}`);
+
+  // R1 反例：把证据事件恢复成一次性写入时刻，时间轴必须重新变红；随后还原，
+  // 保证后续收据仍来自正确的批次时间轴。
+  const dagRecommendationTimes = db.prepare(`SELECT r.id,r.created_at,r.updated_at
+    FROM recommendations r JOIN analysis_tasks t ON t.id=r.task_id
+    WHERE t.process_code=? AND r.rejection_tags_json IS NOT NULL
+      AND r.rejection_tags_json!='' AND r.rejection_tags_json!='[]'`).all('needle_coke');
+  const collapsedAt = new Date().toISOString();
+  const collapseRecommendation = db.prepare('UPDATE recommendations SET created_at=?,updated_at=? WHERE id=?');
+  for (const row of dagRecommendationTimes) collapseRecommendation.run(collapsedAt, collapsedAt, row.id);
+  const collapsedDag = deriveDagEvidenceSummary(db, 'needle_coke');
+  assert.ok(Number(collapsedDag.time_span_days) < 1000,
+    `TC65-DAG-TIMESPAN 反例未坍缩: ${collapsedDag.time_span_days}`);
+  const collapsedReadiness = mlReadinessService.getAll('needle_coke', modelId, db);
+  const collapsedDagReadiness = collapsedReadiness.find(result => result.capability === 'dag');
+  assert.ok(collapsedDagReadiness && collapsedDagReadiness.quality_blockers.some(blocker => blocker.code === 'TIME_SPAN_INSUFFICIENT'),
+    `写入时刻反例未触发 TIME_SPAN_INSUFFICIENT: ${JSON.stringify(collapsedDagReadiness)}`);
+  const restoreRecommendation = db.prepare('UPDATE recommendations SET created_at=?,updated_at=? WHERE id=?');
+  for (const row of dagRecommendationTimes) restoreRecommendation.run(row.created_at, row.updated_at, row.id);
   assert.ok(Number(timeline.n) >= 50000, `时序行数不足: ${timeline.n}`);
   assert.ok(Date.parse(timeline.last_at) - Date.parse(timeline.first_at) >= 1000 * 86400000,
     `时序跨度不足: ${timeline.first_at} -> ${timeline.last_at}`);
   assert.strictEqual(Number(timeline.timezone_shapes), 1);
   assert.strictEqual(Number(timeline.bad_time), 0);
   assert.ok(Number(batch.admitted) >= 1000, `准入批次不足: ${batch.admitted}`);
-  assert.ok(Number(windows.dedup_windows) >= 1500 && Number(windows.window_types) >= 3);
+  // 窗口表 COUNT 仅作为 corpus 观察值；准入工况域必须以 readiness 服务实算为准。
+  assert.ok(Number(windows.dedup_windows) >= 1500);
+  assert.ok(readiness.every(result => result.operating_domain_count >= 3),
+    `TC65-DOMAIN-REAL 准入工况域不足: ${JSON.stringify(readiness)}`);
   assert.ok(materials >= 3 && lineageMissing === 0 && snapshots >= Number(batch.admitted));
   assert.ok(Number(feedback.total) >= 300 && Number(feedback.classified) >= 300 && Number(feedback.a_batches) >= 50);
+  // prediction_observations 的表行数、目标数和月份是数据形态观察值；有效样本由
+  // trust_score 能力返回值断言，避免 COUNT(*) 把 A/B 过滤和去重损失隐藏掉。
+  assert.ok(Number(trustReadiness.effective_sample_count) >= 800,
+    `TC65-ASSERT-TARGET trust_score 有效样本不足: ${trustReadiness.effective_sample_count}`);
   assert.ok(Number(predictions.total) >= 800 && Number(predictions.targets) >= 3 && Number(predictions.months) >= 30 && Number(predictions.incomplete) === 0);
   assert.ok(stateRows.length === 12, `生命周期态数=${stateRows.length}`);
   assert.ok(monthCount >= 30, `任务月份数=${monthCount}`);
-  assert.ok(Number(dag.independent_batch_count) >= 100, `DAG独立批次=${dag.independent_batch_count}`);
-  console.log(JSON.stringify({ gate: 'TC65-TIMELINE+TC65-BATCH-CORPUS+TC65-TASK-CHAIN', report, timeline, batch, windows, materials, lineageMissing, snapshots, stateRows, monthCount, feedback, predictions, dag, result: 'GREEN' }));
+  assert.ok(Number(dagReadiness.independent_batch_count) >= 100, `DAG独立批次=${dagReadiness.independent_batch_count}`);
+  assert.ok(Number(dag.time_span_days) >= 1000,
+    `TC65-DAG-TIMESPAN 证据跨度不足: ${dag.time_span_days}`);
+  assert.ok(Number(dagReadiness.time_span_days) >= 1000,
+    `TC65-DAG-TIMESPAN readiness 证据跨度不足: ${dagReadiness.time_span_days}`);
+  assert.ok(!dagReadiness.quality_blockers.some(blocker => blocker.code === 'TIME_SPAN_INSUFFICIENT'),
+    `TC65-DAG-TIMESPAN readiness 仍被时间跨度阻塞: ${JSON.stringify(dagReadiness)}`);
+  console.log(JSON.stringify({ gate: 'TC65-TIMELINE+TC65-BATCH-CORPUS+TC65-TASK-CHAIN+TC65-DAG-TIMESPAN+TC65-DOMAIN-REAL+TC65-ASSERT-TARGET', report, timeline, batch, windows, materials, lineageMissing, snapshots, stateRows, monthCount, feedback, predictions, dag, readiness, collapsedDag, collapsedDagReadiness, result: 'GREEN' }));
   await mlStub.close();
   database.closeDatabase();
   app.quit();

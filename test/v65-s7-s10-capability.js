@@ -162,13 +162,14 @@ async function main() {
       && count(db, 'SELECT COUNT(*) AS n FROM source_profile_mapping_revisions') > 0, 'S9 来源档案/映射 revision 必须存在');
     assert.ok(count(db, 'SELECT COUNT(*) AS n FROM model_configs WHERE model_code=?', 'v65-local-demo') > 0, 'S9 本地模型配置必须存在');
 
-    // S10 空表补全：能力链生成的三张结果表单独记录上游动作。
+    // S10 空表补全：能力真跑产物与种子化演示产物分桶记录，禁止把直接 INSERT
+    // 的演示行冒充 capability output。
     const capabilityProducts = {
-      cp_cluster_labels: count(db, 'SELECT COUNT(*) AS n FROM cp_cluster_labels WHERE pack_id=?', PACK_ID),
       pred_bias_state: count(db, `SELECT COUNT(*) AS n FROM pred_bias_state WHERE field_code IN (${TARGET_FIELDS.map(() => '?').join(',')})`, ...TARGET_FIELDS),
       feature_lineage: count(db, 'SELECT COUNT(*) AS n FROM feature_lineage WHERE pack_id=?', PACK_ID),
     };
-    const tableProducts = {
+    const seedizedProducts = {
+      cp_cluster_labels: count(db, 'SELECT COUNT(*) AS n FROM cp_cluster_labels WHERE pack_id=?', PACK_ID),
       expert_experiences: count(db, 'SELECT COUNT(*) AS n FROM expert_experiences WHERE pack_id=?', PACK_ID),
       task_field_mappings: count(db, 'SELECT COUNT(*) AS n FROM task_field_mappings WHERE pack_id=?', PACK_ID),
       causal_edges: count(db, 'SELECT COUNT(*) AS n FROM causal_edges WHERE pack_id=?', PACK_ID),
@@ -176,7 +177,7 @@ async function main() {
       ml_pool_samples: count(db, 'SELECT COUNT(*) AS n FROM ml_pool_samples WHERE pack_id=?', PACK_ID),
       distillation_corpus: count(db, 'SELECT COUNT(*) AS n FROM distillation_corpus WHERE pack_id=?', PACK_ID),
     };
-    for (const [table, rows] of Object.entries({ ...capabilityProducts, ...tableProducts })) assert.ok(rows > 0, `S10 ${table} 仍为空`);
+    for (const [table, rows] of Object.entries({ ...capabilityProducts, ...seedizedProducts })) assert.ok(rows > 0, `S10 ${table} 仍为空`);
     assert.ok(tableExists(db, 'field_semantic_revisions'), 'S9/S10 依赖的语义修订表必须存在');
 
     console.log(JSON.stringify({
@@ -188,7 +189,7 @@ async function main() {
       missingConfig: summarize(missingConfig),
       green: summarize(green),
       capabilityProducts,
-      tableProducts,
+      seedizedProducts,
       result: 'GREEN',
     }));
   } finally {

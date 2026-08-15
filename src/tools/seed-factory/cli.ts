@@ -35,6 +35,16 @@ async function main(): Promise<void> {
     app.exit(2);
     return;
   }
+  // 显式 --db-path 代表一次独立交付生成：归档库、ML 目录和数据库快照也必须
+  // 落在同一目标目录，不能因为 app.getPath('userData') 仍指向当前用户目录而
+  // 把交付过程的侧车写回活动库。
+  if (options.dbPath) {
+    const deliveryDir = path.dirname(options.dbPath);
+    app.setPath('userData', deliveryDir);
+    if (!(process.env.ML_MODEL_DIR || '').trim()) {
+      process.env.ML_MODEL_DIR = path.join(deliveryDir, 'ml', 'models');
+    }
+  }
   if (options.dryRun) {
     console.log(JSON.stringify({ gate: 'TC65-SEED-ENTRY', dry_run: true, plan: seedFactoryService.preview(options) }, null, 2));
     app.exit(0);

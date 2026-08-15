@@ -25,12 +25,11 @@
 | 常规完工门 | `npm run verify` | 根 `package.json` |
 | 发布门 | `npm run verify:release` | 根 `package.json` |
 
-## 最近一次完整实测（V6.5 R0 复核修正，2026-08-15）
+## 最近一次完整实测（V6.5 R1–R6 复核收口，2026-08-15）
 
-- 主协调者独立复核 S2-S12 并直接修正三条：七个 `test:v65-*` 门此前未被任何门链引用，现按耗时分级接入（`test:v65-light` → `test:quality-gates` → `verify`；`test:v65-heavy` → `verify:nightly`），并摘掉脚本内嵌的 `npm run build`；`v091.ts` 正向与 `V91_REVERSE_SQL` 的 `RENAME` 补上 `PRAGMA legacy_alter_table`；S7 反例门的死变量改为 `redRunnableCount === 6` + 免疫能力集合断言。
-- **完整 `npm run verify` 本轮实测 exit 0**，主回归 `1224 通过 / 0 失败 / 33 跳过 / 共 1257`；日志内确认三条 V6.5 收据在链上产出，尾部即为新接入的最后一道门。`test-exit-code-census`、`test:v63-q1-migration-reliability`、`docs-truth-check`、`doc-link-check`、`git diff --check` 均 exit 0。
-- 新断言的反例验证：期望值临时改为 `7` 后整门复跑实测 exit 1 并抛 `AssertionError`，改回后 exit 0——同时坐实断言非恒真、且该测试的 `finally { app.quit() }` 形态未吞退出码。
-- 复核暴露但未在本轮修复的六项已登记为 `docs/V6.5/list.md` 的 R1~R6（DAG 证据时间跨度坍缩至 `0.002` 天、准入批次工况域实为 2 类、断言对象错位、产物归桶失真、披露补正、现场产物尚未产出）。活动用户库仍保持 `v90` 未被改写；四轴不变，现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。未执行 Git commit/push。
+- 主协调者先完成 R0 的门链接、v91 迁移重解析保护和 S7 反例断言修正；本轮继续完成 R1–R4：DAG 事件使用批次业务时间轴（readiness span `1088` 天）、A/B 准入样本覆盖 `3` 个工况域、`trust_score.effective_sample_count=800` 接入 S3、S10 产物拆分为能力桶/种子化桶；R5 三条契约与数据口径披露已写入 `docs/V6.5/list.md` 与工作报告。
+- **最终完整 `npm run verify` 实测 exit 0**（退出码单独落盘后回读）；当前源码下 `npm run test:v65-s11-economic-audit` exit 0、`npm run test:v65-s12-delivery` exit 0，文档真值、活跃链接和 `git diff --check` 也 exit 0。R6 `TC65-FIELD-ARTIFACT` 以显式 `--db-path` 持久目录 exit 0，主库 `user_version=91/quick_check=ok`，主库/归档库/ML 三件套同 backupId，独立恢复 `COMMITTED` 且 readiness 摘要相等。
+- R6 最终交付目录为 `E:\GitHub\Cogni-G-field-delivery-2026-08-15-r6-final-3`，manifest 标记 `SYNTHETIC_DEMO` / `NO_FIELD_CONCLUSION`；活动用户库仍保持 `v90` 未被演示数据改写。现场连续运行、真实权限/介质、RTO/RPO、签名发布和最终 Go/No-Go 仍不由本轮仓库门推出，未执行 Git commit/push。
 
 ## 上一轮完整实测（V6.5 S2-S12，2026-08-14）
 - V6.5 S2-S12 已按 `docs/V6.5/list.md` 的依赖顺序完成，所有条目均有对应的隔离门证据；三年场景 `needle-coke-3y` 覆盖 `2023-09-01` 至 `2026-08-30`，当前规范数据集 SHA-256 为 `563b7564a059c67dcfe78af10ef737b3dd85b03880b059847278bd876c9db7a0`。

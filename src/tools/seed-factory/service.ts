@@ -622,8 +622,9 @@ export class SeedFactoryService {
   /**
    * S5/S10：把闭环服务真实产出的下游事实补齐。
    *
-   * 这里刻意不把“行数”当作能力证据：预测、偏差、经验草稿、脱敏映射、
-   * 因果边、聚类标签和训练快照分别走现有 service/repository 或其明确的事实表，
+   * 这里刻意不把“行数”当作能力证据：预测、偏差、经验草稿、脱敏映射和训练快照
+   * 分别走现有 service/repository 或其明确的事实表；cp_cluster_labels 与 causal_edges
+   * 当前是带明确标记的 SYNTHETIC_DEMO 种子化演示产物，不冒充能力输出，
    * 所有演示行最后才统一加 pack/data_origin 标记，便于 S6 按包清理。
    */
   private ensureClosedLoopArtifacts(taskIds: number[], batches: BatchRef[], modelId: number): void {
@@ -708,11 +709,14 @@ export class SeedFactoryService {
       markRows(db, 'distillation_corpus', 'corpus_uuid=?', entry.corpus_uuid);
     }
 
-    const rejected = db.prepare(`SELECT r.recommendation_code,r.rejection_tags_json,r.task_id,t.production_batch_id
+    const rejected = db.prepare(`SELECT r.recommendation_code,r.rejection_tags_json,r.task_id,t.production_batch_id,
+        COALESCE(pb.start_time,pb.end_time,t.updated_at,t.created_at) AS event_time
       FROM recommendations r JOIN analysis_tasks t ON t.id=r.task_id
+      LEFT JOIN production_batches pb ON pb.id=t.production_batch_id
       WHERE t.target_summary LIKE ? AND r.rejection_tags_json IS NOT NULL
       ORDER BY r.id LIMIT 120`).all(`${MARKER}：任务%`) as Array<{
       recommendation_code: string; rejection_tags_json: string; task_id: number; production_batch_id: string | null;
+      event_time: string | null;
     }>;
     const insertEdge = db.prepare(`INSERT OR IGNORE INTO causal_edges
       (parent,child,p_value,sample_count,edge_type,updated_at) VALUES (?,?,?,?,?,?)`);
@@ -722,7 +726,7 @@ export class SeedFactoryService {
       const values = Array.isArray(tags) ? tags.map(String).filter(Boolean) : [];
       for (const tag of values.slice(0, 2)) {
         const child = `${MARKER}:${tag}`.slice(0, 64);
-        insertEdge.run('h101_outlet_temp', child, 0.01, 300, 'SYNTHETIC_DEMO_REJECTION', new Date().toISOString());
+        insertEdge.run('h101_outlet_temp', child, 0.01, 300, 'SYNTHETIC_DEMO_REJECTION', row.event_time || new Date().toISOString());
         markRows(db, 'causal_edges', 'parent=? AND child=?', 'h101_outlet_temp', child);
       }
     }
@@ -1152,7 +1156,12 @@ export class SeedFactoryService {
         const n = i + 1;
         const batchId = stableId(`${MARKER}-BATCH`, n);
         const batchNo = `V65-NC-${String(n).padStart(5, '0')}`;
-        const grade: 'A' | 'B' | 'C' = n % 10 === 0 ? 'C' : (n % 7 === 0 ? 'B' : 'A');
+        // upset 窗型不能全部落在 C 批次，否则 readiness 的准入域会少一类。
+        // 让 upset（n%20）批次进入 B —— 代价是它抢走了原 n%10 的一半，C 级实测
+        // 占比因此从约 10% 降到约 5%（2190 批中约 110 批）。负样本量对质量门反例
+        // 仍然充裕，故不再补偿；但要知道 C 级批次现在全是 steady 窗型，异常工况
+        // 不在负样本覆盖范围内。
+        const grade: 'A' | 'B' | 'C' = n % 20 === 0 ? 'B' : (n % 10 === 0 ? 'C' : (n % 7 === 0 ? 'B' : 'A'));
         const now = new Date().toISOString();
         const lotId = stableId(`${MARKER}-LOT`, Math.floor(i / 3) + 1);
         // lot_id 每三批复用一次；牌号按 lot 序号轮换，避免 i%3 被 lot 复用后
@@ -1301,6 +1310,21 @@ export class SeedFactoryService {
     const admin = { id: ensureSeedAdmin() };
     const startMs = Date.parse('2023-09-01T00:00:00Z');
     const taskIds: number[] = [];
+    const feedbackSlots = new Map<number, number>();
+    for (let feedbackIndex = 0; feedbackIndex < plan.expectedFeedbacks; feedbackIndex++) {
+      const slot = Math.min(plan.expectedTasks - 1,
+        Math.floor(feedbackIndex * plan.expectedTasks / plan.expectedFeedbacks));
+      feedbackSlots.set(slot, feedbackIndex);
+    }
+    // REVIEW_COMPLETED 不是默认任务状态；至少让一个跨年铺开的反馈任务落在
+    // 生命周期槽位 11，才能由 completeReview() 真实产生该状态，而不是直接 UPDATE。
+    if (!feedbackSlots.has(11)) {
+      const replacement = [...feedbackSlots.entries()].find(([slot]) => slot !== 11);
+      if (replacement) {
+        feedbackSlots.delete(replacement[0]);
+        feedbackSlots.set(11, replacement[1]);
+      }
+    }
     for (let i = 0; i < plan.expectedTasks; i++) {
       const batch = batches[Math.min(batches.length - 1, Math.floor(i * batches.length / plan.expectedTasks))];
       const task = taskRepository.createTask({
@@ -1320,7 +1344,8 @@ export class SeedFactoryService {
         .run(batch.batchNo, TaskStatus.REVIEWING, createdAt, createdAt, 'DEVELOPMENT', task.id);
       markRows(db, 'analysis_tasks', 'id=?', task.id);
       taskIds.push(task.id);
-      if (i < plan.expectedFeedbacks) this.createFeedbackForTask(task.id, batch, i);
+      const feedbackIndex = feedbackSlots.get(i);
+      if (feedbackIndex !== undefined) this.createFeedbackForTask(task.id, batch, feedbackIndex);
       // 前 300 个任务必须先经过 completeReview()，闭环服务完成 A/B/C 分类后，
       // 再把合成任务铺到完整 12 态，避免以直接 UPDATE 伪造反馈闭环。
       const finalState = LIFECYCLE_STATES[i % LIFECYCLE_STATES.length];
@@ -1333,10 +1358,13 @@ export class SeedFactoryService {
 
   private createFeedbackForTask(taskId: number, batch: BatchRef, index: number): void {
     const db = getDatabase();
-    const group = index < 100 ? 'A' : (index < 200 ? 'B' : 'C');
+    // A/B/C 各 100 条，但按时间交错铺开；否则把 A（无驳回证据）集中在时间轴
+    // 开头，会让 DAG 的有效事件从约第 100 个反馈才开始，凭空丢掉首段跨度。
+    const group = index % 3 === 0 ? 'A' : (index % 3 === 1 ? 'B' : 'C');
     const total = group === 'A' ? 1 : (group === 'B' ? 3 : 5);
     const rejected = group === 'A' ? 0 : (group === 'B' ? 1 : 4);
     const now = new Date().toISOString();
+    const eventTime = batch.start || batch.end || now;
     const feedbackTime = batch.end || now;
     const observationStart = batch.start || feedbackTime;
     const insertRec = db.prepare(`INSERT INTO recommendations
@@ -1352,7 +1380,7 @@ export class SeedFactoryService {
       const info = insertRec.run(taskId, `V65-REC-${index + 1}-${j + 1}`, 'process_adjustment', 'quality', '稳定成品质量',
         'field', 'h101_outlet_temp', '加热炉出口温度', 'increase', 498, 502, '℃', 'medium', isRejected ? 'high' : 'low',
         '合成约束', isRejected ? '合成驳回证据' : '合成接受证据', 'V6.5 seed-factory', 'high', isRejected ? 'rejected' : 'accepted',
-        500 + j, isRejected ? '合成演示驳回' : '合成演示采纳', isRejected ? 0.42 : 0.88, isRejected ? 0.35 : 0.92, tags, 1, 0, now, now);
+         500 + j, isRejected ? '合成演示驳回' : '合成演示采纳', isRejected ? 0.42 : 0.88, isRejected ? 0.35 : 0.92, tags, 1, 0, eventTime, eventTime);
       markRows(db, 'recommendations', 'id=?', Number(info.lastInsertRowid));
       if (firstRecommendationId == null) firstRecommendationId = Number(info.lastInsertRowid);
     }
@@ -1389,6 +1417,8 @@ export class SeedFactoryService {
     const db = getDatabase();
     const model = db.prepare("SELECT id FROM ml_model_registry WHERE process_code=? ORDER BY id LIMIT 1").get(PROCESS_CODE) as { id: number } | undefined;
     if (!model) throw new Error('生成器找不到 needle_coke 模型登记');
+    const admittedBatches = batches.filter(batch => batch.grade === 'A' || batch.grade === 'B');
+    if (admittedBatches.length === 0) throw new Error('预测观测没有可用的 A/B 准入批次');
     const insert = db.prepare(`INSERT OR REPLACE INTO prediction_observations
       (id,model_registry_id,task_id,batch_id,target_field_code,predicted_value,predicted_lower,predicted_upper,
        actual_value,actual_unit,actual_lineage_id,error_value,error_percent,observed_at,created_at)
@@ -1396,7 +1426,9 @@ export class SeedFactoryService {
     const startMs = Date.parse('2023-09-01T00:00:00Z');
     db.transaction(() => {
       for (let i = 0; i < plan.expectedPredictionObservations; i++) {
-        const batch = batches[i % batches.length];
+        // readiness 的 prediction metric 只统计 A/B 准入批次；不能把固定数量的观测
+        // 绑定到 C 批次后再用表 COUNT(*) 把被服务层过滤掉的行算回来。
+        const batch = admittedBatches[i % admittedBatches.length];
         const field = TARGET_FIELDS[i % TARGET_FIELDS.length];
         const actual = field.includes('cte') ? 0.9 + (i % 17) * 0.001 : field.includes('sulfur') ? 0.3 + (i % 11) * 0.01 : field.includes('density') ? 2.1 + (i % 13) * 0.002 : 31 + (i % 9) * 0.3;
         const predicted = actual + ((i % 5) - 2) * 0.001;
