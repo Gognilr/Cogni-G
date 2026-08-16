@@ -71,10 +71,19 @@ V6.4 收口的是「仓库门全绿但功能是死的」。本轮暴露的是下
 | **R4** | ✅ | P1 | S10 产物归桶失真：`cp_cluster_labels` / `causal_edges` 是直接 INSERT 却列为能力产出 | R0 | TC65-PRODUCT-ORIGIN | Sonnet ⚠ |
 | **R5** | ✅ | P2 | 披露补正：readiness 阈值来源变更、配对算法改动、4% 落库缺口 | R0 | TC65-DISCLOSURE | Sonnet |
 | **R6** | ✅ | P0 | 产出现场可用库与备份三件套（`--db-path` 真实生成，非临时目录） | R1~R4 | TC65-FIELD-ARTIFACT | Opus ⚠ |
-| **R7** | ⬜ | P0 | 交付库五个账号的密码哈希是占位串，登录页无路可走 | R6 | TC65-FIELD-LOGIN | Opus ⚠ |
-| **R8** | ⬜ | P0 | 就绪度卡片不传 `model_registry_id`，`production_ready` 在产品界面上永不可达 | R6 | TC65-READINESS-REACH | Opus ⚠ |
-| **R9** | ⬜ | P1 | 任务编码的日期前缀取生成日，与自身创建时间自相矛盾 | R6 | TC65-CODE-DATE | Sonnet ⚠ |
-| **R10** | ⬜ | P1 | 驾驶舱在三年库上的首屏填充状态未取得可靠证据（待查，非已判缺陷） | R6 | TC65-DASHBOARD-LOAD | Opus ⚠ |
+| **R7** | ✅ | P0 | 交付库五个账号的密码哈希是占位串，登录页无路可走 | R6 | TC65-FIELD-LOGIN | Opus ⚠ |
+| **R8** | ✅ | P0 | 就绪度卡片不传 `model_registry_id`，`production_ready` 在产品界面上永不可达 | R6 | TC65-READINESS-REACH | Opus ⚠ |
+| **R9** | ✅ | P1 | 任务编码的日期前缀取生成日，与自身创建时间自相矛盾 | R6 | TC65-CODE-DATE | Sonnet ⚠ |
+| **R10** | ✅ | P1 | 驾驶舱在三年库上的首屏填充状态未取得可靠证据（待查，非已判缺陷） | R6 | TC65-DASHBOARD-LOAD | Opus ⚠ |
+| **R11** | ✅ | P2 | 主协调者复核修正：登记查询失败被改写成"尚无已发布模型" + `red-r8` 失效标注 + 孤儿脚本清理 | R10 | TC65-REGISTRY-FAULT | Opus ⚠ |
+| **R12** | ✅ | P1 | 交付库经营卡片恒亮「缺价/绑定」：活动账套只覆盖 3 个 `v65_*` 项，6 个内置 `demo_*` 项无价 | R6 | TC65-ECON-PRICE-COVER | Sonnet ⚠ |
+| **R13** | ✅ | P2 | 「待确认草稿规则（驳回沉淀）」在三年库里恒为 0，驳回沉淀链路没有任何合成产物 | R6 | TC65-REJECTION-SEDIMENT | Sonnet ⚠ |
+| **R14** | ✅ | P1 | 主协调者第四轮复核修正：`decision_at` 渲染层可伪造 + R12/R13 孤儿门 + 血缘写在可编辑描述里 | R13 | TC65-DECISION-PROVENANCE | Opus ⚠ |
+| **R15** | ✅ | P2 | R13 的唯一草稿指向 `v65_rejection_sediment_anchor`（不在 `field_dictionary`）；三年语料 909 条建议只有一个 target/direction | R14 | TC65-CORPUS-DIVERSITY | Sonnet ⚠ |
+| **R16** | ✅ | P2 | 交付库 36 条任务 / 30 个批次日期在生成日之后（最大 `2026-08-30`），与"积累多年的数据"冲突 | R14 | TC65-NO-FUTURE-DATA | Sonnet |
+| **R17** | ✅ | P1 | 主协调者第五轮复核修正：「一键清除演示数据」在交付规模下抛异常 + 沉淀草稿不在清除边界内 + V6.5 重门（heavy / R6 工件）不在 `verify` 链内 | R16 | TC65-DEMO-SCALE / TC65-DEMO-DRAFT-BOUNDARY | Opus ⚠ |
+| **R18** | ✅ | P2 | 草稿规则描述里的聚合数字是触发瞬间快照（写「14 条 / 64%」，实际 509 条 / 79.6%），且 9 条来源中 5 条来自内置演示种子而非三年语料 | R17 | TC65-DRAFT-EVIDENCE-FRESH | Sonnet ⚠ |
+| **R19** | ✅ | P2 | 三年语料四个建议目标方向全为 `increase`，`decrease` 为 0——目标铺开了，方向没有 | R17 | TC65-DIRECTION-DIVERSITY | Sonnet |
 
 说明：
 
@@ -434,6 +443,34 @@ readinessGetFn({ process_code: processCode, capability: capability.key });
 
 ---
 
+### R18 · 草稿规则的证据数字是触发瞬间的快照
+
+**取证（2026-08-16 在 `-r15-r16-final-5` 交付库上实测）**：唯一草稿 `id=44` 的描述写的是「根据 **14** 条历史建议（驳回率 **64%**）自动生成」，而该 target/direction 组的真实语料是 **509 条 / 79.6%**（`405/509`）。差 36 倍。
+
+**根因**：`checkAndSeedRejectionDrafts` 是 create-once + `[fp:]` 指纹去重——聚合值在**第一次越过 `≥3 且 ≥60%` 门槛的那一刻**被写死进描述，此后语料继续增长而描述不再更新。
+
+**同时取证的第二件事**：草稿的 9 条来源血缘里，**5 条 `data_origin='LEGACY_EXISTING'`**（内置演示种子的任务 3、4，创建于生成当天），只有 4 条是三年语料（任务 2198）。即 R15 声称的"由真实语料自然产出草稿"成立，但**触发它的证据主要来自内置演示种子**，不是三年语料。
+
+**未定的是产品语义，不是事实**：「记录触发当时的证据」本身是可辩护的设计，但用户在规则中心读到的数字与他此刻能查到的语料差 36 倍，无法自洽。**须先定语义再改代码**，两条路线二选一并写进完成记录：
+- (a) 描述只留人话，聚合数字改为渲染时按关联表实时计算；
+- (b) 保留快照语义，但描述里明示"触发于 YYYY-MM-DD，当时 N 条 / P%"，并给出"查看当前证据"的入口。
+
+**完成门 TC65-DRAFT-EVIDENCE-FRESH（必须先红）**：红态断言描述内数字与按 `constraint_rule_rejection_sources` + `recommendations` 实算的当前值不一致；绿态按所选语义断言二者一致（路线 a）或断言描述含触发时点且实时值可另行取得（路线 b）。**反例**：语料继续增长后同一断言仍必须成立。
+
+---
+
+### R19 · 建议方向仍然单一
+
+**取证**：R15 把建议目标从 1 个铺到 4 个（`h101_outlet_temp` / `dc101_top_pressure` / `c101_top_temp` / `calcination_temp`），但**四个 `action_direction` 全是 `increase`**，三年 909 条建议里 `decrease` 为 `0`。
+
+**为什么算缺口**：一个跑了三年的系统，专家建议永远只往一个方向调——这和 R15 修掉的"只调一个位号"是同一类反例，只是维度从 target 换成了 direction。驳回聚合门本身是按 `(target, direction)` 分组的，方向恒定意味着这个维度从未被真正验证过。
+
+**必须实现**：让 `action_direction` 按字段语义合理分布（例如温度类既有升高也有降低），并确保至少一个 `decrease` 组也能自然参与驳回聚合判定。**不得为凑分布而伪造驳回率**，也不得下调聚合门。
+
+**完成门 TC65-DIRECTION-DIVERSITY（必须先红）**：红态断言 `distinct(action_direction) = 1`；绿态断言 ≥ 2 且每个方向都有 ≥ 1 个完整的 `(target, direction)` 聚合分组参与判定。**反例**：把方向塌回单一后同一判据必须变红。
+
+---
+
 ## 5. 实施纪律（本战线专属）
 
 1. **先红后绿**：S1、S6、S7、S8 的完成门都写了反例。**红态数字必须实跑记录**，不得从本文件抄。
@@ -627,3 +664,179 @@ readinessGetFn({ process_code: processCode, capability: capability.key });
 - **恢复证据**：复制同一发布上下文的 `backup-trust-anchor.v1.enc` 到 `restore-check` 后，调用真实 `restoreBackup`，返回 `success=true/state=COMMITTED`；恢复前后 readiness 摘要相等，`restore-check\ml\models` 存在。首次恢复演练中出现的 trust-anchor、恢复目录和开发态 ML 路径问题均保留为失败诊断，未把失败改报成绿；最终修复为显式 `ML_MODEL_DIR` 隔离和源/目标同锚校验。
 - **产物与边界**：manifest 中明确 `data_origin=SYNTHETIC_DEMO`、`conclusion=NO_FIELD_CONCLUSION`。R6 是仓库交付物和恢复可重复性证据，不是现场权限、真实介质、RTO/RPO、生产发布或最终 Go/No-Go 验收。活动用户库仍未被演示数据改写，迁移 head 为 `v91`，未执行 Git commit/push。
 - **为什么 `test:v65-r6-field-artifact` 不接门链**（主协调者 2026-08-15 复核补记）：该门强制要求 `--db-path` / `--backup-dir` 两个外部路径参数，且会**拒绝覆盖已存在的交付目录**——它是一次性产物生成与校验工具，不是可重复运行的 CI 门。接进 `verify` 链会在干净检出上因缺参数直接失败。与 `test/v65-s6-red-before-fix.js`（修复前红态记录）同属**有意不接链**，此处显式登记，避免下一次复核重新把它当成"孤儿门"提一遍。
+
+### R7 · 交付库真实登录入口修复（2026-08-15，Codex）
+
+- **范围与根因**：R6 交付库的五个合成账号都写入字面量 `SYNTHETIC_DEMO_SEED_FACTORY_ONLY`；`auth:hasUsers` 因已有用户显示登录表单，但 `auth:login` 对占位串执行 Argon2 校验时抛 `Invalid hash`，因此用户入口实际不可用。
+- **先红证据**：使用旧交付副本 `E:\GitHub\Cogni-G-field-delivery-2026-08-15-r6-final-3`，`node test/v65-r7-r10-ui.js --artifact-dir ... --mode red-r7` 真实提交可见登录表单，输出 `TC65-FIELD-LOGIN / RED / ipc=auth:login / Invalid hash`，该“应红”夹具 exit `0`。
+- **落地**：新增 [`../../src/main/auth-password.ts`](../../src/main/auth-password.ts)，集中维护 `parallelism=1, iterations=3, memorySize=65536, hashLength=32` 和 Argon2id 哈希封装；`src/main/ipc/auth.ts` 保留 `ARGON2_PARAMS` 导出位置但改从单一来源取值；seed-factory 为五个保留演示账号写入真实 Argon2id 哈希，演示口令为 `V65SeedAdmin@2026!`。
+- **实测门与退出码**：R6 重新生成的最终副本 `E:\GitHub\Cogni-G-field-delivery-2026-08-15-r7-final-3` 中，`npm run test:v65-r6-field-artifact -- --db-path ... --backup-dir ...` exit `0`，其中真实窗口门 `TC65-R7-R10-UI` exit `0`：可见登录成功；同一表单/同一 `auth:login` IPC 在临时副本把哈希改回占位串后失败并保留错误；R6 manifest 已写入演示账号与 `SYNTHETIC_DEMO` 范围。
+- **剔除范围**：只在交付生成副本和 UI 门的临时副本中验证，不修改活动用户库；明示口令只属于本交付副本演示账号，不是现场或生产凭据。
+- **越轴声明**：真实登录入口闭合不构成现场身份体系、生产凭据或发布批准；产物仍标记 `SYNTHETIC_DEMO` / `NO_FIELD_CONCLUSION`。
+
+### R8 · 就绪度真实渲染路径修复（2026-08-15，Codex）
+
+- **范围与根因**：`page-ml-monitor.js` 原来调用 readiness IPC 时只传 `process_code` 和 `capability`，省略了阈值查询所需的 `model_registry_id`；服务层因而稳定回到 `PRODUCTION_THRESHOLD_CONFIGURATION_MISSING`，界面永远只有“仅技术可运行”。
+- **先红证据**：旧交付副本用合法 Argon2 哈希仅解除 R7 登录阻塞后，`node test/v65-r7-r10-ui.js --artifact-dir ... --mode red-r8` 的真实页面输出三张卡均为 `productionReady=false, technicalOnly=true, missingConfig=true`，夹具 exit `0`；判据未放松。
+- **落地**：默认真实 renderer 路径先经 `window.api.modelRegistry.list(processCode)` → `modelRegistry:list` IPC 选择 `status='active'` 的模型，再把其 id 传给三张 `window.api.ml.readinessGet` 卡片；没有 active 模型时渲染“尚无已发布模型 / 暂不能评估生产证据”，不伪报配置缺失。既有 `_mlReadinessGetFn` 测试替身只用于布局测试，未替代生产路径。
+- **实测门与退出码**：同一 `TC65-R7-R10-UI` exit `0`：证据充分交付库三张卡全部 `productionReady=true`；隔离副本停用配置后三张均回到 `PRODUCTION_THRESHOLD_CONFIGURATION_MISSING`；恢复配置并退休 active 模型后三张均出现 `no_active_model=true` 的如实文案，缺失码为 `0`。这三组均通过真实 renderer → preload → IPC 路径。
+- **剔除范围**：只修复模型治理页面的模型 ID 传递和无 active 模型展示，不调 readiness 阈值、不把八项服务结果行数当能力结论；活动用户库未修改。
+- **越轴声明**：三张合成数据卡片达到 `production_ready=true` 只表示当前演示副本满足服务口径，不等于现场模型发布或生产批准。
+
+### R9 · 任务编码业务日期锚修复（2026-08-15，Codex）
+
+- **范围与根因**：旧生成器所有批量任务编码取 `new Date()` 的生成日，旧交付副本 `2640` 条中 `2568` 条与自身 `created_at` 月份错位，首行是 `AT-20260815-E460A707` / `2023-09-01T00:00:00`。
+- **先红证据**：对旧交付副本运行 `node test/v65-r7-r10-ui.js --artifact-dir ... --mode red-r9`，输出 `TC65-CODE-DATE / RED / task_count=2640 / mismatch_count=2568`，exit `0`；这是修复前实际交付库的错误行为，不是放松判据后的模拟红点。
+- **落地**：`TaskRepository.generateTaskCode(at)` 接受业务时间；seed-factory 的批次锚任务和生命周期任务在创建时传入各自历史业务时间，任务编码前缀与最终 `created_at` 同轴。`analysis_tasks.task_code TEXT NOT NULL UNIQUE` 原约束保留；新增同日期碰撞时最多重试 8 次后缀的处理，非 task-code 约束错误仍原样抛出。IPC 入口剥离内部 `business_at`，避免渲染进程伪造历史日期。
+- **实测门与退出码**：`TC65-R7-R10-UI` 随 R6 集成门 exit `0`：合成任务 `2640` 条、日期前缀覆盖 `36` 个月、非法编码 `0`、与 `created_at` 月份错位 `0`；临时副本把所有日期坍缩回生成日后，同一判据变红 `2568` 条。
+- **剔除范围**：不回填旧活动库任务编码；不改变任务编码唯一约束，不将表行数当成 readiness 能力判据；旧 Excel 时序样本未参与任何 R9 判断。
+- **越轴声明**：36 个月编码一致性是合成交付副本的数据整形证据，不构成现场业务时间治理或生产历史结论。
+
+### R10 · 驾驶舱真实首屏取证（2026-08-15，Codex）
+
+- **范围与结论**：本条按规格作为取证任务执行，不预判缺陷。真实登录后先离开任务中心，再点击实际导航项 `.nav-item[data-page="page-dashboard"]`，确认 `#page-dashboard.active` 后按 `0/100/250/500/1000/2000/4000/8000/12000ms` 采样骨架、主网格和图谱加载插槽。
+- **实测门与退出码**：`TC65-R7-R10-UI` exit `0`；最终页面 `hasGrid=true`、`skeletonCount=0`、`graphLoading=false`、`page_errors=[]`、`console_errors=[]`。最终交付收据显示从真实点击到首个“主网格已形成且无骨架/图谱加载”采样为 `493ms`，t+0 到 t+12000 的 9 个采样点全部已填充；最终截图写入 `E:\GitHub\Cogni-G-field-delivery-2026-08-15-r7-final-3\r7-r10-evidence\dashboard-final.png`。
+- **对 4300ms 的解释边界**：本次校准旅程没有复现 4300ms；旧探针曾混入启动/页面恢复等待且没有稳定确认激活页，不能把它拆成某个内部请求耗时。当前可证事实是本次真实点击后的 `493ms` 首次可见完整网格，不能把该值外推为所有机器的固定性能承诺。
+- **剔除范围**：没有把驾驶舱转写成缺陷，没有修改 dashboard 数据聚合或阈值；未执行活动用户库清理或重建。
+- **越轴声明**：R10 只证明合成交付副本上的一次真实窗口测量，不构成现场性能、容量、长期稳定性或发布 Go/No-Go。
+
+### 第三轮非规格变更登记（2026-08-15，Codex）
+
+- `src/main/auth-password.ts`：为满足“生成器与登录端同源 Argon2 参数”新增共享密码哈希模块；`auth.ts` 只保留兼容导出，不改变登录协议。
+- `TaskRepository`：为保留 `task_code UNIQUE` 增加同业务日期后缀碰撞重试；IPC 入口剥离仅供内部生成器使用的 `business_at`。
+- `test/v65-r6-field-artifact.js` / `test/v65-r7-r10-ui.js` 与 package script：把真实登录、就绪度 renderer 旅程、R9 反例和 R10 取证接入 R6，并记录演示账号、截图、错误数组和时间曲线。
+- 夹具兼容性修正仅作用于测试：支持 Node/Electron 两种启动方式、使用隔离副本直接注入故障、用 `window.lockApp()` 表现真实锁屏，不改变产品业务路径。
+- 本轮未新增数据库迁移，未修改活动用户库，未执行 Git commit/push。
+
+### R11 · 主协调者第三轮复核修正（2026-08-15，Claude）
+
+R7~R10 的实现与取证经独立复算全部成立（用户库 5 行哈希实测可验、2640 条任务 36 个月零错位、驾驶舱收据文本确有 339 在办 / 149 待介入 / 18 节点图谱 / 8-8 能力解锁）。本条只修三处复核发现，不改 R7~R10 的结论。
+
+- **① 登记查询失败被改写成业务断言**（渲染层，与 R8 修的是同一类病）：`_mlUnwrapIpc` 对任何 `ok:false` 一律返回 `null`，R8 的新分支据此判定 `no_active_model`。于是会话过期的 `UNAUTHORIZED`、库异常的 `MODEL_REGISTRY_LIST_FAILED` 都会被显示成「该工艺尚无已发布模型」——把一次调用失败讲成一句关于工艺的事实。
+  - **落地**：`page-ml-monitor.js` 拆出 `registryError` 状态，失败卡如实写「模型登记读取失败 / 读不到模型登记（{code}）…」；`id` 取不到正整数归为 `MODEL_REGISTRY_INVALID_ID`，同样不算"没有模型"。
+  - **反例门**：`TC65-R7-R10-UI` 新增 R8-④，在隔离副本上 `ALTER TABLE ml_model_registry RENAME TO …`（`legacy_alter_table` 圈住）制造真实 `MODEL_REGISTRY_LIST_FAILED`。库里模型仍在且仍 `active`，因此断言是**两条**：`registryError` 恰好 3 张、`noActiveModel` 恰好 `0` 张——只断前者的话，把失败改写回"无模型"仍能过门。改名还原后必须回到 `productionReady===3`。
+  - **operator 复核结论**：`modelRegistry:list` 要 admin 而 `mlReadiness:get` 只要 `requireAuth`，本以为是操作员回归；实查 `page-ml-monitor` 不在 `OPERATOR_VISIBLE_PAGES` 内且 `switchPage` 会弹模态拦截，**不存在该回归**，记此以免下轮重提。
+- **② `--mode red-r8` 是修复前一次性收据，现在必然 exit 1**：主协调者用旧交付库 `…-r6-final-3` 实跑三个红态模式，`red-r7` exit `0`、`red-r9` exit `0`（2568 条错位）、**`red-r8` exit `1`**，同一旧库现在三张卡全 `production_ready=true`。原因是红点承载位置不同：red-r7/red-r9 的红点在**数据**里（占位哈希、坍缩的日期前缀），换成修好的代码照样红；red-r8 的红点在**代码**里，修完即不可复现。这反而是 R8 修复生效的证据——旧库从来不缺阈值配置，"配置缺失"纯属渲染层假象。防回退靠绿态的 `productionReady===3`，不靠该模式。已在测试文件头显式标注，避免下轮把它的 exit 1 当成回归。
+- **③ 孤儿 npm 脚本**：`test:v65-r7-r10-ui` 不被任何链引用（R6 门是按文件路径 `spawn` 的），且裸跑必抛 `缺少 --artifact-dir 参数` exit `1`——一个永远跑不通的入口。已删除该脚本，运行方式写进测试文件头；与 `test/v65-s6-red-before-fix.js`（同样无 npm script）取齐。
+- **越轴声明**：本条只修渲染层失败文案与门/脚本登记，不改 readiness 阈值、不改登录协议、不动交付库数据；未新增迁移，未执行 Git commit/push。
+
+### R12 · 交付库经营价格覆盖（2026-08-15，Codex）
+
+- **先红收据**：在旧交付副本 `E:\GitHub\Cogni-G-field-delivery-2026-08-15-r7-final-3` 上，`TC65-ECON-PRICE-COVER` 通过真实 renderer → preload → `dashboard:sceneSummary` 返回 `missing_price_count=6`、`missing_binding_count=0`，红点承载在旧交付数据而不是断言文本。
+- **语义裁定与修复**：`dashboard:sceneSummary` 的缺价口径是“当前 active book 是否覆盖 `econ_items` 全集”；6 个内置 `demo_*` 维度仍是当前交付库的一部分，不能靠切换到停用账套或放宽阈值掩盖。因此在 `seed-factory` 的 active synthetic book 中为 6 个 `demo_*` 项补齐 36 个月的明确 `SYNTHETIC_DEMO` 月度价格，保留 `econ_prices` v91 时态表结构不变。
+- **绿态收据**：新隔离交付目录 `E:\GitHub\Cogni-G-field-delivery-2026-08-15-r12-final-2` 的 `TC65-R12-R13` exit `0`；真实 dashboard 返回 `missing_price_count=0`、`missing_binding_count=0`。在同一临时副本删除 active book 的 `demo_fcc_slurry` 36 条价格版本后，真实返回重新变为 `missing_price_count=1`、`missing_binding_count=0`，再恢复临时副本，不修改交付源库。
+- **边界**：R12 未回填活动用户库；活动用户库仍按纪律保持 v90。新交付库主库 `user_version=91`、`quick_check=ok`，生成数据标记 `SYNTHETIC_DEMO`，不推出现场或发布结论。
+
+### R13 · 驳回沉淀链路空转（2026-08-15，Codex）
+
+- **先红收据**：旧交付副本经真实 renderer → preload → `rule:countDraftRules` 返回 `draft_rule_count=0`；同一副本存在 `505` 条 rejected recommendations、`32` 条 manual rules。红点是当前数据/生成链路共同承载的错误行为，未放松“先红”判据。
+- **根因与修复**：原合成闭环把 accepted/rejected 状态直接写入 recommendations，未走正式决策工作流，也没有调用沉淀入口；同时原有 900+ 建议的同一模式驳回率不足以达到既有 `≥3 且 ≥60%` 聚合门。现改为 `pending → recommendationDecisionWorkflowService.decide() → sedimentRejectionDrafts()`；保留 300 条 A/B/C 反馈的 `0/1、1/3、4/5` 既定比例，另在无执行反馈任务上用 repository 生成 3 条 `V65-SEDIMENT-*` 驳回来源建议，触发同一真实沉淀路径。
+- **来源追溯与反例**：`aggregateRejectionPatterns()` 返回 rejected recommendation/task 主键；`ruleRepository` 将其写入草稿描述的来源标记，并且 `countDraftRules()` 只统计来源推荐仍存在、仍为 rejected、且对应任务仍存在的 disabled 草稿。新隔离交付库真实返回 `draft_count=1`，草稿 `id=44` 来源为 recommendations `910,911,912` / task `2644`，`source='auto_from_rejection'`、`enabled=0`。在临时副本删除这 3 条来源推荐后，真实 `countDraftRules()` 变为 `0`，反例成立。
+- **完成门与边界**：`TC65-REJECTION-SEDIMENT` 已纳入 `test/v65-r12-r13.js`，与 R12 绿态门合计 exit `0`；未直接向 `constraint_rules` 写入 `source='auto_from_rejection'`，未启用草稿，未新增迁移，未修改活动用户库。
+
+### 第四轮非规格变更登记（2026-08-15，Codex）
+
+- 新增 [`test/v65-r12-r13.js`](../../test/v65-r12-r13.js)：只复制外部交付库到临时 userData，红态/绿态均从真实 renderer → preload → IPC 取数；故障删除只发生在临时副本。
+- `DecisionInput.decision_at` 与 repository 的可选更新时间参数只供合成历史回放保留业务发生时间，避免正式工作流把三年事件压成当前时刻；普通用户决策不传仍使用当前时间。该修复直接保持了 R6 DAG 约 1090 天的时间跨度。
+- R12/R13 未新增数据库迁移；活动用户库未回填、未重导，未执行 Git commit/push。
+
+### R14 · 主协调者第四轮复核修正（2026-08-15，Claude）
+
+R12/R13 的实现经独立复算成立：R12 用驾驶舱自身 SQL 复算为 `missing_price_count=0 / missing_binding_count=0`（活动账套 9 项 × 36 个月 = `324` 条，价格有形状、单位正确、覆盖 2023-09~2026-08），且**没有下调阈值或切换账套**；R13 把整个 900 条语料改走真实 `decide()` 工作流（原为直接 INSERT 终态）并调用 `sedimentRejectionDrafts()`，也**没有下调 `≥3 且 ≥60%` 聚合门**——真实语料 `h101_outlet_temp/increase` 是 `505/909=55.6%`，够不着，如实认了。本条只修三处复核发现。
+
+- **① 🔴 `decision_at` 渲染层可伪造（P1）**：`recommendation:decide` 的 handler 把 `rest` 原样 `...(rest as any)` 展开进 `decide()`，preload 是 `decide(params: unknown)` 整包透传，`decideBatch` 同样直传 `inputs`。而 `decision_at` 写的是 `recommendations.updated_at`——**专家决策发生的时刻**。R9 已给 `task:create` 的内部 `business_at` 做过剥离，同一条纪律这里漏了。
+  - **落地**：`rule.ts` 增 `stripInternalDecisionFields()`，单条与批量入口都剥离。
+  - **反例门（非恒真，已实证）**：`TC65-R12-R13` 增 R14-①，经**真实 renderer** `window.api.recommendation.decide({... decision_at: '2000-01-01T00:00:00.000Z'})` 调用，断言三条缺一不可——调用必须真成功、`updated_at` 必须真被改写、且改成的不是伪造值。**第一版写成了恒真断言并已修**：交付库没有 `pending` 建议，不传 `expected_decision_status` 会被并发校验挡在写库之前（收据 `call.ok=false`），那样剥不剥离都"没被改成 2000 年"。修正后实测 `call.ok=true`、`updated_at` 由 `2026-08-28T13:36:00` 改写为服务端当前时刻；**把剥离回退后同一门实测 exit `1`，报错原文 `R14 渲染层伪造的 decision_at 被写进了 recommendations.updated_at：2000-01-01T00:00:00.000Z`**——洞是实的，断言也是实的。
+- **② 🔴 R12/R13 门是完全孤儿（P1）**：`test/v65-r12-r13.js` 没有 npm script、不被 R6 spawn、不在任何链里——**谁都不会跑它**。已并入 `test/v65-r6-field-artifact.js`（抽出 `runSpawnedGate()`，与 R7~R10 同一路径按文件名 spawn），生成交付工件即连带验证经营价格覆盖与驳回沉淀，manifest 增 `econ_sediment_gate` 段。
+- **③ 血缘写在用户可编辑的自由文本里（P2）**：R13 把 `[source_recommendations:...][source_tasks:...]` 塞进 `constraint_rules.rule_description`，而该列在规则中心详情面板**原样渲染**、在编辑抽屉进 **textarea 再原样存回**（`page-rules-center.js` 的 `erDesc`）——用户顺手删掉那段"乱码"，草稿就从驾驶舱待办里消失；且该组全部 rejected 主键都会进描述，`h101_outlet_temp` 一旦越过 60% 就是几百个 id 糊在人话里。
+  - **落地**：新增迁移 **v92**（迁移 head `v91` → `v92`）建 `constraint_rule_rejection_sources` 关联表（`ON DELETE CASCADE`），把既有草稿的标记一次性搬进去并从描述摘除；`checkAndSeedRejectionDrafts` 改为草稿与来源**同事务**写入，一条来源都挂不上就整笔回退，不留没有依据的草稿。
+  - **判据由 `all` 改为 `some`**：三条来源删掉一条，那个模式并没有被推翻，草稿仍成立；原 `all` 语义下删一条就整条待办消失。新增反例断言"删 1 条后计数不变、删光后归零"——**只断"删光归零"的话，`all` 与 `some` 分辨不出来**。
+  - **两个面统一判据**：`liveDraftRuleIds()` 是唯一事实源，`rule:countDraftRules` 同响应带回 `live_draft_rule_ids`，规则中心 `_ruleIsDraft` 据此判定。顺带修掉一个既有缺陷：规则中心读的是 `draftRes.count`（少一层 `data`），恒为 `undefined`，**Tab 徽标「N 待确认」从来没亮过**；驾驶舱那侧读 `r.data.count` 是对的。
+- **④ 本条自身引入并修掉的一个迁移缺陷（必须记下）**：v92 首版的 `assertV92()` 无守卫地查询 `constraint_rules`，而 v1/v2 老库夹具跑到 v92 时该表由更靠后的迁移建、此刻并不存在 → 抛 `no such table: constraint_rules` 并让**整包 v92 回滚**，完整 `verify` 实测 exit `1`（`1222 通过 / 2 失败`，两条均为 `M4` 老库升级链夹具）。这正是仓库既有教训「迁移不得依赖尚不存在的表/列」，本次是**断言**踩的坑而非 DDL。已用 `tableExists` 守住；另实测确认 `CREATE TABLE` 引用尚不存在的父表在 SQLite 下是允许的，FK 声明本身不是原因，不必为此拆成两套 schema。修复后 `verify` exit `0`（`1224 通过 / 0 失败 / 33 跳过`，共 `1257`）。
+- **实测**：`npm run build` exit `0`；**完整 `npm run verify` exit `0`（1224/0/33）**；`test:docs-truth`（DDL 事实源 `199` 表 / `2225` 列，+1 表恰为本次新表）、`test:doc-links`、`i18n:check`、`ipc-new-handler-gate`（730 channel）、`git diff --check` 均 exit `0`；`TC65-R12-R13` 在 v91 旧交付库上 exit `0`——该库开库时实跑 v92 迁移与回填，草稿 `id=44` 的来源 `910,911,912` 完整搬进关联表、描述已无标记、`live_draft_rule_ids=[44]`、删 1 条来源计数仍为 `1`、删光后为 `0`。
+- **越轴声明**：本条只修 IPC 边界、门的接线与血缘承载位置，不改 readiness 阈值、不改聚合门、不动交付库数据口径；未回填活动用户库，未执行 Git commit/push。
+
+### R15 · 语料多样性与合成锚点（已完成）
+
+- **实测事实**：交付库 `recommendations` 全表只有两个 target/direction —— `h101_outlet_temp/increase` `505/909=55.6%`，以及 R13 为触发沉淀而外挂的 `v65_rejection_sediment_anchor/increase` `3/3=100%`。后者在 `field_dictionary` 里**查无此行**。
+- **为什么算缺口**：用户从驾驶舱「待确认草稿规则」点进去，看到的是一条针对系统自己都不认识的字段的规则；而一个跑了三年、结案 114 单的系统，全部 909 条建议只调同一个位号的同一个方向。这是交付库"看起来像多年运行"的直接反例。
+- **要求**：让建议目标铺开到真实 `field_dictionary` / 图谱位号上，并让**某个真实字段**的驳回率自然越过 `≥3 且 ≥60%`，从而由真实语料自己产出草稿；随后移除 `v65_rejection_sediment_anchor` 锚点。**不得下调聚合门**，也不得直接 INSERT 规则。
+- **完成门（先红）**：`TC65-CORPUS-DIVERSITY` 修复前须实测 `distinct(target,direction) = 2` 且锚点字段不在字典中；修复后 distinct 显著上升、草稿来源字段全部可在 `field_dictionary` 查到、锚点字段行数为 `0`。反例：把语料塌回单一 target 后同一判据必须变红。
+
+### R16 · 交付库不得含未来日期（已完成）
+
+- **实测事实**：`analysis_tasks` 有 `36` 条 `created_at` 晚于生成日，`production_batches` 有 `30` 条 `end_time` 晚于生成日，最大均为 `2026-08-30`（跨度 1095 天自 `2023-09-01` 起算，超出生成日约两周）。
+- **要求**：三年窗口的结束端锚到生成日，而不是从固定起点加 1095 天。不接受"把未来行删掉"了事——那会在时间轴末端留一个缺口。
+- **完成门（先红）**：`TC65-NO-FUTURE-DATA` 修复前须实测未来行 `36 / 30`；修复后两者均为 `0`，且总跨度仍 ≥ `1080` 天、月份覆盖仍为 `36`（不能靠砍数据达标）。
+
+### R15 · 语料多样性与合成锚点（2026-08-16，Codex）
+
+- **范围与先红**：以旧交付副本 `E:\GitHub\Cogni-G-field-delivery-2026-08-15-r12-final-2` 做只读红态复核，`TC65-CORPUS-DIVERSITY` exit `0` 捕获原错误行为：target/direction 只有 `2` 组，分别为 `h101_outlet_temp/increase=505/909` 与不在 `field_dictionary` 的 `v65_rejection_sediment_anchor/increase=3/3`；锚点字段在字典中为 `false`。红态测试没有因红点难跑而放松断言。
+- **根因与落地**：删除生成器外挂的 `v65_rejection_sediment_anchor` 三条建议；把正式反馈链的建议目标按真实字段字典交错铺开：`h101_outlet_temp`、`dc101_top_pressure`、`c101_top_temp`、`calcination_temp`，仍经既有 recommendation/rejection workflow 产生沉淀，不直接 `INSERT` `constraint_rules`。其中真实 `h101_outlet_temp` 组自然达到 `405/509=79.57%`，不改 `≥3 且 ≥60%` 聚合门。
+- **绿态收据**：最终隔离交付库 `E:\GitHub\Cogni-G-field-delivery-2026-08-16-r15-r16-final-5` 的 `TC65-R15-R16` exit `0`；四组 target/direction 为 `h101_outlet_temp 509/405`、`dc101_top_pressure 200/50`、`c101_top_temp 150/50`、`calcination_temp 50/0`；草稿 `id=44`，来源字段全部能在 `field_dictionary` 找到，未知来源字段 `0`，锚点建议 `0`。把临时副本语料塌回单一 `h101_outlet_temp` 后 distinct 变为 `1` 且 `green=false`，反例成立。
+- **剔除范围**：不新增字段字典锚点、不降低驳回聚合门、不把规则写库绕过服务/仓储；活动用户库未修改，未回填旧 Excel 时序数据。
+- **越轴声明**：四组字段和一个合成草稿只证明演示语料与沉淀判定链路可运行，全部数据仍为 `SYNTHETIC_DEMO`，不构成现场字段覆盖、专家认可、模型质量或发布结论；未执行 Git commit/push。
+
+### R16 · 交付库不得含未来日期（2026-08-16，Codex）
+
+- **范围与先红**：以旧交付副本 `E:\GitHub\Cogni-G-field-delivery-2026-08-15-r12-final-2` 的 manifest 生成日为边界只读复核，`TC65-NO-FUTURE-DATA` exit `0` 捕获原错误行为：未来任务 `36` 条、未来批次 `30` 条，最大日期为 `2026-08-30`；没有把红态断言改松。
+- **根因与落地**：`seed-factory` 对三年请求按生成日 UTC 当天动态收口，保留 `2023-09-01` 起的完整历史轴；为保持 R9 既有 `2640` 条合成任务门而不制造未来数据，在历史窗内将少量半日 DCS 切片拆成六小时切片，确保三年批次密度仍达到 `2,190` 个锚。ML 训练/验证元数据同样使用实际计划窗口，不再固定写到 `2026-08-31`。
+- **绿态收据**：同一最终交付库 `TC65-R15-R16` exit `0`，生成日 cutoff 为 `2026-08-16T23:59:59.999`；未来任务 `0`、未来批次 `0`；任务 `created_at` 从 `2023-09-01T00:00:00` 到 `2026-08-16T12:00:00`，36 个月；批次从 `2023-09-01T00:00:00` 到 `2026-08-16T23:30:00`，36 个月，跨度 `1080.9791666665114` 天，满足 ≥1080。
+- **剔除范围**：没有删除末端未来行来凑门，也没有把时间跨度阈值改低；活动用户库未修改，旧 Excel 时序样本未参与判断。
+- **越轴声明**：这是生成器合成时间轴的边界修复，不证明现场历史数据连续性、数据新鲜度或生产运行事实；全部交付数据仍为 `SYNTHETIC_DEMO`，不构成现场或发布 Go/No-Go 结论；未执行 Git commit/push。
+
+### 第五轮非规格变更登记（2026-08-16，Codex）
+
+- `src/tools/seed-factory/service.ts`：为生成日收口新增动态三年跨度；为保住既有 R9 交付数量门，在历史窗内做少量切片密度补偿，不向未来补数据。
+- `test/v65-r6-field-artifact.js`：迁移头断言改为读取源码 `LATEST_MIGRATION_VERSION`；R15/R16 子门前写入同一生成日的临时 manifest 头，子门结束后覆盖为完整 manifest，并将 R15/R16 接入 R6。
+- `test/v65-r15-r16.js`：新增 R15/R16 只读红/绿门、临时副本坍缩反例和明确 `process.exit` 退出路径；不修改交付源库和活动用户库。
+- 本轮未新增数据库迁移；当前交付实测 head 为 `v92`，活动用户库仍按既有边界保持未触碰；未执行 Git commit/push。
+
+### R17 · 主协调者第五轮复核修正（2026-08-16，Claude）
+
+R15/R16 的实现经独立复算成立：R15 的四组 target/direction 全部能在 `field_dictionary` 查到，`h101_outlet_temp` 自然到 `405/509=79.6%`，**聚合门未被下调**，锚点建议为 `0`；R16 未来任务 `0`、未来批次 `0`，`2023-09-01`→`2026-08-16`、36 个月、2190 批次、跨度 `1080.98` 天。两个红态夹具重跑均 exit `0`，R15/R16 门这次**确实挂进了 R6**（3 处引用）。本条只修三处复核发现。
+
+- **① 🔴 「一键清除演示数据」在任何交付规模的库上都抛异常（P1）**：把 `-r15-r16-final-5` 交付库复制出来实跑 `demoDataService.clearNeedleCokeDemoData()`，得 `RangeError: Maximum call stack size exceeded`，栈顶是 `demo-data-service.js` 的 `deleteIn`。根因是 `deleteIn` 拼 `IN (?,?,…)` 一个 id 一个占位符再 `run(...values)` **把整个数组展开成函数实参**，而该库 `historian_observations` 有 **216312** 行。
+  - **两条上限都实测过，不是估算**：SQLite 编译常量 `SQLITE_MAX_VARIABLE_NUMBER` 二分实测为 **32766**（超一个即 `too many SQL variables`）；`run(...values)` 的实参展开在 V8 上于 **12.5 万~15 万之间**抛 RangeError（10 万通过、15 万失败）。216312 两条线全撞。
+  - **不是本轮引入**：上一版 `-r12-final-2` 有 219000 行，同样会崩。即这个能力**从来没有在真实规模上跑通过**；缓和点是整段包在 `db.transaction()` 里，抛错即回滚，fail-closed 而非删一半。
+  - **为什么门没抓到**：`TC65-DEMO-ISOLATION` 只生成 `spanDays:3` = **6 个批次**（verify 日志 `"generated":6`）。「一键清除仍彻底」这句话在 6 个批次上是**恒真**的——清理走的是 `id IN (…)`，只有列表长度越过上限才会暴露。门在 6 个批次上证明了这句话，对 2190 个批次一个字都没说。
+  - **落地**：`deleteIn` 分块（`ID_CHUNK=900`，不贴着 32766——老 SQLite 构建默认上限是 999），新增分块版 `selectIn` 替掉 `observationIds` 的单发收集；顺带把「逐个 id `db.prepare` 探测是否还被回执引用」（交付规模 = **21.6 万次语句编译**）并进 DELETE 的 `NOT EXISTS` 子句，语义不变。修复后同一交付库实测 **2753ms 跑完**，删除 216312 观测 + 216312 回执 + 216312 样本 + 2190 导入批次 + 2190 生产批次 + 2644 任务，全库 `pack_id` 残留 `{}`，二次清除删除数 `0`。
+- **② 沉淀草稿完全不在清除边界内（P2，R13/R15 新造）**：逐条读 `clearNeedleCokeDemoData` 的删除清单，`constraint_rules` / `constraint_rule_rejection_sources` **都不在里面**。①修好之后，草稿 `id=44`（`[草稿] h101_outlet_temp 升高方向历史高驳回`）会永久留在规则中心；而 S6 的两个残留探针（`markerResidue` / `originResidue`）**结构上看不见它**——规则表既没有 `pack_id` 也没有 `data_origin`。
+  - **落地**：在 `clearSyntheticSeedData` 事务内，删建议**之前**先记下"引用了演示建议的草稿"（删完这层关系就查不到了），事务末尾① 摘掉建议已不存在的来源行（正常路径由 FK `ON DELETE CASCADE` 做掉，含前一段删除的内置演示建议；老库未开 FK 时兜底）② 删掉"曾引用演示建议、且现在一条来源都不剩"的自动草稿。判据与 `ruleRepository.liveDraftRuleIds()` **同源**：没有来源的草稿就是死草稿。**混合来源的草稿仍有真实驳回撑着，来源行不空 → 不删。**
+- **③ V6.5 重门不在 `verify` 链内（P2，范围经自我更正后缩小）**：`test:v65-heavy`（s3-s5 / s7-s10 / s11 / s12 四门）与 `test:v65-r6-field-artifact` **不被 `verify` 触及**，只能靠人记得手动跑。
+  - **⚠ 本条我第一版判错了范围并已回退**：我最初断言"V6.5 全部十个门都不在链内"，据此往 `verify:body` 插了一行 `npm run test:v65-light`。**错在展开脚本依赖时从 `verify` 起算**——而 `verify` 就是 `node scripts/verify-runner.js` 一句，不含任何 `npm run`，从它出发展开必然一个门都找不到。正确起点是 `verify:body`。实际情况是 **`test:v65-light`（s1 + s2 + s6）早已挂在 `test:quality-gates` 里**，本轮新增的规模/草稿边界断言从一开始就在强制门内跑（同一次 `verify` 日志里 S6 收据出现两次，正是重复接线的证据）。插入行已撤回，`package.json` 恢复原状（`git diff --stat` 为空）。
+  - **留下的真问题**：heavy 四门 + R6 工件门确实无人调用。它们要生成三年语料并打交付包（heavy 实测跑到 s11 时已 **29 分钟**，我为给 `verify` 让机器主动终止，故 s11/s12 本轮**无结论、不是失败**），属发布路径量级，接进 `verify:body` 不合适。**正确归宿是 `verify:release` 还是独立发布门，涉及发布边界口径，本条不擅自改，见下方遗留。**
+- **反例门（三条红态全部实证，非恒真）**：`TC65-DEMO-ISOLATION` 扩出 `TC65-DEMO-SCALE` 与 `TC65-DEMO-DRAFT-BOUNDARY`。规模维度不靠"多生成几年"（那会把门拖成分钟级），而是在生成后直接注入 **33000** 条观测 + 回执把 id 列表撑到 **33600** > 32766，并**先断言这个数字真的越过了上限**，否则反例自身恒真。草稿边界造两条草稿把边界**两侧**都钉死：`packOnly`（来源全在包内）必须消失、`mixed`（一半来源挂在用户自建任务上）必须存活且用户侧来源行完好。实测三个红态：
+  - **RED-A**（取消分块）→ exit `1`，`SqliteError: too many SQL variables at deleteIn`；
+  - **RED-B**（去掉草稿清理）→ exit `1`，`一键清理后来源全在演示包内的驳回沉淀草稿仍残留在规则中心 1 !== 0`；
+  - **RED-C**（把草稿一律删光，即过度删除）→ exit `1`，`一键清理误删了仍有用户侧驳回证据支撑的草稿 0 !== 1`。
+- **④ 本条自身踩到并记下的一个陷阱**：验证红态时把补丁打在 `dist/` 上，再用 `npx tsc` 恢复——**`tsconfig.json` 开了 `incremental`，源码没变时 tsc 直接跳过 emit，dist 里的红态补丁原样留着**，导致一次 `test:v65-light` 假红。`npx tsc --force` 不是合法用法（`--force` 只配 `--build`）；正确做法是删掉 `tsconfig.tsbuildinfo` 再编译，并**回读 dist 确认补丁已消失**再判结论。
+- **实测**：`tsc` exit `0`；`npm run test:v65-light` exit `0`（三门全 GREEN，16 秒）；`TC65-DEMO-ISOLATION+TC65-DEMO-SCALE+TC65-DEMO-DRAFT-BOUNDARY+TC65-PRODUCTION-REJECTION` 收据 `scale.packObservationReceipts=33600 / leftAfterClear=0`、`draftBoundary.packOnlyDraftLeft=0 / mixedDraftLeft=1 / mixedDraftSources=[910] / userRecommendationLeft=1 / danglingDraftSources=0`、`markerResidue=0 / originResidue=0`、幂等成立、生产模式仍被 `RUNTIME_MODE_FORBIDDEN` 拒绝。
+  **完整 `npm run verify` 落盘退出码 `0`（627 秒；主回归 `通过 1224 / 失败 0 / 跳过 33`，共 `1257`，与上一轮持平）**；同一份日志里 S6 收据恰好出现 **1 次**（回退重复接线后的应有结果，也复证了它确实经 `test:quality-gates` 在链内跑）。`test:docs-truth`、`test:doc-links`、`git diff --check` 均 exit `0`。
+- **过程记录（一次不予援引的红）**：第二次完整 `verify` 落盘 exit `1`，卡在 `test:v63-r2-reachability` 的 `page.waitForFunction: Timeout 40000ms exceeded`（`test/v63-r2-reachability.js:244`，首启建管理员后等遮罩退场）。**判为负载敏感、非本轮回归**，依据有三条：① 同一次运行的主回归仍是 `1224/0/33`；② 同源码的前一次完整 `verify` 该门通过；③ 单独复跑两次均 **exit `0`、12 秒**，离 40 秒预算很远。该门的参数位置缺陷早已修好（源码有注释说明），贴界值问题已登记为 O64-6，**未量过耗时分布前不调数字**。另注意：后台任务通知回报的是外层复合命令的码（本次报 "exit code 0"），**成败一律以落盘文件为准**。
+- **遗留（已登记，未做）**：`test:v65-heavy` 与 `test:v65-r6-field-artifact` 仍不在任何强制链内。二者的运行代价属发布路径量级（heavy 实测 ≥29 分钟仍未跑完），**接进 `verify:body` 会把每次提交的门拖长**；正确归宿是 `verify:release` 或独立发布门，但该判断涉及发布边界口径，本条不擅自改，交由下一轮连同 R18/R19 一并裁定。
+- **越轴声明**：本条只修清除路径的批量语义、清除边界与门的接线，不改 readiness 阈值、不改驳回聚合门、不动交付库数据口径；未回填活动用户库，未执行 Git commit/push。
+
+### R18 · 草稿证据改为当前实时聚合（2026-08-16，Codex）
+
+- **先红**：在旧交付副本 `E:\GitHub\Cogni-G-field-delivery-2026-08-16-r15-r16-final-5` 上只读实跑 `TC65-DRAFT-EVIDENCE-FRESH`，草稿 `id=44` 的旧描述仍写 `14 条 / 64%`，而关联 `(h101_outlet_temp, increase)` 的当前语料为 `509` 条、拒绝 `405` 条、拒绝率 `79.5678%`；旧描述与当前事实不一致，红态断言成立。旧来源中另有 `5/9` 条来自 `LEGACY_EXISTING` 内置演示种子，未把这部分事实抹掉或改松。
+- **语义裁定与根因修复**：采用路线 **(a)**——描述只保留人话，不再写入触发瞬间的计数/比例；规则仓储通过 `constraint_rule_rejection_sources` 找到当前来源 target/direction，再由 `recommendationRepository.getRejectionEvidence()` 在读取时按当前 `recommendations` 聚合 `total/rejected/rate`，通过规则 IPC 返回并在规则中心列表与详情渲染“当前驳回证据”。v92 的来源关联表继续作为血缘事实，不把血缘重新塞回可编辑描述。
+- **绿态收据**：最终隔离交付目录 `E:\GitHub\Cogni-G-field-delivery-2026-08-16-r18-r19-final-8` 的 `TC65-R18-R19` exit `0`；真实 renderer → preload → rule IPC → repository 取到草稿 `id=44` 当前证据 `250` 条 / 拒绝 `200` 条 / `80%`，列表和详情均显示该实时值，描述不含旧快照数字。
+- **反例**：在临时副本新增一条 rejected recommendation（不更新原行，确保语料真的增长）后重新走真实 Electron/IPC 读取，当前值变为 `251/201/80.079681%`，同一断言仍成立；因此不是只在固定样本上比对文本。旧的 numeric snapshot 描述没有被改写为新的伪快照。
+- **范围与边界**：没有改变 `≥3 且 ≥60%` 聚合门，没有直接 INSERT 自动规则，没有回填/重导活动用户库；本项只证明隔离合成语料上的当前证据可追溯、可刷新，全部数据仍为 `SYNTHETIC_DEMO`。
+
+### R19 · 建议方向补齐 increase/decrease（2026-08-16，Codex）
+
+- **先红**：在旧交付副本上只读实跑 `TC65-DIRECTION-DIVERSITY`，`distinct(action_direction)=1`，仅有 `increase`，`decrease` 建议数为 `0`；红态断言照原规格成立，没有把方向判据改松。
+- **根因修复**：`seed-factory` 仍经正式 recommendation decision workflow 生成建议，仅按真实字段语义选择方向：`h101_outlet_temp` 组使用 `decrease`，`calcination_temp` 及其他目标使用 `increase`；驳回率和聚合阈值保持原值，不生成假状态、不为凑分布下调门槛。
+- **绿态收据**：同一 `TC65-R18-R19` exit `0`；当前有 `increase` 与 `decrease` 两个方向，并各自有完整的 `(target,direction)` 聚合组：`calcination_temp/increase=200/300=66.6667%`，`h101_outlet_temp/decrease=200/250=80%`。R15 的其余真实目标组仍保留，不以一组人工数据替代完整语料。
+- **反例**：把临时副本方向塌回单一方向后，`distinct_direction_count` 回到 `1`，绿态判据为 `false`；方向维度确实能被错误实现重新打红。
+- **范围与边界**：未改变聚合门、未新增字段字典锚点、未修改活动用户库；这只证明合成建议语料同时覆盖两个方向并能进入真实驳回聚合链，不能推出现场专家偏好或工艺结论。
+
+### 第六轮非规格变更与重门路由（2026-08-16，Codex）
+
+- **重门路由裁定**：新增显式 `npm run verify:v65-delivery -- --db-path <chemical-decision.db> --backup-dir <backups>`，编排顺序固定为 `build → test:v65-heavy → test:v65-r6-field-artifact`，各子进程直接传参并传播 exit code；不把三年 heavy/R6 量级拖进每次常规 `verify`，`test:v65-light` 继续由常规质量链负责轻门。`test:v65-delivery-routing` 对该契约有静态断言并已通过。
+- **最终全链实测**：`verify:v65-delivery` 在全新 `final-8` 目录 exit `0`；S3–S5、S7–S10、S11、S12、R6 字段制品、R7–R10 UI、R12–R13、R15–R16、R18–R19 全部取得 GREEN。最终 manifest 的 `user_version=92`、`quick_check=ok`，三件套 valid，恢复为 `COMMITTED`，`data_origin=SYNTHETIC_DEMO`、`conclusion=NO_FIELD_CONCLUSION`。
+- **最终工件**：主库 `E:\GitHub\Cogni-G-field-delivery-2026-08-16-r18-r19-final-8\chemical-decision.db`；R18/R19 收据为 `...\r18-r19-evidence\v65-r18-r19.json`；manifest 为 `...\v65-field-artifact-manifest.json`。这取代第五轮 `final-5` 成为包含本轮 R18/R19 证据的最终隔离副本；此前诊断目录均保留，不覆盖或删除。
+- **活动库与迁移**：未新增迁移，仓库/交付实测 head 保持 `v92`；活动用户库只读核验为 `v90`、`quick_check=ok`、`users=3`，现存规则仅 `source='manual'` 的 `32` 条、自动草稿 `0`。没有迁移、回填、重导，也没有使用旧 Excel 时序样本作判断。
+- **未完成的外部边界**：最终隔离工件与重门通过不等于现场字段、现场权限、真实灾备介质、签名发布或最终 Go/No-Go；未执行 Git commit/push。

@@ -71,8 +71,29 @@ async function renderRulesCenter() {
   return _renderRulesListTab();
 }
 
-// 草稿规则判定（自动从驳回生成且未启用）—— 渲染与行样式共用单一事实来源
-function _ruleIsDraft(r) { return r.source === 'auto_from_rejection' && !r.enabled; }
+// R14：仍有依据的草稿 id（来自 rule:countDraftRules 的同一判据），驾驶舱徽标读的也是它。
+var _rulesLiveDraftIds = null;
+
+// 草稿规则判定（自动从驳回生成、未启用、且来源驳回仍在）—— 渲染与行样式共用单一事实来源。
+// 光看 source+enabled 不够：来源驳回被删掉后，驾驶舱待办已经不再计它，规则中心却还
+// 把它列成"待确认"并允许激活——同一个对象在两个面上说法不一致，待办从提醒面消失、
+// 可操作对象却还在。故此处必须与 liveDraftRuleIds() 对齐。
+function _ruleIsDraft(r) {
+  if (!(r.source === 'auto_from_rejection' && !r.enabled)) return false;
+  // 拿不到活跃集合（IPC 失败）时退回旧判据：宁可多列一条待确认，也不要把真实草稿藏起来。
+  if (!_rulesLiveDraftIds) return true;
+  return _rulesLiveDraftIds.indexOf(r.id) !== -1;
+}
+
+function _renderRejectionEvidenceCell(rule) {
+  var evidence = rule && rule.rejection_evidence;
+  if (!_ruleIsDraft(rule) || !evidence) return '<span class="cell-empty">—</span>';
+  var rejected = Number(evidence.rejected_count || 0);
+  var total = Number(evidence.total_count || 0);
+  var rate = Math.round(Number(evidence.rejection_rate || 0) * 100);
+  return '<span class="txt-1line" title="' + escapeHtml(t('实时聚合')) + '">' +
+    escapeHtml(String(rejected) + '/' + String(total) + ' (' + String(rate) + '%)') + '</span>';
+}
 
 async function _renderRulesListTab() {
   // 动态计算：让内容行填满可视区域
@@ -89,7 +110,12 @@ async function _renderRulesListTab() {
       _ensureRulesScopeMap()
     ]);
     allRules = rulesRes || [];
-    _rulesDraftCount = (draftRes && draftRes.ok) ? (draftRes.count || 0) : 0;
+    // `ipcOk` 的形状是 {ok, data, auditId}——此处原先读 draftRes.count（少一层 data），
+    // 恒为 undefined，Tab 徽标因此从来没亮过。驾驶舱那侧读的是 r.data.count，是对的。
+    var draftData = (draftRes && draftRes.ok) ? (draftRes.data || {}) : null;
+    _rulesDraftCount = draftData && typeof draftData.count === 'number' ? draftData.count : 0;
+    _rulesLiveDraftIds = draftData && Array.isArray(draftData.live_draft_rule_ids)
+      ? draftData.live_draft_rule_ids : null;
   } catch (e) { /* ignore */ }
 
   var rules = allRules.filter(function(r) {
@@ -169,6 +195,9 @@ async function _renderRulesListTab() {
           return '<span class="txt-1line" title="' + escapeHtml(r.rule_name) + '">' + escapeHtml(r.rule_name) + '</span>' +
             (_ruleIsDraft(r) ? ' <span class="gw-tag tag-warning">' + t('待确认草稿') + '</span>' : '');
         } },
+        { key: 'rejection_evidence', label: t('当前驳回证据'), render: function(r) {
+          return _renderRejectionEvidenceCell(r);
+        } },
         { key: 'rule_type', label: t('规则类型'), align: 'center', render: function(r) {
           return '<span class="gw-tag tag-calling">' + escapeHtml(t(ruleTypeLabels[r.rule_type] || r.rule_type)) + '</span>';
         } },
@@ -188,7 +217,8 @@ async function _renderRulesListTab() {
         } },
         { key: 'ops', label: t('操作'), align: 'right', render: function(r) {
           return _ruleIsDraft(r)
-            ? '<button class="btn btn-success btn-sm" ' + gwAction('rules.confirmDraft', r.id) + '>' + t('确认启用') + '</button> ' +
+            ? '<button class="btn btn-outline btn-sm" ' + gwAction('rules.viewDetail', r.id) + '>' + t('详情') + '</button> ' +
+              '<button class="btn btn-success btn-sm" ' + gwAction('rules.confirmDraft', r.id) + '>' + t('确认启用') + '</button> ' +
               '<button class="btn btn-outline btn-sm" ' + gwAction('rules.ignoreDraft', r.id) + '>' + t('忽略') + '</button>'
             : '<button class="btn btn-outline btn-sm" ' + gwAction('rules.viewDetail', r.id) + '>' + t('详情') + '</button> ' +
               '<button class="btn btn-' + (r.enabled ? 'warning' : 'outline') + ' btn-sm" ' + gwAction('rules.toggleEnabled', r.id, !!r.enabled) + '>' + (r.enabled ? t('禁用') : t('启用')) + '</button> ' +
@@ -422,6 +452,19 @@ window.viewRuleDetail = async function(ruleId) {
     '</div>';
     if (rule.rule_description) {
       body += '<div style="margin-top:12px;padding:10px;background:var(--bg-tertiary);border-radius:4px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(rule.rule_description) + '</div>';
+    }
+    if (rule.rejection_evidence) {
+      var evidence = rule.rejection_evidence;
+      var evidenceRejected = Number(evidence.rejected_count || 0);
+      var evidenceTotal = Number(evidence.total_count || 0);
+      var evidenceRate = Math.round(Number(evidence.rejection_rate || 0) * 100);
+      body += '<div style="margin-top:12px;padding:10px;background:color-mix(in srgb, var(--warning) 9%, transparent);border:1px solid color-mix(in srgb, var(--warning) 28%, transparent);border-radius:4px;font-size:calc(12px * var(--font-scale))">' +
+        '<div style="font-weight:600;margin-bottom:6px">' + t('当前驳回证据') + ' · ' + t('实时聚合') + '</div>' +
+        '<div>' + escapeHtml(t('目标')) + '：' + escapeHtml(evidence.action_target_code) +
+          '　' + escapeHtml(t('方向')) + '：' + escapeHtml(evidence.action_direction) + '</div>' +
+        '<div>' + escapeHtml(t('驳回')) + '：' + escapeHtml(String(evidenceRejected) + '/' + String(evidenceTotal) + ' (' + String(evidenceRate) + '%)') +
+          '　' + escapeHtml(t('来源')) + '：' + escapeHtml(String(Number(evidence.source_recommendation_count || 0))) + ' ' + escapeHtml(t('建议数')) + '</div>' +
+      '</div>';
     }
     var footer = '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('关闭') + '</button>' +
       '<button class="btn btn-primary btn-sm" ' + gwAction('rules.viewDetailEdit', rule.id) + '>' + t('编辑') + '</button>';

@@ -59,11 +59,31 @@ export function computeProcessDerivativeFeatures(r: {
 }
 
 export class TaskRepository {
-  generateTaskCode(): string {
-    const now = new Date();
-    const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
+  generateTaskCode(at: Date = new Date()): string {
+    const dateStr = at.toISOString().slice(0, 10).replace(/-/g, '');
     const seq = uuidv4().slice(0, 8).toUpperCase();
     return `AT-${dateStr}-${seq}`;
+  }
+
+  /**
+   * 无时区的业务时间按 UTC 解释，保持“业务日期”与任务编码的日期前缀一致。
+   * 种子工厂传入的历史时间轴就是这种 ISO 本地表示；正常用户任务仍使用当前
+   * UTC 时间。非法锚点直接拒绝，不能静默回退到生成日。
+   */
+  private resolveBusinessTime(value: string | Date | null | undefined): Date {
+    if (value instanceof Date) {
+      if (!Number.isFinite(value.getTime())) throw new Error('任务业务时间无效');
+      return value;
+    }
+    if (value == null) return new Date();
+    const raw = String(value).trim();
+    if (!raw) throw new Error('任务业务时间无效');
+    const normalized = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw)
+      ? `${raw}Z`
+      : raw;
+    const parsed = new Date(normalized);
+    if (!Number.isFinite(parsed.getTime())) throw new Error(`任务业务时间无效：${value}`);
+    return parsed;
   }
 
   createTask(params: {
@@ -94,6 +114,11 @@ export class TaskRepository {
     production_batch_id?: string | null;
     /** 任务所属工艺。生产批次任务若未显式传入，则从批次权威字段派生。 */
     process_code?: string | null;
+    /**
+     * 合成数据/内部历史导入的业务时间锚点；IPC 入口会剥离该内部字段，
+     * 普通用户任务仍按当前时间生成编码。
+     */
+    business_at?: string | Date | null;
   }): AnalysisTask {
     const db = getDatabase();
     const runtimeMode = getActiveMode(db);
@@ -120,8 +145,8 @@ export class TaskRepository {
       processCode = batch.process_code;
       batchGrade = batch.data_quality_grade;
     }
-    const taskCode = this.generateTaskCode();
-    const now = new Date().toISOString();
+    const businessTime = this.resolveBusinessTime(params.business_at);
+    const now = businessTime.toISOString();
 
     // 阻断式校验：避免脏值落库（仅允许三种合法策略或 NULL）
     const VALID_POLICIES = new Set(['cloud_only', 'local_only', 'hybrid']);
@@ -148,13 +173,32 @@ export class TaskRepository {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    const result = stmt.run(
-      taskCode, params.task_name, params.task_type, params.task_source,
-      params.confidentiality_level, params.target_summary,
-      params.constraint_summary || null, params.expert_note || null,
-      params.creator_name, creatorUserId, now, now, forcedPolicy, cycleId, cyclePhase,
-      productionBatchId, processCode, runtimeMode, batchGrade
-    );
+    // analysis_tasks.task_code 保持 UNIQUE。UUID 碰撞极低，但唯一约束是最终
+    // 事实源；若恰好撞码，只重生成同一个业务日期的后缀，不改日期锚点。
+    let result: ReturnType<typeof stmt.run> | null = null;
+    let lastUniqueError: unknown = null;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const taskCode = this.generateTaskCode(businessTime);
+      try {
+        result = stmt.run(
+          taskCode, params.task_name, params.task_type, params.task_source,
+          params.confidentiality_level, params.target_summary,
+          params.constraint_summary || null, params.expert_note || null,
+          params.creator_name, creatorUserId, now, now, forcedPolicy, cycleId, cyclePhase,
+          productionBatchId, processCode, runtimeMode, batchGrade
+        );
+        break;
+      } catch (error) {
+        const message = String((error as { message?: unknown })?.message || error);
+        if (!/UNIQUE constraint failed:\s*analysis_tasks\.task_code/.test(message)) throw error;
+        lastUniqueError = error;
+      }
+    }
+    if (!result) {
+      throw lastUniqueError instanceof Error
+        ? lastUniqueError
+        : new Error('任务编码生成失败');
+    }
 
     return this.getTaskById(result.lastInsertRowid as number)!;
   }

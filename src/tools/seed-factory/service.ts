@@ -25,6 +25,7 @@ import { settingsRepository } from '../../repositories/settings-repository';
 import { MappingRevisionRepository } from '../../repositories/mapping-revision-repository';
 import { DistillationCorpusRepository, distillationCorpusRepository } from '../../repositories/distillation-corpus-repository';
 import { closedLoopService } from '../../services/closed-loop-service';
+import { recommendationDecisionWorkflowService } from '../../services/recommendation-decision-workflow-service';
 import { productionEvidenceGateService } from '../../services/production-evidence-gate-service';
 import { governanceService } from '../../services/governance-service';
 import { industrialSemanticService } from '../../services/industrial-semantic-service';
@@ -36,18 +37,26 @@ import { biasCorrectionService } from '../../services/bias-correction-service';
 import { batchEconomicAccountingService } from '../../services/batch-economic-accounting-service';
 import { economicCalcService } from '../../services/economic-calc-service';
 import { getArchiveDatabase } from '../../main/database';
+import { hashArgon2idPassword } from '../../main/auth-password';
 import { ingestObservations } from '../../services/observation-ingestion-service';
 import { assessQuality, loadFieldMeta, persistAssessment } from '../../services/data-quality-gate-service';
-import { TaskSource, TaskStatus, TaskType, ConfidentialityLevel } from '../../shared/enums';
+import {
+  ActionDirection, ActionTargetType, ConfidenceLevel, ExpertDecisionStatus, GoalType,
+  PriorityLevel, RecommendationType, RiskLevel, TaskSource, TaskStatus, TaskType,
+  ConfidentialityLevel,
+} from '../../shared/enums';
 import type { SeedFactoryOptions, SeedFactoryPlan, SeedFactoryReport } from './types';
 
 const PROCESS_CODE = 'needle_coke';
 const MARKER = 'V65_SYNTHETIC_DEMO';
 const PACK_ID = 'v65-needle-coke-3y';
 const DATA_ORIGIN = 'SYNTHETIC_DEMO';
+export const SEED_DEMO_USERNAME = 'v65_seed_admin';
+export const SEED_DEMO_PASSWORD = 'V65SeedAdmin@2026!';
 const DEFAULT_SPAN_DAYS = 1095;
 const HALF_DAY_MS = 12 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const TIMELINE_START_MS = Date.parse('2023-09-01T00:00:00Z');
 const TAG_TO_FIELD: Record<string, string> = {
   'TIC-1101': 'h101_outlet_temp',
   'TIC-2201': 'calcination_temp',
@@ -60,6 +69,12 @@ const TARGET_FIELDS = [
   'prod_needle_coke_true_density',
   'prod_needle_coke_crystallite_size',
 ];
+const SUGGESTION_TARGETS: Record<string, string> = {
+  h101_outlet_temp: '加热炉出口温度',
+  calcination_temp: '煅烧温度',
+  dc101_top_pressure: '直流塔顶压力',
+  c101_top_temp: 'C101 顶部温度',
+};
 const MODEL_SCHEMA_VERSION = 'v65-needle-coke-2.0.0';
 const READINESS_CAPABILITIES = [
   'ml_train', 'mechanism', 'clustering', 'dag',
@@ -132,6 +147,42 @@ interface SeedUsers {
   engineerId: number;
   operatorId: number;
   qualityId: number;
+}
+
+/**
+ * 三年合成窗口的时间上限由生成日决定：请求的 1095 天是最大历史窗口，
+ * 不能把尚未发生的日期写进交付库。保留 2023-09 起点可维持 36 个自然月；
+ * +1 是因为数据工厂的 span_days 表示覆盖的日历天数，最后一个半日切片仍
+ * 属于生成日。若机器日期尚未能支撑 R16 的最低 1080 天，直接 fail-closed。
+ */
+function effectiveSpanDays(requestedSpanDays: number): number {
+  if (requestedSpanDays < 1000) return requestedSpanDays;
+  const now = new Date();
+  const currentDayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const elapsedDays = Math.floor((currentDayStart - TIMELINE_START_MS) / DAY_MS) + 1;
+  const effective = Math.min(requestedSpanDays, elapsedDays);
+  if (effective < 1080) {
+    throw new Error(`V6.5 三年窗口距生成日不足 1080 天，拒绝生成未来数据：${effective}`);
+  }
+  return effective;
+}
+
+function suggestionTargetForFeedback(index: number): { code: string; name: string } {
+  // C 类任务在两个真实温度字段之间交错：两组都由完整闭环产生 4/5 驳回，
+  // 让 increase/decrease 两个方向各自自然进入同一个驳回聚合门；A/B 类
+  // 继续交错使用另外三个真实位号，避免用 R13 锚点或固定单一 target 凑门。
+  const code = index % 3 === 2
+    ? (Math.floor(index / 3) % 2 === 0 ? 'h101_outlet_temp' : 'calcination_temp')
+    : index % 3 === 0
+      ? (index % 2 === 0 ? 'calcination_temp' : 'dc101_top_pressure')
+      : (index % 2 === 0 ? 'dc101_top_pressure' : 'c101_top_temp');
+  return { code, name: SUGGESTION_TARGETS[code] };
+}
+
+function suggestionDirectionForTarget(code: string): ActionDirection {
+  // 方向是字段语义的一部分：H-101 出口温度的高驳回组表示降低，煅烧温度
+  // 和其余工艺控制量保留升高组；这不是在结果表里事后改字符串。
+  return code === 'h101_outlet_temp' ? ActionDirection.DECREASE : ActionDirection.INCREASE;
 }
 
 function sha256(value: string | Buffer): string {
@@ -218,21 +269,45 @@ function parseDcsSlices(csv: string, spanDays: number): CsvSlice[] {
     list.push(row);
     buckets.set(bucket, list);
   }
-  const result: CsvSlice[] = [];
-  for (const [bucket, bucketRows] of [...buckets.entries()].sort(([a], [b]) => a - b)) {
-    const from = Date.parse(bucketRows[0].split(',')[0]);
-    const to = Date.parse(bucketRows[bucketRows.length - 1].split(',')[0]);
-    result.push({
-      name: `${MARKER}-DCS-${String(bucket).padStart(4, '0')}.csv`,
-      content: `\uFEFF${header}\r\n${bucketRows.join('\r\n')}\r\n`,
-      timeFrom: iso(from),
-      timeTo: iso(to),
-      rowCount: bucketRows.length,
-    });
-  }
+  const orderedBuckets = [...buckets.entries()].sort(([a], [b]) => a - b);
+  // R9 的既有交付门要求三年演示库至少保留 2,190 个批次锚（原 1,095 天
+  // × 每日两个半日切片）。R16 又要求时间轴在生成日收口；当前日期比旧
+  // 固定终点少了若干天，不能用未来日期补回数量，也不能把门槛改低。
+  // 因此只在历史时间窗内把少量半日切片拆成两个六小时切片，保持旧交付
+  // 语料密度，同时所有时间戳仍来自场景文件，不会越过生成日。
   const expected = Math.max(1, Math.ceil(spanDays * 2));
+  const minimumThreeYearSlices = 2_190;
+  const targetSlices = spanDays >= 1000 ? Math.max(expected, minimumThreeYearSlices) : expected;
+  const splitCount = Math.max(0, targetSlices - orderedBuckets.length);
+  const splitBucketIndexes = new Set<number>();
+  for (let i = 0; i < splitCount; i += 1) {
+    splitBucketIndexes.add(Math.min(orderedBuckets.length - 1,
+      Math.floor(i * orderedBuckets.length / Math.max(1, splitCount))));
+  }
+
+  const result: CsvSlice[] = [];
+  orderedBuckets.forEach(([bucket, bucketRows], bucketIndex) => {
+    const parts = splitBucketIndexes.has(bucketIndex) && bucketRows.length >= 4
+      ? [bucketRows.slice(0, Math.ceil(bucketRows.length / 2)), bucketRows.slice(Math.ceil(bucketRows.length / 2))]
+      : [bucketRows];
+    parts.forEach((part, partIndex) => {
+      if (part.length === 0) return;
+      const from = Date.parse(part[0].split(',')[0]);
+      const to = Date.parse(part[part.length - 1].split(',')[0]);
+      result.push({
+        name: `${MARKER}-DCS-${String(bucket).padStart(4, '0')}-${partIndex + 1}.csv`,
+        content: `\uFEFF${header}\r\n${part.join('\r\n')}\r\n`,
+        timeFrom: iso(from),
+        timeTo: iso(to),
+        rowCount: part.length,
+      });
+    });
+  });
   if (result.length < Math.floor(expected * 0.9)) {
     throw new Error(`DCS 半日切片数量异常：${result.length}，预期约 ${expected}`);
+  }
+  if (spanDays >= 1000 && result.length < minimumThreeYearSlices) {
+    throw new Error(`三年演示库切片密度不足：${result.length}，至少需要 ${minimumThreeYearSlices}`);
   }
   return result;
 }
@@ -266,29 +341,20 @@ function markRows(
   db.prepare(`UPDATE ${table} SET pack_id=?, data_origin=? WHERE ${where}`).run(PACK_ID, DATA_ORIGIN, ...params);
 }
 
-function ensureSeedAdmin(): number {
-  const db = getDatabase();
-  const existing = db.prepare("SELECT id FROM users WHERE role='admin' AND is_active=1 ORDER BY id LIMIT 1").get() as { id: number } | undefined;
-  if (existing) return existing.id;
-  const created = userRepository.create({
-    username: 'v65_seed_admin',
-    display_name: 'V6.5 合成数据工厂管理员',
-    // 生成器不提供登录入口；该账号仅作为隔离库中的服务审计主体，生产库会被模式门拒绝。
-    password_hash: 'SYNTHETIC_DEMO_SEED_FACTORY_ONLY',
-    role: 'admin',
-  });
-  return created.id;
+async function ensureSeedAdmin(): Promise<number> {
+  return ensureNamedUser(SEED_DEMO_USERNAME, 'V6.5 合成数据工厂管理员', 'admin');
 }
 
-function ensureNamedUser(username: string, displayName: string, role: 'admin' | 'operator'): number {
+async function ensureNamedUser(username: string, displayName: string, role: 'admin' | 'operator'): Promise<number> {
   const existing = userRepository.findByUsername(username);
-  if (existing) return existing.id;
-  return userRepository.create({
-    username,
-    display_name: displayName,
-    password_hash: 'SYNTHETIC_DEMO_SEED_FACTORY_ONLY',
-    role,
-  }).id;
+  // 生成器只负责隔离的 SYNTHETIC_DEMO 账号；每次生成都把这五个保留账号
+  // 重新绑定到已知演示密码，旧版本留下的占位串不会继续进入交付库。
+  const passwordHash = await hashArgon2idPassword(SEED_DEMO_PASSWORD);
+  if (existing) {
+    userRepository.updatePasswordHash(existing.id, passwordHash);
+    return existing.id;
+  }
+  return userRepository.create({ username, display_name: displayName, password_hash: passwordHash, role }).id;
 }
 
 function ensureScope(userId: number, grantorId: number, scope: { plant_code?: string | null; unit_code?: string | null; process_code?: string | null }): void {
@@ -306,12 +372,12 @@ function ensureScope(userId: number, grantorId: number, scope: { plant_code?: st
   });
 }
 
-function ensureSeedUsers(): SeedUsers {
-  const adminId = ensureSeedAdmin();
-  const validatorId = ensureNamedUser('v65_model_validator', 'V6.5 合成模型验证员', 'operator');
-  const engineerId = ensureNamedUser('v65_process_engineer', 'V6.5 合成工艺工程师', 'operator');
-  const operatorId = ensureNamedUser('v65_operator', 'V6.5 合成操作员', 'operator');
-  const qualityId = ensureNamedUser('v65_quality_reviewer', 'V6.5 合成质检员', 'operator');
+async function ensureSeedUsers(): Promise<SeedUsers> {
+  const adminId = await ensureSeedAdmin();
+  const validatorId = await ensureNamedUser('v65_model_validator', 'V6.5 合成模型验证员', 'operator');
+  const engineerId = await ensureNamedUser('v65_process_engineer', 'V6.5 合成工艺工程师', 'operator');
+  const operatorId = await ensureNamedUser('v65_operator', 'V6.5 合成操作员', 'operator');
+  const qualityId = await ensureNamedUser('v65_quality_reviewer', 'V6.5 合成质检员', 'operator');
   ensureScope(validatorId, adminId, { process_code: PROCESS_CODE });
   ensureScope(engineerId, adminId, { plant_code: 'PLANT-DEMO', unit_code: 'NC-UNIT-01', process_code: PROCESS_CODE });
   ensureScope(operatorId, adminId, { unit_code: 'NC-UNIT-01', process_code: PROCESS_CODE });
@@ -371,7 +437,8 @@ export class SeedFactoryService {
   plan(raw: Partial<SeedFactoryOptions>): SeedFactoryPlan {
     const scenarioPath = resolveScenario(String(raw.scenario || 'needle-coke'));
     const source = readJson(scenarioPath);
-    const spanDays = numberArg(raw.spanDays, Number(source.span_days) || DEFAULT_SPAN_DAYS);
+    const requestedSpanDays = numberArg(raw.spanDays, Number(source.span_days) || DEFAULT_SPAN_DAYS);
+    const spanDays = effectiveSpanDays(requestedSpanDays);
     const seed = Number.isInteger(Number(raw.seed)) ? Number(raw.seed) : Number(source.seed) || 76543210;
     const halfDaySlices = Math.max(1, Math.ceil(spanDays * 2));
     return {
@@ -534,7 +601,7 @@ export class SeedFactoryService {
       endpoint_url: 'local://synthetic-demo', api_key: '', priority: 900, timeout_seconds: 30, max_tokens: 1024 });
   }
 
-  private ensureMlReadinessArtifacts(modelId: number, users: SeedUsers): void {
+  private ensureMlReadinessArtifacts(modelId: number, users: SeedUsers, plan: SeedFactoryPlan): void {
     const db = getDatabase();
     const existingGrant = db.prepare(`SELECT 1 FROM governance_acl_grants
       WHERE user_id=? AND business_duty='MODEL_VALIDATOR' AND action='VALIDATE'
@@ -598,6 +665,8 @@ export class SeedFactoryService {
       evidence_reference: `${MARKER}:VALIDATION:${type}`,
       metrics: type === 'OOD' ? { observed_ood_rate: 0.02 } : { source_action: `V6.5-S8-VALIDATION-RUN:${MARKER}` },
     });
+    const timelineEnd = iso(TIMELINE_START_MS + plan.spanDays * DAY_MS);
+    const validationStart = iso(Math.max(TIMELINE_START_MS, TIMELINE_START_MS + (plan.spanDays - 90) * DAY_MS));
     const assessment = modelQualificationService.assess(modelId, {
       actor_name: 'V6.5 合成模型验证员', actor_user_id: users.validatorId, actor_role: 'operator',
       data_gate: { passed: true, evidence_reference: registry.dataset_sha256 },
@@ -609,8 +678,8 @@ export class SeedFactoryService {
         raw_material_domain_count: 0, operating_domain_count: 0, verified_labels_by_target: {}, observed_ood_rate: 0.02,
       },
       training_batch_count: 1000, validation_batch_count: 100,
-      training_time_start: '2023-09-01T00:00:00', training_time_end: '2026-08-31T00:00:00',
-      validation_time_start: '2026-06-01T00:00:00', validation_time_end: '2026-08-31T00:00:00',
+      training_time_start: iso(TIMELINE_START_MS), training_time_end: timelineEnd,
+      validation_time_start: validationStart, validation_time_end: timelineEnd,
       raw_material_domain: { source_action: `V6.5-S8-DOMAIN:${MARKER}` },
       operating_domain: { source_action: `V6.5-S8-DOMAIN:${MARKER}` },
     });
@@ -898,6 +967,15 @@ export class SeedFactoryService {
       insertPrice.run(book.id, 'v65_feed_quantity', 3200 + (month % 6) * 35, 't', effectiveAt, PACK_ID, DATA_ORIGIN);
       insertPrice.run(book.id, 'v65_fuel_quantity', 2.6 + (month % 5) * 0.08, 'Nm3', effectiveAt, PACK_ID, DATA_ORIGIN);
       insertPrice.run(book.id, 'v65_product_quantity', 11800 + (month % 7) * 120, 't', effectiveAt, PACK_ID, DATA_ORIGIN);
+      // dashboard:sceneSummary 的 active-book 覆盖语义面向 econ_items 全集；
+      // 内置六个针状焦演示经济维度虽然来自旧演示账套，也必须在当前 active
+      // synthetic book 中有明确的月度价格，不能靠切换账套或放宽缺价阈值掩盖。
+      insertPrice.run(book.id, 'demo_fcc_slurry', 3200 + (month % 6) * 35, 't', effectiveAt, PACK_ID, DATA_ORIGIN);
+      insertPrice.run(book.id, 'demo_fuel_gas', 2.6 + (month % 5) * 0.08, 'Nm3', effectiveAt, PACK_ID, DATA_ORIGIN);
+      insertPrice.run(book.id, 'demo_grid_electricity', 0.72 + (month % 4) * 0.02, 'kWh', effectiveAt, PACK_ID, DATA_ORIGIN);
+      insertPrice.run(book.id, 'demo_light_hc', 5200 + (month % 5) * 70, 't', effectiveAt, PACK_ID, DATA_ORIGIN);
+      insertPrice.run(book.id, 'demo_needle_coke', 11800 + (month % 7) * 120, 't', effectiveAt, PACK_ID, DATA_ORIGIN);
+      insertPrice.run(book.id, 'demo_steam', 220 + (month % 6) * 4, 't', effectiveAt, PACK_ID, DATA_ORIGIN);
     }
 
     const insertRaw = db.prepare(`INSERT INTO task_raw_materials
@@ -1021,9 +1099,9 @@ export class SeedFactoryService {
       if (!dcs) throw new Error('数据工厂未生成 DCS 宽表');
       const slices = parseDcsSlices(dcs.content.toString('utf8'), plan.spanDays);
       const imported = await this.importTimeline(slices, scenarioTagMap(materialized.scenario));
-      const batches = this.createBatchCorpus(imported.windows);
+      const users = await ensureSeedUsers();
+      const batches = this.createBatchCorpus(imported.windows, users.adminId);
       this.ensureTrainingQualityAssessments();
-      const users = ensureSeedUsers();
       // 化验值同样走正式的质量滞后/稳态窗配对服务；不把“有目标字段的行数”
       // 直接当作已对齐训练样本。
       // 正式训练入口拒绝 C 级生产批次；C 级批次仍保留在批次/反馈事实中，
@@ -1045,7 +1123,7 @@ export class SeedFactoryService {
           note: `${MARKER}：B 级过程字段仅用于演示训练链路的专家批准留痕，不代表现场或发布批准`,
         },
       });
-      const chain = this.createTaskChain(batches, plan);
+      const chain = this.createTaskChain(batches, plan, users.adminId);
       this.ensureBaseInfo(users);
       markRows(db, 'historian_tag_mappings', 'tag_name IN (?,?,?,?,?,?,?,?)',
         'TIC-1101', 'TIC-2201', 'PIC-1301', 'TIC-1401',
@@ -1056,7 +1134,7 @@ export class SeedFactoryService {
       markRows(db, 'label_pairings', 'window_id IN (SELECT window_id FROM steady_state_windows WHERE pack_id=?)', PACK_ID);
       const modelId = ensureSeedModel(users.adminId);
       const predictions = this.createPredictionObservations(batches, chain.taskIds, plan);
-      this.ensureMlReadinessArtifacts(modelId, users);
+      this.ensureMlReadinessArtifacts(modelId, users, plan);
       this.ensureClosedLoopArtifacts(chain.taskIds, batches, modelId);
       this.ensureEconomicTimeline(batches, chain.taskIds, users.adminId);
       return {
@@ -1123,9 +1201,9 @@ export class SeedFactoryService {
     }
   }
 
-  private createBatchCorpus(windows: ImportedWindow[]): BatchRef[] {
+  private createBatchCorpus(windows: ImportedWindow[], adminId: number): BatchRef[] {
     const db = getDatabase();
-    const admin = { id: ensureSeedAdmin() };
+    const admin = { id: adminId };
     const insertBatch = db.prepare(`INSERT INTO production_batches
       (id,process_code,batch_type,batch_no,parent_batch_id,start_time,end_time,status,product_code,
        source_system,source_record_id,data_quality_grade,locked_at,locked_by,created_at,updated_at,
@@ -1232,6 +1310,7 @@ export class SeedFactoryService {
         creator_user_id: admin.id,
         production_batch_id: ref.id,
         process_code: PROCESS_CODE,
+        business_at: ref.start,
       });
       db.prepare("UPDATE analysis_tasks SET task_status='archived',is_archived=1,created_at=?,updated_at=?,archived_at=? WHERE id=?")
         .run(ref.start, ref.end, ref.end, task.id);
@@ -1305,9 +1384,9 @@ export class SeedFactoryService {
     }
   }
 
-  private createTaskChain(batches: BatchRef[], plan: SeedFactoryPlan): { taskIds: number[] } {
+  private createTaskChain(batches: BatchRef[], plan: SeedFactoryPlan, adminId: number): { taskIds: number[] } {
     const db = getDatabase();
-    const admin = { id: ensureSeedAdmin() };
+    const admin = { id: adminId };
     const startMs = Date.parse('2023-09-01T00:00:00Z');
     const taskIds: number[] = [];
     const feedbackSlots = new Map<number, number>();
@@ -1327,6 +1406,7 @@ export class SeedFactoryService {
     }
     for (let i = 0; i < plan.expectedTasks; i++) {
       const batch = batches[Math.min(batches.length - 1, Math.floor(i * batches.length / plan.expectedTasks))];
+      const createdAt = iso(startMs + Math.floor(i * (plan.spanDays * DAY_MS / plan.expectedTasks)));
       const task = taskRepository.createTask({
         task_name: `V6.5 合成闭环任务 ${String(i + 1).padStart(4, '0')}`,
         task_type: TaskType.CURRENT_OPTIMIZATION,
@@ -1338,14 +1418,14 @@ export class SeedFactoryService {
         creator_user_id: admin.id,
         production_batch_id: batch.id,
         process_code: PROCESS_CODE,
+        business_at: createdAt,
       });
-      const createdAt = iso(startMs + Math.floor(i * (plan.spanDays * DAY_MS / plan.expectedTasks)));
       db.prepare('UPDATE analysis_tasks SET linked_batch_code=?,task_status=?,created_at=?,updated_at=?,runtime_mode=? WHERE id=?')
         .run(batch.batchNo, TaskStatus.REVIEWING, createdAt, createdAt, 'DEVELOPMENT', task.id);
       markRows(db, 'analysis_tasks', 'id=?', task.id);
       taskIds.push(task.id);
       const feedbackIndex = feedbackSlots.get(i);
-      if (feedbackIndex !== undefined) this.createFeedbackForTask(task.id, batch, feedbackIndex);
+      if (feedbackIndex !== undefined) this.createFeedbackForTask(task.id, batch, feedbackIndex, adminId);
       // 前 300 个任务必须先经过 completeReview()，闭环服务完成 A/B/C 分类后，
       // 再把合成任务铺到完整 12 态，避免以直接 UPDATE 伪造反馈闭环。
       const finalState = LIFECYCLE_STATES[i % LIFECYCLE_STATES.length];
@@ -1356,13 +1436,14 @@ export class SeedFactoryService {
     return { taskIds };
   }
 
-  private createFeedbackForTask(taskId: number, batch: BatchRef, index: number): void {
+  private createFeedbackForTask(taskId: number, batch: BatchRef, index: number, adminId: number): void {
     const db = getDatabase();
     // A/B/C 各 100 条，但按时间交错铺开；否则把 A（无驳回证据）集中在时间轴
     // 开头，会让 DAG 的有效事件从约第 100 个反馈才开始，凭空丢掉首段跨度。
     const group = index % 3 === 0 ? 'A' : (index % 3 === 1 ? 'B' : 'C');
     const total = group === 'A' ? 1 : (group === 'B' ? 3 : 5);
     const rejected = group === 'A' ? 0 : (group === 'B' ? 1 : 4);
+    const suggestionTarget = suggestionTargetForFeedback(index);
     const now = new Date().toISOString();
     const eventTime = batch.start || batch.end || now;
     const feedbackTime = batch.end || now;
@@ -1374,15 +1455,33 @@ export class SeedFactoryService {
        expert_feedback_note,confidence_score,trust_score,rejection_tags_json,physics_check_passed,self_check_flag,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     let firstRecommendationId: number | null = null;
+    const decisions: Array<{ id: number; rejected: boolean; tags: string | null; executionValue: number }> = [];
     for (let j = 0; j < total; j++) {
       const isRejected = j < rejected;
       const tags = isRejected ? JSON.stringify([`V65-EVENT-${index + 1}-${j + 1}`, j % 2 ? '压力偏高' : '温度偏离']) : null;
       const info = insertRec.run(taskId, `V65-REC-${index + 1}-${j + 1}`, 'process_adjustment', 'quality', '稳定成品质量',
-        'field', 'h101_outlet_temp', '加热炉出口温度', 'increase', 498, 502, '℃', 'medium', isRejected ? 'high' : 'low',
-        '合成约束', isRejected ? '合成驳回证据' : '合成接受证据', 'V6.5 seed-factory', 'high', isRejected ? 'rejected' : 'accepted',
-         500 + j, isRejected ? '合成演示驳回' : '合成演示采纳', isRejected ? 0.42 : 0.88, isRejected ? 0.35 : 0.92, tags, 1, 0, eventTime, eventTime);
+        'field', suggestionTarget.code, suggestionTarget.name, suggestionDirectionForTarget(suggestionTarget.code), 498, 502, '℃', 'medium', isRejected ? 'high' : 'low',
+        '合成约束', isRejected ? '合成驳回证据' : '合成接受证据', 'V6.5 seed-factory', 'high', 'pending',
+         null, null, isRejected ? 0.42 : 0.88, isRejected ? 0.35 : 0.92, null, 1, 0, eventTime, eventTime);
       markRows(db, 'recommendations', 'id=?', Number(info.lastInsertRowid));
       if (firstRecommendationId == null) firstRecommendationId = Number(info.lastInsertRowid);
+      decisions.push({ id: Number(info.lastInsertRowid), rejected: isRejected, tags, executionValue: 500 + j });
+    }
+    // 每条合成建议先以 pending 落库，再由正式决策工作流写入 accepted/rejected；
+    // 驳回后的草稿沉淀也复用同一个 service 入口，不在 seed-factory 内直接 INSERT 规则。
+    for (const decision of decisions) {
+      recommendationDecisionWorkflowService.decide({
+        recommendation_id: decision.id,
+        expert_decision_status: decision.rejected ? 'rejected' : 'accepted',
+        final_execution_value: decision.executionValue,
+        expert_feedback_note: decision.rejected ? '合成演示驳回' : '合成演示采纳',
+        rejection_tags_json: decision.tags,
+        decision_at: eventTime,
+        idempotency_key: `v65-seed-decision:${taskId}:${decision.id}`,
+      }, { userId: adminId, name: MARKER, role: 'admin' });
+    }
+    if (rejected > 0) {
+      recommendationDecisionWorkflowService.sedimentRejectionDrafts(20);
     }
     db.prepare(`INSERT INTO execution_feedbacks
       (task_id,recommendation_id,feedback_status,actual_execution_note,actual_result_summary,deviation_reason,

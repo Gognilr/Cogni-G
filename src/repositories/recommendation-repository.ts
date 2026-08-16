@@ -214,6 +214,8 @@ export class RecommendationRepository {
     final_execution_value?: number;
     expert_feedback_note?: string;
     rejection_tags_json?: string | null;
+    /** 合成历史回放可传业务发生时间；普通 UI 决策不传则使用当前时间。 */
+    updated_at?: string;
   }, expectedDecisionStatus?: string): Recommendation | null {
     // 驳回时强制校验驳回原因非空
     if (params.expert_decision_status === ExpertDecisionStatus.REJECTED) {
@@ -232,7 +234,7 @@ export class RecommendationRepository {
       }
     }
     const db = getDatabase();
-    const now = new Date().toISOString();
+    const now = params.updated_at || new Date().toISOString();
     const result = db.prepare(`
       UPDATE recommendations
       SET expert_decision_status = ?, final_execution_value = ?, expert_feedback_note = ?,
@@ -406,15 +408,19 @@ export class RecommendationRepository {
     total_count: number;
     rejected_count: number;
     rejection_rate: number;
+    source_recommendation_ids: number[];
+    source_task_ids: number[];
   }> {
     const db = getDatabase();
-    return db.prepare(`
+    const rows = db.prepare(`
       SELECT
         action_target_code,
         action_direction,
         COUNT(*) AS total_count,
         SUM(CASE WHEN expert_decision_status = 'rejected' THEN 1 ELSE 0 END) AS rejected_count,
-        CAST(SUM(CASE WHEN expert_decision_status = 'rejected' THEN 1 ELSE 0 END) AS REAL) / COUNT(*) AS rejection_rate
+        CAST(SUM(CASE WHEN expert_decision_status = 'rejected' THEN 1 ELSE 0 END) AS REAL) / COUNT(*) AS rejection_rate,
+        GROUP_CONCAT(CASE WHEN expert_decision_status = 'rejected' THEN id END) AS source_recommendation_ids,
+        GROUP_CONCAT(DISTINCT CASE WHEN expert_decision_status = 'rejected' THEN task_id END) AS source_task_ids
       FROM recommendations
       GROUP BY action_target_code, action_direction
       HAVING total_count >= 3 AND rejection_rate >= 0.6
@@ -426,7 +432,60 @@ export class RecommendationRepository {
       total_count: number;
       rejected_count: number;
       rejection_rate: number;
+      source_recommendation_ids: string | null;
+      source_task_ids: string | null;
     }>;
+    const parseIds = (value: string | null): number[] => String(value || '')
+      .split(',')
+      .map(item => Number(item))
+      .filter(item => Number.isInteger(item) && item > 0);
+    return rows.map(row => ({
+      action_target_code: row.action_target_code,
+      action_direction: row.action_direction,
+      total_count: row.total_count,
+      rejected_count: row.rejected_count,
+      rejection_rate: row.rejection_rate,
+      source_recommendation_ids: parseIds(row.source_recommendation_ids),
+      source_task_ids: parseIds(row.source_task_ids),
+    }));
+  }
+
+  /**
+   * R18：读取某个 target/direction 组的当前驳回证据。
+   *
+   * 草稿规则只保存来源关联，不保存第一次越过阈值时的统计快照；规则中心
+   * 需要的数字必须从当前 recommendations 重算，避免语料继续增长后用户
+   * 看到已经过期的“总数/驳回率”。
+   */
+  getRejectionEvidence(actionTargetCode: string, actionDirection: string): {
+    action_target_code: string;
+    action_direction: string;
+    total_count: number;
+    rejected_count: number;
+    rejection_rate: number;
+  } | null {
+    const db = getDatabase();
+    const row = db.prepare(`
+      SELECT action_target_code, action_direction,
+             COUNT(*) AS total_count,
+             COALESCE(SUM(CASE WHEN expert_decision_status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected_count
+        FROM recommendations
+       WHERE action_target_code = ? AND action_direction = ?
+       GROUP BY action_target_code, action_direction
+    `).get(actionTargetCode, actionDirection) as {
+      action_target_code: string;
+      action_direction: string;
+      total_count: number;
+      rejected_count: number;
+    } | undefined;
+    if (!row || row.total_count <= 0) return null;
+    return {
+      action_target_code: row.action_target_code,
+      action_direction: row.action_direction,
+      total_count: Number(row.total_count),
+      rejected_count: Number(row.rejected_count),
+      rejection_rate: Number(row.rejected_count) / Number(row.total_count),
+    };
   }
 
   /**

@@ -183,10 +183,41 @@ export class DemoDataService {
       if (!tableExists(table)) return;
       addRemoved(table, Number(db.prepare(`DELETE FROM ${ident(table)} WHERE ${where}`).run(...params).changes || 0));
     };
-    const deleteIn = (table: string, column: string, values: readonly unknown[]): void => {
+    /**
+     * 单条 SQL 能绑定的参数上限。两条硬约束（2026-08-16 在本仓库实测）：
+     *   ① SQLite 编译常量 `SQLITE_MAX_VARIABLE_NUMBER` = 32766，超一个即 `too many SQL variables`；
+     *   ② `stmt.run(...values)` 的实参展开在 V8 上于 12.5 万~15 万之间抛
+     *      `RangeError: Maximum call stack size exceeded`。
+     * 交付规模的演示包有 216312 条 historian_observations，两条线全撞——「一键清除演示数据」
+     * 在任何真实规模的库上从来没有跑通过。因此所有 id 列表一律分块，不假设"够小"。
+     * 取 900 而不是贴着 32766：老 SQLite 构建的默认上限是 999，留余量比压榨批大小重要。
+     */
+    const ID_CHUNK = 900;
+    const chunked = <T>(values: readonly T[]): T[][] => {
+      const out: T[][] = [];
+      for (let offset = 0; offset < values.length; offset += ID_CHUNK) {
+        out.push(values.slice(offset, offset + ID_CHUNK));
+      }
+      return out;
+    };
+    const deleteIn = (table: string, column: string, values: readonly unknown[], extraWhere?: string): void => {
       if (!tableExists(table) || values.length === 0 || !has(table, column)) return;
-      const placeholders = values.map(() => '?').join(',');
-      deleteWhere(table, `${ident(column)} IN (${placeholders})`, ...values);
+      for (const chunk of chunked(values)) {
+        const placeholders = chunk.map(() => '?').join(',');
+        const where = `${ident(column)} IN (${placeholders})${extraWhere ? ` AND ${extraWhere}` : ''}`;
+        deleteWhere(table, where, ...chunk);
+      }
+    };
+    /** 分块版 `SELECT DISTINCT col WHERE match IN (...)`，与 deleteIn 受同一组上限约束。 */
+    const selectIn = (table: string, column: string, matchColumn: string, values: readonly unknown[]): unknown[] => {
+      if (!tableExists(table) || values.length === 0 || !has(table, column) || !has(table, matchColumn)) return [];
+      const seen = new Set<unknown>();
+      for (const chunk of chunked(values)) {
+        const rows = db.prepare(`SELECT DISTINCT ${ident(column)} AS value FROM ${ident(table)}
+          WHERE ${ident(matchColumn)} IN (${chunk.map(() => '?').join(',')})`).all(...chunk) as Array<{ value: unknown }>;
+        for (const row of rows) if (row.value !== null && row.value !== undefined) seen.add(row.value);
+      }
+      return [...seen];
     };
     const deleteForeignKeyChildren = (parentTable: string, parentColumn: string, values: readonly unknown[]): void => {
       if (!tableExists(parentTable) || values.length === 0) return;
@@ -231,11 +262,16 @@ export class DemoDataService {
       const historianMappingIds = collect('historian_tag_mappings', 'id', 'pack_id=?', packId);
       const syntheticProfileIds = collect('source_profiles', 'profile_id',
         '(applicable_scope=? OR created_by_name=?)', 'V6.5 SYNTHETIC_DEMO', V65_SYNTHETIC_MARKER);
-      const observationIds = importBatchIds.length && tableExists('historian_observation_sources')
-        ? (db.prepare(`SELECT DISTINCT observation_id AS value FROM historian_observation_sources
-             WHERE batch_id IN (${importBatchIds.map(() => '?').join(',')})`).all(...importBatchIds) as Array<{ value: unknown }>)
-          .map(row => row.value)
-        : [];
+      const observationIds = selectIn('historian_observation_sources', 'observation_id', 'batch_id', importBatchIds);
+      // 沉淀草稿（R13/R14）的血缘挂在关联表上，规则表本身没有 pack_id。必须在删除演示建议
+      // **之前**记下"引用了演示建议的草稿"，删完就再也查不到这层关系了。
+      const packRecommendationIds = [...new Set<unknown>([
+        ...collect('recommendations', 'id', 'pack_id=?', packId),
+        ...selectIn('recommendations', 'id', 'task_id', taskIds),
+      ])];
+      const draftRuleIdsTouchingPack = selectIn(
+        'constraint_rule_rejection_sources', 'rule_id', 'recommendation_id', packRecommendationIds,
+      );
 
       // 经济运行与证据/闭环子表。
       deleteIn('economic_calculation_lines', 'run_id', runIds);
@@ -286,9 +322,11 @@ export class DemoDataService {
       deleteIn('label_pairings', 'window_id', windowIds);
       deleteIn('historian_import_mapping_receipts', 'batch_id', importBatchIds);
       deleteIn('historian_mapping_exceptions', 'import_batch_id', importBatchIds);
-      deleteIn('historian_observations', 'observation_id', observationIds.filter(id => !db.prepare(
-        'SELECT 1 FROM historian_observation_sources WHERE observation_id=? LIMIT 1'
-      ).get(id)));
+      // 上一行已删掉本包的回执行，这里只删「不再被任何回执引用」的 canonical 观测行。
+      // 原实现对每个 id 单独 db.prepare 探测——交付规模是 21.6 万次语句编译；判定条件
+      // 直接并进 DELETE 后，语义不变（本语句期间不再有回执行被删）而只剩分块的几百条 SQL。
+      deleteIn('historian_observations', 'observation_id', observationIds,
+        'NOT EXISTS (SELECT 1 FROM historian_observation_sources s WHERE s.observation_id = "historian_observations".observation_id)');
       deleteMarked('historian_samples');
       deleteForeignKeyChildren('steady_state_windows', 'window_id', windowIds);
       deleteMarked('steady_state_windows');
@@ -333,6 +371,21 @@ export class DemoDataService {
       deleteMarked('econ_price_books');
       deleteMarked('field_dictionary');
       deleteMarked('ml_readiness_configuration');
+
+      // 驳回沉淀草稿（V6.5 R13/R14）：constraint_rules 没有 pack_id，也没有 data_origin，
+      // 之前完全不在清除边界内——演示建议删光后，草稿规则会永久留在规则中心当残渣，
+      // 而 S6 的 pack_id / data_origin 残留探针结构上看不见它。
+      // ① 先摘掉建议已不存在的来源行：正常路径由 FK ON DELETE CASCADE 做掉（含
+      //    clearNeedleCokeDemoData 前一段删掉的内置演示建议），老库未开 FK 时这里兜底；
+      // ② 再删掉「曾引用演示建议、且现在一条来源都不剩」的自动草稿。判据与
+      //    ruleRepository.liveDraftRuleIds() 同源：没有来源的草稿就是死草稿。
+      //    混合来源的草稿仍有真实驳回撑着，来源行不空 → 不删。
+      if (tableExists('constraint_rule_rejection_sources') && tableExists('recommendations')) {
+        deleteWhere('constraint_rule_rejection_sources', 'recommendation_id NOT IN (SELECT id FROM recommendations)');
+      }
+      deleteIn('constraint_rules', 'id', draftRuleIdsTouchingPack,
+        `source='auto_from_rejection' AND NOT EXISTS (
+           SELECT 1 FROM constraint_rule_rejection_sources s WHERE s.rule_id = "constraint_rules".id)`);
 
       // seed-factory 只创建这四个隔离账号；删除其授权即可，保留账号本身不影响生产数据外键。
       if (tableExists('users')) {

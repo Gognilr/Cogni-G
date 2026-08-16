@@ -58,6 +58,11 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     if (cu && params) {
       params = { ...params, creator_user_id: cu.id, creator_name: params.creator_name || cu.display_name };
     }
+    // business_at 只供合成工厂/内部历史导入使用，不能由渲染进程伪造历史日期。
+    if (params && typeof params === 'object' && Object.prototype.hasOwnProperty.call(params, 'business_at')) {
+      const { business_at: _businessAt, ...safeParams } = params;
+      params = safeParams;
+    }
     // P0-A3：cycle_id 存在性校验——不存在则降级为 null（不阻断建任务，符合降级哲学）
     if (params && params.cycle_id != null) {
       if (!cycleRepository.getCycle(params.cycle_id)) {

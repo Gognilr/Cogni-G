@@ -6025,6 +6025,8 @@ window.__I18N_EN = {
 
   // ── #5① 规则中心约束规则 Tab 描述（2026-06-25）──
   "可视化构建触发条件→动作规则，条件命中时自动拦截/告警；Draft 草稿需人工审核确认后生效。": "Visually build trigger-condition → action rules; matching conditions trigger auto-intercept/alert. Draft rules require manual review before taking effect.",
+  "当前驳回证据": "Current rejection evidence",
+  "实时聚合": "Live aggregation",
 
   // ── §A 数据导入中心四段式首屏卡（2026-06-25）──
   "这是什么": "What is this",
@@ -9356,6 +9358,10 @@ window.__I18N_EN = {
   '执行并冻结 OOD 验证': 'Run and freeze OOD validation',
   '扩充域覆盖或重新训练以降低 OOD': 'Expand domain coverage or retrain to reduce OOD',
   'PRODUCTION_THRESHOLD_CONFIGURATION_MISSING': 'Production threshold configuration missing',
+  '尚无已发布模型': 'No published model is available yet',
+  '该工艺尚无已发布模型，暂不能评估生产证据；请先在模型治理中激活正式模型。': 'This process has no published model yet, so production evidence cannot be evaluated. Activate an approved model in Model Governance first.',
+  '模型登记读取失败': 'Model registry lookup failed',
+  '读不到模型登记（{code}），因此无法判断是否有已发布模型，也无法评估生产证据；请重试或联系管理员。': 'The model registry could not be read ({code}), so whether a published model exists is unknown and production evidence cannot be evaluated. Retry or contact an administrator.',
   'CONFIRMED_BATCH_MISSING': 'Confirmed production batch missing',
   'QUALITY_GRADE_MISSING': 'Quality grade missing',
   'QUALITY_GRADE_C': 'Quality grade C is blocked',

@@ -247,9 +247,12 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     }
   });
 
-  // P5-3 驳回沉淀：统计待确认草稿数量（Tab 徽标用）
+  // P5-3 驳回沉淀：统计待确认草稿数量（Tab 徽标用）。
+  // R14：同一响应里带回 live_draft_rule_ids——规则中心据此判定"哪些还算草稿"，
+  // 和驾驶舱徽标共用 liveDraftRuleIds() 这一个判据，两个面不会各说各话。
   ipcMain.handle('rule:countDraftRules', () => {
-    return ipcOk({ count: ruleRepository.countDraftRules() });
+    const ids = ruleRepository.liveDraftRuleIds();
+    return ipcOk({ count: ids.length, live_draft_rule_ids: ids });
   });
 
   // 约束规则导出为 Excel（规则中心"📤 导出"按钮）
@@ -574,6 +577,19 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     }
   });
 
+  /**
+   * `decision_at` 只供合成工厂/内部历史回放锚定业务时间，它写的是
+   * `recommendations.updated_at`——专家决策发生的时刻。渲染进程不得伪造该时刻：
+   * preload 的 `decide(params: unknown)` 是整包透传，handler 这里若原样展开，
+   * 任何渲染层调用方都能把"专家什么时候驳回的"改成任意值。
+   * 与 `task:create` 剥离内部 `business_at` 是同一条纪律。
+   */
+  const stripInternalDecisionFields = (params: unknown): Record<string, unknown> => {
+    if (!params || typeof params !== 'object') return {};
+    const { decision_at: _decisionAt, ...safe } = params as Record<string, unknown>;
+    return safe;
+  };
+
   ipcMain.handle('recommendation:decide', async (_event, firstArg: any, secondArg?: any) => {
     if (firstArg === null || firstArg === undefined) throw new Error('recommendation:decide 缺少参数');
     // 兼容两种调用方式：
@@ -593,7 +609,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     ctx.assertPositiveInt(recommendation_id, 'recommendation_id');
     ctx.assertEntityAccess('recommendation', recommendation_id, 'write');
     const user = ctx.currentUser();
-    const workflowResult = recommendationDecisionWorkflowService.decide({ recommendation_id, ...(rest as any) }, {
+    const workflowResult = recommendationDecisionWorkflowService.decide({ recommendation_id, ...(stripInternalDecisionFields(rest) as any) }, {
       userId: user.id, name: user.display_name || user.username, role: user.role,
     });
     const decideResult = Object.assign(workflowResult.recommendation, {
@@ -643,8 +659,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     if (status === 'rejected' && !workflowResult.idempotent) {
       Promise.resolve().then(() => {
         try {
-          const patterns = recommendationRepository.aggregateRejectionPatterns(20);
-          ruleRepository.checkAndSeedRejectionDrafts(patterns);
+          recommendationDecisionWorkflowService.sedimentRejectionDrafts(20);
         } catch (e) {
           log.warn(`[P5-3] 驳回沉淀检查失败（忽略）: ${e}`);
         }
@@ -661,7 +676,12 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       ctx.assertPositiveInt(input?.recommendation_id, 'recommendation_id');
       ctx.assertEntityAccess('recommendation', input.recommendation_id, 'write');
     }
-    return ipcOk(recommendationDecisionWorkflowService.decideBatch(inputs, {
+    // 批量入口同样剥离——只堵单条的话，绕道 decideBatch 就能伪造决策时刻。
+    const safeInputs = inputs.map(input => ({
+      ...stripInternalDecisionFields(input),
+      recommendation_id: input.recommendation_id,
+    })) as typeof inputs;
+    return ipcOk(recommendationDecisionWorkflowService.decideBatch(safeInputs, {
       userId: user.id, name: user.display_name || user.username, role: user.role,
     }));
   });

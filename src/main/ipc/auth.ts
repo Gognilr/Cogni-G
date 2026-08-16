@@ -1,8 +1,8 @@
 import { makeLogger } from '../logger';
 const log = makeLogger('IPC/Auth');
 import { ipcMain, app } from 'electron';
-import crypto from 'crypto';
-import { argon2id, argon2Verify } from 'hash-wasm';
+import { argon2Verify } from 'hash-wasm';
+import { hashArgon2idPassword } from '../auth-password';
 import { IpcContext } from '../ipc-context';
 import { setIsAuthenticated, setCurrentUser, getCurrentUser, setIsQuitting } from '../ipc-context';
 import { settingsRepository } from '../../repositories/settings-repository';
@@ -18,8 +18,9 @@ import { BoundedKeyedRateLimiter } from '../utils/bounded-keyed-rate-limiter';
 import { getDatabase } from '../database';
 import { validateAccountPassword } from '../utils/account-password-policy';
 
-// Argon2id 参数常量（OWASP 推荐）
-const ARGON2_PARAMS = { parallelism: 1, iterations: 3, memorySize: 65536, hashLength: 32 } as const;
+// 对外保留原有命名位置；实现参数由 auth-password.ts 单一来源维护。
+export { ARGON2_PARAMS } from '../auth-password';
+
 // 全局配置、行业包与破坏性系统操作不属于 operator 的任务级操作面；UI 隐藏不是授权边界。
 const ADMIN_ONLY_CAPABILITY_OPS = new Set([
   'graph.edit', 'graph.reset', 'pack.import', 'collab.import', 'demo.manage', 'model.qualification.assess',
@@ -67,8 +68,7 @@ function authCommitError(error: unknown) {
 
 // ── 辅助：对密码进行 Argon2id 哈希 ──────────────────────────────────────────
 async function hashPassword(password: string): Promise<string> {
-  const salt = crypto.randomBytes(16);
-  return argon2id({ password, salt, ...ARGON2_PARAMS, outputType: 'encoded' });
+  return hashArgon2idPassword(password);
 }
 
 function passwordPolicyError(password: unknown) {

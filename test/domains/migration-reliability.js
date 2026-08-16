@@ -39,6 +39,9 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.5 R14：v92 的产物是驳回沉淀草稿的来源关联表（血缘从可编辑描述迁出）。
+      92: { drop: mig.V92_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='constraint_rule_rejection_sources'" },
       // V6.5 S6/S8/S11：v91 的产物是演示来源列、readiness 配置表和 econ_prices 时态主键。
       91: { drop: mig.V91_REVERSE_SQL,
             check: "SELECT 1 FROM pragma_table_info('econ_prices') WHERE name='effective_at'" },

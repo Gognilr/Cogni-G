@@ -1,5 +1,6 @@
 import { getDatabase } from '../main/database';
 import { recommendationRepository } from '../repositories/recommendation-repository';
+import { ruleRepository } from '../repositories/rule-repository';
 import { stableContentSha256, WorkflowActor, workflowService } from './workflow-service';
 
 export class DecisionWorkflowError extends Error {
@@ -15,6 +16,8 @@ export interface DecisionInput {
   final_execution_value?: number | null;
   expert_feedback_note?: string | null;
   rejection_tags_json?: string | null;
+  /** 合成历史事实回放的业务发生时间；真实 UI 决策省略，默认当前时间。 */
+  decision_at?: string | null;
   expected_decision_status?: string;
   idempotency_key?: string;
 }
@@ -29,12 +32,17 @@ class RecommendationDecisionWorkflowService {
   decide(input: DecisionInput, actor: WorkflowActor): DecisionResult {
     const db = getDatabase();
     const expected = String(input.expected_decision_status || 'pending');
+    const decisionAt = input.decision_at == null ? undefined : String(input.decision_at).trim() || undefined;
+    if (decisionAt && !Number.isFinite(Date.parse(decisionAt))) {
+      throw new DecisionWorkflowError('INVALID_PARAM', 'decision_at 必须是有效时间');
+    }
     const payload = {
       recommendation_id: input.recommendation_id,
       expert_decision_status: input.expert_decision_status,
       final_execution_value: input.final_execution_value == null ? null : input.final_execution_value,
       expert_feedback_note: String(input.expert_feedback_note || '').trim() || null,
       rejection_tags_json: input.rejection_tags_json || null,
+      decision_at: decisionAt || null,
       expected_decision_status: expected,
       actor_user_id: actor.userId == null ? null : actor.userId,
     };
@@ -66,12 +74,24 @@ class RecommendationDecisionWorkflowService {
             final_execution_value: input.final_execution_value == null ? undefined : input.final_execution_value,
             expert_feedback_note: input.expert_feedback_note == null ? undefined : input.expert_feedback_note,
             rejection_tags_json: input.rejection_tags_json,
+            updated_at: decisionAt,
           }, expected);
         },
       });
       if (!decided) throw new DecisionWorkflowError('STATE_CONFLICT', '建议决策未落库');
       return { recommendation: decided, idempotent: false, idempotencyKey };
     })();
+  }
+
+  /**
+   * P5-3：由正式建议决策路径共享的驳回沉淀入口。
+   *
+   * IPC 和合成数据工厂都必须走这里，避免一边通过工作流落库、一边绕过工作流
+   * 直接拼 constraint_rules。RuleRepository 负责指纹去重、来源标记和草稿落库。
+   */
+  sedimentRejectionDrafts(limit = 20): number {
+    const patterns = recommendationRepository.aggregateRejectionPatterns(limit);
+    return ruleRepository.checkAndSeedRejectionDrafts(patterns);
   }
 
   decideBatch(inputs: DecisionInput[], actor: WorkflowActor): {

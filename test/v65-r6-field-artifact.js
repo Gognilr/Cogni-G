@@ -78,6 +78,58 @@ function runSeedFactoryCli(dbPath, stdoutPath, stderrPath) {
   });
 }
 
+function runR7R10UiGate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r7-r10-ui.js', artifactDir, evidenceDir);
+}
+
+/**
+ * R14：R12/R13 门原先没有 npm script、也没有被任何链引用——一个谁都不会跑的门。
+ * 它和 R7~R10 一样需要外部交付目录，所以同样挂在 R6 下：生成交付工件就顺带验证
+ * 经营价格覆盖与驳回沉淀，不另立一个孤儿入口。
+ */
+function runR12R13Gate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r12-r13.js', artifactDir, evidenceDir);
+}
+
+/** R15/R16：交付库生成后验证真实语料目标域和生成日时间边界。 */
+function runR15R16Gate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r15-r16.js', artifactDir, evidenceDir);
+}
+
+/** R18/R19：规则中心当前证据与建议方向多样性。 */
+function runR18R19Gate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r18-r19.js', artifactDir, evidenceDir);
+}
+
+function runSpawnedGate(fileName, artifactDir, evidenceDir) {
+  return new Promise((resolve, reject) => {
+    const gatePath = path.join(root, 'test', fileName);
+    const child = spawn(process.execPath, [
+      '--no-sandbox', gatePath,
+      '--artifact-dir', artifactDir,
+      '--mode', 'green',
+      '--evidence-dir', evidenceDir,
+    ], {
+      cwd: root,
+      env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stdout = [];
+    const stderr = [];
+    child.stdout.on('data', chunk => stdout.push(Buffer.from(chunk)));
+    child.stderr.on('data', chunk => stderr.push(Buffer.from(chunk)));
+    child.once('error', reject);
+    child.once('close', code => {
+      const out = Buffer.concat(stdout).toString('utf8');
+      const err = Buffer.concat(stderr).toString('utf8');
+      const lines = out.trim().split(/\r?\n/).filter(Boolean);
+      let result = null;
+      try { result = lines.length ? JSON.parse(lines[lines.length - 1]) : null; } catch (_) { /* assertion below reports raw output */ }
+      resolve({ code, stdout: out, stderr: err, result });
+    });
+  });
+}
+
 async function main() {
   const dbPath = requiredPath('--db-path');
   const artifactDir = path.dirname(dbPath);
@@ -115,6 +167,7 @@ async function main() {
 
     await app.whenReady();
     database = require(path.join(root, 'dist', 'main', 'database'));
+    const { LATEST_MIGRATION_VERSION } = require(path.join(root, 'dist', 'main', 'db-migrations'));
     const { archiveMaintenanceService } = require(path.join(root, 'dist', 'services', 'archive-maintenance-service'));
     const { mlReadinessService } = require(path.join(root, 'dist', 'services', 'ml-readiness-service'));
     backupService = require(path.join(root, 'dist', 'services', 'backup-service')).backupService;
@@ -155,7 +208,7 @@ async function main() {
       steady_state_windows: count(db, 'SELECT COUNT(*) AS n FROM steady_state_windows WHERE pack_id=?', 'v65-needle-coke-3y'),
       economic_prices: count(db, 'SELECT COUNT(*) AS n FROM econ_prices WHERE pack_id=?', 'v65-needle-coke-3y'),
     };
-    assert.strictEqual(sourceCounts.user_version, 91);
+    assert.strictEqual(sourceCounts.user_version, LATEST_MIGRATION_VERSION);
     assert.strictEqual(sourceCounts.quick_check, 'ok');
     assert.ok(sourceCounts.historian_samples >= 200000 && sourceCounts.production_batches >= 2000
       && sourceCounts.steady_state_windows >= 2000 && sourceCounts.economic_prices >= 30);
@@ -186,18 +239,89 @@ async function main() {
     assert.deepStrictEqual(restoredReadiness, sourceReadiness, 'R6 恢复前后 readiness 返回不一致');
     assert.ok(fs.existsSync(path.join(restoreDir, 'ml', 'models')), 'R6 恢复后 ML 目录缺失');
 
+    const uiEvidenceDir = path.join(artifactDir, 'r7-r10-evidence');
+    const uiGate = await runR7R10UiGate(artifactDir, uiEvidenceDir);
+    assert.strictEqual(uiGate.code, 0,
+      `R7~R10 真实产品入口门失败：${uiGate.stderr.slice(-4000)}${uiGate.stdout.slice(-4000)}`);
+    assert.ok(uiGate.result && uiGate.result.gate === 'TC65-R7-R10-UI',
+      `R7~R10 UI 收据缺失：${uiGate.stdout.slice(-4000)}`);
+
+    const econEvidenceDir = path.join(artifactDir, 'r12-r13-evidence');
+    const econGate = await runR12R13Gate(artifactDir, econEvidenceDir);
+    assert.strictEqual(econGate.code, 0,
+      `R12~R13 门失败：${econGate.stderr.slice(-4000)}${econGate.stdout.slice(-4000)}`);
+    assert.ok(econGate.result && econGate.result.gate === 'TC65-R12-R13',
+      `R12~R13 收据缺失：${econGate.stdout.slice(-4000)}`);
+
+    // R15/R16 的生成日边界必须从交付 manifest 读取，而完整 manifest 还要
+    // 等所有子门结束后才能写入；先落一个最小临时头，末尾再用完整收据覆盖。
+    // 这样子门读取的是同一生成日，不会退回用文件 mtime 或当前时间猜边界。
+    const artifactGeneratedAt = new Date().toISOString();
+    fs.writeFileSync(manifestPath, `${JSON.stringify({
+      gate: 'TC65-FIELD-ARTIFACT-PROVISIONAL',
+      generated_at: artifactGeneratedAt,
+      db_path: dbPath,
+      data_origin: 'SYNTHETIC_DEMO',
+      conclusion: 'NO_FIELD_CONCLUSION',
+    }, null, 2)}\n`, 'utf8');
+
+    const corpusTimeEvidenceDir = path.join(artifactDir, 'r15-r16-evidence');
+    const corpusTimeGate = await runR15R16Gate(artifactDir, corpusTimeEvidenceDir);
+    assert.strictEqual(corpusTimeGate.code, 0,
+      `R15~R16 门失败：${corpusTimeGate.stderr.slice(-4000)}${corpusTimeGate.stdout.slice(-4000)}`);
+    assert.ok(corpusTimeGate.result && corpusTimeGate.result.gate === 'TC65-R15-R16',
+      `R15~R16 收据缺失：${corpusTimeGate.stdout.slice(-4000)}`);
+
+    const draftEvidenceDir = path.join(artifactDir, 'r18-r19-evidence');
+    const draftEvidenceGate = await runR18R19Gate(artifactDir, draftEvidenceDir);
+    assert.strictEqual(draftEvidenceGate.code, 0,
+      `R18~R19 门失败：${draftEvidenceGate.stderr.slice(-4000)}${draftEvidenceGate.stdout.slice(-4000)}`);
+    assert.ok(draftEvidenceGate.result && draftEvidenceGate.result.gate === 'TC65-R18-R19',
+      `R18~R19 收据缺失：${draftEvidenceGate.stdout.slice(-4000)}`);
+
     const artifactManifest = {
       gate: 'TC65-FIELD-ARTIFACT',
-      generated_at: new Date().toISOString(),
+      generated_at: artifactGeneratedAt,
       db_path: dbPath,
       backup_paths: { main: mainBackup, archive: archiveBackup, ml: mlBackup },
       restore_check_dir: restoreDir,
       cli: { command: `electron --no-sandbox dist/tools/seed-factory/cli.js --scenario needle-coke --span-days 1095 --seed 76543210 --db-path ${dbPath}`, exit_code: cli.code },
       source_counts: sourceCounts,
       source_readiness: sourceReadiness,
+      demo_credentials: {
+        username: 'v65_seed_admin',
+        password: 'V65SeedAdmin@2026!',
+        data_origin: 'SYNTHETIC_DEMO',
+        scope: '仅限本交付副本的演示登录；不得作为现场或生产凭据',
+      },
       backup_id: backupIds[0],
       assets: integrity.map(item => ({ path: item.filePath, bytes: item.bytes, sha256: item.sha256, valid: item.verify.valid })),
       restore: { success: restored.success, state: restored.state, readiness_equal: true },
+      ui_gate: {
+        gate: 'TC65-R7-R10-UI',
+        exit_code: uiGate.code,
+        receipt_path: path.join(uiEvidenceDir, 'v65-r7-r10-ui.json'),
+        screenshot_path: path.join(uiEvidenceDir, 'dashboard-final.png'),
+        result: uiGate.result,
+      },
+      econ_sediment_gate: {
+        gate: 'TC65-R12-R13',
+        exit_code: econGate.code,
+        receipt_path: path.join(econEvidenceDir, 'v65-r12-r13.json'),
+        result: econGate.result,
+      },
+      corpus_time_gate: {
+        gate: 'TC65-R15-R16',
+        exit_code: corpusTimeGate.code,
+        receipt_path: path.join(corpusTimeEvidenceDir, 'v65-r15-r16.json'),
+        result: corpusTimeGate.result,
+      },
+      draft_evidence_direction_gate: {
+        gate: 'TC65-R18-R19',
+        exit_code: draftEvidenceGate.code,
+        receipt_path: path.join(draftEvidenceDir, 'v65-r18-r19.json'),
+        result: draftEvidenceGate.result,
+      },
       data_origin: 'SYNTHETIC_DEMO',
       conclusion: 'NO_FIELD_CONCLUSION',
     };

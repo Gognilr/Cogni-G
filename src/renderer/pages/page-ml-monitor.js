@@ -345,10 +345,46 @@ async function mlRefreshReadiness() {
     // 测试无法直接替身来构造"一张成功卡+多张失败卡混排"的场景验证 U3 等高/字号骨架。
     // 兜底分支必须写成**真实调用**而非取函数引用——`ipc-contract-check` 只把
     // `window.api.x.y(...)` 算作 renderer 消费者，取引用会让它被判成无消费者的 preload-only 暴露。
-    var readinessGetFn = window._mlReadinessGetFn || function (params) { return window.api.ml.readinessGet(params); };
-    var results = await Promise.all(capabilities.map(function(capability) {
-      return readinessGetFn({ process_code: processCode, capability: capability.key });
-    }));
+    var readinessGetOverride = window._mlReadinessGetFn;
+    var readinessGetFn = readinessGetOverride || function (params) { return window.api.ml.readinessGet(params); };
+    var activeModelId = null;
+    var noActiveModel = false;
+    var registryError = null;
+    if (!readinessGetOverride) {
+      // 就绪度阈值按模型版本隔离；先经过真实 modelRegistry:list IPC 找到该工艺
+      // 当前 active 版本，再把它传入每一张卡。不能让 renderer 自己猜测或省略该 ID。
+      var registryResponse = await window.api.modelRegistry.list(processCode);
+      // 「查不动」和「确实没有已发布模型」必须分开报。`_mlUnwrapIpc` 对任何 ok:false
+      // 一律返回 null（会话过期的 UNAUTHORIZED、库异常的 MODEL_REGISTRY_LIST_FAILED
+      // 都在内），若把它并进 no_active_model，就是把一次调用失败改写成一句业务断言 ——
+      // 正是本条要根治的毛病，不能换个位置再犯一遍。
+      var registryRows = _mlUnwrapIpc(registryResponse);
+      if (!Array.isArray(registryRows)) {
+        registryError = (registryResponse && registryResponse.errorCode)
+          ? String(registryResponse.errorCode) : 'MODEL_REGISTRY_LIST_FAILED';
+      } else {
+        var activeModel = registryRows.find(function (model) { return model && model.status === 'active'; });
+        if (!activeModel) {
+          noActiveModel = true;
+        } else {
+          activeModelId = Number(activeModel.id);
+          // id 取不到正整数说明登记行本身异常，同样不是"没有模型"。
+          if (!isFinite(activeModelId) || activeModelId <= 0) {
+            activeModelId = null;
+            registryError = 'MODEL_REGISTRY_INVALID_ID';
+          }
+        }
+      }
+    }
+    var results = (registryError || noActiveModel)
+      ? capabilities.map(function () {
+        return { ok: true, data: registryError ? { registry_error: registryError } : { no_active_model: true } };
+      })
+      : await Promise.all(capabilities.map(function(capability) {
+        var params = { process_code: processCode, capability: capability.key };
+        if (activeModelId !== null) params.model_registry_id = activeModelId;
+        return readinessGetFn(params);
+      }));
     // U3（TC64-READINESS-CARD）：三张卡片曾各写各的骨架（失败分支短一大截、字号继承
     // body 的 13px 而非同页其它面板用的 11/12px 档位），同行卡片明显大小不一。
     // 统一：卡片根节点走 flex 列布局撑满行高，字号一律走 font-scale 档位，
@@ -368,6 +404,24 @@ async function mlRefreshReadiness() {
         html += cardOpen +
           '<div style="display:flex;justify-content:space-between;gap:8px;font-weight:600">' + escapeHtml(capability.label) + '<span style="color:var(--danger)">' + escapeHtml(t('就绪度暂不可用')) + '</span></div>' +
           '<div style="margin-top:8px;color:var(--text-secondary);line-height:1.65;font-size:calc(11px * var(--font-scale));flex:1">—</div>' +
+        cardClose;
+        return;
+      }
+      if (row.registry_error) {
+        html += cardOpen +
+          '<div style="display:flex;justify-content:space-between;gap:8px;font-weight:600"><span>' + escapeHtml(capability.label) + '</span><span style="color:var(--danger)">' + escapeHtml(t('模型登记读取失败')) + '</span></div>' +
+          '<div style="margin-top:8px;color:var(--text-secondary);line-height:1.65;font-size:calc(11px * var(--font-scale));flex:1">' +
+            escapeHtml(t('读不到模型登记（{code}），因此无法判断是否有已发布模型，也无法评估生产证据；请重试或联系管理员。', { code: row.registry_error })) +
+          '</div>' +
+        cardClose;
+        return;
+      }
+      if (row.no_active_model) {
+        html += cardOpen +
+          '<div style="display:flex;justify-content:space-between;gap:8px;font-weight:600"><span>' + escapeHtml(capability.label) + '</span><span style="color:var(--text-muted)">' + escapeHtml(t('尚无已发布模型')) + '</span></div>' +
+          '<div style="margin-top:8px;color:var(--text-secondary);line-height:1.65;font-size:calc(11px * var(--font-scale));flex:1">' +
+            escapeHtml(t('该工艺尚无已发布模型，暂不能评估生产证据；请先在模型治理中激活正式模型。')) +
+          '</div>' +
         cardClose;
         return;
       }

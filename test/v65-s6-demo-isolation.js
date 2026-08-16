@@ -51,10 +51,114 @@ function countOriginRows(db, packId) {
   return total;
 }
 
+// 本门自己也要分块：规模反例的 id 列表就长在 SQLITE_MAX_VARIABLE_NUMBER 之上，
+// 探针若不分块会先于被测代码报 `too many SQL variables`，把红态归错给实现。
+const PROBE_CHUNK = 900;
+
 function countByIds(db, table, column, ids) {
   if (!ids.length || !tableNames(db).includes(table) || !hasColumn(db, table, column)) return 0;
-  const placeholders = ids.map(() => '?').join(',');
-  return count(db, `SELECT COUNT(*) AS n FROM ${ident(table)} WHERE ${ident(column)} IN (${placeholders})`, ...ids);
+  let total = 0;
+  for (let offset = 0; offset < ids.length; offset += PROBE_CHUNK) {
+    const chunk = ids.slice(offset, offset + PROBE_CHUNK);
+    total += count(db, `SELECT COUNT(*) AS n FROM ${ident(table)} WHERE ${ident(column)} IN (${chunk.map(() => '?').join(',')})`, ...chunk);
+  }
+  return total;
+}
+
+/**
+ * TC65-DEMO-SCALE（V6.5 R17）：把「id 列表长度」变成被检验的维度。
+ *
+ * 本门原先只生成 spanDays:3 = 6 个批次，而交付规模的演示包有 21.6 万条
+ * historian_observations。「一键清除仍彻底」这句话在 6 个批次上是**恒真**的：
+ * 清理走的是 `id IN (?,?,…)`，只有列表长到超过 SQLite 的
+ * SQLITE_MAX_VARIABLE_NUMBER（本仓库实测 32766）才会暴露问题——再往上到
+ * 12.5 万~15 万还会撞上 V8 的实参展开上限。2026-08-16 实测：交付库上点「清除演示数据」
+ * 直接抛 RangeError，即这条能力在任何真实规模的库上从来没有跑通过，而本门看不见。
+ *
+ * 故在生成后直接把观测 id 列表撑到限值之上；修复前这里会 `too many SQL variables`。
+ */
+const SCALE_PROBE_FIELD = 'tc65_scale_probe';
+const SCALE_PROBE_ROWS = 33000;
+
+function injectObservationScale(db, importBatchId) {
+  const insertObservation = db.prepare(
+    'INSERT INTO historian_observations (field_code, sampled_at, value, created_at) VALUES (?,?,?,?)'
+  );
+  const insertSource = db.prepare(
+    'INSERT INTO historian_observation_sources (observation_id, batch_id, created_at) VALUES (?,?,?)'
+  );
+  const now = new Date().toISOString();
+  db.transaction(() => {
+    for (let i = 0; i < SCALE_PROBE_ROWS; i++) {
+      const sampledAt = new Date(Date.UTC(2020, 0, 1) + i * 60000).toISOString();
+      const id = Number(insertObservation.run(SCALE_PROBE_FIELD, sampledAt, i, now).lastInsertRowid);
+      insertSource.run(id, importBatchId, now);
+    }
+  })();
+}
+
+/** 克隆一行并覆盖若干列，返回新主键——避免在门里硬编码整张表的列清单。 */
+function cloneRow(db, table, sourceId, overrides) {
+  const row = db.prepare(`SELECT * FROM ${ident(table)} WHERE id=?`).get(sourceId);
+  assert.ok(row, `克隆源行不存在: ${table}#${sourceId}`);
+  const merged = Object.assign({}, row, overrides);
+  delete merged.id;
+  const cols = Object.keys(merged);
+  const info = db.prepare(`INSERT INTO ${ident(table)} (${cols.map(ident).join(',')})
+    VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map(col => merged[col]));
+  return Number(info.lastInsertRowid);
+}
+
+/**
+ * TC65-DEMO-DRAFT-BOUNDARY（V6.5 R17）：驳回沉淀草稿（R13/R14）的清除边界。
+ *
+ * constraint_rules 既没有 pack_id 也没有 data_origin，本门的两个残留探针
+ * （markerResidue / originResidue）结构上看不见它——草稿规则此前完全在清除边界之外。
+ * 这里造两条草稿把边界的**两侧**都钉死：
+ *   ① packOnly：来源全在演示包内 → 清除后必须消失；
+ *   ② mixed：一半来源在演示包内、一半挂在用户自建任务上 → 必须存活，且用户侧来源行不受损。
+ * 只删 ① 不删 ② 才算边界正确；把 constraint_rules 整张表清掉同样是错的。
+ */
+function buildDraftBoundaryFixture(db, packTaskIds) {
+  const packRecommendation = db.prepare(
+    `SELECT id, task_id FROM recommendations WHERE task_id IN (${packTaskIds.map(() => '?').join(',')}) ORDER BY id LIMIT 1`
+  ).get(...packTaskIds);
+  assert.ok(packRecommendation, '夹具前提不成立：演示包内必须至少有一条建议');
+
+  // 用户自建任务 + 其建议：pack_id=NULL、task_source 非 system_demo_seed，任何清除路径都不该碰。
+  const userTaskId = cloneRow(db, 'analysis_tasks', packRecommendation.task_id, {
+    task_code: 'TC65-DRAFT-BOUNDARY-USER-TASK',
+    task_source: 'manual_create',
+    target_summary: 'TC65 用户自建任务（清除边界反例，勿删）',
+    pack_id: null,
+    data_origin: 'LEGACY_EXISTING',
+  });
+  const userRecommendationId = cloneRow(db, 'recommendations', packRecommendation.id, {
+    task_id: userTaskId,
+    recommendation_code: 'TC65-DRAFT-BOUNDARY-USER-REC',
+    expert_decision_status: 'rejected',
+    pack_id: null,
+    data_origin: 'LEGACY_EXISTING',
+  });
+
+  const insertRule = db.prepare(`INSERT INTO constraint_rules
+    (rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression,
+     priority_level, hit_action, rule_description, enabled, source)
+    VALUES (?,?,'forbidden_adjustment','metric','tc65_boundary','', 'medium','warn',?,0,'auto_from_rejection')`);
+  const insertSource = db.prepare(`INSERT INTO constraint_rule_rejection_sources
+    (rule_id, recommendation_id, task_id, created_at) VALUES (?,?,?,?)`);
+  const now = new Date().toISOString();
+
+  const packOnlyRuleId = Number(insertRule.run(
+    'TC65-DRAFT-PACK-ONLY', '[草稿] 全部来源在演示包内', '来源全在演示包内，一键清除后必须消失').lastInsertRowid);
+  insertSource.run(packOnlyRuleId, packRecommendation.id, packRecommendation.task_id, now);
+
+  const mixedRuleId = Number(insertRule.run(
+    'TC65-DRAFT-MIXED', '[草稿] 演示与真实来源混合', '仍有用户侧驳回证据支撑，一键清除后必须存活').lastInsertRowid);
+  insertSource.run(mixedRuleId, packRecommendation.id, packRecommendation.task_id, now);
+  insertSource.run(mixedRuleId, userRecommendationId, userTaskId, now);
+
+  return { packOnlyRuleId, mixedRuleId, userTaskId, userRecommendationId };
 }
 
 async function main() {
@@ -78,6 +182,20 @@ async function main() {
     const batchIds = db.prepare('SELECT id FROM production_batches WHERE pack_id=?').all(packId).map(row => row.id);
     const runIds = db.prepare('SELECT id FROM economic_calculation_runs WHERE pack_id=?').all(packId).map(row => row.id);
     const importBatchIds = db.prepare('SELECT batch_id FROM historian_import_batches WHERE pack_id=?').all(packId).map(row => row.batch_id);
+    const packTaskIds = db.prepare('SELECT id FROM analysis_tasks WHERE pack_id=?').all(packId).map(row => row.id);
+    assert.ok(importBatchIds.length > 0, '规模反例前提不成立：演示包必须有导入回执批次');
+    assert.ok(packTaskIds.length > 0, '草稿边界反例前提不成立：演示包必须有分析任务');
+
+    injectObservationScale(db, importBatchIds[0]);
+    const scaleProbeIds = db.prepare('SELECT observation_id FROM historian_observations WHERE field_code=?')
+      .all(SCALE_PROBE_FIELD).map(row => row.observation_id);
+    const packObservationIds = countByIds(db, 'historian_observation_sources', 'batch_id', importBatchIds);
+    // 反例只有在 id 列表真的越过 SQLITE_MAX_VARIABLE_NUMBER 时才成立，否则这条断言是恒真的。
+    assert.ok(packObservationIds > 32766,
+      `规模反例失效：演示包观测回执只有 ${packObservationIds} 条，未越过 SQLite 变量上限 32766`);
+
+    const draftFixture = buildDraftBoundaryFixture(db, packTaskIds);
+
     const cleared = demoDataService.clearNeedleCokeDemoData();
     const markedAfterClear = countMarkedRows(db, packId);
     const markerResidue = Object.values(markedAfterClear).reduce((sum, value) => sum + value, 0);
@@ -93,6 +211,26 @@ async function main() {
     assert.strictEqual(orphanEconomic, 0, '一键清理后 batch_economic_results 仍引用已删除演示批次/运行');
     assert.strictEqual(orphanHistorianSources, 0, '一键清理后 historian observation receipt 仍引用已删除导入批次');
 
+    // 规模维度：撑到变量上限之上的观测行必须被清干净，而不是在中途抛异常。
+    const scaleProbeLeft = count(db, 'SELECT COUNT(*) AS n FROM historian_observations WHERE field_code=?', SCALE_PROBE_FIELD);
+    const scaleSourceLeft = countByIds(db, 'historian_observation_sources', 'observation_id', scaleProbeIds);
+    assert.strictEqual(scaleProbeLeft, 0, `一键清理后仍有 ${scaleProbeLeft} 条超限规模观测残留`);
+    assert.strictEqual(scaleSourceLeft, 0, '一键清理后仍有超限规模观测回执残留');
+
+    // 草稿边界：只删来源全在包内的草稿，混合来源的草稿及其用户侧证据必须完好。
+    const packOnlyDraftLeft = count(db, 'SELECT COUNT(*) AS n FROM constraint_rules WHERE id=?', draftFixture.packOnlyRuleId);
+    const mixedDraftLeft = count(db, 'SELECT COUNT(*) AS n FROM constraint_rules WHERE id=?', draftFixture.mixedRuleId);
+    const mixedDraftSources = db.prepare('SELECT recommendation_id FROM constraint_rule_rejection_sources WHERE rule_id=?')
+      .all(draftFixture.mixedRuleId).map(row => row.recommendation_id);
+    const userRecommendationLeft = count(db, 'SELECT COUNT(*) AS n FROM recommendations WHERE id=?', draftFixture.userRecommendationId);
+    const danglingDraftSources = count(db,
+      'SELECT COUNT(*) AS n FROM constraint_rule_rejection_sources WHERE recommendation_id NOT IN (SELECT id FROM recommendations)');
+    assert.strictEqual(packOnlyDraftLeft, 0, '一键清理后来源全在演示包内的驳回沉淀草稿仍残留在规则中心');
+    assert.strictEqual(mixedDraftLeft, 1, '一键清理误删了仍有用户侧驳回证据支撑的草稿');
+    assert.deepStrictEqual(mixedDraftSources, [draftFixture.userRecommendationId], '混合来源草稿的用户侧来源行未被完整保留');
+    assert.strictEqual(userRecommendationLeft, 1, '一键清理误删了用户自建任务下的建议');
+    assert.strictEqual(danglingDraftSources, 0, '一键清理后仍有指向已删除建议的草稿来源行');
+
     const second = demoDataService.clearNeedleCokeDemoData();
     const secondRemoved = Object.values(second.removed).reduce((sum, value) => sum + Number(value || 0), 0);
     assert.strictEqual(secondRemoved, 0, '重复清理必须幂等，不应产生新增删除');
@@ -107,13 +245,23 @@ async function main() {
     assert.ok(rejection && rejection.errorCode === 'RUNTIME_MODE_FORBIDDEN', 'PRODUCTION 必须拒绝 seed-factory 生成');
 
     console.log(JSON.stringify({
-      gate: 'TC65-DEMO-ISOLATION+TC65-PRODUCTION-REJECTION',
+      gate: 'TC65-DEMO-ISOLATION+TC65-DEMO-SCALE+TC65-DEMO-DRAFT-BOUNDARY+TC65-PRODUCTION-REJECTION',
       generated,
       cleared: cleared.removed,
       markerResidue,
       originResidue,
       orphanEconomic,
       orphanHistorianSources,
+      scale: { injectedRows: SCALE_PROBE_ROWS, packObservationReceipts: packObservationIds, leftAfterClear: scaleProbeLeft },
+      draftBoundary: {
+        packOnlyRuleId: draftFixture.packOnlyRuleId,
+        packOnlyDraftLeft,
+        mixedRuleId: draftFixture.mixedRuleId,
+        mixedDraftLeft,
+        mixedDraftSources,
+        userRecommendationLeft,
+        danglingDraftSources,
+      },
       idempotent: secondRemoved === 0,
       productionRejection: { errorCode: rejection.errorCode, rule: rejection.rule },
       result: 'GREEN',

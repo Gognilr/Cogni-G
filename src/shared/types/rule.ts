@@ -1,5 +1,15 @@
 import { RuleType, TargetScopeType, HitAction, ExperienceType, CaseType } from '../enums';
 
+export interface RejectionEvidence {
+  action_target_code: string;
+  action_direction: string;
+  total_count: number;
+  rejected_count: number;
+  rejection_rate: number;
+  source_recommendation_count: number;
+  source_task_count: number;
+}
+
 export interface ConstraintRule {
   id: number;
   rule_code: string;
@@ -14,6 +24,9 @@ export interface ConstraintRule {
   hit_action: HitAction;
   rule_description: string | null;
   enabled: boolean;
+  source?: string | null;
+  /** 自动驳回草稿的当前语料聚合；不落库，读取时从 recommendations 重新计算。 */
+  rejection_evidence?: RejectionEvidence | null;
 }
 
 export interface ExpertExperience {
