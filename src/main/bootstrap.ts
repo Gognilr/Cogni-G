@@ -3,7 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import fs from 'fs';
 import { spawn, ChildProcess, execSync, spawnSync } from 'child_process';
-import { initDatabase, getDatabase } from './database';
+import { initDatabase, getDatabase, getDatabasePath, getArchiveDatabasePath } from './database';
 import { auditRepository } from '../repositories/audit-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { initializeSeedData } from '../services/seed-data';
@@ -21,6 +21,7 @@ export { getMlModelsDir };
 const log         = makeLogger('App');
 const mlLog       = makeLogger('ML');
 const autoLog     = makeLogger('AutoConfig');
+const seedDbLog   = makeLogger('SeedDB');
 const watchdogLog = makeLogger('Watchdog');
 const backupLog   = makeLogger('AutoBackup');
 const quitLog     = makeLogger('QuitBackup');
@@ -61,6 +62,62 @@ function applyAutoConfigIfNeeded(): void {
     autoLog.info('首次自动配置完成');
   } catch (err) {
     autoLog.error(`自动配置失败（不阻断启动）: ${err}`);
+  }
+}
+
+// ── 随包演示语料库植入（仅全新安装）─────────────────────────────────────────
+// 用途：功能测试包要"装完即可测"，而不是装完得到一个空库、再走备份恢复四步。
+//
+// 三条硬约束，任何一条破了都会毁掉目标机上的真实数据，所以全部 fail-closed：
+//   1. 只在打包态执行。开发态的 userData 是本机正式目录，绝不能被随包库覆盖。
+//   2. 只在主库文件**不存在**时执行。存在 .db / -wal / -shm 任一残留都视为"已有库"，
+//      直接放弃植入——半个 WAL 配一个陌生主库会让 SQLite 读出错乱状态。
+//   3. 先复制到 .seeding 临时名再 rename。复制到一半断电留下的截断文件若直接顶着
+//      正式库名，下一次启动就会被迁移当成"损坏的老库"处理。
+//
+// 植入的库自身已在 head 版本，initDatabase 的迁移链对它是空操作；万一随包库版本落后，
+// 迁移会照常把它升上来，这也是把植入放在 initDatabase **之前**的原因。
+function seedBundledDatabaseIfAbsent(): void {
+  if (!app.isPackaged) return;
+  if (isSandboxActive() || process.env.GZT_SMOKE === '1' || process.env.GZT_SMOKE_USERDATA) return;
+
+  try {
+    const srcDir = path.join(process.resourcesPath, 'seed-db');
+    if (!fs.existsSync(srcDir)) return;   // 干净安装包（不带语料）走这条，属正常
+
+    const pairs: Array<{ src: string; dst: string; label: string; required: boolean }> = [
+      { src: path.join(srcDir, 'chemical-decision.db'),         dst: getDatabasePath(),        label: '主库',   required: true  },
+      { src: path.join(srcDir, 'chemical-decision-archive.db'), dst: getArchiveDatabasePath(), label: '归档库', required: false },
+    ];
+
+    // 约束 2：主库位置只要有任何痕迹就整体放弃（两个库要么一起植入，要么都不植入，
+    // 不允许出现"新主库 + 老归档库"这种跨库血缘对不上的组合）。
+    const mainDst = pairs[0].dst;
+    for (const suffix of ['', '-wal', '-shm']) {
+      if (fs.existsSync(mainDst + suffix)) {
+        seedDbLog.info(`目标机已存在数据库（${path.basename(mainDst + suffix)}），跳过随包语料植入`);
+        return;
+      }
+    }
+
+    fs.mkdirSync(path.dirname(mainDst), { recursive: true });
+    for (const p of pairs) {
+      if (!fs.existsSync(p.src)) {
+        if (p.required) throw new Error(`随包语料缺少${p.label}：${p.src}`);
+        continue;
+      }
+      const tmp = p.dst + '.seeding';
+      fs.copyFileSync(p.src, tmp);          // 约束 3：先临时名
+      fs.renameSync(tmp, p.dst);            // 同目录 rename，原子
+      seedDbLog.info(`已植入随包${p.label}：${(fs.statSync(p.dst).size / 1048576).toFixed(1)} MB`);
+    }
+    seedDbLog.info('随包演示语料植入完成（仅首次安装执行）');
+  } catch (err) {
+    // 不阻断启动：植入失败时 initDatabase 会正常建一个空库，用户仍可走备份恢复。
+    seedDbLog.error(`随包语料植入失败（不阻断启动，将以空库启动）: ${err}`);
+    for (const leftover of [getDatabasePath() + '.seeding', getArchiveDatabasePath() + '.seeding']) {
+      try { if (fs.existsSync(leftover)) fs.unlinkSync(leftover); } catch { /* 清理失败忽略 */ }
+    }
   }
 }
 
@@ -531,6 +588,8 @@ export function bootstrapApp(): boolean {
     // S2：应用启动前先处理上次恢复崩溃留下的精确命名 quarantine/rollback，
     // 再打开数据库，避免把半切换状态当成当前正式库继续运行。
     backupService.recoverInterruptedRestores();
+    // 必须在 initDatabase 之前：植入的是库文件本身，一旦库被打开就没有安全的替换时机。
+    seedBundledDatabaseIfAbsent();
     initDatabase();
     const integrityReport = referentialIntegrityService.refreshRepairMode();
     if (integrityReport.repair_mode.active) {

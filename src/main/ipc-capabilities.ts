@@ -171,6 +171,7 @@ export const HIGH_RISK_OPS = new Set([
   'collab.import',       // V5.0 V5-9：协作包导出/导入（admin-only，10 分钟一次性消费）
   'runtime.switchMode',  // V6.0 A1：切换运行模式（DEMO/DEVELOPMENT/PRODUCTION，改变全系统证据门严格度，admin-only 一次性消费）
   'training.admission.approve', // V6.0 H2：专家批准 B 级数据进正式训练（放行数据质量门，admin-only 一次性消费）
+  'data.quality.event.resolve', // V6.5 R30：处理质量例外（改写"未解决例外"计数，进而影响批次等级与训练准入口径，admin-only 一次性消费）
   'provenance.edit',     // V6.0 C1：数据血缘补录（原始来源/变换/消费），会话级 reusable
   'production.evidence.snapshot', // V6.0 N1：写入生产证据门联判快照（影响正式建议准入），会话级 reusable
   'demo.manage',         // O2：演示数据一键载入/清除（admin-only，破坏性——清除按标记批量删演示行，默认 30s 一次性消费，不给会话级复用）

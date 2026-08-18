@@ -16,6 +16,33 @@ from pathlib import Path, PurePosixPath
 TRUST_MANIFEST_NAME = "cognig-ml-trust-manifest.v1.json"
 TRUST_MANIFEST_SCHEMA = "cognig.ml.artifact-trust.v1"
 
+
+class MlArtifactIntegrityError(RuntimeError):
+    """V6.5 R33：单个受信工件与清单不一致。
+
+    仍然是 RuntimeError 的子类——所有既有 `except RuntimeError` 和按消息文本断言的
+    调用方/回归夹具行为不变。额外携带 `rel_path` 与 `code`，让上层能区分"哪一个
+    文件坏了"，从而对**纯数据缓存**做定向处置，而不必把整个目录一律判死或一律放行。
+    这不是放宽：判定仍在这里 fail closed，是否可恢复由调用方按文件语义单独论证。
+    """
+
+    def __init__(self, message: str, rel_path: str, code: str):
+        super().__init__(message)
+        self.rel_path = rel_path
+        self.code = code
+
+
+def integrity_cause(exc):
+    """沿 __cause__ 链找出被包装的 MlArtifactIntegrityError；没有则返回 None。"""
+    seen = 0
+    current = exc
+    while current is not None and seen < 8:
+        if isinstance(current, MlArtifactIntegrityError):
+            return current
+        current = getattr(current, "__cause__", None)
+        seen += 1
+    return None
+
 # 只允许仓库训练路径实际持久化的精确全局对象。禁止按 numpy/sklearn 等整个
 # 模块前缀放行：这些包内含大量与模型恢复无关的可调用对象，模块归属正确并不
 # 等于对象适合反序列化。新增模型族时必须在这里和 _ALLOWED_RESULT_TYPES 同时登记，
@@ -180,9 +207,11 @@ def _load_manifest(model_dir: str):
         target = candidate.resolve()
         if target != candidate or root not in target.parents or target.is_symlink() \
                 or _is_reparse_point(candidate) or _is_reparse_point(target) or not target.is_file():
-            raise RuntimeError(f"ML 工件不在信任目录内或文件缺失: {rel}")
+            raise MlArtifactIntegrityError(
+                f"ML 工件不在信任目录内或文件缺失: {rel}", normalized, "ARTIFACT_MISSING_OR_ESCAPED")
         if target.stat().st_size != size or _sha256(target) != digest:
-            raise RuntimeError(f"ML 工件哈希不匹配: {rel}")
+            raise MlArtifactIntegrityError(
+                f"ML 工件哈希不匹配: {rel}", normalized, "ARTIFACT_HASH_MISMATCH")
         by_path[normalized] = {"path": target, "size": size, "sha256": digest}
     return root, by_path
 
@@ -282,6 +311,32 @@ def safe_joblib_load(path: str, model_dir: str = None, artifact_kind: str = "mod
 
     _verify_result_type(value, artifact_kind, relative)
     return value
+
+
+def atomic_write_json(path: str, payload, indent=None) -> None:
+    """V6.5 R33：纯数据 JSON 工件的原子落盘（同目录临时文件 + fsync + os.replace）。
+
+    直接 `open(path,'w')` 会先把正式名截断为 0 字节再逐块写入；进程在这中间被杀，
+    磁盘上就留下一个"半个文件顶着正式名"的状态，而清单里登记的仍是完整文件的
+    sha256。原子替换保证任一时刻正式名下要么是旧内容、要么是新内容，绝不是半份。
+
+    注意：临时文件落在同目录（跨盘 rename 不是原子操作），其文件名不在
+    `_is_allowed_artifact_path` 白名单内，因此调用方必须与 `write_trust_manifest`
+    互斥（training 侧用 `_artifact_lock` 串行化），否则并发的重签会撞见它并报错。
+    """
+    target = Path(os.path.abspath(path))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    encoded = json.dumps(payload, ensure_ascii=False, indent=indent)
+    fd, temp_name = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=str(target.parent), text=True)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, target)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
 
 
 def write_trust_manifest(model_dir: str, metadata: dict = None):

@@ -67,7 +67,7 @@ class RecommendationDecisionWorkflowService {
       workflowService.transition({
         entityType: 'recommendation', entityId: input.recommendation_id, action: 'expert_decision',
         fromStatus: current.expert_decision_status, toStatus: input.expert_decision_status,
-        actor, note: idempotencyKey, content: payload,
+        actor, note: idempotencyKey, content: payload, createdAt: decisionAt || null,
         update: () => {
           decided = recommendationRepository.decideRecommendation(input.recommendation_id, {
             expert_decision_status: input.expert_decision_status as any,

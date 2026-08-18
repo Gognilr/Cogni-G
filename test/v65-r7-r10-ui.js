@@ -35,6 +35,7 @@ const ELECTRON_BINARY = typeof electronModule === 'string'
 const SEED_USERNAME = 'v65_seed_admin';
 const SEED_PASSWORD = 'V65SeedAdmin@2026!';
 const PLACEHOLDER_HASH = 'SYNTHETIC_DEMO_SEED_FACTORY_ONLY';
+const SYNTHETIC_TASK_LIKE = 'V65_SYNTHETIC_DEMO：%';
 const ARGON2_PARAMS = { parallelism: 1, iterations: 3, memorySize: 65536, hashLength: 32 };
 
 function arg(name) {
@@ -76,9 +77,9 @@ function taskDateCheck(db) {
   const rows = db.prepare(`
     SELECT id,task_code,created_at
       FROM analysis_tasks
-     WHERE creator_name='V65_SYNTHETIC_DEMO'
+     WHERE target_summary LIKE ?
      ORDER BY id
-  `).all();
+  `).all(SYNTHETIC_TASK_LIKE);
   const parsed = rows.map(row => {
     const match = /^AT-(\d{8})-[A-Z0-9]+$/.exec(String(row.task_code || ''));
     const prefix = match ? match[1] : null;
@@ -443,7 +444,7 @@ async function runGreen(artifactDir, evidenceDir) {
     assert.strictEqual(r9Green.invalidCodeCount, 0, `R9 存在非法任务编码：${r9Green.invalidCodeCount}`);
     assert.strictEqual(r9Green.mismatchCount, 0, `R9 存在日期错位：${r9Green.mismatchCount}`);
     assert.ok(r9Green.monthCount >= 30, `R9 编码日期覆盖月份不足 30：${r9Green.monthCount}`);
-    const originalCodes = beforeR9.prepare("SELECT id,task_code FROM analysis_tasks WHERE creator_name='V65_SYNTHETIC_DEMO'").all();
+    const originalCodes = beforeR9.prepare('SELECT id,task_code FROM analysis_tasks WHERE target_summary LIKE ?').all(SYNTHETIC_TASK_LIKE);
     const collapse = beforeR9.transaction(() => {
       for (const row of originalCodes) {
         beforeR9.prepare("UPDATE analysis_tasks SET task_code=? WHERE id=?").run(

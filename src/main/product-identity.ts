@@ -9,6 +9,20 @@
  * 这里把 appId 从 `package.json` 的 `build.appId` **读出来**而不是再抄一遍——两处硬编码
  * 迟早对不上，而对不上的表现（图标偶尔正确、固定后又变回去）极难归因。
  *
+ * V6.5 R38 补充：打包态读不到 `build.appId`。electron-builder 在把 `package.json` 写进
+ * asar 时会**无条件剥离 `build` 键**（`app-builder-lib` 的 `cleanupPackageJson` /
+ * `ignoredPackageMetadataProperties` 硬编码在它自己的依赖里，本仓库没有开关能关掉），
+ * 开发态直接读源码树上的 `package.json` 不受影响，打包态运行的是 asar 内被剥过的那份，
+ * `build` 整段消失，此前的读法在打包态必然拿到 `undefined`。
+ * 修法是靠 electron-builder 自带的 `build.extraMetadata`——它在剥离 `build` **之前**把内容
+ * 深合并进正在打包的 `package.json`，且合并对象里的键不受剥离名单管——把 appId 顶格投影
+ * 出来。`build.appId` 仍是 electron-builder 自己解析安装包标识（NSIS 注册表项等）唯一读的
+ * 字段，`build.extraMetadata.appId` 只是同一个值为了在打包态的运行时 `package.json` 里
+ * 存活而多开的一个投影，两个键都在 `package.json` 的 `build` 段里、彼此相邻，不是分裂到
+ * 源码里的第二次手工抄写；`test/v64-a1-product-identity.js` 断言两者相等，防止未来只改一处。
+ * 运行时读法相应变成两级：先按开发态读 `build.appId`，读不到再按打包态读顶格 `appId`
+ * （只有打包态的 `package.json` 才会有这个顶格字段，开发态源码树上的 `package.json` 没有）。
+ *
  * 配套的打包约定（原写在 `package.json` 的 `build.extraResources[0]._comment` 里，
  * 但 electron-builder 的 FileSet schema 不接受额外键，整个打包会在校验阶段直接失败，
  * 故挪到这里）：**图标必须落到 `resources/img/` 而不是留在 asar 内**——
@@ -39,15 +53,28 @@ function readPackageJson(): Record<string, unknown> {
 }
 
 /**
- * AppUserModelID：与 `package.json` 的 `build.appId` 同源。
+ * 纯函数版本：从一份已解析的 `package.json` 对象里解出 AppUserModelID。
+ * 单独导出是为了让 `test/v64-a1-product-identity.js` 能在**不实际跑一遍 electron-builder
+ * 打包**的前提下，把 electron-builder 真实的 `fileTransformer.createTransformer()` 剥离
+ * 结果喂给这同一个函数验证——测的是这个函数本身，不是测试自己重新写的一份逻辑副本。
+ *
  * 读不到时**不编一个**——返回 null 让调用方跳过设置并记日志，编一个 ID 会让
  * 开发态和安装态被 Windows 当成两个不同应用，比不设置更难排查。
+ *
+ * 开发态：`package.json` 未经 electron-builder 处理，`build.appId` 原样可读。
+ * 打包态：`build` 整段已被剥离（见上方模块注释），改读 `build.extraMetadata` 投影出来的
+ * 顶格 `appId` 字段——两者值必须相等，由 `test/v64-a1-product-identity.js` 断言把关。
  */
-export function resolveAppUserModelId(): string | null {
-  const pkg = readPackageJson();
+export function resolveAppUserModelIdFromPackageJson(pkg: Record<string, unknown>): string | null {
   const build = pkg.build as { appId?: unknown } | undefined;
-  const appId = build && typeof build.appId === 'string' ? build.appId.trim() : '';
+  const buildAppId = build && typeof build.appId === 'string' ? build.appId.trim() : '';
+  const packagedAppId = typeof pkg.appId === 'string' ? (pkg.appId as string).trim() : '';
+  const appId = buildAppId || packagedAppId;
   return appId || null;
+}
+
+export function resolveAppUserModelId(): string | null {
+  return resolveAppUserModelIdFromPackageJson(readPackageJson());
 }
 
 /** 产品显示名：`productName` 优先，回退 `name`。userData 目录名由它决定。 */

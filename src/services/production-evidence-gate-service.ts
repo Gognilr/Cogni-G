@@ -794,6 +794,13 @@ export type ValidatedSnapshotReferencesResultV2 =
   | { ok: true; refs: ValidatedSnapshotReferencesV2 }
   | { ok: false; status: 'BLOCKED'; reasons: EvidenceSnapshotBlockedReasonV2[] };
 
+export interface SnapshotEvidenceDerivationV2 {
+  dims: SevenDims;
+  verdict: EvidenceVerdict;
+  /** 七维每一维的服务端证据行；该对象会随 canonical snapshot 一起冻结。 */
+  trace: Record<string, unknown>;
+}
+
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
@@ -860,6 +867,206 @@ function parsedJsonEvidence(raw: unknown, label: string): unknown {
   if (typeof raw !== 'string') throw new Error(`${label} 不是 JSON 文本`);
   try { return stableSnapshotValue(JSON.parse(raw)); }
   catch { throw new Error(`${label} 无法规范解析`); }
+}
+
+function jsonRecord(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? raw as Record<string, unknown> : {};
+}
+
+function finiteNumber(raw: unknown): number | null {
+  const value = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * N1 v2 的服务端事实派生器。
+ *
+ * v2 的 C1 收集器只负责证明「哪些事实属于这个 task/batch/window」；这里再把
+ * 同一批已证明事实接到 N1 七维裁定。不能把 renderer 的 dims 作为输入，也不能把
+ * “有一行配置”当成安全/模型/OOD 已通过。每一维都同时返回可回看的 DB 证据行，供
+ * production_evidence_snapshots.evidence_json.consumer_refs.evidence_gate 冻结。
+ */
+export function deriveSnapshotEvidenceV2(
+  db: Database.Database,
+  authoritative: AuthoritativeSnapshotFactsV2,
+  refs: ValidatedSnapshotReferencesV2,
+): SnapshotEvidenceDerivationV2 {
+  const operationalFacts = authoritative.facts
+    .filter(fact => typeof fact.value === 'number' && Number.isFinite(fact.value))
+    .filter(fact => {
+      if (!hasColumns(db, 'field_dictionary', ['field_code', 'variable_role'])) return true;
+      const meta = db.prepare('SELECT variable_role FROM field_dictionary WHERE field_code=? AND process_code=?')
+        .get(fact.field_code, authoritative.process_code) as { variable_role: string | null } | undefined;
+      return meta?.variable_role !== 'DERIVED';
+    });
+
+  const safetyRows: Array<Record<string, unknown>> = [];
+  let safety: SafetyStatus = 'WITHIN';
+  if (!hasColumns(db, 'industrial_limits', ['param_code', 'min_value', 'max_value', 'enabled'])) {
+    safety = 'NO_LIMIT_DEFINED';
+  } else {
+    for (const fact of operationalFacts) {
+      const value = finiteNumber(fact.value);
+      const limit = db.prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled
+        FROM industrial_limits WHERE param_code=? AND enabled=1`).get(fact.field_code) as {
+          param_code: string; param_name: string; min_value: number; max_value: number; unit: string | null; enabled: number;
+        } | undefined;
+      if (!limit || !Number.isFinite(limit.min_value) || !Number.isFinite(limit.max_value) || value === null) {
+        safety = 'NO_LIMIT_DEFINED';
+        safetyRows.push({ field_code: fact.field_code, value, status: 'NO_LIMIT_DEFINED', limit: null });
+        continue;
+      }
+      const within = value >= limit.min_value && value <= limit.max_value;
+      safetyRows.push({ field_code: fact.field_code, value, status: within ? 'WITHIN' : 'EXCEEDED',
+        limit: { param_code: limit.param_code, param_name: limit.param_name, min_value: limit.min_value,
+          max_value: limit.max_value, unit: limit.unit, enabled: limit.enabled } });
+      if (!within) safety = 'EXCEEDED';
+    }
+    if (operationalFacts.length === 0) safety = 'NO_LIMIT_DEFINED';
+  }
+
+  const ruleRows: Array<Record<string, unknown>> = [];
+  let ruleVerdict: RuleVerdict = 'unverifiable';
+  let ruleBlocked = false;
+  let physicsCheckPassed: boolean | null = null;
+  if (hasColumns(db, 'constraint_rules', [
+    'rule_code', 'target_scope_type', 'target_scope_code', 'lower_bound', 'upper_bound', 'hit_action', 'enabled',
+  ])) {
+    for (const fact of operationalFacts) {
+      const value = finiteNumber(fact.value);
+      if (value === null) continue;
+      const rules = db.prepare(`SELECT rule_code,rule_name,target_scope_type,target_scope_code,lower_bound,
+          upper_bound,hit_action,enabled,trigger_expression
+        FROM constraint_rules
+        WHERE enabled=1 AND target_scope_type='metric' AND target_scope_code=?
+        ORDER BY priority_level DESC,rule_code`).all(fact.field_code) as Array<{
+          rule_code: string; rule_name: string; target_scope_type: string; target_scope_code: string;
+          lower_bound: number | null; upper_bound: number | null; hit_action: string; enabled: number;
+          trigger_expression: string;
+        }>;
+      for (const rule of rules) {
+        const lowerOk = rule.lower_bound == null || value >= rule.lower_bound;
+        const upperOk = rule.upper_bound == null || value <= rule.upper_bound;
+        const pass = lowerOk && upperOk;
+        ruleRows.push({ rule_code: rule.rule_code, rule_name: rule.rule_name, target_scope_type: rule.target_scope_type,
+          target_scope_code: rule.target_scope_code, value, lower_bound: rule.lower_bound, upper_bound: rule.upper_bound,
+          hit_action: rule.hit_action, enabled: rule.enabled, trigger_expression: rule.trigger_expression, pass });
+        if (!pass && String(rule.hit_action).toLowerCase() === 'block') ruleBlocked = true;
+      }
+    }
+    if (ruleRows.length > 0) {
+      const failed = ruleRows.filter(row => row.pass !== true);
+      ruleVerdict = ruleBlocked ? 'contradicted' : failed.length > 0 ? 'magnitude_doubt' : 'corroborated';
+      physicsCheckPassed = !ruleBlocked;
+    }
+  }
+
+  const modelRows: Array<Record<string, unknown>> = [];
+  let modelStatus: ModelStatus | null = null;
+  let ood: OodStatus | null = null;
+  const oodRows: Array<Record<string, unknown>> = [];
+  if (refs.model_refs.length === 1
+    && hasColumns(db, 'model_qualifications', ['id', 'model_registry_id', 'qualification_status', 'ood_metrics_json'])
+    && hasColumns(db, 'ml_readiness_configuration', ['process_code', 'model_registry_id', 'capability', 'thresholds_json', 'active'])) {
+    const model = refs.model_refs[0];
+    modelStatus = normModelStatus(model.qualification_status);
+    const qualification = db.prepare(`SELECT id,model_registry_id,qualification_status,ood_metrics_json
+      FROM model_qualifications WHERE id=? AND model_registry_id=?`).get(model.qualification_id, model.model_registry_id) as {
+        id: string; model_registry_id: number; qualification_status: string; ood_metrics_json: string | null;
+      } | undefined;
+    const config = db.prepare(`SELECT thresholds_json FROM ml_readiness_configuration
+      WHERE process_code=? AND model_registry_id=? AND capability='model_qualification' AND active=1
+      ORDER BY created_at DESC,id DESC LIMIT 1`).get(authoritative.process_code, model.model_registry_id) as {
+        thresholds_json: string;
+      } | undefined;
+    const metrics = qualification ? jsonRecord(parsedJsonEvidence(qualification.ood_metrics_json, 'ood_metrics_json')) : {};
+    const thresholds = config ? jsonRecord(parsedJsonEvidence(config.thresholds_json, 'ood_thresholds_json')) : {};
+    const observedRate = finiteNumber(metrics.observed_ood_rate ?? metrics.ood_rate);
+    const maxRate = finiteNumber(thresholds.max_ood_rate);
+    const valid = observedRate !== null && observedRate >= 0 && observedRate <= 1 && maxRate !== null && maxRate >= 0 && maxRate <= 1;
+    const status: OodStatus | null = !valid ? null
+      : observedRate > maxRate ? 'OUT_OF_DOMAIN'
+        : observedRate > maxRate * 0.8 ? 'NEAR_BOUNDARY' : 'IN_DOMAIN';
+    ood = status;
+    const row = { model_registry_id: model.model_registry_id, qualification_id: model.qualification_id,
+      qualification_status: qualification?.qualification_status ?? null, observed_ood_rate: observedRate,
+      max_ood_rate: maxRate, status, source: 'model_qualifications.ood_metrics_json + ml_readiness_configuration' };
+    modelRows.push(row); oodRows.push(row);
+  }
+  if (refs.model_refs.length !== 1) modelStatus = refs.model_refs.length === 0 ? null : modelStatus;
+
+  const targetFieldCode = typeof refs.consumer_refs.target_field_code === 'string'
+    ? refs.consumer_refs.target_field_code.trim() : '';
+  let mv: MvStatus = 'NON_MV';
+  let mvTrace: Record<string, unknown> = { target_field_code: targetFieldCode || null, status: 'NON_MV', source: 'field_dictionary' };
+  if (targetFieldCode && hasColumns(db, 'field_dictionary', ['field_code', 'variable_role', 'is_manipulable'])) {
+    const target = db.prepare(`SELECT field_code,variable_role,is_manipulable,can_ml_input,normal_range_min,
+        normal_range_max,max_step_change
+      FROM field_dictionary WHERE field_code=? AND process_code=?`).get(targetFieldCode, authoritative.process_code) as {
+        field_code: string; variable_role: string | null; is_manipulable: number; can_ml_input: number;
+        normal_range_min: number | null; normal_range_max: number | null; max_step_change: number | null;
+      } | undefined;
+    const fact = authoritative.facts.find(item => item.field_code === targetFieldCode);
+    const actionable = !!target && (target.variable_role === 'MV' || target.is_manipulable === 1)
+      && !!fact && typeof fact.value === 'number' && Number.isFinite(fact.value);
+    mv = actionable ? 'MV_ACTIONABLE' : 'NON_MV';
+    mvTrace = { target_field_code: targetFieldCode, status: mv, field: target ?? null,
+      fact_present: !!fact, source: 'field_dictionary + authoritative_facts' };
+  }
+
+  let economic: EconomicStatus = 'DECLARED_MISSING';
+  let economicTrace: Record<string, unknown> = { status: economic, source: 'batch_economic_results + economic_calculation_runs + econ_calc_snapshots' };
+  if (hasColumns(db, 'batch_economic_results', ['batch_id', 'actual_run_id'])
+    && hasColumns(db, 'economic_calculation_runs', ['id', 'batch_id', 'task_id', 'calculation_type', 'status', 'economic_result_layer'])
+    && hasColumns(db, 'econ_calc_snapshots', ['id', 'task_id'])) {
+    const run = db.prepare(`SELECT run.id,run.batch_id,run.task_id,run.calculation_type,run.status,run.economic_result_layer,
+        snapshot.id AS snapshot_id
+      FROM batch_economic_results result
+      JOIN economic_calculation_runs run ON run.id=result.actual_run_id
+      LEFT JOIN econ_calc_snapshots snapshot ON snapshot.task_id=run.task_id
+      WHERE result.batch_id=? AND run.task_id=? AND run.calculation_type='ACTUAL'
+      ORDER BY run.created_at DESC,run.id DESC LIMIT 1`).get(authoritative.batch_id, authoritative.task_id) as {
+        id: string; batch_id: string; task_id: number; calculation_type: string; status: string;
+        economic_result_layer: string | null; snapshot_id: number | null;
+      } | undefined;
+    if (run && String(run.status).toUpperCase() === 'COMPLETE' && run.economic_result_layer === 'PRODUCTION_ACTUAL' && run.snapshot_id != null) {
+      economic = 'ACTUAL_COMPLETE';
+    } else if (run && String(run.status).toUpperCase() === 'COMPLETE') {
+      economic = 'ESTIMATED';
+    }
+    economicTrace = { status: economic, source: 'batch_economic_results + economic_calculation_runs + econ_calc_snapshots', run: run ?? null };
+  }
+
+  const dims = normalizeDims({
+    dataGrade: authoritative.batch_data_quality_grade,
+    modelStatus,
+    ood,
+    ruleVerdict,
+    ruleBlocked,
+    physicsCheckPassed,
+    safety,
+    mv,
+    economic,
+    hierarchicalDivergence: false,
+    missingEvidence: refs.model_refs.length === 0 ? ['没有与 task/batch/window 精确关联的模型资格引用'] : undefined,
+  });
+  const verdict = evaluate(dims);
+  return {
+    dims,
+    verdict,
+    trace: stableSnapshotValue({
+      gate_version: EVIDENCE_GATE_VERSION, derivation_source: 'SERVER_DB_FACTS', status: verdict.status,
+      reasons: verdict.reasons, conditions: verdict.conditions, experimental: verdict.experimental,
+      data: { batch_id: authoritative.batch_id, task_id: authoritative.task_id, grade: dims.dataGrade },
+      model: { status: dims.modelStatus, refs: modelRows },
+      ood: { status: dims.ood, refs: oodRows },
+      rules: { status: dims.ruleVerdict, blocked: dims.ruleBlocked, physics_check_passed: dims.physicsCheckPassed, rows: ruleRows },
+      safety: { status: dims.safety, rows: safetyRows },
+      mv: mvTrace,
+      economic: economicTrace,
+    }) as Record<string, unknown>,
+  };
 }
 
 /**
@@ -992,9 +1199,20 @@ export function collectValidatedSnapshotReferencesV2(
     fact_quality: factQuality,
   };
 
-  const rawModelIds = input.model_registry_ids ?? [];
+  // 调用方显式给 [] 表示“本快照不引用模型”；只有完全省略该字段时，才按
+  // task+batch+evidence_window 精确发现预测观测对应的模型。这里不做 latest 选择，
+  // 所有命中的 registry 都继续走下方资格/工程证据/观测窗口逐条校验。
+  const rawModelIds = input.model_registry_ids;
   const modelIds: number[] = [];
-  if (!Array.isArray(rawModelIds) || rawModelIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+  if (rawModelIds === undefined) {
+    if (hasColumns(db, 'prediction_observations', ['model_registry_id', 'task_id', 'batch_id', 'observed_at'])) {
+      const discovered = db.prepare(`SELECT DISTINCT model_registry_id FROM prediction_observations
+        WHERE task_id=? AND batch_id=? AND observed_at IS NOT NULL AND observed_at>=? AND observed_at<=?
+        ORDER BY model_registry_id`).all(authoritative.task_id, authoritative.batch_id,
+        authoritative.evidence_window.start, authoritative.evidence_window.end) as Array<{ model_registry_id: number }>;
+      modelIds.push(...discovered.map(row => Number(row.model_registry_id)));
+    }
+  } else if (!Array.isArray(rawModelIds) || rawModelIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
     reasons.push(blockedReason('C1_MODEL_REFERENCE_INVALID', 'model_registry_ids 必须是正整数数组'));
   } else modelIds.push(...[...new Set(rawModelIds)].sort((a, b) => a - b));
   const modelRefs: ValidatedSnapshotModelRefV2[] = [];
@@ -1303,7 +1521,13 @@ export class ProductionEvidenceGateService {
       const referenceResult = collectValidatedSnapshotReferencesV2(db, input, facts.value);
       if (!referenceResult.ok) return { status: 'BLOCKED', persisted: false, reasons: referenceResult.reasons };
 
-      const content = buildCanonicalSnapshotContentV2(facts.value, anchorResult.anchors, referenceResult.refs);
+      const derivation = deriveSnapshotEvidenceV2(db, facts.value, referenceResult.refs);
+      const content = buildCanonicalSnapshotContentV2(facts.value, anchorResult.anchors, {
+        ...referenceResult.refs,
+        // N1 只能消费主进程从权威表派生出的结果；把证据行放入 canonical content，
+        // 使读回、哈希与审计都能复核“为什么是这个七维状态”。
+        consumer_refs: { ...referenceResult.refs.consumer_refs, evidence_gate: derivation.trace },
+      });
       const snapshotSha = hashCanonicalSnapshotContentV2(content);
       const scope = `${facts.value.process_code}:batch:${facts.value.batch_id}:task:${facts.value.task_id}`;
       attemptedContent = content; attemptedHash = snapshotSha; attemptedScope = scope;
@@ -1359,8 +1583,7 @@ export class ProductionEvidenceGateService {
       }, db);
       const expectedArtifactUid = artifactUid('EVIDENCE_SNAPSHOT', scope, snapshotSha);
       if (artifactUidValue !== expectedArtifactUid) throw new Error('C1_EVIDENCE_ARTIFACT_IDENTITY_MISMATCH');
-      const modelStatus = referenceResult.refs.model_refs.length === 1
-        ? normModelStatus(referenceResult.refs.model_refs[0].qualification_status) : null;
+      const dims = derivation.dims;
       db.prepare(`INSERT INTO production_evidence_snapshots (
           id,task_id,recommendation_id,batch_id,evidence_status,data_grade,model_status,ood_status,
           rule_status,safety_status,economic_status,evidence_json,created_at,derivation_source,
@@ -1370,15 +1593,17 @@ export class ProductionEvidenceGateService {
           constraint_artifact_uid,constraint_set_sha256,snapshot_sha256,snapshot_status,artifact_uid,
           supersedes_snapshot_id,superseded_by_snapshot_id,published_at,invalidated_at,invalidation_reason
         ) VALUES (
-          @id,@task_id,@recommendation_id,@batch_id,'BLOCKED',@data_grade,@model_status,NULL,
-          'unverifiable','NO_LIMIT_DEFINED','DECLARED_MISSING',@evidence_json,@created_at,'SERVER_DB_FACTS',
+          @id,@task_id,@recommendation_id,@batch_id,@evidence_status,@data_grade,@model_status,@ood_status,
+          @rule_status,@safety_status,@economic_status,@evidence_json,@created_at,'SERVER_DB_FACTS',
           @derived_model_registry_id,2,@process_code,@window_start,@window_end,@timezone,NULL,
           @graph_uid,@graph_sha,@semantic_uid,@semantic_sha,@unit_uid,@unit_sha,@constraint_uid,
           @constraint_sha,@snapshot_sha,'VALID',@artifact_uid,@supersedes_id,NULL,@published_at,NULL,NULL
         )`).run({
           id, task_id: facts.value.task_id, recommendation_id: referenceResult.refs.recommendation_id,
-          batch_id: facts.value.batch_id, data_grade: normDataGrade(facts.value.batch_data_quality_grade),
-          model_status: modelStatus, evidence_json: canonicalJson(content), created_at: now,
+          batch_id: facts.value.batch_id, evidence_status: derivation.verdict.status,
+          data_grade: dims.dataGrade, model_status: dims.modelStatus, ood_status: dims.ood,
+          rule_status: dims.ruleVerdict, safety_status: dims.safety, economic_status: dims.economic,
+          evidence_json: canonicalJson(content), created_at: now,
           derived_model_registry_id: referenceResult.refs.model_refs.length === 1
             ? referenceResult.refs.model_refs[0].model_registry_id : null,
           process_code: facts.value.process_code, window_start: facts.value.evidence_window.start,

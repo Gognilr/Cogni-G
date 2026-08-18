@@ -331,17 +331,22 @@ function createAllTables(database: Database.Database): void {
   if (process.env.COGNIG_SEED_FACTORY_AUDIT_TIMELINE === '1') {
     const auditCount = (database.prepare('SELECT COUNT(*) AS n FROM audit_logs').get() as { n: number }).n;
     if (auditCount === 0) {
+      const eventKinds = ['INGEST', 'QUALITY_REVIEW', 'LINEAGE_CHECK', 'OPERATOR_REVIEW'] as const;
       const insertHistorical = database.prepare(`
         INSERT INTO audit_logs
           (action_code, action_target_type, action_target_id, operator_name, detail_json, created_at)
-        VALUES ('V65_SYNTHETIC_DEMO_HISTORICAL_AUDIT', 'system', ?, 'V65_SYNTHETIC_DEMO', ?, ?)
+        VALUES (?, 'system', ?, 'V65_SYNTHETIC_DEMO', ?, ?)
       `);
       for (let month = 0; month < 36; month += 1) {
-        insertHistorical.run(
-          month + 1,
-          JSON.stringify({ pack_id: 'v65-needle-coke-3y', data_origin: 'SYNTHETIC_DEMO', month }),
-          new Date(Date.UTC(2023, 4 + month, 1)).toISOString(),
-        );
+        const monthStart = Date.UTC(2023, 4 + month, 1);
+        for (const [eventIndex, eventKind] of eventKinds.entries()) {
+          insertHistorical.run(
+            `V65_SYNTHETIC_DEMO_HISTORICAL_AUDIT_${eventKind}`,
+            month * eventKinds.length + eventIndex + 1,
+            JSON.stringify({ pack_id: 'v65-needle-coke-3y', data_origin: 'SYNTHETIC_DEMO', month, event_kind: eventKind }),
+            new Date(monthStart + eventIndex * 7 * 86400000).toISOString(),
+          );
+        }
       }
     }
   }

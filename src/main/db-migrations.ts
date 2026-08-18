@@ -77,6 +77,7 @@ export { migrateV89ForTest, V89_REVERSE_SQL, SCALEUP_FIELD_MAPPING_TABLE } from 
 export { migrateV90ForTest, V90_REVERSE_SQL } from './migrations/v090';
 export { V91_REVERSE_SQL } from './migrations/v091';
 export { V92_REVERSE_SQL } from './migrations/v092';
+export { migrateV93ForTest, V93_REVERSE_SQL } from './migrations/v093';
 
 /**
  * 注册表最新版本（= 全新库建成 / 存量库升级完成后应达到的 user_version）。

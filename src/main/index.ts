@@ -35,7 +35,7 @@ let _quitBackupAttempted = false; // W4-3：退出备份仅触发一次
 {
   const appUserModelId = resolveAppUserModelId();
   if (appUserModelId) app.setAppUserModelId(appUserModelId);
-  else log.warn('[A1] 未能从 package.json 读到 build.appId，跳过 setAppUserModelId（任务栏图标可能归错应用）');
+  else log.warn('[A1] 未能从 package.json 读到 appId（开发态 build.appId 或打包态注入字段均缺失），跳过 setAppUserModelId（任务栏图标可能归错应用）');
 
   // 冒烟/沙箱走的是独立 userData，与老目录搬迁无关，跳过以免把冒烟目录当成"新目录已存在"。
   if (!process.env.GZT_SMOKE_USERDATA && process.env.GZT_SMOKE !== '1') {

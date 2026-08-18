@@ -38,6 +38,15 @@ function createReleaseConfig(options) {
   if (retainedResources.some(resource => /(?:^|[\\/])ml[\\/](?:dist|models)(?:[\\/]|$)/i.test(String(resource.from || '')))) {
     releaseConfigError('release 配置不得绕过 manifest 读取 ml/dist 或 ml/models');
   }
+  // 功能测试包的随包演示语料（`resources/seed-db/` → `seed-db/`，约 190 MB 合成数据）
+  // 必须只存在于 `electron-builder-fieldtest.cjs`。这里做对称拦截：本函数原样继承
+  // package.json 的 extraResources，谁把那条顺手写进 package.json，正式包就会带着
+  // SYNTHETIC_DEMO 数据发出去，而且装机首启会被 seedBundledDatabaseIfAbsent() 真的植入。
+  if (retainedResources.some(resource =>
+    String(resource.to || '').replace(/\\/g, '/').replace(/\/+$/, '') === 'seed-db'
+    || /(?:^|[\\/])seed-db(?:[\\/]|$)/i.test(String(resource.from || '')))) {
+    releaseConfigError('release 配置不得携带随包演示语料库（seed-db）——它只属于功能测试包');
+  }
 
   return {
     ...baseBuild,

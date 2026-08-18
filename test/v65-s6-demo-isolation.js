@@ -42,13 +42,20 @@ function countMarkedRows(db, packId) {
   return rows;
 }
 
+/**
+ * 返回 { total, byTable }：只报总数的失败信息（"4 !== 0"）没法定位是哪张表漏了，
+ * 排查得靠人肉遍历 schema。残留明细本来就是这条断言该给出的证据。
+ */
 function countOriginRows(db, packId) {
   let total = 0;
+  const byTable = {};
   for (const table of tableNames(db)) {
     if (!hasColumn(db, table, 'pack_id') || !hasColumn(db, table, 'data_origin')) continue;
-    total += count(db, `SELECT COUNT(*) AS n FROM ${ident(table)} WHERE pack_id=? AND data_origin=?`, packId, 'SYNTHETIC_DEMO');
+    const n = count(db, `SELECT COUNT(*) AS n FROM ${ident(table)} WHERE pack_id=? AND data_origin=?`, packId, 'SYNTHETIC_DEMO');
+    if (n > 0) byTable[table] = n;
+    total += n;
   }
-  return total;
+  return { total, byTable };
 }
 
 // 本门自己也要分块：规模反例的 id 列表就长在 SQLITE_MAX_VARIABLE_NUMBER 之上，
@@ -207,7 +214,8 @@ async function main() {
     const orphanHistorianSources = countByIds(db, 'historian_observation_sources', 'batch_id', importBatchIds);
 
     assert.strictEqual(markerResidue, 0, `一键清理后仍有 pack_id 残留: ${JSON.stringify(markedAfterClear)}`);
-    assert.strictEqual(originResidue, 0, '一键清理后仍有 SYNTHETIC_DEMO 证据残留');
+    assert.strictEqual(originResidue.total, 0,
+      `一键清理后仍有 SYNTHETIC_DEMO 证据残留：${JSON.stringify(originResidue.byTable)}`);
     assert.strictEqual(orphanEconomic, 0, '一键清理后 batch_economic_results 仍引用已删除演示批次/运行');
     assert.strictEqual(orphanHistorianSources, 0, '一键清理后 historian observation receipt 仍引用已删除导入批次');
 

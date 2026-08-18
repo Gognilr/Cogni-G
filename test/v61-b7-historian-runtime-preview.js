@@ -8,8 +8,9 @@ const os = require('os');
 const path = require('path');
 const Database = require('better-sqlite3');
 const electronModule = require('electron');
-// 变量必须叫 app：scripts/test-exit-code-census.js 以 `app.exit(` 文本判定"失败能真传出"，
-// electronApp.exit() 虽然运行时等价，但静态守卫看不见，会被判成规则 A 缺陷。
+// 变量名不再受静态守卫约束：scripts/test-exit-code-census.js 自 V6.5 R32 起改为
+// 解析绑定到 electron `app` 的标识符再找 `.exit(`，`electronApp.exit()` 等改名写法
+// 同样被认可。此处保留 `app` 只是沿用既有写法，不是为了迁就门。
 const app = electronModule && typeof electronModule === 'object'
   ? electronModule.app
   : null;

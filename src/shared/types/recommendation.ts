@@ -46,6 +46,12 @@ export interface Recommendation {
   // V6.2 I7：结构化动作包正文与 canonical hash。
   action_package_json?: string | null;
   action_package_sha256?: string | null;
+  // V6.5 R34：提出建议那一刻解析到的服务端权威当前值快照（与其单位、来源表）。
+  // 复用 recommendationActionService.resolveAuthoritativeCurrentValue() 的同一份取值口径，
+  // 由 recommendationRepository.saveRecommendations() 在写入时解析并冻结，不由调用方传入。
+  current_value_at_proposal?: number | null;
+  current_value_unit_at_proposal?: string | null;
+  current_value_source_table_at_proposal?: string | null;
   created_at: string;
   updated_at: string;
 }

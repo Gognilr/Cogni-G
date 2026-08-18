@@ -101,13 +101,87 @@ function runR18R19Gate(artifactDir, evidenceDir) {
   return runSpawnedGate('v65-r18-r19.js', artifactDir, evidenceDir);
 }
 
-function runSpawnedGate(fileName, artifactDir, evidenceDir) {
+/** R20：同一 Electron 会话内新增真实驳回后，规则 IPC 必须刷新当前证据。 */
+function runR20EvidenceLivenessGate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r18-r19.js', artifactDir, evidenceDir, 'liveness');
+}
+
+/** R21：规则中心详情弹窗必须把证据数字、目标和方向渲染成人话。 */
+function runR21EvidencePanelGate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r18-r19.js', artifactDir, evidenceDir, 'panel');
+}
+
+/** R23：C1 权威事实与 N1 七维的真实 v2 发布链及安全缺限值反例。 */
+function runR23EvidenceChainGate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r23-evidence-chain.js', artifactDir, evidenceDir, 'green');
+}
+
+/** R22：任务/决策/批次原料的角色与组织维度必须真实多样化。 */
+function runR22OrgDiversityGate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r22-org-diversity.js', artifactDir, evidenceDir, 'green');
+}
+
+/** R25：工作流日志必须与所属建议使用同一业务决策时刻。 */
+function runR25WorkflowBusinessTimeGate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r25-workflow-business-time.js', artifactDir, evidenceDir, 'green');
+}
+
+/** R24：H1 三列质量评分必须有分布，并由正式批次预检返回真实阻断。 */
+function runR24QualityVarianceGate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r24-quality-variance.js', artifactDir, evidenceDir, 'green');
+}
+
+/** R27：建议的单位/建议范围/执行值必须跟着目标字段走，不得沿用硬编码温度值。 */
+function runR27UnitCoherenceGate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r27-unit-coherence.js', artifactDir, evidenceDir, 'green');
+}
+
+/** R30：四处「机制建好了但从未被行使过」必须在交付语料上真的被行使过一次。 */
+function runR30MechanismHasDataGate(artifactDir, evidenceDir) {
+  return runSpawnedGate('v65-r30-mechanism-has-data.js', artifactDir, evidenceDir, 'green');
+}
+
+/** R26：对同一交付目录的主库/归档库执行只读退化扫描。 */
+function runR26DegeneracyScanGate(dbPath, evidenceDir) {
+  return new Promise((resolve, reject) => {
+    fs.mkdirSync(evidenceDir, { recursive: true });
+    const nodeExecutable = process.env.npm_node_execpath || (process.platform === 'win32' ? 'node.exe' : 'node');
+    const child = spawn(nodeExecutable, [
+      path.join(root, 'scripts', 'v65-degeneracy-scan.js'),
+      '--db-path', dbPath,
+      '--archive-db-path', path.join(path.dirname(dbPath), 'chemical-decision-archive.db'),
+      // R30：交付扫描下"豁免未命中"同样判红——僵尸豁免会让收口条件名存实亡。
+      '--strict-exemptions',
+    ], {
+      cwd: root,
+      env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    const stdout = [];
+    const stderr = [];
+    child.stdout.on('data', chunk => stdout.push(Buffer.from(chunk)));
+    child.stderr.on('data', chunk => stderr.push(Buffer.from(chunk)));
+    child.once('error', reject);
+    child.once('close', code => {
+      const out = Buffer.concat(stdout).toString('utf8');
+      const err = Buffer.concat(stderr).toString('utf8');
+      const lines = out.trim().split(/\r?\n/).filter(Boolean);
+      let result = null;
+      try { result = lines.length ? JSON.parse(lines[lines.length - 1]) : null; } catch (_) { /* assertion below reports raw output */ }
+      if (result) fs.writeFileSync(path.join(evidenceDir, 'v65-degeneracy-scan.json'), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+      resolve({ code, stdout: out, stderr: err, result });
+    });
+  });
+}
+
+function runSpawnedGate(fileName, artifactDir, evidenceDir, mode = 'green') {
   return new Promise((resolve, reject) => {
     const gatePath = path.join(root, 'test', fileName);
     const child = spawn(process.execPath, [
       '--no-sandbox', gatePath,
       '--artifact-dir', artifactDir,
-      '--mode', 'green',
+      '--mode', mode,
       '--evidence-dir', evidenceDir,
     ], {
       cwd: root,
@@ -188,6 +262,13 @@ async function main() {
 
     const archived = archiveMaintenanceService.archiveOldAuditLogs();
     assert.ok(archived.archived > 0, 'R6 打包前必须有跨年审计进入归档库');
+    const degeneracyEvidenceDir = path.join(artifactDir, 'r26-degeneracy-evidence');
+    const degeneracyGate = await runR26DegeneracyScanGate(dbPath, degeneracyEvidenceDir);
+    assert.strictEqual(degeneracyGate.code, 0,
+      `R26 退化面扫描失败：${degeneracyGate.stderr.slice(-4000)}${degeneracyGate.stdout.slice(-4000)}`);
+    assert.ok(degeneracyGate.result && degeneracyGate.result.gate === 'TC65-DEGENERACY-SCAN'
+      && degeneracyGate.result.result === 'GREEN',
+    `R26 收据缺失或仍有未豁免退化项：${degeneracyGate.stdout.slice(-4000)}`);
     await backupService.writeEncryptedBackup(mainBackup, password, 'V65 R6 field artifact');
     for (const filePath of [mainBackup, archiveBackup, mlBackup]) assert.ok(fs.existsSync(filePath), `三件套缺少 ${filePath}`);
     const integrity = [mainBackup, archiveBackup, mlBackup].map(filePath => ({
@@ -279,6 +360,62 @@ async function main() {
     assert.ok(draftEvidenceGate.result && draftEvidenceGate.result.gate === 'TC65-R18-R19',
       `R18~R19 收据缺失：${draftEvidenceGate.stdout.slice(-4000)}`);
 
+    const livenessEvidenceDir = path.join(artifactDir, 'r20-evidence');
+    const livenessGate = await runR20EvidenceLivenessGate(artifactDir, livenessEvidenceDir);
+    assert.strictEqual(livenessGate.code, 0,
+      `R20 实时性门失败：${livenessGate.stderr.slice(-4000)}${livenessGate.stdout.slice(-4000)}`);
+    assert.ok(livenessGate.result && livenessGate.result.gate === 'TC65-EVIDENCE-LIVENESS',
+      `R20 收据缺失：${livenessGate.stdout.slice(-4000)}`);
+
+    const panelEvidenceDir = path.join(artifactDir, 'r21-evidence');
+    const panelGate = await runR21EvidencePanelGate(artifactDir, panelEvidenceDir);
+    assert.strictEqual(panelGate.code, 0,
+      `R21 证据面板门失败：${panelGate.stderr.slice(-4000)}${panelGate.stdout.slice(-4000)}`);
+    assert.ok(panelGate.result && panelGate.result.gate === 'TC65-EVIDENCE-PANEL',
+      `R21 收据缺失：${panelGate.stdout.slice(-4000)}`);
+
+    const evidenceChainDir = path.join(artifactDir, 'r23-evidence');
+    const evidenceChainGate = await runR23EvidenceChainGate(artifactDir, evidenceChainDir);
+    assert.strictEqual(evidenceChainGate.code, 0,
+      `R23 证据链门失败：${evidenceChainGate.stderr.slice(-4000)}${evidenceChainGate.stdout.slice(-4000)}`);
+    assert.ok(evidenceChainGate.result && evidenceChainGate.result.gate === 'TC65-EVIDENCE-CHAIN-REAL',
+      `R23 收据缺失：${evidenceChainGate.stdout.slice(-4000)}`);
+
+    const orgDiversityEvidenceDir = path.join(artifactDir, 'r22-evidence');
+    const orgDiversityGate = await runR22OrgDiversityGate(artifactDir, orgDiversityEvidenceDir);
+    assert.strictEqual(orgDiversityGate.code, 0,
+      `R22 组织多样性门失败：${orgDiversityGate.stderr.slice(-4000)}${orgDiversityGate.stdout.slice(-4000)}`);
+    assert.ok(orgDiversityGate.result && orgDiversityGate.result.gate === 'TC65-ORG-DIVERSITY',
+      `R22 收据缺失：${orgDiversityGate.stdout.slice(-4000)}`);
+
+    const workflowBusinessTimeEvidenceDir = path.join(artifactDir, 'r25-evidence');
+    const workflowBusinessTimeGate = await runR25WorkflowBusinessTimeGate(artifactDir, workflowBusinessTimeEvidenceDir);
+    assert.strictEqual(workflowBusinessTimeGate.code, 0,
+      `R25 工作流业务时间门失败：${workflowBusinessTimeGate.stderr.slice(-4000)}${workflowBusinessTimeGate.stdout.slice(-4000)}`);
+    assert.ok(workflowBusinessTimeGate.result && workflowBusinessTimeGate.result.gate === 'TC65-WORKFLOW-BUSINESS-TIME',
+      `R25 收据缺失：${workflowBusinessTimeGate.stdout.slice(-4000)}`);
+
+    const qualityVarianceEvidenceDir = path.join(artifactDir, 'r24-evidence');
+    const qualityVarianceGate = await runR24QualityVarianceGate(artifactDir, qualityVarianceEvidenceDir);
+    assert.strictEqual(qualityVarianceGate.code, 0,
+      `R24 质量分布门失败：${qualityVarianceGate.stderr.slice(-4000)}${qualityVarianceGate.stdout.slice(-4000)}`);
+    assert.ok(qualityVarianceGate.result && qualityVarianceGate.result.gate === 'TC65-QUALITY-VARIANCE',
+      `R24 收据缺失：${qualityVarianceGate.stdout.slice(-4000)}`);
+
+    const unitCoherenceEvidenceDir = path.join(artifactDir, 'r27-evidence');
+    const unitCoherenceGate = await runR27UnitCoherenceGate(artifactDir, unitCoherenceEvidenceDir);
+    assert.strictEqual(unitCoherenceGate.code, 0,
+      `R27 建议单位一致性门失败：${unitCoherenceGate.stderr.slice(-4000)}${unitCoherenceGate.stdout.slice(-4000)}`);
+    assert.ok(unitCoherenceGate.result && unitCoherenceGate.result.gate === 'TC65-RECOMMENDATION-UNIT-COHERENCE',
+      `R27 收据缺失：${unitCoherenceGate.stdout.slice(-4000)}`);
+
+    const mechanismEvidenceDir = path.join(artifactDir, 'r30-evidence');
+    const mechanismGate = await runR30MechanismHasDataGate(artifactDir, mechanismEvidenceDir);
+    assert.strictEqual(mechanismGate.code, 0,
+      `R30 机制有数据门失败：${mechanismGate.stderr.slice(-4000)}${mechanismGate.stdout.slice(-4000)}`);
+    assert.ok(mechanismGate.result && mechanismGate.result.gate === 'TC65-MECHANISM-HAS-DATA',
+      `R30 收据缺失：${mechanismGate.stdout.slice(-4000)}`);
+
     const artifactManifest = {
       gate: 'TC65-FIELD-ARTIFACT',
       generated_at: artifactGeneratedAt,
@@ -321,6 +458,54 @@ async function main() {
         exit_code: draftEvidenceGate.code,
         receipt_path: path.join(draftEvidenceDir, 'v65-r18-r19.json'),
         result: draftEvidenceGate.result,
+      },
+      evidence_liveness_gate: {
+        gate: 'TC65-EVIDENCE-LIVENESS',
+        exit_code: livenessGate.code,
+        receipt_path: path.join(livenessEvidenceDir, 'v65-evidence-liveness.json'),
+        result: livenessGate.result,
+      },
+      evidence_panel_gate: {
+        gate: 'TC65-EVIDENCE-PANEL',
+        exit_code: panelGate.code,
+        receipt_path: path.join(panelEvidenceDir, 'v65-evidence-panel.json'),
+        result: panelGate.result,
+      },
+      evidence_chain_gate: {
+        gate: 'TC65-EVIDENCE-CHAIN-REAL',
+        exit_code: evidenceChainGate.code,
+        receipt_path: path.join(evidenceChainDir, 'v65-r23-evidence-chain.json'),
+        result: evidenceChainGate.result,
+      },
+      org_diversity_gate: {
+        gate: 'TC65-ORG-DIVERSITY',
+        exit_code: orgDiversityGate.code,
+        receipt_path: path.join(orgDiversityEvidenceDir, 'v65-r22-org-diversity.json'),
+        result: orgDiversityGate.result,
+      },
+      workflow_business_time_gate: {
+        gate: 'TC65-WORKFLOW-BUSINESS-TIME',
+        exit_code: workflowBusinessTimeGate.code,
+        receipt_path: path.join(workflowBusinessTimeEvidenceDir, 'v65-r25-workflow-business-time.json'),
+        result: workflowBusinessTimeGate.result,
+      },
+      quality_variance_gate: {
+        gate: 'TC65-QUALITY-VARIANCE',
+        exit_code: qualityVarianceGate.code,
+        receipt_path: path.join(qualityVarianceEvidenceDir, 'v65-r24-quality-variance.json'),
+        result: qualityVarianceGate.result,
+      },
+      unit_coherence_gate: {
+        gate: 'TC65-RECOMMENDATION-UNIT-COHERENCE',
+        exit_code: unitCoherenceGate.code,
+        receipt_path: path.join(unitCoherenceEvidenceDir, 'v65-r27-unit-coherence.json'),
+        result: unitCoherenceGate.result,
+      },
+      degeneracy_scan_gate: {
+        gate: 'TC65-DEGENERACY-SCAN',
+        exit_code: degeneracyGate.code,
+        receipt_path: path.join(degeneracyEvidenceDir, 'v65-degeneracy-scan.json'),
+        result: degeneracyGate.result,
       },
       data_origin: 'SYNTHETIC_DEMO',
       conclusion: 'NO_FIELD_CONCLUSION',

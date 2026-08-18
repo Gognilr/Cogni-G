@@ -668,6 +668,15 @@ function escapeHtml(str) {
 }
 window.escapeHtml = escapeHtml; // 供 `var t=`/forEach 遮蔽作用域及各 page-*.js 显式引用
 
+// 规则/决策页共用的动作方向人语标签。方向是跨页面的领域枚举，不能由某个
+// 页面各自维护一份映射；未知值保留原文，调用方负责按所在 HTML 上下文转义。
+function actionDirectionLabel(direction) {
+  var _dirMap = { increase: t('升高'), decrease: t('降低'), hold: t('维持'), maintain: t('维持') };
+  var raw = String(direction || '').toLowerCase();
+  return _dirMap[raw] || String(direction || '-');
+}
+window.actionDirectionLabel = actionDirectionLabel;
+
 // ── W1-3 XSS 系统化：safeHtml 标签模板（插值默认自动 escapeHtml）──────────────────
 // 用法：el.innerHTML = safeHtml`<div class="x">${userValue}</div>`;
 //   · 所有 ${...} 插值默认经 escapeHtml，杜绝"漏一处 escapeHtml 即注入"的纪律风险；

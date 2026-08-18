@@ -81,7 +81,11 @@ import { assessQuality, loadFieldMeta, persistAssessment } from './data-quality-
 import type { AutomaticMappingPlan } from '../shared/types/automatic-mapping';
 // V6.1 B8：正式导入路径的映射版本冻结（接线；服务本身不在本文件重写）
 import { MappingRevisionRepository } from '../repositories/mapping-revision-repository';
-import { MappingRevisionService, MappingRevisionServiceError } from './mapping-revision-service';
+import {
+  MappingRevisionService,
+  MappingRevisionServiceError,
+  validateAutomaticMappingPlan,
+} from './mapping-revision-service';
 import type { MappingReceiptFreezeActor, MappingRevisionAuditSink } from '../shared/types/mapping-revision';
 import { auditRepository } from '../repositories/audit-repository';
 import {
@@ -800,9 +804,29 @@ export class HistorianImportService {
   async importFile(opts: ImportOptions): Promise<ImportReport> {
     const { filePath, layout } = opts;
     const db = this.databaseProvider();
-    const mappings = opts.mappingPlan
-      ? this.mappingMapFromPlan(opts.mappingPlan)
+    // R30：计划的合法性与可用性必须在**解析之前**判定。
+    //
+    // 原实现只在事务里冻结回执时才 validate，而映射集合在此处已被 plan 整体替换。
+    // 于是「计划一列都不能自动应用」这种情况会先把整份文件解析完、一条也映射不上，
+    // 最后死在契约校验的 `eventTime 不能为空` 上——报错指向时间戳，真实原因是映射。
+    // 这里改为先 validate（拿到 MAPREV_* 原因码），再要求计划至少能驱动一列，
+    // 并把逐列阻断原因一起给出，让操作员知道该去处理哪一列。
+    const validatedPlan = opts.mappingPlan ? validateAutomaticMappingPlan(opts.mappingPlan) : null;
+    const mappings = validatedPlan
+      ? this.mappingMapFromPlan(validatedPlan)
       : this.loadMappingMap();
+    if (validatedPlan && mappings.size === 0) {
+      const reasons = [...new Set(validatedPlan.decisions
+        .filter(decision => decision.disposition !== 'AUTO_APPLY')
+        .map(decision => decision.reason.code))].slice(0, 5);
+      throw Object.assign(
+        new Error(`本次采纳的映射计划没有任何可自动应用的来源列（共 ${validatedPlan.summary.total} 列：`
+          + `待确认 ${validatedPlan.summary.needs_confirmation} / 阻断 ${validatedPlan.summary.blocked}`
+          + `${reasons.length ? `；原因：${reasons.join('、')}` : ''}）。`
+          + '导入不会产生任何样本，已在解析前阻断——请先在映射预览中处理这些列。'),
+        { errorCode: 'HISTORIAN_IMPORT_PLAN_NO_AUTO_APPLY' },
+      );
+    }
     const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-g-historian-'));
     const stagePath = path.join(stageDir, 'staging.sqlite');
     const stage = new Database(stagePath);
@@ -869,6 +893,20 @@ export class HistorianImportService {
 
       const facts = metadata as HistorianStreamMetadata;
       const result = streamResult as HistorianStreamResult;
+      // R30：`timeFrom`/`timeTo` 只由**已映射**读数产生（见 historian-stream-worker 的 take()）。
+      // 一条位号都没映射上时它们为 null，下游 `validateIndustrialDataContract` 收到空串后报
+      // `eventTime 不能为空`——把一次映射失败说成时间戳缺失，操作员会去查源文件的时间列。
+      // 这里在原地把真实原因说清楚：本次映射覆盖率为 0，并列出文件里实际出现的位号。
+      if (!result.timeFrom || !result.timeTo) {
+        const seen = result.unmappedTagCounts.slice(0, 8).map(item => item.tag);
+        throw Object.assign(
+          new Error('本次导入没有任何来源列被映射到字段（映射覆盖率 0），因此无法确定数据时间范围。'
+            + `文件中出现的位号：${seen.length ? seen.join('、') : '（无）'}`
+            + `${result.unmappedTagCounts.length > seen.length ? ' 等' : ''}。`
+            + '请先确认本次采纳的映射计划或位号映射覆盖了这些列。'),
+          { errorCode: 'HISTORIAN_IMPORT_NO_MAPPED_READING' },
+        );
+      }
       const declaration = normalizeSourceDeclaration({
         sourceDeclaredBy: opts.sourceDeclaredBy,
         sourceDeclaredAt: opts.sourceDeclaredAt,
@@ -924,12 +962,14 @@ export class HistorianImportService {
           };
           let mappingFreeze: ImportReport['mappingFreeze'];
           try {
-            if (opts.mappingPlan) {
+            if (validatedPlan) {
               this.mappingRevisionService(db).freezeImportReceipt({
                 idempotency_key: `import-batch-${facts.sha256}`,
                 mapping_scope: 'SCOPED',
                 batch_id: batchId,
-                mapping_plan: opts.mappingPlan,
+                // 冻结的是入口处已校验的**同一个**计划对象，不重新读 opts，
+                // 避免"驱动本次映射的计划"与"被冻结的计划"出现两条路径。
+                mapping_plan: validatedPlan,
               }, actor);
               mappingFreeze = { frozen: true, scope: 'SCOPED', reason: null };
             } else {
@@ -1891,9 +1931,18 @@ export class HistorianImportService {
     selected?: Array<{ field_code: string; sampled_at: string }>;
     /** 仅由明确声明的演示种子调用；B 级候选仍先冻结、再走批准审计、再消费。 */
     trainingApproval?: { approvedBy: string; note: string };
+    /**
+     * 仅跳过已由 H1 质量门判定为不可用于正式训练的过程特征；标签列仍保留，
+     * 候选快照会记录实际留下的字段，避免把坏测点静默伪装成可训练特征。
+     */
+    excludedFeatureFields?: string[];
   }): Promise<LabelPairingResult> {
     const db = getDatabase();
     const alignmentService = new SteadyAlignmentService(db);
+    const excludedFeatureFields = new Set(
+      (opts?.excludedFeatureFields || []).filter((field): field is string => typeof field === 'string' && field.trim() !== '')
+        .map(field => field.trim()),
+    );
     // 入选子集（commit 时按需过滤）；不传或空 → null 表示「全部入池」（向后兼容）
     const selectedSet = (opts?.selected && opts.selected.length > 0)
       ? new Set(opts.selected.map(x => x.field_code + '|' + x.sampled_at))
@@ -2075,6 +2124,7 @@ export class HistorianImportService {
           // #13：仅纳入与标签同工艺（或未分类）的特征，杜绝跨工艺特征串入同一行
           const fproc = fp.get(field) ?? null;
           if (labelProc && fproc && fproc !== labelProc) continue;
+          if (excludedFeatureFields.has(field)) continue;
           sample[field] = st.mean; sample[`${field}__std`] = st.std;
         }
         sample[s.field_code] = s.value; // 标签列
@@ -2099,6 +2149,7 @@ export class HistorianImportService {
           sample_count: subs.length,
           window_ids: [...new Set(commitRecords.map(r => r.window_id))].sort((a, b) => a - b),
           label_field_codes: [...new Set(commitRecords.map(r => r.field_code))].sort(),
+          excluded_feature_fields: [...excludedFeatureFields].sort(),
         };
         const trainingConfig = { entry: 'pairLabelsWithFeatures(commit)' };
         const gate = opts?.trainingApproval

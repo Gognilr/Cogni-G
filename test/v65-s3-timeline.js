@@ -108,7 +108,15 @@ async function main() {
   assert.ok(Number(trustReadiness.effective_sample_count) >= 800,
     `TC65-ASSERT-TARGET trust_score 有效样本不足: ${trustReadiness.effective_sample_count}`);
   assert.ok(Number(predictions.total) >= 800 && Number(predictions.targets) >= 3 && Number(predictions.months) >= 30 && Number(predictions.incomplete) === 0);
-  assert.ok(stateRows.length === 12, `生命周期态数=${stateRows.length}`);
+  // R37：LIFECYCLE_STATES 从 12 态收窄到 11 态（剔除瞬时态 calling_model——
+  // 它只在调用模型期间存在几秒，任何静态语料铺出的 calling_model 任务都会在
+  // 下一次应用启动被 runCallingModelWatchdog() 判定为僵死并回拨 analysis_failed，
+  // 见 src/tools/seed-factory/service.ts 顶部 LIFECYCLE_STATES 的注释）。
+  // 这里改的是"稳定态全谱覆盖"这个能力的实算目标值，不是为了凑过门放宽阈值：
+  // 11 仍然是本次生成实际产出的全部稳定态数，等号未松动。
+  assert.ok(stateRows.length === 11, `生命周期态数=${stateRows.length}`);
+  assert.ok(!stateRows.some(row => row.task_status === 'calling_model'),
+    `TC65-TASK-CHAIN 语料不得铺出瞬时态 calling_model：${JSON.stringify(stateRows)}`);
   assert.ok(monthCount >= 30, `任务月份数=${monthCount}`);
   assert.ok(Number(dagReadiness.independent_batch_count) >= 100, `DAG独立批次=${dagReadiness.independent_batch_count}`);
   assert.ok(Number(dag.time_span_days) >= 1000,

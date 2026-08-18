@@ -133,6 +133,48 @@ try {
   assert.strictEqual(config.extraResources[0].from, path.resolve(staging), 'release 只能从已验证 staging 消费 ML');
   assert.strictEqual(config.extraResources[0].to, 'cognig-ml-release/');
   assert(!JSON.stringify(config.extraResources).includes('ml/dist') && !JSON.stringify(config.extraResources).includes('ml/models'), '旧 ML 路径必须从 release 配置移除');
+
+  // 随包演示语料闸：createReleaseConfig 原样继承 package.json 的 extraResources，
+  // 只要有人把功能测试包那条 seed-db 顺手写进 package.json，正式包就会带着约 190 MB
+  // SYNTHETIC_DEMO 数据发出去，并在装机首启被 seedBundledDatabaseIfAbsent() 真的植入。
+  // 两种写法各断一次——只断 `to` 的话，改成 `from: 'resources/seed-db/'` 就能绕过去。
+  for (const [label, offending] of [
+    ['按 to 命中', { from: 'resources/seed-db/', to: 'seed-db/', filter: ['**/*.db'] }],
+    ['按 from 命中', { from: 'resources/seed-db/', to: '演示数据/' }],
+  ]) {
+    assert.throws(
+      () => createReleaseConfig({
+        root: repo,
+        staging,
+        manifest: first.manifestPath,
+        baseBuild: { extraResources: [{ from: 'resources/fonts/', to: 'fonts/' }, offending] },
+      }),
+      /随包演示语料库/,
+      `release 配置必须拒绝随包演示语料（${label}）`,
+    );
+  }
+  // 反向护栏：正常资源不得被上面的判据误伤（否则这道闸会把发布路径整个封死）。
+  const cleanConfig = createReleaseConfig({
+    root: repo,
+    staging,
+    manifest: first.manifestPath,
+    baseBuild: { extraResources: [{ from: 'resources/industry-packs/', to: 'industry-packs/' }] },
+  });
+  assert(JSON.stringify(cleanConfig.extraResources).includes('industry-packs'), '正常随包资源不得被 seed-db 闸误伤');
+
+  // package.json 现状核对：这条闸只有在 package.json 干净时才有意义。
+  const realBuild = JSON.parse(fs.readFileSync(path.join(workspaceRoot, 'package.json'), 'utf8')).build;
+  assert(
+    !(Array.isArray(realBuild.extraResources) ? realBuild.extraResources : [])
+      .some(r => /seed-db/i.test(String(r && r.from) + String(r && r.to))),
+    'package.json 的 build.extraResources 不得出现 seed-db —— 它只属于 electron-builder-fieldtest.cjs',
+  );
+  // 功能测试配置必须真的能接住随包语料，否则上面的"只属于 fieldtest"是句空话。
+  assert(
+    fs.readFileSync(path.join(workspaceRoot, 'scripts', 'electron-builder-fieldtest.cjs'), 'utf8')
+      .includes('COGNIG_FIELD_TEST_SEED_DB'),
+    'electron-builder-fieldtest.cjs 必须提供随包语料入口 COGNIG_FIELD_TEST_SEED_DB',
+  );
   config.beforePack();
   const appOut = path.join(temp, 'packaged', 'app');
   fs.mkdirSync(path.join(appOut, 'resources'), { recursive: true });

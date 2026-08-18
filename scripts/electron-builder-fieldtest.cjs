@@ -51,6 +51,22 @@ if (!Number.isInteger(sourceDateEpoch) || sourceDateEpoch < 0) {
 }
 verifyTrustManifests({ modelsRoot: stagedModels, sourceDateEpoch });
 
+// 随包演示语料库（可选）：给出 COGNIG_FIELD_TEST_SEED_DB 时把它打进 `resources/seed-db/`，
+// 由 `bootstrap.ts` 的 `seedBundledDatabaseIfAbsent()` 在目标机**首次**启动时植入。
+//
+// ⚠ 这条**只能**长在本文件里，绝不可写进 `package.json` 的 `build.extraResources`：
+//   `electron-release-config.js` 会原样继承 package.json 的 extraResources（它只过滤
+//   ml_server/ml_models 两项），一旦写进去，**正式发布包会连同 189 MB 合成演示数据一起发出去**。
+//   `electron-release-config.js` 侧另有一道对称的 fail-closed 闸挡住这种回归。
+const seedDbEntries = [];
+const seedDbDir = process.env.COGNIG_FIELD_TEST_SEED_DB;
+if (seedDbDir) {
+  if (!path.isAbsolute(seedDbDir)) throw new Error('COGNIG_FIELD_TEST_SEED_DB 必须是绝对路径');
+  const mainDb = path.join(seedDbDir, 'chemical-decision.db');
+  if (!fs.existsSync(mainDb)) throw new Error(`随包语料目录里没有主库：${mainDb}`);
+  seedDbEntries.push({ from: seedDbDir, to: 'seed-db/', filter: ['**/*.db'] });
+}
+
 module.exports = {
   ...packageJson.build,
   extraResources: [
@@ -58,6 +74,7 @@ module.exports = {
     //   resources/cognig-ml-release/ml_server/ml_server.exe（+ _internal/）
     //   resources/cognig-ml-release/ml_models/<process_code>/…
     { from: staging, to: 'cognig-ml-release/', filter: ['**/*'] },
+    ...seedDbEntries,
     ...(Array.isArray(packageJson.build.extraResources) ? packageJson.build.extraResources : []),
   ],
 };

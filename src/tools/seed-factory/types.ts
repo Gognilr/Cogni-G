@@ -30,5 +30,11 @@ export interface SeedFactoryReport {
   tasks: number;
   feedbacks: number;
   predictionObservations: number;
+  /** R30：经质量例外处理入口真实处理掉的例外条数（不是表行数）。 */
+  resolvedQualityEvents: number;
+  /** R30：经服务端检索装配、真正写入证据引用的建议条数。 */
+  recommendationsWithEvidence: number;
+  /** R30：经 recommendationActionService.build() 生成的可执行动作包条数。 */
+  actionPackages: number;
   result: 'GREEN';
 }

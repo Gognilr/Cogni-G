@@ -95,3 +95,14 @@ ml-capabilities.json
 # ⚠ 只匹配「以 13 位 epoch 毫秒结尾」的目录，避免误伤 S64_CLR / S78_PC / p6iso_a
 # 这类固定工艺码的真实模型。
 ml/models/*_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/
+
+# ===== 功能测试安装包的随包语料库 =====
+# resources/seed-db/ 是给「装完即可功能测试」的安装包准备的 V6.5 语料副本（约 190MB）。
+# 它是从 %APPDATA% 活动库导出的产物、可随时用 seed-factory 重新生成，不是源码资产；
+# 体积也远超仓库应承载的范围，一律不入库。构建安装包前用 scripts/stage-seed-db 之类
+# 的手工步骤放进去即可（见 docs/V6.5 交付说明）。
+resources/seed-db/
+
+# 同上：功能测试包的随包 ML 侧车 staging（PyInstaller onedir 输出 + needle_coke 模型，约 553MB）。
+# 正式发布走 scripts/ml-release-build.js 的受控 staging，这里只是手工功能测试包的落脚点。
+resources/cognig-ml-release/

@@ -25,6 +25,8 @@ import {
   approveTrainingCandidateWithAudit,
   listTrainingCandidates,
 } from '../../services/training-admission-service';
+import { listQualityEvents, resolveQualityEvents } from '../../services/data-quality-event-service';
+import { auditRepository } from '../../repositories/audit-repository';
 
 const DashboardSchema = z.object({
   processCode: z.string().trim().max(64).optional().nullable(),
@@ -50,6 +52,18 @@ const CandidatesSchema = z.object({
 
 const ApproveSchema = z.object({
   candidateId: z.number().int().positive(),
+  note: z.string().trim().min(1).max(1000),
+  capabilityToken: z.string().trim().min(1),
+});
+
+const ListEventsSchema = z.object({
+  resolved: z.boolean().optional().nullable(),
+  severities: z.array(z.string().trim().min(1).max(32)).max(10).optional().nullable(),
+  limit: z.number().int().min(1).max(500).optional(),
+}).optional().default({});
+
+const ResolveEventsSchema = z.object({
+  eventIds: z.array(z.string().trim().min(1).max(128)).min(1).max(500),
   note: z.string().trim().min(1).max(1000),
   capabilityToken: z.string().trim().min(1),
 });
@@ -121,6 +135,64 @@ export function registerDataQualityHandlers(ctx: IpcContext): void {
     } catch (e) {
       const err = e as Error & { errorCode?: string };
       return ipcErr(err.errorCode || 'TRAINING_APPROVAL_FAILED', err.message);
+    }
+  });
+
+  // R30 只读：按处理状态列出质量例外。处理入口必须先能看到"有哪些没处理"，
+  // 否则又变成一个只能凭 id 盲写的接口。
+  ipcMain.handle('dataQuality:listEvents', (_event, input?: unknown) => {
+    const parsed = parseIpcInput(ListEventsSchema, input ?? {}); if (!parsed.ok) return parsed.result;
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try {
+      const opts = parsed.data ?? {};
+      return ipcOk(listQualityEvents(getDatabase(), {
+        resolved: opts.resolved ?? undefined,
+        severities: opts.severities ?? undefined,
+        limit: opts.limit,
+      }));
+    } catch (e) {
+      return ipcErr('QUALITY_EVENT_LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  /**
+   * R30 高危写：处理质量例外（admin + 一次性 token + 审计留痕）。
+   *
+   * 三年语料里 99% 的例外挂在导入回执/字段序列上、没有生产批次绑定，批次卡那个
+   * 入口够不着它们；这里是它们的处理入口。处理时刻由服务层取当前时刻，不接受调用方传入。
+   */
+  ipcMain.handle('dataQuality:resolveEvents', (_event, input?: unknown) => {
+    const parsed = parseIpcInput(ResolveEventsSchema, input); if (!parsed.ok) return parsed.result;
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try { capabilityManager.consume(parsed.data.capabilityToken, 'data.quality.event.resolve'); }
+    catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); }
+    try {
+      const db = getDatabase();
+      const actor = ctx.actor();
+      const outcome = db.transaction(() => {
+        const result = resolveQualityEvents(db, {
+          eventIds: parsed.data.eventIds,
+          resolvedBy: actor.name,
+        });
+        auditRepository.writeAuditLog({
+          action_code: 'DATA_QUALITY_EVENTS_RESOLVED',
+          action_target_type: 'data_quality_event',
+          action_target_uuid: parsed.data.eventIds[0],
+          operator_name: actor.name,
+          detail_json: JSON.stringify({
+            event_ids: parsed.data.eventIds,
+            resolved: result.resolved,
+            already_resolved: result.alreadyResolved,
+            resolved_at: result.resolved_at,
+            note: parsed.data.note,
+          }),
+        });
+        return result;
+      })();
+      return ipcOk(outcome);
+    } catch (e) {
+      const err = e as Error & { errorCode?: string };
+      return ipcErr(err.errorCode || 'QUALITY_EVENT_RESOLVE_FAILED', err.message);
     }
   });
 }

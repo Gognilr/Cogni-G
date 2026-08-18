@@ -39,6 +39,9 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.5 R34：v93 的产物是建议表新增的「提出时刻权威当前值」三列。
+      93: { drop: mig.V93_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('recommendations') WHERE name='current_value_at_proposal'" },
       // V6.5 R14：v92 的产物是驳回沉淀草稿的来源关联表（血缘从可编辑描述迁出）。
       92: { drop: mig.V92_REVERSE_SQL,
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='constraint_rule_rejection_sources'" },

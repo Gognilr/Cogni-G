@@ -84,6 +84,26 @@ V6.4 收口的是「仓库门全绿但功能是死的」。本轮暴露的是下
 | **R17** | ✅ | P1 | 主协调者第五轮复核修正：「一键清除演示数据」在交付规模下抛异常 + 沉淀草稿不在清除边界内 + V6.5 重门（heavy / R6 工件）不在 `verify` 链内 | R16 | TC65-DEMO-SCALE / TC65-DEMO-DRAFT-BOUNDARY | Opus ⚠ |
 | **R18** | ✅ | P2 | 草稿规则描述里的聚合数字是触发瞬间快照（写「14 条 / 64%」，实际 509 条 / 79.6%），且 9 条来源中 5 条来自内置演示种子而非三年语料 | R17 | TC65-DRAFT-EVIDENCE-FRESH | Sonnet ⚠ |
 | **R19** | ✅ | P2 | 三年语料四个建议目标方向全为 `increase`，`decrease` 为 0——目标铺开了，方向没有 | R17 | TC65-DIRECTION-DIVERSITY | Sonnet |
+| **R20** | ✅ | P2 | `TC65-R18-R19` 的反例另起进程读另一份副本，分辨不出「实时聚合」与「开库算一次就冻住」（已实测：加进程级缓存后该门仍 GREEN） | R19 | TC65-EVIDENCE-LIVENESS | Sonnet ⚠ |
+| **R21** | ✅ | P3 | 规则中心证据面板把实时数字与冻结来源数并排且均无标注，方向与目标渲染成裸枚举/裸字段码（同一弹窗内另一行是走解析的） | R19 | TC65-EVIDENCE-PANEL | Haiku |
+| **R23** | ✅ | **P1** | `production_evidence_snapshots` 2190/2190 全为 `BLOCKED`——「携证据决策收据」在整个交付物上从未走通过一次 | R19 | TC65-EVIDENCE-CHAIN-REAL | Opus ⚠ |
+| **R22** | ✅ | P2 | 三年语料的班次/操作者/创建者/决策者/供应商全是单值，四个 operator 账号零数据——角色与 ACL 有授权无数据 | R19 | TC65-ORG-DIVERSITY | Sonnet ⚠ |
+| **R25** | ✅ | P2 | `workflow_action_logs` 只有生成时刻（900 行挤在 9 秒），其关联建议却铺满三年——「业务标识没跟着业务时间走」第三次复现 | R19 | TC65-WORKFLOW-BUSINESS-TIME | Sonnet ⚠ |
+| **R24** | ✅ | P2 | `data_quality_assessments` 三列评分恒为满分（8768 行），质量门与训练准入分级从未被真实区分 | R19 | TC65-QUALITY-VARIANCE | Sonnet ⚠ |
+| **R26** | ✅ | P2 | 退化面扫描器固化成门 + 显式豁免清单；归档审计三年仅 36 行（门只查跨度未查密度）——**本战线的收口条件** | R22~R25 | TC65-DEGENERACY-SCAN | Opus ⚠ |
+| **R27** | ✅ | **P1** | R19 把建议目标铺开后，`unit` / 建议范围 / 执行值仍写死为温度的：200 条压力建议显示「升高到 498~502 ℃」，字典单位是 MPa、实际量程 0.141~0.275 | R19/R26 | TC65-RECOMMENDATION-UNIT-COHERENCE | Sonnet ⚠ |
+| **R28** | ✅ | **P1** | R26 交付的不是扫描器而是 6 条硬编码检查：对第六轮退化库只报 5 条、R22~R25 一条报不出；对新库 109 条残余常量覆盖 0 条——**收口条件仍不存在** | R26 | TC65-DEGENERACY-SCAN-COVERAGE | Opus ⚠ |
+| **R29** | ✅ | P2 | 「只修被点名的那一列」三处实例：`material_lots.quantity` 恒 1800（与已修的 supplier_id 同一行）、`causal_edges.p_value/sample_count` 恒 0.01/300（同表 parent 已修） | R26 | TC65-ADJACENT-COLUMN-COHERENCE | Sonnet |
+| **R30** | ✅ | P2 | 四处新「有机制无数据」：映射档案全 `LEGACY_UNSCOPED`、9954 条质量事件零处理、303 条反馈标 COMPLETE 但实测载荷全 NULL、建议证据 JSON 全 NULL | R22 | TC65-MECHANISM-HAS-DATA | Sonnet ⚠ |
+| **R31** | ✅ | P3 | R22~R25 的四个 npm 脚本不在任何链上（R6 直接 spawn 文件），`v65-delivery-routing.js` 未断言 R6 内部子门存在——删掉任一 spawn 无人发现 | R26 | TC65-SUBGATE-ROUTING | Haiku |
+| **R32** | ✅ | **P1** | **完整 `npm run verify` 实测 exit `1`**（本轮交付方明确未跑）。阻断者 `test-exit-code-census.js` 匹配字面量 `app.exit(`，而新门绑的是 `electronApp` —— 实测这两个门断言失败时确实 exit `1`，是普查器守实现不守能力 | R23/R24 | TC65-EXIT-CENSUS-CAPABILITY | Sonnet ⚠ |
+| **R33** | ✅ | **P1** | 训练写数据池与工件清单重新签名之间有窗口，训练一失败 `data_pool.json` 与 trust manifest 就永久对不上——ML 侧车下次冷启动必然预热失败且自愈不了；失败态下 `/health` 仍报 `status:"ok"`，业务端点直接断连（`ERR_EMPTY_RESPONSE`，无原因码） | R30 | TC65-ML-ARTIFACT-WINDOW | Opus ⚠ |
+| **R34** | ✅ | P2 | 建议的 `action_direction` 从未与「提出时刻的权威当前值」对过账（R27 只证到单位与量程）；存量 900 条现在**复算不了**——提出时刻的当前值没有留存 | R30 | TC65-DIRECTION-VS-CURRENT-VALUE | Sonnet |
+| **R35** | ✅ | P2 | 数据源发散：应用实际读的活动库与八轮门禁跑的交付语料是两个不相干的库；本机另有 5 份历史副本、2 个游离 userData 目录和 29 份陈旧备份，任何一次误开都会得到"功能都在、数据不对"的假象 | R30 | 实测清点（见记录） | Opus ⚠ |
+| **R36** | ✅ | P2 | 安装包装完是空库——只能走「装→启→关→恢复备份→重启」四步，且备份三件套缺一即整体拒绝；功能测试包因此从来不是"装完即可测" | R35 | 打包产物端到端实跑 | Opus ⚠ |
+| **R37** | 🔄 | P3 | 语料把 38 个任务停在 `calling_model` 这个**瞬时态**上，看门狗在任何一次首启都会把它们全量回拨 `analysis_failed`——状态全谱覆盖在第一次启动后即失效，且目标机首启同样重现 | R36 | TC65-R37-TRANSIENT-STATE | Sonnet |
+| **R38** | ✅ | P3 | 打包态 `[A1] 未能从 package.json 读到 build.appId`，`setAppUserModelId` 被跳过（任务栏图标可能归错应用）；`build.appId` 在 package.json 里确实存在，说明打包态的读取路径不对 | R36 | TC64-A1（并入既有产品身份门） | Sonnet |
+| **R39** | ⬜ | P3 | `test:v62-g1-characterization-online` 是**不在任何链上的孤儿门且早已是红的**：golden 冻结于 2026-08-01，而 `predict.py` 早已返回 `supplement_evidence`/`abstain_reasons`/`applicability_domain`/`uncertainty_decision`，golden 里一个都没有 | R33 | 待定（重刷 golden 还是退役该门，需负责人裁定） | Opus ⚠ |
 
 说明：
 
@@ -471,6 +491,344 @@ readinessGetFn({ process_code: processCode, capability: capability.key });
 
 ---
 
+### R20 · `TC65-R18-R19` 分辨不出「实时」与「开库时算一次就冻住」
+
+**取证（2026-08-16，非推断）**：给 `recommendationRepository.getRejectionEvidence()` 加一个**进程级记忆化缓存**（模拟"开库算一次就冻住"的实现），删 `tsconfig.tsbuildinfo` 全量重编后重跑 `TC65-R18-R19`，结果仍是 **GREEN、exit `0`**。
+
+**原因**：该门的反例（`mutateCurrentCorpus` + 第二次 `launchWorkDir`）是**另起一个 Electron 进程读另一份副本**，因此只证明"数字派生自数据库"，不证明"同一会话中途会刷新"。而 R18 的命题恰恰是后者——"避免语料继续增长后用户看到已经过期的数字"，增长发生在用户开着界面的时候。
+
+**实现本身是对的，已单独证实**：同进程内向 `recommendations` 插入 1 条 rejected 建议后再读 `ruleRepository.listConstraintRules()`，草稿 `44` 由 `250/200` 变为 `251/201`，草稿 `45` 保持 `300/200` 不动。**所以这是门的鉴别力问题，不是修复缺陷**——但按本仓库自己的判据（"回退修复后这条断言还绿吗"），一个合理的错误实现能过门。
+
+**必须实现**：把反例改成**同一进程、同一次会话**内可观测的刷新——例如在同一个已登录窗口里先读一次规则 IPC，经真实决策路径新增一条驳回，再读一次，断言数字变了。**不得**靠再开一个进程绕过这一点。
+
+**完成门 TC65-EVIDENCE-LIVENESS（必须先红）**：把 `getRejectionEvidence` 改成进程级缓存后，该门必须 exit `1`；恢复后 exit `0`。这条反例本身就是判据——现有的跨进程反例达不到。
+
+**R20 开工占位（2026-08-16，Codex / GPT-5，高推理）**：本项由协调者直接负责证据链与 IPC 边界判断；文件所有权为 `test/v65-r18-r19.js`（同会话反例）、`test/v65-r6-field-artifact.js`（交付门接线）、`package.json`（聚焦入口）、本文件与 `docs/CURRENT_BASELINE.md`（状态/事实记录）。生产源码暂不改；若先红复核证明现有实现缺陷，再按源码证据扩展所有权。
+
+---
+
+### R21 · 规则中心「当前驳回证据」面板的三处读不通
+
+**取证**：`src/renderer/pages/page-rules-center.js:461-467` 渲染出来是
+
+```
+当前驳回证据 · 实时聚合
+目标：h101_outlet_temp　方向：decrease
+驳回：200/250 (80%)　来源：4 建议数
+```
+
+- **① 实时数字与冻结数字并排且都没有标注**：`200/250` 是当前聚合，`4` 是草稿创建那一刻锚定的血缘行数（实测两条草稿均为 `source_recommendation_count=4` / `source_task_count=1`）。两个数在同一行、量纲不同、都没说自己是哪种，用户读到「200 次驳回」旁边「4 条来源」只会判断这块面板自相矛盾。这是 R18 把一半改成实时、另一半留在快照的直接残留。
+- **② 方向渲染成裸枚举**：`escapeHtml(evidence.action_direction)` 字面输出 `decrease`，而两行之上的规则名写的是「降低」。[`page-decision-center.js:960`](../../src/renderer/pages/page-decision-center.js) 已有现成的 `_dirMap`（`increase→升高 / decrease→降低 / hold→维持`）未被复用。
+- **③ 目标渲染成裸字段码**：这段绕开了本文件自己的 `_resolveScopeName()` 与 `window.scopeTypeLabels`，而**同一个弹窗**里的「作用域」行（`page-rules-center.js:449`）是走解析的。同一字段在同一面板出现两种形态。
+
+②③ 违反 CLAUDE.md 规则 14 的人语公约（禁裸枚举、禁裸标识符）。
+
+**必须实现**：①给两个数字各自加限定语（当前语料 / 触发时锚定的来源），或把来源行移出这一行；②③复用既有的 `_dirMap` 与 `_resolveScopeName`，不要新写一套。
+
+**完成门 TC65-EVIDENCE-PANEL（必须先红）**：经真实 renderer 断言详情面板文本**不含**裸 `increase`/`decrease`、不含裸 `field_code`，且两个数字各自带限定语。反例：把任一处改回裸值，同一断言必须变红。
+
+**R21 开工占位（2026-08-17，Codex / GPT-5）**：按现有规则中心详情弹窗修复三处人语缺口：证据目标沿用 `_resolveScopeName()` 的指标名称解析，动作方向沿用决策中心已有方向标签语义，当前聚合与触发时锚定来源分别显式标注。验证所有权为 `src/renderer/app.js`（共享方向标签）、`src/renderer/pages/page-decision-center.js`、`src/renderer/pages/page-rules-center.js`、`test/v65-r18-r19.js`（R21 真实 renderer 门）、`test/v65-r6-field-artifact.js`（交付门接线）、`package.json` 与本清单/动态基线；不改数据库和生产服务链。
+
+---
+
+### R22~R26 · 退化面一次性穷举（2026-08-16 扫描，非逐轮撞见）
+
+**为什么合并成一节**：R1（时间戳挤在一起）、R15（目标只有一个）、R18（数字是快照）、R19（方向只有一个）是**同一类**缺陷——「该变的列不变 / 该独立的维度是另一维的函数 / 该带业务时间的行只有生成时刻」。此前一轮抓一条纯属撞见。本节用一次全库机械扫描（177 表 / 858 列 / 低基数列两两函数依赖）把这一类**一次列完**，下列即该类的完整存量，不是分期交付。
+
+**已排除的误报（写下来免得下轮重查）**：`historian_observations` / `production_batches` / `execution_feedbacks` / `steady_state_windows` / `data_lineage_records` 的 `created_at` 确实全部挤在生成时刻，但这五张表**另有铺开 1080 天的业务时间列**（`sampled_at`、`start_time/end_time`、`feedback_time`、`win_start/win_end`、`source_declared_at/verified_at/timestamp`）。批量导入的 `created_at` = 导入时刻，真实装置也是这样，**不算缺陷**。主库 `audit_logs` 全落在生成日同样符合 S11 规格（近 90 天在主库、存量在归档库）。
+
+---
+
+#### R23 · 🔴 每一条生产证据快照都是 BLOCKED（P1）
+
+`production_evidence_snapshots` **2190 行，2190 行**为 `evidence_status=BLOCKED` + `rule_status=unverifiable` + `safety_status=NO_LIMIT_DEFINED` + `economic_status=DECLARED_MISSING`，且 `evidence_window_start/end`、`published_at` 全为 `NULL`。
+
+即：**交付库里没有任何一条走通的生产证据**。这不是多样性不足，是 V6.2 C6「携证据决策收据」这条产品核心承诺在整个交付物上从未成功过一次。用户点开任一批次的证据抽屉，看到的永远是阻断。
+
+**完成门 TC65-EVIDENCE-CHAIN-REAL（必须先红）**：红态断言 `BLOCKED` 占比 = 100%；绿态要求存在**非零比例**的 `evidence_status` 成功快照，且其 `evidence_window_start/end` 非空、可追到具体批次与规则。**不得靠改写状态字面值达标**——必须由真实证据服务产出。反例：抽掉安全限值配置后对应快照必须回到 `NO_LIMIT_DEFINED`。
+
+**R23 开工占位（2026-08-17，Codex / GPT-5，高推理）**：先保留历史交付库的红态底账，再把 C1 v2 权威事实冻结与 N1 七维联判接回同一发布入口。成功快照只能由真实任务事实、批次时间窗、任务血缘、活动规则/工业限值、模型资格/预测与经济核算引用共同产出；安全限值缺失必须继续 fail-closed。验证所有权为 `src/services/production-evidence-gate-service.ts`、`src/services/evidence-snapshot-autopublish.ts`、`src/tools/seed-factory/service.ts`、`test/v65-r23-evidence-chain.js`、`test/v65-r6-field-artifact.js`、`package.json` 与本清单/动态基线；保留既有 legacy `snapshot()` 的 renderer 输入不可信回归。
+
+---
+
+#### R22 · 三年语料的「人 / 组织」维度全是常量（P2）
+
+| 列 | 行数 | distinct |
+|---|---:|---:|
+| `analysis_tasks.shift_code` | 2644 | **1**（恒 `A`） |
+| `analysis_tasks.operator_name` | 2644 | **1**（恒 `演示班组`） |
+| `analysis_tasks.creator_user_id` | 2640 | **1**（恒 `1`） |
+| `analysis_tasks.responsible_user_id` / `executor_user_id` | 2644 | **全 NULL** |
+| `workflow_action_logs.actor_user_id` | 900 | **1**（恒 admin） |
+| `material_lots.supplier_id` | 730 | **1**（恒 `SUP-1`，且 `quantity` 恒 1800） |
+
+种子建了 4 个 operator 账号（`v65_model_validator` / `v65_process_engineer` / `v65_operator` / `v65_quality_reviewer`），**一条任务都没建过、一次决策都没做过**。于是 S9 的「用户角色与授权域」、R3 的「生产批次 ACL」、R4 的「角色闭包」在交付库上**有授权、无数据**——机制建好了但从未被任何一行真实数据行使过。
+
+这是"逐条追问"最先撞上的一层：一个跑了三年的装置，没换过班、没换过人、没换过供应商。
+
+**完成门 TC65-ORG-DIVERSITY（必须先红）**：红态断言上表六列的 distinct 均为 1（或全 NULL）；绿态要求班次/操作者/创建者/决策者/供应商各 ≥ 2 且分布与三年时间轴相关（不是随机贴标签），且**至少一个 operator 账号真实产生过任务与决策**。反例：把任一维度塌回单值，同一判据必须变红。
+
+---
+
+#### R25 · 决策工作流日志没有业务时间（P2）
+
+`workflow_action_logs` 900 行**只有 `created_at`**，全部落在生成日的 **9 秒**内；而它们记录的那些决策，在 `recommendations.updated_at` 上是铺满三年的（R12/R13 的 `decision_at` 修的正是那一半）。
+
+**同一个决策，建议表说 2024 年，工作流日志说今天。** 这是 R1（DAG 时间戳坍缩）、R9（任务编码取生成日）之后，「业务标识没跟着业务时间走」的**第三次复现**，只是换了张表。前两次都是修完这张表就结束，没有横向排查——本节的扫描就是为了不再有第四次。
+
+**完成门 TC65-WORKFLOW-BUSINESS-TIME（必须先红）**：红态断言 `workflow_action_logs` 时间跨度 < 1 天而其关联建议跨度 > 1000 天；绿态要求两者跨度同量级、且逐行与所属建议的决策时刻一致。
+
+---
+
+#### R24 · 质量评分三列恒为满分（P2）
+
+`data_quality_assessments` 8768 行，`completeness_score` / `range_score` / `timing_score` **全部 = 1**。三年零质量波动，于是 H1 质量门、训练准入分级在交付库上**从未被真实区分过**——和 R2「第三种窗型全落在 C 级批次，对能力门等于不存在」是同一类。
+
+**完成门 TC65-QUALITY-VARIANCE（必须先红）**：红态断言三列 distinct 均为 1；绿态要求评分有真实分布且**至少一个批次因质量不达标被准入门实际拦下**（断言服务返回的阻断码，不是断表行数）。
+
+---
+
+#### R26 · 把退化面扫描接成门 + 归档密度（P2）
+
+- **归档审计密度**：`archived_audit_logs` 跨度 1066 天满足 S11 的 `≥1000 天`，但**只有 36 行**——三年每月一条。门只查了跨度没查密度，是「守形式不守能力」的又一例。
+- **余下常量项（归一处理，不单独立项）**：`batch_material_links.quantity` 恒 520、`causal_edges.parent` 单一、`production_batches.status` 恒 `confirmed` 且 `created_at == updated_at` 全表相等（2190 个批次生下来就是终态，无任何状态流转）。
+- **必须实现**：把本次的扫描器固化为 `scripts/v65-degeneracy-scan.js` 并接进 `test:v65-light`，配一份**显式豁免清单**（每条豁免必须写理由，如"`pack_id` 恒定是设计如此"）。
+
+**这条是本战线的收口条件**：门通过 = 扫描输出为空或全部命中豁免清单。**验收标准从此不再是"复核者找不出东西"，而是"扫描器输出为空且每条豁免都写了理由"**——前者无界，后者有界。
+
+---
+
+### R27~R31 · 第七轮主协调者复核（2026-08-17，实测于独立复跑的 R6 工件）
+
+**复核方式**：本机重跑 `npm run build`（exit `0`）与 `npm run test:v65-r6-field-artifact`（exit `0`，退出码单独落盘后回读），生成独立工件后用与第六轮**同一把通用尺子**重扫（40 表 / 606 列，按合成包限定范围），再把 ChatGPT 的扫描器分别指向新旧两个交付库做对照。所有数字均来自只读副本实算，未采信交付记录。
+
+**先记已确认为真修的部分**（不是客套，是缩小后续复查面）：R20 活性门确实在同一 Electron 窗口内走真实 IPC 决策后重读，进程级冻结会当场失败；R21 已抽出共享 `actionDirectionLabel` 并接 `_resolveScopeName`，两个数字改标「当前语料驳回」/「触发时锚定来源」；R23 的 v2 快照要求 `derivation_source='SERVER_DB_FACTS'` 且带真实规则/限值行，摘掉工业限值的反例实测仍 fail-closed 到 `NO_LIMIT_DEFINED`；R24 的缺陷经 data-factory pipeline 注入并由真实 `preflightConfirm()` 返回阻断码；R25 是全量修复（`exact_mismatch_count=0`，跨度 1075 天对齐）；R22 是全量修复（四操作者 / 四班次 / 三供应商）；R6 对每个子门都硬断言了退出码。**本轮的门是历轮最硬的一批。**
+
+---
+
+#### R27 · 🔴 200 条压力建议写着「升高到 498~502 ℃」（P1）
+
+R19（第六轮）为打破「方向 = f(目标)」的退化，把 `action_target_code` 从单一温度字段铺开到四个字段。但 `src/tools/seed-factory/service.ts:1754` 的插入语句里，**单位、建议范围、执行值三个参数仍是硬编码的温度值**：
+
+```
+'field', suggestionTarget.code, suggestionTarget.name, suggestionDirectionForTarget(...), 498, 502, '℃', ...
+```
+
+实测（独立复跑工件）：
+
+| 目标 | 字典单位 | 建议单位 | 条数 | 建议范围 | 执行值 |
+|---|---|---|---:|---|---|
+| `dc101_top_pressure`（一号焦炭塔塔顶压力） | **MPa** | **℃** | **200** | 498 ~ 502 | 500 ~ 502 |
+| 其余三个温度字段 | ℃ | ℃ | 709 | 498 ~ 502 | — |
+
+该字段 historian 实际量程为 **0.141 ~ 0.275 MPa**（51940 个样本）。即：909 条建议里有 **200 条（22%）**告诉用户把一个 0.2 MPa 的塔顶压力"升高到 500 ℃"，且 `final_execution_value` 记录它**已被执行**。决策中心至少五处渲染 `r.unit`（卡片、建议范围、经济标签「元/℃」、详情弹窗），全部照此显示。
+
+**这是第六轮的修复自己引入的**，且未被任何门发现——包括 R18/R19 自己的门和 R26 的"扫描器"。
+
+**完成门 TC65-RECOMMENDATION-UNIT-COHERENCE（必须先红）**：红态断言存在 `r.unit <> f.unit` 的建议（当前 200 条）；绿态要求单位、建议范围、执行值三者均由 `field_dictionary` / historian 实际量程按目标解析，且 `r.unit <> f.unit` 计数为 0。反例：把任一目标的单位改回硬编码，同一判据必须变红。**不得只改单位**——范围和执行值与单位是同一行绑定的三元组。
+
+---
+
+#### R28 · 🔴 R26 交付的不是扫描器，收口条件仍不存在（P1）
+
+`scripts/v65-degeneracy-scan.js` 实际只有 **6 条硬编码检查，覆盖 3 张表**（`production_batches` 的 pack_id/status/时间戳、`batch_material_links.quantity`、`causal_edges.parent`、归档密度）。R26 原文要求的是"把**本次的扫描器**（177 表 / 858 列 / 低基数列两两函数依赖）固化"；交付物是一份**针对 R26 那一节所列 5 条发现的回归测试**，套用了扫描器的名字。
+
+两个对照实测：
+
+- **指向第六轮那个已证明退化严重的旧交付库**：报 `RED`，5 条 —— 全部是 R26 自己列的"余下常量项"，**R22 / R23 / R24 / R25 一条都报不出来**。即在一个班次、操作者、创建者、供应商全单值、8768 条质量分全满分、工作流日志时间坍缩、2190/2190 证据快照全 BLOCKED 的库上，这把"尺子"认为那四类缺陷不存在。
+- **指向本轮新工件**：通用尺子按合成包限定后仍有 **109 条常量列 + 85 条全 NULL 列**（已排除 pack_id / 工艺码 / 标记位等设计性单值），扫描器对其中 **0 条**有覆盖。
+
+因此 `unresolved_findings=[]` 目前只等价于「R26 那一节列的 5 条不在了」，**不等价于「这一类缺陷已清零」**。R26 被指定为本战线的收口条件，是因为它要把验收标准从无界的"复核者找不出东西"换成有界的"扫描输出为空"——**这个换算现在还不成立**，R27/R29/R30 三条就是在扫描器报 GREEN 的同一个库上用通用尺子捞出来的。
+
+**完成门 TC65-DEGENERACY-SCAN-COVERAGE（必须先红）**：扫描器必须改为**按 schema 遍历**（全表 × 全列的 C1 常量 / C2 全空 / C3 低基数函数依赖 / C4 时间坍缩 / C5 created_at==updated_at），而不是枚举已知发现；豁免清单从 1 条扩到覆盖全部设计性单值，每条写理由。红态判据不是"造一个退化夹具"，而是：**把本轮 R27/R29/R30 三条发现所在的库喂给扫描器，必须全部报出**。这条通过之前，本战线不得声称收口。
+
+---
+
+#### R29 · 只修被点名的那一列，没修同一行绑定的其它列（P2）
+
+同一形状本轮出现三次，其中两次是对第六轮登记项的**部分修复**：
+
+| 已修 | 同一行里没修的 | 实测 |
+|---|---|---|
+| `material_lots.supplier_id` 1 → 3 | `material_lots.quantity` | 730 行**仍恒 1800** |
+| `causal_edges.parent` 1 → 4 | `p_value` / `sample_count` | 126 行**恒 0.01 / 恒 300** |
+| `recommendations.action_target_code`（R19） | `unit` / 范围 / 执行值 | 见 R27 |
+
+第一条尤其直接：R22 原文写的是「`material_lots.supplier_id` … 恒 `SUP-1`，**且 `quantity` 恒 1800**」——两个字段在同一行文字里，修了前半句。第二条：扫描器专门检查了 `causal_edges.parent`，却没看同一张表上每条因果边都携带**完全相同的显著性统计**（p=0.01, n=300 全部写死）。
+
+**完成门 TC65-ADJACENT-COLUMN-COHERENCE**：并入 R28 的按 schema 遍历即可覆盖，不单独建门；但 R28 的红态判据必须包含这三条。
+
+---
+
+#### R30 · 四处新的「有机制无数据」（P2）
+
+R22 命名的形状（"机制建好了但从未被任何一行真实数据行使过"）在通用重扫下还有四处，均在扫描器报 GREEN 的库上：
+
+- **`historian_import_mapping_receipts`** 2190 行 `mapping_scope` 全为 `LEGACY_UNSCOPED`，`profile_id` / `profile_version` / `mapping_revision` / `template_id` / `mapping_snapshot_sha256` / `rule_approved_by_*` 全 NULL —— V6.1 B7/B8 的映射档案与修订治理（P7/P8 两个页面）在交付语料上零数据。
+- **`data_quality_events`** 9954 行 `resolved` 恒 0，`resolved_by` / `resolved_at` 全 NULL —— 三年 9954 条质量事件**没有一条被处理过**。
+- **`execution_feedbacks`** 303 行 `feedback_status='completed'` 且 `feedback_evidence_status='COMPLETE'`，但 `actual_quality_json` / `actual_energy_json` / `actual_revenue` / `execution_trajectory_json` **全部为 NULL** —— 状态说证据完整，载荷是空的。
+- **`recommendations`** 909 行 `evidence_rules_json` / `evidence_experiences_json` / `evidence_cases_json` / `evidence_fields_json` / `citations_json` / `trust_score_breakdown_json` / `action_package_json` 全 NULL —— 建议侧的"携证据"面与 R23 的批次侧同样是空的。
+
+**完成门 TC65-MECHANISM-HAS-DATA（必须先红）**：对上述四组，绿态要求各自的关键载荷列有非空且分布合理的数据，且**至少一条能经真实服务入口读回**（不断言表行数）。第三条尤其不得靠改状态字面值达标——要么补齐载荷，要么把状态改成与载荷一致的值。
+
+---
+
+#### R31 · 子门只挂在 R6 的函数体里，契约测试没保护（P3）
+
+`test:v65-r22-org-diversity` / `-r23-evidence-chain` / `-r24-quality-variance` / `-r25-workflow-business-time` 四个 npm 脚本**不在任何链上**——真正的调用是 `test/v65-r6-field-artifact.js` 直接 `spawn` 对应文件。而 `test/v65-delivery-routing.js`（第六轮为"门必须接进链"建的静态契约）只断言了 `verify:v65-delivery → R6`，**没有断言 R6 内部跑了哪些子门**。删掉 R6 里任一 `runSpawnedGate` 调用，R6 仍然 exit `0`，没有任何门会发现。
+
+**完成门 TC65-SUBGATE-ROUTING**：在 `v65-delivery-routing.js` 增加对 `v65-r6-field-artifact.js` 的静态断言（必须包含 R7~R31 全部子门的 spawn 与退出码断言），并给出删除任一调用即变红的反例。
+
+---
+
+#### R32 · 🔴 完整 `npm run verify` 实测 exit `1`（P1）
+
+本轮交付记录里逐条写了「完整 `npm run verify` 本条未重跑」。主协调者复跑，落盘 **`VERIFY_EXIT=1`**（后台通知回报的 "exit code 0" 是外层复合命令的码，一律以落盘文件为准）。主回归本身仍 `通过 1224 / 失败 0 / 跳过 33`；阻断者是 `scripts/test-exit-code-census.js`：
+
+```
+✗ 发现 2 处 electron 测试段退出码缺陷：
+  · test/v65-r23-evidence-chain.js
+  · test/v65-r24-quality-variance.js
+```
+
+**但这两个门本身是对的。** 实测把 R23 的 green 指向没有 v2 快照的旧交付库，`EXIT=1`——断言失败确实落红。根因在普查器：它用文本正则 `\bapp\.exit\s*\(|\bprocess\.exit\s*\(` 判断有无硬退出，而这两个文件为兼容非 Electron 上下文把绑定命名为 `electronApp`（`const electronApp = typeof electronModule === 'string' ? null : electronModule.app`），`electronApp.exit(1)` 匹配不上字面量 `app.exit(`。
+
+**这是「门守实现不守能力」在本战线内的又一次现形**，且发生在一个专门用来防"退出码被吞"的门上——它守的是变量名，不是"断言失败会不会落红"。
+
+**完成门 TC65-EXIT-CENSUS-CAPABILITY（必须先红）**：修法**不是**把变量改回 `app` 去喂普查器（那正是本轮反复出现的形状）。普查器应改为按能力判定：解析出绑定到 Electron `app` 的标识符后再找 `.exit(`，或直接对候选文件做行为验证。红态判据：一个真正会吞退出码的文件（`app.quit()` + `process.exitCode`）必须被报出，而 `electronApp.exit(1)` 这类改名但行为正确的文件必须放行。**在本条修好之前，本战线不得声称"完整门禁通过"。**
+
+---
+
+#### R33 · 🔴 训练一次，ML 侧车下次冷启动就起不来（P1，本轮实测撞上）
+
+`ml/engines/training.py` 的 `add_samples()` 先 `self._save_data_pool()` **同步写盘**，再起线程训练；而重新签名工件哈希清单的 `write_trust_manifest()` 只在**训练成功收尾时**调用。于是只要训练在这两步之间失败（样本太少、异常、进程被杀），`data_pool.json` 与 `cognig-ml-trust-manifest.v1.json` 就永久对不上。
+
+**下一次冷启动必然预热失败**：`ML 预热失败: 恢复模型失败: ML 工件哈希不匹配: data_pool.json`，且**自愈不了**——重启只会再失败一次，必须有人手工恢复文件或重新签名。
+
+**失败态的对外暴露方式同样是坏的**（这一半更危险）：
+- `/health` 仍返回 HTTP 200 且 `status: "ok"`，只有嵌在里面的 `service_state: "failed"` 说明真相；
+- 而 `/train`、`/predict`、`/cluster_info`、`/drift_status`、`/rag/status` **直接断开连接**（curl `000`），主进程侧只看到 `net::ERR_EMPTY_RESPONSE`，**没有任何原因码**。
+
+本轮实测就是这么被卡住的：一次 3 天短样本的种子试跑把数据池写坏，此后整整两轮三年语料重生成全部死在 `ML Service connection error: net::ERR_EMPTY_RESPONSE`，而健康检查一路报 ok。恢复办法是 `git checkout -- ml/models/needle_coke/data_pool.json`（提交版与清单哈希逐字节相符）后重启侧车。
+
+**这条直接威胁 `npm run verify` 的可复现性**：R6 每跑一次就会写一次数据池，也就等于给下一次冷启动埋一次预热失败。
+
+**完成门（必须先红）**：造出"池已写盘、清单未更新"的状态，冷启动必须**要么自恢复要么给出结构化错误**，而不是让业务端点无声断连；`/health` 在 `service_state==='failed'` 时不得再报 `status:"ok"`。修法有两条可选，需要负责人裁定：① `add_samples` 写盘后立即重新签名（清单永远与磁盘一致，训练成功后再签一次）；② 预热对 `data_pool.json` 这类**纯 JSON 数据文件**与 `.pkl` 分级处理——防篡改的原始目标是"不加载清单外的 pickle"，数据池不携带可执行内容。
+
+#### R34 · 建议的调整方向从未与"当时的当前值"对过账（P2）
+
+R27 修的是单位与建议区间，R30 的动作包又当场被产品拦下一次：`RecommendationActionError: 目标值与调整方向冲突`——`suggestionDirectionForTarget()` 给 `h101_outlet_temp` 恒定 `DECREASE`，而建议区间围绕 historian 均值取，当前值低于区间中点时"下调到中点"物理上是上调。待决策建议的动作包已改为按"当前值落在建议区间哪一侧"确定方向与目标值。
+
+**但存量 900 条建议的 `action_direction` 是否自洽，现在复算不了**：建议提出时刻的**服务端权威当前值没有留存**（`task_process_metric_values` 只有 35 个任务有，且是发布证据快照时才填的）。这不是"查一下就知道"的事，需要先决定：建议落库时是否应当把当时的当前值一并冻结（它本来就是 `recommendationActionService.build()` 要用的 `CURRENT_VALUE_MISSING` 判据来源）。
+
+**完成门**：`recommendations` 侧留下提出时刻的权威当前值（或可确定性复算的引用），并加断言——方向为 `increase` 的建议其目标区间不得整体低于当时当前值，`decrease` 反之。**在此之前不得声称"建议侧三元组已自洽"**：R27 只证到了单位与量程。
+
+---
+
+### R27~R32 实施记录（2026-08-17，Claude Opus 5 主协调者自行实施）
+
+**R32 ✅ 退出码普查器改按能力判定**：`scripts/test-exit-code-census.js` 不再匹配字面量 `app.exit(`，改为先解析出绑定到 Electron `app` 的标识符（覆盖解构、解构改名、`require().app`、跨行三元派生四种形态）再找 `.exit(`。新增 `--self-test`：9 条双向反例（吞码写法必被报出、改名但行为正确的必被放行），已接进 `verify:body`。**顺带发现并修掉一处更严重的失明**：`inVerifyChain()` 从 `verify` 展开脚本依赖，而 `verify` 就是 `node scripts/verify-runner.js` 一句、展开结果仅 30 字符——**规则 B（链内 electron 段缺硬退出＝硬失败）自立门起从未触发过**。改为从 `verify` + `verify:body` 并集展开（现可见 280 个门），并加了链路可见性下限自检，低于 50 个引用直接判门失效。另：`test/v61-b7-historian-runtime-preview.js:11` 原有一条注释写着「变量必须叫 app……静态守卫看不见」——**此前已有人撞过同一个坑并选择改名喂门**，该注释已更正。
+
+**R27 ✅ 建议单位/量程/执行值按目标解析**：新增 `resolveSuggestionEnvelope()`，单位取 `field_dictionary`，量程优先取字典 `normal_range`、缺失时由该字段 historian 实测分布（均值 ± 0.5σ）导出，执行值在区间内确定性取点；两者都没有就抛错，**不编造量程**。新增门 `test/v65-r27-unit-coherence.js`（`TC65-RECOMMENDATION-UNIT-COHERENCE`），已接入 R6 并登记进路由契约。**红态实测比原登记更严重**：不止压力字段单位错，4 个目标里 **3 个**的建议范围物理上就是错的——`calcination_temp` 实测 1288~1650 ℃ 而建议 498~502，`c101_top_temp` 实测 136~155 而建议 498~502。原登记只对了单位，量程是本门的范围断言捞出来的。
+
+**R29 ✅ 同一行绑定的邻列**：`material_lots.quantity` 由恒 1800 改为按 lot 序号铺开（1620~1980 t），储罐同步铺开；`causal_edges.p_value` / `sample_count` 不再写死 0.01/300，改为**真有出处**——sample_count 是该控制量在语料中的真实建议条数，p_value 是「该目标驳回率是否偏离全语料基线」的二项检验（正态近似，erf 用 A&S 7.1.26）结果，可由同一份数据复算。
+
+**R31 ✅ 子门接进契约测试**：`test/v65-delivery-routing.js` 增加逐门断言——12 个 R6 子门的 **spawn + 退出码断言 + 收据令牌**三件齐全，退出码那条按变量名串起来（从收据断言回溯最近的 `const x = await run…()`），故"保留 spawn 但删掉退出码断言"也会被抓到。新增 `--self-test`：三向变异（删 spawn / 删退出码断言 / 删收据令牌）必须全部落红，已接进 `test:v65-light`。
+
+**R28 🟡 扫描器已改按 schema 遍历，收口条件尚未成立**：
+- `scripts/v65-degeneracy-scan.js` 重写为全表 × 全列遍历，实测覆盖 **177 表 / 588 列**（旧版 3 表）。检查族：C1 常量列 / C2 全空列 / C3 低基数函数依赖 / C4 时间坍缩 / C5 从未更新 / 归档跨度与密度。
+- **红态判据按登记执行**（不是造夹具）：把修复前的语料喂进去，R27/R29/R30 的 **9 条发现全部报出**（material_lots.quantity、causal_edges.p_value、causal_edges.sample_count、data_quality_events.resolved、execution_feedbacks.actual_quality_json、actual_revenue、mapping_scope、recommendations.evidence_rules_json、recommendations.unit）。
+- **当场抓到一条新缺陷**：`operator_name` / `creator_user_id` **完全由 `shift_code` 决定**——R22 的四班次四操作者都从同一个 `seedTimeBand()` 派生并对 4 取模，表面达标实际只有一个自由度，与 R19「方向 = f(目标)」同款。已拆开（班次按任务序轮转、操作者按四批一轮换）。
+- 豁免清单按 `(check, table, column)` 精确匹配，每条写理由；加载时强制校验理由长度，`test/v65-r26-degeneracy-scan.js` 另有列级精确性反例（给 A 列的豁免不得连带放行同表 B 列）。
+- **✅ 收口条件已成立**：三族（`constant_column` / `all_null_column` / `functional_dependency`）**逐条分诊完毕，`report_only_checks` 已清空**。最终实测：扫描 **177 表 / 588 列**，命中 **596 条全部匹配到书面豁免，未决 0、只报告 0**，`result=GREEN`。分诊过程中在生成器里补出分布的部分见下一节；判定为设计如此的写成 **154 条豁免**，每条注明为什么这不是缺陷。
+
+**三族逐条分诊的实做（474 → 0）**：
+- **扫描器自身的假阳性**（改判据，不是放宽）：规范化关系 `x_code ↔ x_name` 原来只单向识别，且 `actor_user_id ↔ actor_name` 这类同实体不同后缀的配对识别不到。改为按实体词干双向判定。
+- **在生成器里补出分布的真退化**：
+  - 建议侧 `goal_type` / `goal_text` / `constraint_notes` / `model_reasoning_summary` 三年恒定 → 按控制量的真实工艺意图分派（煅烧温度提真密度、塔顶压力提收率、分馏塔顶温降能耗）；`priority_level` / `confidence_level` 按序号与决策结果铺开。
+  - 四个"人"维度仍只有一个自由度：`operator_name → creator_user_id → responsible_user_id → executor_user_id` 互为函数（上一版只差一个 offset）→ 改为 4/3/5/7 四个互不相同的轮换周期，`operator_name` 也不再直接复用 creator。
+  - 批次建账人恒为 admin → 按批次序在四名操作者间轮换。
+  - 决策角色恒为 operator（三年没有一次升级复核）→ 每第 7 个闭环任务由管理员决策。
+  - 原料牌号 / 供应商 / 储罐三列共用 `floor(i/3)%3`，表面三维实际一维 → 周期改为 2/3/5。
+  - 执行记录与偏差原因恒定 → 按批次号与 A/B/C 分组给出各自说明。
+- 🔴 **产品质量四项没配工业限值，拖垮了整条证据链的安全维**：`prod_needle_coke_cte` / `_sulfur` / `_true_density` / `_crystallite_size` 无限值 → 每条 v2 快照的 `safety_status` 都被短路成 `NO_LIMIT_DEFINED`，尽管四个过程量明明都判到 `WITHIN`。**连带后果是 R23 的限值反例恒真**——本来就全是 `NO_LIMIT_DEFINED`，摘掉一条工业限值后状态毫无变化，那条断言测不出任何东西。补齐规格限后：安全维真正参与评估，**v2 快照从 `CONDITIONAL` 全部升为 `QUALIFIED`（35/35）**，而限值反例仍正确落回 `NO_LIMIT_DEFINED`——现在它是有判别力的反例了。
+- **补限值又踩了一次 R17 的清除边界**：新加的四条工业限值带 `pack_id` 却不在「一键清除演示数据」的删除范围内，S6 的 pack_id 残留探针当场报出 `{"industrial_limits":4}`——清除后用户库里会留下四条来路不明的安全限值。已补进 `demo-data-service` 的清除清单。**顺带把这条断言的报错做实**：它原先只报总数（`4 !== 0`），定位得靠人肉遍历 schema；现在带残留明细，本来就该这样。
+- **补记（2026-08-18，R30 续做时发现）：豁免清单只增不减地烂下去，收口条件就名存实亡。** R30 修完四处缺陷后，当初为它们写的豁免全部变成了假话——"质量例外产品无写入点"、"SCOPED 被导入侧阻断"等 **7 条僵尸豁免**留在清单里，而扫描器**完全看不见**它们（只报未决，不报未命中）。现在扫描器额外输出 `unused_exemptions`，交付扫描（R6）加 `--strict-exemptions` 后僵尸豁免**直接判红**。
+  - 判据刻意做了收窄：只有"这项检查确实在这张表这一列上跑过、却没有任何命中"才算僵尸。表行数不到阈值（v2 证据快照 35 行）、列基数超出 FD 上限（`evidence_window_start` 有几千个取值）这类情形下检查压根没运行，把它们判成僵尸会**逼人删掉仍然正确的判断**。`test/v65-r26-degeneracy-scan.js` 为此加了**双向**反例：真僵尸（绿态夹具里已经多值的列还留着"常量列"豁免）必须在 strict 下判红，指向从未被求值目标的豁免必须放行；删掉僵尸后同一口径必须转绿。
+- **R22 的绿态判据本身是看运气的**：它用「首行与末行的班次/操作者/创建者不相等」证明多样性。四个取值时首尾撞车有 1/4 概率——解耦周期后正好撞上，门就红了。这不是回归，是判据错。已改为**每一维在时间轴的首年与末年各自都有 ≥2 个取值**（实测均为 4/4），既更强也不受生成顺序影响。
+
+**实施过程中撞到并修掉的两处（都不在原登记里）**：
+- 🔴 **纯 node 子门在 Electron 下失败会挂死整条 R6，而不是落红**。R6 用 `process.execPath`（在 Electron 主进程里就是 `electron.exe`）spawn 子门，而 `v65-r22-org-diversity.js` / `v65-r25-workflow-business-time.js` / 新建的 `v65-r27-unit-coherence.js` 都是纯 node 脚本、只在成功路径尾部写 `process.exit(0)`。Electron 下顶层未捕获异常**不会**结束进程（事件循环还在），实测 R27 断言失败后整条 R6 卡死 **22 分钟无进展**、留下 6 个常驻 electron。三个文件均已补 try/catch + 显式 `process.exit(1)`。**这与 R32 是同一族**：`test-exit-code-census.js` 只扫 `require('electron')` 的文件，而这些文件不 require electron、却被 electron 执行，普查器结构上看不见它们。
+- **R27 门的范围错误（我自己写的门）**：首启内置演示种子（`LEGACY_EXISTING`）也会建建议，`MIN(suggested_range_min)` 把一条无关的内置建议算了进来，把 `h101_outlet_temp` 的下界拉到 1，判成本包缺陷。已按 `pack_id` 限定，与 R22/R25 一致。
+
+**R30 ✅ 四项全部完成（2026-08-18 续做，含导入侧与两处产品缺口）**
+
+**① 执行反馈载荷 ✅**：不再直写表，改走 `recommendationRepository.saveExecutionFeedback()`（并给仓储加了可选 `feedback_time`，否则默认 `new Date()` 会重演 R25）。质量与操作快照由该批次窗口内的**真实 historian 观测**聚合，能量与收入按与经济账套同源的口径给出，`feedback_evidence_status` 由**产品自己的判据**决定而不是写死。为此把账套/月度价格从 `ensureEconomicTimeline()` 拆出前移（`ensureEconomicPriceBook()`）。
+- **顺带证实了一条比原登记更严重的事实**：把状态改成诚实的那一刻，R6 立即失败在 `sop_envelope` 能力门（`effective_sample_count: 0`）。根因是 `updateTaskFeedbackSampleClass()` 明确拒绝把证据不完整的反馈评为 A 类训练样本——**旧语料的 A 类样本与 sop_envelope 就绪度，是靠那个载荷全空的假 COMPLETE 挣来的**。
+
+**② 映射回执 SCOPED ✅（根因与上一轮登记的不同，导入侧已改）**
+
+上一轮登记说根因是"计划没覆盖时间列"。**实测不是**：根因是**单位**。`buildAutomaticMappingPreview()` 对每一列硬写 `source_unit: null`（宽表 CSV 的表头确实没有单位行，这一点是诚实的），而已审批映射 revision 也不声明单位；于是 `checkUnitCompatibility()` 拿到 `sourceUnit=null` 而目标字段有单位，整列判 `UNIT_CONFLICT` → 计划零 AUTO_APPLY → 映射集合为空 → `timeFrom` 为 `null` → 下游契约校验报 `eventTime 不能为空`。「来源列携带的是什么单位」本来就该由已审批的来源档案回答，所以修的是映射 revision（按字段字典声明 `source_unit`/`target_unit`），不是去合并旧映射表——那会把 V6.1 B6 明确摘掉的"旧 `historian_tag_mappings` 自动应用"又接回来。
+
+导入侧改了两处，都是**让它报真原因**，不是放宽校验：
+- `importFile` 在**解析之前**校验 `mappingPlan`（`validateAutomaticMappingPlan`），零 AUTO_APPLY 直接以 `HISTORIAN_IMPORT_PLAN_NO_AUTO_APPLY` 阻断并列出逐列原因码；原实现要把整份文件解析完、一条也映射不上，最后死在一个与映射无关的报错上。冻结回执用的也是入口处校验过的**同一个** plan 对象，不再二次读 `opts`。
+- 映射覆盖率为 0 时原地以 `HISTORIAN_IMPORT_NO_MAPPED_READING` 报出真实原因并列出文件里实际出现的位号——`timeFrom`/`timeTo` 只由**已映射**读数产生（见 `historian-stream-worker` 的 `take()`），把这种情况说成"时间戳缺失"会让人去查源文件的时间列。
+
+种子侧改走产品正门：逐切片 `previewFile(..., { automaticMapping })` 生成计划 → **原样**提交给 `importFile`。**实测 2190/2190 回执落 SCOPED**，`profile_id` / `profile_version` / `mapping_revision` / `mapping_snapshot_sha256` / 审批人五项齐全，并经 `MappingRevisionService.listReceiptsByScope('SCOPED')` 真实服务入口读回、逐条带着来源档案三元组。
+
+- 🔴 **顺带发现：交付语料的生成路径一直挂在一个测试专用逃生口上**。`loadMappingMap()` 只在 `NODE_ENV==='test'` 或 argv 里有 `test/*.js` 时才读旧映射表。本机 `NODE_ENV=production`，直连 CLI 复跑**改动前**的代码，第一片就死在 `eventTime 不能为空`——也就是说旧交付语料能生成出来，靠的是那个回归专用分支。改走计划之后不再依赖它。
+
+**③ 质量例外处理入口 ✅（产品缺口已补齐）**
+
+`data_quality_events.resolved` / `resolved_by` / `resolved_at` 自 v46 建表起**全仓库没有任何写入点**。本轮补齐：
+- `src/services/data-quality-event-service.ts` —— 唯一实现（`resolveQualityEvents` / `listQualityEvents`），幂等重放不改写既有处理人与处理时刻；
+- 两个入口，**缺一不可**：`batchLineage:resolveQualityEvents`（批次卡，按生产批次 write 作用域 + `graph.edit` 令牌，`scopeBatchId` 限定只能处理已绑定到该批次的例外）与 `dataQuality:listEvents` / `dataQuality:resolveEvents`（数据质量域，admin + 新能力位 `data.quality.event.resolve` 一次性令牌）。**为什么必须有第二个**：三年语料 9954 条例外里 **9927 条挂在导入回执/字段序列上、没有生产批次绑定**，批次卡那个入口结构上够不着它们；
+- 两处 UI：批次装配页质量段的勾选处理、数据质量页的"处理质量例外"抽屉。处理结论按 UX 公约以**选择**为主，只有"其他"才要求补充文字；处理说明本表没有对应列（也不为此加列），落审计明细；
+- **处理时刻一律服务端取当前时刻，不开可传入的时间参数**。本表的 `created_at` 记的就是评估**运行**时刻，没有可对齐的业务时间；开这个口子只会被拿去编一条看着分散的处理时间线。
+- 语料侧经**同一个服务入口**处理：`minor`/`major`/`critical` 按 5 条一轮换分给四名处理人，每 7 条留 1 条在办；`info` 级（8771 条 `calibration_unknown`）一条不处理——那是长期存在的登记状态，现场不会逐条销项。**实测 1009 已处理 / 8939 待处理，四名处理人各 250 条上下，无一条"半处理"行**。
+
+**④ 建议携证据面 ✅（服务端检索装配，不是伪造模型输出）**
+
+新增 `src/services/recommendation-evidence-service.ts`。它与 `v2-protocol-adapter` 是**两条来源、两种语义**，代码头注释写清了：模型路径写的是"模型声称自己引用了什么"，本模块写的是"服务端按这条建议的目标与所属任务，检索到哪些**真实存在**的约束规则 / 专家经验 / 案例复盘 / 事实字段 / 本地知识文档"。三条硬约束：
+1. 只引用**能解析回真行**的编码；
+2. 经验与案例必须**在时间上先于**这条建议被提出——按其**来源任务的业务时刻**判定，不是按 `expert_experiences.created_at`（那是沉淀脚本的运行时刻）；
+3. 只填空列，且**拒绝改写任何来自模型调用的建议**（带 `source_model_name`/`source_provider_id` 的行直接抛错）。
+
+**装配排在经验/案例成批生成之后单跑一遍**，不是在建议插入的那一刻做：专家经验由 `ensureClosedLoopArtifacts()` 在整条任务链跑完后才生成。第一版按插入时装配，实测 902 条建议里**只有 1 条**能引到经验——等于把"机制无数据"从一列挪到另一列。分两遍不会让引用失真，因为时间先后约束是按"来源任务业务时刻 < 建议提出时刻"判的，门也逐条复核。
+
+**实测：935 条建议携证据，经验引用 4581 条、案例引用 4475 条、字段引用 2185 条、知识引用 805 条；四个目标各自都有建议引到经验和案例；悬空引用 0、时序倒挂 0。**
+
+**可执行动作包 ✅**：三年 909 条建议**全部已决策**（`expert_decision_status` 只有 accepted/rejected 两个取值——决策中心的"待决策"这一态在语料上从未出现过），而产品的状态机规定动作包**只能在决策之前**生成（决策后 `ACTION_PACKAGE_LOCKED`）且必须引用已发布的证据快照。所以正确的语料形态就是：在已发布 v2 快照的任务上各留一条**待决策**建议并为它生成真实动作包。**前置条件一条都没有放宽**——当前值取自该任务的过程事实表、审批证据引用刚发布的那条 v2 快照、目标变量是字典声明的可操纵 MV。**实测 35 条动作包，全部挂在待决策建议上，哈希逐条复算一致。**
+
+**这一步捞出两条旧语料的硬矛盾**（新门在旧交付库上已复现红态）：
+- 🔴 **`action_target_type` 900 条写的是 `'field'`——不是 `ActionTargetType` 的合法取值**（枚举只有 `area`/`stage`/`unit`/`metric`）。绕过枚举直写表的代价，也正是 `recommendationActionService.build()` 一律判"只有测点变量建议可以生成可执行动作包"而拒绝的原因。
+- 🔴 **`calcination_temp` / `dc101_top_pressure` / `c101_top_temp` 三个字典标着不可操纵（`is_manipulable=0`、`variable_role` 为空），语料却一直在建议"上调/下调"它们。** 四个位号是 TIC-1101 / TIC-2201 / PIC-1301 / TIC-1401，即四个控制回路的设定值，物理上就是操作员可调的 MV——**修的是字典**。旧注释写的"不把整个控制工程伪装成已完成"这条克制，与语料实际在做的事直接矛盾。
+- 生成动作包时产品又当场拦下第三条：**`RecommendationActionError: 目标值与调整方向冲突`**。`suggestionDirectionForTarget()` 给 h101 恒定 `DECREASE`，而建议区间是围绕 historian 均值取的，当前值低于区间中点时"下调到中点"在物理上是上调。动作包的方向与目标值因此改为**由"当前值落在建议区间的哪一侧"确定**。（存量 900 条建议的 `action_direction` 与当时的当前值是否自洽**无法复算**——提出时刻的权威当前值没有留存，这条另行登记，见 R34。）
+
+**⑤ `trust_score_breakdown_json` 明确保持为空 —— 这是"状态与载荷一致"，不是没做**
+
+该列是 `ml/server.py` 里 `_compute_trust_score_5d` 的五维计算结果，只在真实模型调用返回时由 `bulkUpdateTrustScore` 写入。在 TS 侧另写一遍等于给同一个量造第二个真相源（本战线纪律四）。本包没有模型调用，故该列为空——与 R30 原文"要么补齐载荷，要么把状态改成与载荷一致的值"的第二条一致。
+
+**完成门 `TC65-MECHANISM-HAS-DATA`**（`test/v65-r30-mechanism-has-data.js`，已接进 R6 + `v65-delivery-routing` 路由契约 + `package.json`）。判据一律**不断言表行数**：
+- 映射回执经**真实服务入口**读回并逐条要求来源档案三元组；
+- 质量例外要求两种处理状态并存、处理人 ≥ 2、且**不存在半处理行**；
+- 证据引用逐条解析回真行、逐条复核时序，并要求**每个目标变量**都有建议引到经验和案例（只数总量挡不住"902 条里只有 1 条"，实测出现过这个状态）；
+- 动作包哈希由产品自己的规范化函数复算、目标必须是可操纵 MV、引用的快照必须存在；
+- 附加两条一致性断言：`action_target_type` 必须落在枚举内、建议目标必须是可操纵 MV。
+
+**红态实测**（旧交付库）：五条全部复现——无 SCOPED 回执、无任何已处理例外、无任何携证据行、无任何动作包、`action_target_type` 越界 900 条。绿态实测见上。
+
+**顺带修掉一处门的范围错误**：`TC65-WORKFLOW-BUSINESS-TIME`（R25）把**全部**建议数与 `expert_decision` 工作流日志数比对。待决策建议一进语料，这条计数断言就判红（935 ≠ 900）——而待决策建议本来就不该有决策日志。已限定为 `expert_decision_status <> 'pending'`，实测 900/900 逐条配对、跨度 1076.7 天。
+
+**门禁实测（2026-08-18）**：
+- `npm run verify:v65-delivery -- --db-path <新目录>/chemical-decision.db` 落盘 **EXIT=0**（含 `build` + `test:v65-heavy` + R6 全链）。R6 内 13 个子门收据齐全，`TC65-MECHANISM-HAS-DATA` = GREEN。
+- R6 内的退化扫描（本轮起带 `--strict-exemptions`）：**扫描 177 表 / 588 列，命中 598 条全部匹配书面豁免，未决 0、僵尸豁免 0**；归档侧车 144 行、跨度 1087 天、3.97 行/月。
+- `npm run test:v65-light` 落盘 **EXIT=0**：S6 演示隔离在新增的来源画像 / 映射 revision / 映射回执 / 质量滞后配置 / 工业限值上 `markerResidue=0`、`originResidue={}`。
+- 完整 `npm run verify` 落盘 **EXIT=0**，主回归 **通过 1224 / 失败 0 / 跳过 33**。`test:docs-truth` / `test:doc-links` / `git diff --check` 均 0。
+
+
+---
+
 ## 5. 实施纪律（本战线专属）
 
 1. **先红后绿**：S1、S6、S7、S8 的完成门都写了反例。**红态数字必须实跑记录**，不得从本文件抄。
@@ -840,3 +1198,118 @@ R15/R16 的实现经独立复算成立：R15 的四组 target/direction 全部�
 - **最终工件**：主库 `E:\GitHub\Cogni-G-field-delivery-2026-08-16-r18-r19-final-8\chemical-decision.db`；R18/R19 收据为 `...\r18-r19-evidence\v65-r18-r19.json`；manifest 为 `...\v65-field-artifact-manifest.json`。这取代第五轮 `final-5` 成为包含本轮 R18/R19 证据的最终隔离副本；此前诊断目录均保留，不覆盖或删除。
 - **活动库与迁移**：未新增迁移，仓库/交付实测 head 保持 `v92`；活动用户库只读核验为 `v90`、`quick_check=ok`、`users=3`，现存规则仅 `source='manual'` 的 `32` 条、自动草稿 `0`。没有迁移、回填、重导，也没有使用旧 Excel 时序样本作判断。
 - **未完成的外部边界**：最终隔离工件与重门通过不等于现场字段、现场权限、真实灾备介质、签名发布或最终 Go/No-Go；未执行 Git commit/push。
+
+### R20 · 同一会话内当前驳回证据实时性（2026-08-16，Codex）
+
+- **范围与根因**：R18/R19 原反例会另起一个 Electron 进程读取另一份临时副本；在 `getRejectionEvidence()` 加进程级缓存后，该旧门仍能 GREEN，无法证明用户在同一窗口中继续产生驳回后能看到新数字。源码复核确认当前实现每次从 `recommendations` 重算，缺陷在门的鉴别力，不在生产实现。
+- **落地**：`test/v65-r18-r19.js --mode liveness` 首次经同一已登录 Electron 窗口读取规则 IPC；随后只在临时副本加入一条 `pending` 测试夹具，再由同一窗口的 renderer → preload → `recommendation:decide` → `recommendationDecisionWorkflowService` 真实完成 `rejected` 状态迁移；最后再次经同一规则 IPC 读取。SQL 仅建立待决策夹具，没有直接 INSERT rejected 绕过被测工作流。聚焦入口为 `npm run test:v65-evidence-liveness`，并由 `test/v65-r6-field-artifact.js` 接入交付门的 `r20-evidence`。
+- **先红收据**：临时加入进程级缓存并重编译后，`TC65-EVIDENCE-LIVENESS` exit `1`；同一会话第二次读取仍返回 `250/200`，只读数据库已为 `251/201`，断言按预期捕获冻结实现。恢复源码、重编译后回读 `src` 与 `dist`，无临时缓存符号残留。
+- **绿态收据**：最终聚焦门 `TC65-EVIDENCE-LIVENESS` exit `0`；同一 Electron 窗口中建议 `id=910`（复制夹具源 `id=17`）真实驳回，证据由 `h101_outlet_temp/decrease` 的 `250` 条/`200` 条驳回刷新为 `251` 条/`201` 条驳回，驳回率由 `80%` 变为 `80.079681%`，`idempotent=false`。原 `TC65-R18-R19` 回归门同样 exit `0`，R18/R19 的现有数字与方向判据未被放松。
+- **验证与接线**：`npm run build` exit `0`；`node --check test/v65-r18-r19.js`、`node --check test/v65-r6-field-artifact.js`、`node test/v65-delivery-routing.js`、`git diff --check` 均 exit `0`。共享登录夹具改为 locator 定位并断言用户名/密码实际落入各自输入框，避免启动期表单重绘造成的错位输入；未改生产源码，R6 分钟级整包重跑留待显式交付门执行。
+- **剔除范围**：只改 R20 测试夹具、聚焦 npm 入口、R6 交付门接线和状态/基线文档；临时缓存只用于先红后已移除。没有新增迁移、没有回填或重导活动用户库、没有修改正式 `final-8` 交付库，也未执行完整 `npm run verify` 或 `verify:v65-delivery`。
+- **越轴声明**：本条只证明 `SYNTHETIC_DEMO` 隔离副本内同会话证据刷新链与门的鉴别力；不推出现场连续运行、现场权限、真实生产数据、签名发布或最终 Go/No-Go 结论。未执行 Git commit/push。
+
+### R21 · 规则中心当前驳回证据面板人语化（2026-08-17，Codex）
+
+- **先红**：在最终聚焦门形态下临时把方向标签回退为裸 `evidence.action_direction` 并重编译；同一 `TC65-EVIDENCE-PANEL` 经真实 Electron renderer 打开规则中心详情后以 exit `1` 失败，明确捕获 `方向：decrease`。此前把旧面板整体恢复时同样捕获过实时聚合数字没有“当前语料”限定的 exit `1`；门不是静态字符串扫描。
+- **实现**：`src/renderer/app.js` 提取规则中心与决策中心共用的 `actionDirectionLabel()`；决策中心改用该 helper；规则中心详情的目标改走既有 `_resolveScopeName()`，映射缺失时不回退裸字段码；证据块增加 `.rejection-evidence-panel` 边界，并把 `200/250` 标为“当前语料驳回”、把 `4` 标为“触发时锚定来源”。没有改数据库、迁移、IPC 或规则服务。
+- **绿态收据**：`npm run test:v65-evidence-panel -- --artifact-dir E:\GitHub\Cogni-G-field-delivery-2026-08-16-r18-r19-final-8 --evidence-dir <独立证据目录>` exit `0`，真实 renderer 详情证据块文本为“目标：一号加热炉出口温度　方向：降低 / 当前语料驳回：200/250 (80%)　触发时锚定来源：4 条建议”，不含裸 `increase`/`decrease` 或裸 `h101_outlet_temp`。收据 gate 为 `TC65-EVIDENCE-PANEL`、draft `id=44`。
+- **回归与仓库门**：`npm run build`、`node --check test/v65-r18-r19.js`、`node --check test/v65-r6-field-artifact.js`、R18/R19 真实 renderer 回归、R20 `test:v65-evidence-liveness` 回归均 exit `0`；R21 已接入 `test/v65-r6-field-artifact.js` 的交付 manifest 路径。R6 分钟级整包与完整 `npm run verify` 本条未重跑。
+- **边界**：验证只复制 `final-8` 到临时 userData，正式交付库和活动用户库未写入；`data_origin=SYNTHETIC_DEMO`、现场仍 `NO_FIELD_CONCLUSION`、发布仍 No-Go；未执行 Git commit/push。
+
+### R23 · 生产证据快照真实推导链（2026-08-17，Codex）
+
+- **先红**：在既有交付副本上只读实跑 `TC65-EVIDENCE-CHAIN-REAL --mode red`，历史 v1 快照 `2190` 条全部为 `BLOCKED`，证据窗 `0`、发布时间 `0`；红态确认旧链从未产出可复核的 v2 证据收据。
+- **实现**：`production-evidence-gate-service` 新增 `deriveSnapshotEvidenceV2()`，从服务端数据库事实推导规则、安全限值、模型/OOD、MV 和经济五个维度，并把推导轨迹写入 `evidence_json.consumer_refs.evidence_gate`；`createV2()` 不再硬编码 `BLOCKED/no-limit/econ-missing`。种子工厂补齐唯一演示 MV `h101_outlet_temp`、精确任务窗/批次/模型观测绑定、窗口聚合血缘和 `PRODUCTION_ACTUAL` 经济账，再经正式 autopublish 入口发布 v2 行；旧 v1 行保留，不被覆盖或改判。
+- **绿态**：`npm run build` exit `0`；`npm run test:v65-s3-s5-corpus` exit `0`，时间线覆盖 `2023-09-01`–`2026-08-17`、`2190` 个确认批次、`207744` 条 historian 样本、`800` 条预测观测，快照总数 `2225`。聚焦门 `npm run test:v65-r23-evidence-chain -- --artifact-dir C:\Users\Administrator\AppData\Local\Temp\cognig-v65-s3-zeoDE6 --mode green --evidence-dir C:\Users\Administrator\AppData\Local\Temp\cognig-v65-s3-zeoDE6\r23-evidence` exit `0`：legacy v1 `2190` 条仍 `BLOCKED`，v2 `35` 条、成功 `35` 条，状态均为 `CONDITIONAL`，每条均有有效证据窗、发布时间和服务端五维推导轨迹。
+- **反例**：同一聚焦门将隔离副本中的 `c101_top_temp` 工业限值禁用后，调用真实 `productionEvidenceGateService.createV2()` 生成替代快照，结果 `safety_status=NO_LIMIT_DEFINED`，反例仍 fail-closed；未以删除限值后仍沿用旧安全结论的方式放松断言。
+- **验证与边界**：R23 红/绿门均保留为真实数据库读写与主进程服务调用，`test:v65-r23-evidence-chain.js`、`test/v65-r6-field-artifact.js` 语法检查通过，既有 V6.3 Q1 与 V6.4 evidence reach 回归均 exit `0`。R6 分钟级整包、`verify:v65-delivery` 和完整 `npm run verify` 本条未重复执行；全部数据仍为隔离 `SYNTHETIC_DEMO`，现场仍 `NO_FIELD_CONCLUSION`，发布仍 No-Go，活动用户库未写入，未执行 Git commit/push。
+
+### R22 · 组织、角色与供应商多样性（2026-08-17，Codex）
+
+- **先红**：在既有 `final-8` 交付副本上只读实跑 `TC65-ORG-DIVERSITY`，班次/操作者为全空（distinct `0`）、创建者 distinct `1`、责任人/执行人 distinct `0` 且各 `2640` 条全空、决策 actor distinct `1`、供应商 distinct `1`；四个 operator 账号任务数和决策数均为 `0`。红态使用“单值或全空”判据，没有把规格扫描表中的 `A` 常量误写成唯一合法红态。
+- **根因与落地**：扩展 `TaskRepository` 的内部责任人/执行人分派入口，并由 seed-factory 先调用 `productionBatchAccessService.assertAssignees()` 再写入；任务按三年时间带轮换四个 operator 的创建者、操作者、责任人和执行人，班次为 `A/B/C/D` 四段轮换。建议决策不再统一使用 admin actor，而是通过既有 `recommendationDecisionWorkflowService` 由四个 operator 真实写入 `workflow_action_logs`；原料 lot 的供应商按批次时间轮换为 `SUP-1/2/3`。没有直接 INSERT 伪造决策日志。
+- **绿态**：`npm run build` exit `0`；`npm run test:v65-s3-s5-corpus` exit `0`；`npm run test:v65-r22-org-diversity -- --artifact-dir C:\Users\Administrator\AppData\Local\Temp\cognig-v65-s3-ZWvpJ6 --mode green --evidence-dir C:\Users\Administrator\AppData\Local\Temp\cognig-v65-s3-ZWvpJ6\r22-evidence-final` exit `0`。收据为 `TC65-ORG-DIVERSITY/GREEN`：班次/操作者/创建者/责任人/执行人均 distinct `4`，责任人/执行人空值 `0`，供应商 distinct `3` 且覆盖 `36` 个月，真实专家决策 `900` 条、actor distinct `4`，四个 operator 均同时有任务和决策（任务数 `654–666`，决策数 `216/234`）。三年任务时间为 `2023-09-01`–`2026-08-17`。
+- **回归与接线**：R22 已加入 `test/v65-r6-field-artifact.js` 的交付 manifest 路径；R23 在同一新种子库复跑 `TC65-EVIDENCE-CHAIN-REAL` exit `0`，legacy v1 `2190` 条仍 BLOCKED，v2 `35/35` 为 CONDITIONAL，限值反例仍 `NO_LIMIT_DEFINED`。R6 分钟级整包、`verify:v65-delivery` 和完整 `npm run verify` 本条未重跑。
+- **边界**：全部数据仍为隔离 `SYNTHETIC_DEMO`，角色分布不代表现场班组或权限批准；活动用户库未写入，迁移 head 未新增，现场仍 `NO_FIELD_CONCLUSION`，发布仍 No-Go，未执行 Git commit/push。
+
+### R25 · 工作流日志沿用决策业务时间（2026-08-17，Codex）
+
+- **先红**：在既有 `final-8` 交付副本上只读实跑 `TC65-WORKFLOW-BUSINESS-TIME --mode red`，900 条合成建议的 `recommendations.updated_at` 跨度为 `1074.5` 天，而 900 条关联 `expert_decision` 工作流日志只跨 `0.000104` 天（约 9 秒），逐行时间错位 `900/900`；红态不是由固定日期断言构造。
+- **根因与落地**：`WorkflowService.transition()` 原先依赖 `workflow_action_logs.created_at` 的数据库默认当前时间；新增仅供内部历史回放的 `createdAt` 参数，并用 `COALESCE(?, CURRENT_TIMESTAMP)` 保持普通实时路径的原有默认语义。`recommendationDecisionWorkflowService` 把已校验的 `decision_at` 同时传给建议 `updated_at` 和工作流日志；单条与批量 IPC 继续剥离 `decision_at`，渲染层不能伪造历史业务时刻。没有直接 INSERT 工作流日志。
+- **绿态**：`npm run build`、`npm run test:v65-s3-s5-corpus` 均 exit `0`；新隔离库 `C:\Users\Administrator\AppData\Local\Temp\cognig-v65-s3-JJ15OK` 的 `TC65-WORKFLOW-BUSINESS-TIME --mode green` exit `0`。收据为 900 条建议/900 条日志，双方跨度均 `1075.5` 天，首尾均为 `2023-09-02T12:00:00`–`2026-08-13T00:00:00`，逐行精确错位 `0`、时间错位 `0`。
+- **回归与接线**：R25 已接入 `test/v65-r6-field-artifact.js` 的交付 manifest 路径；同一新库复跑 R22 `TC65-ORG-DIVERSITY` exit `0`、R23 `TC65-EVIDENCE-CHAIN-REAL` exit `0`，R23 legacy v1 `2190` 条仍为 `BLOCKED`，v2 `35/35` 仍为 `CONDITIONAL`，限值反例仍为 `NO_LIMIT_DEFINED`。R6 分钟级整包、`verify:v65-delivery` 和完整 `npm run verify` 本条未重跑。
+- **边界**：全部数据仍为隔离 `SYNTHETIC_DEMO`，只证明历史回放的工作流业务时间与建议决策时刻同源；活动用户库未写入，迁移 head 未新增，现场仍 `NO_FIELD_CONCLUSION`，发布仍 No-Go，未执行 Git commit/push。
+
+### R24 · 质量评分真实分布与批次阻断（2026-08-17，Codex）
+
+- **先红**：在既有 `final-8` 交付副本上只读实跑 `TC65-QUALITY-VARIANCE --mode red`，`data_quality_assessments` 为 `8768` 行，完整性/范围/时间评分的数值 distinct 均为 `1`，最小最大值均为 `1`，等级分布只有 A/B/C（`7602/835/331`），没有 D 级阻断批次；红态证明旧语料没有真实质量方差。
+- **根因与落地**：seed-factory 的三年 materialize 覆盖通过既有 data-factory `injectDefects` 确定性注入 7 分钟时钟偏移、导出断段和短时越限漂移，随后仍经 DCS CSV → `historianImportService.importFile` → `assessQuality/persistAssessment`。新增批次级局部质量评估由 `batchLineageService.refreshQualityGrade()` 复用 `batch-quality-summary` 正式口径刷新等级；正式训练只跳过 H1 已判定为 C/D/未达标的过程特征，并把排除字段写入候选快照事实，不放宽 C/D 准入。
+- **绿态**：`npm run build` exit `0`；`npm run test:v65-s3-s5-corpus` exit `0`，隔离工件为 `C:\Users\Administrator\AppData\Local\Temp\cognig-v65-s3-p5rpkL`，时间线 `2023-09-01T00:00:00`–`2026-08-17T23:30:00`、`216456` 条 historian 样本、`2190` 个确认批次、A/B 通过 `2078`；readiness 真实质量阻断为 C `111`、D `1`。`TC65-QUALITY-VARIANCE --mode green` exit `0`：评估 `8771` 行，完整性数值 distinct `4`、范围 `4`、时间 `2`（`0.75–1`），等级 A/B/C/D 为 `7598/836/334/3`。
+- **阻断反例与回归**：绿态门在隔离副本复制出的数据库上调用真实 `batchAssemblyService.preflightConfirm()`，批次 `V65-NC-01419` 返回 `preflight_ok=false`，缺失项为 `quality_exceptions`，D/BLOCKED 由服务返回而非 COUNT 行数推断。R22、R23、R25 在同一 `p5rpkL` 工件上均 exit `0`：组织五维 distinct 均 `4`、供应商 `3/36` 个月；R23 v2 `35/35` 为 `CONDITIONAL` 且限值反例仍 `NO_LIMIT_DEFINED`；R25 建议/工作流均 `900` 行、跨度 `1075.5` 天、精确与时间错位均 `0`。R24 红/绿均经 R6 路径接线；本条未重跑分钟级 R6、`verify:v65-delivery` 或完整 `npm run verify`。
+- **边界**：R24 缺陷覆盖仅用于隔离 `SYNTHETIC_DEMO` seed-factory 语料，原始 `needle-coke-3y` registry/hash 锚点未改；活动用户库未写入，迁移 head 仍 `v92`，现场仍 `NO_FIELD_CONCLUSION`，发布仍 No-Go，未执行 Git commit/push。
+
+### R26 · 退化面扫描、归档密度与本战线收口（2026-08-17，Codex）
+
+- **先红**：R6 交付目录 `C:\Users\Administrator\AppData\Local\Temp\cognig-v65-r26-r6` 的只读 `TC65-DEGENERACY-SCAN` 首次发现 `archived_audit_logs` 虽跨 `1066` 天，却只有 `36` 行、约 `1.013` 行/月，未满足每月至少 `3` 行的密度门；该红态不是调整阈值造成。扫描同时确认物料数量、因果父节点、批次生命周期三个退化项已被真实数据暴露并可修复。
+- **实现**：新增只读 `scripts/v65-degeneracy-scan.js`、`scripts/v65-degeneracy-exemptions.json` 和 `test/v65-r26-degeneracy-scan.js`；扫描接入 `test:v65-light`，绿态只允许空未决项或命中有理由的显式豁免。seed-factory 通过真实入口补齐：每月 `4` 类历史审计事件、批次物料数量 `6` 个取值（`520–560`）、真实建议目标对应的 `4` 类因果父节点，以及 `confirmed/draft/ready_for_confirmation` 三类批次状态和创建/更新时间差异。R7–R10 的 R9 校验同步改按不可变 `target_summary` 合成标记取样，兼容 R22 的四操作者数据分布，不再假设 creator 是固定字符串。
+- **聚焦与轻门**：`npm run build`、`npm run test:v65-r26-degeneracy-scan`、`npm run test:v65-light` 均 exit `0`；R26 红/绿隔离夹具均实际执行，扫描器保持 query-only 且用前后哈希证明不写库。
+- **最终 R6 收据**：`npm run test:v65-r6-field-artifact -- --db-path C:\Users\Administrator\AppData\Local\Temp\cognig-v65-r26-r6d\chemical-decision.db --backup-dir C:\Users\Administrator\AppData\Local\Temp\cognig-v65-r26-r6d\backups` exit `0`。`TC65-FIELD-ARTIFACT` manifest、三件套备份、独立恢复和 R7–R25 子门均为 `exit_code=0`；主库 `user_version=92`、`quick_check=ok`、historian `216456`、批次 `2190`、稳态窗 `2260`、经济价格 `324`。R26 收据为 `...\r26-degeneracy-evidence\v65-degeneracy-scan.json`：归档 `144` 行、跨度 `1087` 天、约 `3.974` 行/月；批次状态为 `2188/1/1`，`sameCreatedUpdated=2185/2190`；物料数量 distinct `6`；因果父节点 distinct `4`；`unresolved_findings=[]`。
+- **唯一豁免与边界**：`production_batches.pack_id` distinct `1` 仅命中 `v65-pack-id-constant`，理由是同一 V6.5 synthetic corpus 必须使用单一演示包隔离键；除此之外扫描无未决项。全部数据仍为隔离 `SYNTHETIC_DEMO`，R6 manifest 结论仍 `NO_FIELD_CONCLUSION`；活动用户库未写入，未新增迁移，现场连续运行/真实权限/真实介质/签名发布/最终 Go-No-Go 不由本轮推出，未执行 Git commit/push。
+
+### R35 · 数据源收敛为唯一活动库（2026-08-18，Claude）
+
+- **先红（实测清点，非推断）**：应用启动实际读的 `%APPDATA%\工智策\chemical-decision.db` 停在 2026-08-10、`user_version=90`、176 表，`data_quality_events`/`historian_import_mapping_receipts`/`expert_experiences` **全为 0 行**；而八轮门禁跑的交付语料在 session 临时目录里，`user_version=92`、178 表、9948/2190/108 行。**两者互不相干**——凡是直接启动应用做的观察，观察的都不是被验证过的那份数据。同机另有：`.bak_20260628` / `.corrupt-20260628` / `.preseed_20260629` / `.v1-misaligned` 四份历史残件、`premigrate_v36_20260720` 目录、29 份陈旧备份与快照（166 MB）、`工智策-probe-zzz` 与 `工智策.empty-parked-20260810` 两个游离 userData 目录，以及交付目录内的 `restore-check/` 与 `db-snapshots/` 两份 200 MB 级重复副本。
+- **落地**：`VACUUM INTO` 导出权威副本（200.2 → 189.1 MB，`integrity_check=ok`、`user_version=92`、178 表），装入 `%APPDATA%\工智策\` 作为唯一活动库；同时把 6月6日那张 **8 键旧许可证**换成 `scripts/.keys/license_flagship_1784528309029.json` 的 **11 键新证**（旧证缺 `econ.advanced`/`scaleup`，"有证按白名单"语义下会让放大推演整页与经济中心进阶 Tab 静默消失），并带入 `model_providers_config`。全部非权威副本移入单一隔离目录 `E:\CogniG-quarantine-20260818\`（778.9 MB，未删除，交负责人一次性清理）。
+- **绿态（真实 UI 巡检，非只读查库）**：Playwright 驱动真实 Electron 主进程 + 权威活动库，以 `v65_seed_admin` 实登录后遍历全部 **15 个导航页**：`pageerror 0`、遗留遮罩 0，仅 `page-training-center` 为空——该页是沙箱专属工作台，正式数据模式下由 `switchPage` 的 fail-closed 分支弹窗拦截，空白是设计行为。驾驶舱在办任务 `339`、核心行动焦点 `149`；任务中心 `190` 条；决策中心 6183 字符真实条目；案例复盘 10914 字符。R30 三项定点复验：数据网关→高级数据工具→数据质量→「处理质量例外」抽屉真实拉出 200 条待处理例外（截图留证）；`dataQuality.listEvents/resolveEvents` 与 `batchLineage.resolveQualityEvents` 实调返回真实行，已处理样例的处理人为四名合成角色。
+- **边界**：隔离目录只是移出、未删除；本条只收敛本机数据源，不改变 `NO_FIELD_CONCLUSION` 与发布 No-Go；未执行 Git commit/push。
+
+### R36 · 功能测试安装包携语料首启植入（2026-08-18，Claude）
+
+- **先红**：2026-07-20 既定的 B 路线是"安装包保持干净 + 走 App 内恢复数据"，目标机需要「装→启一次→关→恢复三件套→重启→重录 API Key」六步，且 `.cdbenc`/`.archive.cdbenc`/`.mlbak` 三者皆为必需成员、缺 `.mlbak` 直接拒绝恢复并整体回滚。实测本轮打包产物首启确实得到空库。
+- **实现**：`bootstrap.ts` 新增 `seedBundledDatabaseIfAbsent()`，置于 `initDatabase()` **之前**（库文件一旦被打开就没有安全替换时机）。三条 fail-closed 约束：① 只在 `app.isPackaged` 执行，开发态 userData 是本机正式目录绝不覆盖；② 主库位置存在 `.db` / `-wal` / `-shm` **任一**痕迹即整体放弃，两个库要么一起植入要么都不植入，不允许"新主库 + 老归档库"的跨库血缘错配；③ 先复制到 `.seeding` 临时名再同目录 `rename`，避免截断文件顶着正式库名被下次迁移当成损坏老库。失败不阻断启动（回落空库 + 备份恢复路径仍可用）并清理残留临时文件。`package.json` 增 `resources/seed-db/`（189.1 MB 语料）与 `resources/cognig-ml-release/`（553.2 MB，PyInstaller onedir + needle_coke 模型）两条 `extraResources`；两个目录均已入 `.gitignore`（产物非源码，且远超仓库承载范围）。
+- **两条分支都实测**：全新目录首启 → 日志 `已植入随包主库：189.1 MB` / `已植入随包归档库：0.1 MB`；随后在库里种入 `implant_guard_probe=KEEP-ME-2026-08-18` 标记并二次启动 → 日志 `目标机已存在数据库（chemical-decision.db），跳过随包语料植入`，**标记完好**，证明反面分支不是恒真。
+- **绿态**：`node node_modules/electron-builder/out/cli/cli.js --win` exit `0`，产物 `release\工智策 Setup 1.1.5.exe` 346.6 MB。用 `win-unpacked` 产物 + 全新 userData 做端到端巡检：登录成功、15 页 `pageerror 0`、放大推演菜单可见（证明 11 键新证随库到位）、ML 侧车以**已打包模式**起来且 `readiness_code=ML_READY`、`model_loaded=true`。needle_coke 信任清单 30 条逐条 sha256 复算 `异常 0`。
+- **边界**：包为**未签名**功能测试包，不走 `npm run dist` 的 `assertCleanRepository()` 与受控离线 wheelhouse，也未经 `verifyTrustManifests` 的发布级校验，**不得当作发布产物**。随包库内含有效 flagship 授权（2027-07-20 到期、不绑机器），**等同一份可用授权，不得外流**。云端 API Key 为 DPAPI 绑机器+账户，换机必失效且 `model-config-service` 只 log 不抛错——目标机必须重录。未执行 Git commit/push。
+
+#### R37 · 语料把 38 个任务停在瞬时态（P2，登记未做）
+
+`analysis_tasks` 的 13 种状态各铺 37–38 条，看得出是刻意做的状态全谱覆盖。但其中 `calling_model` 是**调用模型期间只存在几秒的瞬时态**，`runCallingModelWatchdog()` 在**每一次**启动都会把它们判为僵死并全量回拨 `analysis_failed`——本机首启和打包产物首启都实测复现（`发现 38 个僵死的 calling_model 任务`）。后果是：全谱覆盖在第一次启动后即失效（`calling_model` 归 0、`analysis_failed` 由 38 变 76），且目标机上同样会发生一次。
+
+看门狗的行为是**正确的产品行为**，错的是语料把任务停在了一个静态语料里本就不该长期存在的状态上。两种修法需裁定：① 承认 `calling_model` 不可静态覆盖，语料改铺稳定态，全谱覆盖的口径相应收窄；② 给这批任务补上"未超时"的 `updated_at`，让看门狗放行——但那等于把语料的时间线钉到构建时刻，与 R25 刚统一的历史业务时间冲突。**倾向 ①**。
+
+#### R38 · 打包态读不到 build.appId（P3，登记未做）
+
+打包产物首启日志第一行即 `[A1] 未能从 package.json 读到 build.appId，跳过 setAppUserModelId（任务栏图标可能归错应用）`，而 `package.json` 的 `build.appId` 确实是 `com.gongzhice.client`。开发态无此告警，所以是打包态的读取路径不对——asar 内的 `package.json` 被 electron-builder 改写过（`build` 字段在打包时会被剥离），需要改为在构建期把 appId 固化进代码或单独的运行时配置，而不是运行时回读 `package.json`。影响面限于任务栏图标归组，不影响功能。
+
+### R33 · 训练写数据池与工件清单签名之间的窗口（2026-08-18，Claude Opus 5）
+
+- **先红（手工复现原缺陷，非构造断言）**：隔离 `ML_MODEL_DIR` 指向 `ml/models/needle_coke` 真实副本，向 `/train` 送 2 条无 schema 样本使训练必然失败 → 池与清单哈希实测不一致（清单 `c2fee722…` vs 磁盘 `2314e50a…`）→ 冷启动 `service_state:"failed"`、`readiness_code:"ML_PREWARM_FAILED"`，而 `/health` 仍返回 `"status":"ok"`。门的红态用 `git archive` 把 `ml/` 的 HEAD 版本导到临时目录再把同一把尺子指过去（`--ml-root`，不动工作区）：**exit `1`，RED 22/39**，17 条失败横跨全部四个场景。
+- **修法与被否决的方案**：选「写盘即重签」消除窗口，**明确否决「纯 JSON 一律放宽」**。否决理由是本仓库的事实而非口径偏好——`model_meta.json` 同样是纯 JSON，但 `_restore_persisted_model` 用它的 `target_cols` 拼出 `xgb_model_<target>.pkl` 与 `clusters/c{c}_{target}.pkl` 的文件名并决定以何种类型送进 `safe_joblib_load`，**按扩展名放宽等于给「操纵白名单内 pickle 的加载路径与用途」开口子**。自愈边界因此按文件语义逐个论证并写死为 `QUARANTINABLE_ARTIFACTS = ('data_pool.json',)`；自愈方式是**丢弃并移出信任根**（带时间戳留在 `<process>.quarantine/`），不是"读进来再重签放行"——任何时刻都不存在未经校验的内容被当作可信。**pickle 的 fail-closed 语义一行未动。**
+- **落地**：`safe_artifact_loader.py` 新增 `MlArtifactIntegrityError`（消息文本一字未改，v63-s2 的文本断言原样通过）与 `atomic_write_json()`（同目录临时名 + fsync + `os.replace`）；`training.py` 的 `_persist_json_artifact()` 在**同一把 `_artifact_lock` 内**原子写后立即重签，`add_samples` 落盘失败改为**回滚内存池并返回 `ML_DATA_POOL_PERSIST_FAILED`**（不再吞掉、不再把状态卡在 TRAINING），`clear_data` 删完补重签，冷启动做隔离自愈；`server.py` 的 `/health` 在 `failed` 态返回 `status:'error'` 并给出结构化 `artifact_integrity`/`artifact_recovery`。**`degraded` 保持 `ok` 是有依据的**：`ml-bridge-service.getHealthStatus()` 的 `healthAvailable` 判据包含 degraded，改掉会把"公式降级"这个设计内可用形态判成不可用并触发探针三连失败后的强杀重启。重签成本实测 45–51 ms/次（9.9 MB、30 文件）。
+- **绿态**：`TC65-ML-ARTIFACT-WINDOW` exit `0`（39/39）；`npm run build`、`test:p0-c-ml-cold-start`、`test:v63-s2-safe-artifact-loader`、`test:v63-s2-release-model-trust`、`test:v57-q1-online`（1248/0/14）、`test:v62-h5-uq`、`test:v61-m2-batch-aware-training`、`test:v63-q1-online-ml-gate`、`test-exit-code-census`、`git diff --check` 均 exit `0`。真实 9.9 MB 模型目录副本上注入坏池后冷启动得 `service_state:"ready"`、`model_loaded:true`、`sample_count:0`、`artifact_recovery.code=ML_DATA_POOL_QUARANTINED`。
+- **反例（三种独立变异，证明断言非恒真）**：删掉重签一行 → exit `1`，精确红在 S1.5（38/39）；把 `model_meta.json`/`ood_detector.pkl` 加进可隔离名单 → exit `1`，S3A/S3B 各 5 条红（29/39）；整体回退 HEAD → exit `1`（22/39）。**关键发现：S1.8「冷启动不失败」在第一种变异下仍是绿的——自愈把它救了，说明只靠"能起来"不足以钉死窗口，S1.5 才是。** 安全边界断言 S3\*.6 在"回退 HEAD"下是绿的（HEAD 根本没有自愈），专门用第二种变异证明它有判别力。
+- 🔴 **顺带修掉一处结构性根因（不在原登记内）**：`server.py` 的 `do_POST` 的 try 只包住路由分发，鉴权、Content-Length 解析、body 读取、JSON 解析、引擎束创建全在**外面**，`do_GET` 完全没有 try。这些位置抛异常时 socketserver 只在服务端打印 traceback 就关连接，客户端拿到 **0 字节**，而 `/health` 一路正常——正是"业务端点断连、健康检查报 ok"的形状。实测反例：`Content-Length: abc` → `ValueError` → 响应体 `b''`。现已统一兜底为带 `readiness_code` 的结构化 500。
+- ⚠️ **如实说明的开放项**：**R33 原文那次事故的断连，未能证明就是这条路径。** 在哈希不匹配态下逐个探过 `/predict`、`/train_status`、`/rag/status`、`/cluster_info`、`/drift_status`，**全部返回 HTTP 200**，`/predict` 悄悄降级为 `source:"formula"`。所以「哈希不匹配 → 业务端点断连」这个因果**复现不出来，不予认定**；修掉的是同一族、可复现的那条洞。原事故是否另有触发点（OOM／段错误／父进程看门狗 `os._exit`）仍为开放项。
+- **集成（由主协调者落地）**：新增 `test:v65-r33-ml-artifact-window` 并接入 `test:v65-heavy`（heavy 已在 `verify:nightly` 链上，满足 R31「门必须在链上」的契约）；因需起真侧车、耗时 3–4 分钟且依赖 `ml/.venv`，**不塞进常规 `verify`**。`src/services/ml-bridge-service.ts` 的 `MLHealthStatus.status` 由写死的 `'ok'` 改为 `'ok' | 'error'`（此前是**假类型**：编译期看着不可能出现的分支运行时一直可能出现），并补 `artifact_integrity?` / `artifact_recovery?` 两个可选字段。
+- **边界**：`ml/models/*` 一字节未动；未 commit/push。
+
+### R34 · 建议方向与提出时刻权威当前值对账（2026-08-18，Claude Sonnet 5）
+
+- **先红**：`recommendations` 表 48 列实测**没有任何一列保存提出时刻的权威当前值**，方向自洽性在库里无从校验。门的红态用"把 `saveRecommendations()` 里的校验调用换成直通、重新 build 后复跑同一门"取得：**exit `1`**，失败点精确落在断言 003（方向矛盾的建议不得入库）——冲突建议真的被插入了库；恢复后 exit `0`。
+- **入口选择**：产品侧唯一的 `INSERT INTO recommendations` 收口是 `src/repositories/recommendation-repository.ts::saveRecommendations()`，被 `external-model-call-service`（模型主路径，两处调用）、`src/main/ipc/task.ts:receiveOfflineResult`（离线导入）、`src/services/seed-data.ts`（首启内置演示种子）共用。修在收口上，三条路径同时受益，不各自重复实现。
+- **落地**：迁移 `v093` 只做三条 `ALTER TABLE ADD COLUMN`（`current_value_at_proposal` / `current_value_unit_at_proposal` / `current_value_source_table_at_proposal`），已登记进 `registry.ts`、`db-migrations.ts`（导出 `V93_REVERSE_SQL`）与 `test/domains/migration-reliability.js` 的 `LATEST_PACK_ARTIFACTS`（不登记会让该门自身 loud 失败）。`recommendation-action-service.ts` 把原私有取值逻辑导出为 `resolveAuthoritativeCurrentValue()` 作为**唯一取值口径**（四表逐级回退，返回 `value`/`unit`/`sourceTable`）。方向与目标区间中点相对当前值矛盾时 **fail-closed 拒绝入库**并写审计原因码 `DIRECTION_CONFLICT_VS_CURRENT_VALUE`，**不静默纠正方向**（静默纠正会让错误的模型输出看起来是对的）；无法解析当前值时不阻断创建、三列留空。
+- **迁移可靠性钻**：新库直迁 v93；`user_version=92` 旧库应用 `V93_REVERSE_SQL` 后三列消失；重新 `initDatabase()` 触发正向迁移，三列恢复、`user_version=93`——exit `0`。
+- **诚实标注的弱项**：7 条断言中只有 003/004 用回退实测证明了非恒真，005/006/007 是防误伤的边界断言（hold 方向不拦、无法解析不阻断、存量写法不因新列报错），只单独验证了分支行为。
+- **未闭合边界**：存量 900 条建议的方向自洽性依然无法复算（提出时刻当前值未留存，且明确不做回填——开发阶段库全是种子数据，留空是诚实状态）。`recommendation-action-service.ts::build()` 里的 `DIRECTION_CONFLICT` 判据与本次创建时校验是两处独立实现同一条数学关系，未合并，因二者输入形状不同。**种子工厂是直接 `INSERT`、绕过该收口**，故新校验对语料不生效，种子侧由 R37 按交回的规格落地。
+- **边界**：活动用户库未触碰，全程只在临时目录操作；未 commit/push。
+
+### R38 · 打包态读不到 build.appId（2026-08-18，Claude Sonnet 5）
+
+- **根因（实测证据，非推断）**：解包 `release/win-unpacked/resources/app.asar` 内的 `package.json`，实际只剩 `name`/`version`/`productName`/`description`/`main`/`engines`/`packageManager`/`dependencies`，**`build` 与 `scripts` 都不存在**。定位到 `node_modules/app-builder-lib/out/fileTransformer.js` 的 `ignoredPackageMetadataProperties`，`build` 在 `cleanupPackageJson()` 里被**无条件**删除，**无配置开关**。这是 electron-builder 自身固定行为，不是本仓库配置错误。
+- **修法**：用 electron-builder 自带的 `build.extraMetadata`——`modifyMainPackageJson()` 会在剥离 `build` **之前**把它深合并进正在打包的 `package.json`，其键不受剥离名单管，于是 appId 以顶格字段存活进 asar。`build.appId` 仍是 electron-builder 解析安装标识唯一读的字段；两个字面量相邻同处 `build` 段，靠断言防漂移，**不是分裂到源码里的第二次抄写**。`product-identity.ts` 拆出纯函数 `resolveAppUserModelIdFromPackageJson(pkg)`，两级读法：`pkg.build.appId`（开发态）→ 回退 `pkg.appId`（打包态投影）。
+- **门（并入既有 `test/v64-a1-product-identity.js`）**：新增两条断言，其中一条直接 `require` **electron-builder 真实安装的** `createTransformer()`，喂真实 `package.json` + 真实 `extraMetadata` 产出"打包态会长成什么样"的忠实模拟，再交给被测函数——**测的是被测函数本身，不是测试自己重写的一份逻辑副本**。
+- **反例（四种独立回退，退出码均落盘回读）**：绿态 exit `0`（13/13）；去掉 `packagedAppId` 回退分支 → exit `1`（12/13）；`extraMetadata.appId` 值漂移 → exit `1`（11/13，两条同时红）；整段删掉 `build.extraMetadata` → exit `1`（11/13）。复原后两次复跑均 exit `0`。
+- **实机验证**：`--dir` 出包 exit `0`，解包确认包内 `package.json` 顶格多出 `"appId": "com.gongzhice.client"` 且 `build` 键确实不存在；全新 userData 首启后 `grep -in "a1\]\|appid\|setappusermodel"` 对整份 `app.log` **零命中**，告警确认消失。
+- 🔴 **同轮事故（执行者主动披露）**：核实根因时误用 `npx asar extract-file`，该命令实际往**当前目录**写 `package.json`，把仓库根目录的 `package.json` 覆盖成了包内精简版，**丢失了当时未提交的若干 npm 脚本入口**（R22–R27、R30 的子门便捷入口）。执行者已从 HEAD 恢复并重新叠加自身改动，但 HEAD 恢复不了未提交内容。**主协调者已查清损失范围并按 R6 的真实调用形式（`electron --no-sandbox`）全部补回**；结构上未致命——`test/v65-delivery-routing.js` 校验的是 R6 直接 spawn 文件而非经 npm，实测 exit `0`（13 个子门 spawn/退出码/收据三件齐全）。**教训：`npx asar extract-file` 的写出位置与直觉不符，只读探测包内文件请改用 `npx asar list` 或解到明确的临时目录。**
+- **边界**：只覆盖 `resolveAppUserModelId()` 这一条读取路径；`resolveProductName()` 读的是 `productName`/`name`，不受 `build` 剥离影响，未改动。未 commit/push。

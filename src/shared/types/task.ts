@@ -13,6 +13,9 @@ export interface AnalysisTask {
   creator_name: string;
   /** P0-#2 任务归属稳定主键（→users.id）；NULL=无主（仅 admin 可见）。creator_name 降级为展示标签。 */
   creator_user_id: number | null;
+  /** V6.1 R3：生产批次任务的责任人/执行人；NULL 表示尚未分派。 */
+  responsible_user_id?: number | null;
+  executor_user_id?: number | null;
   confidentiality_level: ConfidentialityLevel;
   outbound_permission: boolean;
   task_status: TaskStatus;

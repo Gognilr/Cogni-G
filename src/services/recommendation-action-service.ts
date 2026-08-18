@@ -56,9 +56,11 @@ interface RecommendationRow {
   process_code: string | null;
 }
 
-interface CurrentValue {
+export interface CurrentValue {
   value: number;
   unit: string | null;
+  /** 权威当前值取自的任务事实表，供 R34 建议侧留痕/复算引用（不新造第二套取值口径）。 */
+  sourceTable: string;
 }
 
 function finite(value: unknown, label: string, nullable = false): number | null {
@@ -102,7 +104,14 @@ function hasTable(db: Database.Database, table: string): boolean {
   return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
 }
 
-function currentValue(db: Database.Database, taskId: number, fieldCode: string): CurrentValue | null {
+/**
+ * 服务端权威当前值解析——唯一实现。
+ *
+ * R34：此前只有 `build()` 生成动作包这一步会调用它；建议刚被提出、专家还没决策时，
+ * `action_direction` 是否与这一刻的当前值自洽从未被校验/留痕过。`recommendationRepository`
+ * 现在也复用这个函数（同一份取值口径），不得为此另写第二套按表回退的查询逻辑。
+ */
+export function resolveAuthoritativeCurrentValue(db: Database.Database, taskId: number, fieldCode: string): CurrentValue | null {
   const candidates: Array<{ table: string; sql: string }> = [
     { table: 'task_process_metric_values', sql: `SELECT COALESCE(actual_value,current_value) AS value, unit
       FROM task_process_metric_values WHERE task_id=? AND field_code=?
@@ -121,7 +130,7 @@ function currentValue(db: Database.Database, taskId: number, fieldCode: string):
     if (!hasTable(db, candidate.table)) continue;
     const row = db.prepare(candidate.sql).get(taskId, fieldCode) as { value?: number | null; unit?: string | null } | undefined;
     if (row && typeof row.value === 'number' && Number.isFinite(row.value)) {
-      return { value: row.value, unit: row.unit == null ? null : String(row.unit) };
+      return { value: row.value, unit: row.unit == null ? null : String(row.unit), sourceTable: candidate.table };
     }
   }
   return null;
@@ -174,7 +183,7 @@ export class RecommendationActionService {
     if (fieldMeta && fieldMeta.variable_role !== 'MV' && fieldMeta.is_manipulable !== 1) {
       throw new RecommendationActionError('NON_MANIPULABLE_VARIABLE', `变量 ${fieldCode} 不是可操纵 MV`);
     }
-    const current = currentValue(db, rec.task_id, fieldCode);
+    const current = resolveAuthoritativeCurrentValue(db, rec.task_id, fieldCode);
     if (!current) throw new RecommendationActionError('CURRENT_VALUE_MISSING', '缺少服务端权威当前值，不能生成动作包');
     const unit = text(input.unit ?? rec.unit ?? fieldMeta?.unit, 'unit')!;
     if (fieldMeta?.unit && unit !== fieldMeta.unit) throw new RecommendationActionError('UNIT_MISMATCH', '动作单位与字段字典单位不一致');

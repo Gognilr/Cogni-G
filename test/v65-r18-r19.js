@@ -1,10 +1,12 @@
 /**
- * V6.5 第六轮：R18 当前驳回证据与 R19 建议方向多样性。
+ * V6.5 第六轮/第七轮：R18 当前驳回证据、R19 建议方向多样性、R20 同会话实时性。
  *
  * 运行方式：
  *   node test/v65-r18-r19.js --artifact-dir <旧交付目录> --mode red-r18
  *   node test/v65-r18-r19.js --artifact-dir <旧交付目录> --mode red-r19
  *   node test/v65-r18-r19.js --artifact-dir <新交付目录> --mode green --evidence-dir <证据目录>
+ *   node test/v65-r18-r19.js --artifact-dir <新交付目录> --mode liveness --evidence-dir <证据目录>
+ *   node test/v65-r18-r19.js --artifact-dir <新交付目录> --mode panel --evidence-dir <证据目录>
  *
  * 红态只读检查旧交付库；绿态通过真实 renderer → preload → IPC → ruleRepository
  * 读取规则中心数据，反例只写入临时副本，不触碰交付库或活动用户库。
@@ -203,9 +205,17 @@ async function waitForLoginForm(win) {
 
 async function login(win) {
   await waitForLoginForm(win);
-  await win.fill('#authUsername', SEED_USERNAME);
-  await win.fill('#authPassword', SEED_PASSWORD);
-  await win.click('#authSubmitBtn');
+  // 用 locator 明确锁定两个输入节点；Electron/Playwright 某些启动竞态下，
+  // 直接 page.fill(selector, value) 会在登录表单重绘时把第二个值落到首个输入框。
+  await win.locator('#authUsername').fill(SEED_USERNAME);
+  await win.locator('#authPassword').fill(SEED_PASSWORD);
+  const entered = await win.evaluate(() => ({
+    username: String(document.getElementById('authUsername')?.value || ''),
+    passwordLength: String(document.getElementById('authPassword')?.value || '').length,
+  }));
+  assert.strictEqual(entered.username, SEED_USERNAME, `登录夹具用户名输入错位：${JSON.stringify(entered)}`);
+  assert.strictEqual(entered.passwordLength, SEED_PASSWORD.length, `登录夹具密码输入错位：${JSON.stringify(entered)}`);
+  await win.locator('#authSubmitBtn').click();
   try {
     await win.waitForFunction(() => {
       const overlay = document.getElementById('authOverlay');
@@ -310,6 +320,148 @@ function mutateCurrentCorpus(workDir, target, direction) {
   }
 }
 
+/**
+ * R20 只把一条 pending 建议作为测试夹具写入临时副本；状态迁移必须随后
+ * 通过同一个已登录 renderer → preload → IPC → workflow 服务完成，不能直接
+ * INSERT rejected 来绕过被测决策链。
+ */
+function insertPendingCorpus(workDir, target, direction) {
+  const dbPath = path.join(workDir, 'chemical-decision.db');
+  const db = openSqlite(dbPath, false);
+  try {
+    const accepted = db.prepare(`
+      SELECT * FROM recommendations
+       WHERE action_target_code=? AND action_direction=? AND expert_decision_status='accepted'
+       ORDER BY id LIMIT 1
+    `).get(target, direction);
+    assert.ok(accepted, `R20 夹具找不到可复制的 accepted 建议：${target}/${direction}`);
+    const now = new Date().toISOString();
+    const columns = db.prepare('PRAGMA table_info(recommendations)').all()
+      .map(column => String(column.name))
+      .filter(column => column !== 'id');
+    assert.ok(columns.length > 0, 'R20 夹具无法读取 recommendations 列定义');
+    const quoteIdentifier = column => `"${column.replace(/"/g, '""')}"`;
+    const values = columns.map(column => {
+      if (column === 'recommendation_code') return `${accepted.recommendation_code}-R20-${Date.now()}`;
+      if (column === 'expert_decision_status') return 'pending';
+      if (column === 'rejection_tags_json' || column === 'expert_feedback_note') return null;
+      if (column === 'final_execution_value') return null;
+      if (column === 'created_at' || column === 'updated_at') return now;
+      return accepted[column];
+    });
+    const inserted = db.prepare(`
+      INSERT INTO recommendations (${columns.map(quoteIdentifier).join(',')})
+      VALUES (${columns.map(() => '?').join(',')})
+    `).run(...values);
+    assert.strictEqual(inserted.changes, 1, `R20 夹具没有新增 pending 建议 ${target}/${direction}`);
+    return {
+      recommendation_id: Number(inserted.lastInsertRowid),
+      source_recommendation_id: accepted.id,
+      task_id: accepted.task_id,
+      added_at: now,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+async function decideRejectedInSession(win, recommendationId) {
+  return win.evaluate(async id => {
+    const result = await window.api.recommendation.decide({
+      recommendation_id: id,
+      expert_decision_status: 'rejected',
+      final_execution_value: null,
+      expert_feedback_note: 'R20 同一会话实时证据刷新反例',
+      rejection_tags_json: JSON.stringify(['R20.evidence_liveness']),
+      expected_decision_status: 'pending',
+      idempotency_key: `r20-session-${id}-${Date.now()}`,
+    });
+    return {
+      id: result && result.id,
+      expert_decision_status: result && result.expert_decision_status,
+      idempotent: result && result.idempotent,
+    };
+  }, recommendationId);
+}
+
+async function runEvidenceLiveness(artifactDir, evidenceDir) {
+  const { manifest } = loadArtifact(artifactDir);
+  fs.mkdirSync(evidenceDir, { recursive: true });
+  const workDir = copyDeliveryToTemp(artifactDir, 'cognig-v65-r20-liveness-');
+  let browser;
+  try {
+    const launched = await launchWorkDir(workDir);
+    browser = launched.browser;
+    await launched.win.evaluate(() => localStorage.setItem('__onboarding_shown_v1', '1'));
+    await login(launched.win);
+
+    // 第一次读取与后续决策保持在同一个 Electron 会话内。
+    const beforeIpc = await readRuleIpc(launched.win);
+    const beforeDraft = findDraftRule(beforeIpc.rules);
+    const beforeDb = openSqlite(path.join(workDir, 'chemical-decision.db'));
+    let beforeEvidence;
+    try {
+      beforeEvidence = assertEvidenceMatchesDatabase(beforeDb, beforeDraft);
+    } finally {
+      beforeDb.close();
+    }
+    assert.ok(beforeDraft && beforeDraft.rejection_evidence, 'R20 首次读取缺少自动驳回草稿证据');
+
+    // 只用 SQL 建立 pending 测试夹具；真正的 rejected 状态由同一窗口的 IPC 完成。
+    const fixture = insertPendingCorpus(
+      workDir,
+      beforeDraft.rejection_evidence.action_target_code,
+      beforeDraft.rejection_evidence.action_direction,
+    );
+    const decision = await decideRejectedInSession(launched.win, fixture.recommendation_id);
+    assert.strictEqual(Number(decision.id), fixture.recommendation_id,
+      `R20 同会话决策返回了错误建议：${JSON.stringify({ fixture, decision })}`);
+    assert.strictEqual(decision.expert_decision_status, 'rejected',
+      `R20 同会话真实驳回未完成：${JSON.stringify(decision)}`);
+    assert.strictEqual(decision.idempotent, false,
+      `R20 同会话决策不应走幂等回放：${JSON.stringify(decision)}`);
+
+    // 第二次读取仍经同一窗口的真实规则 IPC；进程级冻结实现必须在此失败。
+    const afterIpc = await readRuleIpc(launched.win);
+    const afterDraft = findDraftRule(afterIpc.rules);
+    const afterDb = openSqlite(path.join(workDir, 'chemical-decision.db'));
+    let afterEvidence;
+    try {
+      afterEvidence = assertEvidenceMatchesDatabase(afterDb, afterDraft);
+    } finally {
+      afterDb.close();
+    }
+    assert.strictEqual(afterEvidence.total_count, beforeEvidence.total_count + 1,
+      `R20 同会话实时聚合总数未增加：${JSON.stringify({ before: beforeEvidence, after: afterEvidence })}`);
+    assert.strictEqual(afterEvidence.rejected_count, beforeEvidence.rejected_count + 1,
+      `R20 同会话实时聚合驳回数未增加：${JSON.stringify({ before: beforeEvidence, after: afterEvidence })}`);
+
+    const receipt = {
+      gate: 'TC65-EVIDENCE-LIVENESS',
+      result: 'GREEN',
+      generated_at: generationAt(manifest),
+      session: {
+        same_electron_window: true,
+        recommendation_id: fixture.recommendation_id,
+        source_recommendation_id: fixture.source_recommendation_id,
+        decision,
+      },
+      before: beforeEvidence,
+      after: afterEvidence,
+      delta: {
+        total_count: afterEvidence.total_count - beforeEvidence.total_count,
+        rejected_count: afterEvidence.rejected_count - beforeEvidence.rejected_count,
+      },
+      source: 'same-renderer-preload-rule-ipc-and-recommendation-decision-workflow',
+    };
+    fs.writeFileSync(path.join(evidenceDir, 'v65-evidence-liveness.json'), `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+    console.log(JSON.stringify(receipt));
+  } finally {
+    if (browser) await browser.close();
+    if (fs.existsSync(workDir)) fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 async function assertRulesCenterEvidence(win, rule, evidence) {
   await win.evaluate(() => switchPage('page-rules-center'));
   await win.waitForFunction(() => {
@@ -319,7 +471,9 @@ async function assertRulesCenterEvidence(win, rule, evidence) {
   const listText = await win.locator('#page-rules-center').innerText();
   assert.ok(listText.includes(`${evidence.rejected_count}/${evidence.total_count}`),
     `规则中心列表未显示当前聚合数字：${listText.slice(-2000)}`);
-  const detailButton = win.locator('[data-action="rules.viewDetail"]').first();
+  const draftRow = win.locator('#page-rules-center tr').filter({ hasText: '待确认草稿' }).first();
+  assert.ok(await draftRow.count() > 0, '规则中心草稿行缺少“待确认草稿”标记');
+  const detailButton = draftRow.locator('[data-action="rules.viewDetail"]').first();
   assert.ok(await detailButton.count() > 0, '规则中心草稿缺少详情入口');
   const authState = await win.evaluate(() => {
     const overlay = document.getElementById('authOverlay');
@@ -339,6 +493,96 @@ async function assertRulesCenterEvidence(win, rule, evidence) {
   assert.ok(detailText.includes(`${evidence.rejected_count}/${evidence.total_count}`),
     `规则中心详情未显示当前聚合数字：${detailText.slice(-2500)}`);
   return { list_contains_current_evidence: true, detail_contains_current_evidence: true };
+}
+
+async function runEvidencePanel(artifactDir, evidenceDir) {
+  const { manifest } = loadArtifact(artifactDir);
+  fs.mkdirSync(evidenceDir, { recursive: true });
+  const workDir = copyDeliveryToTemp(artifactDir, 'cognig-v65-r21-panel-');
+  let browser;
+  try {
+    const launched = await launchWorkDir(workDir);
+    browser = launched.browser;
+    await launched.win.evaluate(() => localStorage.setItem('__onboarding_shown_v1', '1'));
+    await login(launched.win);
+
+    const ipc = await readRuleIpc(launched.win);
+    assert.ok(Array.isArray(ipc.rules), `R21 规则列表 IPC 不是数组：${JSON.stringify(ipc)}`);
+    const draft = findDraftRule(ipc.rules);
+    assert.ok(draft && draft.rejection_evidence, 'R21 必须有可打开的自动驳回草稿');
+    const db = openSqlite(path.join(workDir, 'chemical-decision.db'));
+    let evidence;
+    try {
+      evidence = assertEvidenceMatchesDatabase(db, draft);
+    } finally {
+      db.close();
+    }
+    const sourceRecommendationCount = Number(draft.rejection_evidence.source_recommendation_count || 0);
+    assert.ok(sourceRecommendationCount > 0,
+      `R21 夹具缺少触发时锚定来源数：${JSON.stringify(draft.rejection_evidence)}`);
+
+    await launched.win.evaluate(() => switchPage('page-rules-center'));
+    await launched.win.waitForFunction(() => {
+      const el = document.querySelector('#page-rules-center .data-table');
+      return !!el && el.innerText.includes('当前驳回证据');
+    }, undefined, { timeout: 60000 });
+    const draftRow = launched.win.locator('#page-rules-center tr').filter({ hasText: '待确认草稿' }).first();
+    assert.ok(await draftRow.count() > 0, 'R21 规则中心草稿行缺少“待确认草稿”标记');
+    const detailButton = draftRow.locator('[data-action="rules.viewDetail"]').first();
+    assert.ok(await detailButton.count() > 0, 'R21 自动驳回草稿缺少详情入口');
+    await detailButton.click();
+    await launched.win.waitForSelector('#globalModal .modal-body', { timeout: 60000 });
+    await launched.win.waitForFunction(() => {
+      const body = document.querySelector('#globalModal .modal-body');
+      return !!body && body.innerText.includes('当前驳回证据');
+    }, undefined, { timeout: 60000 });
+
+    const panel = launched.win.locator('#globalModal .rejection-evidence-panel');
+    await panel.waitFor({ state: 'visible', timeout: 60000 });
+    const panelText = await panel.innerText();
+    const normalizedPanelText = panelText.replace(/\s+/g, ' ').trim();
+    const panelLines = panelText.split(/\r?\n/).map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const aggregate = `${evidence.rejected_count}/${evidence.total_count}`;
+    const sourceCount = String(sourceRecommendationCount);
+    const aggregateLine = panelLines.find(line => line.includes(aggregate));
+    const sourceLine = panelLines.find(line => line.includes(sourceCount) && line.includes('触发时锚定来源'));
+    const expectedDirection = await launched.win.evaluate(direction => window.actionDirectionLabel(direction), evidence.action_direction);
+
+    assert.ok(aggregateLine && aggregateLine.includes('当前语料'),
+      `R21 当前聚合数字缺少“当前语料”限定：${normalizedPanelText}`);
+    assert.ok(sourceLine,
+      `R21 来源数字缺少“触发时锚定来源”限定：${normalizedPanelText}`);
+    assert.ok(!new RegExp(`\\b(?:increase|decrease)\\b`, 'i').test(panelText),
+      `R21 详情面板仍显示裸方向枚举：${normalizedPanelText}`);
+    assert.ok(!panelText.includes(String(evidence.action_target_code)),
+      `R21 详情面板仍显示裸目标字段码：${normalizedPanelText}`);
+    assert.ok(panelText.includes(String(expectedDirection)),
+      `R21 详情面板缺少方向人语标签 ${expectedDirection}：${normalizedPanelText}`);
+
+    const receipt = {
+      gate: 'TC65-EVIDENCE-PANEL',
+      result: 'GREEN',
+      generated_at: generationAt(manifest),
+      draft_id: draft.id,
+      panel: {
+        target_code: evidence.action_target_code,
+        target_rendered_without_bare_code: true,
+        direction_code: evidence.action_direction,
+        direction_label: expectedDirection,
+        aggregate,
+        aggregate_line: aggregateLine,
+        source_recommendation_count: sourceRecommendationCount,
+        source_line: sourceLine,
+        text: panelText,
+      },
+      source: 'same-electron-renderer-rules-center-detail-modal',
+    };
+    fs.writeFileSync(path.join(evidenceDir, 'v65-evidence-panel.json'), `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+    console.log(JSON.stringify(receipt));
+  } finally {
+    if (browser) await browser.close();
+    if (fs.existsSync(workDir)) fs.rmSync(workDir, { recursive: true, force: true });
+  }
 }
 
 async function runGreen(artifactDir, evidenceDir) {
@@ -448,6 +692,8 @@ async function main() {
   if (mode === 'red-r18') return runRedR18(artifactDir);
   if (mode === 'red-r19') return runRedR19(artifactDir);
   if (mode === 'green') return runGreen(artifactDir, evidenceDir);
+  if (mode === 'liveness') return runEvidenceLiveness(artifactDir, evidenceDir);
+  if (mode === 'panel') return runEvidencePanel(artifactDir, evidenceDir);
   throw new Error(`未知模式：${mode}`);
 }
 

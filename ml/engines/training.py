@@ -10,7 +10,8 @@ import baselines as _baselines
 from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_model, _num_finite,
     _compute_derivative_features, _spearman_rho, _select_pls_components,
     _search_xgb_hyperparams, _extract_feature_row)
-from engines.safe_artifact_loader import safe_joblib_load, verify_ml_artifacts, write_trust_manifest
+from engines.safe_artifact_loader import (safe_joblib_load, verify_ml_artifacts, write_trust_manifest,
+    atomic_write_json, MlArtifactIntegrityError, integrity_cause)
 from engines.ood import _mspc_fit, _mspc_score
 from engines.window_feature_schema import (
     SCHEMA_VERSION as _WF_SCHEMA_VERSION, SCHEMA_HASH as _WF_SCHEMA_HASH,
@@ -100,6 +101,11 @@ class TrainingEngine:
         # 存量扁平文件一次性迁入默认工艺子目录（幂等：已迁移/无源文件则跳过）
         self._migrate_legacy_flat_files()
         self._lock = threading.Lock()
+        # V6.5 R33：纯数据 JSON 工件的"写盘 + 重签清单"必须成对且互斥执行。
+        # RLock：_persist_json_artifact 内部还会调用 _resign_trust_manifest。
+        self._artifact_lock = threading.RLock()
+        self._artifact_integrity = None   # 预热被完整性校验挡下时的结构化原因
+        self._artifact_recovery = None    # 冷启动数据池自愈收据（隔离了什么、去了哪里）
         self._status = self.STATUS_IDLE
         self._progress = 0          # 0-100
         self._message = ''
@@ -206,6 +212,8 @@ class TrainingEngine:
             ml_available = self._ml_available
             started_at = self._prewarm_started_at
             finished_at = self._prewarm_finished_at
+            artifact_integrity = self._artifact_integrity
+            artifact_recovery = self._artifact_recovery
         # 依赖已就绪但尚无模型时，服务仍可训练和走公式降级，不能冒充正式模型 ready。
         model_loaded = len(self._models) > 0
         if dependency_state == 'ready' and not model_loaded:
@@ -217,6 +225,8 @@ class TrainingEngine:
                 'ml_available': True,
                 'prewarm_started_at': started_at,
                 'prewarm_finished_at': finished_at,
+                'artifact_integrity': artifact_integrity,
+                'artifact_recovery': artifact_recovery,
             }
         return {
             'service_state': dependency_state,
@@ -226,6 +236,8 @@ class TrainingEngine:
             'ml_available': ml_available,
             'prewarm_started_at': started_at,
             'prewarm_finished_at': finished_at,
+            'artifact_integrity': artifact_integrity,
+            'artifact_recovery': artifact_recovery,
         }
 
     def prewarm_dependencies(self) -> dict:
@@ -267,12 +279,29 @@ class TrainingEngine:
                 self._prewarm_finished_at = _now_iso()
             return self._readiness_snapshot()
         except Exception as e:
+            # V6.5 R33：工件完整性失败与"依赖挂了/代码抛了"是两种完全不同的故障，
+            # 处置手段也不同（前者要恢复目录或重训，后者要看依赖）。统一压成
+            # ML_PREWARM_FAILED 会让主进程只能显示一句无从下手的原文。
+            integrity = integrity_cause(e)
             with self._prewarm_lock:
                 self._ml_available = False
                 self._ml_modules = {'error': str(e)}
                 self._dependency_state = 'failed'
-                self._readiness_code = 'ML_PREWARM_FAILED'
-                self._readiness_message = f'ML 预热失败: {e}'
+                if integrity is not None:
+                    self._readiness_code = 'ML_ARTIFACT_INTEGRITY_FAILED'
+                    self._readiness_message = (
+                        f'ML 工件完整性校验未通过（{integrity.rel_path}）：{integrity}。'
+                        f'该文件属于反序列化面或模型元数据，按 fail-closed 拒绝加载；'
+                        f'请重新训练该工艺或从可信备份恢复模型目录。')
+                    self._artifact_integrity = {
+                        'code': integrity.code,
+                        'rel_path': integrity.rel_path,
+                        'detail': str(integrity),
+                        'recoverable': False,
+                    }
+                else:
+                    self._readiness_code = 'ML_PREWARM_FAILED'
+                    self._readiness_message = f'ML 预热失败: {e}'
                 self._prewarm_finished_at = _now_iso()
             print(f'[ML] 预热失败: {e}')
             traceback.print_exc()
@@ -290,6 +319,8 @@ class TrainingEngine:
             'ml_available': self._ml_available,
             'prewarm_started_at': self._prewarm_started_at,
             'prewarm_finished_at': self._prewarm_finished_at,
+            'artifact_integrity': self._artifact_integrity,
+            'artifact_recovery': self._artifact_recovery,
         }
 
     def prewarm_dependencies_async(self):
@@ -376,6 +407,11 @@ class TrainingEngine:
             # V6.1 M5：正式批次感知入口由 SQLite 快照重建完整有效池后以 replace_pool
             # 送入。data_pool.json 仅是 Python 运行缓存，不再是唯一事实源；失效样本因未
             # 出现在 SQLite 重建结果中而被真正移出内存和缓存。
+            # R33：池写盘现在与清单重签成对进行，任一步失败必须整体回滚到调用前的
+            # 内存状态——否则内存池已变、磁盘池没变（或反过来），下一次落盘会把这份
+            # 中间态固化下去。
+            pool_before = list(self._data_pool)
+            sid_before = self._next_sid
             if replace_pool:
                 self._data_pool = []
                 self._next_sid = 1
@@ -391,7 +427,17 @@ class TrainingEngine:
                     s['_sid'] = self._next_sid
                     self._next_sid += 1
             self._data_pool.extend(stamped)
-            self._save_data_pool()
+            try:
+                self._save_data_pool()
+            except Exception as persist_error:
+                self._data_pool = pool_before
+                self._next_sid = sid_before
+                self._status = self.STATUS_FAILED
+                self._message = f'数据池落盘失败: {persist_error}'
+                print(f'[ML] 数据池落盘失败，未启动训练: {persist_error}')
+                return {'ok': False,
+                        'code': 'ML_DATA_POOL_PERSIST_FAILED',
+                        'error': f'数据池落盘失败，未写入且未启动训练: {persist_error}'}
             count = len(self._data_pool)
         t = threading.Thread(target=self._train_worker, args=('json_samples',),
                              kwargs={'training_run_id': training_run_id}, daemon=True)
@@ -445,6 +491,13 @@ class TrainingEngine:
                         pass
         except Exception:
             pass
+        # R33：删文件同样会让清单与磁盘对不上（清单仍登记已删除的工件 →
+        # 下次校验报"文件缺失"）。清空后立即按磁盘实际内容重签，保持成对。
+        try:
+            with self._artifact_lock:
+                write_trust_manifest(self._model_dir)
+        except Exception as e:
+            print(f'[ML] 清空后重签工件清单失败: {e}')
         return {'ok': True, 'message': '数据池和模型已全部清空'}
 
     def export_template(self, output_path: str, feature_cols=None, label_cols=None, col_meta=None) -> dict:
@@ -2072,8 +2125,9 @@ class TrainingEngine:
                     'chain_cols_for': {t: list(chain_cols_for.get(t, [])) for t in _chain_done},
                 } if chained_targets_enabled and _chain_done else None),
             }
-            with open(self.META_FILE, 'w', encoding='utf-8') as f:
-                json.dump(meta, f, ensure_ascii=False, indent=2)
+            # R33：模型元数据同样原子落盘（临时名 + rename），避免进程被杀时留下
+            # 半个 model_meta.json 顶着正式名。清单在本 worker 收尾处统一重签。
+            atomic_write_json(self.META_FILE, meta, indent=2)
 
             # ── 6. 更新内存状态 + 版本日志 ──
             with self._lock:
@@ -2211,8 +2265,7 @@ class TrainingEngine:
                         'chain_order': list(_chain_done) if (chained_targets_enabled and _chain_done) else [],
                     }
                     _snap_path = os.path.join(self.VERSION_SNAPSHOTS_DIR, f'{_vid}.json')
-                    with open(_snap_path, 'w', encoding='utf-8') as _sf:
-                        json.dump(_snap, _sf, ensure_ascii=False, indent=2)
+                    atomic_write_json(_snap_path, _snap, indent=2)
                     # M2：仅报告已经由本次 worker 实际写入的文件路径；不构造 model_version。
                     _artifact_paths = {
                         'model_meta': self.META_FILE,
@@ -2647,7 +2700,14 @@ class TrainingEngine:
             # S2：模型目录必须先通过应用生成的哈希清单，之后才允许任何
             # joblib/pickle 反序列化。这里保留 joblib 依赖句柄只用于训练路径，
             # 恢复路径一律走 safe_joblib_load。
-            verify_ml_artifacts(self._model_dir)
+            # R33：只有 data_pool.json 这一个纯样本缓存可以被"隔离后继续"，
+            # 其余任何工件（含全部 pickle 与 model_meta.json）一律 fail-closed。
+            try:
+                verify_ml_artifacts(self._model_dir)
+            except MlArtifactIntegrityError as integrity_error:
+                if not self._quarantine_untrusted_data_pool(integrity_error):
+                    raise
+                verify_ml_artifacts(self._model_dir)
 
             if not os.path.exists(self.SCALER_FILE):
                 return
@@ -2758,18 +2818,95 @@ class TrainingEngine:
             # 模型工件损坏属于预热失败，不能静默伪装成“无模型”。
             raise RuntimeError(f'恢复模型失败: {e}') from e
 
-    def _save_data_pool(self):
+    # V6.5 R33：受信目录内的纯数据 JSON 工件——写盘与清单重签必须成对 ───────
+
+    def _persist_json_artifact(self, path: str, payload):
+        """把一个纯数据 JSON 工件原子落盘，并**在同一把锁内立即重新签名**清单。
+
+        缺陷背景（R33 实测）：旧实现在 `add_samples()` 里同步写 `data_pool.json`，
+        而 `write_trust_manifest()` 只在训练成功收尾时才调用。训练只要在这两步之间
+        失败（样本过少、异常、进程被杀），磁盘上的池与清单登记的 sha256 就永久对不上；
+        下一次冷启动的 `verify_ml_artifacts()` 必然 fail-closed，而且重启只会再失败
+        一次——必须有人手工恢复文件。窗口的根因不是"校验太严"，是"写盘与签名不成对"，
+        所以修在这里，而不是去放宽校验。
+        """
+        with self._artifact_lock:
+            atomic_write_json(path, payload)
+            write_trust_manifest(self._model_dir)
+
+    # 唯一允许"校验不过就隔离后继续"的工件。**不得**扩展到任何 pickle，也不得
+    # 扩展到 model_meta.json / version_log.json：见 _quarantine_untrusted_data_pool。
+    QUARANTINABLE_ARTIFACTS = ('data_pool.json',)
+
+    def _quarantine_untrusted_data_pool(self, integrity_error) -> bool:
+        """R33 冷启动自愈：把无法通过清单校验的数据池隔离掉，返回是否已处置。
+
+        为什么只有 data_pool.json 能走这条路（这条论证是本修法的安全前提）：
+
+        1. **它不是反序列化面。** 它由 `json.load()` 读取，内容只可能是 JSON 值，
+           不能触发任何全局对象解析——这正是 safe_artifact_loader 白名单要防的东西。
+           `.pkl` / `.joblib` 一律不得走这条路：清单是它们唯一的准入依据。
+        2. **它不决定加载哪个 pickle。** 决定 target/feature 列与要载入的
+           `xgb_model_*.pkl` / `clusters/c*_*.pkl` 文件名的是 `model_meta.json`；
+           篡改 meta 能操纵"哪个白名单内的 pickle 被当成什么用途加载"，因此
+           meta 同样保持 fail-closed，不在本清单内。
+        3. **自愈方式是丢弃，不是采信。** 我们从不把校验不过的内容读进来再重签
+           放行——那等于给"绕过清单"开了一个入口。可疑文件被移出信任根，内存池
+           清空，然后按**磁盘剩余的实际内容**重签。任何时刻都不存在"未经校验的
+           内容被当作可信"的状态。
+        4. **丢弃是可承受的。** 数据池是运行缓存（见 add_samples 注释：正式入口以
+           replace_pool 从 SQLite 重建完整有效池），不是唯一事实源；且隔离不是删除，
+           原文件带时间戳留在 <model_dir>.quarantine/ 供人工取证。
+
+        没有这条自愈，任何一次"池已写盘、清单未更新"都会让该工艺永久起不来：
+        重启只是把同一个 fail-closed 再跑一遍。
+        """
+        rel_path = getattr(integrity_error, 'rel_path', None)
+        if rel_path not in self.QUARANTINABLE_ARTIFACTS:
+            return False
+        import shutil
+        source = os.path.join(self._model_dir, rel_path)
+        quarantine_dir = self._model_dir + '.quarantine'
+        moved_to = None
         try:
-            with open(self.DATA_POOL_FILE, 'w', encoding='utf-8') as f:
-                json.dump(self._data_pool, f, ensure_ascii=False)
-        except Exception as e:
-            print(f'[ML] 保存数据池失败: {e}')
+            if os.path.isfile(source):
+                os.makedirs(quarantine_dir, exist_ok=True)
+                stamp = time.strftime('%Y%m%dT%H%M%S')
+                moved_to = os.path.join(quarantine_dir, f'{rel_path}.{stamp}.untrusted')
+                shutil.move(source, moved_to)
+            self._data_pool = []
+            self._next_sid = 1
+            with self._artifact_lock:
+                write_trust_manifest(self._model_dir)
+        except Exception as recover_error:
+            # 自愈本身失败时不得吞掉原始完整性错误：让调用方原样抛出 fail-closed。
+            print(f'[ML] 数据池隔离失败，保持 fail-closed: {recover_error}')
+            return False
+        recovery = {
+            'code': 'ML_DATA_POOL_QUARANTINED',
+            'rel_path': rel_path,
+            'integrity_code': getattr(integrity_error, 'code', None),
+            'detail': str(integrity_error),
+            'quarantined_to': moved_to,
+            'recovered_at': _now_iso(),
+            'message': ('数据池与工件清单不一致，已隔离该缓存并重新签名清单；'
+                        '样本数暂为 0，由主进程重新推送后恢复。模型工件未受影响。'),
+        }
+        with self._prewarm_lock:
+            self._artifact_recovery = recovery
+        print(f'[ML] R33 已隔离不可信数据池: {rel_path} -> {moved_to}')
+        return True
+
+    def _save_data_pool(self):
+        """数据池落盘 + 清单重签。失败必须抛给调用方——旧实现只打印一行，
+        于是"池没写成功"和"池写成功了"在返回值上完全一样。"""
+        self._persist_json_artifact(self.DATA_POOL_FILE, self._data_pool)
 
     def _save_version_log(self):
-        """持久化训练版本历史（最近 20 条）。调用方已持有 self._lock，本方法不再重入加锁。"""
+        """持久化训练版本历史（最近 20 条）。调用方已持有 self._lock，本方法不再重入加锁。
+        版本日志同样在清单内，落盘后必须重签，否则与数据池是同一个窗口。"""
         try:
-            with open(self.VERSION_LOG_FILE, 'w', encoding='utf-8') as f:
-                json.dump(self._version_log, f, ensure_ascii=False)
+            self._persist_json_artifact(self.VERSION_LOG_FILE, self._version_log)
         except Exception as e:
             print(f'[ML] 保存训练版本历史失败: {e}')
 

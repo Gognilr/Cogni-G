@@ -48,6 +48,10 @@ export interface AutopublishInput {
   process_code: string;
   window_start: string;
   window_end: string;
+  recommendation_id?: number | null;
+  model_registry_ids?: number[];
+  reconciliation_run_ids?: string[];
+  consumer_refs?: Record<string, unknown>;
   actor_user_id: number;
   actor_name: string;
   actor_role: 'admin' | 'operator';
@@ -98,6 +102,7 @@ export function autopublishEvidenceSnapshot(
     result = productionEvidenceGateService.createV2({
       task_id: input.task_id,
       batch_id: input.batch_id,
+      recommendation_id: input.recommendation_id,
       evidence_window: { start: input.window_start, end: input.window_end, timezone },
       artifact_uids: {
         graph: anchors.graph,
@@ -105,6 +110,9 @@ export function autopublishEvidenceSnapshot(
         units: anchors.units,
         constraints: anchors.constraints,
       },
+      model_registry_ids: input.model_registry_ids,
+      reconciliation_run_ids: input.reconciliation_run_ids,
+      consumer_refs: input.consumer_refs,
       actor_user_id: input.actor_user_id,
       actor_name: input.actor_name,
       actor_role: input.actor_role,

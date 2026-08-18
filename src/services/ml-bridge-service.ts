@@ -12,8 +12,28 @@ const ML_COLD_START_BUDGET_MS = 240000;
 
 export type MLServiceState = 'alive' | 'warming' | 'ready' | 'degraded' | 'failed';
 
+/** 工件完整性/自愈的结构化原因（R33）。侧车在 `/health` 里给出，供 UI 说人话而不是只报连接错。 */
+export interface MLArtifactIntegrity {
+  code: string;
+  rel_path: string;
+  /** false = 属于反序列化面或模型元数据，按 fail-closed 拒绝加载，不会自愈。 */
+  recoverable: boolean;
+}
+export interface MLArtifactRecovery {
+  code: string;
+  rel_path: string;
+  integrity_code: string;
+  quarantined_to?: string;
+  /** 已是人话，可直接展示。自愈后样本数会归零，需由主进程重新推送。 */
+  message: string;
+}
+
 export interface MLHealthStatus {
-  status: 'ok';
+  // R33：`failed` 态下侧车返回 'error'。此前这里写死 'ok'，是个**假类型**——
+  // 编译期看着不可能出现的分支，运行时一直可能出现。'degraded' 仍返回 'ok'，
+  // 因为它是设计内的可用形态（公式降级），改成非 ok 会被 healthAvailable 判成
+  // 不可用并触发探针三连失败后的强杀重启。
+  status: 'ok' | 'error';
   version?: string;
   service_state: MLServiceState;
   readiness_code: string;
@@ -22,6 +42,10 @@ export interface MLHealthStatus {
   ml_available: boolean | null;
   model_loaded: boolean;
   sample_count?: number;
+  /** 工件完整性校验未通过且不可自愈时出现（pickle / model_meta.json）。 */
+  artifact_integrity?: MLArtifactIntegrity;
+  /** 数据池缓存被隔离并重签后出现——服务可用，但样本数暂为 0。 */
+  artifact_recovery?: MLArtifactRecovery;
 }
 
 export interface MLTrainStatus {

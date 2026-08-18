@@ -956,9 +956,8 @@ window.viewDecisionDetail = async function(taskId) {
           (r.expert_decision_status === 'rejected' ? t('已拒绝') : r.expert_decision_status)));
         var unitStr = r.unit ? ' (' + escapeHtml(r.unit) + ')' : '';
         // 动作方向枚举转中文（模型原样输出 increase/decrease/hold，直接上屏中文用户看不懂）；
-        // 未知值回退原文（仍经 escapeHtml），不吞信息。
-        var _dirMap = { increase: t('升高'), decrease: t('降低'), hold: t('维持'), maintain: t('维持') };
-        var _dirLabel = _dirMap[String(r.action_direction || '').toLowerCase()] || escapeHtml(r.action_direction || '-');
+        // 与规则中心详情共用 app.js 的领域标签 helper，未知值仍保留并转义，不吞信息。
+        var _dirLabel = escapeHtml(actionDirectionLabel(r.action_direction));
         // B17: confidence bar（P2-4 聚合置信度优先展示，回退 ML 置信度等级）
         var confPct = r.confidence_level === 'high' ? 90 : (r.confidence_level === 'medium' ? 55 : 20);
         var confColor = r.confidence_level === 'high' ? 'var(--success)' : (r.confidence_level === 'medium' ? 'var(--warning)' : 'var(--danger)');
@@ -1110,7 +1109,7 @@ window.viewDecisionDetail = async function(taskId) {
           var _ttdModelQual = (_aggConf !== null)
             ? { value: confLabel, tone: confPct >= 70 ? 'success' : (confPct >= 40 ? 'warning' : 'danger'), detail: _confTooltip }
             : null;
-          var _ttdDirPlain = _dirMap[String(r.action_direction || '').toLowerCase()] || (r.action_direction || '-');
+          var _ttdDirPlain = actionDirectionLabel(r.action_direction);
           var _ttdModel = window.ThreeTierDisclosure.buildDisclosureModel({
             conclusion: (r.action_target_name || r.recommendation_code || '') + ' ' + _ttdDirPlain + (_ttdInterval ? ' ' + _ttdInterval.value : ''),
             dataGrade: null,

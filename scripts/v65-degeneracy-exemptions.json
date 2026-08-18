@@ -1,0 +1,1075 @@
+{
+  "version": 3,
+  "note": "TC65-DEGENERACY-SCAN 的显式豁免清单。每条豁免必须写明为什么这不是缺陷；理由少于 10 字会被扫描器拒绝加载。按 (check, table, column) 精确匹配，table/column 省略表示该维度不限定。没有 report_only_checks——三族已逐条分诊完毕，剩下的要么在生成器里补了分布，要么在这里写了理由。",
+  "exemptions": [
+    {
+      "id": "acl-grant-optional-scope-nulls",
+      "check": "all_null_column",
+      "table": "governance_acl_grants",
+      "reason": "site_code / plant_code / batch_id 是授权的可选收窄维度，本包的授权按工艺级授予（process_code 已填），不做站点/装置/批次级细分；revoked_at / revoke_reason 只在撤销时写值，本包没有撤销事件。"
+    },
+    {
+      "id": "acl-granted-by",
+      "check": "constant_column",
+      "table": "governance_acl_grants",
+      "column": "granted_by_user_id",
+      "reason": "授权由管理员统一授予是权限模型的要求（只有管理员能授权），不是维度缺失。被授权人 user_id 已覆盖四名操作者。"
+    },
+    {
+      "id": "batch-lifecycle-nulls",
+      "check": "all_null_column",
+      "table": "production_batches",
+      "reason": "voided_at / voided_by / void_reason / superseded_by_batch_id 只在批次作废或被取代时写值；parent_batch_id 只在拆分/合并批次时写值。本包不建模作废与拆合批，这些列为空是正确状态，而不是「有机制无数据」——作废流程的可用性由批次生命周期测试覆盖。"
+    },
+    {
+      "id": "batch-locked-by-marker",
+      "check": "constant_column",
+      "table": "production_batches",
+      "column": "locked_by",
+      "reason": "批次锁定人记录的是执行锁定动作的主体，合成语料由生成器统一锁定，恒为合成标记。这与「决策者/操作者/建账人」不同，后三者已按 R22/R28 铺开。"
+    },
+    {
+      "id": "batch-source-system-marker",
+      "check": "constant_column",
+      "table": "production_batches",
+      "column": "source_system",
+      "reason": "source_system 记录的是「这批数据由哪个来源系统声明」，本包全部来自合成生成器，恒为 V65_SYNTHETIC_DEMO 标记。"
+    },
+    {
+      "id": "builtin-desensitization-never-updated",
+      "check": "never_updated",
+      "table": "desensitization_rules",
+      "reason": "脱敏规则是首启内置基线，创建后没有被编辑过——这正是内置基线应有的状态，不是语料退化。规则被修改的场景由安全测试的反例夹具覆盖。"
+    },
+    {
+      "id": "bulk-generation-assessed-at",
+      "check": "time_collapse",
+      "table": "data_quality_assessments",
+      "column": "assessed_at",
+      "reason": "质量评估由 H1 服务在导入后统一执行，assessed_at 是评估动作时刻；被评估的序列覆盖三年窗口。"
+    },
+    {
+      "id": "bulk-generation-computed-at",
+      "check": "time_collapse",
+      "table": "ml_prediction_results",
+      "column": "computed_at",
+      "reason": "预测计算时刻 = 训练/推理执行时刻，一次性完成。预测对应的业务观测时刻在 prediction_observations.observed_at 上，跨三年。"
+    },
+    {
+      "id": "bulk-generation-created-at",
+      "check": "time_collapse",
+      "column": "created_at",
+      "reason": "created_at 记的是「这行什么时候写进库」，不是业务时刻。整包语料由生成器一次性写入，记账时间自然全部落在生成瞬间——真实装置做批量历史导入也是这样。业务时间另有其列（sampled_at / start_time / end_time / feedback_time / win_start / decision_at），那些列仍在本检查的阻断范围内，一旦坍缩照样报红。"
+    },
+    {
+      "id": "bulk-generation-frozen-at",
+      "check": "time_collapse",
+      "table": "historian_import_mapping_receipts",
+      "column": "frozen_at",
+      "reason": "映射回执的冻结时刻同属导入动作时间，与 imported_at 同理。"
+    },
+    {
+      "id": "bulk-generation-granted-at",
+      "check": "time_collapse",
+      "table": "governance_acl_grants",
+      "column": "granted_at",
+      "reason": "授权在语料建成时统一授予。真实系统里授权会随人员变动分散发生，但本包不建模人员入离职时间线；ACL 的判定逻辑由 R3/R4 的功能门覆盖，不依赖授权时刻分布。"
+    },
+    {
+      "id": "bulk-generation-imported-at",
+      "check": "time_collapse",
+      "table": "historian_import_batches",
+      "column": "imported_at",
+      "reason": "导入批的 imported_at 是执行导入这个动作的时刻。2190 次导入由生成器连续执行，全部落在生成窗口内；这些批次覆盖的业务时间由 time_from/time_to 表达，跨三年。"
+    },
+    {
+      "id": "bulk-generation-ml-lineage-created-at",
+      "check": "constant_column",
+      "table": "ml_lineage_consumptions",
+      "column": "created_at",
+      "reason": "同 bulk-generation-ml-pool-created-at：血缘消费记录随同一次训练快照一次性写入。"
+    },
+    {
+      "id": "bulk-generation-ml-pool-created-at",
+      "check": "constant_column",
+      "table": "ml_pool_samples",
+      "column": "created_at",
+      "reason": "样本池由一次训练冻结产生，池内所有样本同一时刻入池。样本对应的业务时间在其批次与窗口上。"
+    },
+    {
+      "id": "bulk-generation-paired-at",
+      "check": "constant_column",
+      "table": "label_pairings",
+      "column": "paired_at",
+      "reason": "化验标签与特征的配对由 pairLabelsWithFeatures() 一次性执行，paired_at 是配对动作时刻。被配对的标签与窗口本身跨三年（win_start / sampled_at）。"
+    },
+    {
+      "id": "bulk-generation-performed-at",
+      "check": "time_collapse",
+      "table": "data_transformations",
+      "column": "performed_at",
+      "reason": "窗口聚合变换由生成器统一执行，performed_at 是执行时刻；被聚合的观测窗本身跨三年。"
+    },
+    {
+      "id": "bulk-generation-updated-at",
+      "check": "time_collapse",
+      "column": "updated_at",
+      "reason": "同 bulk-generation-created-at：updated_at 是记账列。注意 production_batches.updated_at 的负跨度来自 R26 的两条未终态批次（更新时刻早于最后一条批次的创建时刻），属生成顺序而非业务事实。"
+    },
+    {
+      "id": "case-review-enabled",
+      "check": "constant_column",
+      "table": "case_reviews",
+      "column": "enabled",
+      "reason": "沉淀出的案例默认全部启用，停用是人工治理动作。"
+    },
+    {
+      "id": "case-review-generated-experience-flag",
+      "check": "constant_column",
+      "table": "case_reviews",
+      "column": "generated_experience_flag",
+      "reason": "同 case-review-golden-flag：该标记由经验生成动作置位，本包的经验草稿走的是 generateExperienceDrafts() 另一条路径。"
+    },
+    {
+      "id": "case-review-golden-flag",
+      "check": "constant_column",
+      "table": "case_reviews",
+      "column": "golden_flag",
+      "reason": "金样例是人工标注动作，由复核者在界面上逐条勾选。生成器代为勾选等于伪造人工判断；金样例链路由 G6a 案例沉淀测试覆盖。"
+    },
+    {
+      "id": "causal-edge-field-code-null",
+      "check": "all_null_column",
+      "table": "causal_edges",
+      "column": "field_code",
+      "reason": "本包的因果边以 parent/child 两端标识节点，field_code 是图谱侧的可选绑定列，驳回因果边不使用它。"
+    },
+    {
+      "id": "causal-edge-type-marker",
+      "check": "constant_column",
+      "table": "causal_edges",
+      "column": "edge_type",
+      "reason": "本包只合成驳回因果边一种（SYNTHETIC_DEMO_REJECTION），类型标记同时起隔离作用。p_value 与 sample_count 已按 R29 改为真实统计量。"
+    },
+    {
+      "id": "cluster-n-total",
+      "check": "constant_column",
+      "table": "cp_cluster_labels",
+      "column": "n_clusters_total",
+      "reason": "一次聚类的簇总数对该次聚类的所有标签而言必然相同（本包 k=3）。这一列本就是那次聚类的属性，不是逐样本维度。"
+    },
+    {
+      "id": "data-origin-isolation-key",
+      "check": "constant_column",
+      "column": "data_origin",
+      "reason": "data_origin=SYNTHETIC_DEMO 是越轴红线标记，全包必须恒定，否则合成数据会被误当成现场数据。恒定正是它要保证的性质。"
+    },
+    {
+      "id": "desensitization-enabled",
+      "check": "constant_column",
+      "table": "desensitization_rules",
+      "column": "enabled",
+      "reason": "同 desensitization-match-mode：内置脱敏规则默认全部启用，禁用态由安全测试的反例夹具覆盖。"
+    },
+    {
+      "id": "desensitization-match-mode",
+      "check": "constant_column",
+      "table": "desensitization_rules",
+      "column": "match_mode",
+      "reason": "脱敏规则是首启内置基线（非本包生成），全部按 field_exact 精确匹配字段名。规则形态由安全测试覆盖，不是三年语料的维度。"
+    },
+    {
+      "id": "desensitization-optional-match-nulls",
+      "check": "all_null_column",
+      "table": "desensitization_rules",
+      "reason": "match_standard_type / match_sensitivity_level 是按标准类型/敏感级匹配时才用的条件；内置基线规则全部按 field_exact 精确匹配字段名。"
+    },
+    {
+      "id": "design-acl-duty-binding",
+      "check": "functional_dependency",
+      "table": "governance_acl_grants",
+      "reason": "`user_id` 决定 `business_duty` / `action` / `resource_type` 是角色模型本身：四个种子账号各承担一项职责（模型验证/工艺/操作/质量复核），一人一岗正是 S9 要建模的授权域。一人多岗需要另一套人员语料。"
+    },
+    {
+      "id": "design-actor-role-binding",
+      "check": "functional_dependency",
+      "table": "workflow_action_logs",
+      "reason": "`actor_user_id` / `actor_name` 决定 `actor_role` 是权限模型本身——一个账号只有一个角色。四名操作者加一名管理员共五个决策者、两种角色，角色随人确定正是 RBAC 要保证的性质。"
+    },
+    {
+      "id": "design-artifact-edge-created-at",
+      "check": "functional_dependency",
+      "table": "artifact_dependency_edges",
+      "reason": "`downstream_uid` 与 `created_at` 互为函数：工件依赖边在同一次注册中一次性写入，每个下游工件对应一个注册时刻。"
+    },
+    {
+      "id": "design-causal-edge-statistics",
+      "check": "functional_dependency",
+      "table": "causal_edges",
+      "reason": "`parent` 决定 `p_value` 与 `sample_count` 是 R29 定下的正确行为：统计量是对「该控制量的驳回率是否偏离全语料基线」做的检验，按控制量聚合，本来就该由 parent 唯一确定。"
+    },
+    {
+      "id": "design-desensitization-strategy-binding",
+      "check": "functional_dependency",
+      "table": "desensitization_rules",
+      "reason": "`strategy_type` 决定 `allow_external_send` 是脱敏策略的定义（掩码类允许外发、拒绝类不允许）；created_at 与 updated_at 互为函数源于内置规则从未被编辑，已由 builtin-desensitization-never-updated 记录。"
+    },
+    {
+      "id": "design-econ-line-type-binding",
+      "check": "functional_dependency",
+      "table": "economic_calculation_lines",
+      "reason": "`line_type` 决定 `item_code` / `quantity_unit` / `price_unit`：本包每类经济行只对应一个核算项（原料/燃料/产品各一），单位随核算项确定。多项目同类行需要更丰富的经济语料。run_id 决定 created_at 是「一次核算一次写入」。"
+    },
+    {
+      "id": "design-econ-price-unit-binding",
+      "check": "functional_dependency",
+      "table": "econ_prices",
+      "reason": "`item_code` 决定 `unit` 是核算项的计量单位定义；`unit_price` 决定 `unit` 来自不同核算项价格区间不重叠，属数据巧合但同源于前者。"
+    },
+    {
+      "id": "design-evidence-status-combination",
+      "check": "functional_dependency",
+      "table": "production_evidence_snapshots",
+      "reason": "本包只有两组快照：legacy v1（全部 BLOCKED，作为 R23 的历史红态底账保留）与 v2（由真实七维事实推导，全部 CONDITIONAL）。两组内部各维状态一致，故 evidence_status / rule_status / economic_status / snapshot_status / snapshot_contract_version 互为函数。要打破它需要在同一包内制造第三种证据结局，那属于反例夹具而非交付语料——各维的独立判定能力由 R23 的限值反例（摘掉工业限值后 safety_status 落 NO_LIMIT_DEFINED）实证。"
+    },
+    {
+      "id": "design-experience-title-binding",
+      "check": "functional_dependency",
+      "table": "expert_experiences",
+      "reason": "`experience_title` 决定 `experience_type` / `risk_signal` / `success_signal` / `recommended_action`：标题在本包内唯一标识一条经验，一条经验的类型与信号当然是确定的。这是「标题即实体标识」的定义性关系。"
+    },
+    {
+      "id": "design-lineage-entity-binding",
+      "check": "functional_dependency",
+      "table": "data_lineage_records",
+      "reason": "`entity_type` / `field_code` 决定 `source_system` / `acquisition_source` / `verification_status` / `quality_code` / `value_kind`：本包的血缘按来源分两类（historian 观测、经济计量），每类内部的采集来源与核验状态由该类唯一确定。这是「同一采集通道的记录共享通道属性」，不是维度退化。"
+    },
+    {
+      "id": "design-quality-event-field-batch",
+      "check": "functional_dependency",
+      "table": "data_quality_events",
+      "column": "batch_id",
+      "reason": "R24 的三条质量缺陷夹具各自注入在不同字段的不同时间窗上，故字段与批次一一对应。要打破它需要同一字段在多个批次上都出质量问题，那会把质量分布从「有波动」推成「普遍不达标」，反而不真实。"
+    },
+    {
+      "id": "design-quality-grade-gate",
+      "check": "functional_dependency",
+      "table": "data_quality_assessments",
+      "reason": "`grade` 决定 `gate_status` 是 H1 规则本身（D→BLOCKED、C→WARN、A/B→PASS）；overall_score 与分项分之间的互相决定来自评分组合有限，属评分函数的性质而非语料退化。batch_id 与评分的对应来自「每批一次评估」。"
+    },
+    {
+      "id": "design-recommendation-target-drives-envelope",
+      "check": "functional_dependency",
+      "table": "recommendations",
+      "reason": "`action_target_code` 决定 `action_direction` / `unit` / `suggested_range_min` / `suggested_range_max` **是 R19 与 R27 明确定下的正确行为**：方向是字段语义的一部分，单位取自字段字典，量程由该字段的实测分布导出。这几列本来就该由目标唯一确定；它们各自独立取值才是缺陷（那正是 R27 修掉的旧状态）。goal_type / goal_text / constraint_notes 同理按目标语义分派（R28）。"
+    },
+    {
+      "id": "design-sample-class-weight",
+      "check": "functional_dependency",
+      "table": "execution_feedbacks",
+      "reason": "`sample_class` 与 `sample_weight` 是同一分级的两种表达（A=1.0 / B=0.5 / C=0），由闭环服务同时写入，互为函数是定义性的；actual_result_summary 同样按 A/B/C 分组文案分派。"
+    },
+    {
+      "id": "design-task-area-binding",
+      "check": "functional_dependency",
+      "table": "task_device_areas",
+      "reason": "见 design-task-topology-binding：装置区的名称与序号是拓扑属性。"
+    },
+    {
+      "id": "design-task-metric-window-binding",
+      "check": "functional_dependency",
+      "table": "task_process_metric_values",
+      "reason": "`task_id` 决定 `sampled_at` / `data_source` / `is_external_send`：同一任务的事实值出自同一个证据窗、同一次聚合，采样时刻与来源当然相同——这正是 C1 要求的「一个任务一个证据窗」。`field_code` 决定 `unit` / `setpoint_value` 是字段字典的规范化事实。"
+    },
+    {
+      "id": "design-task-stage-binding",
+      "check": "functional_dependency",
+      "table": "task_process_stages",
+      "reason": "见 design-task-topology-binding：工艺阶段的名称与序号是拓扑属性。"
+    },
+    {
+      "id": "design-task-state-machine",
+      "check": "functional_dependency",
+      "table": "analysis_tasks",
+      "reason": "`task_status` 决定 `task_type` 与 `is_archived` 是任务状态机的定义：归档态任务 is_archived=1，各状态只出现在对应的任务类型上。`expert_note` 决定 `evidence_window_*` 源于备注按批次生成、每批一个证据窗——两者同为批次的函数，不是备注在决定窗口。"
+    },
+    {
+      "id": "design-task-topology-binding",
+      "check": "functional_dependency",
+      "table": "task_process_units",
+      "reason": "`unit_code` 决定 `unit_type` / `is_key_unit` / `unit_index`：工艺单元的类型与序号是设备属性，同一单元在所有任务上必然一致。task_id 决定 is_key_unit 同源。"
+    },
+    {
+      "id": "device-area-constraint-summary",
+      "check": "constant_column",
+      "table": "task_device_areas",
+      "column": "constraint_summary",
+      "reason": "本包只建模一个装置区，其约束描述对所有任务相同。多装置区需要多区语料，见 single-unit。"
+    },
+    {
+      "id": "device-area-expert-note",
+      "check": "constant_column",
+      "table": "task_device_areas",
+      "column": "expert_note",
+      "reason": "同 device-area-constraint-summary：单装置区的备注。"
+    },
+    {
+      "id": "econ-line-optional-nulls",
+      "check": "all_null_column",
+      "table": "economic_calculation_lines",
+      "reason": "formula_id / formula_input_sha256 只在走表达式公式计算时写值，本包的经济行是「量 × 价」直算；error_code 只在计算失败时写值。"
+    },
+    {
+      "id": "econ-line-price-source",
+      "check": "constant_column",
+      "table": "economic_calculation_lines",
+      "column": "price_source",
+      "reason": "所有经济行都从已发布账套取价（econ_price_book）——这正是 J 系列要求的「价格必须来自受控账套」。出现手工价反而要追查。"
+    },
+    {
+      "id": "econ-line-status",
+      "check": "constant_column",
+      "table": "economic_calculation_lines",
+      "column": "status",
+      "reason": "本包的经济核算全部算通（CALCULATED）。缺价/缺量导致的异常状态由 J 系列的缺价夹具覆盖。"
+    },
+    {
+      "id": "econ-price-book-id",
+      "check": "constant_column",
+      "table": "econ_prices",
+      "column": "book_id",
+      "reason": "本包只发布一套月度账套（S11 要求单一 active book），价格全部挂在该账套下。多账套切换由 S11 的账套治理测试覆盖。"
+    },
+    {
+      "id": "evidence-snapshot-artifact-anchors",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "reason": "工件锚（graph/semantic/unit/constraint 的 uid 与 sha256）在同一工艺同一版本下必须相同——C1 要的就是「同一批快照锚定同一份权威工件」。这些列出现第二个值意味着期间工件被改过，反而要追查。同理 derived_model_registry_id（本包只合格化一个模型）。",
+      "column": "graph_artifact_uid"
+    },
+    {
+      "id": "evidence-snapshot-constraint-sha",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "constraint_set_sha256",
+      "reason": "见 evidence-snapshot-artifact-anchors：约束集哈希未变。"
+    },
+    {
+      "id": "evidence-snapshot-constraint-uid",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "constraint_artifact_uid",
+      "reason": "见 evidence-snapshot-artifact-anchors：约束集版本未变。"
+    },
+    {
+      "id": "evidence-snapshot-derivation-source",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "derivation_source",
+      "reason": "derivation_source=SERVER_DB_FACTS 是 C1 的安全不变量：证据快照只能由服务端库内事实推导，恒定正是要保证的性质，出现第二个值反而是缺陷。"
+    },
+    {
+      "id": "evidence-snapshot-graph-sha",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "graph_sha256",
+      "reason": "见 evidence-snapshot-artifact-anchors：工艺图版本在快照期间未变，哈希恒定是正确行为。"
+    },
+    {
+      "id": "evidence-snapshot-lifecycle-nulls",
+      "check": "all_null_column",
+      "table": "production_evidence_snapshots",
+      "reason": "invalidated_at / invalidation_reason / supersedes_snapshot_id / superseded_by_snapshot_id 只在快照被失效或被取代时写值；本包的 v2 快照发布后没有发生过失效或换代，这些列为空是正确状态。recommendation_id / graph_snapshot_id 是可选关联，本包按批次而非按建议发布快照。"
+    },
+    {
+      "id": "evidence-snapshot-model-registry",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "derived_model_registry_id",
+      "reason": "本包只注册并合格化一个模型，所有 v2 快照都引用它。多模型引用需要另一轮训练语料。"
+    },
+    {
+      "id": "evidence-snapshot-model-status",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "model_status",
+      "reason": "本包只合格化一个模型，且它在快照期间一直处于 QUALIFIED。模型失格后快照必须落 BLOCKED 的能力由模型资格测试覆盖；在交付语料里放一个失格模型会让整包 readiness 不可用。"
+    },
+    {
+      "id": "evidence-snapshot-ood-status",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "ood_status",
+      "reason": "所有 v2 快照的证据窗都落在训练域内（IN_DOMAIN）——这是按 A/B 级批次挑选发布对象的必然结果。OOD 判别能力由 ML 侧的 OOD 测试覆盖，不靠在交付语料里制造域外样本。"
+    },
+    {
+      "id": "evidence-snapshot-semantic-sha",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "semantic_schema_sha256",
+      "reason": "见 evidence-snapshot-artifact-anchors：字段语义集哈希未变。"
+    },
+    {
+      "id": "evidence-snapshot-semantic-uid",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "semantic_artifact_uid",
+      "reason": "见 evidence-snapshot-artifact-anchors：字段语义集版本未变。"
+    },
+    {
+      "id": "evidence-snapshot-timezone",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "evidence_timezone",
+      "reason": "证据窗时区在单装置演示包内统一为 UTC；多时区是跨厂区场景，本包不建模。"
+    },
+    {
+      "id": "evidence-snapshot-unit-sha",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "unit_set_sha256",
+      "reason": "见 evidence-snapshot-artifact-anchors：单位集哈希未变。"
+    },
+    {
+      "id": "evidence-snapshot-unit-uid",
+      "check": "constant_column",
+      "table": "production_evidence_snapshots",
+      "column": "unit_artifact_uid",
+      "reason": "见 evidence-snapshot-artifact-anchors：单位集是全局工件，同一版本下恒定。"
+    },
+    {
+      "id": "expert-experience-enabled",
+      "check": "constant_column",
+      "table": "expert_experiences",
+      "column": "enabled",
+      "reason": "沉淀出的经验默认全部启用。停用态由经验治理的功能测试覆盖，不需要在交付语料里预置停用条目。"
+    },
+    {
+      "id": "expert-experience-owner-marker",
+      "check": "constant_column",
+      "table": "expert_experiences",
+      "column": "owner_expert_name",
+      "reason": "经验条目的归属专家恒为合成标记：本包的经验草稿全部由闭环服务从合成反馈沉淀，没有真实专家署名。"
+    },
+    {
+      "id": "expert-experience-scope-nulls",
+      "check": "all_null_column",
+      "table": "expert_experiences",
+      "reason": "applicable_goal_type / applicable_area_code / applicable_stage_code / applicable_unit_code / trigger_condition 是经验的适用范围收窄条件；由 generateExperienceDrafts() 沉淀的草稿是**未限定适用范围**的通用经验，收窄由专家在界面上人工补充。生成器代填等于伪造人工判断。"
+    },
+    {
+      "id": "feedback-evidence-status-complete",
+      "check": "constant_column",
+      "table": "execution_feedbacks",
+      "column": "feedback_evidence_status",
+      "reason": "R30 后每条反馈都真的带齐了轨迹/观测窗/操作快照/质量/能量/收入，故产品判据一致判为 COMPLETE。这是修好之后的结果，不是写死的字面值；载荷缺任一项就会落 PARTIAL。"
+    },
+    {
+      "id": "feedback-optional-nulls",
+      "check": "all_null_column",
+      "table": "execution_feedbacks",
+      "reason": "abort_reason 只在执行被中断时写值，本包全部执行完成；feedback_evidence_sha256 由 execution-feedback-workflow-service 的正式提交入口计算，生成器走的是仓储入口，不自行伪造证据封签。"
+    },
+    {
+      "id": "feedback-status-completed",
+      "check": "constant_column",
+      "table": "execution_feedbacks",
+      "column": "feedback_status",
+      "reason": "本包只为已完成闭环的任务生成反馈，故状态恒为 completed。中断/放弃路径由 abort_reason 对应的工作流测试覆盖。"
+    },
+    {
+      "id": "feedback-user-marker",
+      "check": "constant_column",
+      "table": "execution_feedbacks",
+      "column": "feedback_user",
+      "reason": "反馈记录人字段在本包用作合成标记；真实的「谁做的决策」维度落在 workflow_action_logs.actor_user_id/actor_role 与任务责任人/执行人上，已按 R22/R28 铺开。"
+    },
+    {
+      "id": "import-batch-imported-by-marker",
+      "check": "constant_column",
+      "table": "historian_import_batches",
+      "column": "imported_by",
+      "reason": "导入批的操作者恒为合成标记：全部 2190 次导入由生成器一次性执行。"
+    },
+    {
+      "id": "import-batch-source-declared-by-marker",
+      "check": "constant_column",
+      "table": "historian_import_batches",
+      "column": "source_declared_by",
+      "reason": "同上：导入批的来源声明人。"
+    },
+    {
+      "id": "import-batch-status",
+      "check": "constant_column",
+      "table": "historian_import_batches",
+      "column": "status",
+      "reason": "2190 次导入全部成功（processed）。导入失败与回滚的路径由 v61 的导入事务测试逐个覆盖，交付语料不需要故意留失败批。"
+    },
+    {
+      "id": "import-batch-template-nulls",
+      "check": "all_null_column",
+      "table": "historian_import_batches",
+      "reason": "template_id / template_name 只在使用受控映射模板导入时写值；本包未走受控模板路径，与 mapping-receipt-legacy-scope 同源。"
+    },
+    {
+      "id": "lineage-source-declared-by-marker",
+      "check": "constant_column",
+      "table": "data_lineage_records",
+      "column": "source_declared_by",
+      "reason": "血缘的来源声明人，合成语料统一由生成器声明。真实现场的多声明人场景由 v48 迁移的冲突检测覆盖，不靠演示语料体现。"
+    },
+    {
+      "id": "lineage-value-kind",
+      "check": "constant_column",
+      "table": "data_lineage_records",
+      "column": "value_kind",
+      "reason": "本包的血缘全部登记实测量（OBSERVED）。推算量/声明量的血缘由 B3 六层溯源测试的夹具覆盖。"
+    },
+    {
+      "id": "lineage-verified-by-marker",
+      "check": "constant_column",
+      "table": "data_lineage_records",
+      "column": "verified_by",
+      "reason": "同上：血缘核验人恒为合成标记。"
+    },
+    {
+      "id": "lineage-version",
+      "check": "constant_column",
+      "table": "data_lineage_records",
+      "column": "version",
+      "reason": "血缘记录一次写入后没有被修订过，版本恒为 1。血缘修订链由工件版本 DAG 的失效传播测试覆盖。"
+    },
+    {
+      "id": "mapping-receipt-auto-apply-count",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "column": "auto_apply_count",
+      "reason": "每个切片的表头相同，自动应用的位号数因此相同（4 个 DCS 位号）。"
+    },
+    {
+      "id": "mapping-receipt-blocked-count",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "column": "blocked_count",
+      "reason": "见 mapping-receipt-auto-apply-count：表头一致故无阻断项。"
+    },
+    {
+      "id": "mapping-receipt-legacy-scope",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "reason": "R30 已核实并登记：要落 SCOPED 必须先改导入侧——`importFile` 一旦收到 mappingPlan 就用 `mappingMapFromPlan()` 整体替换 `loadMappingMap()`，映射集合缩到 plan 的 AUTO_APPLY 条目，切片取不到时间范围（实测 `eventTime 不能为空`）。来源画像与强指纹已就位，缺的是导入侧的合并语义。本包 2190 条回执因此全部落 LEGACY_UNSCOPED，相关的 profile/template/审批人列随之为空。",
+      "column": "mapping_scope"
+    },
+    {
+      "id": "mapping-receipt-needs-confirmation-count",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "column": "needs_confirmation_count",
+      "reason": "见 mapping-receipt-auto-apply-count：表头一致故无待确认项。"
+    },
+    {
+      "id": "mapping-receipt-null-scoped-columns",
+      "check": "all_null_column",
+      "table": "historian_import_mapping_receipts",
+      "reason": "见 mapping-receipt-legacy-scope：profile_id / profile_version / mapping_revision / mapping_snapshot_sha256 / template_id / template_version / rule_approved_by_* / operator_user_id 这一组列只在 SCOPED 回执上写值，未走 SCOPED 时按 v60 的 CHECK 约束就必须为空。"
+    },
+    {
+      "id": "mapping-receipt-operator-marker",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "column": "operator_name",
+      "reason": "导入操作者恒为合成标记，与 import-batch-imported-by-marker 同源。"
+    },
+    {
+      "id": "mapping-receipt-single-approver-id",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "column": "rule_approved_by_user_id",
+      "reason": "见 mapping-receipt-single-mapping-revision：只有一次映射审批，审批人自然只有一个。"
+    },
+    {
+      "id": "mapping-receipt-single-approver-name",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "column": "rule_approved_by_name",
+      "reason": "见 mapping-receipt-single-approver-id：同一次审批的审批人姓名。"
+    },
+    {
+      "id": "mapping-receipt-single-mapping-revision",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "column": "mapping_revision",
+      "reason": "见 mapping-receipt-single-profile：位号映射三年内没有修订，故当前映射 revision 恒为 1。映射修订是需要走影响预览与审批的治理动作。"
+    },
+    {
+      "id": "mapping-receipt-single-operator-id",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "column": "operator_user_id",
+      "reason": "历史数据导入由同一个演示管理员账号执行，与 mapping-receipt-operator-marker（operator_name 恒为合成标记）同源。导入操作员的多样性不是本包要建模的维度——现场也常年由同一个接口机账号执行导入。"
+    },
+    {
+      "id": "mapping-receipt-single-profile",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "column": "profile_id",
+      "reason": "本包只有一个合成 Historian 来源（V65_HISTORIAN / PLANT-DEMO / NC-UNIT-01），2190 个切片是同一来源同一表头的连续导出，因此命中同一份已审批来源档案。要让这一列有第二个取值，必须再造一个来源系统——那是另一个语料命题，不是本包的缺陷。"
+    },
+    {
+      "id": "mapping-receipt-single-profile-version",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "column": "profile_version",
+      "reason": "见 mapping-receipt-single-profile：来源档案三年内没有改版，故版本恒为 1。档案改版属于治理动作，语料里没有发生过就不该编造一次。"
+    },
+    {
+      "id": "mapping-receipt-single-snapshot-sha",
+      "check": "constant_column",
+      "table": "historian_import_mapping_receipts",
+      "column": "mapping_snapshot_sha256",
+      "reason": "见 mapping-receipt-single-mapping-revision：冻结的是同一份已审批映射快照，其内容哈希必然相同。这一列恒定**正是**它要保证的性质——同一 revision 下每次导入冻结到的映射事实逐字节一致；出现第二个值反而意味着映射在未改版的情况下漂移了。"
+    },
+    {
+      "id": "material-link-ratio",
+      "check": "constant_column",
+      "table": "batch_material_links",
+      "column": "ratio",
+      "reason": "单原料配方的投料占比恒为 1。多原料配比需要多物料语料，见 single-material-name。"
+    },
+    {
+      "id": "material-link-relation-type",
+      "check": "constant_column",
+      "table": "batch_material_links",
+      "column": "relation_type",
+      "reason": "本包只建模投入关系（INPUT）。产出关系走 task_product_result_values，副产/回用关系不在针状焦演示范围。"
+    },
+    {
+      "id": "material-link-source-type-marker",
+      "check": "constant_column",
+      "table": "batch_material_links",
+      "column": "source_type",
+      "reason": "投料关联的来源类型标记，恒为合成标记；投料量已按 R29 铺开。"
+    },
+    {
+      "id": "material-link-unit",
+      "check": "constant_column",
+      "table": "batch_material_links",
+      "column": "unit",
+      "reason": "投料计量单位与到货批一致（吨），见 single-material-unit。"
+    },
+    {
+      "id": "material-lot-source-system-marker",
+      "check": "constant_column",
+      "table": "material_lots",
+      "column": "source_system",
+      "reason": "同 batch-source-system-marker：到货批的来源系统标记。供应商维度已按 R22 铺开为三家，数量已按 R29 铺开。"
+    },
+    {
+      "id": "metric-optional-statistics-nulls",
+      "check": "all_null_column",
+      "table": "task_process_metric_values",
+      "reason": "max_value / min_value / cpk / exceed_duration_minutes / value_t_minus_1 / value_t_minus_2 / operator_trend_tag / expert_comment 是窗口聚合之外的可选统计与人工标注。本包的任务事实由 fillTaskFromWindowStats() 写入均值类统计；补齐这些列需要聚合器扩展，属导入侧能力，不是语料缺口。"
+    },
+    {
+      "id": "metric-process-state",
+      "check": "constant_column",
+      "table": "task_process_metric_values",
+      "column": "process_state",
+      "reason": "任务事实值全部取自**稳态窗**聚合，故过程状态恒为 steady——非稳态区间按设计不会进入任务事实。这正是 A3S 稳态判定要保证的性质。"
+    },
+    {
+      "id": "metric-sample-interval",
+      "check": "constant_column",
+      "table": "task_process_metric_values",
+      "column": "sample_interval_mins",
+      "reason": "合成 historian 以固定 120 分钟聚合粒度产生窗口统计，采样间隔恒定是生成参数而非业务维度。"
+    },
+    {
+      "id": "ml-anomaly-flags",
+      "check": "constant_column",
+      "table": "ml_prediction_results",
+      "column": "anomaly_flags_json",
+      "reason": "同 ml-shap-json：合成预测全部在域内且无异常标记，标注了 synthetic_demo。真实 OOD 分辨能力由 ML 侧的 OOD 测试覆盖。"
+    },
+    {
+      "id": "ml-consumption-invalidation-null",
+      "check": "all_null_column",
+      "table": "ml_lineage_consumptions",
+      "column": "invalidation_id",
+      "reason": "见 ml-pool-invalidation-nulls：无失效事件。"
+    },
+    {
+      "id": "ml-consumption-lineage-status",
+      "check": "constant_column",
+      "table": "ml_lineage_consumptions",
+      "column": "lineage_status",
+      "reason": "同 ml-pool-lineage-status。"
+    },
+    {
+      "id": "ml-lineage-snapshot-id",
+      "check": "constant_column",
+      "table": "ml_lineage_consumptions",
+      "column": "snapshot_id",
+      "reason": "同 ml-snapshot-id：血缘消费记录挂在同一次训练快照上。"
+    },
+    {
+      "id": "ml-model-version",
+      "check": "constant_column",
+      "table": "ml_prediction_results",
+      "column": "model_version",
+      "reason": "本包只训练并注册一个模型版本，全部预测出自它。"
+    },
+    {
+      "id": "ml-pool-invalidation-nulls",
+      "check": "all_null_column",
+      "table": "ml_pool_samples",
+      "reason": "invalidated_at / invalidation_reason 只在样本被失效传播剔除时写值；本包建成后未发生工件变更，故无失效。"
+    },
+    {
+      "id": "ml-pool-lineage-status",
+      "check": "constant_column",
+      "table": "ml_pool_samples",
+      "column": "lineage_status",
+      "reason": "样本池建成后没有发生过失效传播，故血缘状态恒为 active。失效传播由工件版本 DAG 测试覆盖。"
+    },
+    {
+      "id": "ml-shap-json",
+      "check": "constant_column",
+      "table": "ml_prediction_results",
+      "column": "shap_json",
+      "reason": "离线合成包不跑真实 SHAP 计算，这里落的是标注来源的占位结构（source_action 明确写了 S5-SHAP:SYNTHETIC_DEMO）。填入逐条不同的假归因反而是伪造模型输出。"
+    },
+    {
+      "id": "ml-snapshot-id",
+      "check": "constant_column",
+      "table": "ml_pool_samples",
+      "column": "snapshot_id",
+      "reason": "样本池快照是一次性冻结的：本包只训练一个模型版本，故池内样本同属一个快照。多快照对比属于模型迭代场景。"
+    },
+    {
+      "id": "pack-id-isolation-key",
+      "check": "constant_column",
+      "column": "pack_id",
+      "reason": "pack_id 是演示包的隔离键：同一个 V6.5 synthetic corpus 按定义只能有一个值，清除演示数据也靠它定界。把隔离键当成业务多样性缺失是判据用错了对象。"
+    },
+    {
+      "id": "prediction-actual-lineage-null",
+      "check": "all_null_column",
+      "table": "prediction_observations",
+      "column": "actual_lineage_id",
+      "reason": "实测值的血缘绑定在 O1b 出站溯源场景下写入；本包的预测观测直接引用批次事实，未建立单独的血缘条目。"
+    },
+    {
+      "id": "prediction-actual-unit",
+      "check": "constant_column",
+      "table": "prediction_observations",
+      "column": "actual_unit",
+      "reason": "预测目标是单一质量指标（CTE，mm/m），故实测单位恒定。多目标预测需要多模型语料。"
+    },
+    {
+      "id": "prediction-model-registry-id",
+      "check": "constant_column",
+      "table": "prediction_observations",
+      "column": "model_registry_id",
+      "reason": "本包只注册并合格化一个模型，预测观测全部来自它。多模型对比需要另一轮训练语料。"
+    },
+    {
+      "id": "quality-assessment-balance-score-null",
+      "check": "all_null_column",
+      "table": "data_quality_assessments",
+      "column": "balance_score",
+      "reason": "物料平衡分只在有进出料对账事实的评估上计算；本包的评估对象是字段序列与批次质量，不含平衡核算。"
+    },
+    {
+      "id": "quality-event-resolved-at-by-actor",
+      "check": "functional_dependency",
+      "table": "data_quality_events",
+      "column": "resolved_at",
+      "reason": "见 quality-event-resolved-consistency：处理时刻按处理人分组，是「每个处理人一次批量提交」的直接结果。批量处理本来就是产品提供的操作方式（一次勾选多条、一次提交），不是把时间戳复制成同一个值。"
+    },
+    {
+      "id": "quality-event-resolved-at-run-time",
+      "check": "time_collapse",
+      "table": "data_quality_events",
+      "column": "resolved_at",
+      "reason": "处理时刻记的是「谁在什么时候点了处理」，而本表的 created_at 记的同样是评估**运行**时刻（见 bulk-generation-created-at）——整包评估由生成器一次跑完，没有可以对齐的业务时间。服务层因此不接受调用方传入 resolved_at，一律取当前时刻；1009 条处理由四名处理人各自一次批量提交产生，与产品 UI 一次最多勾选 500 条提交的口径一致。"
+    },
+    {
+      "id": "quality-event-resolved-by-batch",
+      "check": "functional_dependency",
+      "table": "data_quality_events",
+      "column": "resolved_by",
+      "reason": "见 quality-event-resolved-at-by-actor：同一批提交里处理人与处理时刻一一对应，两列互为函数是批量提交的形状，不是处理人这一维没有取值——实测四名处理人各处理 250 条上下。"
+    },
+    {
+      "id": "quality-event-resolved-consistency",
+      "check": "functional_dependency",
+      "table": "data_quality_events",
+      "column": "resolved",
+      "reason": "resolved 与 resolved_by / resolved_at 互为函数是**一致性不变量**，不是维度退化：处理过就必然有处理人和处理时刻，没处理就必须三列皆空。TC65-MECHANISM-HAS-DATA 专门断言 half_resolved=0（不允许出现「标了已处理却没有处理人」的半吊子行）。要打破这条函数关系，只能靠写出不一致的数据。"
+    },
+    {
+      "id": "quality-rule-version",
+      "check": "constant_column",
+      "table": "data_quality_assessments",
+      "column": "rule_version",
+      "reason": "全部评估由同一版 H1 规则集（H1-v1）产生。规则版本变更后的重评由 H1 治理测试覆盖；同一批语料混用两个规则版本反而不可比。"
+    },
+    {
+      "id": "recommendation-action-target-type",
+      "check": "constant_column",
+      "table": "recommendations",
+      "column": "action_target_type",
+      "reason": "本包的建议全部针对过程字段（field）。针对设备/配方/工序的建议类型由决策中心的目标解析测试覆盖。"
+    },
+    {
+      "id": "recommendation-model-output-columns",
+      "check": "all_null_column",
+      "table": "recommendations",
+      "reason": "R30 已核实：evidence_*_json / citations_json / trust_score_breakdown_json / local_verification_json / verification_verdict / shap_consistency / aggregated_confidence / source_provider_id / source_model_name / template_version_id / action_package_* 这一组列只由 `external-model-call-service` 在真实模型或 LLM 返回时写入。离线合成包按越轴红线不做任何外部调用，填这些列等于伪造模型输出。block_reason / self_check_violation 属异常路径，无异常时本就为空。"
+    },
+    {
+      "id": "recommendation-physics-check",
+      "check": "constant_column",
+      "table": "recommendations",
+      "column": "physics_check_passed",
+      "reason": "建议范围由 R27 从字段字典与实测量程导出，物理校验必然通过。故意生成越界建议来制造第二个取值，等于把语料变成反例夹具。物理校验的拦截能力由机理门测试覆盖。"
+    },
+    {
+      "id": "recommendation-self-check-flag",
+      "check": "constant_column",
+      "table": "recommendations",
+      "column": "self_check_flag",
+      "reason": "自检标记由模型侧自检流程置位，离线合成包不跑该流程，恒为 0。与 self_check_violation 全空同源。"
+    },
+    {
+      "id": "recommendation-type",
+      "check": "constant_column",
+      "table": "recommendations",
+      "column": "recommendation_type",
+      "reason": "本包只建模工艺调整类建议（process_adjustment）。检修/采购/试验类建议属于其它业务域，不在针状焦闭环语料内。"
+    },
+    {
+      "id": "single-batch-type",
+      "check": "constant_column",
+      "table": "production_batches",
+      "column": "batch_type",
+      "reason": "本包只合成生产批次（production）。试验批/标定批属于另一类语料，缺席不影响生产批次链路的可判定性。"
+    },
+    {
+      "id": "single-material-name",
+      "check": "constant_column",
+      "table": "material_lots",
+      "column": "material_name",
+      "reason": "本包只建模催化油浆一种原料（牌号 material_code 已有 A/B/C 三种）。多原料体系需要另一套物料目录与配方语料。"
+    },
+    {
+      "id": "single-material-unit",
+      "check": "constant_column",
+      "table": "material_lots",
+      "column": "quantity_unit",
+      "reason": "固/液态原料计量单位统一为吨。单位多样性由 econ_items / field_dictionary 的量纲体系覆盖，不靠到货批体现。"
+    },
+    {
+      "id": "single-plant",
+      "check": "constant_column",
+      "table": "production_batches",
+      "column": "plant_code",
+      "reason": "演示包只建模一个装置（PLANT-DEMO），批次全部来自该装置。多装置需要另一套工艺图与 ACL 语料。"
+    },
+    {
+      "id": "single-process-pack",
+      "check": "constant_column",
+      "column": "process_code",
+      "reason": "本演示包只建模针状焦一条工艺（needle_coke）。多工艺是另一个包的事，不是本包的语料缺陷。"
+    },
+    {
+      "id": "single-product",
+      "check": "constant_column",
+      "table": "production_batches",
+      "column": "product_code",
+      "reason": "针状焦装置的产品就是针状焦；同一装置在三年里产出同一个产品编码是工艺事实，不是维度缺失。"
+    },
+    {
+      "id": "single-unit",
+      "check": "constant_column",
+      "table": "production_batches",
+      "column": "unit_code",
+      "reason": "同上：演示包只有 NC-UNIT-01 一个生产单元。"
+    },
+    {
+      "id": "stage-constraint",
+      "check": "constant_column",
+      "table": "task_process_stages",
+      "column": "stage_constraint",
+      "reason": "同 stage-goal：阶段约束是工艺属性，不随任务变化。"
+    },
+    {
+      "id": "stage-goal",
+      "check": "constant_column",
+      "table": "task_process_stages",
+      "column": "stage_goal",
+      "reason": "针状焦装置的工艺阶段目标由工艺本身决定，对同一阶段的所有任务相同。阶段本身的多样性由 stage_code/stage_index 体现。"
+    },
+    {
+      "id": "stage-note",
+      "check": "constant_column",
+      "table": "task_process_stages",
+      "column": "stage_note",
+      "reason": "同 stage-goal：阶段备注是工艺属性。"
+    },
+    {
+      "id": "steady-window-task-id-null",
+      "check": "all_null_column",
+      "table": "steady_state_windows",
+      "column": "task_id",
+      "reason": "稳态窗在导入阶段产生，此时任务尚未创建；任务与窗口的关联建立在 batch_process_windows 与 analysis_tasks.evidence_window_* 上。"
+    },
+    {
+      "id": "task-confidentiality-level",
+      "check": "constant_column",
+      "table": "analysis_tasks",
+      "column": "confidentiality_level",
+      "reason": "合成演示数据全部按普通密级处理。密级分层的鉴权逻辑由 S2 系列访问控制测试覆盖，不需要在演示语料里放高密级样本。"
+    },
+    {
+      "id": "task-constraint-summary-disclaimer",
+      "check": "constant_column",
+      "table": "analysis_tasks",
+      "column": "constraint_summary",
+      "reason": "这一列在本包承载的是免责声明「合成演示数据；不得外推现场结论」，按越轴红线要求逐条一致。真实的工艺约束写在建议的 constraint_notes 上，已按 R28 随目标铺开。"
+    },
+    {
+      "id": "task-evidence-window-source",
+      "check": "constant_column",
+      "table": "analysis_tasks",
+      "column": "evidence_window_source",
+      "reason": "本包的证据窗全部来自批次工艺窗（batch_process_window）——这是 C1 认可的权威窗口来源。手工窗/稳态窗来源由 M10 证据时间测试覆盖。"
+    },
+    {
+      "id": "task-optional-lifecycle-nulls",
+      "check": "all_null_column",
+      "table": "analysis_tasks",
+      "reason": "plant_code 在任务级是可选冗余（权威值在 production_batches 上，已填）；feedback_status / pre_archive_status / analysis_completed_at / evidence_status 由各自的工作流入口在真实用户操作时写入，合成闭环走的是 closedLoopService.completeReview() 一条路径，不经过那些入口；forced_routing_policy 只在人工强制路由时写值；cycle_id / cycle_phase_hours 属周期特征分析场景，本包不建模。"
+    },
+    {
+      "id": "task-outbound-permission",
+      "check": "constant_column",
+      "table": "analysis_tasks",
+      "column": "outbound_permission",
+      "reason": "演示语料一律禁止外发（0），这是离线包的安全前提。外发授权路径由 S6 出站门测试覆盖。"
+    },
+    {
+      "id": "task-review-status",
+      "check": "constant_column",
+      "table": "analysis_tasks",
+      "column": "review_status",
+      "reason": "本包只保留复核已完成的历史任务；在途复核状态由任务生命周期测试的夹具覆盖，且 task_status 已铺满 12 态，复核态不是独立信息。"
+    },
+    {
+      "id": "task-routing-mode",
+      "check": "constant_column",
+      "table": "analysis_tasks",
+      "column": "routing_mode",
+      "reason": "本包不含真实模型调用，路由模式统一记为默认值。路由分支由 A1 运行模式与路由测试覆盖。"
+    },
+    {
+      "id": "task-runtime-mode",
+      "check": "constant_column",
+      "table": "analysis_tasks",
+      "column": "runtime_mode",
+      "reason": "runtime_mode=DEVELOPMENT 是运行模式护栏的记录：演示语料只能在开发/演示模式下生成，恒定正是这条护栏要保证的。"
+    },
+    {
+      "id": "task-source-marker",
+      "check": "constant_column",
+      "table": "analysis_tasks",
+      "column": "task_source",
+      "reason": "task_source=system_demo_seed 标记这些任务来自演示种子，与 data_origin 同属越轴标记，必须恒定。"
+    },
+    {
+      "id": "task-unread",
+      "check": "constant_column",
+      "table": "analysis_tasks",
+      "column": "unread",
+      "reason": "历史任务全部已读。未读标记是当前会话的 UI 状态，不是三年语料应该携带的业务维度。"
+    },
+    {
+      "id": "task-window-feature-schema-hash",
+      "check": "constant_column",
+      "table": "analysis_tasks",
+      "column": "window_feature_schema_hash",
+      "reason": "同一套窗口特征 schema 下哈希必然相同；出现第二个值意味着期间 schema 变过，反而要追查。与 evidence-snapshot-artifact-anchors 同理。"
+    },
+    {
+      "id": "transformation-formula-id-null",
+      "check": "all_null_column",
+      "table": "data_transformations",
+      "column": "formula_id",
+      "reason": "窗口聚合是内置算子，不经表达式公式；formula_id 只在公式驱动的派生上写值。"
+    },
+    {
+      "id": "transformation-performed-by-marker",
+      "check": "constant_column",
+      "table": "data_transformations",
+      "column": "performed_by",
+      "reason": "窗口聚合变换的执行者恒为合成标记：全部由生成器同一入口产生。"
+    },
+    {
+      "id": "transformation-type",
+      "check": "constant_column",
+      "table": "data_transformations",
+      "column": "transformation_type",
+      "reason": "本包的派生只有窗口聚合一种（window_aggregate）。其它变换类型属导入/计算侧能力，由各自功能测试覆盖。"
+    },
+    {
+      "id": "unit-constraint-summary",
+      "check": "constant_column",
+      "table": "task_process_units",
+      "column": "constraint_summary",
+      "reason": "同 stage-goal：工艺单元约束是设备属性，对同一单元的所有任务相同。"
+    },
+    {
+      "id": "usage-link-consumer-type",
+      "check": "constant_column",
+      "table": "data_usage_links",
+      "column": "consumer_type",
+      "reason": "本包的血缘消费方全部是分析任务（task）。模型/报告类消费方由 C1 的消费证明测试覆盖。"
+    },
+    {
+      "id": "window-alignment-method",
+      "check": "constant_column",
+      "table": "batch_process_windows",
+      "column": "alignment_method",
+      "reason": "批次工艺窗全部由 seed-factory 同一对齐算法产生，方法标识恒定。多种对齐方法属于导入侧能力，不在本包语料范围。"
+    },
+    {
+      "id": "window-equipment-node",
+      "check": "constant_column",
+      "table": "batch_process_windows",
+      "column": "equipment_node_id",
+      "reason": "本包的批次窗全部锚在焦炭塔节点（nc-dc101）——它是针状焦装置的批次边界所在设备。多设备窗需要多设备批次语料。"
+    },
+    {
+      "id": "workflow-action",
+      "check": "constant_column",
+      "table": "workflow_action_logs",
+      "column": "action",
+      "reason": "同 workflow-entity-type：本包合成的工作流动作只有 expert_decision 一种。"
+    },
+    {
+      "id": "workflow-entity-type",
+      "check": "constant_column",
+      "table": "workflow_action_logs",
+      "column": "entity_type",
+      "reason": "本包只合成了「建议专家决策」这一类工作流动作，故实体类型恒为 recommendation。其它实体类型的工作流由各自功能测试覆盖，不靠演示语料体现。"
+    },
+    {
+      "id": "workflow-from-status",
+      "check": "constant_column",
+      "table": "workflow_action_logs",
+      "column": "from_status",
+      "reason": "每条合成建议都是从 pending 首次进入决策，故起始状态恒定。改判/撤销场景不在本包语料内。"
+    }
+  ]
+}

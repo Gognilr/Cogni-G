@@ -362,6 +362,24 @@ export class TaskRepository {
     return this.getTaskById(taskId);
   }
 
+  /**
+   * V6.5 合成工厂的责任人/执行人分派入口。
+   *
+   * 生产批次的 ACL 校验由 productionBatchAccessService 在调用方完成；仓储只负责
+   * 原子写入两个事实列，避免 seed-factory 直接绕过仓储拼 UPDATE。普通 IPC 不暴露
+   * 该内部分派方法，用户侧生产任务仍通过 productionBatchTaskService 进入。
+   */
+  assignTaskParticipants(taskId: number, responsibleUserId: number, executorUserId: number): AnalysisTask | null {
+    if (!Number.isInteger(taskId) || taskId <= 0) throw new Error('taskId 必须是正整数');
+    if (!Number.isInteger(responsibleUserId) || responsibleUserId <= 0) throw new Error('责任人必须是正整数');
+    if (!Number.isInteger(executorUserId) || executorUserId <= 0) throw new Error('执行人必须是正整数');
+    const db = getDatabase();
+    const result = db.prepare(`UPDATE analysis_tasks
+      SET responsible_user_id=?, executor_user_id=?, updated_at=? WHERE id=?`)
+      .run(responsibleUserId, executorUserId, new Date().toISOString(), taskId);
+    return result.changes === 1 ? this.getTaskById(taskId) : null;
+  }
+
   updateTaskStatus(taskId: number, newStatus: TaskStatus): AnalysisTask | null {
     const updates: Partial<AnalysisTask> = { task_status: newStatus };
     // 进入分析完成态时记录分析完成时间。
@@ -622,6 +640,8 @@ export class TaskRepository {
       operator_name: row.operator_name as string | null,
       creator_name: row.creator_name as string,
       creator_user_id: (row.creator_user_id as number | null) ?? null,
+      responsible_user_id: (row.responsible_user_id as number | null) ?? null,
+      executor_user_id: (row.executor_user_id as number | null) ?? null,
       confidentiality_level: row.confidentiality_level as ConfidentialityLevel,
       outbound_permission: Boolean(row.outbound_permission),
       task_status: row.task_status as TaskStatus,

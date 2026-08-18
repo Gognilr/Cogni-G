@@ -371,6 +371,10 @@ export class DemoDataService {
       deleteMarked('econ_price_books');
       deleteMarked('field_dictionary');
       deleteMarked('ml_readiness_configuration');
+      // V6.5 R28：演示包为产品质量四项补了工业限值（否则证据快照的安全维恒被短路成
+      // NO_LIMIT_DEFINED）。这些限值带 pack_id，必须跟着演示包一起清掉，否则清除后
+      // 用户库里会留下四条来路不明的安全限值——S6 的 pack_id 残留探针已证实。
+      deleteMarked('industrial_limits');
 
       // 驳回沉淀草稿（V6.5 R13/R14）：constraint_rules 没有 pack_id，也没有 data_origin，
       // 之前完全不在清除边界内——演示建议删光后，草稿规则会永久留在规则中心当残渣，

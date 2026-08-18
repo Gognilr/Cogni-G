@@ -249,9 +249,19 @@
     "test:v65-s11-economic-audit": "electron --no-sandbox test/v65-s11-economic-audit.js",
     "test:v65-s12-delivery": "electron --no-sandbox test/v65-s12-delivery.js",
     "test:v65-r6-field-artifact": "electron --no-sandbox test/v65-r6-field-artifact.js",
+    "test:v65-r33-ml-artifact-window": "node test/v65-r33-ml-artifact-window.js",
+    "test:v65-r22-org-diversity": "electron --no-sandbox test/v65-r22-org-diversity.js",
+    "test:v65-r23-evidence-chain": "electron --no-sandbox test/v65-r23-evidence-chain.js",
+    "test:v65-r24-quality-variance": "electron --no-sandbox test/v65-r24-quality-variance.js",
+    "test:v65-r25-workflow-business-time": "electron --no-sandbox test/v65-r25-workflow-business-time.js",
+    "test:v65-r26-degeneracy-scan": "electron --no-sandbox test/v65-r26-degeneracy-scan.js",
+    "test:v65-r27-unit-coherence": "electron --no-sandbox test/v65-r27-unit-coherence.js",
+    "test:v65-r30-mechanism-has-data": "electron --no-sandbox test/v65-r30-mechanism-has-data.js",
+    "test:v65-r37-transient-state": "electron --no-sandbox test/v65-r37-transient-state.js",
+    "test:v65-r34-direction-vs-current-value": "electron --no-sandbox test/v65-r34-direction-vs-current-value.js",
     "test:v65-delivery-routing": "node test/v65-delivery-routing.js",
     "test:v65-light": "npm run test:v65-delivery-routing && npm run test:v65-s1-seed-defect && npm run test:v65-s2-seed-entry && npm run test:v65-s6-demo-isolation",
-    "test:v65-heavy": "npm run test:v65-s3-s5-corpus && npm run test:v65-s7-s10-capability && npm run test:v65-s11-economic-audit && npm run test:v65-s12-delivery",
+    "test:v65-heavy": "npm run test:v65-s3-s5-corpus && npm run test:v65-s7-s10-capability && npm run test:v65-s11-economic-audit && npm run test:v65-s12-delivery && npm run test:v65-r33-ml-artifact-window",
     "test:v64-u234-ui": "node test/v64-u234-ui.js",
     "test:v64-u5-report-time": "node test/v64-u5-report-time.js",
     "test:v64-p1-prompt-wiring": "electron --no-sandbox test/v64-p1-prompt-wiring.js",
@@ -364,6 +374,9 @@
     "appId": "com.gongzhice.client",
     "productName": "工智策",
     "asar": true,
+    "extraMetadata": {
+      "appId": "com.gongzhice.client"
+    },
     "directories": {
       "output": "release"
     },

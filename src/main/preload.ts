@@ -476,6 +476,9 @@ contextBridge.exposeInMainWorld('api', {
     listAssignableUsers: (batchId: string) => ipcRenderer.invoke('batchLineage:listAssignableUsers', batchId),
     // V6.1 P4：批次卡（来源证据、置信度、阻断项）由生产批次组装面板消费，不再是 backend-only。
     card: (batchId: string) => ipcRenderer.invoke('batchLineage:card', batchId),
+    // R30：质量例外处理（写操作，需 Capability Token；处理说明必填，落审计明细）。
+    resolveQualityEvents: (batchId: string, eventIds: string[], note: string, token: string) =>
+      ipcRenderer.invoke('batchLineage:resolveQualityEvents', batchId, eventIds, note, token),
   },
   // V6.1 P4：批次草稿组装写入口。createDraft/updateDraft/confirm 均需 Capability Token；
   // preflightConfirm 是只读预检，用于在确认前列出阻断项。
@@ -776,6 +779,10 @@ contextBridge.exposeInMainWorld('api', {
     admission:       (params: unknown)                                 => ipcRenderer.invoke('dataQuality:admission', params),
     candidates:      (opts?: unknown)                                  => ipcRenderer.invoke('dataQuality:candidates', opts),
     approveTraining: (candidateId: number, note: string, token?: string) => ipcRenderer.invoke('dataQuality:approveTraining', { candidateId, note, capabilityToken: token }),
+    // R30：质量例外处理。listEvents 只读；resolveEvents 需 admin + op=data.quality.event.resolve
+    // 一次性令牌 + 处理说明必填（落审计明细，本表没有说明列）。
+    listEvents:      (opts?: unknown)                                  => ipcRenderer.invoke('dataQuality:listEvents', opts),
+    resolveEvents:   (eventIds: string[], note: string, token?: string) => ipcRenderer.invoke('dataQuality:resolveEvents', { eventIds, note, capabilityToken: token }),
   },
   // V6.0 C1：数据血缘（provenance:* 命名空间）。renderer 只保留 trace*/ofEntity 读取；
   // record* 三个 backend-only 写口已按 R2 退役 preload bridge，主进程 handler 保留兼容。

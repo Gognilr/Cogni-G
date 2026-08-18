@@ -283,14 +283,35 @@
       _row(t('质量门结论'), q ? q.gate_status : t('尚无评估')) +
       _row(t('对齐置信度'), _confidenceText(selected && selected.confidence)) +
       _row(t('对齐方法'), selected ? (selected.alignment_method || t('未设置')) : t('未设置'));
+    // R30：例外此前只能看不能处理（resolved 三列全仓库无写入点），于是"未解决例外"
+    // 永远等于全部例外。这里给出勾选 + 处理结论的写入口；处理说明按 UX 公约以选择
+    // 为主，只有"其他"才要求补充文字。
+    var resolved = (_card.quality_events || []).filter(function (e) { return !!e.resolved; });
     var eventRows = events.map(function (e) {
       return '<li style="font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' +
-        escapeHtml(t('[{sev}] {msg}', { sev: e.severity, msg: e.message || e.event_type })) + '</li>';
+        '<label style="display:flex;gap:6px;align-items:flex-start;cursor:pointer">' +
+        '<input type="checkbox" data-ba-qe-id="' + escapeHtml(String(e.id)) + '"' + (_busy ? ' disabled' : '') + '>' +
+        '<span>' + escapeHtml(t('[{sev}] {msg}', { sev: e.severity, msg: e.message || e.event_type })) + '</span>' +
+        '</label></li>';
     }).join('');
     var eventsHtml = eventRows
-      ? '<ul style="margin:6px 0 0;padding-left:18px">' + eventRows + '</ul>'
+      ? '<ul style="margin:6px 0 0;padding-left:18px;list-style:none">' + eventRows + '</ul>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px">' +
+        '<select class="gw-input" id="baResolveReason" style="width:260px"' + (_busy ? ' disabled' : '') + '>' +
+        '<option value="' + escapeHtml(t('已复核原始数据，判定为可接受偏差')) + '">' + escapeHtml(t('已复核原始数据，判定为可接受偏差')) + '</option>' +
+        '<option value="' + escapeHtml(t('已重新采集并覆盖异常数据')) + '">' + escapeHtml(t('已重新采集并覆盖异常数据')) + '</option>' +
+        '<option value="' + escapeHtml(t('已按偏差处理流程闭环')) + '">' + escapeHtml(t('已按偏差处理流程闭环')) + '</option>' +
+        '<option value="__other__">' + escapeHtml(t('其他（请补充说明）')) + '</option>' +
+        '</select>' +
+        '<input class="gw-input" id="baResolveNote" placeholder="' + escapeHtml(t('选择"其他"时填写处理说明')) + '" style="width:260px"' + (_busy ? ' disabled' : '') + '>' +
+        '<button class="gw-btn gw-btn-primary" ' + gwAction('ba.resolveQualityEvents') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('标记已处理')) + '</button>' +
+        '</div>'
       : '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('暂无未解决质量例外。')) + '</div>';
-    return _sectionHtml(t('质量与例外'), body + eventsHtml);
+    var resolvedHtml = resolved.length
+      ? '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
+        escapeHtml(t('已处理 {n} 条质量例外。', { n: resolved.length })) + '</div>'
+      : '';
+    return _sectionHtml(t('质量与例外'), body + eventsHtml + resolvedHtml);
   }
 
   // ── §6 来源与审计证据 ───────────────────────────────────────────────────
@@ -475,6 +496,41 @@
           }, token);
         } catch (e) { r = null; }
         if (!_handleDraftResult(r, t('关联产品批失败'))) return;
+        if (typeof window.GwPipelineShell === 'object' && typeof window.GwPipelineShell.notifyMutation === 'function') window.GwPipelineShell.notifyMutation();
+        await _reload();
+      });
+    },
+
+    // R30：质量例外处理。与本页其余写操作同一鉴权口径（管理员 + graph.edit 令牌），
+    // 服务端另有"例外必须已绑定到本批次"和"处理时刻不得早于例外产生时刻"两道校验。
+    'ba.resolveQualityEvents': function () {
+      _withLock(async function () {
+        if (!isAdminRole()) return;
+        var boxes = _container ? _container.querySelectorAll('input[data-ba-qe-id]') : [];
+        var ids = [];
+        for (var i = 0; i < boxes.length; i++) {
+          if (boxes[i].checked) ids.push(String(boxes[i].getAttribute('data-ba-qe-id')));
+        }
+        if (!ids.length) { showToast(t('请先勾选要处理的质量例外'), 'error'); return; }
+        var reasonEl = document.getElementById('baResolveReason');
+        var reason = reasonEl ? String(reasonEl.value || '') : '';
+        var noteEl = document.getElementById('baResolveNote');
+        var note = noteEl ? String(noteEl.value || '').trim() : '';
+        if (reason === '__other__') {
+          if (!note) { showToast(t('选择"其他"时必须填写处理说明'), 'error'); return; }
+          reason = note;
+        } else if (note) {
+          reason = reason + '：' + note;
+        }
+        if (!reason) { showToast(t('请选择处理结论'), 'error'); return; }
+        var token = await _requestToken();
+        if (!token) return;
+        var r = null;
+        try {
+          r = await window.api.batchLineage.resolveQualityEvents(_batchId, ids, reason, token);
+        } catch (e) { r = null; }
+        if (!r || !r.ok) { showToast(gwApiErr(r, t('处理质量例外失败')), 'error'); return; }
+        showToast(t('已处理 {n} 条质量例外。', { n: r.data.resolved }), 'success');
         if (typeof window.GwPipelineShell === 'object' && typeof window.GwPipelineShell.notifyMutation === 'function') window.GwPipelineShell.notifyMutation();
         await _reload();
       });

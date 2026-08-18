@@ -150,11 +150,21 @@ _rag_engine = RagEngine()              # Phase 8 Stage 3 · 8.9
 
 
 def _health_payload(training_engine: TrainingEngine) -> dict:
-    """只读服务生命周期快照；不得触发依赖导入或模型加载。"""
+    """只读服务生命周期快照；不得触发依赖导入或模型加载。
+
+    V6.5 R33：`status` 不再无条件是 'ok'。预热失败（service_state=='failed'）时
+    模型未恢复、依赖句柄为空，业务路径已经承接不了；此时仍报 'ok' 会让健康探针、
+    页面和排障的人都只能从"业务端点断连"里反推真相。
+
+    'degraded' 仍报 'ok'：依赖缺失时的公式降级是设计内的可用形态，且主进程
+    `ml-bridge-service.getHealthStatus()` 已经单独按 service_state 判定
+    （ready/degraded 才算可用），这里不改变它对 degraded 的既有结论。
+    """
     training_status = training_engine.get_status()
     return {
-        'status': 'ok',                 # 兼容既有存活探针
+        'status': 'error' if training_status['service_state'] == 'failed' else 'ok',
         'version': 'v2.0.0',
+        # 保持字面量形态：test/p0-c-ml-cold-start-contract.js 以源码正则断言这一行。
         'service_state': training_status['service_state'],
         'readiness_code': training_status['readiness_code'],
         'readiness_message': training_status['readiness_message'],
@@ -162,6 +172,9 @@ def _health_payload(training_engine: TrainingEngine) -> dict:
         'ml_available': training_status['ml_available'],
         'model_loaded': training_status['model_loaded'],
         'sample_count': training_status['sample_count'],
+        # R33：结构化原因，供主进程/页面把故障说成人话而不是 ERR_EMPTY_RESPONSE。
+        'artifact_integrity': training_status.get('artifact_integrity'),
+        'artifact_recovery': training_status.get('artifact_recovery'),
     }
 
 
@@ -350,7 +363,43 @@ class MLHandler(BaseHTTPRequestHandler):
     # BaseHTTPRequestHandler 会用此值给底层 socket 设 settimeout，超时即抛错并断连。
     timeout = 60
 
+    # ── V6.5 R33：任何请求都必须收到一个响应 ───────────────────────────────
+    # 缺陷（实测）：`do_POST` 的 try/except 只包住路由分发本身，鉴权、
+    # Content-Length 解析、body 读取、JSON 解析和引擎束创建都在它**外面**；
+    # `do_GET` 更是完全没有 try。这些位置抛异常时 socketserver 只在服务端打印
+    # 一段 traceback 就关闭连接，客户端拿到 **0 字节**——curl 报 `000`、Electron
+    # 侧报 `net::ERR_EMPTY_RESPONSE`，没有任何原因码可显示，而 /health 一路正常，
+    # 于是排障方向被完全带偏。实测反例：`Content-Length: abc` 即触发
+    # `ValueError: invalid literal for int()`，响应体为 b''。
+    # 这里统一兜底：只要还没开始写响应，就回一个结构化 500。
+
+    def _response_started(self) -> bool:
+        return getattr(self, '_cognig_response_started', False)
+
+    def _mark_response_started(self) -> None:
+        self._cognig_response_started = True
+
+    def _guard(self, label: str, handler) -> None:
+        try:
+            handler()
+        except Exception as exc:
+            traceback.print_exc()
+            if self._response_started():
+                # 已经写出过响应头/体，再追加只会污染报文；如实断开由客户端超时处理。
+                self.close_connection = True
+                return
+            try:
+                self._send_error(500, f'{label} 处理失败（{type(exc).__name__}）: {exc}')
+            except Exception:
+                self.close_connection = True
+
     def do_POST(self):
+        self._guard('POST ' + str(getattr(self, 'path', '')), self._handle_post)
+
+    def do_GET(self):
+        self._guard('GET ' + str(getattr(self, 'path', '')), self._handle_get)
+
+    def _handle_post(self):
         # 本地鉴权：token 不匹配则拒绝（开发模式下 ML_AUTH_TOKEN 为空则跳过）
         if ML_AUTH_TOKEN:
             token = self.headers.get('X-ML-Token', '')
@@ -634,7 +683,7 @@ class MLHandler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self._send_error(500, str(e))
 
-    def do_GET(self):
+    def _handle_get(self):
         # 本地鉴权
         if ML_AUTH_TOKEN:
             token = self.headers.get('X-ML-Token', '')
@@ -654,6 +703,7 @@ class MLHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, data: dict):
         response = json.dumps(data, ensure_ascii=False).encode('utf-8')
+        self._mark_response_started()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(response)))
@@ -661,7 +711,19 @@ class MLHandler(BaseHTTPRequestHandler):
         self.wfile.write(response)
 
     def _send_error(self, code: int, message: str):
-        response = json.dumps({'error': message}, ensure_ascii=False).encode('utf-8')
+        # R33：错误响应带上当前 readiness，让调用方不必再猜"是不是 ML 没起来"。
+        payload = {'error': message}
+        # 只在服务端故障（5xx）时附带；鉴权失败等 4xx 不向未通过鉴权的调用方吐露状态。
+        if code >= 500:
+            try:
+                snapshot = _training_engine._readiness_snapshot()
+                payload['service_state'] = snapshot.get('service_state')
+                payload['readiness_code'] = snapshot.get('readiness_code')
+                payload['readiness_message'] = snapshot.get('readiness_message')
+            except Exception:
+                pass  # readiness 取不到不得反过来吃掉这次错误响应
+        response = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        self._mark_response_started()
         self.send_response(code)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(response)))

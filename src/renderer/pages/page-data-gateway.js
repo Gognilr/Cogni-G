@@ -3113,6 +3113,8 @@ function _dgQualityAdmissionCard(admissionError) {
       '<div><label style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('训练候选（留痕对象）')) + '</label>' +
         '<select class="gw-select" style="min-width:280px" ' + gwAction.on('change', 'dg.qSetCandidate') + '>' + candOpts + '</select></div>' +
       '<button class="gw-btn" ' + gwAction('dg.qOpenDetail') + '>' + escapeHtml(t('技术全文')) + '</button>' +
+      // R30：质量例外此前只能看不能处理。这里是它们的处理入口（管理员 + 二次验证）。
+      '<button class="gw-btn" ' + gwAction('dg.qOpenResolve') + '>' + escapeHtml(t('处理质量例外')) + '</button>' +
     '</div>' +
     l1 +
     (actions ? '<div style="margin-top:10px">' + actions + '</div>' : '') +
@@ -3298,6 +3300,81 @@ window.dgQApproveConfirm = async function () {
   }
 };
 
+// ── R30：质量例外处理抽屉 ────────────────────────────────────────────────────
+// 三年语料里 99% 的例外挂在导入回执/字段序列上、没有生产批次绑定，批次卡上的处理
+// 入口够不着它们。这里按"未处理"列出并勾选处理；处理结论以选择为主，"其他"才填文字。
+window.dgQOpenResolve = async function () {
+  var r = null;
+  try { r = await window.api.dataQuality.listEvents({ resolved: false, limit: 200 }); } catch (e) { r = null; }
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('读取质量例外失败')), 'error'); return; }
+  var events = r.data || [];
+  var cell = 'padding:5px 8px;border-bottom:1px solid var(--border)';
+  var rows = events.map(function (e) {
+    return '<tr>' +
+      '<td style="' + cell + '"><input type="checkbox" data-dgq-id="' + escapeHtml(String(e.id)) + '"></td>' +
+      '<td style="' + cell + '">' + escapeHtml(t(_dgQEventLabel(e.event_type))) + '</td>' +
+      '<td style="' + cell + '">' + escapeHtml(e.severity) + '</td>' +
+      '<td style="' + cell + '">' + escapeHtml(e.field_code || '—') + '</td>' +
+      '<td style="' + cell + '">' + escapeHtml((e.created_at || '').slice(0, 19)) + '</td>' +
+    '</tr>';
+  }).join('');
+  gwDrawer({
+    title: t('处理质量例外'),
+    subtitle: t('只列出未处理的例外（最多 200 条）；处理会写入处理人、处理时刻与审计留痕'),
+    width: '680px',
+    body: (rows
+      ? '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:calc(12px*var(--font-scale))">' +
+        '<thead><tr>' +
+        ['', t('例外类型'), t('严重度'), t('字段'), t('发生时间')].map(function (h) {
+          return '<th style="text-align:left;padding:5px 8px;border-bottom:1px solid var(--border)">' + escapeHtml(h) + '</th>';
+        }).join('') + '</tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<div style="color:var(--text-secondary);font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('当前没有未处理的质量例外')) + '</div>') +
+      (rows
+        ? '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+          '<select class="gw-select" id="dgQResolveReason" style="min-width:280px">' +
+          '<option value="' + escapeHtml(t('已复核原始数据，判定为可接受偏差')) + '">' + escapeHtml(t('已复核原始数据，判定为可接受偏差')) + '</option>' +
+          '<option value="' + escapeHtml(t('已重新采集并覆盖异常数据')) + '">' + escapeHtml(t('已重新采集并覆盖异常数据')) + '</option>' +
+          '<option value="' + escapeHtml(t('已按偏差处理流程闭环')) + '">' + escapeHtml(t('已按偏差处理流程闭环')) + '</option>' +
+          '<option value="__other__">' + escapeHtml(t('其他（请补充说明）')) + '</option>' +
+          '</select>' +
+          '<input class="form-input" id="dgQResolveNote" style="min-width:280px" placeholder="' + escapeHtml(t('选择"其他"时填写处理说明')) + '">' +
+          '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.qResolveConfirm') + '>' + escapeHtml(t('标记已处理')) + '</button>' +
+          '</div>'
+        : '')
+  });
+};
+
+window.dgQResolveConfirm = async function () {
+  var boxes = document.querySelectorAll('input[data-dgq-id]');
+  var ids = [];
+  for (var i = 0; i < boxes.length; i++) {
+    if (boxes[i].checked) ids.push(String(boxes[i].getAttribute('data-dgq-id')));
+  }
+  if (!ids.length) { showToast(t('请先勾选要处理的质量例外'), 'error'); return; }
+  var reasonEl = document.getElementById('dgQResolveReason');
+  var reason = reasonEl ? String(reasonEl.value || '') : '';
+  var noteEl = document.getElementById('dgQResolveNote');
+  var note = noteEl ? String(noteEl.value || '').trim() : '';
+  if (reason === '__other__') {
+    if (!note) { showToast(t('选择"其他"时必须填写处理说明'), 'error'); return; }
+    reason = note;
+  } else if (note) {
+    reason = reason + '：' + note;
+  }
+  if (!reason) { showToast(t('请选择处理结论'), 'error'); return; }
+  var token = await requestCapabilityToken('data.quality.event.resolve',
+    t('处理质量例外会改变未解决例外计数并影响训练准入口径，请输入密码确认'));
+  if (!token) return;
+  var r = await window.api.dataQuality.resolveEvents(ids, reason, token);
+  if (r && r.ok) {
+    showToast(t('已处理 {n} 条质量例外。', { n: r.data.resolved }), 'success');
+    _dgQualityReload();
+    if (window.GwPipelineShell) window.GwPipelineShell.notifyMutation();
+  } else {
+    showToast(gwApiErr(r, t('处理质量例外失败')), 'error');
+  }
+};
+
 // B4: 状态记忆
 window['getPageState_page-data-gateway'] = function() {
   return { tab: _dgActiveTab };
@@ -3377,6 +3454,8 @@ gwRegisterActions({
   'dg.qSetPurpose': function (el) { window.dgQSetPurpose(el.value); },
   'dg.qSetCandidate': function (el) { window.dgQSetCandidate(el.value); },
   'dg.qOpenDetail': function () { window.dgQOpenDetail(); },
+  'dg.qOpenResolve': function () { window.dgQOpenResolve(); },
+  'dg.qResolveConfirm': function () { window.dgQResolveConfirm(); },
   'dg.qApprove': function () { window.dgQApprove(); },
   'dg.qApproveConfirm': function () { window.dgQApproveConfirm(); },
 });

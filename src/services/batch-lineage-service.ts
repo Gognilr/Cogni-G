@@ -1,6 +1,7 @@
 /** V6.0 F2：已实体化生产批次的确认与可追溯批次卡。 */
 import { getDatabase } from '../main/database';
 import { computeBatchQualitySummary, persistableGrade } from './batch-quality-summary';
+import { resolveQualityEvents } from './data-quality-event-service';
 
 export interface ConfirmBatchInput {
   batch_id: string;
@@ -132,6 +133,26 @@ class BatchLineageService {
     })();
   }
 
+  /**
+   * 质量重评后的正式抄录入口。
+   *
+   * 合成工厂先建立批次，再由导入/H1 质量服务补齐质量评估；这里复用与确认门
+   * 完全相同的 batch-quality-summary 口径刷新批次等级，不让 seed-factory 直接
+   * UPDATE 质量列，也不把历史的 A/B/C 初始占位当成最终质量结论。
+   */
+  refreshQualityGrade(batchId: string): string | null {
+    const target = id(batchId, 'batch_id');
+    const db = getDatabase();
+    return db.transaction(() => {
+      const exists = db.prepare('SELECT 1 FROM production_batches WHERE id=?').get(target);
+      if (!exists) throw new Error('生产批次不存在');
+      const grade = persistableGrade(computeBatchQualitySummary(db, target).worstGrade);
+      db.prepare('UPDATE production_batches SET data_quality_grade=?,updated_at=? WHERE id=?')
+        .run(grade, new Date().toISOString(), target);
+      return grade;
+    })();
+  }
+
   bindQualityEvents(batchId: string, eventIds: string[]): { bound: number } {
     const target = id(batchId, 'batch_id'); const ids = [...new Set(eventIds.map(x => id(x, 'event_id')))];
     if (!ids.length) throw new Error('至少选择一条质量例外');
@@ -170,6 +191,26 @@ class BatchLineageService {
       }
       return { bound: db.prepare(`UPDATE data_quality_events SET batch_id=? WHERE id IN (${marks})`).run(target, ...ids).changes };
     })();
+  }
+
+  /**
+   * R30：批次卡上的质量例外处理入口。
+   *
+   * 只负责「限定在本批次」这一层语义；处理本身走 data-quality-event-service 的唯一实现，
+   * 避免同一张表出现两套写语义（数据质量域另有覆盖无批次绑定例外的入口）。
+   */
+  resolveQualityEvents(
+    batchId: string,
+    eventIds: string[],
+    resolvedBy: string,
+  ): { resolved: number; alreadyResolved: number; resolved_at: string } {
+    const target = id(batchId, 'batch_id');
+    const db = getDatabase();
+    return db.transaction(() => resolveQualityEvents(db, {
+      eventIds,
+      resolvedBy,
+      scopeBatchId: target,
+    }))();
   }
 }
 export const batchLineageService = new BatchLineageService();

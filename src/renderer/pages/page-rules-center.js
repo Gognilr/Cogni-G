@@ -458,12 +458,19 @@ window.viewRuleDetail = async function(ruleId) {
       var evidenceRejected = Number(evidence.rejected_count || 0);
       var evidenceTotal = Number(evidence.total_count || 0);
       var evidenceRate = Math.round(Number(evidence.rejection_rate || 0) * 100);
-      body += '<div style="margin-top:12px;padding:10px;background:color-mix(in srgb, var(--warning) 9%, transparent);border:1px solid color-mix(in srgb, var(--warning) 28%, transparent);border-radius:4px;font-size:calc(12px * var(--font-scale))">' +
+      var evidenceScopeCode = rule.target_scope_code || evidence.action_target_code;
+      var evidenceScopeName = _resolveScopeName(rule.target_scope_type || 'metric', evidenceScopeCode);
+      // 详情面板不能把内部 field_code 当作人话名称；映射缺失时也不回退裸码。
+      var evidenceTargetLabel = evidenceScopeName && evidenceScopeName !== evidenceScopeCode
+        ? evidenceScopeName : t('未映射指标');
+      var evidenceDirectionLabel = actionDirectionLabel(evidence.action_direction);
+      var evidenceSourceCount = Number(evidence.source_recommendation_count || 0);
+      body += '<div class="rejection-evidence-panel" style="margin-top:12px;padding:10px;background:color-mix(in srgb, var(--warning) 9%, transparent);border:1px solid color-mix(in srgb, var(--warning) 28%, transparent);border-radius:4px;font-size:calc(12px * var(--font-scale))">' +
         '<div style="font-weight:600;margin-bottom:6px">' + t('当前驳回证据') + ' · ' + t('实时聚合') + '</div>' +
-        '<div>' + escapeHtml(t('目标')) + '：' + escapeHtml(evidence.action_target_code) +
-          '　' + escapeHtml(t('方向')) + '：' + escapeHtml(evidence.action_direction) + '</div>' +
-        '<div>' + escapeHtml(t('驳回')) + '：' + escapeHtml(String(evidenceRejected) + '/' + String(evidenceTotal) + ' (' + String(evidenceRate) + '%)') +
-          '　' + escapeHtml(t('来源')) + '：' + escapeHtml(String(Number(evidence.source_recommendation_count || 0))) + ' ' + escapeHtml(t('建议数')) + '</div>' +
+        '<div>' + escapeHtml(t('目标')) + '：' + escapeHtml(evidenceTargetLabel) +
+          '　' + escapeHtml(t('方向')) + '：' + escapeHtml(evidenceDirectionLabel) + '</div>' +
+        '<div>' + escapeHtml(t('当前语料驳回')) + '：' + escapeHtml(String(evidenceRejected) + '/' + String(evidenceTotal) + ' (' + String(evidenceRate) + '%)') +
+          '　' + escapeHtml(t('触发时锚定来源')) + '：' + escapeHtml(String(evidenceSourceCount)) + ' ' + escapeHtml(t('条建议')) + '</div>' +
       '</div>';
     }
     var footer = '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('关闭') + '</button>' +
