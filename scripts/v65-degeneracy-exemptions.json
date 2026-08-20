@@ -101,7 +101,7 @@
       "check": "constant_column",
       "table": "label_pairings",
       "column": "paired_at",
-      "reason": "化验标签与特征的配对由 pairLabelsWithFeatures() 一次性执行，paired_at 是配对动作时刻。被配对的标签与窗口本身跨三年（win_start / sampled_at）。"
+      "reason": "化验标签与特征的配对由 pairLabelsWithFeatures() 一次性提交，paired_at 取建表默认值 datetime('now')，是记账列（何时把这批配对提交入池），生产上取当下即正确。业务时间由同表的 label_sampled_at 承载：本语料 8045 行铺满 1085 个不同日期、2023-09-01 ~ 生成日。该列此前卡在 1 秒边界上（跑进 1 秒报 constant_column、跑过 1 秒改报 time_collapse），生成器现已把它统一收敛到本次提交的最早实际时刻，恒定单值是确定结果而非计时偶然。"
     },
     {
       "id": "bulk-generation-performed-at",

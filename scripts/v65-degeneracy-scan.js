@@ -175,11 +175,30 @@ function loadExemptions(filePath) {
   });
 }
 
-/** 按 (check, table, column) 精确匹配；table/column 省略表示该维度不限定。 */
+/**
+ * 按 (check, table, column) 匹配；table/column 省略表示该维度不限定。
+ *
+ * 多条豁免同时匹配时**取最精确的那条**，不能按清单顺序取第一条。理由是收据里
+ * 的 `exemption_reason` 要能对得上被豁免的那一列：一条 `column:null` 的表级宽
+ * 豁免会把后来为具体列写的精确豁免整个盖住，于是①那条精确豁免被算成僵尸豁免
+ * （strict 口径下单独判红），②收据把该列归到一个理由里根本没提到它的条目上。
+ * 实测：`production_evidence_snapshots.blocked_reason_code` / `blocked_dims`
+ * 被 `evidence-snapshot-lifecycle-nulls` 吸收，而那条的理由逐列列举的是
+ * invalidated_at / recommendation_id 等，与这两列无关。
+ */
 function matchExemption(exemptions, finding) {
-  return exemptions.find(entry => entry.check === finding.check
-    && (entry.table === null || entry.table === finding.table)
-    && (entry.column === null || entry.column === finding.column)) || null;
+  let best = null;
+  let bestScore = -1;
+  for (const entry of exemptions) {
+    if (entry.check !== finding.check) continue;
+    if (entry.table !== null && entry.table !== undefined && entry.table !== finding.table) continue;
+    if (entry.column !== null && entry.column !== undefined && entry.column !== finding.column) continue;
+    // 精确列 > 精确表 > 全通配；同分保留先出现的那条（清单顺序稳定）。
+    const score = (entry.column === null || entry.column === undefined ? 0 : 2)
+      + (entry.table === null || entry.table === undefined ? 0 : 1);
+    if (score > bestScore) { best = entry; bestScore = score; }
+  }
+  return best;
 }
 
 // ─────────────────────────────────── 扫描主体 ───────────────────────────────────

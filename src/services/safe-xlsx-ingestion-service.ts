@@ -85,7 +85,23 @@ const boundedPositiveInt = (raw: unknown, fallback: number, ceiling: number): nu
   return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, ceiling) : fallback;
 };
 
-function sameFileIdentity(left: fs.Stats, right: fs.Stats): boolean {
+/**
+ * 文件身份比较必须走 `bigint` 形态的 stat。
+ *
+ * 🔴 用 `fs.Stats`（Number 形态）的 `ino` 比较在 Windows 上会**静默放过换文件攻击**：
+ * NTFS 的 File ID 是 `(序列号 << 48) | MFT 记录号`，实测量级 ~9.5e15，**超过
+ * `Number.MAX_SAFE_INTEGER`（9007199254740991）**，转成 double 后 ulp 为 2；而先后创建
+ * 的两个文件 MFT 记录号往往只差 1，四舍五入落到同一个 double 上。实测 400 组并存文件对
+ * 里有 **18 组（4.5%）** 真实 File ID 相差 1、Number 形态却完全相等——此时本函数对
+ * **两个不同的文件**返回 true，open 后被替换的文件会被当成同一个文件放行。
+ *
+ * 这不是理论风险：`test/p0b-safe-xlsx.js` 的竞争夹具在完整 `verify` 中就这样漏过一次
+ * （`parseFile()` 根本没抛错），单跑几十轮却复现不了——因为它取决于当时 MFT 分配到的
+ * 记录号是否恰好落在同一个 double 桶里。
+ *
+ * `dev` 在 Windows 上是卷序列号（32 位），本身不会溢出，但一并用 BigInt 比较更省心。
+ */
+function sameFileIdentity(left: fs.BigIntStats, right: fs.BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
@@ -143,8 +159,12 @@ function readBoundedRegularFile(filePath: string, maxBytes: number): {
     }
     assertNoLinkOrReparsePathComponents(resolved);
     const realPath = fs.realpathSync.native(resolved);
-    const finalStat = fs.statSync(realPath);
-    if (!finalStat.isFile() || !sameFileIdentity(opened, finalStat)) {
+    // 身份比较一律用 bigint 形态（见 sameFileIdentity 注释）。`opened` 仍保留 Number
+    // 形态供上面的 size 判定使用——它取自 fd，不受路径竞争影响；这里对同一个 fd 再取一次
+    // bigint stat 不引入新的竞争窗口，而路径侧仍然只 stat 一次。
+    const finalStat = fs.statSync(realPath, { bigint: true });
+    const openedIdentity = fs.fstatSync(fd, { bigint: true });
+    if (!finalStat.isFile() || !sameFileIdentity(openedIdentity, finalStat)) {
       throw new SafeXlsxError('XLSX_FILE_CHANGED', 'Excel 文件在打开后被替换或重定向');
     }
 

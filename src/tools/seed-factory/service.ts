@@ -1918,6 +1918,23 @@ export class SeedFactoryService {
         },
         excludedFeatureFields,
       });
+      // `label_pairings.paired_at` 没有被服务层显式赋值，取的是建表默认值
+      // `datetime('now')`——它是**记账列**（"谁在什么时候把这批配对提交入池"），
+      // 业务时间由同表的 `label_sampled_at` 承载（本语料实测 8045 行铺满 1085 个
+      // 不同日期、2023-09-01 ~ 生成日）。生产上 paired_at 取当下是正确行为，不改。
+      //
+      // 但整包配对是**一次批量提交**，8045 行恰好卡在 1 秒边界上：跑进 1 秒→单值
+      // 触发 constant_column，跑过 1 秒→双值改触发 time_collapse。R26 退化扫描的
+      // 结论因此取决于机器快慢，而两种走向各需一条豁免、必然留下一条僵尸豁免
+      // （strict 口径下僵尸豁免单独判红）。这里统一收敛到本次提交的**最早实际时刻**
+      // （不是编造的时间，是真实观测到的那一刻），让"批量生成瞬间完成"从偶然变成
+      // 明确事实，扫描结果随之确定：恒定单值 → 只报 constant_column，由
+      // `bulk-generation-paired-at` 消化。
+      db.prepare(`UPDATE label_pairings SET paired_at=(
+                    SELECT MIN(paired_at) FROM label_pairings
+                     WHERE window_id IN (SELECT window_id FROM steady_state_windows WHERE pack_id=?))
+                  WHERE window_id IN (SELECT window_id FROM steady_state_windows WHERE pack_id=?)`)
+        .run(PACK_ID, PACK_ID);
       // R30：质量例外的处理必须发生在评估之后；放在任务链之前，让批次等级刷新与
       // 训练准入看到的都是"已处理/待处理"的最终状态，而不是事后补一笔。
       const resolvedQualityEvents = this.resolveSeedQualityEvents(users);

@@ -264,7 +264,7 @@
     "test:v65-r42-blocked-semantics": "electron --no-sandbox test/v65-r42-blocked-semantics.js",
     "test:v65-r43-blocked-reason": "electron --no-sandbox test/v65-r43-blocked-reason-projection.js",
     "test:v65-delivery-routing": "node test/v65-delivery-routing.js",
-    "test:v65-light": "npm run test:v65-delivery-routing && npm run test:v65-s1-seed-defect && npm run test:v65-s2-seed-entry && npm run test:v65-s6-demo-isolation && npm run test:v65-r37-transient-state && npm run test:v65-r40-economic-quantity && npm run test:v65-r42-blocked-semantics && npm run test:v65-r43-blocked-reason",
+    "test:v65-light": "npm run test:v65-delivery-routing && npm run test:v65-r26-degeneracy-scan && npm run test:v65-s1-seed-defect && npm run test:v65-s2-seed-entry && npm run test:v65-s6-demo-isolation && npm run test:v65-r37-transient-state && npm run test:v65-r40-economic-quantity && npm run test:v65-r42-blocked-semantics && npm run test:v65-r43-blocked-reason",
     "test:v65-r45-uncertainty-bounds": ".\\ml\\.venv\\Scripts\\python.exe test\\v65-r45-uncertainty-bounds.py",
     "test:v65-r46-adaptive-uq": ".\\ml\\.venv\\Scripts\\python.exe test\\v65-r46-adaptive-uq-calibration.py",
     "test:v65-heavy": "npm run test:v65-s3-s5-corpus && npm run test:v65-s7-s10-capability && npm run test:v65-s11-economic-audit && npm run test:v65-s12-delivery && npm run test:v65-r33-ml-artifact-window && npm run test:v65-r41-evidence-mv && npm run test:v65-r45-uncertainty-bounds && npm run test:v65-r46-adaptive-uq",

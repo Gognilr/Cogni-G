@@ -112,6 +112,8 @@ V6.4 收口的是「仓库门全绿但功能是死的」。本轮暴露的是下
 | **R45** | ✅ | P2 | `aleatoric_uncertainty` 会算出**负数**（G1 在线基线实测 `-0.0027`）：`training.py` 里它只夹上界 `min(1.0,…)`，而紧邻的 `epistemic` 两端都夹——不对称即漏写；分位数交叉（q90 < q10）时裸差值为负，且负宽度会与正常项互相抵消，伪装成「零噪声」 | R39 | TC65-R45-UNCERTAINTY-BOUNDS | Opus ⚠ |
 | **R46** | ✅ | **P1** | **H5 自适应不确定性校准从未真正生成过**：`build_adaptive_calibration()` 写成 `list(y_values or [])`，而调用方传的是 numpy 数组——`array or []` 触发 `__bool__` 必抛 `ValueError: truth value of an array ... is ambiguous`，异常被调用点 `except` 吞成 `ADAPTIVE_CALIBRATION_BUILD_FAILED` 状态位，每次训练静默回退到既有区间 | R39 | TC65-R46-ADAPTIVE-UQ | Opus ⚠ |
 | **R47** | ⬜ | **P1** | R46 修复激活的 H5 自适应校准路径**本身不可复现**：修复前空闲两轮实际输出逐字节相同，修复后三轮两两相差 28/29 个字段（全部集中在预测期及其下游，`metrics.train` 与 `contract.*` 零变化）。**现为 R39 前置①的全部内容**； 已实测：同一模型连续预测 4 次逐字节相同，**不确定性只在训练环节、不在推理环节**，故不阻断出包，只阻断 G1 golden 重标定 | R46 | 待建（TC65-R47-UQ-DETERMINISM） | Opus ⚠ |
+| **R49** | ✅ | 🔴 **P0** | `safe-xlsx-ingestion-service` 的**换文件（TOCTOU）防护会静默失效**：`sameFileIdentity()` 比较 Number 形态的 `ino`，而 Windows 的 NTFS File ID 实测量级 ~9.5e15 **超过 `Number.MAX_SAFE_INTEGER`**，double 的 ulp 为 2、相邻创建的两个文件记录号常只差 1 → **两个不同文件的 `ino` 完全相等**，open 后被替换的文件被当成同一个文件放行。实测 400 组并存文件对中 **18 组（4.5%）** 如此 | — | `test/p0b-safe-xlsx.js`（新增确定性 ino 碰撞反例，4.5% → 100% 必现） | Opus |
+| **R48** | ✅ | **P1** | 出包前重生成语料时 R26 退化扫描判红，暴露**两个独立缺陷**：①`label_pairings.paired_at` 卡在 1 秒边界上，跑进 1 秒报 `constant_column`、跑过 1 秒改报 `time_collapse`，**扫描结论取决于机器快慢**且两种走向各需一条豁免、必留一条僵尸；②豁免匹配按清单顺序取第一条，一条 `column:null` 的表级宽豁免把 R43 为 `blocked_reason_code`/`blocked_dims` 写的精确豁免整个盖住，导致收据把列归到说不通的理由上、精确豁免被当成僵尸判红 | R26/R43 | TC65-DEGENERACY-SCAN（新增豁免优先级反例） | Opus |
 
 说明：
 
@@ -1341,6 +1343,53 @@ R15/R16 的实现经独立复算成立：R15 的四组 target/direction 全部�
 - **修法**：把这四张按**子→父**顺序（过程值 → 装置 → 工段 → 区）补进 `demo-data-service.ts` 的清理，插在 `deleteMarked('analysis_tasks')` 之前。**只补这四张**——它们正是 `historian-import-service.fillTaskFromWindowStats()` 会写的全部表（实测 `INSERT INTO` 只有这四条），不多删也不少删。
 - **反例双向坐实**：摘掉这四行重新编译 → S6 exit `1`，报文即 `FOREIGN KEY constraint failed`；还原重编译 → exit `0`，`markerResidue=0`、`originResidue={"total":0,"byTable":{}}`、`result=GREEN`。
 - **与 R41 同型**：两条都不是新写的 bug，而是**并行改动把一条从没被行使过的路径第一次真正跑起来**，潜伏缺陷才现形（R41 是"宣称对某 MV 给建议却没冻结它的当值"，R44 是"清理服务从没见过带六层事实的合成库"）。
+
+### R49 · 换文件防护因 `ino` 精度丢失而静默失效（2026-08-20，Claude Opus 5）
+
+🔴 **入口是一次"未复现的偶发失败"，查下去是真缺陷，不是 flaky。**
+
+- **起点**：接链后第一次完整 `verify` 停在 `test/p0b-safe-xlsx.js` 的 TOCTOU 竞争夹具，`parseFile()` **根本没抛错**。单跑 **30/30 通过**，第三次 `verify` 也未复现。两次 `verify` 日志到该行前**逐字节相同**——同代码同夹具，只有结果不同。
+- **先排除的三条**（都实测，不是推断）：①单跑 30 轮、②CPU+I/O 满载下简化复现 40 轮、③"Windows 上 `ino` 恒 0" —— 本机实测 `ino` 可区分、open 后 rename 换文件确实判为身份不同。
+- **根因**：`sameFileIdentity()` 比较的是 `fs.Stats` 的 **Number 形态 `ino`**。Windows 的 NTFS File ID 是 `(序列号 << 48) | MFT 记录号`，实测量级 **~9.5e15，已超过 `Number.MAX_SAFE_INTEGER`（9007199254740991）**，转 double 后 **ulp = 2**；而先后创建的两个文件 MFT 记录号往往**只差 1**，四舍五入落进同一个 double 桶。
+
+  ```
+  真实 File ID: 9570149209539972 / 9570149209539973   （差 1）
+  Number 形态:  9570149209539972 / 9570149209539972   （相等）
+  ```
+
+- **实测发生率**：按夹具同样的方式（`copyFileSync` 连造两个并存文件）取 **400 组**，其中 **18 组（4.5%）** 真实 File ID 不同而 Number 形态相等，最小真实差值为 `1`。这解释了为什么"单跑复现不了、跑完整 verify 偶尔中招"——命中与否取决于当时 MFT 分配到的记录号是否落在同一个桶里。
+- **影响面**：`sameFileIdentity()` 对**两个不同的文件返回 true**，即 open 之后被替换的文件被当成同一个文件放行——**这是一条安全控制的静默失效，不是测试问题**。全仓 grep `\.ino`，该模式**仅此一处**（另一处是本轮新加的诊断输出）。
+- **修法**：身份比较改用 `bigint` 形态精确比较（`fs.statSync(realPath, { bigint: true })` + `fs.fstatSync(fd, { bigint: true })`）。`opened` 仍保留 Number 形态供 size 判定使用——它取自 fd，不受路径竞争影响；对同一 fd 再取一次 bigint stat 不引入新竞争窗口，路径侧仍然只 stat 一次。**未改动 size / isFile / 软链接 / reparse 任何一条既有判定。**
+- **反例把 4.5% 变成 100%**：新增夹具直接喂一对「真实值差 1、Number 形态相等」的 ino（`9570149209539972n` / `...73n`），并**先断言这对前提成立**（两值不等 + Number 形态相等），否则这条反例逼不出精度问题。只覆写 `ino`，size/mode/isFile 沿用真实 stat，避免顺带放宽别的判定。
+  - **先证红**：把 dist 里两处 `{ bigint: true }` 摘掉（即修复前写法）→ exit `1`，报文与当初那次神秘失败**完全一致**（`应拒绝并返回 XLSX_FILE_CHANGED`）。还原 → exit `0`，**连跑 10 轮 10 绿**。
+- **顺带补上的诊断**：原断言只说"应拒绝并返回 XLSX_FILE_CHANGED"，无法区分「夹具没换成」与「换了但没检出」，而这两者根因完全不同——这正是当初无法定位的原因。现在失败会带出 `replacedAfterOpen` / `swapError` / 观测到的 open 调用 / 三个文件各自的 ino。**断言强度未变**。
+
+### R48 · 出包重生成语料时 R26 判红暴露的两个独立缺陷（2026-08-20，Claude Opus 5）
+
+发现路径：用户要求"重生成语料 + 出包"，第一次 R6 交付门实跑 **落盘 exit `1`**（后台通知报 0，仍是那个已知陷阱），阻断点为 `TC65-DEGENERACY-SCAN` = `RED`。两条缺陷此前从未被行使过——8-18 那轮语料生成恰好跑进了 1 秒内，而 R43 的两条精确豁免是 8-19 才写下、从没进过一次真实交付跑。
+
+**缺陷① `label_pairings.paired_at` 的结论取决于机器快慢**
+
+- 实测未决项：`time_collapse label_pairings.paired_at`，8045 行跨度 `0.0000` 天（06:11:56 ~ 06:11:57），门槛 ≥ 1 天。
+- **先判定"是不是真缺陷"**：`label_pairings` 的业务时间由 `label_sampled_at` 承载，实测 **8045 行铺满 1085 个不同日期、2023-09-01 ~ 生成日**；`paired_at` 全仓只在建表语句里出现一次（`DEFAULT (datetime('now'))`），**无任何代码读取**，不参与哈希/外键/枚举。它是记账列，与已有 9 条 `time_collapse` 豁免（`imported_at`/`assessed_at`/`computed_at`/`performed_at` …）完全同类。**生产上取当下是正确行为，不改产品代码。**
+- **真正的缺陷在于不确定**：整包配对是一次批量提交，8045 行恰好卡在 1 秒边界——跑进 1 秒→单值触发 `constant_column`，跑过 1 秒→双值改触发 `time_collapse`。两种走向各需一条豁免，而**未命中的豁免在 `--strict-exemptions`（交付口径）下单独就判红**（`test/v65-r26-degeneracy-scan.js:184`：unresolved=0 仍 RED），所以无论怎么配都必留一条僵尸。
+- **修法**：`seed-factory/service.ts` 在 `pairLabelsWithFeatures()` 之后，把本包范围内的 `paired_at` 统一收敛到**本次提交的最早实际时刻**（`MIN(paired_at)`，是真实观测值不是编造时间）。"批量生成瞬间完成"从偶然变成明确事实，扫描随之确定：恒定单值 → 只报 `constant_column`，由既有 `bulk-generation-paired-at` 消化。同时把该豁免的理由改写为指名 `label_sampled_at` 承载业务时间并记录实测跨度。
+- **重生成后实测**：`paired_at` 8045 行 **distinct=1**；`label_sampled_at` 仍 1085 天不变。
+
+**缺陷② 宽豁免把精确豁免整个盖住（门自身的缺陷）**
+
+- `matchExemption()` 用 `Array.find` **按清单顺序取第一条**。`production_evidence_snapshots.blocked_reason_code` / `blocked_dims`（各 2225 行全 NULL）被表级宽豁免 `evidence-snapshot-lifecycle-nulls` 抢先吸收，而那条的理由逐列列举的是 `invalidated_at` / `recommendation_id` 等，**根本没提这两列**。
+- **两层后果**：①收据把这两列归到一个说不通的理由上（收据的可追问性直接失效）；②R43 为它们写的两条精确豁免永远不被命中，在交付口径下当成僵尸判红。
+- **修法**：改为**取最精确的匹配**（精确列 2 分 > 精确表 1 分 > 全通配 0 分，同分保留先出现的）。
+- **反例（新增进 TC65-DEGENERACY-SCAN）**：红态夹具上同时挂宽豁免 `fixture-wide-null`（**故意排在前面**）与精确豁免 `fixture-precise-note`，断言发现必须归给精确那条、且精确那条不得进 `unused_exemptions`。**先证红**：把 `matchExemption` 换回取第一条 → exit `1`，报文 `同时命中时必须归给精确豁免，实际归给了 fixture-wide-null`；还原 → exit `0`。
+- **只读复核坐实**：用修好的匹配器重扫第一份（未重生成的）语料，两列已分别归到 `evidence-snapshot-blocked-reason-projection-null` / `evidence-snapshot-blocked-dims-projection-null`，那两条僵尸消失，只剩 `paired_at` 一条未决——与上述分工完全吻合。
+
+**缺陷③（同轮发现）：这道门根本不在任何链里**
+
+- 本轮完整 `verify` 日志里 `TC65-DEGENERACY-SCAN` 命中 **0 次**；`package.json` 中 `test:v65-r26-degeneracy-scan` **不被任何脚本引用**。唯一跑过扫描器的是手工调用、同样不在链内的 R6 交付门，且它直接 spawn `scripts/v65-degeneracy-scan.js`、**绕过夹具门**——所以缺陷②的匹配逻辑从来没被任何断言守过。
+- **修法**：接入 `test:v65-light`（→ `test:quality-gates` → `verify:body` → `verify`），排在 `test:v65-delivery-routing` 之后。
+
+**与 R41/R44 同型**：三条都不是新写的 bug，而是**一次真实执行第一次把某条从没被行使过的路径跑起来**，潜伏缺陷当场现形。
 
 ### R47 · R46 修复激活的 H5 自适应校准路径本身不可复现（2026-08-20，Claude Opus 5）
 

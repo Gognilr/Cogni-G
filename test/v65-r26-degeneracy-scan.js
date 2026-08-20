@@ -189,6 +189,30 @@ try {
   assert.strictEqual(cleanStrict.status, 0,
     `删掉僵尸豁免后交付口径应转绿：${JSON.stringify(cleanStrict.receipt && cleanStrict.receipt.unused_exemptions)}`);
 
+  // ── 一条发现同时命中宽豁免与精确豁免时，必须归给精确的那条 ──
+  // 反例来自真实交付：`production_evidence_snapshots.blocked_reason_code` /
+  // `blocked_dims` 的全 NULL 发现被一条 `column:null` 的表级宽豁免抢先吸收，
+  // 而那条宽豁免的理由逐列列举的是 invalidated_at / recommendation_id，与这两列
+  // 无关。后果有两层：①收据把列归到一个说不通的理由上；②R43 专门为它们写的精确
+  // 豁免永远不被命中，在 --strict-exemptions 下当成僵尸判红。
+  // 宽豁免**故意排在前面**：按清单顺序取第一条的实现会在这里选中它而判负。
+  const precedencePaths = createFixture(path.join(tempDir, 'precedence'), true);
+  const precedenceExemptions = writeExemptions(path.join(tempDir, 'precedence'), [
+    ...FIXTURE_EXEMPTIONS,
+    { id: 'fixture-wide-null', check: 'all_null_column', table: 'demo_rows', column: null,
+      reason: '表级宽豁免：本夹具里另有若干可选列天然为空，与 note 无关。' },
+    { id: 'fixture-precise-note', check: 'all_null_column', table: 'demo_rows', column: 'note',
+      reason: '针对 note 这一列写下的精确豁免，理由与该列一一对应。' },
+  ]);
+  const precedence = runScanner(precedencePaths, precedenceExemptions);
+  const noteFinding = precedence.receipt.exempted_findings.find(
+    item => item.check === 'all_null_column' && item.table === 'demo_rows' && item.column === 'note');
+  assert.ok(noteFinding, 'note 全空的发现必须存在且被豁免');
+  assert.strictEqual(noteFinding.exemption_id, 'fixture-precise-note',
+    `同时命中时必须归给精确豁免，实际归给了 ${noteFinding.exemption_id}`);
+  assert.ok(!precedence.receipt.unused_exemptions.some(item => item.id === 'fixture-precise-note'),
+    '精确豁免被宽豁免盖住后会被误判成僵尸豁免');
+
   // ── 仓内豁免清单本身必须可加载且每条都有理由 ──
   const repoDocument = JSON.parse(fs.readFileSync(repoExemptions, 'utf8'));
   assert.ok(Array.isArray(repoDocument.exemptions), '仓内豁免清单格式无效');

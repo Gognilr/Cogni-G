@@ -219,23 +219,92 @@ async function runReparseFixture(label, createFixture, verifyFixture, state) {
     fs.copyFileSync(normal, replacement);
     const originalOpenSync = fs.openSync;
     let replacedAfterOpen = false;
+    // 观测到的 openSync 调用（路径 + 是否命中夹具判据），仅用于失败时定位。
+    const observedOpens = [];
+    let swapError = null;
     fs.openSync = function patchedOpenSync(file, flags, mode) {
       const opened = mode === undefined
         ? originalOpenSync.call(fs, file, flags)
         : originalOpenSync.call(fs, file, flags, mode);
-      if (!replacedAfterOpen && path.resolve(String(file)) === raced) {
+      const resolvedArg = path.resolve(String(file));
+      observedOpens.push({ path: resolvedArg, matched: resolvedArg === raced });
+      if (!replacedAfterOpen && resolvedArg === raced) {
         replacedAfterOpen = true;
-        fs.renameSync(raced, moved);
-        fs.renameSync(replacement, raced);
+        try {
+          fs.renameSync(raced, moved);
+          fs.renameSync(replacement, raced);
+        } catch (error) {
+          swapError = error;   // 记录后原样抛出，不改变原有行为
+          throw error;
+        }
       }
       return opened;
     };
+    let raceError;
     try {
-      await expectCode(() => safeXlsxIngestionService.parseFile(raced), 'XLSX_FILE_CHANGED');
+      try {
+        await safeXlsxIngestionService.parseFile(raced);
+      } catch (error) {
+        raceError = error;
+      }
     } finally {
       fs.openSync = originalOpenSync;
     }
+    // 断言强度不变，只是把「没抛错」和「抛了别的错」这两种失败的现场一起带出来：
+    // 光看「应拒绝并返回 XLSX_FILE_CHANGED」无法区分「夹具没换成」与「换了但没检出」，
+    // 而这两者的根因完全不同。
+    const raceDiagnostics = () => {
+      const inodeOf = (target) => {
+        try { return String(fs.statSync(target).ino); } catch { return null; }
+      };
+      return JSON.stringify({
+        replacedAfterOpen,
+        swapError: swapError ? `${swapError.code || ''} ${swapError.message}`.trim() : null,
+        observedOpens,
+        racedIno: inodeOf(raced),
+        movedIno: inodeOf(moved),
+        replacementIno: inodeOf(replacement),
+      });
+    };
+    assert(raceError, `应拒绝并返回 XLSX_FILE_CHANGED；夹具现场 ${raceDiagnostics()}`);
+    assert.strictEqual(raceError.errorCode, 'XLSX_FILE_CHANGED',
+      `错误码应稳定为 XLSX_FILE_CHANGED，实际 ${raceError.errorCode}；夹具现场 ${raceDiagnostics()}`);
     assert(replacedAfterOpen, '竞争替换夹具必须在同一 open 调用后执行');
+
+    // ── 换文件检测必须用精确（bigint）身份，不能用 Number 形态的 ino ──
+    // 上面那条竞争夹具能否抓到换文件，此前**取决于运气**：Windows 的 NTFS File ID 是
+    // `(序列号 << 48) | MFT 记录号`，实测量级 ~9.5e15 已超过 Number.MAX_SAFE_INTEGER，
+    // 转 double 后 ulp = 2，而先后创建的两个文件记录号常常只差 1 → 两个不同文件的
+    // Number 形态 ino 完全相等。实测 400 组并存文件对里 18 组（4.5%）如此，完整 verify
+    // 里也真的漏过一次（parseFile 根本没抛错），而单跑 30 轮复现不了。
+    // 这条夹具把那个 4.5% 变成 100%：直接喂一对「真实值差 1、Number 形态相等」的 ino。
+    const LOW_INO = 9570149209539972n;
+    const HIGH_INO = 9570149209539973n;
+    assert.notStrictEqual(LOW_INO, HIGH_INO, '夹具前提：两个 ino 必须是不同的文件');
+    assert.strictEqual(Number(LOW_INO), Number(HIGH_INO),
+      '夹具前提：这对 ino 在 Number 形态下必须相等，否则这条反例逼不出精度问题');
+
+    const collision = path.join(dir, 'ino-collision.xlsx');
+    fs.copyFileSync(normal, collision);
+    // 只改 ino，其余（size / mode / isFile）沿用真实 stat，避免顺带放宽别的判定。
+    const withIno = (stat, ino) => Object.create(stat, { ino: { value: ino, enumerable: true } });
+    const baseStatSync = fs.statSync;
+    const baseFstatSync = fs.fstatSync;
+    fs.statSync = function collidingStatSync(target, opts) {
+      const real = opts === undefined ? baseStatSync.call(fs, target) : baseStatSync.call(fs, target, opts);
+      if (path.basename(String(target)).toLowerCase() !== 'ino-collision.xlsx') return real;
+      return withIno(real, opts && opts.bigint ? HIGH_INO : Number(HIGH_INO));
+    };
+    fs.fstatSync = function collidingFstatSync(fd, opts) {
+      const real = opts === undefined ? baseFstatSync.call(fs, fd) : baseFstatSync.call(fs, fd, opts);
+      return withIno(real, opts && opts.bigint ? LOW_INO : Number(LOW_INO));
+    };
+    try {
+      await expectCode(() => safeXlsxIngestionService.parseFile(collision), 'XLSX_FILE_CHANGED');
+    } finally {
+      fs.statSync = baseStatSync;
+      fs.fstatSync = baseFstatSync;
+    }
 
     // Capture every bounded main-process read and ensure it uses the FD that
     // was opened for the selected file, not a second path-based open.
