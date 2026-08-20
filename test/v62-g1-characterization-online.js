@@ -33,6 +33,21 @@ const UPDATE = process.env.V62_G1_UPDATE_GOLDEN === '1';
 const FIXTURE_VERSION = 'v62.g1.online.v1';
 /** metrics 段的相对容差；超过即视为语义偏移而非数值噪声。 */
 const METRIC_RTOL = 0.05;
+/**
+ * R39：接近 0 的指标必须另给**绝对**容差下限，否则纯相对容差在数学上不可满足。
+ *
+ * 推导：本文件所有 metrics 走 `round(x, 4)`，量化步长 `1e-4`。要让 5% 相对容差
+ * 有可能被满足，需 `1e-4 / |期望| <= 0.05`，即 **`|期望| >= 0.002`**。低于这个量级
+ * 的冻结项，**一个舍入步就超容差**——例如 golden 里的 `reverse_infer.risk_score
+ * = 0.0002`，实测稳定为 `0.0003`，差一个量化步即 50% 相对偏差：它不是 flaky，是
+ * 永远不可能通过。原实现用 `scale = max(|期望|, 1e-6)`，等于没有下限。
+ *
+ * 取两个量化步（`2e-4`）：足以吸收舍入边界效应，又远小于真实语义漂移——实测的
+ * 负载相关摆动是 `risk_score` 0.0077→0.0244、`aleatoric` 量级 `1e-3`~`1e-2`，
+ * 都在 `2e-4` 之上，**不会被这个下限掩盖**。绝对容差只用来吸收量化噪声，
+ * 不用来掩盖不确定性。
+ */
+const METRIC_ATOL = 2e-4;
 
 const PROCESS_CODE = 'G1C';
 const FEATURES = ['g1c_temp_c', 'g1c_press_kpa', 'g1c_f_in'];
@@ -190,8 +205,15 @@ function compareMetrics(actual, expected, prefix, out) {
     const e = expected ? expected[key] : undefined;
     const at = `${prefix}.${key}`;
     if (typeof a === 'number' && typeof e === 'number') {
-      const scale = Math.max(Math.abs(e), 1e-6);
-      if (Math.abs(a - e) / scale > METRIC_RTOL) out.push(`${at}: 实际=${a} 期望=${e}（超出 ${METRIC_RTOL * 100}% 容差）`);
+      // 相对与绝对取宽者：相对容差管住大数，绝对下限让接近 0 的指标不至于被量化噪声判红。
+      const allowed = Math.max(METRIC_RTOL * Math.abs(e), METRIC_ATOL);
+      const delta = Math.abs(a - e);
+      if (delta > allowed) {
+        const bound = METRIC_RTOL * Math.abs(e) >= METRIC_ATOL
+          ? `超出 ${METRIC_RTOL * 100}% 相对容差`
+          : `超出绝对容差 ${METRIC_ATOL}（该量级下相对容差已不可用）`;
+        out.push(`${at}: 实际=${a} 期望=${e}（差 ${round(delta, 6)}，${bound}）`);
+      }
     } else if (JSON.stringify(a) !== JSON.stringify(e)) {
       out.push(`${at}: 实际=${JSON.stringify(a)} 期望=${JSON.stringify(e)}`);
     }

@@ -99,9 +99,16 @@ def build_adaptive_calibration(y_values, prediction_values, group_rows=None,
     subgroup guarantee.  ``group_rows`` may be omitted; global calibration is
     still explicit and auditable.
     """
-    ys = list(y_values or [])
-    ps = list(prediction_values or [])
-    rows = list(group_rows or [])
+    # ⚠ 不得写成 `list(x or [])`：调用方（training.py 的 H5 段）传进来的是 numpy
+    # 数组，`array or []` 会触发 numpy 的 `__bool__`，多元素数组直接抛
+    # `ValueError: The truth value of an array with more than one element is ambiguous`。
+    # 该异常被调用点的 except 吞成 `ADAPTIVE_CALIBRATION_BUILD_FAILED` 状态位，
+    # 于是**整个 H5 自适应不确定性校准从未真正生成过**，一直静默回退到既有区间；
+    # 又因为侧车 stdout 是块缓冲、进程被 kill 时丢失，那行告警在测试里也看不到。
+    # 显式与 None 比较，不依赖真值性。
+    ys = list(y_values) if y_values is not None else []
+    ps = list(prediction_values) if prediction_values is not None else []
+    rows = list(group_rows) if group_rows is not None else []
     if len(ys) != len(ps):
         raise ValueError('y_values and prediction_values must have equal length')
     residuals = []

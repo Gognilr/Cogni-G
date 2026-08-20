@@ -110,6 +110,8 @@ V6.4 收口的是「仓库门全绿但功能是死的」。本轮暴露的是下
 | **R43** | ✅ | P3 | 已在 v94 增加 `blocked_reason_code` 与 `blocked_dims` 只读投影，兼容 v1 顶层与 v2 `consumer_refs.evidence_gate` 原因路径；v2 发布写入同步投影，哈希与六维投影契约不变 | R41 | TC65-R43-BLOCKED-CAUSE | Sonnet |
 | **R44** | ✅ | **P1** | 「一键清除演示数据」在任何带六层任务事实的库上都会 `FOREIGN KEY constraint failed`：`task_device_areas`/`task_process_stages`/`task_process_units`/`task_process_metric_values` 四张既无 `pack_id` 列、外键又是 `NO ACTION` 无级联，且从来不在清理清单里 | R41 | TC65-DEMO-ISOLATION（S6） | Opus ⚠ |
 | **R45** | ✅ | P2 | `aleatoric_uncertainty` 会算出**负数**（G1 在线基线实测 `-0.0027`）：`training.py` 里它只夹上界 `min(1.0,…)`，而紧邻的 `epistemic` 两端都夹——不对称即漏写；分位数交叉（q90 < q10）时裸差值为负，且负宽度会与正常项互相抵消，伪装成「零噪声」 | R39 | TC65-R45-UNCERTAINTY-BOUNDS | Opus ⚠ |
+| **R46** | ✅ | **P1** | **H5 自适应不确定性校准从未真正生成过**：`build_adaptive_calibration()` 写成 `list(y_values or [])`，而调用方传的是 numpy 数组——`array or []` 触发 `__bool__` 必抛 `ValueError: truth value of an array ... is ambiguous`，异常被调用点 `except` 吞成 `ADAPTIVE_CALIBRATION_BUILD_FAILED` 状态位，每次训练静默回退到既有区间 | R39 | TC65-R46-ADAPTIVE-UQ | Opus ⚠ |
+| **R47** | ⬜ | **P1** | R46 修复激活的 H5 自适应校准路径**本身不可复现**：修复前空闲两轮实际输出逐字节相同，修复后三轮两两相差 28/29 个字段（全部集中在预测期及其下游，`metrics.train` 与 `contract.*` 零变化）。**现为 R39 前置①的全部内容**； 已实测：同一模型连续预测 4 次逐字节相同，**不确定性只在训练环节、不在推理环节**，故不阻断出包，只阻断 G1 golden 重标定 | R46 | 待建（TC65-R47-UQ-DETERMINISM） | Opus ⚠ |
 
 说明：
 
@@ -1340,6 +1342,34 @@ R15/R16 的实现经独立复算成立：R15 的四组 target/direction 全部�
 - **反例双向坐实**：摘掉这四行重新编译 → S6 exit `1`，报文即 `FOREIGN KEY constraint failed`；还原重编译 → exit `0`，`markerResidue=0`、`originResidue={"total":0,"byTable":{}}`、`result=GREEN`。
 - **与 R41 同型**：两条都不是新写的 bug，而是**并行改动把一条从没被行使过的路径第一次真正跑起来**，潜伏缺陷才现形（R41 是"宣称对某 MV 给建议却没冻结它的当值"，R44 是"清理服务从没见过带六层事实的合成库"）。
 
+### R47 · R46 修复激活的 H5 自适应校准路径本身不可复现（2026-08-20，Claude Opus 5）
+
+🔴 **这是 R46 修复带出来的新问题，必须在重标定 G1 golden 之前解决——它现在是 R39 前置①的全部内容。**
+
+- **受控实测（三轮连跑，同一后台任务内、期间无任何并发命令）**：
+
+  | 对比 | R46 修复**前** | R46 修复**后** |
+  |---|---|---|
+  | 空闲两轮实际输出差异 | **0（逐字节相同）** | **28**（A/B）、**29**（B/C）、**29**（A/C） |
+
+  修复前那条路径每轮都抛异常回退，回退是确定的，所以整体确定；修复后它第一次真正参与计算，不确定性随之显形。**修复没有制造缺陷，是让一条一直存在的不确定路径开始生效。**
+- **差异边界（已测实，不是推断）**：`metrics.train` 的 mae/r2 与整个 `contract.*` 段**零变化**；变的全部集中在预测期与其下游——`raw_in_domain_prediction.q10/q90/conf_lo/conf_hi`、三处 `aleatoric_uncertainty`、`confidence_score`/`trust_score`，以及被这些带着走的 `reverse_infer` 整个解（`risk_score`、`cvar_5`、`feature_recommendations` 等）。
+- **机制线索（未坐实，标为线索不是结论）**：`build_adaptive_calibration()` 自身是纯计算，`uncertainty.py` 全文无 `now()`，`_time_bucket` 还显式拒绝伪造时间戳——**该模块本身是确定的**，所以不确定性在它的**入参**或**消费端**。消费端在 `training.py` 预测路径的 `calibrate_interval(pred, q10, q90, {'adaptive': _adaptive})`：`_adaptive` 由 `unavailable` 变为真实校准后，区间随之改变。但**差异起点是 `q10/q90` 本身**，它们来自分位数 booster 与 GP 回退分支（`_residual ± 1.645·gp_std`），仍需隔离。
+- ✅ **上述边界已实测，严重度据此下调**：隔离服务里训练一次后对同一输入连续预测 4 次，**四次结果逐字节相同**（`predicted_value=83.453`、`q10=83.3504`、`q90=83.1829`、`conf_lo=82.03890991`、`conf_hi=84.49438477`、`confidence=0.8996`、`trust=0.7911`、`aleatoric=0.004`）。**结论：不确定性只在训练环节，不在推理环节。** 生产上「同一任务两次预测给出不同区间」不会发生；变的只是"重训得到略有不同的模型"，属常规 ML 行为。**因此本条不阻断出包，只阻断 G1 golden 的重标定。**
+- **顺带印证 R45**：上面这组实测里 `q10 = 83.3504` **大于** `q90 = 83.1829`——**分位数交叉真实且常见，不是边角情形**；`abs()` 修复后 aleatoric 得 `0.004`（正值）。修复前这里会得到负数。
+- **与 R39 的关系**：R39 前置①原本描述为"负载相关、根因未定位"，现在收窄为**明确目标**——让 H5 自适应校准这条路径成为确定的（或证明其不确定性在可接受范围并相应设计容差）。前置②（绝对容差下限）已交付。
+
+### R46 · H5 自适应不确定性校准从未真正生成过（2026-08-20，Claude Opus 5）
+
+- **怎么发现的**：查 R39 负载相关性时，给侧车加 `PYTHONUNBUFFERED=1` 拿到了此前一直丢失的 stdout，第一行就是 `[ML] H5 adaptive UQ calibration build failed; existing interval retained: The truth value of an array with more than one element is ambiguous`。**每一轮训练都在报，从来没人看见。**
+- **根因**：`ml/engines/uncertainty.py` 的 `build_adaptive_calibration()` 用 `ys = list(y_values or [])` 取默认值。调用方 `training.py` 的 H5 段传进来的是 **numpy 数组**，`array or []` 会触发 numpy 的 `__bool__`，多元素数组直接抛 `ValueError`。异常被调用点的 `except` 吞成 `_interval_payload['adaptive'] = {'status':'unavailable','reason':'ADAPTIVE_CALIBRATION_BUILD_FAILED'}` —— 一个没有任何人读的状态位。
+- **先红（实测复现，非构造）**：直接以 numpy 数组调用该函数 → `ValueError: The truth value of an array with more than one element is ambiguous`；同样数据换成 python list → `status='available'`、`calibration_n=4`。**证明整条 H5 自适应作用域校准（process/product/condition/cycle/time 分组裕度）在生产路径上从未产出过。**
+- **修法**：三处默认值改为显式与 `None` 比较，不依赖真值性。verified：numpy 入参 → `status=available`、`scope_axes=['process_code']`；`None` 与空数组 → 优雅 `unavailable`（不伪造校准）；长度不一致仍响亮抛错（不顺手放宽既有校验）。
+- **反例**：把三行退回 `list(x or [])` → 门 exit `1`，**只有 S1 转红**。这与门内注释一致并已实测：`None or []` 与 `array([]) or []` 都不抛，**只测 None/空值抓不住这个 bug**，必须用多元素 numpy 数组。
+- **绿态与接线**：`npm run test:v65-r46-adaptive-uq` exit `0`（5/5），挂 `test:v65-heavy`（需 `ml/.venv`）。已连带重新冻结 PyInstaller exe。
+- **已扫同类第二处，结论是没有**：按 `\b(list|len|sorted|tuple|dict|iter)\(\s*\w+\s+or\s+[\[\{\(]` 扫全部 `ml/**/*.py`（排除 `.venv` 与 `dist` 内的第三方副本），其余命中为 `training.py:602/603/3032/3034`、`uncertainty.py:423`、`gpbo.py:147`——入参分别来自 JSON schema 的 list/dict 与 `_feature_medians`（`training.py:1302` 循环里构造的普通 dict，三处赋值均不涉及 pandas/numpy），`x or default` 对它们是安全的。**同一个 bug 很少只出现一次，所以扫过；这次确实只有一处。**
+- ⚠️ **本条与 R39 的关系**：R39 把在线基线的漂移归因于「弃权/不确定性机制落地」，而这套机制的**自适应校准分支其实是坏的**。R39 重标定时必须重新评估——现在 golden 冻的是"校准失败后的回退区间"。
+
 ### R45 · 偶然不确定性可算出负数 + R42 门由源码正则改造为行为门（2026-08-20，Claude Opus 5）
 
 **R45 修复**
@@ -1400,11 +1430,33 @@ R15/R16 的实现经独立复算成立：R15 的四组 target/direction 全部�
 
 **结论修正**：先前记录里"漂移是弃权机制落地的预期改进、可以重标定"这一半仍然成立（`ood_status` 由 `out_of_dist` 变 `in_dist` 等语义结论不受影响）；但**"重标定后接进 heavy"这个动作不能现在做**——在一个不可复现的夹具上冻 golden，冻出来的是一道**永远在闪红**的门，比现在的孤儿门更糟。**本条是实测推翻先前建议，不是补充。**
 
-**边界（不编造）**：`metrics.train` 的 mae/r2 两轮都在容差内，说明训练本身大致稳定，**不稳定发生在训练之后的分位数/conformal 环节**。已识别的候选源有三个，**均未隔离验证，不下结论**：① `_search_xgb_hyperparams(..., n_trials=30, time_budget_s=60.0)` 按**墙钟时间**给预算，机器忙闲不同则实际 trial 数不同；② 多处 `n_jobs=-1` 的多线程浮点归约顺序；③ conformal 校准 (`build_mondrian_calibration` / `select_margin`) 的切分。
+**⚠ 上表的措辞已被后续受控实验修正，见下面「R39 三补充」——准确说法是「**负载相关**」而不是「不可复现」。**
 
 🔴 **另一个独立问题：容差模型对接近 0 的指标结构性不可满足（算术可证，与非确定性无关）**。比较用 `scale = max(|期望|, 1e-6)`，等于没有绝对下限；而指标一律 `round(x, 4)`，量化步长 `1e-4`。要让 5% 相对容差可满足，需 `1e-4 / |期望| ≤ 0.05`，即 **`|期望| ≥ 0.002`**。golden 冻的 `reverse_infer.risk_score = 0.0002` 低了一个数量级——两轮实测都稳定为 `0.0003`，**它不是 flaky，是数学上永远不可能通过**：一个舍入步就是 50% 相对偏差。golden 里 `< 0.002` 的冻结项需逐条按此重定口径。
 
 **因此 R39 的正确顺序是三步，不能跳**：① 定位并消除夹具的非确定性；② 给接近 0 的指标加绝对容差下限（或改为不冻结这类指标）；③ **然后**才重标定 golden、同步把「OOD 不可分辨」从 G1 冻结缺陷清单摘除、接进 `test:v65-heavy`。R39 保持 `🔄`。
+
+#### R39 三补充（2026-08-20，Claude Opus 5）——受控实验：不是"不可复现"，是**负载相关**
+
+用 `V62_G1_UPDATE_GOLDEN=1` 抓取实际输出逐对对拆（不是看与 golden 的差异，而是看**两次实测之间**的差异）：
+
+| 对比 | 条件 | 实测差异字段数 |
+|---|---|---|
+| A vs B | 两轮都在机器空闲时 | **0（逐字节相同）** |
+| A vs C | 空闲 vs 人为把 CPU 压到 100% | **26** |
+| D vs E | 同上，但把线程池钉成单线程后 | **28** |
+
+**修正结论**：夹具在**空闲机器上完全可复现**；一旦机器繁忙就变。满载轮里 `reverse_infer.risk_score` 由 `0.0077` 变 `0.0244`（+217%）、`execution_complexity` 由 `0` 变 `0.3333`、`raw_in_domain_prediction.q10` 由 `83.4974` 变 `83.2422`，整个反算解随之挪位；而 `contract.*` 的键集与状态、`metrics.train` 的 mae/r2 **一处未变**。对一道 CI 门来说这仍是必须修的——没有 CI 保证机器空闲——但"不可复现"这个说法不准确。
+
+🔴 **两条候选假设已被实验证伪，不要再走**：
+- **① 超参搜索的墙钟预算**（`_search_xgb_hyperparams(..., time_budget_s=60.0)`）：拿到侧车日志后确认 `P6-3 超参搜索` **一次都没打印**——该分支要求 `validation_mode == 'random_kfold'` 才有 `kf`，本夹具走的不是这条路，搜索根本没执行。**假设关闭。**
+- **② 多线程浮点归约顺序**：给子进程钉上 `OMP_NUM_THREADS=1` 等四个变量后重做满载实验，差异**从 26 变成 28，没有改善**。改动已回退，不留无效代码。**假设关闭。**
+
+**根因仍未定位，如实标注为开放项。** 已排除：训练本身、超参搜索、线程数、反算优化器自身（`workers=1`、`seed=42`、按迭代数而非墙钟收敛）。
+
+🔴 **顺带发现一个诊断盲区（这是上面查了两轮才看见侧车日志的原因）**：测试用 `stdio:'pipe'` 接侧车 stdout，Python 在非 TTY 下是**块缓冲**，而测试结束时 `kill` 子进程 → **缓冲区整体丢失**。实测五份日志里 `[G1 ML]` 前缀 **0 行**；加 `PYTHONUNBUFFERED=1` 后立刻出现 12 行。**在此之前我基于"日志里没有搜索行"下过一次结论，那是建立在缺失数据上的，不成立**——已作废重做。侧车侧的告警长期不可见，正是 R46 那个缺陷能潜伏这么久的直接原因。
+
+**② 已交付**：`compareMetrics` 加入绝对容差下限 `METRIC_ATOL = 2e-4`（两个量化步），判据改为 `max(相对, 绝对)` 取宽者，并在报文里说明是哪一侧生效。取值依据见上：`2e-4` 足以吸收 `round(x,4)` 的舍入边界，又远小于实测的负载相关摆动（`1e-3`~`2e-2` 量级），**只吸收量化噪声，不掩盖不确定性**。
 
 - 🔴 **一处不被上述故事解释的真缺陷（已于本轮修复，见 R45）**：`metrics.predict_in_domain.aleatoric_uncertainty` 实际为 **`-0.0027`（负数）**。偶然不确定性是方差量纲，负值无物理意义。根因在 `ml/engines/training.py:1084`——`aleatoric_uncertainty = round(min(1.0, mean(widths)/0.5), 4)` **只夹了上界没夹下界**，而紧挨着的下一句 `epistemic_uncertainty = round(min(1.0, max(0.0, -ood_score/0.5)), 4)` **两端都夹**，两者不对称说明是漏写而非设计。触发条件是分位数交叉（`q90 < q10`）使 `widths` 出现负项。**已于本轮修复并接线**：详见本文件 R45 记录（宽度改取 `abs()` 与 conformal 同口径、保留分位数交叉告警、提取为可直接调用的 `decompose_uncertainty()` 以便真测），并已连带重新冻结 PyInstaller exe。修复后该值实测由 `-0.0027` 变为非负。
 

@@ -71,7 +71,7 @@
  [],
  False,
  False,
- 1787189292,
+ 1787192016,
  [('run.exe',
    'E:\\GitHub\\Cogni-G\\ml\\.venv\\Lib\\site-packages\\PyInstaller\\bootloader\\Windows-64bit-intel\\run.exe',
    'EXECUTABLE')],
