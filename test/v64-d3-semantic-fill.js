@@ -18,7 +18,8 @@ function check(name, fn) {
   catch (e) { failed.push(`${name}：${e && e.message}`); }
 }
 
-const BASELINE_UNKNOWN_COUNT = 30;   // 修复前：30 行全是 UNKNOWN
+const FIELD_DICTIONARY_COUNT = 36;   // R40 新增六条演示数量字段后，当前针状焦字典共 36 行
+const BASELINE_UNKNOWN_COUNT = 30;   // D3 修复前：原 30 行全是 UNKNOWN
 
 async function main() {
   const database = require(path.join(root, 'dist', 'main', 'database'));
@@ -32,8 +33,8 @@ async function main() {
     FROM field_dictionary`).all();
   const byCode = new Map(rows.map(r => [r.field_code, r]));
 
-  check('字段字典仍是 30 行（本项只补语义，不新增/删除字段）', () => {
-    assert.strictEqual(rows.length, BASELINE_UNKNOWN_COUNT, `实际 ${rows.length} 行`);
+  check('字段字典为 36 行（含 R40 六条演示数量字段，语义填充不重复造字段）', () => {
+    assert.strictEqual(rows.length, FIELD_DICTIONARY_COUNT, `实际 ${rows.length} 行`);
   });
 
   check('UNKNOWN 行数显著低于修复前的 30', () => {

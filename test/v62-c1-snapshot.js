@@ -175,18 +175,18 @@ app.whenReady().then(() => {
     assert.deepStrictEqual(idempotent, first, 'same canonical facts must reuse the same snapshot/artifact');
 
     const noAnchor = gate.createV2(baseInput({ artifact_uids: null }));
-    assert.strictEqual(noAnchor.status, 'BLOCKED');
+    assert.strictEqual(noAnchor.status, 'REJECTED');
     assert(hasReason(noAnchor, 'C1_ANCHOR_REQUIRED'));
     assert.strictEqual(db.prepare("SELECT COUNT(*) AS n FROM production_evidence_snapshots WHERE snapshot_contract_version=2").get().n, 1);
 
     const wrongWindow = gate.createV2(baseInput({ evidence_window: {
       start: '2026-08-01T03:00:00.000Z', end: '2026-08-01T04:00:00.000Z', timezone: 'UTC',
     } }));
-    assert.strictEqual(wrongWindow.status, 'BLOCKED');
+    assert.strictEqual(wrongWindow.status, 'REJECTED');
     assert(hasReason(wrongWindow, 'C1_WINDOW_MISMATCH'));
 
     const wrongAnchor = gate.createV2(baseInput({ artifact_uids: { ...anchors, graph: otherAnchors.graph } }));
-    assert.strictEqual(wrongAnchor.status, 'BLOCKED');
+    assert.strictEqual(wrongAnchor.status, 'REJECTED');
     assert(hasReason(wrongAnchor, 'C1_ANCHOR_SCOPE_MISMATCH'));
 
     throwsCode(() => gate.createV2(baseInput({ actor_user_id: outsiderId, actor_name: outsider.name, actor_role: outsider.role })),

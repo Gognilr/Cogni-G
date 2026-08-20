@@ -3,7 +3,7 @@
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
 <!-- current-baseline:active-status=docs/V6.5/list.md -->
-<!-- current-baseline:migration-head=93 -->
+<!-- current-baseline:migration-head=95 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
 <!-- current-baseline:gateway-electron=43.2.0 -->
@@ -17,7 +17,7 @@
 | 唯一活跃任务状态源 | `docs/V6.5/list.md` | 任务领项、四轴状态与完成记录 |
 | 上一战线 | `docs/V6.4/list.md`（产品可用性与主链路修复，2026-08-14 归档） | 只作历史实现与外部待证边界来源，不再领项；其第三/四轴结论原样继承 |
 | 上上一战线 | `docs/V6.3/list.md`（安全控制面与仓库门收口，2026-08-07 归档） | 同上；`F1` 仍 `⏸`，不外推现场/发布结论 |
-| 数据库迁移 head | `v93` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v93 为 R34「建议提出时刻权威当前值」三列（`ALTER TABLE ADD COLUMN`，存量不回填）。活动用户库已于 2026-08-18 换为 V6.5 权威语料，开库即实跑到 head |
+| 数据库迁移 head | `v95` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v94 为 R43 生产证据快照阻断首因/维度只读投影，v95 为 R42 生命周期 `LEGACY_V1` 第五态与存量归一化。活动用户库与本轮开发临时库均以源码 head 为准，未把隔离测试库外推为生产现场结论 |
 | ML 服务端口 | `17765` | `src/main/bootstrap.ts` 与 `ml/server.py` |
 | 主应用 Electron 版本 | `43.2.0`（精确锁定） | 根 `package.json` 与 `package-lock.json` |
 | CdpGateway Electron 版本 | `43.2.0`（精确锁定） | `CdpGateway/package.json` 与 `CdpGateway/package-lock.json` |
@@ -565,7 +565,41 @@
 - **唯一活动库**：`%APPDATA%\工智策\chemical-decision.db` 现为 V6.5 语料的 `VACUUM` 权威副本（189.1 MB、`integrity_check=ok`、`user_version=92`、178 表；任务 2644 / 建议 944（待决策 35）/ 生产批次 2190 / historian 样本 216702 / 质量例外 9948（已处理 1009）/ 映射回执 2190 全 `SCOPED`）。此前应用读的是 2026-08-10 的旧库（`user_version=90`、176 表、质量例外与映射回执均 0 行），**与八轮门禁验证的数据完全无关**——凡直接启动应用做的观察此前都不成立。全部非权威副本（4 份历史残件、`premigrate_v36` 目录、29 份陈旧备份/快照、2 个游离 userData 目录、2 份 200 MB 级重复副本）已移入隔离目录 `E:\CogniG-quarantine-20260818\`（778.9 MB，**未删除**，待负责人一次性清理）。
 - **许可证已换新证**：活动库内 `app_settings.license_file` 由 6月6日的 **8 键旧证**换为 `scripts/.keys/license_flagship_1784528309029.json` 的 **11 键证**（flagship、2027-07-20 到期、不绑机器）。旧证缺 `econ.advanced` 与 `scaleup`，在"有证按 features 白名单"语义下会让放大推演整页与经济中心进阶 Tab **静默消失**。⚠ `graph.retire` 连新证都未覆盖（`src/main/ipc/graph.ts:1007` 在用，`scripts/make-license.js` 的手工清单未登记），图谱退役动作会返回 `FEATURE_NOT_LICENSED`；证里的 `doe` 是死键，代码已无任何读取点。
 - **真实 UI 巡检（活动库）**：Playwright 驱动真实 Electron，实登录后遍历 **15 个导航页**，`pageerror 0`、遗留遮罩 0；唯一空白页 `page-training-center` 是沙箱专属工作台在正式数据模式下的 fail-closed 分支，属设计行为。
-- **功能测试安装包**：`release\工智策 Setup 1.1.5.exe`，**346.6 MB**，`SHA-256 78be983cc7678c92fe61b62bad294c6ea9b74f276197465580e2f37caa232528`，`Get-AuthenticodeSignature = NotSigned`。含 19 个 `.cgpack`、字体、图标、`auto-config.json`、**随包 V6.5 语料库**（`resources/seed-db/`，189.1 MB）与 **ML 侧车**（`resources/cognig-ml-release/`，553.2 MB，PyInstaller onedir + needle_coke 模型，信任清单 30 条 sha256 逐条复算 `异常 0`）。构建走仓库既有的受控功能测试路径：`node scripts/prepare-fieldtest-ml-staging.js <staging>`（**清单由 30 条补齐到 45 条**——仓库现成清单漏登记的 15 个恰是按真实 `field_code` 重训的那批 `.pkl`，`safe_artifact_loader` 白名单 fail-closed 会精准拒掉它们，手工 robocopy 必踩），随后 `COGNIG_FIELD_TEST_BUILD=1 … --config scripts/electron-builder-fieldtest.cjs`，exit `0`。🔴 **同轮堵住一处发布面缺口**：`createReleaseConfig` 原样继承 `package.json` 的 `extraResources`（只过滤 ml_server/ml_models），随包语料若写进那里会被**正式发布包一并带出**并在装机首启被真的植入；已把该条移入 `electron-builder-fieldtest.cjs` 的 `COGNIG_FIELD_TEST_SEED_DB` 入口，并在 `electron-release-config.js` 加对称 fail-closed 闸 + `test/p0-e-ml-artifact-manifest.js` 两种写法各一条反例（摘闸实测 exit `1`，还原 exit `0`）。
+- **功能测试安装包**：`release\工智策 Setup 1.1.5.exe`，**346.6 MB**，`SHA-256 d00e8cbe8852dccf84a9636fa09dd422beba9c372ccfab35c110e7fb6c178298`，`Get-AuthenticodeSignature = NotSigned`。含 19 个 `.cgpack`、字体、图标、`auto-config.json`、**随包 V6.5 语料库**（`resources/seed-db/`，189.1 MB）与 **ML 侧车**（`resources/cognig-ml-release/`，553.2 MB，PyInstaller onedir + needle_coke 模型，信任清单 30 条 sha256 逐条复算 `异常 0`）。构建走仓库既有的受控功能测试路径：`node scripts/prepare-fieldtest-ml-staging.js <staging>`（**清单由 30 条补齐到 45 条**——仓库现成清单漏登记的 15 个恰是按真实 `field_code` 重训的那批 `.pkl`，`safe_artifact_loader` 白名单 fail-closed 会精准拒掉它们，手工 robocopy 必踩），随后 `COGNIG_FIELD_TEST_BUILD=1 … --config scripts/electron-builder-fieldtest.cjs`，exit `0`。🔴 **同轮堵住一处发布面缺口**：`createReleaseConfig` 原样继承 `package.json` 的 `extraResources`（只过滤 ml_server/ml_models），随包语料若写进那里会被**正式发布包一并带出**并在装机首启被真的植入；已把该条移入 `electron-builder-fieldtest.cjs` 的 `COGNIG_FIELD_TEST_SEED_DB` 入口，并在 `electron-release-config.js` 加对称 fail-closed 闸 + `test/p0-e-ml-artifact-manifest.js` 两种写法各一条反例（摘闸实测 exit `1`，还原 exit `0`）。
 - **首启植入**：`bootstrap.ts` 新增 `seedBundledDatabaseIfAbsent()`，置于 `initDatabase()` 之前；只在 `app.isPackaged` 且主库位置无 `.db`/`-wal`/`-shm` 任一痕迹时执行，先写 `.seeding` 临时名再同目录 `rename`，失败不阻断启动。两条分支均实测：全新目录首启植入 189.1 MB 成功；种入标记后二次启动记录"已存在数据库，跳过"且**标记完好**。
 - **打包产物端到端**：`win-unpacked` + 全新 userData 实跑，登录成功、15 页 `pageerror 0`、放大推演菜单可见、ML 侧车以**已打包模式**启动且 `readiness_code=ML_READY` / `model_loaded=true`。
 - **边界**：包为**未签名功能测试包**，不走 `npm run dist` 的 `assertCleanRepository()` 与受控离线 wheelhouse，未经 `verifyTrustManifests` 的发布级校验，**不得当作发布产物**；随包库携带有效 flagship 授权，**等同一份可用授权，不得外流**；云端 API Key 为 DPAPI 绑机器+账户，换机必失效且 `model-config-service` 只 log 不抛错，目标机必须重录。`resources/seed-db/` 与 `resources/cognig-ml-release/` 均已入 `.gitignore`（产物非源码）。现场仍 `NO_FIELD_CONCLUSION`，发布轴仍 **No-Go**。未执行 Git commit/push。
+
+## V6.5 R33/R34/R37/R38/R41 收口（2026-08-18，Claude Opus 5 主协调 + 五个子代理）
+
+- **四项登记未做项全部完成**：R33（ML 工件签名窗口，Opus）、R34（建议方向对账提出时刻权威当前值，Sonnet）、R37（语料不再把任务停在 `calling_model` 瞬时态，Sonnet）、R38（打包态读不到 `build.appId`，Sonnet）。四者按文件所有权并行，`src/tools/seed-factory/**` 独占给 R37、产品侧独占给 R34，跨项需求以规格移交而非直接改对方文件。
+- 🔴 **收口时捞出并修掉一条本轮自己引入的回归（R41，Opus）**：R34 的单字段回填顶掉了 R23「整窗落表」守卫 → 36 个证据候选里 23 个只带一个非 MV 目标字段发布 → MV 维 `NON_MV` → v2 快照 `QUALIFIED` 由 35 掉到 **12**，决策中心「待决策 + 带动作包」同步缩三分之二。**根因是 R34 不是 R37**（R37 把状态循环由 12 态改 11 态，使 `12 % 11 = 1`，候选逐个换状态，只是让相关性看起来像因果）。修在语料侧（按字段补齐 + 合并重复任务层级），**一条产品判据都没放宽**。修后三年语料实测 **35/35 QUALIFIED、35 条待决策带动作包、任务层级恢复统一 3 区/4 工段/4 装置**。
+- **迁移 head 推进到 `v93`**（R34：`recommendations` 增三列 `current_value_at_proposal` / `current_value_unit_at_proposal` / `current_value_source_table_at_proposal`，仅 `ALTER ADD COLUMN`，存量不回填），已按约定登记进 `registry.ts`、`db-migrations.ts` 与 `migration-reliability.js` 的 `LATEST_PACK_ARTIFACTS`。
+- **ML 侧车已重新冻结**：R33 改的是 `ml/server.py`，而 `ml/dist/ml_server/ml_server.exe` 停在 2026-08-10，`prepare-fieldtest-ml-staging.js` 有硬闸拒绝陈旧产物。PyInstaller 6.21.0 重新冻结 exit `0`，新 exe 实起验证 `/health` 已带 R33 的 `artifact_integrity` / `artifact_recovery` 两个字段。
+- **退化面豁免 158 → 157**：新增 `recommendation-current-value-source-table`（R34 新列在本包恒定，是「四个建议目标全为过程量 → 四表回退必然停在第一张」的结构性后果，不是列没接上）；删除 `design-task-area-binding` / `design-task-stage-binding` 两条——R41 合并任务层级后它们变成僵尸豁免，正是 R28 立的规矩要抓的。复跑扫描 exit `0`：**177 表 / 591 列，命中 577 条全部书面豁免，未决 0、僵尸 0**。
+- **新门接线**：`test:v65-r33-ml-artifact-window` 接进 `test:v65-heavy`（heavy 在 `verify:nightly` 链上；因需起真侧车、耗时 3–4 分钟，不塞进常规 `verify`）；`test:v65-r41-evidence-mv` 接进 `test:v65-light`（门原本缺 `--work` 即 exit 2，改为 `mkdtemp` 自建一次性目录，避免 npm script 硬写固定临时路径在并发/残留时互相污染）。
+- 🔴 **同轮事故与止损**：R38 误用 `npx asar extract-file`（该命令实际往**当前目录**写 `package.json`），把仓库根目录 `package.json` 覆盖成包内精简版，**丢失当时未提交的 8 个 npm 脚本入口**（R22–R27、R30 子门便捷入口）。执行者主动披露并从 HEAD 恢复；主协调者查清损失范围后按 R6 的真实调用形式（`electron --no-sandbox`）全部补回。结构上未致命——`v65-delivery-routing` 校验的是 R6 直接 spawn 文件而非经 npm，实测 exit `0`。
+- ⚠️ **如实标注的未闭合项**：944 条建议中 **9 条**（`data_origin=LEGACY_EXISTING`，id 1–9，内置演示种子）`action_target_type='metric'` 但三列为空——它们走 R34 的收口却解析不到当前值，按设计留空，根同 R40（演示种子缺可解析的任务级事实）。未宣称为 0。
+- **本轮四次遇到「后台通知报 exit 0、落盘实为非 0」**（交付门两次、被主动终止一次）。全程按落盘退出码判定，否则会带着一个红的 R26 出包。
+
+## V6.5 R39/R40/R42/R43 定向收口（2026-08-19，Codex）
+
+- **R40/R42/R43 已完成代码与门禁闭环**：R40 将针状焦演示经济绑定切换为六条真实数量字段；R42 将内容裁决 `BLOCKED`、发布结果 `REJECTED` 和生命周期 `LEGACY_V1` 拆开并以 v95 归一化；R43 以 v94 增加 `blocked_reason_code`/`blocked_dims` 投影并兼容 v1/v2 原因路径。三项均已取得专项红/绿证据，未修改快照哈希或 MV 维契约。
+- **R39 明确保持未闭合**：在线 G1 门两次稳定运行均落盘 `exit=1`；实际差异除新增 response keys 外还包括置信度/信任度、OOD、reverse-risk 与 far/missing 分支语义，超出安全刷新 golden 的边界。未刷新 `online-baseline.golden.json`，未接入 `test:v65-heavy`，状态源保持 `🔄`。
+- **当前门禁事实**：`npx tsc --pretty false`、`npm run test:v65-light`、`npm test`、`npm run verify` 和 `git diff --check` 均以落盘 `exit=0`；主回归为 **1224 passed / 0 failed / 33 skipped / 1257 total**，D3 语义门为 **15/15**。新库迁移日志已到 v95，v94/v95 迁移可靠性 reverse/forward 场景通过。R26 Node 入口扫描为 GREEN（仓内豁免 159 条、僵尸豁免反例通过）；R43 两条全空投影豁免已在该扫描口径下复核，不把 NULL 本身宣称为缺陷或修复。
+- **边界**：本轮只使用隔离临时库与仓库源码/测试，未操作生产库，未 commit/push。
+
+## V6.5 R37 收口与 R40/R42/R43 独立复核（2026-08-20，Claude Opus 5）
+
+- **R37 由 `🔄` 收为 `✅`**：实现（`LIFECYCLE_STATES` 12 态 → 11 态）此前已落地，本轮补齐缺失的两件收尾——门接线与实施记录。`test:v65-r37-transient-state` 单跑落盘 `exit=0`（450 条闭环任务、`calling_model` 计数 `0`、稳定态 11 种）；反例（把 `TaskStatus.CALLING_MODEL` 加回字面量）落盘 `exit=1` 并报出预期文案，还原后复绿。门已挂进 `test:v65-light`（→ `test:quality-gates` → `verify:body`），因其只用 ML 契约桩、不依赖真实侧车，位置与同组 `v65-s2-seed-entry` / `v65-s6-demo-isolation` 一致；接线后 `npm run test:v65-light` 整条落盘 `exit=0`（链内 10 道门全绿）。
+- **R42/R43 在真实活动库副本上独立复核**（门禁只跑合成夹具，这一步是门做不到的）：把 v94/v95 应用到 `chemical-decision.db` 的副本（`user_version=93`，2190 条 v1 + 35 条 v2）实测——v1 的 `snapshot_status` 全量 `BLOCKED → LEGACY_V1`、v2 保持 `VALID`；`blocked_reason_code` 回填为 `MODEL_NOT_VALIDATED`、`blocked_dims=["MODEL","MV"]`；**2225 行 `snapshot_sha256` 漂移数 `0`**；`integrity_check=ok`、外键违规 `0`、5 个触发器与 7 个索引全部保留。全部 `snapshot_status` 读取点复核为 `='VALID'` / `!== 'VALID'` 口径，遗留行的过滤行为与改前等价，未被冒充为 `VALID`。
+- ⚠️ **两处如实标注**：① `TC65-R42-BLOCKED-SEMS` 的 12 条断言**全部是源码文本正则**，守的是「代码里有没有这些字符串」而非运行时行为——它拦不住真实行为回归，也会被无关重构顶红，属「门要守能力不守实现」的待加固项（R43 的门写法正确，可作范本）。② v95 用 `DROP COLUMN` + `ADD COLUMN` 重建 `snapshot_status`，副作用是该列由第 30 位移到**最末位**（列数 39 → 41）；已核实仓内两处 `INSERT INTO production_evidence_snapshots` 均使用显式列名，本次无影响，但这是 SQLite 改列约束的固有代价。
+- **完整门禁复跑**：`npm run verify` 由本协调者独立重跑一次，**落盘 `exit=0`**（后台通知与落盘一致），主回归 `1224 passed / 0 failed / 33 skipped / 1257 total`；`TC65-R40-ECON-QUANTITY` / `TC65-R42-BLOCKED-SEMS` / `TC65-R43-BLOCKED-CAUSE` 三道门确认在链内跑绿，不是仅单跑通过。
+
+## V6.5 R45 修复与 R42 门改造（2026-08-20，Claude Opus 5）
+
+- **R45（新增，P2）**：`ml/engines/training.py` 的 `aleatoric_uncertainty` 只夹上界而紧邻的 `epistemic` 两端都夹，分位数交叉（q90 < q10）时算出负值，G1 在线基线实测 `-0.0027`。宽度改取 `abs(q90-q10)`（与同文件 conformal 路径的 `min()`/`max()` 同口径），并保留交叉告警——夹住数值不吞掉事实。为可测性把该块从 `TrainingEngine` 提取为模块级 `decompose_uncertainty()`。新门 `test:v65-r45-uncertainty-bounds` 挂 `test:v65-heavy`（需 `ml/.venv`，与 `test:p0-c-ml-cold-start`、R33 同惯例，不进常规 `verify`），实测 exit `0`（6/6）。已连带重新冻结 PyInstaller exe。
+- ⚠️ **R45 的反例结论与直觉相反，已写进门的文档段**：去掉 `abs` 保留 clamp → **只有断具体值的 S3 转红**，两条"不得为负"被 clamp 夹回 `0.0` 后照样通过；保留 `abs` 摘掉 clamp → **6 条全绿**，即 clamp 当前不可达、本门无法证明其必要。如实标注，不假装它被守着。
+- **R42 门由 12 条源码文本正则改造为 11 条（行为 10 / 文本 1）**：在真实迁移后的 schema 上行使 CHECK 与触发器（读 `sqlite_master`）、直接调 `evaluate()` 并配反向用例、在 v95 之前形态的表上实跑归一化并验 `snapshot_sha256` 零漂移、fail-closed 与整包回滚各一条；只有"发布结果改名 `REJECTED`"无法从运行时观测，保留 1 条文本断言并在门内显式标注。反例：`dist` 的 v095 把 `LEGACY_V1` 退回 `BLOCKED`（13 处）→ exit `1`，还原后 11 条全绿。
+- **改造过程中该门抓到两处夹具错误**（行为门相对文本门的直接价值）：CHECK 探针漏补 NOT NULL 列，实际撞的是 `NOT NULL constraint failed: task_id` 而根本没走到 CHECK；fail-closed 断言按违规值匹配报错文本，而 SQLite 报的是允许集。两处都已修正为"确认是被目标约束拦下的"。
+- **顺带查清**：直接调 `migrateV95ForTest` 失败会留半迁移残留，**但这不是缺陷**——真实运行器 `db-migrations.ts` 每包独立事务、失败整包回滚且 `user_version` 不前进；该保证本身已写成断言。

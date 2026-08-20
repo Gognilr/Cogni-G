@@ -26,6 +26,57 @@ from engines.uncertainty import (
     build_adaptive_calibration, calibrate_interval, evaluate_uncertainty,
 )
 
+# 回退用：OOD 分数缺失时按状态映射认知不确定性。
+_EPISTEMIC_BY_OOD_STATUS = {'in_dist': 0.1, 'near_boundary': 0.5, 'out_of_dist': 0.9, 'unknown': 0.5}
+
+
+def decompose_uncertainty(np, results: dict, ood_score, ood_status):
+    """G4：把不确定性分解为偶然（aleatoric）与认知（epistemic）两部分。
+
+    aleatoric = 数据自身不可消除的噪声，用分位数区间的相对宽度估计；
+    epistemic = 模型知识缺口，用 OOD 偏离程度估计。
+
+    **两者都必须落在 [0, 1]**——它们是方差量纲的归一化量，负值无物理意义。
+    此前 aleatoric 只夹了上界（`min(1.0, …)`）而 epistemic 两端都夹，不对称即漏写：
+    分位数交叉（q90 < q10）时裸差值 `q90 - q10` 为负，实测产出过 `-0.0027`。
+
+    分位数交叉是分位数回归的已知病态，本模块的 conformal 路径早已用 `min()`/`max()`
+    兜住（见 conf_lo/conf_hi 的计算）；这里取 `abs()` 与那处同口径——区间"宽度"是
+    |q90 - q10|，与两端谁大谁小无关。交叉事实本身通过告警暴露，不静默吞掉。
+
+    从 TrainingEngine 提取为模块级函数，是为了让它能被直接调用测试——内联在大方法里
+    时无法构造交叉输入去验证边界。
+    """
+    aleatoric_uncertainty = None
+    widths = []
+    crossed = []
+    for target, t_data in (results or {}).items():
+        q10v, q90v, val = t_data.get('q10'), t_data.get('q90'), t_data.get('value', 0.0)
+        if q10v is None or q90v is None:
+            continue
+        scale = max(abs(val), 1e-6)
+        if q90v < q10v:
+            crossed.append(target)
+        widths.append(abs(q90v - q10v) / scale)
+    if crossed:
+        print(f'[ML Uncertainty] 分位数交叉（q90 < q10）: {crossed}；'
+              f'已按 |q90-q10| 取宽度，请复核分位数模型或 conformal 校准')
+    if widths:
+        # 相对区间宽度映射到 [0,1]：宽度 >= 0.5 视为高偶然不确定性。
+        # `max(0.0, …)` 是纵深防御，与下方 epistemic 同口径。**实测它当前不可达**
+        # （abs() 已保证每个 width >= 0，故均值必非负）——留着是为了日后有人改动宽度
+        # 算法时不至于静默重新引入负值；TC65-R45 已如实标注"本门无法证明它必要"。
+        aleatoric_uncertainty = round(min(1.0, max(0.0, float(np.mean(widths)) / 0.5)), 4)
+
+    if ood_score is not None:
+        # OOD score 范围约 [-0.7, 0]；分数越小认知不确定性越高（0 → 0，-0.5 → 1）。
+        epistemic_uncertainty = round(min(1.0, max(0.0, -ood_score / 0.5)), 4)
+    else:
+        epistemic_uncertainty = _EPISTEMIC_BY_OOD_STATUS.get(ood_status, 0.5)
+
+    return aleatoric_uncertainty, epistemic_uncertainty
+
+
 # ─────────────────────────────────────────────
 # 训练引擎
 # ─────────────────────────────────────────────
@@ -1073,23 +1124,8 @@ class TrainingEngine:
             aleatoric_uncertainty = None
             epistemic_uncertainty = None
             try:
-                widths = []
-                for t_data in results.values():
-                    q10v, q90v, val = t_data.get('q10'), t_data.get('q90'), t_data.get('value', 0.0)
-                    if q10v is not None and q90v is not None:
-                        scale = max(abs(val), 1e-6)
-                        widths.append((q90v - q10v) / scale)
-                if widths:
-                    # 相对区间宽度映射到 [0,1]：宽度 >= 0.5 表示高偶然不确定性
-                    aleatoric_uncertainty = round(min(1.0, float(np.mean(widths)) / 0.5), 4)
-                if ood_score is not None:
-                    # OOD score 范围约 [-0.7, 0]；分数越小认知不确定性越高
-                    # score = 0 → epi=0，score = -0.5 → epi=1
-                    epistemic_uncertainty = round(min(1.0, max(0.0, -ood_score / 0.5)), 4)
-                else:
-                    # 回退：从 ood_status 映射
-                    _epi_map = {'in_dist': 0.1, 'near_boundary': 0.5, 'out_of_dist': 0.9, 'unknown': 0.5}
-                    epistemic_uncertainty = _epi_map.get(ood_status, 0.5)
+                aleatoric_uncertainty, epistemic_uncertainty = decompose_uncertainty(
+                    np, results, ood_score, ood_status)
             except Exception as _ue:
                 print(f'[ML Uncertainty] 分解计算失败: {_ue}')
 

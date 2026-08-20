@@ -383,6 +383,56 @@ function resolveOrBackfillTaskCurrentValue(
 }
 
 /**
+ * R41：把一个任务里**业务码重复**的设备区/工段/装置层级合并成一份。
+ *
+ * 只有在同一个任务上调用了多次 `historianImportService.fillTaskFromWindowStats()` 时
+ * 才会出现重复——该函数每次调用都无条件新建 area/stage/unit，没有复用既有层级的入口，
+ * 而它是窗统计落任务值表的唯一合法路径（不能绕开它自己写值行）。合并按业务码进行：
+ * area 按 `area_code`、stage 按 `(所属 area, stage_code)`、unit 按 `(所属 stage, unit_code)`，
+ * 每组保留 id 最小的一行，其余行的四个引用列改指存活行后删除。值行一条不动。
+ * 最后按 id 顺序重排三个 `*_index`，避免两次调用都从 0 开始导致序号重复。
+ */
+function mergeDuplicateTaskStructure(db: ReturnType<typeof getDatabase>, taskId: number): void {
+  const mergeOne = (
+    table: string,
+    keyExpr: string,
+    repoint: Array<{ table: string; column: string }>,
+  ): void => {
+    const rows = db.prepare(`SELECT id, ${keyExpr} AS merge_key FROM ${table} WHERE task_id=? ORDER BY id`)
+      .all(taskId) as Array<{ id: number; merge_key: string }>;
+    const survivor = new Map<string, number>();
+    for (const row of rows) {
+      const kept = survivor.get(row.merge_key);
+      if (kept === undefined) { survivor.set(row.merge_key, row.id); continue; }
+      for (const ref of repoint) {
+        db.prepare(`UPDATE ${ref.table} SET ${ref.column}=? WHERE task_id=? AND ${ref.column}=?`).run(kept, taskId, row.id);
+      }
+      db.prepare(`DELETE FROM ${table} WHERE id=?`).run(row.id);
+    }
+  };
+  const renumber = (table: string, column: string): void => {
+    const ids = (db.prepare(`SELECT id FROM ${table} WHERE task_id=? ORDER BY id`).all(taskId) as Array<{ id: number }>)
+      .map(row => row.id);
+    ids.forEach((id, index) => db.prepare(`UPDATE ${table} SET ${column}=? WHERE id=?`).run(index, id));
+  };
+  // 顺序不可换：先并 area，stage 的分组键才是合并后的 area。
+  mergeOne('task_device_areas', 'area_code', [
+    { table: 'task_process_stages', column: 'task_device_area_id' },
+  ]);
+  mergeOne('task_process_stages', "task_device_area_id || '::' || stage_code", [
+    { table: 'task_process_units', column: 'task_process_stage_id' },
+    { table: 'task_process_metric_values', column: 'task_process_stage_id' },
+    { table: 'task_stage_result_values', column: 'task_process_stage_id' },
+  ]);
+  mergeOne('task_process_units', "task_process_stage_id || '::' || unit_code", [
+    { table: 'task_process_metric_values', column: 'task_process_unit_id' },
+  ]);
+  renumber('task_device_areas', 'area_index');
+  renumber('task_process_stages', 'stage_index');
+  renumber('task_process_units', 'unit_index');
+}
+
+/**
  * R27：一条建议的「单位 + 建议范围 + 执行值」是同一行里绑定的三元组，必须整组
  * 跟着 `action_target_code` 走。
  *
@@ -1585,18 +1635,52 @@ export class SeedFactoryService {
         ORDER BY s.batch_id`).all(candidate.window_start, candidate.window_end, PROCESS_CODE) as Array<{ batch_id: number }>)
         .map(row => Number(row.batch_id)).filter(id => Number.isSafeInteger(id) && id > 0);
       persistTaskEvidenceWindow(db, candidate.task_id, candidate.window_start, candidate.window_end, 'batch_process_window');
-      const existingProcessFacts = db.prepare('SELECT COUNT(*) AS n FROM task_process_metric_values WHERE task_id=?').get(candidate.task_id) as { n: number };
-      if (Number(existingProcessFacts.n) === 0) {
+      // R41：这里原来的守卫是「`task_process_metric_values` 一行都没有才整窗落表」，
+      // 它默认任务值表要么是空的、要么已经被整窗填满过。R34 在 `createFeedbackForTask`
+      // 里补的「提出时刻权威当前值」回填打破了这个前提——它先于本方法往同一批任务写
+      // **单个**建议目标字段（`suggestionTargetForFeedback()` 在四个控制量之间轮转），
+      // 于是守卫被顶掉、整窗事实不再落表，快照冻结下来的 facts 里只剩那一个字段。
+      // 而本方法给 C1 的 `consumer_refs.target_field_code` 恒为 `h101_outlet_temp`；
+      // 该字段不在 facts 里时，N1 的 MV 维如实判 `NON_MV` 并把快照短路成 `BLOCKED`
+      // （`production-evidence-gate-service.ts` 的 `dims.mv !== 'MV_ACTIONABLE'`）。
+      // **判据没错，是语料只喂了一个字段**，所以修在这里而不是放宽产品判据。
+      //
+      // 改法是按字段补齐而不是按"表空不空"决定：已经在四张任务值表里出现过的字段一律
+      // 不重写（同一字段出现两行会被 C1 判 `C1_FACT_AMBIGUOUS`，整份快照发不出来），
+      // 缺的才用同一个 `fillTaskFromWindowStats()` 入口补上——落表口径仍然只有一份。
+      // 两条路径的窗口是同一个（批次起止 === `batch_process_windows` 起止，实测逐条相等），
+      // 所以补齐出来的事实与旧语料整窗落表的结果一致，不是"两个窗口拼一份证据"。
+      const existingFactFields = new Set<string>();
+      for (const sql of [
+        'SELECT DISTINCT field_code AS code FROM task_process_metric_values WHERE task_id=?',
+        'SELECT DISTINCT field_code AS code FROM task_raw_material_metric_values WHERE task_id=?',
+        'SELECT DISTINCT field_code AS code FROM task_product_result_values WHERE task_id=?',
+        'SELECT DISTINCT result_code AS code FROM task_stage_result_values WHERE task_id=?',
+      ]) {
+        for (const row of db.prepare(sql).all(candidate.task_id) as Array<{ code: string }>) {
+          if (typeof row.code === 'string' && row.code) existingFactFields.add(row.code);
+        }
+      }
+      const missingStats: Record<string, FieldWindowStats> = {};
+      for (const [fieldCode, fieldStats] of Object.entries(stats)) {
+        if (!existingFactFields.has(fieldCode)) missingStats[fieldCode] = fieldStats;
+      }
+      if (Object.keys(missingStats).length > 0) {
         const win: SteadyWindow = {
           window_id: -1, batch_id: null, win_start: candidate.window_start, win_end: candidate.window_end,
           stats_json: '{}', status: 'confirmed', task_id: candidate.task_id,
           created_at: candidate.window_start, process_code: PROCESS_CODE,
         };
-        historianImportService.fillTaskFromWindowStats(candidate.task_id, stats, win, {
+        historianImportService.fillTaskFromWindowStats(candidate.task_id, missingStats, win, {
           productionBatchId: candidate.production_batch_id,
           upstreamImportBatchIds: importBatchIds,
           performedBy: MARKER,
         });
+        // `fillTaskFromWindowStats()` 没有"复用任务既有层级"的入口，每次调用都新建一整套
+        // area/stage/unit。补齐缺失字段是第二次调用，于是同一个装置区会在任务详情里出现
+        // 两次（实测 3 区变 4 区）。把层级按业务码合并回一份，形状与"一次整窗落表"的旧
+        // 语料完全一致；值行一条不动，只改它们指向的层级外键。
+        mergeDuplicateTaskStructure(db, candidate.task_id);
       }
 
       // 经济量是任务值表中的 OBSERVED 事实；它们不经过窗口聚合器，故在同一发布前

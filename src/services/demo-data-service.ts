@@ -142,6 +142,23 @@ export class DemoDataService {
       } else {
         del('econ_items', "DELETE FROM econ_items WHERE item_code LIKE 'demo_%'");
       }
+      // R40：经济演示数量字段也是同一 pack 的资产。任务事实和经济绑定已在上面删除；
+      // 这里再按 pack_id 清除字段字典。旧库没有 pack_id 时只退回到六个明确字段码，
+      // 不按 process_code 扩大删除面。
+      // R40 字段若已走 D3 语义入口，会在 field_semantic_revisions 留一条审计行；
+      // 该表以 field_code 外键引用字典，必须先清掉同一批演示字段的历史，再删字典行。
+      if (hasCol('field_semantic_revisions', 'field_code')) {
+        del('field_semantic_revisions', `DELETE FROM field_semantic_revisions WHERE field_code IN
+          ('rm_fcc_slurry_feed_qty','rm_fuel_gas_consumption_qty','util_grid_electricity_qty',
+           'util_steam_consumption_qty','prod_needle_coke_output_qty','prod_light_hc_output_qty')`);
+      }
+      if (hasCol('field_dictionary', 'pack_id')) {
+        del('field_dictionary', 'DELETE FROM field_dictionary WHERE pack_id = ?', DEMO_PACK_ID);
+      } else {
+        del('field_dictionary', `DELETE FROM field_dictionary WHERE field_code IN
+          ('rm_fcc_slurry_feed_qty','rm_fuel_gas_consumption_qty','util_grid_electricity_qty',
+           'util_steam_consumption_qty','prod_needle_coke_output_qty','prod_light_hc_output_qty')`);
+      }
     });
     tx();
     const synthetic = this.clearSyntheticSeedData();
@@ -286,6 +303,19 @@ export class DemoDataService {
       deleteMarked('execution_feedbacks');
       deleteMarked('recommendations');
       deleteMarked('task_field_mappings');
+      // 六层任务事实（区 → 工段 → 装置 → 过程值）：这四张表**没有 pack_id 列**，也**没有
+      // ON DELETE CASCADE**（实测四条外键全是 `NO ACTION`），此前从未出现在清理清单里。
+      // 之所以一直没暴露，是因为合成语料以前不给已标记任务建层级——层级行只属于内置演示
+      // 任务（未标记），删已标记任务碰不到它们。R41 让 `fillTaskFromWindowStats()` 为 35 个
+      // 证据候选补齐事实后，已标记任务也有了层级行（实测 task_device_areas 106→372），
+      // `deleteMarked('analysis_tasks')` 当场 `FOREIGN KEY constraint failed`。
+      // 删除顺序必须是子→父：过程值引用装置与工段，装置引用工段，工段引用区。
+      // 这四张正是 `historian-import-service.fillTaskFromWindowStats()` 会写的全部表，
+      // 不多删也不少删（`task_stage_result_values` 等由各自入口写，不在这条路径上）。
+      deleteIn('task_process_metric_values', 'task_id', taskIds);
+      deleteIn('task_process_units', 'task_id', taskIds);
+      deleteIn('task_process_stages', 'task_id', taskIds);
+      deleteIn('task_device_areas', 'task_id', taskIds);
       deleteIn('case_reviews', 'linked_task_id', taskIds);
       deleteIn('golden_batches', 'task_id', taskIds);
       deleteIn('task_raw_material_metric_values', 'task_raw_material_id', rawMaterialIds);

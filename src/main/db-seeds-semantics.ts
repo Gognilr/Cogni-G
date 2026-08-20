@@ -3,7 +3,8 @@
  *
  * V6.2 G2（迁移 v70）建齐了语义身份层的结构，但没有任何一处写过这些列：实机 30 行
  * `field_dictionary` 的 `quantity_kind` 全是 `UNKNOWN`、`mapping_status` 全是 `DRAFT`、
- * `canonical_unit` 与 `medium` 全为 NULL。**结构齐备而数据全空，是一层死层**——任何依赖它
+ * `canonical_unit` 与 `medium` 全为 NULL。R40 又追加了六条演示经济数量字段，当前运行态为
+ * 36 行；它们也必须在同一语义入口登记。**结构齐备而数据全空，是一层死层**——任何依赖它
  * 做同量对齐、单位归一、跨级映射建议的功能今天都拿不到任何输入。
  *
  * ── 填写纪律（v70 的原话就是"不猜"）──
@@ -91,6 +92,14 @@ export const NEEDLE_COKE_FIELD_SEMANTICS: FieldSemanticSeed[] = [
   // ── 液位 / 比值 ─────────────────────────────────────────────────────────
   { field_code: 't101_interface_level', quantity_kind: 'LEVEL', canonical_unit: '%', value_semantics: 'INSTANT', instrument_role: 'PV', decision_role: 'CV', medium: '油渣界面', phase: 'LIQUID' },
   { field_code: 'recycle_ratio', quantity_kind: 'RATIO', canonical_unit: null, value_semantics: 'INSTANT', instrument_role: 'PV', decision_role: 'MV', medium: '焦化循环油', phase: 'LIQUID' },
+
+  // ── R40 经济演示数量 ────────────────────────────────────────────────────
+  { field_code: 'rm_fcc_slurry_feed_qty', quantity_kind: 'MASS', canonical_unit: 't', value_semantics: 'TOTAL', instrument_role: 'NONE', decision_role: 'DV', medium: 'FCC 油浆', phase: 'LIQUID', basis_mass_or_molar: 'MASS' },
+  { field_code: 'rm_fuel_gas_consumption_qty', quantity_kind: 'VOLUME', canonical_unit: 'Nm3', value_semantics: 'TOTAL', instrument_role: 'NONE', decision_role: 'DV', medium: '燃料气', phase: 'GAS', ...STD_NORMAL },
+  { field_code: 'util_grid_electricity_qty', quantity_kind: 'ENERGY', canonical_unit: 'kWh', value_semantics: 'TOTAL', instrument_role: 'NONE', decision_role: 'DV', medium: '外购电', phase: 'UNKNOWN' },
+  { field_code: 'util_steam_consumption_qty', quantity_kind: 'MASS', canonical_unit: 't', value_semantics: 'TOTAL', instrument_role: 'NONE', decision_role: 'DV', medium: '外购蒸汽', phase: 'GAS', basis_mass_or_molar: 'MASS' },
+  { field_code: 'prod_needle_coke_output_qty', quantity_kind: 'MASS', canonical_unit: 't', value_semantics: 'TOTAL', instrument_role: 'NONE', decision_role: 'QV', medium: '针状焦', phase: 'SOLID', basis_mass_or_molar: 'MASS' },
+  { field_code: 'prod_light_hc_output_qty', quantity_kind: 'MASS', canonical_unit: 't', value_semantics: 'TOTAL', instrument_role: 'NONE', decision_role: 'QV', medium: '轻烃', phase: 'LIQUID', basis_mass_or_molar: 'MASS' },
 ];
 
 /** 保留 UNKNOWN 的字段及理由——写在代码里，避免下次有人"顺手补齐"。 */
@@ -154,7 +163,7 @@ export function seedNeedleCokeFieldSemantics(database: Database.Database): { fil
           result.filled += changes;
           // V6.4 O64 收口时补：语义台账（`semantic_revision` + `field_semantic_revisions`）是
           // "谁在何时把这个字段标成什么"的唯一记录。种子直接 UPDATE 却不登记修订，等于让这
-          // 26 次判断在台账里查无此事（`TC62-SEM-019` 据此判红）。走服务的唯一入口登记，
+          // 这些判断在台账里查无此事（`TC62-SEM-019` 据此判红）。走服务的唯一入口登记，
           // 与人工修订共用同一份规范化 JSON 与哈希，不另起一套算法。
           industrialSemanticService.recordSeedRevision(
             database, seed.field_code, '系统内置种子',

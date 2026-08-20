@@ -1,7 +1,8 @@
 /**
  * 迁移 v74：V6.2 C1：权威生产证据快照 v2、不可变替代链与工件锚
  *
- * 由 `src/main/db-migrations.ts` 按版本拆出（只搬运，未改动任何 SQL 或逻辑）。
+ * 由 `src/main/db-migrations.ts` 按版本拆出；V6.5 R42 使新库的 v2 生命周期
+ * 与 LEGACY_V1 第五态保持一致，存量库的状态归一化由 v95 完成。
  * 登记项由 `./registry.ts` 汇总，本模块不自行注册。确需依赖其他版本时（如 v55 复用 v53/v54
  * 的结构校验器），必须走对方**显式导出**的符号并以 import 出现在文件头——跨版本依赖要看得见。
  */
@@ -50,8 +51,10 @@ function migrateV74ProductionEvidenceSnapshotV2(db: Database.Database): void {
   addColumn('production_evidence_snapshots', 'constraint_artifact_uid', 'constraint_artifact_uid TEXT');
   addColumn('production_evidence_snapshots', 'constraint_set_sha256', 'constraint_set_sha256 TEXT');
   addColumn('production_evidence_snapshots', 'snapshot_sha256', 'snapshot_sha256 TEXT');
+  // v1 遗留行使用独立的 LEGACY_V1 生命周期态；七维内容裁决与 v2 发布拒绝
+  // 分别由 evidence_status / 服务结果承载，不能把这三个语义混用。
   addColumn('production_evidence_snapshots', 'snapshot_status',
-    "snapshot_status TEXT NOT NULL DEFAULT 'BLOCKED' CHECK(snapshot_status IN ('VALID','STALE','REVOKED','BLOCKED'))");
+    "snapshot_status TEXT NOT NULL DEFAULT 'LEGACY_V1' CHECK(snapshot_status IN ('VALID','STALE','REVOKED','LEGACY_V1'))");
   addColumn('production_evidence_snapshots', 'artifact_uid', 'artifact_uid TEXT');
   addColumn('production_evidence_snapshots', 'supersedes_snapshot_id', 'supersedes_snapshot_id TEXT');
   addColumn('production_evidence_snapshots', 'superseded_by_snapshot_id', 'superseded_by_snapshot_id TEXT');
@@ -148,7 +151,7 @@ function migrateV74ProductionEvidenceSnapshotV2(db: Database.Database): void {
     WHEN OLD.snapshot_contract_version=2 AND OLD.snapshot_status<>NEW.snapshot_status
       AND NOT (
         (OLD.snapshot_status='VALID' AND NEW.snapshot_status IN ('STALE','REVOKED'))
-        OR (OLD.snapshot_status IN ('STALE','BLOCKED') AND NEW.snapshot_status='REVOKED')
+        OR (OLD.snapshot_status IN ('STALE','LEGACY_V1') AND NEW.snapshot_status='REVOKED')
       )
     BEGIN SELECT RAISE(ABORT, 'C1_SNAPSHOT_STATUS_TRANSITION_INVALID'); END`);
   db.exec(`CREATE TRIGGER IF NOT EXISTS trg_production_evidence_v2_supersede_chain
@@ -182,6 +185,8 @@ export function migrateV74ForTest(db: Database.Database): void {
 }
 
 export const V74_REVERSE_SQL = `
+  -- v6.5 v94 的投影索引依赖 snapshot_contract_version；老链回退前必须先摘除。
+  DROP INDEX IF EXISTS idx_production_evidence_blocked_reason;
   DROP TRIGGER IF EXISTS trg_production_evidence_v2_insert_contract;
   DROP TRIGGER IF EXISTS trg_production_evidence_v2_content_immutable;
   DROP TRIGGER IF EXISTS trg_production_evidence_v2_delete_immutable;

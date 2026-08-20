@@ -100,6 +100,8 @@ import { migration as v090 } from './v090';
 import { migration as v091 } from './v091';
 import { migration as v092 } from './v092';
 import { migration as v093 } from './v093';
+import { migration as v094 } from './v094';
+import { migration as v095 } from './v095';
 
 export const VERSIONED_MIGRATIONS: VersionedMigration[] = [
   v002,
@@ -194,6 +196,8 @@ export const VERSIONED_MIGRATIONS: VersionedMigration[] = [
   v091,
   v092,
   v093,
+  v094,
+  v095,
 ];
 
 // 连续且递增：user_version 是单调的，缺号或乱序会让 getMigrationPlan 跳过整包迁移。

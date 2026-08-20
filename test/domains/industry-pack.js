@@ -19,7 +19,7 @@ async function run(ctx) {
     await t('S40-3 内置包 物理极值 14 / 设备类目 8 / 周期类型 6 / 规则 24', ()=>{ assertEq(BP.payload.industrial_limits.length,14); assertEq(BP.payload.equipment_classes.length,8); assertEq(BP.payload.cycle_types.length,6); assertEq(BP.payload.constraint_rules.length,24); });
 
     // 验收①：空库导入针状焦包 == 现种子（seed 即 importBuiltinNeedleCokePack）
-    await t('S40-4 验收① 新库字段字典 30 / 字段分级 30', ()=>{ assertEq(cnt('field_dictionary'),30); assertEq(cnt('field_classification'),30); });
+    await t('S40-4 验收① 新库字段字典 36（含六个演示数量字段） / 字段分级 30', ()=>{ assertEq(cnt('field_dictionary'),36); assertEq(cnt('field_classification'),30); });
     await t('S40-5 验收① 新库区域 4 / 工段 8 / 产品 4 / 原料 2', ()=>{ assertEq(cnt('cp_graph_area_defs'),4); assertEq(cnt('cp_graph_stage_defs'),8); assertEq(cnt('cp_graph_product_defs'),4); assertEq(cnt('raw_material_catalog'),2); });
     await t('S40-6 验收① 新库设备类目 31（8 包专用 + 23 平台通用）/ 物理极值 14 / 周期类型 13（6 行业包 + 7 平台通用）', ()=>{ assertEq(cnt('equipment_class_defs'),31); assertEq(cnt('industrial_limits'),14); assertEq(cnt('cycle_type_defs'),13); });
     await t('S40-7 验收① 约束规则 32（24 内置 + 8 通用，含燃爆/能量/速率）', ()=>assertEq(cnt('constraint_rules'),32));
@@ -34,8 +34,8 @@ async function run(ctx) {
 
     // 导出 + 序列化/解析/sha256
     let exported=null;
-    await t('S40-14 exportPack 读取当前库', ()=>{ exported=packSvc.exportPack(fdb,{pack_name:'测试导出'}); assertEq(exported.payload.field_dictionary.length,30); assertEq(exported.payload.cycle_types.length,6); assertEq(exported.payload.constraint_rules.length,32); });
-    await t('S40-15 serialize→parse 往返 + sha256 校验', ()=>{ const txt=packSvc.serializePack(exported); const f=packSvc.parsePackFile(txt); assertEq(f.manifest.pack_name,'测试导出'); assertEq(f.payload.field_dictionary.length,30); });
+    await t('S40-14 exportPack 读取当前库（含六个演示数量字段）', ()=>{ exported=packSvc.exportPack(fdb,{pack_name:'测试导出'}); assertEq(exported.payload.field_dictionary.length,36); assertEq(exported.payload.cycle_types.length,6); assertEq(exported.payload.constraint_rules.length,32); });
+    await t('S40-15 serialize→parse 往返 + sha256 校验', ()=>{ const txt=packSvc.serializePack(exported); const f=packSvc.parsePackFile(txt); assertEq(f.manifest.pack_name,'测试导出'); assertEq(f.payload.field_dictionary.length,36); });
     await t('S40-16 篡改 payload → parse 抛错（散列不匹配）', ()=>{ const obj=JSON.parse(packSvc.serializePack(exported)); obj.payload.field_dictionary.push({field_code:'__tamper__'}); let threw=false; try{ packSvc.parsePackFile(JSON.stringify(obj)); }catch(_){ threw=true; } assert(threw,'应因散列不匹配抛错'); });
 
     // 验收②：导出再导入幂等（skip 策略，已存在全部跳过）
@@ -75,4 +75,3 @@ async function run(ctx) {
 }
 
 module.exports = { run };
-

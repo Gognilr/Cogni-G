@@ -270,22 +270,10 @@
       "reason": "`sample_class` 与 `sample_weight` 是同一分级的两种表达（A=1.0 / B=0.5 / C=0），由闭环服务同时写入，互为函数是定义性的；actual_result_summary 同样按 A/B/C 分组文案分派。"
     },
     {
-      "id": "design-task-area-binding",
-      "check": "functional_dependency",
-      "table": "task_device_areas",
-      "reason": "见 design-task-topology-binding：装置区的名称与序号是拓扑属性。"
-    },
-    {
       "id": "design-task-metric-window-binding",
       "check": "functional_dependency",
       "table": "task_process_metric_values",
       "reason": "`task_id` 决定 `sampled_at` / `data_source` / `is_external_send`：同一任务的事实值出自同一个证据窗、同一次聚合，采样时刻与来源当然相同——这正是 C1 要求的「一个任务一个证据窗」。`field_code` 决定 `unit` / `setpoint_value` 是字段字典的规范化事实。"
-    },
-    {
-      "id": "design-task-stage-binding",
-      "check": "functional_dependency",
-      "table": "task_process_stages",
-      "reason": "见 design-task-topology-binding：工艺阶段的名称与序号是拓扑属性。"
     },
     {
       "id": "design-task-state-machine",
@@ -380,6 +368,20 @@
       "check": "all_null_column",
       "table": "production_evidence_snapshots",
       "reason": "invalidated_at / invalidation_reason / supersedes_snapshot_id / superseded_by_snapshot_id 只在快照被失效或被取代时写值；本包的 v2 快照发布后没有发生过失效或换代，这些列为空是正确状态。recommendation_id / graph_snapshot_id 是可选关联，本包按批次而非按建议发布快照。"
+    },
+    {
+      "id": "evidence-snapshot-blocked-reason-projection-null",
+      "check": "all_null_column",
+      "table": "production_evidence_snapshots",
+      "column": "blocked_reason_code",
+      "reason": "blocked_reason_code 是阻断首因的可选只读投影；V6.5 合成包的 data_origin=SYNTHETIC_DEMO 只含七维已通过的 v2 快照，阻断反例与 legacy v1 行不属于该扫描作用域，整列为空是正确边界。"
+    },
+    {
+      "id": "evidence-snapshot-blocked-dims-projection-null",
+      "check": "all_null_column",
+      "table": "production_evidence_snapshots",
+      "column": "blocked_dims",
+      "reason": "blocked_dims 只在阻断首因存在时投影完整维度数组；V6.5 合成包的 data_origin=SYNTHETIC_DEMO 只含 QUALIFIED v2 快照，v1/阻断夹具由 R43 双形状门单独验证，整列为空是正确边界。"
     },
     {
       "id": "evidence-snapshot-model-registry",
@@ -821,6 +823,13 @@
       "table": "recommendations",
       "column": "action_target_type",
       "reason": "本包的建议全部针对过程字段（field）。针对设备/配方/工序的建议类型由决策中心的目标解析测试覆盖。"
+    },
+    {
+      "id": "recommendation-current-value-source-table",
+      "check": "constant_column",
+      "table": "recommendations",
+      "column": "current_value_source_table_at_proposal",
+      "reason": "R34 新增列，记录「提出时刻权威当前值取自哪张任务事实表」。本包四个建议目标（h101_outlet_temp / calcination_temp / dc101_top_pressure / c101_top_temp）全部是过程量，resolveAuthoritativeCurrentValue() 的四表回退必然停在第一张 task_process_metric_values 上——恒定是**目标集合的结构性后果**，不是列没接上。要让这一列出现第二个值，需要语料里出现以原料/中间产物/成品指标为目标的建议（取值会落到 task_raw_material_metric_values / task_stage_result_values / task_product_result_values），那属于建议目标类型的扩展，不是本列的缺陷。该列写入路径由 TC65-DIRECTION-VS-CURRENT-VALUE 覆盖。"
     },
     {
       "id": "recommendation-model-output-columns",

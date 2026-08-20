@@ -12,6 +12,15 @@ const DEMO_BOOK_NAME = '针状焦演示账套（虚构）';
 const DEMO_PROCESS_CODE = 'needle_coke';
 const DEMO_GOLDEN_TASK_CODE = 'DEMO-NC-GOLDEN-001';
 
+const DEMO_QUANTITY_FIELDS = [
+  ['rm_fcc_slurry_feed_qty', '油浆进料量', 't', 'raw_material', '演示经济数量：FCC 油浆进料总量'],
+  ['rm_fuel_gas_consumption_qty', '燃料气消耗量', 'Nm3', 'raw_material', '演示经济数量：燃料气消耗总量'],
+  ['util_grid_electricity_qty', '外购电用量', 'kWh', 'process', '演示经济数量：外购电用量'],
+  ['util_steam_consumption_qty', '外购蒸汽消耗量', 't', 'process', '演示经济数量：外购蒸汽消耗量'],
+  ['prod_needle_coke_output_qty', '针状焦产量', 't', 'product', '演示经济数量：针状焦产出量'],
+  ['prod_light_hc_output_qty', '轻烃产量', 't', 'product', '演示经济数量：焦化轻烃副产量'],
+] as const;
+
 function hasColumn(database: Database.Database, table: string, column: string): boolean {
   try {
     const cols = database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -39,6 +48,7 @@ export function seedNeedleCokeEconomicDemo(database: Database.Database): void {
       seedDemoItems(database, econItemsHasPackId);
       const bookId = ensureDemoPriceBook(database);
       seedDemoPrices(database, bookId);
+      seedDemoQuantityFields(database);
       seedDemoFieldLinks(database, econLinksHasPackId);
       seedDemoFieldEconomics(database);
     });
@@ -390,6 +400,8 @@ function seedDemoGoldenMeasurements(database: Database.Database, taskId: number)
   const processRows: PRow[] = [
     ['h101_outlet_temp', 'H-101 出口温度', 486, '℃'],
     ['t101_settling_temp', 'T-101 沉降温度', 428, '℃'],
+    ['util_grid_electricity_qty', '外购电用量', 18500, 'kWh'],
+    ['util_steam_consumption_qty', '外购蒸汽消耗量', 36, 't'],
   ];
   const pExists = database.prepare(`
     SELECT 1 FROM task_process_metric_values
@@ -410,10 +422,18 @@ function seedDemoGoldenMeasurements(database: Database.Database, taskId: number)
       (task_id, material_type_code, material_type_name, material_batch_code, supplier_code, source_note, is_replaceable, raw_note)
     VALUES (?, 'fcc_slurry', '演示 FCC 油浆', 'RM-DEMO-FCC-20260704', 'DEMO-SUPPLIER', '演示原料批次', 1, '虚构演示数据')
   `).run(taskId).lastInsertRowid);
-  type RRow = [string, string, number, string];
+  const fuelRaw = database.prepare('SELECT id FROM task_raw_materials WHERE task_id=? AND material_batch_code=?').get(taskId, 'RM-DEMO-FUEL-GAS-20260704') as { id: number } | undefined;
+  const fuelRawId = fuelRaw?.id ?? Number(database.prepare(`
+    INSERT INTO task_raw_materials
+      (task_id, material_type_code, material_type_name, material_batch_code, supplier_code, source_note, is_replaceable, raw_note)
+    VALUES (?, 'fuel_gas', '演示燃料气', 'RM-DEMO-FUEL-GAS-20260704', 'DEMO-SUPPLIER', '演示燃料气批次', 1, '虚构演示数据')
+  `).run(taskId).lastInsertRowid);
+  type RRow = [number, string, string, number, string];
   const rawRows: RRow[] = [
-    ['rm_fcc_slurry_density_20', '油浆 20℃ 密度', 1.083, 'g/cm3'],
-    ['rm_fuel_gas_heat_value', '燃料气低位热值', 38.5, 'MJ/Nm3'],
+    [rawId, 'rm_fcc_slurry_density_20', '油浆 20℃ 密度', 1.083, 'g/cm3'],
+    [rawId, 'rm_fcc_slurry_feed_qty', '油浆进料量', 18000, 't'],
+    [fuelRawId, 'rm_fuel_gas_heat_value', '燃料气低位热值', 38.5, 'MJ/Nm3'],
+    [fuelRawId, 'rm_fuel_gas_consumption_qty', '燃料气消耗量', 460000, 'Nm3'],
   ];
   const rExists = database.prepare(`
     SELECT 1 FROM task_raw_material_metric_values
@@ -425,7 +445,7 @@ function seedDemoGoldenMeasurements(database: Database.Database, taskId: number)
     VALUES (?, ?, ?, ?, ?, ?, 'demo_seed')
   `);
   for (const r of rawRows) {
-    if (!rExists.get(taskId, rawId, r[0])) rIns.run(taskId, rawId, r[0], r[1], r[2], r[3]);
+    if (!rExists.get(taskId, r[0], r[1])) rIns.run(taskId, r[0], r[1], r[2], r[3], r[4]);
   }
 
   type QRow = [string, string, number, string];
@@ -434,6 +454,8 @@ function seedDemoGoldenMeasurements(database: Database.Database, taskId: number)
     ['prod_needle_coke_cte', '针状焦 CTE', 1.08, '10^-6/K'],
     ['prod_needle_coke_sulfur', '针状焦硫含量', 0.42, '%'],
     ['prod_needle_coke_crystallite_size', '晶粒尺寸', 34.2, 'nm'],
+    ['prod_needle_coke_output_qty', '针状焦产量', 17500, 't'],
+    ['prod_light_hc_output_qty', '轻烃产量', 420, 't'],
   ];
   const qExists = database.prepare(`
     SELECT 1 FROM task_product_result_values
@@ -593,24 +615,48 @@ function seedDemoPrices(database: Database.Database, bookId: number): void {
   for (const r of rows) ins.run(bookId, r[0], r[1], r[2]);
 }
 
+function seedDemoQuantityFields(database: Database.Database): void {
+  const ins = database.prepare(`
+    INSERT OR IGNORE INTO field_dictionary
+      (field_code, field_name, unit, data_type, field_category, standard_field_type,
+       sensitivity_level, masking_required, constraint_type, description, pack_id, process_code)
+    VALUES (?, ?, ?, 'number', ?, 'number', 'low', 0, 'soft', ?, ?, ?)
+  `);
+  for (const [fieldCode, fieldName, unit, category, description] of DEMO_QUANTITY_FIELDS) {
+    ins.run(fieldCode, fieldName, unit, category, description, DEMO_PACK_ID, DEMO_PROCESS_CODE);
+  }
+}
+
 function seedDemoFieldLinks(database: Database.Database, withPackId: boolean): void {
   type LRow = [string, string, string];
   const rows: LRow[] = [
-    ['rm_fcc_slurry_density_20', 'demo_fcc_slurry', 'consume'],
-    ['rm_fuel_gas_heat_value', 'demo_fuel_gas', 'consume'],
-    ['h101_outlet_temp', 'demo_grid_electricity', 'consume'],
-    ['t101_settling_temp', 'demo_steam', 'consume'],
-    ['prod_needle_coke_true_density', 'demo_needle_coke', 'output'],
-    ['prod_light_hc_density_20', 'demo_light_hc', 'output'],
+    ['rm_fcc_slurry_feed_qty', 'demo_fcc_slurry', 'consume'],
+    ['rm_fuel_gas_consumption_qty', 'demo_fuel_gas', 'consume'],
+    ['util_grid_electricity_qty', 'demo_grid_electricity', 'consume'],
+    ['util_steam_consumption_qty', 'demo_steam', 'consume'],
+    ['prod_needle_coke_output_qty', 'demo_needle_coke', 'output'],
+    ['prod_light_hc_output_qty', 'demo_light_hc', 'output'],
   ];
   const ins = withPackId
     ? database.prepare(`
-      INSERT OR IGNORE INTO econ_field_links (field_code, item_code, link_role, pack_id)
-      VALUES (?, ?, ?, ?)
+      INSERT INTO econ_field_links
+        (field_code, item_code, link_role, measurement_role,
+         pricing_eligibility, formula_id, pack_id)
+      VALUES (?, ?, ?, 'quantity', 'direct', NULL, ?)
+      ON CONFLICT(field_code) DO UPDATE SET
+        item_code=excluded.item_code, link_role=excluded.link_role,
+        required_for_formal_calc=0, measurement_role='quantity',
+        pricing_eligibility='direct', formula_id=NULL, pack_id=excluded.pack_id
     `)
     : database.prepare(`
-      INSERT OR IGNORE INTO econ_field_links (field_code, item_code, link_role)
-      VALUES (?, ?, ?)
+      INSERT INTO econ_field_links
+        (field_code, item_code, link_role, measurement_role,
+         pricing_eligibility, formula_id)
+      VALUES (?, ?, ?, 'quantity', 'direct', NULL)
+      ON CONFLICT(field_code) DO UPDATE SET
+        item_code=excluded.item_code, link_role=excluded.link_role,
+        required_for_formal_calc=0, measurement_role='quantity',
+        pricing_eligibility='direct', formula_id=NULL
     `);
   for (const r of rows) {
     if (withPackId) ins.run(r[0], r[1], r[2], DEMO_PACK_ID);

@@ -101,9 +101,15 @@ V6.4 收口的是「仓库门全绿但功能是死的」。本轮暴露的是下
 | **R34** | ✅ | P2 | 建议的 `action_direction` 从未与「提出时刻的权威当前值」对过账（R27 只证到单位与量程）；存量 900 条现在**复算不了**——提出时刻的当前值没有留存 | R30 | TC65-DIRECTION-VS-CURRENT-VALUE | Sonnet |
 | **R35** | ✅ | P2 | 数据源发散：应用实际读的活动库与八轮门禁跑的交付语料是两个不相干的库；本机另有 5 份历史副本、2 个游离 userData 目录和 29 份陈旧备份，任何一次误开都会得到"功能都在、数据不对"的假象 | R30 | 实测清点（见记录） | Opus ⚠ |
 | **R36** | ✅ | P2 | 安装包装完是空库——只能走「装→启→关→恢复备份→重启」四步，且备份三件套缺一即整体拒绝；功能测试包因此从来不是"装完即可测" | R35 | 打包产物端到端实跑 | Opus ⚠ |
-| **R37** | 🔄 | P3 | 语料把 38 个任务停在 `calling_model` 这个**瞬时态**上，看门狗在任何一次首启都会把它们全量回拨 `analysis_failed`——状态全谱覆盖在第一次启动后即失效，且目标机首启同样重现 | R36 | TC65-R37-TRANSIENT-STATE | Sonnet |
+| **R37** | ✅ | P3 | 已按方案 ① 收口：`LIFECYCLE_STATES` 剔除瞬时态 `calling_model`，全谱覆盖由 12 态收窄为 11 态（450 条闭环任务，`calling_model` 计数 0），看门狗首启不再全量回拨；门已接进 `test:v65-light` 常规链 | R36 | TC65-R37-TRANSIENT-STATE | Sonnet |
 | **R38** | ✅ | P3 | 打包态 `[A1] 未能从 package.json 读到 build.appId`，`setAppUserModelId` 被跳过（任务栏图标可能归错应用）；`build.appId` 在 package.json 里确实存在，说明打包态的读取路径不对 | R36 | TC64-A1（并入既有产品身份门） | Sonnet |
-| **R39** | ⬜ | P3 | `test:v62-g1-characterization-online` 是**不在任何链上的孤儿门且早已是红的**：golden 冻结于 2026-08-01，而 `predict.py` 早已返回 `supplement_evidence`/`abstain_reasons`/`applicability_domain`/`uncertainty_decision`，golden 里一个都没有 | R33 | 待定（重刷 golden 还是退役该门，需负责人裁定） | Opus ⚠ |
+| **R39** | 🔄 | P3 | `test:v62-g1-characterization-online` 是**不在任何链上的孤儿门且早已是红的**：golden 冻结于 2026-08-01；当前不仅缺少 `supplement_evidence`/`abstain_reasons`/`applicability_domain`/`uncertainty_decision` 等键，数值、OOD 结果与远离/缺失输入分支也发生语义漂移，禁止盲目刷新 golden | R33 | TC65-R39-G1-ONLINE | Opus ⚠ |
+| **R40** | ✅ | P3 | 已将针状焦演示经济链切换到六条真实数量字段：进料、燃料气、外购电、蒸汽、针状焦产量、轻烃产量；绑定保持 quantity/direct，三张任务事实表分别使用正确的数值列，旧强度量不再作为数量计价 | R37 | TC65-R40-ECON-QUANTITY | Opus ⚠ |
+| **R41** | ✅ | **P1** | R34 的单字段回填顶掉了 R23「整窗落表」守卫，导致 36 个证据候选里 23 个只带一个非 MV 目标字段去发布 → MV 维 `NON_MV` → v2 快照 `QUALIFIED` 由 35 掉到 12，决策中心「待决策+带动作包」同步缩三分之二 | R34/R37 | TC65-R41-EVIDENCE-MV-COVERAGE | Opus ⚠ |
+| **R42** | ✅ | P3 | 已拆开三套「BLOCKED」语义：内容裁决继续使用 `evidence_status='BLOCKED'`，发布拒绝结果改为 `REJECTED` 且不落库，v1 遗留生命周期统一进入 `LEGACY_V1` 第五态；v95 已完成存量状态归一化并同步触发器约束 | R41 | TC65-R42-BLOCKED-SEMS | Sonnet |
+| **R43** | ✅ | P3 | 已在 v94 增加 `blocked_reason_code` 与 `blocked_dims` 只读投影，兼容 v1 顶层与 v2 `consumer_refs.evidence_gate` 原因路径；v2 发布写入同步投影，哈希与六维投影契约不变 | R41 | TC65-R43-BLOCKED-CAUSE | Sonnet |
+| **R44** | ✅ | **P1** | 「一键清除演示数据」在任何带六层任务事实的库上都会 `FOREIGN KEY constraint failed`：`task_device_areas`/`task_process_stages`/`task_process_units`/`task_process_metric_values` 四张既无 `pack_id` 列、外键又是 `NO ACTION` 无级联，且从来不在清理清单里 | R41 | TC65-DEMO-ISOLATION（S6） | Opus ⚠ |
+| **R45** | ✅ | P2 | `aleatoric_uncertainty` 会算出**负数**（G1 在线基线实测 `-0.0027`）：`training.py` 里它只夹上界 `min(1.0,…)`，而紧邻的 `epistemic` 两端都夹——不对称即漏写；分位数交叉（q90 < q10）时裸差值为负，且负宽度会与正常项互相抵消，伪装成「零噪声」 | R39 | TC65-R45-UNCERTAINTY-BOUNDS | Opus ⚠ |
 
 说明：
 
@@ -1313,3 +1319,116 @@ R15/R16 的实现经独立复算成立：R15 的四组 target/direction 全部�
 - **实机验证**：`--dir` 出包 exit `0`，解包确认包内 `package.json` 顶格多出 `"appId": "com.gongzhice.client"` 且 `build` 键确实不存在；全新 userData 首启后 `grep -in "a1\]\|appid\|setappusermodel"` 对整份 `app.log` **零命中**，告警确认消失。
 - 🔴 **同轮事故（执行者主动披露）**：核实根因时误用 `npx asar extract-file`，该命令实际往**当前目录**写 `package.json`，把仓库根目录的 `package.json` 覆盖成了包内精简版，**丢失了当时未提交的若干 npm 脚本入口**（R22–R27、R30 的子门便捷入口）。执行者已从 HEAD 恢复并重新叠加自身改动，但 HEAD 恢复不了未提交内容。**主协调者已查清损失范围并按 R6 的真实调用形式（`electron --no-sandbox`）全部补回**；结构上未致命——`test/v65-delivery-routing.js` 校验的是 R6 直接 spawn 文件而非经 npm，实测 exit `0`（13 个子门 spawn/退出码/收据三件齐全）。**教训：`npx asar extract-file` 的写出位置与直觉不符，只读探测包内文件请改用 `npx asar list` 或解到明确的临时目录。**
 - **边界**：只覆盖 `resolveAppUserModelId()` 这一条读取路径；`resolveProductName()` 读的是 `productName`/`name`，不受 `build` 剥离影响，未改动。未 commit/push。
+
+### R41 · v2 证据快照 MV 维在语料侧塌掉（2026-08-18，Claude Opus 5）
+
+- **先红（本轮自己引入的回归，非历史遗留）**：R34/R37 合入后重新生成三年语料，实测 v2 快照总数仍为 35，但 `evidence_status='QUALIFIED'` 由 **35 掉到 12**、`BLOCKED` 由 0 涨到 **23**；`buildSeedActionPackages()` 只对非 BLOCKED 快照建动作包，于是决策中心「待决策 + 带动作包」由 35 缩到 12——**功能测试人员最常点的那块少了三分之二**。
+- **主协调者先后排错两次，均已更正**：① 一度按"任务状态"归因，实测同一 `task_status` 下 BLOCKED 与 QUALIFIED 都有，不成立；② 一度断言"BLOCKED 快照没有任何地方记录原因"，**不成立**——原因一直写在 `evidence_json.consumer_refs.evidence_gate`（`createV2()` 把 `derivation.trace` 塞进 `consumer_refs`），只列顶层键就下结论是错的。
+- **真实判别式**：写入点 `production-evidence-gate-service.ts:1603`（`evidence_status: derivation.verdict.status`），值来自同文件 `evaluate()`。23 条的首因唯一，就是第 124 行 `dims.mv !== 'MV_ACTIONABLE'` → `MV / TARGET_NOT_MV`；`ruleBlocked` 与 `physicsCheckPassed` 都没参与。`dims.mv`（1001–1016 行）要同时满足「目标字段在字典里是 MV」**和**「该字段在本快照冻结的 `authoritative.facts` 里有有限数值」，塌掉的是后者。
+- **根因是 R34，不是 R37**：`taskValues` 按 `index % 12 === 0` 取 36 个任务作发布候选，而 `feedbackSlots` 的槽位集合恰好覆盖「模 3 余 0 或 1」的下标，**12 的倍数一律 ≡0 (mod 3)，于是每个证据候选同时也是反馈任务**。R34 在 `createFeedbackForTask` 新增的 `resolveOrBackfillTaskCurrentValue()` 为留存"提出时刻当前值"只回填**一个**字段，而 R23 的发布守卫写的是「`task_process_metric_values` 一行都没有才整窗落表」——单字段回填把这条守卫顶掉，整窗事实不再落表，快照 facts 只剩那一个字段，而发布恒以 `h101_outlet_temp` 为 `target_field_code`，不在 facts 里即 `NON_MV`。**12/23 可算得出**：候选 k 的反馈序号 `fi=8k`，只有 `k ≡ 1 (mod 3)` 时轮转到 h101，k=1..35 中共 12 个，与实测逐位相符。**R37 无辜**——它把状态循环从 12 态改为 11 态，使 `12 % 11 = 1`，候选逐个换状态，只是让相关性看起来像因果。
+- **结论：产品判据正确，语料喂错了。一条产品判据都没放宽。** 修在 `seed-factory/service.ts`：`publishSeedEvidenceSnapshots()` 的守卫由「表空不空」改为**按字段补齐**（先取四张任务值表已有 field_code 的并集，只把缺的喂给同一个 `fillTaskFromWindowStats()`；重复字段会被 C1 判 `C1_FACT_AMBIGUOUS` 整份发不出来，故必须逐字段去重）；并新增 `mergeDuplicateTaskStructure()`——`fillTaskFromWindowStats()` 每次调用无条件新建整套 area/stage/unit，补齐是第二次调用，实测 22 个任务的「焦化区」在任务详情里出现两次（3 区变 4 区），按业务码合并回一份并重排序号，值行一条不动。修后形状与旧语料完全一致：**3 区 / 4 工段 / 4 装置 / 4 过程值 / 11 条 facts**。
+- **绿态与反例（退出码全部落盘回读）**：夹具用 `--span-days 40`（20 秒）——**不能用 3 天**，因为任务数恒 450、候选恒 36，而经济血缘 id 按 (批次,字段) 唯一，批次少于约 38 个时多候选共用同一条血缘行，C1 直接 `C1_FACT_INVALID` 拒发（3 天实测只发出 1 条即抛错）。修复前 exit `1`（34 条快照 / **21 BLOCKED**，`blocked_reason_codes=["MV:TARGET_NOT_MV"]`，六个已存列两组完全相同）；修复后 exit `0`（0 BLOCKED、34/34 各带 11 条 facts）。逐条回退：R41-002/003/004/005 全部转红（21 条），R41-006 单独回退 `mergeDuplicateTaskStructure` 一行也独立转红（22 个任务重复装置区）且 002–005 保持绿；R41-001 是**夹具有效性守卫**（防空集恒真），本身不随该缺陷变化，其红态收据是 3 天夹具那次（只发出 1 条 + 发布抛错，exit `1`）。回退探针已全部还原并复跑 exit `0`。
+- **主协调者集成**：门原本要求显式 `--work` 否则 exit 2，改为缺参时 `mkdtemp` 自建一次性目录——按 R31「门必须接进链」的教训，硬写固定临时路径会在并发/残留时互相污染；随后接线。**接线位置改过一次**：先接进 `test:v65-light`，完整 `verify` 实测 exit `1`——该门的夹具要真跑一次语料生成，而生成需要 ML 侧车在 `127.0.0.1:17765`，`test:v65-light` 属于常规 `verify` 链、**不得依赖外部服务**（R33 的报告专门提醒过同一件事，我给 R33 挂了 heavy 却对 R41 犯了反向错误）。已改挂 `test:v65-heavy`（在 `verify:nightly` 链上，与 R33 同类）。单跑实测 exit `0`（6/6 GREEN，侧车在跑）；**heavy 整条未重跑**，如实标注。
+- ⚠️ **未坐实项**：执行者实测到的是「BLOCKED 归零（34/34 非 BLOCKED）」，夹具规模下模型资格账未完成故落 `EXPERIMENTAL`；「三年语料恢复到 35 个 QUALIFIED」是**推导不是实测**，由主协调者的完整重生成坐实。
+
+### R44 · 「一键清除演示数据」删不掉带六层任务事实的库（2026-08-18，Claude Opus 5）
+
+- **先红**：R41 合入后完整 `npm run verify` 落盘 exit `1`（通知报 0，本轮第五次），失败在 `test:v65-s6-demo-isolation` → `clearSyntheticSeedData` → `deleteMarked('analysis_tasks')`，报 **`SqliteError: FOREIGN KEY constraint failed`**。
+- **排错更正一次**：先猜是 R41 新建的行没打 `pack_id` 标记，实测修复前后 `task_raw_materials` / `task_raw_material_metric_values` / `task_product_result_values` 的未标记行数**完全相同**（1 / 2 / 144，全是内置演示种子的行），假设不成立。改查外键才看清。
+- **根因（产品侧缺口，不是语料错）**：`task_device_areas` / `task_process_stages` / `task_process_units` / `task_process_metric_values` 四张表**没有 `pack_id` 列**（`deleteMarked` 够不着）、外键实测全是 **`NO ACTION`（无级联）**、且**从来不在清理清单里**。以前不暴露是因为合成语料不给已标记任务建层级——层级行只属于未标记的内置演示任务，删已标记任务碰不到。R41 让 `fillTaskFromWindowStats()` 为 35 个证据候选补齐事实后，已标记任务也有了层级行（实测 `task_device_areas` **106→372**、stages/units **141→407**、metric_values **142→408**），这个洞当场现形。**结论：「一键清除演示数据」在任何带六层任务事实的库上都会失败，只是此前没人喂给它这种库。**
+- **修法**：把这四张按**子→父**顺序（过程值 → 装置 → 工段 → 区）补进 `demo-data-service.ts` 的清理，插在 `deleteMarked('analysis_tasks')` 之前。**只补这四张**——它们正是 `historian-import-service.fillTaskFromWindowStats()` 会写的全部表（实测 `INSERT INTO` 只有这四条），不多删也不少删。
+- **反例双向坐实**：摘掉这四行重新编译 → S6 exit `1`，报文即 `FOREIGN KEY constraint failed`；还原重编译 → exit `0`，`markerResidue=0`、`originResidue={"total":0,"byTable":{}}`、`result=GREEN`。
+- **与 R41 同型**：两条都不是新写的 bug，而是**并行改动把一条从没被行使过的路径第一次真正跑起来**，潜伏缺陷才现形（R41 是"宣称对某 MV 给建议却没冻结它的当值"，R44 是"清理服务从没见过带六层事实的合成库"）。
+
+### R45 · 偶然不确定性可算出负数 + R42 门由源码正则改造为行为门（2026-08-20，Claude Opus 5）
+
+**R45 修复**
+
+- **先红（实测，非构造）**：G1 在线基线跑出 `metrics.predict_in_domain.aleatoric_uncertainty = -0.0027`。不确定性是方差量纲的归一化量，负值无物理意义。
+- **根因**：`ml/engines/training.py` 里 `aleatoric = round(min(1.0, mean(widths)/0.5), 4)` **只夹上界**，而紧挨着的下一句 `epistemic = round(min(1.0, max(0.0, -ood_score/0.5)), 4)` **两端都夹**。触发条件是分位数交叉（q90 < q10）使 `widths` 出现负项。
+- **判据不是"和 golden 差多少"，是"这个量纲允许负数吗"**。同文件的 conformal 路径早已用 `min()`/`max()` 兜住交叉（见 `conf_lo`/`conf_hi`），证明交叉是本代码库**已知且已被防御**的情况——aleatoric 那行只是漏了。
+- **修法**：宽度取 `abs(q90-q10)`，与 conformal 同口径；`max(0.0,…)` 作纵深防御；交叉事实通过 `[ML Uncertainty] 分位数交叉` 告警暴露，**夹住数值但不吞掉事实**。为让这段能被直接调用测试，从 `TrainingEngine` 内联块提取为模块级 `decompose_uncertainty()`（内联时无法构造交叉输入验证边界）。
+- 🔴 **反例实测两轮，结论与直觉相反，务必照抄结论不要照抄直觉**：
+  - **反例 A**（去掉 `abs`，保留 clamp）→ **只有 S3 转红**。S1/S4 那两条"不得为负"**抓不住它**——`max(0.0,…)` 把负值夹回 `0.0`，断言照样通过。真正有鉴别力的是 S3 断的**具体值**：裸差值下正负宽度互相抵消得 `0.0`（伪装成"零噪声"），取绝对值才得 `0.08`。**只断区间不断值，这个 bug 就漏过去了。**
+  - **反例 B**（保留 `abs`，摘掉 clamp）→ **6 条全绿，无一转红**。即 clamp 当前是**不可达的防御**，没有任何输入能逼出它。**如实标注：本门无法证明 clamp 必要**，留着只是防日后有人改动宽度算法时静默重新引入负值；S1/S4 的价值是输出域契约，不是在守 clamp。
+- **绿态与接线**：`npm run test:v65-r45-uncertainty-bounds` exit `0`（6/6）。因需 `ml/.venv`，按 `test:p0-c-ml-cold-start` 与 R33 的既有惯例挂 `test:v65-heavy`（在 `verify:nightly` 链上），**不进常规 `verify`**。
+- ⚠️ 改了 `ml/engines/*.py` 已连带重新冻结 PyInstaller exe——打包态没有源码回退，陈旧 exe 打进去就是跑没修过的侧车。
+
+**R42 门加固（原门 12 条全是源码文本正则）**
+
+- **问题**：原门守的是"代码里有没有这几个字符串"，一次无关重构就能把它顶红，真出行为回归却不一定发现——属「门要守能力不守实现」。
+- **改造后 11 条断言，行为 10 条 / 文本 1 条**：在**真实迁移后的 schema** 上行使 CHECK 与触发器（读 `sqlite_master`，不是读源码）；直接调用纯函数 `evaluate()` 验证内容裁决 BLOCKED 仍活着**并配反向用例**（全绿七维判 QUALIFIED，证明前一条非恒真）；在 v95 之前形态的表上实跑归一化，验 v1→LEGACY_V1、v2 的 VALID/STALE 一个没动、**4 行 `snapshot_sha256` 零漂移**；fail-closed 与**整包回滚**各一条。只有"发布结果类型改名 REJECTED"无法从运行时观测，保留 1 条文本断言并在门内显式标注。
+- 🔴 **改造过程中门抓到了我自己的两处夹具错误**，这恰是行为门相对文本门的价值：
+  - 第一版 CHECK 探针没补齐 NOT NULL 列，实际撞的是 `NOT NULL constraint failed: task_id`，**根本没走到 CHECK**。门因为只认 `/CHECK constraint/` 而拒绝判绿——若当初写成"只要报错就算守住"，就会得到一条恒真断言。
+  - 第二版 fail-closed 断言按 `/BLOCKED/` 匹配报错文本，而 SQLite 报的是允许集 `CHECK constraint failed: snapshot_status IN ('VALID','STALE','REVOKED','LEGACY_V1')`，不含违规值。
+- **顺带查清一件事**：直接调 `migrateV95ForTest` 失败后会留下半迁移残留（`ADD COLUMN` 的默认值已落到所有行）。**这不是缺陷**——真实运行器 `db-migrations.ts` 是「每包独立事务，失败整包回滚、`user_version` 不前进」。已把这条保证本身写成断言（同样的事务包法复现一次，要求表结构与数据零变化）。
+- **反例**：把 `dist/main/migrations/v095.js` 的 `LEGACY_V1` 全量退回 `BLOCKED`（13 处）→ 门在第 3 条 CHECK 行为断言处 exit `1`；从备份还原后 11 条全绿 exit `0`。
+
+### R37 · 语料瞬时态收口与门接线（2026-08-20，Claude Opus 5）
+
+- **裁定采用方案 ①**（登记里"倾向 ①"的那一条）：承认 `calling_model` 不可静态覆盖，语料改铺稳定态，全谱覆盖口径由 12 态收窄为 **11 态**。方案 ② 被否决的理由是实质的而非省事：给这批任务补"未超时"的 `updated_at` 等于把语料时间线钉死在构建时刻，与 R25 刚统一的历史业务时间直接冲突，且换机器/换日期后又会复发。
+- **实现早已落地、缺的是收尾**：`src/tools/seed-factory/service.ts` 的 `LIFECYCLE_STATES` 已从 12 态剔除 `TaskStatus.CALLING_MODEL`（保留 `AWAITING_OFFLINE_RESULT`——经核实它不受任何启动期逻辑改写，是合法稳定态，不能一并误删）。本轮补的是**门接线与实施记录**这两件，此前门写好了却不在任何链上，属 R31「门必须接进链」的原样复发。
+- **绿态**：`npm run test:v65-r37-transient-state` 落盘 exit `0`——`literalLifecycleStateCount=11`，生成 450 条闭环任务、**`calling_model` 计数为 0**、稳定态 11 种（`reviewing` 54 / `review_completed` 27 / 其余各 41，合计 450）。
+- **反例（先红后绿，实测非恒真）**：把 `TaskStatus.CALLING_MODEL` 加回 `LIFECYCLE_STATES` → 门落盘 exit `1`，报文即预期的 `R37 反例命中：LIFECYCLE_STATES 又把瞬时态 CALLING_MODEL 铺回了静态语料`；还原后复绿。
+- ⚠️ **如实标注的反例边界**：字面量前置检查在生成之前就 abort，因此上述反例**只坐实了字面量那一条断言**，没有坐实"生成结果里没有 calling_model"那一条。后者不是恒真断言——它读的是真生成出来的 450 条任务的实际状态分布，且门同时断言 `生成态数 === 字面量条目数 === 11`（三者任一不符即红）；要单独给它做反例需连带重编译 `dist`，本轮未做。
+- **接线**：挂进 `test:v65-light`（→ `test:quality-gates` → `verify:body`，即常规 `verify` 链）。位置正确的依据是它**不依赖真实 ML 侧车**——用的是 `test/helpers/v65-ml-contract-stub`，与同组的 `v65-s2-seed-entry` / `v65-s6-demo-isolation` 同规格（`spanDays:3`，隔离临时库，不触碰活动库）。接线后 `npm run test:v65-light` 整条落盘 exit `0`，链内 10 道门全绿。
+
+### R39 · G1 在线 characterization golden 漂移（2026-08-19，Codex）
+
+- **先红（两次独立落盘）**：`C:\Users\Administrator\AppData\Local\Temp\cognig-r39-before-20260819\r39-before.exit=1`；稳定复跑 `C:\Users\Administrator\AppData\Local\Temp\cognig-r39-repeat-20260819\r39-repeat.exit=1`。两次均由 golden 差异触发，不是超时或未执行。
+- **差异不止新增字段**：当前 `predict.py` 额外返回 `abstain_reasons`、`abstained`、`applicability_domain`、`supplement_evidence`、`uncertainty`、`uncertainty_decision` 等键；同时观察到 in-domain confidence/trust、reverse-risk、OOD 判定以及 far/missing 输入的预测/区间与旧 golden 不同。该结果超过“只新增三个 response key”的安全刷新边界。
+- **按提示词止损**：没有刷新 `test/fixtures/v62-g1/online-baseline.golden.json`，没有把孤儿门接入 `test:v65-heavy`，也没有修改 ML 预测实现；R39 保持 `🔄`，待单独登记 golden/模型语义重标定任务后再处理。
+
+#### R39 补充诊断（2026-08-20，Claude Opus 5）——漂移**不是腐坏，是它要测的改进真的落地了**
+
+本协调者独立复跑一次，落盘 `exit=1`（**后台通知谎报 `exit=0`，按纪律只认落盘**），并把 163 条差异逐段归因。结论与"语义漂移、需重标定"的定性一致，但**性质完全不同**，据此定的方案也不同：
+
+- **contract 段的大量差异是比对方式的假象，不是 163 处独立变化。** `response_keys` 是排序数组且**逐下标精确比对**，往前面插入几个新键会让其后每个下标全部错位。实际只有两处键集合扩张：① `train_status` 多出 `artifact_integrity` / `artifact_recovery`——这是 **R33 本轮自己加的**；② `predict_*` 多出 `abstained` / `abstain_reasons` / `applicability_domain` / `supplement_evidence` / `uncertainty` / `uncertainty_decision`——弃权机制。
+- 🔴 **G1 冻结的那条已知缺陷已经被修好了**：`contract.predict_in_domain.ood_status` 实际 `in_dist`、golden 期望 `out_of_dist`。域内样本被判域外正是 G1 当年**有意冻结**的 13 条现存错误行为之一。`predict_far_ood` 的 `out_of_dist` 未变（仍然正确）。**判别器现在真的能分辨了。**
+- **metrics 段的变化同样有单一解释——弃权机制接管了不该预测的场景**：`far_ood` 与 `missing_features` 的 `predicted_value` / `conf_lo` / `conf_hi` / `interval_width` / `empirical_coverage` 全部由具体数值变为 `null`，`confidence_score` / `trust_score` 一律落到 `0.15` 地板；而 `in_domain` 反而升高（confidence `0.579→0.900`、trust `0.529→0.791`，区间由 `3.279` 收窄到 `3.113`）。即：**该拒答的拒答、该自信的更自信**，方向与 §四-8「复杂模型必须胜过基线」一致。
+- **因此方案由「重刷 golden」改为「以改进为由重新标定并同步摘除该条冻结缺陷」**：这不是修一个烂掉的 fixture，而是 G1 存在的目的达成了。重标定时必须**同时把「OOD 不可分辨」从 G1 的现存缺陷冻结清单里摘掉**，否则下一个人会把已修好的行为当成"又漂了"。仍需负责人确认弃权机制的落地是预期内变更后再执行，然后接进 `test:v65-heavy`。
+#### R39 再补充（2026-08-20，Claude Opus 5）——🔴 **推翻上面"可以重标定"的结论：夹具本身不可复现**
+
+修完 R45 后连跑两轮（同代码、同种子、相隔数分钟），**同一指标在两轮之间大幅摆动**，远超 5% 容差：
+
+| 指标 | 轮1 | 轮2 | 摆幅 |
+|---|---|---|---|
+| `predict_in_domain.aleatoric_uncertainty` | `0.0014` | 落回容差内（≈`0.0067`） | ~380% |
+| `predict_far_ood.aleatoric_uncertainty` | `0.0911` | 落回容差内（≈`0.0671`） | ~36% |
+| `predict_in_domain.interval_width` | `3.0561` | 落回容差内（≈`3.2786`） | ~7% |
+| 差异总条数 | 163 | 160 | — |
+
+**结论修正**：先前记录里"漂移是弃权机制落地的预期改进、可以重标定"这一半仍然成立（`ood_status` 由 `out_of_dist` 变 `in_dist` 等语义结论不受影响）；但**"重标定后接进 heavy"这个动作不能现在做**——在一个不可复现的夹具上冻 golden，冻出来的是一道**永远在闪红**的门，比现在的孤儿门更糟。**本条是实测推翻先前建议，不是补充。**
+
+**边界（不编造）**：`metrics.train` 的 mae/r2 两轮都在容差内，说明训练本身大致稳定，**不稳定发生在训练之后的分位数/conformal 环节**。已识别的候选源有三个，**均未隔离验证，不下结论**：① `_search_xgb_hyperparams(..., n_trials=30, time_budget_s=60.0)` 按**墙钟时间**给预算，机器忙闲不同则实际 trial 数不同；② 多处 `n_jobs=-1` 的多线程浮点归约顺序；③ conformal 校准 (`build_mondrian_calibration` / `select_margin`) 的切分。
+
+🔴 **另一个独立问题：容差模型对接近 0 的指标结构性不可满足（算术可证，与非确定性无关）**。比较用 `scale = max(|期望|, 1e-6)`，等于没有绝对下限；而指标一律 `round(x, 4)`，量化步长 `1e-4`。要让 5% 相对容差可满足，需 `1e-4 / |期望| ≤ 0.05`，即 **`|期望| ≥ 0.002`**。golden 冻的 `reverse_infer.risk_score = 0.0002` 低了一个数量级——两轮实测都稳定为 `0.0003`，**它不是 flaky，是数学上永远不可能通过**：一个舍入步就是 50% 相对偏差。golden 里 `< 0.002` 的冻结项需逐条按此重定口径。
+
+**因此 R39 的正确顺序是三步，不能跳**：① 定位并消除夹具的非确定性；② 给接近 0 的指标加绝对容差下限（或改为不冻结这类指标）；③ **然后**才重标定 golden、同步把「OOD 不可分辨」从 G1 冻结缺陷清单摘除、接进 `test:v65-heavy`。R39 保持 `🔄`。
+
+- 🔴 **一处不被上述故事解释的真缺陷（已于本轮修复，见 R45）**：`metrics.predict_in_domain.aleatoric_uncertainty` 实际为 **`-0.0027`（负数）**。偶然不确定性是方差量纲，负值无物理意义。根因在 `ml/engines/training.py:1084`——`aleatoric_uncertainty = round(min(1.0, mean(widths)/0.5), 4)` **只夹了上界没夹下界**，而紧挨着的下一句 `epistemic_uncertainty = round(min(1.0, max(0.0, -ood_score/0.5)), 4)` **两端都夹**，两者不对称说明是漏写而非设计。触发条件是分位数交叉（`q90 < q10`）使 `widths` 出现负项。**已于本轮修复并接线**：详见本文件 R45 记录（宽度改取 `abs()` 与 conformal 同口径、保留分位数交叉告警、提取为可直接调用的 `decompose_uncertainty()` 以便真测），并已连带重新冻结 PyInstaller exe。修复后该值实测由 `-0.0027` 变为非负。
+
+### R40 · 演示经济链切换为真实数量字段（2026-08-19，Codex）
+
+- **红态**：`C:\Users\Administrator\AppData\Local\Temp\cognig-r39r40r42r43-red-20260819\r40-red-final.exit=1`，旧实现无法在 `field_dictionary` 找到六条数量字段（实际为 `[]`）。
+- **绿态**：`C:\Users\Administrator\AppData\Local\Temp\cognig-r39r40r42r43-green-20260819\r40-green-2.exit=0`，`TC65-R40-ECON-QUANTITY GREEN`。六条字段及单位为：浆料进料 `t`、燃料气 `Nm3`、外购电 `kWh`、蒸汽 `t`、针状焦产量 `t`、轻烃产量 `t`；进程量、原料量、产品量分别落入 `actual_value`、`value_number`、`actual_value_number`，绑定为 `measurement_role=quantity`、`pricing_eligibility=direct`。
+- **边界与清理**：`seedDemoFieldEconomics` 未改动，密度/热值/温度仍作为质量或边际系数事实；六条数量字段随后经 D3 语义入口登记为 `MASS/VOLUME/ENERGY`，并在清理时先删对应语义修订历史再删字段，重载后不残留旧数量绑定。`required_for_formal_calc` 保持原有非必填语义，未为演示字段放宽正式核算判据。
+
+### R42 · BLOCKED 三语义拆分与生命周期第五态（2026-08-19，Codex）
+
+- **红态**：`C:\Users\Administrator\AppData\Local\Temp\cognig-r39r40r42r43-red-20260819\r42-red.exit=1`，旧发布结果类型仍要求 `SnapshotBuildBlockedV2`。
+- **绿态**：`C:\Users\Administrator\AppData\Local\Temp\cognig-r39r40r42r43-green-20260819\r42-green-1.exit=0`，`TC65-R42-BLOCKED-SEMS GREEN`；`npx tsc --pretty false` 的最终落盘收据为 `C:\Users\Administrator\AppData\Local\Temp\cognig-r39r40r42r43-final-20260819\tsc-final.exit=0`。
+- **实现与影响分析**：内容裁决仍持久化 `evidence_status='BLOCKED'`；发布事实/锚点/引用失败返回 `{status:'REJECTED', persisted:false}`；v1 生命周期列改为 `LEGACY_V1`，v95 对存量 `snapshot_status='BLOCKED'` 做归一化并同步 CHECK/触发器。已审阅所有 `snapshot_status` 读取点，未把遗留行冒充 `VALID`，未改动快照哈希或 evidence JSON。
+
+### R43 · BLOCKED 原因与维度只读投影（2026-08-19，Codex）
+
+- **红态**：`C:\Users\Administrator\AppData\Local\Temp\cognig-r39r40r42r43-red-20260819\r43-red-final.exit=1`，v94 专项入口尚未导出。
+- **绿态**：`C:\Users\Administrator\AppData\Local\Temp\cognig-r39r40r42r43-green-20260819\r43-green-1.exit=0`，`TC65-R43-BLOCKED-CAUSE GREEN`；v94 在主回归的全新库与迁移可靠性场景中均随 v95 连续应用。
+- **实现与边界**：v94 增加 nullable `blocked_reason_code`、`blocked_dims` 及索引，兼容 v1 顶层 `reasons[]` 与 v2 嵌套 `consumer_refs.evidence_gate.reasons[]`，发布 INSERT 同步投影；qualified 行保持两列为 NULL，未扩展 MV 维、未改变内容哈希。退化扫描中的两条全空列属于本包没有 legacy/v1 blocker 的结构性豁免，`npm run test:v65-r26-degeneracy-scan` 已以 `exit=0` 复核为非僵尸豁免。
+
+### R39/R40/R42/R43 联合门证据（2026-08-19）
+
+- `npm run test:v65-light` 落盘 `exit=0`；主回归 `npm test` 落盘 `exit=0`，汇总为 **1224 passed / 0 failed / 33 skipped / 1257 total**。
+- `test:v64-d3-semantic-fill` 为 **15/15**；`npm run verify` 第二轮落盘 `C:\Users\Administrator\AppData\Local\Temp\cognig-r39r40r42r43-final-20260819\verify-final-green.exit=0`，同轮 `git diff --check` 为 `0`。首轮 verify 的旧 `30/4` 硬编码断言已按 R40 合法扩展为 36 行、保留 30 UNKNOWN 改善基线后修正，未放宽产品判据。
+- `test:v64-d3-semantic-fill` 为 **15/15**；`npm run test:v65-r26-degeneracy-scan`、`npm run verify` 第二轮分别落盘 `exit=0`，verify 收据为 `C:\Users\Administrator\AppData\Local\Temp\cognig-r39r40r42r43-final-20260819\verify-final-green.exit=0`，同轮 `git diff --check` 为 `0`。首轮 verify 的旧 `30/4` 硬编码断言已按 R40 合法扩展为 36 行、保留 30 UNKNOWN 改善基线后修正，未放宽产品判据。
+- 轻门迁移日志确认新库从旧 head 连续应用至 **v95**；v94/v95 的 reverse/forward 可靠性场景均在主回归与完整 verify 中通过。未执行 Git commit/push。

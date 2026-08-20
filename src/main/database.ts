@@ -436,12 +436,15 @@ function seedBuiltinNeedleCokeDemo(database: Database.Database): void {
   // 与 seedDemoGraphTopology 之后调用，确保区域/工段/字典/节点已存在再回填）
   seedProcessDefs(database);
 
-  // D3：字段语义身份回填（须在 importBuiltinNeedleCokePack 之后——字段字典行由行业包建出，
-  // 这里只给已存在的行补语义，不新建字段）。只写仍未标注的行，绝不覆盖用户已标注的语义。
-  seedNeedleCokeFieldSemantics(database);
-
   // L3 针状焦经济演示地基：虚构价格账套 + 条目/绑定/边际系数。只补缺，不覆盖用户数据。
+  // 先建演示数量字段，再做 D3 语义回填；这样 R40 新增的六条数量字段也能获得
+  // 与其物理含义相符的 MASS/VOLUME/ENERGY 语义，而不是落成未登记的 UNKNOWN。
   seedNeedleCokeEconomicDemo(database);
+
+  // D3：字段语义身份回填（须在 importBuiltinNeedleCokePack 与演示字段种子之后——字段字典
+  // 行由行业包/演示经济种子建出，这里只给已存在的行补语义，不新建字段）。只写仍未标注的行，
+  // 绝不覆盖用户已标注的语义。
+  seedNeedleCokeFieldSemantics(database);
 
   // L3 针状焦业务演示地基：放大/黄金批次/谱系小样本。
   seedNeedleCokeOperationalDemo(database);

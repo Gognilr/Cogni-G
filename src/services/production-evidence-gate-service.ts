@@ -13,6 +13,7 @@ import {
   type SnapshotFactV2,
   type SnapshotModelRefV2,
   type SnapshotReconciliationRefV2,
+  projectBlockedReasonsV2,
 } from '../shared/contracts/production-evidence-snapshot-v2';
 import {
   artifactVersionService,
@@ -319,8 +320,8 @@ export interface EvidenceSnapshotBlockedReasonV2 {
   source?: string;
 }
 
-export interface EvidenceSnapshotBuildBlockedV2 {
-  status: 'BLOCKED';
+export interface EvidenceSnapshotBuildRejectedV2 {
+  status: 'REJECTED';
   persisted: false;
   reasons: EvidenceSnapshotBlockedReasonV2[];
 }
@@ -336,7 +337,7 @@ export interface EvidenceSnapshotBuildPersistedV2 {
   created_at: string;
 }
 
-export type CreateEvidenceSnapshotV2Result = EvidenceSnapshotBuildBlockedV2 | EvidenceSnapshotBuildPersistedV2;
+export type CreateEvidenceSnapshotV2Result = EvidenceSnapshotBuildRejectedV2 | EvidenceSnapshotBuildPersistedV2;
 
 export interface AuthoritativeSnapshotFactsV2 {
   task_id: number;
@@ -1436,7 +1437,7 @@ export class ProductionEvidenceGateService {
     return evaluate(normalizeDims(raw));
   }
 
-  /** C1：权威生产证据快照 v2 的唯一发布入口。BLOCKED 尝试不产生任何持久化副作用。 */
+  /** C1：权威生产证据快照 v2 的唯一发布入口。REJECTED 尝试不产生任何持久化副作用。 */
   createV2(input: CreateEvidenceSnapshotV2Input): CreateEvidenceSnapshotV2Result {
     const db = getDatabase();
     const batchId = typeof input.batch_id === 'string' ? input.batch_id.trim() : '';
@@ -1458,8 +1459,8 @@ export class ProductionEvidenceGateService {
     let attemptedHash: string | null = null;
     let attemptedScope: string | null = null;
 
-    const blocked = (reason: EvidenceSnapshotBlockedReasonV2): EvidenceSnapshotBuildBlockedV2 =>
-      ({ status: 'BLOCKED', persisted: false, reasons: [reason] });
+    const blocked = (reason: EvidenceSnapshotBlockedReasonV2): EvidenceSnapshotBuildRejectedV2 =>
+      ({ status: 'REJECTED', persisted: false, reasons: [reason] });
     const readExisting = (
       row: ExistingV2Row,
       content: ProductionEvidenceSnapshotContentV2,
@@ -1515,11 +1516,11 @@ export class ProductionEvidenceGateService {
 
     const tx = db.transaction((): CreateEvidenceSnapshotV2Result => {
       const facts = collectAuthoritativeSnapshotFactsV2(db, input);
-      if (!facts.ok) return { status: 'BLOCKED', persisted: false, reasons: facts.reasons };
+      if (!facts.ok) return { status: 'REJECTED', persisted: false, reasons: facts.reasons };
       const anchorResult = validateExplicitAnchorsV2(db, facts.value.process_code, input.artifact_uids);
-      if (!anchorResult.ok) return { status: 'BLOCKED', persisted: false, reasons: anchorResult.reasons };
+      if (!anchorResult.ok) return { status: 'REJECTED', persisted: false, reasons: anchorResult.reasons };
       const referenceResult = collectValidatedSnapshotReferencesV2(db, input, facts.value);
-      if (!referenceResult.ok) return { status: 'BLOCKED', persisted: false, reasons: referenceResult.reasons };
+      if (!referenceResult.ok) return { status: 'REJECTED', persisted: false, reasons: referenceResult.reasons };
 
       const derivation = deriveSnapshotEvidenceV2(db, facts.value, referenceResult.refs);
       const content = buildCanonicalSnapshotContentV2(facts.value, anchorResult.anchors, {
@@ -1584,20 +1585,23 @@ export class ProductionEvidenceGateService {
       const expectedArtifactUid = artifactUid('EVIDENCE_SNAPSHOT', scope, snapshotSha);
       if (artifactUidValue !== expectedArtifactUid) throw new Error('C1_EVIDENCE_ARTIFACT_IDENTITY_MISMATCH');
       const dims = derivation.dims;
+      const blockedProjection = projectBlockedReasonsV2(derivation.verdict.reasons);
       db.prepare(`INSERT INTO production_evidence_snapshots (
           id,task_id,recommendation_id,batch_id,evidence_status,data_grade,model_status,ood_status,
           rule_status,safety_status,economic_status,evidence_json,created_at,derivation_source,
           derived_model_registry_id,snapshot_contract_version,process_code,evidence_window_start,
           evidence_window_end,evidence_timezone,graph_snapshot_id,graph_artifact_uid,graph_sha256,
           semantic_artifact_uid,semantic_schema_sha256,unit_artifact_uid,unit_set_sha256,
-          constraint_artifact_uid,constraint_set_sha256,snapshot_sha256,snapshot_status,artifact_uid,
+          constraint_artifact_uid,constraint_set_sha256,snapshot_sha256,snapshot_status,
+          blocked_reason_code,blocked_dims,artifact_uid,
           supersedes_snapshot_id,superseded_by_snapshot_id,published_at,invalidated_at,invalidation_reason
         ) VALUES (
           @id,@task_id,@recommendation_id,@batch_id,@evidence_status,@data_grade,@model_status,@ood_status,
           @rule_status,@safety_status,@economic_status,@evidence_json,@created_at,'SERVER_DB_FACTS',
           @derived_model_registry_id,2,@process_code,@window_start,@window_end,@timezone,NULL,
           @graph_uid,@graph_sha,@semantic_uid,@semantic_sha,@unit_uid,@unit_sha,@constraint_uid,
-          @constraint_sha,@snapshot_sha,'VALID',@artifact_uid,@supersedes_id,NULL,@published_at,NULL,NULL
+          @constraint_sha,@snapshot_sha,'VALID',@blocked_reason_code,@blocked_dims,@artifact_uid,
+          @supersedes_id,NULL,@published_at,NULL,NULL
         )`).run({
           id, task_id: facts.value.task_id, recommendation_id: referenceResult.refs.recommendation_id,
           batch_id: facts.value.batch_id, evidence_status: derivation.verdict.status,
@@ -1614,7 +1618,8 @@ export class ProductionEvidenceGateService {
           unit_uid: anchorResult.anchors.units.artifact_uid, unit_sha: anchorResult.anchors.units.sha256,
           constraint_uid: anchorResult.anchors.constraints.artifact_uid,
           constraint_sha: anchorResult.anchors.constraints.sha256,
-          snapshot_sha: snapshotSha, artifact_uid: artifactUidValue,
+          snapshot_sha: snapshotSha, blocked_reason_code: blockedProjection.blocked_reason_code,
+          blocked_dims: blockedProjection.blocked_dims, artifact_uid: artifactUidValue,
           supersedes_id: requestedSupersedes, published_at: now,
         });
       if (predecessor) {
