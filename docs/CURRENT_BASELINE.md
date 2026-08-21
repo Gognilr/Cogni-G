@@ -629,3 +629,12 @@
 - 🔴 **同轮补上一处「门没接进链」**：`test:v65-r26-degeneracy-scan` 此前**不被任何链引用**（本轮完整 `verify` 日志里 `TC65-DEGENERACY-SCAN` 命中 `0` 次）。唯一跑过扫描器的是手工调用、同样不在链内的 R6 交付门，且它直接 spawn `scripts/v65-degeneracy-scan.js`、绕过夹具门——**这正是 R48 缺陷②能潜伏的直接原因**。已接入 `test:v65-light`（→ `test:quality-gates` → `verify:body` → `verify`）。
 - **接链后完整 `verify` 落盘 exit `0`**，日志内 `TC65-DEGENERACY-SCAN` 命中 `1` 次（此前为 `0`），断言失败 `0` 条。
 - 🔴 **那次“未复现的单发失败”已查清，是真缺陷不是 flaky（登记为 R49，P0）**：`safe-xlsx-ingestion-service` 的 `sameFileIdentity()` 比较 Number 形态的 `ino`，而 Windows 的 NTFS File ID 实测量级 ~9.5e15 **超过 `Number.MAX_SAFE_INTEGER`**，double 的 ulp 为 2，先后创建的两个文件 MFT 记录号常只差 1 → **两个不同文件的 `ino` 完全相等**，open 后被替换的文件被当成同一个文件放行——**一条安全控制的静默失效**。实测发生率：按夹具同样方式取 400 组并存文件对，**18 组（4.5%）** 真实 File ID 差 1 而 Number 形态相等（`9570149209539972` / `...73` → 两者均为 `9570149209539972`）。已改用 `bigint` 形态精确比较；全仓 grep `\.ino` 该模式**仅此一处**。新增确定性反例把命中率从 **4.5% 拉到 100%**：摘掉 dist 两处 `{ bigint: true }` → exit `1` 且报文与当初那次神秘失败完全一致，还原 → exit `0`、连跑 10 轮 10 绿。详见 `docs/V6.5/list.md` R49。
+
+## V6.5 R49 修复后重出功能测试安装包（2026-08-20，Claude Opus 5）
+
+- **只重出包，未重生成语料**：R49 改的是 `src/services/safe-xlsx-ingestion-service.ts`（进 `app.asar`），`seed-factory` 源码自 `15:31` 生成语料后一字未改，且 grep 确认它**完全不经 Excel 摄入路径**。随包语料沿用 `E:\GitHub\Cogni-G-fieldtest-seeddb-20260820\`（`SHA-256 4a6a1714…97ea` 未变），ML staging 与 `source_date_epoch=1787194217` 一并复用（ML 源码未动）。
+- ✅ **新产物**：`release\工智策 Setup 1.1.5.exe`，**366 595 301 B（349.6 MiB）**，`SHA-256 4734286b31d1b48227d81d8a84e483975002bd466e307067d0dafa8a92900d7e`，`NotSigned`，打包 exit `0`。**上一份（`5bddd6f6…9ccf`，20:04 之前）含 R49 缺陷，已作废，不要再分发。**
+- **修复确实进包（不是"应该进了"）**：从 `app.asar` 全量解包取出 `dist/services/safe-xlsx-ingestion-service.js`，与仓内 `dist` 同份 **SHA-256 相同**（`252ab695…1e96`），文件内可见 `fs.statSync(realPath, { bigint: true })` 与 `fs.fstatSync(fd, { bigint: true })` 两行。
+- **其余一致性复验全过**：随包语料与源 **SHA-256 相同**；`resources/cognig-ml-release/ml_server/ml_server.exe` 与仓内 `ml/dist` 那份 **SHA-256 相同**（`fb63d7d7…`）；`resources/seed-db/` 仍只有两个库文件（210 739 200 B + 118 784 B），未混入 `restore-check` / `db-snapshots` 副本；19 个 `.cgpack`。
+- **发布面闸复验**：`package.json` 的 `build.extraResources` 仍为 `img/` `industry-packs/` `auto-config.json` `fonts/` 四项，**未混入 seed-db**；`npm run test:p0-e-release` exit `0`。
+- **边界不变**：未签名、无 provenance、无 SBOM 绑定，`verify:release` 未跑，**发布轴仍为 No-Go**；本包仅供功能测试，且等同一份可用 flagship 授权，不得外流。
