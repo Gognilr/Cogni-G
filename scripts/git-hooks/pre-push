@@ -8,8 +8,24 @@ if [ "$SKIP_VERIFY" = "1" ]; then
   exit 0
 fi
 
+# 不能直接调 `npm`：`C:\Program Files\nodejs\npm` 是 `#!/usr/bin/env bash` 的 sh wrapper，
+# 而 Windows 上 `bash` 极易解析到 `C:\WINDOWS\system32\bash.exe`（WSL 启动器）。
+# GitHub Desktop 执行本钩子时 PATH 顺序正是如此，实测输出「WSL 没有已安装的分发版」后
+# 直接非零退出——门禁根本没跑，却被判为「未通过」。改用当前 node 直接跑 npm-cli.js
+# 绕开 wrapper（同 scripts/ml-release-build.js 对 .cmd spawn 的处理，不引入 shell）。
+NODE_BIN=$(command -v node 2>/dev/null)
+if [ -z "$NODE_BIN" ]; then
+  echo "[pre-push] ✗ PATH 中找不到 node，无法运行门禁。"
+  exit 1
+fi
+NPM_CLI=$(node -p "require('path').join(process.execPath,'..','node_modules','npm','bin','npm-cli.js')" 2>/dev/null)
+if [ -z "$NPM_CLI" ]; then
+  echo "[pre-push] ✗ 无法定位 npm-cli.js，无法运行门禁。"
+  exit 1
+fi
+
 echo "[pre-push] 运行 npm run verify（tsc + 回归测试 + i18n + design lint，约 2-3 分钟）..."
-npm run verify
+node "$NPM_CLI" run verify
 if [ $? -ne 0 ]; then
   echo ""
   echo "[pre-push] ✗ 门禁未通过，推送已阻止。"
