@@ -3,6 +3,7 @@ import { settingsRepository } from '../repositories/settings-repository';
 import { auditRepository } from '../repositories/audit-repository';
 import { getDatabase } from '../main/database';
 import { isDemoSeedAllowed } from './runtime-mode-service';
+import { isEconomicsEnabled } from '../shared/economics-flag';
 import {
   TaskType, TaskSource, TaskStatus, ConfidentialityLevel,
   RecommendationType, GoalType, ActionTargetType, ActionDirection,
@@ -387,7 +388,12 @@ SHAP贡献度高的原料指标应生成对应建议，贡献度低的可合并�
     },
   ];
 
+  // E1/T1-8（方案 §2.9 ⑤）：三个价值优化任务类型随经济模块下线，其脱敏模板不再补种。
+  // 只影响"是否新播"，既有库里已存在的模板一律不动（本循环本来就只填空槽）。
+  const VALUE_OPTIMIZATION_TEMPLATE_CODES = new Set(['profit_max', 'energy_min', 'cost_min']);
+  const economicsOnline = isEconomicsEnabled();
   for (const seed of seedTemplates) {
+    if (!economicsOnline && VALUE_OPTIMIZATION_TEMPLATE_CODES.has(seed.template_code)) continue;
     if (!existingCodes.has(seed.template_code)) {
       promptTemplateRepository.createSeedVersion(seed);
     }
@@ -1252,7 +1258,9 @@ function initializeDefaultTemplateActivations(): void {
     // 一次性补种（settings 标记），老库升级也能拿到默认绑定；仅填空槽不覆盖，
     // 补过之后用户改绑/停用均不再重播。
     const ECON_FLAG = 'seed_econ_strategy_activation_done';
-    if (settingsRepository.get(ECON_FLAG) !== '1') {
+    // E1/T1-8（方案 §2.9 ⑥）：经济下线时不再补种价值优化三类的策略激活映射。
+    // 不写 settings 标记——开关翻回来时这一次性补种还要能补上。
+    if (isEconomicsEnabled() && settingsRepository.get(ECON_FLAG) !== '1') {
       for (const tt of ['profit_max', 'energy_min', 'cost_min']) {
         if (!existingTypes.has(tt)) activate(tt, PROCESS);
       }

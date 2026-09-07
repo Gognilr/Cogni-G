@@ -7,6 +7,7 @@
  */
 import { getDatabase } from '../main/database';
 import { economicCalcService, EconCalcResult } from './economic-calc-service';
+import { readTaskNumericValues } from './task-field-values';
 import { whatIfService } from './whatif-service';
 
 export type MaterialSubstitutionVerdict = 'better' | 'neutral' | 'worse';
@@ -287,7 +288,7 @@ export class MaterialSubstitutionService {
   }
 
   private computeOverrideDeltas(taskId: number, overrides: Record<string, number>): Record<string, number> {
-    const baseValues = economicCalcService.readTaskNumericValues(taskId);
+    const baseValues = readTaskNumericValues(taskId);
     const out: Record<string, number> = {};
     for (const [fieldCode, nextRaw] of Object.entries(overrides)) {
       const next = parseFloat(String(nextRaw));

@@ -35,6 +35,7 @@ import {
 } from './industrial-quantity';
 import { industrialQuantityService } from './industrial-quantity-service';
 import { economicTraceabilityService } from './economic-traceability-service';
+import { readTaskNumericValues, readTaskValueMap } from './task-field-values';
 
 /**
  * V6.0 E2：显式阻断状态码。取代历史「算不出就按 0 计」的静默降级——
@@ -768,12 +769,13 @@ export class EconomicCalcService {
     }));
   }
 
+  /**
+   * E1/T1-1：读取口径已移出本服务到中性的 `task-field-values`。
+   * 这里保留一层薄转发只为不惊动既有 econ 内部调用点；**新代码请直接用
+   * `readTaskNumericValues`**，不要再经由经济服务取任务事实值。
+   */
   readTaskNumericValues(taskId: number): Record<string, number> {
-    const out: Record<string, number> = {};
-    for (const [fieldCode, value] of this.readTaskValues(taskId).entries()) {
-      out[fieldCode] = value;
-    }
-    return out;
+    return readTaskNumericValues(taskId);
   }
 
   /**
@@ -1156,27 +1158,9 @@ export class EconomicCalcService {
     };
   }
 
+  /** E1/T1-1：唯一实现在 `task-field-values.readTaskValueMap`，本处只转发。 */
   private readTaskValues(taskId: number): Map<string, number> {
-    const db = getDatabase();
-    const rows = db.prepare(`
-      SELECT field_code, actual_value AS v
-        FROM task_process_metric_values
-       WHERE task_id = ? AND actual_value IS NOT NULL
-      UNION ALL
-      SELECT field_code, value_number AS v
-        FROM task_raw_material_metric_values
-       WHERE task_id = ? AND value_number IS NOT NULL
-      UNION ALL
-      SELECT field_code, COALESCE(actual_value_number, current_value_number) AS v
-        FROM task_product_result_values
-       WHERE task_id = ? AND COALESCE(actual_value_number, current_value_number) IS NOT NULL
-    `).all(taskId, taskId, taskId) as TaskValueRow[];
-    const out = new Map<string, number>();
-    for (const row of rows) {
-      const v = this.firstNumber(row.v);
-      if (v !== null) out.set(row.field_code, v);
-    }
-    return out;
+    return readTaskValueMap(taskId);
   }
 
   private estimateImpactRisk(rec: any, basis: string[]): EconImpactRiskLevel {

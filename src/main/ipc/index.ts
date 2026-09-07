@@ -15,7 +15,7 @@ import { registerSourceProfileHandlers } from './source-profile';
 import { registerCycleHandlers } from './cycles';
 import { registerPlantCalendarHandlers } from './plant-calendar';
 import { registerHealthHandlers } from './health';
-import { registerEconomicsHandlers } from './economics';
+import { registerEconomicsModule } from './economics-module';
 import { registerGoldenBatchHandlers } from './golden-batch';
 import { registerIndustryPackHandlers } from './industry-pack';
 import { registerEventHandlers } from './events';
@@ -28,7 +28,6 @@ import { registerLlmExtractHandlers } from './llm-extract';
 import { registerDashboardHandlers } from './dashboard';
 import { registerMlReadinessHandlers } from './ml-readiness';
 import { registerUnitHandlers } from './unit';
-import { registerEconHandlers } from './econ';
 import { registerScaleupHandlers } from './scaleup';
 import { registerTrainingHandlers } from './training';
 import { registerTraceHandlers } from './trace';
@@ -100,8 +99,8 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerPlantCalendarHandlers(ctx);
   // H7：系统体检页
   registerHealthHandlers(ctx);
-  // H4：经济性标注（economics:* 命名空间，系数属 C 级商业机密，永不出境）
-  registerEconomicsHandlers(ctx);
+  // E1/T1-2：经济能力（economics:* + econ:*）唯一注册边界，随运行时总开关整体上下线。
+  registerEconomicsModule(ctx);
   // P1-3：黄金批次对照（goldenBatch:* 命名空间）
   registerGoldenBatchHandlers(ctx);
   // G0：行业包导入导出（pack:* 命名空间）
@@ -128,8 +127,6 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerMlReadinessHandlers(ctx);
   // 方案B：单位录入主表（unit:* 命名空间，只读免 token）
   registerUnitHandlers(ctx);
-  // V4.0 A 模块：经济效益推演（econ:* 命名空间，写走 econ.edit token，与既有 economics:* 并存）
-  registerEconHandlers(ctx);
   // V4.0 B 模块：研发放大推演（scaleup:* 命名空间，写走 scaleup.edit token）
   registerScaleupHandlers(ctx);
   // V4.0 D1：操作员虚拟推演培训（training:* 命名空间，仅沙箱模式可用）

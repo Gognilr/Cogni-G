@@ -8,6 +8,11 @@ const path = require('path');
 const { app } = require('electron');
 const { startV65MlContractStub } = require('./helpers/v65-ml-contract-stub');
 
+// E2：经济模块默认关闭后 seed-factory 不再生成经济价格账套/核算快照（见方案 §5 T2-1）；
+// 本门的三年语料规模会触发 R23 v2 证据发布，其查询硬依赖 economic_calculation_runs，
+// 与「经济模块是否下线」这个 UI/IPC 层开关无关，故显式打开生成态。
+process.env.COGNIG_ECONOMICS = '1';
+
 const root = path.join(__dirname, '..');
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-v65-s3-'));
 app.setPath('userData', tempDir);

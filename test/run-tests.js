@@ -120,6 +120,19 @@ const C = {
 const PASS=`${C.green}✓${C.reset}`, FAIL=`${C.red}✗${C.reset}`, SKIP=`${C.yellow}⊘${C.reset}`;
 const REQUIRE_ONLINE_ML = process.env.COGNIG_REQUIRE_ONLINE_ML === '1';
 
+// V6.5 E1/T1-5、E2/T2-5：经济模块运行时总开关（默认关）。关闭态下本文件的经济域整段
+// 不跑——主链不为下线模块陪跑；保鲜链 `npm run verify:econ` 以打开态跑同一份产物，
+// 那时这些域会真的执行。开关解析口径与主进程同源（dist/shared/economics-flag）。
+// 计 7 处：S70/S76/经济表达式规则/E2 经济维度/J1 v52 经济迁移 5 个整域跳过 +
+// S83（assessEcon 真实数值，scaleup-risk-topology 域）+ SGX-7（同为 assessEcon，
+// security-credibility-regression 域）——T2-1 给 assessEcon 加了
+// isEconomicsEnabled() 前置 throw，关闭态下真调用会抛错而不是返回可断言的结果。
+// 注：S117（econ:quickSetup，productization-quicksetup 域）表面上也调用经济
+// IPC，但它绕开单一注册边界直调 handler、且所需 econ_items/econ_field_links
+// 由 database.ts 无条件播种，两条路径都不受总开关影响，不需要也不应该跳过。
+const { isEconomicsEnabled } = require('../dist/shared/economics-flag');
+const ECONOMICS_ONLINE = isEconomicsEnabled();
+
 let total=0, passed=0, failed=0, skipped=0;
 const failures=[];
 let testDirForCleanup = null;
@@ -308,19 +321,28 @@ app.whenReady().then(async () => {
   // ══ S70 V4.0 A3 经济账套 ══════════════════════════════════════════════════
   // 价格账套/条目/字段绑定的 DB 不变量（IPC 写 handler 落到同一 SQL）：
   //   激活互斥 / 条目被引用阻断删除 / 账套级联删价格 / upsert 幂等 / 价格 JOIN 取名。
-  await runEconomicFoundations({
-    R, path, crypto, dbMod, taskRepo, auditRepo, recommendRepo, graphRepo, promptRepo,
-    section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
-  });
+  if (ECONOMICS_ONLINE) {
+    await runEconomicFoundations({
+      R, path, crypto, dbMod, taskRepo, auditRepo, recommendRepo, graphRepo, promptRepo,
+      section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
+    });
+  } else {
+    skip('S70 经济账套域（经济模块已下线，见 verify:econ）');
+  }
 
   // ══ S76 V4.0 A4 What-if 利润推演 ═════════════════════════════════════════════
-  await runWhatifEconomicScale({
-    R, path, dbMod, taskRepo, graphRepo, mlBridge, section, t, skip, assert, assertEq, assertNotNull,
-  });
+  if (ECONOMICS_ONLINE) {
+    await runWhatifEconomicScale({
+      R, path, dbMod, taskRepo, graphRepo, mlBridge, section, t, skip, assert, assertEq, assertNotNull,
+    });
+  } else {
+    skip('S76 What-if 利润推演域（经济模块已下线，见 verify:econ）');
+  }
 
   // ══ S80 V4.0 B1 研发放大三级数据管理 ══════════════════════════════════════
+  // S83（assessEcon 真实数值）在经济模块关闭态下按域内部判断整段自跳，见该域文件顶部注释。
   await runScaleupRiskTopology({
-    R, path, dbMod, taskRepo, mlBridge, section, t, skip, assert, assertEq, assertGt, assertNotNull,
+    R, path, dbMod, taskRepo, mlBridge, section, t, skip, assert, assertEq, assertGt, assertNotNull, economicsOnline: ECONOMICS_ONLINE,
   });
 
   // ══ S86 V4.0 C5 设备健康经济损失诊断（退化代理量 / 缺数据降级） ═══════════════
@@ -355,6 +377,8 @@ app.whenReady().then(async () => {
     R, path, fs, testDir, db, dbMod, taskRepo, recommendRepo, processRepo, section, t, skip, assert, assertEq, assertNotNull,
   });
   // ── S115/S117 产品化聚合与快速账套建立领域 ────────────────────────
+  // 不受经济总开关影响（S117 直接绕开注册边界调用真实 handler；econ_items/
+  // econ_field_links 由 database.ts 无条件播种），关闭态下也应通过，见域内注释。
   await runProductizationQuicksetup({
     R, path, fs, db, section, t, skip, assert, assertEq, assertNotNull,
   });
@@ -634,10 +658,14 @@ app.whenReady().then(async () => {
 
   // ══ SMX2 V5.3 X2：经济全表聚合覆盖索引（口径不变）══════════════════════
   // ── SMX2/SMT3/SME1 经济聚合、越限归一与表达式领域 ─────────────────────
-  await runEconomicExpressionRules({
-    R, path, dbMod, taskRepo, C,
-    section, t, skip, assert, assertEq, assertNotNull,
-  });
+  if (ECONOMICS_ONLINE) {
+    await runEconomicExpressionRules({
+      R, path, dbMod, taskRepo, C,
+      section, t, skip, assert, assertEq, assertNotNull,
+    });
+  } else {
+    skip('经济表达式规则域（经济模块已下线，见 verify:econ）');
+  }
 
   await runExpressionScaleupParsing({
     R, path, fs, dbMod, taskRepo, C,
@@ -659,9 +687,10 @@ app.whenReady().then(async () => {
     section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
   });
 
+  // SGX-7（assessEcon 真实数值）在经济模块关闭态下按域内部判断自跳，见该域文件内注释。
   await runSecurityCredibilityRegression({
     R, path, fs, db, dbMod, taskRepo, processRepo, recommendRepo, TaskStatus, graphRepo, mlBridge, C,
-    section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
+    section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr, economicsOnline: ECONOMICS_ONLINE,
   });
 
   await runMlSafetyOffline({
@@ -772,10 +801,14 @@ app.whenReady().then(async () => {
     section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
   });
 
-  await runE2EconomicDimension({
-    R, testDir, path, fs, dbMod, taskRepo, C,
-    section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
-  });
+  if (ECONOMICS_ONLINE) {
+    await runE2EconomicDimension({
+      R, testDir, path, fs, dbMod, taskRepo, C,
+      section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
+    });
+  } else {
+    skip('E2 经济维度域（经济模块已下线，见 verify:econ）');
+  }
 
   await runG5cThreeTierDisclosure({
     R, path, fs, C,
@@ -788,11 +821,15 @@ app.whenReady().then(async () => {
   });
   db = f1Result.db;
 
-  const j1Result = await runJ1V52EconomicMigration({
-    R, testDir, path, fs, db, dbMod, C, V52_REVERSE_SQL,
-    section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
-  });
-  db = j1Result.db;
+  if (ECONOMICS_ONLINE) {
+    const j1Result = await runJ1V52EconomicMigration({
+      R, testDir, path, fs, db, dbMod, C, V52_REVERSE_SQL,
+      section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
+    });
+    db = j1Result.db;
+  } else {
+    skip('J1 v52 经济迁移域（经济模块已下线，见 verify:econ）');
+  }
 
   const k1Result = await runK1V50Migration({
     R, testDir, path, fs, db, dbMod, C, V50_REVERSE_SQL,

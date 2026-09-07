@@ -139,7 +139,12 @@ export type {
   RecommendationActionPackage,
   RecommendationActionPackageRecord,
 } from '../shared/contracts/recommendation-action';
-export { economicResultService, EconomicResultService, EconomicResultError } from './economic-result-service';
+// E2/T2-1：经济能力条件导出——开关关闭时该桶为空，不给经济服务留第二条可达路径
+// （econ.ts 直接从 './economic-result-service' 导入，不走本桶；这里守的是本桶本身）
+import { economicResultService as _economicResultService } from './economic-result-service';
+import { isEconomicsEnabled } from '../shared/economics-flag';
+export { EconomicResultService, EconomicResultError } from './economic-result-service';
+export const economicResultService = isEconomicsEnabled() ? _economicResultService : undefined;
 export {
   ECONOMIC_RESULT_CONTRACT,
   ECONOMIC_RESULT_LAYERS,

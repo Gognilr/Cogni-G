@@ -241,6 +241,40 @@ function findInvoke(functionNode, sourceFile) {
   return found;
 }
 
+/**
+ * V6.5 E1：api 对象里的命名空间可以来自一个**条件挂载工厂**——
+ * `...economicsApiNamespaces()`，工厂在同文件内 `return { ns: { ... } }`。
+ *
+ * 本门守的能力是「renderer ↔ preload ↔ handler 三者形状一致」，不是「命名空间必须
+ * 写成字面量属性」。经济模块下线后 econ/economics 两个命名空间改为随运行时开关
+ * 条件挂载，源码里它们仍然存在、开关打开即生效，因此契约面必须照常纳入检查——
+ * 否则整片经济通道会从本门视野里静默消失（守实现不守能力）。
+ *
+ * 只解析同文件内的无参函数声明，且只取它 `return` 的对象字面量；解析不到就原样跳过，
+ * 不做任何猜测。
+ */
+function resolveSpreadNamespaces(spreadNode, sourceFile) {
+  const expression = spreadNode.expression;
+  if (!ts.isCallExpression(expression) || expression.arguments.length !== 0) return [];
+  if (!ts.isIdentifier(expression.expression)) return [];
+  const factoryName = expression.expression.text;
+  let factory = null;
+  visit(sourceFile, node => {
+    if (factory || !ts.isFunctionDeclaration(node) || !node.name || node.name.text !== factoryName) return;
+    factory = node;
+  });
+  if (!factory || !factory.body) return [];
+  const objects = [];
+  visit(factory.body, node => {
+    if (!ts.isReturnStatement(node) || !node.expression) return;
+    if (ts.isObjectLiteralExpression(node.expression)) objects.push(node.expression);
+  });
+  const properties = [];
+  for (const object of objects) properties.push(...object.properties);
+  return properties;
+}
+
+
 function parsePreload(source, relativePath = 'src/main/preload.ts') {
   const sourceFile = ts.createSourceFile(relativePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   let apiObject = null;
@@ -254,7 +288,15 @@ function parsePreload(source, relativePath = 'src/main/preload.ts') {
   if (!apiObject) throw new Error(`${relativePath}: contextBridge.exposeInMainWorld('api', ...) not found`);
 
   const methods = [];
-  for (const namespaceProperty of apiObject.properties) {
+  const namespaceProperties = [];
+  for (const property of apiObject.properties) {
+    if (ts.isSpreadAssignment(property)) {
+      namespaceProperties.push(...resolveSpreadNamespaces(property, sourceFile));
+      continue;
+    }
+    namespaceProperties.push(property);
+  }
+  for (const namespaceProperty of namespaceProperties) {
     if (!ts.isPropertyAssignment(namespaceProperty) || !ts.isObjectLiteralExpression(namespaceProperty.initializer)) continue;
     const namespace = propertyName(namespaceProperty.name, sourceFile);
     for (const methodProperty of namespaceProperty.initializer.properties) {

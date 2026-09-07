@@ -52,6 +52,13 @@
     return window.onboardingOpen({ sourcePage: sourcePage || null, intent: intent || null });
   };
 
+  // E2/T2-2：经济模块已下线（默认关）时价格账套本就不会生成/激活，
+  // 「账套已激活」不应作为第②步的完成判据，否则向导会卡在「请重试」死循环。
+  function _owStep2Ready() {
+    var econOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
+    return _ow.demoInstalled && (!econOn || _ow.bookActive);
+  }
+
   async function _owRefreshStatus() {
     if (!currentUserInfo || currentUserInfo.role !== 'admin') return;
     try {
@@ -75,7 +82,7 @@
       }
     } catch (e) { /* 忽略 */ }
     if (_ow.step === 1 && _ow.packImported) _ow.step = 2;
-    if (_ow.step === 2 && _ow.demoInstalled && _ow.bookActive) _ow.step = 3;
+    if (_ow.step === 2 && _owStep2Ready()) _ow.step = 3;
   }
 
   function _owStepperHtml() {
@@ -110,9 +117,13 @@
   }
 
   function _owStep2Body() {
-    var ready = _ow.demoInstalled && _ow.bookActive;
+    var ready = _owStep2Ready();
+    // E2/T2-2：经济模块已下线（默认关）时引导文案不提经济中心（账套本就不会生成/激活）
+    var econOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
     return _owLead('zap', '安装并激活演示数据',
-      '生成针状焦黄金批次任务、放大档案、SOP/知识库等演示业务数据，并激活配套的虚构价格账套（否则经济中心毛利全为 0）。') +
+      econOn
+        ? '生成针状焦黄金批次任务、放大档案、SOP/知识库等演示业务数据，并激活配套的虚构价格账套（否则经济中心毛利全为 0）。'
+        : '生成针状焦黄金批次任务、放大档案、SOP/知识库等演示业务数据。') +
       (ready
         ? '<div style="display:flex;align-items:center;gap:6px;color:var(--success)">' + window.icon('check', { size: 14 }) + escapeHtml(t('演示数据已安装并激活，共 ')) + fmtInt(_ow.detailCount) + '</div>'
         : (_ow.demoInstalled ? '<div style="color:var(--warning,#d97706);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('演示数据已安装，账套尚未激活，请重试本步骤')) + '</div>' : ''));
@@ -140,7 +151,7 @@
         onclick: _ow.packImported ? '_owGoStep(2)' : '_owDoImportPack()', disabled: !_ow.packImported && !_ow.packFile
       }) + gwButton({ label: '跳过本向导', variant: 'outline', onclick: '_owSkip()' });
     } else if (_ow.step === 2) {
-      var ready = _ow.demoInstalled && _ow.bookActive;
+      var ready = _owStep2Ready();
       body = _owStepperHtml() + _owStep2Body();
       footer = gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(1)' }) +
         gwButton({ label: ready ? '下一步' : '安装演示数据', variant: 'primary', onclick: ready ? '_owGoStep(3)' : '_owDoInstallDemo()' }) +
@@ -193,7 +204,11 @@
       var st = await window.api.demo.status();
       if (st && st.ok && st.data) bookId = st.data.book_id;
     } catch (e) { /* 状态查询失败不阻断，激活步跳过 */ }
-    if (bookId != null) {
+    // E2/T2-5：演示账套由建库时的内置种子无条件创建（不受总开关影响），book_id 恒非空；
+    // 但激活它要走 econ:activateBook，经济模块关闭时该通道未注册、window.api.econ 为
+    // undefined，此处必须先判 moduleEnabled 再调用，否则直接抛错（且不在 try/catch 内）。
+    var econOnForActivation = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
+    if (bookId != null && econOnForActivation) {
       var actRes = await window.withCapability('econ.edit', t('激活演示价格账套用于经济中心核算演示，请输入密码确认'),
         function (tok) { return window.api.econ.activateBook(bookId, tok); });
       if (actRes === null) {

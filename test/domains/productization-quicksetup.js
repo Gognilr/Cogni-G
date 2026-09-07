@@ -19,6 +19,9 @@ async function runProductizationQuicksetup({
         demoSvc111.installNeedleCokeDemoData();
         const status = demoSvc111.getStatus();
         assertEq(status.installed, true);
+        // 演示经济账套由 database.ts 的 seedBuiltinNeedleCokeDemo 在库初始化时
+        // 无条件播种（不受 T2-1 的 isEconomicsEnabled() 门控——那个门控只管
+        // 「一键清除后重装」这条路径，不管建库时的内置种子），故 book_id 恒存在。
         assert(status.book_id > 0, '演示账套 book_id 应存在');
         assert(typeof status.book_active === 'boolean', 'book_active 应为布尔值');
         const sum = Object.values(status.summary).reduce((acc, n) => acc + n, 0);
@@ -67,6 +70,12 @@ async function runProductizationQuicksetup({
   }
 
   // ── S117 V5.1 G2 econ:quickSetup 快速账套建立 ───────────────────────────
+  // 本域直接 require econIpc117.registerEconHandlers 并捕获真实 handler 调用
+  // （见下方 S117-1），完全绕开 economics-module.ts 的单一注册边界与其
+  // isEconomicsEnabled() 门控；quickSetupForProcess 依赖的 econ_items/
+  // econ_field_links 又是 database.ts 在建库时无条件播种（不受 T2-1 的
+  // demo:install 门控影响）。两条路径都不受总开关状态影响，故本域不必
+  // 也不应按开关分流——经济模块关闭态下它照常跑，且应该通过。
   section('S117 V5.1 G2 econ:quickSetup 快速账套建立');
   {
     // 用 demo 数据种子提供 econ_items + econ_field_links 测试素材

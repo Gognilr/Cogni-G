@@ -16,8 +16,16 @@ import { makeLogger } from './logger';
 import { PRODUCT_VERSION_LABEL } from '../shared/product-version';
 import { resolveAppUserModelId, migrateLegacyUserDataDir, resolveAssetPath } from './product-identity';
 import { applyConfiguredDataDirAtStartup } from './data-location';
+import { normalizeEconomicsFlag } from '../shared/economics-flag';
 
 const log = makeLogger('App');
+
+// ── E1/T1-4：经济模块运行时总开关归一化（必须在任何窗口创建之前）───────────────
+// 归一化把 env 收敛成 '1'/'0' 两个确定值，随后 spawn 的渲染进程与 sandbox preload
+// 继承同一个值——preload 无法 require 本地模块，只能读 env，所以两侧必须先对齐。
+// 默认关闭；打开方式 COGNIG_ECONOMICS=on（保鲜链 npm run verify:econ 即以打开态跑）。
+if (normalizeEconomicsFlag()) log.info('[E1] 经济模块已打开（COGNIG_ECONOMICS），econ:*/economics:* 通道将注册');
+else log.info('[E1] 经济模块已下线（默认），econ:*/economics:* 通道不注册');
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;

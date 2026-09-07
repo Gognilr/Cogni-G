@@ -499,14 +499,16 @@ function _scaleupRenderDetail(detail, canManage) {
     { key: 'runs',   label: t('推演记录') },
   ];
   if (!isOp) tabs.push({ key: 'pi', label: 'π ' + t('相似') });
+  var _econOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
   tabs.push(
     { key: 'risk',   label: t('风险') },
-    { key: 'topo',   label: t('拓扑差异') },
-    { key: 'economy',label: t('经济性') },
-    { key: 'mechanism', label: t('机理校核') }
+    { key: 'topo',   label: t('拓扑差异') }
   );
-  // 若当前 tab 已被隐藏（pi 对操作员不可见），跳回 dashboard
+  if (_econOn) tabs.push({ key: 'economy', label: t('经济性') });
+  tabs.push({ key: 'mechanism', label: t('机理校核') });
+  // 若当前 tab 已被隐藏（pi 对操作员不可见；经济模块已下线），跳回 dashboard
   if (isOp && _scaleupTab === 'pi') _scaleupTab = 'dashboard';
+  if (!_econOn && _scaleupTab === 'economy') _scaleupTab = 'dashboard';
   if (canManage) setTimeout(function() { window.scaleupRenderLifecycleMenu(detail.id); }, 0);
   return '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
       '<div style="font-weight:800">' + escapeHtml(detail.name) + '</div>' +

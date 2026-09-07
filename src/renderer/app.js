@@ -31,6 +31,11 @@ const pageTitles = {
   'page-attention-center': '分析发现汇聚',
   'page-design-gallery': '组件画廊'
 };
+// E2/T2-4：page-economics-center 的标题条目保持无条件注册——与 page-scaleup-center
+// （许可证 data-feature 门控，同样是「可能不可达」的页面）同规格，不单独条件化。
+// 真正的可达性把关在别处：nav-item 的 data-module（index.html）+ switchPage
+// 里的经济模块专属 fail-closed 分支，标题字典只是纯展示层查找表，与角色/许可证
+// 显隐一样的既有先例都不做条件化（SE4A-5 静态一致性门也据此假设）。
 
 // 改造三：页面副标题 Map（描述当前页面的上下文状态/功能定位）
 const pageSubtitles = {
@@ -66,11 +71,15 @@ const taskTypeLabels = {
   raw_material_reverse: '原料反推',
   process_reverse: '工艺反推',
   review_diagnosis: '复盘诊断',
-  // V4.0 C2 · 价值优化任务类型（经济目标，与 TaskType 枚举 / VALID_ACTIVATION_TASK_TYPES 同口径）
-  profit_max: '利润最大化',
-  energy_min: '能耗最小化',
-  cost_min: '成本最低化'
 };
+// E2/T2-3：经济模块已下线（默认关）时标签映射条件化——枚举定义/CHECK 约束原样未动
+// （§2.9 ①⑨），本段早于 window.moduleEnabled 定义之前执行，直接读 preload 暴露的原始标志。
+if (!window.api || !window.api.moduleFlags || window.api.moduleFlags.economics !== false) {
+  // V4.0 C2 · 价值优化任务类型（经济目标，与 TaskType 枚举 / VALID_ACTIVATION_TASK_TYPES 同口径）
+  taskTypeLabels.profit_max = '利润最大化';
+  taskTypeLabels.energy_min = '能耗最小化';
+  taskTypeLabels.cost_min = '成本最低化';
+}
 
 const taskStatusLabels = {
   draft: '草稿',
@@ -1287,9 +1296,14 @@ var _adminUnlocked = false;  // 本次会话是否已验证（登出后重置，
 // operator fail-closed）把关，本闸不替代它，仅降低操作员的认知负担与误入。
 var OPERATOR_VISIBLE_PAGES = [
   'page-dashboard', 'page-data-gateway', 'page-task-center', 'page-decision-center', 'page-feedback-center',
-  'page-case-review', 'page-economics-center', 'page-task-data-editor', 'page-context-view',
+  'page-case-review', 'page-task-data-editor', 'page-context-view',
   'page-recycle-bin', 'page-training-center'
 ];
+// E2/T2-4：经济模块已下线（默认关）时不把该页列入操作员白名单
+// （模块级显隐在角色显隐之后再压一次，本条即使不摘也不会实际可达，但保持一致）
+if (typeof window === 'undefined' || !window.api || !window.api.moduleFlags || window.api.moduleFlags.economics !== false) {
+  OPERATOR_VISIBLE_PAGES.push('page-economics-center');
+}
 function isOperatorRole() { return !!currentUserInfo && currentUserInfo.role !== 'admin'; }
 function isPageAllowedForCurrentRole(pageId) {
   return !isOperatorRole() || OPERATOR_VISIBLE_PAGES.indexOf(pageId) !== -1;
@@ -1323,8 +1337,44 @@ function applyRoleVisibility() {
   document.querySelectorAll('[data-research]').forEach(function(el) {
     el.style.display = operator ? 'none' : '';
   });
+  // 模块级显隐叠加在角色显隐之上：模块关闭必须压过角色可见
+  applyModuleVisibility();
 }
 window.applyRoleVisibility = applyRoleVisibility;
+
+// E1/T1-4：模块级显隐（运行时总开关，与许可证 featureVisible 语义**不同**）。
+//   featureVisible：无证 = 开发/演示态 → 全显；
+//   moduleEnabled ：主进程运行时开关，读不到一律按**关**（默认关是安全侧）。
+// 经济下线后 window.api.econ / window.api.economics 均为 undefined，任何 [data-module]
+// 标注的片段都不得渲染——降级语义=该段不渲染，不是报错、不是黑屏、不是无提示遮罩。
+window.moduleEnabled = function(name) {
+  try {
+    var flags = window.api && window.api.moduleFlags;
+    return !!(flags && flags[name] === true);
+  } catch (_e) { return false; }
+};
+
+// 模块关闭时隐藏其入口；打开时恢复（nav-item 仍受角色闸约束，勿越权放行）。
+function applyModuleVisibility() {
+  document.querySelectorAll('[data-module]').forEach(function(el) {
+    var on = window.moduleEnabled(el.getAttribute('data-module'));
+    if (!on) {
+      if (el.classList.contains('nav-item')) setNavItemVisibility(el, false);
+      else el.style.display = 'none';
+      return;
+    }
+    if (el.classList.contains('nav-item')) setNavItemVisibility(el, isPageAllowedForCurrentRole(el.getAttribute('data-page')));
+    else el.style.display = '';
+  });
+  // 入口收拢后重跑 nav-section 隐藏，避免空分组标题残留
+  document.querySelectorAll('.nav-section').forEach(function(sec) {
+    var items = sec.querySelectorAll('.nav-item');
+    if (!items.length) return;
+    var anyVisible = Array.prototype.some.call(items, function(it) { return !it.hidden; });
+    sec.style.display = anyVisible ? '' : 'none';
+  });
+}
+window.applyModuleVisibility = applyModuleVisibility;
 window.isOperatorRole = isOperatorRole; // 供任务向导按角色默认开启
 
 // G1：功能键显隐（许可证 featureVisible 语义：无证=全显；有证按 features 白名单）
@@ -1366,6 +1416,8 @@ function applyFeatureVisibility() {
     var anyVisible = Array.prototype.some.call(items, function(it) { return !it.hidden; });
     sec.style.display = anyVisible ? '' : 'none';
   });
+  // 许可证显隐会把元素恢复显示，模块级开关必须最后再压一次
+  applyModuleVisibility();
 }
 window.applyFeatureVisibility = applyFeatureVisibility;
 
@@ -1439,6 +1491,13 @@ function switchPage(pageId) {
   // 覆盖所有绕过菜单的调用方（登录恢复、互链、直达）。
   if (!document.getElementById(pageId)) {
     console.warn('[switchPage] 未知或已下线页面，回退驾驶舱: ' + pageId);
+    if (typeof showToast === 'function') showToast(t('该功能已下线，已返回驾驶舱'), 'info');
+    pageId = 'page-dashboard';
+  }
+  // E2/T2-4：经济模块已下线（默认关）时直达同样必须 fail-closed——菜单/入口隐藏只是 UX，
+  // 容器 div 仍在 DOM 里（未删除，见方案红线①），不能只靠隐藏挡住绕过菜单的直达调用。
+  if (pageId === 'page-economics-center' && typeof window.moduleEnabled === 'function' && !window.moduleEnabled('economics')) {
+    console.warn('[switchPage] 经济模块已下线，回退驾驶舱: ' + pageId);
     if (typeof showToast === 'function') showToast(t('该功能已下线，已返回驾驶舱'), 'info');
     pageId = 'page-dashboard';
   }

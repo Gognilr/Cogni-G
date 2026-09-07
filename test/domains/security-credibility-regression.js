@@ -5,7 +5,7 @@
  */
 async function runSecurityCredibilityRegression({
   R, path, fs, db, dbMod, taskRepo, processRepo, recommendRepo, TaskStatus, graphRepo, mlBridge, C,
-  section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
+  section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr, economicsOnline,
 }) {
   // ── V5.8 R1–R13 安全/可信度回归 ──────────────────────────────────────────
   section('S58 V5.8 R1–R13 安全与可信度整改');
@@ -290,9 +290,13 @@ async function runSecurityCredibilityRegression({
       }
 
       // ── SGX-7 GX-4：放大经济评估——基准经济不完整（缺价）时不得输出正式 ROI/对照 ──
+      // E2/T2-5：assessEcon 本身就是经济核算逻辑，T2-1 已在其内加 isEconomicsEnabled()
+      // 前置拦截（关闭态 throw），本例测的正是其真实数值行为，移交 verify:econ。
       let scaleupGX = null;
       try { ({ scaleupService: scaleupGX } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
-      if (!scaleupGX || !scaleupGX.assessEcon) {
+      if (!economicsOnline) {
+        skip('SGX-7 经济模块已下线（见 verify:econ）');
+      } else if (!scaleupGX || !scaleupGX.assessEcon) {
         skip('SGX-7 scaleup 服务缺失');
       } else {
         await t('SGX-7 GX-4：基准能耗条目缺价（draft）→ assessEcon.formal_status=draft_incomplete 且 roi/vsCurrentMargin=null', () => {

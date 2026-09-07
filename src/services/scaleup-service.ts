@@ -30,6 +30,7 @@ import { processRepository } from '../repositories/process-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { taskContextBuilder } from './task-context-builder';
 import { economicCalcService, EconCalcResult } from './economic-calc-service';
+import { isEconomicsEnabled } from '../shared/economics-flag';
 import { graphRepository, GraphNode, GraphEdge } from '../repositories/graph-repository';
 import { expressionRuleService } from './expression-rule-service';
 import { assertScaleupResultJson } from './schemas/scaleup-json-schemas';
@@ -1262,7 +1263,7 @@ export class ScaleupService {
     const snapshotProject = runSnapshot?.project as Record<string, unknown> | undefined;
     const projectName = typeof snapshotProject?.name === 'string' ? snapshotProject.name : project.name;
     const risk = parseObject(run.risk_json);
-    const econ = parseObject(run.econ_json);
+    const econ = isEconomicsEnabled() ? parseObject(run.econ_json) : null;
     const actuals = parseObject(run.actual_json) || {};
     const mechanismResults = this.parseMechanismResults(run.mechanism_json);
     // P3：历史报告只消费 run 创建瞬间的固化上下文，绝不能把当前档案/图谱/规则倒灌进历史结论。
@@ -1363,6 +1364,7 @@ export class ScaleupService {
       return [r.field_code, r.kind, r.severity, r.ref, r.match || L('未标注', 'Not specified'), r.unit_normalized === true ? L('已归一', 'Normalized') : L('未归一', 'Not normalized'), r.note];
     });
     const econRows = econ ? Object.entries(econ).filter(([key]) => ['current_margin', 'annualized_margin_delta', 'roi', 'paybackHint', 'warnings'].includes(key)).map(([key, value]) => [key, Array.isArray(value) ? value.join('；') : val(value)]) : [];
+    const econSectionHtml = isEconomicsEnabled() ? section(L('④ 经济估算', '4. Economic Estimate'), table([L('项目', 'Item'), L('数值', 'Value')], econRows)) : '';
     const piRows = pi?.entries.map((entry) => [entry.basis_key, entry.dimension_key, entry.from_value, entry.to_value, entry.ratio, yesNo(entry.conserved)]) || [];
     const mechanismRows = mechanismResults.map((entry) => {
       const number = (value: unknown) => typeof value === 'number' && isFinite(value) ? Number(value.toFixed(4)).toString() : L('未提供', 'Not provided');
@@ -1395,7 +1397,7 @@ body{font-family:SimSun,"Segoe UI",sans-serif;color:#1a2332;line-height:1.55;pad
 ${section(L('① 基本信息与溯源', '1. Basic Information and Provenance'), table([L('项目', 'Project'), L('推演编号', 'Run ID'), L('层级', 'Levels'), L('放大倍数', 'Scale Ratio'), L('基准任务', 'Basis Task'), L('模型版本', 'Model Version'), L('CI 系数', 'CI Coefficient'), L('外推上限', 'Extrapolation Limit')], [[projectName, run.id, `${run.from_level} → ${run.to_level}`, val(run.scale_ratio), val(run.basis_task_id), val(run.model_version), val(run.ci_k_used), val(run.extrapolation_limit_used)]]))}
 ${section(L('② 预测结果', '2. Prediction Results'), `<p>${escapeReportHtml(L('OOD 提示：', 'OOD warning: '))}${escapeReportHtml(yesNo(run.ood === 1))}</p>${table([L('字段', 'Field'), L('预测均值', 'Predicted Mean'), L('CI 下限', 'CI Low'), L('CI 上限', 'CI High')], predictionEntries.map((p) => [p.field_code, p.mean, p.ci_low, p.ci_high]))}`)}
 ${section(L('③ 设备风险清单', '3. Equipment Risk List'), table([L('字段', 'Field'), L('类别', 'Type'), L('严重度', 'Severity'), L('定位', 'Reference'), L('匹配方式', 'Match'), L('单位', 'Unit'), L('定位说明', 'Location Note')], riskRows))}
-${section(L('④ 经济估算', '4. Economic Estimate'), table([L('项目', 'Item'), L('数值', 'Value')], econRows))}
+${econSectionHtml}
 ${section(L('⑤ π 相似性与拓扑差异', '5. Pi Similarity and Topology Difference'), `<p>${escapeReportHtml(L('π 判定：', 'Pi conclusion: '))}${escapeReportHtml(pi?.conclusion || L('未提供', 'Not provided'))}</p>${table([L('基准', 'Basis'), L('量纲', 'Dimension'), L('从级值', 'From'), L('至级值', 'To'), L('比值', 'Ratio'), L('守恒', 'Conserved')], piRows)}<p>${escapeReportHtml(L('拓扑摘要：', 'Topology summary: '))}${escapeReportHtml(topology ? JSON.stringify(topology.summary) : L('未提供', 'Not provided'))}</p>`)}
 ${section(L('⑥ 实测对比', '6. Actual Comparison'), `<p>${escapeReportHtml(L('回录时间：', 'Verified at: '))}${escapeReportHtml(val(run.verified_at))}</p>${table([L('字段', 'Field'), L('预测均值', 'Predicted Mean'), L('CI 区间', 'CI Interval'), L('实测值', 'Actual'), L('命中 CI', 'Within CI')], actualComparison.map((x) => [x.field_code, x.prediction_mean, `${x.ci_low} ~ ${x.ci_high}`, val(x.actual), x.ci_hit === null ? L('未回录', 'Not recorded') : yesNo(x.ci_hit)]))}`)}
 ${section(L('⑦ 结论与限制', '7. Conclusion and Limitations'), `<p>${escapeReportHtml(verdict)}</p><ul>${limitations.map((x) => `<li>${escapeReportHtml(x)}</li>`).join('')}</ul>`)}
@@ -2010,7 +2012,7 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
       } catch { return null; }
     };
     const risk = parseObject(latestRun?.risk_json);
-    const econ = parseObject(latestRun?.econ_json);
+    const econ = isEconomicsEnabled() ? parseObject(latestRun?.econ_json) : null;
     let pi: PiSimilarityReport | null = null;
     const bound = SCALEUP_LEVELS.filter(level => project.levels[level]?.process_code);
     if (bound.length >= 2) {
@@ -2197,6 +2199,7 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
     investment_cny?: unknown;
     annual_factor?: unknown;
   }): ScaleupEconAssessment {
+    if (!isEconomicsEnabled()) throw new Error('经济模块已下线：assessEcon 不可用');
     const db = getDatabase();
     const runId = parseInt(String(params.run_id), 10);
     if (!isFinite(runId)) throw new Error('run_id 不合法');

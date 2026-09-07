@@ -47,6 +47,7 @@ import { recordTrainingSnapshot } from '../../services/ml-lineage-invalidation-s
 import { biasCorrectionService } from '../../services/bias-correction-service';
 import { batchEconomicAccountingService } from '../../services/batch-economic-accounting-service';
 import { economicCalcService } from '../../services/economic-calc-service';
+import { isEconomicsEnabled } from '../../shared/economics-flag';
 import { getArchiveDatabase } from '../../main/database';
 import { hashArgon2idPassword } from '../../main/auth-password';
 import { ingestObservations } from '../../services/observation-ingestion-service';
@@ -1892,7 +1893,9 @@ export class SeedFactoryService {
       const csvHeaders = parseSliceHeaders(slices);
       this.ensureSourceProfile(users, csvHeaders);
       // R30：月度价格必须早于反馈生成，反馈证据才可能真正完整（见 ensureEconomicPriceBook 注释）。
-      this.ensureEconomicPriceBook();
+      // 经济模块已下线（默认关）：条件生成——调用方需要完整经济语料时（如全量交付/heavy 语料测试）
+      // 须自行显式打开 COGNIG_ECONOMICS，本服务不替调用方决定。
+      if (isEconomicsEnabled()) this.ensureEconomicPriceBook();
       const imported = await this.importTimeline(slices, scenarioTagMap(materialized.scenario), csvHeaders, users.adminId);
       const batches = this.createBatchCorpus(imported.windows, users);
       const excludedFeatureFields = this.ensureTrainingQualityAssessments(batches);
@@ -1953,7 +1956,7 @@ export class SeedFactoryService {
       this.ensureClosedLoopArtifacts(chain.taskIds, batches, modelId);
       // R30：证据装配必须排在经验/案例成批生成之后（见 attachSeedRecommendationEvidence 注释）。
       const recommendationsWithEvidence = this.attachSeedRecommendationEvidence();
-      this.ensureEconomicTimeline(batches, chain.taskIds, users.adminId);
+      if (isEconomicsEnabled()) this.ensureEconomicTimeline(batches, chain.taskIds, users.adminId);
       // R23 的 v2 发布收据依赖三年语料中的经济血缘与跨窗事实；S2 的短样本
       // 只验证 seed entry/closed loop，不应把不具备这些前提的任务送入 C1 发布入口。
       let actionPackages = 0;

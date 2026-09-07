@@ -170,11 +170,15 @@ async function renderCaseReview() {
   try { cases = await window.api.rule.listCaseReviews(); } catch (e) { /* ignore */ }
   var goldenRows = [];
   var econBooks = [];
-  try {
-    var selectedBookId = _caseGoldenBookId ? parseInt(String(_caseGoldenBookId), 10) : undefined;
-    goldenRows = _caseUnwrap(await window.api.econ.goldenEconRows(isFinite(selectedBookId) ? selectedBookId : undefined)) || [];
-  } catch (e) { goldenRows = []; }
-  try { econBooks = _caseUnwrap(await window.api.econ.listBooks()) || []; } catch (e) { econBooks = []; }
+  // E2/T2-2：经济模块已下线（默认关）时黄金批次经济面板整块不渲染，不只是空数据态
+  var _econModuleOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
+  if (_econModuleOn) {
+    try {
+      var selectedBookId = _caseGoldenBookId ? parseInt(String(_caseGoldenBookId), 10) : undefined;
+      goldenRows = _caseUnwrap(await window.api.econ.goldenEconRows(isFinite(selectedBookId) ? selectedBookId : undefined)) || [];
+    } catch (e) { goldenRows = []; }
+    try { econBooks = _caseUnwrap(await window.api.econ.listBooks()) || []; } catch (e) { econBooks = []; }
+  }
 
   // 关键字过滤（前端；listCaseReviews 全量加载）
   var filteredCases = _caseKeyword
@@ -191,7 +195,7 @@ async function renderCaseReview() {
   var caseOffset = (_casePage - 1) * _casePageSize;
   var casesPage = filteredCases.slice(caseOffset, caseOffset + _casePageSize);
   var html = '<div class="page-container flex-col h-full" style="gap:12px">' +
-    _renderGoldenEconPanel(goldenRows, econBooks) +
+    (_econModuleOn ? _renderGoldenEconPanel(goldenRows, econBooks) : '') +
     _renderV5CaseToolsPanel() +
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">' +

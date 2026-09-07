@@ -1686,13 +1686,16 @@ async function _pgSelectNode(nodeId) {
     // ── 关联边区 ─────────────────────────────────────────────────────────────
     '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5);margin-bottom:8px">' + t('关联边') + '</div>' +
     _pgDetailEdges(nodeId) +
-    '<div style="height:1px;background:var(--color-border-subtle,rgba(255,255,255,0.04));margin:12px 0"></div>' +
-    '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
-      '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5)">' + t('健康经济损失') + '</span>' +
-    '</div>' +
-    '<div id="pgLossCard_' + safeId + '">' +
-      '<div class="loading" style="padding:8px"><div class="spinner" style="width:16px;height:16px"></div></div>' +
-    '</div>' +
+    // E2/T2-2：经济模块已下线（默认关）时「健康经济损失」整块不渲染（不是报错/黑屏）
+    ((typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))
+      ? '<div style="height:1px;background:var(--color-border-subtle,rgba(255,255,255,0.04));margin:12px 0"></div>' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
+          '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5)">' + t('健康经济损失') + '</span>' +
+        '</div>' +
+        '<div id="pgLossCard_' + safeId + '">' +
+          '<div class="loading" style="padding:8px"><div class="spinner" style="width:16px;height:16px"></div></div>' +
+        '</div>'
+      : '') +
     // ── 操作周期区（P0-A3，仅周期设备类型）─────────────────────────────────────
     (_PG_CYCLE_CAPABLE_TYPES.indexOf(nd.node_type) !== -1
       ? '<div style="height:1px;background:var(--color-border-subtle,rgba(255,255,255,0.04));margin:12px 0"></div>' +
@@ -1721,7 +1724,9 @@ async function _pgSelectNode(nodeId) {
 
   // 异步加载测点列表并填充
   await _pgLoadInspectorMetrics(nodeId);
-  await _pgLoadInspectorLoss(nodeId, nd);
+  if (typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics')) {
+    await _pgLoadInspectorLoss(nodeId, nd);
+  }
   // P0-A3：周期设备额外加载"操作周期"卡片
   if (_PG_CYCLE_CAPABLE_TYPES.indexOf(nd.node_type) !== -1) {
     await _pgLoadInspectorCycles(nodeId, nd);
@@ -3732,7 +3737,8 @@ function _pgVarSemanticSummaryHtml(m) {
   if (!m.can_ml_input) {
     chips.push('<span class="gw-tag" style="font-size:calc(9px * var(--font-scale))" title="' + t('不允许作为 ML 模型输入特征') + '">' + t('ML 不可入') + '</span>');
   }
-  if (m.can_econ_input) {
+  // E2/T2-2：经济模块已下线（默认关）时「经济准入」徽标不渲染
+  if (m.can_econ_input && (typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))) {
     chips.push('<span class="gw-tag" style="font-size:calc(9px * var(--font-scale))" title="' + t('允许作为经济核算输入') + '">' + t('经济准入') + '</span>');
   }
   if (m.normal_range_min != null || m.normal_range_max != null) {
@@ -4650,7 +4656,9 @@ window.pgImportIndustryPack = async function() {
     Object.keys(sectionLabels).forEach(function(k) {
       if (sections[k] > 0) rows += '<tr><td style="padding:3px 8px;color:var(--color-text-muted)">' + escapeHtml(sectionLabels[k]) + '</td><td style="padding:3px 8px;text-align:right;font-weight:600">' + sections[k] + '</td></tr>';
     });
-    var hasEcon = (sections.econ_items > 0 || sections.carbon_factors > 0 || sections.econ_field_links > 0);
+    // E2/T2-2：经济模块已下线（默认关）时「含经济模型」徽标与说明文案不渲染
+    var _econOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
+    var hasEcon = _econOn && (sections.econ_items > 0 || sections.carbon_factors > 0 || sections.econ_field_links > 0);
     var hasScaleup = (sections.scaleup_levels > 0);
     var badges = '';
     if (hasEcon) badges += '<span class="gw-tag" style="margin-right:6px">' + t('含经济模型') + '</span>';
@@ -6263,12 +6271,15 @@ async function _pgDictLoadFields() {
     _pgDictFieldList = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
   } catch (e) { _pgDictFieldList = []; }
   // H4：加载经济系数（静默失败，表尚未创建时兼容）
-  try {
-    var er = await window.api.economics.list();
-    _pgDictEconomicsMap = {};
-    var econRows = (er && er.data) ? er.data : (Array.isArray(er) ? er : []);
-    econRows.forEach(function(e) { _pgDictEconomicsMap[e.field_code] = e; });
-  } catch (_ee) { _pgDictEconomicsMap = {}; }
+  // E2/T2-2：经济模块已下线（默认关）时不调用该通道，映射保持空
+  _pgDictEconomicsMap = {};
+  if (typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics')) {
+    try {
+      var er = await window.api.economics.list();
+      var econRows = (er && er.data) ? er.data : (Array.isArray(er) ? er : []);
+      econRows.forEach(function(e) { _pgDictEconomicsMap[e.field_code] = e; });
+    } catch (_ee) { _pgDictEconomicsMap = {}; }
+  }
   _pgDictRenderFieldPanel();
 }
 
@@ -6315,6 +6326,8 @@ window._pgDictUnitSearch = function(term) {
 function _pgDictRenderFieldPanel() {
   var el = document.getElementById('pgDictPanel_field');
   if (!el) return;
+  // E2/T2-2：经济模块已下线（默认关）时「¥系数」列、一键推导按钮整块不渲染
+  var _econOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
   var CAT_LABEL = { process: '工艺参数', raw_material: '原料质量', intermediate: '中间产出', product: '产品质量' };
   var rows = _pgDictFieldList.length ? _pgDictFieldList.map(function(f) {
     // P6-2：单调约束已配置目标数（用于徽标显示）
@@ -6345,11 +6358,11 @@ function _pgDictRenderFieldPanel() {
       '<td style="padding:4px 5px;text-align:center">' + badge(f.is_steady_key ? '✓' : '—', !!f.is_steady_key, t('参与稳态窗判定的关键字段（数据导入中心识别稳态时使用）')) + '</td>' +
       '<td style="padding:4px 5px;text-align:center">' + badge(monoCount ? t('单调·{n}', { n: monoCount }) : '—', !!monoCount, t('单调影响：本特征对预测目标的单调方向约束')) + '</td>' +
       '<td style="padding:4px 5px;text-align:center">' + (isLabelCat ? badge(lagVal > 0 ? lagVal + 'min' : '—', lagVal > 0, t('时滞：该质量指标对应多少分钟前的工艺状态')) : '<span style="color:var(--color-text-muted,#5C6A7F);font-size:calc(10px * var(--font-scale))">—</span>') + '</td>' +
-      '<td style="padding:4px 5px;text-align:center">' +
+      (_econOn ? '<td style="padding:4px 5px;text-align:center">' +
         badge(ecRow ? ('¥' + (ecRow.value >= 0 ? '+' : '') + ecRow.value) : '¥—', !!ecRow, ecRow ? (t('经济系数：') + ecRow.value + ' ' + (ecRow.currency || 'CNY')) : t('尚未配置经济系数（仅本地可见，不出境）')) +
         (ecRow ? ('<div style="font-size:calc(8px * var(--font-scale));margin-top:2px;color:var(--color-text-muted,#5C6A7F)">' +
           (ecRow.note && ecRow.note.startsWith('auto:') ? t('自动估算') : t('专家修正')) + '</div>') : '') +
-      '</td>' +
+      '</td>' : '') +
       '<td style="padding:4px 5px;text-align:right;white-space:nowrap">' +
         '<button class="btn btn-outline btn-xs" ' + gwAction('pg.dictOpenFieldEditor', f.field_code) + ' style="margin-right:4px">' + t('编辑') + '</button>' +
         '<button class="btn btn-outline btn-xs" ' + gwAction('pg.dictDeleteField', f.field_code) + ' style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button>' +
@@ -6361,7 +6374,7 @@ function _pgDictRenderFieldPanel() {
   el.innerHTML = _pgDictPanelShell({
     title: t('字段字典'), count: _pgDictFieldList.length,
     search: '<input id="pgDictFieldSearch" class="form-input" ' + gwAction.on('input', 'pg.dictFilterFields') + ' placeholder="' + escapeHtml(t('检索字段（编码 / 名称 / 别名）')) + '" style="width:180px;font-size:calc(11px * var(--font-scale));height:28px;padding-top:3px;padding-bottom:3px">',
-    actions: (_pgCurrentProcessCode
+    actions: (_pgCurrentProcessCode && _econOn
       ? '<button class="btn btn-outline btn-sm" id="pgDictDeriveEconBtn" ' + gwAction('pg.dictDeriveEconomics') + ' style="margin-right:4px" title="' + escapeHtml(t('调用 ML 自动推导各字段边际经济系数，不覆盖专家修正行')) + '">' + icon('zap', { size: 12 }) + ' ' + t('一键推导') + '</button>'
       : '') + _pgDictAddBtn('openField', t('新增字段')),
     body:
@@ -6374,7 +6387,7 @@ function _pgDictRenderFieldPanel() {
             '<th style="text-align:center;padding:6px 5px" title="' + t('参与稳态窗判定的关键字段（数据导入中心识别稳态时使用）') + '">' + t('稳态') + '</th>' +
             '<th style="text-align:center;padding:6px 5px" title="' + t('单调影响：本特征对预测目标的单调方向约束') + '">' + t('单调') + '</th>' +
             '<th style="text-align:center;padding:6px 5px" title="' + t('时滞：该质量指标对应多少分钟前的工艺状态，仅产品/中间产物可配') + '">' + t('滞时') + '</th>' +
-            '<th style="text-align:center;padding:6px 5px" title="' + t('经济系数：每单位变化的经济影响，C 级商业机密，永不出境') + '">' + t('¥系数') + '</th><th></th>' +
+            (_econOn ? '<th style="text-align:center;padding:6px 5px" title="' + t('经济系数：每单位变化的经济影响，C 级商业机密，永不出境') + '">' + t('¥系数') + '</th>' : '') + '<th></th>' +
           '</tr>' +
         '</thead>' +
         '<tbody>' + rows + '</tbody>' +
@@ -6502,13 +6515,16 @@ function _pgDictFieldFormHtml(entry) {
         '<div id="pgMonoRows"></div>' +
         '<button type="button" class="btn btn-outline btn-xs" ' + gwAction('pg.monoAddRow') + ' style="margin-top:4px">＋ ' + t('添加一行') + '</button>' +
       '</div>' +
-      '<div style="margin-bottom:4px">' + _pgDictLabel(t('经济系数（C 级机密，永不出境；每变化 1 单位的收益＋/成本−）')) +
-        '<div style="display:flex;gap:6px">' +
-          '<input class="form-input" id="pgEconValue" type="number" step="any" placeholder="' + t('如 120.5 或 -35（留空=不设置）') + '" value="' + (ec ? ec.value : '') + '" style="flex:2;font-size:calc(11px * var(--font-scale))">' +
-          '<select class="form-select" id="pgEconCurrency" style="flex:1;font-size:calc(11px * var(--font-scale))"><option value="CNY"' + (!ec || ec.currency === 'CNY' ? ' selected' : '') + '>CNY</option><option value="USD"' + (ec && ec.currency === 'USD' ? ' selected' : '') + '>USD</option></select>' +
-        '</div>' +
-        '<input class="form-input" id="pgEconNote" placeholder="' + t('备注（来源依据等，可选）') + '" value="' + escapeHtml(ec ? (ec.note || '') : '') + '" style="font-size:calc(11px * var(--font-scale));width:100%;box-sizing:border-box;margin-top:4px">' +
-      '</div>' +
+      // E2/T2-2：经济模块已下线（默认关）时经济系数录入段整块不渲染
+      ((typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))
+        ? '<div style="margin-bottom:4px">' + _pgDictLabel(t('经济系数（C 级机密，永不出境；每变化 1 单位的收益＋/成本−）')) +
+            '<div style="display:flex;gap:6px">' +
+              '<input class="form-input" id="pgEconValue" type="number" step="any" placeholder="' + t('如 120.5 或 -35（留空=不设置）') + '" value="' + (ec ? ec.value : '') + '" style="flex:2;font-size:calc(11px * var(--font-scale))">' +
+              '<select class="form-select" id="pgEconCurrency" style="flex:1;font-size:calc(11px * var(--font-scale))"><option value="CNY"' + (!ec || ec.currency === 'CNY' ? ' selected' : '') + '>CNY</option><option value="USD"' + (ec && ec.currency === 'USD' ? ' selected' : '') + '>USD</option></select>' +
+            '</div>' +
+            '<input class="form-input" id="pgEconNote" placeholder="' + t('备注（来源依据等，可选）') + '" value="' + escapeHtml(ec ? (ec.note || '') : '') + '" style="font-size:calc(11px * var(--font-scale));width:100%;box-sizing:border-box;margin-top:4px">' +
+          '</div>'
+        : '') +
     '</div></details>' +
     // V6.0 D1：变量语义配置（元数据唯一真相源 field_dictionary；有值时默认展开）
     '<details style="margin-bottom:6px"' + ((e.variable_type || e.variable_role || e.is_manipulable || (e.normal_range_min != null) || (e.normal_range_max != null) || (e.max_step_change != null)) ? ' open' : '') + '><summary style="display:inline-flex;align-items:center;gap:6px;' + sumStyle + '">' + icon('cpu',{size:12}) + ' ' + t('变量语义配置（可选）') + '</summary>' +
@@ -6536,8 +6552,11 @@ function _pgDictFieldFormHtml(entry) {
           '<input type="checkbox" id="pgDictFldManipulable"' + (e.is_manipulable ? ' checked' : '') + '> ' + t('可操纵变量（人工/控制系统可主动改变）') + '</label>' +
         '<label style="display:flex;align-items:center;gap:6px;font-size:calc(11px * var(--font-scale));color:var(--color-text-secondary,#6B7280);cursor:pointer">' +
           '<input type="checkbox" id="pgDictFldMlInput"' + (e.can_ml_input !== 0 ? ' checked' : '') + '> ' + t('允许作为 ML 模型输入特征') + '</label>' +
-        '<label style="display:flex;align-items:center;gap:6px;font-size:calc(11px * var(--font-scale));color:var(--color-text-secondary,#6B7280);cursor:pointer">' +
-          '<input type="checkbox" id="pgDictFldEconInput"' + (e.can_econ_input ? ' checked' : '') + '> ' + t('允许作为经济核算输入') + '</label>' +
+        // E2/T2-2：经济模块已下线（默认关）时该复选框不渲染，避免可调不可见的孤儿输入
+        ((typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))
+          ? '<label style="display:flex;align-items:center;gap:6px;font-size:calc(11px * var(--font-scale));color:var(--color-text-secondary,#6B7280);cursor:pointer">' +
+              '<input type="checkbox" id="pgDictFldEconInput"' + (e.can_econ_input ? ' checked' : '') + '> ' + t('允许作为经济核算输入') + '</label>'
+          : '') +
       '</div>' +
       '<div style="display:flex;gap:6px;margin-bottom:6px">' +
         '<div style="flex:1">' + _pgDictLabel(t('正常范围下界（可选，区别于安全下界）')) +
@@ -6627,7 +6646,10 @@ window.pgDictSaveFieldEditor = async function() {
   var varRole = ((document.getElementById('pgDictFldVarRole') || {}).value || '').trim() || null;
   var isManipulable = !!(document.getElementById('pgDictFldManipulable') || {}).checked;
   var canMlInput = !!(document.getElementById('pgDictFldMlInput') || {}).checked;
-  var canEconInput = !!(document.getElementById('pgDictFldEconInput') || {}).checked;
+  // E2/T2-2：经济模块下线时该复选框不渲染——编辑既有字段须保留原值，不能悄悄清成 0
+  var _econInputEl = document.getElementById('pgDictFldEconInput');
+  var canEconInput = _econInputEl ? !!_econInputEl.checked
+    : (isEdit ? !!((_pgDictFieldList.filter(function(f) { return f.field_code === code; })[0] || {}).can_econ_input) : false);
   var normMinRaw = parseFloat(((document.getElementById('pgDictFldNormMin') || {}).value || '').trim());
   var normMaxRaw = parseFloat(((document.getElementById('pgDictFldNormMax') || {}).value || '').trim());
   var maxStepRaw = parseFloat(((document.getElementById('pgDictFldMaxStep') || {}).value || '').trim());
@@ -6662,13 +6684,16 @@ window.pgDictSaveFieldEditor = async function() {
   if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   var savedCode = (res.data && res.data.field_code) || code;
   // 经济系数二次落库（独立副表；用命名空间化后的返回码，C 级机密失败不阻断主字段）
-  try {
-    if (econVal != null && isFinite(econVal)) {
-      await window.api.economics.upsert({ field_code: savedCode, value: econVal, currency: econCur, note: econNote }, token);
-    } else if (isEdit && _pgDictEconomicsMap[code]) {
-      await window.api.economics.delete(savedCode, token);  // 编辑时清空 → 删除既有系数
-    }
-  } catch (_ee) { /* 副表失败静默，主字段已保存 */ }
+  // E2/T2-2：经济模块下线时表单段未渲染，不触碰该副表（避免调用已下线的经济 IPC）
+  if (typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics')) {
+    try {
+      if (econVal != null && isFinite(econVal)) {
+        await window.api.economics.upsert({ field_code: savedCode, value: econVal, currency: econCur, note: econNote }, token);
+      } else if (isEdit && _pgDictEconomicsMap[code]) {
+        await window.api.economics.delete(savedCode, token);  // 编辑时清空 → 删除既有系数
+      }
+    } catch (_ee) { /* 副表失败静默，主字段已保存 */ }
+  }
   if (typeof invalidateFieldMeta === 'function') invalidateFieldMeta();
   var bindCtx = _pgFieldEditorBindCtx;
   _pgFieldEditorBindCtx = null;

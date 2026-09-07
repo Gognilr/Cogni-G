@@ -311,14 +311,17 @@ function _buildStatusTabHtml() {
           '<div class="loading"><div class="spinner"></div><p>' + t('正在获取训练状态…') + '</p></div>' +
         '</div>'
     }) +
-    gwPanel({
-      title: t('设备健康经济损失'),
-      actions: '<button class="btn btn-outline btn-sm" ' + gwAction('ml.loadEquipmentLossSummary') + '>' + t('刷新') + '</button>',
-      body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('按任务汇总设备退化代理量折算的每日经济损失') + '</div>' +
-        '<div id="mlEquipmentLossPanel">' +
-          '<div class="loading"><div class="spinner"></div><p>' + t('正在加载损失估算…') + '</p></div>' +
-        '</div>'
-    }) +
+    // E2/T2-2：经济模块已下线（默认关）时「设备健康经济损失」整块面板不渲染
+    ((typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))
+      ? gwPanel({
+          title: t('设备健康经济损失'),
+          actions: '<button class="btn btn-outline btn-sm" ' + gwAction('ml.loadEquipmentLossSummary') + '>' + t('刷新') + '</button>',
+          body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('按任务汇总设备退化代理量折算的每日经济损失') + '</div>' +
+            '<div id="mlEquipmentLossPanel">' +
+              '<div class="loading"><div class="spinner"></div><p>' + t('正在加载损失估算…') + '</p></div>' +
+            '</div>'
+        })
+      : '') +
     // 指标角色配置已迁移到「高级分析 → 指标 Schema」独立 Tab（_buildSchemaTabHtml）。
     // 服务状态 Tab 仅保留日常高频内容（工艺选择 / 训练状态 / 启动训练）。
     ''
@@ -461,6 +464,8 @@ function _mlFmtLossMoney(v) {
 async function mlLoadEquipmentLossSummary(taskIdRaw) {
   var panel = document.getElementById('mlEquipmentLossPanel');
   if (!panel) return;
+  // E2/T2-2：经济模块已下线（默认关）时该段不渲染，不是报错
+  if (typeof window.moduleEnabled === 'function' && !window.moduleEnabled('economics')) { panel.innerHTML = ''; return; }
   panel.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + t('正在加载损失估算…') + '</p></div>';
   try {
     var tr = await window.api.task.list({ limit: 30, offset: 0 });
@@ -696,28 +701,31 @@ function _buildReverseTabHtml() {
         '</div>' +
         '<div id="mlRevConstraintList" style="display:flex;flex-direction:column;gap:4px;margin-bottom:4px"></div>' +
       '</div>' +
-      '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));margin:14px 0 10px">' + t('③ 经济目标寻优（可选）') + '</div>' +
-      '<div style="padding:10px 14px;background:var(--bg-secondary);border-radius:6px;margin-bottom:10px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
-        t('以利润最大 / 能耗成本最低 / 成本最低为目标自动反推参数，无需设定目标值（经济系数取自工艺组态中心的字段经济标注，仅本地计算不出境）。第 ② 步的参数范围同样生效。寻优解须经规则引擎与物理验证二次校验后方可执行，本结果为工艺优化边际测算，不替代财务核算。') +
-      '</div>' +
-      '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:4px">' +
-        '<div class="form-group" style="flex:2;margin:0;min-width:180px">' +
-          '<label class="form-label">' + t('经济目标') + '</label>' +
-          '<select class="form-input" id="mlEconTargetMetric">' +
-            '<option value="profit">' + t('利润最大化') + '</option>' +
-            '<option value="energy">' + t('能耗成本最低') + '</option>' +
-            '<option value="cost">' + t('成本最低') + '</option>' +
-          '</select>' +
-        '</div>' +
-        '<div class="form-group" style="flex:1;margin:0;min-width:140px">' +
-          '<label class="form-label">' + t('方案数') + '</label>' +
-          '<select class="form-input" id="mlEconNumPareto">' +
-            '<option value="1">' + t('单方案') + '</option>' +
-            '<option value="3">' + t('Pareto 三方案（保守/均衡/激进）') + '</option>' +
-          '</select>' +
-        '</div>' +
-        '<button class="btn btn-primary" id="btnEconOptimize" style="flex-shrink:0;height:36px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.runEconOptimize') + '>' + icon('trend-up',{size:14}) + t('开始经济寻优') + '</button>' +
-      '</div>' +
+      // E2/T2-2：经济模块已下线（默认关）时「③ 经济目标寻优」整块不渲染
+      ((typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))
+        ? '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));margin:14px 0 10px">' + t('③ 经济目标寻优（可选）') + '</div>' +
+          '<div style="padding:10px 14px;background:var(--bg-secondary);border-radius:6px;margin-bottom:10px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
+            t('以利润最大 / 能耗成本最低 / 成本最低为目标自动反推参数，无需设定目标值（经济系数取自工艺组态中心的字段经济标注，仅本地计算不出境）。第 ② 步的参数范围同样生效。寻优解须经规则引擎与物理验证二次校验后方可执行，本结果为工艺优化边际测算，不替代财务核算。') +
+          '</div>' +
+          '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:4px">' +
+            '<div class="form-group" style="flex:2;margin:0;min-width:180px">' +
+              '<label class="form-label">' + t('经济目标') + '</label>' +
+              '<select class="form-input" id="mlEconTargetMetric">' +
+                '<option value="profit">' + t('利润最大化') + '</option>' +
+                '<option value="energy">' + t('能耗成本最低') + '</option>' +
+                '<option value="cost">' + t('成本最低') + '</option>' +
+              '</select>' +
+            '</div>' +
+            '<div class="form-group" style="flex:1;margin:0;min-width:140px">' +
+              '<label class="form-label">' + t('方案数') + '</label>' +
+              '<select class="form-input" id="mlEconNumPareto">' +
+                '<option value="1">' + t('单方案') + '</option>' +
+                '<option value="3">' + t('Pareto 三方案（保守/均衡/激进）') + '</option>' +
+              '</select>' +
+            '</div>' +
+            '<button class="btn btn-primary" id="btnEconOptimize" style="flex-shrink:0;height:36px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.runEconOptimize') + '>' + icon('trend-up',{size:14}) + t('开始经济寻优') + '</button>' +
+          '</div>'
+        : '') +
       '<div style="display:flex;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border);flex-wrap:wrap">' +
         '<button class="btn btn-primary" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.runReverseInferForm') + ' id="btnReverseInfer">' + icon('search',{size:14}) + t('开始反算（差分进化·精确）') + '</button>' +
         '<button class="btn btn-outline" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.runReverseInferForm', 'minimize') + ' id="btnReverseInfer2">' + icon('activity',{size:14}) + t('快速反算（L-BFGS-B）') + '</button>' +

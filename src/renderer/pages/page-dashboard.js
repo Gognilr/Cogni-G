@@ -36,6 +36,9 @@ var _DASH_SCENE_TABS = [
 // H3：场景 → 许可证功能键映射（缺权场景整块隐藏；未列出的场景恒可见）
 var _DASH_SCENE_FEATURE = { scaleup: 'scaleup' };
 function _dashSceneLicensed(sceneKey) {
+  // E2/T2-2：经济模块已下线（默认关）时，「经营」场景整块隐藏——与许可证判据分开，
+  // moduleEnabled 语义是「读不到就关」，不占用 scaleup 走的 featureVisible 通道。
+  if (sceneKey === 'economics' && typeof window.moduleEnabled === 'function' && !window.moduleEnabled('economics')) return false;
   var fk = _DASH_SCENE_FEATURE[sceneKey];
   if (!fk) return true;
   return (typeof window.featureVisible !== 'function') || window.featureVisible(fk);
@@ -231,7 +234,7 @@ async function _loadProcessGraphAsync(taskId, processCode) {
     var nodeIds = new Set(nodes.map(function(n) { return n.node_id; }));
     edges = allEdges.filter(function(e) { return nodeIds.has(e.from_node) && nodeIds.has(e.to_node); });
   } catch (e) { edges = []; }
-  if (taskId) {
+  if (taskId && (typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))) {
     try {
       var lr = await window.api.econ.equipmentLoss(taskId);
       var losses = (lr && lr.ok && Array.isArray(lr.data)) ? lr.data : [];

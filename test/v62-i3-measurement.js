@@ -45,6 +45,11 @@ app.whenReady().then(() => {
     const processCode = 'I3-PROCESS';
     const fieldCode = 'i3_flow';
     const now = '2026-08-01T00:00:00.000Z';
+    // TC62-MEASURE-012 走的是 listExceptions，而它内部 evaluateBinding **不传 at**，
+    // 按真实墙钟判定标定有效期。此前这里写死 '2026-09-01'，于是该断言在 2026-09-01
+    // 之后必然失败——门的成败取决于今天是几号，与被测能力无关（同类教训：反事实夹具
+    // 前提在真机上不再成立时，门就不再检验任何东西）。改为相对真实时钟取一个远期上界。
+    const calibrationValidUntilNow = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
     db.prepare('INSERT OR IGNORE INTO process_defs(process_code, process_name) VALUES (?, ?)').run(processCode, 'I3 测试工艺');
     graphRepository.upsertField({ field_code: fieldCode, field_name: 'I3 进料流量', unit: 't/h', process_code: processCode });
 
@@ -208,7 +213,7 @@ app.whenReady().then(() => {
     assert(expired.reasons.includes('MEASURE_CALIBRATION_EXPIRED'));
     ok('TC62-MEASURE-010 标定有效期过期进入绑定门与消费门');
 
-    approve({ calibration_valid_until: '2026-09-01T00:00:00.000Z' });
+    approve({ calibration_valid_until: calibrationValidUntilNow });
     const history = semanticService.history(fieldCode);
     assert(history.length >= 4, 'I3 至少应记录缺口、恢复、过期和恢复标定四次语义修订');
     assert.strictEqual(history[0].semantic_sha256.length, 64);

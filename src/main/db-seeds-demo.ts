@@ -6,6 +6,7 @@
  */
 import { createHash } from 'crypto';
 import Database from 'better-sqlite3';
+import { isEconomicsEnabled } from '../shared/economics-flag';
 
 const DEMO_PACK_ID = 'builtin-needle-coke-demo';
 const DEMO_BOOK_NAME = '针状焦演示账套（虚构）';
@@ -362,12 +363,16 @@ function ensureDemoGoldenTask(database: Database.Database): number {
       target_summary, constraint_summary, expert_note, review_status, feedback_status,
       is_archived, archived_at, pre_archive_status, analysis_completed_at, process_code
     )
-    VALUES (?, ?, 'profit_max', 'system_demo_seed', ?, 'NC-DEMO-PLANT', 'A', '演示班组',
+    VALUES (?, ?, ?, 'system_demo_seed', ?, 'NC-DEMO-PLANT', 'A', '演示班组',
       '系统演示种子', 'internal', 0, 'archived', ?, ?, ?, 'review_completed', 'feedback_completed',
       1, '2026-07-04T08:00:00.000Z', 'feedback_completed', '2026-07-04T06:00:00.000Z', ?)
   `).run(
     DEMO_GOLDEN_TASK_CODE,
     '针状焦黄金批次演示任务',
+    // E1/T1-8（方案 §2.9 ⑦）：经济下线时演示黄金任务不再写死价值优化类型——
+    // 该类型的创建入口已随经济隐藏，留在种子里会造出一条用户永远造不出的任务。
+    // 枚举定义与数据库 CHECK 约束一律不动（§2.9 ①⑨），开关翻回即恢复原类型。
+    isEconomicsEnabled() ? 'profit_max' : 'current_optimization',
     'NC-GOLDEN-BATCH-20260704',
     '演示目标：在满足 CTE/硫含量红线下最大化针状焦毛利',
     '演示约束：仅使用虚构价格和公开工程参数，不代表真实生产数据',

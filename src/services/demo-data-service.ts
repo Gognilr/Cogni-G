@@ -1,6 +1,7 @@
 import { getDatabase } from '../main/database';
 import { seedNeedleCokeEconomicDemo, seedNeedleCokeOperationalDemo } from '../main/db-seeds-demo';
 import { assertDemoSeedAllowed } from './runtime-mode-service';
+import { isEconomicsEnabled } from '../shared/economics-flag';
 
 const DEMO_PACK_ID = 'builtin-needle-coke-demo';
 const V65_SYNTHETIC_PACK_ID = 'v65-needle-coke-3y';
@@ -37,7 +38,8 @@ export class DemoDataService {
     // V6.0 A1（A-01①）：生产模式禁止载入演示数据——手动"一键载入"与启动自动种子同一道门。
     assertDemoSeedAllowed('demo:install');
     const db = getDatabase();
-    seedNeedleCokeEconomicDemo(db);
+    // E2/T2-1：经济模块已下线（默认关），条件生成——关闭态不装经济演示数据
+    if (isEconomicsEnabled()) seedNeedleCokeEconomicDemo(db);
     seedNeedleCokeOperationalDemo(db);
     return {
       pack_id: DEMO_PACK_ID,

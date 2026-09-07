@@ -40,7 +40,8 @@ import {
   recordTrainingSnapshot,
 } from '../../services/ml-lineage-invalidation-service';
 import { buildMonotonicMap, getConfiguredMlValidation, registerMlTrainingHandlers } from './ml-training';
-import { applyNestedOverrides } from '../../services/whatif-service';
+// E1/T1-3：覆盖 helper 已随 What-if 预测层下沉；这里直接依赖核心层，不再经由经济层。
+import { applyNestedOverrides } from '../../services/whatif-predict-service';
 
 type ExperimentPlanInput = {
   fields: Array<{ field_code: string; levels?: number; values?: number[] }>;

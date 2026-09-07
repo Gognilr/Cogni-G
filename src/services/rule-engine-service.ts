@@ -1,7 +1,9 @@
 import { getDatabase } from '../main/database';
 import { RuleCheckResult } from '../shared/types';
 import { expressionRuleService } from './expression-rule-service';
-import { economicCalcService } from './economic-calc-service';
+// E1/T1-1：规则引擎只需要任务实测值，与经济核算无关；此前经 economic-calc-service
+// 取值属假依赖，已切到中性的 task-field-values。
+import { readTaskNumericValues } from './task-field-values';
 
 interface ConstraintRule {
   field_code: string;
@@ -59,7 +61,7 @@ export class RuleEngineService {
     // E1 规则引擎 2.0：表达式（跨字段）约束——上下文 = 任务当前数值，叠加预测值（预测覆盖同名字段）。
     let exprWarnings: string[] = [];
     try {
-      const valuesMap = economicCalcService.readTaskNumericValues(taskId);
+      const valuesMap = readTaskNumericValues(taskId);
       for (const pred of mlPrediction.predictions) {
         if (pred && typeof pred.predicted_value === 'number' && Number.isFinite(pred.predicted_value)) {
           valuesMap[pred.field_code] = pred.predicted_value; // 预测覆盖当前值
@@ -144,7 +146,7 @@ export class RuleEngineService {
     // ((min+max)/2，仅当两端均为有限值时覆盖同名字段；单端建议不足以定一个点，不覆盖）。
     let exprWarnings: string[] = [];
     try {
-      const valuesMap = economicCalcService.readTaskNumericValues(taskId);
+      const valuesMap = readTaskNumericValues(taskId);
       for (const rec of restoredResult.recommendations) {
         if (!rec.field_code) continue;
         const lo = rec.suggested_range_min, hi = rec.suggested_range_max;

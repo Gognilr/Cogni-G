@@ -2,7 +2,7 @@
 
 /** S80/S81/S83/S82/S84 放大三级数据、推演、经济性、风险筛查与拓扑差异领域测试。 */
 async function run(ctx) {
-  const { R, path, dbMod, taskRepo, mlBridge, section, t, skip, assert, assertEq, assertGt, assertNotNull } = ctx;
+  const { R, path, dbMod, taskRepo, mlBridge, section, t, skip, assert, assertEq, assertGt, assertNotNull, economicsOnline } = ctx;
 
   section('S80 V4.0 B1 研发放大三级数据管理（项目 / 三级档案 / 去重 / 级联删除）');
   {
@@ -188,7 +188,11 @@ async function run(ctx) {
     const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
     let scaleupSvc83 = null;
     try { ({ scaleupService: scaleupSvc83 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
-    if (!zdb || !scaleupSvc83 || !taskRepo) {
+    // E2/T2-5：assessEcon 本身就是经济核算逻辑，T2-1 已在其内加 isEconomicsEnabled() 前置
+    // 拦截（关闭态 throw），S83 测的正是其真实数值行为，整段移交 verify:econ。
+    if (!economicsOnline) {
+      for (let _i = 0; _i < 2; _i++) skip('S83 经济模块已下线（见 verify:econ）');
+    } else if (!zdb || !scaleupSvc83 || !taskRepo) {
       for (let _i = 0; _i < 2; _i++) skip('S83 依赖缺失');
     } else {
       const stamp83 = Date.now();

@@ -67,12 +67,15 @@ async function runExpressionScaleupParsing({
   section('SME3 表达式规则消费接线');
   {
     const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
-    let exprSvc = null, ruleEng = null, whatIfSvc = null, scaleSvc = null;
+    let exprSvc = null, ruleEng = null, whatIfSvc = null, scaleSvc = null, whatIfPredict = null;
     try { ({ expressionRuleService: exprSvc } = require(path.join(R, 'dist/services/expression-rule-service'))); } catch (_) { /* skip */ }
     try { ({ ruleEngineService: ruleEng } = require(path.join(R, 'dist/services/rule-engine-service'))); } catch (_) { /* skip */ }
     try { ({ whatIfService: whatIfSvc } = require(path.join(R, 'dist/services/whatif-service'))); } catch (_) { /* skip */ }
     try { ({ scaleupService: scaleSvc } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (_) { /* skip */ }
-    if (!zdb || !exprSvc || !ruleEng || !whatIfSvc || !scaleSvc || !taskRepo) {
+    // V6.5 E1/T1-3：What-if 拆成预测层（核心）+ 经济层。第一道规则拦截属工艺侧，
+    // 唯一实现随预测层下沉；这里要断言的能力没变，只是改指向真正的持有者。
+    try { ({ whatIfPredictService: whatIfPredict } = require(path.join(R, 'dist/services/whatif-predict-service'))); } catch (_) { /* skip */ }
+    if (!zdb || !exprSvc || !ruleEng || !whatIfSvc || !whatIfPredict || !scaleSvc || !taskRepo) {
       for (let _i = 0; _i < 4; _i++) skip('SME3 依赖缺失');
     } else {
       const stampE3 = Date.now();
@@ -93,7 +96,7 @@ async function runExpressionScaleupParsing({
         ruleIds.push(hard.id);
 
         await t('SME3-1 What-if 复用第一道拦截，跨字段违规透出', () => {
-          const result = whatIfSvc.checkRules(taskId, { [fA]: 20, [fB]: 30 });
+          const result = whatIfPredict.checkRules(taskId, { [fA]: 20, [fB]: 30 });
           assert(result.passed === false, 'hard 跨字段违规应阻断 What-if 结果');
           assert(result.violations.some(v => String(v.rule_description).includes('[表达式约束]')), 'What-if ruleCheck 应透出表达式违规');
         });
@@ -102,7 +105,7 @@ async function runExpressionScaleupParsing({
           const missingAst = { t: 'bin', op: '>', l: { t: 'field', code: fA }, r: { t: 'field', code: fUnknown } };
           const missing = exprSvc.save({ name: 'SME3缺字段_' + stampE3, expr: missingAst, severity: 'hard' });
           ruleIds.push(missing.id);
-          const result = whatIfSvc.checkRules(taskId, { [fA]: 20, [fB]: 10 });
+          const result = whatIfPredict.checkRules(taskId, { [fA]: 20, [fB]: 10 });
           assert(result.summary.includes('表达式规则·跳过') && result.summary.includes(fUnknown), '缺字段应作为 loud 跳过警示进入 summary');
         });
 

@@ -108,7 +108,9 @@ async function main() {
       },
     }));
 
-    const whatIfServiceModule = require(dist('services', 'whatif-service'));
+    // E1/T1-3：覆盖 helper 的唯一实现已迁到 What-if 预测层（核心层），
+    // ml.ts 也改从那里 import——反例必须打在同一个模块上，否则本门恒绿。
+    const whatIfServiceModule = require(dist('services', 'whatif-predict-service'));
     if (process.env.R1_FLAT_REVERT === '1') {
       // 反例模式：模拟把共享 helper 回退成旧的 flat-only 写法；第一条门必须重新失败。
       whatIfServiceModule.applyNestedOverrides = (context, overrides) => {

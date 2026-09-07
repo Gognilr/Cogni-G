@@ -255,14 +255,25 @@ async function runV51ReleaseChecks(win) {
   // 登录后的欢迎/引导弹窗可能仍在 top-layer，先沿用常规 sweep 的清场语义。
   await forceCloseModals(win);
   currentLabel = 'v5.1/economics';
-  await win.click('.nav-item[data-page="page-economics-center"]');
-  await win.waitForTimeout(900);
-  const econReady = await win.evaluate(() =>
-    typeof window._econShowQuickSetup === 'function' &&
-    typeof window._econSubmitQuickSetup === 'function'
-  );
-  if (!econReady) await fail(win, 'g2-quick-setup-unavailable', '经济中心未暴露快速核算主路径');
-  else logOk('V5.1 G2 快速核算主路径已加载');
+  // V6.5 E1：经济模块整体下线（默认关）时，侧栏入口按设计就不该存在——这里顺带把
+  // 「看不见」变成真实浏览器里的收据，而不是只有静态断言。打开态（保鲜链）走原路径。
+  const economicsOnline = await win.evaluate(() =>
+    !!(window.api && window.api.moduleFlags && window.api.moduleFlags.economics));
+  if (!economicsOnline) {
+    const econNavVisible = await win.locator('.nav-item[data-page="page-economics-center"]').first()
+      .isVisible().catch(() => false);
+    if (econNavVisible) await fail(win, 'econ-nav-still-visible', '经济模块已下线，侧栏仍能看到经济推演入口');
+    else logOk('V6.5 E1 经济下线态：侧栏无经济入口（真实渲染层核验）');
+  } else {
+    await win.click('.nav-item[data-page="page-economics-center"]');
+    await win.waitForTimeout(900);
+    const econReady = await win.evaluate(() =>
+      typeof window._econShowQuickSetup === 'function' &&
+      typeof window._econSubmitQuickSetup === 'function'
+    );
+    if (!econReady) await fail(win, 'g2-quick-setup-unavailable', '经济中心未暴露快速核算主路径');
+    else logOk('V5.1 G2 快速核算主路径已加载');
+  }
 
   currentLabel = 'v5.1/license';
   await win.evaluate(() => window.switchPage('page-license-center'));
@@ -475,15 +486,20 @@ async function runV52S1FirstInstallChecks(win) {
       const rules = await window.api.rule.listConstraintRules({ limit: 1 });
       out.rulesOk = !!rules;
     } catch (e) { out.errors.push('rule:' + e.message); }
+    // V6.5 E1：经济模块可整体下线（默认关），关闭态下 window.api.econ 为 undefined、
+    // 经济中心整页不可达。此时不把"经济核算不可用"当冒烟失败——它是产品的既定形态；
+    // 打开态（COGNIG_ECONOMICS=on，保鲜链）下仍按原样断言。
+    out.economicsOnline = !!(window.api.moduleFlags && window.api.moduleFlags.economics);
     try {
-      if (out.taskId) {
+      if (out.taskId && out.economicsOnline) {
         const econ = await window.api.econ.calcTask(out.taskId);
         out.econOk = !!(econ && (econ.ok || econ.success || econ.data));
       }
     } catch (e) { out.errors.push('econ:' + e.message); }
     out.feedbackApiReady = !!(window.api.workflow && typeof window.api.workflow.submitExecutionFeedback === 'function' && window.api.recommendation && typeof window.api.recommendation.getFeedbacks === 'function');
     out.reportApiReady = !!(window.api.report && typeof window.api.report.exportPdf === 'function' && typeof window.api.report.exportDoc === 'function');
-    const pageIds = ['page-task-center', 'page-ml-monitor', 'page-rules-center', 'page-economics-center', 'page-feedback-center'];
+    const pageIds = ['page-task-center', 'page-ml-monitor', 'page-rules-center', 'page-feedback-center']
+      .concat(out.economicsOnline ? ['page-economics-center'] : []);
     for (const pageId of pageIds) {
       try {
         if (typeof switchPage === 'function') switchPage(pageId);
@@ -505,7 +521,7 @@ async function runV52S1FirstInstallChecks(win) {
   if (!flow.taskCreated || !flow.taskRoundTrip) await fail(win, 's1-task-roundtrip-failed', '建任务后无法按 id 读回一致数据');
   if (!flow.mlHealthOk) await fail(win, 's1-ml-health-contract-failed', 'ML 健康检查 IPC 未返回稳定结构');
   if (!flow.rulesOk) await fail(win, 's1-rule-analysis-unavailable', '规则中心只读列表不可用');
-  if (!flow.econOk) await fail(win, 's1-econ-calc-unavailable', '经济核算 calcTask 对新任务不可用');
+  if (flow.economicsOnline && !flow.econOk) await fail(win, 's1-econ-calc-unavailable', '经济核算 calcTask 对新任务不可用');
   if (!flow.feedbackApiReady) await fail(win, 's1-feedback-api-missing', '反馈 API saveFeedback/getFeedbacks 未暴露');
   if (!flow.reportApiReady) await fail(win, 's1-report-api-missing', '报告导出 API exportPdf/exportDoc 未暴露');
   for (const [pageId, ok] of Object.entries(flow.pages || {})) {
@@ -517,7 +533,7 @@ async function runV52S1FirstInstallChecks(win) {
   if (
     flow.onboardingReady && flow.onboardingModalText && flow.demoStatusOk &&
     flow.taskCreated && flow.taskRoundTrip && flow.mlHealthOk && flow.rulesOk &&
-    flow.econOk && flow.feedbackApiReady && flow.reportApiReady &&
+    (!flow.economicsOnline || flow.econOk) && flow.feedbackApiReady && flow.reportApiReady &&
     Object.values(flow.pages || {}).every(Boolean)
   ) {
     logOk('V5.2 S1 首次安装链路 UI 冒烟通过');

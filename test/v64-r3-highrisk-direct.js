@@ -39,12 +39,18 @@ function check(name, fn) {
 }
 
 /** 五个受管域各取一条真实直改通道。key 用于把结果与断言对上。 */
+// V6.5 E1：经济模块可整体下线（运行时总开关，默认关）。关闭态下 economics:* 一条
+// IPC 都不注册、`window.api.economics` 为 undefined，账套系数这一域**在产品里就不存在**，
+// 不能再当作本门的被测域。其余四域与全部鉴权断言不受影响；账套系数域由保鲜链
+// `npm run verify:econ`（打开态）跑同一个文件覆盖，不是被删掉。
+const { isEconomicsEnabled } = require(path.join(ROOT, 'dist', 'shared', 'economics-flag'));
+const ECONOMICS_ONLINE = isEconomicsEnabled();
 const DOMAIN_CASES = [
   { key: 'CONSTRAINT_RULE', label: '约束规则' },
   { key: 'RULE', label: '表达式约束' },
   { key: 'FIELD_CLASSIFICATION', label: '字段分级' },
   { key: 'INDUSTRIAL_LIMIT', label: '工业限值' },
-  { key: 'ECONOMIC_PRICE_BOOK', label: '账套系数' },
+  ...(ECONOMICS_ONLINE ? [{ key: 'ECONOMIC_PRICE_BOOK', label: '账套系数' }] : []),
 ];
 
 async function main() {
@@ -77,7 +83,7 @@ async function main() {
     }, undefined, { timeout: 40000 });
 
     // ══ 组一 · 五个域各直改一次，必须成功并落到真相表 ═══════════════════════════
-    const direct = await win.evaluate(async ({ password, stamp }) => {
+    const direct = await win.evaluate(async ({ password, stamp, economicsOnline }) => {
       const tokenFor = async (op) => {
         const cap = await window.api.auth.requestCapability(password, op);
         return cap && cap.ok && cap.data ? cap.data.token : null;
@@ -147,19 +153,21 @@ async function main() {
         }, await tokenFor('industrialLimits.edit')),
       };
 
-      // ⑤ ECONOMIC_PRICE_BOOK
-      out.ECONOMIC_PRICE_BOOK = {
-        key: `r3_econ_${stamp}`,
-        res: await window.api.economics.upsert({
-          field_code: `r3_econ_${stamp}`,
-          coeff_type: 'per_unit_change',
-          value: 12.5,
-          currency: 'CNY',
-          note: 'R3 门备注',
-        }, await tokenFor('graph.edit')),
-      };
+      // ⑤ ECONOMIC_PRICE_BOOK（经济模块打开态才存在这条通道）
+      if (economicsOnline) {
+        out.ECONOMIC_PRICE_BOOK = {
+          key: `r3_econ_${stamp}`,
+          res: await window.api.economics.upsert({
+            field_code: `r3_econ_${stamp}`,
+            coeff_type: 'per_unit_change',
+            value: 12.5,
+            currency: 'CNY',
+            note: 'R3 门备注',
+          }, await tokenFor('graph.edit')),
+        };
+      }
       return out;
-    }, { password: ADMIN.password, stamp: Date.now() });
+    }, { password: ADMIN.password, stamp: Date.now(), economicsOnline: ECONOMICS_ONLINE });
 
     for (const { key, label } of DOMAIN_CASES) {
       check(`直改「${label}」必须成功（修复前停在 GOV_CHANGESET_REQUIRED）`, () => {
@@ -200,14 +208,16 @@ async function main() {
           RULE: one('SELECT id, expr_json, severity FROM expression_rules WHERE id=?', Number(payload.RULE)),
           FIELD_CLASSIFICATION: one('SELECT field_code, classification, field_category FROM field_classification WHERE field_code=?', payload.FIELD_CLASSIFICATION),
           INDUSTRIAL_LIMIT: one('SELECT param_code, min_value, max_value FROM industrial_limits WHERE param_code=?', payload.INDUSTRIAL_LIMIT),
-          ECONOMIC_PRICE_BOOK: one('SELECT field_code, value, coeff_type FROM field_economics WHERE field_code=?', payload.ECONOMIC_PRICE_BOOK),
+          ECONOMIC_PRICE_BOOK: payload.ECONOMIC_PRICE_BOOK
+            ? one('SELECT field_code, value, coeff_type FROM field_economics WHERE field_code=?', payload.ECONOMIC_PRICE_BOOK)
+            : null,
         },
         snapshots: {
           CONSTRAINT_RULE: snapshotOf('CONSTRAINT_RULE', payload.CONSTRAINT_RULE),
           RULE: snapshotOf('RULE', payload.RULE),
           FIELD_CLASSIFICATION: snapshotOf('FIELD_CLASSIFICATION', payload.FIELD_CLASSIFICATION),
           INDUSTRIAL_LIMIT: snapshotOf('INDUSTRIAL_LIMIT', payload.INDUSTRIAL_LIMIT),
-          ECONOMIC_PRICE_BOOK: snapshotOf('ECONOMIC_PRICE_BOOK', payload.ECONOMIC_PRICE_BOOK),
+          ECONOMIC_PRICE_BOOK: payload.ECONOMIC_PRICE_BOOK ? snapshotOf('ECONOMIC_PRICE_BOOK', payload.ECONOMIC_PRICE_BOOK) : null,
         },
         autoAppliedAudits: db.prepare(
           "SELECT count(*) AS n FROM audit_logs WHERE action_code='CONFIG_CHANGESET_AUTO_APPLIED'",

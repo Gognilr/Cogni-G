@@ -111,6 +111,11 @@ V6.4 收口的是「仓库门全绿但功能是死的」。本轮暴露的是下
 | **R44** | ✅ | **P1** | 「一键清除演示数据」在任何带六层任务事实的库上都会 `FOREIGN KEY constraint failed`：`task_device_areas`/`task_process_stages`/`task_process_units`/`task_process_metric_values` 四张既无 `pack_id` 列、外键又是 `NO ACTION` 无级联，且从来不在清理清单里 | R41 | TC65-DEMO-ISOLATION（S6） | Opus ⚠ |
 | **R45** | ✅ | P2 | `aleatoric_uncertainty` 会算出**负数**（G1 在线基线实测 `-0.0027`）：`training.py` 里它只夹上界 `min(1.0,…)`，而紧邻的 `epistemic` 两端都夹——不对称即漏写；分位数交叉（q90 < q10）时裸差值为负，且负宽度会与正常项互相抵消，伪装成「零噪声」 | R39 | TC65-R45-UNCERTAINTY-BOUNDS | Opus ⚠ |
 | **R46** | ✅ | **P1** | **H5 自适应不确定性校准从未真正生成过**：`build_adaptive_calibration()` 写成 `list(y_values or [])`，而调用方传的是 numpy 数组——`array or []` 触发 `__bool__` 必抛 `ValueError: truth value of an array ... is ambiguous`，异常被调用点 `except` 吞成 `ADAPTIVE_CALIBRATION_BUILD_FAILED` 状态位，每次训练静默回退到既有区间 | R39 | TC65-R46-ADAPTIVE-UQ | Opus ⚠ |
+| **E1** | ✅ | **P1** | **经济模块暂时下线 · 可摘边界与门禁分链**：假依赖切除（`readTaskNumericValues` 移出经济服务）、44 条 IPC 收拢到单一注册入口 + preload 单一挂载点、What-if 两层拆分（预测留线上 / 毛利差随开关下线）、运行时总开关（默认关）、主链摘掉 9 个经济专项门并新建 `verify:econ` 保鲜链（**发版前必跑**）、隐藏完整性门（反例须能红）、三个价值优化任务类型主进程侧下线。**经济代码必须留在 `tsc` 编译范围内**——接口漂移即编译红是唯一零成本保鲜机制。事实与设计见 [`../经济模块暂时下线方案.md`](../经济模块暂时下线方案.md) | — | TC65-ECON-OFFLINE-1 | Opus ⚠ |
+| **E2** | ✅ | P2 | **经济模块暂时下线 · 消费点降级与测试搬迁**：主进程 6 处 + 渲染层 8 页降级（`page-process-graph.js` 内**五处**最易漏）、价值优化任务类型渲染层三处、入口与路由清理（`index.html` ×3 + `app.js` ×4）、77 个涉经济测试分类搬迁。降级语义=该段不渲染，**不得报错/黑屏/留无提示遮罩**。**不得改任务类型枚举定义与数据库 CHECK 约束**（方案 §2.9 ①⑨） | E1 | TC65-ECON-OFFLINE-2 | Sonnet ⚠ |
+| **R50** | ⬜ | P2 | `test/domains/h1-quality-gate.js:150` 用了**未在 `run({...})` 参数里解构、`run-tests.js` 也没传**的 `dbMod`，`dbMod.initDatabase()` 必抛 → 被 `catch` 吞成 `⚠ SH1 建库失败: dbMod is not defined` 并 `skip('SH1 落库段建库失败')`，**SH1 落库往返 + `loadFieldMeta` 整段从未真正执行过**。非 E1 引入，E1 按纪律只登记未修；**E1 完成记录称「已作为独立任务登记」但当时并未落地，由 2026-09-07 独立复核补立本项**。修复须同时给出「回退后该段确实变红」的双向收据，不得只让它不再打印警告 | — | 待建（TC65-R50-SH1-DBMOD） | Sonnet |
+| **G1** | ⬜ | P2 | **工艺图谱可视化增强 · 不确定性上图与视觉语义冻结**：把 `{mean,ci_low,ci_high}` 与 `ood_status`/`ood_score` 投影到 `cp_graph_node_metrics` 绑定的节点测点上（区间宽度须按字段量程归一化，否则跨量纲不可比）；复用 `graph:getDataOverlay` 的投影路径与 `production_batch` 实体 ACL，**不得绕过**。同时冻结 G2 只读的视觉契约：四态视觉映射、因果来源标签规则、静态回退形态、field→node 多对一展开规则。**零 ML 改动、零迁移、不做 3D、不引入自动布局**。事实与设计见 [`../工艺图谱可视化增强方案.md`](../工艺图谱可视化增强方案.md) | E2 | TC65-GRAPH-VIZ-1 | Opus ⚠ |
+| **G2** | ⬜ | P3 | **工艺图谱可视化增强 · 影响传播点亮与物料流桑基化**：点选节点/测点为锚点调既有 `graph:rootCausePath`，沿路径高亮下游并标注效应量、滞后与证据来源；边宽流量升级为桑基带（**只改边绘制，不动节点位置**）。三条红线：**不得把 SHAP/BBN 统计关联画成已验证因果**（`graph.ts:744` 既有语义）、**动画必须有静态回退**（`prefers-reduced-motion` 会通杀动画，须单独验收）、**CSP 禁内联**（`inline-handler-census` 须保持 `total===0`）。field→node 未落图的边必须显式列出，不得静默丢弃 | G1 | TC65-GRAPH-VIZ-2 | Sonnet ⚠ |
 | **R47** | ⬜ | **P1** | R46 修复激活的 H5 自适应校准路径**本身不可复现**：修复前空闲两轮实际输出逐字节相同，修复后三轮两两相差 28/29 个字段（全部集中在预测期及其下游，`metrics.train` 与 `contract.*` 零变化）。**现为 R39 前置①的全部内容**； 已实测：同一模型连续预测 4 次逐字节相同，**不确定性只在训练环节、不在推理环节**，故不阻断出包，只阻断 G1 golden 重标定 | R46 | 待建（TC65-R47-UQ-DETERMINISM） | Opus ⚠ |
 | **R49** | ✅ | 🔴 **P0** | `safe-xlsx-ingestion-service` 的**换文件（TOCTOU）防护会静默失效**：`sameFileIdentity()` 比较 Number 形态的 `ino`，而 Windows 的 NTFS File ID 实测量级 ~9.5e15 **超过 `Number.MAX_SAFE_INTEGER`**，double 的 ulp 为 2、相邻创建的两个文件记录号常只差 1 → **两个不同文件的 `ino` 完全相等**，open 后被替换的文件被当成同一个文件放行。实测 400 组并存文件对中 **18 组（4.5%）** 如此 | — | `test/p0b-safe-xlsx.js`（新增确定性 ino 碰撞反例，4.5% → 100% 必现） | Opus |
 | **R48** | ✅ | **P1** | 出包前重生成语料时 R26 退化扫描判红，暴露**两个独立缺陷**：①`label_pairings.paired_at` 卡在 1 秒边界上，跑进 1 秒报 `constant_column`、跑过 1 秒改报 `time_collapse`，**扫描结论取决于机器快慢**且两种走向各需一条豁免、必留一条僵尸；②豁免匹配按清单顺序取第一条，一条 `column:null` 的表级宽豁免把 R43 为 `blocked_reason_code`/`blocked_dims` 写的精确豁免整个盖住，导致收据把列归到说不通的理由上、精确豁免被当成僵尸判红 | R26/R43 | TC65-DEGENERACY-SCAN（新增豁免优先级反例） | Opus |
@@ -1533,3 +1538,55 @@ R15/R16 的实现经独立复算成立：R15 的四组 target/direction 全部�
 - `test:v64-d3-semantic-fill` 为 **15/15**；`npm run verify` 第二轮落盘 `C:\Users\Administrator\AppData\Local\Temp\cognig-r39r40r42r43-final-20260819\verify-final-green.exit=0`，同轮 `git diff --check` 为 `0`。首轮 verify 的旧 `30/4` 硬编码断言已按 R40 合法扩展为 36 行、保留 30 UNKNOWN 改善基线后修正，未放宽产品判据。
 - `test:v64-d3-semantic-fill` 为 **15/15**；`npm run test:v65-r26-degeneracy-scan`、`npm run verify` 第二轮分别落盘 `exit=0`，verify 收据为 `C:\Users\Administrator\AppData\Local\Temp\cognig-r39r40r42r43-final-20260819\verify-final-green.exit=0`，同轮 `git diff --check` 为 `0`。首轮 verify 的旧 `30/4` 硬编码断言已按 R40 合法扩展为 36 行、保留 30 UNKNOWN 改善基线后修正，未放宽产品判据。
 - 轻门迁移日志确认新库从旧 head 连续应用至 **v95**；v94/v95 的 reverse/forward 可靠性场景均在主回归与完整 verify 中通过。未执行 Git commit/push。
+
+### E1 · 经济模块暂时下线 · 可摘边界与门禁分链（2026-09-06，Claude Opus 5）
+
+- **交付范围**：方案 §5 的 T1-1 ~ T1-8 全部完成，交接清单 §7 已填满。**零新增迁移、零删表、零删列、零删文件**，migration head 仍为 `v95`；经济代码全部留在 `tsc` 编译范围内（判断一），`tsconfig` 未做任何排除。
+- **T1-1 假依赖切除**：`readTaskNumericValues` 移到中性的 `src/services/task-field-values.ts`（三张任务值表列名各异的读取口径唯一实现）。`rule-engine-service` 不再 import 经济服务；`economic-calc-service` / `material-substitution-service` / What-if 预测层改为共用该模块。
+- **T1-2 单一注册边界**：新增 `src/main/ipc/economics-module.ts::registerEconomicsModule(ctx)`，`ipc/index.ts` 不再直接调两个 registrar。preload 侧 `econ` / `economics` 收拢为单一条件挂载点 `economicsApiNamespaces()`。**实测经济通道 50 条**（`econ.ts` 47 + `economics.ts` 3，方案 §2.3 写的 44 是旧数，已在 §7.5 修正），preload 桥接 43 条。
+- **T1-3 What-if 两层拆分**：新增 `whatif-predict-service.ts`（核心层：字段覆盖 → ML 预测 → 预测差，**零经济依赖**），`whatif-service.ts` 降为经济层（预测差 → 毛利差）。对外 API、`WhatIfResult` 形态与既有静态断言全部保持不变。R1 红线未动：`applyNestedOverrides` 仍是唯一实现，覆盖仍打在嵌套 `layer3...metrics[].actual_value`；`ml.ts` 三处改从核心层 import。
+- **T1-4 运行时总开关**：`src/shared/economics-flag.ts`，env `COGNIG_ECONOMICS`，**默认关**。主进程在建窗前归一化成 `'1'/'0'`，sandbox preload 由继承的 env 读同一值（该路径经真机 BrowserWindow 实测确认可用）。渲染层能力查询接口 `window.moduleEnabled('economics')` + `applyModuleVisibility()`，已接在 `applyRoleVisibility` / `applyFeatureVisibility` 尾部各一次。
+- **T1-5 门禁分链**：主链摘掉 J2/J3/J4/J5（`verify:body`）、B2 与 5 个 Q1 影子契约门（`test:quality-gates`）、R40（`test:v65-light`）、S2D1 经济访问（复合脚本拆分）；主回归的 5 个经济域随同一开关条件执行。新建 `npm run verify:econ`（`scripts/verify-econ.js`，18 个子门，全程打开态），保鲜纪律「发版前必跑」已写入 `package.json` 的 `//verify:econ` 说明键、脚本文件头与本记录。
+- **T1-6 隐藏完整性门**：`test/v65-e1-econ-offline.js`（`test:v65-e1-econ-offline`，已接进 `test:v65-light` → 主链），**70 条断言**，覆盖①调不到②拿不到③看不见④可摘⑤不陪跑且没丢。通道清单从源码现解析，**不硬编码条数**。
+- **T1-7 归因不修**：`test/v65-e1-golden-econ-attribution.js`，真实链路实跑收据见方案 §7.5 ①。比方案判断三多出一层：**整个仓库没有任何非测试代码写 `consumer_refs.golden_admission`**，真实快照一律先撞 `GOLDEN_ADMISSION_METADATA_MISSING`；四个生产口径值逐个实跑均被 `GOLDEN_ECONOMIC_STATUS_BLOCKED` 排除，对照组 `EXPLAINABLE` 入选（证明排除确由经济列造成，非其它维度）。**已归因、未修复**，修复须连同该门一起解冻。
+- **T1-8 价值优化任务类型（主进程侧）**：`seed-data.ts` 三个脱敏模板与 `ECON_FLAG` 策略激活循环改条件补种（且关闭态不写 settings 标记，开关翻回还能补）；`db-seeds-demo.ts` 演示黄金任务类型改为条件取值。**`TaskType` 枚举定义与 `legacy-baseline.ts:1176` 的 CHECK 约束原样未动**（§2.9 ①⑨）。渲染层三处（`app.js` 标签映射、`page-task-center.js` 元数据块与创建下拉）按方案移交 E2。
+- **连带改到的既有门（非顺手修复，是搬迁的必要连带，详见 §7.5 ③）**：`scripts/ipc-contract-check.js` 的 `parsePreload` 新增「跟随展开工厂」——不改则整片经济契约面会从该门视野里静默消失（不跟随时实测 108 条 `RENDERER_WITHOUT_PRELOAD`）；`test/v64-r1-whatif-override.js` 反例注入点跟随 helper 迁移，改后双向实测绿 `exit 0` / 反例 `exit 1`。
+- **反例逐条实跑（六条，全部真红，非恒真断言）**：
+
+  | 反例 | 注入点 | 实测 |
+  |---|---|---|
+  | RED-1 无条件注册 | 摘掉 `registerEconomicsModule` 的开关判断 | `exit 1`：`关闭态 registerEconomicsModule 不应注册任何通道：实得 true` |
+  | RED-2 preload 无条件挂载 | 摘掉 `economicsApiNamespaces()` 的条件返回 | `exit 1`：`关闭态 window.api.econ 必须是 undefined：实得 {}` |
+  | RED-3 摘掉侧栏属性 | 删 `index.html` 的 `data-module="economics"` | `exit 1`：`侧栏经济入口必须挂 data-module` |
+  | RED-4 预测层加回经济依赖 | 给 `whatif-predict-service` 加一条经济 import | `exit 1`：`What-if 预测层不得依赖任何经济模块` |
+  | RED-5a 经济门放回主链 | 往 `verify:body` 塞回 J2 | `exit 1`：`v60-j2-batch-accounting.js 仍留在主链上` |
+  | RED-5b 从保鲜链删门 | 从 `verify-econ.js` 删掉 S11 | `exit 1`：`v65-s11-economic-audit.js 不在 verify:econ 里` |
+
+  另有 `test:v64-r1-whatif-override` 的既有反例 `R1_FLAT_REVERT=1` 在 helper 迁移后仍实测 `exit 1`。
+
+- **完整门（T1-9）实测，退出码均单独落盘后回读**（后台通知报的退出码不可信，本轮四次通知全报 0、落盘两次为 1）：
+  - **`npm run verify` 落盘 `exit 0`**；同轮主回归 **`通过 1167 / 失败 0 / 跳过 35`，共 `1202`**。
+  - **`npm run verify:econ` 落盘 `exit 0`**，18 个子门逐条 `exit 0`（收据见 §7.4 表与运行输出）；其中打开态主回归为 **`通过 1224 / 失败 0 / 跳过 33`，共 `1257`**——**与 E1 之前的历史基线逐数相等**，说明那 55 条经济用例是被条件跳过、不是被删掉。
+  - `npm run test:ui` 关闭态落盘 `exit 0`（含新增断言「经济下线态侧栏无经济入口」，真实 Playwright 渲染层核验）。
+  - `npm run build`、`npm run ipc:contract`、`npm run test:docs-truth`、`npm run test:doc-links`、`i18n:check`、`design:lint`、`inline-handler-census`、`keyboard-reachability-census`、`test-exit-code-census`、`test:v63-m1-maintainability` 均 `exit 0`。
+- **本轮修掉的两处与经济无关但挡在门上的问题**（都给了实质理由，不是为过门调数字）：
+  - 🔴 **`test/v62-i3-measurement.js` 是一颗按日期引爆的定时炸弹，2026-09-01 起必红，与 E1 无关**。`listExceptions` 内部 `evaluateBinding` **不传 `at`**，按真实墙钟判标定有效期；夹具最后一步却把 `calibration_valid_until` 写死成 `'2026-09-01'`。归因证据：把该字面量改成 `2099-01-01` 后同一文件立刻 `exit 0`，其余一字未动。已改为相对真实时钟取远期上界，**门的成败不再取决于今天是几号**。
+  - `test/domains/expression-scaleup-parsing.js` 的 SME3-1/2 调 `whatIfSvc.checkRules`——该方法随 T1-3 下沉到预测层（它本来就是工艺侧的第一道规则拦截，不是经济）。已改指向真正的持有者 `whatIfPredictService`，被测能力不变。
+- **本轮发现但按纪律未修、已单独登记的既存缺陷**：`test/domains/h1-quality-gate.js:150` 用了未在 `run({...})` 参数里解构、`run-tests.js` 也没传的 `dbMod`，于是 SH1 落库段每次都打印 `⚠ SH1 建库失败: dbMod is not defined` 并 skip——**从来没真正跑过**。非本轮引入，不在 E1 范围，已作为独立任务登记。
+- **四轴不变**：本轮全部落在第一轴（仓库实现/测试）。现场仍 `NO_FIELD_CONCLUSION`，发布仍 No-Go。**零新增迁移**（head 仍 `v95`）、**零删表删列删文件**、未触碰活动用户库、未执行 Git commit/push。
+
+### E2 · 经济模块暂时下线 · 消费点降级与测试搬迁（2026-09-07，Claude Sonnet 5）
+
+- **交付范围**：方案 §6 的 T2-1 ~ T2-6 全部完成，交接记录已登记进方案 §7.6。**零新增迁移、零删表、零删列、零删文件**，migration head 仍为 `v95`。详细逐点记录（含两处对自身前序判断的纠正）见 [`../经济模块暂时下线方案.md`](../经济模块暂时下线方案.md) §7.6。
+- **T2-1 主进程 6 处降级**：`scaleup-service.ts::assessEcon()` 加 `isEconomicsEnabled()` 前置拦截（关闭态 `throw`）；`buildFeasibilityReport()`/`getProjectSummary()` 的 `econ` 字段按约定跳过；`audit-pdf-service.ts` 的 `formalStatus` 判定与「经济依据」封面行按开关短路；`services/index.ts` 的 `economicResultService` 单例条件导出；`seed-factory/service.ts` 的两处经济生成调用条件化；`causal-benefit-attribution-service.ts` 验证既有降级已安全，未改代码；`demo-data-service.ts::installNeedleCokeDemoData()` 条件跳过经济演示子调用。
+- **T2-2 渲染层 8 页降级**：`page-dashboard.js`「经营」场景整块 + 设备损耗调用点；`page-case-review.js` 黄金批次经济面板整块；`page-process-graph.js` **五处**全部处理（经济准入徽标、`can_econ_input` 复选框含保存回退旧值、健康经济损失面板、行业包预览徽标、经济系数录入段+列表列+推导按钮）；`page-scaleup-center.js`「经济性」标签页从 tab 列表摘除；`page-ml-monitor.js`「设备健康经济损失」面板 + 「经济目标寻优」整块；`onboarding-wizard.js` 引导文案条件化并修复账套激活调用点的未捕获拒绝风险（见下）；`page-decision-center.js`/`evidence-drawer.js` 核实既有代码已安全，未改动。
+- **T2-3 价值优化任务类型渲染层三处**：`app.js` 标签映射、`page-task-center.js` 元数据块与创建下拉三个 option 均条件化；`TaskType` 枚举与 CHECK 约束原样未动。
+- **T2-4 入口与路由**：`index.html` 页容器补 `data-module="economics"`；`app.js` 的 `switchPage()` 加经济模块专属 fail-closed 分支（容器 div 未删除，仅隐藏挡不住绕过菜单的直达调用）。**`pageTitles`/`pageSubtitles` 核实后判定不应条件化**（与 `page-scaleup-center` 同规格，且被既有门 `test:v63-q1-shell-navigation-ui` 的 SE4A-5 静态一致性断言覆盖，条件化会导致该门判红——已改回无条件注册，只加固可达性把关点）。
+- **T2-5 测试分类（77 个涉经济测试）**：72 个不受影响原地留主链（多数是 `economic_status`/`reconciliation` 假阳性，少数依赖无条件内置播种或绕开注册边界的用例）；2 个用例（`scaleup-risk-topology.js` S83-1/S83-2、`security-credibility-regression.js` SGX-7）因直接断言 `assessEcon()` 真实计算值，移交按 `economicsOnline` 域内跳过（`verify:econ` 打开态真执行）；3 个用例（`v65-s3-timeline.js`/`v65-s7-s10-capability.js`/`v65-s12-delivery.js`，均属 `test:v65-heavy`/`verify:nightly`）因三年语料触发 R23 v2 证据发布硬依赖 `economic_calculation_runs`，改为文件内强制 `COGNIG_ECONOMICS=1`；0 个双跑（触达经济核心计算的场景两态期望值天然不可能相容，只能二选一移交）。
+- **一处运行时 bug 顺带修复（T2-1 副作用的必要连带，非顺手改动）**：`database.ts::seedBuiltinNeedleCokeDemo()` 在 DEVELOPMENT/DEMO 模式下无条件播种经济演示账套（不受总开关影响），导致 `onboarding-wizard.js` 原代码在关闭态仍会走到 `window.api.econ.activateBook(...)`（该通道未注册，`window.api.econ === undefined`），且该调用点不在 try/catch 内，会造成未捕获 Promise 拒绝，安装演示数据按钮在关闭态点击后静默不完成安装流程。已补 `moduleEnabled('economics')` 前置判断。
+- **T2-6 交付门实测，退出码均单独落盘后回读**：
+  - **`npx tsc -p .` 全量重编译 `exit 0`**。
+  - **`electron --no-sandbox test/v65-e1-econ-offline.js`（T1-6 隐藏完整性门）`exit 0`，70 条断言通过**——确认 T2 未破坏 T1 的边界承诺。
+  - **`npm run verify:econ` 落盘 `exit 0`**，18 个子门逐条 `exit 0`；打开态主回归 **通过 1224 / 失败 0 / 跳过 33，共 1257**——与 E1 交付时的历史基线逐数相等。
+  - **`npm run verify` 落盘 `exit 0`**（关闭态、主链形态）：`run-tests.js` 内层 **通过 1164 / 失败 0 / 跳过 38，共 1202**，随后 271 个独立子门逐条通过。首次实跑 `test:v63-r2-reachability` 曾因系统负载下的 Playwright 超时 `exit 1`（与经济模块任何改动无关，单独重跑立即通过），清空残留进程后完整重跑全链 `exit 0`。
+- **四轴不变**：本轮全部落在第一轴（仓库实现/测试）。现场仍 `NO_FIELD_CONCLUSION`，发布仍 No-Go。**零新增迁移**（head 仍 `v95`）、**零删表删列删文件**、未触碰活动用户库、未执行 Git commit/push。

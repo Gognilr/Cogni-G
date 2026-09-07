@@ -18,6 +18,91 @@ import { contextBridge, ipcRenderer } from 'electron';
  * 约定：新增 IPC 一律使用 IpcResult 格式（ipcOk/ipcErr），
  *       旧命名空间维持现状，不强制迁移。
  */
+/**
+ * E1/T1-4：经济模块运行时总开关的 preload 侧读取。
+ *
+ * 单一事实源是主进程在启动最早期归一化后的 `process.env.COGNIG_ECONOMICS`（'1' = 开）。
+ * 为什么直接读 env 而不 import 开关模块：本 preload 以 `sandbox: true` 运行，只能
+ * require `electron` 与少数内置模块，**无法 require 仓库内的本地模块**。env 名与
+ * 归一化值两侧是否一致，由 E1 隐藏完整性门静态比对，防止漂移。
+ *
+ * 读不到（env 不可用/未归一化）一律按**关闭**处理——默认关是安全侧。
+ */
+function economicsModuleEnabled(): boolean {
+  try {
+    return typeof process === 'object' && !!process && !!process.env
+      && process.env.COGNIG_ECONOMICS === '1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * E1/T1-2：经济能力在 preload 的**单一挂载点**。
+ *
+ * 开关关闭时整个返回值为空对象——`window.api.econ` 与 `window.api.economics`
+ * 双双为 `undefined`，渲染层拿不到任何可调用的经济通道（方案 §3 目标②：
+ * 不能只隐藏 UI 而留着可调用的通道）。主进程侧同一开关下 econ/economics 两个
+ * 命名空间一条都不注册，两侧同源。
+ */
+function economicsApiNamespaces() {
+  if (!economicsModuleEnabled()) return {};
+  return {
+    // H4：经济性标注（系数属 C 级商业机密，永不出境，仅本地展示层使用）
+    economics: {
+      list:   ()                                   => ipcRenderer.invoke('economics:list'),
+      upsert: (params: unknown, token?: string)    => ipcRenderer.invoke('economics:upsert', params, token),
+      delete: (fieldCode: string, token?: string)  => ipcRenderer.invoke('economics:delete', fieldCode, token),
+    },
+    // V4.0 A 模块：经济效益推演（新表命名空间，与既有 economics: 并存不合并；核算结果 C 级仅本地）
+    econ: {
+      calcTask:       (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:calcTask', taskId, bookId),
+      energyByArea:   (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:energyByArea', taskId, bookId),
+      goldenEconRows: (bookId?: number) => ipcRenderer.invoke('econ:goldenEconRows', bookId),
+      equipmentLoss:  (taskId: number) => ipcRenderer.invoke('econ:equipmentLoss', taskId),
+      equipmentLossNode: (taskId: number, nodeId: string) => ipcRenderer.invoke('econ:equipmentLossNode', taskId, nodeId),
+      snapshot:       (taskId: number, bookId?: number, token?: string) => ipcRenderer.invoke('econ:snapshot', taskId, bookId, token),
+      listSnapshots:  (taskId: number, limit?: number) => ipcRenderer.invoke('econ:listSnapshots', taskId, limit),
+      createBatchRun: (input: unknown, token?: string) => ipcRenderer.invoke('econ:createBatchRun', input, token),
+      listBatchRuns:  (taskId: number) => ipcRenderer.invoke('econ:listBatchRuns', taskId),
+      getBatchRunTrace: (runId: string) => ipcRenderer.invoke('econ:getBatchRunTrace', runId),
+      breakEvenPurchasePrice: (input: unknown) => ipcRenderer.invoke('econ:breakEvenPurchasePrice', input),
+      marginalImpact: (recommendationId: number) => ipcRenderer.invoke('econ:marginalImpact', recommendationId),
+      whatif:         (params: unknown) => ipcRenderer.invoke('econ:whatif', params),
+      saveWhatif:     (params: unknown, token?: string) => ipcRenderer.invoke('econ:saveWhatif', params, token),
+      replayWhatif:   (sourceManifestId: number, token?: string) => ipcRenderer.invoke('econ:replayWhatif', sourceManifestId, token),
+      whatifFields:   (taskId: number) => ipcRenderer.invoke('econ:whatifFields', taskId),
+      listAlternatives:     (itemCode?: string) => ipcRenderer.invoke('econ:listAlternatives', itemCode),
+      upsertAlternative:    (params: unknown, token?: string) => ipcRenderer.invoke('econ:upsertAlternative', params, token),
+      deleteAlternative:    (alternativeId: number, token?: string) => ipcRenderer.invoke('econ:deleteAlternative', alternativeId, token),
+      evaluateAlternative:  (taskId: number, alternativeId: number, bookId?: number) => ipcRenderer.invoke('econ:evaluateAlternative', taskId, alternativeId, bookId),
+      optimizeSubmit: (params: unknown)                 => ipcRenderer.invoke('econ:optimizeSubmit', params),
+      // G3 边际系数自动推导（写 op econ.edit；ML 敏感度 × 产品单价 → field_economics）
+      deriveCoefficients: (params: unknown, token?: string) => ipcRenderer.invoke('econ:deriveCoefficients', params, token),
+      // A3 经济数据字典与价格账套（写需 econ.edit token；unit_price 属 C 级机密不外发）
+      listItems:       (itemType?: string)                        => ipcRenderer.invoke('econ:listItems', itemType),
+      upsertItem:      (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertItem', params, token),
+      deleteItem:      (itemCode: string, token?: string)         => ipcRenderer.invoke('econ:deleteItem', itemCode, token),
+      listBooks:       ()                                         => ipcRenderer.invoke('econ:listBooks'),
+      upsertBook:      (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertBook', params, token),
+      activateBook:    (bookId: number, token?: string)           => ipcRenderer.invoke('econ:activateBook', bookId, token),
+      deleteBook:      (bookId: number, token?: string)           => ipcRenderer.invoke('econ:deleteBook', bookId, token),
+      listPrices:      (bookId: number)                           => ipcRenderer.invoke('econ:listPrices', bookId),
+      upsertPrice:     (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertPrice', params, token),
+      deletePrice:     (bookId: number, itemCode: string, token?: string) => ipcRenderer.invoke('econ:deletePrice', bookId, itemCode, token),
+      listFieldLinks:  ()                                         => ipcRenderer.invoke('econ:listFieldLinks'),
+      upsertFieldLink: (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertFieldLink', params, token),
+      deleteFieldLink: (fieldCode: string, token?: string)        => ipcRenderer.invoke('econ:deleteFieldLink', fieldCode, token),
+      listCarbonFactors:  ()                                      => ipcRenderer.invoke('econ:listCarbonFactors'),
+      upsertCarbonFactor: (params: unknown, token?: string)       => ipcRenderer.invoke('econ:upsertCarbonFactor', params, token),
+      deleteCarbonFactor: (energyType: string, token?: string)    => ipcRenderer.invoke('econ:deleteCarbonFactor', energyType, token),
+      carbonTask:          (taskId: number, bookId?: number)      => ipcRenderer.invoke('econ:carbonTask', taskId, bookId),
+      // G2：快速账套建立（5 个价出毛利估算，写 econ.edit token，不自动激活）
+      quickSetup: (params: unknown, token?: string) => ipcRenderer.invoke('econ:quickSetup', params, token),
+    },
+  };
+}
+
 contextBridge.exposeInMainWorld('api', {
   task: {
     create: (params: unknown) => ipcRenderer.invoke('task:create', params),
@@ -584,58 +669,11 @@ contextBridge.exposeInMainWorld('api', {
     // B4：按筛选（可再按任务）在服务端单事务内批量确认，范围不由渲染层缓存决定。
     bulkAck: (params?: { severity?: string; showMuted?: boolean; taskId?: number }) => ipcRenderer.invoke('attention:bulkAck', params),
   },
-  // H4：经济性标注（系数属 C 级商业机密，永不出境，仅本地展示层使用）
-  economics: {
-    list:   ()                                   => ipcRenderer.invoke('economics:list'),
-    upsert: (params: unknown, token?: string)    => ipcRenderer.invoke('economics:upsert', params, token),
-    delete: (fieldCode: string, token?: string)  => ipcRenderer.invoke('economics:delete', fieldCode, token),
-  },
-  // V4.0 A 模块：经济效益推演（新表命名空间，与既有 economics: 并存不合并；核算结果 C 级仅本地）
-  econ: {
-    calcTask:       (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:calcTask', taskId, bookId),
-    energyByArea:   (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:energyByArea', taskId, bookId),
-    goldenEconRows: (bookId?: number) => ipcRenderer.invoke('econ:goldenEconRows', bookId),
-    equipmentLoss:  (taskId: number) => ipcRenderer.invoke('econ:equipmentLoss', taskId),
-    equipmentLossNode: (taskId: number, nodeId: string) => ipcRenderer.invoke('econ:equipmentLossNode', taskId, nodeId),
-    snapshot:       (taskId: number, bookId?: number, token?: string) => ipcRenderer.invoke('econ:snapshot', taskId, bookId, token),
-    listSnapshots:  (taskId: number, limit?: number) => ipcRenderer.invoke('econ:listSnapshots', taskId, limit),
-    createBatchRun: (input: unknown, token?: string) => ipcRenderer.invoke('econ:createBatchRun', input, token),
-    listBatchRuns:  (taskId: number) => ipcRenderer.invoke('econ:listBatchRuns', taskId),
-    getBatchRunTrace: (runId: string) => ipcRenderer.invoke('econ:getBatchRunTrace', runId),
-    breakEvenPurchasePrice: (input: unknown) => ipcRenderer.invoke('econ:breakEvenPurchasePrice', input),
-    marginalImpact: (recommendationId: number) => ipcRenderer.invoke('econ:marginalImpact', recommendationId),
-    whatif:         (params: unknown) => ipcRenderer.invoke('econ:whatif', params),
-    saveWhatif:     (params: unknown, token?: string) => ipcRenderer.invoke('econ:saveWhatif', params, token),
-    replayWhatif:   (sourceManifestId: number, token?: string) => ipcRenderer.invoke('econ:replayWhatif', sourceManifestId, token),
-    whatifFields:   (taskId: number) => ipcRenderer.invoke('econ:whatifFields', taskId),
-    listAlternatives:     (itemCode?: string) => ipcRenderer.invoke('econ:listAlternatives', itemCode),
-    upsertAlternative:    (params: unknown, token?: string) => ipcRenderer.invoke('econ:upsertAlternative', params, token),
-    deleteAlternative:    (alternativeId: number, token?: string) => ipcRenderer.invoke('econ:deleteAlternative', alternativeId, token),
-    evaluateAlternative:  (taskId: number, alternativeId: number, bookId?: number) => ipcRenderer.invoke('econ:evaluateAlternative', taskId, alternativeId, bookId),
-    optimizeSubmit: (params: unknown)                 => ipcRenderer.invoke('econ:optimizeSubmit', params),
-    // G3 边际系数自动推导（写 op econ.edit；ML 敏感度 × 产品单价 → field_economics）
-    deriveCoefficients: (params: unknown, token?: string) => ipcRenderer.invoke('econ:deriveCoefficients', params, token),
-    // A3 经济数据字典与价格账套（写需 econ.edit token；unit_price 属 C 级机密不外发）
-    listItems:       (itemType?: string)                        => ipcRenderer.invoke('econ:listItems', itemType),
-    upsertItem:      (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertItem', params, token),
-    deleteItem:      (itemCode: string, token?: string)         => ipcRenderer.invoke('econ:deleteItem', itemCode, token),
-    listBooks:       ()                                         => ipcRenderer.invoke('econ:listBooks'),
-    upsertBook:      (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertBook', params, token),
-    activateBook:    (bookId: number, token?: string)           => ipcRenderer.invoke('econ:activateBook', bookId, token),
-    deleteBook:      (bookId: number, token?: string)           => ipcRenderer.invoke('econ:deleteBook', bookId, token),
-    listPrices:      (bookId: number)                           => ipcRenderer.invoke('econ:listPrices', bookId),
-    upsertPrice:     (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertPrice', params, token),
-    deletePrice:     (bookId: number, itemCode: string, token?: string) => ipcRenderer.invoke('econ:deletePrice', bookId, itemCode, token),
-    listFieldLinks:  ()                                         => ipcRenderer.invoke('econ:listFieldLinks'),
-    upsertFieldLink: (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertFieldLink', params, token),
-    deleteFieldLink: (fieldCode: string, token?: string)        => ipcRenderer.invoke('econ:deleteFieldLink', fieldCode, token),
-    listCarbonFactors:  ()                                      => ipcRenderer.invoke('econ:listCarbonFactors'),
-    upsertCarbonFactor: (params: unknown, token?: string)       => ipcRenderer.invoke('econ:upsertCarbonFactor', params, token),
-    deleteCarbonFactor: (energyType: string, token?: string)    => ipcRenderer.invoke('econ:deleteCarbonFactor', energyType, token),
-    carbonTask:          (taskId: number, bookId?: number)      => ipcRenderer.invoke('econ:carbonTask', taskId, bookId),
-    // G2：快速账套建立（5 个价出毛利估算，写 econ.edit token，不自动激活）
-    quickSetup: (params: unknown, token?: string) => ipcRenderer.invoke('econ:quickSetup', params, token),
-  },
+  // E1/T1-4：渲染层能力查询接口。`window.api.moduleFlags.economics` 为 false 时
+  // 经济片段一律不渲染（降级语义=该段不渲染，不是报错/黑屏/无提示遮罩）。
+  moduleFlags: { economics: economicsModuleEnabled() },
+  // E1/T1-2：经济命名空间唯一挂载点，随运行时总开关整体上下线。
+  ...economicsApiNamespaces(),
   // V4.0 B 模块：研发放大推演（写操作需 Capability Token op=scaleup.edit）
   scaleup: {
     mechanismList: (processCode?: string) => ipcRenderer.invoke('mechanism:list', processCode),
