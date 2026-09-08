@@ -164,6 +164,17 @@ export class ModelRegistryService {
       if (!metric || typeof metric !== 'object' || Array.isArray(metric) || !Number.isFinite((metric as Record<string, unknown>).r2)) {
         throw new Error(`训练收据缺少目标字段 ${String(target)} 的有限 R² 指标`);
       }
+      // V6.6 R55 验收口径：模型必须胜过均值基线才允许上线。
+      // R² ≤ 0 意味着它比"永远预测训练集均值"还差——这种模型不该进注册、晋级、
+      // 激活中的任何一步。判据在训练侧计算并公布（metrics.acceptance），阻断在这里，
+      // 因为注册/晋级/激活才是"上线"这个动作本身。
+      const r2 = Number((metric as Record<string, unknown>).r2);
+      if (!(r2 > 0)) {
+        throw new Error(
+          `目标字段 ${String(target)} 的 CV R²=${r2} 未能胜过均值基线（验收口径要求 R² > 0），`
+          + '模型注册/晋级已阻断：R² ≤ 0 表示预测不如直接取训练集均值',
+        );
+      }
     }
     const version = metrics.version;
     if (!version || typeof version !== 'object' || Array.isArray(version)) throw new Error('训练指标缺少训练版本收据');

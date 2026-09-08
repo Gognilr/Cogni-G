@@ -31,6 +31,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { app } = require('electron');
+const { startV65MlContractStub } = require('./helpers/v65-ml-contract-stub');
+
+// E2：经济模块默认关闭后 seed-factory 不再生成经济价格账套/核算快照（见方案 §5 T2-1）；
+// 本门发布候选取自 `economic_calculation_runs`（R23），与「经济模块是否下线」这个
+// UI/IPC 层开关无关，故显式打开生成态——与 v65-s3-timeline.js / v65-s12-delivery.js
+// 等同链兄弟门口径一致。
+process.env.COGNIG_ECONOMICS = '1';
 
 const GATE = 'TC65-R41-EVIDENCE-MV-COVERAGE';
 const PROCESS_CODE = 'needle_coke';
@@ -78,6 +85,19 @@ if (!(process.env.ML_MODEL_DIR || '').trim()) {
 const FIXTURE_SPAN_DAYS = '40';
 const FIXTURE_SEED = '76543210';
 
+/**
+ * R52②：`seedFactoryService.generate()` 在夹具生成过程中会经
+ * `historianImportService.confirmWindows('ml_pool')` 真实调用
+ * `mlBridgeService.trainFromSamples()`（POST /train），这条前置此前
+ * 没有在链里声明也没有被拉起——CLI 子进程直连默认的 17765，本机没有
+ * 常驻侧车时以 `net::ERR_CONNECTION_REFUSED` 退出码 1 收场。
+ * 本门只消费 /train 的写入回执（不调用 predict/训练产物），与
+ * `v65-s3-timeline.js`/`v65-s7-s10-capability.js`/`v65-s12-delivery.js`
+ * 同链兄弟门一样，用 `helpers/v65-ml-contract-stub` 的隔离本机 HTTP 合约桩
+ * 声明并顶上这条前置，不必拉起真实 Python 侧车。CLI 在独立子进程里运行，
+ * 桩把 `NODE_ENV`/`COGNIPLANT_TEST_ML_SERVICE_URL` 写回 `process.env`，
+ * 经 `generateFixtureCorpus()` 的 `{ ...process.env }` 原样透传给子进程。
+ */
 function generateFixtureCorpus(targetDbPath) {
   return new Promise((resolve, reject) => {
     const { spawn } = require('child_process');
@@ -87,7 +107,11 @@ function generateFixtureCorpus(targetDbPath) {
       '--span-days', FIXTURE_SPAN_DAYS,
       '--seed', FIXTURE_SEED,
       '--db-path', targetDbPath,
-    ], { cwd: path.join(__dirname, '..'), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    ], {
+      cwd: path.join(__dirname, '..'),
+      env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     const out = [];
     child.stdout.on('data', chunk => out.push(Buffer.from(chunk)));
     child.stderr.on('data', chunk => out.push(Buffer.from(chunk)));
@@ -117,7 +141,12 @@ async function main() {
   } else {
     const fixtureDir = path.join(workRoot, 'fixture');
     fs.mkdirSync(fixtureDir, { recursive: true });
-    corpusFile = await generateFixtureCorpus(path.join(fixtureDir, 'chemical-decision.db'));
+    const mlStub = await startV65MlContractStub();
+    try {
+      corpusFile = await generateFixtureCorpus(path.join(fixtureDir, 'chemical-decision.db'));
+    } finally {
+      await mlStub.close();
+    }
   }
   const dbFile = path.join(workRoot, 'chemical-decision.db');
   fs.copyFileSync(corpusFile, dbFile);

@@ -19,7 +19,9 @@ from engines.window_feature_schema import (
     is_report_degraded_feature_key as _wf_is_report_degraded_key)
 from engines.applicability_domain import fit_applicability_domain, score_applicability_domain
 from engines.drift import detect_error_drift
-from engines.conformal import build_mondrian_calibration, select_margin
+from engines.conformal import (
+    build_mondrian_calibration, build_time_window_coverage_report, select_margin,
+)
 from engines.model_card_evidence import build_evidence as build_model_card_evidence
 from engines.hierarchical_batch import fit_batch_comparator, compare_prediction as compare_batch_prediction
 from engines.uncertainty import (
@@ -28,6 +30,190 @@ from engines.uncertainty import (
 
 # 回退用：OOD 分数缺失时按状态映射认知不确定性。
 _EPISTEMIC_BY_OOD_STATUS = {'in_dist': 0.1, 'near_boundary': 0.5, 'out_of_dist': 0.9, 'unknown': 0.5}
+
+
+# R54：XGBoost 提升轮数的**单一口径**。CV 折、超参搜索与最终全量模型
+# 必须用同一个值、同一种停止方式，否则公布的指标描述的不是上线的那个估计器。
+# （原本还有一条 holdout 回退路径，R56 实测不可达且不应接入，已退役删除。）
+#
+# R55 起 `XGB_BOOST_ROUNDS` 的角色收窄为**轮数上限**：固定 200 轮在低信噪比语料上
+# 过拟合（实测五折 21–49 棵树的模型每折 MAE 都更低、固定 200 轮 R² 为负）。
+# 代表轮数改由「每折早停取 best_iteration → 中位数」选出（见 `_select_boost_rounds`），
+# **折内与最终全量模型都用这个代表轮数、都不早停**——只给 CV 早停而最终模型仍固定
+# 200 轮，就是 R54 已定案的"估计器不同一"换个位置重犯。
+XGB_BOOST_ROUNDS = 200
+# R55：轮数选择探针的早停耐心。探针**只用于选轮数**，其 booster 不产出任何
+# 指标、OOF、区间或上线工件。
+XGB_EARLY_STOPPING_ROUNDS = 20
+# R55：代表轮数下限。早停在极噪语料上可能只建两三棵树，那已不是"正则化"而是
+# 退化成近似常数模型；下限之外的选择如实上报（`clamped`），不静默改写。
+XGB_MIN_BOOST_ROUNDS = 10
+
+
+def _select_boost_rounds(np, xgb, params, X, y, weight_of, cv_splits, target=''):
+    """R55：用 CV 折早停选一个**代表轮数**，返回 `(rounds, info)`。
+
+    形状（负责人 2026-09-08 裁定的方向 C）：每折在自己的验证折上早停，取
+    `best_iteration + 1` 作该折的最优树数，五折取**中位数**当代表轮数；随后
+    折内评估与最终全量模型**都用这个轮数、都不早停**，估计器身份因此仍然同一。
+
+    三个必须写死在这里的性质：
+
+    1. **探针的 booster 只用来读轮数**，绝不返回、不产指标、不进 OOF、不进上线工件。
+       泄漏面因此只有"轮数这一个标量由折内验证信息选出"这一点。
+    2. 由此**公布的 CV 指标对该标量轻微乐观**，如实写进
+       `metrics[target]['boost_rounds'].metric_optimism`，不靠读代码推断
+       （成例：R51 的 `sample_weighting.metric_weighted`）。
+    3. 探针失败（xgboost 版本无 `best_iteration`、折不可用、训练抛错）时
+       **回退到上限并如实声明 `status:'fallback'` + 原因**，不静默假装选过。
+
+    明确否决的三条替代（见 V6.6 R55）：嵌套 CV（成本 ×折数²）、独立保留集早停
+    （160 条切 15% 仅 24 条且白扔数据）、只加正则化不早停（调参本身仍需验证）。
+    """
+    info = {
+        'source': 'cv_fold_early_stopping_median',
+        'aggregate': 'median',
+        'max_rounds': XGB_BOOST_ROUNDS,
+        'min_rounds': XGB_MIN_BOOST_ROUNDS,
+        'early_stopping_rounds': XGB_EARLY_STOPPING_ROUNDS,
+        'applies_to': 'cv_folds+final_full_model',
+        'quantile_models_rounds': XGB_BOOST_ROUNDS,
+        'quantile_models_note': ('代表轮数由平方误差目标的早停选出，不移植到分位数目标；'
+                                 'q10/q90 的折外与全量两侧同用上限轮数，两侧同口径，'
+                                 '不产生证据/模型错配'),
+        'metric_optimism': 'ROUNDS_SELECTED_ON_CV_FOLDS',
+        'metric_optimism_note': ('代表轮数用了折内验证信息，公布的 CV 指标对这一个标量'
+                                 '轻微乐观；折与全量仍是同一估计器，指标描述的就是上线的那个模型'),
+    }
+    if not cv_splits:
+        info.update({'status': 'fallback', 'selected': XGB_BOOST_ROUNDS,
+                     'fold_best_iterations': [], 'reason': 'NO_CV_SPLITS'})
+        return XGB_BOOST_ROUNDS, info
+    best_iters = []
+    try:
+        for tr_idx, vl_idx in cv_splits:
+            if len(tr_idx) < 2 or len(vl_idx) < 2:
+                continue
+            _dtr = xgb.DMatrix(X[tr_idx], label=y[tr_idx], weight=weight_of(tr_idx))
+            _dvl = xgb.DMatrix(X[vl_idx], label=y[vl_idx])
+            _probe = xgb.train(params, _dtr, num_boost_round=XGB_BOOST_ROUNDS,
+                               evals=[(_dtr, 'tr'), (_dvl, 'vl')],
+                               early_stopping_rounds=XGB_EARLY_STOPPING_ROUNDS,
+                               verbose_eval=False)
+            _bi = getattr(_probe, 'best_iteration', None)
+            # best_iteration 是 0 基下标，树数 = 下标 + 1。取不到时退回实际建树数。
+            best_iters.append(int(_bi) + 1 if _bi is not None else int(_probe.num_boosted_rounds()))
+    except Exception as _pe:                                    # noqa: BLE001
+        info.update({'status': 'fallback', 'selected': XGB_BOOST_ROUNDS,
+                     'fold_best_iterations': [int(v) for v in best_iters],
+                     'reason': f'PROBE_FAILED: {_pe}'})
+        return XGB_BOOST_ROUNDS, info
+    if not best_iters:
+        info.update({'status': 'fallback', 'selected': XGB_BOOST_ROUNDS,
+                     'fold_best_iterations': [], 'reason': 'NO_USABLE_FOLD'})
+        return XGB_BOOST_ROUNDS, info
+    raw = int(round(float(np.median(np.asarray(best_iters, dtype=float)))))
+    selected = max(XGB_MIN_BOOST_ROUNDS, min(XGB_BOOST_ROUNDS, raw))
+    info.update({'status': 'selected', 'selected': selected,
+                 'median_raw': raw, 'clamped': bool(selected != raw),
+                 'fold_best_iterations': [int(v) for v in best_iters]})
+    if target:
+        print(f'[ML] R55 轮数选择[{target}]：折内早停 {best_iters} → 代表轮数 {selected}'
+              f'（上限 {XGB_BOOST_ROUNDS}，折与全量同用此轮数且都不早停）')
+    return selected, info
+
+
+# 时间衰减半衰期（天）：180 天前的样本采纳权重减半，360 天前减为 0.25。
+TIME_DECAY_HALF_LIFE_DAYS = 180.0
+_TIME_DECAY_K = math.log(2.0) / TIME_DECAY_HALF_LIFE_DAYS
+
+
+def _parse_recorded_at(value):
+    """解析 `_recorded_at`；无法解析时返回 None（调用方按"未知即最新"处理）。"""
+    if not value:
+        return None
+    from datetime import datetime, timezone
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def compute_time_decay_factors(recorded_at_values):
+    """R47：按"池内最新样本"为基准计算时间衰减因子，**全程不读墙上时钟**。
+
+    原实现以 `datetime.now()` 为基准：`decay = exp(-λ·(now - recorded))`，再
+    `round(w, 6)`。于是同一份**未变化**的数据池每隔约 26 秒重训就会得到一组不同的
+    `_sample_weight`（一个量化步），进而得到一个不同的模型。实测（V6.6 R47 归因）：
+    同进程连训四轮，权重 0.865991 → 0.865990 → 0.865988 → 0.865987，主模型与
+    q10/q90 分位数模型的 `save_raw` 哈希每轮都变，而**未加权**的 CV/OOF 工件
+    （train_metrics、calibration_residuals、cqr_calibration、feature_medians）
+    逐位不变——加权入口是唯一变量。
+
+    衰减的业务语义只由样本之间的**相对新旧**决定：
+        exp(-λ·d_i) / exp(-λ·d_j) = exp(-λ·(d_i - d_j))
+    基准时刻只给所有权重乘一个公共常数。该常数对加权最小二乘是恒等变换，**但**
+    XGBoost 的 `reg_lambda` 与 `min_child_weight` 是绝对量（叶值 = -G/(H+λ)），
+    公共缩放会真实改变叶值与分裂门槛。也就是说：这个尺度既没有业务含义、又足以
+    让模型不可复现。改为以池内最新样本为基准后，**样本间相对权重逐位不变**，绝对
+    尺度不再随"什么时候按下训练"漂移。
+
+    未知/不可解析的时间戳按"最新"处理（因子 1.0），与原实现一致——原实现下这类
+    样本的 `now - now = 0`，同样得 1.0。
+    """
+    return [1.0 if age is None else math.exp(-_TIME_DECAY_K * age)
+            for age in compute_sample_age_days(recorded_at_values)]
+
+
+def compute_sample_age_days(recorded_at_values):
+    """R53：每条样本相对**池内最新样本**的天数；不可解析时返回 None。
+
+    基准与 `compute_time_decay_factors` 是同一个（池内最新样本，**不读墙上时钟**），
+    两者共用本函数，避免出现两个会各自漂移的时间基准——R47 的确定性结论正是建立在
+    "基准不随什么时候按下训练而变"上的。
+
+    ⚠ 与衰减的一处**故意不同**：衰减把时间未知的样本按"最新"处理（因子 1.0，不惩罚，
+    向后兼容旧样本）；而分窗报告**不能**这么干——把时间未知的样本算进"最近三个月"
+    就是伪造近期证据。这里返回 None，由调用方归入显式的未知窗并如实声明。
+    """
+    parsed = [_parse_recorded_at(value) for value in recorded_at_values]
+    known = [item for item in parsed if item is not None]
+    if not known:
+        return [None] * len(parsed)
+    newest = max(known)
+    return [None if item is None else max(0.0, (newest - item).total_seconds() / 86400.0)
+            for item in parsed]
+
+
+# R53：分层报告用的时间窗。**互斥**（每条样本恰好落一个窗），因为 Mondrian conformal
+# 要求分组是校准集的一个**划分**：窗口一旦嵌套（"最近 3 个月" ⊂ "最近 6 个月"），
+# 同一个校准点会被多个组重复使用，组内的有限样本覆盖论证就不再成立——那正是本条
+# 被明令禁止的"覆盖率保证退化"。嵌套的累计窗只用于**描述性评分**（MAE/R²），不涉及
+# 覆盖保证，见 `windowed_score_windows`。
+TIME_WINDOW_EDGES_DAYS = (91.0, 182.0, 365.0)
+TIME_WINDOW_UNKNOWN = 'AGE_UNKNOWN'
+
+
+def time_window_group(age_days):
+    """把样本年龄映射到互斥时间窗；年龄未知返回显式未知窗，不冒充近期。"""
+    if age_days is None:
+        return TIME_WINDOW_UNKNOWN
+    try:
+        age = float(age_days)
+    except (TypeError, ValueError):
+        return TIME_WINDOW_UNKNOWN
+    if not math.isfinite(age):
+        return TIME_WINDOW_UNKNOWN
+    if age < TIME_WINDOW_EDGES_DAYS[0]:
+        return 'W0_3M'
+    if age < TIME_WINDOW_EDGES_DAYS[1]:
+        return 'W3_6M'
+    if age < TIME_WINDOW_EDGES_DAYS[2]:
+        return 'W6_12M'
+    return 'W12M_PLUS'
 
 
 def decompose_uncertainty(np, results: dict, ood_score, ood_status):
@@ -1524,6 +1710,32 @@ class TrainingEngine:
 
                 X_t = X_scaled[valid_mask]
                 y_t = y[valid_mask]
+                # ── R51：折内/回退/搜索/全量必须用同一份样本权重 ────────────────
+                # 此前只有最终全量 XGBoost 模型（和 K-Means 簇子模型）吃 `weight=`，
+                # CV 折、holdout 回退与超参搜索一律不吃。后果不是"权重弱一点"，而是
+                # **评估与校准描述的模型不是上线的那个模型**：`metrics.mae/r2`、OOF 残差、
+                # Conformal/CQR 区间、H5 自适应裕度、误差漂移与模型卡证据全部来自
+                # 未加权估计器。实测（V6.6 R51 归因，两段制程语料 200 条）：同一折、
+                # 同一参数、同一数据，带权与不带权的验证折预测**平均相差 8.4–11.2**，
+                # 最大 40.7，而标签跨度只有约 53——差的是估计器身份，不是数值噪声。
+                # 口径：**只对"拟合"加权，不对"评分"与"conformal 分位数"加权**。
+                # 前者是估计器身份问题（本条修的就是它）；后者一旦加权就变成另一套
+                # 统计方法（加权 conformal 有独立的覆盖率论证），不在本条范围内，
+                # 已另立任务，不得在这里顺手伪造。
+                _w_all = sample_weights_raw[valid_mask] if sample_weights_raw is not None else None
+                # R53：本目标有效行的样本年龄（相对池内最新样本的天数，不读墙上时钟）。
+                # 分层覆盖率报告与分层评分共用这一份，年龄未知的行由 `time_window_group`
+                # 归入显式未知窗，绝不并进"最近三个月"。
+                _age_days_values = (df['_sample_age_days'].values[valid_mask]
+                                    if '_sample_age_days' in df.columns
+                                    else np.array([None] * n_valid, dtype=object))
+                # 库不支持 sample_weight 的算法如实声明，不静默丢弃权重。
+                _weight_supported = _model_type in ('xgboost', 'random_forest', 'lightgbm')
+                _w_fit = _w_all if _weight_supported else None
+
+                def _wslice(index):
+                    """按行下标取权重子集；无权重或算法不支持时返回 None。"""
+                    return None if _w_fit is None else _w_fit[index]
                 # ── P6-6 链式多目标：追加前序目标的 OOF 预测列（防泄漏，列名 __chain_{target}）──
                 # ⚠ 契约：追加顺序 = _chain_cols_used（chain_order 前缀，仅含已成功训练的前序目标），
                 #   与预测/SHAP/反推侧 _chain_cols_for[target] 严格一致。
@@ -1596,10 +1808,30 @@ class TrainingEngine:
                 if not validation_info['available']:
                     print(f'[ML] M1 验证不可用[{target}]：{validation_info["warning"]}')
                 cv_maes, cv_r2s = [], []
+                # R55：本目标的提升轮数。XGBoost 路径由折内早停选出代表轮数（下方），
+                # 其他算法没有"轮数"这个概念，保持不适用。
+                _boost_rounds = XGB_BOOST_ROUNDS
+                _boost_info = ({'status': 'fallback', 'selected': XGB_BOOST_ROUNDS,
+                                'source': 'cv_fold_early_stopping_median',
+                                'fold_best_iterations': [], 'reason': 'NO_CV_SPLITS',
+                                'max_rounds': XGB_BOOST_ROUNDS}
+                               if _model_type == 'xgboost' else
+                               {'status': 'not_applicable', 'model_type': _model_type,
+                                'reason': 'ALGORITHM_HAS_NO_BOOST_ROUNDS'})
                 if cv_splits:
                     # 超参搜索只接受 sklearn KFold 实例。非独立数据不得拿随机搜索 CV
                     # 替代 group/time 验证，以免搜索阶段重新引入泄漏。
                     kf = KFold(n_splits=n_folds, shuffle=True, random_state=42) if validation_mode == 'random_kfold' else None
+
+                    # ── R55：先选代表轮数，再做超参搜索 ────────────────────────────
+                    # 顺序有讲究：轮数用**基础参数**的折内早停选出（它只是个预算标量，
+                    # 不产出任何对外指标），随后搜索、折内评估与全量拟合**全部在这个
+                    # 轮数上**进行——候选超参因此是在"上线预算"下被比较的，符合 R54
+                    # 定下的"评估对象必须就是上线对象"。反过来（先按 200 轮搜、再选轮数）
+                    # 会选出"另一个估计器的最优超参"。
+                    if _model_type == 'xgboost':
+                        _boost_rounds, _boost_info = _select_boost_rounds(
+                            np, xgb, _xgb_params_for(target), X_t, y_t, _wslice, cv_splits, target=target)
 
                     # ── P6-3：超参轻量搜索（仅 xgboost，样本 > 50，hyperparam_search 默认开）──
                     if _model_type == 'xgboost' and hyperparam_search_enabled and n_valid > 50 and kf is not None:
@@ -1608,6 +1840,8 @@ class TrainingEngine:
                                 np, xgb, X_t, y_t, kf, mae_fn, xgb_base_params,
                                 mono_constraints=target_mono.get(target),
                                 n_trials=30, time_budget_s=60.0, seed=42,
+                                sample_weight=_w_fit,   # R51：搜索期与最终拟合同口径
+                                num_boost_round=_boost_rounds,   # R54/R55：轮数也同口径
                             )
                             if _ov:
                                 chosen_hyperparams[target] = _ov
@@ -1624,39 +1858,49 @@ class TrainingEngine:
                         # 朴素基线固定为该折训练集历史均值，绝不读取验证折标签。
                         _oof_baseline[vl_idx] = float(np.mean(_y_eval_t[tr_idx]))
                         if _model_type == 'xgboost':
-                            _dtr = xgb.DMatrix(X_t[tr_idx], label=y_t[tr_idx])
+                            # R51：折内训练集与最终全量模型同口径带权；验证折不带权
+                            # （评分与 conformal 分位数保持无权，见上方口径说明）。
+                            _dtr = xgb.DMatrix(X_t[tr_idx], label=y_t[tr_idx], weight=_wslice(tr_idx))
                             _dvl = xgb.DMatrix(X_t[vl_idx], label=y_t[vl_idx])
                             # P6-2：CV 折也施加约束，使 CV-R² 如实反映"约束 vs 数据"匹配度（验收依据）
-                            _b = xgb.train(_xgb_params_for(target), _dtr, num_boost_round=200,
-                                           evals=[(_dtr, 'tr'), (_dvl, 'vl')],
-                                           early_stopping_rounds=20, verbose_eval=False)
+                            # R54：**不早停、不传 evals**。早停会让折内模型的树数由验证折决定，
+                            # 而上线模型是另一个树数：公布的 CV-MAE 于是系统性优于实际会上线的
+                            # 那个模型（实测低信噪比语料 3–12%），且同一批验证折行又被当作校准集。
+                            # R55：轮数改用 `_boost_rounds`（折内早停选出的代表轮数），**折与全量
+                            # 同一个值**；这里仍然不早停、不传 evals——早停探针的活儿已经在上面
+                            # 单独干完了，它的 booster 一个都没进这条评估路径。
+                            _b = xgb.train(_xgb_params_for(target), _dtr,
+                                           num_boost_round=_boost_rounds, verbose_eval=False)
                             _p = _b.predict(_dvl)
                             # B1c：CQR 所需的折外分位数预测。只在 XGBoost 路径可用；
                             # 其他模型继续使用既有绝对残差 conformal，绝不伪称 CQR。
+                            # R55：分位数模型**不跟随** `_boost_rounds`——代表轮数是在平方误差
+                            # 目标上早停选出来的，移植到 pinball loss 没有依据。折外与全量两侧
+                            # 都用 `XGB_BOOST_ROUNDS`，两侧同口径，不产生证据/模型错配。
                             try:
                                 _q_lo = xgb.train({**_xgb_params_for(target),
                                                     'objective': 'reg:quantileerror',
                                                     'quantile_alpha': 0.1,
                                                     'eval_metric': 'quantile'},
-                                                 _dtr, num_boost_round=200, verbose_eval=False).predict(_dvl)
+                                                 _dtr, num_boost_round=XGB_BOOST_ROUNDS, verbose_eval=False).predict(_dvl)
                                 _q_hi = xgb.train({**_xgb_params_for(target),
                                                     'objective': 'reg:quantileerror',
                                                     'quantile_alpha': 0.9,
                                                     'eval_metric': 'quantile'},
-                                                 _dtr, num_boost_round=200, verbose_eval=False).predict(_dvl)
+                                                 _dtr, num_boost_round=XGB_BOOST_ROUNDS, verbose_eval=False).predict(_dvl)
                                 _oof_q10[vl_idx] = _q_lo + _base_t[vl_idx]
                                 _oof_q90[vl_idx] = _q_hi + _base_t[vl_idx]
                             except Exception as _qerr:
                                 print(f'[ML] B1c OOF 分位数训练失败（{target}，回退既有 conformal）：{_qerr}')
                         elif _model_type == 'random_forest':
                             _b = RandomForestRegressor(n_estimators=100, max_depth=8, random_state=42, n_jobs=-1)
-                            _b.fit(X_t[tr_idx], y_t[tr_idx])
+                            _b.fit(X_t[tr_idx], y_t[tr_idx], sample_weight=_wslice(tr_idx))
                             _p = _b.predict(X_t[vl_idx])
                         elif _model_type == 'lightgbm':
                             _b = lgb.LGBMRegressor(n_estimators=200, max_depth=4, learning_rate=0.1,
                                                     subsample=0.8, colsample_bytree=0.8, random_state=42, verbose=-1,
                                                     monotone_constraints=_lgb_mono_for(target))
-                            _b.fit(X_t[tr_idx], y_t[tr_idx])
+                            _b.fit(X_t[tr_idx], y_t[tr_idx], sample_weight=_wslice(tr_idx))
                             _p = _b.predict(X_t[vl_idx])
                         elif _model_type == 'pls':
                             _k = min(_pls_ncomp or 2, max(1, len(tr_idx) - 1))
@@ -1701,57 +1945,94 @@ class TrainingEngine:
                         'validation_mode': validation_mode, 'validation_available': False,
                         'validation_warning': validation_info['warning'],
                     }
-                if target not in metrics:
-                    split = max(1, int(n_valid * 0.2))
-                    if _model_type == 'xgboost':
-                        _dtr = xgb.DMatrix(X_t[:-split], label=y_t[:-split])
-                        _dvl = xgb.DMatrix(X_t[-split:], label=y_t[-split:])
-                        _b2 = xgb.train(_xgb_params_for(target), _dtr, num_boost_round=100,
-                                        evals=[(_dtr, 'tr'), (_dvl, 'vl')],
-                                        early_stopping_rounds=15, verbose_eval=False)
-                        _p2 = _b2.predict(_dvl)
-                    elif _model_type == 'random_forest':
-                        _b2 = RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1)
-                        _b2.fit(X_t[:-split], y_t[:-split])
-                        _p2 = _b2.predict(X_t[-split:])
-                    elif _model_type == 'pls':
-                        _k = min(_pls_ncomp or 2, max(1, (n_valid - split) - 1))
-                        _b2 = PLSRegression(n_components=max(1, _k))
-                        _b2.fit(X_t[:-split], y_t[:-split])
-                        _p2 = np.asarray(_b2.predict(X_t[-split:])).ravel()
-                    elif _model_type == 'gaussian_process':
-                        # P6-7：GPR holdout 回退（样本不足 KFold 时）
-                        _b2 = GaussianProcessRegressor(
-                            kernel=ConstantKernel(1.0) * RBF(length_scale=1.0) + WhiteKernel(noise_level=0.1),
-                            normalize_y=True, random_state=42, n_restarts_optimizer=3,
-                        )
-                        _b2.fit(X_t[:-split], y_t[:-split])
-                        _p2 = _b2.predict(X_t[-split:])
-                    else:
-                        _b2 = lgb.LGBMRegressor(n_estimators=100, random_state=42, verbose=-1,
-                                                monotone_constraints=_lgb_mono_for(target))
-                        _b2.fit(X_t[:-split], y_t[:-split])
-                        _p2 = _b2.predict(X_t[-split:])
-                    metrics[target] = {
-                        'mae': round(float(mae_fn(_y_eval_t[-split:], _p2 + _base_t[-split:])), 4), 'mae_std': 0.0,
-                        'r2':  round(float(r2_fn(_y_eval_t[-split:],  _p2 + _base_t[-split:])), 4), 'r2_std': 0.0,
-                        'samples': n_valid, 'cv_folds': 1, 'model_type': _model_type,
-                        'validation_mode': 'holdout', 'validation_available': True,
+                # R56：这里原有一段 `if target not in metrics:` 的 holdout 回退（取末尾 20%
+                # 作验证集跑一次，写成 `validation_mode:'holdout', validation_available:True`）。
+                # 它被**退役删除**，两个理由都是实测得来的：
+                #   ① **不可达**。`available` 只由 `_build_validation_splits` 末尾的
+                #      `bool(splits)` 置真，所以 available=True ⇒ splits 非空 ⇒ 每折无条件
+                #      追加 cv_maes ⇒ 上面第一个分支已填上 metrics；available=False 则由
+                #      紧邻的第二个分支填上。两边夹死，第三个分支永远进不去。
+                #      实测 26 组配置（n=5…120 跨 <10 边界、五种算法、random_kfold /
+                #      group_batch / time_rolling 的字段缺失与不可解析变体），**无一产出**
+                #      `validation_mode:'holdout'`。
+                #   ② **即使接进来也不该要**。上一个分支的注释已经定了调子：结构化验证
+                #      不可用时仍允许训练最终模型，**但不能把一次普通 holdout 当作
+                #      group/time 验证结果**。而那段回退做的恰恰就是这件事——还会把
+                #      `validation_available` 写成 True。接进链等于制造虚假的工业验证证据。
+                # 能力由 TC66-R56-NO-SILENT-HOLDOUT-FALLBACK 守：验证不可用时必须如实报
+                # available=False + 原因文本，不得出现 `validation_mode:'holdout'`。
+
+                # R51：把“拟合到底吃没吃权重”写进证据本身，不靠读代码推断。
+                # PLS / GPR 在 sklearn 里没有 sample_weight 形参，权重对它们“拟合与全量”
+                # 两边都不生效（因此不会产生证据/模型错配），但也不得静默丢掉——如实声明。
+                _weight_info = {
+                    'fit_weighted': bool(_w_fit is not None),
+                    'metric_weighted': False,
+                    'scope': ('cv_folds+hyperparam_search+final'
+                              if _w_fit is not None else 'none'),
+                    'source': '_sample_weight = P2-T9 采纳权重 × R47 时间衰减',
+                    # R53：`metric_weighted=false` 保持不变，但它的含义必须写成人话，
+                    # 不能让读者自己从字段名去猜（裁定原文：含义须在报告与 UI 上写成人话）。
+                    'metric_weighted_meaning': (
+                        '评分与区间校准都不加权：mae/r2 与覆盖率描述的是**历史混合分布**上的'
+                        '平均表现，不是"最近这批制程"的表现。想看近期表现请读分时间窗的'
+                        '分层报告（metrics.windowed_metrics 与 interval_calibration.time_windows），'
+                        '那里每个时间窗各自独立统计。'),
+                    'recent_view': 'metrics.windowed_metrics + interval_calibration.time_windows',
+                    'weighted_conformal_rejected': (
+                        '不采用 weighted conformal：它要求权重是似然比 dP_test/dP_train，'
+                        '而时间衰减 exp(-λd) 是启发式、不是任何两个分布的似然比；硬套会把'
+                        '精确有限样本保证换成依赖无法验证的漂移假设的近似。'),
+                }
+                if not _weight_supported:
+                    _weight_info['reason'] = 'ALGORITHM_DOES_NOT_SUPPORT_SAMPLE_WEIGHT'
+                    if _w_all is not None and float(np.max(_w_all) - np.min(_w_all)) > 0.0:
+                        print(f'[ML] R51 {_model_type} 不支持 sample_weight：{target} 的采纳/时间衰减'
+                              f'权重未参与拟合（已在 metrics.sample_weighting 声明，拟合与评估仍同口径）')
+                if isinstance(metrics.get(target), dict):
+                    metrics[target]['sample_weighting'] = _weight_info
+                    # R55：把"轮数从哪来、乐观在哪"写进证据本身（成例同上，不靠读代码推断）。
+                    metrics[target]['boost_rounds'] = _boost_info
+                    # R55 验收口径（与选型无关的独立判据）：模型必须打败均值基线。
+                    # R² ≤ 0 意味着它比"永远预测训练集均值"还差——这种模型不该上线。
+                    # 判据只在这里计算与公布；**阻断在注册/晋级路径**
+                    # （`model-registry-service.verifyRun`），因为那才是"上线"这个动作。
+                    _acc_r2 = metrics[target].get('r2')
+                    _acc_ok = isinstance(_acc_r2, (int, float)) and math.isfinite(float(_acc_r2)) \
+                        and float(_acc_r2) > 0.0
+                    metrics[target]['acceptance'] = {
+                        'criterion': 'beats_mean_baseline',
+                        'rule': 'cv_r2 > 0',
+                        'r2': _acc_r2,
+                        'passed': bool(_acc_ok),
+                        'blocking': True,
+                        'reason_code': (None if _acc_ok else
+                                        ('MODEL_ACCEPTANCE_R2_UNAVAILABLE' if _acc_r2 is None
+                                         else 'MODEL_LOSES_TO_MEAN_BASELINE')),
+                        'note': ('R2 <= 0 表示模型输给均值基线，禁止上线；'
+                                 '轮数选对了不等于模型可用——低信噪比语料上修完早停，'
+                                 'R2 也可能只从负数变成略正，那是数据的问题'),
                     }
+                    if not _acc_ok:
+                        print(f'[ML] R55 验收口径未通过[{target}]：CV R2={_acc_r2}（要求 > 0，'
+                              f'即必须胜过均值基线），该模型不得注册/晋级上线')
 
                 # ── 全量最终主模型 ──
                 if _model_type == 'xgboost':
-                    # P2-T9: 样本权重分层（有效掩码下的权重子集）
-                    _w_all = sample_weights_raw[valid_mask] if sample_weights_raw is not None else None
-                    dtrain_all = xgb.DMatrix(X_t, label=y_t, weight=_w_all)
+                    # P2-T9: 样本权重分层（有效掩码下的权重子集）；R51 起 _w_all 在
+                    # 目标循环开头统一取得，折内/回退/搜索与本处共用同一份。
+                    dtrain_all = xgb.DMatrix(X_t, label=y_t, weight=_w_fit)
                     # P6-2：持久化的全量主模型施加单调约束（预测路径以此为准）
-                    booster = xgb.train(_xgb_params_for(target), dtrain_all, num_boost_round=200, verbose_eval=False)
+                    # R55：全量模型用**折内早停选出的同一个代表轮数**，且**不早停、不传 evals**
+                    # ——上线模型永远不看任何验证行，泄漏面只有"轮数这一个标量"。
+                    # 只给 CV 早停而这里仍固定 200 轮，就是 R54 已定案的"估计器不同一"。
+                    booster = xgb.train(_xgb_params_for(target), dtrain_all, num_boost_round=_boost_rounds, verbose_eval=False)
                     # 分位数模型（仅 XGBoost 支持 quantileerror）——同施约束保持区间单调一致
                     for q_alpha, q_label, q_dict in [(0.1, 'q10', q10_models), (0.9, 'q90', q90_models)]:
                         try:
                             q_params = {**_xgb_params_for(target), 'objective': 'reg:quantileerror',
                                         'quantile_alpha': q_alpha, 'eval_metric': 'quantile'}
-                            q_dict[target] = xgb.train(q_params, dtrain_all, num_boost_round=200, verbose_eval=False)
+                            q_dict[target] = xgb.train(q_params, dtrain_all, num_boost_round=XGB_BOOST_ROUNDS, verbose_eval=False)
                         except Exception as qe:
                             print(f'[ML] 分位数模型跳过 ({q_label}/{target}): {qe}')
                     # Conformal calibration
@@ -1760,7 +2041,7 @@ class TrainingEngine:
                     p_cal = booster.predict(d_cal)
                 elif _model_type == 'random_forest':
                     booster = RandomForestRegressor(n_estimators=200, max_depth=8, random_state=42, n_jobs=-1)
-                    booster.fit(X_t, y_t)
+                    booster.fit(X_t, y_t, sample_weight=_w_fit)   # R51：与折内同口径
                     cal_n = max(3, int(n_valid * 0.2))
                     p_cal = booster.predict(X_t[-cal_n:])
                 elif _model_type == 'pls':
@@ -1794,7 +2075,7 @@ class TrainingEngine:
                     booster = lgb.LGBMRegressor(n_estimators=200, max_depth=4, learning_rate=0.1,
                                                 subsample=0.8, colsample_bytree=0.8, random_state=42, verbose=-1,
                                                 monotone_constraints=_lgb_mono_for(target))
-                    booster.fit(X_t, y_t)
+                    booster.fit(X_t, y_t, sample_weight=_w_fit)   # R51：与折内同口径
                     cal_n = max(3, int(n_valid * 0.2))
                     p_cal = booster.predict(X_t[-cal_n:])
 
@@ -1825,6 +2106,56 @@ class TrainingEngine:
                 _calibration_mask &= _oof_m
                 _evaluation_mask &= _oof_m
                 _calibration_n = int(_calibration_mask.sum())
+                # ── R53：分层评分（最近 3 / 6 / 12 个月的 MAE / R²）────────────────
+                # 只在**折外预测**上算，与 CV 指标同一批预测、同一个不加权口径，
+                # 区别只在"取哪些行"。累计窗（嵌套）在这里是允许的：它们是描述性统计、
+                # 不承载覆盖率保证；承载保证的那半边（conformal）用的是互斥窗，
+                # 两者的区别写在 basis / guarantee 字段里，不留给读者猜。
+                try:
+                    _wm_windows = []
+                    _wm_mask0 = _evaluation_mask & np.isfinite(_oof_this) & np.isfinite(_y_eval_t)
+                    _ages_f = np.array([np.nan if a is None else float(a)
+                                        for a in _age_days_values], dtype=np.float64)
+                    for _wlabel, _wmax in (('RECENT_3M', TIME_WINDOW_EDGES_DAYS[0]),
+                                           ('RECENT_6M', TIME_WINDOW_EDGES_DAYS[1]),
+                                           ('RECENT_12M', TIME_WINDOW_EDGES_DAYS[2]),
+                                           ('ALL', None)):
+                        _wmask = _wm_mask0.copy()
+                        if _wmax is not None:
+                            _wmask &= np.isfinite(_ages_f) & (_ages_f < float(_wmax))
+                        _wn = int(_wmask.sum())
+                        # R² 在 n<2 时没有定义；不足即如实报 None，不拿全局数字顶替。
+                        _wm_windows.append({
+                            'window': _wlabel,
+                            'max_age_days': _wmax,
+                            'n': _wn,
+                            'mae': (round(float(mae_fn(_y_eval_t[_wmask], _oof_this[_wmask])), 4)
+                                    if _wn >= 1 else None),
+                            'r2': (round(float(r2_fn(_y_eval_t[_wmask], _oof_this[_wmask])), 4)
+                                   if _wn >= 2 else None),
+                            'status': 'available' if _wn >= 2 else 'insufficient_samples',
+                        })
+                    _windowed_metrics_payload = {
+                        'contract': 'windowed_metrics.v1',
+                        'basis': 'oof_evaluation_rows',
+                        'windows_are_cumulative': True,
+                        'guarantee': 'DESCRIPTIVE_ONLY',
+                        'weighted': False,
+                        'age_reference': 'newest_sample_in_pool',
+                        'age_unknown_n': int((_wm_mask0 & ~np.isfinite(_ages_f)).sum()),
+                        'windows': _wm_windows,
+                        'declaration': ('分层评分只是把同一批折外预测按样本新旧切开各算一次，'
+                                        '仍然不加权；累计窗互相包含，只作描述性对比，'
+                                        '不承载覆盖率保证。时间未知的样本不计入任何近期窗。'),
+                    }
+                except Exception as _wme:
+                    _windowed_metrics_payload = {
+                        'contract': 'windowed_metrics.v1', 'status': 'unavailable',
+                        'reason': f'WINDOWED_METRICS_BUILD_FAILED: {_wme}',
+                    }
+                    print(f'[ML] R53 分层评分构建失败（{target}，不阻断训练）: {_wme}')
+                if isinstance(metrics.get(target), dict):
+                    metrics[target]['windowed_metrics'] = _windowed_metrics_payload
                 _evaluation_n = int(_evaluation_mask.sum())
                 _base_interval = {
                     'method': 'conformal_abs_residual',
@@ -1867,6 +2198,26 @@ class TrainingEngine:
                         _cal['calibration_fold'] = _calibration_fold
                         _cal['calibrated'] = _cal.get('global_margin') is not None
                         _cal['status'] = 'available' if _cal['calibrated'] else 'unavailable'
+                        # R53：同一份校准集、同一个 Mondrian 函数，换一条**时间窗**分组轴，
+                        # 得到"最近这段时间覆盖得怎么样"。区间生成仍走工况分组，这里是
+                        # 只读报告（purpose=REPORT_ONLY），不改变任何部署行为。
+                        try:
+                            _cal_win = np.array([time_window_group(a) for a in _age_days_values],
+                                                dtype=object)
+                            _cal['time_windows'] = build_time_window_coverage_report(
+                                _y_eval_t[_cqr_cal_mask], _oof_q10[_cqr_cal_mask], _oof_q90[_cqr_cal_mask],
+                                _cal_win[_cqr_cal_mask],
+                                _y_eval_t[_cqr_eval_mask], _oof_q10[_cqr_eval_mask], _oof_q90[_cqr_eval_mask],
+                                _cal_win[_cqr_eval_mask],
+                                coverage=_nominal, min_group_n=_min_calibration_n,
+                            )
+                        except Exception as _twe:
+                            _cal['time_windows'] = {
+                                'contract': 'windowed_coverage_report.v1',
+                                'status': 'unavailable',
+                                'reason': f'TIME_WINDOW_REPORT_BUILD_FAILED: {_twe}',
+                            }
+                            print(f'[ML] R53 时间窗覆盖率报告构建失败（{target}，不阻断训练）: {_twe}')
                         cqr_calibration[target] = _cal
                         calibration_residuals[target] = []
                         conformal_method[target] = 'cqr_mondrian_oof'
@@ -2546,29 +2897,24 @@ class TrainingEngine:
         if not pool:
             return None
 
-        # ── 时间衰减权重：半衰期 180 天，叠加到 _sample_weight ──────────────
-        # 逻辑：新样本权重不变（decay≈1.0），180 天前的样本权重减半，360 天前减为 0.25。
+        # ── 时间衰减权重：半衰期 180 天，叠加到 _sample_weight ─────────────
+        # 逻辑：最新样本权重不变（decay=1.0），比它早 180 天的样本权重减半。
         # 向后兼容：旧样本无 _recorded_at 时 decay=1.0（不惩罚），逐步过渡。
-        import math
-        from datetime import datetime, timezone
-        HALF_LIFE_DAYS = 180.0
-        DECAY_K = math.log(2.0) / HALF_LIFE_DAYS  # λ = ln2 / T½
-        now_utc = datetime.now(timezone.utc)
+        # R47：基准时刻是“池内最新样本”而不是 `datetime.now()`——详见
+        # compute_time_decay_factors 的注释：以当前时刻为基准只会给全体权重乘一个
+        # 无业务含义的公共常数，却足以让同一份数据池每隔约 26 秒重训就得到不同模型。
+        _recorded_at_values = [s.get('_recorded_at') for s in pool]
+        decay_factors = compute_time_decay_factors(_recorded_at_values)
+        # R53：分层报告需要时间轴，而 `_recorded_at` 在下面被剥掉（它是字符串、会被
+        # 特征转换当成 NaN）。保留的是**相对池内最新样本的天数**——与衰减同一个基准、
+        # 同样不读墙上时钟，因此不给 R47 的确定性开口子。
+        age_days_values = compute_sample_age_days(_recorded_at_values)
 
         processed = []
-        for s in pool:
+        for s, time_decay, _age_days in zip(pool, decay_factors, age_days_values):
             s = dict(s)
-            recorded_at_str = s.pop('_recorded_at', None)
-            time_decay = 1.0
-            if recorded_at_str:
-                try:
-                    recorded_dt = datetime.fromisoformat(recorded_at_str)
-                    if recorded_dt.tzinfo is None:
-                        recorded_dt = recorded_dt.replace(tzinfo=timezone.utc)
-                    days_old = max(0.0, (now_utc - recorded_dt).total_seconds() / 86400.0)
-                    time_decay = math.exp(-DECAY_K * days_old)
-                except Exception:
-                    pass  # 时间戳解析失败时退化为无衰减
+            s.pop('_recorded_at', None)
+            s['_sample_age_days'] = None if _age_days is None else round(float(_age_days), 6)
             # 将衰减因子叠加到现有采纳权重（_sample_weight 由 P2-T9 按 A/B/C 类设置）
             base_w = float(s.get('_sample_weight', 1.0) or 1.0)
             s['_sample_weight'] = round(base_w * time_decay, 6)

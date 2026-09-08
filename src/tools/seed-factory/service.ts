@@ -792,7 +792,9 @@ export class SeedFactoryService {
       expectedConfirmedBatches: halfDaySlices,
       expectedTasks: 450,
       expectedFeedbacks: 300,
-      expectedPredictionObservations: 800,
+      // R52：门槛 trust_score:800 未动，这是夹具生成量的冗余（800→820），
+      // 避免修复后有效样本又贴着门槛零冗余（见 R52 完成记录）。
+      expectedPredictionObservations: 820,
       marker: MARKER,
     };
   }
@@ -2647,10 +2649,22 @@ export class SeedFactoryService {
     const model = db.prepare("SELECT id FROM ml_model_registry WHERE process_code=? ORDER BY id LIMIT 1").get(PROCESS_CODE) as { id: number } | undefined;
     if (!model) throw new Error('生成器找不到 needle_coke 模型登记');
     const batchById = new Map(batches.map(batch => [batch.id, batch]));
+    // R52 路径 A：准入判断改读 DB 里已定案的 data_quality_grade，不再用建批次时的
+    // 内存快照 batch.grade——R24 缺陷注入会经 refreshQualityGrade() 把批次改判为
+    // D 级并回写数据库，但从不回写内存快照，导致旧逻辑把事后判 D 的批次误当 A/B
+    // 继续生成预测观测。与 ml-readiness-service 的 closed_loop_prediction_events
+    // 口径（status='confirmed' AND data_quality_grade IN ('A','B')）保持完全一致
+    // ——draft/ready_for_confirmation 批次的等级尚未定案，同样不准入。查询直接
+    // 返回 id 集合，不把 DB 里可能是 'D' 的等级值赋给类型为 'A'|'B'|'C' 的
+    // BatchRef.grade，从根子上不触发这个类型缺口。
+    const admissibleBatchIds = new Set(
+      (db.prepare(`SELECT id FROM production_batches WHERE status='confirmed' AND data_quality_grade IN ('A','B')`)
+        .all() as Array<{ id: string }>).map(row => row.id),
+    );
     const admittedTasks = taskIds.flatMap(taskId => {
       const row = db.prepare('SELECT production_batch_id FROM analysis_tasks WHERE id=?').get(taskId) as { production_batch_id: string | null } | undefined;
       const batch = row?.production_batch_id ? batchById.get(row.production_batch_id) : undefined;
-      return batch && (batch.grade === 'A' || batch.grade === 'B') ? [{ taskId, batch }] : [];
+      return batch && admissibleBatchIds.has(batch.id) ? [{ taskId, batch }] : [];
     });
     if (admittedTasks.length === 0) throw new Error('预测观测没有与 A/B 准入批次一一对应的任务');
     const insert = db.prepare(`INSERT OR REPLACE INTO prediction_observations

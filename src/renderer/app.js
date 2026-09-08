@@ -1455,6 +1455,9 @@ var _pageRuntimeScripts = {
     // 点开就报未定义」，因此必须与主文件同处这份清单，不能只在 index.html 里补。
     'pages/process-graph/dict-equipment-class-tab.js',
     'pages/process-graph/dict-unit-property-tab.js',
+    // V6.6 G1/G2：不确定性上图与传播点亮/桑基化。同上，只声明函数、加载时不渲染，
+    // 但必须排在主文件之前——漏登记的表现是「加载叠加后节点徽标不出现且控制台报未定义」。
+    'pages/process-graph/uncertainty-propagation.js',
     'pages/page-process-graph.js'
   ]
 };

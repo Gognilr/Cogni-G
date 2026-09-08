@@ -60,6 +60,75 @@ def build_mondrian_calibration(y_values, lower_values, upper_values, groups,
     return result
 
 
+def build_time_window_coverage_report(cal_y, cal_lo, cal_hi, cal_windows,
+                                      eval_y, eval_lo, eval_hi, eval_windows,
+                                      coverage=0.90, min_group_n=10):
+    """V6.6 R53：把「最近 N 个月」当作 Mondrian 组，得到**分层覆盖率报告**。
+
+    这是 `build_mondrian_calibration` 的一次复用，不是新的校准框架：
+
+    · **组内仍是标准 split conformal**——边际就是这一组自己的 conformity scores 过
+      `finite_sample_quantile`，第 ⌈(n+1)(1-α)⌉ 个。有限样本性质原样成立，覆盖率保证
+      **不退化**（调用方的门会用同一函数独立重算比对，不看实现）。
+    · **组必须互斥**。窗口一旦嵌套（"最近 3 个月" ⊂ "最近 6 个月"），同一个校准点被
+      多个组重复使用，组内的覆盖论证就不再成立。调用方负责给出互斥标签，本函数
+      断言这一点（各组样本数之和 == 参与分组的总样本数）。
+    · 组样本不足时**沿用既有回退**：`min_group_n` 未达标的窗口 `status='unavailable'`、
+      `margin=None`，实测覆盖率改用全局边际算，`margin_source` 如实写成
+      `global_fallback_group_unavailable`——不把全局保证冒充成近期保证。
+
+    **报告用途，不参与区间生成**：预测期的边际选择仍走工况（regime）分组，本报告只
+    回答"最近这段时间的区间覆盖得怎么样"。`purpose='REPORT_ONLY'` 是这条契约的机器可读形式。
+    """
+    # 互斥性的**独立基准**：进来多少行就是多少行。分组结果里的任何计数都可能被
+    # "同一个点进多个组"污染，用它自己去证自己是恒真的——必须拿未经分组的入参计数比。
+    input_calibration_n = len(list(cal_windows))
+    calibration = build_mondrian_calibration(cal_y, cal_lo, cal_hi, cal_windows,
+                                             coverage=coverage, min_group_n=min_group_n)
+    grouped_n = sum(int(entry.get('calibration_n') or 0)
+                    for entry in (calibration.get('groups') or {}).values())
+    windows = {}
+    for label, entry in (calibration.get('groups') or {}).items():
+        margin, source = select_margin(calibration, label)
+        covers = []
+        for y, lo, hi, window in zip(eval_y, eval_lo, eval_hi, eval_windows):
+            if str(window) != label or margin is None:
+                continue
+            try:
+                y_f, lo_f, hi_f = float(y), float(lo), float(hi)
+            except (TypeError, ValueError):
+                continue
+            if not (math.isfinite(y_f) and math.isfinite(lo_f) and math.isfinite(hi_f)):
+                continue
+            covers.append(min(lo_f, hi_f) - margin <= y_f <= max(lo_f, hi_f) + margin)
+        windows[label] = {
+            'calibration_n': entry.get('calibration_n'),
+            'margin': entry.get('margin'),
+            'status': entry.get('status'),
+            'margin_source': source,
+            'evaluation_n': len(covers),
+            'empirical_coverage': (round(sum(1 for c in covers if c) / len(covers), 4)
+                                   if covers else None),
+            'warning': entry.get('warning'),
+        }
+    return {
+        'contract': 'windowed_coverage_report.v1',
+        'purpose': 'REPORT_ONLY',
+        'method': 'cqr_mondrian_oof_time_windows',
+        'nominal_coverage': float(coverage),
+        'min_group_n': int(min_group_n),
+        'windows_are_mutually_exclusive': True,
+        'input_calibration_n': input_calibration_n,
+        'grouped_calibration_n': grouped_n,
+        'global_margin': calibration.get('global_margin'),
+        'global_n': calibration.get('global_n'),
+        'windows': windows,
+        'declaration': ('每个时间窗各自用本窗校准点做标准 split conformal；'
+                        '窗口互不重叠，样本不足的窗口不声明本窗覆盖保证，'
+                        '改用全局边际并标注来源。本报告不参与区间生成。'),
+    }
+
+
 def select_margin(calibration, group=None):
     """优先返回可用工况边际；未知/不足工况回退全局并明确来源。"""
     if not calibration:

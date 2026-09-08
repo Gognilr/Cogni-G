@@ -2,7 +2,7 @@
 
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
-<!-- current-baseline:active-status=docs/V6.5/list.md -->
+<!-- current-baseline:active-status=docs/V6.6/list.md -->
 <!-- current-baseline:migration-head=95 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
@@ -14,9 +14,9 @@
 
 | 事实 | 当前值 | 权威来源 |
 |---|---|---|
-| 唯一活跃任务状态源 | `docs/V6.5/list.md` | 任务领项、四轴状态与完成记录 |
-| 上一战线 | `docs/V6.4/list.md`（产品可用性与主链路修复，2026-08-14 归档） | 只作历史实现与外部待证边界来源，不再领项；其第三/四轴结论原样继承 |
-| 上上一战线 | `docs/V6.3/list.md`（安全控制面与仓库门收口，2026-08-07 归档） | 同上；`F1` 仍 `⏸`，不外推现场/发布结论 |
+| 唯一活跃任务状态源 | `docs/V6.6/list.md` | 任务领项、四轴状态与完成记录 |
+| 上一战线 | `docs/V6.5/list.md`（种子数据深度与 ML 能力解锁，2026-09-07 归档） | 只作历史实现与外部待证边界来源，不再领项；其第三/四轴结论原样继承。未完项 R39/R47/R50/G1/G2 已原编号承接进 V6.6 |
+| 上上一战线 | `docs/V6.4/list.md`（产品可用性与主链路修复，2026-08-14 归档） | 同上；更早的 `docs/V6.3/list.md` 中 `F1` 仍 `⏸`，不外推现场/发布结论 |
 | 数据库迁移 head | `v95` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v94 为 R43 生产证据快照阻断首因/维度只读投影，v95 为 R42 生命周期 `LEGACY_V1` 第五态与存量归一化。活动用户库与本轮开发临时库均以源码 head 为准，未把隔离测试库外推为生产现场结论 |
 | ML 服务端口 | `17765` | `src/main/bootstrap.ts` 与 `ml/server.py` |
 | 主应用 Electron 版本 | `43.2.0`（精确锁定） | 根 `package.json` 与 `package-lock.json` |
@@ -24,6 +24,23 @@
 | 构建 Node / npm 前置 | `24.14.1` / `11.11.0`（精确锁定） | 两项目 `engines`、`.nvmrc`、`.npmrc` 与 lock root metadata |
 | 常规完工门 | `npm run verify` | 根 `package.json` |
 | 发布门 | `npm run verify:release` | 根 `package.json` |
+
+## V6.6 第二轮独立复核（2026-09-08 晚，Claude Opus 5）
+
+- **`npm run test:v65-heavy` 整链落盘 `exit 0`——这是该链第一次全绿。** 此前它因 R52 登记的两处既存红（语料 `trust_score` 798<800、R41 依赖未拉起的在线 ML 侧车）恒红；R52 两处修复后**执行者按分级验证未复跑整链**，由本轮复核补跑。**修好上游后没有冒出任何从未执行的下游失败**（曾担心的「长链上游红＝下游没跑」本次未发生）。
+- **同轮坐实四个 ML 门此前从未在链里执行过**：`test:v66-r47-uq-determinism` / `-r53-windowed-metrics` / `-r55-boost-earlystop` / `-r57-log-encoding` 均挂在 `test:v65-heavy`（**不在 `verify:body`**，只经 `verify:nightly` → `test:v65-heavy` 进链），而该链此前恒红。本轮整链跑通后四门首次在链内产出收据：`TC66-R47-UQ-DETERMINISM GREEN`、`TC66-R53-WINDOWED-METRICS GREEN` + `(ui) 7/7`、`TC66-R55-BOOST-EARLYSTOP GREEN` + `(acceptance) 5/5`、`TC66-R57-LOG-ENCODING GREEN`。G1/G2 图谱门则确在 `verify:body` 内。
+- **复核确认的三条红线**（均为规格写死项，逐条查源码）：①R52 门槛 `trust_score:800` **一字未动**，只把夹具生成量 `expectedPredictionObservations` 由 800 调至 820（调门槛是放宽验收、调生成量是留余量，性质相反）；②R55 主模型 CV 与全量都用代表轮数 `_boost_rounds`、q10/q90 折外与全量都用上限轮数，**两条链各自同口径无错配**——分位数模型不跟随代表轮数是有意为之且给了实质理由（代表轮数来自平方误差目标的早停，移植到 pinball loss 没有依据）；③R53 的 `finite_sample_quantile` **未被改动**，组内仍是标准 split conformal，覆盖率保证未退化，组样本不足时回退全局并如实标 `global_fallback_group_unavailable`。
+- **R53 纠正了复核方给出的方向缺陷**：原方向建议「按最近 3/6/12 个月分层」，而这三个窗口是**嵌套**的（3⊂6⊂12），同一校准点会被多个组重复使用、组内覆盖论证不成立。实现改为要求**互斥**标签并加断言，且互斥性用**未经分组的入参计数**作独立基准（用分组结果自己证自己是恒真的）。
+- **R55 验收口径落地形态**：阻断写在 `model-registry-service`，判据 `if (!(r2 > 0))`（而非 `r2 <= 0`，故 `NaN` 同样被拦），覆盖注册/晋级/激活；「缺 R²」与「R² 不达标」是两条不同阻断原因，不混。
+
+## V6.6 独立复核实测（2026-09-08，Claude Opus 5；**复核方亲测部分与引用部分已分开标注**）
+
+- **本次复核亲自实跑并取得 exit 0 的门**：`test:v66-g1-graph-viz`（后端 exit 0 + UI `8/8`）、`test:v66-g2-graph-viz`（`TC66-GRAPH-VIZ-2 8/8`）、`test:v66-r47-uq-determinism`（`Ran 6 tests OK`，S1–S6 全过）。Electron 门一律用 `spawnSync(require('electron'), …)` 起——**PowerShell 直接跑 `electron xxx.js` 会得到 0 字节日志加假 exit 0**，本轮实测踩到过一次，差点把真反例误判成恒真。
+- **完整 `npm run verify` 复核方两次均未取得结论**，落盘退出码都是 `73`（`EXIT_ALREADY_RUNNING`）：第一次开头即被拒，第二次已获锁并跑到 6666 行后被并发进程夺锁。同期实测确有另一批 node/electron 在跑。**这是复核方与执行者的并发冲突，不构成对交付质量的否定结论**；完整门以执行者各任务完成记录中自行落盘回读的退出码为准。
+- **引自完成记录（非复核方亲测）**：G1 轮 `npm run verify` 落盘 exit 0、主回归 `通过 1164 / 失败 0 / 跳过 38`。
+- **复核确认成立的**：六个 `test:v66-*` 新门**全部接进 `verify:body`**（逐条 grep，无孤儿门）；R47 修复真实（`compute_time_decay_factors` 以池内最新样本为基准、全程不读时钟，残留 `datetime.now` 仅用于样本入池采集时刻，属数据属性而非训练基准）；G1 冻结的六态在服务端齐全、渲染层与新模块**全为映射无重新判定**，缺省回退 `NO_PREDICTION`；G1/G2 渲染层搬进 `src/renderer/pages/process-graph/uncertainty-propagation.js` 后 **UI 门跟着改为「段落断言读模块、接线断言读主文件」，未被拆分打瘫**（`readFileSync` 缺文件即抛，fail-loud）；R52/R53/R55 三项移交**全部落地**且带实测证据（R52 用 `git stash` 退回 HEAD 复跑确认与 R47 无关，R53 在代码留 `metric_weighted=false`）。
+- **反例经抽查非恒真**：R56 的 A 组是**负面对照**（代码加回但保持不可达 → 门绿），证明门守的是「不得出现虚假 holdout 验证证据」这一能力而非「那几行没了」；R47 主动如实标注 S1 对本 bug 无鉴别力，并另做反例 B 证明「删掉加权换确定性」这条捷径必须由 S6 拦。
+- **本轮复核补立** `R57`（GBK 控制台吞 ML 训练日志，`R²` 的 `\xb2`）。G1/G2 交付的是第一轴；**运行时可达轴两项均未作声明**，不得据 `✅` 宣称页面旅程可完成。四轴不变：现场 `NO_FIELD_CONCLUSION`，发布 No-Go。
 
 ## 最近一次完整实测（V6.5 R1–R10 第三轮复核收口，2026-08-15）
 

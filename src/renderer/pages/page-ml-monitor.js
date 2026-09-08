@@ -966,6 +966,8 @@ async function mlRefreshTrainStatus() {
         rows: _metricsRows,
         opts: { minWidth: 600 }
       });
+      // R53：上表是历史全部样本混在一起的数；再给一段按新旧切开的分层视图。
+      html += _mlWindowedMetricsSection(s.metrics);
     }
 
     statusEl.innerHTML = html;
@@ -2951,6 +2953,86 @@ async function _mlTrustScoreFactReportHtml() {
   return '<div class="gw-card" style="padding:10px;margin-top:10px;border-left:3px solid var(--accent)"><div style="font-weight:700">' + escapeHtml(t('执行反馈分箱事实报告')) + '</div><div class="text-xs text-gray-500" style="margin:4px 0 8px">' + escapeHtml(t('TrustScore 是可信度指标，不是概率校准。严格区间命中和专家采纳仅汇总已闭环任务的事实。')) + '</div><div class="table-wrap"><table class="data-table"><thead><tr><th>' + escapeHtml(t('评分分箱')) + '</th><th>' + escapeHtml(t('样本')) + '</th><th>' + escapeHtml(t('平均 TrustScore')) + '</th><th>' + escapeHtml(t('严格区间命中')) + '</th><th>' + escapeHtml(t('专家采纳率')) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div><div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(adequacy) + ' · ' + escapeHtml(t('已评分任务 {n}，具备实测结果 {outcomeN}，具备专家决策 {adoptionN}', { n: report.scored_task_count || 0, outcomeN: report.outcome_task_count || 0, adoptionN: report.adoption_task_count || 0 })) + '</div></div>';
 }
 
+/**
+ * V6.6 R53：分层评分（最近 3 / 6 / 12 个月的 MAE / R²）。
+ *
+ * 与上方"模型指标"表是同一批折外预测，区别只在取哪些行；窗口是累计的（互相包含），
+ * 只作描述性对比，**不承载覆盖率保证**——这句必须写在界面上，不能让读者自己推断。
+ * @param {object} metrics 训练状态里的 metrics（{target: {...}}）
+ */
+function _mlWindowedMetricsSection(metrics) {
+  var names = { RECENT_3M: t('最近 3 个月'), RECENT_6M: t('最近 6 个月'), RECENT_12M: t('最近 12 个月'), ALL: t('全部历史样本') };
+  var rows = [];
+  Object.entries(metrics || {}).forEach(function(entry) {
+    var target = entry[0];
+    var payload = entry[1] && entry[1].windowed_metrics;
+    if (!payload || !Array.isArray(payload.windows)) return;
+    payload.windows.forEach(function(w) {
+      if (!w || !w.window) return;
+      rows.push({
+        target: target,
+        windowLabel: names[w.window] || w.window,
+        n: parseInt(String(w.n == null ? 0 : w.n), 10) || 0,
+        mae: w.mae,
+        r2: w.r2,
+        available: w.status === 'available'
+      });
+    });
+  });
+  if (!rows.length) return '';
+  return '<div class="section-title" style="margin:10px 0 4px">' + escapeHtml(t('分时间窗评分（按样本新旧切开）')) + '</div>'
+    + '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">'
+    + escapeHtml(t('与上表同一批折外预测，只是按样本采集时间分段各算一次；同样不按新旧加权。时间窗互相包含，仅供对比，不构成区间覆盖保证；采集时间未知的样本不计入任何近期窗。'))
+    + '</div>'
+    + gwDataTable({
+      columns: [
+        { key: 'target', label: t('目标'), render: function(r) { return _mlFieldLabel(r.target); } },
+        { key: 'windowLabel', label: t('时间窗'), render: function(r) { return escapeHtml(r.windowLabel); } },
+        { key: 'n', label: t('样本'), mono: true },
+        { key: 'mae', label: 'MAE', mono: true, render: function(r) { return r.available ? fmtNum(r.mae, { decimals: 4 }) : escapeHtml(t('样本不足')); } },
+        { key: 'r2', label: 'R²', mono: true, render: function(r) { return r.available ? fmtNum(r.r2, { decimals: 4 }) : escapeHtml(t('样本不足')); } }
+      ],
+      rows: rows,
+      opts: { minWidth: 520 }
+    });
+}
+
+/**
+ * V6.6 R53：把「最近这段时间覆盖得怎么样」用人话说出来。
+ *
+ * 三条纪律（对应 CLAUDE.md 规则 14 的 UX 公约）：
+ *  · **人语**——窗口代号 `W0_3M` 之类不上界面，说成「最近 3 个月」；
+ *  · **禁裸 JSON**——只取需要的字段拼中文句子，绝不把报告对象 stringify 甩给用户；
+ *  · **不许编**——样本不足的窗如实说"样本不足，用的是全局边际"，不冒充近期保证。
+ * @param {object} report interval_calibration.time_windows（可能不存在）
+ */
+function _mlTimeWindowCoverageRows(report) {
+  if (!report || typeof report !== 'object' || !report.windows || typeof report.windows !== 'object') return '';
+  var names = {
+    W0_3M: t('最近 3 个月'),
+    W3_6M: t('3–6 个月前'),
+    W6_12M: t('6–12 个月前'),
+    W12M_PLUS: t('12 个月以前'),
+    AGE_UNKNOWN: t('采集时间未知')
+  };
+  var order = ['W0_3M', 'W3_6M', 'W6_12M', 'W12M_PLUS', 'AGE_UNKNOWN'];
+  var parts = order.filter(function(key) { return report.windows[key]; }).map(function(key) {
+    var entry = report.windows[key] || {};
+    var available = entry.status === 'available';
+    var empirical = _mlCalibrationPct(entry.empirical_coverage);
+    var calibrationN = parseInt(String(entry.calibration_n == null ? 0 : entry.calibration_n), 10) || 0;
+    var evaluationN = parseInt(String(entry.evaluation_n == null ? 0 : entry.evaluation_n), 10) || 0;
+    var text = available
+      ? t('{window}：实测覆盖 {empirical}%（本窗独立校准 n={calibrationN}，评估 n={evaluationN}）', { window: names[key] || key, empirical: empirical == null ? '—' : empirical, calibrationN: calibrationN, evaluationN: evaluationN })
+      : t('{window}：本窗校准样本不足（n={calibrationN}），未声明本窗覆盖保证，改用全局边际', { window: names[key] || key, calibrationN: calibrationN });
+    return '<div style="padding:3px 0"><span class="gw-tag ' + (available ? 'tag-success' : 'tag-warning') + '" style="white-space:normal;line-height:1.5">' + escapeHtml(text) + '</span></div>';
+  });
+  if (!parts.length) return '';
+  return '<div style="margin-top:6px"><div style="font-weight:600">' + escapeHtml(t('分时间窗覆盖率')) + '</div>'
+    + '<div class="text-xs text-gray-500" style="margin:2px 0 4px">' + escapeHtml(t('每个时间窗各自用本窗校准样本单独计算，窗口互不重叠；这里只是分层查看，不改变预测时实际使用的区间。')) + '</div>'
+    + parts.join('') + '</div>';
+}
+
 function _mlIntervalCalibrationSummary(predictions) {
   var rows = (predictions || []).filter(function(p) { return p && p.interval_calibration && typeof p.interval_calibration === 'object'; }).map(function(p) {
     var cal = p.interval_calibration || {};
@@ -2963,10 +3045,14 @@ function _mlIntervalCalibrationSummary(predictions) {
     var evidence = available
       ? t('名义 {nominal}% · 实测 {empirical}% · 校准 n={calibrationN} / 评估 n={evaluationN}', { nominal: nominal == null ? '—' : nominal, empirical: empirical == null ? '—' : empirical, calibrationN: calibrationN, evaluationN: evaluationN })
       : t('不可用（校准 n={calibrationN} / 评估 n={evaluationN}）；样本不足时不生成覆盖率结论。', { calibrationN: calibrationN, evaluationN: evaluationN });
-    return '<div style="display:grid;grid-template-columns:minmax(120px,1fr) minmax(260px,2fr);gap:10px;padding:7px 0;border-top:1px solid var(--border);align-items:center"><span>' + label + '</span><span class="gw-tag ' + (available ? 'tag-success' : 'tag-warning') + '" style="white-space:normal;line-height:1.5">' + escapeHtml(evidence) + '</span></div>';
+    return '<div style="display:grid;grid-template-columns:minmax(120px,1fr) minmax(260px,2fr);gap:10px;padding:7px 0;border-top:1px solid var(--border);align-items:center"><span>' + label + '</span><span class="gw-tag ' + (available ? 'tag-success' : 'tag-warning') + '" style="white-space:normal;line-height:1.5">' + escapeHtml(evidence) + '</span></div>'
+      + _mlTimeWindowCoverageRows(cal.time_windows);
   });
   if (!rows.length) return '';
-  return '<div class="gw-card" style="padding:10px;margin:0 0 10px;border-left:3px solid var(--accent)"><div style="font-weight:700;margin-bottom:4px">' + escapeHtml(t('保形区间校准证据')) + '</div><div class="text-xs text-gray-500" style="margin-bottom:5px">' + escapeHtml(t('实测覆盖率来自与校准集合隔离的评估样本；不可用不表示覆盖率为零，而是证据不足。')) + '</div>' + rows.join('') + '</div>';
+  return '<div class="gw-card" style="padding:10px;margin:0 0 10px;border-left:3px solid var(--accent)"><div style="font-weight:700;margin-bottom:4px">' + escapeHtml(t('保形区间校准证据')) + '</div><div class="text-xs text-gray-500" style="margin-bottom:5px">' + escapeHtml(t('实测覆盖率来自与校准集合隔离的评估样本；不可用不表示覆盖率为零，而是证据不足。')) + '</div>'
+    // R53：`metric_weighted=false` 的含义写成人话，不让用户从字段名去猜。
+    + '<div class="text-xs text-gray-500" style="margin-bottom:5px">' + escapeHtml(t('这里的覆盖率不按样本新旧加权，描述的是历史全部样本混在一起的表现；想看最近这批制程，请读下面按时间窗分层的数字。')) + '</div>'
+    + rows.join('') + '</div>';
 }
 
 /**

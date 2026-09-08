@@ -760,7 +760,7 @@ app.whenReady().then(async () => {
   });
 
   await runH1QualityGate({
-    R, testDir, path, fs, C,
+    R, testDir, path, fs, dbMod, graphRepo, C,
     section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
   });
 

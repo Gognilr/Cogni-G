@@ -2,7 +2,29 @@
 # 共享层：ML 依赖导入、统一预测包装、PLS 组件选择、数值工具、特征行提取。
 import math
 import os
+import sys
 import time
+
+
+def ensure_utf8_stdio():
+    """R57：Windows 中文控制台默认 stdout/stderr 编码为 GBK(cp936)，训练日志里若含
+    GBK 之外的字符（如上标 `²`、`°C`、特殊符号等）会触发 UnicodeEncodeError，该异常
+    冒泡后把真实提示吞掉、只留一段 traceback（问题#9 曾在 server.py 顶部单独修过一次，
+    但 engines.training / engines.common 会被 server.py 以外的入口直接导入——例如本仓库
+    的 test/v66-r47-uq-determinism.py 直接 `import engines.training`，从不加载
+    server.py——那些入口此前没有这层保护）。
+
+    engines.common 是 training / predict / server 等入口共同的最早导入点，唯一入口
+    放在这里、在模块加载时立即执行一次，覆盖所有直接或间接导入路径。errors='backslashreplace'
+    只降级不可编码的单个字符，不吞整条日志、不改动日志文本本身。"""
+    for _stream in ('stdout', 'stderr'):
+        try:
+            getattr(sys, _stream).reconfigure(encoding='utf-8', errors='backslashreplace')
+        except Exception:
+            pass
+
+
+ensure_utf8_stdio()
 
 # 模型目录：engines/ 上一级 = ml/（与拆分前 server.py 同目录语义一致；
 # PyInstaller 冻结模式下 dirname(dirname(__file__)) 同样解析到解包根目录）。
@@ -194,13 +216,22 @@ def _spearman_rho(np, a, b):
 
 
 def _search_xgb_hyperparams(np, xgb, X_t, y_t, kf, mae_fn, base_params,
-                             mono_constraints=None, n_trials=30, time_budget_s=60.0, seed=42):
+                             mono_constraints=None, n_trials=30, time_budget_s=60.0, seed=42,
+                             sample_weight=None, num_boost_round=200):
     """P6-3 超参轻量搜索：random search + KFold CV-MAE 选优（仅 XGBoost）。
 
     复用调用方传入的 kf（KFold(shuffle=True, random_state=整数) 在重复 .split()
     时产生完全相同的折分），使搜索阶段与正式 CV 阶段评估口径一致、可比。
-    每个候选用较小的 num_boost_round=100/early_stopping_rounds=15 评估以控速。
-    时间预算 60s：每轮试验前检查累计耗时，超出则提前结束并返回当前最优。
+
+    R54：候选评估原来用 `num_boost_round=100 + early_stopping_rounds=15` 控速，
+    而上线模型是 200 轮不早停——于是选出来的超参是“另一个估计器的最优”。
+    现在轮数由调用方传入、与最终模型同值，且不早停。控速改由时间预算承担：
+    每轮试验前检查累计耗时，超出则提前结束并返回当前最优（实际评估了几组由
+    `n_evaluated` 如实上报）。**宁可少评几组，不能评错对象。**
+
+    R51：`sample_weight` 必须与正式 CV 折及最终全量模型同口径。搜索期不带权、
+    上线带权，等于把另一个估计器的最优超参套到实际估计器上。评分（mae_fn）
+    仍不带权，与调用方的口径一致。
 
     返回 (best_overrides, best_mae, n_evaluated, elapsed_s)；
     best_overrides 为空 dict 表示未找到/未执行搜索（调用方应保持 base_params 不变）。
@@ -233,11 +264,10 @@ def _search_xgb_hyperparams(np, xgb, X_t, y_t, kf, mae_fn, base_params,
             params['monotone_constraints'] = mono_constraints
         fold_maes = []
         for tr_idx, vl_idx in kf.split(X_t):
-            _dtr = xgb.DMatrix(X_t[tr_idx], label=y_t[tr_idx])
+            _dtr = xgb.DMatrix(X_t[tr_idx], label=y_t[tr_idx],
+                               weight=None if sample_weight is None else sample_weight[tr_idx])
             _dvl = xgb.DMatrix(X_t[vl_idx], label=y_t[vl_idx])
-            _b = xgb.train(params, _dtr, num_boost_round=100,
-                           evals=[(_dtr, 'tr'), (_dvl, 'vl')],
-                           early_stopping_rounds=15, verbose_eval=False)
+            _b = xgb.train(params, _dtr, num_boost_round=num_boost_round, verbose_eval=False)
             fold_maes.append(float(mae_fn(y_t[vl_idx], _b.predict(_dvl))))
         n_evaluated += 1
         trial_mae = float(np.mean(fold_maes))

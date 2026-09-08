@@ -7,21 +7,19 @@
 import json
 import math
 import os
-import sys
 import time
 import threading
 import traceback
 from http.server import HTTPServer, ThreadingHTTPServer, BaseHTTPRequestHandler
 
-# 问题#9：Windows 中文控制台默认 stdout 编码为 GBK(cp936)，训练日志里若含 GBK 之外的字符
-# （如上标 ²/°C/特征名等）会触发 UnicodeEncodeError（"'gbk' codec can't encode character"），
-# 该异常会冒泡成"训练失败"——尽管训练其实已成功。这里把 stdout/stderr 强制为 UTF-8 并对
-# 不可编码字符降级处理，杜绝日志打印掀翻训练流程。
-for _stream in ('stdout', 'stderr'):
-    try:
-        getattr(sys, _stream).reconfigure(encoding='utf-8', errors='backslashreplace')
-    except Exception:
-        pass
+# 问题#9/R57：Windows 中文控制台默认 stdout 编码为 GBK(cp936)，训练日志里若含 GBK 之外的
+# 字符（如上标 ²/°C/特征名等）会触发 UnicodeEncodeError（"'gbk' codec can't encode
+# character"），该异常会冒泡成"训练失败"——尽管训练其实已成功。唯一入口下沉到
+# engines.common.ensure_utf8_stdio（R57：该函数在模块加载时即自动执行一次，覆盖
+# server.py 以外直接 import engines.training/common 的路径，例如测试），这里显式再
+# 调一次只为让 server.py 自己更早的输出也受保护，调用是幂等的。
+from engines.common import ensure_utf8_stdio
+ensure_utf8_stdio()
 
 # 默认 17765：避开 Windows 动态/Hyper-V 保留端口段（6944–8380 等会令 bind 报 WinError 10013）。
 # 主进程（bootstrap.ts）会通过 ML_PORT 环境变量注入同一端口，此默认值仅用于手动直跑。

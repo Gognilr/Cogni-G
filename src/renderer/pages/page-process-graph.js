@@ -54,6 +54,7 @@ function _pgCanApplyOverlayResponse(request, current) {
 }
 // V6.2 W3：根因证据路径请求单独失效，切快照/工艺/离页后的迟到响应不得覆盖当前分析。
 var _pgRootCauseRequestGeneration = 0;
+var _pgOverlayData = null;   // G2：落图普查与桑基定尺的 field→node 索引来源
 function _pgInvalidateRootCauseRequest() { _pgRootCauseRequestGeneration += 1; return _pgRootCauseRequestGeneration; }
 async function _pgLoadFlowAnimFlag() {
   try { var vResult = await window.api.settingsControl.getPreference('graph_flow_animation'); var v = vResult && vResult.ok ? vResult.data : vResult; _pgFlowAnim = (v !== '0'); }
@@ -811,7 +812,7 @@ function _pgRenderOverlayDetails(data) {
     return '<tr><td>' + escapeHtml(String(edge.flow_field_code || t('未绑定流量字段'))) + '</td><td>' + escapeHtml(edge.reconciliation_adjustment == null ? t('不可用') : String(edge.reconciliation_adjustment)) + '</td><td>' + escapeHtml(edge.reconciliation_residual == null ? t('不可用') : String(edge.reconciliation_residual)) + '</td><td>' + escapeHtml(edge.reconciliation_residual_zscore == null ? t('不可用') : String(edge.reconciliation_residual_zscore)) + '</td></tr>';
   }).join('');
   host.innerHTML = '<div style="font-weight:600;margin-bottom:6px">' + escapeHtml(t('证据快照 {snapshot}', { snapshot: authority.snapshot_id || t('未知') })) + '</div>' +
-    '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('主指标字段')) + '</th><th>' + escapeHtml(t('值与单位')) + '</th><th>' + escapeHtml(t('角色')) + '</th><th>' + escapeHtml(t('质量')) + '</th><th>' + escapeHtml(t('观测时间')) + '</th><th>' + escapeHtml(t('黄金差值')) + '</th><th>' + escapeHtml(t('标准化偏差')) + '</th></tr></thead><tbody>' + (slotRows || '<tr><td colspan="7">' + escapeHtml(t('没有可显示的主指标')) + '</td></tr>') + '</tbody></table></div>' +
+    '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('主指标字段')) + '</th><th>' + escapeHtml(t('值与单位')) + '</th><th>' + escapeHtml(t('角色')) + '</th><th>' + escapeHtml(t('质量')) + '</th><th>' + escapeHtml(t('观测时间')) + '</th><th>' + escapeHtml(t('黄金差值')) + '</th><th>' + escapeHtml(t('标准化偏差')) + '</th></tr></thead><tbody>' + (slotRows || '<tr><td colspan="7">' + escapeHtml(t('没有可显示的主指标')) + '</td></tr>') + '</tbody></table></div>' + _pgUncertaintyPanelHtml(data) + _pgSankeyDeclarationHtml(_pgSankeyEdgeScales(data.edges)) +
     '<div style="font-weight:600;margin:8px 0 6px">' + escapeHtml(t('边协调事实')) + '</div><div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('流量字段')) + '</th><th>' + escapeHtml(t('协调调整量')) + '</th><th>' + escapeHtml(t('正式残差')) + '</th><th>' + escapeHtml(t('残差标准分')) + '</th></tr></thead><tbody>' + (edgeRows || '<tr><td colspan="4">' + escapeHtml(t('没有已引用的协调运行')) + '</td></tr>') + '</tbody></table></div>';
   host.style.display = '';
 }
@@ -905,9 +906,9 @@ function _pgClearReplayPanel(message) {
   _pgApplyViewMode();
 }
 
-function _pgRootCauseEvidenceLinkHtml(link) {
+function _pgRootCauseEvidenceLinkHtml(link, blockedCodes) {
   var strength = link && link.strength != null ? String(link.strength) : t('未声明');
-  var lag = link && link.lag_seconds != null ? String(link.lag_seconds) : t('未声明');
+  var lag = _pgRcaLagText(link, blockedCodes);
   return '<tr><td>' + escapeHtml(String(link.evidence_type || '')) + '</td>' +
     '<td>' + escapeHtml(String(link.claim_level || '')) + '</td>' +
     '<td>' + escapeHtml(strength + ' · ' + String(link.strength_semantics || '')) + '</td>' +
@@ -924,6 +925,7 @@ function _pgRenderRootCausePath(result) {
   var data = result && result.data ? result.data : result;
   if (!data) return;
   var summary = data.evidence_summary || {};
+  var blockedCodes = (Array.isArray(data.blocked_reasons) ? data.blocked_reasons : []).map(function (reason) { return String(reason.code || ''); });
   var paths = Array.isArray(data.paths) ? data.paths : [];
   var pathHtml = paths.map(function(path, index) {
     var nodes = Array.isArray(path.nodes) ? path.nodes : [];
@@ -934,7 +936,7 @@ function _pgRenderRootCausePath(result) {
         ' <span style="font-weight:400;color:var(--color-text-muted,#5C6A7F)">[' + escapeHtml(String(path.claim_level || '')) + ']</span></div>' +
       '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#94A1B5);margin-bottom:5px">' + nodeLine + '</div>' +
       '<table class="data-table" style="font-size:calc(10px * var(--font-scale));width:100%"><thead><tr><th>' + t('证据类型') + '</th><th>' + t('等级') + '</th><th>' + t('强度') + '</th><th>' + t('时滞') + '</th><th>' + t('证据数') + '</th><th>' + t('解释') + '</th></tr></thead><tbody>' +
-        links.map(_pgRootCauseEvidenceLinkHtml).join('') + '</tbody></table>' +
+        links.map(function (link) { return _pgRootCauseEvidenceLinkHtml(link, blockedCodes); }).join('') + '</tbody></table>' +
       '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:5px">' + escapeHtml(String(path.statement || '')) + '</div></div>';
   }).join('');
   var eventRows = (Array.isArray(data.events) ? data.events : []).map(function(event) {
@@ -943,7 +945,10 @@ function _pgRenderRootCausePath(result) {
   var modelRows = (Array.isArray(data.model_attributions) ? data.model_attributions : []).map(function(item) {
     return '<tr><td>' + escapeHtml(String(item.feature_ref || '')) + '</td><td>' + escapeHtml(String(item.feature_name || '')) + '</td><td>' + escapeHtml(String(item.shap_value == null ? t('未声明') : item.shap_value)) + '</td><td>' + escapeHtml(String(item.direction || '')) + '</td><td>' + escapeHtml(String(item.claim_level || '')) + '</td><td>' + escapeHtml(String(item.statement || '')) + '</td></tr>';
   }).join('');
-  var causalRows = (Array.isArray(data.causal_evidence) ? data.causal_evidence : []).map(_pgRootCauseEvidenceLinkHtml).join('');
+  var causalRows = (Array.isArray(data.causal_evidence) ? data.causal_evidence : []).map(function (link) { return _pgRootCauseEvidenceLinkHtml(link, blockedCodes); }).join('');
+  // G2：把路径画到图上（静态高亮 + 序号），并把 field→node 落图普查摊开。
+  var highlighted = _pgApplyRootCausePathHighlight(data);
+  var census = _pgRcaMappingCensus(data, _pgOverlayData);
   var blocked = (Array.isArray(data.blocked_reasons) ? data.blocked_reasons : []).map(function(reason) {
     return '<li>' + escapeHtml(String(reason.code || '')) + '：' + escapeHtml(String(reason.message || '')) + '</li>';
   }).join('');
@@ -952,6 +957,9 @@ function _pgRenderRootCausePath(result) {
     '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#94A1B5);margin-bottom:6px">' +
       escapeHtml(t('结构边 {structural} · 事件 {events} · 规则 {rules} · SHAP {model} · 统计 {statistical} · 待验证因果 {causal} · 已验证因果 {validated}', { structural: summary.structural_links || 0, events: summary.observed_events || 0, rules: summary.related_rules || 0, model: summary.model_attributions || 0, statistical: summary.statistical_links || 0, causal: summary.causal_hypotheses || 0, validated: summary.causal_validated || 0 })) +
     '</div>' +
+    _pgRcaLegendHtml() +
+    '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary)">' +
+      escapeHtml(t('已在图上点亮 {count} 个节点，序号即传播顺序（静态，不依赖动画）。', { count: highlighted })) + '</div>' +
     (pathHtml || '<div style="padding:8px;color:var(--color-text-muted,#5C6A7F)">' + t('没有可展开的上下游结构路径') + '</div>') +
     '<div style="font-weight:600;margin:10px 0 5px">' + t('事件观察') + '</div>' +
     '<table class="data-table" style="font-size:calc(10px * var(--font-scale));width:100%"><thead><tr><th>' + t('开始') + '</th><th>' + t('类型') + '</th><th>' + t('严重度') + '</th><th>' + t('来源') + '</th><th>' + t('等级') + '</th></tr></thead><tbody>' + (eventRows || '<tr><td colspan="5">' + t('快照内没有事件') + '</td></tr>') + '</tbody></table>' +
@@ -959,6 +967,7 @@ function _pgRenderRootCausePath(result) {
     '<table class="data-table" style="font-size:calc(10px * var(--font-scale));width:100%"><thead><tr><th>' + t('字段') + '</th><th>' + t('名称') + '</th><th>' + t('SHAP') + '</th><th>' + t('方向') + '</th><th>' + t('等级') + '</th><th>' + t('解释') + '</th></tr></thead><tbody>' + (modelRows || '<tr><td colspan="6">' + t('没有可用 SHAP 归因') + '</td></tr>') + '</tbody></table>' +
     '<div style="font-weight:600;margin:10px 0 5px">' + t('因果/统计证据') + '</div>' +
     '<table class="data-table" style="font-size:calc(10px * var(--font-scale));width:100%"><thead><tr><th>' + t('证据类型') + '</th><th>' + t('等级') + '</th><th>' + t('强度') + '</th><th>' + t('时滞') + '</th><th>' + t('证据数') + '</th><th>' + t('解释') + '</th></tr></thead><tbody>' + (causalRows || '<tr><td colspan="6">' + t('没有带作用域的因果证据；不得作已验证因果结论') + '</td></tr>') + '</tbody></table>' +
+    _pgRcaMappingHtml(census) +
     (blocked ? '<div style="font-weight:600;margin:10px 0 5px;color:var(--color-status-warning,#F59E0B)">' + t('阻断/降级项') + '</div><ul style="margin:0;padding-left:18px;font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)">' + blocked + '</ul>' : '');
   panel.style.display = 'inline-flex';
   _pgApplyViewMode();
@@ -966,6 +975,7 @@ function _pgRenderRootCausePath(result) {
 
 function _pgClearRootCausePath(message) {
   _pgInvalidateRootCauseRequest();
+  _pgClearRootCausePathHighlight();
   var panel = document.getElementById('pgRootCausePanel');
   var host = document.getElementById('pgRootCauseDetails');
   var status = document.getElementById('pgRootCauseStatus');
@@ -1094,7 +1104,11 @@ window.pgLoadDataOverlay = async function () {
     if (!r || !r.ok || !data || !data.available) { var message = (data && data.declaration) || gwApiErr(r, t('证据快照叠加不可用')); _pgOverlayStatus(message); showToast(message, 'warning'); return; }
     var maxFlow = Math.max.apply(null, data.edges.map(function(e){ return Number(e.flow_value) || 0; }).filter(function(v){ return v > 0; }).concat([1]));
     var rendered = 0;
-    data.nodes.forEach(function(n) { var cell = _pgGraph && _pgGraph.getCellById(n.node_id); var slot = _pgPrimaryMetricSlot(n); if (!cell || !slot) return; var d = cell.getData() || {}; var label = _pgNodeLabelText(d) + '\n' + String(slot.field_name || slot.field_code || t('主指标')) + ' ' + _pgFormatOverlayQuantity(slot, slot.value) + '\n[' + String(slot.role || slot.slot || t('未知')) + ' · ' + String((slot.quality && slot.quality.value_status) || t('未知')) + ']'; cell.attr('body/fill', _pgOverlayColor(slot, data.batch && data.batch.quality_grade)); cell.attr('body/strokeWidth', 3); cell.attr('label/text', label); rendered += 1; });
+    var uqRuntime = _pgUncertaintyRuntime(data);
+    data.nodes.forEach(function(n) { var cell = _pgGraph && _pgGraph.getCellById(n.node_id); var slot = _pgPrimaryMetricSlot(n); if (!cell || !slot) return; var d = cell.getData() || {}; var label = _pgNodeLabelText(d) + '\n' + String(slot.field_name || slot.field_code || t('主指标')) + ' ' + _pgFormatOverlayQuantity(slot, slot.value) + '\n[' + String(slot.role || slot.slot || t('未知')) + ' · ' + String((slot.quality && slot.quality.value_status) || t('未知')) + ']' + _pgUncertaintyLabelLine(slot.uncertainty, slot, uqRuntime); cell.attr('body/fill', _pgOverlayColor(slot, data.batch && data.batch.quality_grade)); cell.attr('body/strokeWidth', 3); cell.attr('label/text', label); rendered += 1; });
+    _pgApplyUncertaintyBadges(data);
+    _pgOverlayData = data;
+    var sankey = _pgApplySankeyEdges(data);
     data.edges.forEach(function(e) { var cell = _pgGraph && _pgGraph.getCellById(e.edge_id); if (!cell || e.flow_value == null) return; var width = 1.5 + 7 * Math.min(1, Math.abs(Number(e.flow_value)) / maxFlow); var color = _pgAdjustmentColor(e.reconciliation_adjustment); cell.attr('line/stroke', color); cell.attr('line/strokeWidth', width); cell.attr('line/targetMarker/fill', color); cell.setData(Object.assign({}, cell.getData() || {}, { overlay_flow_value: e.flow_value, reconciliation_adjustment: e.reconciliation_adjustment, reconciliation_residual: e.reconciliation_residual, reconciliation_residual_zscore: e.reconciliation_residual_zscore, reconciliation_status: e.reconciliation_status })); });
     var status = document.getElementById('pgStatsLabel'); if (status) status.textContent = _pgOverlaySummary(data, rendered);
     _pgRenderOverlayDetails(data);
@@ -1103,7 +1117,7 @@ window.pgLoadDataOverlay = async function () {
     await _pgLoadReplayTimeline(snapshotId);
   } catch (e) { if (generation !== _pgOverlayRequestGeneration) return; var error = t('证据快照叠加加载失败：') + String(e); _pgOverlayStatus(error); showToast(error, 'error'); }
 };
-window.pgClearDataOverlay = function () { _pgInvalidateOverlayRequest(); _pgInvalidateReplayRequest(); _pgOverlaySnapshotId = null; var btn = document.getElementById('pgClearOverlayBtn'); if (btn) btn.style.display = 'none'; var detail = document.getElementById('pgOverlayDetails'); if (detail) { detail.innerHTML = ''; detail.style.display = 'none'; } _pgClearReplayPanel(); _pgClearRootCausePath(); _pgOverlayStatus(t('已清除证据快照叠加')); _pgLoadAndRender(); };
+window.pgClearDataOverlay = function () { _pgInvalidateOverlayRequest(); _pgInvalidateReplayRequest(); _pgClearUncertaintyBadges(); _pgClearRootCausePathHighlight(); _pgOverlayData = null; _pgOverlaySnapshotId = null; var btn = document.getElementById('pgClearOverlayBtn'); if (btn) btn.style.display = 'none'; var detail = document.getElementById('pgOverlayDetails'); if (detail) { detail.innerHTML = ''; detail.style.display = 'none'; } _pgClearReplayPanel(); _pgClearRootCausePath(); _pgOverlayStatus(t('已清除证据快照叠加')); _pgLoadAndRender(); };
 
 // ── V6.2 W5：子图选择与受控建任务 ───────────────────────────────────────────
 function _pgApplySubgraphSelection() {

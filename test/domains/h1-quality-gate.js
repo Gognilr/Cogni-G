@@ -2,7 +2,7 @@
 
 /** V6.3 Q1：V6.0 H1 数据质量门与 DF2 病理逐项断言领域。 */
 async function run({
-  R, testDir, path, fs, C,
+  R, testDir, path, fs, dbMod, graphRepo, C,
   section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
 }) {
   section('SH1 · V6.0 H1 数据质量门（八维检查 + §D2 四探测器 + 评级 A/D + 落库 + DF2 病理逐项断言）');
@@ -140,6 +140,20 @@ async function run({
         assertEq(a1.events.length, a2.events.length, '事件数应一致');
         assertEq(JSON.stringify(a1.events.map(e => [e.eventType, e.severity, e.message])),
                  JSON.stringify(a2.events.map(e => [e.eventType, e.severity, e.message])), '事件逐条应一致');
+      });
+
+      // ── R50 反例锚点：落库段依赖注入健全性 ──────────────────────────────────
+      // 历史 bug：run-tests.js 调 runH1QualityGate({...}) 没传 dbMod/graphRepo，
+      // 本文件 run({...}) 的参数解构也没列它们——下面 `dbMod.initDatabase()` 引用
+      // 一个未声明标识符必抛 ReferenceError，被紧跟着的 try/catch 吞成一条警告，
+      // SH1-15~17（落库往返 + loadFieldMeta）整段静默 skip，从未真正执行过。
+      // 这条断言把"依赖没注入"（硬失败，不该被吞）和"依赖已注入但建库真的失败"
+      // （环境问题，仍走下面 try/catch → skip）分开，防止同类回归再次被 skip 掩盖。
+      await t('SH1-0 落库段依赖注入：runH1QualityGate 必须收到 dbMod/graphRepo（R50 反例锚点）', () => {
+        assert(typeof dbMod !== 'undefined' && dbMod && typeof dbMod.initDatabase === 'function',
+          'dbMod 未注入或缺 initDatabase：检查 run-tests.js 调 runH1QualityGate({...}) 与本文件 run({...}) 的参数解构是否都传了 dbMod（R50）');
+        assert(typeof graphRepo !== 'undefined' && graphRepo && typeof graphRepo.upsertField === 'function',
+          'graphRepo 未注入或缺 upsertField：同上，SH1-15 loadFieldMeta 依赖 graphRepo.upsertField（R50）');
       });
 
       // ── 落库往返 + loadFieldMeta（用专属 fixture 库；SV45/SB1 已用 initDatabase 切换过单例，

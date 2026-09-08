@@ -425,6 +425,292 @@ function compareGoldenCohort(
   };
 }
 
+// ── G1 · 不确定性上图（V6.6）────────────────────────────────────────────────
+//
+// 冻结口径见 docs/工艺图谱可视化增强方案.md §9（G2 只读）。三条纪律先于代码：
+//
+//  ① **区间宽度只有除以该字段量程后才可跨字段比较。** 活动库实测：四个已绑定
+//     测点的预测区间原始宽度**全是 0.04**，归一化后分别是 0.16% / 1.60% /
+//     4.00% / 66.67%——同一个数字差 400 倍。直接画原始宽度等于画噪声。
+//  ② **量程与区间必须证明同单位才能相除。** 与本文件 compareGolden 同纪律：
+//     单位不同一时先走 industrialQuantityService 转换，转换不了就失效关闭，
+//     不拿两个不同单位的数硬除。
+//  ③ **OOD 是「这一次预测」的属性，不是某个字段的属性；** 而快照里
+//     consumer_refs.evidence_gate.ood 是**模型资格期的 OOD 率**（另一件事）。
+//     两者分开投影、分别标注，不合并成一个"绿灯"。
+//
+// 视觉分档阈值：仅用于把宽度分成"窄/宽"两桶给渲染层配色，**不是覆盖率保证**，
+// 也不参与任何统计结论。R53 未落地前，任何"区间覆盖 90%"的叙述只对历史混合
+// 分布成立，本层不得复述。
+const UNCERTAINTY_NARROW_NORMALIZED_WIDTH = 0.10;
+
+type UncertaintyState =
+  | 'INTERVAL_NARROW'
+  | 'INTERVAL_WIDE'
+  | 'INTERVAL_WIDER_THAN_RANGE'
+  | 'POINT_ESTIMATE_ONLY'
+  | 'NOT_NORMALIZABLE'
+  | 'NO_PREDICTION';
+
+type NormalizationStatus =
+  | 'AVAILABLE'
+  | 'RANGE_UNAVAILABLE'
+  | 'BLOCKED_UNIT_MISMATCH'
+  | 'UNIT_UNPROVEN'
+  | 'NO_INTERVAL';
+
+interface FieldPrediction {
+  predicted_value: number | null;
+  interval_low: number | null;
+  interval_high: number | null;
+  source: 'PREDICTION_OBSERVATION' | 'ML_CONFORMAL' | 'ML_QUANTILE' | 'ML_POINT_ESTIMATE';
+  method: string | null;
+  calibration: unknown;
+  lineage: 'SNAPSHOT_LINEAGE_PINNED' | 'TASK_SCOPED_NOT_PINNED';
+}
+
+interface UncertaintyContext {
+  predictions: Map<string, FieldPrediction>;
+  runtime: Record<string, unknown>;
+  qualification: Record<string, unknown> | null;
+  pinned_evidence_ids: string[];
+  diagnostic_codes: string[];
+}
+
+/** 归一化的 OOD 词表。predict.py 用 in_dist/near_boundary/out_of_dist/unknown；
+ *  H2 契约（hybrid-model-service）用 IN_DOMAIN/NEAR_BOUNDARY/OUT_OF_DOMAIN/UNKNOWN。
+ *  这里统一到后者，未知词一律 UNKNOWN——**不得**默认成 IN_DOMAIN。 */
+function normalizeOodStatus(raw: unknown): 'IN_DOMAIN' | 'NEAR_BOUNDARY' | 'OUT_OF_DOMAIN' | 'UNKNOWN' {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (value === 'in_dist' || value === 'in_domain') return 'IN_DOMAIN';
+  if (value === 'near_boundary') return 'NEAR_BOUNDARY';
+  if (value === 'out_of_dist' || value === 'out_of_domain') return 'OUT_OF_DOMAIN';
+  return 'UNKNOWN';
+}
+
+/** 快照冻结的模型资格证据。model_refs[].task_evidence_ids 钉住了本快照认可的
+ *  prediction_observations 行；evidence_gate.ood 是资格期 OOD 率，不是本工况。 */
+function frozenModelEvidence(authority: SnapshotAuthority): {
+  pinned: string[];
+  qualification: Record<string, unknown> | null;
+} {
+  const evidence = parseObject(authority.evidence_json);
+  const pinned: string[] = [];
+  const modelRefs = evidence && Array.isArray(evidence.model_refs) ? evidence.model_refs as unknown[] : [];
+  for (const ref of modelRefs) {
+    if (!ref || typeof ref !== 'object' || Array.isArray(ref)) continue;
+    const ids = (ref as JsonObject).task_evidence_ids;
+    if (!Array.isArray(ids)) continue;
+    for (const id of ids) if (typeof id === 'string' && id.trim()) pinned.push(id.trim());
+  }
+  const consumer = evidence?.consumer_refs && typeof evidence.consumer_refs === 'object' && !Array.isArray(evidence.consumer_refs)
+    ? evidence.consumer_refs as JsonObject : {};
+  const gate = consumer.evidence_gate && typeof consumer.evidence_gate === 'object' && !Array.isArray(consumer.evidence_gate)
+    ? consumer.evidence_gate as JsonObject : {};
+  const ood = gate.ood && typeof gate.ood === 'object' && !Array.isArray(gate.ood) ? gate.ood as JsonObject : null;
+  if (!ood) return { pinned: [...new Set(pinned)], qualification: null };
+  const refs = Array.isArray(ood.refs) ? ood.refs : [];
+  const first = refs.length && refs[0] && typeof refs[0] === 'object' && !Array.isArray(refs[0])
+    ? refs[0] as JsonObject : {};
+  return {
+    pinned: [...new Set(pinned)],
+    qualification: {
+      // 这是模型资格期在其资格数据集上的 OOD 率，**不是本批次工况的 OOD 判定**。
+      scope: 'MODEL_QUALIFICATION_NOT_THIS_RUN',
+      status: typeof ood.status === 'string' ? ood.status : null,
+      observed_ood_rate: finite(first.observed_ood_rate) ? first.observed_ood_rate : null,
+      max_ood_rate: finite(first.max_ood_rate) ? first.max_ood_rate : null,
+      model_registry_id: finite(first.model_registry_id) ? first.model_registry_id : null,
+      qualification_status: typeof first.qualification_status === 'string' ? first.qualification_status : null,
+      source: typeof first.source === 'string' ? first.source : null,
+    },
+  };
+}
+
+function uncertaintyForSnapshot(authority: SnapshotAuthority): UncertaintyContext {
+  const db = getDatabase();
+  const predictions = new Map<string, FieldPrediction>();
+  const diagnosticCodes: string[] = [];
+  const { pinned, qualification } = frozenModelEvidence(authority);
+  const pinnedSet = new Set(pinned);
+
+  // ① 首选来源：prediction_observations。它是**追加式**的预测—实绩台账，
+  //    并被快照 model_refs.task_evidence_ids 钉住，所以能与冻结证据对得上。
+  const observationRows = db.prepare(`SELECT id,target_field_code,predicted_value,predicted_lower,predicted_upper,created_at
+    FROM prediction_observations WHERE task_id=? ORDER BY created_at,id`).all(authority.task_id) as Array<{
+      id: string; target_field_code: string;
+      predicted_value: number | null; predicted_lower: number | null; predicted_upper: number | null;
+      created_at: string;
+    }>;
+  let unpinnedObservationCount = 0;
+  for (const row of observationRows) {
+    const fieldCode = typeof row.target_field_code === 'string' ? row.target_field_code.trim() : '';
+    if (!fieldCode) continue;
+    const isPinned = pinnedSet.has(row.id);
+    if (!isPinned) unpinnedObservationCount += 1;
+    const existing = predictions.get(fieldCode);
+    // 同字段多行时，被快照钉住的那行胜出；都没钉住则保留最早一行并如实标注。
+    if (existing && !(isPinned && existing.lineage !== 'SNAPSHOT_LINEAGE_PINNED')) continue;
+    predictions.set(fieldCode, {
+      predicted_value: finite(row.predicted_value) ? row.predicted_value : null,
+      interval_low: finite(row.predicted_lower) ? row.predicted_lower : null,
+      interval_high: finite(row.predicted_upper) ? row.predicted_upper : null,
+      source: 'PREDICTION_OBSERVATION',
+      method: null,
+      calibration: null,
+      lineage: isPinned ? 'SNAPSHOT_LINEAGE_PINNED' : 'TASK_SCOPED_NOT_PINNED',
+    });
+  }
+  if (unpinnedObservationCount > 0) {
+    diagnosticCodes.push('PREDICTION_OBSERVATION_NOT_PINNED_BY_SNAPSHOT');
+  }
+
+  // ② 补充来源：ml_prediction_results。该表是 INSERT OR REPLACE，**可被后续重训
+  //    覆盖**，所以它不是冻结证据；必须带 computed_at / model_version，并与快照
+  //    时刻比对后如实声明，不得混进"快照事实"里。
+  const predictionRow = db.prepare(`SELECT prediction_json,model_version,computed_at
+    FROM ml_prediction_results WHERE task_id=?`).get(authority.task_id) as {
+      prediction_json: string | null; model_version: string | null; computed_at: string | null;
+    } | undefined;
+  const parsed = predictionRow ? parseObject(predictionRow.prediction_json) : null;
+  const computedAt = predictionRow?.computed_at ?? null;
+  const snapshotAt = Date.parse(authority.snapshot_created_at);
+  const computedTs = computedAt ? Date.parse(computedAt) : NaN;
+  const runtimeLineage = Number.isFinite(snapshotAt) && Number.isFinite(computedTs)
+    ? (computedTs > snapshotAt ? 'PREDICTION_AFTER_SNAPSHOT' : 'PREDICTION_AT_OR_BEFORE_SNAPSHOT')
+    : 'PREDICTION_TIME_UNPROVEN';
+  if (predictionRow && runtimeLineage === 'PREDICTION_AFTER_SNAPSHOT') diagnosticCodes.push('PREDICTION_AFTER_SNAPSHOT');
+
+  const items = parsed && Array.isArray(parsed.predictions) ? parsed.predictions as unknown[] : [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const row = item as JsonObject;
+    const fieldCode = typeof row.field_code === 'string' ? row.field_code.trim() : '';
+    if (!fieldCode || predictions.has(fieldCode)) continue;   // 台账优先，不被缓存覆盖
+    const point = finite(row.predicted_value) ? row.predicted_value : null;
+    // conformal 区间带方法与校准证据，优先于分位数模型直出的 q10/q90。
+    const hasConformal = finite(row.conf_lo) && finite(row.conf_hi);
+    const hasQuantile = finite(row.q10) && finite(row.q90);
+    if (point == null && !hasConformal && !hasQuantile) continue;
+    predictions.set(fieldCode, {
+      predicted_value: point,
+      interval_low: hasConformal ? row.conf_lo as number : hasQuantile ? row.q10 as number : null,
+      interval_high: hasConformal ? row.conf_hi as number : hasQuantile ? row.q90 as number : null,
+      source: hasConformal ? 'ML_CONFORMAL' : hasQuantile ? 'ML_QUANTILE' : 'ML_POINT_ESTIMATE',
+      method: typeof row.conf_method === 'string' ? row.conf_method : null,
+      calibration: row.interval_calibration ?? null,
+      lineage: 'TASK_SCOPED_NOT_PINNED',
+    });
+  }
+
+  const runtime: Record<string, unknown> = predictionRow ? {
+    status: 'AVAILABLE',
+    // 运行级 OOD：描述这一次预测的全部目标，**不是**逐字段判定。
+    ood_status: normalizeOodStatus(parsed?.ood_status),
+    ood_score: finite(parsed?.ood_score) ? parsed.ood_score : null,
+    uncertainty_decision: typeof parsed?.uncertainty_decision === 'string' ? parsed.uncertainty_decision : null,
+    abstained: parsed?.abstained === true,
+    abstain_reasons: Array.isArray(parsed?.abstain_reasons)
+      ? (parsed.abstain_reasons as unknown[]).filter((code): code is string => typeof code === 'string') : [],
+    applicability_domain_level: parsed?.applicability_domain && typeof parsed.applicability_domain === 'object'
+      && !Array.isArray(parsed.applicability_domain)
+      ? ((parsed.applicability_domain as JsonObject).level ?? null) : null,
+    model_version: predictionRow.model_version ?? null,
+    computed_at: computedAt,
+    lineage: runtimeLineage,
+  } : {
+    status: 'NO_PREDICTION_RECORD',
+    ood_status: null, ood_score: null, uncertainty_decision: null, abstained: false, abstain_reasons: [],
+    applicability_domain_level: null, model_version: null, computed_at: null, lineage: null,
+  };
+  if (!predictionRow) diagnosticCodes.push('ML_PREDICTION_RECORD_ABSENT');
+
+  return { predictions, runtime, qualification, pinned_evidence_ids: pinned, diagnostic_codes: diagnosticCodes };
+}
+
+/**
+ * 把一条字段级预测折算成渲染层可以直接照做的六态之一。
+ *
+ * 归一化基准是 field_dictionary.safe_range_[min|max]——它是字典层唯一逐字段、
+ * 与单位一起声明的量程。**不用 precision_abs**：那是仪表/方法精度，不是量程，
+ * 且活动库 30 条测点绑定实测全为 NULL，拿它当尺度会整片失效还看不出来。
+ */
+function projectUncertainty(
+  fieldCode: string,
+  prediction: FieldPrediction | undefined,
+  slotUnit: string | null,
+  dictionaryUnit: unknown,
+  safeRangeMin: unknown,
+  safeRangeMax: unknown,
+): Record<string, unknown> {
+  const base = {
+    predicted_value: prediction?.predicted_value ?? null,
+    interval_low: prediction?.interval_low ?? null,
+    interval_high: prediction?.interval_high ?? null,
+    interval_unit: slotUnit,
+    interval_source: prediction?.source ?? null,
+    interval_method: prediction?.method ?? null,
+    interval_calibration: prediction?.calibration ?? null,
+    lineage: prediction?.lineage ?? null,
+    // OOD 只对"这个字段真有预测"时才适用；没有预测的槽位不承接运行级 OOD 结论。
+    ood_applies: Boolean(prediction),
+    normalization_basis: null as string | null,
+    range_low: null as number | null,
+    range_high: null as number | null,
+    normalized_width: null as number | null,
+  };
+  if (!prediction) {
+    return { ...base, state: 'NO_PREDICTION' as UncertaintyState, normalization_status: 'NO_INTERVAL' as NormalizationStatus };
+  }
+  const low = prediction.interval_low;
+  const high = prediction.interval_high;
+  if (!finite(low) || !finite(high) || high < low) {
+    return { ...base, state: 'POINT_ESTIMATE_ONLY' as UncertaintyState, normalization_status: 'NO_INTERVAL' as NormalizationStatus };
+  }
+  const width = high - low;
+
+  // 单位没被观测值锚定时，区间到底是哪个单位无法证明——失效关闭，不猜。
+  const unit = typeof slotUnit === 'string' && slotUnit.trim() ? slotUnit.trim() : null;
+  if (!unit) {
+    return { ...base, state: 'NOT_NORMALIZABLE' as UncertaintyState, normalization_status: 'UNIT_UNPROVEN' as NormalizationStatus };
+  }
+  const dictUnit = typeof dictionaryUnit === 'string' && dictionaryUnit.trim() ? dictionaryUnit.trim() : null;
+  if (!dictUnit) {
+    return { ...base, state: 'NOT_NORMALIZABLE' as UncertaintyState, normalization_status: 'UNIT_UNPROVEN' as NormalizationStatus };
+  }
+  if (!finite(safeRangeMin) || !finite(safeRangeMax) || safeRangeMax <= safeRangeMin) {
+    return { ...base, state: 'NOT_NORMALIZABLE' as UncertaintyState, normalization_status: 'RANGE_UNAVAILABLE' as NormalizationStatus };
+  }
+  let rangeLow = safeRangeMin;
+  let rangeHigh = safeRangeMax;
+  if (dictUnit.toLowerCase() !== unit.toLowerCase()) {
+    try {
+      rangeLow = industrialQuantityService.toDisplay(industrialQuantityService.fromField(fieldCode, safeRangeMin, dictUnit), unit).value;
+      rangeHigh = industrialQuantityService.toDisplay(industrialQuantityService.fromField(fieldCode, safeRangeMax, dictUnit), unit).value;
+    } catch {
+      return { ...base, state: 'NOT_NORMALIZABLE' as UncertaintyState, normalization_status: 'BLOCKED_UNIT_MISMATCH' as NormalizationStatus };
+    }
+  }
+  const span = Math.abs(rangeHigh - rangeLow);
+  if (!finite(span) || span <= 0) {
+    return { ...base, state: 'NOT_NORMALIZABLE' as UncertaintyState, normalization_status: 'RANGE_UNAVAILABLE' as NormalizationStatus };
+  }
+  const normalized = width / span;
+  const state: UncertaintyState = normalized > 1
+    ? 'INTERVAL_WIDER_THAN_RANGE'
+    : normalized <= UNCERTAINTY_NARROW_NORMALIZED_WIDTH ? 'INTERVAL_NARROW' : 'INTERVAL_WIDE';
+  return {
+    ...base,
+    state,
+    normalization_status: 'AVAILABLE' as NormalizationStatus,
+    normalization_basis: 'FIELD_SAFE_RANGE',
+    range_low: rangeLow,
+    range_high: rangeHigh,
+    // 原样输出，不夹到 [0,1]：>1 本身就是要被看见的事实。
+    normalized_width: normalized,
+  };
+}
+
 export class GraphDataOverlayService {
   /** Minimal authority resolution for IPC ACL checks before any overlay data is projected. */
   resolveAccessBatchIds(snapshotId: string): string[] {
@@ -489,6 +775,7 @@ export class GraphDataOverlayService {
     const { values: actual, duplicateFields } = valuesForTask(authority.task_id);
     const golden = goldenForSnapshot(authority);
     const reconciliation = reconciliationForSnapshot(authority);
+    const uncertainty = uncertaintyForSnapshot(authority);
     const flags = db.prepare(`SELECT field_code,quality_type,quality_note,affected_duration_minutes
       FROM task_data_quality_flags WHERE task_id=? ORDER BY field_code,id`).all(authority.task_id) as Array<Record<string, unknown>>;
     const flagsByField = new Map<string, Array<Record<string, unknown>>>();
@@ -509,7 +796,8 @@ export class GraphDataOverlayService {
         metric.id AS binding_id,metric.field_code,metric.sort_order,
         field.field_name,field.unit AS dictionary_unit,field.canonical_unit,field.quantity_kind,
         field.value_semantics,field.instrument_role,field.decision_role,
-        field.mapping_status,field.mapping_confidence,field.precision_abs
+        field.mapping_status,field.mapping_confidence,field.precision_abs,
+        field.safe_range_min,field.safe_range_max
       FROM cp_graph_nodes node
       LEFT JOIN cp_graph_node_metrics metric ON metric.node_id=node.node_id
       LEFT JOIN field_dictionary field ON field.field_code=metric.field_code
@@ -573,6 +861,16 @@ export class GraphDataOverlayService {
         reconciliation_residual: rec?.residual ?? null,
         reconciliation_residual_zscore: rec?.residual_zscore ?? null,
         reconciliation_status: rec?.status ?? reconciliation.default_status,
+        // G1：不确定性是**附注层**，与上面的观测事实并列而不混淆——observed 值来自
+        // 冻结快照，预测区间来自台账/预测缓存，两者的血缘各自标注。
+        uncertainty: projectUncertainty(
+          fieldCode,
+          uncertainty.predictions.get(fieldCode),
+          value?.unit ?? null,
+          row.dictionary_unit,
+          row.safe_range_min,
+          row.safe_range_max,
+        ),
       });
     }
 
@@ -602,24 +900,34 @@ export class GraphDataOverlayService {
       };
     });
 
-    const edges = db.prepare(`SELECT edge.edge_id,edge.linked_flow_field_code
+    const edges = db.prepare(`SELECT edge.edge_id,edge.from_node,edge.to_node,edge.linked_flow_field_code,
+        field.unit AS flow_dictionary_unit,field.quantity_kind AS flow_quantity_kind
       FROM cp_graph_edges edge
       JOIN cp_graph_nodes source ON source.node_id=edge.from_node
       JOIN cp_graph_nodes target ON target.node_id=edge.to_node
+      LEFT JOIN field_dictionary field ON field.field_code=edge.linked_flow_field_code
       WHERE edge.is_active=1 AND source.is_active=1 AND target.is_active=1
         AND source.process_code=? AND target.process_code=?`).all(
       authority.batch_process_code,
       authority.batch_process_code,
-    ) as Array<{ edge_id: string; linked_flow_field_code: string | null }>;
+    ) as Array<{
+      edge_id: string; from_node: string; to_node: string; linked_flow_field_code: string | null;
+      flow_dictionary_unit: string | null; flow_quantity_kind: string | null;
+    }>;
+    // G2：未绑定流量字段的边永远画不出桑基带。活动库实测 23 条活动边 **全部**
+    // 未绑定——这不是边角情况，是当前的全量状态，必须显式上报而不是静默不画。
+    const unboundFlowEdgeCount = edges.filter(edge => !edge.linked_flow_field_code).length;
 
     const unassignedCount = Number((db.prepare(`SELECT COUNT(*) AS count
       FROM cp_graph_nodes WHERE is_active=1 AND process_code IS NULL`).get() as { count: number }).count);
     const diagnostics: Array<Record<string, unknown>> = [];
     if (unassignedCount > 0) diagnostics.push({ code: 'UNASSIGNED_PROCESS_NODES_EXCLUDED', count: unassignedCount });
     if (primaryUndeclaredCount > 0) diagnostics.push({ code: 'PRIMARY_METRIC_UNDECLARED', count: primaryUndeclaredCount });
+    if (unboundFlowEdgeCount > 0) diagnostics.push({ code: 'EDGE_FLOW_FIELD_UNBOUND', count: unboundFlowEdgeCount });
     if (!['AVAILABLE', 'COHORT_AVAILABLE'].includes(golden.status)) diagnostics.push({ code: `GOLDEN_${golden.status}`, count: 1 });
     if (reconciliation.default_status === 'NOT_REFERENCED') diagnostics.push({ code: 'RECONCILIATION_RUN_NOT_REFERENCED', count: 1 });
     for (const code of reconciliation.diagnostic_codes) diagnostics.push({ code, count: 1 });
+    for (const code of uncertainty.diagnostic_codes) diagnostics.push({ code, count: 1 });
 
     return {
       available: true,
@@ -647,14 +955,32 @@ export class GraphDataOverlayService {
         selection_sha256: golden.cohort?.selection_sha256 ?? null,
       },
       reconciliation_available: reconciliation.values.size > 0,
+      uncertainty_context: {
+        // 预测层永远与冻结快照分开声明：有没有预测、来自哪、算于何时。
+        available: uncertainty.predictions.size > 0,
+        predicted_field_count: uncertainty.predictions.size,
+        runtime: uncertainty.runtime,
+        model_qualification: uncertainty.qualification,
+        pinned_evidence_ids: uncertainty.pinned_evidence_ids,
+        narrow_normalized_width: UNCERTAINTY_NARROW_NORMALIZED_WIDTH,
+        normalization_basis: 'FIELD_SAFE_RANGE',
+        declaration: '区间宽度已按 field_dictionary 量程归一化后才可跨字段比较；窄/宽只是视觉分档，不是覆盖率保证。运行级 OOD 描述本次预测的全部目标，与快照内的模型资格 OOD 率不是同一件事。',
+      },
       nodes: projectedNodes,
       edges: edges.map(edge => {
         const fieldCode = edge.linked_flow_field_code;
         const rec = fieldCode ? reconciliation.values.get(fieldCode) : undefined;
+        const flowValue = fieldCode ? actual.get(fieldCode) : undefined;
         return {
           edge_id: edge.edge_id,
+          from_node: edge.from_node,
+          to_node: edge.to_node,
           flow_field_code: fieldCode,
-          flow_value: fieldCode ? actual.get(fieldCode)?.value ?? null : null,
+          flow_value: flowValue?.value ?? null,
+          // 观测行的单位是流量值的真实单位；字典单位与量类用于判定"能不能放同一把尺子上量"。
+          flow_unit: flowValue?.unit ?? edge.flow_dictionary_unit ?? null,
+          flow_dictionary_unit: edge.flow_dictionary_unit ?? null,
+          flow_quantity_kind: edge.flow_quantity_kind ?? null,
           reconciliation_adjustment: rec?.adjustment ?? null,
           reconciliation_residual: rec?.residual ?? null,
           reconciliation_residual_zscore: rec?.residual_zscore ?? null,
