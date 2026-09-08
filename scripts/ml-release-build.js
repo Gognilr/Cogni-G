@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { generateArtifactManifest, verifyArtifactManifest } = require('./ml-artifact-manifest');
-const { generateTrustManifests, verifyTrustManifests } = require('./generate-ml-trust-manifests');
+const { MANIFEST_NAME: TRUST_MANIFEST_NAME, generateTrustManifests, verifyTrustManifests } = require('./generate-ml-trust-manifests');
 const { loadReleaseContract } = require('./ml-supply-chain');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -283,8 +283,15 @@ function copyTrackedModels(destination) {
     .filter(Boolean);
   if (listed.length === 0) releaseError('Git commit 未跟踪任何 ML 模型文件');
   fs.mkdirSync(destination);
+  let copied = 0;
   for (const relative of listed) {
     if (!relative.startsWith('ml/models/')) releaseError(`ML 模型路径越界：${relative}`);
+    // 信任清单是**按 staging 现场重新生成**的构建产物，其 generated_at 绑定 HEAD 的
+    // SOURCE_DATE_EPOCH——每出一次新提交，仓库里那份就必然过时。所以即便它被提交进版本
+    // 控制（dev 态 ml/models 下的加载器要用），也不能带进 staging：generateTrustManifests
+    // 用 'wx' 独占写，撞上就是 EEXIST，而且是在冻结完侧车之后才炸，代价极高。
+    // 与 prepare-fieldtest-ml-staging.js「先清旧清单再重新生成」是同一个道理。
+    if (path.basename(relative) === TRUST_MANIFEST_NAME) continue;
     const source = assertPlainFile(path.join(ROOT, relative), '受控 ML 模型');
     const blob = run('git', ['rev-parse', `HEAD:${relative}`], { capture: true });
     const workingHash = run('git', ['hash-object', source], { capture: true });
@@ -293,7 +300,9 @@ function copyTrackedModels(destination) {
     const target = path.join(destination, ...modelRelative.split('/'));
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+    copied += 1;
   }
+  if (copied === 0) releaseError('Git commit 只跟踪了信任清单，没有任何 ML 模型工件');
 }
 
 function sourceDateEpoch() {
