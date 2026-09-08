@@ -45,7 +45,7 @@ V6.5 的 R39 前置链（R45 / R46 已交付）与本轮 R47 是同一条 ML 不
 | ID | 状态 | 优先级 | 任务 | 依赖 | 完成门 | 模型建议 |
 |---|---|---:|---|---|---|---|
 | **R47** | ✅ | **P1** | H5 自适应校准路径**本身不可复现**：修复前空闲两轮逐字节相同，修复后三轮两两相差 28/29 个字段（全部集中在预测期及其下游）。已实测不确定性只在**训练**环节、不在推理环节，故不阻断出包，只阻断 G1 golden 重标定。**现为 R39 前置①的全部内容** | — | TC66-R47-UQ-DETERMINISM | Opus ⚠ |
-| **R39** | 🔄 | P3 | `test:v62-g1-characterization-online` 是**不在任何链上的孤儿门且早已是红的**：golden 冻结于旧日期，当前缺 `supplement_evidence`/`abstain_reasons`/`applicability_domain`/`uncertainty_decision` 等键，数值、OOD 结果与远离/缺失输入分支均已语义漂移。**禁止盲目刷新 golden**——先归因再决定刷不刷 | R47 | TC66-R39-G1-ONLINE | Opus ⚠ |
+| **R39** | ✅ | P3 | `test:v62-g1-characterization-online` 是**不在任何链上的孤儿门且早已是红的**：golden 冻结于旧日期，当前缺 `supplement_evidence`/`abstain_reasons`/`applicability_domain`/`uncertainty_decision` 等键，数值、OOD 结果与远离/缺失输入分支均已语义漂移。**禁止盲目刷新 golden**——先归因再决定刷不刷 | R47 | TC66-R39-G1-ONLINE：比对方法由逐下标改按键匹配（假差异 159→38）；四类差异逐类归因后重标定 golden 至 `v62.g1.online.v2`，W-9/W-10/W-11 三条缺陷断言就地升级为 B-5/B-6/B-7 正确行为断言；**反例 A**（摘掉拒答隐藏）exit **1**、golden 22 处偏移，**反例 B**（同改动+绕过 golden）exit **1**、红在 `B-6 拒答时不得再放出可见预测`；时间戳平移 −5 个月探针全快照 0 差异；已接入 `test:v65-heavy` → `verify:nightly` | Opus ⚠ |
 | **R50** | ✅ | P2 | `test/domains/h1-quality-gate.js` 用了**未在 `run({...})` 参数里解构、`run-tests.js` 也没传**的 `dbMod`，`dbMod.initDatabase()` 必抛 → 被 `catch` 吞成警告并 `skip`，**SH1 落库往返 + `loadFieldMeta` 整段从未真正执行过**。非 E1 引入；E1 完成记录称「已作为独立任务登记」但当时并未落地，由 2026-09-07 独立复核补立。修复须给「回退后该段确实变红」的双向收据，不得只让它不再打印警告 | — | TC66-R50-SH1-DBMOD | Sonnet |
 | **R51** | ✅ | P2 | **CV/OOF 折与最终模型不吃同一份样本权重**：`training.py:1683` 的 CV 折 `xgb.DMatrix(X_t[tr_idx], label=y_t[tr_idx])` 与 `:1763` 的 holdout 回退都**不传 weight**，而 `:1802` 的最终全量模型传 `weight=_w_all`（K-Means 簇子模型 `:1511` 也传）。后果：`metrics.mae/r2`、OOF 残差、Conformal/CQR 区间、H5 自适应校准与模型卡证据全部描述的是一个**未加权模型**，实际上线预测的是**加权模型**——证据链与被评估对象不是同一个模型。R47 归因时实测坐实（未加权工件四轮逐位不变、加权 booster 每轮都变），非 R47 引入，也不由 R47 修复 | R47 | TC66-R51-FIT-WEIGHT-PARITY | Opus ⚠ |
 | **R52** | ✅ | P2 | ①**负责人 2026-09-08 裁定走路径 A**（修生成器时序缺陷：准入判断改读 DB 已定案的 `data_quality_grade`，不读内存快照 `batch.grade`），**已按裁定修复并给出反例双向收据**。**同批裁定把 `expectedPredictionObservations` 由 800 上调至 820 留冗余**——这不是「为过门调数字」：调门槛（800→798）会放宽验收标准，调生成量是给夹具留余量，验收门槛一个字不动。②已交付。原文：**`test:v65-heavy` 链上两处既存红**（R47 收口时实测，均已用 `git stash` 把 `training.py` 退回 HEAD 复跑、两次报同一个数，**确认与 R47 无关**）。②**已修复**：`test/v65-r41-evidence-mv-coverage.js` 的夹具生成子进程缺 `NODE_ENV=test`/`COGNIPLANT_TEST_ML_SERVICE_URL`/`COGNIG_ECONOMICS` 三处前置声明，比照同链 `v65-s3-timeline.js` 等门接入 `helpers/v65-ml-contract-stub` 与显式经济开关，`npm run test:v65-r41-evidence-mv` 现实测 exit **0**。①**已修复**：`trust_score` 有效样本 798<800 不是语料量不足，而是 `seedFactoryService.createPredictionObservations()` 用**建批次时的内存快照** `BatchRef.grade` 做 A/B 准入判断，晚于它执行的 R24 质量缺陷注入会经 `batchLineageService.refreshQualityGrade()` 把某批次的**数据库真实等级**改判为 D、但不回写内存快照，导致 2/800 条预测观测挂在事后被判 D 级的批次上，被 `ml-readiness-service` 的实时口径正确剔除。改用与 `ml-readiness-service` 完全一致的实时 DB 查询（`status='confirmed' AND data_quality_grade IN ('A','B')`）后 `test:v65-s3-s5-corpus` 实测 exit 0，`trust_score.effective_sample_count=820`（零损耗）；反例（`git stash` 摘除修复）复现原始 798/exit 1，逐位一致 | — | `test:v65-r41-evidence-mv` 已绿；`test:v65-s3-s5-corpus` 实测 exit 0（`effective_sample_count=820`），反例 exit 1 双向收据齐全 | Sonnet |
@@ -54,7 +54,8 @@ V6.5 的 R39 前置链（R45 / R46 已交付）与本轮 R47 是同一条 ML 不
 | **R55** | ✅ | P3 | **上线模型固定 200 轮在低信噪比数据上过拟合**：R54 实测（160 条噪声主导语料）五折里，21–49 棵树的模型验证 MAE **每一折都低于** 200 棵的模型（3–12%），且固定 200 轮的 R² 为负（输给均值基线）——上线模型本身缺正则化。难点：任何给全量模型早停的做法都要切一块验证集，而那批行会泄进部署模型，需要不泄漏的方案（嵌套切分或独立保留集）并重定义验收口径。**负责人 2026-09-08 裁定走方向 C：CV 折早停取代表轮数，最终模型用该轮数全量训。** 具体形状：每折早停得 `best_iteration` → 取中位数作代表轮数 → **最终模型用这个轮数在全量上训**。**不得只给 CV 加早停而最终模型仍固定 `XGB_BOOST_ROUNDS=200`——那正是 R54 已定案的「估计器不同一」，换个位置重犯**。轮数选择用了折内验证信息，报告的 CV 性能对此**轻微乐观，必须如实写进 `metrics`**（照 R51 的 `sample_weighting.metric_weighted` 成例）。**同批立一条与选型无关的验收口径：模型必须打败均值基线（R² > 0）才允许上线**——固定 200 轮当前 R² 为负，即比「永远预测平均值」还差，这种模型不该进部署。**明确否决的三条**：①嵌套 CV（160 条语料嵌套切分后每份太小，成本 ×折数²）；②独立保留集早停（160 条切 15% 仅得 24 条，太少且白扔 15% 数据）；③只加正则化不早停（调参本身仍需验证，回到同一问题）。**必须防的误读**：21–49 棵树即够说明该语料信噪比本就低，修完 R² 可能只从负数变成略正——那是数据的问题不是算法的问题，**不得把「早停修好了」当成「模型可用了」**，上面那条验收口径正是拦这个的 | R54 | TC66-R55-BOOST-EARLYSTOP | Opus ⚠ |
 | **R56** | ✅ | P3 | **holdout 回退段不可达**：`training.py` 的 `if target not in metrics:` 整段永远进不去——CV 不可用时，前一个 `not validation_info['available']` 分支已经把 `metrics[target]` 填上了。R54 实测四种配置（`n=7`/`n=9` 触发“有效样本<10”、`time_rolling` 缺字段、`n=120` 正常）**没有任何一种**产出 `validation_mode:'holdout'`。与 R50 同类：要么接进链并给“回退后确实变红”的双向收据，要么按退役流程删掉，不得继续当作“安全网”放着 | R54 | TC66-R56-NO-SILENT-HOLDOUT-FALLBACK | Sonnet |
 | **R57** | ✅ | P3 | **GBK 控制台会吞掉 ML 训练日志的真实内容**：`training.py:773-774` 的样本不足提示含 `R² ≥ 0.7`，`²` 是 `\xb2`，在 Windows 默认 GBK（cp936）控制台下 `print` 抛 `UnicodeEncodeError: 'gbk' codec can't encode character '\xb2' in position 35`，真实提示被吞、只留一段 traceback。2026-09-08 独立复核跑 `test:v66-r47-uq-determinism` 时实测复现三次（门本身 exit 0、6/6，**门看返回值不看日志所以不受影响**）。危害在排障：训练真失败时错误信息同样打不出来，与 [[swallowed-sidecar-diagnostics]] 同型。修法是给日志出口统一设 `errors='replace'` 或强制 UTF-8，**不是把 `R²` 改成 `R2`**——那只挪走这一处，下一个非 GBK 字符照样炸 | — | TC66-R57-LOG-ENCODING | Sonnet |
-| **R58** | ⬜ | P3 | **`ml/tests/` 整目录是不在任何链上的孤儿门，且已经是红的**：`ml/tests/test_v55_validation.py` 在 HEAD 版源码上就 exit **1**（R53 收口时顺带实测，已用 stash 把 `training.py`/`conformal.py` 退回 HEAD 复跑坐实与 R53 无关）。根因是**后来的收紧让旧夹具失效**：`test_isolated_conformal_metadata` 用 `validation_group_field='batch_code'`，而 `set_schema` 已改为 `group_batch` 必须用真实 `_production_batch_id`，于是 `configured['ok']` 恒假。`package.json` 与 `scripts/` 里**没有任何一处**引用 `ml/tests`，所以这条红从未被任何门看见。与 R50/R39 同类：要么接进链并给"回退后确实变红"的双向收据，要么按退役流程删掉，**不得继续当作"还有 Python 侧测试"放着**。先普查该目录还有多少个同类文件，不要只修被点名的这一个 | — | 待建（TC66-R58-ML-TESTS-ORPHAN） | Sonnet |
+| **R59** | ✅ | **P1** | **R52① 的连带伤：主链被打红。** `test/v65-s2-seed-entry.js:56` 硬断言 `keyCounts.predictions === 800`，而 R52① 按裁定把 `expectedPredictionObservations` 由 800 调到 820（给 `trust_score` 门槛留冗余）后，该门必然判红；它挂在 `test:v65-light` → `verify:body`，**所以整条主链是红的**。R52 按分级验证只跑了专项门与 `build`、未复跑完整 `verify`，这条连带伤直到 2026-09-08 复核补跑主链才暴露——**改共享数据契约（生成量）时下游可能有硬编码断言，分级验证的"C 级上界"在这里不够**。**修法不是把 800 改成 820**（下次再调又红），而是让断言引用 `readPlan()` 得到的权威计划：`assert.strictEqual(first.keyCounts.predictions, plan.expectedPredictionObservations, …)`，守的是"落库数必须等于计划声明数"这个能力，计划改了断言自动跟随。**已普查全仓库：硬编码该量的断言只此一处**，其余（`service.ts:2675`）均已引用 `plan.expectedPredictionObservations` | R52 | `test:v65-s2-seed-entry` 实测 exit 0（`predictions=820` 与计划一致）；**反例**把生成器循环改为 `plan.expectedPredictionObservations - 1` 并删 `tsbuildinfo` 重编译后实测 exit **1**，报错原文 `S2 预测观测行数必须等于生成计划声明的量（计划=820，实得=819）`；恢复后源码字节级还原、dist 回读残留补丁 0、门复绿 exit 0 | Opus（复核方补修） |
+| **R58** | ✅ | P3 | **`ml/tests/` 整目录是不在任何链上的孤儿门，且已经是红的**：`ml/tests/test_v55_validation.py` 在 HEAD 版源码上就 exit **1**（R53 收口时顺带实测，已用 stash 把 `training.py`/`conformal.py` 退回 HEAD 复跑坐实与 R53 无关）。根因是**后来的收紧让旧夹具失效**：`test_isolated_conformal_metadata` 用 `validation_group_field='batch_code'`，而 `set_schema` 已改为 `group_batch` 必须用真实 `_production_batch_id`，于是 `configured['ok']` 恒假。`package.json` 与 `scripts/` 里**没有任何一处**引用 `ml/tests`，所以这条红从未被任何门看见。与 R50/R39 同类：要么接进链并给"回退后确实变红"的双向收据，要么按退役流程删掉，**不得继续当作"还有 Python 侧测试"放着**。先普查该目录还有多少个同类文件，不要只修被点名的这一个 | — | TC66-R58-ML-TESTS-ORPHAN | Sonnet |
 | **G1** | ✅ | P2 | **工艺图谱可视化 · 不确定性上图与视觉语义冻结**：把预测区间与 OOD 投影到测点绑定的节点上（区间宽度须按字段量程归一化，否则跨量纲不可比）；复用既有 `graph:getDataOverlay` 的投影路径与实体 ACL，**不得绕过**。同时冻结 G2 只读的视觉契约。**零 ML 改动、零迁移、不做 3D、不引入自动布局**。规格见 [`../工艺图谱可视化增强方案.md`](../工艺图谱可视化增强方案.md) §2、§6 | — | TC66-GRAPH-VIZ-1 | Opus ⚠ |
 | **G2** | ✅ | P3 | **工艺图谱可视化 · 影响传播点亮与物料流桑基化**：以节点/测点为锚点调既有 `graph:rootCausePath`，沿路径高亮下游并标注效应量、滞后与证据来源；边宽流量升级为桑基带（**只改边绘制，不动节点位置**）。三条红线见方案 §1：**不得把统计关联画成已验证因果**、**动画必须有静态回退**、**CSP 禁内联**。field→node 未落图的边必须显式列出，不得静默丢弃 | G1 | TC66-GRAPH-VIZ-2 | Sonnet ⚠ |
 
@@ -68,6 +69,109 @@ V6.5 的 R39 前置链（R45 / R46 已交付）与本轮 R47 是同一条 ML 不
 > 每项完成后在此追加一节：交付范围、落地要点、**反例逐条实跑收据**（回退后必须真红）、实测门与退出码（**单独落盘后回读**）、剔除范围、四轴声明。
 >
 > 纪律提醒：后台任务通知报的退出码是外层复合命令的，会撒谎——只认自己写盘的那个数。Windows 上验证 Electron 测试须用 `spawnSync(require('electron'), …)`，PowerShell 直接跑会拿到空日志加假 exit 0。
+
+### R39 · G1 在线基线孤儿门归因与重标定（2026-09-08，Claude Opus 5 / 高推理强度）
+
+**先归因、后重标定。** 下面每一处差异都单独定性到类别并给出证据；`V62_G1_UPDATE_GOLDEN=1` 只在归因完成之后跑了一次。目标是**在线**门 `test:v62-g1-characterization-online`，与离线门 `test:v62-g1-characterization`（G2 收口时刷过 `offline-baseline.golden.json`，+8 行纯新增补新键）**不是同一份 golden、互不影响**，本条一个字节都没动离线夹具。
+
+文件所有权：`test/v62-g1-characterization-online.js`、`test/fixtures/v62-g1/online-baseline.golden.json`、`package.json` 的 `test:v65-heavy` 一行。
+
+#### 一、先修比对方法：假差异淹掉真差异
+
+冻结前的第一次实跑报 **159 处偏移**，其中绝大多数是假的。根因在 `compareContract` 把数组当普通对象递归，**下标即键**；而本文件冻结的数组全是 `sortedKeys()` 产出的**有序键集合**，往里插一个新键会把它后面每一项都挪一格。4 个新键于是被放大成几十条"实际=A 期望=B"的错位行，真正的语义翻转（OOD 判定、拒答分支）混在里面根本看不出来。
+
+改成**按值匹配**（新增 / 缺失 / 纯顺序变化三类）后，同一份运行时状态报 **38 处**——`159 → 38`，差的 121 条全部是错位噪声。归因是在这 38 条上做的。
+
+#### 二、逐类归因（四类，逐条给结论）
+
+**① 缺键 —— 全部是能力新增，没有任何一个键被删。** 判据不是"看着像新增"，而是 `git log -S` 定位到引入提交：
+
+| 位置 | 新增键 | 引入 | 结论 |
+|---|---|---|---|
+| `train_status.response_keys` | `artifact_integrity`、`artifact_recovery` | `1cbc89c`（2026-08-18，R33 冷启动自愈/完整性收据） | 能力新增 |
+| 三个 predict 分支的 `response_keys` | `uncertainty`、`uncertainty_decision`、`abstain_reasons`、`supplement_evidence`、`abstained`、`applicability_domain` | `3eca837`（2026-08-02「6.2完工」，H5 拒答四档 + L1 应用域） | 能力新增 |
+| 三个分支的 `applicability_domain_keys` | `simca`、`leverage`、`knn`、`level`、`reason_codes`、`formal_recommendation_allowed` | 同上 | 从 `null` 变成有值 |
+
+golden v1 冻结于 `d6048da`（2026-08-01），H5 那批键是**第二天**落的——这条红从第一天起就存在，只是没有任何链看得见它。**`缺失` 侧只有一处**：`predict_far_ood` / `predict_missing_features` 的 `prediction_keys` 少了 14 个键，而那正是下面 ③ 的拒答后果，不是键被删。
+
+**② 数值漂移 —— 已收敛，且是用「平移输入时间戳」而不是短间隔连跑证明的。**
+
+短间隔连跑会被量化步长藏住时钟依赖，所以做了决定性探针：把夹具全部样本的 `_recorded_at` 由 `2026-08-01` 平移到 `2026-03-01`（−5 个月）后重跑，**全快照（contract + metrics + `raw_first_solution` + `raw_in_domain_prediction`）差异字段数 = 0**，门仍 exit `0`。平移全体时间戳与拨动墙上时钟数学等价（R47 的 S2/S5 同一判据）；在 R47 修复前，5 个月相当于把权重挪过**几千个**量化格，不可能逐位相同。**R47 的前置阻断确已解除。** 探针后源码 `cmp` 字节级还原。
+
+另有三次独立进程重跑（`snap2` 17:23:24 / `snap3` 17:25:59 / `snap4` 17:33:16，跨约 10 分钟），同样口径两两差异字段数 = 0。**这三轮只是佐证，不是判据**——短间隔连跑会被量化步长藏住时钟依赖，决定性的是上面那个平移探针。
+
+在这个前提下，与 v1 相比真正变了的数值只有三处，且都能指到具体来源：
+
+- `predict_in_domain.confidence_score` `0.5793 → 0.8993`、`trust_score` `0.5289 → 0.7909`：H5 的 `apply_trust_policy` 按判定档封顶（`PREDICT` 档 cap 1.0）。v1 时域内点被误判 `out_of_dist` 才压到 0.53——**是 ③ 的 OOD 修复带上来的，不是可信度被无故调高**。
+- `predict_far_ood` / `predict_missing_features` 的 `confidence_score`、`trust_score` 双双 `→ 0.15`：`ABSTAIN` 档的 cap 就是 0.15。
+- `reverse_infer.risk_score` `0.0002 → 0.051`：`reverse.py:464` 的公式自 2026-07-02 一字未改，变的是被它度量的**最优点位置**（`avg_rel_dev` 对特征中位数的相对偏移）。上游是 R51/R54/R55 改掉的模型本身。它现在稳定（三轮 + 平移探针逐位相同），**不是 flaky**。
+
+`metrics.train`（CV-MAE/R²）与区间宽度全部落在 5% 相对容差内，未构成偏移。
+
+**③ OOD 结果变化 —— 缺陷被修好了，这一类该刷，而且必须顺带改断言。**
+
+v1 冻结的是 **W-9「OOD 完全不可分辨」**：训练分布正中心的点与三特征同时远离训练域（温度 400 vs 100–140、压力 1200 vs 250–350、进料 5 vs 90–110）的点**同判 `out_of_dist`**。现在：域内 `in_dist`、极端域外 `out_of_dist`，`applicability_domain.level` 分别是 `IN_DOMAIN` / `OUT_OF_DOMAIN`。**OOD 从此可分辨。**
+
+**④ 远离/缺失输入分支的语义变化 —— 同样是缺陷被修好了。**
+
+- 原 **W-10「极端外推不降级」**（误差 ~59% 却照常出点值、trust 与域内几乎相同）：现在 `uncertainty_decision=ABSTAIN`、`abstain_reasons=['OUT_OF_DOMAIN']`、`prediction_count=0`、trust 封顶 0.15、`formal_recommendation_allowed=false`。
+- 原 **W-11「缺特征静默中位数填充」**（trust 差异 < 0.01，界面看不出证据不足）：现在 `ABSTAIN` + `abstain_reasons=['KEY_FEATURES_MISSING']`、`prediction_count=0`。注意它的 `ood_status` 仍是 `in_dist`——中位数填充后的点确实落在域内，**拦住它的是特征完备性而不是 OOD**，两条证据各司其职，没有互相顶替。
+- **W-12 仍然成立，原样保留不动**：`reverse_infer` 响应键仍叫 `pareto_solutions`、`has_nondominated_marker` 仍是 `false`、仍是保守/均衡/激进三组权重。"Pareto 前沿"至今无实现支撑，纠正任务仍是 O3。本轮 `contract.reverse_infer` 零偏移，即这条缺陷**没有被悄悄改动过**。
+
+#### 三、"缺陷被修好"不等于"刷掉就完事"
+
+W-9/W-10/W-11 三条具名断言冻结的是**缺陷**。缺陷修好后它们必然转红，但**删掉或整体刷新等于把新能力交给没人看守**——H5 若哪天退回去，没有任何一条会响。三条就地升级为守住修复后行为的 B-5 / B-6 / B-7，原文以注释保留说明"这里曾经是什么样"。
+
+同理，快照整形层补进了 `uncertainty_decision`、`abstained`、`abstain_reasons`、`supplement_evidence_count`、`applicability_domain_level` / `reason_codes` / `formal_recommendation_allowed`。**不补这些，重标定只会把「predictions 变成空数组」冻结成一堆 `null`，拒答的理由与证据反而一处都守不住**——那才是这次真正该冻的东西。
+
+另加 **B-8**：域内路径必须仍然出预测且不拒答。没有它，"把所有输入一律拒答"能让 B-5/B-6/B-7 全绿。
+
+`fixture_version` 由 `v62.g1.online.v1` 升到 `v2`（不等即直接判红，不给顺手混过去的余地）。
+
+#### 四、反例逐条实跑（两组，各自单独落盘退出码后回读）
+
+**反例 A —— 摘掉拒答隐藏**（`predict.py:180` 的 `visible_predictions = predictions if decision in {'PREDICT','DEGRADED'} else []` 改为无条件放行）：门 exit **`1`**，golden 报 **22 处**偏移，逐条落在 `predict_far_ood` / `predict_missing_features` 的 `prediction_count 1≠0`、区间键回来、`predicted_value` 由 `null` 变回 `81.2979` / `82.7468`。
+
+**反例 B —— 同一处改动，但用 `V62_G1_UPDATE_GOLDEN=1` 绕过 golden 比对**：门 exit **`1`**，红在具名断言本身——`AssertionError: B-6 拒答时不得再放出可见预测 / 1 !== 0`。
+
+**为什么非要做 B**：反例 A 里 golden 比对先抛，B-6/B-7 **根本没执行到**，只凭 A 就说"具名断言有鉴别力"是恒真断言。B 把 golden 那一关摘掉，才证明这些断言自己能咬住。两组反例后 `ml/engines/predict.py` 与 golden 均已 `cmp` 字节级还原。
+
+#### 五、裁定：接进链，挂 `test:v65-heavy` → `verify:nightly`
+
+**不保持孤儿。** 修完继续放着等于下一轮还是没人看见。
+
+- **挂哪条**：`test:v65-heavy`，与 R45 / R46 / R47 同一惯例——那条链正是"需要 `ml/.venv` 的 ML 门"的集合，且经 `verify:nightly` 收口。已回读 `package.json` 确认 `test:v65-heavy` 现引用本门、`verify:nightly` 引用 `test:v65-heavy`。
+- **为什么不进常规 `verify`**：本门要起真 Python 侧车并真训一个 XGBoost 模型，单跑约 2.5 分钟且硬依赖 `ml/.venv`；常规 `verify` 必须在没有 venv 的机器上可跑完。
+- **为什么不用 `test/helpers/v65-ml-contract-stub.js`**（R52② 的做法）：已回读该桩——它只有 `/health`、`/train_status`、`/train` 三条路由，**没有 `/predict`，也没有 `/reverse_infer`**，其余一律 404。它替代的是"应用侧要连一个 ML 服务"这件事；而本门自己就是 ML 客户端，冻结的正是真模型的预测、区间、OOD 与反算。套上桩等于把门测成空壳。本门沿用 Q1 隔离纪律自建随机端口与临时 `ML_MODEL_DIR`，不触碰既有 17765 服务，无论成败都回收子进程与临时目录。
+
+#### 六、实测门与退出码（全部单独落盘后回读，**不认后台通知报的码**——本轮七次后台通知**一律报 `0`**，落盘实际是 `1 / 1 / 0 / 0 / 1 / 1 / 0`，**四次对不上**）
+
+| 命令 | 落盘退出码 | 说明 |
+|---|---|---|
+| `node test/v62-g1-characterization-online.js`（改比对方法前） | **1** | 159 处偏移，绝大多数是下标错位噪声 |
+| 同上（改比对方法后、重标定前） | **1** | 38 处偏移，即上文归因的那一批 |
+| 同上（`V62_G1_UPDATE_GOLDEN=1` 重标定） | **0** | 写入 golden v2，具名断言同轮全过 |
+| 同上（时间戳平移 −5 个月探针） | **0** | 全快照差异字段数 **0** |
+| 同上（反例 A：摘掉拒答隐藏） | **1** | golden 22 处偏移 |
+| 同上（反例 B：同改动 + 绕过 golden） | **1** | 红在 `B-6 拒答时不得再放出可见预测` |
+| 同上（收口复跑，第三个独立进程轮） | **0** | 与重标定轮快照逐位相同 |
+
+#### 七、剔除范围
+
+- **未改任何 ML 源码**：`ml/engines/` 下两次改动都是反例探针，跑完即字节级还原（`cmp` 已核）。本条只改测试与夹具。
+- **未动离线门**：`test:v62-g1-characterization` 与 `offline-baseline.golden.json` 零改动。
+- **W-12 不修**：非支配标记缺失是 O3 的命题，本条只负责证明它没被悄悄改动。
+- **`docs/CURRENT_BASELINE.md` 第 231 行的"不进 `verify` 链"保持原样**：那是 2026-08-01 轮次的历史证据摘录，且本门接的是 `verify:nightly` 不是 `verify`，该表述仍然成立。
+- **未跑完整 `npm run verify`**：本条改动只落在一个孤儿门的测试文件、它自己的夹具、以及 `test:v65-heavy` 追加的一行，未触及数据库、鉴权、渲染层或跨模块契约（分级验证 C 级）。**因此不宣称主链通过。**
+
+#### 八、四轴声明
+
+- 仓库实现/测试：✅（门 exit 0，两组反例各自 exit 1 且红在预期位置，时间戳平移探针 0 差异）。
+- 运行时可达：本条未涉及 Electron 编排与页面旅程，**不作声明**。
+- 现场验收：`NO_FIELD_CONCLUSION`，原样继承。
+- 发布批准：No-Go，原样继承。
+
+---
 
 ### R53 · 评分与区间口径按时间窗分层报告（2026-09-08，Claude Opus 5 / 高推理强度）
 
@@ -1090,6 +1194,54 @@ _sample_weight = round(base_w · decay, 6)
 
 - 仓库实现/测试：✅（新门 exit 0，两组反例各自 exit 1 且红在预期断言上）。
 - 运行时可达：本条未涉及 Electron 编排与页面旅程，**不作声明**。
+- 现场验收：`NO_FIELD_CONCLUSION`，原样继承。
+- 发布批准：No-Go，原样继承。
+
+### R58 · `ml/tests/` 孤儿目录普查与接链（2026-09-08，Claude Sonnet 5 / 中等推理强度）
+
+文件所有权：`ml/tests/test_v55_validation.py`、`ml/tests/test_v60_b1c_cqr.py`、
+`ml/tests/test_v60_similar_batches.py`、`package.json`、`docs/V6.6/list.md`。
+
+#### 一、普查结果（8 个文件，逐个用 `.\ml\.venv\Scripts\python.exe` 直跑）
+
+| 文件 | 修复前 | 根因 |
+|---|---|---|
+| `test_v55_validation.py` | exit **1** | 与登记一致：`validation_group_field='batch_code'`，而 `training.py:3342` 已收紧为 `group_batch` 必须用真实 `_production_batch_id` |
+| `test_v60_b1c_cqr.py` | exit **1** | **同一根因的第二处实例**（登记时未发现）：`test_training_persists_regime_cqr_evidence` 同样写了 `validation_group_field='batch_code'` |
+| `test_v60_similar_batches.py` | exit **1** | **不同根因**：`ModuleNotFoundError: No module named 'engines'`——该文件既无其余 7 个文件都有的 `_ML_ROOT` sys.path 补回，也没有 `if __name__=='__main__':` 入口；本机 venv 未装 `pytest`，故也无法按 pytest 风格跑 |
+| `test_v55_trust_score.py` / `test_gpbo_sense.py` / `test_v60_k4_model_card.py` / `test_v60_l1_applicability_domain.py` / `test_c2b_constrained_bo.py` | exit **0** | 无缺陷 |
+
+`package.json`、`scripts/` 全仓库复核确认零引用 `ml/tests`（唯一相关字符串在 `test/v55-algorithm-contract.js` 的注释里，说明"Python 行为测试由 ml/tests 承担"但从未真正接线）。
+
+#### 二、二选一裁定：8 个文件全部判 **A 接进链**，理由逐条
+
+三处红全部对应仍在生产路径上的活能力，不是过期废弃功能：`group_batch` 分组校验是 R51/R53/R54/R55 那条 ML 校准证据链的一部分；`engines.similar_batches.find_similar_batches` 被 `ml/server.py` 的 `/similar_batches` 端点与 `src/services/ml-bridge-service.ts:415` 真实调用。判 B（退役删除）没有依据——不存在"这条能力已经不存在了"这个事实。故不裁 B，8 个文件全部修复/补线后接进 `test:v65-heavy`。
+
+#### 三、修复
+
+1. `test_v55_validation.py`、`test_v60_b1c_cqr.py`：`validation_group_field` 由 `'batch_code'` 改为 `'_production_batch_id'`，`_data_pool` 夹具字典的键同步由 `'batch_code'` 改名为 `'_production_batch_id'`（`training.py:1798` 按 `validation_group_field` 的字面值去 `df.columns` 取列，两处必须一致）。
+2. `test_v60_similar_batches.py`：补上与其余 7 个文件一致的 `_ML_ROOT` sys.path 插入，并补 `if __name__=='__main__':` 入口调用四个 `test_*` 函数——该文件此前是唯一一个既无法直跑也无法被 pytest 跑（venv 未装 pytest）的文件，结构性地从未被任何方式执行过。
+
+#### 四、接链
+
+新增 `package.json` 脚本 `test:v66-r58-ml-tests-orphan`，用 `.\ml\.venv\Scripts\python.exe` 依次直跑 8 个文件（`&&` 链式，任一非 0 即整体非 0），并挂到 `test:v65-heavy` 末尾（`test:v65-heavy` 已在 `verify:nightly` 内，同 R47/R51/R53/R54/R55/R56/R57 的接线方式一致）。
+
+#### 五、反例双向收据（`git stash` 退回三处修复前的字节，非改断言模拟）
+
+- **回退态**：`git stash push -- ml/tests/test_v55_validation.py ml/tests/test_v60_b1c_cqr.py ml/tests/test_v60_similar_batches.py` 后，`npm run test:v66-r58-ml-tests-orphan` 实测 **exit 1**（落盘后回读）。
+- **恢复态**：`git stash pop` 还原三个文件字节后，同一命令实测 **exit 0**。
+- 8 个文件各自单独直跑（`.\ml\.venv\Scripts\python.exe ml\tests\test_*.py`）在恢复态下逐一 exit 0，退出码单独落盘后回读，非后台任务通知的复合命令码。
+
+**范围外说明**：`git stash pop` 复原后发现 `test/v62-g1-characterization-online.js`（33 行新增）与 `test/v65-s2-seed-entry.js`（8 行）在本轮操作期间被其他执行者/会话并发修改——这两处不是本任务改动，未触碰、未回退，按共同契约"保留其他执行者的工作区改动"原样留存。
+
+#### 六、验证分级与实测
+
+本条只改测试夹具与 `package.json` 脚本挂载，不涉及数据库、鉴权、IPC 契约或跨模块运行时行为，按共同契约第五条属 **C 局部逻辑**：`npm run build` 实测 exit **0**；新增门 `test:v66-r58-ml-tests-orphan` 实测 exit **0**；`node -e "require('./package.json')"` 确认 JSON 合法且 `test:v65-heavy` 字符串确已包含新门。本条未复跑完整 `npm run verify`。
+
+#### 七、四轴声明
+
+- 仓库实现/测试：✅（8 个文件全部 exit 0 并接进 `test:v65-heavy` → `verify:nightly`；两处根因各自有独立反例收据）。
+- 运行时可达：本条为纯 Python 侧单元测试与 npm 脚本接线，不涉及 Electron 编排，**不作声明**。
 - 现场验收：`NO_FIELD_CONCLUSION`，原样继承。
 - 发布批准：No-Go，原样继承。
 

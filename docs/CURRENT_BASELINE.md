@@ -25,6 +25,15 @@
 | 常规完工门 | `npm run verify` | 根 `package.json` |
 | 发布门 | `npm run verify:release` | 根 `package.json` |
 
+## V6.6 收口实测（2026-09-08 夜，Claude Opus 5 独立复核）
+
+- **`npm run verify` 落盘 `exit 0`**（主回归 `通过 1189 / 失败 0 / 跳过 21`，共 `1210`；无 `SOURCE_POLLUTION`；日志完整 19139 行）。**`npm run test:v65-heavy` 整链落盘 `exit 0`**。两个数都取自单独落盘后回读——本轮七次 `verify` 跑动中，后台通知报的码与落盘码**没有一次完全一致**（最戏剧的一次通知报 `exit 3`、落盘为 `-2147483645`＝Windows `STATUS_BREAKPOINT` 进程崩溃）。
+- **本轮唯一一次真实失败是 `R59`，由复核补跑主链暴露**：`test/v65-s2-seed-entry.js` 硬断言 `keyCounts.predictions === 800`，而 R52① 按裁定把 `expectedPredictionObservations` 调到 820，该门挂在 `test:v65-light` → `verify:body`，**整条主链因此是红的**。R52 按分级验证只跑专项门与 `build`、未复跑完整 `verify`，故未被发现。**教训：改共享数据契约（生成量）时下游可能有硬编码断言，分级验证的「C 级上界」在这里不够。** 修法不是把 800 改成 820（下次再调又红），而是让断言引用 `readPlan()` 的权威计划，守「落库数必须等于计划声明数」这一能力；反例把生成器循环改为 `-1` 并删 `tsbuildinfo` 重编译后实测 `exit 1`（`计划=820，实得=819`），恢复后源码字节级还原、dist 回读残留补丁 `0`。全仓库已普查，硬编码该量的断言只此一处。
+- **R39 的 golden 处理值得作为范例记录**：①**先修比对方法再归因**——`compareContract` 把数组当普通对象递归（下标即键），而冻结的是 `sortedKeys()` 有序键集合，插一个新键会让其后每项挪一格，首跑 `159` 处偏移中 `121` 条是错位噪声；改按值匹配后为 `38` 处，归因在真实差异上做。②四类逐条给证据：缺键用 `git log -S` 定位引入提交，数值漂移用**平移输入时间戳**而非短间隔连跑证明收敛。③**「缺陷被修好」不等于「刷掉就完事」**——W-9/W-10/W-11 冻结的是缺陷，修好后必然转红，但删掉或整体刷新等于把新能力交给没人看守；三条**就地升级**为守住修复后行为的 B-5/B-6/B-7，原文以注释保留。④该门由孤儿改为接进 `test:v65-heavy` → `verify:nightly`。**离线 golden（`offline-baseline.golden.json`，G2 收口时 +8 行纯新增）与在线 golden 是两份文件，本条未动离线夹具一个字节。**
+- **R58 普查了 `ml/tests/` 全部 8 个文件**（不只被点名的一个），查出 3 处红：`test_v55_validation.py`（登记项）、`test_v60_b1c_cqr.py`（**同一根因的第二处实例，登记时未发现**）、`test_v60_similar_batches.py`（**不同根因**：缺 `_ML_ROOT` sys.path 补回且无 `__main__` 入口，**结构性地从未被任何方式执行过**）。全部判 A 接进链而非退役——`find_similar_batches` 被 `ml/server.py` 与 `ml-bridge-service.ts` 真实调用，不存在「能力已不存在」这一事实。
+- **接线复核**：`test:v62-g1-characterization-online` 与 `test:v66-r58-ml-tests-orphan` 均挂在 `test:v65-heavy` 链尾并在本轮整链跑动中**真实产出收据**（前者 `[V6.2 G1] 在线 ML 现状表征基线通过`，后者 `V5.5 M1/M2 validation tests passed`），不再是孤儿门。
+- 四轴不变：本轮全部落在第一轴。**G1/G2 的运行时可达轴仍未作声明**（未做 Electron 真实页面点击取证）；现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。
+
 ## V6.6 第二轮独立复核（2026-09-08 晚，Claude Opus 5）
 
 - **`npm run test:v65-heavy` 整链落盘 `exit 0`——这是该链第一次全绿。** 此前它因 R52 登记的两处既存红（语料 `trust_score` 798<800、R41 依赖未拉起的在线 ML 侧车）恒红；R52 两处修复后**执行者按分级验证未复跑整链**，由本轮复核补跑。**修好上游后没有冒出任何从未执行的下游失败**（曾担心的「长链上游红＝下游没跑」本次未发生）。

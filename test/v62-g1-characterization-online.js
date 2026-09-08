@@ -30,7 +30,11 @@ const ML_ROOT = path.join(ROOT, 'ml');
 const PYTHON = path.join(ML_ROOT, '.venv', 'Scripts', 'python.exe');
 const GOLDEN_PATH = path.join(ROOT, 'test', 'fixtures', 'v62-g1', 'online-baseline.golden.json');
 const UPDATE = process.env.V62_G1_UPDATE_GOLDEN === '1';
-const FIXTURE_VERSION = 'v62.g1.online.v1';
+/** R39：可选的快照落盘路径，用于跨窗口重跑做确定性归因；不影响判定。 */
+const SNAPSHOT_OUT = process.env.V62_G1_SNAPSHOT_OUT || '';
+// R39：v1 冻结于 2026-08-01，此后 H5 拒答四档与 L1 应用域上线，快照形状与语义都变了；
+// 版本随之升到 v2（`fixture_version` 不等即直接判红，不给"顺手混过去"的余地）。
+const FIXTURE_VERSION = 'v62.g1.online.v2';
 /** metrics 段的相对容差；超过即视为语义偏移而非数值噪声。 */
 const METRIC_RTOL = 0.05;
 /**
@@ -178,6 +182,16 @@ function shapePrediction(raw, label) {
       applicability_domain_keys: sortedKeys(raw.applicability_domain),
       mspc_keys: sortedKeys(raw.mspc),
       gaussian_process_keys: sortedKeys(raw.gaussian_process),
+      // R39：H5 拒答四档是 golden 冻结之后新增的能力层。不把它纳入快照，
+      // 重标定就只会把「predictions 变成空数组」冻结成一堆 null，
+      // **拒答的理由与证据反而没有任何一处被守住**——那才是这次真正该冻的东西。
+      uncertainty_decision: raw.uncertainty_decision ?? null,
+      abstained: raw.abstained === true,
+      abstain_reasons: [...(raw.abstain_reasons || [])].sort(),
+      supplement_evidence_count: (raw.supplement_evidence || []).length,
+      applicability_domain_level: (raw.applicability_domain || {}).level ?? null,
+      applicability_domain_reason_codes: [...((raw.applicability_domain || {}).reason_codes || [])].sort(),
+      formal_recommendation_allowed: (raw.applicability_domain || {}).formal_recommendation_allowed ?? null,
       trust_score_present: raw.trust_score != null,
       shap_entry_count: JSON.parse(raw.shap_json || '[]').length,
       model_version: raw.model_version,
@@ -220,8 +234,31 @@ function compareMetrics(actual, expected, prefix, out) {
   }
 }
 
+/**
+ * R39：键列表按**值**匹配，不按下标。
+ *
+ * 原实现把数组当普通对象递归，于是下标就成了键；而本文件冻结的数组全部是
+ * `sortedKeys()` 产出的**有序键集合**。往有序集合里插入一个新键会把它后面每一项
+ * 都挪一格，逐下标比对于是把**一次能力新增**放大成几十条彼此无关的假差异——
+ * 实测 4 个新键报出 **159 处**偏移，真差异（OOD 判定翻转、拒答分支）被淹没。
+ * 按值匹配后同一情形只报「新增 X / 缺失 Y」，纯顺序变化单独报一条。
+ */
+function compareKeyList(actual, expected, prefix, out) {
+  const added = actual.filter(v => !expected.includes(v));
+  const missing = expected.filter(v => !actual.includes(v));
+  if (added.length) out.push(`${prefix}: 新增 ${added.length} 个键 ${JSON.stringify(added)}`);
+  if (missing.length) out.push(`${prefix}: 缺失 ${missing.length} 个键 ${JSON.stringify(missing)}`);
+  if (!added.length && !missing.length && JSON.stringify(actual) !== JSON.stringify(expected)) {
+    out.push(`${prefix}: 元素相同但顺序变化 实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}`);
+  }
+}
+
 function compareContract(actual, expected, prefix, out) {
   const isObj = v => v !== null && typeof v === 'object';
+  if (Array.isArray(actual) && Array.isArray(expected)) {
+    compareKeyList(actual, expected, prefix, out);
+    return;
+  }
   if (!isObj(actual) || !isObj(expected)) {
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
       out.push(`${prefix}: 实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}`);
@@ -350,6 +387,14 @@ async function main() {
     snapshot.raw_first_solution = solutions[0] ?? null;
     snapshot.raw_in_domain_prediction = inShaped.raw_prediction_sample;
 
+    // R39：把本轮快照另存一份，供跨窗口重跑做**快照对快照**的确定性归因。
+    // 只写文件、不改判定，缺省不产出。
+    if (SNAPSHOT_OUT) {
+      fs.mkdirSync(path.dirname(SNAPSHOT_OUT), { recursive: true });
+      fs.writeFileSync(SNAPSHOT_OUT, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
+      console.log(`[V6.2 G1] 已另存本轮快照：${SNAPSHOT_OUT}`);
+    }
+
     // ── golden 比对 ────────────────────────────────────────────────────────
     if (UPDATE || !fs.existsSync(GOLDEN_PATH)) {
       fs.mkdirSync(path.dirname(GOLDEN_PATH), { recursive: true });
@@ -391,34 +436,57 @@ async function main() {
       `B-3 真值 ${inMetrics.truth} 应落在区间 [${inMetrics.conf_lo}, ${inMetrics.conf_hi}] 内`
     );
 
-    // W-9 OOD 在本规模上完全不可分辨：训练分布正中心的点与三特征同时远离训练域
-    //     （温度 400 vs 训练 100–140、压力 1200 vs 250–350、进料 5 vs 90–110）的点
-    //     被判为**同一个** ood_status，且域内点的 ood_score 反而更高。
-    //     后果：现有 OOD 门无法承担 §四-5「OOD 时基线主导或拒答」的职责。
-    //     纠正任务：H5（自适应不确定性与拒答四档）。
-    assert.strictEqual(snapshot.contract.predict_in_domain.ood_status, 'out_of_dist',
-      'W-9 域内中心点当前同样被判为分布外');
+    // ── R39：W-9 / W-10 / W-11 已被 H5 修复，就地升级为不可回退的正确行为基线 ──
+    //
+    // 三条原文冻结的是**缺陷**（OOD 不可分辨、极端外推不降级、缺特征静默填充）。
+    // 缺陷被修好之后，原断言必然转红：那不是回归，把它们删掉或整体刷 golden 了事
+    // 同样不对——**能力一旦无人看守就会悄悄退回去**。所以逐条改成守住修复后的行为，
+    // 并保留原文说明"这里曾经是什么样"。
+    // 修复来源：H5（自适应不确定性与拒答四档，`ml/engines/uncertainty.py`）+
+    //           L1（SIMCA/杠杆/kNN 三重应用域，`ml/engines/applicability_domain.py`）。
+
+    // B-5（原 W-9）OOD 必须**可分辨**：训练分布正中心判 in_dist，三特征同时远离训练域
+    //     （温度 400 vs 训练 100–140、压力 1200 vs 250–350、进料 5 vs 90–110）判 out_of_dist。
+    //     缺陷期两者同判 out_of_dist，OOD 门无法承担 §四-5「OOD 时基线主导或拒答」的职责。
+    assert.strictEqual(snapshot.contract.predict_in_domain.ood_status, 'in_dist',
+      'B-5 域内中心点必须判为分布内（缺陷期同判 out_of_dist）');
     assert.strictEqual(snapshot.contract.predict_far_ood.ood_status, 'out_of_dist',
-      'W-9 极端域外点与域内点判定相同');
+      'B-5 极端域外点必须判为分布外');
+    assert.notStrictEqual(snapshot.contract.predict_in_domain.ood_status,
+      snapshot.contract.predict_far_ood.ood_status,
+      'B-5 域内与极端域外必须被区分开——两者同判即 OOD 证据不可分辨');
 
-    // W-10 极端外推不降级：far_ood 点按真值函数应为 51，模型给出 ~81，误差 ~59%，
-    //      却既不 blocked、trust_score 也与域内几乎相同。纠正任务：H5、O2（候选准入）。
+    // B-6（原 W-10）极端外推必须**拒答**，而不是照常给一个 ~59% 误差的点值。
+    //      拒答后 predictions 为空是**预期**：可信度被 ABSTAIN 档封顶 0.15，
+    //      调用方拿不到可当作结论的数值。缺陷期它既不降级、trust 也与域内几乎相同。
+    const oodContract = snapshot.contract.predict_far_ood;
     const oodMetrics = snapshot.metrics.predict_far_ood;
-    const oodTruth = 0.6 * 5 + 0.15 * 400 - 0.02 * 1200 + 12;
-    assert.ok(Math.abs(oodMetrics.predicted_value - oodTruth) / oodTruth > 0.3,
-      `W-10 极端外推误差应显著（真值 ${oodTruth}，预测 ${oodMetrics.predicted_value}）`);
-    assert.strictEqual(snapshot.contract.predict_far_ood.blocked, false, 'W-10 当前不阻断');
-    assert.ok(Math.abs(oodMetrics.trust_score - inMetrics.trust_score) < 0.05,
-      'W-10 可信度未随外推程度下降');
+    assert.strictEqual(oodContract.uncertainty_decision, 'ABSTAIN', 'B-6 极端外推必须拒答');
+    assert.strictEqual(oodContract.abstained, true, 'B-6 拒答标志必须为真');
+    assert.strictEqual(oodContract.prediction_count, 0, 'B-6 拒答时不得再放出可见预测');
+    assert.ok(oodContract.abstain_reasons.includes('OUT_OF_DOMAIN'),
+      `B-6 拒答原因必须含 OUT_OF_DOMAIN，实际 ${JSON.stringify(oodContract.abstain_reasons)}`);
+    assert.ok(oodContract.supplement_evidence_count > 0, 'B-6 拒答必须给出可执行的补证建议');
+    assert.ok(inMetrics.trust_score - oodMetrics.trust_score > 0.3,
+      `B-6 可信度必须随外推程度显著下降（域内 ${inMetrics.trust_score} vs 域外 ${oodMetrics.trust_score}）`);
 
-    // W-11 缺特征时静默中位数填充：只给 1/3 特征，预测值与完整特征几乎相同，
-    //      trust_score 差异 < 0.01，界面上完全看不出证据不足。
-    //      纠正任务：H5（拒答四档）与 C2（编译期即要求特征完备）。
+    // B-7（原 W-11）缺 2/3 特征必须**拒答**并说明原因，不再静默中位数填充。
+    //      缺陷期预测值与完整特征几乎相同、trust 差异 < 0.01，界面上看不出证据不足。
+    const missContract = snapshot.contract.predict_missing_features;
     const missMetrics = snapshot.metrics.predict_missing_features;
-    assert.strictEqual(snapshot.contract.predict_missing_features.blocked, false,
-      'W-11 缺 2/3 特征当前不阻断，只做静默填充');
-    assert.ok(Math.abs(missMetrics.trust_score - inMetrics.trust_score) < 0.01,
-      'W-11 缺 2/3 特征时可信度几乎不变');
+    assert.strictEqual(missContract.uncertainty_decision, 'ABSTAIN', 'B-7 缺 2/3 特征必须拒答');
+    assert.strictEqual(missContract.prediction_count, 0, 'B-7 拒答时不得再放出可见预测');
+    assert.ok(missContract.abstain_reasons.includes('KEY_FEATURES_MISSING'),
+      `B-7 拒答原因必须含 KEY_FEATURES_MISSING，实际 ${JSON.stringify(missContract.abstain_reasons)}`);
+    assert.ok(inMetrics.trust_score - missMetrics.trust_score > 0.3,
+      `B-7 缺特征时可信度必须显著低于完整特征（${inMetrics.trust_score} vs ${missMetrics.trust_score}）`);
+
+    // B-8 域内正常路径**不得**被上面三条误伤：它必须仍然出预测，而不是一起拒答。
+    //     没有这条，「把所有输入都拒答掉」会让 B-5/B-6/B-7 全绿。
+    assert.strictEqual(snapshot.contract.predict_in_domain.abstained, false, 'B-8 域内不得拒答');
+    assert.ok(['PREDICT', 'DEGRADED'].includes(snapshot.contract.predict_in_domain.uncertainty_decision),
+      `B-8 域内判定应为 PREDICT/DEGRADED，实际 ${snapshot.contract.predict_in_domain.uncertainty_decision}`);
+    assert.strictEqual(snapshot.contract.predict_in_domain.prediction_count, 1, 'B-8 域内必须出 1 条预测');
 
     // W-12 反算返回的键就叫 pareto_solutions，但解集不带任何非支配标记，
     //      三个解只是保守/均衡/激进三组权重。"Pareto 前沿"无实现支撑。

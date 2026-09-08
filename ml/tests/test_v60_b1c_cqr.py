@@ -49,12 +49,12 @@ def test_training_persists_regime_cqr_evidence():
         engine = TrainingEngine('b1c_fixture')
         configured = engine.set_schema(['x1'], ['y'], model_type='xgboost',
                                        validation_mode='group_batch',
-                                       validation_group_field='batch_code', validation_folds=4,
+                                       validation_group_field='_production_batch_id', validation_folds=4,
                                        hyperparam_search=False)
         _assert(configured['ok'], 'B1c fixture schema 应配置成功')
         engine._data_pool = [
             {'_sid': i + 1, 'x1': float(i % 20), 'y': float(i % 20) + (8 if i % 2 else -2),
-             'batch_code': 'B%02d' % (i // 20), 'regime_index': i % 2}
+             '_production_batch_id': 'B%02d' % (i // 20), 'regime_index': i % 2}
             for i in range(80)
         ]
         engine._train_worker('json_samples')

@@ -67,7 +67,7 @@ def test_isolated_conformal_metadata():
     configured = engine.set_schema(
         ['x1', 'x2'], ['y'], model_type='random_forest',
         hyperparam_search=False, validation_mode='group_batch',
-        validation_group_field='batch_code', validation_folds=5,
+        validation_group_field='_production_batch_id', validation_folds=5,
     )
     _assert(configured['ok'], '验证 schema 配置应成功')
     # 5 个批次、每批 16 条：保留的校准折/评估折均超过 M2 最低样本门槛。
@@ -76,7 +76,7 @@ def test_isolated_conformal_metadata():
             '_sid': idx + 1,
             'x1': float(idx % 16),
             'x2': float(idx // 16),
-            'batch_code': 'B%02d' % (idx // 16),
+            '_production_batch_id': 'B%02d' % (idx // 16),
             'y': float(idx % 16) * 1.7 + float(idx // 16) * 0.4,
         }
         for idx in range(80)

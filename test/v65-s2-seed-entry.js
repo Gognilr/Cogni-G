@@ -53,7 +53,13 @@ async function main() {
   assert.deepStrictEqual(second.keyCounts, first.keyCounts, 'S2 同一 seed 的关键行数必须完全可复现');
   assert.strictEqual(first.report.plan.seed, second.report.plan.seed);
   assert.strictEqual(first.report.datasetSha256, second.report.datasetSha256, 'S2 同一 seed 的数据工厂摘要必须稳定');
-  assert.ok(first.keyCounts.historian > 0 && first.keyCounts.batches > 0 && first.keyCounts.feedbacks === 300 && first.keyCounts.predictions === 800);
+  assert.ok(first.keyCounts.historian > 0 && first.keyCounts.batches > 0 && first.keyCounts.feedbacks === 300);
+  // R59：预测观测行数断言**跟生成计划走，不写魔数**。此前这里硬编码 `=== 800`，
+  // R52① 把 `expectedPredictionObservations` 由 800 调到 820（给 trust_score 门槛留冗余）
+  // 后本门必红——而 R52 按分级验证未复跑完整 `verify`，这条连带伤直到复核补跑主链才暴露。
+  // 改为引用 `readPlan()` 得到的权威计划：计划怎么声明，落库就得是多少。
+  assert.strictEqual(first.keyCounts.predictions, plan.expectedPredictionObservations,
+    `S2 预测观测行数必须等于生成计划声明的量（计划=${plan.expectedPredictionObservations}，实得=${first.keyCounts.predictions}）`);
 
   for (const file of [
     'rebuild_needle_coke_tasks.py',

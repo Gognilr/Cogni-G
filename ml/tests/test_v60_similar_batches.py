@@ -1,4 +1,11 @@
 """C4s regression: batch similarity is evidence-bounded and fully offline."""
+import sys
+from pathlib import Path
+
+_ML_ROOT = str(Path(__file__).resolve().parents[1])
+if _ML_ROOT not in sys.path:
+    sys.path.insert(0, _ML_ROOT)
+
 from engines.similar_batches import find_similar_batches
 
 
@@ -56,3 +63,11 @@ def test_no_comparable_evidence_is_unavailable_not_fake_score():
     assert result['ok'] and not result['available']
     assert result['matches'] == []
     assert result['reason'] == 'NO_COMPARABLE_BATCH_EVIDENCE'
+
+
+if __name__ == '__main__':
+    test_shap_weighted_mahalanobis_and_dtw_rank_complete_evidence()
+    test_missing_trajectory_is_explicit_partial_evidence()
+    test_missing_shap_does_not_claim_attribution()
+    test_no_comparable_evidence_is_unavailable_not_fake_score()
+    print('C4s similar_batches tests passed')
