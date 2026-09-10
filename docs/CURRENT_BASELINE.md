@@ -25,6 +25,13 @@
 | 常规完工门 | `npm run verify` | 根 `package.json` |
 | 发布门 | `npm run verify:release` | 根 `package.json` |
 
+## V6.6 R64 实测（2026-09-10，Claude Opus 5 / 高推理强度）
+
+- **`npm run verify` 落盘 `exit 0`**（日志 19237 行；主回归 `通过 1171 / 失败 0 / 跳过 37`，共 `1208`）。**未新增迁移，head 保持 `v95`。**
+- 跳过数比 2026-09-08 那轮的 `21` 多 16 条，**逐条核对全部是 `ml_server 离线` 引发的段级跳过**（SGX6/S81/S64/S121/P6/SMT1-4/predict）——本机未起 ML 侧车，非回归；总数 `1208` 与 `1210` 的差额同源（一个段级 skip 只计 1 条，ML 起着时该段内是多条）。**下次比对这两个数前先确认 ML 侧车状态，否则会把环境差异当成回归领项。**
+- 本轮修的是 legacy 基线「这是不是老库」的判据（现场启动失败根因，见 `docs/V6.6/list.md` 的 R64）、A1/A2 搬家漏搬 WAL 伴生文件、以及 `target_in_use` 与 `legacy_residue` 的语义合并。三条反例逐条注入均 exit 1，源码字节级还原后 dist 回读无残留。
+- 四轴不变：全部落在第一轴；现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。
+
 ## V6.6 收口实测（2026-09-08 夜，Claude Opus 5 独立复核）
 
 - **`npm run verify` 落盘 `exit 0`**（主回归 `通过 1189 / 失败 0 / 跳过 21`，共 `1210`；无 `SOURCE_POLLUTION`；日志完整 19139 行）。**`npm run test:v65-heavy` 整链落盘 `exit 0`**。两个数都取自单独落盘后回读——本轮七次 `verify` 跑动中，后台通知报的码与落盘码**没有一次完全一致**（最戏剧的一次通知报 `exit 3`、落盘为 `-2147483645`＝Windows `STATUS_BREAKPOINT` 进程崩溃）。

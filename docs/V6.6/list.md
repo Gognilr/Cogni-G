@@ -64,6 +64,8 @@ V6.5 的 R39 前置链（R45 / R46 已交付）与本轮 R47 是同一条 ML 不
 - 领项前先在本表占位（改状态列），完成后在 §4 追加完成记录。只读调查、解释与审查不占任务状态。
 | **R61** | ✅ | **P1** | **启动期致命失败在现场不可自助取证**：全新装的现场功能测试包弹出「数据库初始化或迁移失败，应用未启动」，弹窗**只有结论**——没有失败阶段、没有错误原文、没有日志路径。更硬的一层：日志目录名跟着 `app.getName()` 走（改名前是英文包名 `chemical-process-decision-client`、改名后才是「工智策」），按产品名去找日志的人必然一无所获，而 `logger.ts` 把写日志的异常整个吞掉，**「日志里没有」从来不等于「没写」**。于是一次本可现场自助定位的故障只能靠转述弹窗原话，耗掉数轮往返。修的是**故障现场的可取证性**，不是文案：弹窗必须同时给出①失败阶段②错误原文③日志文件绝对路径④数据目录与库文件绝对路径⑤一条可直接执行的自助判据（换 `--user-data-dir` 启一次），并给不用打字就能打开日志目录的按钮。**不新建门**：断言接进既有 `test:v64-a1-product-identity`（同属产品身份／数据目录面，且已挂在 `test:quality-gates`） | — | `test:v64-a1-product-identity` 实测 exit **0**（17/17，新增 4 项）；**五条反例逐条注入均 exit 1**，详见 §4 | Opus |
 | **R62** | ✅ | P2 | **安装向导的默认目录暴露开发内部包名**：客户看到的是 `C:\Program Files\chemical-process-decision-client`。根因在 electron-builder 的 `getWindowsInstallationDirName()`——只有 `productFilename` 匹配 `/^[-_+0-9a-zA-Z .]+$/` 时才用产品名做目录，中文产品名一律回退到 `package.json` 的 `name`，**与包新旧无关**（本轮出的 1.1.5 现场包实测同样如此）。负责人 2026-09-10 裁定走 ASCII 可执行名：`build.win.executableName='CogniG'` → 目录与主程序均为 `CogniG`，而安装包文件名、快捷方式、窗口标题、**userData 目录**仍是「工智策」。同时避开中文安装路径给 ML 侧车与 Python 带来的编码风险（见 R57 的 GBK 教训）。**不新建门**：断言接进 `test:v64-a1-product-identity` | — | `test:v64-a1-product-identity` 实测 exit **0**（20/20）；**三条反例**逐条注入均 exit 1；探针包实测主程序已为 `CogniG.exe` | Opus |
+| **R63** | ✅ | **P1** | **测试残留的合成工艺目录被原样打进现场包，其中两个还带真实模型资产**。在线 ML 的门（S64 / S120 / p6iso / SGX6 / SMT1 等）按 `<用例码>_<13 位毫秒时间戳>` 建一次性工艺，收尾调的 `clearMLData()` **清数据不删目录**——2026-09-10 实测 `ml/models` 下 254 个目录里 **252 个是这样堆出来的**（每跑一轮门再新增约 10 个）。`.gitignore` 早有 `ml/models/*_<13位>/` 规则把它们挡在版本控制外，所以长期没人看见；**但打包这一侧从来没有对应过滤**，当天出的现场包把 252 个目录连同 `p6iso_a_…552796`(10 文件)/`p6iso_b_…552796`(13 文件) 两个**带真实 `.pkl` 的目录**一并打进 `resources/cognig-ml-release/ml_models/`，还写进了信任清单——现场读起来就是「随包支持这两个工艺」，是**包内容不实**，不只是目录脏。修法三层：判据只写一处（新增 `scripts/synthetic-model-dirs.js`，与 `.gitignore` 同源）、打包侧在 staging 副本上剔除并就地复验（留一个即硬失败）、测试侧收尾清理并把没清干净计入失败项（不接这层，清了还会再堆） | — | `verify` 实测 exit **0**（1189/0/21，收尾「已清理 21 个合成工艺目录」）；**两条反例**分别 exit 1；旧包已作废重出 | Opus |
+| **R64** | ✅ | **P1** | **legacy 基线把「表数 > 0」当成「这是 v1 之前的老库」，于是任何在 stamp v1 之前被打断的现代库都被永久打砖**。现场功能测试包连续多次启动失败，每次同一条 `no such table: process_metric_definitions ← ALTER TABLE …`——那是 Phase 5 clean-cut 时基线自己 DROP 掉的四层模板表，现代 schema 根本不会再建。判据只要看见有表就进严格模式，缺表即非幂等错误 → 整包回滚 → 硬停，**该库此后每次启动都同样失败、永不自愈**。已本机复现（建完 `createCoreSchema` 不 stamp → 下次 `migrateOldTables` 抛出与现场逐字相同的错误）。同轮修两处同源缺陷：②A1/A2 搬家白名单只含 `chemical-decision.db`，**不含 `-wal`/`-shm`**，而本仓库的库全程 WAL 模式——只搬主库会把未 checkpoint 的已提交事务留在原地，库照常打开、内容悄悄退回上一次 checkpoint；旧目录也因此 `rmdir` 不掉。③`target_in_use` 兼管"旧目录只剩残留"，于是搬迁成功后每次启动都打"新旧目录各自都有主库"，而旧目录里没有库——排障会被引向一个不存在的第二个库。**顺带**：守这个场景的既有断言是恒真的（见完成门） | — | 完整 `npm run verify` 落盘 exit **0**（主回归 1171/0/37；`TC64-MOVE-SAFETY` 7/0、`v64-a1-product-identity` 22/0 均在链内）；**三条反例逐条注入均 exit 1**，退回表数判据那条让 `R64-A④` 复现出现场原文；三处源码字节级还原、dist 回读无残留补丁 | Opus ⚠ |
 
 ---
 
@@ -72,6 +74,110 @@ V6.5 的 R39 前置链（R45 / R46 已交付）与本轮 R47 是同一条 ML 不
 > 每项完成后在此追加一节：交付范围、落地要点、**反例逐条实跑收据**（回退后必须真红）、实测门与退出码（**单独落盘后回读**）、剔除范围、四轴声明。
 >
 > 纪律提醒：后台任务通知报的退出码是外层复合命令的，会撒谎——只认自己写盘的那个数。Windows 上验证 Electron 测试须用 `spawnSync(require('electron'), …)`，PowerShell 直接跑会拿到空日志加假 exit 0。
+
+### R64 · legacy 基线把「有表」当「老库」，被打断的现代库永久打砖（2026-09-10，Claude Opus 5 / 高推理强度）
+
+**现场先报上来的，且第一次不用往返问现场。** 现场功能测试包连续启动失败，弹窗给的是 R61 那套可取证文本（失败阶段 `init_database` + 错误原文 + 日志与数据目录绝对路径），负责人把 `app.log` 原样发回——搬迁时刻、失败时刻、堆栈与 asar 路径全在里面，R61 那轮投入在本次事故里兑现。
+
+**根因（本机复现，错误文本与现场逐字一致）**
+
+坏库形态 = 「库里有表 + `user_version=0`」。`migrateOldTables` 用「`sqlite_master` 里表数 > 0」判定“这是 v1 之前的老库”→ 进严格模式 → 对 `process_metric_definitions` 执行 ALTER。而这张表是 Phase 5 clean-cut 时**基线自己 DROP 掉**的四层模板表，现代 schema 一张都不建（实测：随包种子库与活动库里 6 张老 schema 哨兵表全部不存在，`src/` 内无任何一处 CREATE）。缺表 → 非幂等错误 → 整包回滚 → 硬停，**且该库此后每次启动都同样失败、永不自愈**。
+
+现场日志时间线：`06:41:21.404 [A1] 用户数据目录已搬迁：…chemical-process-decision-client → …工智策` → 13 秒后 `06:41:34.713` 第一次失败 → 此后每次启动同一条错误。
+
+复现：`createCoreSchema` 建完表、不 stamp v1（崩溃／强杀／只拷走主库丢下 `-wal` 都会落在这个形态），下一次 `migrateOldTables` 抛出 `[DB Migration legacy] 非幂等错误：no such table: process_metric_definitions ← ALTER TABLE process_metric_definitions ADD COLUMN safe_range_min REAL`。
+
+**修法：判据改为正向识别老 schema 哨兵表**
+
+`isLegacySchemaDatabase()`（`migrations/legacy-baseline.ts` 唯一实现，`db-migrations.ts` 调用）按 6 张“老 schema 才有、现代 schema 明确不再建”的哨兵表判断。老库严格模式**一字未放宽**；非老库（全新库与被打断的现代库）缺表视为预期跳过，由第二遍 `finalizeMigrationBaseline` 在完整 schema 上补齐并 stamp v1，再逐包跑到 head，**自愈**。自愈路径打 WARN 留痕——否则“上次起不来、这次自己好了”在日志里无迹可循。参数名同步由 `isFreshDb` 改为 `tolerateMissingTables`（它表达的一直是“缺表是否算预期”，不是“库是不是新的”）。
+
+**同轮修的两处同源缺陷**
+
+- ②**WAL 三件套只搬走了主库**：`APPLICATION_DATA_ENTRY_NAMES` 只含 `chemical-decision.db`，不含 `-wal`/`-shm`，而本仓库的库全程 `journal_mode = WAL`——只搬主库会把尚未 checkpoint 的已提交事务留在原地，库照常打开、内容悄悄退回上一次 checkpoint，**没有任何报错**；旧目录也因此 `rmdir` 删不掉。改为按条目整体搬迁，`-wal`/`-shm` **先走、主库最后走**（“目标有主库却没有它的 WAL”是唯一会静默丢数据的中间态），冲突预检同步覆盖伴生文件（目标只剩一个孤儿 `-wal` 也算冲突）。
+- ③**`target_in_use` 兼管了“旧目录只剩残留”**：搬完后旧目录常因非白名单残留（Cache 等）删不掉，于是**每次**启动都打“新旧用户数据目录各自都有主库”，而旧目录里根本没有库。已拆出 `legacy_residue` 并在 `index.ts` 单独按 INFO 打。这条不是文案洁癖——本次排查中它真的把判断引向过一个并不存在的第二个库。
+
+**顺带查实：守这个场景的既有断言是恒真的**
+
+`test/domains/migration-reliability.js` 的「legacy 基线非幂等错误必须抛出且不得 stamp v1」，夹具把 `property_correlations` 打成畸形表，但实测逼红它的一直是 `process_metric_definitions` 那条（在基线数组里排得更前）——**把破坏动作整行删掉，报错一字不变**。它从未走过自己声称要守的路径，反而一直踩在把现场打砖的那条路径上通过。已**就地升级**（不是刷掉）：夹具改造成带齐三张老表的真老库，并断言必须红在 `no such column: fluid`（夹具真正破坏的那张表）；另补三条 `R64-A①③④`。这是同类第四次，判据仍是 [[vacuous-assertions-on-unforced-paths]] 那条：“回退修复后这条还绿吗”。
+
+**反例逐条实跑收据（全部真红）**
+
+| 反例 | 注入 | 门 | 退出码 | 报错原文 |
+|---|---|---|---:|---|
+| ① | `runLegacyBaseline(database, tableCount === 0)`（退回表数判据） | `electron test/run-tests.js` | **1** | `R64-A④ …实际抛出：[DB Migration legacy] 非幂等错误：no such table: process_metric_definitions ← ALTER TABLE process_metric_definitions ADD COLUMN safe_range_min REAL`（= 现场原文） |
+| ② | `sqliteEntryFileNames()` 退回 `[entry]`（只搬主库） | `test:v64-r6-move-safety` | **1** | `TC64-MOVE-SAFETY-6`：`ENOENT … to\chemical-decision.db-wal`；`-7`：目标已有伴生文件时必须按主库条目报冲突 |
+| ③ | `reason` 恒为 `target_in_use` | `test:v64-a1-product-identity` | **1** | `场景二之二 …旧目录没有主库时不得报 target_in_use，实际 reason=target_in_use` |
+
+三处源码在反例后均 `cmp -s` 确认**字节级还原**，重编译后 `dist/main/db-migrations.js` 回读无 `tableCount === 0` 残留。反例①下 `R64-A②③` 仍绿——这正是新夹具与旧夹具的区别：它们各自守各自的路径，不再互相顶包。
+
+**实测门与退出码（单独落盘后回读）**
+
+- 完整 `npm run verify` **落盘 `exit 0`**（日志 19237 行）。主回归 `通过 1171 / 失败 0 / 跳过 37`，共 `1208`；`TC64-MOVE-SAFETY 7/0`、`v64-a1-product-identity 22/0`、`R64-A①②③④` 四条均在链内产出收据。
+- `npx tsc --noEmit` exit 0、`npm run build` exit 0。
+- **跳过数比上一轮记录多 16 条，逐条核对全部是 `ml_server 离线` 引发的段级跳过**（SGX6/S81/S64/S121/P6/SMT1-4/predict），与本改动无关；总数 `1208` 与上一轮 `1210` 的差额同源（一个段级 skip 只计 1 条，而 ML 起着时该段内是多条）。本轮后台通知报的码与落盘码一致，仍以落盘为准。
+
+**剔除范围（给实质理由，不是工作量）**
+
+DB-Guard 在每次失败启动前都会对坏库做一次 `VACUUM INTO` 滚动快照（`quick_check` 认为它是健康的，它只是没盖版本章），池只有 5 份——现场 8 次失败已把事故前的健康快照全部轮掉。**本轮不改**：把快照点挪到“启动成功之后”，是在重新定义“最后一次已知良好”指的是哪个时刻，牵连 `pre-upgrade-` 池的分工与主库连接开着时再开一个连接做 VACUUM 的锁行为，属另一个命题；而**触发它的那条可达路径（v0 半成品库反复失败）已被本条 A 关掉**。另按负责人 2026-09-10 明确：现场机是测试环境、随时可卸载重装，本轮不做任何数据抢救侧的工作。
+
+**同轮出包（2026-09-10 16:38–16:45）**
+
+旧的两个包**都带这个缺陷**（`release/1.1.5-dc6da288b984` 正式包出自 commit `dc6da288b984`、`release/fieldtest-20260910` 现场功能测试包出自当日 13:27），已按负责人要求删除，两份合计 3.0 GB。新出两个，均含本条三处修复（逐个从 `app.asar` 里抽出 `dist/main/*.js` 复验：`isLegacySchemaDatabase` 在、`tableCount === 0` 残留 0、WAL 伴生后缀在、`legacy_residue` 在）：
+
+| 包 | 文件 | 大小 | SHA-256 |
+|---|---|---:|---|
+| 现场功能测试包（带语料） | `release/fieldtest-20260910-r64/工智策 1.1.5 现场功能测试包-未签名勿发布-20260910-修复启动失败.exe` | 349.7 MB | `bf5a7d72adeaa158ad0e6b27c4d142ceb201e2ffbeaeb5f3856bdaeb8b6bf7e1` |
+| 干净包（无演示语料） | `release/clean-20260910-r64/工智策 1.1.5 干净包-无演示语料-未签名勿发布-20260910-修复启动失败.exe` | 336.4 MB | `4b79e4252010fe465ccb1ddb9abafb35dc77f6fb8771943b0f7f7cdd34dfc320` |
+
+两个包都走 `scripts/electron-builder-fieldtest.cjs`（`COGNIG_FIELD_TEST_BUILD=1`），staging 由 `prepare-fieldtest-ml-staging.js` 重新生成（`needle_coke=45` 复验通过，合成工艺目录已由 R63 的判据剔除，仅剩 `alkylation` 无模型资产的既有告警）；干净包只是不传 `COGNIG_FIELD_TEST_SEED_DB`，其余输入逐字相同。随包语料复用当日 12:48 生成的那份（`user_version=95`、178 表，与本条修复无关，重生成不会有任何差异）。
+
+**打包态实机冒烟（两条都真跑，不是源码断言）**
+
+- **把现场那个坏库形态喂给新包**：临时 userData 里放一个 40 表 / `user_version=0` / 无 `process_metric_definitions` 的库（= 现场形态），用 `win-unpacked\CogniG.exe --user-data-dir=<该目录>` 启动 → **不再弹失败框**，日志第 3 行即本条新增的自愈 WARN（`库已有 40 张表但 user_version=0…判定为首次建库被中断的现代库`），随后 v2→v95 逐包应用，收尾 `user_version=95 / 178 表`，全程 `[ERROR]` 行数 **0**。同一个输入在旧包上必然弹框硬停。
+- **全新目录装现场包**：`已植入随包主库：202.0 MB` → `随包演示语料植入完成（仅首次安装执行）` → 库直接是 `user_version=95 / 178 表`（无迁移可跑）→ ML 侧车从包内 `resources/cognig-ml-release/ml_server/ml_server.exe` 起来。
+
+**尚未做到的（不得当成已发布）**：这两个都是**未签名、无 provenance、未过 `verify:release`** 的测试级产物。真正的正式发布包要走 `npm run verify:release`，它硬性要求 `assertCleanRepository()`（完全 clean 的 commit——本轮改动尚未提交，提交由负责人执行）与受控离线 wheelhouse（`COGNIG_PYTHON_EXE` / `COGNIG_ML_WHEELHOUSE`，当前 shell 未设）。**发布轴仍为 No-Go。**
+
+**四轴声明**
+
+全部落在**第一轴**（仓库实现/测试）。**运行时可达轴未声明**——自愈路径没有在真实 Electron 启动里走过一次，夹具走的是 `createAllTables` 的迁移核心三步（不含种子与运行模式档案）。现场验收继续 `NO_FIELD_CONCLUSION`（现场要装上新包才谈得上验证）；发布批准继续 No-Go。未执行 Git commit/push。
+
+### R63 · 测试残留的合成工艺目录被打进现场包（2026-09-10，Claude Opus 5 / 高推理强度）
+
+**是负责人在出包过程中叫停的。** 我在 staging 日志里看到「以下工艺目录里没有模型资产，随包但不可预测」列了 200 多个名字，判断成"仓库里的既有脏数据、不影响功能"就继续出包了——**这个判断是错的**，叫停后逐项查证才看清严重程度。
+
+**实测底账**（2026-09-10，`ml/models`）：
+
+| 分类 | 个数 | 内容 |
+|---|---|---|
+| 真实工艺 | 2 | `needle_coke`（46 文件，含 45 个模型资产）、`alkylation`（仅 `data_pool.json`，无模型） |
+| 合成工艺目录 | 252 | 名字形如 `<用例码>_<13 位毫秒时间戳>`，git 从未跟踪 |
+| ↳ 其中**带真实模型资产** | 2 | `p6iso_a_1788851552796`(10 文件)、`p6iso_b_1788851552796`(13 文件) |
+
+产生链条：在线 ML 的门为了不改写仓库里已提交的真实工艺，用时间戳后缀建一次性工艺（`test/domains/ml-namespace-capability.js:19` 等）；收尾调的是 `clearMLData()`，**它清样本与模型、不删目录**，于是目录连同 `version_snapshots/1.json` 留了下来。`.gitignore:97` 的 `ml/models/*_[0-9]{13}/` 说明这类残留早被认定为测试产物——**但那只挡住了版本控制，没挡住打包**。`prepare-fieldtest-ml-staging.js` 整目录 `cpSync` 仓库 `ml/models`，把它们全带进包，并给两个带资产的目录生成了信任清单。后果不是"目录脏"，是**包内容不实**：现场看到的是「随包支持 p6iso_a / p6iso_b 这两个工艺」。
+
+**交付（三层，缺任何一层都不成立）**
+
+1. **判据只写一处**：新增 `scripts/synthetic-model-dirs.js`，导出正则与 `listSyntheticProcessDirs` / `purgeSyntheticProcessDirs`。与 `.gitignore` 是同一条约定，打包侧与测试侧都从这里取——两边各写一份正则迟早对不上。
+2. **打包侧 fail-closed**：`prepare-fieldtest-ml-staging.js` 在 **staging 副本**上剔除（不动仓库），剔完就地复验，**留一个即硬失败**。剔除数量如实打印。
+3. **不再产生**：`test/run-tests.js` 收尾清理并复验，没清干净就计入失败项。实测每跑一轮门新增约 10 个，第三轮 `verify` 收尾一次清掉 21 个——不接这一层，清了还会再堆。
+
+**现存残留处置**：252 个目录移到 `E:\CogniG-quarantine-20260910-ml-models\`（仓库外，删除权留给负责人）。`git status` 对 `ml/models` 无变更——它们从来就不在版本控制里。
+
+**反例逐条实跑收据**
+
+| # | 注入的回退 | 实测 | 红在哪一条 |
+|---|---|---|---|
+| A | staging 不剔除（`purged = []`） | exit **1** | 「测试残留工艺目录仍在 staging 里：p6iso_a_1788851552796」 |
+| B | `purgeSyntheticProcessDirs` 改成 no-op | `run-tests` exit **1**（1189/**1**/21） | 「ml/models 仍残留 11 个合成工艺目录」 |
+
+**A 的第一版夹具是无效的，必须记下来**：最初用手造的 `probe_r63_1234567890123/model.pkl` 当夹具，确实 exit 1，但红在**清单生成器的白名单**（`model.pkl` 不是合法工件名）——根本没打到被测的那条路径。换成隔离区里**真的**那个 `p6iso_a_1788851552796` 重做，才红在预期断言上。同型教训见 [[counterfactual-fixtures-and-fake-flakes]]。
+
+正例侧：staging 打印「已剔除 1 个测试残留工艺目录（未进包）」，`needle_coke=45` 清单复验通过，staging 内只剩 `alkylation` + `needle_coke`。
+
+**保留 `alkylation` 的理由**：它没有模型资产（只有 `data_pool.json`），但是**真实工艺、git 已跟踪**，判据是"合成目录名"而不是"有没有模型"，所以不剔除；staging 仍会如实打印它「随包但不可预测」，避免被读成"alkylation 模型已随包"。
+
+**四轴声明**：仅落第一轴。第三轮完整 `verify` exit 0（1189/0/21）。
 
 ### R62 · 安装向导默认目录暴露开发内部包名（2026-09-10，Claude Opus 5 / 高推理强度）
 

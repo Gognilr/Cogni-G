@@ -200,6 +200,33 @@ async function main() {
       '新目录不得被旧目录覆盖');
   });
 
+  // R64：搬完之后旧目录常因非白名单残留（Cache 等）而 rmdir 不掉，于是**每一次**启动都会
+  // 再走一遍这个分支。它此前与"两个库并存"共用同一个 reason，现场日志因此连打 8 次
+  // "新旧目录各自都有主库"——而旧目录里根本没有库，排障的人会去找那个不存在的第二个库。
+  check('场景二之二 旧目录只剩非主库残留 → legacy_residue，不得谎称各自都有主库', () => {
+    const { result, legacy, target } = scenario('residue', ({ legacy, target }) => {
+      fs.mkdirSync(legacy, { recursive: true });
+      fs.mkdirSync(path.join(legacy, 'Cache'), { recursive: true });          // 非白名单残留
+      fs.writeFileSync(path.join(legacy, 'chemical-decision.db-wal'), 'ORPHAN-WAL');
+      fs.mkdirSync(target, { recursive: true });
+      fs.writeFileSync(path.join(target, 'chemical-decision.db'), 'NEW');
+    });
+    assert.strictEqual(result.migrated, false, '已搬迁完成的稳定态不得再次搬迁');
+    assert.strictEqual(result.reason, 'legacy_residue',
+      `旧目录没有主库时不得报 target_in_use（会把排障引向一个不存在的库），实际 reason=${result.reason}`);
+    assert.ok(fs.existsSync(path.join(legacy, 'chemical-decision.db-wal')), '残留必须原样保留，不得替用户清理');
+    assert.strictEqual(fs.readFileSync(path.join(target, 'chemical-decision.db'), 'utf8'), 'NEW',
+      '新目录不得被残留影响');
+  });
+
+  check('legacy_residue 在 index.ts 必须有独立日志分支且不复用"各自都有主库"措辞', () => {
+    const residueAt = indexSrc.indexOf("migration.reason === 'legacy_residue'");
+    assert.ok(residueAt > 0, 'index.ts 必须为 legacy_residue 单独分支——落回静默等于这条信息不存在');
+    const branch = indexSrc.slice(residueAt, residueAt + 500);
+    assert.ok(/log\.(info|warn)\(/.test(branch), 'legacy_residue 分支必须实际打日志');
+    assert.ok(!/各自都有主库/.test(branch), 'legacy_residue 分支不得复用 target_in_use 的措辞');
+  });
+
   check('场景三 全新安装（无旧目录）→ 无事可做且不报错', () => {
     const { result } = scenario('fresh', () => { /* 什么都不建 */ });
     assert.strictEqual(result.migrated, false);

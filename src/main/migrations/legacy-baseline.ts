@@ -12,12 +12,52 @@ import { MigrationError } from './types';
 const log = makeLogger('Migration');
 
 /**
+ * v1 之前的老 schema 才有、现代 schema **明确不再建**的表（Phase 5 clean-cut 时由本基线
+ * 自己 DROP 掉的那批四层模板表）。库里出现任意一张，就能断定它是 v1 之前的 legacy 存量库。
+ *
+ * 这是「这个 v0 库到底是不是老库」的**唯一判据**，不得再用"表数 > 0"之类的间接推断——
+ * 见 `isLegacySchemaDatabase` 的注释。
+ */
+export const LEGACY_SCHEMA_SENTINEL_TABLES: readonly string[] = [
+  'process_metric_definitions',
+  'stage_result_definitions',
+  'process_unit_templates',
+  'process_stage_templates',
+  'device_area_templates',
+  'product_quality_metric_definitions',
+];
+
+/**
+ * 判断一个尚未 stamp v1 的库是不是 v1 之前的 legacy 存量库。
+ *
+ * ⚠ 这条判据修的是一次现场事故（2026-09-09，现场功能测试包连续 8 次启动失败）：原实现用
+ * 「`sqlite_master` 里表数 > 0」当"这是老库"，于是**任何在 stamp v1 之前被打断的现代库**
+ * （首启崩溃／被强杀／只拷走了主库而丢下 -wal）都会被当成老库，对
+ * `process_metric_definitions` 这种**现代 schema 早已 DROP、根本不会再建**的表执行 ALTER，
+ * 缺表被判成非幂等错误 → 整包回滚 → 硬停。该库**永远不会自愈**，每次启动都同样失败。
+ *
+ * 正确的判据是**正向识别老 schema 的痕迹**：老库必然带着上面那批哨兵表（基线自己后面才把
+ * 它们 DROP 掉），现代库必然一张都没有。于是：
+ *   - 老库 → 严格模式，缺表仍然是硬错误（原有保护一字不减）；
+ *   - 全新库 / 被打断的现代库 → 缺表是预期（ALTER 排在主 schema CREATE 之前），容错跳过，
+ *     由第二遍 `finalizeMigrationBaseline` 在完整 schema 上补齐并 stamp v1，自愈。
+ */
+export function isLegacySchemaDatabase(database: Database.Database): boolean {
+  const stmt = database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+  return LEGACY_SCHEMA_SENTINEL_TABLES.some(name => !!stmt.get(name));
+}
+
+/**
  * v0→v1 legacy 基线：历史累积的幂等迁移数组。已冻结，新迁移走 VERSIONED_MIGRATIONS。
  * 错误策略：duplicate column / already exists = 幂等预期，静默；
- * no such table = 仅全新库第一/二遍预期（ALTER 排在主 schema CREATE 之前）静默；
- * 存量库的缺表及其余非幂等错误一律抛出，整包回滚且不得 stamp v1。
+ * no such table = 非 legacy 存量库（全新库/被打断的现代库）第一遍与所有库的第二遍预期
+ *   （ALTER 排在主 schema CREATE 之前）静默；
+ * **legacy 存量库**的缺表及其余非幂等错误一律抛出，整包回滚且不得 stamp v1。
+ *
+ * @param tolerateMissingTables 缺表是否算预期。第一遍由 `isLegacySchemaDatabase` 反推，
+ *   第二遍恒为 true（此时缺表即真不在 schema 中）。
  */
-export function runLegacyBaseline(database: Database.Database, isFreshDb: boolean): void {
+export function runLegacyBaseline(database: Database.Database, tolerateMissingTables: boolean): void {
   const tableExists = (tableName: string): boolean => {
     const row = database.prepare(
       "SELECT name FROM sqlite_master WHERE type='table' AND name=?"
@@ -1313,7 +1353,7 @@ export function runLegacyBaseline(database: Database.Database, isFreshDb: boolea
         msg.includes('duplicate column name')
       ) continue;
       if (msg.includes('no such table')) {
-        if (isFreshDb) continue;
+        if (tolerateMissingTables) continue;
       }
       throw new MigrationError(
         `[DB Migration legacy] 非幂等错误：${msg.slice(0, 200)}`

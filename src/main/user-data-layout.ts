@@ -26,6 +26,25 @@ export const APPLICATION_DATA_ENTRY_NAMES = new Set<string>([
   'logs',
 ]);
 
+/** 白名单里哪些条目是 SQLite 库（= 要按三件套整体搬迁的条目）。 */
+const SQLITE_DB_ENTRY_NAMES: readonly string[] = [MAIN_DB_FILE_NAME, ARCHIVE_DB_FILE_NAME];
+
+/**
+ * WAL 模式的伴生文件后缀。
+ *
+ * ⚠ 这不是"顺手多搬两个文件"：本仓库的库全程 `journal_mode = WAL`，`.db` / `-wal` / `-shm`
+ * **是一个整体**。只搬主库会把所有尚未 checkpoint 的已提交事务留在原地——库还能打开，
+ * 内容却悄悄退回上一次 checkpoint，没有任何报错。2026-09-09 现场功能测试包的启动失败就是
+ * 从这里开始的：A1 搬走主库、把 `-wal`/`-shm` 落在旧目录（旧目录也因此 `rmdir` 不掉）。
+ */
+const SQLITE_SIDECAR_SUFFIXES: readonly string[] = ['-wal', '-shm'];
+
+/** 一个库条目实际涉及的文件名，**按搬迁顺序**排列：伴生文件先走、主库最后走。 */
+function sqliteEntryFileNames(entry: string): string[] {
+  if (!SQLITE_DB_ENTRY_NAMES.includes(entry)) return [entry];
+  return [...SQLITE_SIDECAR_SUFFIXES.map(suffix => entry + suffix), entry];
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -51,7 +70,7 @@ function rollbackMoved(from: string, to: string, moved: string[]): string[] {
     const src = path.join(to, entry);
     const dst = path.join(from, entry);
     try {
-      moveEntry(src, dst);
+      moveApplicationEntry(to, from, entry);
     } catch (error) {
       rollbackFailed.push(`${entry}（源路径 ${src}，目标路径 ${dst}：${errorMessage(error)}）`);
     }
@@ -81,6 +100,21 @@ function moveEntry(src: string, dst: string): void {
 }
 
 /**
+ * 搬一个白名单条目。SQLite 库按三件套整体搬：**`-wal`/`-shm` 先走、主库最后走**。
+ *
+ * 顺序不是风格问题——中途失败时，"目标目录里有主库却没有它的 WAL"是唯一会**静默丢数据**
+ * 的中间态（库照常打开，内容退回上一次 checkpoint）；反过来"目标只有伴生文件、主库还在原地"
+ * 一眼可见，且由上层的目标冲突预检拦住。伴生文件不存在是正常的（干净关闭的库没有 `-wal`）。
+ */
+function moveApplicationEntry(from: string, to: string, entry: string): void {
+  for (const name of sqliteEntryFileNames(entry)) {
+    const src = path.join(from, name);
+    if (!fs.existsSync(src)) continue;
+    moveEntry(src, path.join(to, name));
+  }
+}
+
+/**
  * 把 from 下的应用数据条目逐项搬到 to。
  * 返回值只记录白名单应用数据的目标冲突；非白名单运行时条目完全不计入
  * skipped。目标冲突在任何搬迁开始前预检，保证返回 skipped 时源目录未改变。
@@ -88,7 +122,10 @@ function moveEntry(src: string, dst: string): void {
 export function moveDirectoryContents(from: string, to: string): string[] {
   fs.mkdirSync(to, { recursive: true });
   const entries = fs.readdirSync(from).filter((entry) => APPLICATION_DATA_ENTRY_NAMES.has(entry));
-  const skipped = entries.filter((entry) => fs.existsSync(path.join(to, entry)));
+  // 冲突预检要覆盖伴生文件：目标目录里只留着一个 `-wal` 也是"这里已经被用起来了"，
+  // 拿它去配一个陌生主库比不搬更危险。
+  const skipped = entries.filter((entry) =>
+    sqliteEntryFileNames(entry).some((name) => fs.existsSync(path.join(to, name))));
   if (skipped.length > 0) return skipped;
 
   const moved: string[] = [];
@@ -96,12 +133,14 @@ export function moveDirectoryContents(from: string, to: string): string[] {
     const src = path.join(from, entry);
     const dst = path.join(to, entry);
     try {
-      moveEntry(src, dst);
+      moveApplicationEntry(from, to, entry);
       moved.push(entry);
     } catch (error) {
       let cleanupError: unknown = null;
       try {
-        cleanupFailedDestination(src, dst, error);
+        for (const name of sqliteEntryFileNames(entry)) {
+          cleanupFailedDestination(path.join(from, name), path.join(to, name), error);
+        }
       } catch (caught) {
         cleanupError = caught;
       }

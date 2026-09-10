@@ -19,7 +19,7 @@ import Database from 'better-sqlite3';
 import { makeLogger } from './logger';
 import { VersionedMigration, LEGACY_BASELINE_VERSION, MigrationError } from './migrations/types';
 import { VERSIONED_MIGRATIONS } from './migrations/registry';
-import { runLegacyBaseline, seedLegacyTemplateData } from './migrations/legacy-baseline';
+import { runLegacyBaseline, seedLegacyTemplateData, isLegacySchemaDatabase } from './migrations/legacy-baseline';
 import { verifyV53Schema } from './migrations/v053';
 import { verifyV54Schema } from './migrations/v054';
 import { verifyBatchEconomicResultSchema } from './migrations/v055';
@@ -221,17 +221,27 @@ export function verifyPostMigration(database: Database.Database, appliedAny: boo
  * finalizeMigrationBaseline 补齐这些列，两遍都过了才 stamp v1。
  */
 export function migrateOldTables(database: Database.Database): void {
-  // 全新库判定必须在任何建表之前做（migrateOldTables 是 createAllTables 的第一步）
+  // 「是不是 v1 之前的老库」必须在任何建表之前判（migrateOldTables 是 createAllTables 的第一步），
+  // 且只能按老 schema 的哨兵表正向识别——用"表数 > 0"反推会把**在 stamp v1 之前被打断的现代库**
+  // 判成老库，对早已 DROP 的表执行 ALTER 后硬停，库永远不会自愈（2026-09-09 现场事故）。
+  const isLegacyDb = isLegacySchemaDatabase(database);
   const tableCount = (database.prepare(
     "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'"
   ).get() as { n: number }).n;
-  const isFreshDb = tableCount === 0;
 
   const currentVersion = database.pragma('user_version', { simple: true }) as number;
 
   if (currentVersion < LEGACY_BASELINE_VERSION) {
+    // 自愈路径要留痕：否则"上次起不来、这次自己好了"在日志里无迹可循。
+    if (!isLegacyDb && tableCount > 0) {
+      log.warn(
+        `[DB Migration] 库已有 ${tableCount} 张表但 user_version=${currentVersion}（未 stamp v${LEGACY_BASELINE_VERSION}）`
+        + '，且不含任何 v1 之前的老 schema 哨兵表 → 判定为**首次建库被中断的现代库**，'
+        + '按全新库补齐 schema 并重新 stamp（缺表视为预期，不作为非幂等错误）。'
+      );
+    }
     database.transaction(() => {
-      runLegacyBaseline(database, isFreshDb);
+      runLegacyBaseline(database, !isLegacyDb);
     })();
   }
 

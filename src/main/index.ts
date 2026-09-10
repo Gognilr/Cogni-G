@@ -77,6 +77,10 @@ function currentStartupPaths(): { userDataDir: string; logFile: string; dbPath: 
           + (migration.skipped.length > 0 ? `（目标已存在同名项，跳过：${migration.skipped.join('、')}）` : ''));
       } else if (migration.reason === 'target_in_use') {
         log.warn(`[A1] 新旧用户数据目录各自都有主库，按新目录启动、旧目录原样保留：${migration.legacyPath}`);
+      } else if (migration.reason === 'legacy_residue') {
+        // 已经搬过了的稳定终态：旧目录只剩非白名单残留（Cache 等），rmdir 删不掉而已。
+        // 按 warn 打会让每次启动都像出了事，按 info 打是因为它仍是排障时的有用坐标。
+        log.info(`[A1] 用户数据已在新目录，旧目录只剩非应用数据残留（不影响启动）：${migration.legacyPath}`);
       }
     } catch (error) {
       const message = (error as Error).message || String(error);

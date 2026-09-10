@@ -395,15 +395,84 @@ async function runMigrationReliability({
       assertNotNull(e,'重复 field_code 必须阻断 v3'); assertEq(e.name,'MigrationError');
       assertEq(ver,2,'v3 失败后 user_version 必须保持 v2');
     });
-    await t('legacy 基线非幂等错误必须抛出且不得 stamp v1', ()=>{
+    // ── R64：legacy 基线「这是不是 v1 之前的老库」判据 ─────────────────────────
+    // 2026-09-09 现场事故：原判据是"sqlite_master 里表数 > 0 即老库"，于是**任何在 stamp v1
+    // 之前被打断的现代库**都会被拿去 ALTER 早已 DROP 的 process_metric_definitions，缺表被判
+    // 成非幂等错误 → 硬停 → 永不自愈（现场连续 8 次启动同一错误）。
+    // ⚠ 下面第二条原名「legacy 基线非幂等错误必须抛出且不得 stamp v1」，夹具把
+    // property_correlations 打成畸形表——但实测逼红它的一直是 process_metric_definitions
+    // 那条（在数组里排得更前），**把破坏动作整行删掉报错一字不变**。它从来没走过自己声称
+    // 要守的路径，反而一直踩在把现场打砖的那条路径上通过。这里就地升级，不是刷掉。
+    await t('R64-A① isLegacySchemaDatabase 只认老 schema 哨兵表，不看表数', ()=>{
+      const legacyBaseline = require(path.join(R,'dist/main/migrations/legacy-baseline'));
+      const sentinels = legacyBaseline.LEGACY_SCHEMA_SENTINEL_TABLES;
+      const p=path.join(fx,'r64-sentinel-probe.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p);
+      const tables=d.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'").get().n;
+      const stillModern=sentinels.filter(name=>
+        d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
+      const before=legacyBaseline.isLegacySchemaDatabase(d);
+      d.exec('CREATE TABLE device_area_templates (id INTEGER PRIMARY KEY)');
+      const after=legacyBaseline.isLegacySchemaDatabase(d);
+      d.close();
+      assertGt(sentinels.length,0,'哨兵清单为空 = 判据恒假 = 老库严格模式被静默摘除');
+      assertGt(tables,100,'夹具前提：base 必须是表数远大于 0 的现代库');
+      assertEq(stillModern.length,0,
+        `哨兵表必须是现代 schema 不再建的表，否则判据恒真；实际仍存在：${stillModern.join('、')}`);
+      assertEq(before,false,'表数 178 的现代库不得被判成 legacy 存量库');
+      assertEq(after,true,'出现任一老 schema 哨兵表即必须判为 legacy 存量库');
+    });
+    await t('R64-A② legacy 存量库的畸形表必须抛出且不得 stamp v1', ()=>{
       const p=path.join(fx,'legacy-malformed.db'); fs.copyFileSync(base,p);
       const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      // 造一个**真的**老库：带齐基线要 ALTER 的三张老 schema 表（否则红在缺表上，与本条无关）。
+      for (const tbl of ['process_metric_definitions','stage_result_definitions','product_quality_metric_definitions']) {
+        d.exec(`CREATE TABLE ${tbl} (id INTEGER PRIMARY KEY)`);
+      }
       d.exec('DROP TABLE property_correlations; CREATE TABLE property_correlations(id INTEGER PRIMARY KEY)');
       d.pragma('user_version = 0');
       let e=null; try{ mig.migrateOldTables(d); }catch(x){ e=x; }
       const ver=d.pragma('user_version',{simple:true}); d.close();
       assertNotNull(e,'畸形存量表不得被 legacy 基线吞错'); assertEq(e.name,'MigrationError');
       assertEq(ver,0,'legacy 基线失败不得推进版本');
+      // 这条断言才是本测试的全部意义：必须红在夹具真正破坏的那张表上。
+      assert(/no such column: fluid/.test(e.message),
+        `必须红在畸形的 property_correlations 上（建索引时缺 fluid 列），实际：${e.message}`);
+    });
+    await t('R64-A③ legacy 存量库缺老 schema 表仍必须硬失败（严格模式一字未放宽）', ()=>{
+      const p=path.join(fx,'legacy-missing-table.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec('CREATE TABLE device_area_templates (id INTEGER PRIMARY KEY)'); // 哨兵在 → 判为老库
+      d.pragma('user_version = 0');
+      let e=null; try{ mig.migrateOldTables(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true}); d.close();
+      assertNotNull(e,'老库缺表必须硬失败'); assertEq(e.name,'MigrationError');
+      assert(/no such table: process_metric_definitions/.test(e.message),`实际：${e.message}`);
+      assertEq(ver,0,'失败不得推进版本');
+    });
+    await t('R64-A④ stamp v1 之前被打断的现代库必须自愈到 LATEST', ()=>{
+      const schema = require(path.join(R,'dist/main/db-schema'));
+      const p=path.join(fx,'interrupted-fresh.db');
+      for (const s of ['','-wal','-shm']) { try{ fs.unlinkSync(p+s); }catch(_ignored){ /* 首次运行没有残留 */ } }
+      // 造"首启被打断"的库：主 schema 已建、user_version 仍是 0——createCoreSchema 的每条
+      // CREATE 各自提交，崩溃/强杀/只拷走主库丢下 -wal 都会落在这个形态上。
+      let d=new BetterSqlite(p); d.pragma('journal_mode = WAL'); schema.createCoreSchema(d);
+      const tablesBefore=d.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'").get().n;
+      const verBefore=d.pragma('user_version',{simple:true});
+      d.close();
+      // createAllTables 的迁移核心三步（种子与运行模式档案不在本条守备范围）
+      d=new BetterSqlite(p); d.pragma('foreign_keys = ON');
+      let e=null;
+      try { mig.migrateOldTables(d); schema.createCoreSchema(d); mig.finalizeMigrationBaseline(d); }
+      catch(x){ e=x; }
+      const verAfter=d.pragma('user_version',{simple:true});
+      const tablesAfter=d.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'").get().n;
+      d.close();
+      assertGt(tablesBefore,0,'夹具前提：被打断的库必须已经有表');
+      assertEq(verBefore,0,'夹具前提：必须尚未 stamp');
+      assert(!e,`被打断的现代库必须自愈，实际抛出：${e&&e.message}`);
+      assertEq(verAfter,LATEST,'自愈后必须一路迁到 LATEST');
+      assertGt(tablesAfter,tablesBefore,'自愈必须补齐 v2+ 的表');
     });
     await t('v53 同名畸形表必须回滚并停在 v52', ()=>{
       const p=path.join(fx,'v53-malformed.db'); fs.copyFileSync(base,p);

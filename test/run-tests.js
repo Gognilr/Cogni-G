@@ -893,6 +893,25 @@ app.whenReady().then(async () => {
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}
   testResourcesClosed = true;
 
+  // R63：在线 ML 的门会在 ml/models 下留下 `<用例码>_<13位时间戳>` 合成工艺目录
+  // （clearMLData 清数据不删目录）。不清的话它们会一直堆着，并被打包脚本原样带进现场包。
+  // 判据与打包侧共用 scripts/synthetic-model-dirs.js，清完就地复验，留一个都算没清干净。
+  try {
+    const { purgeSyntheticProcessDirs, listSyntheticProcessDirs } = require('../scripts/synthetic-model-dirs');
+    const modelsRoot = path.join(R, 'ml', 'models');
+    const purgedDirs = purgeSyntheticProcessDirs(modelsRoot);
+    const leftoverDirs = listSyntheticProcessDirs(modelsRoot);
+    if (purgedDirs.length) console.log(`
+${C.yellow}[ml/models] 已清理 ${purgedDirs.length} 个合成工艺目录${C.reset}`);
+    if (leftoverDirs.length) {
+      failed += 1; total += 1;
+      failures.push({ msg: `ml/models 仍残留 ${leftoverDirs.length} 个合成工艺目录`, detail: leftoverDirs.join('、') });
+    }
+  } catch (err) {
+    failed += 1; total += 1;
+    failures.push({ msg: 'ml/models 合成工艺目录清理失败', detail: String(err && err.message || err) });
+  }
+
   const pct=total>0?Math.round(passed/total*100):0;
   const bar='█'.repeat(Math.round(pct/5))+'░'.repeat(20-Math.round(pct/5));
   const barC=pct>=90?C.green:pct>=70?C.yellow:C.red;

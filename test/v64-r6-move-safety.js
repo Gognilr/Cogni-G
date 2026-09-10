@@ -232,6 +232,71 @@ check('TC64-MOVE-SAFETY-5：目标清理失败的错误必须同时包含源、�
   }
 });
 
+// ── R64：WAL 三件套必须整体搬迁 ────────────────────────────────────────────────
+// 2026-09-09 现场：A1 只搬走 `chemical-decision.db`，把 `-wal`/`-shm` 落在旧目录。库照常
+// 打开、内容却退回上一次 checkpoint，没有任何报错；旧目录也因此 rmdir 不掉，此后每次启动
+// 都打"新旧目录各自都有主库"。只断言"主库搬到了"会让这种实现继续通过。
+check('TC64-MOVE-SAFETY-6：WAL 三件套整体搬迁且伴生文件先于主库', () => {
+  const { dir, from, to } = tempPair('wal-triple');
+  const realRename = fs.renameSync;
+  const order = [];
+  try {
+    writeFile(path.join(from, 'chemical-decision.db'), 'MAIN');
+    writeFile(path.join(from, 'chemical-decision.db-wal'), 'MAIN-WAL');
+    writeFile(path.join(from, 'chemical-decision.db-shm'), 'MAIN-SHM');
+    writeFile(path.join(from, 'chemical-decision-archive.db'), 'ARCHIVE');
+    writeFile(path.join(from, 'chemical-decision-archive.db-wal'), 'ARCHIVE-WAL');
+
+    fs.renameSync = function (src, dst) {
+      if (String(src).startsWith(from)) order.push(path.basename(String(src)));
+      return realRename.call(fs, src, dst);
+    };
+    const skipped = layout.moveDirectoryContents(from, to);
+    fs.renameSync = realRename;
+
+    assert.deepStrictEqual(skipped, [], '三件套搬迁不得产生冲突');
+    for (const [name, content] of [
+      ['chemical-decision.db', 'MAIN'],
+      ['chemical-decision.db-wal', 'MAIN-WAL'],
+      ['chemical-decision.db-shm', 'MAIN-SHM'],
+      ['chemical-decision-archive.db', 'ARCHIVE'],
+      ['chemical-decision-archive.db-wal', 'ARCHIVE-WAL'],
+    ]) {
+      assert.strictEqual(fs.readFileSync(path.join(to, name), 'utf8'), content,
+        `${name} 必须原样搬到目标目录——WAL 里是已提交但未 checkpoint 的事务，丢了不报错`);
+      assert.ok(!fs.existsSync(path.join(from, name)), `${name} 不得留在源目录`);
+    }
+    const walAt = order.indexOf('chemical-decision.db-wal');
+    const dbAt = order.indexOf('chemical-decision.db');
+    assert.ok(walAt >= 0 && dbAt >= 0, `搬迁顺序未记录到：${order.join(',')}`);
+    assert.ok(walAt < dbAt,
+      `-wal 必须先于主库搬走：中途失败时"目标有主库却没有它的 WAL"是唯一会静默丢数据的中间态；实际顺序 ${order.join(',')}`);
+  } finally {
+    fs.renameSync = realRename;
+    cleanup(dir);
+  }
+});
+
+check('TC64-MOVE-SAFETY-7：目标目录只剩一个孤儿 -wal 也必须判为冲突', () => {
+  const { dir, from, to } = tempPair('orphan-wal');
+  try {
+    writeFile(path.join(from, 'chemical-decision.db'), 'MAIN');
+    writeFile(path.join(from, 'chemical-decision.db-wal'), 'MAIN-WAL');
+    writeFile(path.join(to, 'chemical-decision.db-wal'), 'STRANGER-WAL');
+
+    const skipped = layout.moveDirectoryContents(from, to);
+    assert.deepStrictEqual(skipped, ['chemical-decision.db'],
+      '目标已有伴生文件时必须按主库条目报冲突——拿陌生 WAL 配一个搬进来的主库比不搬更危险');
+    assert.strictEqual(fs.readFileSync(path.join(from, 'chemical-decision.db'), 'utf8'), 'MAIN',
+      '返回 skipped 时源目录必须一字未动');
+    assert.strictEqual(fs.readFileSync(path.join(to, 'chemical-decision.db-wal'), 'utf8'), 'STRANGER-WAL',
+      '目标现存伴生文件不得被覆盖');
+    assert.ok(!fs.existsSync(path.join(to, 'chemical-decision.db')), '冲突时不得搬入主库');
+  } finally {
+    cleanup(dir);
+  }
+});
+
 console.log(`TC64-MOVE-SAFETY：通过 ${passed.length}，失败 ${failed.length}`);
 for (const name of passed) console.log(`  PASS ${name}`);
 for (const name of failed) console.log(`  FAIL ${name}`);

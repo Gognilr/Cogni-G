@@ -88,11 +88,17 @@ export function resolveProductName(): string {
 export interface UserDataMigrationResult {
   migrated: boolean;
   /**
-   * `target_in_use` = 目标目录里已经有主库（真的被用过），不合并、不覆盖；
+   * `target_in_use` = **新旧目录各自都有主库**，不合并、不覆盖；
+   * `legacy_residue` = 目标已有主库、旧目录只剩非主库残留（搬完后 `rmdir` 删不掉的
+   *   Chromium 运行时目录等），即"已经搬过了"的稳定终态；
    * `moved` = 逐项搬入完成。原 `target_exists` 已废弃：它把 Electron 预建的空目录
    * 也算作"已迁过"，是 A1-F 的根因，语义上必须与"真的被用过"区分开。
+   *
+   * ⚠ `target_in_use` 与 `legacy_residue` 必须分开：合成一个的后果实测过——搬迁成功后的
+   * **每一次**启动都在日志里打"新旧目录各自都有主库"，而旧目录里根本没有库。排障的人会
+   * 据此去找那个并不存在的第二个库（2026-09-09 现场事故排查中真的被它带偏过）。
    */
-  reason: 'no_legacy_dir' | 'target_in_use' | 'same_path' | 'moved';
+  reason: 'no_legacy_dir' | 'target_in_use' | 'legacy_residue' | 'same_path' | 'moved';
   legacyPath: string;
   targetPath: string;
   /** 因目标已存在同名项而跳过的条目（正常只会是 Electron 自建的脚手架，如 lockfile）。 */
@@ -155,7 +161,15 @@ export function migrateLegacyUserDataDir(): UserDataMigrationResult {
   }
   if (fs.existsSync(path.join(targetPath, MAIN_DB_FILE_NAME))) {
     // 目标已被真正用起来了：合并两个库没有正确答案，交给人判断比替人做主安全。
-    return { migrated: false, reason: 'target_in_use', skipped: [], ...base };
+    // 但"旧目录里还有没有库"要如实分开——搬完后旧目录常因非白名单残留而 rmdir 不掉，
+    // 那是已经搬过了，不是两个库并存。
+    const legacyStillHasMainDb = fs.existsSync(path.join(legacyPath, MAIN_DB_FILE_NAME));
+    return {
+      migrated: false,
+      reason: legacyStillHasMainDb ? 'target_in_use' : 'legacy_residue',
+      skipped: [],
+      ...base,
+    };
   }
 
   let skipped: string[] = [];
