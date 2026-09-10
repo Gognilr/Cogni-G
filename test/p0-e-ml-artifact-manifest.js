@@ -7,7 +7,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createReleaseConfig } = require('../scripts/electron-release-config');
-const { generateArtifactManifest, verifyArtifactManifest } = require('../scripts/ml-artifact-manifest');
+const { generateArtifactManifest, verifyArtifactManifest, workingMatchesCommittedBlob } = require('../scripts/ml-artifact-manifest');
+const { generateTrustManifests } = require('../scripts/generate-ml-trust-manifests');
+const { stagingModelPaths } = require('../scripts/ml-release-build');
 const { loadReleaseContract } = require('../scripts/ml-supply-chain');
 
 const workspaceRoot = path.resolve(__dirname, '..');
@@ -259,6 +261,128 @@ try {
   }
   assert(!/uses:\s+[^@\s]+@v\d+\s*$/m.test(workflow), 'GitHub Actions 必须固定到 commit SHA');
   assert(!/BEGIN CERTIFICATE|makecert|New-SelfSignedCertificate/i.test(workflow), 'CI 不得生成或提交假证书');
+
+
+  // ── R60 发布链回归守卫 ───────────────────────────────────────────────────
+  // 下面四段各对应一个**实际让出包中断过**的缺陷。共同点：只有 verify:release 会
+  // 走到，日常门禁全绿也照样坏着，且都在冻结完侧车（约 2 分钟）之后才炸。
+  // 每段都必须带反例——只断"现在是对的"而不证明"错了会红"，等于没有守卫。
+
+  // ① 工作区 vs HEAD blob 的比对不得依赖 core.autocrlf（2026-09-08 卡住正式包）。
+  // 原实现拿工作区原始字节 .equals() blob 原始字节：autocrlf=true 的机器上检出把
+  // LF 换成 CRLF，以 LF 入库的 package.json / package-lock.json 必然不等，于是
+  // **完全 clean 的工作树被判成与 HEAD 不一致**。同一份内容 git status 说 clean、
+  // 这道门说不一致——门的结论取决于机器的 git 配置，不是内容本身。
+  const crlfRepo = makeRepository('autocrlf');
+  git(crlfRepo, ['config', 'core.autocrlf', 'true']);
+  const crlfTarget = path.join(crlfRepo, 'package.json');
+  const lfBytes = fs.readFileSync(crlfTarget);
+  assert(!lfBytes.includes(0x0d), '夹具前提：入库的这份必须是纯 LF，否则下面的反例不成立');
+  // 必须走**真实检出**来造这个场景，不能手写 CRLF：手写只改工作区，索引里缓存的仍是
+  // LF 的大小，git 一看大小不符就直接判 modified，那复现的是"脏工作树"而不是本缺陷。
+  // 检出会同时写 CRLF 文件并把 CRLF 的 stat 记进索引——于是 status 报 clean，
+  // 而工作区字节与 blob 字节不等。这正是任何 autocrlf=true 机器 clone 后的常态。
+  fs.rmSync(crlfTarget);
+  git(crlfRepo, ['checkout', '--', 'package.json']);
+  const crlfCommit = git(crlfRepo, ['rev-parse', 'HEAD']);
+  assert(fs.readFileSync(crlfTarget).includes(0x0d), '夹具前提：检出必须真的把 LF 换成了 CRLF');
+  assert.strictEqual(
+    git(crlfRepo, ['status', '--porcelain=v1']), '',
+    '反例前提：CRLF 检出的工作区在 git 眼里必须仍是 clean（否则复现的不是那个缺陷）',
+  );
+  // 反例：修复前的判据（裸字节）在这里必然判不一致——证明这段确实复现了缺陷。
+  assert(
+    !childProcess.execFileSync('git', ['show', `${crlfCommit}:package.json`], { cwd: crlfRepo }).equals(fs.readFileSync(crlfTarget)),
+    '反例失效：CRLF 工作区与 LF blob 的原始字节居然相等，这段守卫已经恒真',
+  );
+  // 修复后的判据：同一份内容判为一致。
+  assert(
+    workingMatchesCommittedBlob(crlfRepo, crlfCommit, 'package.json', crlfTarget),
+    'CRLF 检出的工作区文件必须仍判定为与 HEAD 一致（否则 autocrlf=true 的机器永远出不了包）',
+  );
+  // 反向：真改了内容照样红——守的是「工作区这份就是 HEAD 那份」，不是「永远放行」。
+  fs.writeFileSync(crlfTarget, '{"name":"tampered","version":"1.0.0"}\r\n');
+  assert(
+    !workingMatchesCommittedBlob(crlfRepo, crlfCommit, 'package.json', crlfTarget),
+    '真实内容改动必须仍被判为不一致，否则这道门被放宽成了空门',
+  );
+  // 整条 provenance 走一遍：CRLF 工作区必须能生成 manifest（这才是当初炸掉的那一步）。
+  fs.writeFileSync(crlfTarget, lfBytes.toString('utf8').replace(/\n/g, '\r\n'));
+  const crlfManifest = generate(crlfRepo, makeStaging('autocrlf'));
+  assert.strictEqual(
+    JSON.parse(fs.readFileSync(crlfManifest.manifestPath, 'utf8')).inputs.package_json.sha256,
+    crypto.createHash('sha256').update(lfBytes).digest('hex'),
+    'provenance 记录的必须是 blob 字节的 sha256（不是工作区字节），否则跨机器不可复现',
+  );
+
+  // ② 受控模型不得把仓库里已跟踪的信任清单带进 staging（2026-09-08 卡住正式包）。
+  // generateTrustManifests 用 'wx' 独占写，撞上已存在的清单就是 EEXIST。
+  const trackedModelFiles = childProcess
+    .execFileSync('git', ['ls-files', '--', 'ml/models'], { cwd: workspaceRoot, encoding: 'utf8' })
+    .split('\n').filter(Boolean);
+  const trackedManifests = trackedModelFiles.filter(p => path.basename(p) === 'cognig-ml-trust-manifest.v1.json');
+  assert(
+    trackedManifests.length > 0,
+    '守卫前提消失：ml/models 下已不再跟踪任何信任清单——若这是有意退役，请连同本段一起改，'
+    + '不要让它静默变成恒真断言',
+  );
+  const staged = stagingModelPaths(trackedModelFiles);
+  assert(
+    staged.every(p => path.basename(p) !== 'cognig-ml-trust-manifest.v1.json'),
+    '继承的信任清单必须被挡在 staging 之外',
+  );
+  assert(
+    staged.some(p => /\.(pkl|joblib)$/i.test(p)),
+    '过滤不得把模型工件本身也滤掉（否则 staging 里没有模型，等于换个方式炸）',
+  );
+  // 反例：把未过滤的清单摆进模型目录，generateTrustManifests 必须硬失败——
+  // 证明「过滤掉」不是可有可无的洁癖，而是这一步能不能跑通的前提。
+  const eexistRoot = path.join(temp, 'eexist', 'ml_models', 'needle_coke');
+  fs.mkdirSync(eexistRoot, { recursive: true });
+  fs.writeFileSync(path.join(eexistRoot, 'xgb_model_demo.pkl'), 'model fixture\n');
+  fs.writeFileSync(path.join(eexistRoot, 'cognig-ml-trust-manifest.v1.json'), '{"stale":true}\n');
+  assert.throws(
+    () => generateTrustManifests({ modelsRoot: path.join(temp, 'eexist', 'ml_models'), sourceDateEpoch: 1 }),
+    /EEXIST|已存在|信任清单/,
+    '反例失效：staging 里残留旧清单居然能生成成功，说明这段守卫没有复现那个缺陷',
+  );
+
+  // ③ 发布器不得用 .cmd 包装器起子进程（Node 20+ CVE-2024-27980 缓解 → EINVAL），
+  // 也不得用 shell: true 绕过（那等于把缓解掉的注入面重新打开）。
+  // 注释里**必须**允许出现 .cmd——那几行正是解释"当初为什么炸、为什么不能加 shell: true"
+  // 的说明，把它们一起判红等于逼着后人删掉唯一的线索，所以先剥注释再扫。
+  const stripComments = source => source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  const spawnDetector = source => {
+    const code = stripComments(source);
+    return /['"`][^'"`\n]*\.cmd['"`]/.test(code) || /shell\s*:\s*true/.test(code);
+  };
+  // 探针自检：坏样本必须认出来，注释里的历史说明必须放过。缺任何一半这道门都不可信。
+  assert(spawnDetector("spawnSync('npm.cmd', args)"), '探针自检失败：认不出 .cmd 子进程');
+  assert(spawnDetector('spawn(exe, args, { shell: true })'), '探针自检失败：认不出 shell: true');
+  assert(!spawnDetector("// 原先走 `npm.cmd` 会 EINVAL\nrun(process.execPath, [cli]);"), '探针自检失败：误伤注释里的历史说明');
+  assert(!spawnDetector('/* 不是加 `shell: true` */\nrun(exe, args);'), '探针自检失败：误伤块注释');
+  for (const relative of ['scripts/ml-release-build.js', 'scripts/electron-release-config.js', 'scripts/prepare-fieldtest-ml-staging.js']) {
+    assert(
+      !spawnDetector(fs.readFileSync(path.join(workspaceRoot, relative), 'utf8')),
+      `${relative} 不得经 .cmd 包装器或 shell: true 起子进程`,
+    );
+  }
+
+  // ④ build 配置里的 FileSet 只允许 electron-builder 认识的键。
+  // 加个解释性的 _comment 会让它在**配置校验阶段**整体失败（additionalProperties: false），
+  // 而那时离"包没出来"很近、离根因很远。说明写到源码文件头，别写进 build 配置。
+  const fileSetKeys = new Set(['from', 'to', 'filter']);
+  const badKeys = entry => Object.keys(entry).filter(key => !fileSetKeys.has(key));
+  assert.deepStrictEqual(badKeys({ from: 'a/', to: 'b/', _comment: '说明' }), ['_comment'], '探针自检失败');
+  for (const entry of (Array.isArray(realBuild.extraResources) ? realBuild.extraResources : [])) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    assert.deepStrictEqual(
+      badKeys(entry), [],
+      `package.json build.extraResources 出现 electron-builder 不认识的键：${JSON.stringify(entry)}`,
+    );
+  }
 
   assert.strictEqual(childProcess.execFileSync('git', ['status', '--porcelain=v1'], { cwd: workspaceRoot, encoding: 'utf8' }), worktreeBefore, '专项测试不得污染工作树');
   console.log(`P0-E release supply-chain passed (${verified.file_count} files, ${realContract.dependencies.length} hashed dependencies)`);

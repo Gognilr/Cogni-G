@@ -277,6 +277,20 @@ function copyDirectoryStrict(source, destination, label) {
   });
 }
 
+// 受控模型清单里，哪些该真的进 staging。
+//
+// 信任清单是**按 staging 现场重新生成**的构建产物，其 generated_at 绑定 HEAD 的
+// SOURCE_DATE_EPOCH——每出一次新提交，仓库里那份就必然过时。所以即便它被提交进版本
+// 控制（dev 态 ml/models 下的加载器要用），也不能带进 staging：generateTrustManifests
+// 用 'wx' 独占写，撞上就是 EEXIST，而且是在冻结完侧车之后才炸，代价极高。
+// 与 prepare-fieldtest-ml-staging.js「先清旧清单再重新生成」是同一个道理。
+function stagingModelPaths(listed) {
+  for (const relative of listed) {
+    if (!relative.startsWith('ml/models/')) releaseError(`ML 模型路径越界：${relative}`);
+  }
+  return listed.filter(relative => path.basename(relative) !== TRUST_MANIFEST_NAME);
+}
+
 function copyTrackedModels(destination) {
   const listed = run('git', ['ls-files', '-z', '--', 'ml/models'], { capture: true })
     .split('\0')
@@ -284,14 +298,7 @@ function copyTrackedModels(destination) {
   if (listed.length === 0) releaseError('Git commit 未跟踪任何 ML 模型文件');
   fs.mkdirSync(destination);
   let copied = 0;
-  for (const relative of listed) {
-    if (!relative.startsWith('ml/models/')) releaseError(`ML 模型路径越界：${relative}`);
-    // 信任清单是**按 staging 现场重新生成**的构建产物，其 generated_at 绑定 HEAD 的
-    // SOURCE_DATE_EPOCH——每出一次新提交，仓库里那份就必然过时。所以即便它被提交进版本
-    // 控制（dev 态 ml/models 下的加载器要用），也不能带进 staging：generateTrustManifests
-    // 用 'wx' 独占写，撞上就是 EEXIST，而且是在冻结完侧车之后才炸，代价极高。
-    // 与 prepare-fieldtest-ml-staging.js「先清旧清单再重新生成」是同一个道理。
-    if (path.basename(relative) === TRUST_MANIFEST_NAME) continue;
+  for (const relative of stagingModelPaths(listed)) {
     const source = assertPlainFile(path.join(ROOT, relative), '受控 ML 模型');
     const blob = run('git', ['rev-parse', `HEAD:${relative}`], { capture: true });
     const workingHash = run('git', ['hash-object', source], { capture: true });
@@ -495,5 +502,6 @@ module.exports = {
   parseArgs,
   prepareWheelhouse,
   publishArtifact,
-  safeRemoveTemp
+  safeRemoveTemp,
+  stagingModelPaths
 };

@@ -166,6 +166,21 @@ function listArtifactFiles(staging, manifestPath) {
   return files;
 }
 
+// 工作区那份文件是不是就是 commit 里那一份。
+//
+// **不能比原始字节**：core.autocrlf=true 的机器上检出会把 LF 换成 CRLF，以 LF 入库的
+// package.json / package-lock.json 工作区字节必然多出 CR，于是**完全 clean 的工作区**
+// 被判成与 HEAD 不一致——同一份内容，git status 说 clean、这道门说不一致，
+// 门的结论取决于机器的 git 配置而不是内容本身。2026-09-08 出正式包时实测卡在这里，
+// 而且是在隔离环境冻结完侧车之后才炸，代价极高。
+//
+// git hash-object 会按该路径应有的 clean 过滤器折算出「提交这份工作区文件会得到的
+// blob id」，判据仍是「工作区这份就是 commit 那份」（真改了内容照样红），但与
+// core.autocrlf 无关。与 ml-release-build.js 的 copyTrackedModels() 同一写法。
+function workingMatchesCommittedBlob(root, commit, relative, absolute) {
+  return runGit(root, ['hash-object', '--', absolute]) === runGit(root, ['rev-parse', `${commit}:${relative}`]);
+}
+
 function readRepoInputs(root, commit) {
   const result = {};
   for (const [key, relative] of Object.entries(REPO_INPUTS)) {
@@ -173,15 +188,9 @@ function readRepoInputs(root, commit) {
     const absolute = path.join(root, relative);
     assertPlainFile(absolute, `仓库输入 ${relative}`);
     const committed = runGitBuffer(root, ['show', `${commit}:${relative}`]);
-    // 不能拿工作区**原始字节**去比 blob 原始字节：core.autocrlf=true 的机器上检出会把 LF
-    // 换成 CRLF，两边必然不等，于是这道门的结论取决于机器的 git 配置而不是内容本身
-    // （实测本机 package.json / package-lock.json 正是这样卡住整条发布链的）。
-    // git hash-object 会按该路径应有的 clean 过滤器折算出「提交它会得到的 blob id」，
-    // 与 core.autocrlf 无关，判据仍是「工作区这份就是 HEAD 里那份」。
-    // 与 ml-release-build.js 的 copyTrackedModels() 同一写法。
-    const workingBlob = runGit(root, ['hash-object', '--', absolute]);
-    const committedBlob = runGit(root, ['rev-parse', `${commit}:${relative}`]);
-    if (workingBlob !== committedBlob) fail(`仓库输入与 ${commit} 中 blob 不一致：${relative}`);
+    if (!workingMatchesCommittedBlob(root, commit, relative, absolute)) {
+      fail(`仓库输入与 ${commit} 中 blob 不一致：${relative}`);
+    }
     // 记录的始终是 blob 字节的 sha256（不是工作区字节），保证跨机器可复现。
     result[key] = { path: relative, sha256: sha256(committed) };
   }
@@ -345,4 +354,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { generateArtifactManifest, verifyArtifactManifest, listArtifactFiles, sha256 };
+module.exports = { generateArtifactManifest, verifyArtifactManifest, listArtifactFiles, sha256, workingMatchesCommittedBlob };
