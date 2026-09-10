@@ -62,6 +62,8 @@ V6.5 的 R39 前置链（R45 / R46 已交付）与本轮 R47 是同一条 ML 不
 
 - 模型建议列的 `⚠` 表示触及鉴权、IPC 契约、数据库或证据链语义，**必须由具备该边界判断力的模型主导，不得下放给机械编辑代理**。
 - 领项前先在本表占位（改状态列），完成后在 §4 追加完成记录。只读调查、解释与审查不占任务状态。
+| **R61** | ✅ | **P1** | **启动期致命失败在现场不可自助取证**：全新装的现场功能测试包弹出「数据库初始化或迁移失败，应用未启动」，弹窗**只有结论**——没有失败阶段、没有错误原文、没有日志路径。更硬的一层：日志目录名跟着 `app.getName()` 走（改名前是英文包名 `chemical-process-decision-client`、改名后才是「工智策」），按产品名去找日志的人必然一无所获，而 `logger.ts` 把写日志的异常整个吞掉，**「日志里没有」从来不等于「没写」**。于是一次本可现场自助定位的故障只能靠转述弹窗原话，耗掉数轮往返。修的是**故障现场的可取证性**，不是文案：弹窗必须同时给出①失败阶段②错误原文③日志文件绝对路径④数据目录与库文件绝对路径⑤一条可直接执行的自助判据（换 `--user-data-dir` 启一次），并给不用打字就能打开日志目录的按钮。**不新建门**：断言接进既有 `test:v64-a1-product-identity`（同属产品身份／数据目录面，且已挂在 `test:quality-gates`） | — | `test:v64-a1-product-identity` 实测 exit **0**（17/17，新增 4 项）；**五条反例逐条注入均 exit 1**，详见 §4 | Opus |
+| **R62** | ✅ | P2 | **安装向导的默认目录暴露开发内部包名**：客户看到的是 `C:\Program Files\chemical-process-decision-client`。根因在 electron-builder 的 `getWindowsInstallationDirName()`——只有 `productFilename` 匹配 `/^[-_+0-9a-zA-Z .]+$/` 时才用产品名做目录，中文产品名一律回退到 `package.json` 的 `name`，**与包新旧无关**（本轮出的 1.1.5 现场包实测同样如此）。负责人 2026-09-10 裁定走 ASCII 可执行名：`build.win.executableName='CogniG'` → 目录与主程序均为 `CogniG`，而安装包文件名、快捷方式、窗口标题、**userData 目录**仍是「工智策」。同时避开中文安装路径给 ML 侧车与 Python 带来的编码风险（见 R57 的 GBK 教训）。**不新建门**：断言接进 `test:v64-a1-product-identity` | — | `test:v64-a1-product-identity` 实测 exit **0**（20/20）；**三条反例**逐条注入均 exit 1；探针包实测主程序已为 `CogniG.exe` | Opus |
 
 ---
 
@@ -70,6 +72,70 @@ V6.5 的 R39 前置链（R45 / R46 已交付）与本轮 R47 是同一条 ML 不
 > 每项完成后在此追加一节：交付范围、落地要点、**反例逐条实跑收据**（回退后必须真红）、实测门与退出码（**单独落盘后回读**）、剔除范围、四轴声明。
 >
 > 纪律提醒：后台任务通知报的退出码是外层复合命令的，会撒谎——只认自己写盘的那个数。Windows 上验证 Electron 测试须用 `spawnSync(require('electron'), …)`，PowerShell 直接跑会拿到空日志加假 exit 0。
+
+### R62 · 安装向导默认目录暴露开发内部包名（2026-09-10，Claude Opus 5 / 高推理强度）
+
+**根因不是猜的，是读上游实现读出来的**：`node_modules/app-builder-lib/out/targets/targetUtil.js:40-42`
+
+```js
+function getWindowsInstallationDirName(appInfo, isTryToUseProductName) {
+  return isTryToUseProductName && /^[-_+0-9a-zA-Z .]+$/.test(appInfo.productFilename)
+    ? appInfo.productFilename : appInfo.sanitizedName;
+}
+```
+
+`productFilename` 为「工智策」，不匹配那条纯 ASCII 白名单，于是回退到 `appInfo.sanitizedName` —— 也就是 `package.json` 的 `name`（`chemical-process-decision-client`）。`oneClick:false` 使 `isTryToUseProductName` 恒为 true，所以**每一个版本的包都会这样**，先前"那台机装的是老包"的推断已被这条事实推翻（用户截图的正是 1.1.5 当前包）。
+
+**裁定与交付**：负责人 2026-09-10 选 ASCII 可执行名。`build.win.executableName='CogniG'` 一处配置即可——`appInfo.productFilename` 取值顺序是 `executableName ?? sanitizedProductName`，改后匹配白名单，安装目录与主程序都成为 `CogniG`。**不受影响的四项**：安装包文件名（走 `artifactName` 默认的 `${productName}`）、快捷方式名（`nsis.shortcutName='工智策'`）、窗口标题与 AUMID、以及 **userData 目录**（跟 `app.getName()`＝`productName` 走）。选它而不选中文目录，是因为中文目录要额外挂一段自定义 NSIS 脚本改写 `$INSTDIR`，且会让 ML 侧车 exe 路径整条含中文，GBK 环境下的编码风险要另行验证（R57 已经吃过一次）。
+
+**门**（接进既有 `test:v64-a1-product-identity`，不新建）：①调用 electron-builder **本人的** `getWindowsInstallationDirName` + `sanitizeFileName` 判目录名，断言它不等于 `package.json` 的 `name`——不重写一遍白名单正则，重写的那份只会跟自己的理解对话；②守住上一条复刻的上游取值顺序（`appInfo.js` 里 `productFilename = executableName != null ? …`），upstream 改语义时这道门要红，而不是让①继续用一个已不成立的前提算出"通过"；③`src/main/*.ts` 不得出现可执行名字面量 + `LEGACY_USER_DATA_DIR_NAME` 仍等于 `pkg.name`，防"为了安装目录好看顺手把数据目录也搬家"。
+
+**反例逐条实跑收据**
+
+| # | 注入的回退 | 实测 | 红在哪一条 |
+|---|---|---|---|
+| F | 删掉 `build.win.executableName` | exit **1**（19/20） | 安装默认目录不得回退到内部包名 |
+| G | 在 `src/main/ml-paths.ts` 写入可执行名字面量 | exit **1**（19/20） | 改可执行名不得动到数据目录名 |
+| H | 改 `node_modules/.../appInfo.js` 的 `productFilename` 取值顺序 | exit **1**（19/20） | 上游「executableName 优先」语义仍然成立 |
+
+三条均已还原（`diff -q` 一致，含被改动的 `node_modules` 文件）并复跑 `test:v64-a1-product-identity` exit **0**、20/20。
+
+**端到端证据与其边界**：另打了一个**只含 `dist/main/index.js` 的最小 NSIS 探针包**（配置在 scratchpad，不进仓库）验证，产物 `win-unpacked/CogniG.exe` —— 主程序名与安装目录名同取自 `appInfo.productFilename`，前者实测为 `CogniG` 即证明该字段已生效。**未做的一步要说清**：没有运行安装器 UI 去肉眼确认目录输入框，NSIS 把 `INSTDIR` 编译进压缩数据段，`strings` 与 `builder-debug.yml` 都取不到；下一次真实出包安装时即可当场看到。
+
+**顺带修正一条早先的错误推断**：现场机安装目录是英文名，我先前据此推断"那台机装的是 A1 改名之前的老包"。这是错的——中文产品名在任何版本都会回退到英文包名。该推断没有进入任何交付物，仅在对话中出现。
+
+**四轴声明**：仅落第一轴。发布轴仍 No-Go（探针包未签名、未走 `verify:release`）。
+
+### R61 · 启动期致命失败在现场不可自助取证（2026-09-10，Claude Opus 5 / 高推理强度）
+
+**起因是一次真实现场故障，不是代码审查的推测。** 现场机全新安装现场功能测试包后弹「数据库初始化或迁移失败」，本机复现三条路径全部**启动成功**：源码树 `electron .`（真实活动库，迁移 v93→v95 正常）、新包 `release/1.1.5-dc6da288b984` + 空数据目录、现场包 `release/fieldtest-20260908` + 空数据目录（v1→v95 全应用、ML 模型植入、ML 起来）。差异只能在那台机的环境里——而**现场拿不出证据**：弹窗一句结论，实施人员按产品名去 `%APPDATA%\工智策` 找日志，那台机装的却是英文包名目录，记事本只回一句「系统找不到指定的路径」。最终靠 `--user-data-dir` 换空目录启动一次才定位到「问题在原数据目录、不在包」。**本条修的就是这段取证链，不是那台机的具体故障**（现场数据无价值，未取证即处置）。
+
+**交付范围**
+
+- 新增 `src/main/startup-failure.ts`：`describeStartupFailure()` 纯函数（不碰 electron，门可直接断言）+ `reportStartupFailure()` 弹窗出口。正文固定含五项：失败阶段（人话＋枚举）、错误原文（**不裁剪**，被裁掉的往往正是 `SQLITE_*` 原因码）、数据目录、库文件、日志文件三个绝对路径，以及一条可执行的自助判据（换 `--user-data-dir` 启一次；原目录一字不动）。`app.isReady()` 之前退化为 `showErrorBox`（A2/A1 那段没有带按钮的对话框），之后给「打开日志所在目录／复制详情／退出」——现场机没有开发环境，让人手打中文路径正是这次踩的坑。
+- `src/main/bootstrap.ts`：`bootstrapApp()` 内按九个阶段推进 `stage`，失败时落 `_lastBootstrapFailure` 并把 `stage=` 写进日志；新增 `getLastBootstrapFailure()`。此前只有一句 `Database initialization failed`，无从判断是植入语料、迁移还是种子写入炸的。
+- `src/main/index.ts`：两个致命出口（A2/A1 数据目录、bootstrap 失败）统一走 `reportStartupFailure()`，路径由 `currentStartupPaths()` **每次现取不缓存**——A2 重定向与 A1 搬迁都会在启动早期改写 userData，缓存值会把现场引到一个根本没在用的目录去找证据。
+- `src/main/logger.ts`：导出 `getLogFilePath()`。
+- `test/v64-a1-product-identity.js`：**不新建门**（照 R60 成例），四项断言接进既有门——正文五要素、`bootstrap.ts` 里出现的每个阶段都必须有人话标签（正则扫源码 × 运行时 `STAGE_LABEL`，新增阶段漏标签即红）、两个致命出口不得再直接调 `showErrorBox`、日志路径可被外部取到且是绝对路径。
+
+**反例逐条实跑收据**（每条注入后单跑、退出码单独落盘回读）
+
+| # | 注入的回退 | 实测 | 红在哪一条 |
+|---|---|---|---|
+| A | 从正文里删掉「日志文件」那一行 | exit **1**（16/17） | 必须显示日志文件绝对路径 |
+| B | `bootstrap.ts` 加一个没登记标签的阶段 `unlabeled_step` | exit **1**（16/17） | 阶段 unlabeled_step 缺人话标签 |
+| C | 数据库失败出口退回裸 `dialog.showErrorBox('工智策启动失败', '…应用未启动。')` | exit **1**（16/17） | index.ts 不得直接调 showErrorBox |
+| D | 撤销 `logger.getLogFilePath` 的 `export` | 编译即 exit **2**，门 exit **1**（16/17） | logger 必须暴露日志绝对路径 |
+| E | 删掉自助判据那两行 | exit **1**（16/17） | 必须给出下一步可执行的自助判据 |
+
+每条回退后均已还原并复跑：`test:v64-a1-product-identity` exit **0**、17/17，`startup-failure.ts` 经 `diff -q` 字节级还原。
+
+**剔除范围**
+
+- **不做「失败时自动隔离旧数据目录并重建」**：那是在无归因的情况下动用户的库，与 A1-F 那条「宁可开不起来也不能静默换一份空库」的既有纪律直接冲突。弹窗给判据，处置权留给人。
+- **不改现场那台机的故障根因**：未取证（负责人明示该机数据无价值、直接处理），因此本条不写任何关于「旧库残留导致迁移失败」的结论——那仍是推测。
+
+**四轴声明**：仅落第一轴（仓库实现/测试）。运行时可达未单独取证（弹窗路径需真实失败态才能点开），现场验收与发布批准原样继承 `NO_FIELD_CONCLUSION` / No-Go。
 
 ### R39 · G1 在线基线孤儿门归因与重标定（2026-09-08，Claude Opus 5 / 高推理强度）
 

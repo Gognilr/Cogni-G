@@ -15,6 +15,7 @@ import { isSandboxActive } from './sandbox-mode';
 import { makeLogger } from './logger';
 import { referentialIntegrityService } from '../services/referential-integrity-service';
 import { getMlModelsDir } from './ml-paths';
+import type { StartupFailure, StartupStage } from './startup-failure';
 
 export { getMlModelsDir };
 
@@ -579,18 +580,32 @@ export function runCallingModelWatchdog(): void {
   }
 }
 
+/** R61：最近一次启动失败的阶段与原文，供 index.ts 组装可诊断的失败弹窗。 */
+let _lastBootstrapFailure: StartupFailure | null = null;
+
+/** 最近一次 `bootstrapApp()` 失败的详情；从未失败时为 `null`。 */
+export function getLastBootstrapFailure(): StartupFailure | null {
+  return _lastBootstrapFailure;
+}
+
 /**
  * 初始化数据库、种子数据、Watchdog、ML 服务、归档维护定时器。
  * 由 index.ts 在 app.whenReady() 中调用。
  */
 export function bootstrapApp(): boolean {
+  // R61：记录"当前跑到哪一步"。只报一句"数据库初始化或迁移失败"时，现场既不知道是植入
+  // 语料、迁移还是种子写入炸的，也无从判断该看哪份证据——阶段名是归因的第一刀。
+  let stage: StartupStage = 'recover_restores';
   try {
     // S2：应用启动前先处理上次恢复崩溃留下的精确命名 quarantine/rollback，
     // 再打开数据库，避免把半切换状态当成当前正式库继续运行。
     backupService.recoverInterruptedRestores();
     // 必须在 initDatabase 之前：植入的是库文件本身，一旦库被打开就没有安全的替换时机。
+    stage = 'seed_bundled_db';
     seedBundledDatabaseIfAbsent();
+    stage = 'init_database';
     initDatabase();
+    stage = 'integrity_check';
     const integrityReport = referentialIntegrityService.refreshRepairMode();
     if (integrityReport.repair_mode.active) {
       log.warn(`[RepairMode] 检出 ${integrityReport.total_orphans} 条逻辑孤儿、${integrityReport.sqlite_foreign_key_check.length} 条 SQLite FK 异常；应用以只读修复模式启动`);
@@ -598,17 +613,24 @@ export function bootstrapApp(): boolean {
       // 同时跳过种子、自动配置、回填、Watchdog、ML 与后台维护，避免生成任何新事实。
       return true;
     }
+    stage = 'seed_data';
     initializeSeedData();
+    stage = 'auto_config';
     applyAutoConfigIfNeeded();
+    stage = 'seed_ml_models';
     seedBundledMlModels(); // 独立于上一行的一次性标记，见函数注释
     // 工艺隔离根治：回填存量稳态窗的 process_code（仅触 NULL 行，幂等，失败不阻断）
     try {
       const { historianImportService } = require('../services/historian-import-service') as typeof import('../services/historian-import-service');
       historianImportService.backfillSteadyWindowProcess();
     } catch { /* 回填失败不阻断启动 */ }
+    stage = 'watchdog';
     runCallingModelWatchdog(); // 启动时一次性扫描并修复僵死任务
   } catch (err) {
-    log.error(`Database initialization failed: ${err}`);
+    // 原文不裁剪：被裁掉的往往正是 SQLITE_* 原因码或缺失的表名。
+    const detail = err instanceof Error ? (err.stack || err.message) : String(err);
+    _lastBootstrapFailure = { stage, message: err instanceof Error ? err.message : String(err) };
+    log.error(`Database initialization failed at stage=${stage}: ${detail}`);
     return false;
   }
 

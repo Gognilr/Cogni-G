@@ -213,6 +213,107 @@ async function main() {
     assert.ok(!/catch\s*\{\s*\}/.test(identitySrc), '迁移模块不得有空 catch');
   });
 
+  // ── R62：安装向导的默认目录不得回退到开发内部包名 ─────────────────────────
+  // 现场看到的是 `C:\Program Files\chemical-process-decision-client`。根因在 electron-builder：
+  // getWindowsInstallationDirName() 只有在 productFilename 匹配 /^[-_+0-9a-zA-Z .]+$/ 时才用它，
+  // 中文产品名一律回退到 package.json 的 name。这里**调用它本人**来判，不重写一遍白名单——
+  // 重写的那份只会跟我们自己的理解对话；上游改了语义要能被这道门看见。
+  check('安装默认目录不得回退到 package.json 的内部包名', () => {
+    const { getWindowsInstallationDirName } = require(path.join(root, 'node_modules', 'app-builder-lib', 'out', 'targets', 'targetUtil'));
+    const { sanitizeFileName } = require(path.join(root, 'node_modules', 'builder-util', 'out', 'filename'));
+    const exeName = pkg.build && pkg.build.win && pkg.build.win.executableName;
+    assert.ok(exeName, 'build.win.executableName 必须显式设置：缺它时中文 productName 会让安装目录回退到内部包名');
+    const productFilename = sanitizeFileName(exeName);
+    const sanitizedName = sanitizeFileName(pkg.name);
+    // isTryToUseProductName = !oneClick || isPerMachine；本仓库 oneClick:false，恒为 true。
+    const dirName = getWindowsInstallationDirName({ productFilename, sanitizedName }, true);
+    assert.notStrictEqual(dirName, sanitizedName,
+      `安装目录仍会回退到内部包名 ${sanitizedName}——客户在安装向导里看到的就是这个字符串`);
+    assert.strictEqual(dirName, productFilename, `安装目录应为 ${productFilename}，实得 ${dirName}`);
+  });
+
+  check('上游那条「executableName 优先」的语义仍然成立', () => {
+    // 上一条复刻了 appInfo 的一处取值顺序，这里守住它：upstream 改写法时这道门要红，
+    // 而不是让上一条继续用一个已经不成立的前提算出"通过"。
+    const appInfoSrc = fs.readFileSync(path.join(root, 'node_modules', 'app-builder-lib', 'out', 'appInfo.js'), 'utf8');
+    assert.ok(/this\.productFilename\s*=\s*executableName\s*!=\s*null\s*\?/.test(appInfoSrc),
+      'electron-builder 的 productFilename 取值顺序已变，安装目录断言的前提需重新核对');
+  });
+
+  check('改可执行名不得动到数据目录名', () => {
+    // userData 跟着 app.getName()（= productName）走，与 executableName 无关。这条防的是
+    // "为了安装目录好看顺手把数据目录也搬了家"——那等于所有现装机的数据一次性消失。
+    // 注意不能在这里断言 app.getName()：测试进程跑的是 `electron 脚本`，拿到的是 'Electron'，
+    // 那个值不代表打包态行为，拿它当判据只会得到一条看起来很严格、其实没在测产品的断言。
+    const exeName = pkg.build.win.executableName;
+    const mainDir = path.join(root, 'src', 'main');
+    const offenders = [];
+    for (const f of fs.readdirSync(mainDir)) {
+      if (!f.endsWith('.ts')) continue;
+      const src = fs.readFileSync(path.join(mainDir, f), 'utf8');
+      if (src.includes(`'${exeName}'`) || src.includes(`"${exeName}"`)) offenders.push(f);
+    }
+    assert.deepStrictEqual(offenders, [],
+      `主进程不得把可执行名 ${exeName} 写进路径解析——数据目录只能跟 productName 走：${offenders.join('、')}`);
+    assert.strictEqual(identity.LEGACY_USER_DATA_DIR_NAME, pkg.name,
+      '旧数据目录名必须仍等于 package.json 的 name，否则老机器上的数据搬不过来');
+  });
+
+  // ── R61：启动期致命失败必须可自助取证 ────────────────────────────────────
+  // 真实现场故障：全新装的现场包只弹一句"数据库初始化或迁移失败"，没有阶段、没有原文、
+  // 没有日志路径；而日志目录名跟着 app.getName() 走（老版本是英文包名），按产品名去找
+  // 的人一无所获。这几条守的是"拿到弹窗就能取到证据"，不是文案措辞。
+  const startupFailure = require(path.join(root, 'dist', 'main', 'startup-failure'));
+  const bootstrapSrc = fs.readFileSync(path.join(root, 'src', 'main', 'bootstrap.ts'), 'utf8');
+  const loggerMod = require(path.join(root, 'dist', 'main', 'logger'));
+
+  check('失败弹窗正文必须同时给出阶段、错误原文与三个绝对路径', () => {
+    const ud = path.join('D:', 'gzt-ud');
+    const lf = path.join(ud, 'logs', 'app.log');
+    const db = path.join(ud, 'chemical-decision.db');
+    const text = startupFailure.describeStartupFailure(
+      { stage: 'init_database', message: 'SQLITE_CORRUPT: database disk image is malformed' },
+      { userDataDir: ud, logFile: lf, dbPath: db },
+    );
+    assert.ok(text.includes('SQLITE_CORRUPT: database disk image is malformed'),
+      '错误原文必须原样出现——被裁掉的往往正是原因码');
+    assert.ok(text.includes(lf), '必须显示日志文件绝对路径，现场才能取到后续证据');
+    assert.ok(text.includes(db), '必须显示库文件绝对路径，才能判断是不是打开了另一份库');
+    assert.ok(text.includes(ud), '必须显示数据目录');
+    assert.ok(text.includes(startupFailure.STAGE_LABEL.init_database), '必须显示失败阶段的人话名称');
+    assert.ok(text.includes('--user-data-dir'),
+      '必须给出下一步可执行的自助判据——现场没有开发环境，只给结论等于把人堵死');
+  });
+
+  check('bootstrap 里出现的每个启动阶段都必须有人话标签', () => {
+    const stages = new Set();
+    const re = /stage(?:: StartupStage)?\s*=\s*'([a-z_]+)'/g;
+    let m;
+    while ((m = re.exec(bootstrapSrc)) !== null) stages.add(m[1]);
+    assert.ok(stages.size >= 5, `未能从 bootstrap.ts 解析出阶段赋值（解析到 ${stages.size} 个），正则或实现已漂移`);
+    for (const st of stages) {
+      assert.ok(startupFailure.STAGE_LABEL[st],
+        `阶段 ${st} 缺人话标签：现场会看到一个英文枚举值，等于没说`);
+    }
+  });
+
+  check('两个致命出口都必须走可诊断弹窗，不得只丢一句结论', () => {
+    const fatalBlocks = indexSrc.split(/\r?\n/).filter(l => /showErrorBox\(/.test(l));
+    assert.strictEqual(fatalBlocks.length, 0,
+      `index.ts 不得直接调 showErrorBox（会漏掉路径与阶段），应统一走 reportStartupFailure：${fatalBlocks.join(' | ')}`);
+    assert.ok(/reportStartupFailure\('工智策启动失败'/.test(indexSrc), '数据库失败出口必须走 reportStartupFailure');
+    assert.ok(/reportStartupFailure\('无法定位数据目录/.test(indexSrc), '数据目录失败出口必须走 reportStartupFailure');
+    assert.ok(/getLastBootstrapFailure\(\)/.test(indexSrc), '必须取回失败阶段与原文，而不是自己编一句');
+  });
+
+  check('日志文件路径可被外部取到且是绝对路径', () => {
+    assert.strictEqual(typeof loggerMod.getLogFilePath, 'function',
+      'logger 必须暴露日志绝对路径：它把写日志的异常整个吞掉，"日志里没有"不等于"没写"');
+    const lf = loggerMod.getLogFilePath();
+    assert.ok(path.isAbsolute(lf), `日志路径必须是绝对路径，实得 ${lf}`);
+    assert.ok(lf.endsWith(path.join('logs', 'app.log')), `日志路径形状异常：${lf}`);
+  });
+
   fs.rmSync(sandbox, { recursive: true, force: true });
 
   console.log(`\n通过 ${passed.length} 项：`);

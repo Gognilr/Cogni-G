@@ -4,7 +4,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { closeDatabase } from './database';
 import { mqInit } from './model-queue';
-import { bootstrapApp, stopMlService, scheduleQuitBackup } from './bootstrap';
+import { bootstrapApp, getLastBootstrapFailure, stopMlService, scheduleQuitBackup } from './bootstrap';
 import {
   createIpcContext,
   setMainWindow,
@@ -12,7 +12,9 @@ import {
   setIsAuthenticated,
 } from './ipc-context';
 import { applySandboxRedirectAtStartup, getSharedUiPreference, setSharedUiPreference } from './sandbox-mode';
-import { makeLogger } from './logger';
+import { makeLogger, getLogFilePath } from './logger';
+import { reportStartupFailure, StartupFailure } from './startup-failure';
+import { getDatabasePath } from './database';
 import { PRODUCT_VERSION_LABEL } from '../shared/product-version';
 import { resolveAppUserModelId, migrateLegacyUserDataDir, resolveAssetPath } from './product-identity';
 import { applyConfiguredDataDirAtStartup } from './data-location';
@@ -31,6 +33,18 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let _renderCrashCount = 0; // 渲染进程崩溃自愈计数（防重载风暴，成功加载后归零）
 let _quitBackupAttempted = false; // W4-3：退出备份仅触发一次
+
+// R61：启动失败弹窗要显示的三个绝对路径。**每次都现取**，不缓存——A2 重定向与 A1 搬迁
+// 都会在启动早期改写 userData，缓存下来的值会把现场引到一个根本没在用的目录去找证据。
+function currentStartupPaths(): { userDataDir: string; logFile: string; dbPath: string } {
+  let userDataDir = '(未知)';
+  let logFile = '(未知)';
+  let dbPath = '(未知)';
+  try { userDataDir = app.getPath('userData'); } catch { /* ready 之前极端情况下取不到 */ }
+  try { logFile = getLogFilePath(); } catch { /* 同上 */ }
+  try { dbPath = getDatabasePath(); } catch { /* 同上 */ }
+  return { userDataDir, logFile, dbPath };
+}
 
 // ── A1：产品身份 + userData 一次性搬迁（必须最先做）─────────────────────────
 // setAppUserModelId 必须在任何窗口创建之前：Windows 用 AppUserModelID 决定"这个窗口属于
@@ -67,7 +81,8 @@ let _quitBackupAttempted = false; // W4-3：退出备份仅触发一次
     } catch (error) {
       const message = (error as Error).message || String(error);
       try { log.error(`[A2/A1] 数据目录解析失败，已中止启动：${message}`); } catch { /* 日志目录可能就是不可用的那个 */ }
-      try { dialog.showErrorBox('无法定位数据目录，已中止启动', message); } catch { /* 无 GUI 时退化为日志 */ }
+      // R61：与数据库失败共用同一段可诊断文本——现场拿到的必须是路径，不是形容词。
+      reportStartupFailure('无法定位数据目录，已中止启动', { stage: 'data_location', message }, currentStartupPaths());
       app.exit(1);
     }
   }
@@ -445,7 +460,11 @@ function createAppMenu(): void {
 
 app.whenReady().then(() => {
   if (!bootstrapApp()) {
-    dialog.showErrorBox('工智策启动失败', '数据库初始化或迁移失败，应用未启动。请保留日志和升级前备份后联系实施人员处理。');
+    // R61：不再只丢一句结论。失败阶段、错误原文、数据目录与日志文件路径必须同时给到
+    // 现场——这四项缺任何一项，实施人员都只能把弹窗原话转述回来，无法自助取证。
+    const failure: StartupFailure = getLastBootstrapFailure()
+      || { stage: 'init_database', message: '未捕获到错误详情（请查看日志文件）' };
+    reportStartupFailure('工智策启动失败', failure, currentStartupPaths());
     app.quit();
     return;
   }

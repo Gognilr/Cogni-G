@@ -168,7 +168,11 @@ async function runPageAuthSafety({
       assert(bootstrapSrc.includes('export function bootstrapApp(): boolean'), 'bootstrap 应返回启动结果');
       assert(bootstrapSrc.includes('return false;'), '数据库初始化失败应返回 false');
       assert(indexSrc.includes('if (!bootstrapApp())'), 'index 应检查 bootstrap 结果');
-      assert(indexSrc.includes("dialog.showErrorBox('工智策启动失败'"), '失败应显示明确错误');
+      // R61 就地升级：原断言守的是"有没有弹框"，弹框里只有一句结论时现场照样取不到证据。
+      // 现在守的是"弹的这一框可不可诊断"——出口统一、且错误详情取自 bootstrap 的真实失败阶段。
+      assert(indexSrc.includes("reportStartupFailure('工智策启动失败'"), '失败应显示明确错误（阶段+原文+日志路径）');
+      assert(indexSrc.includes('getLastBootstrapFailure()'), '错误详情必须取自 bootstrap 的失败阶段，不得自编一句');
+      assert(!/dialog\.showErrorBox\(/.test(indexSrc), 'index.ts 不得直接调 showErrorBox：那条路径漏掉阶段与路径');
       assert(indexSrc.indexOf('if (!bootstrapApp())') < indexSrc.indexOf('registerAllIpcHandlers(ctx)'), '失败检查必须早于 IPC 注册');
     });
     await t('V5.6-F2/F3 高风险策略与可信操作者均由主进程落实', () => {

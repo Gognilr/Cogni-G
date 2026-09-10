@@ -14,6 +14,14 @@ function getLogFile(): string {
   return path.join(app.getPath('userData'), 'logs', 'app.log');
 }
 
+/**
+ * 日志文件绝对路径。启动失败弹窗要把它原样显示给现场——本模块把写日志的异常整个吞掉，
+ * 「日志里没有」从来不等于「没写」，所以必须让人能照着路径去看那个文件到底在不在。
+ */
+export function getLogFilePath(): string {
+  return getLogFile();
+}
+
 // 日志目录可能被临时目录清理器删除；每次写入前均重建，并同步 touch 文件，
 // 避免 createWriteStream 的异步 open 与目录清理发生竞态后抛出 ENOENT。
 function ensureLogFile(logFile: string): void {

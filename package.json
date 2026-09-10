@@ -431,6 +431,7 @@
     ],
     "win": {
       "icon": "img/gongzhice_windows_icon.ico",
+      "executableName": "CogniG",
       "target": [
         {
           "target": "nsis",
