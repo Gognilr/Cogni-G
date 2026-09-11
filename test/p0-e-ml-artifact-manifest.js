@@ -138,7 +138,7 @@ try {
 
   // 随包演示语料闸：createReleaseConfig 原样继承 package.json 的 extraResources，
   // 只要有人把功能测试包那条 seed-db 顺手写进 package.json，正式包就会带着约 190 MB
-  // SYNTHETIC_DEMO 数据发出去，并在装机首启被 seedBundledDatabaseIfAbsent() 真的植入。
+  // SYNTHETIC_DEMO 数据发出去，并在装机首启被 seedBundledDatabase() 真的植入。
   // 两种写法各断一次——只断 `to` 的话，改成 `from: 'resources/seed-db/'` 就能绕过去。
   for (const [label, offending] of [
     ['按 to 命中', { from: 'resources/seed-db/', to: 'seed-db/', filter: ['**/*.db'] }],

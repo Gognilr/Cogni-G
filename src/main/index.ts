@@ -17,7 +17,7 @@ import { reportStartupFailure, StartupFailure } from './startup-failure';
 import { getDatabasePath } from './database';
 import { PRODUCT_VERSION_LABEL } from '../shared/product-version';
 import { resolveAppUserModelId, migrateLegacyUserDataDir, resolveAssetPath } from './product-identity';
-import { applyConfiguredDataDirAtStartup } from './data-location';
+import { applyConfiguredDataDirAtStartup, writeUninstallDataDirHint } from './data-location';
 import { normalizeEconomicsFlag } from '../shared/economics-flag';
 
 const log = makeLogger('App');
@@ -70,6 +70,9 @@ function currentStartupPaths(): { userDataDir: string; logFile: string; dbPath: 
       if (dataLoc.reason === 'redirected') {
         log.info(`[A2] 数据目录已按配置重定向：${dataLoc.dataDir}（默认目录 ${dataLoc.defaultDir}）`);
       }
+      // R66：把「最终生效的数据目录」写成卸载器能直接读的一行纯文本。
+      // 必须在 A2 重定向之后：在那之前写会把默认目录当成数据目录记下来。
+      writeUninstallDataDirHint(dataLoc.defaultDir, dataLoc.dataDir);
 
       const migration = migrateLegacyUserDataDir();
       if (migration.migrated) {

@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { app } from 'electron';
-import { MAIN_DB_FILE_NAME, ARCHIVE_DB_FILE_NAME } from './user-data-layout';
+import { MAIN_DB_FILE_NAME, ARCHIVE_DB_FILE_NAME, SNAPSHOT_DIR_NAME } from './user-data-layout';
 import { importBuiltinNeedleCokePack, BUILTIN_NEEDLE_COKE_PACK, BUILTIN_PACK_ID } from '../services/industry-pack-service';
 // 平台级基准数据 seed（自本文件抽出，2026-07-01）：import 供内部 createAllTables 调用，
 // 同时 re-export 保持 `import { seedX } from './database'` 的既有外部调用点不变。
@@ -133,7 +133,7 @@ const DB_SNAPSHOT_KEEP = 5;
  */
 export const PRE_UPGRADE_SNAPSHOT_KEEP = 3;
 function _dbSnapshotDir(dbPath: string): string {
-  return path.join(path.dirname(dbPath), 'db-snapshots');
+  return path.join(path.dirname(dbPath), SNAPSHOT_DIR_NAME);
 }
 /**
  * 按前缀列出快照，新→旧。两个池子靠前缀严格互斥：滚动池是 `snapshot-`，升级前池是

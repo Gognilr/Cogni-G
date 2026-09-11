@@ -252,6 +252,28 @@ export function changeDataDir(currentDataDir: string, defaultDir: string, rawTar
   return { movedFrom: currentDataDir, movedTo: target, skipped };
 }
 
+/**
+ * R66：给卸载器用的「数据目录在哪」提示文件，**纯文本、一行、绝对路径**。
+ *
+ * 为什么不让 NSIS 直接读 `data-location.json`：NSIS 没有 JSON 解析，只能做字符串查找，
+ * 而 JSON 里的 Windows 路径是 `C:\\Users\\…` 这种双反斜杠转义形态，反转义写错一处，
+ * 卸载器就会去删一个**不存在的路径**（用户以为清干净了，其实原封不动），或者更糟——
+ * 删到别处去。所以这里把「最终生效的数据目录」以卸载器能直接用的形态另写一份。
+ *
+ * 放在**默认** userData 目录：卸载器只认得出默认位置，数据目录在哪正是它要问的问题。
+ * 每次启动都重写（幂等、一行字），避免"配置改过但提示文件还是旧路径"。
+ *
+ * 失败不抛错：这只是卸载体验，不能因为它写不进去就拦住启动。
+ */
+export const UNINSTALL_DATA_DIR_HINT_FILE = 'uninstall-data-dir.txt';
+
+export function writeUninstallDataDirHint(defaultDir: string, dataDir: string): void {
+  try {
+    fs.mkdirSync(defaultDir, { recursive: true });
+    fs.writeFileSync(path.join(defaultDir, UNINSTALL_DATA_DIR_HINT_FILE), path.resolve(dataDir), { encoding: 'utf-8' });
+  } catch { /* 卸载体验降级为"只删默认目录"，不影响启动 */ }
+}
+
 /** 清除配置，改回默认数据目录。数据搬回默认目录由调用方用 `changeDataDir` 完成。 */
 export function clearPointer(defaultDir: string): void {
   const file = pointerFilePath(defaultDir);

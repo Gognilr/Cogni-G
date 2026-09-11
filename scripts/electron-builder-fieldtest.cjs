@@ -52,7 +52,7 @@ if (!Number.isInteger(sourceDateEpoch) || sourceDateEpoch < 0) {
 verifyTrustManifests({ modelsRoot: stagedModels, sourceDateEpoch });
 
 // 随包演示语料库（可选）：给出 COGNIG_FIELD_TEST_SEED_DB 时把它打进 `resources/seed-db/`，
-// 由 `bootstrap.ts` 的 `seedBundledDatabaseIfAbsent()` 在目标机**首次**启动时植入。
+// 由 `bootstrap.ts` 的 `seedBundledDatabase()` 在目标机**首次**启动时植入。
 //
 // ⚠ 这条**只能**长在本文件里，绝不可写进 `package.json` 的 `build.extraResources`：
 //   `electron-release-config.js` 会原样继承 package.json 的 extraResources（它只过滤

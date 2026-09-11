@@ -13,6 +13,14 @@ export const MAIN_DB_FILE_NAME = 'chemical-decision.db';
 export const ARCHIVE_DB_FILE_NAME = 'chemical-decision-archive.db';
 
 /**
+ * DB-Guard 快照目录名（主库同级）。
+ *
+ * 唯一来源：搬迁白名单、`database._dbSnapshotDir()` 与 R65 的残留清理都从这里取。
+ * 各写一遍字面量的话，改名时漏掉任何一处都会让"快照跟着走 / 快照被清掉"静默失效。
+ */
+export const SNAPSHOT_DIR_NAME = 'db-snapshots';
+
+/**
  * 只允许迁移应用自己的持久化数据。
  * Chromium 的 Cache/GPUCache/Cookies/Network/Local Storage/lockfile 等运行时
  * 状态由新 userData 目录自行重建，不得跨目录迁移。
@@ -21,7 +29,7 @@ export const APPLICATION_DATA_ENTRY_NAMES = new Set<string>([
   MAIN_DB_FILE_NAME,
   ARCHIVE_DB_FILE_NAME,
   'ml',
-  'db-snapshots',
+  SNAPSHOT_DIR_NAME,
   'backup-trust-anchor.v1.enc',
   'logs',
 ]);

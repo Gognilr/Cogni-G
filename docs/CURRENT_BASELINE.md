@@ -25,6 +25,15 @@
 | 常规完工门 | `npm run verify` | 根 `package.json` |
 | 发布门 | `npm run verify:release` | 根 `package.json` |
 
+## V6.6 R65 实测（2026-09-10，Claude Opus 5 / 高推理强度）
+
+- **`npm run verify` 落盘 `exit 0`**；主回归 `通过 1171 / 失败 0 / 跳过 37`，共 `1208`，与同日 R64 那轮逐位一致。**未新增迁移，head 保持 `v95`。**
+- 新门 `test:v66-r65-seed-reseed` **13/0**，已接进 `test:quality-gates` → `verify`（verify 日志第 18310 行可见，证明在链内跑过）。五条反例逐条注入均 exit `1` 且各红在指定断言上；`src/main/seed-db-residue.ts` sha256 前后一致，dist 回读无残留补丁。
+- 本轮修的是**随包语料植入的判据主体**：由「目标机有没有库」改为「这个包是什么包」。带 `resources/seed-db/` 的一次性演示包现在自己检测落款、自动清残留（旧库封存、指向旧库的快照池直接删、旧 `ml/models` 一并封存）后重植；**干净包与正式包行为一字未变**（`seed-db` 目录不存在即 early return）。判据与清理集中在新模块 `src/main/seed-db-residue.ts`，不导入 electron。
+- 新增数据目录产物两项，排障时会看到：落款文件 `.seed-db-origin.json`、封存目录 `superseded-<ISO时间戳>\`（只保留最近 1 份）。
+- **出包侧一条实测教训**：`COGNIG_FIELD_TEST_EPOCH` 必须等于**生成那份 staging 清单时**用的 HEAD 提交时间，不是当前 HEAD。复用旧 staging 时传当前 HEAD 的 `%ct` 会在配置加载阶段就硬失败（`ML 信任清单非 canonical、重复、篡改或与工件不一致`）。反推办法：读清单里的 `generated_at` 折算 epoch。
+- 四轴不变：全部落在第一、二轴；现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。
+
 ## V6.6 R64 实测（2026-09-10，Claude Opus 5 / 高推理强度）
 
 - **`npm run verify` 落盘 `exit 0`**（日志 19237 行；主回归 `通过 1171 / 失败 0 / 跳过 37`，共 `1208`）。**未新增迁移，head 保持 `v95`。**
