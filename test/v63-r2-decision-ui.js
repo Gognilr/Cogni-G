@@ -58,6 +58,12 @@ const sandbox = {
 };
 sandbox.window.window = sandbox.window;
 vm.createContext(sandbox);
+// V6.7 D2：页面现在把枚举人语交给 src/renderer/human-labels.js（唯一注册表），
+// 真实运行时由 index.html 在 app.js 之前加载。本沙箱必须**真的把它加载进来**，
+// 而不是 stub 掉——stub 会让"页面显示的是人语还是裸枚举"这件事在门里不可见。
+const labelsPath = path.join(root, 'src', 'renderer', 'human-labels.js');
+vm.runInContext(fs.readFileSync(labelsPath, 'utf8'), sandbox, { filename: labelsPath });
+assert.strictEqual(typeof sandbox.window.HumanLabels?.enumLabel, 'function', 'human-labels.js 必须在页面之前挂上 window.HumanLabels');
 vm.runInContext(source, sandbox, { filename: pagePath });
 
 assert(registered, '页面必须注册 gwAction action registry');

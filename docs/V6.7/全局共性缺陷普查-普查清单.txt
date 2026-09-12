@@ -1,0 +1,169 @@
+################ 未定义 CSS 变量全清单 ################
+=== A. JS getPropertyValue 读未定义变量（Canvas/SVG 取色，必然静默失效）: 6 处 ===
+  --accent-blue  ->  src/renderer/pages/page-data-gateway.js:1773, src/renderer/pages/page-data-gateway.js:2024
+  --border-color  ->  src/renderer/pages/page-data-gateway.js:1678, src/renderer/pages/page-data-gateway.js:1774, src/renderer/pages/page-data-gateway.js:2023
+  --primary  ->  src/renderer/pages/page-dashboard.js:659
+
+=== B. CSS/内联 var(--x) 无兜底、变量未定义（该属性直接失效）: 132 处 / 29 个变量 ===
+   42  --primary   例: src/renderer/pages/page-audit-center.js:1726, src/renderer/pages/page-audit-center.js:1762, src/renderer/pages/page-audit-center.js:2079
+   15  --surface-hover   例: src/renderer/pages/page-case-review.js:332, src/renderer/pages/page-economics-center.js:292, src/renderer/pages/page-scaleup-center.js:148
+   10  --border-color   例: src/renderer/pages/ml-monitor/diagnosis-tab.js:68, src/renderer/pages/ml-monitor/diagnosis-tab.js:231, src/renderer/pages/page-dashboard.js:944
+    7  --surface-2   例: src/renderer/pages/page-task-data-editor.js:4042, src/renderer/pages/page-task-data-editor.js:4090, src/renderer/pages/page-task-data-editor.js:4165
+    6  --color-status-success   例: src/renderer/pages/page-economics-center.js:669, src/renderer/pages/page-economics-center.js:1195, src/renderer/pages/page-economics-center.js:1197
+    6  --color-text-secondary   例: src/renderer/pages/page-process-graph.js:961, src/renderer/pages/process-graph/uncertainty-propagation.js:259, src/renderer/pages/process-graph/uncertainty-propagation.js:289
+    6  --bg-accent   例: src/renderer/styles.css:998, src/renderer/styles.css:1057, src/renderer/styles.css:1066
+    5  --space-3   例: src/renderer/pages/page-feedback-center.js:364, src/renderer/pages/page-feedback-center.js:365, src/renderer/pages/page-feedback-center.js:370
+    4  --css   例: src/renderer/pages/page-decision-center.js:2399, src/renderer/pages/page-process-graph.js:1298, src/renderer/pages/page-task-data-editor.js:1344
+    4  --color-warning   例: src/renderer/pages/process-graph/uncertainty-propagation.js:22, src/renderer/pages/process-graph/uncertainty-propagation.js:73, src/renderer/pages/process-graph/uncertainty-propagation.js:287
+    3  --text   例: src/renderer/app.js:1945, src/renderer/pages/ml-build-capsule.js:50, src/renderer/pages/page-ml-monitor.js:901
+    3  --text-disabled   例: src/renderer/pages/page-task-data-editor.js:1073, src/renderer/styles.css:2728, src/renderer/styles.css:2777
+    2  --color-legacy-18b   例: src/renderer/app.js:728, src/renderer/app.js:779
+    2  --color-primary   例: src/renderer/pages/ml-monitor/diagnosis-tab.js:203, src/renderer/pages/ml-monitor/diagnosis-tab.js:206
+    2  --accent-blue   例: src/renderer/pages/page-data-gateway.js:2236, src/renderer/pages/page-task-data-editor.js:2424
+    2  --color-danger   例: src/renderer/pages/process-graph/uncertainty-propagation.js:23, src/renderer/pages/process-graph/uncertainty-propagation.js:73
+    1  --card-bg   例: src/renderer/pages/page-audit-center.js:1501
+    1  --token   例: src/renderer/pages/page-data-gateway.js:1674
+    1  --error   例: src/renderer/pages/page-data-gateway.js:2852
+    1  --space-4   例: src/renderer/pages/page-feedback-center.js:364
+    1  --color-legacy-4f8cff   例: src/renderer/pages/page-process-graph.js:1351
+    1  --color-legacy-f5a524   例: src/renderer/pages/page-process-graph.js:1351
+    1  --color-legacy-38b2ac   例: src/renderer/pages/page-process-graph.js:1351
+    1  --color-legacy-b794f4   例: src/renderer/pages/page-process-graph.js:1352
+    1  --color-legacy-68d391   例: src/renderer/pages/page-process-graph.js:1352
+    1  --accent-blue-dim   例: src/renderer/pages/page-task-data-editor.js:2424
+    1  --success-10   例: src/renderer/pages/page-task-data-editor.js:4312
+    1  --warning-10   例: src/renderer/pages/page-task-data-editor.js:4315
+    1  --color-success   例: src/renderer/pages/process-graph/uncertainty-propagation.js:21
+
+=== C. var(--x, 兜底) 且变量未定义（能显示，但永远走兜底、不随主题变）: 139 处 / 21 个变量 ===
+   53  --primary   例: src/renderer/app.js:1951, src/renderer/app.js:1955
+   33  --color-text-secondary   例: src/renderer/pages/page-process-graph.js:402, src/renderer/pages/page-process-graph.js:471
+    8  --color-success   例: src/renderer/pages/page-process-graph.js:766, src/renderer/pages/page-process-graph.js:767
+    8  --color-bg-subtle   例: src/renderer/pages/page-process-graph.js:3844, src/renderer/pages/page-process-graph.js:3844
+    6  --color-danger   例: src/renderer/pages/page-process-graph.js:766, src/renderer/pages/page-process-graph.js:767
+    5  --color-warning   例: src/renderer/pages/page-process-graph.js:766, src/renderer/pages/page-process-graph.js:767
+    4  --error-color   例: src/renderer/app.js:1042, src/renderer/pages/page-data-gateway.js:1908
+    3  --border-color   例: src/renderer/pages/ml-monitor/dag-causal-tab.js:215, src/renderer/pages/ml-monitor/dag-causal-tab.js:250
+    3  --warning-color   例: src/renderer/pages/page-data-gateway.js:1909, src/renderer/pages/page-data-gateway.js:1917
+    3  --color-status-danger   例: src/renderer/pages/page-process-graph.js:1169, src/renderer/pages/page-process-graph.js:1210
+    2  --card   例: src/renderer/app.js:1943, src/renderer/pages/ml-build-capsule.js:48
+    2  --accent-color   例: src/renderer/pages/page-data-gateway.js:2485, src/renderer/pages/page-task-center.js:1964
+    1  --success-color   例: src/renderer/pages/page-data-gateway.js:1897
+    1  --bg-active   例: src/renderer/pages/page-data-gateway.js:2484
+    1  --warning-bg   例: src/renderer/pages/page-ml-monitor.js:1688
+
+################ IPC 失败当数据用 ################
+=== 模式「: (res || {})」: 7 处 ===
+src/renderer/app.js:1790  var s = (sResult && sResult.ok && sResult.data) ? sResult.data : (sResult || {});
+src/renderer/app.js:2593  var s = (sResult && sResult.ok && sResult.data) ? sResult.data : (sResult || {});
+src/renderer/pages/ml-monitor/dag-causal-tab.js:31  var status = (res && res.data) ? res.data : (res || {});
+src/renderer/pages/page-backup.js:16  s = policyResult && policyResult.ok ? (policyResult.data || {}) : (policyResult || {});
+src/renderer/pages/page-backup.js:677  var policy = policyResult && policyResult.ok ? (policyResult.data || {}) : (policyResult || {});
+src/renderer/pages/page-data-gateway.js:1254  var st = (sr && sr.ok && sr.data) ? sr.data : (sr || {});
+src/renderer/pages/page-settings.js:51  allSettings = settingResult && settingResult.ok ? (settingResult.data || {}) : (settingResult || {});
+   …按文件汇总：
+   app.js=2, pages/page-backup.js=2, pages/ml-monitor/dag-causal-tab.js=1, pages/page-data-gateway.js=1, pages/page-settings.js=1
+
+=== 模式「res.data || res」: 23 处 ===
+src/renderer/app.js:1803  var data = (res && res.ok !== false) ? (res.data || res) : null;
+src/renderer/app.js:2338  var mode = modeRes && (modeRes.data || modeRes);
+src/renderer/app.js:2341  var reportData = reportRes && (reportRes.data || reportRes);
+src/renderer/app.js:2639  var rd = rs && (rs.data || rs);
+src/renderer/app.js:2829  localAvailable = (s && (s.data || s)) ? !!(s.data || s).local_available : false;
+src/renderer/pages/page-attention-center.js:28  data = (res && res.ok !== false) ? (res.data || res) : data;
+src/renderer/pages/page-attention-center.js:96  _attnCache = (res && res.ok !== false) ? (res.data || res) : { findings: [], counts: {} };
+src/renderer/pages/page-context-view.js:105  try { var mr = await window.api.routing.getModeStatus(); mode = (mr && mr.ok !== false) ? (mr.data || mr) : mr
+src/renderer/pages/page-context-view.js:106  try { var sr = await window.api.sandbox.getStatus(); sandbox = (sr && sr.ok !== false) ? (sr.data || sr) : sr;
+src/renderer/pages/page-decision-center.js:584  var _n2Performance = _n2PerformanceResp && (_n2PerformanceResp.data || _n2PerformanceResp);
+src/renderer/pages/page-decision-center.js:588  var _n2Rows = _n2RowsResp && (_n2RowsResp.data || _n2RowsResp);
+src/renderer/pages/page-decision-center.js:591  _n2Snapshot = _n2Get && (_n2Get.data || _n2Get);
+   …按文件汇总：
+   pages/page-decision-center.js=8, app.js=5, pages/page-settings.js=4, pages/page-attention-center.js=2, pages/page-context-view.js=2, pages/page-task-center.js=2
+
+=== res && (res.data || res)：先判过 ok 的 0 处（可接受）===
+=== 没判 ok、失败时直接把错误对象当业务数据的 17 处 ===
+src/renderer/app.js:2338  var mode = modeRes && (modeRes.data || modeRes);
+src/renderer/app.js:2341  var reportData = reportRes && (reportRes.data || reportRes);
+src/renderer/app.js:2639  var rd = rs && (rs.data || rs);
+src/renderer/app.js:2829  localAvailable = (s && (s.data || s)) ? !!(s.data || s).local_available : false;
+src/renderer/pages/page-decision-center.js:584  var _n2Performance = _n2PerformanceResp && (_n2PerformanceResp.data || _n2PerformanceResp);
+src/renderer/pages/page-decision-center.js:588  var _n2Rows = _n2RowsResp && (_n2RowsResp.data || _n2RowsResp);
+src/renderer/pages/page-decision-center.js:591  _n2Snapshot = _n2Get && (_n2Get.data || _n2Get);
+src/renderer/pages/page-decision-center.js:692  lineageRows = lr && (lr.data || lr);
+src/renderer/pages/page-decision-center.js:756  var _snapRows = _snapshots && (_snapshots.data || _snapshots);
+src/renderer/pages/page-decision-center.js:827  var _snapRows2 = _snapshots && (_snapshots.data || _snapshots);
+src/renderer/pages/page-decision-center.js:2251  var snapRows = snapshots && (snapshots.data || snapshots);
+src/renderer/pages/page-settings.js:998  status = _st && (_st.data || _st);
+src/renderer/pages/page-settings.js:1000  routingCfg = _rc && (_rc.data || _rc);
+src/renderer/pages/page-settings.js:1002  allProviders = (_ps && (_ps.data || _ps)) || [];
+src/renderer/pages/page-settings.js:1157  try { var _s = await window.api.orchestrator.getStatus(); s = _s && (_s.data || _s); } catch (_e) { /* 忽略 */ }
+src/renderer/pages/page-task-center.js:1140  var d = r && (r.data || r);
+src/renderer/pages/page-task-center.js:1254  var _rcData = _rc && (_rc.data || _rc);
+
+################ 演示标记落在人读列 ################
+带 data_origin 血缘列的表: 45 张；这些表共 266282 行，其中标记为 SYNTHETIC 的 265443 行 (99.7%)
+
+内部标记出现在"人会读的列"里的 (表.列): 63 个，合计 95284 行
+   17628  data_lineage_records.source_declared_by   例: V65_SYNTHETIC_DEMO
+    9414  data_lineage_records.verified_by   例: V65_SYNTHETIC_DEMO
+    9414  data_lineage_records.batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000001
+    8868  data_lineage_records.id   例: V65_SYNTHETIC_DEMO-ECON-V65_SYNTHETIC_DEMO-BATCH-000001-v65_
+    8771  data_quality_assessments.assessed_by   例: V65_SYNTHETIC_DEMO
+    6680  audit_logs.operator_name   例: V65_SYNTHETIC_DEMO
+    2643  analysis_tasks.target_summary   例: SYNTHETIC_DEMO：针状焦工艺反馈样本 A
+    2640  analysis_tasks.production_batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000001
+    2225  production_evidence_snapshots.batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000001
+    2190  historian_import_batches.file_name   例: V65_SYNTHETIC_DEMO-DCS-0000-1.csv
+    2190  historian_import_batches.imported_by   例: V65_SYNTHETIC_DEMO
+    2190  historian_import_batches.source_declared_by   例: V65_SYNTHETIC_DEMO
+    2190  production_batches.id   例: V65_SYNTHETIC_DEMO-BATCH-000001
+    2190  batch_material_links.batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000001
+    2190  batch_process_windows.id   例: V65_SYNTHETIC_DEMO-WINDOW-000001
+    2190  batch_process_windows.batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000001
+    2190  historian_import_mapping_receipts.rule_approved_by_name   例: V65_SYNTHETIC_DEMO
+    2190  historian_import_mapping_receipts.operator_name   例: V65_SYNTHETIC_DEMO
+    2188  production_batches.locked_by   例: V65_SYNTHETIC_DEMO
+     800  prediction_observations.id   例: V65_SYNTHETIC_DEMO-PRED-000001
+     800  prediction_observations.batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000001
+     730  material_lots.id   例: V65_SYNTHETIC_DEMO-LOT-000001
+     546  data_transformations.performed_by   例: V65_SYNTHETIC_DEMO
+     546  data_lineage_records.verification_note   例: 生产批次 V65_SYNTHETIC_DEMO-BATCH-000005 已于 2023-09-02T23:00:00 
+     303  case_reviews.result_summary   例: SYNTHETIC_DEMO：针状焦工艺反馈样本 A
+     300  execution_feedbacks.feedback_user   例: V65_SYNTHETIC_DEMO
+     300  execution_feedbacks.production_batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000005
+     126  causal_edges.child   例: V65_SYNTHETIC_DEMO:V65-EVENT-11-1
+     120  ml_pool_samples.production_batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000001
+     108  expert_experiences.owner_expert_name   例: V65_SYNTHETIC_DEMO
+      72  task_raw_material_metric_values.expert_comment   例: V65_SYNTHETIC_DEMO
+      40  artifact_versions.created_by   例: V65_SYNTHETIC_DEMO
+      36  distillation_corpus.validated_by   例: V65_SYNTHETIC_DEMO
+      36  task_raw_materials.source_note   例: V65_SYNTHETIC_DEMO
+      36  task_raw_materials.raw_note   例: V65_SYNTHETIC_DEMO
+      36  audit_logs.action_code   例: V65_SYNTHETIC_DEMO_ECON_AUDIT
+      36  economic_calculation_runs.batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000001
+      36  batch_economic_results.batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000001
+       9  recommendations.goal_text   例: SYNTHETIC_DEMO A 类反馈验证 1
+       9  recommendations.constraint_notes   例: SYNTHETIC_DEMO only
+       9  recommendations.model_reasoning_summary   例: SYNTHETIC_DEMO; S1 sample-class fixture
+       9  recommendations.expert_feedback_note   例: SYNTHETIC_DEMO：构造采纳样本
+       8  data_quality_events.batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000407
+       8  field_semantic_revisions.changed_by   例: V65_SYNTHETIC_DEMO
+       8  ml_readiness_configuration.created_by_name   例: V65_SYNTHETIC_DEMO
+       7  field_dictionary.description   例: V65_SYNTHETIC_DEMO: 控制回路设定值（可操纵 MV）
+       5  model_validation_runs.executed_by   例: V65_SYNTHETIC_DEMO
+       3  case_reviews.review_summary   例: {"total_recommendations":1,"accepted_count":1,"partially_acc
+       3  execution_feedbacks.actual_execution_note   例: SYNTHETIC_DEMO：S1 feedback fixture
+       3  execution_feedbacks.actual_result_summary   例: SYNTHETIC_DEMO A 类反馈结果
+       3  data_quality_assessments.batch_id   例: V65_SYNTHETIC_DEMO-BATCH-000407
+       1  operation_cycles.notes   例: V65_SYNTHETIC_DEMO: S9
+       1  operation_cycles.created_by   例: V65_SYNTHETIC_DEMO
+       1  model_training_candidates.review_note   例: V65_SYNTHETIC_DEMO：B 级过程字段仅用于演示训练链路的专家批准留痕，不代表现场或发布批准
+       1  model_training_candidates.created_by_name   例: V65_SYNTHETIC_DEMO
+       1  model_training_runs.created_by_name   例: V65_SYNTHETIC_DEMO
+       1  ml_model_registry.created_by_name   例: V65_SYNTHETIC_DEMO
+       1  ml_model_registry.activated_by_name   例: V65_SYNTHETIC_DEMO
+       1  source_profiles.created_by_name   例: V65_SYNTHETIC_DEMO
+       1  source_profiles.approved_by_name   例: V65_SYNTHETIC_DEMO
+       1  source_profile_mapping_revisions.approved_by_name   例: V65_SYNTHETIC_DEMO
+       1  source_mapping_revision_governance.approved_by_name   例: V65_SYNTHETIC_DEMO
+       1  ml_training_snapshots.created_by_name   例: V65_SYNTHETIC_DEMO

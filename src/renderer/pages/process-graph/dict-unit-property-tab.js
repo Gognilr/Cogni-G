@@ -125,7 +125,7 @@ function _pgDictRenderPropCorrPanel() {
             '<th style="text-align:left;padding:6px 5px">' + t('目标物性') + '</th>' +
             '<th style="text-align:left;padding:6px 5px">' + t('公式类型') + '</th>' +
             '<th style="text-align:left;padding:6px 5px">' + t('单位') + '</th>' +
-            '<th></th>' +
+            '<th class="col-num"></th>' +
           '</tr>' +
         '</thead>' +
         '<tbody>' + rows + '</tbody>' +

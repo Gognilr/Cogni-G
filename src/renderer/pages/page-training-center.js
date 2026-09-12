@@ -243,18 +243,18 @@ function _trainingRenderHistory() {
   var html = '<div class="gw-card" style="padding:14px">' +
     '<div style="font-weight:800;margin-bottom:10px">' + escapeHtml(t('最近演练')) + '</div>' +
     '<div class="table-wrapper" style="max-height:220px;overflow:auto"><table class="gw-table w-full text-left"><thead><tr>' +
-      '<th>' + escapeHtml(t('会话')) + '</th><th>' + escapeHtml(t('任务')) + '</th><th>' + escapeHtml(t('学员')) + '</th><th>' + escapeHtml(t('动作数')) + '</th><th>' + escapeHtml(t('总分')) + '</th><th>' + escapeHtml(t('创建时间')) + '</th>' +
+      '<th>' + escapeHtml(t('会话')) + '</th><th>' + escapeHtml(t('任务')) + '</th><th>' + escapeHtml(t('学员')) + '</th><th class="col-num">' + escapeHtml(t('动作数')) + '</th><th class="col-num">' + escapeHtml(t('总分')) + '</th><th>' + escapeHtml(t('创建时间')) + '</th>' +
     '</tr></thead><tbody>';
   rows.forEach(function(s) {
     var scenario = s.scenario || {};
     var score = s.score || {};
     html += '<tr ' + gwAction('training.loadSession', parseInt(String(s.id), 10)) + ' style="cursor:pointer">' +
-      '<td class="mono-num">#' + escapeHtml(String(s.id)) + '</td>' +
+      '<td class="mono">#' + escapeHtml(String(s.id)) + '</td>' +
       '<td>' + escapeHtml((scenario.task_code || '-') + ' · ' + (scenario.task_name || '-')) + '</td>' +
       '<td>' + escapeHtml(s.trainee || '-') + '</td>' +
       '<td class="mono-num">' + escapeHtml(String((s.actions || []).length)) + '</td>' +
       '<td class="mono-num">' + _trainingFmt(score.total, 2) + '</td>' +
-      '<td class="mono-num text-xs">' + escapeHtml(s.created_at || '-') + '</td>' +
+      '<td class="mono text-xs">' + escapeHtml(s.created_at || '-') + '</td>' +
     '</tr>';
   });
   html += '</tbody></table></div></div>';

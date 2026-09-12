@@ -118,15 +118,15 @@ async function renderTaskCenter() {
       var routingLockBadge = t.forced_routing_policy ? ' ' + icon('lock',{size:11}) : '';
 
       html += '<tr>' +
-        '<td class="mono-num text-xs">' + escapeHtml(t.task_code) + '</td>' +
-        '<td>' + escapeHtml(t.task_name) + '</td>' +
+        '<td class="mono text-xs">' + escapeHtml(t.task_code) + '</td>' +
+        '<td>' + escapeHtml(t.task_name) + (window.gwDemoBadge ? ' ' + window.gwDemoBadge(t) : '') + '</td>' +
         '<td><span class="gw-tag tag-success"><span class="dot"></span>' + escapeHtml(typeLabel) + '</span></td>' +
         '<td>' + escapeHtml(_processMap[t.process_code] || t.process_code || '—') + '</td>' +
         '<td><span class="gw-tag ' + statusTag + '"><span class="dot"></span>' + escapeHtml(statusLabel) + '</span></td>' +
         '<td><span class="gw-tag ' + routingTagClass + '" title="' + routingLockTitle + '"><span class="dot"></span>' + routingLabel + routingLockBadge + '</span></td>' +
         '<td><span class="gw-tag ' + confTagClass + '"><span class="dot"></span>' + escapeHtml(confLabel) + '</span></td>' +
         '<td>' + escapeHtml(t.creator_name) + '</td>' +
-        '<td class="mono-num text-xs">' + formatDate(t.created_at) + '</td>' +
+        '<td class="mono text-xs">' + formatDate(t.created_at) + '</td>' +
         '<td style="white-space:nowrap">' + (function(){
           var tid = t.id; var st = t.task_status; var tcode = t.task_code;
           var primary = '';
@@ -761,15 +761,15 @@ window.viewTaskDetail = async function(taskId) {
         if (predictions.length > 0) {
           mlHtml += '<div style="margin-bottom:12px"><div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary);margin-bottom:4px">' + window.t('预测值') + '</div>' +
             '<table class="data-table metric-table"><thead><tr>' +
-            '<th>' + window.t('字段编码') + '</th><th>' + window.t('预测值') + '</th><th>' + window.t('当前值') + '</th><th>' + window.t('置信区间') + '</th>' +
+            '<th>' + window.t('字段编码') + '</th><th class="col-num">' + window.t('预测值') + '</th><th class="col-num">' + window.t('当前值') + '</th><th>' + window.t('置信区间') + '</th>' +
             '</tr></thead><tbody>';
           predictions.forEach(function(p) {
             var confLow = p.confidence_interval_low != null ? p.confidence_interval_low.toFixed(3) : '-';
             var confHigh = p.confidence_interval_high != null ? p.confidence_interval_high.toFixed(3) : '-';
             mlHtml += '<tr>' +
               '<td style="text-align:left">' + (p.field_code ? fieldLabel(p.field_code) : '-') + '</td>' +
-              '<td class="mono" style="font-weight:600">' + (p.predicted_value != null ? Number(p.predicted_value).toFixed(4) : '-') + '</td>' +
-              '<td class="mono">' + (p.current_value != null ? Number(p.current_value).toFixed(4) : '-') + '</td>' +
+              '<td class="mono-num" style="font-weight:600">' + (p.predicted_value != null ? Number(p.predicted_value).toFixed(4) : '-') + '</td>' +
+              '<td class="mono-num">' + (p.current_value != null ? Number(p.current_value).toFixed(4) : '-') + '</td>' +
               '<td class="mono" style="color:var(--text-secondary)">[' + confLow + ', ' + confHigh + ']</td>' +
             '</tr>';
           });
@@ -1137,7 +1137,7 @@ async function _showRoutePreview(taskId) {
   if (!window.api.orchestrator) return null;
   try {
     var r = await window.api.orchestrator.preview(taskId, true).catch(function() { return null; });
-    var d = r && (r.data || r);
+    var d = gwUnwrap(r, null);
     if (!d) return null;
     // 五.3：本返回值会被拼进安全验证弹窗的 hint 纯文本（弹窗按文本转义渲染），
     // 故此处只能给纯文字标签——若拼 icon() 的 SVG 串会被原样当文本显示（"<svg…>纯云端"）。
@@ -1251,7 +1251,7 @@ window.openDesensPreview = async function(taskId) {
   var _twoStageNote = '';
   try {
     var _rc = await window.api.routing.getConfig();
-    var _rcData = _rc && (_rc.data || _rc);
+    var _rcData = gwUnwrap(_rc, null);
     if (_rcData && _rcData.call_mode === 'two_stage') {
       _twoStageNote = '<div style="margin-bottom:10px;padding:8px 12px;background:rgba(46,117,182,0.10);border-left:3px solid var(--color-status-info,#2E75B6);border-radius:4px;font-size:calc(12px * var(--font-scale));color:var(--text-primary)">' +
         icon('refresh', { size: 13 }) + ' ' + t('两段式调用：将分两次外发（① 工况诊断 ② 据诊断开方），两次内容相同脱敏口径，差分隐私预算计 2 次。') +
@@ -1329,7 +1329,7 @@ window.openDesensPreview = async function(taskId) {
         icon('alert',{color:'var(--warning)'}) + ' ' + t('保真度较低，大模型推理证据可能受损。建议对关键字段在脱敏规则中改用更高精度策略（如直传 P3 或无量纲化）。') +
       '</div>' : '';
     fidelityBadge =
-      '<div style="margin-bottom:10px;padding:10px 14px;border:1px solid var(--border-color,rgba(255,255,255,.1));border-radius:6px;background:var(--bg-tertiary)">' +
+      '<div style="margin-bottom:10px;padding:10px 14px;border:1px solid var(--border);border-radius:6px;background:var(--bg-tertiary)">' +
         '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
           '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:' + fiColor + ';display:inline-flex;align-items:center;gap:4px">' + icon('chart',{size:13}) + t('脱敏保真度 {pct}%', { pct: fiPct }) + '</span>' +
           '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
@@ -2375,7 +2375,9 @@ function _buildReportEvidenceHtml(evidence) {
   if (auditLogs.length) {
     html += _reportTable(t('关键审计摘要'), [
       { label: t('操作时间'), value: function(r) { return r.created_at; } },
-      { label: t('审计动作'), value: function(r) { return r.action_code; } },
+      // V6.7 D1：原样返回 action_code 会在报告里印出 REVIEW_COMPLETED 这类裸英文码，
+      // 而中文名当时就在 page-audit-center.js 里躺着——现已收口到 HumanLabels 唯一注册表。
+      { label: t('审计动作'), value: function(r) { return window.HumanLabels.audit(r.action_code); } },
       { label: t('操作人'), value: function(r) { return r.operator_name; } }
     ], auditLogs);
   }
@@ -2390,6 +2392,22 @@ function _buildReportEvidenceHtml(evidence) {
  * 取不到的一律显示"—"并保留标签：**缺失本身也是信息**，把整项藏起来会让人以为
  * 这份报告天然就没有这个环节。
  */
+/**
+ * V6.7 D2：报告里的「操作对象」。
+ * 建议行存了两列：`action_target_code`（真实 field_code）与 `action_target_name`（自由文本）。
+ * 演示语料把后者写成了英文（`H101 outlet temperature`），而 `field_dictionary` 里
+ * `h101_outlet_temp` 的中文名「加热炉出口温度」一直都在——**不是没有人语，是没去取**。
+ * 所以优先查字典；查不到再退回存的名字，最后才退回代号。
+ */
+function _ctReportActionTarget(r) {
+  var code = r && r.action_target_code;
+  if (code && typeof fieldText === 'function') {
+    var resolved = fieldText(code, { unit: false });
+    if (resolved && resolved !== String(code)) return resolved;   // 字典命中才用
+  }
+  return (r && r.action_target_name) || code || '—';
+}
+
 function _ctReportFmtTime(value) {
   if (!value) return '—';
   try { return new Date(value).toLocaleString('zh-CN'); } catch (e) { return String(value); }
@@ -2417,7 +2435,7 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
   var recsHtml = '';
   if (recs && recs.length > 0) {
     recs.forEach(function(r, i) {
-      var decisionLabel = t({'accepted':'已采纳','rejected':'已驳回','pending':'待决策','deferred':'暂缓'}[r.expert_decision_status] || r.expert_decision_status);
+      var decisionLabel = window.HumanLabels.enumLabel('decision', r.expert_decision_status);
       var confColor = r.confidence_level === 'high' ? 'var(--color-legacy-27ae60)' : (r.confidence_level === 'medium' ? 'var(--color-legacy-f39c12)' : 'var(--color-legacy-e74c3c)');
       var rangeStr = '';
       if (r.suggested_range_min != null && r.suggested_range_max != null) {
@@ -2433,7 +2451,7 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
             '<strong style="font-size:calc(13px * var(--font-scale))">' + (i+1) + '. ' + escapeHtml(r.goal_text || '—') + '</strong>' +
             '<span style="color:' + confColor + ';font-size:calc(11px * var(--font-scale));font-weight:600">' + escapeHtml(decisionLabel) + '</span>' +
           '</div>' +
-          '<div class="meta-row">' + t('操作对象：') + escapeHtml(r.action_target_name || '—') + (r.action_direction ? '（' + escapeHtml(r.action_direction) + '）' : '') + (rangeStr ? t('，建议范围：') + escapeHtml(rangeStr) : '') + '</div>' +
+          '<div class="meta-row">' + t('操作对象：') + escapeHtml(_ctReportActionTarget(r)) + (r.action_direction ? '（' + escapeHtml(actionDirectionLabel(r.action_direction)) + '）' : '') + (rangeStr ? t('，建议范围：') + escapeHtml(rangeStr) : '') + '</div>' +
           (r.model_reasoning_summary ? '<div class="meta-row">' + t('推理依据：') + escapeHtml(r.model_reasoning_summary) + '</div>' : '') +
           (r.expert_feedback_note ? '<div class="meta-row">' + t('专家备注：') + escapeHtml(r.expert_feedback_note) + '</div>' : '') +
           (r.final_execution_value != null ? '<div class="meta-row">' + t('执行值：') + escapeHtml(String(r.final_execution_value)) + (r.unit ? ' ' + escapeHtml(r.unit) : '') + '</div>' : '') +

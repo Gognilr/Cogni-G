@@ -132,7 +132,13 @@
     var displayText = cell.notApplicable ? _t('不适用') : (cell.value != null ? cell.value : _t('未知'));
     var color = _toneColor(cell.tone);
     var titleAttr = cell.detail ? ' title="' + _esc(cell.detail) + '"' : '';
-    return '<div class="data-panel" style="padding:7px 9px;display:flex;flex-direction:column;gap:2px;min-width:0"' + titleAttr + '>' +
+    // V6.7 G1：这里原本复用 .data-panel，于是被 `.data-panel + .data-panel{margin-top:12px}`
+    // （为**纵向堆叠**写的相邻兄弟规则）无差别命中——六格是横排 grid，第 2～6 格被整体下推
+    // 12px，看着就是"第一个框和后面不一样大"。真机实测 offsetTop=[298,310,310,310,310,310]、
+    // marginTop=["0px","12px"×5]，与 margin 值逐位吻合。
+    // 修法不是再打一个 !important 单点补丁（ml-readiness-card 已经那样打过一次，而 CSS 注释
+    // 当时就预言了"同类横排都会撞"），而是**解除错误的复用**：证据格不是面板，给它自己的类。
+    return '<div class="gw-evidence-cell" style="padding:7px 9px;display:flex;flex-direction:column;gap:2px;min-width:0"' + titleAttr + '>' +
       '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _esc(label) + '</span>' +
       '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:' + color + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _esc(displayText) + '</span>' +
     '</div>';

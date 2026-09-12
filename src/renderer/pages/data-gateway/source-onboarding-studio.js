@@ -603,7 +603,7 @@
       return '<tr>' +
         '<td class="mono">' + escapeHtml(row.tag_name) + '</td>' +
         '<td class="mono">' + escapeHtml(row.field_code) + '</td>' +
-        '<td class="mono">' + escapeHtml(String(row.scale_factor)) + ' / ' + escapeHtml(String(row.offset_value)) + '</td>' +
+        '<td class="mono-num">' + escapeHtml(String(row.scale_factor)) + ' / ' + escapeHtml(String(row.offset_value)) + '</td>' +
         '<td>' + escapeHtml(row.enabled ? t('是') : t('否')) + '</td>' +
         '<td>' + status + '</td>' +
         '<td>' + scope + '</td>' +
@@ -615,7 +615,7 @@
     var table = '<div class="table-wrapper"><table class="gw-table w-full text-left"><thead><tr>' +
       '<th>' + escapeHtml(t('原始位号')) + '</th>' +
       '<th>' + escapeHtml(t('目标字段')) + '</th>' +
-      '<th>' + escapeHtml(t('缩放/偏移')) + '</th>' +
+      '<th class="col-num">' + escapeHtml(t('缩放/偏移')) + '</th>' +
       '<th>' + escapeHtml(t('启用')) + '</th>' +
       '<th>' + escapeHtml(t('归属状态')) + '</th>' +
       '<th>' + escapeHtml(t('归属作用域')) + '</th>' +
@@ -1059,7 +1059,7 @@
       return '<tr>' +
         '<td><input type="checkbox" ' + (checked ? 'checked' : '') + ' ' + gwAction.on('change', 'src.bfToggleReceipt', String(r.batch_id)) + '></td>' +
         '<td class="mono">#' + escapeHtml(String(r.batch_id)) + '</td>' +
-        '<td class="mono">' + escapeHtml(String(r.auto_apply_count)) + ' / ' + escapeHtml(String(r.needs_confirmation_count)) + ' / ' + escapeHtml(String(r.blocked_count)) + '</td>' +
+        '<td class="mono-num">' + escapeHtml(String(r.auto_apply_count)) + ' / ' + escapeHtml(String(r.needs_confirmation_count)) + ' / ' + escapeHtml(String(r.blocked_count)) + '</td>' +
         '<td>' + escapeHtml(r.operator_name || '-') + '</td>' +
         '<td class="mono" style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(r.frozen_at || '-') + '</td>' +
       '</tr>';
@@ -1068,7 +1068,7 @@
     return '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table w-full text-left"><thead><tr>' +
       '<th>' + escapeHtml(t('勾选')) + '</th>' +
       '<th>' + escapeHtml(t('回执')) + '</th>' +
-      '<th>' + escapeHtml(t('自动/需确认/阻断')) + '</th>' +
+      '<th class="col-num">' + escapeHtml(t('自动/需确认/阻断')) + '</th>' +
       '<th>' + escapeHtml(t('操作人')) + '</th>' +
       '<th>' + escapeHtml(t('冻结时间')) + '</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
@@ -1085,14 +1085,14 @@
     var rows = _bfReceipts.map(function (r) {
       return '<tr>' +
         '<td class="mono">#' + escapeHtml(String(r.batch_id)) + '</td>' +
-        '<td class="mono">' + escapeHtml(String(r.auto_apply_count)) + ' / ' + escapeHtml(String(r.needs_confirmation_count)) + ' / ' + escapeHtml(String(r.blocked_count)) + '</td>' +
+        '<td class="mono-num">' + escapeHtml(String(r.auto_apply_count)) + ' / ' + escapeHtml(String(r.needs_confirmation_count)) + ' / ' + escapeHtml(String(r.blocked_count)) + '</td>' +
         '<td>' + escapeHtml(r.operator_name || '-') + '</td>' +
         '<td class="mono" style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(r.frozen_at || '-') + '</td>' +
       '</tr>';
     }).join('');
     return '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table w-full text-left"><thead><tr>' +
       '<th>' + escapeHtml(t('回执')) + '</th>' +
-      '<th>' + escapeHtml(t('自动/需确认/阻断')) + '</th>' +
+      '<th class="col-num">' + escapeHtml(t('自动/需确认/阻断')) + '</th>' +
       '<th>' + escapeHtml(t('操作人')) + '</th>' +
       '<th>' + escapeHtml(t('冻结时间')) + '</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>';

@@ -6401,7 +6401,7 @@ function _pgDictRenderFieldPanel() {
             '<th style="text-align:center;padding:6px 5px" title="' + t('参与稳态窗判定的关键字段（数据导入中心识别稳态时使用）') + '">' + t('稳态') + '</th>' +
             '<th style="text-align:center;padding:6px 5px" title="' + t('单调影响：本特征对预测目标的单调方向约束') + '">' + t('单调') + '</th>' +
             '<th style="text-align:center;padding:6px 5px" title="' + t('时滞：该质量指标对应多少分钟前的工艺状态，仅产品/中间产物可配') + '">' + t('滞时') + '</th>' +
-            (_econOn ? '<th style="text-align:center;padding:6px 5px" title="' + t('经济系数：每单位变化的经济影响，C 级商业机密，永不出境') + '">' + t('¥系数') + '</th>' : '') + '<th></th>' +
+            (_econOn ? '<th style="text-align:center;padding:6px 5px" title="' + t('经济系数：每单位变化的经济影响，C 级商业机密，永不出境') + '">' + t('¥系数') + '</th>' : '') + '<th class="col-num"></th>' +
           '</tr>' +
         '</thead>' +
         '<tbody>' + rows + '</tbody>' +

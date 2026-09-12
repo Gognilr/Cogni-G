@@ -192,14 +192,14 @@ async function renderFeedbackCenter() {
           '<div class="task-dropdown-item danger" ' + gwAction('fb.confirmDelete', tid, tcode, t.task_name) + ' style="display:flex;align-items:center;gap:6px">' + icon('trash', { size: 14 }) + window.t('彻底删除') + '</div>';
 
         html += '<tr>' +
-          '<td class="mono-num text-xs">' + (window.unreadDotHtml ? window.unreadDotHtml(t) : '') + escapeHtml(t.task_code) + '</td>' +
+          '<td class="mono text-xs">' + (window.unreadDotHtml ? window.unreadDotHtml(t) : '') + escapeHtml(t.task_code) + (window.gwDemoBadge ? ' ' + window.gwDemoBadge(t) : '') + '</td>' +
           '<td>' + escapeHtml(t.task_name) + '</td>' +
           '<td><span class="tag tag-ready">' + escapeHtml(typeLabel) + '</span></td>' +
           '<td>' + escapeHtml(_processMap[t.process_code] || t.process_code || '—') + '</td>' +
           '<td><span class="tag ' + statusTag + '">' + escapeHtml(statusLabel) + '</span></td>' +
           '<td>' + (window.routingModeTagHtml ? window.routingModeTagHtml(t) : '—') + '</td>' +
           '<td>' + escapeHtml(t.creator_name || '') + '</td>' +
-          '<td class="mono-num text-xs">' + formatDate(t.updated_at || t.created_at) + '</td>' +
+          '<td class="mono text-xs">' + formatDate(t.updated_at || t.created_at) + '</td>' +
           '<td style="white-space:nowrap">' +
             (primary ? primary + ' ' : '') +
             '<div class="task-action-menu">' +
@@ -364,7 +364,7 @@ function renderRecommendationEffectivenessCards() {
     return '<section class="card" style="padding:var(--space-4);margin-bottom:var(--space-3)">' +
       '<div style="display:flex;justify-content:space-between;gap:var(--space-3);align-items:flex-start">' +
         '<div><div style="font-weight:600">' + escapeHtml(rec.action_target_name || rec.action_target_code || t('未命名建议')) + '</div>' +
-        '<div class="text-xs text-gray-400">' + escapeHtml(rec.recommendation_code || ('#' + rec.id)) + ' · ' + escapeHtml(t(rec.expert_decision_status || 'pending')) + '</div></div>' +
+        '<div class="text-xs text-gray-400">' + escapeHtml(rec.recommendation_code || ('#' + rec.id)) + ' · ' + escapeHtml(window.HumanLabels.enumLabel('decision', rec.expert_decision_status || 'pending')) + '</div></div>' +
         statusHtml +
       '</div>' +
       '<div class="form-grid" style="margin-top:var(--space-3)">' +

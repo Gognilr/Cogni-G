@@ -258,7 +258,7 @@
       var typeLabel = consumerTypeLabels[c.consumerType] ? _t(consumerTypeLabels[c.consumerType]) : c.consumerType;
       return '<tr>' +
         '<td>' + _esc(typeLabel) + '</td>' +
-        '<td class="mono-num text-xs">' + _esc(c.consumerId) + '</td>' +
+        '<td class="mono text-xs">' + _esc(c.consumerId) + '</td>' +
         '<td>' + _esc(c.purpose || '—') + '</td>' +
         '<td class="text-xs">' + _esc(c.createdAt || '—') + '</td>' +
       '</tr>';

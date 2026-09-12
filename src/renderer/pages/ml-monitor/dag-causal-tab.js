@@ -28,7 +28,7 @@ window.mlDagLoadStatus = async function() {
   if (!card) return;
   try {
     var res = await window.api.ml.dagStatus();
-    var status = (res && res.data) ? res.data : (res || {});
+    var status = gwUnwrap(res, {}) || {};
     var current = parseInt(status.currentCount || 0, 10);
     var required = parseInt(status.requiredCount || 200, 10);
     var unlocked = !!status.unlocked;
@@ -212,7 +212,7 @@ function _buildDagResultHtml(data, bbnEdges) {
     html += '<div class="empty-state" style="padding:16px"><p>' + t('未发现显著因果关系（可尝试增加样本量或调整 alpha）') + '</p></div>';
   } else {
     // 四.6：定高滚动容器 + 表头固定，避免边数多时表格无限下拉撑长页面
-    html += '<div style="max-height:340px;overflow:auto;border:1px solid var(--border-color,var(--border));border-radius:6px">' +
+    html += '<div style="max-height:340px;overflow:auto;border:1px solid var(--border);border-radius:6px">' +
       '<table class="data-table"><thead class="sticky-head"><tr>' +
       '<th>' + t('原因变量（From）') + '</th><th>' + t('结果变量（To）') + '</th><th>' + t('相关强度') + '</th><th>' + t('方向状态') + '</th>' +
       '</tr></thead><tbody>';
@@ -247,7 +247,7 @@ function _buildDagResultHtml(data, bbnEdges) {
     html += gwEmpty({ icon: 'activity', title: t('暂无 BBN 驳回边'), desc: t('专家驳回 AI 建议时自动积累') });
   } else {
     // 四.6：BBN 驳回边表同样定高滚动 + 表头固定
-    html += '<div style="max-height:340px;overflow:auto;border:1px solid var(--border-color,var(--border));border-radius:6px">' +
+    html += '<div style="max-height:340px;overflow:auto;border:1px solid var(--border);border-radius:6px">' +
       '<table class="data-table"><thead class="sticky-head"><tr>' +
       '<th>' + t('父节点（Parent）') + '</th><th>' + t('子节点（Child）') + '</th><th>P(child|parent)</th><th>' + t('样本数') + '</th><th>' + t('边类型') + '</th>' +
       '</tr></thead><tbody>';

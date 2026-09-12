@@ -79,6 +79,8 @@
   --color-legacy-e11d48: #e11d48; --color-legacy-e24b4a: #e24b4a; --color-legacy-e74c3c: #e74c3c; --color-legacy-ea580c: #ea580c; --color-legacy-eab308: #eab308; --color-legacy-ec4899: #ec4899; --color-legacy-ef4444: #ef4444; --color-legacy-ef5350: #ef5350; --color-legacy-ef9f27: #ef9f27; --color-legacy-f39c12: #f39c12;
   --color-legacy-f43f5e: #f43f5e; --color-legacy-f59e0b: #f59e0b; --color-legacy-f5f5f5: #f5f5f5; --color-legacy-f8f8f8: #f8f8f8; --color-legacy-f97316: #f97316; --color-legacy-f9f9f9: #f9f9f9; --color-legacy-fb923c: #fb923c; --color-legacy-fbbf24: #fbbf24; --color-legacy-ff6a00: #ff6a00; --color-legacy-ffd54f: #ffd54f; --color-legacy-ffd600: #ffd600; --color-legacy-fff: #fff;
   --color-legacy-9e9e9e: #9e9e9e; --color-legacy-dc2626: #dc2626; --color-legacy-16a34a: #16a34a; --color-legacy-2a3340: #2a3340; --color-legacy-f56565: #f56565; --color-legacy-c0392b: #c0392b;
+  /* V6.7 A2：_PG_PARTITION_COLORS（page-process-graph.js）在用、但当年迁移时漏登记的五个 */
+  --color-legacy-4f8cff: #4f8cff; --color-legacy-f5a524: #f5a524; --color-legacy-38b2ac: #38b2ac; --color-legacy-b794f4: #b794f4; --color-legacy-68d391: #68d391;
 
   /* --- 字体令牌（Latin 子集 woff2 已由 download-fonts.js 落盘） --- */
   --font-family-base: "Inter", -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -132,6 +134,54 @@
   --auth-placeholder:    rgba(139, 164, 188, 0.55);
   --accent-hover:      #60A5FA;
   --accent-translucent: rgba(59,130,246,0.15);
+
+  /* ══ V6.7 A2：兼容别名令牌回填 ═══════════════════════════════════════════
+     下列变量长期被 JS 内联样式与部分 CSS 规则引用，却**从未在任何地方定义过**。
+     2026-09-12 Playwright 真机取证（docs/V6.7/取证/A1-令牌真机取证.json）实测后果三档：
+       · JS getPropertyValue 读 → 拿到空串 → 回退成字符串 "var(...)" → Canvas 不解析
+         → strokeStyle 赋值被**静默丢弃**、保持默认 #000000（三张图恒黑）；
+       · var(--x) 无兜底 → 该属性在计算值阶段失效（审计中心柱子实测 rgba(0,0,0,0)）；
+       · var(--x, 写死兜底) → 永远走兜底，**切主题不变色**（实测暗/浅两次取值逐位相同）。
+     修法是**别名到已有语义令牌**而不是各给新色值——只有别名才能让两个主题自动跟随。
+     ⚠ CSS 自定义属性在**声明所在元素**上就完成 var() 替换，子元素继承的是替换后的值，
+       所以本块必须在 :root 与 .light-theme 各写一份，只写 :root 会让浅色主题拿到暗色值。
+     新增引用前先跑 `npm run css:var-check`（使用未定义变量即红）。 */
+  --primary:              var(--accent);
+  --color-primary:        var(--accent);
+  --accent-color:         var(--accent);
+  --accent-blue:          var(--accent);
+  --accent-blue-dim:      var(--accent-translucent);
+  --card:                 var(--bg-card);
+  --card-bg:              var(--bg-card);
+  --surface-2:            var(--bg-hover);
+  --surface-hover:        var(--bg-hover);
+  --bg-surface-hover:     var(--bg-hover);
+  --bg-active:            var(--bg-tertiary);
+  --bg-accent:            var(--accent-translucent);
+  --color-bg-hover:       var(--bg-hover);
+  --color-bg-subtle:      var(--bg-secondary);
+  --text:                 var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --text-disabled:        var(--text-muted);
+  --color-success:        var(--success);
+  --success-color:        var(--success);
+  --color-status-success: var(--success);
+  --color-warning:        var(--warning);
+  --warning-color:        var(--warning);
+  --color-danger:         var(--danger);
+  --color-status-danger:  var(--danger);
+  --error:                var(--danger);
+  --error-color:          var(--danger);
+  --color-success-soft:   color-mix(in srgb, var(--success) 14%, transparent);
+  --color-danger-soft:    color-mix(in srgb, var(--danger) 14%, transparent);
+  --success-10:           color-mix(in srgb, var(--success) 10%, transparent);
+  --warning-10:           color-mix(in srgb, var(--warning) 10%, transparent);
+  --warning-bg:           color-mix(in srgb, var(--warning) 12%, transparent);
+  --warning-border:       color-mix(in srgb, var(--warning) 40%, transparent);
+  --color-accent-cyan:    #22D3EE;
+  /* 数字档间距别名（主题无关，只需 :root 一份）：与存量 --space-xs/sm/md/lg/xl 并存，不另起体系 */
+  --space-3: 12px;
+  --space-4: 16px;
   --radius:    8px;
   --radius-sm: 4px;
   --shadow: 0 4px 16px rgba(0,0,0,0.35); /* = --shadow-base */
@@ -290,6 +340,57 @@ html.light-theme-pre { background: #EFECE6; }
   --auth-focus-ring:     rgba(5, 150, 105, 0.12);
   --auth-text-muted:     rgba(79, 74, 66, 0.90);
   --auth-placeholder:    rgba(111, 104, 93, 0.68);
+
+  /* ══ V6.7 A2：兼容别名令牌回填 ═══════════════════════════════════════════
+     下列变量长期被 JS 内联样式与部分 CSS 规则引用，却**从未在任何地方定义过**。
+     2026-09-12 Playwright 真机取证（docs/V6.7/取证/A1-令牌真机取证.json）实测后果三档：
+       · JS getPropertyValue 读 → 拿到空串 → 回退成字符串 "var(...)" → Canvas 不解析
+         → strokeStyle 赋值被**静默丢弃**、保持默认 #000000（三张图恒黑）；
+       · var(--x) 无兜底 → 该属性在计算值阶段失效（审计中心柱子实测 rgba(0,0,0,0)）；
+       · var(--x, 写死兜底) → 永远走兜底，**切主题不变色**（实测暗/浅两次取值逐位相同）。
+     修法是**别名到已有语义令牌**而不是各给新色值——只有别名才能让两个主题自动跟随。
+     ⚠ CSS 自定义属性在**声明所在元素**上就完成 var() 替换，子元素继承的是替换后的值，
+       所以本块必须在 :root 与 .light-theme 各写一份，只写 :root 会让浅色主题拿到暗色值。
+     新增引用前先跑 `npm run css:var-check`（使用未定义变量即红）。 */
+  --primary:              var(--accent);
+  --color-primary:        var(--accent);
+  --accent-color:         var(--accent);
+  --accent-blue:          var(--accent);
+  --accent-blue-dim:      var(--accent-translucent);
+  --card:                 var(--bg-card);
+  --card-bg:              var(--bg-card);
+  --surface-2:            var(--bg-hover);
+  --surface-hover:        var(--bg-hover);
+  --bg-surface-hover:     var(--bg-hover);
+  --bg-active:            var(--bg-tertiary);
+  --bg-accent:            var(--accent-translucent);
+  --color-bg-hover:       var(--bg-hover);
+  --color-bg-subtle:      var(--bg-secondary);
+  --text:                 var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --text-disabled:        var(--text-muted);
+  --color-success:        var(--success);
+  --success-color:        var(--success);
+  --color-status-success: var(--success);
+  --color-warning:        var(--warning);
+  --warning-color:        var(--warning);
+  --color-danger:         var(--danger);
+  --color-status-danger:  var(--danger);
+  --error:                var(--danger);
+  --error-color:          var(--danger);
+  --color-success-soft:   color-mix(in srgb, var(--success) 14%, transparent);
+  --color-danger-soft:    color-mix(in srgb, var(--danger) 14%, transparent);
+  --success-10:           color-mix(in srgb, var(--success) 10%, transparent);
+  --warning-10:           color-mix(in srgb, var(--warning) 10%, transparent);
+  --warning-bg:           color-mix(in srgb, var(--warning) 12%, transparent);
+  --warning-border:       color-mix(in srgb, var(--warning) 40%, transparent);
+  --color-accent-cyan:    #0891b2;
+  /* X3 生产证据四态：与 :root 同形，但必须在本块再写一份——否则浅色主题继承的是
+     :root 里已经替换成暗色实值的结果（V6.7 A2 由 css-var-check 的别名双主题断言查出）。 */
+  --status-qualified:    var(--color-status-safe);
+  --status-conditional:  var(--color-status-warning);
+  --status-experimental: var(--color-status-info);
+  --status-blocked:      var(--color-status-critical);
 }
 
 .eye-care-theme {
@@ -450,14 +551,33 @@ body.sandbox-active #app.layout-shell { height: calc(100vh - 28px); margin-top: 
    DR-5：抗疲劳防错觉工业 CSS 工具类（规范来源：全栈架构规范书 §3.3）
    ========================================================================== */
 
-/* 核心数字及参数数值区强制等宽对齐规约（防数值刷新抖动）
-   规范 V6.0 §三：.mono 与 .industrial-value 完全等价，两者均可使用 */
-.mono,
-.industrial-value {
+/* ── V6.7 C1：等宽字体与数值对齐是**两件事**，此处拆开 ──────────────────────
+   历史形态：`.mono` 同时管「等宽字体」和「text-align:right」。而它在全仓库被当成
+   「用等宽字体」来用，大量落在**非数值**列上——位号 TIC-1101、字段编码
+   h101_outlet_temp、批号、任务码、文件名、时间戳。表头是 left、内容被强制 right，
+   于是出现「表头贴左、数据贴右、中间空一片」（负责人 2026-09-12 手记第 4 条）。
+   更讽刺的是名字像「数字」的 `.mono-num` 当时**只设字体、不设对齐**，两个类的
+   语义与命名正好相反。
+
+   现在的口径（按数据类型定对齐，表头跟随该列内容）：
+     · 标识符（位号/字段编码/批号/任务码/文件名）→ `.mono`   左对齐，保留等宽便于逐字符比对
+     · 数值（含单位/区间/百分比/计数）           → `.mono-num` 右对齐 + tabular-nums
+     · 描述性文本                                  → 不加类，左对齐
+   表头用 `.col-num` / `.col-center` / `.col-left` 跟随所在列（见下方工具类）。 */
+.mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums lining-nums; /* 彻底锁定字符宽度与基线 */
   letter-spacing: -0.01em;
-  text-align: right; /* 数值强制右对齐，便于快速扫描量级 */
+  /* 不设 text-align：等宽字体不等于数值列。数值列请用 .mono-num / .col-num。 */
+}
+/* `.industrial-value` 与 `.mono` 历史上被写成「完全等价」，但它的实际用法是**数值**
+   （index.html 的 tpl-metric-row 与因果边模板里分别是 metric-value、edge-p-value），
+   所以它跟 .mono-num 一组、保留右对齐；「等价」那句话到此作废。 */
+.industrial-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.01em;
+  text-align: right;
 }
 
 /* High-Performance 数据表格（斑马纹 + 悬停十字追踪）*/
@@ -4260,20 +4380,31 @@ html[lang="en"] .sidebar-brand-text {
 }
 .gw-select:focus { border-color: #3B82F6; }
 
-/* mono-num */
+/* mono-num —— 名副其实的「数值列」类：等宽 + 表格数字 + **右对齐**。
+   V6.7 C1 补上 text-align:right（此前只设字体，真正右对齐的反而是 .mono）。
+   右对齐是为了让小数点与量级成列，一眼看出谁大一个数量级；
+   标识符不要用它，用 .mono。 */
 .mono-num {
-  font-family: 'JetBrains Mono', 'Roboto Mono', 'Courier New', monospace;
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.01em;
+  text-align: right;
 }
+/* 列对齐工具类：表头与单元格共用，保证「表头跟随列内容」。
+   .data-table 早有 col-right/col-center/col-left；这里补 .gw-table 并统一到 col-num。 */
+.gw-table th.col-num,   .gw-table td.col-num,
+.data-table th.col-num, .data-table td.col-num   { text-align: right; }
+.gw-table th.col-center, .gw-table td.col-center { text-align: center; }
+.gw-table th.col-left,   .gw-table td.col-left   { text-align: left; }
 
-/* gw-tag */
+/* gw-tag —— 完整定义在本文件后段「ISA-101 状态标签精化」一节（含 color/background/
+   font-size 缩放）；此处只保留最早的布局骨架，视觉属性一律以后段为准，
+   不要在这里再写 color / background / 写死 px 字号。 */
 .gw-tag {
   display: inline-block;
   padding: 2px 8px;
   border-radius: 4px;
-  font-size: 11px;
   font-weight: 600;
-  border: 1px solid transparent;
 }
 /* R4 阶段二：旧版 .gw-tag.success/.info/.warning/.danger/.neutral 短类名（硬编码 hex、
    无 light-theme/eye-care-theme 覆盖）已于 2026-07-12 全仓库迁移至下方 .tag-* 长类名
@@ -4660,9 +4791,17 @@ html[lang="en"] .sidebar-brand-text {
   line-height: 1;            /* 保证垂直绝对居中 */
   padding: 3px 8px 3px 6px;
   border-radius: 4px;
-  font-size: 11px;
+  /* V6.7 A2：原为写死 11px，不跟随「显示偏好 → 字号」（--font-scale 默认 1.28，
+     相邻正文实测 15.36px 而标签恒 11px，差了一个档以上）。改为与正文同一档缩放。 */
+  font-size: calc(12px * var(--font-scale));
   font-weight: 600;
-  border: 1px solid transparent;
+  /* V6.7 A2：基类此前**没有 color 也没有 background**，不带 tag-* 变体的裸 .gw-tag
+     （全仓库 41 处）就退化成「继承父级颜色的一小段粗体字」——浅色主题下即近黑，
+     看不出是标签。真机实测：color === 父级继承色、background === rgba(0,0,0,0)。
+     基类现在自带中性 chip 外观；tag-* 变体照旧覆盖，行为不变。 */
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
 }
 .gw-tag .dot {
   width: 6px;
@@ -4711,6 +4850,15 @@ html[lang="en"] .sidebar-brand-text {
   color: #FB7185;
 }
 .gw-tag.tag-danger .dot { background: #FB7185; }
+
+/* V6.7 E1：演示数据角标。刻意用中性虚线框而不是状态色——它说的是"这条数据的来源"，
+   不是"这条数据的状态"，不能和 safe/warning/critical 抢语义通道。 */
+.gw-tag.tag-demo {
+  background: transparent;
+  border: 1px dashed var(--color-border-base);
+  color: var(--color-text-muted);
+  font-weight: 500;
+}
 
 /* 旧语义别名（.gw-tag.success/.info/.warning/.danger/.neutral）已于 2026-07-12 R4 阶段二
    删除——JS 侧全仓库已迁移至上方 .tag-* 长类名，全局 grep 复核零残留后方删除。 */
@@ -5646,7 +5794,22 @@ dialog.gw-dialog.closing::backdrop {
 /* ── 3.3 gwPanel — 扁平仪表面板（取代贴纸卡 gw-card）── */
 .data-panel { background: var(--color-bg-surface); border: 1px solid var(--color-border-base); border-radius: var(--radius); box-shadow: var(--elev-1); overflow: hidden; }
 .data-panel.overflow-y-auto { overflow-x: hidden; overflow-y: auto; }
+/* ⚠ 这是为**纵向堆叠**写的相邻兄弟规则，它无法区分纵排与横排：任何把 .data-panel 当
+   横排卡片用的地方，第 2 个起都会被下推 12px（grid/flex 的 align-items:stretch 下就
+   表现为"第一个比后面高 12px"）。已经踩过两次——ml-readiness-card（当年打了 !important
+   单点补丁）、三层披露六格证据卡（V6.7 G1，改为不再复用 .data-panel）。
+   **新写横排卡片时不要复用 .data-panel**，给它自己的类；这一面由真机门
+   `npm run test:v67-a1-token-evidence` 逐格量 offsetTop 看守（静态扫描判不准父容器方向）。 */
 .data-panel + .data-panel { margin-top: 12px; }
+/* V6.7 G1：三层披露 L2 六格证据卡专用——与 .data-panel 同一套视觉令牌，
+   但**不参与** .data-panel 的相邻兄弟 margin，天然适合横排 grid。 */
+.gw-evidence-cell {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius);
+  box-shadow: var(--elev-1);
+  overflow: hidden;
+}
 .data-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--color-border-base); }
 .data-panel-title { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: 600; color: var(--text-primary); }
 .data-panel-title-icon { color: var(--text-secondary); flex-shrink: 0; }

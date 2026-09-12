@@ -225,8 +225,8 @@
       '<td class="mono">' + escapeHtml(row.process_code || '-') + '</td>' +
       '<td><span class="gw-tag" style="color:' + color + ';border-color:' + color + '">' + escapeHtml(_statusLabel(row.status)) + '</span></td>' +
       '<td class="mono">' + _timeRangeText(row) + '</td>' +
-      '<td class="mono">' + escapeHtml(_countText(row.material_count)) + '</td>' +
-      '<td class="mono">' + escapeHtml(_countText(row.window_count)) + '</td>' +
+      '<td class="mono-num">' + escapeHtml(_countText(row.material_count)) + '</td>' +
+      '<td class="mono-num">' + escapeHtml(_countText(row.window_count)) + '</td>' +
       '<td>' + escapeHtml(row.data_quality_grade || t('尚无评估')) + '</td>' +
       '<td class="mono">' + escapeHtml(_lockText(row)) + '</td>' +
       '<td><button class="gw-btn" ' + gwAction('bl.toggleDetail', row.id) + '>' + escapeHtml(expanded ? t('收起') : t('详情')) + '</button></td>' +

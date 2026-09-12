@@ -2578,7 +2578,7 @@ function renderEditorDataQualityList(taskId, flags, detail) {
   }
 
   var table = '<table class="data-table" style="font-size:calc(12px * var(--font-scale))"><thead><tr>' +
-    '<th>' + t('字段名称') + '</th><th>' + t('字段编码') + '</th><th>' + t('质量类型') + '</th><th>' + t('说明') + '</th><th>' + t('受影响时长(分)') + '</th>' +
+    '<th>' + t('字段名称') + '</th><th>' + t('字段编码') + '</th><th>' + t('质量类型') + '</th><th>' + t('说明') + '</th><th class="col-num">' + t('受影响时长(分)') + '</th>' +
   '</tr></thead><tbody>';
   flags.forEach(function(f) {
     var fName = fieldNameMap[f.field_code] || '-';
@@ -2587,7 +2587,7 @@ function renderEditorDataQualityList(taskId, flags, detail) {
       '<td class="mono" style="text-align:left">' + escapeHtml(f.field_code) + '</td>' +
       '<td><span class="tag tag-warning">' + escapeHtml(t(typeLabel[f.quality_type]) || f.quality_type) + '</span></td>' +
       '<td>' + escapeHtml(f.quality_note || '-') + '</td>' +
-      '<td class="mono">' + (f.affected_duration_minutes != null ? f.affected_duration_minutes : '-') + '</td>' +
+      '<td class="mono-num">' + (f.affected_duration_minutes != null ? f.affected_duration_minutes : '-') + '</td>' +
     '</tr>';
   });
   table += '</tbody></table>';

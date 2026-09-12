@@ -14,95 +14,12 @@ window.auditToggleAdvanced = function() {
 };
 
 // 操作码中文映射
-var auditActionLabels = {
-  TASK_CREATED:                    '创建任务',
-  TASK_UPDATED:                    '更新任务',
-  TASK_SUBMITTED:                  '提交任务',
-  OUTBOUND_FIELDS_CONFIRMED:       '确认外发字段',
-  MODEL_CALL_STARTED:              '模型调用开始',
-  MODEL_CALL_RETRYING:             '模型调用重试',
-  MODEL_CALL_SUCCEEDED:            '模型调用成功',
-  MODEL_CALL_FAILED:               '模型调用失败',
-  RECOMMENDATION_ACCEPTED:         '采纳建议',
-  RECOMMENDATION_PARTIALLY_ACCEPTED:'部分采纳',
-  RECOMMENDATION_REJECTED:         '驳回建议',
-  EXECUTION_VALUE_CONFIRMED:       '确认执行值',
-  FEEDBACK_COMPLETED:              '反馈完成',
-  REVIEW_STARTED:                  '开始复盘',
-  REVIEW_COMPLETED:                '完成复盘',
-  EXPERIENCE_CREATED:              '创建经验',
-  TASK_ARCHIVED:                   '任务归档',
-  // —— #15③ 补全：以下动作此前未映射，操作日志里裸显英文码（又长又难懂、且撑破列宽）——
-  OFFLINE_CDP_EXPORTED:            '导出离线数据包',
-  OFFLINE_RESULT_RECEIVED:         '接收离线结果',
-  DATABASE_BACKUP_CREATED:         '创建数据库备份',
-  DATABASE_BACKUP_RESTORED:        '恢复数据库备份',
-  LOGIN_SUCCESS:                   '登录成功',
-  LOGIN_FAILED:                    '登录失败',
-  capability_request_failed:       '高危授权申请失败',
-  capability_rejected:             '高危授权被拒',
-  ROUTING_CONFIG_UPDATED:          '更新路由配置',
-  KNOWLEDGE_DOC_ADDED:             '新增知识文档',
-  KNOWLEDGE_DOC_DELETED:           '删除知识文档',
-  INDUSTRIAL_LIMIT_UPSERT:         '保存物理极值',
-  INDUSTRIAL_LIMIT_DELETE:         '删除物理极值',
-  CYCLE_STARTED:                   '开始运行周期',
-  CYCLE_DELETED:                   '删除运行周期',
-  HEALTH_BASELINE_RESET:           '重置设备健康基准',
-  GRAPH_NODE_ADDED:                '新增图谱节点',
-  GRAPH_NODE_DELETED:              '删除图谱节点',
-  GRAPH_EDGE_ADDED:                '新增图谱连线',
-  GRAPH_EDGE_DELETED:              '删除图谱连线',
-  DXF_IMPORT_COMMITTED:            '提交图纸(DXF)导入',
-  GRAPH_MODE_ACTIVATED:            '启用图谱模式',
-  GRAPH_RESET_TO_BUILTIN:          '图谱重置为内置',
-  GRAPH_EMPTY_BLOCKED:             '空图谱外发拦截',
-  GRAPH_MODE_LOOSE_PARSE_SKIP:     '图谱宽松解析跳过',
-  GRAPH_MODE_RECOMMENDATION_SAVED: '保存图谱模式建议',
-  CONSTRAINT_RULE_DELETED:         '删除约束规则',
-  CONSTRAINT_RULE_DRAFT_CONFIRMED: '确认约束规则草稿',
-  CONSTRAINT_RULES_EXPORTED:       '导出约束规则',
-  CONSTRAINT_RULES_IMPORTED:       '导入约束规则',
-  EXPERT_EXPERIENCE_DELETED:       '删除专家经验',
-  PROMPT_DOMAIN_BLOCK_UPDATED:     '更新领域提示词块',
-  DESEN_RULE_DELETED:              '删除脱敏规则',
-  STRATEGY_TEMPLATE_ACTIVATED:     '激活策略模板',
-  STRATEGY_TEMPLATE_DEACTIVATED:   '停用策略模板',
-  OUTBOUND_APPROVED:               '批准外发',
-  OUTBOUND_REJECTED:               '拒绝外发',
-  CORPUS_VALIDATED:                '验证语料',
-  CORPUS_PREFERENCE_SET:           '标注语料偏好',
-  ORCHESTRATOR_DECISION_APPLIED:   '应用编排决策',
-  DPO_JUDGE_STORED:                '存储DPO裁判',
-  OCR_EXTRACT:                     'OCR识别',
-  LLM_EXTRACT:                     '大模型抽取',
-  INDUSTRY_PACK_EXPORTED:          '导出行业包',
-  INDUSTRY_PACK_IMPORTED:          '导入行业包',
-  HISTORIAN_IMPORT:                '导入历史数据',
-  HISTORIAN_DELETE:                '删除历史数据',
-  HISTORIAN_WINDOW_CONFIRMED:      '确认稳态窗',
-  HISTORIAN_LABELS_PAIRED:         '时滞配对',
-  SAFETY_BATCH_IMPORTED:           '批量导入安全属性',
-  LOCAL_TASK_NOTES_SAVED:          '保存本地任务备注',
-  desensitization_restore:         '脱敏还原',
-  RESTORE_UNCLASSIFIED_FIELDS:     '还原未分级字段',
-  DIMENSIONLESS_RESTORED:          '无量纲还原',
-  CRITICAL_RECOVERY_OVERFLOW:      '关键还原溢出',
-  MASS_BALANCE_VIOLATION:          '质量平衡违规',
-  HYDRAULIC_HEAD_WARNING:          '液压头告警',
-  DP_BUDGET_EXHAUSTED:             '差分隐私预算耗尽',
-  TWO_STAGE_DEGRADED:              '两段式降级',
-  TWO_STAGE_DIAGNOSIS_DONE:        '两段式诊断完成',
-  TOOL_ROUND_DONE:                 '工具轮次完成',
-  CANARY_BLOCKED:                  '金丝雀拦截',
-  CANARY_ERROR_BLOCKED:            '金丝雀异常拦截',
-  SUPER_DEV_PASSWORD_SET:          '设置超级开发密码',
-  DATABASE_CLEARED:                '清空数据库',
-  BACKUP_PASSWORD_SET:             '设置备份密码',
-  IPC_UNAUTHORIZED_SENDER:         '非法来源调用拦截',
-  IPC_RATE_LIMIT_HIT:              '触发限流',
-  WATCHDOG_RESET:                  '看门狗重置',
-};
+// V6.7 D1：审计动作码 → 中文的**唯一事实源**已收口到 src/renderer/human-labels.js。
+// 这里原本是一张 86 条的自建表，攒法是「用户投诉一条补一条」——实机普查时
+// 库里出现的 17 种动作码只有 2 种被它覆盖，按行数 91.7% 的审计记录显示裸英文码。
+// 保留同名变量只为不动下游调用点；内容一律来自注册表，新增动作码由
+// `npm run human:label-check` 强制要求同批登记。
+var auditActionLabels = (window.HumanLabels && window.HumanLabels.AUDIT) || {};
 
 // 审计目标类型中文映射（#24）
 var _auditTargetTypeLabels = {
@@ -1239,7 +1156,7 @@ function renderExternalAuditList(data, PAGE_SIZE) {
   }
   var html = '<div style="flex:1;min-height:0;overflow:auto">' +
     '<table class="data-table" style="font-size:calc(12px * var(--font-scale))"><thead class="sticky-head"><tr>' +
-    '<th>' + t('时间') + '</th><th style="text-align:left">' + t('任务编号') + '</th><th>' + t('接入端') + '</th><th>' + t('状态') + '</th><th>' + t('耗时') + '</th><th>HTTP</th><th>' + t('操作') + '</th>' +
+    '<th>' + t('时间') + '</th><th style="text-align:left">' + t('任务编号') + '</th><th>' + t('接入端') + '</th><th>' + t('状态') + '</th><th class="col-num">' + t('耗时') + '</th><th>HTTP</th><th>' + t('操作') + '</th>' +
   '</tr></thead><tbody>';
   list.forEach(function(a) {
     var statusTag = a.call_status === 'success' ? '<span class="tag tag-success">' + t('成功') + '</span>' :
@@ -1251,7 +1168,7 @@ function renderExternalAuditList(data, PAGE_SIZE) {
       '<td class="mono" style="text-align:left">' + escapeHtml(a.task_code || (a.task_id ? '#' + a.task_id : '-')) + '</td>' +
       '<td style="font-size:calc(11px * var(--font-scale));max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(a.endpoint_name || '-') + '</td>' +
       '<td>' + statusTag + '</td>' +
-      '<td class="mono">' + (a.duration_ms ? a.duration_ms + ' ms' : '-') + '</td>' +
+      '<td class="mono-num">' + (a.duration_ms ? a.duration_ms + ' ms' : '-') + '</td>' +
       '<td class="mono">' + (a.http_status || '-') + '</td>' +
       '<td><button class="btn btn-outline btn-xs" ' + gwAction('audit.showExternalAuditDetail', a.id) + '>' + t('详情') + '</button></td>' +
     '</tr>';

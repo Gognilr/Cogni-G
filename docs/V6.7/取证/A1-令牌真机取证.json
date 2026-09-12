@@ -1,0 +1,527 @@
+{
+  "gate": "TC67-A1-TOKEN-EVIDENCE",
+  "capturedAt": "2026-09-12T06:10:58.210Z",
+  "electron": null,
+  "isolatedUserData": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\gzt-a1-token-HAueWV",
+  "elapsedMs": 7672,
+  "themes": {
+    "dark": {
+      "vars": {
+        "--accent-blue": {
+          "body": "#3B82F6",
+          "html": "#3B82F6"
+        },
+        "--accent-blue-dim": {
+          "body": "rgba(59,130,246,0.15)",
+          "html": "rgba(59,130,246,0.15)"
+        },
+        "--accent-color": {
+          "body": "#3B82F6",
+          "html": "#3B82F6"
+        },
+        "--bg-accent": {
+          "body": "rgba(59,130,246,0.15)",
+          "html": "rgba(59,130,246,0.15)"
+        },
+        "--bg-active": {
+          "body": "#1C1F2A",
+          "html": "#1C1F2A"
+        },
+        "--bg-surface-hover": {
+          "body": "#252936",
+          "html": "#252936"
+        },
+        "--card": {
+          "body": "#1C1F2A",
+          "html": "#1C1F2A"
+        },
+        "--card-bg": {
+          "body": "#1C1F2A",
+          "html": "#1C1F2A"
+        },
+        "--color-accent-cyan": {
+          "body": "#22D3EE",
+          "html": "#22D3EE"
+        },
+        "--color-bg-hover": {
+          "body": "#252936",
+          "html": "#252936"
+        },
+        "--color-bg-subtle": {
+          "body": "#12151C",
+          "html": "#12151C"
+        },
+        "--color-danger": {
+          "body": "#E11D48",
+          "html": "#E11D48"
+        },
+        "--color-danger-soft": {
+          "body": "color-mix(in srgb, #E11D48 14%, transparent)",
+          "html": "color-mix(in srgb, #E11D48 14%, transparent)"
+        },
+        "--color-legacy-38b2ac": {
+          "body": "#38b2ac",
+          "html": "#38b2ac"
+        },
+        "--color-legacy-4f8cff": {
+          "body": "#4f8cff",
+          "html": "#4f8cff"
+        },
+        "--color-legacy-68d391": {
+          "body": "#68d391",
+          "html": "#68d391"
+        },
+        "--color-legacy-b794f4": {
+          "body": "#b794f4",
+          "html": "#b794f4"
+        },
+        "--color-legacy-f5a524": {
+          "body": "#f5a524",
+          "html": "#f5a524"
+        },
+        "--color-primary": {
+          "body": "#3B82F6",
+          "html": "#3B82F6"
+        },
+        "--color-status-danger": {
+          "body": "#E11D48",
+          "html": "#E11D48"
+        },
+        "--color-status-success": {
+          "body": "#10B981",
+          "html": "#10B981"
+        },
+        "--color-success": {
+          "body": "#10B981",
+          "html": "#10B981"
+        },
+        "--color-success-soft": {
+          "body": "color-mix(in srgb, #10B981 14%, transparent)",
+          "html": "color-mix(in srgb, #10B981 14%, transparent)"
+        },
+        "--color-text-secondary": {
+          "body": "#94A1B5",
+          "html": "#94A1B5"
+        },
+        "--color-warning": {
+          "body": "#F59E0B",
+          "html": "#F59E0B"
+        },
+        "--error": {
+          "body": "#E11D48",
+          "html": "#E11D48"
+        },
+        "--error-color": {
+          "body": "#E11D48",
+          "html": "#E11D48"
+        },
+        "--primary": {
+          "body": "#3B82F6",
+          "html": "#3B82F6"
+        },
+        "--space-3": {
+          "body": "12px",
+          "html": "12px"
+        },
+        "--space-4": {
+          "body": "16px",
+          "html": "16px"
+        },
+        "--success-10": {
+          "body": "color-mix(in srgb, #10B981 10%, transparent)",
+          "html": "color-mix(in srgb, #10B981 10%, transparent)"
+        },
+        "--success-color": {
+          "body": "#10B981",
+          "html": "#10B981"
+        },
+        "--surface-2": {
+          "body": "#252936",
+          "html": "#252936"
+        },
+        "--surface-hover": {
+          "body": "#252936",
+          "html": "#252936"
+        },
+        "--text": {
+          "body": "#DDE3EC",
+          "html": "#DDE3EC"
+        },
+        "--text-disabled": {
+          "body": "#6B7B92",
+          "html": "#6B7B92"
+        },
+        "--warning-10": {
+          "body": "color-mix(in srgb, #F59E0B 10%, transparent)",
+          "html": "color-mix(in srgb, #F59E0B 10%, transparent)"
+        },
+        "--warning-bg": {
+          "body": "color-mix(in srgb, #F59E0B 12%, transparent)",
+          "html": "color-mix(in srgb, #F59E0B 12%, transparent)"
+        },
+        "--warning-border": {
+          "body": "color-mix(in srgb, #F59E0B 40%, transparent)",
+          "html": "color-mix(in srgb, #F59E0B 40%, transparent)"
+        },
+        "--warning-color": {
+          "body": "#F59E0B",
+          "html": "#F59E0B"
+        }
+      },
+      "control": {
+        "--color-text-primary": {
+          "body": "#DDE3EC",
+          "html": "#DDE3EC"
+        },
+        "--accent": {
+          "body": "#3B82F6",
+          "html": "#3B82F6"
+        },
+        "--border": {
+          "body": "rgba(255,255,255,0.08)",
+          "html": "rgba(255,255,255,0.08)"
+        },
+        "--chart-series-1": {
+          "body": "#2563EB",
+          "html": "#2563EB"
+        }
+      },
+      "effects": {
+        "canvas": {
+          "defaultStroke": "#000000",
+          "lineColorExpr": "#3B82F6",
+          "gridColorExpr": "var(--color-legacy-444)",
+          "afterGrid": "rgba(255, 255, 255, 0.08)",
+          "afterGridLegacy": "#000000",
+          "afterLine": "#3b82f6",
+          "afterDash": "#3b82f6",
+          "gridViaEntry": "rgba(255,255,255,0.08)",
+          "textColorLegacyFromHtml": "#DDE3EC",
+          "textColorFromBody": "#DDE3EC",
+          "textColorViaThemeColor": "#DDE3EC",
+          "themeColorThrowsOnUnknownToken": true
+        },
+        "noFallback": {
+          "barBackground": "rgb(59, 130, 246)",
+          "barBackgroundControl": "rgb(59, 130, 246)",
+          "kpiColor": "rgb(59, 130, 246)",
+          "kpiColorControl": "rgb(59, 130, 246)",
+          "theadBackground": "rgb(37, 41, 54)",
+          "mlPanelBorder": "rgb(59, 130, 246)",
+          "inheritedColor": "rgb(221, 227, 236)"
+        },
+        "withFallback": {
+          "graphSecondaryText": "rgb(148, 161, 181)",
+          "graphSecondaryControl": "rgb(148, 161, 181)"
+        },
+        "bareTag": {
+          "color": "rgb(148, 161, 181)",
+          "background": "rgb(37, 41, 54)",
+          "fontSize": "15.36px",
+          "inheritedColor": "rgb(1, 2, 3)",
+          "variantColor": "rgb(52, 211, 153)",
+          "variantBackground": "rgba(16, 185, 129, 0.1)",
+          "neighbourFontSize": "15.36px",
+          "bodyColor": "rgb(221, 227, 236)"
+        },
+        "align": {
+          "thTag": "left",
+          "tdTag": "start",
+          "thNum": "right",
+          "tdNum": "right",
+          "monoRuleHasTextAlign": "start"
+        },
+        "disclosure": {
+          "cellCount": 6,
+          "offsets": [
+            298,
+            298,
+            298,
+            298,
+            298,
+            298
+          ],
+          "marginTops": [
+            "0px",
+            "0px",
+            "0px",
+            "0px",
+            "0px",
+            "0px"
+          ],
+          "heights": [
+            60.21875,
+            60.21875,
+            60.21875,
+            60.21875,
+            60.21875,
+            60.21875
+          ]
+        }
+      },
+      "notes": []
+    },
+    "light": {
+      "vars": {
+        "--accent-blue": {
+          "body": "#0288d1",
+          "html": "#3B82F6"
+        },
+        "--accent-blue-dim": {
+          "body": "rgba(2,136,209,0.12)",
+          "html": "rgba(59,130,246,0.15)"
+        },
+        "--accent-color": {
+          "body": "#0288d1",
+          "html": "#3B82F6"
+        },
+        "--bg-accent": {
+          "body": "rgba(2,136,209,0.12)",
+          "html": "rgba(59,130,246,0.15)"
+        },
+        "--bg-active": {
+          "body": "#E9E5DD",
+          "html": "#1C1F2A"
+        },
+        "--bg-surface-hover": {
+          "body": "#E2DED5",
+          "html": "#252936"
+        },
+        "--card": {
+          "body": "#F5F3EE",
+          "html": "#1C1F2A"
+        },
+        "--card-bg": {
+          "body": "#F5F3EE",
+          "html": "#1C1F2A"
+        },
+        "--color-accent-cyan": {
+          "body": "#0891b2",
+          "html": "#22D3EE"
+        },
+        "--color-bg-hover": {
+          "body": "#E2DED5",
+          "html": "#252936"
+        },
+        "--color-bg-subtle": {
+          "body": "#F5F3EE",
+          "html": "#12151C"
+        },
+        "--color-danger": {
+          "body": "#dc2626",
+          "html": "#E11D48"
+        },
+        "--color-danger-soft": {
+          "body": "color-mix(in srgb, #dc2626 14%, transparent)",
+          "html": "color-mix(in srgb, #E11D48 14%, transparent)"
+        },
+        "--color-legacy-38b2ac": {
+          "body": "#38b2ac",
+          "html": "#38b2ac"
+        },
+        "--color-legacy-4f8cff": {
+          "body": "#4f8cff",
+          "html": "#4f8cff"
+        },
+        "--color-legacy-68d391": {
+          "body": "#68d391",
+          "html": "#68d391"
+        },
+        "--color-legacy-b794f4": {
+          "body": "#b794f4",
+          "html": "#b794f4"
+        },
+        "--color-legacy-f5a524": {
+          "body": "#f5a524",
+          "html": "#f5a524"
+        },
+        "--color-primary": {
+          "body": "#0288d1",
+          "html": "#3B82F6"
+        },
+        "--color-status-danger": {
+          "body": "#dc2626",
+          "html": "#E11D48"
+        },
+        "--color-status-success": {
+          "body": "#059669",
+          "html": "#10B981"
+        },
+        "--color-success": {
+          "body": "#059669",
+          "html": "#10B981"
+        },
+        "--color-success-soft": {
+          "body": "color-mix(in srgb, #059669 14%, transparent)",
+          "html": "color-mix(in srgb, #10B981 14%, transparent)"
+        },
+        "--color-text-secondary": {
+          "body": "#4F4A42",
+          "html": "#94A1B5"
+        },
+        "--color-warning": {
+          "body": "#d97706",
+          "html": "#F59E0B"
+        },
+        "--error": {
+          "body": "#dc2626",
+          "html": "#E11D48"
+        },
+        "--error-color": {
+          "body": "#dc2626",
+          "html": "#E11D48"
+        },
+        "--primary": {
+          "body": "#0288d1",
+          "html": "#3B82F6"
+        },
+        "--space-3": {
+          "body": "12px",
+          "html": "12px"
+        },
+        "--space-4": {
+          "body": "16px",
+          "html": "16px"
+        },
+        "--success-10": {
+          "body": "color-mix(in srgb, #059669 10%, transparent)",
+          "html": "color-mix(in srgb, #10B981 10%, transparent)"
+        },
+        "--success-color": {
+          "body": "#059669",
+          "html": "#10B981"
+        },
+        "--surface-2": {
+          "body": "#E2DED5",
+          "html": "#252936"
+        },
+        "--surface-hover": {
+          "body": "#E2DED5",
+          "html": "#252936"
+        },
+        "--text": {
+          "body": "#1D1B16",
+          "html": "#DDE3EC"
+        },
+        "--text-disabled": {
+          "body": "#6F685D",
+          "html": "#6B7B92"
+        },
+        "--warning-10": {
+          "body": "color-mix(in srgb, #d97706 10%, transparent)",
+          "html": "color-mix(in srgb, #F59E0B 10%, transparent)"
+        },
+        "--warning-bg": {
+          "body": "color-mix(in srgb, #d97706 12%, transparent)",
+          "html": "color-mix(in srgb, #F59E0B 12%, transparent)"
+        },
+        "--warning-border": {
+          "body": "color-mix(in srgb, #d97706 40%, transparent)",
+          "html": "color-mix(in srgb, #F59E0B 40%, transparent)"
+        },
+        "--warning-color": {
+          "body": "#d97706",
+          "html": "#F59E0B"
+        }
+      },
+      "control": {
+        "--color-text-primary": {
+          "body": "#1D1B16",
+          "html": "#DDE3EC"
+        },
+        "--accent": {
+          "body": "#0288d1",
+          "html": "#3B82F6"
+        },
+        "--border": {
+          "body": "#CFC7BB",
+          "html": "rgba(255,255,255,0.08)"
+        },
+        "--chart-series-1": {
+          "body": "#1D4ED8",
+          "html": "#2563EB"
+        }
+      },
+      "effects": {
+        "canvas": {
+          "defaultStroke": "#000000",
+          "lineColorExpr": "#3B82F6",
+          "gridColorExpr": "var(--color-legacy-444)",
+          "afterGrid": "#cfc7bb",
+          "afterGridLegacy": "#000000",
+          "afterLine": "#3b82f6",
+          "afterDash": "#3b82f6",
+          "gridViaEntry": "#CFC7BB",
+          "textColorLegacyFromHtml": "#DDE3EC",
+          "textColorFromBody": "#1D1B16",
+          "textColorViaThemeColor": "#1D1B16",
+          "themeColorThrowsOnUnknownToken": true
+        },
+        "noFallback": {
+          "barBackground": "rgb(2, 136, 209)",
+          "barBackgroundControl": "rgb(2, 136, 209)",
+          "kpiColor": "rgb(2, 136, 209)",
+          "kpiColorControl": "rgb(2, 136, 209)",
+          "theadBackground": "rgb(226, 222, 213)",
+          "mlPanelBorder": "rgb(2, 136, 209)",
+          "inheritedColor": "rgb(29, 27, 22)"
+        },
+        "withFallback": {
+          "graphSecondaryText": "rgb(79, 74, 66)",
+          "graphSecondaryControl": "rgb(79, 74, 66)"
+        },
+        "bareTag": {
+          "color": "rgb(79, 74, 66)",
+          "background": "rgb(226, 222, 213)",
+          "fontSize": "15.36px",
+          "inheritedColor": "rgb(1, 2, 3)",
+          "variantColor": "rgb(5, 150, 105)",
+          "variantBackground": "rgba(5, 150, 105, 0.1)",
+          "neighbourFontSize": "15.36px",
+          "bodyColor": "rgb(29, 27, 22)"
+        },
+        "align": {
+          "thTag": "left",
+          "tdTag": "start",
+          "thNum": "right",
+          "tdNum": "right",
+          "monoRuleHasTextAlign": "start"
+        },
+        "disclosure": {
+          "cellCount": 6,
+          "offsets": [
+            298,
+            298,
+            298,
+            298,
+            298,
+            298
+          ],
+          "marginTops": [
+            "0px",
+            "0px",
+            "0px",
+            "0px",
+            "0px",
+            "0px"
+          ],
+          "heights": [
+            60.21875,
+            60.21875,
+            60.21875,
+            60.21875,
+            60.21875,
+            60.21875
+          ]
+        }
+      },
+      "notes": []
+    }
+  },
+  "pageErrors": [],
+  "summary": {
+    "undefinedOnRealMachine": [],
+    "checks": 27,
+    "failures": 0
+  }
+}

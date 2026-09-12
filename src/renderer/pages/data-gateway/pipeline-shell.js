@@ -430,7 +430,7 @@
         // ⚠ 面向用户的文案禁止出现 P4/G4 这类阶段开发代号（见 scripts/user-facing-task-code-check.js）。
         : '<button class="gw-btn' + (_assemblyBatchId === b.id ? ' gw-btn-primary' : '') + '" ' +
           gwAction('ps.openAssembly', b.id) + '>' + escapeHtml(t('继续组装')) + '</button>';
-      return '<tr><td class="mono">' + escapeHtml(b.batchNo || b.id) + '</td><td class="mono">' + escapeHtml(b.processCode || '-') + '</td><td>' + escapeHtml(b.status) + '</td><td>' + actionCell + '</td></tr>';
+      return '<tr><td class="mono">' + escapeHtml(b.batchNo || b.id) + '</td><td class="mono">' + escapeHtml(b.processCode || '-') + '</td><td>' + escapeHtml(window.HumanLabels.enumLabel('batchStatus', b.status)) + '</td><td>' + actionCell + '</td></tr>';
     }).join('');
     return '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' + escapeHtml(summary) + '</div>' +
       '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('生产批号')) + '</th><th>' + escapeHtml(t('工艺')) + '</th><th>' + escapeHtml(t('状态')) + '</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +

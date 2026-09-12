@@ -436,31 +436,31 @@ window.renderPiSimilarityCard = function(pi) {
       '<div><div class="text-xs text-gray-500">' + t('违例量纲') + '</div><div class="mono-num" style="font-size:1.2em;color:var(--danger)">' + escapeHtml(String(pi.violated_count || 0)) + '</div></div>' +
     '</div>' +
     (violated.length ? '<div style="margin-bottom:10px"><div style="font-weight:600;font-size:calc(12px * var(--font-scale));color:var(--danger);margin-bottom:6px">' + t('违例量纲清单') + '</div>' +
-      '<table class="gw-table w-full text-left" style="font-size:calc(11px * var(--font-scale))"><thead><tr><th>' + t('基准') + '</th><th>' + t('量纲') + '</th><th>' + t('小试值') + '</th><th>' + t('放大值') + '</th><th>' + t('比率') + '</th></tr></thead><tbody>' +
+      '<table class="gw-table w-full text-left" style="font-size:calc(11px * var(--font-scale))"><thead><tr><th>' + t('基准') + '</th><th>' + t('量纲') + '</th><th class="col-num">' + t('小试值') + '</th><th class="col-num">' + t('放大值') + '</th><th class="col-num">' + t('比率') + '</th></tr></thead><tbody>' +
       violated.map(function(e) {
         return '<tr style="color:var(--danger)">' +
-          '<td class="mono-num">' + escapeHtml(e.basis_key || '-') + '</td>' +
-          '<td class="mono-num">' + escapeHtml(e.dimension_key || '-') + '</td>' +
+          '<td class="mono">' + escapeHtml(e.basis_key || '-') + '</td>' +
+          '<td class="mono">' + escapeHtml(e.dimension_key || '-') + '</td>' +
           '<td class="mono-num">' + escapeHtml(String(e.from_value)) + '</td>' +
           '<td class="mono-num">' + escapeHtml(String(e.to_value)) + '</td>' +
           '<td class="mono-num">' + escapeHtml(String((e.ratio || 0).toFixed(3))) + '</td>' +
         '</tr>';
       }).join('') + '</tbody></table></div>' : '') +
     (conserved.length ? '<details style="font-size:calc(11px * var(--font-scale))"><summary style="cursor:pointer;color:var(--text-muted)">' + t('守恒量纲（{n}）', { n: conserved.length }) + '</summary>' +
-      '<table class="gw-table w-full text-left" style="margin-top:4px"><thead><tr><th>' + t('基准') + '</th><th>' + t('量纲') + '</th><th>' + t('比率') + '</th></tr></thead><tbody>' +
+      '<table class="gw-table w-full text-left" style="margin-top:4px"><thead><tr><th>' + t('基准') + '</th><th>' + t('量纲') + '</th><th class="col-num">' + t('比率') + '</th></tr></thead><tbody>' +
       conserved.map(function(e) {
         return '<tr style="color:var(--success)">' +
-          '<td class="mono-num">' + escapeHtml(e.basis_key || '-') + '</td>' +
-          '<td class="mono-num">' + escapeHtml(e.dimension_key || '-') + '</td>' +
+          '<td class="mono">' + escapeHtml(e.basis_key || '-') + '</td>' +
+          '<td class="mono">' + escapeHtml(e.dimension_key || '-') + '</td>' +
           '<td class="mono-num">' + escapeHtml(String((e.ratio || 0).toFixed(3))) + '</td>' +
         '</tr>';
       }).join('') + '</tbody></table></details>' : '') +
     (ratioOnly.length ? '<details style="font-size:calc(11px * var(--font-scale));margin-top:8px"><summary style="cursor:pointer;color:var(--text-muted)">' + t('规模比率（{n}，不参与守恒判定）', { n: ratioOnly.length }) + '</summary>' +
-      '<table class="gw-table w-full text-left" style="margin-top:4px"><thead><tr><th>' + t('基准') + '</th><th>' + t('量纲') + '</th><th>' + t('小试值') + '</th><th>' + t('放大值') + '</th><th>' + t('比率') + '</th></tr></thead><tbody>' +
+      '<table class="gw-table w-full text-left" style="margin-top:4px"><thead><tr><th>' + t('基准') + '</th><th>' + t('量纲') + '</th><th class="col-num">' + t('小试值') + '</th><th class="col-num">' + t('放大值') + '</th><th class="col-num">' + t('比率') + '</th></tr></thead><tbody>' +
       ratioOnly.map(function(e) {
         return '<tr style="color:var(--text-muted)">' +
-          '<td class="mono-num">' + escapeHtml(e.basis_key || '-') + '</td>' +
-          '<td class="mono-num">' + escapeHtml(e.dimension_key || '-') + '</td>' +
+          '<td class="mono">' + escapeHtml(e.basis_key || '-') + '</td>' +
+          '<td class="mono">' + escapeHtml(e.dimension_key || '-') + '</td>' +
           '<td class="mono-num">' + escapeHtml(String(e.from_value)) + '</td>' +
           '<td class="mono-num">' + escapeHtml(String(e.to_value)) + '</td>' +
           '<td class="mono-num">' + escapeHtml(String((e.ratio || 0).toFixed(3))) + '</td>' +
@@ -1057,7 +1057,7 @@ window.scaleupShowActualsModal = function(runId) {
     '</div>' +
     '<div class="gw-card" style="padding:0;border:1px solid var(--border);overflow:auto;max-height:360px">' +
       '<table class="data-table" style="width:100%"><thead><tr>' +
-        '<th>' + t('目标字段') + '</th><th>' + t('预测均值±CI') + '</th><th>' + t('实测值') + '</th><th>' + t('测定日期') + '</th>' +
+        '<th>' + t('目标字段') + '</th><th class="col-num">' + t('预测均值±CI') + '</th><th>' + t('实测值') + '</th><th>' + t('测定日期') + '</th>' +
       '</tr></thead><tbody id="suActualsBody">' + rows + '</tbody></table>' +
     '</div><div class="form-group" style="margin-top:10px"><label class="form-label">' + t('回录来源') + '</label><select id="suActualSource" class="gw-select"><option value="manual_entry">' + t('手工录入') + '</option></select><textarea id="suActualReason" class="form-textarea" placeholder="' + escapeHtml(t('手工录入原因（必填）')) + '"></textarea></div>';
   var footer = '<button class="btn btn-outline" ' + gwAction('scaleup.closeModal') + '>' + t('取消') + '</button>' +
@@ -1562,7 +1562,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
         '<td class="mono-num">' + escapeHtml(String(s.base_value)) + '</td><td class="mono-num">' + _scaleupRiskFmtPct(s.swing) + '</td></tr>';
     }).join('');
     tornadoHtml = '<div style="font-weight:700;margin:14px 0 4px">' + t('参数敏感度') + (risk.sensitivity_available ? '' : ' <span class="gw-tag">' + t('未运行') + '</span>') + '</div>' +
-      (sensRows ? '<table class="data-table" style="width:100%"><thead><tr><th>' + t('排名') + '</th><th>' + t('字段') + '</th><th>' + t('基准值') + '</th><th>' + t('最大摆幅') + '</th></tr></thead><tbody>' + sensRows + '</tbody></table>'
+      (sensRows ? '<table class="data-table" style="width:100%"><thead><tr><th class="col-num">' + t('排名') + '</th><th>' + t('字段') + '</th><th class="col-num">' + t('基准值') + '</th><th class="col-num">' + t('最大摆幅') + '</th></tr></thead><tbody>' + sensRows + '</tbody></table>'
         : '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('未勾选敏感度字段或 ML 离线') + '</div>');
   }
 

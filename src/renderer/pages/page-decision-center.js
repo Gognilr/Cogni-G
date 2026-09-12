@@ -157,11 +157,11 @@ async function renderDecisionCenter() {
   if (totalDecision === 0) {
     html += '<div class="table-wrapper flex-1 overflow-auto"><div class="ui-empty"><div class="ui-empty-icon">' + icon('target') + '</div><div class="ui-empty-title">' + t('暂无待决策任务，请先完成模型调用') + '</div></div></div>';
   } else {
-    html += '<div class="table-wrapper flex-1 overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr><th>' + t('任务编码') + '</th><th>' + t('任务名称') + '</th><th>' + t('任务类型') + '</th><th>' + t('所属工艺') + '</th><th>' + t('状态') + '</th><th>' + t('运行模式') + '</th><th>' + t('分析完成时间') + '</th><th>' + t('操作') + '</th></tr></thead><tbody>';
+    html += '<div class="table-wrapper flex-1 overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr><th>' + t('任务编码') + '</th><th>' + t('任务名称') + '</th><th>' + t('任务类型') + '</th><th>' + t('所属工艺') + '</th><th>' + t('状态') + '</th><th>' + t('运行模式') + '</th><th class="col-num">' + t('分析完成时间') + '</th><th>' + t('操作') + '</th></tr></thead><tbody>';
     decisionDisplay.forEach(function(t) {
       var completedAt = t.analysis_completed_at ? formatDate(t.analysis_completed_at) : '<span class="text-gray-500">—</span>';
       html += '<tr>' +
-        '<td class="mono-num text-xs">' + (window.unreadDotHtml ? window.unreadDotHtml(t) : '') + escapeHtml(t.task_code) + '</td>' +
+        '<td class="mono text-xs">' + (window.unreadDotHtml ? window.unreadDotHtml(t) : '') + escapeHtml(t.task_code) + (window.gwDemoBadge ? ' ' + window.gwDemoBadge(t) : '') + '</td>' +
         '<td>' + escapeHtml(t.task_name) + '</td>' +
         '<td><span class="gw-tag tag-draft">' + escapeHtml(window.t(taskTypeLabels[t.task_type] || t.task_type || '—')) + '</span></td>' +
         '<td>' + escapeHtml(_processMap[t.process_code] || t.process_code || '—') + '</td>' +
@@ -311,6 +311,19 @@ function _decisionPipelineStep(state, code) {
   return steps.filter(function(step) { return step && step.step === code; })[0] || null;
 }
 
+/**
+ * V6.7 D2：ML 预测卡的字段显示名。
+ * 顺序：字段字典（权威，中文 + 单位）→ ML 侧给的 field_name（可能仍是英文代号）→ 原始代号。
+ */
+function _mlPredFieldLabel(p) {
+  var code = p && p.field_code;
+  if (code && typeof fieldText === 'function') {
+    var resolved = fieldText(code, { unit: false });
+    if (resolved && resolved !== String(code)) return resolved;
+  }
+  return (p && p.field_name) || code || '-';
+}
+
 function _decisionPipelineReasons(state) {
   var reasons = [];
   function add(value) {
@@ -407,13 +420,13 @@ function _renderDecisionPipelinePanel(taskId, taskObj, recs, mlPredRaw) {
   var reasons = _decisionPipelineReasons(state);
   var options = ui.options || { manifests: [], models: [] };
   var optionsReady = !ui.optionsError && options.manifests.length > 0 && options.models.length > 0;
-  var status = state ? String(state.status || 'UNKNOWN') : t('尚未启动');
+  var status = state ? window.HumanLabels.enumLabel('runState', state.status || 'UNKNOWN') : t('尚未启动');
   var statusClass = state && state.status === 'COMPLETED' ? 'tag-success' : (state && (state.status === 'FAILED' || state.status === 'CANCELLED') ? 'tag-danger' : 'tag-draft');
   var html = '<div class="data-panel" id="decisionPipelinePanel" style="margin-bottom:12px">' +
     '<div class="data-panel-head" style="align-items:flex-start;gap:8px;flex-wrap:wrap">' +
       '<div><div class="data-panel-title">' + icon('shield', { size: 14, cls: 'data-panel-title-icon' }) + t('决策流水线') + '</div>' +
       '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:3px">' + escapeHtml(t('权限、版本、证据与安全结论由主进程重新核验；本页输入不构成授权。')) + '</div></div>' +
-      '<span class="gw-tag ' + statusClass + '" style="margin-left:auto"><span class="dot"></span>' + escapeHtml(status) + '</span>' +
+      '<span id="decisionPipelineStatusTag" class="gw-tag ' + statusClass + '" style="margin-left:auto"><span class="dot"></span>' + escapeHtml(status) + '</span>' +
       (state && state.run_id ? '<button class="btn btn-outline btn-sm" ' + gwAction('dec.pipelineRefresh', taskId) + '>' + t('刷新状态') + '</button>' : '') +
       (state && state.status === 'RUNNING' ? '<button class="btn btn-danger btn-sm" ' + gwAction('dec.pipelineCancel', taskId) + '>' + t('取消流水线') + '</button>' : '') +
       (state && (state.status === 'FAILED' || state.status === 'CANCELLED') ? '<button class="btn btn-outline btn-sm" ' + gwAction('dec.pipelineRetry', taskId) + '>' + t('重试流水线') + '</button>' : '') +
@@ -443,7 +456,7 @@ function _renderDecisionPipelinePanel(taskId, taskObj, recs, mlPredRaw) {
   '<div style="display:grid;grid-template-columns:repeat(3,minmax(180px,1fr));gap:8px;margin-top:12px">';
   _DECISION_PIPELINE_STEPS.forEach(function(item) {
     var step = _decisionPipelineStep(state, item[0]);
-    var stepStatus = step ? step.status : (state && state.status === 'FAILED' ? t('未执行') : t('等待'));
+    var stepStatus = step ? window.HumanLabels.enumLabel('runState', step.status) : (state && state.status === 'FAILED' ? t('未执行') : t('等待'));
     html += '<div style="border:1px solid var(--border);border-radius:6px;padding:8px;background:var(--bg-secondary)">' +
       '<div style="display:flex;gap:6px;align-items:center"><strong>' + escapeHtml(t(item[1])) + '</strong><span class="gw-tag ' + (step ? 'tag-success' : 'tag-draft') + '" style="margin-left:auto">' + escapeHtml(stepStatus) + '</span></div>' +
       '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:6px">' + escapeHtml(step ? _decisionPipelineSummary(item[0], step.output) : t('等待主进程权威结果')) + '</div>' +
@@ -581,14 +594,14 @@ window.viewDecisionDetail = async function(taskId) {
     var _snapshots = _fetched[4];
     var _n2PerformanceResp = _fetched[6];
     _setDecisionPipelineOptions(taskId, _fetched[7]);
-    var _n2Performance = _n2PerformanceResp && (_n2PerformanceResp.data || _n2PerformanceResp);
+    var _n2Performance = gwUnwrap(_n2PerformanceResp, null);
     var _n2Snapshot = null;
     try {
       var _n2RowsResp = _fetched[5];
-      var _n2Rows = _n2RowsResp && (_n2RowsResp.data || _n2RowsResp);
+      var _n2Rows = gwUnwrap(_n2RowsResp, []);
       if (Array.isArray(_n2Rows) && _n2Rows.length > 0 && window.api.productionEvidence) {
         var _n2Get = await window.api.productionEvidence.get(_n2Rows[0].id);
-        _n2Snapshot = _n2Get && (_n2Get.data || _n2Get);
+        _n2Snapshot = gwUnwrap(_n2Get, null);
       }
     } catch (_n2EvidenceErr) { _n2Snapshot = null; }
     // 构建 field_code → economics 映射（本地展示用，绝不进任何外发路径）
@@ -689,7 +702,7 @@ window.viewDecisionDetail = async function(taskId) {
       var lineageRows = null;
       if (window.api.lineage) {
         var lr = await window.api.lineage.getByTask(taskId).catch(function() { return null; });
-        lineageRows = lr && (lr.data || lr);
+        lineageRows = gwUnwrap(lr, []);
         if (Array.isArray(lineageRows) && lineageRows.length > 0) {
           var latest = lineageRows[0];
           var routeIcons = { cloud_only: t('纯云端'), local_only: t('纯本地'), hybrid: t('混合') };
@@ -739,7 +752,11 @@ window.viewDecisionDetail = async function(taskId) {
             var grade = _gradeMap[p.field_code];
             var pBadge = grade ? desensBadge(_gradeToP[grade] || 'P3') : '';
             body += '<div style="background:var(--color-bg-base);border:1px solid var(--color-border-base);border-radius:var(--radius-sm);padding:8px 12px;min-width:160px;flex:1 0 160px">' +
-              '<div class="txt-1line" style="font-size:var(--text-xs);color:var(--text-muted);margin-bottom:4px" title="' + escapeHtml(p.field_name || p.field_code) + '">' + escapeHtml(p.field_name || p.field_code) + '</div>' +
+              // V6.7 D2：原为 `p.field_name || p.field_code`，而 field_name 来自 Python 侧
+              // ml/engines/training.py 的 CN_LABEL_NAMES——那张表的键还是 CTE_value / true_density
+              // 这批**已作废的旧大写码**，与真实 prod_needle_coke_* 一个都对不上，于是恒回退成代号。
+              // 字段字典里「煅烧针状焦热膨胀系数」一直都在，先查字典。
+              '<div class="txt-1line" style="font-size:var(--text-xs);color:var(--text-muted);margin-bottom:4px" title="' + escapeHtml(String(p.field_code || '')) + '">' + escapeHtml(_mlPredFieldLabel(p)) + '</div>' +
               '<div style="font-size:calc(16px * var(--font-scale));font-weight:700;color:var(--accent)">' + fmtNum(p.predicted_value, { unit: p.unit }) + '</div>' +
               (p.current_value != null ? '<div style="font-size:var(--text-xs);color:var(--text-muted)">' + t('当前：') + fmtNum(p.current_value, { unit: p.unit }) + '</div>' : '') +
               (hasCI ? '<div style="margin-top:6px">' + confWhisker({ q10: p.q10, q50: p.predicted_value, q90: p.q90, unit: p.unit }) + '</div>' : '') +
@@ -753,7 +770,7 @@ window.viewDecisionDetail = async function(taskId) {
 
     // P3-1：两段式诊断结论卡（在建议列表上方）。取最近一条含 diagnosis_json 的快照。
     try {
-      var _snapRows = _snapshots && (_snapshots.data || _snapshots);
+      var _snapRows = gwUnwrap(_snapshots, []);
       if (Array.isArray(_snapRows)) {
         var _diagSnap = _snapRows.filter(function(s) { return s && s.diagnosis_json; })[0];
         if (_diagSnap) {
@@ -824,7 +841,7 @@ window.viewDecisionDetail = async function(taskId) {
 
     // G7：工具调用轨迹折叠区（模型作答前请求了哪些本地只读工具、回了什么——可信度证据）
     try {
-      var _snapRows2 = _snapshots && (_snapshots.data || _snapshots);
+      var _snapRows2 = gwUnwrap(_snapshots, []);
       if (Array.isArray(_snapRows2)) {
         var _toolSnap = _snapRows2.filter(function(s) { return s && s.tool_trace_json; })[0];
         if (_toolSnap) {
@@ -869,9 +886,9 @@ window.viewDecisionDetail = async function(taskId) {
         '</div>' +
         '<div class="data-panel-body" style="overflow-x:auto">' +
         '<table class="gw-table w-full text-left" style="font-size:calc(12px * var(--font-scale))"><thead class="sticky-head"><tr>' +
-          '<th>#</th><th>' + t('模型') + '</th>' +
-          (_hasArb ? '<th>' + t('仲裁分') + '</th><th>' + t('相似度') + '</th><th>' + t('安全合规') + '</th><th>' + t('可信度') + '</th>' : '') +
-          '<th>' + t('建议数') + '</th><th>' + t('状态') + '</th></tr></thead><tbody>';
+          '<th class="col-num">#</th><th>' + t('模型') + '</th>' +
+          (_hasArb ? '<th class="col-num">' + t('仲裁分') + '</th><th class="col-num">' + t('相似度') + '</th><th class="col-num">' + t('安全合规') + '</th><th class="col-num">' + t('可信度') + '</th>' : '') +
+          '<th class="col-num">' + t('建议数') + '</th><th>' + t('状态') + '</th></tr></thead><tbody>';
       _arbRows.forEach(function(a, i) {
         var bd = _modelMeta[a.model_name] ? _modelMeta[a.model_name].breakdown : null;
         var isBest = a.model_name === _bestModel;
@@ -950,10 +967,9 @@ window.viewDecisionDetail = async function(taskId) {
               : '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('已全部决策') + '</span>') +
           '</div>';
         }
-        var statusLabel = r.expert_decision_status === 'pending' ? t('待决策') :
-          (r.expert_decision_status === 'accepted' ? t('已采纳') :
-          (r.expert_decision_status === 'partially_accepted' ? t('部分采纳') :
-          (r.expert_decision_status === 'rejected' ? t('已拒绝') : r.expert_decision_status)));
+        // V6.7 D2：同一个 rejected 曾有「已拒绝/已驳回/建议被驳回/裸 rejected」四种说法，
+        // 统一走人语注册表。
+        var statusLabel = window.HumanLabels.enumLabel('decision', r.expert_decision_status);
         var unitStr = r.unit ? ' (' + escapeHtml(r.unit) + ')' : '';
         // 动作方向枚举转中文（模型原样输出 increase/decrease/hold，直接上屏中文用户看不懂）；
         // 与规则中心详情共用 app.js 的领域标签 helper，未知值仍保留并转义，不吞信息。
@@ -1145,6 +1161,7 @@ window.viewDecisionDetail = async function(taskId) {
           _p1Banner +
           '<div class="five-part-header">' +
             '<span>' + escapeHtml(r.action_target_name || r.recommendation_code) + '</span>' +
+            (window.gwDemoBadge ? window.gwDemoBadge(r) : '') +
             '<span class="gw-tag ' + (r.priority_level === 'high' ? 'tag-danger' : r.priority_level === 'low' ? 'tag-success' : 'tag-warning') + '"><span class="dot"></span>' + (r.priority_level === 'high' ? t('高优先') : (r.priority_level === 'low' ? t('低优先') : t('中优先'))) + '</span>' +
           '</div>' +
           _disclosureBlock +
@@ -2248,7 +2265,7 @@ async function _buildDecisionGraphOverlaySection(taskId, taskObj, recs, rr1, rr2
   // 两段式诊断 anomalies（字段级）→ 并入着色；OOD（任务级）→ 面板横幅
   var anomalies = [];
   try {
-    var snapRows = snapshots && (snapshots.data || snapshots);
+    var snapRows = gwUnwrap(snapshots, []);
     if (Array.isArray(snapRows)) {
       var diagSnap = snapRows.filter(function(s) { return s && s.diagnosis_json; })[0];
       if (diagSnap) { var dg = JSON.parse(diagSnap.diagnosis_json); if (dg && Array.isArray(dg.anomalies)) anomalies = dg.anomalies; }

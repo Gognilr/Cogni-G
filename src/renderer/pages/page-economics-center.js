@@ -213,7 +213,7 @@ function _econLineRows(lines, currency, includeEnergyMeta) {
       : '';
     return '<tr>' +
       '<td>' + escapeHtml(line.name || line.item_code || '—') + '</td>' +
-      '<td class="mono-num text-xs">' + escapeHtml(line.field_code || '—') + ' ' + _evidenceBadge + '</td>' +
+      '<td class="mono text-xs">' + escapeHtml(line.field_code || '—') + ' ' + _evidenceBadge + '</td>' +
       (includeEnergyMeta ? '<td>' + escapeHtml(line.area_code || '—') + '</td><td>' + escapeHtml(line.node_code || '—') + '</td>' : '') +
       '<td class="mono-num" style="text-align:right">' + _econQty(line.qty) + '</td>' +
       '<td>' + escapeHtml(line.unit || '—') + '</td>' +
@@ -327,12 +327,12 @@ function _econSnapshotsHtml(rows, currency) {
   }
   var body = rows.map(function (row) {
     return '<tr>' +
-      '<td class="mono-num">#' + row.id + '</td>' +
-      '<td class="mono-num text-xs">' + escapeHtml(formatDate(row.created_at)) + '</td>' +
+      '<td class="mono">#' + row.id + '</td>' +
+      '<td class="mono text-xs">' + escapeHtml(formatDate(row.created_at)) + '</td>' +
       '<td class="mono-num" style="text-align:right">' + _econMoney(row.product_revenue, currency) + '</td>' +
       '<td class="mono-num" style="text-align:right">' + _econMoney(row.raw_cost + row.energy_cost, currency) + '</td>' +
       '<td class="mono-num" style="text-align:right">' + _econMoney(row.gross_margin, currency) + '</td>' +
-      '<td class="mono-num text-xs">' + escapeHtml(_econShortHash(row.sha256)) + '</td>' +
+      '<td class="mono text-xs">' + escapeHtml(_econShortHash(row.sha256)) + '</td>' +
     '</tr>';
   }).join('');
   return '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
@@ -729,7 +729,7 @@ window._econOpenBatchRunTrace = async function (runId) {
     icon: 'receipt',
     width: '760px',
     body: '<div class="gw-card" style="padding:10px;margin-bottom:8px">' + escapeHtml(t('价格快照封签：')) + '<span class="mono-num">' + escapeHtml(trace.run.price_snapshot_sha256 || '—') + '</span></div>' +
-      '<div class="table-wrapper"><table class="gw-table w-full"><thead><tr><th>' + t('科目') + '</th><th>item_code</th><th>' + t('数量') + '</th><th>' + t('单价') + '</th><th>' + t('金额') + '</th><th>' + t('数量证据') + '</th><th>' + t('转换公式') + '</th></tr></thead><tbody>' + lineRows + '</tbody></table></div>',
+      '<div class="table-wrapper"><table class="gw-table w-full"><thead><tr><th>' + t('科目') + '</th><th>item_code</th><th class="col-num">' + t('数量') + '</th><th class="col-num">' + t('单价') + '</th><th class="col-num">' + t('金额') + '</th><th>' + t('数量证据') + '</th><th>' + t('转换公式') + '</th></tr></thead><tbody>' + lineRows + '</tbody></table></div>',
   });
 };
 
@@ -847,7 +847,7 @@ async function _econRenderCarbon() {
     var pct = maxKg > 0 ? Math.max(4, Math.round((line.kgCo2 || 0) / maxKg * 100)) : 0;
     return '<tr>' +
       '<td>' + escapeHtml(line.name || line.energy_type || '-') + '</td>' +
-      '<td class="mono-num text-xs">' + escapeHtml(line.field_code || '-') + '</td>' +
+      '<td class="mono text-xs">' + escapeHtml(line.field_code || '-') + '</td>' +
       '<td class="mono-num" style="text-align:right">' + _econQty(line.qty) + '</td>' +
       '<td>' + escapeHtml(line.unit || '-') + '</td>' +
       '<td class="mono-num" style="text-align:right">' + (line.factor_kgco2_per_unit == null ? '-' : escapeHtml(String(line.factor_kgco2_per_unit))) + '</td>' +
@@ -1963,7 +1963,7 @@ async function _econRenderItems() {
     var irows = '';
     items.forEach(function (it) {
       irows += '<tr>' +
-        '<td class="mono-num text-xs">' + escapeHtml(it.item_code) + '</td>' +
+        '<td class="mono text-xs">' + escapeHtml(it.item_code) + '</td>' +
         '<td>' + escapeHtml(it.name) + '</td>' +
         '<td><span class="gw-tag tag-calling">' + escapeHtml(t(ECON_ITEM_TYPES[it.item_type] || it.item_type)) + '</span></td>' +
         '<td>' + escapeHtml(it.default_unit || '—') + '</td>' +

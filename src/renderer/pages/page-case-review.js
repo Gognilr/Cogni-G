@@ -112,21 +112,21 @@ function _renderGoldenEconPanel(goldenRows, econBooks) {
     }) + '</div>';
   } else {
     html += '<div class="table-wrapper" style="max-height:260px;overflow:auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
-      '<th>' + t('任务编码') + '</th><th>' + t('标签') + '</th><th>' + t('毛利') + '</th><th>' + t('单位原料成本') + '</th>' +
-      '<th>' + t('单位能耗成本') + '</th><th>' + t('经济评分') + '</th><th>' + t('账套') + '</th><th>' + t('提示') + '</th><th>' + t('操作') + '</th>' +
+      '<th>' + t('任务编码') + '</th><th>' + t('标签') + '</th><th class="col-num">' + t('毛利') + '</th><th class="col-num">' + t('单位原料成本') + '</th>' +
+      '<th class="col-num">' + t('单位能耗成本') + '</th><th class="col-num">' + t('经济评分') + '</th><th>' + t('账套') + '</th><th>' + t('提示') + '</th><th>' + t('操作') + '</th>' +
     '</tr></thead><tbody>';
     rows.forEach(function(row) {
       var warnings = Array.isArray(row.warnings) ? row.warnings : [];
       var formalEligible = row.formal_eligible !== false;
       var formalHint = formalEligible ? '' : '<span class="gw-tag tag-warning" style="margin-left:6px">' + escapeHtml(t('草稿，不参与经济比较')) + '</span>';
       html += '<tr>' +
-        '<td class="mono-num text-xs">' + escapeHtml(row.task_code || ('#' + row.task_id)) + '</td>' +
+        '<td class="mono text-xs">' + escapeHtml(row.task_code || ('#' + row.task_id)) + '</td>' +
         '<td>' + escapeHtml(row.label || row.task_name || '-') + formalHint + '</td>' +
         '<td class="mono-num">' + (formalEligible ? _caseFmtMoney(row.gross_margin, row.currency) : '-') + '</td>' +
         '<td class="mono-num">' + _caseFmtMoney(row.unit_raw_cost, row.currency) + '</td>' +
         '<td class="mono-num">' + _caseFmtMoney(row.unit_energy_cost, row.currency) + '</td>' +
         '<td class="mono-num">' + _caseFmtScore(row.economic_score) + '</td>' +
-        '<td class="mono-num">' + (row.book_id ? ('#' + parseInt(String(row.book_id), 10)) : '-') + '</td>' +
+        '<td class="mono">' + (row.book_id ? ('#' + parseInt(String(row.book_id), 10)) : '-') + '</td>' +
         '<td>' + (warnings.length ? '<span class="gw-tag tag-warning gw-overflow-cell" tabindex="0" title="' + escapeHtml(warnings.join('；')) + '">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(warnings.slice(0, 2).join('；')) + '</span>' : '<span class="text-gray-500">' + t('无') + '</span>') + '</td>' +
         '<td>' +
           '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))"' + (formalEligible ? '' : ' disabled title="' + escapeHtml(t('请先完善经济输入后再以该批次生成 SOP')) + '"') + ' ' + gwAction('case.generateSop', parseInt(String(row.task_id), 10)) + '>' + icon('file-text', { size: 12 }) + ' ' + t('生成 SOP') + '</button>' +
@@ -212,7 +212,7 @@ async function renderCaseReview() {
       var disabled = (c.enabled === 0 || c.enabled === false);
       var _cProcCode = _taskProcessMap[c.linked_task_id] || '';
       html += '<tr' + (disabled ? ' style="opacity:0.5"' : '') + '>' +
-        '<td class="mono-num text-xs">' + escapeHtml(c.case_code) + '</td>' +
+        '<td class="mono text-xs">' + escapeHtml(c.case_code) + '</td>' +
         '<td>' + escapeHtml(c.case_name) + (disabled ? ' <span class="gw-tag" style="background:rgba(148,163,184,0.15);color:var(--text-muted)">' + t('已停用') + '</span>' : '') + '</td>' +
         '<td><span class="gw-tag tag-calling">' + escapeHtml(t(caseTypeLabels[c.case_type] || c.case_type)) + '</span></td>' +
         '<td>' + escapeHtml(_processMap[_cProcCode] || _cProcCode || '—') + '</td>' +
@@ -323,7 +323,7 @@ function _renderSopList() {
     _caseSopRows.map(function(s) {
       var reviewLabel = s.status === 'issued' ? (s.review_mode === 'independent_review' ? t('独立复核') : t('专家自复核')) : t('待签发');
       return '<tr><td>' + escapeHtml(s.title) + '</td><td><span class="gw-tag ' + (s.status === 'issued' ? 'success' : 'info') + '">' + escapeHtml(s.status === 'issued' ? t('已签发') : t('草稿')) + '</span></td>' +
-        '<td>' + escapeHtml(reviewLabel) + '</td><td class="mono-num">' + escapeHtml(s.version) + '</td><td style="white-space:nowrap">' +
+        '<td>' + escapeHtml(reviewLabel) + '</td><td class="mono">' + escapeHtml(s.version) + '</td><td style="white-space:nowrap">' +
         '<button class="gw-btn" data-case-sop-action="export" data-sop-id="' + parseInt(String(s.id), 10) + '">' + t('导出 Word') + '</button> ' +
         (s.status === 'draft' ? '<button class="gw-btn" data-case-sop-action="issue" data-sop-id="' + parseInt(String(s.id), 10) + '">' + t('签发') + '</button> ' : '') +
         (s.status === 'issued' ? '<button class="gw-btn" data-case-sop-action="revision" data-sop-id="' + parseInt(String(s.id), 10) + '">' + t('创建修订版本') + '</button> ' : '') +
@@ -458,7 +458,7 @@ function _renderSopEnvelope(content) {
     return '<div style="margin-bottom:8px">' +
       '<div style="font-weight:600;font-size:calc(11px * var(--font-scale));margin-bottom:4px">' + escapeHtml(sec.heading) + '</div>' +
       '<table class="gw-table w-full text-left" style="font-size:calc(11px * var(--font-scale))">' +
-        '<thead><tr><th>' + t('参数') + '</th><th>P10</th><th>P90</th><th>' + t('取样数') + '</th><th>' + t('来源') + '</th></tr></thead>' +
+        '<thead><tr><th>' + t('参数') + '</th><th class="col-num">P10</th><th class="col-num">P90</th><th class="col-num">' + t('取样数') + '</th><th>' + t('来源') + '</th></tr></thead>' +
         '<tbody>' + rows.map(function(p) {
           var e = p.operation_envelope;
           var unitSuffix = p.unit ? ' ' + escapeHtml(p.unit) : '';

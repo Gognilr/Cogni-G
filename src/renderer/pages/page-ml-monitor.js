@@ -494,12 +494,12 @@ async function mlLoadEquipmentLossSummary(taskIdRaw) {
       html += gwEmpty({ icon: 'health', title: t('该任务暂无已绑定设备测点') });
     } else {
       html += '<div class="table-wrapper" style="max-height:220px;overflow:auto"><table class="gw-table w-full text-left"><thead><tr>' +
-        '<th>' + t('设备') + '</th><th>' + t('退化代理') + '</th><th>' + t('估计损失/天') + '</th><th>' + t('依据') + '</th></tr></thead><tbody>';
+        '<th>' + t('设备') + '</th><th>' + t('退化代理') + '</th><th class="col-num">' + t('估计损失/天') + '</th><th>' + t('依据') + '</th></tr></thead><tbody>';
       rows.slice(0, 8).forEach(function(row) {
         var loss = parseFloat(String(row.dailyLossCny));
         var basis = (row.basis || []).slice(0, 2).join('；');
         html += '<tr>' +
-          '<td class="mono-num">' + escapeHtml(row.node_code || '-') + '</td>' +
+          '<td class="mono">' + escapeHtml(row.node_code || '-') + '</td>' +
           '<td>' + escapeHtml(t(row.degradationKind || '健康偏移')) + '</td>' +
           '<td class="mono-num">' + (isFinite(loss) ? '<span style="color:var(--color-status-warning)">' + escapeHtml(_mlFmtLossMoney(loss)) + '</span>' : '<span class="text-gray-500">' + t('数据不足') + '</span>') + '</td>' +
           '<td><span class="gw-overflow-cell" tabindex="0" title="' + escapeHtml(basis) + '">' + escapeHtml(basis || '-') + '</span></td>' +
@@ -1174,7 +1174,7 @@ window.mlDiscoverRun = async function() {
       var terms = (c.terms || []).map(function(tm) {
         return escapeHtml(_mlHumanizeMechanismText(tm.term, displayCodes)) + '（' + escapeHtml(tm.coef) + '）';
       }).join('，');
-      return '<div style="border:1px solid var(--border-color);border-radius:6px;padding:10px 12px;margin-bottom:8px">' +
+      return '<div style="border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-bottom:8px">' +
         '<div style="font-family:var(--font-mono);font-size:calc(13px * var(--font-scale));color:var(--text-primary)">' + escapeHtml(_mlHumanizeMechanismText(c.formula, displayCodes)) + '</div>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:4px">' +
           '[' + escapeHtml(c.criterion) + '] ' + t('训练 R²') + ' <b>' + escapeHtml(c.train_r2) + '</b> · ' + t('CV R²') + ' <b>' + (c.cv_r2 != null ? c.cv_r2 : '—') + '</b> · ' + t('项') + '：' + terms +
@@ -2148,7 +2148,7 @@ window.mlRefreshVersions = async function() {
     var vTotalPages = Math.max(1, Math.ceil(vTotal / _mlVersionPageSize));
     if (_mlVersionPage > vTotalPages) _mlVersionPage = 1;
     var vPaged = vAll.slice((_mlVersionPage - 1) * _mlVersionPageSize, _mlVersionPage * _mlVersionPageSize);
-    var html = '<table class="data-table"><thead><tr><th>#</th><th>' + t('训练时间') + '</th><th>' + t('数据来源') + '</th><th>' + t('样本数') + '</th><th>' + t('目标数') + '</th><th>avg CV-R²</th><th title="' + t('单调约束：本次训练生效的单调方向约束项数（冲突时以警告标注）') + '">' + t('单调约束') + '</th><th title="' + t('链式多目标：前序目标的折外预测作为后续目标特征，按缺失率升序链式训练') + '">' + t('链式') + '</th><th>' + t('快照') + '</th></tr></thead><tbody>';
+    var html = '<table class="data-table"><thead><tr><th>#</th><th>' + t('训练时间') + '</th><th>' + t('数据来源') + '</th><th class="col-num">' + t('样本数') + '</th><th class="col-num">' + t('目标数') + '</th><th class="col-num">avg CV-R²</th><th title="' + t('单调约束：本次训练生效的单调方向约束项数（冲突时以警告标注）') + '">' + t('单调约束') + '</th><th title="' + t('链式多目标：前序目标的折外预测作为后续目标特征，按缺失率升序链式训练') + '">' + t('链式') + '</th><th>' + t('快照') + '</th></tr></thead><tbody>';
     vPaged.forEach(function(v) {
       var r2 = parseFloat(v.avg_r2);
       var r2Color = r2 >= 0.9 ? 'var(--success)' : (r2 >= 0.7 ? 'var(--warning)' : 'var(--danger)');
@@ -2169,9 +2169,9 @@ window.mlRefreshVersions = async function() {
         '<td class="mono" style="text-align:left">v' + escapeHtml(v.version_id) + '</td>' +
         '<td>' + formatDate(v.trained_at) + '</td>' +
         '<td><span class="tag">' + escapeHtml(v.source || '-') + '</span></td>' +
-        '<td class="mono">' + escapeHtml(v.sample_count) + '</td>' +
-        '<td class="mono">' + escapeHtml(v.target_count) + '</td>' +
-        '<td class="mono" style="font-weight:600;color:' + r2Color + '">' + (isNaN(r2) ? '-' : r2.toFixed(4)) + '</td>' +
+        '<td class="mono-num">' + escapeHtml(v.sample_count) + '</td>' +
+        '<td class="mono-num">' + escapeHtml(v.target_count) + '</td>' +
+        '<td class="mono-num" style="font-weight:600;color:' + r2Color + '">' + (isNaN(r2) ? '-' : r2.toFixed(4)) + '</td>' +
         '<td class="mono">' + monoCell + '</td>' +
         '<td class="mono">' + (v.chained_targets
           ? '<span style="color:var(--primary,#3B82F6);font-weight:600" title="' + escapeHtml(t('链序：') + (Array.isArray(v.chain_order) ? v.chain_order.join(' → ') : '')) + '">' + (Array.isArray(v.chain_order) ? v.chain_order.length : '✓') + '</span>'
@@ -2947,10 +2947,10 @@ async function _mlTrustScoreFactReportHtml() {
   }
   var bins = Array.isArray(report.bins) ? report.bins : [];
   var rows = bins.map(function(bin) {
-    return '<tr><td class="mono-num">' + escapeHtml(bin.label || '—') + '</td><td class="mono-num">' + escapeHtml(String(bin.sample_count || 0)) + '</td><td class="mono-num">' + escapeHtml(bin.mean_trust_score == null ? '—' : String(bin.mean_trust_score)) + '</td><td class="mono-num">' + escapeHtml(_mlTrustFactPct(bin.strict_interval_hit_rate)) + '<span class="text-xs text-gray-500"> / n=' + escapeHtml(String(bin.outcome_n || 0)) + '</span></td><td class="mono-num">' + escapeHtml(_mlTrustFactPct(bin.adoption_rate)) + '<span class="text-xs text-gray-500"> / n=' + escapeHtml(String(bin.adoption_n || 0)) + '</span></td></tr>';
+    return '<tr><td class="mono">' + escapeHtml(bin.label || '—') + '</td><td class="mono-num">' + escapeHtml(String(bin.sample_count || 0)) + '</td><td class="mono-num">' + escapeHtml(bin.mean_trust_score == null ? '—' : String(bin.mean_trust_score)) + '</td><td class="mono-num">' + escapeHtml(_mlTrustFactPct(bin.strict_interval_hit_rate)) + '<span class="text-xs text-gray-500"> / n=' + escapeHtml(String(bin.outcome_n || 0)) + '</span></td><td class="mono-num">' + escapeHtml(_mlTrustFactPct(bin.adoption_rate)) + '<span class="text-xs text-gray-500"> / n=' + escapeHtml(String(bin.adoption_n || 0)) + '</span></td></tr>';
   }).join('');
   var adequacy = report.adequate_sample_size ? t('样本量达到建议阈值') : t('样本量未达到建议阈值，结果仅作事实观察');
-  return '<div class="gw-card" style="padding:10px;margin-top:10px;border-left:3px solid var(--accent)"><div style="font-weight:700">' + escapeHtml(t('执行反馈分箱事实报告')) + '</div><div class="text-xs text-gray-500" style="margin:4px 0 8px">' + escapeHtml(t('TrustScore 是可信度指标，不是概率校准。严格区间命中和专家采纳仅汇总已闭环任务的事实。')) + '</div><div class="table-wrap"><table class="data-table"><thead><tr><th>' + escapeHtml(t('评分分箱')) + '</th><th>' + escapeHtml(t('样本')) + '</th><th>' + escapeHtml(t('平均 TrustScore')) + '</th><th>' + escapeHtml(t('严格区间命中')) + '</th><th>' + escapeHtml(t('专家采纳率')) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div><div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(adequacy) + ' · ' + escapeHtml(t('已评分任务 {n}，具备实测结果 {outcomeN}，具备专家决策 {adoptionN}', { n: report.scored_task_count || 0, outcomeN: report.outcome_task_count || 0, adoptionN: report.adoption_task_count || 0 })) + '</div></div>';
+  return '<div class="gw-card" style="padding:10px;margin-top:10px;border-left:3px solid var(--accent)"><div style="font-weight:700">' + escapeHtml(t('执行反馈分箱事实报告')) + '</div><div class="text-xs text-gray-500" style="margin:4px 0 8px">' + escapeHtml(t('TrustScore 是可信度指标，不是概率校准。严格区间命中和专家采纳仅汇总已闭环任务的事实。')) + '</div><div class="table-wrap"><table class="data-table"><thead><tr><th>' + escapeHtml(t('评分分箱')) + '</th><th class="col-num">' + escapeHtml(t('样本')) + '</th><th class="col-num">' + escapeHtml(t('平均 TrustScore')) + '</th><th class="col-num">' + escapeHtml(t('严格区间命中')) + '</th><th class="col-num">' + escapeHtml(t('专家采纳率')) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div><div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(adequacy) + ' · ' + escapeHtml(t('已评分任务 {n}，具备实测结果 {outcomeN}，具备专家决策 {adoptionN}', { n: report.scored_task_count || 0, outcomeN: report.outcome_task_count || 0, adoptionN: report.adoption_task_count || 0 })) + '</div></div>';
 }
 
 /**
@@ -3448,7 +3448,7 @@ window.queryMLResult = async function() {
           '<td>' + (a.field_code ? _mlFieldLabel(a.field_code, { unit: false }) : escapeHtml(a.field_name || '')) + '</td>' +
           '<td style="font-family:var(--font-mono)">' + a.actual_value + '</td>' +
           '<td style="font-family:var(--font-mono);color:' + (a.deviation_ratio > 0.25 ? 'var(--danger)' : 'var(--warning)') + '">' + (a.deviation_ratio * 100).toFixed(1) + '%</td>' +
-          '<td><span class="tag ' + (a.severity === 'high' ? 'tag-failed' : 'tag-awaiting') + '">' + escapeHtml(a.severity) + '</span></td>' +
+          '<td><span class="tag ' + (a.severity === 'high' ? 'tag-failed' : 'tag-awaiting') + '">' + escapeHtml(window.HumanLabels.enumLabel('severity', a.severity)) + '</span></td>' +
         '</tr>';
       });
       anomBody += '</tbody></table>';
@@ -4272,9 +4272,9 @@ async function mlLoadPerformanceReport() {
           '<thead><tr>' +
             '<th style="padding:8px 10px">' + t('目标字段') + '</th>' +
             '<th style="padding:8px 10px;text-align:center">' + t('样本数') + '</th>' +
-            '<th style="padding:8px 10px">' + t('区间覆盖率') + '</th>' +
-            '<th style="padding:8px 10px">' + t('MAE (全量/近10)') + '</th>' +
-            '<th style="padding:8px 10px">' + t('误差趋势') + '</th>' +
+            '<th class="col-num" style="padding:8px 10px">' + t('区间覆盖率') + '</th>' +
+            '<th class="col-num" style="padding:8px 10px">' + t('MAE (全量/近10)') + '</th>' +
+            '<th class="col-num" style="padding:8px 10px">' + t('误差趋势') + '</th>' +
           '</tr></thead>' +
           '<tbody>' + rows + '</tbody>' +
         '</table>' +

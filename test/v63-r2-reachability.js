@@ -26,6 +26,50 @@ const sha = (value) => crypto.createHash('sha256').update(String(value)).digest(
 
 function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 
+/**
+ * V6.7 D2 升级：等待流水线状态。
+ *
+ * 原写法等的是「面板文本里出现 COMPLETED / CANCELLED」——那是**裸英文枚举**，
+ * 等于把"页面必须显示机器码"写进了门。本轮把流水线状态接进人语注册表
+ * （src/renderer/human-labels.js）后它必然超时，而超时的根因恰恰是**修好了**。
+ *
+ * 判据改成两条，都比原来强：
+ *   ① 机器真相：window._decisionPipelineUi[taskId].state.status === 期望值
+ *      （这本来就是紧随其后那条 assert 的判据，等待条件与断言口径统一）；
+ *   ② 人语上屏：面板文本必须出现注册表给出的中文标签，且**不得**出现裸英文枚举。
+ * 于是这道门从"守某个英文串还在"变成"守状态正确 + 人语到位"。
+ */
+async function waitPipelineStatus(win, expected, timeout = 30000) {
+  // 等待条件必须**同时**满足"机器真相已更新"与"DOM 已重绘"：
+  // 只等状态对象会早于重绘返回（实测在重试那一步取到的徽标还停在上一次的「已取消」），
+  // 只等文本又会退回原来那种"守某个英文串"的写法。两条一起等，才既同步得准又守得住人语。
+  await win.waitForFunction(
+    (want) => {
+      const ui = window._decisionPipelineUi && window._decisionPipelineUi[window._currentDecisionTaskId];
+      if (!ui || !ui.state || ui.state.status !== want) return false;
+      const label = window.HumanLabels ? window.HumanLabels.enumLabel('runState', want) : null;
+      const tag = document.querySelector('#decisionPipelineStatusTag');
+      return !!(label && tag && tag.textContent.includes(label));
+    },
+    expected,
+    { timeout },
+  );
+  const view = await win.evaluate((want) => ({
+    label: window.HumanLabels ? window.HumanLabels.enumLabel('runState', want) : null,
+    // 判据定位到**状态徽标本身**，不拿整个面板做包含判断：面板里还有 O2/O3/O5 的
+    // 技术 reason_codes（如 CANCELLED_BY_USER），那是给专家看的诊断码、另一个命题，
+    // 不能因为它含有同样的词就把状态人语这条断言判红（本轮实测踩过）。
+    tag: document.querySelector('#decisionPipelineStatusTag')?.textContent || '',
+  }), expected);
+  assert(view.label && view.label !== expected,
+    `状态 ${expected} 必须在人语注册表里有中文名（实测拿到「${view.label}」）`);
+  assert(view.tag.includes(view.label),
+    `流水线状态徽标必须显示人语「${view.label}」（实测徽标文本：「${view.tag}」）`);
+  assert(!view.tag.includes(expected),
+    `流水线状态徽标不得再出现裸英文枚举 ${expected}（实测徽标文本：「${view.tag}」）`);
+}
+
+
 function makeRequest(manifestId, modelId, idempotencyKey, supersedesRunId = null) {
   return {
     manifest_id: manifestId,
@@ -278,7 +322,7 @@ async function main() {
 
     await win.click('[data-action="dec.pipelineStart"]');
     try {
-      await win.waitForFunction(() => document.querySelector('#decisionPipelinePanel')?.textContent.includes('COMPLETED'), { timeout: 30000 });
+      await waitPipelineStatus(win, 'COMPLETED', 30000);
     } catch (error) {
       const diagnostics = await win.evaluate(() => ({
         text: document.querySelector('#decisionPipelinePanel')?.textContent,
@@ -301,7 +345,7 @@ async function main() {
     assert(afterStart.sixSteps && afterStart.state && afterStart.state.receipt_id, '真实启动点击后页面必须呈现 O1-O5/C6 与收据状态');
 
     await win.click('[data-action="dec.pipelineRefresh"]');
-    await win.waitForFunction(() => document.querySelector('#decisionPipelinePanel')?.textContent.includes('COMPLETED'), { timeout: 15000 });
+    await waitPipelineStatus(win, 'COMPLETED', 15000);
     const afterRefresh = await win.evaluate(() => window._decisionPipelineUi && window._decisionPipelineUi[window._currentDecisionTaskId]?.state?.status);
     assert.strictEqual(afterRefresh, 'COMPLETED', '真实刷新点击后必须回读主进程完成状态');
 
@@ -315,14 +359,14 @@ async function main() {
     await win.selectOption('#decisionTaskSelector', String(fixture.taskId));
     await win.waitForSelector('[data-action="dec.pipelineCancel"]', { state: 'visible', timeout: 15000 });
     await win.click('[data-action="dec.pipelineCancel"]');
-    await win.waitForFunction(() => document.querySelector('#decisionPipelinePanel')?.textContent.includes('CANCELLED'), { timeout: 15000 });
+    await waitPipelineStatus(win, 'CANCELLED', 15000);
     const afterCancel = await win.evaluate(() => window._decisionPipelineUi && window._decisionPipelineUi[window._currentDecisionTaskId]?.state?.status);
     assert.strictEqual(afterCancel, 'CANCELLED', '真实取消点击后必须呈现主进程 CANCELLED 状态');
 
     await patchMl(app, 0);
     await win.waitForSelector('[data-action="dec.pipelineRetry"]', { state: 'visible', timeout: 10000 });
     await win.click('[data-action="dec.pipelineRetry"]');
-    await win.waitForFunction(() => document.querySelector('#decisionPipelinePanel')?.textContent.includes('COMPLETED'), { timeout: 30000 });
+    await waitPipelineStatus(win, 'COMPLETED', 30000);
     const afterRetry = await win.evaluate(() => window._decisionPipelineUi && window._decisionPipelineUi[window._currentDecisionTaskId]?.state?.status);
     assert.strictEqual(afterRetry, 'COMPLETED', '真实重试点击后必须呈现主进程 COMPLETED 状态');
     assert.strictEqual(pageErrors.length, 0, `R2 真实旅程不应出现 renderer pageerror: ${pageErrors.slice(0, 3).join(' | ')}`);

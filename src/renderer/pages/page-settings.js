@@ -48,7 +48,7 @@ async function renderSettings() {
   var allSettings = {};
   try {
     var settingResult = await window.api.settingsControl.listPreferences();
-    allSettings = settingResult && settingResult.ok ? (settingResult.data || {}) : (settingResult || {});
+    allSettings = gwUnwrap(settingResult, {}) || {};
   } catch (e) { /* ignore */ }
   var currentTheme = allSettings.theme || 'dark';
 
@@ -995,11 +995,11 @@ async function _renderAiRoutingCard() {
     // IpcResult 统一格式：两个 handler 均返回 {ok,data,timestamp}，必须解包到 .data 再读字段，
     // 否则 routingCfg.policy / status.effective_policy 全为 undefined → 卡片无高亮、当前模式空白。
     var _st = await window.api.orchestrator.getStatus();
-    status = _st && (_st.data || _st);
+    status = gwUnwrap(_st, null);
     var _rc = await window.api.routing.getConfig();
-    routingCfg = _rc && (_rc.data || _rc);
+    routingCfg = gwUnwrap(_rc, null);
     var _ps = await window.api.model.listProviders();
-    allProviders = (_ps && (_ps.data || _ps)) || [];
+    allProviders = gwUnwrap(_ps, []) || [];
   } catch (e) { /* 忽略 */ }
 
   if (!status || !routingCfg) {
@@ -1154,7 +1154,7 @@ window._setRoutingMode = async function(mode) {
     if (!saved) return;
     // F-6 修复：同步更新顶栏网络按钮 + 侧边栏路由状态标签
     var s = null;
-    try { var _s = await window.api.orchestrator.getStatus(); s = _s && (_s.data || _s); } catch (_e) { /* 忽略 */ }
+    try { var _s = await window.api.orchestrator.getStatus(); s = gwUnwrap(_s, null); } catch (_e) { /* 忽略 */ }
     if (typeof applyRoutingMode === 'function') {
       applyRoutingMode(mode, s ? !!s.local_available : false);
     }

@@ -656,8 +656,9 @@ function _dashFamilySparkline(canvas, series) {
   var ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssW, cssH);
-  var lineColor = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
-  ctx.strokeStyle = lineColor || 'currentColor';
+  // V6.7 A2：--primary 当年从未定义，取空后回退 'currentColor'，而 Canvas 2D 不认该关键字，
+  // 赋值被静默丢弃 → 迷你折线恒为默认黑（真机实测为纯黑）。
+  ctx.strokeStyle = themeColor('--primary');
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   pts.forEach(function(p, i) {
@@ -691,7 +692,7 @@ function _dashFamilyRowsHtml(families) {
       '<td>' + devText + '</td>' +
     '</tr>';
   }).join('');
-  return '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('推演族') + '</th><th>' + t('命中率趋势') + '</th><th>' + t('CI 收窄') + '</th><th>' + t('最近偏差') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  return '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('推演族') + '</th><th>' + t('命中率趋势') + '</th><th class="col-num">' + t('CI 收窄') + '</th><th>' + t('最近偏差') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
 
 window._dashLoadFamilyBox = async function() {
@@ -941,7 +942,7 @@ function _capabilityCard(capData) {
     }
 
     html +=
-      '<div style="display:flex;align-items:flex-start;gap:10px;padding:7px 0;border-bottom:1px solid var(--border-color)">' +
+      '<div style="display:flex;align-items:flex-start;gap:10px;padding:7px 0;border-bottom:1px solid var(--border)">' +
         '<div style="flex-shrink:0;padding-top:2px;color:' + (productionReady ? 'var(--success)' : 'var(--text-muted)') + '">' +
           icon('cpu', { size: 16 }) +
         '</div>' +
@@ -950,7 +951,7 @@ function _capabilityCard(capData) {
             '<span style="font-size:calc(13px*var(--font-scale));font-weight:500;color:var(--text-secondary)">' + escapeHtml(t(item.label)) + '</span>' +
             statusHtml +
           '</div>' +
-          '<div style="height:4px;background:var(--border-color);border-radius:2px;margin-bottom:4px">' +
+          '<div style="height:4px;background:var(--border);border-radius:2px;margin-bottom:4px">' +
             '<div style="height:100%;width:' + pct + '%;background:' + barColor + ';border-radius:2px;transition:width .4s"></div>' +
           '</div>' +
           '<div style="display:flex;align-items:center;justify-content:space-between">' +

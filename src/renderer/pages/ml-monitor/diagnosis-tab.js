@@ -65,7 +65,7 @@ function _renderDiagSymptomPanel() {
       var nm = it.name;
       var checked = _diagSelected[nm] ? ' checked' : '';
       var idSafe = 'diagCk_' + encodeURIComponent(nm).replace(/[^a-zA-Z0-9]/g, '_');
-      html += '<label style="display:inline-flex;align-items:center;gap:5px;font-size:calc(12px * var(--font-scale));cursor:pointer;padding:3px 8px;border:1px solid var(--border-color);border-radius:4px">' +
+      html += '<label style="display:inline-flex;align-items:center;gap:5px;font-size:calc(12px * var(--font-scale));cursor:pointer;padding:3px 8px;border:1px solid var(--border);border-radius:4px">' +
         '<input type="checkbox" id="' + idSafe + '" ' + checked + ' ' + gwAction.on('change', 'ml.diagToggle', nm) + '>' +
         '<span>' + escapeHtml(nm) + '</span>' +
       '</label>';
@@ -101,7 +101,7 @@ window.mlDiagShowAlignmentSuggestions = async function() {
         '<table class="gw-table w-full">' +
           '<thead><tr>' +
             '<th>' + t('历史标签文本') + '</th>' +
-            '<th>' + t('出现次数') + '</th>' +
+            '<th class="col-num">' + t('出现次数') + '</th>' +
             '<th>' + t('候选字段') + '</th>' +
           '</tr></thead>' +
           '<tbody>' +
@@ -228,7 +228,7 @@ function _renderDiagResult(data) {
       html += '<div class="data-panel" style="padding:6px 12px">';
       sim.cases.forEach(function(c) {
         var label = (c.task_code ? '[' + c.task_code + '] ' : '') + (c.task_name || ('#' + c.task_id));
-        html += '<div style="display:flex;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid var(--border-color)">' +
+        html += '<div style="display:flex;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid var(--border)">' +
           '<span style="flex:1">' + escapeHtml(label) + '</span>' +
           '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('命中') + '：' + escapeHtml(c.matched_by || '') + '</span>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('ml.switchPage', 'page-case-review') + '>' + t('去案例复盘') + '</button>' +

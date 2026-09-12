@@ -319,6 +319,22 @@ class TrainingEngine:
         'metal_ni': '镍含量', 'metal_v': '钒含量', 'carbon_residue': '残炭值', 'wax_content': '蜡含量',
         'true_density': '真密度', 'sulfur_content_product': '产品硫含量',
         'CTE_value': 'CTE值', 'microstrength': '微强度', 'ash_content': '灰分', 'volatile_matter': '挥发分',
+        # V6.7 D2：上面那批是**字段重命名之前的旧码**，与当前 field_dictionary 里的真实
+        # field_code 一个都对不上，于是 .get(target, target) 全部回退成英文代号，前端
+        # 「ML 量化预测」卡片显示 prod_needle_coke_cte 这类看不懂的东西。旧码保留是为了
+        # 兼容历史模型工件；下面补的是当前真实 field_code。
+        # 这里只是**兜底**：渲染层已改为优先查 field_dictionary（权威中文名在库里），
+        # 本表主要服务 Excel 导出与离线场景，不要再把它当成唯一人语来源。
+        'prod_needle_coke_cte': '煅烧针状焦热膨胀系数',
+        'prod_needle_coke_sulfur': '煅烧针状焦硫含量',
+        'prod_needle_coke_true_density': '煅烧针状焦真密度',
+        'prod_needle_coke_crystallite_size': '煅烧针状焦晶粒尺寸Lc',
+        'prod_needle_coke_output_qty': '针状焦产量',
+        'prod_light_hc_output_qty': '轻烃产量',
+        'h101_outlet_temp': '加热炉出口温度',
+        'dc101_top_pressure': '直流塔顶压力',
+        'c101_top_temp': 'C101 顶部温度',
+        'calcination_temp': '煅烧温度',
     }
 
     def __init__(self, process_code: str = None):

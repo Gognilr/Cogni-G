@@ -13,7 +13,7 @@ async function renderBackup() {
   var s = {};
   try {
     var policyResult = await window.api.settingsControl.getBackupPolicy();
-    s = policyResult && policyResult.ok ? (policyResult.data || {}) : (policyResult || {});
+    s = gwUnwrap(policyResult, {}) || {};
   } catch (e) { /* ignore */ }
   var autoBackupHours = s.enabled ? '1' : '0';
   var backupRetention = String(s.retention_count || 7);
@@ -674,7 +674,7 @@ window.selectAutoBackupDir = async function() {
 
 window.saveBackupPolicyField = async function(key, value) {
   var policyResult = await window.api.settingsControl.getBackupPolicy();
-  var policy = policyResult && policyResult.ok ? (policyResult.data || {}) : (policyResult || {});
+  var policy = gwUnwrap(policyResult, {}) || {};
   if (key === 'auto_backup_hours') policy.enabled = String(value) === '1';
   else if (key === 'backup_retention_count') policy.retention_count = parseInt(value, 10);
   else if (key === 'backup_path') policy.path = String(value || '');

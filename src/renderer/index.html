@@ -451,6 +451,9 @@
   <!-- i18n：英文字典 + 运行时（须在 app.js 之前加载，使 t() 全局可用） -->
   <script src="locales/en.js"></script>
   <script src="i18n.js"></script>
+  <!-- V6.7 D1/D2：人语标签唯一注册表（审计动作码 + 业务枚举 → 中文）。
+       必须排在 app.js 与各 page-*.js 之前：它们在模块顶层就会读 window.HumanLabels。 -->
+  <script src="human-labels.js"></script>
   <script src="pages/safe-page-restore.js"></script>
   <!-- QW2：数字呈现计量学格式化工具 window.formatQuantity()（须在各 page-*.js 之前，规则 #17） -->
   <script src="format-quantity.js"></script>

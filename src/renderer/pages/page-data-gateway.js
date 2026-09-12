@@ -415,7 +415,7 @@ function _dgPipelineLimsHtml() {
     var options = '<option value="">' + escapeHtml(t('— 选择字段 —')) + '</option>' + (_dgDictFields || []).map(function (f) {
       return '<option value="' + escapeHtml(f.field_code) + '"' + (selected === f.field_code ? ' selected' : '') + '>' + escapeHtml((f.field_name || f.field_code) + ' (' + f.field_code + ')') + '</option>';
     }).join('');
-    return '<tr><td>' + escapeHtml(item.itemName) + '</td><td class="mono">' + escapeHtml(String(item.count)) + '</td><td><select class="gw-select" data-dg-lims-item="' + escapeHtml(item.itemName) + '" style="min-width:220px">' + options + '</select></td></tr>';
+    return '<tr><td>' + escapeHtml(item.itemName) + '</td><td class="mono-num">' + escapeHtml(String(item.count)) + '</td><td><select class="gw-select" data-dg-lims-item="' + escapeHtml(item.itemName) + '" style="min-width:220px">' + options + '</select></td></tr>';
   }).join('');
   var errors = (validation.errors || []).concat(mapped.badRowExamples || []).join('；');
   var blocked = !validation.ok || (mapped.unmapped || []).length > 0 || (mapped.badRows || 0) > 0 || (mapped.incompleteRecords || 0) > 0 || !(mapped.records || []).length;
@@ -435,7 +435,7 @@ function _dgPipelineLimsHtml() {
     '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('文件：{name}；SHA-256：{sha}。未映射、无效或五项身份信息不完整时导入保持阻断。', { name: p.fileName || session.filePath || '-', sha: p.fileSha256 || '-' })) + '</div>' +
     '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(mappingSummary) + '</div>' +
     '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale))">' + escapeHtml(validation.ok ? t('结构校验通过') : t('结构校验未通过：{reason}', { reason: errors || t('未知原因') })) + ' · ' + escapeHtml(t('可导入 {n} 条；未映射 {u} 条；无效 {b} 条；身份不完整 {i} 条；五项齐全度 {q}%', { n: (mapped.records || []).length, u: (mapped.unmapped || []).length, b: mapped.badRows || 0, i: mapped.incompleteRecords || 0, q: Math.round((quality.fiveFieldCompleteness || 0) * 100) })) + '</div>' +
-    (unmappedRows ? '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('化验项目原文')) + '</th><th>' + escapeHtml(t('待映射记录')) + '</th><th>' + escapeHtml(t('人工选择字段')) + '</th></tr></thead><tbody>' + unmappedRows + '</tbody></table></div><div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('选择字段后可先提交为待审批规则，再按所选字段重新预览；只有审批发布后的规则才会被后续同来源文件自动复用。')) + '</div>' : '') +
+    (unmappedRows ? '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('化验项目原文')) + '</th><th class="col-num">' + escapeHtml(t('待映射记录')) + '</th><th>' + escapeHtml(t('人工选择字段')) + '</th></tr></thead><tbody>' + unmappedRows + '</tbody></table></div><div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('选择字段后可先提交为待审批规则，再按所选字段重新预览；只有审批发布后的规则才会被后续同来源文件自动复用。')) + '</div>' : '') +
     '<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px">' +
       '<label style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(t('来源声明时间')) + '<input id="dgLimsDeclaredAt" type="datetime-local" class="form-input" style="display:block;min-width:210px"></label>' +
       (unmappedRows ? '<button class="gw-btn" ' + gwAction('dg.pipelineSubmitLimsRules') + '>' + escapeHtml(t('提交选中映射待审批')) + '</button>' : '') +
@@ -756,7 +756,7 @@ function _dgRenderPreview() {
     else bodyHtml += '<tr>' + cells + '</tr>';
   }
   area.innerHTML =
-    '<div style="border:1px solid var(--border-color);border-radius:6px;padding:12px;margin-bottom:12px">' +
+    '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;margin-bottom:12px">' +
       '<div style="display:flex;gap:16px;align-items:center;margin-bottom:10px;flex-wrap:wrap">' +
         '<span style="font-weight:600;font-size:calc(12px * var(--font-scale))">' + escapeHtml(p.filePath.split(/[\\/]/).pop()) + '</span>' +
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('共 {n} 列', { n: p.columnCount })) + '</span>' +
@@ -881,8 +881,8 @@ async function _dgLoadBatches() {
     return '<tr>' +
       '<td class="mono">#' + escapeHtml(b.batch_id) + '</td>' +
       '<td>' + escapeHtml(b.file_name) + '</td>' +
-      '<td class="mono">' + escapeHtml(b.sample_count) + '</td>' +
-      '<td class="mono">' + escapeHtml(b.unmapped_count) + '</td>' +
+      '<td class="mono-num">' + escapeHtml(b.sample_count) + '</td>' +
+      '<td class="mono-num">' + escapeHtml(b.unmapped_count) + '</td>' +
       '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml((b.time_from || '-') + '<br>~ ' + (b.time_to || '-')).replace('&lt;br&gt;', '<br>') + '</td>' +
       '<td><span class="gw-tag ' + (b.status === 'processed' ? 'tag-done' : 'tag-draft') + '">' + escapeHtml(b.status === 'processed' ? t('已识别稳态') : t('已导入')) + '</span></td>' +
       '<td style="white-space:nowrap">' +
@@ -896,7 +896,7 @@ async function _dgLoadBatches() {
     '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px"><table class="gw-table w-full text-left">' +
       '<thead class="sticky-head"><tr>' +
         '<th>' + escapeHtml(t('批次')) + '</th><th>' + escapeHtml(t('文件名')) + '</th>' +
-        '<th>' + escapeHtml(t('样本点')) + '</th><th>' + escapeHtml(t('未映射行')) + '</th>' +
+        '<th class="col-num">' + escapeHtml(t('样本点')) + '</th><th class="col-num">' + escapeHtml(t('未映射行')) + '</th>' +
         '<th>' + escapeHtml(t('时间范围')) + '</th><th>' + escapeHtml(t('状态')) + '</th><th>' + escapeHtml(t('操作')) + '</th>' +
       '</tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
@@ -1118,7 +1118,7 @@ window._dgRenderMappingList = function _dgRenderMappingList(el, maps) {
     return '<tr data-fieldcode="' + escapeHtml(m.field_code) + '">' +
       '<td class="mono">' + escapeHtml(m.tag_name) + '</td>' +
       '<td>' + escapeHtml(fd ? fd.field_name : '') + ' <span class="mono" style="color:var(--text-secondary)">' + escapeHtml(m.field_code) + '</span></td>' +
-      '<td class="mono">' + escapeHtml(m.scale_factor) + ' / ' + escapeHtml(m.offset_value) + '</td>' +
+      '<td class="mono-num">' + escapeHtml(m.scale_factor) + ' / ' + escapeHtml(m.offset_value) + '</td>' +
       '<td><span class="gw-tag ' + (m.enabled ? 'tag-done' : 'tag-draft') + '">' + escapeHtml(m.enabled ? t('启用') : t('禁用')) + '</span></td>' +
       '<td style="white-space:nowrap">' +
         '<button class="gw-btn" ' + gwAction('dg.toggleMapping', m.id) + '>' + escapeHtml(m.enabled ? t('禁用') : t('启用')) + '</button> ' +
@@ -1138,7 +1138,7 @@ window._dgRenderMappingList = function _dgRenderMappingList(el, maps) {
     '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px;max-height:52vh;overflow:auto"><table class="gw-table w-full text-left">' +
       '<thead class="sticky-head"><tr>' +
         '<th>' + escapeHtml(t('DCS 位号')) + '</th><th>' + escapeHtml(t('绑定字段')) + '</th>' +
-        '<th title="' + escapeHtml(t('线性变换：入库值 = 原始值 × 倍率 + 偏置')) + '">' + escapeHtml(t('倍率 / 偏置')) + '</th><th>' + escapeHtml(t('状态')) + '</th><th>' + escapeHtml(t('操作')) + '</th>' +
+        '<th class="col-num" title="' + escapeHtml(t('线性变换：入库值 = 原始值 × 倍率 + 偏置')) + '">' + escapeHtml(t('倍率 / 偏置')) + '</th><th>' + escapeHtml(t('状态')) + '</th><th>' + escapeHtml(t('操作')) + '</th>' +
       '</tr></thead><tbody>' + rows + '</tbody></table></div>' + pagination;
 };
 
@@ -1251,7 +1251,7 @@ async function _dgRenderSteadyTab(container) {
   }).join('');
   // 参数（读 app_settings 持久值）
   var sr = await window.api.settingsControl.listPreferences();
-  var st = (sr && sr.ok && sr.data) ? sr.data : (sr || {});
+  var st = gwUnwrap(sr, {}) || {};
   var winH = st.steady_window_hours || '2';
   var stepM = st.steady_step_minutes || '30';
   var slopeT = st.steady_slope_tol || '0.5';
@@ -1556,7 +1556,7 @@ async function _dgRenderBrowseTab() {
       '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + escapeHtml(t('默认显示近 30 天，可修改时段后点「查询」。')) + '</div>' +
       '<div id="dgBrowseStats" style="font-size:calc(12px * var(--font-scale));margin-bottom:8px"></div>' +
-      '<canvas id="dgBrowseChart" width="900" height="260" style="width:100%;max-height:260px;border:1px solid var(--border-color);border-radius:6px"></canvas>' +
+      '<canvas id="dgBrowseChart" width="900" height="260" style="width:100%;max-height:260px;border:1px solid var(--border);border-radius:6px"></canvas>' +
     '</div>' +
     // #8：相似工况片段单独成框、常驻；「找相似工况」按钮移入本框内
     '<div class="data-panel" style="padding:12px 14px">' +
@@ -1628,7 +1628,7 @@ function _dgRenderSimilar(d) {
           return '<span style="color:' + sev + ';margin-right:10px">● ' + escapeHtml(t(EVT[e.event_type] || e.event_type)) + (e.description ? '（' + escapeHtml(e.description) + '）' : '') + '</span>';
         }).join('')
       : '<span style="color:var(--text-muted)">' + t('当期无登记事件') + '</span>';
-    return '<div style="border:1px solid var(--border-color);border-radius:6px;padding:10px 12px;margin-bottom:8px">' +
+    return '<div style="border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-bottom:8px">' +
       '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px">' +
         '<span style="display:inline-block;width:11px;height:11px;border-radius:2px;background:' + palette[i % 3] + '"></span>' +
         '<strong class="mono" style="font-size:calc(12px * var(--font-scale))">' + escapeHtml((ep.win_start || '').replace('T', ' ')) + ' ~ ' + escapeHtml((ep.win_end || '').slice(11, 16)) + '</strong>' +
@@ -1639,7 +1639,7 @@ function _dgRenderSimilar(d) {
     '</div>';
   }).join('');
   area.innerHTML =
-    '<canvas id="dgSimChart" width="900" height="200" style="width:100%;max-height:200px;border:1px solid var(--border-color);border-radius:6px;margin-bottom:10px"></canvas>' +
+    '<canvas id="dgSimChart" width="900" height="200" style="width:100%;max-height:200px;border:1px solid var(--border);border-radius:6px;margin-bottom:10px"></canvas>' +
     rows;
   _dgDrawSimilarOverlay(d);
 }
@@ -1670,17 +1670,13 @@ function _dgDrawSimilarOverlay(d) {
     var sd = Math.sqrt(a.reduce(function (s, v) { return s + (v - mu) * (v - mu); }, 0) / a.length) || 1e-8;
     return a.map(function (v) { return (v - mu) / sd; });
   }
-  var css = getComputedStyle(document.documentElement);
-  // Canvas 不会解析 `var(--token)`；必须从计算后的主题令牌读取实色。
-  var _chartToken = function(name) { return css.getPropertyValue(['--chart', name].join('-')); };
-  var _qColor = (_chartToken('query') || css.getPropertyValue('--accent')).trim();
-  var textMuted = (css.getPropertyValue('--text-muted') || 'var(--color-legacy-888)').trim();
-  var borderColor = (css.getPropertyValue('--border-color') || css.getPropertyValue('--border') || 'var(--color-legacy-444)').trim();
-  var palette = [
-    (_chartToken('series-1') || _qColor).trim(),
-    (_chartToken('series-2') || _qColor).trim(),
-    (_chartToken('series-3') || _qColor).trim()
-  ];
+  // V6.7 A2：一律走 themeColor()——它读 body（主题挂在 .light-theme 上，读 documentElement
+  // 永远只拿到 :root 的暗色值），且令牌缺失时响亮失败而不是回退成 Canvas 不认的 'var(...)'。
+  var _chartToken = function(name) { return themeColor(['--chart', name].join('-')); };
+  var _qColor = _chartToken('query');
+  var textMuted = themeColor('--text-muted');
+  var borderColor = themeColor('--border');
+  var palette = [_chartToken('series-1'), _chartToken('series-2'), _chartToken('series-3')];
   var seriesList = [{ vals: znorm(d.query_values || []), color: _qColor, w: 2.4, query: true }];
   (d.episodes || []).forEach(function (ep, i) { seriesList.push({ vals: znorm(ep.values || []), color: palette[i % 3], w: 1.6 }); });
   var allv = []; seriesList.forEach(function (s) { allv = allv.concat(s.vals); });
@@ -1769,9 +1765,10 @@ function _dgDrawChart(pts) {
   var ctx = setup.ctx, W = setup.W, H = setup.H;
   ctx.clearRect(0, 0, W, H);
   if (pts.length === 0) return;
-  var css = getComputedStyle(document.documentElement);
-  var lineColor = (css.getPropertyValue('--accent-blue') || 'var(--color-legacy-3b82f6)').trim();
-  var gridColor = (css.getPropertyValue('--border-color') || 'var(--color-legacy-444)').trim();
+  // V6.7 A2：原先读 documentElement 且回退成字符串 'var(...)'，两个变量当时又都没定义，
+  // 于是 strokeStyle 赋值被 Canvas 静默丢弃、整条曲线恒为默认黑（真机实测为纯黑）。
+  var lineColor = themeColor('--accent-blue');
+  var gridColor = themeColor('--border');
   var pad = 36;
   var vals = pts.map(function (p) { return p.value; });
   var mn = Math.min.apply(null, vals);
@@ -1798,7 +1795,7 @@ function _dgDrawChart(pts) {
   }
   ctx.stroke();
   // Y 轴标注（二.2：改用 --text-primary，原 --text-secondary 在浅色画布上太浅）
-  var textColor = (css.getPropertyValue('--text-primary') || 'var(--color-legacy-222)').trim();
+  var textColor = themeColor('--text-primary');
   ctx.fillStyle = textColor;
   ctx.font = 'bold 11px JetBrains Mono, monospace';
   ctx.fillText(mx.toPrecision(5), 2, pad + 4);
@@ -1850,7 +1847,7 @@ async function _dgRenderViolationTab() {
     '</div>' +
     '<div id="dgVioSummary"></div>' +
     '<div id="dgVioTable"></div>' +
-    '<canvas id="dgVioChart" width="900" height="220" style="display:none;width:100%;max-height:220px;border:1px solid var(--border-color);border-radius:6px;margin-top:12px"></canvas>' +
+    '<canvas id="dgVioChart" width="900" height="220" style="display:none;width:100%;max-height:220px;border:1px solid var(--border);border-radius:6px;margin-top:12px"></canvas>' +
     '<div id="dgVioSegments"></div>';
 }
 
@@ -1920,8 +1917,8 @@ function _dgRenderViolationResults() {
       '<td>' + escapeHtml(rep.field_name || rep.field_code) + '<br>' +
         '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(rep.field_code) + '</span></td>' +
       '<td><span class="gw-tag" style="background:' + badgeColor + ';color:var(--color-legacy-fff)">' + escapeHtml(badge) + '</span></td>' +
-      '<td class="mono">' + escapeHtml(rep.violation_count) + '</td>' +
-      '<td class="mono">' + escapeHtml(rep.violation_duration_mins) + ' min</td>' +
+      '<td class="mono-num">' + escapeHtml(rep.violation_count) + '</td>' +
+      '<td class="mono-num">' + escapeHtml(rep.violation_duration_mins) + ' min</td>' +
       '<td class="mono">' + (rep.max_deviation > 0 ? '±' + rep.max_deviation : '—') + (rep.unit ? ' ' + escapeHtml(rep.unit) : '') + '</td>' +
       '<td>' + rep.segments.length + ' ' + t('段') + '</td>' +
     '</tr>';
@@ -1929,7 +1926,7 @@ function _dgRenderViolationResults() {
 
   tableEl.innerHTML =
     '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
-      '<th>' + t('字段') + '</th><th>' + t('类型') + '</th><th>' + t('越限点数') + '</th><th>' + t('累计时长') + '</th><th>' + t('最大偏离') + '</th><th>' + t('段数') + '</th>' +
+      '<th>' + t('字段') + '</th><th>' + t('类型') + '</th><th class="col-num">' + t('越限点数') + '</th><th class="col-num">' + t('累计时长') + '</th><th>' + t('最大偏离') + '</th><th>' + t('段数') + '</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
     '<div style="margin-top:12px;display:flex;gap:8px">' +
       '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.vioCreateTask') + ' style="display:inline-flex;align-items:center;gap:6px">' + icon('alert', { size: 14, color: 'currentColor' }) + t('生成复盘诊断任务') + '</button>' +
@@ -1960,8 +1957,8 @@ window.dgVioShowDetail = function (fieldCode) {
       '<td style="color:' + color + ';display:flex;align-items:center;gap:4px"><span class="status-light ' + (isHard ? 'is-off' : 'is-warn') + '"></span>' + escapeHtml((isHard ? t('硬') : t('软')) + dirLabel) + '</td>' +
       '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(seg.start.replace('T', ' ').slice(0, 19)) + '</td>' +
       '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(seg.end.replace('T', ' ').slice(0, 19)) + '</td>' +
-      '<td class="mono">' + durMin + ' min</td>' +
-      '<td class="mono">' + escapeHtml(seg.sample_count) + '</td>' +
+      '<td class="mono-num">' + durMin + ' min</td>' +
+      '<td class="mono-num">' + escapeHtml(seg.sample_count) + '</td>' +
       '<td class="mono">' + seg.max_val.toPrecision(5) + (rep.unit ? ' ' + escapeHtml(rep.unit) : '') + '</td>' +
       '<td class="mono" style="color:' + color + '">±' + seg.max_deviation.toPrecision(4) + '</td>' +
     '</tr>';
@@ -1975,7 +1972,7 @@ window.dgVioShowDetail = function (fieldCode) {
         (rep.hard_min != null ? t('  物理极值: [') + escapeHtml(rep.hard_min) + ', ' + escapeHtml(rep.hard_max) + ']' : '') + '</span>' : '') +
     '</div>' +
     '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
-      '<th>' + t('类型') + '</th><th>' + t('开始') + '</th><th>' + t('结束') + '</th><th>' + t('时长') + '</th><th>' + t('点数') + '</th><th>' + t('峰值') + '</th><th>' + t('最大偏离') + '</th>' +
+      '<th>' + t('类型') + '</th><th>' + t('开始') + '</th><th>' + t('结束') + '</th><th class="col-num">' + t('时长') + '</th><th class="col-num">' + t('点数') + '</th><th>' + t('峰值') + '</th><th>' + t('最大偏离') + '</th>' +
     '</tr></thead><tbody>' + segRows + '</tbody></table></div>';
 };
 
@@ -1996,7 +1993,6 @@ async function _dgVioDrawDetail(rep) {
   chartEl.style.display = 'block';
 
   var pts = qr.data;
-  var css = getComputedStyle(document.documentElement);
   var ctx = chartEl.getContext('2d');
   var W = chartEl.width, H = chartEl.height;
   ctx.clearRect(0, 0, W, H);
@@ -2020,11 +2016,12 @@ async function _dgVioDrawDetail(rep) {
   function toX(iso) { return pad + (W - 2 * pad) * (new Date(iso).getTime() - t0) / (t1 - t0); }
   function toY(v) { return H - pad - (H - 2 * pad) * (v - mn) / (mx - mn); }
 
-  var gridColor   = (css.getPropertyValue('--border-color') || 'var(--color-legacy-444)').trim();
-  var lineColor   = (css.getPropertyValue('--accent-blue') || 'var(--color-legacy-3b82f6)').trim();
+  // V6.7 A2：同数据浏览曲线，原先两个令牌都未定义 → 曲线与网格恒黑。
+  var gridColor   = themeColor('--border');
+  var lineColor   = themeColor('--accent-blue');
   var softColor   = 'rgba(245,158,11,0.15)';
   var hardColor   = 'rgba(239,68,68,0.20)';
-  var textColor   = (css.getPropertyValue('--text-secondary') || 'var(--color-legacy-888)').trim();
+  var textColor   = themeColor('--text-secondary');
 
   // 网格
   ctx.strokeStyle = gridColor; ctx.lineWidth = 0.5;
@@ -3313,7 +3310,7 @@ window.dgQOpenResolve = async function () {
     return '<tr>' +
       '<td style="' + cell + '"><input type="checkbox" data-dgq-id="' + escapeHtml(String(e.id)) + '"></td>' +
       '<td style="' + cell + '">' + escapeHtml(t(_dgQEventLabel(e.event_type))) + '</td>' +
-      '<td style="' + cell + '">' + escapeHtml(e.severity) + '</td>' +
+      '<td style="' + cell + '">' + escapeHtml(window.HumanLabels.enumLabel('severity', e.severity)) + '</td>' +
       '<td style="' + cell + '">' + escapeHtml(e.field_code || '—') + '</td>' +
       '<td style="' + cell + '">' + escapeHtml((e.created_at || '').slice(0, 19)) + '</td>' +
     '</tr>';

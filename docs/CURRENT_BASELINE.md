@@ -2,7 +2,7 @@
 
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
-<!-- current-baseline:active-status=docs/V6.6/list.md -->
+<!-- current-baseline:active-status=docs/V6.7/list.md -->
 <!-- current-baseline:migration-head=95 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
@@ -14,9 +14,9 @@
 
 | 事实 | 当前值 | 权威来源 |
 |---|---|---|
-| 唯一活跃任务状态源 | `docs/V6.6/list.md` | 任务领项、四轴状态与完成记录 |
-| 上一战线 | `docs/V6.5/list.md`（种子数据深度与 ML 能力解锁，2026-09-07 归档） | 只作历史实现与外部待证边界来源，不再领项；其第三/四轴结论原样继承。未完项 R39/R47/R50/G1/G2 已原编号承接进 V6.6 |
-| 上上一战线 | `docs/V6.4/list.md`（产品可用性与主链路修复，2026-08-14 归档） | 同上；更早的 `docs/V6.3/list.md` 中 `F1` 仍 `⏸`，不外推现场/发布结论 |
+| 唯一活跃任务状态源 | `docs/V6.7/list.md` | 任务领项、四轴状态与完成记录 |
+| 上一战线 | `docs/V6.6/list.md`（基础能力验证与工艺图谱可视化，2026-09-12 归档） | 只作历史实现与外部待证边界来源，不再领项；其第三/四轴结论原样继承。全部任务已 `✅`，无未完项承接 |
+| 上上一战线 | `docs/V6.5/list.md`（种子数据深度与 ML 能力解锁，2026-09-07 归档） | 同上；更早的 `docs/V6.3/list.md` 中 `F1` 仍 `⏸`，不外推现场/发布结论 |
 | 数据库迁移 head | `v95` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v94 为 R43 生产证据快照阻断首因/维度只读投影，v95 为 R42 生命周期 `LEGACY_V1` 第五态与存量归一化。活动用户库与本轮开发临时库均以源码 head 为准，未把隔离测试库外推为生产现场结论 |
 | ML 服务端口 | `17765` | `src/main/bootstrap.ts` 与 `ml/server.py` |
 | 主应用 Electron 版本 | `43.2.0`（精确锁定） | 根 `package.json` 与 `package-lock.json` |
@@ -24,6 +24,17 @@
 | 构建 Node / npm 前置 | `24.14.1` / `11.11.0`（精确锁定） | 两项目 `engines`、`.nvmrc`、`.npmrc` 与 lock root metadata |
 | 常规完工门 | `npm run verify` | 根 `package.json` |
 | 发布门 | `npm run verify:release` | 根 `package.json` |
+
+## V6.7 A1–G1 收口实测（2026-09-12，Claude Opus 5 / 高推理强度）
+
+- **`npm run verify` 落盘 `exit 0`**；主回归 `通过 1171 / 失败 0 / 跳过 37`，共 `1208`，与 V6.6 R65 那轮逐位一致。**未新增迁移，head 保持 `v95`。**
+- **切线**：活跃状态源由 `docs/V6.6/list.md` 切到 `docs/V6.7/list.md`（负责人以 `docs/V6.7/问题汇总20260912.docx` 起线并同日逐条拍板）。V6.6 全部任务已 `✅`，无未完项承接。入口三处（`CLAUDE.md` / `AGENTS.md` / 本文件机器标记）同批同步，`test:docs-truth` 实测 exit 0——它确实拦下了漏改 `AGENTS.md` 与漏写两句声明。
+- **四道新门接进 `test:quality-gates` → `verify`** 并在链内产出收据（verify 日志 19295–19316 行）：`css-var-check`（令牌可解析性 + 别名双主题对齐 + styles.css 裸 px 字号基线 45）、`table-align-check`（118 组表头逐列一致、44 组配不上为声明缺口）、`human-label-check`（174 个审计动作码全有中文名、228 条标签英文齐全、无自建映射表）、`demo-origin-check`（`data_origin` 唯一渲染入口且真实接入 ≥3 页）。
+- **`test:v67-a1-token-evidence` 真机门 27/27**，已接进 `verify:nightly`（紧挨 `test:ui`，同属真机 Electron 段）。取证轮 **15/24 红**为修复前一次性收据，证据落盘 `docs/V6.7/取证/A1-令牌真机取证.json`：被引用却读不到值的 CSS 变量由 **42/42 → 0/41**；三张 Canvas 图由恒 `#000000` → 拿到真实主题色；审计中心柱状图柱子由 `rgba(0,0,0,0)` → `rgb(59,130,246)`；六格证据卡 `offsetTop` 由 `[298,310×5]` → 全 `298`。
+- **同轮 `npm run test:ui` 冒烟 exit 0**（13 页 × 中英双语，失败 0 / 警告 0）——本轮改动覆盖 30+ 个渲染层文件，这是主要的回归证据。
+- **两道既有门被升级（不是放宽）**：`context-security` 的 `--border-color` 断言由「只扫 styles.css」扩到「扫整个渲染层」（当年那个"已消除"结论在真机上是假的，JS 内联样式里还有 18 处）；`v63-r2-reachability` 由「等面板文本出现 `COMPLETED`」改为「同时等机器真相与状态徽标的人语」。
+- **退出码纪律**：本轮四次 `verify` 中，后台任务通知报的码与落盘码**有两次不一致**（通知 0 / 落盘 1）。只认单独落盘后回读的那个数。
+- 四轴：全部落在第一、二轴；现场继续 `NO_FIELD_CONCLUSION`，发布继续 No-Go。
 
 ## V6.6 R65 实测（2026-09-10，Claude Opus 5 / 高推理强度）
 

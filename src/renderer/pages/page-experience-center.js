@@ -79,7 +79,7 @@ async function renderExperienceCenter() {
     expDisplay.forEach(function(e) {
       var expDisabled = (e.enabled === 0 || e.enabled === false);
       html += '<tr' + (expDisabled ? ' style="opacity:0.5"' : '') + '>' +
-        '<td class="mono-num text-xs">' + escapeHtml(e.experience_code) + '</td>' +
+        '<td class="mono text-xs">' + escapeHtml(e.experience_code) + '</td>' +
         '<td>' + escapeHtml(e.experience_title) + (expDisabled ? ' <span class="gw-tag" style="background:rgba(148,163,184,0.15);color:var(--text-muted)">' + t('已停用') + '</span>' : '') + '</td>' +
         '<td><span class="gw-tag tag-calling">' + escapeHtml(t(experienceTypeLabels[e.experience_type] || e.experience_type)) + '</span></td>' +
         '<td>' + escapeHtml(e.owner_expert_name) + '</td>' +

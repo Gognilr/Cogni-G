@@ -219,9 +219,29 @@ async function run(ctx) {
   }
 
   // ④ CSS --border-color 未定义变量已消除
-  await t('styles.css：var(--border-color) 已替换为 var(--border)', () => {
-    const css = fs.readFileSync(path.join(R, 'src', 'renderer', 'styles.css'), 'utf8');
-    assert(!css.includes('--border-color'), '未发现 --border-color 残留引用');
+  //
+  // V6.7 A2 升级：原断言**只扫 styles.css**。当年确实在那里清干净了，但渲染层 JS 的
+  // 内联样式里一直还有 18 处 `var(--border-color)` —— 这道门看不见，于是这个"已消除"
+  // 的结论在真机上是假的（真机实测该变量在 body 与 html 上都读不到值，凡是无兜底的
+  // 那几处声明直接失效）。判据因此从"某个文件里没有这个串"扩到"整个渲染层没有"。
+  const RENDERER_DIR = path.join(R, 'src', 'renderer');
+  function collectRendererFiles(dir, out) {
+    for (const name of fs.readdirSync(dir)) {
+      if (name === 'locales' || name === 'assets') continue;
+      const full = path.join(dir, name);
+      if (fs.statSync(full).isDirectory()) collectRendererFiles(full, out);
+      else if (/\.(js|css|html)$/.test(name)) out.push(full);
+    }
+    return out;
+  }
+  await t('渲染层：var(--border-color) 已全部替换为 var(--border)', () => {
+    const files = collectRendererFiles(RENDERER_DIR, []);
+    // 防恒真：目录走不到就不是"干净"，是"没扫"
+    assert(files.length > 30, `渲染层只扫到 ${files.length} 个文件，遍历可能已失效`);
+    const residue = files
+      .filter((f) => fs.readFileSync(f, 'utf8').includes('--border-color'))
+      .map((f) => path.relative(R, f));
+    assert(residue.length === 0, `--border-color 残留于：${residue.join(', ')}`);
   });
 
   // ⑤ Zip Slip 路径校验核心逻辑

@@ -677,6 +677,77 @@ function escapeHtml(str) {
 }
 window.escapeHtml = escapeHtml; // 供 `var t=`/forEach 遮蔽作用域及各 page-*.js 显式引用
 
+// ── V6.7 A2：Canvas / SVG 取色的唯一入口 ────────────────────────────────────
+// 背景（2026-09-12 Playwright 真机取证，docs/V6.7/取证/A1-令牌真机取证.json）：
+//   ① 各处自己写 `getComputedStyle(document.documentElement).getPropertyValue('--x')`，
+//      而**主题变量挂在 body 的 .light-theme 上**——读 documentElement 永远只拿到 :root
+//      的暗色值。浅色主题下实测 --text-primary：html 给 #DDE3EC、body 给 #1D1B16。
+//   ② 变量名写错或从未定义时返回空串，调用方普遍回退成字符串 'var(--xxx)'，
+//      而 Canvas 2D **不解析 var()**：`ctx.strokeStyle = 'var(--x)'` 被静默丢弃，
+//      保持 canvas.width 重设后的默认 #000000 —— 这就是三张图恒黑的全部原因，
+//      且全程不抛异常、控制台一行都没有。
+// 因此本函数：读 body（主题所在元素）→ 拿不到值就**响亮失败**，绝不静默回退。
+//   themeColor('--accent')            取不到 → 抛
+//   themeColor('--accent', 实色字面量) 取不到 → 用显式兜底并 console.warn（仍留痕）
+function themeColor(token, fallback) {
+  var name = String(token || '');
+  if (name.slice(0, 2) !== '--') throw new Error('themeColor 只接受 CSS 自定义属性名（须以 -- 开头）：' + name);
+  var value = '';
+  try { value = getComputedStyle(document.body).getPropertyValue(name).trim(); } catch (e) { value = ''; }
+  if (value) return value;
+  if (typeof fallback === 'string' && fallback && fallback.indexOf('var(') === -1) {
+    // Canvas 不解析 var()，所以兜底必须是实色；传 var() 形态等于没兜底，这里直接拦。
+    console.warn('[themeColor] 令牌 ' + name + ' 未定义，已用显式兜底 ' + fallback);
+    return fallback;
+  }
+  throw new Error('themeColor：CSS 令牌 ' + name + ' 在当前主题下没有值（未定义或拼写错误）。'
+    + 'Canvas/SVG 不解析 var()，必须给实色或先在 styles.css 的两套主题里补上该令牌。');
+}
+window.themeColor = themeColor;
+
+// ── V6.7 F1：IpcResult 解包的唯一入口 ────────────────────────────────────────
+// 主进程失败时返回 `{ok:false, errorCode, messageCode, errorMsg, timestamp}`。
+// 渲染层长期写成 `res && (res.data || res)` 或 `? res.data : (res || {})`——
+// 失败时 `res.data` 是 undefined，于是**整个错误对象被当成业务数据**继续用：
+// 既不抛错也不提示，功能悄悄退成空态/默认值。全仓库 2026-09-12 普查到 24 处，
+// 其中 17 处一次 `ok` 都没判过；「主题记不住」只是其中最显眼的一个症状。
+//   gwUnwrap(res)             失败 → undefined
+//   gwUnwrap(res, [])         失败 → []
+//   gwUnwrap(res, {}) 等      失败 → 给定降级值
+// 需要区分"失败"与"成功但为空"的调用方，仍应自己判 `res.ok`；本函数只负责
+// **保证错误对象绝不会流进业务数据**。
+function gwUnwrap(result, fallback) {
+  if (result && result.ok === true) return result.data === undefined ? fallback : result.data;
+  if (result && result.ok === false) return fallback;                                   // 明确失败
+  if (result && typeof result === 'object' && !('ok' in result)) return result;         // 旧式裸返回 handler
+  return result === undefined || result === null ? fallback : result;
+}
+window.gwUnwrap = gwUnwrap;
+
+// ── V6.7 E1：演示数据角标 ────────────────────────────────────────────────────
+// 背景：区分"演示语料"与"真实数据"的机制**早就建好了**——45 张表带 `data_origin`
+// 血缘列，活动库里 99.7% 的行已正确标成 `SYNTHETIC_DEMO`。但 2026-09-12 普查时
+// `grep data_origin src/renderer/` 的结果是 **0 行**：**界面从来没读过它**，
+// 于是使用者无从判断眼前这条是演示数据还是现场数据，只能靠正文里漏出来的
+// `SYNTHETIC_DEMO` 字样去猜——那恰恰是"非人语"投诉的一部分。
+// 本函数是渲染层读这一列的唯一入口；哪张表没有这一列就自然不出角标，不猜、不伪造。
+function isDemoOrigin(row) {
+  var origin = row && (row.data_origin || row.dataOrigin);
+  return !!origin && /SYNTHETIC/i.test(String(origin));
+}
+window.isDemoOrigin = isDemoOrigin;
+
+/** 演示数据角标 HTML；非演示行返回空串（不占位、不改变既有排版）。 */
+function gwDemoBadge(row) {
+  if (!isDemoOrigin(row)) return '';
+  var label = window.HumanLabels
+    ? window.HumanLabels.enumLabel('dataOrigin', row.data_origin || row.dataOrigin)
+    : t('演示数据');
+  return '<span class="gw-tag tag-demo" title="' + escapeHtml(t('这条记录来自随包演示语料（data_origin=SYNTHETIC_DEMO），不是现场真实数据')) + '">'
+    + escapeHtml(label) + '</span>';
+}
+window.gwDemoBadge = gwDemoBadge;
+
 // 规则/决策页共用的动作方向人语标签。方向是跨页面的领域枚举，不能由某个
 // 页面各自维护一份映射；未知值保留原文，调用方负责按所在 HTML 上下文转义。
 function actionDirectionLabel(direction) {
@@ -725,7 +796,7 @@ var _FIELD_DERIV_SUFFIX = [
   ['__cyc_max', t('·周期峰值')], ['__cyc_min', t('·周期谷值')], ['__cyc_mean', t('·周期均值')],
   ['__rate', t('·变化率')], ['__accel', t('·加速度')], ['__dev', t('·设定偏差')], ['__std', t('·波动')]
 ];
-// var(--color-legacy-18b)：ML 训练特征/标签列名 → 中文（含单位）。这些是模型 feature_cols/label_cols 的命名空间
+// 问题 18b：ML 训练特征/标签列名 → 中文（含单位）。这些是模型 feature_cols/label_cols 的命名空间
 // （来源：ml/server.py CN_LABEL_NAMES / test-data 种子），与 field_dictionary.field_code 不同源、
 // 多不在字典里；作 resolveField 的【最后兜底】，使 SHAP / 预测目标显示中文而非英文代号。
 // 字典命中优先（不会被本表覆盖），故 density_20 等仍按字典的装置专名显示。
@@ -741,7 +812,18 @@ var _ML_DEFAULT_FIELD_CN = {
   microstrength: { name: '微强度', unit: '%' }, ash_content: { name: '灰分', unit: '%' },
   volatile_matter: { name: '挥发分', unit: '%' },
   // 训练数据简写变体（与上等价，兼容历史 / 自定义训练集列名）
-  nitrogen: { name: '氮含量', unit: '%' }, sulfur_c: { name: '硫含量', unit: '%' }, acid_val: { name: '酸值', unit: 'mgKOH/g' }
+  nitrogen: { name: '氮含量', unit: '%' }, sulfur_c: { name: '硫含量', unit: '%' }, acid_val: { name: '酸值', unit: 'mgKOH/g' },
+  // V6.7 D2：上面整批是**字段重命名之前的旧大写码**（与 ml/engines/training.py 的
+  // CN_LABEL_NAMES 同源、同样作废），与真实 field_code 一个都对不上，所以这层"兜底"
+  // 长期是空转的。补上当前真实 code；权威来源仍是 field_dictionary（resolveField 先查它）。
+  prod_needle_coke_cte: { name: '煅烧针状焦热膨胀系数', unit: '10⁻⁶/℃' },
+  prod_needle_coke_sulfur: { name: '煅烧针状焦硫含量', unit: '%' },
+  prod_needle_coke_true_density: { name: '煅烧针状焦真密度', unit: 'g/cm³' },
+  prod_needle_coke_crystallite_size: { name: '煅烧针状焦晶粒尺寸Lc', unit: 'nm' },
+  h101_outlet_temp: { name: '加热炉出口温度', unit: '℃' },
+  dc101_top_pressure: { name: '直流塔顶压力', unit: 'MPa' },
+  c101_top_temp: { name: 'C101 顶部温度', unit: '℃' },
+  calcination_temp: { name: '煅烧温度', unit: '℃' }
 };
 async function ensureFieldMeta(force) {
   if (_fieldMetaCache && !force) return _fieldMetaCache;
@@ -776,7 +858,7 @@ function resolveField(code) {
       break;
     }
   }
-  // var(--color-legacy-18b)：字典 + 派生后缀都未命中 → 退到 ML 默认特征/标签名表（SHAP feature code 等）
+  // 问题 18b：字典 + 派生后缀都未命中 → 退到 ML 默认特征/标签名表（SHAP feature code 等）
   if (_ML_DEFAULT_FIELD_CN[raw]) return { name: _ML_DEFAULT_FIELD_CN[raw].name, unit: _ML_DEFAULT_FIELD_CN[raw].unit, code: raw };
   return { name: raw, unit: '', code: raw };
 }
@@ -1787,7 +1869,7 @@ function getPageContentEl() {
 async function loadOperatorName() {
   try {
     var sResult = await window.api.settingsControl.listPreferences();
-    var s = (sResult && sResult.ok && sResult.data) ? sResult.data : (sResult || {});
+    var s = gwUnwrap(sResult, {});
     if (s && s.operator_name) currentOperatorName = s.operator_name;
   } catch (e) { /* ignore */ }
 }
@@ -2305,6 +2387,11 @@ window.submitAuth = async function() {
       currentUserInfo = res.data;
     }
 
+    // V6.7 B1：登录成功后必须重读一次界面偏好。
+    // 冷启动那一次跑在登录之前，`listPreferences` 被鉴权挡下、什么都没应用（见 applyStoredSettings
+    // 的早退分支）；不在这里补，主题/语言/字号/密度/路由/侧边栏六项就永远停在预判脚本的猜测值上。
+    try { await applyStoredSettings(); } catch (_e) { /* 偏好恢复失败绝不阻断登录 */ }
+
     // 登录成功：同步 currentOperatorName，更新顶栏
     if (currentUserInfo) {
       _appLockActive = false; // 复位锁屏重入守卫，允许下次登出再次锁屏
@@ -2335,10 +2422,10 @@ window.submitAuth = async function() {
     setTimeout(async function() {
       try {
         var modeRes = await window.api.integrity.getRepairMode();
-        var mode = modeRes && (modeRes.data || modeRes);
+        var mode = gwUnwrap(modeRes, null);
         if (!mode || !mode.active) return;
         var reportRes = await window.api.integrity.orphanReport(50);
-        var reportData = reportRes && (reportRes.data || reportRes);
+        var reportData = gwUnwrap(reportRes, null);
         var markdown = reportData && reportData.markdown ? reportData.markdown : t('完整性报告读取失败');
         var body = '<div style="color:var(--danger);font-weight:700;margin-bottom:10px">' + t('数据库已进入只读修复模式，新决策与高风险写入已阻断。') + '</div>' +
           '<pre style="max-height:52vh;overflow:auto;white-space:pre-wrap;padding:12px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px">' + escapeHtml(markdown) + '</pre>';
@@ -2587,17 +2674,42 @@ window.setDensity = function(density) {
   try { saveSetting('density', d); } catch (e) { /* 持久化失败不阻断即时生效 */ }
 };
 
+// ── V6.7 B1：偏好恢复的失败必须是「什么都不做」，不能是「按默认值覆写权威值」 ──
+// 修复前的链路（2026-09-12 真机 + 实机 localStorage 双向坐实）：
+//   ① page-settings.js 的 DOMContentLoaded 在**登录之前**调本函数；
+//   ② `settingsControl:listPreferences` 第一行是 ctx.requireAuth() → 未登录必返回 {ok:false,…}；
+//   ③ 旧兜底 `(sResult || {})` 落到**错误对象本身**（不是空对象），s.theme 为 undefined；
+//   ④ 于是按 'dark' 走，并且**把 localStorage.__theme_hint 覆写成 'dark'**，
+//      把用户上次选的浅色提示抹掉；`__lang_hint` 同理被无条件写成 'zh'（英文用户被打回中文）。
+//   ⑤ submitAuth() 登录成功后**从不重读偏好**，于是主题/语言/字号/密度/侧边栏六项全部失效。
+// 实机 LevelDB 里 __theme_hint 的写入序列因此呈严格 dark→light→dark→light 交替。
+// 现在：读不到权威偏好就**原样保留冷启动预判脚本已经应用的外观**，一个字节都不回写。
+function _prefsFromResult(sResult) {
+  if (sResult && sResult.ok === true && sResult.data && typeof sResult.data === 'object') return sResult.data;
+  if (sResult && sResult.ok === false) return null;                 // 明确失败：调用方必须走降级分支
+  if (sResult && typeof sResult === 'object' && !('ok' in sResult)) return sResult; // 旧式裸对象 handler
+  return null;
+}
+
 async function applyStoredSettings() {
   try {
     var sResult = await window.api.settingsControl.listPreferences();
-    var s = (sResult && sResult.ok && sResult.data) ? sResult.data : (sResult || {});
+    var s = _prefsFromResult(sResult);
+    if (!s) {
+      // 未登录（冷启动首屏）或 IPC 失败：保持预判脚本的外观，等 submitAuth() 成功后再调一次本函数。
+      // 绝不在这里 applyTheme(默认) / 写 localStorage —— 那正是"每次启动把权威值抹掉"的根因。
+      if (sResult && sResult.ok === false && sResult.errorCode && sResult.errorCode !== 'INVALID_PARAM') {
+        console.warn('[prefs] 读取界面偏好失败，保持当前外观：' + (sResult.errorCode || '') + ' ' + (sResult.errorMsg || ''));
+      }
+      return false;
+    }
     if (s) {
       // 存量迁移：eye-care 已废弃，自动降级为 dark（不回写存储，下次手动设置时覆盖）
       var storedTheme = s.theme || 'dark';
       if (storedTheme === 'eye-care') storedTheme = 'dark';
       applyTheme(storedTheme);
-      // 冷启动防闪：把权威主题同步回 localStorage hint，保证下次启动 index.html 预判脚本判断正确
-      // （hint 此前仅在 setTheme 时写入，存量/未手动切换过的用户 hint 缺失会导致先暗后亮闪烁）
+      // 冷启动防闪：把权威主题同步回 localStorage hint，保证下次启动 index.html 预判脚本判断正确。
+      // 只有在**确实拿到了权威偏好**时才写（见上方早退分支）。
       try { localStorage.setItem('__theme_hint', storedTheme); } catch (_e) { /* ignore */ }
       // i18n：以 app_settings.ui_language 为权威值同步语言（localStorage hint 已在 i18n.js 冷启动预读）
       try {
@@ -2636,7 +2748,7 @@ async function applyStoredSettings() {
             window.api.orchestrator.getStatus(),
             new Promise(function(_, rej) { setTimeout(function() { rej(new Error('timeout')); }, 3000); })
           ]);
-          var rd = rs && (rs.data || rs);
+          var rd = gwUnwrap(rs, null);
           if (rd && rd.effective_policy) {
             applyRoutingMode(rd.effective_policy, !!rd.local_available);
           }
@@ -2650,9 +2762,14 @@ async function applyStoredSettings() {
         taskListFilter.pageSize = ps;
         if (typeof _feedbackFilter !== 'undefined') _feedbackFilter.pageSize = ps;
       }
+      // V6.7 B1：侧边栏折叠与上面几项同属"界面偏好"，必须走同一个恢复入口、同一个时机。
+      try { await restoreSidebarState(); } catch (_e) { /* 不阻断其余偏好 */ }
+      return true;
     }
-  } catch (e) { /* ignore */ }
+  } catch (e) { console.warn('[prefs] 应用界面偏好时异常（保持当前外观）：' + ((e && e.message) || e)); }
+  return false;
 }
+window.applyStoredSettings = applyStoredSettings;
 
 // ── Phase 8 统一路由模式（替代旧的 online/offline 二元切换）────────────────────
 // 2026-06-09：运行模式收紧到任务级——本顶栏开关现仅作为"未锁定任务"的全局默认值，
@@ -2826,7 +2943,8 @@ window.cycleRoutingMode = async function() {
   var localAvailable = false;
   try {
     var s = await window.api.orchestrator.getStatus();
-    localAvailable = (s && (s.data || s)) ? !!(s.data || s).local_available : false;
+    var _st = gwUnwrap(s, null);
+    localAvailable = !!(_st && _st.local_available);
   } catch (e) { /* ignore */ }
 
   if (!localAvailable) {
@@ -2876,16 +2994,19 @@ window.toggleSidebar = function() {
 };
 
 // 启动时恢复折叠状态
-(async function restoreSidebarState() {
+// V6.7 B1：原为模块加载即执行的 IIFE，在登录前跑、`getPreference` 需鉴权必然失败，
+// 而全仓库只此一处调用 → 侧边栏折叠状态从来没有被恢复过。现改为具名函数，
+// 由 applyStoredSettings() 统一在「确实拿到权威偏好之后」调用（登录后也会再跑一次）。
+async function restoreSidebarState() {
   try {
     var vResult = await window.api.settingsControl.getPreference('sidebar_collapsed');
-    var v = vResult && vResult.ok ? vResult.data : vResult;
-    if (v === '1') {
-      var app = document.getElementById('app');
-      if (app) app.classList.add('sidebar-collapsed');
-    }
-  } catch(e) {}
-})();
+    if (!vResult || vResult.ok !== true) return;      // 失败就保持现状，不按默认值覆写
+    var app = document.getElementById('app');
+    if (!app) return;
+    app.classList.toggle('sidebar-collapsed', vResult.data === '1');
+  } catch (e) { /* 保持现状 */ }
+}
+window.restoreSidebarState = restoreSidebarState;
 
 // ── 动态分页大小计算（让表格刚好填满可视区域，不出现滚动条）───────────────────
 /**

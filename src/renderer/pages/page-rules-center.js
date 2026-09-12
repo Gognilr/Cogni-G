@@ -638,7 +638,7 @@ window.importConstraintRules = async function() {
         '<div class="alert alert-error" style="margin-top:12px">' +
           escapeHtml(t('共 {total} 行，发现 {errors} 个错误，未写入任何规则。', { total: preview.total_rows || 0, errors: errors.length })) +
         '</div>' +
-        '<div class="table-scroll" style="max-height:320px"><table class="data-table"><thead><tr><th>' + t('行号') +
+        '<div class="table-scroll" style="max-height:320px"><table class="data-table"><thead><tr><th class="col-num">' + t('行号') +
         '</th><th>' + t('规则编码') + '</th><th>' + t('错误原因') + '</th></tr></thead><tbody>' + errorRows + '</tbody></table></div>';
       showModal(t('导入校验未通过'), errorBody,
         '<button class="btn btn-primary" ' + gwAction('rules.closeModal') + '>' + t('关闭') + '</button>');
@@ -1336,7 +1336,7 @@ async function _loadIndustrialLimitsTable() {
       var meanV = ((row.max_value + row.min_value) / 2).toFixed(4);
       var rowStyle = row.enabled === 0 ? ' style="opacity:0.5"' : '';
       return '<tr' + rowStyle + '>' +
-        '<td class="mono-num text-xs" style="color:var(--accent)">' + escapeHtml(row.param_code) + '</td>' +
+        '<td class="mono text-xs" style="color:var(--accent)">' + escapeHtml(row.param_code) + '</td>' +
         '<td>' + escapeHtml(row.param_name) + '</td>' +
         '<td class="mono-num" style="text-align:right">' + escapeHtml(row.min_value) + '</td>' +
         '<td class="mono-num" style="text-align:right">' + escapeHtml(row.max_value) + '</td>' +

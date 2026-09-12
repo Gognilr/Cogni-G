@@ -1,0 +1,165 @@
+只显示 field_code、同行没有人语名的渲染点: 37
+
+src/renderer/pages/data-gateway/pipeline-batch-assembly.js:255  return '<tr><td class="mono">' + escapeHtml(l.id) + '</td><td>' + escapeHtml(l.field_code || '-') + '</td>' +
+src/renderer/pages/data-gateway/source-onboarding-studio.js:605  '<td class="mono">' + escapeHtml(row.field_code) + '</td>' +
+src/renderer/pages/page-audit-center.js:544  var meta = escapeHtml(f.field_code) + (catRaw ? (' · ' + escapeHtml(catRaw)) : '');
+src/renderer/pages/page-audit-center.js:682  '<td style="font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))">' + escapeHtml(f.field_code) + disabledTag + '<
+src/renderer/pages/page-audit-center.js:1588  escapeHtml(r.target_field_code || r.rule_code || '-') +
+src/renderer/pages/page-audit-center.js:1834  '<div class="form-group"><label class="form-label">' + t('字段编码') + '</label><input class="form-input" id="edFieldCode" value="' + 
+src/renderer/pages/page-backup.js:341  '<span style="font-family:var(--font-mono)">' + escapeHtml(c.field_code) + '</span>' +
+src/renderer/pages/page-data-gateway.js:1118  return '<tr data-fieldcode="' + escapeHtml(m.field_code) + '">' +
+src/renderer/pages/page-data-gateway.js:1536  return '<option value="' + escapeHtml(f.field_code) + '" data-from="' + escapeHtml(f.time_from) + '" data-to="' + escapeHtml(f.tim
+src/renderer/pages/page-data-gateway.js:1829  return '<option value="' + escapeHtml(f.field_code) + '">' +
+src/renderer/pages/page-data-gateway.js:1921  '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(rep.field_code) + '</span></td>
+src/renderer/pages/page-data-gateway.js:2452  '<td style="padding:5px 8px;font-family:var(--font-mono);font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + e
+src/renderer/pages/page-data-gateway.js:2640  opts += '<option value="' + escapeHtml(f.field_code) + '"' + (f.field_code === sel ? ' selected' : '') + '>' +
+src/renderer/pages/page-data-gateway.js:3317  '<td style="' + cell + '">' + escapeHtml(e.field_code || '—') + '</td>' +
+src/renderer/pages/page-decision-center.js:1043  var _tipAttr = ' title="' + escapeHtml(String(ef.field_code || '') + (ef.note ? '：' + ef.note : '')) + '"';
+src/renderer/pages/page-economics-center.js:216  '<td class="mono-num text-xs">' + escapeHtml(line.field_code || '—') + ' ' + _evidenceBadge + '</td>' +
+src/renderer/pages/page-economics-center.js:850  '<td class="mono-num text-xs">' + escapeHtml(line.field_code || '-') + '</td>' +
+src/renderer/pages/page-economics-center.js:1588  return '<option value="' + escapeHtml(f.field_code) + '"' + (f.field_code === selectedCode ? ' selected' : '') + '>' +
+src/renderer/pages/page-feedback-center.js:366  '<div><div style="font-weight:600">' + escapeHtml(rec.action_target_name || rec.action_target_code || t('未命名建议')) + '</div>' +
+src/renderer/pages/page-ml-monitor.js:783  html += '<option value="' + escapeHtml(f.field_code) + '">' +
+src/renderer/pages/page-ml-monitor.js:3582  '<code style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(r.feature_code) + '</code>' +
+src/renderer/pages/page-ml-monitor.js:4698  '<input type="number" step="any" class="gw-input mlValTargetInput" data-target="' + escapeHtml(f.field_code) + '" style="width:110
+src/renderer/pages/page-process-graph.js:874  return '<tr><td>' + escapeHtml(String(flag.field_code || '')) + '</td><td>' + escapeHtml(String(flag.quality_type || '')) + '</td>
+src/renderer/pages/page-process-graph.js:882  return '<tr><td>' + escapeHtml(String(point.field_code || '')) + '</td><td>' + _pgReplayCell(point.adjustment) + '</td><td>' + _pg
+src/renderer/pages/page-process-graph.js:886  return '<tr><td>' + escapeHtml(String(point.field_code || '')) + '</td><td>' + _pgReplayCell(point.value) + '</td><td>' + _pgRepla
+src/renderer/pages/page-process-graph.js:1163  return '<tr><td>' + escapeHtml(field.field_code) + '</td><td>' + escapeHtml(field.role || '—') + '</td><td>' +
+src/renderer/pages/page-process-graph.js:3811  '<span class="pg-metric-code">' + escapeHtml(m.field_code) + '</span>' +
+src/renderer/pages/page-process-graph.js:4432  escapeHtml(f.field_code) +
+src/renderer/pages/page-process-graph.js:4880  opts += '<option value="' + escapeHtml(f.field_code) + '"' + (f.field_code === currentCode ? ' selected' : '') + '>' + escapeHtml(
+src/renderer/pages/page-process-graph.js:6046  '<td style="padding:3px 5px;font-family:var(--font-mono,monospace);font-size:calc(10px * var(--font-scale));color:var(--color-text
+src/renderer/pages/page-process-graph.js:6232  '<td style="padding:3px 5px;font-family:var(--font-mono,monospace);font-size:calc(10px * var(--font-scale));color:var(--color-text
+src/renderer/pages/page-process-graph.js:6362  '<td style="padding:4px 5px;font-family:var(--font-mono,monospace);font-size:calc(10px * var(--font-scale));color:var(--color-text
+src/renderer/pages/page-process-graph.js:6443  ? _pgDictLabel(t('编码（不可修改）')) + '<input class="form-input" id="pgDictFldCode" value="' + escapeHtml(e.field_code) + '" readonly st
+src/renderer/pages/page-scaleup-center.js:752  '<input type="number" class="form-input" data-fc="' + escapeHtml(f.field_code) + '"' +
+src/renderer/pages/page-task-data-editor.js:2587  '<td class="mono" style="text-align:left">' + escapeHtml(f.field_code) + '</td>' +
+src/renderer/pages/page-task-data-editor.js:4074  '<span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(c.field_code) + '</span></td>' +
+src/renderer/pages/page-task-data-editor.js:4346  '<br><span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(v.field_match.field_code) + '</sp
+
+================ 裸 gw-tag（无 tag-* 变体）================
+     15 src/renderer/pages/page-scaleup-center.js
+      8 src/renderer/pages/page-process-graph.js
+      3 src/renderer/pages/page-task-data-editor.js
+      3 src/renderer/pages/page-data-gateway.js
+      3 src/renderer/pages/page-case-review.js
+      2 src/renderer/pages/page-economics-center.js
+      1 src/renderer/pages/page-experience-center.js
+      1 src/renderer/pages/ml-monitor/diagnosis-tab.js
+      1 src/renderer/pages/evidence-drawer.js
+      1 src/renderer/pages/data-gateway/source-onboarding-studio.js
+      1 src/renderer/pages/data-gateway/pipeline-shell.js
+      1 src/renderer/pages/data-gateway/pipeline-batch-list.js
+      1 src/renderer/pages/data-gateway/operator-import-panel.js
+
+================ 未映射审计动作码（源码粗扫）================
+ACCESS_SCOPE_GRANTED
+ACCESS_SCOPE_REVOKED
+BACKUP_HISTORY_CLEARED
+BACKUP_PASSWORD_LEGACY_MIGRATED
+BACKUP_POLICY_UPDATED
+BACKUP_RESTORE_PREFLIGHT
+BATCH_QUALITY_EVENTS_BOUND
+BATCH_QUALITY_EVENTS_RESOLVED
+C5_OUTBOUND_CONTEXT_BLOCKED
+C5_OUTBOUND_CONTEXT_COMPILATION_FAILED
+C5_RESPONSE_EVIDENCE_BLOCKED
+CANDIDATE_ADMISSION_RECORDED
+CASE_REVIEW_MARKED_GOLDEN
+COLLAB_PACK_EXPORTED
+COLLAB_PACK_IMPORTED
+CONSTRAINT_RULES_IMPORT_VALIDATION_FAILED
+CONSTRAINT_RULE_CREATED
+CONSTRAINT_RULE_DRAFT_IGNORED
+CONSTRAINT_RULE_UPDATED
+CORPUS_EXPORTED_DPO
+CORPUS_EXPORTED_SFT
+CORPUS_QUALITY_RECALCULATED
+CORPUS_QUALITY_WEIGHTS_UPDATED
+DAG_TOPOLOGY_FUSION_UPDATED
+DATA_QUALITY_EVENTS_RESOLVED
+DECISION_RECEIPT_SEALED
+DESENSITIZATION_CONFIG_INVALID
+DP_BUDGET_LIMIT_UPDATED
+ECONOMIC_RESULT_LAYER_RECORDED
+ECON_CONVERSION_FORMULA_APPROVED
+ECON_FIELD_CONFIDENTIAL_MARKED
+EQUIPMENT_HEALTH_EVIDENCE_RECORDED
+EXPRESSION_RULE_DELETED
+FIELD_CLASSIFICATION_DELETED
+FIELD_CLASSIFICATION_TOGGLED
+GOVERNANCE_ACCESS_GRANTED
+GOVERNANCE_ACCESS_REVOKED
+GRAPH_QUERY_FAILED
+HANDOVER_FACTS_IMPORTED
+INDUSTRIAL_LIMIT_UPDATED
+INITIAL_ADMIN_CREATED
+LAB_REPORT_WRITE_HISTORIAN
+LAB_REPORT_WRITE_TASK
+LIMS_FILE_IMPORT
+MAPPING_BACKFILL_COMPLETED
+MAPPING_EXCEPTION_ASSIGNED
+MAPPING_EXCEPTION_MATERIALIZED
+MAPPING_EXCEPTION_RULE_APPROVED
+MAPPING_EXCEPTION_RULE_PROPOSED
+MAPPING_EXCEPTION_SUBMITTED
+MAPPING_RECEIPT_FROZEN
+ML_CHAMPION_DECISION_RECORDED
+ML_DISCOVERED_FORMULA_TO_KNOWLEDGE
+ML_EXPERIMENT_PLAN_EXPORTED
+ML_MODEL_APPROVED
+ML_MODEL_CARD_GENERATED
+ML_MODEL_INDUSTRIAL_VALIDATION_RECORDED
+ML_MODEL_REGISTERED
+ML_MODEL_VALIDATED
+ML_PREDICT_SKIPPED_NO_PROCESS
+MODEL_PROVIDER_ACTIVATED
+MODEL_QUALIFICATION_ASSESSED
+MODEL_VALIDATION_RUN_RECORDED
+MULTI_MODEL_DISPATCH_STARTED
+NODE_CODE_RULE_UPDATED
+OFFLINE_IMPORT_REJECTED
+OFFLINE_IMPORT_VERIFIED
+OUTBOUND_APPROVAL_CONSUMED
+OUTBOUND_APPROVAL_CONSUME_FAILED
+OUTBOUND_APPROVAL_CREATE_FAILED
+OUTBOUND_BUDGET_EXCEEDED
+OUTBOUND_CANARY_MODE_UPDATED
+OWN_PASSWORD_CHANGED
+PLANT_CALENDAR_UPSERTED
+PREDICTION_OBSERVATION_ACTUAL_RECORDED
+PREDICTION_OBSERVATION_RECORDED
+PRODUCTION_BATCH_ASSEMBLY_CONFIRMED
+PRODUCTION_BATCH_CONFIRMED
+PRODUCTION_BATCH_DRAFT_UPDATED
+PRODUCTION_BATCH_TASK_ASSIGNED
+PRODUCTION_BATCH_TASK_CREATED
+PRODUCTION_DEGRADED_RECOMMENDATION_BLOCKED
+PRODUCTION_EVIDENCE_SNAPSHOT_AUTOPUBLISHED
+PRODUCTION_EVIDENCE_SNAPSHOT_CREATED
+PRODUCTION_EVIDENCE_SNAPSHOT_V2_PUBLISHED
+PRODUCTION_OOD_RECOMMENDATION_BLOCKED
+PROTECTED_SECRET_ROTATED
+RECOMMENDATION_ACTION_PACKAGE_RECORDED
+RECOMMENDATION_DIRECTION_VS_CURRENT_VALUE_CONFLICT
+RECOMMENDATION_EFFECTIVENESS_RECORDED
+RECOMMENDATION_MAX_STEP_BASELINE_MISSING
+RECOMMENDATION_MAX_STEP_CLIPPED
+RECOMMENDATION_NON_MV_FILTERED
+RECONCILIATION_EXECUTED
+RECONCILIATION_MODEL_APPROVED
+SOURCE_MAPPING_REVISION_PUBLISHED
+SOURCE_PROFILE_DISABLED
+SOURCE_PROFILE_DRAFT_SAVED
+SOURCE_PROFILE_PUBLISHED
+TRAINING_ADMISSION_APPROVED
+USER_CREATED
+USER_PASSWORD_RESET
+USER_UPDATED
+V65_SYNTHETIC_DEMO_ECON_AUDIT
+capability_request_approved
+entity_access_admin_bypass
+entity_access_refused
+execution_feedback_submitted
+production_batch_scope_admin_bypass

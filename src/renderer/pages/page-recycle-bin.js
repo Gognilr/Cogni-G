@@ -74,12 +74,12 @@ async function _renderRecycleBinList() {
       var preTag = taskStatusTags[preStatus] || 'tag-draft';
       var typeLabel = window.t(taskTypeLabels[t.task_type] || t.task_type);
       html += '<tr>' +
-        '<td class="mono-num text-xs">' + escapeHtml(t.task_code) + '</td>' +
+        '<td class="mono text-xs">' + escapeHtml(t.task_code) + '</td>' +
         '<td>' + escapeHtml(t.task_name) + '</td>' +
         '<td><span class="tag tag-ready">' + escapeHtml(typeLabel) + '</span></td>' +
         '<td><span class="tag ' + preTag + '">' + escapeHtml(preLabel) + '</span></td>' +
         '<td>' + escapeHtml(t.creator_name || '') + '</td>' +
-        '<td class="mono-num text-xs">' + formatDate(t.archived_at || t.updated_at) + '</td>' +
+        '<td class="mono text-xs">' + formatDate(t.archived_at || t.updated_at) + '</td>' +
         '<td style="white-space:nowrap">' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('recycle.restore', t.id, t.task_code) + '>' + window.t('恢复') + '</button> ' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('recycle.viewDetail', t.id) + ' style="margin-left:4px">' + window.t('详情') + '</button> ' +
