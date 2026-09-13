@@ -26,8 +26,13 @@ async function runOne(dbPath) {
   const keyCounts = {
     historian: Number(db.prepare("SELECT COUNT(*) n FROM historian_samples WHERE batch_id IN (SELECT batch_id FROM historian_import_batches WHERE source_declared_by='V65_SYNTHETIC_DEMO')").get().n),
     batches: Number(db.prepare("SELECT COUNT(*) n FROM production_batches WHERE source_system='V65_SYNTHETIC_DEMO'").get().n),
-    tasks: Number(db.prepare("SELECT COUNT(*) n FROM analysis_tasks WHERE target_summary LIKE 'V65_SYNTHETIC_DEMO：%'").get().n),
-    feedbacks: Number(db.prepare("SELECT COUNT(*) n FROM execution_feedbacks WHERE feedback_user='V65_SYNTHETIC_DEMO'").get().n),
+    // V6.7 H2：同上——`target_summary` 是任务列表里人会读的一句话，前缀已改人话；
+    // 计数改认血缘列 `data_origin`，与改文案解耦。
+    tasks: Number(db.prepare("SELECT COUNT(*) n FROM analysis_tasks WHERE data_origin='SYNTHETIC_DEMO'").get().n),
+    // V6.7 H2：口径由「显示名字面量」改为**结构化血缘列** `data_origin`。
+    // `feedback_user` 是人会读的「谁反馈的」列，已从内部标记改成「演示种子账号」；
+    // 守「演示数据落库量」这个能力就该认血缘列，不该认某一句显示文案（改文案不该让门变红）。
+    feedbacks: Number(db.prepare("SELECT COUNT(*) n FROM execution_feedbacks WHERE data_origin='SYNTHETIC_DEMO'").get().n),
     predictions: Number(db.prepare("SELECT COUNT(*) n FROM prediction_observations WHERE id LIKE 'V65_SYNTHETIC_DEMO-PRED-%'").get().n),
   };
   database.closeDatabase();

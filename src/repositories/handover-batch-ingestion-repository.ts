@@ -277,13 +277,38 @@ export class HandoverBatchIngestionRepository {
     }, this.database);
   }
 
-  applyMaterial(fact: MaterialLotFact, source: ControlledFactSourceDeclaration, now: string): ControlledFactPlanAction {
+  /**
+   * V6.7 J26：受控事实（模板 02/05/06）落库时**血缘来源从所属导入回执继承**。
+   *
+   * 与 J14 完全同型：列建好了、渲染层也在读，但这条链上没有任何写入方写过它——
+   * 首客真机导入的 4 个生产批次与 4 个生产周期窗全是列默认值 `LEGACY_EXISTING`
+   *（"来源不明的历史遗留"），而它们恰恰经过了模板识别、表头签名、示例行剔除、
+   * 计划哈希与幂等回执的完整受控链，是证据最充分的一类数据。
+   *
+   * 写法沿用 J14 的结论：**不在每个 INSERT 里抄字面量**（抄的迟早与回执分家），
+   * 而是用子查询从回执继承；老库缺列时整段退化为不写，绝不因血缘缺失让导入失败。
+   */
+  private originColumn(table: string): { col: string; expr: string } {
+    // 两侧都要有列才写：事实表有、回执表没有时，子查询会直接抛 no such column，
+    // 那等于血缘没配齐就不让导入——本仓库在迁移上刚栽过这种 fail-closed（见记忆：
+    // 迁移不得依赖可选旧列）。缺任一侧就整段不写，让列默认值生效。
+    const hasColumn = (name: string): boolean => (this.database.prepare(`PRAGMA table_info(${name})`)
+      .all() as Array<{ name: string }>).some(column => column.name === 'data_origin');
+    if (!hasColumn(table) || !hasColumn('historian_import_batches')) return { col: '', expr: '' };
+    return {
+      col: ',data_origin',
+      expr: ",COALESCE((SELECT data_origin FROM historian_import_batches WHERE batch_id=?), 'LEGACY_EXISTING')",
+    };
+  }
+
+  applyMaterial(fact: MaterialLotFact, source: ControlledFactSourceDeclaration, now: string, receiptId: number): ControlledFactPlanAction {
     const plan = this.planMaterial(fact, source);
     if (plan.action === 'CREATE') {
+      const lotOrigin = this.originColumn('material_lots');
       this.database.prepare(`INSERT INTO material_lots
         (id,material_code,material_name,supplier_id,supplier_lot_no,received_at,quantity,quantity_unit,
-         storage_location,source_system,source_record_id,quality_grade,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+         storage_location,source_system,source_record_id,quality_grade,created_at${lotOrigin.col})
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?${lotOrigin.expr})`).run(
         fact.materialLotId,
         fact.purchaseBatchNo,
         fact.materialName,
@@ -297,6 +322,7 @@ export class HandoverBatchIngestionRepository {
         fact.purchaseBatchNo,
         null,
         now,
+        ...(lotOrigin.col ? [receiptId] : []),
       );
     }
     return plan.action;
@@ -306,6 +332,7 @@ export class HandoverBatchIngestionRepository {
     fact: OperationCycleFact,
     source: ControlledFactSourceDeclaration,
     now: string,
+    receiptId: number,
     correction?: ControlledDraftCorrection,
   ): ControlledFactPlanAction {
     const plan = this.planCycle(fact, source, correction);
@@ -313,10 +340,11 @@ export class HandoverBatchIngestionRepository {
     const existingBatch = this.database.prepare('SELECT * FROM production_batches WHERE id=?')
       .get(batchId) as ProductionBatchRow | undefined;
     if (!existingBatch) {
+      const cycleBatchOrigin = this.originColumn('production_batches');
       this.database.prepare(`INSERT INTO production_batches
         (id,process_code,batch_type,batch_no,parent_batch_id,start_time,end_time,status,product_code,
-         source_system,source_record_id,data_quality_grade,locked_at,locked_by,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+         source_system,source_record_id,data_quality_grade,locked_at,locked_by,created_at,updated_at${cycleBatchOrigin.col})
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?${cycleBatchOrigin.expr})`).run(
         batchId,
         fact.processCode,
         cycleBatchType(fact.cycleType),
@@ -333,6 +361,7 @@ export class HandoverBatchIngestionRepository {
         null,
         now,
         now,
+        ...(cycleBatchOrigin.col ? [receiptId] : []),
       );
     } else if (plan.action === 'UPDATE_DRAFT' && correction) {
       const changed = this.database.prepare(`UPDATE production_batches
@@ -357,10 +386,11 @@ export class HandoverBatchIngestionRepository {
     const existingWindow = this.database.prepare('SELECT * FROM batch_process_windows WHERE id=?')
       .get(fact.processWindowId) as ProcessWindowRow | undefined;
     if (!existingWindow) {
+      const windowOrigin = this.originColumn('batch_process_windows');
       this.database.prepare(`INSERT INTO batch_process_windows
         (id,batch_id,process_code,equipment_node_id,window_start,window_end,window_type,
-         steady_state_window_id,confidence,alignment_method,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
+         steady_state_window_id,confidence,alignment_method,created_at${windowOrigin.col})
+        VALUES (?,?,?,?,?,?,?,?,?,?,?${windowOrigin.expr})`).run(
         fact.processWindowId,
         batchId,
         fact.processCode,
@@ -372,6 +402,7 @@ export class HandoverBatchIngestionRepository {
         1,
         'CONTROLLED_TEMPLATE_05',
         now,
+        ...(windowOrigin.col ? [receiptId] : []),
       );
     } else if (plan.action === 'UPDATE_DRAFT') {
       this.database.prepare(`UPDATE batch_process_windows
@@ -395,6 +426,7 @@ export class HandoverBatchIngestionRepository {
     fact: BatchLinkFact,
     source: ControlledFactSourceDeclaration,
     now: string,
+    receiptId: number,
     correction?: ControlledDraftCorrection,
   ): ControlledFactPlanAction {
     const plan = this.planBatchLink(fact, source, correction);
@@ -429,6 +461,7 @@ export class HandoverBatchIngestionRepository {
     } else {
       rootId = stableProductionBatchId(fact.processCode, fact.greenBatchNo);
       this.insertProductionBatch({
+        receiptId,
         id: rootId,
         processCode: fact.processCode,
         batchType: 'green_coke',
@@ -447,6 +480,7 @@ export class HandoverBatchIngestionRepository {
       const existing = this.productionByBatchNo(fact.calcinedBatchNo);
       if (!existing) {
         this.insertProductionBatch({
+          receiptId,
           id,
           processCode: fact.processCode,
           batchType: 'calcined_coke',
@@ -478,6 +512,7 @@ export class HandoverBatchIngestionRepository {
       const existing = this.productionByBatchNo(fact.productBatchNo);
       if (!existing) {
         this.insertProductionBatch({
+          receiptId,
           id,
           processCode: fact.processCode,
           batchType: 'product',
@@ -608,6 +643,8 @@ export class HandoverBatchIngestionRepository {
   }
 
   private insertProductionBatch(input: {
+    /** V6.7 J26：血缘来源从所属回执继承。 */
+    receiptId: number;
     id: string;
     processCode: string;
     batchType: string;
@@ -620,10 +657,11 @@ export class HandoverBatchIngestionRepository {
     sourceRecordId: string;
     now: string;
   }): void {
+    const origin = this.originColumn('production_batches');
     this.database.prepare(`INSERT INTO production_batches
       (id,process_code,batch_type,batch_no,parent_batch_id,start_time,end_time,status,product_code,
-       source_system,source_record_id,data_quality_grade,locked_at,locked_by,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+       source_system,source_record_id,data_quality_grade,locked_at,locked_by,created_at,updated_at${origin.col})
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?${origin.expr})`).run(
       input.id,
       input.processCode,
       input.batchType,
@@ -640,6 +678,7 @@ export class HandoverBatchIngestionRepository {
       null,
       input.now,
       input.now,
+      ...(origin.col ? [input.receiptId] : []),
     );
   }
 

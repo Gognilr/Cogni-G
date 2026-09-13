@@ -74,10 +74,17 @@ function getObservationStatements(db: Database.Database): ObservationStatements 
        WHERE field_code = ? AND sampled_at = ? AND incoming_value = ?
          AND incoming_batch = ? AND status = 'OPEN'
     `),
+    // V6.7 J14：血缘来源**从批次继承**，不在这里写字面量。
+    // "这批数据是什么来源"是回执的属性而不是每一行的属性；让投影去抄一份字面量，
+    // 迟早和回执分家（本仓库在映射签名上刚犯过同型错误，见 K12）。
+    // 子查询取不到时退回列默认值，绝不因血缘缺失而让导入失败。
     upsertSample: db.prepare(`
-      INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)
+      INSERT INTO historian_samples (batch_id, field_code, sampled_at, value, data_origin)
+      VALUES (?, ?, ?, ?,
+        COALESCE((SELECT data_origin FROM historian_import_batches WHERE batch_id = ?), 'LEGACY_EXISTING'))
        ON CONFLICT(field_code, sampled_at)
-       DO UPDATE SET batch_id = excluded.batch_id, value = excluded.value
+       DO UPDATE SET batch_id = excluded.batch_id, value = excluded.value,
+                     data_origin = excluded.data_origin
     `),
     findExistingBatch: db.prepare(
       'SELECT batch_id FROM historian_observation_sources WHERE observation_id = ? ORDER BY id LIMIT 1',
@@ -118,7 +125,8 @@ export function ingestObservations(
       // 全新观测：建 canonical + 来源 + 兼容投影。
       const obsId = insertObs.run(row.fieldCode, row.sampledAt, row.value).lastInsertRowid as number;
       insertSource.run(obsId, batchId);
-      upsertSample.run(batchId, row.fieldCode, row.sampledAt, row.value);
+      // 末尾再传一次 batchId：血缘来源由子查询从该回执继承（见 upsertSample 定义）。
+      upsertSample.run(batchId, row.fieldCode, row.sampledAt, row.value, batchId);
       result.created++;
       result.sourcesAdded++;
       continue;

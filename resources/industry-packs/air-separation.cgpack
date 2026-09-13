@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "air_separation",
-    "created_at": "2026-08-07T14:44:13.404Z"
+    "created_at": "2026-09-13T09:42:08.378Z"
   },
   "payload": {
     "equipment_classes": [
@@ -116,6 +116,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-ASU-AIR",
+        "graph_node_code": "F-01",
         "material_name": "大气",
         "material_category": "气体原料",
         "default_unit": "Nm³",
@@ -147,6 +148,7 @@
     "product_defs": [
       {
         "product_code": "PROD-ASU-O2",
+        "graph_node_code": "S-01",
         "product_name": "氧气",
         "product_type": "product",
         "default_unit": "Nm³",
@@ -175,6 +177,7 @@
       },
       {
         "product_code": "PROD-ASU-N2",
+        "graph_node_code": "S-02",
         "product_name": "氮气",
         "product_type": "product",
         "default_unit": "Nm³",
@@ -197,6 +200,7 @@
       },
       {
         "product_code": "PROD-ASU-AR",
+        "graph_node_code": "S-03",
         "product_name": "氩气",
         "product_type": "product",
         "default_unit": "Nm³",
@@ -228,7 +232,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0.5,
         "safe_range_max": 0.7,
-        "description": "主空压机出口压力"
+        "description": "主空压机出口压力",
+        "is_steady_key": 1
       },
       {
         "field_code": "asu_mac_outlet_temp",
@@ -239,7 +244,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 30,
         "safe_range_max": 50,
-        "description": "主空压机出口温度"
+        "description": "主空压机出口温度",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_ms_inlet_temp",
@@ -250,7 +256,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 5,
         "safe_range_max": 25,
-        "description": "分子筛纯化器进气温度"
+        "description": "分子筛纯化器进气温度",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_ms_co2_outlet",
@@ -261,7 +268,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 1,
-        "description": "分子筛出口 CO₂ 残余（须＜1ppm 防冻堵）"
+        "description": "分子筛出口 CO₂ 残余（须＜1ppm 防冻堵）",
+        "is_steady_key": 1
       },
       {
         "field_code": "asu_main_he_cold_end_dt",
@@ -272,7 +280,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 1,
         "safe_range_max": 5,
-        "description": "主换热器冷端温差（ΔT），决定冷量利用效率"
+        "description": "主换热器冷端温差（ΔT），决定冷量利用效率",
+        "is_steady_key": 1
       },
       {
         "field_code": "asu_upper_col_pressure",
@@ -283,7 +292,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0.12,
         "safe_range_max": 0.16,
-        "description": "上塔（低压塔）操作压力"
+        "description": "上塔（低压塔）操作压力",
+        "is_steady_key": 1
       },
       {
         "field_code": "asu_lower_col_pressure",
@@ -294,7 +304,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0.5,
         "safe_range_max": 0.6,
-        "description": "下塔（高压塔）操作压力"
+        "description": "下塔（高压塔）操作压力",
+        "is_steady_key": 1
       },
       {
         "field_code": "asu_liquid_level_main_cond",
@@ -305,7 +316,8 @@
         "sensitivity_level": "critical",
         "safe_range_min": 40,
         "safe_range_max": 70,
-        "description": "主冷液位，过低致空侧碳氢浓缩有爆炸风险"
+        "description": "主冷液位，过低致空侧碳氢浓缩有爆炸风险",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_expander_efficiency",
@@ -316,7 +328,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 78,
         "safe_range_max": 90,
-        "description": "透平膨胀机等熵效率"
+        "description": "透平膨胀机等熵效率",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_rm_air_temp",
@@ -327,7 +340,8 @@
         "sensitivity_level": "low",
         "safe_range_min": -30,
         "safe_range_max": 45,
-        "description": "进气大气温度"
+        "description": "进气大气温度",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_rm_air_humidity",
@@ -338,7 +352,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 10,
         "safe_range_max": 100,
-        "description": "大气相对湿度"
+        "description": "大气相对湿度",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_prod_o2_purity",
@@ -349,7 +364,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99.5,
         "safe_range_max": 99.8,
-        "description": "产品氧气纯度"
+        "description": "产品氧气纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_prod_n2_purity",
@@ -360,7 +376,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99.99,
         "safe_range_max": 99.999,
-        "description": "产品氮气纯度"
+        "description": "产品氮气纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_prod_ar_purity",
@@ -371,7 +388,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99.99,
         "safe_range_max": 99.999,
-        "description": "产品氩气纯度"
+        "description": "产品氩气纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_prod_o2_flow",
@@ -382,7 +400,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 5000,
         "safe_range_max": 80000,
-        "description": "氧气产量（装置规模）"
+        "description": "氧气产量（装置规模）",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_specific_power",
@@ -393,7 +412,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.35,
         "safe_range_max": 0.5,
-        "description": "吨氧比电耗，核心能效指标"
+        "description": "吨氧比电耗，核心能效指标",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_raw_rm_asu_air_amount",
@@ -405,7 +425,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_product_prod_asu_o2_amount",
@@ -417,7 +438,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_product_prod_asu_n2_amount",
@@ -429,7 +451,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_product_prod_asu_ar_amount",
@@ -441,7 +464,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_energy_electricity_amount",
@@ -453,7 +477,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_energy_steam_amount",
@@ -465,7 +490,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "asu_energy_fuel_gas_amount",
@@ -477,7 +503,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1064,6 +1091,20 @@
         "parent_stage_code": "ASU-COLD-DIST",
         "equipment_class": null,
         "process_code": "air_separation"
+      },
+      {
+        "node_id": "air_separation-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 580,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "ASU-COMP",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "air_separation"
       }
     ],
     "graph_edges": [
@@ -1154,6 +1195,14 @@
         "edge_type": "energy",
         "medium": "返流冷量回收",
         "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "air_separatione-u01-asu-ms01",
+        "from_node": "air_separation-u01",
+        "to_node": "asu-ms01",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
+        "is_feedback_loop": 0
       }
     ],
     "node_metrics": [
@@ -1251,6 +1300,48 @@
         "node_id": "asu-s03",
         "field_code": "asu_prod_ar_purity",
         "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-f01",
+        "field_code": "asu_raw_rm_asu_air_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-s01",
+        "field_code": "asu_product_prod_asu_o2_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-s02",
+        "field_code": "asu_product_prod_asu_n2_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-s03",
+        "field_code": "asu_product_prod_asu_ar_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "air_separation-u01",
+        "field_code": "asu_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "air_separation-u01",
+        "field_code": "asu_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "air_separation-u01",
+        "field_code": "asu_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1409,5 +1500,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:c11be238246407ccf245f4b83ae50146115dc59e53de60d46358c7714f6eafc1"
+  "sha256": "semantic-sha256:v1:pack.content:3747ab7a3d3f1b6889a5a4d22f0d8da173b93eb134d58608682e985c0cdf6f31"
 }

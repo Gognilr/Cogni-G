@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "chlor_alkali",
-    "created_at": "2026-08-07T14:44:13.398Z"
+    "created_at": "2026-09-13T09:42:08.372Z"
   },
   "payload": {
     "equipment_classes": [
@@ -157,6 +157,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-CA-SALT",
+        "graph_node_code": "F-01",
         "material_name": "精制食盐",
         "material_category": "固体原料",
         "default_unit": "t",
@@ -186,6 +187,7 @@
       },
       {
         "material_code": "RM-CA-POWER",
+        "graph_node_code": "E-101",
         "material_name": "直流电",
         "material_category": "公用工程",
         "default_unit": "kWh",
@@ -211,6 +213,7 @@
     "product_defs": [
       {
         "product_code": "PROD-CA-NAOH",
+        "graph_node_code": "S-01",
         "product_name": "液碱（32%/50%）",
         "product_type": "product",
         "default_unit": "t",
@@ -233,6 +236,7 @@
       },
       {
         "product_code": "PROD-CA-CL2",
+        "graph_node_code": "S-02",
         "product_name": "液氯/氯气",
         "product_type": "product",
         "default_unit": "t",
@@ -255,6 +259,7 @@
       },
       {
         "product_code": "PROD-CA-HCL",
+        "graph_node_code": "S-03",
         "product_name": "盐酸",
         "product_type": "product",
         "default_unit": "t",
@@ -277,6 +282,7 @@
       },
       {
         "product_code": "PROD-CA-H2",
+        "graph_node_code": "S-04",
         "product_name": "副产氢气",
         "product_type": "product",
         "default_unit": "Nm³",
@@ -308,7 +314,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 3,
         "safe_range_max": 3.6,
-        "description": "离子膜电解槽单槽电压，影响能耗与产能"
+        "description": "离子膜电解槽单槽电压，影响能耗与产能",
+        "is_steady_key": 1
       },
       {
         "field_code": "ca_current_density",
@@ -319,7 +326,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 4,
         "safe_range_max": 7,
-        "description": "电解槽电流密度，决定产量与能效"
+        "description": "电解槽电流密度，决定产量与能效",
+        "is_steady_key": 1
       },
       {
         "field_code": "ca_brine_conc",
@@ -330,7 +338,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 300,
         "safe_range_max": 315,
-        "description": "电解进料精盐水浓度"
+        "description": "电解进料精盐水浓度",
+        "is_steady_key": 1
       },
       {
         "field_code": "ca_cell_temp",
@@ -341,7 +350,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 80,
         "safe_range_max": 90,
-        "description": "电解槽操作温度"
+        "description": "电解槽操作温度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_anolyte_ph",
@@ -352,7 +362,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 2,
         "safe_range_max": 4,
-        "description": "阳极液 pH，维持氯气纯度"
+        "description": "阳极液 pH，维持氯气纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_catholyte_naoh",
@@ -363,7 +374,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 30,
         "safe_range_max": 35,
-        "description": "阴极室出口碱液浓度"
+        "description": "阴极室出口碱液浓度",
+        "is_steady_key": 1
       },
       {
         "field_code": "ca_evap_naoh",
@@ -374,7 +386,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 48,
         "safe_range_max": 50,
-        "description": "蒸发器出口液碱浓度（50%烧碱产品）"
+        "description": "蒸发器出口液碱浓度（50%烧碱产品）",
+        "is_steady_key": 1
       },
       {
         "field_code": "ca_cl2_drying_moisture",
@@ -385,7 +398,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 50,
-        "description": "干燥后氯气含水量"
+        "description": "干燥后氯气含水量",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_rm_nacl_purity",
@@ -396,7 +410,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 99,
         "safe_range_max": 99.9,
-        "description": "精制食盐纯度"
+        "description": "精制食盐纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_rm_brine_ca_mg",
@@ -407,7 +422,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 20,
-        "description": "盐水中钙镁总含量，超标损伤离子膜"
+        "description": "盐水中钙镁总含量，超标损伤离子膜",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_rm_power_dc",
@@ -418,7 +434,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 2000,
         "safe_range_max": 2400,
-        "description": "吨碱直流电耗"
+        "description": "吨碱直流电耗",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_prod_naoh_purity",
@@ -429,7 +446,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 30,
         "safe_range_max": 50,
-        "description": "液碱（32%或50%）产品纯度"
+        "description": "液碱（32%或50%）产品纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_prod_cl2_purity",
@@ -440,7 +458,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 97,
         "safe_range_max": 99.5,
-        "description": "氯气纯度"
+        "description": "氯气纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_prod_h2_purity",
@@ -451,7 +470,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 99,
         "safe_range_max": 99.9,
-        "description": "副产氢气纯度"
+        "description": "副产氢气纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_prod_hcl_conc",
@@ -462,7 +482,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 30,
         "safe_range_max": 36,
-        "description": "合成盐酸浓度"
+        "description": "合成盐酸浓度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_raw_rm_ca_salt_amount",
@@ -474,7 +495,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_raw_rm_ca_power_amount",
@@ -486,7 +508,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_product_prod_ca_naoh_amount",
@@ -498,7 +521,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_product_prod_ca_cl2_amount",
@@ -510,7 +534,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_product_prod_ca_hcl_amount",
@@ -522,7 +547,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_product_prod_ca_h2_amount",
@@ -534,7 +560,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_energy_electricity_amount",
@@ -546,7 +573,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_energy_steam_amount",
@@ -558,7 +586,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ca_energy_fuel_gas_amount",
@@ -570,7 +599,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1197,6 +1227,20 @@
         "parent_stage_code": "CA-BRINE-PURIFY",
         "equipment_class": null,
         "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "chlor_alkali-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 520,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "CA-BRINE",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "chlor_alkali"
       }
     ],
     "graph_edges": [
@@ -1303,6 +1347,14 @@
         "edge_type": "material",
         "medium": "50%液碱",
         "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "chlor_alkalie-u01-ca-e101",
+        "from_node": "chlor_alkali-u01",
+        "to_node": "ca-e101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
+        "is_feedback_loop": 0
       }
     ],
     "node_metrics": [
@@ -1394,6 +1446,60 @@
         "node_id": "ca-s04",
         "field_code": "ca_prod_h2_purity",
         "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-f01",
+        "field_code": "ca_raw_rm_ca_salt_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-e101",
+        "field_code": "ca_raw_rm_ca_power_amount",
+        "sort_order": 6,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-s01",
+        "field_code": "ca_product_prod_ca_naoh_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-s02",
+        "field_code": "ca_product_prod_ca_cl2_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-s03",
+        "field_code": "ca_product_prod_ca_hcl_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-s04",
+        "field_code": "ca_product_prod_ca_h2_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "chlor_alkali-u01",
+        "field_code": "ca_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "chlor_alkali-u01",
+        "field_code": "ca_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "chlor_alkali-u01",
+        "field_code": "ca_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1576,5 +1682,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:c3b6ea445d3e24fe33307a8eb1b71d9e46681ff7c80e342eedf8354f449eedf6"
+  "sha256": "semantic-sha256:v1:pack.content:1a02c49cf6a19a9a4705be05961a59aca26c91340bd592e9c3920898dab2251a"
 }

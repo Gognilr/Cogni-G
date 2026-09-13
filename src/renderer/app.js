@@ -1112,6 +1112,29 @@ function hideProgress() {
  * @returns {Promise<string|null>}
  */
 async function requestCapabilityToken(op, hint) {
+  // V6.7 K1：弹框**之前**先问后端"这个 op 在当前安全档位下还需要二次验证吗"。
+  //
+  // 只改后端是不够的——K1 首版把判断放在 `CapabilityManager.verify()` 里，后端确实
+  // 放行了，但前端照旧弹密码框，用户体验一点没变（首客验收真机实测撞到过这一幕：
+  // 门全绿、密码框照弹）。判据仍然只在后端一处，前端不做任何本地推断，
+  // 避免两边各写一套迟早跑偏。
+  //
+  // 查询失败一律退回"要验证"：宁可多问一次，也不能因为一次 IPC 抖动而静默放行。
+  // 免二次验证时走**免密签发**：仍向后端要一枚真令牌，只是不再弹框索要密码。
+  //
+  // 为什么不是"直接返回一个假令牌放行"：后端 `verify()` 的一次性消费、防重放、
+  // actor 绑定都还在，拿真令牌才能让这些保护继续生效；假令牌等于把整套语义旁路掉。
+  // 拿到的令牌与手输密码换来的**完全一样**，因此调用方无需区分两条路径。
+  //
+  // 任一环节失败（查询失败、签发失败、返回结构异常）都**不静默放行**，
+  // 而是落到下面的正常弹框流程——宁可多问一次。
+  try {
+    var probe = await window.api.auth.isStepUpRequired(op);
+    if (probe && probe.ok && probe.data && probe.data.required === false) {
+      var granted = await window.api.auth.requestCapability('', op);
+      if (granted && granted.ok && granted.data && granted.data.token) return granted.data.token;
+    }
+  } catch (e) { /* 查询或免密签发失败：按需要验证处理，走下面的正常弹框 */ }
   return new Promise(function(resolve) {
     var opHint = hint || t('此操作需要二次验证');
     // 问题#21：弹框文字排版更大气——提示块独立卡片、加大行高与内边距，避免局促换行
@@ -2238,6 +2261,29 @@ async function initAuth() {
     var initForm  = document.getElementById('authInitForm');
 
     var hasUsers = await window.api.auth.hasUsers();
+
+    // ── 【关键修复·登录后遮罩复现】V6.7 K15 ──────────────────────────────
+    //
+    // `initAuth()` 由 DOMContentLoaded 触发，而 `hasUsers()` 是异步的。若用户在它返回
+    // 之前就提交了登录（自动化脚本必然如此，真人手快或机器慢时同样发生），
+    // 这段回调会在**登录成功之后**执行，把已经收起的登录遮罩重新设回 display:flex，
+    // 于是：后端认证通过、审计写了 LOGIN_SUCCESS、界面也渲染好了，
+    // 但登录框一直盖在上面不消失——用户看到的是"密码明明对了却进不去"，
+    // 且**没有任何错误提示**（errEl 是空的），只能杀进程重来。
+    //
+    // 真机取证（拦截 style.display 写入抓调用栈）：
+    //   [0] display=none  at window.submitAuth (app.js:2442)
+    //   [1] display=flex  at initAuth          (app.js:2266)
+    //
+    // 这是竞态的教科书形态：**异步回调回来后没有重新检查前提是否仍然成立**。
+    // 有害的顺序只有"submitAuth 设 none 在前、本函数设 flex 在后"这一种，
+    // 而那一刻 `currentUserInfo` 必然已被赋值（隐藏那行就写在它之后），
+    // 所以检查它足以覆盖全部有害情形。
+    //
+    // 为什么此前一直没暴露：库越大 `hasUsers()` 越慢，竞态窗口越宽。
+    // 首客验收重导工艺包后库变大，它就从偶发变成了必现。
+    if (currentUserInfo) return;
+
     if (hasUsers) {
       // 正常登录模式
       overlay.style.display = 'flex';
@@ -2247,8 +2293,13 @@ async function initAuth() {
       desc.textContent  = t('请输入用户名和密码');
       btn.textContent   = t('登录');
       setTimeout(function() {
+        // K15：回调可能晚到，此时用户也许正在输密码——只有焦点还没落进遮罩里才代为聚焦，
+        // 否则会把光标从密码框拽回用户名框，表现为"打着字突然跳格"。
         var u = document.getElementById('authUsername');
-        if (u) u.focus();
+        if (!u) return;
+        var active = document.activeElement;
+        if (active && overlay.contains(active) && active !== document.body) return;
+        u.focus();
       }, 100);
     } else {
       // 首次安装：创建管理员

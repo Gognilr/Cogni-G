@@ -6,7 +6,7 @@
     "version": "1.0.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
-    "created_at": "2026-08-07T14:44:22.205Z",
+    "created_at": "2026-09-13T09:43:38.181Z",
     "process_code": "needle_coke"
   },
   "payload": {
@@ -1055,7 +1055,7 @@
         "safe_range_max": 200,
         "constraint_type": "soft",
         "description": "焦化分馏塔（C-101）塔顶操作温度，影响轻重组分切割精度",
-        "is_steady_key": 0,
+        "is_steady_key": 1,
         "precision_abs": null,
         "test_method": null,
         "aliases_json": null,
@@ -1095,7 +1095,7 @@
         "safe_range_max": 1,
         "constraint_type": "soft",
         "description": "一号焦炭塔（DC-101）塔顶操作压力，关联生焦质量与操作安全裕度",
-        "is_steady_key": 0,
+        "is_steady_key": 1,
         "precision_abs": null,
         "test_method": null,
         "aliases_json": null,
@@ -1115,7 +1115,7 @@
         "safe_range_max": 1,
         "constraint_type": "soft",
         "description": "二号焦炭塔（DC-102）塔顶操作压力",
-        "is_steady_key": 0,
+        "is_steady_key": 1,
         "precision_abs": null,
         "test_method": null,
         "aliases_json": null,
@@ -1135,7 +1135,7 @@
         "safe_range_max": 1,
         "constraint_type": "soft",
         "description": "三号焦炭塔（DC-103）塔顶操作压力",
-        "is_steady_key": 0,
+        "is_steady_key": 1,
         "precision_abs": null,
         "test_method": null,
         "aliases_json": null,
@@ -1175,7 +1175,7 @@
         "safe_range_max": 510,
         "constraint_type": "soft",
         "description": "一号加热炉（H-101）出口温度，是焦化反应深度的关键控制参数",
-        "is_steady_key": 0,
+        "is_steady_key": 1,
         "precision_abs": null,
         "test_method": null,
         "aliases_json": null,
@@ -1195,7 +1195,7 @@
         "safe_range_max": 510,
         "constraint_type": "soft",
         "description": "二号加热炉（H-102）出口温度",
-        "is_steady_key": 0,
+        "is_steady_key": 1,
         "precision_abs": null,
         "test_method": null,
         "aliases_json": null,
@@ -1323,6 +1323,26 @@
         "process_code": "needle_coke"
       },
       {
+        "field_code": "prod_light_hc_output_qty",
+        "field_name": "轻烃产量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": "number",
+        "sensitivity_level": "low",
+        "masking_required": 0,
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "constraint_type": "soft",
+        "description": "演示经济数量：焦化轻烃副产量",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
         "field_code": "prod_needle_coke_crystallite_size",
         "field_name": "煅烧针状焦晶粒尺寸Lc",
         "unit": "nm",
@@ -1355,6 +1375,26 @@
         "safe_range_max": 2.5,
         "constraint_type": "soft",
         "description": "成品煅烧针状焦热膨胀系数 CTE，石墨电极关键性能指标（高度商业敏感；规格窗 [0,2.5]×10⁻⁶/℃ 为初始种子，待专家审核校准）",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "prod_needle_coke_output_qty",
+        "field_name": "针状焦产量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": "number",
+        "sensitivity_level": "low",
+        "masking_required": 0,
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "constraint_type": "soft",
+        "description": "演示经济数量：针状焦产出量",
         "is_steady_key": 0,
         "precision_abs": null,
         "test_method": null,
@@ -1483,6 +1523,26 @@
         "process_code": "needle_coke"
       },
       {
+        "field_code": "rm_fcc_slurry_feed_qty",
+        "field_name": "油浆进料量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": "number",
+        "sensitivity_level": "low",
+        "masking_required": 0,
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "constraint_type": "soft",
+        "description": "演示经济数量：FCC 油浆进料总量",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
         "field_code": "rm_fcc_slurry_sulfur",
         "field_name": "FCC油浆硫含量",
         "unit": "%",
@@ -1495,6 +1555,26 @@
         "safe_range_max": 3,
         "constraint_type": "soft",
         "description": "FCC油浆原料硫含量检验值，影响产品硫分及环保排放",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "rm_fuel_gas_consumption_qty",
+        "field_name": "燃料气消耗量",
+        "unit": "Nm3",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": "number",
+        "sensitivity_level": "low",
+        "masking_required": 0,
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "constraint_type": "soft",
+        "description": "演示经济数量：燃料气消耗总量",
         "is_steady_key": 0,
         "precision_abs": null,
         "test_method": null,
@@ -1595,6 +1675,46 @@
         "safe_range_max": 2.2,
         "constraint_type": "soft",
         "description": "针状焦冷却输送仓（T-201）下料真密度抽检值",
+        "is_steady_key": 1,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "util_grid_electricity_qty",
+        "field_name": "外购电用量",
+        "unit": "kWh",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "number",
+        "sensitivity_level": "low",
+        "masking_required": 0,
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "constraint_type": "soft",
+        "description": "演示经济数量：外购电用量",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "util_steam_consumption_qty",
+        "field_name": "外购蒸汽消耗量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "number",
+        "sensitivity_level": "low",
+        "masking_required": 0,
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "constraint_type": "soft",
+        "description": "演示经济数量：外购蒸汽消耗量",
         "is_steady_key": 0,
         "precision_abs": null,
         "test_method": null,
@@ -2672,32 +2792,32 @@
       ],
       "field_links": [
         {
-          "field_code": "h101_outlet_temp",
-          "item_code": "demo_grid_electricity",
-          "link_role": "consume"
-        },
-        {
-          "field_code": "prod_light_hc_density_20",
+          "field_code": "prod_light_hc_output_qty",
           "item_code": "demo_light_hc",
           "link_role": "output"
         },
         {
-          "field_code": "prod_needle_coke_true_density",
+          "field_code": "prod_needle_coke_output_qty",
           "item_code": "demo_needle_coke",
           "link_role": "output"
         },
         {
-          "field_code": "rm_fcc_slurry_density_20",
+          "field_code": "rm_fcc_slurry_feed_qty",
           "item_code": "demo_fcc_slurry",
           "link_role": "consume"
         },
         {
-          "field_code": "rm_fuel_gas_heat_value",
+          "field_code": "rm_fuel_gas_consumption_qty",
           "item_code": "demo_fuel_gas",
           "link_role": "consume"
         },
         {
-          "field_code": "t101_settling_temp",
+          "field_code": "util_grid_electricity_qty",
+          "item_code": "demo_grid_electricity",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "util_steam_consumption_qty",
           "item_code": "demo_steam",
           "link_role": "consume"
         }
@@ -2719,12 +2839,12 @@
         }
       ],
       "suggested_fields": [
-        "h101_outlet_temp",
-        "prod_light_hc_density_20",
-        "prod_needle_coke_true_density",
-        "rm_fcc_slurry_density_20",
-        "rm_fuel_gas_heat_value",
-        "t101_settling_temp"
+        "prod_light_hc_output_qty",
+        "prod_needle_coke_output_qty",
+        "rm_fcc_slurry_feed_qty",
+        "rm_fuel_gas_consumption_qty",
+        "util_grid_electricity_qty",
+        "util_steam_consumption_qty"
       ]
     },
     "graph_nodes": [
@@ -3033,6 +3153,21 @@
         "equipment_class": null,
         "class_attrs_json": null,
         "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 700,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "PREP",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "needle_coke",
+        "is_active": 1
       }
     ],
     "graph_edges": [
@@ -3380,6 +3515,14 @@
         "from_port": null,
         "to_port": null,
         "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-u01-nc-h101",
+        "from_node": "nc-u01",
+        "to_node": "nc-h101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽）",
+        "is_feedback_loop": 0
       }
     ],
     "node_metrics": [
@@ -3592,6 +3735,42 @@
         "sort_order": 2,
         "is_external_send": 1,
         "calibration_date": null
+      },
+      {
+        "node_id": "nc-f01",
+        "field_code": "rm_fcc_slurry_feed_qty",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nc-f02",
+        "field_code": "rm_fuel_gas_consumption_qty",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nc-s01",
+        "field_code": "prod_needle_coke_output_qty",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nc-s02",
+        "field_code": "prod_light_hc_output_qty",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nc-u01",
+        "field_code": "util_grid_electricity_qty",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nc-u01",
+        "field_code": "util_steam_consumption_qty",
+        "sort_order": 2,
+        "is_external_send": 1
       }
     ],
     "unit_enums": [
@@ -3688,5 +3867,5 @@
     "lag_defaults": [],
     "prompt_domain_block": "【行业领域背景】本装置为针状焦延迟焦化生产线（FCC油浆 → 沉降调合 → 加热焦化 → 分馏稳定 → 煅烧成型）。核心质量目标是成品针状焦的真密度、晶粒尺寸(Lc)与热膨胀系数(CTE)。关键操作参数包括加热炉出口温度、焦炭塔塔顶压力、回转窑煅烧温度、循环比等。请结合延迟焦化与煅烧工艺机理给出分析与建议。"
   },
-  "sha256": "semantic-sha256:v1:pack.content:7793a55ccf5f0cbf630b8e330e66ad2c8915ba9d84ebc21f3b7a4d5709cbb192"
+  "sha256": "semantic-sha256:v1:pack.content:337a86df36841e4c3e3e0f1f2c9d38891ecd48707992706e6ad14b09153a4dbe"
 }

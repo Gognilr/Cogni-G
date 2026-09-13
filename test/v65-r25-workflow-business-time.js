@@ -13,7 +13,11 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const SYNTHETIC_TASK_LIKE = 'V65_SYNTHETIC_DEMO：%';
+// V6.7 H2：`target_summary` 是任务列表里人会读的一句话，前缀已由内部标记 `V65_SYNTHETIC_DEMO：`
+// 改成人话 `演示数据：`（见 src/tools/seed-factory/service.ts 的 DEMO_NOTE）。这里同步字面量，
+// **行集合与计数一字未变**。更稳的键是血缘列 `data_origin='SYNTHETIC_DEMO'`——它比前缀多覆盖
+// R23 批次证据锚那几条任务，换过去要连带重标定本文件的计数基线，故另行处理，本轮只同步前缀。
+const SYNTHETIC_TASK_LIKE = '演示数据：%';
 
 function arg(name) {
   const index = process.argv.indexOf(name);

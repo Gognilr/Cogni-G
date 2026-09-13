@@ -57,6 +57,17 @@ const ProposedMappingSchema = z.object({
   source_unit: z.string().trim().min(1).max(64).nullable().optional(),
   target_unit: z.string().trim().min(1).max(64).nullable().optional(),
   legacy_mapping_id: z.number().int().positive().nullable().optional(),
+  /**
+   * V6.7 K12：I3 策略字段必须与发布路径的 `SourceMappingEntrySchema` **取同样的域和默认值**。
+   *
+   * 原先这里没有它们，而本 schema 是 `.strict()`：
+   *   · 调用方带上它们 ⇒ 预览直接被 schema 拒；
+   *   · 调用方不带 ⇒ 预览按默认值算影响面，而发布按调用方的真实值算 ⇒
+   *     两侧 `impact_scope_sha256` 不等 ⇒ 发布被自己的预览拒掉，且刷新无用。
+   * 也就是说：**只要有人真的去用 I3 的来源优先级，映射版本就发布不了**。
+   */
+  authority_rank: z.number().int().min(0).max(1_000_000).default(1000),
+  substitution_order: z.number().int().min(0).max(10_000).default(0),
 }).strict();
 
 export const PreviewMappingRevisionImpactSchema = z.object({
@@ -310,6 +321,10 @@ export class MappingRevisionService {
       source_unit: mapping.source_unit ?? null,
       target_unit: mapping.target_unit ?? null,
       legacy_mapping_id: mapping.legacy_mapping_id ?? null,
+      // K12：与 source-profile-service 的发布归一化逐字一致。少一个字段，
+      // 影响面就会在两条路径上算出不同结果，发布必被自己的预览拒掉。
+      authority_rank: mapping.authority_rank ?? 1000,
+      substitution_order: mapping.substitution_order ?? 0,
     })).sort((a, b) => a.raw_tag_normalized.localeCompare(b.raw_tag_normalized));
     const duplicate = normalized.find((mapping, index) =>
       normalized.findIndex(candidate => candidate.raw_tag_normalized === mapping.raw_tag_normalized) !== index);

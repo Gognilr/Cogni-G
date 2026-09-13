@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "aromatics",
-    "created_at": "2026-08-07T14:44:13.387Z"
+    "created_at": "2026-09-13T09:42:08.362Z"
   },
   "payload": {
     "equipment_classes": [
@@ -109,6 +109,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-ARX-FEED",
+        "graph_node_code": "F-01",
         "material_name": "重整生成油",
         "material_category": "液体原料",
         "default_unit": "t",
@@ -132,6 +133,7 @@
       },
       {
         "material_code": "RM-ARX-SOLVENT",
+        "graph_node_code": "F-02",
         "material_name": "环丁砜溶剂",
         "material_category": "公用工程",
         "default_unit": "t",
@@ -157,6 +159,7 @@
     "product_defs": [
       {
         "product_code": "PROD-ARX-BENZENE",
+        "graph_node_code": "S-01",
         "product_name": "苯",
         "product_type": "product",
         "default_unit": "t",
@@ -179,6 +182,7 @@
       },
       {
         "product_code": "PROD-ARX-TOLUENE",
+        "graph_node_code": "S-02",
         "product_name": "甲苯",
         "product_type": "product",
         "default_unit": "t",
@@ -201,6 +205,7 @@
       },
       {
         "product_code": "PROD-ARX-RAFFINATE",
+        "graph_node_code": "S-03",
         "product_name": "抽余油",
         "product_type": "intermediate",
         "default_unit": "t",
@@ -223,6 +228,7 @@
       },
       {
         "product_code": "PROD-ARX-MX",
+        "graph_node_code": "S-04",
         "product_name": "混合二甲苯",
         "product_type": "product",
         "default_unit": "t",
@@ -245,6 +251,7 @@
       },
       {
         "product_code": "PROD-ARX-HEAVY",
+        "graph_node_code": "C-103",
         "product_name": "重芳烃",
         "product_type": "intermediate",
         "default_unit": "t",
@@ -276,7 +283,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 60,
         "safe_range_max": 130,
-        "description": "液液抽提操作温度，影响选择性与收率"
+        "description": "液液抽提操作温度，影响选择性与收率",
+        "is_steady_key": 1
       },
       {
         "field_code": "arx_solvent_ratio",
@@ -287,7 +295,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 2,
         "safe_range_max": 5,
-        "description": "溶剂与进料质量比，影响抽提效果"
+        "description": "溶剂与进料质量比，影响抽提效果",
+        "is_steady_key": 1
       },
       {
         "field_code": "arx_extractor_pressure",
@@ -298,7 +307,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.3,
         "safe_range_max": 0.8,
-        "description": "抽提塔操作压力"
+        "description": "抽提塔操作压力",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_benzene_col_top_temp",
@@ -309,7 +319,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 78,
         "safe_range_max": 95,
-        "description": "苯精馏塔顶温度，控制苯纯度"
+        "description": "苯精馏塔顶温度，控制苯纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_solvent_water",
@@ -320,7 +331,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 8,
-        "description": "环丁砜溶剂含水量，影响选择性"
+        "description": "环丁砜溶剂含水量，影响选择性",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_toluene_col_top_temp",
@@ -331,7 +343,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 108,
         "safe_range_max": 115,
-        "description": "甲苯精馏塔顶温度"
+        "description": "甲苯精馏塔顶温度",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_stripper_bottom_temp",
@@ -342,7 +355,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 160,
         "safe_range_max": 190,
-        "description": "溶剂汽提塔底温度，回收溶剂"
+        "description": "溶剂汽提塔底温度，回收溶剂",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_extract_yield",
@@ -353,7 +367,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 95,
         "safe_range_max": 99.5,
-        "description": "芳烃从原料中抽出的回收率"
+        "description": "芳烃从原料中抽出的回收率",
+        "is_steady_key": 1
       },
       {
         "field_code": "arx_solvent_loss",
@@ -364,7 +379,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.5,
         "safe_range_max": 3,
-        "description": "溶剂单位消耗量"
+        "description": "溶剂单位消耗量",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_rm_feed_arene",
@@ -375,7 +391,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 50,
         "safe_range_max": 75,
-        "description": "重整生成油原料芳烃含量"
+        "description": "重整生成油原料芳烃含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_rm_solvent_purity",
@@ -386,7 +403,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 95,
         "safe_range_max": 99.9,
-        "description": "环丁砜溶剂纯度"
+        "description": "环丁砜溶剂纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_rm_feed_nonarene",
@@ -397,7 +415,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 25,
         "safe_range_max": 50,
-        "description": "非芳烃（烷烃+环烷烃）含量"
+        "description": "非芳烃（烷烃+环烷烃）含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_rm_feed_c9plus",
@@ -408,7 +427,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0,
         "safe_range_max": 5,
-        "description": "重芳烃含量，过高影响精馏负荷"
+        "description": "重芳烃含量，过高影响精馏负荷",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_prod_benzene_purity",
@@ -419,7 +439,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99.5,
         "safe_range_max": 99.95,
-        "description": "苯产品纯度，核心质量指标"
+        "description": "苯产品纯度，核心质量指标",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_prod_toluene_purity",
@@ -430,7 +451,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99,
         "safe_range_max": 99.9,
-        "description": "甲苯产品纯度"
+        "description": "甲苯产品纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_prod_mx_purity",
@@ -441,7 +463,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 95,
         "safe_range_max": 99,
-        "description": "混合二甲苯（MX）纯度"
+        "description": "混合二甲苯（MX）纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_prod_raffinate_arene",
@@ -452,7 +475,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 3,
-        "description": "抽余油中残留芳烃含量"
+        "description": "抽余油中残留芳烃含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_prod_heavy_arene",
@@ -463,7 +487,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0,
         "safe_range_max": 5,
-        "description": "重芳烃（C9+）副产比例"
+        "description": "重芳烃（C9+）副产比例",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_raw_rm_arx_feed_amount",
@@ -475,7 +500,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_raw_rm_arx_solvent_amount",
@@ -487,7 +513,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_product_prod_arx_benzene_amount",
@@ -499,7 +526,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_product_prod_arx_toluene_amount",
@@ -511,7 +539,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_product_prod_arx_raffinate_amount",
@@ -523,7 +552,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_product_prod_arx_mx_amount",
@@ -535,7 +565,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_product_prod_arx_heavy_amount",
@@ -547,7 +578,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_energy_electricity_amount",
@@ -559,7 +591,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_energy_steam_amount",
@@ -571,7 +604,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "arx_energy_fuel_gas_amount",
@@ -583,7 +617,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1221,6 +1256,20 @@
         "parent_stage_code": "ARX-DIST-MX",
         "equipment_class": null,
         "process_code": "aromatics"
+      },
+      {
+        "node_id": "aromatics-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 560,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "ARX-EXT",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "aromatics"
       }
     ],
     "graph_edges": [
@@ -1318,6 +1367,14 @@
         "to_node": "arx-s04",
         "edge_type": "material",
         "medium": "混合二甲苯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "aromaticse-u01-arx-t101",
+        "from_node": "aromatics-u01",
+        "to_node": "arx-t101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
         "is_feedback_loop": 0
       }
     ],
@@ -1428,6 +1485,66 @@
         "node_id": "arx-s04",
         "field_code": "arx_prod_heavy_arene",
         "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-f01",
+        "field_code": "arx_raw_rm_arx_feed_amount",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-f02",
+        "field_code": "arx_raw_rm_arx_solvent_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-s01",
+        "field_code": "arx_product_prod_arx_benzene_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-s02",
+        "field_code": "arx_product_prod_arx_toluene_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-s03",
+        "field_code": "arx_product_prod_arx_raffinate_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-s04",
+        "field_code": "arx_product_prod_arx_mx_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-c103",
+        "field_code": "arx_product_prod_arx_heavy_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "aromatics-u01",
+        "field_code": "arx_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "aromatics-u01",
+        "field_code": "arx_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "aromatics-u01",
+        "field_code": "arx_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1622,5 +1739,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:87bbdab83d7cef72c802e0d8900c92bb243de18559391e86bd84d70452527c39"
+  "sha256": "semantic-sha256:v1:pack.content:0f44c3e7c7126b2bd370311ac42b24ac97539e98aa0431d94927f00880a9dfd1"
 }

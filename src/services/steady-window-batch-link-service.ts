@@ -107,12 +107,21 @@ export function linkSteadyWindowToProductionBatch(
   }
 
   const batchId = [...hits][0];
+  // V6.7 J26：链接行的血缘随**它链接的那个稳态窗**走（窗自己已从导入回执继承）。
+  // 不写就又是一条 LEGACY_EXISTING「来源不明」——而这一行恰恰是训练样本能证明
+  // 批次隔离的唯一凭据，是证据链上最不该来路不明的那一行。
+  const hasColumn = (table: string): boolean =>
+    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>)
+      .some(column => column.name === 'data_origin');
+  const inheritOrigin = hasColumn('batch_process_windows') && hasColumn('steady_state_windows');
   db.prepare(`INSERT INTO batch_process_windows
     (id,batch_id,process_code,equipment_node_id,window_start,window_end,window_type,
-     steady_state_window_id,confidence,alignment_method,created_at)
-    VALUES (?,?,?,NULL,?,?,'steady',?,1,?,?)`)
+     steady_state_window_id,confidence,alignment_method,created_at${inheritOrigin ? ',data_origin' : ''})
+    VALUES (?,?,?,NULL,?,?,'steady',?,1,?,?${inheritOrigin
+      ? ",COALESCE((SELECT data_origin FROM steady_state_windows WHERE window_id=?), 'LEGACY_EXISTING')"
+      : ''})`)
     .run(linkId, batchId, win.process_code, win.win_start, win.win_end, windowId,
-      STEADY_LINK_METHOD, new Date().toISOString());
+      STEADY_LINK_METHOD, new Date().toISOString(), ...(inheritOrigin ? [windowId] : []));
   return { ...empty, status: 'LINKED', productionBatchId: batchId, processWindowId: linkId };
 }
 

@@ -1,6 +1,7 @@
 import { makeLogger } from '../logger';
 const log = makeLogger('IPC/Auth');
 import { ipcMain, app } from 'electron';
+import { z } from 'zod';
 import { argon2Verify } from 'hash-wasm';
 import { hashArgon2idPassword } from '../auth-password';
 import { IpcContext } from '../ipc-context';
@@ -11,7 +12,8 @@ import { capabilityManager } from '../ipc-capabilities';
 import { licenseService } from '../../services/license-service';
 import { isSandboxActive } from '../sandbox-mode';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
-import { HIGH_RISK_OPS } from '../ipc-capabilities';
+import { parseIpcInput } from '../ipc-policy';
+import { HIGH_RISK_OPS, isStepUpRequired } from '../ipc-capabilities';
 import { userRepository } from '../../repositories/user-repository';
 import { RateLimiter } from '../utils/rate-limiter';
 import { BoundedKeyedRateLimiter } from '../utils/bounded-keyed-rate-limiter';
@@ -101,6 +103,9 @@ async function migrateOldPasswordToAdmin(): Promise<void> {
   }
   // 若既无用户也无旧密码：首次安装，等待前端调用 auth:createInitialAdmin
 }
+
+/** K1：step-up 探测入参——只接受一个 op 字符串。 */
+const StepUpProbeSchema = z.string().trim().min(1).max(128);
 
 export function registerAuthHandlers(ctx: IpcContext): void {
 
@@ -419,6 +424,25 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     return { fingerprint: licenseService.getMachineFingerprint() };
   });
 
+  /**
+   * V6.7 K1：查询某个 op 在当前安全档位下是否**仍然**需要二次验证。
+   *
+   * 为什么必须有这个查询：K1 把判断放在后端 `CapabilityManager.verify()` 里，
+   * 后端确实不再要令牌了——但**前端并不知道**，仍会照旧弹密码框，用户体验一点没变。
+   * 首客验收真机实测就撞到这一幕：门全绿、后端放行，密码框照弹。
+   *
+   * 因此前端唯一入口 `requestCapabilityToken()` 在弹框**之前**先问这里；
+   * 返回 false 就直接放行、连框都不弹。判据仍然只在后端一处（`isStepUpRequired`），
+   * 前端不做任何本地推断，避免两边各写一套迟早跑偏。
+   */
+  ipcMain.handle('auth:isStepUpRequired', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(StepUpProbeSchema, raw);
+    // 形态不合法或不是已知高危 op，一律按"需要"回答：
+    // 宁可多问一次，也不能因为拼错名字而静默放行。
+    if (!parsed.ok || !HIGH_RISK_OPS.has(parsed.data)) return ipcOk({ required: true });
+    return ipcOk({ required: isStepUpRequired(parsed.data) });
+  });
+
   // T4 Capability Token：二次验证当前用户密码后签发一次性 capability token（30s TTL）
   ipcMain.handle('auth:requestCapability', async (_event, password: string, op: string) => {
     if (!HIGH_RISK_OPS.has(op)) {
@@ -442,6 +466,30 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     }
     const user = userRepository.findById(cu.id);
     if (!user) return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '用户不存在');
+
+    // V6.7 K1：单机专家档位下，**非保留集**操作免密签发。
+    //
+    // 省掉的只是"再输一次刚刚登录用过的那个密码"——令牌本身照常签发，
+    // 后续 `verify()` 的一次性消费、防重放、actor 绑定**一字未改**。
+    // 因此这里不是"关掉了安全检查"，而是"不再重复索取同一份身份证明"。
+    // 管理员限定（ADMIN_ONLY_CAPABILITY_OPS）在上方已先行判过，本分支不绕过它。
+    // 审计照常写入，只是用独立动作码标明这一枚令牌是按档位自动授予的。
+    if (!isStepUpRequired(op)) {
+      try {
+        writeAuthAudit({
+          action_code: 'capability_auto_granted',
+          action_target_type: 'user',
+          action_target_id: cu.id,
+          operator_name: cu.display_name,
+          detail_json: JSON.stringify({ op, profile: 'single_user' }),
+        });
+      } catch (error) {
+        return authCommitError(error);
+      }
+      // 返回结构与下方正常签发路径**逐字段一致**，免得调用方要分两种情况解析。
+      return ipcOk({ token: capabilityManager.issue(op, cu.id), op, expires_in_ms: capabilityManager.ttlFor(op) });
+    }
+
     const passwordOk = await argon2Verify({ password, hash: user.password_hash });
     if (!passwordOk) {
       try {

@@ -62,6 +62,11 @@ const SOURCE_TYPE_BY_KIND: Record<TrainingSourceKind, 'FEEDBACK' | 'IMPORTED_DAT
 export function assessableEntitiesForFeatureKeys(
   db: Database.Database,
   keys: string[],
+  /**
+   * V6.7 J21：本数据集实际来自哪些导入回执。给了就按「回执 × 字段」找质量评估，
+   * 因为 H1 在生产链上就是按这个粒度落库的（`import_receipt_field` / `<回执>#<字段>`）。
+   */
+  importReceiptIds?: ReadonlyArray<number | string | null | undefined>,
 ): EntityRef[] {
   const base = new Set<string>();
   for (const key of keys) {
@@ -77,7 +82,54 @@ export function assessableEntitiesForFeatureKeys(
   const rows = db.prepare(
     `SELECT field_code FROM field_dictionary WHERE field_code IN (${[...base].map(() => '?').join(',')})`
   ).all(...base) as Array<{ field_code: string }>;
-  return rows.map(r => r.field_code).sort().map(fc => ({ entityType: 'field_series', entityId: fc }));
+  const fields = rows.map(r => r.field_code).sort();
+
+  // ── V6.7 J21：实体身份必须和质量门落库时用的那一个对上 ──────────────────────
+  //
+  // 生产导入链（historian-import-service）为每个回执的每个字段写一条 H1 评估，
+  // 实体是 `import_receipt_field` / `<batch_id>#<field_code>`。而这里原先**无条件**
+  // 返回 `field_series/<field_code>` —— 全仓库没有任何生产路径写过这种实体，
+  // 唯一写它的是合成语料生成器（seed-factory 的 `ensureTrainingQualityAssessments`，
+  // 注释里写得很清楚："H2 正式训练准入读取 field_series 实体；导入服务本身按回执字段保存"）。
+  //
+  // 于是随包语料的库里门是喂饱的，而**真实客户的库里等级恒为"未评估"**：
+  // 首客真机点「确认为训练样本」，拿到的是
+  //   「数据尚未过质量门（无评估记录），正式训练前须先完成数据质量评估」
+  // ——而质量门早就跑完了，145 个实体逐条有等级。提示让用户去做他已经做过的事，
+  // 且界面上没有任何能产出 field_series 评估的入口。
+  //
+  // 修法不是在导入时多写一份 field_series 快照（那就是"同一事实两处各写一份，
+  // 迟早分家"，K12/J14 都栽在这上面），而是**让准入按数据集真正的来源回执去查**：
+  // 训练用的是哪几份回执的数据，就看那几份回执的评估。
+  // 查不到评估的字段仍退回 `field_series`（保持 UNASSESSED、fail-closed），
+  // 不因为"找不到"就放行。
+  const receipts = Array.from(new Set((importReceiptIds || [])
+    .map(id => (id === null || id === undefined ? '' : String(id).trim()))
+    .filter(id => id !== '')));
+  if (receipts.length === 0) {
+    return fields.map(fc => ({ entityType: 'field_series', entityId: fc }));
+  }
+  const ids = fields.flatMap(fc => receipts.map(receipt => `${receipt}#${fc}`));
+  const existing = new Set<string>();
+  const CHUNK = 400;   // 远低于 SQLite 的 32766 变量上限，回执 × 字段再多也不会撞墙
+  for (let offset = 0; offset < ids.length; offset += CHUNK) {
+    const slice = ids.slice(offset, offset + CHUNK);
+    const found = db.prepare(
+      `SELECT DISTINCT entity_id FROM data_quality_assessments
+        WHERE entity_type='import_receipt_field' AND entity_id IN (${slice.map(() => '?').join(',')})`
+    ).all(...slice) as Array<{ entity_id: string }>;
+    for (const row of found) existing.add(row.entity_id);
+  }
+  const out: EntityRef[] = [];
+  for (const fc of fields) {
+    const hits = receipts.map(receipt => `${receipt}#${fc}`).filter(id => existing.has(id));
+    if (hits.length === 0) {
+      out.push({ entityType: 'field_series', entityId: fc });   // 没评过就是没评过
+      continue;
+    }
+    for (const id of hits) out.push({ entityType: 'import_receipt_field', entityId: id });
+  }
+  return out;
 }
 
 export interface FreezeCandidateInput {

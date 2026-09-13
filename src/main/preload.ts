@@ -455,6 +455,9 @@ contextBridge.exposeInMainWorld('api', {
     publish: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('sourceProfile:publish', input, capabilityToken),
     disable: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('sourceProfile:disable', input, capabilityToken),
     listLegacyExactMappings: () => ipcRenderer.invoke('sourceProfile:listLegacyExactMappings'),
+    // V6.7 B2：认领表头强指纹。渲染层只给「文件 + 工艺 + 目标档案」，指纹由主进程算。
+    bindHeaderFingerprint: (input: unknown, capabilityToken: string) =>
+      ipcRenderer.invoke('sourceProfile:bindHeaderFingerprint', input, capabilityToken),
   },
   fieldMapping: {
     publishRevision: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('fieldMapping:publishRevision', input, capabilityToken),
@@ -629,6 +632,8 @@ contextBridge.exposeInMainWorld('api', {
     setUserActive:  (id: number, active: boolean) => ipcRenderer.invoke('auth:setUserActive', id, active),
     // T4 Capability Token：二次验证当前用户密码后签发（30s TTL）
     requestCapability: (password: string, op: string) => ipcRenderer.invoke('auth:requestCapability', password, op),
+    // V6.7 K1：某 op 在当前安全档位下是否仍需二次验证（前端据此决定弹不弹密码框）
+    isStepUpRequired: (op: string) => ipcRenderer.invoke('auth:isStepUpRequired', op),
     // ── 向后兼容（已废弃，避免调用报错）─────────────────
     verifyPassword: (password: string) => ipcRenderer.invoke('auth:verifyPassword', password),
   },

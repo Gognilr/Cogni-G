@@ -6,6 +6,8 @@ import { isEconomicsEnabled } from '../shared/economics-flag';
 const DEMO_PACK_ID = 'builtin-needle-coke-demo';
 const V65_SYNTHETIC_PACK_ID = 'v65-needle-coke-3y';
 const V65_SYNTHETIC_MARKER = 'V65_SYNTHETIC_DEMO';
+/** V6.7 H2：种子工厂写进「谁做的」列的人读名（与 seed-factory 的 DEMO_ACTOR 同值）。 */
+const V65_SYNTHETIC_DISPLAY_ACTOR = '演示种子账号';
 const V65_SYNTHETIC_ORIGIN = 'SYNTHETIC_DEMO';
 const DEMO_BOOK_NAME = '针状焦演示账套（虚构）';
 const DEMO_GOLDEN_TASK_CODE = 'DEMO-NC-GOLDEN-001';
@@ -279,8 +281,12 @@ export class DemoDataService {
       const bookIds = collect('econ_price_books', 'id', 'pack_id=?', packId);
       const itemCodes = collect('econ_items', 'item_code', 'pack_id=?', packId);
       const historianMappingIds = collect('historian_tag_mappings', 'id', 'pack_id=?', packId);
+      // V6.7 H2：`created_by_name` 是人读的「创建人」列，种子工厂已由内部标记改写成
+      // 「演示种子账号」（见 src/tools/seed-factory/service.ts 的 DEMO_ACTOR）。这里两种都收，
+      // 既能清掉历史行，也能清掉新种子写的行——**清理条件只放宽不收窄**，漏清比误清更糟。
       const syntheticProfileIds = collect('source_profiles', 'profile_id',
-        '(applicable_scope=? OR created_by_name=?)', 'V6.5 SYNTHETIC_DEMO', V65_SYNTHETIC_MARKER);
+        '(applicable_scope=? OR created_by_name=? OR created_by_name=?)',
+        'V6.5 SYNTHETIC_DEMO', V65_SYNTHETIC_MARKER, V65_SYNTHETIC_DISPLAY_ACTOR);
       const observationIds = selectIn('historian_observation_sources', 'observation_id', 'batch_id', importBatchIds);
       // 沉淀草稿（R13/R14）的血缘挂在关联表上，规则表本身没有 pack_id。必须在删除演示建议
       // **之前**记下"引用了演示建议的草稿"，删完就再也查不到这层关系了。

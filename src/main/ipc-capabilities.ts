@@ -181,6 +181,90 @@ export const HIGH_RISK_OPS = new Set([
   'config.changeset.apply',   // V6.0 G3c：生效配置变更集（原子写回真相表 + 打配置版本号）
 ]);
 
+// ── V6.7 K1：安全档位（二次验证的执行强度）───────────────────────────────────
+//
+// 背景（负责人 2026-09-13 裁定）：本产品是**单机离线**的专家/研发工具，使用者就是
+// 数据所有者本人，登录已经用同一套凭据验证过同一个人。对每一次日常写操作再问一次
+// 密码，不增加任何身份信息量，只制造摩擦——而摩擦会诱发代偿行为（弱口令、便签、
+// 疲劳点击），**净安全性反而下降**。首客验收实测：走完"导入一份 DCS 文件"要输 4 次
+// 密码，其中 3 次是同一个 8h reusable 的 `historian.import`。
+//
+// 但"全部取消"同样不对。真正值得拦一道的只有三类，且理由各不相同：
+//
+//   ① **破坏性且不可逆**——清库、恢复备份、重置图谱、清沙箱、搬数据目录、级联删除。
+//      这类拦的是**误操作**，不是身份冒用。
+//   ② **数据离开本机**——调用云端模型、导出离线包、还原脱敏、删脱敏规则。
+//      这与本产品"本地保密"的核心定位直接相关：数据一旦出站就收不回来，
+//      多一次确认是对"绝密数据"四个字负责，而不是不信任使用者。
+//   ③ **改变全局安全/证据边界**——超级开发者密码、运行模式切换。
+//
+// 其余约 47 个高危 op（建规则、改限值、切提示词版本、导工艺包、导历史数据、
+// 模型注册与晋级、变更集流程…）全部是**专家的日常工作**，登录即授权。
+//
+// ⚠ 两条硬边界，改本段前必须读：
+//   · 本档位**只影响"做之前拦不拦"，绝不影响审计**。所有操作照常写 audit_logs，
+//     "什么时候做了什么"完全可追溯——审计才是安全性的真正载体。
+//   · 本档位**不替代登录**。`ctx.requireAuth()` 在 `executePolicy` 里独立执行，
+//     未登录一律拒绝，与档位无关。
+//
+// 对"离开工位被他人操作"这一真实风险，正确手段是**空闲自动锁屏**（见 K2），
+// 而不是逐操作输密码——后者在 8h TTL 窗口内对攻击者毫无阻挡，却天天折磨本人。
+export type SecurityProfile =
+  | 'single_user'   // 默认：单机专家模式，登录即授权，仅下方保留集要求二次验证
+  | 'controlled';   // 受控模式：恢复 V6.7 之前的行为，全部高危 op 均要求二次验证
+
+export const DEFAULT_SECURITY_PROFILE: SecurityProfile = 'single_user';
+
+/** 档位在 `app_settings` 中的键名。缺行即按默认档（单机专家）处理。 */
+export const SECURITY_PROFILE_SETTING_KEY = 'security_profile';
+
+/**
+ * `single_user` 档位下**仍然**要求二次验证的最小保留集。
+ *
+ * 硬编码在代码里、不经过任何设置项——设置只能把档位切得更严（`controlled`），
+ * 不能把这里的任何一条放开。
+ */
+export const ALWAYS_STEP_UP_OPS: ReadonlySet<string> = new Set([
+  // ① 破坏性且不可逆
+  'setting.clearDatabase',        // 一键清库
+  'backup:restore',               // 恢复备份＝整库被覆盖
+  'backup:setPassword',           // 改了就解不开所有既有备份
+  'sandbox.wipe',                 // 清空整个沙箱目录
+  'graph.reset',                  // 重置为内置图谱，抹掉用户自建拓扑
+  'datadir.change',               // 整棵数据目录搬盘并重启
+  'task:deleteWithCascade',       // 级联删除，连带面远超单条
+  'demo.manage',                  // 按标记批量删演示行
+
+  // ② 数据离开本机（"本地保密"定位的直接体现）
+  'model:callExternalModel',      // 把工艺数据发往云端模型
+  'cdp:export',                   // 导出离线数据包
+  'desensitization:restore',      // 还原脱敏＝在界面上暴露原始敏感值
+  'audit:deleteDesensitizationRule', // 删脱敏规则＝此后外发不再脱敏
+
+  // ③ 改变全局安全/证据边界
+  'setting.setSuperDevPassword',  // 超级开发者密码，控制清库权限
+  'runtime.switchMode',           // 切换运行模式，改变全系统证据门严格度
+]);
+
+/**
+ * 当前档位的解析器。由 `bootstrap` 注入（读 app_settings），
+ * 与 `bindActorUserIdResolver` 同样采用注入而非反向 import，避免循环依赖。
+ * 未注入或读取失败时一律退到默认档位——默认值本身就是宽松档，语义一致。
+ */
+let securityProfileResolver: () => SecurityProfile = () => DEFAULT_SECURITY_PROFILE;
+
+export function bindSecurityProfileResolver(resolver: () => SecurityProfile): void {
+  securityProfileResolver = resolver;
+}
+
+/** 该 op 在当前档位下是否仍要求二次验证。 */
+export function isStepUpRequired(op: string): boolean {
+  let profile: SecurityProfile;
+  try { profile = securityProfileResolver(); } catch { profile = DEFAULT_SECURITY_PROFILE; }
+  if (profile === 'controlled') return true;
+  return ALWAYS_STEP_UP_OPS.has(op);
+}
+
 export class CapabilityError extends Error {
   readonly errorCode = 'CAPABILITY_REQUIRED';
   constructor(op: string) {
@@ -272,6 +356,16 @@ class CapabilityManager {
    * 验证失败时抛出 CapabilityError 或 CapabilityExpiredError。
    */
   verify(token: string, op: string, opts?: { reusable?: boolean }): void {
+    // ⚠ V6.7 K1 的档位放宽**不在这里实现**。
+    //
+    // 初版曾在此处直接 `if (!isStepUpRequired(op)) return;`，确实达到了"不弹密码框"的
+    // 效果，但代价是把整套令牌语义——一次性消费、防重放、actor 绑定——在宽松档位下
+    // **全部旁路**了，远超"少输一次密码"这一个诉求；`p0a-rule-governance` 等 P0 测试里
+    // 几十处「错令牌拒绝／重放拒绝／跨用户拒绝」的断言也会随之集体失效。
+    //
+    // 现行做法是**免密签发**而不是免校验：档位放宽只作用于 `auth:requestCapability`
+    // ——该 op 无需再输一次密码即可拿到一枚**真令牌**，而本方法的校验逻辑一字未动。
+    // 于是安全语义完整保留，既有测试也不受影响。
     const entry = this.store.get(op);
     if (!entry || entry.token !== token) {
       throw new CapabilityError(op);

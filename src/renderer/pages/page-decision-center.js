@@ -345,10 +345,27 @@ function _decisionPipelineReasons(state) {
   return reasons;
 }
 
+/**
+ * V6.7 H1：诊断原因码上屏。口径是**中文 + 代号双显**（见 src/renderer/human-labels.js 的 REASONS 注释）：
+ * 操作员看中文知道被拦在哪、下一步做什么；工程师排障要原始码去 grep 日志与审计表。
+ * 未登记的码原样显示代号并标注"未登记"，绝不隐藏——隐藏会让排障失去线索，
+ * 登记与否由 `npm run human:label-check` 的普查看守。
+ */
+function _decisionReasonsHtml(reasons) {
+  return (reasons || []).map(function (raw) {
+    var r = window.HumanLabels.reason(raw);
+    if (!r.known) {
+      return '<span class="mono" title="' + escapeHtml(t('该诊断码尚未登记中文名')) + '">' + escapeHtml(r.code) + '</span>';
+    }
+    return escapeHtml(r.label) +
+      '<span class="mono" style="color:var(--text-muted);margin-left:3px">（' + escapeHtml(r.code) + '）</span>';
+  }).join('；');
+}
+
 function _decisionPipelineSummary(code, output) {
   output = output || {};
   if (code === 'O1_CONSTRAINTS') {
-    return t('约束状态：{status}', { status: output.status || t('已通过') });
+    return t('约束状态：{status}', { status: output.status ? window.HumanLabels.enumLabel('runState', output.status) : t('已通过') });
   }
   if (code === 'O2_ADMISSION') {
     var decisions = Array.isArray(output.decisions) ? output.decisions : [];
@@ -464,7 +481,7 @@ function _renderDecisionPipelinePanel(taskId, taskObj, recs, mlPredRaw) {
     '</div>';
   });
   html += '</div>' +
-    '<div style="margin-top:10px;font-size:calc(11px * var(--font-scale))"><strong>' + t('拒绝原因') + '：</strong>' + (reasons.length ? escapeHtml(reasons.join('；')) : escapeHtml(t('暂无'))) + '</div>' +
+    '<div style="margin-top:10px;font-size:calc(11px * var(--font-scale))"><strong>' + t('拒绝原因') + '：</strong>' + (reasons.length ? _decisionReasonsHtml(reasons) : escapeHtml(t('暂无'))) + '</div>' +
     '<div style="margin-top:5px;font-size:calc(11px * var(--font-scale))"><strong>' + t('收据标识') + '：</strong><span class="mono-num">' + escapeHtml(state && state.receipt_id ? state.receipt_id : t('尚未生成')) + '</span></div>' +
   '</div></div>';
   return html;

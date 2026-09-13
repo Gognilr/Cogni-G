@@ -116,7 +116,10 @@ export interface EntityRef {
 }
 
 export interface EntityGradeRow extends EntityRef {
+  /** 生效等级：按**未解决**质量例外重算（V6.7 J22）。 */
   grade: AdmissionGrade;
+  /** 评估当时冻结的等级（含已处理例外），留作对照与审计。 */
+  storedGrade?: AdmissionGrade;
   gateStatus: string | null;
   overallScore: number | null;
   assessmentId: string | null;
@@ -128,6 +131,30 @@ export interface EntityGradeRow extends EntityRef {
 function normalizeGrade(raw: unknown): AdmissionGrade {
   const g = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
   return g === 'A' || g === 'B' || g === 'C' || g === 'D' ? g : 'UNASSESSED';
+}
+
+/**
+ * V6.7 J22：**等级要按"还没处理掉的例外"算，而不是按评估当时冻结的那个字符串。**
+ *
+ * H1 的定级函数就是「有 critical→D／有 major→C／有 minor→B／都没有→A」，
+ * 而 `data_quality_events` 自带 `resolved / resolved_by / resolved_at` 三列，
+ * 批次卡与数据质量域都有「标记已处理」入口（带操作者与审计）。可原先准入只读
+ * `data_quality_assessments.grade` 这个快照，于是：
+ *   · 真实 DCS 数据必然有 MAD 突跳（工况切换、开停车），必然 major ⇒ 必然 C；
+ *   · C 既不能正式训练，也**不在**可专家批准之列（只有 B 可批准）；
+ *   · 而把例外逐条处理掉**对准入零影响**——全仓没有任何重评入口。
+ * 结果就是首客现场的实况：数据全部导入、质量门全部跑过、例外全部可见，
+ * **正式训练依然永久不可达，且没有任何一条路能走出去。**
+ *
+ * 本函数因此用同一套定级规则、按**未解决**事件重算一遍等级。fail-closed 不变：
+ * 没人处理就还是 C/D；处理过的事件本身带处理人与时刻，是可审计的人工判断，
+ * 不是系统自己把门放宽。等级只会因"有人处理了例外"变好，绝不会凭空变差。
+ */
+function gradeFromCounts(counts: { critical: number; major: number; minor: number }): AdmissionGrade {
+  if (counts.critical > 0) return 'D';
+  if (counts.major > 0) return 'C';
+  if (counts.minor > 0) return 'B';
+  return 'A';
 }
 
 /**
@@ -148,19 +175,32 @@ export function getLatestAssessment(
     | { id: string; grade: string; gate_status: string | null; overall_score: number | null; assessed_at: string }
     | undefined;
   if (!row) return null;
-  const cnt = database.prepare(`
-    SELECT COUNT(*) AS c FROM data_quality_events
-     WHERE assessment_id = ? AND resolved = 0 AND severity IN ('major','critical')
-  `).get(row.id) as { c: number };
+  const severities = database.prepare(`
+    SELECT severity, COUNT(*) AS c FROM data_quality_events
+     WHERE assessment_id = ? AND resolved = 0
+     GROUP BY severity
+  `).all(row.id) as Array<{ severity: string; c: number }>;
+  const counts = { critical: 0, major: 0, minor: 0 };
+  for (const item of severities) {
+    const key = String(item.severity || '').trim().toLowerCase();
+    if (key === 'critical' || key === 'major' || key === 'minor') counts[key] += Number(item.c || 0);
+  }
+  const storedGrade = normalizeGrade(row.grade);
+  const unresolvedGrade = gradeFromCounts(counts);
+  // 只允许"处理例外"把等级变好，不允许本函数把等级变差：
+  // 评估快照可能还带着本函数看不到的判据（如完整率打分），取两者中更严的那个方向——
+  // 即以 stored 为下限、unresolved 为上限。
+  const grade = GRADE_RANK[unresolvedGrade] < GRADE_RANK[storedGrade] ? unresolvedGrade : storedGrade;
   return {
     entityType: ref.entityType,
     entityId: ref.entityId,
-    grade: normalizeGrade(row.grade),
+    grade,
+    storedGrade,
     gateStatus: row.gate_status,
     overallScore: row.overall_score,
     assessmentId: row.id,
     assessedAt: row.assessed_at,
-    blockingEvents: Number(cnt.c || 0),
+    blockingEvents: counts.critical + counts.major,
   };
 }
 
@@ -228,6 +268,7 @@ export function evaluateTrainingAdmission(
     entityType: ref.entityType,
     entityId: ref.entityId,
     grade: 'UNASSESSED' as AdmissionGrade,
+    storedGrade: 'UNASSESSED' as AdmissionGrade,
     gateStatus: null,
     overallScore: null,
     assessmentId: null,
@@ -521,6 +562,20 @@ export interface QualityDashboard {
   scopeEntitiesTruncated: boolean;
 }
 
+/**
+ * V6.7 J27：**质量评估实体 id → field_code 的唯一解析口径**。
+ *
+ * 同一个"某字段的质量评估"在库里有两种实体形态：
+ *   · `field_series` / `<field_code>`                （合成语料生成器写的）
+ *   · `import_receipt_field` / `<回执号>#<field_code>`（**生产导入链**写的；首客库 145 条全是这种）
+ * 原先看板与缺化验统计都按 `entity_id = field_code` 直接连字典，于是**只要带上工艺范围**，
+ * 生产链写的那一整类评估全部落空——首客真机上表现为「数据质量看板一片空白、
+ * 判定依据 0 个实体」，而库里 145 条评估好端端地在那儿。
+ * （J20 把单工艺现场的工艺范围补上之后这条立刻显形；在那之前工艺范围恒空、从不过滤，所以一直藏着。）
+ */
+function entityFieldCodeSql(column: string): string {
+  return `CASE WHEN instr(${column}, '#') > 0 THEN substr(${column}, instr(${column}, '#') + 1) ELSE ${column} END`;
+}
 /** 失效仪表判据事件类型 → 人语原因。 */
 const INSTRUMENT_FAILURE_REASONS: Record<string, string> = {
   detector_flatline: '信号卡死（连续等值）',
@@ -558,7 +613,7 @@ export function getQualityDashboard(
     ),
     latest AS (
       SELECT r.* FROM ranked r
-       LEFT JOIN field_dictionary fd ON fd.field_code = r.entity_id
+       LEFT JOIN field_dictionary fd ON fd.field_code = ${entityFieldCodeSql('r.entity_id')}
        WHERE r.rn = 1
          AND (@process IS NULL OR fd.process_code = @process)
     )`;
@@ -642,7 +697,8 @@ export function getQualityDashboard(
   const labNever = database.prepare(
     `SELECT COUNT(*) AS c FROM field_dictionary fd
       WHERE fd.test_method IS NOT NULL AND TRIM(fd.test_method) <> '' ${labWhere}
-        AND NOT EXISTS (SELECT 1 FROM data_quality_assessments a WHERE a.entity_id = fd.field_code)`
+        AND NOT EXISTS (SELECT 1 FROM data_quality_assessments a
+              WHERE ${entityFieldCodeSql('a.entity_id')} = fd.field_code)`
   ).get(labParams) as { c: number };
   const labGaps = database.prepare(`${latestCte}
     SELECT e.field_code AS fieldCode, fd.field_name AS fieldName, COUNT(*) AS events

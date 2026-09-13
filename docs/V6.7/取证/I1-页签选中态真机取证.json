@@ -1,0 +1,263 @@
+{
+  "gate": "TC67-I1-SELECTED-STATE",
+  "capturedAt": "2026-09-12T09:30:41.760Z",
+  "themes": {
+    "dark": {
+      "__accent": "rgb(59, 130, 246)",
+      "pm-tab": {
+        "count": 5,
+        "active": {
+          "text": "服务状态",
+          "color": "rgb(59, 130, 246)",
+          "background": "color(srgb 0.231373 0.509804 0.964706 / 0.22)",
+          "borderBottomColor": "rgb(59, 130, 246)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "600",
+          "underlineVisible": true,
+          "width": 0,
+          "height": 0
+        },
+        "idle": {
+          "text": "模型门",
+          "color": "rgb(148, 161, 181)",
+          "background": "rgba(0, 0, 0, 0)",
+          "borderBottomColor": "rgba(0, 0, 0, 0)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "500",
+          "underlineVisible": false,
+          "width": 0,
+          "height": 0
+        },
+        "activeSelector": "#page-ml-monitor .pm-tab-btn.pm-tab-active",
+        "idleSelector": "#page-ml-monitor .pm-tab-btn:not(.pm-tab-active)",
+        "hover": {
+          "background": "color(srgb 0.231373 0.509804 0.964706 / 0.09)",
+          "color": "rgb(221, 227, 236)"
+        }
+      },
+      "audit-tab": {
+        "count": 5,
+        "active": {
+          "text": "脱敏规则",
+          "color": "rgb(59, 130, 246)",
+          "background": "color(srgb 0.231373 0.509804 0.964706 / 0.22)",
+          "borderBottomColor": "rgb(59, 130, 246)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "600",
+          "underlineVisible": true,
+          "width": 0,
+          "height": 0
+        },
+        "idle": {
+          "text": "字段分级矩阵",
+          "color": "rgb(148, 161, 181)",
+          "background": "rgba(0, 0, 0, 0)",
+          "borderBottomColor": "rgba(0, 0, 0, 0)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "400",
+          "underlineVisible": false,
+          "width": 0,
+          "height": 0
+        },
+        "activeSelector": "#page-audit-center .audit-tab.active",
+        "idleSelector": "#page-audit-center .audit-tab:not(.active)",
+        "hover": {
+          "background": "color(srgb 0.231373 0.509804 0.964706 / 0.09)",
+          "color": "rgb(221, 227, 236)"
+        }
+      },
+      "prompt-tab": {
+        "count": 2,
+        "active": {
+          "text": "骨架模板",
+          "color": "rgb(59, 130, 246)",
+          "background": "color(srgb 0.231373 0.509804 0.964706 / 0.22)",
+          "borderBottomColor": "rgb(59, 130, 246)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "600",
+          "underlineVisible": true,
+          "width": 0,
+          "height": 0
+        },
+        "idle": {
+          "text": "工艺领域提示词",
+          "color": "rgb(148, 161, 181)",
+          "background": "rgba(0, 0, 0, 0)",
+          "borderBottomColor": "rgba(0, 0, 0, 0)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "500",
+          "underlineVisible": false,
+          "width": 0,
+          "height": 0
+        },
+        "activeSelector": "#page-prompt-center .pm-tab-btn.pm-tab-active",
+        "idleSelector": "#page-prompt-center .pm-tab-btn:not(.pm-tab-active)",
+        "hover": {
+          "background": "color(srgb 0.231373 0.509804 0.964706 / 0.09)",
+          "color": "rgb(221, 227, 236)"
+        }
+      },
+      "gw-tabs": {
+        "count": 2,
+        "active": {
+          "text": "全局总览",
+          "color": "rgb(59, 130, 246)",
+          "background": "color(srgb 0.231373 0.509804 0.964706 / 0.22)",
+          "borderBottomColor": "rgb(59, 130, 246)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "600",
+          "underlineVisible": true,
+          "width": 93,
+          "height": 38
+        },
+        "idle": {
+          "text": "研发放大",
+          "color": "rgb(148, 161, 181)",
+          "background": "rgba(0, 0, 0, 0)",
+          "borderBottomColor": "rgba(0, 0, 0, 0)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "500",
+          "underlineVisible": false,
+          "width": 93,
+          "height": 38
+        },
+        "activeSelector": "#page-dashboard .gw-tabs > .tab.active",
+        "idleSelector": "#page-dashboard .gw-tabs > .tab:not(.active)",
+        "hover": {
+          "background": "color(srgb 0.231373 0.509804 0.964706 / 0.09)",
+          "color": "rgb(221, 227, 236)"
+        }
+      }
+    },
+    "light": {
+      "__accent": "rgb(2, 136, 209)",
+      "pm-tab": {
+        "count": 5,
+        "active": {
+          "text": "服务状态",
+          "color": "rgb(2, 136, 209)",
+          "background": "color(srgb 0.00784314 0.533333 0.819608 / 0.22)",
+          "borderBottomColor": "rgb(2, 136, 209)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "600",
+          "underlineVisible": true,
+          "width": 0,
+          "height": 0
+        },
+        "idle": {
+          "text": "模型门",
+          "color": "rgb(79, 74, 66)",
+          "background": "rgba(0, 0, 0, 0)",
+          "borderBottomColor": "rgba(0, 0, 0, 0)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "500",
+          "underlineVisible": false,
+          "width": 0,
+          "height": 0
+        },
+        "activeSelector": "#page-ml-monitor .pm-tab-btn.pm-tab-active",
+        "idleSelector": "#page-ml-monitor .pm-tab-btn:not(.pm-tab-active)",
+        "hover": {
+          "background": "color(srgb 0.00784314 0.533333 0.819608 / 0.09)",
+          "color": "rgb(29, 27, 22)"
+        }
+      },
+      "audit-tab": {
+        "count": 5,
+        "active": {
+          "text": "脱敏规则",
+          "color": "rgb(2, 136, 209)",
+          "background": "color(srgb 0.00784314 0.533333 0.819608 / 0.22)",
+          "borderBottomColor": "rgb(2, 136, 209)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "600",
+          "underlineVisible": true,
+          "width": 0,
+          "height": 0
+        },
+        "idle": {
+          "text": "字段分级矩阵",
+          "color": "rgb(79, 74, 66)",
+          "background": "rgba(0, 0, 0, 0)",
+          "borderBottomColor": "rgba(0, 0, 0, 0)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "400",
+          "underlineVisible": false,
+          "width": 0,
+          "height": 0
+        },
+        "activeSelector": "#page-audit-center .audit-tab.active",
+        "idleSelector": "#page-audit-center .audit-tab:not(.active)",
+        "hover": {
+          "background": "color(srgb 0.00784314 0.533333 0.819608 / 0.09)",
+          "color": "rgb(29, 27, 22)"
+        }
+      },
+      "prompt-tab": {
+        "count": 2,
+        "active": {
+          "text": "骨架模板",
+          "color": "rgb(2, 136, 209)",
+          "background": "color(srgb 0.00784314 0.533333 0.819608 / 0.22)",
+          "borderBottomColor": "rgb(2, 136, 209)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "600",
+          "underlineVisible": true,
+          "width": 0,
+          "height": 0
+        },
+        "idle": {
+          "text": "工艺领域提示词",
+          "color": "rgb(79, 74, 66)",
+          "background": "rgba(0, 0, 0, 0)",
+          "borderBottomColor": "rgba(0, 0, 0, 0)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "500",
+          "underlineVisible": false,
+          "width": 0,
+          "height": 0
+        },
+        "activeSelector": "#page-prompt-center .pm-tab-btn.pm-tab-active",
+        "idleSelector": "#page-prompt-center .pm-tab-btn:not(.pm-tab-active)",
+        "hover": {
+          "background": "color(srgb 0.00784314 0.533333 0.819608 / 0.09)",
+          "color": "rgb(29, 27, 22)"
+        }
+      },
+      "gw-tabs": {
+        "count": 2,
+        "active": {
+          "text": "全局总览",
+          "color": "rgb(2, 136, 209)",
+          "background": "color(srgb 0.00784314 0.533333 0.819608 / 0.22)",
+          "borderBottomColor": "rgb(2, 136, 209)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "600",
+          "underlineVisible": true,
+          "width": 93,
+          "height": 38
+        },
+        "idle": {
+          "text": "研发放大",
+          "color": "rgb(79, 74, 66)",
+          "background": "rgba(0, 0, 0, 0)",
+          "borderBottomColor": "rgba(0, 0, 0, 0)",
+          "borderBottomWidth": "2px",
+          "fontWeight": "500",
+          "underlineVisible": false,
+          "width": 93,
+          "height": 38
+        },
+        "activeSelector": "#page-dashboard .gw-tabs > .tab.active",
+        "idleSelector": "#page-dashboard .gw-tabs > .tab:not(.active)",
+        "hover": {
+          "background": "color(srgb 0.00784314 0.533333 0.819608 / 0.09)",
+          "color": "rgb(29, 27, 22)"
+        }
+      }
+    }
+  },
+  "pageErrors": [],
+  "checks": 49,
+  "failures": 0
+}

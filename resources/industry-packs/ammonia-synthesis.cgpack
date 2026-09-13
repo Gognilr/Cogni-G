@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "ammonia",
-    "created_at": "2026-08-07T14:44:13.391Z"
+    "created_at": "2026-09-13T09:42:08.366Z"
   },
   "payload": {
     "equipment_classes": [
@@ -120,6 +120,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-NH3-SYNGAS",
+        "graph_node_code": "F-01",
         "material_name": "精制合成气",
         "material_category": "气体原料",
         "default_unit": "Nm³",
@@ -151,6 +152,7 @@
     "product_defs": [
       {
         "product_code": "PROD-NH3-LIQUID",
+        "graph_node_code": "S-01",
         "product_name": "液氨",
         "product_type": "product",
         "default_unit": "t",
@@ -185,6 +187,7 @@
       },
       {
         "product_code": "PROD-NH3-PURGE",
+        "graph_node_code": "S-02",
         "product_name": "弛放气",
         "product_type": "intermediate",
         "default_unit": "Nm³",
@@ -222,7 +225,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 400,
         "safe_range_max": 500,
-        "description": "氨合成塔催化床层温度，平衡转化率与催化剂寿命"
+        "description": "氨合成塔催化床层温度，平衡转化率与催化剂寿命",
+        "is_steady_key": 1
       },
       {
         "field_code": "nh3_synth_pressure",
@@ -233,7 +237,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 15,
         "safe_range_max": 30,
-        "description": "氨合成系统高压，高压有利于平衡正向"
+        "description": "氨合成系统高压，高压有利于平衡正向",
+        "is_steady_key": 1
       },
       {
         "field_code": "nh3_h2_n2_ratio",
@@ -244,7 +249,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 2.8,
         "safe_range_max": 3.2,
-        "description": "合成气氢氮摩尔比，理论值 3:1"
+        "description": "合成气氢氮摩尔比，理论值 3:1",
+        "is_steady_key": 1
       },
       {
         "field_code": "nh3_space_velocity",
@@ -255,7 +261,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 8000,
         "safe_range_max": 20000,
-        "description": "合成塔空速"
+        "description": "合成塔空速",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_recycle_inert",
@@ -266,7 +273,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 15,
-        "description": "循环气中甲烷/氩等惰性气含量，过高需放空"
+        "description": "循环气中甲烷/氩等惰性气含量，过高需放空",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_converter_outlet_nh3",
@@ -277,7 +285,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 12,
         "safe_range_max": 20,
-        "description": "合成塔出口气氨含量"
+        "description": "合成塔出口气氨含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_ammonia_net",
@@ -288,7 +297,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 10,
         "safe_range_max": 18,
-        "description": "单程氨净值（出口-入口氨浓度差），核心效率指标"
+        "description": "单程氨净值（出口-入口氨浓度差），核心效率指标",
+        "is_steady_key": 1
       },
       {
         "field_code": "nh3_cat_bed_temp_spread",
@@ -299,7 +309,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 20,
         "safe_range_max": 80,
-        "description": "段间温差反映催化剂活性分布"
+        "description": "段间温差反映催化剂活性分布",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_compressor_power",
@@ -310,7 +321,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 2000,
         "safe_range_max": 20000,
-        "description": "合成气压缩机功率消耗"
+        "description": "合成气压缩机功率消耗",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_condenser_temp",
@@ -321,7 +333,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": -20,
         "safe_range_max": -5,
-        "description": "氨冷凝器出口温度"
+        "description": "氨冷凝器出口温度",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_purge_rate",
@@ -332,7 +345,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 100,
         "safe_range_max": 2000,
-        "description": "弛放气放空量（排惰性气）"
+        "description": "弛放气放空量（排惰性气）",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_rm_syngas_h2",
@@ -343,7 +357,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 70,
         "safe_range_max": 76,
-        "description": "精制合成气氢含量"
+        "description": "精制合成气氢含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_rm_syngas_ch4",
@@ -354,7 +369,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 2,
-        "description": "合成气甲烷残留（惰性）"
+        "description": "合成气甲烷残留（惰性）",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_rm_syngas_co",
@@ -365,7 +381,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 10,
-        "description": "甲烷化后合成气 CO 残留（毒化催化剂）"
+        "description": "甲烷化后合成气 CO 残留（毒化催化剂）",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_rm_syngas_h2o",
@@ -376,7 +393,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 5,
-        "description": "合成气脱水后水分残留"
+        "description": "合成气脱水后水分残留",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_prod_liquid_purity",
@@ -387,7 +405,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99.5,
         "safe_range_max": 99.9,
-        "description": "产品液氨纯度，核心质量指标"
+        "description": "产品液氨纯度，核心质量指标",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_prod_liquid_water",
@@ -398,7 +417,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 500,
-        "description": "液氨中水分含量"
+        "description": "液氨中水分含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_prod_liquid_oil",
@@ -409,7 +429,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 5,
-        "description": "液氨中油含量"
+        "description": "液氨中油含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_prod_purge_h2",
@@ -420,7 +441,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 40,
         "safe_range_max": 65,
-        "description": "弛放气中残余氢含量（可回收）"
+        "description": "弛放气中残余氢含量（可回收）",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_prod_purge_ar",
@@ -431,7 +453,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 5,
         "safe_range_max": 15,
-        "description": "弛放气中氩含量"
+        "description": "弛放气中氩含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_raw_rm_nh3_syngas_amount",
@@ -443,7 +466,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_product_prod_nh3_liquid_amount",
@@ -455,7 +479,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_product_prod_nh3_purge_amount",
@@ -467,7 +492,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_energy_electricity_amount",
@@ -479,7 +505,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_energy_steam_amount",
@@ -491,7 +518,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "nh3_energy_fuel_gas_amount",
@@ -503,7 +531,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1108,6 +1137,20 @@
         "parent_stage_code": "NH3-PURGE-REC",
         "equipment_class": null,
         "process_code": "ammonia"
+      },
+      {
+        "node_id": "ammonia-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 500,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "NH3-SYN",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "ammonia"
       }
     ],
     "graph_edges": [
@@ -1197,6 +1240,14 @@
         "to_node": "nh3-s02",
         "edge_type": "material",
         "medium": "弛放气排出",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ammoniae-u01-nh3-r101",
+        "from_node": "ammonia-u01",
+        "to_node": "nh3-r101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
         "is_feedback_loop": 0
       }
     ],
@@ -1319,6 +1370,42 @@
         "node_id": "nh3-s02",
         "field_code": "nh3_prod_purge_ar",
         "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-f01",
+        "field_code": "nh3_raw_rm_nh3_syngas_amount",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-s01",
+        "field_code": "nh3_product_prod_nh3_liquid_amount",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-s02",
+        "field_code": "nh3_product_prod_nh3_purge_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ammonia-u01",
+        "field_code": "nh3_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ammonia-u01",
+        "field_code": "nh3_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ammonia-u01",
+        "field_code": "nh3_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1465,5 +1552,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:741e3e7d24679534cc7ee59e8a4ad4ee5080eda3efa93480ad9097968949aab7"
+  "sha256": "semantic-sha256:v1:pack.content:32e1152270a8f3d0bf86b9e57cc2d4a29ed6ef82c1cad6e1b7131f2e1ac1fe4a"
 }

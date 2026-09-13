@@ -38,7 +38,7 @@ function isPreAuthAllowed(channel: string): boolean {
 
 const REPAIR_MODE_EXACT = new Set<string>([
   'auth:login', 'auth:hasUsers', 'auth:getCurrentUser', 'auth:lock', 'auth:getLicenseStatus',
-  'auth:getMachineFingerprint', 'auth:verifyPassword', 'auth:requestCapability',
+  'auth:getMachineFingerprint', 'auth:verifyPassword', 'auth:requestCapability', 'auth:isStepUpRequired',
   'backup:create', 'backup:createWithStored', 'backup:restore', 'backup:verify',
   'backup:listHistory', 'backup:getArchiveStatus', 'backup:hasPassword', 'backup:setPassword',
   'integrity:scanOrphans', 'integrity:orphanReport', 'integrity:getRepairMode', 'integrity:refreshRepairMode',

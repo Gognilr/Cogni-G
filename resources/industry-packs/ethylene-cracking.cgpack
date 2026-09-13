@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "ethylene",
-    "created_at": "2026-08-07T14:44:13.383Z"
+    "created_at": "2026-09-13T09:42:08.359Z"
   },
   "payload": {
     "equipment_classes": [
@@ -190,6 +190,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-EC-NAPHTHA",
+        "graph_node_code": "F-01",
         "material_name": "石脑油",
         "material_category": "液体原料",
         "default_unit": "t",
@@ -228,6 +229,7 @@
       },
       {
         "material_code": "RM-EC-STEAM",
+        "graph_node_code": "F-02",
         "material_name": "稀释蒸汽",
         "material_category": "公用工程",
         "default_unit": "t",
@@ -254,6 +256,7 @@
     "product_defs": [
       {
         "product_code": "PROD-EC-ETHYLENE",
+        "graph_node_code": "S-01",
         "product_name": "乙烯",
         "product_type": "product",
         "default_unit": "t",
@@ -276,6 +279,7 @@
       },
       {
         "product_code": "PROD-EC-PROPYLENE",
+        "graph_node_code": "S-02",
         "product_name": "丙烯",
         "product_type": "product",
         "default_unit": "t",
@@ -298,6 +302,7 @@
       },
       {
         "product_code": "PROD-EC-PYGAS",
+        "graph_node_code": "S-03",
         "product_name": "裂解汽油",
         "product_type": "intermediate",
         "default_unit": "t",
@@ -329,7 +334,8 @@
         "sensitivity_level": "critical",
         "safe_range_min": 820,
         "safe_range_max": 870,
-        "description": "裂解炉（H-101）出口温度（COT），决定裂解深度与乙烯/丙烯比，核心控制参数"
+        "description": "裂解炉（H-101）出口温度（COT），决定裂解深度与乙烯/丙烯比，核心控制参数",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_steam_ratio",
@@ -340,7 +346,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0.4,
         "safe_range_max": 0.8,
-        "description": "稀释蒸汽与原料烃质量比，抑制结焦并提高烯烃收率"
+        "description": "稀释蒸汽与原料烃质量比，抑制结焦并提高烯烃收率",
+        "is_steady_key": 1
       },
       {
         "field_code": "ec_residence_time",
@@ -351,7 +358,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.1,
         "safe_range_max": 0.5,
-        "description": "裂解炉管内停留时间，短停留有利于乙烯收率"
+        "description": "裂解炉管内停留时间，短停留有利于乙烯收率",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_quench_oil_temp",
@@ -362,7 +370,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 160,
         "safe_range_max": 200,
-        "description": "油急冷塔（Q-101）急冷油温度，控制裂解气快速降温终止反应"
+        "description": "油急冷塔（Q-101）急冷油温度，控制裂解气快速降温终止反应",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_comp_discharge_press",
@@ -373,7 +382,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 3,
         "safe_range_max": 4,
-        "description": "裂解气压缩机（K-201）出口压力，为深冷分离提供压力条件"
+        "description": "裂解气压缩机（K-201）出口压力，为深冷分离提供压力条件",
+        "is_steady_key": 1
       },
       {
         "field_code": "ec_demethanizer_temp",
@@ -384,7 +394,8 @@
         "sensitivity_level": "high",
         "safe_range_min": -100,
         "safe_range_max": -90,
-        "description": "脱甲烷塔（C-201）操作温度，深冷分离甲烷/氢气"
+        "description": "脱甲烷塔（C-201）操作温度，深冷分离甲烷/氢气",
+        "is_steady_key": 1
       },
       {
         "field_code": "ec_c2_splitter_reflux",
@@ -395,7 +406,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 3,
         "safe_range_max": 6,
-        "description": "乙烯精馏塔（C-301）回流比，决定乙烯产品纯度"
+        "description": "乙烯精馏塔（C-301）回流比，决定乙烯产品纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_rm_naphtha_density",
@@ -406,7 +418,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.65,
         "safe_range_max": 0.75,
-        "description": "石脑油原料密度检验值"
+        "description": "石脑油原料密度检验值",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_rm_naphtha_pona_p",
@@ -417,7 +430,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 30,
         "safe_range_max": 80,
-        "description": "正构烷烃(P)含量，影响乙烯收率"
+        "description": "正构烷烃(P)含量，影响乙烯收率",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_rm_naphtha_final_bp",
@@ -428,7 +442,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 150,
         "safe_range_max": 200,
-        "description": "终馏点，影响裂解结焦倾向"
+        "description": "终馏点，影响裂解结焦倾向",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_rm_steam_temp",
@@ -439,7 +454,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 180,
         "safe_range_max": 220,
-        "description": "稀释蒸汽过热温度"
+        "description": "稀释蒸汽过热温度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_prod_ethylene_purity",
@@ -450,7 +466,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99.9,
         "safe_range_max": 99.99,
-        "description": "聚合级乙烯纯度，核心产品质量指标"
+        "description": "聚合级乙烯纯度，核心产品质量指标",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_prod_propylene_purity",
@@ -461,7 +478,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99.5,
         "safe_range_max": 99.8,
-        "description": "聚合级丙烯纯度"
+        "description": "聚合级丙烯纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_prod_pygas_density",
@@ -472,7 +490,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0.78,
         "safe_range_max": 0.88,
-        "description": "急冷塔底裂解汽油密度"
+        "description": "急冷塔底裂解汽油密度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_raw_rm_ec_naphtha_amount",
@@ -484,7 +503,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_raw_rm_ec_steam_amount",
@@ -496,7 +516,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_product_prod_ec_ethylene_amount",
@@ -508,7 +529,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_product_prod_ec_propylene_amount",
@@ -520,7 +542,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_product_prod_ec_pygas_amount",
@@ -532,7 +555,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_energy_electricity_amount",
@@ -544,7 +568,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_energy_steam_amount",
@@ -556,7 +581,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ec_energy_fuel_gas_amount",
@@ -568,7 +594,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1156,6 +1183,20 @@
         "parent_stage_code": "EC-QUENCH-OIL",
         "equipment_class": null,
         "process_code": "ethylene"
+      },
+      {
+        "node_id": "ethylene-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 560,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "EC-FURN",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "ethylene"
       }
     ],
     "graph_edges": [
@@ -1246,6 +1287,14 @@
         "edge_type": "material",
         "medium": "聚合级丙烯",
         "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ethylenee-u01-ec-h101",
+        "from_node": "ethylene-u01",
+        "to_node": "ec-h101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
+        "is_feedback_loop": 0
       }
     ],
     "node_metrics": [
@@ -1331,6 +1380,54 @@
         "node_id": "ec-s02",
         "field_code": "ec_prod_propylene_purity",
         "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-f01",
+        "field_code": "ec_raw_rm_ec_naphtha_amount",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-f02",
+        "field_code": "ec_raw_rm_ec_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-s01",
+        "field_code": "ec_product_prod_ec_ethylene_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-s02",
+        "field_code": "ec_product_prod_ec_propylene_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-s03",
+        "field_code": "ec_product_prod_ec_pygas_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ethylene-u01",
+        "field_code": "ec_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ethylene-u01",
+        "field_code": "ec_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ethylene-u01",
+        "field_code": "ec_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1501,5 +1598,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:928ae96d0a21bb760f66c918b97bfc54c74d8859ca4fa267c2ada34ca17b13c7"
+  "sha256": "semantic-sha256:v1:pack.content:f7ff45aa92c7e78c8cf53b9adb970626d303f5132b448630402768df799ec0f6"
 }

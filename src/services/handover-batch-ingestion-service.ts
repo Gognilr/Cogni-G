@@ -306,7 +306,7 @@ export class HandoverBatchIngestionService {
       const now = new Date().toISOString();
       for (const planned of preview.rows) {
         const correction = corrections.find(item => item.businessKey === planned.businessKey);
-        const actualAction = this.applyFact(planned.fact, preview.sourceDeclaration, now, correction);
+        const actualAction = this.applyFact(planned.fact, preview.sourceDeclaration, now, receiptId, correction);
         if (actualAction !== planned.action) {
           throw new HandoverBatchIngestionError(
             'FACT_PLAN_STALE',
@@ -411,9 +411,15 @@ export class HandoverBatchIngestionService {
       throw new HandoverBatchIngestionError('FACT_PROCESS_NOT_FOUND', `目标工艺 ${processCodeRaw} 不存在`);
     }
     if (definition) {
-      const normalizedActual = new Set(parsed.header.map(normalizeHeader));
+      // V6.7 J19：**末尾的空列不算列**。Excel 的用域会被任何一次编辑撑大——客户在登记行
+      // 最后一格填个日期、或在表右边点一下，表头行就多出若干个空单元格，
+      // 原判据（`normalizedActual.size !== parsed.header.length`）会把这份文件整体拒掉，
+      // 报「模板表头存在重复列或列数异常」——而用户的表头一个字都没动过，提示指不到任何可改之处。
+      // 真正要挡的是**重复列名**和**列数不符**，两者都与右侧的空列无关。
+      const actualHeader = trimTrailingEmptyColumns(parsed.header);
+      const normalizedActual = new Set(actualHeader.map(normalizeHeader));
       const normalizedExpected = new Set(definition.headers.map(normalizeHeader));
-      if (normalizedActual.size !== parsed.header.length || normalizedExpected.size !== normalizedActual.size) {
+      if (normalizedActual.size !== actualHeader.length || normalizedExpected.size !== normalizedActual.size) {
         throw new HandoverBatchIngestionError('FACT_HEADER_INVALID', '模板表头存在重复列或列数异常');
       }
     }
@@ -458,11 +464,13 @@ export class HandoverBatchIngestionService {
     fact: ControlledFactRow,
     source: ControlledFactSourceDeclaration,
     now: string,
+    /** V6.7 J26：受控事实的血缘来源从**它所属的导入回执**继承（与 J14 同一口径）。 */
+    receiptId: number,
     correction?: ControlledDraftCorrection,
   ): 'CREATE' | 'REUSE' | 'UPDATE_DRAFT' {
-    if (fact.kind === 'material_lot') return this.repository.applyMaterial(fact, source, now);
-    if (fact.kind === 'operation_cycle') return this.repository.applyCycle(fact, source, now, correction);
-    return this.repository.applyBatchLink(fact, source, now, correction);
+    if (fact.kind === 'material_lot') return this.repository.applyMaterial(fact, source, now, receiptId);
+    if (fact.kind === 'operation_cycle') return this.repository.applyCycle(fact, source, now, receiptId, correction);
+    return this.repository.applyBatchLink(fact, source, now, receiptId, correction);
   }
 
   private recordFactLineage(input: {
@@ -775,6 +783,13 @@ function compareTimestamp(left: string, right: string): number {
   const leftTime = new Date(left.endsWith('Z') ? left : `${left}Z`).getTime();
   const rightTime = new Date(right.endsWith('Z') ? right : `${right}Z`).getTime();
   return leftTime - rightTime;
+}
+
+/** 去掉表头右侧的空列（Excel 用域被撑大留下的尾巴，不是业务列）。 */
+function trimTrailingEmptyColumns(header: readonly CellValue[]): CellValue[] {
+  const out = [...header];
+  while (out.length > 0 && text(out[out.length - 1]) === '') out.pop();
+  return out;
 }
 
 function isExampleRow(

@@ -62,6 +62,9 @@ const enHas = (zh) => enSrc.includes(`"${zh}"`) || enSrc.includes(`'${zh}'`);
 const zhValues = new Set();
 for (const v of Object.values(H.AUDIT)) zhValues.add(v);
 for (const table of Object.values(H.ENUMS)) for (const v of Object.values(table)) zhValues.add(v);
+// V6.7 H1：诊断码的中文也要有英文词条（英文词条由代号自动派生，见 human-labels.js）
+for (const v of Object.values(H.REASONS)) zhValues.add(v);
+for (const [, label] of H.REASON_PREFIXES) zhValues.add(label);
 const missingEn = [...zhValues].filter((zh) => !enHas(zh)).sort();
 
 if (SYNC && missingEn.length) {
@@ -121,7 +124,57 @@ if (rogue.length) {
   for (const r of rogue) errors.push(`    ${r}`);
 }
 
+// ── ④ 诊断原因码：普查覆盖率（上限只降不升）+ 渲染层必须走 reason() ──────────
+//
+// 为什么是"普查 + 上限"而不是"必须全覆盖"：这批码里有一部分是服务层按字段名/规则名
+// **拼出来的动态码**（FIELD_SAFE_RANGE_<field> 等），不可穷举；硬性零容忍会逼着把
+// 噪声（步骤名、状态枚举）也塞进注册表，反而稀释了这张表的含义。所以口径是：
+// 静态可归因到 reason 字段的码，未登记数量**只降不升**；运行期未登记的码照常显示代号。
+const REASON_FIELDS = /(reason_codes|reasonCodes|failure_code|failureCode|abandonment_reasons|abandonmentReasons|no_feasible_reason_codes|abstain_reasons)/;
+/** 这些是步骤名/状态枚举/审计动作码，不是诊断原因码，不纳入普查。 */
+const NOT_A_REASON = new Set([
+  'O1_CONSTRAINTS', 'O2_ADMISSION', 'O3_ROBUST', 'O4_STRESS', 'O5_SHIELD', 'C6_RECEIPT',
+  'ACCEPTED', 'REJECTED', 'CONDITIONAL', 'BLOCKED', 'BLOCK', 'PASS', 'FAIL', 'PENDING',
+  'APPROVED', 'READY', 'AVAILABLE', 'MISSING', 'UNKNOWN', 'EVALUATED', 'ABANDONED',
+  'DEGRADED', 'ROBUST', 'PREDICT', 'UNCERTAINTY', 'IN_DOMAIN', 'ABSTAIN', 'CALIBRATED',
+  'QUALIFIED', 'VALID', 'DUPLICATE', 'NON_DOMINATED', 'WITHIN', 'NEAR_BOUNDARY',
+  'CANCELLED', 'FAILED', 'COMPLETED', 'SUCCEEDED', 'MAIN_PROCESS',
+]);
+/** 未登记诊断码上限：实测值即基线，**不得为过门调大**。 */
+const UNREGISTERED_REASON_CEILING = 0;
+
+const reasonCandidates = new Set();
+for (const f of walkTs(path.join(ROOT, 'src'))) {
+  const lines = fs.readFileSync(f, 'utf-8').split(/\r?\n/);
+  lines.forEach((line, i) => {
+    if (!REASON_FIELDS.test(line)) return;
+    const block = lines.slice(i, i + 7).join('\n');
+    for (const m of block.matchAll(/'([A-Z][A-Z0-9_]{3,})'/g)) {
+      if (!NOT_A_REASON.has(m[1]) && !H.AUDIT[m[1]]) reasonCandidates.add(m[1]);
+    }
+  });
+}
+const known = (code) => !!H.REASONS[code] || H.REASON_PREFIXES.some(([p]) => code.startsWith(p));
+const unregisteredReasons = [...reasonCandidates].filter((c) => !known(c)).sort();
+if (reasonCandidates.size < 40) {
+  errors.push(`只扫到 ${reasonCandidates.size} 个诊断码候选（正常 >40）——扫描正则可能已失效`);
+}
+if (unregisteredReasons.length > UNREGISTERED_REASON_CEILING) {
+  errors.push(`${unregisteredReasons.length} 个诊断原因码没有中文名，超过上限 ${UNREGISTERED_REASON_CEILING}（页面会直接显示裸代号）。请在 human-labels.js 的 REASONS 里登记：\n      ${unregisteredReasons.join('\n      ')}`);
+}
+
+// 渲染层展示诊断码必须走 reason()/reasonText()，不得把原始数组直接 join 上屏
+const decisionCenter = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'pages', 'page-decision-center.js'), 'utf-8');
+if (/reasons\.join\(/.test(decisionCenter)) {
+  errors.push('page-decision-center.js 仍把诊断码数组直接 join 上屏；必须经 HumanLabels.reason() 做「中文 + 代号」双显');
+}
+if (!/HumanLabels\.reason\(/.test(decisionCenter)) {
+  errors.push('page-decision-center.js 没有调用 HumanLabels.reason()：诊断码人语化未真正接入页面');
+}
+
 console.log('[human-label-check] 人语标签门');
+console.log(`  诊断原因码：注册表 ${Object.keys(H.REASONS).length} 条 + ${H.REASON_PREFIXES.length} 条前缀规则；静态候选 ${reasonCandidates.size} 个，其中未登记 ${unregisteredReasons.length}（上限 ${UNREGISTERED_REASON_CEILING}）`);
+if (unregisteredReasons.length) console.log(`  未登记清单：${unregisteredReasons.join(', ')}`);
 console.log(`  源码审计动作码 ${all.length}，注册表 ${Object.keys(H.AUDIT).length} 条，枚举域 ${Object.keys(H.ENUMS).length} 个`);
 if (errors.length) {
   console.error('\n[human-label-check] 失败：');

@@ -43,9 +43,12 @@ async function renderPromptCenter() {
   }
   el.innerHTML =
     '<div class="page-container flex-col h-full">' +
-    '<div style="display:flex;gap:0;border-bottom:1px solid var(--border);margin-bottom:16px">' +
-      '<button class="tab-btn' + (_pcActiveTab === 'templates' ? ' active' : '') + '" ' + gwAction('prompt.switchTab', 'templates') + ' style="padding:8px 20px;border:none;background:none;cursor:pointer;border-bottom:2px solid ' + (_pcActiveTab === 'templates' ? 'var(--accent)' : 'transparent') + ';color:' + (_pcActiveTab === 'templates' ? 'var(--accent)' : 'var(--text-secondary)') + ';font-size:calc(13px * var(--font-scale))">' + t('骨架模板') + '</button>' +
-      '<button class="tab-btn' + (_pcActiveTab === 'domain' ? ' active' : '') + '" ' + gwAction('prompt.switchTab', 'domain') + ' style="padding:8px 20px;border:none;background:none;cursor:pointer;border-bottom:2px solid ' + (_pcActiveTab === 'domain' ? 'var(--accent)' : 'transparent') + ';color:' + (_pcActiveTab === 'domain' ? 'var(--accent)' : 'var(--text-secondary)') + ';font-size:calc(13px * var(--font-scale))">' + t('工艺领域提示词') + '</button>' +
+    // V6.7 I1：这两个页签原本自己用内联三元拼「主色 + 下划线」，是全仓库第四套页签写法，
+    // 改 CSS 时改不到它（`.tab-btn` 这个类在 styles.css 里根本没有规则）。现改用与
+    // 模型治理/备份中心同一套 `pm-tab-bar` / `pm-tab-btn`，选中态由 CSS 统一给。
+    '<div class="pm-tab-bar">' +
+      '<button class="pm-tab-btn' + (_pcActiveTab === 'templates' ? ' pm-tab-active' : '') + '" ' + gwAction('prompt.switchTab', 'templates') + '>' + t('骨架模板') + '</button>' +
+      '<button class="pm-tab-btn' + (_pcActiveTab === 'domain' ? ' pm-tab-active' : '') + '" ' + gwAction('prompt.switchTab', 'domain') + '>' + t('工艺领域提示词') + '</button>' +
     '</div>' +
     '<div id="pcTabContent" style="flex:1;overflow:hidden;display:flex;flex-direction:column">' +
       (_pcActiveTab === 'templates' ? _buildPromptTemplatesTab() : '') +

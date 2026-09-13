@@ -101,6 +101,30 @@ export const SourceProfileRefSchema = z.object({
   expected_revision: z.number().int().positive(),
 }).strict();
 
+/**
+ * V6.7 B2：首次认领表头强指纹。
+ *
+ * 背景（首客验收 D3f 实测）：`source_profiles.header_fingerprint_sha256` 是**匹配前置**，
+ * 但「登记新来源」向导没有任何字段能填它 ⇒ 永远为 NULL ⇒
+ * `matchSourceProfile()` 恒定落到 `FINGERPRINT_REQUIRED`，新客户永远导不进第一份数据。
+ *
+ * 为什么不走「派生新版本 → 改字段 → 发布」的正规改档路径：
+ * `publish()` 会把旧版本置 disabled，而 `source_profile_mappings` 按
+ * (profile_id, profile_version, mapping_revision) 建行、新版本 `current_mapping_revision=0`
+ * ⇒ **已发布的映射会整批失效**。用改档路径补一个"观测到的事实"，代价是丢掉全部映射。
+ *
+ * 因此把它定义成一个**收窄到不能再窄**的独立操作：
+ *   · 只能在 `header_fingerprint_sha256 IS NULL` 时写入（NULL→具体值只会让匹配**更严**，
+ *     不可能让原本不匹配的文件命中；改写已有值才是真正的政策变更，仍须走改档路径）；
+ *   · 重复用同一指纹调用直接返回成功（天然幂等），换指纹则报错；
+ *   · 指纹不接受渲染进程传入，由主进程用本次真实解析的表头算出（见 ipc/historian.ts）。
+ */
+export const BindSourceProfileHeaderFingerprintSchema = z.object({
+  profile_id: z.string().uuid(),
+  version: z.number().int().positive(),
+  header_fingerprint_sha256: z.string().trim().regex(SHA256).toLowerCase(),
+}).strict();
+
 export const SourceProfileListSchema = z.object({
   process_code: z.string().trim().min(1).max(128).regex(IDENTIFIER).optional(),
   status: z.enum(['draft', 'approved', 'disabled']).optional(),
@@ -176,7 +200,8 @@ export interface SourceProfileAuditEvent {
     | 'SOURCE_PROFILE_DRAFT_SAVED'
     | 'SOURCE_PROFILE_PUBLISHED'
     | 'SOURCE_PROFILE_DISABLED'
-    | 'SOURCE_MAPPING_REVISION_PUBLISHED';
+    | 'SOURCE_MAPPING_REVISION_PUBLISHED'
+    | 'SOURCE_PROFILE_HEADER_FINGERPRINT_BOUND';
   targetType: 'source_profile' | 'source_mapping_revision';
   targetId: string;
   actor: SourceProfileActor;
@@ -690,6 +715,60 @@ export class SourceProfileService {
     return transaction();
   }
 
+  /**
+   * B2：把本次文件的表头强指纹认领到已发布来源档案上（仅首次，NULL → 具体值）。
+   * 设计边界与「为什么不走改档路径」见 BindSourceProfileHeaderFingerprintSchema 的注释。
+   */
+  bindHeaderFingerprint(rawInput: unknown, rawActor: SourceProfileActor): SourceProfileView {
+    this.assertSchema();
+    const input = parseInput(BindSourceProfileHeaderFingerprintSchema, rawInput);
+    const actor = this.actor(rawActor);
+    const transaction = this.database.transaction(() => {
+      const current = this.requireRow(input.profile_id, input.version);
+      if (current.status !== 'approved') {
+        throw new SourceProfileError(
+          'SOURCE_PROFILE_STATE_INVALID',
+          '只有已发布的来源档案能认领表头指纹',
+        );
+      }
+      if (current.header_fingerprint_sha256 !== null) {
+        // 天然幂等：同一份表头重复认领直接返回成功，不制造"第二次点就报错"的假故障。
+        if (current.header_fingerprint_sha256.toLowerCase() === input.header_fingerprint_sha256) {
+          return rowToView(current);
+        }
+        throw new SourceProfileError(
+          'SOURCE_PROFILE_FINGERPRINT_ALREADY_BOUND',
+          '该来源档案已认领过另一份表头。更换表头属于改档，请派生新版本后重新发布。',
+        );
+      }
+      const now = nowIso();
+      const result = this.database.prepare(`UPDATE source_profiles
+        SET header_fingerprint_sha256=?, revision=revision+1, updated_at=?
+        WHERE profile_id=? AND version=? AND status='approved'
+          AND header_fingerprint_sha256 IS NULL AND revision=?`).run(
+        input.header_fingerprint_sha256, now, input.profile_id, input.version, current.revision,
+      );
+      if (result.changes !== 1) {
+        throw new SourceProfileError('SOURCE_PROFILE_REVISION_CONFLICT', '来源档案被并发修改');
+      }
+      const saved = rowToView(this.requireRow(input.profile_id, input.version));
+      this.auditSink.write({
+        actionCode: 'SOURCE_PROFILE_HEADER_FINGERPRINT_BOUND',
+        targetType: 'source_profile',
+        targetId: `${input.profile_id}@${input.version}`,
+        actor,
+        detail: {
+          profile_id: input.profile_id,
+          version: input.version,
+          revision: saved.revision,
+          header_fingerprint_sha256: input.header_fingerprint_sha256,
+        },
+      });
+      return saved;
+    });
+    return transaction();
+  }
+
   list(rawFilter?: unknown): SourceProfileView[] {
     this.assertSchema();
     const filter = parseInput(SourceProfileListSchema, rawFilter);
@@ -794,10 +873,58 @@ export class SourceProfileService {
         );
       }
 
+      // V6.7 K9：三类"逐条都可能中招"的字段问题一次报全。
+      //
+      // 原先在循环里遇到第一条就抛，于是 9 个字段没绑图谱时，用户要**发布 9 次**
+      // 才能知道全貌，每次只被告知一个名字。首客验收实测就撞到这一幕：
+      // 随包 FCC 包登记 29 个字段却只绑了 20 个，剩下 9 个全是物料流量与能耗计量，
+      // 而它们恰好都在同一批待发布映射里。
+      //
+      // 只合并"同一类、可并列列出"的问题；后面涉及 legacy 归属的校验仍逐条抛，
+      // 因为那几类各自的修法不同，混在一句里反而看不懂。
+      {
+        const missing: string[] = [];
+        const wrongProcess: string[] = [];
+        const unbound: string[] = [];
+        for (const mapping of normalized) {
+          const field = this.database.prepare(
+            'SELECT field_code, process_code FROM field_dictionary WHERE field_code=?',
+          ).get(mapping.field_code) as { field_code: string; process_code: string | null } | undefined;
+          if (!field) { missing.push(mapping.field_code); continue; }
+          if (field.process_code !== null && field.process_code !== input.process_code) {
+            wrongProcess.push(`${mapping.field_code}（属于 ${field.process_code}）`);
+            continue;
+          }
+          const bound = this.database.prepare(`SELECT 1 FROM cp_graph_node_metrics nm
+            JOIN cp_graph_nodes n ON n.node_id=nm.node_id
+            WHERE nm.field_code=? AND n.process_code=? LIMIT 1`).get(mapping.field_code, input.process_code);
+          if (!bound) unbound.push(mapping.field_code);
+        }
+        if (missing.length) {
+          throw new SourceProfileError(
+            'SOURCE_MAPPING_FIELD_NOT_FOUND',
+            `字段字典不存在（共 ${missing.length} 个）：${missing.join('、')}`,
+          );
+        }
+        if (wrongProcess.length) {
+          throw new SourceProfileError(
+            'SOURCE_MAPPING_FIELD_PROCESS_CONFLICT',
+            `以下字段属于其他工艺（共 ${wrongProcess.length} 个）：${wrongProcess.join('、')}`,
+          );
+        }
+        if (unbound.length) {
+          throw new SourceProfileError(
+            'SOURCE_MAPPING_FIELD_UNBOUND',
+            `以下字段尚未绑定当前工艺图谱，需先在工艺组态里把它们挂到对应节点上（共 ${unbound.length} 个）：${unbound.join('、')}`,
+          );
+        }
+      }
+
       for (const mapping of normalized) {
         const field = this.database.prepare(
           'SELECT field_code, process_code FROM field_dictionary WHERE field_code=?',
         ).get(mapping.field_code) as { field_code: string; process_code: string | null } | undefined;
+        // 兜底：正常情况下上面的前置扫描已经拦住，这里只防并发改字典。
         if (!field) {
           throw new SourceProfileError('SOURCE_MAPPING_FIELD_NOT_FOUND', `字段字典不存在：${mapping.field_code}`);
         }

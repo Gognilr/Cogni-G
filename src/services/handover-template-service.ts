@@ -94,9 +94,14 @@ export class HandoverTemplateService {
 
   createWorkbook(definition: HandoverTemplateDefinition, fields: readonly DictionaryFieldReference[]): XLSX.WorkBook {
     const width = definition.headers.length;
+    // V6.7 J19：表宽必须容得下登记行的**最后一个值格**。
+    // 模板 05 的表头只有 7 列，而登记行第 7 格正好是「数据覆盖止：」这个标签本身——
+    // 于是这个必填登记项在模板里**根本没有可填的单元格**；客户往右边一格填了，
+    // Excel 用域变成 8 列，导入侧又按 7 列判定"列数异常"整份拒收。
+    const sheetWidth = Math.max(width, DECLARATION_ROW.length + 1);
     const rows: (string | number)[][] = [
       [definition.title],
-      pad(DECLARATION_ROW, width),
+      pad(DECLARATION_ROW, sheetWidth),
       [INSTRUCTION],
       [...definition.headers],
       [...definition.example],

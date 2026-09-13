@@ -26,7 +26,11 @@ const ELECTRON_BINARY = typeof electronModule === 'string'
   : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
 const SEED_USERNAME = 'v65_seed_admin';
 const SEED_PASSWORD = 'V65SeedAdmin@2026!';
-const SYNTHETIC_TASK_LIKE = 'V65_SYNTHETIC_DEMO：%';
+// V6.7 H2：`target_summary` 是任务列表里人会读的一句话，前缀已由内部标记 `V65_SYNTHETIC_DEMO：`
+// 改成人话 `演示数据：`（见 src/tools/seed-factory/service.ts 的 DEMO_NOTE）。这里同步字面量，
+// **行集合与计数一字未变**。更稳的键是血缘列 `data_origin='SYNTHETIC_DEMO'`——它比前缀多覆盖
+// R23 批次证据锚那几条任务，换过去要连带重标定本文件的计数基线，故另行处理，本轮只同步前缀。
+const SYNTHETIC_TASK_LIKE = '演示数据：%';
 const SNAPSHOT_DESCRIPTION_RE = /根据\s*\d+\s*条历史建议[\s\S]*驳回率\s*\d+%/;
 
 function arg(name) {

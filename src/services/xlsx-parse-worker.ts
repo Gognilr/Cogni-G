@@ -133,7 +133,13 @@ async function run(input: Input): Promise<SafeXlsxSheet[]> {
       rows,
       totalRowsHint: hint.rows || rows.length,
       totalColumnsHint: hint.columns || Math.max(0, ...rows.map(row => row.length)),
-      truncated: hint.rows > rows.length,
+      // V6.7 J19：截断只有一种含义——**声明范围超过了我们愿意读的行数**（`sheetRows` 真的切了）。
+      // 原判据 `hint.rows > rows.length` 把「被 blankrows:false 丢掉的空行」也算成截断：
+      // 产品自己发给客户的交接模板末尾就带一行空行，于是客户填完提交，
+      // 收到的是「文件超过受控读取上限，禁止以截断内容形成批次事实」——
+      // 一份 9 行的表被判成超限，提示与真因毫无关系，用户无从下手。
+      // Excel 里到处是空行（分节、留白、手滑回车），把空行当截断等于把正常文件判死。
+      truncated: hint.rows > input.limits.maxRows,
     });
   }
   return output;

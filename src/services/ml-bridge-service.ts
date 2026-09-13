@@ -859,6 +859,66 @@ export class MLBridgeService {
   }
 
   /**
+   * V6.7 J28：**等这次训练真正结束，并把真实结果带回来。**
+   *
+   * `/train` 是异步的：它写完数据池就返回 `{ok:true, added, total}`，训练在侧车的
+   * 后台线程里跑。主进程原先直接拿这个 ok 去 `finishTrainingRun`，于是首客真机上出现了
+   * 教科书式的"提示成功但没生效"——界面「已确认」、审计 TRAINING_RUN_FINISHED
+   * status=validated、窗状态 confirmed，而 ml.log 里写着
+   * `ValueError: 有效样本不足（当前 1 条，至少需要 5 条）`，`ml/models/fcc/` 下一个模型文件都没有。
+   * 三侧证据全在说训练成功，唯独模型不存在。
+   *
+   * 这里按 `/train_status` 轮询到状态脱离 training 为止，返回**这次训练到底成没成**。
+   * 超预算不猜：返回 `timedOut`，由调用方如实记成"未确认完成"，绝不记成成功。
+   */
+  async awaitTrainingOutcome(processCode?: string, budgetMs = 180_000): Promise<{
+    trained: boolean;
+    timedOut: boolean;
+    status: string;
+    message: string;
+    metrics: Record<string, unknown>;
+    modelLoaded: boolean;
+    sampleCount: number;
+  }> {
+    const startedAt = Date.now();
+    let last: MLTrainStatus | null = null;
+    let delayMs = 500;
+    while (Date.now() - startedAt < budgetMs) {
+      try {
+        last = await this.getTrainStatus(processCode);
+        if (String(last.status || '').toLowerCase() !== 'training') {
+          const failed = String(last.status || '').toLowerCase() === 'failed'
+            || last.training_code === 'TRAINING_FAILED';
+          return {
+            trained: !failed && !!last.model_loaded,
+            timedOut: false,
+            status: String(last.status || ''),
+            message: String(last.message || ''),
+            metrics: (last.metrics || {}) as Record<string, unknown>,
+            modelLoaded: !!last.model_loaded,
+            sampleCount: Number(last.sample_count || 0),
+          };
+        }
+      } catch (error) {
+        // 状态查询本身失败不等于训练失败，但也不能当成功：继续轮询到预算用完。
+        last = last ?? null;
+        void error;
+      }
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+      delayMs = Math.min(delayMs * 1.5, 3000);
+    }
+    return {
+      trained: false,
+      timedOut: true,
+      status: last ? String(last.status || '') : 'unknown',
+      message: last ? String(last.message || '') : '训练状态未知（状态查询始终未返回）',
+      metrics: (last?.metrics || {}) as Record<string, unknown>,
+      modelLoaded: !!last?.model_loaded,
+      sampleCount: Number(last?.sample_count || 0),
+    };
+  }
+
+  /**
    * 发布门/显式启动流程专用：在独立冷启动总预算内等待状态脱离 alive/warming。
    * 常规状态展示只调用 getTrainStatus()，因此仍能即时显示“初始化中”。
    */

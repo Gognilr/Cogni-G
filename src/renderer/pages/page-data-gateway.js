@@ -52,12 +52,42 @@ async function _dgEnsureProcesses() {
   if (_dgProcessList !== null) return _dgProcessList;
   try { var r = await window.api.graph.listProcesses(); _dgProcessList = (r && r.ok && r.data) ? r.data : []; }
   catch (e) { _dgProcessList = []; }
+  _dgProcess = window.dgResolveProcessScope(_dgProcessList, _dgProcess);
   return _dgProcessList;
 }
-// 顶部工艺范围下拉（多工艺时才显示；单/零工艺无需选择）
+
+/**
+ * V6.7 J20：**单工艺装置上工艺范围要自动落到那唯一的工艺**，不能停在「未选择」。
+ * 下拉本来就按"单/零工艺无需选择"隐藏（见 _dgProcessSelectorHtml），于是首客这种
+ * 只建了一个工艺的现场，`_dgProcess` 永远是空串——而空串被下游当成"没有工艺范围"：
+ * LIMS 预览直接回 `NO_PROCESS_SCOPE`「尚未选择工艺，不能匹配受控来源档案或复用已审批规则」，
+ * 每份化验文件都得人工把化验项目重选一遍，永远形不成可复用的已审批映射规则。
+ * **界面上无从选择的东西，不能拿"用户没选"当理由 fail-closed。**
+ *
+ * 多工艺时保持空（=全部工艺）：那时下拉是显示的，选哪个是用户的事，系统不替他挑。
+ * 纯函数，无副作用，便于逐情形取证。
+ *
+ * @param {Array<{process_code?: string}>} list 已加载的工艺清单
+ * @param {string} current 当前工艺范围（空串 = 未限定）
+ * @returns {string} 生效的工艺范围
+ */
+window.dgResolveProcessScope = function (list, current) {
+  if (current) return current;
+  var items = Array.isArray(list) ? list : [];
+  if (items.length !== 1) return '';
+  var only = items[0] && items[0].process_code;
+  return typeof only === 'string' && only ? only : '';
+};
+/**
+ * 顶部工艺范围下拉是否需要显示。**与 `dgResolveProcessScope` 是一对**：
+ * 界面不给选择的情形，系统必须已经替用户定好范围（V6.7 J20 的不变式）。
+ */
+window.dgShouldShowProcessSelector = function (list) {
+  return (Array.isArray(list) ? list : []).length > 1;
+};
 function _dgProcessSelectorHtml() {
   var list = _dgProcessList || [];
-  if (list.length <= 1) return '';
+  if (!window.dgShouldShowProcessSelector(list)) return '';
   var opts = '<option value="">' + escapeHtml(t('全部工艺')) + '</option>' +
     list.map(function (p) {
       return '<option value="' + escapeHtml(p.process_code) + '"' + (p.process_code === _dgProcess ? ' selected' : '') + '>' + escapeHtml(p.process_name || p.process_code) + '</option>';
@@ -177,6 +207,12 @@ function _dgTabBtn(key, label) {
 
 window.dgSwitchTab = function (key) {
   if (!_dgIsAdmin() && DG_BASIC_TABS.indexOf(key) === -1) key = 'pipeline';
+  // V6.7 K3：切到高级 tab 时自动展开「高级数据工具」。
+  // 高级 tab 的按钮条只在 `_dgAdvancedMode` 为真时渲染，而本函数原先只改 `_dgActiveTab`——
+  // 于是跨 tab 跳转后「内容已经换了、顶部却没有对应的高亮项」，用户不知道自己在哪、
+  // 也没法切回去。这条对所有跳转入口一并生效（含既有的「去补录映射」「去导入数据」，
+  // 它们此前都有同样的问题），不是只为新加的解除路径打补丁。
+  if (_dgIsAdmin() && DG_BASIC_TABS.indexOf(key) === -1) _dgAdvancedMode = true;
   // V6.1 P2 4.4：离开导入流水线 Tab 再回来时重新选择最近未完成回执，不沿用上次手动选中的回执。
   if (_dgActiveTab === 'pipeline' && key !== 'pipeline' && window.GwPipelineShell) {
     window.GwPipelineShell.forceReselect();
@@ -1275,7 +1311,11 @@ async function _dgRenderSteadyTab(container) {
     '</div>' +
     '<div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:12px;flex-wrap:wrap">' +
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('批次')) + '</label>' +
-        '<select id="dgSteadyBatch" class="gw-select" style="min-width:260px">' + (batchOpts || '<option value="">' + escapeHtml(t('暂无批次')) + '</option>') + '</select></div>' +
+        // V6.7 J23：换批次要**立刻**换列表。原先这个下拉只在点「识别稳态窗」时才被读，
+        // 于是导入任何新回执后，默认选中的是最新那份（往往是刚导的化验或交接文件、零稳态窗），
+        // 已识别出来的候选窗就此从界面上消失；用户回头选回原批次，列表**还是空的**，
+        // 只能重新识别一次（而重新识别会作废旧候选窗、重建新 ID）。
+        '<select id="dgSteadyBatch" class="gw-select" style="min-width:260px" ' + gwAction.on('change', 'dg.setSteadyBatch') + '>' + (batchOpts || '<option value="">' + escapeHtml(t('暂无批次')) + '</option>') + '</select></div>' +
       _dgParamInput('dgWinHours', t('窗长(小时)'), winH) +
       _dgParamInput('dgStepMins', t('步进(分钟)'), stepM) +
       _dgParamInput('dgSlopeTol', t('斜率容差(×MAD/h)'), slopeT) +
@@ -1294,6 +1334,12 @@ async function _dgRenderSteadyTab(container) {
     '</div>' +
     '<div id="dgWindowList">' + escapeHtml(t('加载中…')) + '</div>';
   _dgLoadWindows();
+}
+
+/** field_code → 中文名（字典缓存未命中时原样返回，绝不显示空白）。 */
+function _dgFieldLabel(fieldCode) {
+  var hit = (_dgDictFields || []).find(function (f) { return f.field_code === fieldCode; });
+  return (hit && hit.field_name) || fieldCode;
 }
 
 function _dgParamInput(id, label, val) {
@@ -1329,15 +1375,36 @@ window.dgDetectWindows = async function () {
   if (!r.ok) { showToast(gwApiErr(r, t('识别失败')), 'error'); return; }
   var _wins = (r.data && r.data.windows) || [];
   if (_wins.length > 0) {
-    showToast(t('识别完成：{n} 个稳态窗候选（关键字段：{k}）', { n: _wins.length, k: r.data.keyFields.join('、') }), 'success');
+    // J25：关键字段上屏用中文名（人语优先），字典未命中时才退回 field_code。
+    showToast(t('识别完成：{n} 个稳态窗候选（关键字段：{k}）', {
+      n: _wins.length, k: (r.data.keyFields || []).map(_dgFieldLabel).join('、'),
+    }), 'success');
+    _dgSteadyDiagnostics = null; // 有候选了，旧诊断作废
     _dgLoadWindows();
   } else {
     // 0 候选不再让用户猜——把后端结构化诊断渲染成「瓶颈字段 + 可执行建议」
     showToast(t('识别完成：0 个稳态窗候选'), 'warning');
-    _dgRenderNoWindowDiagnostics(r.data && r.data.diagnostics);
+    // J17：先进状态再渲染。渲染可能因重渲染而落空，状态不会。
+    _dgSteadyDiagnostics = (r.data && r.data.diagnostics) || null;
+    _dgRenderNoWindowDiagnostics(_dgSteadyDiagnostics);
   }
   if (window.GwPipelineShell) window.GwPipelineShell.notifyMutation();
 };
+
+/**
+ * V6.7 J17：0 候选诊断必须存进**状态**，不能只写进 DOM。
+ *
+ * 真机实测：同一个「识别稳态窗」按钮，在两条入口路径下行为不一致——
+ *   · 高级数据工具 → 稳态样本 Tab：诊断完整显示（写得很好，逐字段指认瓶颈 + 可执行建议）；
+ *   · 导入流水线 → 第 5 步「稳态与对齐」：**只剩一句「0 个稳态窗候选」**。
+ * 原因是识别完成后会调 `GwPipelineShell.notifyMutation()` 触发整片重渲染，
+ * `#dgWindowList` 这个容器被换掉，而渲染函数开头就是 `if (!el) return;` ——
+ * 后端算好、前端也写好的那份诊断，就这么被丢进了一个已脱离文档的节点。
+ *
+ * 而流水线恰恰是**新用户最自然会走的那条路**（六步引导）。
+ * 根因与 K8（选来源档案抹掉刚带入的行）同型：**状态只活在 DOM 里，重渲染即丢**。
+ */
+var _dgSteadyDiagnostics = null; // 最近一次识别的 0 候选诊断；有候选时置空
 
 // 0 候选诊断面板：指认是哪个关键字段卡住、为何卡住（采样过稀 vs 波动超容差）、怎么改
 function _dgRenderNoWindowDiagnostics(diag) {
@@ -1407,9 +1474,22 @@ function _dgSetSteadyActionsEnabled(hasCandidates) {
 // 稳态窗 stats_json 里算法元数据的键（与 src/services/steady-state-detector.ts 的 STEADY_META_KEY 同值）。
 var STEADY_META_KEY_UI = '__meta';
 
+/** J23：换批次即刷新列表的公开入口（沿用同一份加载逻辑，不另写一份）。 */
+window.dgReloadWindows = function () {
+  _dgSteadyDiagnostics = null;   // 换批次后旧批次的 0 候选诊断不再适用
+  _dgLoadWindows();
+};
+
 async function _dgLoadWindows() {
   var el = document.getElementById('dgWindowList');
   if (!el) return;
+  // J17：容器每次重建后都要把上一次的诊断补回去，否则流水线路径下用户只看到一句
+  // 「0 个稳态窗候选」，而真正有用的瓶颈说明停留在一个已经不存在的节点上。
+  if (_dgSteadyDiagnostics) {
+    _dgRenderNoWindowDiagnostics(_dgSteadyDiagnostics);
+    _dgSetSteadyActionsEnabled(false);
+    return;
+  }
   // 字段均值摘要需把 field_code 映射成中文名；_dgDictFields 仅在映射 Tab 填充，
   // 用户直接进稳态样本 Tab 时缓存为空 → 摘要回退成机器码。此处兜底拉取（同 #B3-1 口径）。
   if (!_dgDictFields || _dgDictFields.length === 0) {
@@ -3190,6 +3270,11 @@ function _dgQualityListsHtml(d) {
 
 // 事件类型 → 人语（规则 #14①：编码不直接上屏当主信息）。
 var _DG_Q_EVENT_LABELS = {
+  // V6.7 J24：取值域以 data-quality-gate-service 的 eventType 字面量为准，
+  // 新增类型必须同批登记中文名（门会逐个比对，漏一个即红）。
+  quality_no_data: '序列没有任何数据点',
+  quality_insufficient_timestamps: '有效时间戳不足，无法评估',
+  timing_invalid_timestamp: '时间戳无效',
   completeness_null: '数据缺失（空值占比）',
   completeness_gap: '时间轴断段缺失',
   timing_out_of_order: '时间戳乱序',
@@ -3202,6 +3287,8 @@ var _DG_Q_EVENT_LABELS = {
   quality_code_suspect: '仪表质量码 suspect',
   calibration_expired: '仪表校准过期',
   calibration_due: '仪表校准临近到期',
+  // V6.7 J24：真机实测 262 条质量例外里 145 条是这一类（最多的一类），此前直接上屏英文码。
+  calibration_unknown: '仪表校准状态未登记',
   unit_missing: '单位缺失',
   unit_mismatch: '单位不一致',
   unit_unregistered: '单位未登记',
@@ -3417,6 +3504,7 @@ gwRegisterActions({
   'dg.toggleMapping': function (id) { window.dgToggleMapping(id); },
   'dg.deleteMapping': function (id) { window.dgDeleteMapping(id); },
   'dg.mapPageDelta': function (delta) { _dgMapPage += delta; window._dgRenderMappingList(null, null); },
+  'dg.setSteadyBatch': function () { window.dgReloadWindows(); },
   'dg.detectWindows': function () { window.dgDetectWindows(); },
   'dg.toggleAllWindows': function (el) { window.dgToggleAllWindows(el.checked); },
   'dg.confirmSelected': function (mode) { window.dgConfirmSelected(mode); },

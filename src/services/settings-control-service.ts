@@ -37,7 +37,11 @@ const PUBLIC_PREFERENCES: Readonly<Record<string, PreferenceValidator>> = Object
   ui_language: enumValue(['zh', 'en']),
   density: enumValue(['comfortable', 'compact']),
   sidebar_collapsed: enumValue(['0', '1']),
-  tray_on_close: enumValue(['0', '1']),
+  // V6.7 K6：取值域必须与写入方/读取方一致。index.ts 读它时比的是 'exit'，
+  // 设置界面写的是 'minimize'/'exit'；此前这里写成 ['0','1']，任何一次保存都会被
+  // 校验拒掉，而 tray_on_close 恰在渲染层的 _silentSettingKeys 里 ⇒ **静默失败**：
+  // 按钮看着选上了，实际一个字节没落库，重启后回到最小化。
+  tray_on_close: enumValue(['minimize', 'exit']),
   desktop_notifications: enumValue(['0', '1']),
   page_size: boundedInteger(10, 200),
   date_format: enumValue(['YYYY-MM-DD', 'YYYY/MM/DD', 'DD/MM/YYYY']),

@@ -152,6 +152,46 @@ export function parseCsvText(text: string, maxRows = DEFAULT_IMPORT_MAX_ROWS): {
 }
 
 /** 读取本地文件并计算 SHA-256（唯一文件指纹入口，导入回执与血缘共用同一值）。 */
+/**
+ * V6.7 J15：文本编码嗅探。
+ *
+ * 适配器原先无条件 `buffer.toString('utf8')`。而本产品定死的导入通道是
+ * 「DCS/MES 历史站人工导出 CSV → U 盘摆渡 → 导入」，**国内这类导出绝大多数是
+ * GBK/GB18030**。按 UTF-8 硬解的后果不是报错，而是中文位号与表头变成乱码，
+ * 于是全部匹配不上——用户看到一屏乱码位号，完全无从判断是编码问题。
+ * 首客验收实测确认：坏编码文件不会被拦，一路走到映射阶段才以"未映射"的面目出现。
+ *
+ * 判据用 U+FFFD（替换字符）：合法 UTF-8 解码后不会出现它，出现即说明原字节不是 UTF-8。
+ *
+ * **不静默猜**：换用 GBK 成功时把实际编码回报给调用方，由界面明确告知，
+ * 让人能核对中文是否解对。工业数据上"悄悄替你换了个编码"和"悄悄改了个单位"
+ * 是同一类危险。
+ */
+export interface DecodedText {
+  text: string;
+  /** 实际采用的编码；`utf8` 表示原文就是 UTF-8。 */
+  encoding: 'utf8' | 'gbk';
+  /** 两种编码都解不干净时为 true：调用方应当提示用户另存为 UTF-8。 */
+  lossy: boolean;
+}
+
+const REPLACEMENT_CHAR = '\uFFFD';
+
+export function decodeTextBuffer(buffer: Buffer): DecodedText {
+  let text = buffer.toString('utf8');
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+  if (!text.includes(REPLACEMENT_CHAR)) return { text, encoding: 'utf8', lossy: false };
+
+  // 非合法 UTF-8：按 GB18030 再试一次（它是 GBK 的超集，能覆盖 GB2312/GBK/GB18030）。
+  try {
+    let gbk = new TextDecoder('gb18030').decode(buffer);
+    if (gbk.charCodeAt(0) === 0xFEFF) gbk = gbk.slice(1);
+    if (!gbk.includes(REPLACEMENT_CHAR)) return { text: gbk, encoding: 'gbk', lossy: false };
+  } catch {
+    // 运行时缺少完整 ICU 时 TextDecoder 会抛；降级为"按 UTF-8 且标记有损"。
+  }
+  return { text, encoding: 'utf8', lossy: true };
+}
 export function readFileWithSha(filePath: string, maxBytes = DEFAULT_IMPORT_MAX_BYTES): { buffer: Buffer; sha256: string; realPath: string } {
   if (!fs.existsSync(filePath)) {
     throw new FileAdapterError('FILE_NOT_FOUND', `文件不存在: ${filePath}`);

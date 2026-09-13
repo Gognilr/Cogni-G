@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "hydrocracking",
-    "created_at": "2026-08-07T14:44:13.388Z"
+    "created_at": "2026-09-13T09:42:08.364Z"
   },
   "payload": {
     "equipment_classes": [
@@ -108,6 +108,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-HC-VGO",
+        "graph_node_code": "F-01",
         "material_name": "减压蜡油 VGO",
         "material_category": "液体原料",
         "default_unit": "t",
@@ -143,6 +144,7 @@
       },
       {
         "material_code": "RM-HC-H2",
+        "graph_node_code": "F-02",
         "material_name": "新氢",
         "material_category": "公用工程",
         "default_unit": "Nm³",
@@ -162,6 +164,7 @@
     "product_defs": [
       {
         "product_code": "PROD-HC-JET",
+        "graph_node_code": "S-01",
         "product_name": "航空煤油",
         "product_type": "product",
         "default_unit": "t",
@@ -190,6 +193,7 @@
       },
       {
         "product_code": "PROD-HC-DIESEL",
+        "graph_node_code": "S-02",
         "product_name": "柴油",
         "product_type": "product",
         "default_unit": "t",
@@ -218,6 +222,7 @@
       },
       {
         "product_code": "PROD-HC-NAPHTHA",
+        "graph_node_code": "S-03",
         "product_name": "加氢石脑油",
         "product_type": "intermediate",
         "default_unit": "t",
@@ -249,7 +254,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 360,
         "safe_range_max": 420,
-        "description": "加氢裂化反应器床层温度，控制转化率"
+        "description": "加氢裂化反应器床层温度，控制转化率",
+        "is_steady_key": 1
       },
       {
         "field_code": "hc_reactor_pressure",
@@ -260,7 +266,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 12,
         "safe_range_max": 18,
-        "description": "加氢裂化高压反应系统压力"
+        "description": "加氢裂化高压反应系统压力",
+        "is_steady_key": 1
       },
       {
         "field_code": "hc_h2_partial_press",
@@ -271,7 +278,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 10,
         "safe_range_max": 16,
-        "description": "反应器氢分压，影响脱硫脱氮与饱和深度"
+        "description": "反应器氢分压，影响脱硫脱氮与饱和深度",
+        "is_steady_key": 1
       },
       {
         "field_code": "hc_lhsv",
@@ -282,7 +290,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.5,
         "safe_range_max": 2,
-        "description": "液时体积空速，影响转化深度"
+        "description": "液时体积空速，影响转化深度",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_conversion",
@@ -293,7 +302,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 60,
         "safe_range_max": 90,
-        "description": "加氢裂化单程转化率"
+        "description": "加氢裂化单程转化率",
+        "is_steady_key": 1
       },
       {
         "field_code": "hc_h2_oil_ratio",
@@ -304,7 +314,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 600,
         "safe_range_max": 1500,
-        "description": "氢油体积比，维持氢分压与抑制结焦"
+        "description": "氢油体积比，维持氢分压与抑制结焦",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_delta_t_bed",
@@ -315,7 +326,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 5,
         "safe_range_max": 40,
-        "description": "各段催化剂床层温升，监控放热反应"
+        "description": "各段催化剂床层温升，监控放热反应",
+        "is_steady_key": 1
       },
       {
         "field_code": "hc_recycle_h2_purity",
@@ -326,7 +338,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 80,
         "safe_range_max": 95,
-        "description": "循环氢纯度，影响氢分压"
+        "description": "循环氢纯度，影响氢分压",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_fractionator_top_temp",
@@ -337,7 +350,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 100,
         "safe_range_max": 160,
-        "description": "产品分馏塔顶温度"
+        "description": "产品分馏塔顶温度",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_rm_vgo_density",
@@ -348,7 +362,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.88,
         "safe_range_max": 0.93,
-        "description": "加氢裂化原料 VGO 密度"
+        "description": "加氢裂化原料 VGO 密度",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_rm_vgo_sulfur",
@@ -359,7 +374,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 3,
-        "description": "VGO 硫含量"
+        "description": "VGO 硫含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_rm_vgo_nitrogen",
@@ -370,7 +386,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 2000,
-        "description": "VGO 氮含量，强抑制裂化催化剂活性"
+        "description": "VGO 氮含量，强抑制裂化催化剂活性",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_rm_vgo_ccr",
@@ -381,7 +398,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 0.5,
-        "description": "康氏残炭，过高加速催化剂失活"
+        "description": "康氏残炭，过高加速催化剂失活",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_rm_vgo_ibp",
@@ -392,7 +410,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 300,
         "safe_range_max": 380,
-        "description": "VGO 初馏点"
+        "description": "VGO 初馏点",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_rm_vgo_fbp",
@@ -403,7 +422,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 500,
         "safe_range_max": 570,
-        "description": "VGO 终馏点"
+        "description": "VGO 终馏点",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_prod_jet_smoke",
@@ -414,7 +434,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 20,
         "safe_range_max": 30,
-        "description": "航空煤油烟点，核心质量指标"
+        "description": "航空煤油烟点，核心质量指标",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_prod_jet_freeze",
@@ -425,7 +446,8 @@
         "sensitivity_level": "high",
         "safe_range_min": -60,
         "safe_range_max": -47,
-        "description": "航空煤油冰点"
+        "description": "航空煤油冰点",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_prod_diesel_cetane",
@@ -436,7 +458,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 50,
         "safe_range_max": 65,
-        "description": "柴油十六烷值"
+        "description": "柴油十六烷值",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_prod_diesel_sulfur",
@@ -447,7 +470,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 10,
-        "description": "柴油硫含量（国VI）"
+        "description": "柴油硫含量（国VI）",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_prod_naphtha_density",
@@ -458,7 +482,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0.68,
         "safe_range_max": 0.74,
-        "description": "加氢裂化石脑油密度"
+        "description": "加氢裂化石脑油密度",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_raw_rm_hc_vgo_amount",
@@ -470,7 +495,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_raw_rm_hc_h2_amount",
@@ -482,7 +508,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_product_prod_hc_jet_amount",
@@ -494,7 +521,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_product_prod_hc_diesel_amount",
@@ -506,7 +534,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_product_prod_hc_naphtha_amount",
@@ -518,7 +547,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_energy_electricity_amount",
@@ -530,7 +560,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_energy_steam_amount",
@@ -542,7 +573,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "hc_energy_fuel_gas_amount",
@@ -554,7 +586,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1212,6 +1245,20 @@
         "parent_stage_code": "HC-FRAC-PROD",
         "equipment_class": null,
         "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hydrocracking-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 580,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "HC-RXN",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "hydrocracking"
       }
     ],
     "graph_edges": [
@@ -1309,6 +1356,14 @@
         "to_node": "hc-s04",
         "edge_type": "material",
         "medium": "尾油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "hydrocrackinge-u01-hc-r101",
+        "from_node": "hydrocracking-u01",
+        "to_node": "hc-r101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
         "is_feedback_loop": 0
       }
     ],
@@ -1431,6 +1486,54 @@
         "node_id": "hc-s03",
         "field_code": "hc_prod_naphtha_density",
         "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-f01",
+        "field_code": "hc_raw_rm_hc_vgo_amount",
+        "sort_order": 7,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-f02",
+        "field_code": "hc_raw_rm_hc_h2_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-s01",
+        "field_code": "hc_product_prod_hc_jet_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-s02",
+        "field_code": "hc_product_prod_hc_diesel_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-s03",
+        "field_code": "hc_product_prod_hc_naphtha_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hydrocracking-u01",
+        "field_code": "hc_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hydrocracking-u01",
+        "field_code": "hc_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hydrocracking-u01",
+        "field_code": "hc_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1601,5 +1704,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:da5a5f8952969ba377f2f964250037a18526bee0cd1955553869d45fe7862f80"
+  "sha256": "semantic-sha256:v1:pack.content:64750735b397b45bce7de54995f981101b17c7087367f961b370d0364019517e"
 }

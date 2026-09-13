@@ -15,10 +15,16 @@ var _PG_NODE_SHAPES = {
   'source':         { shape: 'rect',    w: 80, h: 46, rx: 23 }, // 圆角矩形象征进料口
   'sink':           { shape: 'rect',    w: 80, h: 46, rx: 23 }, // 圆角矩形象征产品口
   'sample':         { shape: 'rect',    w: 70, h: 40, rx: 4 },  // 小矩形象征采样点
+  // V6.7 J13：装置级公用工程接入口。与 source/sink 同为"装置边界口"，故用同族圆角矩形；
+  // 略宽是因为它一个节点同时承载电/蒸汽/燃料气三项计量。
+  'utility':        { shape: 'rect',    w: 96, h: 46, rx: 23 },
   // #10 治标：针状焦延迟焦化装置专用设备
   'furnace':        { shape: 'rect',    w: 100, h: 54, rx: 8 },
   'coke-drum':      { shape: 'rect',    w: 70,  h: 70, rx: 6 },
   'fractionator':   { shape: 'rect',    w: 80,  h: 80, rx: 4 },
+  // V6.7 J13：通用塔器。6 个预制包（抽提塔/精制槽/吸收塔/萃取精馏塔/层析柱/纯化器）一直在用
+  // 这个类型，却从未在本文件登记过——界面把裸英文 'tower' 直接上屏，与 J4 同型。
+  'tower':          { shape: 'rect',    w: 64,  h: 88, rx: 6 },
   'condenser':      { shape: 'rect',    w: 90,  h: 44, rx: 6 },
 };
 
@@ -27,8 +33,11 @@ var _PG_NODE_TYPE_LABELS = {
   'pump': '泵', 'valve': '阀门', 'sensor': '传感器/仪表', 'unit': '操作单元',
   // P1 物料口
   'source': '进料口', 'sink': '产品口', 'sample': '采样点',
+  // V6.7 J13：装置级公用工程（电/蒸汽/燃料气）接入边界
+  'utility': '公用工程接入口',
   // #10 治标：针状焦延迟焦化装置专用设备
   'furnace': '加热炉', 'coke-drum': '焦炭鼓', 'fractionator': '分馏塔', 'condenser': '冷凝器',
+  'tower': '塔器',
   // 第三期：完整化工设备地基
   'sphere': '球罐', 'silo': '料仓/料斗', 'packed-column': '填料塔',
   'fixed-bed': '固定床反应器', 'fluidized-bed': '流化床反应器', 'tubular-reactor': '管式反应器',
@@ -45,6 +54,7 @@ var _PG_NODE_TYPE_COLORS = {
   'source':         '#10B981',  // 绿：原料/进料
   'sink':           '#7C3AED',  // 紫：产品
   'sample':         '#F59E0B',  // 琥珀：中间采样
+  'utility':        '#0EA5E9',  // 天蓝：公用工程（与物料的绿/紫区分开）
   'reactor':        '#3B82F6',  // 蓝：反应器
   'tank':           '#3B82F6',
   'heat-exchanger': '#F97316',  // 橙：换热器
@@ -56,6 +66,7 @@ var _PG_NODE_TYPE_COLORS = {
   'furnace':        '#EF4444',  // 红：加热炉
   'coke-drum':      '#D97706',  // 深琥珀：焦炭鼓
   'fractionator':   '#2563EB',  // 深蓝：分馏塔
+  'tower':          '#1D4ED8',  // 靛蓝：通用塔器（与分馏塔同族、可区分）
   'condenser':      '#0891B2',  // 青蓝：冷凝器
   // 第三期：完整化工设备地基（按功能分色）
   'sphere':            '#3B82F6', // 蓝：储存

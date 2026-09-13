@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "styrene_butadiene",
-    "created_at": "2026-08-07T14:44:13.402Z"
+    "created_at": "2026-09-13T09:42:08.376Z"
   },
   "payload": {
     "equipment_classes": [
@@ -111,6 +111,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-SBX-EB",
+        "graph_node_code": "F-01",
         "material_name": "乙苯",
         "material_category": "液体原料",
         "default_unit": "t",
@@ -134,6 +135,7 @@
       },
       {
         "material_code": "RM-SBX-C4",
+        "graph_node_code": "F-02",
         "material_name": "裂解 C4 馏分",
         "material_category": "液体原料",
         "default_unit": "t",
@@ -159,6 +161,7 @@
     "product_defs": [
       {
         "product_code": "PROD-SBX-SM",
+        "graph_node_code": "S-01",
         "product_name": "苯乙烯单体 SM",
         "product_type": "product",
         "default_unit": "t",
@@ -181,6 +184,7 @@
       },
       {
         "product_code": "PROD-SBX-BD",
+        "graph_node_code": "S-02",
         "product_name": "丁二烯 BD",
         "product_type": "product",
         "default_unit": "t",
@@ -203,6 +207,7 @@
       },
       {
         "product_code": "PROD-SBX-TOL",
+        "graph_node_code": "S-03",
         "product_name": "副产甲苯",
         "product_type": "intermediate",
         "default_unit": "t",
@@ -234,7 +239,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 580,
         "safe_range_max": 640,
-        "description": "乙苯脱氢反应器温度，决定苯乙烯转化率"
+        "description": "乙苯脱氢反应器温度，决定苯乙烯转化率",
+        "is_steady_key": 1
       },
       {
         "field_code": "sbx_eb_dehydro_pressure",
@@ -245,7 +251,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": -50,
         "safe_range_max": 50,
-        "description": "脱氢反应器表压（微负/常压操作）"
+        "description": "脱氢反应器表压（微负/常压操作）",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_steam_eb_ratio",
@@ -256,7 +263,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 6,
         "safe_range_max": 12,
-        "description": "稀释蒸汽与乙苯摩尔比，降低分压提高转化率"
+        "description": "稀释蒸汽与乙苯摩尔比，降低分压提高转化率",
+        "is_steady_key": 1
       },
       {
         "field_code": "sbx_eb_conversion",
@@ -267,7 +275,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 60,
         "safe_range_max": 75,
-        "description": "乙苯脱氢单程转化率"
+        "description": "乙苯脱氢单程转化率",
+        "is_steady_key": 1
       },
       {
         "field_code": "sbx_sm_selectivity",
@@ -278,7 +287,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 92,
         "safe_range_max": 97,
-        "description": "苯乙烯选择性（相对乙苯转化量）"
+        "description": "苯乙烯选择性（相对乙苯转化量）",
+        "is_steady_key": 1
       },
       {
         "field_code": "sbx_sm_distill_vac",
@@ -289,7 +299,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 3,
         "safe_range_max": 10,
-        "description": "苯乙烯精馏塔真空操作压力（防聚合）"
+        "description": "苯乙烯精馏塔真空操作压力（防聚合）",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_inhibitor_dose",
@@ -300,7 +311,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 5,
         "safe_range_max": 50,
-        "description": "TBC/DNP 阻聚剂投加量"
+        "description": "TBC/DNP 阻聚剂投加量",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_rm_eb_purity",
@@ -311,7 +323,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99,
         "safe_range_max": 99.9,
-        "description": "乙苯原料纯度"
+        "description": "乙苯原料纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_rm_bd_c4_content",
@@ -322,7 +335,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 40,
         "safe_range_max": 60,
-        "description": "裂解 C4 中丁二烯含量（抽提进料）"
+        "description": "裂解 C4 中丁二烯含量（抽提进料）",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_prod_sm_purity",
@@ -333,7 +347,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99.5,
         "safe_range_max": 99.9,
-        "description": "苯乙烯单体纯度"
+        "description": "苯乙烯单体纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_prod_bd_purity",
@@ -344,7 +359,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99,
         "safe_range_max": 99.7,
-        "description": "丁二烯产品纯度"
+        "description": "丁二烯产品纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_prod_toluene_byprod",
@@ -355,7 +371,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0,
         "safe_range_max": 5,
-        "description": "脱氢副产甲苯含量"
+        "description": "脱氢副产甲苯含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_raw_rm_sbx_eb_amount",
@@ -367,7 +384,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_raw_rm_sbx_c4_amount",
@@ -379,7 +397,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_product_prod_sbx_sm_amount",
@@ -391,7 +410,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_product_prod_sbx_bd_amount",
@@ -403,7 +423,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_product_prod_sbx_tol_amount",
@@ -415,7 +436,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_energy_electricity_amount",
@@ -427,7 +449,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_energy_steam_amount",
@@ -439,7 +462,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "sbx_energy_fuel_gas_amount",
@@ -451,7 +475,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1007,6 +1032,20 @@
         "parent_stage_code": "SBX-SM-DIST",
         "equipment_class": null,
         "process_code": "styrene_butadiene"
+      },
+      {
+        "node_id": "styrene_butadiene-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 540,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "SBX-EB",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "styrene_butadiene"
       }
     ],
     "graph_edges": [
@@ -1097,6 +1136,14 @@
         "edge_type": "material",
         "medium": "贫溶剂回用",
         "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "styrene_butadienee-u01-sbx-r101",
+        "from_node": "styrene_butadiene-u01",
+        "to_node": "sbx-r101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
+        "is_feedback_loop": 0
       }
     ],
     "node_metrics": [
@@ -1170,6 +1217,54 @@
         "node_id": "sbx-s03",
         "field_code": "sbx_prod_toluene_byprod",
         "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-f01",
+        "field_code": "sbx_raw_rm_sbx_eb_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-f02",
+        "field_code": "sbx_raw_rm_sbx_c4_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-s01",
+        "field_code": "sbx_product_prod_sbx_sm_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-s02",
+        "field_code": "sbx_product_prod_sbx_bd_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-s03",
+        "field_code": "sbx_product_prod_sbx_tol_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "styrene_butadiene-u01",
+        "field_code": "sbx_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "styrene_butadiene-u01",
+        "field_code": "sbx_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "styrene_butadiene-u01",
+        "field_code": "sbx_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1340,5 +1435,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:d5468f5200e26794171f5d4380e8cceba9cfafe6268cfd4f27da4d23e0ee1c4f"
+  "sha256": "semantic-sha256:v1:pack.content:e7e26f1bfe85854dc8791fcf883fe622c473d8b9be0be5ba4a7b3cc9d72d8888"
 }

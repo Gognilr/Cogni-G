@@ -81,6 +81,8 @@
     SUPER_DEV_PASSWORD_SET: '设置超级开发密码', BACKUP_PASSWORD_SET: '设置备份密码',
     PROTECTED_SECRET_ROTATED: '轮换受保护密钥',
     capability_request_approved: '高危授权通过', capability_request_failed: '高危授权申请失败',
+    capability_auto_granted: '高危授权自动签发（单机档位）',
+    SESSION_AUTO_LOCKED: '空闲自动锁屏',
     capability_rejected: '高危授权被拒',
     ACCESS_SCOPE_GRANTED: '授予访问范围', ACCESS_SCOPE_REVOKED: '收回访问范围',
     GOVERNANCE_ACCESS_GRANTED: '授予治理访问权', GOVERNANCE_ACCESS_REVOKED: '收回治理访问权',
@@ -99,6 +101,7 @@
     LIMS_FILE_IMPORT: '导入化验文件',
     LAB_REPORT_WRITE_TASK: '化验报告写入任务', LAB_REPORT_WRITE_HISTORIAN: '化验报告写入历史库',
     SOURCE_PROFILE_DRAFT_SAVED: '保存来源档案草稿', SOURCE_PROFILE_PUBLISHED: '发布来源档案',
+    SOURCE_PROFILE_HEADER_FINGERPRINT_BOUND: '认领来源档案表头',
     SOURCE_PROFILE_DISABLED: '停用来源档案',
     SOURCE_MAPPING_REVISION_PUBLISHED: '发布映射规则版本',
     MAPPING_RECEIPT_FROZEN: '冻结映射回执', MAPPING_BACKFILL_COMPLETED: '映射回填完成',
@@ -204,16 +207,207 @@
       SUCCEEDED: '已完成', FAILED: '已失败', CANCELLED: '已取消', BLOCKED: '已阻断',
       UNKNOWN: '未知', NOT_STARTED: '未开始',
     },
-    // 严重度（发现/告警/数据质量事件）
-    severity: { critical: '极高危', high: '高', medium: '中', low: '低', info: '提示' },
+    // 严重度。两套取值域共用一个键：安全发现/告警用 critical/high/medium/low/info，
+    // **数据质量事件用 critical/major/minor/info**（见 data-quality-gate-service 的定级规则）。
+    // V6.7 J24：后两个此前没登记，于是「处理质量例外」抽屉里直接上屏 `major` / `minor`
+    // 两个英文码——真机实测 200 条例外里 67 条如此。
+    severity: {
+      critical: '极高危', high: '高', medium: '中', low: '低', info: '提示',
+      major: '严重', minor: '轻微',
+    },
     // 外部模型调用结果（external_call_audits.call_status）
     callStatus: { success: '成功', failed: '失败', timeout: '超时', pending: '进行中' },
+    // 受控事实文件（模板 02/05/06）的「本次数据来源」——服务端只收 ASCII 受控编码，
+    // 界面只显示中文名。两边靠本表连接（V6.7 J18）。
+    factSourceSystem: {
+      field_manual: '现场人工整理', mes_export: 'MES 导出',
+      erp_export: 'ERP 导出', lims_export: '化验室 LIMS 导出',
+      historian_export: '历史站导出', lab_report: '化验报告',
+    },
     // 数据来源（*.data_origin）—— V6.7 E1：渲染层据此打「演示数据」角标
     dataOrigin: {
       SYNTHETIC_DEMO: '演示数据', V65_SYNTHETIC_DEMO: '演示数据',
       LEGACY_EXISTING: '存量数据', FIELD: '现场数据', IMPORTED: '导入数据',
     },
   };
+
+  // ══ 专家诊断码 → 中文 ══════════════════
+  // V6.7 H1 口径（负责人 2026-09-12 拍板"定口径做掉"）：
+  //   决策流水线向用户吐出的机器文本分三类——
+  //     A 状态（runState）        → 纯人语，代号不上屏；
+  //     B **诊断原因码**（本表）  → **中文 + 代号双显**；
+  //     C 内部标识（hash / run_id / 候选 id） → 原样，它本来就是标识符。
+  //   B 类为什么双显而不是只给中文：这批码**同时服务两类读者**——操作员要知道"能不能执行、
+  //   下一步做什么"，工程师排障要拿原始码去 grep 日志和审计表。只给中文会丢排障精度
+  //   （这正是 V6.7 第一轮明确不动它的理由），只给代号就是负责人投诉的"看不懂"。双显两边都不丢。
+  //   **未登记的码照常显示代号**（reason() 保底返回原值），绝不隐藏、绝不显示空白；
+  //   覆盖率由 human-label-check 的普查上限看守，只降不升。
+  var REASONS = {
+    // ── 流水线整体 ──
+    CANCELLED_BY_USER: '用户主动取消',
+    DECISION_PIPELINE_CANCELLED: '决策流水线已取消',
+    DECISION_PIPELINE_FAILED: '决策流水线失败',
+    PIPELINE_STEP_FAILED: '流水线步骤失败',
+    PIPELINE_NOT_FOUND: '找不到该流水线运行记录',
+    CONSTRAINT_COMPILATION_FAILED: '约束编译失败',
+    O1_CONSTRAINTS_BLOCKED: '约束检查未通过',
+    O2_NO_FEASIBLE_CANDIDATE: '没有可行候选方案',
+    O3_NO_ROBUST_CANDIDATE: '没有稳健候选方案',
+    O3_ROBUST_WORST_CASE: '按最坏情况取稳健解',
+    O5_SAFETY_BLOCKED: '安全盾拦截',
+    CONSERVATIVE_O3_INTERVAL_REUSE: '压力测试复用了稳健区间（保守口径）',
+    INDEPENDENT_STRESS_EXECUTOR_UNAVAILABLE: '独立压力测试执行器不可用',
+    INDEPENDENT_SHADOW_EXECUTOR_UNAVAILABLE: '独立影子执行器不可用',
+    // ── 候选准入（O2）──
+    NO_FEASIBLE_CANDIDATE: '没有可行候选方案',
+    DOMINATED_CANDIDATE: '该候选被其他候选全面优于',
+    CANDIDATE_ID_INVALID: '候选编号不合法',
+    CANDIDATE_ID_REUSE: '候选编号重复使用',
+    DUPLICATE_CANDIDATE_ID: '候选编号重复',
+    CANDIDATE_SCOPE_MISMATCH: '候选的工艺范围对不上',
+    CANDIDATE_SOURCE_INVALID: '候选来源不合法',
+    CANDIDATES_INVALID: '候选集不合法',
+    VARIABLES_EMPTY: '没有给出可调变量',
+    VARIABLE_FIELD_MISSING: '可调变量缺少字段',
+    PREDICTED_OUTCOMES_EMPTY: '没有预测结果',
+    PROCESS_CODE_MISSING: '缺少工艺编码',
+    SNAPSHOT_ID_MISSING: '缺少证据快照编号',
+    INVALID_MANIFEST_ID: '运行清单编号不合法',
+    MANIFEST_NOT_FOUND: '找不到该运行清单',
+    MANIFEST_SCOPE_INCOMPLETE: '运行清单范围不完整',
+    MODEL_REGISTRY_ID_INVALID: '模型注册编号不合法',
+    ENVELOPE_CONTRACT_INVALID: '候选信封契约不合法',
+    FEATURE_SCHEMA_HASH_INVALID: '特征结构指纹不合法',
+    FEATURE_SCHEMA_MISMATCH: '特征结构与模型不一致',
+    CONSTRAINT_SET_INVALID: '约束集不合法',
+    CONSTRAINT_SET_HASH_INVALID: '约束集指纹不合法',
+    CONSTRAINT_SET_HASH_MISMATCH: '约束集指纹与清单不一致',
+    CONSTRAINT_PROCESS_SCOPE_MISMATCH: '约束的工艺范围对不上',
+    PRODUCTION_EVIDENCE_INVALID: '生产证据不合法',
+    PRODUCTION_EVIDENCE_SNAPSHOT_MISMATCH: '生产证据快照对不上',
+    ADMISSION_SCHEMA_MISSING: '缺少准入结构定义',
+    ADMISSION_RECORD_CORRUPTED: '准入记录已损坏',
+    ADMISSION_REJECTED: '准入未通过',
+    MV_WHITELIST_MISSING: '该字段不在可调变量白名单里',
+    PHYSICAL_MECHANISM: '物理机理约束',
+    UNIT_DIMENSION: '单位量纲约束',
+    PREDICT_EPHEMERAL_MISSING: '缺少临时预测结果',
+    ACTOR_REQUIRED: '缺少操作人身份',
+    // ── 分布外与不确定性 ──
+    OOD_REJECTED: '输入落在模型适用域之外',
+    OOD_OUT_OF_DOMAIN: '输入落在模型适用域之外',
+    OOD_NEAR_BOUNDARY: '输入接近模型适用域边界',
+    OOD_UNKNOWN: '模型适用域无法判定',
+    OOD_STATUS_INVALID: '适用域状态不合法',
+    OUT_OF_DOMAIN: '超出适用域',
+    CVAR_NON_FINITE: '风险值（CVaR）不是有限数',
+    CVAR_STATUS_INVALID: '风险值状态不合法',
+    CVAR_INVALID: '风险值不合法',
+    RISK_UNAVAILABLE: '风险度量不可用',
+    CONFORMAL_INTERVAL_UNAVAILABLE: '保形预测区间不可用',
+    OBJECTIVE_INTERVAL_UNAVAILABLE: '目标区间不可用',
+    UNCERTAINTY_SCORE_INVALID: '不确定性评分不合法',
+    SAFETY_MARGIN_INVALID: '安全裕度不合法',
+    STRATEGY_POINT_INSUFFICIENT_CANDIDATES: '候选数量不足以支撑该策略',
+    OBJECTIVES_REQUIRED: '必须给出优化目标',
+    DUPLICATE_ENVELOPE: '候选信封重复',
+    // ── 安全盾（O5）──
+    GATE_EVIDENCE_MISSING: '缺少安全门证据',
+    PERMISSION_SCOPE_OR_CAPABILITY_MISSING: '缺少权限范围或高危授权',
+    HUMAN_APPROVAL_PENDING_OR_SEPARATION_MISSING: '待人工审批，或未满足双人分离',
+    HUMAN_APPROVAL_REJECTED: '人工审批未通过',
+    ACTION_SAFETY_INCOMPLETE: '动作的安全属性不完整',
+    OBSERVATION_OR_ROLLBACK_CONDITION_MISSING: '缺少观察窗或回退条件',
+    CONTROL_WRITE_DETECTED_OR_UNCERTAIN: '检测到（或无法排除）对控制系统的写入',
+    RECOMMENDATION_WRITE_DETECTED_OR_UNCERTAIN: '检测到（或无法排除）对建议表的写入',
+    FORBIDDEN_WRITE_CHANNEL: '使用了被禁止的写入通道',
+    EXECUTION_DISPLAY_BLOCKED: '执行态展示已被阻断',
+    RENDERER_EVIDENCE_NOT_ACCEPTED: '渲染层提交的证据不被采信',
+    SHADOW_NOT_READ_ONLY_OR_WRITE_DETECTED: '影子运行不是只读，或检测到写入',
+    SHADOW_REFERENCE_MISMATCH: '影子运行的参照对不上',
+    SHADOW_RESULT_HASH_MISSING: '影子运行结果缺少指纹',
+    SHADOW_RUN_NOT_COMPLETED: '影子运行未完成',
+    SHADOW_WRITE_MODE_REQUESTED: '影子运行被要求以写入模式执行',
+    HASH_INVALID: '指纹校验不通过',
+    // ── 机理片段 ──
+    MECH_UNAPPROVED: '机理片段未获批准',
+    MECH_EQUATION_INVALID: '机理方程不合法',
+    MECH_DIMENSION_MISMATCH: '机理量纲不一致',
+    MECH_UNIT_MISMATCH: '机理单位不一致',
+    MECH_INPUT_MISSING: '机理缺少输入',
+    MECH_INPUT_NONFINITE: '机理输入不是有限数',
+    MECH_OUTPUT_NONFINITE: '机理输出不是有限数',
+    MECH_OUT_OF_DOMAIN: '机理输入超出适用域',
+    MECH_PARAMETER_MISSING: '机理缺少参数',
+    MECH_PARAMETER_STALE: '机理参数已过期',
+    MECH_DOMAIN_FIELD_UNKNOWN: '机理适用域引用了未知字段',
+    MECH_DEGRADATION_INCOMPLETE: '机理降级策略不完整',
+    MECH_DEGRADATION_ACTION_INVALID: '机理降级动作不合法',
+    MECH_FAILURE_CODE_INVALID: '机理失败码不合法',
+    DIMENSION_MISMATCH: '量纲不一致',
+    UNIT_MISMATCH: '单位不一致',
+    EQUATION_INVALID: '方程不合法',
+    MISSING_INPUT: '缺少输入',
+    MISSING_PARAMETER: '缺少参数',
+    NAN_INPUT: '输入不是有效数值',
+    NAN_OUTPUT: '输出不是有效数值',
+    PARAMETER_OUT_OF_VALIDITY: '参数超出有效期',
+    UNAPPROVED_REVISION: '该版本未获批准',
+    SPEC_ONLY: '仅有规格声明、无可执行实现',
+    // ── 灰箱 / 混合模型 ──
+    BASELINE_ONLY: '只有机理基线、无残差修正',
+    BASELINE_UNAVAILABLE: '机理基线不可用',
+    RESIDUAL_UNAVAILABLE: '残差修正不可用',
+    COMPOSITION_NONFINITE: '机理与残差合成结果不是有限数',
+    // ── 冠军 / 挑战者与熔断 ──
+    CHAMPION_PROMOTION_BLOCKED: '冠军模型晋级被阻断',
+    CHALLENGER_PROMOTE: '挑战者模型晋级',
+    CIRCUIT_BREAKER_OPEN: '熔断已打开',
+    CIRCUIT_BREAKER_ROLLBACK: '熔断触发回滚',
+    CIRCUIT_NOT_OPEN: '熔断未打开',
+    MANUAL_ROLLBACK: '人工回滚',
+    ML_PREDICTION_RECORD_ABSENT: '没有对应的 ML 预测记录',
+    // ── 稳态与时序 ──
+    NO_STEADY_WINDOW: '没有识别到稳态窗口',
+    AMBIGUOUS_STEADY_WINDOW: '稳态窗口存在歧义',
+    EVENT_OVERLAPS_STEADY_WINDOW: '事件与稳态窗口重叠',
+    REQUIRED_STEADY_FIELD_MISSING: '稳态样本缺少必需字段',
+    C4_NO_VALID_OBSERVATION: '窗口内没有有效观测',
+    C4_DUPLICATE_TIMESTAMP: '存在重复时间戳',
+    C4_QUALITY_NOT_USABLE: '数据质量不足以使用',
+    C4_UNIT_MISMATCH: '单位不一致',
+    C4_FIELD_BLOCKED: '该字段被阻断',
+    C4_SLOPE_INSUFFICIENT_POINTS: '点数不足以估计斜率',
+    C4_SLOPE_TIME_AXIS_INVALID: '时间轴不合法，无法估计斜率',
+    C4_CHANGE_POINT_INSUFFICIENT_POINTS: '点数不足以做变点检测',
+    // ── 离线包与外发 ──
+    OFFLINE_HASH_VERIFIED: '离线包指纹校验通过',
+    OFFLINE_RULES_PASSED: '离线包规则校验通过',
+    OFFLINE_VERIFIER_CORROBORATED: '离线包已获独立复核佐证',
+    STATE_CONFLICT: '状态冲突',
+    DECISION_EVIDENCE_BLOCKED: '决策证据不足，已阻断',
+    DECISION_EVIDENCE_DEGRADED: '决策证据降级',
+  };
+
+  // 动态前缀码：服务层按字段名 / 规则名拼出来（如 FIELD_SAFE_RANGE_h101_outlet_temp），
+  // 不可穷举，故按前缀给人语、后缀原样留在代号里。顺序即匹配优先级（长前缀在前）。
+  var REASON_PREFIXES = [
+    ['FIELD_SAFE_RANGE_', '超出字段安全区间'],
+    ['INDUSTRIAL_LIMIT', '触及物理极值'],
+    ['INDUSTRIAL_', '触及工业约束'],
+    ['MECHANISM_', '机理校验未通过'],
+    ['EXPRESSION_', '表达式规则未通过'],
+    ['EQUIPMENT_', '设备约束未通过'],
+    ['BALANCE_', '物料/能量平衡未通过'],
+    ['MONOTON', '单调性约束未通过'],
+    ['SLOPE_', '变化速率约束未通过'],
+    ['STEP_RATE', '单步步长约束未通过'],
+    ['STEP_', '单步步长约束未通过'],
+    ['MV_', '可调变量约束未通过'],
+    ['MECH_', '机理校验未通过'],
+    ['OOD_', '模型适用域判定'],
+    ['C4_', '时序摘要未通过'],
+  ];
 
   // ══ 英文词条（由 npm run human:label-sync-i18n 写进 locales/en.js）══════════
   // 只登记本文件新引入的中文；早已在 en.js 里的旧词条不重复列。
@@ -258,6 +452,9 @@
     '化验报告写入任务': 'Write lab report to task',
     '化验报告写入历史库': 'Write lab report to historian',
     '保存来源档案草稿': 'Save source profile draft',
+    '认领来源档案表头': 'Claim source profile header',
+    '高危授权自动签发（单机档位）': 'High-risk authorization auto-granted (single-user profile)',
+    '空闲自动锁屏': 'Auto-locked after idle',
     '发布来源档案': 'Publish source profile', '停用来源档案': 'Disable source profile',
     '发布映射规则版本': 'Publish mapping revision',
     '冻结映射回执': 'Freeze mapping receipt', '映射回填完成': 'Mapping backfill completed',
@@ -323,11 +520,47 @@
     '导入数据': 'Imported data',
   };
 
+  // ══ 诊断码的英文词条：由代号自动派生 ══════════════════════════════════════
+  // 这批码本身就是英文（CANCELLED_BY_USER），最贴切的英文标签就是它的人话化形式
+  // （Cancelled by user）。自动派生有三个好处：131 条不必手工翻译、中英两边不可能漂移、
+  // 新增码登记中文的同一刻英文就有了。前缀规则的英文另行显式给出（它们不是完整代号）。
+  function _humanizeCode(code) {
+    var words = String(code).toLowerCase().split('_').filter(Boolean);
+    if (!words.length) return String(code);
+    return words[0].charAt(0).toUpperCase() + words[0].slice(1) + (words.length > 1 ? ' ' + words.slice(1).join(' ') : '');
+  }
+  for (var _rc in REASONS) {
+    if (Object.prototype.hasOwnProperty.call(REASONS, _rc) && !EN[REASONS[_rc]]) {
+      EN[REASONS[_rc]] = _humanizeCode(_rc);
+    }
+  }
+  var _PREFIX_EN = {
+    '超出字段安全区间': 'Outside field safe range',
+    '触及物理极值': 'Hits industrial hard limit',
+    '触及工业约束': 'Hits industrial constraint',
+    '机理校验未通过': 'Mechanism check failed',
+    '表达式规则未通过': 'Expression rule failed',
+    '设备约束未通过': 'Equipment constraint failed',
+    '物料/能量平衡未通过': 'Mass/energy balance failed',
+    '单调性约束未通过': 'Monotonicity constraint failed',
+    '变化速率约束未通过': 'Rate-of-change constraint failed',
+    '单步步长约束未通过': 'Step-size constraint failed',
+    '可调变量约束未通过': 'Manipulated-variable constraint failed',
+    '模型适用域判定': 'Applicability-domain verdict',
+    '时序摘要未通过': 'Temporal summary failed',
+    '该诊断码尚未登记中文名': 'This diagnostic code has no Chinese label yet',
+  };
+  for (var _pk in _PREFIX_EN) {
+    if (Object.prototype.hasOwnProperty.call(_PREFIX_EN, _pk) && !EN[_pk]) EN[_pk] = _PREFIX_EN[_pk];
+  }
+
   function _t(zh) { return (typeof root.t === 'function') ? root.t(zh) : zh; }
 
   var api = {
     AUDIT: AUDIT,
     ENUMS: ENUMS,
+    REASONS: REASONS,
+    REASON_PREFIXES: REASON_PREFIXES,
     EN: EN,
     /** 审计动作码 → 人语；未登记时原样返回代号（未登记由门拦，不在运行期炸）。 */
     audit: function (code) {
@@ -344,6 +577,27 @@
       if (table[upper]) return _t(table[upper]);
       if (table[lower]) return _t(table[lower]);
       return raw;
+    },
+    /**
+     * 专家诊断码 → { label, code, known }。**中文 + 代号双显**（V6.7 H1 口径，见上方注释）。
+     * 未登记时 label 原样等于 code、known=false —— 照常显示，绝不隐藏。
+     */
+    reason: function (code) {
+      var raw = String(code == null ? '' : code).trim();
+      if (!raw) return { label: '', code: '', known: false };
+      if (REASONS[raw]) return { label: _t(REASONS[raw]), code: raw, known: true };
+      for (var i = 0; i < REASON_PREFIXES.length; i++) {
+        if (raw.indexOf(REASON_PREFIXES[i][0]) === 0) {
+          return { label: _t(REASON_PREFIXES[i][1]), code: raw, known: true };
+        }
+      }
+      return { label: raw, code: raw, known: false };
+    },
+    /** 诊断码的纯文本呈现：已登记 → 「中文（CODE）」；未登记 → 「CODE」。 */
+    reasonText: function (code) {
+      var r = api.reason(code);
+      if (!r.code) return '';
+      return r.known ? r.label + '（' + r.code + '）' : r.code;
     },
     /** 该值是否已登记（供渲染层决定要不要额外标注原始代号）。 */
     hasEnum: function (domain, value) {

@@ -1,0 +1,68 @@
+{
+  "轮次": "V6.7 首客生产环境全链验收 · D10 / D13 / M1–M4a",
+  "日期": "2026-09-13",
+  "装机态": "C:/Users/Administrator/AppData/Local/Programs/CogniG；本轮共出包并覆盖安装 6 次，每次用 asar 逐文件 sha256 与源码复验一致后才取证",
+  "①_确认为训练样本（修复前）": {
+    "界面": "数据尚未过质量门（无评估记录），正式训练前须先完成数据质量评估",
+    "审计": "TRAINING_RUN_BLOCKED · decision=RESEARCH_ONLY · grade=UNASSESSED",
+    "数据": "data_quality_assessments 中 entity_type='field_series' 行数 = 0；而 entity_type='import_receipt_field' 有 145 条（质量门明明跑过）",
+    "结论": "J21：准入查的实体口径与生产导入链落库的口径分家，随包语料由 seed-factory 补写 field_series，把这条缺陷一直喂着"
+  },
+  "②_受控事实导入（模板05 生产周期）": {
+    "修复前": "选完文件立刻报「sourceSystem 必须是 1～128 位受控业务系统编码，不能填写 URL、IP、localhost 或共享路径」——界面四个来源选项全是中文，服务端只收 ASCII，选哪个都被拒（J18）",
+    "顺带撞上": "「模板表头存在重复列或列数异常」（登记行填到第 8 格，用域变宽）与「文件超过受控读取上限」（模板自带的空行被当成截断）（J19）",
+    "修复后": "导入完成（回执 #7）新增 4 条，复用 0 条，更新 0 条",
+    "落库": "production_batches 4 条 + batch_process_windows(window_type='production_cycle') 4 条，alignment_method=CONTROLLED_TEMPLATE_05"
+  },
+  "③_LIMS化验导入（D13）": {
+    "负例①_缺方法号": "结构校验通过 · 可导入 70 条；身份不完整 70 条；五项齐全度 0% → 阻断",
+    "负例②_未知项目": "未映射 10 条，「溴指数」指名并给出字段下拉",
+    "负例③_整点撞车": "历史库已存在 fcc_prod_gasoline_ron @ 2026-06-01T08:00:00；为避免覆盖或吞值，需人工处置",
+    "正例": "LIMS 导入完成：写入 420 条化验记录，血缘 420 条",
+    "血缘核验": "data_lineage_records(source_system='LIMS_FILE_EXPORT') 420 条；verification_status 分布 APPROVED 126 / VERIFIED 252 / UNVERIFIED 42，与生成器的 3 分法逐位吻合",
+    "顺带暴露": "回执 process_code 落 NULL——单工艺现场的「工艺范围」恒空（J20）"
+  },
+  "④_训练准入链（同一台机器的前后对照）": {
+    "修复前": "UNASSESSED「数据尚未过质量门（无评估记录）」",
+    "J21修复后": "C 级数据禁止用于正式训练（可作研发训练）——准入终于认得出生产链落的等级",
+    "处理质量例外后（J22）": "B 级数据须经专家批准后才能用于正式训练",
+    "专家批准": "已批准：候选 #3 可用于正式训练；TRAINING_ADMISSION_APPROVED 入审计哈希链，批准理由与批准人落 model_training_candidates",
+    "critical处理后": "批次4 的窗由 D 级转为 B 级，可批准"
+  },
+  "⑤_D10_稳态窗→生产批次": {
+    "链接行1": "steady-link:3 → pb_af4de58f…（劣质原料周期 2026-06-16~06-20），alignment_method=STEADY_WINDOW_CONTAINMENT，data_origin=LEGACY_EXISTING（J26 修复前落的）",
+    "链接行2": "steady-link:4 → pb_30fe0512…（高苛刻度周期 2026-06-11~06-15），data_origin=IMPORTED（J26 修复后落的）",
+    "结论": "D10 达成；两行在同一个库里形成 J26 的前后对照"
+  },
+  "⑥_M3_化验时滞配对": {
+    "预览": "可配对 1351 / 未配对 4343 / 已配对(跳过) 0",
+    "入池": "1351 条，label_pairings 落 1351 行",
+    "未配对原因": "对应工况时刻落在稳态窗之外（数据集前三段尚未确认稳态窗）"
+  },
+  "⑦_M4_训练（三次运行，三种真实结局）": {
+    "run#1（修复前）": "status=validated，而 ml.log 写着 ValueError: 有效样本不足（当前 1 条，至少需要 5 条），模型目录只有 data_pool.json —— 界面、数据、审计三侧一起说成功（J28）",
+    "run#2（J28修复后）": "status=failed，failure_reason 如实带回「未配置 Schema（特征/标签列）。请先在「ML 服务监控 → 指标角色配置」中选择…」——暴露 J29",
+    "run#3（J29修复后）": "status=validated，11 个目标逐个有 r2/mae/cv_folds/validation_mode；模型文件落盘"
+  },
+  "⑧_M4a_特征列命名（历史重大缺陷点）": {
+    "结论": "通过",
+    "训练目标": [
+      "fcc_prod_gasoline_ron",
+      "fcc_prod_gasoline_sulfur",
+      "fcc_prod_lco_cetane",
+      "fcc_prod_lco_density",
+      "fcc_prod_lpg_c3c4",
+      "fcc_prod_slurry_ash",
+      "fcc_prod_slurry_density",
+      "fcc_product_prod_fcc_gasoline_amount",
+      "fcc_product_prod_fcc_lco_amount",
+      "fcc_product_prod_fcc_lpg_amount",
+      "fcc_product_prod_fcc_slurry_amount"
+    ],
+    "模型文件": "xgb_model_fcc_prod_gasoline_ron.pkl / _q10 / _q90 等，逐一对应真实 field_code",
+    "说明": "11 个目标全部是真实 field_code，无旧大写码、无针状焦字段串味；角色由字段字典的 field_category 判定（J29 的唯一入口）"
+  },
+  "⑨_本轮未解决_待裁定": {
+    "J30": "同一稳态窗派生的 1351 条配对样本特征完全相同（特征是整窗统计量），有效样本量实际等于窗数；11 个目标 r2 全部约 -0.001，模型什么都没学到，而收据把 samples 记作 1353。且默认 random_kfold 会把同窗样本切进不同折（跨折泄漏）。两条候选修法见 list.md J30"
+  }
+}

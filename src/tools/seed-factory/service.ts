@@ -60,7 +60,26 @@ import {
 import type { SeedFactoryOptions, SeedFactoryPlan, SeedFactoryReport } from './types';
 
 const PROCESS_CODE = 'needle_coke';
+/**
+ * 机器键：批号/血缘 id 前缀、LIKE 模式、JSON 标记、快照编号用它。**不上屏**。
+ * 它的形态（全大写下划线）本来就是给机器看的，改成中文反而会污染 id。
+ */
 const MARKER = 'V65_SYNTHETIC_DEMO';
+/**
+ * V6.7 H2：人读的「谁做的」列一律用它——operator_name / created_by_name /
+ * approved_by_name / owner_expert_name / feedback_user / locked_by / verified_by 等。
+ *
+ * 起因：2026-09-12 实机普查发现 63 个「表.列」/ 95284 行把 `V65_SYNTHETIC_DEMO`
+ * 写进了人会读的位置，其中 `audit_logs.operator_name` 一列就 6680 行——审计中心
+ * 「操作人」整列显示的都是这个内部标记。演示数据本身没错，错在**内部标记跑到了
+ * 人读的位置**；区分演示/真实的职责由 `data_origin` 血缘列承担（V6.7 E1 已接入 UI 角标）。
+ *
+ * 凡是这批列**同时被当 WHERE 键**用的（imported_by / feedback_user / owner_expert_name
+ * / created_by），写入端与查询端必须一起改、共用同一个常量——本文件内已逐处对齐。
+ */
+const DEMO_ACTOR = '演示种子账号';
+/** 人读的说明/备注前缀（描述、备注、账套名等），同样不该带内部标记。 */
+const DEMO_NOTE = '演示数据';
 const PACK_ID = 'v65-needle-coke-3y';
 const DATA_ORIGIN = 'SYNTHETIC_DEMO';
 export const SEED_DEMO_USERNAME = 'v65_seed_admin';
@@ -378,7 +397,7 @@ function resolveOrBackfillTaskCurrentValue(
   };
   historianImportService.fillTaskFromWindowStats(
     taskId, { [fieldCode]: { mean, std: Math.sqrt(variance), slope: 0, n: Number(stat.n) } }, win,
-    { productionBatchId: batch.id, upstreamImportBatchIds: [batch.importBatchId], performedBy: MARKER },
+    { productionBatchId: batch.id, upstreamImportBatchIds: [batch.importBatchId], performedBy: DEMO_ACTOR },
   );
   return resolveAuthoritativeCurrentValue(db, taskId, fieldCode);
 }
@@ -886,7 +905,7 @@ export class SeedFactoryService {
     graphRepository.upsertField({
       field_code: 'h101_outlet_temp', field_name: '加热炉出口温度', unit: '℃', data_type: 'number',
       field_category: 'process', standard_field_type: 'number', sensitivity_level: 'medium',
-      masking_required: 0, constraint_type: 'hard', description: `${MARKER}: R23 证据链演示 MV`,
+      masking_required: 0, constraint_type: 'hard', description: `${DEMO_NOTE}：R23 证据链演示 MV`,
       process_code: PROCESS_CODE, variable_type: 'State', variable_role: 'MV', is_manipulable: 1,
       can_ml_input: 1, can_econ_input: 0, normal_range_min: 480, normal_range_max: 510, max_step_change: 5,
     });
@@ -899,7 +918,7 @@ export class SeedFactoryService {
         field_code: fieldCode, field_name: fieldName, data_type: 'number',
         field_category: 'process', sensitivity_level: 'medium',
         masking_required: 0, constraint_type: 'hard',
-        description: `${MARKER}: 控制回路设定值（可操纵 MV）`,
+        description: `${DEMO_NOTE}：控制回路设定值（可操纵 MV）`,
         process_code: PROCESS_CODE, variable_type: 'State', variable_role: 'MV', is_manipulable: 1,
         can_ml_input: 1, can_econ_input: 0, max_step_change: stepChange,
       });
@@ -913,7 +932,7 @@ export class SeedFactoryService {
     for (const [qualityFieldCode, processFieldCode] of lagPairs) {
       if (!db.prepare('SELECT 1 FROM quality_lag_configs WHERE quality_field_code=? AND process_field_code=?').get(qualityFieldCode, processFieldCode)) {
         processRepository.saveLagConfig({ quality_field_code: qualityFieldCode, process_field_code: processFieldCode,
-          lag_minutes_min: 0, lag_minutes_max: 30, aggregation: 'mean', note: `${MARKER}: S9 质量滞后策略`, enabled: true });
+          lag_minutes_min: 0, lag_minutes_max: 30, aggregation: 'mean', note: `${DEMO_NOTE}：S9 质量滞后策略`, enabled: true });
       }
     }
 
@@ -926,11 +945,11 @@ export class SeedFactoryService {
     // S9-5：周期和周期特征通过周期仓储 + historian 特征计算器写入。
     const node = graphRepository.listAllNodes(PROCESS_CODE)[0];
     if (node) {
-      let cycle = db.prepare('SELECT cycle_id FROM operation_cycles WHERE created_by=? ORDER BY cycle_id LIMIT 1').get(MARKER) as { cycle_id: number } | undefined;
+      let cycle = db.prepare('SELECT cycle_id FROM operation_cycles WHERE created_by=? ORDER BY cycle_id LIMIT 1').get(DEMO_ACTOR) as { cycle_id: number } | undefined;
       if (!cycle) {
         const started = '2023-09-01T00:00:00';
         const ended = '2023-09-03T00:00:00';
-        const created = cycleRepository.startCycle({ node_id: node.node_id, cycle_type: 'campaign', started_at: started, notes: `${MARKER}: S9`, created_by: MARKER });
+        const created = cycleRepository.startCycle({ node_id: node.node_id, cycle_type: 'campaign', started_at: started, notes: `${DEMO_NOTE}：S9 运行周期`, created_by: DEMO_ACTOR });
         cycleRepository.endCycle(created.cycle_id, ended);
         cycle = { cycle_id: created.cycle_id };
       }
@@ -968,7 +987,7 @@ export class SeedFactoryService {
       },
     }, new MappingRevisionRepository(db));
     let profile = db.prepare("SELECT profile_id,version,revision,current_mapping_revision FROM source_profiles WHERE process_code=? AND status='approved' ORDER BY version DESC LIMIT 1").get(PROCESS_CODE) as { profile_id: string; version: number; revision: number; current_mapping_revision: number } | undefined;
-    const actor = { userId: users.adminId, operatorName: MARKER };
+    const actor = { userId: users.adminId, operatorName: DEMO_ACTOR };
     if (!profile) {
       const draft = profileService.saveDraft({
         idempotency_key: 'v65-source-profile-save-1',
@@ -1028,7 +1047,7 @@ export class SeedFactoryService {
         AND resource_type='MODEL_VALIDATION' AND resource_id=? AND revoked_at IS NULL`).get(users.validatorId, String(modelId));
     if (!existingGrant) {
       governanceService.grantAccess(
-        { userId: users.adminId, name: MARKER, role: 'admin' }, users.validatorId, 'MODEL_VALIDATOR',
+        { userId: users.adminId, name: DEMO_ACTOR, role: 'admin' }, users.validatorId, 'MODEL_VALIDATOR',
         { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(modelId), scope: { process_code: PROCESS_CODE } },
       );
     }
@@ -1067,7 +1086,7 @@ export class SeedFactoryService {
       const metrics = validationType === 'OOD'
         ? { observed_ood_rate: 0.02, ood_rate: 0.02, source_action: `V6.5-S8-OOD-RUN:${MARKER}` }
         : { source_action: `V6.5-S8-VALIDATION-RUN:${MARKER}`, validation_type: validationType };
-      insertValidation.run(modelId, validationType, snapshotId, JSON.stringify(metrics), new Date().toISOString(), MARKER, users.validatorId);
+      insertValidation.run(modelId, validationType, snapshotId, JSON.stringify(metrics), new Date().toISOString(), DEMO_ACTOR, users.validatorId);
     }
     markRows(db, 'model_validation_runs', 'model_registry_id=? AND dataset_snapshot_id LIKE ?', modelId, `${MARKER}:VALIDATION:%`);
 
@@ -1120,7 +1139,7 @@ export class SeedFactoryService {
     const db = getDatabase();
     const feedbackTasks = db.prepare(`SELECT DISTINCT task_id,actual_values_json
       FROM execution_feedbacks WHERE task_id IN (${taskIds.map(() => '?').join(',')})
-        AND feedback_user=? ORDER BY task_id LIMIT 300`).all(...taskIds, MARKER) as Array<{
+        AND feedback_user=? ORDER BY task_id LIMIT 300`).all(...taskIds, DEMO_ACTOR) as Array<{
       task_id: number; actual_values_json: string | null;
     }>;
     const targetPrediction = (taskId: number, index: number): string => JSON.stringify({
@@ -1146,15 +1165,15 @@ export class SeedFactoryService {
     for (const row of feedbackTasks) {
       biasCorrectionService.recomputeAndStoreBias(row.task_id, row.actual_values_json ?? undefined);
     }
-    markRows(db, 'ml_prediction_results', 'task_id IN (SELECT task_id FROM execution_feedbacks WHERE feedback_user=?)', MARKER);
+    markRows(db, 'ml_prediction_results', 'task_id IN (SELECT task_id FROM execution_feedbacks WHERE feedback_user=?)', DEMO_ACTOR);
     for (const field of TARGET_FIELDS) markRows(db, 'pred_bias_state', 'field_code=?', field);
 
     // 经验必须先由闭环服务生成草稿，再由其转换方法落库；不直接拼装 expert_experiences。
     for (const row of feedbackTasks.slice(0, 36)) {
       const drafts = closedLoopService.generateExperienceDrafts(row.task_id);
-      for (const draft of drafts) closedLoopService.convertDraftToExperience(draft, MARKER);
+      for (const draft of drafts) closedLoopService.convertDraftToExperience(draft, DEMO_ACTOR);
     }
-    markRows(db, 'expert_experiences', 'owner_expert_name=?', MARKER);
+    markRows(db, 'expert_experiences', 'owner_expert_name=?', DEMO_ACTOR);
 
     // 脱敏映射和语料是演示包的明确合成输出，内容不含真实生产标识或价格。
     const insertMapping = db.prepare(`INSERT INTO task_field_mappings
@@ -1178,7 +1197,7 @@ export class SeedFactoryService {
         usable_for_fewshot: true,
         usable_for_sft: index % 2 === 0,
         usable_for_dpo: index % 3 === 0,
-        system_prompt: `V6.5 演示工艺助手；来源标记=${MARKER}`,
+        system_prompt: `V6.5 演示工艺助手（${DEMO_NOTE}）`,
         desensitized_prompt: `请分析演示批次 DEMO-BATCH-${String(index + 1).padStart(4, '0')} 的质量偏差。`,
         logic_skeleton: JSON.stringify({ process_code: PROCESS_CODE, source_action: `S10-CORPUS:${MARKER}` }),
         cloud_response_full: '仅用于演示的脱敏响应：先核对证据，再由工程师复核。',
@@ -1194,7 +1213,7 @@ export class SeedFactoryService {
         call_stage: 'single',
         quality_score: 0.9,
       });
-      distillationCorpusRepository.validate(entry.corpus_uuid, MARKER);
+      distillationCorpusRepository.validate(entry.corpus_uuid, DEMO_ACTOR);
       markRows(db, 'distillation_corpus', 'corpus_uuid=?', entry.corpus_uuid);
     }
 
@@ -1203,7 +1222,7 @@ export class SeedFactoryService {
       FROM recommendations r JOIN analysis_tasks t ON t.id=r.task_id
       LEFT JOIN production_batches pb ON pb.id=t.production_batch_id
       WHERE t.target_summary LIKE ? AND r.rejection_tags_json IS NOT NULL
-      ORDER BY r.id LIMIT 120`).all(`${MARKER}：任务%`) as Array<{
+      ORDER BY r.id LIMIT 120`).all(`${DEMO_NOTE}：任务%`) as Array<{
       recommendation_code: string; action_target_code: string | null; rejection_tags_json: string; task_id: number; production_batch_id: string | null;
       event_time: string | null;
     }>;
@@ -1323,7 +1342,7 @@ export class SeedFactoryService {
         qualityRuleVersion: 'v65-synthetic-quality-1',
         codeVersion: 'v65-seed-factory',
         modelSchemaVersion: MODEL_SCHEMA_VERSION,
-        createdByName: MARKER,
+        createdByName: DEMO_ACTOR,
         consumers: trainingRun ? [{ type: 'TRAINING_RUN', id: trainingRun.training_run_evidence_id }] : undefined,
       });
       markRows(db, 'ml_training_snapshots', 'snapshot_id=?', snapshot.snapshot_id);
@@ -1351,7 +1370,7 @@ export class SeedFactoryService {
           action_code: `V65_SYNTHETIC_DEMO_HISTORICAL_AUDIT_${eventKind}`,
           action_target_type: 'system',
           action_target_id: month * eventKinds.length + eventIndex + 1,
-          operator_name: MARKER,
+          operator_name: DEMO_ACTOR,
           detail_json: JSON.stringify({ pack_id: PACK_ID, data_origin: DATA_ORIGIN, month, event_kind: eventKind }),
           created_at: effectiveAt,
         });
@@ -1375,17 +1394,17 @@ export class SeedFactoryService {
 
   private ensureEconomicTimeline(batches?: BatchRef[], taskIds?: number[], adminId?: number): number {
     const db = getDatabase();
-    const bookName = `${MARKER}：needle_coke 3y 月度账套`;
+    const bookName = `${DEMO_NOTE}：needle_coke 3y 月度账套`;
     let book = db.prepare('SELECT id FROM econ_price_books WHERE name=? ORDER BY id LIMIT 1').get(bookName) as { id: number } | undefined;
     if (!book) {
       const created = db.prepare(`INSERT INTO econ_price_books
         (name,currency,is_active,effective_from,note,pack_id,data_origin) VALUES (?,'CNY',1,?,?,?,?)`).run(
-        bookName, '2023-09-01', `S11 ${MARKER}；仅用于本地演示，不代表真实市场价格。`, PACK_ID, DATA_ORIGIN,
+        bookName, '2023-09-01', `S11 ${DEMO_NOTE}；仅用于本地演示，不代表真实市场价格。`, PACK_ID, DATA_ORIGIN,
       );
       book = { id: Number(created.lastInsertRowid) };
     }
     markRows(db, 'econ_price_books', 'id=?', book.id);
-    db.prepare('UPDATE econ_price_books SET is_active=0 WHERE id<>? AND name LIKE ?').run(book.id, `${MARKER}%`);
+    db.prepare('UPDATE econ_price_books SET is_active=0 WHERE id<>? AND name LIKE ?').run(book.id, `${DEMO_NOTE}%`);
 
     const ensureItem = db.prepare(`INSERT OR IGNORE INTO econ_items
       (item_code,item_type,name,default_unit,note,pack_id,data_origin) VALUES (?,?,?,?,?,?,?)`);
@@ -1407,7 +1426,7 @@ export class SeedFactoryService {
       graphRepository.upsertField({
         field_code: fieldCode, field_name: fieldName, unit, data_type: 'number',
         field_category: category, standard_field_type: 'number', sensitivity_level: 'low',
-        masking_required: 0, constraint_type: 'soft', description: `${MARKER}: S11 计价量（仅演示）`,
+        masking_required: 0, constraint_type: 'soft', description: `${DEMO_NOTE}：S11 计价量（仅演示）`,
         process_code: PROCESS_CODE, variable_type: 'Economic', variable_role: 'DERIVED',
         can_ml_input: 0, can_econ_input: 1, safe_range_min: 0, safe_range_max: 1_000_000,
       });
@@ -1582,7 +1601,7 @@ export class SeedFactoryService {
     for (const [index, taskId] of taskValues.entries()) {
       auditRepository.writeAuditLog({
         action_code: 'V65_SYNTHETIC_DEMO_ECON_AUDIT', action_target_type: 'analysis_tasks', action_target_id: taskId,
-        operator_name: MARKER,
+        operator_name: DEMO_ACTOR,
         detail_json: JSON.stringify({ pack_id: PACK_ID, data_origin: DATA_ORIGIN, task_id: taskId, sequence: index }),
       });
     }
@@ -1607,7 +1626,7 @@ export class SeedFactoryService {
         AND r.economic_result_layer='PRODUCTION_ACTUAL'
         AND t.target_summary LIKE ? AND b.status='confirmed'
         AND b.data_quality_grade IN ('A','B')
-      ORDER BY t.id,r.created_at DESC`).all(`${MARKER}：%`) as Array<{
+      ORDER BY t.id,r.created_at DESC`).all(`${DEMO_NOTE}：%`) as Array<{
         task_id: number; production_batch_id: string; start_time: string; end_time: string;
         data_quality_grade: string | null; window_start: string; window_end: string;
       }>;
@@ -1677,7 +1696,7 @@ export class SeedFactoryService {
         historianImportService.fillTaskFromWindowStats(candidate.task_id, missingStats, win, {
           productionBatchId: candidate.production_batch_id,
           upstreamImportBatchIds: importBatchIds,
-          performedBy: MARKER,
+          performedBy: DEMO_ACTOR,
         });
         // `fillTaskFromWindowStats()` 没有"复用任务既有层级"的入口，每次调用都新建一整套
         // area/stage/unit。补齐缺失字段是第二次调用，于是同一个装置区会在任务详情里出现
@@ -1906,20 +1925,23 @@ export class SeedFactoryService {
       // 正式训练入口拒绝 C 级生产批次；C 级批次仍保留在批次/反馈事实中，
       // 但不能被生成器偷偷带入正式样本池。显式选出 A/B 批次的化验标签，
       // 让 pairLabelsWithFeatures() 自己完成真实对齐、质量准入和 ML 写入。
-      const eligibleLabelKeys = db.prepare(`
+      // J21：标签列也参与质量准入（样本键含标签），而 excludedFeatureFields 只管特征列。
+      // 因此这里同时排掉"在任一回执上被评为 C/D"的标签字段，口径与准入一致。
+      const eligibleLabelKeys = (db.prepare(`
         SELECT DISTINCT s.field_code, s.sampled_at
           FROM historian_samples s
           JOIN steady_state_windows w ON w.batch_id=s.batch_id AND w.status='confirmed'
           JOIN batch_process_windows bpw ON bpw.steady_state_window_id=w.window_id
           JOIN production_batches b ON b.id=bpw.batch_id
          WHERE b.source_system=? AND b.data_quality_grade IN ('A','B')
-      `).all(MARKER) as Array<{ field_code: string; sampled_at: string }>;
+      `).all(MARKER) as Array<{ field_code: string; sampled_at: string }>)
+        .filter(row => !excludedFeatureFields.includes(row.field_code));
       await historianImportService.pairLabelsWithFeatures({
         commit: true,
         selected: eligibleLabelKeys,
         trainingApproval: {
           approvedBy: 'v65_model_validator',
-          note: `${MARKER}：B 级过程字段仅用于演示训练链路的专家批准留痕，不代表现场或发布批准`,
+          note: `${DEMO_NOTE}：B 级过程字段仅用于演示训练链路的专家批准留痕，不代表现场或发布批准`,
         },
         excludedFeatureFields,
       });
@@ -1949,8 +1971,8 @@ export class SeedFactoryService {
         'TIC-1101', 'TIC-2201', 'PIC-1301', 'TIC-1401',
         'LAB-NC-CTE', 'LAB-NC-S', 'LAB-NC-TD', 'LAB-NC-LC');
       markRows(db, 'quality_lag_configs', 'note LIKE ?', `${MARKER}%`);
-      markRows(db, 'operation_cycles', 'created_by=?', MARKER);
-      markRows(db, 'cycle_features', 'cycle_id IN (SELECT cycle_id FROM operation_cycles WHERE created_by=?)', MARKER);
+      markRows(db, 'operation_cycles', 'created_by=?', DEMO_ACTOR);
+      markRows(db, 'cycle_features', 'cycle_id IN (SELECT cycle_id FROM operation_cycles WHERE created_by=?)', DEMO_ACTOR);
       markRows(db, 'label_pairings', 'window_id IN (SELECT window_id FROM steady_state_windows WHERE pack_id=?)', PACK_ID);
       const modelId = ensureSeedModel(users.adminId);
       const predictions = this.createPredictionObservations(batches, chain.taskIds, plan);
@@ -1974,8 +1996,8 @@ export class SeedFactoryService {
         historianSamples: imported.sampleCount,
         confirmedBatches: count(db, `SELECT COUNT(*) AS n FROM production_batches WHERE source_system=? AND status='confirmed'`, MARKER),
         steadyWindows: batches.length,
-        tasks: count(db, `SELECT COUNT(*) AS n FROM analysis_tasks WHERE target_summary LIKE '${MARKER}：%'`),
-        feedbacks: count(db, `SELECT COUNT(*) AS n FROM execution_feedbacks WHERE feedback_user='${MARKER}'`),
+        tasks: count(db, `SELECT COUNT(*) AS n FROM analysis_tasks WHERE target_summary LIKE '${DEMO_NOTE}：%'`),
+        feedbacks: count(db, `SELECT COUNT(*) AS n FROM execution_feedbacks WHERE feedback_user='${DEMO_ACTOR}'`),
         predictionObservations: predictions,
         resolvedQualityEvents,
         recommendationsWithEvidence,
@@ -2038,7 +2060,7 @@ export class SeedFactoryService {
           filePath,
           layout: 'wide',
           processCode: PROCESS_CODE,
-          operatorName: MARKER,
+          operatorName: DEMO_ACTOR,
           operatorUserId: adminUserId,
           sourceDeclaredBy: MARKER,
           sourceDeclaredAt: `${slice.timeFrom}Z`,
@@ -2059,9 +2081,9 @@ export class SeedFactoryService {
         windows.push({ importBatchId: report.batchId, windowId: candidate.window_id, start: candidate.win_start, end: candidate.win_end });
         if (batchCount % 100 === 0 && typeof global.gc === 'function') global.gc();
       }
-      markRows(db, 'historian_import_batches', 'imported_by=?', MARKER);
-      markRows(db, 'historian_samples', 'batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)', MARKER);
-      markRows(db, 'steady_state_windows', 'batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)', MARKER);
+      markRows(db, 'historian_import_batches', 'imported_by=?', DEMO_ACTOR);
+      markRows(db, 'historian_samples', 'batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)', DEMO_ACTOR);
+      markRows(db, 'steady_state_windows', 'batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)', DEMO_ACTOR);
       return { batchCount, sampleCount, windows };
     } finally {
       try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* best effort */ }
@@ -2153,7 +2175,7 @@ export class SeedFactoryService {
           data_quality_grade: grade,
           status: lifecycleStatus,
           locked_at: lifecycleStatus === 'confirmed' ? win.end : null,
-          locked_by: lifecycleStatus === 'confirmed' ? MARKER : null,
+          locked_by: lifecycleStatus === 'confirmed' ? DEMO_ACTOR : null,
           created_at: createdAt,
           updated_at: updatedAt,
           plant_code: 'PLANT-DEMO',
@@ -2207,7 +2229,7 @@ export class SeedFactoryService {
         task_type: TaskType.REVIEW_DIAGNOSIS,
         task_source: TaskSource.SYSTEM_DEMO_SEED,
         confidentiality_level: ConfidentialityLevel.NORMAL,
-        target_summary: `${MARKER}：批次证据锚 ${ref.batchNo}`,
+        target_summary: `${DEMO_NOTE}：批次证据锚 ${ref.batchNo}`,
         creator_name: creator.name,
         creator_user_id: creator.userId,
         production_batch_id: ref.id,
@@ -2248,10 +2270,10 @@ export class SeedFactoryService {
     markRows(db, 'material_lots', 'source_system=?', MARKER);
     markRows(db, 'batch_material_links', 'batch_id IN (SELECT id FROM production_batches WHERE source_system=?)', MARKER);
     markRows(db, 'batch_process_windows', 'batch_id IN (SELECT id FROM production_batches WHERE source_system=?)', MARKER);
-    markRows(db, 'historian_samples', 'batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)', MARKER);
+    markRows(db, 'historian_samples', 'batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)', DEMO_ACTOR);
     markRows(db, 'data_lineage_records', `batch_id IN (SELECT id FROM production_batches WHERE source_system=?)
-      OR import_batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)`, MARKER, MARKER);
-    markRows(db, 'analysis_tasks', 'target_summary LIKE ?', `${MARKER}%`);
+      OR import_batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)`, MARKER, DEMO_ACTOR);
+    markRows(db, 'analysis_tasks', 'target_summary LIKE ?', `${DEMO_NOTE}%`);
     markRows(db, 'production_evidence_snapshots', 'batch_id IN (SELECT id FROM production_batches WHERE source_system=?)', MARKER);
     return refs;
   }
@@ -2269,7 +2291,7 @@ export class SeedFactoryService {
         JOIN historian_observation_sources s ON s.observation_id=o.observation_id
         JOIN historian_import_batches b ON b.batch_id=s.batch_id
        WHERE b.imported_by=?
-    `).all(MARKER) as Array<{ field_code: string }>;
+    `).all(DEMO_ACTOR) as Array<{ field_code: string }>;
     for (const { field_code: fieldCode } of fields) {
       const points = db.prepare(`
         SELECT o.sampled_at AS ts, o.value AS value
@@ -2279,7 +2301,7 @@ export class SeedFactoryService {
          WHERE b.imported_by=? AND o.field_code=?
          GROUP BY o.field_code, o.sampled_at, o.value
          ORDER BY o.sampled_at
-      `).all(MARKER, fieldCode) as Array<{ ts: string; value: number }>;
+      `).all(DEMO_ACTOR, fieldCode) as Array<{ ts: string; value: number }>;
       if (points.length < 2) continue;
       const assessment = assessQuality(
         { fieldCode, points: points.map(point => ({ ts: point.ts, value: point.value })) },
@@ -2321,7 +2343,7 @@ export class SeedFactoryService {
           .sort((a, b) => Math.abs(a.startMs - midpoint) - Math.abs(b.startMs - midpoint))[0]?.ref;
         if (!batch) throw new Error(`R24 缺少 ${fixture.defect} 对应的生产批次`);
         const points = observationRows.all(
-          MARKER,
+          DEMO_ACTOR,
           fixture.fieldCode,
           fixture.defect === 'clock_skew' ? iso(fromMs) : iso(fromMs - HALF_DAY_MS),
           fixture.defect === 'clock_skew' ? iso(toMs + 10 * 60 * 1000) : iso(toMs + HALF_DAY_MS),
@@ -2341,18 +2363,31 @@ export class SeedFactoryService {
       }
     }
 
+    // V6.7 J21：正式训练准入现在按**数据集真正的来源回执**查等级
+    //（`import_receipt_field` / `<回执>#<字段>`，这正是生产导入链的落库口径），
+    // 不再只看合成包这边补写的 `field_series` 聚合评估。
+    // 因此"不可进正式训练的字段"必须按两种口径一起算：只按旧口径算会漏掉
+    // 那些**聚合后看着还行、但在某个回执上是 C/D** 的字段，把它们带进正式样本池。
     const nonAdmissible = db.prepare(`
-      SELECT entity_id
-        FROM (
-          SELECT entity_id,grade,
+      SELECT DISTINCT field_code FROM (
+        SELECT entity_id AS field_code, grade, rn FROM (
+          SELECT entity_id, grade,
             ROW_NUMBER() OVER (PARTITION BY entity_id ORDER BY assessed_at DESC,id DESC) AS rn
             FROM data_quality_assessments
            WHERE entity_type='field_series'
         )
-       WHERE rn=1 AND grade NOT IN ('A','B')
-       ORDER BY entity_id
-    `).all() as Array<{ entity_id: string }>;
-    return nonAdmissible.map(row => row.entity_id);
+        UNION ALL
+        SELECT substr(entity_id, instr(entity_id, '#') + 1) AS field_code, grade, rn FROM (
+          SELECT entity_id, grade,
+            ROW_NUMBER() OVER (PARTITION BY entity_id ORDER BY assessed_at DESC,id DESC) AS rn
+            FROM data_quality_assessments
+           WHERE entity_type='import_receipt_field' AND instr(entity_id, '#') > 0
+        )
+      )
+     WHERE rn=1 AND grade NOT IN ('A','B')
+     ORDER BY field_code
+    `).all() as Array<{ field_code: string }>;
+    return nonAdmissible.map(row => row.field_code);
   }
 
   /**
@@ -2439,7 +2474,7 @@ export class SeedFactoryService {
         task_type: TaskType.CURRENT_OPTIMIZATION,
         task_source: TaskSource.SYSTEM_DEMO_SEED,
         confidentiality_level: ConfidentialityLevel.NORMAL,
-        target_summary: `${MARKER}：任务 ${String(i + 1).padStart(4, '0')}`,
+        target_summary: `${DEMO_NOTE}：任务 ${String(i + 1).padStart(4, '0')}`,
         constraint_summary: '合成演示数据；不得外推现场结论',
         creator_name: creator.name,
         creator_user_id: creator.userId,
@@ -2621,7 +2656,7 @@ export class SeedFactoryService {
       deviation_reason: group === 'A'
         ? undefined
         : (group === 'B' ? '进料性质波动导致部分指标偏离目标区间' : '连续多点越限，执行值未能维持在建议区间内'),
-      feedback_user: MARKER,
+      feedback_user: DEMO_ACTOR,
       feedback_time: feedbackTime,
       actual_values_json: JSON.stringify({ ...qualityActuals, ...energyActuals }),
       execution_trajectory_json: JSON.stringify(trajectory),

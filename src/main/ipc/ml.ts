@@ -735,7 +735,12 @@ export function registerMlHandlers(ctx: IpcContext): void {
           processCode: pc,
           sourceKind: 'task_archive',
           sourceReference: `task_archive:${groupBuilt.map(b => b.sample._task_id).filter(v => typeof v === 'number').sort((a, b2) => (a as number) - (b2 as number)).join(',')}`,
-          entities: assessableEntitiesForFeatureKeys(getDatabase(), [...featureColSet]),
+          // J21：归档任务样本若带来源回执，按回执 × 字段查质量等级（与导入链落库口径一致）。
+          entities: assessableEntitiesForFeatureKeys(getDatabase(), [...featureColSet],
+            [...new Set(groupBuilt.flatMap(b => {
+              const ids = (b.sample as Record<string, unknown>)._source_import_receipt_ids;
+              return Array.isArray(ids) ? ids.map(id => Number(id)) : [];
+            }).filter(id => Number.isSafeInteger(id) && id > 0))].sort((a, b) => a - b)),
           facts: {
             sample_count: groupSamples.length,
             feature_cols: [...featureColSet].sort(),
@@ -787,13 +792,20 @@ export function registerMlHandlers(ctx: IpcContext): void {
       const sqlitePool = rebuildMlPoolFromSqlite(pc);
       // M6：同一 training_run_id 贯穿 ML 调用与收据，Python 侧据此关联本次训练。
       const r = await mlBridgeService.trainFromSamples(sqlitePool, pc, gate.run.trainingRunId, true);
-      const ok = !!(r && typeof r === 'object' && (r as any).status !== 'error' && (r as any).ok !== false);
+      const pooled = !!(r && typeof r === 'object' && (r as any).status !== 'error' && (r as any).ok !== false);
+      // V6.7 J28：`/train` 只保证**入池**成功，训练在侧车后台线程里跑。
+      // 拿入池结果当训练结果，"样本不足/未配置 Schema 根本没训"会被记成 validated。
+      const outcome = pooled ? await mlBridgeService.awaitTrainingOutcome(pc) : null;
+      const ok = pooled && !!outcome?.trained;
+      const failureDetail = !pooled
+        ? ((r as any)?.error || '训练失败')
+        : (outcome?.timedOut ? `训练未在预算内完成：${outcome.message}` : (outcome?.message || '训练未完成'));
       try {
         finishTrainingRun(getDatabase(), {
           runId: gate.run.runId, ok, actorName: actor.name,
-          metrics: { sample_count: sqlitePool.length, snapshot_id: recorded.snapshot_id },
+          metrics: { sample_count: sqlitePool.length, snapshot_id: recorded.snapshot_id, ...(outcome?.metrics || {}) },
           validation: { mode: getConfiguredMlValidation(pc)?.mode ?? 'random_kfold' },
-          failureReason: ok ? null : ((r as any)?.error || '训练失败'),
+          failureReason: ok ? null : failureDetail,
         });
       } catch (e) { log.warn(`[M6] 训练收据写回失败（训练结果不受影响）: ${e}`); }
       perProcess.push({
@@ -804,9 +816,9 @@ export function registerMlHandlers(ctx: IpcContext): void {
         training_run_id: gate.run.trainingRunId,
         purpose: gate.run.purpose,
         admission_grade: gate.run.admission.grade,
-        error: ok ? undefined : ((r as any)?.error || '训练失败'),
+        error: ok ? undefined : failureDetail,
       });
-      if (ok) anyStarted = true; else lastError = (r as any)?.error || lastError;
+      if (ok) anyStarted = true; else lastError = failureDetail || lastError;
     }
 
     // G2：训练成功后清零 EWMA 偏差状态，重新积累

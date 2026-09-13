@@ -44,6 +44,10 @@ export interface ParsedFile {
   truncated: boolean;
   /** Excel 实际读取的 sheet 名 */
   sheetName: string | null;
+  /** J15：实际采用的文本编码（仅文本类适配器给出）。 */
+  encoding?: 'utf8' | 'gbk';
+  /** J15：两种编码都解不干净——调用方应提示用户另存为 UTF-8。 */
+  encodingLossy?: boolean;
 }
 
 export interface SchemaSpec {

@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "silicone_monomer",
-    "created_at": "2026-08-07T14:44:13.401Z"
+    "created_at": "2026-09-13T09:42:08.375Z"
   },
   "payload": {
     "equipment_classes": [
@@ -124,6 +124,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-SI-POWDER",
+        "graph_node_code": "F-01",
         "material_name": "工业硅粉",
         "material_category": "固体原料",
         "default_unit": "t",
@@ -153,6 +154,7 @@
       },
       {
         "material_code": "RM-SI-MECL",
+        "graph_node_code": "F-02",
         "material_name": "氯甲烷",
         "material_category": "气体原料",
         "default_unit": "t",
@@ -178,6 +180,7 @@
     "product_defs": [
       {
         "product_code": "PROD-SI-M2",
+        "graph_node_code": "S-01",
         "product_name": "二甲基二氯硅烷 M2",
         "product_type": "product",
         "default_unit": "t",
@@ -200,6 +203,7 @@
       },
       {
         "product_code": "PROD-SI-M1",
+        "graph_node_code": "S-02",
         "product_name": "甲基三氯硅烷 M1",
         "product_type": "intermediate",
         "default_unit": "t",
@@ -222,6 +226,7 @@
       },
       {
         "product_code": "PROD-SI-M3",
+        "graph_node_code": "C-101",
         "product_name": "三甲基氯硅烷 M3",
         "product_type": "intermediate",
         "default_unit": "t",
@@ -253,7 +258,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 260,
         "safe_range_max": 310,
-        "description": "直接法流化床反应温度（Rochow 反应）"
+        "description": "直接法流化床反应温度（Rochow 反应）",
+        "is_steady_key": 1
       },
       {
         "field_code": "si_reactor_pressure",
@@ -264,7 +270,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.1,
         "safe_range_max": 0.4,
-        "description": "流化床操作压力"
+        "description": "流化床操作压力",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_mcs_selectivity",
@@ -275,7 +282,8 @@
         "sensitivity_level": "critical",
         "safe_range_min": 80,
         "safe_range_max": 92,
-        "description": "M2 选择性，核心指标（越高越好）"
+        "description": "M2 选择性，核心指标（越高越好）",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_si_conversion",
@@ -286,7 +294,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 30,
         "safe_range_max": 60,
-        "description": "硅粉单程转化率"
+        "description": "硅粉单程转化率",
+        "is_steady_key": 1
       },
       {
         "field_code": "si_cu_catalyst_content",
@@ -297,7 +306,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 2,
         "safe_range_max": 8,
-        "description": "硅粉中铜催化剂质量含量"
+        "description": "硅粉中铜催化剂质量含量",
+        "is_steady_key": 1
       },
       {
         "field_code": "si_gas_velocity",
@@ -308,7 +318,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.05,
         "safe_range_max": 0.2,
-        "description": "流化床表观气速，控制流化质量"
+        "description": "流化床表观气速，控制流化质量",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_distill_top_temp",
@@ -319,7 +330,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 68,
         "safe_range_max": 72,
-        "description": "M2 精馏塔顶温度（M2 沸点70.3℃）"
+        "description": "M2 精馏塔顶温度（M2 沸点70.3℃）",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_rm_si_purity",
@@ -330,7 +342,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 98,
         "safe_range_max": 99.5,
-        "description": "工业硅粉纯度（Fe/Al/Ca 杂质影响选择性）"
+        "description": "工业硅粉纯度（Fe/Al/Ca 杂质影响选择性）",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_rm_mecl_purity",
@@ -341,7 +354,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 99,
         "safe_range_max": 99.9,
-        "description": "氯甲烷原料纯度"
+        "description": "氯甲烷原料纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_rm_si_particle_size",
@@ -352,7 +366,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 40,
         "safe_range_max": 200,
-        "description": "硅粉粒度分布中位径"
+        "description": "硅粉粒度分布中位径",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_prod_m2_purity",
@@ -363,7 +378,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 99,
         "safe_range_max": 99.9,
-        "description": "M2 产品纯度"
+        "description": "M2 产品纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_prod_m1_content",
@@ -374,7 +390,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 3,
         "safe_range_max": 10,
-        "description": "M1 副产物含量"
+        "description": "M1 副产物含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_prod_m3_content",
@@ -385,7 +402,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 1,
         "safe_range_max": 5,
-        "description": "M3 副产物含量"
+        "description": "M3 副产物含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_raw_rm_si_powder_amount",
@@ -397,7 +415,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_raw_rm_si_mecl_amount",
@@ -409,7 +428,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_product_prod_si_m2_amount",
@@ -421,7 +441,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_product_prod_si_m1_amount",
@@ -433,7 +454,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_product_prod_si_m3_amount",
@@ -445,7 +467,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_energy_electricity_amount",
@@ -457,7 +480,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_energy_steam_amount",
@@ -469,7 +493,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "si_energy_fuel_gas_amount",
@@ -481,7 +506,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1029,6 +1055,20 @@
         "parent_stage_code": "SI-SEP-CRUDE",
         "equipment_class": null,
         "process_code": "silicone_monomer"
+      },
+      {
+        "node_id": "silicone_monomer-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 640,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "SI-RXN",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "silicone_monomer"
       }
     ],
     "graph_edges": [
@@ -1111,6 +1151,14 @@
         "edge_type": "material",
         "medium": "未冷凝氯甲烷回用",
         "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "silicone_monomere-u01-si-r101",
+        "from_node": "silicone_monomer-u01",
+        "to_node": "si-r101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
+        "is_feedback_loop": 0
       }
     ],
     "node_metrics": [
@@ -1190,6 +1238,54 @@
         "node_id": "si-s03",
         "field_code": "si_prod_m3_content",
         "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-f01",
+        "field_code": "si_raw_rm_si_powder_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-f02",
+        "field_code": "si_raw_rm_si_mecl_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-s01",
+        "field_code": "si_product_prod_si_m2_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-s02",
+        "field_code": "si_product_prod_si_m1_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-c101",
+        "field_code": "si_product_prod_si_m3_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "silicone_monomer-u01",
+        "field_code": "si_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "silicone_monomer-u01",
+        "field_code": "si_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "silicone_monomer-u01",
+        "field_code": "si_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1360,5 +1456,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:d2aba3a1668ad9a9e582bca4a3e8abf18482ba4982b89b06749469ab2f83badb"
+  "sha256": "semantic-sha256:v1:pack.content:b52b2c74310e646cdc22a9f5a222f469a60468f78a161f4e2454c426bf98d94f"
 }

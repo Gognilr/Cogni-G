@@ -24,7 +24,9 @@ import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import * as os from 'os';
 import Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
-import { WINDOW_FEATURE_SCHEMA_V1_HASH } from '../shared/ml/window-feature-schema';
+import { WINDOW_FEATURE_SCHEMA_V1_HASH, WINDOW_FEATURE_SCHEMA_VERSION } from '../shared/ml/window-feature-schema';
+import { splitTrainingSchemaColumns } from './training-schema-columns';
+import { makeLogger } from '../main/logger';
 import { mlBridgeService } from './ml-bridge-service';
 import { graphRepository } from '../repositories/graph-repository';
 import { batchTraceService } from './batch-trace-service';
@@ -95,6 +97,8 @@ import {
 } from './historian-stream-ingestion-service';
 import { SteadyAlignmentService, STEADY_ALIGNMENT_CONTRACT } from './steady-alignment-service';
 
+const log = makeLogger('HistorianImport');
+
 // 历史调用点/测试沿用本模块导出的两个纯工具，实现已迁至 file-adapters/shared（唯一实现）
 export { normalizeTimestamp, parseCsvLine };
 
@@ -142,6 +146,13 @@ export interface PreviewResult {
   fileSha256?: string;                    // 文件指纹（预览即可见，与导入回执同源）
   /** V6.1 B7：仅在调用方提供受控 process/source 选择上下文时返回。 */
   automaticMapping?: HistorianAutomaticMappingPreviewResult;
+  /**
+   * V6.7 J15：本次实际采用的文本编码；`null` 表示非文本适配器（xlsx 自带编码）。
+   * 必须一路透到界面——换了编码不告诉人，和悄悄改了个单位是同一类危险。
+   */
+  encoding?: 'utf8' | 'gbk' | null;
+  /** V6.7 J15：两种编码都解不干净，界面须提示另存为 UTF-8。 */
+  encodingLossy?: boolean;
 }
 
 export interface ImportOptions {
@@ -543,6 +554,10 @@ export class HistorianImportService {
       headerRowIndex: parsed.headerRowIndex,
       sheetName: parsed.sheetName,
       fileSha256: parsed.sha256,
+      // J15：实际采用的文本编码必须一路透到界面——换了编码不告诉人，
+      // 和悄悄改了个单位是同一类危险。
+      encoding: parsed.encoding ?? null,
+      encodingLossy: parsed.encodingLossy ?? false,
     };
     if (opts?.automaticMapping) {
       result.automaticMapping = this.buildAutomaticMappingPreview(
@@ -1485,7 +1500,13 @@ export class HistorianImportService {
     if (scope) db.prepare("DELETE FROM steady_state_windows WHERE batch_id = ? AND status IN ('candidate','insufficient_data') AND (process_code = ? OR process_code IS NULL)").run(batchId, scope);
     else db.prepare("DELETE FROM steady_state_windows WHERE batch_id = ? AND status IN ('candidate','insufficient_data')").run(batchId);
 
-    const insert = db.prepare('INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status, process_code) VALUES (?, ?, ?, ?, ?, ?)');
+    // V6.7 J14：稳态窗的血缘来源**从它所属的导入回执继承**。
+    // 与 historian_samples 同一口径：「这批数据什么来源」是回执的属性，
+    // 不在这里写字面量（写了迟早与回执分家）。取不到时退回列默认值，绝不因血缘缺失而失败。
+    const insert = db.prepare(`INSERT INTO steady_state_windows
+      (batch_id, win_start, win_end, stats_json, status, process_code, data_origin)
+      VALUES (?, ?, ?, ?, ?, ?,
+        COALESCE((SELECT data_origin FROM historian_import_batches WHERE batch_id = ?), 'LEGACY_EXISTING'))`);
     const out: SteadyWindow[] = [];
     const allDiagFields: SteadyFieldDiagnostic[] = [];
     const missingUnion = new Set<string>(missingKeys);
@@ -1537,7 +1558,7 @@ export class HistorianImportService {
               detected_at: new Date().toISOString(),
             },
           };
-          insert.run(batchId, toLocalIso(tMinMs), toLocalIso(tMaxMs), JSON.stringify(insStats), 'insufficient_data', P);
+          insert.run(batchId, toLocalIso(tMinMs), toLocalIso(tMaxMs), JSON.stringify(insStats), 'insufficient_data', P, batchId);
           continue; // 不生成 candidate 窗
         }
         const { merged, diagFields, windowsTotal } = scanBucket(gatePresent);
@@ -1608,7 +1629,7 @@ export class HistorianImportService {
           };
           const winStart = toLocalIso(seg.startMs);
           const winEnd = toLocalIso(seg.endMs);
-          const info = insert.run(batchId, winStart, winEnd, JSON.stringify(stats), 'candidate', P);
+          const info = insert.run(batchId, winStart, winEnd, JSON.stringify(stats), 'candidate', P, batchId);
           out.push({
             window_id: info.lastInsertRowid as number,
             batch_id: batchId, win_start: winStart, win_end: winEnd,
@@ -1643,7 +1664,7 @@ export class HistorianImportService {
               alignment_reason_detail: assessment.issues.map(item => item.detail),
             },
           };
-          insert.run(batchId, toLocalIso(blocked.startMs), toLocalIso(blocked.endMs), JSON.stringify(blockedStats), 'insufficient_data', P);
+          insert.run(batchId, toLocalIso(blocked.startMs), toLocalIso(blocked.endMs), JSON.stringify(blockedStats), 'insufficient_data', P, batchId);
         }
       }
       db.prepare("UPDATE historian_import_batches SET status = 'processed' WHERE batch_id = ?").run(batchId);
@@ -1762,12 +1783,49 @@ export class HistorianImportService {
    *   分组写入六层任务表（importSubgraph 同构），actual=mean；无绑定字段归入
    *   "历史导入"兜底装置区域。
    */
+
+  /**
+   * V6.7 J29：**入池训练前必须声明特征/标签列。**
+   *
+   * G0 行业包平台化时删掉了 Python 侧"无 schema 就按针状焦硬编码列猜"的回退（那是对的），
+   * 但删掉之后只有「从归档任务训练」那条路补上了 `setSchema`；
+   * 数据接入这两条入池路径（稳态窗确认、化验时滞配对）**一条都没有**。
+   * 于是首客真机上 1351 条配对样本入池后训练直接失败：
+   *   「未配置 Schema（特征/标签列）。请先在「ML 服务监控 → 指标角色配置」中选择…」
+   * ——而客户点的是数据接入里的「提交配对入池」，界面上从未提过还要先去另一个页面配 Schema，
+   * 「指标角色配置」卡片本身还写着"不手动配置就会自动检测"（那句话已经不成立）。
+   *
+   * 角色判定不靠猜：标签 = 字段字典里 `field_category` 为 product/intermediate 的字段
+   * （与 `pairLabelsWithFeatures` 选标签的口径同源），其余入选字段为特征。
+   * 下划线开头的血缘/治理键不是测点，一律不进 schema。
+   */
+  private async declareTrainingSchema(
+    db: ReturnType<typeof getDatabase>,
+    processCode: string | undefined,
+    samples: Record<string, unknown>[],
+  ): Promise<void> {
+    const keys = samples.flatMap(sample => Object.keys(sample));
+    const { featureCols, labelCols } = splitTrainingSchemaColumns(db, keys);
+    // 说不清角色（没有标签或没有特征）就不声明：让下游如实报"未配置 Schema"，
+    // 而不是随便凑一个 schema 把训练糊过去。
+    if (labelCols.length === 0 || featureCols.length === 0) return;
+    const { buildMonotonicMap, getConfiguredMlValidation } =
+      require('../main/ipc/ml-training') as typeof import('../main/ipc/ml-training');
+    await mlBridgeService.setSchema(
+      featureCols, labelCols, buildMonotonicMap(featureCols, labelCols),
+      undefined, undefined, undefined, processCode, getConfiguredMlValidation(processCode),
+      { version: WINDOW_FEATURE_SCHEMA_VERSION, hash: WINDOW_FEATURE_SCHEMA_V1_HASH },
+    );
+  }
+
   async confirmWindows(
     windowIds: number[],
     mode: 'ml_pool' | 'task',
     extra?: { labels?: Record<number, Record<string, number>>; operatorName?: string; operatorUserId?: number | null }
   ): Promise<{
     confirmed: number; taskIds?: number[]; mlTotal?: number;
+    /** J28：入池成功但训练没成的逐工艺记录（界面据此给下一步，不再静默）。 */
+    training_shortfalls?: Array<{ processCode: string | null; message: string; timedOut: boolean }>;
     warning?: string; warning_item?: ServiceMessageItem;
     /** Q3：稳态窗 → 生产批次链接结果汇总（歧义/无匹配都是操作员待办，不是静默丢弃）。 */
     batch_link?: SteadyLinkSummary;
@@ -1817,15 +1875,21 @@ export class HistorianImportService {
       // V6.1 M6：入池即训练（Python /train 收样本并训练），因此必须过统一正式训练闸门——
       // 冻结数据集 candidate → 质量准入 → 原子消费 → model_training_runs 收据，再调 ML。
       let mlTotal = 0;
+      /** J28：入池成功但训练没成的如实记录，返回给界面提示下一步。 */
+      const trainingShortfalls: Array<{ processCode: string | null; message: string; timedOut: boolean }> = [];
       for (const [pc, subs] of byProcess) {
         const gate = openGatedTrainingRun(db, {
           processCode: pc || 'needle_coke',
           sourceKind: 'steady_window',
           sourceReference: `steady_window:${windows.map(w => w.window_id).sort((a, b) => a - b).join(',')}`,
-          entities: assessableEntitiesForFeatureKeys(db, subs.flatMap(s => Object.keys(s))),
+          // J21：质量准入按**本数据集真正用到的导入回执**去查等级；稳态窗自带回执号。
+          entities: assessableEntitiesForFeatureKeys(
+            db, subs.flatMap(s => Object.keys(s)), windows.map(w => w.batch_id)),
           facts: {
             sample_count: subs.length,
             window_ids: windows.map(w => w.window_id).sort((a, b) => a - b),
+            import_receipt_ids: [...new Set(windows.map(w => w.batch_id).filter(id => id != null))]
+              .sort((a, b) => Number(a) - Number(b)),
           },
           createdBy: extra?.operatorName || '系统',
           purpose: 'FORMAL',
@@ -1833,18 +1897,37 @@ export class HistorianImportService {
         });
         let res;
         try {
+          // J29：声明失败不得打断入池——与 ipc/ml.ts 同口径（log 后继续），
+          // 训练那一侧会如实报「未配置 Schema」，由 J28 的收据带给用户。
+          try {
+            await this.declareTrainingSchema(db, pc, subs);
+          } catch (schemaError) {
+            log.warn(`[J29] 工艺 ${pc || '-'} 声明训练 Schema 失败，继续入池：${schemaError instanceof Error ? schemaError.message : String(schemaError)}`);
+          }
           res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId);
         } catch (e) {
           finishTrainingRun(db, { runId: gate.run.runId, ok: false, actorName: extra?.operatorName || '系统',
             failureReason: e instanceof Error ? e.message : String(e) });
           throw e;
         }
+        if (!res.ok) {
+          finishTrainingRun(db, {
+            runId: gate.run.runId, ok: false, actorName: extra?.operatorName || '系统',
+            metrics: { added: res.added ?? null, total: res.total ?? null },
+            failureReason: res.error || 'ML 数据池写入失败',
+          });
+          throw new Error(`ML 数据池写入失败${pc ? `（工艺 ${pc}）` : ''}: ${res.error || '未知错误'}（请确认 ML 服务在线）`);
+        }
+        // J28：`/train` 只保证**入池**成功，训练在侧车后台线程里跑。
+        // 收据必须写训练的真实结果，否则"样本不足根本没训"会被记成 validated。
+        const outcome = await mlBridgeService.awaitTrainingOutcome(pc);
         finishTrainingRun(db, {
-          runId: gate.run.runId, ok: !!res.ok, actorName: extra?.operatorName || '系统',
-          metrics: { added: res.added ?? null, total: res.total ?? null },
-          failureReason: res.ok ? null : (res.error || 'ML 数据池写入失败'),
+          runId: gate.run.runId, ok: outcome.trained, actorName: extra?.operatorName || '系统',
+          metrics: { added: res.added ?? null, total: res.total ?? null, ...outcome.metrics },
+          failureReason: outcome.trained ? null
+            : (outcome.timedOut ? `训练未在预算内完成：${outcome.message}` : outcome.message || '训练未完成'),
         });
-        if (!res.ok) throw new Error(`ML 数据池写入失败${pc ? `（工艺 ${pc}）` : ''}: ${res.error || '未知错误'}（请确认 ML 服务在线）`);
+        if (!outcome.trained) trainingShortfalls.push({ processCode: pc || null, message: outcome.message, timedOut: outcome.timedOut });
         mlTotal = res.total ?? mlTotal;
       }
       // ML 写入成功后才落 confirmed 标记。
@@ -1860,12 +1943,22 @@ export class HistorianImportService {
       const batch_link = summarizeSteadyLinks(links);
       // 归属歧义比"没有标签"更要紧：它意味着这些窗的训练样本无法证明批次隔离，
       // 因此优先提示，且**不**自动选一个批次了事。
+      const shortfallTpl = '样本已入训练数据池，但本次没有训练出模型：{reason}。继续确认更多稳态窗或补做化验时滞配对，样本量达标后会自动训练。';
       const ambiguousTpl = '有稳态窗同时落在多个生产批次的生产周期内，已拒绝自动归属。请先在「批次组装」把生产周期边界改准，否则这些窗无法用于按批次分组的训练。';
       const noLabelTpl = '这些稳态窗未包含任何产品质量标签（产品/中间产物字段），仅特征入池不会训练出预测目标。建议先在「化验时滞配对」补标签后再训练。';
-      const warningTpl = batch_link.ambiguous > 0 ? ambiguousTpl : (anyLabel ? null : noLabelTpl);
-      const warning = warningTpl ?? undefined;
-      const warning_item = warningTpl ? { tpl: warningTpl, params: {} } : undefined;
-      return { confirmed: windows.length, mlTotal, warning, warning_item, batch_link };
+      // J28：训练没成是**最要紧**的一条，优先于归属歧义与无标签提示——
+      // 用户点的就是"确认为训练样本"，结果没训出模型，这件事不能只写进日志。
+      const shortfallReason = trainingShortfalls.length > 0
+        ? (trainingShortfalls[0].message || (trainingShortfalls[0].timedOut ? '训练未在预算内完成' : '训练未完成'))
+        : null;
+      const warningTpl = shortfallReason ? shortfallTpl
+        : (batch_link.ambiguous > 0 ? ambiguousTpl : (anyLabel ? null : noLabelTpl));
+      const warningParams: Record<string, string | number> = shortfallReason ? { reason: shortfallReason } : {};
+      const warning = warningTpl
+        ? (shortfallReason ? shortfallTpl.replace('{reason}', shortfallReason) : warningTpl)
+        : undefined;
+      const warning_item = warningTpl ? { tpl: warningTpl, params: warningParams } : undefined;
+      return { confirmed: windows.length, mlTotal, warning, warning_item, batch_link, training_shortfalls: trainingShortfalls };
     }
 
     // mode='task'
@@ -2144,9 +2237,16 @@ export class HistorianImportService {
       for (const [pc, subs] of commitByProcess) {
         const processCode = pc || 'needle_coke';
         const sourceReference = `label_pairing:${commitRecords.map(r => `${r.field_code}@${r.sampled_at}`).sort().join(',')}`.slice(0, 512);
-        const entities = assessableEntitiesForFeatureKeys(db, subs.flatMap(s => Object.keys(s)));
+        // J21：配对样本横跨窗回执和标签回执两份来源，两份都要参与质量准入。
+        const pairingReceiptIds = [...new Set(subs.flatMap(sample => {
+          const ids = sample._source_import_receipt_ids;
+          return Array.isArray(ids) ? ids.map(id => Number(id)) : [];
+        }).filter(id => Number.isSafeInteger(id) && id > 0))].sort((a, b) => a - b);
+        const entities = assessableEntitiesForFeatureKeys(
+          db, subs.flatMap(s => Object.keys(s)), pairingReceiptIds);
         const facts = {
           sample_count: subs.length,
+          import_receipt_ids: pairingReceiptIds,
           window_ids: [...new Set(commitRecords.map(r => r.window_id))].sort((a, b) => a - b),
           label_field_codes: [...new Set(commitRecords.map(r => r.field_code))].sort(),
           excluded_feature_fields: [...excludedFeatureFields].sort(),
@@ -2194,16 +2294,26 @@ export class HistorianImportService {
           });
         let res;
         try {
+          // J29：声明失败不得打断入池——与 ipc/ml.ts 同口径（log 后继续），
+          // 训练那一侧会如实报「未配置 Schema」，由 J28 的收据带给用户。
+          try {
+            await this.declareTrainingSchema(db, pc, subs);
+          } catch (schemaError) {
+            log.warn(`[J29] 工艺 ${pc || '-'} 声明训练 Schema 失败，继续入池：${schemaError instanceof Error ? schemaError.message : String(schemaError)}`);
+          }
           res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId);
         } catch (e) {
           finishTrainingRun(db, { runId: gate.run.runId, ok: false, actorName: '系统',
             failureReason: e instanceof Error ? e.message : String(e) });
           throw e;
         }
+        // J28：同上——收据写训练的真实结果，不写"入池成功"。
+        const outcome = res.ok ? await mlBridgeService.awaitTrainingOutcome(pc) : null;
         finishTrainingRun(db, {
-          runId: gate.run.runId, ok: !!res.ok, actorName: '系统',
-          metrics: { added: res.added ?? null, total: res.total ?? null },
-          failureReason: res.ok ? null : (res.error || 'ML 数据池写入失败'),
+          runId: gate.run.runId, ok: !!res.ok && !!outcome?.trained, actorName: '系统',
+          metrics: { added: res.added ?? null, total: res.total ?? null, ...(outcome?.metrics || {}) },
+          failureReason: !res.ok ? (res.error || 'ML 数据池写入失败')
+            : (outcome?.trained ? null : (outcome?.message || '训练未完成')),
         });
         if (!res.ok) throw new Error(`ML 数据池写入失败${pc ? `（工艺 ${pc}）` : ''}: ${res.error || '未知错误'}（请确认 ML 服务在线）`);
         total = res.total ?? total;

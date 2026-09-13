@@ -21,6 +21,8 @@ const path = require('path');
 const R = path.join(__dirname, '..');
 const { serializePack } = require(path.join(R, 'dist/services/industry-pack-service'));
 const OUT_DIR = path.join(R, 'resources/industry-packs');
+// V6.7 J16：稳态判定关键字段的选取规则与演示包生成器共用同一实现，避免两处分家。
+const { applySteadyStateKeys } = require('./lib/steady-state-keys');
 
 // 约束规则数组 → 对象映射（与 BUILTIN 包同构）
 function rules(rows) {
@@ -88,6 +90,45 @@ function applyBootstrapEconomicsAndScaleup(pack) {
   const items = [];
   const links = [];
 
+  // ── V6.7 J13：派生字段必须同时绑到图谱节点上 ──────────────────────────
+  //
+  // 本函数派生三类经济核算字段（原料用量 / 产品产出量 / 三项公用工程能耗），
+  // 原先只写 field_dictionary 与 economics，**从不写 node_metrics**。
+  // 而映射版本发布要求目标字段必须绑在当前工艺图谱上
+  // （source-profile-service 的 SOURCE_MAPPING_FIELD_UNBOUND），
+  // 于是这些字段**永远无法用于治理映射**——对应位号的数据一行都导不进来。
+  // 19 个随包工艺包里 18 个中招，合计 143 个字段，全是物料流量与能耗计量，
+  // 也就是物料平衡与能耗核算的全部输入。首客验收真机实测撞到（J13）。
+  //
+  // 这不是 18 个包各自的内容疏漏，是这一处生成器缺陷。
+  const nodes = p.graph_nodes || (p.graph_nodes = []);
+  const edges = p.graph_edges || (p.graph_edges = []);
+  const metrics = p.node_metrics || (p.node_metrics = []);
+  const nodeByCode = new Map(nodes.map((n) => [n.node_code, n]));
+  const boundFields = new Set(metrics.map((m) => m.field_code));
+  const nextSort = (nodeId) => metrics.filter((m) => m.node_id === nodeId).length + 1;
+
+  /** 把字段绑到 node_code 指定的节点上。节点不存在即抛错——绝不静默跳过。 */
+  const bindToNode = (nodeCode, fieldCode, label, externalSend) => {
+    const node = nodeByCode.get(nodeCode);
+    if (!node) {
+      throw new Error(`[${pc}] ${label} 声明的 graph_node_code=${nodeCode} 在图谱节点里不存在`);
+    }
+    if (boundFields.has(fieldCode)) return;
+    metrics.push({
+      node_id: node.node_id, field_code: fieldCode,
+      sort_order: nextSort(node.node_id), is_external_send: externalSend,
+    });
+    boundFields.add(fieldCode);
+  };
+
+  /** 缺 graph_node_code 直接抛错：这个关联只有包作者知道，不能靠顺序或名称去猜。 */
+  const requireNodeCode = (entry, label) => {
+    const code = entry.graph_node_code;
+    if (!code) throw new Error(`[${pc}] ${label} 缺少 graph_node_code 声明`);
+    return code;
+  };
+
   const addField = (field, classification) => {
     if (existingFields.has(field.field_code)) return;
     dict.push(field);
@@ -125,6 +166,8 @@ function applyBootstrapEconomicsAndScaleup(pack) {
       item_code: `${pc}__raw_${suffix}`, item_type: 'raw', name: raw.material_name,
       default_unit: unit, note: '行业包仅定义条目和单位；价格由本厂快速/正式账套维护。',
     }, fieldCode, 'consume');
+    // J13：投入量计在该原料的进料口（或其实际消耗设备）上。
+    bindToNode(requireNodeCode(raw, `原料 ${raw.material_code}`), fieldCode, `原料 ${raw.material_code}`, 1);
   }
 
   for (const product of p.product_defs || []) {
@@ -145,6 +188,46 @@ function applyBootstrapEconomicsAndScaleup(pack) {
       item_code: `${pc}__product_${suffix}`, item_type: 'product', name: product.product_name,
       default_unit: unit, note: '行业包仅定义条目和单位；价格由本厂快速/正式账套维护。',
     }, fieldCode, 'output');
+    // J13：产出量计在该产品的出口（或其实际采出设备）上。
+    bindToNode(requireNodeCode(product, `产品 ${product.product_code}`), fieldCode, `产品 ${product.product_code}`, 1);
+  }
+
+  // ── J13：装置级公用工程接入节点 ──────────────────────────────────────
+  //
+  // 电力/蒸汽/燃料气是**装置级**消耗量，不属于任何单台设备——把它们绑到某台设备上
+  // 是语义错误（等于声称全装置的蒸汽都是在提升管上计量的）。正解是给装置一个
+  // 边界节点：做物料与能耗平衡本来就必须有装置边界。
+  //
+  // 边不能省：19 个预制包**没有任何孤立节点**，图谱连通是已确立的约定。
+  // 终点默认取主反应/加热设备（公用工程主要供给它），包可用 `utility_edge_to` 覆盖。
+  // 注意这条边只表达"公用工程进入本装置"，能耗字段绑的是 U-01 本身而不是终点设备，
+  // 所以终点选择不会把根因指到错误设备上。
+  const utilityNodeId = `${pc}-u01`;
+  if (!nodeByCode.has(`U-01`)) {
+    const xs = nodes.map((n) => n.x).filter((v) => typeof v === `number`);
+    const ys = nodes.map((n) => n.y).filter((v) => typeof v === `number`);
+    const utilityNode = {
+      node_id: utilityNodeId, node_type: 'utility', display_name: '公用工程接入口',
+      x: xs.length ? Math.min(...xs) : 80,
+      y: ys.length ? Math.max(...ys) + 140 : 620,
+      z: 0, unit: null, node_code: 'U-01',
+      parent_area_code: nodes[0] ? nodes[0].parent_area_code : null,
+      parent_stage_code: null, equipment_class: null, process_code: pc,
+    };
+    nodes.push(utilityNode);
+    nodeByCode.set(`U-01`, utilityNode);
+    const target = p.utility_edge_to
+      ? nodeByCode.get(p.utility_edge_to)
+      : (nodes.find((n) => n.node_type === 'reactor')
+        || nodes.find((n) => n.node_type === 'furnace')
+        || nodes.find((n) => n.node_type === 'tower')
+        || nodes.find((n) => n.node_type === 'fractionator')
+        || nodes.find((n) => ['source', 'sink', 'sample', 'utility'].indexOf(n.node_type) === -1));
+    if (!target) throw new Error(`[${pc}] 找不到公用工程能量流的终点设备节点`);
+    edges.push({
+      edge_id: `${pc}e-u01-${target.node_id}`, from_node: utilityNodeId, to_node: target.node_id,
+      edge_type: 'energy', medium: '装置公用工程总入（电力/蒸汽/燃料气）', is_feedback_loop: 0,
+    });
   }
 
   for (const utility of [
@@ -164,6 +247,7 @@ function applyBootstrapEconomicsAndScaleup(pack) {
       item_code: `${pc}__energy_${kind}`, item_type: 'energy', name: label,
       default_unit: unit, note: '行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。',
     }, fieldCode, 'consume');
+    bindToNode('U-01', fieldCode, `公用工程 ${kind}`, 1);
   }
 
   const prior = p.economics || {};
@@ -239,7 +323,7 @@ const FCC_PACK = {
       { stage_code: 'FCC-ABS-STAB',  stage_name: '吸收稳定',   area_code: 'FCC-ABS',  sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-FCC-VGO', material_name: '减压蜡油 VGO', material_category: '液体原料', default_unit: 't',
+      { material_code: 'RM-FCC-VGO', graph_node_code: 'F-01', material_name: '减压蜡油 VGO', material_category: '液体原料', default_unit: 't',
         description: '减压蜡油（含部分掺炼渣油），FCC 主原料（对应图谱 F-01 → E-101）', sort_order: 1,
         metrics: [
           { field_code: 'fcc_rm_vgo_density',  field_name: 'VGO 20℃密度', unit: 'g/cm³', sort_order: 1, description: 'VGO 原料20℃密度，反映族组成与可裂化性' },
@@ -247,31 +331,31 @@ const FCC_PACK = {
           { field_code: 'fcc_rm_vgo_sulfur',   field_name: 'VGO 硫含量',  unit: '%',     sort_order: 3, description: '原料硫含量，影响产品硫分与烟气SOx' },
           { field_code: 'fcc_rm_vgo_metal',    field_name: 'VGO 重金属(Ni+V)', unit: 'μg/g', sort_order: 4, description: '镍钒等重金属含量，毒化催化剂活性' },
         ] },
-      { material_code: 'RM-FCC-AIR', material_name: '再生主风', material_category: '公用工程', default_unit: 'Nm³',
+      { material_code: 'RM-FCC-AIR', graph_node_code: 'F-02', material_name: '再生主风', material_category: '公用工程', default_unit: 'Nm³',
         description: '再生器烧焦用主风（对应图谱 F-02 → RG-101）', sort_order: 2,
         metrics: [
           { field_code: 'fcc_rm_air_o2', field_name: '主风氧含量', unit: '%', sort_order: 1, description: '主风氧含量，决定烧焦强度' },
         ] },
     ],
     product_defs: [
-      { product_code: 'PROD-FCC-GASOLINE', product_name: '催化汽油', product_type: 'product', default_unit: 't',
+      { product_code: 'PROD-FCC-GASOLINE', graph_node_code: 'S-01', product_name: '催化汽油', product_type: 'product', default_unit: 't',
         description: '主分馏+吸收稳定后的催化汽油产品（对应图谱 T-201 → S-01）', sort_order: 1,
         metrics: [
           { field_code: 'fcc_prod_gasoline_ron',    field_name: '研究法辛烷值 RON', unit: '', sort_order: 1 },
           { field_code: 'fcc_prod_gasoline_sulfur', field_name: '汽油硫含量', unit: 'μg/g', sort_order: 2 },
         ] },
-      { product_code: 'PROD-FCC-LCO', product_name: '轻循环油 LCO', product_type: 'product', default_unit: 't',
+      { product_code: 'PROD-FCC-LCO', graph_node_code: 'S-02', product_name: '轻循环油 LCO', product_type: 'product', default_unit: 't',
         description: '轻循环油（柴油调合组分）（对应图谱 C-101 侧线 → S-02）', sort_order: 2,
         metrics: [
           { field_code: 'fcc_prod_lco_density', field_name: 'LCO 密度', unit: 'g/cm³', sort_order: 1 },
           { field_code: 'fcc_prod_lco_cetane',  field_name: 'LCO 十六烷指数', unit: '', sort_order: 2 },
         ] },
-      { product_code: 'PROD-FCC-LPG', product_name: '液化气 LPG', product_type: 'product', default_unit: 't',
+      { product_code: 'PROD-FCC-LPG', graph_node_code: 'S-03', product_name: '液化气 LPG', product_type: 'product', default_unit: 't',
         description: '吸收稳定塔顶液化气产品（对应图谱 T-201 → S-03）', sort_order: 3,
         metrics: [
           { field_code: 'fcc_prod_lpg_c3c4', field_name: '液化气 C3+C4 含量', unit: '%', sort_order: 1 },
         ] },
-      { product_code: 'PROD-FCC-SLURRY', product_name: '油浆', product_type: 'intermediate', default_unit: 't',
+      { product_code: 'PROD-FCC-SLURRY', graph_node_code: 'S-04', product_name: '油浆', product_type: 'intermediate', default_unit: 't',
         description: '主分馏塔底油浆（外甩或回炼，对应图谱 C-101 塔底 → SP-01）', sort_order: 4,
         metrics: [
           { field_code: 'fcc_prod_slurry_density', field_name: '油浆密度', unit: 'g/cm³', sort_order: 1 },
@@ -448,31 +532,31 @@ const EC_PACK = {
       { stage_code: 'EC-SEP-C2',     stage_name: '乙烯精馏',   area_code: 'EC-SEP',    sort_order: 2 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-EC-NAPHTHA', material_name: '石脑油', material_category: '液体原料', default_unit: 't',
+      { material_code: 'RM-EC-NAPHTHA', graph_node_code: 'F-01', material_name: '石脑油', material_category: '液体原料', default_unit: 't',
         description: '裂解原料石脑油（对应图谱 F-01 → H-101）', sort_order: 1,
         metrics: [
           { field_code: 'ec_rm_naphtha_density',  field_name: '石脑油密度', unit: 'g/cm³', sort_order: 1, description: '石脑油原料密度' },
           { field_code: 'ec_rm_naphtha_pona_p',   field_name: '石脑油正构烷烃含量', unit: '%', sort_order: 2, description: '正构烷烃(P)含量，影响乙烯收率' },
           { field_code: 'ec_rm_naphtha_final_bp', field_name: '石脑油终馏点', unit: '℃', sort_order: 3, description: '终馏点，影响裂解结焦倾向' },
         ] },
-      { material_code: 'RM-EC-STEAM', material_name: '稀释蒸汽', material_category: '公用工程', default_unit: 't',
+      { material_code: 'RM-EC-STEAM', graph_node_code: 'F-02', material_name: '稀释蒸汽', material_category: '公用工程', default_unit: 't',
         description: '裂解炉稀释蒸汽（对应图谱 F-02 → H-101）', sort_order: 2,
         metrics: [
           { field_code: 'ec_rm_steam_temp', field_name: '稀释蒸汽温度', unit: '℃', sort_order: 1, description: '稀释蒸汽过热温度' },
         ] },
     ],
     product_defs: [
-      { product_code: 'PROD-EC-ETHYLENE', product_name: '乙烯', product_type: 'product', default_unit: 't',
+      { product_code: 'PROD-EC-ETHYLENE', graph_node_code: 'S-01', product_name: '乙烯', product_type: 'product', default_unit: 't',
         description: '乙烯精馏塔顶聚合级乙烯产品（对应图谱 C-301 → S-01）', sort_order: 1,
         metrics: [
           { field_code: 'ec_prod_ethylene_purity', field_name: '乙烯纯度', unit: '%', sort_order: 1 },
         ] },
-      { product_code: 'PROD-EC-PROPYLENE', product_name: '丙烯', product_type: 'product', default_unit: 't',
+      { product_code: 'PROD-EC-PROPYLENE', graph_node_code: 'S-02', product_name: '丙烯', product_type: 'product', default_unit: 't',
         description: '丙烯精馏塔顶聚合级丙烯产品（对应图谱 C-302 → S-02）', sort_order: 2,
         metrics: [
           { field_code: 'ec_prod_propylene_purity', field_name: '丙烯纯度', unit: '%', sort_order: 1 },
         ] },
-      { product_code: 'PROD-EC-PYGAS', product_name: '裂解汽油', product_type: 'intermediate', default_unit: 't',
+      { product_code: 'PROD-EC-PYGAS', graph_node_code: 'S-03', product_name: '裂解汽油', product_type: 'intermediate', default_unit: 't',
         description: '急冷塔底裂解汽油（对应图谱 Q-101 → SP-01）', sort_order: 3,
         metrics: [
           { field_code: 'ec_prod_pygas_density', field_name: '裂解汽油密度', unit: 'g/cm³', sort_order: 1 },
@@ -636,7 +720,7 @@ const CRF_PACK = {
       { stage_code: 'CRF-SEP-STAB', stage_name: '稳定分离', area_code: 'CRF-SEP', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-CRF-NAPHTHA', material_name: '石脑油', material_category: '液体原料', default_unit: 't', description: '重整原料石脑油（深度脱硫后）', sort_order: 1,
+      { material_code: 'RM-CRF-NAPHTHA', graph_node_code: 'F-01', material_name: '石脑油', material_category: '液体原料', default_unit: 't', description: '重整原料石脑油（深度脱硫后）', sort_order: 1,
         metrics: [
           { field_code: 'crf_rm_naphtha_density', field_name: '石脑油密度', unit: 'g/cm³', sort_order: 1 },
           { field_code: 'crf_rm_naphtha_sulfur', field_name: '石脑油硫含量', unit: 'μg/g', sort_order: 2 },
@@ -644,14 +728,14 @@ const CRF_PACK = {
         ] },
     ],
     product_defs: [
-      { product_code: 'PROD-CRF-REFORMATE', product_name: '重整生成油', product_type: 'product', default_unit: 't', description: '高辛烷值重整生成油', sort_order: 1,
+      { product_code: 'PROD-CRF-REFORMATE', graph_node_code: 'S-01', product_name: '重整生成油', product_type: 'product', default_unit: 't', description: '高辛烷值重整生成油', sort_order: 1,
         metrics: [
           { field_code: 'crf_prod_reformate_ron', field_name: '辛烷值', unit: '', sort_order: 1 },
           { field_code: 'crf_prod_reformate_arene', field_name: '芳烃含量', unit: '%', sort_order: 2 },
         ] },
-      { product_code: 'PROD-CRF-H2', product_name: '副产氢气', product_type: 'product', default_unit: 'Nm³', description: '重整副产氢气', sort_order: 2,
+      { product_code: 'PROD-CRF-H2', graph_node_code: 'S-02', product_name: '副产氢气', product_type: 'product', default_unit: 'Nm³', description: '重整副产氢气', sort_order: 2,
         metrics: [ { field_code: 'crf_prod_h2_purity', field_name: '氢气纯度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-CRF-LPG', product_name: '重整液化气', product_type: 'intermediate', default_unit: 't', description: '重整副产液化气', sort_order: 3,
+      { product_code: 'PROD-CRF-LPG', graph_node_code: 'S-03', product_name: '重整液化气', product_type: 'intermediate', default_unit: 't', description: '重整副产液化气', sort_order: 3,
         metrics: [ { field_code: 'crf_prod_lpg_c3c4', field_name: 'C3+C4', unit: '%', sort_order: 1 } ] },
     ],
     field_dictionary: CRF_DICT,
@@ -783,21 +867,21 @@ const ARX_PACK = {
       { stage_code: 'ARX-DIST-MX', stage_name: '二甲苯分离', area_code: 'ARX-DIST', sort_order: 2 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-ARX-FEED', material_name: '重整生成油', material_category: '液体原料', default_unit: 't', description: '芳烃抽提原料（重整生成油）', sort_order: 1,
+      { material_code: 'RM-ARX-FEED', graph_node_code: 'F-01', material_name: '重整生成油', material_category: '液体原料', default_unit: 't', description: '芳烃抽提原料（重整生成油）', sort_order: 1,
         metrics: [ { field_code: 'arx_rm_feed_arene', field_name: '芳烃含量', unit: '%', sort_order: 1 } ] },
-      { material_code: 'RM-ARX-SOLVENT', material_name: '环丁砜溶剂', material_category: '公用工程', default_unit: 't', description: '芳烃抽提溶剂', sort_order: 2,
+      { material_code: 'RM-ARX-SOLVENT', graph_node_code: 'F-02', material_name: '环丁砜溶剂', material_category: '公用工程', default_unit: 't', description: '芳烃抽提溶剂', sort_order: 2,
         metrics: [ { field_code: 'arx_rm_solvent_purity', field_name: '溶剂纯度', unit: '%', sort_order: 1 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-ARX-BENZENE', product_name: '苯', product_type: 'product', default_unit: 't', description: '苯产品', sort_order: 1,
+      { product_code: 'PROD-ARX-BENZENE', graph_node_code: 'S-01', product_name: '苯', product_type: 'product', default_unit: 't', description: '苯产品', sort_order: 1,
         metrics: [ { field_code: 'arx_prod_benzene_purity', field_name: '苯纯度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-ARX-TOLUENE', product_name: '甲苯', product_type: 'product', default_unit: 't', description: '甲苯产品', sort_order: 2,
+      { product_code: 'PROD-ARX-TOLUENE', graph_node_code: 'S-02', product_name: '甲苯', product_type: 'product', default_unit: 't', description: '甲苯产品', sort_order: 2,
         metrics: [ { field_code: 'arx_prod_toluene_purity', field_name: '甲苯纯度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-ARX-RAFFINATE', product_name: '抽余油', product_type: 'intermediate', default_unit: 't', description: '抽余非芳烃组分', sort_order: 3,
+      { product_code: 'PROD-ARX-RAFFINATE', graph_node_code: 'S-03', product_name: '抽余油', product_type: 'intermediate', default_unit: 't', description: '抽余非芳烃组分', sort_order: 3,
         metrics: [ { field_code: 'arx_prod_raffinate_arene', field_name: '芳烃残留', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-ARX-MX', product_name: '混合二甲苯', product_type: 'product', default_unit: 't', description: '混合二甲苯（含 PX/OX/MX）', sort_order: 4,
+      { product_code: 'PROD-ARX-MX', graph_node_code: 'S-04', product_name: '混合二甲苯', product_type: 'product', default_unit: 't', description: '混合二甲苯（含 PX/OX/MX）', sort_order: 4,
         metrics: [ { field_code: 'arx_prod_mx_purity', field_name: 'MX 纯度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-ARX-HEAVY', product_name: '重芳烃', product_type: 'intermediate', default_unit: 't', description: 'C9+ 重芳烃副产', sort_order: 5,
+      { product_code: 'PROD-ARX-HEAVY', graph_node_code: 'C-103', product_name: '重芳烃', product_type: 'intermediate', default_unit: 't', description: 'C9+ 重芳烃副产', sort_order: 5,
         metrics: [ { field_code: 'arx_prod_heavy_arene', field_name: '重芳烃', unit: '%', sort_order: 1 } ] },
     ],
     field_dictionary: ARX_DICT,
@@ -930,20 +1014,20 @@ const HC_PACK = {
       { stage_code: 'HC-FRAC-PROD', stage_name: '产品分馏', area_code: 'HC-FRAC', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-HC-VGO', material_name: '减压蜡油 VGO', material_category: '液体原料', default_unit: 't', description: '加氢裂化原料', sort_order: 1,
+      { material_code: 'RM-HC-VGO', graph_node_code: 'F-01', material_name: '减压蜡油 VGO', material_category: '液体原料', default_unit: 't', description: '加氢裂化原料', sort_order: 1,
         metrics: [
           { field_code: 'hc_rm_vgo_density', field_name: 'VGO 密度', unit: 'g/cm³', sort_order: 1 },
           { field_code: 'hc_rm_vgo_sulfur', field_name: 'VGO 硫含量', unit: '%', sort_order: 2 },
           { field_code: 'hc_rm_vgo_nitrogen', field_name: 'VGO 氮含量', unit: 'μg/g', sort_order: 3 },
         ] },
-      { material_code: 'RM-HC-H2', material_name: '新氢', material_category: '公用工程', default_unit: 'Nm³', description: '加氢裂化新氢', sort_order: 2, metrics: [] },
+      { material_code: 'RM-HC-H2', graph_node_code: 'F-02', material_name: '新氢', material_category: '公用工程', default_unit: 'Nm³', description: '加氢裂化新氢', sort_order: 2, metrics: [] },
     ],
     product_defs: [
-      { product_code: 'PROD-HC-JET', product_name: '航空煤油', product_type: 'product', default_unit: 't', description: '航空煤油', sort_order: 1,
+      { product_code: 'PROD-HC-JET', graph_node_code: 'S-01', product_name: '航空煤油', product_type: 'product', default_unit: 't', description: '航空煤油', sort_order: 1,
         metrics: [ { field_code: 'hc_prod_jet_smoke', field_name: '烟点', unit: 'mm', sort_order: 1 }, { field_code: 'hc_prod_jet_freeze', field_name: '冰点', unit: '℃', sort_order: 2 } ] },
-      { product_code: 'PROD-HC-DIESEL', product_name: '柴油', product_type: 'product', default_unit: 't', description: '清洁柴油', sort_order: 2,
+      { product_code: 'PROD-HC-DIESEL', graph_node_code: 'S-02', product_name: '柴油', product_type: 'product', default_unit: 't', description: '清洁柴油', sort_order: 2,
         metrics: [ { field_code: 'hc_prod_diesel_cetane', field_name: '十六烷值', unit: '', sort_order: 1 }, { field_code: 'hc_prod_diesel_sulfur', field_name: '硫含量', unit: 'μg/g', sort_order: 2 } ] },
-      { product_code: 'PROD-HC-NAPHTHA', product_name: '加氢石脑油', product_type: 'intermediate', default_unit: 't', description: '重整原料石脑油', sort_order: 3,
+      { product_code: 'PROD-HC-NAPHTHA', graph_node_code: 'S-03', product_name: '加氢石脑油', product_type: 'intermediate', default_unit: 't', description: '重整原料石脑油', sort_order: 3,
         metrics: [ { field_code: 'hc_prod_naphtha_density', field_name: '密度', unit: 'g/cm³', sort_order: 1 } ] },
     ],
     field_dictionary: HC_DICT,
@@ -1077,15 +1161,15 @@ const ALK_PACK = {
       { stage_code: 'ALK-FRAC-PROD', stage_name: '产品分馏', area_code: 'ALK-FRAC', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-ALK-IC4', material_name: '异丁烷', material_category: '液体原料', default_unit: 't', description: '烷基化原料异丁烷', sort_order: 1,
+      { material_code: 'RM-ALK-IC4', graph_node_code: 'F-01', material_name: '异丁烷', material_category: '液体原料', default_unit: 't', description: '烷基化原料异丁烷', sort_order: 1,
         metrics: [ { field_code: 'alk_rm_ic4_purity', field_name: '异丁烷纯度', unit: '%', sort_order: 1 } ] },
-      { material_code: 'RM-ALK-OLEFIN', material_name: '混合 C4 烯烃', material_category: '液体原料', default_unit: 't', description: '烷基化烯烃原料', sort_order: 2,
+      { material_code: 'RM-ALK-OLEFIN', graph_node_code: 'F-02', material_name: '混合 C4 烯烃', material_category: '液体原料', default_unit: 't', description: '烷基化烯烃原料', sort_order: 2,
         metrics: [ { field_code: 'alk_rm_olefin_content', field_name: '烯烃含量', unit: '%', sort_order: 1 } ] },
-      { material_code: 'RM-ALK-ACID', material_name: '硫酸', material_category: '公用工程', default_unit: 't', description: '烷基化催化剂硫酸', sort_order: 3,
+      { material_code: 'RM-ALK-ACID', graph_node_code: 'F-03', material_name: '硫酸', material_category: '公用工程', default_unit: 't', description: '烷基化催化剂硫酸', sort_order: 3,
         metrics: [ { field_code: 'alk_rm_acid_strength', field_name: '硫酸浓度', unit: '%', sort_order: 1 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-ALK-ALKYLATE', product_name: '烷基化油', product_type: 'product', default_unit: 't', description: '高辛烷值清洁汽油调合组分', sort_order: 1,
+      { product_code: 'PROD-ALK-ALKYLATE', graph_node_code: 'S-01', product_name: '烷基化油', product_type: 'product', default_unit: 't', description: '高辛烷值清洁汽油调合组分', sort_order: 1,
         metrics: [ { field_code: 'alk_prod_alkylate_ron', field_name: '辛烷值', unit: '', sort_order: 1 }, { field_code: 'alk_prod_alkylate_rvp', field_name: '蒸气压', unit: 'kPa', sort_order: 2 } ] },
     ],
     field_dictionary: ALK_DICT,
@@ -1220,13 +1304,13 @@ const NH3_PACK = {
       { stage_code: 'NH3-PURGE-REC', stage_name: '弛放气回收', area_code: 'NH3-PURGE', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-NH3-SYNGAS', material_name: '精制合成气', material_category: '气体原料', default_unit: 'Nm³', description: '氢氮合成气（脱碳甲烷化后）', sort_order: 1,
+      { material_code: 'RM-NH3-SYNGAS', graph_node_code: 'F-01', material_name: '精制合成气', material_category: '气体原料', default_unit: 'Nm³', description: '氢氮合成气（脱碳甲烷化后）', sort_order: 1,
         metrics: [ { field_code: 'nh3_rm_syngas_h2', field_name: '氢含量', unit: '%', sort_order: 1 }, { field_code: 'nh3_rm_syngas_ch4', field_name: '甲烷残留', unit: '%', sort_order: 2 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-NH3-LIQUID', product_name: '液氨', product_type: 'product', default_unit: 't', description: '产品液氨', sort_order: 1,
+      { product_code: 'PROD-NH3-LIQUID', graph_node_code: 'S-01', product_name: '液氨', product_type: 'product', default_unit: 't', description: '产品液氨', sort_order: 1,
         metrics: [ { field_code: 'nh3_prod_liquid_purity', field_name: '液氨纯度', unit: '%', sort_order: 1 }, { field_code: 'nh3_prod_liquid_water', field_name: '含水', unit: 'μg/g', sort_order: 2 }, { field_code: 'nh3_prod_liquid_oil', field_name: '含油', unit: 'μg/g', sort_order: 3 } ] },
-      { product_code: 'PROD-NH3-PURGE', product_name: '弛放气', product_type: 'intermediate', default_unit: 'Nm³', description: '排出弛放气（含 H2/Ar 可回收）', sort_order: 2,
+      { product_code: 'PROD-NH3-PURGE', graph_node_code: 'S-02', product_name: '弛放气', product_type: 'intermediate', default_unit: 'Nm³', description: '排出弛放气（含 H2/Ar 可回收）', sort_order: 2,
         metrics: [ { field_code: 'nh3_prod_purge_h2', field_name: 'H2 含量', unit: '%', sort_order: 1 }, { field_code: 'nh3_prod_purge_ar', field_name: 'Ar 含量', unit: '%', sort_order: 2 } ] },
     ],
     field_dictionary: NH3_DICT,
@@ -1353,13 +1437,13 @@ const MTO_PACK = {
       { stage_code: 'MTO-SEP-FRAC', stage_name: '烯烃分离', area_code: 'MTO-SEP', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-MTO-METHANOL', material_name: '甲醇', material_category: '液体原料', default_unit: 't', description: 'MTO 原料甲醇', sort_order: 1,
+      { material_code: 'RM-MTO-METHANOL', graph_node_code: 'F-01', material_name: '甲醇', material_category: '液体原料', default_unit: 't', description: 'MTO 原料甲醇', sort_order: 1,
         metrics: [ { field_code: 'mto_rm_methanol_purity', field_name: '甲醇纯度', unit: '%', sort_order: 1 }, { field_code: 'mto_rm_methanol_water', field_name: '含水', unit: '%', sort_order: 2 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-MTO-ETHYLENE', product_name: '乙烯', product_type: 'product', default_unit: 't', description: '聚合级乙烯', sort_order: 1,
+      { product_code: 'PROD-MTO-ETHYLENE', graph_node_code: 'S-01', product_name: '乙烯', product_type: 'product', default_unit: 't', description: '聚合级乙烯', sort_order: 1,
         metrics: [ { field_code: 'mto_prod_ethylene_purity', field_name: '乙烯纯度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-MTO-PROPYLENE', product_name: '丙烯', product_type: 'product', default_unit: 't', description: '聚合级丙烯', sort_order: 2,
+      { product_code: 'PROD-MTO-PROPYLENE', graph_node_code: 'S-02', product_name: '丙烯', product_type: 'product', default_unit: 't', description: '聚合级丙烯', sort_order: 2,
         metrics: [ { field_code: 'mto_prod_propylene_purity', field_name: '丙烯纯度', unit: '%', sort_order: 1 } ] },
     ],
     field_dictionary: MTO_DICT,
@@ -1487,15 +1571,15 @@ const CG_PACK = {
       { stage_code: 'CG-SHIFT-CO', stage_name: 'CO 变换', area_code: 'CG-SHIFT', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-CG-COAL', material_name: '原料煤', material_category: '固体原料', default_unit: 't', description: '气化原料煤（水煤浆/干煤粉）', sort_order: 1,
+      { material_code: 'RM-CG-COAL', graph_node_code: 'F-01', material_name: '原料煤', material_category: '固体原料', default_unit: 't', description: '气化原料煤（水煤浆/干煤粉）', sort_order: 1,
         metrics: [ { field_code: 'cg_rm_coal_ash', field_name: '灰分', unit: '%', sort_order: 1 }, { field_code: 'cg_rm_coal_calorific', field_name: '发热量', unit: 'MJ/kg', sort_order: 2 } ] },
-      { material_code: 'RM-CG-O2', material_name: '氧气', material_category: '气体原料', default_unit: 'Nm³', description: '空分氧气', sort_order: 2,
+      { material_code: 'RM-CG-O2', graph_node_code: 'F-02', material_name: '氧气', material_category: '气体原料', default_unit: 'Nm³', description: '空分氧气', sort_order: 2,
         metrics: [ { field_code: 'cg_rm_o2_purity', field_name: '氧气纯度', unit: '%', sort_order: 1 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-CG-SYNGAS', product_name: '合成气', product_type: 'product', default_unit: 'Nm³', description: 'CO+H2 合成气', sort_order: 1,
+      { product_code: 'PROD-CG-SYNGAS', graph_node_code: 'S-01', product_name: '合成气', product_type: 'product', default_unit: 'Nm³', description: 'CO+H2 合成气', sort_order: 1,
         metrics: [ { field_code: 'cg_prod_syngas_co', field_name: 'CO 含量', unit: '%', sort_order: 1 }, { field_code: 'cg_prod_syngas_h2', field_name: 'H2 含量', unit: '%', sort_order: 2 } ] },
-      { product_code: 'PROD-CG-SLAG', product_name: '灰渣', product_type: 'intermediate', default_unit: 't', description: '气化灰渣', sort_order: 2,
+      { product_code: 'PROD-CG-SLAG', graph_node_code: 'S-02', product_name: '灰渣', product_type: 'intermediate', default_unit: 't', description: '气化灰渣', sort_order: 2,
         metrics: [ { field_code: 'cg_prod_slag_carbon', field_name: '残碳', unit: '%', sort_order: 1 } ] },
     ],
     field_dictionary: CG_DICT,
@@ -1621,13 +1705,13 @@ const PTA_PACK = {
       { stage_code: 'PTA-PURE-HYD', stage_name: '加氢精制', area_code: 'PTA-PURE', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-PTA-PX', material_name: '对二甲苯 PX', material_category: '液体原料', default_unit: 't', description: 'PTA 氧化原料对二甲苯', sort_order: 1,
+      { material_code: 'RM-PTA-PX', graph_node_code: 'F-01', material_name: '对二甲苯 PX', material_category: '液体原料', default_unit: 't', description: 'PTA 氧化原料对二甲苯', sort_order: 1,
         metrics: [ { field_code: 'pta_rm_px_purity', field_name: 'PX 纯度', unit: '%', sort_order: 1 } ] },
-      { material_code: 'RM-PTA-HAC', material_name: '醋酸', material_category: '公用工程', default_unit: 't', description: '氧化反应溶剂醋酸', sort_order: 2,
+      { material_code: 'RM-PTA-HAC', graph_node_code: 'F-03', material_name: '醋酸', material_category: '公用工程', default_unit: 't', description: '氧化反应溶剂醋酸', sort_order: 2,
         metrics: [ { field_code: 'pta_rm_hac_purity', field_name: '醋酸纯度', unit: '%', sort_order: 1 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-PTA-PTA', product_name: '精对苯二甲酸 PTA', product_type: 'product', default_unit: 't', description: '聚酯级 PTA 成品', sort_order: 1,
+      { product_code: 'PROD-PTA-PTA', graph_node_code: 'S-01', product_name: '精对苯二甲酸 PTA', product_type: 'product', default_unit: 't', description: '聚酯级 PTA 成品', sort_order: 1,
         metrics: [ { field_code: 'pta_prod_4cba', field_name: '4-CBA 含量', unit: 'μg/g', sort_order: 1 }, { field_code: 'pta_prod_purity', field_name: 'PTA 纯度', unit: '%', sort_order: 2 } ] },
     ],
     field_dictionary: PTA_DICT,
@@ -1766,24 +1850,24 @@ const LBP_PACK = {
       { stage_code: 'LBP-POST-SCREEN', stage_name: '筛分分级', area_code: 'LBP-POST', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-LBP-SALT', material_name: '镍钴锰混合硫酸盐溶液', material_category: '液体原料', default_unit: 'm³', description: '三元前驱体共沉淀金属盐原料（按 NCM 比例配制）', sort_order: 1,
+      { material_code: 'RM-LBP-SALT', graph_node_code: 'F-01', material_name: '镍钴锰混合硫酸盐溶液', material_category: '液体原料', default_unit: 'm³', description: '三元前驱体共沉淀金属盐原料（按 NCM 比例配制）', sort_order: 1,
         metrics: [
           { field_code: 'lbp_rm_nimn_conc', field_name: '总金属离子浓度', unit: 'mol/L', sort_order: 1 },
           { field_code: 'lbp_rm_salt_impurity', field_name: 'Ca+Mg 杂质', unit: 'μg/g', sort_order: 2 },
         ] },
-      { material_code: 'RM-LBP-NAOH', material_name: '氢氧化钠溶液', material_category: '液体原料', default_unit: 'm³', description: '沉淀剂', sort_order: 2,
+      { material_code: 'RM-LBP-NAOH', graph_node_code: 'F-02', material_name: '氢氧化钠溶液', material_category: '液体原料', default_unit: 'm³', description: '沉淀剂', sort_order: 2,
         metrics: [ { field_code: 'lbp_rm_naoh_conc', field_name: 'NaOH 浓度', unit: 'mol/L', sort_order: 1 } ] },
-      { material_code: 'RM-LBP-NH3', material_name: '氨水', material_category: '液体原料', default_unit: 'm³', description: '络合剂', sort_order: 3,
+      { material_code: 'RM-LBP-NH3', graph_node_code: 'F-03', material_name: '氨水', material_category: '液体原料', default_unit: 'm³', description: '络合剂', sort_order: 3,
         metrics: [ { field_code: 'lbp_rm_nh3_conc', field_name: '氨水浓度', unit: '%', sort_order: 1 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-LBP-PRECURSOR', product_name: 'NCM 三元前驱体', product_type: 'product', default_unit: 'kg', description: '三元前驱体 Ni(OH)₂·Co(OH)₂·Mn(OH)₂ 成品', sort_order: 1,
+      { product_code: 'PROD-LBP-PRECURSOR', graph_node_code: 'S-01', product_name: 'NCM 三元前驱体', product_type: 'product', default_unit: 'kg', description: '三元前驱体 Ni(OH)₂·Co(OH)₂·Mn(OH)₂ 成品', sort_order: 1,
         metrics: [
           { field_code: 'lbp_prod_d50', field_name: 'D50 中位粒径', unit: 'μm', sort_order: 1 },
           { field_code: 'lbp_prod_tap_density', field_name: '振实密度', unit: 'g/cm³', sort_order: 2 },
           { field_code: 'lbp_prod_ni_ratio', field_name: 'Ni 摩尔比', unit: '', sort_order: 3 },
         ] },
-      { product_code: 'PROD-LBP-FILTRATE', product_name: '母液/洗涤液', product_type: 'intermediate', default_unit: 'm³', description: '含钠硫酸盐的母液（回收或处理）', sort_order: 2,
+      { product_code: 'PROD-LBP-FILTRATE', graph_node_code: 'S-02', product_name: '母液/洗涤液', product_type: 'intermediate', default_unit: 'm³', description: '含钠硫酸盐的母液（回收或处理）', sort_order: 2,
         metrics: [
           { field_code: 'lbp_prod_sulfate', field_name: 'SO₄²⁻ 含量', unit: 'μg/g', sort_order: 1 },
           { field_code: 'lbp_prod_na_residual', field_name: 'Na⁺ 残留', unit: 'μg/g', sort_order: 2 },
@@ -1928,22 +2012,22 @@ const CA_PACK = {
       { stage_code: 'CA-CL2-HCL', stage_name: '盐酸合成', area_code: 'CA-CL2', sort_order: 2 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-CA-SALT', material_name: '精制食盐', material_category: '固体原料', default_unit: 't', description: '电解用精制 NaCl（卤水/矿盐）', sort_order: 1,
+      { material_code: 'RM-CA-SALT', graph_node_code: 'F-01', material_name: '精制食盐', material_category: '固体原料', default_unit: 't', description: '电解用精制 NaCl（卤水/矿盐）', sort_order: 1,
         metrics: [
           { field_code: 'ca_rm_nacl_purity', field_name: '纯度', unit: '%', sort_order: 1 },
           { field_code: 'ca_rm_brine_ca_mg', field_name: 'Ca+Mg', unit: 'μg/g', sort_order: 2 },
         ] },
-      { material_code: 'RM-CA-POWER', material_name: '直流电', material_category: '公用工程', default_unit: 'kWh', description: '电解直流电能', sort_order: 2,
+      { material_code: 'RM-CA-POWER', graph_node_code: 'E-101', material_name: '直流电', material_category: '公用工程', default_unit: 'kWh', description: '电解直流电能', sort_order: 2,
         metrics: [ { field_code: 'ca_rm_power_dc', field_name: '直流电耗', unit: 'kWh/tNaOH', sort_order: 1 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-CA-NAOH', product_name: '液碱（32%/50%）', product_type: 'product', default_unit: 't', description: '烧碱产品', sort_order: 1,
+      { product_code: 'PROD-CA-NAOH', graph_node_code: 'S-01', product_name: '液碱（32%/50%）', product_type: 'product', default_unit: 't', description: '烧碱产品', sort_order: 1,
         metrics: [ { field_code: 'ca_prod_naoh_purity', field_name: '液碱浓度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-CA-CL2', product_name: '液氯/氯气', product_type: 'product', default_unit: 't', description: '氯气产品', sort_order: 2,
+      { product_code: 'PROD-CA-CL2', graph_node_code: 'S-02', product_name: '液氯/氯气', product_type: 'product', default_unit: 't', description: '氯气产品', sort_order: 2,
         metrics: [ { field_code: 'ca_prod_cl2_purity', field_name: '氯气纯度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-CA-HCL', product_name: '盐酸', product_type: 'product', default_unit: 't', description: '合成盐酸', sort_order: 3,
+      { product_code: 'PROD-CA-HCL', graph_node_code: 'S-03', product_name: '盐酸', product_type: 'product', default_unit: 't', description: '合成盐酸', sort_order: 3,
         metrics: [ { field_code: 'ca_prod_hcl_conc', field_name: '盐酸浓度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-CA-H2', product_name: '副产氢气', product_type: 'product', default_unit: 'Nm³', description: '电解副产氢气', sort_order: 4,
+      { product_code: 'PROD-CA-H2', graph_node_code: 'S-04', product_name: '副产氢气', product_type: 'product', default_unit: 'Nm³', description: '电解副产氢气', sort_order: 4,
         metrics: [ { field_code: 'ca_prod_h2_purity', field_name: '氢气纯度', unit: '%', sort_order: 1 } ] },
     ],
     field_dictionary: CA_DICT,
@@ -2080,13 +2164,13 @@ const POLY_PACK = {
       { stage_code: 'POLY-POST-PELLET', stage_name: '挤出造粒', area_code: 'POLY-POST', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-POLY-C2', material_name: '聚合级乙烯', material_category: '气体原料', default_unit: 't', description: '聚合单体乙烯', sort_order: 1,
+      { material_code: 'RM-POLY-C2', graph_node_code: 'F-01', material_name: '聚合级乙烯', material_category: '气体原料', default_unit: 't', description: '聚合单体乙烯', sort_order: 1,
         metrics: [ { field_code: 'poly_rm_ethylene_purity', field_name: '乙烯纯度', unit: '%', sort_order: 1 } ] },
-      { material_code: 'RM-POLY-COMON', material_name: '共单体(1-丁烯/1-己烯)', material_category: '液体原料', default_unit: 't', description: '密度调节共聚单体', sort_order: 2,
+      { material_code: 'RM-POLY-COMON', graph_node_code: 'F-02', material_name: '共单体(1-丁烯/1-己烯)', material_category: '液体原料', default_unit: 't', description: '密度调节共聚单体', sort_order: 2,
         metrics: [ { field_code: 'poly_rm_comonomer_purity', field_name: '共单体纯度', unit: '%', sort_order: 1 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-POLY-PE', product_name: '聚乙烯粒料', product_type: 'product', default_unit: 't', description: 'LLDPE/HDPE 粒料产品', sort_order: 1,
+      { product_code: 'PROD-POLY-PE', graph_node_code: 'S-01', product_name: '聚乙烯粒料', product_type: 'product', default_unit: 't', description: 'LLDPE/HDPE 粒料产品', sort_order: 1,
         metrics: [
           { field_code: 'poly_prod_mi', field_name: '熔融指数', unit: 'g/10min', sort_order: 1 },
           { field_code: 'poly_prod_density', field_name: '密度', unit: 'g/cm³', sort_order: 2 },
@@ -2160,6 +2244,8 @@ const POLY_PACK = {
     node_metrics: nm([
       ['poly-f01', 'poly_rm_ethylene_purity', 1, 1],
       ['poly-f02', 'poly_rm_comonomer_purity', 1, 1],
+      // V6.7 J13：催化剂牌号是催化剂入口上的属性，此前未绑任何节点 ⇒ 无法用于治理映射。
+      ['poly-f03', 'poly_rm_catalyst_type', 1, 0],
       ['poly-r101', 'poly_reactor_temp', 1, 1], ['poly-r101', 'poly_reactor_pressure', 2, 1], ['poly-r101', 'poly_h2_c2_ratio', 3, 1], ['poly-r101', 'poly_ethylene_conc', 4, 1], ['poly-r101', 'poly_comonomer_ratio', 5, 1],
       ['poly-r102', 'poly_catalyst_activity', 1, 1], ['poly-r102', 'poly_residence_time', 2, 1],
       ['poly-v101', 'poly_degassing_temp', 1, 1],
@@ -2211,14 +2297,14 @@ const SRU_PACK = {
       { stage_code: 'SRU-TAIL-TREAT', stage_name: '尾气加氢还原', area_code: 'SRU-TAIL', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-SRU-ACID-GAS', material_name: '酸性气', material_category: '气体原料', default_unit: 'Nm³', description: '含 H₂S 酸性气（来自脱硫/加氢装置）', sort_order: 1,
+      { material_code: 'RM-SRU-ACID-GAS', graph_node_code: 'F-01', material_name: '酸性气', material_category: '气体原料', default_unit: 'Nm³', description: '含 H₂S 酸性气（来自脱硫/加氢装置）', sort_order: 1,
         metrics: [
           { field_code: 'sru_rm_acid_gas_h2s', field_name: 'H₂S 含量', unit: '%', sort_order: 1 },
           { field_code: 'sru_rm_acid_gas_co2', field_name: 'CO₂ 含量', unit: '%', sort_order: 2 },
         ] },
     ],
     product_defs: [
-      { product_code: 'PROD-SRU-SULFUR', product_name: '液态硫/硫磺', product_type: 'product', default_unit: 't', description: '液态硫产品', sort_order: 1,
+      { product_code: 'PROD-SRU-SULFUR', graph_node_code: 'S-01', product_name: '液态硫/硫磺', product_type: 'product', default_unit: 't', description: '液态硫产品', sort_order: 1,
         metrics: [
           { field_code: 'sru_prod_sulfur_purity', field_name: '硫纯度', unit: '%', sort_order: 1 },
           { field_code: 'sru_prod_sulfur_color', field_name: '颜色等级', unit: '', sort_order: 2 },
@@ -2343,20 +2429,20 @@ const SI_PACK = {
       { stage_code: 'SI-DIST-M1', stage_name: 'M1 分馏', area_code: 'SI-DIST', sort_order: 2 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-SI-POWDER', material_name: '工业硅粉', material_category: '固体原料', default_unit: 't', description: '直接法硅粉原料（含铜催化剂）', sort_order: 1,
+      { material_code: 'RM-SI-POWDER', graph_node_code: 'F-01', material_name: '工业硅粉', material_category: '固体原料', default_unit: 't', description: '直接法硅粉原料（含铜催化剂）', sort_order: 1,
         metrics: [
           { field_code: 'si_rm_si_purity', field_name: '硅粉纯度', unit: '%', sort_order: 1 },
           { field_code: 'si_rm_si_particle_size', field_name: '粒径', unit: 'μm', sort_order: 2 },
         ] },
-      { material_code: 'RM-SI-MECL', material_name: '氯甲烷', material_category: '气体原料', default_unit: 't', description: '直接法反应气氯甲烷', sort_order: 2,
+      { material_code: 'RM-SI-MECL', graph_node_code: 'F-02', material_name: '氯甲烷', material_category: '气体原料', default_unit: 't', description: '直接法反应气氯甲烷', sort_order: 2,
         metrics: [ { field_code: 'si_rm_mecl_purity', field_name: '纯度', unit: '%', sort_order: 1 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-SI-M2', product_name: '二甲基二氯硅烷 M2', product_type: 'product', default_unit: 't', description: '有机硅核心单体', sort_order: 1,
+      { product_code: 'PROD-SI-M2', graph_node_code: 'S-01', product_name: '二甲基二氯硅烷 M2', product_type: 'product', default_unit: 't', description: '有机硅核心单体', sort_order: 1,
         metrics: [ { field_code: 'si_prod_m2_purity', field_name: 'M2 纯度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-SI-M1', product_name: '甲基三氯硅烷 M1', product_type: 'intermediate', default_unit: 't', description: 'M1 副产物（偶联剂/气相白炭黑原料）', sort_order: 2,
+      { product_code: 'PROD-SI-M1', graph_node_code: 'S-02', product_name: '甲基三氯硅烷 M1', product_type: 'intermediate', default_unit: 't', description: 'M1 副产物（偶联剂/气相白炭黑原料）', sort_order: 2,
         metrics: [ { field_code: 'si_prod_m1_content', field_name: 'M1 含量', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-SI-M3', product_name: '三甲基氯硅烷 M3', product_type: 'intermediate', default_unit: 't', description: 'M3 副产物（封端剂）', sort_order: 3,
+      { product_code: 'PROD-SI-M3', graph_node_code: 'C-101', product_name: '三甲基氯硅烷 M3', product_type: 'intermediate', default_unit: 't', description: 'M3 副产物（封端剂）', sort_order: 3,
         metrics: [ { field_code: 'si_prod_m3_content', field_name: 'M3 含量', unit: '%', sort_order: 1 } ] },
     ],
     field_dictionary: SI_DICT,
@@ -2478,17 +2564,17 @@ const SBX_PACK = {
       { stage_code: 'SBX-BD-EXTRACT', stage_name: '丁二烯萃取精馏', area_code: 'SBX-BD', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-SBX-EB', material_name: '乙苯', material_category: '液体原料', default_unit: 't', description: '苯乙烯原料乙苯（苯烷基化产物）', sort_order: 1,
+      { material_code: 'RM-SBX-EB', graph_node_code: 'F-01', material_name: '乙苯', material_category: '液体原料', default_unit: 't', description: '苯乙烯原料乙苯（苯烷基化产物）', sort_order: 1,
         metrics: [ { field_code: 'sbx_rm_eb_purity', field_name: '乙苯纯度', unit: '%', sort_order: 1 } ] },
-      { material_code: 'RM-SBX-C4', material_name: '裂解 C4 馏分', material_category: '液体原料', default_unit: 't', description: '含丁二烯的裂解 C4', sort_order: 2,
+      { material_code: 'RM-SBX-C4', graph_node_code: 'F-02', material_name: '裂解 C4 馏分', material_category: '液体原料', default_unit: 't', description: '含丁二烯的裂解 C4', sort_order: 2,
         metrics: [ { field_code: 'sbx_rm_bd_c4_content', field_name: '丁二烯含量', unit: '%', sort_order: 1 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-SBX-SM', product_name: '苯乙烯单体 SM', product_type: 'product', default_unit: 't', description: '聚合级苯乙烯', sort_order: 1,
+      { product_code: 'PROD-SBX-SM', graph_node_code: 'S-01', product_name: '苯乙烯单体 SM', product_type: 'product', default_unit: 't', description: '聚合级苯乙烯', sort_order: 1,
         metrics: [ { field_code: 'sbx_prod_sm_purity', field_name: '纯度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-SBX-BD', product_name: '丁二烯 BD', product_type: 'product', default_unit: 't', description: '聚合级丁二烯', sort_order: 2,
+      { product_code: 'PROD-SBX-BD', graph_node_code: 'S-02', product_name: '丁二烯 BD', product_type: 'product', default_unit: 't', description: '聚合级丁二烯', sort_order: 2,
         metrics: [ { field_code: 'sbx_prod_bd_purity', field_name: '纯度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-SBX-TOL', product_name: '副产甲苯', product_type: 'intermediate', default_unit: 't', description: '脱氢副产甲苯', sort_order: 3,
+      { product_code: 'PROD-SBX-TOL', graph_node_code: 'S-03', product_name: '副产甲苯', product_type: 'intermediate', default_unit: 't', description: '脱氢副产甲苯', sort_order: 3,
         metrics: [ { field_code: 'sbx_prod_toluene_byprod', field_name: '甲苯含量', unit: '%', sort_order: 1 } ] },
     ],
     field_dictionary: SBX_DICT,
@@ -2617,19 +2703,19 @@ const FERM_PACK = {
       { stage_code: 'FERM-DSP-PURIFY', stage_name: '提取纯化', area_code: 'FERM-DSP', sort_order: 2 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-FERM-CARBON', material_name: '碳源（葡萄糖/糖蜜）', material_category: '液体原料', default_unit: 't', description: '发酵碳源', sort_order: 1,
+      { material_code: 'RM-FERM-CARBON', graph_node_code: 'F-01', material_name: '碳源（葡萄糖/糖蜜）', material_category: '液体原料', default_unit: 't', description: '发酵碳源', sort_order: 1,
         metrics: [ { field_code: 'ferm_rm_glucose_conc', field_name: '补料糖浓度', unit: 'g/L', sort_order: 1 } ] },
-      { material_code: 'RM-FERM-NITROGEN', material_name: '氮源（硫酸铵/酵母粉）', material_category: '固体原料', default_unit: 'kg', description: '发酵氮源', sort_order: 2,
+      { material_code: 'RM-FERM-NITROGEN', graph_node_code: 'F-01', material_name: '氮源（硫酸铵/酵母粉）', material_category: '固体原料', default_unit: 'kg', description: '发酵氮源', sort_order: 2,
         metrics: [ { field_code: 'ferm_rm_nitrogen_source', field_name: '氮源浓度', unit: 'g/L', sort_order: 1 } ] },
     ],
     product_defs: [
-      { product_code: 'PROD-FERM-PRODUCT', product_name: '发酵产品（氨基酸/有机酸/酶制剂/抗生素）', product_type: 'product', default_unit: 't', description: '目标发酵产品', sort_order: 1,
+      { product_code: 'PROD-FERM-PRODUCT', graph_node_code: 'S-01', product_name: '发酵产品（氨基酸/有机酸/酶制剂/抗生素）', product_type: 'product', default_unit: 't', description: '目标发酵产品', sort_order: 1,
         metrics: [
           { field_code: 'ferm_prod_titer', field_name: '效价', unit: 'g/L', sort_order: 1 },
           { field_code: 'ferm_prod_purity', field_name: '纯度', unit: '%', sort_order: 2 },
           { field_code: 'ferm_prod_yield', field_name: '转化率', unit: 'g/g', sort_order: 3 },
         ] },
-      { product_code: 'PROD-FERM-BIOMASS', product_name: '菌体', product_type: 'intermediate', default_unit: 'kg', description: '菌体/废菌体（饲料/肥料）', sort_order: 2,
+      { product_code: 'PROD-FERM-BIOMASS', graph_node_code: 'S-02', product_name: '菌体', product_type: 'intermediate', default_unit: 'kg', description: '菌体/废菌体（饲料/肥料）', sort_order: 2,
         metrics: [ { field_code: 'ferm_prod_cell_density', field_name: '菌体密度 OD', unit: '', sort_order: 1 } ] },
     ],
     field_dictionary: FERM_DICT,
@@ -2756,18 +2842,18 @@ const ASU_PACK = {
       { stage_code: 'ASU-PROD-STORE', stage_name: '产品储配', area_code: 'ASU-PROD', sort_order: 1 },
     ],
     raw_material_catalog: [
-      { material_code: 'RM-ASU-AIR', material_name: '大气', material_category: '气体原料', default_unit: 'Nm³', description: '环境空气', sort_order: 1,
+      { material_code: 'RM-ASU-AIR', graph_node_code: 'F-01', material_name: '大气', material_category: '气体原料', default_unit: 'Nm³', description: '环境空气', sort_order: 1,
         metrics: [
           { field_code: 'asu_rm_air_temp', field_name: '大气温度', unit: '℃', sort_order: 1 },
           { field_code: 'asu_rm_air_humidity', field_name: '相对湿度', unit: '%', sort_order: 2 },
         ] },
     ],
     product_defs: [
-      { product_code: 'PROD-ASU-O2', product_name: '氧气', product_type: 'product', default_unit: 'Nm³', description: '产品氧气', sort_order: 1,
+      { product_code: 'PROD-ASU-O2', graph_node_code: 'S-01', product_name: '氧气', product_type: 'product', default_unit: 'Nm³', description: '产品氧气', sort_order: 1,
         metrics: [ { field_code: 'asu_prod_o2_purity', field_name: '氧气纯度', unit: '%', sort_order: 1 }, { field_code: 'asu_prod_o2_flow', field_name: '产量', unit: 'Nm³/h', sort_order: 2 } ] },
-      { product_code: 'PROD-ASU-N2', product_name: '氮气', product_type: 'product', default_unit: 'Nm³', description: '产品氮气', sort_order: 2,
+      { product_code: 'PROD-ASU-N2', graph_node_code: 'S-02', product_name: '氮气', product_type: 'product', default_unit: 'Nm³', description: '产品氮气', sort_order: 2,
         metrics: [ { field_code: 'asu_prod_n2_purity', field_name: '氮气纯度', unit: '%', sort_order: 1 } ] },
-      { product_code: 'PROD-ASU-AR', product_name: '氩气', product_type: 'product', default_unit: 'Nm³', description: '产品氩气', sort_order: 3,
+      { product_code: 'PROD-ASU-AR', graph_node_code: 'S-03', product_name: '氩气', product_type: 'product', default_unit: 'Nm³', description: '产品氩气', sort_order: 3,
         metrics: [ { field_code: 'asu_prod_ar_purity', field_name: '氩气纯度', unit: '%', sort_order: 1 } ] },
     ],
     field_dictionary: ASU_DICT,
@@ -2931,6 +3017,7 @@ function main() {
   if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR, { recursive: true });
   for (const { file, pack } of PACKS) {
     applyBootstrapEconomicsAndScaleup(pack);
+    applySteadyStateKeys(pack.payload, pack.manifest.process_code);
     dedupeMetricsByField(pack);
     applyDemoExpressionRule(pack);
     assertBootstrapTemplate(pack);

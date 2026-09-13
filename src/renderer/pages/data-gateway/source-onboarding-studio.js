@@ -37,6 +37,9 @@
   var _profilesLoaded = false;
   var _legacyList = [];
   var _legacyLoaded = false;
+  // V6.7 B1：旧映射批量归属的勾选态，键为 legacy_mapping_id。
+  // 首客验收实测：29 条映射逐条「引用」，每条都跳一次区④再跳回来 = 58 次往返。
+  var _legacySelected = Object.create(null);
   var _processOptions = null;
   var _dictFieldsByProcess = Object.create(null);
 
@@ -231,12 +234,19 @@
       '<div style="margin-top:8px"><button class="gw-btn gw-btn-primary" ' + gwAction('src.openWizardCreate') + '>' + escapeHtml(t('登记新来源')) + '</button></div>' +
     '</div>';
 
+    // ⚠ 空态分支**必须**也接向导（V6.7 J6）。原实现在这里直接 return 空态，
+    //   `_wizardOpen` 根本不被检查——而本向导的唯一用途就是创建**第一条**来源档案，
+    //   于是"一条档案都没有"时点「登记新来源」永远没反应：action 正常触发、
+    //   无抛错、`_paint()` 也正常，只是渲染分支里压根没有向导。
+    //   **恰恰在唯一需要它的时刻失效**，有了任意一条档案后反而正常，
+    //   所以带语料的库永远复现不出来（首客验收从空库走才撞上）。
+    //   向导打开时用向导取代空态提示：空态是"引导去做"，向导是"正在做"，二者不必同屏。
     if (!_profiles.length) {
-      return head + gwEmpty({
+      return head + (_wizardOpen ? _wizardHtml() : gwEmpty({
         icon: 'info',
         title: t('尚未登记任何来源档案'),
         desc: t('点击上方"登记新来源"开始首次配置；配置发布后，匹配的导入文件会自动复用规则。'),
-      });
+      }));
     }
 
     var rows = _profiles.map(function (p) {
@@ -486,10 +496,27 @@
     'src.disableProfile': function (profileId, version, revision) { _disableProfile(profileId, version, revision); },
 
     'src.legacyUseInPublish': function (legacyIdStr) { _useLegacyInPublish(legacyIdStr); },
+    'src.legacyToggle': function (legacyIdStr, el) {
+      var legacyId = parseInt(legacyIdStr, 10);
+      if (el && el.checked) { _legacySelected[legacyId] = true; } else { delete _legacySelected[legacyId]; }
+      _paint();
+    },
+    'src.legacyToggleAll': function (el) {
+      _legacySelected = Object.create(null);
+      if (el && el.checked) {
+        _legacyList.forEach(function (row) {
+          if (row.assignment_status === 'PENDING_ASSIGNMENT' && row.enabled) _legacySelected[row.legacy_mapping_id] = true;
+        });
+      }
+      _paint();
+    },
+    'src.legacyUseSelected': function () { _useSelectedLegacyInPublish(); },
 
     'src.pubSelectProfile': function (el) { _pubSelectProfile(el && el.value ? el.value : ''); },
     'src.pubUseHistory': function (revision) { _useHistoricalRevision(revision); },
     'src.pubAddRow': function () { _syncPubRowsFromDom(); _pubRows.push(_emptyPubRow()); _pubPreview = null; _paint(); },
+    'src.pubFillTargetUnits': function () { _pubFillTargetUnits(); },
+    'src.pubCopyTargetUnit': function () { _pubCopyTargetUnit(); },
     'src.pubRemoveRow': function (idxStr) {
       _syncPubRowsFromDom();
       var idx = parseInt(idxStr, 10);
@@ -498,7 +525,7 @@
       _pubPreview = null;
       _paint();
     },
-    'src.previewMappingImpact': function () { _previewMappingImpact(); },
+    'src.previewMappingImpact': function () { _loadPubBaselineTags().then(_previewMappingImpact); },
     'src.confirmPublishMappingRevision': function () { _confirmPublishMappingRevision(); },
 
     'src.bfSwitchScope': function (el) { _bfSwitchScope(el && el.value ? el.value : 'SCOPED'); },
@@ -581,7 +608,7 @@
   function _legacySectionHtml() {
     var head = '<div class="data-panel" style="padding:12px 14px;margin-bottom:10px">' +
       '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
-        escapeHtml(t('这些是旧版本全局位号映射，不会在正式导入路径中自动生效。请逐条复核：如仍适用，点击"在映射规则发布中引用"把它带入某个来源档案的新映射版本，正式归属到来源作用域后才会生效。')) +
+        escapeHtml(t('这些是旧版本全局位号映射，不会在正式导入路径中自动生效。复核后勾选仍适用的条目，一次性带入某个来源档案的新映射版本；正式归属到来源作用域后才会生效。单条也可以直接点右侧按钮带入。')) +
       '</div>' +
     '</div>';
     if (!_legacyList.length) {
@@ -591,6 +618,24 @@
         desc: t('所有旧版本全局位号映射均已归属到某个来源档案的作用域，或本系统尚无历史遗留映射。'),
       });
     }
+    var selectable = _legacyList.filter(function (row) {
+      return row.assignment_status === 'PENDING_ASSIGNMENT' && row.enabled;
+    });
+    var selectedCount = selectable.filter(function (row) { return !!_legacySelected[row.legacy_mapping_id]; }).length;
+    var allSelected = selectable.length > 0 && selectedCount === selectable.length;
+    var bulk = selectable.length
+      ? '<div class="data-panel" style="padding:10px 12px;margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+          '<label style="display:inline-flex;align-items:center;gap:6px;font-size:calc(12px*var(--font-scale))">' +
+            '<input type="checkbox" ' + (allSelected ? 'checked' : '') + ' ' + gwAction.on('change', 'src.legacyToggleAll') + '> ' +
+            escapeHtml(t('全选可引用的 {n} 条', { n: selectable.length })) +
+          '</label>' +
+          '<button class="gw-btn gw-btn-primary gw-btn-sm" ' + (selectedCount ? '' : 'disabled') + ' ' +
+            gwAction('src.legacyUseSelected') + '>' +
+            escapeHtml(t('把所选 {n} 条一起带入映射规则发布', { n: selectedCount })) + '</button>' +
+          '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
+            escapeHtml(t('带入后仍需在「映射规则发布」中选择目标来源档案、填写变更摘要并预览影响，才会正式归属。')) + '</span>' +
+        '</div>'
+      : '';
     var rows = _legacyList.map(function (row) {
       var pending = row.assignment_status === 'PENDING_ASSIGNMENT';
       var status = pending
@@ -600,19 +645,25 @@
         ? '<span class="mono" style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">' +
           escapeHtml(row.assigned_process_code || '-') + ' · rev ' + escapeHtml(String(row.assigned_mapping_revision != null ? row.assigned_mapping_revision : '-')) + '</span>'
         : '-';
+      var pickable = pending && row.enabled;
       return '<tr>' +
+        '<td>' + (pickable
+          ? '<input type="checkbox" ' + (_legacySelected[row.legacy_mapping_id] ? 'checked' : '') + ' ' +
+            gwAction.on('change', 'src.legacyToggle', String(row.legacy_mapping_id)) + '>'
+          : '') + '</td>' +
         '<td class="mono">' + escapeHtml(row.tag_name) + '</td>' +
         '<td class="mono">' + escapeHtml(row.field_code) + '</td>' +
         '<td class="mono-num">' + escapeHtml(String(row.scale_factor)) + ' / ' + escapeHtml(String(row.offset_value)) + '</td>' +
         '<td>' + escapeHtml(row.enabled ? t('是') : t('否')) + '</td>' +
         '<td>' + status + '</td>' +
         '<td>' + scope + '</td>' +
-        '<td>' + (pending && row.enabled
+        '<td>' + (pickable
           ? '<button class="gw-btn gw-btn-sm" ' + gwAction('src.legacyUseInPublish', String(row.legacy_mapping_id)) + '>' + escapeHtml(t('在映射规则发布中引用')) + '</button>'
           : '') + '</td>' +
       '</tr>';
     }).join('');
     var table = '<div class="table-wrapper"><table class="gw-table w-full text-left"><thead><tr>' +
+      '<th></th>' +
       '<th>' + escapeHtml(t('原始位号')) + '</th>' +
       '<th>' + escapeHtml(t('目标字段')) + '</th>' +
       '<th class="col-num">' + escapeHtml(t('缩放/偏移')) + '</th>' +
@@ -621,30 +672,131 @@
       '<th>' + escapeHtml(t('归属作用域')) + '</th>' +
       '<th></th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>';
-    return head + table;
+    return head + bulk + table;
   }
 
-  function _useLegacyInPublish(legacyIdStr) {
-    var legacyId = parseInt(legacyIdStr, 10);
-    var row = null;
-    for (var i = 0; i < _legacyList.length; i++) {
-      if (_legacyList[i].legacy_mapping_id === legacyId) { row = _legacyList[i]; break; }
+  /**
+   * 把一条旧映射转成映射规则发布的待发布行。
+   *
+   * V6.7 K7：目标单位**自动带出**字段字典里登记的单位——那是目标字段自己的属性，
+   * 系统本就知道，不该让人逐条重打一遍。源单位**刻意留空**：它是对"来源系统导出的
+   * 是什么单位"的断言，系统没有依据，替用户填就是伪造出处（见 `src.pubCopyTargetUnit`）。
+   */
+  function _legacyToPubRow(row) {
+    var fields = _dictFieldsByProcess[(_pubProfile && _pubProfile.process_code) || ''] || [];
+    var matched = null;
+    for (var i = 0; i < fields.length; i++) {
+      if (fields[i].field_code === row.field_code) { matched = fields[i]; break; }
     }
-    if (!row) return;
-    _syncPubRowsFromDom();
-    var target = _pubRows.length === 1 && !_pubRows[0].raw_tag && !_pubRows[0].field_code ? _pubRows[0] : null;
-    var prefilled = {
+    return {
       raw_tag: row.tag_name,
       field_code: row.field_code,
       scale_factor: row.scale_factor,
       offset_value: row.offset_value,
       source_unit: '',
-      target_unit: '',
+      target_unit: (matched && matched.unit) || '',
       legacy_mapping_id: row.legacy_mapping_id,
     };
-    if (target) { _pubRows[0] = prefilled; } else { _pubRows.push(prefilled); }
+  }
+
+  function _legacyRowById(legacyId) {
+    for (var i = 0; i < _legacyList.length; i++) {
+      if (_legacyList[i].legacy_mapping_id === legacyId) return _legacyList[i];
+    }
+    return null;
+  }
+
+  /** 区④首行若仍是空白模板，第一条直接顶掉它，避免留一条空行。 */
+  function _appendPubRows(prefilled) {
+    _syncPubRowsFromDom();
+    prefilled.forEach(function (item) {
+      var blank = _pubRows.length === 1 && !_pubRows[0].raw_tag && !_pubRows[0].field_code;
+      if (blank) { _pubRows[0] = item; } else { _pubRows.push(item); }
+    });
     _pubPreview = null;
     _section = 'publish';
+  }
+
+  /**
+   * V6.7 B1：批量带入。
+   *
+   * 逐条引用时每次都会切到区④再切回来；29 条就是 58 次往返，且中途任何一次刷新
+   * 都会把前面填的内容丢掉。这里一次带入全部所选，**只跳一次**。
+   * 归属本身的治理不变：仍要选目标档案、填变更摘要与审批理由、预览影响后才发布。
+   */
+  /**
+   * K7：按字段字典补齐**目标**单位。客观事实的搬运，不需要用户承担判断。
+   */
+  /** 只改数据不出提示，供选档案后自动补用；返回 {filled, missing}。 */
+  function _pubFillTargetUnitsSilently() {
+    var fields = _dictFieldsByProcess[(_pubProfile && _pubProfile.process_code) || ''] || [];
+    var byCode = Object.create(null);
+    fields.forEach(function (f) { byCode[f.field_code] = f; });
+    var filled = 0;
+    var missing = 0;
+    _pubRows.forEach(function (row) {
+      if (!row.field_code) return;
+      var unit = byCode[row.field_code] && byCode[row.field_code].unit;
+      if (!unit) { missing += 1; return; }
+      if (row.target_unit !== unit) { row.target_unit = unit; filled += 1; }
+    });
+    _pubPreview = null;
+    return { filled: filled, missing: missing };
+  }
+
+  function _pubFillTargetUnits() {
+    _syncPubRowsFromDom();
+    var result = _pubFillTargetUnitsSilently();
+    var filled = result.filled;
+    var missing = result.missing;
+    if (missing) {
+      showToast(t('已补齐 {n} 行目标单位；另有 {m} 行的字段在字典里没有登记单位，需要人工确认', { n: filled, m: missing }), 'info');
+    } else {
+      showToast(t('已补齐 {n} 行目标单位', { n: filled }), 'success');
+    }
+    _paint();
+  }
+
+  /**
+   * K7：把目标单位整列复制到源单位。
+   *
+   * 这是**用户的一次显式声明**——"这份导出的单位与字段字典一致"——而不是系统的推断，
+   * 所以做成按钮而不是自动填充：系统没有任何依据知道来源系统导出的是什么单位，
+   * 替用户填就是伪造出处。但让人为同一句话敲 29 遍也不是严谨，是摩擦。
+   * 声明一次，剩下不一致的行逐条改。
+   */
+  function _pubCopyTargetUnit() {
+    _syncPubRowsFromDom();
+    var copied = 0;
+    var blank = 0;
+    _pubRows.forEach(function (row) {
+      if (!row.target_unit) { blank += 1; return; }
+      if (row.source_unit !== row.target_unit) { row.source_unit = row.target_unit; copied += 1; }
+    });
+    _pubPreview = null;
+    if (blank) {
+      showToast(t('已声明 {n} 行源单位；另有 {m} 行目标单位为空，请先补齐目标单位', { n: copied, m: blank }), 'info');
+    } else {
+      showToast(t('已声明 {n} 行源单位与目标单位一致', { n: copied }), 'success');
+    }
+    _paint();
+  }
+
+  function _useSelectedLegacyInPublish() {
+    var picked = _legacyList.filter(function (row) {
+      return row.assignment_status === 'PENDING_ASSIGNMENT' && row.enabled && _legacySelected[row.legacy_mapping_id];
+    });
+    if (!picked.length) return;
+    _appendPubRows(picked.map(_legacyToPubRow));
+    _legacySelected = Object.create(null);
+    showToast(t('已带入 {n} 条旧映射，请选择目标来源档案后继续', { n: picked.length }), 'info');
+    _paint();
+  }
+
+  function _useLegacyInPublish(legacyIdStr) {
+    var row = _legacyRowById(parseInt(legacyIdStr, 10));
+    if (!row) return;
+    _appendPubRows([_legacyToPubRow(row)]);
     showToast(t('已将该旧映射带入映射规则发布，请选择目标来源档案后继续'), 'info');
     _paint();
   }
@@ -707,7 +859,14 @@
       '<th>' + escapeHtml(t('归属旧映射ID')) + '</th>' +
       '<th></th>' +
     '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
-    '<div style="margin-top:8px"><button class="gw-btn gw-btn-sm" ' + gwAction('src.pubAddRow') + '>' + escapeHtml(t('新增一行')) + '</button></div>';
+    '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button class="gw-btn gw-btn-sm" ' + gwAction('src.pubAddRow') + '>' + escapeHtml(t('新增一行')) + '</button>' +
+      '<button class="gw-btn gw-btn-sm" ' + gwAction('src.pubFillTargetUnits') + '>' + escapeHtml(t('按字段字典补齐目标单位')) + '</button>' +
+      '<button class="gw-btn gw-btn-sm" ' + gwAction('src.pubCopyTargetUnit') + '>' + escapeHtml(t('声明源单位与目标单位一致')) + '</button>' +
+    '</div>' +
+    '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
+      escapeHtml(t('源单位必须由你声明：导入会用它证明数值与目标字段量纲一致，缺了就整份文件阻断。若这份导出的单位与字段字典完全一致，用上面的按钮一次声明；不一致的行逐条改。')) +
+    '</div>';
 
     var governance = '<div class="data-panel" style="padding:12px 14px;margin-top:12px">' +
       '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:8px">' + escapeHtml(t('发布审批说明')) + '</div>' +
@@ -731,6 +890,36 @@
       _pubPreviewHtml();
   }
 
+  /**
+   * V6.7 K11：把服务端的 `changed_raw_tags` 拆成新增 / 移除 / 修改三档**用于显示**。
+   *
+   * 服务端把三者合并成一个扁平列表，界面原样显示为「变化的原始位号：N 个」。
+   * 于是"本次会删掉 14 条已发布映射"和"本次新增 14 条"在界面上**长得一模一样**，
+   * 而前者是不可逆的数据治理动作。
+   *
+   * 这里**只做显示层的差集**，不碰 `impact_scope` 本身，也不碰
+   * `impact_scope_sha256`——那是发布时服务端要逐位复核的契约，动它就是动证据链。
+   * 基线映射集来自 `getSnapshot`（读接口），与发布走的是同一份权威数据。
+   */
+  var _pubBaselineTags = null; // 基线版本的位号集合（规范化后），仅供预览显示用
+
+  function _normTag(tag) { return String(tag || '').normalize('NFKC').trim().toUpperCase(); }
+
+  async function _loadPubBaselineTags() {
+    _pubBaselineTags = null;
+    if (!_pubProfile || !_pubProfile.current_mapping_revision) return;
+    try {
+      var r = await window.api.mappingRevision.getSnapshot({
+        profile_id: _pubProfile.profile_id,
+        profile_version: _pubProfile.version,
+        mapping_revision: _pubProfile.current_mapping_revision,
+      });
+      if (r && r.ok && r.data && Array.isArray(r.data.mappings)) {
+        _pubBaselineTags = r.data.mappings.map(function (m) { return _normTag(m.raw_tag); });
+      }
+    } catch (e) { _pubBaselineTags = null; }
+  }
+
   function _pubPreviewHtml() {
     if (!_pubPreview) return '';
     var scope = _pubPreview.impact_scope;
@@ -741,12 +930,49 @@
       '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.8">' +
         escapeHtml(t('本次将从映射版本 {base} 变为 {next}', { base: scope.base_mapping_revision, next: scope.proposed_mapping_revision })) + '<br>' +
         escapeHtml(t('变化的原始位号：{n} 个', { n: changed.length })) + (changed.length ? '<span class="mono">（' + escapeHtml(changed.slice(0, 20).join(', ')) + (changed.length > 20 ? ' …' : '') + '）</span>' : '') + '<br>' +
+        _pubChangeBreakdownHtml(changed) +
         escapeHtml(t('已核对的历史导入回执：{n} 份，其中受影响 {m} 份', { n: scope.receipt_count_examined, m: affected.length })) +
         (affected.length ? '<span class="mono">（' + escapeHtml(affected.slice(0, 20).join(', ')) + (affected.length > 20 ? ' …' : '') + '）</span>' : '') +
       '</div>' +
       (affected.length ? '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' +
         escapeHtml(t('发布后请到"安全回灌"区对这些回执重新回灌，历史数据不会自动更新。')) + '</div>' : '') +
     '</div>';
+  }
+
+  /** K11：新增 / 移除 / 修改三档，**移除必须被单独、显著地讲出来**。 */
+  function _pubChangeBreakdownHtml(changed) {
+    if (!changed.length) return '';
+    if (!_pubBaselineTags) {
+      // 读不到基线就如实说读不到，绝不猜——猜错的方向恰好是"少报删除"。
+      return '<span style="color:var(--warning,var(--color-legacy-d97706))">' +
+        escapeHtml(t('（未能读取当前版本用于比对，无法区分新增与移除，请自行核对）')) + '</span><br>';
+    }
+    var baseline = {};
+    _pubBaselineTags.forEach(function (tag) { baseline[tag] = true; });
+    var proposed = {};
+    _pubRows.forEach(function (row) { if (row && row.raw_tag) proposed[_normTag(row.raw_tag)] = true; });
+    var added = [];
+    var removed = [];
+    var modified = [];
+    changed.forEach(function (tag) {
+      var key = _normTag(tag);
+      if (!baseline[key]) { added.push(tag); return; }
+      if (!proposed[key]) { removed.push(tag); return; }
+      modified.push(tag);
+    });
+    var line = function (label, list, color) {
+      if (!list.length) return '';
+      return '<span style="color:' + color + '">' + escapeHtml(label + '：' + list.length + ' 个') + '</span>' +
+        '<span class="mono">（' + escapeHtml(list.slice(0, 12).join(', ')) + (list.length > 12 ? ' …' : '') + '）</span><br>';
+    };
+    return line(t('新增'), added, 'var(--success,var(--color-legacy-16a34a))') +
+      line(t('修改'), modified, 'var(--text-secondary)') +
+      line(t('移除'), removed, 'var(--danger,var(--color-legacy-dc2626))') +
+      (removed.length
+        ? '<span style="color:var(--danger,var(--color-legacy-dc2626));font-weight:600">' +
+          escapeHtml(t('发布后这 {n} 个位号将不再有映射规则，后续导入会按未映射处理。若只是想新增，请先用「以当前版本为基础继续编辑」把现有规则带进来。', { n: removed.length })) +
+          '</span><br>'
+        : '');
   }
 
   function _pubHistoryHtml() {
@@ -757,8 +983,15 @@
     if (!_pubHistoryLoaded || !_pubHistory.length) return '';
     var rows = _pubHistory.map(function (item) {
       var governance = item.governance;
+      // V6.7 K10：当前版本原先只有一个「当前版本」标签、**没有任何带入按钮**。
+      // 而发布是**整集替换**：想给现有映射加一条，必须把已有的全部重新录一遍，
+      // 否则直接发布就会把它们整批删掉——而且预览把新增与移除混在同一个
+      // 「变化的原始位号」列表里（见 K11），用户很难看出来。
+      // 几百个位号的真实装置上，这条路等于不存在。
       var action = item.is_current
-        ? '<span class="gw-tag">' + escapeHtml(t('当前版本')) + '</span>'
+        ? '<span class="gw-tag">' + escapeHtml(t('当前版本')) + '</span> ' +
+          '<button class="gw-btn gw-btn-sm" ' + gwAction('src.pubUseHistory', String(item.mapping_revision)) + '>' +
+          escapeHtml(t('以当前版本为基础继续编辑')) + '</button>'
         : '<button class="gw-btn gw-btn-sm" ' + gwAction('src.pubUseHistory', String(item.mapping_revision)) + '>' +
           escapeHtml(t('以此快照创建回退版本')) + '</button>';
       return '<tr>' +
@@ -841,10 +1074,36 @@
     });
   }
 
+  /** 待发布行里是否有真内容（空白模板行不算）。 */
+  function _pubHasContent() {
+    return _pubRows.some(function (row) { return row && (row.raw_tag || row.field_code); });
+  }
+
+  /**
+   * V6.7 K8：切换来源档案会重置待发布行——这本身是对的（换了档案就换了工艺与字段域），
+   * 但原先是**无条件、无提示**地重置。
+   *
+   * 现场实测出的后果：从「旧映射待归属」把 N 条带进来时，页面会自动切到本区；
+   * 此时若还没选目标档案（多数人的自然顺序就是"先带进来，再选给谁"），
+   * 一选档案，刚带进来的 N 行**当场消失且毫无提示**，人只会以为"带入没成功"。
+   * K4 把 29 条从 58 次往返压到 1 次，如果这一步把结果静默抹掉，那 1 次也是白做的。
+   *
+   * 改法：选同一个档案时不重置；要丢内容时先问一句。**不改变"换档案要清空"这条规则本身**。
+   */
   function _pubSelectProfile(key) {
+    if (key === _pubProfileKey) return;
+    _syncPubRowsFromDom();
+    if (_pubHasContent() && _pubProfileKey) {
+      var count = _pubRows.filter(function (row) { return row && (row.raw_tag || row.field_code); }).length;
+      if (!confirm(t('切换来源档案会清空当前 {n} 行待发布映射（不同档案的工艺与字段域不同）。确定切换吗？', { n: count }))) {
+        _paint();
+        return;
+      }
+    }
+    var carried = (!_pubProfileKey && _pubHasContent()) ? _pubRows.slice() : null;
     _pubProfileKey = key;
     _pubProfile = _profileByKey(key);
-    _pubRows = [_emptyPubRow()];
+    _pubRows = carried || [_emptyPubRow()];
     _pubPreview = null;
     _pubPreviewSignature = '';
     _pubChangeSummary = '';
@@ -853,7 +1112,12 @@
     _pubHistoryLoaded = false;
     _paint();
     if (_pubProfile) {
-      _ensureDictFields(_pubProfile.process_code).then(_paint);
+      _ensureDictFields(_pubProfile.process_code).then(function () {
+        // K7 + K8：带入发生在选档案之前时，`_legacyToPubRow` 还拿不到字段字典，
+        // 目标单位只能等到这里补。补的是目标字段自己登记的单位，仍不碰源单位。
+        if (carried) _pubFillTargetUnitsSilently();
+        _paint();
+      });
       _loadPubHistory();
     }
   }

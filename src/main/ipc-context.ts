@@ -1,7 +1,11 @@
 import { BrowserWindow } from 'electron';
 import path from 'path';
 import { RateLimiter } from './utils/rate-limiter';
-import { capabilityManager } from './ipc-capabilities';
+import {
+  capabilityManager, bindSecurityProfileResolver,
+  DEFAULT_SECURITY_PROFILE, SECURITY_PROFILE_SETTING_KEY,
+} from './ipc-capabilities';
+import { settingsRepository } from '../repositories/settings-repository';
 import { assertEntityAccess as assertEntityAccessForActor } from './entity-access-guard';
 import type { EntityAccessResult, EntityAction, EntityId, EntityKind } from './entity-access-guard';
 
@@ -66,6 +70,19 @@ export interface IpcActor {
 }
 let _currentUser: CurrentUser | null = null;
 capabilityManager.bindActorUserIdResolver(() => _currentUser?.id ?? null);
+
+// V6.7 K1：把"安全档位"解析器接到 capability 层。
+// 惰性求值——注册时数据库尚未就绪也无妨，真正读取发生在第一次高危操作时；
+// 读不到（库未初始化/该行不存在）即退到 `DEFAULT_SECURITY_PROFILE`（单机专家档），
+// 与产品默认值一致，不会出现"因为读设置失败而突然变严格"的意外摩擦。
+bindSecurityProfileResolver(() => {
+  try {
+    const raw = (settingsRepository.get(SECURITY_PROFILE_SETTING_KEY) || '').trim();
+    return raw === 'controlled' ? 'controlled' : DEFAULT_SECURITY_PROFILE;
+  } catch {
+    return DEFAULT_SECURITY_PROFILE;
+  }
+});
 
 // DR-4：敏感 IPC 令牌桶限流器（30 次/分钟，整窗口共享）
 export const sensitiveIpcLimiter = new RateLimiter({ tokensPerInterval: 30 });

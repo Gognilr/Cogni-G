@@ -1,4 +1,8 @@
 'use strict';
+/* V6.7 H2：`target_summary` 是任务列表里人会读的一句话，前缀已由内部标记 `V65_SYNTHETIC_DEMO：`
+   改成人话 `演示数据：`（见 src/tools/seed-factory/service.ts 的 DEMO_NOTE）。下方 SQL 同步了字面量，
+   **行集合与计数一字未变**。更稳的键是血缘列 `data_origin='SYNTHETIC_DEMO'`——它比前缀多覆盖
+   R23 批次证据锚那几条任务，换过去要连带重标定本文件的计数基线，故另行处理，本轮只同步前缀。 */
 
 // TC65-R34-DIRECTION-VS-CURRENT-VALUE：seed-factory 直接 INSERT INTO recommendations，
 // 绕过了 recommendation-repository.ts::saveRecommendations() 里 R34 新增的
@@ -64,7 +68,7 @@ async function main() {
       r.current_value_at_proposal, r.current_value_unit_at_proposal, r.current_value_source_table_at_proposal
     FROM recommendations r
     JOIN analysis_tasks t ON t.id = r.task_id
-    WHERE t.target_summary LIKE 'V65_SYNTHETIC_DEMO：任务 %'`).all();
+    WHERE t.target_summary LIKE '演示数据：任务 %'`).all();
   assert.ok(recs.length > 0, 'R34 本门没有取到任何种子建议，夹具本身失效');
 
   const metricRecs = recs.filter(row => row.action_target_type === 'metric');

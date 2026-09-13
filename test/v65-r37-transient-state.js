@@ -1,4 +1,8 @@
 'use strict';
+/* V6.7 H2：`target_summary` 是任务列表里人会读的一句话，前缀已由内部标记 `V65_SYNTHETIC_DEMO：`
+   改成人话 `演示数据：`（见 src/tools/seed-factory/service.ts 的 DEMO_NOTE）。下方 SQL 同步了字面量，
+   **行集合与计数一字未变**。更稳的键是血缘列 `data_origin='SYNTHETIC_DEMO'`——它比前缀多覆盖
+   R23 批次证据锚那几条任务，换过去要连带重标定本文件的计数基线，故另行处理，本轮只同步前缀。 */
 
 // TC65-R37-TRANSIENT-STATE：语料不得把 analysis_tasks 停在 calling_model 这个
 // 瞬时态上。calling_model 只在一次真实 predict() 调用的几秒内存在，任何静态
@@ -59,7 +63,7 @@ async function main() {
   const db = database.getDatabase();
 
   const stateRows = db.prepare(`SELECT task_status, COUNT(*) AS n FROM analysis_tasks
-    WHERE target_summary LIKE 'V65_SYNTHETIC_DEMO：任务 %'
+    WHERE target_summary LIKE '演示数据：任务 %'
     GROUP BY task_status ORDER BY task_status`).all();
   const total = stateRows.reduce((sum, row) => sum + Number(row.n), 0);
   const callingModelRow = stateRows.find(row => row.task_status === 'calling_model');

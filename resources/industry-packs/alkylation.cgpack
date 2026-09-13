@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "alkylation",
-    "created_at": "2026-08-07T14:44:13.390Z"
+    "created_at": "2026-09-13T09:42:08.365Z"
   },
   "payload": {
     "equipment_classes": [
@@ -109,6 +109,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-ALK-IC4",
+        "graph_node_code": "F-01",
         "material_name": "异丁烷",
         "material_category": "液体原料",
         "default_unit": "t",
@@ -132,6 +133,7 @@
       },
       {
         "material_code": "RM-ALK-OLEFIN",
+        "graph_node_code": "F-02",
         "material_name": "混合 C4 烯烃",
         "material_category": "液体原料",
         "default_unit": "t",
@@ -155,6 +157,7 @@
       },
       {
         "material_code": "RM-ALK-ACID",
+        "graph_node_code": "F-03",
         "material_name": "硫酸",
         "material_category": "公用工程",
         "default_unit": "t",
@@ -180,6 +183,7 @@
     "product_defs": [
       {
         "product_code": "PROD-ALK-ALKYLATE",
+        "graph_node_code": "S-01",
         "product_name": "烷基化油",
         "product_type": "product",
         "default_unit": "t",
@@ -217,7 +221,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 4,
         "safe_range_max": 15,
-        "description": "硫酸法烷基化反应温度，低温抑制副反应"
+        "description": "硫酸法烷基化反应温度，低温抑制副反应",
+        "is_steady_key": 1
       },
       {
         "field_code": "alk_acid_strength",
@@ -228,7 +233,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 88,
         "safe_range_max": 95,
-        "description": "循环硫酸浓度，决定烷基化油质量"
+        "description": "循环硫酸浓度，决定烷基化油质量",
+        "is_steady_key": 1
       },
       {
         "field_code": "alk_iso_olefin_ratio",
@@ -239,7 +245,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 8,
         "safe_range_max": 15,
-        "description": "异丁烷与烯烃比，高比抑制聚合副反应"
+        "description": "异丁烷与烯烃比，高比抑制聚合副反应",
+        "is_steady_key": 1
       },
       {
         "field_code": "alk_reactor_pressure",
@@ -250,7 +257,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.3,
         "safe_range_max": 0.6,
-        "description": "反应器操作压力，维持液相"
+        "description": "反应器操作压力，维持液相",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_contact_time",
@@ -261,7 +269,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 10,
         "safe_range_max": 30,
-        "description": "酸烃接触时间"
+        "description": "酸烃接触时间",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_acid_consumption",
@@ -272,7 +281,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 50,
         "safe_range_max": 120,
-        "description": "硫酸单位消耗量，影响运行成本"
+        "description": "硫酸单位消耗量，影响运行成本",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_emulsion_quality",
@@ -283,7 +293,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 1,
-        "description": "乳化分散质量评分（0 差 ~ 1 好）"
+        "description": "乳化分散质量评分（0 差 ~ 1 好）",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_deiso_top_temp",
@@ -294,7 +305,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 45,
         "safe_range_max": 65,
-        "description": "脱异丁烷塔顶温度"
+        "description": "脱异丁烷塔顶温度",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_deiso_reflux_ratio",
@@ -305,7 +317,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 1,
         "safe_range_max": 5,
-        "description": "脱异丁烷塔回流比"
+        "description": "脱异丁烷塔回流比",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_chiller_duty",
@@ -316,7 +329,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 500,
         "safe_range_max": 5000,
-        "description": "反应器制冷系统总负荷"
+        "description": "反应器制冷系统总负荷",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_rm_ic4_purity",
@@ -327,7 +341,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 90,
         "safe_range_max": 99,
-        "description": "异丁烷原料纯度"
+        "description": "异丁烷原料纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_rm_olefin_content",
@@ -338,7 +353,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 40,
         "safe_range_max": 70,
-        "description": "混合 C4 中烯烃含量"
+        "description": "混合 C4 中烯烃含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_rm_acid_strength",
@@ -349,7 +365,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 98,
         "safe_range_max": 99.5,
-        "description": "补充新鲜硫酸浓度"
+        "description": "补充新鲜硫酸浓度",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_rm_olefin_c3",
@@ -360,7 +377,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0,
         "safe_range_max": 20,
-        "description": "混合 C4 中丙烯含量"
+        "description": "混合 C4 中丙烯含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_rm_diolefin",
@@ -371,7 +389,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 2,
-        "description": "二烯烃含量（增加酸耗，须预处理）"
+        "description": "二烯烃含量（增加酸耗，须预处理）",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_prod_alkylate_ron",
@@ -382,7 +401,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 92,
         "safe_range_max": 98,
-        "description": "烷基化油辛烷值（RON），核心质量指标"
+        "description": "烷基化油辛烷值（RON），核心质量指标",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_prod_alkylate_rvp",
@@ -393,7 +413,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 30,
         "safe_range_max": 60,
-        "description": "烷基化油雷德蒸气压"
+        "description": "烷基化油雷德蒸气压",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_prod_alkylate_density",
@@ -404,7 +425,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0.69,
         "safe_range_max": 0.72,
-        "description": "烷基化油密度"
+        "description": "烷基化油密度",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_prod_spent_acid",
@@ -415,7 +437,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 85,
         "safe_range_max": 90,
-        "description": "排出废酸浓度（送再生装置）"
+        "description": "排出废酸浓度（送再生装置）",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_prod_nc4_residual",
@@ -426,7 +449,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0,
         "safe_range_max": 5,
-        "description": "烷基化油中正丁烷残留"
+        "description": "烷基化油中正丁烷残留",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_raw_rm_alk_ic4_amount",
@@ -438,7 +462,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_raw_rm_alk_olefin_amount",
@@ -450,7 +475,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_raw_rm_alk_acid_amount",
@@ -462,7 +488,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_product_prod_alk_alkylate_amount",
@@ -474,7 +501,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_energy_electricity_amount",
@@ -486,7 +514,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_energy_steam_amount",
@@ -498,7 +527,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "alk_energy_fuel_gas_amount",
@@ -510,7 +540,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1141,6 +1172,20 @@
         "parent_stage_code": "ALK-FRAC-PROD",
         "equipment_class": null,
         "process_code": "alkylation"
+      },
+      {
+        "node_id": "alkylation-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 640,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "ALK-RXN",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "alkylation"
       }
     ],
     "graph_edges": [
@@ -1238,6 +1283,14 @@
         "to_node": "alk-s03",
         "edge_type": "material",
         "medium": "正丁烷",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "alkylatione-u01-alk-r101",
+        "from_node": "alkylation-u01",
+        "to_node": "alk-r101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
         "is_feedback_loop": 0
       }
     ],
@@ -1360,6 +1413,48 @@
         "node_id": "alk-r101",
         "field_code": "alk_chiller_duty",
         "sort_order": 6,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-f01",
+        "field_code": "alk_raw_rm_alk_ic4_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-f02",
+        "field_code": "alk_raw_rm_alk_olefin_amount",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-f03",
+        "field_code": "alk_raw_rm_alk_acid_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-s01",
+        "field_code": "alk_product_prod_alk_alkylate_amount",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alkylation-u01",
+        "field_code": "alk_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alkylation-u01",
+        "field_code": "alk_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alkylation-u01",
+        "field_code": "alk_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1518,5 +1613,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:392288f7c73cf4d322431d548a7ed8d8fd049203340c865eb998091485428998"
+  "sha256": "semantic-sha256:v1:pack.content:749c5f687ae65194e0ec309c518e4cdbddbe83080071322193be0ccce9d67ea4"
 }

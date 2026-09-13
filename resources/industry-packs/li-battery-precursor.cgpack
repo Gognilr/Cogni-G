@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "li_precursor",
-    "created_at": "2026-08-07T14:44:13.397Z"
+    "created_at": "2026-09-13T09:42:08.371Z"
   },
   "payload": {
     "equipment_classes": [
@@ -168,6 +168,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-LBP-SALT",
+        "graph_node_code": "F-01",
         "material_name": "镍钴锰混合硫酸盐溶液",
         "material_category": "液体原料",
         "default_unit": "m³",
@@ -197,6 +198,7 @@
       },
       {
         "material_code": "RM-LBP-NAOH",
+        "graph_node_code": "F-02",
         "material_name": "氢氧化钠溶液",
         "material_category": "液体原料",
         "default_unit": "m³",
@@ -220,6 +222,7 @@
       },
       {
         "material_code": "RM-LBP-NH3",
+        "graph_node_code": "F-03",
         "material_name": "氨水",
         "material_category": "液体原料",
         "default_unit": "m³",
@@ -245,6 +248,7 @@
     "product_defs": [
       {
         "product_code": "PROD-LBP-PRECURSOR",
+        "graph_node_code": "S-01",
         "product_name": "NCM 三元前驱体",
         "product_type": "product",
         "default_unit": "kg",
@@ -279,6 +283,7 @@
       },
       {
         "product_code": "PROD-LBP-FILTRATE",
+        "graph_node_code": "S-02",
         "product_name": "母液/洗涤液",
         "product_type": "intermediate",
         "default_unit": "m³",
@@ -316,7 +321,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 45,
         "safe_range_max": 60,
-        "description": "共沉淀反应釜温度，影响前驱体形貌与粒度分布"
+        "description": "共沉淀反应釜温度，影响前驱体形貌与粒度分布",
+        "is_steady_key": 1
       },
       {
         "field_code": "lbp_coprecip_ph",
@@ -327,7 +333,8 @@
         "sensitivity_level": "critical",
         "safe_range_min": 10.5,
         "safe_range_max": 12,
-        "description": "反应 pH 值，决定氢氧化物沉淀选择性与球形度"
+        "description": "反应 pH 值，决定氢氧化物沉淀选择性与球形度",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_stir_speed",
@@ -338,7 +345,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 400,
         "safe_range_max": 1200,
-        "description": "反应釜搅拌转速，影响成核与生长的竞争平衡"
+        "description": "反应釜搅拌转速，影响成核与生长的竞争平衡",
+        "is_steady_key": 1
       },
       {
         "field_code": "lbp_ammonia_conc",
@@ -349,7 +357,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0.3,
         "safe_range_max": 1,
-        "description": "络合剂氨水浓度，调控颗粒生长速率与球形度"
+        "description": "络合剂氨水浓度，调控颗粒生长速率与球形度",
+        "is_steady_key": 1
       },
       {
         "field_code": "lbp_residence_time",
@@ -360,7 +369,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 8,
         "safe_range_max": 24,
-        "description": "浆料在反应釜内平均停留时间，影响粒度"
+        "description": "浆料在反应釜内平均停留时间，影响粒度",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_wash_water_temp",
@@ -371,7 +381,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 50,
         "safe_range_max": 80,
-        "description": "洗涤水温度，影响残余碱/硫酸根去除效率"
+        "description": "洗涤水温度，影响残余碱/硫酸根去除效率",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_calcination_temp",
@@ -382,7 +393,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 400,
         "safe_range_max": 550,
-        "description": "干燥后煅烧温度（若需要），去除结晶水"
+        "description": "干燥后煅烧温度（若需要），去除结晶水",
+        "is_steady_key": 1
       },
       {
         "field_code": "lbp_feed_flow_ratio",
@@ -393,7 +405,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0.95,
         "safe_range_max": 1.05,
-        "description": "Ni:Co:Mn 金属盐溶液摩尔流量配比精度（相对设定值）"
+        "description": "Ni:Co:Mn 金属盐溶液摩尔流量配比精度（相对设定值）",
+        "is_steady_key": 1
       },
       {
         "field_code": "lbp_rm_nimn_conc",
@@ -404,7 +417,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 1.5,
         "safe_range_max": 2.5,
-        "description": "镍锰钴硫酸盐混合溶液总金属离子浓度"
+        "description": "镍锰钴硫酸盐混合溶液总金属离子浓度",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_rm_naoh_conc",
@@ -415,7 +429,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 4,
         "safe_range_max": 10,
-        "description": "沉淀剂 NaOH 浓度"
+        "description": "沉淀剂 NaOH 浓度",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_rm_nh3_conc",
@@ -426,7 +441,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 10,
         "safe_range_max": 28,
-        "description": "络合剂氨水质量浓度"
+        "description": "络合剂氨水质量浓度",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_rm_salt_impurity",
@@ -437,7 +453,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 20,
-        "description": "原料中钙镁等杂质含量，影响电化学性能"
+        "description": "原料中钙镁等杂质含量，影响电化学性能",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_prod_d50",
@@ -448,7 +465,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 3,
         "safe_range_max": 15,
-        "description": "前驱体中位粒径，核心质量指标"
+        "description": "前驱体中位粒径，核心质量指标",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_prod_tap_density",
@@ -459,7 +477,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 1.6,
         "safe_range_max": 2.2,
-        "description": "振实密度，反映球形度与压实性"
+        "description": "振实密度，反映球形度与压实性",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_prod_span",
@@ -470,7 +489,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.8,
         "safe_range_max": 1.4,
-        "description": "(D90-D10)/D50，窄分布利于电池一致性"
+        "description": "(D90-D10)/D50，窄分布利于电池一致性",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_prod_sulfate",
@@ -481,7 +501,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 2000,
-        "description": "洗涤后 SO4²⁻ 残余，过高影响烧结与电化学"
+        "description": "洗涤后 SO4²⁻ 残余，过高影响烧结与电化学",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_prod_na_residual",
@@ -492,7 +513,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 500,
-        "description": "洗涤后 Na⁺ 残留，过高导致产气与容量损失"
+        "description": "洗涤后 Na⁺ 残留，过高导致产气与容量损失",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_prod_bet",
@@ -503,7 +525,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 5,
         "safe_range_max": 30,
-        "description": "BET 比表面积，影响后续固相锂化反应性"
+        "description": "BET 比表面积，影响后续固相锂化反应性",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_prod_ni_ratio",
@@ -514,7 +537,8 @@
         "sensitivity_level": "critical",
         "safe_range_min": 0.78,
         "safe_range_max": 0.82,
-        "description": "镍含量控制精度（以 NCM811 为例）"
+        "description": "镍含量控制精度（以 NCM811 为例）",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_raw_rm_lbp_salt_amount",
@@ -526,7 +550,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_raw_rm_lbp_naoh_amount",
@@ -538,7 +563,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_raw_rm_lbp_nh3_amount",
@@ -550,7 +576,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_product_prod_lbp_precursor_amount",
@@ -562,7 +589,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_product_prod_lbp_filtrate_amount",
@@ -574,7 +602,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_energy_electricity_amount",
@@ -586,7 +615,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_energy_steam_amount",
@@ -598,7 +628,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "lbp_energy_fuel_gas_amount",
@@ -610,7 +641,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1241,6 +1273,20 @@
         "parent_stage_code": "LBP-WASH-FILTER",
         "equipment_class": null,
         "process_code": "li_precursor"
+      },
+      {
+        "node_id": "li_precursor-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 560,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "LBP-PREP",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "li_precursor"
       }
     ],
     "graph_edges": [
@@ -1331,6 +1377,14 @@
         "edge_type": "material",
         "medium": "溢流母液回用",
         "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "li_precursore-u01-lbp-r101",
+        "from_node": "li_precursor-u01",
+        "to_node": "lbp-r101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
+        "is_feedback_loop": 0
       }
     ],
     "node_metrics": [
@@ -1446,6 +1500,54 @@
         "node_id": "lbp-s02",
         "field_code": "lbp_prod_na_residual",
         "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-f01",
+        "field_code": "lbp_raw_rm_lbp_salt_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-f02",
+        "field_code": "lbp_raw_rm_lbp_naoh_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-f03",
+        "field_code": "lbp_raw_rm_lbp_nh3_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-s01",
+        "field_code": "lbp_product_prod_lbp_precursor_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-s02",
+        "field_code": "lbp_product_prod_lbp_filtrate_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "li_precursor-u01",
+        "field_code": "lbp_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "li_precursor-u01",
+        "field_code": "lbp_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "li_precursor-u01",
+        "field_code": "lbp_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1616,5 +1718,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:74415309631d0a0f41f659dc5f1c790f357342c82b3025a1d41e26fe04d03002"
+  "sha256": "semantic-sha256:v1:pack.content:628276a07ca2634ac52bf627b34e2330a546e6428f3cd82535533c2e1976e4e0"
 }

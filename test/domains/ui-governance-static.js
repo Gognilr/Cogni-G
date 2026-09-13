@@ -8,10 +8,18 @@ async function runUiGovernanceStatic({
   section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
 }) {
   // ── FEAT01 旗舰版特性清单不得漏键 ──────────────────────────────────────────
-  // 背景：渲染层门控语义是「无证=全显；有证=按 features 白名单」(app.js:featureVisible)。
-  // 于是 make-license.js 里那份手工维护的"旗舰版全功能"清单只要漏一个键，对应入口就在
-  // 旗舰授权下**静默消失且零报错**——V5.1 G1 的 econ.advanced/scaleup/doe 三键就这么漏过，
-  // 「工艺推演中心」「DOE 中心」「经济中心进阶 Tab」被关掉且反复复现。此段做交叉核对。
+  // 背景：许可特性键有**两条彼此独立的消费路径**，漏键的症状完全不同：
+  //   · 渲染层（index.html 的 data-feature / featureVisible()）——语义是
+  //     「无证=全显；有证=按 features 白名单」(app.js:featureVisible)，漏键表现为
+  //     **入口静默消失且零报错**。V5.1 G1 的 econ.advanced/scaleup/doe 三键就这么漏过，
+  //     「工艺推演中心」「DOE 中心」「经济中心进阶 Tab」被关掉且反复复现。
+  //   · 主进程（licenseService.requireFeature / requireFeatureIfLicensed）——硬边界，
+  //     漏键表现为**入口还在、一点就报 FEATURE_NOT_LICENSED**。
+  //
+  // ⚠ V6.7 J1：本段原先**只扫渲染层**，而渲染层实际只消费 1 个键（scaleup）、主进程消费 10 个。
+  //   于是"只在主进程硬挡"的键这道门结构性看不见——graph.retire 漏登记一直活到 2026-09-12
+  //   首客验收前排查许可证签发链时才被发现。**门必须守"清单覆盖全部在用键"这个能力，
+  //   而不是守"渲染层那一种实现"**，故扫描面扩到主进程。
   section('FEAT01 旗舰版许可证特性清单完整性（防新增功能键漏登记）');
   {
     const fsx = require('fs');
@@ -20,9 +28,10 @@ async function runUiGovernanceStatic({
     const mlSrc = pathx.join(repoRoot, 'scripts/make-license.js');
     const htmlPath = pathx.join(repoRoot, 'src/renderer/index.html');
     const appPath = pathx.join(repoRoot, 'src/renderer/app.js');
+    const srcRoot = pathx.join(repoRoot, 'src');
 
     if (!fsx.existsSync(mlSrc) || !fsx.existsSync(htmlPath) || !fsx.existsSync(appPath)) {
-      for (let _i = 0; _i < 2; _i++) skip('FEAT01 依赖文件缺失');
+      for (let _i = 0; _i < 3; _i++) skip('FEAT01 依赖文件缺失');
     } else {
       // 旗舰清单：截 LICENSE_CONFIG.features 数组字面量内的字符串
       const mlTxt = fsx.readFileSync(mlSrc, 'utf8');
@@ -31,27 +40,56 @@ async function runUiGovernanceStatic({
         featBlock ? (featBlock[1].match(/'([^']+)'/g) || []).map((s) => s.slice(1, -1)) : []
       );
 
-      // 渲染层实际消费的键：index.html 的 data-feature + app.js/pages 的 featureVisible('x')
-      const used = new Set();
-      for (const m of fsx.readFileSync(htmlPath, 'utf8').matchAll(/data-feature="([^"]+)"/g)) used.add(m[1]);
+      // ① 渲染层消费的键：index.html 的 data-feature + app.js/pages 的 featureVisible('x')
+      const usedRenderer = new Set();
+      for (const m of fsx.readFileSync(htmlPath, 'utf8').matchAll(/data-feature="([^"]+)"/g)) usedRenderer.add(m[1]);
       const scanDirs = [appPath, ...fsx.readdirSync(pathx.join(repoRoot, 'src/renderer/pages'))
         .filter((f) => f.endsWith('.js')).map((f) => pathx.join(repoRoot, 'src/renderer/pages', f))];
       for (const f of scanDirs) {
-        for (const m of fsx.readFileSync(f, 'utf8').matchAll(/featureVisible\(\s*'([^']+)'\s*\)/g)) used.add(m[1]);
+        for (const m of fsx.readFileSync(f, 'utf8').matchAll(/featureVisible\(\s*'([^']+)'\s*\)/g)) usedRenderer.add(m[1]);
+      }
+
+      // ② 主进程消费的键：src/ 下全部 .ts 的 requireFeature('x') / requireFeatureIfLicensed('x')。
+      //    正则要求方法名后紧跟 `(` 加引号，所以 license-service.ts 里的**函数定义**
+      //    （`requireFeature(feature: LicenseFeature)`）不会被误收进来。
+      const tsFiles = [];
+      (function walk(dir) {
+        for (const entry of fsx.readdirSync(dir, { withFileTypes: true })) {
+          const full = pathx.join(dir, entry.name);
+          if (entry.isDirectory()) { if (entry.name !== 'node_modules') walk(full); }
+          else if (entry.name.endsWith('.ts')) tsFiles.push(full);
+        }
+      })(srcRoot);
+      const usedMain = new Set();
+      for (const f of tsFiles) {
+        for (const m of fsx.readFileSync(f, 'utf8').matchAll(/requireFeature(?:IfLicensed)?\(\s*'([^']+)'/g)) usedMain.add(m[1]);
       }
 
       await t('FEAT01-1 渲染层用到的每个功能键都在旗舰版清单内', async () => {
         assert(flagship.size > 0, 'make-license.js 的 features 清单解析为空——正则或文件结构变了');
-        assert(used.size > 0, '未从渲染层解析出任何功能键——扫描逻辑失效（避免空集假绿）');
-        const missing = [...used].filter((k) => !flagship.has(k));
+        assert(usedRenderer.size > 0, '未从渲染层解析出任何功能键——扫描逻辑失效（避免空集假绿）');
+        const missing = [...usedRenderer].filter((k) => !flagship.has(k));
         assert(missing.length === 0,
-          `旗舰版清单漏键 ${missing.join(', ')} → 这些入口在旗舰授权下会静默消失。`
+          `旗舰版清单漏键 ${missing.join(', ')} → 这些入口在旗舰授权下会【静默消失】。`
           + `请补进 scripts/make-license.js 的 LICENSE_CONFIG.features`);
       });
 
-      await t('FEAT01-2 三个历史漏登记键必须在清单内（回归钉）', async () => {
-        for (const k of ['econ.advanced', 'scaleup', 'doe']) {
-          assert(flagship.has(k), `'${k}' 不在旗舰清单——这正是"菜单又没了"的根因`);
+      await t('FEAT01-1b 主进程 requireFeature 用到的每个功能键都在旗舰版清单内', async () => {
+        assert(flagship.size > 0, 'make-license.js 的 features 清单解析为空——正则或文件结构变了');
+        // 空集假绿防线：主进程实测消费 10 个键，扫出的数量塌到个位数说明遍历或正则退化了。
+        assert(usedMain.size >= 8,
+          `只从主进程解析出 ${usedMain.size} 个功能键（应 ≥8）——扫描逻辑失效，`
+          + `本段会变成恒真断言。检查 src/ 遍历与 requireFeature 正则`);
+        const missing = [...usedMain].filter((k) => !flagship.has(k));
+        assert(missing.length === 0,
+          `旗舰版清单漏键 ${missing.join(', ')} → 这些功能在旗舰授权下入口还在、`
+          + `但一点就报 FEATURE_NOT_LICENSED。请补进 scripts/make-license.js 的 LICENSE_CONFIG.features`);
+      });
+
+      await t('FEAT01-2 四个历史漏登记键必须在清单内（回归钉）', async () => {
+        // 前三个来自 V5.1 G1（渲染层显隐），graph.retire 来自 V6.7 J1（主进程硬挡）。
+        for (const k of ['econ.advanced', 'scaleup', 'doe', 'graph.retire']) {
+          assert(flagship.has(k), `'${k}' 不在旗舰清单——这正是"菜单又没了"/"一点就报未授权"的根因`);
         }
       });
     }

@@ -145,15 +145,33 @@ export function writeImportReceipt(input: ImportReceiptInput, database?: Databas
   const d = db(database);
   // v48 之前的老库没有声明两列：列缺席时退化为不写（迁移到位后新导入自然带上），
   // 绝不因 schema 落后而让导入整条链路失败。
-  const hasDeclCols = (d.prepare('PRAGMA table_info(historian_import_batches)').all() as Array<{ name: string }>)
-    .some(c => c.name === 'source_declared_by');
+  const batchColumns = (d.prepare('PRAGMA table_info(historian_import_batches)').all() as Array<{ name: string }>)
+    .map(c => c.name);
+  const hasDeclCols = batchColumns.includes('source_declared_by');
 
+  // ── V6.7 J14：写出这批数据的血缘来源 ──────────────────────────────────
+  //
+  // `data_origin` 列的默认值是 `LEGACY_EXISTING`（来源不明的历史遗留）。本函数是
+  // **真实导入回执的唯一创建入口**，此前从不写这一列，于是每一批经完整治理链
+  // （来源档案 + 表头强指纹 + 已审批映射版本 + 回执 + 文件 SHA256）进来的数据，
+  // 都被标成了证据最少的那一类——这是最严重的血缘错误：把最可信的说成最不可信的。
+  //
+  // 首客验收真机实测：导入 3478 个样本点后，批次与样本的 data_origin 全是
+  // LEGACY_EXISTING；全库 7 张带该列且非空的表，**没有一张被正确写过**。
+  //
+  // 老库没有这一列时退化为不写（与上面 source_declared 两列同一口径）：
+  // 绝不因 schema 落后而让导入整条链路失败。
+  const hasOriginCol = batchColumns.includes('data_origin');
+
+  const originCol = hasOriginCol ? ', data_origin' : '';
+  const originVal = hasOriginCol ? ', ?' : '';
+  const originArgs = hasOriginCol ? [IMPORT_DATA_ORIGIN] : [];
   const info = hasDeclCols
     ? d.prepare(`
         INSERT INTO historian_import_batches
           (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code, template_id, template_name,
-           source_declared_by, source_declared_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           source_declared_by, source_declared_at${originCol})
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${originVal})
       `).run(
       fileName, sha, rowCount,
       input.timeFrom ?? null, input.timeTo ?? null,
@@ -162,11 +180,12 @@ export function writeImportReceipt(input: ImportReceiptInput, database?: Databas
       input.templateId ?? null,
       input.templateName ?? null,
       declaration.declaredBy, declaration.declaredAt,
+      ...originArgs,
     )
     : d.prepare(`
         INSERT INTO historian_import_batches
-          (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code, template_id, template_name)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code, template_id, template_name${originCol})
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${originVal})
       `).run(
       fileName, sha, rowCount,
       input.timeFrom ?? null, input.timeTo ?? null,
@@ -174,9 +193,18 @@ export function writeImportReceipt(input: ImportReceiptInput, database?: Databas
       input.processCode ?? null,
       input.templateId ?? null,
       input.templateName ?? null,
+      ...originArgs,
     );
   return Number(info.lastInsertRowid);
 }
+
+/**
+ * V6.7 J14：真实导入通道的血缘来源标记。
+ *
+ * 取值域见 `src/renderer/human-labels.js` 的 `dataOrigin` 枚举：
+ * `IMPORTED: '导入数据'` 早就定义好了，只是从来没有写入方用过它。
+ */
+export const IMPORT_DATA_ORIGIN = 'IMPORTED';
 
 // ── 聚合级血缘（全局裁定 4）────────────────────────────────────────────────
 

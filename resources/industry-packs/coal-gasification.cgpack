@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "coal_gasification",
-    "created_at": "2026-08-07T14:44:13.394Z"
+    "created_at": "2026-09-13T09:42:08.369Z"
   },
   "payload": {
     "equipment_classes": [
@@ -103,6 +103,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-CG-COAL",
+        "graph_node_code": "F-01",
         "material_name": "原料煤",
         "material_category": "固体原料",
         "default_unit": "t",
@@ -132,6 +133,7 @@
       },
       {
         "material_code": "RM-CG-O2",
+        "graph_node_code": "F-02",
         "material_name": "氧气",
         "material_category": "气体原料",
         "default_unit": "Nm³",
@@ -157,6 +159,7 @@
     "product_defs": [
       {
         "product_code": "PROD-CG-SYNGAS",
+        "graph_node_code": "S-01",
         "product_name": "合成气",
         "product_type": "product",
         "default_unit": "Nm³",
@@ -185,6 +188,7 @@
       },
       {
         "product_code": "PROD-CG-SLAG",
+        "graph_node_code": "S-02",
         "product_name": "灰渣",
         "product_type": "intermediate",
         "default_unit": "t",
@@ -216,7 +220,8 @@
         "sensitivity_level": "critical",
         "safe_range_min": 1200,
         "safe_range_max": 1500,
-        "description": "气化炉操作温度，决定碳转化率与灰渣熔融状态"
+        "description": "气化炉操作温度，决定碳转化率与灰渣熔融状态",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_gasifier_pressure",
@@ -227,7 +232,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 3,
         "safe_range_max": 8,
-        "description": "气化炉操作压力"
+        "description": "气化炉操作压力",
+        "is_steady_key": 1
       },
       {
         "field_code": "cg_o2_coal_ratio",
@@ -238,7 +244,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0.5,
         "safe_range_max": 0.9,
-        "description": "氧气与煤质量比，控制气化温度与组成"
+        "description": "氧气与煤质量比，控制气化温度与组成",
+        "is_steady_key": 1
       },
       {
         "field_code": "cg_steam_coal_ratio",
@@ -249,7 +256,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.1,
         "safe_range_max": 0.5,
-        "description": "蒸汽与煤比，调节 H2/CO 比"
+        "description": "蒸汽与煤比，调节 H2/CO 比",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_syngas_co_h2",
@@ -260,7 +268,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.8,
         "safe_range_max": 2,
-        "description": "合成气 CO 与 H2 摩尔比"
+        "description": "合成气 CO 与 H2 摩尔比",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_carbon_conversion",
@@ -271,7 +280,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 95,
         "safe_range_max": 99.5,
-        "description": "煤碳转化率"
+        "description": "煤碳转化率",
+        "is_steady_key": 1
       },
       {
         "field_code": "cg_cold_gas_efficiency",
@@ -282,7 +292,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 70,
         "safe_range_max": 85,
-        "description": "冷煤气效率（合成气化学能/煤化学能）"
+        "description": "冷煤气效率（合成气化学能/煤化学能）",
+        "is_steady_key": 1
       },
       {
         "field_code": "cg_quench_water_ph",
@@ -293,7 +304,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 6,
         "safe_range_max": 9,
-        "description": "激冷水酸碱度（监控腐蚀）"
+        "description": "激冷水酸碱度（监控腐蚀）",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_shift_co_conv",
@@ -304,7 +316,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 80,
         "safe_range_max": 98,
-        "description": "CO 变换反应转化率"
+        "description": "CO 变换反应转化率",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_shift_outlet_temp",
@@ -315,7 +328,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 200,
         "safe_range_max": 400,
-        "description": "CO 变换反应器出口温度"
+        "description": "CO 变换反应器出口温度",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_rm_coal_ash",
@@ -326,7 +340,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 5,
         "safe_range_max": 25,
-        "description": "原料煤灰分"
+        "description": "原料煤灰分",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_rm_coal_calorific",
@@ -337,7 +352,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 18,
         "safe_range_max": 30,
-        "description": "原料煤低位发热量"
+        "description": "原料煤低位发热量",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_rm_coal_moisture",
@@ -348,7 +364,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 5,
         "safe_range_max": 30,
-        "description": "原料煤水分含量"
+        "description": "原料煤水分含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_rm_coal_volatile",
@@ -359,7 +376,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 20,
         "safe_range_max": 40,
-        "description": "原料煤挥发分"
+        "description": "原料煤挥发分",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_rm_coal_slurry_conc",
@@ -370,7 +388,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 58,
         "safe_range_max": 68,
-        "description": "水煤浆固体浓度（湿法）"
+        "description": "水煤浆固体浓度（湿法）",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_rm_o2_purity",
@@ -381,7 +400,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 95,
         "safe_range_max": 99.6,
-        "description": "气化用氧气纯度"
+        "description": "气化用氧气纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_prod_syngas_co",
@@ -392,7 +412,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 30,
         "safe_range_max": 60,
-        "description": "合成气 CO 含量"
+        "description": "合成气 CO 含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_prod_syngas_h2",
@@ -403,7 +424,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 25,
         "safe_range_max": 45,
-        "description": "合成气 H2 含量"
+        "description": "合成气 H2 含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_prod_syngas_co2",
@@ -414,7 +436,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 5,
         "safe_range_max": 20,
-        "description": "合成气 CO2 含量"
+        "description": "合成气 CO2 含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_prod_slag_carbon",
@@ -425,7 +448,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0,
         "safe_range_max": 5,
-        "description": "气化灰渣残碳含量"
+        "description": "气化灰渣残碳含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_raw_rm_cg_coal_amount",
@@ -437,7 +461,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_raw_rm_cg_o2_amount",
@@ -449,7 +474,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_product_prod_cg_syngas_amount",
@@ -461,7 +487,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_product_prod_cg_slag_amount",
@@ -473,7 +500,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_energy_electricity_amount",
@@ -485,7 +513,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_energy_steam_amount",
@@ -497,7 +526,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "cg_energy_fuel_gas_amount",
@@ -509,7 +539,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1121,6 +1152,20 @@
         "parent_stage_code": "CG-COOL-QUENCH",
         "equipment_class": null,
         "process_code": "coal_gasification"
+      },
+      {
+        "node_id": "coal_gasification-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 640,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "CG-GASIFY",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "coal_gasification"
       }
     ],
     "graph_edges": [
@@ -1202,6 +1247,14 @@
         "to_node": "cg-s01",
         "edge_type": "material",
         "medium": "合成气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "coal_gasificatione-u01-cg-r101",
+        "from_node": "coal_gasification-u01",
+        "to_node": "cg-r101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
         "is_feedback_loop": 0
       }
     ],
@@ -1324,6 +1377,48 @@
         "node_id": "cg-s02",
         "field_code": "cg_prod_slag_carbon",
         "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-f01",
+        "field_code": "cg_raw_rm_cg_coal_amount",
+        "sort_order": 6,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-f02",
+        "field_code": "cg_raw_rm_cg_o2_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-s01",
+        "field_code": "cg_product_prod_cg_syngas_amount",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-s02",
+        "field_code": "cg_product_prod_cg_slag_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "coal_gasification-u01",
+        "field_code": "cg_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "coal_gasification-u01",
+        "field_code": "cg_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "coal_gasification-u01",
+        "field_code": "cg_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1482,5 +1577,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:24e7d06ff4444645bfde825dfc50b363ef3c004798bbd7d8a979b11a97be4a65"
+  "sha256": "semantic-sha256:v1:pack.content:14a1895d4e03a3009f47837972819ba7babb6c9decdd88bb26f5acc4591e5b77"
 }

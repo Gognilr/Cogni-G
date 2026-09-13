@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "fermentation",
-    "created_at": "2026-08-07T14:44:13.403Z"
+    "created_at": "2026-09-13T09:42:08.377Z"
   },
   "payload": {
     "equipment_classes": [
@@ -131,6 +131,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-FERM-CARBON",
+        "graph_node_code": "F-01",
         "material_name": "碳源（葡萄糖/糖蜜）",
         "material_category": "液体原料",
         "default_unit": "t",
@@ -154,6 +155,7 @@
       },
       {
         "material_code": "RM-FERM-NITROGEN",
+        "graph_node_code": "F-01",
         "material_name": "氮源（硫酸铵/酵母粉）",
         "material_category": "固体原料",
         "default_unit": "kg",
@@ -179,6 +181,7 @@
     "product_defs": [
       {
         "product_code": "PROD-FERM-PRODUCT",
+        "graph_node_code": "S-01",
         "product_name": "发酵产品（氨基酸/有机酸/酶制剂/抗生素）",
         "product_type": "product",
         "default_unit": "t",
@@ -213,6 +216,7 @@
       },
       {
         "product_code": "PROD-FERM-BIOMASS",
+        "graph_node_code": "S-02",
         "product_name": "菌体",
         "product_type": "intermediate",
         "default_unit": "kg",
@@ -244,7 +248,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 28,
         "safe_range_max": 37,
-        "description": "发酵罐培养温度，菌种最适生长温度窗口"
+        "description": "发酵罐培养温度，菌种最适生长温度窗口",
+        "is_steady_key": 1
       },
       {
         "field_code": "ferm_ph",
@@ -255,7 +260,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 5.5,
         "safe_range_max": 7.5,
-        "description": "发酵液 pH，影响菌种代谢与产物稳定性"
+        "description": "发酵液 pH，影响菌种代谢与产物稳定性",
+        "is_steady_key": 1
       },
       {
         "field_code": "ferm_do",
@@ -266,7 +272,8 @@
         "sensitivity_level": "critical",
         "safe_range_min": 20,
         "safe_range_max": 60,
-        "description": "溶解氧饱和度，好氧发酵核心控制参数"
+        "description": "溶解氧饱和度，好氧发酵核心控制参数",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_agitation",
@@ -277,7 +284,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 500,
         "safe_range_max": 5000,
-        "description": "搅拌功率密度，影响氧传质与菌体分散"
+        "description": "搅拌功率密度，影响氧传质与菌体分散",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_aeration",
@@ -288,7 +296,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.3,
         "safe_range_max": 2,
-        "description": "体积通气比（体积空气/体积培养液/分钟）"
+        "description": "体积通气比（体积空气/体积培养液/分钟）",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_feed_rate",
@@ -299,7 +308,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 15,
-        "description": "碳源补料速率（Fed-batch），防止底物抑制"
+        "description": "碳源补料速率（Fed-batch），防止底物抑制",
+        "is_steady_key": 1
       },
       {
         "field_code": "ferm_pressure",
@@ -310,7 +320,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0.03,
         "safe_range_max": 0.1,
-        "description": "发酵罐正压（维持无菌环境）"
+        "description": "发酵罐正压（维持无菌环境）",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_rm_glucose_conc",
@@ -321,7 +332,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 400,
         "safe_range_max": 700,
-        "description": "补料葡萄糖/糖蜜浓度"
+        "description": "补料葡萄糖/糖蜜浓度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_rm_nitrogen_source",
@@ -332,7 +344,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 5,
         "safe_range_max": 30,
-        "description": "硫酸铵/酵母粉等氮源浓度"
+        "description": "硫酸铵/酵母粉等氮源浓度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_rm_sterility",
@@ -343,7 +356,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 15,
         "safe_range_max": 30,
-        "description": "灭菌效果（121℃等效时间 F₀）"
+        "description": "灭菌效果（121℃等效时间 F₀）",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_prod_titer",
@@ -354,7 +368,8 @@
         "sensitivity_level": "critical",
         "safe_range_min": 0.5,
         "safe_range_max": 200,
-        "description": "产物浓度/效价，核心产出指标"
+        "description": "产物浓度/效价，核心产出指标",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_prod_purity",
@@ -365,7 +380,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 95,
         "safe_range_max": 99.9,
-        "description": "精制后产品纯度"
+        "description": "精制后产品纯度",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_prod_cell_density",
@@ -376,7 +392,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 10,
         "safe_range_max": 200,
-        "description": "发酵终点菌体光密度 OD600"
+        "description": "发酵终点菌体光密度 OD600",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_prod_yield",
@@ -387,7 +404,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.1,
         "safe_range_max": 0.5,
-        "description": "产物/底物质量转化率"
+        "description": "产物/底物质量转化率",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_raw_rm_ferm_carbon_amount",
@@ -399,7 +417,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_raw_rm_ferm_nitrogen_amount",
@@ -411,7 +430,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_product_prod_ferm_product_amount",
@@ -423,7 +443,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_product_prod_ferm_biomass_amount",
@@ -435,7 +456,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_energy_electricity_amount",
@@ -447,7 +469,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_energy_steam_amount",
@@ -459,7 +482,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "ferm_energy_fuel_gas_amount",
@@ -471,7 +495,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1039,6 +1064,20 @@
         "parent_stage_code": "FERM-DSP-HARVEST",
         "equipment_class": null,
         "process_code": "fermentation"
+      },
+      {
+        "node_id": "fermentation-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 540,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "FERM-PREP",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "fermentation"
       }
     ],
     "graph_edges": [
@@ -1112,6 +1151,14 @@
         "to_node": "ferm-s01",
         "edge_type": "material",
         "medium": "精制产品",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fermentatione-u01-ferm-r001",
+        "from_node": "fermentation-u01",
+        "to_node": "ferm-r001",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
         "is_feedback_loop": 0
       }
     ],
@@ -1198,6 +1245,48 @@
         "node_id": "ferm-s01",
         "field_code": "ferm_prod_purity",
         "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-f01",
+        "field_code": "ferm_raw_rm_ferm_carbon_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-f01",
+        "field_code": "ferm_raw_rm_ferm_nitrogen_amount",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-s01",
+        "field_code": "ferm_product_prod_ferm_product_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-s02",
+        "field_code": "ferm_product_prod_ferm_biomass_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fermentation-u01",
+        "field_code": "ferm_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fermentation-u01",
+        "field_code": "ferm_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fermentation-u01",
+        "field_code": "ferm_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1356,5 +1445,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:09b2156786ad19ff0e190f90e093814d9f2cb25a41d181f32398661d9f9ffaef"
+  "sha256": "semantic-sha256:v1:pack.content:3782fa64491e4923c18fb4100fab1c097389dbd18f05d2b60d5ffe2c6898f9e3"
 }

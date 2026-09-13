@@ -26,6 +26,7 @@ import {
   DEFAULT_IMPORT_MAX_ROWS,
   parseCsvText,
   readFileWithSha,
+  decodeTextBuffer,
   validateTableSchema,
 } from './shared';
 
@@ -41,8 +42,10 @@ export class CsvFileAdapter implements FileAdapter {
     const requestedRows = parseInt(String(options?.maxRows ?? DEFAULT_IMPORT_MAX_ROWS), 10);
     const maxRows = requestedRows > 0 ? Math.min(requestedRows, DEFAULT_IMPORT_MAX_ROWS) : DEFAULT_IMPORT_MAX_ROWS;
     const { buffer, sha256 } = readFileWithSha(filePath);
-    let text = buffer.toString('utf8');
-    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    // J15：不硬解 UTF-8。国内 DCS 导出多为 GBK，硬解会把中文位号变成乱码，
+    // 一路走到映射阶段才以"未映射"的面目出现，人无从判断是编码问题。
+    const decoded = decodeTextBuffer(buffer);
+    const text = decoded.text;
     const { rows, truncated } = parseCsvText(text, maxRows);
     const headerRowIndex = 0;
     const { header, dataRowCount } = buildHeaderMeta(rows, headerRowIndex);
@@ -57,6 +60,9 @@ export class CsvFileAdapter implements FileAdapter {
       dataRowCount,
       totalRowsHint: truncated ? null : rows.length,
       truncated,
+      // J15：把实际采用的编码回报出去——换了编码必须让人知道并能核对，不静默。
+      encoding: decoded.encoding,
+      encodingLossy: decoded.lossy,
       sheetName: null,
     };
   }

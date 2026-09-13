@@ -1098,10 +1098,28 @@ tr:hover td { background: var(--bg-hover); }
 .tabs { display: flex; gap: 0; border-bottom: 1px solid var(--border); margin-bottom: 16px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .tab { padding: 8px 16px; cursor: pointer; font-size: calc(12px * var(--font-scale)); color: var(--text-secondary); border-bottom: 2px solid transparent; transition: all 0.15s; flex-shrink: 0; white-space: nowrap; }
 .tab:hover { color: var(--text-primary); }
-.tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);   /* V6.7 I1：见上方 pm-tab 处注释 */
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  font-weight: 600;
+}
+.tab:hover:not(.active) { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 
 /* gw-tabs：ui-components.gwTabs 统一 Tab（复用 .tabs/.tab 令牌，补 <button> 语义 + 徽标） */
 .gw-tabs > .tab { background: none; border: none; border-bottom: 2px solid transparent; font-family: inherit; font-weight: 500; }
+/* V6.7 I1：上一行的 `.gw-tabs > .tab`（0,2,0）与 `.tab.active`（0,2,0）**特异性相同**，
+   而它写在后面 → 后者的 `border-bottom-color: var(--accent)` 被它的 `transparent` 覆盖。
+   真机实测：驾驶舱场景页签选中态 `border-bottom-width=2px` 但 `color=rgba(0,0,0,0)`——
+   **下划线一直是透明的，等于从来没画出来过**（这是本轮新门顺带查出的既存缺陷，
+   不是 I1 改动引入的）。底色与下划线都必须在这里显式放行。 */
+.gw-tabs > .tab.active {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.gw-tabs > .tab:hover:not(.active) { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .gw-tabs > .tab[disabled] { opacity: 0.45; cursor: not-allowed; }
 .gw-tabs > .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 4px 4px 0 0; }
 .gw-tabs-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--bg-tertiary); color: var(--text-secondary); font-size: 0.85em; font-variant-numeric: tabular-nums; }
@@ -1299,11 +1317,34 @@ tr:hover td { background: var(--bg-hover); }
   white-space: nowrap;
 }
 .pm-tab-btn:hover { color: var(--text-primary); }
+/* ══ V6.7 I1：页签选中态必须有**背景**差异 ══════════════════════════════════
+   负责人 2026-09-12：「模型治理里我选了顶部页签，看不出是选的哪个？没有选中背景变化」。
+   真机取证（docs/V6.7/取证/I1-页签选中态真机取证.json）实测：四套页签的选中态一直是
+   「文字变主色 + 2px 下划线」，**背景恒为 rgba(0,0,0,0)**，暗浅两个主题都一样。
+   下划线本身是画出来的（实测 2px 主色，我原先怀疑被内联 flex-wrap 破坏，实测证明没有）——
+   问题是十几个页签横排、字号偏小时，一条 2px 细线不足以一眼定位。
+   修法是**补背景这一个通道**，文字色与下划线原样保留（不是替换）：
+   三个独立通道（底色 / 文字色 / 下划线）同时指向同一项，色觉障碍与低对比屏下也站得住。
+   底色用 --accent-translucent（暗浅两套都有定义，随主题走）。 */
+/* ══ V6.7 I1 修正（负责人 2026-09-12 复看）：「怎么看是灰色的，别的都是蓝色、淡蓝色」 ══
+   第一版我把悬停写成 `background: var(--bg-hover)` —— 那是**弹层/下拉的实心抬升色**
+   （暗色 #252936 = rgb(37,41,54)，蓝红差只有 17，肉眼就是灰块），不是悬停反馈色，用错了令牌。
+   侧边栏菜单的既有约定是：悬停＝极弱叠加、选中＝主色淡底 + 主色文字 + 主色边条。
+   现在页签统一到**同一个主色家族，全程不出现中性灰**：
+     · 悬停（未选）＝ 主色 9%   暗色合成 rgb(22,31,48)   / 浅色 rgb(218,227,228)
+     · 选中         ＝ 主色 22%  暗色合成 rgb(27,45,76)   / 浅色 rgb(187,214,225)
+   第一版选中用的 15% 在近黑底上合成后蓝红差只有 37，偏灰；提到 22% 后是 49，明确是蓝。
+   写法用 `color-mix(… var(--accent) N% …)`：它在**用它的那个元素**上解析 var()，
+   浅色主题自动取到 #0288d1，不需要在两个主题块各写一份（那条规矩只约束自定义属性声明）。 */
+.pm-tab-btn:hover { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .pm-tab-btn.pm-tab-active {
   color: var(--accent);
   border-bottom-color: var(--accent);
-  font-weight: 500;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  font-weight: 600;
 }
+.pm-tab-btn.pm-tab-active:hover { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 
 /* .btn-xs 已在上方按钮区统一定义（P4 去重，2026-06-27） */
 
@@ -3598,7 +3639,14 @@ html[lang="en"] .sidebar-brand-text {
 .audit-tabs { display: flex; border-bottom: 2px solid var(--border); margin-bottom: 16px; gap: 0; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .audit-tab { padding: 8px 16px; font-size: calc(12px * var(--font-scale)); cursor: pointer; color: var(--text-secondary); border-bottom: 2px solid transparent; margin-bottom: -2px; font-weight: 400; transition: color 0.15s; flex-shrink: 0; white-space: nowrap; }
 .audit-tab:hover { color: var(--text-primary); }
-.audit-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.audit-tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);   /* V6.7 I1：见上方 pm-tab 处注释 */
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  font-weight: 600;
+}
+.audit-tab:hover:not(.active) { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .audit-tab-content { animation: fadeIn 0.15s ease; }
 @keyframes fadeIn { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:translateY(0); } }
 .audit-pagination { display: flex; align-items: center; gap: 8px; padding: 12px 0 4px; border-top: 1px solid var(--border); margin-top: 8px; }

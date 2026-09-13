@@ -160,7 +160,7 @@ export function normalizeMappingUnit(value: string | null | undefined): string {
     .replace(/²/g, '2').replace(/³/g, '3');
 }
 
-function mappingSignature(mapping: GovernedMappingSnapshotEntry): string {
+function mappingSignature(mapping: GovernedMappingSnapshotEntry, withPolicy: boolean): string {
   const signature: Record<string, unknown> = {
     field_code: mapping.field_code,
     scale_factor: mapping.scale_factor,
@@ -170,11 +170,42 @@ function mappingSignature(mapping: GovernedMappingSnapshotEntry): string {
   };
   // 旧 v61 快照没有 I3 策略字段时保持旧 hash；新 revision 一旦携带策略字段，
   // 则把它们纳入影响范围和快照签名，避免只改来源优先级却不触发失效传播。
-  if (mapping.authority_rank !== undefined || mapping.substitution_order !== undefined) {
+  if (withPolicy) {
     signature.authority_rank = mapping.authority_rank ?? 1000;
     signature.substitution_order = mapping.substitution_order ?? 0;
   }
   return stableMappingJson(signature);
+}
+
+/**
+ * V6.7 K12：**成对**判断要不要把 I3 策略字段纳入签名。
+ *
+ * 原实现按**单侧**是否携带策略字段决定签名形状，于是同一条映射在两条路径上会得到
+ * 不同的签名：
+ *   · 影响预览（`mapping-revision-service.previewRevisionImpact`）的归一化**不带**
+ *     `authority_rank` / `substitution_order` ⇒ 5 字段签名；
+ *   · 实际发布（`source-profile-service.publishMappingRevision`）的归一化**带**它们 ⇒ 7 字段；
+ *   · 而库里读出的 `before` 带这两列 ⇒ 7 字段。
+ * 结果：一条相对当前版本**完全没变**的映射，预览侧判"变了"、发布侧判"没变"，
+ * 两边算出的 `changed_raw_tags` 不同 ⇒ `impact_scope_sha256` 不同 ⇒
+ * 发布被自己的预览拒掉，提示「影响预览已变化，请刷新影响范围后重新审批」——
+ * 而刷新多少次都没用，因为分歧不在数据、在算法。
+ *
+ * 首客验收实测：20 条待发布映射里有 2 条（`CI-3001`/`CI-3002`，其字段在字典里单位为空、
+ * 前后都是 null）恰好没变，发布就永远失败。此前一直没暴露，是因为首次发布时 `prior` 为空，
+ * 两侧都判"全部新增"、恰好一致；只有"以当前版本为基础增量编辑"才会出现未变化行。
+ *
+ * 修法不是让两个调用方各自记得对齐——那迟早再分家——而是让**比较函数自己**决定口径：
+ * 任一侧携带策略字段就两侧都纳入（缺的一侧按发布时实际写入的默认值 1000/0 计），
+ * 两侧都不带才退回旧的 5 字段形状（老快照对老快照，hash 不变）。
+ */
+function mappingPairChanged(
+  before: GovernedMappingSnapshotEntry,
+  after: GovernedMappingSnapshotEntry,
+): boolean {
+  const withPolicy = before.authority_rank !== undefined || before.substitution_order !== undefined
+    || after.authority_rank !== undefined || after.substitution_order !== undefined;
+  return mappingSignature(before, withPolicy) !== mappingSignature(after, withPolicy);
 }
 
 function parseJson<T>(value: string, code: string, label: string): T {
@@ -244,7 +275,7 @@ export class MappingRevisionRepository implements SourceMappingRevisionGovernanc
       .filter(tag => {
         const before = priorByTag.get(tag);
         const after = proposedByTag.get(tag);
-        return !before || !after || mappingSignature(before) !== mappingSignature(after);
+        return !before || !after || mappingPairChanged(before, after);
       })
       .sort((a, b) => a.localeCompare(b));
     const changed = new Set(changedRawTags);

@@ -10,7 +10,10 @@ import {
   setMainWindow,
   setIsQuitting,
   setIsAuthenticated,
+  getIsAuthenticated,
+  getCurrentUser,
 } from './ipc-context';
+import { startIdleLockWatcher, AUTO_LOCK_SETTING_KEY, type IdleLockReason } from './idle-lock';
 import { applySandboxRedirectAtStartup, getSharedUiPreference, setSharedUiPreference } from './sandbox-mode';
 import { makeLogger, getLogFilePath } from './logger';
 import { reportStartupFailure, StartupFailure } from './startup-failure';
@@ -482,6 +485,44 @@ app.whenReady().then(() => {
   // 且托盘与生产实例共用同一图标资源，容易让人误以为生产实例还在运行。
   // 与 bootstrap.ts 中 GZT_SMOKE=1 跳过 ML 服务启动是同一约定。
   if (process.env.GZT_SMOKE !== '1') createTray();
+
+  // V6.7 K5：空闲自动锁屏。`auto_lock_minutes` 这个设置项此前是死的——界面有、能存、
+  // 有取值校验，但全仓库无人读取。K1 放宽逐操作二次验证之后，"人离开工位"这条风险
+  // 需要由它来接住，因此这里把它接上。冒烟实例同样跳过：冒烟不登录，接了也不会触发，
+  // 但留个计时器徒增噪声。
+  if (process.env.GZT_SMOKE !== '1') {
+    startIdleLockWatcher({
+      readMinutes: () => {
+        try {
+          const { settingsRepository } = require('../repositories/settings-repository') as
+            typeof import('../repositories/settings-repository');
+          return Number(settingsRepository.get(AUTO_LOCK_SETTING_KEY));
+        } catch {
+          // 库还没就绪或读失败：按"未配置"处理，不锁。见 idle-lock.ts 对归一化的说明。
+          return 0;
+        }
+      },
+      isAuthenticated: () => getIsAuthenticated(),
+      lock: (reason: IdleLockReason) => {
+        const actor = getCurrentUser();
+        setIsAuthenticated(false);
+        mainWindow?.webContents.send('app:lock');
+        try {
+          const { auditRepository } = require('../repositories/audit-repository') as
+            typeof import('../repositories/audit-repository');
+          auditRepository.writeAuditLog({
+            action_code: 'SESSION_AUTO_LOCKED',
+            action_target_type: 'session',
+            operator_name: actor ? (actor.display_name || actor.username) : '',
+            detail_json: JSON.stringify({ reason }),
+          });
+        } catch (error) {
+          // 审计写不进去也必须已经锁上：锁屏是防护动作，不能因为留痕失败而不防护。
+          log.error(`自动锁屏审计写入失败：${(error as Error).message}`);
+        }
+      },
+    });
+  }
   const { registerAllIpcHandlers } = require('./ipc/index') as typeof import('./ipc/index');
   registerAllIpcHandlers(ctx);
 

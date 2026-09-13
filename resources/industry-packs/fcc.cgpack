@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "fcc",
-    "created_at": "2026-08-07T14:44:13.375Z"
+    "created_at": "2026-09-13T09:42:08.351Z"
   },
   "payload": {
     "equipment_classes": [
@@ -151,6 +151,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-FCC-VGO",
+        "graph_node_code": "F-01",
         "material_name": "减压蜡油 VGO",
         "material_category": "液体原料",
         "default_unit": "t",
@@ -196,6 +197,7 @@
       },
       {
         "material_code": "RM-FCC-AIR",
+        "graph_node_code": "F-02",
         "material_name": "再生主风",
         "material_category": "公用工程",
         "default_unit": "Nm³",
@@ -222,6 +224,7 @@
     "product_defs": [
       {
         "product_code": "PROD-FCC-GASOLINE",
+        "graph_node_code": "S-01",
         "product_name": "催化汽油",
         "product_type": "product",
         "default_unit": "t",
@@ -250,6 +253,7 @@
       },
       {
         "product_code": "PROD-FCC-LCO",
+        "graph_node_code": "S-02",
         "product_name": "轻循环油 LCO",
         "product_type": "product",
         "default_unit": "t",
@@ -278,6 +282,7 @@
       },
       {
         "product_code": "PROD-FCC-LPG",
+        "graph_node_code": "S-03",
         "product_name": "液化气 LPG",
         "product_type": "product",
         "default_unit": "t",
@@ -300,6 +305,7 @@
       },
       {
         "product_code": "PROD-FCC-SLURRY",
+        "graph_node_code": "S-04",
         "product_name": "油浆",
         "product_type": "intermediate",
         "default_unit": "t",
@@ -337,7 +343,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 200,
         "safe_range_max": 280,
-        "description": "原料换热器（E-101）出口预热温度，影响提升管进料雾化"
+        "description": "原料换热器（E-101）出口预热温度，影响提升管进料雾化",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_riser_outlet_temp",
@@ -348,7 +355,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 500,
         "safe_range_max": 540,
-        "description": "提升管反应器（R-101）出口温度（ROT），是裂化深度的核心控制参数"
+        "description": "提升管反应器（R-101）出口温度（ROT），是裂化深度的核心控制参数",
+        "is_steady_key": 1
       },
       {
         "field_code": "fcc_rxn_temp",
@@ -359,7 +367,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 490,
         "safe_range_max": 530,
-        "description": "反应区温度，与 ROT 联动控制产品分布"
+        "description": "反应区温度，与 ROT 联动控制产品分布",
+        "is_steady_key": 1
       },
       {
         "field_code": "fcc_cat_to_oil",
@@ -370,7 +379,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 5,
         "safe_range_max": 9,
-        "description": "催化剂循环量与进料量之比，影响转化率与焦炭产率"
+        "description": "催化剂循环量与进料量之比，影响转化率与焦炭产率",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_regen_dense_temp",
@@ -381,7 +391,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 680,
         "safe_range_max": 720,
-        "description": "再生器（RG-101）密相床层温度，决定催化剂烧焦再生程度"
+        "description": "再生器（RG-101）密相床层温度，决定催化剂烧焦再生程度",
+        "is_steady_key": 1
       },
       {
         "field_code": "fcc_main_frac_top_temp",
@@ -392,7 +403,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 90,
         "safe_range_max": 130,
-        "description": "主分馏塔（C-101）塔顶温度，控制汽油干点"
+        "description": "主分馏塔（C-101）塔顶温度，控制汽油干点",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_stab_pressure",
@@ -403,7 +415,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.8,
         "safe_range_max": 1.4,
-        "description": "吸收稳定塔（T-201）操作压力，影响液化气回收率"
+        "description": "吸收稳定塔（T-201）操作压力，影响液化气回收率",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_recycle_ratio",
@@ -414,7 +427,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0,
         "safe_range_max": 0.3,
-        "description": "油浆回炼量与新鲜进料之比"
+        "description": "油浆回炼量与新鲜进料之比",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_rm_vgo_density",
@@ -425,7 +439,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.88,
         "safe_range_max": 0.95,
-        "description": "VGO 原料20℃密度检验值"
+        "description": "VGO 原料20℃密度检验值",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_rm_vgo_ccr",
@@ -436,7 +451,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 6,
-        "description": "VGO 康氏残炭值，关联再生烧焦负荷"
+        "description": "VGO 康氏残炭值，关联再生烧焦负荷",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_rm_vgo_sulfur",
@@ -447,7 +463,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 2,
-        "description": "VGO 硫含量，影响产品硫分与烟气SOx"
+        "description": "VGO 硫含量，影响产品硫分与烟气SOx",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_rm_vgo_metal",
@@ -458,7 +475,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0,
         "safe_range_max": 30,
-        "description": "镍钒含量，毒化催化剂活性"
+        "description": "镍钒含量，毒化催化剂活性",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_rm_air_o2",
@@ -469,7 +487,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 18,
         "safe_range_max": 23,
-        "description": "再生主风氧含量"
+        "description": "再生主风氧含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_prod_gasoline_ron",
@@ -480,7 +499,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 88,
         "safe_range_max": 95,
-        "description": "催化汽油研究法辛烷值，核心产品质量指标"
+        "description": "催化汽油研究法辛烷值，核心产品质量指标",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_prod_gasoline_sulfur",
@@ -491,7 +511,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 50,
-        "description": "催化汽油硫含量，国VI排放约束"
+        "description": "催化汽油硫含量，国VI排放约束",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_prod_lco_density",
@@ -502,7 +523,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.9,
         "safe_range_max": 0.96,
-        "description": "轻循环油密度"
+        "description": "轻循环油密度",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_prod_lco_cetane",
@@ -513,7 +535,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 18,
         "safe_range_max": 30,
-        "description": "轻循环油十六烷指数"
+        "description": "轻循环油十六烷指数",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_prod_lpg_c3c4",
@@ -524,7 +547,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 90,
         "safe_range_max": 99,
-        "description": "液化气中 C3+C4 组分含量"
+        "description": "液化气中 C3+C4 组分含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_prod_slurry_density",
@@ -535,7 +559,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 1,
         "safe_range_max": 1.15,
-        "description": "主分馏塔底油浆密度"
+        "description": "主分馏塔底油浆密度",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_prod_slurry_ash",
@@ -546,7 +571,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 0,
         "safe_range_max": 0.3,
-        "description": "油浆灰分（催化剂细粉含量）"
+        "description": "油浆灰分（催化剂细粉含量）",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_raw_rm_fcc_vgo_amount",
@@ -558,7 +584,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_raw_rm_fcc_air_amount",
@@ -570,7 +597,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_product_prod_fcc_gasoline_amount",
@@ -582,7 +610,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_product_prod_fcc_lco_amount",
@@ -594,7 +623,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_product_prod_fcc_lpg_amount",
@@ -606,7 +636,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_product_prod_fcc_slurry_amount",
@@ -618,7 +649,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_energy_electricity_amount",
@@ -630,7 +662,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_energy_steam_amount",
@@ -642,7 +675,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "fcc_energy_fuel_gas_amount",
@@ -654,7 +688,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1323,6 +1358,20 @@
         "parent_stage_code": "FCC-FRAC-MAIN",
         "equipment_class": null,
         "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 620,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "FCC-RXN",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "fcc"
       }
     ],
     "graph_edges": [
@@ -1428,6 +1477,14 @@
         "to_node": "fcc-s03",
         "edge_type": "material",
         "medium": "液化气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-u01-fcc-r101",
+        "from_node": "fcc-u01",
+        "to_node": "fcc-r101",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
         "is_feedback_loop": 0
       }
     ],
@@ -1550,6 +1607,60 @@
         "node_id": "fcc-s03",
         "field_code": "fcc_prod_lpg_c3c4",
         "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-f01",
+        "field_code": "fcc_raw_rm_fcc_vgo_amount",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-f02",
+        "field_code": "fcc_raw_rm_fcc_air_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-s01",
+        "field_code": "fcc_product_prod_fcc_gasoline_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-s02",
+        "field_code": "fcc_product_prod_fcc_lco_amount",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-s03",
+        "field_code": "fcc_product_prod_fcc_lpg_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-s04",
+        "field_code": "fcc_product_prod_fcc_slurry_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-u01",
+        "field_code": "fcc_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-u01",
+        "field_code": "fcc_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-u01",
+        "field_code": "fcc_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1732,5 +1843,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:9ca004dd224a15f9a2e26d2cf87940764da23c343ca6584dcbc10f257b2c4d37"
+  "sha256": "semantic-sha256:v1:pack.content:e9f0cd4a966a75df4a5fc6225d2c92e79d2ea905f3c8515add9d0c195b163f85"
 }

@@ -23,6 +23,15 @@ async function startV65MlContractStub() {
         }));
         return;
       }
+      // V6.7 J29：入池前会先声明特征/标签列（真实侧车的 /set_schema）。
+      // 桩要跟着真实合约走，否则"产品补了一步"会被桩判成 404，看起来像产品坏了。
+      if (request.url === '/set_schema' && request.method === 'POST') {
+        const featureCols = Array.isArray(payload.feature_cols) ? payload.feature_cols : [];
+        const labelCols = Array.isArray(payload.label_cols) ? payload.label_cols : [];
+        response.statusCode = 200;
+        response.end(JSON.stringify({ ok: true, feature_count: featureCols.length, label_count: labelCols.length }));
+        return;
+      }
       if (request.url === '/train' && request.method === 'POST') {
         const samples = Array.isArray(payload.samples) ? payload.samples : [];
         response.statusCode = 200;

@@ -7,7 +7,7 @@
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "reforming",
-    "created_at": "2026-08-07T14:44:13.385Z"
+    "created_at": "2026-09-13T09:42:08.360Z"
   },
   "payload": {
     "equipment_classes": [
@@ -111,6 +111,7 @@
     "raw_material_catalog": [
       {
         "material_code": "RM-CRF-NAPHTHA",
+        "graph_node_code": "F-01",
         "material_name": "石脑油",
         "material_category": "液体原料",
         "default_unit": "t",
@@ -148,6 +149,7 @@
     "product_defs": [
       {
         "product_code": "PROD-CRF-REFORMATE",
+        "graph_node_code": "S-01",
         "product_name": "重整生成油",
         "product_type": "product",
         "default_unit": "t",
@@ -176,6 +178,7 @@
       },
       {
         "product_code": "PROD-CRF-H2",
+        "graph_node_code": "S-02",
         "product_name": "副产氢气",
         "product_type": "product",
         "default_unit": "Nm³",
@@ -198,6 +201,7 @@
       },
       {
         "product_code": "PROD-CRF-LPG",
+        "graph_node_code": "S-03",
         "product_name": "重整液化气",
         "product_type": "intermediate",
         "default_unit": "t",
@@ -229,7 +233,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 490,
         "safe_range_max": 530,
-        "description": "重整反应器入口温度，决定芳构化深度与辛烷值"
+        "description": "重整反应器入口温度，决定芳构化深度与辛烷值",
+        "is_steady_key": 1
       },
       {
         "field_code": "crf_reactor_pressure",
@@ -240,7 +245,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0.3,
         "safe_range_max": 1.5,
-        "description": "重整反应系统压力，低压有利于芳烃生成"
+        "description": "重整反应系统压力，低压有利于芳烃生成",
+        "is_steady_key": 1
       },
       {
         "field_code": "crf_h2_oil_ratio",
@@ -251,7 +257,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 3,
         "safe_range_max": 8,
-        "description": "循环氢与进料摩尔比，抑制结焦"
+        "description": "循环氢与进料摩尔比，抑制结焦",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_recycle_h2_purity",
@@ -262,7 +269,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 80,
         "safe_range_max": 92,
-        "description": "循环氢气纯度，影响反应与催化剂寿命"
+        "description": "循环氢气纯度，影响反应与催化剂寿命",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_space_velocity",
@@ -273,7 +281,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 1,
         "safe_range_max": 3,
-        "description": "进料体积空速，影响转化率"
+        "description": "进料体积空速，影响转化率",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_stab_top_temp",
@@ -284,7 +293,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 60,
         "safe_range_max": 120,
-        "description": "稳定塔顶温度，控制重整生成油蒸气压"
+        "description": "稳定塔顶温度，控制重整生成油蒸气压",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_delta_t_rxn",
@@ -295,7 +305,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 30,
         "safe_range_max": 80,
-        "description": "各段反应器进出口温降，反映吸热反应深度"
+        "description": "各段反应器进出口温降，反映吸热反应深度",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_ccr_regen_temp",
@@ -306,7 +317,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 480,
         "safe_range_max": 540,
-        "description": "连续催化剂再生器烧焦温度"
+        "description": "连续催化剂再生器烧焦温度",
+        "is_steady_key": 1
       },
       {
         "field_code": "crf_chloride_ppm",
@@ -317,7 +329,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.5,
         "safe_range_max": 2,
-        "description": "再生催化剂氯含量，维持酸性功能"
+        "description": "再生催化剂氯含量，维持酸性功能",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_rm_naphtha_density",
@@ -328,7 +341,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 0.7,
         "safe_range_max": 0.78,
-        "description": "重整原料石脑油密度"
+        "description": "重整原料石脑油密度",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_rm_naphtha_sulfur",
@@ -339,7 +353,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 0.5,
-        "description": "原料硫含量，须深度脱硫保护催化剂"
+        "description": "原料硫含量，须深度脱硫保护催化剂",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_rm_naphtha_arene_potential",
@@ -350,7 +365,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 30,
         "safe_range_max": 60,
-        "description": "芳烃潜含量，决定重整辛烷值上限"
+        "description": "芳烃潜含量，决定重整辛烷值上限",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_rm_naphtha_nitrogen",
@@ -361,7 +377,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 0,
         "safe_range_max": 1,
-        "description": "原料氮含量，须低于 1ppm 保护催化剂"
+        "description": "原料氮含量，须低于 1ppm 保护催化剂",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_rm_naphtha_ibp",
@@ -372,7 +389,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 60,
         "safe_range_max": 90,
-        "description": "石脑油初馏点，影响轻组分含量"
+        "description": "石脑油初馏点，影响轻组分含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_rm_naphtha_fbp",
@@ -383,7 +401,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 140,
         "safe_range_max": 190,
-        "description": "石脑油终馏点，过高则重芳烃/结焦风险增大"
+        "description": "石脑油终馏点，过高则重芳烃/结焦风险增大",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_prod_reformate_ron",
@@ -394,7 +413,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 90,
         "safe_range_max": 102,
-        "description": "重整生成油研究法辛烷值，核心产品指标"
+        "description": "重整生成油研究法辛烷值，核心产品指标",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_prod_reformate_arene",
@@ -405,7 +425,8 @@
         "sensitivity_level": "high",
         "safe_range_min": 50,
         "safe_range_max": 75,
-        "description": "重整生成油芳烃含量"
+        "description": "重整生成油芳烃含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_prod_h2_purity",
@@ -416,7 +437,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 80,
         "safe_range_max": 95,
-        "description": "重整副产氢气纯度，供下游加氢装置"
+        "description": "重整副产氢气纯度，供下游加氢装置",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_prod_benzene_precursor",
@@ -427,7 +449,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": 5,
         "safe_range_max": 15,
-        "description": "重整生成油中苯/苯前驱体含量（影响下游芳烃抽提收率）"
+        "description": "重整生成油中苯/苯前驱体含量（影响下游芳烃抽提收率）",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_prod_lpg_c3c4",
@@ -438,7 +461,8 @@
         "sensitivity_level": "low",
         "safe_range_min": 5,
         "safe_range_max": 15,
-        "description": "重整副产液化气中 C3+C4 含量"
+        "description": "重整副产液化气中 C3+C4 含量",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_raw_rm_crf_naphtha_amount",
@@ -450,7 +474,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_product_prod_crf_reformate_amount",
@@ -462,7 +487,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_product_prod_crf_h2_amount",
@@ -474,7 +500,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_product_prod_crf_lpg_amount",
@@ -486,7 +513,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_energy_electricity_amount",
@@ -498,7 +526,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_energy_steam_amount",
@@ -510,7 +539,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       },
       {
         "field_code": "crf_energy_fuel_gas_amount",
@@ -522,7 +552,8 @@
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
-        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
+        "is_steady_key": 0
       }
     ],
     "field_classification": [
@@ -1173,6 +1204,20 @@
         "parent_stage_code": "CRF-SEP-STAB",
         "equipment_class": null,
         "process_code": "reforming"
+      },
+      {
+        "node_id": "reforming-u01",
+        "node_type": "utility",
+        "display_name": "公用工程接入口",
+        "x": 80,
+        "y": 540,
+        "z": 0,
+        "unit": null,
+        "node_code": "U-01",
+        "parent_area_code": "CRF-PRE",
+        "parent_stage_code": null,
+        "equipment_class": null,
+        "process_code": "reforming"
       }
     ],
     "graph_edges": [
@@ -1279,6 +1324,14 @@
         "edge_type": "material",
         "medium": "再生催化剂",
         "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "reforminge-u01-crf-r001",
+        "from_node": "reforming-u01",
+        "to_node": "crf-r001",
+        "edge_type": "energy",
+        "medium": "装置公用工程总入（电力/蒸汽/燃料气）",
+        "is_feedback_loop": 0
       }
     ],
     "node_metrics": [
@@ -1400,6 +1453,48 @@
         "node_id": "crf-s03",
         "field_code": "crf_prod_lpg_c3c4",
         "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-f01",
+        "field_code": "crf_raw_rm_crf_naphtha_amount",
+        "sort_order": 7,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-s01",
+        "field_code": "crf_product_prod_crf_reformate_amount",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-s02",
+        "field_code": "crf_product_prod_crf_h2_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-s03",
+        "field_code": "crf_product_prod_crf_lpg_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "reforming-u01",
+        "field_code": "crf_energy_electricity_amount",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "reforming-u01",
+        "field_code": "crf_energy_steam_amount",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "reforming-u01",
+        "field_code": "crf_energy_fuel_gas_amount",
+        "sort_order": 3,
         "is_external_send": 1
       }
     ],
@@ -1558,5 +1653,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:0291a58f033ac484c24c2f843c01160f9c1adeed8833bc82882ff60ba0e52669"
+  "sha256": "semantic-sha256:v1:pack.content:593fe2d893f18a0af5b82cbc04c720a21fd4bd2b57e497ac6da117777cc1ba71"
 }

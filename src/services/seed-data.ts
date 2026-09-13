@@ -700,23 +700,26 @@ function initializeClosedLoopFeedbackDemo(): void {
           recommendation_code: `S1-${sample.suffix}-${String(index + 1).padStart(3, '0')}`,
           recommendation_type: RecommendationType.PROCESS_ADJUSTMENT,
           goal_type: GoalType.QUALITY_TARGET,
-          goal_text: `SYNTHETIC_DEMO ${sample.suffix} 类反馈验证 ${index + 1}`,
+          // V6.7 H2：这几列都是**用户会在报告和建议列表里逐字读到**的，不该带内部标记。
+          // 「这是不是演示数据」由 data_origin 血缘列回答（渲染层已据此打角标）。
+          goal_text: `演示数据：${sample.suffix} 类反馈验证 ${index + 1}`,
           action_target_type: ActionTargetType.METRIC,
           action_target_code: 'h101_outlet_temp',
-          action_target_name: 'H101 outlet temperature',
+          // 与 field_dictionary 里 h101_outlet_temp 的中文名保持一致（原为英文）
+          action_target_name: '加热炉出口温度',
           action_direction: ActionDirection.INCREASE,
           suggested_range_min: 1,
           suggested_range_max: 2,
           unit: '℃',
           priority_level: PriorityLevel.MEDIUM,
           risk_level: RiskLevel.LOW,
-          constraint_notes: 'SYNTHETIC_DEMO only',
+          constraint_notes: '演示数据，仅用于验证 A/B/C 样本分级规则',
           risk_notes: null,
           evidence_rules_json: null,
           evidence_experiences_json: null,
           evidence_cases_json: null,
           evidence_fields_json: null,
-          model_reasoning_summary: 'SYNTHETIC_DEMO; S1 sample-class fixture',
+          model_reasoning_summary: '演示数据：A/B/C 样本分级规则的验证夹具，非真实推理过程',
           confidence_level: ConfidenceLevel.MEDIUM,
           expert_decision_status: ExpertDecisionStatus.PENDING,
           final_execution_value: null,
@@ -732,7 +735,7 @@ function initializeClosedLoopFeedbackDemo(): void {
         recommendationRepository.decideRecommendation(recommendation.id, {
           expert_decision_status: rejected ? ExpertDecisionStatus.REJECTED : ExpertDecisionStatus.ACCEPTED,
           final_execution_value: rejected ? undefined : 1.5,
-          expert_feedback_note: rejected ? 'SYNTHETIC_DEMO：构造驳回比例' : 'SYNTHETIC_DEMO：构造采纳样本',
+          expert_feedback_note: rejected ? '演示数据：构造驳回样本' : '演示数据：构造采纳样本',
           rejection_tags_json: rejected ? JSON.stringify([{ category: 'synthetic_demo', label: 'S1 fixture rejection' }]) : null,
         });
       });
