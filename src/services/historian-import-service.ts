@@ -24,8 +24,9 @@ import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import * as os from 'os';
 import Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
-import { WINDOW_FEATURE_SCHEMA_V1_HASH, WINDOW_FEATURE_SCHEMA_VERSION } from '../shared/ml/window-feature-schema';
+import { WINDOW_FEATURE_SCHEMA_CURRENT_HASH, WINDOW_FEATURE_SCHEMA_VERSION } from '../shared/ml/window-feature-schema';
 import { splitTrainingSchemaColumns } from './training-schema-columns';
+import { SteadyWindowSampleIndex, type LabelFeatureAggregation } from './label-window-feature-service';
 import { makeLogger } from '../main/logger';
 import { mlBridgeService } from './ml-bridge-service';
 import { graphRepository } from '../repositories/graph-repository';
@@ -76,6 +77,7 @@ import {
 } from './formal-training-run-service';
 import { approveTrainingCandidateWithAudit } from './training-admission-service';
 import {
+  findContainingProductionBatch,
   linkSteadyWindowToProductionBatch,
   type SteadyWindowLinkResult,
 } from './steady-window-batch-link-service';
@@ -420,6 +422,12 @@ export interface PairedLabel {
   win_end: string;
   alignment_status?: 'READY' | 'DEGRADED' | 'BLOCKED';
   alignment_policy_sha256?: string;
+  /** J30：这条化验值对应的工况时段（按 quality_lag_configs 的时滞区间界定），本地 ISO。 */
+  feature_window_start?: string;
+  feature_window_end?: string;
+  /** 该时段内真正取到值的字段数 / 该窗参与统计的字段数——覆盖率是配对质量证据。 */
+  feature_covered_fields?: number;
+  feature_expected_fields?: number;
 }
 
 /** P0-D3：未找到稳态窗的化验值（数据导入中心展示为待处理队列） */
@@ -441,6 +449,15 @@ export interface LabelPairingResult {
   already_paired: number;   // 已在 label_pairings 中、本次跳过的化验值数
   committed: number;        // 本次入池的样本数（仅 commit）
   mlTotal?: number;         // 入池后数据池总样本数（仅 commit）
+  /**
+   * J30：按**旧特征契约**配过、本次需要重做的化验值数。
+   * >0 意味着两件事都会发生，且必须让用户看见：
+   *   ① 这些化验值会重新配对（旧配对行被覆盖）；
+   *   ② 入池时整池替换——Python 池里按旧口径装配的样本会被逐出，不与新口径混训。
+   */
+  stale_contract_pairings?: number;
+  /** 本次入池是否整池替换（仅 commit）。 */
+  pool_replaced?: boolean;
 }
 
 // 解析产物类型统一由文件适配器层给出（勿在本文件另立一份，避免口径漂移）
@@ -1623,7 +1640,7 @@ export class HistorianImportService {
             event_blockers: assessment.event_blockers,
             sampling_periods_s: assessment.sampling_periods_s,
             lag_policy_sha256: null,
-            feature_schema_hash: WINDOW_FEATURE_SCHEMA_V1_HASH,
+            feature_schema_hash: WINDOW_FEATURE_SCHEMA_CURRENT_HASH,
             alignment_reason_codes: assessment.issues.map(item => item.code),
             alignment_reason_detail: assessment.issues.map(item => item.detail),
           };
@@ -1659,7 +1676,7 @@ export class HistorianImportService {
               event_blockers: assessment.event_blockers,
               sampling_periods_s: assessment.sampling_periods_s,
               lag_policy_sha256: null,
-              feature_schema_hash: WINDOW_FEATURE_SCHEMA_V1_HASH,
+              feature_schema_hash: WINDOW_FEATURE_SCHEMA_CURRENT_HASH,
               alignment_reason_codes: assessment.issues.map(item => item.code),
               alignment_reason_detail: assessment.issues.map(item => item.detail),
             },
@@ -1814,7 +1831,7 @@ export class HistorianImportService {
     await mlBridgeService.setSchema(
       featureCols, labelCols, buildMonotonicMap(featureCols, labelCols),
       undefined, undefined, undefined, processCode, getConfiguredMlValidation(processCode),
-      { version: WINDOW_FEATURE_SCHEMA_VERSION, hash: WINDOW_FEATURE_SCHEMA_V1_HASH },
+      { version: WINDOW_FEATURE_SCHEMA_VERSION, hash: WINDOW_FEATURE_SCHEMA_CURRENT_HASH },
     );
   }
 
@@ -1848,9 +1865,26 @@ export class HistorianImportService {
       );
       let anyLabel = false;
       const byProcess = new Map<string | undefined, Record<string, unknown>[]>();
+      // J30：窗 → 所属生产批次。分组验证（group_batch）要的就是这个身份；
+      // 没有它，稳态窗样本在分组列上是空值，而 Python 侧**只要有一条空分组就判整批验证不可用**
+      //（那条严格是对的：空分组会让"同批次不得跨训练/验证集"的判定失效）。
+      //
+      // 判据必须**现算**，不能查 batch_process_windows 的链接行：链接行是在本次确认的
+      // 后续事务里才写的，此刻还查不到——第一版就这么写的，结果窗样本分组键是 null，
+      // 整批 2724 条样本的交叉验证全部不可用（真机实测 validation_available=false）。
+      // 与链接服务共用同一个包含关系判据，避免同一判据写两遍迟早分家。
+      const windowBatchIds = new Map<number, string | null>();
+      for (const w of windows) {
+        windowBatchIds.set(w.window_id, findContainingProductionBatch(db, w).batchId);
+      }
       for (const w of windows) {
         const { fields: stats, meta } = parseWindowStats(w.stats_json); // A3s：剔除 __meta，老窗按 legacy 口径正常读
-        const sample: Record<string, unknown> = { _sample_weight: 1, _source: 'historian' };
+        const sample: Record<string, unknown> = {
+          _sample_weight: 1,
+          _source: 'historian',
+          _steady_state_window_id: w.window_id,
+          _production_batch_id: windowBatchIds.get(w.window_id) ?? null,
+        };
         // B1c：将 A3s 的 PELT 分段带入训练池，供 Mondrian CQR 逐工况校准。
         if (typeof meta?.regime_index === 'number') sample.regime_index = meta.regime_index;
         for (const [field, st] of Object.entries(stats)) {
@@ -1897,6 +1931,23 @@ export class HistorianImportService {
         });
         let res;
         try {
+          // V6.7 J30 现场：侧车冷启动的 prewarm 会在 import xgboost 之后去"恢复已持久化模型"，
+          // 那一步要按信任清单校验 data_pool.json。若此时我们正好在写新池（整池替换 8.3MB），
+          // 读侧就会撞上"池已换、清单还没重签完"的一瞬，训练直接失败在
+          // 「ML 工件哈希不匹配: data_pool.json」——而事后磁盘上池与清单其实逐位一致。
+          // 侧车侧已把读写互斥补上（training.py 的 _restore_persisted_model 持 _artifact_lock），
+          // 这里再加一道顺序防护：**预热没结束就不往池里写**。两者都不是"放宽校验"。
+          // 只在"确实正在预热"时等：先探一次状态。
+          // 直接无条件 waitForTrainStatusReady 会在侧车根本没起来时走满整个冷启动预算
+          // （240s），让入池白卡四分钟——而那种情况下等待毫无意义，训练那侧会如实报错。
+          try {
+            const warmState = await mlBridgeService.getTrainStatus(pc);
+            if (warmState.service_state === 'alive' || warmState.service_state === 'warming') {
+              await mlBridgeService.waitForTrainStatusReady(pc);
+            }
+          } catch (warmError) {
+            log.warn(`[J30] 工艺 ${pc || '-'} 预热状态探测失败，仍继续入池：${warmError instanceof Error ? warmError.message : String(warmError)}`);
+          }
           // J29：声明失败不得打断入池——与 ipc/ml.ts 同口径（log 后继续），
           // 训练那一侧会如实报「未配置 Schema」，由 J28 的收据带给用户。
           try {
@@ -1904,7 +1955,8 @@ export class HistorianImportService {
           } catch (schemaError) {
             log.warn(`[J29] 工艺 ${pc || '-'} 声明训练 Schema 失败，继续入池：${schemaError instanceof Error ? schemaError.message : String(schemaError)}`);
           }
-          res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId);
+          res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId, false,
+            WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
         } catch (e) {
           finishTrainingRun(db, { runId: gate.run.runId, ok: false, actorName: extra?.operatorName || '系统',
             failureReason: e instanceof Error ? e.message : String(e) });
@@ -2069,9 +2121,25 @@ export class HistorianImportService {
       .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
 
     // 3. 已配对集合（幂等去重）
+    //
+    // V6.7 J30：**只有"按当前特征契约装配"的配对才算已完成**。
+    // 配对结果 = 标签 + 那一刻按某个契约算出来的特征；契约换了（winfeat.v1 → v2 把
+    // 化验样本的特征从整窗统计改成时滞时段统计），旧配对的特征就不再成立，
+    // 必须能重做——否则修好了口径也用不上：幂等会把每一条历史化验值永久挡在门外。
+    // 老库没有该列时按"契约建立前"处理，同样允许重做（不伪造一个哈希）。
+    const pairingHasSchemaColumn = (db.prepare('PRAGMA table_info(label_pairings)')
+      .all() as Array<{ name: string }>).some(column => column.name === 'window_feature_schema_hash');
     const already = new Set<string>();
-    for (const r of db.prepare('SELECT label_field_code, label_sampled_at FROM label_pairings').all() as { label_field_code: string; label_sampled_at: string }[]) {
-      already.add(r.label_field_code + '|' + r.label_sampled_at);
+    let stalePairings = 0;
+    const pairingRows = pairingHasSchemaColumn
+      ? db.prepare('SELECT label_field_code, label_sampled_at, window_feature_schema_hash FROM label_pairings').all()
+      : db.prepare('SELECT label_field_code, label_sampled_at, NULL AS window_feature_schema_hash FROM label_pairings').all();
+    for (const r of pairingRows as Array<{ label_field_code: string; label_sampled_at: string; window_feature_schema_hash: string | null }>) {
+      if (r.window_feature_schema_hash === WINDOW_FEATURE_SCHEMA_CURRENT_HASH) {
+        already.add(r.label_field_code + '|' + r.label_sampled_at);
+      } else {
+        stalePairings += 1;
+      }
     }
 
     // 4. 标签字段的化验值样本
@@ -2090,6 +2158,18 @@ export class HistorianImportService {
 
     const paired: PairedLabel[] = [];
     const unpaired: UnpairedLabel[] = [];
+    // J30：按窗缓存窗内过程点索引——一次配对要处理上千条标签 × 几十个字段，
+    // 逐条发 SQL 是几万次查询；窗内点数本身很小，一次读进来按字段排序即可。
+    const windowIndexes = new Map<number, SteadyWindowSampleIndex>();
+    const indexOfWindow = (win: SteadyWindow & { stats_json: string | null }): SteadyWindowSampleIndex => {
+      let index = windowIndexes.get(win.window_id);
+      if (!index) {
+        const { fields: winFields } = parseWindowStats(win.stats_json);
+        index = new SteadyWindowSampleIndex(db, win.window_id, win.win_start, win.win_end, Object.keys(winFields));
+        windowIndexes.set(win.window_id, index);
+      }
+      return index;
+    };
     let alreadyCount = 0;
     // commit 用：每条配对化验值 → 一条池样本（窗特征 + 单标签），#13 按标签字段所属工艺分桶
     const fp = this.fieldProcessMap();
@@ -2168,6 +2248,41 @@ export class HistorianImportService {
         });
         continue;
       }
+      // ── J30：特征取"这条化验值对应的工况时段"，不再取整窗统计 ──────────────────
+      // 时段由 quality_lag_configs 逐字段规定（[采样 − lag_max, 采样 − lag_min] + aggregation），
+      // 这条契约此前只被提示词引用、从未被训练装配执行。整窗统计会让同窗上千行特征
+      // 逐位相同，模型只能学出常数（首客真机 11 个目标 R² 全部 ≈ −0.001）。
+      //
+      // **装配必须在 paired 判定处做，不能等到 commit 分支**：否则预览说"可配对 1351"、
+      // 提交时才发现某些标签的时段内没有过程点——又是一次"提示与实际不一致"。
+      const featureRow = indexOfWindow(w).buildFeatureRow({
+        labelSampledAtMs: tMs,
+        lagMinutesMin: alignment.lag_minutes_min ?? lagMinutes,
+        lagMinutesMax: alignment.lag_minutes_max ?? lagMinutes,
+        aggregation: (alignment.aggregation || 'mean') as LabelFeatureAggregation,
+        excluded: excludedFeatureFields,
+        // #13：仅纳入与标签同工艺（或未分类）的特征，杜绝跨工艺特征串入同一行
+        fieldFilter: (field) => {
+          const fproc = fp.get(field) ?? null;
+          return !(labelProc && fproc && fproc !== labelProc);
+        },
+      });
+      // 时段内一个过程点都取不到 ⇒ 这条化验值没有可归属的工况，如实落未配对，
+      // **绝不用整窗均值顶替**——那正是本缺陷本身。
+      if (featureRow.covered === 0) {
+        unpaired.push({
+          field_code: s.field_code,
+          field_name: lf.name,
+          label_value: s.value,
+          label_sampled_at: s.sampled_at,
+          lag_minutes: lagMinutes,
+          t_feat: new Date(tFeat).toISOString(),
+          reason_code: 'NO_PROCESS_SAMPLE_IN_LAG_WINDOW',
+          reason_detail: `时滞时段 ${featureRow.window.fromIso} ~ ${featureRow.window.toIso} 内没有任何过程采样点`,
+          alignment_status: alignment.status,
+        });
+        continue;
+      }
       paired.push({
         field_code: s.field_code,
         field_name: lf.name,
@@ -2180,10 +2295,14 @@ export class HistorianImportService {
         win_end: w.win_end,
         alignment_status: alignment.status,
         alignment_policy_sha256: alignment.policy_sha256,
+        feature_window_start: featureRow.window.fromIso,
+        feature_window_end: featureRow.window.toIso,
+        feature_covered_fields: featureRow.covered,
+        feature_expected_fields: featureRow.expected,
       });
       // 子集过滤：commit 且指定了 selected 时，仅入池入选者；未入选仍留在 paired 队列待下次。
       if (opts?.commit && (!selectedSet || selectedSet.has(s.field_code + '|' + s.sampled_at))) {
-        const { fields: stats, meta } = parseWindowStats(w.stats_json); // A3s：同上
+        const { meta } = parseWindowStats(w.stats_json); // A3s：同上（meta 只取 regime_index）
         const lineageIds = Array.from(new Set([
           ...(w.source_lineage_ids ? w.source_lineage_ids.split(',').filter(Boolean) : []),
           ...(s.source_lineage_ids ? s.source_lineage_ids.split(',').filter(Boolean) : []),
@@ -2213,13 +2332,19 @@ export class HistorianImportService {
         };
         // B1c：A3s PELT 工况段只作 Mondrian 校准分层元数据，不计入特征列。
         if (typeof meta?.regime_index === 'number') sample.regime_index = meta.regime_index;
-        for (const [field, st] of Object.entries(stats)) {
-          // #13：仅纳入与标签同工艺（或未分类）的特征，杜绝跨工艺特征串入同一行
-          const fproc = fp.get(field) ?? null;
-          if (labelProc && fproc && fproc !== labelProc) continue;
-          if (excludedFeatureFields.has(field)) continue;
-          sample[field] = st.mean; sample[`${field}__std`] = st.std;
+        for (const [field, value] of featureRow.features) {
+          sample[field] = value.value;
+          // 点数 < 2 时不写 __std：一个点没有波动可言，写 0 是编造"该时段很稳"。
+          // winfeat 契约对 std 缺失的策略本就是 report_degraded（显式降级，不静默补齐）。
+          if (value.std !== null) sample[`${field}__std`] = value.std;
         }
+        // J30：特征时段与覆盖率随样本一起入池——训练收据要能回答
+        // "这一行的特征到底取自哪一段工况、覆盖了几个字段"。
+        sample._feature_window_start = featureRow.window.fromIso;
+        sample._feature_window_end = featureRow.window.toIso;
+        sample._feature_aggregation = featureRow.aggregation;
+        sample._feature_covered_fields = featureRow.covered;
+        sample._feature_expected_fields = featureRow.expected;
         sample[s.field_code] = s.value; // 标签列
         const pcKey = labelProc ?? undefined; // undefined → ML 默认 needle_coke 池
         let arr = commitByProcess.get(pcKey);
@@ -2292,8 +2417,29 @@ export class HistorianImportService {
             purpose: 'FORMAL',
             trainingConfig,
           });
+        // J30：本批里只要有一条是"旧契约配对重做"，Python 池里就还留着按旧口径装配的
+        // 同一批化验值样本（特征取自整窗统计）。两种口径混在一个池里训练，等于让模型
+        // 同时学两套自变量定义——必须整池替换把旧样本逐出，而不是追加上去。
+        const replacePool = stalePairings > 0;
         let res;
         try {
+          // V6.7 J30 现场：侧车冷启动的 prewarm 会在 import xgboost 之后去"恢复已持久化模型"，
+          // 那一步要按信任清单校验 data_pool.json。若此时我们正好在写新池（整池替换 8.3MB），
+          // 读侧就会撞上"池已换、清单还没重签完"的一瞬，训练直接失败在
+          // 「ML 工件哈希不匹配: data_pool.json」——而事后磁盘上池与清单其实逐位一致。
+          // 侧车侧已把读写互斥补上（training.py 的 _restore_persisted_model 持 _artifact_lock），
+          // 这里再加一道顺序防护：**预热没结束就不往池里写**。两者都不是"放宽校验"。
+          // 只在"确实正在预热"时等：先探一次状态。
+          // 直接无条件 waitForTrainStatusReady 会在侧车根本没起来时走满整个冷启动预算
+          // （240s），让入池白卡四分钟——而那种情况下等待毫无意义，训练那侧会如实报错。
+          try {
+            const warmState = await mlBridgeService.getTrainStatus(pc);
+            if (warmState.service_state === 'alive' || warmState.service_state === 'warming') {
+              await mlBridgeService.waitForTrainStatusReady(pc);
+            }
+          } catch (warmError) {
+            log.warn(`[J30] 工艺 ${pc || '-'} 预热状态探测失败，仍继续入池：${warmError instanceof Error ? warmError.message : String(warmError)}`);
+          }
           // J29：声明失败不得打断入池——与 ipc/ml.ts 同口径（log 后继续），
           // 训练那一侧会如实报「未配置 Schema」，由 J28 的收据带给用户。
           try {
@@ -2301,7 +2447,8 @@ export class HistorianImportService {
           } catch (schemaError) {
             log.warn(`[J29] 工艺 ${pc || '-'} 声明训练 Schema 失败，继续入池：${schemaError instanceof Error ? schemaError.message : String(schemaError)}`);
           }
-          res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId);
+          res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId, replacePool,
+            WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
         } catch (e) {
           finishTrainingRun(db, { runId: gate.run.runId, ok: false, actorName: '系统',
             failureReason: e instanceof Error ? e.message : String(e) });
@@ -2319,13 +2466,30 @@ export class HistorianImportService {
         total = res.total ?? total;
       }
       mlTotal = total;
-      const ins = db.prepare('INSERT OR IGNORE INTO label_pairings (label_field_code, label_sampled_at, window_id) VALUES (?, ?, ?)');
+      // J30：登记本次装配所用的特征契约。重做（契约升级后）时覆盖旧行——
+      // 这条化验值的配对结论变了，留着旧行会让它永远显示"已配对"。
+      const ins = pairingHasSchemaColumn
+        ? db.prepare(`INSERT INTO label_pairings (label_field_code, label_sampled_at, window_id, window_feature_schema_hash)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(label_field_code, label_sampled_at) DO UPDATE SET
+               window_id=excluded.window_id,
+               window_feature_schema_hash=excluded.window_feature_schema_hash,
+               paired_at=datetime('now')`)
+        : db.prepare('INSERT OR IGNORE INTO label_pairings (label_field_code, label_sampled_at, window_id) VALUES (?, ?, ?)');
       db.transaction(() => {
-        for (const r of commitRecords) { ins.run(r.field_code, r.sampled_at, r.window_id); committed++; }
+        for (const r of commitRecords) {
+          if (pairingHasSchemaColumn) ins.run(r.field_code, r.sampled_at, r.window_id, WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+          else ins.run(r.field_code, r.sampled_at, r.window_id);
+          committed++;
+        }
       })();
     }
 
-    return { paired, unpaired, already_paired: alreadyCount, committed, mlTotal };
+    return {
+      paired, unpaired, already_paired: alreadyCount, committed, mlTotal,
+      stale_contract_pairings: stalePairings,
+      pool_replaced: opts?.commit ? stalePairings > 0 : undefined,
+    };
   }
 
   /**
@@ -2585,7 +2749,7 @@ export class HistorianImportService {
       // 哈希漂移时下游能识别"该任务的落表口径与当前契约不同"，而不是静默混用。
       // 本函数是窗统计落任务的唯一路径（confirmWindows 与生产批次建任务共用），在此统一落列。
       db.prepare('UPDATE analysis_tasks SET window_feature_schema_hash = ? WHERE id = ?')
-        .run(WINDOW_FEATURE_SCHEMA_V1_HASH, taskId);
+        .run(WINDOW_FEATURE_SCHEMA_CURRENT_HASH, taskId);
 
       // O64-1/O64-3：聚合事实的派生血缘与事实本身同事务落库。均值不再冒充某条原始观测，
       // 它自己是一条 CALCULATED 血缘，上游经 data_transformations 连回导入回执聚合行。

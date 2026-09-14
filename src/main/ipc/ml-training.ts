@@ -32,9 +32,28 @@ function validationProcessKey(processCode?: string): string {
   return typeof processCode === 'string' && processCode.trim() ? processCode.trim() : 'needle_coke';
 }
 
+/**
+ * V6.7 J30：**没有显式配置时的默认验证策略 = 按生产批次分组留出**，不是随机 K 折。
+ *
+ * 训练样本天然成簇：同一个稳态窗派生的样本共享同一段工况，同一个生产批次内的样本
+ * 在时间上高度相关。随机 K 折会把同簇样本切进不同折——验证集里坐着训练集的近邻，
+ * 分数必然虚高。首客真机那次因为特征完全重复、R² 本来就≈0 才没显形，
+ * 换一份数据就会给出看着漂亮、实际站不住的 R²。
+ *
+ * 分组键用 _production_batch_id：它是训练池里唯一被强制"每行锚定且只锚定一个批次"的
+ * 身份（化验配对路径对零批次/多批次直接 fail-closed），而窗必属于唯一批次，
+ * 因此同窗样本必然同组。分组数不够时 Python 会如实报 validation_available=false，
+ * **这比给一个虚高的分数好**——不可用就是不可用，不偷偷换成 holdout。
+ */
+export const DEFAULT_ML_VALIDATION: Readonly<MlValidationConfig> = Object.freeze({
+  mode: 'group_batch',
+  groupField: '_production_batch_id',
+  folds: 5,
+});
+
 export function getConfiguredMlValidation(processCode?: string): MlValidationConfig | undefined {
   const value = configuredValidationByProcess.get(validationProcessKey(processCode));
-  return value ? { ...value } : undefined;
+  return value ? { ...value } : { ...DEFAULT_ML_VALIDATION };
 }
 
 /** 将字段后缀映射为真实来源/变换，供 schema 变更写入 feature_lineage。 */

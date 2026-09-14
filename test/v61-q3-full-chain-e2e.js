@@ -134,6 +134,13 @@ async function main() {
     pooled.push({ processCode, samples: JSON.parse(JSON.stringify(samples)) });
     return { ok: true, added: samples.length, total: pooled.reduce((n, p) => n + p.samples.length, 0) };
   };
+  // V6.7 J28：`/train` 只保证入池，训练在侧车后台线程里跑，收据写的是**训练真实结果**。
+  // 本专项测的是链路与闸门，不是 Python 训练本身，所以把"训练结果"也做成替身；
+  // 下面另有一条用例专门验"训练失败时收据必须记 failed"（那才是 J28 守的东西）。
+  let trainingOutcome = { trained: true, timedOut: false, status: 'idle', message: '', metrics: {}, modelLoaded: true, sampleCount: 1 };
+  mlBridge.awaitTrainingOutcome = async () => trainingOutcome;
+  mlBridge.getTrainStatus = async () => ({ status: 'idle', service_state: 'ready', progress: 100, message: '', sample_count: 1, model_loaded: true, targets: [], feature_count: 0, metrics: {}, ml_available: true, readiness_code: 'ML_READY', readiness_message: '', retryable: false, training_code: 'TRAINING_IDLE' });
+  mlBridge.setSchema = async () => ({ ok: true, feature_count: 0, label_count: 0 });
 
   const factService = new HandoverBatchIngestionService(db, {
     write(event) {
@@ -272,10 +279,22 @@ async function main() {
   const detected = hist.detectSteadyWindows(dcsReport.batchId, { windowHours: 1, stepMinutes: 30 }, PC);
   assert(detected.windows.length >= 1, `004: 必须识别出稳态窗，诊断：${JSON.stringify(detected.diagnostics)}`);
   const winId = detected.windows[0].window_id;
+  // V6.7 J21：这条用例原先断言 decision === RESEARCH_ONLY，前提是"这批数据没做过质量评估"。
+  // 那个前提本身是假象——生产导入链**一直**在评估（按 import_receipt_field 落库），
+  // 只是准入以前查的是 field_series 口径、看不见，于是一律显示"未评估"。
+  // 口径修好后这里拿到的是真实等级，**仍然被挡在正式训练之外**；
+  // 判据因此升级为"必须挡住 + 必须认得出等级"，而不是"必须显示未评估"。
   await assert.rejects(
     () => hist.confirmWindows([winId], 'ml_pool', { operatorName: OPERATOR, operatorUserId: userId }),
-    error => error.code === 'TRAINING_ADMISSION_BLOCKED' && error.decision === 'RESEARCH_ONLY',
-    '004: 未做质量评估的数据必须挡在正式训练之外');
+    error => {
+      if (error.code !== 'TRAINING_ADMISSION_BLOCKED') return false;
+      assert.notStrictEqual(error.grade, 'UNASSESSED',
+        '004: 生产导入链评过的数据，准入必须认得出等级（实体口径分家会让它恒显未评估）');
+      assert.ok(['RESEARCH_ONLY', 'PENDING_APPROVAL', 'BLOCKED'].includes(error.decision),
+        `004: 未获批准前必须挡住正式训练，实得 decision=${error.decision}`);
+      return true;
+    },
+    '004: 未获专家批准的数据必须挡在正式训练之外');
   assert.strictEqual(
     db.prepare("SELECT status FROM steady_state_windows WHERE window_id=?").get(winId).status, 'candidate',
     '004: 准入阻断后窗不得被标记为已确认');
@@ -327,7 +346,7 @@ async function main() {
     "SELECT * FROM model_training_runs WHERE source_reference LIKE 'candidate:%' ORDER BY id DESC LIMIT 1").get();
   assert(formalRun, '005: 入池必须留下正式训练收据');
   assert.strictEqual(JSON.parse(formalRun.training_config_json).purpose, 'FORMAL', '005: 入池训练必须是正式训练');
-  assert.strictEqual(formalRun.status, 'validated', '005: ML 写入成功后收据必须收口为已完成');
+  assert.strictEqual(formalRun.status, 'validated', '005: 训练真的成功时收据必须收口为已完成');
   console.log(`TC61-E2E-005 通过：质量定级 ${JSON.stringify(grades)} → 准入放行 → 训练收据 ${formalRun.training_run_id}`);
 
   // ── TC61-E2E-006：稳态窗 → 生产批次链接（本轮修复的断链）────────────────────
@@ -524,9 +543,32 @@ async function main() {
   assert.ok(retry.batchId, 'NEG-7: 中途失败后重试同一文件必须成功');
   console.log('NEG-7 通过：导入事务中途失败零残留，同一文件可安全重试');
 
+  // ── TC61-E2E-009（V6.7 J28）：训练收据必须写训练的真实结果 ──────────────────
+  // `/train` 返回 ok 只代表**入池**成功；训练在侧车后台线程里跑，失败（样本不足、
+  // 未配置 Schema…）此前只写在 ml.log 里——首客真机上因此出现「界面已确认 + 收据
+  // validated + 审计成功」而模型根本不存在。本段把训练结果替身改成失败，
+  // 断言收据如实记 failed 并带回侧车原话。
+  // 放在全链最后：它会新确认一个稳态窗，早放会改变后续用例的对齐前提。
+  {
+    const previousOutcome = trainingOutcome;
+    trainingOutcome = { trained: false, timedOut: false, status: 'failed', message: '有效样本不足（当前 1 条，至少需要 5 条）', metrics: {}, modelLoaded: false, sampleCount: 1 };
+    const detectedAgain = hist.detectSteadyWindows(dcsReport.batchId, { windowHours: 1, stepMinutes: 45 }, PC);
+    const failWin = (detectedAgain.windows || []).find(w => w.status === 'candidate') || detectedAgain.windows[0];
+    assert.ok(failWin, "009: 需要一个候选窗来驱动训练失败路径");
+    await confirmWithAdmission([failWin.window_id]);
+    const failedRun = db.prepare(
+      "SELECT * FROM model_training_runs WHERE source_reference LIKE 'candidate:%' ORDER BY id DESC LIMIT 1").get();
+    assert.strictEqual(failedRun.status, 'failed',
+      '009: 训练真的失败时收据必须记 failed——拿入池成功当训练成功，等于界面/数据/审计三侧一起说假话');
+    assert.ok(/样本不足/.test(failedRun.failure_reason || ''),
+      '009: 失败原因必须带回侧车原话，否则用户只看到"失败"却不知道差在哪');
+    trainingOutcome = previousOutcome;
+    console.log('TC61-E2E-009 通过：训练失败时收据记 failed 并带回原因，不把入池成功当训练成功');
+  }
+
   // ── 收口：审计哈希链在全链跑完后仍完整 ──────────────────────────────────────
   assert.strictEqual(auditRepository.verifyChain().ok, true, '全链跑完后审计哈希链必须完整');
-  console.log('V6.1 Q3 全链 E2E：8 条链路用例 + 7 类反例注入全部通过');
+  console.log('V6.1 Q3 全链 E2E：9 条链路用例 + 7 类反例注入全部通过');
 }
 
 main()

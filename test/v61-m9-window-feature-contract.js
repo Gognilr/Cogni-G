@@ -23,7 +23,10 @@ const os = require('os');
 const path = require('path');
 const { app } = require('electron');
 
+// v1 定版哈希（**冻结**：v68 每次迁移都会逐字节复验，改 v1 会让所有存量库炸在迁移上）。
 const PINNED_HASH = 'a54d2891711b48561cd57b661eb40da869bcdf31c919604cec883d396e1a4347';
+// V6.7 J30：当前契约 winfeat.v2 的钉值（化验配对样本改按时滞时段取特征）。
+const PINNED_HASH_V2 = 'e98a1c9fab9d5340e76665913002ef25fd4eea97c4cb47e0533f7ff2419b06e5';
 
 function localNaive(ms, sep) {
   const d = new Date(ms);
@@ -55,10 +58,35 @@ app.whenReady().then(async () => {
 
     // ── TC61-WINFEAT-001：契约定义完整性与哈希钉死 ─────────────────────────
     {
-      assert.strictEqual(wfs.WINDOW_FEATURE_SCHEMA_VERSION, 'winfeat.v1', '001: 契约版本必须是 winfeat.v1');
+      assert.strictEqual(wfs.WINDOW_FEATURE_SCHEMA_V1_VERSION, 'winfeat.v1', '001: v1 版本常量必须冻结');
       assert.strictEqual(wfs.WINDOW_FEATURE_SCHEMA_V1_HASH, PINNED_HASH,
-        '001: TS 契约哈希必须等于钉死值（两端一致性的锚；改了定义必须升版本并同步钉值）');
-      const entries = wfs.WINDOW_FEATURE_SCHEMA_V1.entries;
+        '001: v1 契约哈希必须等于钉死值（v68 逐字节复验它；改 v1 会让所有存量库炸在迁移上）');
+      // V6.7 J30：当前契约是 v2——化验配对样本的特征从"整窗统计"改成"该化验值对应的工况时段统计"。
+      assert.strictEqual(wfs.WINDOW_FEATURE_SCHEMA_VERSION, 'winfeat.v2', '001: 当前契约版本必须是 winfeat.v2');
+      assert.strictEqual(wfs.WINDOW_FEATURE_SCHEMA_CURRENT_HASH, PINNED_HASH_V2,
+        '001: v2 契约哈希必须等于钉死值');
+      // 升版**只允许**改 window.mean / window.std 的取值来源描述：
+      // 条目集合、启用面、后缀、落表列、缺失策略一律不得动（动了就是又一次语义变更）。
+      {
+        const v1ById = Object.fromEntries(wfs.WINDOW_FEATURE_SCHEMA_V1.entries.map(e => [e.id, e]));
+        const v2ById = Object.fromEntries(wfs.WINDOW_FEATURE_SCHEMA_V2.entries.map(e => [e.id, e]));
+        assert.deepStrictEqual(Object.keys(v2ById).sort(), Object.keys(v1ById).sort(), '001: v2 不得增删条目');
+        for (const id of Object.keys(v1ById)) {
+          const a = v1ById[id], b = v2ById[id];
+          for (const key of ['family', 'suffix', 'literal_key', 'enabled', 'task_column', 'missing_policy']) {
+            assert.deepStrictEqual(b[key], a[key], `001: v2 不得改动 ${id}.${key}`);
+          }
+          const sourceChanged = ['window.mean', 'window.std'].includes(id);
+          if (!sourceChanged) {
+            assert.strictEqual(b.source, a.source, `001: v2 只应改 mean/std 的取值来源，${id} 不该变`);
+          } else {
+            assert.notStrictEqual(b.source, a.source, `001: ${id} 的取值来源必须在 v2 里写清楚`);
+            assert.ok(/lag_max|lag_min/.test(b.source),
+              `001: ${id} 必须把"按时滞区间取值"写进契约本身，而不是只改实现`);
+          }
+        }
+      }
+      const entries = wfs.WINDOW_FEATURE_SCHEMA_CURRENT.entries;
       const byId = Object.fromEntries(entries.map(e => [e.id, e]));
       assert.strictEqual(entries.length, 17, '001: v1 必须恰好 17 个条目（增删条目 = 新版本）');
       // 启用面：mean/std 启用且策略正确；slope/min/max/n 是已声明保留位（不消费）。
@@ -89,12 +117,21 @@ app.whenReady().then(async () => {
     {
       const head = db.pragma('user_version', { simple: true });
       assert.ok(head >= 68, `002: 迁移 head 必须 ≥ v68（实际 ${head}）`);
-      const row = db.prepare('SELECT version, definition_json, schema_hash FROM ml_window_feature_schemas WHERE version=?')
+      const row = db.prepare('SELECT version, definition_json, schema_hash, deprecated_at FROM ml_window_feature_schemas WHERE version=?')
         .get('winfeat.v1');
       assert.ok(row, '002: 契约种子行必须存在');
       assert.strictEqual(row.schema_hash, PINNED_HASH, '002: 库内契约哈希必须与钉死值一致');
       assert.strictEqual(row.definition_json, wfs.WINDOW_FEATURE_SCHEMA_V1_JSON,
         '002: 库内 definition_json 必须与代码规范化串字节级一致（Python 按字节重算哈希）');
+      // V6.7 J30：v2 登记在册，v1 保留且标记弃用——**不删 v1**：
+      // 存量模型工件与训练快照里记的还是 v1 哈希，删掉就再也解释不了那些模型按什么口径训的。
+      const rowV2 = db.prepare('SELECT definition_json, schema_hash FROM ml_window_feature_schemas WHERE version=?')
+        .get('winfeat.v2');
+      assert.ok(rowV2, '002: winfeat.v2 契约行必须存在（迁移 v96）');
+      assert.strictEqual(rowV2.schema_hash, PINNED_HASH_V2, '002: 库内 v2 哈希必须与钉死值一致');
+      assert.strictEqual(rowV2.definition_json, wfs.WINDOW_FEATURE_SCHEMA_CURRENT_JSON,
+        '002: 库内 v2 definition_json 必须与代码规范化串字节级一致');
+      assert.ok(row.deprecated_at, '002: 升版后 winfeat.v1 必须被标记弃用');
       for (const t of ['ml_training_snapshots', 'analysis_tasks']) {
         const cols = db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
         assert.ok(cols.includes('window_feature_schema_hash'), `002: ${t} 必须有契约哈希列`);
@@ -169,6 +206,36 @@ app.whenReady().then(async () => {
       VALUES (NULL, ?, ?, ?, 'candidate', 'M9-PC')`).run(winStart, winEnd, statsJson);
     const winId = db.prepare('SELECT window_id FROM steady_state_windows ORDER BY window_id DESC LIMIT 1').get().window_id;
 
+    // ── V6.7 J30：窗内真实过程点 ──────────────────────────────────────────────
+    // 化验配对样本的特征不再取整窗统计，而取"这条化验值对应的工况时段"统计
+    //（时段由 quality_lag_configs 逐字段规定）。因此夹具必须有**原始过程点**——
+    // 只有 stats_json 谈不上"哪一段工况"。
+    // 温度在窗内从 519.0 线性升到 522.0：整窗均值恰好等于 MEAN_TEMP(520.5)，
+    // 而任一子时段的均值都与它不同——这样 007 才能把"取窗均值"这个旧缺陷钉死。
+    const WIN_POINT_STEP_MIN = 10;
+    const WIN_SPAN_MIN = 180;
+    {
+      // 过程点挂在一个真实导入回执上：historian_samples.batch_id 是 NOT NULL。
+      const procImpId = db.prepare(`INSERT INTO historian_import_batches
+        (file_name, file_sha256, imported_at, status, row_count, imported_by)
+        VALUES ('m9-proc.csv', ?, ?, 'processed', 38, 'M9测试')`)
+        .run('c'.repeat(64), ts).lastInsertRowid;
+      const insPoint = db.prepare(`INSERT INTO historian_samples (batch_id, field_code, sampled_at, value)
+        VALUES (?, ?, ?, ?)`);
+      for (let minute = 0; minute <= WIN_SPAN_MIN; minute += WIN_POINT_STEP_MIN) {
+        const at = localNaive(nowMs - 30 * DAY + minute * 60 * 1000);
+        insPoint.run(procImpId, 'M9_TEMP', at, 519 + 3 * (minute / WIN_SPAN_MIN));
+        insPoint.run(procImpId, 'M9_PRES', at, MEAN_PRES);
+      }
+      // 时滞策略：这条化验值对应"采样前 30~60 分钟"的工况。契约本来就支持逐字段配，
+      // 只是训练装配此前从不消费它（J30 的根因）。
+      processRepository.saveLagConfig({
+        quality_field_code: 'M9_SOFT', process_field_code: 'M9_TEMP',
+        lag_minutes_min: 30, lag_minutes_max: 60, aggregation: 'mean',
+        note: 'M9 专项：J30 时滞时段取特征', enabled: true,
+      });
+    }
+
     // ── TC61-WINFEAT-003：稳态窗建任务——落表映射与任务契约哈希 ─────────────
     const confirmRes = await histSvc.confirmWindows([winId], 'task', { operatorName: 'M9测试' });
     const taskId = confirmRes.taskIds[0];
@@ -183,7 +250,7 @@ app.whenReady().then(async () => {
       assert.strictEqual(byFc.M9_PRES.fl, STD_PRES, '003: 第二字段 std 同样落 fluctuation_value');
       // 契约哈希必须随落表写到任务上（手工任务为 NULL，窗统计任务必须有）。
       const hash = db.prepare('SELECT window_feature_schema_hash h FROM analysis_tasks WHERE id=?').get(taskId).h;
-      assert.strictEqual(hash, PINNED_HASH, '003: 窗统计任务必须记录 winfeat.v1 契约哈希');
+      assert.strictEqual(hash, PINNED_HASH_V2, '003: 窗统计任务必须记录当前（winfeat.v2）契约哈希');
       const manual = taskRepository.createTask({
         task_name: 'M9 手工任务对照', task_type: 'current_optimization', task_source: 'manual_create',
         confidentiality_level: 'normal', target_summary: 'M9 对照', creator_name: 'M9测试',
@@ -275,8 +342,30 @@ app.whenReady().then(async () => {
       }
       assert.strictEqual(pairRes.committed, 1, '007: 一条化验值必须配成一条样本');
       const sample = captured[0].samples[0];
-      assert.strictEqual(sample.M9_TEMP, MEAN_TEMP, '007: 配对样本基础键 = 窗 mean');
-      assert.strictEqual(sample.M9_TEMP__std, STD_TEMP, '007: 配对样本必须带 __std（winfeat.v1 训练侧）');
+      // V6.7 J30：本用例原来断言"配对样本基础键 = 窗 mean"——那正是缺陷本身：
+      // 同一个窗内的每条化验值都会拿到**同一个**特征向量，模型只能学出常数。
+      // 现在断言升级为"特征 = 这条化验值对应工况时段的统计，且必须不同于整窗均值"，
+      // 把旧口径钉死在这道既有门里（修好的行为从此有人看守）。
+      {
+        const labelMs = Date.parse(labelAt);
+        const fromMs = labelMs - 60 * 60 * 1000;   // lag_max = 60min
+        const toMs = labelMs - 30 * 60 * 1000;     // lag_min = 30min
+        const expected = [];
+        for (let minute = 0; minute <= WIN_SPAN_MIN; minute += WIN_POINT_STEP_MIN) {
+          const at = Date.parse(localNaive(nowMs - 30 * DAY + minute * 60 * 1000));
+          if (at >= fromMs && at <= toMs) expected.push(519 + 3 * (minute / WIN_SPAN_MIN));
+        }
+        assert.ok(expected.length >= 2,
+          `007: 夹具时段内应有多个过程点（实得 ${expected.length}），否则下面的均值断言区分不出口径`);
+        const expectedMean = expected.reduce((sum, v) => sum + v, 0) / expected.length;
+        assert.ok(Math.abs(sample.M9_TEMP - expectedMean) < 1e-9,
+          `007: 配对样本特征必须是时滞时段均值 ${expectedMean}，实得 ${sample.M9_TEMP}`);
+        assert.notStrictEqual(sample.M9_TEMP, MEAN_TEMP,
+          '007: 配对样本特征仍然等于整窗均值——同窗每条化验值会拿到同一个特征向量，模型只能学出常数');
+        assert.ok(typeof sample.M9_TEMP__std === 'number' && sample.M9_TEMP__std > 0,
+          '007: 时段内多点时必须给出真实的 __std');
+        assert.notStrictEqual(sample.M9_TEMP__std, STD_TEMP, '007: __std 也必须是时段统计，不是整窗 std');
+      }
       assert.strictEqual(sample.M9_SOFT, 78.5, '007: 标签列 = 化验值');
       assert.strictEqual(sample._production_batch_id, 'M9-PB1', '007: 批本身份必须是真实生产批次');
       assert.strictEqual(sample._source_kind, 'historian_label_pairing', '007: 来源种类钉死');

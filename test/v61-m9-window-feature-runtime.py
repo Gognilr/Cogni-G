@@ -17,13 +17,16 @@ import tempfile
 os.environ['ML_MODEL_DIR'] = tempfile.mkdtemp(prefix='m9-model-')
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'ml'))
 
-PINNED_HASH = 'a54d2891711b48561cd57b661eb40da869bcdf31c919604cec883d396e1a4347'
+# winfeat.v1 定版哈希（**冻结**：TS 侧迁移 v68 逐字节复验它）。
+PINNED_HASH_V1 = 'a54d2891711b48561cd57b661eb40da869bcdf31c919604cec883d396e1a4347'
+# V6.7 J30：当前契约 winfeat.v2（化验配对样本改按时滞时段取特征）。
+PINNED_HASH = 'e98a1c9fab9d5340e76665913002ef25fd4eea97c4cb47e0533f7ff2419b06e5'
 
 
 def tc009():
     """镜像哈希与注册表钉死（跨端一致性锚）。"""
     from engines import window_feature_schema as w
-    assert w.SCHEMA_VERSION == 'winfeat.v1', f'009: 契约版本必须是 winfeat.v1，实际 {w.SCHEMA_VERSION}'
+    assert w.SCHEMA_VERSION == 'winfeat.v2', f'009: 当前契约版本必须是 winfeat.v2，实际 {w.SCHEMA_VERSION}'
     assert w.schema_hash() == PINNED_HASH, (
         f'009: Python 契约哈希必须等于钉死值（实际 {w.schema_hash()}）；'
         '两端任一字符漂移都会偏航——改了定义必须升版本并同步钉值')
@@ -108,7 +111,7 @@ def _engine(feature_cols, medians, model_schema):
 def tc011():
     """compute_feature_alignment：__std 缺失显式降级；payload 齐备不降级。"""
     te = _engine(['M9_TEMP', 'M9_TEMP__std'], {'M9_TEMP': 500.0, 'M9_TEMP__std': 0.9},
-                 {'version': 'winfeat.v1', 'hash': PINNED_HASH})
+                 {'version': 'winfeat.v2', 'hash': PINNED_HASH})
     # payload 带 fluctuation_value → 不降级
     fa = te.compute_feature_alignment(_ctx_with_std())
     assert fa['degraded'] is False, f'011: payload 齐备时不得误标 degraded: {fa}'
@@ -148,6 +151,11 @@ def tc011():
     print('TC61-WINFEAT-011 通过：__std 缺失显式降级+点名，齐备不降级，legacy 如实标记')
 
 
+def w_version():
+    from engines import window_feature_schema as w
+    return w.SCHEMA_VERSION
+
+
 def tc012():
     """契约漂移 → 结构化 blocker，predict_with_model 阻断且绝不回退公式预测。"""
     from engines.predict import PredictionEngine
@@ -167,7 +175,10 @@ def tc012():
     assert pj.get('source') == 'blocked' and pj.get('predictions') == [], \
         f'012: 阻断响应不得夹带任何预测值（回退公式=换路静默出数，比失败更危险）: {pj}'
     # 哈希漂移（同版本不同哈希 = 原地改定义）
-    te2 = _engine(['M9_TEMP'], {'M9_TEMP': 500.0}, {'version': 'winfeat.v1', 'hash': 'f' * 64})
+    # V6.7 J30：这一段测的是"同版本不同哈希 = 有人原地改了定义"，
+    # 因此必须用**当前**版本号配错哈希；拿旧版本号来测会走进 version_unsupported 分支，
+    # 测不到 hash_mismatch 这条判据。
+    te2 = _engine(['M9_TEMP'], {'M9_TEMP': 500.0}, {'version': w_version(), 'hash': 'f' * 64})
     fa2 = te2.compute_feature_alignment(_ctx_with_std())
     assert fa2['blockers'] == ['window_feature_schema_hash_mismatch'], \
         f'012: 哈希漂移必须 blocker: {fa2}'
@@ -175,13 +186,85 @@ def tc012():
     print('TC61-WINFEAT-012 通过：版本/哈希漂移结构化阻断，不回退公式预测')
 
 
+def _pooling_engine():
+    """真实 TrainingEngine + 训练线程替身。
+
+    测的是入池闸，不是训练本身：真跑 _train_worker 会拉起 xgboost（分钟级）并把
+    断言结果绑到训练能否成功上。替身只把状态放回 idle，让下一次 add_samples 能进门——
+    否则第二次调用会被"已有训练进行中"挡住，闸门断言就成了恒真。
+    """
+    import tempfile as _tf
+    from engines.training import TrainingEngine
+    te = TrainingEngine('m9-mixed')
+    te._model_dir = _tf.mkdtemp(prefix='m9-pool-')
+    te.DATA_POOL_FILE = os.path.join(te._model_dir, 'data_pool.json')
+
+    def _fake_worker(*_a, **_k):
+        te._status = te.STATUS_IDLE
+        te._message = ''
+    te._train_worker = _fake_worker
+    return te
+
+
+def _settle(te, timeout=5.0):
+    import time
+    deadline = time.time() + timeout
+    while te._status == te.STATUS_TRAINING and time.time() < deadline:
+        time.sleep(0.02)
+
+
+def tc013():
+    """V6.7 J30：两套特征契约的样本不得混进同一个数据池。
+
+    升版后同名特征列换了语义（window.mean：整窗均值 → 时滞时段均值）。混训出来的
+    模型指标照样算得出来，但同一列同时代表两种含义，没有一个数可解释。
+    TS 侧升版时会整池替换；这道断言守的是**侧车自己也认这件事**，不依赖调用方做对。
+    """
+    from engines import window_feature_schema as w
+    te = _pooling_engine()
+    old_hash = PINNED_HASH_V1
+    new_hash = w.schema_hash()
+    assert old_hash != new_hash, "013: 夹具前提——两版契约哈希必须不同，否则本用例测不到东西"
+
+    first = te.add_samples([{'M9_TEMP': 520.5, 'M9_SOFT': 1.1}], 'run-old', False, old_hash)
+    assert first.get('ok') is True, f'013: 首批入池必须成功（夹具前提）: {first}'
+    _settle(te)
+    pool_after_first = [dict(x) for x in te._data_pool]
+    assert pool_after_first and pool_after_first[0].get('_wf_hash') == old_hash, \
+        f'013: 入池样本必须留下契约身份，否则重启后再也分不出哪行是哪版口径: {pool_after_first}'
+
+    mixed = te.add_samples([{'M9_TEMP': 519.75, 'M9_SOFT': 1.2}], 'run-new', False, new_hash)
+    assert mixed.get('ok') is False and mixed.get('code') == 'ML_FEATURE_SCHEMA_MIXED', \
+        ('013: 池内已有旧口径样本时，新口径样本必须被整体拒收并给出具名原因码——'
+         f'放进去就是让模型同时学两套自变量定义: {mixed}')
+    assert old_hash in (mixed.get('pool_schema_hashes') or []) and mixed.get('incoming_schema_hash') == new_hash, \
+        f'013: 拒收必须报清楚：池内是哪版、这批是哪版，否则现场无从下手: {mixed}'
+    assert [dict(x) for x in te._data_pool] == pool_after_first, \
+        '013: 拒收必须零写入——半批混进去比直接失败更危险'
+
+    # 同口径仍然进得去：证明挡住的是口径冲突，不是引擎被前一次调用卡死（恒真陷阱）。
+    _settle(te)
+    same = te.add_samples([{'M9_TEMP': 521.0, 'M9_SOFT': 1.05}], 'run-old-2', False, old_hash)
+    assert same.get('ok') is True, f'013: 同口径样本必须照常入池: {same}'
+    _settle(te)
+    assert len(te._data_pool) == len(pool_after_first) + 1, f'013: 同口径样本必须真的进了池: {len(te._data_pool)}'
+
+    # 整池替换是升版后的正路：池被清空，新口径样本必须能进。
+    replaced = te.add_samples([{'M9_TEMP': 519.0, 'M9_SOFT': 1.3}], 'run-new-2', True, new_hash)
+    assert replaced.get('ok') is True, f'013: 整池替换后新口径必须放行，否则升版即死锁: {replaced}'
+    _settle(te)
+    assert [x.get('_wf_hash') for x in te._data_pool] == [new_hash], \
+        f'013: 整池替换后池内只能剩新口径: {[x.get("_wf_hash") for x in te._data_pool]}'
+    print('TC61-WINFEAT-013 通过：混契约样本整体拒收+具名原因码，整池替换后放行')
+
 if __name__ == '__main__':
     try:
         tc009()
         tc010()
         tc011()
         tc012()
-        print('\nV6.1 M9 Python 运行时专项全部通过（TC61-WINFEAT-009～012）')
+        tc013()
+        print('\nV6.1 M9 Python 运行时专项全部通过（TC61-WINFEAT-009～013）')
         sys.exit(0)
     except AssertionError as e:
         print(f'V6.1 M9 Python 运行时专项失败: {e}', file=sys.stderr)

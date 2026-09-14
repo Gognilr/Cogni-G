@@ -1,6 +1,27 @@
 import { createHash } from 'crypto';
 import type Database from 'better-sqlite3';
-import { WINDOW_FEATURE_SCHEMA_V1_HASH } from '../shared/ml/window-feature-schema';
+import {
+  WINDOW_FEATURE_SCHEMA_CURRENT_HASH,
+  WINDOW_FEATURE_SCHEMA_V1_HASH,
+} from '../shared/ml/window-feature-schema';
+
+/**
+ * V6.7 J30：**稳态窗统计口径的兼容哈希集合**。
+ *
+ * winfeat.v2 只改了一件事：化验配对样本的特征从"整窗统计"改成"该化验值对应的
+ * 工况时段统计"。**稳态窗样本那一半口径逐字未变**（window.mean/std 对稳态窗的
+ * 定义在 v1 与 v2 里一致），所以按 v1 算出来的窗在 v2 下依然有效，
+ * 不能因为契约升版就把存量窗一律判成"契约不一致"——那是制造假冲突。
+ *
+ * 这里是**显式列举**而不是放宽比较：新写入一律用 CURRENT；集合里每多一个版本，
+ * 都必须像这样写清楚"它与当前口径在窗统计上等价"的理由。
+ */
+const STEADY_WINDOW_COMPATIBLE_SCHEMA_HASHES: readonly string[] = [
+  WINDOW_FEATURE_SCHEMA_CURRENT_HASH,
+  WINDOW_FEATURE_SCHEMA_V1_HASH,
+];
+const isCompatibleWindowSchemaHash = (hash: unknown): boolean =>
+  typeof hash === 'string' && STEADY_WINDOW_COMPATIBLE_SCHEMA_HASHES.includes(hash);
 
 /**
  * V6.2 I4：稳态、批次、事件和化验时滞的统一对齐契约。
@@ -165,7 +186,7 @@ export function computeSteadyRequirementPolicySha256(input: {
     required_fields: [...input.required_fields].sort(),
     multi_rate_policy: input.multi_rate_policy || null,
     lag_policy: input.lag_policy || null,
-    feature_schema_hash: input.feature_schema_hash || WINDOW_FEATURE_SCHEMA_V1_HASH,
+    feature_schema_hash: input.feature_schema_hash || WINDOW_FEATURE_SCHEMA_CURRENT_HASH,
   }));
 }
 
@@ -283,7 +304,7 @@ export class SteadyAlignmentService {
       required_fields: fields,
       multi_rate_policy: null,
       lag_policy: null,
-      feature_schema_hash: WINDOW_FEATURE_SCHEMA_V1_HASH,
+      feature_schema_hash: WINDOW_FEATURE_SCHEMA_CURRENT_HASH,
       policy_sha256: sha256(stableJson({ contract: STEADY_ALIGNMENT_CONTRACT, source: 'field_dictionary', process, fields })),
       issues: [],
     };
@@ -439,9 +460,9 @@ export class SteadyAlignmentService {
           continue;
         }
         if (assessment.status !== 'READY') legacyUnverified = true;
-        if (meta?.feature_schema_hash && meta.feature_schema_hash !== WINDOW_FEATURE_SCHEMA_V1_HASH) {
+        if (meta?.feature_schema_hash && !isCompatibleWindowSchemaHash(meta.feature_schema_hash)) {
           reasonCodes.push('FEATURE_SCHEMA_MISMATCH');
-          reasonDetail.push(`稳态窗 feature schema=${String(meta.feature_schema_hash)}，期望=${WINDOW_FEATURE_SCHEMA_V1_HASH}`);
+          reasonDetail.push(`稳态窗 feature schema=${String(meta.feature_schema_hash)}，期望=${STEADY_WINDOW_COMPATIBLE_SCHEMA_HASHES.join(" 或 ")}`);
           continue;
         }
       }
@@ -627,7 +648,7 @@ export class SteadyAlignmentService {
       required_fields: fields,
       multi_rate_policy: multi.value,
       lag_policy: lag.value,
-      feature_schema_hash: row.feature_schema_hash || WINDOW_FEATURE_SCHEMA_V1_HASH,
+      feature_schema_hash: row.feature_schema_hash || WINDOW_FEATURE_SCHEMA_CURRENT_HASH,
       policy_sha256: row.policy_sha256,
       enabled: row.enabled,
     };
@@ -650,7 +671,7 @@ export class SteadyAlignmentService {
     if (!/^[0-9a-f]{64}$/i.test(profile.policy_sha256) || profile.policy_sha256.toLowerCase() !== expectedHash.toLowerCase()) {
       issues.push(issue('PROFILE_POLICY_HASH_MISMATCH', `profile ${profile.profile_id} 的 policy_sha256 与配置内容不一致`, true));
     }
-    if (profile.feature_schema_hash !== WINDOW_FEATURE_SCHEMA_V1_HASH) {
+    if (!isCompatibleWindowSchemaHash(profile.feature_schema_hash)) {
       issues.push(issue('FEATURE_SCHEMA_MISMATCH', `profile ${profile.profile_id} 未绑定当前窗口特征 schema`, true));
     }
     return issues;

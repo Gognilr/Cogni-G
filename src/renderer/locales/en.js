@@ -4853,6 +4853,7 @@ window.__I18N_EN = {
   "外发预算超限": "Outbound budget exceeded",
   "多模型分发开始": "Multi-model dispatch started",
   "存量数据": "Legacy data",
+  "特征契约已升级：{n} 条按旧口径的配对已重做，训练数据池已整池重建（旧口径样本已移除）": "Feature contract upgraded: {n} pairings built under the old definition were redone, and the training pool was rebuilt from scratch (samples from the old definition were removed).",
   "关于<b>默认角色</b>：从「数据接入」入池的训练（稳态窗确认、化验时滞配对）会<b>按字段字典自动声明角色</b>——产品/中间产物质量作为预测目标（标签），工艺/原料参数作为输入特征。手动「应用配置」后以你的设定为准；点「恢复自动检测」即清除手动设定、回到按字段字典判定。": "About <b>default roles</b>: training fed from Data Intake (steady-window confirmation, lab lag pairing) <b>declares roles from the field dictionary</b> - product/intermediate quality become prediction targets (labels), process/raw-material parameters become input features. Once you click Apply, your settings win; Restore Auto Detection clears them and returns to field-dictionary roles.",
   "序列没有任何数据点": "The series has no data points",
   "有效时间戳不足，无法评估": "Too few valid timestamps to assess",

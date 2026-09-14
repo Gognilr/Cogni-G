@@ -1,0 +1,87 @@
+{
+  "pageErrors": [],
+  "steps": [
+    "已清空 fcc 训练数据池",
+    "第二批 LIMS 已导入"
+  ],
+  "toasts": [
+    "数据池和模型已全部清空",
+    "B 级数据须经专家批准后才能用于正式训练",
+    "已批准：候选 #8 可用于正式训练"
+  ],
+  "ml_process_options": [
+    {
+      "v": "",
+      "l": "默认（针状焦 needle_coke）"
+    },
+    {
+      "v": "fcc",
+      "l": "催化裂化 FCC 标准装置（预制模板）"
+    }
+  ],
+  "after_clear": [
+    "数据池和模型已全部清空"
+  ],
+  "lims_preview": "这是什么\n按回执推进：每份导入回执从文件与来源、识别与模板、位号映射、质量检查、稳态与对齐到批次组装，六步状态实时从数据库聚合。\n输入要求\nDCS/PLC 历史导出、LIMS 化验文件、MES/ERP 人工导出，全部仅接受本地文件。\n产出去向\n时序与已导入 LIMS 数据进入历史库和质量门；批次对齐建议仍须在批次组装中人工确认。\n查看例外队列\n下载数据模板包\nLIMS 化验文件预览\n文件：LIMS-FCC-化验记录-第二批.csv；SHA-256：5ba149c9403ba6dcd2fee52d0b0f5be505009df0d77d23ec31a8814255f82b69。未映射、无效或五项身份信息不完整时导入保持阻断。\n当前文件未唯一命中受控来源档案，人工映射只能作为本次导入选择，不能形成可发布规则。\n结构校验通过 · 可导入 0 条；未映射 420 条；无效 0 条；身份不完整 0 条；五项齐全度 100%\n化验项目原文\t待映射记录\t人工选择字段\n催化汽油辛烷值RON\t60\t\n— 选择字段 —\n剂油比 (fcc_cat_to_oil)\n电力消耗 (fcc_energy_electricity_amount)\n燃料气消耗 (fcc_energy_fuel_gas_amount)\n蒸汽消耗 (fcc_energy_steam_amount)\nVGO 原料预热温度 (fcc_feed_preheat_temp)\n主分馏塔顶温度 (fcc_main_frac_top_temp)\n催化汽油 RON (fcc_prod_gasoline_ron)\n催化汽油硫含量 (fcc_prod_gasoline_sulfur)\nLCO 十六烷指数 (fcc_prod_lco_cetane)\nLCO 密度 (fcc_prod_lco_density)\n液化气 C3+C4 含量 (fcc_prod_lpg_c3c4)\n油浆灰分 (fcc_prod_slurry_ash)\n油浆密度 (fcc_prod_slurry_density)\n催化汽油产出量 (fcc_product_prod_fcc_",
+  "lims_items": [
+    "催化汽油辛烷值RON",
+    "催化汽油硫含量",
+    "LCO密度(20℃)",
+    "LCO十六烷指数",
+    "液化气C3+C4含量",
+    "油浆密度",
+    "油浆灰分"
+  ],
+  "lims_import_btn": true,
+  "lims_import_disabled": false,
+  "lims_after": "这是什么\n按回执推进：每份导入回执从文件与来源、识别与模板、位号映射、质量检查、稳态与对齐到批次组装，六步状态实时从数据库聚合。\n输入要求\nDCS/PLC 历史导出、LIMS 化验文件、MES/ERP 人工导出，全部仅接受本地文件。\n产出去向\n时序与已导入 LIMS 数据进入历史库和质量门；批次对齐建议仍须在批次组装中人工确认。\n查看例外队列\n下载数据模板包\n三步导入\n流水线状态\n导入时序文件\n导入 LIMS 化验文件\n本次导入工艺范围\n催化裂化 FCC 标准装置（预制模板）\n1\n选择文件\n选择文件",
+  "counts": {
+    "paired": 1706,
+    "unpaired": 1685,
+    "alreadyPaired": 2723,
+    "stale": 0
+  },
+  "pair_preview": "这是什么\n把化验值（稀疏标签）与过程值（致密特征）按时滞配对，生成完整训练样本\n输入要求\n已确认的稳态窗口 + 已导入的化验值（需 ML 服务在线）\n产出去向\n配对样本 → 写入数据池 → ML 训练飞轮\n去化验报告\n把化验值（稀疏标签）与过程值（致密特征）按滞留时间错位配对：对每条带采样时间的化验值，取 t_feat = 采样时间 − 时滞(lag)，在已确认稳态窗中找覆盖 t_feat 的窗 → 窗特征 + 此化验值 = 一条完整训练样本入数据池。时滞在「工艺组态中心 → 字典管理 → 字段字典」为产品/中间产物字段配置（可由图谱滞留时间估算）。\n预览配对\n提交入池（1706 条）\n入池需 ML 服务在线（与稳态样本入池同口径）\n✓ 可配对 1706\n未配对 1685\n已配对(跳过) 2723\n可配对化验值\n（勾选要入池的，未勾选的本次不入、下次仍可配对）\n\t字段\t名称\t化验值\t采样时间\t时滞(MIN)\t命中稳态窗\n\tfcc_prod_gasoline_ron\t催化汽油 RON\t87.8\t2026-06-01 00:00:00\t0\t06-01 00:00:00 ~ 22:00\n\tfcc_prod_gasoline_sulfur\t催化汽油硫含量\t111.9\t2026-06-01 00:00:00\t0\t06-01 00:00:00 ~ 22:00\n\tfcc_prod_lco_cetane\tLCO 十六烷指数\t28.1\t2026-06-01 00:00:00\t0\t06-01 00:00:00 ~ 22:00\n\tfcc_prod_lco_density\tLCO 密度\t0.935\t2026-06-01 00:00:00\t0\t06-01 00:00:00 ~ 22:00\n\tfcc_prod_lpg_c3c4\t液化气 C3+C4 含量\t11.89\t2026-06-01 00:00:00\t0\t06-01 00:00:00 ~ 22:00\n\tfcc_prod_slurry_ash\t油浆灰分\t0.0476\t2026-06-01 00:00:00\t0\t06-01 00:00:00 ~ 2",
+  "commit_text_1": "提交入池（1706 条）",
+  "commit_disabled_1": false,
+  "blocked_by_admission": true,
+  "candidate": "#8 · fcc · 2026-09-13T16:58",
+  "approve_btn": true,
+  "commit_text_2": "提交入池（1706 条）",
+  "commit_disabled_2": false,
+  "after": "这是什么\n把化验值（稀疏标签）与过程值（致密特征）按时滞配对，生成完整训练样本\n输入要求\n已确认的稳态窗口 + 已导入的化验值（需 ML 服务在线）\n产出去向\n配对样本 → 写入数据池 → ML 训练飞轮\n去化验报告\n把化验值（稀疏标签）与过程值（致密特征）按滞留时间错位配对：对每条带采样时间的化验值，取 t_feat = 采样时间 − 时滞(lag)，在已确认稳态窗中找覆盖 t_feat 的窗 → 窗特征 + 此化验值 = 一条完整训练样本入数据池。时滞在「工艺组态中心 → 字典管理 → 字段字典」为产品/中间产物字段配置（可由图谱滞留时间估算）。\n预览配对\n提交配对入池\n入池需 ML 服务在线（与稳态样本入池同口径）\n✓ 可配对 0\n未配对 1685\n已配对(跳过) 4429\n未配对化验值（对应工况时刻无覆盖稳态窗——可补采过程数据/重识别稳态窗，或核对时滞）\n字段\t名称\t化验值\t采样时间\t时滞(MIN)\t对应工况时刻\nfcc_prod_gasoline_ron\t催化汽油 RON\t88.04\t2026-06-05 23:00:00\t0\t2026-06-05 14:00\nfcc_prod_gasoline_sulfur\t催化汽油硫含量\t119.9\t2026-06-05 23:00:00\t0\t2026-06-05 14:00\nfcc_prod_lco_cetane\tLCO 十六烷指数\t27.79\t2026-06-05 23:00:00\t0\t2026-06-05 14:00\nfcc_prod_lco_density\tLCO 密度\t0.9366\t2026-06-05 23:00:00\t0\t2026-06-05 14:00\nfcc_prod_lpg_c3c4\t液化气 C3+C4 含量\t12.29\t2026-06-05 23:00:00\t0\t2026-06-05 14:00\nfcc_prod_slurry_ash\t油浆灰分\t0.051\t2026-06-05 23:00:00\t0\t2026-06-05 14:00\nfcc_prod_slurry_density\t油浆密度\t1.05",
+  "db": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\claude\\E--GitHub-Cogni-G\\88ca6467-0e8c-4d7d-8486-95a99b401e2a\\scratchpad\\run\\snapj30b\\chemical-decision.db",
+  "_三侧核对": {
+    "数据池": {
+      "文件": "%APPDATA%/工智策/ml/models/fcc/data_pool.json",
+      "样本": 1706,
+      "不同标签时刻": 176,
+      "不同特征向量": 147,
+      "同一时刻多向量的时刻数": 0,
+      "空批次身份": 0,
+      "覆盖批次": 3,
+      "契约哈希": "e98a1c9f…(winfeat.v2) 全体一致"
+    },
+    "收据": {
+      "run": 6,
+      "status": "validated",
+      "validation_mode": "group_batch",
+      "validation_available": true,
+      "cv_folds": 3,
+      "r2": {
+        "fcc_prod_gasoline_ron": -412.9712,
+        "fcc_prod_lco_cetane": -43.553
+      },
+      "说明": "跨生产批次留出；同分布随机 K 折离线复算 R²=0.998（修复前 −0.001）"
+    },
+    "审计": [
+      "LIMS_FILE_IMPORT",
+      "TRAINING_CANDIDATE_FROZEN",
+      "TRAINING_RUN_BLOCKED",
+      "TRAINING_ADMISSION_APPROVED",
+      "TRAINING_RUN_STARTED",
+      "TRAINING_RUN_FINISHED",
+      "HISTORIAN_LABELS_PAIRED"
+    ]
+  }
+}

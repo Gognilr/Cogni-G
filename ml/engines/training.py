@@ -636,8 +636,15 @@ class TrainingEngine:
             return {'ok': True, 'available': True, 'targets': self._model_card_evidence}
 
     def add_samples(self, samples: list, training_run_id: str = None,
-                    replace_pool: bool = False) -> dict:
-        """追加 JSON 样本到数据池，异步触发训练"""
+                    replace_pool: bool = False, feature_schema_hash: str = None) -> dict:
+        """追加 JSON 样本到数据池，异步触发训练。
+
+        V6.7 J30：`feature_schema_hash` 是本批样本的稳态窗特征契约哈希（winfeat.vN）。
+        同名特征列在升版后语义会变（例：`window.mean` 从整窗均值改为时滞时段均值），
+        两套口径混进同一个池等于让模型同时学两套自变量定义——指标照样算得出来，
+        但没有一个数可解释。TS 侧已在升版时整池替换；这里是侧车自己的那道闸，
+        不依赖调用方做对事。
+        """
         if not samples:
             return {'ok': False, 'error': '样本列表为空'}
         # 时间衰减：为每条新样本打上采集时间戳（_recorded_at），供训练时计算权重衰减
@@ -645,9 +652,13 @@ class TrainingEngine:
         now_iso = datetime.now(timezone.utc).isoformat()
         stamped = []
         for s in samples:
-            if '_recorded_at' not in s:
+            if '_recorded_at' not in s or (feature_schema_hash and not s.get('_wf_hash')):
                 s = dict(s)
-                s['_recorded_at'] = now_iso
+                s.setdefault('_recorded_at', now_iso)
+                # 口径身份随样本一起落盘：池是跨进程存活的缓存，重启后仍要认得出
+                # 每一行是按哪一版契约装配的。
+                if feature_schema_hash:
+                    s['_wf_hash'] = feature_schema_hash
             stamped.append(s)
         # M2：必须先取得训练槽位再写数据池。旧逻辑会在已有训练时先追加样本、随后
         # _start_training_async 静默不启 worker，导致某个实验作业的数据无 run_id 收据可追溯。
@@ -657,6 +668,28 @@ class TrainingEngine:
             self._status = self.STATUS_TRAINING
             self._progress = 0
             self._message = '准备训练数据…'
+            # V6.7 J30：混口径整体拒收。只比对**带哈希**的行：没有 _wf_hash 的是
+            # 升版前留下的运行缓存或 Excel 样本，无从断定口径，不能拿"未知"当"冲突"
+            # 去阻断正常训练（它们会被 TS 侧的整池替换清掉）。replace_pool 时池会被
+            # 清空，不存在混的问题。
+            if feature_schema_hash and not replace_pool:
+                conflicting = sorted({
+                    str(p.get('_wf_hash')) for p in self._data_pool
+                    if p.get('_wf_hash') and str(p.get('_wf_hash')) != feature_schema_hash
+                })
+                if conflicting:
+                    self._status = self.STATUS_FAILED
+                    self._message = '特征契约不一致，未写入数据池'
+                    others = ", ".join(h[:12] for h in conflicting)
+                    return {
+                        'ok': False,
+                        'code': 'ML_FEATURE_SCHEMA_MIXED',
+                        'error': (f'数据池内已有按其它特征契约装配的样本（{others}…），'
+                                  f'本次为 {feature_schema_hash[:12]}…；两套口径混训会让同名特征列'
+                                  '同时代表两种含义，已整体拒收——请整池重建后再训练'),
+                        'pool_schema_hashes': conflicting,
+                        'incoming_schema_hash': feature_schema_hash,
+                    }
             # V6.1 M5：正式批次感知入口由 SQLite 快照重建完整有效池后以 replace_pool
             # 送入。data_pool.json 仅是 Python 运行缓存，不再是唯一事实源；失效样本因未
             # 出现在 SQLite 重建结果中而被真正移出内存和缓存。
@@ -3087,9 +3120,26 @@ class TrainingEngine:
         self._model_restore_pending = os.path.exists(self.META_FILE)
 
     def _restore_persisted_model(self, modules: dict):
-        """预热线程中恢复模型工件；调用时不得持有状态锁或训练锁。"""
+        """预热线程中恢复模型工件；调用时不得持有状态锁或训练锁。
+
+        V6.7 J30 现场：整池替换写入 8.3MB data_pool.json 时，训练直接失败在
+        「ML 工件哈希不匹配: data_pool.json」——而事后磁盘上的池与清单其实逐位一致。
+        真因是**读写并发**：写侧 _persist_json_artifact 在 _artifact_lock 内
+        「原子写盘 + 重签清单」成对完成（R33 已修过“写盘与签名不成对”），
+        但读侧这里的 verify_ml_artifacts / safe_joblib_load **一把锁都不持**。
+        侧车冷启动那次 prewarm 正在 import xgboost（慢），等它走到恢复模型时，
+        恰好落在写盘完成、清单尚未重签完的那一瞬 ⇒ 校验必然失败。
+        窗口的根因不是“校验太严”，是读侧没有和写侧互斥——所以修在这里。
+
+        锁序：写侧是 self._lock → _artifact_lock，读侧只取 _artifact_lock，
+        单向无环，不会与状态锁/训练锁形成死锁。
+        """
         if not self._model_restore_pending:
             return
+        with self._artifact_lock:
+            self._restore_persisted_model_locked(modules)
+
+    def _restore_persisted_model_locked(self, modules: dict):
         try:
             with open(self.META_FILE, 'r', encoding='utf-8') as f:
                 meta = json.load(f)

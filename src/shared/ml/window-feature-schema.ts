@@ -54,11 +54,15 @@ export interface WindowFeatureSchemaDefinition {
 // v1 定义（数组顺序固定——规范化 JSON 与哈希依赖该顺序，追加新条目只能升版本）
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const WINDOW_FEATURE_SCHEMA_VERSION = 'winfeat.v1';
+/**
+ * v1 定版（**冻结，不得再改**）。迁移 v68 把它的规范化 JSON 与哈希种进
+ * `ml_window_feature_schemas`，并在每次迁移时逐字节复验——原地改 v1 会让所有存量库炸在迁移上。
+ */
+export const WINDOW_FEATURE_SCHEMA_V1_VERSION = 'winfeat.v1';
 
 export const WINDOW_FEATURE_SCHEMA_V1: WindowFeatureSchemaDefinition = {
   schema_id: 'window_feature_schema',
-  version: WINDOW_FEATURE_SCHEMA_VERSION,
+  version: WINDOW_FEATURE_SCHEMA_V1_VERSION,
   entries: [
     {
       id: 'window.mean',
@@ -284,6 +288,76 @@ export function computeWindowFeatureSchemaHash(canonicalJson: string): string {
 
 export const WINDOW_FEATURE_SCHEMA_V1_JSON = canonicalizeWindowFeatureSchema(WINDOW_FEATURE_SCHEMA_V1);
 export const WINDOW_FEATURE_SCHEMA_V1_HASH = computeWindowFeatureSchemaHash(WINDOW_FEATURE_SCHEMA_V1_JSON);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// v2 定义（V6.7 J30）
+// ─────────────────────────────────────────────────────────────────────────────
+/**
+ * V6.7 J30 · winfeat.v2：**特征取值口径按样本类型分开声明**。
+ *
+ * v1 把 `{field}` / `{field}__std` 的来源一律写成"整窗统计"
+ * （`steady_state_windows.stats_json`）。化验配对样本照此执行的后果是：
+ * 同一个稳态窗内的每条化验值各生成一行，而特征全部取整窗均值 ⇒ **同窗上千行特征逐位相同**，
+ * 模型只能学出常数（首客真机 11 个目标 R² 全部 ≈ −0.001），有效样本量实为窗数，
+ * 而随机 K 折还会把同窗样本切进不同折。
+ *
+ * v2 把两类样本的口径分开写清楚，并让化验配对样本执行 `quality_lag_configs` 那条
+ * **早就存在、却从未被训练装配执行**的契约：
+ *   · 稳态窗样本（`confirmWindows('ml_pool')`）：整窗统计——该窗整体工况对该窗整体质量，口径自洽；
+ *   · 化验配对样本（`pairLabelsWithFeatures`）：**该化验值对应的工况时段**统计——
+ *     时段 = [采样时刻 − lag_minutes_max, 采样时刻 − lag_minutes_min]，按 `aggregation` 聚合。
+ *
+ * 同时把 std 的缺失口径写实：时段内点数 < 2 时**不产出** `__std`（一个点没有波动可言，
+ * 写 0 是编造"该时段很稳"），由既有 `report_degraded` 策略显式降级。
+ *
+ * 为什么必须升版本而不是原地改 v1：同名特征列换语义、而契约文本不变，等于骗过所有
+ * 下游一致性检查（模型工件、训练快照、稳态窗任务、预测运行时比对都按哈希认口径）。
+ * 升版后用 v1 训出来的模型会在预测时被判契约不一致——**这是对的**，它们正是用重复特征训的。
+ */
+export const WINDOW_FEATURE_SCHEMA_VERSION = 'winfeat.v2';
+
+const V2_SOURCE_MEAN = 'steady_state_windows.stats_json.{field}.mean（稳态窗样本）'
+  + ' | historian_samples 在 [label_sampled_at − lag_max, label_sampled_at − lag_min] 内按'
+  + ' quality_lag_configs.aggregation 聚合（化验配对样本）';
+const V2_SOURCE_STD = 'steady_state_windows.stats_json.{field}.std（稳态窗样本）'
+  + ' | historian_samples 在 [label_sampled_at − lag_max, label_sampled_at − lag_min] 内的样本标准差，'
+  + 'n<2 时不产出（化验配对样本）';
+
+export const WINDOW_FEATURE_SCHEMA_V2: WindowFeatureSchemaDefinition = {
+  schema_id: 'window_feature_schema',
+  version: WINDOW_FEATURE_SCHEMA_VERSION,
+  entries: WINDOW_FEATURE_SCHEMA_V1.entries.map(entry => {
+    if (entry.id === 'window.mean') {
+      return {
+        ...entry,
+        source: V2_SOURCE_MEAN,
+        note: 'J30：特征键 = field_code 本体。**取值时段按样本类型分开**：稳态窗样本取整窗均值；'
+          + '化验配对样本取该化验值对应的工况时段均值（时滞区间由 quality_lag_configs 逐字段规定）。'
+          + '任务落表 actual/current/average 三列同值。',
+      };
+    }
+    if (entry.id === 'window.std') {
+      return {
+        ...entry,
+        source: V2_SOURCE_STD,
+        note: 'M9 核心修复点：训练样本与任务值表均有 std，预测侧必须读 fluctuation_value 产出 '
+          + 'field__std；模型含该列而输入缺失 → 显式降级，不得静默中位数补齐后宣称等价。'
+          + 'J30：化验配对样本按时滞时段计算；**时段内点数 < 2 时不产出该列**（一个点没有波动可言，'
+          + '写 0 是编造"该时段很稳"），按 report_degraded 显式降级。'
+          + 'v1 起 source/sink/sample 路由的任务值表无此列，属已声明保留缺口。',
+      };
+    }
+    return { ...entry };
+  }),
+};
+
+export const WINDOW_FEATURE_SCHEMA_V2_JSON = canonicalizeWindowFeatureSchema(WINDOW_FEATURE_SCHEMA_V2);
+export const WINDOW_FEATURE_SCHEMA_V2_HASH = computeWindowFeatureSchemaHash(WINDOW_FEATURE_SCHEMA_V2_JSON);
+
+/** 当前生效契约（写模型工件、训练快照、稳态窗任务、预测比对都用它）。 */
+export const WINDOW_FEATURE_SCHEMA_CURRENT: WindowFeatureSchemaDefinition = WINDOW_FEATURE_SCHEMA_V2;
+export const WINDOW_FEATURE_SCHEMA_CURRENT_JSON = WINDOW_FEATURE_SCHEMA_V2_JSON;
+export const WINDOW_FEATURE_SCHEMA_CURRENT_HASH = WINDOW_FEATURE_SCHEMA_V2_HASH;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 键空间工具（训练/预测/对齐三侧共用）

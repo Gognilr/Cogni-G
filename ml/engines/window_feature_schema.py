@@ -9,11 +9,13 @@
 专项 TC61-WINFEAT-001/012 以固定哈希与注册表深比对钉死两端，任何一端漂移都会红。
 
 版本纪律同 TS：改任何条目必须升版本号，不得原地改定义沿用旧版本号。
+v2（V6.7 J30）：化验配对样本的特征取值改为"该化验值对应的工况时段"统计，
+口径由 quality_lag_configs 的时滞区间与 aggregation 规定；稳态窗样本仍取整窗统计。
 """
 import hashlib
 import json
 
-SCHEMA_VERSION = 'winfeat.v1'
+SCHEMA_VERSION = 'winfeat.v2'
 
 SCHEMA = {
     'schema_id': 'window_feature_schema',
@@ -25,10 +27,10 @@ SCHEMA = {
             'suffix': '',
             'literal_key': None,
             'enabled': True,
-            'source': 'steady_state_windows.stats_json.{field}.mean',
+            'source': 'steady_state_windows.stats_json.{field}.mean（稳态窗样本） | historian_samples 在 [label_sampled_at − lag_max, label_sampled_at − lag_min] 内按 quality_lag_configs.aggregation 聚合（化验配对样本）',
             'task_column': 'actual_value,current_value,average_value',
             'missing_policy': 'median_fill_report',
-            'note': '窗均值是基础特征：特征键 = field_code 本体。任务落表 actual/current/average 三列同值。',
+            'note': 'J30：特征键 = field_code 本体。**取值时段按样本类型分开**：稳态窗样本取整窗均值；化验配对样本取该化验值对应的工况时段均值（时滞区间由 quality_lag_configs 逐字段规定）。任务落表 actual/current/average 三列同值。',
         },
         {
             'id': 'window.std',
@@ -36,12 +38,10 @@ SCHEMA = {
             'suffix': '__std',
             'literal_key': None,
             'enabled': True,
-            'source': 'steady_state_windows.stats_json.{field}.std',
+            'source': 'steady_state_windows.stats_json.{field}.std（稳态窗样本） | historian_samples 在 [label_sampled_at − lag_max, label_sampled_at − lag_min] 内的样本标准差，n<2 时不产出（化验配对样本）',
             'task_column': 'fluctuation_value',
             'missing_policy': 'report_degraded',
-            'note': 'M9 核心修复点：训练样本与任务值表均有 std，预测侧必须读 fluctuation_value 产出 '
-                    'field__std；模型含该列而输入缺失 → 显式降级，不得静默中位数补齐后宣称等价。'
-                    'v1 仅在工艺参数路由落 std；source/sink/sample 路由的任务值表无此列，属已声明保留缺口。',
+            'note': 'M9 核心修复点：训练样本与任务值表均有 std，预测侧必须读 fluctuation_value 产出 field__std；模型含该列而输入缺失 → 显式降级，不得静默中位数补齐后宣称等价。J30：化验配对样本按时滞时段计算；**时段内点数 < 2 时不产出该列**（一个点没有波动可言，写 0 是编造"该时段很稳"），按 report_degraded 显式降级。v1 起 source/sink/sample 路由的任务值表无此列，属已声明保留缺口。',
         },
         {
             'id': 'window.slope',

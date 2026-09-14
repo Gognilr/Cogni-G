@@ -6,7 +6,14 @@
  * 的结构校验器），必须走对方**显式导出**的符号并以 import 出现在文件头——跨版本依赖要看得见。
  */
 import Database from 'better-sqlite3';
-import { WINDOW_FEATURE_SCHEMA_VERSION, WINDOW_FEATURE_SCHEMA_V1_JSON, WINDOW_FEATURE_SCHEMA_V1_HASH } from '../../shared/ml/window-feature-schema';
+/**
+ * V6.7 J30：这里引用的必须是 **v1 的版本常量**，不是"当前版本"。
+ * 原先写的是 WINDOW_FEATURE_SCHEMA_V1_VERSION（当前版本），契约升到 v2 之后，
+ * v68 会在新库上登记出「version=winfeat.v2、definition/hash=v1」的错配行——
+ * 历史迁移登记的就该是它当时的那一版，绝不能引用会随代码漂移的符号。
+ * （这条是被 v96 的哈希守卫当场抓出来的：库内 v2 行带着 v1 的哈希。）
+ */
+import { WINDOW_FEATURE_SCHEMA_V1_VERSION, WINDOW_FEATURE_SCHEMA_V1_JSON, WINDOW_FEATURE_SCHEMA_V1_HASH } from '../../shared/ml/window-feature-schema';
 import { VersionedMigration, MigrationError } from './types';
 
 /**
@@ -32,17 +39,17 @@ function migrateV68WindowFeatureSchema(db: Database.Database): void {
     )
   `);
   const existing = db.prepare('SELECT schema_hash FROM ml_window_feature_schemas WHERE version = ?')
-    .get(WINDOW_FEATURE_SCHEMA_VERSION) as { schema_hash: string } | undefined;
+    .get(WINDOW_FEATURE_SCHEMA_V1_VERSION) as { schema_hash: string } | undefined;
   if (existing && existing.schema_hash !== WINDOW_FEATURE_SCHEMA_V1_HASH) {
     // 同版本号不同哈希 = 有人原地改了定义没升版本。这正是契约纪律禁止的事，loud fail。
     throw new MigrationError(
-      `[v68] ${WINDOW_FEATURE_SCHEMA_VERSION} 已登记但哈希漂移（库内=${existing.schema_hash}，` +
+      `[v68] ${WINDOW_FEATURE_SCHEMA_V1_VERSION} 已登记但哈希漂移（库内=${existing.schema_hash}，` +
       `代码=${WINDOW_FEATURE_SCHEMA_V1_HASH}）：契约定义不得原地修改，请升版本号`
     );
   }
   if (!existing) {
     db.prepare('INSERT INTO ml_window_feature_schemas (version, definition_json, schema_hash, created_at) VALUES (?, ?, ?, ?)')
-      .run(WINDOW_FEATURE_SCHEMA_VERSION, WINDOW_FEATURE_SCHEMA_V1_JSON, WINDOW_FEATURE_SCHEMA_V1_HASH, new Date().toISOString());
+      .run(WINDOW_FEATURE_SCHEMA_V1_VERSION, WINDOW_FEATURE_SCHEMA_V1_JSON, WINDOW_FEATURE_SCHEMA_V1_HASH, new Date().toISOString());
   }
   const addCol = (table: string, ddl: string): void => {
     const cols = new Set(
@@ -58,8 +65,8 @@ function migrateV68WindowFeatureSchema(db: Database.Database): void {
 function verifyV68WindowFeatureSchema(db: Database.Database): void {
   const context = '[v68]';
   const row = db.prepare('SELECT schema_hash, definition_json FROM ml_window_feature_schemas WHERE version = ?')
-    .get(WINDOW_FEATURE_SCHEMA_VERSION) as { schema_hash: string; definition_json: string } | undefined;
-  if (!row) throw new MigrationError(`${context} 契约种子行缺失（${WINDOW_FEATURE_SCHEMA_VERSION}）`);
+    .get(WINDOW_FEATURE_SCHEMA_V1_VERSION) as { schema_hash: string; definition_json: string } | undefined;
+  if (!row) throw new MigrationError(`${context} 契约种子行缺失（${WINDOW_FEATURE_SCHEMA_V1_VERSION}）`);
   if (row.schema_hash !== WINDOW_FEATURE_SCHEMA_V1_HASH) {
     throw new MigrationError(`${context} 契约种子行哈希与代码定义不一致`);
   }

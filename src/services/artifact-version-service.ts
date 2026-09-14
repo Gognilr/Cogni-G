@@ -23,7 +23,7 @@ import {
   type ArtifactKind, type ArtifactStatus, type PropagatedStatus,
 } from '../shared/contracts/artifact-version';
 import { contentSha256, hashRefFromHex } from '../shared/contracts/canonical-hash';
-import { WINDOW_FEATURE_SCHEMA_V1_HASH, WINDOW_FEATURE_SCHEMA_VERSION } from '../shared/ml/window-feature-schema';
+import { WINDOW_FEATURE_SCHEMA_CURRENT_HASH, WINDOW_FEATURE_SCHEMA_VERSION } from '../shared/ml/window-feature-schema';
 import { buildMechanismSchemaContent } from '../shared/contracts/mechanism-fragment';
 
 export class ArtifactVersionError extends Error {
@@ -199,7 +199,7 @@ export function computeConstraintSetContent(db: Database.Database, processCode: 
 
 /** 特征契约身份沿用 M9 已冻结的哈希，本服务不另算一份。 */
 export function featureSchemaSha256(): string {
-  return WINDOW_FEATURE_SCHEMA_V1_HASH;
+  return WINDOW_FEATURE_SCHEMA_CURRENT_HASH;
 }
 export function featureSchemaVersion(): string {
   return WINDOW_FEATURE_SCHEMA_VERSION;

@@ -465,12 +465,18 @@ export class MLBridgeService {
     processCode?: string,
     trainingRunId?: string,
     replacePool = false,
-  ): Promise<{ ok: boolean; added?: number; total?: number; error?: string }> {
+    /**
+     * V6.7 J30：本批样本的稳态窗特征契约哈希（winfeat.vN）。
+     * 侧车据此拒收与池内不同口径的样本——升版后同名列换语义，混训出的指标不可解释。
+     */
+    featureSchemaHash?: string,
+  ): Promise<{ ok: boolean; added?: number; total?: number; error?: string; code?: string }> {
     // #18/#25 P4b：按工艺路由训练池（缺省 → Python 端默认 needle_coke 引擎束）
     const payload: Record<string, unknown> = { samples };
     if (processCode) payload.process_code = processCode;
     if (trainingRunId) payload.training_run_id = trainingRunId;
     if (replacePool) payload.replace_pool = true;
+    if (featureSchemaHash) payload.window_feature_schema_hash = featureSchemaHash;
     return this.callMLService('/train', payload, ML_SERVICE_TIMEOUT);
   }
 

@@ -462,6 +462,8 @@ class MLHandler(BaseHTTPRequestHandler):
                     samples,
                     payload.get('training_run_id'),
                     bool(payload.get('replace_pool', False)),
+                    # V6.7 J30：本批样本的稳态窗特征契约哈希；引擎据此拒收混口径入池。
+                    payload.get('window_feature_schema_hash'),
                 )
 
             elif self.path == '/train_from_excel':

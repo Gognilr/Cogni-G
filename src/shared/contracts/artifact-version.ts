@@ -103,7 +103,7 @@ export const ARTIFACT_KIND_SPECS: Readonly<Record<ArtifactKind, ArtifactKindSpec
   FEATURE_SCHEMA: {
     kind: 'FEATURE_SCHEMA', label: '特征契约', upstream: [], scope: 'GLOBAL',
     recomputable: true, implemented: true, ownerTask: 'V6.1 M9（已交付 winfeat.v1）',
-    note: '身份沿用既有 WINDOW_FEATURE_SCHEMA_V1_HASH，本契约不另算一份。'
+    note: '身份沿用既有 WINDOW_FEATURE_SCHEMA_CURRENT_HASH（V6.7 J30 起为 winfeat.v2），本契约不另算一份。'
       + '刻意**不**依赖字段语义集：winfeat.v1 定义的是后缀与标量键的键空间'
       + '（`classifyWindowFeatureKey` 把 field_code 当不透明串处理），与具体字段无关；'
       + '而语义集是按工艺分版本的，让一个全局工件去钉某个工艺的语义会凭空造出跨工艺耦合。',

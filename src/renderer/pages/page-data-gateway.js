@@ -2383,6 +2383,14 @@ window.dgPairCommit = async function () {
     var d = (r && r.ok) ? r.data : null;
     if (!d) { showToast(gwApiErr(r, t('入池失败')), 'error'); return; }
     showToast(t('已入池 ') + d.committed + t(' 条配对样本') + (d.mlTotal != null ? t('（数据池总 ') + d.mlTotal + '）' : ''), 'success');
+    // V6.7 J30：特征契约升级后，按旧口径配过的化验值会被重新配对，且训练数据池整池重建
+    //（旧口径样本必须逐出，不能与新口径混训）。这两件事都改变了池里有什么，必须让用户看见，
+    // 不能只在日志里说——"提示成功但没生效"的反面同样要防：**生效了却不告诉人**。
+    if (d.pool_replaced) {
+      showToast(t('特征契约已升级：{n} 条按旧口径的配对已重做，训练数据池已整池重建（旧口径样本已移除）', {
+        n: d.stale_contract_pairings || 0,
+      }), 'warning');
+    }
     // 入池后刷新：已入池者下次预览归入「已配对(跳过)」，未入选者仍留在可配对队列
     await window.dgPairPreview();
   } catch (e) { showToast(t('入池失败：') + (e.message || ''), 'error'); }

@@ -60,6 +60,45 @@ interface CycleWindowRow {
  * 调用方应在确认稳态窗的同一事务内调用，保证"确认成功但链接丢失"不可能发生。
  * 本函数不抛业务异常（歧义/无匹配都是正常的操作员待办），只在入参非法时抛。
  */
+/**
+ * V6.7 J30：**"哪个生产批次包含这个稳态窗"的唯一判据**（纯查询，无副作用）。
+ *
+ * 抽出来是因为它有第二个消费者：稳态窗样本入池时要带上生产批次身份
+ *（分组验证的分组键）。那里原先去查 `batch_process_windows` 的链接行，
+ * 但链接行是在**同一次确认的后续事务**里才写的——入池时还查不到，
+ * 于是窗样本的分组键是空值，而 Python 侧只要有一条空分组就判整批验证不可用。
+ * 同一个判据写两遍迟早分家（K12/J14 的老教训），所以两处共用这一个函数。
+ *
+ * 判据本身不变：只认**包含**关系（S ≤ s 且 e ≤ E），仅重叠不算；
+ * 命中 0 个 → null；命中 ≥2 个 → ambiguous（不猜、不自动选一个）。
+ */
+export function findContainingProductionBatch(
+  db: Database.Database,
+  win: { win_start: string; win_end: string; process_code?: string | null },
+): { batchId: string | null; ambiguous: boolean; candidateBatchIds: string[] } {
+  const empty = { batchId: null, ambiguous: false, candidateBatchIds: [] as string[] };
+  if (!win.process_code) return empty;   // 未分类工艺的窗不参与批次归属，不猜
+  const s = Date.parse(win.win_start);
+  const e = Date.parse(win.win_end);
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return empty;
+  const cycles = db.prepare(
+    `SELECT bpw.batch_id, bpw.window_start, bpw.window_end
+       FROM batch_process_windows bpw
+       JOIN production_batches pb ON pb.id = bpw.batch_id
+      WHERE bpw.process_code = ? AND bpw.window_type = 'production_cycle'`
+  ).all(win.process_code) as Array<{ batch_id: string; window_start: string; window_end: string }>;
+  const hits = new Set<string>();
+  for (const c of cycles) {
+    const cs = Date.parse(c.window_start);
+    const ce = Date.parse(c.window_end);
+    if (!Number.isFinite(cs) || !Number.isFinite(ce)) continue;
+    if (cs <= s && e <= ce) hits.add(c.batch_id);
+  }
+  if (hits.size === 0) return empty;
+  if (hits.size > 1) return { batchId: null, ambiguous: true, candidateBatchIds: [...hits].sort() };
+  return { batchId: [...hits][0], ambiguous: false, candidateBatchIds: [] };
+}
+
 export function linkSteadyWindowToProductionBatch(
   db: Database.Database,
   windowId: number,
@@ -87,26 +126,14 @@ export function linkSteadyWindowToProductionBatch(
   if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return empty;
 
   // 只看同工艺的生产周期窗；'steady' 类型的链接行本身不能再当容器（否则会自我嵌套）。
-  const cycles = db.prepare(
-    `SELECT bpw.batch_id, bpw.window_start, bpw.window_end
-       FROM batch_process_windows bpw
-       JOIN production_batches pb ON pb.id = bpw.batch_id
-      WHERE bpw.process_code = ? AND bpw.window_type = 'production_cycle'`
-  ).all(win.process_code) as CycleWindowRow[];
-
-  const hits = new Set<string>();
-  for (const c of cycles) {
-    const cs = Date.parse(c.window_start);
-    const ce = Date.parse(c.window_end);
-    if (!Number.isFinite(cs) || !Number.isFinite(ce)) continue;
-    if (cs <= s && e <= ce) hits.add(c.batch_id);
+  // J30：判据抽到 findContainingProductionBatch，与"窗样本入池带批次身份"共用同一份。
+  const containment = findContainingProductionBatch(db, win);
+  if (containment.ambiguous) {
+    return { ...empty, status: 'AMBIGUOUS', candidateBatchIds: containment.candidateBatchIds };
   }
-  if (hits.size === 0) return empty;
-  if (hits.size > 1) {
-    return { ...empty, status: 'AMBIGUOUS', candidateBatchIds: [...hits].sort() };
-  }
+  if (!containment.batchId) return empty;
 
-  const batchId = [...hits][0];
+  const batchId = containment.batchId;
   // V6.7 J26：链接行的血缘随**它链接的那个稳态窗**走（窗自己已从导入回执继承）。
   // 不写就又是一条 LEGACY_EXISTING「来源不明」——而这一行恰恰是训练样本能证明
   // 批次隔离的唯一凭据，是证据链上最不该来路不明的那一行。
