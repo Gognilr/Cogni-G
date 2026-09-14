@@ -39,6 +39,11 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.7 J30：v96 的产物有两件——winfeat.v2 契约登记行，和 label_pairings 上的契约哈希列。
+      // check 必须同时验这两件：只验其中一件，另一件没回补也会判通过（配对重做能力正是靠那一列）。
+      96: { drop: mig.V96_REVERSE_SQL,
+            check: "SELECT 1 FROM ml_window_feature_schemas WHERE version='winfeat.v2'"
+                   + " AND EXISTS (SELECT 1 FROM pragma_table_info('label_pairings') WHERE name='window_feature_schema_hash')" },
       // V6.5 R42：v95 把 v1 生命周期哨兵从 BLOCKED 分离为 LEGACY_V1。
       95: { drop: mig.V95_REVERSE_SQL,
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='production_evidence_snapshots' AND sql LIKE '%LEGACY_V1%'" },

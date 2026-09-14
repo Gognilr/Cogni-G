@@ -187,10 +187,20 @@ export function getLatestAssessment(
   }
   const storedGrade = normalizeGrade(row.grade);
   const unresolvedGrade = gradeFromCounts(counts);
-  // 只允许"处理例外"把等级变好，不允许本函数把等级变差：
-  // 评估快照可能还带着本函数看不到的判据（如完整率打分），取两者中更严的那个方向——
-  // 即以 stored 为下限、unresolved 为上限。
-  const grade = GRADE_RANK[unresolvedGrade] < GRADE_RANK[storedGrade] ? unresolvedGrade : storedGrade;
+  // 这份评估**总共**有没有例外行（含已处理）。没有就没有可重算的东西：
+  // 快照里的等级是按本函数看不见的判据打的（完整率、时标连续性…），
+  // 此时把"没有未解决事件"当成 A 等于**凭空放宽**——B 级数据会绕过专家批准直接进正式训练。
+  // 这是本函数第一版的真实缺陷：注释写着"不允许把等级变差"，代码却在没有任何事件时把等级变好。
+  const totalEvents = Number((database.prepare(
+    'SELECT COUNT(*) AS c FROM data_quality_events WHERE assessment_id = ?',
+  ).get(row.id) as { c: number }).c || 0);
+  // 只允许"处理例外"把等级变好，且只在**确有例外可处理**时才重算：
+  //   · 有事件行 → 按未解决的重算；处理过的事件带处理人与时刻，是可审计的人工判断。
+  //   · 无事件行 → 原样采信快照，绝不代它判 A。
+  // 两种情况下本函数都不会把等级变差（那是 H1 定级的职责，不是准入的）。
+  const grade = totalEvents === 0
+    ? storedGrade
+    : (GRADE_RANK[unresolvedGrade] < GRADE_RANK[storedGrade] ? unresolvedGrade : storedGrade);
   return {
     entityType: ref.entityType,
     entityId: ref.entityId,

@@ -271,4 +271,33 @@ const admissionFor = (db, entities, purpose) => evaluateTrainingAdmission(db, {
   ok();
 }
 
-console.log(`v67-j21-training-admission-entity: ${passed}/8 passed`);
+// ── ⑨ J22 的重算只能"处理例外把等级变好"，不许在没有例外时凭空判 A ──────────────
+// 缺陷背景（2026-09-14 被 v60-external-review-b2 当场抓出）：J22 按**未解决**例外重算等级，
+// 第一版对"这份评估根本没有任何例外行"也照算——没有未解决的 ⇒ 判 A。
+// 可 B/C 也可能是本函数看不见的判据打的（完整率、时标连续性…），于是一份 B 级快照
+// 会被悄悄软化成 A，**绕过专家批准直接进正式训练**。注释当时写着"不允许把等级变差"，
+// 代码却在反方向上凭空变好了。
+{
+  const db = database();
+  for (const field of FIELDS) assess(db, 5, field, 'B', []);   // B 级快照，零例外行
+  const entities = assessableEntitiesForFeatureKeys(db, [...FIELDS], [5]);
+  const verdict = admissionFor(db, entities);
+  assert.strictEqual(verdict.grade, 'B',
+    '评估没有任何例外行时必须原样采信快照等级——没有例外可处理，就没有可重算的东西；判成 A 等于凭空放宽，B 级数据会绕过专家批准');
+  assert.notStrictEqual(verdict.decision, 'ALLOW',
+    'B 级未获批准前不得直接放行正式训练');
+
+  // 反方向仍必须成立：确有例外、且都被人处理掉了 ⇒ 等级才允许变好（J22 的本意）。
+  const db2 = database();
+  const ids = FIELDS.map(field => assess(db2, 5, field, 'C',
+    [{ type: 'mad_jump', severity: 'major', message: '工况切换突跳' }]));
+  // assess() 给每条例外的 id 形如 <评估id>-e<下标>；这里每个评估各一条 major。
+  resolveQualityEvents(db2, { eventIds: ids.map(id => id + '-e0'), resolvedBy: '李工' });
+  const after = admissionFor(db2, assessableEntitiesForFeatureKeys(db2, [...FIELDS], [5]));
+  assert.notStrictEqual(after.grade, 'C',
+    '例外被人工处理后等级必须能变好，否则真实 DCS 数据永远出不去 C（J22 修的正是这条死路）');
+  db.close(); db2.close();
+  ok();
+}
+
+console.log(`v67-j21-training-admission-entity: ${passed}/9 passed`);

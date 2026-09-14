@@ -133,6 +133,16 @@ async function run(ctx) {
           (id,batch_id,process_code,window_start,window_end,window_type,steady_state_window_id,confidence,alignment_method,created_at)
           VALUES (?,?, 'needle_coke',?,?,'steady',?,1,'test',datetime('now'))`)
           .run('S44-WIN-' + String(winId), productionBatchId, WIN_START, WIN_END, winId);
+        // V6.7 J30：稳态窗的特征不再取 stats_json 的整窗统计，而是取"这条化验值对应的
+        // 时滞时段"里的**真实过程点**。窗只有统计、底下没有点，是产品永远产不出来的状态
+        // （窗本来就是从过程点检测出来的），拿它当夹具会让本段测不到真实装配路径。
+        // 因此补上窗内真实过程点：t_feat = 14:00 − 180min = 11:00，点落在 [10:00,12:00] 内。
+        const insWin = xdb.prepare("INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, 'S44_TEMP', ?, ?)");
+        for (const [ts, v] of [['2026-03-01T10:00:00', 494.6], ['2026-03-01T10:30:00', 494.9],
+                               ['2026-03-01T11:00:00', 495.2], ['2026-03-01T11:30:00', 495.6],
+                               ['2026-03-01T12:00:00', 495.9]]) {
+          insWin.run(batch.lastInsertRowid, ts, v);
+        }
         const lb = xdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count) VALUES ('s44lab.csv','s44lab-'||hex(randomblob(6)),0)").run();
         const insS = xdb.prepare("INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, 'S44_CTE', ?, ?)");
         insS.run(lb.lastInsertRowid, LAB_T_HIT, 5.5);
@@ -151,6 +161,18 @@ async function run(ctx) {
         const center = (ws + we) / 2;
         const diffMin = (Date.parse(LAB_T_HIT) - center) / 60000;
         assert(diffMin >= 180 - 60 && diffMin <= 180 + 60, `化验−窗中心 应=180±60，实为 ${diffMin}`);
+        // V6.7 J30：特征取的是**这条化验值对应的时滞时段**，不是整窗统计——
+        // 后者会让同窗上千条化验值拿到逐位相同的特征向量（模型只能学常数）。
+        const fws = Date.parse(p.feature_window_start), fwe = Date.parse(p.feature_window_end);
+        assert(Number.isFinite(fws) && Number.isFinite(fwe), '配对结果必须如实声明特征时段的起止');
+        assert(fws >= ws && fwe <= we,
+          '特征时段必须落在其归属稳态窗内');
+        assert((fwe - fws) < (we - ws),
+          '特征时段必须窄于整窗——取整窗统计正是 J30 修掉的缺陷');
+        assert(Math.abs(fws - tFeat) <= 1000 && Math.abs(fwe - tFeat) <= 1000,
+          '未配置 quality_lag_configs 时，时滞时段退化为 t_feat 这一时刻，必须锚在它上面');
+        assert((p.feature_covered_fields || 0) >= 1,
+          '时滞时段内必须真取到过程点，否则这条化验值该进未配对而不是 paired');
       });
 
       await t('S44-2 未配对队列：t_feat 无覆盖窗的化验值进 unpaired', async () => {
@@ -166,11 +188,30 @@ async function run(ctx) {
         assertEq(row.lag_minutes, 180, '隔离更新：lag 保持 180 不被清零');
       });
 
-      await t('S44-4 幂等：label_pairings 已记录的化验值在预览中计入 already_paired 不重复配对', async () => {
-        xdb.prepare("INSERT OR IGNORE INTO label_pairings (label_field_code, label_sampled_at, window_id) VALUES ('S44_CTE', ?, ?)").run(LAB_T_HIT, winId);
+      await t('S44-4 幂等：按当前契约配过的化验值计入 already_paired 不重复配对；旧契约的必须重做', async () => {
+        // V6.7 J30：一条配对的结论 = 标签 + **那一刻按某个契约算出来的特征**。契约换了，
+        // 旧配对的特征就不再成立，必须能重做——所以"已配对"只认当前契约的行。
+        // 夹具因此必须像产品那样**带上契约哈希**写入；不带哈希的行在产品里只在 v96 回填前存在，
+        // 真机上不会出现，拿它当"已配对"来测幂等等于测一个产品永不产出的状态。
+        const wf = require(path.join(R, 'dist/shared/ml/window-feature-schema'));
+        const insPairing = xdb.prepare(
+          "INSERT OR REPLACE INTO label_pairings (label_field_code, label_sampled_at, window_id, window_feature_schema_hash)"
+          + " VALUES ('S44_CTE', ?, ?, ?)");
+
+        insPairing.run(LAB_T_HIT, winId, wf.WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
         const res = await histSvc2.pairLabelsWithFeatures({ commit: false });
         assert(res.already_paired >= 1, 'already_paired 应≥1');
         assert(!res.paired.find(x => x.label_sampled_at === LAB_T_HIT), '已配对化验值不应再次出现在 paired');
+
+        // 同一条化验值，把登记的契约换成上一版：必须重新出现在可配对里，且不再算"已配对"。
+        // 否则 UNIQUE(label_field_code,label_sampled_at) 的幂等会把每条历史化验值永久挡在门外，
+        // 口径修好了也用不上（J30 的核心判据之一）。
+        insPairing.run(LAB_T_HIT, winId, wf.WINDOW_FEATURE_SCHEMA_V1_HASH);
+        const stale = await histSvc2.pairLabelsWithFeatures({ commit: false });
+        assert(!!stale.paired.find(x => x.label_sampled_at === LAB_T_HIT),
+          '按旧契约配过的化验值必须重新可配对——否则契约升级后它永远用不上新口径');
+        assert((stale.stale_contract_pairings || 0) >= 1,
+          '旧契约配对必须被如实计数，界面据此告知用户已重做多少条');
         xdb.prepare("DELETE FROM label_pairings WHERE label_field_code='S44_CTE' AND label_sampled_at=?").run(LAB_T_HIT);
       });
 

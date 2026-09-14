@@ -77,11 +77,26 @@ async function run(ctx) {
       assertEq(price.unit_price, 11800);
       assertEq(price.unit, 't');
 
-      const link = db.prepare("SELECT item_code, link_role, pack_id FROM econ_field_links WHERE field_code='prod_needle_coke_true_density'").get();
-      assertNotNull(link, '应有既有成品质量字段绑定');
-      assertEq(link.item_code, 'demo_needle_coke');
-      assertEq(link.link_role, 'output');
-      assertEq(link.pack_id, 'builtin-needle-coke-demo');
+      // V6.5 R40（2026-08-19 交付）把演示经济链从"拿质量强度量当数量计价"改成六条真实数量
+      // 字段。本段原先断言的是**修复前**的行为（真密度 g/cm³ 绑成 demo_needle_coke 的产出量），
+      // 那条绑定已随 R40 从演示种子里删除，断言自 2026-08-20 起一直红着。
+      // 按"冻结缺陷的断言修好后要就地升级成守住修复"处理：改成守 R40 的两条判据，
+      // 而不是把它删掉——删掉等于新行为没人看守。
+      const qtyLink = db.prepare("SELECT item_code, link_role, pack_id, measurement_role, pricing_eligibility"
+        + " FROM econ_field_links WHERE field_code='prod_needle_coke_output_qty'").get();
+      assertNotNull(qtyLink, '成品产出必须绑在**数量**字段上（R40：针状焦产量 t）');
+      assertEq(qtyLink.item_code, 'demo_needle_coke');
+      assertEq(qtyLink.link_role, 'output');
+      assertEq(qtyLink.pack_id, 'builtin-needle-coke-demo');
+      assertEq(qtyLink.measurement_role, 'quantity');
+      assertEq(qtyLink.pricing_eligibility, 'direct');
+
+      // 质量强度量（真密度 g/cm³、CTE 10⁻⁶/℃、硫 %、晶粒 nm）不是可计量的数量，
+      // 绑成经济条目会让 ACTUAL 核算拿"2.13 g/cm³"当产量去乘单价。R40 的修复就是拆掉它们。
+      const qualityLinked = db.prepare("SELECT field_code FROM econ_field_links WHERE field_code IN"
+        + " ('prod_needle_coke_true_density','prod_needle_coke_cte','prod_needle_coke_sulfur','prod_needle_coke_crystallite_size')").all();
+      assertEq(qualityLinked.length, 0,
+        '质量强度量不得绑成经济数量字段（R40）：' + qualityLinked.map(r => r.field_code).join(','));
 
       const coeff = db.prepare("SELECT value, currency FROM field_economics WHERE field_code='prod_needle_coke_cte'").get();
       assertNotNull(coeff, '应有既有质量字段边际系数');

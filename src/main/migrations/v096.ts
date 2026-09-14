@@ -130,6 +130,20 @@ function verifyV96(db: Database.Database): void {
   }
 }
 
+/**
+ * 回滚脚本：把 v96 的三件产物删干净，供迁移可靠性钻（SM2 场景1/1b）造"待升级"存量库。
+ *
+ * 版本号在这里**写死成字面量是对的**：这段描述的是"撤销 v96 当时做的事"，
+ * 而不是"撤销当前契约"。哪天契约升到 v3，v96 的回滚也只该删掉 winfeat.v2 那一行——
+ * 引用会随代码漂移的 WINDOW_FEATURE_SCHEMA_VERSION 反而会让它去删错行
+ * （这正是 v68 当初引用"当前版本"常量而被 v96 的哈希守卫当场抓出来的那类错）。
+ */
+export const V96_REVERSE_SQL = `
+  DELETE FROM ml_window_feature_schemas WHERE version='winfeat.v2';
+  UPDATE ml_window_feature_schemas SET deprecated_at=NULL WHERE version='winfeat.v1';
+  ALTER TABLE label_pairings DROP COLUMN window_feature_schema_hash;
+`;
+
 export const migration: VersionedMigration = {
   version: 96,
   label: 'V6.7 J30：登记 winfeat.v2 特征契约（化验配对样本按时滞时段取特征）并弃用 v1',
