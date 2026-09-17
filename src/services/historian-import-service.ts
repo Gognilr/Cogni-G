@@ -73,6 +73,8 @@ import {
   freezeTrainingCandidate,
   startTrainingRun,
   finishTrainingRun,
+  datasetValidationReceipt,
+  registrableMetrics,
   assessableEntitiesForFeatureKeys,
 } from './formal-training-run-service';
 import { approveTrainingCandidateWithAudit } from './training-admission-service';
@@ -542,6 +544,26 @@ export function summarizeSteadyLinks(results: readonly SteadyWindowLinkResult[])
   };
 }
 
+/**
+ * V6.7 J34：把"本次训练的特征列/目标列"算成收据里的事实。
+ *
+ * 角色判定**不在这里做**——它只有 `splitTrainingSchemaColumns` 一个入口（J29 收的），
+ * 这里只负责取值和摆成注册闸要的形状。两边同源，收据与送给侧车的 schema 才不会说两套话。
+ * 判不出角色（没有标签或没有特征）时返回空对象：宁可让注册闸如实报"未声明"，
+ * 也不编一个看起来合规的空列表糊过去。
+ */
+function trainingSchemaFacts(
+  db: ReturnType<typeof getDatabase>,
+  samples: Record<string, unknown>[],
+): { feature_field_codes?: string[]; target_field_codes?: string[] } {
+  try {
+    const { featureCols, labelCols } = splitTrainingSchemaColumns(db, samples.flatMap(s => Object.keys(s)));
+    if (featureCols.length === 0 || labelCols.length === 0) return {};
+    return { feature_field_codes: featureCols, target_field_codes: labelCols };
+  } catch {
+    return {};
+  }
+}
 export class HistorianImportService {
   constructor(
     private readonly databaseProvider: () => ReturnType<typeof getDatabase> = getDatabase,
@@ -1927,7 +1949,13 @@ export class HistorianImportService {
           },
           createdBy: extra?.operatorName || '系统',
           purpose: 'FORMAL',
-          trainingConfig: { entry: "confirmWindows('ml_pool')" },
+          // V6.7 J34：收据必须声明**本次训练用的特征列与目标列**。
+          // 注册闸第一步就查它（`训练配置未声明特征/目标字段，注册已阻断`），
+          // 而数据接入的两条入池路径原先只写 entry/purpose/admission_*，
+          // ⇒ **走数据接入链训出来的模型永远注册不了**，M6 在真实客户环境不可达。
+          // 列表用 J29 那个唯一入口现算，和随后 declareTrainingSchema 送给侧车的是同一份，
+          // 免得收据说一套、侧车训另一套。
+          trainingConfig: { entry: "confirmWindows('ml_pool')", ...trainingSchemaFacts(db, subs) },
         });
         let res;
         try {
@@ -1973,9 +2001,25 @@ export class HistorianImportService {
         // J28：`/train` 只保证**入池**成功，训练在侧车后台线程里跑。
         // 收据必须写训练的真实结果，否则"样本不足根本没训"会被记成 validated。
         const outcome = await mlBridgeService.awaitTrainingOutcome(pc);
+        // J36：训练成功才有工件；失败时不去要，免得把上一次训练的工件当成这次的。
+        const trainingVersion = outcome.trained
+          ? await mlBridgeService.trainingVersionFor(gate.run.trainingRunId, pc)
+          : null;
         finishTrainingRun(db, {
           runId: gate.run.runId, ok: outcome.trained, actorName: extra?.operatorName || '系统',
-          metrics: { added: res.added ?? null, total: res.total ?? null, ...outcome.metrics },
+          // V6.7 J36：训练产物清单从侧车取回（只有它知道工件在哪），
+          // 指标按注册闸要的 status/version 两层摆好；取不到就保持平铺、由注册闸如实报缺。
+          ...(() => {
+            const shaped = registrableMetrics({
+              targetMetrics: { added: res.added ?? null, total: res.total ?? null, ...outcome.metrics },
+              version: trainingVersion, trainingRunId: gate.run.trainingRunId, sampleCount: subs.length,
+            });
+            return { metrics: shaped.metrics, artifactPaths: shaped.artifactPaths ?? undefined };
+          })(),
+          // V6.7 J35：把"这份数据集过了训练准入闸"如实写成数据集验证收据。
+          // 不写它，模型注册第一关就断在「数据集验证收据与训练数据哈希不一致」——
+          // 而这个形状此前**只有测试夹具造过**，产品三条入口一条都没产出过。
+          validation: datasetValidationReceipt(db, gate.run.runId, gate.run.admission),
           failureReason: outcome.trained ? null
             : (outcome.timedOut ? `训练未在预算内完成：${outcome.message}` : outcome.message || '训练未完成'),
         });
@@ -2376,7 +2420,8 @@ export class HistorianImportService {
           label_field_codes: [...new Set(commitRecords.map(r => r.field_code))].sort(),
           excluded_feature_fields: [...excludedFeatureFields].sort(),
         };
-        const trainingConfig = { entry: 'pairLabelsWithFeatures(commit)' };
+        // V6.7 J34：同上——收据要自带特征/目标声明，否则注册闸第一步就把它挡死。
+        const trainingConfig = { entry: 'pairLabelsWithFeatures(commit)', ...trainingSchemaFacts(db, subs) };
         const gate = opts?.trainingApproval
           ? (() => {
             const candidate = freezeTrainingCandidate(db, {
@@ -2456,9 +2501,22 @@ export class HistorianImportService {
         }
         // J28：同上——收据写训练的真实结果，不写"入池成功"。
         const outcome = res.ok ? await mlBridgeService.awaitTrainingOutcome(pc) : null;
+        // J36：同上。
+        const trainingVersion = outcome?.trained
+          ? await mlBridgeService.trainingVersionFor(gate.run.trainingRunId, pc)
+          : null;
         finishTrainingRun(db, {
           runId: gate.run.runId, ok: !!res.ok && !!outcome?.trained, actorName: '系统',
-          metrics: { added: res.added ?? null, total: res.total ?? null, ...(outcome?.metrics || {}) },
+          // V6.7 J36：同上——工件清单取回并摆成注册闸要的形状。
+          ...(() => {
+            const shaped = registrableMetrics({
+              targetMetrics: { added: res.added ?? null, total: res.total ?? null, ...(outcome?.metrics || {}) },
+              version: trainingVersion, trainingRunId: gate.run.trainingRunId, sampleCount: subs.length,
+            });
+            return { metrics: shaped.metrics, artifactPaths: shaped.artifactPaths ?? undefined };
+          })(),
+          // V6.7 J35：同上——数据集验证收据要如实落库，否则注册永远过不去。
+          validation: datasetValidationReceipt(db, gate.run.runId, gate.run.admission),
           failureReason: !res.ok ? (res.error || 'ML 数据池写入失败')
             : (outcome?.trained ? null : (outcome?.message || '训练未完成')),
         });

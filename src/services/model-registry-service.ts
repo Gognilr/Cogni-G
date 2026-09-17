@@ -168,11 +168,57 @@ export class ModelRegistryService {
       // R² ≤ 0 意味着它比"永远预测训练集均值"还差——这种模型不该进注册、晋级、
       // 激活中的任何一步。判据在训练侧计算并公布（metrics.acceptance），阻断在这里，
       // 因为注册/晋级/激活才是"上线"这个动作本身。
-      const r2 = Number((metric as Record<string, unknown>).r2);
-      if (!(r2 > 0)) {
+      //
+      // V6.7 J31：R55 立这条闸时说的是 **CV R²**（当时默认验证是随机 K 折）。
+      // 两件事必须在这里说清楚，否则这道闸会拿一个含义不明的数字决定上线：
+      //  ① **没有可用的交叉验证就不许上线**。`validation_available=false` 时这个 r2
+      //     不是验证出来的（可能只是单次拟合的训练集内指标，天然乐观），拿它 > 0 放行
+      //     等于用"自己考自己"的分数批准上线。这不是加严，是执行 R55 原本就写着的"CV"。
+      //  ② **阻断原因必须带上验证口径**。J30 把默认验证策略改成按生产批次留出后，
+      //     同一个 r2 字段的含义变了：首客实测同分布随机 K 折 R²=0.998、跨批次留出 R²=−412,
+      //     同一个模型两个口径结论相反。只报一句"CV R²=−412"会让人以为模型一无是处。
+      //     口径写进原因里，运维才知道该换数据、换口径还是换模型。
+      const metricRow = metric as Record<string, unknown>;
+      const r2 = Number(metricRow.r2);
+      const validationMode = typeof metricRow.validation_mode === "string" && metricRow.validation_mode.trim()
+        ? String(metricRow.validation_mode).trim()
+        : null;
+      const caliber = validationMode ? `验证口径 ${validationMode}` : "验证口径未声明";
+      if (metricRow.validation_available !== true) {
         throw new Error(
-          `目标字段 ${String(target)} 的 CV R²=${r2} 未能胜过均值基线（验收口径要求 R² > 0），`
-          + '模型注册/晋级已阻断：R² ≤ 0 表示预测不如直接取训练集均值',
+          `目标字段 ${String(target)} 没有可用的交叉验证指标（${caliber}，`
+          + `validation_available=${String(metricRow.validation_available)}）：`
+          + 'R55 验收口径要的是**验证**出来的 R²，训练集内指标天然乐观，不得据此注册/晋级/激活。'
+          + '请先让验证真正可用（例如补齐分组字段、放宽折数或改选验证策略）再重训',
+        );
+      }
+      // V6.7 J33：判据是**对训练集均值基线的技能分**，不是 R²。
+      //
+      // R55 原文写的是「不如直接取**训练集**均值」，而 `r2_score` 的分母是
+      // `Σ(y_true − y_true.mean())²` ——它的隐含基线是**验证折自身均值**，一个偷看了答案的先知。
+      // 同分布下两者几乎没差（首客实测技能分 0.95 vs R² 1.00）；跨生产批次留出时天差地别：
+      // 留出折内 y 近乎常数（σ=0.15 vs 整体 1.27），自身均值 MAE 只有 0.12，模型永远输，
+      // R² 打到 −580。那个负号说的是"这一折没有变化"，不是"模型比背平均数还差"——
+      // 拿它做二值阻断等于掷骰子。换回 R55 的基线后，同一个模型每折技能分都为正。
+      //
+      // 这不是放宽判据：技能分 > 0 与 R55 原文逐字一致，只是分母终于对了。
+      const skill = Number(metricRow.skill_score);
+      if (!Number.isFinite(skill)) {
+        throw new Error(
+          `目标字段 ${String(target)} 缺少对训练集均值基线的技能分（${caliber}）：`
+          + 'R55 验收口径要的是「比永远输出训练集平均数更准」，'
+          + '没有这个数就无法判定，模型注册/晋级已阻断（重训一次即可补齐）',
+        );
+      }
+      if (!(skill > 0)) {
+        const perFold = Array.isArray(metricRow.skill_score_per_fold)
+          ? `，逐折 ${JSON.stringify(metricRow.skill_score_per_fold)}`
+          : '';
+        throw new Error(
+          `目标字段 ${String(target)} 的技能分=${skill}（${caliber}${perFold}）未能胜过训练集均值基线`
+          + '（验收口径要求 > 0），模型注册/晋级已阻断：'
+          + '技能分 ≤ 0 表示它并不比「永远输出训练集平均数」更准'
+          + (Number.isFinite(r2) ? `（同口径 R²=${r2}，其基线是验证折自身均值，仅供参考）` : ""),
         );
       }
     }

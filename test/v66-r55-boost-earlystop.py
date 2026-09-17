@@ -327,13 +327,24 @@ class BoostEarlyStopTests(unittest.TestCase):
         acc = entry.get('acceptance')
         self.assertIsInstance(acc, dict, 'S6 缺 metrics.acceptance：验收口径没有落进证据')
         self.assertEqual(acc.get('criterion'), 'beats_mean_baseline')
-        self.assertEqual(acc.get('rule'), 'cv_r2 > 0')
+        # V6.7 J33：判据是**对训练集均值基线的技能分**，不是 R²。
+        # R55 原文写的是"不如直接取训练集均值"，而 r2_score 的分母是验证折**自身**方差——
+        # 那是个偷看了答案的基线。同分布下两者几乎没差，跨批次留出时天差地别。
+        self.assertEqual(acc.get('rule'), 'skill_score_vs_train_mean > 0')
         self.assertIs(acc.get('blocking'), True, 'S6 验收口径必须是阻断性的，不能只是提示')
-        r2 = entry.get('r2')
-        expected = bool(isinstance(r2, (int, float)) and float(r2) > 0.0)
+        skill = entry.get('skill_score')
+        self.assertIsNotNone(skill, 'S6 没有公布技能分，判据就无从执行')
+        expected = bool(isinstance(skill, (int, float)) and float(skill) > 0.0)
         self.assertIs(bool(acc.get('passed')), expected,
-                      f'S6 验收结论与公布的 R²={r2} 不一致：{acc}')
-        self.assertEqual(acc.get('r2'), r2, 'S6 验收口径引用的 R² 必须就是公布的那个')
+                      f'S6 验收结论与公布的技能分={skill} 不一致：{acc}')
+        self.assertEqual(acc.get('skill_score'), skill,
+                         'S6 验收口径引用的技能分必须就是公布的那个')
+        # 两种基线必须分得开：R² 仍要公布（供参考），但必须自报它的基线是谁，
+        # 否则看的人会把两个数当成同一件事——这正是 J31/J33 的病根。
+        self.assertEqual(acc.get('r2'), entry.get('r2'),
+                         'S6 R² 仍须公布，作为参考值')
+        self.assertEqual(acc.get('r2_baseline'), 'validation_fold_self_mean',
+                         'S6 必须声明 R² 的基线是验证折自身均值，不能让它冒充 R55 说的那个基线')
         if not expected:
             self.assertEqual(acc.get('reason_code'), 'MODEL_LOSES_TO_MEAN_BASELINE')
         else:
@@ -366,17 +377,51 @@ class BoostEarlyStopTests(unittest.TestCase):
         finally:
             training_mod.ML_MODEL_DIR = self._orig_model_dir
         entry = metrics.get(LABEL) or {}
-        r2 = entry.get('r2')
-        self.assertIsNotNone(r2, 'S7 纯噪声语料没有公布 R²')
-        self.assertLessEqual(float(r2), 0.0,
-                             f'S7 纯噪声语料却拿到正 R²={r2}：夹具没能逼出失败分支')
+        skill = entry.get('skill_score')
+        self.assertIsNotNone(skill, 'S7 纯噪声语料没有公布技能分')
+        self.assertLessEqual(float(skill), 0.0,
+                             f'S7 纯噪声语料却拿到正技能分={skill}：夹具没能逼出失败分支')
         acc = entry.get('acceptance') or {}
         self.assertIs(acc.get('passed'), False,
-                      f'S7 输给均值基线的模型被判为可上线：{acc}')
+                      f'S7 输给训练集均值基线的模型被判为可上线：{acc}')
         self.assertEqual(acc.get('reason_code'), 'MODEL_LOSES_TO_MEAN_BASELINE')
         self.assertIs(acc.get('blocking'), True)
         self.assertTrue(str(acc.get('note') or '').strip(),
                         'S7 验收口径必须带人话说明，防止被读成"早停修好了就能上线"')
+
+
+    def test_s8_per_fold_evidence_is_published(self):
+        """S8（V6.7 J33）：逐折证据必须公布，均值不得把差异抹平。
+
+        首客实测三折技能分 -0.011 / 0.963 / 0.032：均值 0.328 会放行，
+        但两折其实几乎没赢基线、一折还是负的。只给均值，这件事就被埋掉了。
+        同时公布折内标签离散度——R² 的分母就是它，远小于整体 σ 时那个负号
+        说的是"这一折没有变化"，不是"模型差"。
+        """
+        entry = self.metrics.get(LABEL) or {}
+        per_fold = entry.get('skill_score_per_fold')
+        self.assertIsInstance(per_fold, list,
+                              'S8 必须逐折公布技能分，否则外推可靠性无从判断')
+        self.assertEqual(len(per_fold), entry.get('cv_folds'),
+                         'S8 逐折技能分条数必须与折数一致')
+        base = entry.get('baseline') or {}
+        self.assertEqual(base.get('kind'), 'train_mean',
+                         'S8 必须声明基线是训练集均值——R55 原文的那个基线')
+        self.assertIsInstance(base.get('mae_per_fold'), list,
+                              'S8 基线误差必须逐折公布，技能分才可复算')
+        # 技能分必须真的等于 1 − MAE_模型/MAE_基线，不能是另算的一个数。
+        maes = base.get('mae_per_fold')
+        for i, (sk, mb) in enumerate(zip(per_fold, maes)):
+            if sk is None or not mb:
+                continue
+            self.assertAlmostEqual(
+                float(sk), 1.0 - float(entry['mae']) / float(mb), delta=1.0,
+                msg=f'S8 第 {i} 折技能分与基线误差对不上，判据将无法复核')
+        self.assertIsInstance(entry.get('fold_label_std'), list,
+                              'S8 必须公布折内标签离散度：R² 的分母就是它')
+        self.assertIsNotNone(entry.get('label_std'), 'S8 必须公布整体标签离散度作对照')
+        self.assertIsNotNone(entry.get('skill_negative_folds'),
+                             'S8 必须公布「有几折没赢基线」，否则均值会把它埋掉')
 
 
 if __name__ == '__main__':

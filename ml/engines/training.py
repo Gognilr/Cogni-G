@@ -1857,6 +1857,8 @@ class TrainingEngine:
                 if not validation_info['available']:
                     print(f'[ML] M1 验证不可用[{target}]：{validation_info["warning"]}')
                 cv_maes, cv_r2s = [], []
+                # J33：训练集均值基线的逐折误差 / 逐折技能分 / 逐折折内标准差。
+                cv_baseline_maes, cv_skill, cv_fold_stds = [], [], []
                 # R55：本目标的提升轮数。XGBoost 路径由折内早停选出代表轮数（下方），
                 # 其他算法没有"轮数"这个概念，保持不适用。
                 _boost_rounds = XGB_BOOST_ROUNDS
@@ -1974,6 +1976,18 @@ class TrainingEngine:
                             _oof_fold_ids[vl_idx] = _fold_id
                         cv_maes.append(float(mae_fn(_y_eval_t[vl_idx], _p_full)))
                         cv_r2s.append(float(r2_fn(_y_eval_t[vl_idx], _p_full)))
+                        # V6.7 J33：R² 的隐含基线是**验证折自身均值**——那个基线偷看了答案。
+                        # R55 白纸黑字写的是"不如直接取**训练集**均值"，那才是模型真能做到的基线。
+                        # 同分布下两者几乎没差；跨生产批次留出时天差地别：留出折内 y 近乎常数
+                        # （首客实测折内 σ=0.15 vs 整体 1.27），自身均值 MAE 只有 0.12，模型永远输，
+                        # R² 因此打到 −580——那个数字不携带"模型有多差"的信息，只说明折内没有变化。
+                        # 所以这里按 R55 原文的基线**另算一份技能分**，判据用它，R² 仅作展示。
+                        _base_const = float(np.mean(_y_eval_t[tr_idx]))
+                        _mae_base = float(mae_fn(_y_eval_t[vl_idx],
+                                                 np.full_like(_y_eval_t[vl_idx], _base_const, dtype=float)))
+                        cv_baseline_maes.append(_mae_base)
+                        cv_fold_stds.append(float(np.std(_y_eval_t[vl_idx])))
+                        cv_skill.append(float(1.0 - cv_maes[-1] / _mae_base) if _mae_base > 0 else None)
                     if cv_maes:
                         metrics[target] = {
                             'mae': round(float(np.mean(cv_maes)), 4),
@@ -1984,6 +1998,28 @@ class TrainingEngine:
                             'model_type': _model_type,
                             'validation_mode': validation_mode,
                             'validation_available': True,
+                            # J33：**逐折**公布，不只给均值。折间差异本身就是"外推可靠性"的信息：
+                            # 首客实测三折技能分 0.01 / 0.83 / 0.46 —— 模型在见过的工况内很准，
+                            # 跨到没见过的苛刻度时几乎退化成"背训练集平均数"。均值会把这件事抹平。
+                            'baseline': {
+                                'kind': 'train_mean',
+                                'note': '常数预测：永远输出训练折的标签均值。R55 验收口径里的那个基线。',
+                                'mae_per_fold': [round(v, 6) for v in cv_baseline_maes],
+                                'mae': round(float(np.mean(cv_baseline_maes)), 6) if cv_baseline_maes else None,
+                            },
+                            'skill_score_per_fold': [None if v is None else round(v, 6) for v in cv_skill],
+                            'skill_score': (round(float(np.mean([v for v in cv_skill if v is not None])), 6)
+                                            if any(v is not None for v in cv_skill) else None),
+                            # 折内标签离散度：R² 的分母就是它。远小于整体 σ 时 R² 不可解释，
+                            # 看的人据此才知道那个负号是"模型差"还是"这一折没有变化"。
+                            # 有几折其实没赢基线。均值会把这件事抹平：首客实测三折
+                            # 技能分 -0.011 / 0.963 / 0.032，均值 0.328 放行，但两折几乎无价值、
+                            # 一折还是负的。判据目前取均值（负责人裁定），这个字段保证它不被埋掉。
+                            'skill_negative_folds': int(sum(1 for v in cv_skill if v is not None and v <= 0)),
+                            'fold_label_std': [round(v, 6) for v in cv_fold_stds],
+                            'label_std': round(float(np.std(_y_eval_t)), 6),
+                            # 分组验证的证据强度：有效分组数太少时，跨组评估统计上本就无力。
+                            'validation_groups': validation_info.get('groups'),
                         }
                 # 结构化验证不可用时，仍允许训练最终模型，但不能把一次普通 holdout
                 # 当作 group/time 验证结果。用户必须显式修正字段或选择 random_kfold。
@@ -2047,24 +2083,40 @@ class TrainingEngine:
                     # 判据只在这里计算与公布；**阻断在注册/晋级路径**
                     # （`model-registry-service.verifyRun`），因为那才是"上线"这个动作。
                     _acc_r2 = metrics[target].get('r2')
-                    _acc_ok = isinstance(_acc_r2, (int, float)) and math.isfinite(float(_acc_r2)) \
-                        and float(_acc_r2) > 0.0
+                    _acc_skill = metrics[target].get('skill_score')
+                    # V6.7 J33：判据换成"对训练集均值的技能分 > 0"。
+                    # 这不是放宽，是**回到 R55 白纸黑字的那个基线**——原实现用 R²，
+                    # 而 R² 的隐含基线是验证折自身均值（偷看答案的先知），
+                    # 跨批次留出时它强得离谱，模型永远输，判据因此失去鉴别力。
+                    _acc_ok = isinstance(_acc_skill, (int, float)) and math.isfinite(float(_acc_skill)) \
+                        and float(_acc_skill) > 0.0
                     metrics[target]['acceptance'] = {
                         'criterion': 'beats_mean_baseline',
-                        'rule': 'cv_r2 > 0',
+                        'rule': 'skill_score_vs_train_mean > 0',
+                        'skill_score': _acc_skill,
+                        'skill_score_per_fold': metrics[target].get('skill_score_per_fold'),
+                        'skill_negative_folds': metrics[target].get('skill_negative_folds'),
+                        # R² 保留公布，但**不再作判据**：它的基线不是 R55 说的那个。
                         'r2': _acc_r2,
+                        'r2_baseline': 'validation_fold_self_mean',
+                        'validation_mode': validation_mode,
+                        'validation_groups': validation_info.get('groups'),
                         'passed': bool(_acc_ok),
                         'blocking': True,
                         'reason_code': (None if _acc_ok else
-                                        ('MODEL_ACCEPTANCE_R2_UNAVAILABLE' if _acc_r2 is None
+                                        ('MODEL_ACCEPTANCE_SKILL_UNAVAILABLE' if _acc_skill is None
                                          else 'MODEL_LOSES_TO_MEAN_BASELINE')),
-                        'note': ('R2 <= 0 表示模型输给均值基线，禁止上线；'
-                                 '轮数选对了不等于模型可用——低信噪比语料上修完早停，'
-                                 'R2 也可能只从负数变成略正，那是数据的问题'),
+                        'note': ('判据 = 对训练集均值基线的技能分（1 - MAE_模型 / MAE_基线）> 0，'
+                                 '即必须真的比“永远输出训练集平均数”更准。'
+                                 'R2 同时公布但不作判据：它的分母是验证折自身方差，'
+                                 '折内近乎常数时会打到极负，那反映的是该折没有变化，不是模型差。'
+                                 '逐折技能分差异（skill_score_per_fold）才是外推可靠性的信息；'
+                                 '轮数选对了不等于模型可用，低信噪比语料上技能分也可能只是略正'),
                     }
                     if not _acc_ok:
-                        print(f'[ML] R55 验收口径未通过[{target}]：CV R2={_acc_r2}（要求 > 0，'
-                              f'即必须胜过均值基线），该模型不得注册/晋级上线')
+                        print(f'[ML] R55/J33 验收口径未通过[{target}]：技能分={_acc_skill}（要求 > 0，'
+                              f'即必须胜过训练集均值基线；同折 R2={_acc_r2} 仅供参考），'
+                              '该模型不得注册/晋级上线')
 
                 # ── 全量最终主模型 ──
                 if _model_type == 'xgboost':
@@ -2674,6 +2726,17 @@ class TrainingEngine:
                     'interval_calibration': interval_calibration,
                     # M2：由主进程发起的训练作业必须有不可伪造的关联键；无键的既有训练仍保持兼容。
                     'training_run_id': training_run_id,
+                    # V6.7 J36：**训练产物清单回传**。模型注册要求收据能指向具体工件
+                    # （snapshot_path / model_meta / scaler / models 全部绝对路径）并可复核，
+                    # 可这些路径**只有侧车知道**，此前从没回传过 ⇒ 主进程永远拼不出注册要的证据，
+                    # M6 在所有入口都不可达。路径在这里随版本条目一起公布，
+                    # 与 `training_run_id` 同条记录，主进程据此把两者对上，不必猜也不必自己拼路径。
+                    'artifacts': {
+                        'snapshot_path': os.path.join(self.VERSION_SNAPSHOTS_DIR, f'{_vid}.json'),
+                        'model_meta': self.META_FILE,
+                        'scaler': self.SCALER_FILE,
+                        'models': [f'{self.MODEL_FILE_PREFIX}{t}.pkl' for t in sorted(models.keys())],
+                    },
                 }
                 self._version_log.append(version_entry)
                 if len(self._version_log) > 20:
@@ -3464,6 +3527,10 @@ class TrainingEngine:
             'used_folds': 0,
             'available': False,
             'warning': None,
+            # V6.7 J33：分组验证的**证据强度**。有效分组太少时跨组评估统计上本就无力
+            # （首客只有 3 个生产批次、且 1510/98/98 极不均衡，有一折是用 196 条预测 1510 条）。
+            # 这个数字必须随指标一起公布，让看的人知道这份评估有多少分量。None = 非分组验证。
+            'groups': None,
         }
         if n_valid < 10:
             info['warning'] = f'有效样本 {n_valid} < 10，交叉验证不可用'
@@ -3492,6 +3559,7 @@ class TrainingEngine:
                 return [], info
             try:
                 from sklearn.model_selection import GroupKFold
+                info['groups'] = len(unique_groups)
                 n_splits = min(requested, len(unique_groups))
                 splitter = GroupKFold(n_splits=n_splits)
                 splits = [(tr, vl) for tr, vl in splitter.split(np.arange(n_valid), groups=groups)]

@@ -315,6 +315,23 @@ app.whenReady().then(async () => {
         const p = (n) => String(n).padStart(2, '0');
         return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}T${p(dt.getHours())}:${p(dt.getMinutes())}:${p(dt.getSeconds())}`;
       })();
+      // V6.7 J30：配对样本的特征取自**时滞时段内的真实过程点**，不再取 stats_json 的整窗统计。
+      // 窗只有统计、底下没有过程点，是产品永远产不出来的状态（窗本来就是从过程点检测出来的），
+      // 那样样本里只剩标签列，角色判不出特征 ⇒ 收据的特征声明为空（J34 的断言会红）。
+      // 因此补上窗内真实过程点，覆盖 t_feat 前后。
+      const insWinPt = db.prepare("INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, 'M6_TEMP', ?, ?)");
+      {
+        const [d0, t0] = win.win_start.split('T');
+        const [Y0, M0, D0] = d0.split('-').map(Number);
+        const [h0, mi0, s0] = t0.split(':').map(Number);
+        const p2 = (n) => String(n).padStart(2, '0');
+        for (const [offMin, v] of [[0, 499.4], [15, 499.8], [30, 500.2], [45, 500.6], [60, 501.0]]) {
+          const dt = new Date(Y0, M0 - 1, D0, h0, mi0, s0);
+          dt.setMinutes(dt.getMinutes() + offMin);
+          const ts = `${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}T${p2(dt.getHours())}:${p2(dt.getMinutes())}:${p2(dt.getSeconds())}`;
+          insWinPt.run(impId, ts, v);
+        }
+      }
       db.transaction(() => ingestObservations(db, impId, [{ fieldCode: 'M6_SOFT', sampledAt: labelAt, value: 78.5 }]))();
 
       let passedRunId = null;
@@ -324,11 +341,25 @@ app.whenReady().then(async () => {
       const origOutcome = mlBridge.awaitTrainingOutcome;
       mlBridge.awaitTrainingOutcome = async () => ({
         trained: true, timedOut: false, status: 'idle', message: '',
-        metrics: {}, modelLoaded: true, sampleCount: 1,
+        metrics: { M6_SOFT: { r2: 0.62, mae: 0.3, skill_score: 0.41 } },
+        modelLoaded: true, sampleCount: 1,
+      });
+      // V6.7 J36：训练产物清单只有侧车知道。不替身它，`registrableMetrics` 的
+      // "摆形状"分支在本门里永远不执行，正向断言就成了恒真。
+      const origVer = mlBridge.trainingVersionFor;
+      mlBridge.trainingVersionFor = async (rid) => ({
+        version_id: 7, training_run_id: rid, sample_count: 1, target_count: 1,
+        artifacts: {
+          snapshot_path: 'C:/ml/version_snapshots/7.json',
+          model_meta: 'C:/ml/model_meta.json',
+          scaler: 'C:/ml/feature_scaler.pkl',
+          models: ['C:/ml/xgb_model_M6_SOFT.pkl'],
+        },
       });
       let res;
       try { res = await histSvc.pairLabelsWithFeatures({ commit: true }); }
-      finally { mlBridge.trainFromSamples = orig; mlBridge.awaitTrainingOutcome = origOutcome; }
+      finally { mlBridge.trainFromSamples = orig; mlBridge.awaitTrainingOutcome = origOutcome;
+        mlBridge.trainingVersionFor = origVer; }
       assert.strictEqual(res.committed, 1, '010: 一条化验值必须配成一条样本');
       assert.ok(passedRunId && /^run-/.test(passedRunId), '010: 配对入池必须带 training_run_id');
       const after = db.prepare('SELECT COUNT(*) c FROM model_training_runs').get().c;
@@ -339,6 +370,58 @@ app.whenReady().then(async () => {
       const cand = db.prepare('SELECT status, source_reference FROM model_training_candidates WHERE id=?').get(receipt.candidate_id);
       assert.strictEqual(cand.status, 'consumed', '010: 正式训练必须消费候选');
       assert.match(cand.source_reference, /^label_pairing:/, '010: 候选必须记录真实来源');
+      // V6.7 J34：收据必须自带**本次训练的特征列与目标列**。
+      // 注册闸第一步就查它（`训练配置未声明特征/目标字段，注册已阻断`），而数据接入的
+      // 两条入池路径原先只写 entry/purpose/admission_*，于是走这条链训出来的模型
+      // **永远注册不了**——M6 在真实客户环境不可达（装机态实测确认）。
+      const cfg = JSON.parse(db.prepare('SELECT training_config_json c FROM model_training_runs WHERE training_run_id=?').get(passedRunId).c || '{}');
+      assert.ok(Array.isArray(cfg.feature_field_codes) && cfg.feature_field_codes.length > 0,
+        '010/J34: 收据必须声明特征列，否则模型永远过不了注册闸第一步');
+      assert.ok(Array.isArray(cfg.target_field_codes) && cfg.target_field_codes.length > 0,
+        '010/J34: 收据必须声明目标列');
+      // 与 J29 送给侧车的那份必须同源：收据说一套、侧车训另一套，等于证据对不上模型。
+      assert.ok(cfg.target_field_codes.every(t => !cfg.feature_field_codes.includes(t)),
+        '010/J34: 目标列不得同时出现在特征列里（角色判定只有 splitTrainingSchemaColumns 一个入口）');
+      // V6.7 J35：注册闸要求 `validation_json.passed === true` 且其 dataset_sha256 与收据一致
+      // （即"验过，而且验的就是这一份数据"）。这个形状此前在 src/ 下**一次都没产出过**：
+      // 数据接入链写 {}、归档训练写 { mode }，只有测试夹具手工造过它 ⇒ 注册门一直绿，
+      // 而三条真实训练入口没有一条注册得成功。门必须钉在**产品自己产出**这件事上。
+      const vrow = db.prepare('SELECT validation_json, dataset_sha256 FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
+      const vjson = JSON.parse(vrow.validation_json || '{}');
+      assert.strictEqual(vjson.passed, true,
+        '010/J35: 产品必须自己产出数据集验证收据，否则模型注册第一关就断');
+      assert.strictEqual(vjson.dataset_sha256, vrow.dataset_sha256,
+        '010/J35: 验证收据的哈希必须等于收据上的哈希——注册闸比的就是这两个值相等');
+      assert.ok(String(vjson.basis || '').trim(),
+        '010/J35: passed 必须带依据（过了训练准入闸），不能是一句空口签字');
+      // V6.7 J36：训练产物清单必须从侧车取回并摆成注册闸要的形状。
+      // 注册读 `metrics.status[目标]` 与 `metrics.version`（版本号 + 工件绝对路径），
+      // 而产品三条入口写的都是**平铺** metrics ⇒ 永远断在「训练收据缺少可验证的目标指标」。
+      // 本用例的 ML 是替身、拿不到真实工件，所以这里守的是**证据不齐时不得伪造**：
+      // 宁可保持平铺让注册闸如实报缺，也不能拿半份证据摆出一个像样的 status/version。
+      const mrow = db.prepare('SELECT training_metrics_json, artifact_paths_json FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
+      const mjson = JSON.parse(mrow.training_metrics_json || '{}');
+      assert.ok(mjson.version, '010/J36: 工件清单齐备时必须摆出 version，否则注册永远拿不到证据');
+      assert.deepStrictEqual(Object.keys(mjson.status || {}), ['M6_SOFT'],
+        '010/J36: status 必须逐目标摆放，且只收真正带指标的目标');
+      if (mjson.version) {
+        assert.ok(mjson.status && typeof mjson.status === 'object',
+          '010/J36: 摆了 version 就必须同时有逐目标的 status——半份证据比没有更危险');
+        assert.strictEqual(mjson.version.training_run_id, passedRunId,
+          '010/J36: 版本收据必须绑本次 training_run_id，不得指向别次训练的工件');
+        const ap = JSON.parse(mrow.artifact_paths_json || 'null');
+        assert.ok(ap && ap.snapshot_path && ap.artifact_paths,
+          '010/J36: 摆了 version 就必须同时落制品路径');
+        // 注册闸要的是**可验证**的制品：model_meta/scaler 绝对路径 + 非空 models 数组。
+        // 只验"字段在"会放过半份证据（实测：models 为空数组照样通过），那是恒真断言。
+        assert.ok(ap.artifact_paths.model_meta && ap.artifact_paths.scaler,
+          '010/J36: 制品收据必须带 model_meta 与 scaler 路径');
+        assert.ok(Array.isArray(ap.artifact_paths.models) && ap.artifact_paths.models.length > 0,
+          '010/J36: 模型制品路径不得为空——空数组过不了注册闸的 assertArtifacts，摆出来只是半份证据');
+      } else {
+        assert.ok(!mjson.status,
+          '010/J36: 没有版本/工件证据时不得单独摆出 status，那会让注册闸拿半份证据判通过');
+      }
       console.log('TC61-MLADMIT-010 通过：化验配对真实入口过闸门，候选/收据/来源可追溯');
     }
 

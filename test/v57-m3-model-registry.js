@@ -46,7 +46,7 @@ app.whenReady().then(() => {
       const candidateId = Number(db.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('m3_pc','FEEDBACK',?,?,?,'consumed','M3 Admin')").run(`feedback:${suffix}`, snapshot, sha).lastInsertRowid);
       const runId = `experiment-training-${suffix}`;
       const paths = { snapshot_path: `/real/ml/version_snapshots/${versionId}.json`, artifact_paths: { model_meta: '/real/ml/model_meta.json', scaler: '/real/ml/scaler.pkl', models: [`/real/ml/model-${versionId}.pkl`] } };
-      const metrics = { status: { quality: { r2: 0.91 } }, version: { version_id: versionId, training_run_id: runId, sample_count: 1, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
+      const metrics = { status: { quality: { r2: 0.91, validation_available: true, validation_mode: 'random_kfold' } }, version: { version_id: versionId, training_run_id: runId, sample_count: 1, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
       const validation = { receipt_type: 'dataset_validation', passed: true, dataset_sha256: sha };
       return Number(db.prepare(`INSERT INTO model_training_runs
         (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name)

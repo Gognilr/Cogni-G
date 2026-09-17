@@ -7,7 +7,8 @@ import fs from 'fs';
 import { spawn, spawnSync } from 'child_process';
 import { IpcContext } from '../ipc-context';
 import { WINDOW_FEATURE_SCHEMA_VERSION, WINDOW_FEATURE_SCHEMA_CURRENT_HASH } from '../../shared/ml/window-feature-schema';
-import { openGatedTrainingRun, finishTrainingRun, isTrainingAdmissionBlocked, assessableEntitiesForFeatureKeys } from '../../services/formal-training-run-service';
+import { openGatedTrainingRun, finishTrainingRun, isTrainingAdmissionBlocked, assessableEntitiesForFeatureKeys, datasetValidationReceipt,
+} from '../../services/formal-training-run-service';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { taskRepository } from '../../repositories/task-repository';
 import { cycleRepository } from '../../repositories/cycle-repository';
@@ -805,7 +806,12 @@ export function registerMlHandlers(ctx: IpcContext): void {
         finishTrainingRun(getDatabase(), {
           runId: gate.run.runId, ok, actorName: actor.name,
           metrics: { sample_count: sqlitePool.length, snapshot_id: recorded.snapshot_id, ...(outcome?.metrics || {}) },
-          validation: { mode: getConfiguredMlValidation(pc)?.mode ?? 'random_kfold' },
+          // V6.7 J35：只写 mode 不构成数据集验证收据——注册闸要的是 passed + 同一份数据的哈希。
+          // 这条入口原先同样过不了注册；验证口径并进收据一起写，两件事都不丢。
+          validation: {
+            ...datasetValidationReceipt(getDatabase(), gate.run.runId, gate.run.admission),
+            mode: getConfiguredMlValidation(pc)?.mode ?? 'random_kfold',
+          },
           failureReason: ok ? null : failureDetail,
         });
       } catch (e) { log.warn(`[M6] 训练收据写回失败（训练结果不受影响）: ${e}`); }

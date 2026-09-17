@@ -877,6 +877,37 @@ export class MLBridgeService {
    * 这里按 `/train_status` 轮询到状态脱离 training 为止，返回**这次训练到底成没成**。
    * 超预算不猜：返回 `timedOut`，由调用方如实记成"未确认完成"，绝不记成成功。
    */
+  /**
+   * V6.7 J36：取回**本次训练**的版本条目（含训练产物清单）。
+   *
+   * 模型注册要求收据能指向具体工件（snapshot_path / model_meta / scaler / models 全绝对路径）
+   * 且版本收据的 training_run_id 与收据一致。这些路径**只有侧车知道**，此前从没回传过，
+   * 于是主进程永远拼不出注册要的证据 —— M6 在所有入口都不可达。
+   *
+   * 按 `training_run_id` 匹配而不是取最后一条：并发/重试时"最后一条"可能是别人的训练，
+   * 那样注册证据会指向另一次训练的工件，比拿不到更糟。
+   */
+  async trainingVersionFor(trainingRunId: string, processCode?: string): Promise<{
+    version_id?: number; training_run_id?: string; sample_count?: number; target_count?: number;
+    artifacts?: { snapshot_path?: string; model_meta?: string; scaler?: string; models?: string[] };
+  } | null> {
+    const wanted = String(trainingRunId || "").trim();
+    if (!wanted) return null;
+    try {
+      const payload: Record<string, unknown> = {};
+      if (processCode) payload.process_code = processCode;
+      const res = await this.callMLService<{ ok?: boolean; versions?: Array<Record<string, unknown>> }>('/training_versions', payload);
+      const versions = Array.isArray(res?.versions) ? res.versions : [];
+      for (let i = versions.length - 1; i >= 0; i -= 1) {
+        const row = versions[i];
+        if (String(row?.training_run_id || "").trim() === wanted) return row as never;
+      }
+      return null;
+    } catch {
+      // 取不到就返回 null：调用方据此如实落"没有工件清单"，由注册闸阻断，不编造路径。
+      return null;
+    }
+  }
   async awaitTrainingOutcome(processCode?: string, budgetMs = 180_000): Promise<{
     trained: boolean;
     timedOut: boolean;

@@ -399,7 +399,12 @@ export interface FinishRunInput {
   ok: boolean;
   metrics?: Record<string, unknown>;
   validation?: Record<string, unknown>;
-  artifactPaths?: string[];
+  /**
+   * 训练制品清单。历史上落的是**字符串数组**，而模型注册读的是带 snapshot_path /
+   * artifact_paths 的**对象**（V6.7 J36 实测：形状对不上，注册永远断在制品收据）。
+   * 两种都允许写入，注册闸只认对象形状——旧数组不会被误判成合规证据。
+   */
+  artifactPaths?: string[] | Record<string, unknown>;
   failureReason?: string | null;
   actorName: string;
 }
@@ -421,6 +426,95 @@ export interface FinishedTrainingRun {
  *    同一数据集重新冻结只会拿回这一行；若失败后仍停在 consumed，这份数据集将
  *    **永久不可重训**。消费是为了防同一份数据被重复训练，不是为了惩罚一次失败。
  */
+/**
+ * V6.7 J35：把**已经做过的数据集验证**如实写成收据。
+ *
+ * 模型注册要求 `validation_json.passed === true` 且其 `dataset_sha256` 与收据上的一致
+ * ——即"验过，而且验的就是这一份数据"。可这个形状在 `src/` 下**一次都没产出过**：
+ * 数据接入链写 `{}`，归档训练写 `{ mode }`，只有测试夹具手工造过它。
+ * 于是注册门一直绿（夹具喂饱了它），而**三条真实训练入口没有一条能注册成功**。
+ *
+ * 这里不替任何人签字：`passed` 的依据是**这份数据集真的过了训练准入闸**
+ * （等级 + 决策 + 必要时的专家批准，全部有审计），依据本身一并写进收据。
+ * `dataset_sha256` **从收据行里读**而不是让调用方另算一个——两处各算各的迟早分家，
+ * 而注册闸比的就是这两个值相等。
+ */
+/**
+ * V6.7 J36：把训练结果摆成**模型注册要的那个形状**。
+ *
+ * 注册闸读的是 `metrics.status[目标]`（逐目标指标）与 `metrics.version`（版本收据 + 工件路径）。
+ * 可产品三条入口写的都是**平铺** metrics（侧车返回什么就落什么），
+ * `src/` 下没有任何地方产出过 status/version 这两层 —— 于是注册永远断在
+ * 「训练收据缺少可验证的目标指标」。这个形状此前**只有测试夹具造过**（同 J35）。
+ *
+ * 这里只做搬运与摆放，不产生新事实：逐目标指标来自侧车训练结果，
+ * 版本号/工件路径来自侧车的版本条目（J36 回传），样本数/目标数按实际条目数算。
+ * 任何一样缺失就**不摆这个形状**——让注册闸如实报缺，不拿半份证据蒙混过关。
+ */
+export function registrableMetrics(input: {
+  targetMetrics: Record<string, unknown>;
+  version?: { version_id?: number; training_run_id?: string; sample_count?: number; target_count?: number;
+    artifacts?: { snapshot_path?: string; model_meta?: string; scaler?: string; models?: string[] } } | null;
+  trainingRunId: string;
+  sampleCount: number;
+}): { metrics: Record<string, unknown>; artifactPaths: Record<string, unknown> | null } {
+  const targets: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input.targetMetrics || {})) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && 'r2' in (v as Record<string, unknown>)) {
+      targets[k] = v;
+    }
+  }
+  const flat: Record<string, unknown> = { ...(input.targetMetrics || {}) };
+  const ver = input.version;
+  const art = ver?.artifacts;
+  const hasArtifacts = !!(art && art.snapshot_path && art.model_meta && art.scaler
+    && Array.isArray(art.models) && art.models.length > 0);
+  if (Object.keys(targets).length === 0 || !ver || !Number.isInteger(ver.version_id) || !hasArtifacts) {
+    // 证据不齐：保持平铺指标原样落库（训练结果本身不丢），但不伪造 status/version 两层。
+    return { metrics: flat, artifactPaths: null };
+  }
+  return {
+    metrics: {
+      ...flat,
+      status: targets,
+      version: {
+        version_id: ver.version_id,
+        training_run_id: input.trainingRunId,
+        sample_count: Number.isInteger(ver.sample_count) ? ver.sample_count : input.sampleCount,
+        target_count: Object.keys(targets).length,
+        snapshot_path: art!.snapshot_path,
+        artifact_paths: { model_meta: art!.model_meta, scaler: art!.scaler, models: art!.models },
+      },
+    },
+    artifactPaths: { snapshot_path: art!.snapshot_path,
+      artifact_paths: { model_meta: art!.model_meta, scaler: art!.scaler, models: art!.models } },
+  };
+}
+export function datasetValidationReceipt(
+  db: Database.Database,
+  runId: number,
+  admission?: { grade?: string | null; decision?: string | null } | null,
+): Record<string, unknown> {
+  const row = db.prepare('SELECT dataset_sha256, candidate_id FROM model_training_runs WHERE id = ?')
+    .get(runId) as { dataset_sha256: string | null; candidate_id: number | null } | undefined;
+  const sha = row && typeof row.dataset_sha256 === "string" ? row.dataset_sha256.trim() : "";
+  // 哈希取不到就如实交白卷：注册闸会据此阻断，好过写一个对不上的收据把它蒙混过去。
+  if (!sha) {
+    return { receipt_type: 'dataset_validation', passed: false,
+      reason: '训练收据上没有数据集哈希，无法出具数据集验证收据' };
+  }
+  return {
+    receipt_type: 'dataset_validation',
+    passed: true,
+    dataset_sha256: sha,
+    // 依据写清楚：它不是一句空口的 passed，而是"过了训练准入闸"这件有审计的事。
+    basis: 'training_admission',
+    candidate_id: row?.candidate_id ?? null,
+    admission_grade: admission?.grade ?? null,
+    admission_decision: admission?.decision ?? null,
+    verified_at: new Date().toISOString(),
+  };
+}
 export function finishTrainingRun(
   db: Database.Database,
   input: FinishRunInput,
@@ -449,7 +543,7 @@ export function finishTrainingRun(
       status,
       JSON.stringify(input.metrics || {}),
       JSON.stringify(input.validation || {}),
-      JSON.stringify(input.artifactPaths || []),
+      JSON.stringify(input.artifactPaths ?? []),
       input.ok ? null : ((input.failureReason || '训练失败').slice(0, 2000)),
       now, input.runId,
     );
