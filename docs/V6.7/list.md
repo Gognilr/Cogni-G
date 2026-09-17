@@ -809,6 +809,31 @@ J18 / J19 / J20 / J21 / J22 / J23 / J24 / J25 / J26 / J27 / J28 / J29：
 发布 ⬜（未签名功能测试包，`verify:release` 未跑）。
 J30：见下节「J30 收口实测」——仓库 ✅ / 运行时可达 ✅ / 现场 ✅ / 发布 ⬜。
 
+### ⏭ 下一步从这里继续（M 段交接点，2026-09-17）
+
+**当前状态**：M5 已通（J32）；M6 的注册闸**产品判据已全部走通**（J34 训练配置 / J35 数据集验证收据 /
+J36 指标形状与产物回传），最后卡在 **J37 业务职责授权**——该修复已落地但**尚未装机复验**。
+
+**下一步就三件事**：
+
+1. 重出包装机（Python 未变，可复用上次 staging；TS/渲染层有 J37 改动必须重出包）：
+   `node scripts/prepare-fieldtest-ml-staging.js <staging>` →
+   `COGNIG_FIELD_TEST_BUILD=1 COGNIG_FIELD_TEST_STAGING=<staging> COGNIG_FIELD_TEST_EPOCH=<prepare 打印的值> node node_modules/electron-builder/out/cli/cli.js --win --config scripts/electron-builder-fieldtest.cjs` →
+   `MSYS_NO_PATHCONV=1 "release/工智策 Setup 1.1.5.exe" /S`
+2. 在设置页给 admin 授 `MODEL_VALIDATION` + `CREATE`（资源标识 `training:<训练收据 id>`），
+   然后跑 `docs/V6.7/取证/脚本/M6-模型注册.js`——**注册成功的判据是 `ml_model_registry` 真的落行**，
+   不是没报错。装机库里已有 `run 9`（validated，证据齐全）可直接用。
+3. 注册通了之后按计划表继续 **M7 预测**（出预测值 + 置信区间，区间非退化）。
+
+**取证脚本已沉淀**：`docs/V6.7/取证/脚本/`（M5 指纹 / M6 全链 / M6 注册），
+产物写到 `docs/V6.7/取证/运行产物/`（不入库）。引导库仍是 `docs/V6.7/取证/真机取证引导库.js`。
+**测试数据**：`E:/cg-testdata-fcc/` 下已有五批 LIMS（`gen-fcc-lims-r2~r5.js`）；
+要再训一次就再造一批**采样时刻错开**的（`label_pairings` 主键是 (field_code, sampled_at)，配过就永久跳过）。
+
+⚠ **两条已知会绊人的**：① 装机态取证必须用 `cwd=安装目录` 启动，从仓库目录启动会让子进程继承开发机 cwd、
+把"指纹取得到"这种假象喂给你（J32 实测）；② 每修一堵墙就会露出下一堵，
+M6 至今已修六堵——**不要因为某一步过了就宣称 M6 通了，判据永远是"注册表真的落行"**。
+
 ### J30 收口实测（2026-09-14，Claude Opus 5 / 高推理强度）
 
 **负责人裁定**：「J30 你觉得应该怎么改，才是最优最彻底的，你就改」。
