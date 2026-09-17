@@ -267,15 +267,24 @@ app.whenReady().then(async () => {
       setGrade('M6_SOFT', 'A');
       let passedRunId = null;
       mlBridge.trainFromSamples = async (s, pc, runId) => { mlCalls++; passedRunId = runId; return { ok: true, total: s.length }; };
+      // V6.7 J28：`/train` 返回 ok 只代表**入池**成功，收据写的是训练的**真实结果**。
+      // 本用例测的是"闸门在前 + run ID 贯穿"，不是 Python 训练本身，所以训练结果也要做替身；
+      // 不替身的话这里断言的其实是"没有侧车时收据也该写 validated"——那正是 J28 修掉的假话。
+      const origOutcome = mlBridge.awaitTrainingOutcome;
+      mlBridge.awaitTrainingOutcome = async () => ({
+        trained: true, timedOut: false, status: 'idle', message: '',
+        metrics: {}, modelLoaded: true, sampleCount: 1,
+      });
       try {
         const res = await histSvc.confirmWindows([winId], 'ml_pool', { operatorName: 'M6测试' });
         assert.strictEqual(res.confirmed, 1, '009: 准入通过后必须正常确认');
-      } finally { mlBridge.trainFromSamples = orig; }
+      } finally { mlBridge.trainFromSamples = orig; mlBridge.awaitTrainingOutcome = origOutcome; }
       assert.strictEqual(mlCalls, 1, '009: 放行后 ML 恰好被调用一次');
       assert.ok(passedRunId && /^run-/.test(passedRunId), `009: 必须把 training_run_id 传给 ML（实际 ${passedRunId}）`);
       const receipt = db.prepare('SELECT status, process_code FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
       assert.ok(receipt, '009: 该 run ID 必须有对应收据');
-      assert.strictEqual(receipt.status, 'validated', '009: 入池成功后收据必须写回');
+      assert.strictEqual(receipt.status, 'validated',
+        '009: 训练真的成功时收据必须收口为已完成（J28：写的是训练结果，不是入池结果）');
       assert.strictEqual(receipt.process_code, 'M6-PC', '009: 收据必须落在真实工艺上');
       console.log('TC61-MLADMIT-009 通过：稳态窗入池真实入口先过闸门，run ID 贯穿 ML 与收据');
     }
@@ -311,15 +320,22 @@ app.whenReady().then(async () => {
       let passedRunId = null;
       const orig = mlBridge.trainFromSamples;
       mlBridge.trainFromSamples = async (s, pc, runId) => { passedRunId = runId; return { ok: true, total: s.length }; };
+      // V6.7 J28：收据写训练的真实结果，因此训练结果同样要替身（本用例测的是候选/收据/来源可追溯）。
+      const origOutcome = mlBridge.awaitTrainingOutcome;
+      mlBridge.awaitTrainingOutcome = async () => ({
+        trained: true, timedOut: false, status: 'idle', message: '',
+        metrics: {}, modelLoaded: true, sampleCount: 1,
+      });
       let res;
       try { res = await histSvc.pairLabelsWithFeatures({ commit: true }); }
-      finally { mlBridge.trainFromSamples = orig; }
+      finally { mlBridge.trainFromSamples = orig; mlBridge.awaitTrainingOutcome = origOutcome; }
       assert.strictEqual(res.committed, 1, '010: 一条化验值必须配成一条样本');
       assert.ok(passedRunId && /^run-/.test(passedRunId), '010: 配对入池必须带 training_run_id');
       const after = db.prepare('SELECT COUNT(*) c FROM model_training_runs').get().c;
       assert.strictEqual(after, before + 1, '010: 配对入池必须新增恰好一条收据');
       const receipt = db.prepare('SELECT status, candidate_id FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
-      assert.strictEqual(receipt.status, 'validated', '010: 成功入池必须写回收据');
+      assert.strictEqual(receipt.status, 'validated',
+        '010: 训练真的成功时必须写回收据（J28：收据写训练结果，不是入池结果）');
       const cand = db.prepare('SELECT status, source_reference FROM model_training_candidates WHERE id=?').get(receipt.candidate_id);
       assert.strictEqual(cand.status, 'consumed', '010: 正式训练必须消费候选');
       assert.match(cand.source_reference, /^label_pairing:/, '010: 候选必须记录真实来源');

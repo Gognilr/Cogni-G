@@ -889,9 +889,16 @@ export class MLBridgeService {
     const startedAt = Date.now();
     let last: MLTrainStatus | null = null;
     let delayMs = 500;
+    // 侧车从未可达时的早退阈值：给足几次重试（含一次退避），但不拿整整 3 分钟去等一个不存在的进程。
+    const UNREACHABLE_GIVEUP_MS = 8_000;
+    let everReachable = false;
+    let consecutiveUnreachable = 0;
+    let lastError = '';
     while (Date.now() - startedAt < budgetMs) {
       try {
         last = await this.getTrainStatus(processCode);
+        everReachable = true;
+        consecutiveUnreachable = 0;
         if (String(last.status || '').toLowerCase() !== 'training') {
           const failed = String(last.status || '').toLowerCase() === 'failed'
             || last.training_code === 'TRAINING_FAILED';
@@ -906,9 +913,26 @@ export class MLBridgeService {
           };
         }
       } catch (error) {
-        // 状态查询本身失败不等于训练失败，但也不能当成功：继续轮询到预算用完。
+        // 状态查询本身失败不等于训练失败，但也不能当成功。
+        // **区分两种失败**：
+        //   · 中途掉线（此前探到过状态）⇒ 侧车确实在，可能正忙/重启，继续等满预算；
+        //   · 从第一次探测起就连不上 ⇒ 侧车根本没起来，再等 3 分钟也等不出结果，
+        //     只会让操作员对着"确认中"干等，最后收到一句"状态未知"。如实早退。
         last = last ?? null;
-        void error;
+        consecutiveUnreachable += 1;
+        lastError = error instanceof Error ? error.message : String(error);
+        if (!everReachable && Date.now() - startedAt >= UNREACHABLE_GIVEUP_MS) {
+          return {
+            trained: false,
+            timedOut: true,
+            status: 'unreachable',
+            message: `ML 服务始终不可达（连续 ${consecutiveUnreachable} 次状态查询失败：${lastError}）；`
+              + '样本已入池，训练结果无法确认，请先确认 ML 服务已启动再重训',
+            metrics: {},
+            modelLoaded: false,
+            sampleCount: 0,
+          };
+        }
       }
       await new Promise(resolve => setTimeout(resolve, delayMs));
       delayMs = Math.min(delayMs * 1.5, 3000);

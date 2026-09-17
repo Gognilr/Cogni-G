@@ -41,16 +41,55 @@ assert(/blockReason/.test(code), 'BLOCKED 时必须展示 blockReason');
 assert(/_canShowStep3[\s\S]{0,300}status\s*!==\s*'READY'[\s\S]{0,10}return false|_canShowStep3[\s\S]{0,300}status\s*===\s*'READY'/.test(code),
   '第三步（确认生成任务）必须显式要求 automaticMapping.status===READY 才可显示');
 
-// ── ④ 禁露内部标识（用户可见渲染层面，整份源码一律不得出现这些标识）──────────
+// ── ④ 禁露内部标识 ───────────────────────────────────────────────────────────
+// 守的是**能力**：这些内部标识不得出现在操作员看得见的地方。
+//
+// 原判据是"整份源码一律不得出现"，比规则本身严：**把标识当作 IPC 入参的键名传给主进程**
+// 既不渲染也不泄露，却同样被判红——V6.7 B2「认领表头指纹」就撞在这上面
+// （`window.api.sourceProfile.bindHeaderFingerprint({ profile_id, version, … })`）。
+// 因此判据收窄为"除 `window.api.*` 调用入参之外，全文一律不得出现"，入参之外仍然全严。
+// 带两条自检：剔除逻辑若把真实泄露也吃掉、或根本没剔到入参，本门先炸自己。
+function stripApiCallArgs(text) {
+  let out = '';
+  let i = 0;
+  const call = /window\.api(?:\.[A-Za-z_$][\w$]*)+\s*\(/g;
+  let m;
+  while ((m = call.exec(text)) !== null) {
+    const start = m.index + m[0].length;
+    if (start < i) continue;
+    out += text.slice(i, start);
+    let depth = 1;
+    let j = start;
+    for (; j < text.length && depth > 0; j++) {
+      if (text[j] === '(') depth += 1;
+      else if (text[j] === ')') depth -= 1;
+    }
+    i = Math.max(start, j - 1);
+    call.lastIndex = i;
+  }
+  return out + text.slice(i);
+}
+assert(/profile_id/.test(stripApiCallArgs("var html = '来源档案 ' + cand.profile_id;")),
+  '自检失败：剔除 IPC 入参时把渲染层的真实泄露也吃掉了，本门会恒绿');
+assert(!/profile_id/.test(stripApiCallArgs('window.api.sourceProfile.bind({ profile_id: c[0].profile_id, v: 1 });')),
+  '自检失败：window.api 调用入参未被剔除，B2 认领表头指纹会被误判成泄露');
+
+const visible = stripApiCallArgs(src);
 const FORBIDDEN = ['field_code', 'scale_factor', 'offset_value', 'header_fingerprint'];
 for (const word of FORBIDDEN) {
-  assert(!new RegExp(word, 'i').test(src), `渲染层源码不得出现禁露标识：${word}`);
+  assert(!new RegExp(word, 'i').test(visible), `渲染层源码不得出现禁露标识：${word}`);
 }
-assert(!/profile_id/.test(src), '渲染层不得渲染 source profile id');
-assert(!/node_id/.test(src), '渲染层不得渲染图节点 id');
+assert(!/profile_id/.test(visible), '渲染层不得渲染 source profile id（IPC 入参除外）');
+assert(!/node_id/.test(visible), '渲染层不得渲染图节点 id（IPC 入参除外）');
 
-// ── ⑤ 未知字段/单位/跨工艺/图谱绑定只提供"提交管理员处理"，无创建入口 ────────
-assert(/提交管理员处理/.test(code), '需确认/已阻断项必须提供"提交管理员处理"入口');
+// ── ⑤ 未知字段/单位/跨工艺/图谱绑定只提供"交给管理员"的出口，无创建入口 ────────
+// 判据钉的是**能力**（有没有这个出口 + 用户看不看得懂），不是某一句文案：
+// 原判据写死 "提交管理员处理"，而该文案已被有意改成"标记待管理员处理"——
+// 这个标记只在本地 UI 上打、不写库（见面板注释），叫"提交"会让操作员以为系统真的报上去了。
+// 文案因此该改；钉字面量会把这类诚实修正判成回归。
+assert(code.includes("gwAction('op.escalate'") && code.includes("gwAction('op.escalateFacts'"),
+  '需确认/已阻断项必须提供"交给管理员"的出口（op.escalate / op.escalateFacts 两处入口都要在）');
+assert(/管理员/.test(code), '该出口必须有用户看得懂的中文文案并点名管理员');
 assert(!/dict\.upsertField|graph\.bindMetric|fieldMapping\.publishRevision|sourceProfile\.publish/.test(code),
   '操作员面板禁止调用任何创建字段字典/绑图/发布映射版本的写接口');
 assert(!/新建字段|绑定图节点|发布映射/.test(code), '操作员面板文案不得出现创建系统真相的入口');

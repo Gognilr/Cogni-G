@@ -199,7 +199,47 @@ async function main() {
   }
   ok();
 
-  console.log(`v67-j28-training-outcome-receipt: ${passed}/4 passed`);
+  // ── ⑤ 侧车从未起来：如实早退，别拿整整 3 分钟去等一个不存在的进程 ──────────
+  // 缺陷背景：第一版对所有状态查询失败一视同仁，全都轮询到预算耗尽（180s）。
+  // 于是没装/没起 ML 的机器上，操作员点一次确认要对着"确认中"干等三分钟，
+  // 最后只收到一句"状态未知"；门禁链里每个 confirmWindows 用例也各自空烧三分钟。
+  // 判据分两半：**从头连不上要早退**，**中途掉线仍要等满预算**（侧车确实在，可能正忙）。
+  {
+    process.env.NODE_ENV = 'test';
+    // 指向一个没有监听者的端口 ⇒ 每次探测都是 ECONNREFUSED。
+    process.env.COGNIPLANT_TEST_ML_SERVICE_URL = 'http://127.0.0.1:1';
+    const modulePath = require.resolve(path.join(root, 'dist', 'services', 'ml-bridge-service'));
+    delete require.cache[modulePath];
+    const { mlBridgeService } = require(modulePath);
+    const startedAt = Date.now();
+    const outcome = await mlBridgeService.awaitTrainingOutcome('fcc', 120000);
+    const elapsed = Date.now() - startedAt;
+    assert.strictEqual(outcome.trained, false, '连不上侧车不能判训练成功');
+    assert(elapsed < 30000,
+      `侧车从第一次探测起就连不上时必须如实早退，实测等了 ${elapsed}ms（预算 120000ms）：` +
+      '再等下去也等不出结果，只会让操作员干等');
+    assert.strictEqual(outcome.status, 'unreachable',
+      '早退必须给出可辨认的状态，别和"训练超时"混成同一个 unknown');
+    assert.match(outcome.message, /不可达/,
+      '必须告诉用户到底发生了什么（样本已入池、ML 没起来），而不是一句"状态未知"');
+  }
+  ok();
+
+  // ── ⑥ 中途掉线不算"从未可达"：探到过一次就必须等满预算 ──────────────────────
+  await withSidecar([
+    baseStatus({ status: 'training', training_code: 'TRAINING_IN_PROGRESS', message: '训练中…' }),
+  ], async (bridge) => {
+    const startedAt = Date.now();
+    const outcome = await bridge.awaitTrainingOutcome('fcc', 2500);
+    assert.strictEqual(outcome.timedOut, true);
+    assert.notStrictEqual(outcome.status, 'unreachable',
+      '侧车明明应答过"训练中"，不得判成从未可达');
+    assert(Date.now() - startedAt >= 2000,
+      '探到过状态就说明侧车在，必须等满预算——早退会把"正在训练"误报成失败');
+  });
+  ok();
+
+  console.log(`v67-j28-training-outcome-receipt: ${passed}/6 passed`);
 }
 
 main().then(() => process.exit(0)).catch(error => {
