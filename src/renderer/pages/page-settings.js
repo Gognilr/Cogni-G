@@ -1612,29 +1612,80 @@ async function _renderGovernanceDutyBlock(userId, displayName) {
     '<h4 style="margin:0 0 6px;font-size:calc(12px * var(--font-scale))">' + t('业务职责授权') + '</h4>' +
     granted +
     '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:8px 0">' + t('生产批次的「执行」职责由工艺工程师承担；由已确认批次建任务时自动冻结权威证据快照，需要该职责。') + '</p>' +
-    gwField({ label: t('生产批次'), control: gwSelect({ id: 'dutyGrantBatch', placeholder: t('请选择生产批次'), options: batchOptions }) }) +
+    // V6.7 J37：三个枚举此前都被截断了——资源类型只给「生产批次」1/11 种、职责 3/8、动作 3/11。
+    // 后果是**管理员在产品里授不出模型注册要的那条权限**（MODEL_VALIDATION + CREATE），
+    // 于是模型资格/注册对所有人不可达（装机态实测原话：「缺少匹配 action、resource
+    // 与生产作用域的业务授权」）。IPC 与服务层一直支持全部枚举，缺的只是界面把它们给出来。
+    gwField({ label: t('资源类型'), control: gwSelect({ id: 'dutyGrantResourceType', placeholder: t('请选择资源类型'), options: [
+      { value: 'PRODUCTION_BATCH', label: t('生产批次') },
+      { value: 'MODEL_VALIDATION', label: t('模型验证（注册/晋级/激活）') },
+      { value: 'GRAPH_REVISION', label: t('图谱修订') },
+      { value: 'FIELD_SEMANTIC', label: t('字段语义') },
+      { value: 'MECHANISM_ASSERTION', label: t('机理断言') },
+      { value: 'CAUSAL_ASSERTION', label: t('因果断言') },
+      { value: 'RECONCILIATION_MODEL', label: t('衡算校正模型') },
+      { value: 'DECISION_CANDIDATE', label: t('决策候选') },
+      { value: 'DECISION', label: t('决策') },
+      { value: 'EXPORT', label: t('导出') },
+      { value: 'CONFIGURATION_CHANGE_SET', label: t('配置变更集') }
+    ], attrs: gwAction.on('change', 'settings.dutyResourceTypeChanged') }) }) +
+    // 资源标识：生产批次仍走下拉（选择优于输入）；其它类型的标识形状各不相同
+    // （如模型验证是 training:<训练收据号>），给输入框并在 placeholder 里写清格式。
+    '<div id="dutyGrantBatchWrap">' +
+      gwField({ label: t('生产批次'), control: gwSelect({ id: 'dutyGrantBatch', placeholder: t('请选择生产批次'), options: batchOptions }) }) +
+    '</div>' +
+    '<div id="dutyGrantIdWrap" style="display:none">' +
+      gwField({ label: t('资源标识'), control: '<input class="form-input" id="dutyGrantResourceId" placeholder="' + escapeHtml(t('如模型验证填 training:<训练收据号>')) + '">' }) +
+    '</div>' +
     gwField({ label: t('业务职责'), control: gwSelect({ id: 'dutyGrantDuty', placeholder: t('请选择业务职责'), options: [
       { value: 'PROCESS_ENGINEER', label: t('工艺工程师') },
       { value: 'ANALYST', label: t('分析员') },
+      { value: 'MODEL_TRAINER', label: t('模型训练员') },
+      { value: 'MODEL_VALIDATOR', label: t('模型验证员') },
+      { value: 'MODEL_ACTIVATOR', label: t('模型激活员') },
+      { value: 'SAFETY_REVIEWER', label: t('安全复核员') },
+      { value: 'DECISION_APPROVER', label: t('决策批准人') },
       { value: 'AUDITOR', label: t('审计员') }
     ] }) }) +
     gwField({ label: t('动作'), control: gwSelect({ id: 'dutyGrantAction', placeholder: t('请选择动作'), options: [
-      { value: 'EXECUTE', label: t('执行') },
       { value: 'READ', label: t('查看') },
-      { value: 'EDIT', label: t('编辑') }
+      { value: 'CREATE', label: t('创建') },
+      { value: 'EDIT', label: t('编辑') },
+      { value: 'SUBMIT', label: t('提交') },
+      { value: 'REVIEW', label: t('复核') },
+      { value: 'APPROVE', label: t('批准') },
+      { value: 'VALIDATE', label: t('验证') },
+      { value: 'ACTIVATE', label: t('激活') },
+      { value: 'EXECUTE', label: t('执行') },
+      { value: 'EXPORT', label: t('导出') },
+      { value: 'DELETE', label: t('删除') }
     ] }) }) +
     '<button class="btn btn-primary btn-sm" ' + gwAction('settings.doGrantDuty', userId, displayName) + '>' + t('授予业务职责') + '</button>' +
   '</div>';
 }
 
+/** V6.7 J37：生产批次走下拉，其它资源类型走标识输入。 */
+window.settingsDutyResourceTypeChanged = function() {
+  var type = ((document.getElementById('dutyGrantResourceType') || {}).value || '');
+  var batchWrap = document.getElementById('dutyGrantBatchWrap');
+  var idWrap = document.getElementById('dutyGrantIdWrap');
+  if (batchWrap) batchWrap.style.display = type === 'PRODUCTION_BATCH' ? '' : 'none';
+  if (idWrap) idWrap.style.display = (type && type !== 'PRODUCTION_BATCH') ? '' : 'none';
+};
+
 window._doGrantDuty = async function(userId, displayName) {
-  var resourceId = ((document.getElementById('dutyGrantBatch') || {}).value || '');
+  var resourceType = ((document.getElementById('dutyGrantResourceType') || {}).value || '');
+  var resourceId = resourceType === 'PRODUCTION_BATCH'
+    ? ((document.getElementById('dutyGrantBatch') || {}).value || '')
+    : String(((document.getElementById('dutyGrantResourceId') || {}).value || '')).trim();
   var duty = ((document.getElementById('dutyGrantDuty') || {}).value || '');
   var action = ((document.getElementById('dutyGrantAction') || {}).value || '');
-  if (!resourceId || !duty || !action) { showToast(t('请先选择生产批次、业务职责与动作'), 'error'); return; }
+  if (!resourceType || !resourceId || !duty || !action) {
+    showToast(t('请先选择资源类型、资源标识、业务职责与动作'), 'error'); return;
+  }
   var res = await window.api.governance.grantDuty({
     userId: userId, duty: duty, action: action,
-    resourceType: 'PRODUCTION_BATCH', resourceId: resourceId
+    resourceType: resourceType, resourceId: resourceId
   });
   if (!res || res.ok === false) { showToast(t('业务职责授权失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(t('已授予业务职责'), 'success');
@@ -2020,6 +2071,7 @@ gwRegisterActions({
   'settings.manageScopes': function (id, displayName) { settingsManageScopes(id, displayName); },
   'settings.doGrantScope': function (id, displayName) { window._doGrantScope(id, displayName); },
   'settings.doGrantDuty': function (id, displayName) { window._doGrantDuty(id, displayName); },
+  'settings.dutyResourceTypeChanged': function () { window.settingsDutyResourceTypeChanged(); },
   'settings.revokeDuty': function (grantId, id, displayName) { window.settingsRevokeDuty(grantId, id, displayName); },
   'settings.revokeScope': function (scopeId, userId, displayName) { settingsRevokeScope(scopeId, userId, displayName); },
   'settings.promoteToAdmin': function (id, displayName) { settingsPromoteToAdmin(id, displayName); },
