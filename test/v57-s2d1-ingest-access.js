@@ -74,7 +74,12 @@ app.whenReady().then(async () => {
     });
     replace(labService, 'parseLabFile', () => async () => { effects.file++; return { cells: [] }; });
     replace(labService, 'applyMapping', () => () => ({ fieldValues: [], sampledAt: null, failures: [] }));
-    replace(labService, 'writeToTask', () => taskId => { effects.labWrite++; return { task_id: taskId, written: 0 }; });
+    // V6.7 J53：writeToTask 的返回契约多了 ledger（化验回录顺带回填的预测台账结果）。
+    // 桩必须跟上真契约——桩停在老契约上会让 handler 读 ledger 时炸成 ok:false。
+    replace(labService, 'writeToTask', () => taskId => {
+      effects.labWrite++;
+      return { task_id: taskId, written: 0, notFound: [], ledger: { filled: [], skipped: [] } };
+    });
     replace(llmService, 'extractFromText', () => async () => {
       effects.model++;
       return { events: [], values: [], parse_ok: true, model_used: 's2d1-local', source: 'local' };

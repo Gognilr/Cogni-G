@@ -1166,6 +1166,9 @@ export class SeedFactoryService {
       biasCorrectionService.recomputeAndStoreBias(row.task_id, row.actual_values_json ?? undefined);
     }
     markRows(db, 'ml_prediction_results', 'task_id IN (SELECT task_id FROM execution_feedbacks WHERE feedback_user=?)', DEMO_ACTOR);
+    // V6.7 J53：saveMLPrediction 现在会同事务自动登记预测台账，这些行同样属于本演示包，
+    // 不打标就会在按包清理时被漏下（S6 只清带 pack_id 的行）。
+    markRows(db, 'prediction_observations', 'task_id IN (SELECT task_id FROM execution_feedbacks WHERE feedback_user=?)', DEMO_ACTOR);
     for (const field of TARGET_FIELDS) markRows(db, 'pred_bias_state', 'field_code=?', field);
 
     // 经验必须先由闭环服务生成草稿，再由其转换方法落库；不直接拼装 expert_experiences。

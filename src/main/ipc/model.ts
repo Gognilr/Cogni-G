@@ -235,7 +235,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
         filters: [{ name: 'CDP 离线数据包', extensions: ['cdp'] }],
       });
       if (canceled || !filePath) return { canceled: true };
-      const result = cdpExportService.exportTaskToPath(taskId, filePath, options || {});
+      const result = await cdpExportService.exportTaskToPath(taskId, filePath, options || {}, ctx.currentUser().display_name || ctx.currentUser().username || '未知');
       return { ok: true, filePath: result.filePath, fileHash: result.fileHash };
     } catch (e: any) {
       return { ok: false, error: (e as Error).message || '导出失败' };

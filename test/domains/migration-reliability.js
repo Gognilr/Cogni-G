@@ -39,6 +39,20 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.7 J58：v99 的产物是离线外发别名反查表 cdp_export_contexts。
+      // check 必须连"钥匙列"一起验：只验表在，alias_map_json 没回补也会判通过，
+      // 而缺了它，回包里的图谱别名就永远还原不回来（出境的只有别名）。
+      99: { drop: mig.V99_REVERSE_SQL,
+            check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='cdp_export_contexts')"
+                   + " AND EXISTS (SELECT 1 FROM pragma_table_info('cdp_export_contexts') WHERE name='alias_map_json')"
+                   + " AND EXISTS (SELECT 1 FROM pragma_table_info('cdp_export_contexts') WHERE name='input_manifest_sha256')"
+                   + " AND EXISTS (SELECT 1 FROM pragma_table_info('cdp_export_contexts') WHERE name='c5_context_json')" },
+      // V6.7 J53：v98 的产物是中间产物值表上的来源与采样时刻两列。
+      // check 必须两列一起验：只验一列，另一列没回补也会判通过，而缺任一列
+      // 都会让这一层的化验回录丢证据（这正是 J53 照出的形态）。
+      98: { drop: mig.V98_REVERSE_SQL,
+            check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM pragma_table_info('task_stage_result_values') WHERE name='data_source')"
+                   + " AND EXISTS (SELECT 1 FROM pragma_table_info('task_stage_result_values') WHERE name='sampled_at')" },
       // V6.7 J49：v97 的产物是三张任务值表上的窗口标准差列。
       // check 必须三张一起验：只验一张，另两张没回补也会判通过，而 __std 缺任一层
       // 都会让模型特征恒缺（这正是 J49 的形态）。

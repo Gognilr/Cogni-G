@@ -28,6 +28,10 @@ app.whenReady().then(async () => {
     const verifier = require(path.join(root, 'dist', 'services', 'recommendation-verifier')).recommendationVerifier;
     const manifests = require(path.join(root, 'dist', 'services', 'run-manifest-service')).runManifestService;
     const machine = require(path.join(root, 'dist', 'services', 'task-state-machine')).taskStateMachine;
+    // 2026-09-19：回包契约改为「网关只带回模型原文，解析统一在主程序一处」，
+    // 所以本测试在**共用响应处理器**这一层打桩——它守的是导入侧自己那几道门
+    // （来源指纹 / 信封完整性 / 规则 / verifier / manifest 原子性），不是解析本身。
+    const completionProcessor = require(path.join(root, 'dist', 'services', 'outbound', 'outbound-completion-processor'));
 
     const userId = Number(db.prepare("INSERT INTO users (username,display_name,password_hash,role) VALUES ('w4-user','W4 User','x','operator')").run().lastInsertRowid);
     db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code,field_name,data_type,field_category) VALUES ('w4_temp','W4温度','number','process')").run();
@@ -49,20 +53,36 @@ app.whenReady().then(async () => {
       db.prepare("UPDATE analysis_tasks SET process_code='W4_PROCESS', task_status='awaiting_offline_result' WHERE id=?").run(task.id);
       const exportHash = (`abcdef01234567${String(sequence).padStart(2, '0')}`).slice(0, 16);
       taskRepo.saveExportLog(task.id, path.join(dir, `w4-${sequence}.cdp`), exportHash);
+      // 新契约：导入要按 input_manifest_sha256 认领导出时留在本机的上下文。
+      // 夹具里的 exportHash 是 16 位短码，导入侧按前缀匹配，这里补一条同源行。
+      db.prepare("INSERT OR REPLACE INTO cdp_export_contexts (task_id,input_manifest_sha256,graph_mode,alias_map_json,c5_context_json,exported_by) VALUES (?,?,0,NULL,?,'W4 User')")
+        .run(task.id, exportHash, JSON.stringify({ allowed_evidence_field_codes: ['w4_temp'], evidence_refs: [], canonical_hash: null }));
       return { id: task.id, exportHash };
     };
     const payload = (task, overrides = {}) => JSON.stringify({
       schema_version: 2, source: 'offline_gateway', model_name: 'Offline Model', model_version: '2.1.0',
       process_code: 'W4_PROCESS', input_manifest_sha256: task.exportHash,
       generated_at: '2026-07-14T00:00:00.000Z',
-      recommendations: [{
-        recommendation_type: 'process_adjustment', goal_type: 'target_achievement', goal_text: '稳定质量',
-        action_target_type: 'process_metric', action_target_code: 'w4_temp', action_target_name: 'W4温度',
-        action_direction: 'increase', suggested_range_min: 1, suggested_range_max: 2, unit: 'C',
-        priority_level: 1, risk_level: 'low', confidence_level: 'high', reasoning: '本地离线建议',
-      }],
+      raw_completion: '{"schema_version":"v2","recommendations":[]}',
+      finish_reason: 'stop',
+      usage: { completion_tokens: 128, suggested_range_min: 1 },
       ...overrides,
     });
+    // 解析结果由共用处理器给出（本测试不重复验证解析，那是 TC67-J58 的事）。
+    const parsedRec = () => ({
+      task_id: 0, recommendation_code: 'W4-REC-1',
+      recommendation_type: 'process_adjustment', goal_type: 'target_achievement', goal_text: '稳定质量',
+      action_target_type: 'process_metric', action_target_code: 'w4_temp', action_target_name: 'W4温度',
+      action_direction: 'increase', suggested_range_min: 1, suggested_range_max: 2, unit: 'C',
+      priority_level: 1, risk_level: 'low', confidence_level: 'high',
+      model_reasoning_summary: '本地离线建议', expert_decision_status: 'pending',
+      evidence_rules_json: null, evidence_experiences_json: null, evidence_cases_json: null,
+      constraint_notes: null, risk_notes: null, final_execution_value: null, expert_feedback_note: null,
+    });
+    replace(completionProcessor, 'processOutboundCompletion', () => ({
+      ok: true, empty: false, responsePayload: {}, restoredJson: {}, secondRuleResult: { passed: true, violations: [] },
+      recommendations: [parsedRec()],
+    }));
     const rulePass = () => ({ passed: true, violations: [], summary: '全部通过' });
     replace(rules, 'checkRestoredRecommendations', rulePass);
     replace(rules, 'evaluateGlobalConstraints', rulePass);
@@ -79,6 +99,8 @@ app.whenReady().then(async () => {
     });
 
     const infinityTask = createOfflineTask();
+    // 非有限数现在注入信封自带的 usage（网关会带回它），而不是建议体——
+    // 新契约下建议体是 raw_completion 里的**字符串**，往里塞 1e400 只是普通文本。
     const infinityJson = payload(infinityTask).replace('"suggested_range_min":1', '"suggested_range_min":1e400');
     const infinity = await receive({}, infinityTask.id, infinityJson, 'forged');
     assert.strictEqual(infinity.ok, false);
@@ -110,13 +132,25 @@ app.whenReady().then(async () => {
     assert.strictEqual(ruleFailure.errorCode, 'RULE_EXECUTION_FAILED');
     assertZeroBusinessWrites(ruleTask.id);
 
-    const verifierTask = createOfflineTask();
-    replace(verifier, 'verifyRecommendations', async () => ({ verdict: 'unverifiable', detail: [], verification_score: null, note: 'offline' }));
-    const verifierFailure = await receive({}, verifierTask.id, payload(verifierTask), 'forged');
+    // 2026-09-19 口径变更（J61 第④条）：佐证器与直连同口径——
+    //   contradicted（本地 ML 认为适得其反）硬拦；unverifiable 放行但留痕。
+    //   直连从不拦 unverifiable（佐证器自己的文档：验证是增强不是闸门），
+    //   离线若继续拦，同一份回包走两条路结论不一样。
+    const contradictedTask = createOfflineTask();
+    replace(verifier, 'verifyRecommendations', async () => ({ verdict: 'contradicted', detail: [], verification_score: 0, note: 'offline' }));
+    const contradicted = await receive({}, contradictedTask.id, payload(contradictedTask), 'forged');
     restoreLast();
-    assert.strictEqual(verifierFailure.errorCode, 'VERIFIER_NOT_CORROBORATED');
-    assert.strictEqual(verifierFailure.evidence.state, 'offline_unverified');
-    assertZeroBusinessWrites(verifierTask.id);
+    assert.strictEqual(contradicted.errorCode, 'VERIFIER_CONTRADICTED');
+    assert.strictEqual(contradicted.evidence.state, 'offline_unverified');
+    assertZeroBusinessWrites(contradictedTask.id);
+
+    // 正向对照：unverifiable 必须放行——否则上面那条"只拦 contradicted"是恒真的
+    const unverifiableTask = createOfflineTask();
+    replace(verifier, 'verifyRecommendations', async () => ({ verdict: 'unverifiable', detail: [], verification_score: null, note: 'offline' }));
+    const unverifiable = await receive({}, unverifiableTask.id, payload(unverifiableTask), 'forged');
+    restoreLast();
+    assert.notStrictEqual(unverifiable.ok, false);
+    assert.strictEqual(taskRepo.getTaskById(unverifiableTask.id).task_status, 'awaiting_expert_decision');
 
     const manifestTask = createOfflineTask();
     replace(manifests, 'createOn', () => { throw new Error('manifest disk failure'); });

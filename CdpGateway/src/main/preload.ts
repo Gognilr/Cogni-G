@@ -19,16 +19,22 @@ contextBridge.exposeInMainWorld('api', {
   },
   // 发送分析
   gateway: {
-    send: (cdpPayload: unknown, config: unknown, promptTemplate: string) =>
-      ipcRenderer.invoke('gateway:send', cdpPayload, config, promptTemplate),
-    sendMulti: (cdpPayload: unknown, models: unknown[], promptTemplate: string) =>
-      ipcRenderer.invoke('gateway:sendMulti', cdpPayload, models, promptTemplate),
+    // 提示词不再由网关传：它已经在 .cdp 的 request.messages 里，由主程序生成。
+    send: (cdpPayload: unknown, config: unknown) =>
+      ipcRenderer.invoke('gateway:send', cdpPayload, config),
+    sendMulti: (cdpPayload: unknown, models: unknown[]) =>
+      ipcRenderer.invoke('gateway:sendMulti', cdpPayload, models),
     abort: () => ipcRenderer.invoke('gateway:abort'),
     onProgress: (cb: (msg: string) => void) => {
       ipcRenderer.removeAllListeners('gateway:progress');
       ipcRenderer.on('gateway:progress', (_ev, msg) => cb(msg));
     },
     offProgress: () => ipcRenderer.removeAllListeners('gateway:progress'),
+  },
+  // 统一出网台账（只读，形态字段；正文与密钥从不落盘）
+  audit: {
+    list: (limit?: number) => ipcRenderer.invoke('audit:list', limit),
+    path: () => ipcRenderer.invoke('audit:path'),
   },
   // Prompt 模板
   prompt: {

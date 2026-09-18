@@ -188,7 +188,13 @@ async function renderFeedbackCenter() {
           (st === 'feedback_completed' ? '<div class="task-dropdown-item" ' + gwAction('fb.startReview', tid) + ' title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + window.t('发起复盘（可选）') + '</div>' : '') +
           (st === 'review_completed' ? '<div class="task-dropdown-item" ' + gwAction('fb.archive', tid) + '>' + window.t('归档') + '</div>' : '') +
           '<div class="task-dropdown-item" ' + gwAction('fb.cloneTask', tid) + '>' + window.t('克隆任务') + '</div>' +
-          (st !== 'archived' ? '<div class="task-dropdown-item" ' + gwAction('fb.softArchive', tid, tcode) + ' title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' : '') +
+          // V6.7 J54：**不再按 task_status 藏这一项**。本页上面第 20 行自己就写清楚了
+          // 「已归档(task_status='archived') 与回收站(is_archived=1) 是两回事」，
+          // 可这里又按 task_status 把回收站入口藏掉了 ⇒ 结案任务在**整个产品里**
+          // 没有任何界面入口能进回收站（任务中心只列分析阶段 5 状态，压根渲染不出结案行；
+          // 本页「已归档」Tab 是唯一看得到它们的地方）。
+          // 服务层 `softArchiveTask` 只看 `is_archived`，从来允许结案任务进回收站——藏它的只有这里。
+          '<div class="task-dropdown-item" ' + gwAction('fb.softArchive', tid, tcode) + ' title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' +
           '<div class="task-dropdown-item danger" ' + gwAction('fb.confirmDelete', tid, tcode, t.task_name) + ' style="display:flex;align-items:center;gap:6px">' + icon('trash', { size: 14 }) + window.t('彻底删除') + '</div>';
 
         html += '<tr>' +

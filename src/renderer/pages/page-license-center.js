@@ -57,20 +57,15 @@
       }
     }
 
-    var _featureNames = {
-      'ml.train':             t('本地 ML 训练与预测'),
-      'offline.cdp':          t('CDP 离线数据包'),
-      'multi.model.dispatch': t('多模型并行调度'),
-      'causal.dag':           t('贝叶斯 DAG 因果推断'),
-      'cognigraph.edit':      t('工艺图谱编辑'),
-      'graphrag.inference':   t('GraphRAG 子图推理'),
-      'dxf.import':           t('DXF/P&ID 图纸导入'),
-      'active.sampling':      t('高级主动补采样'),
-    };
+    // V6.7 J4：特性名走**人语注册表**（`HumanLabels.enumLabel('licenseFeature', …)`），
+    // 不再在本页维护局部表——原局部表只有 8 个键、证里有 12 个，于是
+    // `econ.advanced` / `scaleup` / `doe` / `graph.retire` 四个裸机器键直接上屏。
+    // 现在漏键由 FEAT01 那道门拦（旗舰清单每个键都必须有中文名）。
     var featuresHtml = '';
     if (status.features && status.features.length > 0) {
       featuresHtml = status.features.map(function (f) {
-        var name = _featureNames[f] || f;
+        var name = (window.HumanLabels && window.HumanLabels.enumLabel)
+          ? window.HumanLabels.enumLabel('licenseFeature', f) : f;
         return '<span class="license-feature-badge" title="' + escapeHtml(f) + '">' + escapeHtml(name) + '</span>';
       }).join('');
     } else {

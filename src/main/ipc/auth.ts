@@ -403,10 +403,28 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     if (!licenseJson || typeof licenseJson !== 'string') {
       return { ok: false, error: '许可证内容不能为空' };
     }
+    // V6.7 J5：许可证导入**改变系统能力边界**，必须留痕。此前成功与失败都零审计——
+    // 对照组（建管理员、演示种子阻断）都有审计，说明机制本身是好的，只是这条路没接。
+    // ⚠ 只记可复核的**结论性字段**，不落许可证原文（含签名，且对追溯无用）。
+    const actor = ctx.actor().name;
     try {
       const status = licenseService.importLicense(licenseJson);
+      auditRepository.writeAuditLog({
+        action_code: 'LICENSE_IMPORTED', action_target_type: 'license', operator_name: actor,
+        detail_json: JSON.stringify({
+          tier: status.tier ?? null, valid: status.valid, in_grace_period: status.in_grace_period,
+          licensee: status.licensee ?? null, expires_at: status.expires_at ?? null,
+          feature_count: Array.isArray(status.features) ? status.features.length : 0,
+          features: Array.isArray(status.features) ? status.features : [],
+        }),
+      });
       return { ok: true, status };
     } catch (e: unknown) {
+      // 失败同样要留痕：没通过验签/过期的证被谁在什么时候试着导入过，是安全线索。
+      auditRepository.writeAuditLog({
+        action_code: 'LICENSE_IMPORT_FAILED', action_target_type: 'license', operator_name: actor,
+        detail_json: JSON.stringify({ reason: (e as Error).message }),
+      });
       return { ok: false, error: (e as Error).message };
     }
   });
@@ -416,7 +434,13 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     if (isSandboxActive()) {
       return { ok: false, error: '沙箱模式下禁止许可证写操作' };
     }
+    // V6.7 J5：撤销许可证同样改变能力边界——与导入一样必须留痕。
+    const before = licenseService.getLicenseStatus();
     licenseService.revokeLicense();
+    auditRepository.writeAuditLog({
+      action_code: 'LICENSE_REVOKED', action_target_type: 'license', operator_name: ctx.actor().name,
+      detail_json: JSON.stringify({ revoked_tier: before.tier ?? null, revoked_licensee: before.licensee ?? null }),
+    });
     return { ok: true };
   });
 

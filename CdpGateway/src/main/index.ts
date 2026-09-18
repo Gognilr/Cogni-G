@@ -5,9 +5,11 @@ import https from 'https';
 import { fileURLToPath } from 'url';
 import { CdpFileTokenStore, publicOnlyLookup, assertPublicHttpsDestination } from './security-boundaries';
 import {
-  DEFAULT_PROMPT_TEMPLATE,
+
   parseCdpBuffer,
-  buildUserPrompt,
+  extractOutboundMessages,
+  type OutboundMessage,
+  type ProviderCompletion,
   runGatewayPipeline,
 } from './cdp-core';
 
@@ -63,15 +65,76 @@ function saveConfig(data: Record<string, unknown>): void {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(toSave, null, 2), 'utf-8');
 }
 
-// ── Prompt 模板存取（CDP 解析 / Prompt 构建 / 回包解析见 cdp-core.ts） ────────
+// ── 统一出网审计台账（J59）────────────────────────────────────────────────────
+//
+// 网关的产品定位里写着「API Key 只落网关一处 + 出网请求有统一审计出口」。
+// 2026-09-18 阶段 6 实测：第一半是真的，**第二半是空的**——源码零审计语义、
+// 10 次外发之后 userData 零新增文件、界面零入口。于是"联网客户为什么选网关"
+// 这条理由当时不成立。这里把它补上。
+//
+// ⚠ 只记**形态**，不记正文：目标地址、模型、任务码、来源指纹前缀、耗时、
+//   HTTP 状态、成败原因、响应字节数、finish_reason。
+//   **绝不记** messages、API Key、模型回答正文——那些一旦落盘，网关就从
+//   "不落业务数据的通道"变成了又一个数据副本。
+const AUDIT_FILE = path.join(app.getPath('userData'), 'outbound-audit.jsonl');
+const MAX_AUDIT_BYTES = 8 * 1024 * 1024;
 
-const PROMPT_FILE = path.join(app.getPath('userData'), 'prompt-template.txt');
+interface OutboundAuditEntry {
+  ts: string;
+  target: string;
+  model: string;
+  label: string;
+  task_code: string;
+  input_manifest_prefix: string;
+  duration_ms: number;
+  ok: boolean;
+  http_status: number | null;
+  finish_reason: string | null;
+  response_chars: number | null;
+  error: string | null;
+}
 
-function getPromptTemplate(): string {
+function appendOutboundAudit(entry: OutboundAuditEntry): void {
   try {
-    if (fs.existsSync(PROMPT_FILE)) return fs.readFileSync(PROMPT_FILE, 'utf-8');
-  } catch { /* ignore */ }
-  return DEFAULT_PROMPT_TEMPLATE;
+    // 追加式：台账记的是"已经发生的事"，任何形式的改写都是篡改。
+    // 超过上限时滚存一份 .1，不静默丢——丢了就查不到当初发生过什么。
+    if (fs.existsSync(AUDIT_FILE) && fs.statSync(AUDIT_FILE).size > MAX_AUDIT_BYTES) {
+      fs.renameSync(AUDIT_FILE, AUDIT_FILE + '.1');
+    }
+    fs.appendFileSync(AUDIT_FILE, JSON.stringify(entry) + '\n', 'utf-8');
+  } catch (e) {
+    // 审计写失败不能掩盖外发本身，但必须留下痕迹
+    console.error('[outbound-audit] 写入失败：' + (e as Error).message);
+  }
+}
+
+/** 从包与配置里取台账要记的那几项形态字段（不碰 messages 与密钥）。 */
+function auditContext(cdpPayload: Record<string, unknown>, config: Record<string, unknown>, model: string):
+  Omit<OutboundAuditEntry, 'ts' | 'duration_ms' | 'ok' | 'http_status' | 'finish_reason' | 'response_chars' | 'error'> {
+  const task = (cdpPayload.task || {}) as Record<string, unknown>;
+  const manifest = String(cdpPayload.__input_manifest_sha256 || '');
+  let target = String(config.baseUrl || '');
+  try {
+    const u = new URL(target);
+    target = u.origin + u.pathname;   // 去掉 query：那里有可能带凭据
+  } catch { /* 地址不合法时原样记，反正它也发不出去 */ }
+  return {
+    target,
+    model,
+    label: String(config.label || model || ''),
+    task_code: String(task.task_code || ''),
+    input_manifest_prefix: manifest ? manifest.slice(0, 16) : '',
+  };
+}
+
+function readOutboundAudit(limit = 200): OutboundAuditEntry[] {
+  try {
+    if (!fs.existsSync(AUDIT_FILE)) return [];
+    const lines = fs.readFileSync(AUDIT_FILE, 'utf-8').split('\n').filter(Boolean);
+    return lines.slice(-limit).reverse()
+      .map(line => { try { return JSON.parse(line) as OutboundAuditEntry; } catch { return null; } })
+      .filter((x): x is OutboundAuditEntry => x !== null);
+  } catch { return []; }
 }
 
 // ── 供应商预设 ────────────────────────────────────────────────────────────────
@@ -86,29 +149,32 @@ const PROVIDER_PRESETS = [
 
 // ── AI 调用（OpenAI 兼容格式） ────────────────────────────────────────────────
 let abortController: AbortController | null = null;
+/** 最近一次 HTTP 响应状态，供出网台账记录（只记状态码，不记正文）。 */
+let lastHttpStatus: number | null = null;
 
 async function callOpenAICompatible(
-  systemPrompt: string,
-  userMessage: string,
-  config: { baseUrl: string; apiKey: string; model: string; timeout?: number },
+  messages: OutboundMessage[],
+  config: { baseUrl: string; apiKey: string; model: string; timeout?: number; temperature?: number; maxTokens?: number },
   onProgress: (msg: string) => void,
   controllerRegistry?: AbortController[]   // 多模型并行时由调用方提供，用于外部 abort
-): Promise<string> {
+): Promise<ProviderCompletion> {
   if (!config.apiKey) throw new Error('未配置 API Key');
   const url = await assertPublicHttpsDestination(config.baseUrl);
   const localController = new AbortController();
   abortController = localController;   // 单模型 abort 兼容
   if (controllerRegistry) controllerRegistry.push(localController);
+  lastHttpStatus = null;
   const timeout = (config.timeout || 120) * 1000;
   const timeoutId = setTimeout(() => localController.abort(), timeout);
 
+  // messages / temperature / max_tokens 全部由主程序在包里给定，网关不改一个字。
+  // ⚠ max_tokens 必须带上：不带的话，推理型模型会把输出预算全烧在思维链上，
+  //    正文回空、finish_reason=length，而现象看起来像"模型没话说"（J50 的形态）。
   const body = JSON.stringify({
     model: config.model,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userMessage },
-    ],
-    temperature: 0.3,
+    messages,
+    temperature: typeof config.temperature === 'number' ? config.temperature : 0.3,
+    ...(typeof config.maxTokens === 'number' && config.maxTokens > 0 ? { max_tokens: config.maxTokens } : {}),
     stream: false,
   });
 
@@ -118,7 +184,7 @@ async function callOpenAICompatible(
     const isHttps = true;
     const lib = https;
 
-    return await new Promise<string>((resolve, reject) => {
+    return await new Promise<ProviderCompletion>((resolve, reject) => {
       const req = lib.request(
         {
           hostname: url.hostname,
@@ -134,6 +200,7 @@ async function callOpenAICompatible(
         },
         (res) => {
           onProgress(`已连接，等待响应... (HTTP ${res.statusCode})`);
+          lastHttpStatus = res.statusCode ?? null;
           if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
             res.resume();
             clearTimeout(timeoutId);
@@ -152,9 +219,15 @@ async function callOpenAICompatible(
             try {
               const json = JSON.parse(data);
               if (json.error) { reject(new Error(json.error.message || '模型返回错误')); return; }
-              const content = json.choices?.[0]?.message?.content;
-              if (!content) { reject(new Error('模型未返回有效内容')); return; }
-              resolve(content);
+              const choice = json.choices?.[0];
+              const content = choice?.message?.content;
+              // ⚠ 正文为空**不在这里判死**：finish_reason / usage 是判"预算被思维链吃光"
+              //   还是"真的没输出"的唯一证据，掐在传输层就永远查不出来了。
+              resolve({
+                text: typeof content === 'string' ? content : '',
+                finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : null,
+                usage: json.usage && typeof json.usage === 'object' ? json.usage : null,
+              });
             } catch (e: any) {
               reject(new Error('响应解析失败: ' + e.message));
             }
@@ -174,6 +247,13 @@ async function callOpenAICompatible(
   } finally {
     abortController = null;
   }
+}
+
+/** 从包的 request 段读数值参数（主程序给定；缺省交给调用处兜底）。 */
+function readRequestNumber(cdpPayload: Record<string, unknown>, key: string): number | undefined {
+  const request = cdpPayload.request as Record<string, unknown> | undefined;
+  const value = request && typeof request === 'object' ? request[key] : undefined;
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 // ── Electron 主进程 ───────────────────────────────────────────────────────────
@@ -295,8 +375,10 @@ ipcMain.handle('config:listPresets', () => PROVIDER_PRESETS);
 ipcMain.handle('config:testConnection', async (_ev, data: Record<string, unknown>) => {
   try {
     const result = await callOpenAICompatible(
-      '你是一个助手，只需回复"连接正常"。',
-      '测试连接，请回复"连接正常"。',
+      [
+        { role: 'system', content: '你是一个助手，只需回复"连接正常"。' },
+        { role: 'user', content: '测试连接，请回复"连接正常"。' },
+      ],
       {
         baseUrl: String(data.baseUrl),
         apiKey: String(data.apiKey),
@@ -305,30 +387,42 @@ ipcMain.handle('config:testConnection', async (_ev, data: Record<string, unknown
       },
       () => {}
     );
-    return { ok: true, message: '连接成功，模型已响应：' + result.substring(0, 50) };
+    return { ok: true, message: '连接成功，模型已响应：' + (result.text || '（正文为空，finish_reason=' + (result.finishReason || '未知') + '）').substring(0, 50) };
   } catch (e: any) {
     return { ok: false, error: e.message };
   }
 });
 
 // 单模型发送（保留向后兼容）
-ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>, config: Record<string, unknown>, promptTemplate: string) => {
+ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>, config: Record<string, unknown>) => {
   const onProgress = (msg: string) => event.sender.send('gateway:progress', msg);
+  const auditStarted = Date.now();
+  const auditBase = auditContext(cdpPayload, config, String(config.model || ''));
   try {
     const { result, rawResponse } = await runGatewayPipeline({
       cdpPayload,
-      systemPrompt: promptTemplate || getPromptTemplate(),
-      provider: (sys, user, progress) => callOpenAICompatible(
-        sys, user,
-        { baseUrl: String(config.baseUrl), apiKey: String(config.apiKey), model: String(config.model), timeout: Number(config.timeout) || 120 },
+
+      provider: (messages, progress) => callOpenAICompatible(
+        messages,
+        {
+          baseUrl: String(config.baseUrl), apiKey: String(config.apiKey), model: String(config.model),
+          timeout: Number(config.timeout) || 120,
+          temperature: readRequestNumber(cdpPayload, 'temperature'),
+          maxTokens: readRequestNumber(cdpPayload, 'max_tokens'),
+        },
         progress
       ),
       modelName: String(config.model),
       modelVersion: String(config.model),
       onProgress,
     });
+    appendOutboundAudit({ ...auditBase, ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
+      ok: true, http_status: lastHttpStatus, finish_reason: (result.finish_reason as string | null) ?? null,
+      response_chars: rawResponse.length, error: null });
     return { ok: true, result, rawResponse };
   } catch (e: any) {
+    appendOutboundAudit({ ...auditBase, ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
+      ok: false, http_status: lastHttpStatus, finish_reason: null, response_chars: null, error: String(e.message || e) });
     return { ok: false, error: e.message };
   }
 });
@@ -337,7 +431,7 @@ ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>
 // 用局部数组跟踪每个模型的 AbortController，供 gateway:abort 正确中止全部
 const activeMultiControllers: AbortController[] = [];
 
-ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unknown>, models: Record<string, unknown>[], promptTemplate: string) => {
+ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unknown>, models: Record<string, unknown>[]) => {
   if (!Array.isArray(models) || models.length === 0) {
     return { ok: false, error: '请至少选择一个模型' };
   }
@@ -345,8 +439,11 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
     return { ok: false, error: `最多同时发送 ${MAX_CONCURRENT_MODELS} 个模型，当前选择了 ${models.length} 个` };
   }
 
-  const systemPrompt = promptTemplate || getPromptTemplate();
-  const userPrompt = buildUserPrompt(cdpPayload);
+  // 包内消息只取一次，多个模型共用同一份——"同一份内容发给 N 个模型"是这里的语义，
+  // 各模型自己再拼一份会让它们收到的东西悄悄不同。
+  let sharedMessages: OutboundMessage[];
+  try { sharedMessages = extractOutboundMessages(cdpPayload); }
+  catch (e: any) { return { ok: false, error: e.message }; }
   const total = models.length;
 
   // 清空并注册本次调用的所有 controller
@@ -357,14 +454,23 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
     const label = String(cfg.label || cfg.model || `模型${idx + 1}`);
     const sendProgress = (msg: string) =>
       event.sender.send('gateway:progress', `[${label}] ${msg}`);
+    // 并行时每个模型各记一条：台账要能回答"这一次到底发给了谁、各自什么结果"。
+    // ⚠ lastHttpStatus 是模块级的，并行下会串——所以这里只记 null，
+    //   宁可少记一个字段，也不记一个可能张冠李戴的状态码。
+    const auditStarted = Date.now();
+    const auditBase = auditContext(cdpPayload, cfg, String(cfg.model || ''));
     try {
       const { result, rawResponse } = await runGatewayPipeline({
         cdpPayload,
-        systemPrompt,
-        userPrompt,               // 共用外层预构建的 Prompt（构建失败仍在外层整体抛出）
-        provider: (sys, user, progress) => callOpenAICompatible(
-          sys, user,
-          { baseUrl: String(cfg.baseUrl), apiKey: String(cfg.apiKey), model: String(cfg.model), timeout: Number(cfg.timeout) || 120 },
+        messagesOverride: sharedMessages,
+        provider: (messages, progress) => callOpenAICompatible(
+          messages,
+          {
+            baseUrl: String(cfg.baseUrl), apiKey: String(cfg.apiKey), model: String(cfg.model),
+            timeout: Number(cfg.timeout) || 120,
+            temperature: readRequestNumber(cdpPayload, 'temperature'),
+            maxTokens: readRequestNumber(cdpPayload, 'max_tokens'),
+          },
           progress,
           activeMultiControllers   // 传入共享数组，函数内部 push 自己的 controller
         ),
@@ -373,8 +479,13 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
         onProgress: sendProgress,
         messages: { building: '开始调用...', parsing: '解析响应...' },
       });
+      appendOutboundAudit({ ...auditBase, ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
+        ok: true, http_status: null, finish_reason: (result.finish_reason as string | null) ?? null,
+        response_chars: rawResponse.length, error: null });
       return { ok: true as const, label, result, rawResponse };
     } catch (e: any) {
+      appendOutboundAudit({ ...auditBase, ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
+        ok: false, http_status: null, finish_reason: null, response_chars: null, error: String((e as Error).message || e) });
       return { ok: false as const, label, error: (e as Error).message };
     }
   });
@@ -411,6 +522,9 @@ ipcMain.handle('cdp:exportMultiResults', async (_ev, results: Record<string, unk
   return { ok: true, files: exported, dir: outDir };
 });
 
+ipcMain.handle('audit:list', (_ev, limit?: number) => readOutboundAudit(typeof limit === 'number' ? limit : 200));
+ipcMain.handle('audit:path', () => AUDIT_FILE);
+
 ipcMain.handle('gateway:abort', () => {
   // 单模型：中止模块级 abortController
   abortController?.abort();
@@ -420,16 +534,15 @@ ipcMain.handle('gateway:abort', () => {
   return { ok: true };
 });
 
-ipcMain.handle('prompt:getDefault', () => DEFAULT_PROMPT_TEMPLATE);
-
-// 返回已保存的模板（如有），否则返回默认值
-ipcMain.handle('prompt:getSaved', () => getPromptTemplate());
-
-ipcMain.handle('prompt:save', (_ev, template: string) => {
-  try {
-    fs.writeFileSync(PROMPT_FILE, template, 'utf-8');
-    return { ok: true };
-  } catch (e: any) {
-    return { ok: false, error: e.message };
-  }
-});
+// ── Prompt 模板：整组下线 ────────────────────────────────────────────────────
+//
+// 网关曾经有自己的提示词模板（还是写死的针状焦工艺），用户还能在界面上改它。
+// 那是"结果不一致"的直接来源：同一个任务，主程序直连用产品模板，走网关用另一份。
+// 2026-09-18 起提示词只由主程序生成并放进 .cdp，网关一个字都不碰。
+//
+// 三个 handler 保留但只回明确的拒绝，而不是直接删掉：旧版界面若还在调它们，
+// 得到的是一句能读懂的话，而不是 "No handler registered" 这种看不出所以然的报错。
+const PROMPT_FEATURE_RETIRED = '外发网关不再持有提示词模板：提示词由主程序在导出 .cdp 时生成，网关只负责原样转发。';
+ipcMain.handle('prompt:getDefault', () => ({ ok: false, retired: true, error: PROMPT_FEATURE_RETIRED }));
+ipcMain.handle('prompt:getSaved', () => ({ ok: false, retired: true, error: PROMPT_FEATURE_RETIRED }));
+ipcMain.handle('prompt:save', () => ({ ok: false, retired: true, error: PROMPT_FEATURE_RETIRED }));

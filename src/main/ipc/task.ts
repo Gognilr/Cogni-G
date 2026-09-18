@@ -25,6 +25,7 @@ import { stableContentSha256, workflowService } from '../../services/workflow-se
 import { productionBatchTaskService } from '../../services/production-batch-task-service';
 import { isProductionMode } from '../../services/runtime-mode-service';
 import { TaskType, ConfidentialityLevel } from '../../shared/enums';
+import { processOutboundCompletion } from '../../services/outbound/outbound-completion-processor';
 
 export function registerTaskHandlers(ctx: IpcContext): void {
 
@@ -330,7 +331,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       if (texts.length === 0 || texts.length > 16 || texts.some(text => typeof text !== 'string' || text.length === 0 || text.length > 5 * 1024 * 1024)) {
         return rejectEvidence('SCHEMA_VALIDATION_FAILED', '离线结果文件数量或大小不合法', ['OFFLINE_FILE_SIZE_INVALID']);
       }
-      const allRecs: Parameters<typeof recommendationRepository.saveRecommendations>[1] = [];
+      let allRecs: Parameters<typeof recommendationRepository.saveRecommendations>[1] = [];
       const sourceFiles: Array<Record<string, unknown>> = [];
       let globalIdx = 0;
       const exportHashes = new Set(taskRepository.listExportLogs(taskId)
@@ -381,9 +382,148 @@ export function registerTaskHandlers(ctx: IpcContext): void {
         }
         const payloadSha256 = crypto.createHash('sha256').update(jsonText, 'utf8').digest('hex');
         sourceFiles.push({ payload_sha256: payloadSha256, input_manifest_sha256: inputHash, model_name: modelName, model_version: modelVersion, generated_at: parsed.generated_at ?? null });
-        const rawRecs = (Array.isArray(parsed.recommendations) ? parsed.recommendations : []) as Record<string, unknown>[];
+        // ── 回包解析：走主程序自己那套，与直连同一实现 ──────────────────────────
+        //
+        // 2026-09-18 之前，网关**自己**解析模型响应（找 JSON、校验 recommendations
+        // 数组、比对字段码），再把解析结果塞进回包。于是同一份响应在两条路上走两套
+        // 契约，"网关的结果与直连一致"根本无从谈起。现在网关只带回原始正文，
+        // 解析在这里进行——C5 响应证据门、脱敏还原、第二道规则一个不少。
+        //
+        // 旧格式回包（直接给 recommendations、不给 raw_completion）一律拒收：
+        // 它是在旧网关里解析的，没过上面这几道门，放进来等于给它们开个后门。
+        const rawCompletion = typeof parsed.raw_completion === 'string' ? parsed.raw_completion : null;
+        if (rawCompletion === null) {
+          return rejectEvidence('OFFLINE_ENVELOPE_LEGACY',
+            '这是旧版网关产出的回包（自带解析结果、不带模型原文），已不再受理。请用新版网关重新处理该 .cdp。',
+            ['OFFLINE_ENVELOPE_LEGACY']);
+        }
+
+        // 取导出时留在本机的那份上下文：C5 证据白名单 + 图谱别名钥匙。
+        // 认领靠 input_manifest_sha256——回包带回来的指纹，不靠时间顺序猜。
+        const exportCtxRow = getDatabase().prepare(
+          `SELECT graph_mode, alias_map_json, c5_context_json FROM cdp_export_contexts
+           WHERE task_id = ? AND input_manifest_sha256 = ?`
+        ).get(taskId, inputHash) as { graph_mode: number; alias_map_json: string | null; c5_context_json: string | null } | undefined;
+        if (!exportCtxRow) {
+          return rejectEvidence('OFFLINE_EXPORT_CONTEXT_MISSING',
+            '找不到这份导出包在本机留下的上下文（证据白名单与别名映射）。可能是导出后清理过数据，或这份回包并非本机导出的包所产生。',
+            ['OFFLINE_EXPORT_CONTEXT_MISSING'], { input_manifest_sha256: inputHash });
+        }
+        let c5Saved: { allowed_evidence_field_codes?: string[]; evidence_refs?: unknown[]; canonical_hash?: string | null } = {};
+        try { c5Saved = exportCtxRow.c5_context_json ? JSON.parse(exportCtxRow.c5_context_json) : {}; } catch { c5Saved = {}; }
+
+        let rawRecs: Record<string, unknown>[] = [];
+        if (exportCtxRow.graph_mode === 1) {
+          // ── 图拓扑感知脱敏（YAML 契约）的离线还原 ──────────────────────────
+          // 出境的是 Node_XXXXXXXX / Fluid_XXXX 这类别名，钥匙（反查表）留在本机的
+          // cdp_export_contexts 里。这里把它装回一个 ObfuscationContext 再还原。
+          //
+          // ⚠ 与直连的**唯一**差异：直连在 Zod 解析失败时会再追问模型两次，
+          //   离线没有模型可问，只能一次定胜负。解析不出就如实拒绝，并说清这个差异，
+          //   绝不悄悄降级成另一套解析，也不把宽松解析的结果当正式建议。
+          const graphTaskDetail = processRepository.getTaskDetail(taskId);
+          if (!graphTaskDetail) return rejectEvidence('TASK_DETAIL_MISSING', '无法构建本地复核上下文', ['OFFLINE_TASK_CONTEXT_MISSING']);
+          let decrypted: { target_node_restored: string; target_metric_restored: string; action_type: string; reasoning_chain_restored: string; is_loose_parse: boolean };
+          try {
+            const { createDecryptionEngine } = require('../../services/decryption-engine') as typeof import('../../services/decryption-engine');
+            const { ObfuscationContext } = require('../../services/obfuscation-engine') as typeof import('../../services/obfuscation-engine');
+            const extFieldCodes = (graphTaskDetail.process_metric_values || [])
+              .filter((m: { is_external_send: boolean | number }) => m.is_external_send)
+              .map((m: { field_code: string }) => m.field_code);
+            const obfCtx = new ObfuscationContext(taskId);
+            obfCtx.loadAliasMap(exportCtxRow.alias_map_json ? JSON.parse(exportCtxRow.alias_map_json) : {});
+            decrypted = createDecryptionEngine(extFieldCodes)
+              .parseAndRestoreWithRetry([rawCompletion], obfCtx, 0) as typeof decrypted;
+          } catch (graphErr) {
+            // ⚠ 图谱那一路在直连里是**覆盖层，不替换现有路径**
+            //   （external-model-call-service 的原话）。所以这里解析不出来不是失败，
+            //   只是这次没有图谱建议——记一笔审计，继续走标准 V2 链。
+            //   第一版写成了二选一，实测模型按 v2 契约作答时会整包被拒。
+            try {
+              auditRepository.writeAuditLog({
+                action_code: 'OFFLINE_GRAPH_PARSE_SKIPPED',
+                action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+                detail_json: JSON.stringify({ input_manifest_sha256: inputHash, reason: (graphErr as Error).message }),
+              });
+            } catch { /* 审计失败不得掩盖这次跳过 */ }
+            decrypted = null as never;
+          }
+          if (decrypted && decrypted.is_loose_parse) {
+            // 与直连同一裁定：宽松解析的产物质量不足，不落推荐库（直连写的是
+            // GRAPH_MODE_LOOSE_PARSE_SKIP 审计后跳过，这里同样跳过而不是整包拒收）。
+            try {
+              auditRepository.writeAuditLog({
+                action_code: 'OFFLINE_GRAPH_LOOSE_PARSE_SKIP',
+                action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+                detail_json: JSON.stringify({ input_manifest_sha256: inputHash }),
+              });
+            } catch { /* 同上 */ }
+            decrypted = null as never;
+          }
+          if (decrypted) {
+          const dirMap: Record<string, string> = { INCREASE: 'increase', DECREASE: 'decrease', HOLD: 'hold' };
+          allRecs.push({
+            task_id: taskId,
+            recommendation_code: `OFFLINE_GR_${taskId}_${Date.now()}`,
+            recommendation_type: 'process_adjustment' as never,
+            goal_type: 'stability_target' as never,
+            goal_text: _task.target_summary ?? '图谱逆向溯因分析',
+            action_target_type: 'metric' as never,
+            action_target_code: decrypted.target_metric_restored,
+            action_target_name: decrypted.target_node_restored,
+            action_direction: (dirMap[decrypted.action_type] ?? 'hold') as never,
+            suggested_range_min: null,
+            suggested_range_max: null,
+            unit: null,
+            priority_level: 1 as never,
+            risk_level: 'medium' as never,
+            constraint_notes: '来源：图拓扑感知脱敏网关（经外发网关离线搬运）',
+            risk_notes: null,
+            evidence_rules_json: null as unknown as string,
+            evidence_experiences_json: null as unknown as string,
+            evidence_cases_json: null as unknown as string,
+            model_reasoning_summary: `[${modelName}] ${decrypted.reasoning_chain_restored}`,
+            confidence_level: 'medium' as never,
+            expert_decision_status: 'pending' as never,
+            final_execution_value: null as never,
+            expert_feedback_note: null as never,
+          });
+            globalIdx += 1;
+          }
+        }
+        {
+
+        const processed = processOutboundCompletion({
+          taskId,
+          contentToParse: rawCompletion,
+          contextPackage: taskContextBuilder.build(processRepository.getTaskDetail(taskId)!) as unknown as Record<string, unknown>,
+          c5AllowedEvidenceFieldCodes: c5Saved.allowed_evidence_field_codes ?? [],
+          c5EvidenceRefs: (c5Saved.evidence_refs ?? []) as never,
+          c5ContextHash: c5Saved.canonical_hash ?? null,
+          requestId: `offline-import-${inputHash.slice(0, 16)}`,
+          operatorName,
+        });
+        if (!processed.ok) {
+          return rejectEvidence(processed.reasonCode, processed.message, ['OFFLINE_' + processed.reasonCode]);
+        }
+        // 图谱覆盖层已经落了建议时，V2 链为空不算失败（直连同理：两条是叠加关系）。
+        if (processed.empty && allRecs.length === 0) {
+          return rejectEvidence('OFFLINE_COMPLETION_UNPARSEABLE',
+            `模型回包解析不出结构化结果（finish_reason=${parsed.finish_reason ?? '未知'}）。若它是 length，说明输出预算被思维链吃光了，不是格式问题。`,
+            ['OFFLINE_COMPLETION_UNPARSEABLE'],
+            { finish_reason: parsed.finish_reason ?? null, usage: parsed.usage ?? null });
+        }
+          rawRecs = processed.recommendations as unknown as Record<string, unknown>[];
+        }
+        // 图谱分支已直接把还原后的建议塞进 allRecs，rawRecs 留空；
+        // 标准 V2 分支则在这里逐条过"离线额外三件事"。
         for (const r of rawRecs) {
           globalIdx++;
+          // 建议已由主程序自己的链条解析、还原、过完第二道规则，形状就是仓储层的形状。
+          // 这里只做离线路径**额外**要做的三件事：
+          //   ① 字段码仍要落在本机字典或本任务数据里（回包是从外面拿回来的，不能免检）；
+          //   ② 建议码换成 OFFLINE_ 前缀，和直连产出的分得开；
+          //   ③ 推理摘要前缀标出模型名，专家决策中心据此看得出来源。
           const fieldCode = typeof r.action_target_code === 'string' ? r.action_target_code.trim() : '';
           if (!fieldCode || !/^[A-Za-z0-9_.:-]+$/.test(fieldCode)) {
             return rejectEvidence('FIELD_CODE_INVALID', `第 ${globalIdx} 条建议缺少合法 action_target_code`, ['OFFLINE_FIELD_CODE_INVALID']);
@@ -397,34 +537,13 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           if (!knownField) {
             return rejectEvidence('FIELD_CODE_UNKNOWN', `第 ${globalIdx} 条建议字段 ${fieldCode} 未在字段字典或任务数据中登记`, ['OFFLINE_FIELD_CODE_UNKNOWN'], { field_code: fieldCode });
           }
-          // 将 model_name 前缀写入 model_reasoning_summary，方便专家决策中心区分来源
-          const reasoningRaw = typeof r.reasoning === 'string' ? r.reasoning
-            : (typeof r.model_reasoning_summary === 'string' ? r.model_reasoning_summary : '');
+          const reasoningRaw = typeof r.model_reasoning_summary === 'string' ? r.model_reasoning_summary : '';
           allRecs.push({
+            ...(r as unknown as (typeof allRecs)[number]),
             task_id: taskId,
             recommendation_code: `OFFLINE_${taskId}_${globalIdx}_${Date.now()}`,
-            recommendation_type: ((r.recommendation_type as string) || 'parameter_adjustment') as any,
-            goal_type: ((r.goal_type as string) || 'performance') as any,
-            goal_text: (r.goal_text as string) || '',
-            action_target_type: ((r.action_target_type as string) || 'process_parameter') as any,
-            action_target_code: fieldCode,
-            action_target_name: (r.action_target_name as string) || '',
-            action_direction: ((r.action_direction as string) || 'adjust') as any,
-            suggested_range_min: typeof r.suggested_range_min === 'number' && Number.isFinite(r.suggested_range_min) ? r.suggested_range_min : null,
-            suggested_range_max: typeof r.suggested_range_max === 'number' && Number.isFinite(r.suggested_range_max) ? r.suggested_range_max : null,
-            unit: typeof r.unit === 'string' ? r.unit : null,
-            priority_level: (typeof r.priority_level === 'number' && Number.isFinite(r.priority_level) ? parseInt(String(r.priority_level), 10) : 1) as any,
-            risk_level: ((r.risk_level as string) || 'low') as any,
-            constraint_notes: typeof r.constraint_notes === 'string' ? r.constraint_notes : null,
-            risk_notes: typeof r.risk_notes === 'string' ? r.risk_notes : null,
-            evidence_rules_json: null as unknown as string,
-            evidence_experiences_json: null as unknown as string,
-            evidence_cases_json: null as unknown as string,
             model_reasoning_summary: `[${modelName}]${reasoningRaw ? ' ' + reasoningRaw : ''}`,
-            confidence_level: ((r.confidence_level as string) || 'medium') as any,
-            expert_decision_status: 'pending' as any,
-            final_execution_value: null as any,
-            expert_feedback_note: null as any,
+            expert_decision_status: 'pending' as never,
           });
         }
       }
@@ -446,8 +565,45 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       } catch (ruleErr) {
         return rejectEvidence('RULE_EXECUTION_FAILED', `离线结果规则复核失败：${(ruleErr as Error).message}`, ['OFFLINE_RULE_EXECUTION_FAILED']);
       }
-      if (!ruleResult.passed) {
-        return rejectEvidence('RULE_VIOLATION', '离线建议违反本地安全规则，已阻断导入', ['OFFLINE_RULE_VIOLATION'], { violations: ruleResult.violations });
+      // ⚠ 口径必须与直连一致：直连是「过滤掉硬违规那几条、软警告照常进专家决策」
+      //   （outbound-scrub 的 filterHardViolations + 第二道规则），**不是**整包拒收。
+      //   这里原先对任意 violation（含 SOFT_WARNING）就整包拒，比直连严——
+      //   实测一条 fcc_regen_dense_temp 的 SOFT_WARNING 就能让整份回包进不来，
+      //   而同样内容走直连是能落库的。那不是"更安全"，是**两条路结论不一样**。
+      //
+      //   注意这不是把门拆掉：建议在共用处理器里已经过了同一道第二规则门与硬违规过滤，
+      //   这里只保留"离线额外"的两件事——不确定结论一律拒、硬违规一律拒。
+      const hardViolations = ruleResult.violations.filter(v => String(v.violation_level).toUpperCase() === 'HARD_VIOLATION');
+      if (ruleResult.determinate === false) {
+        return rejectEvidence('RULE_INDETERMINATE', '离线建议的本地规则复核未形成确定结论，已阻断导入', ['OFFLINE_RULE_INDETERMINATE'], { violations: ruleResult.violations });
+      }
+      if (hardViolations.length > 0) {
+        // 与直连同口径：硬违规**按条剔除**（filterHardViolations），不是整包拒收。
+        // 整包拒的后果实测过——模型给了 5 条建议，其中 1 条触硬限，另外 4 条合规，
+        // 走直连它们会正常进专家决策，走网关却一条都进不来。那就是"结论不一样"。
+        const hardFields = new Set(hardViolations.map(v => v.field_code));
+        const dropped = allRecs.filter(rec => hardFields.has(rec.action_target_code || ''));
+        allRecs = allRecs.filter(rec => !hardFields.has(rec.action_target_code || ''));
+        try {
+          auditRepository.writeAuditLog({
+            action_code: 'OFFLINE_IMPORT_HARD_VIOLATION_DROPPED',
+            action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+            detail_json: JSON.stringify({ violations: hardViolations, dropped_codes: dropped.map(r => r.action_target_code) }),
+          });
+        } catch { /* 审计失败不得改变剔除结论 */ }
+        if (allRecs.length === 0) {
+          return rejectEvidence('RULE_VIOLATION', '离线建议全部触发本地硬性安全规则，无一条可进入专家决策链', ['OFFLINE_RULE_VIOLATION'], { violations: hardViolations });
+        }
+      }
+      if (ruleResult.violations.length > 0) {
+        // 软警告不拦，但必须留痕——否则"放行了什么"就查不到了。
+        try {
+          auditRepository.writeAuditLog({
+            action_code: 'OFFLINE_IMPORT_SOFT_WARNING_PASSED',
+            action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+            detail_json: JSON.stringify({ violations: ruleResult.violations }),
+          });
+        } catch { /* 审计失败不得改变放行结论 */ }
       }
 
       const taskDetail = processRepository.getTaskDetail(taskId);
@@ -465,8 +621,29 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       } catch (verifyErr) {
         return rejectEvidence('VERIFIER_EXECUTION_FAILED', `离线建议 verifier 执行失败：${(verifyErr as Error).message}`, ['OFFLINE_VERIFIER_EXECUTION_FAILED']);
       }
+      // ⚠ 口径必须与直连一致。佐证器自己的文档写着「ML 离线/无基线 → 整体 unverifiable，
+      //   **不抛错、不阻断主管线**（验证是增强不是闸门）」，直连也确实不拦。
+      //   离线这条路原先把 `!== 'corroborated'` 当硬闸，后果实测过两次：
+      //     ① 建议没有量化幅度时 detail 为空 → unverifiable → 整包拒（J58 第三环）；
+      //     ② 有幅度了，但 predictEphemeral 复算不出来（33/33 条 ml_delta 为 null）
+      //        → 仍是 unverifiable → 还是整包拒。
+      //   两次都不是"建议有问题"，是"佐证复算没跑成"。同样内容走直连能进专家决策，
+      //   走网关进不来 —— 那就是结论不一致。
+      //
+      //   保留的是**真正的反对票**：contradicted 表示本地 ML 认为该动作适得其反，
+      //   这条继续硬拦。unverifiable / magnitude_doubt 放行但留痕，专家看得到佐证结论。
+      if (verifierResult.verdict === 'contradicted') {
+        return rejectEvidence('VERIFIER_CONTRADICTED', '本地模型复算认为该建议适得其反，已阻断导入', ['OFFLINE_VERIFIER_CONTRADICTED'], { verifier: verifierResult });
+      }
       if (verifierResult.verdict !== 'corroborated') {
-        return rejectEvidence('VERIFIER_NOT_CORROBORATED', '离线建议未获得本地模型佐证，不进入专家决策链', ['OFFLINE_VERIFIER_NOT_CORROBORATED'], { verifier: verifierResult });
+        try {
+          auditRepository.writeAuditLog({
+            action_code: 'OFFLINE_IMPORT_VERIFIER_NOT_CORROBORATED',
+            action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+            detail_json: JSON.stringify({ verdict: verifierResult.verdict, note: (verifierResult as { note?: string }).note ?? null,
+              unverifiable_targets: (verifierResult.detail || []).filter(d => d.verdict === 'unverifiable').length }),
+          });
+        } catch { /* 审计失败不得改变放行结论 */ }
       }
 
       const evidence = {

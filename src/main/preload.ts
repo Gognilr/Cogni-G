@@ -766,6 +766,8 @@ contextBridge.exposeInMainWorld('api', {
     // 真实客户环境里资格评估永远停在「缺少服务端冻结 ML readiness 配置」。
     freezeThresholds: (input: unknown) => ipcRenderer.invoke('modelQualification:freezeThresholds', input),
     activeThresholds: (modelId: number) => ipcRenderer.invoke('modelQualification:activeThresholds', { modelId }),
+    // V6.7 J53：资格进度（每目标标签缺口 + 当前 OOD 率 vs 门槛）。
+    readinessProgress: (modelId: number) => ipcRenderer.invoke('modelQualification:readinessProgress', { modelId }),
   },
   modelValidation: {
     record: (input: unknown) => ipcRenderer.invoke('modelValidation:record', input),

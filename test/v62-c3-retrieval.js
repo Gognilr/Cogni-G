@@ -96,8 +96,20 @@ app.whenReady().then(() => {
     const localSource = fs.readFileSync(path.join(ROOT, 'src/services/local-context-builder.ts'), 'utf8');
     assert(!promptSource.includes('graphRagService.buildProcessGraphContext'), 'prompt renderer 不得再次调用 GraphRAG 序列化');
     assert(!localSource.includes('graphRepository.listAllNodes()'), 'local context 不得无作用域读取全图');
-    assert.strictEqual((externalSource.match(/buildStructuredPrompt\(\{/g) || []).length, 1, '外发请求只应组装一次 gateway 图谱块');
-    assert(externalSource.includes('contextRetrievalService.retrieve'), '外发路径必须经 C3 作用域检索器');
+    // 2026-09-19：外发内容的组装从 external-model-call-service 抽到了共用的
+    // outbound-request-builder（直连与离线导出共用一份实现）。这道门要守的是
+    // 「图谱块只组装一次」这个**能力**，不是「它长在哪个文件里」，
+    // 所以改成全仓库范围计数——搬家不误伤，重复组装照样红。
+    const outboundDir = path.join(ROOT, 'src/services/outbound');
+    const outboundSources = fs.readdirSync(outboundDir)
+      .filter(f => f.endsWith('.ts'))
+      .map(f => fs.readFileSync(path.join(outboundDir, f), 'utf8'));
+    const assembleCount = [externalSource, ...outboundSources]
+      .reduce((n, src) => n + ((src.match(/buildStructuredPrompt\(\{/g) || []).length), 0);
+    assert.strictEqual(assembleCount, 1, '外发请求只应组装一次 gateway 图谱块（全仓库计数）');
+    const retrieveCount = [externalSource, ...outboundSources]
+      .filter(src => src.includes('contextRetrievalService.retrieve')).length;
+    assert(retrieveCount >= 1, '外发路径必须经 C3 作用域检索器');
 
     const scopedHash = contextRetrievalService.retrieve({ processCode }).canonical_hash;
     const scopedHashAgain = contextRetrievalService.retrieve({ processCode }).canonical_hash;

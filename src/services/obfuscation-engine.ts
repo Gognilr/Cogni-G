@@ -266,6 +266,32 @@ export class ObfuscationContext {
   /**
    * 清空所有内存映射（任务结束后调用，减少 GC 压力）。
    */
+  /**
+   * 导出别名反查表（**解密钥匙**，只落本机）。
+   *
+   * 离线外发（.cdp → 网关 → 回包）需要它：出境的只有别名，回包里也只有别名，
+   * 还原必须在本机完成。因此导出 .cdp 时把这张表存进 `cdp_export_contexts`，
+   * 导入回包时再 `loadAliasMap()` 装回来。
+   * ⚠ 它绝不能随包出境——那等于把钥匙和锁一起寄出去。
+   */
+  exportAliasMap(): { nodes: Array<[string, string]>; fluids: Array<[string, string]>; fields: Array<[string, string]> } {
+    return {
+      nodes: Array.from(this.nodeReverseMap.entries()),
+      fluids: Array.from(this.fluidReverseMap.entries()),
+      fields: Array.from(this.fieldReverseMap.entries()),
+    };
+  }
+
+  /**
+   * 装回别名反查表。只填反查方向——正向表用于"再脱敏一次"，而还原路径不需要它，
+   * 留空可以让"拿装回来的上下文去重新脱敏"这种误用当场暴露，而不是静默产出新别名。
+   */
+  loadAliasMap(map: { nodes?: Array<[string, string]>; fluids?: Array<[string, string]>; fields?: Array<[string, string]> }): void {
+    for (const [alias, label] of map.nodes || []) this.nodeReverseMap.set(alias, label);
+    for (const [alias, medium] of map.fluids || []) this.fluidReverseMap.set(alias, medium);
+    for (const [alias, code] of map.fields || []) this.fieldReverseMap.set(alias, code);
+  }
+
   clear(): void {
     this.nodeForwardMap.clear();
     this.nodeReverseMap.clear();

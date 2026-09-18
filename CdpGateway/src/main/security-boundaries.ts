@@ -139,10 +139,26 @@ export async function assertPublicHttpsDestination(rawUrl: string): Promise<URL>
   return url;
 }
 
-/** Re-resolves at connect time so DNS changes cannot bypass the preflight check. */
-export function publicOnlyLookup(hostname: string, _options: unknown, callback: (error: Error | null, address: string, family: number) => void): void {
+/**
+ * Re-resolves at connect time so DNS changes cannot bypass the preflight check.
+ *
+ * ⚠ 必须按 `options.all` 返回对应形态。Node 20 起 `autoSelectFamily`（Happy Eyeballs）
+ * 默认开启，net 层是用 `{ all: true }` 调自定义 lookup 并等待**数组**的；早先这里无视
+ * options 恒回单值 `(address, family)`，Node 拿到 undefined 的 address 后抛
+ * `Invalid IP address: undefined` ⇒ **网关的每一次外发都失败，与目的地无关**。
+ * 安全性不受影响：两条形态都先过 `publicAddresses()`，任一记录落在私网即整体拒绝。
+ */
+export function publicOnlyLookup(
+  hostname: string,
+  options: unknown,
+  callback: (error: Error | null, address: string | { address: string; family: number }[], family?: number) => void
+): void {
+  const wantsAll = !!(options && typeof options === 'object' && (options as { all?: unknown }).all);
   publicAddresses(hostname).then(
-    records => callback(null, records[0].address, records[0].family),
+    records => {
+      if (wantsAll) callback(null, records.map(record => ({ address: record.address, family: record.family })));
+      else callback(null, records[0].address, records[0].family);
+    },
     error => callback(error instanceof Error ? error : new Error(String(error)), '', 0)
   );
 }

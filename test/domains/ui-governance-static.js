@@ -86,6 +86,30 @@ async function runUiGovernanceStatic({
           + `但一点就报 FEATURE_NOT_LICENSED。请补进 scripts/make-license.js 的 LICENSE_CONFIG.features`);
       });
 
+      await t('FEAT01-1c 旗舰清单里的每个功能键都有中文名（不得裸机器键上屏）', async () => {
+        // V6.7 J4：许可证页此前用**页面局部表** `_featureNames`，只有 8 个键、证里 12 个，
+        // 于是 econ.advanced / scaleup / doe / graph.retire 四个裸键直接上屏
+        // （违反共同契约 §二.1「人语优先」）。根因是"新增键有两个维护点、而第二个没有门"。
+        // 中文名现登记在人语注册表 human-labels.js 的 ENUMS.licenseFeature，本段守它不漏。
+        assert(flagship.size > 0, 'make-license.js 的 features 清单解析为空——正则或文件结构变了');
+        const labelsSrc = fsx.readFileSync(pathx.join(repoRoot, 'src/renderer/human-labels.js'), 'utf8');
+        const block = /licenseFeature:\s*\{([\s\S]*?)\n\s*\},/.exec(labelsSrc);
+        assert(block, '人语注册表里找不到 ENUMS.licenseFeature——表被挪走或改名了，本段会变成恒真断言');
+        const named = new Set((block[1].match(/'([^']+)'\s*:/g) || []).map((x) => x.replace(/['\s:]/g, '')));
+        assert(named.size >= 8,
+          `只解析出 ${named.size} 个已登记键（应 ≥8）——解析退化，本段会变成恒真断言`);
+        const missingName = [...flagship].filter((k) => !named.has(k));
+        assert(missingName.length === 0,
+          `许可特性键缺中文名 ${missingName.join(', ')} → 许可证页会把这些【裸机器键】直接上屏。`
+          + '请补进 src/renderer/human-labels.js 的 ENUMS.licenseFeature');
+        // 页面必须真的走注册表，不许再养局部映射表（否则补了注册表也没人读）。
+        const pageSrc = fsx.readFileSync(pathx.join(repoRoot, 'src/renderer/pages/page-license-center.js'), 'utf8');
+        assert(/enumLabel\(\s*'licenseFeature'/.test(pageSrc),
+          "许可证页必须用 HumanLabels.enumLabel('licenseFeature', …) 取中文名");
+        assert(!/_featureNames\s*=/.test(pageSrc),
+          '许可证页不得再维护局部特性名映射表——那正是 J4 漏键的根因');
+      });
+
       await t('FEAT01-2 四个历史漏登记键必须在清单内（回归钉）', async () => {
         // 前三个来自 V5.1 G1（渲染层显隐），graph.retire 来自 V6.7 J1（主进程硬挡）。
         for (const k of ['econ.advanced', 'scaleup', 'doe', 'graph.retire']) {

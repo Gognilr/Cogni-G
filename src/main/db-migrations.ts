@@ -82,6 +82,8 @@ export { migrateV94ForTest, V94_REVERSE_SQL } from './migrations/v094';
 export { migrateV95ForTest, V95_REVERSE_SQL } from './migrations/v095';
 export { V96_REVERSE_SQL } from './migrations/v096';
 export { V97_REVERSE_SQL } from './migrations/v097';
+export { V98_REVERSE_SQL } from './migrations/v098';
+export { V99_REVERSE_SQL } from './migrations/v099';
 
 /**
  * 注册表最新版本（= 全新库建成 / 存量库升级完成后应达到的 user_version）。

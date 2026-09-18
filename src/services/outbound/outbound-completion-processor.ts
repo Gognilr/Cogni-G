@@ -1,0 +1,139 @@
+/**
+ * 模型响应处理：**直连与离线导入共用的唯一实现**。
+ *
+ * 与 `outbound-request-builder` 是同一件事的另一半。发出去的内容统一了，收回来的
+ * 若各解析各的，结果照样不一致——旧的网关就是自己解析 JSON、自己校验字段码，
+ * 于是同一份响应在两条路上走两套契约。现在解析只发生在这里一处。
+ *
+ * 链条与直连原先内联的那段逐字一致：
+ *   parseResponsePayload → C5 响应证据门 → LLM 输出策略 → 脱敏还原（内含第二道规则）
+ *   → 硬违规过滤 → parseRecommendations
+ *
+ * ⚠ 不落库、不写决策快照、不改任务状态：那些是两条路各自的事
+ * （直连要写审计与快照，离线导入要走它自己的状态机）。这里只负责"把文本变成候选建议"。
+ */
+import { v2ProtocolAdapter, V2ResponsePayload } from '../v2-protocol-adapter';
+import { desensitizationPipeline } from '../desensitization-pipeline';
+import { applyLlmOutputPolicy } from '../llm-output-policy-service';
+import { auditRepository } from '../../repositories/audit-repository';
+import { validateC5StructuredResponse, type C5EvidenceReference } from './c5-outbound-gate';
+import { filterHardViolations } from './outbound-scrub';
+
+export interface CompletionProcessBlocked {
+  ok: false;
+  reasonCode: string;
+  message: string;
+  missingEvidence: string[];
+  ruleStatus: 'passed' | 'failed';
+}
+
+export interface CompletionProcessed {
+  ok: true;
+  /** 模型响应解析结果为空（不是错误：空响应的归因由调用方按 finish_reason 判） */
+  empty: boolean;
+  responsePayload: V2ResponsePayload | null;
+  restoredJson: Record<string, unknown> | null;
+  secondRuleResult: unknown;
+  recommendations: ReturnType<typeof v2ProtocolAdapter.parseRecommendations>;
+}
+
+/**
+ * 处理一次模型响应文本。
+ *
+ * @param contentToParse 模型输出正文（已从 API 外层信封里取出来的那一段）
+ */
+export function processOutboundCompletion(input: {
+  taskId: number;
+  contentToParse: string;
+  contextPackage: unknown;
+  c5AllowedEvidenceFieldCodes: string[];
+  c5EvidenceRefs: C5EvidenceReference[];
+  c5ContextHash: string | null;
+  requestId: string;
+  operatorName: string;
+}): CompletionProcessed | CompletionProcessBlocked {
+  const { taskId, contentToParse, contextPackage, requestId, operatorName } = input;
+
+  let responsePayload = v2ProtocolAdapter.parseResponsePayload(contentToParse);
+  if (responsePayload) {
+    // V6.2 C5：响应只能引用外发前已登记的字段/证据。模型自造的 evidence id
+    // 不得进入 restore 或推荐落库；缺少证据可以降级，但非法引用必须先阻断。
+    const c5Check = validateC5StructuredResponse(
+      responsePayload,
+      input.c5AllowedEvidenceFieldCodes,
+      input.c5EvidenceRefs,
+    );
+    if (!c5Check.valid) {
+      const reason = c5Check.invalid_evidence_refs.length > 0
+        ? 'C5_RESPONSE_EVIDENCE_REFERENCE_NOT_REGISTERED'
+        : (c5Check.errors[0] || 'C5_RESPONSE_SCHEMA_INVALID');
+      try {
+        auditRepository.writeAuditLog({
+          action_code: 'C5_RESPONSE_EVIDENCE_BLOCKED',
+          action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+          detail_json: JSON.stringify({
+            request_id: requestId,
+            reason_code: reason,
+            errors: c5Check.errors,
+            invalid_evidence_refs: c5Check.invalid_evidence_refs,
+            missing_evidence_count: c5Check.missing_evidence_count,
+            c5_context_hash: input.c5ContextHash,
+          }),
+        });
+      } catch { /* 审计失败不得掩盖响应阻断 */ }
+      return {
+        ok: false, reasonCode: reason,
+        message: `C5 响应证据门阻断：${c5Check.errors.join('、')}`,
+        missingEvidence: ['c5_registered_evidence_reference'],
+        ruleStatus: 'passed',
+      };
+    }
+
+    // O1：模型输出先经用途分类与自造数值启发式处理；策略元数据仅随审计/展示流转，
+    // 不会把任何模型文本写入 task_* 事实表。正式候选仍须经过 restore 白名单和双规则门。
+    responsePayload = applyLlmOutputPolicy(
+      responsePayload as unknown as Record<string, unknown>,
+      contextPackage,
+    ).payload as unknown as V2ResponsePayload;
+  }
+
+  if (!responsePayload) {
+    return { ok: true, empty: true, responsePayload: null, restoredJson: null, secondRuleResult: null, recommendations: [] };
+  }
+
+  let restoredResult: ReturnType<typeof desensitizationPipeline.restore>;
+  try {
+    restoredResult = desensitizationPipeline.restore(taskId, responsePayload as unknown as Record<string, unknown>);
+  } catch (secondRuleErr) {
+    return {
+      ok: false, reasonCode: 'SECOND_RULE_EXECUTION_FAILED',
+      message: `第二道规则校验执行失败：${(secondRuleErr as Error).message}`,
+      missingEvidence: ['second_rule_check', 'recommendation_verifier'],
+      ruleStatus: 'failed',
+    };
+  }
+
+  const secondRuleResult = restoredResult.rule_check;
+  if ((secondRuleResult as unknown as { determinate?: boolean }).determinate === false) {
+    return {
+      ok: false, reasonCode: 'SECOND_RULE_INDETERMINATE',
+      message: (secondRuleResult as unknown as { summary?: string }).summary || '第二道规则校验未形成确定结论，已阻断建议落库',
+      missingEvidence: ['second_rule_check'],
+      ruleStatus: 'failed',
+    };
+  }
+
+  const finalPayload = (secondRuleResult as unknown as { passed: boolean }).passed
+    ? restoredResult.restored_json
+    : filterHardViolations(restoredResult.restored_json, secondRuleResult as unknown as { violations: Array<{ field_code: string; violation_level: string }> });
+
+  const recommendations = v2ProtocolAdapter.parseRecommendations(finalPayload as unknown as V2ResponsePayload);
+
+  return {
+    ok: true, empty: false,
+    responsePayload,
+    restoredJson: finalPayload as unknown as Record<string, unknown>,
+    secondRuleResult,
+    recommendations,
+  };
+}

@@ -22,6 +22,7 @@ import { validateIndustrialDataContract, type IndustrialDataContract, type Indus
 import { normalizeSourceDeclaration, writeImportReceipt, findReceiptBySha } from './import-receipt-service';
 import { normalizeTimestamp } from './file-adapters';
 import { recordOrigin } from './data-provenance-service';
+import { predictionObservationService } from './prediction-observation-service';
 import * as fs from 'fs';
 import { makeLogger } from '../main/logger';
 
@@ -65,6 +66,12 @@ export interface ApplyResult {
   sampledAt: string | null;
   samplePoint: string | null;
   failures: { field_code: string; reason: string }[];
+}
+
+/** V6.7 J53：化验回录顺带回填预测台账实绩的结果（`filled` 是真的回填上的字段）。 */
+export interface LedgerBackfillSummary {
+  filled: string[];
+  skipped: { field_code: string; reason: string }[];
 }
 
 // ── 辅助函数 ──────────────────────────────────────────────────────────────────
@@ -253,20 +260,32 @@ class LabReportService {
   }
 
   /**
-   * 将化验值写入已有任务的指标行（UPDATE WHERE task_id + field_code）。
-   * 三张任务表依次尝试：原料检验 → 工艺参数 → 产品质量。
+   * 将化验值写入已有任务的指标行（UPDATE WHERE task_id + 键列）。
+   * 四张任务表依次尝试：原料检验 → 工艺参数 → 产品质量 → 中间产物。
+   * ⚠ 前三张的键列是 `field_code`，中间产物那张是 `result_code`（v98 起才有来源两列）。
    * 返回写入成功字段数和未在任务中找到的字段列表（未找到的不写入，不报错）。
+   *
+   * V6.7 J53：写成功的字段**顺带回填预测台账的实绩**（同一事务）。
+   * 化验/计量回录本来就是实绩的唯一正当来源；不在这里接上，
+   * 台账就永远只有预测没有实绩，M8 的「每目标已核验标签」永远是 0。
+   * 三张表都试——台账行按 `(task_id, field_code)` 认领，不是预测目标的字段本来就没有台账行，
+   * 只对产品表接线反而会漏掉落在过程表上的预测目标。
+   * `operatorName` 由主进程注入；取不到具名回录人时**不回填**（不拿别人顶替回录人）。
    */
   writeToTask(
     taskId: number,
     fieldValues: { field_code: string; value: number }[],
     sampledAt: string | null,
     dataContract?: IndustrialDataContractInput,
-  ): { written: number; notFound: string[]; dataContract: IndustrialDataContract } {
+    operatorName?: string | null,
+  ): { written: number; notFound: string[]; dataContract: IndustrialDataContract; ledger: LedgerBackfillSummary } {
     const contract = validateIndustrialDataContract(dataContract as IndustrialDataContractInput, 'lab_report', sampledAt || '', `${taskId}:${fieldValues.map(v => v.field_code).sort().join(',')}:${sampledAt || ''}`);
     const db = getDatabase();
     let written = 0;
     const notFound: string[] = [];
+    const ledger: LedgerBackfillSummary = { filled: [], skipped: [] };
+    // 台账的 observed_at 与任务值同口径归一（锚点文本解析不了就留空，由服务端取当前时刻）。
+    const observedAt = sampledAt ? (normalizeTimestamp(sampledAt) ?? null) : null;
 
     db.transaction(() => {
       for (const fv of fieldValues) {
@@ -278,7 +297,7 @@ class LabReportService {
              SET value_number = ?, data_source = 'lab_report', sampled_at = ?
            WHERE task_id = ? AND field_code = ?
         `).run(fv.value, sat, taskId, fv.field_code);
-        if (r.changes > 0) { written++; continue; }
+        if (r.changes > 0) { written++; recordLedger(fv); continue; }
 
         // 工艺参数（写入 actual_value）
         r = db.prepare(`
@@ -286,7 +305,7 @@ class LabReportService {
              SET actual_value = ?, data_source = 'lab_report', sampled_at = ?
            WHERE task_id = ? AND field_code = ?
         `).run(fv.value, sat, taskId, fv.field_code);
-        if (r.changes > 0) { written++; continue; }
+        if (r.changes > 0) { written++; recordLedger(fv); continue; }
 
         // 产品质量结果
         r = db.prepare(`
@@ -294,13 +313,40 @@ class LabReportService {
              SET actual_value_number = ?, data_source = 'lab_report', sampled_at = ?
            WHERE task_id = ? AND field_code = ?
         `).run(fv.value, sat, taskId, fv.field_code);
-        if (r.changes > 0) { written++; continue; }
+        if (r.changes > 0) { written++; recordLedger(fv); continue; }
+
+        // V6.7 J53：中间产物结果（第四张表，此前整张被漏掉）。
+        // ⚠ 这张表的键列叫 **result_code**，不是 field_code——照抄上面三条会永远 0 行。
+        // 首客 FCC 的 11 个模型目标里，油浆灰分与油浆密度就落在这一层
+        // （PROD-FCC-SLURRY 的 product_type='intermediate'），三张表都写不进去 ⇒
+        // 这两个目标的台账永远回不上实绩 ⇒ M8 的 QUALIFIED 永远不亮。
+        r = db.prepare(`
+          UPDATE task_stage_result_values
+             SET current_value_number = ?, data_source = 'lab_report', sampled_at = ?
+           WHERE task_id = ? AND result_code = ?
+        `).run(fv.value, sat, taskId, fv.field_code);
+        if (r.changes > 0) { written++; recordLedger(fv); continue; }
 
         notFound.push(fv.field_code);
       }
     })();
 
-    return { written, notFound, dataContract: contract };
+    return { written, notFound, dataContract: contract, ledger };
+
+    // V6.7 J53：只对**真的写进任务**的字段回填；写不进去的字段连实绩都没有，
+    // 更不该去认领台账行（那就成了界面替化验编数）。
+    function recordLedger(fv: { field_code: string; value: number }): void {
+      const outcome = predictionObservationService.backfillActualFromTask({
+        task_id: taskId, field_code: fv.field_code, actual_value: fv.value,
+        actual_unit: null, observed_at: observedAt,
+      }, operatorName);
+      if (outcome.filled) ledger.filled.push(outcome.field_code);
+      // 「这个字段本来就不是预测目标」是常态，不值得记；其余原因要留痕，
+      // 否则"台账为什么没涨"又变成没人能回答的问题。
+      else if (outcome.reason && outcome.reason !== 'NO_OPEN_OBSERVATION') {
+        ledger.skipped.push({ field_code: outcome.field_code, reason: outcome.reason });
+      }
+    }
   }
 
   /**

@@ -8,6 +8,14 @@ import {
 } from '../shared/types';
 import { taskRepository } from './task-repository';
 import { batchTraceService } from '../services/batch-trace-service';
+import { predictionObservationService } from '../services/prediction-observation-service';
+
+/**
+ * V6.7 J53：预测台账自动登记的记账人。
+ * 它确实不是某个人——这一步由预测落库触发，没有操作者点过按钮。
+ * 写一个具体人名在这里就是拿别人顶替真实来源（身份回退会换掉判据的主语）。
+ */
+const ML_PREDICTION_LEDGER_ACTOR = 'system_ml_predict';
 
 // E-3 安全修复：4 个 value 表的可更新列白名单（防动态列名 SQL 注入）。
 // 主键 id / task_id / 各外键 不在白名单内，杜绝注入与误更关键列。
@@ -706,14 +714,32 @@ export class ProcessRepository {
     return { level: 'rare', detail: { median, mad, k } };
   }
 
+  /**
+   * V6.7 J53：预测落库的同时**自动登记预测台账**（同一事务）。
+   *
+   * 为什么要同事务：台账是这次预测的随附证据，"预测存下来了但台账没记"会让 M8 的
+   * 已核验标签永远数不到——而这正是装机现场跑完两轮全链、台账仍只有 2 行的原因。
+   *
+   * ⚠ 两张表的写入语义**不同**，别照抄：
+   *  · `ml_prediction_results` 是 `INSERT OR REPLACE`——同一任务只留最新一次预测结果。
+   *  · `prediction_observations` 是**追加式**——每次预测各留一行，绝不能跟着被覆盖。
+   * 幂等由台账那边按 `(task_id, target, computed_at)` 判，所以 `computed_at` 要传下去，
+   * 不能让台账自己再取一次"现在"（那样同一次预测重复触发就判不出来了）。
+   */
   saveMLPrediction(taskId: number, result: Omit<MLPredictionResult, 'id' | 'computed_at'>): void {
     const db = getDatabase();
     const now = new Date().toISOString();
-    db.prepare(`
-      INSERT OR REPLACE INTO ml_prediction_results (task_id, prediction_json, shap_json, anomaly_flags_json, model_version, computed_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(taskId, result.prediction_json, result.shap_json ?? null,
-      result.anomaly_flags_json ?? null, result.model_version ?? null, now);
+    db.transaction(() => {
+      db.prepare(`
+        INSERT OR REPLACE INTO ml_prediction_results (task_id, prediction_json, shap_json, anomaly_flags_json, model_version, computed_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(taskId, result.prediction_json, result.shap_json ?? null,
+        result.anomaly_flags_json ?? null, result.model_version ?? null, now);
+      predictionObservationService.autoRegisterTaskPrediction(
+        { task_id: taskId, computed_at: now, prediction_json: result.prediction_json },
+        ML_PREDICTION_LEDGER_ACTOR,
+      );
+    })();
   }
 
   getMLPrediction(taskId: number): MLPredictionResult | null {

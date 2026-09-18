@@ -32,6 +32,7 @@
         <button class="gw-tab active" data-tab="send" data-action="switch-tab">📤 发送分析</button>
         <button class="gw-tab" data-tab="config" data-action="switch-tab">⚙️ 模型配置</button>
         <button class="gw-tab" data-tab="prompt" data-action="switch-tab">📝 Prompt 模板</button>
+        <button class="gw-tab" data-tab="audit" data-action="switch-tab">📜 出网台账</button>
       </div>
       <button class="gw-theme-toggle" id="btnTheme" data-action="toggle-theme" title="切换明暗主题">☀️</button>
     </div>
@@ -176,6 +177,22 @@
             <button class="gw-btn gw-btn-outline" id="btnTest" data-action="test-connection">🔍 测试连接</button>
             <button class="gw-btn gw-btn-ghost" data-action="hide-model-form">取消</button>
           </div>
+        </div>
+      </div>
+
+      <!-- Tab: 出网台账（J59）——每一次外发都要查得到目标、模型、结果 -->
+      <div id="tab-audit" class="gw-tab-content">
+        <div class="gw-card">
+          <div class="gw-card-header">
+            <div class="gw-card-title">统一出网台账</div>
+            <button class="gw-btn gw-btn-outline gw-btn-sm" data-action="refresh-audit">刷新</button>
+          </div>
+          <div style="font-size:11px;color:var(--gw-text-muted);margin-bottom:8px">
+            本机每一次外发调用的目标、模型、耗时与结果。<strong>只记形态，不记正文</strong>——
+            请求消息、模型回答与 API Key 一律不落盘。台账为追加式，不可在界面上修改。
+            <br>文件位置：<code id="auditPath">—</code>
+          </div>
+          <div id="auditTableHost" style="max-height:520px;overflow:auto"></div>
         </div>
       </div>
 

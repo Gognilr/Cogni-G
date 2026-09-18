@@ -158,12 +158,22 @@ class ProductionBatchTaskService {
       ? `[graph_task_generation.v1] ${JSON.stringify(input.graph_context)}`
       : null;
     return db.transaction(() => {
-      // T1：同一生产批次只生成一个“当前优化”用途的生产任务。这里在事务内查询，
+      // T1：同一生产批次同时只有**一个在办**的“当前优化”生产任务。这里在事务内查询，
       // 即便 renderer 重复点击或首次响应丢失后重试，也不会重复写上下文/血缘。
+      //
+      // V6.7 J54：**已结案（task_status='archived'）的任务不参与去重**。
+      // 去重要拦的是"重复点击/重试"，不是"这个批次这辈子只能分析一次"。
+      // 此前把结案任务也算进来，加上界面又不给结案任务「移入回收站」入口
+      // （`is_archived` 是回收站标志，与 `task_status='archived'` 的业务结案不是一回事），
+      // 结果是**批次走完一次全链后永久锁死**：去重命中结案任务、解锁入口被藏、
+      // 只剩已记账为缺陷的「彻底删除」。而 M8 的 330 条已核验标签正要靠同一批次
+      // 反复走「预测 → 化验回录」闭环攒出来。
+      // 双击重放不受影响：刚建出来的任务是 draft，不是 archived。
       const existing = db.prepare(`SELECT id,task_code,responsible_user_id,executor_user_id,expert_note
         FROM analysis_tasks
         WHERE production_batch_id=? AND task_type=? AND task_source=?
           AND evidence_status='batch_confirmed' AND (is_archived IS NULL OR is_archived=0)
+          AND (task_status IS NULL OR task_status <> 'archived')
         ORDER BY id ASC LIMIT 1`)
         .get(batchId, TaskType.CURRENT_OPTIMIZATION, TaskSource.MANUAL_CREATE) as {
           id: number;

@@ -63,6 +63,9 @@ function switchTab(tab) {
   document.querySelectorAll('.gw-tab-content').forEach(function(panel) {
     panel.classList.toggle('active', panel.id === 'tab-' + tab);
   });
+  // 进台账页就刷新：否则用户得先点一次「刷新」才看得见内容，
+  // 那等于把入口又藏了半层（本产品在别处已经吃过这个亏）。
+  if (tab === 'audit' && typeof refreshAudit === 'function') refreshAudit();
 }
 
 /* ── 文件加载 ─────────────────────────────────────────────────────────────── */
@@ -378,10 +381,9 @@ window.sendAnalysis = async function() {
     });
   });
 
-  var promptTemplate = document.getElementById('promptEditor').value.trim();
-
+  // 提示词不再由网关传：它已经在包的 request.messages 里，由主程序生成。
   try {
-    var res = await window.api.gateway.sendMulti(currentPayload, selectedModels, promptTemplate);
+    var res = await window.api.gateway.sendMulti(currentPayload, selectedModels);
     window.api.gateway.offProgress();
 
     currentMultiResults = res.results || [];
@@ -771,36 +773,63 @@ async function loadPresets() {
   });
 }
 
-/* ── Prompt 模板 Tab ──────────────────────────────────────────────────────── */
-window.savePrompt = async function() {
-  var template = document.getElementById('promptEditor').value;
-  var res = await window.api.prompt.save(template);
-  if (res.ok) {
-    showToast('模板已保存', 'success');
-  } else {
-    showToast('保存失败：' + (res.error || ''), 'error');
-  }
-};
+/* ── Prompt 模板 Tab：已下线 ───────────────────────────────────────────────
+ *
+ * 网关曾经持有自己的提示词模板，用户还能改它——那是"网关结果与主程序直连不一致"
+ * 的直接来源。2026-09-18 起提示词由主程序在导出 .cdp 时生成并放进包里，网关只转发。
+ * 这里保留三个函数只为让旧界面入口给出一句人话，而不是抛 undefined。
+ */
+var PROMPT_TAB_RETIRED_MSG = '提示词由主程序生成并随 .cdp 下发，网关不再持有模板';
 
-window.resetPrompt = async function() {
-  var defaultTemplate = await window.api.prompt.getDefault();
-  document.getElementById('promptEditor').value = defaultTemplate;
-  showToast('已恢复默认模板（未保存）', 'info');
-};
+window.savePrompt = async function() { showToast(PROMPT_TAB_RETIRED_MSG, 'info'); };
+window.resetPrompt = async function() { showToast(PROMPT_TAB_RETIRED_MSG, 'info'); };
 
 async function loadPromptTemplate() {
-  // 优先读取已保存的模板文件，若无则返回默认值
-  try {
-    var tpl = await window.api.prompt.getSaved();
-    document.getElementById('promptEditor').value = tpl || '';
-  } catch (e) {
-    // 降级：读取硬编码默认值
-    try {
-      var defaultTpl = await window.api.prompt.getDefault();
-      document.getElementById('promptEditor').value = defaultTpl;
-    } catch (e2) { /* ignore */ }
-  }
+  var el = document.getElementById('promptEditor');
+  if (!el) return;
+  el.value = PROMPT_TAB_RETIRED_MSG
+    + '\n\n本页只作说明，改动不会生效，也不会被发送。'
+    + '\n要调整提示词，请到主程序的「提示词模板」里改，再重新导出 .cdp。';
+  el.readOnly = true;
 }
+
+/* ── 出网台账 Tab（J59）────────────────────────────────────────────────────── */
+window.refreshAudit = async function() {
+  var host = document.getElementById('auditTableHost');
+  if (!host) return;
+  try {
+    var rows = await window.api.audit.list(200);
+    var p = await window.api.audit.path();
+    var pathEl = document.getElementById('auditPath');
+    if (pathEl) pathEl.textContent = p || '—';
+    if (!rows || rows.length === 0) {
+      host.innerHTML = '<div style="padding:16px;color:var(--gw-text-muted);font-size:12px">' +
+        '还没有任何外发记录。发送一次分析后这里会出现条目。</div>';
+      return;
+    }
+    var html = '<table class="gw-table" style="width:100%;font-size:11px">' +
+      '<thead><tr><th>时刻</th><th>目标</th><th>模型</th><th>任务</th><th>耗时</th><th>结果</th></tr></thead><tbody>';
+    rows.forEach(function(r) {
+      var okText = r.ok
+        ? '成功' + (r.finish_reason ? '（' + escapeHtml(r.finish_reason) + '）' : '') +
+          (r.response_chars != null ? ' · ' + r.response_chars + ' 字' : '')
+        : '失败：' + escapeHtml(String(r.error || '未知'));
+      html += '<tr>' +
+        '<td>' + escapeHtml(String(r.ts || '').replace('T', ' ').slice(0, 19)) + '</td>' +
+        '<td style="word-break:break-all">' + escapeHtml(String(r.target || '')) + '</td>' +
+        '<td>' + escapeHtml(String(r.label || r.model || '')) + '</td>' +
+        '<td>' + escapeHtml(String(r.task_code || '')) +
+          (r.input_manifest_prefix ? '<br><span style="color:var(--gw-text-muted)">' + escapeHtml(r.input_manifest_prefix) + '…</span>' : '') + '</td>' +
+        '<td>' + (r.duration_ms != null ? Math.round(r.duration_ms / 100) / 10 + ' s' : '—') + '</td>' +
+        '<td style="color:' + (r.ok ? 'var(--gw-success,#27ae60)' : 'var(--gw-danger,#e74c3c)') + '">' + okText + '</td>' +
+        '</tr>';
+    });
+    host.innerHTML = html + '</tbody></table>';
+  } catch (e) {
+    host.innerHTML = '<div style="padding:16px;color:var(--gw-danger,#e74c3c);font-size:12px">' +
+      '台账读取失败：' + escapeHtml(String(e && e.message || e)) + '</div>';
+  }
+};
 
 /* ── Toast ────────────────────────────────────────────────────────────────── */
 function showToast(msg, type) {
@@ -877,6 +906,7 @@ function initEventDelegation() {
       case 'toggle-key-visible': toggleKeyVisible(); break;
       case 'save-model-form':  saveModelForm(); break;
       case 'test-connection':  testConnectionForm(); break;
+      case 'refresh-audit':    refreshAudit(); break;
       case 'reset-prompt':     resetPrompt(); break;
       case 'save-prompt':      savePrompt(); break;
       case 'reset-file':       resetFile(); break;

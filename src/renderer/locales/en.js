@@ -4675,6 +4675,26 @@ window.__I18N_EN = {
 
   // ── 审计操作日志动态 key（auditActionLabels[code] 经 t(map[code]) 消费 + 详情键标签，extract 无法静态发现，#15③）──
   // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "离线回包图谱宽松解析跳过": "Offline result graph loose-parse skipped",
+  "离线回包图谱解析跳过": "Offline result graph parse skipped",
+  "离线导入剔除硬违规建议": "Offline import dropped hard-violation recommendation",
+  "离线导入放行软警告建议": "Offline import passed soft-warning recommendation",
+  "离线导入未获本地佐证（已放行并留痕）": "Offline import not corroborated locally (passed, audited)",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "测试期人工登记": "Manually entered during testing",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "取证回环数据": "Forensic round-trip data",
+  "实验设计 DOE": "Design of experiments (DOE)",
+  "工艺图谱退役": "Process graph retirement",
+  "撤销许可证": "Revoke license",
+  "研发放大推演": "Scale-up simulation",
+  "经济中心进阶功能": "Economics center advanced features",
+  "许可证导入失败": "License import failed",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "标记预测台账数据来源": "Mark prediction-ledger data origin",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "预测台账自动登记被跳过": "Prediction ledger auto-registration skipped",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
   "停用旧 ML 证据门槛版本": "Supersede the previous ML evidence threshold version",
   "冻结 ML 生产证据门槛": "Freeze ML production evidence thresholds",
   // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
@@ -10327,6 +10347,19 @@ window.__I18N_EN = {
   '暂不可算': 'not computable yet',
   '覆盖率读取失败': 'Failed to read interval coverage',
   '这个模型还没有预测台账记录。': 'This model has no prediction-ledger entries yet.',
+  '资格进度（服务端现算）': 'Qualification progress (computed server-side)',
+  '资格进度读取失败：': 'Failed to read qualification progress: ',
+  '门槛尚未冻结：先用「预声明门槛」冻结一份，进度才有参照。': 'No frozen thresholds yet: freeze a set with "Declare thresholds" first, otherwise progress has nothing to measure against.',
+  '当前已核验标签合计 {done} 条': '{done} verified labels so far',
+  '已核验标签 {done}/{need} 条': 'Verified labels {done}/{need}',
+  '还差 {gap} 条': '{gap} short',
+  '已达标': 'Threshold met',
+  '已预测待回填 {n} 条：化验/计量回录后自动转为已核验标签': '{n} predictions awaiting actuals: they become verified labels as soon as lab or metering results are entered',
+  '另有 {n} 条不计入证据（演示数据或取证回环，实绩非独立产生）': '{n} more are excluded from evidence (demo data or forensic round-trip: the actual was not produced independently)',
+  '各目标缺口：': 'Shortfall by target:',
+  'OOD 率未知：该模型还没有 OOD 验证记录': 'OOD rate unknown: this model has no OOD validation run yet',
+  '当前 OOD 率 {rate} / 门槛 {max}': 'Current OOD rate {rate} / threshold {max}',
+  '未冻结': 'not frozen',
   '无区间': 'No interval',
   '登记时间': 'Recorded at',
   '生产批次读取失败：': 'Failed to read production batches: ',

@@ -136,11 +136,16 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
       const anchor: LabAnchorConfig | null = tpl.anchor_json ? JSON.parse(tpl.anchor_json) : null;
       const parsed = await labReportService.parseLabFile(params.file_path);
       const applied = labReportService.applyMapping(parsed.cells, mapping, anchor);
-      const result = labReportService.writeToTask(params.task_id, applied.fieldValues, applied.sampledAt, params.data_contract);
+      // V6.7 J53：回录人由主进程注入——台账的实绩回填要记真名，服务层不自己找替身。
+      const operatorName = ctx.currentUser().display_name || ctx.currentUser().username;
+      const result = labReportService.writeToTask(params.task_id, applied.fieldValues, applied.sampledAt, params.data_contract, operatorName);
       auditRepository.writeAuditLog({
         action_code: 'LAB_REPORT_WRITE_TASK', action_target_type: 'task', action_target_id: params.task_id,
-        operator_name: ctx.currentUser().display_name || ctx.currentUser().username,
-        detail_json: JSON.stringify({ written: result.written, not_found: result.notFound, industrial_data_contract: result.dataContract }),
+        operator_name: operatorName,
+        detail_json: JSON.stringify({
+          written: result.written, not_found: result.notFound, industrial_data_contract: result.dataContract,
+          prediction_ledger_filled: result.ledger.filled, prediction_ledger_skipped: result.ledger.skipped,
+        }),
       });
       return ipcOk({ ...result, failures: applied.failures });
     } catch (e) {

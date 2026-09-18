@@ -92,7 +92,19 @@ async function main() {
     // 脱敏包在其上方十几行已算出，调用 renderTemplate 时第 4 参数却传 undefined。
     // 只验渲染层会让这条 bug 原样存活——它正是这么活下来的。
     const fs = require('fs');
-    const src = fs.readFileSync(path.join(root, 'src', 'services', 'external-model-call-service.ts'), 'utf8');
+    // 2026-09-19：renderTemplate 的调用点随外发内容构建一起搬进了共用的
+    // outbound-request-builder（直连与离线导出共用一份实现）。这道门守的是
+    // 「调用方真的把脱敏包传进去了」这个能力，不是「它长在哪个文件」——
+    // 所以在两处都找，哪处有调用就验哪处；两处都没有才算真的丢了。
+    const candidates = ['src/services/outbound/outbound-request-builder.ts', 'src/services/external-model-call-service.ts'];
+    let src = null;
+    for (const rel of candidates) {
+      const full = path.join(root, rel);
+      if (!fs.existsSync(full)) continue;
+      const text = fs.readFileSync(full, 'utf8');
+      if (text.includes('promptRenderingService.renderTemplate(')) { src = text; break; }
+    }
+    assert.ok(src, '两处候选文件里都找不到 renderTemplate 调用点：' + candidates.join(' / '));
     const call = /promptRenderingService\.renderTemplate\(([\s\S]{0,400}?)\);/.exec(src);
     assert.ok(call, '找不到 renderTemplate 调用点');
     const args = call[1].split(',').map(s => s.trim());

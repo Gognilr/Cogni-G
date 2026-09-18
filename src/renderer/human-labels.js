@@ -112,6 +112,9 @@
     HANDOVER_FACTS_IMPORTED: '导入交接班事实',
     OFFLINE_CDP_EXPORTED: '导出离线数据包', OFFLINE_RESULT_RECEIVED: '接收离线结果',
     OFFLINE_IMPORT_VERIFIED: '离线导入校验通过', OFFLINE_IMPORT_REJECTED: '离线导入被拒',
+    OFFLINE_IMPORT_SOFT_WARNING_PASSED: '离线导入放行软警告建议', OFFLINE_IMPORT_HARD_VIOLATION_DROPPED: '离线导入剔除硬违规建议',
+    OFFLINE_IMPORT_VERIFIER_NOT_CORROBORATED: '离线导入未获本地佐证（已放行并留痕）',
+    OFFLINE_GRAPH_PARSE_SKIPPED: '离线回包图谱解析跳过', OFFLINE_GRAPH_LOOSE_PARSE_SKIP: '离线回包图谱宽松解析跳过',
     COLLAB_PACK_EXPORTED: '导出协同包', COLLAB_PACK_IMPORTED: '导入协同包',
     INDUSTRY_PACK_EXPORTED: '导出行业包', INDUSTRY_PACK_IMPORTED: '导入行业包',
     // ── 生产批次与证据 ──
@@ -171,6 +174,9 @@
     TRAINING_ADMISSION_APPROVED: '批准训练准入',
     PREDICTION_OBSERVATION_RECORDED: '记录预测观测',
     PREDICTION_OBSERVATION_ACTUAL_RECORDED: '回录预测实测值',
+    PREDICTION_OBSERVATION_AUTO_SKIPPED: '预测台账自动登记被跳过',
+    PREDICTION_OBSERVATION_ORIGIN_MARKED: '标记预测台账数据来源',
+    LICENSE_IMPORTED: '导入许可证', LICENSE_IMPORT_FAILED: '许可证导入失败', LICENSE_REVOKED: '撤销许可证',
     // V6.7 J40 新增的两个码上一轮漏登记，审计中心会直接上屏裸英文（本轮 J43 收口时补）。
     ML_READINESS_THRESHOLDS_FROZEN: '冻结 ML 生产证据门槛',
     ML_READINESS_THRESHOLDS_SUPERSEDED: '停用旧 ML 证据门槛版本',
@@ -231,6 +237,33 @@
     dataOrigin: {
       SYNTHETIC_DEMO: '演示数据', V65_SYNTHETIC_DEMO: '演示数据',
       LEGACY_EXISTING: '存量数据', FIELD: '现场数据', IMPORTED: '导入数据',
+      // V6.7 J55：取证回环——现场无化验单时，实绩由任务自身历史库实测值经 xlsx 回环回填，
+      // 非独立产生，**不计入资格证据**（服务端 NON_EVIDENCE_DATA_ORIGINS）。
+      TEST_ROUNDTRIP: '取证回环数据',
+      TEST_MANUAL: '测试期人工登记',
+    },
+    /**
+     * 许可特性键 → 中文名（V6.7 J4）。
+     *
+     * 为什么挪到这里：原先这张表是 `page-license-center.js` 里的**局部变量** `_featureNames`，
+     * 只有 8 个键，而旗舰证里有 12 个 ⇒ `econ.advanced` / `scaleup` / `doe` / `graph.retire`
+     * 四个**裸机器键直接上屏**（违反契约 §二.1「人语优先」）。
+     * 根因是"新增特性键有两个维护点、而第二个没有门"——D1 建这张注册表就是为了消灭这种局部表。
+     * 现在 FEAT01 那道门同时校验：旗舰清单里的每个键都必须在本表里有中文名。
+     */
+    licenseFeature: {
+      'ml.train': '本地 ML 训练与预测',
+      'offline.cdp': 'CDP 离线数据包',
+      'multi.model.dispatch': '多模型并行调度',
+      'causal.dag': '贝叶斯 DAG 因果推断',
+      'cognigraph.edit': '工艺图谱编辑',
+      'graphrag.inference': 'GraphRAG 子图推理',
+      'dxf.import': 'DXF/P&ID 图纸导入',
+      'active.sampling': '高级主动补采样',
+      'econ.advanced': '经济中心进阶功能',
+      'scaleup': '研发放大推演',
+      'doe': '实验设计 DOE',
+      'graph.retire': '工艺图谱退役',
     },
   };
 
@@ -467,6 +500,9 @@
     '落实映射异常规则': 'Materialize mapping exception rule',
     '导入交接班事实': 'Import handover facts',
     '离线导入校验通过': 'Offline import verified', '离线导入被拒': 'Offline import rejected',
+    '离线导入放行软警告建议': 'Offline import passed soft-warning recommendation', '离线导入剔除硬违规建议': 'Offline import dropped hard-violation recommendation',
+    '离线导入未获本地佐证（已放行并留痕）': 'Offline import not corroborated locally (passed, audited)',
+    '离线回包图谱解析跳过': 'Offline result graph parse skipped', '离线回包图谱宽松解析跳过': 'Offline result graph loose-parse skipped',
     '导出协同包': 'Export collaboration pack', '导入协同包': 'Import collaboration pack',
     '更新生产批次草稿': 'Update production batch draft',
     '确认批次组装': 'Confirm batch assembly',
@@ -503,6 +539,9 @@
     '批准训练准入': 'Approve training admission',
     '记录预测观测': 'Record prediction observation',
     '回录预测实测值': 'Record prediction actual value',
+    '预测台账自动登记被跳过': 'Prediction ledger auto-registration skipped',
+    '标记预测台账数据来源': 'Mark prediction-ledger data origin',
+    '导入许可证': 'Import license', '许可证导入失败': 'License import failed', '撤销许可证': 'Revoke license',
     '冻结 ML 生产证据门槛': 'Freeze ML production evidence thresholds',
     '停用旧 ML 证据门槛版本': 'Supersede the previous ML evidence threshold version',
     '重算语料质量': 'Recalculate corpus quality',
@@ -523,6 +562,20 @@
     '超时': 'Timeout', '进行中': 'In progress',
     '演示数据': 'Demo data', '存量数据': 'Legacy data', '现场数据': 'Field data',
     '导入数据': 'Imported data',
+    '取证回环数据': 'Forensic round-trip data',
+    '测试期人工登记': 'Manually entered during testing',
+    '本地 ML 训练与预测': 'Local ML training and prediction',
+    'CDP 离线数据包': 'CDP offline data package',
+    '多模型并行调度': 'Multi-model parallel dispatch',
+    '贝叶斯 DAG 因果推断': 'Bayesian DAG causal inference',
+    '工艺图谱编辑': 'Process graph editing',
+    'GraphRAG 子图推理': 'GraphRAG subgraph inference',
+    'DXF/P&ID 图纸导入': 'DXF/P&ID drawing import',
+    '高级主动补采样': 'Advanced active sampling',
+    '经济中心进阶功能': 'Economics center advanced features',
+    '研发放大推演': 'Scale-up simulation',
+    '实验设计 DOE': 'Design of experiments (DOE)',
+    '工艺图谱退役': 'Process graph retirement',
   };
 
   // ══ 诊断码的英文词条：由代号自动派生 ══════════════════════════════════════

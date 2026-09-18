@@ -3,7 +3,7 @@
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
 <!-- current-baseline:active-status=docs/V6.7/list.md -->
-<!-- current-baseline:migration-head=97 -->
+<!-- current-baseline:migration-head=99 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
 <!-- current-baseline:gateway-electron=43.2.0 -->
@@ -17,7 +17,7 @@
 | 唯一活跃任务状态源 | `docs/V6.7/list.md` | 任务领项、四轴状态与完成记录 |
 | 上一战线 | `docs/V6.6/list.md`（基础能力验证与工艺图谱可视化，2026-09-12 归档） | 只作历史实现与外部待证边界来源，不再领项；其第三/四轴结论原样继承。全部任务已 `✅`，无未完项承接 |
 | 上上一战线 | `docs/V6.5/list.md`（种子数据深度与 ML 能力解锁，2026-09-07 归档） | 同上；更早的 `docs/V6.3/list.md` 中 `F1` 仍 `⏸`，不外推现场/发布结论 |
-| 数据库迁移 head | `v97` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v94 为 R43 生产证据快照阻断首因/维度只读投影，v96 为 J30 登记 winfeat.v2 特征契约（化验配对样本按时滞时段取特征）并弃用 v1；v95 为 R42 生命周期 `LEGACY_V1` 第五态与存量归一化，v97 为 J49 给原料/产品/中间产物三张任务值表补窗口标准差列。活动用户库与本轮开发临时库均以源码 head 为准，未把隔离测试库外推为生产现场结论 |
+| 数据库迁移 head | `v99` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v94 为 R43 生产证据快照阻断首因/维度只读投影，v96 为 J30 登记 winfeat.v2 特征契约（化验配对样本按时滞时段取特征）并弃用 v1；v95 为 R42 生命周期 `LEGACY_V1` 第五态与存量归一化，v97 为 J49 给原料/产品/中间产物三张任务值表补窗口标准差列，v98 为 J53 给中间产物值表补 `data_source`/`sampled_at` 两列（首客 FCC 的油浆灰分/密度落在这一层，化验回录此前无处记来源）。v99 为 J58 建 `cdp_export_contexts`：离线外发的图谱别名反查表与 C5 证据白名单落本机（出境的只有别名，解密钥匙留家）。活动用户库与本轮开发临时库均以源码 head 为准，未把隔离测试库外推为生产现场结论 |
 | ML 服务端口 | `17765` | `src/main/bootstrap.ts` 与 `ml/server.py` |
 | 主应用 Electron 版本 | `43.2.0`（精确锁定） | 根 `package.json` 与 `package-lock.json` |
 | CdpGateway Electron 版本 | `43.2.0`（精确锁定） | `CdpGateway/package.json` 与 `CdpGateway/package-lock.json` |

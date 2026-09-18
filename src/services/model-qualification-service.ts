@@ -70,6 +70,55 @@ export interface QualificationAssessment {
   gate_results: Record<string, boolean>;
 }
 
+/**
+ * V6.7 J55：**不计入资格证据的数据来源**。
+ *
+ * 缘起（2026-09-18 负责人点名）：M8 的「已核验标签」是正式建议准入的证据，
+ * 而台账里混进了三类**不是真化验**的行——演示种子（`SYNTHETIC_DEMO`）、
+ * 取证回环（`TEST_ROUNDTRIP`：现场没有化验单时，把任务自己的历史库实测值
+ * 装进 xlsx 再走一遍化验通道回填），以及手工登记（`TEST_MANUAL`：测试期人工敲进去的数字，
+ * 连预测那一半也是编的）。回环那类的**预测那一半是真的**，
+ * 但**实绩那一半是自证**——拿它去数已核验标签，等于用自己证明自己。
+ *
+ * ⚠ 口径只排除这两类，`LEGACY_EXISTING` / `IMPORTED` 照常计入：
+ * 前者是来源不明的历史遗留（保守计入，另有血缘门去管），后者是真导入。
+ * 扩这张表之前先问一句：这类数据的**实绩**是不是独立于预测产生的。
+ */
+export const NON_EVIDENCE_DATA_ORIGINS = ['SYNTHETIC_DEMO', 'TEST_ROUNDTRIP', 'TEST_MANUAL'] as const;
+const NON_EVIDENCE_ORIGIN_PLACEHOLDERS = NON_EVIDENCE_DATA_ORIGINS.map(() => '?').join(',');
+
+/** V6.7 J53：资格进度里单个目标的标签缺口（服务端现算，界面只负责显示）。 */
+export interface QualificationTargetProgress {
+  target_field_code: string;
+  /** 已回填实绩、且来源计入证据的台账行数（= 资格评估数的那个数）。 */
+  verified_labels: number;
+  /** 已回填但**不计入证据**的条数（演示种子 / 取证回环）——要让人看得见，不能悄悄扣掉。 */
+  excluded_non_evidence: number;
+  /** 已登记预测但还没回实绩的行数——化验回录一到就会变成已核验标签。 */
+  pending_observations: number;
+  /** 冻结门槛；没冻结配置时为 null，绝不给默认值。 */
+  required: number | null;
+  shortfall: number | null;
+}
+
+export interface QualificationReadinessProgress {
+  model_registry_id: number;
+  process_code: string;
+  config_version: string | null;
+  thresholds_frozen: boolean;
+  min_verified_labels_per_target: number | null;
+  targets: QualificationTargetProgress[];
+  total_verified: number;
+  /** 全部目标上不计入证据的条数合计。 */
+  total_excluded_non_evidence: number;
+  total_required: number | null;
+  total_shortfall: number | null;
+  observed_ood_rate: number | null;
+  max_ood_rate: number | null;
+  ood_within_threshold: boolean | null;
+  ood_evidence_at: string | null;
+}
+
 function positiveId(value: unknown): number {
   const raw = String(value).trim();
   if (!/^[1-9]\d*$/.test(raw)) throw new Error('modelId 必须是正整数');
@@ -247,7 +296,9 @@ export class ModelQualificationService {
       && Object.values(frozenTolerances).every(value => Number.isFinite(Number(value)) && Number(value) > 0);
     const labelFacts = Object.fromEntries(frozenTargets.map(target => {
       const row = db.prepare(`SELECT COUNT(*) AS n FROM prediction_observations
-        WHERE model_registry_id=? AND target_field_code=? AND actual_value IS NOT NULL`).get(modelId, target) as { n: number };
+        WHERE model_registry_id=? AND target_field_code=? AND actual_value IS NOT NULL
+          AND COALESCE(data_origin,'') NOT IN (${NON_EVIDENCE_ORIGIN_PLACEHOLDERS})`)
+        .get(modelId, target, ...NON_EVIDENCE_DATA_ORIGINS) as { n: number };
       return [target, row.n];
     }));
     const first = batchFacts.first_time ? Date.parse(batchFacts.first_time) : NaN;
@@ -307,6 +358,91 @@ export class ModelQualificationService {
     tx();
     return { id, model_registry_id: modelId, qualification_status: qualificationStatus, engineering_complete: engineeringComplete, evidence_complete: evidenceComplete,
       missing_evidence: missing, gate_results: Object.fromEntries(checked.map(gate => [gate.name, gate.passed])) };
+  }
+
+  /**
+   * V6.7 J53：资格**进度**的只读投影——「每目标还差多少条已核验标签」「当前 OOD 率 vs 门槛」。
+   *
+   * 为什么要有它：资格评估只回一个 `VALIDATED`/`QUALIFIED` 和一句
+   * 「目标标签 X 已核验样本不足」。11 个目标 × 30 条的门槛下，用户看到的是
+   * **一个永远不亮的 QUALIFIED**，既不知道差在哪个目标，也不知道还差多少条、
+   * 要等多少次化验回录。差额是服务端现成能算的事实，没有理由不说。
+   *
+   * 口径与 `assess` 完全一致（同一条 SQL 数同一张表），不另立一套算法：
+   *  · 标签数 = `prediction_observations` 里该模型该目标 `actual_value` 非空的行数；
+   *  · 门槛 = `ml_readiness_configuration` 里 active 的那份冻结配置（没有就说没有，不给默认值）；
+   *  · OOD 率 = 该模型最近一次 `model_validation_runs` 的 OOD 记录（没有就是 null，不当成 0）。
+   */
+  readinessProgress(modelIdRaw: unknown): QualificationReadinessProgress {
+    const modelId = positiveId(modelIdRaw); const db = getDatabase();
+    const registry = db.prepare('SELECT process_code FROM ml_model_registry WHERE id=?').get(modelId) as { process_code: string } | undefined;
+    if (!registry) throw new Error('模型注册记录不存在');
+    const configRow = db.prepare(`SELECT config_version,thresholds_json FROM ml_readiness_configuration
+      WHERE process_code=? AND model_registry_id=? AND capability='model_qualification' AND active=1
+      ORDER BY created_at DESC,id DESC LIMIT 1`).get(registry.process_code, modelId) as
+      { config_version: string; thresholds_json: string } | undefined;
+    let frozen: Record<string, unknown> | null = null;
+    if (configRow?.thresholds_json) {
+      try {
+        const parsed = JSON.parse(configRow.thresholds_json) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) frozen = parsed as Record<string, unknown>;
+      } catch { frozen = null; }
+    }
+    const required = Number(frozen?.min_verified_labels_per_target);
+    const requiredPerTarget = Number.isFinite(required) && required > 0 ? required : null;
+    const targetFields = Array.isArray(frozen?.target_fields)
+      ? Array.from(new Set(frozen.target_fields.map(String).map(v => v.trim()).filter(Boolean))) : [];
+    // 与 assess 同口径：演示种子与取证回环的实绩不计入已核验标签（见 NON_EVIDENCE_DATA_ORIGINS）。
+    const excluded = `AND COALESCE(data_origin,'') NOT IN (${NON_EVIDENCE_ORIGIN_PLACEHOLDERS})`;
+    const countStmt = db.prepare(`SELECT COUNT(*) AS n FROM prediction_observations
+      WHERE model_registry_id=? AND target_field_code=? AND actual_value IS NOT NULL ${excluded}`);
+    const pendingStmt = db.prepare(`SELECT COUNT(*) AS n FROM prediction_observations
+      WHERE model_registry_id=? AND target_field_code=? AND actual_value IS NULL ${excluded}`);
+    const excludedStmt = db.prepare(`SELECT COUNT(*) AS n FROM prediction_observations
+      WHERE model_registry_id=? AND target_field_code=? AND actual_value IS NOT NULL
+        AND COALESCE(data_origin,'') IN (${NON_EVIDENCE_ORIGIN_PLACEHOLDERS})`);
+    const targets: QualificationTargetProgress[] = targetFields.map(target => {
+      const args = [modelId, target, ...NON_EVIDENCE_DATA_ORIGINS];
+      const verified = Number((countStmt.get(...args) as { n: number }).n || 0);
+      const pending = Number((pendingStmt.get(...args) as { n: number }).n || 0);
+      const notCounted = Number((excludedStmt.get(...args) as { n: number }).n || 0);
+      return {
+        target_field_code: target, verified_labels: verified, pending_observations: pending,
+        // 不计入的条数要**看得见**：否则台账里有 30 行、进度却说 0，用户只会以为坏了。
+        excluded_non_evidence: notCounted,
+        required: requiredPerTarget,
+        shortfall: requiredPerTarget == null ? null : Math.max(0, requiredPerTarget - verified),
+      };
+    });
+    const maxOodRaw = Number(frozen?.max_ood_rate);
+    const maxOod = Number.isFinite(maxOodRaw) && maxOodRaw >= 0 && maxOodRaw <= 1 ? maxOodRaw : null;
+    const oodRow = db.prepare(`SELECT metrics_json,executed_at FROM model_validation_runs
+      WHERE model_registry_id=? AND validation_type='OOD' ORDER BY executed_at DESC,rowid DESC LIMIT 1`)
+      .get(modelId) as { metrics_json: string; executed_at: string } | undefined;
+    let observedOod: number | null = null;
+    if (oodRow?.metrics_json) {
+      try {
+        const metrics = JSON.parse(oodRow.metrics_json) as Record<string, unknown>;
+        for (const key of ['observed_ood_rate', 'ood_rate', 'rate']) {
+          const value = Number(metrics?.[key]);
+          if (Number.isFinite(value) && value >= 0 && value <= 1) { observedOod = value; break; }
+        }
+      } catch { observedOod = null; }
+    }
+    return {
+      model_registry_id: modelId, process_code: registry.process_code,
+      config_version: configRow?.config_version ?? null,
+      thresholds_frozen: !!frozen && targetFields.length > 0 && requiredPerTarget != null,
+      min_verified_labels_per_target: requiredPerTarget,
+      targets,
+      total_verified: targets.reduce((sum, row) => sum + row.verified_labels, 0),
+      total_excluded_non_evidence: targets.reduce((sum, row) => sum + row.excluded_non_evidence, 0),
+      total_required: requiredPerTarget == null ? null : requiredPerTarget * targets.length,
+      total_shortfall: requiredPerTarget == null ? null : targets.reduce((sum, row) => sum + (row.shortfall || 0), 0),
+      observed_ood_rate: observedOod, max_ood_rate: maxOod,
+      ood_within_threshold: observedOod == null || maxOod == null ? null : observedOod <= maxOod,
+      ood_evidence_at: oodRow?.executed_at ?? null,
+    };
   }
 
   latest(modelIdRaw: unknown): QualificationAssessment | null {

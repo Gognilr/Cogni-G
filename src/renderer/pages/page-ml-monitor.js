@@ -4566,6 +4566,81 @@ function _mlGovernanceGate(label, passed, detail) {
   return '<li style="display:flex;gap:7px;align-items:flex-start;padding:4px 0"><span style="color:' + color + '">' + icon(passed ? 'check' : 'alert', { size: 14, color: color }) + '</span><span><b>' + escapeHtml(t(label)) + '</b>' + (detail ? '<span style="color:var(--text-muted);margin-left:6px">' + escapeHtml(detail) + '</span>' : '') + '</span></li>';
 }
 
+/**
+ * V6.7 J53：把「离 QUALIFIED 还差多少」摊开说。
+ *
+ * 缺这一段时用户看到的是**一个永远不亮的 QUALIFIED**：11 个目标 × 每目标 30 条已核验标签，
+ * 界面却只有一句「目标标签 X 已核验样本不足」，既不说还差多少条，也不说 OOD 有没有超。
+ * 这里的数字**全部是服务端现算的事实**（同一条 SQL 数同一张表），界面不自己算、不给默认值：
+ * 门槛没冻结就直说没冻结，OOD 没有验证记录就直说没有——不拿 0 冒充"合格"。
+ *
+ * `progress` 为 null 表示读取失败（与"确实没有进度"分开提示，别再退回静默空白）。
+ */
+function _mlReadinessProgressHtml(progress, errorMsg) {
+  var box = function (inner) {
+    return '<div style="border:1px dashed var(--border);border-radius:var(--radius-sm);padding:8px 10px;margin:10px 0;font-size:calc(11px * var(--font-scale))">' +
+      '<div style="color:var(--text-secondary);margin-bottom:4px">' + escapeHtml(t('资格进度（服务端现算）')) + '</div>' + inner + '</div>';
+  };
+  if (errorMsg) {
+    return box('<div style="color:var(--danger)">' + escapeHtml(t('资格进度读取失败：') + errorMsg) + '</div>');
+  }
+  if (!progress) return '';
+  var lines = [];
+  if (!progress.thresholds_frozen) {
+    lines.push('<div style="color:var(--warning)">' + escapeHtml(t('门槛尚未冻结：先用「预声明门槛」冻结一份，进度才有参照。')) + '</div>');
+    lines.push('<div>' + escapeHtml(t('当前已核验标签合计 {done} 条', { done: progress.total_verified })) + '</div>');
+    return box(lines.join(''));
+  }
+  var gap = progress.total_shortfall == null ? 0 : progress.total_shortfall;
+  lines.push('<div><b>' + escapeHtml(t('已核验标签 {done}/{need} 条', {
+    done: progress.total_verified, need: progress.total_required,
+  })) + '</b>' + (gap > 0
+    ? '<span style="color:var(--danger);margin-left:6px">' + escapeHtml(t('还差 {gap} 条', { gap: gap })) + '</span>'
+    : '<span style="color:var(--success);margin-left:6px">' + escapeHtml(t('已达标')) + '</span>') + '</div>');
+  var pending = (progress.targets || []).reduce(function (sum, row) { return sum + (row.pending_observations || 0); }, 0);
+  if (pending > 0) {
+    lines.push('<div style="color:var(--text-muted)">' + escapeHtml(t('已预测待回填 {n} 条：化验/计量回录后自动转为已核验标签', { n: pending })) + '</div>');
+  }
+  // V6.7 J55：被排除的条数必须**摆出来**。台账里明明有行、进度却不涨，
+  // 不说原因的话用户只会以为坏了。
+  if (progress.total_excluded_non_evidence > 0) {
+    lines.push('<div style="color:var(--warning)">' + escapeHtml(t('另有 {n} 条不计入证据（演示数据或取证回环，实绩非独立产生）', {
+      n: progress.total_excluded_non_evidence,
+    })) + '</div>');
+  }
+  var short = (progress.targets || []).filter(function (row) { return (row.shortfall || 0) > 0; });
+  if (short.length) {
+    lines.push('<div style="margin-top:4px;color:var(--text-muted)">' + escapeHtml(t('各目标缺口：')) + '</div>');
+    lines.push('<ul style="margin:2px 0 0;padding-left:16px">' + short.map(function (row) {
+      return '<li>' + escapeHtml(row.target_field_code + '　' + row.verified_labels + '/' + row.required
+        + '（' + t('还差 {gap} 条', { gap: row.shortfall }) + '）') + '</li>';
+    }).join('') + '</ul>');
+  }
+  if (progress.observed_ood_rate == null) {
+    lines.push('<div style="margin-top:4px;color:var(--warning)">' + escapeHtml(t('OOD 率未知：该模型还没有 OOD 验证记录')) + '</div>');
+  } else {
+    var oodColor = progress.ood_within_threshold === false ? 'var(--danger)' : 'var(--success)';
+    lines.push('<div style="margin-top:4px;color:' + oodColor + '">' + escapeHtml(t('当前 OOD 率 {rate} / 门槛 {max}', {
+      rate: Math.round(progress.observed_ood_rate * 10000) / 100 + '%',
+      max: progress.max_ood_rate == null ? t('未冻结') : (Math.round(progress.max_ood_rate * 10000) / 100 + '%'),
+    })) + '</div>');
+  }
+  return box(lines.join(''));
+}
+
+/** 按模型批量取资格进度；读取失败与"没有进度"必须分得开（J42 的教训）。 */
+async function _mlLoadReadinessProgress(modelIds) {
+  var out = { data: {}, errors: {} };
+  await Promise.all(modelIds.map(async function (id) {
+    try {
+      var res = await window.api.modelQualification.readinessProgress(parseInt(id, 10));
+      if (res && res.ok) out.data[id] = res.data;
+      else out.errors[id] = (res && res.errorMsg) || t('未知错误');
+    } catch (e) { out.errors[id] = (e && e.message) || t('未知错误'); }
+  }));
+  return out;
+}
+
 function _buildModelGovernanceTabHtml() {
   return gwPanel({
     title: t('模型资格与晋级流水线'),
@@ -4635,6 +4710,8 @@ window.mlRefreshModelGovernance = async function() {
     var qualificationRes = rows.length ? await window.api.modelQualification.listLatest(rows.map(function(row) { return row.id; })) : { ok: true, data: {} };
     if (!qualificationRes || !qualificationRes.ok) throw new Error((qualificationRes && qualificationRes.errorMsg) || t('读取资格记录失败'));
     var qualifications = qualificationRes.data || {};
+    // V6.7 J53：资格进度与资格结论一起取——否则「不合格」旁边永远没有「还差多少」。
+    var progress = rows.length ? await _mlLoadReadinessProgress(rows.map(function (row) { return row.id; })) : { data: {}, errors: {} };
     _mlGovernanceRows = rows;
     if (!rows.length) { el.innerHTML = receiptsHtml + '<div class="empty-state" style="padding:24px"><p>' + t('当前工艺暂无已注册训练模型') + '</p><p style="color:var(--text-muted)">' + t('把上面的训练收据注册为候选模型后，它会在此处进入验证、审批和激活流程。') + '</p></div>'; return; }
     el.innerHTML = receiptsHtml + rows.map(function(row) {
@@ -4665,7 +4742,9 @@ window.mlRefreshModelGovernance = async function() {
       actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.predictionLedger', row.id) + '>' + t('预测台账') + '</button>';
       return '<section style="border:1px solid var(--border);border-radius:var(--radius-md);padding:14px;margin-bottom:12px">' +
         '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><b class="mono">' + escapeHtml(row.model_version || ('#' + row.id)) + '</b><div style="margin-top:4px;color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺：')) + escapeHtml(row.process_code || '-') + ' · ' + escapeHtml(t('注册状态：')) + escapeHtml(_mlGovernanceStatusLabel(row.status)) + '</div></div>' + productionStatusBadge(productionStatus, formalOk ? t('允许进入正式建议链') : t('尚未满足正式建议模型门')) + '</div>' +
-        '<ol style="columns:2;min-width:280px;margin:12px 0;padding-left:18px;font-size:calc(12px * var(--font-scale))">' + gateRows + '</ol><div style="display:flex;gap:8px;flex-wrap:wrap">' + actions + '</div></section>';
+        '<ol style="columns:2;min-width:280px;margin:12px 0;padding-left:18px;font-size:calc(12px * var(--font-scale))">' + gateRows + '</ol>' +
+        _mlReadinessProgressHtml(progress.data[row.id] || null, progress.errors[row.id] || null) +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' + actions + '</div></section>';
     }).join('');
   } catch (e) { el.innerHTML = '<div class="empty-state" style="padding:20px"><p>' + escapeHtml(t('模型治理加载失败：') + (e.message || '')) + '</p></div>'; }
 };
@@ -4816,10 +4895,14 @@ window.mlPredictionLedger = async function(modelId) {
     '</tr>';
   }
 
+  // V6.7 J53：台账弹层里也要看得见缺口——「登记了一条」之后最该知道的就是「还差多少条」。
+  var ledgerProgress = await _mlLoadReadinessProgress([modelId]);
+
   var body = '<div style="line-height:1.6">' +
     '<p style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale))">' +
       escapeHtml(t('台账只记已经发生的事：预测值与区间来自任务分析或侧车，实绩来自化验/计量。误差与区间覆盖由服务端现算，界面不替任何一方编数。')) + '</p>' +
     '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + escapeHtml(covLine) + '</p>' +
+    _mlReadinessProgressHtml(ledgerProgress.data[modelId] || null, ledgerProgress.errors[modelId] || null) +
     '<div style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;margin:10px 0">' +
       '<div style="font-size:calc(12px * var(--font-scale));margin-bottom:6px">' + escapeHtml(t('登记一条预测')) + '</div>' +
       gwField({ label: t('目标字段'), control: gwSelect({ id: 'mlPredTarget', placeholder: t('请选择目标字段'),

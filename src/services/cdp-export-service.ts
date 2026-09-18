@@ -3,12 +3,134 @@ import crypto from 'crypto';
 import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import fs from 'fs';
 import path from 'path';
+import { estimateTokens } from './outbound/http-transport';
 
 const CDP_MAGIC = Buffer.from('CDP1');
 const CDP_VERSION = 1;
 
 export class CdpExportService {
-  private buildPayload(taskId: number, task: any, options: { includeMetrics?: boolean; includeStageResults?: boolean; includeProductResults?: boolean; includeStrategyJson?: boolean }): Buffer {
+  /**
+   * 构建外发载荷。
+   *
+   * **2026-09-18 重写。** 旧实现是一条手写的路：不脱敏、不剥离结构标识符、不过 C5 出境门、
+   * 不用产品自己的提示词模板，而且**刻意剔掉三张值表**（注释写着"含未脱敏的真实测量值"）。
+   * 后果被阶段 6 验收实测抓到：网关送出去的 Prompt 只有 858 字、零工艺数据，模型只能给
+   * 定性建议，回包又因"无可复算的建议动作"被本地佐证器拒收——整条路走不通；
+   * 与此同时，直连路径专门剥掉的真实 `field_code` 与设备位号，却原样躺在包里。
+   *
+   * 产品意图（负责人 2026-09-18 确认）：**网关只是物理隔离的搬运通道，结果应当与直连一致。**
+   * 所以这里改为调用 `outbound-request-builder` —— 与 `callExternalModel` 是同一份实现：
+   * 脱敏 → 产品模板渲染 → 预算信封 → 剥离字段名与结构标识符 → C5 出境门 → 组装 messages。
+   *
+   * 三条边界写死在这里，别再改回去：
+   * 1. **导出即一次外发**：C5 门、预算门与脱敏一个都不能跳。跳任何一个都会造出
+   *    "同一份内容直连被拦、走导出却放行"的合规旁路——物理隔离反而成了绕过口。
+   * 2. **别名映射留在本机**：图谱模式的节点/字段别名反查表只出现在本地 `cdp_export_contexts`，
+   *    绝不随包出境。出去的只有别名，回来的也只有别名，还原在本机完成。
+   * 3. **假定的 provider 配置要如实写进包里**：导出时并不知道网关最终用哪个模型，
+   *    包是按"当前启用 provider"的预算与模板构建的，这一点必须可审计，不能装作无关。
+   */
+  private async buildPayload(
+    taskId: number,
+    task: any,
+    options: { includeMetrics?: boolean; includeStageResults?: boolean; includeProductResults?: boolean; includeStrategyJson?: boolean },
+    operatorName: string,
+  ): Promise<Buffer> {
+    const { processRepository } = require('../repositories/process-repository') as typeof import('../repositories/process-repository');
+    const { taskContextBuilder } = require('./task-context-builder') as typeof import('./task-context-builder');
+    const { promptTemplateRepository } = require('../repositories/prompt-template-repository') as typeof import('../repositories/prompt-template-repository');
+    const { auditRepository } = require('../repositories/audit-repository') as typeof import('../repositories/audit-repository');
+    const { modelConfigService } = require('./model-config-service') as typeof import('./model-config-service');
+    const { ruleEngineService } = require('./rule-engine-service') as typeof import('./rule-engine-service');
+    const { getDatabase } = require('../main/database') as typeof import('../main/database');
+    const { renderOutboundPrompt, buildOutboundContext, assembleOutboundMessages } =
+      require('./outbound/outbound-request-builder') as typeof import('./outbound/outbound-request-builder');
+
+    const taskDetail = processRepository.getTaskDetail(taskId);
+    if (!taskDetail) throw new Error('任务详情获取失败，无法构建外发包');
+
+    // ── 与直连同源的 provider 配置 ───────────────────────────────────────────
+    // 导出包按"当前启用 provider"的模板与预算构建；这是唯一诚实的选择——
+    // 换成写死的默认值，等于让离线包和直连用两套预算，结果又会不一致。
+    const providerConfig = modelConfigService.getActiveProviderConfig();
+    const providerRow = modelConfigService.getDefaultProvider();
+    if (!providerConfig || !providerRow) {
+      throw new Error('没有启用的外发模型配置，无法构建与直连一致的离线包。请先在系统设置里启用一个模型。');
+    }
+    const modelType = providerConfig.model_type || '';
+    const apiMaxTokens = typeof providerConfig.max_tokens === 'number' ? providerConfig.max_tokens : 8192;
+    const apiSystemPrefix = providerConfig.system_prompt_prefix || '';
+    const inputTokenLimit = typeof providerConfig.input_token_limit === 'number' ? providerConfig.input_token_limit : 32768;
+
+    const activeTemplate = promptTemplateRepository.getActiveTemplate(task.task_type, modelType);
+    if (!activeTemplate) throw new Error(`未找到 ${task.task_type} 类型的启用模板，无法构建外发包`);
+    const activeVersion = promptTemplateRepository.getPromptTemplateVersionDetail(
+      activeTemplate.template_code, activeTemplate.active_version_no);
+    if (!activeVersion) throw new Error('启用的模板版本不存在，无法构建外发包');
+
+    let activeTemplateId: number | undefined;
+    try {
+      const fromActivation = auditRepository.getActiveTemplateIdForTaskType(task.task_type);
+      if (fromActivation != null) activeTemplateId = fromActivation;
+    } catch { /* 无模板配置时忽略，与直连同行为 */ }
+
+    // ── ML 预测与第一道规则校验：用本任务已落库的最新一条 ────────────────────
+    // 与直连的差异只在"新鲜度"：直连现算，导出用已落库的那条（导出时不该顺手触发一次推理）。
+    // 这一点写进包的 assumptions，导入侧可据此判断。
+    let mlPrediction: {
+      prediction_json: string; shap_json: string | null;
+      anomaly_flags_json: string | null; model_version: string | null;
+    } | null = null;
+    try {
+      const row = getDatabase().prepare(
+        `SELECT prediction_json, shap_json, anomaly_flags_json, model_version
+         FROM ml_prediction_results WHERE task_id = ? ORDER BY computed_at DESC LIMIT 1`
+      ).get(taskId) as { prediction_json: string; shap_json: string | null; anomaly_flags_json: string | null; model_version: string | null } | undefined;
+      if (row) mlPrediction = row;
+    } catch { /* 无预测时按 null 走，与直连"ML 不可用"分支同形 */ }
+
+    let ruleResult = { passed: false, violations: [] as Array<{ field_code: string; violation_level: string; rule_description: string; actual_value: number; limit_value: number }>, summary: '尚未执行' };
+    if (mlPrediction) {
+      try {
+        const predictions = JSON.parse(mlPrediction.prediction_json) as Record<string, unknown>;
+        ruleResult = ruleEngineService.checkMLOutput(taskId, { predictions } as never) as typeof ruleResult;
+      } catch { /* 规则校验失败不阻断导出：它只影响包里的 ml 上下文块措辞 */ }
+    }
+
+    const contextPackage = taskContextBuilder.build(taskDetail);
+    const requestId = `cdp-export-${crypto.randomUUID()}`;
+
+    // ── 第一步：脱敏 + 产品模板渲染（isLocalProvider 恒 false —— 导出就是要出网）──
+    const prompt = await renderOutboundPrompt({
+      taskId, task, taskDetail: taskDetail as never, isLocalProvider: false,
+      contextPackage, activeTemplateId, activeVersion, modelType,
+      mlPrediction, ruleResult,
+    });
+    if (!prompt.ok) throw new Error(prompt.errorMessage);
+
+    // ── 第二步：预算 + 剥离 + C5 出境门（与直连同一道门，不放行就不给导出）──────
+    const systemTokens = estimateTokens([apiSystemPrefix, prompt.renderedPrompt.system_text].filter(Boolean).join('\n'));
+    const promptTokens = estimateTokens(prompt.renderedPrompt.user_text);
+    const contextBudget = inputTokenLimit - apiMaxTokens - systemTokens - promptTokens - 600;
+    const ctx = buildOutboundContext({
+      taskId, taskDetail: taskDetail as never, isLocalProvider: false,
+      desensitizedPackage: prompt.desensitizedPackage,
+      mlPrediction, ruleResult, contextBudget, requestId, operatorName,
+    });
+    if (!ctx.ok) {
+      // 阻断原因原样上抛：界面要说得出"为什么导不出来"，而不是给一个空包。
+      throw new Error(`外发内容未通过出境门（${ctx.reasonCode}）：${ctx.message}`);
+    }
+
+    // ── 第三步：组装最终 messages（含图谱 YAML 范式，与直连一致）──────────────
+    const msgs = assembleOutboundMessages({
+      taskId, task, taskDetail: taskDetail as never, isLocalProvider: false,
+      renderedPrompt: prompt.renderedPrompt, contextJson: ctx.contextJson,
+      analysisHints: ctx.analysisHints, mlBlock: ctx.mlBlock, resampleBlock: ctx.resampleBlock,
+      localEvidenceBlock: ctx.localEvidenceBlock, systemPrefix: apiSystemPrefix,
+      c5ResponseInstruction: ctx.c5ResponseInstruction,
+    });
+
     const payload: Record<string, unknown> = {
       header: {
         magic: 'CDP1',
@@ -17,96 +139,101 @@ export class CdpExportService {
         exported_by: 'chemical-decision-system',
         // CDP 是带完整性校验的可携文件，不是加密容器；调用方必须如实提示。
         confidentiality: 'integrity_checked_not_encrypted',
+        // 包里的正文已过与直连相同的脱敏 + 剥离 + C5 门。说明这一点是为了让网关
+        // 与接收方都知道：这不是原始数据，别当真实量级推理。
+        desensitized: true,
+        outbound_pipeline: 'shared_with_direct_call',
       },
       task: {
         task_code: task.task_code,
         task_type: task.task_type,
         process_code: task.process_code,
-        target_summary: task.target_summary,
-        constraint_summary: task.constraint_summary,
         confidentiality_level: task.confidentiality_level,
       },
+      // ── 网关要发的就是这个，原样发，不许自己拼 ────────────────────────────
+      request: {
+        messages: msgs.apiMessages,
+        temperature: typeof providerConfig.temperature === 'number' ? providerConfig.temperature : 0.7,
+        max_tokens: apiMaxTokens,
+        // 网关按这个契约解析响应；与直连是同一份 C5 响应契约。
+        response_contract: ctx.c5ResponseInstruction,
+        graph_mode: msgs.graphModeEnabled,
+      },
+      // 导出时假定的 provider 形态：网关最终用哪个模型由网关配置决定，
+      // 但包是按这套预算与模板构建的，必须可审计。
+      assumptions: {
+        provider_id: providerRow.id,
+        model_type: modelType,
+        input_token_limit: inputTokenLimit,
+        context_budget: contextBudget,
+        ml_prediction_source: mlPrediction ? 'stored_latest' : 'absent',
+        rule_check_passed: ruleResult.passed,
+      },
+      // 允许回写字段：仍然只给本任务已登记的字段码，网关不得凭空造字段。
+      allowed_action_targets: this.buildAllowedActionTargets(taskDetail),
     };
-
-    if (options.includeStrategyJson) {
-      const { processRepository } = require('../repositories/process-repository');
-      const detail = processRepository.getTaskDetail(taskId);
-      payload.device_areas = detail.device_areas || [];
-      payload.process_stages = detail.process_stages || [];
-      payload.process_units = detail.process_units || [];
-      // 网关只能使用本任务已登记的字段码生成可回写建议；不发送字段中文名或任何原始值。
-      // 这既避免网关猜测字段，也避免为了回写而泄露敏感测量数据。
-      const targets = [
-        ...(detail.process_metric_values || []),
-        ...(detail.raw_material_metrics || []),
-        ...(detail.product_result_values || []),
-      ] as Array<{ field_code?: string; unit?: string | null }>;
-      payload.allowed_action_targets = [...new Map(targets
-        .filter(item => typeof item.field_code === 'string' && item.field_code.length > 0)
-        .map(item => [item.field_code!, { field_code: item.field_code, unit: item.unit || null }]))
-        .values()];
-      // process_metric_values / stage_result_values / product_result_values 含未脱敏的真实测量值，
-      // 不随 CDP 包导出，防止敏感数据外发。CDP 是最小化外发包而非“完整数据包”。
-    }
-
-    // 附加 ML 预测摘要（最新一条，数据已在本机脱敏后生成，可随 CDP 包外发）
-    try {
-      const { getDatabase } = require('../main/database') as typeof import('../main/database');
-      const db = getDatabase();
-      const mlRow = db.prepare(`
-        SELECT prediction_json, shap_json, anomaly_flags_json, model_version, created_at
-        FROM ml_prediction_results
-        WHERE task_id = ?
-        ORDER BY computed_at DESC
-        LIMIT 1
-      `).get(taskId) as {
-        prediction_json: string;
-        shap_json: string | null;
-        anomaly_flags_json: string | null;
-        model_version: string | null;
-        computed_at: string;
-      } | undefined;
-
-      if (mlRow) {
-        // 只包含摘要性数据，避免 CDP 包过大
-        const predObj = mlRow.prediction_json
-          ? (JSON.parse(mlRow.prediction_json) as Record<string, unknown>)
-          : null;
-        const shapObj = mlRow.shap_json
-          ? (JSON.parse(mlRow.shap_json) as Record<string, unknown>)
-          : null;
-        const anomalyArr = mlRow.anomaly_flags_json
-          ? (JSON.parse(mlRow.anomaly_flags_json) as unknown[])
-          : null;
-
-        payload.ml_prediction_summary = {
-          model_version: mlRow.model_version,
-          predicted_at: mlRow.computed_at,
-          // 完整预测列表（用于网关还原分析）
-          predictions: predObj?.predictions ?? null,
-          // SHAP Top-10 特征重要性
-          top_shap_features: Array.isArray(shapObj?.top_features)
-            ? (shapObj.top_features as unknown[]).slice(0, 10)
-            : null,
-          // 所有异常标记
-          anomaly_flags: anomalyArr,
-        };
-      }
-    } catch { /* ML 数据可选，查询失败不影响导出 */ }
 
     const utf8 = Buffer.from(JSON.stringify(payload, null, 2), 'utf-8');
     const checksum = crypto.createHash('sha256').update(utf8).digest();
-    return Buffer.concat([CDP_MAGIC, checksum, utf8]);
+    const combined = Buffer.concat([CDP_MAGIC, checksum, utf8]);
+
+    // ── 别名反查表落本机，绝不出境 ──────────────────────────────────────────
+    this.persistExportContext(taskId, checksum.toString('hex'), msgs, operatorName, {
+      allowed_evidence_field_codes: ctx.c5Context?.allowed_evidence_field_codes ?? [],
+      evidence_refs: ctx.c5EvidenceRefs,
+      canonical_hash: ctx.c5Context?.canonical_hash ?? null,
+    });
+    return combined;
+  }
+
+  /** 允许回写字段：沿用旧实现的口径（本任务已登记的字段码 + 单位），去重保序。 */
+  private buildAllowedActionTargets(detail: any): Array<{ field_code: string; unit: string | null }> {
+    const targets = [
+      ...(detail.process_metric_values || []),
+      ...(detail.raw_material_metrics || []),
+      ...(detail.product_result_values || []),
+    ] as Array<{ field_code?: string; unit?: string | null }>;
+    return [...new Map(targets
+      .filter(item => typeof item.field_code === 'string' && item.field_code.length > 0)
+      .map(item => [item.field_code!, { field_code: item.field_code!, unit: item.unit || null }]))
+      .values()];
+  }
+
+  /**
+   * 把图谱别名反查表存到本机，供导入回包时还原。
+   *
+   * ⚠ 这张表是**解密钥匙**：出境的是 `Node_8F2A1B3C` 这样的别名，钥匙必须留在本机。
+   * 任何"把它一起打进 .cdp 方便网关还原"的想法都是在拆掉物理隔离的意义。
+   */
+  private persistExportContext(
+    taskId: number,
+    manifestSha256: string,
+    msgs: { graphModeEnabled: boolean; graphObfCtx: { exportAliasMap?: () => Record<string, unknown> } | null },
+    operatorName: string,
+    c5Context: { allowed_evidence_field_codes: string[]; evidence_refs: unknown[]; canonical_hash: string | null },
+  ): void {
+    const { getDatabase } = require('../main/database') as typeof import('../main/database');
+    let aliasMapJson: string | null = null;
+    try {
+      if (msgs.graphModeEnabled && msgs.graphObfCtx && typeof msgs.graphObfCtx.exportAliasMap === 'function') {
+        aliasMapJson = JSON.stringify(msgs.graphObfCtx.exportAliasMap());
+      }
+    } catch { /* 别名表导出失败不阻断导出：回包还原时会按"无映射"如实报错，不会静默错还原 */ }
+    getDatabase().prepare(
+      `INSERT OR REPLACE INTO cdp_export_contexts
+         (task_id, input_manifest_sha256, graph_mode, alias_map_json, c5_context_json, exported_by)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(taskId, manifestSha256, msgs.graphModeEnabled ? 1 : 0, aliasMapJson, JSON.stringify(c5Context), operatorName);
   }
 
   /** 导出到指定完整路径（含文件名），供 showSaveDialog 使用 */
-  exportTaskToPath(taskId: number, filePath: string, options: { includeMetrics?: boolean; includeStageResults?: boolean; includeProductResults?: boolean; includeStrategyJson?: boolean }): { filePath: string; fileHash: string } {
+  async exportTaskToPath(taskId: number, filePath: string, options: { includeMetrics?: boolean; includeStageResults?: boolean; includeProductResults?: boolean; includeStrategyJson?: boolean }, operatorName = '未知'): Promise<{ filePath: string; fileHash: string }> {
     if (!filePath || !path.isAbsolute(filePath)) throw new Error('导出路径必须是绝对路径');
     const normalized = path.normalize(filePath);
     if (path.normalize(filePath).split(path.sep).includes('..')) throw new Error('导出路径包含非法字符');
     const task = taskRepository.getTaskById(taskId);
     if (!task) throw new Error('任务不存在');
-    const combined = this.buildPayload(taskId, task, options);
+    const combined = await this.buildPayload(taskId, task, options, operatorName);
     const checksum = combined.subarray(4, 36);
     const fileHash = checksum.toString('hex').substring(0, 16);
     fs.writeFileSync(normalized, combined);
@@ -115,10 +242,10 @@ export class CdpExportService {
   }
 
   /** 兼容旧调用：导出到目录（自动生成文件名） */
-  exportTask(taskId: number, exportDir: string, options: { includeMetrics?: boolean; includeStageResults?: boolean; includeProductResults?: boolean; includeStrategyJson?: boolean }): { filePath: string; fileHash: string } {
+  async exportTask(taskId: number, exportDir: string, options: { includeMetrics?: boolean; includeStageResults?: boolean; includeProductResults?: boolean; includeStrategyJson?: boolean }, operatorName = '未知'): Promise<{ filePath: string; fileHash: string }> {
     const task = taskRepository.getTaskById(taskId);
     if (!task) throw new Error('任务不存在');
-    const combined = this.buildPayload(taskId, task, options);
+    const combined = await this.buildPayload(taskId, task, options, operatorName);
     const checksum = combined.subarray(4, 36);
     const fileHash = checksum.toString('hex').substring(0, 16);
     const safeName = task.task_code.replace(/[^A-Za-z0-9_-]/g, '_');

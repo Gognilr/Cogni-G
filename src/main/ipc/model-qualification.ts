@@ -100,4 +100,12 @@ export function registerModelQualificationHandlers(ctx: IpcContext): void {
     try { return ipcOk(mlReadinessConfigService.activeConfig(parsed.data.modelId)); }
     catch (e) { return ipcErr('ML_READINESS_READ_FAILED', (e as Error).message); }
   });
+  // V6.7 J53：资格进度只读投影。没有它，11 目标 × 30 条的门槛在界面上就是
+  // 一个永远不亮的 QUALIFIED——差在哪、还差多少条、OOD 有没有超，用户一概看不见。
+  ipcMain.handle('modelQualification:readinessProgress', (_event, raw?: unknown) => {
+    const parsed = parseIpcInput(IdSchema, raw); if (!parsed.ok) return parsed.result;
+    const auth = requireAdmin(); if (auth) return auth;
+    try { return ipcOk(modelQualificationService.readinessProgress(parsed.data.modelId)); }
+    catch (e) { return ipcErr('MODEL_QUALIFICATION_READ_FAILED', (e as Error).message); }
+  });
 }

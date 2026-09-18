@@ -507,6 +507,23 @@ export class DesensitizationPipeline {
     // （须在各层处理完、task_field_mappings 已写入之后执行）
     this.processGoldenDeltas(result, taskId);
 
+    // J60：约束边界层此前**整层没进脱敏**——它带的 actual_value 是真实测量值原值，
+    // safe_range 是真实安全区间。阶段 6 为了证"离线与直连同源"，第一次拿库里的真值
+    // 去反查外发内容，才发现 layer6 逐字命中 task_process_metric_values.actual_value。
+    // ⚠ 这是**两条路共有的**：直连发出去的 userContent 里是同样的内容。
+    // 与伴生量同理，必须排在各层之后：它复用那些层已写进 task_field_mappings 的映射，
+    // 保证约束边界与字段值落在**同一坐标系**（否则模型拿脱敏值去比真实区间，判断全错）。
+    this.processLayer6(result, taskId);
+
+    // J60 第二处：layer3 的 metric 对象里，actual/setpoint/average/max/min 都被各策略处理了，
+    // 而 **current_value / value_t_minus_1 / value_t_minus_2 三列从来没人管**——
+    // 它们直接来自 task_process_metric_values 的同名原始列，于是真实测量值照样出境。
+    // 实测：同一个 metric 对象里 "actual_value": 6.153（已脱敏）紧挨着
+    // "current_value": 7.995087719298245（原值）。
+    // 这是"新增列没进脱敏清单"的典型形态，所以配套立了普查门（TC67-J60-OUTBOUND-RAW-VALUE）：
+    // 候选列从**库表结构**现取，将来再加原始值列会被自动抓住，而不是等下一次人工反查。
+    this.processResidualRawValues(result, taskId);
+
     // O1b 防御纵深：脱敏深拷贝会把 provenance 作为未知兄弟键原样直穿（评审 §3.1）。
     // 构造侧（build）已只产出白名单形态，此处兜底——凡 provenance 内残留真实位号/系统名即整块剔除。
     this.scrubLeakedProvenance(result as unknown);
@@ -1982,6 +1999,78 @@ export class DesensitizationPipeline {
       log.warn(`[desensitizeBoundValue] 失败（保守剔除）: ${(e as Error).message}`);
       return null;
     }
+  }
+
+  /**
+   * J60：约束边界层（layer6_constraint_boundary）的脱敏。
+   *
+   * 该层每项形如 { field_code, field_name, unit, actual_value, safe_range{min,max}, constraint_type }。
+   * 复用 `desensitizeBoundValue`——它读的是各层已写入 task_field_mappings 的那条策略，
+   * 因此边界与字段值天然同坐标系。
+   *
+   * **映射取不到时一律剔除数值，不留原值。** P0_BLOCK 与非线性策略都会返回 null，
+   * 那正是"这个字段不该以数值形态出境"的意思；保留原值等于把屏蔽策略当没看见。
+   */
+  private processLayer6(pkg: TaskContextPackage, taskId: number): void {
+    const constraints = (pkg as unknown as Record<string, unknown>).layer6_constraint_boundary;
+    if (!Array.isArray(constraints)) return;
+    const db = require('../main/database').getDatabase();
+    const aliasOf = (fieldCode: string): string | null => {
+      try {
+        const row = db.prepare(
+          "SELECT desensitized_value FROM task_field_mappings WHERE task_id = ? AND original_field_code = ? AND strategy_type = 'FIELD_ALIAS' ORDER BY id DESC LIMIT 1"
+        ).get(taskId, fieldCode) as { desensitized_value: string | null } | undefined;
+        return row && row.desensitized_value ? row.desensitized_value : null;
+      } catch { return null; }
+    };
+    const mapValue = (fieldCode: string, raw: unknown): unknown => {
+      if (raw === null || raw === undefined) return raw;
+      if (typeof raw !== 'number' || !isFinite(raw)) return '[已剔除-非数值]';
+      const mapped = this.desensitizeBoundValue(taskId, fieldCode, raw);
+      return mapped === null ? '[已剔除-无可用脱敏映射]' : mapped;
+    };
+    for (const item of constraints as Array<Record<string, unknown>>) {
+      const fieldCode = String(item.field_code || '');
+      if (!fieldCode) continue;
+      item.actual_value = mapValue(fieldCode, item.actual_value);
+      const range = item.safe_range as Record<string, unknown> | undefined;
+      if (range && typeof range === 'object') {
+        range.min = mapValue(fieldCode, range.min);
+        range.max = mapValue(fieldCode, range.max);
+      }
+      const alias = aliasOf(fieldCode);
+      if (alias) item.field_name = alias;
+    }
+  }
+
+  /**
+   * J60：清掉各层处理器漏下的**原始值列**。
+   *
+   * 只管三列：`current_value` / `value_t_minus_1` / `value_t_minus_2`。
+   * 它们与 `actual_value` 同源（都是 task_process_metric_values 的列），
+   * 但各策略分支只改了后者——漏下的那三列就这么把真值带出了境。
+   *
+   * 复用 `desensitizeBoundValue`，与同字段的其它值落同一坐标系；
+   * 取不到映射一律剔除，不留原值。
+   */
+  private processResidualRawValues(pkg: TaskContextPackage, taskId: number): void {
+    const RESIDUAL_KEYS = ['current_value', 'value_t_minus_1', 'value_t_minus_2'];
+    const visit = (node: unknown): void => {
+      if (Array.isArray(node)) { node.forEach(visit); return; }
+      if (!node || typeof node !== 'object') return;
+      const obj = node as Record<string, unknown>;
+      const fieldCode = typeof obj.field_code === 'string' ? obj.field_code : null;
+      if (fieldCode) {
+        for (const key of RESIDUAL_KEYS) {
+          const raw = obj[key];
+          if (typeof raw !== 'number' || !isFinite(raw)) continue;
+          const mapped = this.desensitizeBoundValue(taskId, fieldCode, raw);
+          obj[key] = mapped === null ? '[已剔除-无可用脱敏映射]' : mapped;
+        }
+      }
+      for (const value of Object.values(obj)) visit(value);
+    };
+    visit(pkg as unknown);
   }
 
   private getTaskSalt(taskId: number): { scale: number; offset: number } {
