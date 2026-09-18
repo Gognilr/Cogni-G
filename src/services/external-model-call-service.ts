@@ -16,7 +16,8 @@ import { taskStateMachine } from './task-state-machine';
 import { taskContextBuilder } from './task-context-builder';
 import { desensitizationPipeline } from './desensitization-pipeline';
 import { ruleEngineService } from './rule-engine-service';
-import { mlBridgeService, isMlFeatureContractBlocked } from './ml-bridge-service';
+import { mlBridgeService, isMlFeatureContractBlocked, isMlPredictionAbstained, describeMlAbstain } from './ml-bridge-service';
+
 import { recommendationVerifier } from './recommendation-verifier';
 import { isFormalRecommendationAllowed } from './runtime-mode-service';
 import { v4 as uuidv4 } from 'uuid';
@@ -79,6 +80,47 @@ export interface DecisionEvidenceStatus {
   missing_evidence: string[];
   decision_allowed: boolean;
   reason_codes: string[];
+}
+
+/**
+ * ML 预测失败的三种处置——判错一种，界面就把人引向完全无关的地方。
+ *
+ *  · 特征契约漂移（V6.1 M9）：模型工件与当前平台的特征口径不同，重试多少次都只会算出错值，
+ *    出路是重训或回滚模型，不是重启服务；
+ *  · 拒答（V6.7 J52）：模型跑了、证据不足不敢答，与大模型配置/API Key/网络毫无关系。
+ *    `MlPredictionAbstainedError` 自带的命中率、缺失列名与待补证据由 `describeMlAbstain` 摊开；
+ *    服务本身是好的，所以 `ml_status` 记 `failed` 而不是 `unavailable`（后者会被当成环境抖动）；
+ *  · 其余才是真的不可用/超时。
+ */
+function classifyMlFailure(mlErr: unknown): {
+  reasonCode: string; message: string;
+  mlStatus: DecisionEvidenceStatus['ml_status']; missingEvidence: string[];
+} {
+  const msg = (mlErr as Error).message || '未知 ML 异常';
+  const isTimeout = /timeout|timed out|超时/i.test(msg) || (mlErr as Error).name === 'AbortError';
+  if (isMlFeatureContractBlocked(mlErr)) {
+    return {
+      reasonCode: 'ML_FEATURE_SCHEMA_DRIFT',
+      message: `ML 特征契约与模型工件不一致，已阻断决策（重训或回滚模型后方可继续）：${msg}`,
+      mlStatus: 'failed',
+      missingEvidence: ['valid_ml_prediction', 'first_rule_check', 'global_rule_check'],
+    };
+  }
+  const evidence = ['ml_prediction', 'first_rule_check', 'global_rule_check'];
+  if (isMlPredictionAbstained(mlErr)) {
+    return {
+      reasonCode: 'ML_UQ_ABSTAIN',
+      message: `${msg}${describeMlAbstain(mlErr)}`,
+      mlStatus: 'failed',
+      missingEvidence: evidence,
+    };
+  }
+  return {
+    reasonCode: isTimeout ? 'ML_PREDICT_TIMEOUT' : 'ML_PREDICT_UNAVAILABLE',
+    message: `ML 预测不可用：${msg}`,
+    mlStatus: 'unavailable',
+    missingEvidence: evidence,
+  };
 }
 
 /**
@@ -498,26 +540,7 @@ export class ExternalModelCallService {
           context_json: contextPackage as unknown as Record<string, unknown>,
         });
       } catch (mlErr) {
-        const msg = (mlErr as Error).message || '未知 ML 异常';
-        const isTimeout = /timeout|timed out|超时/i.test(msg) || (mlErr as Error).name === 'AbortError';
-        // V6.1 M9：特征契约漂移与「ML 服务不可用」不是一回事——后者重启服务即可恢复，
-        // 前者是模型工件与当前平台的特征口径不同，重试多少次都只会算出错值，
-        // 必须单独记原因码，不能混进 ML_PREDICT_UNAVAILABLE 里被当成环境抖动。
-        const isContractDrift = isMlFeatureContractBlocked(mlErr);
-        return stopForMissingDecisionEvidence({
-          state: 'blocked',
-          reasonCode: isContractDrift
-            ? 'ML_FEATURE_SCHEMA_DRIFT'
-            : (isTimeout ? 'ML_PREDICT_TIMEOUT' : 'ML_PREDICT_UNAVAILABLE'),
-          message: isContractDrift
-            ? `ML 特征契约与模型工件不一致，已阻断决策（重训或回滚模型后方可继续）：${msg}`
-            : `ML 预测不可用：${msg}`,
-          mlStatus: isContractDrift ? 'failed' : 'unavailable',
-          ruleStatus: 'skipped',
-          missingEvidence: isContractDrift
-            ? ['valid_ml_prediction', 'first_rule_check', 'global_rule_check']
-            : ['ml_prediction', 'first_rule_check', 'global_rule_check'],
-        });
+        return stopForMissingDecisionEvidence({ state: 'blocked', ruleStatus: 'skipped', ...classifyMlFailure(mlErr) });
       }
 
       let predictions: Array<{ field_code: string; predicted_value: number }>;

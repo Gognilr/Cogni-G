@@ -5243,6 +5243,10 @@ window.__I18N_EN = {
 
   // ── 自动提取（待译，请补充英文）──
   " 个）": ")",
+  "① 先看上面的错误消息属于哪一段：本机 ML 预测、还是外发大模型调用": "① First identify which stage the error above belongs to: local ML prediction, or the outbound LLM call",
+  "② 若是 ML 段：到「模型治理」确认侧车在运行、该工艺有已激活的模型": "② ML stage: open Model Governance and confirm the sidecar is running and an activated model exists for this process",
+  "③ 若是外发段：确认「模型配置中心」已启用大模型、「提示词中心」有可用模板、API Key 与余额正常": "③ Outbound stage: confirm a model is enabled in Model Configuration, a template is available in Prompt Center, and the API key and balance are valid",
+  "④ 都正常时，请到「审计中心 → 外发记录」查看本次调用的原始阻断记录": "④ If all of the above look fine, check the raw block record for this call under Audit Center -> Outbound Records",
   "① 确认「模型配置中心」中已配置并启用大模型": "① Confirm a model is configured and enabled in \"Model Configuration Center\"",
   "② 确认「提示词中心」中对应任务类型有已启用的模板": "② Confirm an enabled template exists for this task type in \"Prompt Center\"",
   "③ 确认 API Key 正确且账户有余额": "③ Confirm the API key is correct and the account has balance",

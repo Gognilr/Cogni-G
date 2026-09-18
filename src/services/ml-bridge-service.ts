@@ -168,6 +168,41 @@ export class MlPredictionAbstainedError extends Error {
   }
 }
 
+/**
+ * 把拒答错误里**本来就有**的诊断摊开成人话：缺了哪些特征、侧车说该补什么。
+ *
+ * 这些字段（`supplement_evidence` / `input_coverage.filled_cols`）一直挂在
+ * `MlPredictionAbstainedError` 上，只是从来没人读——于是界面只剩一句
+ * 「H5 自适应不确定性拒答：FEATURES_MISSING、…」，看的人无从下手。
+ *
+ * 特别地：缺失特征**全是 `__std` 结尾**时，说明这个任务的窗统计是按 v97 之前的口径写的
+ * （那次迁移只加列、不回填存量，是既定决策）。这种任务重试多少次都不会变好，
+ * 唯一的出路是用同一生产批次重新建任务——必须直说，不能让人对着 API Key 排查。
+ */
+export function describeMlAbstain(error: unknown): string {
+  const e = error as { supplementEvidence?: string[]; inputCoverage?: Record<string, unknown> | null };
+  const parts: string[] = [];
+  const cov = e && e.inputCoverage ? e.inputCoverage : null;
+  const filled = cov && Array.isArray(cov.filled_cols) ? (cov.filled_cols as unknown[]).map(String) : [];
+  const covered = cov && typeof cov.covered === 'number' ? cov.covered : null;
+  const total = cov && typeof cov.total === 'number' ? cov.total : null;
+  if (covered != null && total != null) {
+    parts.push(`命中训练特征 ${covered}/${total}`);
+  }
+  if (filled.length) {
+    const shown = filled.slice(0, 8).join('、');
+    parts.push(`缺失并被中位数填充的有 ${filled.length} 列：${shown}${filled.length > 8 ? ' 等' : ''}`);
+    if (filled.every(c => c.endsWith('__std'))) {
+      parts.push('这些全是窗口标准差列——本任务的窗统计按 v97 之前的口径写入，'
+        + '该迁移只加列不回填存量，所以重试不会改变结果。'
+        + '请用同一生产批次**重新创建分析任务**（新任务会按新口径落窗统计）');
+    }
+  }
+  const supp = e && Array.isArray(e.supplementEvidence) ? e.supplementEvidence : [];
+  if (supp.length) parts.push(`需要补充的证据：${supp.slice(0, 6).join('、')}`);
+  return parts.length ? `。${parts.join('；')}` : '';
+}
+
 export function isMlPredictionAbstained(error: unknown): boolean {
   return !!error && typeof error === 'object'
     && (error as { code?: string }).code === 'ML_UQ_ABSTAIN';
