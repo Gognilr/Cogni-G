@@ -184,6 +184,8 @@ export class ProductionBatchAccessService {
       process_windows: card.process_windows,
       product_batches: products,
       lab_evidence: labs,
+      // J45：这只是一个计数，不含任何来源标识，操作员视图照常透传。
+      controlled_fact_lineage_count: card.controlled_fact_lineage_count,
       quality: card.quality,
       quality_events: card.quality_events,
     };

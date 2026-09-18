@@ -287,6 +287,12 @@ def _extract_feature_row(context: dict) -> dict:
       2. 工艺参数取 layer3 各单元 metrics 的 actual_value（field_code 为键）。
       3. 附加 data_quality 标记计数 dq_flag_count，作为人工录入可信度特征，
          与训练侧（ml:trainFromArchived 注入的 dq_flag_count）严格对齐。
+      4. V6.7 J49：窗统计的 `{field}__std` **四层都要读**。此前只在 layer3 读
+         fluctuation_value，而窗统计落任务是按图谱节点类型分流的——原料走 layer2、
+         中间产物走 layer4、产品走 layer5。真机实测（首客 FCC）47 个特征列里
+         20 列取不到，其中 18 列正是这三层的 __std，另 2 列是 layer4 的均值
+         （这一层运行时压根没读）⇒ 模型对每个生产任务恒判 KEY_FEATURES_MISSING 并拒答。
+         layer4 的键是 result_code + current_value，layer5 是 field_code + actual_value/current_value。
     与训练样本的扁平 key 命名空间一致，保证训练/预测特征列可对齐。
     """
     row = {}
@@ -303,6 +309,10 @@ def _extract_feature_row(context: dict) -> dict:
             val = metric.get('value')
             if fc and isinstance(val, (int, float)) and not isinstance(val, bool):
                 row[fc] = val
+            # J49：窗统计 std 与均值同源（脱敏侧一律剥离该键，故只有本机原始包里有）。
+            _std = metric.get('fluctuation_value')
+            if fc and isinstance(_std, (int, float)) and not isinstance(_std, bool):
+                row[fc + _WINDOW_STD_SUFFIX] = _std
     # 工艺参数：layer3 各单元 metrics 的 actual_value
     for area in (context.get('layer3_process_dynamic', []) or []):
         for stage in area.get('stages', []):
@@ -324,6 +334,30 @@ def _extract_feature_row(context: dict) -> dict:
                     # P6-1：时序导数特征（即便 actual_value 缺失，只要有 current_value/T-1
                     # 也能产出 rate/accel；公式见 _compute_derivative_features 契约说明）。
                     row.update(_compute_derivative_features(fc, metric))
+    # J49：中间产物层（layer4，sample 节点落表）——键是 result_code，值是 current_value。
+    for r in (context.get('layer4_intermediate', []) or []):
+        fc = r.get('result_code', '')
+        if not fc:
+            continue
+        val = r.get('current_value')
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            row[fc] = val
+        _std = r.get('fluctuation_value')
+        if isinstance(_std, (int, float)) and not isinstance(_std, bool):
+            row[fc + _WINDOW_STD_SUFFIX] = _std
+    # J49：产品层（layer5，sink 节点落表）——实测值优先，回退当前值。
+    for pq in (context.get('layer5_product_quality', []) or []):
+        fc = pq.get('field_code', '')
+        if not fc:
+            continue
+        val = pq.get('actual_value')
+        if not (isinstance(val, (int, float)) and not isinstance(val, bool)):
+            val = pq.get('current_value')
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            row[fc] = val
+        _std = pq.get('fluctuation_value')
+        if isinstance(_std, (int, float)) and not isinstance(_std, bool):
+            row[fc + _WINDOW_STD_SUFFIX] = _std
     # 数据质量标记计数（与训练侧 dq_flag_count 对齐）
     dq = context.get('data_quality', {})
     if isinstance(dq, dict):

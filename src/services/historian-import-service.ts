@@ -1948,6 +1948,11 @@ export class HistorianImportService {
               .sort((a, b) => Number(a) - Number(b)),
           },
           createdBy: extra?.operatorName || '系统',
+          // V6.7 J39：**训练发起人必须进收据**。IPC 早就把 operatorUserId 注进 extra 了
+          // （P0-#2 归属服务端权威），这里却没往下传 ⇒ 收据的 created_by_user_id 恒为 NULL、
+          // created_by_name 恒为「系统」。后果不是少记一个字段：模型晋级的职责分离判据
+          // （训练者 ≠ 验证者）拿不到训练者，只能回退到**注册人**头上——判据对的不是真人。
+          actorUserId: extra?.operatorUserId ?? null,
           purpose: 'FORMAL',
           // V6.7 J34：收据必须声明**本次训练用的特征列与目标列**。
           // 注册闸第一步就查它（`训练配置未声明特征/目标字段，注册已阻断`），
@@ -2125,8 +2130,17 @@ export class HistorianImportService {
      * 候选快照会记录实际留下的字段，避免把坏测点静默伪装成可训练特征。
      */
     excludedFeatureFields?: string[];
+    /**
+     * V6.7 J39：发起本次训练的真人。由 IPC 从 currentUser 注入（渲染层自报不算数）。
+     * 不给就退回「系统」——那是种子/脚本调用，收据如实记成无具名发起人，
+     * 晋级闸据此 fail-closed，不拿注册人顶替训练者。
+     */
+    actor?: { userId?: number | null; name?: string };
   }): Promise<LabelPairingResult> {
     const db = getDatabase();
+    const actorName = (opts?.actor?.name || '').trim() || '系统';
+    const actorUserId = Number.isSafeInteger(Number(opts?.actor?.userId)) && Number(opts?.actor?.userId) > 0
+      ? Number(opts?.actor?.userId) : null;
     const alignmentService = new SteadyAlignmentService(db);
     const excludedFeatureFields = new Set(
       (opts?.excludedFeatureFields || []).filter((field): field is string => typeof field === 'string' && field.trim() !== '')
@@ -2430,7 +2444,7 @@ export class HistorianImportService {
               sourceReference,
               entities,
               facts,
-              createdBy: '系统',
+              createdBy: actorName,
             });
             try {
               approveTrainingCandidateWithAudit(db, {
@@ -2447,7 +2461,8 @@ export class HistorianImportService {
               run: startTrainingRun(db, {
                 candidateId: candidate.candidateId,
                 purpose: 'FORMAL',
-                actorName: '系统',
+                actorName,
+                actorUserId,   // J39：见下面 openGatedTrainingRun 处的说明
                 trainingConfig,
               }),
             };
@@ -2458,7 +2473,10 @@ export class HistorianImportService {
             sourceReference,
             entities,
             facts,
-            createdBy: '系统',
+            createdBy: actorName,
+            // V6.7 J39：训练发起人进收据。此前这里写死「系统」且不传 userId ⇒
+            // 收据没有发起人，模型晋级的职责分离判据只能拿注册人顶替训练者。
+            actorUserId,
             purpose: 'FORMAL',
             trainingConfig,
           });
@@ -2767,16 +2785,18 @@ export class HistorianImportService {
             .run(taskId, node.node_code || node.node_id.slice(-8), node.display_name, historianMaterialBatch, `历史导入批次 #${win.batch_id ?? '-'} / 稳态窗 #${win.window_id}`).lastInsertRowid as number;
           matIds.set(node.node_id, matId);
         }
-        db.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, unit, is_external_send, sampled_at, data_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(taskId, matId, code, node.field_name, st.mean, node.unit, node.is_external_send, win.win_start, 'historian');
+        // V6.7 J49：窗口标准差与均值同源落表。此前只有过程值表能放 std，原料/产品/中间产物
+        // 三层没有列可放 ⇒ 这些字段的 `{field}__std` 在预测侧永远缺席，模型恒判特征缺失。
+        db.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, fluctuation_value, unit, is_external_send, sampled_at, data_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(taskId, matId, code, node.field_name, st.mean, st.std, node.unit, node.is_external_send, win.win_start, 'historian');
         aggregateFacts.push({ field_code: code, unit: node.unit, value: st.mean,
           sampled_at: win.win_start, sample_count: st.n, source_kind: 'RAW_MATERIAL' });
       }
 
       // sink 字段 → 产品质量结果
       for (const { node, code, st } of sinkFields) {
-        db.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, current_value_number, unit, sampled_at, data_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(taskId, code, node.field_name, st.mean, st.mean, node.unit, win.win_start, 'historian');
+        db.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, current_value_number, fluctuation_value, unit, sampled_at, data_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(taskId, code, node.field_name, st.mean, st.mean, st.std, node.unit, win.win_start, 'historian');
         aggregateFacts.push({ field_code: code, unit: node.unit, value: st.mean,
           sampled_at: win.win_start, sample_count: st.n, source_kind: 'PRODUCT_RESULT' });
       }
@@ -2791,8 +2811,8 @@ export class HistorianImportService {
             .run(taskId, areaId, '采样点', '采样点').lastInsertRowid as number;
         }
         for (const { node, code, st } of sampleFields) {
-          db.prepare('INSERT INTO task_stage_result_values (task_id, task_process_stage_id, result_code, result_name, current_value_number, unit) VALUES (?, ?, ?, ?, ?, ?)')
-            .run(taskId, stageId, code, node.field_name, st.mean, node.unit);
+          db.prepare('INSERT INTO task_stage_result_values (task_id, task_process_stage_id, result_code, result_name, current_value_number, fluctuation_value, unit) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(taskId, stageId, code, node.field_name, st.mean, st.std, node.unit);
           // STAGE_RESULT 表没有 sampled_at 列，血缘时刻取窗口起点（C1 对该来源不校验时刻相等）。
           aggregateFacts.push({ field_code: code, unit: node.unit, value: st.mean,
             sampled_at: null, sample_count: st.n, source_kind: 'STAGE_RESULT' });

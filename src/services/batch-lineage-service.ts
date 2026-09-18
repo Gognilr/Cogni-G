@@ -36,8 +36,26 @@ class BatchLineageService {
       FROM batch_material_links x JOIN material_lots l ON l.id=x.material_lot_id WHERE x.batch_id=? ORDER BY x.id`).all(batchId);
     const windows = db.prepare('SELECT * FROM batch_process_windows WHERE batch_id=? ORDER BY window_start,id').all(batchId);
     const products = db.prepare('SELECT * FROM production_batches WHERE parent_batch_id=? ORDER BY start_time,id').all(batchId);
-    const labs = db.prepare(`SELECT id,entity_type,entity_id,field_code,quality_grade,verification_status,source_system,source_record_id,timestamp,batch_id
-      FROM data_lineage_records WHERE batch_id=? ORDER BY timestamp,id LIMIT 500`).all(batchId);
+    // V6.7 J45：`lab_evidence` 必须与**确认门的受理口径同源**。
+    //
+    // 首轮是无条件 `WHERE batch_id=?`，于是受控事实导入（模板 02/05/06）写在批次上的
+    // **批次级血缘行**（entity_type='production_batch'、field_code 为空）也被当成「化验血缘」
+    // 摆进批次卡；组装台确认时又把卡上这些 id 原样回传，`confirm()` 要求每条都能证明
+    // 「字段属于本批次工艺」⇒ 必然抛「化验血缘字段无法证明属于目标批次工艺」。
+    // 真机实测：必要事实全齐、确认按钮亮着，一点就是这句话，而界面上没有任何办法解除它
+    // ——那几条不是用户绑的，是导入写的。
+    // 所以这里按确认门的三条受理条件过滤；被排除的批次级血缘另行计数，如实告诉界面它们存在、
+    // 但不参与确认，不做静默丢弃。
+    const labs = db.prepare(`SELECT l.id,l.entity_type,l.entity_id,l.field_code,l.quality_grade,
+        l.verification_status,l.source_system,l.source_record_id,l.timestamp,l.batch_id
+      FROM data_lineage_records l
+      JOIN field_dictionary f ON f.field_code=l.field_code
+      WHERE l.batch_id=? AND f.process_code=(SELECT process_code FROM production_batches WHERE id=?)
+        AND (LOWER(l.entity_type) NOT IN ('production_batch','batch') OR l.entity_id=?)
+      ORDER BY l.timestamp,l.id LIMIT 500`).all(batchId, batchId, batchId);
+    const controlledFactLineageCount = (db.prepare(`SELECT COUNT(*) AS n FROM data_lineage_records
+      WHERE batch_id=? AND id NOT IN (SELECT value FROM json_each(?))`)
+      .get(batchId, JSON.stringify((labs as Array<{ id: string }>).map(row => row.id))) as { n: number }).n;
     // M7：批次卡与确认门必须同口径——此前卡片显示「最新单条」、确认按「受控范围最差」，
     // 同一批次在两处显示不同等级，操作员据卡片判断会与实际阻断结果矛盾。
     const summary = computeBatchQualitySummary(db, batchId);
@@ -50,7 +68,13 @@ class BatchLineageService {
         }
       : null;
     const events = db.prepare(`SELECT id,event_type,severity,message,resolved,created_at FROM data_quality_events WHERE batch_id=? ORDER BY resolved,created_at DESC LIMIT 200`).all(batchId);
-    return { batch, materials, process_windows: windows, product_batches: products, lab_evidence: labs, quality, quality_events: events };
+    return {
+      batch, materials, process_windows: windows, product_batches: products,
+      lab_evidence: labs,
+      /** J45：挂在本批次、但不是逐值化验血缘的记录数（受控事实导入写的批次级血缘）。 */
+      controlled_fact_lineage_count: controlledFactLineageCount,
+      quality, quality_events: events,
+    };
   }
 
   confirm(raw: ConfirmBatchInput, operator: string): Record<string, unknown> {

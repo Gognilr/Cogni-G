@@ -1455,6 +1455,15 @@ async function renderUserManagementTab(tabEl) {
       '<td style="padding:6px 10px;font-size:calc(11px * var(--font-scale));color:' + (u.is_active ? 'var(--success)' : 'var(--text-muted)') + '">' + (u.is_active ? t('活跃') : t('已停用')) + '</td>' +
       '<td style="padding:6px 10px;font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + escapeHtml((u.last_login_at || '').slice(0, 16) || '—') + '</td>' +
       '<td style="padding:6px 10px;white-space:nowrap">' +
+        // V6.7 J38：**业务职责授权对每一行都要给入口**，管理员与当前用户也不例外。
+        // 生产范围授权（access_scopes）admin 天然全域（production-batch-access-service 里
+        // `role === 'admin'` 直接放行），给了也没意义，所以仍只对非管理员显示；
+        // 但业务职责授权（governance_acl_grants）**没有任何管理员旁路**——assertAccess
+        // 逐条查授权行，admin 一样会被 GOV_ACCESS_DENIED 挡下。此前这个入口挂在
+        // 「生产范围授权」按钮里、而该按钮对管理员和当前用户都不渲染 ⇒ 首客机上只有
+        // 一个 admin 用户（他自己），于是 J37 把表单里的枚举补全之后，**表单本身仍然
+        // 打不开**：模型注册要的 MODEL_VALIDATION + CREATE 还是授不出去。
+        '<button class="btn btn-outline btn-xs" ' + gwAction('settings.manageDuties', u.id, u.display_name) + ' style="margin-right:4px">' + t('业务职责授权') + '</button>' +
         (isCurrentUser
           ? '<button class="btn btn-outline btn-xs" ' + gwAction('settings.showChangePasswordModal') + '>' + t('修改密码') + '</button>'
           : '<button class="btn btn-outline btn-xs" ' + gwAction('settings.resetPassword', u.id, u.username) + ' style="margin-right:4px">' + t('重置密码') + '</button>' +
@@ -1561,8 +1570,6 @@ async function _renderScopeModalBody(userId, displayName) {
 
   var processOptions = (dict.processes || []).map(function(p) { return { value: p.code, label: p.name ? (p.name + '（' + p.code + '）') : p.code }; });
 
-  var dutyBlock = await _renderGovernanceDutyBlock(userId, displayName);
-
   return '<div style="display:flex;flex-direction:column;gap:14px">' +
     '<div><h4 style="margin:0 0 6px;font-size:calc(12px * var(--font-scale))">' + t('已授予的范围') + '</h4>' + rows + '</div>' +
     '<div>' +
@@ -1572,7 +1579,11 @@ async function _renderScopeModalBody(userId, displayName) {
       gwField({ label: t('厂区'), control: gwSelect({ id: 'scopeGrantPlant', placeholder: t('不限定'), options: _scopeSelectOptions(dict.plants) }) }) +
       gwField({ label: t('装置'), control: gwSelect({ id: 'scopeGrantUnit', placeholder: t('不限定'), options: _scopeSelectOptions(dict.units) }) }) +
     '</div>' +
-    dutyBlock +
+    // V6.7 J38：业务职责授权已挪到自己的弹层（用户列表里每一行都有入口）。
+    // 留在这里的话，它就只对"非管理员且非当前用户"可见——首客机上唯一的 admin 永远打不开。
+    '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:0">' +
+      t('业务职责授权（模型验证、决策、配置变更集等）在用户列表的「业务职责授权」按钮里。') +
+    '</p>' +
   '</div>';
 }
 
@@ -1586,8 +1597,14 @@ async function _renderGovernanceDutyBlock(userId, displayName) {
   var listRes = await window.api.governance.listDuties(userId).catch(function() { return null; });
   var grants = (listRes && listRes.ok !== false && Array.isArray(listRes.data)) ? listRes.data : [];
   var live = grants.filter(function(g) { return !g.revoked_at; });
-  var batchRes = await window.api.batchLineage.list({ limit: 200 }).catch(function() { return null; });
-  var batchRows = (batchRes && batchRes.ok !== false && batchRes.data)
+  // V6.7 J42：这条 IPC 要的是**工艺码字符串**（`batchLineage:list` 的 schema 是
+  // `z.string().optional()`），此前传的是 `{ limit: 200 }` ⇒ 服务端一律回「参数 不合法」，
+  // 而调用处 `.catch` 成 null、非 ok 也当空数组 ⇒ **生产批次下拉恒空、还不报错**。
+  // 后果：PRODUCTION_BATCH 这一类职责（建任务冻结权威证据快照要的那条）在界面上仍然授不出去。
+  // 传 undefined = 全部有权限的批次；失败要如实说，而不是装作"没有批次"。
+  var batchRes = await window.api.batchLineage.list().catch(function(e) { return { ok: false, errorMsg: String(e && e.message || e) }; });
+  var batchListFailed = !batchRes || batchRes.ok === false;
+  var batchRows = (!batchListFailed && batchRes.data)
     ? (Array.isArray(batchRes.data) ? batchRes.data : (batchRes.data.rows || batchRes.data.items || []))
     : [];
   var batchOptions = batchRows.map(function(b) {
@@ -1633,6 +1650,13 @@ async function _renderGovernanceDutyBlock(userId, displayName) {
     // （如模型验证是 training:<训练收据号>），给输入框并在 placeholder 里写清格式。
     '<div id="dutyGrantBatchWrap">' +
       gwField({ label: t('生产批次'), control: gwSelect({ id: 'dutyGrantBatch', placeholder: t('请选择生产批次'), options: batchOptions }) }) +
+      (batchListFailed
+        ? '<p style="color:var(--danger);font-size:calc(11px * var(--font-scale));margin:0 0 8px">' +
+          escapeHtml(t('生产批次读取失败：') + gwApiErr(batchRes, t('未知错误'))) + '</p>'
+        : (batchOptions.length === 0
+          ? '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:0 0 8px">' +
+            escapeHtml(t('当前没有可授权的生产批次（先在数据接入里确认批次）。')) + '</p>'
+          : '')) +
     '</div>' +
     '<div id="dutyGrantIdWrap" style="display:none">' +
       gwField({ label: t('资源标识'), control: '<input class="form-input" id="dutyGrantResourceId" placeholder="' + escapeHtml(t('如模型验证填 training:<训练收据号>')) + '">' }) +
@@ -1689,14 +1713,14 @@ window._doGrantDuty = async function(userId, displayName) {
   });
   if (!res || res.ok === false) { showToast(t('业务职责授权失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(t('已授予业务职责'), 'success');
-  window.settingsManageScopes(userId, displayName);
+  window.settingsManageDuties(userId, displayName);
 };
 
 window.settingsRevokeDuty = async function(grantId, userId, displayName) {
   var res = await window.api.governance.revokeDuty({ grantId: String(grantId), reason: '管理员在用户管理中回收' });
   if (!res || res.ok === false) { showToast(t('回收失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(t('已回收业务职责'), 'success');
-  window.settingsManageScopes(userId, displayName);
+  window.settingsManageDuties(userId, displayName);
 };
 
 window.settingsManageScopes = async function(id, displayName) {
@@ -1708,6 +1732,19 @@ window.settingsManageScopes = async function(id, displayName) {
     '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('关闭') + '</button>' +
     '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('settings.doGrantScope', id, displayName) + '>' + t('授予') + '</button>'
   );
+};
+
+/**
+ * V6.7 J38：业务职责授权的独立入口。
+ * 原来它只长在「生产范围授权」弹层里，而那个按钮对管理员和当前用户都不渲染——
+ * 入口不可达等于能力不存在（与 V6.4 D1、V6.7 J37 同型，只是死在更外面一层）。
+ */
+window.settingsManageDuties = async function(id, displayName) {
+  showModal(t('业务职责授权 — ') + escapeHtml(displayName), '<p style="color:var(--text-muted)">' + t('加载中…') + '</p>',
+    '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('关闭') + '</button>');
+  var body = await _renderGovernanceDutyBlock(id, displayName);
+  showModal(t('业务职责授权 — ') + escapeHtml(displayName), body,
+    '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('关闭') + '</button>');
 };
 
 window._doGrantScope = async function(userId, displayName) {
@@ -2069,6 +2106,7 @@ gwRegisterActions({
   'settings.createUser': function () { settingsCreateUser(); },
   'settings.resetPassword': function (id, username) { settingsResetPassword(id, username); },
   'settings.manageScopes': function (id, displayName) { settingsManageScopes(id, displayName); },
+  'settings.manageDuties': function (id, displayName) { window.settingsManageDuties(id, displayName); },
   'settings.doGrantScope': function (id, displayName) { window._doGrantScope(id, displayName); },
   'settings.doGrantDuty': function (id, displayName) { window._doGrantDuty(id, displayName); },
   'settings.dutyResourceTypeChanged': function () { window.settingsDutyResourceTypeChanged(); },

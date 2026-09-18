@@ -45,7 +45,7 @@ app.whenReady().then(() => {
       const candidateId = Number(db.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('m2_pc','FEEDBACK',?,?,?,'consumed','M2 Admin')").run(`feedback:${suffix}`, snapshot, sha).lastInsertRowid);
       const runId = `training-run-${suffix}`;
       const paths = { snapshot_path: `/real/ml/version_snapshots/${versionId}.json`, artifact_paths: { model_meta: '/real/ml/model_meta.json', scaler: '/real/ml/scaler.pkl', models: [`/real/ml/xgb_model_product_quality-${versionId}.pkl`] } };
-      const metrics = { status: { product_quality: { r2: 0.8 } }, version: { version_id: versionId, training_run_id: runId, sample_count: 2, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
+      const metrics = { status: { product_quality: { r2: 0.8, skill_score: 0.41, validation_available: true, validation_mode: 'group_batch' } }, version: { version_id: versionId, training_run_id: runId, sample_count: 2, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
       const validation = { receipt_type: 'dataset_validation', passed: true, dataset_sha256: sha };
       const row = {
         candidate_id: candidateId, process_code: 'm2_pc', source_type: 'LOCAL_TRAINING', training_run_id: runId,
@@ -64,7 +64,7 @@ app.whenReady().then(() => {
     assert.throws(() => registry.registerCandidate(missingRunId, actor), /training_run_id|训练配置/, '缺 training_run_id 必须阻断');
 
     // M2-2：训练指标缺少 M2 版本收据（只有 status 指标）→ fail-closed。
-    const noVersionReceipt = makeRun('no-version', 302, { training_metrics_json: JSON.stringify({ status: { product_quality: { r2: 0.8 } } }) });
+    const noVersionReceipt = makeRun('no-version', 302, { training_metrics_json: JSON.stringify({ status: { product_quality: { r2: 0.8, skill_score: 0.41, validation_available: true, validation_mode: 'group_batch' } } }) });
     assert.throws(() => registry.registerCandidate(noVersionReceipt, actor), /版本收据/, '缺 M2 版本收据必须阻断');
 
     // M2-3：版本收据 training_run_id 与作业不一致（收据被张冠李戴）→ fail-closed。

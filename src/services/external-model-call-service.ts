@@ -25,6 +25,8 @@ import { stripRealFieldNames, stripStructuralIdentifiers, scrubOutboundText, scr
 import { buildInputContext, buildKnowledgeContext, buildAnalysisOptions, buildSecurityContext, buildAnalysisHints, buildResamplingSuggestions, buildMLContextBlock, fetchRagBlocks } from './outbound/context-builders';
 import { buildOutboundEnvelope, OutboundSessionBudget, type EnvelopeResult } from './outbound/context-envelope';
 import { MAX_RESPONSE_BYTES, MAX_OUTBOUND_REQUEST_BYTES, loadRetryConfig, isRetryableHttpStatus, executeHttpAttempt, estimateTokens, pruneContextForTokenBudget, compactObject, extractExternalOnly, extractCoreOnly, sleep, TransportDiagnostic } from './outbound/http-transport';
+import { diagnoseEmptyCompletion, isBudgetExhausted } from './outbound/completion-diagnosis';
+import { isReasoningModel } from './model-config-service';
 import { buildProviderHeaders, buildProviderRequestBody } from './outbound/provider-protocol';
 import { applyLlmOutputPolicy, markAiHypothesis } from './llm-output-policy-service';
 import { getDatabase } from '../main/database';
@@ -1414,18 +1416,14 @@ export class ExternalModelCallService {
     let errorMessage: string | null = null;
     let httpStatus: number | null = null;
     let responsePreview: string | null = null;
+    /** 正文为空时的**具体**归因；为 null 才落回"解析不出结构化建议"那句通用话。 */
+    let _emptyContentDiagnosis: string | null = null;
     // 五.5 修复：本次调用是否至少落库一条建议（图谱路径 / 标准 v2 路径任一即可）。
     // 用于在"信封解析成功但零有效建议"时阻止任务静默推进到待决策（空结果）。
     let _anyRecommendationSaved = false;
-    let attemptResult: {
-      ok: boolean;
-      httpStatus: number | null;
-      responseText: string | null;
-      thrownError: Error | null;
-      isTimeout: boolean;
-      isRetryable: boolean;
-      diag: TransportDiagnostic;
-    } | null = null;
+    // 从传输层推导，不再手抄一份字段清单——抄本会在传输层加字段时悄悄落后
+    //（`completion` 这次就是这么漏的）。
+    let attemptResult: Awaited<ReturnType<typeof executeHttpAttempt>> | null = null;
     let attemptCount = 0;
 
     const finishCreatedAuditAsFailure = (result: ModelCallResult): ModelCallResult => {
@@ -1569,6 +1567,14 @@ export class ExternalModelCallService {
       responsePreview = responseText.length > 500 ? responseText.slice(0, 500) + '...' : responseText;
 
       if (attemptResult.ok) {
+        // ── 应答形态先于内容判读 ──
+        //   推理型模型（DeepSeek-V4-Pro / deepseek-reasoner / o 系）先花 completion 预算产思维链。
+        //   预算耗尽时 finish_reason='length' 而正文**恰好是空串**——与"模型答非所问"同形。
+        //   不先把这件事分出来，后面所有解析路径都会把它误诊成"格式不对"，
+        //   还会用更小的预算去"纠正重试"，每次再烧两分钟、再扣一次钱，且必然再次耗尽。
+        const _shape = attemptResult.completion;
+        const _budgetExhausted = isBudgetExhausted(_shape);
+        _emptyContentDiagnosis = diagnoseEmptyCompletion(_shape, apiMaxTokens);
         // 从 OpenAI 兼容响应中提取模型生成内容
         // DeepSeek/GPT 返回 { choices: [{ message: { content: "..." } }] }
         // v2ProtocolAdapter 需要解析的是模型输出的 JSON 文本，而非 API 外层结构
@@ -1585,7 +1591,7 @@ export class ExternalModelCallService {
         } catch { /* 解析失败则原样传给 parseResponsePayload */ }
 
         // ── Phase 9-T4 + Zod 重试接线（覆盖层，不替换现有路径）────────────
-        if (_graphModeEnabled && _graphObfCtx && contentToParse) {
+        if (_graphModeEnabled && _graphObfCtx && contentToParse && !_budgetExhausted) {
           try {
             const { createDecryptionEngine } = require('./decryption-engine') as typeof import('./decryption-engine');
             const extFieldCodes = taskDetail.process_metric_values
@@ -1607,7 +1613,8 @@ export class ExternalModelCallService {
                 const _corrBody = buildProviderRequestBody(this.config, {
                   model: apiModelName,
                   messages: _corrMsgs,
-                  maxTokens: Math.min(apiMaxTokens, 1024),
+                  // 不再压到 1024：推理型模型光思维链就要几千 token，压小＝必然再次 finish_reason='length'。
+                  maxTokens: apiMaxTokens,
                   temperature: 0.1,
                   stream: true,
                 });
@@ -2003,7 +2010,8 @@ export class ExternalModelCallService {
     // 统一降级为可重试的失败态（ANALYSIS_FAILED），并给出人话错误信息。
     if (callStatus === CallStatus.SUCCESS && !_anyRecommendationSaved) {
       callStatus = CallStatus.FAILED;
-      errorMessage = '模型已返回响应，但本次内容未能解析出任何可用的结构化建议（已自动纠正并重试仍失败）。任务不会进入待决策，请点击「重试」重新调用；若反复出现，请检查 Prompt 模板格式要求或更换模型。';
+      errorMessage = _emptyContentDiagnosis
+        || '模型已返回响应，但本次内容未能解析出任何可用的结构化建议（已自动纠正并重试仍失败）。任务不会进入待决策，请点击「重试」重新调用；若反复出现，请检查 Prompt 模板格式要求或更换模型。';
     }
     } catch (error) {
       return finishCreatedAuditAsFailure({
@@ -2531,7 +2539,10 @@ export class ExternalModelCallService {
       const body = buildProviderRequestBody(this.config, {
         model: args.apiModelName,
         messages: args.messages,
-        maxTokens: Math.min(args.apiMaxTokens, 2048), // 诊断段输出短，上限低，根治截断
+        // 诊断段正文本身短，压低上限可根治截断——但**推理型模型例外**：
+        // 它的思维链也吃这份预算，压小＝正文一个字都轮不上（J50 的同一个坑）。
+        maxTokens: isReasoningModel({ model_name: args.apiModelName })
+          ? args.apiMaxTokens : Math.min(args.apiMaxTokens, 2048),
         temperature: 0.3,
         stream: true,
       });
@@ -2564,7 +2575,11 @@ export class ExternalModelCallService {
       } catch { /* 原样使用 */ }
 
       const diag = this.parseDiagnosis(content);
-      if (!diag) return FAIL('Stage1 诊断 JSON 解析失败');
+      if (!diag) {
+        // 正文为空时"解析失败"是错的归因——先问形态（同 J50）。
+        const _shapeMsg = diagnoseEmptyCompletion(attempt.completion, args.apiMaxTokens);
+        return FAIL(_shapeMsg ? 'Stage1 诊断未产出：' + _shapeMsg : 'Stage1 诊断 JSON 解析失败');
+      }
       const diagnosisJson = JSON.stringify(diag);
 
       // 语料采集（云端）：call_stage='diagnosis'
@@ -2713,7 +2728,9 @@ export class ExternalModelCallService {
         const body = buildProviderRequestBody(this.config, {
           model: args.apiModelName,
           messages: roundMessages,
-          maxTokens: Math.min(args.apiMaxTokens, 1024),
+          // 同上：工具请求体量小，但推理型模型的思维链不小。
+          maxTokens: isReasoningModel({ model_name: args.apiModelName })
+            ? args.apiMaxTokens : Math.min(args.apiMaxTokens, 1024),
           temperature: 0.2,
           stream: true,
         });

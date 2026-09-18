@@ -301,6 +301,8 @@ export class TaskContextBuilder {
             field_code: m.field_code,
             field_name: m.field_name,
             value: m.value_number ?? m.value_text ?? null,
+            // V6.7 J49：窗口标准差随均值一起出，运行时特征提取据此产出 `{field}__std`。
+            fluctuation_value: m.fluctuation_value ?? null,
             unit: m.unit,
             is_external_send: m.is_external_send,
             // P0-C：计量元数据摘要
@@ -317,6 +319,7 @@ export class TaskContextBuilder {
         result_code: r.result_code,
         result_name: r.result_name,
         current_value: r.current_value_number ?? r.current_value_text,
+        fluctuation_value: r.fluctuation_value ?? null,
         target_value: r.target_value_number ?? r.target_value_text,
         deviation_value: r.deviation_value,
         // 无量纲偏差比（当前/目标 - 1）：保留相对偏离信息，不暴露绝对量级
@@ -332,6 +335,7 @@ export class TaskContextBuilder {
         current_value: p.current_value_number ?? p.current_value_text,
         target_value: p.target_value_number ?? p.target_value_text,
         actual_value: p.actual_value_number ?? p.actual_value_text,
+        fluctuation_value: p.fluctuation_value ?? null,
         deviation_value: p.deviation_value,
         // 无量纲偏差比（实际优先，否则当前；相对目标）
         target_deviation_ratio: deviationRatio(

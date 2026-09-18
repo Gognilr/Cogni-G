@@ -54,10 +54,24 @@ export type ModelConnectionDiagnosticResult = {
   recommended_timeout_ms: number;
 };
 
-export function recommendedProviderTimeoutMs(provider: Pick<ModelProviderConfig, 'provider_type' | 'vendor' | 'model_name'>): number {
+/**
+ * 是不是"先想后说"的推理型模型。
+ *
+ * 这类模型把 completion 预算先花在思维链上（应答里的 `delta.reasoning_content`），
+ * 预算不够时 `finish_reason='length'` 而正文是空串——症状与"模型答非所问"完全同形。
+ * 2026-09-18 实测 `deepseek-v4-pro` 就是推理型（同一道工艺题光思维链就 5746 token），
+ * 但旧正则只认 reason/r1/o1/o3，把它漏了：超时按 vendor 兜住了，输出预算没人兜。
+ * ⚠ 名单必然滞后于厂商发版，所以它只用来定**默认值**；真正的判据是运行时
+ * 观测到的 `reasoning_content`（见 `http-transport.ts` 的 CompletionShape）。
+ */
+export function isReasoningModel(provider: Pick<ModelProviderConfig, 'model_name'>): boolean {
   const model = String(provider.model_name || '').toLowerCase();
+  return /reason|\br1\b|(^|[-_])o[13](?:[-_]|$)|deepseek-v4/.test(model);
+}
+
+export function recommendedProviderTimeoutMs(provider: Pick<ModelProviderConfig, 'provider_type' | 'vendor' | 'model_name'>): number {
   const vendor = String(provider.vendor || '').toLowerCase();
-  if (/reason|\br1\b|(^|[-_])o[13](?:[-_]|$)/.test(model)) return 300000;
+  if (isReasoningModel(provider)) return 300000;
   if (provider.provider_type === 'local') return 120000;
   if (vendor === 'anthropic' || vendor === 'deepseek') return 180000;
   return 90000;
@@ -215,7 +229,8 @@ export const PRESET_PROVIDERS: Omit<ModelProviderConfig, 'id' | 'api_key' | 'cre
     endpoint_url: 'https://api.deepseek.com/chat/completions',
     model_name: 'deepseek-v4-pro',
     temperature: 0.7,
-    max_tokens: 4096,
+    // 推理型：思维链先吃预算，4096 会让正文一个字都轮不上（2026-09-18 首客实测）。
+    max_tokens: 16384,
     input_token_limit: 65536,
     top_p: 0.9,
     frequency_penalty: 0,
@@ -232,7 +247,8 @@ export const PRESET_PROVIDERS: Omit<ModelProviderConfig, 'id' | 'api_key' | 'cre
     endpoint_url: 'https://api.deepseek.com/chat/completions',
     model_name: 'deepseek-v4-flash', // 轻量快速版，适合高并发低延迟场景
     temperature: 0.7,
-    max_tokens: 4096,
+    // 推理型：思维链先吃预算，4096 会让正文一个字都轮不上（2026-09-18 首客实测）。
+    max_tokens: 16384,
     input_token_limit: 65536,
     top_p: 0.9,
     frequency_penalty: 0,
@@ -249,7 +265,8 @@ export const PRESET_PROVIDERS: Omit<ModelProviderConfig, 'id' | 'api_key' | 'cre
     endpoint_url: 'https://api.deepseek.com/chat/completions',
     model_name: 'deepseek-reasoner', // 思维链推理模型
     temperature: 0.7,
-    max_tokens: 4096,
+    // 推理型：思维链先吃预算，4096 会让正文一个字都轮不上（2026-09-18 首客实测）。
+    max_tokens: 16384,
     input_token_limit: 65536,
     top_p: 0.9,
     frequency_penalty: 0,
@@ -367,6 +384,13 @@ export class ModelConfigService {
             // 新版模型（v4-pro/v4-flash）只在官方原生端点注册，/v1 兼容层返回 404
             if (updated.endpoint_url === 'https://api.deepseek.com/v1/chat/completions') {
               updated = { ...updated, endpoint_url: 'https://api.deepseek.com/chat/completions' };
+              needsSave = true;
+            }
+            // max_tokens 迁移：旧预置 4096 对推理型模型不够用——思维链先吃预算，
+            // 耗尽时 finish_reason='length'、正文空串，产品从前把它误报成"解析不出建议"。
+            // 只抬旧预置值本身，动过这个数的配置一律不碰（那是使用者自己的选择）。
+            if (isReasoningModel(updated) && updated.max_tokens === 4096) {
+              updated = { ...updated, max_tokens: 16384 };
               needsSave = true;
             }
             return updated;

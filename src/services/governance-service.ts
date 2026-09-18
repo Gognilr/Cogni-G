@@ -166,6 +166,24 @@ export class GovernanceService {
     if (!user || user.is_active !== 1) throw new GovernanceError('GOV_INVALID_USER', '被授权用户不存在或已停用');
     const id = randomUUID();
     const scope = request.scope || {};
+    // V6.7 J38：同一条授权重复授予会撞唯一索引 ux_governance_acl_active，
+    // 而那句 SQLite 原话（UNIQUE constraint failed: index …）此前被原样甩到界面上
+    // （装机实测原话）。重复授予不是故障，是「已经有了」——先查一次，用人话说清楚。
+    const duplicate = db.prepare(
+      "SELECT id FROM governance_acl_grants"
+      + " WHERE user_id=? AND business_duty=? AND action=? AND resource_type=? AND resource_id=?"
+      + " AND COALESCE(site_code,'')=COALESCE(?,'') AND COALESCE(plant_code,'')=COALESCE(?,'')"
+      + " AND COALESCE(process_code,'')=COALESCE(?,'') AND COALESCE(batch_id,'')=COALESCE(?,'')"
+      + " AND revoked_at IS NULL",
+    ).get(
+      granteeUserId, duty, request.action, request.resource_type, resourceId,
+      normalized(scope.site_code), normalized(scope.plant_code),
+      normalized(scope.process_code), normalized(scope.batch_id),
+    ) as { id: string } | undefined;
+    if (duplicate) {
+      throw new GovernanceError('GOV_GRANT_DUPLICATE',
+        '该用户已经有这条业务职责授权（同一资源、同一动作、同一作用域），无需重复授予');
+    }
     db.transaction(() => {
       db.prepare(`INSERT INTO governance_acl_grants
         (id,user_id,business_duty,action,resource_type,resource_id,site_code,plant_code,process_code,batch_id,granted_by_user_id,granted_at)
@@ -235,8 +253,26 @@ export class GovernanceService {
       return row;
     }
     if (resourceType === 'MODEL_VALIDATION') {
+      // V6.7 J38：这个资源类型有**两种标识形态**，因为注册前后指的根本不是同一个东西：
+      //   · `training:<训练收据 id>` —— 注册候选（CREATE）时模型还不存在，被授权的对象是那份训练收据，
+      //     model-registry-service.registerCandidate 断言的正是这个形态；
+      //   · `<注册表行 id>` —— 验证 / 批准 / 激活时模型已经在注册表里。
+      // 此前只认后者，于是**注册要的那条权限在产品里根本授不出去**：管理员在设置页照着
+      // 提示填 training:9，界面回的是「模型不存在」（装机复验实测原话）。
+      // ⚠ 夹具没照出来是因为它用 resource_id:'*' 且自带 scope 直接调 grantAccess——
+      // 那是产品的授权入口**产不出**的形状（反事实夹具），门因此一直绿。
+      const trainingMatch = /^training:([1-9][0-9]*)$/.exec(id);
+      if (trainingMatch) {
+        const row = db.prepare('SELECT process_code FROM model_training_runs WHERE id=?')
+          .get(Number(trainingMatch[1])) as GovernanceScope | undefined;
+        if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '训练收据不存在');
+        return row;
+      }
       const numericId = Number(id);
-      if (!Number.isSafeInteger(numericId) || numericId <= 0) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '模型不存在');
+      if (!Number.isSafeInteger(numericId) || numericId <= 0) {
+        throw new GovernanceError('GOV_RESOURCE_NOT_FOUND',
+          '模型验证资源标识只接受两种形态：注册前用 training:<训练收据 id>，注册后用模型注册表行 id');
+      }
       const row = db.prepare('SELECT process_code FROM ml_model_registry WHERE id=?').get(numericId) as GovernanceScope | undefined;
       if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '模型不存在');
       return row;

@@ -24,7 +24,7 @@ const RETIRED_PRELOAD_HANDLER_CHANNELS = Object.freeze([
   'pack:exportDemoPack', 'labReport:parseFile', 'modelRegistry:rollback', 'modelRegistry:getCard', 'modelRegistry:releaseGate',
   'model:getConfig', 'model:getProvider', 'model:getActiveConfig', 'cdp:import', 'cdp:verify',
   'dpo:listPairs', 'finetune:getProviderInfo', 'rag:distillRule', 'rag:retrieve', 'fewShot:retrieve', 'fewShot:validate',
-  'local:clearHealthCache', 'plantCalendar:coordinate', 'predictionObservation:coverage',
+  'local:clearHealthCache', 'plantCalendar:coordinate',
   'process:saveDeviceAreas', 'process:saveProcessStages', 'process:saveProcessUnits', 'process:saveMetricValues',
   'process:saveStageResultValues', 'process:saveProductResultValues', 'process:listFieldTemplates',
   'process:checkFieldDesensitization', 'process:saveEvent', 'process:listEvents', 'process:deleteEvent',
@@ -44,9 +44,11 @@ const RETIRED_PRELOAD_HANDLER_CHANNELS = Object.freeze([
   'ml:predict', 'ml:admitCandidates', 'reconciliation:approveModel', 'cdp:listExports',
   'settingsControl:setDpBudgetLimit', 'settingsControl:migrateSecrets', 'settingsControl:rotateSecrets',
   'econ:recordResultLayer', 'econ:listResultLayers', 'econ:marginalImpactDistribution',
-  'modelRegistry:registerCandidate', 'modelQualification:latest', 'modelChampion:evaluate',
+  'modelQualification:latest', 'modelChampion:evaluate',
   'modelChampion:promote', 'modelChampion:rollback', 'modelChampion:autoRollback',
-  'productionEvidence:snapshot', 'predictionObservation:recordPrediction', 'predictionObservation:recordActual',
+  'productionEvidence:snapshot',
+  // V6.7 J41：recordPrediction / recordActual 重新桥回 renderer（模型门的预测台账在用），
+  // 不再属于"已从 preload 退役"的后端专用通道。
   'predictionObservation:get', 'causalAttribution:attribute', 'causalAttribution:list',
   'manifest:get', 'manifest:compare', 'integrity:scanOrphans', 'integrity:refreshRepairMode',
   'runtime:listProfiles', 'runtime:switchMode', 'provenance:record', 'provenance:recordTransformation',

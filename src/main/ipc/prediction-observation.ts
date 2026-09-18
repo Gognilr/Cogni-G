@@ -34,6 +34,15 @@ export function registerPredictionObservationHandlers(ctx: IpcContext): void {
     try { const { id, capabilityToken: _token, ...input } = parsed.data; return ipcOk(predictionObservationService.recordActual(id, input, actor())); } catch (e) { return ipcErr('ACTUAL_RECORD_FAILED', (e as Error).message); }
   });
   ipcMain.handle('predictionObservation:get', (_e, raw: unknown) => { const parsed = parseIpcInput(z.object({ id: Id }), raw); if (!parsed.ok) return parsed.result; try { ctx.requireAuth(); ctx.assertEntityAccess('prediction_observation', parsed.data.id, 'read'); return ipcOk(predictionObservationService.get(parsed.data.id)); } catch (e) { return ipcErr('PREDICTION_READ_FAILED', (e as Error).message); } });
+  // V6.7 J41：按模型列台账。界面要能看见"哪几条还没回填实绩"，
+  // 否则预测→实绩这条闭环在产品里只有写、没有看。
+  ipcMain.handle('predictionObservation:listByModel', (_e, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({ model_registry_id: z.number().int().positive(), limit: z.number().int().positive().max(200).optional() }), raw);
+    if (!parsed.ok) return parsed.result;
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try { return ipcOk(predictionObservationService.listByModel(parsed.data.model_registry_id, parsed.data.limit)); }
+    catch (e) { return ipcErr('PREDICTION_LIST_FAILED', (e as Error).message); }
+  });
   ipcMain.handle('predictionObservation:coverage', (_e, raw: unknown) => { const parsed = parseIpcInput(z.object({ model_registry_id: z.number().int().positive(), target_field_code: Id.optional() }), raw); if (!parsed.ok) return parsed.result; try { return ipcOk(predictionObservationService.coverage(parsed.data.model_registry_id, parsed.data.target_field_code)); } catch (e) { return ipcErr('PREDICTION_COVERAGE_FAILED', (e as Error).message); } });
   ipcMain.handle('predictionObservation:summaryForTask', (_e, raw: unknown) => {
     const parsed = parseIpcInput(z.object({ task_id: z.number().int().positive() }), raw); if (!parsed.ok) return parsed.result;

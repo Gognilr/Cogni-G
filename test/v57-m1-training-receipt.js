@@ -41,7 +41,7 @@ app.whenReady().then(() => {
       const candidateId = Number(db.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('m1_pc','FEEDBACK',?,?,?,'consumed','M1 Admin')").run(`feedback:${suffix}`, snapshot, sha).lastInsertRowid);
       const runId = `training-run-${suffix}`;
       const paths = { snapshot_path: `/real/ml/version_snapshots/${versionId}.json`, artifact_paths: { model_meta: '/real/ml/model_meta.json', scaler: '/real/ml/scaler.pkl', models: [`/real/ml/model-${versionId}.pkl`] } };
-      const metrics = { status: { yield: { r2: 0.9 } }, version: { version_id: versionId, training_run_id: runId, sample_count: 1, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
+      const metrics = { status: { yield: { r2: 0.9, skill_score: 0.55, validation_available: true, validation_mode: 'group_batch' } }, version: { version_id: versionId, training_run_id: runId, sample_count: 1, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
       const validation = { receipt_type: 'dataset_validation', passed: true, dataset_sha256: sha };
       const row = {
         candidate_id: candidateId, process_code: 'm1_pc', source_type: 'LOCAL_TRAINING', training_run_id: runId,

@@ -82,7 +82,7 @@ app.whenReady().then(() => {
       ).run(processCode, `feedback:${suffix}`, snapshot, dsha).lastInsertRowid);
       const runId = `s5-run-${suffix}`;
       const paths = { snapshot_path: `/real/s5/${versionId}.json`, artifact_paths: { model_meta: '/real/s5/meta.json', scaler: '/real/s5/scaler.pkl', models: [`/real/s5/model-${versionId}.pkl`] } };
-      const metrics = { status: { quality: { r2: 0.94 } }, version: { version_id: versionId, training_run_id: runId, sample_count: 100, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
+      const metrics = { status: { quality: { r2: 0.94, validation_available: true, validation_mode: 'kfold_random', skill_score: 0.9 } }, version: { version_id: versionId, training_run_id: runId, sample_count: 100, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
       const validation = { passed: true, dataset_sha256: dsha };
       return Number(db.prepare(`INSERT INTO model_training_runs
         (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name)

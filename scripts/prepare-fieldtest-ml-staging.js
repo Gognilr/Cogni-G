@@ -44,10 +44,32 @@ const sidecarExe = path.join(sidecarDir, exeName);
 if (!fs.existsSync(sidecarExe)) fail(`未找到冻结产物：${sidecarExe}`);
 if (!fs.existsSync(modelsDir)) fail(`未找到模型目录：${modelsDir}`);
 
-// 冻结产物比 server.py 旧 = 打进去的是过时的 ML 服务，而**打包态没有源码回退**。
-const serverPy = path.join(ROOT, 'ml', 'server.py');
-if (fs.statSync(serverPy).mtimeMs > fs.statSync(sidecarExe).mtimeMs) {
-  fail(`${sidecarExe} 比 ml/server.py 旧，先重新冻结（ml_server.spec）再打包`);
+// 冻结产物比**任何一份 Python 源码**旧 = 打进去的是过时的 ML 服务，而打包态没有源码回退。
+//
+// V6.7 J39 实测：原来这道闸只比 `ml/server.py`，而训练逻辑住在 `ml/engines/training.py`。
+// J36 改的是后者（版本条目回传工件清单），server.py 一个字没动 ⇒ 闸门放行，
+// 装机跑出来的训练收据**没有工件清单**，注册闸如实报「训练收据缺少可验证的目标指标」——
+// 症状指向收据，根因是侧车过时，中间隔着一整条链，极难归因。
+// 改为扫 `ml/` 下全部 .py（跳过 dist/、venv/、__pycache__），取最新 mtime 比。
+function newestPythonSource(dir, acc = { path: null, mtimeMs: 0 }) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'dist' || entry.name === '__pycache__' || entry.name.startsWith('.')) continue;
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (fs.existsSync(path.join(abs, 'pyvenv.cfg'))) continue;   // venv 不是源码
+      newestPythonSource(abs, acc);
+    } else if (entry.name.endsWith('.py')) {
+      const { mtimeMs } = fs.statSync(abs);
+      if (mtimeMs > acc.mtimeMs) { acc.mtimeMs = mtimeMs; acc.path = abs; }
+    }
+  }
+  return acc;
+}
+const newestPy = newestPythonSource(path.join(ROOT, 'ml'));
+const sidecarMtime = fs.statSync(sidecarExe).mtimeMs;
+if (newestPy.path && newestPy.mtimeMs > sidecarMtime) {
+  fail(`${sidecarExe} 比 ${path.relative(ROOT, newestPy.path)} 旧，先重新冻结（ml_server.spec）再打包`
+    + '——打包态没有源码回退，过时侧车会让训练收据缺工件清单，注册闸只会报"收据缺指标"，看不出真因');
 }
 
 const stagedSidecar = path.join(staging, 'ml_server');

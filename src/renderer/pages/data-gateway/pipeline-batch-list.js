@@ -236,6 +236,20 @@
   }
 
   // ── 详情面板：card() 六区证据摘要，无裸 JSON ─────────────────────────────
+  /** 取批次卡并缓存；展开详情与创建任务两条入口都必须经它（J46）。 */
+  function _ensureCard(batchId) {
+    if (_cardCache[batchId]) return;
+    _cardLoading = batchId;
+    window.api.batchLineage.card(batchId).then(function (r) {
+      _cardLoading = null;
+      if (r && r.ok && r.data) _cardCache[batchId] = r.data;
+      if (_expandedId === batchId) _paint();
+    }).catch(function () {
+      _cardLoading = null;
+      if (_expandedId === batchId) _paint();
+    });
+  }
+
   function _detailPanelHtml(row) {
     if (_cardLoading === row.id) {
       return '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('正在读取批次证据…')) + '</div>';
@@ -316,6 +330,11 @@
     _expandedId = batchId;
     _taskComposer = { batchId: batchId, loading: true, preview: null, users: [], error: '', result: null, busy: false };
     _paint();
+    // V6.7 J46：任务创建表单画在**批次详情面板内部**，而详情面板拿不到批次卡就整段
+    // 早退成「读取批次证据失败，请重新展开重试。」。此前只有 bl.toggleDetail 会去取卡，
+    // 从流水线「创建分析任务」（ps.openTaskComposer → 本函数）进来的那条路径没取，
+    // 于是点完只看到那句错误，表单根本不出现——**首客建不出任何分析任务**。
+    _ensureCard(batchId);
     Promise.all([
       window.api.task.previewFromProductionBatch({ batch_id: batchId }),
       window.api.batchLineage.listAssignableUsers(batchId)
@@ -414,16 +433,7 @@
       _expandedId = batchId;
       _continueId = null;
       _paint();
-      if (_cardCache[batchId]) return;
-      _cardLoading = batchId;
-      window.api.batchLineage.card(batchId).then(function (r) {
-        _cardLoading = null;
-        if (r && r.ok && r.data) _cardCache[batchId] = r.data;
-        if (_expandedId === batchId) _paint();
-      }).catch(function () {
-        _cardLoading = null;
-        if (_expandedId === batchId) _paint();
-      });
+      _ensureCard(batchId);
     },
 
     'bl.continue': function (batchId) {

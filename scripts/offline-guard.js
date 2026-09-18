@@ -79,7 +79,10 @@ const BANNED_IMPORT_PATTERNS = [
 // C. 工业系统专名 + 网络/连接语境关键词共现检测
 // ---------------------------------------------------------------------------
 const INDUSTRIAL_SYSTEM_NAMES = /\b(DCS|PLC|SCADA|Historian|LIMS|MES|ERP)\b/;
-const NETWORK_CONTEXT_RE = /(connect|connection|client|adapter|socket|endpoint|subscribe|subscription|poll(?:ing)?|realtime|real-time|写回|回写|订阅|轮询|采集|在线连接|连接到|接入)/i;
+// ⚠「数据接入」是产品里那个页面的名字（Data Onboarding），不是"接入工业系统"。
+//   UI 文案里「由『数据接入 → 导入流水线』导入 LIMS 文件产生」说的恰恰是**不连接**——
+//   靠导入本地导出文件拿数据。后行断言只排除这一个专名，其余「接入」照旧命中。
+const NETWORK_CONTEXT_RE = /(connect|connection|client|adapter|socket|endpoint|subscribe|subscription|poll(?:ing)?|realtime|real-time|写回|回写|订阅|轮询|采集|在线连接|连接到|(?<!数据)接入)/i;
 // 否定/声明性上下文：本系统"不接入/不连接/禁止/永久禁止/零残留/不存在" XX ——这是在申明红线，
 // 不是在实现连接，必须排除，否则本文件、CLAUDE.md 摘录、测试用例文档字符串会自我误报。
 const NEGATION_RE = /(不接入|不连接|不得连接|禁止|永久禁止|零残留|不存在|勿|禁用|不允许|不做|red\s*line|redline|红线)/i;

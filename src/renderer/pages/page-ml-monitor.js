@@ -4577,20 +4577,67 @@ function _buildModelGovernanceTabHtml() {
 function _mlRegistryStatusOk(status) { return status === 'approved' || status === 'active'; }
 function _mlGovernanceStatusLabel(status) { return ({ candidate: t('候选'), validated: t('技术验证完成'), approved: t('已人工批准'), active: t('当前正式版本'), retired: t('已退役') })[status] || String(status || '-'); }
 
+/**
+ * V6.7 J38：训练收据 → 候选模型的**起点**。
+ * 此前这一步在界面上根本不存在：registerCandidate 的 IPC 在、服务层在，
+ * 但 preload 没桥、渲染层没调用方、训练完成也没人自动注册，于是注册表永远是空的，
+ * 下面那张"模型资格与晋级流水线"永远显示"暂无已注册训练模型"——
+ * 而空表的文案还写着"完成训练收据后，模型会在此处进入候选…"，等于指了一条不存在的路。
+ */
+function _mlReceiptRow(row) {
+  var registered = row.registered_model_id != null;
+  var right = registered
+    ? '<span class="tag tag-draft">' + escapeHtml(t('已注册') + '：#' + row.registered_model_id + '（' + _mlGovernanceStatusLabel(row.registered_status) + '）') + '</span>'
+    : row.registrable
+      ? '<button class="btn btn-primary btn-xs" ' + gwAction('ml.registerCandidate', row.id) + '>' + t('注册为候选模型') + '</button>'
+      : '<span class="tag tag-warning">' + escapeHtml(t('不可注册')) + '</span>';
+  var reason = (!registered && row.blocked_reason)
+    ? '<div style="margin-top:6px;color:var(--danger);font-size:calc(11px * var(--font-scale))">' + escapeHtml(t('注册闸：') + row.blocked_reason) + '</div>'
+    : '';
+  return '<div style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;margin-bottom:8px">' +
+    '<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">' +
+      '<div><b class="mono">' + escapeHtml(row.training_run_id || ('#' + row.id)) + '</b>' +
+        '<div style="margin-top:4px;color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' +
+          escapeHtml(t('工艺：') + (row.process_code || '-') + ' · ' + t('收据状态：') + row.status
+            + ' · ' + (row.created_at || '').slice(0, 16)) +
+        '</div>' +
+      '</div>' + right +
+    '</div>' + reason +
+  '</div>';
+}
+
+window.mlRegisterCandidate = async function(trainingRunEvidenceId) {
+  var res = await window.api.modelRegistry.registerCandidate(parseInt(trainingRunEvidenceId, 10));
+  if (!res || !res.ok) { showToast((res && res.errorMsg) || t('注册候选模型失败'), 'error'); return; }
+  showToast(t('训练收据已注册为候选模型'), 'success');
+  mlRefreshModelGovernance();
+};
+
 window.mlRefreshModelGovernance = async function() {
   var el = document.getElementById('mlGovernanceList');
   if (!el) return;
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
   try {
-    var registryRes = await window.api.modelRegistry.list(_mlCurrentProcessCode || undefined);
+    var receiptsRes = await window.api.modelRegistry.listTrainingReceipts({ processCode: _mlCurrentProcessCode || undefined, limit: 10 });
+    var receipts = (receiptsRes && receiptsRes.ok && Array.isArray(receiptsRes.data)) ? receiptsRes.data : [];
+    var receiptsHtml = '<section style="margin-bottom:16px">' +
+      '<h4 style="margin:0 0 8px;font-size:calc(13px * var(--font-scale))">' + t('训练收据（注册入口）') + '</h4>' +
+      (receipts.length
+        ? receipts.map(_mlReceiptRow).join('')
+        : '<p style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('当前工艺还没有训练收据。先完成一次正式训练，收据会出现在这里并可注册为候选模型。') + '</p>') +
+      ((receiptsRes && !receiptsRes.ok)
+        ? '<p style="color:var(--danger);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('训练收据读取失败：') + ((receiptsRes && receiptsRes.errorMsg) || '')) + '</p>'
+        : '') +
+    '</section>';
+        var registryRes = await window.api.modelRegistry.list(_mlCurrentProcessCode || undefined);
     if (!registryRes || !registryRes.ok) throw new Error((registryRes && registryRes.errorMsg) || t('读取模型注册表失败'));
     var rows = Array.isArray(registryRes.data) ? registryRes.data : [];
     var qualificationRes = rows.length ? await window.api.modelQualification.listLatest(rows.map(function(row) { return row.id; })) : { ok: true, data: {} };
     if (!qualificationRes || !qualificationRes.ok) throw new Error((qualificationRes && qualificationRes.errorMsg) || t('读取资格记录失败'));
     var qualifications = qualificationRes.data || {};
     _mlGovernanceRows = rows;
-    if (!rows.length) { el.innerHTML = '<div class="empty-state" style="padding:24px"><p>' + t('当前工艺暂无已注册训练模型') + '</p><p style="color:var(--text-muted)">' + t('完成训练收据后，模型会在此处进入候选、验证、审批和激活流程。') + '</p></div>'; return; }
-    el.innerHTML = rows.map(function(row) {
+    if (!rows.length) { el.innerHTML = receiptsHtml + '<div class="empty-state" style="padding:24px"><p>' + t('当前工艺暂无已注册训练模型') + '</p><p style="color:var(--text-muted)">' + t('把上面的训练收据注册为候选模型后，它会在此处进入验证、审批和激活流程。') + '</p></div>'; return; }
+    el.innerHTML = receiptsHtml + rows.map(function(row) {
       var q = qualifications[row.id] || null;
       var gates = q && q.gate_results ? q.gate_results : {};
       var qualified = !!(q && q.qualification_status === 'QUALIFIED');
@@ -4607,13 +4654,15 @@ window.mlRefreshModelGovernance = async function() {
         _mlGovernanceGate('正式资格 Qualified', qualified, q ? q.qualification_status : t('尚未评估')),
         _mlGovernanceGate('注册表批准或激活', registryOk, _mlGovernanceStatusLabel(row.status)),
       ].join('');
-      var actions = '<button class="btn btn-outline btn-xs" ' + gwAction('ml.startQualification', row.id) + '>' + t('发起资格评估') + '</button>';
+      var actions = '<button class="btn btn-outline btn-xs" ' + gwAction('ml.freezeThresholds', row.id) + '>' + t('预声明门槛') + '</button>';
+      actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.startQualification', row.id) + '>' + t('发起资格评估') + '</button>';
       if (row.status === 'candidate') actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.registryValidate', row.id) + '>' + t('标记技术验证') + '</button>';
       if (row.status === 'validated') actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.registryApprove', row.id) + '>' + t('申请人工批准') + '</button>';
       if (row.status === 'approved') actions += '<button class="btn btn-primary btn-xs" ' + gwAction('ml.registryActivate', row.id) + '>' + t('激活正式版本') + '</button>';
       actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.showModelCard', row.id) + '>' + t('查看模型卡') + '</button>';
       actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.recordValidationRun', row.id, row.process_code) + '>' + t('登记验证记录') + '</button>';
       actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.listValidationRuns', row.id) + '>' + t('查看验证记录') + '</button>';
+      actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.predictionLedger', row.id) + '>' + t('预测台账') + '</button>';
       return '<section style="border:1px solid var(--border);border-radius:var(--radius-md);padding:14px;margin-bottom:12px">' +
         '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><b class="mono">' + escapeHtml(row.model_version || ('#' + row.id)) + '</b><div style="margin-top:4px;color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺：')) + escapeHtml(row.process_code || '-') + ' · ' + escapeHtml(t('注册状态：')) + escapeHtml(_mlGovernanceStatusLabel(row.status)) + '</div></div>' + productionStatusBadge(productionStatus, formalOk ? t('允许进入正式建议链') : t('尚未满足正式建议模型门')) + '</div>' +
         '<ol style="columns:2;min-width:280px;margin:12px 0;padding-left:18px;font-size:calc(12px * var(--font-scale))">' + gateRows + '</ol><div style="display:flex;gap:8px;flex-wrap:wrap">' + actions + '</div></section>';
@@ -4621,16 +4670,222 @@ window.mlRefreshModelGovernance = async function() {
   } catch (e) { el.innerHTML = '<div class="empty-state" style="padding:20px"><p>' + escapeHtml(t('模型治理加载失败：') + (e.message || '')) + '</p></div>'; }
 };
 
-function _mlQualificationTemplate() {
-  var gate = { passed: false, evidence_reference: '' };
-  return JSON.stringify({ data_gate: gate, time_holdout: gate, batch_holdout: gate, ood: gate, engineering_tolerance: gate, shadow: gate,
+/**
+ * V6.7 J40：模板要**预填服务端已知的事实**，不能让人猜。
+ *
+ * 判据是服务端定的：data_gate 的证据索引必须等于该模型训练收据的 dataset_sha256；
+ * 五个验证门的证据索引必须命中已登记的验证记录（model_validation_runs.dataset_snapshot_id）。
+ * 这两样产品自己都知道，此前模板却给一串空字符串——照着提交必然六门全灭，
+ * 而界面只说「缺少证据索引」，不说该填什么。
+ *
+ * readiness_criteria / readiness_evidence 保留是因为 IPC 契约仍要求这两段，但**服务端一律不采信**：
+ * 门槛只认冻结配置（见「预声明门槛」按钮），证据一律从库里现算。模板里直接写清楚这件事。
+ */
+function _mlQualificationTemplate(datasetSha256) {
+  var gate = { passed: true, evidence_reference: String(datasetSha256 || '') };
+  return JSON.stringify({
+    _说明: '证据索引已按该模型的训练数据集哈希预填；五个验证门要求先用「登记验证记录」把对应验证登记进来（快照哈希填同一个值）。门槛来自「预声明门槛」冻结的配置，下面两段不会被服务端采信。',
+    data_gate: gate, time_holdout: gate, batch_holdout: gate, ood: gate, engineering_tolerance: gate, shadow: gate,
     readiness_criteria: { min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1, min_operating_domains: 1, min_verified_labels_per_target: 1, engineering_tolerance_by_target: { target_field_code: 1 }, max_ood_rate: 0.1 },
     readiness_evidence: { real_independent_production_data: false, independent_batch_count: 0, time_span_days: 0, raw_material_domain_count: 0, operating_domain_count: 0, verified_labels_by_target: { target_field_code: 0 }, observed_ood_rate: 1 } }, null, 2);
 }
 
+/** 从已加载的注册表行里取该模型的训练数据集哈希（服务端事实，不是界面自己算的）。 */
+function _mlModelRow(modelId) {
+  var rows = _mlGovernanceRows || [];
+  for (var i = 0; i < rows.length; i += 1) {
+    if (String(rows[i].id) === String(modelId)) return rows[i];
+  }
+  return null;
+}
+
+/**
+ * V6.7 J40：预声明并冻结 readiness 门槛。
+ * 资格判定只认服务端冻结的这组阈值——此前这张表全仓库只有种子工厂写过，
+ * 于是真实客户环境里资格永远停在「缺少服务端冻结 ML readiness 配置」。
+ */
+window.mlFreezeThresholds = async function(modelId) {
+  var current = null;
+  try {
+    var cur = await window.api.modelQualification.activeThresholds(parseInt(modelId, 10));
+    current = (cur && cur.ok) ? cur.data : null;
+  } catch (_) { current = null; }
+  var thresholds = (current && current.thresholds) ? current.thresholds : null;
+  var template = JSON.stringify(thresholds ? {
+    reason: '',
+    target_fields: thresholds.target_fields || [],
+    min_independent_batches: thresholds.min_independent_batches,
+    min_time_span_days: thresholds.min_time_span_days,
+    min_raw_material_domains: thresholds.min_raw_material_domains,
+    min_operating_domains: thresholds.min_operating_domains,
+    min_verified_labels_per_target: thresholds.min_verified_labels_per_target,
+    max_ood_rate: thresholds.max_ood_rate,
+    engineering_tolerance_by_target: thresholds.engineering_tolerance_by_target,
+  } : {
+    reason: '',
+    target_fields: [],
+    min_independent_batches: 3,
+    min_time_span_days: 14,
+    min_raw_material_domains: 1,
+    min_operating_domains: 1,
+    min_verified_labels_per_target: 30,
+    max_ood_rate: 0.1,
+    engineering_tolerance_by_target: {},
+  }, null, 2);
+  var body = '<p style="line-height:1.6;color:var(--text-secondary)">' +
+    escapeHtml(t('门槛必须在评估之前声明并冻结，之后只能追加新版本（旧版本停用、全程入审计）。目标字段必须是该模型真的在预测的目标；定门槛的人不得是训练发起人。')) + '</p>' +
+    (current ? '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' +
+      escapeHtml(t('当前已有生效门槛，提交将取代它：') + (current.config_version || '')) + '</p>' : '') +
+    '<textarea id="mlThresholdsJson" class="form-input" style="width:100%;height:320px;font-family:monospace;font-size:calc(12px * var(--font-scale));white-space:pre" spellcheck="false">' + escapeHtml(template) + '</textarea>';
+  showModal(t('预声明 ML readiness 门槛'), body,
+    '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('ml.submitThresholds', modelId) + '>' + t('冻结门槛') + '</button>');
+};
+
+window.mlSubmitThresholds = async function(modelId) {
+  var textarea = document.getElementById('mlThresholdsJson');
+  if (!textarea) return;
+  var input;
+  try { input = JSON.parse(textarea.value); } catch (_) { showToast(t('门槛 JSON 格式无效'), 'error'); return; }
+  var res = await withCapability('model.qualification.assess', t('冻结 readiness 门槛会成为资格判定的唯一依据，请二次验证'), function(token) {
+    return window.api.modelQualification.freezeThresholds(Object.assign({}, input, { modelId: parseInt(modelId, 10), capabilityToken: token }));
+  });
+  if (!res) return;
+  if (!res.ok) { showToast(res.errorMsg || t('门槛冻结失败'), 'error'); return; }
+  closeModal(); showToast(t('门槛已冻结，可以发起资格评估'), 'success'); mlRefreshModelGovernance();
+};
+
+/**
+ * V6.7 J41：预测 → 实绩台账。
+ *
+ * 「prediction_observations」 的写入通道（recordPrediction / recordActual）**从没桥到渲染层**
+ * （V6.3 R2 把它们判成 backend_only 从 preload 摘掉），也没有任何服务端自动登记，
+ * 于是这张表恒为 0 行：预测留不下痕、实绩回填不了，
+ * 模型资格的「每目标已核验标签」永远是 0 —— M8 的证据完成因此永远到不了。
+ *
+ * 台账只记**已经发生**的事：预测值与区间来自任务分析或侧车，实绩来自化验/计量。
+ * 界面不替任何一方编数，回填实绩后误差与区间覆盖由服务端现算。
+ */
+function _mlPredictionRowHtml(row) {
+  var interval = (row.predicted_lower != null && row.predicted_upper != null)
+    ? escapeHtml(String(row.predicted_lower) + ' ~ ' + String(row.predicted_upper))
+    : '<span style="color:var(--text-muted)">' + escapeHtml(t('无区间')) + '</span>';
+  var actual = row.actual_value != null
+    ? escapeHtml(String(row.actual_value)) + (row.error_percent != null
+      ? '<span style="color:var(--text-muted)">（' + escapeHtml(t('误差') + ' ' + Math.round(row.error_percent * 100) / 100 + '%') + '）</span>' : '')
+    : '<button class="btn btn-outline btn-xs" ' + gwAction('ml.fillActual', row.id) + '>' + t('回填实绩') + '</button>';
+  return '<tr>' +
+    '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + escapeHtml(row.target_field_code) + '</td>' +
+    '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + escapeHtml(row.predicted_value == null ? '—' : String(row.predicted_value)) + '</td>' +
+    '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + interval + '</td>' +
+    '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + actual + '</td>' +
+    '<td style="padding:4px 8px;font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(String(row.created_at || '').slice(0, 16)) + '</td>' +
+  '</tr>';
+}
+
+window.mlPredictionLedger = async function(modelId) {
+  window._mlLedgerModelId = modelId;
+  var row = _mlModelRow(modelId);
+  var targets = [];
+  try {
+    var cfg = await window.api.modelQualification.activeThresholds(parseInt(modelId, 10));
+    if (cfg && cfg.ok && cfg.data && cfg.data.thresholds && Array.isArray(cfg.data.thresholds.target_fields)) {
+      targets = cfg.data.thresholds.target_fields;
+    }
+  } catch (_) { targets = []; }
+  var listRes = null; var covRes = null;
+  try { listRes = await window.api.predictionObservation.listByModel(parseInt(modelId, 10), 50); } catch (_) { listRes = null; }
+  try { covRes = await window.api.predictionObservation.coverage(parseInt(modelId, 10)); } catch (_) { covRes = null; }
+  var rows = (listRes && listRes.ok && Array.isArray(listRes.data)) ? listRes.data : [];
+  var cov = (covRes && covRes.ok && covRes.data) ? covRes.data : null;
+  var batches = [];
+  try {
+    // V6.7 J42：同一处写法错误——这条 IPC 要的是工艺码字符串，传对象会被判「参数 不合法」。
+    var bRes = await window.api.batchLineage.list(_mlCurrentProcessCode || undefined);
+    var bRows = (bRes && bRes.ok !== false && bRes.data) ? (Array.isArray(bRes.data) ? bRes.data : (bRes.data.rows || bRes.data.items || [])) : [];
+    batches = bRows.filter(function(b) { return !row || !row.process_code || b.process_code === row.process_code; });
+  } catch (_) { batches = []; }
+
+  var covLine = cov
+    ? t('已回填 {done} 条；带区间 {withInterval} 条；区间覆盖率 {coverage}', {
+      done: cov.total, withInterval: cov.with_interval,
+      coverage: (cov.coverage == null ? t('暂不可算') : (Math.round(cov.coverage * 1000) / 10) + '%'),
+    })
+    : t('覆盖率读取失败');
+
+  var body = '<div style="line-height:1.6">' +
+    '<p style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale))">' +
+      escapeHtml(t('台账只记已经发生的事：预测值与区间来自任务分析或侧车，实绩来自化验/计量。误差与区间覆盖由服务端现算，界面不替任何一方编数。')) + '</p>' +
+    '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + escapeHtml(covLine) + '</p>' +
+    '<div style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;margin:10px 0">' +
+      '<div style="font-size:calc(12px * var(--font-scale));margin-bottom:6px">' + escapeHtml(t('登记一条预测')) + '</div>' +
+      gwField({ label: t('目标字段'), control: gwSelect({ id: 'mlPredTarget', placeholder: t('请选择目标字段'),
+        options: targets.map(function(x) { return { value: x, label: x }; }) }) }) +
+      gwField({ label: t('生产批次（可留空）'), control: gwSelect({ id: 'mlPredBatch', placeholder: t('不绑定批次'),
+        options: batches.map(function(b) { return { value: String(b.id || ''), label: String(b.batch_no || b.id || '') }; }).filter(function(o) { return o.value; }) }) }) +
+      '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">' +
+        '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('预测值')) + '<input type="number" step="any" id="mlPredValue" class="gw-input" style="width:100%"></label>' +
+        '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('区间下界')) + '<input type="number" step="any" id="mlPredLower" class="gw-input" style="width:100%"></label>' +
+        '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('区间上界')) + '<input type="number" step="any" id="mlPredUpper" class="gw-input" style="width:100%"></label>' +
+      '</div>' +
+      '<button class="btn btn-primary btn-sm" style="margin-top:8px" ' + gwAction('ml.submitPrediction', modelId) + '>' + t('登记预测') + '</button>' +
+    '</div>' +
+    (rows.length
+      ? '<div style="max-height:260px;overflow:auto"><table class="data-table" style="width:100%"><thead><tr>' +
+        '<th>' + t('目标') + '</th><th>' + t('预测值') + '</th><th>' + t('区间') + '</th><th>' + t('实绩') + '</th><th>' + t('登记时间') + '</th>' +
+        '</tr></thead><tbody>' + rows.map(_mlPredictionRowHtml).join('') + '</tbody></table></div>'
+      : '<p style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('这个模型还没有预测台账记录。')) + '</p>') +
+  '</div>';
+  showModal(t('预测台账'), body, '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('关闭') + '</button>', true);
+};
+
+window.mlSubmitPrediction = async function(modelId) {
+  var target = ((document.getElementById('mlPredTarget') || {}).value || '').trim();
+  if (!target) { showToast(t('请选择目标字段'), 'error'); return; }
+  var batch = ((document.getElementById('mlPredBatch') || {}).value || '').trim();
+  var num = function(id) {
+    var raw = ((document.getElementById(id) || {}).value || '').trim();
+    if (!raw) return null;
+    var v = parseFloat(raw);
+    return isFinite(v) ? v : null;
+  };
+  var value = num('mlPredValue'); var lower = num('mlPredLower'); var upper = num('mlPredUpper');
+  if (value == null) { showToast(t('请填写预测值'), 'error'); return; }
+  if (lower != null && upper != null && lower > upper) { showToast(t('区间下界不能大于上界'), 'error'); return; }
+  var res = await withCapability('prediction.observation.edit', t('登记预测会写入预测—实绩台账，请二次验证'), function(token) {
+    return window.api.predictionObservation.recordPrediction({
+      model_registry_id: parseInt(modelId, 10), target_field_code: target,
+      batch_id: batch || null, predicted_value: value,
+      predicted_lower: lower, predicted_upper: upper, capabilityToken: token,
+    });
+  });
+  if (!res) return;
+  if (!res.ok) { showToast(res.errorMsg || t('登记预测失败'), 'error'); return; }
+  showToast(t('预测已登记'), 'success');
+  window.mlPredictionLedger(modelId);
+};
+
+window.mlFillActual = function(observationId) {
+  showPromptModal(t('填写该目标的实测值（来自化验或计量，写入后不可静默覆盖）'), t('实测值'), async function(raw) {
+    var value = parseFloat(String(raw || '').trim());
+    if (!isFinite(value)) { showToast(t('实测值必须是数值'), 'error'); return; }
+    var res = await withCapability('prediction.observation.edit', t('回填实绩会写入台账并参与区间覆盖统计，请二次验证'), function(token) {
+      return window.api.predictionObservation.recordActual({ id: String(observationId), actual_value: value, capabilityToken: token });
+    });
+    if (!res) return;
+    if (!res.ok) { showToast(res.errorMsg || t('回填实绩失败'), 'error'); return; }
+    showToast(t('实绩已回填'), 'success');
+    if (window._mlLedgerModelId) window.mlPredictionLedger(window._mlLedgerModelId);
+  });
+};
+
 window.mlStartQualification = function(modelId) {
+  var row = _mlModelRow(modelId);
   var body = '<p style="line-height:1.6;color:var(--text-secondary)">' + escapeHtml(t('逐项填写可复核证据索引与预声明门槛。未通过或缺少证据将保持工程验证/证据待完成，不能伪造 Qualified。')) + '</p>' +
-    '<textarea id="mlQualificationJson" class="form-input" style="width:100%;height:360px;font-family:monospace;font-size:calc(12px * var(--font-scale));white-space:pre" spellcheck="false">' + escapeHtml(_mlQualificationTemplate()) + '</textarea>';
+    (row && row.dataset_sha256
+      ? '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + escapeHtml(t('证据索引已按训练数据集哈希预填；门槛以「预声明门槛」冻结的配置为准。')) + '</p>'
+      : '<p style="color:var(--danger);font-size:calc(11px * var(--font-scale))">' + escapeHtml(t('读不到该模型的训练数据集哈希，证据索引需要手工填写。')) + '</p>') +
+    '<textarea id="mlQualificationJson" class="form-input" style="width:100%;height:360px;font-family:monospace;font-size:calc(12px * var(--font-scale));white-space:pre" spellcheck="false">' + escapeHtml(_mlQualificationTemplate(row && row.dataset_sha256)) + '</textarea>';
   showModal(t('发起模型资格评估'), body, '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" ' + gwAction('ml.submitQualification', modelId) + '>' + t('提交资格评估') + '</button>');
 };
 
@@ -4730,7 +4985,7 @@ window.mlRecordValidationRun = async function(modelId, processCode) {
       _MLVAL_TYPES.map(function(o) { return '<option value="' + escapeHtml(o.value) + '">' + escapeHtml(t(o.label)) + '</option>'; }).join('') +
     '</select>' +
     '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('数据集快照内容哈希（64 位十六进制，绑定本次验证证据）')) + '</label>' +
-    '<input id="mlValSnapshot" class="gw-input" style="width:100%;font-family:var(--font-mono);margin-bottom:8px" maxlength="64" placeholder="' + escapeHtml(t('例如：训练/验证快照的 SHA-256')) + '">' +
+    '<input id="mlValSnapshot" class="gw-input" style="width:100%;font-family:var(--font-mono);margin-bottom:8px" maxlength="64" value="' + escapeHtml((_mlModelRow(modelId) || {}).dataset_sha256 || '') + '" placeholder="' + escapeHtml(t('例如：训练/验证快照的 SHA-256')) + '">' +
     '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale));margin-bottom:4px"><input type="checkbox" id="mlValPass" checked> ' + escapeHtml(t('本次验证判定为通过')) + '</label>' +
     '<div id="mlValMetricsArea">' + _mlValMetricsAreaHtml('BATCH_HOLDOUT', []) + '</div>' +
   '</div>';
@@ -4837,7 +5092,13 @@ gwRegisterActions({
   'ml.switchPage': function (page) { switchPage(page); },
   'ml.refreshModelGovernance': function () { mlRefreshModelGovernance(); },
   'ml.startQualification': function (id) { mlStartQualification(id); },
+  'ml.freezeThresholds': function (id) { window.mlFreezeThresholds(id); },
+  'ml.predictionLedger': function (id) { window.mlPredictionLedger(id); },
+  'ml.submitPrediction': function (id) { window.mlSubmitPrediction(id); },
+  'ml.fillActual': function (id) { window.mlFillActual(id); },
+  'ml.submitThresholds': function (id) { window.mlSubmitThresholds(id); },
   'ml.submitQualification': function (id) { mlSubmitQualification(id); },
+  'ml.registerCandidate': function (id) { window.mlRegisterCandidate(id); },
   'ml.registryValidate': function (id) { mlRegistryValidate(id); },
   'ml.registryApprove': function (id) { mlRegistryApprove(id); },
   'ml.registryActivate': function (id) { mlRegistryActivate(id); },

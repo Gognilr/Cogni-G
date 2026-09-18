@@ -22,6 +22,12 @@
  *    应用正常退出会 checkpoint 并删掉 -wal/-shm，目标目录若留着上一次的旧 -wal，
  *    SQLite 会拿新主库配旧 WAL，报 "database disk image is malformed"——
  *    看着像真机库坏了，其实是取证方式坏了。
+ * ⑦ **必须以安装目录为 cwd 启动**：从仓库目录起装机态 exe，子进程会继承开发机 cwd，
+ *    于是「ml/requirements.txt 存在」这类现场根本不成立的假象会被喂给你（J32 实测）。
+ *    boot() 已固定 cwd=path.dirname(EXE)；自己另写 launch 时别忘了。
+ * ⑧ **进系统设置要过管理员密码门**：入口是右上角齿轮（不在左侧 nav-item 里，gotoPage 走不到），
+ *    点完 switchPage 还会弹应用内密码框，不输密码 activePage 根本不动，且界面上毫无报错——
+ *    看起来像"点了没反应"。用 gotoSettings() 一步到位。
  */
 
 const { _electron } = require('playwright');
@@ -43,6 +49,7 @@ async function boot(pageErrors) {
   const app = await withTimeout(_electron.launch({
     executablePath: EXE,
     args: ['--disable-gpu', '--no-sandbox'],
+    cwd: path.dirname(EXE),          // 见坑 ⑦：cwd 必须是安装目录
     env: { ...process.env, COGNIG_RUNTIME_MODE: 'PRODUCTION' },
   }), 90000, '应用启动');
 
@@ -122,6 +129,30 @@ async function gotoPage(win, dataPage) {
 const gotoDataGateway = win => gotoPage(win, 'page-data-gateway');
 
 /**
+ * 进「系统设置」。两处与别的页不同（见坑 ⑧）：
+ * 入口不是左侧 nav-item 而是右上角用户条的齿轮；点完还有一道**管理员密码门**
+ * （app.js switchPage 的 ADMIN_PAGES 闸），不输密码页面根本不会切过去，
+ * 而且它是应用内的 showModal，不是原生 dialog——dialog 处理器拦不到它。
+ */
+async function gotoSettings(win, password) {
+  await waitOverlaysGone(win);
+  await win.click('#userBarSettingsBtn');
+  await win.waitForTimeout(800);
+  const needPwd = await win.$('#adminAuthPwd');
+  if (needPwd) {
+    await win.fill('#adminAuthPwd', password || ADMIN.password);
+    await win.click('[data-action="app.adminAuthSubmit"]');
+  }
+  await win.waitForSelector('.settings-nav-item', { timeout: 30000 });
+}
+
+/** 切设置页左侧分组项（用可见文案定位，key 不外露）。 */
+async function settingsTab(win, label) {
+  await win.click('.settings-nav-item:has-text("' + label + '")');
+  await win.waitForTimeout(1500);
+}
+
+/**
  * 取真机库的一致快照（见坑 ⑥）。返回主库路径，用 better-sqlite3 只读打开即可。
  */
 function snapshotDb(dstDir) {
@@ -146,5 +177,5 @@ function finish(code) {
 
 module.exports = {
   boot, waitOverlaysGone, stubOpenDialog, captureToasts, readToasts,
-  gotoPage, gotoDataGateway, snapshotDb, withTimeout, finish, EXE, ADMIN,
+  gotoPage, gotoDataGateway, gotoSettings, settingsTab, snapshotDb, withTimeout, finish, EXE, ADMIN,
 };

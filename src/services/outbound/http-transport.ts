@@ -15,6 +15,22 @@ export const MAX_RESPONSE_BYTES = 50 * 1024 * 1024; // 50 MB — 防止超大响
 export const MAX_OUTBOUND_REQUEST_BYTES = 8 * 1024 * 1024;
 
 export type TransportTimeoutStage = 'first_byte' | 'chunk_gap' | 'overall' | null;
+/**
+ * 应答形态——SSE 聚合时**必须一起带出来**的三件事。
+ *
+ * 只收 `delta.content` 会把失败原因整个抹平：推理型模型（DeepSeek-V4-Pro、deepseek-reasoner、
+ * o 系……）先花 completion 预算产思维链（`delta.reasoning_content`），预算耗尽时
+ * `finish_reason` 是 `length` 而 `content` **恰好是空串**——与"模型不肯答"、"输出不是 JSON"
+ * 在聚合结果上完全同形。2026-09-18 首客外发就这么误诊了：4096 预算被 5000+ reasoning token
+ * 吃光，产品报的却是"内容未能解析出结构化建议，请检查 Prompt 模板格式或更换模型"。
+ */
+export type CompletionShape = {
+  finishReason: string | null;
+  contentChars: number;
+  /** 思维链字符数。>0 而 contentChars===0 就是"只想没说"。 */
+  reasoningChars: number;
+  usage: Record<string, unknown> | null;
+};
 export type TransportDiagnostic = {
   ttfbMs: number | null;
   chunkCount: number;
@@ -63,6 +79,22 @@ export function isRetryableHttpStatus(status: number): boolean {
    * 会被中间网络设备 RST，导致 "terminated" 错误。SSE 持续传输 token
    * 可保持连接活跃，彻底规避该问题。
    */
+/** 从非流式 JSON 应答里取同一套形态（provider 忽略 stream:true 时走这条路）。 */
+function shapeFromJsonText(text: string): CompletionShape {
+  const empty: CompletionShape = { finishReason: null, contentChars: 0, reasoningChars: 0, usage: null };
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const choice = (parsed.choices as Array<Record<string, unknown>> | undefined)?.[0];
+    const message = choice?.message as { content?: string; reasoning_content?: string } | undefined;
+    return {
+      finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason as string : null,
+      contentChars: typeof message?.content === 'string' ? message.content.length : 0,
+      reasoningChars: typeof message?.reasoning_content === 'string' ? message.reasoning_content.length : 0,
+      usage: (parsed.usage && typeof parsed.usage === 'object') ? parsed.usage as Record<string, unknown> : null,
+    };
+  } catch { return empty; }
+}
+
 export async function executeHttpAttempt(
     url: string,
     headers: Record<string, string>,
@@ -77,6 +109,7 @@ export async function executeHttpAttempt(
     isTimeout: boolean;
     isRetryable: boolean;
     diag: TransportDiagnostic;
+    completion: CompletionShape;
   }> {
     // 三层超时均与用户配置联动（同时保证最小值，避免配置过小导致误判）
     // - 首字节超时：连接建立后等首个 chunk 的上限（与配置值同长）
@@ -160,6 +193,7 @@ export async function executeHttpAttempt(
           isTimeout: false,
           isRetryable: isRetryableHttpStatus(httpResponse.status),
           diag,
+          completion: { finishReason: null, contentChars: 0, reasoningChars: 0, usage: null },
         };
       }
 
@@ -182,14 +216,16 @@ export async function executeHttpAttempt(
         clearAllTimers();
         diag.failureStage = null;
         diag.durationMs = Date.now() - startMs;
+        const normalized = normalizeProviderResponseText(text);
         return {
           ok: true,
           httpStatus: httpResponse.status,
-          responseText: normalizeProviderResponseText(text),
+          responseText: normalized,
           thrownError: null,
           isTimeout: false,
           isRetryable: false,
           diag,
+          completion: shapeFromJsonText(normalized),
         };
       }
 
@@ -207,14 +243,16 @@ export async function executeHttpAttempt(
         clearAllTimers();
         diag.failureStage = null;
         diag.durationMs = Date.now() - startMs;
+        const normalized = normalizeProviderResponseText(text);
         return {
           ok: true,
           httpStatus: httpResponse.status,
-          responseText: normalizeProviderResponseText(text),
+          responseText: normalized,
           thrownError: null,
           isTimeout: false,
           isRetryable: false,
           diag,
+          completion: shapeFromJsonText(normalized),
         };
       }
 
@@ -224,6 +262,9 @@ export async function executeHttpAttempt(
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
       const contentChunks: string[] = [];
+      const completion: CompletionShape = {
+        finishReason: null, contentChars: 0, reasoningChars: 0, usage: null,
+      };
       const processSseLine = (line: string): void => {
         const trimmed = line.trim();
         if (!trimmed.startsWith('data:')) return;
@@ -237,10 +278,24 @@ export async function executeHttpAttempt(
         }
 
         // OpenAI-compatible stream: choices[0].delta.content
-        const choices = parsed.choices as Array<{ delta?: { content?: string } }> | undefined;
+        //   `reasoning_content` 与 `finish_reason` 只记形态，绝不混进正文——
+        //   思维链不是模型的回答，拼进 content 会让下游把它当结构化输出去解析。
+        if (parsed.usage && typeof parsed.usage === 'object') {
+          completion.usage = parsed.usage as Record<string, unknown>;
+        }
+        const choices = parsed.choices as Array<{
+          delta?: { content?: string; reasoning_content?: string };
+          finish_reason?: string | null;
+        }> | undefined;
         if (Array.isArray(choices) && choices.length > 0) {
-          const delta = choices[0]?.delta?.content;
+          const choice = choices[0];
+          if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
+            completion.finishReason = choice.finish_reason;
+          }
+          const delta = choice?.delta?.content;
           if (typeof delta === 'string') contentChunks.push(delta);
+          const reasoning = choice?.delta?.reasoning_content;
+          if (typeof reasoning === 'string') completion.reasoningChars += reasoning.length;
         }
 
         // Anthropic native /v1/messages stream:
@@ -289,8 +344,16 @@ export async function executeHttpAttempt(
 
       // 将拼装好的内容包装成标准 OpenAI 非流式响应格式，供后续代码复用
       const assembledContent = contentChunks.join('');
+      completion.contentChars = assembledContent.length;
+      // 信封里保留 finish_reason / usage：落库的 response_payload_preview 就是它，
+      // 事后判"为什么没有正文"全靠这两个字段。下游只读 message.content，加字段不影响。
       const responseText = JSON.stringify({
-        choices: [{ message: { role: 'assistant', content: assembledContent } }],
+        choices: [{
+          message: { role: 'assistant', content: assembledContent },
+          finish_reason: completion.finishReason,
+        }],
+        usage: completion.usage,
+        reasoning_chars: completion.reasoningChars,
       });
 
       diag.failureStage = null;
@@ -302,6 +365,7 @@ export async function executeHttpAttempt(
         isTimeout: false,
         isRetryable: false,
         diag,
+        completion,
       };
     } catch (err) {
       clearAllTimers();
@@ -315,6 +379,7 @@ export async function executeHttpAttempt(
         isTimeout,
         isRetryable: true,
         diag,
+        completion: { finishReason: null, contentChars: 0, reasoningChars: 0, usage: null },
       };
     }
   }

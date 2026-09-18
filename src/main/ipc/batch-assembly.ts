@@ -147,6 +147,18 @@ export function registerBatchAssemblyHandlers(ctx: IpcContext): void {
     catch (e) { return toErr(e, 'BATCH_ASSEMBLY_PREFLIGHT_FAILED'); }
   });
 
+  // V6.7 J43：只读候选清单。与 preflightConfirm 同一读权限口径（批次可读即可读候选），
+  // 不要 capability token——它不写任何东西，把它挡在密码门后只会让人退回手输 ID。
+  ipcMain.handle('batchAssembly:listCandidates', (_e, batchId: unknown) => {
+    const p = parseIpcInput(Id, batchId);
+    if (!p.ok) return p.result;
+    try {
+      productionBatchAccessService.assert(ctx.currentUser(), p.data, 'read');
+      return ipcOk(batchAssemblyService.listCandidates(p.data));
+    }
+    catch (e) { return toErr(e, 'BATCH_ASSEMBLY_CANDIDATES_FAILED'); }
+  });
+
   ipcMain.handle('batchAssembly:confirm', (_e, input: unknown, token: unknown) => {
     const p = parseIpcInput(ConfirmAssembly, input);
     if (!p.ok) return p.result;
@@ -181,5 +193,6 @@ export function registerBatchAssemblyHandlers(ctx: IpcContext): void {
  *   BATCH_ASSEMBLY_CREATE_DRAFT_FAILED  -> "Failed to create batch assembly draft"
  *   BATCH_ASSEMBLY_UPDATE_DRAFT_FAILED  -> "Failed to update batch assembly draft"
  *   BATCH_ASSEMBLY_PREFLIGHT_FAILED     -> "Failed to run confirmation preflight check"
+ *   BATCH_ASSEMBLY_CANDIDATES_FAILED    -> "Failed to list bindable candidates for this batch"
  *   BATCH_ASSEMBLY_CONFIRM_FAILED       -> "Failed to confirm production batch"
  */

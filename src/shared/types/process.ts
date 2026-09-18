@@ -71,6 +71,8 @@ export interface StageResultValue {
   target_value_text: string | null;
   deviation_value: number | null;
   conclusion_flag: string | null;
+  /** V6.7 J49：窗口标准差（`{field}__std` 的取值来源）。人工录入的任务留 NULL。 */
+  fluctuation_value?: number | null;
   unit: string | null;
   sample_process_state?: string | null;
   sample_time_minutes?: number | null;
@@ -90,6 +92,8 @@ export interface ProductMetricValue {
   deviation_value: number | null;
   grade_result: string | null;
   conclusion_flag: string | null;
+  /** V6.7 J49：窗口标准差（`{field}__std` 的取值来源）。人工录入的任务留 NULL。 */
+  fluctuation_value?: number | null;
   unit: string | null;
 }
 

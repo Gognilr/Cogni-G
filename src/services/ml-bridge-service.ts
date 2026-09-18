@@ -251,6 +251,48 @@ export class MLBridgeService {
   }
 
   /**
+   * V6.7 J48：**按工艺**等侧车那束引擎预热完成。
+   *
+   * 侧车是「一个工艺一束引擎，惰性创建、模型异步加载」（server.py `_bundle_for`）。
+   * 而 `isHealthy()` 问的是 `/health` 不带 process_code —— 那是**默认工艺**（needle_coke）
+   * 那一束。首客的工艺第一次提交分析时：默认束早就 ready，任务工艺那束还在 `warming`，
+   * 于是健康检查说"健康"，`/predict` 打到冷引擎，`predict_with_model` 因模型未加载返回 None，
+   * 侧车回退公式并 `ABSTAIN` ⇒ 主进程当成"模型拒答"硬失败，任务直接 `analysis_failed`，
+   * 而给用户的排查提示是"确认已配置大模型 / API Key / 余额"——与真因毫无关系。
+   *
+   * 侧车自己在这个状态下明说 `retryable: true`，所以正确处置是**等它热起来**，
+   * 而不是把预热当不可用。等不到才报错，且报的是预热超时这件事本身。
+   */
+  private async awaitProcessEngineReady(processCode: string | null | undefined, timeoutMs = 120000): Promise<void> {
+    if (!processCode) return;
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      let last: MLHealthStatus;
+      try {
+        last = await this.callMLService<MLHealthStatus>('/health', { process_code: processCode }, 5000);
+      } catch (error) {
+        if (Date.now() >= deadline) throw error;
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        continue;
+      }
+      // 判据取「侧车自己说没就绪」，而不是「侧车拿不出就绪证明」：进程级 isHealthy() 已经把
+      // 连不上那一类挡在前面，这里只处理**这一束引擎还在热**这件事。反过来写（要求正面证明
+      // service_state==='ready'）会把任何不报该字段的应答一律判成不可用——旧版侧车与测试桩
+      // 都会被误杀（TC61-WINFEAT-013 当场红过一次）。
+      const state = last.service_state;
+      const warming = state === 'warming' || state === 'alive' || last.readiness_code === 'ML_WARMING';
+      if (!warming) return;
+      if (last.retryable === false) {
+        throw new Error(`工艺 ${processCode} 的 ML 引擎不可用：${last.readiness_message || last.readiness_code || state}`);
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`工艺 ${processCode} 的 ML 引擎预热超时（${last.readiness_code || state}）：${last.readiness_message || '仍在初始化模型'}`);
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+  }
+
+  /**
    * V6.1 M9：把 Python 侧的结构化阻断在进程边界就地转成异常。
    *
    * 不这么做的后果（本轮实测确认）：阻断响应的 `predictions` 是空数组，
@@ -279,6 +321,22 @@ export class MLBridgeService {
     }
   }
 
+  /**
+   * V6.7 J48：公式回退（`source='formula'`）不是"模型拒答"，是**这个工艺没有可用模型**。
+   * 两者在界面上必须分得开：前者要去训练/等预热，后者要去补证据。
+   */
+  private assertModelBackedPrediction(output: MLPredictionOutput | null | undefined, processCode: string | null | undefined): void {
+    if (!output || !output.prediction_json) return;
+    let parsed: { source?: unknown; no_model_note?: unknown } | null = null;
+    try { parsed = JSON.parse(output.prediction_json) as { source?: unknown; no_model_note?: unknown }; }
+    catch { return; }
+    if (parsed && parsed.source === 'formula') {
+      const note = typeof parsed.no_model_note === 'string' && parsed.no_model_note
+        ? parsed.no_model_note : '当前工艺无训练模型';
+      throw new Error(`工艺 ${processCode || '未知'} 没有可用的训练模型，本次是公式估算而非模型预测：${note}`);
+    }
+  }
+
   async predict(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
     // 中优先级3.2：先快速检查健康
     this.assertProcessCodeForPredict(context.task_id, 'predict');
@@ -286,18 +344,22 @@ export class MLBridgeService {
     if (!healthy) {
       throw new Error('ML 服务不可用（健康检查失败）');
     }
+    const processCode = this.processCodeForTask(context.task_id);
+    // J48：进程健康 ≠ 本工艺那束引擎已就绪，必须按工艺再等一次。
+    await this.awaitProcessEngineReady(processCode);
 
     const payload: Record<string, unknown> = {
       task_id: context.task_id,
       task_context: context.context_json,
       // #18/#25 P4：按任务所属工艺路由到对应工艺模型（缺省→默认工艺 needle_coke）
-      process_code: this.processCodeForTask(context.task_id),
+      process_code: processCode,
     };
 
     const output = await this.callMLService<MLPredictionOutput>('/predict', payload);
     // V6.1 M9：契约漂移阻断必须在落库之前抛出——否则这条空预测会覆盖任务已保存的
     // 有效基线预测，等于用「什么都没算出来」抹掉上一次真实结果。
     this.assertFeatureContractNotBlocked(output);
+    this.assertModelBackedPrediction(output, processCode);
     this.assertPredictionNotAbstained(output);
 
     processRepository.saveMLPrediction(context.task_id, {

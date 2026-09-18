@@ -43,11 +43,33 @@ export interface RegisteredModelVersion {
   retired_reason: string | null;
 }
 
+/**
+ * 训练收据在界面上的摘要。**能注册的给按钮、不能注册的给原因**——
+ * 只给一个"不可注册"的灰按钮等于把归因留给使用者，那正是 M6 六堵墙每一堵的共同表现。
+ */
+export interface TrainingReceiptSummary {
+  id: number;
+  training_run_id: string | null;
+  process_code: string;
+  status: string;
+  source_type: string | null;
+  created_at: string | null;
+  created_by_name: string | null;
+  /** 已注册则给出注册表行，否则 null。注册是幂等的，同一收据只会有一行。 */
+  registered_model_id: number | null;
+  registered_status: ModelRegistryStatus | null;
+  registrable: boolean;
+  /** 不可注册的**产品原话**（注册闸自己抛的那句），不是界面另编的措辞。 */
+  blocked_reason: string | null;
+}
+
 // V6.0 Q1：训练证据来源从 experiment_training_jobs 迁到通用 model_training_runs。
 // evidence.job 仍沿用 job 属性名（保持 model-card-service 等消费方零改动），其结构即训练证据行。
 interface TrainingRunReceipt {
   id: number; process_code: string; status: string;
   created_by_user_id?: number | null;
+  /** J39：阻断信息要把"记的是谁"说出来（多半是「系统」），否则使用者不知道该怎么补。 */
+  created_by_name?: string | null;
   lineage_status?: 'active' | 'stale' | 'revoked';
   lineage_invalidation_reason?: string | null;
   /** v42 列，A1 生产模式晋级门据此判定证据来源（LOCAL_TRAINING / IMPORTED_MODEL / LEGACY_MIGRATED）*/
@@ -118,10 +140,23 @@ function positiveId(value: unknown, name: string): number {
  * 版本标识是不可变证据哈希，而非训练作业号或 ML 服务临时字符串。
  */
 export class ModelRegistryService {
-  private trainerUserId(job: TrainingRunReceipt, registry?: RegisteredModelVersion): number {
-    const id = job.created_by_user_id ?? registry?.created_by_user_id;
+  /**
+   * 职责分离（训练者 ≠ 验证者/批准者/激活者）比的必须是**训练收据上记着的那个人**。
+   *
+   * V6.7 J39：原实现在收据没记发起人时回退到 `registry.created_by_user_id`——
+   * 那是**注册人**，不是训练者。回退的后果不是"少一个字段"，而是判据换了个对象还继续放行：
+   * 甲训练、乙注册、乙验证，回退后比的是乙≠乙 ⇒ 挡下；甲训练、乙注册、甲验证，
+   * 比的是乙≠甲 ⇒ **放行**，而真实情况正是训练者在验证自己的模型。
+   * 身份不明时唯一诚实的做法是 fail-closed，并把**下一步**说清楚，
+   * 不是拿手边另一个 id 顶上（同 J35「宁可交白卷也不写一个对不上的收据」）。
+   */
+  private trainerUserId(job: TrainingRunReceipt): number {
+    const id = job.created_by_user_id;
     if (!Number.isSafeInteger(id) || Number(id) <= 0) {
-      throw new GovernanceError('GOV_TRAINER_IDENTITY_REQUIRED', '训练者身份缺失，禁止模型晋级');
+      throw new GovernanceError('GOV_TRAINER_IDENTITY_REQUIRED',
+        `训练收据 #${job.id} 没有记录发起人（记的是「${job.created_by_name || '系统'}」），`
+        + '无法判定"验证者 ≠ 训练者"，模型晋级已阻断。'
+        + '请由具名用户重新发起一次训练——V6.7 J39 之后的收据会记住发起人');
     }
     return Number(id);
   }
@@ -254,6 +289,45 @@ export class ModelRegistryService {
   }
 
   /**
+   * V6.7 J38：**训练收据 → 候选模型这一步，产品里从来没有入口**。
+   * `modelRegistry:registerCandidate` 的 IPC 通道一直在，但 preload 没把它桥给渲染层、
+   * 渲染层没有任何调用方、训练完成后也没有人自动注册 —— 于是 J34/J35/J36 把注册闸
+   * 一条条修通之后，M6 的判据「注册表真的落行」在真实客户环境依然 100% 不可达。
+   *
+   * 这里给界面一份如实的收据清单：已注册的给注册表行，未注册的**现场跑一遍注册闸**
+   * 并把它自己抛的那句话原样带上。注册闸的每一条阻断（谱系失效、数据集哈希、
+   * 特征/目标未声明、验证收据不一致、指标形状、制品清单）因此在界面上可见，
+   * 而不是等人点了按钮才蹦一个 toast。
+   */
+  listTrainingReceipts(processCode?: unknown, limitRaw?: unknown): TrainingReceiptSummary[] {
+    const code = processCode == null ? '' : String(processCode).trim();
+    const requested = Number(limitRaw);
+    const limit = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, 50) : 10;
+    const db = getDatabase();
+    const columns = `id,training_run_id,process_code,status,source_type,created_at,created_by_name`;
+    const rows = (code
+      ? db.prepare(`SELECT ${columns} FROM model_training_runs WHERE process_code=? ORDER BY id DESC LIMIT ?`).all(code, limit)
+      : db.prepare(`SELECT ${columns} FROM model_training_runs ORDER BY id DESC LIMIT ?`).all(limit)
+    ) as Array<Omit<TrainingReceiptSummary, 'registered_model_id' | 'registered_status' | 'registrable' | 'blocked_reason'>>;
+    const registeredOf = db.prepare('SELECT id,status FROM ml_model_registry WHERE training_run_evidence_id=?');
+    return rows.map(row => {
+      const registered = registeredOf.get(row.id) as { id: number; status: ModelRegistryStatus } | undefined;
+      let blocked: string | null = null;
+      if (!registered) {
+        try { this.verifyRun(row.id); }
+        catch (e) { blocked = String((e as Error).message || e); }
+      }
+      return {
+        ...row,
+        registered_model_id: registered ? registered.id : null,
+        registered_status: registered ? registered.status : null,
+        registrable: !registered && blocked === null,
+        blocked_reason: blocked,
+      };
+    });
+  }
+
+  /**
    * 供模型卡/发布门复用的证据核验入口。
    * 不能只相信 registry 中的 model_version 字符串：每次读取都重新核对训练作业、
    * 数据集 Hash、训练回执与制品路径，任一漂移即拒绝生成对外结论。
@@ -306,7 +380,7 @@ export class ModelRegistryService {
     if (current.status !== 'candidate') throw new Error('仅 candidate 模型可执行验证');
     const evidence = this.verifyRun(current.training_run_evidence_id);
     if (current.evidence_sha256 !== evidence.evidenceSha256 || current.model_version !== evidence.modelVersion) throw new Error('模型注册证据已漂移，禁止验证');
-    governanceService.assertDifferentActors(this.trainerUserId(evidence.job, current), actor.userId,
+    governanceService.assertDifferentActors(this.trainerUserId(evidence.job), actor.userId,
       'GOV_TRAINER_VALIDATOR_SEPARATION', '模型训练者不得验证自己的模型');
     governanceService.assertResourceAccess(actor, { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(id) });
     db.transaction(() => {
@@ -335,7 +409,7 @@ export class ModelRegistryService {
       .get(id) as RegisteredModelVersion | undefined;
     if (!current) throw new Error('模型注册记录不存在');
     const evidence = this.verifyRun(current.training_run_evidence_id);
-    governanceService.assertDifferentActors(this.trainerUserId(evidence.job, current), actor.userId,
+    governanceService.assertDifferentActors(this.trainerUserId(evidence.job), actor.userId,
       'GOV_TRAINER_APPROVER_SEPARATION', '模型训练者不得审批自己的模型');
     governanceService.assertResourceAccess(actor, { action: 'APPROVE', resource_type: 'MODEL_VALIDATION', resource_id: String(id) });
     // A-01③：生产模式下测试模型不得取得发布资格（Qualified）。非生产模式行为不变。
@@ -361,7 +435,7 @@ export class ModelRegistryService {
     if (!allowed.includes(current.status)) throw new Error(rollback ? '仅 approved 或 retired 模型可回滚' : '仅 approved 模型可激活');
     const evidence = this.verifyRun(current.training_run_evidence_id);
     if (evidence.evidenceSha256 !== current.evidence_sha256) throw new Error('模型证据已漂移，激活/回滚已阻断');
-    governanceService.assertDifferentActors(this.trainerUserId(evidence.job, current), actor.userId,
+    governanceService.assertDifferentActors(this.trainerUserId(evidence.job), actor.userId,
       'GOV_TRAINER_ACTIVATOR_SEPARATION', '模型训练者不得激活自己的模型');
     governanceService.assertResourceAccess(actor, { action: 'ACTIVATE', resource_type: 'MODEL_VALIDATION', resource_id: String(id) });
     // A-01③：生产模式下测试模型（未验证证据 / 退役模块迁来的历史收据 / 演示合成数据集）不得被激活。

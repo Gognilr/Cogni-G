@@ -105,6 +105,19 @@
 | **J35** | ✅ | **P0** | 🔴 **注册闸要的"数据集验证收据"，产品里没有任何一条路径产出过——M6 在所有入口都不可达**。 注册要求 `validation_json.passed === true` 且其 `dataset_sha256` 与收据上的一致 （即"验过，而且验的就是这一份数据"）。实测：数据接入链写 `{}`、归档训练写 `{ mode }`， **`src/` 下全文搜 `dataset_validation` 一次都没有**——它只存在于测试夹具、种子脚本和文档里。 ⚠ **这是「反事实夹具」的镜像版**：夹具自己造了产品从不产出的形状，于是注册门（v57-m3 / v60-k2 / v66-r55） **一直绿**，而三条真实训练入口 100% 撞墙。装机态实测原话：「数据集验证收据与训练数据哈希不一致，注册已阻断」。 修法：新增唯一入口 `datasetValidationReceipt(db, runId, admission)`，把**产品已经做过的验证**如实写成收据—— ① `passed` 的依据是"这份数据集真的过了训练准入闸"（等级 + 决策 + 必要时专家批准，全有审计）， **依据本身写进收据**，不是空口签字；② `dataset_sha256` **从收据行里读**而不是让调用方另算一个—— 两处各算各的迟早分家，而注册闸比的就是这两个值相等；③ 哈希取不到就如实交白卷（passed=false + 原因）， 让注册闸据此阻断，好过写一个对不上的收据蒙混过去。三条入口统一走这个入口 | M6 / J34 | TC61-MLADMIT-010 补三条（产品自产 passed / 哈希与收据一致 / passed 必须带依据） | Opus ⚠ |
 | **J36** | ✅ | **P0** | 🔴 **训练产物从没回传过主进程，注册要的指标形状与制品清单产品都产不出来**。 注册闸读 `metrics.status[目标]`（逐目标指标）+ `metrics.version`（版本号 + 工件绝对路径）， 并用 `assertArtifacts` 校验 `snapshot_path / model_meta / scaler / models` 四项。 可产品三条入口写的都是**平铺** metrics（侧车返回什么落什么），`src/` 下没有任何地方产出过 status/version 两层； `artifact_paths_json` 更是历史上就落**字符串数组**，而注册要的是对象 ⇒ 装机态实测断在 「训练收据缺少可验证的目标指标」。**根因**：工件路径只有侧车知道，此前从没回传过。 修法：① Python 在版本条目里随 `training_run_id` 一起公布工件清单（四项绝对路径）； ② `trainingVersionFor(runId)` **按 run_id 匹配**取回（不取"最后一条"——并发/重试时那可能是别人的训练， 证据指向别次工件比拿不到更糟）；③ `registrableMetrics()` 摆成注册要的形状， **任何一样缺失就不摆**（保持平铺让注册闸如实报缺，不拿半份证据蒙混）；④ `artifactPaths` 类型放宽以承载对象形状。 ⚠ 建门时踩到自己的坑：M6 夹具里 `trainingVersionFor` 恒返回 null（替身 ML 连不上侧车）， **正向分支从没被走过**——补替身后才真正覆盖；随后反例又照出一条**恒真断言** （只验 `artifact_paths` 存在、没验 `models` 非空，空数组照样通过），已加严 | M6 / J35 | TC61-MLADMIT-010 补 J36 六条（正向摆放 + 半份证据不得伪造 + 制品四项可验证） | Opus ⚠ |
 | **J37** | ✅ | **P0** | 🔴 **管理员在产品里授不出模型注册要的那条权限**。 注册要 `MODEL_VALIDATION` + `CREATE` 的业务职责授权，而设置页的授权表单把 `resourceType` **写死成 `PRODUCTION_BATCH`**（1/11 种），动作只给 3/11、职责只给 3/8 ⇒ 这条权限在界面上根本授不出去，模型资格/注册对**所有人**不可达（装机态原话： 「缺少匹配 action、resource 与生产作用域的业务授权」）。IPC 与服务层一直支持全部枚举——**缺的只是界面把它们给出来**。 ⚠ 与 V6.4 D1 同型：那次修的是 `grantAccess()` 全仓库零调用者这个"死层"，补了 IPC 入口， **界面却只接了 1/11**，于是死层换了个位置继续死。 修法：资源类型/职责/动作三个下拉全部按服务层枚举给全；生产批次仍走下拉（选择优于输入）， 其它类型给标识输入并写明格式；提交改用用户所选类型。⚠ 建门时踩到两个坑： `gwSelect` 不支持 `onChange`（只认 `attrs`），我传的被静默忽略，改用 `gwAction.on` 事件委托； 门里的正则反斜杠在脚本搬运中被吃掉（`s` 变成 `s`），改用纯字符串切片解析枚举 | M6 / V6.4 D1 | TC67-J37-GOVERNANCE-GRANT（5 项，枚举从服务层现读、门自己不抄） | Opus ⚠ |
+| **J38** | ✅ | **P0** | 🔴 **J37 修完后 M6 依然不可达：注册这条路两端都没有入口，中间那条权限还授不出去**（2026-09-17 装机复验实测）。 ① **入口**：业务职责授权表单挂在「生产范围授权」按钮里，而该按钮只对**非管理员且非当前用户**渲染 ⇒ 首客机上唯一用户就是 admin 自己，J37 补全的枚举**根本打不开**（装机取证：操作列只有「修改密码」，入口 0 个）。 ② **通道**：`modelRegistry:registerCandidate` 的 IPC 一直在，但 V6.3 R2 按「没有 renderer 调用方」把它判成 backend_only **从 preload 摘掉**，渲染层也从没有调用方、训练完成更没人自动注册 ⇒ 装机取证：`window.api.modelRegistry` 只有 list/validate/approve/activate/generateCard，注册表 0 行；而「模型资格与晋级流水线」空态文案还写着「完成训练收据后，模型会在此处进入候选…」——指了一条不存在的路。 ③ **授权**：注册闸断言的资源标识是 `training:<收据 id>`（注册前模型还不存在），而 `resolveResourceScope` 只认注册表行 id ⇒ 管理员照着界面提示填 `training:9`，产品回「模型不存在」。既有注册门看不见这条，因为夹具一律用 `resource_id:'*'` + 自带 scope 直接调 `grantAccess`——**那是产品授权入口产不出的形状**（反事实夹具的又一例）。 ④ 顺带两处：重复授予把 SQLite 原话 `UNIQUE constraint failed: index 'ux_governance_acl_active'` 甩到界面；`showModal` 两连调用（先加载中、再正文）会留下**两个 id=globalModal**（closeModal 等 animationend 才销毁，「减少动效」下永不触发），于是 `getElementById` 取到旧那个、关闭按钮被新弹层的控件挡住——用户侧表现是「点关闭没反应」。 ⚠ 与 V6.4 D1 / J37 同型第三次：死层从服务层 → IPC → **入口渲染条件**，每次换个位置继续死。R2 当年的判据错在「没人调用 ⇒ 后端专用」，该问的是「这个能力为什么没人用」。 修法：① 业务职责授权升为每行都有的独立入口（生产范围仍只给非管理员——admin 走 access-scope 的 role 旁路，业务职责**没有**旁路）；② preload 桥回 registerCandidate，新增 `modelRegistry:listTrainingReceipts`（**现场跑一遍注册闸**，能注册的给按钮、不能的把闸自己那句话原样显示），模型治理面板加「训练收据（注册入口）」区且空注册表时照样显示；③ `resolveResourceScope` 认 `training:<收据 id>` 并反查该收据的工艺作用域，非法标识报清楚接受哪两种形态；④ 重复授予改人语、`showModal` 同步摘旧弹层 + `closeModal` 给动画不触发留兜底；⑤ R2 台账 136→135 并写明当年判错的依据 | M6 / J37 / V6.4 D1 | TC67-J38-REGISTRATION-REACHABILITY（9 项静态可达性，逐文件反例实跑必红）+ TC67-J38-GRANT-REGISTER（7 项运行时，按**产品自己的授权路径**授权后注册表必须真的落行） | Opus ⚠ |
+| **J39** | ✅ | **P0** | 🔴 **训练收据从不记发起人，职责分离判据拿注册人顶替了训练者**（M6 注册通了之后探到）。 数据接入两条入池路径开收据时写死 `createdBy:'系统'`、不传 `actorUserId` ⇒ `model_training_runs.created_by_user_id` 恒为 NULL。 ⚠ `historian:confirmWindows` 的 IPC **早就把 `operatorUserId` 注进 extra 了**（P0-#2 归属服务端权威），服务层最后一步没用它；`commitLabelPairing` 则连当前用户都没取，审计也记「系统」。 而 `trainerUserId()` 拿不到发起人时**回退到 `registry.created_by_user_id`**——那是**注册人**。后果不是少记一个字段，是**判据换了个对象还继续放行**： 甲训练、乙注册、乙验证 → 比 乙≠乙 ⇒ 挡下（看着像在工作）；甲训练、乙注册、**甲**验证 → 比 乙≠甲 ⇒ **放行**，而真实情况正是训练者在验证自己的模型。 装机态原话（修前）：「模型训练者不得验证自己的模型」——比的其实是注册人。 修法：① 两条入池路径把发起人写进收据（confirmWindows 用 IPC 注入的 `operatorUserId`；`pairLabelsWithFeatures` 新增 `actor`，由 IPC 从 `currentUser` 注入，渲染层自报不算数），配对审计不再记「系统」； ② `trainerUserId()` **取消回退**，身份不明时 fail-closed 并说清下一步（原因码 `GOV_TRAINER_IDENTITY_REQUIRED`，产品原话：「训练收据 #9 没有记录发起人（记的是「系统」）… 请由具名用户重新发起一次训练」）——同 J35「宁可交白卷也不写一个对不上的收据」 | M6+ / J38 | TC67-J39-TRAINER-IDENTITY（7 项：三种身份组合各验一次 + 缺身份 fail-closed + 阻断后状态零变化 + 身份必须由主进程注入）；TC61-MLADMIT-009/010 加严（两条真实入口的收据必须记住发起人，逐条反例实跑必红） | Opus ⚠ |
+| **J40** | ✅ | **P0** | 🔴 **模型资格要的「服务端冻结门槛」产品无处可写，M8 正式资格 100% 不可达**（2026-09-17 M8 装机实测）。 资格判定按 V6.5 S8 的规矩只认 `ml_readiness_configuration` 里冻结的阈值（渲染层自报的 `readiness_criteria` 一律不采信，对的）， 可 `src/` 下**没有任何地方写过这张表**——唯一写它的是 `src/tools/seed-factory`（演示语料生成器）。 于是演示语料一切正常、真实客户环境永远停在「缺少与模型及工艺匹配的服务端冻结 ML readiness 配置」。 ⚠ 正是记忆里那条判据要抓的形态：**判断某条链在真客户环境是否可达，先查 seed-factory 有没有替产品补写过那类行**。 同轮还照出两处让人猜的地方：资格模板把六个门的证据索引全给空字符串（判据要的是训练数据集哈希，产品自己知道）， 「登记验证记录」的快照哈希同样要人手填。 修法： ① 新增 `ml-readiness-config-service` 作为**唯一产品入口**（IPC + preload + 模型门「预声明门槛」按钮）， 冻结时校验目标必须是该模型真在预测的目标、定门槛的人不得是训练发起人、必须写依据； 换门槛只能追加新版本（旧版停用，冻结与取代都入审计）； ② 资格模板与验证登记弹层按服务端已知事实预填证据索引，并写明门槛来自冻结配置、界面那两段不被采信 | M8 | TC67-J40-READINESS-THRESHOLDS（8 项：没冻结必报缺 / 冻结后被采信 / 目标越界被拒 / 训练者不得自定门槛 / 依据必填 / 换版留痕 / 入口真的桥到渲染层；反例：拿掉产品入口即红） | Opus ⚠ |
+| **J41** | ✅ | **P0** | 🔴 **预测→实绩台账在产品里写不进去，模型资格的「已核验标签」永远是 0**（2026-09-17 M8 收尾时照出）。 `prediction_observations` 的两条写入 IPC（`recordPrediction` / `recordActual`）服务层与 handler 都在， 但 **preload 没桥到渲染层**（V6.3 R2 把它们判成 backend_only 摘掉），也没有任何服务端自动登记 ⇒ 这张表恒为 0 行。 后果不是"少一张表"：资格判定的 `verified_labels_by_target` 数的就是这张表里 actual_value 非空的行， 于是 **M8 的证据完成永远到不了、正式建议链永远开不了**。与 J38 同型第四次（死层换个位置继续死）。 修法：① preload 桥回 recordPrediction / recordActual，并新增 `predictionObservation:listByModel`（界面要能看见"哪几条还没回填"）； ② 模型门加「预测台账」：区间覆盖率 + 观测清单 + 登记预测（值/区间/批次）+ 回填实绩； ③ 台账**只记已经发生的事**——预测与区间来自任务分析或侧车、实绩来自化验计量，误差与覆盖率一律服务端现算，界面不替任何一方编数； ④ 契约门把这三条从「已从 preload 退役」豁免名单里移出 | M7 / M8 / J38 | TC67-J41-PREDICTION-LEDGER（6 项：台账落行 / 误差服务端算 / 实绩不得静默覆盖 / 区间覆盖率按真值算 / 资格数到的已核验标签随之增加 / 入口真的桥到渲染层；反例两条逐条实跑必红） | Opus ⚠ |
+| **J42** | ✅ | **P1** | 🔴 **业务职责授权弹层的「生产批次」下拉恒空且不报错 ⇒ PRODUCTION_BATCH 那一类职责在界面上仍然授不出去**（2026-09-17 走任务分析链时撞到）。 调用处写成 `window.api.batchLineage.list({ limit: 200 })`，而 `batchLineage:list` 的 schema 是 `z.string().trim().max(64).optional()`（工艺码）⇒ 服务端一律回「参数 不合法」；调用处又 `.catch(() => null)`、非 ok 当空数组 ⇒ **下拉恒空、界面一个字不说**。 于是「由已确认批次建任务时自动冻结权威证据快照」要的那条 EXECUTE 职责授不出去——与 J37/J38 同一条链上的第三处， 只是这次死在**参数形状**上。⚠ 同样的写法我在 J41 的预测台账里刚写过一遍（已一并修）。 修法：① 两处调用改传工艺码（或 undefined）；② **读取失败要在弹层里说出来**， 并把"确实没有批次"与"读失败"分开讲——静默空下拉正是这条缺陷没人发现的原因 | M7 / J37 / J38 | TC67-J42-BATCH-DROPDOWN（4 项：schema 从服务端现读 / 两处调用方都不得传对象 / 失败与空列表必须分别提示；反例：改回传对象即红） | Opus ⚠ |
+| **J43** | ✅ | **P0** | 🔴 **批次装配向导的三处绑定入口是自由文本内部主键，首客无从填起 ⇒ 生产批次永远确认不了**（2026-09-18 装机实测）。 组装台的「关联原料批 / 绑定化验血缘 / 关联产品批」占位符分别是「已知原料批ID」「已知化验血缘记录ID，逗号分隔」「已知产品批次ID」， 而同一台机器上这三类主键的真身是 `mlot_09e71b33f57a41a204e793d9cc7bee4e` / UUID / `pb_719704e21e86457d44fc5a1cd59f1bc4`。 生产批次的唯一阻断项就是「缺少至少一条原料批关联」，于是整条「确认批次 → 建分析任务 → 拿预测」断死在第一步。与 J40「顺带修掉的让人猜」同型。 修法：① 新增只读 `batchAssembly:listCandidates`，由服务端按批次工艺 / 过程窗时段 / 绑定状态算出三类候选，**口径与 `bindMaterialLots` / `bindLabLineage` / `bindProductBatch` 的受理条件逐条同源**； ② 三处入口改成候选选择（化验血缘可多选），标签用批号+名称+供应商+到货日期，不外露内部 ID； ③ 候选为空时说清「去哪补」，且**读取失败与确实没有分开提示**（J42 教训） | M7 / J42 | TC67-J43-ASSEMBLY-CANDIDATES（8 项：三类候选只列真能绑上的 / 候选逐条真调 updateDraft 全成功 / 被排除的逐条真调都被指名拒绝 / 通道真的桥到渲染层且有调用方 / 入口不再要人手填内部 ID / 空态与读失败分开；反例三条逐条实跑必红） | Opus ⚠ |
+| **J44** | ✅ | **P0** | 🔴 **组装台所有读表单的写动作从上线起就没生效过**（2026-09-18，J43 改成下拉后立刻显形）。 `_withLock()` 是「先 `_paint()` 再 `run()`」，而 `_paint()` 重建整段 innerHTML ⇒ 关联原料批 / 保存置信度 / 绑定化验血缘 / 关联产品批 / 标记例外已处理 在 `run()` 里读到的都是**重绘后的空控件**，一律早退成「请先选择…」。换成自由文本输入框时同样如此，**所以这不是 J43 引入的，是 J43 把它照了出来**。 连带第二处：`finally` 只放锁不重绘 ⇒ 早退（校验失败 / 取消密码）把整个面板**永久留在禁用态**，按钮全灰、零提示，表现就是"点了没反应，只能刷新整页"。 修法：① 写动作一律**在进锁之前把表单读完**，值当参数传进锁；② `finally` 补一次重绘 | J43 | TC67-J44-ASSEMBLY-WRITE-ACTIONS（4 项，真实渲染进程里加载真实面板源码跑：发出的是用户当下选中的那一条 / 多选发出的是全集 / 成功后面板回到可用态 / 空提交给人语且不卡禁用态；反例两条逐条实跑必红） | Opus ⚠ |
+| **J45** | ✅ | **P0** | 🔴 **批次卡把受控事实导入写的「批次级血缘」当成化验血缘，确认生产批次因此恒失败**（2026-09-18）。 `batchLineageService.card()` 的 lab_evidence 是无条件 `WHERE batch_id=?`，模板 02/05/06 写在批次上的 `entity_type='production_batch'`、`field_code` 为空的行也被摆进卡片； 组装台确认时把卡上这些 id 原样回传，`confirm()` 要求每条都能证明「字段属于本批次工艺」⇒ 必然抛「化验血缘字段无法证明属于目标批次工艺」。 真机症状：必要事实全齐、确认按钮亮着，一点就是这句话，**而界面上没有任何办法解除它**——那几条不是用户绑的，是导入写的。 修法：`card()` 的 lab_evidence 按确认门三条受理条件过滤；被排除的批次级血缘**另行计数并在面板上如实说明**（不参与确认），不做静默丢弃 | J43 / J44 | TC67-J45-BATCH-CARD-LAB-EVIDENCE（4 项：只列真正的逐值化验血缘 / 被排除的如实计数 / 卡上每条真调都被受理 / 被排除的每条真调都被指名拒绝；反例：查询退回无条件筛批次即红） | Opus ⚠ |
+| **J46** | ✅ | **P0** | 🔴 **从已确认批次点「创建分析任务」只出现「读取批次证据失败，请重新展开重试。」，任务建不出来**（2026-09-18）。 任务创建表单画在**批次详情面板内部**，而详情面板拿不到批次卡时整段早退成那句错误；取卡只写在 `bl.toggleDetail` 里， 流水线上的按钮走的是 `ps.openTaskComposer → GwBatchList.openTaskComposer`，**那条路径从不取卡** ⇒ 责任人/执行人下拉与提交按钮根本不存在。 修法：抽出 `_ensureCard(batchId)`，展开详情与创建任务两条入口都经它 | J45 | TC67-J46-TASK-COMPOSER-ENTRY（3 项，真实渲染进程跑：表单真的出得来 / 按服务端摘要预填 / 批次卡有缓存不重复请求；反例：撤掉取卡即红） | Opus ⚠ |
+| **J47** | ✅ | **P0** | 🔴 **无量纲字段进不了权威证据快照 ⇒ 含 RON / 十六烷指数 / 剂油比 / 回炼比的工艺「由已确认批次建任务」100% 失败**（2026-09-18）。 C1 的血缘受理条件写成「两侧单位都必须非空且相等」：「任一侧单位为空即判不可证」。 工业字段里「没有单位」是**确定的口径**（无量纲），不是"证不出来"。 连带第二处：失败原因用 `sameField.some(...)` 把所有可能成立的原因一起报出来，真机报的是 `C1_LINEAGE_BATCH_MISMATCH` / `C1_LINEAGE_UNVERIFIED`（上游回执行本来就不带批次、没人逐条核验过，两条确实成立）， **但都不是真因**，照着修永远修不好，实测因此多花一整轮诊断。 修法：① 单位两侧同口径归一（null 即无量纲，两侧同为 null 即成立；℃ 对无量纲照旧判不一致，**不是放宽校验**）； ② 逐条血缘算出「卡在哪一关」，按"走得最远的那条"报原因，并新增 `C1_LINEAGE_VALUE_MISMATCH` / `C1_LINEAGE_UNIT_MISMATCH` / `C1_LINEAGE_TIME_MISMATCH` 三个原因码 | J46 | TC67-J47-DIMENSIONLESS-EVIDENCE（4 项：无量纲字段能建出任务并冻结快照 / 有量纲基准链本身通 / 口径不一致仍被拒 / 阻断原因指向真因；反例：单位判据退回"两侧都必须非空"即红） | Opus ⚠ |
+| **J48** | ✅ | **P0** | 🔴 **健康检查问的是默认工艺那束引擎，预测按任务工艺路由 ⇒ 首客第一次提交分析必然失败，且错误提示指向完全无关的地方**（2026-09-18）。 侧车是「一个工艺一束引擎，惰性创建、模型异步加载」（`server.py _bundle_for`）；`isHealthy()` 调 `/health` **不带 process_code**，问到的是默认工艺（needle_coke）那一束。 首客工艺第一次预测时：默认束早已 ready、任务工艺那束还在 `warming`（侧车自己回 `retryable: true`）， 于是健康检查说"健康"，`/predict` 打到冷引擎，`predict_with_model` 因模型未加载返回 None，侧车回退**公式估算**并 `ABSTAIN` ⇒ 主进程当成"模型拒答"硬失败，任务直接 `analysis_failed`， 而弹层给的排查提示是「确认已配置大模型 / API Key / 余额」——与真因毫无关系。实测报的 `abstain_reasons` 还是空的，只剩一句「证据不足」。 修法：① `awaitProcessEngineReady(processCode)`：预测前**按工艺**等那束引擎就绪（最长 120s），不可重试才报错，超时报的是预热超时本身； ② 公式回退（`source='formula'`）单独判为「当前工艺没有可用模型」，不再混进"拒答" | M7 | 见本轮实测（真机取证：修复后同一链路的拒答理由从空变成 `FEATURES_MISSING / FEATURE_ALIGNMENT_DEGRADED / OUT_OF_DOMAIN / INTERVAL_WIDE`，模型真的跑了） | Opus ⚠ |
+| **J49** | ✅ | **P0** | 🔴 **由已确认批次建的任务缺 20/47 个窗口特征（18 个是原料/产品字段的 `__std`）⇒ 模型对生产任务恒判特征缺失并拒答**（2026-09-18）。 `winfeat.v2` 里每个窗统计字段是一对列（`{field}` 均值 + `{field}__std` 标准差），而窗统计落任务是**按图谱节点类型分流**的：device→过程值表、source→原料值表、sink→产品值表、sample→中间产物值表。四张表里**只有过程值表有 `fluctuation_value` 列**，另外三张根本没有可放 std 的地方；运行时特征提取 `_extract_feature_row` 也只读 layer3，layer4/layer5 **一行都没读**。 真机实测（用产品自己那条链的同一个上下文包复现）：`input_coverage = 27/47`，拒答理由 `FEATURES_MISSING / FEATURE_ALIGNMENT_DEGRADED / OUT_OF_DOMAIN / INTERVAL_WIDE`。 ⚠ 这是「训练/预测特征不同源」的第二次（第一次是 M4a 特征命名）。 修法：① 迁移 v97 给原料/产品/中间产物三张任务值表补 `fluctuation_value` 列（存量行留 NULL 是事实，不回填）； ② `fillTaskFromWindowStats` 三层同步写 `st.std`；上下文构建器三层同步暴露； ③ `ml/engines/common.py` 在 layer2/layer4/layer5 都读该列（layer4 的键是 `result_code`），**Python 改过已重新冻结侧车**； ④ **窗口标准差一律不外发**：脱敏侧三层无条件剥离该键（均值被扰动而 std 是原值，从这对数能反推真实量级） | M7 / J48 | TC67-J49-WINDOW-STD（TS 5 项 + Python 3 项：四张值表都放得下 / 四条落表分支一条不漏 / 均值与 std 齐全且是真值 / std 不外发 / 运行时四层都读得到 / 逐层拿掉即消失 / 没给 std 不得凭空造；反例四条逐条实跑必红） | Opus ⚠ |
+| **J50** | ✅ | **P0** | 🔴 **SSE 聚合只收正文，`finish_reason` / `reasoning_content` / `usage` 一个都不带出来 ⇒ 推理型模型的「输出预算耗尽」被误报成「解析不出结构化建议」，并用更小的预算自动重试两次**（2026-09-18 首客外发实测）。 真机现象：DeepSeek 调用 HTTP 200、耗时 122.9 秒，落库响应是 `{"choices":[{"message":{"role":"assistant","content":""}}]}`——那不是原始应答，是 `http-transport.ts` 自己拼的信封，它**只聚合 `choices[0].delta.content`**。 三探针对照钉死真因：`deepseek-v4-pro` **是推理型**（每个 delta 同时带 content 与 reasoning_content），同一道工艺题光思维链就 5746 token，而 provider 预置 `max_tokens=4096` ⇒ 预算全被思维链吃光，`finish_reason='length'`、正文 0 字；把预算压到 64 能**逐字复现**产品落库的那个空信封。 产品报的却是「内容未能解析出任何可用的结构化建议……请检查 Prompt 模板格式要求或更换模型」，把人引向完全无关的方向； 更糟的是 Zod 纠正重试用 `min(maxTokens, 1024)` —— **比原来还小**，每次再烧两分钟、再扣一次钱，且必然再次耗尽。 ⚠ 同型第三次：**归因所需的字段在传输层就被丢掉了**（前两次是侧车诊断被吞、拒答理由为空）。 修法：① 聚合时一并带出 `CompletionShape`（finishReason / contentChars / reasoningChars / usage），思维链**只记长度绝不混进正文**，并把 finish_reason 与 usage 写进落库信封； ② 非流式 JSON 那条路同样提取形态（两条路同一种失败不能只有一条看得见）； ③ 归因抽成纯函数 `diagnoseEmptyCompletion`：「预算耗尽」指向可操作的那个数字（最大输出 Token + 建议值），「只产出思维链」另说一套，正文非空时不冒充； ④ 预算耗尽不再发纠正重试（必死），且重试不再把预算压小； ⑤ `isReasoningModel()` 把 `deepseek-v4` 纳入（旧正则只认 reason/r1/o1/o3，超时靠 vendor 兜住、输出预算没人兜），三个 DeepSeek 预置 `max_tokens` 4096→16384，并迁移已装机库里**仍是旧预置值**的那些（动过的一律不碰） | M7 / J48 | TC67-J50-COMPLETION-SHAPE（8 项，真起本地 HTTP 服务走真流：形态三件套带出来 / 信封保留 finish_reason 且正文未被思维链污染 / usage 带出来 / 非流式同样带出 / 预算耗尽归因指向输出预算而非 Prompt 格式 / 两种空正文归因分开 / 正文非空不冒充 / 预算耗尽可识别且不误伤「正文被截断」；反例六条逐条实跑必红） | Opus ⚠ |
 ---
 
 ## 4. 完成记录
@@ -731,7 +744,12 @@ J17 仓库 ✅ / 运行时可达 ✅ / 现场 ⏸（流水线路径下的修复�
 | **M3 训练数据集** | ✅ 落地；口径问题（同窗特征逐位相同）已在 J30 修好并装机复验 |
 | **M4 执行训练** | ✅ **模型真的训出来了**：`xgb_model_fcc_prod_gasoline_ron.pkl`（+ q10/q90 分位模型）、`feature_scaler.pkl`、`ood_detector.pkl`、`model_meta.json`、`version_snapshots/`、`clusters/` 全部落盘；`model_training_runs` #3 `status=validated` |
 | **M4a 特征列命名（历史重大缺陷点）** | ✅ **通过**。11 个训练目标全是真实 `field_code`（`fcc_prod_gasoline_ron` … `fcc_product_prod_fcc_slurry_amount`），模型文件名逐一对应；无旧大写码、无针状焦字段串味 |
-| **M5–M14** | ⬜ 未启动（模型资格、预测与区间、SHAP、OOD、SINDy、分群、DAG、漂移、侧车异常路径） |
+| **M5 训练环境指纹** | ✅ 装机态可取（J32：打包态取冻结侧车 sha256，带 `source` 声明口径） |
+| **M6 模型注册** | ✅ **判据达成（2026-09-17 装机复验）**：全程走界面 → `ml_model_registry` 0 → 1 行（收据 9、candidate、operator 李工），授权与注册两条审计齐全。修到通共九堵，最后三堵见 J38 |
+| **M6+ 晋级（注册→验证→批准→激活）** | ✅ **全链通（2026-09-17 装机实测）**：收据 `#11`（李工训）→ 注册表 `#3` `status=active`；验证/批准/激活由**第二个管理员张工**完成，四条审计成链。第二个账号是在产品里建出来的（设置页 → 用户管理 → 新建用户 → 角色选管理员） |
+| **M8 模型资格** | ⏸ **工程验证六门全绿，证据待完成**（2026-09-17 装机实测）：资格账 `VALIDATED`（engineering=1 / evidence=0）。门槛由产品入口冻结（J40），已核验标签已能随台账增长（J41，实测 0 → 1）。还差：原料域 0、工况域 0（批次没产品码）、各目标标签数未到门槛 |
+| **M7 预测闭环** | ⏸ **台账闭环已通（J41）**：登记预测（90，区间 88~92）→ 回填实绩（91）→ 误差 1.11% 服务端算 → 资格已核验标签 0 → 1。**任务分析链走到第二堵**：J42 修完后 PRODUCTION_BATCH 职责已能授出（装机 4 条落库），生成分析任务被产品如实拦下——「PRODUCTION 模式创建任务必须绑定已确认的生产批次」，而库里 4 个批次都是 `draft`（`__cycle__:` 合成号）。确认批次要走导入流水线的**批次装配向导**（面板与 IPC 都在），那条向导同时会补上 M8 缺的原料域与产品码 |
+| **M9–M14** | ⬜ 未启动（SHAP、OOD、SINDy、分群、DAG、漂移、侧车异常路径） |
 | **M4 的成色** | J30 修复后重测：**同分布随机 K 折 R² = 0.998**（修复前 −0.001，模型只能学常数）；产品默认的**按生产批次留出**则是很大的负数（RON −412.97），因为三个批次是刻意不同苛刻度、留出折内标签标准差只有整体的 1/8。读法是「同工况内很准、跨工况外推不可信」，详见 J30 收口实测第十节 |
 
 #### 三、训练收据的三次运行，三种真实结局（同一台机器）
@@ -798,7 +816,7 @@ J17 仓库 ✅ / 运行时可达 ✅ / 现场 ⏸（流水线路径下的修复�
 
 - ~~**J30 不修**：训练样本装配口径要在两条修法间裁定。~~ **已作废**：负责人裁定「你觉得应该怎么改，
   最优最彻底的，你就改」，J30 已实现并装机复验（见本轮「J30 收口实测」一节）。
-- **M5–M14 未启动**；阶段 5（决策闭环 T）、7（治理 C）、6（网关 X）未启动。
+- **M7–M14 未启动**（M5/M6 已通，M6+ 晋级卡在训练者身份，见「下一步」）；阶段 5（决策闭环 T）、7（治理 C）、6（网关 X）未启动。
 - **`npm run verify` 完整链仍未跑通**（主回归 Electron 段既有卡死，非本轮引入）：本轮只认
   `test:quality-gates` 的落盘退出码，**不宣称完整门禁通过**。
 
@@ -809,30 +827,730 @@ J18 / J19 / J20 / J21 / J22 / J23 / J24 / J25 / J26 / J27 / J28 / J29：
 发布 ⬜（未签名功能测试包，`verify:release` 未跑）。
 J30：见下节「J30 收口实测」——仓库 ✅ / 运行时可达 ✅ / 现场 ✅ / 发布 ⬜。
 
-### ⏭ 下一步从这里继续（M 段交接点，2026-09-17）
+### J43–J48 收口实测 + 批次装配向导全链（2026-09-18，真机装机态，Claude Opus 5 / 高推理强度）
 
-**当前状态**：M5 已通（J32）；M6 的注册闸**产品判据已全部走通**（J34 训练配置 / J35 数据集验证收据 /
-J36 指标形状与产物回传），最后卡在 **J37 业务职责授权**——该修复已落地但**尚未装机复验**。
+**这一轮要回答的问题**：把**批次装配向导**走通，让第一个生产批次真正「已确认」，
+再用它建分析任务、提交分析，拿**产品自己产出**的预测值与置信区间。
 
-**下一步就三件事**：
+答案：**判据 1 与判据 3 达成；判据 2 走到了最后一步，被模型如实拒答，真因已钉死（J49，本轮未修）。**
+路上照出六堵墙，**六堵全是死路**——每修好一堵，下一堵立刻显形（这是本轮最强的一条规律）。
 
-1. 重出包装机（Python 未变，可复用上次 staging；TS/渲染层有 J37 改动必须重出包）：
-   `node scripts/prepare-fieldtest-ml-staging.js <staging>` →
-   `COGNIG_FIELD_TEST_BUILD=1 COGNIG_FIELD_TEST_STAGING=<staging> COGNIG_FIELD_TEST_EPOCH=<prepare 打印的值> node node_modules/electron-builder/out/cli/cli.js --win --config scripts/electron-builder-fieldtest.cjs` →
-   `MSYS_NO_PATHCONV=1 "release/工智策 Setup 1.1.5.exe" /S`
-2. 在设置页给 admin 授 `MODEL_VALIDATION` + `CREATE`（资源标识 `training:<训练收据 id>`），
-   然后跑 `docs/V6.7/取证/脚本/M6-模型注册.js`——**注册成功的判据是 `ml_model_registry` 真的落行**，
-   不是没报错。装机库里已有 `run 9`（validated，证据齐全）可直接用。
-3. 注册通了之后按计划表继续 **M7 预测**（出预测值 + 置信区间，区间非退化）。
+#### 一、这条链上真正的拦路顺序（按真机撞上的先后）
 
-**取证脚本已沉淀**：`docs/V6.7/取证/脚本/`（M5 指纹 / M6 全链 / M6 注册），
-产物写到 `docs/V6.7/取证/运行产物/`（不入库）。引导库仍是 `docs/V6.7/取证/真机取证引导库.js`。
-**测试数据**：`E:/cg-testdata-fcc/` 下已有五批 LIMS（`gen-fcc-lims-r2~r5.js`）；
-要再训一次就再造一批**采样时刻错开**的（`label_pairings` 主键是 (field_code, sampled_at)，配过就永久跳过）。
+| # | 撞到什么 | 真因 | 编号 |
+|---|---|---|---|
+| 1 | 组装台要人手填 `mlot_09e71b33f57a41a204e793d9cc7bee4e` | 三处绑定入口是自由文本内部主键 | J43 |
+| 2 | 换成下拉后，点「关联原料批」什么也没发生，之后整页按钮全灰 | 请求中锁先重绘再读表单；早退不重绘 | J44 |
+| 3 | 必要事实全齐，点确认只得到「化验血缘字段无法证明属于目标批次工艺」 | 批次卡把受控事实导入写的批次级血缘当成化验血缘 | J45 |
+| 4 | 点「创建分析任务」只出现「读取批次证据失败，请重新展开重试。」 | 该入口从不取批次卡，而表单画在详情面板里 | J46 |
+| 5 | 建任务被权威快照挡下，报的是批次/核验问题 | 无量纲字段进不了 C1；且阻断原因报的不是真因 | J47 |
+| 6 | 提交分析必然失败，提示「确认已配置大模型 / API Key / 余额」 | 健康检查问默认工艺那束引擎，预测按任务工艺路由 | J48 |
+| 7 | 模型真的跑了，但拒答：特征缺失 / 超出应用域 / 区间偏宽 | 任务上下文缺 20/47 个窗口特征（18 个是 `__std`） | J49（未修） |
 
-⚠ **两条已知会绊人的**：① 装机态取证必须用 `cwd=安装目录` 启动，从仓库目录启动会让子进程继承开发机 cwd、
-把"指纹取得到"这种假象喂给你（J32 实测）；② 每修一堵墙就会露出下一堵，
-M6 至今已修六堵——**不要因为某一步过了就宣称 M6 通了，判据永远是"注册表真的落行"**。
+#### 二、三条判据的实测结论
+
+| 判据 | 实测 |
+|---|---|
+| **① 批次装配向导走完** | ✅ **达成**。`FCC-2026-0601` 从 draft → **confirmed**，`data_quality_grade=B`，`locked_at/locked_by=admin`；`batch_material_links` 2 行（`RM-FCC-2026-0609`、`RM-FCC-2026-0614`，`source_type=BATCH_ASSEMBLY`）；`production_batches.product_code` 落 `92#车用汽油` / `95#车用汽油` 两种；`PRODUCTION_BATCH_DRAFT_UPDATED` → `PRODUCTION_BATCH_ASSEMBLY_CONFIRMED` 审计成链。取证：`运行产物/m7-assembly-close.json`（exit 0） |
+| **② 拿到产品自己产出的预测 + 非退化区间** | ⏸ **未达成，停在模型拒答**。链路本身已全线打通：建任务 ✅ → 冻结权威证据快照 ✅ → 提交审核 ✅ → 脱敏预览 ✅ → 选择外发方式 ✅ → 入队 ✅ → **ML 侧车真的跑了模型**（`source=xgboost`，不再是公式回退）。模型给出的是**显式拒答**：`FEATURES_MISSING / FEATURE_ALIGNMENT_DEGRADED / OUT_OF_DOMAIN / INTERVAL_WIDE`，`input_coverage = 27/47`。`ml_prediction_results` 仍为 0 行——ABSTAIN 时 `saveMLPrediction` 之前就抛，这是设计意图（不把"没算出来"存成预测） |
+| **③ 已核验标签继续涨** | ✅ **达成**。张工在模型门里对**第二个目标** `fcc_prod_gasoline_sulfur` 登记预测 120（区间 110~130）→ 回填实绩 118 → 误差 **−1.67% 由服务端算** → 重评资格：`verified_labels_by_target` 该目标 **0 → 1**（`fcc_prod_gasoline_ron` 仍为 1）。取证：`运行产物/m7-prediction-ledger.json`（exit 0）。⚠ 这两条台账行是**人工录入的测试值**，不是模型产出——因为判据 ② 还没拿到模型预测，如实记账 |
+
+#### 三、走通这条链，客户自己要做的两次「填表」（不是代码改动）
+
+| 模板 | 为什么非它不可 | 结果 |
+|---|---|---|
+| **02 原料采购批次台账** | `material_lots` 在全仓库只有两个写入点：受控模板 02 与合成语料工厂。没有它，组装台的「关联原料批」无料可关联，`computeMissing` 的 `material_lot` 阻断项无解 | 4 条 VGO 采购批次落库，`data_origin=IMPORTED`（回执 #12，新增 4 / 复用 0 / 更新 0） |
+| **06 批号对应表** | `production_batches.product_code` 在全仓库只有模板 06 一个生产写入点，而模型资格的「工况域」数的就是 `COUNT(DISTINCT product_code)`；同时它把 `__cycle__:<hash>` 占位批号换成客户真实批号 | 4 个周期批号从 `__cycle__:…` 换成 `FCC-2026-0601/0606/0611/0616`，并新建 4 个 `batch_type=product` 的产品批（回执 #13，更新 4） |
+
+填表脚本沿用既有位置：`E:\cg-testdata-fcc\fill-02-原料批.js`、`fill-06-批号对应.js`（与 2026-09-13 的 `fill-05-生产周期.js` 同一套）。
+
+⚠ **模板包本身还是针状焦词汇**：06 的列名是「生焦批号 / 塔号 / 煅烧…」，落库的 `batch_type` 被写成 `green_coke`——
+FCC 现场只能借词，这是**已知的模板包适配缺口**（本轮未修，也不影响功能），值得单独立项。
+
+#### 四、反例逐条实跑收据（每条都回退注入 → 门真红在指定断言上 → 源码 sha256 逐位还原）
+
+| 反例 | 注入的错误 | 实测 |
+|---|---|---|
+| J43-a | 去掉原料批候选的跨工艺排除条件 | **exit 1**，红在「原料批候选应当只有 lot-ok-1 / lot-ok-2，实际 [...,"lot-taken"]」 |
+| J43-b | 原料批入口改回自由文本 `已知原料批ID` | **exit 1**，红在「组装台仍在渲染「已知原料批ID」这类提示，等于让用户手填内部主键」 |
+| J43-c | preload 摘掉 `listCandidates` | **exit 1**，红在「preload 必须把 batchAssembly:listCandidates 桥给渲染层」 |
+| J44-a | 把表单读取移回 `_withLock` 内部（缺陷原状） | **exit 1**，红在「点「关联原料批」后服务端应收到 1 次 updateDraft，实际 0 次」 |
+| J44-b | 去掉 `finally` 里的重绘 | **exit 1**，红在「一次成功的写操作之后，面板上的写入口必须重新可点，实际 ["ba.addMaterial=true",…]」 |
+| J44-c | `ba.submitConfidence` 脱出请求中锁（验放宽后的 P4 门不恒真） | **exit 1**，红在「写操作 ba.submitConfidence 必须包在 _withLock 请求中锁内」 |
+| J45 | 批次卡的化验血缘查询退回无条件 `WHERE batch_id=?` | **exit 1**，红在「批次卡的 lab_evidence 应当只有 lab-ok，实际 ["fact-batch","fact-other-batch","lab-cross","lab-ok"]」 |
+| J46 | 撤掉建任务入口的取卡 | **exit 1**，红在「点「创建分析任务」后必须出现提交入口，实际界面文本=…读取批次证据失败，请重新展开重试。」 |
+| J47 | 单位判据退回「两侧都必须非空且相等」 | **exit 1**，红在「无量纲字段建任务不应失败：…C1_LINEAGE_UNIT_MISMATCH 字段 j47_ron…」 |
+
+#### 五、实测门与退出码（各自落盘后回读）
+
+- 新门 5 道，全部接进 `verify:body`：`TC67-J43`（8/8）、`TC67-J44`（4/4）、`TC67-J45`（4/4）、
+  `TC67-J46`（3/3）、`TC67-J47`（4/4）。
+- `npm run build` exit 0；`i18n:check` / `human:label-check` / `design:lint` / `ipc:contract` /
+  `ipc:new-handler-gate` / `test:v63-r2-preload-classification` 全部 exit 0。
+- 批次与证据相关既有门全绿：`v61-b4` / `v61-p4` / `v61-p5` / `v61-t1` / `v61-q3-full-chain` /
+  `v64-d1-evidence-reach` / `v62-c1-snapshot` / `v67-j41` / `v67-j42`，各自 exit 0。
+- **`npm run test:quality-gates` 落盘回读 exit 1**，红在 `v62-h6-champion`
+  （「目标字段 quality 没有可用的交叉验证指标」，走的是 `ModelRegistryService.verifyRun`）。
+  **已做对照**：`git stash` 掉本轮全部源码改动后重跑同一道门，**同样 exit 1** ⇒ 与本轮无关，
+  是上一轮（J39/J40 动过 `model-registry-service`）留下的未归零项。故本轮**不宣称 `test:quality-gates` 通过**，
+  也不把它记成本轮引入。
+- **`npm run verify` 完整链未跑**（主回归 Electron 段既有卡死，非本轮引入）。
+
+#### 六、两处「顺带修掉」的账
+
+- `human-labels.js` 补登 J40 上一轮漏登的两个审计动作码（`ML_READINESS_THRESHOLDS_FROZEN` /
+  `ML_READINESS_THRESHOLDS_SUPERSEDED`）——不补 `human:label-check` 直接红，而它们此前会在审计中心上屏裸英文。
+- 组装台化验血缘表的「核验状态」此前直接上屏 `UNVERIFIED`，改走既有 `dataPointBadges` 词表，不另起一份口径。
+
+#### 七、方法论侧的三条收获
+
+1. **改完入口，下一堵墙立刻显形。** J43 把「猜 ID」改成下拉的当天就照出 J44（写动作从来没生效过）；
+   J44 修完立刻是 J45（确认恒失败）、J46（任务建不出来）、J47（无量纲字段进不了快照）、J48（健康检查问错引擎）。
+   **一次只修一条、修完立刻回真机**，这一轮又验证一次比"攒一批再验"划算。
+2. **阻断原因报错了，代价是一整轮。** J47 的真因是单位口径，产品报的却是
+   `C1_LINEAGE_BATCH_MISMATCH` / `C1_LINEAGE_UNVERIFIED`——这两条**确实成立**（上游回执行本来就不带批次、
+   也没人逐条核验过），但都不是让这个字段失败的那一条。`some(...)` 式的"把所有可能原因一起报出来"，
+   在多数情况下等于**没报**。已改成逐条算出"卡在哪一关"，按走得最远的那条报。
+3. **「进程健康」不等于「这条业务用的那一份资源就绪」。** J48 里侧车按工艺惰性建引擎，
+   健康检查却只问默认工艺；结果是"检查说健康 → 请求打到冷引擎 → 回退公式 → 被当成模型拒答 → 任务硬失败"，
+   而错误提示把人引向 API Key 和余额。**健康检查的粒度必须与路由粒度一致。**
+
+#### 八、剔除范围（本轮明确**没有**做的）
+
+- **J49 未修**（任务上下文缺 20/47 个窗口特征）。已钉死到列一级并写进任务表，
+  修法要动迁移 + TS + Python（**改 Python 就要重新冻结侧车**），不在本轮一次性做完。
+- 交接模板包的针状焦词汇适配（06 把 FCC 批次写成 `green_coke`）未动。
+- M9–M14 未启动；阶段 5（决策闭环 T）、7（治理 C）、6（网关 X）未启动。
+
+#### 九、四轴声明
+
+J43 / J44 / J45 / J46 / J47 / J48：
+仓库 ✅ / 运行时可达 ✅ / **现场 ✅（每条都在装机态真机取证）** / 发布 ⬜（未签名功能测试包，`verify:release` 未跑）。
+J49：仓库 ⬜ / 运行时可达 ⬜ / **现场 ✅（缺陷已在装机态钉死到列一级）** / 发布 ⬜。
+
+### J49 收口实测：三条判据全部达成（2026-09-18 下午，真机装机态，Claude Opus 5 / 高推理强度）
+
+**结论先说**：**产品自己产出的预测值与置信区间已经拿到，11 个目标全部带非退化区间。**
+上午那轮停在「模型显式拒答」，真因是任务上下文缺 20/47 个窗口特征；本轮把四层窗统计补齐并重新冻结侧车，
+同一条链上模型**不再拒答**，直接给出 11 个目标的预测与保形区间。
+
+#### 一、判据 ②（上午未达成的那条）现在的实测结果
+
+| 目标 | 预测值 | 保形区间（`cqr_mondrian_oof`）|
+|---|---:|---|
+| `fcc_prod_gasoline_ron` | 91.3773 | [85.80, 95.42] |
+| `fcc_prod_gasoline_sulfur` | 201.3559 | [58.41, 274.88] |
+| `fcc_prod_lco_cetane` | 26.2705 | [23.67, 29.40] |
+| `fcc_prod_lco_density` | 0.9475 | [0.9238, 0.9651] |
+| `fcc_prod_lpg_c3c4` | 16.5074 | [9.29, 21.38] |
+| `fcc_prod_slurry_ash` | 0.0609 | [0.0409, 0.0717] |
+| `fcc_prod_slurry_density` | 1.0772 | [1.0413, 1.1003] |
+| `fcc_product_prod_fcc_gasoline_amount` | 195.1885 | [177.78, 211.03] |
+| `fcc_product_prod_fcc_lco_amount` | 88.5461 | [75.64, 100.89] |
+| `fcc_product_prod_fcc_lpg_amount` | 69.2303 | [37.23, 91.01] |
+| `fcc_product_prod_fcc_slurry_amount` | 32.5114 | [27.27, 35.07] |
+
+判据逐条：**目标数 11 / 带区间 11 / 区间退化 0 / 不同预测值 11** ⇒ 区间非退化、不是所有目标同一个数。
+`model_version=xgboost-v2.0.0`（不是公式回退），区间带 `interval_calibration` 证据
+（`nominal_coverage=0.9`、`calibration_n=105`、`empirical_coverage=1`）。
+取证：`运行产物/m7-task-prediction-close.json`（exit 0）。
+
+⚠ **区间的键名要认对**：侧车给的是 `conf_lo`/`conf_hi`（保形）与 `q10`/`q90`（分位），
+**不是** `lower_bound`/`ci_low`/`prediction_interval`。上午那版脚本猜的就是后者，于是拿到预测之后
+仍然报「没有任何带区间的目标」——**那是取值口径写错，不是产品没给区间**。已按真机产物改正。
+
+#### 二、J49 的形态与修法
+
+窗统计落任务是**按图谱节点类型分流**的，四条分支落四张不同的值表：
+
+| 图谱节点类型 | 落表 | 上下文层 | 原来有没有 std 的位置 |
+|---|---|---|---|
+| device / unit | `task_process_metric_values` | layer3 | ✅ `fluctuation_value` |
+| source（原料）| `task_raw_material_metric_values` | layer2 | ❌ 无此列 |
+| sink（产品）| `task_product_result_values` | layer5 | ❌ 无此列 |
+| sample（中间产物）| `task_stage_result_values` | layer4 | ❌ 无此列 |
+
+而 `winfeat.v2` 的每个窗统计字段是**一对列**（`{field}` + `{field}__std`）。于是：
+18 个 `__std` 无处可放，另外 2 列（`fcc_recycle_ratio` 的均值与 std）连读都没读——
+`ml/engines/common.py` 的 `_extract_feature_row` **只读 layer3**，layer4/layer5 一行都没读。
+真机 `input_coverage = 27/47`，模型据此判 `KEY_FEATURES_MISSING` 并 ABSTAIN。
+
+修法四件（一次做完）：
+1. **迁移 v97**：三张值表各补 `fluctuation_value REAL`。存量行留 NULL 是事实——它们确实是在没有 std 的口径下落的表，**不回填、不编造**。
+2. `fillTaskFromWindowStats` 三层同步写 `st.std`；`task-context-builder` 三层同步暴露该键。
+3. `ml/engines/common.py` 在 layer2 / layer4 / layer5 都读（layer4 的键是 `result_code`，layer5 实测值优先回退当前值）。**Python 改过，已重新冻结侧车**（PyInstaller `ml_server.spec`）并 prepare 了新 staging `E:\cg-staging-20260918`。
+4. **窗口标准差一律不外发**：脱敏侧 layer2/4/5 无条件 `delete fluctuation_value`。
+   理由与那三层原本就剥离 `hist` 同源——这三层的各脱敏分支**只处理主值**，留着 std 就会出现
+   「均值被扰动/裁剪、标准差却是原值」，从这对数能反推真实量级，等于白脱敏。
+   本机 ML 读的是**脱敏之前的原始包**（`external-model-call-service` 里 ML 推理在 desensitize 之前），所以不受影响。
+
+#### 三、装机复验（同一条链，第二个生产批次）
+
+| 步骤 | 结果 |
+|---|---|
+| 批次装配向导 | `FCC-2026-0616`（劣质原料周期）从 draft → **confirmed**，grade C，`locked_by=admin` |
+| 由已确认批次建任务 | 成功，同事务冻结权威证据快照 |
+| **四层窗统计标准差覆盖** | 过程 10/**缺 0**、原料 7/**缺 0**、产品 9/**缺 0**、中间产物 3/**缺 0** |
+| 提交审核 → 脱敏预览 → 在线直发 | 全部通过 |
+| ML 推理 | **不再拒答**，11 个目标全部产出预测与保形区间（见上表）|
+
+对照：同库里上午那个任务（旧口径落表）三层仍是 `缺 7 / 缺 9 / 缺 3` ——
+**同一个库里的前后对照**，不必解释"以前是什么样"。
+
+#### 四、反例逐条实跑收据（回退注入 → 门真红在指定断言 → 源码 sha256 逐位还原）
+
+| 反例 | 注入的错误 | 实测 |
+|---|---|---|
+| J49-a | 产品层落表不写 std | **exit 1**，红在「窗统计字段必须均值与 std 齐全…j49_sink_ron: 取不到窗口标准差（layer5）」 |
+| J49-b | 脱敏侧不剥离产品层 std | **exit 1**，红在「留着 std 就会出现「均值被扰动、标准差是原值」…["layer5:j49_sink_ron"]」 |
+| J49-c | Python 侧不读 layer4/layer5 | **exit 1**，红在「运行时特征提取必须四层都读窗统计…layer4/layer5 均值与 __std 全部取不到」 |
+| J49-d | 迁移漏掉中间产物表 | **exit 1**，红在「这些任务值表没有可放窗口标准差的列…["task_stage_result_values"]」 |
+
+⚠ J49-d 第一次注入时红在**裸 `SqliteError`**（`table task_stage_result_values has no column named fluctuation_value`）上。
+按纪律退回去给门补了一条**先于落表**的断言（四张值表都要有该列），再重跑才红在有名有姓的断言上。
+
+#### 五、实测门与退出码（各自落盘后回读）
+
+- 新门 1 道双侧，已接进 `verify:body`：`TC67-J49-WINDOW-STD`
+  = `v67-j49-window-std-coverage`（Electron，5/5）+ `v67-j49-window-std-runtime.py`（`ml/.venv`，3/3）。
+  Python 半边走真实 `_extract_feature_row` 入口，并有**逐层拿掉即消失**那条防恒真断言。
+- `npm run build` 0、`tsc` 0、侧车重新冻结 0、`prepare-fieldtest-ml-staging` 0、出包 0、装机 0。
+- 回归门全绿（各自 exit 0）：`v61-m9-window-feature`（TS+Python 双侧）、`v63-q1-migration-reliability`、
+  `v61-t1-batch-task-pipeline`、`v61-q3-full-chain`、`v64-d1-evidence-reach`、`v64-o64-3-window-aggregate-lineage`、
+  `v62-c1-snapshot`、`v63-q1-security-credibility-regression`、`v57-s4-audit-disclosure`、
+  `v67-j41` / `j43` / `j44` / `j45` / `j46` / `j47`、`docs-truth`、`doc-links`、`i18n:check`、
+  `design:lint`、`human:label-check`、`ipc:contract`。
+- **`npm run test:quality-gates` 落盘回读 exit 1**，仍红在 `v62-h6-champion`（「目标字段 quality 没有可用的交叉验证指标」，走 `ModelRegistryService.verifyRun`）。与上午同一条、同一处：上午已用 `git stash` 掉全部本轮改动做过对照，**同样红** ⇒ 上一轮（J39/J40 动过 `model-registry-service`）留下的未归零项。故**不宣称该门通过**，也不记成本轮引入。
+- **`npm run verify` 完整链未跑**。
+- ⚠ 后台任务通知两次都报「exit code 0」，而落盘的数是 1——**只认自己写盘的那个数**。
+
+#### 六、顺带修掉与顺带照出的
+
+- **顺带修掉**：J48 的 `awaitProcessEngineReady` 判据反了——原来要求"正面证明 `service_state==='ready'`"，
+  于是任何**不报该字段**的应答（旧版侧车、测试桩）一律被判成不可用，`TC61-WINFEAT-013` 当场红。
+  改成**只在侧车自己说没就绪时才等**（`warming`/`alive`/`ML_WARMING`），说不出来就按既有口径放行。
+  这条本身是个好教训：**健康判据要认"对方说不行"，不要认"对方拿不出行的证明"**。
+- **顺带照出（未修，已记账）**：任务中心的「彻底删除」在真机上失败，toast 原文是
+  `删除失败：Error invoking remote method 'task:deleteWithCascade': SqliteError: FOREIGN KEY constraint failed`
+  ——**裸 SqliteError 直接上屏**，既没说是哪张表的外键，也没给下一步。
+  本轮改用"确认第二个批次建第二个任务"绕开，缺陷原样留着。
+
+#### 七、四轴声明
+
+J49：仓库 ✅ / 运行时可达 ✅ / **现场 ✅（装机态全链真机取证，四层缺 0，11 个目标带非退化区间）** /
+发布 ⬜（未签名功能测试包，`verify:release` 未跑）。
+
+### J50 收口实测：外发决策链打通（2026-09-18 傍晚，真机装机态，Claude Opus 5 / 高推理强度）
+
+**起点**：占位 provider 删掉、换成使用者自己填密钥的真实 DeepSeek-V4-Pro 之后，
+外发审批闸先跑通了（李工发起 → **张工批准**，队列页头一行写着「审批人不得是发起人」，
+发起人自己点批准会静默不生效），脱敏后的 17 个字段真发到了 `api.deepseek.com`。
+但**第一次真调用失败**：`http_status=200`、`duration_ms=122914`，落库响应是
+`{"choices":[{"message":{"role":"assistant","content":""}}]}` —— 空正文，
+产品报「内容未能解析出任何可用的结构化建议……请检查 Prompt 模板格式要求或更换模型」。
+
+**三探针对照钉死真因**（`M7-外发响应形态诊断.js`，在主进程内用产品自己的 provider 配置发中性小请求，
+密钥由 safeStorage 解密、不出主进程、不落盘、不打印）：
+
+| 探针 | max_tokens | reasoning | content | finish_reason | 耗时 |
+| --- | --- | --- | --- | --- | --- |
+| A 中性小题 | 4096 | 57 tok | `{"ok":1}` | stop | 1.3 s |
+| B 同一道工艺题 | **64** | 64 tok | **空** | **length** | 1.5 s |
+| C 同一道工艺题 | 8192 | **5746 tok** | 287 字 | stop | 105.8 s |
+| D 上限可接受性 | 16384 | — | `{"ok":1}` | stop | 1.4 s |
+
+探针 B **逐字复现**了线上那个空信封。结论：`deepseek-v4-pro` 是**推理型**
+（每个 SSE delta 同时带 `content` 与 `reasoning_content`），预置 `max_tokens=4096` 被思维链吃光，
+正文一个字都没轮上。链路本身从头到尾是通的。
+
+**三层根因**（都不是"模型不行"）：
+① `http-transport.ts` 的 SSE 聚合**只收 `choices[0].delta.content`**——`finish_reason`、`usage`、
+  `reasoning_content` 一个都不带出来，归因所需的证据在传输层就被销毁，下游只能看到一个空字符串；
+② provider 预置 `max_tokens=4096` 是按非推理模型定的，而 `isReasoningModel()` 的旧正则只认
+  reason/r1/o1/o3，**漏了 `deepseek-v4-pro`**：超时靠 `vendor==='deepseek'` 兜住了，输出预算没人兜；
+③ 归因把「预算耗尽」说成「解析不出结构化建议」，还用 `min(maxTokens, 1024)` ——**比原来更小**的预算
+  自动纠正重试两次，每次再烧两分钟、再扣一次钱，且必然再次耗尽。
+
+**修法**：
+① 聚合时一并带出 `CompletionShape`（finishReason / contentChars / reasoningChars / usage），
+  思维链**只记长度绝不混进正文**（混进去下游会拿它当结构化输出解析），
+  并把 finish_reason 与 usage 写进落库信封；非流式 JSON 那条路用 `shapeFromJsonText` 同样提取；
+② 归因抽成纯函数 `diagnoseEmptyCompletion`（`outbound/completion-diagnosis.ts`）：
+  「预算耗尽」指向可操作的那个数字（当前最大输出 Token + 实际用量 + 思维链用量 + 建议值），
+  「只产出思维链」另说一套，正文非空时不冒充；
+③ 预算耗尽不再发纠正重试（`isBudgetExhausted`），且重试不再把预算压小；
+④ `isReasoningModel()` 纳入 `deepseek-v4`，三个 DeepSeek 预置 `max_tokens` 4096→16384，
+  并迁移已装机库里**仍是旧预置值**的那些（使用者动过的一律不碰）；
+⑤ **同类路径一并修**（不止被点名的那一处）：Stage1 诊断段的 `Math.min(apiMaxTokens, 2048)`
+  与工具轮的 `Math.min(apiMaxTokens, 1024)` 对推理型模型同样必死，改为推理型不压缩；
+  Stage1 解析不出时先问形态，不再一律报「诊断 JSON 解析失败」。
+
+**门与反例**：`TC67-J50-COMPLETION-SHAPE` **10/10**（真起本地 HTTP 服务走真流，不打桩 fetch）。
+反例**八条逐条实跑**，全部红在指定断言上，恢复后回绿：
+不收 reasoning 长度 / 信封丢 finish_reason / 非流式路径不提取形态 / 思维链混进正文 /
+退回旧话术 / 两种成因共用一句话 / `isBudgetExhausted` 不看正文长度（误伤"正文被截断"）/
+推理型预置预算调回 4096 / 拿掉一处推理型守卫。
+⚠ 顺带修掉门自己的一个毛病：断言抛出时本地 server 还开着，`process.exit` 撞上 libuv 的
+`UV_HANDLE_CLOSING` native assert，退出码被改写成 **127**（abort）而不是落下的 1。
+改成 `process.exitCode = 1` 让事件循环自己收尾——**退出码必须是自己写的那个数**。
+
+**装机复验（重出包 + 静默装机 + 同一条链重跑）**：
+- 外发审计 `call_status: success`，`http_status 200`，`duration_ms 161588`；
+- 任务 `AT-20260918-BC9482AD` 从 `calling_model` 进入 **`awaiting_expert_decision`**；
+- **`recommendations` 落 4 行**，是有工艺内容的真建议，不是空壳：
+  剂油比 `decrease` 至 6.40–7.70、再生器密相温度 `decrease` 至 680.0–699.3 ℃、
+  反应温度 `increase` 至 490.0–513.5 ℃，各带 goal_text / 风险等级 / 优先级 / 理由，
+  理由里引用了 ML 的认知不确定性（`[AI Hypothesis]`）；
+- **同一个库里 05:22:06 那条旧口径的 `failed` 仍在**，与 05:42:51 的 `success` 形成前后对照，
+  两条都指向同一个任务、同一个工艺包。
+
+**至此「批次 → 任务 → ML 预测 → 审批 → 外发 → 决策建议」整条链在装机态全通。**
+
+### ⏭ 下一步从这里继续（M 段交接点，2026-09-18 预测链与决策链均已全通）
+
+**当前状态**：M5 ✅、M6 ✅、M6+ 晋级链 ✅、J38–J50 ✅、M8 工程验证六门全绿（资格账 `VALIDATED`）。
+**「批次 → 任务 → 预测 → 审批 → 外发 → 决策建议」整条链在装机态已全通**：
+批次装配向导 ✅（两个生产批次已确认锁定）→ 由已确认批次建任务 ✅（同事务冻结权威证据快照）
+→ 提交审核 ✅ → 脱敏预览 ✅ → 外发入队 ✅ → **ML 侧车产出 11 个目标的预测值 + 保形置信区间**（非退化）✅
+→ 预测台账登记/回填 ✅（已核验标签两个目标各 1）
+→ 外发审批（李工发起 / 张工批准，职责分离成立）✅ → **DeepSeek 真调用 success，落 4 条决策建议，任务进 `awaiting_expert_decision`** ✅（J50）。
+
+**下一步有三件可选主线，按价值排序**
+
+1. **M8 的 QUALIFIED 还差什么（唯一硬缺口是标签量）**
+   冻结门槛是「每目标已核验标签 ≥ 30」×11 个目标 = 330 条已回填实绩，现在是 2 条。
+   原料域与工况域已由模板 02/06 补齐，独立批次与时间跨度早就够。
+   ⚠ 先想清楚**这 330 条实绩从哪来**：台账只记已经发生的事，靠人手一条条填不是产品路径。
+   正经做法多半是让「化验/计量回录」自动成为实绩来源（`recordActual` 有服务层，缺的是自动登记那一段），
+   而不是把门槛调低——调低门槛是这条战线一直不做的事。
+
+2. **决策闭环剩下的那一半（专家决策 → 执行反馈 → 归档）**
+   LLM 段本轮已打通（J50）：占位 provider 已删，现场挂真实 DeepSeek-V4-Pro
+   （密钥由使用者自己填在「系统设置 → 模型配置」，取证脚本只读 `api_key_configured` 布尔，看不到明文）；
+   李工发起 → 张工批准 → 脱敏 17 字段真发 → `success`，落 4 条建议，任务停在 **`awaiting_expert_decision`**。
+   **下一步就是从这个状态往下走**：专家采纳/驳回 → 执行反馈 → 归档（阶段 5 决策闭环 T 未启动）。
+   ⚠ **ML 预测不依赖 LLM**（推理在 provider 路由之前），别把两件事混在一起判。
+
+3. **M9–M14**（SHAP、OOD、SINDy、分群、DAG、漂移、侧车异常路径）未启动；
+   阶段 5（决策闭环 T）、7（治理 C）、6（网关 X）未启动。
+
+**必须先清的两笔账**
+
+- 🔴 **`test:quality-gates` 当前 exit 1**，红在 `v62-h6-champion`
+  （`verifyRun`：「目标字段 quality 没有可用的交叉验证指标」）。已两次用 `git stash` 掉本轮改动做对照，**同样红**
+  ⇒ 上一轮（J39/J40 动过 `model-registry-service`）留下的未归零项。**接手先把它清了**，
+  否则这道门会一直遮住后面的新红。
+- 🔴 **任务中心「彻底删除」在真机上失败**，toast 原文是
+  `删除失败：Error invoking remote method 'task:deleteWithCascade': SqliteError: FOREIGN KEY constraint failed`
+  ——裸 SqliteError 直接上屏，没说是哪张外键、也没给下一步。本轮绕开未修。
+
+**重出包与装机（侧车已于 09-18 重新冻结，staging `E:\cg-staging-20260918`，epoch `1789641223`）**：
+`npm run build` →
+`COGNIG_FIELD_TEST_BUILD=1 COGNIG_FIELD_TEST_STAGING=E:\cg-staging-20260918 COGNIG_FIELD_TEST_EPOCH=1789641223 node node_modules/electron-builder/out/cli/cli.js --win --config scripts/electron-builder-fieldtest.cjs` →
+`MSYS_NO_PATHCONV=1 "release/工智策 Setup 1.1.5.exe" /S`
+⚠ **Python 侧再改就必须重新冻结**：`cd ml && ./.venv/Scripts/python.exe -m PyInstaller --noconfirm --clean ml_server.spec`，
+然后 `node scripts/prepare-fieldtest-ml-staging.js <新的不存在的 staging 绝对路径>`（闸门按 `ml/**.py` 的最新 mtime 比冻结产物）。
+
+**装机现场的账号**：`admin`（李工，管理员，训练发起人）与 `zhanggong`（张工，管理员，密码 `CogniG2026Val`）。
+**装机现场的外发模型**：**DeepSeek-V4-Pro**（`deepseek-v4-pro`，端点 `https://api.deepseek.com/chat/completions`）已启用并设为默认。
+⚠ 它**是推理型模型**：`max_tokens` 经 J50 从 4096 抬到 16384（旧库里仍是旧预置值的会自动迁移，动过的不碰）。
+没有任何已启用的 provider 时，「选择外发方式」的在线直发是灰的。
+
+**取证脚本**：`docs/V6.7/取证/脚本/`
+（M5 指纹 / M6 全链 / M6 注册 / M6 注册入口复验 / M6 注册闭环 / M6 训练发起人复验 / M6 晋级链闭环 /
+M8 资格评估基线 / M8 资格评估闭环 / M7 预测台账闭环 / M7 任务分析链 / M7 批次装配向导基线 /
+M7 受控模板02-06导入 / M7 批次装配向导闭环 / M7 任务分析链闭环 / M7 建任务阻断诊断 / M7 拒答诊断 /
+M7 任务特征覆盖诊断 / **M7 外发模型收口与重跑分析** / **M7 外发审批与决策闭环** /
+**M7 外发响应形态诊断**），产物写到 `docs/V6.7/取证/运行产物/`（不入库）。
+⚠ 「外发响应形态诊断」会**真的调用 DeepSeek**（三次小请求，不含任何业务数据），用来判
+「HTTP 200 却没有正文」到底是预算耗尽还是别的——密钥由主进程 safeStorage 解密，不出主进程、不落盘、不打印。
+两个闭环脚本都支持环境变量换目标：`TARGET_BATCH_ID` / `RECEIPT_ID`（复验第二个批次时要）。
+
+⚠ **会绊人的（旧十一条 + ⑫–⑯ 继续有效，本轮新增 ⑰–㉑）**：
+⑰ **预测区间的键名是 `conf_lo`/`conf_hi`（保形，`cqr_mondrian_oof`）与 `q10`/`q90`（分位）**，
+  不是 `lower_bound`/`ci_low`/`prediction_interval`。猜错口径会让"拿到预测"看起来像"没有区间"。
+⑱ **`app.evaluate` 的第一个形参是 Electron 模块对象，自定义入参排第二个**（引导库坑 ⑩）。
+  写成 `async (taskId) => …` 会报 `Too few parameter values were provided`，看着像 SQL 参数问题。
+⑲ **`ps.toggleStep` 是开关**：传送带会自动展开"第一个未完成步骤"，再点一次就关上了。
+  判"批次组装面板开了没"要认 `[data-ps-batch-list-slot]`，别只看 `psPanelHost` 非空。
+⑳ **同一生产批次的任务幂等**：删不掉旧任务时，换一个已确认批次建第二个任务，比硬删省事（见上面那笔账）。
+㉑ **后台任务通知的退出码会撒谎**：本轮两次 `test:quality-gates` 通知都报 0，落盘都是 1。只认自己写盘的那个数。
+㉒ **外发审批闸「审批人不得是发起人」**：队列页头一行就写着，但发起人自己点批准会静默不生效
+  （`outbound_approvals.status` 还是 `pending`）。装机现场的走法是李工发起、**张工（`zhanggong` / `CogniG2026Val`）批准**。
+㉓ **冷启动后立刻发起分析必失败**：ML 侧车要几十秒才把任务工艺那束引擎预热好
+  （本轮实测 31 秒才 `healthy && engineReady`），产品自己不等也不重试，直接 `ML_PREDICT_UNAVAILABLE`。
+  取证脚本必须先轮询 `/health` 等就绪再点提交。
+㉔ **`external_call_audits.call_status = 'sending'` 不是终态，是在途**。
+  等待循环写成「审计一落行就 break」＝自己把在途的 LLM 请求掐了（关应用会让它变孤儿，
+  要再等一轮 Watchdog ≥10 分钟、且只在**下次启动时**才回拨）。判据要等终态或任务离开 `calling_model`。
+㉕ **推理型模型的正文为空≠解析失败**：`finish_reason='length'` 且正文 0 字是**输出预算被思维链吃光**。
+  `deepseek-v4-pro` 每次要几千 reasoning token；判这类问题先看形态（finish_reason / usage / reasoning 长度），
+  别看内容。聚合器丢掉的字段就是永远查不到的字段——落库的 `response_payload_preview` 往往是产品自己拼的信封。
+㉖ **一次真实的 LLM 业务调用要 2–3 分钟**（本轮 161.6 秒）。取证脚本的等待上限已放到 15 分钟；
+  中途关应用＝把在途请求变孤儿，任务要再等一轮 Watchdog（≥10 分钟、且只在**下次启动时**回拨）。
+㉗ **测试里用 `process.exit` 会被 libuv 改写退出码**：还有未关完的句柄时撞上 `UV_HANDLE_CLOSING`
+  native assert，进程以 **127**（abort）退出而不是你写的 1。用 `process.exitCode` 让事件循环自己收尾。
+
+### M7 任务分析链实测（2026-09-17，修掉第一堵、停在第二堵）
+
+目标是拿**产品自己产出**的预测值 + 置信区间。链路第一步就是建分析任务，而建任务要
+「由已确认批次建任务时自动冻结权威证据快照」——那需要 `PRODUCTION_BATCH` + `EXECUTE` 的业务职责授权。
+
+#### 一、第一堵：生产批次下拉恒空（J42，已修并装机验证）
+
+业务职责授权弹层里选不到任何生产批次。根因是调用处把 IPC 参数写成了对象：
+`batchLineage.list({ limit: 200 })`，而服务端 schema 是 `z.string().optional()`（工艺码）⇒
+一律回「参数 不合法」；调用处又把失败 `.catch` 成 null、非 ok 当空数组 ⇒ **下拉恒空且一个字不说**。
+
+⚠ 这跟 J37/J38 是同一条链上的第三处：这次不是入口没渲染、也不是通道没桥，
+而是**参数形状对不上**，再被"失败当空列表"掩盖。同样的写法我在 J41 的预测台账里刚写过一遍，已一并修。
+修法除了改参数，还把「读取失败」与「确实没有批次」分开提示——静默空列表正是它一直没被发现的原因。
+
+装机复验：授权弹层选得到批次，四条 `PROCESS_ENGINEER / EXECUTE / PRODUCTION_BATCH` 授权落库。
+
+#### 二、第二堵：没有已确认的生产批次（不是缺陷，是 A1 生产模式的约束）
+
+点「生成分析任务」，产品如实拦下，原话：**「PRODUCTION 模式创建任务必须绑定已确认的生产批次」**。
+库里 4 个批次全是 `draft`，批次号是 `__cycle__:<hash>` 这种由周期窗自动派生的合成号。
+
+确认批次的产品路径是**存在**的：数据接入 → 导入流水线 → **批次装配向导**
+（`src/renderer/pages/data-gateway/pipeline-batch-assembly.js`，IPC `batchAssembly:createDraft / updateDraft / preflightConfirm / confirm` 都已桥接）。
+向导要逐步走完：关联原料批 → 选稳态窗与置信度 → 绑定化验血缘 / 关联产品批 → 处理质量例外 → 预检 → 确认。
+
+**这条向导同时会补上 M8 还缺的两项就绪事实**：原料域（`batch_material_links`）与工况域（批次产品码），
+所以下一轮把它走通，等于同时推进 M7 与 M8。
+
+#### 三、门与反例
+
+- `TC67-J42-BATCH-DROPDOWN`（`test/v67-j42-batch-dropdown-contract.js`，4 项）：
+  schema 从服务端现读（服务端改了门要一起改）/ 设置页与模型门两处调用方都不得传对象 /
+  读取失败与空列表必须分别提示。**反例实跑**：把调用改回 `list({ limit: 200 })` → 门红在
+  「不得给 batchLineage.list 传对象」。已接进 `verify:body`。
+- 实测退出码（各自落盘后回读）：`npm run build` 0、`test:v67-j42-batch-dropdown` 4/4、`i18n:check` 0。
+  **完整 `npm run verify` 未跑**。
+
+#### 四、预测本身还没拿到（如实记账）
+
+`ml_prediction_results` 仍是 0 行。预测由「提交分析」链路在外发之前产出并落库
+（`external-model-call-service` 先 `mlBridgeService.predict()` 再走 provider 路由，
+`predict()` 内部 `saveMLPrediction` 在前），所以**大模型没配也能拿到预测**——
+前提是先有任务。任务卡在第二堵，因此这一轮没有预测值与区间可报。
+
+### M7 预测台账闭环实测（2026-09-17，预测→实绩→资格证据打通）
+
+**判据达成**（`docs/V6.7/取证/脚本/M7-预测台账闭环.js` → `运行产物/m7-prediction-ledger.json`，exit 0）：
+
+| 步骤（张工在模型门里操作）| 结果 |
+|---|---|
+| 登记预测 | `prediction_observations` 落行：预测 90，区间 88~92，审计 `PREDICTION_OBSERVATION_RECORDED` |
+| 回填实绩 | 实绩 91，**误差 1.11% 由服务端算**，审计 `PREDICTION_OBSERVATION_ACTUAL_RECORDED` |
+| 重新发起资格评估 | `verified_labels_by_target[fcc_prod_gasoline_ron]` **0 → 1** |
+
+#### 一、缺陷的形状（J41，与 J38 同型第四次）
+
+`recordPrediction` / `recordActual` 的服务层与 IPC handler 一直都在，
+但 **preload 没桥到渲染层**（V6.3 R2 把它们判成 backend_only 摘掉了），也没有任何服务端自动登记，
+于是 `prediction_observations` 恒为 0 行。这不是"少一张表"：
+模型资格的「每目标已核验标签」数的就是这张表里 `actual_value` 非空的行 ⇒
+**M8 的证据完成永远到不了，正式建议链永远开不了**。
+
+#### 二、台账的边界（写清楚，免得下一个人以为界面会算预测）
+
+台账**只记已经发生的事**：预测值与区间来自任务分析或侧车，实绩来自化验/计量；
+误差与区间覆盖一律服务端现算，界面不替任何一方编数。
+这条边界写在弹层顶部，也写进了门（误差必须等于 `实绩 − 预测`，界面自报无效）。
+
+#### 三、门与反例
+
+- `TC67-J41-PREDICTION-LEDGER`（`test/v67-j41-prediction-ledger.js`，6 项，Electron 运行时）：
+  台账落行且能按模型列出 / 误差与误差率服务端算 / 已回填的实绩不得静默覆盖 /
+  区间覆盖率按真值算（一条落在区间外就掉到 0.5）/ 资格数到的已核验标签随台账增加 /
+  入口真的桥到渲染层且契约豁免名单已移出。
+  **反例逐条实跑**：拿掉 preload 的 `recordPrediction` 桥 → 红在「preload 必须把预测与实绩两条写入通道桥给渲染层」；
+  拿掉服务层的覆盖守卫 → 红在「已回填的实绩不得被静默改写」。
+- 门已接进链（`verify:body`）。实测退出码（各自落盘后回读）：`npm run build` 0、
+  `test:v67-j41-prediction-ledger` 6/6、`ipc:contract` PASS、`ipc-new-handler-gate` 0、
+  `test:v63-r2-preload-classification` 15/15、`i18n:check` 0。**完整 `npm run verify` 未跑**。
+
+#### 四、M7 还没做的那一半（如实记账）
+
+**预测本身**还没在装机态走通：产品的预测值+区间由**任务分析链**产出
+（`ml:predict` 是任务绑定的，`src/main/ipc/ml.ts` 里写明"渲染层应读已存结果，不要直调"），
+而装机库里目前 `analysis_tasks` 为 0 行。要验"区间非退化"，得先把任务链走一遍
+（建任务 → 冻结权威证据快照 → 分析），那是 D 段已验过的链，在这台机器上还没重做。
+
+### M8 资格评估实测（2026-09-17，六门全绿、证据待完成）
+
+**结论先说**：active 模型（注册表 `#3`）的资格账真的落行了——`qualification_status=VALIDATED`、
+`engineering_complete=1`、`evidence_complete=0`。**六门全绿**
+（DATA / TIME_HOLDOUT / BATCH_HOLDOUT / OOD / ENGINEERING_TOLERANCE / SHADOW），
+但**没有**变成 QUALIFIED——因为真实生产事实还不够。这是设计意图（不能伪造 Qualified），不是缺陷。
+取证：`docs/V6.7/取证/脚本/M8-资格评估闭环.js` → `运行产物/m8-qualification.json`（exit 0）。
+
+#### 一、先照出的一堵：门槛无处可写（J40）
+
+资格判定按 V6.5 S8 的规矩只认服务端冻结的阈值（`ml_readiness_configuration`），
+渲染层传进来的 `readiness_criteria` 一律不采信——这条规矩是对的。
+问题是 **`src/` 下没有任何地方写过这张表**：唯一写它的是 `src/tools/seed-factory`（演示语料生成器）。
+基线取证（`运行产物/m8-qualification-baseline.json`）里产品原话就是
+「缺少与模型及工艺匹配的服务端冻结 ML readiness 配置」，而演示语料因为被种子工厂补写过，看起来一切正常。
+
+⚠ 这正是记忆里那条判据要抓的形态：**判断某条链在真客户环境是否可达，先查 seed-factory 有没有替产品补写过那类行**。
+
+修法见 J40：新增唯一产品入口（模型门「预声明门槛」），冻结时校验
+「目标必须是该模型真在预测的目标」「定门槛的人不得是训练发起人」「必须写依据」，
+换门槛只能追加新版本（旧版停用，冻结与取代都入审计）。
+
+#### 二、顺带修掉的"让人猜"
+
+判据要的两个值产品自己都知道，界面却给空字符串让人填：
+
+- 资格模板六个门的 `evidence_reference` —— 判据要的是该模型训练收据的 `dataset_sha256`；
+- 「登记验证记录」的数据集快照哈希 —— 同一个值。
+
+两处都改成按服务端事实预填，并在模板里写明「门槛来自冻结配置，下面两段不会被采信」。
+
+#### 三、装机实测的一条链（全程界面，张工操作）
+
+| 步骤 | 结果 |
+|---|---|
+| 预声明门槛（张工）| `ml_readiness_configuration` 落行，`product-v1-…`，active=1，审计 `ML_READINESS_THRESHOLDS_FROZEN` |
+| 登记五类验证（张工）| `model_validation_runs` 5 条，pass=1，执行人张工 |
+| 发起资格评估（张工）| `model_qualifications` 落行 `VALIDATED`，审计 `MODEL_QUALIFICATION_ASSESSED` |
+
+服务端自己算出来的就绪事实：独立批次 4、时间跨度 20 天、**原料域 0**、**工况域 0**、
+**每目标已核验标签 0**、观测 OOD 0.02。缺的三项就是 QUALIFIED 还差的东西。
+
+⚠ 第一次跑只有 OOD 一门亮：另外四类验证登记要各自的指标
+（TIME/BATCH_HOLDOUT 各目标 MAE、ENGINEERING_TOLERANCE 各目标最大允许误差、SHADOW 四个数），
+没填全产品会如实拒登记——**是闸门在工作，不是缺陷**；取证脚本补齐后五门才真的登记进去。
+
+#### 四、门与反例
+
+- `TC67-J40-READINESS-THRESHOLDS`（`test/v67-j40-readiness-thresholds.js`，8 项，Electron 运行时）：
+  没冻结必报缺且不得被界面自报的证据糊弄成 QUALIFIED / 冻结后被采信 / 目标越界被拒 /
+  训练者不得给自己定门槛 / 依据必填 / 换版追加且旧版停用且两条都入审计 / 入口真的桥到渲染层。
+  **反例实跑**：把产品入口换成空实现（模拟 J40 之前）→ 门红在「产品没有冻结入口」。
+- 门已接进链（`verify:body`）。实测退出码（各自落盘后回读）：`npm run build` 0、
+  `test:v67-j40-readiness-thresholds` 8/8、`ipc:contract` PASS、`ipc-new-handler-gate` 0、
+  `i18n:check` 0、`test:v60-k3-model-governance-ui` 0。**完整 `npm run verify` 未跑**。
+
+#### 五、QUALIFIED 还差什么（都是真实数据，不是代码）
+
+1. **原料域**：`batch_material_links` 为 0。产品有写入路径（受控事实模板 / 批次装配），现场没录过投料批次。
+2. **工况域**：4 个生产批次的 `product_code` 全空，`COUNT(DISTINCT product_code)=0`。
+3. **每目标已核验标签**：`prediction_observations` 为 0，而它的两个写入 IPC
+   （`predictionObservation:recordPrediction` / `recordActual`）**没有桥到渲染层**，
+   也没有任何服务端自动登记——又是一处"能力在、入口没有"。这条天然属于 **M7 预测闭环**，留给下一轮。
+
+### M6+ 晋级链闭环实测（2026-09-17，两个真人走完注册→验证→批准→激活）
+
+**判据达成**：训练收据 `#11`（发起人李工，J39 之后产出）→ 注册表 `#3` **status=active**，
+四步操作人分别落库、审计成链：
+
+| 步骤 | 操作人 | 审计 |
+|---|---|---|
+| 注册候选 | 李工（=训练发起人） | `ML_MODEL_REGISTERED` |
+| 技术验证 | **张工** | `ML_MODEL_VALIDATED` |
+| 人工批准 | **张工**（+ 二次验证令牌） | `ML_MODEL_APPROVED` |
+| 激活正式版本 | **张工**（+ 二次验证令牌） | `ML_MODEL_ACTIVATED` |
+
+张工是本轮**在产品里建出来的第二个管理员**（设置页 → 用户管理 → 新建用户），
+三条职责授权（VALIDATE / APPROVE / ACTIVATE，挂在注册表行 id 上）全部由李工在设置页授出，
+随后**退出登录、以张工身份重新登录**再操作——全程走产品自己的认证与授权，没有旁路。
+取证脚本 `docs/V6.7/取证/脚本/M6-晋级链闭环.js`，产物 `运行产物/m6-promotion.json`（exit 0）。
+
+#### 途中照出的一堵：装机包里的 ML 侧车是过时的
+
+第一次跑到「注册候选」就卡住：收据 `#10` 明明是刚训出来的，注册闸却报
+**「训练收据缺少可验证的目标指标」**。逐层查下去——
+
+- 收据的 `training_metrics_json` 是**平铺**的，没有 J36 要的 `status`/`version` 两层，`artifact_paths_json` 是 `[]`；
+- 侧车的 `version_log.json` 里，这次训练那条**有** `training_run_id` 却**没有** `artifacts` 键（上一条有）；
+- 根因：**装机包里的 `ml_server.exe` 是 09-08 冻结的，早于 J36 对 `ml/engines/training.py` 的改动**。
+  我沿用了 09-12 那份 staging，而仓库里 09-17 已经重新冻结过侧车。
+
+⚠ **打包闸没拦住**：`prepare-fieldtest-ml-staging.js` 的过时检查只比 `ml/server.py`，
+而训练逻辑住在 `ml/engines/training.py`——J36 一个字没动 server.py，闸门于是放行。
+症状出现在**注册收据**上，根因在**侧车二进制**，中间隔着一整条链，极难归因。
+修法：闸门改扫 `ml/` 下全部 `.py`（跳过 `dist/`、venv、`__pycache__`）取最新 mtime 比，
+并在失败信息里点名**是哪份源码比侧车新**。
+反例实跑：把 `ml_server.exe` 的 mtime 调到 09-01 → 闸门 exit 1，原话
+「…比 ml\engines\training.py 旧，先重新冻结（ml_server.spec）再打包」。
+
+重新 prepare staging（`E:\cg-staging-20260917`，epoch `1789641223`）→ 重出包 → 装机 → 重训一次，
+新收据 `#11` 的指标形状与工件清单齐全，注册闸放行。
+
+#### 顺带看到的两件事（都不是缺陷）
+
+1. **重训会让旧注册记录的证据漂移**：模型 `#2`（收据 `#9`）在重训后点「标记技术验证」，
+   产品回「模型注册证据已漂移，禁止验证」——工件被新训练覆盖，旧注册指向的证据已不可复核。
+   这正是 `verifyRegisteredModel` 该有的行为；旧注册记录停在 candidate 是如实结果。
+2. **注册表里现在有两条**：`#2`（收据 9，candidate，证据已漂移）与 `#3`（收据 11，**active**）。
+
+### J39 收口实测（2026-09-17，训练发起人身份，Claude Opus 5 / 高推理强度）
+
+**交付范围**：让训练收据记住**是谁发起的这次训练**，并让模型晋级的职责分离判据比**真人**。
+
+#### 一、缺陷的形状（不是"少记一个字段"）
+
+| 层 | 修前 |
+|---|---|
+| IPC | `historian:confirmWindows` **已经**把 `operatorUserId` 注进 extra（P0-#2 归属服务端权威） |
+| 服务层 | 两条入池路径开收据时写死 `createdBy:'系统'`、不传 `actorUserId` ⇒ `created_by_user_id` 恒为 NULL |
+| 晋级闸 | `trainerUserId()` 拿不到发起人 → **回退到注册人** |
+
+回退让判据**换了个对象还继续放行**：
+
+- 甲训练、乙注册、乙验证 → 比 乙≠乙 ⇒ 挡下（看着像在工作）；
+- 甲训练、乙注册、**甲**验证 → 比 乙≠甲 ⇒ **放行**，而真实情况正是训练者在验证自己的模型。
+
+装机态修前原话是「模型训练者不得验证自己的模型」——听着像判据生效了，比的其实是注册人。
+
+#### 二、修法
+
+1. **两条入池路径把人写进收据**：`confirmWindows('ml_pool')` 用 IPC 注入的 `operatorUserId`；
+   `pairLabelsWithFeatures` 新增 `actor`，由 `historian:commitLabelPairing` 从 `currentUser` 注入
+   （渲染层自报不算数，与 confirmWindows 同规矩），配对审计的 `operator_name` 也不再写死「系统」。
+2. **`trainerUserId()` 取消回退**：身份不明即 fail-closed，原因码 `GOV_TRAINER_IDENTITY_REQUIRED`，
+   并把下一步说清楚。同 J35 的纪律——宁可交白卷，也不拿手边另一个 id 顶上。
+
+#### 三、判据（装机态，全程界面操作，exit 0）
+
+`docs/V6.7/取证/脚本/M6-训练发起人复验.js` → `运行产物/j39-trainer-identity.json`：
+
+- **A 旧收据**：模型门点「标记技术验证」，产品原话
+  「训练收据 #9 没有记录发起人（记的是「系统」），无法判定"验证者 ≠ 训练者"，模型晋级已阻断。
+  请由具名用户重新发起一次训练——V6.7 J39 之后的收据会记住发起人」——不再是那句会误导人的
+  「模型训练者不得验证自己的模型」。
+- **B 新收据**：走产品自己的链再训一次（数据接入 → 稳态样本 → 识别稳态窗 → **B 级数据专家批准**
+  → 确认为训练样本），新收据 `#10` 的 `created_by_user_id=1`、`created_by_name=李工`、`status=validated`；
+  审计四条齐全且 operator 都是李工：`TRAINING_ADMISSION_APPROVED` / `TRAINING_RUN_STARTED` /
+  `TRAINING_RUN_FINISHED` / `HISTORIAN_WINDOW_CONFIRMED`。
+
+⚠ **化验配对那条路本轮没在装机态跑**：装机库里剩下的化验值「对应工况时刻无覆盖稳态窗」（可配对 0 条），
+再造一批 LIMS 也补不上这个前提——这条路的身份落库由运行时门 TC61-MLADMIT-010 按**真实服务入口**守住
+（反例实跑：只回退这条路的 `actorUserId`，门就红在「010: 配对入池的收据同样必须记住发起人（实际 null）」）。
+另：`LIMS-FCC-化验记录-第六批.csv` 已生成（采样时刻 02:40/10:40/18:40，与前五批和 DCS 整点都不撞），
+但它属于 LIMS 通道（导入流水线），**不能走「文件导入」Tab**——那条路会如实拒绝：
+「文件没有任何可评分的有效读数，已阻断正式导入」。
+
+#### 四、门与反例
+
+- `TC67-J39-TRAINER-IDENTITY`（`test/v67-j39-trainer-identity.js`，7 项，Electron 运行时）：
+  三种身份组合各验一次（训练者本人验证必须挡下 / 第三人验证放行且验证人落库 / 缺身份 fail-closed 并说清下一步）、
+  阻断后状态零变化、身份必须由主进程注入。
+  **反例实跑**：只把 `trainerUserId` 换回"拿不到就用注册人顶替"这一处（单变量），门红在
+  「收据没记发起人时必须 fail-closed（不得拿注册人顶替），实际：没有抛错 —— 身份不明照样晋级」；
+  只删 IPC 的 actor 注入那一行，门红在「取到的用户必须真的作为 actor 传进服务层」。
+- `TC61-MLADMIT-009/010` 加严：两条**真实入口**的收据必须记住发起人。
+  **逐条反例**：只回退 confirmWindows 那条 → 009 红；只回退化验配对那条 → 010 红。
+- 门已接进链（`verify:body`）。实测退出码（各自落盘后回读）：`npm run build` 0、
+  `test:v67-j39-trainer-identity` 7/7、`test:v61-m6-training-admission` 全 10 条通过、
+  `test:v61-m5-ml-lineage` 0、`test:v57-m1/m2/m3/m6` 0、`test:v60-k2` 0、`test:v67-j38-grant-register` 7/7、
+  `test:v63-q1-h2-training-admission` 0、`ipc:contract` PASS、`ipc-new-handler-gate` 0。
+  **完整 `npm run verify` 未跑**（本轮改动集中在两条入池路径 + 晋级闸，按分级跑上述门）。
+
+#### 五、建门时踩到的两处（都在记忆里有，还是踩了）
+
+1. **正则经脚本搬运被吃掉反斜杠**：写进门里的 `/actor:\s*\{[^}]*userId/` 落地成 `/actor:s*{[^}]*userId/`，
+   一个恒不匹配、一个近乎恒真。改用纯字符串 `includes` 判断，没有转义层（J37 同款）。
+2. **`assert.throws(fn, /正则/, '自己的话')` 会吞掉真实错误**：正则不匹配时报的是第三个参数，
+   于是"夹具自己坏了"和"门没生效"长得一模一样——J38 绕过一次，这轮门一律显式 catch 并把真错误带进消息。
+
+### J38 收口实测（2026-09-17，M6 装机复验，Claude Opus 5 / 高推理强度）
+
+**交付范围**：J37 之后继续把「训练收据 → 候选模型」这条路修到**在装机态真的能走通**，
+判据是 `ml_model_registry` 真的落行，且**全程从界面点出来**。
+
+#### 一、装机复验先照出来的三堵（都是"能力在、入口没有"）
+
+| 堵在哪 | 装机态实测 | 根因 |
+|---|---|---|
+| 授权表单打不开 | 用户列表操作列只有「修改密码」，`settings.manageScopes` 入口 0 个 | 表单寄生在「生产范围授权」按钮里，而该按钮只对非管理员且非当前用户渲染；首客机上唯一用户就是 admin 自己 |
+| 渲染层调不到注册 | `window.api.modelRegistry` = list/validate/approve/activate/generateCard，**没有 registerCandidate** | V6.3 R2 按「没有 renderer 调用方」把它判成 backend_only 并从 preload 摘掉 |
+| 那条权限授不出去 | 照界面提示填 `training:9` → 产品回「模型不存在」 | 注册闸断言 `training:<收据 id>`，而 `resolveResourceScope` 只认注册表行 id |
+
+⚠ 第三堵是**反事实夹具**的又一例：v57-m3 / v60-k2 / v66-r55 一律用
+`grantAccess(..., { resource_id: '*', scope: {...} })` 直接喂授权——那是产品授权入口
+（`governance:grantDuty` 先 `resolveResourceScope` 再落行）**产不出的形状**，所以门一直绿。
+
+#### 二、顺带修掉的两处（都是取证途中被绊出来的真缺陷）
+
+1. **重复授予把数据库原话甩到界面**：「业务职责授权失败：UNIQUE constraint failed: index 'ux_governance_acl_active'」。
+   重复授予不是故障，是「已经有了」——先查一次，用人话说。
+2. **`showModal` 会留下两个 `id=globalModal`**：`closeModal()` 等 `animationend` 才销毁，
+   「先弹加载中、再弹正文」这种两连调用（本仓库到处都是）在动画播完前就造出了第二个；
+   系统开「减少动效」时动画根本不播，旧弹层**永远留着**。后果不是脏 DOM：
+   `getElementById('globalModal')` 取到的是旧那个 ⇒ 用户侧表现是「点关闭没反应」，
+   取证侧表现是「按钮被 `<select>` 挡住点不动」（两者同因，本轮实测各遇一次）。
+
+#### 三、判据（装机态，全程界面操作）
+
+`docs/V6.7/取证/脚本/M6-注册闭环.js` 一次跑通，落盘 `运行产物/m6-close.json`，**exit 0**：
+
+- 回收旧授权（界面「回收」按钮）→ `governance_acl_grants` 该条失效；
+- 授予 `MODEL_VALIDATION` + `CREATE` + 模型训练员 + `training:9`（界面表单）→ 授权行落库，工艺作用域 `fcc` 由主进程反查得出；
+- 模型治理页「训练收据（注册入口）」→ 点「注册为候选模型」→
+  **`ml_model_registry` 0 → 1 行**：`id=2`、`training_run_evidence_id=9`、`status=candidate`、`created_by_name=李工`；
+- 审计两条齐全：`GOVERNANCE_ACCESS_GRANTED`、`ML_MODEL_REGISTERED`（operator 都是李工）。
+
+同一面板上其余四份老收据如实显示**不可注册 + 注册闸原话**
+（「训练收据缺少可验证的目标指标」「数据集验证收据与训练数据哈希不一致」等）——
+这正是 J35/J36 之前产出的收据，闸没有放行，也没有假装可用。
+
+⚠ 复验前把上一轮从界面点出来的那行注册记录删掉，让判据回到真正的 0 → 1
+（`registerCandidate` 幂等，不删的话第二次点按钮只会返回旧行，判据就成了恒真）。
+依据：现场机同样是测试环境，库里全是种子数据。
+
+#### 四、门与反例
+
+- `TC67-J38-REGISTRATION-REACHABILITY`（`test/v67-j38-registration-reachability.js`，9 项静态可达性）：
+  **逐文件反例实跑**——回退 page-settings / page-ml-monitor / preload / model-registry-service /
+  governance-service 任一文件，门都红，且红在该文件对应的那条断言上。
+- `TC67-J38-GRANT-REGISTER`（`test/v67-j38-grant-then-register.js`，7 项运行时，Electron）：
+  一律走 `resolveResourceScope` + `grantAccess`（`resource_id` 用真实形态、不用 `'*'`、不自带 scope），
+  判据是注册表真的多一行；另验授权不得外溢到别的收据、不存在的收据 fail-closed、重复授予说人话。
+  反例：把 `governance-service.ts` 回退到 HEAD 重新编译后该门红在「模型不存在」——与装机态原话一致。
+- 两道门都已接进链（`test:quality-gates` / `verify:body`），不是挂在一边的孤门。
+- 实测门与退出码（各自落盘后回读）：`npm run build` 0、`ipc:contract` PASS、`ipc-new-handler-gate` 0、
+  `i18n:check` 0、`test:v63-r2-preload-classification` 15/15、`test:v63-r2-reachability` 0、
+  `test:v60-k3-model-governance-ui` 0、`test:v62-i1-overlay` 8/8、`test:v67-k15-login-overlay-race` 0、
+  `test:ui`（UI 冒烟，161s，失败 0 警告 0）、`test:v67-j37-governance-grant` 5/5、
+  `test:v67-j38-registration-reach` 9/9、`test:v67-j38-grant-register` 7/7。
+  **完整 `npm run verify` 未跑**（本轮改动集中在渲染层入口 + 治理服务 + 注册服务，已按分级跑上述门）。
+
+#### 四之二、顺带扫掉的既有红（不是本轮引入）
+
+跑注册域回归时发现 **5 个既有门在 HEAD 上就是红的**：J31/J33 把注册判据从 R² 换成
+「对训练集均值基线的技能分」之后，这几份夹具没跟上——`metrics.status[目标]` 里没有 `skill_score`
+（`v57-m1` / `v57-m2` / `v57-m6` 连 `validation_available` 都没有）。
+后果不是"门红着没人管"那么简单：**注册的正向分支在这些门里根本走不到**，
+每条断言测的都是"被别的原因挡下"。
+
+按**产品真机收据的真实形状**补齐（装机库 run 9 的 `status[fcc_prod_gasoline_ron]` 里
+`skill_score=0.192753`、`validation_mode=group_batch`、`validation_available=true` 都在），
+五个门恢复绿：`v57-m1` / `v57-m2` / `v57-m3` / `v57-m6` / `v60-k2`。
+
+⚠ 其中 `v57-m2` 的反例（"缺 M2 版本收据必须阻断"）补完还红了一次：它的内联 metrics 同样缺指标，
+于是先被技能分闸挡下，断言测的根本不是版本收据。**反例必须红在它要测的那条上**——
+内联夹具也要摆成合格形状，只留待测的那一处缺失。
+#### 五、台账更正
+
+`scripts/r2-preload-classifications.json`：`modelRegistry.registerCandidate` 从「已退役」台账移出（136 → 135），
+并写明当年判错的依据。没有 renderer 调用方时该问的是**这个能力为什么没人用**，
+而不是把入口收掉——收掉之后 M6 的判据就永远不可达了。
+
+#### 六、下一堵已探明（装机态实测，留给下一轮）
+
+候选模型进注册表后，点「标记技术验证」产品回：**「模型训练者不得验证自己的模型」**。
+库侧事实：`model_training_runs#9` 的 `created_by_user_id = NULL`、`created_by_name = '系统'`
+（数据接入两条入池路径写死 `'系统'`、不传 `actorUserId`，而 `historian:confirmWindows` 的 IPC
+**已经把 operatorUserId 注入到 extra 里了**，只是服务层最后一步没用它）。
+于是 `trainerUserId()` 回退到注册人身上 ⇒ **职责分离判据拿注册人顶替了训练者**。
+这有两面：① 训练发起人身份丢失是实打实的缺陷（身份被静默顶替，与 J35/J36 同型）；
+② 单用户现场（只有一个 admin）本来就凑不齐"训练者 ≠ 验证者"，产品得把这件事讲清楚，
+而不是让人对着一句拒绝猜。
 
 ### J30 收口实测（2026-09-14，Claude Opus 5 / 高推理强度）
 

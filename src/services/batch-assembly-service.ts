@@ -19,6 +19,7 @@ import { auditRepository } from '../repositories/audit-repository';
 import { batchLineageService } from './batch-lineage-service';
 import { computeBatchQualitySummary, isBlockingGrade, UNASSESSED } from './batch-quality-summary';
 import type {
+  AssemblyCandidates,
   BatchAssemblyDraftFacts,
   BatchAssemblyMaterialLink,
   ConfirmBatchAssemblyInput,
@@ -73,6 +74,9 @@ interface WindowRow {
 }
 
 type Db = ReturnType<typeof getDatabase>;
+
+/** J43 候选清单上限：超过就如实告诉界面被截断，不静默只给前 N 条。 */
+const CANDIDATE_LIMIT = 200;
 
 const id = (value: unknown, name: string): string => {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -486,6 +490,111 @@ class BatchAssemblyService {
     const db = getDatabase();
     const { missing } = computeMissing(db, target);
     return { batchId: target, ok: missing.length === 0, missing };
+  }
+
+  /**
+   * V6.7 J43：只读候选清单，供组装向导三处绑定入口改成“选”而不是“猜 ID”。
+   *
+   * 三段 SQL 的 WHERE 条件与 `bindMaterialLots` / `bindLabLineage` / `bindProductBatch`
+   * 的受理条件逐条同源——候选里出现的每一项都必须是真能绑上的，否则界面只是
+   * 把拒绝推迟到点按钮之后。本方法**不写任何东西**。
+   */
+  listCandidates(batchId: string): AssemblyCandidates {
+    const target = id(batchId, 'batchId');
+    const db = getDatabase();
+    const batch = getBatch(db, target);
+
+    // ① 原料批：排除已绑到本批次的（那些在上方表格里带「移除」按钮），
+    //    以及已被其他工艺批次占用的（bindMaterialLots 的跨工艺污染防护会拒）。
+    const materialRows = db.prepare(`SELECT m.id,m.material_code,m.material_name,m.supplier_id,
+        m.received_at,m.quantity,m.quantity_unit
+      FROM material_lots m
+      WHERE NOT EXISTS (SELECT 1 FROM batch_material_links s WHERE s.material_lot_id=m.id AND s.batch_id=?)
+        AND NOT EXISTS (
+          SELECT 1 FROM batch_material_links x JOIN production_batches pb ON pb.id=x.batch_id
+          WHERE x.material_lot_id=m.id AND x.batch_id<>? AND pb.process_code<>?)
+      ORDER BY COALESCE(m.received_at,m.created_at) DESC,m.id
+      LIMIT ?`).all(target, target, batch.process_code, CANDIDATE_LIMIT + 1) as Array<{
+        id: string; material_code: string; material_name: string | null; supplier_id: string | null;
+        received_at: string | null; quantity: number | null; quantity_unit: string | null;
+      }>;
+
+    // ② 化验血缘：限定在本批次过程窗的时间并集内——不限时段时 2000+ 条会把下拉撑爆，
+    //    而批次能证明的化验也只有落在自己工况时段里的那些。
+    const scope = db.prepare(`SELECT MIN(window_start) AS win_from,MAX(window_end) AS win_to
+      FROM batch_process_windows WHERE batch_id=?`).get(target) as { win_from: string | null; win_to: string | null };
+    const labFrom = scope?.win_from ?? batch.start_time ?? null;
+    const labTo = scope?.win_to ?? batch.end_time ?? null;
+    const labRows = db.prepare(`SELECT l.id,l.field_code,f.field_name AS field_name,l.quality_grade,
+        l.verification_status,l.timestamp
+      FROM data_lineage_records l
+      JOIN field_dictionary f ON f.field_code=l.field_code
+      WHERE l.batch_id IS NULL
+        AND f.process_code=?
+        AND NOT (l.acquisition_source='FILE' AND l.import_batch_id IS NULL)
+        AND (LOWER(l.entity_type) NOT IN ('production_batch','batch') OR l.entity_id=?)
+        AND (? IS NULL OR l.timestamp IS NULL OR l.timestamp>=?)
+        AND (? IS NULL OR l.timestamp IS NULL OR l.timestamp<=?)
+      ORDER BY l.timestamp,l.id
+      LIMIT ?`).all(batch.process_code, target, labFrom, labFrom, labTo, labTo, CANDIDATE_LIMIT + 1) as Array<{
+        id: string; field_code: string | null; field_name: string | null;
+        quality_grade: string | null; verification_status: string | null; timestamp: string | null;
+      }>;
+
+    // ③ 产品批：同工艺、product/output 类型、未被别的生产批次占用，且厂区/装置作用域相容。
+    const productRows = db.prepare(`SELECT id,batch_no,product_code,batch_type,parent_batch_id,plant_code,unit_code
+      FROM production_batches
+      WHERE process_code=? AND id<>?
+        AND LOWER(batch_type) IN ('product','output')
+        AND (parent_batch_id IS NULL OR parent_batch_id=?)
+      ORDER BY COALESCE(start_time,created_at) DESC,id
+      LIMIT ?`).all(batch.process_code, target, target, CANDIDATE_LIMIT + 1) as Array<{
+        id: string; batch_no: string; product_code: string | null; batch_type: string;
+        parent_batch_id: string | null; plant_code: string | null; unit_code: string | null;
+      }>;
+    const scopedProducts = productRows.filter(row =>
+      (!batch.plant_code || row.plant_code === batch.plant_code)
+      && (!batch.unit_code || row.unit_code === batch.unit_code));
+
+    const cut = <T>(rows: T[]): { items: T[]; truncated: boolean } =>
+      ({ items: rows.slice(0, CANDIDATE_LIMIT), truncated: rows.length > CANDIDATE_LIMIT });
+    const materials = cut(materialRows);
+    const labs = cut(labRows);
+    const products = cut(scopedProducts);
+    return {
+      batchId: target,
+      processCode: batch.process_code,
+      labScope: { from: labFrom, to: labTo },
+      materialLots: materials.items.map(row => ({
+        id: row.id,
+        materialCode: row.material_code,
+        materialName: row.material_name,
+        supplierId: row.supplier_id,
+        receivedAt: row.received_at,
+        quantity: row.quantity,
+        quantityUnit: row.quantity_unit,
+      })),
+      labLineage: labs.items.map(row => ({
+        id: row.id,
+        fieldCode: row.field_code,
+        fieldName: row.field_name,
+        qualityGrade: row.quality_grade,
+        verificationStatus: row.verification_status,
+        timestamp: row.timestamp,
+      })),
+      productBatches: products.items.map(row => ({
+        id: row.id,
+        batchNo: row.batch_no,
+        productCode: row.product_code,
+        batchType: row.batch_type,
+        alreadyLinked: row.parent_batch_id === target,
+      })),
+      truncated: {
+        materialLots: materials.truncated,
+        labLineage: labs.truncated,
+        productBatches: products.truncated,
+      },
+    };
   }
 
   /**

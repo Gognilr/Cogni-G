@@ -574,6 +574,7 @@ contextBridge.exposeInMainWorld('api', {
     createDraft: (input: unknown, token: string) => ipcRenderer.invoke('batchAssembly:createDraft', input, token),
     updateDraft: (input: unknown, token: string) => ipcRenderer.invoke('batchAssembly:updateDraft', input, token),
     preflightConfirm: (batchId: string) => ipcRenderer.invoke('batchAssembly:preflightConfirm', batchId),
+    listCandidates: (batchId: string) => ipcRenderer.invoke('batchAssembly:listCandidates', batchId),
     confirm: (input: unknown, token: string) => ipcRenderer.invoke('batchAssembly:confirm', input, token),
   },
   rulecheck: {
@@ -748,6 +749,11 @@ contextBridge.exposeInMainWorld('api', {
   },
   modelRegistry: {
     list: (processCode?: string) => ipcRenderer.invoke('modelRegistry:list', processCode),
+    // V6.7 J38：registerCandidate 的 IPC 通道一直在，但**从没桥到渲染层**——
+    // 于是「把训练收据注册成候选模型」这一步在界面上不存在，M6 的判据
+    //（ml_model_registry 真的落行）在真实客户环境永远走不到。
+    listTrainingReceipts: (input?: { processCode?: string; limit?: number }) => ipcRenderer.invoke('modelRegistry:listTrainingReceipts', input),
+    registerCandidate: (trainingRunEvidenceId: number) => ipcRenderer.invoke('modelRegistry:registerCandidate', trainingRunEvidenceId),
     validate: (modelId: number) => ipcRenderer.invoke('modelRegistry:validate', modelId),
     approve: (modelId: number, note: string, token: string) => ipcRenderer.invoke('modelRegistry:approve', modelId, note, token),
     activate: (modelId: number, note: string, token: string) => ipcRenderer.invoke('modelRegistry:activate', modelId, note, token),
@@ -756,6 +762,10 @@ contextBridge.exposeInMainWorld('api', {
   modelQualification: {
     listLatest: (modelIds: number[]) => ipcRenderer.invoke('modelQualification:listLatest', { modelIds }),
     assess: (input: unknown) => ipcRenderer.invoke('modelQualification:assess', input),
+    // V6.7 J40：门槛只能**先**声明再冻结——此前这张配置表全仓库只有 seed-factory 写过，
+    // 真实客户环境里资格评估永远停在「缺少服务端冻结 ML readiness 配置」。
+    freezeThresholds: (input: unknown) => ipcRenderer.invoke('modelQualification:freezeThresholds', input),
+    activeThresholds: (modelId: number) => ipcRenderer.invoke('modelQualification:activeThresholds', { modelId }),
   },
   modelValidation: {
     record: (input: unknown) => ipcRenderer.invoke('modelValidation:record', input),
@@ -767,6 +777,13 @@ contextBridge.exposeInMainWorld('api', {
   },
   predictionObservation: {
     summaryForTask: (task_id: number) => ipcRenderer.invoke('predictionObservation:summaryForTask', { task_id }),
+    // V6.7 J41：预测→实绩闭环的三条写读通道此前**没桥到渲染层**（V6.3 R2 把它们判成
+    // backend_only 从 preload 摘掉了），于是 prediction_observations 恒为 0 行：
+    // 预测留不下痕、实绩回填不了，模型资格的「每目标已核验标签」永远是 0。
+    recordPrediction: (input: unknown) => ipcRenderer.invoke('predictionObservation:recordPrediction', input),
+    recordActual: (input: unknown) => ipcRenderer.invoke('predictionObservation:recordActual', input),
+    listByModel: (model_registry_id: number, limit?: number) => ipcRenderer.invoke('predictionObservation:listByModel', { model_registry_id, limit }),
+    coverage: (model_registry_id: number, target_field_code?: string) => ipcRenderer.invoke('predictionObservation:coverage', { model_registry_id, target_field_code }),
   },
   recommendationEffectiveness: {
     upsert: (input: unknown) => ipcRenderer.invoke('recommendationEffectiveness:upsert', input),

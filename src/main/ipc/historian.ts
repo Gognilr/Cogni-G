@@ -516,11 +516,20 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     try {
-      const res = await historianImportService.pairLabelsWithFeatures({ commit: true, selected });
+      // V6.7 J39：这条入口会开一张正式训练收据，**发起人必须是真人**。
+      // 身份从主进程的 currentUser 取（渲染层自报不算数，与 confirmWindows 同规矩）；
+      // 此前这里谁也没传，收据于是恒为「系统」+ created_by_user_id NULL，
+      // 模型晋级的职责分离判据只好拿注册人顶替训练者。
+      const cu = (() => { try { return _ctx.currentUser(); } catch { return null; } })();
+      const res = await historianImportService.pairLabelsWithFeatures({
+        commit: true, selected,
+        actor: { userId: cu?.id ?? null, name: cu?.display_name || cu?.username || undefined },
+      });
       auditRepository.writeAuditLog({
         action_code: 'HISTORIAN_LABELS_PAIRED',
         action_target_type: 'ml_pool',
-        operator_name: '系统',
+        // J39：审计也不能再记「系统」——这条操作是有人点出来的。
+        operator_name: (() => { try { const u = _ctx.currentUser(); return u.display_name || u.username; } catch { return '系统'; } })(),
         detail_json: JSON.stringify({ committed: res.committed, ml_total: res.mlTotal ?? null, unpaired: res.unpaired.length }),
       });
       return ipcOk(res);

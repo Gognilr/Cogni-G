@@ -39,6 +39,13 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.7 J49：v97 的产物是三张任务值表上的窗口标准差列。
+      // check 必须三张一起验：只验一张，另两张没回补也会判通过，而 __std 缺任一层
+      // 都会让模型特征恒缺（这正是 J49 的形态）。
+      97: { drop: mig.V97_REVERSE_SQL,
+            check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM pragma_table_info('task_raw_material_metric_values') WHERE name='fluctuation_value')"
+                   + " AND EXISTS (SELECT 1 FROM pragma_table_info('task_product_result_values') WHERE name='fluctuation_value')"
+                   + " AND EXISTS (SELECT 1 FROM pragma_table_info('task_stage_result_values') WHERE name='fluctuation_value')" },
       // V6.7 J30：v96 的产物有两件——winfeat.v2 契约登记行，和 label_pairings 上的契约哈希列。
       // check 必须同时验这两件：只验其中一件，另一件没回补也会判通过（配对重做能力正是靠那一列）。
       96: { drop: mig.V96_REVERSE_SQL,
@@ -669,7 +676,10 @@ async function runMigrationReliability({
     const sha = crypto.createHash('sha256').update(snap).digest('hex');
     const trainRunId = 'sq4-run-1';
     const paths = { snapshot_path:'/real/ml/version_snapshots/sq4.json', artifact_paths:{ model_meta:'/real/ml/model_meta.json', scaler:'/real/ml/scaler.pkl', models:['/real/ml/sq4.pkl'] } };
-    const metrics = { status:{ quality:{ r2:0.9 } }, version:{ version_id:701, training_run_id:trainRunId, sample_count:1, target_count:1, snapshot_path:paths.snapshot_path, artifact_paths:paths.artifact_paths } };
+    // V6.7 J31 起，注册闸要求指标自报**验证口径**：`validation_available!==true` 一律拒绝
+    // （没有交叉验证的 r2 可能只是训练集内指标，拿它放行等于自己考自己）。
+    // 本段测的是迁移可靠性，不是资格闸——夹具按当前契约如实声明口径即可。
+    const metrics = { status:{ quality:{ r2:0.9, validation_available:true, validation_mode:'kfold_random', skill_score:0.9 } }, version:{ version_id:701, training_run_id:trainRunId, sample_count:1, target_count:1, snapshot_path:paths.snapshot_path, artifact_paths:paths.artifact_paths } };
     const validation = { receipt_type:'dataset_validation', passed:true, dataset_sha256:sha };
     const cfg = { feature_field_codes:['feed_density'], target_field_codes:['quality'], model_type:'xgboost' };
     const chain = path.join(fxDir,'chain.db');

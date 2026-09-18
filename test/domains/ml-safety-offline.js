@@ -172,6 +172,32 @@ async function runMlSafetyOffline({
       assert(/modbus-serial/.test(r.stderr), '违规报告必须点名命中的模块名');
     });
 
+    await t('SQ6-2b 变异注入：工业专名 × 网络语境（规则 C）两侧都要守住', async () => {
+      // 规则 C 靠「工业专名 + 网络语境共现」抓在线连接，只有 SQ6-2 的 import 黑名单反例
+      // 守不住它。V6.7 J50 收尾时把「接入」收紧为不匹配产品页面名「数据接入」，
+      // 这条反例把放宽的两侧都钉住：真连接仍必须红，那一句文件导入文案必须绿。
+      const mutationRoot = process.env.COGNIG_VERIFY_TEMP_DIR || osx.tmpdir();
+      const dir = fsx.mkdtempSync(pathx.join(mutationRoot, 'sq6-rulec-'));
+      let hit, miss;
+      try {
+        fsx.writeFileSync(pathx.join(dir, '__rulec_positive.ts'),
+          "const msg = '接入 SCADA 实时点位';\n", 'utf8');
+        hit = runGuard(dir);
+        fsx.rmSync(pathx.join(dir, '__rulec_positive.ts'));
+        fsx.writeFileSync(pathx.join(dir, '__rulec_negative.ts'),
+          "const msg = '化验数据由「数据接入 → 导入流水线」导入 LIMS 化验文件产生。';\n", 'utf8');
+        miss = runGuard(dir);
+      } finally {
+        try { fsx.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+      }
+      assert(hit.status !== 0,
+        '「接入 SCADA」必须被规则 C 拦下——收紧「接入」不得把真的在线接入一起放过');
+      assert(/SCADA/.test(hit.stderr), '违规报告必须带上命中的原文');
+      assert(miss.status === 0,
+        '「数据接入 → 导入流水线」导入 LIMS 文件是产品页面名 + 文件导入，说的正是不连接，不得误报'
+        + `\n${miss.stderr}${miss.stdout}`);
+    });
+
     await t('SQ6-3 npm run verify 必须挂了 offline-guard（防新增依赖绕过检测）', async () => {
       const pkg = JSON.parse(fsx.readFileSync(pathx.join(repoRoot, 'package.json'), 'utf8'));
       const verifyChain = `${pkg.scripts && pkg.scripts.verify || ''} ${pkg.scripts && pkg.scripts['verify:body'] || ''}`;

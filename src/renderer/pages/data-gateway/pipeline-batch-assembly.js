@@ -19,6 +19,16 @@
 //  · 任一写操作进行中，全部写入口一律禁用（请求中锁），防止重复点击；
 //  · 事件一律走 gwAction/data-action，不写内联 onclick；动态内容一律 escapeHtml；
 //    数值一律显式 parseFloat + isFinite 校验。
+//  · V6.7 J43：三处绑定入口（原料批 / 化验血缘 / 产品批）**一律从服务端候选里选，
+//    不给自由文本填内部主键**。首轮这三处是「已知原料批ID」这类输入框，而主键真身是
+//    `mlot_09e71b33f57a41a204e793d9cc7bee4e` / UUID / `pb_<32hex>`——客户不可能猜出来，
+//    等于把一条产品路径变成死路。候选由 batchAssembly:listCandidates 现算，
+//    口径与服务端三个 bind* 的受理条件同源；候选为空时必须说清「去哪补」，
+//    读取失败与确实没有必须分开提示（静默空下拉正是 J42 那条缺陷藏了很久的原因）。
+//  · V6.7 J44：**写动作必须在进请求中锁之前把表单读完**，请求中锁的重绘会重建整段
+//    innerHTML，用户刚选/刚填的值随之清零；锁释放后必须再重绘一次，否则早退路径
+//    （校验失败 / 用户取消密码）会把整个面板永久留在禁用态。两处都在 _withLock 的
+//    注释里写明，新增写动作照此办理。
 //
 // 用法：GwBatchAssembly.render(container, state)
 //   state = {
@@ -37,6 +47,10 @@
   var _batchId = null;
   var _card = null;          // batchLineage.card() 结果
   var _preflight = null;     // batchAssembly.preflightConfirm() 结果 { batchId, ok, missing[] }
+  // J43：三处绑定入口的服务端候选。null = 还没读到（含读取失败），与「读到了但确实没有候选」
+  //      必须分开提示——静默空下拉正是 J42 那条缺陷一直没被发现的原因。
+  var _candidates = null;
+  var _candidatesError = '';
   var _selectedWindowId = null; // 多过程窗时，人工选择用于确认的窗口；不做程序猜测
   var _busy = false;         // 请求中锁：任一写操作进行中，全部写入口禁用
   var _cachedToken = null;
@@ -125,11 +139,77 @@
     try { pfRes = await window.api.batchAssembly.preflightConfirm(_batchId); } catch (e) { pfRes = null; }
     _card = cardRes.data;
     _preflight = (pfRes && pfRes.ok) ? pfRes.data : null;
+    await _reloadCandidates();
     var windows = (_card.process_windows || []);
     if (_selectedWindowId == null || !windows.some(function (w) { return w.id === _selectedWindowId; })) {
       _selectedWindowId = windows.length ? windows[0].id : null;
     }
     _paint();
+  }
+
+  /**
+   * J43：读取三类候选。失败与空集必须分开——前者是"没读到"，后者是"确实没有"，
+   * 两种情况下用户要做的事完全不同（重试 vs 去导入模板 02）。
+   */
+  async function _reloadCandidates() {
+    if (!_batchId) { _candidates = null; return; }
+    var r = null;
+    try { r = await window.api.batchAssembly.listCandidates(_batchId); } catch (e) { r = null; }
+    if (!r || !r.ok || !r.data) {
+      _candidates = null;
+      _candidatesError = gwApiErr(r, t('读取可关联事实失败'));
+      return;
+    }
+    _candidates = r.data;
+    _candidatesError = '';
+  }
+
+  /** 候选下拉的公共空态：读取失败 / 确实没有，分别给人语和下一步。 */
+  function _candidateEmptyHtml(emptyHint) {
+    var msg = _candidates ? emptyHint : (_candidatesError || t('读取可关联事实失败'));
+    return '<div style="font-size:calc(11px*var(--font-scale));color:' +
+      (_candidates ? 'var(--text-muted)' : 'var(--danger,var(--color-legacy-dc2626))') + '">' +
+      escapeHtml(msg) + '</div>';
+  }
+
+  function _truncatedHtml(flag) {
+    if (!flag) return '';
+    return '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-muted);margin-top:4px">' +
+      escapeHtml(t('可选项超过 200 条，这里只列出最近的 200 条。')) + '</div>';
+  }
+
+  /** 原料批候选的人语标签：批号 + 名称 + 供应商 + 到货日期 + 数量，不外露内部 ID。 */
+  function _materialOptionLabel(c) {
+    var parts = [c.materialCode];
+    if (c.materialName) parts.push(c.materialName);
+    if (c.supplierId) parts.push(t('供应商 {s}', { s: c.supplierId }));
+    if (c.receivedAt) parts.push(t('到货 {d}', { d: String(c.receivedAt).slice(0, 10) }));
+    if (c.quantity != null) parts.push(String(c.quantity) + (c.quantityUnit ? ' ' + c.quantityUnit : ''));
+    return parts.join(' · ');
+  }
+
+  function _labOptionLabel(c) {
+    var parts = [];
+    parts.push(c.fieldName || c.fieldCode || c.id);
+    if (c.timestamp) parts.push(String(c.timestamp).replace('T', ' '));
+    if (c.qualityGrade) parts.push(t('等级 {g}', { g: c.qualityGrade }));
+    if (c.verificationStatus) parts.push(_verificationLabel(c.verificationStatus));
+    return parts.join(' · ');
+  }
+
+  // 核验状态的人语沿用既有 dataPointBadges 词表，不另起一份口径（缺失时保底回原码）。
+  function _verificationLabel(code) {
+    if (window.dataPointBadges && typeof window.dataPointBadges.labelVerificationStatus === 'function') {
+      return window.dataPointBadges.labelVerificationStatus(code);
+    }
+    return String(code);
+  }
+
+  function _productOptionLabel(c) {
+    var parts = [c.batchNo];
+    if (c.productCode) parts.push(c.productCode);
+    if (c.alreadyLinked) parts.push(t('已关联到本批次'));
+    return parts.join(' · ');
   }
 
   function _adminOnlyHtml(reason) {
@@ -144,7 +224,18 @@
     return '<div class="data-panel" style="padding:12px 14px;color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(msg) + '</div>';
   }
 
-  // ── 请求中锁：包裹所有写操作，避免重复点击并集中处理常见错误码 ──────────────
+  /**
+   * 请求中锁：包裹所有写操作，避免重复点击并集中处理常见错误码。
+   *
+   * ⚠ V6.7 J44（装机实测照出来的两处连带死路）：
+   *  ① 加锁重绘会把整段面板 innerHTML 重建，**用户刚填/刚选的表单值随之清零**。
+   *    首轮写法是"先 `_paint()` 再 `run()`"，于是每个读表单的写动作（关联原料批、
+   *    保存置信度、绑定化验血缘、关联产品批、标记例外已处理）拿到的永远是空值，
+   *    一律早退成「请先选择…」——**这几个按钮从上线起就没生效过**。
+   *    所以调用方必须**在进锁之前把表单读完**，把值当参数传进来；本函数只管锁与重绘。
+   *  ② `finally` 只放锁不重绘，早退（校验失败 / 用户取消密码）会把面板永久留在
+   *    禁用态：所有按钮灰着、也没有任何提示，表现就是"点了没反应，只能刷新页面"。
+   */
   async function _withLock(run) {
     if (_busy) return;
     _busy = true;
@@ -153,6 +244,7 @@
       await run();
     } finally {
       _busy = false;
+      _paint();
     }
   }
 
@@ -212,13 +304,23 @@
     var table = rows
       ? '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('物料批号')) + '</th><th>' + escapeHtml(t('物料名称')) + '</th><th>' + escapeHtml(t('关系')) + '</th><th>' + escapeHtml(t('数量')) + '</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('尚未关联任何原料批。')) + '</div>';
-    var addForm = (isAdminRole() && !_card.batch.locked_at)
-      ? '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
-        '<input class="gw-input" id="baAddLotId" placeholder="' + escapeHtml(t('已知原料批ID')) + '" style="width:220px" title="' + escapeHtml(t('必须是系统内已存在的原料批ID，本面板不会新建原料批实体')) + '">' +
-        gwSelect({ id: 'baAddLotRelation', value: 'INPUT', options: [{ value: 'INPUT', label: t('投入') }, { value: 'OUTPUT', label: t('产出') }] }) +
-        '<button class="gw-btn gw-btn-primary" ' + gwAction('ba.addMaterial') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('关联原料批')) + '</button>' +
-        '</div>'
-      : '';
+    // J43：原料批主键是 `mlot_<32hex>`，没人记得住也猜不出来。改成从服务端候选里选。
+    var lots = (_candidates && _candidates.materialLots) || [];
+    var addForm = '';
+    if (isAdminRole() && !_card.batch.locked_at) {
+      addForm = lots.length
+        ? '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+          gwSelect({
+            id: 'baAddLotId',
+            placeholder: t('请选择要关联的原料批'),
+            options: lots.map(function (c) { return { value: c.id, label: _materialOptionLabel(c) }; }),
+          }) +
+          gwSelect({ id: 'baAddLotRelation', value: 'INPUT', options: [{ value: 'INPUT', label: t('投入') }, { value: 'OUTPUT', label: t('产出') }] }) +
+          '<button class="gw-btn gw-btn-primary" ' + gwAction('ba.addMaterial') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('关联原料批')) + '</button>' +
+          '</div>' + _truncatedHtml(_candidates && _candidates.truncated && _candidates.truncated.materialLots)
+        : '<div style="margin-top:8px">' + _candidateEmptyHtml(
+          t('系统里还没有可关联的原料批。原料批由「数据接入 → 导入流水线」导入交接模板 02《原料采购批次台账》产生，本面板不会新建原料批实体。')) + '</div>';
+    }
     return _sectionHtml(t('原料批'), table + addForm);
   }
 
@@ -253,24 +355,60 @@
     var labs = _card.lab_evidence || [];
     var labRows = labs.map(function (l) {
       return '<tr><td class="mono">' + escapeHtml(l.id) + '</td><td>' + escapeHtml(l.field_code || '-') + '</td>' +
-        '<td>' + escapeHtml(l.quality_grade || '-') + '</td><td>' + escapeHtml(l.verification_status || '-') + '</td>' +
+        '<td>' + escapeHtml(l.quality_grade || '-') + '</td><td>' + escapeHtml(l.verification_status ? _verificationLabel(l.verification_status) : '-') + '</td>' +
         '<td class="mono">' + escapeHtml(l.timestamp || '-') + '</td></tr>';
     }).join('');
     var labTable = labRows
       ? '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('记录ID')) + '</th><th>' + escapeHtml(t('字段')) + '</th><th>' + escapeHtml(t('质量等级')) + '</th><th>' + escapeHtml(t('核验状态')) + '</th><th>' + escapeHtml(t('时间')) + '</th></tr></thead><tbody>' + labRows + '</tbody></table></div>'
       : '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('尚未绑定化验血缘记录。')) + '</div>';
+    // J45：批次级受控事实血缘不是逐值化验，不参与确认；如实说明它们存在，不静默丢弃。
+    var controlledCount = Number(_card.controlled_fact_lineage_count || 0);
+    if (controlledCount > 0) {
+      labTable += '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
+        escapeHtml(t('另有 {n} 条批次级受控事实血缘（来自交接模板导入，记录的是批次本身而不是某个化验值），不列入上表、也不参与确认。', { n: controlledCount })) +
+        '</div>';
+    }
     var products = _card.product_batches || [];
     var productText = products.length
       ? products.map(function (p) { return p.batch_no || p.id; }).join('、')
       : t('尚未关联产品批');
-    var bindForm = (isAdminRole() && !_card.batch.locked_at)
-      ? '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
-        '<input class="gw-input" id="baBindLabIds" placeholder="' + escapeHtml(t('已知化验血缘记录ID，逗号分隔')) + '" style="width:260px">' +
-        '<button class="gw-btn" ' + gwAction('ba.bindLab') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('绑定化验血缘')) + '</button>' +
-        '<input class="gw-input" id="baBindProductId" placeholder="' + escapeHtml(t('已知产品批次ID')) + '" style="width:220px">' +
-        '<button class="gw-btn" ' + gwAction('ba.bindProduct') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('关联产品批')) + '</button>' +
-        '</div>'
-      : '';
+    // J43：化验血缘记录 ID 是 UUID、产品批次 ID 是 `pb_<32hex>`，同样不可能被人手输。
+    //      两处都改成服务端候选；化验血缘可多选（按住 Ctrl / Shift）。
+    var labCandidates = (_candidates && _candidates.labLineage) || [];
+    var productCandidates = (_candidates && _candidates.productBatches) || [];
+    var bindForm = '';
+    if (isAdminRole() && !_card.batch.locked_at) {
+      var labScope = (_candidates && _candidates.labScope) || { from: null, to: null };
+      var labBlock = labCandidates.length
+        ? '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start">' +
+          '<div>' +
+          '<select class="gw-select" id="baBindLabIds" multiple size="6" style="min-width:320px"' + (_busy ? ' disabled' : '') + '>' +
+          labCandidates.map(function (c) {
+            return '<option value="' + escapeHtml(c.id) + '">' + escapeHtml(_labOptionLabel(c)) + '</option>';
+          }).join('') +
+          '</select>' +
+          '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-muted);margin-top:4px">' +
+          escapeHtml(t('可多选；只列出落在本批次过程时间窗 {from} ~ {to} 内、尚未绑定其他批次的化验记录。', {
+            from: labScope.from || t('不限'), to: labScope.to || t('不限'),
+          })) + '</div>' +
+          _truncatedHtml(_candidates && _candidates.truncated && _candidates.truncated.labLineage) +
+          '</div>' +
+          '<button class="gw-btn" ' + gwAction('ba.bindLab') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('绑定化验血缘')) + '</button>' +
+          '</div>'
+        : _candidateEmptyHtml(t('本批次过程时间窗内没有可绑定的化验血缘记录。化验数据由「数据接入 → 导入流水线」导入 LIMS 化验文件产生。'));
+      var productBlock = productCandidates.length
+        ? '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+          gwSelect({
+            id: 'baBindProductId',
+            placeholder: t('请选择要关联的产品批'),
+            options: productCandidates.map(function (c) { return { value: c.id, label: _productOptionLabel(c) }; }),
+          }) +
+          '<button class="gw-btn" ' + gwAction('ba.bindProduct') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('关联产品批')) + '</button>' +
+          '</div>' + _truncatedHtml(_candidates && _candidates.truncated && _candidates.truncated.productBatches)
+        : '<div style="margin-top:8px">' + _candidateEmptyHtml(
+          t('本工艺下还没有可关联的产品批。产品批由「数据接入 → 导入流水线」导入交接模板 06《批号对应表》产生。')) + '</div>';
+      bindForm = '<div style="margin-top:8px">' + labBlock + productBlock + '</div>';
+    }
     return _sectionHtml(t('化验与产品批'), labTable + '<div style="margin-top:6px">' + _row(t('关联产品批'), productText) + '</div>' + bindForm);
   }
 
@@ -390,12 +528,14 @@
     },
 
     'ba.addMaterial': function () {
+      if (!isAdminRole()) return;
+      // J44：表单必须在进锁重绘之前读完，否则读到的是重绘后的空控件。
+      var idInput = document.getElementById('baAddLotId');
+      var relSelect = document.getElementById('baAddLotRelation');
+      var lotId = idInput ? String(idInput.value || '').trim() : '';
+      var relationType = relSelect ? relSelect.value : 'INPUT';
+      if (!lotId) { showToast(t('请先选择要关联的原料批'), 'error'); return; }
       _withLock(async function () {
-        if (!isAdminRole()) return;
-        var idInput = document.getElementById('baAddLotId');
-        var relSelect = document.getElementById('baAddLotRelation');
-        var lotId = idInput ? String(idInput.value || '').trim() : '';
-        if (!lotId) { showToast(t('请输入已知原料批ID'), 'error'); return; }
         var token = await _requestToken();
         if (!token) return;
         var r = null;
@@ -403,7 +543,7 @@
           r = await window.api.batchAssembly.updateDraft({
             batchId: _batchId,
             expectedUpdatedAt: _card.batch.updated_at,
-            patch: { addMaterialLots: [{ materialLotId: lotId, relationType: relSelect ? relSelect.value : 'INPUT' }] },
+            patch: { addMaterialLots: [{ materialLotId: lotId, relationType: relationType }] },
           }, token);
         } catch (e) { r = null; }
         if (!_handleDraftResult(r, t('关联原料批失败'))) return;
@@ -432,14 +572,14 @@
     },
 
     'ba.submitConfidence': function () {
+      if (!isAdminRole()) return;
+      var selected = (_card.process_windows || []).filter(function (w) { return w.id === _selectedWindowId; })[0];
+      if (!selected) { showToast(t('请先选择一个过程时间窗'), 'error'); return; }
+      var input = document.getElementById('baConfidenceInput');   // J44：进锁前读
+      var v = input ? parseFloat(input.value) : NaN;
+      if (!isFinite(v) || v < 0 || v > 1) { showToast(t('置信度必须是 0 到 1 之间的数值'), 'error'); return; }
+      var method = selected.alignment_method || t('人工修正');
       _withLock(async function () {
-        if (!isAdminRole()) return;
-        var selected = (_card.process_windows || []).filter(function (w) { return w.id === _selectedWindowId; })[0];
-        if (!selected) { showToast(t('请先选择一个过程时间窗'), 'error'); return; }
-        var input = document.getElementById('baConfidenceInput');
-        var v = input ? parseFloat(input.value) : NaN;
-        if (!isFinite(v) || v < 0 || v > 1) { showToast(t('置信度必须是 0 到 1 之间的数值'), 'error'); return; }
-        var method = selected.alignment_method || t('人工修正');
         var token = await _requestToken();
         if (!token) return;
         var r = null;
@@ -457,12 +597,13 @@
     },
 
     'ba.bindLab': function () {
+      if (!isAdminRole()) return;
+      var input = document.getElementById('baBindLabIds');   // J44：进锁前读
+      var ids = input
+        ? Array.prototype.map.call(input.selectedOptions || [], function (o) { return String(o.value); }).filter(Boolean)
+        : [];
+      if (!ids.length) { showToast(t('请先在列表里选择要绑定的化验血缘记录'), 'error'); return; }
       _withLock(async function () {
-        if (!isAdminRole()) return;
-        var input = document.getElementById('baBindLabIds');
-        var raw = input ? String(input.value || '') : '';
-        var ids = raw.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-        if (!ids.length) { showToast(t('请输入至少一个化验血缘记录ID'), 'error'); return; }
         var token = await _requestToken();
         if (!token) return;
         var r = null;
@@ -480,11 +621,11 @@
     },
 
     'ba.bindProduct': function () {
+      if (!isAdminRole()) return;
+      var input = document.getElementById('baBindProductId');   // J44：进锁前读
+      var pid = input ? String(input.value || '').trim() : '';
+      if (!pid) { showToast(t('请先选择要关联的产品批'), 'error'); return; }
       _withLock(async function () {
-        if (!isAdminRole()) return;
-        var input = document.getElementById('baBindProductId');
-        var pid = input ? String(input.value || '').trim() : '';
-        if (!pid) { showToast(t('请输入已知产品批次ID'), 'error'); return; }
         var token = await _requestToken();
         if (!token) return;
         var r = null;
@@ -504,25 +645,26 @@
     // R30：质量例外处理。与本页其余写操作同一鉴权口径（管理员 + graph.edit 令牌），
     // 服务端另有"例外必须已绑定到本批次"和"处理时刻不得早于例外产生时刻"两道校验。
     'ba.resolveQualityEvents': function () {
+      if (!isAdminRole()) return;
+      // J44：勾选状态与处理结论都在 DOM 上，必须在进锁重绘之前读完。
+      var boxes = _container ? _container.querySelectorAll('input[data-ba-qe-id]') : [];
+      var ids = [];
+      for (var i = 0; i < boxes.length; i++) {
+        if (boxes[i].checked) ids.push(String(boxes[i].getAttribute('data-ba-qe-id')));
+      }
+      if (!ids.length) { showToast(t('请先勾选要处理的质量例外'), 'error'); return; }
+      var reasonEl = document.getElementById('baResolveReason');
+      var reason = reasonEl ? String(reasonEl.value || '') : '';
+      var noteEl = document.getElementById('baResolveNote');
+      var note = noteEl ? String(noteEl.value || '').trim() : '';
+      if (reason === '__other__') {
+        if (!note) { showToast(t('选择"其他"时必须填写处理说明'), 'error'); return; }
+        reason = note;
+      } else if (note) {
+        reason = reason + '：' + note;
+      }
+      if (!reason) { showToast(t('请选择处理结论'), 'error'); return; }
       _withLock(async function () {
-        if (!isAdminRole()) return;
-        var boxes = _container ? _container.querySelectorAll('input[data-ba-qe-id]') : [];
-        var ids = [];
-        for (var i = 0; i < boxes.length; i++) {
-          if (boxes[i].checked) ids.push(String(boxes[i].getAttribute('data-ba-qe-id')));
-        }
-        if (!ids.length) { showToast(t('请先勾选要处理的质量例外'), 'error'); return; }
-        var reasonEl = document.getElementById('baResolveReason');
-        var reason = reasonEl ? String(reasonEl.value || '') : '';
-        var noteEl = document.getElementById('baResolveNote');
-        var note = noteEl ? String(noteEl.value || '').trim() : '';
-        if (reason === '__other__') {
-          if (!note) { showToast(t('选择"其他"时必须填写处理说明'), 'error'); return; }
-          reason = note;
-        } else if (note) {
-          reason = reason + '：' + note;
-        }
-        if (!reason) { showToast(t('请选择处理结论'), 'error'); return; }
         var token = await _requestToken();
         if (!token) return;
         var r = null;

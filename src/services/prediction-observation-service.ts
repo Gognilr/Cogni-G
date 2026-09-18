@@ -96,6 +96,22 @@ export class PredictionObservationService {
     return { observations: Number(row.observations || 0), error_percent: row.error_percent == null ? null : Number(row.error_percent), with_interval: withInterval, coverage: withInterval ? covered / withInterval : null };
   }
 
+  /**
+   * V6.7 J41：按模型列出预测台账。
+   *
+   * 台账此前只能按 id 单条读（`get`）或按任务出汇总，界面因此**列不出来**——
+   * 而"哪几条还没回填实绩"正是操作员每天要看的东西。模型资格的
+   * 「每目标已核验标签」数的也是这张表里 actual_value 非空的行。
+   */
+  listByModel(modelIdRaw: unknown, limitRaw?: unknown): PredictionObservation[] {
+    const modelId = positiveInt(modelIdRaw, 'model_registry_id');
+    const requested = Number(limitRaw);
+    const limit = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, 200) : 50;
+    return getDatabase().prepare(`SELECT * FROM prediction_observations
+      WHERE model_registry_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .all(modelId, limit) as PredictionObservation[];
+  }
+
   get(idRaw: unknown): PredictionObservation | null {
     const id = text(idRaw, 'id', 128); const row = getDatabase().prepare('SELECT * FROM prediction_observations WHERE id=?').get(id) as PredictionObservation | undefined;
     return row || null;

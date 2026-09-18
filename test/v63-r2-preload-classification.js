@@ -21,8 +21,8 @@ check(project.ok, 'current IPC contract must be clean');
 check(project.summary.exposedWithoutRenderer === 0, 'analyzeProject() must expose the exact current zero-item preload-only set');
 const clean = validate(ledger);
 check(clean.ok, clean.errors.join('\n'));
-check(clean.ledgerCount === 136 && clean.activeCount === 0 && clean.currentCount === 0 && clean.retiredCount === 136, 'ledger must retain 136 historical entries while exactly covering zero live entries and 136 retired APIs');
-check(ledger.retiredFromPreload.length === 136 && ledger.retiredFromPreload.every(api => ledger.entries.some(entry => entry.api === api && ['deprecated', 'backend_only'].includes(entry.category))), 'retired preload history must name all 136 retired APIs');
+check(clean.ledgerCount === 135 && clean.activeCount === 0 && clean.currentCount === 0 && clean.retiredCount === 135, 'ledger must retain 135 historical entries while exactly covering zero live entries and 135 retired APIs');
+check(ledger.retiredFromPreload.length === 135 && ledger.retiredFromPreload.every(api => ledger.entries.some(entry => entry.api === api && ['deprecated', 'backend_only'].includes(entry.category))), 'retired preload history must name all 135 retired APIs');
 check(!ledger.entries.some(entry => entry.api.startsWith('decisionPipeline.')), 'the four consumed decisionPipeline APIs must be absent');
 
 const missing = clone(ledger); missing.entries.pop();

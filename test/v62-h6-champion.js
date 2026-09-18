@@ -45,7 +45,7 @@ app.whenReady().then(() => {
       const candidateId = Number(db.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('h6_pc','FEEDBACK',?,?,?,'consumed','H6 Trainer')").run(`feedback:${suffix}`, snapshot, sha).lastInsertRowid);
       const runId = `h6-run-${suffix}`;
       const paths = { snapshot_path: `/real/h6/${versionId}.json`, artifact_paths: { model_meta: '/real/h6/meta.json', scaler: '/real/h6/scaler.pkl', models: [`/real/h6/model-${versionId}.pkl`] } };
-      const metrics = { status: { quality: { r2: 0.94 } }, version: { version_id: versionId, training_run_id: runId, sample_count: 100, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
+      const metrics = { status: { quality: { r2: 0.94, validation_available: true, validation_mode: 'kfold_random', skill_score: 0.9 } }, version: { version_id: versionId, training_run_id: runId, sample_count: 100, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
       const validation = { passed: true, dataset_sha256: sha };
       return Number(db.prepare(`INSERT INTO model_training_runs
         (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name)

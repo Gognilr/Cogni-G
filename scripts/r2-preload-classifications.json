@@ -51,7 +51,6 @@
     "econ.recordResultLayer",
     "econ.listResultLayers",
     "econ.marginalImpactDistribution",
-    "modelRegistry.registerCandidate",
     "modelQualification.latest",
     "modelChampion.evaluate",
     "modelChampion.promote",
@@ -2926,39 +2925,6 @@
       "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
     },
     {
-      "api": "modelRegistry.registerCandidate",
-      "channel": "modelRegistry:registerCandidate",
-      "category": "backend_only",
-      "owner": "ml-governance-owner",
-      "reviewDate": "2026-10-31",
-      "evidence": [
-        {
-          "kind": "preload_exposure",
-          "file": "src/main/preload.ts",
-          "line": 777,
-          "note": "analyzeProject reports this modelRegistry:registerCandidate bridge without a direct renderer call"
-        },
-        {
-          "kind": "test_contract_reference_only",
-          "file": "test/v57-t2-core-e2e-coverage.md",
-          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
-        },
-        {
-          "kind": "test_contract_reference_only",
-          "file": "test/v57-t2-core-e2e.js",
-          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
-        },
-        {
-          "kind": "documented_contract_reference_only",
-          "file": "docs/reference/ipc-ml-reference.json",
-          "note": "Reference proves retained contract context only; it is not treated as a renderer/page consumer."
-        }
-      ],
-      "disposition": "needs-review-before-removal",
-      "removeFromPreload": true,
-      "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
-    },
-    {
       "api": "modelRegistry.rollback",
       "channel": "modelRegistry:rollback",
       "category": "backend_only",
@@ -4386,5 +4352,6 @@
       "removeFromPreload": true,
       "removalBlockedBy": "Compatibility and ownership review is still pending; current test/docs/source references are not proof of a renderer consumer."
     }
-  ]
+  ],
+  "note_v67_j38": "V6.7 J38：modelRegistry.registerCandidate 已重新桥回 preload 并由模型治理页调用，故从\"已退役\"台账中移出（136 → 135）。当年把它判为 backend_only 的依据是「没有 renderer 调用方」，而真相是「注册候选」这一步在产品里从来没做过界面——没有调用方时该问的是这个能力为什么没人用，不是直接把入口收掉：收掉之后 M6 的判据（ml_model_registry 真的落行）就永远不可达了。"
 }

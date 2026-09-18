@@ -2,6 +2,8 @@ import { ipcMain } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { ipcErr, ipcOk } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
+import { parseIpcInput } from '../ipc-policy';
+import { z } from 'zod';
 import { modelRegistryService } from '../../services/model-registry-service';
 import { modelCardService } from '../../services/model-card-service';
 
@@ -35,6 +37,18 @@ export function registerModelRegistryHandlers(ctx: IpcContext): void {
     const auth = requireAdmin(); if (auth) return auth;
     try { return ipcOk(modelRegistryService.list(processCode)); }
     catch (e) { return ipcErr('MODEL_REGISTRY_LIST_FAILED', (e as Error).message); }
+  });
+  // V6.7 J38：训练收据清单。界面此前看不到任何一条训练收据，于是"注册成候选"
+  // 这一步没有起点——注册 IPC 在、服务层在，只是谁也够不着（与 J37 同型的死层）。
+  ipcMain.handle('modelRegistry:listTrainingReceipts', (_event, input?: unknown) => {
+    const auth = requireAdmin(); if (auth) return auth;
+    const parsed = parseIpcInput(
+      z.object({ processCode: z.string().trim().max(64).optional(), limit: z.number().int().positive().max(50).optional() }).optional(),
+      input,
+    );
+    if (!parsed.ok) return parsed.result;
+    try { return ipcOk(modelRegistryService.listTrainingReceipts(parsed.data?.processCode, parsed.data?.limit)); }
+    catch (e) { return ipcErr('MODEL_REGISTRY_RECEIPTS_FAILED', (e as Error).message); }
   });
   ipcMain.handle('modelRegistry:registerCandidate', (_event, trainingRunEvidenceId: unknown) => {
     const auth = requireAdmin(); if (auth) return auth;

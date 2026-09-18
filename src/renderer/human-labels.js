@@ -171,6 +171,9 @@
     TRAINING_ADMISSION_APPROVED: '批准训练准入',
     PREDICTION_OBSERVATION_RECORDED: '记录预测观测',
     PREDICTION_OBSERVATION_ACTUAL_RECORDED: '回录预测实测值',
+    // V6.7 J40 新增的两个码上一轮漏登记，审计中心会直接上屏裸英文（本轮 J43 收口时补）。
+    ML_READINESS_THRESHOLDS_FROZEN: '冻结 ML 生产证据门槛',
+    ML_READINESS_THRESHOLDS_SUPERSEDED: '停用旧 ML 证据门槛版本',
     // ── 语料与蒸馏 ──
     CORPUS_VALIDATED: '验证语料', CORPUS_PREFERENCE_SET: '标注语料偏好',
     CORPUS_QUALITY_RECALCULATED: '重算语料质量',
@@ -500,6 +503,8 @@
     '批准训练准入': 'Approve training admission',
     '记录预测观测': 'Record prediction observation',
     '回录预测实测值': 'Record prediction actual value',
+    '冻结 ML 生产证据门槛': 'Freeze ML production evidence thresholds',
+    '停用旧 ML 证据门槛版本': 'Supersede the previous ML evidence threshold version',
     '重算语料质量': 'Recalculate corpus quality',
     '更新语料质量权重': 'Update corpus quality weights',
     '导出语料（SFT）': 'Export corpus (SFT)', '导出语料（DPO）': 'Export corpus (DPO)',

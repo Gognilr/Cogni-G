@@ -21,7 +21,10 @@ const code = executable(panel);
 assert(/batchAssembly\.preflightConfirm\s*\(/.test(code), '必须调用 batchAssembly.preflightConfirm 做只读预检');
 assert(/_preflight\s*=/.test(code), '预检结果必须缓存，供渲染与确认前置校验复用');
 // 确认动作必须在提交前校验 _preflight.ok，而不是无条件放行。
-const confirmActionMatch = code.match(/'ba\.confirm':\s*function[\s\S]*?\n\s*\},\n\s*\}\);/);
+// ⚠ 跨行锚点必须写 `\r?\n`：仓库 `core.autocrlf=true`，Windows 上 checkout 出来的源码是 CRLF，
+//   写死 `\n` 会让 `\},\n` 这种"闭合括号紧跟下一行"的锚点**恒假**——门于是恒红，
+//   且报的是「必须存在 ba.confirm 动作处理器」，把人引向源码而不是正则。
+const confirmActionMatch = code.match(/'ba\.confirm':\s*function[\s\S]*?\r?\n\s*\},\r?\n\s*\}\);/);
 assert(confirmActionMatch, '必须存在 ba.confirm 动作处理器');
 assert(/_preflight\s*\|\|\s*!_preflight\.ok/.test(confirmActionMatch[0]), 'ba.confirm 必须先校验 preflight.ok 才允许提交，不能跳过预检直接确认');
 
@@ -32,13 +35,27 @@ assert(/canConfirm\s*\?\s*''\s*:\s*'\s*disabled'/.test(code), '预检未通过�
 
 // ── ③ 写操作均传 token 且有请求中锁 ─────────────────────────────────────
 const WRITE_ACTIONS = ['ba.addMaterial', 'ba.removeMaterial', 'ba.submitConfidence', 'ba.bindLab', 'ba.bindProduct', 'ba.confirm'];
-for (const action of WRITE_ACTIONS) {
-  const re = new RegExp(`'${action.replace('.', '\\.')}':\\s*function[\\s\\S]{0,400}?_withLock`);
-  assert(re.test(code), `写操作 ${action} 必须包在 _withLock 请求中锁内`);
+/**
+ * 取某个动作处理器的**整段函数体**，而不是"从键名往后数 N 个字符"。
+ *
+ * V6.7 J44 之后，几个写动作把表单读取提到了 `_withLock(` 之前（必须如此：加锁会重绘，
+ * 重绘会清空用户刚选的值），处理器因此变长，原先写死的 400/1500 字符窗口把
+ * `ba.submitConfidence` 判成"没包在锁里"——**那是窗口不够长，不是锁没了**。
+ * 按处理器边界切片后，这两条断言守的仍是同一件事：每个写动作都有并发锁、都取令牌。
+ */
+function actionBody(action) {
+  const key = "'" + action + "':";
+  const at = code.indexOf(key);
+  assert(at >= 0, `找不到动作处理器 ${action}`);
+  const rest = code.slice(at + key.length);
+  const next = rest.search(/\n {4}'[a-z]+\.[A-Za-z]+':/);
+  return next >= 0 ? rest.slice(0, next) : rest;
 }
 for (const action of WRITE_ACTIONS) {
-  const re = new RegExp(`'${action.replace('.', '\\.')}':[\\s\\S]{0,1500}?_requestToken\\(\\)`);
-  assert(re.test(code), `写操作 ${action} 必须调用 _requestToken() 取得 capability token`);
+  assert(/_withLock\s*\(/.test(actionBody(action)), `写操作 ${action} 必须包在 _withLock 请求中锁内`);
+}
+for (const action of WRITE_ACTIONS) {
+  assert(/_requestToken\(\)/.test(actionBody(action)), `写操作 ${action} 必须调用 _requestToken() 取得 capability token`);
 }
 assert(/graph\.edit/.test(code), '写操作必须请求 graph.edit capability token（与后端 authorize() 一致）');
 assert(/var _busy = false/.test(code) && /_withLock/.test(code), '必须存在集中式请求中锁 _busy/_withLock');

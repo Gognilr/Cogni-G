@@ -74,6 +74,8 @@ export interface RawMaterialMetricValue {
   field_name: string;
   value_number: number | null;
   value_text: string | null;
+  /** V6.7 J49：窗口标准差（`{field}__std` 的取值来源）。人工录入的任务留 NULL。 */
+  fluctuation_value?: number | null;
   unit: string | null;
   is_external_send: boolean;
   expert_comment: string | null;

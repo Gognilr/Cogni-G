@@ -26,9 +26,12 @@ app.whenReady().then(async () => {
   try {
     // preload 是 renderer 唯一的允许面；以下静态断言防止 E2E 通过隐藏 IPC 绕过它。
     const preload = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
-    assert(!preload.includes("'modelRegistry:registerCandidate'"), 'R2 retired modelRegistry:registerCandidate from preload; direct handler compatibility remains covered below');
+    // V6.7 J38 推翻了 V5.7 R2 的「registerCandidate 已从 preload 退役」：那次退役正是
+    // 「能力在、入口没有」的成因——模型注册在真客户环境因此不可达（死层第四次）。
+    // 断言就地升级成守住修复：它必须**在** preload 里，而不是必须不在。
+    assert(preload.includes("'modelRegistry:registerCandidate'"), 'V6.7 J38：模型注册必须桥到 renderer，摘出 preload 会让这条链重新变成死层');
     for (const channel of ['task:create', 'rule:checkMLOutput', 'recommendation:decide', 'workflow:submitExecutionFeedback']) {
-      // modelRegistry:registerCandidate is intentionally exercised through the direct handler below.
+      // modelRegistry:registerCandidate 在上面单独断言（J38 起它必须公开）。
       assert(preload.includes(`'${channel}'`), `preload 必须公开 ${channel}`);
     }
     assert(!/recommendationRepository\./.test(preload), 'preload 不得暴露 repository');
@@ -97,7 +100,7 @@ app.whenReady().then(async () => {
     const sha = crypto.createHash('sha256').update(snapshot).digest('hex');
     const runId = 'training-run-t2';
     const paths = { snapshot_path: '/real/ml/version_snapshots/701.json', artifact_paths: { model_meta: '/real/ml/model_meta.json', scaler: '/real/ml/scaler.pkl', models: ['/real/ml/xgb_model_t2.pkl'] } };
-    const metrics = { status: { prod_needle_coke_true_density: { r2: 0.9 } }, version: { version_id: 701, training_run_id: runId, sample_count: 1, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
+    const metrics = { status: { prod_needle_coke_true_density: { r2: 0.9, validation_available: true, validation_mode: 'kfold_random', skill_score: 0.9 } }, version: { version_id: 701, training_run_id: runId, sample_count: 1, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
     const validation = { receipt_type: 'dataset_validation', passed: true, dataset_sha256: sha };
     const candidateId = Number(db.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('t2_pc','FEEDBACK','feedback:t2',?,?,'consumed','T2 Admin')").run(snapshot, sha).lastInsertRowid);
     const evidenceId = Number(db.prepare(`INSERT INTO model_training_runs

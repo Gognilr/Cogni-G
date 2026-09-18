@@ -39,6 +39,11 @@ app.whenReady().then(async () => {
     const mlBridge = require(path.join(root, 'dist', 'services', 'ml-bridge-service')).mlBridgeService;
     const { ingestObservations } = require(path.join(root, 'dist', 'services', 'observation-ingestion-service'));
 
+    // V6.7 J39：真实入口要带一个**具名发起人**，收据必须记住他。
+    const j39OperatorId = Number(db.prepare(
+      "INSERT INTO users (username, display_name, password_hash, role) VALUES ('m6-operator','M6测试','x','admin')",
+    ).run().lastInsertRowid);
+
     const nowIso = new Date().toISOString();
     let assessSeq = 0;
     /** 写一条质量评估（等级是准入判定的输入真值）。 */
@@ -276,7 +281,9 @@ app.whenReady().then(async () => {
         metrics: {}, modelLoaded: true, sampleCount: 1,
       });
       try {
-        const res = await histSvc.confirmWindows([winId], 'ml_pool', { operatorName: 'M6测试' });
+        const res = await histSvc.confirmWindows([winId], 'ml_pool',
+          // V6.7 J39：IPC 层注入的正是这两个字段（operatorName + operatorUserId）。
+          { operatorName: 'M6测试', operatorUserId: j39OperatorId });
         assert.strictEqual(res.confirmed, 1, '009: 准入通过后必须正常确认');
       } finally { mlBridge.trainFromSamples = orig; mlBridge.awaitTrainingOutcome = origOutcome; }
       assert.strictEqual(mlCalls, 1, '009: 放行后 ML 恰好被调用一次');
@@ -286,7 +293,13 @@ app.whenReady().then(async () => {
       assert.strictEqual(receipt.status, 'validated',
         '009: 训练真的成功时收据必须收口为已完成（J28：写的是训练结果，不是入池结果）');
       assert.strictEqual(receipt.process_code, 'M6-PC', '009: 收据必须落在真实工艺上');
-      console.log('TC61-MLADMIT-009 通过：稳态窗入池真实入口先过闸门，run ID 贯穿 ML 与收据');
+      // V6.7 J39：**发起人必须落进收据**。此前这里恒为 NULL + 「系统」，于是模型晋级的
+      // 职责分离判据（训练者 ≠ 验证者）拿不到训练者，只能回退到注册人头上——判据对的不是真人。
+      const who009 = db.prepare('SELECT created_by_user_id, created_by_name FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
+      assert.strictEqual(who009.created_by_user_id, j39OperatorId,
+        `009: 收据必须记住发起人（实际 ${who009.created_by_user_id}）——晋级的职责分离判据比的就是他`);
+      assert.strictEqual(who009.created_by_name, 'M6测试', '009: 发起人姓名同样要如实落库');
+      console.log('TC61-MLADMIT-009 通过：稳态窗入池真实入口先过闸门，run ID 贯穿 ML 与收据，发起人进收据');
     }
 
     // ── TC61-MLADMIT-010：真实入口 pairLabelsWithFeatures(commit) 同样过闸门 ──
@@ -357,7 +370,8 @@ app.whenReady().then(async () => {
         },
       });
       let res;
-      try { res = await histSvc.pairLabelsWithFeatures({ commit: true }); }
+      // V6.7 J39：IPC 层从 currentUser 注入 actor；服务层必须把它写进收据。
+      try { res = await histSvc.pairLabelsWithFeatures({ commit: true, actor: { userId: j39OperatorId, name: 'M6测试' } }); }
       finally { mlBridge.trainFromSamples = orig; mlBridge.awaitTrainingOutcome = origOutcome;
         mlBridge.trainingVersionFor = origVer; }
       assert.strictEqual(res.committed, 1, '010: 一条化验值必须配成一条样本');
@@ -370,6 +384,10 @@ app.whenReady().then(async () => {
       const cand = db.prepare('SELECT status, source_reference FROM model_training_candidates WHERE id=?').get(receipt.candidate_id);
       assert.strictEqual(cand.status, 'consumed', '010: 正式训练必须消费候选');
       assert.match(cand.source_reference, /^label_pairing:/, '010: 候选必须记录真实来源');
+      const who010 = db.prepare('SELECT created_by_user_id, created_by_name FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
+      assert.strictEqual(who010.created_by_user_id, j39OperatorId,
+        `010: 配对入池的收据同样必须记住发起人（实际 ${who010.created_by_user_id}）`);
+      assert.strictEqual(who010.created_by_name, 'M6测试', '010: 发起人姓名同样要如实落库');
       // V6.7 J34：收据必须自带**本次训练的特征列与目标列**。
       // 注册闸第一步就查它（`训练配置未声明特征/目标字段，注册已阻断`），而数据接入的
       // 两条入池路径原先只写 entry/purpose/admission_*，于是走这条链训出来的模型

@@ -61,7 +61,9 @@ function validateClassifications(ledger, options = {}) {
   if (project.summary.exposedWithoutRenderer !== CURRENT_PRELOAD_ONLY_COUNT) {
     errors.push(`current analyzeProject() preload-only count is ${project.summary.exposedWithoutRenderer}, expected ${CURRENT_PRELOAD_ONLY_COUNT}; regenerate and review the ledger`);
   }
-  if (entries.length !== 136) errors.push(`ledger has ${entries.length} historical entries, expected exactly 136`);
+  // V6.7 J38：136 → 135。modelRegistry.registerCandidate 重新桥回 renderer（模型治理页调用），
+  // 不再属于「从 preload 退役」的历史条目。定额仍然是精确值，不允许为过门放宽。
+  if (entries.length !== 135) errors.push(`ledger has ${entries.length} historical entries, expected exactly 135`);
 
   for (const entry of entries) {
     if (!entry || typeof entry.api !== 'string') {

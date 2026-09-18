@@ -301,6 +301,9 @@ export interface EvidenceSnapshotBlockedReasonV2 {
     | 'C1_LINEAGE_UNVERIFIED'
     | 'C1_LINEAGE_OUTSIDE_WINDOW'
     | 'C1_LINEAGE_BATCH_MISMATCH'
+    | 'C1_LINEAGE_VALUE_MISMATCH'
+    | 'C1_LINEAGE_UNIT_MISMATCH'
+    | 'C1_LINEAGE_TIME_MISMATCH'
     | 'C1_LINEAGE_PROCESS_MISMATCH'
     | 'C1_ANCHOR_REQUIRED'
     | 'C1_ANCHOR_NOT_FOUND'
@@ -421,6 +424,19 @@ function validTimezone(value: unknown): value is string {
   if (typeof value !== 'string' || !value.trim()) return false;
   try { new Intl.DateTimeFormat('en-US', { timeZone: value.trim() }).format(0); return true; }
   catch { return false; }
+}
+
+/**
+ * V6.7 J47：单位口径归一。
+ *
+ * 「没有单位」在工业字段里是一个**确定的口径**（无量纲：RON、十六烷指数、剂油比、回炼比…），
+ * 不是"单位证不出来"。首轮把两侧任一为空都判成不可证，于是任何含无量纲字段的工艺都建不出
+ * 带权威证据快照的任务。这里把空/缺省归一到同一个哨兵值，两侧仍必须相等——
+ * `℃` 对无量纲照旧判不一致，**不是放宽校验**。
+ */
+function canonicalUnit(raw: string | null | undefined): string | null {
+  // 不用哨兵字符串：任何哨兵都可能与真实单位撞车。null 就代表无量纲，null === null 天然成立。
+  return (typeof raw === 'string' && raw.trim()) ? raw.trim() : null;
 }
 
 function primitiveLineageValue(raw: string | null): number | string | boolean | null | undefined {
@@ -592,33 +608,51 @@ export function collectAuthoritativeSnapshotFactsV2(
         { field_code: candidate.field_code, source: `${candidate.source_kind}:${candidate.source_row_id}` }));
       continue;
     }
-    const valid = sameField.filter(row => {
-      if (row.batch_id !== input.batch_id || row.field_process_code !== processCode) return false;
-      if (!['VERIFIED','APPROVED'].includes(row.verification_status)
-        || !['A','B','C'].includes(row.quality_grade)
-        || !['OBSERVED','CALCULATED'].includes(row.value_kind)) return false;
+    // V6.7 J47：逐条算出**这条血缘卡在哪一关**，再按"走得最远的那条"报原因。
+    //
+    // 首轮是先 filter 出 valid，失败时再用 `sameField.some(...)` 把所有可能原因一股脑报出来。
+    // 后果在真机上很贵：4 个无量纲字段真正卡在单位判据上，报出来的却是
+    // `C1_LINEAGE_BATCH_MISMATCH` / `C1_LINEAGE_UNVERIFIED`——那两条确实成立
+    //（上游回执行本来就不带批次、也没人逐条核验过），但它们不是真因，照着修永远修不好。
+    const FAIL_STAGES: EvidenceSnapshotBlockedReasonV2['code'][] = [
+      'C1_LINEAGE_BATCH_MISMATCH', 'C1_LINEAGE_PROCESS_MISMATCH', 'C1_LINEAGE_UNVERIFIED',
+      'C1_LINEAGE_OUTSIDE_WINDOW', 'C1_LINEAGE_VALUE_MISMATCH', 'C1_LINEAGE_UNIT_MISMATCH',
+      'C1_LINEAGE_TIME_MISMATCH',
+    ];
+    const diagnose = (row: LineageCandidateV2): EvidenceSnapshotBlockedReasonV2['code'] | null => {
+      if (row.batch_id !== input.batch_id) return 'C1_LINEAGE_BATCH_MISMATCH';
+      if (row.field_process_code !== processCode) return 'C1_LINEAGE_PROCESS_MISMATCH';
+      if (!['VERIFIED', 'APPROVED'].includes(row.verification_status)
+        || !['A', 'B', 'C'].includes(row.quality_grade)
+        || !['OBSERVED', 'CALCULATED'].includes(row.value_kind)) return 'C1_LINEAGE_UNVERIFIED';
       const timestamp = instant(row.timestamp);
-      if (timestamp === null || timestamp < (startMs as number) || timestamp > (endMs as number)) return false;
-      const value = primitiveLineageValue(row.current_value_json);
-      if (value === undefined || !valuesEqual(candidate.value, value)) return false;
-      const lineageUnit = typeof row.unit === 'string' && row.unit.trim() ? row.unit.trim() : null;
-      if (!candidate.unit || !lineageUnit || candidate.unit !== lineageUnit) return false;
-      if (candidate.observed_at && !sameInstant(candidate.observed_at, row.timestamp as string)) return false;
-      return true;
-    });
-    if (valid.length === 0) {
-      const codes = new Set<EvidenceSnapshotBlockedReasonV2['code']>();
-      if (sameField.some(row => row.batch_id !== input.batch_id)) codes.add('C1_LINEAGE_BATCH_MISMATCH');
-      if (sameField.some(row => row.field_process_code !== processCode)) codes.add('C1_LINEAGE_PROCESS_MISMATCH');
-      if (sameField.some(row => !['VERIFIED','APPROVED'].includes(row.verification_status)
-        || !['A','B','C'].includes(row.quality_grade) || !['OBSERVED','CALCULATED'].includes(row.value_kind))) {
-        codes.add('C1_LINEAGE_UNVERIFIED');
+      if (timestamp === null || timestamp < (startMs as number) || timestamp > (endMs as number)) {
+        return 'C1_LINEAGE_OUTSIDE_WINDOW';
       }
-      if (sameField.some(row => {
-        const at = instant(row.timestamp); return at === null || at < (startMs as number) || at > (endMs as number);
-      })) codes.add('C1_LINEAGE_OUTSIDE_WINDOW');
-      if (codes.size === 0) codes.add('C1_FACT_INVALID');
-      for (const code of codes) reasons.push(blockedReason(code,
+      const value = primitiveLineageValue(row.current_value_json);
+      if (value === undefined || !valuesEqual(candidate.value, value)) return 'C1_LINEAGE_VALUE_MISMATCH';
+      // 单位口径：**「没有单位」是一个确定的口径（无量纲），不是"证不出来"**。
+      // 首轮写法要求两侧单位都非空，于是 RON、十六烷指数、剂油比、回炼比这类无量纲字段
+      // 永远取不到有效血缘 ⇒ 只要工艺里有一个无量纲字段，「由已确认批次建任务」100% 失败。
+      // 归一化后两侧仍必须**相等**：℃ 对无量纲照旧判不一致，不是放宽校验。
+      if (canonicalUnit(candidate.unit) !== canonicalUnit(row.unit)) return 'C1_LINEAGE_UNIT_MISMATCH';
+      if (candidate.observed_at && !sameInstant(candidate.observed_at, row.timestamp as string)) {
+        return 'C1_LINEAGE_TIME_MISMATCH';
+      }
+      return null;
+    };
+    const valid = sameField.filter(row => diagnose(row) === null);
+    if (valid.length === 0) {
+      // 报"走得最远的那条"卡在哪一关：那才是这个字段真正要解决的问题。
+      let worst = -1;
+      let code: EvidenceSnapshotBlockedReasonV2['code'] = 'C1_FACT_INVALID';
+      for (const row of sameField) {
+        const failure = diagnose(row);
+        if (!failure) continue;
+        const stage = FAIL_STAGES.indexOf(failure);
+        if (stage > worst) { worst = stage; code = failure; }
+      }
+      reasons.push(blockedReason(code,
         `字段 ${candidate.field_code} 的血缘无法同时证明值、单位、时间窗、批次与工艺`,
         { field_code: candidate.field_code, source: `${candidate.source_kind}:${candidate.source_row_id}` }));
       continue;

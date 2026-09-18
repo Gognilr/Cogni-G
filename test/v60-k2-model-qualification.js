@@ -33,7 +33,7 @@ app.whenReady().then(() => {
     const candidateId = Number(db.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('k2_pc','FEEDBACK','k2',?,?,'consumed','K2 Admin')").run(snapshot, hash).lastInsertRowid);
     const paths = { snapshot_path: '/real/k2/snapshot.json', artifact_paths: { model_meta: '/real/k2/meta.json', scaler: '/real/k2/scaler.pkl', models: ['/real/k2/model.pkl'] } };
     const runId = 'k2-run-1';
-    const metrics = { status: { quality: { r2: 0.91, mae: 0.4, validation_available: true, validation_mode: 'random_kfold' } }, version: { version_id: 1, training_run_id: runId, sample_count: 30, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
+    const metrics = { status: { quality: { r2: 0.91, mae: 0.4, skill_score: 0.6, validation_available: true, validation_mode: 'random_kfold' } }, version: { version_id: 1, training_run_id: runId, sample_count: 30, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
     const evidenceId = Number(db.prepare(`INSERT INTO model_training_runs
       (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_user_id,created_by_name)
       VALUES (?,'k2_pc','LOCAL_TRAINING',?,?,?,?,?,?,?,'validated',?,'K2 Trainer')`).run(candidateId, runId, JSON.stringify({ feature_field_codes: ['feed_density'], target_field_codes: ['quality'] }), snapshot, hash, JSON.stringify(metrics), JSON.stringify({ passed: true, dataset_sha256: hash }), JSON.stringify(paths), trainerId).lastInsertRowid);

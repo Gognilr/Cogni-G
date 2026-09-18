@@ -519,8 +519,29 @@ function _focusTrapKeyHandler(e) {
 
 // ── 原生 <dialog> showModal（视觉保持不变，底层升级为 Top Layer）─────────────
 
+/**
+ * V6.7 J38：把还挂在 DOM 上的旧弹层**同步**摘掉。
+ *
+ * closeModal() 的销毁是等 closing 动画的 animationend 才做的，于是：
+ *  · 「先弹加载中、再弹正文」这种两连 showModal（本仓库到处都是）会在动画播完前
+ *    造出**两个 id=globalModal**；
+ *  · 系统开了「减少动效」时动画根本不播，animationend 永不触发 ⇒ 旧弹层**永远留着**。
+ * 后果不是看不见的脏 DOM：getElementById('globalModal') 取到的是**旧那个**，
+ * 于是 closeModal() 关的也是旧那个——用户看到的表现是「点关闭没反应」，
+ * 取证脚本看到的是「按钮被 <select> 挡住点不动」（J38 装机复验实测，两者同因）。
+ */
+function _destroyModalNow(dialog) {
+  if (!dialog) return;
+  try { dialog.close(); } catch (e) { void e; }
+  if (dialog.parentNode) dialog.parentNode.removeChild(dialog);
+  var tc = document.getElementById('toast-container');
+  if (tc && tc.parentNode !== document.body) document.body.appendChild(tc);
+}
+
 function showModal(title, bodyHtml, footerHtml, wide) {
   closeModal();
+  // 关闭动画是异步的：不等它，旧弹层直接摘掉——否则同一个 id 会同时存在两个。
+  Array.prototype.slice.call(document.querySelectorAll('#globalModal')).forEach(_destroyModalNow);
 
   var dialog = document.createElement('dialog');
   dialog.className = 'gw-dialog';
@@ -562,22 +583,21 @@ function closeModal() {
     document.removeEventListener('keydown', _modalEscHandler);
     _modalEscHandler = null;
   }
-  var dialog = document.getElementById('globalModal');
-  if (!dialog) return;
-  // 播放关闭动画后再销毁，同时把 toast-container 移回 body（脱离 Top Layer 已不再需要）
-  dialog.classList.add('closing');
-  dialog.addEventListener('animationend', function handler() {
-    dialog.removeEventListener('animationend', handler);
-    if (dialog.parentNode) {
-      try { dialog.close(); } catch(e) {}
-      dialog.parentNode.removeChild(dialog);
-    }
-    // toast-container 归位 body（dialog 销毁后它会自动脱离 Top Layer）
-    var tc = document.getElementById('toast-container');
-    if (tc && tc.parentNode !== document.body) {
-      document.body.appendChild(tc);
-    }
-  }, { once: true });
+  // 正常只会有一个；重复出现过（见 _destroyModalNow 的注释），所以按集合处理。
+  var dialogs = Array.prototype.slice.call(document.querySelectorAll('#globalModal'));
+  if (!dialogs.length) return;
+  dialogs.forEach(function(dialog) {
+    // 播放关闭动画后再销毁，同时把 toast-container 移回 body（脱离 Top Layer 已不再需要）
+    dialog.classList.add('closing');
+    var done = false;
+    var finish = function() { if (done) return; done = true; _destroyModalNow(dialog); };
+    dialog.addEventListener('animationend', function handler() {
+      dialog.removeEventListener('animationend', handler);
+      finish();
+    }, { once: true });
+    // 「减少动效」下 animationend 不会触发，没有这条兜底旧弹层就永远留在 DOM 里。
+    setTimeout(finish, 400);
+  });
 }
 
 function showConfirmModal(message, onConfirm, isDanger) {

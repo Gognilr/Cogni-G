@@ -103,3 +103,51 @@ export interface ConfirmBatchAssemblyInput {
   confidence: number;
   note?: string | null;
 }
+
+/**
+ * V6.7 J43：组装向导三处绑定入口的**服务端候选**。
+ *
+ * 为什么必须由服务端算：原料批 / 化验血缘 / 产品批的主键分别是
+ * `mlot_<32hex>`、UUID、`pb_<32hex>`——首客真机上一条都不可能被人记住或猜出来
+ * （实测 `mlot_09e71b33f57a41a204e793d9cc7bee4e`）。候选口径必须与
+ * `bindMaterialLots` / `bindLabLineage` / `bindProductBatch` 的受理条件逐条同源，
+ * 否则界面会把注定被拒的项摆上来让人白选。
+ */
+export interface AssemblyMaterialCandidate {
+  id: string;
+  materialCode: string;
+  materialName: string | null;
+  supplierId: string | null;
+  receivedAt: string | null;
+  quantity: number | null;
+  quantityUnit: string | null;
+}
+
+export interface AssemblyLabCandidate {
+  id: string;
+  fieldCode: string | null;
+  fieldName: string | null;
+  qualityGrade: string | null;
+  verificationStatus: string | null;
+  timestamp: string | null;
+}
+
+export interface AssemblyProductCandidate {
+  id: string;
+  batchNo: string;
+  productCode: string | null;
+  batchType: string;
+  alreadyLinked: boolean;
+}
+
+export interface AssemblyCandidates {
+  batchId: string;
+  processCode: string;
+  /** 候选化验血缘的取值时间范围（批次过程窗的并集）；为 null 表示不限时段。 */
+  labScope: { from: string | null; to: string | null };
+  materialLots: AssemblyMaterialCandidate[];
+  labLineage: AssemblyLabCandidate[];
+  productBatches: AssemblyProductCandidate[];
+  /** 各类候选是否被上限截断，界面据此提示「还有更多，请先缩小范围」。 */
+  truncated: { materialLots: boolean; labLineage: boolean; productBatches: boolean };
+}

@@ -1156,6 +1156,10 @@ export class DesensitizationPipeline {
         // 仅在 P2_AFFINE / BUCKINGHAM_PI 线性分支末尾按同一映射重新挂回（见下）。
         const histStat = m.hist;
         delete m.hist;
+        // V6.7 J49：窗口标准差只服务本机 ML（`{field}__std` 特征），**一律不外发**。
+        // 与上面剥离 hist 同一条理由：本层的各脱敏分支都只处理主值，std 留着就会出现
+        // 「均值被扰动/裁剪、标准差却是原值」——从这对数里能反推真实量级，等于白脱敏。
+        delete m.fluctuation_value;
 
         // ── P0：C 类字段强制外发阻断（优先于一切策略，含 no_change 直传）────────
         if (this.isOutboundBlocked(fieldCode)) {
@@ -1555,6 +1559,8 @@ export class DesensitizationPipeline {
   private processLayer4(pkg: TaskContextPackage, taskId: number, ruleMaps: PipelineRuleMaps, fieldMetaMap: Map<string, FieldMeta>): void {
     const results = pkg.layer4_intermediate as Array<Record<string, unknown>>;
     for (const r of results) {
+      // V6.7 J49：同 layer2——窗口标准差只服务本机 ML，不外发。
+      delete r.fluctuation_value;
       const resultCode = r.result_code as string;
       const meta = fieldMetaMap.get(`result:${resultCode}`);
       const rule = this.lookupRule(ruleMaps, 'result', resultCode, meta?.standard_field_type, meta?.sensitivity_level);
@@ -1710,6 +1716,8 @@ export class DesensitizationPipeline {
   private processLayer5(pkg: TaskContextPackage, taskId: number, ruleMaps: PipelineRuleMaps, fieldMetaMap: Map<string, FieldMeta>): void {
     const products = pkg.layer5_product_quality as Array<Record<string, unknown>>;
     for (const p of products) {
+      // V6.7 J49：同 layer2——窗口标准差只服务本机 ML，不外发。
+      delete p.fluctuation_value;
       const fieldCode = p.field_code as string;
       const meta = fieldMetaMap.get(`product:${fieldCode}`);
       const rule = this.lookupRule(ruleMaps, 'product', fieldCode, meta?.standard_field_type, meta?.sensitivity_level);
