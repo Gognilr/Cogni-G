@@ -4766,23 +4766,6 @@ window.mlSubmitThresholds = async function(modelId) {
  * 台账只记**已经发生**的事：预测值与区间来自任务分析或侧车，实绩来自化验/计量。
  * 界面不替任何一方编数，回填实绩后误差与区间覆盖由服务端现算。
  */
-function _mlPredictionRowHtml(row) {
-  var interval = (row.predicted_lower != null && row.predicted_upper != null)
-    ? escapeHtml(String(row.predicted_lower) + ' ~ ' + String(row.predicted_upper))
-    : '<span style="color:var(--text-muted)">' + escapeHtml(t('无区间')) + '</span>';
-  var actual = row.actual_value != null
-    ? escapeHtml(String(row.actual_value)) + (row.error_percent != null
-      ? '<span style="color:var(--text-muted)">（' + escapeHtml(t('误差') + ' ' + Math.round(row.error_percent * 100) / 100 + '%') + '）</span>' : '')
-    : '<button class="btn btn-outline btn-xs" ' + gwAction('ml.fillActual', row.id) + '>' + t('回填实绩') + '</button>';
-  return '<tr>' +
-    '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + escapeHtml(row.target_field_code) + '</td>' +
-    '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + escapeHtml(row.predicted_value == null ? '—' : String(row.predicted_value)) + '</td>' +
-    '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + interval + '</td>' +
-    '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + actual + '</td>' +
-    '<td style="padding:4px 8px;font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(String(row.created_at || '').slice(0, 16)) + '</td>' +
-  '</tr>';
-}
-
 window.mlPredictionLedger = async function(modelId) {
   window._mlLedgerModelId = modelId;
   var row = _mlModelRow(modelId);
@@ -4812,6 +4795,26 @@ window.mlPredictionLedger = async function(modelId) {
       coverage: (cov.coverage == null ? t('暂不可算') : (Math.round(cov.coverage * 1000) / 10) + '%'),
     })
     : t('覆盖率读取失败');
+
+  // ⚠ 行模板与 <thead> 必须靠在一起：table-align-check 按「表头组 ↔ 相邻 td 组」配对，
+  //   两者相隔超过 2500 字符就配不上，这张表的表头对齐从此无人看守（原先隔了 3735）。
+  //   它只服务本弹层，就近定义即可——不是为过门去调那个上限（那个上限只降不升）。
+  function _mlPredictionRowHtml(row) {
+    var interval = (row.predicted_lower != null && row.predicted_upper != null)
+      ? escapeHtml(String(row.predicted_lower) + ' ~ ' + String(row.predicted_upper))
+      : '<span style="color:var(--text-muted)">' + escapeHtml(t('无区间')) + '</span>';
+    var actual = row.actual_value != null
+      ? escapeHtml(String(row.actual_value)) + (row.error_percent != null
+        ? '<span style="color:var(--text-muted)">（' + escapeHtml(t('误差') + ' ' + Math.round(row.error_percent * 100) / 100 + '%') + '）</span>' : '')
+      : '<button class="btn btn-outline btn-xs" ' + gwAction('ml.fillActual', row.id) + '>' + t('回填实绩') + '</button>';
+    return '<tr>' +
+      '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + escapeHtml(row.target_field_code) + '</td>' +
+      '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + escapeHtml(row.predicted_value == null ? '—' : String(row.predicted_value)) + '</td>' +
+      '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + interval + '</td>' +
+      '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + actual + '</td>' +
+      '<td style="padding:4px 8px;font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(String(row.created_at || '').slice(0, 16)) + '</td>' +
+    '</tr>';
+  }
 
   var body = '<div style="line-height:1.6">' +
     '<p style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale))">' +

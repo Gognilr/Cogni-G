@@ -1416,13 +1416,11 @@ export class ExternalModelCallService {
     let errorMessage: string | null = null;
     let httpStatus: number | null = null;
     let responsePreview: string | null = null;
-    /** 正文为空时的**具体**归因；为 null 才落回"解析不出结构化建议"那句通用话。 */
-    let _emptyContentDiagnosis: string | null = null;
+    let _emptyContentDiagnosis: string | null = null; // 空正文的具体归因；null 才落回通用话术
     // 五.5 修复：本次调用是否至少落库一条建议（图谱路径 / 标准 v2 路径任一即可）。
     // 用于在"信封解析成功但零有效建议"时阻止任务静默推进到待决策（空结果）。
     let _anyRecommendationSaved = false;
-    // 从传输层推导，不再手抄一份字段清单——抄本会在传输层加字段时悄悄落后
-    //（`completion` 这次就是这么漏的）。
+    // 从传输层推导：手抄的字段清单会在传输层加字段时悄悄落后（completion 就是这么漏的）。
     let attemptResult: Awaited<ReturnType<typeof executeHttpAttempt>> | null = null;
     let attemptCount = 0;
 
@@ -1567,14 +1565,9 @@ export class ExternalModelCallService {
       responsePreview = responseText.length > 500 ? responseText.slice(0, 500) + '...' : responseText;
 
       if (attemptResult.ok) {
-        // ── 应答形态先于内容判读 ──
-        //   推理型模型（DeepSeek-V4-Pro / deepseek-reasoner / o 系）先花 completion 预算产思维链。
-        //   预算耗尽时 finish_reason='length' 而正文**恰好是空串**——与"模型答非所问"同形。
-        //   不先把这件事分出来，后面所有解析路径都会把它误诊成"格式不对"，
-        //   还会用更小的预算去"纠正重试"，每次再烧两分钟、再扣一次钱，且必然再次耗尽。
-        const _shape = attemptResult.completion;
-        const _budgetExhausted = isBudgetExhausted(_shape);
-        _emptyContentDiagnosis = diagnoseEmptyCompletion(_shape, apiMaxTokens);
+        // 形态先于内容：空正文有好几种成因，判据与话术见 outbound/completion-diagnosis.ts。
+        const _budgetExhausted = isBudgetExhausted(attemptResult.completion);
+        _emptyContentDiagnosis = diagnoseEmptyCompletion(attemptResult.completion, apiMaxTokens);
         // 从 OpenAI 兼容响应中提取模型生成内容
         // DeepSeek/GPT 返回 { choices: [{ message: { content: "..." } }] }
         // v2ProtocolAdapter 需要解析的是模型输出的 JSON 文本，而非 API 外层结构

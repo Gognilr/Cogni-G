@@ -1963,7 +1963,6 @@ window.openRejectionDrawer = function(recId, batchMode) {
       '</div>' +
       treeHtml +
       '<div id="rejection-field-selectors"></div>' +
-    '</div>' +
     '</div>';
   var actions =
     '<button type="button" class="btn btn-outline btn-sm" data-rj-action="close">' + escapeHtml(t('取消')) + '</button>' +

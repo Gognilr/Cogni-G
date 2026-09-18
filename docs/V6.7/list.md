@@ -118,6 +118,7 @@
 | **J48** | ✅ | **P0** | 🔴 **健康检查问的是默认工艺那束引擎，预测按任务工艺路由 ⇒ 首客第一次提交分析必然失败，且错误提示指向完全无关的地方**（2026-09-18）。 侧车是「一个工艺一束引擎，惰性创建、模型异步加载」（`server.py _bundle_for`）；`isHealthy()` 调 `/health` **不带 process_code**，问到的是默认工艺（needle_coke）那一束。 首客工艺第一次预测时：默认束早已 ready、任务工艺那束还在 `warming`（侧车自己回 `retryable: true`）， 于是健康检查说"健康"，`/predict` 打到冷引擎，`predict_with_model` 因模型未加载返回 None，侧车回退**公式估算**并 `ABSTAIN` ⇒ 主进程当成"模型拒答"硬失败，任务直接 `analysis_failed`， 而弹层给的排查提示是「确认已配置大模型 / API Key / 余额」——与真因毫无关系。实测报的 `abstain_reasons` 还是空的，只剩一句「证据不足」。 修法：① `awaitProcessEngineReady(processCode)`：预测前**按工艺**等那束引擎就绪（最长 120s），不可重试才报错，超时报的是预热超时本身； ② 公式回退（`source='formula'`）单独判为「当前工艺没有可用模型」，不再混进"拒答" | M7 | 见本轮实测（真机取证：修复后同一链路的拒答理由从空变成 `FEATURES_MISSING / FEATURE_ALIGNMENT_DEGRADED / OUT_OF_DOMAIN / INTERVAL_WIDE`，模型真的跑了） | Opus ⚠ |
 | **J49** | ✅ | **P0** | 🔴 **由已确认批次建的任务缺 20/47 个窗口特征（18 个是原料/产品字段的 `__std`）⇒ 模型对生产任务恒判特征缺失并拒答**（2026-09-18）。 `winfeat.v2` 里每个窗统计字段是一对列（`{field}` 均值 + `{field}__std` 标准差），而窗统计落任务是**按图谱节点类型分流**的：device→过程值表、source→原料值表、sink→产品值表、sample→中间产物值表。四张表里**只有过程值表有 `fluctuation_value` 列**，另外三张根本没有可放 std 的地方；运行时特征提取 `_extract_feature_row` 也只读 layer3，layer4/layer5 **一行都没读**。 真机实测（用产品自己那条链的同一个上下文包复现）：`input_coverage = 27/47`，拒答理由 `FEATURES_MISSING / FEATURE_ALIGNMENT_DEGRADED / OUT_OF_DOMAIN / INTERVAL_WIDE`。 ⚠ 这是「训练/预测特征不同源」的第二次（第一次是 M4a 特征命名）。 修法：① 迁移 v97 给原料/产品/中间产物三张任务值表补 `fluctuation_value` 列（存量行留 NULL 是事实，不回填）； ② `fillTaskFromWindowStats` 三层同步写 `st.std`；上下文构建器三层同步暴露； ③ `ml/engines/common.py` 在 layer2/layer4/layer5 都读该列（layer4 的键是 `result_code`），**Python 改过已重新冻结侧车**； ④ **窗口标准差一律不外发**：脱敏侧三层无条件剥离该键（均值被扰动而 std 是原值，从这对数能反推真实量级） | M7 / J48 | TC67-J49-WINDOW-STD（TS 5 项 + Python 3 项：四张值表都放得下 / 四条落表分支一条不漏 / 均值与 std 齐全且是真值 / std 不外发 / 运行时四层都读得到 / 逐层拿掉即消失 / 没给 std 不得凭空造；反例四条逐条实跑必红） | Opus ⚠ |
 | **J50** | ✅ | **P0** | 🔴 **SSE 聚合只收正文，`finish_reason` / `reasoning_content` / `usage` 一个都不带出来 ⇒ 推理型模型的「输出预算耗尽」被误报成「解析不出结构化建议」，并用更小的预算自动重试两次**（2026-09-18 首客外发实测）。 真机现象：DeepSeek 调用 HTTP 200、耗时 122.9 秒，落库响应是 `{"choices":[{"message":{"role":"assistant","content":""}}]}`——那不是原始应答，是 `http-transport.ts` 自己拼的信封，它**只聚合 `choices[0].delta.content`**。 三探针对照钉死真因：`deepseek-v4-pro` **是推理型**（每个 delta 同时带 content 与 reasoning_content），同一道工艺题光思维链就 5746 token，而 provider 预置 `max_tokens=4096` ⇒ 预算全被思维链吃光，`finish_reason='length'`、正文 0 字；把预算压到 64 能**逐字复现**产品落库的那个空信封。 产品报的却是「内容未能解析出任何可用的结构化建议……请检查 Prompt 模板格式要求或更换模型」，把人引向完全无关的方向； 更糟的是 Zod 纠正重试用 `min(maxTokens, 1024)` —— **比原来还小**，每次再烧两分钟、再扣一次钱，且必然再次耗尽。 ⚠ 同型第三次：**归因所需的字段在传输层就被丢掉了**（前两次是侧车诊断被吞、拒答理由为空）。 修法：① 聚合时一并带出 `CompletionShape`（finishReason / contentChars / reasoningChars / usage），思维链**只记长度绝不混进正文**，并把 finish_reason 与 usage 写进落库信封； ② 非流式 JSON 那条路同样提取形态（两条路同一种失败不能只有一条看得见）； ③ 归因抽成纯函数 `diagnoseEmptyCompletion`：「预算耗尽」指向可操作的那个数字（最大输出 Token + 建议值），「只产出思维链」另说一套，正文非空时不冒充； ④ 预算耗尽不再发纠正重试（必死），且重试不再把预算压小； ⑤ `isReasoningModel()` 把 `deepseek-v4` 纳入（旧正则只认 reason/r1/o1/o3，超时靠 vendor 兜住、输出预算没人兜），三个 DeepSeek 预置 `max_tokens` 4096→16384，并迁移已装机库里**仍是旧预置值**的那些（动过的一律不碰） | M7 / J48 | TC67-J50-COMPLETION-SHAPE（8 项，真起本地 HTTP 服务走真流：形态三件套带出来 / 信封保留 finish_reason 且正文未被思维链污染 / usage 带出来 / 非流式同样带出 / 预算耗尽归因指向输出预算而非 Prompt 格式 / 两种空正文归因分开 / 正文非空不冒充 / 预算耗尽可识别且不误伤「正文被截断」；反例六条逐条实跑必红） | Opus ⚠ |
+| **J51** | ✅ | **P0** | 🔴 **驳回原因抽屉的「确认驳回」「取消」两个按钮从上线起就点不动，且零提示 ⇒ 专家决策链卡死在第一步**（2026-09-18 装机实测）。 真机现象：勾了驳回原因、按钮也从禁用变可点，一点**什么都不发生**——`recommendations.expert_decision_status` 纹丝不动，连一句 toast 都没有。 绕过委托直调 `_submitRejectionDrawer` 立刻成功（落 `rejected` + `rejection_tags_json`），**提交逻辑本身是好的**。 真因在两层之外：`openRejectionDrawer` 的 body 多了一个 `</div>`，浏览器解析 `innerHTML` 时**提前闭合 `.gw-drawer`**，把 `.gw-drawer-foot` 挤成 overlay 的直接子节点；而抽屉的事件委托守卫是 `if (!handle.el.contains(actionEl)) return;` ⇒ footer 里的每一次点击都被静默吞掉。 ⚠ 这是「静默失效」的第三种形态（前两种：同标签多 gwAction、`_withLock` 先重绘后读表单）：**HTML 标签不平衡把按钮挤出了事件委托的作用域**，而 DOM 里按钮明明在、还能聚焦。 修法：① 删掉那个多余的闭合标签； ② `gwDrawer` 构造后自检——被挤出 `.gw-drawer` 的 head/body/foot 一律搬回，并 `console.error` 响亮报错（功能照常可用，问题不许悄悄过去）； ③ 门守能力：不管 body 怎么写，底部按钮必须落在 drawer 子树内 | M7 / J50 | TC67-J51-DRAWER-FOOTER（3 项，真实渲染进程加载真实 `ui-components.js`：真实驳回抽屉 body 标签平衡 / 平衡 body 不误报 / 不平衡 body 按钮被搬回且响亮报错；反例两条逐条实跑必红） | Opus ⚠ |
 ---
 
 ## 4. 完成记录
@@ -1106,14 +1107,70 @@ J49：仓库 ✅ / 运行时可达 ✅ / **现场 ✅（装机态全链真机取
 
 **至此「批次 → 任务 → ML 预测 → 审批 → 外发 → 决策建议」整条链在装机态全通。**
 
-### ⏭ 下一步从这里继续（M 段交接点，2026-09-18 预测链与决策链均已全通）
+### J51 收口实测 + 专家决策链全通（2026-09-18 傍晚，真机装机态，Claude Opus 5 / 高推理强度）
 
-**当前状态**：M5 ✅、M6 ✅、M6+ 晋级链 ✅、J38–J50 ✅、M8 工程验证六门全绿（资格账 `VALIDATED`）。
+**起点**：J50 之后任务停在 `awaiting_expert_decision`、4 条建议全 `pending`。
+「专家决策 → 执行反馈 → 归档」这一段**从来没有人走过**。
+
+**决策中心入口本身是好的**：列表列得出任务、「查看推荐」进得去详情、
+「待决策建议 · 人工二次博弈审批 4」与「完成决策（还剩 4 条）」都在。
+采纳走弹层（带物理安全区间提示 `6.4016 ~ 7.6962`，超区间不让提交），一点即成——
+`REC-001` 落 `accepted`，toast「决策已保存：已采纳」。
+
+**卡死在驳回**：勾了原因标签（16 个，来自前端常量 `REJECTION_REASON_TREE`，不是空的）、
+「确认驳回」也从禁用变可点，一点**什么都不发生**：库里纹丝不动，连一句提示都没有。
+逐条摆事实（`M7-驳回抽屉诊断.js`）：
+
+| 事实 | 结果 |
+| --- | --- |
+| `#rejection-drawer` 包含提交钮 | **false** |
+| 提交钮祖先链 | `#rejection-submit-btn` → `.gw-drawer-foot` → **`#rejection-drawer-overlay`** |
+| 勾选后 `#rejection-drawer .rejection-tag-cb:checked` | 1（提交函数自己的选择器数得到） |
+| 真点提交 | 库不变、toast 为空 |
+| **绕过委托直调 `_submitRejectionDrawer`** | **成功**：`rejected` + `[{"id":"equipment.capacity"}]`，toast 正常 |
+
+⇒ 提交逻辑是好的，坏的是**按钮不在事件委托的作用域里**。再往上一层：
+`gwDrawer` 的模板本来把 foot 画在 `.gw-drawer` 内，而 `openRejectionDrawer` 的 body
+**多了一个 `</div>`**（实测该段开 6 闭 7），解析 `innerHTML` 时提前闭合了 `.gw-drawer`，
+foot 被挤成 overlay 的直接子节点；委托守卫 `if (!handle.el.contains(actionEl)) return;`
+于是把 footer 里的每一次点击——**确认和取消都算**——静默吞掉。
+
+**修法**：① 删掉多余的闭合标签；② `gwDrawer` 构造后自检，把被挤出去的 head/body/foot
+搬回抽屉并 `console.error` 响亮报错（功能照常可用，问题不许悄悄过去）。
+⚠ 静态普查 body 标签平衡**不可靠**（正则会被 body 里的 `;` 提前截断，`page-task-center`
+就被误报成不平衡，实测 28 开 28 闭）。所以门守的是运行时能力，不是源码形状。
+
+**门与反例**：`TC67-J51-DRAWER-FOOTER` **3/3**（在真实渲染进程里加载真实 `ui-components.js`）。
+反例两条逐条实跑，全部红在指定断言，恢复后回绿：拿掉 `gwDrawer` 的搬回自愈 / 把多余的 `</div>` 加回去。
+⚠ 门自己踩了一个坑：注入桩的最后一个表达式是函数，`executeJavaScript` 回传时报
+`An object could not be cloned`——模板末尾补一个 `true;` 即可。
+
+**装机复验：整条链一次走完**（重出包 → 静默装机 → 真机点击）
+
+| 步骤 | 结果 |
+| --- | --- |
+| 驳回 `REC-003`（真实点击「确认驳回」） | `rejected` + `[{"id":"equipment.capacity"}]`，toast「决策已保存：已驳回」 |
+| 补齐 `REC-002` | `accepted` |
+| 「完成决策」 | 任务 `awaiting_expert_decision` → **`decision_finalized`**，界面自动跳反馈中心 |
+| 「填写反馈」 | `execution_feedbacks` 落行（执行/结果/偏差三段 + `feedback_user=李工`），任务 → **`feedback_completed`** |
+| 「归档」 | 任务 → **`archived`**，toast「任务已归档（结案）」 |
+
+四条建议最终 **2 采纳 / 2 驳回**（驳回都带原因标签）。
+
+**至此首客全链闭合**：批次装配 → 建任务（同事务冻结权威证据快照）→ ML 预测（11 目标 + 保形区间）
+→ 提交审核 → 脱敏 → 外发审批（李工发起 / 张工批准）→ DeepSeek 产出 4 条建议
+→ 专家决策 → 完成决策 → 执行反馈 → 归档。
+
+### ⏭ 下一步从这里继续（M 段交接点，2026-09-18 首客全链已闭合）
+
+**当前状态**：M5 ✅、M6 ✅、M6+ 晋级链 ✅、J38–J51 ✅、M8 工程验证六门全绿（资格账 `VALIDATED`）。
 **「批次 → 任务 → 预测 → 审批 → 外发 → 决策建议」整条链在装机态已全通**：
 批次装配向导 ✅（两个生产批次已确认锁定）→ 由已确认批次建任务 ✅（同事务冻结权威证据快照）
 → 提交审核 ✅ → 脱敏预览 ✅ → 外发入队 ✅ → **ML 侧车产出 11 个目标的预测值 + 保形置信区间**（非退化）✅
 → 预测台账登记/回填 ✅（已核验标签两个目标各 1）
-→ 外发审批（李工发起 / 张工批准，职责分离成立）✅ → **DeepSeek 真调用 success，落 4 条决策建议，任务进 `awaiting_expert_decision`** ✅（J50）。
+→ 外发审批（李工发起 / 张工批准，职责分离成立）✅ → DeepSeek 真调用 success，落 4 条决策建议 ✅（J50）
+→ 专家决策（2 采纳 / 2 驳回，驳回带原因标签）✅ → 完成决策 ✅ → 执行反馈落库 ✅ → **归档 `archived`** ✅（J51）。
+**任务 `AT-20260918-BC9482AD` 已走完全生命周期。**
 
 **下一步有三件可选主线，按价值排序**
 
@@ -1124,22 +1181,23 @@ J49：仓库 ✅ / 运行时可达 ✅ / **现场 ✅（装机态全链真机取
    正经做法多半是让「化验/计量回录」自动成为实绩来源（`recordActual` 有服务层，缺的是自动登记那一段），
    而不是把门槛调低——调低门槛是这条战线一直不做的事。
 
-2. **决策闭环剩下的那一半（专家决策 → 执行反馈 → 归档）**
-   LLM 段本轮已打通（J50）：占位 provider 已删，现场挂真实 DeepSeek-V4-Pro
-   （密钥由使用者自己填在「系统设置 → 模型配置」，取证脚本只读 `api_key_configured` 布尔，看不到明文）；
-   李工发起 → 张工批准 → 脱敏 17 字段真发 → `success`，落 4 条建议，任务停在 **`awaiting_expert_decision`**。
-   **下一步就是从这个状态往下走**：专家采纳/驳回 → 执行反馈 → 归档（阶段 5 决策闭环 T 未启动）。
-   ⚠ **ML 预测不依赖 LLM**（推理在 provider 路由之前），别把两件事混在一起判。
-
+2. **让这条链在第二个批次上重跑一遍（回归验证）**
+   `FCC-2026-0601` 那个批次的任务（id=1）还停在 `analysis_failed`（J50 修复前那次留下的）。
+   用它重跑一遍「重试 → 外发 → 决策 → 反馈 → 归档」，能验证这条链不是只在一条数据上通。
+   ⚠ 重试外发前先确认 provider 的 `max_tokens` 已经是 16384（J50 的迁移只抬旧预置值）。
 3. **M9–M14**（SHAP、OOD、SINDy、分群、DAG、漂移、侧车异常路径）未启动；
    阶段 5（决策闭环 T）、7（治理 C）、6（网关 X）未启动。
 
 **必须先清的两笔账**
 
-- 🔴 **`test:quality-gates` 当前 exit 1**，红在 `v62-h6-champion`
-  （`verifyRun`：「目标字段 quality 没有可用的交叉验证指标」）。已两次用 `git stash` 掉本轮改动做对照，**同样红**
-  ⇒ 上一轮（J39/J40 动过 `model-registry-service`）留下的未归零项。**接手先把它清了**，
-  否则这道门会一直遮住后面的新红。
+- ✅ **`test:quality-gates` 已清零**（2026-09-18）。它红在 `verifyRun` 要的两个字段上，而那两个要求在 `HEAD` 里就有、工作区 diff 一处都没有 ⇒ **不是任何未提交改动引入的**。
+  真因是 **J31/J33 两代闸立了之后没同步夹具**：`validation_available`（没有交叉验证不许上线）与
+  `skill_score`（必须胜过训练集均值基线）。造训练收据的夹具有**五处**全停在老契约上
+  （`migration-reliability` / `v62-h6-champion` / `v63-s5-validation-run` / `v57-t2-core-e2e` /
+  `v60-m1-prediction-observation`），其中 `migration-reliability` 那处让**整个主回归启动失败**，
+  1173 项功能测试一项都没执行。⚠ 交接段上一版只点名了 `v62-h6-champion` 一条——典型的「修复只到被点名的那一列」。
+- ⚠ **`scripts/seed-current-development-demo.js` 的种子训练收据同样缺这两个字段**（本轮记账未改）。
+  它不影响 verify，但演示库里的模型走注册链会被同样拒绝。改它要先拍板「种子数据该不该自称已验证」，且改完要重建演示库，故单列。
 - 🔴 **任务中心「彻底删除」在真机上失败**，toast 原文是
   `删除失败：Error invoking remote method 'task:deleteWithCascade': SqliteError: FOREIGN KEY constraint failed`
   ——裸 SqliteError 直接上屏，没说是哪张外键、也没给下一步。本轮绕开未修。
@@ -1190,6 +1248,18 @@ M7 任务特征覆盖诊断 / **M7 外发模型收口与重跑分析** / **M7 �
   中途关应用＝把在途请求变孤儿，任务要再等一轮 Watchdog（≥10 分钟、且只在**下次启动时**回拨）。
 ㉗ **测试里用 `process.exit` 会被 libuv 改写退出码**：还有未关完的句柄时撞上 `UV_HANDLE_CLOSING`
   native assert，进程以 **127**（abort）退出而不是你写的 1。用 `process.exitCode` 让事件循环自己收尾。
+㉘ **`verify` 是层叠的红**：本轮连跑五次才拿到落盘 `exit 0`，每修好一层就露出下一层
+  **从未被执行过**的红（夹具 → 主回归起不来 / offline-guard 误报 / `v57-t2` 与 J38 正面冲突 /
+  `v61-p4` 正则 CRLF 恒假 / functionLines 超基线 / table-align 超上限）。
+  ⚠ 其中 **`v61-p4` 的跨行正则写死 `
+`，在 `core.autocrlf=true` 的 Windows checkout 上恒假**，
+  它守的「确认生产批次前必须过 preflight」从写下那天起就没生效过。跨行锚点一律写 `?
+`。
+㉙ **`VERIFY_SOURCE_POLLUTION`（exit 74）不是测试失败**：runner 比对 verify 前后的 `git status`，
+  跑的过程中有人提交/改文件就会判污染。看到 74 先看 before/after 两段，别当回归查。
+㉚ **重进同一个页面不会重渲染**：`renderFeedbackCenter` 这类只在 `switchPage` 里调，
+  已经在该页时再 `gotoPage` 拿到的还是上一状态那版行（表现为「状态明明变了，按钮还是上一步的」）。
+  取证脚本要先切走再切回。
 
 ### M7 任务分析链实测（2026-09-17，修掉第一堵、停在第二堵）
 

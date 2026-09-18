@@ -541,6 +541,17 @@
     var parent = opts.parent && typeof opts.parent.appendChild === 'function' ? opts.parent : document.body;
     parent.appendChild(overlay);
     var drawer = overlay.querySelector('.gw-drawer');
+    // opts.body 的标签只要不平衡（多一个 </div>），浏览器解析 innerHTML 时就会**提前闭合**
+    // .gw-drawer，把它后面的 foot 挤成 overlay 的直接子节点。此时 foot 里的按钮不在
+    // 任何以 drawer 为根的事件委托作用域内，表现是「点确认/取消都没反应，且一句提示都没有」
+    // ——2026-09-18 驳回原因抽屉就这么静默失效，专家决策整条链卡死在这里。
+    // 这里把被挤出去的部件搬回抽屉并响亮报错：功能照常可用，问题不许悄悄过去。
+    var straySel = ':scope > .gw-drawer-head, :scope > .gw-drawer-body, :scope > .gw-drawer-foot';
+    for (var stray = overlay.querySelector(straySel); stray; stray = overlay.querySelector(straySel)) {
+      console.error('[gwDrawer] opts.body 标签不平衡：`' + stray.className + '` 被挤出 .gw-drawer，已搬回。'
+        + '请检查该抽屉 body 的标签闭合——不修的话，抽屉底部按钮在别的浏览器/版本上仍可能失效。');
+      drawer.appendChild(stray);
+    }
 
     function close() {
       document.removeEventListener('keydown', onKey, true);
