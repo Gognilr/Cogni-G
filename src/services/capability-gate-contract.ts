@@ -23,6 +23,25 @@ export type CapabilityMetric =
 
 export type ThresholdSource = 'EXISTING_ALGORITHM_MINIMUM' | 'EXISTING_REPORT_AVAILABILITY' | 'PRODUCTION_CONFIGURATION_REQUIRED';
 
+/**
+ * V6.7 J69：**该能力的生产门要不要这两个维度**。
+ *
+ * 此前 `normalizeThresholds` 对**所有** 8 个能力一律要求 `target_fields` 非空、
+ * `min_verified_labels_per_target > 0` 与 `max_ood_rate ∈ [0,1]`——而"逐目标已核验标签"
+ * 和"模型 OOD 率"这两样对 `clustering` / `dag` / `corpus_export` 之流**没有语义**。
+ * 于是产品的冻结入口只能服务 `model_qualification` 一个能力，另外 7 项的
+ * `production_ready` 结构性恒 false（演示语料因 seed-factory 替它们补写了配置而看不出来）。
+ *
+ * 把维度声明进契约，读写两侧按同一份声明分化，冻结入口才能覆盖全部 8 项。
+ * ⚠ 声明只决定"要不要校验这一维"，**不放宽任何已声明维度的判定**。
+ */
+export interface CapabilityProductionDimensions {
+  /** 生产门是否按目标字段逐一要求已核验标签（需要 target_fields + min_verified_labels_per_target）。 */
+  perTargetLabels: boolean;
+  /** 生产门是否要求冻结 OOD 上限，并有实测 OOD 证据（只有模型类能力有 OOD 可言）。 */
+  oodRate: boolean;
+}
+
 export interface CapabilityGateDefinition {
   key: CapabilityKey;
   label: string;
@@ -32,6 +51,8 @@ export interface CapabilityGateDefinition {
   runnableMinimum: number | null;
   runnableThresholdSource: ThresholdSource;
   productionThresholdSource: 'PROCESS_MODEL_CAPABILITY_CONFIGURATION';
+  /** V6.7 J69：生产门的维度声明，读写两侧共用。 */
+  productionDimensions: CapabilityProductionDimensions;
   gotoPage: string;
   nextAction: string;
   degradation: string;
@@ -65,6 +86,7 @@ export const CAPABILITY_GATE_DEFINITIONS: readonly CapabilityGateDefinition[] = 
     independenceRequirement: '生产批次去重；批次感知训练数据集落地前不得声明批次独立性已核验',
     runnableMinimum: 5, runnableThresholdSource: 'EXISTING_ALGORITHM_MINIMUM',
     productionThresholdSource: 'PROCESS_MODEL_CAPABILITY_CONFIGURATION', gotoPage: 'page-data-gateway',
+    productionDimensions: { perTargetLabels: true, oodRate: true },
     nextAction: '补齐质量准入训练证据', degradation: '仅显示技术可运行下限，不宣称生产可用',
   },
   {
@@ -73,6 +95,7 @@ export const CAPABILITY_GATE_DEFINITIONS: readonly CapabilityGateDefinition[] = 
     independenceRequirement: '多个工况段和导数稳定性；任务数不能代替序列长度',
     runnableMinimum: 100, runnableThresholdSource: 'EXISTING_ALGORITHM_MINIMUM',
     productionThresholdSource: 'PROCESS_MODEL_CAPABILITY_CONFIGURATION', gotoPage: 'page-ml-monitor',
+    productionDimensions: { perTargetLabels: false, oodRate: false },
     nextAction: '建立合格时序证据聚合', degradation: '缺时序证据时不借用训练样本数',
   },
   {
@@ -81,6 +104,7 @@ export const CAPABILITY_GATE_DEFINITIONS: readonly CapabilityGateDefinition[] = 
     independenceRequirement: '多个独立批次、特征变异度和缺失率均须核验',
     runnableMinimum: 300, runnableThresholdSource: 'EXISTING_ALGORITHM_MINIMUM',
     productionThresholdSource: 'PROCESS_MODEL_CAPABILITY_CONFIGURATION', gotoPage: 'page-ml-monitor',
+    productionDimensions: { perTargetLabels: false, oodRate: false },
     nextAction: '建立去重窗口与覆盖证据聚合', degradation: '缺窗口证据时不借用训练样本数',
   },
   {
@@ -89,6 +113,7 @@ export const CAPABILITY_GATE_DEFINITIONS: readonly CapabilityGateDefinition[] = 
     independenceRequirement: '独立批次、变量覆盖和事件去重',
     runnableMinimum: 200, runnableThresholdSource: 'EXISTING_ALGORITHM_MINIMUM',
     productionThresholdSource: 'PROCESS_MODEL_CAPABILITY_CONFIGURATION', gotoPage: 'page-decision-center',
+    productionDimensions: { perTargetLabels: false, oodRate: false },
     nextAction: '补齐结构化因果证据及批次覆盖', degradation: '只反映 PC 算法入口下限',
   },
   {
@@ -97,6 +122,7 @@ export const CAPABILITY_GATE_DEFINITIONS: readonly CapabilityGateDefinition[] = 
     independenceRequirement: '独立批次、时间覆盖和分箱最小数',
     runnableMinimum: 1, runnableThresholdSource: 'EXISTING_REPORT_AVAILABILITY',
     productionThresholdSource: 'PROCESS_MODEL_CAPABILITY_CONFIGURATION', gotoPage: 'page-ml-monitor',
+    productionDimensions: { perTargetLabels: false, oodRate: true },
     nextAction: '补齐闭环预测与实绩回录', degradation: '可生成事实报告不等于完成生产充分性',
   },
   {
@@ -105,6 +131,7 @@ export const CAPABILITY_GATE_DEFINITIONS: readonly CapabilityGateDefinition[] = 
     independenceRequirement: '按生产批次去重，并覆盖过程域与原料域',
     runnableMinimum: 3, runnableThresholdSource: 'EXISTING_REPORT_AVAILABILITY',
     productionThresholdSource: 'PROCESS_MODEL_CAPABILITY_CONFIGURATION', gotoPage: 'page-decision-center',
+    productionDimensions: { perTargetLabels: false, oodRate: false },
     nextAction: '补齐 A 类执行反馈与批次覆盖', degradation: '仅允许形成现有统计包络，不宣称生产充分',
   },
   {
@@ -113,6 +140,7 @@ export const CAPABILITY_GATE_DEFINITIONS: readonly CapabilityGateDefinition[] = 
     independenceRequirement: 'Data Readiness 六门要求独立批次、时间、域和每目标核验标签',
     runnableMinimum: 1, runnableThresholdSource: 'EXISTING_REPORT_AVAILABILITY',
     productionThresholdSource: 'PROCESS_MODEL_CAPABILITY_CONFIGURATION', gotoPage: 'page-ml-monitor',
+    productionDimensions: { perTargetLabels: true, oodRate: true },
     nextAction: '由正式训练准入链生成不可变就绪度快照', degradation: '人工填报证据不计为生产资格',
   },
   {
@@ -121,9 +149,40 @@ export const CAPABILITY_GATE_DEFINITIONS: readonly CapabilityGateDefinition[] = 
     independenceRequirement: '来源批次和任务去重，保留用途授权',
     runnableMinimum: 3, runnableThresholdSource: 'EXISTING_ALGORITHM_MINIMUM',
     productionThresholdSource: 'PROCESS_MODEL_CAPABILITY_CONFIGURATION', gotoPage: 'page-audit-center',
+    productionDimensions: { perTargetLabels: false, oodRate: false },
     nextAction: '补齐审核通过且可追溯的语料', degradation: '仅满足导出起始门槛，不等于生产训练许可',
   },
 ];
+
+/**
+ * 产品里有冻结入口的能力键——**由契约派生，不是另立一张清单**。
+ *
+ * V6.7 J63 时这里只有 `model_qualification` 一个：冻结入口对全部能力都强求
+ * `target_fields` 与 `engineering_tolerance_by_target`，而那两样对 clustering / dag /
+ * corpus_export 没有语义，于是另外 7 项**压根没有配的地方**，`production_ready` 结构性恒 false。
+ *
+ * V6.7 J69 把维度声明进 `productionDimensions`、读写两侧按同一份声明分化之后，
+ * **8 项全部可冻结**——这张表因此直接从契约派生。
+ * ⚠ 不要退回硬编码：硬编码就会再次出现"契约说要配、产品没地方配"的裂口。
+ */
+export const FREEZABLE_CAPABILITIES: readonly CapabilityKey[] =
+  CAPABILITY_GATE_DEFINITIONS
+    .filter(item => item.productionThresholdSource === 'PROCESS_MODEL_CAPABILITY_CONFIGURATION')
+    .map(item => item.key);
+
+export function isFreezableCapability(key: CapabilityKey): boolean {
+  return FREEZABLE_CAPABILITIES.includes(key);
+}
+
+/** 某能力的算法可运行下限；未知键返回 null（调用方须 fail-closed，不得当 0 处理）。 */
+export function runnableMinimumOf(key: CapabilityKey): number | null {
+  return CAPABILITY_GATE_DEFINITIONS.find(item => item.key === key)?.runnableMinimum ?? null;
+}
+
+/** 某能力的生产门维度声明；未知键返回 null（调用方须 fail-closed）。 */
+export function productionDimensionsOf(key: CapabilityKey): CapabilityProductionDimensions | null {
+  return CAPABILITY_GATE_DEFINITIONS.find(item => item.key === key)?.productionDimensions ?? null;
+}
 
 export function evaluateCapabilityGates(evidence: CapabilityEvidence): CapabilityGateProgress[] {
   return CAPABILITY_GATE_DEFINITIONS.map((definition) => {

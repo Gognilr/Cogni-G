@@ -248,7 +248,7 @@ app.whenReady().then(() => {
     assert.strictEqual(before.observed_ood_rate, null, '没有 OOD 验证记录时必须是 null，不许用 0 冒充合格');
     readinessConfig.freeze(model.id, {
       reason: 'J53 门：验证资格进度看得见缺口', target_fields: [TARGET_A, TARGET_B],
-      min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
+      min_effective_samples: 1, min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
       min_operating_domains: 1, min_verified_labels_per_target: 3, max_ood_rate: 0.1,
       engineering_tolerance_by_target: { [TARGET_A]: 1, [TARGET_B]: 1 },
     }, validator);
@@ -311,7 +311,7 @@ app.whenReady().then(() => {
       actor_name: validator.name, actor_user_id: validator.userId, actor_role: 'admin',
       data_gate: gate, time_holdout: gate, batch_holdout: gate, ood: gate, engineering_tolerance: gate, shadow: gate,
       readiness_criteria: {
-        min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1, min_operating_domains: 1,
+        min_effective_samples: 1, min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1, min_operating_domains: 1,
         min_verified_labels_per_target: 1, engineering_tolerance_by_target: { [TARGET_A]: 1 }, max_ood_rate: 0.1,
       },
       readiness_evidence: {

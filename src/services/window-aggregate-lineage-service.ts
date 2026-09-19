@@ -36,11 +36,20 @@ import {
   recordTransformation,
   recordConsumption,
   ProvenanceError,
+  WINDOW_AGGREGATE_ENTITY_TYPE,
 } from './data-provenance-service';
 import type { QualityGrade, VerificationStatus } from './industrial-data-point';
 
-/** 派生血缘节点的实体类型（固定值，供按实体反查）。 */
-export const WINDOW_AGGREGATE_ENTITY_TYPE = 'task_window_aggregate';
+/**
+ * 派生血缘节点的实体类型（固定值，供按实体反查）。
+ *
+ * ⚠ V6.7 J66：真正的定义已移到 `data-provenance-service`——因为那边的
+ * `resolveDrilldownEntity` 必须用同一个值把下钻用的合成键（`task_field` 等）解析过来，
+ * 而本文件已经依赖 `data-provenance-service`，反向再 import 会成环。
+ * 这里只做转出，保持既有调用方（如 `production-evidence-gate-service`）的导入路径不变；
+ * **不得**在此另写一份字面量，那正是"53 处各写各的"那类问题的起点。
+ */
+export { WINDOW_AGGREGATE_ENTITY_TYPE };
 /** 变换类型：窗口聚合。 */
 export const WINDOW_AGGREGATE_TRANSFORMATION = 'window_aggregate';
 /** 消费用途：任务事实的口径来源。 */

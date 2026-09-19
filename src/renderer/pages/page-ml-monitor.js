@@ -4783,34 +4783,60 @@ function _mlModelRow(modelId) {
  * 资格判定只认服务端冻结的这组阈值——此前这张表全仓库只有种子工厂写过，
  * 于是真实客户环境里资格永远停在「缺少服务端冻结 ML readiness 配置」。
  */
-window.mlFreezeThresholds = async function(modelId) {
+window.mlFreezeThresholds = async function(modelId, capability, capDimensions, capRunnableMinimum) {
+  // V6.7 J69：capability 可选（默认 model_qualification）。此前只有那一个能力能冻，
+  // 另外 7 项没有任何入口，`production_ready` 结构性恒 false。
+  var capKey = capability || 'model_qualification';
   var current = null;
   try {
-    var cur = await window.api.modelQualification.activeThresholds(parseInt(modelId, 10));
+    var cur = await window.api.modelQualification.activeThresholds(parseInt(modelId, 10), capKey);
     current = (cur && cur.ok) ? cur.data : null;
   } catch (_) { current = null; }
   var thresholds = (current && current.thresholds) ? current.thresholds : null;
-  var template = JSON.stringify(thresholds ? {
-    reason: '',
-    target_fields: thresholds.target_fields || [],
-    min_independent_batches: thresholds.min_independent_batches,
-    min_time_span_days: thresholds.min_time_span_days,
-    min_raw_material_domains: thresholds.min_raw_material_domains,
-    min_operating_domains: thresholds.min_operating_domains,
-    min_verified_labels_per_target: thresholds.min_verified_labels_per_target,
-    max_ood_rate: thresholds.max_ood_rate,
-    engineering_tolerance_by_target: thresholds.engineering_tolerance_by_target,
-  } : {
-    reason: '',
-    target_fields: [],
-    min_independent_batches: 3,
-    min_time_span_days: 14,
-    min_raw_material_domains: 1,
-    min_operating_domains: 1,
-    min_verified_labels_per_target: 30,
-    max_ood_rate: 0.1,
-    engineering_tolerance_by_target: {},
-  }, null, 2);
+  // V6.7 J63：min_effective_samples 是读取方的必填项，模板里漏了它，
+  // 用户照模板填出来的门槛会冻结成功但读不回来（能力门 production_ready 恒 false）。
+  // V6.7 J69：模板按**该能力声明的维度**生成。写了它不要的维度会被服务层拒
+  //（那是 fail-closed，不是刁难：契约与配置不一致时宁可不放行）。
+  // ⚠ 维度**由调用方传进来**——渲染层不再抄一份契约（抄一份就是"两处各写各的"的起点）。
+  //   驾驶舱的能力卡直接带着 `productionDimensions`（它随 `capability:progress` 一起下发）。
+  //   没传时取**最严的那组**（= model_qualification 的形状）：这是本页模型治理行的真实场景，
+  //   而且万一用在别的能力上，多出来的维度会被服务端**明确拒绝**，不会静默冻出一份错门槛。
+  var dims = capDimensions || { perTargetLabels: true, oodRate: true };
+  // V6.7 J69：没有旧门槛时，target_fields **预填该模型声明的训练目标**。
+  // 此前给的是空数组——用户照模板填必被拒（「必须至少为一个目标字段声明门槛」），
+  // 而那些目标就在训练收据里、产品完全知道。「每层只说缺什么、不说去哪补」不能再犯。
+  var declaredTargets = [];
+  if (dims.perTargetLabels && !thresholds) {
+    try {
+      var dt = await window.api.modelQualification.declaredTargets(parseInt(modelId, 10));
+      declaredTargets = (dt && dt.ok && Array.isArray(dt.data)) ? dt.data : [];
+    } catch (_) { declaredTargets = []; }
+  }
+  var tpl = { reason: '' };
+  if (dims.perTargetLabels) tpl.target_fields = thresholds ? (thresholds.target_fields || []) : declaredTargets;
+  // ⚠ 默认值必须是**可提交的**：服务端校验「生产充分线不得低于该能力的算法可运行下限」，
+  //   写死 1 会让 `ml_train`（下限 5）之类的能力照模板填也过不去——
+  //   这与 target_fields 给空数组是同一类毛病（模板给的默认值自己过不了自己的门）。
+  tpl.min_effective_samples = thresholds
+    ? thresholds.min_effective_samples
+    : Math.max(1, Number(capRunnableMinimum) || 1);
+  tpl.min_independent_batches = thresholds ? thresholds.min_independent_batches : 3;
+  tpl.min_time_span_days = thresholds ? thresholds.min_time_span_days : 14;
+  tpl.min_raw_material_domains = thresholds ? thresholds.min_raw_material_domains : 1;
+  tpl.min_operating_domains = thresholds ? thresholds.min_operating_domains : 1;
+  if (dims.perTargetLabels) {
+    tpl.min_verified_labels_per_target = thresholds ? thresholds.min_verified_labels_per_target : 30;
+    if (thresholds) {
+      tpl.engineering_tolerance_by_target = thresholds.engineering_tolerance_by_target || {};
+    } else {
+      // 每个目标预填一个占位阈值，用户按工艺实际改——空对象同样会被服务端拒。
+      var tol = {};
+      for (var ti = 0; ti < declaredTargets.length; ti += 1) tol[declaredTargets[ti]] = 1;
+      tpl.engineering_tolerance_by_target = tol;
+    }
+  }
+  if (dims.oodRate) tpl.max_ood_rate = thresholds ? thresholds.max_ood_rate : 0.1;
+  var template = JSON.stringify(tpl, null, 2);
   var body = '<p style="line-height:1.6;color:var(--text-secondary)">' +
     escapeHtml(t('门槛必须在评估之前声明并冻结，之后只能追加新版本（旧版本停用、全程入审计）。目标字段必须是该模型真的在预测的目标；定门槛的人不得是训练发起人。')) + '</p>' +
     (current ? '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' +
@@ -4818,16 +4844,21 @@ window.mlFreezeThresholds = async function(modelId) {
     '<textarea id="mlThresholdsJson" class="form-input" style="width:100%;height:320px;font-family:monospace;font-size:calc(12px * var(--font-scale));white-space:pre" spellcheck="false">' + escapeHtml(template) + '</textarea>';
   showModal(t('预声明 ML readiness 门槛'), body,
     '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" ' + gwAction('ml.submitThresholds', modelId) + '>' + t('冻结门槛') + '</button>');
+    '<button class="btn btn-primary" ' + gwAction('ml.submitThresholds', modelId, capKey) + '>' + t('冻结门槛') + '</button>');
 };
 
-window.mlSubmitThresholds = async function(modelId) {
+window.mlSubmitThresholds = async function(modelId, capability) {
   var textarea = document.getElementById('mlThresholdsJson');
   if (!textarea) return;
   var input;
   try { input = JSON.parse(textarea.value); } catch (_) { showToast(t('门槛 JSON 格式无效'), 'error'); return; }
   var res = await withCapability('model.qualification.assess', t('冻结 readiness 门槛会成为资格判定的唯一依据，请二次验证'), function(token) {
-    return window.api.modelQualification.freezeThresholds(Object.assign({}, input, { modelId: parseInt(modelId, 10), capabilityToken: token }));
+    return window.api.modelQualification.freezeThresholds(Object.assign({}, input, {
+      modelId: parseInt(modelId, 10),
+      // V6.7 J69：把能力键一并送上（默认 model_qualification）
+      capability: capability || 'model_qualification',
+      capabilityToken: token,
+    }));
   });
   if (!res) return;
   if (!res.ok) { showToast(res.errorMsg || t('门槛冻结失败'), 'error'); return; }
@@ -5182,7 +5213,7 @@ gwRegisterActions({
   'ml.predictionLedger': function (id) { window.mlPredictionLedger(id); },
   'ml.submitPrediction': function (id) { window.mlSubmitPrediction(id); },
   'ml.fillActual': function (id) { window.mlFillActual(id); },
-  'ml.submitThresholds': function (id) { window.mlSubmitThresholds(id); },
+  'ml.submitThresholds': function (id, capability) { window.mlSubmitThresholds(id, capability); },
   'ml.submitQualification': function (id) { mlSubmitQualification(id); },
   'ml.registerCandidate': function (id) { window.mlRegisterCandidate(id); },
   'ml.registryValidate': function (id) { mlRegistryValidate(id); },

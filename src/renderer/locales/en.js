@@ -444,6 +444,31 @@ window.__I18N_EN = {
   '治理与监控': 'Governance & Monitoring',
   '数据接入': 'Data Ingestion',
   '分析任务': 'Analysis Tasks',
+  // V6.7 J67：这 11 条以**变量形式**经辅助函数转交给 t()（如 `_si('核心行动焦点', …)`、
+  // `_ccsRow('字段类目', …)`），`i18n:extract` 按 `t('…')` 字面量扫，收不到它们，
+  // 于是英文态一直静默回退中文。由 `scripts/i18n-indirect-check.js` 常驻看守。
+  '核心行动焦点': 'Action focus',
+  'AI 引擎健康度': 'AI engine health',
+  '外发算力额度': 'Outbound compute quota',
+  '— 无工艺作用域 —': '— No process scope —',
+  '字段类目': 'Field category',
+  '系数类型': 'Coefficient type',
+  '工艺作用域': 'Process scope',
+  '左操作数': 'Left operand',
+  '比较符': 'Comparator',
+  '右操作数': 'Right operand',
+  '删除该目标': 'Remove this target',
+  // V6.7 J64 / J69：能力就绪度迷你卡与就地冻结入口的新文案
+  '项生产证据已就绪': 'with production evidence ready',
+  '技术可运行 {n} / {total}': 'Technically runnable {n} / {total}',
+  '读不到该能力的就绪度，请先刷新驾驶舱': 'Cannot read this capability’s readiness — refresh the dashboard first',
+  '读不到当前工艺，无法冻结门槛': 'Cannot determine the current process, so thresholds cannot be frozen',
+  '读不到模型登记，无法冻结门槛（请重试或联系管理员）': 'Cannot read the model registry, so thresholds cannot be frozen (retry or contact an administrator)',
+  '该工艺尚无已发布模型，生产门槛按模型版本隔离，请先激活正式模型': 'This process has no published model yet; production thresholds are scoped per model version, so activate a formal model first',
+  '门槛冻结入口尚未加载，请切到「模型治理」页后重试': 'The threshold-freezing entry is not loaded yet — open Model Governance and retry',
+  // V6.7 J70：知识底座详情抽屉
+  '语料 / 训练样本 / 图谱 / 字典 / 规则': 'Corpus / training samples / graph / dictionary / rules',
+  '资产统计尚未加载，请刷新驾驶舱后重试': 'Asset statistics are not loaded yet — refresh the dashboard and retry',
   '决策分析': 'Decision Analysis',
   '反馈与验证': 'Feedback & Validation',
   '工艺组态': 'Process Config',
@@ -4674,6 +4699,30 @@ window.__I18N_EN = {
   "采样点 · 中间产出 → layer4": "Sampling point · Intermediate output → layer4",
 
   // ── 审计操作日志动态 key（auditActionLabels[code] 经 t(map[code]) 消费 + 详情键标签，extract 无法静态发现，#15③）──
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "任务挂着不可篡改的记录，不允许彻底删除": "The task carries tamper-proof records and cannot be permanently deleted",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "上一次恢复尚未收尾": "The previous restore has not finished",
+  "取值不满足数据校验规则": "The value does not satisfy a data validation rule",
+  "尚未设置统一备份密码": "No unified backup password has been set",
+  "已存在相同的记录": "An identical record already exists",
+  "恢复失败且整组回滚未完成": "The restore failed and the rollback did not complete",
+  "操作已取消": "Operation canceled",
+  "数据库当前为只读": "The database is currently read-only",
+  "数据库正忙": "The database is busy",
+  "有关联数据表尚未登记名称，已拒绝删除": "Some related data tables have no registered name; deletion was refused",
+  "有必填字段为空": "A required field is empty",
+  "未提供备份密码": "No backup password was provided",
+  "没有可用的活动窗口": "No active window is available",
+  "清理关联数据时失败": "Cleaning up related data failed",
+  "目标文件或目录正被其他程序占用": "The target file or folder is in use by another program",
+  "级联删除计划不合法": "The cascade deletion plan is not valid",
+  "还有关联数据挂在这条记录上": "Related records are still attached to this item",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "模型主动拒答（证据不足）": "Ml uq abstain",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "任务归属回填完成": "Task ownership backfill completed",
+  "生产模式阻断：数据来源缺失": "Production mode blocked: data provenance missing",
   // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
   "离线回包图谱宽松解析跳过": "Offline result graph loose-parse skipped",
   "离线回包图谱解析跳过": "Offline result graph parse skipped",
@@ -10364,4 +10413,15 @@ window.__I18N_EN = {
   '登记时间': 'Recorded at',
   '生产批次读取失败：': 'Failed to read production batches: ',
   '当前没有可授权的生产批次（先在数据接入里确认批次）。': 'No production batch is available to grant on yet (confirm a batch in the data gateway first).',
+  '将解除关联但保留：': 'Will be unlinked but kept:',
+  '将连带永久删除：': 'Will also be permanently deleted:',
+  '恢复未完成，且未能取得具体原因': 'The restore did not complete, and no specific reason could be obtained',
+  '技术细节：': 'Technical detail:',
+  '有关联数据表尚未登记名称，删除将被拒绝：': 'Some related data tables have no registered name, so deletion will be refused:',
+  '正在核对关联数据…': 'Checking related data...',
+  '这个任务不能彻底删除：': 'This task cannot be permanently deleted:',
+  '这个任务可能无法彻底删除：': 'This task may not be permanently deletable:',
+  '这个任务挂着不可篡改的记录，不允许彻底删除': 'This task carries tamper-proof records and cannot be permanently deleted',
+  '这些记录按不可篡改规则必须保留。请改用下方的「改为移入回收站」——同样会移出活跃列表，且随时可恢复。': 'These records must be kept under the tamper-proof rule. Use "Move to recycle bin" below instead - it also removes the task from the active list and stays restorable at any time.',
+  '操作未完成，系统返回的是技术错误信息，详情见运行日志': 'The operation did not complete; the system returned a technical error. See the runtime log for details',
 };

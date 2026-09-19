@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { getDatabase } from '../main/database';
+import { getDatabase, appendChainedAuditRow } from '../main/database';
 import { makeLogger } from '../main/logger';
 
 const log = makeLogger('RuntimeMode');
@@ -80,8 +80,14 @@ function tableExists(database: Database.Database): boolean {
 }
 
 /**
- * 低层审计写入（不经 audit-repository）：本函数会在 createAllTables 期间被调用，
- * 那时 repository 层依赖的单例尚未就绪；entry_hash 由 backfillAuditChain 随后补链。
+ * 低层审计写入：本函数会在 createAllTables 期间被调用，那时 repository 层依赖的单例尚未就绪，
+ * 所以走 `main/database` 的底层入口而不是 audit-repository（后者也委托到同一处，不存在两份实现）。
+ *
+ * ⚠ V6.7 J65：这里**曾经**是裸 INSERT、不写链字段，指望 `backfillAuditChain` 事后补链。
+ * 实测那条路走不通：`isDemoSeedAllowed` 每次 PRODUCTION 启动都写
+ * `PRODUCTION_DEMO_SEED_BLOCKED`（本机累计 468 条），其中一部分落在 createAllTables 之外，
+ * 后面没有任何回填；链尾一旦是 NULL，下一次审计写入就从创世锚重新分叉，链永久断裂。
+ * 现在落地即封链——不再有"先留 NULL、回头再补"这个窗口。
  */
 function writeBootstrapAudit(
   database: Database.Database,
@@ -89,10 +95,12 @@ function writeBootstrapAudit(
   detail: Record<string, unknown>,
 ): void {
   try {
-    database.prepare(`
-      INSERT INTO audit_logs (action_code, action_target_type, action_target_id, operator_name, detail_json, created_at)
-      VALUES (?, 'system', 0, '系统', ?, datetime('now'))
-    `).run(actionCode, JSON.stringify(detail));
+    appendChainedAuditRow(database, {
+      action_code: actionCode,
+      action_target_type: 'system',
+      operator_name: '系统',
+      detail_json: JSON.stringify(detail),
+    });
   } catch (e) {
     log.warn(`[RuntimeMode] 审计写入失败（不阻断启动）: ${(e as Error).message}`);
   }

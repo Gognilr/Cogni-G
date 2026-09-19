@@ -332,20 +332,18 @@ function createAllTables(database: Database.Database): void {
     const auditCount = (database.prepare('SELECT COUNT(*) AS n FROM audit_logs').get() as { n: number }).n;
     if (auditCount === 0) {
       const eventKinds = ['INGEST', 'QUALITY_REVIEW', 'LINEAGE_CHECK', 'OPERATOR_REVIEW'] as const;
-      const insertHistorical = database.prepare(`
-        INSERT INTO audit_logs
-          (action_code, action_target_type, action_target_id, operator_name, detail_json, created_at)
-        VALUES (?, 'system', ?, 'V65_SYNTHETIC_DEMO', ?, ?)
-      `);
+      // V6.7 J65：合成历史审计也走唯一入口，行落地即封链——不再留 entry_hash IS NULL 的行。
       for (let month = 0; month < 36; month += 1) {
         const monthStart = Date.UTC(2023, 4 + month, 1);
         for (const [eventIndex, eventKind] of eventKinds.entries()) {
-          insertHistorical.run(
-            `V65_SYNTHETIC_DEMO_HISTORICAL_AUDIT_${eventKind}`,
-            month * eventKinds.length + eventIndex + 1,
-            JSON.stringify({ pack_id: 'v65-needle-coke-3y', data_origin: 'SYNTHETIC_DEMO', month, event_kind: eventKind }),
-            new Date(monthStart + eventIndex * 7 * 86400000).toISOString(),
-          );
+          appendChainedAuditRow(database, {
+            action_code: `V65_SYNTHETIC_DEMO_HISTORICAL_AUDIT_${eventKind}`,
+            action_target_type: 'system',
+            action_target_id: month * eventKinds.length + eventIndex + 1,
+            operator_name: 'V65_SYNTHETIC_DEMO',
+            detail_json: JSON.stringify({ pack_id: 'v65-needle-coke-3y', data_origin: 'SYNTHETIC_DEMO', month, event_kind: eventKind }),
+            created_at: new Date(monthStart + eventIndex * 7 * 86400000).toISOString(),
+          });
         }
       }
     }
@@ -396,11 +394,11 @@ function createAllTables(database: Database.Database): void {
   // analysis_tasks(_archive) 均已建表后调用，故置于 createAllTables 末尾）。
   backfillTaskCreatorUserId(database);
 
-  // H2 审计哈希链：回填存量行（仅对 entry_hash IS NULL 的行，按 id 顺序建链）。
-  // QW1：必须是 createAllTables 的**最后一步**——本函数之前的低层审计写入（ensureRuntimeProfile 的
-  // 启动审计、backfillTaskCreatorUserId 的归属回填审计）绕过 audit-repository 直接 INSERT，不带链字段；
-  // 若回填先跑，这些行会带着 NULL 链字段留到下次启动，届时 lastFilled 取的是 id 更大的已封链行 →
-  // prevHash 取错 → 链永久断裂。放最后即可在同一次启动内把它们补进链尾。
+  // H2 审计哈希链：回填**存量老库**里未封链的尾段（新库走到这里应当一条都没有）。
+  // V6.7 J65：所有写入方都已改走 appendChainedAuditRow（落地即封链），本调用因此退化为
+  // 纯粹的老库兼容路径。它不再是"必须放最后否则断链"的关键步骤——那个依赖顺序的设计
+  // 本身就是断链的根因（漏一次调用 = 一行 NULL 卡在链中间 = 后续写入从创世锚分叉）。
+  // 现在即使它一次都不跑，新写入也不会断链；夹层老库它会如实拒绝回填，不重写历史。
   backfillAuditChain(database);
 }
 
@@ -700,18 +698,16 @@ export function backfillTaskCreatorUserId(database: Database.Database): void {
         `SELECT COUNT(*) AS n FROM analysis_tasks WHERE creator_user_id IS NULL`
       ).get() as { n: number }).n;
       try {
-        // 先以 NULL entry_hash 落行，随后就地调用 backfillAuditChain 续接——见下方说明。
-        database.prepare(`
-          INSERT INTO audit_logs (action_code, action_target_type, action_target_id, operator_name, detail_json, created_at)
-          VALUES ('OWNERSHIP_BACKFILL_DONE', 'system', 0, '系统', ?, datetime('now'))
-        `).run(JSON.stringify({ backfilled_tasks: n1, backfilled_archive: n2, remaining_unowned_tasks: nullMain }));
-        // QW1：本函数写的是绕过 audit-repository 的低层审计行（entry_hash 初始 NULL）。必须在此就地
-        // 续链，而不能只依赖 createAllTables 末尾那一次 backfillAuditChain——因为本函数是 export 的，
-        // 会被直接调用（如迁移后回填、测试 S48-6）；若那些调用点后面没有 backfillAuditChain，OWNERSHIP
-        // 行就以 NULL 留在链中间，随后任何 writeAuditLog 读到 NULL 会从创世锚重新分叉，链永久断裂。
-        // backfillAuditChain 幂等（只补 entry_hash IS NULL 的行、已填的跳过），故 createAllTables 末尾
-        // 再跑一次无副作用。全新库场景下，此刻 bootstrap 行也还是 NULL，一并按 id 顺序从创世锚建链。
-        backfillAuditChain(database);
+        // V6.7 J65：改走唯一入口，**落地即封链**。
+        // 旧写法是"先以 NULL entry_hash 落行、随后就地 backfillAuditChain 续接"——那个模式本身
+        // 就是断链的温床：只要某个调用点后面漏了那一次回填，这行就以 NULL 留在链中间，
+        // 随后任何写入读到 NULL 都会从创世锚重新分叉。现在没有"先留 NULL"这一步了。
+        appendChainedAuditRow(database, {
+          action_code: 'OWNERSHIP_BACKFILL_DONE',
+          action_target_type: 'system',
+          operator_name: '系统',
+          detail_json: JSON.stringify({ backfilled_tasks: n1, backfilled_archive: n2, remaining_unowned_tasks: nullMain }),
+        });
       } catch { /* 审计表结构异常不阻断启动 */ }
       log.info(`[DB] P0-#2 归属回填：tasks=${n1} archive=${n2}，仍无主 tasks=${nullMain}`);
     }
@@ -1198,26 +1194,60 @@ export function computeAuditEntryHash(
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }
 
-function backfillAuditChain(database: Database.Database): void {
-  // 只回填尚无 entry_hash 的存量行；全量为新库时行数为 0，直接跳过
-  const unfilledCount = (database.prepare(
-    'SELECT COUNT(*) AS n FROM audit_logs WHERE entry_hash IS NULL'
-  ).get() as any).n;
-  if (unfilledCount === 0) return;
+export interface AuditChainBackfillResult {
+  filled: number;
+  /** 拒绝回填的原因；未拒绝时为 null。`INTERLEAVED_FILLED_ROWS` = 未封链行夹在已封链行中间。 */
+  refused: 'INTERLEAVED_FILLED_ROWS' | null;
+  first_unfilled_id: number | null;
+}
+
+/**
+ * V6.7 J65：回填未封链的审计行。
+ *
+ * ⚠ 旧实现有两处致命错，本机审计链就是被它们打断的（1236 条只校验通过 2 条）：
+ *
+ * ① **前驱取的是全局 `MAX(id)` 的已封链行**，而不是"第一条未填行**之前**的那条"。
+ *    只要有一条未封链行被夹在中间（旁路写入留下的），下一次回填就会把它挂到
+ *    **id 比它大得多的未来某行**的 entry_hash 上——链从此永久不可验，而且表面看起来
+ *    prev_hash/entry_hash 都填好了，肉眼分辨不出。本机 id=3 的 prev 指向 `f3b63d51…`
+ *    正是这么来的。
+ * ② **不区分"尾段"与"夹层"**。补尾段是安全的（它之后没有任何行，不会使既有行失效）；
+ *    补夹层则必然改写该行的 entry_hash，使**它后面所有行**的 prev_hash 全部对不上——
+ *    那等于重写历史，与 `getArchiveVerificationReport` 立的规矩（绝不重写或伪造历史哈希）直接冲突。
+ *
+ * 新实现：只补**连续尾段**；发现夹层一律拒绝并如实返回原因，由 `verifyChain` 继续如实报断。
+ * 存量已断的库不做"修复"——开发阶段出新包重装即自愈，抢救历史哈希只会制造假可信。
+ */
+export function backfillAuditChain(database: Database.Database): AuditChainBackfillResult {
+  const firstUnfilled = (database.prepare(
+    'SELECT MIN(id) AS id FROM audit_logs WHERE entry_hash IS NULL'
+  ).get() as { id: number | null }).id;
+  if (firstUnfilled == null) return { filled: 0, refused: null, first_unfilled_id: null };
+
+  // 夹层检测：未填行之后还有已封链行 ⇒ 补它就得重写后面，拒绝。
+  const filledAfter = (database.prepare(
+    'SELECT COUNT(*) AS n FROM audit_logs WHERE entry_hash IS NOT NULL AND id > ?'
+  ).get(firstUnfilled) as { n: number }).n;
+  if (filledAfter > 0) {
+    log.warn(`[DB] 审计链回填已拒绝：id=${firstUnfilled} 起的未封链行被夹在已封链行中间`
+      + `（其后仍有 ${filledAfter} 条已封链行）。补它等于重写历史，链保持如实断裂。`);
+    return { filled: 0, refused: 'INTERLEAVED_FILLED_ROWS', first_unfilled_id: firstUnfilled };
+  }
 
   const rows = database.prepare(
-    'SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at FROM audit_logs WHERE entry_hash IS NULL ORDER BY id ASC'
-  ).all() as Array<{
+    'SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at'
+    + ' FROM audit_logs WHERE id >= ? ORDER BY id ASC'
+  ).all(firstUnfilled) as Array<{
     id: number; action_code: string; action_target_type: string;
     action_target_id: number; action_target_uuid: string | null;
     operator_name: string; detail_json: string | null; created_at: string;
   }>;
 
-  // 找最近一条已有 entry_hash 的行（若存量行有部分已回填）；否则从创世锚开始
-  const lastFilled = database.prepare(
-    'SELECT entry_hash FROM audit_logs WHERE entry_hash IS NOT NULL ORDER BY id DESC LIMIT 1'
-  ).get() as { entry_hash: string } | undefined;
-  let prevHash = lastFilled ? lastFilled.entry_hash : AUDIT_CHAIN_GENESIS;
+  // 前驱只能是**第一条未填行之前**的最后一条已封链行；没有则从创世锚开始。
+  const prevRow = database.prepare(
+    'SELECT entry_hash FROM audit_logs WHERE entry_hash IS NOT NULL AND id < ? ORDER BY id DESC LIMIT 1'
+  ).get(firstUnfilled) as { entry_hash: string } | undefined;
+  let prevHash = prevRow ? prevRow.entry_hash : AUDIT_CHAIN_GENESIS;
 
   const update = database.prepare(
     'UPDATE audit_logs SET prev_hash = ?, entry_hash = ? WHERE id = ?'
@@ -1234,4 +1264,69 @@ function backfillAuditChain(database: Database.Database): void {
     }
   });
   backfill();
+  return { filled: rows.length, refused: null, first_unfilled_id: firstUnfilled };
+}
+
+export interface ChainedAuditRowInput {
+  action_code: string;
+  action_target_type: string;
+  action_target_id?: number;
+  action_target_uuid?: string | null;
+  operator_name: string;
+  detail_json?: string | null;
+  /** 省略取当前时刻；仅合成历史审计（seed-factory）会显式传。 */
+  created_at?: string;
+}
+
+/**
+ * V6.7 J65：**全仓库唯一**一处往 `audit_logs` 写行并维持哈希链的实现。
+ *
+ * 为什么必须唯一：修复前有四处绕过 `auditRepository.writeAuditLog` 直接 `INSERT INTO audit_logs`
+ * （启动模式审计、演示种子阻断审计、归属回填审计、来源缺失阻断审计），它们不写链字段，
+ * 留下 `entry_hash IS NULL` 的行；而 `writeAuditLog` 读到链尾是 NULL 时会
+ * **静默回落创世锚**（`lastRow?.entry_hash ?? GENESIS`）⇒ 链当场分叉。
+ * 本机 `PRODUCTION_DEMO_SEED_BLOCKED` 每次 PRODUCTION 启动写两条，于是断了几百次。
+ *
+ * 本函数把"读链尾 → 补安全尾段 → 计算 → 写回"收在一处，调用方只管给业务字段。
+ * ⚠ 链尾补不动（夹层历史库）时**不装作正常**：落一条 warn 说明会再分叉一次，
+ * 由 `verifyChain` 继续如实报断——不静默、也不 brick 业务。
+ */
+export function appendChainedAuditRow(
+  database: Database.Database,
+  input: ChainedAuditRowInput,
+): { id: number; entry_hash: string; prev_hash: string } {
+  const now = input.created_at || new Date().toISOString();
+  const targetId = input.action_target_id ?? 0;
+  const targetUuid = input.action_target_uuid ?? null;
+  const detailJson = input.detail_json ?? null;
+  const tailStmt = database.prepare('SELECT id, entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1');
+
+  const write = database.transaction(() => {
+    let tail = tailStmt.get() as { id: number; entry_hash: string | null } | undefined;
+    if (tail && tail.entry_hash === null) {
+      // 尾段未封链（历史旁路写入留下的）：补尾段是安全的——它之后没有任何行。
+      backfillAuditChain(database);
+      tail = tailStmt.get() as { id: number; entry_hash: string | null } | undefined;
+      if (tail && tail.entry_hash === null) {
+        log.warn('[DB] 审计链尾仍未封链（夹层历史库），本次写入将从创世锚重新起链；'
+          + '链已断裂的事实由 verifyChain 如实报出，此处不静默也不阻断业务。');
+      }
+    }
+    const prevHash = tail?.entry_hash ?? AUDIT_CHAIN_GENESIS;
+    const ins = database.prepare(`
+      INSERT INTO audit_logs
+        (action_code, action_target_type, action_target_id, action_target_uuid,
+         operator_name, detail_json, created_at, prev_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(input.action_code, input.action_target_type, targetId, targetUuid,
+      input.operator_name, detailJson, now, prevHash);
+    const newId = Number(ins.lastInsertRowid);
+    const entryHash = computeAuditEntryHash(
+      prevHash, newId, input.action_code, input.action_target_type,
+      targetId, targetUuid, input.operator_name, detailJson, now,
+    );
+    database.prepare('UPDATE audit_logs SET entry_hash = ? WHERE id = ?').run(entryHash, newId);
+    return { id: newId, entry_hash: entryHash, prev_hash: prevHash };
+  });
+  return write();
 }

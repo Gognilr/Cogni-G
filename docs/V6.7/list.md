@@ -130,6 +130,21 @@
 | **J60** | ✅ | **P0** | 🔴 **外发上下文的 `layer6_constraint_boundary` 带着未脱敏的真实测量值与真实字段码出境——直连与离线两条路都一样**（2026-09-18 夜，阶段 6 对齐工作照出来的）。 实测：装机态导出的外发内容里逐字命中 `task_process_metric_values.actual_value` 的原值（如 `7.995087719298245` / `527.9763157894737`），位置是 `layer6_constraint_boundary[].actual_value`；真实 `field_code`（`fcc_rxn_temp` 等 45 个候选逐个反查）同样在内。 根因两条，各管一段：① **脱敏管线不覆盖 layer6**——`desensitization-pipeline.ts` 全文零次提及 `layer6`；② **`stripRealFieldNames` 从不动 `field_code`**，它只把 `field_name` 换成别名、并过滤 C 类字段，而 `layer6` 连 `field_name` 那一层处理都没走到（该函数按 `layer1_static` / `layer2_raw_material` … 逐层写死，没有 layer6 分支）。 ⚠ **这不是网关引入的**：离线包与直连用的是同一份 `outbound-request-builder`，直连发出去的 `userContent` 里是同样的内容。此前没人发现，是因为从来没有人拿库里的真值去反查外发内容——阶段 6 为了证"离线与直连同源"才第一次做了这件事。 ⚠ 另有一处同类：图谱模式的系统提示词里写着「禁止猜测或输出任何真实设备位号（**如 R-101**）」——**拿一个真实位号当反例**写进了提示词，`R-101` 因此随包出境。 要拍的板：layer6 是否纳入脱敏（它带的是约束边界与实际值，脱敏后模型还能不能用）；`field_code` 要不要一并代号化（网关模板曾声称「F_ 开头为字段代号」，见 J57）| 阶段 6 对齐复验、J57 | 待定：口径定下来再立门。现有取证脚本 `阶段6-对齐复验-导出.js` 的三条 J60 判据已按"两条路共有"如实记账，候选集非空前置断言已加 | Fable / Opus 裁定 |
 | **J61** | ✅ | **P0** | 🔴 **离线导入的四道判据全都比直连严，同样的回包走直连能落库、走网关一条都进不来**（2026-09-18 夜，按负责人「网关只是物理隔离的搬运通道，结果应当与直连一致」的裁定逐条对齐）。 真机上一条条撞出来的，每修一条露出下一条： ① **旧格式回包**：网关自己解析后塞 `recommendations`，没过 C5 响应证据门与第二道规则 ⇒ 现改为只收 `raw_completion`，解析统一在主程序一处（`outbound-completion-processor`）； ② **图谱模式被写成二选一**：实测模型按 v2 契约作答时整包被拒，而直连里图谱那一路的原话是「**覆盖层，不替换现有路径**」⇒ 改为解析成功就叠加一条、失败就记审计跳过，随后一律继续走 V2 链； ③ **软警告整包拒**：一条 `fcc_regen_dense_temp` 的 `SOFT_WARNING` 就让整份回包进不来，而直连是 `filterHardViolations`（**按条剔除硬违规**、软警告照常进专家决策）⇒ 改为同口径，软警告放行但落 `OFFLINE_IMPORT_SOFT_WARNING_PASSED` 审计； ④ **佐证器被当硬闸**：`verdict !== 'corroborated'` 即整包拒。而佐证器自己的文档写着「ML 离线/无基线 → unverifiable，**不抛错、不阻断主管线**（验证是增强不是闸门）」，直连确实不拦。实测两种形态都栽在这：建议没有量化幅度时 `detail` 为空（J58 第三环）；有幅度了但 `predictEphemeral` 复算不出来（**33/33 条 `ml_delta` 为 null**，侧车报 healthy 也一样）⇒ 改为只对 **`contradicted`**（本地 ML 认为适得其反）硬拦，`unverifiable` / `magnitude_doubt` 放行并落审计。 ⚠ 第④条是**放宽**，需要负责人确认：它把"离线回包必须获得本地佐证"这条策略改成了与直连一致的"佐证是增强不是闸门"。不改则网关这条路在当前 ML 状态下永远走不通 | J58、阶段 6 | `TC67-J58-OUTBOUND-PARITY`（8 项，含 C5 证据门正负例对照、阻断必须指名原因码、别名钥匙不出境；反例实跑：导出侧重新长出自己的脱敏管线 → **exit 1** 红在「导出侧不得自行调用 desensitizationPipeline.desensitize(」，还原后复绿）。已接进 `verify:body` | Opus ⚠ |
 | **J62** | ⬜ | **P2** | ⚠ **`taskRepository.saveImportLog` 零调用方 ⇒ 离线回包导入成功后，`task_export_logs.import_status` 永远停在 `pending`**（2026-09-18 夜实测）。 全仓库 grep 只有定义、没有任何调用处：又一个死层。后果不大但确实存在——导出台账能看到"导出过几次"，看不到"哪一次的回包回来了"，而 `imported_at` / `import_file_path` 两列就是为这件事留的。 ⚠ 本轮**未修**：X13 的三条正式判据（建议正确入库 / 血缘标明经网关外发 / 与直连可区分来源）已全绿，这条是取证脚本额外加的数据侧判据，单独排队。 修法：`task:receiveOfflineResult` 成功落库后，把与 `input_manifest_sha256` 匹配的那一行 `task_export_logs` 标成 `imported` 并记回包文件名与时刻（**不是**再插一行，否则同一次导出会有两行说不清谁是谁）| 阶段 6 X13 | 待定 | Sonnet |
+| **J63** | ✅ | **P1** | 🔴 **门槛冻结了，能力门却读不到 ⇒ 8 项能力门的 `production_ready` 在真客户环境恒 false**（2026-09-19 阶段 7 C4 实测）。 现象：`ml_readiness_configuration` 里 `capability='model_qualification'` 有一行 `active=1`（2026-09-17 冻结，`version=product-frozen-v1`），但 `mlReadinessService.getAll('fcc', 3)` 的 8 项**全部**带 blocker `PRODUCTION_THRESHOLD_CONFIGURATION_MISSING`。 逐条复刻 `normalizeThresholds` 的通过条件，**未过项只有一个**：`min_effective_samples>0`。 根因是**同一张表、两个读取方、两套必填契约**：产品唯一的冻结入口 `ml-readiness-config-service`（J40 新建）的 `ReadinessThresholdInput` 接口里**根本没有 `min_effective_samples` 这个字段**，而 `ml-readiness-service.normalizeThresholds` 把它列为必填（fail-closed）。 ⚠ **M8 那条链是通的**——`model-qualification-service` 读的是 `activeConfig()`，不经过 `normalizeThresholds`，所以资格账能到 `VALIDATED`，只有驾驶舱那条能力门瞎。 ⚠ **演示语料看不出来**：`seed-factory/service.ts:1069` 会补写它。 **✅ 已修（2026-09-19）**：① 冻结入口补上 `min_effective_samples`（必填正整数），并校验 **不得低于该能力契约里的 `runnableMinimum`**——生产充分线低于算法可运行下限是自相矛盾，允许低于就等于用配置把技术下限架空；②「由谁定」的答案是**与其余门槛同一个人**：已认证、且不得是训练发起人的冻结人（沿用 J40 已立的职责分离）；③ IPC schema 与界面模板同步补齐（服务层收了、通道不收＝界面照样冻不出正确门槛）；④ **没有走"缺字段就退回 runnableMinimum"这条路**——那是把 fail-closed 拆了。⑤ 顺带把「有冻结入口但没配」与「产品里压根没有配的地方」拆成两个原因码（见 J69）| 阶段 7 C4、J40 | `TC67-J63-READINESS-THRESHOLD-ROUNDTRIP`（16 项，已接进 `verify:body`）。**判据守能力不守实现**：不断言"表里有行"、也不数 thresholds 有几个键，而是做**往返**——`freeze()` → `mlReadinessService.get()`，要求"缺配置"那条 blocker 消失；将来任何一方再加必填项而另一方没跟，这道门当场红。**反例实跑**：从冻结入口的必填表里删掉 `min_effective_samples` → **exit 1**，红在主判据「冻结之后能力门不得再报缺冻结配置」，源码 sha256 逐位还原 | Opus ✅ |
+| **J64** | ✅ | **P1** | 🔴 **驾驶舱的三态能力卡是死代码，用户只看得到一句「2 / 8 项已解锁」**（2026-09-19 阶段 7 C4 实测）。 产品里写好了 `_capabilityCard()`：8 项逐条、带 `quality_blockers`、带"补齐证据 →"跳转、文案分「生产证据已就绪 / 仅技术可运行 / 未达到技术下限」三态。但它挂在 `#dashCapCard` 上，而 `#dashCapCard` 只由 `_splitLayout()` 产出，**`_splitLayout` 全文件零调用方** ⇒ 该卡永不进 DOM（实测 `.dash-cap-grid` 命中 0）。 用户实际看到的是底部迷你卡 `_capabilityMiniContent()` 的一句「**2 / 8 项已解锁（25%）**」，其中 `unlocked = item.runnable`——**整句没有任何 `production_ready` 的表示**。按生产就绪口径实际是 **0 / 8**。 ⚠ IPC 那一层是对的（`dashboard.ts:239` 注释写着「unlocked 只代表技术可运行」）；渲染函数也写对了。**就是进不了 DOM**——死层又往外挪了一层（服务层 ✅ → IPC ✅ → 渲染函数 ✅ → 布局函数零调用方）。 **✅ 已修（2026-09-19）**：① **删掉零调用方的 `_splitLayout`**（`#dashCapCard` 的唯一产出处）——不是再挂一个 slot 上去，那只会多一条死路径；② 三态卡改由**迷你卡点击打开的详情抽屉**承载（`dash.openCapabilityDetail`），死代码就此接活；③ **迷你卡主数字改成 `production_ready`**，副行**同时**露出「技术可运行 N / 8」——两个口径谁也不许顶替谁，「N 项已解锁」那种把技术下限说成能力可用的措辞不再出现。 ⚠ `_assetsCard()`（知识与系统底座：语料 / 训练样本 / 图谱 / 字典 / 规则）随之也没了调用方。**没有一并删**：它呈现的是迷你卡未覆盖的信息，要不要在 F1 新布局里给它位置是**产品决策**，已在源码注释里写明待拍板——不替产品做主，也不留一句"以后再说"当没看见 | 阶段 7 C4、J63 | `TC67-J64-CAPABILITY-CARD-REACHABLE`（12 项，已接进 `verify:body`）。守能力：死布局函数已删 + 三态卡有**可达入口**（按钮 / action 注册 / 处理器真渲染那张卡三者齐全）+ 主数字取 `production_ready` + 技术可运行口径同时露面 + 「已解锁」措辞不得复活。⚠ 断言对空白不敏感——门守的是"主数字取哪个口径"，不是 `function(i)` 有没有空格。**反例实跑**：主数字退回 `runnable` → **exit 1** 红在「主数字取 production_ready」，源码 sha256 逐位还原。⚠ 本门是静态结构判据，"界面真渲染出来了"由装机复验用真 DOM 取证 | Opus ✅ |
+| **J65** | ✅ | **P1** | 🔴 **审计哈希链断裂：1 236 条只校验通过 2 条，界面「完整性校验」一点即失败**（2026-09-19 阶段 7 C2 实测）。 `auditRepository.verifyChain()` 实回 `{ok:false, first_broken_id:3, total:1236, verified:2}`；id=2 的 `entry_hash=008da0ebd419` 而 id=3 的 `prev_hash=f3b63d513a27` 接不上，**id=4 的 `prev_hash` 又等于创世哈希** ⇒ 不是单点篡改，是多起点写入。 **根因是三处叠加，缺一条都不会断**：① **四处旁路写入**（启动模式审计 / 演示种子阻断审计 / 归属回填审计 / 来源缺失阻断审计）直接 `INSERT INTO audit_logs` 不写链字段，留下 `entry_hash IS NULL` 的行；② `writeAuditLog` 读到链尾是 NULL 时 **静默回落创世锚**（`lastRow?.entry_hash ?? GENESIS`）⇒ 当场分叉，而 `PRODUCTION_DEMO_SEED_BLOCKED` 每次 PRODUCTION 启动写两条（本机累计 468 条），于是断了几百次；③ `backfillAuditChain` 的前驱取的是**全局 `MAX(id)`** 的已封链行，而不是"第一条未填行**之前**的那条"⇒ 夹在中间的 NULL 行被挂到**未来某行**的 hash 上，链永久不可验，而且两列看起来都填好了、肉眼分辨不出（`f3b63d51…` 就是这么来的）。 **✅ 已修（2026-09-19）**：① 新增 `appendChainedAuditRow`，**全仓库唯一**一处写 `audit_logs` 并维护链，四处旁路与 `auditRepository.writeAuditLog` 全部委托到它——**落地即封链**，不再有"先留 NULL、回头再补"这个窗口（那个依赖调用顺序的设计本身就是根因）；② `backfillAuditChain` 前驱改按"第一条未填行之前"取，且**只补连续尾段**；发现 NULL 行被夹在已封链行中间时**拒绝回填**并如实返回 `INTERLEAVED_FILLED_ROWS`——补夹层必然改写其后所有行的前驱，那是重写历史，与 `getArchiveVerificationReport` 立的「绝不重写或伪造历史哈希」直接冲突；③ `verifyChain` 增加**成因分型**（`MISSING_CHAIN_FIELDS` / `FORKED_FROM_GENESIS` / `PREV_HASH_MISMATCH` / `ENTRY_HASH_MISMATCH`）并带上断点行的动作码与人话说明——只回一个 id 等于没报，照着修永远修不好。 ⚠ **存量已断的库不做修复**：按开发阶段规则（现场机同样是测试环境、随时卸载重装），出新包重装即自愈；抢救历史哈希只会制造假可信。 ⚠ 取证纪律：这条我第一次**自己写成了恒真断言**——断的是 IPC 信封 `res.ok`（＝调用成功），结论其实在 `res.data.ok`。换判据后从 ✅ 翻转成 🔴 | 阶段 7 C2 | `TC67-J65-AUDIT-CHAIN`（18 项，已接进 `verify:body`）。守能力：全仓库只有一处 `INSERT INTO audit_logs`（只认代码行，不认注释）＋ 混合路径交替写入后 `verifyChain().ok===true && verified===total` ＋ 只有第一行的 prev 等于创世锚 ＋ 尾段自愈 ＋ 夹层拒绝 ＋ 四种成因分型各自可复现。**反例两条实跑**：①把 `writeBootstrapAudit` 退回裸 INSERT → **exit 1** 红在「全仓库只有一处写 audit_logs」；②把回填前驱退回全局 MAX(id) 并摘掉夹层拒绝 → **exit 1** 红在「夹层必须拒绝」（返回 `filled:4` 正是把夹层行挂到未来 hash 的铁证）。两次注入后源码 sha256 逐位还原。⚠ 门里为构造"应用之外的篡改"会临时摘掉 v45 的仅追加触发器，用完立刻装回并复验硬挡仍在 | Opus ✅ |
+| **J66** | ✅ | **P1** | 🔴 **证据抽屉的两个产品接入点，与血缘写入方登记的实体类型完全不相交 ⇒ 从建议反查不到原始导入行**（2026-09-19 阶段 7 C3 实测，同时是 T9 的真根因）。 血缘表 2 410 行、六类实体：`historian_sample` 2100 / `import_batch` 145 / `task_window_aggregate` 145 / `production_batch` 12 / `batch_process_window` 4 / `material_lot` 4。 而抽屉的两个接入点（见 `evidence-drawer.js` 文件头）用的是 `task_field`（决策中心、经济中心按 `${taskId}::${field_code}` 下钻）与 `task_process_metric_value`（任务数据编辑器），**这两类在库里各 0 行**。 **正向对照已立**（防"血缘整体没接"这种误判）：对 `task_window_aggregate` 真开抽屉，渲染出完整内容——字段人语名、核验人/时间、整段人话核验说明、原始来源节点 `fcc_energy_steam_amount · 2026-06-16T00:00:00`、采集方式「文件导入」、变换链 `#1 window_aggregate 输入→输出`；全库变换边 2 693 条、消费记录 290 条。⇒ **血缘机制、`traceBack`/`traceForward`、抽屉渲染都是活的**，差的只是一个实体键映射。 **✅ 已修（2026-09-19）**：在 `data-provenance-service` 新增 `resolveDrilldownEntity`，把下钻用的**合成键**解析成真实登记的实体——`task_field` 按第一个 `::` 切出 `taskId` 与 `field_code`，`task_process_metric_value` 先按行 id 查出任务与字段，两者都落到 `task_window_aggregate` 的 `${taskId}:${source_kind}:${field_code}`（**单冒号三段**，一个字段可能有多个 source_kind，故按前缀 + field_code 取全部）。 修在**服务层 `listLineageByEntity`** 而不是渲染层：决策中心、经济中心、任务数据编辑器三个接入点一次全通，且不动 preload/IPC 契约。 ⚠ 三条硬约束：**直查有结果时不走解析**（真实体语义字节不变）、**解析不出来一律回空**（绝不退化成"查全部"——把别的字段的血缘端给用户比显示"暂无"危险得多）、**畸形键回空而不是抛错**（抽屉要显示「暂无」，不是崩）。 ⚠ **2026-09-18 的 T9 结论证据无效**：那版探针调 `buildEvidenceModel({entityType,…})`，而它是 `(rows, traceBack, traceForward)` 三位置参数的纯函数 ⇒ `rows.length` 恒 undefined ⇒ 恒返回 `empty:true`。结论（未达成）碰巧没错，证据是恒真的 | 阶段 7 C3、T9 | `TC67-J66-EVIDENCE-DRILLDOWN`（12 项，已接进 `verify:body`）。守能力：用**真服务链**造出窗统计血缘（回执→样本→批次→确认→建任务，不直插血缘表），再拿产品自己的两个下钻键各查一遍，并要求能继续 `traceBack` 到源头；配四条反向对照（不存在的字段/任务、五种畸形键、未知实体类型不走解析、真实体直查照旧）。**反例实跑**：把下钻解析禁用 → **exit 1**，红在 ①②③ 三条**指名**断言（不是抛异常红——第一版就是抛 TypeError 红的，说不出红在哪，已修正），源码 sha256 逐位还原 | Opus ✅ |
+| **J67** | ✅ | **P2** | ⚠ **i18n 两道扫描之间有一整类盲区：文案以变量形式传给转调 `t()` 的辅助函数时，抽取器收不到、"未包裹"扫描也不报**（2026-09-19 阶段 7 C10 实测）。 现象：英文态下驾驶舱 KPI 条仍是中文——「核心行动焦点」「AI 引擎健康度」「外发算力额度」。逐个查 `en.js`：**这四个 key 根本不在字典里**（而同页的「分析任务」有译文）。 根因：`page-dashboard.js` 写的是 `_si('核心行动焦点', …)`，`_si` 内部才是 `escapeHtml(t(labelKey))`——**文案确实被 `t()` 包裹了，只是以变量形式**。于是：① `i18n-extract` 按 `t('…')` 字面量扫 ⇒ 收不到 ⇒ 字典无 key ⇒ 运行时优雅回退中文（回退是设计如此、不暴露 key，所以肉眼只看到"少翻了几个词"）；② `i18n-check` 的第 5 条"未被 `t()` 包裹的中文字面量"扫描**也不报**，因为它确实被包裹了。两道扫描各自都对，中间漏了一整类。实测 `i18n-check` 当时 **exit 0**。 **✅ 已修（2026-09-19）**：先把这类形态**全量扫清**——自动识别"把形参直接交给 `t()` 的辅助函数"共 **23 个**（`showToast` / `_si` / `_ccsRow` / `_domainMini` …），它们的中文字面量调用点共 **353 处**，其中**真漏译 11 条**（驾驶舱 3 条 + 配置变更集 8 条），已逐条补进 `en.js`。 ⚠ 判据纪律：统计"英文页里的中文"时必须把**数据内容**（批次名、模板名、工艺名、授权方名）与 **UI 文案**分开——前者本就不该翻译。本轮 data-gateway 页 365 个中文字符里绝大多数是数据 | 阶段 7 C10 | `scripts/i18n-indirect-check.js`（已接进 `verify:body`，紧随 `i18n-check`）。**守形态不守字符串**：先自动找出转调辅助函数，再扫它们调用点上的中文字面量是否入字典——将来任何人再写一个这样的辅助函数，调用点**自动进入普查范围**，不需要维护白名单。另有两条**扫描面下限**（辅助函数 ≥ 15、调用点 ≥ 200）防正则退化成恒真。**反例实跑**：从 `en.js` 抽掉「核心行动焦点」→ **exit 1**，并**点名**是 `page-dashboard.js :: _si("核心行动焦点")` | Opus ✅ |
+| **J68** | ✅ | **P2** | ⚠ **`PRODUCTION_OOD_RECOMMENDATION_BLOCKED` 这条分支在本机从未执行过；模型拒答被记成 `failed` / `unavailable`**（2026-09-19 阶段 5 T15 取证顺带查实）。 库里 `PRODUCTION_OOD_RECOMMENDATION_BLOCKED` **0 条**、`TWO_STAGE_DEGRADED` **0 条**；而 `DECISION_EVIDENCE_BLOCKED` 有 **12** 条，detail 里 `reason_codes:["ML_UQ_ABSTAIN"]`，两条样例的 `ml_status` 分别是 **`failed`** 与 **`unavailable`**。 **✅ 已修（2026-09-19），两件事**：① `ml_status` 新增独立的 **`abstained`** 态——拒答是**模型跑了、证据不足不敢答**，记成 `failed`（"算错了"）或 `unavailable`（"服务挂了"）都是把一次**正确的保守行为**写成故障，看的人只能往 API Key、网络那边排查（「拒答不是不可用」同族）；② **把 OOD 拒答接回 L1 禁令**——真因是那条禁令挂在"解析 `prediction_json` 后看 `applicability_domain.level`"的分支上，而侧车判超域时是**直接抛拒答**、根本走不到那里 ⇒ 禁令从写下那天起一条审计都没落过。现改为：拒答原因码里含 `OUT_OF_DOMAIN` 时走**同一条** `isFormalRecommendationAllowed(['OUT_OF_DOMAIN'])` 判定，落 `PRODUCTION_OOD_RECOMMENDATION_BLOCKED` 并在 detail 里标 `source:'ml_abstain'`，给用户的原因码是 `OUT_OF_DOMAIN` 而不是泛泛的拒答。 ⚠ **不带 `OUT_OF_DOMAIN` 的普通拒答不得误触 L1**（否则等于把所有拒答都说成超域），真正的不可用/超时仍记 `unavailable`——分型不能一锅端。 ⚠ 顺带照出：`ML_UQ_ABSTAIN` 一直没有中文名——它此前只出现在错误对象里、没进过任何 `reasonCodes` 字段，诊断原因码普查扫不到（与 J65 那两个动作码同一形态）。已登记 | 阶段 5 T15 | `TC67-J68-ABSTAIN-STATUS`（9 项，已接进 `verify:body`）。守能力：`ml_status` 取值域含 `abstained` + 拒答分支不得再记 `failed` + OOD 拒答必须落 L1 专属审计并走同一条禁令判定 + 普通拒答继续走通用分支 + 不可用/超时仍记 `unavailable`；另用**真错误对象**验 `reasonCodes` / `describeMlAbstain` 带得出诊断（不靠源码字符串猜）。**反例实跑**：拒答退回记 `failed` → **exit 1** 红在「拒答分支记 abstained」，源码 sha256 逐位还原 | Opus ✅ |
+| **J69** | ✅ | **P2** | ⚠ **8 项能力门里只有 1 项在产品里有门槛冻结入口**（2026-09-19 修 J63 时照出来的相邻问题）。 `mlReadinessConfigService` 的 `CAPABILITY` 写死 `'model_qualification'`，另外 7 项（`ml_train` / `mechanism` / `clustering` / `dag` / `trust_score` / `sop_envelope` / `corpus_export`）**没有任何地方能冻结它们的生产门槛** ⇒ `production_ready` 结构性恒 false。而 `seed-factory` 会替全部 8 项补写配置，所以演示库里看不出来（又一次「seed-factory 替产品写的＝死层」）。 **真因不是"少写了个参数"**：读取方 `normalizeThresholds` 对**所有**能力一律要求 `target_fields` 非空、`min_verified_labels_per_target > 0` 与 `max_ood_rate ∈ [0,1]`，而"逐目标已核验标签"和"模型 OOD 率"对 `clustering` / `dag` / `corpus_export` 之流**没有语义**。 **✅ 已修（2026-09-19，负责人授权后实施）**：① 契约新增 `productionDimensions`（`perTargetLabels` / `oodRate`），**读写两侧按同一份声明分化**；② `FREEZABLE_CAPABILITIES` 改为**从契约派生**（不再硬编码——硬编码就会再次出现"契约说要配、产品没地方配"的裂口）；③ 冻结入口 `freeze()` 参数化到 8 项，IPC / preload / 界面同步跟上，驾驶舱能力卡**就地**给出「预声明门槛」按钮。 ⚠ **这不是放宽**：声明要某一维的能力，判定一字未改；**不要某一维却写了值，一样 fail-closed**（契约与配置不一致时宁可不放行）。 ⚠ **连带取代了 J63 的原因码分型**：8 项全部有入口之后，`PRODUCTION_THRESHOLD_ENTRY_UNAVAILABLE` 成了死码，**已删除**，J63 期间改过的三道门也一并改回原判据（它们本来就是对的）。留着那个码当遮羞布，正是 J64 批评的事 | 阶段 7 C4、J63 | `TC67-J69-CAPABILITY-FREEZE-COVERAGE`（25 项，已接进 `verify:body`）。守能力：**契约声明要配的能力集合 === 可冻集合**（集合相等，不是"至少有一个"）+ 8 项**逐个**走真实冻结入口并往返读回 + 维度分化不是放宽（要某维缺了必拒、不要某维写了也必拒）+ 不判 OOD 的能力不得再报 `OOD_EVIDENCE_MISSING`（否则等于换个码继续钉死）+ 通道与界面必须跟上 + **渲染层不得自己抄一份维度表**。**反例实跑**：把可冻集合退回只有 1 项 → **exit 1** 红在「契约声明集合 === 可冻集合」，源码 sha256 逐位还原 | Opus ✅ |
+| **J70** | ✅ | **P3** | ⚠ **`_assetsCard()`（知识与系统底座）零调用方，它呈现的信息当前没有任何地方显示**（2026-09-19 修 J64 时照出来的）。 该函数渲染五行资产统计：精炼语料资产（含已验证数）、训练样本 A/B/C 层、工艺图谱节点/边、业务字段字典、系统约束规则库。它原本挂在 `_splitLayout()` 的第二栏，F1 四行网格启用后 `_splitLayout` 零调用方，J64 删掉它时 `_assetsCard` 随之彻底失去调用方。底部迷你卡的「知识底座」只显示「节点 / 字段」两个数，**覆盖不了上述五行**。 ⚠ **比"渲染函数死掉"更难看的是**：`corpusSt` / `sampleSt` / `ruleCount` **只有它消费** ⇒ `_fetchCorpusStats` / `_fetchSampleStats` / `_fetchRuleCount` 这三次 IPC **每次进驾驶舱都照打、结果直接丢掉**——首屏热路径上白付的成本，而界面上一个数都看不到。 **✅ 已修（2026-09-19，负责人拍板"按你方案实施"）**：沿用 J64 立的那条模式——知识底座迷你卡改为点开**详情抽屉**渲染 `_assetsCard()` 五行统计；数据取自渲染主流程的缓存（抽屉不再重发 IPC）；不动 F1 四行布局（要不要给这五行常驻位置是产品决策，抽屉绕开了它）；迷你卡原来点了跳工艺图谱，故在抽屉里补「完整图谱 →」——同页 `page-process-graph` 另有两个入口，不丢导航。 **立门后当场照出三处同形态的欠账，一并修掉**：① `_bottomMiniRow` 收 `corpusSt`/`sampleSt`/`ruleCount` 三个形参**一个都没用过**；② `_riskCard` 收 `license` 没用过，而 `_fetchLicenseStatus()` 是**第四次白打的 IPC**（许可证状态由状态栏自己拉自己显示），已连同拉取一并删除；③ `_sceneMiniCard` 的 `page` 形参是残留（该卡跳转走 `dash.switchScene`）。**形参照收不用是这类浪费的遮蔽物。** **顺带换掉一个静默风险**：主拉取批原为 `val(0)…val(14)` 位置索引——增删一项要手工重排后面全部下标，错一位是静默的（拿到别人的数据，界面照样渲染），已改为按名装配的 `FETCHES` 表。 **另修一处同族**：训练样本那一行旧写法"三层任一缺失就整行 `—`"，把「确实没有分类样本」（T14 实测 `sample_class` 全 NULL）与「这次调用失败」混成同一个符号；现改为拉到了就逐层显示、没有就是 0，只有拉取失败才是 `—` | 阶段 7 C4、J64 | `TC67-J70-DASHBOARD-DATA-CONSUMED`（14 项，已接进 `verify:body`）。⚠ **本门第一版是弱判据**：只断言"结果变量出现过 > 1 次"，而 `_bottomMiniRow` 收着那三个形参 ⇒ 变量"出现过"、断言全绿——**它在修复前也是绿的，根本抓不住 J70**。换成三条真有牙的：**①-b 渲染函数不得有未使用形参**（抓原始形态）、**①-c 缓存的每个字段必须被抽屉读出来渲染**（抓 cache→render 断裂，"存起来 ≠ 显示出来"）、**① 主拉取批不得退回位置索引**；另加 ②-d 守「确实没有 vs 取不到」不得同符号。**反例三条实跑**：①还原"形参照收不用" → 红在 ①-b；②抽屉不再渲染 `_assetsCard` → 红在 ①-c；③退回 `val(i)` → 红在位置索引那条。源码 sha256 逐位还原。**装机复验 10/10**：抽屉真渲染出五行，数字与库侧真值逐项对上（图谱 13/14、字典 29、规则 27），零 pageerror | Opus ✅ |
+| **J71** | ⬜ | **P1** | **备份在换机/重装场景恢复不了**（阶段 8 登记，正文见交接段）。**第 4 批**，等 D2 拍板后开工，本轮不领 | J72 | 待定 | 待定 |
+| **J72** | ✅ | **P1** | 🔴 **恢复失败的原因在传输层被销毁**（2026-09-19 阶段 8 实测）。真机现象：真空机器上第一次恢复，toast 是「**恢复失败：**」后面**空白**；真因本该是「未设置统一备份密码，请先设置备份密码或手动输入该备份的密码」——一句写得很好的话被整条丢掉。 **根因是信封形状，不是文案**：`backup:restore` 这一条通道上同时存在两种返回体——前置闸返回 `ipcErr` 的 `{ok:false, errorMsg}`，服务层返回 `{success, error}`，而渲染层 [`page-backup.js:647`](../../src/renderer/pages/page-backup.js) 只认后者 ⇒ `result.error || ''` 把真因降级成空串。**形状由主进程决定，渲染层无从知道会收到哪一种**，所以"让每个调用方各自兼容两种形状"从来不是解法——那正是本缺陷的成因（全仓库 23 处直接读 `.success`、240 处走 `gwApiErr`，同通道两种读法并存且无门看守）。 **✅ 已修（2026-09-19）两层收口**：① 主进程侧**同通道单一信封**——新建 [`ipc-failure-reason.ts`](../../src/main/ipc-failure-reason.ts)，`backup:restore` 出口统一成 `IpcResult`；② 渲染层**把既有 `gwApiErr` 升级成唯一读取器**（新增 `gwFailure`，`gwApiErr` 成为它的字符串外壳）——三种输入都认：新信封 / 旧式 `{success,error}` / `invoke` 抛出的 `Error`（自动剥掉 `Error invoking remote method '…':` 外壳），按 `messageCode` 查人语表并带出**下一步入口**。**不新造读取器**：240 个既有调用点一字不改地拿到人话。 ⚠ 顺带修掉一条死分支：渲染层判的 `result.canceled` 字段**从来不存在** ⇒ 用户按"取消"会看到一条红色的「恢复失败」 | 阶段 8 | `TC67-J72-J76-FAILURE-ENVELOPE`（26 项，已接进 `verify:body`，紧随 j70）。**主判据落在真 toast DOM 上**（真 `BrowserWindow` 加载真 `index.html`，驱动真 `window.restoreBackup`）：**冒号右侧**必须有实质内容且命中真因关键词。⚠ 断言「toast 非空」在修复前**也是绿的**（`t('恢复失败：')` 是常量前缀），所以主语必须是冒号右侧；配 **A2 同产物对照**证明旧读法在同一个信封上确实得到空原因。**反例实跑**：渲染层退回 `result.error \|\| ''` → **exit 1** 红在 **A1**，源码 sha256 逐位还原 | Opus ✅ |
+| **J73** | ⬜ | **P2** | 备份三文件（`.cdbenc`+`.archive.cdbenc`+`.mlbak`）界面从未说过。**第 4 批**，随 D2 裁定同批，本轮不领 | J71 | 待定 | 待定 |
+| **J74** | ✅ | **P3** | ⚠ **恢复失败 toast 双重前缀**「恢复失败：恢复失败: …」（2026-09-19 阶段 8 实测）。服务层 [`backup-service.ts`](../../src/services/backup-service.ts) 的 `error` 自带「恢复失败: 」，渲染层又拼一次 `t('恢复失败：')`。 **✅ 已修（2026-09-19）**：**措辞前缀归展示层，服务层只给原因**。同一句原因在 toast、在日志、在审计里该配什么措辞是各自的事，服务层不替它们决定——这样双前缀在**结构上**不可能再出现，而不是靠"记得别重复拼"。回滚成功仍然要说出来（数据没动），但它是原因正文的一部分，不是措辞前缀 | J72 | `TC67-J72-J76-FAILURE-ENVELOPE`（26 项，已接进 `verify:body`，紧随 j70） 的 **A3**（真 toast 里「恢复失败」只许出现 1 次）与 **B5**（`restoreBackup` 主体任何代码行都不得出现「恢复失败」四个字）。⚠ **B5 第一版是 near-恒真断言**：写成 `/error:\s*[\`'"].*恢复失败/`，要求 `error:` 后**紧跟**引号，而真实写法是三元表达式 ⇒ **注入 J74 的原始写法后门依然绿**——它在修复前也是绿的。反例 2 第一次实跑当场照出来，已改成"主体不得出现这四个字"。**反例实跑**：把前缀拼回 `error` → **exit 1** 红在 **B5**，源码 sha256 逐位还原 | Opus ✅ |
+| **J75** | ✅ | **P3** | ⚠ **恢复撞 `ml/models` 占用 ⇒ `EPERM: operation not permitted, rename …` 原文上屏**，零重试、零人话（2026-09-19 阶段 8 实测；**回滚本身是对的**，`ROLLED_BACK` 三类资产全回退，本轮一行未动）。实测**偶发，复跑即 `COMMITTED`** ⇒ 这是短暂占用，本来就该自己重试。 **✅ 已修（2026-09-19）**：① `renameWithRetry` 有限退避重试（150/300/600 ms，主库与 `-wal`/`-shm` 同走，`rename` 幂等——要么发生要么没发生，没有做了一半的中间态）；② 仍失败则抛 `ReasonedError('ASSET_LOCKED')`，人话是「「models」正被其他程序占用，重试 3 次后仍无法替换」+ 下一步「请关闭正在占用模型文件的程序（运行中的分析任务、杀毒软件扫描、已打开的模型目录），稍后重试」。 ⚠ **判定只认 Node 挂在错误对象上的 `err.code`**（`EPERM`/`EACCES`/`EBUSY`/`ENOTEMPTY`），**不按 message 文本猜**——按文本猜的分型换个语言环境就失守，与把具体错误串硬编码进门里是同一个形态的错误 | J72 | `TC67-J72-J76-FAILURE-ENVELOPE`（26 项，已接进 `verify:body`，紧随 j70） 的 **A4**（真 toast 说清"被占用"、给出下一步、且不含 errno 原文形态）与 **B2**（分型只走结构化 errno）。配 **B4 反向对照**：只有文本没有结构化码时**不得**猜成外键失败 | Opus ✅ |
+| **J76** | ✅ | **P1** | 🔴 **任务中心「彻底删除」把裸 `SqliteError` 送上屏**（阶段 8 记为 C-1 无编号账，2026-09-19 本轮补编号并修复）。toast 原文：`删除失败：Error invoking remote method 'task:deleteWithCascade': SqliteError: FOREIGN KEY constraint failed`——通道外壳 + 异常类名 + SQL 术语，三层都不是人话，也不说下一步。 **⚠ 挖下去真因比「消息不是人话」重得多，是清单漂移**：拿实机库副本逐表跑 `PRAGMA foreign_key_list`，引用 `analysis_tasks` 的表共 **32 张**，而 `taskRepository` 里是一张**硬编码 36 项**的平铺清单，**漏了 9 张**——`prediction_observations`（**11 行**预测台账）、`production_evidence_snapshots`（5 行）、`decision_run_manifests`（1 行）、`whatif_runs` / `batch_lineage_events` / `economic_calculation_runs` / `recommendation_effectiveness` / `causal_attribution_reports` / `decision_proof_receipts`。**更深一层**：这些表自己还有孙子表，而 `constraint_rule_rejection_sources` 直接挂在**清单里本来就有的** `recommendations` 底下 ⇒ **这条链从写下那天起就会炸**，只是要凑齐数据才看得见。平铺清单**在结构上不可能保持正确**：建表的人补了外键，没有任何东西提醒他补清单。 **✅ 已修（2026-09-19）**：新建 [`task-cascade-policy.ts`](../../src/repositories/task-cascade-policy.ts)，删除计划**从 schema 现算**（闭包 **37 张表 / 3 层收敛**），每条外键边的处置**由 schema 自己决定、不由人分类**——FK 列 `NOT NULL` ⇒ 删引用行，可空 ⇒ 置 NULL（正是 SQLite 的 `CASCADE`/`SET NULL` 语义，本库全部外键写的是 `NO ACTION` 故须应用层代劳）。**证据因此被自动保住**：`prediction_observations.task_id` 与 `batch_lineage_events.task_id` 都可空 ⇒ 删任务只解除关联、台账行留着。 **⚠ 实测撞到一条既有产品不变量，不放宽**：库里有 **8 张表**带 `BEFORE DELETE … RAISE(ABORT)` 触发器，**3 张落在删除闭包里** ⇒ **挂着准入证据快照的任务在结构上就不可彻底删除**。改法不是删掉证据，而是**指名阻止 + 给下一步**：报「这个任务挂着准入证据快照 1 条，它们按不可篡改规则不允许删除」+「请改用「移入回收站」」，并在确认弹层里**按下按钮之前**就把连带范围摆出来（新增只读通道 `task:previewDeleteImpact`），确定删不掉时直接禁用「确认永久删除」。 ⚠ 另修一处结构：`task:deleteWithCascade` 整段包进 `guardIpc` ⇒ `invoke` 不可能再 reject，渲染层也就不可能再 catch 到 `Error invoking remote method …` 当文案。 ⚠ **我自己在这里犯过一次同形错**：删除顺序按 `depth` 排，而 depth **不是合法拓扑序**（`task_process_units` 同时在第 1、2 层），排在 `task_process_stages` 之后就炸 FK——**报错和 J76 原来那条一模一样**。已改真拓扑排序 | J72 | `TC67-J72-J76-FAILURE-ENVELOPE`（26 项，已接进 `verify:body`，紧随 j70） 的 **A5**（真 toast 不含机器形态，配同产物对照证明异常原文确实带机器形态）、**C1**（**每一条**指向 `analysis_tasks` 的外键都必须被计划覆盖——守能力，清单漂移在结构上不可能再发生）、**C2**（闭包里每张表必须有人语名，否则 fail-closed）、**C3**（可空一律 detach / NOT NULL 一律 delete，逐条对 `PRAGMA table_info` 核）、**C4**（预测台账必须是 detach）、**C6**（同产物对照：老平铺形态确实炸 `SQLITE_CONSTRAINT_FOREIGNKEY`、新计划确实过且不留悬挂行）、**C7**（阻断原因必须指名人语名 + 条数，配对照证明 `C1_SNAPSHOT_IMMUTABLE` 确实会冒出来）、**B6**（高危通道必须走 `guardIpc`）。**反例实跑三条**：计划跳过 `prediction_observations` → 红在 **C1**；摘掉不可篡改预检 → 红在 **C7**；handler 摘掉 `guardIpc` → 红在 **B6**。源码 sha256 逐位还原 | Opus ✅ |
+| **J80** | ⬜ | **P2** | ⚠ **`gwUnwrap` 有两份定义，注释自称"唯一入口"的那份是死的**（2026-09-19 修 J72 收口读取器时照出来的，同族形态）。 [`app.js:739`](../../src/renderer/app.js) 的 `gwUnwrap(result, fallback)` 带降级值参数，上面还有一整段注释说明它是 V6.7 F1 立的「IpcResult 解包唯一入口」；[`ui-components.js:995`](../../src/renderer/pages/ui-components.js) 另有一份 `gwUnwrap(res)` **不收 fallback、失败回 `null`**。而 `index.html` 里 `app.js` 在第 467 行、`ui-components.js` 在第 470 行 ⇒ **后者覆盖前者**，app.js 那份连同它的契约注释**从未生效**。 **已在真渲染进程实测**（非按加载顺序推断）：`window.gwUnwrap.length === 1`、实现体就是 ui-components 那份，且 `gwUnwrap({ok:false,…}, [])` 实测返回 **`null`** 而不是 `[]`。 后果：**26 处**调用点按 app.js 的契约传了第二参数（如 `var _n2Rows = gwUnwrap(_n2RowsResp, []);`），IPC 失败时实际拿到的是 `null` 而不是 `[]` ⇒ 紧跟的 `.length` / `.map` 会抛 TypeError，表现为页面整块静默空白。 **本轮不修**：不在第 1 批·族 2 范围（族 2 修的是**失败信封**读取器，这是**成功解包**读取器），且它牵动 30 个调用点、需要单独一轮核对每个 fallback 的语义。**登记在此，别忘掉** | — | 待立 | 待定 |
 ---
 
 ## 4. 完成记录
@@ -139,6 +154,187 @@
 > 纪律提醒：后台任务通知报的退出码是外层复合命令的，会撒谎——只认自己写盘的那个数。Windows 上验证 Electron 须用 Playwright `_electron.launch()` 或 `spawnSync(require('electron'), …)`；**直接 `spawnSync(electron, script)` 跑自写主进程脚本拿不到 stdout**（GUI 子系统），2026-09-12 已实测踩过一次。
 
 ---
+
+### J72 / J74 / J75 / J76 收口实测（2026-09-19，第 1 批 · 族 2「错误消息不是人话」，Claude Opus 5 / 高推理强度）
+
+**交付范围**：族 2 四条一次修完。新增两个模块与一道门，改 11 个文件。
+**J76 是本轮补编号的**（阶段 8 记为无编号账 C-1）。
+
+| 新增 | 作用 |
+|---|---|
+| [`src/main/ipc-failure-reason.ts`](../../src/main/ipc-failure-reason.ts) | `ReasonedError` / `classifyFailure` / `failureToIpcErr` / `guardIpc`——跨 IPC 边界的唯一失败出口 |
+| [`src/repositories/task-cascade-policy.ts`](../../src/repositories/task-cascade-policy.ts) | 级联删除计划**从 schema 现算**（闭包 37 张表 / 3 层收敛）+ 预检 + 不可篡改判定 |
+| [`test/v67-j72-j76-failure-envelope.js`](../../test/v67-j72-j76-failure-envelope.js) | `TC67-J72-J76-FAILURE-ENVELOPE`，26 项，已接进 `verify:body`（紧随 `test:v67-j70-…`） |
+
+改：`ipc/system.ts`、`ipc/task.ts`、`preload.ts`、`backup-service.ts`、`task-repository.ts`、
+`ui-components.js`、`page-backup.js`、`page-task-center.js`、`human-labels.js`、`locales/en.js`、
+`test/domains/page-auth-safety.js`（F2-1 由守字符串改为守能力，见第七节）。
+
+#### 一、四条的共同根因与共同修法
+
+共同根因是**诊断信息明明存在，却在某一层被丢掉或不翻译**。分开修会修出四套补丁，
+所以按负责人给的方向合起来修：**一条统一的失败信封读取器 + 一张原因码→人话表（带下一步入口）**。
+
+**收口是两层，不是二选一**：
+
+1. **主进程侧同通道单一信封**。服务层想返回什么形状是服务层的事，但跨 IPC 边界之前必须收敛成
+   `IpcResult`。**形状是主进程决定的，渲染层无从知道会收到哪一种**——所以"让每个调用方各自
+   兼容两种形状"从来不是解法，那正是 J72 的成因（全仓库 23 处直接读 `.success`、240 处走
+   `gwApiErr`，同一条通道两种读法并存，且没有任何门守着）。
+2. **渲染层唯一读取器**。**不新造**：把既有的 `gwApiErr` 升级成 `gwFailure` 的字符串外壳，
+   240 个调用点一字不改地拿到「人话 + 下一步」。新读取器认三种输入：新信封 /
+   旧式 `{success,error}` / `invoke` 抛出的 `Error`（自动剥掉 `Error invoking remote method '…':` 外壳）。
+
+**分型只认结构化证据**：`ReasonedError` 自带的码、Node 的 `err.code`（`EPERM`/`EBUSY`/…）、
+better-sqlite3 的 `err.code`（`SQLITE_CONSTRAINT_FOREIGNKEY`/…）。
+**刻意不按 `message` 文本猜**——按文本猜的分型换个 SQLite 版本、换个语言环境就失守，
+和把具体错误串硬编码进门里是同一个形态的错误（门里立了 **B4** 反向对照守这一点）。
+
+**机器原文一个字都不进 toast**。诊断不销毁：原文留在返回对象的 `detail` 里并打进控制台。
+（我第一版把它做成「人话（技术细节：…）」的括号后缀，被自己写的判据当场否掉——判据是对的。）
+
+#### 二、J76 挖出来的真因：比「消息不是人话」重得多
+
+拿实机库副本逐表跑 `PRAGMA foreign_key_list`：
+
+| 事实 | 数字 |
+|---|---|
+| 引用 `analysis_tasks` 的表 | **32 张** |
+| `taskRepository` 里的硬编码平铺清单 | 36 项 |
+| **清单漏掉的已声明外键表** | **9 张** |
+| 其中实机库里真有行的 | `prediction_observations` **11 行**（预测台账）、`production_evidence_snapshots` **5 行**、`decision_run_manifests` **1 行** |
+| 删除闭包（含孙子表） | **37 张表 / 3 层收敛** |
+
+**更深一层**：漏表自己还有孙子表（`decision_run_snapshots` / `report_registry` /
+`economic_calculation_lines` / `batch_economic_results` / `decision_candidate_admissions`），
+而 `constraint_rule_rejection_sources` 直接挂在**清单里本来就有的** `recommendations` 底下
+⇒ **这条链从写下那天起就会炸**，只是要凑齐数据才看得见。
+
+**平铺清单在结构上不可能保持正确**：建表的人补了外键，没有任何东西提醒他去补清单。
+所以改成从 schema 现算，且**每条边的处置由 schema 自己决定、不由人分类**：
+
+| FK 列 | 处置 | 为什么 |
+|---|---|---|
+| `NOT NULL` | 删引用行 | 父行没了，这一行在 schema 上就不可能合法存在 |
+| 可空 | 置 NULL | 建表的人设成可空，就是在说"这一行可以脱离父行独立存在" |
+
+这正是 SQLite 自己的 `ON DELETE CASCADE` / `SET NULL` 语义（本库全部外键写的是 `NO ACTION`，
+故须应用层代劳）。**证据因此被自动保住**：`prediction_observations.task_id` 与
+`batch_lineage_events.task_id` 都可空 ⇒ 删任务只解除关联，台账行留着。
+
+#### 三、撞到一条既有产品不变量，不放宽
+
+库里有 **8 张表**带 `BEFORE DELETE … RAISE(ABORT)` 触发器，**3 张落在删除闭包里**
+（`production_evidence_snapshots` / `decision_proof_receipts` / `decision_candidate_admissions`）
+⇒ **挂着准入证据快照的任务在结构上就不可彻底删除**。
+
+我原本的裁定是「cascade + 事前知情 + 审计留痕」，理由是 block 会让所有走过分析的任务永久不可删。
+**实测把这个裁定推翻了**：产品早就在数据库层立了这条规则，按我原来的裁定做等于放宽既有校验。
+改为**指名阻止 + 给下一步**，并把话提前到按按钮之前说：
+
+- 新增只读通道 `task:previewDeleteImpact`，确认弹层打开时就列出
+  「将连带永久删除：…」「将解除关联但保留：…」「这个任务不能彻底删除：准入证据快照 1」；
+- 确定删不掉时**直接禁用**「确认永久删除」按钮（并守住"输入任务编码"那条不得把它解禁）；
+- 下一步指向**同一个弹层里已经存在的**「改为移入回收站」——不新造入口、不让用户手动绕过。
+
+⚠ 于是「彻底删除」对走过分析的任务实际不可用。**这是产品既有立场，不是本轮新加的限制**，
+只是此前它以 `C1_SNAPSHOT_IMMUTABLE` / 裸 `SqliteError` 的形态爆出来。草稿态、误建的任务照常可删
+（门里 C6 用真库证过这条路是通的）。
+
+#### 四、我自己犯的两个错（都被本轮的判据/反例当场照出来，记下来防复发）
+
+1. **按 `depth` 排删除顺序——depth 不是合法拓扑序**。`task_process_units` 同时在第 1 层
+   （`task_id`）和第 2 层（`task_process_stage_id`），与 `task_process_stages` 同级、顺序不定，
+   先删工段就炸 `FOREIGN KEY constraint failed`——**报错和 J76 本来那条一模一样，只是换了个地方**。
+   已改成对"要被删的表"做真正的拓扑排序（后序 DFS，引用方先走）。
+2. **B5 判据第一版是 near-恒真断言**。它要求 `error:` 后**紧跟**引号，而真实写法是三元表达式
+   ⇒ **注入 J74 的原始写法之后门依然是绿的**——它在修复前也是绿的，等于没守住 J74。
+   反例 2 第一次实跑当场照出来，已改成「`restoreBackup` 主体任何代码行都不得出现「恢复失败」四个字」。
+
+#### 五、门：主判据落在用户可见的那一层
+
+`TC67-J72-J76-FAILURE-ENVELOPE` 共 26 项，分四段：
+
+| 段 | 守什么 | 关键项 |
+|---|---|---|
+| **A** 真 toast DOM | 真 `BrowserWindow` 加载真 `index.html`，驱动**真的** `window.restoreBackup` / `window._doDeleteWithCascade`，读**真的** `#toast-container` | A1 冒号右侧非空且命中真因、A3 单前缀、A4 占用类人话、A5 无机器形态、A6 取消不报错、A7 三种信封都认 |
+| **B** 主进程分型 | 只认结构化证据 | B2 errno、B3 sqlite code、**B4 只有文本时不得猜**、B5 服务层不带措辞、B6 高危通道必须走 `guardIpc` |
+| **C** 级联计划 | 覆盖面从 `PRAGMA foreign_key_list` 现算 | **C1 每一条外键都必须被计划覆盖**、C2 fail-closed、C3 schema 说了算、C4 台账必须 detach、C5 不可篡改按形态扫、C6/C7 同产物对照 |
+| **D** 形态门 | 异常原文不得独占提示 | D1 已收口路径硬断言 0、D2 全仓库欠账冻结、D3 读取器不得被绕开 |
+
+**⚠ 最容易写成恒真的地方，本轮写在门的文件头里**：断言「toast 非空」在 J72 修复前
+**也是绿的**（`t('恢复失败：')` 是常量前缀，`result.error || ''` 只是把右侧降级成空串）。
+所以 A1 的主语是**冒号右侧**，并配 **A2 同产物对照**——同一个信封，旧读法确实得到空原因。
+每条「不得发生」都配了同产物对照：A2（J72）、A5 内嵌（异常原文确实带机器形态）、
+C6（老平铺形态确实炸 FK）、C7 内嵌（直删证据快照确实报 `C1_SNAPSHOT_IMMUTABLE`）。
+
+**D 段是诚实记账，不是「全修好了」**：收口读取器之后照出全仓库 **243 处**
+「把异常/错误字段原文直接拼进 `showToast`」的同形态写法（括号配平扫描实测；
+按行 grep 猜的 226 是**错误的测量**——第一版正则 `showToast\([^)]*\)` 被实参里的 `t('…')` 截断，
+只扫到 31 处。改到 243 是修正测量、不是为过门放宽，往后只许降不许升）。
+本轮范围是族 2 四条，不可能顺手改 243 处 ⇒ **已收口的两条路径硬断言 0，其余冻结基线**。
+
+#### 六、反例逐条实跑
+
+| # | 注入 | 门退出码 | 红在（指名断言） |
+|---|---|---|---|
+| 1 | 渲染层退回 `result.error \|\| ''` | **1** | **A1**（+ D1 / D2 / A4 连带） |
+| 2 | 服务层把「恢复失败: 」前缀拼回 `error` | **1** | **B5** |
+| 3 | 计划跳过 `prediction_observations` | **1** | **C1**（+ C4 / C6 连带） |
+| 4 | 摘掉不可篡改预检 | **1** | **C7**（原因码退回 `CASCADE_STEP_FAILED`） |
+| 5 | 读取器把机器原文当提示文案 | **1** | **A5**（+ A7 连带） |
+| 6 | handler 摘掉 `guardIpc` | **1** | **B6** |
+| 7 | 计划跳过 `recommendations`（验 F2-1 没被改松） | **1** | **F2-1**（主测试段） |
+
+七条全部**注入自证生效**，源码 sha256 **逐位还原**。
+
+⚠ **第一轮六条全部作废**：`spawnSync('npm.cmd'/'npx.cmd', …, {shell:false})` 在 Windows 上
+返回 `status: null`（EINVAL），**门根本没跑**，而我差点把「没红」读成「门是假的」。
+改用 `node_modules/electron/dist/electron.exe` 与 `typescript/bin/tsc` 真二进制后才有效。
+（「.cmd spawn EINVAL」与「反例脚本必须先自证注入生效」两条历史坑同时命中。）
+
+#### 七、改了一条既有校验，并证明没改松
+
+`test/domains/page-auth-safety.js` 的 **F2-1** 原本断言
+`taskRepoSrc.includes("['recommendations', 'task_id']")` ——查的是**那张硬编码清单的字面量**，
+而那张清单本身就是 J76 的根因。改为查**实际生效的删除计划**（`resolveTaskCascadePlan(db)` 的
+覆盖集合）：源码里写着表名但计划没发语句，照样红，**比查源码文本严**。
+同节的行为测试 **F2-2**（真删含建议/反馈/快照/案例/相似度的任务、不留 FK 孤儿）全程未动且一直绿。
+反例 7 证明：让计划跳过 `recommendations` ⇒ F2-1 **exit 1 红在它自己**。
+
+#### 八、实测门与退出码（各自落盘后回读）
+
+**`npm run verify` 连跑四轮才 `exit 0`——「verify 的红是层叠的」又一次成立**，
+四层红没有一层是同一个原因，而且**每一层都要修完才看得见下一层**：
+
+| 轮次 | 落盘退出码 | 红在哪 | 性质 |
+|---|---|---|---|
+| 1 | **1** | `F2-1` 断言 `taskRepoSrc.includes("['recommendations', 'task_id']")` | **守实现的既有断言**被我换掉硬编码清单后失守（能力没坏：同节 F2-2 行为测试一直绿）。改成守能力并用反例 7 证明没改松 |
+| 2 | **1** | `design-lint`：`page-task-center.js` 的 rgba 字面量 21 > 基线 19 | 我新写的连带影响清单用了三处 `rgba(220,38,38,…)`。**没调基线**——把颜色移进 `styles.css` 并改用 `color-mix(in srgb, var(--danger) …)`，顺带修掉"抄浅色主题的红、在暗色/护眼主题下不对"这个真缺陷。现在是 **18 / 基线 19** |
+| 3 | **1** | `TC64-ERRFIELD`：`gwFailure is not defined` | 那个测试用 `vm` 隔离 eval `gwApiErr` 的源码片段，而它现在委托给同文件更早处的 `gwFailure`。**三条断言一个字没动**，只把抽取范围扩到包含依赖；并跑它自带的 `R7_ERROR_REVERT=1` mutation 模式确认 `mutationRed=true`，夹具没被掏空 |
+| 4 | **0** | — | 主回归 **通过 1174 / 失败 0 / 跳过 37**，共 1211 |
+
+⚠ **后台任务通知三次都报 `exit 0`，而落盘是 `1`**。通知报的是外层复合命令的码，
+只认自己 `echo $? > file` 再回读的那个数——这条坑本轮连撞三次。
+
+- `TC67-J72-J76-FAILURE-ENVELOPE` **26/26**、`ipc-new-handler-gate` 0（新通道 `task:previewDeleteImpact` 走 `parseIpcInput` 合规）、
+  `design-lint` 0、`human:label-check` 0、`i18n:check` 0、`test:docs-truth` 0、`test:doc-links` 0。
+
+#### 九、顺带照出、本轮不修的两笔账
+
+- **J80（已登记主表）**：`gwUnwrap` 有两份定义，`app.js` 那份（带 fallback、注释自称「唯一入口」）
+  被 `ui-components.js` 覆盖 ⇒ 26 处按契约传了 fallback 的调用点在失败时实际拿到 `null`。
+- **243 处**异常原文进 toast 的欠账（已由门的 D2 冻结基线，只许降不许升）。
+
+#### 十、四轴声明
+
+仓库实现/测试轴：`verify` 落盘 exit 0。
+运行时可达轴：**A 段就是真渲染进程 + 真 DOM 取证**（非静态推导）；**装机复验留待下一轮出包时顺带做**
+——本轮不为四条提示文案单独出包（那正是上一轮被点名的偏离形态）。
+现场验收轴：仍 `NO_FIELD_CONCLUSION`。发布批准轴：仍 No-Go。未执行 Git commit/push。
+
+---
+
 
 ### J6 收口实测（2026-09-12，首客生产环境全链验收途中，Claude Opus 5 / 高推理强度）
 
@@ -1440,10 +1636,123 @@ M8 的「已核验标签 13/330」里 **11 条是取证造的**：现场没有�
 运行时可达轴：阶段 5 八项只读取证 exit 0、`pageErrors=[]`；阶段 1 两红点为源码级修复，
 **装机复验留待下一轮出包时顺带做**（本轮不为两处文案/审计单独出包——那正是上一轮偏离的形态）。
 现场验收轴：仍 `NO_FIELD_CONCLUSION`。发布批准轴：仍 No-Go。未执行 Git commit/push。
-### ⏭ 下一步从这里继续（验收交接点，2026-09-18 夜 · 已纠偏回"用户旅程模式"）
+### ⏭ 下一步从这里继续（修复交接点，2026-09-19 夜 · **第 1 批 · 族 2 已收口**）
+
+**身份切换**：验收（阶段 −1 ~ 8）已全程走完，账全部摊在
+[`阶段8后整改计划-20260919.md`](阶段8后整改计划-20260919.md)。**本轮起回到修复模式**，
+台账回到本文件（`list.md`）——先占位、后记录；计划表本轮只读、不领项。
+
+**本轮做了什么**：整改计划的**第 1 批 · 族 2「错误消息不是人话」**四条，一次修完。
+**J76 是本轮补的编号**（计划表里是无编号账 C-1）。逐项见上面主表与
+本文件 §4 的「J72 / J74 / J75 / J76 收口实测」完成记录。
+
+| 编号 | 级别 | 一句话 |
+|---|---|---|
+| **J72** | P1 | ✅ **已修**。恢复失败的真因**在传输层被销毁**（同通道两种信封，渲染层只认一种）。修法：主进程侧同通道单一信封 + 渲染层把既有 `gwApiErr` 升级成唯一读取器（240 个调用点一字不改地拿到人话）。顺带修掉一条死分支：`result.canceled` 字段从来不存在 ⇒ 用户按「取消」会看到红色的「恢复失败」 |
+| **J74** | P3 | ✅ **已修**。双重前缀。修法：**措辞前缀归展示层，服务层只给原因** ⇒ 结构上不可能再重复拼 |
+| **J75** | P3 | ✅ **已修**。`EPERM` 原文上屏。修法：有限退避重试（只认 `err.code`，不按文本猜）+ `ASSET_LOCKED` 人话与下一步。**回滚一行未动** |
+| **J76** | P1 | ✅ **已修**（本轮补编号）。裸 `SqliteError` 上屏只是表症，**真因是清单漂移**：硬编码 36 项平铺清单漏了 **9 张**已声明外键的表，且漏表还有孙子表。修法：删除计划**从 schema 现算**，每条边按 FK 列是否 `NOT NULL` 决定删还是置 NULL。**撞到既有不可篡改触发器，不放宽**——改为指名阻止 + 把连带范围提前到弹层里说 |
+
+**新登记 J80（P2，未修）**：`gwUnwrap` 有两份定义，`app.js` 那份（带 fallback、注释自称
+「唯一入口」）被 `ui-components.js` 覆盖 ⇒ **26 处**按契约传了 fallback 的调用点在 IPC 失败时
+实际拿到 `null`，紧跟的 `.length`/`.map` 会抛 TypeError。同族形态，不在族 2 范围，单独排。
+
+**新记一笔欠账（不是缺陷编号）**：收口读取器照出全仓库 **243 处**「异常/错误字段原文直接拼进
+`showToast`」。本轮只收口了恢复与彻底删除两条路径，**其余已由门的 D2 冻结基线，只许降不许升**。
+
+**实测门与退出码**：`npm run verify` 落盘 **exit 0**（主回归 **1174 / 0 / 37**，共 1211）；
+`TC67-J72-J76-FAILURE-ENVELOPE` 26/26；`test:docs-truth` 0。
+⚠ **verify 连跑四轮才绿**（红是层叠的）：① F2-1 守字符串的既有断言失守 → 改成守能力并用反例 7 证明没改松；
+② design-lint rgba 超基线 → **不调基线**，颜色移进 CSS 并改用 `color-mix(var(--danger))`；
+③ TC64-ERRFIELD 的 vm 隔离夹具取不到 `gwFailure` → 只扩抽取范围、断言未动，并用它自带的 mutation 模式验夹具没掏空；
+④ 绿。**后台通知三次都报 exit 0，落盘都是 1**——只认自己写盘再回读的那个数。
+
+**下一步：按整改计划的顺序走第 2 批，但它卡在 D1/D2/D3 三个口径上。**
+
+- **第 2 批 · 族 1「首启」（J3 / J2 / J77）** —— 需要先拍 **D1**（运行模式让用户选的落点）
+  与 **D3**（要不要修存量污染库）。⚠ 演示种子在 `initDatabase()` 内植入，**早于任何界面出现**，
+  所以 J3 的修法只能落在「建库之前」，首启向导与设置页切换都来不及。
+- **第 3 批 · 族 4「数据接入」（J10 / J8 / J9 / J7）** —— 无前置口径，**可以直接开工**。
+  J10 最先：它**销毁用户已完成的工作而且静默**（改档案一个字段 ⇒ 该档案下全部映射立即失效）。
+- **第 4 批 · 族 3 + 零散（J71 / J73 / J62 / J78 / J79 / J80）** —— 需要先拍 **D2**
+  （备份验证根怎么跨机器）。⚠ D2 选 ③ 会让 J71 从 P1 缺陷降成 P2 文案题，范围差一倍。
+
+**本轮没做、也不该悄悄做的事**：没有出包、没有装机复验（四条提示文案不值得单独出一次包——
+那正是上一轮被点名的偏离形态）；装机复验留待下一轮出包时顺带做。
+Git 未 commit/push。
+
+---
+
+
+### 上一个交接点（验收交接点，2026-09-19 夜 · **阶段 8 已收口，验收全程走完**）
+
+**2026-09-19 夜这一轮做了什么**：走完**阶段 8 · 退场（Z1 / Z2 / Z3 / Z4）**，
+外加负责人加的**产品自带备份/恢复三次实验**，以及**八条修复在"保留下来的老库"上的复验**。
+**一行代码没改**——全部只记账。逐项见
+[`首客生产环境全链验收-计划表.md`](首客生产环境全链验收-计划表.md) 阶段 8 表与**三·十小结**。
+
+- **Z1 ✅**：判据不是"目录还在"（那恒真），是**"一个字节没动"**——9 个关键文件 + `ml/` 90 个文件
+  逐个 sha256，总指纹 `3186d99e…` **逐位一致**；程序侧安装目录 / 快捷方式 / HKCU 卸载项全删净。
+- **Z2 ✅**：判据不是"能起来"——真账号登录成功且**未落初始化分支**，旗舰证 + 12 特性键仍在，
+  生效模型仍 id=3，**业务计数逐项相同**（只多 6 条可逐条归因的启动/登录审计），
+  `user_version` 仍 99 且日志里**零条**新「已应用 vXX」。
+- **Z3 ✅（Z1 的成对判据）**：同一个包、同一条命令，只多一个 `COGNIG_UNINSTALL_DELETE_DATA=1`，
+  userData 确实删光。**没有这一条，Z1 的「保留数据」就是恒真结论。**
+- **Z4 ✅**：五项全清，且改名保留的两个兄弟目录完好（清理精确性对照）。
+- **八条复验 ✅ 26/26**（落盘 exit 0、零 pageerror、零业务写入）。
+- **收尾 ✅**：冷备份 `/MIR` 还原，总指纹逐位回到 `3186d99e…`，再跑登录冒烟 4/4 绿。
+
+**新登记 J71–J75 五条**（全部未修，等拍板）。其中 **J71 / J72 是 P1**：
+
+| 编号 | 级别 | 一句话 |
+|---|---|---|
+| **J71** | P1 | ⬜ **产品备份在"换机/重装"这个唯一有意义的灾备场景下恢复不了**。真因用二元对照钉死：验证根是 **两个**文件——`backup-trust-anchor.v1.enc`（Ed25519 私钥，`enc:` 密文）**＋** `Local State`（Chromium os_crypt 主密钥，`safeStorage` 要用它解密），**都在 userData 里，清数据卸载一并删掉**。只补锚 ⇒ 仍报「备份 manifest 签名验证失败」；补上 `Local State` ⇒ **立刻过签**。源码注释只考虑了"恢复替换主库时别把验证根一起换掉"＝**同机回滚**，跨安装从来不在射程内 |
+| **J72** | P1 | ⬜ **恢复失败的原因在传输层被销毁**。渲染层读 `result.success` / `result.error`，而前置闸返回的是 `ipcErr` 的 `{ok:false, errorMsg}` ⇒ 用户看到「**恢复失败：**」后面**空白**。真空机器上第一次恢复就撞它，真因本该是「未设置统一备份密码，请先设置备份密码或手动输入该备份的密码」——一句写得很好的话被整条丢掉。同族形态：「阻断原因必须指名真因」 |
+| **J73** | P2 | ⬜ 备份是**三个必须一起保管的文件**（`.cdbenc` + `.archive.cdbenc` + `.mlbak`），界面从未说过。产品对缺文件 fail-closed（好）：「未找到对应的归档库备份文件；为避免部分恢复已拒绝执行」 |
+| **J74** | P3 | ⬜ 恢复失败 toast **双重前缀**：「恢复失败：恢复失败: …」 |
+| **J75** | P3 | ⬜ 恢复时 `ml/models` 被占用 ⇒ `EPERM` 原文直接上屏，零重试、零人话（回滚是对的，话不是人说的；实测偶发，复跑即 `COMMITTED`） |
+
+**两条只记不判**（本轮没实测到能下结论的程度）：
+① 开户后弹的「首次使用向导」（载入演示工艺包 / 一键装配）**在 PRODUCTION 下点了会不会被拒、
+被拒时说不说人话**——本轮没点，无结论，与 J2 / J3 同族；
+② 仓库里有 **3 个 09-14 / 09-17 起卡死不退的 Electron 测试进程**，跑完不退出本身值得查。
+
+**⚠ 遗留一个目录待处置**：`%APPDATA%\工智策.B3首轮废弃-20260919143032`（我不删文件）。
+
+---
+
+### 上一个交接点（2026-09-19 · 阶段 7 已收口）
+
+**2026-09-19 这一轮做了什么**：走完**阶段 7 · 治理与交付 C1–C10**（6 ✅ / 4 🔴，无一项留 ⬜），
+并补上阶段 5 留白的 **T10 / T15**（造反例正面取证，双双 ✅）。
+**一行代码没改**——十项全部走完，没有任何一条构成真阻断，按纪律全部只记账。
+逐项结论见 [`首客生产环境全链验收-计划表.md`](首客生产环境全链验收-计划表.md) 阶段 7 与**三·九小结**。
+
+**新登记 J63–J70 八条**。
+**J63–J70 八条已按负责人授权全部修复**（2026-09-19 夜），无未完项。
+完整 `npm run verify` 落盘 **exit 0**，**1 961 ✓**（比验收时多 92 ＝ 六道 TC67 新门 16+18+12+12+9+25 ＋ i18n 间接门）。
+
+| 编号 | 级别 | 一句话 |
+|---|---|---|
+| **J63** | P1 | ✅ **已修**。产品唯一冻结入口写出的门槛缺 `min_effective_samples`，读取方把它列为必填 ⇒ **8 项能力门 `production_ready` 恒 false**。修法：补进冻结入口并校验 **≥ 契约里的 `runnableMinimum`**（不走"缺字段就退回下限"那条——那是拆 fail-closed）|
+| **J64** | P1 | ✅ **已修**。三态能力卡是死代码（`_splitLayout` 零调用方）。修法：**删掉那个死布局函数**，三态卡改由迷你卡点击打开的详情抽屉承载；迷你卡主数字改成 `production_ready`，副行同时露出技术可运行口径 |
+| **J65** | P1 | ✅ **已修**。**审计哈希链断裂**：1 236 条只 verified 2。三处叠加（四处旁路写入 + 读到 NULL 静默回创世 + 回填挂到未来 hash）。修法：收口成唯一写入口**落地即封链**、回填只补连续尾段并**拒绝夹层**、`verifyChain` 增加成因分型。**存量断链按开发阶段规则不修复**。⚠ **2026-09-19 阶段 8 实测更正**：此前这里写的是「重装即自愈」，**不准确**——只有**清数据重装（＝全新库）**才得到一条从第一行起完整的链；**Z1+Z2 保留数据重装时链依旧是断的**（实测 `ok:false`、`first_broken_id:3`、`verified 2/1329`），`verifyChain` 如实报断并指名成因（`PREV_HASH_MISMATCH` + 断点动作码 + 断点时刻），回填对夹层如实拒绝（`INTERLEAVED_FILLED_ROWS`、`filled:0`）。修复真正守住的是**第三件事**：新写入逐行 `prev` = 上一行 `entry`、不再从创世锚分叉 |
+| **J66** | P1 | ✅ **已修**。证据抽屉的两个接入点在血缘表里**各 0 行**，与写入方的六类实体完全不相交。修法：服务层 `listLineageByEntity` 解析下钻合成键到 `task_window_aggregate`，三个接入点一次全通 |
+| **J67** | P2 | ✅ **已修**。i18n 抽取器与"未包裹"扫描之间的盲区：文案以**变量**传给转调 `t()` 的辅助函数时两边都不报。全量扫清（23 个辅助函数 / 353 个调用点 / 真漏译 11 条），补译并立 `i18n-indirect-check` **守形态不守字符串** |
+| **J68** | P2 | ✅ **已修**。① `ml_status` 新增 `abstained`——拒答不再被记成"算错了/服务挂了"；② **OOD 拒答接回 L1 禁令**（那条禁令挂在解析分支上，而侧车判超域时直接抛拒答、根本走不到，从写下那天起零审计）|
+| **J69** | P2 | ✅ **已修**（负责人授权后实施）。8 项能力门只有 1 项有冻结入口 ⇒ 其余 7 项 `production_ready` 结构性恒 false。修法：**把生产门维度声明进契约**（`perTargetLabels` / `oodRate`），读写两侧按同一份声明分化，冻结入口参数化到 8 项，`FREEZABLE_CAPABILITIES` 改为**从契约派生**。连带删除 J63 期间那个已成死码的 `PRODUCTION_THRESHOLD_ENTRY_UNAVAILABLE` 分型 |
+| **J70** | P3 | ✅ **已修**。`_assetsCard()`（知识底座五行资产统计）零调用方，信息无处显示，且 `corpusSt`/`sampleSt`/`ruleCount` 三次 IPC 白打。修法：迷你卡 → 详情抽屉（复用 J64 模式）。立门后又照出三处「形参照收不用」（含第四次白打的 `_fetchLicenseStatus`），一并修掉；主拉取批从位置索引改为按名装配 |
+
+**一条必须更正的旧数字（下表已改）**：此前写「独立批次数 2，差 1」。
+实测 **admitted 只有 1 个**——`pb_af4de58f…`（`FCC-2026-0616`，0616–0620）的
+`data_quality_grade` 是 **C**，被 `ADMITTED_GRADES = {A,B}` 踢出。**差 2 个，不是 1 个。**
+8 项能力门共享的那条 blocker `QUALITY_GRADE_C ×1` 说的就是它。
+⇒ 想补独立批次，光「把 `FCC-2026-0606` 走完装配向导」不够，
+**还得先把 0616 那条批次的质量等级从 C 提上来，或者另起两条 A/B 级批次**。
 
 **当前状态**：M5 ✅、M6 ✅、M6+ 晋级链 ✅、M7 预测闭环 ✅、J4 / J5 / J38–J55 ✅、
 M8 工程验证六门全绿（资格账 `VALIDATED`），**证据完成只差标签量**。
+阶段 5（T1–T15）、阶段 6（X1–X15）、阶段 7（C1–C10）**三个阶段的每一项都已有结论**。
 
 **「批次 → 任务 → 预测 → 台账 → 审批 → 外发 → 决策建议 → 反馈 → 归档」整条链在装机态已全通**，
 且台账两端**不再需要人手**：一次任务分析自动登记 11 行预测（带保形区间、绑批次、挂生效模型），
@@ -1455,7 +1764,7 @@ M8 工程验证六门全绿（资格账 `VALIDATED`），**证据完成只差标
 | 项 | 门槛 | 当前 | 差 |
 |---|---|---|---|
 | 每目标已核验标签 | 30 × 11 目标 = 330 | **0**（13 条全部标为测试来源，见 J55） | **330 条** |
-| 独立批次数 | 3 | 2（`FCC-2026-0601` / `FCC-2026-0616`） | 1 个 |
+| 独立批次数 | 3 | **1**（只有 `FCC-2026-0601` 是 B 级；`FCC-2026-0616` 是 **C 级**，被 `ADMITTED_GRADES={A,B}` 踢出） | **2 个** |
 | 时间跨度 | 14 天 | 已够 | — |
 | 原料域 / 工况域 | 1 / 1 | 已由模板 02/06 补齐 | — |
 | OOD 率 | ≤ 0.1 | **0.02** | 已合规 |
@@ -1475,8 +1784,8 @@ M8 工程验证六门全绿（资格账 `VALIDATED`），**证据完成只差标
 4. **一个阶段一次出包**，不是一堵墙一次出包。
 5. **判据只写实测到的**：「没出现违规」≠「禁令生效」（T10/T15 就是这么留白的，别给它们刷绿）。
 
-**下一站：阶段 6 · 外发网关（CdpGateway）15 项，全部未开始。** 走完阶段 6 再停。
-阶段 7（治理与交付 10 项）同样未开始，排在其后。
+~~**下一站：阶段 8 · 退场**~~ —— **已于 2026-09-19 夜走完**，见本文件顶部的新交接点。
+阶段 5 / 6 / 7 三个阶段的每一项都已有结论。
 
 **下一步有三件可选主线，按价值排序**
 
@@ -1532,13 +1841,13 @@ M8 资格评估基线 / M8 资格评估闭环 / M7 预测台账闭环 / M7 任�
 M7 受控模板02-06导入 / M7 批次装配向导闭环 / M7 任务分析链闭环 / M7 建任务阻断诊断 / M7 拒答诊断 /
 M7 任务特征覆盖诊断 / **M7 外发模型收口与重跑分析** / **M7 外发审批与决策闭环** /
 M7 外发响应形态诊断 / **M7 专家决策基线** / **M7 专家决策闭环** / **M7 驳回抽屉诊断** /
-**M7 执行反馈与归档闭环** / **M7 第二批次全链回归** / **M7 拒答提示复验** / **M8 预测台账自动登记闭环** / **M8 任务行动作诊断**），
+**M7 执行反馈与归档闭环** / **M7 第二批次全链回归** / **M7 拒答提示复验** / **M8 预测台账自动登记闭环** / **M8 任务行动作诊断** / 阶段 5 判据补证只读 / 阶段 6 的 X2–X13 七个 / **阶段 7-C4 能力门进度只读**（支持 `OUT_TAG=after` 做造数据前后对比）/ **阶段 7-C1C4 追因只读** / **阶段 7-C2C3C10 只读** / **阶段 7-C3 血缘读取链诊断** / **阶段 7-C3 证据链正确调用** / **阶段 7-C1C2C5 闭环与报告** / **阶段 7-C2C5 复核与追因** / **阶段 7-C5C6C7C8C9 备份恢复与协作包**（阶段 7 唯一写库写盘的一段）/ **阶段 7-C7 恢复后复验** / **阶段 5-T10T15 禁令反例**），
 产物写到 `docs/V6.7/取证/运行产物/`（不入库）。
 ⚠ 「外发响应形态诊断」会**真的调用 DeepSeek**（三次小请求，不含任何业务数据），用来判
 「HTTP 200 却没有正文」到底是预算耗尽还是别的——密钥由主进程 safeStorage 解密，不出主进程、不落盘、不打印。
 两个闭环脚本都支持环境变量换目标：`TARGET_BATCH_ID` / `RECEIPT_ID`（复验第二个批次时要）。
 
-⚠ **会绊人的（旧十一条 + ⑫–㉝ 继续有效，2026-09-18 夜新增 ㉞–㊳，阶段 6 再新增 ㊴–㊸）**：
+⚠ **会绊人的（旧十一条 + ⑫–㉝ 继续有效，2026-09-18 夜新增 ㉞–㊳，阶段 6 新增 ㊴–㊸，阶段 7 再新增 ㊹–52）**：
 ⑰ **预测区间的键名是 `conf_lo`/`conf_hi`（保形，`cqr_mondrian_oof`）与 `q10`/`q90`（分位）**，
   不是 `lower_bound`/`ci_low`/`prediction_interval`。猜错口径会让"拿到预测"看起来像"没有区间"。
 ⑱ **`app.evaluate` 的第一个形参是 Electron 模块对象，自定义入参排第二个**（引导库坑 ⑩）。
@@ -1616,6 +1925,39 @@ M7 外发响应形态诊断 / **M7 专家决策基线** / **M7 专家决策闭�
 ㊸ **`cdp:listExports` / `cdp:import` / `cdp:verify` 三个 IPC handler 没有 preload 桥**，
   渲染层调不到（preload 的 `cdp` 段只有 `export` 与 `pickResultFile`）。
   要读导出台账只能读库。回包导入走的是**另一条**已桥接的路 `task:receiveOfflineResult`。
+
+㊹ **`app.evaluate` 的探针会插进主进程正在跑的那条查询里**：登录后驾驶舱立刻发一串 IPC，
+  探针撞上去报 better-sqlite3 的「This database connection is busy executing a query」，
+  栈顶在别人的 `rowFactory` 上。**不是探针 SQL 有问题**。做法是登录后先静置 8 秒，
+  再对这一条错误串带重试（本轮五个脚本都这么写，一次都没再撞）。
+㊺ **`app.evaluate(fn, arg)` 的第二个参数必须真的传**（坑 ⑱ 的姊妹形态）。
+  漏传时 `arg` 是 undefined，前面几条 SQL 只是查不到行（看着像"库里没有"），
+  一直要到某个会校验参数的服务层调用才炸出「process_code 不合法」。**中间那段是假阴。**
+㊻ **`EvidenceDrawer.buildEvidenceModel` 是 `(rows, traceBack, traceForward)` 三位置参数的纯函数**，
+  不是 `({entityType, entityId})`。传对象进去 `rows.length` 恒 undefined ⇒
+  第一行 `if (!rows || !rows.length)` 直接返回 `{empty:true, roots:[], …}`——**无论库里有没有血缘**。
+  2026-09-18 的 T9 与本轮 C3 第一版都栽在这。要查血缘得照抄产品 `open()` 的顺序：
+  `ofEntity` → `traceBack(rows[last].id)` / `traceForward` → 三参数装配。
+㊼ **`verifyChain` 这类"校验"IPC 有两层 ok**：外层 `res.ok` 是**调用成功**，
+  结论在 `res.data.ok`。断外层等于断"调得动"——本轮 C2 就这么把一条断裂的审计链判成了 ✅。
+  凡是名字里带 verify/check/validate 的 IPC，判据一律写内层。
+㊽ **`dialog.showSaveDialog` 的桩是全局的，不随调用方切换**。C8 给协作包打的桩没换，
+  C6 的备份就被导向了那个已存在的 `.cgxpack`，产品如实报「目标备份三件套已有文件；已拒绝覆盖」——
+  **看着像产品缺陷，其实是取证脚本的锅**。每换一个导出目标就重打一次桩。
+㊾ **几组容易对错的表名**（本轮各踩一次）：图谱是 `cp_graph_nodes` / `cp_graph_edges`（不是 `graph_nodes`）；
+  协作台账是 `collab_exchange_log`（单数，不是 `logs`）；审计哈希列是 `entry_hash`（不是 `record_hash`）；
+  `ml_model_registry` 只有 `model_version`、**没有 `model_name`**。
+  ⚠ 查错表名时若 catch 成对象再取 `.v`，会得到 undefined，
+  于是 `undefined === undefined` **恒真**——C7 的"数据完整"判据就这么假绿过一次。
+㊿ **合规报告的 outbound 数的是 `outbound_security_audits`，不是 `external_call_audits`**（两张表，
+  本机分别是 8 行与 3 行）。拿错表去对"导出内容与库一致"会得出假的不一致。
+(51) **`data_lineage_records` 没有 `data_origin` 列**，铁律「造数据当场标来源」在这张表上落不下去。
+  替代做法：`source_system` 写取证标记 + `verification_status='UNVERIFIED'` + `batch_id` 留 NULL
+  （后两条让它进不了任何已核验标签计数），造完即删并回读归零。
+  另：`acquisition_source='MANUAL'` 的行有 CHECK，必须同时给 `verified_by` / `verified_at` / `verification_note`。
+(52) **数「英文页里的中文」必须先分开数据与 UI 文案**。批次名、模板名、工艺名、授权方名
+  本就不该翻译，混在一起统计会把 365 个中文字符全报成漏译。判真漏译的办法是
+  拿那几个串去 `en.js` 里查——**查不到 key** 才是漏译（而且多半是 J67 那个形态）。
 
 ### J59 / J60 收口实测（2026-09-19 凌晨，装机态真机）
 

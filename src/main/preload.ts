@@ -119,6 +119,8 @@ contextBridge.exposeInMainWorld('api', {
     restoreArchived: (taskId: number) => ipcRenderer.invoke('task:restoreArchived', taskId),
     listSoftArchived: (params?: unknown) => ipcRenderer.invoke('task:listSoftArchived', params),
     deleteWithCascade: (taskId: number, capabilityToken: string) => ipcRenderer.invoke('task:deleteWithCascade', taskId, capabilityToken),
+    /** V6.7 J76：彻底删除前的连带范围预检（只读）。 */
+    previewDeleteImpact: (taskId: number) => ipcRenderer.invoke('task:previewDeleteImpact', { task_id: taskId }),
     receiveOfflineResult: (taskId: number, jsonTexts: string | string[], operatorName: string) => ipcRenderer.invoke('task:receiveOfflineResult', taskId, jsonTexts, operatorName),
     saveLocalNotes: (taskId: number, notes: string, noteType?: string) => ipcRenderer.invoke('task:saveLocalNotes', taskId, notes, noteType),
   },
@@ -765,7 +767,11 @@ contextBridge.exposeInMainWorld('api', {
     // V6.7 J40：门槛只能**先**声明再冻结——此前这张配置表全仓库只有 seed-factory 写过，
     // 真实客户环境里资格评估永远停在「缺少服务端冻结 ML readiness 配置」。
     freezeThresholds: (input: unknown) => ipcRenderer.invoke('modelQualification:freezeThresholds', input),
-    activeThresholds: (modelId: number) => ipcRenderer.invoke('modelQualification:activeThresholds', { modelId }),
+    // V6.7 J69：该模型声明的训练目标，供冻结表单预填 target_fields。
+    declaredTargets: (modelId: number) => ipcRenderer.invoke('modelQualification:declaredTargets', { modelId }),
+    // V6.7 J69：capability 可选，默认 model_qualification。
+    activeThresholds: (modelId: number, capability?: string) =>
+      ipcRenderer.invoke('modelQualification:activeThresholds', capability ? { modelId, capability } : { modelId }),
     // V6.7 J53：资格进度（每目标标签缺口 + 当前 OOD 率 vs 门槛）。
     readinessProgress: (modelId: number) => ipcRenderer.invoke('modelQualification:readinessProgress', { modelId }),
   },

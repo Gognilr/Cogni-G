@@ -28,6 +28,26 @@
  * ⑧ **进系统设置要过管理员密码门**：入口是右上角齿轮（不在左侧 nav-item 里，gotoPage 走不到），
  *    点完 switchPage 还会弹应用内密码框，不输密码 activePage 根本不动，且界面上毫无报错——
  *    看起来像"点了没反应"。用 gotoSettings() 一步到位。
+ *
+ * ── 2026-09-19 阶段 8 新增（备份页 / 首启 / 退出码）─────────────────────────
+ * ⑨ **同一段文案既是 Tab 又是动作按钮**：备份页「创建备份」「恢复备份」各有 2 个同名按钮
+ *    （子 Tab + 动作）。按 `:has-text()` 点会点中 Tab，全流程空转且**一条 toast 都没有**，
+ *    看起来像功能坏了。一律按 `[data-action="bk.createBackup"]` 这类 action 属性定位，
+ *    并把"同名按钮数"写进判据现场，免得下次又当成产品缺陷。
+ * ⑩ **`#restorePwd` 在一个默认折叠的 `<details>` 里**（summary 是「该备份使用了不同的密码？
+ *    点此手动输入」）。直接 fill 会一直报"元素不可见"，**别据此以为 Tab 没切过去**——
+ *    我拿"密码框可见"当切 Tab 的循环条件，白点了 11 次。先 `details.open = true` 再 fill。
+ * ⑪ **确认框的按钮文案是「确认」不是「确定」**，action 是 `app.executeConfirm`。
+ * ⑫ **开户完成后会弹一次「首次使用向导」**（`<dialog id="globalModal">`），它**拦住整个界面**
+ *    直到关闭——齿轮点不动、报错是 "intercepts pointer events"。真空机器取证必须先关它。
+ * ⑬ **退出码别信管道**：`node x.js | tail` 之后 `echo $?` 拿到的是 `tail` 的码，
+ *    一次 `失败=2` 的运行会被记成 `EXIT=0`。一律 `node x.js > log 2>&1; echo $? > f` 再回读。
+ * ⑭ **robocopy 的成功码不是 0**：`<8` 均为成功（1 = 有文件被复制，3 = 有复制有多余项，
+ *    0 反而是"什么都没拷"）。拿 `-eq 0` 判成败会把正常备份判成失败。
+ * ⑮ **.ps1 脚本文件在 Windows PowerShell 5.1 下按 ANSI 读**：不带 BOM 的 UTF-8 中文会整片乱码
+ *    并报一堆语法错。内联 `-Command` 没这个问题。取证脚本统一用 Node 写，少一种语言少一类坑。
+ * ⑯ **`Get-Process -Name 'python*'` 会把无关进程算成侧车**（本机有 Hermes agent 的 python），
+ *    差点把一次 `EPERM` 归因成"侧车没随主程序退出"。查侧车按 `ml_server` 精确名。
  */
 
 const { _electron } = require('playwright');

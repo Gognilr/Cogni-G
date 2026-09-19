@@ -5,6 +5,7 @@ import { getDatabase } from '../main/database';
 import {
   CAPABILITY_GATE_CONTRACT_VERSION,
   CAPABILITY_GATE_DEFINITIONS,
+  productionDimensionsOf,
   CapabilityKey,
   CapabilityMetric,
 } from './capability-gate-contract';
@@ -134,16 +135,29 @@ function normalizeThresholds(raw: unknown, request: MlReadinessRequest): MlReadi
   };
   if (!normalized.version || normalized.process_code !== request.process_code || normalized.capability !== request.capability) return null;
   if (request.model_registry_id != null && normalized.model_registry_id !== request.model_registry_id) return null;
+  // 所有能力共有的五维：缺一即 fail-closed。
   if (!normalized.model_schema_version
     || normalized.min_effective_samples <= 0
     || normalized.min_independent_batches <= 0
     || normalized.min_time_span_days <= 0
     || normalized.min_raw_material_domains <= 0
-    || normalized.min_operating_domains <= 0
-    || normalized.min_verified_labels_per_target <= 0
-    || normalized.target_fields.length === 0
-    || normalized.max_ood_rate < 0
-    || normalized.max_ood_rate > 1) return null;
+    || normalized.min_operating_domains <= 0) return null;
+  // V6.7 J69：逐目标标签与 OOD 两维**按能力声明**要求，而不是一律强求。
+  // 以前一律强求 ⇒ 冻结入口只能服务 model_qualification，另外 7 项永远配不出合法门槛。
+  // ⚠ 这不是放宽：声明要这一维的能力，判定一字未改；不要这一维的能力，
+  //   其阈值必须**缺省或为空**，写了半个值一样 fail-closed（下面显式拒绝）。
+  const dimensions = productionDimensionsOf(request.capability);
+  if (!dimensions) return null;
+  if (dimensions.perTargetLabels) {
+    if (normalized.min_verified_labels_per_target <= 0 || normalized.target_fields.length === 0) return null;
+  } else if (normalized.target_fields.length > 0 || normalized.min_verified_labels_per_target > 0) {
+    return null; // 不要这一维却写了值：契约与配置不一致，宁可 fail-closed
+  }
+  if (dimensions.oodRate) {
+    if (normalized.max_ood_rate < 0 || normalized.max_ood_rate > 1) return null;
+  } else if (normalized.max_ood_rate >= 0) {
+    return null; // 同上：不要 OOD 维却冻了 OOD 上限
+  }
   return normalized;
 }
 
@@ -416,8 +430,15 @@ export function evaluateMlReadiness(
   if (!runnable) actions.push(nextAction('REACH_RUNNABLE_MINIMUM', definition.gotoPage, definition.nextAction));
   let productionReady = false;
   if (!thresholds) {
+    // V6.7 J63 曾在这里分出过 `PRODUCTION_THRESHOLD_ENTRY_UNAVAILABLE`——因为当时
+    // 8 项里只有 model_qualification 有冻结入口，把另外 7 项报成"管理员还没配"
+    // 等于把用户指向一个不存在的按钮。**J69 已经给 8 项全部接上入口**，
+    // 那条分支随之成为死码，故删除：现在"缺门槛"只有一种含义——**还没冻**。
+    // ⚠ 若将来又出现"契约要求配、产品没地方配"的能力，正确做法是补入口，
+    //   不是把这条分型加回来当遮羞布。`TC67-J69-CAPABILITY-FREEZE-COVERAGE` 看着这件事。
     addBlocker(blockers, 'PRODUCTION_THRESHOLD_CONFIGURATION_MISSING');
-    actions.push(nextAction('CONFIGURE_PRODUCTION_THRESHOLD', 'page-ml-monitor', '配置并冻结当前工艺与能力的生产证据门'));
+    actions.push(nextAction('CONFIGURE_PRODUCTION_THRESHOLD', definition.gotoPage,
+      `在「模型治理 → 预声明门槛」里冻结「${definition.label}」的生产证据门`));
   } else {
     let gateFailed = false;
     const check = (ok: boolean, code: string, label: string): void => {
@@ -436,12 +457,17 @@ export function evaluateMlReadiness(
       check((gathered.verified_labels_by_target[target] || 0) >= thresholds.min_verified_labels_per_target,
         'VERIFIED_LABEL_COUNT_INSUFFICIENT', `补齐目标 ${target} 的已核验标签`);
     }
-    if (gathered.observed_ood_rate === null) {
-      gateFailed = true;
-      addBlocker(blockers, 'OOD_EVIDENCE_MISSING');
-      actions.push(nextAction('OOD_EVIDENCE_MISSING', 'page-ml-monitor', '执行并冻结 OOD 验证'));
-    } else {
-      check(gathered.observed_ood_rate <= thresholds.max_ood_rate, 'OOD_RATE_EXCEEDED', '扩充域覆盖或重新训练以降低 OOD');
+    // V6.7 J69：OOD 只对声明了这一维的能力校验。对 dag / corpus_export 之流，
+    // "模型 OOD 率"没有语义，强求它只会把它们永久钉在 OOD_EVIDENCE_MISSING 上。
+    const oodRequired = productionDimensionsOf(request.capability)?.oodRate === true;
+    if (oodRequired) {
+      if (gathered.observed_ood_rate === null) {
+        gateFailed = true;
+        addBlocker(blockers, 'OOD_EVIDENCE_MISSING');
+        actions.push(nextAction('OOD_EVIDENCE_MISSING', 'page-ml-monitor', '执行并冻结 OOD 验证'));
+      } else {
+        check(gathered.observed_ood_rate <= thresholds.max_ood_rate, 'OOD_RATE_EXCEEDED', '扩充域覆盖或重新训练以降低 OOD');
+      }
     }
     productionReady = runnable && !gateFailed;
   }

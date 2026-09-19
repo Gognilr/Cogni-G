@@ -127,11 +127,16 @@ async function main() {
     for (const [id, thresholdsJson] of originalThresholds) db.prepare('UPDATE ml_readiness_configuration SET thresholds_json=? WHERE id=?').run(thresholdsJson, id);
 
     // S8 第二个反例：删除配置，必须 fail-closed 到 PRODUCTION_THRESHOLD_CONFIGURATION_MISSING。
+    // ⚠ V6.7 J69：8 项**全部**都有产品冻结入口了，所以"缺门槛"只有一种含义——还没冻。
+    //   逐项断言（而不是 `every(...some(...))`）：哪一项没 fail-closed 要能当场点名。
     db.prepare('DELETE FROM ml_readiness_configuration WHERE process_code=? AND model_registry_id=?').run(PROCESS_CODE, modelId);
     const missingConfig = mlReadinessService.getAll(PROCESS_CODE, modelId, db);
     assert.ok(missingConfig.every(result => !result.production_ready), '删除配置后不得保留 production_ready');
-    assert.ok(missingConfig.every(result => result.quality_blockers.some(blocker => blocker.code === 'PRODUCTION_THRESHOLD_CONFIGURATION_MISSING')),
-      `删除配置后未 fail-closed: ${JSON.stringify(summarize(missingConfig))}`);
+    assert.ok(missingConfig.length === 8, `能力门应为 8 项，实际 ${missingConfig.length}——候选集形状不对，下面的逐项断言会失去意义`);
+    for (const result of missingConfig) {
+      assert.ok(result.quality_blockers.some(blocker => blocker.code === 'PRODUCTION_THRESHOLD_CONFIGURATION_MISSING'),
+        `${result.capability} 删除配置后未 fail-closed: ${JSON.stringify(result.quality_blockers)}`);
+    }
     const configColumns = ['process_code', 'model_registry_id', 'model_schema_version', 'capability', 'config_version', 'thresholds_json',
       'source_action', 'created_by_user_id', 'created_by_name', 'created_at', 'active', 'pack_id', 'data_origin'];
     const restoreConfig = db.prepare(`INSERT INTO ml_readiness_configuration (${configColumns.join(',')}) VALUES (${configColumns.map(() => '?').join(',')})`);

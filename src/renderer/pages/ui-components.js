@@ -961,20 +961,140 @@
   // 派发器 gwRunAction 本体与 data-gw-action 属性一行未动（读 button.dataset.gwAction，白名单校验）。
   gwRegisterActions({ 'ui.runGwAction': function (el) { window.gwRunAction(el); } });
 
+  // ══ V6.7 J72/J74/J75/J76：失败信封的唯一读取器 ════════════════════════════
+  //
+  // ## 为什么必须只有一个
+  //
+  // 阶段 8 实测，「恢复备份」失败时 toast 是「**恢复失败：**」后面**空白**。
+  // 真因不在文案，在**信封形状**：`backup:restore` 这一条通道上同时存在两种返回体——
+  // 前置闸返回 `ipcErr` 的 `{ok:false, errorMsg}`，服务层返回 `{success, error}`，
+  // 而渲染层只认后者，于是 `result.error || ''` 把一句写得很好的
+  // 「未设置统一备份密码，请先设置备份密码或手动输入该备份的密码」降级成了空串。
+  //
+  // 形状是**主进程**决定的，渲染层无从知道这次会收到哪一种。所以"让每个调用方
+  // 各自兼容两种形状"从来不是解法——那正是造成 J72 的做法：全仓库 23 处直接读
+  // `.success`、240 处走 `gwApiErr`，同一条通道两种读法并存，且没有任何门守着。
+  //
+  // 收口是两层：主进程侧同通道单一信封（见 `ipc-failure-reason.ts`），
+  // 渲染层这一个读取器兜住剩下的一切——包括 `invoke` 直接抛出的 `Error`。
+  //
+  // ## 机器原文一律不得独占提示
+  //
+  // J76 的 toast 原文是
+  //   `删除失败：Error invoking remote method 'task:deleteWithCascade': SqliteError: FOREIGN KEY constraint failed`
+  // 所以这里对"机器形态"的内容做**形态识别**（不是匹配某个具体错误串——那样换个错误就失守），
+  // 识别到就降级成「人话（技术细节：…）」，绝不让它当整条提示。
+
+  /** `invoke` 抛出的 Error 会把通道名包在前面，先剥掉再看内容。 */
+  var _GW_INVOKE_PREFIX = /^Error invoking remote method '[^']*':\s*/;
+
+  /** 机器形态：异常类名前缀、errno 前缀、纯大写代号、栈帧。守形态，不守具体字符串。 */
+  var _GW_MACHINE_SHAPES = [
+    /^[A-Za-z_$][\w$]*Error\b\s*:/,        // SqliteError: / TypeError: …
+    /^E[A-Z]{2,}\s*:/,                     // EPERM: / ENOENT: …
+    /^[A-Z][A-Z0-9_]{4,}$/,                // 裸原因码整条上屏
+    /\n\s*at\s+/,                          // 调用栈
+    /\bSQLITE_[A-Z_]+\b/,
+  ];
+
+  function _gwLooksMachine(text) {
+    var s = String(text == null ? '' : text).trim();
+    if (!s) return false;
+    for (var i = 0; i < _GW_MACHINE_SHAPES.length; i++) {
+      if (_GW_MACHINE_SHAPES[i].test(s)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * gwFailure(subject, fallback) → { code, label, reason, nextStep, text, canceled }
+   *
+   * `subject` 可以是：`{ok:false,…}` 信封、旧式 `{success:false,error}`、
+   * `invoke` 抛出的 `Error`、或一个字符串。成功信封返回 `text = fallback`。
+   */
+  function gwFailure(subject, fallback) {
+    var fb = fallback || (typeof window.t === 'function' ? window.t('未知错误') : '未知错误');
+    var code = '';
+    var raw = '';
+    var canceled = false;
+
+    if (subject instanceof Error) {
+      raw = String(subject.message || '').replace(_GW_INVOKE_PREFIX, '');
+      code = subject.reasonCode || subject.errorCode || '';
+    } else if (subject && typeof subject === 'object') {
+      if (subject.ok === true) {
+        // 成功信封：`data.canceled` 是"用户自己取消"，调用方通常应当静默返回。
+        canceled = !!(subject.data && subject.data.canceled);
+        return { code: '', label: '', reason: '', nextStep: '', text: fb, canceled: canceled };
+      }
+      if (subject.ok === false) {
+        code = subject.messageCode || subject.errorCode || '';
+        raw = subject.errorMsg || subject.error || '';
+      } else if (subject.success === false || 'error' in subject) {
+        // 旧式服务层形状。**不再直接读 `.error` 就算了**——J72 的病就是
+        // 另一半信封被当成"没有原因"，这里必须两种都认。
+        code = subject.reasonCode || subject.errorCode || '';
+        raw = subject.error || subject.errorMsg || '';
+        canceled = !!subject.canceled;
+      } else {
+        return { code: '', label: '', reason: '', nextStep: '', text: fb, canceled: false };
+      }
+    } else if (typeof subject === 'string') {
+      raw = subject.replace(_GW_INVOKE_PREFIX, '');
+    } else {
+      return { code: '', label: '', reason: '', nextStep: '', text: fb, canceled: false };
+    }
+
+    raw = String(raw == null ? '' : raw).replace(_GW_INVOKE_PREFIX, '').trim();
+    if (code === 'USER_CANCELED') canceled = true;
+
+    var human = { label: '', nextStep: '', known: false };
+    if (code && window.HumanLabels && typeof window.HumanLabels.failure === 'function') {
+      human = window.HumanLabels.failure(code);
+    }
+    // 服务层给的中文原因通常已经是人话，优先用它；没有才退到原因码的登记名。
+    var reason = raw && !_gwLooksMachine(raw) ? raw : '';
+    if (!reason && human.label) reason = human.label;
+    if (!reason && code && typeof window.t === 'function') {
+      var translated = window.t(code);
+      if (translated && translated !== code) reason = translated;
+    }
+
+    var detail = (raw && _gwLooksMachine(raw)) ? raw : '';
+
+    var parts = [];
+    if (reason) {
+      parts.push(reason);
+    } else {
+      // 走到这里说明**只有机器原文**。给用户的那句话仍然必须是人话——
+      // ⚠ 机器原文不进 toast，一个字都不进。它是诊断证据，去控制台/日志，
+      //   不是给正在删任务的人读的。「禁止把异常 message 原文送进 toast」就是这一条。
+      parts.push(human.label || (typeof window.t === 'function'
+        ? window.t('操作未完成，系统返回的是技术错误信息，详情见运行日志')
+        : '操作未完成，系统返回的是技术错误信息，详情见运行日志'));
+    }
+    if (human.nextStep) parts.push(human.nextStep);
+
+    // 诊断不销毁——J72 的病恰恰是"原因被整条丢掉"。原文留在返回对象里并打进控制台。
+    if (detail && typeof console !== 'undefined' && console.warn) {
+      console.warn('[gwFailure] 未能人语化的原始错误：' + detail + (code ? ' (code=' + code + ')' : ''));
+    }
+
+    return {
+      code: code, label: human.label, reason: reason, nextStep: human.nextStep,
+      detail: detail, text: parts.join(' '), canceled: canceled,
+    };
+  }
+  window.gwFailure = gwFailure;
+
   /**
    * gwApiErr(res, fallback) → string
    * 从 IPC 返回体中提取错误消息；等价于 _doeErr / _hzErr / _scaleupErr。
+   * ⚠ 现在只是 `gwFailure` 的字符串外壳——240 个既有调用点一字不改地拿到
+   * 「人话 + 下一步」，而不是各自再补一遍兼容逻辑。
    */
   function gwApiErr(res, fallback) {
-    if (res && typeof res === 'object' && res.ok === false) {
-      var code = res.messageCode || res.errorCode;
-      if (code && typeof window.t === 'function') {
-        var translated = window.t(code);
-        if (translated !== code) return translated;
-      }
-      return res.errorMsg || res.error || code || fallback;
-    }
-    return fallback;
+    return gwFailure(res, fallback).text;
   }
   window.gwApiErr = gwApiErr;
 

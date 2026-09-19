@@ -3,7 +3,7 @@ import { makeLogger } from '../main/logger';
 const log = makeLogger('Svc/builder');
 import { TaskDetail, TaskContextPackage, ProcessMetricValue, StageResultValue, ProductMetricValue } from '../shared/types';
 import { TaskType } from '../shared/enums';
-import { getDatabase } from '../main/database';
+import { getDatabase, appendChainedAuditRow } from '../main/database';
 import { getActiveMode, RuntimeModeViolationError } from './runtime-mode-service';
 import type {
   AcquisitionSource, QualityGrade, TransformationStep, ValueKind, VerificationStatus,
@@ -255,10 +255,14 @@ function loadLatestProvenanceByField(
 /** 生产模式缺来源阻断时的审计留痕（失败不阻断抛错本身）。 */
 function auditProvenanceBlocked(d: Database.Database, missing: string[]): void {
   try {
-    d.prepare(`
-      INSERT INTO audit_logs (action_code, action_target_type, action_target_id, operator_name, detail_json, created_at)
-      VALUES ('PRODUCTION_PROVENANCE_MISSING_BLOCKED', 'system', 0, '系统', ?, datetime('now'))
-    `).run(JSON.stringify({ rule: 'B-03', missing_fields: missing.slice(0, 100), missing_count: missing.length }));
+    // V6.7 J65：走唯一入口，落地即封链。此前是裸 INSERT 不带链字段，
+    // 留下的 NULL 行会让下一次审计写入从创世锚重新分叉。
+    appendChainedAuditRow(d, {
+      action_code: 'PRODUCTION_PROVENANCE_MISSING_BLOCKED',
+      action_target_type: 'system',
+      operator_name: '系统',
+      detail_json: JSON.stringify({ rule: 'B-03', missing_fields: missing.slice(0, 100), missing_count: missing.length }),
+    });
   } catch (e) {
     log.warn(`[B3] 阻断审计写入失败:: ${e}`);
   }

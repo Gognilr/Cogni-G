@@ -180,7 +180,11 @@ function readinessState(cards) {
   return cards.texts.map(text => ({
     productionReady: text.includes('生产证据已就绪'),
     technicalOnly: text.includes('仅技术可运行'),
+    // ⚠ V6.7 J69：8 项能力**全部**都有产品冻结入口了，"缺门槛"只有一种原因码。
+    //   （J63 期间曾短暂分出过 `PRODUCTION_THRESHOLD_ENTRY_UNAVAILABLE`，
+    //     那是为"压根没有配的地方"准备的；入口补齐后它成了死码并已删除。）
     missingConfig: text.includes('PRODUCTION_THRESHOLD_CONFIGURATION_MISSING'),
+    wrongMissingConfigCode: text.includes('PRODUCTION_THRESHOLD_ENTRY_UNAVAILABLE'),
     noActiveModel: text.includes('尚无已发布模型'),
     registryError: text.includes('模型登记读取失败'),
   }));
@@ -284,6 +288,8 @@ async function runRedR8(artifactDir) {
       `R8 红态应三张卡均仅技术可运行：${JSON.stringify(states)}`);
     assert.strictEqual(states.filter(row => row.missingConfig).length, 3,
       `R8 红态应三张卡均显示配置缺失码：${JSON.stringify(states)}`);
+    assert.strictEqual(states.filter(row => row.wrongMissingConfigCode).length, 0,
+      `R8 已删除的 ENTRY_UNAVAILABLE 原因码不得复活（J69 之后 8 项全部有冻结入口）：${JSON.stringify(states)}`);
     console.log(JSON.stringify({ gate: 'TC65-READINESS-REACH', result: 'RED', states }));
   } finally {
     await app.close();

@@ -69,7 +69,13 @@ app.whenReady().then(() => {
     assert(result.time_span_days >= 4, 'TC61-MLREADY-005: time coverage must be derived from evidence timestamps');
     assert.strictEqual(result.runnable, true, 'TC61-MLREADY-006: M1 runnable threshold must be reused');
     assert.strictEqual(result.production_ready, false, 'TC61-MLREADY-006: runnable must not imply production readiness');
-    assert(result.quality_blockers.some(item => item.code === 'PRODUCTION_THRESHOLD_CONFIGURATION_MISSING'));
+    // V6.7 J63 曾在这里分出过 `PRODUCTION_THRESHOLD_ENTRY_UNAVAILABLE`——当时 8 项里
+    // 只有 model_qualification 有冻结入口，把另外 7 项报成"管理员还没配"会把用户指向
+    // 一个不存在的按钮。**J69 已给 8 项全部接上入口**，那条分型随之成为死码并已删除：
+    // 现在"缺门槛"只有一种含义——还没冻。判据因此回到原样（它本来就是对的）。
+    assert(result.quality_blockers.some(item => item.code === 'PRODUCTION_THRESHOLD_CONFIGURATION_MISSING'),
+      'TC61-MLREADY-006: 缺冻结门槛必须 fail-closed 到 PRODUCTION_THRESHOLD_CONFIGURATION_MISSING，实际='
+      + JSON.stringify(result.quality_blockers));
     assert.match(result.evidence_snapshot_id || '', /^m3:[a-f0-9]{64}$/, 'TC61-MLREADY-006: evidence snapshot must be deterministic and reviewable');
     assert(result.next_actions.some(item => item.code === 'CONFIGURE_PRODUCTION_THRESHOLD'));
 

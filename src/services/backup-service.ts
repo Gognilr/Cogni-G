@@ -25,6 +25,7 @@ import {
   SignedBackupManifest,
 } from './backup-trust-service';
 import { getMlModelsDir as getMlModelsDirPath } from '../main/ml-paths';
+import { ReasonedError, classifyFailure } from '../main/ipc-failure-reason';
 
 const BACKUP_PASSWORD_SETTING_KEY = 'backup_password_enc';
 const ALGORITHM = 'aes-256-gcm';
@@ -125,12 +126,50 @@ function pathEntryExists(target: string): boolean {
   }
 }
 
+/**
+ * V6.7 J75：`ml/models` 被别的进程按住时 `renameSync` 抛 `EPERM`，
+ * 实测**偶发，复跑即 `COMMITTED`**——也就是说这是一个短暂占用，本来就该自己重试，
+ * 而不是把 `EPERM: operation not permitted, rename …` 原样丢给使用者。
+ *
+ * ⚠ 判定只认 Node 挂在错误对象上的 `err.code`（结构化属性），不按 message 文本猜。
+ * ⚠ 重试是**幂等**的：`rename` 要么发生要么没发生，没有"做了一半"的中间态。
+ */
+const RENAME_RETRY_DELAYS_MS = [150, 300, 600];
+
+function sleepSync(ms: number): void {
+  // 主进程此处本来就是同步流程（数据库已关闭、资产正在换位），不能让出事件循环。
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function renameWithRetry(source: string, target: string): void {
+  let attempt = 0;
+  for (;;) {
+    try {
+      fs.renameSync(source, target);
+      return;
+    } catch (error) {
+      const code = (error as { code?: unknown }).code;
+      const locked = typeof code === 'string' && (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY' || code === 'ENOTEMPTY');
+      if (!locked || attempt >= RENAME_RETRY_DELAYS_MS.length) {
+        if (!locked) throw error;
+        throw new ReasonedError(
+          'ASSET_LOCKED',
+          `「${path.basename(source)}」正被其他程序占用，重试 ${RENAME_RETRY_DELAYS_MS.length} 次后仍无法替换`,
+          { errno: code, source, target, attempts: attempt + 1 },
+        );
+      }
+      sleepSync(RENAME_RETRY_DELAYS_MS[attempt]);
+      attempt += 1;
+    }
+  }
+}
+
 function movePathAndSidecars(source: string, target: string, recursive: boolean): void {
-  fs.renameSync(source, target);
+  renameWithRetry(source, target);
   if (recursive) return;
   for (const suffix of ['-wal', '-shm']) {
     const sourceSidecar = `${source}${suffix}`;
-    if (fs.existsSync(sourceSidecar)) fs.renameSync(sourceSidecar, `${target}${suffix}`);
+    if (fs.existsSync(sourceSidecar)) renameWithRetry(sourceSidecar, `${target}${suffix}`);
   }
 }
 
@@ -242,9 +281,24 @@ interface RestoreAssetStatus {
   error?: string;
 }
 
+/**
+ * ⚠ V6.7 J74：`error` 里**只放原因，不放措辞前缀**。
+ *
+ * 原实现返回的是 `恢复失败: ${message}`，而渲染层又拼一次 `t('恢复失败：')`，
+ * 于是用户看到「恢复失败：恢复失败: …」。前缀属于展示层——同一句原因在 toast、
+ * 在日志、在审计里该配什么措辞是各自的事，服务层不替它们决定。
+ * 这样双前缀在结构上就不可能再出现，而不是靠"记得别重复拼"。
+ *
+ * `reasonCode` 是机器可判定的码，渲染层据它查人话表并给出下一步入口（J72）。
+ */
 type RestoreResult = {
   success: boolean;
+  /** 失败原因**正文**，不含「恢复失败：」这类前缀。 */
   error?: string;
+  /** 失败原因码；成功时省略。 */
+  reasonCode?: string;
+  /** 用户取消文件对话框——不是失败，渲染层应当静默返回。 */
+  canceled?: boolean;
   state: RestorePhase;
   assets: Record<RestoreAssetKey, RestoreAssetStatus>;
 };
@@ -1065,10 +1119,10 @@ export class BackupService {
   async restoreBackup(password: string, actorName: string): Promise<RestoreResult> {
     const assets = this.newRestoreAssets();
     let state: RestorePhase = 'INIT';
-    if (!password) return { success: false, error: '请输入备份密码', state, assets };
+    if (!password) return { success: false, reasonCode: 'BACKUP_PASSWORD_REQUIRED', error: '未提供备份密码', state, assets };
     try {
       const win = BrowserWindow.getFocusedWindow();
-      if (!win) return { success: false, error: '无法获取活动窗口', state, assets };
+      if (!win) return { success: false, reasonCode: 'NO_ACTIVE_WINDOW', error: '无法获取活动窗口', state, assets };
       const result = await dialog.showOpenDialog(win, {
         title: '选择加密备份文件',
         filters: [
@@ -1077,10 +1131,13 @@ export class BackupService {
         ],
         properties: ['openFile'],
       });
-      if (result.canceled || result.filePaths.length === 0) return { success: false, error: '用户取消了恢复操作', state, assets };
+      // ⚠ V6.7 J72 顺带修：这里原本也返回 `{success:false}`，而渲染层判的是 `result.canceled`
+      // ——那个字段从来不存在，于是**用户按下"取消"会看到一条红色的「恢复失败」**。
+      // 取消不是失败，显式标出来。
+      if (result.canceled || result.filePaths.length === 0) return { success: false, canceled: true, reasonCode: 'USER_CANCELED', error: '用户取消了恢复操作', state, assets };
 
       if (fs.existsSync(this.restoreJournalPath())) {
-        return { success: false, error: '发现未完成的恢复 journal；请重启应用完成整组回滚后再恢复', state: 'FAILED', assets };
+        return { success: false, reasonCode: 'RESTORE_JOURNAL_PENDING', error: '发现未完成的恢复记录；请重启应用完成整组回滚后再恢复', state: 'FAILED', assets };
       }
 
       const backupPath = result.filePaths[0];
@@ -1201,7 +1258,10 @@ export class BackupService {
         catch (e) { log.warn(`[backup] 已提交恢复的清理延后到下次启动: ${(e as Error).message}`); }
         return { success: true, state, assets };
       } catch (error) {
-        const message = (error as Error).message;
+        // J72/J74/J75：分型只认结构化证据（ReasonedError 自带的码、Node 的 errno），
+        // 不按 message 文本猜；`reasonText` 是**原因正文**，不带「恢复失败」这类前缀。
+        const { reasonCode, reasonText } = classifyFailure(error);
+        const message = reasonText || (error as Error).message;
         state = 'FAILED';
         for (const key of Object.keys(assets) as RestoreAssetKey[]) {
           if (!assets[key].error) assets[key].error = message;
@@ -1218,15 +1278,27 @@ export class BackupService {
             }
             try { initDatabase(dbPath); getArchiveDatabase(); } catch (e) { log.error(`[backup] 回滚后重连失败: ${e}`); }
           } catch (rollbackError) {
-            return { success: false, error: `恢复失败且整组回滚未完成，journal 已保留供重启重试: ${message}; ${(rollbackError as Error).message}`, state: 'FAILED', assets };
+            return {
+              success: false,
+              reasonCode: 'RESTORE_ROLLBACK_INCOMPLETE',
+              error: `${message}；且整组回滚未完成，恢复记录已保留，请重启应用完成回滚后再试（回滚错误：${(rollbackError as Error).message}）`,
+              state: 'FAILED', assets,
+            };
           }
         } else {
           cleanupStage();
         }
-        return { success: false, error: state === 'ROLLED_BACK' ? `恢复失败，已回滚整套资产: ${message}` : `恢复失败: ${message}`, state, assets };
+        return {
+          success: false,
+          reasonCode,
+          // 回滚成功是**好消息**，要说出来（数据没动），但它是原因正文的一部分，不是措辞前缀。
+          error: state === 'ROLLED_BACK' ? `${message}。已整组回滚，本机数据未发生变更` : message,
+          state, assets,
+        };
       }
     } catch (err) {
-      return { success: false, error: `恢复失败: ${(err as Error).message}`, state, assets };
+      const { reasonCode, reasonText } = classifyFailure(err);
+      return { success: false, reasonCode, error: reasonText || (err as Error).message, state, assets };
     }
   }
 

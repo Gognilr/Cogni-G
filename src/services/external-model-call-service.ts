@@ -76,7 +76,12 @@ export type VerificationState = 'complete' | 'degraded' | 'blocked';
 export interface DecisionEvidenceStatus {
   state: VerificationState;
   source_mode: 'online_local' | 'online_cloud' | 'hybrid' | 'offline_import';
-  ml_status: 'passed' | 'failed' | 'skipped' | 'unavailable';
+  /**
+   * V6.7 J68 新增 `abstained`：**模型跑了、证据不足主动拒答**。
+   * 此前它被记成 `failed`（更早还出现过 `unavailable`），于是审计里"模型拒答"与
+   * "模型算错了 / 服务挂了"长得一模一样——看的人只能往 API Key、网络那边排查。
+   */
+  ml_status: 'passed' | 'failed' | 'skipped' | 'unavailable' | 'abstained';
   rule_status: 'passed' | 'violated' | 'failed' | 'skipped';
   verifier_status: 'passed' | 'failed' | 'skipped';
   missing_evidence: string[];
@@ -91,12 +96,22 @@ export interface DecisionEvidenceStatus {
  *    出路是重训或回滚模型，不是重启服务；
  *  · 拒答（V6.7 J52）：模型跑了、证据不足不敢答，与大模型配置/API Key/网络毫无关系。
  *    `MlPredictionAbstainedError` 自带的命中率、缺失列名与待补证据由 `describeMlAbstain` 摊开；
- *    服务本身是好的，所以 `ml_status` 记 `failed` 而不是 `unavailable`（后者会被当成环境抖动）；
+ *    **V6.7 J68：`ml_status` 记 `abstained`**——此前记 `failed`（"模型算错了"）、
+ *    更早还出现过 `unavailable`（"服务挂了"），两者都把一次**正确的保守行为**写成了故障，
+ *    审计里因此分不出"模型拒答"与"模型坏了"；
+ *  · **拒答里带 `OUT_OF_DOMAIN`** 时另有一层含义：这正是 A-01 的 L1 禁令要管的情形
+ *    （生产模式下超出应用域不得产出正式建议）。此前那条禁令挂在"解析 prediction_json 后看
+ *    applicability_domain"的分支上，而侧车判超域时是**直接抛拒答**、根本走不到那里 ⇒
+ *    `PRODUCTION_OOD_RECOMMENDATION_BLOCKED` 从写下那天起一条都没落过。见 J68。
  *  · 其余才是真的不可用/超时。
  */
 function classifyMlFailure(mlErr: unknown): {
   reasonCode: string; message: string;
   mlStatus: DecisionEvidenceStatus['ml_status']; missingEvidence: string[];
+  /** 拒答自带的原因码（只有拒答分支有值）。 */
+  abstainReasonCodes?: string[];
+  /** 拒答原因里含 OUT_OF_DOMAIN —— 触发 A-01 L1 禁令的那一路。 */
+  outOfDomain?: boolean;
 } {
   const msg = (mlErr as Error).message || '未知 ML 异常';
   const isTimeout = /timeout|timed out|超时/i.test(msg) || (mlErr as Error).name === 'AbortError';
@@ -110,11 +125,16 @@ function classifyMlFailure(mlErr: unknown): {
   }
   const evidence = ['ml_prediction', 'first_rule_check', 'global_rule_check'];
   if (isMlPredictionAbstained(mlErr)) {
+    const reasons = Array.isArray((mlErr as { reasonCodes?: unknown }).reasonCodes)
+      ? ((mlErr as { reasonCodes: unknown[] }).reasonCodes).map(String)
+      : [];
     return {
       reasonCode: 'ML_UQ_ABSTAIN',
       message: `${msg}${describeMlAbstain(mlErr)}`,
-      mlStatus: 'failed',
+      mlStatus: 'abstained',
       missingEvidence: evidence,
+      abstainReasonCodes: reasons,
+      outOfDomain: reasons.includes('OUT_OF_DOMAIN'),
     };
   }
   return {
@@ -542,7 +562,28 @@ export class ExternalModelCallService {
           context_json: contextPackage as unknown as Record<string, unknown>,
         });
       } catch (mlErr) {
-        return stopForMissingDecisionEvidence({ state: 'blocked', ruleStatus: 'skipped', ...classifyMlFailure(mlErr) });
+        const classified = classifyMlFailure(mlErr);
+        // V6.7 J68：**拒答里带 OUT_OF_DOMAIN 就是 A-01 的 L1 情形**，必须走同一条禁令、
+        // 落同一条审计。此前 L1 只挂在"解析 prediction_json 后看 applicability_domain"那个分支上，
+        // 而侧车判超域时是直接抛拒答、根本走不到那里 ⇒ 那条禁令一条审计都没落过。
+        if (classified.outOfDomain && !isFormalRecommendationAllowed(['OUT_OF_DOMAIN'])) {
+          auditRepository.writeAuditLog({
+            action_code: 'PRODUCTION_OOD_RECOMMENDATION_BLOCKED',
+            action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+            detail_json: JSON.stringify({
+              request_id: requestId, rule: 'L1', source: 'ml_abstain',
+              abstain_reason_codes: classified.abstainReasonCodes || [],
+            }),
+          });
+          return stopForMissingDecisionEvidence({
+            state: 'blocked', reasonCode: 'OUT_OF_DOMAIN',
+            message: '当前工况超出模型应用域（本地模型已主动拒答），生产模式不产出正式建议；'
+              + '请开展线下 DOE、小试或专家复核。',
+            mlStatus: 'abstained', ruleStatus: 'skipped', missingEvidence: ['in_domain_applicability'],
+          });
+        }
+        const { abstainReasonCodes: _codes, outOfDomain: _ood, ...evidenceStatus } = classified;
+        return stopForMissingDecisionEvidence({ state: 'blocked', ruleStatus: 'skipped', ...evidenceStatus });
       }
 
       let predictions: Array<{ field_code: string; predicted_value: number }>;

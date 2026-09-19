@@ -18,9 +18,15 @@ async function runRuntimeModeA1({
     // 独立库工装：只建运行模式表（不跑整库），用于纯粹的模式语义断言。
     function makeModeDb(file, mode) {
       const d = new SqliteA1(path.join(a1Dir, file));
+      // ⚠ V6.7 J65：这张工装表必须与产品真实 audit_logs **列齐**（含 action_target_uuid）。
+      // 此前少了那一列也能绿，是因为当时的低层审计写入只塞 6 列、恰好绕开它；
+      // 审计写入收口到唯一入口（appendChainedAuditRow，按完整列写并维护哈希链）之后，
+      // 缺列会让写入整体失败，而 writeBootstrapAudit 的 try/catch 会把它咽成一条 warn
+      // ——表现就是"阻断必须留痕: 0 ≤ 0"。工装照着产品 schema 建，才验得着真东西。
       d.exec(`CREATE TABLE IF NOT EXISTS audit_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT, action_code TEXT NOT NULL, action_target_type TEXT NOT NULL,
-        action_target_id INTEGER NOT NULL DEFAULT 0, operator_name TEXT NOT NULL, detail_json TEXT,
+        action_target_id INTEGER NOT NULL DEFAULT 0, action_target_uuid TEXT,
+        operator_name TEXT NOT NULL, detail_json TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now')), prev_hash TEXT, entry_hash TEXT);`);
       d.exec(`CREATE TABLE IF NOT EXISTS system_runtime_profiles (
         id INTEGER PRIMARY KEY,

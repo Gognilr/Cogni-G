@@ -13,6 +13,7 @@ import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../i
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { ipcOk } from '../ipc-result';
+import { guardIpc } from '../ipc-failure-reason';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
 import crypto from 'crypto';
@@ -278,14 +279,32 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     return taskRepository.listSoftArchivedTasks(p);
   });
 
-  ipcMain.handle('task:deleteWithCascade', (_event, taskId: number, capabilityToken?: string) => {
+  /**
+   * V6.7 J76：彻底删除的连带范围预检。**只读**，不改任何行。
+   * 给确认弹层用——在按下按钮之前把「将连带永久删除：N 行预测台账…」摆出来。
+   */
+  ipcMain.handle('task:previewDeleteImpact', (_event, raw: unknown) => guardIpc(() => {
+    const parsed = parseIpcInput(z.object({ task_id: z.number().int().positive() }), raw);
+    if (!parsed.ok) return parsed.result;
+    ctx.assertTaskAccess(parsed.data.task_id);   // P0：operator 仅可预估自己的任务
+    return ipcOk(taskRepository.previewDeleteImpact(parsed.data.task_id));
+  }, '无法预估删除影响'));
+
+  ipcMain.handle('task:deleteWithCascade', (_event, taskId: number, capabilityToken?: string) => guardIpc(() => {
+    // ⚠ V6.7 J76：整段包在 guardIpc 里，是**结构性**修法而不是加个 try。
+    // 原实现里 assertPositiveInt / assertTaskAccess / better-sqlite3 的异常都会直接
+    // 跨过 IPC 边界，渲染层 catch 到的是
+    //   `Error invoking remote method 'task:deleteWithCascade': SqliteError: FOREIGN KEY constraint failed`
+    // 并把它整条当成 toast 文案。只要 handler 从这里出，invoke 就不可能再 reject。
     ctx.assertPositiveInt(taskId, 'taskId');
     ctx.assertTaskAccess(taskId); // P0：operator 仅可删自己的任务
     // T4 Capability 强制验证（B-4：统一守卫）
     const capErr = consumeCapabilityOrErr(capabilityToken, 'task:deleteWithCascade', { targetType: 'analysis_task', targetId: taskId });
     if (capErr) return capErr;
-    return taskRepository.deleteTaskWithCascade(taskId);
-  });
+    const result = taskRepository.deleteTaskWithCascade(taskId);
+    if (!result.success) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, result.error || '任务不存在');
+    return ipcOk({ deleted: true });
+  }, '删除任务失败'));
 
   ipcMain.handle('task:getDetail', async (_event, taskId: number) => {
     ctx.assertTaskAccess(taskId); // P0：operator 仅可读自己的任务详情

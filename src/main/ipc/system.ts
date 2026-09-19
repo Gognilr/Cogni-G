@@ -14,7 +14,8 @@ import { taskRepository } from '../../repositories/task-repository';
 import { processRepository } from '../../repositories/process-repository';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcErr, IPC_ERROR_CODES } from '../ipc-result';
-import { ipcOk } from '../ipc-result';
+import { ipcOk, type IpcErrResult } from '../ipc-result';
+import { guardIpc } from '../ipc-failure-reason';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
 import { getDatabase } from '../database';
@@ -274,8 +275,24 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '调用过于频繁，请稍后再试（每分钟最多 30 次）');
     }
     const effectivePwd = (password && password.length > 0) ? password : (backupService.getStoredPassword() || '');
-    if (!effectivePwd) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, '未设置统一备份密码，请先设置备份密码或手动输入该备份的密码');
-    return backupService.restoreBackup(effectivePwd, actor.name);
+    // ⚠ V6.7 J72：这句话本身写得很好，问题是它此前被整条丢掉——前置闸返回 `ipcErr` 的
+    // `{ok:false, errorMsg}`，而服务层返回 `{success, error}`，渲染层只认后者，
+    // 于是 `result.error || ''` 把它降级成空串，用户看到「恢复失败：」后面**空白**。
+    if (!effectivePwd) return ipcErr('BACKUP_PASSWORD_NOT_SET', '未设置统一备份密码，请先设置备份密码或手动输入该备份的密码');
+
+    // ⚠ 收口点：**同一条通道只能有一种信封**。服务层的 `RestoreResult` 形状是它自己的事，
+    // 但跨 IPC 边界之前必须收敛成 `IpcResult`——形状由主进程决定，渲染层无从知道会收到哪一种，
+    // 所以"让每个调用方各自兼容两种形状"从来不是解法，那正是 J72 的成因。
+    return guardIpc(async () => {
+      const r = await backupService.restoreBackup(effectivePwd, actor.name);
+      if (r.canceled) return ipcOk({ canceled: true });
+      if (!r.success) {
+        const err = ipcErr(r.reasonCode || IPC_ERROR_CODES.INTERNAL_ERROR, r.error || '恢复未完成，且未能取得具体原因') as IpcErrResult & { detail?: unknown };
+        err.detail = { state: r.state, assets: r.assets };
+        return err;
+      }
+      return ipcOk({ state: r.state, assets: r.assets });
+    }, '恢复备份失败');
   });
 
   ipcMain.handle('backup:verify', (_event, filePath: string) => {

@@ -125,7 +125,7 @@ app.whenReady().then(() => {
     // ── ⑤ 资格评估读到的「已核验标签」随之增加（这才是 M8 的证据）─────────────
     readinessConfig.freeze(model.id, {
       reason: 'J41 门：只为验证已核验标签能被数到', target_fields: [TARGET],
-      min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
+      min_effective_samples: 1, min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
       min_operating_domains: 1, min_verified_labels_per_target: 2, max_ood_rate: 0.1,
       engineering_tolerance_by_target: { [TARGET]: 1 },
     }, validator);
@@ -134,7 +134,7 @@ app.whenReady().then(() => {
       actor_name: validator.name, actor_user_id: validator.userId, actor_role: 'admin',
       data_gate: gate, time_holdout: gate, batch_holdout: gate, ood: gate, engineering_tolerance: gate, shadow: gate,
       readiness_criteria: {
-        min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1, min_operating_domains: 1,
+        min_effective_samples: 1, min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1, min_operating_domains: 1,
         min_verified_labels_per_target: 1, engineering_tolerance_by_target: { [TARGET]: 1 }, max_ood_rate: 0.1,
       },
       readiness_evidence: {

@@ -987,6 +987,9 @@ window.confirmDeleteTask = function(taskId, taskCode, taskName) {
       '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);padding:8px 12px;background:var(--bg-secondary);border-radius:6px">' +
         t('建议改用<b>「移入回收站」</b>代替删除，回收站可随时恢复且保留数据链。') +
       '</div>' +
+      // V6.7 J76：连带范围预检的落点。**在按下按钮之前**把「将连带永久删除：N 行…」摆出来，
+      // 而不是等删失败之后再说——那时这个弹层（连同「改为移入回收站」按钮）已经关掉了。
+      '<div id="deleteImpactList" style="font-size:calc(12px * var(--font-scale));line-height:1.8"></div>' +
       '<div>' +
         '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:6px">' + t('请复制并粘贴以下任务编码以确认删除：') + '</div>' +
         '<div style="font-family:var(--font-mono);font-size:calc(14px * var(--font-scale));font-weight:700;color:var(--accent);' +
@@ -1006,6 +1009,61 @@ window.confirmDeleteTask = function(taskId, taskCode, taskName) {
     '<button class="btn btn-outline btn-sm" ' + gwAction('task.switchToSoftArchive', taskId, taskCode) + '>' + t('改为移入回收站') + '</button>' +
     '<button class="btn btn-danger" id="btnDoDelete" disabled ' + gwAction('task.doDeleteCascade', taskId) + ' style="display:inline-flex;align-items:center;gap:6px">' + icon('trash') + t('确认永久删除') + '</button>'
   );
+  _fillDeleteImpact(taskId);
+};
+
+/**
+ * V6.7 J76：填充「这次删除会连带动到什么」。
+ *
+ * 分两类，因为它们对使用者的意义完全不同：
+ *  - **连带永久删除**：这些行的外键列是 `NOT NULL`，父行没了它们在 schema 上就不可能存在。
+ *  - **解除关联后保留**：外键列可空，建表时就声明了"可以脱离任务独立存在"
+ *    ——预测台账、批次血缘事件属于这一类，删任务**不会**毁掉它们。
+ *
+ * 预检失败不阻断弹层（用户仍可删），只是这一段不显示；真删时服务端仍会 fail-closed。
+ */
+window._fillDeleteImpact = async function(taskId) {
+  var host = document.getElementById('deleteImpactList');
+  if (!host) return;
+  host.textContent = t('正在核对关联数据…');
+  var impact = null;
+  try { impact = gwUnwrap(await window.api.task.previewDeleteImpact(taskId), null); }
+  catch (e) { impact = null; }
+  if (!host.isConnected) return;                              // 弹层已关闭：句柄已死，别往上写
+  if (!impact) { host.textContent = ''; return; }
+
+  var line = function(rows) {
+    return rows.map(function(r) {
+      return '<span style="white-space:nowrap">' + escapeHtml(r.label) + ' <b>' + String(r.count) + '</b></span>';
+    }).join('　');
+  };
+  var html = '';
+  // 挂着不可篡改记录（准入证据快照 / 决策证明收据 / 候选准入记录）的任务在**结构上**就删不掉
+  // ——那是产品早就立好的规则，由数据库触发器执行。与其让用户按下按钮再收一条失败提示，
+  // 不如在这里就说清楚，并把他引到同一个弹层里的「改为移入回收站」。
+  if (impact.blocked && impact.blocked.length) {
+    var certain = impact.blocked.some(function(r) { return r.certain; });
+    html += '<div class="gw-impact-block gw-impact-danger">' +
+      '<b>' + escapeHtml(certain ? t('这个任务不能彻底删除：') : t('这个任务可能无法彻底删除：')) + '</b><br>' +
+      line(impact.blocked) + '<br>' +
+      escapeHtml(t('这些记录按不可篡改规则必须保留。请改用下方的「改为移入回收站」——同样会移出活跃列表，且随时可恢复。')) +
+      '</div>';
+    var btn = document.getElementById('btnDoDelete');
+    if (btn && certain) { btn.dataset.blocked = '1'; btn.disabled = true; btn.title = t('这个任务挂着不可篡改的记录，不允许彻底删除'); }
+  }
+  if (impact.deletes && impact.deletes.length) {
+    html += '<div class="gw-impact-block gw-impact-delete">' +
+      '<b>' + escapeHtml(t('将连带永久删除：')) + '</b><br>' + line(impact.deletes) + '</div>';
+  }
+  if (impact.detaches && impact.detaches.length) {
+    html += '<div class="gw-impact-block gw-impact-keep">' +
+      '<b>' + escapeHtml(t('将解除关联但保留：')) + '</b><br>' + line(impact.detaches) + '</div>';
+  }
+  if (impact.unlabeled && impact.unlabeled.length) {
+    html += '<div class="gw-impact-block gw-impact-danger">' +
+      escapeHtml(t('有关联数据表尚未登记名称，删除将被拒绝：')) + escapeHtml(impact.unlabeled.join('、')) + '</div>';
+  }
+  host.innerHTML = html;
 };
 
 window._doDeleteWithCascade = async function(taskId) {
@@ -1013,7 +1071,7 @@ window._doDeleteWithCascade = async function(taskId) {
   if (!capToken) return;
   try {
     var r = await window.api.task.deleteWithCascade(taskId, capToken);
-    if (r && r.success) {
+    if (r && (r.ok === true || r.success === true)) {
       showToast(t('任务已永久删除'), 'success');
       // 延迟 220ms 让关闭动画结束后再刷新列表：
       //   ① 避免 toast-container 仍在关闭中的 dialog 内时被随 dialog 移位
@@ -1034,12 +1092,15 @@ window._doDeleteWithCascade = async function(taskId) {
         }
       }, 220);
     } else {
-      // ipcErr 返回 {ok,errorCode,errorMsg}，兼容旧式 {success,error} 两种形状
-      var errMsg = gwApiErr(r, t('未知错误'));
-      showToast(t('删除失败：') + errMsg, 'error');
+      // ⚠ V6.7 J76：`gwApiErr` 现在是唯一读取器的字符串外壳——两种信封都认，
+      // 原因码翻成人话并带出下一步入口。裸 `SqliteError` 不再可能独占整条 toast。
+      showToast(t('删除失败：') + gwApiErr(r, t('未知错误')), 'error');
     }
   } catch (e) {
-    showToast(t('删除失败：') + (e.message || ''), 'error');
+    // 原实现是 `(e.message || '')`，于是真机上屏的是
+    //   `删除失败：Error invoking remote method 'task:deleteWithCascade': SqliteError: FOREIGN KEY constraint failed`
+    // ——通道外壳 + 异常类名 + SQL 术语，三层都不是人话，也不说下一步。
+    showToast(t('删除失败：') + gwFailure(e, t('未知错误')).text, 'error');
   }
 };
 
@@ -2672,7 +2733,9 @@ gwRegisterActions({
   // 彻底删除确认弹窗
   'task.deleteConfirmInput': function (taskCode, el) {
     var btn = document.getElementById('btnDoDelete');
-    if (btn) btn.disabled = (el.value !== taskCode);
+    // V6.7 J76：预检判定"删不掉"时会打上 data-blocked，这里不得把它解禁——
+    // 否则用户照样能按下去，然后收到一条失败提示，等于没预检。
+    if (btn) btn.disabled = (el.value !== taskCode) || btn.dataset.blocked === '1';
   },
   'task.switchToSoftArchive': function (taskId, taskCode) { closeModal(); softArchiveTask(taskId, taskCode); },
   'task.doDeleteCascade': function (taskId) { closeModal(); _doDeleteWithCascade(taskId); },

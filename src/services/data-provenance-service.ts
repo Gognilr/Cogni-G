@@ -35,6 +35,15 @@ import {
   type VerificationStatus,
 } from './industrial-data-point';
 
+/**
+ * 任务事实派生血缘节点的实体类型（由 `window-aggregate-lineage-service` 登记）。
+ *
+ * V6.7 J66：定义放在这里而不是登记方那边，是为了让本文件的 `resolveDrilldownEntity`
+ * 能用同一个值把下钻合成键解析过去；登记方已依赖本文件，反向 import 会成环。
+ * 登记方按同名转出，既有调用路径不变。
+ */
+export const WINDOW_AGGREGATE_ENTITY_TYPE = 'task_window_aggregate';
+
 // ─────────────────────────────── 粒度裁定（全局裁定 4） ───────────────────────────────
 
 /** 血缘数据类别（决定粒度的唯一输入）。 */
@@ -329,15 +338,74 @@ export function getLineageRecord(id: string, database?: Database.Database): Line
   return row ? rowToView(row) : null;
 }
 
+/**
+ * V6.7 J66：把**下钻用的合成实体键**解析成血缘表里真实登记的行。
+ *
+ * 缺陷背景（2026-09-19 阶段 7 C3 实测）：血缘表 2 410 行、六类实体
+ * （`historian_sample` / `import_batch` / `task_window_aggregate` / `production_batch` /
+ * `batch_process_window` / `material_lot`），而证据抽屉的**两个产品接入点**用的是
+ * `task_field`（决策中心、经济中心按 `${taskId}::${field_code}` 下钻）与
+ * `task_process_metric_value`（任务数据编辑器，传值表行 id）——
+ * **这两类在血缘表里各 0 行**，两侧实体集合完全不相交。
+ * 于是"从建议反查到原始导入行"在**建议那一端**就断了：抽屉一律显示「暂无血缘记录」，
+ * 而血缘机制、traceBack/traceForward、抽屉渲染其实全都是活的（正向对照已证）。
+ *
+ * 映射依据：任务事实的血缘由 `window-aggregate-lineage-service` 登记，
+ * 实体键是 `${taskId}:${source_kind}:${field_code}`（**单冒号三段**），
+ * 一个 `task_field` 可能对应多个 source_kind，故按前缀 + field_code 取全部。
+ *
+ * ⚠ 解析不出来时**返回空**，绝不退化成"查全部"——那会让抽屉显示别的字段的血缘，
+ * 比显示"暂无"危险得多。
+ */
+export function resolveDrilldownEntity(
+  database: Database.Database,
+  entityType: string,
+  entityId: string,
+): { entityType: string; taskId: number; fieldCode: string } | null {
+  if (entityType === 'task_field') {
+    // `${taskId}::${field_code}`——按**第一个双冒号**切，field_code 本身不含冒号。
+    const at = entityId.indexOf('::');
+    if (at <= 0) return null;
+    const taskId = Number(entityId.slice(0, at));
+    const fieldCode = entityId.slice(at + 2).trim();
+    if (!Number.isSafeInteger(taskId) || taskId <= 0 || !fieldCode) return null;
+    return { entityType: WINDOW_AGGREGATE_ENTITY_TYPE, taskId, fieldCode };
+  }
+  if (entityType === 'task_process_metric_value') {
+    const rowId = Number(entityId);
+    if (!Number.isSafeInteger(rowId) || rowId <= 0) return null;
+    const hasTable = !!database.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_process_metric_values'",
+    ).get();
+    if (!hasTable) return null;
+    const row = database.prepare(
+      'SELECT task_id, field_code FROM task_process_metric_values WHERE id = ?',
+    ).get(rowId) as { task_id: number | null; field_code: string | null } | undefined;
+    if (!row || !row.task_id || !row.field_code) return null;
+    return { entityType: WINDOW_AGGREGATE_ENTITY_TYPE, taskId: Number(row.task_id), fieldCode: String(row.field_code) };
+  }
+  return null;
+}
+
 /** 读某实体的全部血缘记录（C2 抽屉入口用）。 */
 export function listLineageByEntity(
   entityType: string,
   entityId: string,
   database?: Database.Database,
 ): LineageRecordView[] {
-  const rows = db(database).prepare(
+  const d = db(database);
+  const direct = d.prepare(
     'SELECT * FROM data_lineage_records WHERE entity_type = ? AND entity_id = ? ORDER BY created_at ASC, id ASC',
   ).all(entityType, entityId) as Array<Record<string, unknown>>;
+  if (direct.length > 0) return direct.map(rowToView);
+
+  // 直查为空时才解析合成键：真实体永远走上面那条，语义不变。
+  const resolved = resolveDrilldownEntity(d, entityType, entityId);
+  if (!resolved) return [];
+  const rows = d.prepare(
+    'SELECT * FROM data_lineage_records WHERE entity_type = ? AND field_code = ? AND entity_id LIKE ?'
+    + ' ORDER BY created_at ASC, id ASC',
+  ).all(resolved.entityType, resolved.fieldCode, `${resolved.taskId}:%`) as Array<Record<string, unknown>>;
   return rows.map(rowToView);
 }
 

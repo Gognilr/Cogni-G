@@ -91,7 +91,7 @@ app.whenReady().then(() => {
         actor_name: validator.name, actor_user_id: validator.userId, actor_role: 'admin',
         data_gate: gate, time_holdout: gate, batch_holdout: gate, ood: gate, engineering_tolerance: gate, shadow: gate,
         readiness_criteria: {
-          min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1, min_operating_domains: 1,
+          min_effective_samples: 1, min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1, min_operating_domains: 1,
           min_verified_labels_per_target: 1, engineering_tolerance_by_target: { quality: 1 }, max_ood_rate: 0.1,
         },
         readiness_evidence: {
@@ -116,7 +116,7 @@ app.whenReady().then(() => {
     const frozen = readinessConfig.freeze(model.id, {
       reason: 'J40 门：首批正式模型按三批次/14 天口径预声明',
       target_fields: TARGETS,
-      min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
+      min_effective_samples: 1, min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
       min_operating_domains: 1, min_verified_labels_per_target: 1, max_ood_rate: 0.1,
       engineering_tolerance_by_target: { quality: 0.5, yield: 0.8 },
     }, validator);
@@ -136,7 +136,7 @@ app.whenReady().then(() => {
     // ── ③ 门槛不是想写就写 ───────────────────────────────────────────────────
     const wrongTarget = caught(() => readinessConfig.freeze(model.id, {
       reason: '给模型没有的目标定门槛', target_fields: ['not_a_target'],
-      min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
+      min_effective_samples: 1, min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
       min_operating_domains: 1, min_verified_labels_per_target: 1, max_ood_rate: 0.1,
       engineering_tolerance_by_target: { not_a_target: 1 },
     }, validator));
@@ -146,7 +146,7 @@ app.whenReady().then(() => {
 
     const selfFreeze = caught(() => readinessConfig.freeze(model.id, {
       reason: '训练者自己定门槛', target_fields: TARGETS,
-      min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
+      min_effective_samples: 1, min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
       min_operating_domains: 1, min_verified_labels_per_target: 1, max_ood_rate: 0.1,
       engineering_tolerance_by_target: { quality: 1, yield: 1 },
     }, trainer));
@@ -156,7 +156,7 @@ app.whenReady().then(() => {
 
     const noReason = caught(() => readinessConfig.freeze(model.id, {
       reason: '   ', target_fields: TARGETS,
-      min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
+      min_effective_samples: 1, min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
       min_operating_domains: 1, min_verified_labels_per_target: 1, max_ood_rate: 0.1,
       engineering_tolerance_by_target: { quality: 1, yield: 1 },
     }, validator));
@@ -167,7 +167,7 @@ app.whenReady().then(() => {
     // ── ④ 换门槛 = 追加新版本，旧版本停用，两条都留痕 ────────────────────────
     const second = readinessConfig.freeze(model.id, {
       reason: '首月运行后收紧 OOD 上限', target_fields: TARGETS,
-      min_independent_batches: 2, min_time_span_days: 2, min_raw_material_domains: 1,
+      min_effective_samples: 1, min_independent_batches: 2, min_time_span_days: 2, min_raw_material_domains: 1,
       min_operating_domains: 1, min_verified_labels_per_target: 2, max_ood_rate: 0.05,
       engineering_tolerance_by_target: { quality: 0.4, yield: 0.7 },
     }, validator);

@@ -135,26 +135,41 @@ async function _loadDashboard() {
 
   // 全局场景：主批次不含能力进度卡（_fetchCapabilityProgress 走 ML /train_status，
   // ML 离线时最长等 5s timeout，会阻塞整个驾驶舱渲染）
-  var results = await Promise.allSettled([
-    _fetchTasks(), _fetchMlHealth(), _fetchDriftStatus(), _fetchModeStats(),
-    _fetchDpBudget(), _fetchLicenseStatus(), _fetchPendingDecisions(), _fetchPendingFeedbacks(),
-    _fetchDraftRules(), _fetchGraphStats(), _fetchCorpusStats(), _fetchSampleStats(),
-    _fetchFieldDictCount(), _fetchRuleCount(),
-    window.api.dashboard.sceneSummary()   // index 14
-  ]);
-  function val(i) { var r = results[i]; return r.status === 'fulfilled' ? r.value : null; }
+  // V6.7 J70：改为**按名取值**。原来是 `val(0)…val(14)` 的位置索引——
+  // 增删任何一项都要手工重排后面全部下标，错一位是静默的（拿到别人的数据，界面照样渲染）。
+  // 同轮去掉了 `_fetchLicenseStatus()`：它的结果只传给 `_riskCard` 的一个**从没用过的形参**，
+  // 许可证状态由状态栏自己拉自己显示 ⇒ 这是首屏热路径上白打的一次 IPC。
+  var FETCHES = [
+    ['tasks', _fetchTasks], ['mlHealth', _fetchMlHealth], ['driftSt', _fetchDriftStatus],
+    ['modeStats', _fetchModeStats], ['dpBudget', _fetchDpBudget],
+    ['pendingDec', _fetchPendingDecisions], ['pendingFb', _fetchPendingFeedbacks],
+    ['draftRules', _fetchDraftRules], ['graphStats', _fetchGraphStats],
+    ['corpusSt', _fetchCorpusStats], ['sampleSt', _fetchSampleStats],
+    ['dictCount', _fetchFieldDictCount], ['ruleCount', _fetchRuleCount],
+    ['sceneRaw', function () { return window.api.dashboard.sceneSummary(); }],
+  ];
+  var results = await Promise.allSettled(FETCHES.map(function (entry) { return entry[1](); }));
+  var d = {};
+  FETCHES.forEach(function (entry, i) {
+    d[entry[0]] = results[i].status === 'fulfilled' ? results[i].value : null;
+  });
 
-  var tasks = val(0), mlHealth = val(1), driftSt = val(2), modeStats = val(3),
-      dpBudget = val(4), license = val(5), pendingDec = val(6), pendingFb = val(7),
-      draftRules = val(8), graphStats = val(9), corpusSt = val(10), sampleSt = val(11),
-      dictCount = val(12), ruleCount = val(13);
-  var sceneRaw = val(14);
+  var tasks = d.tasks, mlHealth = d.mlHealth, driftSt = d.driftSt, modeStats = d.modeStats,
+      dpBudget = d.dpBudget, pendingDec = d.pendingDec, pendingFb = d.pendingFb,
+      draftRules = d.draftRules, graphStats = d.graphStats, corpusSt = d.corpusSt,
+      sampleSt = d.sampleSt, dictCount = d.dictCount, ruleCount = d.ruleCount;
+  var sceneRaw = d.sceneRaw;
   var scene = (sceneRaw && sceneRaw.ok) ? sceneRaw.data : null;
 
   var isOperator = typeof isOperatorRole === 'function' && isOperatorRole();
 
   // D3：工艺一张图插槽（异步填充，进页拉一次不轮询）
   var firstTask = tasks && tasks.length ? tasks[0] : null;
+
+  // V6.7 J70：知识底座详情抽屉要用这五项，缓存下来供抽屉复用（抽屉不再自己发一遍 IPC）。
+  // ⚠ 其中 corpusSt / sampleSt / ruleCount **只有** `_assetsCard` 消费——
+  //   它失去调用方那段时间里，这三次 IPC 每次进驾驶舱都照打、结果直接丢掉。
+  _dashAssetsCache = { graphStats: graphStats, corpusSt: corpusSt, sampleSt: sampleSt, dictCount: dictCount, ruleCount: ruleCount };
 
   // F1 四行一屏网格布局
   body.innerHTML =
@@ -163,9 +178,9 @@ async function _loadDashboard() {
       _pipelineCard(tasks) +
       '<div class="dash-main-area">' +
         '<div class="dash-main-left" id="dashGraphSlot"><div class="dash-graph-loading">' + escapeHtml(t('工艺图谱加载中…')) + '</div></div>' +
-        '<div class="dash-main-right">' + _riskCard(pendingDec, pendingFb, draftRules, driftSt, license, modeStats) + '</div>' +
+        '<div class="dash-main-right">' + _riskCard(pendingDec, pendingFb, draftRules, driftSt, modeStats) + '</div>' +
       '</div>' +
-      _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCount, isOperator) +
+      _bottomMiniRow(scene, graphStats, dictCount, isOperator) +
     '</div>';
 
   // 工艺一张图异步加载（不阻塞主体渲染）
@@ -183,12 +198,22 @@ function _capabilityCardSkeleton() {
     '<div class="skeleton h-2" style="width:80%"></div>';
 }
 
+/**
+ * V6.7 J64：能力进度最近一次拉到的数据，供详情抽屉复用（抽屉不再自己发一次 IPC）。
+ * 只读缓存，`_loadCapabilityCardAsync` 每次刷新时覆盖。
+ */
+var _dashCapDataCache = null;
+
+/** V6.7 J70：知识底座五项资产统计的最近一次取值，供详情抽屉复用。渲染主流程每次覆盖。 */
+var _dashAssetsCache = null;
+
 async function _loadCapabilityCardAsync() {
   // F1：优先填充迷你卡（#dashCapMini），fallback 旧 slot（#dashCapCard）
   var slot = document.getElementById('dashCapMini') || document.getElementById('dashCapCard');
   if (!slot) return;
   var capData = null;
   try { capData = await _fetchCapabilityProgress(); } catch (_e) { /* 离线静默 */ }
+  _dashCapDataCache = capData;
   slot = document.getElementById('dashCapMini') || document.getElementById('dashCapCard');
   if (!slot) return;
   if (slot.id === 'dashCapMini') {
@@ -198,6 +223,105 @@ async function _loadCapabilityCardAsync() {
   }
 }
 
+/**
+ * V6.7 J64：能力就绪度详情抽屉。
+ *
+ * 缺陷背景：`_capabilityCard()`（8 项逐条、带 blockers、带"补齐证据 →"、文案分
+ * 「生产证据已就绪 / 仅技术可运行 / 未达到技术下限」三态）挂在 `#dashCapCard` 上，
+ * 而那个 slot 只由 `_splitLayout()` 产出，**`_splitLayout` 零调用方** ⇒ 这张卡永不进 DOM。
+ * 用户唯一看得到的是迷你卡那句「N / 8 项已解锁」，而那个 N 是 `runnable`，
+ * **整句没有任何 `production_ready` 的表示**——服务层 ✅、IPC ✅、渲染函数 ✅，就是进不了 DOM。
+ *
+ * 修法不是把旧三栏布局塞回来（F1 四行网格是现行设计），而是给这张写好的卡一个**可达入口**：
+ * 迷你卡可点击 → 抽屉显示全部 8 项。
+ */
+window.dashOpenCapabilityDetail = async function () {
+  var handle = (typeof window.gwDrawer === 'function') ? window.gwDrawer({
+    title: t('能力就绪度'),
+    subtitle: t('技术可运行与生产证据充分分开判定'),
+    icon: 'cpu',
+    width: '560px',
+    body: '<div class="gw-card" style="padding:20px">' + _capabilityCardSkeleton() + '</div>',
+  }) : null;
+  if (!handle) return;
+  var capData = _dashCapDataCache;
+  if (!capData) {
+    try { capData = await _fetchCapabilityProgress(); } catch (_e) { capData = null; }
+    _dashCapDataCache = capData;
+  }
+  var bodyEl = handle.el && handle.el.querySelector('.gw-drawer-body');
+  if (bodyEl) bodyEl.innerHTML = _capabilityCard(capData);
+};
+
+/**
+ * V6.7 J70：知识底座详情抽屉。
+ *
+ * 缺陷背景：`_assetsCard()` 渲染五行资产统计（精炼语料 / 训练样本 A·B·C / 图谱节点·边 /
+ * 字段字典 / 约束规则库），原本挂在 `_splitLayout()` 的第二栏；F1 四行网格启用后
+ * `_splitLayout` 零调用方，J64 删掉它时 `_assetsCard` 随之彻底失去调用方。
+ *
+ * 比"渲染函数死掉"更难看的是：`corpusSt` / `sampleSt` / `ruleCount` **只有它消费**，
+ * 于是 `_fetchCorpusStats` / `_fetchSampleStats` / `_fetchRuleCount` 这三次 IPC
+ * **每次进驾驶舱都照打、结果直接丢掉**——首屏热路径上白付的成本。
+ *
+ * 修法沿用 J64 立的那条模式（迷你卡 → 详情抽屉）：数据已经在拉，接上即可；
+ * 不动 F1 四行布局——要不要给这五行一个常驻位置是产品决策，抽屉绕开了它。
+ * ⚠ 迷你卡原来点了跳工艺图谱，改成开抽屉会拿掉那条导航，故在抽屉里补一个「完整图谱 →」；
+ *   同页 `page-process-graph` 另有两个入口（工艺一张图卡本体 + 完整图谱按钮），不丢东西。
+ */
+window.dashOpenKnowledgeBaseDetail = function () {
+  if (typeof window.gwDrawer !== 'function') return;
+  var c = _dashAssetsCache;
+  var handle = window.gwDrawer({
+    title: t('知识与系统底座'),
+    subtitle: t('语料 / 训练样本 / 图谱 / 字典 / 规则'),
+    icon: 'database',
+    width: '480px',
+    body: c
+      ? (_assetsCard(c.graphStats, c.corpusSt, c.sampleSt, c.dictCount, c.ruleCount) +
+        '<div style="margin-top:12px;text-align:right">' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('dash.switchPage', 'page-process-graph') + '>' +
+            escapeHtml(t('完整图谱')) + ' →</button>' +
+        '</div>')
+      : '<div class="gw-card" style="padding:20px;color:var(--text-muted)">' +
+          escapeHtml(t('资产统计尚未加载，请刷新驾驶舱后重试')) + '</div>',
+  });
+  return handle;
+};
+
+/**
+ * V6.7 J69：就地冻结某能力的生产门槛。
+ *
+ * 此前 8 项里只有 `model_qualification` 有冻结入口（`mlReadinessConfigService` 的
+ * CAPABILITY 写死），另外 7 项的 `production_ready` 结构性恒 false，而界面还把用户
+ * 指向「模型治理 → 预声明门槛」——那里根本没有它们的按钮。
+ *
+ * ⚠ 维度（要不要 target_fields / OOD）**从服务端下发的能力项里取**，不在渲染层另抄契约。
+ */
+window.dashFreezeCapabilityThreshold = async function (capabilityKey) {
+  var items = (_dashCapDataCache && _dashCapDataCache.items) || [];
+  var item = items.filter(function (i) { return i && i.key === capabilityKey; })[0];
+  if (!item) { showToast(t('读不到该能力的就绪度，请先刷新驾驶舱'), 'error'); return; }
+  // 门槛按模型版本隔离，先拿该工艺当前 active 模型。
+  var processCode = item.process_code || (_dashCapDataCache && _dashCapDataCache.process_code);
+  if (!processCode) { showToast(t('读不到当前工艺，无法冻结门槛'), 'error'); return; }
+  var registry = null;
+  try { registry = await window.api.modelRegistry.list(processCode); } catch (_e) { registry = null; }
+  var rows = (registry && registry.ok && Array.isArray(registry.data)) ? registry.data : null;
+  if (!rows) { showToast(t('读不到模型登记，无法冻结门槛（请重试或联系管理员）'), 'error'); return; }
+  var active = rows.filter(function (r) { return r && r.status === 'active'; })[0];
+  if (!active) {
+    // 「没有已发布模型」与「读不到登记」必须分开说——前者是业务状态，后者是故障。
+    showToast(t('该工艺尚无已发布模型，生产门槛按模型版本隔离，请先激活正式模型'), 'error');
+    return;
+  }
+  if (typeof window.mlFreezeThresholds !== 'function') {
+    showToast(t('门槛冻结入口尚未加载，请切到「模型治理」页后重试'), 'error');
+    return;
+  }
+  window.mlFreezeThresholds(active.id, capabilityKey, item.productionDimensions || null, item.runnableMinimum);
+};
+
 // F1：能力进度迷你卡内层（填入 #dashCapMini）
 function _capabilityMiniContent(capData) {
   var titleHtml = '<div class="dash-bottom-mini-title">' + escapeHtml(t('能力进度')) + '</div>';
@@ -205,14 +329,23 @@ function _capabilityMiniContent(capData) {
     return titleHtml + '<div class="dash-bottom-mini-value" style="color:var(--text-muted)">—</div>';
   }
   var items = capData.items;
-  var unlocked = items.filter(function(i) { return i.unlocked; }).length;
+  // V6.7 J64：**主数字给生产就绪数，不是 runnable**。
+  // 此前主数字用的是 `unlocked = item.runnable`（技术可运行下限），文案还叫"已解锁"——
+  // 首屏因此把"仅够跑通算法"说成了"能力可用"，而生产就绪口径当时是 0 / 8。
+  // 两个口径都要露面，谁也不许顶替谁。
+  var productionReady = items.filter(function(i) { return i.production_ready === true; }).length;
+  var runnable = items.filter(function(i) { return i.runnable === true; }).length;
   var total = items.length;
-  var pct = Math.round(unlocked / total * 100);
   return titleHtml +
-    '<div class="dash-bottom-mini-value">' + escapeHtml(String(unlocked)) +
+    '<div class="dash-bottom-mini-value">' + escapeHtml(String(productionReady)) +
       '<span style="font-size:0.65em;color:var(--text-muted);font-weight:400"> / ' + escapeHtml(String(total)) + '</span>' +
     '</div>' +
-    '<div class="dash-bottom-mini-sub">' + escapeHtml(t('项已解锁（{pct}%）', { pct: pct })) + '</div>';
+    '<div class="dash-bottom-mini-sub">' +
+      escapeHtml(t('项生产证据已就绪')) +
+      '<br><span style="color:var(--text-muted)">' +
+        escapeHtml(t('技术可运行 {n} / {total}', { n: runnable, total: total })) +
+      '</span>' +
+    '</div>';
 }
 
 // ── D3：工艺一张图（轻量只读 SVG，进页拉一次，无轮询）──────────────────────────
@@ -500,7 +633,7 @@ function _sceneSummaryRow(scene) {
       scene.economics && scene.economics.available && (scene.economics.missing_price_count > 0 || scene.economics.missing_binding_count > 0)
         ? '<span style="color:var(--warning)">' + t('缺价/绑定 {n}', { n: (scene.economics.missing_price_count || 0) + (scene.economics.missing_binding_count || 0) }) + '</span>'
         : null,
-      'economics', 'page-economics-center'
+      'economics'
     ),
     _sceneMiniCard('研发放大',
       scene.scaleup && scene.scaleup.available
@@ -510,13 +643,15 @@ function _sceneSummaryRow(scene) {
         var oodCnt = (scene.scaleup.projects || []).filter(function(p) { return p.latest_run && p.latest_run.ood; }).length;
         return oodCnt > 0 ? '<span style="color:var(--warning)">' + t('{n} 项超训练域', { n: oodCnt }) + '</span>' : null;
       })() : null,
-      'scaleup', 'page-scaleup-center'
+      'scaleup'
     )
   ];
   return '<div class="dash-kpi-grid" style="margin-bottom:0">' + cards.join('') + '</div>';
 }
 
-function _sceneMiniCard(titleKey, valueHtml, subHtml, sceneKey, page) {
+// V6.7 J70：`page` 形参收了从没用过——本卡的跳转走的是 `dash.switchScene`，不是按页跳。
+// 形参照收不用会让调用方误以为"这个值有人用"，已去掉。
+function _sceneMiniCard(titleKey, valueHtml, subHtml, sceneKey) {
   if (!_dashSceneLicensed(sceneKey)) return '';  // H3：未授权域不出卡
   return '<div class="gw-card dash-kpi-card" style="cursor:pointer" ' + gwAction('dash.switchScene', sceneKey) + '>' +
     '<div class="dash-kpi-title">' + escapeHtml(t(titleKey)) + ' ' + icon('chevron-right', { size: 11 }) + '</div>' +
@@ -533,7 +668,11 @@ function _numRoll(displayText) {
 }
 
 // ── F1：四行底部迷你卡（行4）= 四域结论 + 知识底座 + 能力进度 ──────────────────
-function _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCount, isOperator) {
+// ⚠ V6.7 J70：这里**曾经**收 `corpusSt` / `sampleSt` / `ruleCount` 三个形参却一个都没用过。
+// 那三项数据因此看着"有人接"、实则谁也没显示——`_assetsCard` 失去调用方之后，
+// 它们每次进驾驶舱被拉一次就丢一次。形参照收不用是这类浪费的遮蔽物，已去掉：
+// 现在它们只经 `_dashAssetsCache` 流向知识底座详情抽屉，链路一眼可查。
+function _bottomMiniRow(scene, graphStats, dictCount, isOperator) {
   var econ = scene && scene.economics;
   var scaleup = scene && scene.scaleup;
 
@@ -562,18 +701,24 @@ function _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCo
 
   if (!isOperator) {
     // 知识底座迷你卡
+    // V6.7 J70：点击改为打开**五行资产统计**详情抽屉，而不是跳去工艺图谱。
+    // 迷你卡只显示「节点 / 字段」两个数，而 `_assetsCard` 那五行（语料 / 训练样本 A·B·C /
+    // 图谱节点·边 / 字典 / 规则）此前**没有任何地方显示**，拉回来的数据被直接丢掉。
+    // 工艺图谱的入口同页另有两个，改这条不丢导航；抽屉里也补了「完整图谱 →」。
     var nodeCount = graphStats ? graphStats.nodeCount : null;
     var knowledgeVal = nodeCount != null ? escapeHtml(_fmt(nodeCount) + ' / ' + _fmt(dictCount || 0)) : '—';
     cards.push(
-      '<div class="gw-card dash-bottom-mini" ' + gwAction('dash.switchPage', 'page-process-graph') + '>' +
+      '<div id="dashAssetsMini" class="gw-card dash-bottom-mini" ' + gwAction('dash.openKnowledgeBaseDetail') + '>' +
         '<div class="dash-bottom-mini-title">' + escapeHtml(t('知识底座')) + '</div>' +
         '<div class="dash-bottom-mini-value">' + knowledgeVal + '</div>' +
         '<div class="dash-bottom-mini-sub">' + escapeHtml(t('节点 / 字段')) + '</div>' +
       '</div>'
     );
     // 能力进度迷你卡（异步填充）
+    // V6.7 J64：点击改为打开**8 项三态详情抽屉**，而不是跳去 ML 监控页
+    //（那一页的就绪度面板只列 3 项，且同样没有 production_ready 的整体口径）。
     cards.push(
-      '<div id="dashCapMini" class="gw-card dash-bottom-mini" ' + gwAction('dash.switchPage', 'page-ml-monitor') + '>' +
+      '<div id="dashCapMini" class="gw-card dash-bottom-mini" ' + gwAction('dash.openCapabilityDetail') + '>' +
         '<div class="dash-bottom-mini-title">' + escapeHtml(t('能力进度')) + '</div>' +
         '<div class="skeleton h-3" style="width:55%;margin-top:6px"></div>' +
       '</div>'
@@ -711,22 +856,18 @@ window._dashLoadFamilyBox = async function() {
   });
 };
 
-// ── 下部三栏：风险与待办 / 知识与系统底座 / 能力解锁进度（各栏内部自滚，整页一屏不滚）─
-function _splitLayout(pendingDec, pendingFb, draftRules, driftSt, isOperator,
-                      graphStats, corpusSt, sampleSt, dictCount, ruleCount, license, modeStats) {
-  var left = _riskCard(pendingDec, pendingFb, draftRules, driftSt, license, modeStats);
-  if (isOperator) {
-    // 工人角色：仅风险与待办，整宽
-    return '<div class="dash-split dash-split--single">' + left + '</div>';
-  }
-  var right = _assetsCard(graphStats, corpusSt, sampleSt, dictCount, ruleCount);
-  // 第三栏：能力解锁进度（slot 本身即 gw-card 列，异步填充内层）
-  // #B3-7：三栏统一横向内边距由 CSS（.dash-split > .data-panel）负责，标题用负边距拉回满宽贴边，此处不再内联。
-  var cap = '<div id="dashCapCard" class="data-panel">' + _capabilityCardSkeleton() + '</div>';
-  return '<div class="dash-split dash-split--3">' + left + right + cap + '</div>';
-}
+// ⚠ V6.7 J64：这里原本是 `_splitLayout()`（下部三栏：风险与待办 / 知识与系统底座 /
+// 能力解锁进度），F1 改成四行网格布局之后它**零调用方**，于是它产出的 `#dashCapCard`
+// 永不进 DOM，挂在那个 slot 上的 `_capabilityCard()`（8 项三态卡）也就成了死代码——
+// 用户唯一看得到的是迷你卡那句「N / 8 项已解锁」，而那个 N 是 `runnable`。
+// 死函数已删；三态卡改由迷你卡点击打开的详情抽屉承载（见 `dashOpenCapabilityDetail`）。
+// ⚠ `_assetsCard()`（知识与系统底座：语料 / 训练样本 / 图谱 / 字典 / 规则）随之也没有调用方了。
+//   **没有一并删**：它呈现的是迷你卡没覆盖的信息，要不要在新布局里给它一个位置是产品决策，
+//   已单独登记待拍板，不在这里替产品做主，也不留一句"以后再说"就当没看见。
 
-function _riskCard(pendingDec, pendingFb, draftRules, driftSt, license, modeStats) {
+// V6.7 J70：`license` 形参收了从没用过。许可证状态由状态栏自己拉自己显示，
+// 驾驶舱这一份 `_fetchLicenseStatus()` 因此是**白打的 IPC**——已连同该拉取一并去掉。
+function _riskCard(pendingDec, pendingFb, draftRules, driftSt, modeStats) {
   var html = '<div class="data-panel">' +
     '<div class="dash-sec-title is-danger"><span class="dot-glow"></span><span class="txt">' + t('风险预警与待办行动') + '</span></div>';
 
@@ -803,9 +944,15 @@ function _assetsCard(graphStats, corpusSt, sampleSt, dictCount, ruleCount) {
     corpusTotal !== null ? _fmt(corpusTotal) : '—',
     corpusValidated !== null ? ('(' + t('已验证') + ' ' + _fmt(corpusValidated) + ')') : '');
 
-  var sA = sampleSt ? sampleSt.A : null, sB = sampleSt ? sampleSt.B : null, sC = sampleSt ? sampleSt.C : null;
+  // V6.7 J70：**「确实没有」和「取不到」不能画成同一个 `—`**。
+  // 旧写法是三层任一为 undefined 就整行 `—`；而 `_fetchSampleStats` 只把**有 sample_class 的行**
+  // 放进 map，所以"库里一条分类样本都没有"（T14 实测：`execution_feedbacks.sample_class` 全为 NULL）
+  // 会和"这次调用失败"长得一模一样，看的人无从判断该不该去排查。
+  // 现在：拉取失败（sampleSt 为 null）才是 `—`；拉到了就逐层显示，没有就是 0。
   html += _assetRow(t('训练样本（A / B / C 层）'),
-    (sA != null && sB != null && sC != null) ? (_fmt(sA) + ' / ' + _fmt(sB) + ' / ' + _fmt(sC)) : '—');
+    sampleSt
+      ? (_fmt(sampleSt.A || 0) + ' / ' + _fmt(sampleSt.B || 0) + ' / ' + _fmt(sampleSt.C || 0))
+      : '—');
 
   var nodeCount = graphStats ? graphStats.nodeCount : null;
   var edgeCount = graphStats ? graphStats.edgeCount : null;
@@ -842,7 +989,6 @@ async function _fetchModeStats() {
   return (r && r.data) ? r.data : (Array.isArray(r) ? r : null);
 }
 async function _fetchDpBudget() { return await window.api.audit.getDpBudget(); }
-async function _fetchLicenseStatus() { return await window.api.license.getStatus(); }
 async function _fetchPendingDecisions() {
   var r = await window.api.task.list({ task_statuses: ['result_generated', 'awaiting_expert_decision'], limit: 500 });
   var arr = (r && r.tasks) ? r.tasks : (Array.isArray(r) ? r : []);
@@ -928,6 +1074,10 @@ function _capabilityCard(capData) {
       return t(blocker.code) + ' ×' + blocker.count;
     }).join('；');
     var firstAction = item.next_actions && item.next_actions.length ? item.next_actions[0] : null;
+    // V6.7 J69：缺的是**门槛**还是**证据**，下一步完全不同——按 blocker 分开。
+    var needsThreshold = (item.quality_blockers || []).some(function (b) {
+      return b && b.code === 'PRODUCTION_THRESHOLD_CONFIGURATION_MISSING';
+    });
 
     var barColor = productionReady ? 'var(--success)' : (runnable ? 'var(--warning)' : 'var(--primary)');
     var statusHtml;
@@ -963,9 +1113,14 @@ function _capabilityCard(capData) {
               (blockerText ? '<br><span style="color:var(--warning)">' + escapeHtml(blockerText) + '</span>' : '') +
               (!productionReady && item.degradation ? '<br>' + escapeHtml(t(item.degradation)) : '') +
             '</span>' +
-            (!productionReady
-              ? '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))" ' + gwAction('dash.switchPage', (firstAction && firstAction.page) || item.gotoPage) + '>' + escapeHtml(t((firstAction && firstAction.label) || '补齐证据')) + ' →</button>'
-              : '') +
+            // V6.7 J69：缺生产门槛时，**就地给冻结入口**，不要只丢一句"去配置吧"。
+            // 8 项现在全部可冻（契约派生 FREEZABLE_CAPABILITIES），此前只有
+            // model_qualification 有入口，另外 7 项被指向一个不存在的按钮。
+            (!productionReady && needsThreshold
+              ? '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))" ' + gwAction('dash.freezeCapabilityThreshold', item.key) + '>' + escapeHtml(t('预声明门槛')) + ' →</button>'
+              : (!productionReady
+                ? '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))" ' + gwAction('dash.switchPage', (firstAction && firstAction.page) || item.gotoPage) + '>' + escapeHtml(t((firstAction && firstAction.label) || '补齐证据')) + ' →</button>'
+                : '')) +
           '</div>' +
         '</div>' +
       '</div>';
@@ -981,6 +1136,12 @@ function _capabilityCard(capData) {
  * ────────────────────────────────────────────────────────────────────────── */
 gwRegisterActions({
   'dash.switchPage':          function (page) { switchPage(page); },
+  // V6.7 J64：能力就绪度详情（8 项三态）。此前那张卡是死代码，进不了 DOM。
+  'dash.openCapabilityDetail': function () { window.dashOpenCapabilityDetail(); },
+  // V6.7 J69：就地冻结该能力的生产门槛（8 项全部可冻，不再只有 model_qualification）。
+  'dash.freezeCapabilityThreshold': function (capabilityKey) { window.dashFreezeCapabilityThreshold(capabilityKey); },
+  // V6.7 J70：知识底座五行资产统计详情（此前 `_assetsCard` 零调用方，数据白拉）。
+  'dash.openKnowledgeBaseDetail': function () { window.dashOpenKnowledgeBaseDetail(); },
   'dash.switchScene':         function (sceneKey) { dashSwitchScene(sceneKey); },
   'dash.gotoStageByKey':      function (id) { dashGotoStageByKey(id); },
   'dash.openKpi':             function (el) { dashboardOpenKpi(el); },

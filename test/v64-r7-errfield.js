@@ -23,14 +23,23 @@ function read(file) { return fs.readFileSync(file, 'utf8'); }
 
 function loadGwApiErr() {
   const source = read(FILES.components);
-  const start = source.indexOf('function gwApiErr(');
+  // ⚠ V6.7 J72：`gwApiErr` 已收口成 `gwFailure` 的字符串外壳（同一条 IPC 通道禁止两种信封
+  //   各读各的字段名）。所以抽取范围必须从 `gwFailure` 那一族的第一行开始，
+  //   否则 eval 出来的 `gwApiErr` 会报 `gwFailure is not defined`。
+  //   **本函数只改"抽多少源码"，三条断言一个字没动。**
+  const start = source.indexOf('var _GW_INVOKE_PREFIX');
   const end = source.indexOf('window.gwApiErr = gwApiErr;', start);
-  assert(start >= 0 && end > start, '无法从 ui-components.js 定位 gwApiErr');
+  assert(start >= 0 && end > start, '无法从 ui-components.js 定位 gwFailure / gwApiErr');
+  const slice = source.slice(start, end);
+  assert(slice.includes('function gwFailure(') && slice.includes('function gwApiErr('),
+    '抽取范围没覆盖到 gwFailure 与 gwApiErr —— 判据主语不完整');
   const context = {
     window: { t: (value) => value },
+    console: { warn() {} },          // gwFailure 会把无法人语化的原文打进控制台
     String,
+    RegExp,
   };
-  vm.runInNewContext(`${source.slice(start, end)}; this.gwApiErr = gwApiErr;`, context, { filename: FILES.components });
+  vm.runInNewContext(`${slice}; this.gwApiErr = gwApiErr;`, context, { filename: FILES.components });
   return context.gwApiErr;
 }
 

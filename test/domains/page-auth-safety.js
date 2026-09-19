@@ -90,10 +90,20 @@ async function runPageAuthSafety({
     const systemIpcSrc = fs.readFileSync(path.join(R, 'src/main/ipc/system.ts'), 'utf8');
 
     await t('F2-1 删除链路使用真实 recommendations/execution_feedbacks 表并覆盖快照与相似度', () => {
-      assert(taskRepoSrc.includes("['recommendations', 'task_id']"), '级联删除应包含 recommendations');
-      assert(taskRepoSrc.includes("['execution_feedbacks', 'task_id']"), '级联删除应包含 execution_feedbacks');
-      assert(taskRepoSrc.includes("['decision_snapshots', 'task_id']"), '级联删除应包含 decision_snapshots');
-      assert(taskRepoSrc.includes('DELETE FROM task_similarity_cache WHERE source_task_id = ? OR similar_task_id = ?'), '级联删除应覆盖相似度双向引用');
+      // ⚠ V6.7 J76 改判：原来四条断言查的是 `taskRepoSrc.includes("['recommendations', 'task_id']")`
+      //   ——即**源码里那张硬编码平铺清单的字面量**。那张清单本身就是 J76 的根因
+      //   （实机库实测它漏了 9 张已声明外键的表），现已改为从 schema 现算。
+      //   守字符串的断言随之失守，但**能力一点没少**：同节的 F2-2 真删一遍、不留 FK 孤儿，照常绿。
+      //   所以这里换成查**实际生效的删除计划**——比查源码文本严，不是松：
+      //   源码里写着表名但计划没发语句，照样红。
+      if (!db) return skip('F2-1 依赖 db');
+      const { resolveTaskCascadePlan } = require(path.join(R, 'dist/repositories/task-cascade-policy'));
+      const covered = new Set(resolveTaskCascadePlan(db).ops.map((op) => `${op.table}.${op.column}`));
+      assert(covered.has('recommendations.task_id'), '级联删除应包含 recommendations');
+      assert(covered.has('execution_feedbacks.task_id'), '级联删除应包含 execution_feedbacks');
+      assert(covered.has('decision_snapshots.task_id'), '级联删除应包含 decision_snapshots');
+      assert(covered.has('task_similarity_cache.source_task_id') && covered.has('task_similarity_cache.similar_task_id'),
+        '级联删除应覆盖相似度双向引用');
       assert(!taskRepoSrc.includes('task_recommendations'), '不得再引用不存在的 task_recommendations');
       assert(!taskRepoSrc.includes('task_feedbacks'), '不得再引用不存在的 task_feedbacks');
     });

@@ -90,6 +90,11 @@
     production_batch_scope_admin_bypass: '管理员绕过批次范围',
     IPC_UNAUTHORIZED_SENDER: '非法来源调用拦截', IPC_RATE_LIMIT_HIT: '触发限流',
     // ── 备份与完整性 ──
+    // V6.7 J65：这两条此前藏在裸 SQL 字符串里（`VALUES ('OWNERSHIP_BACKFILL_DONE', …)`），
+    // 动作码普查扫不到，于是一直没有中文名。审计写入收口到唯一入口、改成对象字面量之后
+    // 被普查抓住——不是新增的动作，是本来就该有中文名的两条被照出来了。
+    OWNERSHIP_BACKFILL_DONE: '任务归属回填完成',
+    PRODUCTION_PROVENANCE_MISSING_BLOCKED: '生产模式阻断：数据来源缺失',
     DATABASE_BACKUP_CREATED: '创建数据库备份', DATABASE_BACKUP_RESTORED: '恢复数据库备份',
     BACKUP_POLICY_UPDATED: '更新备份策略', BACKUP_HISTORY_CLEARED: '清空备份历史',
     BACKUP_RESTORE_PREFLIGHT: '恢复前预检',
@@ -336,6 +341,10 @@
     OOD_UNKNOWN: '模型适用域无法判定',
     OOD_STATUS_INVALID: '适用域状态不合法',
     OUT_OF_DOMAIN: '超出适用域',
+    // V6.7 J68：拒答是**模型跑了、证据不足不敢答**，不是服务故障。
+    // 这条码此前只在 app.js 里有一段解释文案，没进原因码注册表——因为它当时只出现在
+    // 错误对象里、没有进过任何 `reasonCodes` 字段，普查扫不到它（与 J65 那两个动作码同一形态）。
+    ML_UQ_ABSTAIN: '模型主动拒答（证据不足）',
     CVAR_NON_FINITE: '风险值（CVaR）不是有限数',
     CVAR_STATUS_INVALID: '风险值状态不合法',
     CVAR_INVALID: '风险值不合法',
@@ -423,6 +432,51 @@
     STATE_CONFLICT: '状态冲突',
     DECISION_EVIDENCE_BLOCKED: '决策证据不足，已阻断',
     DECISION_EVIDENCE_DEGRADED: '决策证据降级',
+    // ── V6.7 J72/J74/J75/J76：操作失败的原因码 ──
+    // 这一族的共同教训是「诊断信息明明存在，却在某一层被丢掉或不翻译」。
+    // 登记在这里 = 界面拿得到人话；配 NEXT_STEPS = 还能告诉人下一步去哪。
+    BACKUP_PASSWORD_NOT_SET: '尚未设置统一备份密码',
+    BACKUP_PASSWORD_REQUIRED: '未提供备份密码',
+    NO_ACTIVE_WINDOW: '没有可用的活动窗口',
+    USER_CANCELED: '操作已取消',
+    RESTORE_JOURNAL_PENDING: '上一次恢复尚未收尾',
+    RESTORE_ROLLBACK_INCOMPLETE: '恢复失败且整组回滚未完成',
+    ASSET_LOCKED: '目标文件或目录正被其他程序占用',
+    FK_CONSTRAINT_FAILED: '还有关联数据挂在这条记录上',
+    UNIQUE_CONSTRAINT_FAILED: '已存在相同的记录',
+    NOT_NULL_CONSTRAINT_FAILED: '有必填字段为空',
+    CHECK_CONSTRAINT_FAILED: '取值不满足数据校验规则',
+    DATABASE_BUSY: '数据库正忙',
+    DATABASE_READONLY: '数据库当前为只读',
+    CASCADE_POLICY_MISSING: '有关联数据表尚未登记名称，已拒绝删除',
+    CASCADE_STEP_FAILED: '清理关联数据时失败',
+    CASCADE_PLAN_INVALID: '级联删除计划不合法',
+    // 挂着不可篡改数据（准入证据快照 / 决策证明收据 / 候选准入记录）的任务在结构上就删不掉。
+    // 这是产品早就立好的规则，不是本轮新加的限制——J76 之前它以 `C1_SNAPSHOT_IMMUTABLE` 的形态爆出来。
+    TASK_DELETE_BLOCKED_IMMUTABLE: '任务挂着不可篡改的记录，不允许彻底删除',
+  };
+
+  /**
+   * V6.7 J76 —— 原因码 → **下一步入口**。
+   *
+   * 「不给下一步」和「不说人话」是同一条账的两半：告诉用户
+   * 「FOREIGN KEY constraint failed」固然没用，只告诉他「还有关联数据挂着」
+   * 同样没用——他得知道现在该点哪里。
+   *
+   * ⚠ 每一句都必须指向**界面上确实存在的入口**。写"请联系管理员清理台账"
+   * 而产品里没有那个入口，就是把绕过步骤交给用户，等于没修。
+   */
+  var NEXT_STEPS = {
+    BACKUP_PASSWORD_NOT_SET: '请先在本页「备份密码」中设置统一密码；若这份备份用的是另一个密码，展开「该备份使用了不同的密码？点此手动输入」填入后重试。',
+    BACKUP_PASSWORD_REQUIRED: '请在本页填写备份密码后重试。',
+    RESTORE_JOURNAL_PENDING: '请重启应用，让它完成上一次恢复的整组回滚，然后再试。',
+    RESTORE_ROLLBACK_INCOMPLETE: '请立即重启应用完成回滚；在回滚完成前不要再次执行恢复。',
+    ASSET_LOCKED: '请关闭正在占用模型文件的程序（运行中的分析任务、杀毒软件扫描、已打开的模型目录），稍后重试。',
+    FK_CONSTRAINT_FAILED: '可改用「移入回收站」保留数据，或先处理仍挂在它下面的关联数据。',
+    CASCADE_POLICY_MISSING: '这是产品缺陷，请把这条提示反馈给维护方；在此之前可以先用「移入回收站」。',
+    CASCADE_STEP_FAILED: '请改用「移入回收站」，并把这条提示连同任务编码反馈给维护方。',
+    DATABASE_BUSY: '请等待正在进行的操作结束后重试。',
+    TASK_DELETE_BLOCKED_IMMUTABLE: '请改用「移入回收站」——它同样会把任务移出活跃列表，而且保留这些记录、随时可恢复。',
   };
 
   // 动态前缀码：服务层按字段名 / 规则名拼出来（如 FIELD_SAFE_RANGE_h101_outlet_temp），
@@ -448,6 +502,9 @@
   // ══ 英文词条（由 npm run human:label-sync-i18n 写进 locales/en.js）══════════
   // 只登记本文件新引入的中文；早已在 en.js 里的旧词条不重复列。
   var EN = {
+    // V6.7 J65：审计写入收口后被动作码普查照出来的两条（此前藏在裸 SQL 里，扫不到）。
+    '任务归属回填完成': 'Task ownership backfill completed',
+    '生产模式阻断：数据来源缺失': 'Production mode blocked: data provenance missing',
     '提交执行反馈': 'Submit execution feedback',
     '记录建议动作包': 'Record recommendation action package',
     '记录建议有效性': 'Record recommendation effectiveness',
@@ -587,6 +644,33 @@
     if (!words.length) return String(code);
     return words[0].charAt(0).toUpperCase() + words[0].slice(1) + (words.length > 1 ? ' ' + words.slice(1).join(' ') : '');
   }
+  // V6.7 J72/J76：这一族原因码是**直接给使用者看的整句**，不是诊断代号。
+  // `_humanizeCode` 会把 FK_CONSTRAINT_FAILED 派生成 "Fk constraint failed"——
+  // 那对排查的人够用，对正在删任务的人不是话。所以这几条必须先手工给英文，
+  // 抢在下面的自动派生之前落位（自动派生只在 EN 尚无条目时才写）。
+  var _FAILURE_EN = {
+    '尚未设置统一备份密码': 'No unified backup password has been set',
+    '未提供备份密码': 'No backup password was provided',
+    '没有可用的活动窗口': 'No active window is available',
+    '操作已取消': 'Operation canceled',
+    '上一次恢复尚未收尾': 'The previous restore has not finished',
+    '恢复失败且整组回滚未完成': 'The restore failed and the rollback did not complete',
+    '目标文件或目录正被其他程序占用': 'The target file or folder is in use by another program',
+    '还有关联数据挂在这条记录上': 'Related records are still attached to this item',
+    '已存在相同的记录': 'An identical record already exists',
+    '有必填字段为空': 'A required field is empty',
+    '取值不满足数据校验规则': 'The value does not satisfy a data validation rule',
+    '数据库正忙': 'The database is busy',
+    '数据库当前为只读': 'The database is currently read-only',
+    '有关联数据表尚未登记名称，已拒绝删除': 'Some related data tables have no registered name; deletion was refused',
+    '清理关联数据时失败': 'Cleaning up related data failed',
+    '级联删除计划不合法': 'The cascade deletion plan is not valid',
+    '操作未完成，系统返回的是技术错误信息，详情见运行日志': 'The operation did not complete; the system returned a technical error. See the runtime log for details',
+    '任务挂着不可篡改的记录，不允许彻底删除': 'The task carries tamper-proof records and cannot be permanently deleted',
+  };
+  for (var _fk in _FAILURE_EN) {
+    if (Object.prototype.hasOwnProperty.call(_FAILURE_EN, _fk) && !EN[_fk]) EN[_fk] = _FAILURE_EN[_fk];
+  }
   for (var _rc in REASONS) {
     if (Object.prototype.hasOwnProperty.call(REASONS, _rc) && !EN[REASONS[_rc]]) {
       EN[REASONS[_rc]] = _humanizeCode(_rc);
@@ -611,6 +695,24 @@
   for (var _pk in _PREFIX_EN) {
     if (Object.prototype.hasOwnProperty.call(_PREFIX_EN, _pk) && !EN[_pk]) EN[_pk] = _PREFIX_EN[_pk];
   }
+  // 下一步指路是整句，不能靠 _humanizeCode 那种代号派生，必须逐句给英文。
+  var _NEXT_STEPS_EN = {
+    BACKUP_PASSWORD_NOT_SET: 'Set a unified password under "Backup password" on this page first. If this backup uses a different password, expand "Does this backup use a different password? Enter it here" and type it in, then retry.',
+    BACKUP_PASSWORD_REQUIRED: 'Enter the backup password on this page and retry.',
+    RESTORE_JOURNAL_PENDING: 'Restart the application so it can finish rolling back the previous restore, then try again.',
+    RESTORE_ROLLBACK_INCOMPLETE: 'Restart the application now to complete the rollback. Do not run another restore until it finishes.',
+    ASSET_LOCKED: 'Close whatever is holding the model files (a running analysis task, an antivirus scan, an open model folder) and retry shortly.',
+    FK_CONSTRAINT_FAILED: 'Use "Move to recycle bin" to keep the data, or first deal with the related records still attached to it.',
+    CASCADE_POLICY_MISSING: 'This is a product defect. Please report this message to the maintainers; in the meantime use "Move to recycle bin".',
+    CASCADE_STEP_FAILED: 'Use "Move to recycle bin" instead, and report this message together with the task code to the maintainers.',
+    DATABASE_BUSY: 'Wait for the operation in progress to finish, then retry.',
+    TASK_DELETE_BLOCKED_IMMUTABLE: 'Use "Move to recycle bin" instead - it also removes the task from the active list, while keeping these records and staying restorable.',
+  };
+  for (var _nk in _NEXT_STEPS_EN) {
+    if (Object.prototype.hasOwnProperty.call(_NEXT_STEPS_EN, _nk) && NEXT_STEPS[_nk] && !EN[NEXT_STEPS[_nk]]) {
+      EN[NEXT_STEPS[_nk]] = _NEXT_STEPS_EN[_nk];
+    }
+  }
 
   function _t(zh) { return (typeof root.t === 'function') ? root.t(zh) : zh; }
 
@@ -618,6 +720,7 @@
     AUDIT: AUDIT,
     ENUMS: ENUMS,
     REASONS: REASONS,
+    NEXT_STEPS: NEXT_STEPS,
     REASON_PREFIXES: REASON_PREFIXES,
     EN: EN,
     /** 审计动作码 → 人语；未登记时原样返回代号（未登记由门拦，不在运行期炸）。 */
@@ -656,6 +759,22 @@
       var r = api.reason(code);
       if (!r.code) return '';
       return r.known ? r.label + '（' + r.code + '）' : r.code;
+    },
+    /**
+     * V6.7 J72/J76：失败原因码 → `{ label, nextStep, known }`。
+     * `nextStep` 是**界面上确实存在的入口**的一句指路；没有登记就是空串，
+     * 由调用方决定要不要显示，绝不编一个不存在的入口出来。
+     */
+    failure: function (code) {
+      var raw = String(code == null ? '' : code).trim();
+      if (!raw) return { label: '', nextStep: '', code: '', known: false };
+      var known = !!REASONS[raw];
+      return {
+        label: known ? _t(REASONS[raw]) : '',
+        nextStep: NEXT_STEPS[raw] ? _t(NEXT_STEPS[raw]) : '',
+        code: raw,
+        known: known,
+      };
     },
     /** 该值是否已登记（供渲染层决定要不要额外标注原始代号）。 */
     hasEnum: function (domain, value) {

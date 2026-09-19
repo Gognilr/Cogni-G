@@ -4,6 +4,7 @@ import { TaskType, TaskStatus, TaskSource, ConfidentialityLevel } from '../share
 import { v4 as uuidv4 } from 'uuid';
 import { batchTraceService } from '../services/batch-trace-service';
 import { getActiveMode } from '../services/runtime-mode-service';
+import { executeTaskCascade, previewTaskCascadeImpact, type CascadeImpactRow } from './task-cascade-policy';
 
 /** 仅接受有限实数（拒绝 NaN/±Infinity/null/非数值），否则返回 null。 */
 function _numFinite(x: unknown): number | null {
@@ -430,63 +431,26 @@ export class TaskRepository {
 
   /**
    * 删除一个任务的全部任务所有型数据，并解除应长期保留资料中的来源引用。
-   * 表名来自当前 schema；仅对确实存在的表执行，兼容旧版本库，但任何真实 SQL/FK 错误都会使事务回滚。
+   *
+   * ⚠ V6.7 J76：这里原本是一张**硬编码 36 项**的平铺表。实机库实测它漏了 **9 张**已声明外键的表
+   * （`prediction_observations` 预测台账、`production_evidence_snapshots` 准入证据快照、
+   * `decision_run_manifests` …），而且漏表**自己还有孙子表**——`constraint_rule_rejection_sources`
+   * 直接挂在清单里本来就有的 `recommendations` 底下，也就是说这条链从写下那天起就会炸。
+   *
+   * 平铺清单在结构上不可能保持正确：建表的人补了外键，没有任何东西提醒他补清单。
+   * 现改为从 schema 现算（[`task-cascade-policy.ts`](./task-cascade-policy.ts)），
+   * 每条外键边的处置由 **FK 列是否 NOT NULL** 决定，不由人分类。
    */
   private deleteTaskRelations(db: ReturnType<typeof getDatabase>, taskId: number): void {
-    const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?");
-    const runIfExists = (table: string, sql: string, ...params: unknown[]) => {
-      if (!tableExists.get(table)) return;
-      try {
-        db.prepare(sql).run(...params);
-      } catch (error) {
-        throw new Error(`[Task delete] ${table}: ${(error as Error).message}`);
-      }
-    };
+    executeTaskCascade(db, taskId);
+  }
 
-    // 叶子先删：feedback 还引用 recommendations；指标值还引用原料/单元/工段。
-    const ownedRows: Array<[string, string]> = [
-      ['task_raw_material_metric_values', 'task_id'],
-      ['task_process_metric_values', 'task_id'],
-      ['task_stage_result_values', 'task_id'],
-      ['execution_feedbacks', 'task_id'],
-      ['recommendations', 'task_id'],
-      ['task_raw_materials', 'task_id'],
-      ['task_process_units', 'task_id'],
-      ['task_process_stages', 'task_id'],
-      ['task_device_areas', 'task_id'],
-      ['task_product_result_values', 'task_id'],
-      ['task_process_events', 'task_id'],
-      ['process_events', 'task_id'],
-      ['task_data_quality_flags', 'task_id'],
-      ['task_field_mappings', 'task_id'],
-      ['ml_prediction_results', 'task_id'],
-      ['rule_check_logs', 'task_id'],
-      ['task_model_results', 'task_id'],
-      ['task_model_arbitration', 'task_id'],
-      ['task_export_logs', 'task_id'],
-      ['external_call_audits', 'task_id'],
-      ['outbound_security_audits', 'task_id'],
-      ['decision_snapshots', 'task_id'],
-      ['restore_audit_logs', 'task_id'],
-      ['prompt_template_usages', 'task_id'],
-      ['dimensionless_refs', 'task_id'],
-      ['ai_inference_lineage', 'task_id'],
-      ['distillation_corpus', 'task_id'],
-      ['econ_calc_snapshots', 'task_id'],
-      ['golden_batches', 'task_id'],
-      ['case_reviews', 'linked_task_id'],
-      ['batch_genealogy', 'task_id'],
-    ];
-    for (const [table, column] of ownedRows) {
-      runIfExists(table, `DELETE FROM ${table} WHERE ${column} = ?`, taskId);
-    }
-    runIfExists('task_similarity_cache', 'DELETE FROM task_similarity_cache WHERE source_task_id = ? OR similar_task_id = ?', taskId, taskId);
-    runIfExists('analysis_tasks_archive', 'DELETE FROM analysis_tasks_archive WHERE original_task_id = ?', taskId);
-
-    // 独立知识资产保留，但不可继续指向已删除任务。
-    runIfExists('expert_experiences', 'UPDATE expert_experiences SET source_task_id = NULL WHERE source_task_id = ?', taskId);
-    runIfExists('sop_documents', 'UPDATE sop_documents SET golden_task_id = NULL WHERE golden_task_id = ?', taskId);
-    runIfExists('steady_state_windows', 'UPDATE steady_state_windows SET task_id = NULL WHERE task_id = ?', taskId);
+  /**
+   * 预检：彻底删除这个任务会连带动到什么。给确认弹层用——
+   * **在按下按钮之前**把连带范围摆出来，而不是删失败之后才说（J76）。
+   */
+  previewDeleteImpact(taskId: number): { deletes: CascadeImpactRow[]; detaches: CascadeImpactRow[]; unlabeled: string[] } {
+    return previewTaskCascadeImpact(getDatabase(), taskId);
   }
 
   deleteTask(taskId: number): boolean {

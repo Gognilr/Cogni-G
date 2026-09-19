@@ -644,8 +644,17 @@ window.restoreBackup = function() {
       updateProgress(40, t('解密数据...'));
       var result = await window.api.backup.restore(pwd, capToken);
       hideProgress();
-      if (result && result.canceled) return;   // W-35: 用户取消文件对话框
-      if (result && !result.success) { showToast(t('恢复失败：') + (result.error || ''), 'error'); return; }
+      // ⚠ V6.7 J72/J74：这里原本是
+      //     if (result && result.canceled) return;
+      //     if (result && !result.success) showToast(t('恢复失败：') + (result.error || ''));
+      //   两条都踩空：`canceled` 字段从来不存在（用户按"取消"会看到一条红色的恢复失败），
+      //   而前置闸返回的是 `{ok:false, errorMsg}` ⇒ `result.error` 是 undefined ⇒
+      //   `|| ''` 把真因整条降级成空串，toast 就是「恢复失败：」后面**空白**。
+      //   现在统一走 `gwFailure`：它两种信封都认，并把原因码翻成人话、带出下一步入口。
+      //   ⚠ 前缀只在这里拼一次——服务层已不再自带「恢复失败: 」（J74 的双重前缀就是这么来的）。
+      var f = gwFailure(result, t('恢复未完成，且未能取得具体原因'));
+      if (f.canceled) return;                                  // 用户自己取消，不是失败
+      if (!result || result.ok !== true) { showToast(t('恢复失败：') + f.text, 'error'); return; }
       showToast(t('备份恢复成功'), 'success');
       // #B3-2：恢复成功后数据库已切换到恢复库（连接已重连，恢复事件已写入新库），立即刷新历史。
       // ⚠ 恢复后是恢复时刻那个库的历史 + 本次恢复事件；恢复后产生的备份记录已随旧库被覆盖（符合恢复语义）。
@@ -653,7 +662,8 @@ window.restoreBackup = function() {
       loadBackupHistory();
     } catch (e) {
       hideProgress();
-      showToast(t('恢复失败: ') + (e.message || ''), 'error');
+      // 通道本身抛错（invoke reject）：同一个读取器负责剥掉 `Error invoking remote method …` 外壳。
+      showToast(t('恢复失败：') + gwFailure(e, t('恢复未完成，且未能取得具体原因')).text, 'error');
     }
   }, true);
 };

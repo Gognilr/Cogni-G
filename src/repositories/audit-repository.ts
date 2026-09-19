@@ -1,4 +1,4 @@
-import { getDatabase, getArchiveDatabase, AUDIT_CHAIN_GENESIS, computeAuditEntryHash } from '../main/database';
+import { getDatabase, getArchiveDatabase, AUDIT_CHAIN_GENESIS, computeAuditEntryHash, appendChainedAuditRow } from '../main/database';
 import { AuditLog, ExternalCallAudit, DesensitizationRule, DesensitizationStrategyTemplate, TaskFieldMapping } from '../shared/types';
 import { AuditActionCode, CallStatus, DesensitizationStrategyType, TargetFieldCategory, TaskType } from '../shared/enums';
 import type Database from 'better-sqlite3';
@@ -8,31 +8,33 @@ import type Database from 'better-sqlite3';
  *  与 app.js taskTypeLabels / 前端激活面板对齐，越界值阻断式报错，杜绝脏 task_type 落库。 */
 const VALID_ACTIVATION_TASK_TYPES: ReadonlySet<string> = new Set<string>([...Object.values(TaskType), 'global']);
 
-interface AuditWriteStatements {
-  last: Database.Statement;
-  insert: Database.Statement;
-  update: Database.Statement;
-  select: Database.Statement;
+/** V6.7 J65：审计链断点的成因分型——只报 id 等于没报（照着修永远修不好）。 */
+export type AuditChainBreakReason =
+  | 'MISSING_CHAIN_FIELDS'
+  | 'FORKED_FROM_GENESIS'
+  | 'PREV_HASH_MISMATCH'
+  | 'ENTRY_HASH_MISMATCH';
+
+export interface AuditChainVerification {
+  ok: boolean;
+  first_broken_id: number | null;
+  total: number;
+  verified: number;
+  legacy_unverifiable?: number;
+  broken_reason: AuditChainBreakReason | null;
+  broken_action_code?: string;
+  broken_created_at?: string;
+  broken_detail?: string;
 }
 
-const auditWriteStatementCache = new WeakMap<object, AuditWriteStatements>();
+const auditSelectCache = new WeakMap<object, Database.Statement>();
 
-function getAuditWriteStatements(db: Database.Database): AuditWriteStatements {
-  const cached = auditWriteStatementCache.get(db);
+function getAuditSelect(db: Database.Database): Database.Statement {
+  const cached = auditSelectCache.get(db);
   if (cached) return cached;
-  const statements: AuditWriteStatements = {
-    last: db.prepare('SELECT entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1'),
-    insert: db.prepare(`
-      INSERT INTO audit_logs
-        (action_code, action_target_type, action_target_id, action_target_uuid,
-         operator_name, detail_json, created_at, prev_hash)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `),
-    update: db.prepare('UPDATE audit_logs SET entry_hash = ? WHERE id = ?'),
-    select: db.prepare('SELECT * FROM audit_logs WHERE id = ?'),
-  };
-  auditWriteStatementCache.set(db, statements);
-  return statements;
+  const stmt = db.prepare('SELECT * FROM audit_logs WHERE id = ?');
+  auditSelectCache.set(db, stmt);
+  return stmt;
 }
 
 export class AuditRepository {
@@ -60,37 +62,26 @@ export class AuditRepository {
     // C6 等服务可能在注入的 SQLite 事务中写收据；允许显式传连接，
     // 保持既有调用默认走全局连接，且保证业务行与审计链同一事务提交。
     const db = database ?? getDatabase();
-    const now = params.created_at || new Date().toISOString();
-    const action_target_id = params.action_target_id ?? 0;
-    const action_target_uuid = params.action_target_uuid ?? null;
-    const detail_json = params.detail_json || null;
-    const statements = getAuditWriteStatements(db);
-
-    // H2 哈希链：在事务内原子性获取 prev_hash 并写入，better-sqlite3 同步串行天然无竞态
-    const writeWithHash = db.transaction(() => {
-      const lastRow = statements.last.get() as { entry_hash: string | null } | undefined;
-      const prevHash = lastRow?.entry_hash ?? AUDIT_CHAIN_GENESIS;
-
-      // AUTOINCREMENT 让 id 未知，先插入再查 id 计算 hash，最后回填
-      const ins = statements.insert.run(
-        params.action_code, params.action_target_type, action_target_id,
-        action_target_uuid, params.operator_name, detail_json, now, prevHash,
-      );
-      const newId = ins.lastInsertRowid as number;
-      const entryHash = computeAuditEntryHash(
-        prevHash, newId, params.action_code, params.action_target_type,
-        action_target_id, action_target_uuid, params.operator_name, detail_json, now,
-      );
-      statements.update.run(entryHash, newId);
-      return statements.select.get(newId) as AuditLog;
+    // V6.7 J65：链的维护收在 `appendChainedAuditRow` 一处（`main/database.ts`）。
+    // 此前本方法自带一份链实现，而另有四处旁路直接 INSERT 不写链字段——
+    // 两份实现 + 四处旁路，正是审计链断掉几百次的原因。本方法现在只负责
+    // 参数整形与返回完整行，不再自己算哈希。
+    const written = appendChainedAuditRow(db, {
+      action_code: params.action_code,
+      action_target_type: params.action_target_type,
+      action_target_id: params.action_target_id ?? 0,
+      action_target_uuid: params.action_target_uuid ?? null,
+      operator_name: params.operator_name,
+      detail_json: params.detail_json || null,
+      created_at: params.created_at,
     });
-    return writeWithHash();
+    return getAuditSelect(db).get(written.id) as AuditLog;
   }
 
   /** H2：全链校验，返回首个断裂点（正常则 first_broken_id = null）
    *  N-04：流式 iterate 替代全量 .all() 物化——审计行仅追加，长期可达数十万行，
    *  内存模型从 O(n) 物化改为 O(1) 逐行处理；total 由 COUNT(*) 单独获取。 */
-  verifyChain(): { ok: boolean; first_broken_id: number | null; total: number; verified: number; legacy_unverifiable?: number } {
+  verifyChain(): AuditChainVerification {
     const db = getDatabase();
     const archiveDb = getArchiveDatabase();
     const SELECT_COLS = 'SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash FROM';
@@ -99,29 +90,49 @@ export class AuditRepository {
     const total = archiveTotal + mainTotal;
     let prevHash = AUDIT_CHAIN_GENESIS;
     let verified = 0;
+    // V6.7 J65：断点必须**指名真因**。只回一个 id 时，看的人无从判断是"这一行被改过"
+    // 还是"上一行没封链导致本行从创世重新起链"——两者的修法完全不同。
+    const broken = (
+      row: AuditLog, reason: AuditChainBreakReason, extra?: Partial<AuditChainVerification>,
+    ): AuditChainVerification => ({
+      ok: false, first_broken_id: row.id, total, verified,
+      broken_reason: reason,
+      broken_action_code: row.action_code,
+      broken_created_at: row.created_at,
+      broken_detail: reason === 'FORKED_FROM_GENESIS'
+        ? '本行的 prev_hash 等于创世锚，但它不是第一行——说明写它时链尾是未封链行，写入方从创世重新起链'
+        : reason === 'MISSING_CHAIN_FIELDS'
+          ? '本行没有 prev_hash / entry_hash——写入方绕过了 appendChainedAuditRow'
+          : reason === 'PREV_HASH_MISMATCH'
+            ? '本行的 prev_hash 与上一行的 entry_hash 对不上——链在此处被改写或被插入过行'
+            : '本行内容重算出的 entry_hash 与存档不一致——该行的字段被改过',
+      ...extra,
+    });
+    const classify = (row: AuditLog): AuditChainBreakReason => (
+      row.prev_hash === AUDIT_CHAIN_GENESIS ? 'FORKED_FROM_GENESIS' : 'PREV_HASH_MISMATCH');
+
     for (const row of archiveDb.prepare(`${SELECT_COLS} archived_audit_logs ORDER BY id ASC`).iterate() as unknown as Iterable<AuditLog>) {
-      if (!row.prev_hash || !row.entry_hash) return { ok: false, first_broken_id: row.id, total, verified, legacy_unverifiable: archiveTotal - verified };
-      if (row.prev_hash !== prevHash) return { ok: false, first_broken_id: row.id, total, verified };
+      if (!row.prev_hash || !row.entry_hash) {
+        return broken(row, 'MISSING_CHAIN_FIELDS', { legacy_unverifiable: archiveTotal - verified });
+      }
+      if (row.prev_hash !== prevHash) return broken(row, classify(row));
       const expected = computeAuditEntryHash(prevHash, row.id, row.action_code, row.action_target_type, row.action_target_id, row.action_target_uuid, row.operator_name, row.detail_json, row.created_at);
-      if (row.entry_hash !== expected) return { ok: false, first_broken_id: row.id, total, verified };
+      if (row.entry_hash !== expected) return broken(row, 'ENTRY_HASH_MISMATCH');
       prevHash = row.entry_hash; verified++;
     }
     for (const row of db.prepare(`${SELECT_COLS} audit_logs ORDER BY id ASC`).iterate() as unknown as Iterable<AuditLog>) {
+      if (!row.prev_hash || !row.entry_hash) return broken(row, 'MISSING_CHAIN_FIELDS');
       // prev_hash 字段本身也需要一致
-      if (row.prev_hash !== prevHash) {
-        return { ok: false, first_broken_id: row.id, total, verified };
-      }
+      if (row.prev_hash !== prevHash) return broken(row, classify(row));
       const expected = computeAuditEntryHash(
         prevHash, row.id, row.action_code, row.action_target_type,
         row.action_target_id, row.action_target_uuid, row.operator_name, row.detail_json, row.created_at,
       );
-      if (row.entry_hash !== expected) {
-        return { ok: false, first_broken_id: row.id, total, verified };
-      }
+      if (row.entry_hash !== expected) return broken(row, 'ENTRY_HASH_MISMATCH');
       prevHash = row.entry_hash as string;
       verified++;
     }
-    return { ok: true, first_broken_id: null, total, verified };
+    return { ok: true, first_broken_id: null, total, verified, broken_reason: null };
   }
 
   listAuditLogsByTask(taskId: number): AuditLog[] {
