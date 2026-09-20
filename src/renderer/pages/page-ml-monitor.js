@@ -903,6 +903,11 @@ async function mlRefreshTrainStatus() {
     var s = await window.api.ml.trainStatus(_mlCurrentProcessCode || undefined);
     var statusColor = { idle: 'var(--text-secondary)', training: 'var(--primary)', done: 'var(--success)', failed: 'var(--danger)' }[s.status] || 'var(--text)';
     var statusLabel = { idle: t('空闲'), training: t('训练中'), done: t('已完成'), failed: t('失败') }[s.status] || s.status;
+    // V6.7 J81：随包出厂模型在"本机没训练过、也没走完注册链"时按**尚未训练**呈现。
+    // 主进程已把 model_loaded / sample_count / metrics 一并压制（判据在那一层，界面不做本地推断），
+    // 这里只负责把状态说成人话——「空闲」会让人以为是"训练完了正闲着"。
+    var _mlFactory = s.factory_model && s.factory_model.suppress ? s.factory_model : null;
+    if (_mlFactory) statusLabel = t('尚未训练');
     var mlAvailBadge = s.ml_available
       ? '<span class="tag tag-done">' + t('XGBoost 已安装') + '</span>'
       : '<span class="tag tag-failed">' + t('XGBoost 未安装') + '</span>';
@@ -914,6 +919,15 @@ async function mlRefreshTrainStatus() {
       '<div class="detail-item"><div class="label">' + t('数据池样本') + '</div><div class="value">' + escapeHtml(s.sample_count) + ' ' + t('条') + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('已训练目标') + '</div><div class="value">' + (s.targets && s.targets.length ? s.targets.length + ' ' + t('个') : t('无')) + '</div></div>' +
     '</div>';
+
+    if (_mlFactory) {
+      // 说清三件事：现在为什么是空的、目录里那套模型是什么、下一步该做什么。
+      html += '<div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--border);'
+        + 'border-radius:var(--radius-sm);background:var(--bg-tertiary);font-size:calc(12px * var(--font-scale));line-height:1.7">'
+        + '<div style="color:var(--text-primary);margin-bottom:4px">' + escapeHtml(_mlFactory.reason) + '</div>'
+        + '<div style="color:var(--text-secondary)">' + escapeHtml(_mlFactory.next_step) + '</div>'
+        + '</div>';
+    }
 
     if (s.status === 'training') {
       html += '<div style="margin-bottom:8px">' +

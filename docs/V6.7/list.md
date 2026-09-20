@@ -148,7 +148,7 @@
 | **J78** | ✅ | **P2** | **演示库里的模型走注册链会被两代闸拒绝**（阶段 8 记为无编号账 C-3，2026-09-20 本轮补编号）。[`scripts/seed-current-development-demo.js`](../../scripts/seed-current-development-demo.js) 写 `model_training_runs.training_metrics_json` 时**不含 `validation_available` / `skill_score`**，而 [`model-registry-service.ts:222`](../../src/services/model-registry-service.ts) 的 J31 闸要求`validation_available === true`、J33 闸要求技能分 ⇒ 演示库里那个模型**注册/晋级/激活全走不通**。登记原写「改它要先拍板『种子数据该不该自称已验证』」——**本轮判定不需要再拍**：`validation_available` 是「这次训练到底跑没跑交叉验证」的**事实字段**，不是资格字段；种子模拟的是一次确实跑过验证的训练，如实写 true + 真实技能分是自洽的，而「演示数据不计入资格证据」这条口径早已由 J55 钉在服务层（`NON_EVIDENCE_DATA_ORIGINS` 排除 `SYNTHETIC_DEMO`），两者不冲突。**约束**：`data_origin` 必须保持 `SYNTHETIC_DEMO`，且改完要重建演示库 | — | 待立 | Opus ⚠ |
 | **J79** | ✅ | P3 | **Electron 测试进程跑完不退出**（阶段 8 记为无编号账 C-4，2026-09-20 本轮补编号）。阶段 8 实测 3 个进程从 09-14 / 09-17 起卡死不退。**本轮核对根因**：[`v67-j21-training-admission-entity.js`](../../test/v67-j21-training-admission-entity.js) **全文没有任何 `app.exit` / `app.quit` / `process.exit`** ⇒ 跑完必然挂住；[`v66-r55-model-acceptance.js`](../../test/v66-r55-model-acceptance.js) 用的是 `app.quit()`——**它不带退出码**，且有未关闭窗口/未决 Promise 时根本不退（历史教训「app.quit 吞退出码」）。⚠ **两者都不在 `verify:body` 主链**，所以主链不受影响——但这也意味着它们的成败从来没人看。修法：统一改 `app.exit(failed ? 1 : 0)` 硬落退出码，并立门禁止 Electron 测试用 `app.quit()` 收尾 | — | 待立 | Sonnet |
 | **J80** | ✅ | **P2** | ⚠ **`gwUnwrap` 有两份定义，注释自称"唯一入口"的那份是死的**（2026-09-19 修 J72 收口读取器时照出来的，同族形态）。 [`app.js:739`](../../src/renderer/app.js) 的 `gwUnwrap(result, fallback)` 带降级值参数，上面还有一整段注释说明它是 V6.7 F1 立的「IpcResult 解包唯一入口」；[`ui-components.js:995`](../../src/renderer/pages/ui-components.js) 另有一份 `gwUnwrap(res)` **不收 fallback、失败回 `null`**。而 `index.html` 里 `app.js` 在第 467 行、`ui-components.js` 在第 470 行 ⇒ **后者覆盖前者**，app.js 那份连同它的契约注释**从未生效**。 **已在真渲染进程实测**（非按加载顺序推断）：`window.gwUnwrap.length === 1`、实现体就是 ui-components 那份，且 `gwUnwrap({ok:false,…}, [])` 实测返回 **`null`** 而不是 `[]`。 后果：**26 处**调用点按 app.js 的契约传了第二参数（如 `var _n2Rows = gwUnwrap(_n2RowsResp, []);`），IPC 失败时实际拿到的是 `null` 而不是 `[]` ⇒ 紧跟的 `.length` / `.map` 会抛 TypeError，表现为页面整块静默空白。 **本轮不修**：不在第 1 批·族 2 范围（族 2 修的是**失败信封**读取器，这是**成功解包**读取器），且它牵动 30 个调用点、需要单独一轮核对每个 fallback 的语义。**登记在此，别忘掉** | — | 待立 | 待定 |
-| **J81** | ⬜ | **P1** | 🔴 **全新正式机上，模型监控页把随包厂商模型报成"这台机器已经训练好的模型"**（2026-09-20 阶段 11 做 **P0-1b** 孤儿模型取证时照出来的，装机态真机实测）。现场状态：清数据卸载 → 装带语料的包 → 首启第一屏选 **PRODUCTION** ⇒ 库里 `process_defs=0`、`ml_model_registry=0`、`users=0`（客户刚开完户），而 `seedBundledMlModels()` 仍把随包 `needle_coke` / `alkylation` 模型拷进 `userData/ml/models`（它和语料植入是两条独立动作，B7 只管语料）。此时 `ml:trainStatus('needle_coke')` 返回 **`model_loaded:true` / `status:'done'` / `readiness_code:'ML_READY'` / `sample_count:9523` / 4 个目标 + 完整 K-Fold 指标（R² 最高 0.945）**，消息是「已恢复 [xgboost] 模型（训练于 2026-08-09…）」。[`page-ml-monitor.js:903`](../../src/renderer/pages/page-ml-monitor.js) 直接拿它渲染：**模型状态=已完成、数据池样本=9523 条、已训练目标=4 个、指标表 R² 评级「优秀」**——客户在一台他一次训练都没跑过、这个工艺还没装的机器上看到这些。 **⚠ 两层给的答案是相反的**：治理侧 `mlReadiness:get` 同一时刻返回 `runnable:false / production_ready:false`，阻断码 `CONFIRMED_BATCH_MISSING`、`PRODUCTION_THRESHOLD_CONFIGURATION_MISSING`，还给了 next_actions——**那一层是诚实的**。误导来自**侧车工件状态被当成产品可用性**直接上屏，绕开了注册表与准入链（与「死层/旁路」「完成标志被旁路写入顶成真」同族）。 **本轮不修，卡在一个产品裁定**：随包厂商模型在"工艺尚未安装"时到底算不算可用？①**算**（它确实是训练好的）⇒ 那就必须在界面上标明「随包出厂模型 · 非本机训练 · 未经本机数据验证」，且 `sample_count`/指标要标成厂商口径；②**不算** ⇒ `trainStatus` 在无注册行时不得报 `ML_READY`/`model_loaded`，界面按"尚未训练"渲染，出厂模型只在工艺装好并走完注册链后才出现。**我的建议是 ②**：产品已经有一整条模型注册/晋级/激活链（M6），侧车状态越过它自报可用，等于给那条链开后门；①只是给误导加个标签，而客户最常看的就是那四个大字段。 **红态收据**：[`阶段11-P0-1b-孤儿模型场景.js`](取证/脚本/阶段11-P0-1b-孤儿模型场景.js) **5 ✓ / 1 ✗**，落盘 exit 1，红在 P3 并把六个字段原样打出来。它长在**数据**里（装机态 + 空库），修好之前一直可复跑 | — | 待立（裁定后再定） | 待定 |
+| **J81** | ✅ | **P1** | 🔴 **全新正式机上，模型监控页把随包厂商模型报成"这台机器已经训练好的模型"**（2026-09-20 阶段 11 做 **P0-1b** 孤儿模型取证时照出来的，装机态真机实测）。现场状态：清数据卸载 → 装带语料的包 → 首启第一屏选 **PRODUCTION** ⇒ 库里 `process_defs=0`、`ml_model_registry=0`、`users=0`（客户刚开完户），而 `seedBundledMlModels()` 仍把随包 `needle_coke` / `alkylation` 模型拷进 `userData/ml/models`（它和语料植入是两条独立动作，B7 只管语料）。此时 `ml:trainStatus('needle_coke')` 返回 **`model_loaded:true` / `status:'done'` / `readiness_code:'ML_READY'` / `sample_count:9523` / 4 个目标 + 完整 K-Fold 指标（R² 最高 0.945）**，消息是「已恢复 [xgboost] 模型（训练于 2026-08-09…）」。[`page-ml-monitor.js:903`](../../src/renderer/pages/page-ml-monitor.js) 直接拿它渲染：**模型状态=已完成、数据池样本=9523 条、已训练目标=4 个、指标表 R² 评级「优秀」**——客户在一台他一次训练都没跑过、这个工艺还没装的机器上看到这些。 **⚠ 两层给的答案是相反的**：治理侧 `mlReadiness:get` 同一时刻返回 `runnable:false / production_ready:false`，阻断码 `CONFIRMED_BATCH_MISSING`、`PRODUCTION_THRESHOLD_CONFIGURATION_MISSING`，还给了 next_actions——**那一层是诚实的**。误导来自**侧车工件状态被当成产品可用性**直接上屏，绕开了注册表与准入链（与「死层/旁路」「完成标志被旁路写入顶成真」同族）。 **本轮不修，卡在一个产品裁定**：随包厂商模型在"工艺尚未安装"时到底算不算可用？①**算**（它确实是训练好的）⇒ 那就必须在界面上标明「随包出厂模型 · 非本机训练 · 未经本机数据验证」，且 `sample_count`/指标要标成厂商口径；②**不算** ⇒ `trainStatus` 在无注册行时不得报 `ML_READY`/`model_loaded`，界面按"尚未训练"渲染，出厂模型只在工艺装好并走完注册链后才出现。**我的建议是 ②**：产品已经有一整条模型注册/晋级/激活链（M6），侧车状态越过它自报可用，等于给那条链开后门；①只是给误导加个标签，而客户最常看的就是那四个大字段。 **红态收据**：[`阶段11-P0-1b-孤儿模型场景.js`](取证/脚本/阶段11-P0-1b-孤儿模型场景.js) **5 ✓ / 1 ✗**，落盘 exit 1，红在 P3 并把六个字段原样打出来。它长在**数据**里（装机态 + 空库），修好之前一直可复跑。 **✅ 已修（2026-09-20，负责人裁定 ②「不算可用」）**：新建 [`bundled-model-provenance.ts`](../../src/services/bundled-model-provenance.ts)。**三条合取才压制**——① **出厂标记**（`seedBundledMlModels()` 在植入那一刻落 `.bundled-model-origin.json`，**正向证据**，不靠"库里没记录"反推——反推会把首启被打断之类的状态一起误判）；② `model_training_runs` 里该工艺**零本机训练记录**；③ `ml_model_registry` 里**没有 approved/active 行**。压制时 `model_loaded` / `sample_count` / `targets` / `metrics` 一并清零、就绪码换成专用的 `FACTORY_MODEL_NOT_ADMITTED`、`message` 换成人话原因 + 下一步，并把裁决对象 `factory_model` 随返回体披露；界面据此把状态说成「尚未训练」并加一段说明卡片。 ⚠ **叠加只在 IPC `ml:trainStatus` 一处边界做**：`awaitTrainingOutcome` 直接调服务层、要的是侧车原始事实，在服务层压制会让"刚训练完还没写库"的模型被自己判成出厂模型 ⇒ **训练成功会被判成失败**。**方向单一**：本模块只会让声明变弱，不会让它变强。 **装机复验 7/7 落盘 exit 0**（同一台机、同一产物、B7 的 PRODUCTION 组之后）：压制态 `model_loaded=false` / `readiness_code=FACTORY_MODEL_NOT_ADMITTED` / `sample_count=0` / `targets=0`，message 是那句人话；**同产物对照**——给库里补一条本机训练记录后**立刻**恢复 `model_loaded=true` / `ML_READY`（证明压制是有条件的、不会打瘫正常主流程），验完即删 | — | `TC67-J81-FACTORY-MODEL`（13 项，已接进 `verify:body`）。三条合取**逐分支**用真临时目录 + 真临时库驱动，每条各配同产物对照（本机训练过 / 走完注册链 / 没有出厂标记 / 标记损坏）；另守 **C2「只在一处边界叠加」**（服务层出现叠加即红）与 **C3「渲染层不得自己查注册表」**，以及 **C4 列名漂移**（判据用的列必须真在迁移源码里）。**反例实跑三条**：把三条合取改成"只要有出厂标记就压制" ⇒ 红在 **A2/A3/B2**；叠加漏掉 `metrics` ⇒ 红在 **B1**（指标表会照样渲染出 R² 评级）；IPC 退回直通 ⇒ 红在 **C2**。源码 sha256 逐位还原 | Opus ✅ |
 ---
 
 ## 4. 完成记录
@@ -229,7 +229,7 @@ A 组把 ②～⑤ 排除干净，B 组那个 0 才有唯一归因。所以脚�
 | **G8** 单位量纲 | ✅ **已取证** | 同一抽屉的「单位」Tab。平台级种子 `units=70` / `unit_conversions=39` / `field_type_dimensions=31`，面板上实际看到 4 个单位码 |
 | **L9b** 错误密钥负例 | ✅ **已取证，且照出真缺陷并当轮修掉** | 见下 |
 | **D4e** 线性换算 | ✅ **已取证，且更正了登记的前提** | 见下 |
-| **P0-1b** 孤儿模型 | 🔴 **已取证，照出 P1 缺陷 J81** | 见 §五 |
+| **P0-1b** 孤儿模型 | ✅ **已取证，照出 P1 缺陷 J81 并当轮修掉** | 见 §五 |
 
 **L9b：登记的前提不成立，但另有真缺陷。**
 原登记说「`model-config-service` 历史上只 `log.error` 不抛错」——那三处 `log.error` 在**加解密**路径，
@@ -298,14 +298,29 @@ A 组把 ②～⑤ 排除干净，B 组那个 0 才有唯一归因。所以脚�
 `D0` 的空集防线也换了：存量降到 0 后「total > 50」再也不成立，删掉它等于把"判据没退化"的唯一防线一起删掉，
 改成**对已知反例取样**——扫描器必须在构造源码上认出两条欠账写法，且不把已收口写法误判成欠账。
 
-#### 五、P0-1b 照出 P1 缺陷 **J81**（本轮不修，卡产品裁定）
+#### 五、P0-1b 照出 P1 缺陷 **J81**，当轮按裁定 ② 修掉
 
-逐条事实与两层相反答案见主表 **J81** 行。一句话：全新正式机、客户一次训练都没跑过、
-工艺也没装，模型监控页却显示「模型状态=已完成 / 数据池样本=9523 条 / 已训练目标=4 个 / R² 评级优秀」。
-治理侧 `mlReadiness:get` 同一时刻是诚实的（`runnable:false`、给了阻断码与下一步），
-误导来自**侧车工件状态被当成产品可用性**直接上屏。
-**红态收据**：`阶段11-P0-1b-孤儿模型场景.js` **5 ✓ / 1 ✗**，落盘 exit 1，红在 P3 并把六个字段原样打出来。
-它长在**数据**里（装机态 + 空库），修好之前一直可复跑——**不是回归，别当回归修**。
+**取证照出的事实**：全新正式机（清数据卸载 → 装带语料的包 → 首启选 PRODUCTION），
+库里 `process_defs=0` / `ml_model_registry=0`、客户刚开完户、一次训练都没跑过，
+而 `ml:trainStatus` 返回 `model_loaded:true` / `readiness_code:'ML_READY'` / `sample_count:9523` +
+4 个目标 + 完整 K-Fold 指标（R² 最高 0.945），
+[`page-ml-monitor.js:903`](../../src/renderer/pages/page-ml-monitor.js) 照单渲染成
+「模型状态=已完成 / 数据池样本=9523 条 / 已训练目标=4 个 / R² 评级优秀」。
+**同一时刻治理侧 `mlReadiness:get` 是诚实的**（`runnable:false`、阻断码 `CONFIRMED_BATCH_MISSING` 等、给了 next_actions）——
+误导来自**侧车工件状态被当成产品可用性**，绕开了注册/晋级/激活链（「死层/旁路」同族）。
+
+**负责人裁定（当场）：② 不算可用。** 逐条修法、门与反例见主表 **J81** 行。这里只留三条要害：
+
+1. **判身份用正向证据**：出厂标记在 `seedBundledMlModels()` **植入那一刻**落——那是唯一能确知来源的时点。
+   靠"库里没有训练记录"反推会把首启被打断之类的状态一起误判成出厂模型。
+2. **叠加只在一处边界、且方向单一**：`ml:trainStatus` 的 IPC 层叠加，服务层保持侧车原始事实。
+   在服务层压制会让 `awaitTrainingOutcome` 把"刚训练完还没写库"的模型判成出厂模型 ⇒ **训练成功被判成失败**。
+   叠加永远只让声明变弱，不会让"未就绪"变成"就绪"。
+3. **红态收据升级成"守住修复"**：`阶段11-P0-1b-孤儿模型场景.js` 从 5✓/1✗ 变成 **7/7 exit 0**。
+   只断言"没报就绪"是不够的——侧车压根没加载模型时它也成立；
+   所以同时断言**压制真的发生了**（专用就绪码 + `factory_model.suppress/bundled`），
+   并补一条**同产物对照**：补一行本机训练记录后立刻恢复 `model_loaded=true / ML_READY`，验完即删。
+   没有这条对照，"永远不报可用"也能让判据全绿，而那会打瘫本机训练完的正常主流程。
 
 #### 六、J79 第三种形态：收口到 0，并把判据扩成"按 require 图实算"
 
@@ -322,9 +337,10 @@ A 组把 ②～⑤ 排除干净，B 组那个 0 才有唯一归因。所以脚�
 
 | 门 | 结果 |
 |---|---|
-| `npm run verify` | **落盘 exit 0**（主回归 **1174 / 0 / 37**，共 1211）。⚠ **跑了三次才绿，两次红各是一层**，见 §七之二 |
+| `npm run verify` | **落盘 exit 0**（主回归 **1174 / 0 / 37**，共 1211）。⚠ **跑了三次才绿，两次红各是一层**，见 §七之二；J81 修完**第四次**再跑，仍 exit 0，新门 `TC67-J81-FACTORY-MODEL` 13 项在链内 |
 | `TC67-J72-J76-FAILURE-ENVELOPE` | **30/30** exit 0（新增 E1/E2/E3 三条 L9b 判据，D0/D2/D2b 换形状） |
 | `TC67-J71-J80-BACKUP-RESTORE` | **19/19** exit 0（新增 E1c） |
+| `TC67-J81-FACTORY-MODEL` | **13/13** exit 0（新门，已接进 `verify:body`） |
 | `test:v63-s2-backup-trust` | exit 0（退役模块零调用方，门已同步） |
 | `i18n:check` / `i18n-indirect` / `design:lint` / `inline-handler-census` / `user-facing-task-code-check` | 全部 exit 0 |
 | `renderer:build` / `renderer:check` | exit 0 |
@@ -337,6 +353,9 @@ A 组把 ②～⑤ 排除干净，B 组那个 0 才有唯一归因。所以脚�
 | 1 | `v64-r6-move-safety.js` 退回 `process.exitCode` 收尾 | **exit 1**，红在 **E1c** 并指名该文件 |
 | 2 | 把一处已收口 toast 退回 `(e.message \|\| '')` | **exit 1**，红在 **D2**（指名该调用）+ **D2b**（总数 3 ≠ 基线 2） |
 | 3 | `page-model-config.js` 失败分支退回"一律套超时文案" | **exit 1**，红在 **E1**，现场打出「请求失败；当前 15s，建议不少于 90s」 |
+| 4 | J81 三条合取改成"只要有出厂标记就压制" | **exit 1**，红在 **A2 / A3 / B2**（本机训练过、走完注册链两组对照当场失守） |
+| 5 | J81 叠加漏掉 `metrics` | **exit 1**，红在 **B1**「指标表会照样渲染出 R² 评级」 |
+| 6 | `ml:trainStatus` 退回直通侧车（缺陷原形态） | **exit 1**，红在 **C2**「IPC 边界没有叠加血缘裁决」 |
 
 #### 七之二、完整 `verify` 跑了三次才绿，**两次红各是一层**（层叠的红）
 
@@ -2496,6 +2515,7 @@ M8 的「已核验标签 13/330」里 **11 条是取证造的**：现场没有�
 | **B 类 6 条未取证** | ✅ **G11 / G7 / G8 / L9b / D4e 五条已取证**（G11 两组对照、L9b 顺带修掉真缺陷、D4e 更正了登记的载体）；**P0-1b 已取证并照出 P1 缺陷 J81** |
 | **B 项 toast 欠账** | ✅ **184 → 5**（净收口 180 处 + 折叠 22 处冗余）。判据换形状：**欠账硬断言 0**，5 处读的不是原始错误字段的调用按**具名豁免表逐条核销（含理由）**。⚠ 机械转换错了 3 处（把已人语化的 message 又包一次 ⇒ 原因被换成兜底串），**是完整 verify 照出来的**，已回退 |
 | **交付动作前置** | ✅ 已确认：`backup-trust-service.ts` 零调用方、`v63-s2` 已同步且 exit 0 ⇒ **可以 `git rm`**；C-5 三个遗留目录已列清单（我没删文件） |
+| **J81（取证新照出的 P1）** | ✅ **已修**（负责人当场裁定 ②「不算可用」）。三条合取才压制、只在 IPC 一处边界叠加、方向单一；新门 `TC67-J81-FACTORY-MODEL` 13/13 接进 `verify:body`；**装机复验 7/7 exit 0，含同产物对照** |
 
 **实测门与退出码**（全部单独落盘后回读）：
 `npm run verify` **exit 0**（主回归 **1174 / 0 / 37**）；
@@ -2509,17 +2529,11 @@ G11 两组各 10/10 exit 0（在还原后的冷备份库上跑）。
 
 **下一轮的活（按我判断的优先级）**
 
-1. **🔴 J81 等你裁定**（主表有完整事实与两个选项）。一句话：全新正式机上，客户一次训练都没跑过、
-   工艺也没装，模型监控页却显示「模型状态=已完成 / 数据池样本=9523 条 / R² 优秀」。
-   治理侧 `mlReadiness` 同一时刻是诚实的（`runnable:false` + 阻断码 + 下一步），
-   误导来自**侧车工件状态被当成产品可用性**绕过注册链直接上屏。
-   **我的建议是 ②「工艺未装 ⇒ 不算可用」**：产品已有一整条注册/晋级/激活链，
-   侧车自报可用等于给那条链开后门；①「算，但打标签」只是给误导加个说明，
-   而客户最先看到的就是那四个大字段。
-2. **J8 的验收反例（步数 / 跳转上限）仍然没做**——本轮也没做。已交付的是**路标完备性**，
+1. **J8 的验收反例（步数 / 跳转上限）仍然没做**——本轮也没做。已交付的是**路标完备性**，
    不是**步数上限**。要造「空库 + 一个工艺包」的端到端夹具并对人工操作步数计数，是独立一轮的量。
-3. **M8–M13** 维持结论：当前语料下走不到（标签 0/330、admitted 独立批次 1，差 2），修法是攒真实数据。
-4. **交付动作**（我不提交、不删文件）：`git rm src/services/backup-trust-service.ts`；
+   ⚠ 这是本轮结束时**唯一还挂着的实现欠账**。
+2. **M8–M13** 维持结论：当前语料下走不到（标签 0/330、admitted 独立批次 1，差 2），修法是攒真实数据。
+3. **交付动作**（我不提交、不删文件）：`git rm src/services/backup-trust-service.ts`；
    `%APPDATA%` 下三个历史取证目录按需处置（清单见完成记录 §八）。
 
 ---

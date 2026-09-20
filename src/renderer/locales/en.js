@@ -5674,6 +5674,7 @@ window.__I18N_EN = {
   "当前模型只学习了下列指标，请从中选择作为反推目标；若需反推其它指标，请先在「服务状态 → 指标角色配置」把它设为预测目标并重新训练。": "The current model has only learned the following indicators. Select one as the reverse inference target. To reverse infer other indicators, set them as prediction targets in \"Service Status → Metric Role Config\" and retrain.",
   "快速筛选：": "Quick Filter:",
   "恰好三列，依次为：时间 / 位号 / 数值。适合按位号逐行导出的历史站。": "Exactly three columns in order: Time / Tag / Value. Suitable for historian exports with one row per tag.",
+  "尚未训练": "Not trained yet",
   "所选目标指标尚未训练，无法反推": "The selected target indicator has not been trained; reverse inference unavailable",
   "指定记录采样时间 / 采样点的单元格，写入历史库时作为该批样本的时间与来源标识。": "Specify the cells recording sampling time / sampling point. Used as time and source identifiers when writing to the history database.",
   "指标已从本任务移除": "Metric removed from this task",

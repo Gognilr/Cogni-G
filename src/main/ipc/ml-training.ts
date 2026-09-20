@@ -15,6 +15,8 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
 import { openGatedTrainingRun, finishTrainingRun, isTrainingAdmissionBlocked } from '../../services/formal-training-run-service';
+import { assessFactoryModel, applyFactoryModelDisclosure } from '../../services/bundled-model-provenance';
+import { getMlModelsDir } from '../ml-paths';
 
 export type MlValidationConfig = {
   mode?: 'random_kfold' | 'group_batch' | 'time_rolling';
@@ -193,7 +195,17 @@ export function registerMlTrainingHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('ml:clearData', async (_event, processCode?: string) => mlBridgeService.clearMLData(processCode));
-  ipcMain.handle('ml:trainStatus', async (_event, processCode?: string) => mlBridgeService.getTrainStatus(processCode));
+  // V6.7 J81：**对外声明可用性之前，先问血缘**。
+  // 侧车只知道"目录里有没有模型文件"，随包出厂模型一样会被它加载并报成 `ML_READY`；
+  // 在一台客户从没训练过、工艺还没装的正式机上，界面据此显示"已训练好的模型 + 9523 条样本 + R² 优秀"。
+  // 裁定按②「不算可用」：无本机训练记录、也没走完注册链的出厂模型，一律按"尚未训练"呈现。
+  // ⚠ 叠加只在这条 IPC 边界做——`awaitTrainingOutcome` 等内部链路直接调服务层，
+  //   要的是侧车原始事实；在服务层压制会让刚训练完还没写库的模型被自己判成出厂模型。
+  ipcMain.handle('ml:trainStatus', async (_event, processCode?: string) => {
+    const status = await mlBridgeService.getTrainStatus(processCode);
+    const verdict = assessFactoryModel(processCode, getDatabase(), getMlModelsDir());
+    return applyFactoryModelDisclosure(status, verdict);
+  });
   ipcMain.handle('ml:modelCardEvidence', async (_event, processCode?: unknown) => {
     const parsed = parseIpcInput(z.string().trim().min(1).max(64).optional(), processCode); if (!parsed.ok) return parsed.result;
     try { return ipcOk(await mlBridgeService.getModelCardEvidence(parsed.data)); }

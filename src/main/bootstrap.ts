@@ -21,6 +21,7 @@ import { isSandboxActive } from './sandbox-mode';
 import { makeLogger } from './logger';
 import { referentialIntegrityService } from '../services/referential-integrity-service';
 import { getMlModelsDir } from './ml-paths';
+import { writeBundledModelOrigin } from '../services/bundled-model-provenance';
 import type { StartupFailure, StartupStage } from './startup-failure';
 
 export { getMlModelsDir };
@@ -196,6 +197,14 @@ function seedBundledMlModels(): void {
       const dst = path.join(dstModels, entry.name);
       if (fs.existsSync(dst)) continue; // 已存在（含用户自行训练的同名工艺）一律不覆盖
       fs.cpSync(path.join(srcModels, entry.name), dst, { recursive: true });
+      // V6.7 J81：落**出厂标记**。没有它，"这套模型是包带来的还是本机训过的"就只能靠
+      // "库里有没有记录"反推——那是间接信号，会把首启被打断之类的状态一起误判。
+      // 标记只在这里写（植入的那一刻），是唯一能确知来源的时点。
+      writeBundledModelOrigin(dst, {
+        appVersion: app.getVersion(),
+        seededAt: new Date().toISOString(),
+        source: 'packaged_resources',
+      });
       seeded.push(entry.name);
     }
     if (seeded.length > 0) {

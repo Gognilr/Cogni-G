@@ -161,7 +161,52 @@ async function main() {
       + JSON.stringify(claims)
       + ' —— 客户在一台全新的正式机上会看到"已有训练好的模型 + 样本数 + 指标"，'
       + '而这台机器上他一次训练都没跑过、这个工艺也还没装。');
+    // ⚠ 修复（J81，裁定②）后这条从"红态收据"升级成"守住修复"：只断言"没报就绪"是不够的，
+    //   那在"侧车压根没加载模型"的情况下也成立。必须同时证明**压制真的发生了**、
+    //   而且是这条裁定干的（专用就绪码 + 随返回体披露的裁决对象）。
+    assert(ts.factory_model && ts.factory_model.suppress === true,
+      `没有出现 J81 的血缘裁决（factory_model.suppress）：${JSON.stringify(ts.factory_model || null)}`);
+    assert(ts.factory_model.bundled === true,
+      '裁决说这不是出厂模型 —— 那出厂标记没落下来，整条判据的前提就不成立');
+    assert(ts.readiness_code === 'FACTORY_MODEL_NOT_ADMITTED',
+      `就绪码是 ${ts.readiness_code}，不是本裁定的专用码`);
+    assert(Number(ts.sample_count) === 0 && (!ts.targets || ts.targets.length === 0)
+      && (!ts.metrics || Object.keys(ts.metrics).length === 0),
+      `样本数/目标/指标没被一起压制：${JSON.stringify(claims)} —— 指标表会照样渲染出 R² 评级`);
     return claims;
+  });
+
+  await check('P3b 【同产物对照】给本机补一条训练记录后，必须**立刻**恢复正常上报（证明压制是有条件的）', async () => {
+    // 没有这条对照，P3 的绿可能只是"永远不报可用"——那会打瘫本机训练完的正常主流程。
+    // 这里直接写一条 `model_training_runs`（这是**状态前置**，不是证据造假：
+    // 被判据的是"有本机训练记录时产品怎么说"，不是这条记录本身的业务含义），验完立刻删。
+    const db = new Database(MAIN_DB);
+    const info = db.prepare(
+      'INSERT INTO model_training_runs (process_code, source_type, training_run_id, dataset_snapshot_json,'
+      + ' dataset_sha256, training_metrics_json, validation_json, artifact_paths_json, status, created_by_name)'
+      + " VALUES (?, 'LOCAL_TRAINING', ?, '{}', 'x', '{}', '{}', '{}', 'candidate', 'P0-1b 取证对照')"
+    ).run(ORPHAN_PROCESS, `p01b-contrast-${Date.now()}`);
+    db.close();
+    try {
+      const after = await win.evaluate(async (proc) => {
+        try { return await window.api.ml.trainStatus(proc); }
+        catch (e) { return { threw: String((e && e.message) || e) }; }
+      }, ORPHAN_PROCESS);
+      assert(after && after.factory_model, `拿不到裁决：${JSON.stringify(after)}`);
+      assert(after.factory_model.suppress === false,
+        `本机已有训练记录却仍被压制 —— 这会打瘫正常主流程：${JSON.stringify(after.factory_model)}`);
+      assert(after.model_loaded === true,
+        `压制解除后模型状态没恢复：${JSON.stringify({ model_loaded: after.model_loaded, status: after.status })}`);
+      return {
+        suppress_after_local_run: after.factory_model.suppress,
+        model_loaded: after.model_loaded,
+        readiness_code: after.readiness_code,
+      };
+    } finally {
+      const cleanup = new Database(MAIN_DB);
+      cleanup.prepare('DELETE FROM model_training_runs WHERE id = ?').run(info.lastInsertRowid);
+      cleanup.close();
+    }
   });
 
   await check('P4 说明文案必须是人话——只看**给人看的**字段，不看结构化机器码字段', () => {
