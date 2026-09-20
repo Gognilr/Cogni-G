@@ -122,7 +122,7 @@ export class UserDataMigrationError extends Error {
  * 打开看到的是一个全新空库——现象是"我的数据全没了"，而磁盘上其实一个字节都没丢，
  * 这种故障最伤信任，也最容易被误判成数据损坏。
  *
- * 应尽早调用（database / logger / ml-paths / backup-trust-service / sandbox-mode 都在模块
+ * 应尽早调用（database / logger / ml-paths / sandbox-mode 都在模块
  * 顶层解析路径），但**"抢在自己模块之前"救不了这个函数**——见下面 A1-F。
  *
  * ── A1-F（2026-08-10 实机暴露并修正）────────────────────────────────────────

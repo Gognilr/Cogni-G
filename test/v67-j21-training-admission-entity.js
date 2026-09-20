@@ -301,3 +301,10 @@ const admissionFor = (db, entities, purpose) => evaluateTrainingAdmission(db, {
 }
 
 console.log(`v67-j21-training-admission-entity: ${passed}/9 passed`);
+// V6.7 J79：只打印「N/9」而不检查 N，等于允许"少跑几项也算过"。
+// assert 抛出时 node 会非零退出，但**用例被跳过 / 提前 return / 分支没走到**时
+// 这里曾经是静默通过的——那正是「夹具没逼出的路径」那类恒真。
+if (passed !== 9) {
+  console.error(`v67-j21-training-admission-entity: 期望 9 项，实到 ${passed} —— 有用例没有执行`);
+  process.exitCode = 1;
+}

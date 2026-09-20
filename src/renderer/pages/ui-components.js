@@ -1107,16 +1107,11 @@
   }
   window.gwParseJson = gwParseJson;
 
-  /**
-   * gwUnwrap(res) → data | true | null
-   * 通用 IPC 返回体解包：ok=true → data（或 true）；ok=false / 非 ok 格式 → null。
-   * 各页的 _Xunwrap 在此基础上额外处理 token 缓存清除（仍保留页面私有版本）。
-   */
-  function gwUnwrap(res) {
-    if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
-    return res;
-  }
-  window.gwUnwrap = gwUnwrap;
+  // V6.7 J80：这里原有第二份 gwUnwrap，且因为 ui-components 在 app.js **之后**加载，
+  // 它**覆盖**了 app.js 那份带 fallback 的实现——于是 26 处按 fallback 契约写的调用点
+  // 在 IPC 失败时拿到的是 null 而不是给定的降级值。
+  // 唯一实现已收口到 `app.js` 的 `gwUnwrap`（同时兑现"带 fallback"与"不带 fallback"两种契约）。
+  // **不要在这里重新定义它**——覆盖是静默的，下一个人同样看不出来。
 
   // ── H6：gwFieldLabel — field_code → 中文名缓存查询（人语化审计统一工具）──────
   // 用法：先 await gwFieldLabelInit() 预热缓存，再同步调用 gwFieldLabel(code)。

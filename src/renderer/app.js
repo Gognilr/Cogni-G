@@ -736,11 +736,31 @@ window.themeColor = themeColor;
 //   gwUnwrap(res, {}) 等      失败 → 给定降级值
 // 需要区分"失败"与"成功但为空"的调用方，仍应自己判 `res.ok`；本函数只负责
 // **保证错误对象绝不会流进业务数据**。
+// V6.7 J80：**全仓库只能有这一份 gwUnwrap**。
+//
+// 此前有两份：本文件这份带 fallback 参数、注释自称"唯一入口"；
+// `ui-components.js` 另有一份不收 fallback、失败回 null。而 index.html 里
+// ui-components 在 app.js **之后**加载 ⇒ 后者覆盖前者，本文件这份**从未生效**。
+// 真渲染进程实测过：`window.gwUnwrap.length === 1`，`gwUnwrap({ok:false}, [])` 返回 null 而不是 []。
+//
+// 实际炸的范围比"26 处传了第二参数"小：多数调用点写成 `gwUnwrap(x, {}) || {}` 自己兜了底，
+// 真正会抛 TypeError 的是**传 `[]` 却没有 `|| []`** 的那几处（失败拿到 null，紧跟 .length/.map）。
+//
+// ⚠ 统一时不能简单删掉一份：两种调用风格的契约不同，硬并会制造新的静默空态。
+//   · 带 fallback：失败 → 返回调用方给的 fallback（本文件原契约）
+//   · 不带 fallback：ok 但无 data → `true`；失败 → `null`（ui-components 原契约，3 处在用）
+// 下面这份**同时兑现两者**，靠 `arguments.length` 区分，而不是靠猜。
 function gwUnwrap(result, fallback) {
-  if (result && result.ok === true) return result.data === undefined ? fallback : result.data;
-  if (result && result.ok === false) return fallback;                                   // 明确失败
-  if (result && typeof result === 'object' && !('ok' in result)) return result;         // 旧式裸返回 handler
-  return result === undefined || result === null ? fallback : result;
+  var hasFallback = arguments.length > 1;
+  if (result && typeof result === 'object' && 'ok' in result) {
+    if (result.ok) {
+      if (result.data !== undefined && result.data !== null) return result.data;
+      return hasFallback ? fallback : true;      // 无 data 的成功：老调用方靠这个 true 判成败
+    }
+    return hasFallback ? fallback : null;        // 明确失败
+  }
+  if (result === undefined || result === null) return hasFallback ? fallback : result;
+  return result;                                  // 旧式裸返回 handler
 }
 window.gwUnwrap = gwUnwrap;
 

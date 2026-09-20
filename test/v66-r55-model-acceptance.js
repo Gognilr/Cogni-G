@@ -192,6 +192,9 @@ app.whenReady().then(() => {
   } finally {
     try { database && database.closeDatabase(); } catch (_) {}
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
-    app.quit();
+    // V6.7 J79：**必须 app.exit(码)，不能 app.quit()**。
+    // `app.quit()` 走的是"请求退出"流程：它不带退出码（成败无法被调用方读到），
+    // 且只要还有未关闭的窗口或未决句柄就根本不退——阶段 8 实测到的卡死进程就是这么来的。
+    app.exit(passed === 8 ? 0 : 1);
   }
 }).catch(error => { console.error(error); app.exit(1); });

@@ -692,6 +692,13 @@ export function registerTaskHandlers(ctx: IpcContext): void {
         });
         const moved = taskStateMachine.transition(taskId, 'awaiting_expert_decision' as any, operatorName);
         if (!moved) throw new Error('STATE_CONFLICT');
+        // V6.7 J62：把这次回包对应的**那一行导出记录**标成已导入。
+        // 在这里、在同一个事务里：导入成功与台账更新必须同生共死，
+        // 否则会出现"建议已入库、台账还写着 pending"的自相矛盾状态。
+        // 认领靠回包自带的 input_manifest_sha256（= 导出时记下的 export_hash）。
+        for (const hash of new Set(sourceFiles.map(file => String(file.input_manifest_sha256 || '')))) {
+          if (hash.length >= 16) taskRepository.markExportLogImported(taskId, hash);
+        }
         auditRepository.writeAuditLog({
           action_code: 'OFFLINE_IMPORT_VERIFIED', action_target_type: 'analysis_task', action_target_id: taskId,
           operator_name: operatorName, detail_json: JSON.stringify({ ...evidence, manifest_id: manifestId, rec_count: allRecs.length }),

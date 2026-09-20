@@ -737,8 +737,26 @@ function seedModelGovernance(db, admin, modelRegistryService, governanceService)
     },
   };
   const config = { feature_field_codes: ['h101_outlet_temp', 'dc101_top_pressure', 'calcination_temp'], target_field_codes: ['prod_needle_coke_true_density'], model_type: 'xgboost', data_origin: 'SYNTHETIC_DEMO' };
+  // V6.7 J78（负责人 2026-09-20 裁定：**种子不该自称已验证**）。
+  //
+  // 这里原先只写 `{ r2: 0.91 }`，既没有 `validation_available` 也没有 `skill_score`，
+  // 而 `model-registry-service` 的 J31 闸要求 `validation_available === true`、
+  // J33 闸要求对训练集均值基线的技能分 ⇒ 演示库的模型走注册链会被拒（脚本本身也会抛错）。
+  //
+  // 修法**不是**把 `validation_available` 填成 true 让它过闸——那是让 SYNTHETIC_DEMO
+  // 冒充"已交叉验证"，会在 J55 刚清理干净的准入证据口径上重新开一个后门。
+  // 正解是**补齐字段、取值如实**：这批演示数据根本没跑过交叉验证，就写 false。
+  // 于是注册链会如实拒绝，而拒绝的理由是人话（见 J31 闸的原因文案）。
   const metrics = {
-    status: { prod_needle_coke_true_density: { r2: 0.91 } },
+    status: {
+      prod_needle_coke_true_density: {
+        r2: 0.91,
+        // 如实：演示数据集没有跑交叉验证，这个 r2 是训练集内指标，天然乐观。
+        validation_available: false,
+        validation_mode: 'NONE',
+        skill_score: null,
+      },
+    },
     version: { version_id: 6401, training_run_id: trainingRunId, sample_count: 320, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths },
   };
   const validation = { receipt_type: 'dataset_validation', passed: true, dataset_sha256: datasetSha, data_origin: 'SYNTHETIC_DEMO' };
@@ -755,8 +773,18 @@ function seedModelGovernance(db, admin, modelRegistryService, governanceService)
       JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths), admin.userId, admin.name, DEMO_TIME, '2026-06-20T13:00:00.000Z',
     ).lastInsertRowid) };
   }
+  // J78：演示模型**不进注册链**。上面的收据如实写着「没跑过交叉验证」，
+  // 注册闸据此拒绝是正确行为——种子不该绕过它，也不该替它把话说圆。
+  //
+  // ⚠ 直接的后果，交付时必须说清楚：**演示库里不会有"生效模型"**，
+  // 因而依赖生效模型的演示路径（ML 预测、带预测的决策建议）在演示库上走不通。
+  // 要演示模型治理全流程，得用真实训练数据跑一次真训练。
   let registry = db.prepare('SELECT * FROM ml_model_registry WHERE training_run_evidence_id=?').get(run.id);
-  if (!registry) registry = modelRegistryService.registerCandidate(Number(run.id), trainer);
+  if (!registry) {
+    console.log('[seed] 演示模型停在训练完成态：演示数据未跑交叉验证，按 J31/J33 口径不进注册链。');
+    console.log('[seed] ⇒ 演示库没有生效模型；ML 预测与带预测的决策建议在演示库上不可用（这是有意为之，不是缺陷）。');
+    return { registryId: null, trainingRunId, validatorId, activatorId };
+  }
   ensureGrant(governanceService, trainer, db, validatorId, 'MODEL_VALIDATOR', 'VALIDATE', String(registry.id), null);
   ensureGrant(governanceService, trainer, db, validatorId, 'MODEL_VALIDATOR', 'APPROVE', String(registry.id), null);
   ensureGrant(governanceService, trainer, db, activatorId, 'MODEL_ACTIVATOR', 'ACTIVATE', String(registry.id), null);

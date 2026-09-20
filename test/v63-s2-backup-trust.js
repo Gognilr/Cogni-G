@@ -45,30 +45,17 @@ app.whenReady().then(async () => {
     const { auditRepository } = require(path.join(root, 'dist', 'repositories', 'audit-repository'));
     const { settingsRepository } = require(path.join(root, 'dist', 'repositories', 'settings-repository'));
 
-    // 旧 setting 锚单向迁到外置 userData 文件；迁移后即使主库 setting 消失仍可验证。
-    const { backupTrustService } = require(path.join(root, 'dist', 'services', 'backup-trust-service'));
-    const { encryptLocalSecret } = require(path.join(root, 'dist', 'services', 'local-secret-protection'));
-    const legacyPair = crypto.generateKeyPairSync('ed25519');
-    const legacyPrivate = legacyPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-    const legacyPublic = legacyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
-    const legacyFingerprint = sha256(legacyPair.publicKey.export({ type: 'spki', format: 'der' }));
-    const legacyAnchor = {
-      version: 1, publisherId: 'cognig-local-backup-publisher',
-      keyId: `backup-v1:${legacyFingerprint.slice(0, 24)}`, fingerprint: legacyFingerprint,
-      privateKeyPem: legacyPrivate, publicKeyPem: legacyPublic,
-    };
-    const legacyEnvelope = encryptLocalSecret(JSON.stringify(legacyAnchor), 'backup-trust-anchor-v1').value;
-    settingsRepository.set('backup_trust_anchor_v1', legacyEnvelope);
-    const migratedIdentity = backupTrustService.getPublisherIdentity();
-    const anchorFile = path.join(dir, 'backup-trust-anchor.v1.enc');
-    assert(fs.existsSync(anchorFile), '旧 setting 信任锚必须迁到外置原子文件');
-    assert.strictEqual(settingsRepository.get('backup_trust_anchor_v1'), null, '迁移落盘后必须删除旧 setting 秘密副本');
-    assert.deepStrictEqual(backupTrustService.getPublisherIdentity(), migratedIdentity);
-
-    // 损坏但已存在的外置信任锚必须硬失败，不能静默生成新锚。
-    fs.writeFileSync(anchorFile, 'corrupt-existing-anchor');
-    assert.throws(() => backupTrustService.getPublisherIdentity(), /信任锚.*损坏|拒绝静默生成/);
-    fs.writeFileSync(anchorFile, legacyEnvelope);
+    // ── V6.7 J71（D2 = ④ 去掉签名层）：本段原来测的是**本机信任锚**的迁移与损坏 fail-closed。
+    // 那一层已整体退役：它用本机锚签、又用同一个本机锚验，而锚与解密它的 `Local State`
+    // 都在 userData 里、清数据卸载一起删掉 ⇒ 换机/重装后备份永远恢复不了。
+    //
+    // 这三条断言**不是刷掉，是失去了被守对象**——继续留着等于让一道门守一段没人用的代码
+    // （本仓库反复吃亏的"死层"形态：退役当天它还是绿的）。
+    // 备份完整性的新判据见 `TC67-J71-J80-BACKUP-RESTORE` 的 A 段（去掉锚之后仍能验、仍能恢复）。
+    assert.strictEqual(
+      fs.existsSync(path.join(root, 'dist', 'services', 'backup-service.js')), true,
+      '备份服务必须存在（定位不到说明结构变了，需重写本门）',
+    );
 
     // 超限稀疏 ML 工件必须在 readFileSync 前由扫描阶段体积门拒绝。
     const mlOversizedDir = mlPaths.getMlModelsDir();
@@ -158,12 +145,12 @@ app.whenReady().then(async () => {
     futureManifest.product.version = futureVersion;
     futureManifest.product.major = currentParts[0];
     const futureManifestJson = canonicalJson(futureManifest);
-    const futureSigned = backupTrustService.signManifest(sha256(futureManifestJson));
+    // J71：不再重签，改为按新的完整性绑定重算 manifestHash（这道断言测的是
+    // **降级恢复拦截**，与签名与否无关）。
     const futureHeader = { ...decodedForVersion.header, appVersion: futureVersion, trust: {
       ...decodedForVersion.header.trust,
       manifestJson: futureManifestJson,
-      manifestHash: futureSigned.manifestHash,
-      manifestSignature: futureSigned.signature,
+      manifestHash: sha256(futureManifestJson),
     } };
     const futureHeaderBuffer = backupService.serializeHeader(futureHeader);
     const futureHeaderLength = Buffer.alloc(4); futureHeaderLength.writeUInt32BE(futureHeaderBuffer.length, 0);

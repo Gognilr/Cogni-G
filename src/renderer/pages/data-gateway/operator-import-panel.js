@@ -342,6 +342,48 @@
         label: t('去补录位号映射'), tab: 'mapping',
       });
     }
+    // V6.7 J8：**每一类会阻断的原因都必须给得出下一步**。
+    // K3 那一轮只覆盖了来源档案与未映射三类，剩下七类阻断码依旧「精确说明缺什么、
+    // 不说去哪补」——正是 J8 记的那个症结，只是换了几个码。这里按原因码逐类补齐。
+    // ⚠ 判据在门里是**从服务端 `AutomaticMappingReasonCode` 枚举现算覆盖面**的：
+    // 以后新增一个阻断码而没在这里给路径，门会指名是哪个码没有下一步。
+    if (codes.DUPLICATE_RAW_TAG) {
+      // 这一类不是"去别处补配置"：重复列是文件本身的问题，系统不能替人决定用哪一列。
+      items.push({
+        text: t('这份文件里有重复的位号或重复的列，系统无法确定该用哪一列。请在源文件中去重或改名后重新导入。'),
+        label: t('重新选择文件'), action: 'op.startOver',
+      });
+    }
+    if (codes.AMBIGUOUS_MATCH) {
+      items.push({
+        text: t('同一个来源列对应多个候选字段，系统不替你选。请在位号映射里为这些位号指定唯一目标字段。'),
+        label: t('去指定唯一字段'), tab: 'mapping',
+      });
+    }
+    if (codes.DETERMINISTIC_RULE_CONFLICT) {
+      items.push({
+        text: t('来源档案的精确映射与受控模板的精确映射对同一位号给出了不同答案。请在数据源接入配置里确认以哪一份为准。'),
+        label: t('去确认映射规则'), tab: 'onboarding',
+      });
+    }
+    if (codes.UNIT_CONFLICT || codes.DIMENSION_CONFLICT) {
+      items.push({
+        text: t('来源单位与目标字段的单位（或量纲）不兼容。请在位号映射里补上换算系数，或核对目标字段的单位是否登记正确。'),
+        label: t('去核对单位与换算'), tab: 'mapping',
+      });
+    }
+    if (codes.PROCESS_CONFLICT) {
+      items.push({
+        text: t('候选字段属于其他工艺。请先把顶部的工艺范围切到该字段所属的工艺，或在位号映射里改用本工艺的字段。'),
+        label: t('去位号映射核对工艺'), tab: 'mapping',
+      });
+    }
+    if (codes.UNBOUND_FIELD) {
+      items.push({
+        text: t('候选字段还没有绑定到当前工艺的图谱节点上。绑定之后它才能参与自动映射。'),
+        label: t('去工艺图谱绑定测点'), action: 'op.gotoProcessGraph',
+      });
+    }
     if (!items.length) return '';
     return '<div class="data-panel" style="margin-top:8px;padding:10px 12px;border-left:3px solid var(--accent)">' +
       '<div style="font-size:calc(12px*var(--font-scale));font-weight:600">' + escapeHtml(t('怎么解除这些阻断')) + '</div>' +
@@ -504,21 +546,31 @@
     'op.toggleUnitsConfirmed': function (el) { _tsUnitsConfirmed = !!(el && el.checked); },
     'op.setFactSource': function (el) { _factsSourceSystem = (el && el.value) || FACT_SOURCE_OPTIONS[0]; },
 
+    // V6.7 J7：这两条提示**不得**用「已记录 / 等待处理」这类系统完成态措辞。
+    // 本面板刻意不写库（设计边界：操作员面板不得越权创建系统真相），标记只活在本次会话里，
+    // 刷新页面即失、管理员侧永远不会出现这条。说成「已记录」用户会合理推断系统生成了待办。
+    // 措辞必须同时表达**本地性**与**下一步该找谁**。
     'op.escalate': function (key) {
       _escalated[key] = true;
-      showToast(t('已记录，需要管理员在高级数据工具中处理后再重新导入本文件；本面板不会自动创建字段定义或单位换算。'), 'info');
+      showToast(t('已在本页标记（仅本次会话，不会生成系统待办）。请联系管理员在高级数据工具中处理后重新导入本文件；本面板不会自动创建字段定义或单位换算。'), 'info');
       _paint();
     },
 
     'op.escalateFacts': function () {
       _escalated.facts = true;
-      showToast(t('已记录，需要管理员核实该文件后再重新导入；本面板不会跳过坏行强行导入。'), 'info');
+      showToast(t('已在本页标记（仅本次会话，不会生成系统待办）。请联系管理员核实该文件后重新导入；本面板不会跳过坏行强行导入。'), 'info');
       _paint();
     },
 
     'op.startOver': function () {
       _resetFile();
       _paint();
+    },
+
+    // J8：UNBOUND_FIELD 的下一步在另一个页面（工艺图谱），不是本页的 tab。
+    // 必须注册成真 action——按钮在 DOM 里却没有处理器，表现为"点了没反应"。
+    'op.gotoProcessGraph': function () {
+      if (typeof switchPage === 'function') switchPage('page-process-graph');
     },
 
     'op.openUnmappedException': function (batchId) {

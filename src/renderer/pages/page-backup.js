@@ -190,7 +190,7 @@ async function renderBackup() {
     gwPanel({
       title: t('异地冷副本 · 计划任务指引'),
       body:
-        '<div class="card-subtitle" style="margin-bottom:14px">' + t('以下命令将 .cdbenc 备份文件同步到异地目录，建议通过 Windows 任务计划每日低峰期自动执行。') + '</div>' +
+        '<div class="card-subtitle" style="margin-bottom:14px">' + t('以下命令把一次备份的三个文件（.cdbenc 主库、.archive.cdbenc 归档库、.mlbak 模型资产）一并同步到异地目录，建议通过 Windows 任务计划每日低峰期自动执行。三个文件缺一不可。') + '</div>' +
         '<div class="settings-row" style="padding:10px 0;border-bottom:1px solid var(--border);margin-bottom:14px">' +
           '<div class="settings-label"><span>' + t('目标目录') + '</span><span>' + t('异地路径：本地 NAS、映射网络驱动器或外置磁盘目录') + '</span></div>' +
           '<div style="display:flex;gap:8px;align-items:center;flex:1;max-width:480px">' +
@@ -500,8 +500,13 @@ window.refreshColdCmds = function() {
     if (schtEl) schtEl.textContent = t('请先填写目标目录');
     return;
   }
-  var robo = 'robocopy "' + src + '" "' + dst + '" *.cdbenc /MIR /R:3 /W:5';
-  var scht = 'schtasks /create /sc DAILY /tn "CogniG-ColdBackup" /tr "robocopy \\"' + src + '\\" \\"' + dst + '\\" *.cdbenc /MIR /R:3 /W:5" /st 03:00 /ru SYSTEM /f';
+  // V6.7 J73：**必须同时带走 .mlbak**。原命令只写 `*.cdbenc`，而一次备份产出三个文件
+  // （主库 .cdbenc + 归档库 .archive.cdbenc + ML 资产 .mlbak）——前两个都以 .cdbenc 结尾会被匹配到，
+  // **.mlbak 整个漏掉**。照着这条命令配置计划任务的人以为自己在做异地备份，
+  // 真去恢复时才会撞上「未找到对应的 ML 资产备份文件（.mlbak）；为避免部分恢复已拒绝执行」。
+  var patterns = '*.cdbenc *.mlbak';
+  var robo = 'robocopy "' + src + '" "' + dst + '" ' + patterns + ' /MIR /R:3 /W:5';
+  var scht = 'schtasks /create /sc DAILY /tn "CogniG-ColdBackup" /tr "robocopy \\"' + src + '\\" \\"' + dst + '\\" ' + patterns + ' /MIR /R:3 /W:5" /st 03:00 /ru SYSTEM /f';
   var roboEl = document.getElementById('coldRobocopyCmd');
   var schtEl = document.getElementById('coldSchtasksCmd');
   if (roboEl) roboEl.textContent = robo;
@@ -608,6 +613,40 @@ window.saveBackupPassword = async function() {
   } catch (e) { showToast(t('保存失败：') + (e.message || ''), 'error'); }
 };
 
+/**
+ * V6.7 J73：把「这次备份产出了哪三个文件、它们必须一起保管」摆给用户看。
+ *
+ * 为什么不是一条 toast：toast 会自己消失，而这是**用户需要照着做事**的信息
+ * （拷到异地、别只拷一个）。产品对缺文件是 fail-closed 的，那条判断是对的——
+ * 问题从来不是拒绝得不对，而是没人提前告诉他要保管三个。
+ */
+function _showBackupFilesNotice(files) {
+  var list = Array.isArray(files) ? files : [];
+  if (!list.length) { showToast(t('备份创建成功'), 'success'); return; }
+  var roleOf = function (p) {
+    if (/\.mlbak$/i.test(p)) return t('模型资产');
+    if (/\.archive\.cdbenc$/i.test(p)) return t('归档库');
+    return t('主库');
+  };
+  var rows = list.map(function (p) {
+    var name = String(p).split(/[\/]/).pop();
+    return '<div style="display:flex;gap:8px;align-items:baseline;padding:4px 0">' +
+      '<span class="gw-tag">' + escapeHtml(roleOf(p)) + '</span>' +
+      '<span class="mono" style="word-break:break-all">' + escapeHtml(name) + '</span>' +
+    '</div>';
+  }).join('');
+  showModal(t('备份创建成功'),
+    '<div style="min-width:360px;max-width:520px">' +
+      '<div style="margin-bottom:10px;line-height:1.8">' +
+        escapeHtml(t('这次备份产出了下面 3 个文件，它们属于同一次备份，必须一起保管：')) +
+      '</div>' + rows +
+      '<div style="margin-top:12px;color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.8">' +
+        escapeHtml(t('恢复时三个文件缺一不可——只拷走其中一个或两个，恢复会被拒绝（这是为了避免只恢复一部分数据）。')) +
+      '</div>' +
+    '</div>',
+    gwButton({ label: '知道了', variant: 'primary', onclick: 'closeModal()' }), false);
+}
+
 window.createBackup = async function() {
   var capToken = await requestCapabilityToken('backup:createWithStored', t('创建备份将导出当前数据库与 ML 资产'));
   if (!capToken) return;
@@ -622,7 +661,10 @@ window.createBackup = async function() {
     var data = (result && result.data) ? result.data : result;
     if (data && data.canceled) return;   // 用户取消文件对话框
     if (data && data.success === false) { showToast(t('备份失败：') + (data.error || ''), 'error'); return; }
-    showToast(t('备份创建成功'), 'success');
+    // V6.7 J73：备份产出的是**三个必须一起保管的文件**，界面此前从未说过这件事。
+    // 一条 toast 说不清也留不住，改为成功后弹一屏把三个文件名和保管要求一起摆出来——
+    // 缺任何一个，恢复都会被 fail-closed 拒绝（那个拒绝是对的，问题在于没人提前告诉用户）。
+    _showBackupFilesNotice(data && data.files);
     // #B3-2：备份成功后立即刷新历史（复位到第 1 页，新记录在顶部），无需手动刷新/重进页面
     _backupHistPage = 1;
     loadBackupHistory();

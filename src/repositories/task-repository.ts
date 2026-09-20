@@ -929,10 +929,30 @@ export class TaskRepository {
     return Number(res.lastInsertRowid);
   }
 
-  saveImportLog(taskId: number, importPath: string, importHash: string): number {
+  /**
+   * V6.7 J62：把**已导出的那一行**标成已导入。
+   *
+   * 原实现叫 `saveImportLog`，做的是 `INSERT` ——而且全仓库**零调用方**（又一个死层）：
+   * 离线回包导入成功后 `task_export_logs.import_status` 永远停在 `pending`，
+   * 导出台账能看到"导出过几次"，看不到"哪一次的回包回来了"。
+   *
+   * 为什么必须是 UPDATE 不是 INSERT：一次导出与它的回包是**同一件事的两端**。
+   * 再插一行的话，同一次导出会有两行、且谁是谁说不清——台账反而更难读。
+   * 认领靠回包自带的 `input_manifest_sha256`（= 导出时记下的 `export_hash`），不靠时间顺序猜。
+   *
+   * ⚠ `import_file_path` 刻意留 NULL：渲染层只上送文件**内容**、不上送路径
+   * （`task:receiveOfflineResult(taskId, jsonTexts, operatorName)`），这里没有真实路径可填。
+   * 与其往一个叫"路径"的列里塞别的东西，不如留空——要填它得先改 IPC 契约，不在本条范围。
+   *
+   * @returns 实际更新的行数（0 = 没有匹配的导出记录，调用方据此决定要不要留痕）
+   */
+  markExportLogImported(taskId: number, exportHash: string): number {
     const db = getDatabase();
-    const res = db.prepare('INSERT INTO task_export_logs (task_id, import_file_path, export_hash, import_status) VALUES (?, ?, ?, ?)').run(taskId, importPath, importHash, 'imported');
-    return Number(res.lastInsertRowid);
+    const res = db.prepare(
+      `UPDATE task_export_logs SET import_status = 'imported', imported_at = datetime('now')
+       WHERE task_id = ? AND lower(export_hash) = lower(?) AND import_status <> 'imported'`,
+    ).run(taskId, exportHash);
+    return Number(res.changes || 0);
   }
 
   listExportLogs(taskId: number): Array<{ id: number; export_file_path: string | null; export_hash: string; exported_at: string; imported_at: string | null; import_file_path: string | null; import_status: string }> {

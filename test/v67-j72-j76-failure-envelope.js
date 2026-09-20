@@ -528,8 +528,19 @@ function runCascadeBehaviourChecks(tmpDir) {
  * 2026-09-19 实测分布（前几名）：
  *   page-process-graph 39 / page-ml-monitor 37 / page-task-center 31 /
  *   page-audit-center 24 / page-task-data-editor 22 / page-rules-center 15 …
+ *
+ * **2026-09-20（第 4 批 B 项）：243 → 184**，三个大户收口 **59 处**到 `gwApiErr`。
+ * 这是**降**，不是调宽——基线永远只许降不许升。
+ * 剩下的 184 处是形态特殊、不能机械转换的那些（多参数拼接、条件分支里取不同字段等），
+ * 要逐个看语义，留给后续。
+ *
+ * ⚠ 收口时发现**这 243 里混着不是欠账的东西**：判据正则 `\w+\.message` 会把
+ * `showToast(res.message || t('已启动 Excel 训练任务'), 'success')` 这种**成功路径的业务消息**
+ * 一起算进来。它不是"错误原文上屏"，机械替换反而会把成功提示改坏。
+ * 本轮的转换脚本因此**一律跳过 type='success' 的调用**。
+ * 这个数字当"欠账规模"的量级看没问题，当"必须改的条数"看会误导。
  */
-const TOAST_RAW_BASELINE = 243;
+const TOAST_RAW_BASELINE = 184;
 const SEALED_PATHS = [
   { file: 'src/renderer/pages/page-backup.js', fn: 'window.restoreBackup', label: 'J72/J74/J75 恢复失败路径' },
   { file: 'src/renderer/pages/page-task-center.js', fn: 'window._doDeleteWithCascade', label: 'J76 彻底删除路径' },

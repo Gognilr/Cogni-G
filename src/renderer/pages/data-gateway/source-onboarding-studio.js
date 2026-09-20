@@ -419,9 +419,13 @@
     'src.switchSection': function (key) {
       if (['profiles', 'legacy', 'publish', 'backfill'].indexOf(key) === -1) return;
       _section = key;
-      if (key === 'legacy') { _ensureLegacy(false).then(_paint); return; }
+      // V6.7 J9：进入「旧映射待归属」一律**强制重拉**。
+      // 归属状态是服务端实时 JOIN 现算的事实，缓存它几乎没有收益（首客规模 29 行），
+      // 却制造了「数据对、显示旧」这一整类问题：只要有任何一条改变归属的路径忘了失效缓存，
+      // 用户看到的就是旧值，而且界面上没有任何迹象说明它是旧的。
+      // 靠「谁记得失效」是守不住的——所以判据改成「每次进入都重新取数」。
+      if (key === 'legacy') { _ensureLegacy(true).then(_paint); return; }
       _paint();
-      if (key === 'legacy' && !_legacyLoaded) _ensureLegacy(true).then(_paint);
     },
 
     'src.openWizardCreate': function () {
@@ -557,7 +561,14 @@
     try { r = await window.api.sourceProfile.saveDraft(input, token); } catch (e) { r = null; }
     _wizardSaving = false;
     if (!r || !r.ok) { showToast(gwApiErr(r, t('保存草稿失败')), 'error'); _paint(); return; }
-    showToast(t('草稿已保存'), 'success');
+    // V6.7 J10：派生新版本会把上一版本的映射整批继承过来。这件事必须当场说出来——
+    // 在此之前，用户改一个字段就会让该档案下全部映射静默失效，而界面一个字都不提。
+    var carried = r.data && r.data.carried_mapping_count;
+    showToast(carried
+      ? t('草稿已保存；已从版本 {v} 继承 {n} 条位号映射，发布后继续生效', {
+        v: r.data.carried_from_version, n: carried,
+      })
+      : t('草稿已保存'), 'success');
     _wizardOpen = false;
     _wizardMode = null;
     _wizardBase = null;
@@ -1261,6 +1272,11 @@
     _pubChangeSummary = '';
     _pubApprovalReason = '';
     await _ensureProfiles(true);
+    // V6.7 J9：发布映射版本会把「旧映射待归属」里的行归属到本作用域（服务端
+    // `listLegacyExactMappings()` 是实时 JOIN 现算的，库里当场就对）。但这里只重拉了
+    // profiles，legacy 列表还挂着发布前的缓存 ⇒ 用户切回去看到的仍是「待归属」「-」，
+    // 于是无法确认这批映射到底归属成功没有，容易重复引用或误判失败。**数据对、显示旧**。
+    await _ensureLegacy(true);
     _pubProfile = _profileByKey(_pubProfileKey);
     await _loadPubHistory();
     _paint();

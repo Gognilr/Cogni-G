@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { closeDatabase } from './database';
 import { mqInit } from './model-queue';
 import { bootstrapApp, getLastBootstrapFailure, stopMlService, scheduleQuitBackup } from './bootstrap';
+import { shouldPromptFirstRunMode, promptFirstRunMode } from './first-run-mode-prompt';
 import {
   createIpcContext,
   setMainWindow,
@@ -55,7 +56,7 @@ function currentStartupPaths(): { userDataDir: string; logFile: string; dbPath: 
 // 也固定错对象。ID 与 package.json 的 build.appId 单一来源，不在两处硬编码。
 //
 // 紧接着做 userData 搬迁，且必须在 `WINDOW_STATE_FILE` 计算、`applySandboxRedirectAtStartup()`
-// 以及 database/logger/ml-paths/backup-trust-service 任何一个被 require **之前**——
+// 以及 database/logger/ml-paths 任何一个被 require **之前**——
 // 它们都在模块顶层就把路径解析好了，晚一步就晚了。
 {
   const appUserModelId = resolveAppUserModelId();
@@ -469,6 +470,14 @@ function createAppMenu(): void {
 // ── 应用生命周期 ──────────────────────────────────────────────────────────────
 
 app.whenReady().then(() => {
+  // V6.7 J3：**建库之前**问一次"这台机器怎么用"。必须在 bootstrapApp() 之前——
+  // 随包演示语料植入与演示种子都在它里面，等窗口起来再问已经晚了。
+  // 只在全新库 + 没给 COGNIG_RUNTIME_MODE + 非冒烟/沙箱时出现；用户选择退出则不建库。
+  if (shouldPromptFirstRunMode() && promptFirstRunMode() === null) {
+    app.quit();
+    return;
+  }
+
   if (!bootstrapApp()) {
     // R61：不再只丢一句结论。失败阶段、错误原文、数据目录与日志文件路径必须同时给到
     // 现场——这四项缺任何一项，实施人员都只能把弹窗原话转述回来，无法自助取证。

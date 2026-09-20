@@ -12,6 +12,7 @@ import {
 import { auditRepository } from '../repositories/audit-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { initializeSeedData } from '../services/seed-data';
+import { resolveBootstrapRuntimeMode } from '../services/runtime-mode-service';
 import { mlBridgeService } from '../services/ml-bridge-service';
 import { archiveMaintenanceService, MAINTENANCE_INTERVAL_MS } from '../services/archive-maintenance-service';
 import { backupService } from '../services/backup-service';
@@ -107,6 +108,16 @@ function seedBundledDatabase(): void {
 
   const mainDst = getDatabasePath();
   const dataDir = path.dirname(mainDst);
+
+  // V6.7 J3/J2：随包语料是**演示语料**，生产库里不该有它。
+  // 这一整段跑在 initDatabase() 之前，库还不存在、getActiveMode() 无从查起，
+  // 所以按"新库即将采用的模式"判（首启第一屏的选择 > 环境变量 > 默认值）。
+  // ⚠ 判据限定在**全新库**：库已存在时 planSeedDatabaseAction 本来就会跳过植入，
+  //   而首启第一屏也不会出现（它只在主库文件不存在时问）。
+  if (!fs.existsSync(mainDst) && resolveBootstrapRuntimeMode() === 'PRODUCTION') {
+    seedDbLog.info('首启运行模式=PRODUCTION：随包演示语料整段跳过，生产库从空库起步');
+    return;
+  }
 
   try {
     const srcDir = path.join(process.resourcesPath, 'seed-db');

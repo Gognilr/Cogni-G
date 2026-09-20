@@ -54,7 +54,21 @@
 
   // E2/T2-2：经济模块已下线（默认关）时价格账套本就不会生成/激活，
   // 「账套已激活」不应作为第②步的完成判据，否则向导会卡在「请重试」死循环。
+  /**
+   * V6.7 J77：当前是否正式生产模式。
+   *
+   * 实测缘由：PRODUCTION 下演示数据在服务层是**硬拒**的（A-01 禁令①），
+   * 而向导第二步仍然把「安装演示数据」作为主按钮推给用户。按永久规则
+   * 「发现『要使用者手动绕过』时，默认答案是让软件自己兜住」——
+   * 正确做法是**根本不把人引向一个必定被拒的动作**，而不是让他点了再看提示。
+   */
+  function _owProductionMode() {
+    return window._runtimeMode === 'PRODUCTION';
+  }
+
   function _owStep2Ready() {
+    // 生产模式下演示数据不会安装、也不该安装：这一步没有"未就绪"可言，直接视为已交代清楚。
+    if (_owProductionMode()) return true;
     var econOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
     return _ow.demoInstalled && (!econOn || _ow.bookActive);
   }
@@ -109,14 +123,29 @@
 
   function _owStep1Body() {
     var done = _ow.packImported;
-    return _owLead('package', '针状焦演示工艺包',
-      '载入随软件预制的针状焦标准工艺拓扑与字段字典（虚构规范化模板），后续步骤将基于该工艺装配演示数据。') +
+    return _owLead('package',
+      _owProductionMode() ? '载入一套标准工艺模板' : '针状焦演示工艺包',
+      _owProductionMode()
+        // J77：生产库里这一步写的是**工艺模板**（图谱拓扑 + 字段字典），不是现场测量数据。
+        // 第一版文案把它叫「演示工艺包」，在正式生产机上会让人以为自己在装演示数据。
+        ? '载入随软件预制的针状焦标准工艺拓扑与字段字典。它是规范化模板，不是现场数据——'
+          + '载入后请由现场工艺工程师按真实产线逐项调整。'
+        : '载入随软件预制的针状焦标准工艺拓扑与字段字典（虚构规范化模板），后续步骤将基于该工艺装配演示数据。') +
       (done
         ? '<div style="display:flex;align-items:center;gap:6px;color:var(--success)">' + window.icon('check', { size: 14 }) + escapeHtml(t('演示工艺包已装配')) + '</div>'
         : (!_ow.packFile ? '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('未找到内置演示工艺包，可跳过本向导后在工艺图谱中心手动导入')) + '</div>' : ''));
   }
 
   function _owStep2Body() {
+    if (_owProductionMode()) {
+      return _owLead('shield', '这台机器是正式生产使用，不安装演示数据',
+        '演示业务数据（针状焦黄金批次任务、放大档案、SOP/知识库）只用于演示和培训，'
+        + '装进生产库会和现场真实数据混在一起。所以这一步在正式生产模式下不执行。') +
+        '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.8">'
+        + escapeHtml(t('接下来请从「数据接入」导入本厂的历史数据，再建第一个分析任务。'))
+        + '<br>' + escapeHtml(t('确实需要先用演示数据走一遍流程的，请由管理员在系统设置里把运行模式切换到演示模式。'))
+        + '</div>';
+    }
     var ready = _owStep2Ready();
     // E2/T2-2：经济模块已下线（默认关）时引导文案不提经济中心（账套本就不会生成/激活）
     var econOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
@@ -133,7 +162,10 @@
     return _owLead('rocket', forOperator ? '开始使用' : '一切就绪',
       forOperator
         ? '演示数据由管理员统一配置。点击「开始使用」进入分析任务中心，页面顶部的流程条会带你走完一遍完整流程：建任务 → 录入数据 → 提交分析 → 查看建议 → 执行反馈。'
-        : '演示工艺与数据已准备好。点击「开始使用」进入分析任务中心，页面顶部的流程条会带你走完一遍完整流程：建任务 → 录入数据 → 提交分析 → 查看建议 → 执行反馈。');
+        : (_owProductionMode()
+          // J77 实测：生产库里演示数据一条都没有（也装不了），这句话是假的。
+          ? '工艺模板已就位。点击「开始使用」进入分析任务中心，页面顶部的流程条会带你走完一遍完整流程：建任务 → 录入数据 → 提交分析 → 查看建议 → 执行反馈。'
+          : '演示工艺与数据已准备好。点击「开始使用」进入分析任务中心，页面顶部的流程条会带你走完一遍完整流程：建任务 → 录入数据 → 提交分析 → 查看建议 → 执行反馈。'));
   }
 
   function _owRender() {
@@ -154,6 +186,8 @@
       var ready = _owStep2Ready();
       body = _owStepperHtml() + _owStep2Body();
       footer = gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(1)' }) +
+        // 生产模式下 ready 恒真（见 _owStep2Ready），因此这里给出的始终是「下一步」，
+        // 不存在一个点下去必被服务层拒绝的按钮。
         gwButton({ label: ready ? '下一步' : '安装演示数据', variant: 'primary', onclick: ready ? '_owGoStep(3)' : '_owDoInstallDemo()' }) +
         gwButton({ label: '跳过本向导', variant: 'outline', onclick: '_owSkip()' });
     } else {

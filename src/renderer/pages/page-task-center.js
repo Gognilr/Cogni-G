@@ -637,7 +637,7 @@ window.createTask = async function() {
       renderTaskCenter();
     }
   } catch (e) {
-    showToast(t('创建失败: ') + (e.message || ''), 'error');
+    showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -893,7 +893,7 @@ window.exportAuditPdf = async function(taskId) {
     }
   } catch (e) {
     hideProgress();
-    showToast(t('导出失败：') + (e.message || ''), 'error');
+    showToast(t('导出失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -903,7 +903,7 @@ window.cloneTask = async function(taskId) {
     showToast(t('任务克隆成功'), 'success');
     renderTaskCenter();
   } catch (e) {
-    showToast(t('克隆失败: ') + (e.message || ''), 'error');
+    showToast(t('克隆失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -930,7 +930,7 @@ window.transitionTask = async function(taskId, toStatus, expectedStatus) {
     }
     return true;
   } catch (e) {
-    showToast(t('状态变更失败: ') + (e.message || ''), 'error');
+    showToast(t('状态变更失败: ') + gwApiErr(e, t('未知错误')), 'error');
     return false;
   }
 };
@@ -972,7 +972,7 @@ window._doSoftArchive = async function(taskId) {
       showToast(t('移入回收站失败：') + (r && r.error ? r.error : t('未知错误')), 'error');
     }
   } catch (e) {
-    showToast(t('移入回收站失败：') + (e.message || ''), 'error');
+    showToast(t('移入回收站失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -1121,7 +1121,7 @@ window.restoreArchivedTask = async function(taskId, taskCode) {
       showToast(t('恢复失败：') + (r && r.error ? r.error : t('未知错误')), 'error');
     }
   } catch (e) {
-    showToast(t('恢复失败：') + (e.message || ''), 'error');
+    showToast(t('恢复失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -1237,7 +1237,7 @@ window.callModel = async function(taskId, providerIds) {
     }
     renderTaskCenter();
   } catch (e) {
-    showToast(t('加入队列失败: ') + (e.message || ''), 'error');
+    showToast(t('加入队列失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -1298,7 +1298,7 @@ window.openDesensPreview = async function(taskId) {
     preview = await window.api.desensitization.previewFull(taskId);
   } catch (e) {
     restoreBtns();
-    showToast(t('脱敏预览失败: ') + (e.message || ''), 'error');
+    showToast(t('脱敏预览失败: ') + gwApiErr(e, t('未知错误')), 'error');
     return;
   }
   // 恢复按钮（弹窗打开后自然不需要再点了，但还是恢复以防弹窗关闭后继续使用）
@@ -1601,7 +1601,7 @@ window.changeFieldDesensLevel = async function(category, fieldCode, newLevel, ta
     // 刷新预览 Modal（重新打开即刷新内容）
     await window.openDesensPreview(taskId);
   } catch (e) {
-    showToast(t('更新脱敏策略失败: ') + (e.message || ''), 'error');
+    showToast(t('更新脱敏策略失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -1609,7 +1609,7 @@ window.changeFieldDesensLevel = async function(category, fieldCode, newLevel, ta
 window.confirmOutboundAndSend = async function(taskId) {
   closeModal();
   try { await window.api.task.update(taskId, { outbound_permission: true }); }
-  catch(e) { showToast(t('外发授权记录失败，请重试: ') + (e.message || ''), 'error'); return; }
+  catch(e) { showToast(t('外发授权记录失败，请重试: ') + gwApiErr(e, t('未知错误')), 'error'); return; }
   var providers = [];
   try { providers = await window.api.model.listProviders(); } catch(e) {}
   var enabledProviders = (providers || []).filter(function(p) { return p.enabled; });
@@ -1758,7 +1758,7 @@ window.executeSubmitTask = async function(taskId) {
           showToast(t('导出失败: ') + errMsg, 'error');
           doExport = false;
         }
-      } catch (e) { showToast(t('导出失败: ') + (e.message || ''), 'error'); doExport = false; }
+      } catch (e) { showToast(t('导出失败: ') + gwApiErr(e, t('未知错误')), 'error'); doExport = false; }
     }
   }
 
@@ -1793,7 +1793,7 @@ window.resetTaskToReview = async function(taskId) {
     }
     renderTaskCenter();
   } catch (e) {
-    showToast(t('重置失败: ') + (e.message || ''), 'error');
+    showToast(t('重置失败: ') + gwApiErr(e, t('未知错误')), 'error');
     renderTaskCenter();
   }
 };
@@ -1831,7 +1831,7 @@ window.startReview = async function(taskId) {
     openReviewModal(taskId);
   } catch (e) {
     if (_btn) { _btn.style.pointerEvents = ''; _btn.style.opacity = ''; _btn.textContent = _btnOriginalText; }
-    showToast(t('操作失败: ') + (e.message || ''), 'error');
+    showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -1928,7 +1928,7 @@ window.doCompleteReview = async function(taskId) {
         if (typeof renderFeedbackCenter === 'function') renderFeedbackCenter();
         else switchPage('page-feedback-center');
       }, 220);
-    } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -1967,7 +1967,7 @@ window.archiveTask = function(taskId) {
             renderTaskCenter();
           }
         }, 220);
-      } catch (e) { showToast(t('归档失败: ') + (e.message || ''), 'error'); }
+      } catch (e) { showToast(t('归档失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
     }
   );
 };
@@ -1982,7 +1982,7 @@ window.convertDraftToExp = async function(draftIdx, taskId) {
     } else {
       showToast(t('转化失败（可能编码重复）'), 'error');
     }
-  } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ── 专家决策入口 ──
@@ -2124,7 +2124,7 @@ window.submitOfflineResult = async function(taskId) {
       if (btn) { btn.disabled = false; btn.textContent = t('导入结果'); }
     }
   } catch (e) {
-    showToast(t('导入失败：') + (e.message || ''), 'error');
+    showToast(t('导入失败：') + gwApiErr(e, t('未知错误')), 'error');
     if (btn) { btn.disabled = false; btn.textContent = t('导入结果'); }
   }
 };
@@ -2136,7 +2136,7 @@ window.cancelOfflineExport = async function(taskId) {
       closeModal();
       showToast(t('已退回待审核阶段'), 'info');
       renderTaskCenter();
-    } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('操作失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   }, false);
 };
 
@@ -2202,7 +2202,7 @@ window.openTaskReport = async function(taskId) {
     overlay.innerHTML = _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, today, reportEvidence);
     document.body.appendChild(overlay);
   } catch (e) {
-    showToast(t('报告生成失败：') + (e.message || ''), 'error');
+    showToast(t('报告生成失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -2227,7 +2227,7 @@ window.verifyExportedReport = async function() {
     var reg = verification.report || {};
     var exportedAt = reg.generated_at ? _ctReportFmtTime(reg.generated_at) : '—';
     showToast(t('报告文件校验通过：已匹配本机登记（导出时间 {at}）。', { at: exportedAt }), 'success');
-  } catch (e) { showToast(t('报告验证失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('报告验证失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.printTaskReport = function() {
@@ -2255,7 +2255,7 @@ window.exportReportPdf = async function(taskCode) {
     } else if (res && !res.canceled) {
       showToast(t('PDF 导出失败：') + (res.error || ''), 'error');
     }
-  } catch (e) { showToast(t('PDF 导出失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('PDF 导出失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   finally {
     _taskReportExportBusy = false;
     if (btn) { btn.disabled = false; btn.innerHTML = icon('file',{size:13}) + ' ' + t('导出 PDF'); }
@@ -2283,7 +2283,7 @@ window.exportReportDoc = async function(taskCode) {
     } else if (res && !res.canceled) {
       showToast(t('Word 导出失败：') + (res.error || ''), 'error');
     }
-  } catch (e) { showToast(t('Word 导出失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('Word 导出失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   finally {
     _taskReportExportBusy = false;
     if (btn) { btn.disabled = false; btn.innerHTML = icon('edit',{size:13}) + ' ' + t('导出 Word'); }

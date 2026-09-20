@@ -4,6 +4,20 @@ import { assertDemoSeedAllowed } from './runtime-mode-service';
 import { isEconomicsEnabled } from '../shared/economics-flag';
 
 const DEMO_PACK_ID = 'builtin-needle-coke-demo';
+
+/**
+ * V6.7 J77：`needleCokeSummary()` 里**只有演示业务数据产生**的那几项。
+ *
+ * 被刻意排除在外的是 `econ_items` / `field_links`：导入演示**工艺包**也会写它们
+ * （同一个 `pack_id`），拿它们判「演示数据装没装」会把一次工艺包导入误报成
+ * 「演示数据已安装并激活」。清除判据仍看**完整** summary（少清一项都不算清干净），
+ * 只有「装没装」这个问题按业务数据判。
+ */
+const DEMO_BUSINESS_SUMMARY_KEYS = [
+  'historian_batches', 'historian_samples', 'steady_state_windows',
+  'price_books', 'demo_tasks', 'scaleup_projects', 'sop_documents',
+  'knowledge_docs', 'corpus_entries',
+] as const;
 const V65_SYNTHETIC_PACK_ID = 'v65-needle-coke-3y';
 const V65_SYNTHETIC_MARKER = 'V65_SYNTHETIC_DEMO';
 /** V6.7 H2：种子工厂写进「谁做的」列的人读名（与 seed-factory 的 DEMO_ACTOR 同值）。 */
@@ -28,6 +42,17 @@ export interface DemoDataClearResult {
 }
 
 export interface DemoDataStatus {
+  /**
+   * 演示**业务数据**是否已安装。
+   *
+   * ⚠ V6.7 J77 实测更正：这个字段此前是「演示包相关的任意一行 > 0」，
+   * 而**导入演示工艺包**（`pack:importBundled`，正当功能）也会写同一个 `pack_id` 的
+   * 6 条 `econ_items` + 6 条 `econ_field_links` ⇒ `installed` 立刻为真。
+   * 后果在装机态实测到了：首启向导据此判定「演示数据已安装」，**直接跳过第二步**、
+   * 两步都打 ✓、并写着「演示工艺与数据已准备好」——而黄金批次任务、放大档案、SOP、
+   * 知识库、演示样本**一条都没有**，在 PRODUCTION 下也根本装不了。
+   * 所以口径必须是「只有演示业务数据算数」，工艺包资产不算。
+   */
   installed: boolean;
   book_id: number | null;
   book_active: boolean;
@@ -50,9 +75,15 @@ export class DemoDataService {
     };
   }
 
-  /** 演示数据是否已安装（任一演示标记命中即视为已装）——供 UI 决定「载入 / 清除」按钮态。 */
+  /**
+   * 演示**业务数据**是否已安装——供 UI 决定「载入 / 清除」按钮态。
+   *
+   * 见 `DemoDataStatus.installed` 的说明：口径只看演示业务数据，
+   * 不看工艺包导入顺带写下的经济条目/绑定（那是工艺包资产，不是演示业务数据）。
+   */
   isInstalled(): boolean {
-    return Object.values(this.needleCokeSummary()).some(n => n > 0);
+    const summary = this.needleCokeSummary();
+    return DEMO_BUSINESS_SUMMARY_KEYS.some(key => Number(summary[key] || 0) > 0);
   }
 
   /** 首启向导所需的只读安装态：演示账套主键、激活态及全部明细行计数。 */
@@ -63,7 +94,7 @@ export class DemoDataService {
       'SELECT id, is_active FROM econ_price_books WHERE name = ? ORDER BY id LIMIT 1'
     ).get(DEMO_BOOK_NAME) as { id: number; is_active: number } | undefined;
     return {
-      installed: Object.values(summary).some(n => n > 0),
+      installed: DEMO_BUSINESS_SUMMARY_KEYS.some(key => Number(summary[key] || 0) > 0),
       book_id: book ? book.id : null,
       book_active: !!book && book.is_active === 1,
       summary,
@@ -87,6 +118,54 @@ export class DemoDataService {
     const hasCol = (table: string, col: string): boolean => {
       try { return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some(c => c.name === col); }
       catch { return false; }
+    };
+
+    /**
+     * V6.7 J2：按包清除 DCS 侧演示行，子表处置**从 schema 现算**。
+     *
+     * 顺序是被外键决定的、不是被人排的：先清稳态窗的子表，再清稳态窗；
+     * 然后清导入批次的子表（`historian_samples` 与刚腾空的稳态窗都在其中），最后清批次。
+     * SQLite 变量上限 32766，故 id 列表分块（演示包只有个位数批次，但判据不该建立在"够小"上）。
+     */
+    const clearPackScopedHistorian = (packId: string): void => {
+      const ident = (name: string): string => `"${name.replace(/"/g, '""')}"`;
+      const collectIds = (table: string, column: string): unknown[] => {
+        if (!hasCol(table, 'pack_id') || !hasCol(table, column)) return [];
+        return (db.prepare(`SELECT ${ident(column)} AS value FROM ${ident(table)} WHERE pack_id = ?`)
+          .all(packId) as Array<{ value: unknown }>)
+          .map(r => r.value).filter(v => v !== null && v !== undefined);
+      };
+      const deleteChildrenOf = (parentTable: string, parentColumn: string, ids: readonly unknown[]): void => {
+        if (ids.length === 0) return;
+        const tables = db.prepare(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).all() as Array<{ name: string }>;
+        for (const { name: childTable } of tables) {
+          let foreignKeys: Array<{ table: string; from: string; to: string }>;
+          try {
+            foreignKeys = db.prepare(`PRAGMA foreign_key_list(${ident(childTable)})`).all() as typeof foreignKeys;
+          } catch { continue; }
+          for (const fk of foreignKeys) {
+            if (fk.table !== parentTable || fk.to !== parentColumn) continue;
+            for (let offset = 0; offset < ids.length; offset += 900) {
+              const chunk = ids.slice(offset, offset + 900);
+              del(childTable, `DELETE FROM ${ident(childTable)} WHERE ${ident(fk.from)} IN (${chunk.map(() => '?').join(',')})`, ...chunk);
+            }
+          }
+        }
+      };
+
+      const windowIds = collectIds('steady_state_windows', 'window_id');
+      deleteChildrenOf('steady_state_windows', 'window_id', windowIds);
+      if (hasCol('steady_state_windows', 'pack_id')) {
+        del('steady_state_windows', 'DELETE FROM steady_state_windows WHERE pack_id = ?', packId);
+      }
+
+      const batchIds = collectIds('historian_import_batches', 'batch_id');
+      deleteChildrenOf('historian_import_batches', 'batch_id', batchIds);
+      if (hasCol('historian_import_batches', 'pack_id')) {
+        del('historian_import_batches', 'DELETE FROM historian_import_batches WHERE pack_id = ?', packId);
+      }
     };
 
     const tx = db.transaction(() => {
@@ -156,6 +235,16 @@ export class DemoDataService {
           ('rm_fcc_slurry_feed_qty','rm_fuel_gas_consumption_qty','util_grid_electricity_qty',
            'util_steam_consumption_qty','prod_needle_coke_output_qty','prod_light_hc_output_qty')`);
       }
+      // ── V6.7 J2：内置演示语料的 DCS 侧（导入批次 / 样本 / 稳态窗）──────────────
+      // 这一段此前**完全不在清除范围内**：函数体里 `historian` 出现 0 次，而另一条按
+      // `pack_id=?` 清 historian 的路径（clearSyntheticSeedData）对它同样无效，因为
+      // 这些行的 `pack_id` 全是 NULL。两条路都不通 = 出厂演示数据永久留在库里。
+      // 现在写入端已按 `BUILTIN_DEMO_PACK_ID` 打标（见 seed-data.ts），这里按同一口径清。
+      //
+      // ⚠ 子表不手写清单——**关系的事实源是 schema**。手写级联清单必然漂移
+      // （J76 已经在 analysis_tasks 上踩过一次：硬编码 36 项漏了 9 张）。
+      clearPackScopedHistorian(DEMO_PACK_ID);
+
       if (hasCol('field_dictionary', 'pack_id')) {
         del('field_dictionary', 'DELETE FROM field_dictionary WHERE pack_id = ?', DEMO_PACK_ID);
       } else {
@@ -449,11 +538,16 @@ export class DemoDataService {
 
   needleCokeSummary(): Record<string, number> {
     const db = getDatabase();
-    const count = (sql: string): number => {
-      try { return Number((db.prepare(sql).get() as { n: number }).n || 0); }
+    const count = (sql: string, ...params: unknown[]): number => {
+      try { return Number((db.prepare(sql).get(...params) as { n: number }).n || 0); }
       catch { return 0; }
     };
     return {
+      // V6.7 J2：DCS 侧三张表此前不在统计里，于是「清除后 summary 全 0」这句话
+      // 在样本还留在库里时照样成立——统计口径漏了，清除漏没漏就看不出来。
+      historian_batches: count('SELECT COUNT(*) AS n FROM historian_import_batches WHERE pack_id = ?', DEMO_PACK_ID),
+      historian_samples: count('SELECT COUNT(*) AS n FROM historian_samples WHERE pack_id = ?', DEMO_PACK_ID),
+      steady_state_windows: count('SELECT COUNT(*) AS n FROM steady_state_windows WHERE pack_id = ?', DEMO_PACK_ID),
       econ_items: count("SELECT COUNT(*) AS n FROM econ_items WHERE pack_id='builtin-needle-coke-demo'"),
       field_links: count("SELECT COUNT(*) AS n FROM econ_field_links WHERE pack_id='builtin-needle-coke-demo'"),
       price_books: count("SELECT COUNT(*) AS n FROM econ_price_books WHERE name='针状焦演示账套（虚构）'"),

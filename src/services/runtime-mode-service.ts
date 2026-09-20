@@ -43,6 +43,49 @@ export const DEFAULT_RUNTIME_MODE: RuntimeMode = 'DEVELOPMENT';
 /** 现场首次部署时可用环境变量把"新库初始化"直接钉到某模式（TC-RUNTIME-001 用它初始化生产库）。 */
 export const RUNTIME_MODE_ENV_KEY = 'COGNIG_RUNTIME_MODE';
 
+/**
+ * V6.7 J3：**首启第一屏**用户选定的运行模式（建库之前问、建库时用）。
+ *
+ * 为什么不是"设置页里切一下"：演示种子在 `initDatabase()` 内植入，**早于任何界面出现**，
+ * 首启向导与设置页切换都来不及——等界面能问的时候，演示数据已经在库里了。
+ * 为什么不是"让客户配环境变量"：桌面快捷方式不带环境变量，客户双击必然落默认值；
+ * 而按永久规则，发现「要使用者手动绕过」时默认答案是让软件自己兜住。
+ *
+ * ⚠ 这是**仅对全新库首次建库有效**的一次性选择：`ensureRuntimeProfile` 只在
+ * 库里还没有 active 档案时读它。模式落库之后就是库里的事实，此处再写也不会改变什么。
+ */
+let _firstRunModeSelection: RuntimeMode | null = null;
+
+/** 记录首启第一屏的选择（由主进程在 `initDatabase()` 之前调用）。非法值直接抛，不静默回落。 */
+export function setFirstRunModeSelection(mode: unknown): void {
+  const raw = typeof mode === 'string' ? mode.trim().toUpperCase() : '';
+  if (!isValidMode(raw)) throw new Error(`首启运行模式选择非法：${String(mode)}`);
+  _firstRunModeSelection = raw;
+}
+
+/** 读回首启选择（未选过为 null）。 */
+export function getFirstRunModeSelection(): RuntimeMode | null {
+  return _firstRunModeSelection;
+}
+
+/** 仅供测试夹具复位模块级状态。 */
+export function _resetFirstRunModeSelectionForTests(): void {
+  _firstRunModeSelection = null;
+}
+
+/**
+ * 新库**即将**采用的运行模式——在库还没建出来、`getActiveMode()` 无从查起的启动早期使用。
+ *
+ * 优先级：首启第一屏的选择 > 环境变量 > 默认值。
+ * 环境变量排在第二不是妥协：显式给了就不该再问（无人值守安装 / 取证夹具 / TC-RUNTIME-001
+ * 都靠它），而第一屏只在"没人告诉过我"的时候才出现。
+ */
+export function resolveBootstrapRuntimeMode(): RuntimeMode {
+  if (_firstRunModeSelection) return _firstRunModeSelection;
+  const envRaw = (process.env[RUNTIME_MODE_ENV_KEY] || '').trim().toUpperCase();
+  return isValidMode(envRaw) ? envRaw : DEFAULT_RUNTIME_MODE;
+}
+
 export interface RuntimeProfile {
   id: number;
   mode: RuntimeMode;
@@ -130,7 +173,11 @@ export function ensureRuntimeProfile(database?: Database.Database): RuntimeMode 
   }
 
   const envRaw = (process.env[RUNTIME_MODE_ENV_KEY] || '').trim().toUpperCase();
-  const initial: RuntimeMode = isValidMode(envRaw) ? envRaw : DEFAULT_RUNTIME_MODE;
+  // V6.7 J3：首启第一屏的选择优先于环境变量与默认值——它是这台机器上唯一一次
+  // "由人回答"的机会，不能被一个谁也没设的环境变量默默顶掉。
+  const initial: RuntimeMode = resolveBootstrapRuntimeMode();
+  const initialSource: 'first_run_prompt' | 'env' | 'default' =
+    _firstRunModeSelection ? 'first_run_prompt' : (isValidMode(envRaw) ? 'env' : 'default');
   d.prepare(`
     INSERT INTO system_runtime_profiles (mode, is_active, created_at, created_by, activated_at, activated_by)
     VALUES (?, 1, datetime('now'), '系统', datetime('now'), '系统')
@@ -140,7 +187,10 @@ export function ensureRuntimeProfile(database?: Database.Database): RuntimeMode 
   // TC-RUNTIME-001：生产模式初始化必须留下审计痕迹（其它模式也记，便于溯源"这库当初怎么开的"）。
   writeBootstrapAudit(d, initial === 'PRODUCTION' ? 'RUNTIME_PRODUCTION_INITIALIZED' : 'RUNTIME_MODE_INITIALIZED', {
     mode: initial,
-    from_env: isValidMode(envRaw),
+    from_env: initialSource === 'env',
+    // J3：现场排障第一问是"这库当初是怎么开的"。只记 from_env 答不了
+    // "用户到底看没看见那一屏"，所以来源要说清是人选的、环境变量给的，还是默认值兜的。
+    mode_source: initialSource,
     note: initial === 'PRODUCTION' ? '生产模式初始化：演示种子全部跳过，正式证据门已生效' : '运行模式档案初始化',
   });
   log.info(`[RuntimeMode] 运行模式档案已初始化：${initial}`);

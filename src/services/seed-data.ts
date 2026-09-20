@@ -3,6 +3,7 @@ import { settingsRepository } from '../repositories/settings-repository';
 import { auditRepository } from '../repositories/audit-repository';
 import { getDatabase } from '../main/database';
 import { isDemoSeedAllowed } from './runtime-mode-service';
+import { BUILTIN_DEMO_PACK_ID, DEMO_DATA_ORIGIN } from '../shared/demo-provenance';
 import { isEconomicsEnabled } from '../shared/economics-flag';
 import {
   TaskType, TaskSource, TaskStatus, ConfidentialityLevel,
@@ -431,6 +432,10 @@ SHAP贡献度高的原料指标应生成对应建议，贡献度低的可合并�
 function initializeSteadyPairingDemo(): void {
   try {
     const db = getDatabase();
+    // V6.7 J2：这段演示数据此前**完全不受运行模式管**——`isDemoSeedAllowed` 只挡了下面的
+    // S1 反馈样本，而这里和化验报告模板那段直插 `historian_samples`，于是生产库里照样
+    // 出现 81 条演示样本。PRODUCTION 五条禁令的第①条说的就是这件事。
+    if (!isDemoSeedAllowed('seed:steady-pairing-demo', db)) return;
     const MARKER = '稳态配对示例数据_seed.csv';
     if (db.prepare('SELECT 1 FROM historian_import_batches WHERE file_name = ?').get(MARKER)) return; // 已播种
 
@@ -502,10 +507,13 @@ function initializeSteadyPairingDemo(): void {
     const times = rows.map(r => r.sampledAt).sort();
     // 批次状态直接置 processed（已含确认窗），避免「稳态样本」页签把它显示成「待识别」
     const batchId = db.prepare(
-      'INSERT INTO historian_import_batches (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(MARKER, 'seed-steady-pairing-demo', rows.length, times[0], times[times.length - 1], 'processed', 'system_seed', 'needle_coke').lastInsertRowid as number;
+      'INSERT INTO historian_import_batches (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code, pack_id, data_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(MARKER, 'seed-steady-pairing-demo', rows.length, times[0], times[times.length - 1], 'processed', 'system_seed', 'needle_coke', BUILTIN_DEMO_PACK_ID, DEMO_DATA_ORIGIN).lastInsertRowid as number;
 
-    const ins = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
+    // V6.7 J2：血缘两列必须写全。不写 `data_origin` 会落进列默认值 `LEGACY_EXISTING`
+    // （人语「存量数据」）⇒ 演示角标整体失效，客户看到的是自己的"历史数据"；
+    // 不写 `pack_id` 会让按包清除那条路恒空转（`deleteMarked` 全按 `pack_id=?` 走）。
+    const ins = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value, pack_id, data_origin) VALUES (?, ?, ?, ?, ?, ?)');
 
     // 5) 平稳段 = 一个【已确认】稳态窗：直接落 confirmed 窗（不依赖识别步骤），使
     //    「稳态样本」页签开箱即见已确认窗、「时滞配对」点预览即见 1 条可配对化验值
@@ -518,10 +526,10 @@ function initializeSteadyPairingDemo(): void {
     for (const k of demoFields) stats[k] = { mean: PLATEAU[k], std: 0, slope: 0, n: plateauN };
 
     db.transaction(() => {
-      for (const r of rows) ins.run(batchId, r.fieldCode, r.sampledAt, r.value);
+      for (const r of rows) ins.run(batchId, r.fieldCode, r.sampledAt, r.value, BUILTIN_DEMO_PACK_ID, DEMO_DATA_ORIGIN);
       db.prepare(
-        "INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status, process_code) VALUES (?, ?, ?, ?, 'confirmed', ?)"
-      ).run(batchId, winStart, winEnd, JSON.stringify(stats), 'needle_coke');
+        "INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status, process_code, pack_id, data_origin) VALUES (?, ?, ?, ?, 'confirmed', ?, ?, ?)"
+      ).run(batchId, winStart, winEnd, JSON.stringify(stats), 'needle_coke', BUILTIN_DEMO_PACK_ID, DEMO_DATA_ORIGIN);
     })();
   } catch { /* 演示种子失败不阻断主播种 */ }
 }
@@ -544,6 +552,9 @@ function initializeSteadyPairingDemo(): void {
 function initializeLabReportTemplatesDemo(): void {
   try {
     const db = getDatabase();
+    // V6.7 J2：与 initializeSteadyPairingDemo 同因——这段也直插 historian_samples，
+    // 此前同样不受 PRODUCTION 演示种子禁令约束。
+    if (!isDemoSeedAllowed('seed:lab-report-templates-demo', db)) return;
 
     // 模板定义：3 个不同模板，覆盖成品/轻烃/中间产物三类化验单。
     // lag = 该质量指标相对工艺状态的滞留分钟数；value 取各字段安全区间内的代表值。
@@ -625,9 +636,11 @@ function initializeLabReportTemplatesDemo(): void {
       'INSERT INTO lab_report_templates (template_name, file_type, mapping_json, anchor_json, enabled) VALUES (?, ?, ?, ?, 1)'
     );
     const insBatch = db.prepare(
-      "INSERT INTO historian_import_batches (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code, template_id, template_name) VALUES (?, ?, ?, ?, ?, 'imported', '化验报告导入', ?, ?, ?)"
+      "INSERT INTO historian_import_batches (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code, template_id, template_name, pack_id, data_origin) VALUES (?, ?, ?, ?, ?, 'imported', '化验报告导入', ?, ?, ?, ?, ?)"
     );
-    const insSample = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
+    // V6.7 J2：`imported_by` 写的是「化验报告导入」——从人读列上完全看不出这是演示数据，
+    // 所以血缘两列在这里尤其不能缺（见 shared/demo-provenance 的说明）。
+    const insSample = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value, pack_id, data_origin) VALUES (?, ?, ?, ?, ?, ?)');
     const setLag = db.prepare('UPDATE field_dictionary SET lag_minutes = ? WHERE field_code = ? AND (lag_minutes IS NULL OR lag_minutes = 0)');
 
     db.transaction(() => {
@@ -640,11 +653,12 @@ function initializeLabReportTemplatesDemo(): void {
         const times = samples.map(s => s.sampledAt).sort();
         const pseudoSha = 'seed-lab-' + tp.batchMarker;
         const batchId = insBatch.run(
-          tp.batchMarker, pseudoSha, samples.length, times[0], times[times.length - 1], 'needle_coke', tplId, tp.name
+          tp.batchMarker, pseudoSha, samples.length, times[0], times[times.length - 1], 'needle_coke', tplId, tp.name,
+          BUILTIN_DEMO_PACK_ID, DEMO_DATA_ORIGIN
         ).lastInsertRowid as number;
 
         for (const r of tp.results) setLag.run(r.lag, r.field_code);
-        for (const s of samples) insSample.run(batchId, s.field_code, s.sampledAt, s.value);
+        for (const s of samples) insSample.run(batchId, s.field_code, s.sampledAt, s.value, BUILTIN_DEMO_PACK_ID, DEMO_DATA_ORIGIN);
       }
     })();
   } catch { /* 演示种子失败不阻断主播种 */ }

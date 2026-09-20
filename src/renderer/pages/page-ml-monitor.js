@@ -1083,7 +1083,7 @@ window.mlSamplingExportPlan = function() {
           showToast(gwApiErr(r, t('导出失败')), 'error');
         }
       } catch (e) {
-        showToast(t('导出失败：') + (e.message || ''), 'error');
+        showToast(t('导出失败：') + gwApiErr(e, t('未知错误')), 'error');
       }
     },
     defaults
@@ -1217,7 +1217,7 @@ window.mlDiscoverHandle = async function(index, action) {
       showToast(gwApiErr(r, t('操作失败')), 'error');
     }
   } catch (e) {
-    showToast(t('操作失败：') + (e.message || ''), 'error');
+    showToast(t('操作失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -1441,7 +1441,7 @@ window.mlSavePythonPath = async function() {
     mlCheckBundleStatus();
     mlCheckHealth();
   } catch (e) {
-    showToast(t('重启失败: ') + (e.message || ''), 'error');
+    showToast(t('重启失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -1653,12 +1653,12 @@ window._mlDoTrain = async function(excludeTaskIds) {
       if (typeof window.startMlTrainingWatch === 'function') window.startMlTrainingWatch(_mlCurrentProcessCode || '');
       await mlRefreshTrainStatus();
     } else {
-      showToast((res && res.error) ? res.error : t('启动失败'), 'error');
+      showToast(gwApiErr(res, t('启动失败')), 'error');
       _mlSetTrainingLock(false);
       if (btn) btn.textContent = t('从已完成任务训练');
     }
   } catch (e) {
-    showToast(t('训练请求失败: ') + (e.message || ''), 'error');
+    showToast(t('训练请求失败: ') + gwApiErr(e, t('未知错误')), 'error');
     _mlSetTrainingLock(false);
     if (btn) btn.textContent = t('从已完成任务训练');
   }
@@ -1716,7 +1716,7 @@ window.mlPickAndTrainExcel = async function() {
     var pickRes = await window.api.ml.pickExcelFile();
     if (!pickRes || !pickRes.ok) {
       if (pickRes && pickRes.error && pickRes.error !== '用户取消选择') {
-        showToast(pickRes.error, 'error');
+        showToast(gwApiErr(pickRes, t('未知错误')), 'error');
       }
       return;
     }
@@ -1779,7 +1779,7 @@ window.mlPickAndTrainExcel = async function() {
     showModal(icon('chart',{size:16}) + ' ' + t('训练数据预检'), body, footer);
   } catch (e) {
     hideProgress();
-    showToast(t('文件选择失败: ') + (e.message || ''), 'error');
+    showToast(t('文件选择失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -1802,13 +1802,13 @@ window._mlExecExcelTrain = async function(filePath) {
       if (mlMonitorTab === 'status') await mlRefreshTrainStatus();
     } else {
       hideProgress();
-      showToast((res && res.error) ? res.error : t('启动失败'), 'error');
+      showToast(gwApiErr(res, t('启动失败')), 'error');
       _mlSetTrainingLock(false);
       if (btn) { btn.innerHTML = icon('chart',{size:14}) + ' ' + t('选择 Excel 文件训练'); }
     }
   } catch (e) {
     hideProgress();
-    showToast(t('训练请求失败: ') + (e.message || ''), 'error');
+    showToast(t('训练请求失败: ') + gwApiErr(e, t('未知错误')), 'error');
     _mlSetTrainingLock(false);
     if (btn) { btn.innerHTML = icon('chart',{size:14}) + ' ' + t('选择 Excel 文件训练'); }
   }
@@ -1829,12 +1829,12 @@ window.mlExportTemplate = async function() {
     } else {
       hideProgress();
       if (res && res.error && res.error !== '用户取消保存') {
-        showToast(res.error, 'error');
+        showToast(gwApiErr(res, t('未知错误')), 'error');
       }
     }
   } catch (e) {
     hideProgress();
-    showToast(t('导出失败: ') + (e.message || ''), 'error');
+    showToast(t('导出失败: ') + gwApiErr(e, t('未知错误')), 'error');
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = icon('download',{size:14}) + ' ' + t('导出训练模板'); }
   }
@@ -1850,10 +1850,10 @@ window.mlClearData = function() {
         showToast(res.message || t('已清空'), 'success');
         if (mlMonitorTab === 'status') await mlRefreshTrainStatus();
       } else {
-        showToast((res && res.error) ? res.error : t('清空失败'), 'error');
+        showToast(gwApiErr(res, t('清空失败')), 'error');
       }
     } catch (e) {
-      showToast(t('清空失败: ') + (e.message || ''), 'error');
+      showToast(t('清空失败: ') + gwApiErr(e, t('未知错误')), 'error');
     } finally {
       if (btn) { btn.disabled = false; btn.innerHTML = icon('trash',{size:14}) + ' ' + t('清空数据池'); }
     }
@@ -2097,10 +2097,10 @@ window.mlApplySchemaFromPicker = async function() {
       await _mlSaveAppliedSchema({ featureCols: featureCols, labelCols: labelCols, modelType: modelType, chainedTargets: chainedTargets, baselines: baselines, validation: validation });
       showToast(t('Schema 已应用，下次训练时生效'), 'success');
     } else {
-      showToast((res && res.error) ? res.error : t('Schema 应用失败'), 'error');
+      showToast(gwApiErr(res, t('Schema 应用失败')), 'error');
     }
   } catch (e) {
-    showToast(t('ML 服务不可达: ') + (e.message || ''), 'error');
+    showToast(t('ML 服务不可达: ') + gwApiErr(e, t('未知错误')), 'error');
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = icon('check',{size:14,color:'var(--success)'}) + ' ' + t('应用配置'); }
   }
@@ -2125,10 +2125,10 @@ window.mlClearSchema = async function() {
       await _mlSaveAppliedSchema(null);
       showToast(t('Schema 已清除，将自动检测列'), 'success');
     } else {
-      showToast((res && res.error) ? res.error : t('清除失败'), 'error');
+      showToast(gwApiErr(res, t('清除失败')), 'error');
     }
   } catch (e) {
-    showToast(t('ML 服务不可达: ') + (e.message || ''), 'error');
+    showToast(t('ML 服务不可达: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -2236,7 +2236,7 @@ window.mlViewVersionSnapshot = async function(versionId) {
     html += '</div>';
     showModal('v' + versionId + t(' 训练集快照'), html, '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('关闭') + '</button>');
   } catch (e) {
-    showToast(t('快照加载失败：') + e.message, 'error');
+    showToast(t('快照加载失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -3700,7 +3700,7 @@ window.mlRebuildRagIndex = async function() {
     } else {
       showToast(t('重建失败：') + ((data && data.error) || t('未知错误')), 'error');
     }
-  } catch (e) { showToast(t('重建失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('重建失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ── P6-11：预测-实绩看板 Tab ──────────────────────────────────────────────────

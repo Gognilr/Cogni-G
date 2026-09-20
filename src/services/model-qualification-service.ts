@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { NON_EVIDENCE_DATA_ORIGINS } from '../shared/demo-provenance';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { GovernanceError, governanceService } from './governance-service';
@@ -83,8 +84,12 @@ export interface QualificationAssessment {
  * ⚠ 口径只排除这两类，`LEGACY_EXISTING` / `IMPORTED` 照常计入：
  * 前者是来源不明的历史遗留（保守计入，另有血缘门去管），后者是真导入。
  * 扩这张表之前先问一句：这类数据的**实绩**是不是独立于预测产生的。
+ *
+ * V6.7 J2：取值域本体已迁到 [`shared/demo-provenance`](../shared/demo-provenance.ts)——
+ * 演示种子写入方、演示数据清除方与本文件的资格口径必须共用同一份，
+ * 否则清除路径和证据口径会各认各的（那正是 J2 的成因）。此处保留导出以免改动 6 个引用点。
  */
-export const NON_EVIDENCE_DATA_ORIGINS = ['SYNTHETIC_DEMO', 'TEST_ROUNDTRIP', 'TEST_MANUAL'] as const;
+export { NON_EVIDENCE_DATA_ORIGINS };
 const NON_EVIDENCE_ORIGIN_PLACEHOLDERS = NON_EVIDENCE_DATA_ORIGINS.map(() => '?').join(',');
 
 /** V6.7 J53：资格进度里单个目标的标签缺口（服务端现算，界面只负责显示）。 */

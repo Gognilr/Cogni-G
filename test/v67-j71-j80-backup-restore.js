@@ -1,0 +1,310 @@
+'use strict';
+/**
+ * TC67-J71-J80-BACKUP-RESTORE
+ * —— 第 4 批：备份能跨安装恢复、三文件要说清、导出台账要闭环、
+ *    演示种子不得自称已验证、Electron 测试必须硬落退出码、解包入口只能有一份。
+ *
+ * ## 这道门守什么
+ *
+ * | 编号 | 现象 | 根因 |
+ * |---|---|---|
+ * | J71 | 换机 / 重装后备份恢复不了 | 验签要用**本机**信任锚，而锚与解密它的 `Local State` 都在 userData 里，清数据卸载一起删掉 |
+ * | J73 | 备份是三个必须一起保管的文件，界面从未说过 | 创建成功只弹一句 toast；异地同步命令 `*.cdbenc` 还会漏掉 `.mlbak` |
+ * | J62 | 离线回包导入后 `import_status` 永远 `pending` | `saveImportLog` 零调用方，而且它是 INSERT 不是 UPDATE |
+ * | J78 | 演示库的模型走注册链被拒 | 种子收据缺 `validation_available` / `skill_score` |
+ * | J79 | Electron 测试跑完不退出 | `app.quit()` 不带退出码、有未决句柄就不退 |
+ * | J80 | `gwUnwrap` 两份定义，后加载的覆盖前者 | 带 fallback 的那份从未生效 |
+ *
+ * ## 判据纪律
+ *
+ * 1. **J71 的主判据是「验证链里不再有任何本机状态」**：备份做完之后，把本机信任锚
+ *    **删掉**（模拟清数据重装），再验、再恢复——必须成功。这是"换机"在进程内唯一诚实的近似；
+ *    真正的换机（清数据卸载 → 重装 → 只拿三个文件恢复）只能在装机态证，收据见 list.md。
+ *    ⚠ **在同一台机器上不删锚的恢复证明不了这条**——那正是源码早就处理过的同机回滚。
+ * 2. **J73 不能只断言页面上出现过 `.mlbak` 这个串**（别处可能已有提及，修复前也会绿）。
+ *    判据落在「创建备份成功后那一屏**同时**给出三个文件名与保管要求」，以及
+ *    「异地同步命令真的会带走 .mlbak」。
+ * 3. **J62 要同时断言状态变了**和**行数没变**——只看状态字段的话，改成插新行照样绿。
+ * 4. **J80 断言全局只有一份实现**，且它在失败时返回调用方给定的 fallback。
+ *
+ * 用法：npx electron --no-sandbox test/v67-j71-j80-backup-restore.js
+ */
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { app } = require('electron');
+
+const root = path.resolve(__dirname, '..');
+const failed = [];
+const passed = [];
+function check(name, fn) {
+  try { fn(); passed.push(name); }
+  catch (e) { failed.push(`${name}：${(e && e.message) || e}`); }
+}
+async function checkAsync(name, fn) {
+  try { await fn(); passed.push(name); }
+  catch (e) { failed.push(`${name}：${(e && e.message) || e}`); }
+}
+const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex');
+
+app.whenReady().then(async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-j71-'));
+  try {
+    app.setPath('userData', dir);
+    const database = require(path.join(root, 'dist', 'main', 'database'));
+    database.initDatabase(database.getDatabasePath());
+    database.getArchiveDatabase();
+    const mlPaths = require(path.join(root, 'dist', 'main', 'ml-paths'));
+    mlPaths.getMlModelsDir = () => path.join(dir, 'ml-models');
+    fs.mkdirSync(path.join(dir, 'ml-models'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'ml-models', 'demo.json'), '{"probe":1}');
+    const { backupService } = require(path.join(root, 'dist', 'services', 'backup-service'));
+
+    // ── A 段 · J71：验证链里不得再依赖任何本机状态 ────────────────────────────
+    const password = 'CogniGBackup2026!';
+    const mainPath = path.join(dir, 'probe-backup.cdbenc');
+    await backupService.writeEncryptedBackup(mainPath, password, 'J71 门');
+    const set = backupService.backupSetPaths(mainPath);
+
+    check('A0 前置：一次备份确实产出三个文件（缺了这条，后面全是空转）', () => {
+      for (const [role, p] of Object.entries(set)) {
+        assert.ok(fs.existsSync(p), `${role} 文件没有产出：${p}`);
+      }
+    });
+
+    // 模拟「清数据重装」：把本机信任锚彻底删掉。修复前验签要用它，删掉必失败。
+    const anchorPath = path.join(dir, 'backup-trust-anchor.v1.enc');
+    const anchorExisted = fs.existsSync(anchorPath);
+    if (anchorExisted) fs.unlinkSync(anchorPath);
+
+    check('A1 删掉本机信任锚之后，备份仍必须能通过校验（= 换机能恢复的内核）', () => {
+      const verified = backupService.verifyBackupIntegrity(mainPath);
+      assert.strictEqual(verified.valid, true,
+        `删掉本机锚后校验失败：${verified.error}——换机 / 重装后恢复不了就是这么来的`);
+    });
+
+    check('A2 三个文件仍互相绑定（同一次备份），且不依赖本机锚', () => {
+      const main = backupService.verifyBackupIntegrity(set.main);
+      const archive = backupService.verifyBackupIntegrity(set.archive);
+      const ml = backupService.verifyBackupIntegrity(set.ml);
+      assert.ok(main.valid && archive.valid && ml.valid, '三件套校验未全部通过');
+      assert.strictEqual(main.header.backupId, archive.header.backupId, '主库与归档库不是同一次备份');
+      assert.strictEqual(main.header.backupId, ml.header.backupId, '主库与 ML 资产不是同一次备份');
+      assert.strictEqual(main.header.manifestHash, ml.header.manifestHash, 'manifest 绑定不一致');
+    });
+
+    check('A3 同产物对照：篡改后的备份仍必须被拒（去掉签名 ≠ 什么都不校验）', () => {
+      const tampered = path.join(dir, 'tampered.cdbenc');
+      const raw = fs.readFileSync(mainPath);
+      // 只动密文尾字节：GCM 认证必然失败。
+      raw[raw.length - 1] = raw[raw.length - 1] ^ 0xff;
+      fs.writeFileSync(tampered, raw);
+      // ⚠ verifyBackupIntegrity 只读**头部**，改密文它看不出来——这条要用真正的解密来证，
+      // 否则断言会红在"头部没坏"这个与缺陷无关的地方（或者更糟：恒绿）。
+      // ⚠ 不用 assert.throws(fn, 正则)：正则不匹配时它吞掉真错、报自定义消息，
+      // 现场会读成"根本没抛"，而实际是"抛了另一个错"。显式捕获并把真消息带进失败现场。
+      let thrown = null;
+      try { backupService.decryptBackupFile(tampered, password); }
+      catch (e) { thrown = e; }
+      assert.ok(thrown, '密文被改动却照样解开——那才是真的什么都没校验');
+    });
+
+    check('A4 签名层已彻底退出验证链（不得再有任何调用方）', () => {
+      const svc = fs.readFileSync(path.join(root, 'src', 'services', 'backup-service.ts'), 'utf-8');
+      assert.ok(!/backupTrustService/.test(svc), 'backup-service 仍在引用 backupTrustService');
+      assert.ok(!/manifestSignature/.test(svc.replace(/\/\*[\s\S]*?\*\//g, '')),
+        '备份头里仍保留 manifestSignature 字段——验证链没有真正收干净');
+    });
+
+    if (anchorExisted) fs.writeFileSync(anchorPath, 'restored-by-gate');
+
+    // ── B 段 · J73：三个文件必须一起保管，界面要说 ────────────────────────────
+    check('B1 服务层把三个文件一并返回给界面（界面才有东西可说）', () => {
+      assert.deepStrictEqual(
+        Object.keys(backupService.backupSetPaths('/tmp/x.cdbenc')).sort(),
+        ['archive', 'main', 'ml'],
+        '三文件命名没有收口成唯一入口',
+      );
+      assert.strictEqual(backupService.backupSetPaths('/tmp/x.cdbenc').ml, '/tmp/x.mlbak');
+      assert.strictEqual(backupService.backupSetPaths('/tmp/x.cdbenc').archive, '/tmp/x.archive.cdbenc');
+    });
+
+    const backupPage = fs.readFileSync(
+      path.join(root, 'src', 'renderer', 'pages', 'page-backup.js'), 'utf-8');
+
+    check('B2 创建成功那一屏必须同时给出三个文件与保管要求（不是只提一句 .mlbak）', () => {
+      const at = backupPage.indexOf('function _showBackupFilesNotice');
+      assert.ok(at > 0, '找不到创建成功后的三文件提示——扫描口径失效了');
+      const body = backupPage.slice(at, backupPage.indexOf('\nwindow.createBackup', at));
+      assert.ok(/mlbak/.test(body), '提示里没有区分出 ML 资产文件');
+      assert.ok(/archive\\?\.cdbenc/.test(body), '提示里没有区分出归档库文件');
+      assert.ok(/必须一起保管|缺一不可/.test(body), '提示没有说"必须一起保管"');
+      // 且它真的被创建成功分支调用——否则就是个死函数
+      assert.ok(/_showBackupFilesNotice\(/.test(backupPage.replace(/function _showBackupFilesNotice/, '')),
+        '三文件提示没有任何调用方');
+    });
+
+    check('B3 异地同步命令必须带走 .mlbak（原命令只写 *.cdbenc，照做会漏掉它）', () => {
+      const at = backupPage.indexOf('var patterns');
+      assert.ok(at > 0, '找不到冷备份命令的匹配模式');
+      const body = backupPage.slice(at, at + 600);
+      assert.ok(/\*\.mlbak/.test(body), '同步命令仍不会带走 .mlbak——照着配计划任务的人恢复时才发现缺文件');
+      assert.ok(/robocopy[^\n]*patterns/.test(body), 'robocopy 命令没有用统一的匹配模式');
+    });
+
+    // ── C 段 · J62：导出台账要闭环 ────────────────────────────────────────────
+    const { taskRepository } = require(path.join(root, 'dist', 'repositories', 'task-repository'));
+    const db = database.getDatabase();
+    check('C1 回包导入后：状态从 pending 变成 imported，且**行数不变**', () => {
+      db.prepare("INSERT INTO analysis_tasks (task_code, task_name, task_type, task_status, process_code, creator_name, target_summary) VALUES ('J62-T','J62 探针','current_optimization','draft','needle_coke','J62 门','J62 导出台账探针')").run();
+      const taskId = Number(db.prepare("SELECT id FROM analysis_tasks WHERE task_code='J62-T'").get().id);
+      const hash = sha256('j62-export-payload');
+      taskRepository.saveExportLog(taskId, '/tmp/j62-export.json', hash);
+
+      const before = db.prepare('SELECT COUNT(*) AS n FROM task_export_logs WHERE task_id=?').get(taskId).n;
+      const pending = db.prepare('SELECT import_status FROM task_export_logs WHERE task_id=?').get(taskId);
+      assert.strictEqual(pending.import_status, 'pending', '导出后起点就不是 pending，本条对照不成立');
+
+      const changed = taskRepository.markExportLogImported(taskId, hash);
+      assert.strictEqual(changed, 1, `应当更新 1 行，实际 ${changed}`);
+
+      const after = db.prepare('SELECT COUNT(*) AS n FROM task_export_logs WHERE task_id=?').get(taskId).n;
+      assert.strictEqual(after, before, `行数从 ${before} 变成 ${after}——回包认领必须是 UPDATE，不是再插一行`);
+      const row = db.prepare('SELECT import_status, imported_at FROM task_export_logs WHERE task_id=?').get(taskId);
+      assert.strictEqual(row.import_status, 'imported', '状态没有变成已导入');
+      assert.ok(row.imported_at, 'imported_at 没有落时刻');
+    });
+
+    check('C2 死层已清除：不得再有那个"插新行"的 saveImportLog', () => {
+      const repo = fs.readFileSync(path.join(root, 'src', 'repositories', 'task-repository.ts'), 'utf-8');
+      assert.ok(!/saveImportLog\s*\(/.test(repo.replace(/\/\*[\s\S]*?\*\//g, '')),
+        'saveImportLog 还在——它是 INSERT 且零调用方，留着下一个人还会用错');
+    });
+
+    check('C3 回包成功路径真的调用了它（否则台账仍停在 pending）', () => {
+      const ipc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'task.ts'), 'utf-8');
+      const at = ipc.indexOf("ipcMain.handle('task:receiveOfflineResult'");
+      assert.ok(at > 0, '找不到离线回包 handler');
+      const body = ipc.slice(at, ipc.indexOf('\n  });', at));
+      assert.ok(/markExportLogImported\(/.test(body), '回包成功后没有更新导出台账');
+      const commitAt = body.indexOf('db.transaction(');
+      assert.ok(commitAt > 0 && body.indexOf('markExportLogImported(') > commitAt,
+        '台账更新必须在同一个事务里——否则会出现"建议已入库、台账还写着 pending"');
+    });
+
+    // ── D 段 · J78：演示种子不得自称已验证 ────────────────────────────────────
+    check('D1 演示训练收据必须补齐验证字段，且如实标为未验证', () => {
+      const seed = fs.readFileSync(path.join(root, 'scripts', 'seed-current-development-demo.js'), 'utf-8');
+      const at = seed.indexOf('const metrics = {');
+      assert.ok(at > 0, '找不到演示训练收据');
+      const body = seed.slice(at, seed.indexOf('\n  };', at));
+      assert.ok(/validation_available/.test(body), '收据仍缺 validation_available（注册闸读它）');
+      assert.ok(/skill_score/.test(body), '收据仍缺 skill_score（J33 闸读它）');
+      assert.ok(/validation_available:\s*false/.test(body),
+        '演示收据自称已验证——SYNTHETIC_DEMO 冒充"已交叉验证"会在准入证据口径上重新开后门');
+    });
+
+    check('D2 演示种子不得把未验证的模型推进注册链', () => {
+      const seed = fs.readFileSync(path.join(root, 'scripts', 'seed-current-development-demo.js'), 'utf-8');
+      const at = seed.indexOf("let registry = db.prepare('SELECT * FROM ml_model_registry");
+      assert.ok(at > 0, '找不到注册链入口');
+      const body = seed.slice(at, at + 900);
+      assert.ok(!/if \(!registry\) registry = modelRegistryService\.registerCandidate/.test(body),
+        '种子仍会直接注册未验证的演示模型——注册闸会拒绝，脚本本身就会抛错');
+    });
+
+    // ── E 段 · J79：Electron 测试必须硬落退出码 ───────────────────────────────
+    // ⚠ 这一条把全仓库照出来了：**130 个** Electron 测试都用 app.quit() 收尾，
+    // 远超 J79 点名的那两个。一轮之内改不完，也不该为了绿把判据放宽到无效。
+    // 按既有增量门模式处置：**存量按基线冻结、只许降不许升**；
+    // J79 点名并已修的那两个单独钉死必须为 0。
+    const APP_QUIT_BASELINE = 130;
+    const quitOffenders = (() => {
+      const list = [];
+      for (const file of fs.readdirSync(path.join(root, 'test'))) {
+        if (!file.endsWith('.js')) continue;
+        const src = fs.readFileSync(path.join(root, 'test', file), 'utf-8');
+        if (!/require\(['"]electron['"]\)/.test(src)) continue;
+        const code = src.replace(/\/\*[\s\S]*?\*\//g, ' ')
+          .split(/\r?\n/).map(line => line.replace(/\/\/.*$/, '')).join('\n');
+        // ⚠ 只认**语句位置**的调用（行首或 `;{}` 之后）。不加这条限制的话，
+        // 本文件断言消息里的「app.quit()」字样会把本文件自己算成违规——
+        // 判据的主语从"代码怎么写的"滑成了"文本里提没提过"。第一版就是这么误判的。
+        if (/(^|[;{}\n])\s*app\.quit\(\)/m.test(code)) list.push(file);
+      }
+      return list;
+    })();
+
+    check('E1 J79 点名的两个测试必须硬落退出码（不得再用 app.quit()）', () => {
+      for (const file of ['v66-r55-model-acceptance.js', 'v67-j21-training-admission-entity.js']) {
+        assert.ok(!quitOffenders.includes(file), `${file} 仍用 app.quit() 收尾`);
+      }
+      const acceptance = fs.readFileSync(path.join(root, 'test', 'v66-r55-model-acceptance.js'), 'utf-8');
+      assert.ok(/app\.exit\(passed === 8 \? 0 : 1\)/.test(acceptance),
+        'model-acceptance 没有按成败落退出码');
+    });
+
+    check(`E1b 存量 app.quit() 只许降不许升（基线 ${APP_QUIT_BASELINE}）`, () => {
+      assert.ok(quitOffenders.length <= APP_QUIT_BASELINE,
+        `用 app.quit() 收尾的 Electron 测试从 ${APP_QUIT_BASELINE} 升到 ${quitOffenders.length}：`
+        + `新增 ${quitOffenders.length - APP_QUIT_BASELINE} 个。新测试一律用 app.exit(码)。`);
+    });
+
+    check('E2 计数型测试必须检查"是否所有用例都跑了"，不能只打印 N/M', () => {
+      const src = fs.readFileSync(path.join(root, 'test', 'v67-j21-training-admission-entity.js'), 'utf-8');
+      assert.ok(/passed !== 9/.test(src),
+        '只打印 N/9 而不检查 N，等于允许"少跑几项也算过"');
+      assert.ok(/process\.exitCode = 1/.test(src), '发现少跑用例时没有落非零退出码');
+    });
+
+    // ── F 段 · J80：解包入口只能有一份 ────────────────────────────────────────
+    check('F1 全仓库只有一份 gwUnwrap 实现', () => {
+      const hits = [];
+      const walk = (d) => {
+        for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+          const p = path.join(d, entry.name);
+          if (entry.isDirectory()) { walk(p); continue; }
+          if (!entry.name.endsWith('.js')) continue;
+          const src = fs.readFileSync(p, 'utf-8');
+          if (/function gwUnwrap\s*\(/.test(src)) hits.push(path.relative(root, p));
+        }
+      };
+      walk(path.join(root, 'src', 'renderer'));
+      assert.deepStrictEqual(hits, ['src\\renderer\\app.js'].map(x => x.split('\\').join(path.sep)),
+        `gwUnwrap 有多份定义：${hits.join(', ')}——后加载的会静默覆盖前者，且谁也看不出来`);
+    });
+
+    check('F2 唯一实现必须同时兑现两种既有契约（带 fallback / 不带 fallback）', () => {
+      const src = fs.readFileSync(path.join(root, 'src', 'renderer', 'app.js'), 'utf-8');
+      const at = src.indexOf('function gwUnwrap(result, fallback)');
+      assert.ok(at > 0, '找不到 gwUnwrap 实现');
+      const body = src.slice(at, src.indexOf('\n}', at));
+      // 用真实现跑一遍，不靠读代码判断
+      // eslint-disable-next-line no-new-func
+      const fn = new Function(`${src.slice(at, src.indexOf('\n}', at) + 2)}; return gwUnwrap;`)();
+      assert.deepStrictEqual(fn({ ok: false, errorMsg: 'x' }, []), [],
+        '带 fallback 时失败没有返回调用方给的降级值——.length / .map 会当场抛 TypeError');
+      assert.deepStrictEqual(fn({ ok: false }, {}), {}, '带 fallback（对象）时失败没有返回降级值');
+      assert.strictEqual(fn({ ok: false }), null, '不带 fallback 时失败必须回 null（既有 3 处调用点靠它）');
+      assert.strictEqual(fn({ ok: true }), true, '不带 fallback 且无 data 的成功必须回 true（老调用方靠它判成败）');
+      assert.strictEqual(fn({ ok: true, data: 7 }, []), 7, '成功时必须返回 data');
+      assert.ok(/arguments\.length/.test(body), '没有按实参个数区分两种契约，而是靠猜');
+    });
+
+    console.log(`[TC67-J71-J80-BACKUP-RESTORE] 通过 ${passed.length} 项`);
+    passed.forEach((n) => console.log(`  ✓ ${n}`));
+    if (failed.length) {
+      console.error(`[TC67-J71-J80-BACKUP-RESTORE] 失败 ${failed.length} 项`);
+      failed.forEach((m) => console.error(`  ✗ ${m}`));
+    }
+  } catch (e) {
+    console.error('[TC67-J71-J80-BACKUP-RESTORE] 异常：', (e && e.stack) || e);
+    failed.push('异常');
+  } finally {
+    try { require(path.join(root, 'dist', 'main', 'database')).closeDatabase(); } catch (e) { /* ignore */ }
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    app.exit(failed.length ? 1 : 0);
+  }
+});

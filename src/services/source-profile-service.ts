@@ -246,6 +246,10 @@ export interface SourceProfileView {
   applicable_scope: string | null;
   status: 'draft' | 'approved' | 'disabled';
   current_mapping_revision: number;
+  /** V6.7 J10：本次「派生新版本」从哪个版本继承了映射（非派生时缺省）。 */
+  carried_from_version?: number;
+  /** V6.7 J10：本次派生继承过来的映射条数（非派生时缺省）。 */
+  carried_mapping_count?: number;
   created_by_user_id: number;
   created_by_name: string;
   approved_by_user_id: number | null;
@@ -525,6 +529,8 @@ export class SourceProfileService {
       let profileId: string;
       let version: number;
       let revision = 1;
+      /** V6.7 J10：本次 saveDraft 是「从 approved 派生新版本」时，基线版本号；其余情形为 null。 */
+      let derivedFromVersion: number | null = null;
 
       if (!input.profile_id) {
         profileId = crypto.randomUUID();
@@ -559,6 +565,8 @@ export class SourceProfileService {
           'SELECT COALESCE(MAX(version),0) AS version FROM source_profiles WHERE profile_id=?',
         ).get(profileId) as { version: number };
         version = max.version + 1;
+        // V6.7 J10：记住派生基线，插入新版本行之后把它的映射整批继承过来（见下方 carry 调用）。
+        derivedFromVersion = input.base_version as number;
       }
 
       const profile = input.profile;
@@ -600,13 +608,30 @@ export class SourceProfileService {
         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'draft', 0, ?,?,?,?)`).run(...args);
       }
 
-      const saved = rowToView(this.requireRow(profileId, version));
+      // V6.7 J10：派生新版本必须把基线版本的映射一起带过来。
+      const carried = derivedFromVersion === null
+        ? null
+        : this.carryMappingsToDerivedVersion(profileId, derivedFromVersion, version, now);
+
+      const saved: SourceProfileView = {
+        ...rowToView(this.requireRow(profileId, version)),
+        // 派生时把继承结果一并返回：界面必须能当场说出「继承了几条」，
+        // 否则用户面对的还是「我改了个字段，映射还在吗」这个没人回答的问题。
+        ...(carried ? { carried_from_version: derivedFromVersion as number, carried_mapping_count: carried.mapping_count } : {}),
+      };
       this.auditSink.write({
         actionCode: 'SOURCE_PROFILE_DRAFT_SAVED',
         targetType: 'source_profile',
         targetId: `${profileId}@${version}`,
         actor,
-        detail: { profile_id: profileId, version, revision, process_code: profile.process_code },
+        detail: {
+          profile_id: profileId, version, revision, process_code: profile.process_code,
+          // J10：派生时把「继承了几条映射、从哪个版本、落在哪个 revision」记进审计。
+          // 不记的话，现场看到"映射还在"也无从判断它是继承来的还是有人重建了一遍。
+          derived_from_version: derivedFromVersion,
+          carried_mapping_count: carried ? carried.mapping_count : null,
+          carried_mapping_revision: carried ? carried.mapping_revision : null,
+        },
       });
       this.recordOperation(
         input.idempotency_key, 'SAVE_DRAFT', requestHash, actor,
@@ -1170,6 +1195,83 @@ export class SourceProfileService {
         assignment_status: row.assigned_profile_id ? 'ASSIGNED' as const : 'PENDING_ASSIGNMENT' as const,
       };
     });
+  }
+
+  /**
+   * V6.7 J10：**派生新版本时把当前 approved 版本的映射整批继承过来**。
+   *
+   * 缺陷本体：`source_profile_mappings` / `source_profile_mapping_revisions` 都按
+   * `(profile_id, profile_version, mapping_revision)` 建行，而派生出的新版本
+   * `current_mapping_revision` 初始为 **0**，`resolveExactMappings()` 在 `0` 时直接返回空。
+   * 于是**改来源档案的任何一个字段（哪怕只是补个文件名规则），该档案下全部已发布映射立即失效、
+   * 全部位号回到未映射，且过程中没有任何提示**——首客场景是 29 条逐条建起来的映射一次改档全作废。
+   *
+   * ⚠ **不得用「让用户重建一遍映射」当解法**：那是把绕过步骤交给用户。
+   * 档案字段（文件名规则、时区、表头行…）与位号映射是两件事，改前者不构成作废后者的理由。
+   *
+   * 继承什么、不继承什么：
+   *   · **继承**当前 revision 的映射行与该 revision 的登记行——它们是「这个档案当前认的映射」这件事实，
+   *     跨版本延续是对的；新行重新生成 `mapping_id`（主键）并改写 `profile_version`。
+   *   · **不继承** `source_mapping_revision_governance`（审批理由、影响范围哈希）。
+   *     那是「某人在某时刻批准了某次发布」的事件，复制它等于伪造一次从未发生的审批。
+   *     继承这件事本身由 `SOURCE_PROFILE_DRAFT_SAVED` 审计的 `carried_*` 字段留痕。
+   *
+   * 列集合从 `PRAGMA table_info` 现算，不硬编码：v75 给这张表加过 `authority_rank` /
+   * `substitution_order`，写死列名的复制会在加列那天悄悄漏掉新列。
+   *
+   * @returns 继承结果；基线没有任何已发布映射时返回 `null`（不是错误——新档案本来就没有映射）。
+   */
+  private carryMappingsToDerivedVersion(
+    profileId: string,
+    baseVersion: number,
+    newVersion: number,
+    now: string,
+  ): { mapping_revision: number; mapping_count: number } | null {
+    const base = this.database.prepare(
+      'SELECT current_mapping_revision FROM source_profiles WHERE profile_id=? AND version=?',
+    ).get(profileId, baseVersion) as { current_mapping_revision: number } | undefined;
+    const baseRevision = base ? Number(base.current_mapping_revision || 0) : 0;
+    if (baseRevision <= 0) return null;
+
+    const revisionRow = this.database.prepare(`SELECT snapshot_sha256, mapping_count,
+      approved_by_user_id, approved_by_name, approved_at
+      FROM source_profile_mapping_revisions
+      WHERE profile_id=? AND profile_version=? AND mapping_revision=?`)
+      .get(profileId, baseVersion, baseRevision) as {
+        snapshot_sha256: string; mapping_count: number;
+        approved_by_user_id: number; approved_by_name: string; approved_at: string;
+      } | undefined;
+    if (!revisionRow) return null;
+
+    // 先插 revision 登记行：mappings 的外键指向它，顺序反了会直接撞 FK。
+    this.database.prepare(`INSERT INTO source_profile_mapping_revisions
+      (profile_id, profile_version, mapping_revision, status, snapshot_sha256, mapping_count,
+       approved_by_user_id, approved_by_name, approved_at, created_at)
+      VALUES (?, ?, ?, 'approved', ?, ?, ?, ?, ?, ?)`).run(
+      profileId, newVersion, baseRevision, revisionRow.snapshot_sha256, revisionRow.mapping_count,
+      revisionRow.approved_by_user_id, revisionRow.approved_by_name, revisionRow.approved_at, now,
+    );
+
+    const columns = (this.database.prepare('PRAGMA table_info(source_profile_mappings)')
+      .all() as Array<{ name: string }>).map(column => column.name);
+    const carriedColumns = columns.filter(name => name !== 'mapping_id' && name !== 'profile_version');
+    const insert = this.database.prepare(
+      `INSERT INTO source_profile_mappings (mapping_id, profile_version, ${carriedColumns.join(', ')})
+       VALUES (?, ?, ${carriedColumns.map(() => '?').join(', ')})`,
+    );
+    const rows = this.database.prepare(
+      `SELECT ${carriedColumns.join(', ')} FROM source_profile_mappings
+       WHERE profile_id=? AND profile_version=? AND mapping_revision=?`,
+    ).all(profileId, baseVersion, baseRevision) as Array<Record<string, unknown>>;
+    for (const row of rows) {
+      insert.run(crypto.randomUUID(), newVersion, ...carriedColumns.map(name => row[name] as never));
+    }
+
+    this.database.prepare(
+      'UPDATE source_profiles SET current_mapping_revision=? WHERE profile_id=? AND version=?',
+    ).run(baseRevision, profileId, newVersion);
+
+    return { mapping_revision: baseRevision, mapping_count: rows.length };
   }
 
   private readMappings(profileId: string, version: number, revision: number): SourceMappingView[] {

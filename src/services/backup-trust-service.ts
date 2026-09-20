@@ -6,6 +6,23 @@ import { settingsRepository } from '../repositories/settings-repository';
 import { decryptLocalSecret, encryptLocalSecret } from './local-secret-protection';
 
 /**
+ * ⚠⚠ **已退役（V6.7 J71 / D2 = ④，2026-09-20）。本文件已无任何调用方，等待 `git rm`。** ⚠⚠
+ *
+ * 退役原因：这一层用**本机**生成的 Ed25519 锚给备份 manifest 签名、再用同一个本机锚验签。
+ * 锚（`backup-trust-anchor.v1.enc`）与解密它所需的 `Local State`（Chromium os_crypt 主密钥）
+ * 都在 userData 里，清数据卸载一起删掉 ⇒ **换机 / 重装这个唯一有意义的灾备场景下，
+ * 备份永远恢复不了**（阶段 8 二元对照钉死：只补锚仍报签名验证失败，补上 Local State 立刻过签）。
+ *
+ * 裁定按产品实际形态做减法：本产品**不分发、不外流**，拿到备份而没有软件也没有用处，
+ * 因此不需要「谁签发的」这一层。备份的机密性仍由 `aes-256-gcm` + 用户密码保证；
+ * 真正会出事的那一类（文件截断、拷贝不全、三个文件版本不配套）改由 manifest 的
+ * sha256 交叉校验拦住，见 `backup-service.ts` 的 `BackupTrustMetadata` 注释。
+ *
+ * **不要在新代码里引用本文件。** 需要"备份完整性"时用 manifest 的 sha256 绑定，
+ * 不要复活一套看起来像安全机制、实际不保证什么的东西。
+ *
+ * ── 以下为退役前的原始实现，仅供追溯 ──────────────────────────────────────
+ *
  * S2：本机备份发布者信任锚。
  *
  * 私钥只以本机受保护 envelope 形式落库，签名验证只接受本机锚定的发布者、

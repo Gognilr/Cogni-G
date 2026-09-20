@@ -30,6 +30,9 @@ export const APPLICATION_DATA_ENTRY_NAMES = new Set<string>([
   ARCHIVE_DB_FILE_NAME,
   'ml',
   SNAPSHOT_DIR_NAME,
+  // ⚠ `backup-trust-anchor.v1.enc` 已随备份签名层于 V6.7 J71 **整体退役**，新库不再产生它。
+  // 仍留在白名单里，是因为**旧目录可能有残留**：换数据目录时一并带走，
+  // 好过在旧位置留下一个没人管的孤儿文件。它已无任何读取方，搬过去也不会被用到。
   'backup-trust-anchor.v1.enc',
   'logs',
 ]);

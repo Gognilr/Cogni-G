@@ -19,11 +19,6 @@ import { settingsRepository } from '../repositories/settings-repository';
 import { AuditActionCode } from '../shared/enums';
 import { canonicalJson } from '../shared/contracts/canonical-hash';
 import { decryptLocalSecret, encryptLocalSecret } from './local-secret-protection';
-import {
-  backupTrustService,
-  BackupPublisherIdentity,
-  SignedBackupManifest,
-} from './backup-trust-service';
 import { getMlModelsDir as getMlModelsDirPath } from '../main/ml-paths';
 import { ReasonedError, classifyFailure } from '../main/ipc-failure-reason';
 
@@ -210,7 +205,8 @@ interface BackupManifest {
   manifestVersion: 2;
   backupId: string;
   formatVersion: 2;
-  publisher: BackupPublisherIdentity;
+  /** V6.7 J71：已退役字段。旧备份里还有，新备份不再写；读取方一律忽略。 */
+  publisher?: unknown;
   createdAt: string;
   appVersion: string;
   product: { id: 'cognig'; major: number; version: string };
@@ -228,15 +224,27 @@ interface BackupManifest {
   mlFiles: MlFileMeta[];
 }
 
+/**
+ * 备份头里的**完整性绑定**信息。
+ *
+ * V6.7 J71（D2 = ④ 去掉签名层）：这里原本还带着发布者身份与 Ed25519 签名
+ * （`publisherId` / `publisherKeyId` / `publisherFingerprint` / `manifestSignature`），
+ * 验签要用**本机**信任锚——而锚和它的解密主密钥（`Local State`）都在 userData 里、
+ * 清数据卸载一起删掉 ⇒ **换机/重装这个唯一有意义的灾备场景下，备份永远恢复不了**。
+ *
+ * 裁定按产品实际形态做减法：本产品不分发、不外流，拿到备份而没有软件也没有用处，
+ * 因此**不需要"谁签发的"这一层**。保留下来的是真正会出事的那一类：
+ * 文件截断、拷贝不全、三个文件版本不配套——由 `manifestHash` + manifest 里的
+ * 逐文件 sha256 交叉校验拦住；密文被改动则连 GCM 解密都过不去。
+ *
+ * ⚠ 旧备份（带 publisher/signature 字段）**照常能恢复**：那些字段现在只是被忽略，
+ * `manifestJson` 原样保存，hash 与 canonical 校验不受影响。
+ */
 interface BackupTrustMetadata {
   schema: 'cognig.backup.header-trust.v2';
   assetRole: BackupAssetRole;
   backupId: string;
   manifestHash: string;
-  publisherId: string;
-  publisherKeyId: string;
-  publisherFingerprint: string;
-  manifestSignature: string;
   manifestJson: string;
 }
 
@@ -265,9 +273,6 @@ interface BackupVerifyResult {
     assetRole: BackupAssetRole;
     backupId: string;
     manifestHash: string;
-    publisherId: string;
-    publisherKeyId: string;
-    publisherFingerprint: string;
   } | null;
   error: string | null;
 }
@@ -330,10 +335,11 @@ interface RestoreJournal {
   lastError?: string;
 }
 
-interface SignedManifestContext {
+interface ManifestContext {
   manifest: BackupManifest;
   manifestJson: string;
-  signed: SignedBackupManifest;
+  /** manifest 自身的 sha256，写进每个资产头做交叉绑定（三个文件必须来自同一次备份）。 */
+  manifestHash: string;
 }
 
 interface MlBackupContext {
@@ -451,7 +457,7 @@ export class BackupService {
     return Buffer.concat([length, manifestBuffer, ...files.map((file) => file.buffer)]);
   }
 
-  private createSignedManifest(
+  private createManifestContext(
     backupId: string,
     createdAt: string,
     main: DatabaseSnapshot,
@@ -459,8 +465,7 @@ export class BackupService {
     mlPayload: Buffer,
     mlFiles: MlFileSnapshot[],
     mlFileName: string,
-  ): SignedManifestContext {
-    const publisher = backupTrustService.getPublisherIdentity();
+  ): ManifestContext {
     const appVersion = getAppVersion();
     const maxSupported = Math.max(main.migrationVersion, archive.migrationVersion, 0);
     const manifest: BackupManifest = {
@@ -468,7 +473,6 @@ export class BackupService {
       manifestVersion: 2,
       backupId,
       formatVersion: 2,
-      publisher,
       createdAt,
       appVersion,
       product: { id: 'cognig', major: appMajor(appVersion), version: appVersion },
@@ -486,20 +490,15 @@ export class BackupService {
       mlFiles: mlFiles.map(({ relPath, size, sha256: digest, artifactType }) => ({ relPath, size, sha256: digest, artifactType })),
     };
     const manifestJson = canonicalJson(manifest);
-    const signed = backupTrustService.signManifest(sha256(manifestJson));
-    return { manifest, manifestJson, signed };
+    return { manifest, manifestJson, manifestHash: sha256(manifestJson) };
   }
 
-  private trustMetadata(role: BackupAssetRole, context: SignedManifestContext): BackupTrustMetadata {
+  private trustMetadata(role: BackupAssetRole, context: ManifestContext): BackupTrustMetadata {
     return {
       schema: 'cognig.backup.header-trust.v2',
       assetRole: role,
       backupId: context.manifest.backupId,
-      manifestHash: context.signed.manifestHash,
-      publisherId: context.signed.publisherId,
-      publisherKeyId: context.signed.keyId,
-      publisherFingerprint: context.signed.fingerprint,
-      manifestSignature: context.signed.signature,
+      manifestHash: context.manifestHash,
       manifestJson: context.manifestJson,
     };
   }
@@ -550,7 +549,23 @@ export class BackupService {
     }
   }
 
-  async createBackup(password: string, actorName: string): Promise<{ success: boolean; filePath?: string; error?: string }> {
+  /**
+   * V6.7 J73：一次备份产出的**三个文件**——它们必须一起保管，缺任何一个恢复都会被拒绝
+   * （产品对缺文件 fail-closed，这点是对的）。
+   *
+   * 命名规则此前在四处各写一遍（写入、轮转清理、恢复的归档分支、恢复的 ML 分支）。
+   * 收口成唯一入口：改名规则漂移会让"写的时候叫 A、恢复的时候找 B"，
+   * 而那类故障要到真的恢复时才暴露。
+   */
+  backupSetPaths(mainPath: string): { main: string; archive: string; ml: string } {
+    return {
+      main: mainPath,
+      archive: mainPath.replace(/\.cdbenc$/, '.archive.cdbenc'),
+      ml: `${mainPath.replace(/\.cdbenc$/, '')}.mlbak`,
+    };
+  }
+
+  async createBackup(password: string, actorName: string): Promise<{ success: boolean; filePath?: string; files?: string[]; error?: string }> {
     const passwordError = this.validatePasswordStrength(password);
     if (passwordError) return { success: false, error: passwordError };
     try {
@@ -568,14 +583,16 @@ export class BackupService {
       });
       if (result.canceled || !result.filePath) return { success: false, error: '用户取消了备份操作' };
       await this.writeEncryptedBackup(result.filePath, password, actorName);
-      return { success: true, filePath: result.filePath };
+      const set = this.backupSetPaths(result.filePath);
+      // J73：把三个文件一并告诉调用方——界面要能当场把"这三个必须一起保管"说给用户听。
+      return { success: true, filePath: result.filePath, files: [set.main, set.archive, set.ml] };
     } catch (err) {
       return { success: false, error: `备份失败: ${(err as Error).message}` };
     }
   }
 
   private async writeEncryptedBackup(targetFilePath: string, password: string, actorName: string): Promise<void> {
-    const archiveBackupPath = targetFilePath.replace(/\.cdbenc$/, '.archive.cdbenc');
+    const archiveBackupPath = this.backupSetPaths(targetFilePath).archive;
     const mlBackupPath = targetFilePath.replace(/\.cdbenc$/, '') + '.mlbak';
     const outputs = [targetFilePath, archiveBackupPath, mlBackupPath];
     if (outputs.some((file) => fs.existsSync(file))) throw new Error('目标备份三件套已有文件；已拒绝覆盖');
@@ -585,7 +602,7 @@ export class BackupService {
     const backupId = crypto.randomUUID();
     const createdAt = new Date().toISOString();
     const mlPayload = this.buildMlPayload(backupId, mlFiles);
-    const manifestContext = this.createSignedManifest(
+    const manifestContext = this.createManifestContext(
       backupId,
       createdAt,
       main,
@@ -619,8 +636,7 @@ export class BackupService {
           algorithm: ALGORITHM,
           pbkdf2_iterations: PBKDF2_ITERATIONS,
           archive_backup_file: path.basename(archiveBackupPath),
-          manifest_hash: manifestContext.signed.manifestHash,
-          publisher_id: manifestContext.signed.publisherId,
+          manifest_hash: manifestContext.manifestHash,
         }),
       });
     } catch (error) {
@@ -910,7 +926,7 @@ export class BackupService {
 
   private manifestFromHeader(header: BackupHeader, expectedRole?: BackupAssetRole): BackupManifest {
     const trust = header.trust;
-    if (!trust || trust.schema !== 'cognig.backup.header-trust.v2') throw new Error('备份缺少受支持的签名信任头');
+    if (!trust || trust.schema !== 'cognig.backup.header-trust.v2') throw new Error('备份文件缺少可识别的头部信息，可能不是本产品生成的备份或已损坏');
     if (expectedRole && trust.assetRole !== expectedRole) throw new Error(`备份资产角色不匹配: 预期 ${expectedRole}，实际 ${trust.assetRole}`);
     if (!/^[0-9a-f]{64}$/.test(trust.manifestHash)) throw new Error('备份 manifest hash 非法');
     if (sha256(trust.manifestJson) !== trust.manifestHash) throw new Error('备份 manifest hash 校验失败');
@@ -926,17 +942,12 @@ export class BackupService {
       || !parseSemver(manifest.appVersion)) {
       throw new Error('备份应用版本字段不一致或不是合法 semver');
     }
-    if (manifest.backupId !== trust.backupId || manifest.publisher?.publisherId !== trust.publisherId
-      || manifest.publisher?.keyId !== trust.publisherKeyId || manifest.publisher?.fingerprint !== trust.publisherFingerprint) {
-      throw new Error('备份 manifest 与信任头绑定不一致');
+    // V6.7 J71：只校验**完整性绑定**——这个资产头说的 backupId 必须就是 manifest 自己的。
+    // 原先这里还比对发布者身份并做 Ed25519 验签，而验签用的是**本机**信任锚 ⇒
+    // 换机/重装后必然失败。发布者那一层已随 D2=④ 整体退役（本产品不分发、不外流）。
+    if (manifest.backupId !== trust.backupId) {
+      throw new Error('备份 manifest 与资产头的备份编号不一致：这三个文件不是同一次备份产生的');
     }
-    if (!backupTrustService.verifyManifest({
-      publisherId: trust.publisherId,
-      keyId: trust.publisherKeyId,
-      fingerprint: trust.publisherFingerprint,
-      manifestHash: trust.manifestHash,
-      signature: trust.manifestSignature,
-    })) throw new Error('备份 manifest 签名验证失败');
     if (!manifest.assets?.main || !manifest.assets.archive || !manifest.assets.ml_assets || !Array.isArray(manifest.mlFiles)) {
       throw new Error('备份 manifest 资产清单不完整');
     }
@@ -1048,7 +1059,7 @@ export class BackupService {
   }
 
   private prepareMlAssets(stageDir: string, backupPath: string, password: string, expected: BackupManifest, mainHeader: BackupHeader): number {
-    const mlbakPath = backupPath.replace(/\.cdbenc$/, '') + '.mlbak';
+    const mlbakPath = this.backupSetPaths(backupPath).ml;
     if (!fs.existsSync(mlbakPath)) throw new Error('未找到对应的 ML 资产备份文件（.mlbak）；为避免部分恢复已拒绝执行');
     const ml = this.decryptBackupFile(mlbakPath, password);
     const mlManifest = this.manifestFromHeader(ml.header, 'ml_assets');
@@ -1169,7 +1180,7 @@ export class BackupService {
         this.validateStagedSqlite(mainStage, '主库 quarantine', manifest.migration.mainVersion, ['app_settings', 'users']);
         assets.main.prepared = true; assets.main.phase = 'QUARANTINED';
 
-        const archiveBackupPath = backupPath.replace(/\.cdbenc$/, '.archive.cdbenc');
+        const archiveBackupPath = this.backupSetPaths(backupPath).archive;
         if (!fs.existsSync(archiveBackupPath)) throw new Error('未找到对应的归档库备份文件；为避免部分恢复已拒绝执行');
         const archive = this.decryptBackupFile(archiveBackupPath, password);
         if (archive.header.trust.assetRole !== 'archive' || archive.manifest.backupId !== manifest.backupId || canonicalJson(archive.manifest) !== canonicalJson(manifest)) {
@@ -1336,7 +1347,7 @@ export class BackupService {
     const backupId = crypto.randomUUID();
     const payload = this.buildMlPayload(backupId, files);
     const emptyDb: DatabaseSnapshot = { fileName: 'detached', size: 1, checksum: sha256(Buffer.from('d')), buffer: Buffer.from('d'), migrationVersion: 0 };
-    const contextManifest = this.createSignedManifest(backupId, new Date().toISOString(), emptyDb, emptyDb, payload, files, path.basename(mlbakPath));
+    const contextManifest = this.createManifestContext(backupId, new Date().toISOString(), emptyDb, emptyDb, payload, files, path.basename(mlbakPath));
     this.writeEncryptedPayload(mlbakPath, password, { fileName: 'ml-assets-bundle', size: payload.length, checksum: sha256(payload), buffer: payload }, 'ml_assets', this.trustMetadata('ml_assets', contextManifest));
   }
 
@@ -1372,9 +1383,6 @@ export class BackupService {
           assetRole: header.trust.assetRole,
           backupId: header.trust.backupId,
           manifestHash: header.trust.manifestHash,
-          publisherId: header.trust.publisherId,
-          publisherKeyId: header.trust.publisherKeyId,
-          publisherFingerprint: header.trust.publisherFingerprint,
         },
         error: null,
       };
