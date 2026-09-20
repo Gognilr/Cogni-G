@@ -239,7 +239,7 @@ window.settingsRunHealthCheck = async function() {
     var tabEl = document.getElementById('settingsTabContent');
     if (tabEl && currentSettingsTab === 'health') renderHealthTab(tabEl);
   } catch(e) {
-    showToast(t('体检失败: ') + (e.message || ''), 'error');
+    showToast(t('体检失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -254,7 +254,7 @@ window.settingsFixHealthItem = async function(id, btn) {
     if (ok) window.settingsRunHealthCheck();
     else if (btn) { btn.disabled = false; btn.textContent = btn.getAttribute('data-label') || t('修复'); }
   } catch(e) {
-    showToast(t('修复失败: ') + (e.message || ''), 'error');
+    showToast(t('修复失败: ') + gwApiErr(e, t('未知错误')), 'error');
     if (btn) { btn.disabled = false; }
   }
 };
@@ -339,7 +339,7 @@ window.sandboxEnter = async function(clone) {
       var r = await window.api.sandbox.enter({ cloneProduction: clone });
       if (r && r.ok) { showToast(t('正在重启进入沙箱模式…'), 'info'); }
       else { showToast(t('进入沙箱失败：') + gwApiErr(r, t('未知')), 'error'); }
-    } catch (e) { showToast(t('进入沙箱失败：') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('进入沙箱失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -358,7 +358,7 @@ window.sandboxExit = async function() {
         var r = await window.api.sandbox.exit({ wipeSandbox: wipe }, token);
         if (r && r.ok) { showToast(t('正在重启回到生产模式…'), 'info'); }
         else { showToast(t('退出沙箱失败：') + gwApiErr(r, t('未知')), 'error'); }
-      } catch (e) { showToast(t('退出沙箱失败：') + (e.message || ''), 'error'); }
+      } catch (e) { showToast(t('退出沙箱失败：') + gwApiErr(e, t('未知错误')), 'error'); }
     });
 };
 
@@ -776,7 +776,7 @@ window.saveModelConfig = async function() {
     closeModal();
     showToast(t('保存成功'), 'success');
     renderModelConfigsTab();
-  } catch (e) { showToast(t('保存失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('保存失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.deleteModelConfig = function(id, name) {
@@ -785,7 +785,7 @@ window.deleteModelConfig = function(id, name) {
       await window.api.model.deleteConfig(id);
       showToast(t('删除成功'), 'success');
       renderModelConfigsTab();
-    } catch (e) { showToast(t('删除失败: ') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   }, true);
 };
 
@@ -920,7 +920,7 @@ window.dataDirBrowse = async function () {
     _dataDirPending = r.data.dir;
     var inp = document.getElementById('dataDirTargetInput');
     if (inp) inp.value = _dataDirPending;
-  } catch (e) { showToast(t('选择目录失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('选择目录失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.dataDirChange = async function () {
@@ -1143,7 +1143,7 @@ window._saveRoutingConfig = async function(patch, quietSuccess) {
     if (!quietSuccess) showToast(t('已保存'), 'success');
     return true;
   } catch (e) {
-    showToast(t('保存失败: ') + (e.message || t('未知错误')), 'error');
+    showToast(t('保存失败: ') + gwApiErr(e, t('未知错误')), 'error');
     return false;
   }
 };
@@ -1160,7 +1160,7 @@ window._setRoutingMode = async function(mode) {
     }
     showToast(t('路由策略已切换为：') + t({ cloud_only:'纯云端', local_only:'纯本地', hybrid:'混合' }[mode]), 'success');
     _renderAiRoutingCard(); // 刷新卡片
-  } catch (e) { showToast(t('切换失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('切换失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ── S6：外发人工审批闸——跨任务待批队列 + 批准/拒绝旅程 ─────────────────────────
@@ -1228,7 +1228,7 @@ window._approveOutboundPending = function(approvalUuid) {
       if (!result || !result.ok) { showToast(t('批准失败: ') + gwApiErr(result, t('未知错误')), 'error'); return; }
       showToast(t('已批准，正在发往云端模型'), 'success');
       _renderOutboundPendingQueue();
-    } catch (e) { showToast(t('批准失败: ') + (e.message || t('未知错误')), 'error'); }
+    } catch (e) { showToast(t('批准失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   }, false);
 };
 
@@ -1239,7 +1239,7 @@ window._rejectOutboundPending = function(approvalUuid) {
       if (!result || !result.ok) { showToast(t('拒绝失败: ') + gwApiErr(result, t('未知错误')), 'error'); return; }
       showToast(t('已拒绝，本次外发将被终止'), 'success');
       _renderOutboundPendingQueue();
-    } catch (e) { showToast(t('拒绝失败: ') + (e.message || t('未知错误')), 'error'); }
+    } catch (e) { showToast(t('拒绝失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -1367,7 +1367,7 @@ window.settingsSavePythonPath = async function() {
     input.classList.remove('setting-modified');
     showToast(t('Python 路径已保存') + (p ? ': ' + p : t('（已清空，使用系统默认）')), 'success');
   } catch (e) {
-    showToast(t('保存失败: ') + (e.message || ''), 'error');
+    showToast(t('保存失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 

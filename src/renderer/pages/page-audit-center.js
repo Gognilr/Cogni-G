@@ -1118,7 +1118,7 @@ window.toggleDesenRuleEnabled = async function(ruleId, currentEnabled) {
     cache.forEach(function(r) { if (r.id === ruleId) r.enabled = newEnabled; });
     window._renderDesenRulesTable(false);
     showToast(newEnabled ? t('规则已启用') : t('规则已禁用'), 'success');
-  } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // 问题#14①：删除脱敏规则（需 Capability Token 二次确认）
@@ -1133,7 +1133,7 @@ window.deleteDesenRule = async function(ruleId, ruleLabel) {
       window._desenRulesCache = cache;
       window._renderDesenRulesTable(false);
       showToast(t('已删除脱敏规则：') + ruleLabel, 'success');
-    } catch (e) { showToast(t('删除失败：') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('删除失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -1294,7 +1294,7 @@ window.showExternalAuditDetail = async function(auditId) {
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin:8px 0 4px">' + t('响应预览') + '</div>' +
     '<pre style="background:var(--bg-tertiary);padding:8px;border-radius:4px;font-size:calc(11px * var(--font-scale));overflow:auto;max-height:120px">' + escapeHtml(a.response_payload_preview || t('(无)')) + '</pre>';
     showModal(t('外发调用详情 #') + auditId, body, '<button class="btn btn-outline" ' + gwAction('audit.closeModal') + '>' + t('关闭') + '</button>');
-  } catch(e) { showToast(t('加载失败: ') + (e.message||''), 'error'); }
+  } catch(e) { showToast(t('加载失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // H2：审计日志哈希链完整性校验
@@ -1320,7 +1320,7 @@ window.auditVerifyChain = async function() {
   } catch(e) {
     var btn2 = document.querySelector('[data-action="audit.verifyChain"]');
     if (btn2) { btn2.disabled = false; btn2.innerHTML = icon('link', { size: 14 }) + ' ' + t('完整性校验'); }
-    showToast(t('校验失败: ') + (e.message || ''), 'error');
+    showToast(t('校验失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -1435,7 +1435,7 @@ window.saveDpBudgetLimit = async function() {
     await window.api.audit.setDpBudgetLimit(val);
     showToast(t('预算上限已保存：') + val + t(' 次/日'), 'success');
     _loadDpBudgetPanel();
-  } catch (e) { showToast(t('保存失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('保存失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.resetDpBudgetToday = function() {
@@ -1444,7 +1444,7 @@ window.resetDpBudgetToday = function() {
       await window.api.audit.resetDpBudgetToday();
       showToast(t('今日计数已重置'), 'success');
       _loadDpBudgetPanel();
-    } catch (e) { showToast(t('重置失败: ') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('重置失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -1619,14 +1619,14 @@ window.activateStrategyTemplate = async function(templateId) {
     await window.api.audit.activateTemplateForTaskType('global', templateId, currentOperatorName);
     showToast(t('策略模板已激活（全局兜底）'), 'success');
     renderAuditCenter();
-  } catch (e) { showToast(t('激活失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('激活失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 window.deactivateStrategyTemplate = async function() {
   try {
     await window.api.audit.deactivateTemplateForTaskType('global', currentOperatorName);
     showToast(t('全局兜底策略已取消'), 'info');
     renderAuditCenter();
-  } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // F6：从激活槽位打开选择模态框（从任务类型槽位点击）
@@ -1663,7 +1663,7 @@ window._doActivateForType = async function(taskType) {
     closeModal();
     showToast(t('激活成功'), 'success');
     renderAuditCenter();
-  } catch(e) { showToast(t('激活失败: ') + (e.message || ''), 'error'); }
+  } catch(e) { showToast(t('激活失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // F6：从模板卡片按钮打开（允许同时选择多个任务类型）
@@ -1702,7 +1702,7 @@ window._doActivateMultiTypes = async function(templateId) {
     closeModal();
     showToast(t('已激活给 ') + selected.length + t(' 个任务类型'), 'success');
     renderAuditCenter();
-  } catch(e) { showToast(t('激活失败: ') + (e.message || ''), 'error'); }
+  } catch(e) { showToast(t('激活失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.deactivateForTaskType = function(taskType) {
@@ -1712,7 +1712,7 @@ window.deactivateForTaskType = function(taskType) {
       await window.api.audit.deactivateTemplateForTaskType(taskType, currentOperatorName);
       showToast(t('已停用'), 'info');
       renderAuditCenter();
-    } catch(e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+    } catch(e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 window.toggleStrategyTemplateDetail = function(detailId) {
@@ -1843,7 +1843,7 @@ window.saveEditDesenRule = async function(ruleId) {
     data.target_field_code = ''; data.target_field_category = ''; data.match_standard_type = null; data.match_sensitivity_level = null;
   }
   try { await window.api.audit.updateDesensitizationRule(ruleId, data); closeModal(); showToast(t('脱敏规则保存成功'), 'success'); renderAuditCenter(); }
-  catch (e) { showToast(t('保存失败: ') + (e.message || ''), 'error'); }
+  catch (e) { showToast(t('保存失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 window.showCreateDesenRuleModal = function() {
   var sftOpts = _auditSftOptions.map(function(o){ return '<option value="'+escapeHtml(o.value)+'">'+escapeHtml(o.label)+'</option>'; }).join('');
@@ -1917,7 +1917,7 @@ window.createDesenRule = async function() {
     data.target_field_code = ''; data.target_field_category = '';
   }
   try { await window.api.audit.createDesensitizationRule(data); closeModal(); showToast(t('脱敏规则创建成功'), 'success'); renderAuditCenter(); }
-  catch (e) { showToast(t('创建失败: ') + (e.message || ''), 'error'); }
+  catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 window.showCreateStrategyTemplateModal = async function() {
   // 问题#14③：加载已有模板（编码自动生成）+ 已有脱敏规则（关联规则改多选）
@@ -1957,7 +1957,7 @@ window.createStrategyTemplate = async function() {
   var data = { template_code:code, template_name:name, scenario_type:document.getElementById('stScenario').value,
     description:document.getElementById('stDesc').value.trim()||'', rule_ids:ruleIds, enabled:true };
   try { await window.api.audit.createStrategyTemplate(data); closeModal(); showToast(t('策略模板创建成功'), 'success'); renderAuditCenter(); }
-  catch (e) { showToast(t('创建失败: ') + (e.message || ''), 'error'); }
+  catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ── Phase 8 Stage 3 · 反哺语料库 Tab ──────────────────────────────────────────
@@ -2174,7 +2174,7 @@ window._saveCorpusQualityWeights = async function() {
     window.clearCapabilityTokenCache('settings.control.admin');
     if (!result || result.ok === false) throw new Error(result && result.errorMsg || t('保存失败'));
     showToast(t('质量评分权重已保存'), 'success');
-  } catch (e) { window.clearCapabilityTokenCache('settings.control.admin'); showToast(t('保存失败：') + (e.message || ''), 'error'); }
+  } catch (e) { window.clearCapabilityTokenCache('settings.control.admin'); showToast(t('保存失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window._recalcCorpusQualityScores = async function() {
@@ -2182,7 +2182,7 @@ window._recalcCorpusQualityScores = async function() {
     var r = await window.api.corpus.recalcQualityScores(); var data = r && r.data ? r.data : r;
     if (!r || r.ok === false) { showToast(t('重算失败：') + gwApiErr(r, t('未知错误')), 'error'); return; }
     showToast(t('已重算 ') + (data.count || 0) + t(' 条语料评分'), 'success'); _loadCorpusStats();
-  } catch (e) { showToast(t('重算失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('重算失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window._showCorpusExportModal = function(kind) {
@@ -2213,7 +2213,7 @@ async function _validateCorpusEntry(corpusUuid) {
     } else {
       showToast(t('标记失败'), 'error');
     }
-  } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 }
 
 // F3：语料详情 Modal（按用途显示不同区块）
@@ -2340,7 +2340,7 @@ window._setCorpusPreference = async function(corpusUuid, label) {
     closeModal();
     _loadCorpusStats();
   } catch (e) {
-    showToast(t('标注失败：') + (e.message || ''), 'error');
+    showToast(t('标注失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -2354,9 +2354,9 @@ async function _exportCorpusSFT(minScore) {
     if (r && (r.ok || r.data)) {
       showToast(t('已导出到 ') + (d && d.path ? d.path : '') + '（' + ((d && d.count) || 0) + t(' 条') + '）', 'success');
     } else {
-      showToast(t('导出失败：') + ((r && r.error) || ''), 'warning');
+      showToast(t('导出失败：') + gwApiErr(r, t('未知错误')), 'warning');
     }
-  } catch (e) { showToast(t('导出失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('导出失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 }
 
 async function _exportCorpusDPO(minScore) {
@@ -2368,9 +2368,9 @@ async function _exportCorpusDPO(minScore) {
     if (r && (r.ok || r.data)) {
       showToast(t('已导出到 ') + (d && d.path ? d.path : '') + '（' + ((d && d.count) || 0) + t(' 对') + '）', 'success');
     } else {
-      showToast(t('导出失败：') + ((r && r.error) || ''), 'warning');
+      showToast(t('导出失败：') + gwApiErr(r, t('未知错误')), 'warning');
     }
-  } catch (e) { showToast(t('导出失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('导出失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 }
 
 // ── Q1：本地知识库文档管理 ─────────────────────────────────────────────────────
@@ -2495,7 +2495,7 @@ window.saveKnowledgeDoc = async function() {
   try {
     await window.api.knowledge.addDoc({ doc_type:docType, title:title, content_full:content, related_device_codes: devices, doc_class:docClass, citation_label:citationLabel });
     closeModal(); showToast(t('文档已加入本地知识库'),'success'); _loadKnowledgeDocs();
-  } catch(e){showToast(t('保存失败: ')+(e.message||''),'error');}
+  } catch(e){showToast(t('保存失败: ')+gwApiErr(e, t('未知错误')),'error');}
 };
 
 window.deleteKnowledgeDoc = async function(docUuid) {
@@ -2503,7 +2503,7 @@ window.deleteKnowledgeDoc = async function(docUuid) {
     try {
       await window.api.knowledge.deleteDoc(docUuid, currentOperatorName||window.t('操作员'));
       showToast(t('文档已删除'),'success'); _loadKnowledgeDocs();
-    } catch(e){showToast(t('删除失败: ')+(e.message||''),'error');}
+    } catch(e){showToast(t('删除失败: ')+gwApiErr(e, t('未知错误')),'error');}
   });
 };
 

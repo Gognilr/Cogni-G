@@ -433,7 +433,7 @@ window.createRule = async function() {
     closeModal();
     showToast(t('规则创建成功'), 'success');
     renderRulesCenter();
-  } catch (e) { showToast(t('创建失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.viewRuleDetail = async function(ruleId) {
@@ -540,7 +540,7 @@ window.saveEditRule = async function(ruleId) {
     closeModal();
     showToast(t('规则保存成功'), 'success');
     renderRulesCenter();
-  } catch (e) { showToast(t('保存失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('保存失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.toggleRuleEnabled = async function(ruleId, currentEnabled) {
@@ -550,7 +550,7 @@ window.toggleRuleEnabled = async function(ruleId, currentEnabled) {
     var res = await window.api.rule.updateConstraintRule(ruleId, { enabled: !currentEnabled }, token);
     if (_rulesWriteFailed(res, t('操作失败: '))) return;
     renderRulesCenter();
-  } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // 问题#9：删除约束规则（需 Capability Token 二次确认）
@@ -563,7 +563,7 @@ window.deleteConstraintRule = async function(ruleId, ruleCode) {
       if (res && res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
       showToast(t('已删除规则：') + ruleCode, 'success');
       renderRulesCenter();
-    } catch (e) { showToast(t('删除失败：') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('删除失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -577,7 +577,7 @@ window.confirmDraftRule = async function(ruleId) {
       if (res && res.ok === false) { showToast(t('确认失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
       showToast(t('草稿规则已确认启用'), 'success');
       renderRulesCenter();
-    } catch (e) { showToast(t('确认失败：') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('确认失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -595,7 +595,7 @@ window.ignoreDraftRule = async function(ruleId) {
       if (res && res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
       showToast(t('已忽略该草稿规则'), 'success');
       renderRulesCenter();
-    } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('操作失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -605,9 +605,9 @@ window.exportConstraintRules = async function() {
     if (result && result.ok) {
       showToast(t('已导出 {count} 条规则到 {path}', { count: result.count, path: result.filePath }), 'success');
     } else if (result && !result.canceled) {
-      showToast(t('导出失败: ') + (result.error || t('未知错误')), 'error');
+      showToast(t('导出失败: ') + gwApiErr(result, t('未知错误')), 'error');
     }
-  } catch (e) { showToast(t('导出失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('导出失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.importConstraintRules = async function() {
@@ -651,7 +651,7 @@ window.importConstraintRules = async function() {
       '</div>',
       '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('取消') + '</button>' +
       '<button class="btn btn-primary" ' + gwAction('rules.confirmImport') + '>' + t('确认导入') + '</button>');
-  } catch (e) { showToast(t('导入失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('导入失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.confirmConstraintRulesImport = async function() {
@@ -674,7 +674,7 @@ window.confirmConstraintRulesImport = async function() {
     _rulesPage = 1;
     renderRulesCenter();
   } catch (e) {
-    showToast(t('导入失败: ') + (e.message || ''), 'error');
+    showToast(t('导入失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -811,7 +811,7 @@ window.toggleExpressionRuleEnabled = async function(ruleId, currentEnabled) {
     var res = await window.api.rule.saveExpressionRule({ id: rule.id, name: rule.name, process_code: rule.process_code, expr: rule.expr, severity: rule.severity, enabled: !currentEnabled }, toggleToken);
     if (res && res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     renderRulesCenter();
-  } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('操作失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // 表达式约束删除（需 Capability Token 二次确认，对齐 deleteConstraintRule）
@@ -824,7 +824,7 @@ window.deleteExpressionRule = async function(ruleId, ruleName) {
       if (res && res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
       showToast(t('已删除表达式约束：') + ruleName, 'success');
       renderRulesCenter();
-    } catch (e) { showToast(t('删除失败：') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('删除失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -1209,7 +1209,7 @@ window.saveExpressionRuleFromEditor = async function(ruleId) {
     closeModal();
     showToast(t('表达式约束已保存'), 'success');
     renderRulesCenter();
-  } catch (e) { showToast(t('保存失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('保存失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ── 编辑期反解析：AST → 条件行模型（仅支持本编辑器生成的形状：单一 and/or 链 + 比较行 + 单层算术）──
@@ -1470,7 +1470,7 @@ window.toggleIndustrialLimitByIdx = async function(idx) {
     if (res && res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast((next ? t('已启用：') : t('已禁用：')) + row.param_code, 'success');
     _loadIndustrialLimitsTable();
-  } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('操作失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.editIndustrialLimit = function(paramCode, paramName, minVal, maxVal, unit) {
@@ -1582,7 +1582,7 @@ window.deleteIndustrialLimit = function(paramCode) {
       }
       showToast(t('已删除：') + paramCode, 'success');
       _loadIndustrialLimitsTable();
-    } catch (e) { showToast(t('删除失败：') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('删除失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   }, true);
 };
 

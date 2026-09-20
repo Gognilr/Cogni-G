@@ -577,7 +577,7 @@ window.createTask = async function() {
       currentEditTaskId = batchCreated.data.task_id;
       switchPage('page-task-data-editor');
     } catch (e) {
-      showToast(t('从生产批次创建任务失败') + ': ' + (e.message || ''), 'error');
+      showToast(t('从生产批次创建任务失败') + ': ' + gwApiErr(e, t('未知错误')), 'error');
     }
     return;
   }
@@ -870,7 +870,7 @@ window.viewTaskDetail = async function(taskId) {
 
     showModal(window.t('任务详情 - ') + escapeHtml(t.task_name), body, footerBtns);
   } catch (e) {
-    showToast(window.t('获取任务详情失败: ') + (e.message || ''), 'error');
+    showToast(window.t('获取任务详情失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -889,7 +889,7 @@ window.exportAuditPdf = async function(taskId) {
       hideProgress();
     } else {
       hideProgress();
-      showToast(t('导出失败：') + (result && result.error ? result.error : t('未知错误')), 'error');
+      showToast(t('导出失败：') + gwApiErr(result, t('未知错误')), 'error');
     }
   } catch (e) {
     hideProgress();
@@ -969,7 +969,7 @@ window._doSoftArchive = async function(taskId) {
         renderTaskCenter();
       }
     } else {
-      showToast(t('移入回收站失败：') + (r && r.error ? r.error : t('未知错误')), 'error');
+      showToast(t('移入回收站失败：') + gwApiErr(r, t('未知错误')), 'error');
     }
   } catch (e) {
     showToast(t('移入回收站失败：') + gwApiErr(e, t('未知错误')), 'error');
@@ -1118,7 +1118,7 @@ window.restoreArchivedTask = async function(taskId, taskCode) {
         renderTaskCenter();
       }
     } else {
-      showToast(t('恢复失败：') + (r && r.error ? r.error : t('未知错误')), 'error');
+      showToast(t('恢复失败：') + gwApiErr(r, t('未知错误')), 'error');
     }
   } catch (e) {
     showToast(t('恢复失败：') + gwApiErr(e, t('未知错误')), 'error');
@@ -1221,7 +1221,7 @@ window.callModel = async function(taskId, providerIds) {
   try {
     var res = await window.api.model.enqueue(taskId, currentOperatorName, capToken, isMulti ? providerIds : undefined);
     if (!res || !res.success) {
-      showToast((res && res.error ? res.error : t('加入队列失败')), 'warning');
+      showToast(gwApiErr(res, t('加入队列失败')), 'warning');
       return;
     }
     // 立即将任务状态推进到 calling_model，避免 renderTaskCenter() 刷新时仍显示
@@ -2120,7 +2120,7 @@ window.submitOfflineResult = async function(taskId) {
       );
       renderTaskCenter();
     } else {
-      showToast(t('导入失败：') + (res && res.error ? res.error : t('格式错误')), 'error');
+      showToast(t('导入失败：') + gwApiErr(res, t('格式错误')), 'error');
       if (btn) { btn.disabled = false; btn.textContent = t('导入结果'); }
     }
   } catch (e) {
@@ -2253,7 +2253,7 @@ window.exportReportPdf = async function(taskCode) {
     } else if (res && res.canceled) {
       showToast(t('已取消导出'), 'info');
     } else if (res && !res.canceled) {
-      showToast(t('PDF 导出失败：') + (res.error || ''), 'error');
+      showToast(t('PDF 导出失败：') + gwApiErr(res, t('未知错误')), 'error');
     }
   } catch (e) { showToast(t('PDF 导出失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   finally {
@@ -2281,7 +2281,7 @@ window.exportReportDoc = async function(taskCode) {
     } else if (res && res.canceled) {
       showToast(t('已取消导出'), 'info');
     } else if (res && !res.canceled) {
-      showToast(t('Word 导出失败：') + (res.error || ''), 'error');
+      showToast(t('Word 导出失败：') + gwApiErr(res, t('未知错误')), 'error');
     }
   } catch (e) { showToast(t('Word 导出失败：') + gwApiErr(e, t('未知错误')), 'error'); }
   finally {

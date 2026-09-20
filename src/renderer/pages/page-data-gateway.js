@@ -1070,7 +1070,7 @@ window.dgCheckMappingTemplate = async function() {
       '<span class="mono">' + escapeHtml(sig.slice(0, 12)) + '</span> ' +
       '<span style="color:var(--text-muted)">' + escapeHtml(t('可按模板补齐映射：{n} 项', { n: mapping.length })) + '</span>';
   } catch (e) {
-    showToast(e.message || t('模板检查失败'), 'error');
+    showToast(gwApiErr(e, t('模板检查失败')), 'error');
   }
 };
 
@@ -1096,7 +1096,7 @@ window.dgSaveMappingTemplate = async function() {
     showToast(t('映射模板已保存'), 'success');
     _dgLoadMappingTemplates();
   } catch (e) {
-    showToast(e.message || t('模板保存失败'), 'error');
+    showToast(gwApiErr(e, t('模板保存失败')), 'error');
   }
 };
 
@@ -2362,7 +2362,7 @@ window.dgPairPreview = async function () {
     _dgPairSel = null;                        // 勾选集重置 → 渲染时默认全选
     if (area) area.innerHTML = _dgPairResultHtml(_dgPairResult);
     _dgPairAfterRender();
-  } catch (e) { showToast(t('预览失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('预览失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.dgPairCommit = async function () {
@@ -2393,7 +2393,7 @@ window.dgPairCommit = async function () {
     }
     // 入池后刷新：已入池者下次预览归入「已配对(跳过)」，未入选者仍留在可配对队列
     await window.dgPairPreview();
-  } catch (e) { showToast(t('入池失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('入池失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2516,7 +2516,7 @@ window.labShowBatchDetail = async function(batchId, fileName) {
   try {
     r = await window.api.historian.getBatchDetail(batchId);
   } catch (e) {
-    showToast(t('加载失败：') + escapeHtml(e && e.message || ''), 'error'); return;
+    showToast(t('加载失败：') + escapeHtml(gwApiErr(e, t('未知错误'))), 'error'); return;
   }
   if (!r || !r.ok) { showToast(t('加载失败'), 'error'); return; }
   var d = r.data;

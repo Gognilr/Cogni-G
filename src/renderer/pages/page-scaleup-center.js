@@ -931,7 +931,7 @@ window.scaleupSaveFamilyTag = async function(runId) {
     showToast(t('族标签已更新'), 'success');
     scaleupRenderRunsBox(_scaleupProjectId);
     window.scaleupRenderFamilySummaryBox(_scaleupProjectId);
-  } catch (e) { showToast(t('保存失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('保存失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ── D1-UI / U7：项目族汇总小面板（消费 familySummary，按当前项目过滤）──────
@@ -1154,7 +1154,7 @@ window.scaleupExportFeasibilityReport = async function(runId, kind) {
       showToast(_scaleupErr(out, t('导出失败')), 'error');
     }
   } catch (e) {
-    showToast(t('导出失败：') + (e.message || ''), 'error');
+    showToast(t('导出失败：') + gwApiErr(e, t('未知错误')), 'error');
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = idleHtml; }
   }

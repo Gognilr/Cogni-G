@@ -548,7 +548,7 @@ window.createCaseFromTask = async function(taskId) {
     closeModal();
     showToast(t('案例复盘创建成功'), 'success');
     renderCaseReview();
-  } catch (e) { showToast(t('创建失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.viewCaseDetail = async function(caseId) {
@@ -662,7 +662,7 @@ window.markGolden = async function(caseId) {
     if (_caseKnowledgeWriteFailed(res, t('标记失败: '))) return;
     showToast(t('已标记为黄金案例'), 'success');
     renderCaseReview();
-  } catch (e) { showToast(t('标记失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('标记失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.cancelGolden = async function(caseId) {
@@ -674,7 +674,7 @@ window.cancelGolden = async function(caseId) {
       if (_caseKnowledgeWriteFailed(res, t('操作失败: '))) return;
       showToast(t('已取消黄金案例标记'), 'success');
       renderCaseReview();
-    } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -687,7 +687,7 @@ window.toggleCaseEnabled = async function(caseId, currentlyDisabled) {
     if (_caseKnowledgeWriteFailed(res, t('操作失败: '))) return;
     showToast(currentlyDisabled ? t('已启用') : t('已停用'), 'success');
     renderCaseReview();
-  } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // 4.2：删除案例复盘（带二次确认；案例为派生数据，删除不影响来源任务与已沉淀经验）
@@ -700,7 +700,7 @@ window.deleteCaseReview = function(caseId) {
       if (_caseKnowledgeWriteFailed(res, t('删除失败: '))) return;
       showToast(t('案例复盘已删除'), 'success');
       renderCaseReview();
-    } catch (e) { showToast(t('删除失败: ') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 

@@ -261,7 +261,7 @@ window.submitExpForm = async function() {
     closeDrawer();
     showToast(t('专家经验创建成功'), 'success');
     renderExperienceCenter();
-  } catch (e) { showToast(t('创建失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.createExperience = window.submitExpForm;
@@ -329,7 +329,7 @@ window.toggleExperienceEnabled = async function(expId, currentEnabled) {
     if (_experienceWriteFailed(res, t('操作失败: '))) return;
     showToast(newEnabled ? t('经验已启用') : t('经验已禁用'), 'success');
     renderExperienceCenter();
-  } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // #12: 删除专家经验（Capability Token 二次确认）
@@ -342,7 +342,7 @@ window.deleteExpertExperience = function(expId) {
       if (res && res.ok === false) { showToast(t('删除失败: ') + gwApiErr(res, t('未知错误')), 'error'); return; }
       showToast(t('专家经验已删除'), 'success');
       renderExperienceCenter();
-    } catch (e) { showToast(t('删除失败: ') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 

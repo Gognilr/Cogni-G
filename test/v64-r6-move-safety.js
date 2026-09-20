@@ -12,6 +12,8 @@ const os = require('os');
 const path = require('path');
 
 const root = path.resolve(__dirname, '..');
+// 纯 node 下 `require('electron')` 返回的是 exe 路径字符串，不是模块对象——用它区分宿主。
+const electronModule = require('electron');
 const layout = require(path.join(root, 'dist', 'main', 'user-data-layout'));
 const location = require(path.join(root, 'dist', 'main', 'data-location'));
 
@@ -300,4 +302,11 @@ check('TC64-MOVE-SAFETY-7：目标目录只剩一个孤儿 -wal 也必须判为�
 console.log(`TC64-MOVE-SAFETY：通过 ${passed.length}，失败 ${failed.length}`);
 for (const name of passed) console.log(`  PASS ${name}`);
 for (const name of failed) console.log(`  FAIL ${name}`);
-process.exitCode = failed.length ? 1 : 0;
+// ⚠ J79 第三种形态：本门 `require('dist/main/data-location')` 会**间接**把 electron 拉进来，
+//   因此它可以被放进 Electron 主进程跑。而在主进程里 `process.exitCode` 只是记下一个数字，
+//   `app` 把事件循环一直吊着，进程**不会退出**——调用方等到超时，而超时不等于失败，
+//   收据就此变成"没有收据"。硬落退出码，两条路径都要落。
+const electronApp = typeof electronModule === 'string' ? null : electronModule.app;
+const exitCode = failed.length ? 1 : 0;
+if (electronApp) electronApp.exit(exitCode);
+else process.exitCode = exitCode;

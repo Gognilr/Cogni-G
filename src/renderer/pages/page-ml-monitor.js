@@ -2087,7 +2087,7 @@ window.mlApplySchemaFromPicker = async function() {
   // P6-6：链式多目标开关
   var chainedTargets = !!((document.getElementById('mlChainedTargets') || {}).checked);
   var validation = _mlReadValidationConfig();
-  if (validation.error) { showToast(validation.error, 'warning'); if (btn) { btn.disabled = false; btn.innerHTML = icon('check',{size:14,color:'var(--success)'}) + ' ' + t('应用配置'); } return; }
+  if (validation.error) { showToast(gwApiErr(validation, t('未知错误')), 'warning'); if (btn) { btn.disabled = false; btn.innerHTML = icon('check',{size:14,color:'var(--success)'}) + ' ' + t('应用配置'); } return; }
   try {
     var res = await window.api.ml.setSchema(featureCols, labelCols, modelType, Object.keys(baselines).length ? baselines : undefined, chainedTargets, _mlCurrentProcessCode || undefined, validation);
     if (res && res.ok) {
@@ -2201,7 +2201,7 @@ window.mlViewVersionSnapshot = async function(versionId) {
   try {
     var res = await window.api.ml.getVersionSnapshot(versionId, _mlCurrentProcessCode || undefined);
     if (!res || !res.ok) {
-      showToast((res && res.error) || t('快照文件不存在（该版本可能在训练快照功能启用前完成训练）'), 'warning');
+      showToast(gwApiErr(res, t('快照文件不存在（该版本可能在训练快照功能启用前完成训练）')), 'warning');
       return;
     }
     var s = res.snapshot;
@@ -3698,7 +3698,7 @@ window.mlRebuildRagIndex = async function() {
       showToast(t('索引重建完成：{n} 条规则已嵌入', {n: data.count || 0}), 'success');
       mlLoadRagStatus();
     } else {
-      showToast(t('重建失败：') + ((data && data.error) || t('未知错误')), 'error');
+      showToast(t('重建失败：') + gwApiErr(data, t('未知错误')), 'error');
     }
   } catch (e) { showToast(t('重建失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
@@ -4296,10 +4296,10 @@ window._mlG2ClearBias = function() {
         showToast(t('EWMA 偏差状态已清零'), 'success');
         mlLoadPerformanceReport();
       } else {
-        showToast(t('清零失败：') + escapeHtml((r && r.error) || t('未知错误')), 'error');
+        showToast(t('清零失败：') + escapeHtml(gwApiErr(r, t('未知错误'))), 'error');
       }
     } catch (e) {
-      showToast(t('清零失败：') + escapeHtml(e.message || ''), 'error');
+      showToast(t('清零失败：') + escapeHtml(gwApiErr(e, t('未知错误'))), 'error');
     }
   });
 };
@@ -4683,7 +4683,7 @@ function _mlReceiptRow(row) {
 
 window.mlRegisterCandidate = async function(trainingRunEvidenceId) {
   var res = await window.api.modelRegistry.registerCandidate(parseInt(trainingRunEvidenceId, 10));
-  if (!res || !res.ok) { showToast((res && res.errorMsg) || t('注册候选模型失败'), 'error'); return; }
+  if (!res || !res.ok) { showToast(gwApiErr(res, t('注册候选模型失败')), 'error'); return; }
   showToast(t('训练收据已注册为候选模型'), 'success');
   mlRefreshModelGovernance();
 };
@@ -4861,7 +4861,7 @@ window.mlSubmitThresholds = async function(modelId, capability) {
     }));
   });
   if (!res) return;
-  if (!res.ok) { showToast(res.errorMsg || t('门槛冻结失败'), 'error'); return; }
+  if (!res.ok) { showToast(gwApiErr(res, t('门槛冻结失败')), 'error'); return; }
   closeModal(); showToast(t('门槛已冻结，可以发起资格评估'), 'success'); mlRefreshModelGovernance();
 };
 
@@ -4977,7 +4977,7 @@ window.mlSubmitPrediction = async function(modelId) {
     });
   });
   if (!res) return;
-  if (!res.ok) { showToast(res.errorMsg || t('登记预测失败'), 'error'); return; }
+  if (!res.ok) { showToast(gwApiErr(res, t('登记预测失败')), 'error'); return; }
   showToast(t('预测已登记'), 'success');
   window.mlPredictionLedger(modelId);
 };
@@ -4990,7 +4990,7 @@ window.mlFillActual = function(observationId) {
       return window.api.predictionObservation.recordActual({ id: String(observationId), actual_value: value, capabilityToken: token });
     });
     if (!res) return;
-    if (!res.ok) { showToast(res.errorMsg || t('回填实绩失败'), 'error'); return; }
+    if (!res.ok) { showToast(gwApiErr(res, t('回填实绩失败')), 'error'); return; }
     showToast(t('实绩已回填'), 'success');
     if (window._mlLedgerModelId) window.mlPredictionLedger(window._mlLedgerModelId);
   });
@@ -5015,21 +5015,21 @@ window.mlSubmitQualification = async function(modelId) {
     return window.api.modelQualification.assess(Object.assign({}, input, { modelId: parseInt(modelId, 10), capabilityToken: token }));
   });
   if (!res) return;
-  if (!res.ok) { showToast(res.errorMsg || t('资格评估失败'), 'error'); return; }
+  if (!res.ok) { showToast(gwApiErr(res, t('资格评估失败')), 'error'); return; }
   closeModal(); showToast(t('模型资格评估已记录'), 'success'); mlRefreshModelGovernance();
 };
 
 window.mlRegistryValidate = async function(modelId) {
   var res = await window.api.modelRegistry.validate(parseInt(modelId, 10));
-  if (!res || !res.ok) showToast((res && res.errorMsg) || t('技术验证状态更新失败'), 'error'); else { showToast(t('模型已进入技术验证完成状态'), 'success'); mlRefreshModelGovernance(); }
+  if (!res || !res.ok) showToast(gwApiErr(res, t('技术验证状态更新失败')), 'error'); else { showToast(t('模型已进入技术验证完成状态'), 'success'); mlRefreshModelGovernance(); }
 };
 window.mlRegistryApprove = function(modelId) { showPromptModal(t('请填写人工批准意见。资格门未通过时，批准不会使模型获得正式建议资格。'), t('批准意见'), async function(note) {
   if (!String(note || '').trim()) return; var res = await withCapability('model.registry.approve', t('人工批准模型进入发布候选，请二次验证'), function(token) { return window.api.modelRegistry.approve(parseInt(modelId, 10), note, token); });
-  if (res && res.ok) { showToast(t('模型已获人工批准'), 'success'); mlRefreshModelGovernance(); } else if (res) showToast(res.errorMsg || t('模型批准失败'), 'error');
+  if (res && res.ok) { showToast(t('模型已获人工批准'), 'success'); mlRefreshModelGovernance(); } else if (res) showToast(gwApiErr(res, t('模型批准失败')), 'error');
 }); };
 window.mlRegistryActivate = function(modelId) { showPromptModal(t('请填写激活说明。只有注册表已批准且资格为 Qualified 的模型才允许进入正式建议链。'), t('激活说明'), async function(note) {
   if (!String(note || '').trim()) return; var res = await withCapability('model.registry.activate', t('激活会替换当前工艺正式模型，请二次验证'), function(token) { return window.api.modelRegistry.activate(parseInt(modelId, 10), note, token); });
-  if (res && res.ok) { showToast(t('模型已激活'), 'success'); mlRefreshModelGovernance(); } else if (res) showToast(res.errorMsg || t('模型激活失败'), 'error');
+  if (res && res.ok) { showToast(t('模型已激活'), 'success'); mlRefreshModelGovernance(); } else if (res) showToast(gwApiErr(res, t('模型激活失败')), 'error');
 }); };
 
 function _mlCardNum(value) { return typeof value === 'number' && isFinite(value) ? String(Math.round(value * 10000) / 10000) : '—'; }
@@ -5044,7 +5044,7 @@ function _mlWilliamsSvg(points, leverageThreshold, residualThreshold) {
 }
 window.mlShowModelCard = async function(modelId) {
   var result = await window.api.modelRegistry.generateCard(parseInt(modelId, 10));
-  if (!result || !result.ok) { showToast((result && result.errorMsg) || t('生成模型卡失败'), 'error'); return; }
+  if (!result || !result.ok) { showToast(gwApiErr(result, t('生成模型卡失败')), 'error'); return; }
   var card = result.data || {}; var payload;
   try { payload = JSON.parse(card.card_json || '{}'); } catch (_) { showToast(t('模型卡内容不可解析'), 'error'); return; }
   var evaluation = payload.model_card_evaluation || {}; var targets = evaluation.targets || {};
@@ -5170,7 +5170,7 @@ window.mlSubmitValidationRun = async function(modelId, processCode) {
     });
   });
   if (!res) return;
-  if (!res.ok) { showToast(res.errorMsg || t('验证记录登记失败'), 'error'); return; }
+  if (!res.ok) { showToast(gwApiErr(res, t('验证记录登记失败')), 'error'); return; }
   closeModal(); showToast(t('验证记录已登记'), 'success'); mlRefreshModelGovernance();
 };
 
@@ -5181,7 +5181,7 @@ function _mlValTypeLabel(type) {
 
 window.mlListValidationRuns = async function(modelId) {
   var res = await window.api.modelValidation.list(parseInt(modelId, 10));
-  if (!res || !res.ok) { showToast((res && res.errorMsg) || t('读取验证记录失败'), 'error'); return; }
+  if (!res || !res.ok) { showToast(gwApiErr(res, t('读取验证记录失败')), 'error'); return; }
   var rows = Array.isArray(res.data) ? res.data : [];
   var body = rows.length ? ('<table class="gw-table" style="width:100%"><thead><tr><th>' + escapeHtml(t('类型')) + '</th><th>' + escapeHtml(t('数据集快照')) + '</th><th>' + escapeHtml(t('结论')) + '</th><th>' + escapeHtml(t('登记人')) + '</th><th>' + escapeHtml(t('登记时间')) + '</th></tr></thead><tbody>' +
     rows.map(function(r) {

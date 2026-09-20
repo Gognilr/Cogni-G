@@ -554,7 +554,7 @@ async function _startDecisionPipeline(taskId) {
     ui.state = result.data; ui.error = null;
   } catch (error) {
     ui.error = error && error.message ? error.message : t('主进程拒绝启动流水线');
-    showToast(t('流水线已安全阻断') + '：' + ui.error, 'error');
+    showToast(t('流水线已安全阻断') + '：' + gwApiErr(ui, t('未知错误')), 'error');
   } finally {
     ui.busy = false;
     await viewDecisionDetail(taskId);
@@ -575,7 +575,7 @@ async function _operateDecisionPipeline(taskId, operation) {
     ui.state = result.data;
   } catch (error) {
     ui.error = error && error.message ? error.message : t('流水线操作失败');
-    showToast(t('流水线已安全阻断') + '：' + ui.error, 'error');
+    showToast(t('流水线已安全阻断') + '：' + gwApiErr(ui, t('未知错误')), 'error');
   } finally {
     ui.busy = false;
     await viewDecisionDetail(taskId);
@@ -1317,7 +1317,7 @@ async function _doDecideRec(recId, decision, execVal, rejectionTagsJson) {
     showToast(t('决策已保存：') + (labels[decision] || decision), 'success');
     var taskId = window._currentDecisionTaskId;
     if (taskId) viewDecisionDetail(taskId);
-  } catch(e) { showToast(t('保存失败: ') + (e.message || ''), 'error'); }
+  } catch(e) { showToast(t('保存失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 }
 
 // ── 建议采纳/驳回决策 ──
@@ -1362,7 +1362,7 @@ async function _finalizeDecisionWithRecovery(taskId) {
     if (task.task_status !== 'awaiting_expert_decision') throw new Error(t('任务状态已变化，请刷新后重试'));
     await transitionTask(taskId, 'decision_finalized', 'awaiting_expert_decision');
   } catch (e) {
-    showToast(t('完成决策失败: ') + (e.message || ''), 'error');
+    showToast(t('完成决策失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 }
 
@@ -1414,7 +1414,7 @@ window.batchDecideAll = function(decision, taskId) {
       // 自动启用，用户可自行点击进入下一流程，路径不丢失。
       showToast(t('已批量{label} {n} 条建议，可点击「完成决策」进入下一步', { label: label, n: pendingRecs.length }), 'success');
       if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId);
-    } catch (e) { showToast(t('批量操作失败: ') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('批量操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -1435,7 +1435,7 @@ window.acceptModelGroup = function(taskId, modelName) {
       if (report.failed > 0) { if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId); return; }
       showToast(t('已采纳模型「{m}」的 {n} 条建议', { m: modelName, n: group.length }), 'success');
       if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId);
-    } catch (e) { showToast(t('批量操作失败: ') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('批量操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   });
 };
 
@@ -1471,7 +1471,7 @@ window.adoptBestRejectRest = async function(taskId) {
           showToast(t('已采纳最佳模型建议'), 'success');
           if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId);
         }
-      } catch (e) { showToast(t('批量操作失败: ') + (e.message || ''), 'error'); }
+      } catch (e) { showToast(t('批量操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
     }
   );
 };
@@ -1771,7 +1771,7 @@ window.submitFeedback = async function(taskId) {
     await showExperienceHarvestCard(taskId, workflowResult.data.experienceCandidates);
   } catch (e) {
     if (_submitBtn) { _submitBtn.disabled = false; _submitBtn.innerHTML = icon('check', { size: 14 }) + ' ' + t('提交反馈'); }
-    showToast(t('提交失败: ') + (e.message || ''), 'error');
+    showToast(t('提交失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -1904,7 +1904,7 @@ async function _doBatchReject(tags) {
     // 与批量采纳一致：不再弹第二个确认框，toast 告知 + 刷新明细（issue #5）
     showToast(t('已批量驳回 {n} 条建议，可点击「完成决策」进入下一步', { n: pendingRecs.length }), 'success');
     if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId);
-  } catch (e) { showToast(t('批量驳回失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('批量驳回失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 }
 
 /**
@@ -2216,9 +2216,9 @@ window._doDpoJudge = async function(taskId) {
       '</div>';
       showModal(t('方案优选对比结果'), resBody, '<button class="btn btn-primary" ' + gwAction('dec.closeModal') + '>' + t('知道了') + '</button>');
     } else {
-      showToast(t('裁判失败：') + ((data && data.error) || ''), 'error');
+      showToast(t('裁判失败：') + gwApiErr(data, t('未知错误')), 'error');
     }
-  } catch (e) { showToast(t('裁判异常：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('裁判异常：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ════════════════════════════════════════════════════════════════════════════

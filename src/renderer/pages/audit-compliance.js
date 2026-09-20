@@ -115,7 +115,7 @@
         showToast(gwApiErr(out, t('导出失败')), 'error');
       }
     } catch (e) {
-      showToast(t('导出失败：') + (e.message || ''), 'error');
+      showToast(t('导出失败：') + gwApiErr(e, t('未知错误')), 'error');
     } finally {
       exportBusy = false;
       if (btn) {

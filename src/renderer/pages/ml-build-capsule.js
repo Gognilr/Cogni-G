@@ -274,7 +274,7 @@
         S.running = false;
         S.result = { success: false, error: (e && e.message) || '' };
         renderError(S.result);
-        showToast(window.t('打包失败: ') + ((e && e.message) || window.t('未知错误')), 'error');
+        showToast(window.t('打包失败: ') + gwApiErr(e, window.t('未知错误')), 'error');
       }
     },
 

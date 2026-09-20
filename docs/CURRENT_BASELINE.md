@@ -25,6 +25,17 @@
 | 常规完工门 | `npm run verify` | 根 `package.json` |
 | 发布门 | `npm run verify:release` | 根 `package.json` |
 
+## V6.7 阶段 11 · 四类遗留账结清（2026-09-20，Claude Opus 5 / 高推理强度）
+
+- **`npm run verify` 落盘 `exit 0`**（主回归 `通过 1174 / 失败 0 / 跳过 37`，共 1211）；`test:docs-truth` exit 0、`test:doc-links` exit 0。**未新增迁移，head 保持 `v99`。**
+- **跑了三次才绿，两次红各是一层**：第 1 次 exit 1（主回归 1173/1/37，`SMM5-UI-3`，与本轮改动无关，真因见下）；第 2 次 exit 1（主回归已绿，红在后段 `test:v61-b1-template-export`——我自己把已人语化的 message 又包了一次 gwApiErr，已回退）；第 3 次 exit 0。**第 1 次的红把第 2 次的挡在后面**：主回归非零退出时后面那串专项门根本不跑。
+- 第 1 次那条红的真因：判据锚点写的是 `\n}\n`，而本轮为回退一版坏掉的批量改写跑过 `git checkout --`，仓库 `core.autocrlf=true` 会把工作区文件写成 CRLF ⇒ `}` 后面那个 `\n` 撞到 `\r`、整段失配。**它此前能过只是因为那个文件在这台机器上恰好还是 LF**，属"门的结论取决于环境而不是能力"。已把锚点改成行尾无关（`\n}\r?\n`），全仓库同形态另一处（`quality-aggregation.js`）一并修掉。
+- **功能测试包（带随包语料）**：`release\工智策 Setup 1.1.5.exe`，**364 240 700 B**，`SHA-256 ce6bf1a447881e3dd704e737…`，`Get-AuthenticodeSignature = NotSigned`，打包落盘 `exit 0`。与干净包唯一差异是显式设了 `COGNIG_FIELD_TEST_SEED_DB` ⇒ 包内含 `resources/seed-db/`（主库 198 815 744 B）。
+- **B7 装机态二元对照首次成立**：同一产物、同机、`explorer.exe <lnk>` 启动、零 `COGNIG_*`，只差首启第一屏一次选择——DEVELOPMENT 组语料真的植入（落款 `.seed-db-origin.json`、语料账号 `v65_seed_admin`、`historian_samples=216702`），PRODUCTION 组一条都没有且日志打「随包演示语料整段跳过」而非 `skip_no_corpus`。各 **11/11** 落盘 exit 0。
+- **B 项 toast 欠账 184 → 5（净收口 180 处）**：判据从"冻结一个总数"换成「欠账硬断言 0 + 具名豁免表逐条核销（5 条，各带理由）」。存量清零后原来的空集防线（`total > 50`）改为对已知反例取样。⚠ 机械转换错了 3 处（把已人语化的 message 又包一次 ⇒ 原因被换成兜底串），**是完整 verify 里的 `v61-b1-template-export` 照出来的**，已回退并就地写清理由。
+- **新增未修项 J81（P1）**：全新正式机（`process_defs=0`、`ml_model_registry=0`）上，`ml:trainStatus` 返回 `model_loaded:true` / `readiness_code:ML_READY` / `sample_count:9523` + 完整指标，模型监控页据此显示「模型状态=已完成 / 数据池样本=9523 条 / R² 优秀」；同一时刻治理侧 `mlReadiness:get` 是诚实的（`runnable:false` + 阻断码 + 下一步）。红态收据 `docs/V6.7/取证/运行产物/stage11-p0-1b.json`（5 ✓ / 1 ✗，exit 1）。**卡产品裁定，未修。**
+- **边界**：本轮只闭合仓库门、装机态五份取证与 G11 两组许可对照；活动用户库已 `/MIR` 还原到冷备份基线（四个关键文件 sha256 逐位一致）。现场仍 `NO_FIELD_CONCLUSION`，发布仍 No-Go（未签名、无 provenance/SBOM），未执行 Git commit/push。
+
 ## V6.7 J18–J29 收口实测（2026-09-13 夜，首客生产环境全链验收 D10/D13/M1–M4a，Claude Opus 5 / 高推理强度）
 
 - **`npm run test:quality-gates` 落盘退出码见下**；`npm run verify` 完整链在该轮**仍未跑通**（主回归 Electron 段既有卡死，非该轮引入），故该轮**不宣称完整门禁通过**。**未新增迁移，head 保持 `v95`。**（**2026-09-17 更新**：完整链已首次取得落盘 `exit 0`，见下方 J30 段。）

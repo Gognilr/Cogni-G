@@ -1968,7 +1968,7 @@ window.saveLocalDocs = async function(taskId) {
       });
       showToast(t('笔记已保存，并加入本地知识库 ✓'), 'success');
     } catch (_e) {
-      showToast(t('笔记已保存（加入知识库失败：') + ((_e && _e.message) || '') + '）', 'warning');
+      showToast(t('笔记已保存（加入知识库失败：') + gwApiErr(_e, t('未知错误')) + '）', 'warning');
     }
   } else {
     showToast(t('本次笔记已保存（仅用于本次分析）'), 'success');
@@ -2310,9 +2310,9 @@ window.importFromGraphSubgraph = async function(taskId) {
       if (_wizardActive) _wizardStep = 2; // 向导：导入完成后自动进入「录入数据」步
       await renderTaskDataEditor();
     } else {
-      showToast(t('导入失败: ') + ((result && result.error) || t('未知错误')), 'error');
+      showToast(t('导入失败: ') + gwApiErr(result, t('未知错误')), 'error');
     }
-  } catch (e) { showToast(t('导入失败: ') + ((e && e.message) || ''), 'error'); }
+  } catch (e) { showToast(t('导入失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // P0-A4 工况事件：9 种类型枚举 + 严重度
@@ -2473,7 +2473,7 @@ window.addEditorEvent = async function(taskId) {
     }
     showToast(t('事件已添加'), 'success');
     loadEditorEvents(taskId);
-  } catch (e) { showToast(t('添加失败: ') + ((e && e.message) || ''), 'error'); }
+  } catch (e) { showToast(t('添加失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.deleteEditorEvent = function(eventId, taskId) {
@@ -2495,7 +2495,7 @@ window._doDeleteEditorEvent = async function(eventId, taskId) {
     }
     showToast(t('事件已删除'), 'success');
     loadEditorEvents(taskId);
-  } catch (e) { showToast(t('删除失败: ') + ((e && e.message) || ''), 'error'); }
+  } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 async function loadEditorDataQualityFlags(taskId, detail) {
@@ -2611,7 +2611,7 @@ window.addEditorDataQualityFlag = async function(taskId) {
     var detailForReload = null;
     try { detailForReload = await window.api.task.getDetail(taskId); } catch (e) {}
     loadEditorDataQualityFlags(taskId, detailForReload);
-  } catch (e) { showToast(t('添加失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('添加失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // previewEditorTemplate — 已由图谱导入面板（loadEditorGraphImportPanel）替代（CogniGraph Phase 4）
@@ -2971,7 +2971,7 @@ window._doRemoveProductResultField = async function(id) {
     await window.api.process.deleteProductResultValue(id);
     showToast(t('指标已从本任务移除'), 'success');
     renderTaskDataEditor();
-  } catch (e) { showToast(t('移除失败: ') + ((e && e.message) || ''), 'error'); }
+  } catch (e) { showToast(t('移除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // importDeviceAreasFromTemplates / importAllDeviceAreasFromTemplates — 已由 importFromGraphSubgraph 替代（CogniGraph Phase 4）
@@ -3038,7 +3038,7 @@ window.runTaskBalanceCheck = async function(taskId, manual) {
     }
     return res;
   } catch (e) {
-    if (manual) showToast(t('衡算检查失败: ') + (e.message || ''), 'error');
+    if (manual) showToast(t('衡算检查失败: ') + gwApiErr(e, t('未知错误')), 'error');
     return null;
   }
 };
@@ -3075,7 +3075,7 @@ async function _doSubmitTaskForReview(taskId) {
     if (typeof switchPage === 'function') switchPage('page-task-center');
     setTimeout(function() { openDesensPreview(taskId); }, 300);
   } catch (e) {
-    showToast(t('提交失败: ') + (e.message || ''), 'error');
+    showToast(t('提交失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 }
 
@@ -3184,7 +3184,7 @@ window.createNewRawMaterial = async function(taskId) {
     closeModal();
     showToast(t('原料「') + escapeHtml(name) + t('」已添加') + (catalogMetrics.length > 0 ? t('（已导入 ') + catalogMetrics.length + t(' 项指标定义）') : ''), 'success');
     renderTaskDataEditor();
-  } catch (e) { showToast(t('添加失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('添加失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.deleteRawMaterial = function(id) {
@@ -3201,7 +3201,7 @@ window._doDeleteRawMaterial = async function(id) {
     await window.api.process.deleteRawMaterial(id);
     showToast(t('原料已删除'), 'success');
     renderTaskDataEditor();
-  } catch (e) { showToast(t('删除失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ── 原料指标添加 / 删除 ──────────────────────────────────────────────────
@@ -3211,7 +3211,7 @@ window.deleteRawMaterialMetric = async function(id) {
     await window.api.process.deleteRawMaterialMetricValue(id);
     showToast(t('指标已删除'), 'success');
     renderTaskDataEditor();
-  } catch (e) { showToast(t('删除失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.deleteDeviceArea = function(id) {
@@ -3228,7 +3228,7 @@ window._doDeleteDeviceArea = async function(id) {
     await window.api.process.deleteDeviceArea(id);
     showToast(t('装置区域已删除'), 'success');
     renderTaskDataEditor();
-  } catch (e) { showToast(t('删除失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // #14②：区级删除——原料/中间产物/产品质量三区清空该任务下对应数据（与装置区域删除一致）。
@@ -3248,7 +3248,7 @@ window._doClearTaskSection = async function(taskId, section) {
     await window.api.process.clearTaskSection(taskId, section);
     showToast(t('{label}区数据已清空', { label: t(_SECTION_LABELS[section] || section) }), 'success');
     renderTaskDataEditor();
-  } catch (e) { showToast(t('删除失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ── 原料目录管理 Modal（A-1 修复：补回 Phase 5 clean-cut 时丢失的管理入口）──────
@@ -3325,7 +3325,7 @@ window._addCatalogItem = async function() {
     showToast(t('原料已添加'), 'success');
     var catalog = await window.api.process.listRawMaterialCatalog(false);
     _renderCatalogManagerModal(catalog);
-  } catch (e) { showToast(t('添加失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('添加失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window._toggleCatalogItem = async function(id, active) {
@@ -3333,7 +3333,7 @@ window._toggleCatalogItem = async function(id, active) {
     await window.api.process.updateRawMaterialCatalog(id, { is_active: active === 1 ? 1 : 0 });
     var catalog = await window.api.process.listRawMaterialCatalog(false);
     _renderCatalogManagerModal(catalog);
-  } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('操作失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window._deleteCatalogItem = function(id, name) {
@@ -3351,7 +3351,7 @@ window._doDeleteCatalogItem = async function(id) {
     showToast(t('已删除'), 'success');
     var catalog = await window.api.process.listRawMaterialCatalog(false);
     _renderCatalogManagerModal(catalog);
-  } catch (e) { showToast(t('删除失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('删除失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.updateMetricValue = async function(id, val) {
@@ -3866,10 +3866,10 @@ window.exportTaskDataTemplate = async function(taskId) {
     if (res.ok) {
       showToast(t('模板已导出（当前任务图谱数据）：') + res.filePath, 'success');
     } else if (!res.canceled) {
-      showToast(t('导出失败：') + (res.error || ''), 'error');
+      showToast(t('导出失败：') + gwApiErr(res, t('未知错误')), 'error');
     }
   } catch (e) {
-    showToast(t('导出异常：') + (e.message || ''), 'error');
+    showToast(t('导出异常：') + gwApiErr(e, t('未知错误')), 'error');
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = icon('upload', { size: 14 }); }
   }
@@ -3901,10 +3901,10 @@ window.importTaskDataTemplate = async function(taskId) {
           // 刷新页面以展示新值
           await renderTaskDataEditor();
         } else if (!res.canceled) {
-          showToast(t('导入失败：') + (res.error || ''), 'error');
+          showToast(t('导入失败：') + gwApiErr(res, t('未知错误')), 'error');
         }
       } catch (e) {
-        showToast(t('导入异常：') + (e.message || ''), 'error');
+        showToast(t('导入异常：') + gwApiErr(e, t('未知错误')), 'error');
       } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = icon('download', { size: 13 }) + ' ' + t('导入模板'); }
       }
@@ -4025,7 +4025,7 @@ window.showOcrPickModal = async function() {
     showToast(t('OCR 识别中，请稍候…首次使用需加载识别模型，可能耗时 1~2 分钟，请勿重复点击。'), 'info', 12000);
     res = await window.api.ocr.extractFromImage(selected.data.imagePath);
   } catch (e) {
-    showToast(t('OCR 调用失败: ') + e.message, 'error');
+    showToast(t('OCR 调用失败: ') + gwApiErr(e, t('未知错误')), 'error');
     return;
   }
 

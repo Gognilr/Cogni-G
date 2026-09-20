@@ -1711,6 +1711,7 @@ window.__I18N_EN = {
   "请求失败": "Request failed",
   "当前 {current}s，建议不少于 {recommended}s": "Current {current}s; at least {recommended}s is recommended",
   "真实负载诊断失败: ": "Real-load diagnostic failed: ",
+  "请检查 API Key 是否正确、是否已授权该模型": "Please check whether the API key is correct and the model is authorized",
   "激活步骤": "Activation Steps",
   "激活许可证": "Activate License",
   "热插拔生效：": "Hot-swap applied: ",

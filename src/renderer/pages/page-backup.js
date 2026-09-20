@@ -266,7 +266,7 @@ window.collabExport = async function() {
     var pwdEl = document.getElementById('collabExportPwd');
     if (pwdEl) pwdEl.value = '';
     collabLoadLog();
-  } catch (e) { showToast(t('导出失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('导出失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.collabParse = async function() {
@@ -441,7 +441,7 @@ window.collabCommit = async function() {
     var b2 = document.getElementById('collabVerifyBanner');
     if (b2) b2.innerHTML = '';
     collabLoadLog();
-  } catch (e) { showToast(t('导入失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('导入失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.collabLoadLog = async function() {
@@ -610,7 +610,7 @@ window.saveBackupPassword = async function() {
     if (res && res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('备份密码已保存（创建/恢复/自动备份将统一使用）'), 'success');
     renderBackup(); // 刷新状态徽标 + 解锁创建按钮
-  } catch (e) { showToast(t('保存失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('保存失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 /**
@@ -660,7 +660,7 @@ window.createBackup = async function() {
     if (result && result.ok === false) { showToast(t('备份失败：') + gwApiErr(result, t('未知错误')), 'error'); return; }
     var data = (result && result.data) ? result.data : result;
     if (data && data.canceled) return;   // 用户取消文件对话框
-    if (data && data.success === false) { showToast(t('备份失败：') + (data.error || ''), 'error'); return; }
+    if (data && data.success === false) { showToast(t('备份失败：') + gwApiErr(data, t('未知错误')), 'error'); return; }
     // V6.7 J73：备份产出的是**三个必须一起保管的文件**，界面此前从未说过这件事。
     // 一条 toast 说不清也留不住，改为成功后弹一屏把三个文件名和保管要求一起摆出来——
     // 缺任何一个，恢复都会被 fail-closed 拒绝（那个拒绝是对的，问题在于没人提前告诉用户）。
@@ -670,7 +670,7 @@ window.createBackup = async function() {
     loadBackupHistory();
   } catch (e) {
     hideProgress();
-    showToast(t('备份失败: ') + (e.message || ''), 'error');
+    showToast(t('备份失败: ') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -688,7 +688,7 @@ window.restoreBackup = function() {
       hideProgress();
       // ⚠ V6.7 J72/J74：这里原本是
       //     if (result && result.canceled) return;
-      //     if (result && !result.success) showToast(t('恢复失败：') + (result.error || ''));
+      //     if (result && !result.success) showToast(t('恢复失败：') + gwApiErr(result, t('未知错误')));
       //   两条都踩空：`canceled` 字段从来不存在（用户按"取消"会看到一条红色的恢复失败），
       //   而前置闸返回的是 `{ok:false, errorMsg}` ⇒ `result.error` 是 undefined ⇒
       //   `|| ''` 把真因整条降级成空串，toast 就是「恢复失败：」后面**空白**。
@@ -721,7 +721,7 @@ window.selectAutoBackupDir = async function() {
       if (saved === false) return;
       showToast(t('备份目录已设置'), 'success');
     }
-  } catch (e) { showToast(t('选择失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('选择失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.saveBackupPolicyField = async function(key, value) {

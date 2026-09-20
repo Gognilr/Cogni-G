@@ -198,7 +198,9 @@ async function runQualityAggregation({
         });
         await t('SMF2-4 空库缺省：validation_rate 除零防御 + 分数分布 SUM(NULL) 兜底为 0', () => {
           const src = fs.readFileSync(path.join(R, 'src', 'repositories', 'distillation-corpus-repository.ts'), 'utf8');
-          const m = src.match(/flywheelStats\(\)[\s\S]*?\n}\n\nexport const distillationCorpusRepository/);
+          // ⚠ 同 mechanism-governance 的教训：`\n}\n` 这类带尾随换行的锚点在 CRLF 工作区必失配，
+          //   而 `core.autocrlf=true` 下任何一次 checkout 都会让它变成 CRLF。行尾无关才守得住。
+          const m = src.match(/flywheelStats\(\)[\s\S]*?\n}\r?\n\r?\nexport const distillationCorpusRepository/);
           assertNotNull(m, '应能定位 flywheelStats 函数体');
           assert(/total > 0 \? validated \/ total : null/.test(m[0]), 'total=0 时 validation_rate 必须优雅返回 null 而非 NaN/Infinity');
           assert(/scoreRow\.(high|mid|low|unscored) \|\| 0/.test(m[0]), '分数分布各段必须对 SUM() 可能的 NULL 做 || 0 兜底');

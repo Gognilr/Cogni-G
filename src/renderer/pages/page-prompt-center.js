@@ -205,7 +205,7 @@ window.activatePromptVersion = async function(templateCode, versionNo) {
     if (res && res.ok === false) { showToast(t('激活失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('版本已激活'), 'success');
     selectPromptTemplate(templateCode);
-  } catch (e) { showToast(t('激活失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('激活失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.viewPromptVersionDetail = async function(templateCode, versionNo) {
@@ -405,7 +405,7 @@ window.createPromptVersion = async function(templateCode) {
     closeDrawer();
     showToast(t('版本创建成功'), 'success');
     selectPromptTemplate(templateCode);
-  } catch (e) { showToast(t('创建失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ── 工艺领域提示词块 ─────────────────────────────────────────────────────────
@@ -505,7 +505,7 @@ window.domainBlockSave = async function() {
     }
     showToast(t('领域块已保存'), 'success');
   } catch (e) {
-    showToast(t('保存失败：') + escapeHtml(e.message || ''), 'error');
+    showToast(t('保存失败：') + escapeHtml(gwApiErr(e, t('未知错误'))), 'error');
   }
 };
 

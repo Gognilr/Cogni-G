@@ -252,6 +252,67 @@ app.whenReady().then(async () => {
         + `新增 ${quitOffenders.length - APP_QUIT_BASELINE} 个。新测试一律用 app.exit(码)。`);
     });
 
+    // ⚠ E1/E1b 只看**直接** `require('electron')` 的文件，因此看不见第三种形态：
+    //   测试自己不 require electron，却 require 了 `dist/main/**` 里某个（可能层层往下）
+    //   拉 electron 的模块 —— 它照样可以被放进 Electron 主进程跑，而在主进程里
+    //   `process.exitCode` 只是记个数字，`app` 把事件循环吊着、进程不退出，
+    //   调用方等到超时；**超时不等于失败**，收据就此消失。
+    //   判据守的是「能被放进主进程跑的测试，收尾必须硬落退出码」这条能力，
+    //   不是"文件里有没有出现 electron 这个词"：electron 可达性按 require 图**实算**。
+    const electronReachableSoftExit = (() => {
+      const distMain = path.join(root, 'dist', 'main');
+      const memo = new Map();
+      const pullsElectron = (mod, seen) => {
+        if (memo.has(mod)) return memo.get(mod);
+        if (seen.has(mod)) return false;
+        seen.add(mod);
+        const file = path.join(distMain, `${mod}.js`);
+        if (!fs.existsSync(file)) { memo.set(mod, false); return false; }
+        const src = fs.readFileSync(file, 'utf-8');
+        let hit = /require\(["']electron["']\)/.test(src);
+        if (!hit) {
+          const re = /require\(["']\.\/([\w\-./]+)["']\)/g;
+          let m;
+          while ((m = re.exec(src)) !== null) { if (pullsElectron(m[1], seen)) { hit = true; break; } }
+        }
+        memo.set(mod, hit);
+        return hit;
+      };
+      const list = [];
+      let reachableCount = 0;
+      for (const file of fs.readdirSync(path.join(root, 'test'))) {
+        if (!file.endsWith('.js')) continue;
+        const code = fs.readFileSync(path.join(root, 'test', file), 'utf-8')
+          .replace(/\/\*[\s\S]*?\*\//g, ' ')
+          .split(/\r?\n/).map(line => line.replace(/\/\/.*$/, '')).join('\n');
+        let reachable = /require\(["']electron["']\)/.test(code);
+        if (!reachable) {
+          const re = /dist['"]?\s*,\s*['"]main['"]\s*,\s*['"]([\w\-.]+)['"]|dist\/main\/([\w\-.]+)/g;
+          let m;
+          while ((m = re.exec(code)) !== null) {
+            if (pullsElectron(m[1] || m[2], new Set())) { reachable = true; break; }
+          }
+        }
+        if (!reachable) continue;
+        reachableCount += 1;
+        // 硬退出：`app.exit(` / `<xxx>App.exit(` / `process.exit(` 任一即可；
+        // 只有 `process.exitCode = …` 不算。
+        const hard = /\bapp\.exit\(|\w+App\.exit\(|\bprocess\.exit\(/.test(code);
+        if (!hard && /process\.exitCode\s*=/.test(code)) list.push(file);
+      }
+      return { list, reachableCount };
+    })();
+
+    check('E1c 【J79 第三种形态】间接把 electron 拉进来的测试同样不得只靠 process.exitCode 收尾', () => {
+      // 空集防线：判据本身失效（require 图解析退化）时这一段会变成恒真。
+      assert.ok(electronReachableSoftExit.reachableCount >= 40,
+        `只判定出 ${electronReachableSoftExit.reachableCount} 个 electron 可达的测试，`
+        + 'require 图解析已退化，本段会变成恒真断言');
+      assert.deepStrictEqual(electronReachableSoftExit.list, [],
+        '这些测试能在 Electron 主进程里跑，却只写了 process.exitCode —— 主进程不会因此退出，'
+        + `调用方只能等超时：\n    ${electronReachableSoftExit.list.join('\n    ')}`);
+    });
+
     check('E2 计数型测试必须检查"是否所有用例都跑了"，不能只打印 N/M', () => {
       const src = fs.readFileSync(path.join(root, 'test', 'v67-j21-training-admission-entity.js'), 'utf-8');
       assert.ok(/passed !== 9/.test(src),

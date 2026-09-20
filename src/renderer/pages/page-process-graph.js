@@ -617,7 +617,7 @@ async function _pgInitGraph() {
       _pgGraph.enablePanning();
     } catch (e) { /* X6 版本差异忽略 */ }
     _pgSelectNode(cell.id).catch(function(err) {
-      showToast(t('属性栏错误: ') + (err && err.message ? err.message : String(err)), 'error');
+      showToast(t('属性栏错误: ') + gwApiErr(err, t('未知错误')), 'error');
       console.error('[pgSelectNode]', err);
     });
   });
@@ -1209,7 +1209,7 @@ window.pgOpenTaskFromSubgraph = async function () {
       if (response.data.allowed && users.length) footer += '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('pg.createTaskFromSubgraph') + '>' + t('创建任务并导入子图') + '</button>';
       else if (response.data.allowed) body += '<div style="margin-top:10px;color:var(--color-status-danger,#EF4444)">' + t('当前批次没有可分派责任人/执行人，已阻断创建。') + '</div>';
       showModal(t('图上选子图生成任务'), body, footer, true);
-    } catch (error) { showToast(t('图上建任务预览失败：') + String(error && error.message ? error.message : error), 'error'); }
+    } catch (error) { showToast(t('图上建任务预览失败：') + gwApiErr(error, t('未知错误')), 'error'); }
   });
 };
 window.pgCreateTaskFromSubgraph = async function () {
@@ -1228,7 +1228,7 @@ window.pgCreateTaskFromSubgraph = async function () {
     showToast(t('任务已创建并导入选中子图'), 'success');
     currentEditTaskId = taskId;
     switchPage('page-task-data-editor');
-  } catch (error) { showToast(t('图上建任务失败：') + String(error && error.message ? error.message : error), 'error'); }
+  } catch (error) { showToast(t('图上建任务失败：') + gwApiErr(error, t('未知错误')), 'error'); }
 };
 
 // ── V6.2 W6：版本差异/MOC 只读预览；发布与替代必须转入配置变更集 ─────────────
@@ -1254,7 +1254,7 @@ window.pgOpenVersionMoc = async function () {
       '<div style="margin-top:10px;color:var(--color-text-muted,#94A1B5)">' + t('仅此预览不发布图谱；请在配置变更集中提交 GRAPH_REVISION，经物理/规则/模型重检和独立复核后再替代旧版本。') + '</div>' +
       '<div style="margin-top:8px;font-family:var(--font-family-mono,monospace);font-size:calc(10px * var(--font-scale))">diff_sha256: ' + escapeHtml(String((decision.diff || {}).diff_sha256 || '')) + '</div></div>';
     showModal(t('图谱版本差异/MOC'), body, '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>', true);
-  } catch (error) { showToast(t('图谱版本 MOC 预览失败：') + String(error && error.message ? error.message : error), 'error'); }
+  } catch (error) { showToast(t('图谱版本 MOC 预览失败：') + gwApiErr(error, t('未知错误')), 'error'); }
 };
 
 // ── #4④：节点 hover 浮层 tooltip ─────────────────────────────────────────────
@@ -2130,7 +2130,7 @@ window.pgEnterEditMode = async function () {
     _pgRenderStencil();
     _pgSetStencilVisible(true);
   } catch (err) {
-    showToast(t('组件坞渲染失败: ') + (err && err.message ? err.message : String(err)), 'error');
+    showToast(t('组件坞渲染失败: ') + gwApiErr(err, t('未知错误')), 'error');
     console.error('[pgStencil]', err);
   }
 
@@ -2407,7 +2407,7 @@ window.pgAddNodeFromDrop = async function(nodeType, graphX, graphY) {
     }
     _pgRefreshSaveBtn();
   } catch (e) {
-    showToast(t('添加节点出错：') + (e && e.message ? e.message : String(e)), 'error');
+    showToast(t('添加节点出错：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -2578,7 +2578,7 @@ window._pgDoAddNodeFromDialog = async function () {
           _pgRefreshSaveBtn();
           closeModal();
         } catch (e) {
-          showToast(t('添加节点出错：') + (e && e.message ? e.message : String(e)), 'error');
+          showToast(t('添加节点出错：') + gwApiErr(e, t('未知错误')), 'error');
         }
 };
 
@@ -2742,7 +2742,7 @@ window.pgCtxDeleteEdge = async function (edgeId) {
       _pgRefreshSaveBtn();
       showToast(t('连线已删除'), 'success');
     } catch (e) {
-      showToast(t('删除连线出错：') + (e && e.message ? e.message : String(e)), 'error');
+      showToast(t('删除连线出错：') + gwApiErr(e, t('未知错误')), 'error');
     }
   }, true);
 };
@@ -2804,7 +2804,7 @@ window.pgCtxDeleteNode = function (nodeId) {
       _pgRefreshSaveBtn();
       showToast(t('节点已删除'), 'success');
     } catch (e) {
-      showToast(t('删除节点出错：') + (e && e.message ? e.message : String(e)), 'error');
+      showToast(t('删除节点出错：') + gwApiErr(e, t('未知错误')), 'error');
     }
   }, true);
 };
@@ -2913,7 +2913,7 @@ window._pgDoConnect = async function () {
     closeModal();
     showToast(t('节点已连接'), 'success');
   } catch (e) {
-    showToast(t('连接出错：') + ((e && e.message) ? e.message : String(e)), 'error');
+    showToast(t('连接出错：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -3315,7 +3315,7 @@ window.pgImportDxf = async function () {
       process_code: _pgCurrentProcessCode,
     }, dxfEditToken);
   } catch (e) {
-    showToast(t('打开文件对话框失败：') + (e && e.message ? e.message : String(e)), 'error');
+    showToast(t('打开文件对话框失败：') + gwApiErr(e, t('未知错误')), 'error');
     return;
   }
   if (!pickResult || !pickResult.ok || pickResult.data.canceled) return;
@@ -3330,7 +3330,7 @@ window.pgImportDxf = async function () {
       file_handle: fileHandle,
     }, dxfEditToken);
   } catch (e) {
-    showToast(t('解析出错：') + (e && e.message ? e.message : String(e)), 'error');
+    showToast(t('解析出错：') + gwApiErr(e, t('未知错误')), 'error');
     return;
   }
   if (!parseResult || !parseResult.ok) {
@@ -3580,7 +3580,7 @@ window.pgDxfConfirmImport = async function () {
       'success'
     );
   } catch (e) {
-    showToast(t('确认入库失败：') + (e && e.message ? e.message : String(e)), 'error');
+    showToast(t('确认入库失败：') + gwApiErr(e, t('未知错误')), 'error');
     if (btn) { btn.disabled = false; btn.textContent = t('确认入库'); }
   }
 };
@@ -4647,7 +4647,7 @@ window.pgSetDefaultProcess = async function() {
       ? t('已设为默认工艺：下次进入本页将默认显示该工艺')
       : t('已清除默认工艺：下次进入本页将显示全部工艺'), 'success');
   } catch (e) {
-    showToast(t('保存默认工艺失败：') + (e && e.message ? e.message : ''), 'error');
+    showToast(t('保存默认工艺失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -4688,7 +4688,7 @@ window.pgImportIndustryPack = async function() {
       '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button>' +
       '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('pg.doImportPack', previewData.text, !!previewData.processExists, manifest.process_code || '', manifest.pack_name || '') + '>' + t('确认导入') + '</button>');
   } catch (e) {
-    showToast(t('导入行业包失败：') + (e && e.message ? e.message : String(e)), 'error');
+    showToast(t('导入行业包失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -4715,7 +4715,7 @@ window.pgDoImportPack = async function(text, processExists, processCode, packNam
     await _pgLoadProcessFilter();
     await _pgLoadAndRender();
   } catch (e) {
-    showToast(t('导入行业包失败：') + (e && e.message ? e.message : String(e)), 'error');
+    showToast(t('导入行业包失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 
@@ -4765,7 +4765,7 @@ window.pgImportBundledPack = async function() {
         '<div id="pgPackGallery" class="pack-gallery">' + cards + '</div>';
     }
     showModal(t('工艺库'), body, '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>', true);
-  } catch (e) { showToast(t('加载预制工艺包失败：') + ((e && e.message) || ''), 'error'); }
+  } catch (e) { showToast(t('加载预制工艺包失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.pgDoImportBundled = async function(fileName, imported, processCode) {
@@ -4794,7 +4794,7 @@ window.pgDoImportBundled = async function(fileName, imported, processCode) {
     } else {
       showToast(t('导入失败：') + gwApiErr(r, t('未知')), 'error');
     }
-  } catch (e) { showToast(t('导入失败：') + ((e && e.message) || ''), 'error'); }
+  } catch (e) { showToast(t('导入失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // #6：从系统设置迁入——管理员「导出当前工艺」（按工艺范围下拉过滤导出；全部工艺=全库导出）
@@ -4805,7 +4805,7 @@ window.pgExportCurrentProcess = async function() {
     if (r && r.ok && r.data && r.data.canceled) return;
     if (r && r.ok) { showToast(t('已导出行业包：') + ((r.data && r.data.filePath) || ''), 'success'); }
     else { showToast(t('导出失败：') + gwApiErr(r, t('未知')), 'error'); }
-  } catch (e) { showToast(t('导出失败：') + ((e && e.message) || ''), 'error'); }
+  } catch (e) { showToast(t('导出失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 /** 加载区域/工段缓存（页面初始化 + 管理 Modal 保存后调用） */
@@ -6996,7 +6996,7 @@ window._pgAddDeviceEvent = async function() {
     // 刷新面板
     _pgDeviceEventNodes = null;
     window.pgOpenDeviceEventPanel();
-  } catch (e) { showToast(t('添加失败: ') + ((e && e.message) || ''), 'error'); }
+  } catch (e) { showToast(t('添加失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window._pgDeleteDeviceEvent = function(eventId) {
@@ -7019,7 +7019,7 @@ window._pgDoDeleteDeviceEvent = async function(eventId) {
     showToast(t('装置事件已删除'), 'success');
     _pgDeviceEventNodes = null;
     window.pgOpenDeviceEventPanel();
-  } catch (e) { showToast(t('删除失败: ') + ((e && e.message) || ''), 'error'); }
+  } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ═══════════════════════════════════════════════════════════════════════════

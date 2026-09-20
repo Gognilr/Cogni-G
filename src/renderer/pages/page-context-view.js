@@ -207,7 +207,7 @@ window.confirmOutboundPreflight = async function (taskId) {
     await window.api.desensitization.confirmOutboundFields(taskId, confirmations);
     showToast(t('已确认放行：屏蔽字段不出境，其余按脱敏级别外发'), 'success');
   } catch (e) {
-    showToast(t('放行确认失败') + (e && e.message ? '：' + e.message : ''), 'error');
+    showToast(t('放行确认失败') + (e && gwApiErr(e, t('未知错误')) ? '：' + gwApiErr(e, t('未知错误')) : ''), 'error');
   }
 };
 

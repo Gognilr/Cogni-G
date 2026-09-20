@@ -230,7 +230,12 @@ async function runMechanismGovernance({
     });
 
     await t('SMM5-UI-3 列表渲染动态字段名/绑定状态均 escapeHtml，且使用长类名 tag-*（非旧版短类名）', () => {
-      const m = pageM5.match(/function _mechRenderListHtml\([\s\S]*?\n}\n/);
+      // ⚠ 锚点必须行尾无关：仓库 `core.autocrlf=true`，**任何一次 checkout 都会把工作区
+      //   这个文件变成 CRLF**，而 `\n}\n` 里 `}` 后面那个 `\n` 撞上的是 `\r` ⇒ 整段匹配失败、
+      //   本条红在"定位不到函数体"。它此前能过，只是因为这台机器上这个文件恰好还是 LF——
+      //   **门的结论取决于环境而不是能力**。同文件其它锚点写的是 `\n}`（不带尾随换行），
+      //   `\n` 匹配 CRLF 里的 LF，所以它们不受影响。
+      const m = pageM5.match(/function _mechRenderListHtml\([\s\S]*?\n}\r?\n/);
       assertNotNull(m, '应能定位 _mechRenderListHtml 函数体');
       const body = m[0];
       assert(/escapeHtml\(r\.name\)/.test(body), '关联式名称必须 escapeHtml');

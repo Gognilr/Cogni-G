@@ -274,7 +274,7 @@ window.verifyFinetuneHotswap = async function(providerId) {
     ];
     showModal(t('微调热插拔验证报告'), '<pre style="font-size:calc(12px * var(--font-scale));font-family:var(--font-mono);white-space:pre-wrap">' + escapeHtml(lines.join('\n')) + '</pre>',
       '<button class="btn btn-primary" ' + gwAction('mc.closeModal') + '>' + t('关闭') + '</button>');
-  } catch (e) { showToast(t('验证异常：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('验证异常：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // Phase 8 · 8.2 本地模型服务健康检查
@@ -346,7 +346,7 @@ window.saveProviderDetail = async function(id) {
     window._providersCache = providers;
     var el = _mcTargetEl();
     if (el) el.innerHTML = renderModelConfigLayout(providers);
-  } catch (e) { showToast(t('保存失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('保存失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.toggleProviderEnabled = async function(id, enabled) {
@@ -359,7 +359,7 @@ window.toggleProviderEnabled = async function(id, enabled) {
     window._providersCache = providers;
     var el = _mcTargetEl();
     if (el) el.innerHTML = renderModelConfigLayout(providers);
-  } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.testProviderFromDetail = async function(id) {
@@ -407,14 +407,31 @@ window.diagnoseProviderFromDetail = async function(id) {
       if (resultEl) resultEl.innerHTML = '<span style="color:var(--success);font-size:calc(12px * var(--font-scale))">✓ ' + escapeHtml(okText) + '</span>';
       showToast(t('真实负载诊断通过'), 'success');
     } else {
+      // V6.7 L9b：**失败原因必须指名真因**。
+      // 原实现无论因为什么失败，都套同一句「请求失败；当前 Xs，建议不少于 Ys」——
+      // 密钥错（HTTP 401）实测就被这么改写成了超时口径，还反过来建议用户去加超时，
+      // 把人引向完全错误的修复方向。而服务层早就把真因算好放在 `result.message` 里
+      // （`真实负载诊断失败（HTTP 401）：…`），是这一层把它丢了。
+      // 判据：**只有真的超时**（`diag.timeoutStage` 有值）才给超时建议；
+      // 其余一律以服务层给的原因为准。
       var stageNames = { first_byte: t('首响应超时'), chunk_gap: t('流式分块间隙超时'), overall: t('整体请求超时') };
-      var stage = stageNames[diag.timeoutStage] || t('请求失败');
-      var failText = stage + '；' + t('当前 {current}s，建议不少于 {recommended}s', {
-        current: Math.round((result.configured_timeout_ms || 0) / 1000),
-        recommended: Math.round((result.recommended_timeout_ms || 0) / 1000),
-      });
+      var timedOut = !!(diag && diag.timeoutStage && stageNames[diag.timeoutStage]);
+      var failText;
+      if (timedOut) {
+        failText = stageNames[diag.timeoutStage] + '；' + t('当前 {current}s，建议不少于 {recommended}s', {
+          current: Math.round((result.configured_timeout_ms || 0) / 1000),
+          recommended: Math.round((result.recommended_timeout_ms || 0) / 1000),
+        });
+      } else {
+        failText = (result && result.message) ? String(result.message) : t('请求失败');
+        // 401/403 是"这份配置不被对方接受"，下一步该查密钥与授权，不是调超时。
+        if (/\b(401|403)\b/.test(failText)) failText += '；' + t('请检查 API Key 是否正确、是否已授权该模型');
+      }
       if (resultEl) resultEl.innerHTML = '<span style="color:var(--danger);font-size:calc(12px * var(--font-scale))">✕ ' + escapeHtml(failText) + '</span>';
-      showToast(t('真实负载诊断失败: ') + failText, 'error');
+      // ⚠ J74 的老坑：服务层给的 message **自带**「真实负载诊断失败…」这句措辞，
+      //   展示层再拼一次前缀就会变成「真实负载诊断失败: 真实负载诊断失败（HTTP 401）：…」。
+      //   超时那一支的文案是本层自己拼的、不带措辞，才需要前缀。
+      showToast(timedOut ? t('真实负载诊断失败: ') + failText : failText, 'error');
     }
   } catch (e) {
     var msg = e && e.message || t('诊断失败');
@@ -454,7 +471,7 @@ window.setDefaultProvider = async function(id) {
     window._providersCache = providers;
     var el = _mcTargetEl();
     if (el) el.innerHTML = renderModelConfigLayout(providers);
-  } catch (e) { showToast(t('设置失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('设置失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.deleteProvider = function(id) {
@@ -466,7 +483,7 @@ window.deleteProvider = function(id) {
       showToast(t('Provider 已删除'), 'success');
       _selectedProviderId = null;
       renderModelConfig();
-    } catch (e) { showToast(t('删除失败: ') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   }, true);
 };
 
@@ -477,7 +494,7 @@ window.resetModelProviders = function() {
       showToast(t('已重置为预设配置'), 'success');
       _selectedProviderId = null;
       renderModelConfig();
-    } catch (e) { showToast(t('重置失败: ') + (e.message || ''), 'error'); }
+    } catch (e) { showToast(t('重置失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
   }, true);
 };
 
@@ -538,7 +555,7 @@ window.createProvider = async function() {
     showToast(t('模型配置已创建'), 'success');
     _selectedProviderId = saved ? saved.id : null;
     renderModelConfig();
-  } catch (e) { showToast(t('创建失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // 兼容旧代码调用（不再使用但保留接口）

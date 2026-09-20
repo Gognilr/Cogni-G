@@ -203,8 +203,8 @@ window._pgPropCorrAdd = async function() {
   var params  = ((document.getElementById('pgPropCorrParams') || {}).value || '').trim();
   var range   = ((document.getElementById('pgPropCorrRange')  || {}).value || '').trim() || null;
   if (!name || !fluid || !output || !params) { showToast(t('名称、流体、目标物性和参数 JSON 不能为空'), 'error'); return; }
-  try { JSON.parse(params); } catch (e) { showToast(t('参数 JSON 格式错误: ') + e.message, 'error'); return; }
-  if (range) { try { JSON.parse(range); } catch (e) { showToast(t('有效范围 JSON 格式错误: ') + e.message, 'error'); return; } }
+  try { JSON.parse(params); } catch (e) { showToast(t('参数 JSON 格式错误: ') + gwApiErr(e, t('未知错误')), 'error'); return; }
+  if (range) { try { JSON.parse(range); } catch (e) { showToast(t('有效范围 JSON 格式错误: ') + gwApiErr(e, t('未知错误')), 'error'); return; } }
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.prop.upsertCorrelation({
@@ -242,8 +242,8 @@ window._pgPropCorrSaveEdit = async function(id) {
   var params = ((document.getElementById('pgPropCorrEditParams') || {}).value || '').trim();
   var range  = ((document.getElementById('pgPropCorrEditRange')  || {}).value || '').trim() || null;
   if (!params) { showToast(t('参数 JSON 不能为空'), 'error'); return; }
-  try { JSON.parse(params); } catch (e) { showToast(t('参数 JSON 格式错误: ') + e.message, 'error'); return; }
-  if (range) { try { JSON.parse(range); } catch (e) { showToast(t('有效范围 JSON 格式错误: ') + e.message, 'error'); return; } }
+  try { JSON.parse(params); } catch (e) { showToast(t('参数 JSON 格式错误: ') + gwApiErr(e, t('未知错误')), 'error'); return; }
+  if (range) { try { JSON.parse(range); } catch (e) { showToast(t('有效范围 JSON 格式错误: ') + gwApiErr(e, t('未知错误')), 'error'); return; } }
   var token = await _pgRequestEditToken();
   if (!token) return;
   var c = _pgPropCorrList.find(function(x){ return x.id === id; });

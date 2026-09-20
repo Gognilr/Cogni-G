@@ -252,7 +252,7 @@ window.goldenBatchPin = function(taskId, taskCode) {
         showToast(window.t('设置失败：') + gwApiErr(r, window.t('未知错误')), 'error');
       }
     } catch (e) {
-      showToast(window.t('设置失败：') + e.message, 'error');
+      showToast(window.t('设置失败：') + gwApiErr(e, t('未知错误')), 'error');
     }
     setTimeout(function() { renderFeedbackCenter(); }, 220);
   });
@@ -268,7 +268,7 @@ window.goldenBatchUnpin = function(goldenBatchId, taskCode) {
         showToast(t('取消失败：') + gwApiErr(r, t('未知错误')), 'error');
       }
     } catch (e) {
-      showToast(t('取消失败：') + e.message, 'error');
+      showToast(t('取消失败：') + gwApiErr(e, t('未知错误')), 'error');
     }
     setTimeout(function() { renderFeedbackCenter(); }, 220);
   });
@@ -406,7 +406,7 @@ async function recordRecommendationEffectiveness(taskId) {
     var footer = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>';
     showModal(t('建议兑现与效果证据'), body, footer, true);
   } catch (e) {
-    showToast(e.message || t('建议兑现记录失败'), 'error');
+    showToast(gwApiErr(e, t('建议兑现记录失败')), 'error');
   }
 }
 
@@ -433,7 +433,7 @@ async function saveRecommendationEffectiveness(recommendationId) {
     var missing = effectivenessMissingLabels(result.data.missing_json);
     showToast(missing.length ? t('已保存，尚缺：{fields}', { fields: missing.join('/') }) : t('已保存建议兑现并进入待审核训练候选'), missing.length ? 'warning' : 'success');
   } catch (e) {
-    showToast(e.message || t('建议兑现记录失败'), 'error');
+    showToast(gwApiErr(e, t('建议兑现记录失败')), 'error');
   }
 }
 

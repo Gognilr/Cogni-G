@@ -125,7 +125,7 @@ window.mlToggleDagFusion = async function(checked) {
     showToast(checked ? t('因果拓扑融合已开启，将注入后续分析') : t('因果拓扑融合已关闭'), checked ? 'success' : 'info');
     mlDagLoadStatus(); // 刷新卡片以更新开关文案
   } catch (e) {
-    showToast(t('设置失败：') + (e.message || t('未知错误')), 'error');
+    showToast(t('设置失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
 };
 

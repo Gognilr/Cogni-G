@@ -129,6 +129,85 @@ async function runRendererChecks(win) {
     assert.ok(/密码/.test(r.新读法), `新读法没带出原因：${r.新读法}`);
   });
 
+  // ── E 段 · L9b：连接诊断失败时，用户看到的必须是**真因**，不是套用超时口径 ──
+  //
+  // 装机态实测（阶段 11）：把密钥改错、端点返回 HTTP 401，服务层给的是
+  // 「真实负载诊断失败（HTTP 401）：…」，而界面显示的是
+  // 「请求失败；当前 15s，建议不少于 90s」—— 真因被丢掉，还反过来建议用户去加超时，
+  // 把人引向完全错误的修复方向。同一族历史教训：「阻断原因必须指名真因」。
+  //
+  // 判据守的是**分流能力**，不是某一句文案：非超时失败必须说出服务层给的原因；
+  // 真超时仍然必须给超时建议（E2 就是这条对照——只删分支也会让 E1 变绿）。
+  const DIAG_STUBS = `
+    window.showModal = function () {}; window.closeModal = function () {};
+    if (!document.getElementById('mpDetailTestResult')) {
+      var _h = document.createElement('div'); _h.id = 'mpDetailTestResult'; document.body.appendChild(_h);
+    }
+    window.api = window.api || {}; window.api.model = window.api.model || {};
+  `;
+  await checkAsync('E1 【L9b·真因】HTTP 401（非超时）必须把服务层的原因说出来，且不得给超时建议', async () => {
+    const toasts = await driveRenderer(win, `
+      ${DIAG_STUBS}
+      window.api.model.diagnoseConnection = async function () {
+        return { ok: true, data: {
+          success: false,
+          message: '真实负载诊断失败（HTTP 401）：模型未返回有效响应',
+          latency_ms: 120,
+          diagnostic: { ttfbMs: null, chunkCount: 0, durationMs: 120, timeoutStage: null },
+          configured_timeout_ms: 15000, recommended_timeout_ms: 90000,
+        } };
+      };
+      await window.diagnoseProviderFromDetail('probe');
+    `);
+    const text = toasts.join(' | ') + ' | '
+      + await win.webContents.executeJavaScript(
+        "(document.getElementById('mpDetailTestResult')||{}).textContent || ''");
+    assert.ok(/401/.test(text),
+      `界面没说出真因（HTTP 401）：${JSON.stringify(text)} —— 这正是 L9b：密钥错被改写成别的原因`);
+    assert.ok(!/建议不少于/.test(text),
+      `不是超时却给了超时建议，用户会去调超时而不是查密钥：${JSON.stringify(text)}`);
+  });
+
+  await checkAsync('E2 【L9b 对照】真超时仍然必须给超时建议（否则 E1 靠删分支也能变绿）', async () => {
+    const toasts = await driveRenderer(win, `
+      ${DIAG_STUBS}
+      window.api.model.diagnoseConnection = async function () {
+        return { ok: true, data: {
+          success: false, message: '首响应超时；建议超时不少于 90 秒',
+          latency_ms: 15000,
+          diagnostic: { ttfbMs: null, chunkCount: 0, durationMs: 15000, timeoutStage: 'first_byte' },
+          configured_timeout_ms: 15000, recommended_timeout_ms: 90000,
+        } };
+      };
+      await window.diagnoseProviderFromDetail('probe');
+    `);
+    const text = toasts.join(' | ');
+    assert.ok(/建议不少于/.test(text), `真超时却没给超时建议：${JSON.stringify(text)}`);
+    assert.ok(/超时/.test(text), `真超时的提示里连"超时"都没有：${JSON.stringify(text)}`);
+  });
+
+  await checkAsync('E3 【L9b × J74】服务层自带措辞时，展示层不得再拼一次前缀（双重前缀）', async () => {
+    // 修 L9b 的第一版就把 J74 的老病带回来了：服务层的 message 已经以
+    // 「真实负载诊断失败…」开头，展示层又拼 `t('真实负载诊断失败: ')`，
+    // 装机态实测到的 toast 是「真实负载诊断失败: 真实负载诊断失败（HTTP 401）：…」。
+    const toasts = await driveRenderer(win, `
+      ${DIAG_STUBS}
+      window.api.model.diagnoseConnection = async function () {
+        return { ok: true, data: {
+          success: false, message: '真实负载诊断失败（HTTP 401）：模型未返回有效响应',
+          latency_ms: 120,
+          diagnostic: { ttfbMs: null, chunkCount: 0, durationMs: 120, timeoutStage: null },
+          configured_timeout_ms: 15000, recommended_timeout_ms: 90000,
+        } };
+      };
+      await window.diagnoseProviderFromDetail('probe');
+    `);
+    for (const text of toasts) {
+      const hits = (String(text).match(/真实负载诊断失败/g) || []).length;
+      assert.ok(hits <= 1, `同一条提示里「真实负载诊断失败」出现了 ${hits} 次：${JSON.stringify(text)}`);
+    }
+  });
+
   // ── A3 J74：不得出现双重前缀 ──────────────────────────────────────────────
   await checkAsync('A3 【J74】服务层原因 + 渲染层前缀，拼出来只能有一个「恢复失败」', async () => {
     const toasts = await driveRenderer(win, `
@@ -539,8 +618,68 @@ function runCascadeBehaviourChecks(tmpDir) {
  * 一起算进来。它不是"错误原文上屏"，机械替换反而会把成功提示改坏。
  * 本轮的转换脚本因此**一律跳过 type='success' 的调用**。
  * 这个数字当"欠账规模"的量级看没问题，当"必须改的条数"看会误导。
+ *
+ * ## 2026-09-20 阶段 11：184 -> 2，判据同时换了形状
+ *
+ * 剩下的 184 处**并不是"改不了"**，只是上一轮的转换脚本只认整条调用的几种写法。
+ * 按字段来源逐条看之后，实际只有两类：
+ *   - **异常原文**（`catch (e)` 里的 `e.message`，约 148 处）——真欠账；
+ *   - **信封字段**（`res.errorMsg` / `r.error`，30 余处）——同样该走唯一读取器：
+ *     `gwFailure` 对**人话** raw 是**保留**的（`reason = raw && !_gwLooksMachine(raw)`），
+ *     所以转成 `gwApiErr` 不会把服务层写给用户的那句话盖掉，只把机器原文换成人话。
+ * 两类合计 183 处全部收口，并把 `(res && gwApiErr(res, t('未知错误'))) || t('注册候选模型失败')`
+ * 这类残留折叠成 `gwApiErr(res, t('注册候选模型失败'))`——调用点原本那句动作相关的兜底
+ * 比通用「未知错误」有用，而 gwApiErr 恒返回非空串，后面的 `||` 本就是死代码。
+ *
+ * **判据换形状**：不再只冻一个总数，而是
+ *   1. **欠账硬断言 0**（这才是"欠账"的真定义）；
+ *   2. 少数**读的不是原始错误字段**的调用按**具名豁免表**冻结（文件 + 调用片段 + 理由都写死）。
+ * 为什么不把它们直接写进扫描正则的排除项：那样一行代码不改、数字自己掉下去，
+ * 是**改判据放水**。具名豁免表往里加东西会出现在 diff 里，谁都看得见。
+ *
+ * ⚠ **扫描器认的是"字段名长得像错误字段"，不是"这个值真的是原始错误"。**
+ * 收口时按"凡 `.message` 皆欠账"机械转换，踩了两类坑，都是把**已经人语化过的字符串**
+ * 又塞回 `gwApiErr`：
+ *   · `_dgPipelineTemplateExport.message` —— 它上一行刚由 `gwApiErr(r, …)` 生成；
+ *     再包一次传进去的是 `{ok:false,message}`，而 gwFailure 读的是 `errorMsg`/`error`，
+ *     于是原因被整条换成兜底串。**`test/v61-b1-template-export.js` 当场照红**
+ *     （期望「保存目录不可写」，实得「未知错误」）——这就是它存在的意义。
+ *   · `s.message`（`ml:trainStatus` 的状态对象）—— 既无 `ok/success` 也无 `error/errorMsg`，
+ *     gwFailure 走"认不出的对象"分支直接返回兜底串，侧车给的真实失败原因被丢掉。
+ * 判据因此不是"看 type 是不是 success"，而是**逐条具名**：谁不是欠账，就写清是哪一条、为什么。
  */
-const TOAST_RAW_BASELINE = 184;
+const TOAST_RAW_BASELINE = 5;
+/**
+ * **不是欠账**的调用，逐条具名冻结。每条都必须写清 `why`——
+ * 没有理由的豁免和放宽正则没有区别。
+ */
+const TOAST_NOT_DEBT_ALLOWLIST = [
+  {
+    file: 'src/renderer/pages/page-ml-monitor.js',
+    snippet: "(res.message || t('已启动 Excel 训练任务'), 'success')",
+    why: '成功路径的业务消息：gwFailure 命中 ok===true 分支会直接返回 fallback，把成功消息丢掉',
+  },
+  {
+    file: 'src/renderer/pages/page-ml-monitor.js',
+    snippet: "(res.message || t('已清空'), 'success')",
+    why: '同上：成功路径的业务消息，交给 gwFailure 会被判成无错误而丢掉',
+  },
+  {
+    file: 'src/renderer/app.js',
+    snippet: "(s.message || t('ML 模型训练失败'), 'error')",
+    why: '`s` 是 ml:trainStatus 的状态对象（status/message），不是失败信封；它的 message 本来就是人话',
+  },
+  {
+    file: 'src/renderer/pages/page-data-gateway.js',
+    snippet: '(_dgPipelineTemplateExport.message, \'error\')',
+    why: '这条 message 上一行刚由 gwApiErr 生成，已经是人话；再包一次会被判成"认不出的对象"而丢掉原因',
+  },
+  {
+    file: 'src/renderer/pages/page-data-gateway.js',
+    snippet: '(_dgPipelineTemplateExport.message, \'error\')',
+    why: '同上（catch 分支那一处）：message 已是人话，再包一次会丢原因',
+  },
+];
 const SEALED_PATHS = [
   { file: 'src/renderer/pages/page-backup.js', fn: 'window.restoreBackup', label: 'J72/J74/J75 恢复失败路径' },
   { file: 'src/renderer/pages/page-task-center.js', fn: 'window._doDeleteWithCascade', label: 'J76 彻底删除路径' },
@@ -603,9 +742,34 @@ function runShapeChecks() {
     if (hits.length) { offendersByFile.set(path.relative(root, file).replace(/\\/g, '/'), hits); total += hits.length; }
   }
 
-  check('D0 前置：形态扫描确实扫到了东西（否则下面全是恒真）', () => {
+  // 逐条对具名豁免表核销：在表里的不是欠账，其余一律是欠账。
+  // ⚠ 不按 toast 类型分流——`type` 说明不了"这个值是不是原始错误"（见文件头两个坑）。
+  const allowRemaining = TOAST_NOT_DEBT_ALLOWLIST.map((x) => `${x.file} :: ${x.snippet}`);
+  const debtHits = [];
+  const allowedHits = [];
+  for (const [file, hits] of offendersByFile) {
+    for (const call of hits) {
+      const key = `${file} :: ${call}`;
+      const at = allowRemaining.indexOf(key);
+      if (at >= 0) { allowRemaining.splice(at, 1); allowedHits.push({ file, call }); }
+      else debtHits.push({ file, call });
+    }
+  }
+
+  check('D0 前置：扫描器**还认得出**欠账形态（存量已清零，空集不能当成"守住了"）', () => {
     assert.ok(files.length > 30, `只扫到 ${files.length} 个渲染层文件`);
-    assert.ok(total > 50, `全仓库只命中 ${total} 处，正则可能已退化成永不匹配`);
+    // ⚠ 存量降到 0 之后，原来的「total > 50」再也不成立，而把它删掉等于
+    //   把唯一的"判据没退化"防线一起删掉。改成**对已知反例取样**：
+    //   扫描器必须在构造的源码上认出欠账，且不把已收口写法误判成欠账。
+    const positive = scanRawToastCalls(
+      [
+        "showToast(t('保存失败: ') + (e.message || ''), 'error');",
+        "showToast((res && res.errorMsg) || t('失败'), 'error');",
+      ].join('\n'));
+    assert.strictEqual(positive.length, 2,
+      `扫描器认不出已知的两条欠账写法（只认出 ${positive.length} 条）——判据已退化成恒真`);
+    const negative = scanRawToastCalls("showToast(gwApiErr(res, t('保存失败')), 'error');");
+    assert.deepStrictEqual(negative, [], '扫描器把已收口写法也算成欠账，计数不可信');
   });
 
   check('D1 【已收口路径硬断言 0】本轮修的两条路径不得把异常原文直接送进 toast', () => {
@@ -622,13 +786,24 @@ function runShapeChecks() {
     }
   });
 
-  check(`D2 【欠账冻结】全仓库同形态计数不得超过基线 ${TOAST_RAW_BASELINE}`, () => {
-    assert.ok(total <= TOAST_RAW_BASELINE,
-      `同形态写法从 ${TOAST_RAW_BASELINE} 涨到 ${total} 处。新代码必须走 gwFailure/gwApiErr。`
-      + `\n    新增分布：${[...offendersByFile].map(([f, h]) => `${f}×${h.length}`).join('、')}`);
-    if (total < TOAST_RAW_BASELINE) {
-      console.log(`  ℹ 欠账已降到 ${total} 处（基线 ${TOAST_RAW_BASELINE}），可以把基线调低`);
-    }
+  check('D2 【欠账硬断言 0】失败路径不得再有异常原文/信封字段直通 toast', () => {
+    const lines = debtHits.map((h) => `${h.file} :: ${h.call}`);
+    assert.deepStrictEqual(lines, [],
+      '这些调用把错误对象的字段直接送进 toast，没走唯一读取器 gwApiErr/gwFailure：\n    '
+      + lines.join('\n    '));
+  });
+
+  check(`D2b 【具名豁免】非欠账调用按清单逐条核销（共 ${TOAST_NOT_DEBT_ALLOWLIST.length} 条）`, () => {
+    // 豁免表里每一条都必须**真的还在代码里**：收口掉了却留在表里，
+    // 下一个人会以为那处仍然豁免，等于给新写法留了个不被看守的口子。
+    assert.deepStrictEqual(allowRemaining, [],
+      '豁免清单里这些条目在代码里已经不存在了，请从清单删除：\n    ' + allowRemaining.join('\n    '));
+    assert.strictEqual(allowedHits.length, TOAST_NOT_DEBT_ALLOWLIST.length,
+      `核销掉 ${allowedHits.length} 条，清单有 ${TOAST_NOT_DEBT_ALLOWLIST.length} 条`);
+    assert.ok(TOAST_NOT_DEBT_ALLOWLIST.every((x) => x.why && x.why.length > 10),
+      '豁免必须写清理由——没有理由的豁免和放宽正则没有区别');
+    assert.strictEqual(total, TOAST_RAW_BASELINE,
+      `同形态总数 ${total} ≠ 基线 ${TOAST_RAW_BASELINE}（基线 = 豁免清单条数）`);
   });
 
   check('D3 【唯一读取器不得被绕开】gwApiErr 必须是 gwFailure 的外壳，不许各自再实现一遍', () => {
@@ -662,7 +837,8 @@ app.whenReady().then(async () => {
     await new Promise((r) => setTimeout(r, 400));
     const ready = await win.webContents.executeJavaScript(
       '({ restore: typeof window.restoreBackup, del: typeof window._doDeleteWithCascade, '
-      + 'failure: typeof window.gwFailure, toast: typeof window.showToast, labels: typeof window.HumanLabels })',
+      + 'failure: typeof window.gwFailure, toast: typeof window.showToast, labels: typeof window.HumanLabels, '
+      + 'diag: typeof window.diagnoseProviderFromDetail })',
     );
     check('A0 前置：真渲染进程里被测函数与读取器都在（否则 A 段全是恒真）', () => {
       assert.strictEqual(ready.restore, 'function', 'window.restoreBackup 不在');
@@ -670,6 +846,7 @@ app.whenReady().then(async () => {
       assert.strictEqual(ready.failure, 'function', 'window.gwFailure 不在');
       assert.strictEqual(ready.toast, 'function', 'window.showToast 不在');
       assert.strictEqual(ready.labels, 'object', 'window.HumanLabels 不在');
+      assert.strictEqual(ready.diag, 'function', 'window.diagnoseProviderFromDetail 不在 —— E 段会整段恒真');
     });
     if (ready.restore === 'function') await runRendererChecks(win);
 

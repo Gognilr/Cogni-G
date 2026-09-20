@@ -187,7 +187,7 @@ window.pgDictAddEquipClass = async function() {
   var portsJson = portsArr.length ? JSON.stringify(portsArr) : null;
   var tplJson = '[]';
   if (tpl.trim()) {
-    try { JSON.parse(tpl.trim()); tplJson = tpl.trim(); } catch (e) { showToast(t('属性模板 JSON 格式错误：') + e.message, 'error'); return; }
+    try { JSON.parse(tpl.trim()); tplJson = tpl.trim(); } catch (e) { showToast(t('属性模板 JSON 格式错误：') + gwApiErr(e, t('未知错误')), 'error'); return; }
   }
   var token = await _pgRequestEditToken();
   if (!token) return;
@@ -225,7 +225,7 @@ window._pgDoSaveEquipClass = async function(code, tokenStr) {
   var portsJson = portsArr.length ? JSON.stringify(portsArr) : null;
   var tplJson = '[]';
   if (tpl.trim()) {
-    try { JSON.parse(tpl.trim()); tplJson = tpl.trim(); } catch (e) { showToast(t('属性模板 JSON 格式错误：') + e.message, 'error'); return; }
+    try { JSON.parse(tpl.trim()); tplJson = tpl.trim(); } catch (e) { showToast(t('属性模板 JSON 格式错误：') + gwApiErr(e, t('未知错误')), 'error'); return; }
   }
   var res = await window.api.graph.upsertEquipmentClass({ class_code: code, class_name: name, icon: null, attr_template_json: tplJson, ports_json: portsJson, sort_order: sort }, token);
   if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }

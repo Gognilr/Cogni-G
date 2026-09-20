@@ -2177,6 +2177,9 @@ async function _mlTrainWatchTick() {
       if (_mlTrainWatchPrev === 'training') {
         _renderMlTrainChip(s);
         if (s.status === 'done') showToast(t('ML 模型训练完成'), 'success');
+        // ⚠ 不要把 `s` 交给 gwApiErr：`s` 是 `ml:trainStatus` 的**状态对象**（status/message），
+        //   既没有 `ok/success` 也没有 `error/errorMsg`，gwFailure 会走"认不出的对象"分支直接返回
+        //   兜底串 ⇒ 侧车给的真实失败原因被丢掉。这里的 `s.message` 本来就是给人看的那句话。
         else if (s.status === 'failed') showToast(s.message || t('ML 模型训练失败'), 'error');
       }
       nextDelay = 20000;
@@ -3052,12 +3055,12 @@ window.cycleRoutingMode = async function() {
     var result = await setRoutingConfigWithCapability({ policy: next });
     if (result === null) return;
     if (!result || !result.ok) {
-      showToast(t('切换失败：') + ((result && result.errorMsg) || t('未知错误')), 'error');
+      showToast(t('切换失败：') + gwApiErr(result, t('未知错误')), 'error');
       return;
     }
     applyRoutingMode(next, true);
     showToast(t('全局默认路由模式已切换为 ') + meta.shortLabel + t('（已锁定运行模式的任务不受影响）'), 'success');
-  } catch (e) { showToast(t('切换失败：') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('切换失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // 保持旧的 toggleNetworkMode 名称（向下兼容任何可能的调用）
@@ -3336,9 +3339,9 @@ window.changePassword = async function() {
       closeModal();
       showToast(t('密码修改成功'), 'success');
     } else {
-      showToast((result && result.errorMsg) || t('旧密码错误，修改失败'), 'error');
+      showToast(gwApiErr(result, t('旧密码错误，修改失败')), 'error');
     }
-  } catch (e) { showToast(t('密码修改失败: ') + (e.message || ''), 'error'); }
+  } catch (e) { showToast(t('密码修改失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.switchPage = switchPage;
