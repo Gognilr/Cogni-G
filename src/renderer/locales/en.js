@@ -9369,7 +9369,6 @@ window.__I18N_EN = {
   '（需管理员配置）': '(requires an administrator)',
   '已记录，需要管理员在高级数据工具中处理后再重新导入本文件；本面板不会自动创建字段定义或单位换算。': 'Recorded. An administrator must handle it in the advanced data tools before this file is imported again; this panel never creates field definitions or unit conversions on its own.',
   '已记录，需要管理员核实该文件后再重新导入；本面板不会跳过坏行强行导入。': 'Recorded. An administrator must verify the file before it is imported again; this panel never skips bad rows to force an import.',
-  '确认生成任务': 'Confirm and create the task',
   '本操作会写入生产数据库，请输入密码确认': 'This operation writes to the production database; enter your password to confirm',
   '导入完成': 'Import complete',
   '导入完成（回执 #{id}）': 'Import complete (receipt #{id})',

@@ -38,6 +38,7 @@ export interface ResidueEntry {
 export type SeedActionKind =
   | 'skip_no_corpus'      // 包里没带语料（干净包 / 正式包）：一个字节都不碰目标机的库
   | 'skip_same_origin'    // 目标机的库已经是本包这份语料
+  | 'skip_existing_production' // 已有主库自己声明为 PRODUCTION：绝不拿演示库替换
   | 'skip_opt_out'        // 调用方显式要求保留已有数据
   | 'reseed';             // 清掉残留（如有）后植入
 
@@ -62,6 +63,8 @@ export interface SeedPlanInput {
   appVersion: string;
   /** 逃生阀是否打开。 */
   keepExisting: boolean;
+  /** 已有主库自己的 active 运行模式；由调用方在打开正式连接前只读探测。 */
+  existingRuntimeMode?: 'DEMO' | 'DEVELOPMENT' | 'PRODUCTION' | null;
 }
 
 export interface ResidueLogger {
@@ -160,7 +163,7 @@ export function reseedResidueEntries(dataDir: string): ResidueEntry[] {
  * 的整段说明。调用方只负责执行，不得另行推断。
  */
 export function planSeedDatabaseAction(input: SeedPlanInput): SeedPlan {
-  const { srcDir, dataDir, appVersion, keepExisting } = input;
+  const { srcDir, dataDir, appVersion, keepExisting, existingRuntimeMode = null } = input;
 
   if (!fs.existsSync(srcDir)) {
     return {
@@ -186,6 +189,16 @@ export function planSeedDatabaseAction(input: SeedPlanInput): SeedPlan {
     return {
       action: 'skip_same_origin', residue: [], origin, stampedOrigin,
       reason: '目标机的库已是本包随包语料（落款一致），无需植入',
+    };
+  }
+
+  // J83：正式库按设计没有演示语料落款。旧判据把“没有落款”误当成“旧演示库”，
+  // 第二次启动就会封存正式库并植入 DEVELOPMENT 演示库。运行模式档案是库内权威事实；
+  // 一旦已有主库明确声明 PRODUCTION，随包演示语料只能跳过，不能用落款缺失反推身份。
+  if (mainExists && existingRuntimeMode === 'PRODUCTION') {
+    return {
+      action: 'skip_existing_production', residue: [], origin, stampedOrigin,
+      reason: '已有主库的运行模式为 PRODUCTION：保留生产数据，跳过随包演示语料植入',
     };
   }
 

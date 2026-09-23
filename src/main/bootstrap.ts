@@ -9,6 +9,7 @@ import {
   planSeedDatabaseAction, clearResidueForReseed, pruneSupersededDirs, writeSeedOrigin,
   KEEP_EXISTING_DB_ENV,
 } from './seed-db-residue';
+import { probeExistingDatabaseRuntimeMode } from './existing-db-runtime-mode';
 import { auditRepository } from '../repositories/audit-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { initializeSeedData } from '../services/seed-data';
@@ -113,8 +114,8 @@ function seedBundledDatabase(): void {
   // V6.7 J3/J2：随包语料是**演示语料**，生产库里不该有它。
   // 这一整段跑在 initDatabase() 之前，库还不存在、getActiveMode() 无从查起，
   // 所以按"新库即将采用的模式"判（首启第一屏的选择 > 环境变量 > 默认值）。
-  // ⚠ 判据限定在**全新库**：库已存在时 planSeedDatabaseAction 本来就会跳过植入，
-  //   而首启第一屏也不会出现（它只在主库文件不存在时问）。
+  // 全新库此时还没有运行模式表，只能按“即将采用的模式”判。已有库则必须读取库内
+  // system_runtime_profiles；不能拿“没有演示落款”反推成旧演示库（J83）。
   if (!fs.existsSync(mainDst) && resolveBootstrapRuntimeMode() === 'PRODUCTION') {
     seedDbLog.info('首启运行模式=PRODUCTION：随包演示语料整段跳过，生产库从空库起步');
     return;
@@ -122,15 +123,24 @@ function seedBundledDatabase(): void {
 
   try {
     const srcDir = path.join(process.resourcesPath, 'seed-db');
+    const existingMode = probeExistingDatabaseRuntimeMode(mainDst);
+    if (existingMode.error) {
+      // 身份读不出来不等于“可以删除”。让后续 initDatabase 给出真正的损坏/锁定诊断，
+      // 也不能拿一份演示库把原始现场盖掉。
+      seedDbLog.warn(`已有主库运行模式只读探测失败：保留原库并交由数据库初始化诊断（${existingMode.error}）`);
+      return;
+    }
     const plan = planSeedDatabaseAction({
       srcDir,
       dataDir,
       appVersion: app.getVersion(),
       keepExisting: (process.env[KEEP_EXISTING_DB_ENV] || '').trim() === '1',
+      existingRuntimeMode: existingMode.mode,
     });
 
     if (plan.action === 'skip_no_corpus') return;   // 干净包 / 正式包：不留日志噪声
     if (plan.action === 'skip_same_origin') { seedDbLog.info(plan.reason); return; }
+    if (plan.action === 'skip_existing_production') { seedDbLog.info(plan.reason); return; }
     if (plan.action === 'skip_opt_out')     { seedDbLog.warn(plan.reason); return; }
 
     // 带了 seed-db 目录却没有主库 = 出包出错了，必须炸而不是静默当成干净包。

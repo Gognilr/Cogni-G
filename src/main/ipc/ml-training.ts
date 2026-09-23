@@ -121,6 +121,9 @@ export function registerMlTrainingHandlers(ctx: IpcContext): void {
         entities: [],
         facts: { file_sha256: fileSha, file_name: path.basename(filePath) },
         createdBy: actor.name,
+        // Excel 是明确的外部导入来源；质量等级仍由空实体清单判为未评估，
+        // 这里仅修正来源血缘，不把它冒充成可晋级的真实生产证据。
+        dataOrigin: 'IMPORTED',
         actorUserId: actor.userId ?? null,
         purpose: 'RESEARCH',
         trainingConfig: { entry: 'ml:trainFromExcel' },

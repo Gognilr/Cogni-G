@@ -4,7 +4,7 @@
 >
 > **共同工程契约（开工必读）**：[docs/AI_ENGINEERING_CONTRACT.md](docs/AI_ENGINEERING_CONTRACT.md)
 >
-> **当前活跃战线**：V6.7，唯一任务状态源为 [docs/V6.7/list.md](docs/V6.7/list.md)（V6.6 基础能力验证与工艺图谱可视化已全部完成并归档，无未完项承接；现场与发布边界仍独立待证）
+> **当前活跃战线**：V6.8，唯一任务状态源为 [docs/V6.8/list.md](docs/V6.8/list.md)（回到本义：导入减负、ML 解绑与脱敏逐项可见；V6.7 已归档，仍有效的遗留账按 V6.8 list §5 承接；现场与发布边界仍独立待证）
 
 ## 强制阅读顺序
 
@@ -13,7 +13,7 @@
 1. 本文件。
 2. [AI 共同工程契约](docs/AI_ENGINEERING_CONTRACT.md)。
 3. [当前动态基线](docs/CURRENT_BASELINE.md)。
-4. [V6.7 唯一任务状态源](docs/V6.7/list.md)及本任务直接规格。
+4. [V6.8 唯一任务状态源](docs/V6.8/list.md)及本任务直接规格（方案与事实底账：[业务调整决策与解决方案](docs/V6.8/业务调整决策与解决方案.md)）。
 5. 涉及陌生模块时，再按需阅读[仓库导览](docs/reference/AGENT_REPO_GUIDE.md)。
 
 共同契约承接 Claude 长期积累的工程纪律；本文件只保留 Codex 入口和协作规则。发生冲突时按共同契约的“事实来源优先级”裁定，不得用旧交接信息覆盖当前源码和动态基线。
@@ -30,7 +30,9 @@
 
 ## 当前工作路由
 
-- V6.7 实现与状态：[docs/V6.7/list.md](docs/V6.7/list.md)
+- V6.8 实现与状态：[docs/V6.8/list.md](docs/V6.8/list.md)
+- V6.8 方案、事实底账与已拍板裁定：[docs/V6.8/业务调整决策与解决方案.md](docs/V6.8/业务调整决策与解决方案.md)
+- V6.7 已归档（历史实现、首客验收收据与外部待证边界）：[docs/V6.7/list.md](docs/V6.7/list.md)
 - V6.7 问题底账与全局普查：[docs/V6.7/问题汇总20260912-源码核查底账.md](docs/V6.7/问题汇总20260912-源码核查底账.md)、[docs/V6.7/全局共性缺陷普查-20260912.md](docs/V6.7/全局共性缺陷普查-20260912.md)
 - V6.6 已归档（历史实现与外部待证边界）：[docs/V6.6/list.md](docs/V6.6/list.md)
 - 工艺图谱可视化增强规格（G1/G2）：[docs/工艺图谱可视化增强方案.md](docs/工艺图谱可视化增强方案.md)

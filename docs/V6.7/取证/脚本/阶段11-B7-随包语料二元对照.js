@@ -40,7 +40,9 @@ const EXE_DIR = 'C:/Users/Administrator/AppData/Local/Programs/CogniG';
 const EXE = path.join(EXE_DIR, 'CogniG.exe');
 const BUNDLED_SEED_DIR = path.join(EXE_DIR, 'resources', 'seed-db');
 /** 语料身份：出包用的就是 `resources/seed-db/`，这两个数字来自那份库本体。 */
-const CORPUS_MAIN_BYTES = 198815744;
+// J84：清洁 field-test seed DB 按审计归档协议写入 1 条跨库锚点后，主库体积更新为
+// 198819840 字节；B7 仍以包内主库实文件 + `.seed-db-origin.json` 双重核对，不放宽为仅看计数。
+const CORPUS_MAIN_BYTES = 198819840;
 const CORPUS_SAMPLES = 216702;
 const CORPUS_USER = 'v65_seed_admin';
 

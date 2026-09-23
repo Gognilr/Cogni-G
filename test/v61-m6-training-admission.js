@@ -34,6 +34,7 @@ app.whenReady().then(async () => {
     const db = database.getDatabase();
 
     const svc = require(path.join(root, 'dist', 'services', 'formal-training-run-service'));
+    const { recordTrainingSnapshot } = require(path.join(root, 'dist', 'services', 'ml-lineage-invalidation-service'));
     const histSvc = require(path.join(root, 'dist', 'services', 'historian-import-service')).historianImportService;
     const graphRepo = require(path.join(root, 'dist', 'repositories', 'graph-repository')).graphRepository;
     const mlBridge = require(path.join(root, 'dist', 'services', 'ml-bridge-service')).mlBridgeService;
@@ -251,8 +252,8 @@ app.whenReady().then(async () => {
       const ln = (ms) => { const d = new Date(ms); const p = n => String(n).padStart(2, '0');
         return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
       const stats = JSON.stringify({ M6_TEMP: { mean: 500, std: 1, slope: 0, n: 30 }, M6_SOFT: { mean: 78, std: 0.5, slope: 0, n: 30 } });
-      db.prepare(`INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status, process_code)
-        VALUES (NULL,?,?,?, 'candidate','M6-PC')`).run(ln(nowMs - 5 * DAY), ln(nowMs - 5 * DAY + 3600000), stats);
+      db.prepare(`INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status, process_code, data_origin)
+        VALUES (NULL,?,?,?, 'candidate','M6-PC','IMPORTED')`).run(ln(nowMs - 5 * DAY), ln(nowMs - 5 * DAY + 3600000), stats);
       const winId = db.prepare('SELECT window_id FROM steady_state_windows ORDER BY window_id DESC LIMIT 1').get().window_id;
 
       // M6_SOFT 尚无质量评估 → 该数据集等级"未评估" → 正式训练必须被挡在 ML 之前。
@@ -313,8 +314,8 @@ app.whenReady().then(async () => {
         (id,batch_id,process_code,window_start,window_end,window_type,steady_state_window_id,confidence,alignment_method,created_at)
         VALUES ('M6-W-1','M6-PB1','M6-PC',?,?,'steady',?,0.9,'manual',?)`)
         .run(win.win_start, win.win_start.slice(0, 11) + '23:59:59', win.window_id, nowIso);
-      const impId = db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at, status, row_count, imported_by)
-        VALUES ('m6-lab.csv',?,?, 'processed',1,'M6测试')`).run('c'.repeat(64), nowIso).lastInsertRowid;
+      const impId = db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at, status, row_count, imported_by, data_origin)
+        VALUES ('m6-lab.csv',?,?, 'processed',1,'M6测试','IMPORTED')`).run('c'.repeat(64), nowIso).lastInsertRowid;
       // 化验时刻 = 窗起点 + 30 分钟，且**与 win_start 用同一分隔符**——窗匹配是字符串比较，
       // 'T'(0x54) > ' '(0x20)，混用分隔符会让窗内样本被判到窗外（M10 已实测过这一类错筛）。
       // ⚠ 必须真的做时间加法：早先写成"把分钟位硬置为 30"，当挂钟分钟 > 30 时
@@ -346,6 +347,13 @@ app.whenReady().then(async () => {
         }
       }
       db.transaction(() => ingestObservations(db, impId, [{ fieldCode: 'M6_SOFT', sampledAt: labelAt, value: 78.5 }]))();
+      // 模拟 J86 的存量错误：同一条配对已有当前特征契约，但来源列仍是旧默认值。
+      // 修复后的入口必须按底层窗/标签来源把它识别为 stale 并覆盖为 IMPORTED，
+      // 不能因为“已配对”而永久跳过。
+      const { WINDOW_FEATURE_SCHEMA_CURRENT_HASH } = require(path.join(root, 'dist', 'shared', 'ml', 'window-feature-schema'));
+      db.prepare(`INSERT INTO label_pairings
+        (label_field_code,label_sampled_at,window_id,window_feature_schema_hash,data_origin)
+        VALUES (?,?,?,?, 'LEGACY_EXISTING')`).run('M6_SOFT', labelAt, win.window_id, WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
 
       let passedRunId = null;
       const orig = mlBridge.trainFromSamples;
@@ -378,12 +386,21 @@ app.whenReady().then(async () => {
       assert.ok(passedRunId && /^run-/.test(passedRunId), '010: 配对入池必须带 training_run_id');
       const after = db.prepare('SELECT COUNT(*) c FROM model_training_runs').get().c;
       assert.strictEqual(after, before + 1, '010: 配对入池必须新增恰好一条收据');
-      const receipt = db.prepare('SELECT status, candidate_id FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
+      const receipt = db.prepare('SELECT status, candidate_id, data_origin FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
       assert.strictEqual(receipt.status, 'validated',
         '010: 训练真的成功时必须写回收据（J28：收据写训练结果，不是入池结果）');
-      const cand = db.prepare('SELECT status, source_reference FROM model_training_candidates WHERE id=?').get(receipt.candidate_id);
+      assert.strictEqual(receipt.data_origin, 'IMPORTED',
+        '010/J86: 配对训练运行必须继承导入样本来源，不得回落 LEGACY_EXISTING');
+      const cand = db.prepare('SELECT status, source_reference, data_origin FROM model_training_candidates WHERE id=?').get(receipt.candidate_id);
       assert.strictEqual(cand.status, 'consumed', '010: 正式训练必须消费候选');
       assert.match(cand.source_reference, /^label_pairing:/, '010: 候选必须记录真实来源');
+      assert.strictEqual(cand.data_origin, 'IMPORTED',
+        '010/J86: 训练候选必须继承导入样本来源，不得回落 LEGACY_EXISTING');
+      const pairingOrigin = db.prepare(
+        'SELECT data_origin FROM label_pairings WHERE label_field_code=? AND label_sampled_at=?'
+      ).get('M6_SOFT', labelAt);
+      assert.strictEqual(pairingOrigin.data_origin, 'IMPORTED',
+        '010/J86: label_pairings 必须明确记录导入来源');
       const who010 = db.prepare('SELECT created_by_user_id, created_by_name FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
       assert.strictEqual(who010.created_by_user_id, j39OperatorId,
         `010: 配对入池的收据同样必须记住发起人（实际 ${who010.created_by_user_id}）`);
@@ -440,6 +457,42 @@ app.whenReady().then(async () => {
         assert.ok(!mjson.status,
           '010/J36: 没有版本/工件证据时不得单独摆出 status，那会让注册闸拿半份证据判通过');
       }
+      // J86：来源不能只停在 candidate/run/pairing，训练快照、池样本和消费关系也必须
+      // 显式继承同一来源；否则下游从 SQLite 重建训练池时会重新看到默认 LEGACY_EXISTING。
+      const recorded = recordTrainingSnapshot({
+        processCode: 'M6-PC',
+        dataOrigin: 'IMPORTED',
+        samples: [{
+          M6_TEMP: 500.2,
+          M6_SOFT: 78.5,
+          _production_batch_id: 'M6-PB1',
+          _steady_state_window_id: 'M6-W-1',
+          _source_import_receipt_ids: [Number(impId)],
+          _label_identity: `M6-PB1:M6_SOFT:${labelAt}`,
+          _data_origin: 'IMPORTED',
+        }],
+        featureFieldCodes: ['M6_TEMP'],
+        targetFieldCodes: ['M6_SOFT'],
+        qualityRuleVersion: 'M6-J86',
+        codeVersion: 'm6-j86-test',
+        modelSchemaVersion: 'features:M6_TEMP|targets:M6_SOFT',
+        createdByName: 'M6测试',
+      });
+      assert.strictEqual(
+        db.prepare('SELECT data_origin FROM ml_training_snapshots WHERE snapshot_id=?').get(recorded.snapshot_id).data_origin,
+        'IMPORTED',
+        '010/J86: 训练快照必须继承导入来源',
+      );
+      assert.strictEqual(
+        db.prepare('SELECT data_origin FROM ml_pool_samples WHERE snapshot_id=?').get(recorded.snapshot_id).data_origin,
+        'IMPORTED',
+        '010/J86: 训练池样本必须继承导入来源',
+      );
+      const lineageOrigins = db.prepare(
+        'SELECT DISTINCT data_origin FROM ml_lineage_consumptions WHERE snapshot_id=? ORDER BY data_origin',
+      ).all(recorded.snapshot_id);
+      assert.deepStrictEqual(lineageOrigins.map(row => row.data_origin), ['IMPORTED'],
+        '010/J86: 训练血缘消费关系必须继承导入来源');
       console.log('TC61-MLADMIT-010 通过：化验配对真实入口过闸门，候选/收据/来源可追溯');
     }
 

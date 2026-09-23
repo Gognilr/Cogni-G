@@ -149,6 +149,8 @@
 | **J79** | ✅ | P3 | **Electron 测试进程跑完不退出**（阶段 8 记为无编号账 C-4，2026-09-20 本轮补编号）。阶段 8 实测 3 个进程从 09-14 / 09-17 起卡死不退。**本轮核对根因**：[`v67-j21-training-admission-entity.js`](../../test/v67-j21-training-admission-entity.js) **全文没有任何 `app.exit` / `app.quit` / `process.exit`** ⇒ 跑完必然挂住；[`v66-r55-model-acceptance.js`](../../test/v66-r55-model-acceptance.js) 用的是 `app.quit()`——**它不带退出码**，且有未关闭窗口/未决 Promise 时根本不退（历史教训「app.quit 吞退出码」）。⚠ **两者都不在 `verify:body` 主链**，所以主链不受影响——但这也意味着它们的成败从来没人看。修法：统一改 `app.exit(failed ? 1 : 0)` 硬落退出码，并立门禁止 Electron 测试用 `app.quit()` 收尾 | — | 待立 | Sonnet |
 | **J80** | ✅ | **P2** | ⚠ **`gwUnwrap` 有两份定义，注释自称"唯一入口"的那份是死的**（2026-09-19 修 J72 收口读取器时照出来的，同族形态）。 [`app.js:739`](../../src/renderer/app.js) 的 `gwUnwrap(result, fallback)` 带降级值参数，上面还有一整段注释说明它是 V6.7 F1 立的「IpcResult 解包唯一入口」；[`ui-components.js:995`](../../src/renderer/pages/ui-components.js) 另有一份 `gwUnwrap(res)` **不收 fallback、失败回 `null`**。而 `index.html` 里 `app.js` 在第 467 行、`ui-components.js` 在第 470 行 ⇒ **后者覆盖前者**，app.js 那份连同它的契约注释**从未生效**。 **已在真渲染进程实测**（非按加载顺序推断）：`window.gwUnwrap.length === 1`、实现体就是 ui-components 那份，且 `gwUnwrap({ok:false,…}, [])` 实测返回 **`null`** 而不是 `[]`。 后果：**26 处**调用点按 app.js 的契约传了第二参数（如 `var _n2Rows = gwUnwrap(_n2RowsResp, []);`），IPC 失败时实际拿到的是 `null` 而不是 `[]` ⇒ 紧跟的 `.length` / `.map` 会抛 TypeError，表现为页面整块静默空白。 **本轮不修**：不在第 1 批·族 2 范围（族 2 修的是**失败信封**读取器，这是**成功解包**读取器），且它牵动 30 个调用点、需要单独一轮核对每个 fallback 的语义。**登记在此，别忘掉** | — | 待立 | 待定 |
 | **J81** | ✅ | **P1** | 🔴 **全新正式机上，模型监控页把随包厂商模型报成"这台机器已经训练好的模型"**（2026-09-20 阶段 11 做 **P0-1b** 孤儿模型取证时照出来的，装机态真机实测）。现场状态：清数据卸载 → 装带语料的包 → 首启第一屏选 **PRODUCTION** ⇒ 库里 `process_defs=0`、`ml_model_registry=0`、`users=0`（客户刚开完户），而 `seedBundledMlModels()` 仍把随包 `needle_coke` / `alkylation` 模型拷进 `userData/ml/models`（它和语料植入是两条独立动作，B7 只管语料）。此时 `ml:trainStatus('needle_coke')` 返回 **`model_loaded:true` / `status:'done'` / `readiness_code:'ML_READY'` / `sample_count:9523` / 4 个目标 + 完整 K-Fold 指标（R² 最高 0.945）**，消息是「已恢复 [xgboost] 模型（训练于 2026-08-09…）」。[`page-ml-monitor.js:903`](../../src/renderer/pages/page-ml-monitor.js) 直接拿它渲染：**模型状态=已完成、数据池样本=9523 条、已训练目标=4 个、指标表 R² 评级「优秀」**——客户在一台他一次训练都没跑过、这个工艺还没装的机器上看到这些。 **⚠ 两层给的答案是相反的**：治理侧 `mlReadiness:get` 同一时刻返回 `runnable:false / production_ready:false`，阻断码 `CONFIRMED_BATCH_MISSING`、`PRODUCTION_THRESHOLD_CONFIGURATION_MISSING`，还给了 next_actions——**那一层是诚实的**。误导来自**侧车工件状态被当成产品可用性**直接上屏，绕开了注册表与准入链（与「死层/旁路」「完成标志被旁路写入顶成真」同族）。 **本轮不修，卡在一个产品裁定**：随包厂商模型在"工艺尚未安装"时到底算不算可用？①**算**（它确实是训练好的）⇒ 那就必须在界面上标明「随包出厂模型 · 非本机训练 · 未经本机数据验证」，且 `sample_count`/指标要标成厂商口径；②**不算** ⇒ `trainStatus` 在无注册行时不得报 `ML_READY`/`model_loaded`，界面按"尚未训练"渲染，出厂模型只在工艺装好并走完注册链后才出现。**我的建议是 ②**：产品已经有一整条模型注册/晋级/激活链（M6），侧车状态越过它自报可用，等于给那条链开后门；①只是给误导加个标签，而客户最常看的就是那四个大字段。 **红态收据**：[`阶段11-P0-1b-孤儿模型场景.js`](取证/脚本/阶段11-P0-1b-孤儿模型场景.js) **5 ✓ / 1 ✗**，落盘 exit 1，红在 P3 并把六个字段原样打出来。它长在**数据**里（装机态 + 空库），修好之前一直可复跑。 **✅ 已修（2026-09-20，负责人裁定 ②「不算可用」）**：新建 [`bundled-model-provenance.ts`](../../src/services/bundled-model-provenance.ts)。**三条合取才压制**——① **出厂标记**（`seedBundledMlModels()` 在植入那一刻落 `.bundled-model-origin.json`，**正向证据**，不靠"库里没记录"反推——反推会把首启被打断之类的状态一起误判）；② `model_training_runs` 里该工艺**零本机训练记录**；③ `ml_model_registry` 里**没有 approved/active 行**。压制时 `model_loaded` / `sample_count` / `targets` / `metrics` 一并清零、就绪码换成专用的 `FACTORY_MODEL_NOT_ADMITTED`、`message` 换成人话原因 + 下一步，并把裁决对象 `factory_model` 随返回体披露；界面据此把状态说成「尚未训练」并加一段说明卡片。 ⚠ **叠加只在 IPC `ml:trainStatus` 一处边界做**：`awaitTrainingOutcome` 直接调服务层、要的是侧车原始事实，在服务层压制会让"刚训练完还没写库"的模型被自己判成出厂模型 ⇒ **训练成功会被判成失败**。**方向单一**：本模块只会让声明变弱，不会让它变强。 **装机复验 7/7 落盘 exit 0**（同一台机、同一产物、B7 的 PRODUCTION 组之后）：压制态 `model_loaded=false` / `readiness_code=FACTORY_MODEL_NOT_ADMITTED` / `sample_count=0` / `targets=0`，message 是那句人话；**同产物对照**——给库里补一条本机训练记录后**立刻**恢复 `model_loaded=true` / `ML_READY`（证明压制是有条件的、不会打瘫正常主流程），验完即删 | — | `TC67-J81-FACTORY-MODEL`（13 项，已接进 `verify:body`）。三条合取**逐分支**用真临时目录 + 真临时库驱动，每条各配同产物对照（本机训练过 / 走完注册链 / 没有出厂标记 / 标记损坏）；另守 **C2「只在一处边界叠加」**（服务层出现叠加即红）与 **C3「渲染层不得自己查注册表」**，以及 **C4 列名漂移**（判据用的列必须真在迁移源码里）。**反例实跑三条**：把三条合取改成"只要有出厂标记就压制" ⇒ 红在 **A2/A3/B2**；叠加漏掉 `metrics` ⇒ 红在 **B1**（指标表会照样渲染出 R² 评级）；IPC 退回直通 ⇒ 红在 **C2**。源码 sha256 逐位还原 | Opus ✅ |
+| **J82** | ✅ | **P1** | ~~**随包 V6.5 合成演示语料与产品“清除演示数据”入口的标记口径不一致，清除后仍显示已安装且大量演示数据残留**（2026-09-20 第二轮 Gate 2 真机实测）。~~ **已修复（2026-09-21，Codex）**：根因确认不只是 UI 探针固定等待 10 秒，而是 synthetic v2 证据快照被全局 C1 触发器阻断、任务结果值历史行漏清导致 FK 残余。新增 v100 迁移把删除例外严格限定为 `DEMO/DEVELOPMENT + SYNTHETIC_DEMO + pack_id`，正式/客户快照仍不可删除；清除计划补齐 schema 外键与 J76 声明 task 列，且先清 V6.5 合成包再清内置演示，避免半清状态。**隔离副本完整清除通过**：2,640 tasks、216,648 samples、216,648 observations、2,225 snapshots 归零；4 个 legacy batches、54 个 legacy samples、1 个 legacy window 保留，`quick_check=ok`、`foreign_key_check=[]`。PRODUCTION 负向副本仍抛 `C1_SNAPSHOT_IMMUTABLE` 且事务回滚。原始红态仍保留作不可变验收记录 | J2 / E1 | 原红态：[`34-gate2-development-ui-clear-proof.json`](取证/运行产物/R2-ACCEPTANCE-20260920-181447/34-gate2-development-ui-clear-proof.json)；修复收据：[`J82-修复汇总.md`](取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-修复汇总.md)、[`J82-development-clear-pass-final.json`](取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-development-clear-pass-final.json)、[`J82-production-c1-reject.json`](取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-production-c1-reject.json) | Codex |
+| **J83** | ✅ | **P0** | 🔴 **功能测试包的正式生产库在第二次启动时被自动换成随包演示库**（2026-09-20 第二轮 Gate 3 前置真机实测，`DATA_INTEGRITY` + `OPERABILITY`，核心链阻断）。最小复现：清数据安装冻结包 → 首启选“正式生产使用” → 建成 `PRODUCTION` 空库（`users=0`、五张关键业务表为 0、无 `.seed-db-origin.json`）→ 正常退出再从同一安装态启动。**期望**：沿用正式库并进入管理员初始化；**实际**：启动日志明确写「有库但无落款 → 自动清理后重新植入」，把正式主库/WAL/SHM/ML 模型搬入 `superseded-*`，活动库改成 `DEVELOPMENT` 演示库（`users=5`、`historian_samples=216,702`、`historian_observations=216,648`、`production_batches=2,190`、`analysis_tasks=2,644`），界面因此直接出现登录页。根因已由源码只读闭环：[`bootstrap.ts:118`](../../src/main/bootstrap.ts) 只在“主库不存在”时按 `PRODUCTION` 跳过演示植入；第二次启动主库已存在，进入 [`planSeedDatabaseAction`](../../src/main/seed-db-residue.ts)，而正式库按设计没有 `.seed-db-origin.json`，遂被判成“有库但无落款”并 `reseed`。旧库本轮尚完整封存在 `superseded-2026-09-20T13-51-34-312Z`，只读 `quick_check=ok`、仍为 `PRODUCTION` 且关键业务计数全 0，故当前可恢复；但产品只保留最近一份封存目录，后续重植存在轮转删除旧库的现实风险，不能把“恰好封存”降级成无损。**无合法产品绕行**：设置 `COGNIG_KEEP_EXISTING_DB=1` 或手工伪造落款都会改变客户正常启动条件，且不满足真实安装态验收。按执行计划，Gate 3 及后续核心链停止，本轮验收只登记不修复 | J2 / J3 / R65 | 四侧红态收据：[`41-gate3-production-reseed-blocker-proof.json`](取证/运行产物/R2-ACCEPTANCE-20260920-181447/41-gate3-production-reseed-blocker-proof.json)（活动库与封存库哈希、完整性、模式、计数、日志原文、源码判据）；待立专项门：带随包语料的安装态首启选 PRODUCTION → 正常重启至少两次 → 主库身份/模式/客户数据逐次不变且不产生 superseded；DEVELOPMENT 同产物仍只植入一次 | Codex GPT-5（高推理）；`src/main/bootstrap.ts`、`src/main/seed-db-residue.ts`、`src/main/existing-db-runtime-mode.ts`、`test/v67-j83-production-restart-seed-guard.js`、`package.json` |
 ---
 
 ## 4. 完成记录
@@ -3860,3 +3862,142 @@ J30：仓库 ✅ / 运行时可达 ✅ / **现场 ✅**（装机复验②三侧�
 
 **收尾更新（2026-09-17）**：`npm run verify` **完整链已取得 exit 0**（落盘回读，见第十一节）。
 此前"主回归 Electron 段既有卡死"的现象本轮未再复现；在它之前挡路的是六条可归因的红，逐条修完即通。
+
+---
+
+### 阶段 12 · J83 修复闭环与修复后 Gate 3–4 真实安装态续验（2026-09-20/21，Codex）
+
+> 本节与上一节严格分轨：上一节记录的是 `R2-ACCEPTANCE-20260920-181447` 的原始红态；本节记录修复运行 `R2-REPAIR-J83-20260920-230906` 的源码、回归、重新安装和真实入口证据。J82 未修复，仍保留为 Gate 2 P1 红项。
+
+#### 一、J83 修复与回归
+
+- 新增 `src/main/existing-db-runtime-mode.ts`，对既有主库只读探测 `system_runtime_profiles`；探测失败不猜模式。
+- `src/main/seed-db-residue.ts` 新增 `skip_existing_production`；明确 `PRODUCTION` 的既有主库不再清理残留、不再重植随包演示库。
+- `src/main/bootstrap.ts` 在既有主库进入 seed planner 前执行模式探测；不可读 fail-closed，生产库直接保留并跳过演示植入。
+- 新增 `test/v67-j83-production-restart-seed-guard.js`，接入 `package.json` verify 链。
+- `npm run build`、`test:v67-j83-production-restart`（7/7）、`test:v66-r65-seed-reseed`（13/13）、`test:v67-j3-j2-first-run-provenance`（20/20）均 exit 0。
+- 完整 `npm run verify` 落盘 exit 0：`通过: 1174 失败: 0 跳过: 37 共计: 1211`。
+
+#### 二、工件与真实重装
+
+- 新功能测试安装包：`release\\工智策 Setup 1.1.5.exe`，SHA-256 `9BBA1D911BB842F0DDA239871F2166BB0F98092861AD38FFC476D772741443FF`，`364,247,296` B，`NotSigned`。
+- 旧红态工件保存在 `E:\\Cogni-G-userdata-backup-20260920\\R2-ACCEPTANCE-20260920-181447-original-installer\\工智策 Setup 1.1.5.exe`，未覆盖。
+- 新工件真实清洁安装后，PRODUCTION 首启 + 两次正常重启均保持 `PRODUCTION`、关键生产表 0、无 seed origin、无新的 `superseded-*`；日志明确记录保留既有生产库并跳过随包演示语料。
+- 同一新工件 DEVELOPMENT 对照仍只植入一次并生成 seed origin，证明修复没有误伤开发调试分支。
+- 主收据：`01-j83-red-field-replay.json`、`03-fieldtest-package.json`、`04-post-uninstall.json`、`05-post-install.json`、`07-first-production-db.json`、`08-installed-production-two-restarts.json`、`10-development-first-db.json`、`11-installed-development-restart.json`。
+
+#### 三、修复后 Gate 状态
+
+| Gate | 修复后状态 | 证据与边界 |
+|---|---|---|
+| Gate 0 | ✅ PASS（沿用前置普查） | 原运行 `R2-ACCEPTANCE-20260920-181447` 的功能全景、覆盖差距和权限矩阵 |
+| Gate 1 | ✅ PASS（沿用前置保护） | 冻结包、冷备份/恢复、保护路径和工具能力证据不变 |
+| Gate 2 | 🔴 FAIL（J82 未修） | 开发调试清除入口仍残留合成任务和 historian 数据；本轮没有用修改源码掩盖该红项 |
+| Gate 3 | ✅ PASS（修复后生产库） | `40`–`51` 系列：身份、step-up、许可证、越权、审计、双人复核及撤销清理 |
+| Gate 4 | ✅ PASS（修复后生产库） | `52`–`59` 系列：空态引导、FCC/合成氨分段装配、字段/单位/约束、图谱编辑软删除、重复导入冲突、退役条件闸 |
+| Gate 5–9 | ⬜ NOT_RUN | 受 J82 的 Gate 2 红项和现场数据/真实外部边界限制，未把工艺包装配结果外推成数据接入、ML 或现场结论 |
+
+Gate 4 的无许可证包导入按源码既定契约分类为 `BY_DESIGN_NO_LICENSE_CORE_PACK_ALLOWED_AFTER_CAPABILITY`：无许可证 + 无 `pack.import` 能力令牌仍被 `CAPABILITY_REQUIRED` 拦截；许可证撤销后具备令牌可导入基础行业包。图谱退役在具备旗舰许可证和令牌时因 GraphRAG 调用 `0/5` 被 `RETIREMENT_CONDITION_FAILED` 阻断，未执行不可逆归档。
+
+#### 四、四轴和边界声明
+
+- 功能实现轴：J83 ✅，J82 🔴（P1）。
+- 本机运行轴：Gate 2 🔴、Gate 3 ✅、Gate 4 ✅。
+- 现场轴：`NO_FIELD_CONCLUSION`，没有真实首客数据或现场系统访问。
+- 发布轴：No-Go；当前为未签名功能测试包，无 provenance/SBOM 收口。
+- 本轮 0 次付费外部模型调用、0 次真实外部系统访问；本地测试许可证已撤销。未 commit、未 push，保留工作区既有改动。
+
+完整修复汇总见 [`docs/V6.7/取证/运行产物/R2-REPAIR-J83-20260920-230906/J83-修复汇总.md`](取证/运行产物/R2-REPAIR-J83-20260920-230906/J83-修复汇总.md)。
+
+### 阶段 12·二、J82 修复闭环（2026-09-21，Codex）
+
+> 本节只记录 J82 的修复与隔离回归，不覆盖 `R2-ACCEPTANCE-20260920-181447` 的原始 Gate 2 红态；未触碰活动 userData，未重新出安装包，未进入真实安装态 Gate 2。
+
+- 根因分为两层：① `SYNTHETIC_DEMO + pack_id` 的 v2 证据快照仍命中全局 C1 删除触发器；② 历史 `task_product_result_values` 等任务子表漏写 `pack_id`，按标记删除后仍会在 `analysis_tasks` 删除处撞 FK。
+- 新增 `src/main/migrations/v100.ts` 并登记到迁移 registry：仅在 active runtime mode 为 `DEMO/DEVELOPMENT` 且行同时具备 `SYNTHETIC_DEMO` 与非空 `pack_id` 时允许清除；PRODUCTION 与无血缘正式快照继续 `C1_SNAPSHOT_IMMUTABLE`。
+- `demo-data-service.ts` 补 schema 外键与 `DECLARED_TASK_COLUMNS` 任务血缘清理，保护所有带 `BEFORE DELETE … RAISE(ABORT)` 的不可篡改表；清除顺序改为先 V6.5 synthetic、后内置演示，避免前段已提交造成半清状态；summary/status 纳入 synthetic 统计。
+- 隔离 DEVELOPMENT 副本完整等待约 9.8 秒后清除通过：2,640 tasks、216,648 samples、216,648 observations、2,225 evidence snapshots 与所有演示 `pack_id` 行归零；legacy historian `4/54/1` 保留，`quick_check=ok`、`foreign_key_check=[]`。
+- 隔离 PRODUCTION 副本负向实证：`C1_SNAPSHOT_IMMUTABLE`，事务回滚，原始 `2644 tasks / 2225 snapshots / 2194 batches` 不变。
+- 受影响回归：`tsc`、`test:v62-c1-snapshot`、`test:v67-j72-j76-failure-envelope`（30 项）、`test:v67-j3-j2-first-run-provenance`（20 项）、`test:v65-s6-demo-isolation`、`test:v63-q1-migration-reliability` 均 exit 0。
+- 完整 `npm run verify` 在 v100 迁移产物登记补齐后取得 exit 0；主回归 `1174/0/37`（通过/失败/跳过），共 `1211`，质量门、文档真值和 J83 防回归均通过。
+
+J82 修复汇总与两种模式收据：[`docs/V6.7/取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-修复汇总.md`](取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-修复汇总.md)。
+
+### 阶段 13 · J82 修复后真实安装态 Gate 2 回归（2026-09-21，Codex）
+
+> 运行编号：`R2-REGRESSION-J82-20260921-150128`。本节与 J82 隔离修复、J83 修复和第二轮原始红态分轨；只登记真实安装态回归事实，不把安装包基线问题混写为源码修复结果。
+
+| 项目 | 结果 | 证据/边界 |
+|---|---|---|
+| 功能测试包 | ⚠ | `E:\cg-j82-regression-package-20260921-150128-r3\工智策 Setup 1.1.5.exe`，`364,249,816` B，SHA-256 `59CAB7429E3873FC16F213D715E10DDD20F2E3FB8BBE03DFCCC0E3A04841670E`，`NotSigned`；证据目录 [`R2-REGRESSION-J82-20260921-150128`](取证/运行产物/R2-REGRESSION-J82-20260921-150128/) |
+| 清洁安装/卸载/恢复 | ✅ PASS | 安装器与卸载器 exit 0；冷备恢复后总指纹与清洁前 `f711cdf007f616a00aba269880c4f68e6a2bc229b00152cf745cc78885721dce` 一致；安装目录、快捷方式、HKCU/HKLM 卸载项均清除，历史保护目录未触碰 |
+| J82 真实产品入口 | ✅ PASS | [`j82-ui-clear.json`](取证/运行产物/R2-REGRESSION-J82-20260921-150128/j82-ui-clear.json)：synthetic 五类归零、`installed=false`、明细 `0`、toast 成功，SQLite `foreign_key_check=[]`；legacy `4/54/1` 保留 |
+| PRODUCTION 首启 | ✅ PASS | Stage9 与 B7 均 `11/11`，`mode_source=first_run_prompt`，无演示语料与 seed origin |
+| DEVELOPMENT 首启 | ⚠ `9/11` | B7 仍 `11/11` 且语料确实植入；Stage9 两项严格判据失败：随包 seed DB 已预置 active DEVELOPMENT 档案，审计无 `mode_source`，并带 `54` 条 `LEGACY_EXISTING` 样本 |
+| “先退出”首启 | ✅ PASS | [`first-run-decline.json`](取证/运行产物/R2-REGRESSION-J82-20260921-150128/first-run-decline.json)：无主库、无 seed origin、进程退出，下一次真实快捷方式再次弹首启框 |
+
+#### 新发现 J84（P1，工件/语料基线）
+
+- **最小复现**：对同一功能测试包清数据安装，使用真实开始菜单快捷方式选择 DEVELOPMENT；检查 `resources/seed-db/chemical-decision.db` 与首次启动审计。
+- **期望**：运行模式由首启选择产生 `mode_source=first_run_prompt`，DEVELOPMENT 语料全部具有演示血缘；**实际**：包内 seed DB 只读为 `user_version=93`，已带 active DEVELOPMENT 运行档案（`created_by=系统`、`activated_at=2026-08-18 12:59:28`，档案表无 `mode_source` 列），并有 `54` 条 `LEGACY_EXISTING` historian samples / `4` 条 legacy batches，导致 Stage9 严格首启来源/全部演示血缘为 `9/11`。
+- **分类**：新工件/seed baseline 差距（不是键盘输入工具错误，也不是 J82 清除逻辑回归）。B7 二元门、J82 UI 清除、PRODUCTION 和关闭分支均通过；验收阶段只取证登记，不在本运行修复。
+- **当前裁定**：Gate 2 `🔴 FAIL（部分通过）`；Gate 3–9 `NOT_RUN/BLOCKED`，现场轴 `NO_FIELD_CONCLUSION`，发布轴 `No-Go`。J84 需要独立修复/重出干净 field-test seed DB 后再开新的验收运行。
+
+本轮 0 次付费外部模型调用、0 次真实外部系统访问；未 commit、未 push，活动 userData 已恢复，现有工作区改动和历史证据均保留。
+
+### 阶段 14–15 · J84 修复后 Gate 3–9 全链实证（2026-09-21，Codex）
+
+运行编号：`R2-GATE3-J84-20260921-194331`。本节只记录新的安装态验收事实；Gate 5–8 的部分通过/外部阻断不外推为现场或发布结论。
+
+| Gate | 当前结论 | 证据与边界 |
+|---|---|---|
+| Gate 2 | ✅ PASS（J84 修复回归） | `R2-REPAIR-J84-20260921-183004`：Stage9 两模式 `11/11`，J82 清除与 B7 通过；干净 seed DB 无 active profile、无 legacy audit，内置演示仅 `54/4/1` |
+| Gate 3 | ✅ PASS | `40`–`51`：身份、step-up、许可证、审计、四眼复核、撤销和残留清理 |
+| Gate 4 | ✅ PASS | `52`–`59`：工艺包、字段/单位/约束、图谱编辑/退役、重复导入和能力闸 |
+| Gate 5 | ⚠ PARTIAL | `60`–`64b`：DCS/LIMS/受控事实/批次/质量/配对主链通；2h 采样不足，重叠段产品未整文件阻断，登记能力差距 |
+| Gate 6 | ⚠ PARTIAL | `65`–`70`：专家准入、批次确认、配对提交、本地训练通过；质量指标不足，模型注册拒绝，未形成合资格注册模型 |
+| Gate 7 | ⚠ 本地 PASS / 外发 BLOCKED | `71`：任务、六层上下文、血缘、审批队列和路由预览通过；无 API/provider，未调用外部模型 |
+| Gate 8 | 🔴 BLOCKED（外部边界） | 付费/业务数据外发需用户确认和 provider/API；当前只完成本地保护与阻断证据 |
+| Gate 9 | ✅ PASS | `72-gate9-cleanup-proof.json`：卸载清净、活动 userData 精确恢复、受保护备份保留 |
+
+#### 新发现 J85（P1，BUG/GAP）
+
+- **最小复现**：在已确认生产批次存在时，通过产品真实 `historian.import` 的 `confirmWindows(..., 'task')` 入口创建生产任务。
+- **期望**：任务创建携带已确认 `production_batch_id` 并继续进入生产任务状态机。
+- **实际**：通用 `taskRepository.createTask()` 路径只写 `linked_batch_code`，未传 `production_batch_id`，返回 `CONFIRM_FAILED` / `PRODUCTION 模式创建任务必须绑定已确认的生产批次`；无半成任务落库。
+- **证据/分类**：`68-gate6-task-pairing-proof.json`、`63-gate5-quality-pairing-proof.json`；`BUG/GAP`，P1；有人工绕行但不应作为生产验收闭环。
+
+#### 新发现 J86（P1，DATA_INTEGRITY）
+
+- **最小复现**：用 Gate 5 产品真实入口导入 DCS/LIMS，确认稳态窗、批准 B 级候选并提交 20 条化验配对，再读取候选、训练运行和侧车训练池血缘。
+- **期望**：现场导入/配对保持现场来源或明确的测试来源，不能伪装成历史存量。
+- **实际**：`training_candidates`、`model_training_runs`、`label_pairings`/训练池路径出现 `data_origin=LEGACY_EXISTING`；训练资格与合成/隔离数据的排除无法仅凭该字段可靠完成。
+- **证据/分类**：`65`、`66`、`69`、`70` 及对应 DB/侧车收据；`DATA_INTEGRITY`，P1。验收阶段只记录，不修改来源投影。
+
+#### 外部边界与清理
+
+- `71` 已证明 `cloud_only + require_outbound_approval=true` 的本地阻断路径；provider/API key 全禁用，外部调用次数为 `0`，没有付费模型调用。
+- `72` 的 `restored_exact=true`、恢复 SHA-256 `3bbc861861c2741404fb655afbb2380ae2557f7165088d2e35f8809f64f2d48c`；卸载后安装目录、快捷方式、HKCU/HKLM 卸载项均不存在，备份保留。
+- 四轴裁定：本机 Gate 2–4/9 通过，Gate 5–6 部分通过，Gate 7 本地通过且真实外发阻断，Gate 8 阻断；现场轴 `NO_FIELD_CONCLUSION`，发布轴 `No-Go`。未 commit/push。
+
+### 阶段 16 · J85/J86 独立修复轨（2026-09-22，Codex）
+
+> 本节是验收后的修复与隔离临时库回归，不覆盖阶段 14–15 的安装态收据；未重新出包，未改动活动 userData，未卸载/清数据，未调用付费外部模型。
+
+- **J85（P1 BUG/GAP）✅ 本地修复**：生产 `confirmWindows('task')` 现在在任务创建前解析唯一已确认生产批次并传入 `production_batch_id`；无唯一确认批次时 fail-closed，不猜批次、不落孤儿任务。`npm run test:v67-j85-task-batch-binding` 通过，既有 `test/v60-f3-production-batch-task.js` 直接回归 exit `0`。
+- **J86（P1 DATA_INTEGRITY）✅ 本地修复**：来源合并规则贯穿导入稳态窗、化验配对、任务归档/Excel 训练、候选、运行、配对、训练快照、SQLite 池和血缘消费；快照 manifest/hash 钉入来源，当前特征契约下的存量旧来源会被识别为 stale 并重算。`test:v61-m6-training-admission` TC001–010、`test:v67-j14-import-data-origin` 8/8、`test:v61-m5-ml-lineage`、`test:v61-m9-window-feature` 全部通过。
+- `npm run build` exit `0`。该修复证据只证明源码与隔离临时库回归，不把 Gate 5/6 部分通过变成全链 PASS；Gate 8 仍因 provider/API 和外发确认缺失而 BLOCKED。
+- 随后执行完整 `npm run verify`，落盘回读 `exit 0`；主回归 **1174 通过 / 0 失败 / 37 跳过 / 1211 总计**，质量门、文档真值、链接门及收尾门均通过。
+- 当前仍不需要 API；只有下一阶段真实 provider 调用才需要用户提供 API/provider，并先确认业务数据脱敏、外发范围与费用。全程未 commit、未 push。
+
+### 阶段 17 · J85/J86 修复后安装态全链复验（2026-09-22，Codex）
+
+运行编号：`R2-REPAIR-J85J86-INSTALLED-20260922-095338`。重新打包安装器 SHA-256 `6D4746E34B51C801B2CE80082963C6FA6CA90B602978962BFC334023A655664D`，NotSigned。Gate 2 首启 PRODUCTION `11/11`、Gate 3 身份链、Gate 9 清洁卸载/冷备精确恢复/重装登录通过；Gate 5–6 仍为部分通过（稳态采样密度、模板 05 重放冲突、训练有效样本不足、模型注册为 0）；Gate 7 本地链通过且外发调用 0；Gate 8 本地网关安全能力通过，但无许可证带能力令牌仍可导入内置 FCC 包，导出包仍出现设备/区域标识与非 `F_` 字段码，真实 provider 仍 BLOCKED。主收据目录：[`取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338`](取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/)。未 commit、未 push、未调用付费外部模型；下一步仅在用户明确提供 provider/API Key 且确认脱敏、外发与费用后进入真实调用。
+
+2026-09-22 配置后复验：用户已在安装版系统设置中完成 DeepSeek-V4-Pro 配置；安装态确认 provider 已启用/默认。只执行两次不含业务数据的合成诊断（`ping` HTTP 200/125ms；流式诊断 HTTP 200、首响应 171ms、126 分块、5516ms），证据为 [`15-gate8-external-provider-diagnostic-20260922.json`](取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/15-gate8-external-provider-diagnostic-20260922.json)。设置页诊断不计入业务外发审计，`external_call_audits` 仍为 0；恢复后的正式库没有任务、生产批次或历史样本，因此真实业务外发链保持 `NOT_RUN`，不把合成健康检查外推成全链通过。
+
+2026-09-22 Gate 8.2 安装态业务链尝试：在已确认 FCC 生产批次上创建任务 `AT-20260922-604CF7F2`，脱敏预览 29 字段（`P0=0/P1=29/P2=0/P3=0`，提示词约 8 KB），路由 `cloud_only → cloud_llm`。真实队列在本地 ML 预测门以 `ML_PREDICT_UNAVAILABLE` fail-closed；侧车健康但 FCC `model_loaded=false`，最近一次训练只有 1 条有效样本（至少需 5 条）。安装态 `ml/models/fcc/` 只有 1 条 `data_pool.json` 与信任清单，无 FCC 模型二进制/缩放器/OOD 工件，属于模型资格/数据准备差距。任务停在 `ready_for_review`，未创建出站审批，`outbound_security_audits=0`、`external_call_audits=0`、待审批 0；本次没有业务付费调用。追加稳态窗候选 2–5 的合并确认被 D 级质量门阻断，未绕过；同时重现 J86 任务 `data_origin=LEGACY_EXISTING` 与导入批次 `IMPORTED` 不一致。主收据 [`16-gate8-business-chain-proof-20260922.json`](取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/16-gate8-business-chain-proof-20260922.json)。Gate 8.2 `BLOCKED（本地 ML 证据门）`，仅证明保护链，不证明 provider 业务调用或四眼审批。
+
+2026-09-22 Gate 8.2 模型资格补齐与复试：先以 [`17a-gate8-backup-integrity-20260922.json`](取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/17a-gate8-backup-integrity-20260922.json) 固化活动库在线冷备份（SHA-256 `C49D8F2F313DE618ECDA9131C835FECBF1B081048652ABFC045653D5335DC90`，`integrity_check=ok`），再通过产品配对入口从 LIMS 回执 `6` 选择 5 个时点 × 7 个产品标签共 35 条。首轮 B 级资格阻断，按产品流程批准候选 `id=3` 后重试，训练运行 `id=2` 为 `validated`，FCC 模型工件生成并加载（池样本 36）；但注册闸仍 `registrable=false`、`ml_model_registry=0`，原因是 `group_batch` 只有一个独立批次、有限 R² 不可用。LIMS 回执 `6` 的样本来源仍为 `LEGACY_EXISTING`，候选/训练运行落 `MIXED`，J86 持续。随后重试同一任务，队列成功但本地不确定性门以 `ML_UQ_ABSTAIN` fail-closed；任务 `analysis_failed`，未创建出站审批，`outbound_security_audits` 和 `external_call_audits` 均无增量，未发生业务付费调用。主收据 [`17-gate8-fcc-training-attempt-20260922.json`](取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/17-gate8-fcc-training-attempt-20260922.json) 与 [`18-gate8-business-retry-after-fcc-20260922.json`](取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/18-gate8-business-retry-after-fcc-20260922.json)。Gate 8.2 仍 `BLOCKED（ML_UQ_ABSTAIN；模型注册/验证证据不足）`；不手工放宽不确定性门、伪造 R²、注册/激活模型或强行调用外部 provider。
+
+配套源码焦点回归：`npm run test:v67-j52-abstain-diagnosis` 通过 `6/6`，`npm run test:v67-j68-abstain-status` 通过 `9` 项；仅证明拒答分型/诊断契约，不能替代安装态业务链证据。

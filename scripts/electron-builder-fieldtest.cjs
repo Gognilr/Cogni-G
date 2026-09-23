@@ -24,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const packageJson = require('../package.json');
 const { verifyTrustManifests } = require('./generate-ml-trust-manifests');
+const { validateFieldTestSeedDb } = require('./validate-fieldtest-seed-db.cjs');
 
 if (process.env.COGNIG_FIELD_TEST_BUILD !== '1') {
   throw new Error(
@@ -64,6 +65,10 @@ if (seedDbDir) {
   if (!path.isAbsolute(seedDbDir)) throw new Error('COGNIG_FIELD_TEST_SEED_DB 必须是绝对路径');
   const mainDb = path.join(seedDbDir, 'chemical-decision.db');
   if (!fs.existsSync(mainDb)) throw new Error(`随包语料目录里没有主库：${mainDb}`);
+  // J84：field-test seed DB 是一次性安装态基线，不能携带旧库的 active runtime
+  // profile，也不能把内置演示样本落成 LEGACY_EXISTING。验证必须在出包配置阶段
+  // fail-closed，不能等安装后再由 Stage9 才发现。
+  validateFieldTestSeedDb(mainDb);
   seedDbEntries.push({ from: seedDbDir, to: 'seed-db/', filter: ['**/*.db'] });
 }
 

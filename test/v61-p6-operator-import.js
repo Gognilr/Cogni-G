@@ -21,10 +21,10 @@ const code = executable(src);
 
 // ── ① 三步结构齐全 ─────────────────────────────────────────────────────────
 assert(/_step1Html/.test(code) && /_step2Html/.test(code) && /_step3Html/.test(code),
-  '必须有三个步骤渲染函数：选文件 / 系统处理摘要 / 确认生成任务');
+  '必须有三个步骤渲染函数：选文件 / 系统处理摘要 / 确认导入');
 assert(/选择文件/.test(code), '第一步必须是选择文件');
 assert(/系统处理摘要/.test(code), '第二步必须是系统处理摘要');
-assert(/确认生成任务/.test(code), '第三步必须是确认生成任务');
+assert(/确认导入/.test(code), '第三步必须是确认导入');
 
 // ── ② 三类计数取自服务端 plan.summary，不本地计数 ──────────────────────────
 assert(/plan\.summary/.test(code), '必须读取服务端 automaticMapping.plan.summary');
@@ -39,7 +39,7 @@ assert(!/filter[\s\S]{0,60}disposition[\s\S]{0,40}\.length/.test(code),
 assert(/status\s*===\s*'BLOCKED'/.test(code), '必须显式判断 automaticMapping.status===BLOCKED');
 assert(/blockReason/.test(code), 'BLOCKED 时必须展示 blockReason');
 assert(/_canShowStep3[\s\S]{0,300}status\s*!==\s*'READY'[\s\S]{0,10}return false|_canShowStep3[\s\S]{0,300}status\s*===\s*'READY'/.test(code),
-  '第三步（确认生成任务）必须显式要求 automaticMapping.status===READY 才可显示');
+  '第三步（确认导入）必须显式要求 automaticMapping.status===READY 才可显示');
 
 // ── ④ 禁露内部标识 ───────────────────────────────────────────────────────────
 // 守的是**能力**：这些内部标识不得出现在操作员看得见的地方。

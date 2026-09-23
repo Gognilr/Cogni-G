@@ -9,7 +9,7 @@
 //  · src/services/handover-batch-ingestion-service.ts / -types.ts（ControlledFactPreview 返回结构）。
 //
 // 设计边界（裁定 23/27，逐条落地）：
-//  · 目标固定流程：选文件 → 看系统识别摘要 → 只处理少数例外 → 确认生成任务；
+//  · 目标固定流程：选文件 → 看系统识别摘要 → 只处理少数例外 → 确认导入；
 //  · 三类计数（自动处理/需确认/已阻断）一律取自服务端 plan.summary，本模块不自行计数；
 //  · 禁止渲染字段内部编码、缩放/偏移换算系数、手工表头签名哈希、
 //    来源档案内部编号、图节点内部编号、稳态算法参数、阶段开发代号；
@@ -469,8 +469,8 @@
   }
 
   function _step3Html() {
-    if (_mode === 'TIMESERIES') return _stepShellHtml(3, t('确认生成任务'), _tsConfirmHtml());
-    if (_mode === 'FACTS') return _stepShellHtml(3, t('确认生成任务'), _factsConfirmHtml());
+    if (_mode === 'TIMESERIES') return _stepShellHtml(3, t('确认导入'), _tsConfirmHtml());
+    if (_mode === 'FACTS') return _stepShellHtml(3, t('确认导入'), _factsConfirmHtml());
     return '';
   }
 
@@ -487,7 +487,7 @@
       '</label>' +
     '</div>' +
     '<button class="gw-btn gw-btn-primary" ' + (_tsImporting ? 'disabled' : '') + ' ' + gwAction('op.confirmImport') + '>' +
-      escapeHtml(_tsImporting ? t('导入中…') : t('确认生成任务')) +
+      escapeHtml(_tsImporting ? t('导入中…') : t('确认导入')) +
     '</button>';
   }
 
@@ -518,7 +518,7 @@
       '</label>' +
     '</div>' +
     '<button class="gw-btn gw-btn-primary" ' + (_factsCommitting ? 'disabled' : '') + ' ' + gwAction('op.confirmFacts') + '>' +
-      escapeHtml(_factsCommitting ? t('导入中…') : t('确认生成任务')) +
+      escapeHtml(_factsCommitting ? t('导入中…') : t('确认导入')) +
     '</button>';
   }
 

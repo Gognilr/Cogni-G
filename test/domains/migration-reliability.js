@@ -39,6 +39,11 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.7 J82：v100 的产物是 v2 生产证据删除触发器的开发态合成边界。
+      // 反向脚本恢复 v99 的全量 C1 阻断；重迁后同时钉住 synthetic 例外、
+      // runtime profile 判据与 C1 兜底文案，避免只恢复了触发器名称却丢了安全边界。
+      100: { drop: mig.V100_REVERSE_SQL,
+             check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_production_evidence_v2_delete_immutable' AND sql LIKE '%SYNTHETIC_DEMO%' AND sql LIKE '%system_runtime_profiles%' AND sql LIKE '%C1_SNAPSHOT_IMMUTABLE%')" },
       // V6.7 J58：v99 的产物是离线外发别名反查表 cdp_export_contexts。
       // check 必须连"钥匙列"一起验：只验表在，alias_map_json 没回补也会判通过，
       // 而缺了它，回包里的图谱别名就永远还原不回来（出境的只有别名）。

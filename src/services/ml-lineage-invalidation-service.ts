@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
+import { mergeTrainingDataOrigins } from './formal-training-run-service';
 
 export type MlLineageStatus = 'active' | 'stale' | 'revoked';
 export type MlSourceType =
@@ -24,6 +25,8 @@ type SnapshotConsumer = {
 export interface RecordTrainingSnapshotInput {
   processCode: string;
   samples: Array<Record<string, unknown>>;
+  /** 本次快照声明的来源；为空时从样本 `_data_origin` 合并，绝不猜测单一来源。 */
+  dataOrigin?: string | null;
   featureFieldCodes: string[];
   targetFieldCodes: string[];
   qualityRuleVersion: string;
@@ -119,6 +122,15 @@ function cleanReceiptIds(values: unknown): number[] {
   return Array.from(new Set(values
     .map(value => Number(value))
     .filter(value => Number.isSafeInteger(value) && value > 0))).sort((a, b) => a - b);
+}
+
+function hasColumn(
+  db: Database.Database,
+  table: 'ml_training_snapshots' | 'ml_pool_samples' | 'ml_lineage_consumptions',
+  column: string,
+): boolean {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>)
+    .some(row => row.name === column);
 }
 
 function sourceRefsForSample(
@@ -227,6 +239,10 @@ export function recordTrainingSnapshot(
   const importReceiptIds = Array.from(new Set(allRefs.filter(ref => ref.type === 'IMPORT_RECEIPT').map(ref => Number(ref.id)))).sort((a, b) => a - b);
   const windowIds = Array.from(new Set(allRefs.filter(ref => ref.type === 'STEADY_WINDOW').map(ref => ref.id))).sort();
   const labelIds = Array.from(new Set(allRefs.filter(ref => ref.type === 'LABEL').map(ref => ref.id))).sort();
+  const snapshotDataOrigin = mergeTrainingDataOrigins([
+    input.dataOrigin,
+    ...sampleEntries.map(entry => entry.sample._data_origin),
+  ]);
   const manifest = {
     process_code: processCode,
     sample_hashes: sampleEntries.map(entry => entry.hash).sort(),
@@ -239,6 +255,7 @@ export function recordTrainingSnapshot(
     quality_rule_version: qualityRuleVersion,
     code_version: codeVersion,
     model_schema_version: modelSchemaVersion,
+    data_origin: snapshotDataOrigin,
   };
   const snapshotJson = canonical(manifest);
   const snapshotHash = sha256(snapshotJson);
@@ -251,38 +268,85 @@ export function recordTrainingSnapshot(
     for (const ref of new Map(allRefs.map(ref => [`${ref.type}:${ref.id}`, ref])).values()) {
       assertSourceRefExists(db, ref);
     }
-    db.prepare(`INSERT OR IGNORE INTO ml_training_snapshots
-      (snapshot_id,process_code,snapshot_json,snapshot_sha256,production_batch_ids_json,
-       import_receipt_ids_json,window_ids_json,label_ids_json,quality_rule_version,code_version,
-       model_schema_version,created_by_name,created_at,window_feature_schema_hash)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      snapshotId, processCode, snapshotJson, snapshotHash,
-      JSON.stringify(productionBatchIds), JSON.stringify(importReceiptIds),
-      JSON.stringify(windowIds), JSON.stringify(labelIds),
-      qualityRuleVersion, codeVersion, modelSchemaVersion, createdByName, now,
-      typeof input.windowFeatureSchemaHash === 'string' && input.windowFeatureSchemaHash.trim()
-        ? input.windowFeatureSchemaHash.trim() : null,
-    );
-    const insertPool = db.prepare(`INSERT OR IGNORE INTO ml_pool_samples
-      (sample_id,snapshot_id,process_code,production_batch_id,window_id,label_identity,
-       sample_json,sample_sha256,created_at)
-      VALUES (?,?,?,?,?,?,?,?,?)`);
-    const insertUse = db.prepare(`INSERT OR IGNORE INTO ml_lineage_consumptions
-      (source_type,source_id,consumer_type,consumer_id,snapshot_id,created_at)
-      VALUES (?,?,?,?,?,?)`);
+    const snapshotWindowSchemaHash = typeof input.windowFeatureSchemaHash === 'string' && input.windowFeatureSchemaHash.trim()
+      ? input.windowFeatureSchemaHash.trim() : null;
+    const snapshotHasOrigin = hasColumn(db, 'ml_training_snapshots', 'data_origin');
+    const poolHasOrigin = hasColumn(db, 'ml_pool_samples', 'data_origin');
+    const consumptionHasOrigin = hasColumn(db, 'ml_lineage_consumptions', 'data_origin');
+    const insertSnapshot = snapshotHasOrigin
+      ? db.prepare(`INSERT OR IGNORE INTO ml_training_snapshots
+        (snapshot_id,process_code,snapshot_json,snapshot_sha256,production_batch_ids_json,
+         import_receipt_ids_json,window_ids_json,label_ids_json,quality_rule_version,code_version,
+         model_schema_version,created_by_name,created_at,window_feature_schema_hash,data_origin)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      : db.prepare(`INSERT OR IGNORE INTO ml_training_snapshots
+        (snapshot_id,process_code,snapshot_json,snapshot_sha256,production_batch_ids_json,
+         import_receipt_ids_json,window_ids_json,label_ids_json,quality_rule_version,code_version,
+         model_schema_version,created_by_name,created_at,window_feature_schema_hash)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    if (snapshotHasOrigin) {
+      insertSnapshot.run(
+        snapshotId, processCode, snapshotJson, snapshotHash,
+        JSON.stringify(productionBatchIds), JSON.stringify(importReceiptIds),
+        JSON.stringify(windowIds), JSON.stringify(labelIds),
+        qualityRuleVersion, codeVersion, modelSchemaVersion, createdByName, now,
+        snapshotWindowSchemaHash, snapshotDataOrigin,
+      );
+    } else {
+      insertSnapshot.run(
+        snapshotId, processCode, snapshotJson, snapshotHash,
+        JSON.stringify(productionBatchIds), JSON.stringify(importReceiptIds),
+        JSON.stringify(windowIds), JSON.stringify(labelIds),
+        qualityRuleVersion, codeVersion, modelSchemaVersion, createdByName, now,
+        snapshotWindowSchemaHash,
+      );
+    }
+    const insertPool = poolHasOrigin
+      ? db.prepare(`INSERT OR IGNORE INTO ml_pool_samples
+        (sample_id,snapshot_id,process_code,production_batch_id,window_id,label_identity,
+         sample_json,sample_sha256,created_at,data_origin)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`)
+      : db.prepare(`INSERT OR IGNORE INTO ml_pool_samples
+        (sample_id,snapshot_id,process_code,production_batch_id,window_id,label_identity,
+         sample_json,sample_sha256,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?)`);
+    const insertUse = consumptionHasOrigin
+      ? db.prepare(`INSERT OR IGNORE INTO ml_lineage_consumptions
+        (source_type,source_id,consumer_type,consumer_id,snapshot_id,created_at,data_origin)
+        VALUES (?,?,?,?,?,?,?)`)
+      : db.prepare(`INSERT OR IGNORE INTO ml_lineage_consumptions
+        (source_type,source_id,consumer_type,consumer_id,snapshot_id,created_at)
+        VALUES (?,?,?,?,?,?)`);
+    const writeConsumption = (
+      ref: { type: MlSourceType; id: string },
+      consumerType: string,
+      consumerId: string,
+      origin: string,
+    ): void => {
+      if (consumptionHasOrigin) {
+        insertUse.run(ref.type, ref.id, consumerType, consumerId, snapshotId, now, origin);
+      } else {
+        insertUse.run(ref.type, ref.id, consumerType, consumerId, snapshotId, now);
+      }
+    };
     for (const entry of sampleEntries) {
       const batchId = entry.refs.find(ref => ref.type === 'PRODUCTION_BATCH')?.id ?? null;
       const windowId = entry.refs.find(ref => ref.type === 'STEADY_WINDOW')?.id ?? null;
       const labelIdentity = entry.refs.find(ref => ref.type === 'LABEL')?.id ?? null;
-      insertPool.run(entry.sampleId, snapshotId, processCode, batchId, windowId, labelIdentity, entry.json, entry.hash, now);
+      const sampleDataOrigin = mergeTrainingDataOrigins([input.dataOrigin, entry.sample._data_origin]);
+      if (poolHasOrigin) {
+        insertPool.run(entry.sampleId, snapshotId, processCode, batchId, windowId, labelIdentity, entry.json, entry.hash, now, sampleDataOrigin);
+      } else {
+        insertPool.run(entry.sampleId, snapshotId, processCode, batchId, windowId, labelIdentity, entry.json, entry.hash, now);
+      }
       for (const ref of entry.refs) {
-        insertUse.run(ref.type, ref.id, 'POOL_SAMPLE', entry.sampleId, snapshotId, now);
+        writeConsumption(ref, 'POOL_SAMPLE', entry.sampleId, sampleDataOrigin);
       }
     }
     for (const ref of new Map(allRefs.map(ref => [`${ref.type}:${ref.id}`, ref])).values()) {
-      insertUse.run(ref.type, ref.id, 'TRAINING_SNAPSHOT', snapshotId, snapshotId, now);
+      writeConsumption(ref, 'TRAINING_SNAPSHOT', snapshotId, snapshotDataOrigin);
       for (const consumer of consumers) {
-        insertUse.run(ref.type, ref.id, consumer.type, String(consumer.id), snapshotId, now);
+        writeConsumption(ref, consumer.type, String(consumer.id), snapshotDataOrigin);
       }
     }
   });

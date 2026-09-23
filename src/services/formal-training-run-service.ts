@@ -51,6 +51,27 @@ const SOURCE_TYPE_BY_KIND: Record<TrainingSourceKind, 'FEEDBACK' | 'IMPORTED_DAT
 };
 
 /**
+ * 训练台账的来源标记不是质量等级：`IMPORTED` 仍需经过 H1/准入，
+ * `LEGACY_EXISTING` 也不能被误当成合成数据。这里统一做最小规范化，
+ * 避免新的训练入口因漏传来源而静默落成空值或使用不一致的默认值。
+ */
+export const LEGACY_TRAINING_DATA_ORIGIN = 'LEGACY_EXISTING';
+
+export function normalizeTrainingDataOrigin(value: unknown): string {
+  const origin = String(value ?? '').trim();
+  return origin || LEGACY_TRAINING_DATA_ORIGIN;
+}
+
+/** 合并一批样本/窗口的来源；混合来源如实标为 MIXED，不猜单一来源。 */
+export function mergeTrainingDataOrigins(values: ReadonlyArray<unknown>): string {
+  const origins = [...new Set(values
+    .map(value => String(value ?? '').trim())
+    .filter(Boolean))];
+  if (origins.length === 0) return LEGACY_TRAINING_DATA_ORIGIN;
+  return origins.length === 1 ? origins[0] : 'MIXED';
+}
+
+/**
  * 把训练特征列名归约成"可被质量门评估的实体清单"。
  *
  * 必须做这一步：训练特征里混着派生列（`__std`/`__rate`/`__cyc_*`）和标量上下文键
@@ -142,6 +163,8 @@ export interface FreezeCandidateInput {
   /** 数据集规模与身份证据（样本数、特征/标签列、窗口/批次 ID 等），进快照并参与哈希。 */
   facts: Record<string, unknown>;
   createdBy: string;
+  /** 数据集实际来源；不传表示存量来源不明，明确落 LEGACY_EXISTING。 */
+  dataOrigin?: string | null;
 }
 
 export interface FrozenCandidate {
@@ -215,6 +238,7 @@ export function freezeTrainingCandidate(
   if (!processCode) throw new Error('冻结训练候选必须指定工艺');
   const createdBy = (input.createdBy || '').trim();
   if (!createdBy) throw new Error('冻结训练候选必须带操作者身份');
+  const dataOrigin = normalizeTrainingDataOrigin(input.dataOrigin);
 
   const snapshot: Record<string, unknown> = {
     source_kind: input.sourceKind,
@@ -222,6 +246,7 @@ export function freezeTrainingCandidate(
     process_code: processCode,
     entities: (input.entities || []).map(e => ({ entityType: e.entityType, entityId: e.entityId })),
     facts: input.facts || {},
+    data_origin: dataOrigin,
   };
   const snapshotJson = canonicalizeDatasetSnapshot(snapshot);
   const sha = datasetSha256(snapshotJson);
@@ -236,10 +261,10 @@ export function freezeTrainingCandidate(
     const now = new Date().toISOString();
     const id = Number(db.prepare(`INSERT INTO model_training_candidates
       (process_code, source_type, source_reference, dataset_snapshot_json, dataset_sha256,
-       status, created_by_name, created_at)
-      VALUES (?,?,?,?,?,'ready',?,?)`).run(
+       status, created_by_name, created_at, data_origin)
+      VALUES (?,?,?,?,?,'ready',?,?,?)`).run(
       processCode, SOURCE_TYPE_BY_KIND[input.sourceKind], input.sourceReference,
-      snapshotJson, sha, createdBy, now,
+      snapshotJson, sha, createdBy, now, dataOrigin,
     ).lastInsertRowid);
     auditRepository.writeAuditLog({
       action_code: AuditActionCode.TRAINING_CANDIDATE_FROZEN,
@@ -249,7 +274,7 @@ export function freezeTrainingCandidate(
       detail_json: JSON.stringify({
         process_code: processCode, source_kind: input.sourceKind,
         source_reference: input.sourceReference, dataset_sha256: sha,
-        entity_count: (input.entities || []).length,
+        entity_count: (input.entities || []).length, data_origin: dataOrigin,
       }),
     });
     return { candidateId: id, datasetSha256: sha, snapshotJson, reused: false, status: 'ready' };
@@ -317,9 +342,10 @@ export function startTrainingRun(
 
   let blocked: { candidateId: number; decision: string; grade: string; reason: string } | null = null;
   const started = db.transaction((): StartedTrainingRun | null => {
-    const cand = db.prepare(`SELECT id, process_code, dataset_snapshot_json, dataset_sha256, status
+    const cand = db.prepare(`SELECT id, process_code, dataset_snapshot_json, dataset_sha256, status, data_origin
       FROM model_training_candidates WHERE id=?`).get(input.candidateId) as {
         id: number; process_code: string; dataset_snapshot_json: string; dataset_sha256: string; status: string;
+        data_origin: string | null;
       } | undefined;
     if (!cand) throw new Error(`训练候选 #${input.candidateId} 不存在`);
 
@@ -363,11 +389,11 @@ export function startTrainingRun(
     const runId = Number(db.prepare(`INSERT INTO model_training_runs
       (candidate_id, process_code, source_type, source_reference, training_run_id, training_config_json,
        dataset_snapshot_json, dataset_sha256, training_metrics_json, validation_json, artifact_paths_json,
-       status, created_by_user_id, created_by_name, created_at, started_at)
-      VALUES (?,?,'LOCAL_TRAINING',?,?,?,?,?,'{}','{}','[]','candidate',?,?,?,?)`).run(
+       status, created_by_user_id, created_by_name, created_at, started_at, data_origin)
+      VALUES (?,?,'LOCAL_TRAINING',?,?,?,?,?,'{}','{}','[]','candidate',?,?,?,?,?)`).run(
       input.candidateId, cand.process_code, `candidate:${input.candidateId}`, trainingRunId,
       JSON.stringify(config), cand.dataset_snapshot_json, cand.dataset_sha256,
-      input.actorUserId ?? null, actorName, now, now,
+      input.actorUserId ?? null, actorName, now, now, normalizeTrainingDataOrigin(cand.data_origin),
     ).lastInsertRowid);
     auditRepository.writeAuditLog({
       action_code: AuditActionCode.TRAINING_RUN_STARTED,
@@ -377,6 +403,7 @@ export function startTrainingRun(
       detail_json: JSON.stringify({
         training_run_id: trainingRunId, candidate_id: input.candidateId, purpose,
         process_code: cand.process_code, dataset_sha256: cand.dataset_sha256,
+        data_origin: normalizeTrainingDataOrigin(cand.data_origin),
         admission_grade: admission.grade, admission_decision: admission.decision,
         candidate_consumed: consumed,
       }),

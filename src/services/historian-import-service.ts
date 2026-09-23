@@ -76,6 +76,7 @@ import {
   datasetValidationReceipt,
   registrableMetrics,
   assessableEntitiesForFeatureKeys,
+  mergeTrainingDataOrigins,
 } from './formal-training-run-service';
 import { approveTrainingCandidateWithAudit } from './training-admission-service';
 import {
@@ -339,6 +340,7 @@ export interface SteadyWindow {
   task_id: number | null;
   created_at: string;
   process_code?: string | null; // 工艺隔离根治：窗所属工艺（NULL=未分类/共享），按工艺分区识别时落定
+  data_origin?: string | null; // V6.7 J86：训练来源沿稳态窗继续向候选/运行传播
 }
 
 export interface FieldWindowStats {
@@ -1904,6 +1906,7 @@ export class HistorianImportService {
         const sample: Record<string, unknown> = {
           _sample_weight: 1,
           _source: 'historian',
+          _data_origin: w.data_origin || 'LEGACY_EXISTING',
           _steady_state_window_id: w.window_id,
           _production_batch_id: windowBatchIds.get(w.window_id) ?? null,
         };
@@ -1948,6 +1951,9 @@ export class HistorianImportService {
               .sort((a, b) => Number(a) - Number(b)),
           },
           createdBy: extra?.operatorName || '系统',
+          // J86：候选来源必须继承稳态窗/导入回执的实际来源，不能让新导入数据
+          // 因训练闸门未显式传值而回落成 LEGACY_EXISTING。
+          dataOrigin: mergeTrainingDataOrigins(subs.map(sample => sample._data_origin)),
           // V6.7 J39：**训练发起人必须进收据**。IPC 早就把 operatorUserId 注进 extra 了
           // （P0-#2 归属服务端权威），这里却没往下传 ⇒ 收据的 created_by_user_id 恒为 NULL、
           // created_by_name 恒为「系统」。后果不是少记一个字段：模型晋级的职责分离判据
@@ -2070,6 +2076,10 @@ export class HistorianImportService {
     const taskModeLinks: SteadyWindowLinkResult[] = [];
     for (const w of windows) {
       const { fields: stats } = parseWindowStats(w.stats_json); // A3s：同上，__meta 不得落成幻影测点
+      // 生产模式下，任务必须在创建时绑定唯一且已确认的生产批次。
+      // 这里只做纯查询，不猜测归属；无批次或多批次时让 taskRepository
+      // 在 PRODUCTION 模式下 fail-closed，避免先建出孤儿任务再补链。
+      const productionBatch = findContainingProductionBatch(db, w);
       // #13：先从窗内字段确定唯一工艺，再把工艺归属随任务创建一并落库。
       // 跨工艺或全未分类仍保持 NULL，不能靠时间窗或调用方名称臆断。
       const wProcs = new Set<string>();
@@ -2084,6 +2094,7 @@ export class HistorianImportService {
         creator_name: extra?.operatorName || '历史导入网关',
         creator_user_id: extra?.operatorUserId ?? null, // P0-#2：归属主键（IPC 层从 currentUser 注入）
         process_code: processCode,
+        production_batch_id: productionBatch.batchId,
       });
       db.prepare('UPDATE analysis_tasks SET linked_batch_code = ? WHERE id = ?').run(this.productionBatchCodeForWindow(w), task.id);
       // M10：稳态窗任务的证据时间就是该窗本身，落列后历史上下文不再拿 created_at 当参考时间。
@@ -2092,7 +2103,11 @@ export class HistorianImportService {
         const { persistTaskEvidenceWindow } = require('./task-evidence-window') as typeof import('./task-evidence-window');
         persistTaskEvidenceWindow(db, task.id, w.win_start, w.win_end, 'steady_window');
       }
-      this.fillTaskFromWindowStats(task.id, stats, w);
+      this.fillTaskFromWindowStats(task.id, stats, w, {
+        productionBatchId: productionBatch.batchId,
+        upstreamImportBatchIds: w.batch_id == null ? [] : [w.batch_id],
+        performedBy: extra?.operatorName || '历史导入网关',
+      });
       db.prepare("UPDATE steady_state_windows SET status = 'confirmed', task_id = ? WHERE window_id = ?").run(task.id, w.window_id);
       // Q3：task 模式确认的窗同样要落批次链接，否则由稳态窗生成的任务在
       // 六步状态和批次质量摘要里照样看不到它属于哪个生产批次。
@@ -2162,7 +2177,7 @@ export class HistorianImportService {
 
     // 2. 已确认稳态窗（解析为 ms）
     const windows = (db.prepare(
-      `SELECT w.window_id, w.batch_id, w.win_start, w.win_end, w.stats_json, w.process_code,
+      `SELECT w.window_id, w.batch_id, w.win_start, w.win_end, w.stats_json, w.process_code, w.data_origin,
               CASE WHEN COUNT(DISTINCT bpw.batch_id)=1 THEN MAX(bpw.batch_id) ELSE NULL END AS production_batch_id,
               CASE WHEN COUNT(DISTINCT bpw.batch_id)=1 THEN MAX(pb.data_quality_grade) ELSE NULL END AS production_quality_grade,
               COUNT(DISTINCT bpw.batch_id) AS production_batch_count,
@@ -2172,7 +2187,7 @@ export class HistorianImportService {
          LEFT JOIN production_batches pb ON pb.id=bpw.batch_id
          LEFT JOIN data_lineage_records dl ON dl.entity_type='import_batch' AND dl.entity_id=CAST(w.batch_id AS TEXT)
         WHERE w.status='confirmed'
-        GROUP BY w.window_id, w.batch_id, w.win_start, w.win_end, w.stats_json, w.process_code`
+        GROUP BY w.window_id, w.batch_id, w.win_start, w.win_end, w.stats_json, w.process_code, w.data_origin`
     ).all() as Array<SteadyWindow & { production_batch_id: string | null; production_quality_grade: string | null; production_batch_count: number; source_lineage_ids: string | null }>)
       .map(w => ({ ...w, startMs: Date.parse(w.win_start), endMs: Date.parse(w.win_end) }))
       .filter(w => isFinite(w.startMs) && isFinite(w.endMs) && w.endMs >= w.startMs)
@@ -2187,13 +2202,39 @@ export class HistorianImportService {
     // 老库没有该列时按"契约建立前"处理，同样允许重做（不伪造一个哈希）。
     const pairingHasSchemaColumn = (db.prepare('PRAGMA table_info(label_pairings)')
       .all() as Array<{ name: string }>).some(column => column.name === 'window_feature_schema_hash');
+    const pairingHasOriginColumn = (db.prepare('PRAGMA table_info(label_pairings)')
+      .all() as Array<{ name: string }>).some(column => column.name === 'data_origin');
     const already = new Set<string>();
     let stalePairings = 0;
     const pairingRows = pairingHasSchemaColumn
-      ? db.prepare('SELECT label_field_code, label_sampled_at, window_feature_schema_hash FROM label_pairings').all()
-      : db.prepare('SELECT label_field_code, label_sampled_at, NULL AS window_feature_schema_hash FROM label_pairings').all();
-    for (const r of pairingRows as Array<{ label_field_code: string; label_sampled_at: string; window_feature_schema_hash: string | null }>) {
-      if (r.window_feature_schema_hash === WINDOW_FEATURE_SCHEMA_CURRENT_HASH) {
+      ? db.prepare(`SELECT label_field_code, label_sampled_at, window_id,
+                           window_feature_schema_hash${pairingHasOriginColumn ? ', data_origin' : ', NULL AS data_origin'}
+                      FROM label_pairings`).all()
+      : db.prepare(`SELECT label_field_code, label_sampled_at, window_id,
+                           NULL AS window_feature_schema_hash${pairingHasOriginColumn ? ', data_origin' : ', NULL AS data_origin'}
+                      FROM label_pairings`).all();
+    // J86：仅看特征契约哈希还不够。旧版本已经把导入标签配成当前契约，
+    // 但行上的来源仍是 LEGACY_EXISTING；此时必须允许本次按真实窗/标签来源
+    // 重做并覆盖来源，而不是把“已配对”当成不可修复的终态。
+    const pairingOriginProbe = pairingHasOriginColumn
+      ? db.prepare(`SELECT
+          (SELECT data_origin FROM steady_state_windows WHERE window_id=?) AS window_origin,
+          (SELECT data_origin FROM historian_samples
+             WHERE field_code=? AND sampled_at=? ORDER BY id DESC LIMIT 1) AS label_origin`)
+      : null;
+    for (const r of pairingRows as Array<{
+      label_field_code: string; label_sampled_at: string; window_id: number;
+      window_feature_schema_hash: string | null; data_origin: string | null;
+    }>) {
+      let originCurrent = mergeTrainingDataOrigins([r.data_origin]);
+      if (pairingOriginProbe) {
+        const source = pairingOriginProbe.get(r.window_id, r.label_field_code, r.label_sampled_at) as {
+          window_origin: string | null; label_origin: string | null;
+        } | undefined;
+        const originExpected = mergeTrainingDataOrigins([source?.window_origin, source?.label_origin]);
+        if (originCurrent !== originExpected) originCurrent = `STALE:${originExpected}`;
+      }
+      if (r.window_feature_schema_hash === WINDOW_FEATURE_SCHEMA_CURRENT_HASH && !originCurrent.startsWith('STALE:')) {
         already.add(r.label_field_code + '|' + r.label_sampled_at);
       } else {
         stalePairings += 1;
@@ -2204,15 +2245,15 @@ export class HistorianImportService {
     const codes = [...labelFields.keys()];
     const ph = codes.map(() => '?').join(',');
     const labSamples = db.prepare(
-      `SELECT s.id,s.batch_id,s.field_code,s.sampled_at,s.value,
+      `SELECT s.id,s.batch_id,s.field_code,s.sampled_at,s.value,s.data_origin,
               GROUP_CONCAT(DISTINCT dl.id) AS source_lineage_ids,
               MAX(dl.verification_status) AS label_verification_status
          FROM historian_samples s
          LEFT JOIN data_lineage_records dl ON dl.entity_type='historian_sample' AND dl.entity_id=CAST(s.id AS TEXT)
         WHERE s.field_code IN (${ph}) AND s.value IS NOT NULL
-        GROUP BY s.id,s.batch_id,s.field_code,s.sampled_at,s.value
+        GROUP BY s.id,s.batch_id,s.field_code,s.sampled_at,s.value,s.data_origin
         ORDER BY s.sampled_at`
-    ).all(...codes) as Array<{ id: number; batch_id: number; field_code: string; sampled_at: string; value: number; source_lineage_ids: string | null; label_verification_status: string | null }>;
+    ).all(...codes) as Array<{ id: number; batch_id: number; field_code: string; sampled_at: string; value: number; data_origin: string | null; source_lineage_ids: string | null; label_verification_status: string | null }>;
 
     const paired: PairedLabel[] = [];
     const unpaired: UnpairedLabel[] = [];
@@ -2232,7 +2273,7 @@ export class HistorianImportService {
     // commit 用：每条配对化验值 → 一条池样本（窗特征 + 单标签），#13 按标签字段所属工艺分桶
     const fp = this.fieldProcessMap();
     const commitByProcess = new Map<string | undefined, Record<string, unknown>[]>();
-    const commitRecords: { field_code: string; sampled_at: string; window_id: number }[] = [];
+    const commitRecords: { field_code: string; sampled_at: string; window_id: number; data_origin: string }[] = [];
 
     for (const s of labSamples) {
       if (already.has(s.field_code + '|' + s.sampled_at)) { alreadyCount++; continue; }
@@ -2372,6 +2413,9 @@ export class HistorianImportService {
           _sample_weight: 1,
           _source: 'historian_paired',
           _source_kind: 'historian_label_pairing',
+          // J86：标签与特征窗可能来自不同回执；同源则保留精确值，混源明确记 MIXED。
+          // 不再让 label_pairings / candidate / run 各自按默认值落成 LEGACY_EXISTING。
+          _data_origin: mergeTrainingDataOrigins([w.data_origin, s.data_origin]),
           _production_batch_id: w.production_batch_id || null,
           _import_receipt_id: w.batch_id ?? null,
           _label_import_receipt_id: s.batch_id ?? null,
@@ -2408,7 +2452,12 @@ export class HistorianImportService {
         let arr = commitByProcess.get(pcKey);
         if (!arr) { arr = []; commitByProcess.set(pcKey, arr); }
         arr.push(sample);
-        commitRecords.push({ field_code: s.field_code, sampled_at: s.sampled_at, window_id: w.window_id });
+        commitRecords.push({
+          field_code: s.field_code,
+          sampled_at: s.sampled_at,
+          window_id: w.window_id,
+          data_origin: String(sample._data_origin || 'LEGACY_EXISTING'),
+        });
       }
     }
 
@@ -2445,6 +2494,7 @@ export class HistorianImportService {
               entities,
               facts,
               createdBy: actorName,
+              dataOrigin: mergeTrainingDataOrigins(subs.map(sample => sample._data_origin)),
             });
             try {
               approveTrainingCandidateWithAudit(db, {
@@ -2479,6 +2529,7 @@ export class HistorianImportService {
             actorUserId,
             purpose: 'FORMAL',
             trainingConfig,
+            dataOrigin: mergeTrainingDataOrigins(subs.map(sample => sample._data_origin)),
           });
         // J30：本批里只要有一条是"旧契约配对重做"，Python 池里就还留着按旧口径装配的
         // 同一批化验值样本（特征取自整窗统计）。两种口径混在一个池里训练，等于让模型
@@ -2544,17 +2595,38 @@ export class HistorianImportService {
       mlTotal = total;
       // J30：登记本次装配所用的特征契约。重做（契约升级后）时覆盖旧行——
       // 这条化验值的配对结论变了，留着旧行会让它永远显示"已配对"。
-      const ins = pairingHasSchemaColumn
-        ? db.prepare(`INSERT INTO label_pairings (label_field_code, label_sampled_at, window_id, window_feature_schema_hash)
-             VALUES (?, ?, ?, ?)
+      const ins = pairingHasSchemaColumn && pairingHasOriginColumn
+        ? db.prepare(`INSERT INTO label_pairings (label_field_code, label_sampled_at, window_id, window_feature_schema_hash, data_origin)
+             VALUES (?, ?, ?, ?, ?)
              ON CONFLICT(label_field_code, label_sampled_at) DO UPDATE SET
                window_id=excluded.window_id,
                window_feature_schema_hash=excluded.window_feature_schema_hash,
+               data_origin=excluded.data_origin,
                paired_at=datetime('now')`)
-        : db.prepare('INSERT OR IGNORE INTO label_pairings (label_field_code, label_sampled_at, window_id) VALUES (?, ?, ?)');
+        : pairingHasSchemaColumn
+          ? db.prepare(`INSERT INTO label_pairings (label_field_code, label_sampled_at, window_id, window_feature_schema_hash)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(label_field_code, label_sampled_at) DO UPDATE SET
+                 window_id=excluded.window_id,
+                 window_feature_schema_hash=excluded.window_feature_schema_hash,
+                 paired_at=datetime('now')`)
+          : pairingHasOriginColumn
+            ? db.prepare(`INSERT INTO label_pairings (label_field_code, label_sampled_at, window_id, data_origin)
+                 VALUES (?, ?, ?, ?)
+                 ON CONFLICT(label_field_code, label_sampled_at) DO UPDATE SET
+                   window_id=excluded.window_id,
+                   data_origin=excluded.data_origin,
+                   paired_at=datetime('now')`)
+            : db.prepare('INSERT OR IGNORE INTO label_pairings (label_field_code, label_sampled_at, window_id) VALUES (?, ?, ?)');
       db.transaction(() => {
         for (const r of commitRecords) {
-          if (pairingHasSchemaColumn) ins.run(r.field_code, r.sampled_at, r.window_id, WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+          if (pairingHasSchemaColumn && pairingHasOriginColumn) {
+            ins.run(r.field_code, r.sampled_at, r.window_id, WINDOW_FEATURE_SCHEMA_CURRENT_HASH, r.data_origin);
+          } else if (pairingHasSchemaColumn) {
+            ins.run(r.field_code, r.sampled_at, r.window_id, WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+          } else if (pairingHasOriginColumn) {
+            ins.run(r.field_code, r.sampled_at, r.window_id, r.data_origin);
+          }
           else ins.run(r.field_code, r.sampled_at, r.window_id);
           committed++;
         }

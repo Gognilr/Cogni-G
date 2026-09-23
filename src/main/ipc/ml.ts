@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'child_process';
 import { IpcContext } from '../ipc-context';
 import { WINDOW_FEATURE_SCHEMA_VERSION, WINDOW_FEATURE_SCHEMA_CURRENT_HASH } from '../../shared/ml/window-feature-schema';
 import { openGatedTrainingRun, finishTrainingRun, isTrainingAdmissionBlocked, assessableEntitiesForFeatureKeys, datasetValidationReceipt,
+  mergeTrainingDataOrigins,
 } from '../../services/formal-training-run-service';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { taskRepository } from '../../repositories/task-repository';
@@ -567,6 +568,8 @@ export function registerMlHandlers(ctx: IpcContext): void {
         _window_start: taskWindow?.window_start ?? null,
         _window_end: taskWindow?.window_end ?? null,
         _quality_grade: task?.data_quality_grade ?? null,
+        // J86：归档训练沿用任务实体的来源；旧任务无标记时才如实保留 LEGACY_EXISTING。
+        _data_origin: task?.data_origin ?? 'LEGACY_EXISTING',
         _label_verification_status: sampleClass === 'A' ? 'VERIFIED' : 'UNVERIFIED',
         _sample_weight: sampleWeight,
         _sample_class: sampleClass,
@@ -749,6 +752,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
             task_ids: groupBuilt.map(b => b.sample._task_id).filter(v => typeof v === 'number').sort((a, b2) => (a as number) - (b2 as number)),
           },
           createdBy: actor.name,
+          dataOrigin: mergeTrainingDataOrigins(groupSamples.map(sample => sample._data_origin)),
           actorUserId: actor.userId ?? null,
           purpose: trainingPurpose,
           trainingConfig: { validation: getConfiguredMlValidation(pc) ?? null, entry: 'ml:trainFromArchived' },
@@ -777,6 +781,9 @@ export function registerMlHandlers(ctx: IpcContext): void {
           codeVersion: 'ml-snapshot-builder:v1',
           modelSchemaVersion: `features:${[...featureColSet].sort().join(',')}|targets:${[...labelColSet].sort().join(',')}`,
           createdByName: actor.name,
+          // J86：训练收据、不可变快照、池样本与血缘消费必须共享同一来源判定，
+          // 否则候选/运行层虽标为 IMPORTED，底层训练证据仍会默认成 LEGACY_EXISTING。
+          dataOrigin: mergeTrainingDataOrigins(groupSamples.map(sample => sample._data_origin)),
           // V6.1 M9：训练快照记录特征契约哈希，快照-契约可追溯（PLAN §8.8 模型注册时的 schema hash）。
           windowFeatureSchemaHash: WINDOW_FEATURE_SCHEMA_CURRENT_HASH,
         });

@@ -49,6 +49,8 @@ export interface AnalysisTask {
   runtime_mode?: string | null;
   evidence_status?: string | null;
   data_quality_grade?: string | null;
+  /** V6.7 J86：任务上下文沿用数据库行的来源标记，供归档训练台账传播。 */
+  data_origin?: string | null;
   /** #12/#22：未读标志（1=流转到新中心未点开；0=已读）。 */
   unread?: number;
 }

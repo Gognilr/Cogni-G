@@ -1,5 +1,6 @@
 import { getDatabase } from '../main/database';
 import { seedNeedleCokeEconomicDemo, seedNeedleCokeOperationalDemo } from '../main/db-seeds-demo';
+import { DECLARED_TASK_COLUMNS } from '../repositories/task-cascade-policy';
 import { assertDemoSeedAllowed } from './runtime-mode-service';
 import { isEconomicsEnabled } from '../shared/economics-flag';
 
@@ -17,6 +18,8 @@ const DEMO_BUSINESS_SUMMARY_KEYS = [
   'historian_batches', 'historian_samples', 'steady_state_windows',
   'price_books', 'demo_tasks', 'scaleup_projects', 'sop_documents',
   'knowledge_docs', 'corpus_entries',
+  'synthetic_tasks', 'synthetic_historian_batches', 'synthetic_historian_samples',
+  'synthetic_steady_state_windows', 'synthetic_evidence_snapshots',
 ] as const;
 const V65_SYNTHETIC_PACK_ID = 'v65-needle-coke-3y';
 const V65_SYNTHETIC_MARKER = 'V65_SYNTHETIC_DEMO';
@@ -104,7 +107,8 @@ export class DemoDataService {
 
   /**
    * O2：一键清除针状焦演示数据（高危、破坏性，走 admin + demo.manage token）。
-   * 严格按 db-seeds-demo 的写入标记逆向删除，单事务、幂等（重复清除 = 0 变更）。
+   * 严格按 db-seeds-demo 的写入标记逆向删除，两个边界各自原子、幂等（重复清除 = 0 变更）。
+   * V6.7 J82：先清 V6.5 合成包，再清内置演示数据；合成包失败时不得留下半清的内置演示态。
    * 仅删演示种子标记行，绝不触碰用户自建的账套/价格/字段系数（价格账套按演示名、
    * 字段经济系数按演示 note 前缀、条目/绑定按 pack_id 精确匹配）。
    */
@@ -253,11 +257,12 @@ export class DemoDataService {
            'util_steam_consumption_qty','prod_needle_coke_output_qty','prod_light_hc_output_qty')`);
       }
     });
-    tx();
     const synthetic = this.clearSyntheticSeedData();
     for (const [table, count] of Object.entries(synthetic.removed)) {
       removed[table] = (removed[table] || 0) + count;
     }
+    // 合成包完成后再提交内置演示清理，避免 J82 这类高危清除在第二段失败时先留下半清状态。
+    tx();
 
     return {
       pack_id: DEMO_PACK_ID,
@@ -354,6 +359,67 @@ export class DemoDataService {
       if (marked(table)) deleteWhere(table, 'pack_id=?', packId);
     };
 
+    /**
+     * J82：任务子表不能只按 pack_id 删除。
+     *
+     * seed-factory 早期版本给任务结果值等表漏写了 pack_id；这些行仍然有明确的
+     * analysis_tasks 外键血缘，若只删标记行就会在删除任务时撞 FK，或在关闭 FK 的
+     * 诊断副本里留下孤儿。这里按当前 schema 扫描直接指向 analysis_tasks 的外键，
+     * 在已知显式子表清理之后补删合成任务的残余引用；正式任务删除路径仍由 J76
+     * 的 task-cascade-policy 负责，不改变客户数据的 C1 语义。
+     */
+    const clearSyntheticTaskReferences = (taskIds: readonly unknown[]): void => {
+      if (taskIds.length === 0 || !tableExists('analysis_tasks')) return;
+      const tables = db.prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+      ).all() as Array<{ name: string }>;
+      // 任何带 BEFORE DELETE + RAISE(ABORT) 的表都属于不可篡改边界；合成任务若
+      // 意外挂上未标记的正式证据，应让清除失败并保留证据，而不是在通用补删里绕过它。
+      const protectedDeleteTables = new Set(
+        (db.prepare("SELECT DISTINCT tbl_name AS name, sql FROM sqlite_master WHERE type='trigger' AND sql IS NOT NULL")
+          .all() as Array<{ name: string; sql: string }>)
+          .filter(row => /BEFORE\s+DELETE\s+ON/i.test(row.sql) && /RAISE\s*\(\s*ABORT/i.test(row.sql))
+          .map(row => row.name),
+      );
+      const covered = new Set<string>();
+      for (const { name: childTable } of tables) {
+        if (protectedDeleteTables.has(childTable)) continue;
+        let foreignKeys: Array<{ table: string; from: string; to: string | null }>;
+        try {
+          foreignKeys = db.prepare(`PRAGMA foreign_key_list(${ident(childTable)})`).all() as typeof foreignKeys;
+        } catch { continue; }
+        for (const fk of foreignKeys) {
+          if (fk.table !== 'analysis_tasks' || (fk.to !== 'id' && fk.to !== null)) continue;
+          const key = `${childTable}.${fk.from}`;
+          if (covered.has(key)) continue;
+          covered.add(key);
+          // 合成任务及其直接事实均属于演示包删除范围；即使历史行缺 pack_id，
+          // 任务外键仍是足够精确的血缘边界。
+          deleteIn(childTable, fk.from, taskIds);
+        }
+      }
+      // 没有声明 FK 的历史任务列沿用 J76 的明确处置语义。
+      for (const entry of DECLARED_TASK_COLUMNS) {
+        if (!tableExists(entry.table) || !has(entry.table, entry.column)) continue;
+        if (protectedDeleteTables.has(entry.table)) continue;
+        if (covered.has(`${entry.table}.${entry.column}`)) continue;
+        if (entry.action === 'delete') {
+          deleteIn(entry.table, entry.column, taskIds);
+        } else {
+          for (const chunk of chunked(taskIds)) {
+            const placeholders = chunk.map(() => '?').join(',');
+            const result = db.prepare(
+              `UPDATE ${ident(entry.table)} SET ${ident(entry.column)}=NULL WHERE ${ident(entry.column)} IN (${placeholders})`,
+            ).run(...chunk);
+            addRemoved(`${entry.table}:detached`, Number(result.changes || 0));
+          }
+        }
+      }
+      // R13/R14 历史库曾有直接 task_id 但无 FK 的驳回来源；其归属是合成任务事实，
+      // 在任务本身删除前先摘掉，避免老库开启 foreign_keys 后出现隐藏阻断。
+      deleteIn('constraint_rule_rejection_sources', 'task_id', taskIds);
+    };
+
     const tx = db.transaction(() => {
       const importBatchIds = collect('historian_import_batches', 'batch_id', 'pack_id=?', packId);
       const windowIds = collect('steady_state_windows', 'window_id', 'pack_id=?', packId);
@@ -417,6 +483,8 @@ export class DemoDataService {
       deleteIn('golden_batches', 'task_id', taskIds);
       deleteIn('task_raw_material_metric_values', 'task_raw_material_id', rawMaterialIds);
       deleteMarked('task_raw_material_metric_values');
+      // J82：历史 seed-factory 行可能没有 pack_id，但 task_id 仍精确落在本包任务上。
+      deleteIn('task_product_result_values', 'task_id', taskIds);
       deleteMarked('task_product_result_values');
       deleteMarked('task_raw_materials');
 
@@ -435,6 +503,8 @@ export class DemoDataService {
       deleteIn('model_training_runs', 'id', trainingRunIds);
       deleteIn('model_training_runs', 'candidate_id', candidateIds);
       deleteMarked('model_training_candidates');
+
+      clearSyntheticTaskReferences(taskIds);
 
       // analysis_tasks 的其余子表已先处理，随后才允许删除任务本身。
       deleteMarked('analysis_tasks');
@@ -556,6 +626,28 @@ export class DemoDataService {
       sop_documents: count("SELECT COUNT(*) AS n FROM sop_documents WHERE title='针状焦黄金批次演示 SOP'"),
       knowledge_docs: count("SELECT COUNT(*) AS n FROM local_knowledge_docs WHERE title LIKE '针状焦演示%'"),
       corpus_entries: count("SELECT COUNT(*) AS n FROM distillation_corpus WHERE corpus_uuid LIKE 'demo-corpus-needle-coke-%'"),
+      // V6.7 J82：V6.5 合成包与内置演示共用同一状态口径；pack_id/data_origin
+      // 双标记缺一不可，避免把客户导入的同名工艺包误报成演示数据。
+      synthetic_tasks: count(
+        'SELECT COUNT(*) AS n FROM analysis_tasks WHERE pack_id=? AND data_origin=?',
+        V65_SYNTHETIC_PACK_ID, V65_SYNTHETIC_ORIGIN,
+      ),
+      synthetic_historian_batches: count(
+        'SELECT COUNT(*) AS n FROM historian_import_batches WHERE pack_id=? AND data_origin=?',
+        V65_SYNTHETIC_PACK_ID, V65_SYNTHETIC_ORIGIN,
+      ),
+      synthetic_historian_samples: count(
+        'SELECT COUNT(*) AS n FROM historian_samples WHERE pack_id=? AND data_origin=?',
+        V65_SYNTHETIC_PACK_ID, V65_SYNTHETIC_ORIGIN,
+      ),
+      synthetic_steady_state_windows: count(
+        'SELECT COUNT(*) AS n FROM steady_state_windows WHERE pack_id=? AND data_origin=?',
+        V65_SYNTHETIC_PACK_ID, V65_SYNTHETIC_ORIGIN,
+      ),
+      synthetic_evidence_snapshots: count(
+        'SELECT COUNT(*) AS n FROM production_evidence_snapshots WHERE pack_id=? AND data_origin=?',
+        V65_SYNTHETIC_PACK_ID, V65_SYNTHETIC_ORIGIN,
+      ),
     };
   }
 }

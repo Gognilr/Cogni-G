@@ -625,6 +625,11 @@ export class TaskRepository {
       cycle_id: (row.cycle_id as number | null) ?? null,
       cycle_phase_hours: (row.cycle_phase_hours as number | null) ?? null,
       process_code: (row.process_code as string | null) ?? null,
+      production_batch_id: (row.production_batch_id as string | null) ?? null,
+      runtime_mode: (row.runtime_mode as string | null) ?? null,
+      evidence_status: (row.evidence_status as string | null) ?? null,
+      data_quality_grade: (row.data_quality_grade as string | null) ?? null,
+      data_origin: (row.data_origin as string | null) ?? null,
       unread: (row.unread as number | null) ?? 0,
     };
   }
