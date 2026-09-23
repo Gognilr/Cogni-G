@@ -31,6 +31,11 @@ import Database from 'better-sqlite3';
 import { artifactVersionService } from './artifact-version-service';
 import { productionEvidenceGateService } from './production-evidence-gate-service';
 import type { CreateEvidenceSnapshotV2Result } from './production-evidence-gate-service';
+import {
+  publishTaskFileEvidenceSnapshot,
+  type PublishTaskFileEvidenceSnapshotInput,
+  type PublishedTaskFileEvidenceSnapshot,
+} from './task-file-evidence-snapshot-service';
 
 export class EvidenceSnapshotAutopublishError extends Error {
   readonly errorCode = 'EVIDENCE_SNAPSHOT_AUTOPUBLISH_BLOCKED';
@@ -67,6 +72,8 @@ export interface AutopublishOutcome {
   anchors: { graph: string; field_semantics: string; units: string; constraints: string };
 }
 
+export type FileSourceAutopublishInput = PublishTaskFileEvidenceSnapshotInput;
+
 /**
  * 工艺时区：优先取工厂日历的声明；没有就回退 UTC 并如实标注来源。
  * 不猜本机时区——本机时区是"这台电脑在哪"，与"这批料在哪产的"没有关系，
@@ -86,14 +93,20 @@ function resolveTimezone(db: Database.Database, processCode: string): { timezone
   return { timezone: 'UTC', source: 'fallback_utc' };
 }
 
-/**
- * 在**调用方的事务内**发布权威证据快照。BLOCKED 一律抛错（fail-closed）——
- * 静默跳过就是回到"任务建好了但快照永远没有"的老路，而那正是本项要根治的现象。
- */
+/** 文件事实快照与 V2 权威生产快照分流；文件来源快照始终显式 BLOCKED。 */
 export function autopublishEvidenceSnapshot(
   db: Database.Database,
   input: AutopublishInput,
-): AutopublishOutcome {
+): AutopublishOutcome;
+export function autopublishEvidenceSnapshot(
+  db: Database.Database,
+  input: FileSourceAutopublishInput,
+): PublishedTaskFileEvidenceSnapshot;
+export function autopublishEvidenceSnapshot(
+  db: Database.Database,
+  input: AutopublishInput | FileSourceAutopublishInput,
+): AutopublishOutcome | PublishedTaskFileEvidenceSnapshot {
+  if ('source_kind' in input) return publishTaskFileEvidenceSnapshot(db, input);
   const anchors = artifactVersionService.ensureCurrentAnchors(input.process_code, input.actor_name, db);
   const { timezone, source } = resolveTimezone(db, input.process_code);
 

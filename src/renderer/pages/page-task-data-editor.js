@@ -2712,7 +2712,7 @@ function renderEditorRawMaterials(detail, taskType) {
         var _srm = fieldSafeRange(m.field_code);
         var _srmSpan = (_srm.min != null || _srm.max != null) ? '<span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">[' + (_srm.min != null ? _srm.min : '') + '–' + (_srm.max != null ? _srm.max : '') + ']</span>' : '';
         var nameHtml = escapeHtml(m.field_name);
-        var metaHtml = _fieldClsBadge(m.field_code) + _graphNodeTag(m.field_code) + _srmSpan +
+        var metaHtml = _fieldClsBadge(m.field_code) + _graphNodeTag(m.field_code) + _srmSpan + window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_raw_material_metric_value', m.id, m.field_code, m.field_name) +
           '<span class="mfc-meta-right">' +
             '<label class="mfc-send" title="' + t('允许脱敏后发送给AI') + '"><input type="checkbox"' + (m.is_external_send ? ' checked' : '') + ' ' + gwAction.on('change', 'tde.updateRawMaterialMetricExternalSend', m.id) + '>' + t('外发') + '</label>' +
             '<button class="btn btn-danger btn-xs mfc-del" ' + gwAction('tde.deleteRawMaterialMetric', m.id) + ' title="' + t('移除该指标') + '">×</button>' +
@@ -2854,7 +2854,7 @@ function renderEditorDeviceAreas(detail, taskType) {
               '<div class="mfc-name" title="' + escapeHtml(m.field_name) + '">' + unitTag + escapeHtml(m.field_name) + '</div>' +
               '<div class="mfc-meta">' +
                 _fieldClsBadge(m.field_code) + _graphNodeTag(m.field_code) + rangeSpan +
-                (window.EvidenceDrawer ? ' ' + window.EvidenceDrawer.renderBadge({ entityType: 'task_process_metric_value', entityId: m.id, fieldCode: m.field_code, fieldName: m.field_name }) : '') +
+                window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_process_metric_value', m.id, m.field_code, m.field_name) +
                 '<span class="mfc-meta-right">' +
                   (m.unit ? '<span class="dmc-unit">' + escapeHtml(m.unit) + '</span>' : '') +
                   '<label class="mfc-send" title="' + t('允许脱敏后发送给AI') + '"><input type="checkbox"' + (m.is_external_send ? ' checked' : '') + ' ' + gwAction.on('change', 'tde.updateMetricExternalSend', m.id) + '>' + t('外发') + '</label>' +
@@ -2900,7 +2900,7 @@ function renderEditorStageResults(detail, taskType) {
     var sc = '<input class="form-input form-input-sm grid-input" data-col="stage-current" data-field-code="' + (r.result_code || '') + '" value="' + (r.current_value_number != null ? r.current_value_number : '') + '" data-tde-in="stage" data-tde-id="' + r.id + '" data-tde-arg="current" data-tde-focussel="1">';
     var stg = '<input class="form-input form-input-sm grid-input" data-col="stage-target" data-field-code="' + (r.result_code || '') + '" value="' + (r.target_value_number != null ? r.target_value_number : '') + '" data-tde-in="stage" data-tde-id="' + r.id + '" data-tde-arg="target" data-tde-focussel="1">';
     var nameHtml = escapeHtml(r.result_name);
-    var metaHtml = _fieldClsBadge(r.result_code) + _graphNodeTag(r.result_code);
+    var metaHtml = _fieldClsBadge(r.result_code) + _graphNodeTag(r.result_code) + window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_stage_result_value', r.id, r.result_code, r.result_name);
     var body = '<div class="mfc-dual">' +
         '<div class="mfc-field"><span class="mfc-cap">' + t('当前值') + '</span>' + _valueUnitBox(sc, r.unit) + '</div>' +
         '<div class="mfc-field"><span class="mfc-cap">' + t('目标值') + '</span>' + _valueUnitBox(stg, r.unit) + '</div>' +
@@ -2940,7 +2940,7 @@ function renderEditorProductResults(detail, taskType) {
     var _srp = fieldSafeRange(p.field_code);
     var _srpSpan = (_srp.min != null || _srp.max != null) ? '<span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">[' + (_srp.min != null ? _srp.min : '') + '–' + (_srp.max != null ? _srp.max : '') + ']</span>' : '';
     var nameHtml = escapeHtml(p.field_name);
-    var metaHtml = _fieldClsBadge(p.field_code) + _graphNodeTag(p.field_code) + _srpSpan +
+    var metaHtml = _fieldClsBadge(p.field_code) + _graphNodeTag(p.field_code) + _srpSpan + window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_product_result_value', p.id, p.field_code, p.field_name) +
       '<span class="mfc-meta-right">' +
         '<button class="btn btn-danger btn-xs mfc-del" ' + gwAction('tde.removeProductResultField', p.id, (p.field_name || p.field_code || '')) + ' title="' + t('从本任务移除该指标（不影响工艺图谱字段绑定）') + '">×</button>' +
       '</span>';

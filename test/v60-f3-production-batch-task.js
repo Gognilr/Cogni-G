@@ -1,6 +1,6 @@
 'use strict';
 
-/* V6.0 F3: TC-BATCH-002/003，生产任务必须锚定已确认批次，且上下文来自批次过程窗。 */
+/* V6.0 F3 / V6.8 B1: 文件来源任务只需注册工艺；批次任务仍从已确认批次装配上下文。 */
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -29,6 +29,7 @@ app.whenReady().then(() => {
     // 按新口径就是"凭据不齐"，派生行只能是 UNVERIFIED。补的是夹具的残缺，不是放宽服务端。
     db.prepare(`INSERT INTO production_batches (id,process_code,batch_type,batch_no,start_time,end_time,status,data_quality_grade,locked_at,locked_by,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run('f3-batch', 'F3-PC', 'process', 'F3-001', '2026-07-20T00:00:00.000Z', '2026-07-20T02:00:00.000Z', 'confirmed', 'A', now, 'F3 管理员', now, now);
+    db.prepare('INSERT INTO process_defs (process_code,process_name) VALUES (?,?)').run('F3-PC', 'F3 测试工艺');
     db.prepare(`INSERT INTO batch_process_windows (id,batch_id,process_code,window_start,window_end,window_type,confidence,created_at)
       VALUES (?,?,?,?,?,?,?,?)`).run('f3-window', 'f3-batch', 'F3-PC', '2026-07-20T00:00:00.000Z', '2026-07-20T02:00:00.000Z', 'steady', 0.95, now);
     db.prepare('INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)').run('f3.csv', 'f3sha', now, 'processed');
@@ -69,10 +70,19 @@ app.whenReady().then(() => {
     );
     switchMode('PRODUCTION', { name: 'F3 test' }, db);
 
-    assert.throws(() => taskRepository.createTask({
-      task_name: 'unbound', task_type: TaskType.CURRENT_OPTIMIZATION, task_source: TaskSource.MANUAL_CREATE,
+    const baseTask = {
+      task_type: TaskType.CURRENT_OPTIMIZATION, task_source: TaskSource.MANUAL_CREATE,
       confidentiality_level: ConfidentialityLevel.NORMAL, target_summary: '', creator_name: 'F3',
-    }), /必须绑定/, 'TC-BATCH-002: PRODUCTION 普通建任务入口不得绕过批次锚定');
+    };
+    assert.throws(() => taskRepository.createTask({ ...baseTask, task_name: 'missing-process' }), /必须指定工艺/,
+      'B1: PRODUCTION 文件来源任务必须指定工艺');
+    assert.throws(() => taskRepository.createTask({ ...baseTask, task_name: 'unregistered-process', process_code: 'MISSING-PC' }), /工艺未注册/,
+      'B1: PRODUCTION 文件来源任务不得绑定不存在的工艺');
+    const fileTask = taskRepository.createTask({ ...baseTask, task_name: 'file-source-task', process_code: 'F3-PC' });
+    const fileTaskBasis = db.prepare('SELECT production_batch_id,process_code,runtime_mode,evidence_status FROM analysis_tasks WHERE id=?').get(fileTask.id);
+    assert.deepStrictEqual(fileTaskBasis, {
+      production_batch_id: null, process_code: 'F3-PC', runtime_mode: 'PRODUCTION', evidence_status: 'file_source',
+    }, 'B1: 无批次正式任务记录文件来源证据分类与工艺');
 
     const preview = productionBatchTaskService.preview({ batch_id: 'f3-batch' });
     assert.strictEqual(preview.field_count, 1, '创建前摘要必须排除重叠时间窗内的其他工艺字段');

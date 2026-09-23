@@ -49,6 +49,9 @@ const obsSource = fs.readFileSync(path.join(root, 'src', 'services', 'observatio
 const labelsSource = fs.readFileSync(path.join(root, 'src', 'renderer', 'human-labels.js'), 'utf8');
 const historianSource = fs.readFileSync(
   path.join(root, 'src', 'services', 'historian-import-service.ts'), 'utf8');
+const limsImportSource = fs.readFileSync(path.join(root, 'src', 'services', 'lims-import-service.ts'), 'utf8');
+const labReportSource = fs.readFileSync(path.join(root, 'src', 'services', 'lab-report-service.ts'), 'utf8');
+const mappingRevisionSource = fs.readFileSync(path.join(root, 'src', 'repositories', 'mapping-revision-repository.ts'), 'utf8');
 
 function executable(source) {
   return source
@@ -212,4 +215,32 @@ function originHarness() {
   ok();
 }
 
-console.log(`TC67-J14 通过：${passed}/8`);
+// H1：三个绕过 canonical observation 投影的文件写入方也必须从所属回执继承来源。
+for (const [label, source] of [
+  ['LIMS 化验导入', limsImportSource],
+  ['实验室报表回录', labReportSource],
+  ['映射回填', mappingRevisionSource],
+]) {
+  const exec = executable(source);
+  const insert = exec.match(/INSERT(?: OR IGNORE)? INTO historian_samples[\s\S]*?(?:VALUES|SELECT)[\s\S]*?`/);
+  assert(insert && /data_origin/.test(insert[0]), `H1：${label} 的 historian_samples 投影未写 data_origin`);
+  assert(/SELECT data_origin FROM historian_import_batches WHERE batch_id\s*=\s*\?/.test(insert[0]),
+    `H1：${label} 的样本来源未从所属导入回执继承`);
+  ok();
+}
+
+// H1：映射回填运行时必须同样继承来源，而不是只靠源码形状断言。
+{
+  const { MappingRevisionRepository } = require(path.join(root, 'dist', 'repositories', 'mapping-revision-repository'));
+  const db = originHarness();
+  const batchId = Number(db.prepare(`INSERT INTO historian_import_batches (file_name,file_sha256,data_origin)
+    VALUES ('backfill.csv',?,'IMPORTED')`).run('b'.repeat(64)).lastInsertRowid);
+  const repository = new MappingRevisionRepository(db);
+  repository.insertSample({ batch_id: batchId, field_code: 'backfill_temp', sampled_at: '2026-06-02T00:00:00', value: 22 });
+  const sample = db.prepare('SELECT data_origin FROM historian_samples WHERE field_code=?').get('backfill_temp');
+  assert.strictEqual(sample.data_origin, 'IMPORTED', 'H1：映射回填必须沿用原导入回执来源');
+  db.close();
+  ok();
+}
+
+console.log(`TC67-J14/H1 通过：${passed}/12`);

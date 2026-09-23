@@ -1,6 +1,6 @@
 'use strict';
 
-/* V5.7 M5：ML/规则证据异常必须 fail-closed，且不得伪装为 passed。 */
+/* V5.7 M5 升级：可选 ML 的未使用证据如实记录，真正的规则/OOD硬门仍 fail-closed。 */
 const assert = require('assert');
 const { app } = require('electron');
 const fs = require('fs');
@@ -9,6 +9,9 @@ const path = require('path');
 
 app.whenReady().then(async () => {
   const root = path.resolve(__dirname, '..');
+  const decisionCenterSource = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-decision-center.js'), 'utf8');
+  assert.doesNotMatch(decisionCenterSource, /local_verification_json|verification_verdict|suspect_citations|本地佐证/,
+    'decision center must not display the retired local-verifier or suspect-citation signal');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v57-m5-evidence-'));
   const originals = [];
   let database;
@@ -24,16 +27,23 @@ app.whenReady().then(async () => {
     database.initDatabase(path.join(dir, 'm5-evidence.db'));
     const db = database.getDatabase();
     const svc = require(path.join(root, 'dist', 'services', 'external-model-call-service')).externalModelCallService;
+    const cdp = require(path.join(root, 'dist', 'services', 'cdp-export-service')).cdpExportService;
     const taskRepo = require(path.join(root, 'dist', 'repositories', 'task-repository')).taskRepository;
     const promptRepo = require(path.join(root, 'dist', 'repositories', 'prompt-template-repository')).promptTemplateRepository;
     const graphRepo = require(path.join(root, 'dist', 'repositories', 'graph-repository')).graphRepository;
     const recRepo = require(path.join(root, 'dist', 'repositories', 'recommendation-repository')).recommendationRepository;
     const modelConfig = require(path.join(root, 'dist', 'services', 'model-config-service')).modelConfigService;
     const ml = require(path.join(root, 'dist', 'services', 'ml-bridge-service')).mlBridgeService;
+    const registry = require(path.join(root, 'dist', 'services', 'model-registry-service')).modelRegistryService;
+    const qualification = require(path.join(root, 'dist', 'services', 'model-qualification-service')).modelQualificationService;
+    const runtimeMode = require(path.join(root, 'dist', 'services', 'runtime-mode-service'));
+    const routingRepo = require(path.join(root, 'dist', 'repositories', 'routing-policy-repository')).routingPolicyRepository;
+    const outboundRepo = require(path.join(root, 'dist', 'repositories', 'outbound-security-repository')).outboundSecurityRepository;
     const rules = require(path.join(root, 'dist', 'services', 'rule-engine-service')).ruleEngineService;
     const pipeline = require(path.join(root, 'dist', 'services', 'desensitization-pipeline')).desensitizationPipeline;
     const adapter = require(path.join(root, 'dist', 'services', 'v2-protocol-adapter')).v2ProtocolAdapter;
     const verifier = require(path.join(root, 'dist', 'services', 'recommendation-verifier')).recommendationVerifier;
+    const outboundPreview = require(path.join(root, 'dist', 'main', 'outbound-preview-approval'));
     const transport = require(path.join(root, 'dist', 'services', 'outbound', 'http-transport'));
     const llmGateway = require(path.join(root, 'dist', 'services', 'llm-gateway'));
 
@@ -45,6 +55,10 @@ app.whenReady().then(async () => {
     const provider = modelConfig.saveProvider({
       id: 'm5-local', name: 'M5 Local', provider_type: 'local', vendor: 'custom',
       endpoint_url: 'http://127.0.0.1:1/v1/chat/completions', model_name: 'stub', enabled: true, timeout_ms: 1000,
+    });
+    const cloudProvider = modelConfig.saveProvider({
+      id: 'm5-cloud', name: 'M5 Cloud', provider_type: 'cloud', vendor: 'custom',
+      endpoint_url: 'https://example.invalid/v1/chat/completions', model_name: 'stub', enabled: true, timeout_ms: 1000,
     });
     svc.setConfig(modelConfig.buildProviderCallConfig(provider));
 
@@ -59,10 +73,38 @@ app.whenReady().then(async () => {
     const mlOk = async () => ({
       prediction_json: JSON.stringify({ predictions: [], confidence_score: 0.9, ood_status: 'in_distribution' }),
       shap_json: '[]', anomaly_flags_json: null, model_version: 'm5-test',
+      confidence_score: 0.9,
+      trust_score: 0.85, trust_score_breakdown: { d1_ood: 0.9 },
     });
     const ruleOk = () => ({ passed: true, violations: [], summary: '通过' });
     let networkCalls = 0;
     let recommendationWrites = 0;
+    let mlCalls = 0;
+    let ephemeralMlCalls = 0;
+    let verifierCalls = 0;
+    let outboundPreviewCount = 0;
+    const evidenceWrites = { trust: [], verdict: [], shap: [], aggregate: [] };
+
+    // C2: a cloud request must receive a complete-preview approval. This fixture simulates
+    // the authenticated local operator approving the exact request fingerprint.
+    outboundPreview.setOutboundPreviewWindowProvider(() => ({
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      show: () => {},
+      focus: () => {},
+      webContents: {
+        isDestroyed: () => false,
+        send: (channel, request) => {
+          if (channel !== 'model:outboundPreviewRequired') return;
+          outboundPreviewCount++;
+          outboundPreview.resolveOutboundPreviewApproval(
+            request.preview_id,
+            request.task_id,
+            request.can_send ? request.request_sha256 : null,
+          );
+        },
+      },
+    }));
 
     replace(transport, 'executeHttpAttempt', async () => {
       networkCalls++;
@@ -84,30 +126,239 @@ app.whenReady().then(async () => {
       risk_level: 'low', confidence_level: 'high', expert_decision_status: 'pending',
     }]);
     replace(recRepo, 'saveRecommendations', () => { recommendationWrites++; });
-    for (const key of ['bulkUpdateConfidence', 'bulkUpdateConfidenceScore', 'bulkUpdateTrustScore',
-      'bulkUpdateVerificationVerdict', 'bulkUpdateShapConsistency', 'bulkUpdateAggregatedConfidence']) {
-      replace(recRepo, key, () => {});
-    }
+    replace(recRepo, 'bulkUpdateConfidence', () => {});
+    replace(recRepo, 'bulkUpdateConfidenceScore', () => {});
+    replace(recRepo, 'bulkUpdateTrustScore', taskId => { evidenceWrites.trust.push(taskId); });
+    replace(recRepo, 'bulkUpdateVerificationVerdict', taskId => { evidenceWrites.verdict.push(taskId); });
+    replace(recRepo, 'bulkUpdateShapConsistency', taskId => { evidenceWrites.shap.push(taskId); });
+    replace(recRepo, 'bulkUpdateAggregatedConfidence', (taskId, value) => { evidenceWrites.aggregate.push({ taskId, value }); });
     replace(recRepo, 'listRecommendationsByTask', () => []);
-    replace(verifier, 'verifyRecommendations', async () => ({ verdict: 'verified', score: 1, details: [] }));
+    replace(verifier, 'verifyRecommendations', async () => { verifierCalls++; throw new Error('A4: verifier must stay disabled'); });
+    replace(ml, 'predict', async () => { mlCalls++; return mlOk(); });
+    replace(ml, 'predictEphemeral', async () => { ephemeralMlCalls++; return mlOk(); });
+    replace(rules, 'evaluateGlobalConstraints', ruleOk);
+    replace(rules, 'checkMLOutput', ruleOk);
+    replace(rules, 'checkRestoredRecommendations', ruleOk);
 
-    // 降级分支：缺少 process_code 时明确不可决策，且不进入网络/推荐持久化。
-    const degraded = await svc.callExternalModel(createTask('M5 degraded', false), 'M5 Test', { forceProviderId: provider.id, suppressFinalTransition: true });
+    // V6.8 A1：正式模式没有已激活且资格证据完整的模型，也要进入云端出站审批链。
+    // 当前库没有注册模型；外发走显式策略自动审批，便于在回归中验证审批记录和实际 HTTP 路径。
+    const noModelTask = createTask('M5 no qualified model');
+    db.prepare('UPDATE analysis_tasks SET outbound_permission=1 WHERE id=?').run(noModelTask);
+    routingRepo.setConfig({ policy: 'cloud_only', cloud_provider_id: cloudProvider.id, require_outbound_approval: false }, 'M5 Test');
+    runtimeMode.switchMode('PRODUCTION', { name: 'M5 Test' });
+    const noModel = await svc.callExternalModel(noModelTask, 'M5 Test', { forceProviderId: cloudProvider.id, suppressFinalTransition: true });
+    assert.strictEqual(noModel.success, true, noModel.error_message);
+    assert.strictEqual(noModel.decision_evidence.ml_status, 'not_used');
+    assert.strictEqual(noModel.decision_evidence.first_rule_status, 'not_applicable');
+    assert.strictEqual(noModel.decision_evidence.decision_allowed, true);
+    assert.ok(noModel.decision_evidence.reason_codes.includes('ML_NO_QUALIFIED_MODEL'));
+    assert.strictEqual(mlCalls, 0, '没有合格注册模型时不得调用 ML 侧车');
+    assert.strictEqual(verifierCalls, 0, '无 ML 模型时不得运行 recommendation-verifier');
+    for (const name of ['trust', 'verdict', 'shap', 'aggregate']) {
+      assert.ok(!evidenceWrites[name].includes(noModelTask), `无 ML 任务不得写入 ${name} 证据`);
+    }
+    assert.strictEqual(networkCalls, 1, '无 ML 仍应进入外发审批并抵达 provider');
+    assert.strictEqual(outboundPreviewCount, 1, '云端 HTTP 请求必须先显示并确认完整出境预览');
+    const approvals = outboundRepo.listByTask(noModelTask);
+    assert.strictEqual(approvals.length, 1, '无 ML 的生产分析应先创建出站审批记录');
+    assert.strictEqual(JSON.parse(approvals[0].escalation_detail_json).ml_evidence.ml_status, 'not_used');
+    const successAudit = db.prepare("SELECT detail_json FROM audit_logs WHERE action_code='MODEL_CALL_SUCCEEDED' AND action_target_id=? ORDER BY id DESC LIMIT 1").get(noModelTask);
+    assert.strictEqual(JSON.parse(successAudit.detail_json).decision_evidence.ml_status, 'not_used');
+
+    // A2：同一无模型任务走 CDP 时，通用决策状态、原因码和准入结论与直连一致；
+    // 运输完整性另列 Hash/规则原因，且缺省 ML 不再伪装成 rule_check_passed=false。
+    const noModelCdp = await cdp.buildPayload(noModelTask, taskRepo.getTaskById(noModelTask), {}, 'M5 Test');
+    const noModelCdpPayload = JSON.parse(noModelCdp.subarray(36).toString('utf8'));
+    assert.strictEqual(noModelCdpPayload.assumptions.ml_status, noModel.decision_evidence.ml_status);
+    assert.strictEqual(noModelCdpPayload.assumptions.first_rule_status, noModel.decision_evidence.first_rule_status);
+    assert.strictEqual(noModelCdpPayload.assumptions.rule_check_passed, null);
+    assert.strictEqual(ephemeralMlCalls, 0, '无合格模型时 CDP 不得尝试 ML 推理');
+    const noModelCdpHash = noModelCdp.subarray(4, 36).toString('hex');
+    const noModelCdpContext = JSON.parse(db.prepare(
+      'SELECT c5_context_json FROM cdp_export_contexts WHERE task_id=? AND input_manifest_sha256=?'
+    ).get(noModelTask, noModelCdpHash).c5_context_json);
+    const exportedDecisionEvidence = noModelCdpContext.decision_evidence;
+    for (const key of ['state', 'ml_status', 'first_rule_status', 'rule_status', 'decision_allowed', 'reason_codes']) {
+      assert.deepStrictEqual(exportedDecisionEvidence[key], noModel.decision_evidence[key], `direct/CDP ${key} parity`);
+    }
+
+    replace(rules, 'evaluateGlobalConstraints', () => ({
+      passed: false, determinate: true, summary: 'M5 CDP 全局约束违规',
+      violations: [{ field_code: 'M5_LIMIT', violation_level: 'critical', rule_description: '约束超限', actual_value: 10, limit_value: 5 }],
+    }));
+    await assert.rejects(
+      cdp.buildPayload(noModelTask, taskRepo.getTaskById(noModelTask), {}, 'M5 Test'),
+      /GLOBAL_CONSTRAINT_VIOLATION/,
+      'CDP export must keep the same global-rule block as direct calls',
+    );
+    replace(rules, 'evaluateGlobalConstraints', ruleOk);
+    runtimeMode.switchMode('DEVELOPMENT', { name: 'M5 Test' });
+    networkCalls = 0;
+    recommendationWrites = 0;
+
+    // active 注册模型但资格未完成仍不可调用 ML；未使用原因需写成资格证据未完成。
+    replace(registry, 'list', processCode => processCode === 'M5_PROCESS'
+      ? [{ id: 7001, model_version: 'm5-test', process_code: 'M5_PROCESS', status: 'active' }]
+      : []);
+    replace(qualification, 'latest', id => id === 7001
+      ? { id: 'm5-not-qualified', model_registry_id: id, qualification_status: 'VALIDATED', evidence_complete: false }
+      : null);
+    const unqualifiedTask = createTask('M5 incomplete qualification');
+    const unqualified = await svc.callExternalModel(unqualifiedTask, 'M5 Test', { forceProviderId: provider.id, suppressFinalTransition: true });
+    assert.strictEqual(unqualified.success, true, unqualified.error_message);
+    assert.strictEqual(unqualified.decision_evidence.ml_status, 'not_used');
+    assert.strictEqual(unqualified.decision_evidence.first_rule_status, 'not_applicable');
+    assert.ok(unqualified.decision_evidence.reason_codes.includes('ML_QUALIFICATION_INCOMPLETE'));
+    assert.strictEqual(mlCalls, 0, '资格未完成的 active 模型不得调用 ML');
+    assert.strictEqual(verifierCalls, 0, '资格未完成的模型不得运行 recommendation-verifier');
+    for (const name of ['trust', 'verdict', 'shap', 'aggregate']) {
+      assert.ok(!evidenceWrites[name].includes(unqualifiedTask), `资格未完成任务不得写入 ${name} 证据`);
+    }
+    networkCalls = 0;
+    recommendationWrites = 0;
+
+    replace(qualification, 'latest', id => id === 7001
+      ? { id: 'm5-qualified', model_registry_id: id, qualification_status: 'QUALIFIED', evidence_complete: true }
+      : null);
+
+    const qualifiedCdpTask = createTask('M5 CDP qualified model');
+    const qualifiedCdp = await cdp.buildPayload(qualifiedCdpTask, taskRepo.getTaskById(qualifiedCdpTask), {}, 'M5 Test');
+    const qualifiedCdpPayload = JSON.parse(qualifiedCdp.subarray(36).toString('utf8'));
+    assert.strictEqual(qualifiedCdpPayload.assumptions.ml_status, 'passed');
+    assert.strictEqual(qualifiedCdpPayload.assumptions.first_rule_status, 'passed');
+    assert.strictEqual(qualifiedCdpPayload.assumptions.ml_prediction_source, 'current_qualified_model');
+    assert.strictEqual(ephemeralMlCalls, 1, '有合格模型且无现成预测时 CDP 应采用不落库的本机推理');
+
+    replace(ml, 'predictEphemeral', async () => ({ prediction_json: '{broken-json', model_version: 'm5-test' }));
+    const malformedMlTask = createTask('M5 CDP malformed ML result');
+    await assert.rejects(
+      cdp.buildPayload(malformedMlTask, taskRepo.getTaskById(malformedMlTask), {}, 'M5 Test'),
+      /ML_OUTPUT_INVALID/,
+      'malformed qualified-model output must fail closed like the direct path',
+    );
+    replace(ml, 'predictEphemeral', async () => { ephemeralMlCalls++; return mlOk(); });
+
+    // 空工艺即使存在合格模型也必须跳过 ML，并继续 fail-closed。
+    const noProcessCalls = mlCalls;
+    const degraded = await svc.callExternalModel(createTask('M5 no process', false), 'M5 Test', { forceProviderId: provider.id, suppressFinalTransition: true });
     assert.strictEqual(degraded.success, false);
     assert.strictEqual(degraded.decision_evidence.state, 'degraded');
     assert.strictEqual(degraded.decision_evidence.decision_allowed, false);
+    assert.strictEqual(degraded.decision_evidence.ml_status, 'skipped');
     assert.match(degraded.error_message, /ML_SKIPPED_NO_PROCESS/);
+    assert.strictEqual(mlCalls, noProcessCalls, '空工艺不得调用 ML');
     assert.strictEqual(networkCalls, 0);
     assert.strictEqual(recommendationWrites, 0);
 
-    // ML timeout 必须在 provider/HTTP 前 fail-closed。
-    replace(ml, 'predict', async () => { throw new Error('ML request timeout'); });
+    // 合格模型超时不阻断外发，证据标 not_used 并保留超时原因。
+    replace(ml, 'predict', async () => { mlCalls++; throw new Error('ML request timeout'); });
     const mlTimeout = await svc.callExternalModel(createTask('M5 ML timeout'), 'M5 Test', { forceProviderId: provider.id, suppressFinalTransition: true });
-    assert.strictEqual(mlTimeout.decision_evidence.state, 'blocked');
-    assert.strictEqual(mlTimeout.decision_evidence.ml_status, 'unavailable');
-    assert.match(mlTimeout.error_message, /ML_PREDICT_TIMEOUT/);
+    assert.strictEqual(mlTimeout.success, true, mlTimeout.error_message);
+    assert.strictEqual(mlTimeout.decision_evidence.state, 'complete');
+    assert.strictEqual(mlTimeout.decision_evidence.ml_status, 'not_used');
+    assert.strictEqual(mlTimeout.decision_evidence.first_rule_status, 'not_applicable');
+    assert.ok(mlTimeout.decision_evidence.reason_codes.includes('ML_PREDICT_TIMEOUT'));
+    assert.strictEqual(networkCalls, 1);
+    assert.strictEqual(recommendationWrites, 1);
+    networkCalls = 0;
+    recommendationWrites = 0;
+
+    replace(ml, 'predict', async () => {
+      mlCalls++;
+      const error = new Error('ML service offline');
+      error.code = 'ECONNREFUSED';
+      throw error;
+    });
+    const mlUnavailableTask = createTask('M5 ML unavailable');
+    const mlUnavailable = await svc.callExternalModel(mlUnavailableTask, 'M5 Test', { forceProviderId: provider.id, suppressFinalTransition: true });
+    assert.strictEqual(mlUnavailable.success, true, mlUnavailable.error_message);
+    assert.strictEqual(mlUnavailable.decision_evidence.ml_status, 'not_used');
+    assert.ok(mlUnavailable.decision_evidence.reason_codes.includes('ML_PREDICT_UNAVAILABLE'));
+    replace(ml, 'predictEphemeral', async () => { ephemeralMlCalls++; throw new Error('ML service offline'); });
+    const mlUnavailableCdp = await cdp.buildPayload(mlUnavailableTask, taskRepo.getTaskById(mlUnavailableTask), {}, 'M5 Test');
+    const mlUnavailableCdpPayload = JSON.parse(mlUnavailableCdp.subarray(36).toString('utf8'));
+    const mlUnavailableCdpHash = mlUnavailableCdp.subarray(4, 36).toString('hex');
+    const mlUnavailableCdpContext = JSON.parse(db.prepare(
+      'SELECT c5_context_json FROM cdp_export_contexts WHERE task_id=? AND input_manifest_sha256=?'
+    ).get(mlUnavailableTask, mlUnavailableCdpHash).c5_context_json);
+    for (const key of ['state', 'ml_status', 'first_rule_status', 'rule_status', 'decision_allowed', 'reason_codes']) {
+      assert.deepStrictEqual(mlUnavailableCdpContext.decision_evidence[key], mlUnavailable.decision_evidence[key], `direct/CDP unavailable ${key} parity`);
+    }
+    assert.strictEqual(mlUnavailableCdpPayload.assumptions.ml_status, mlUnavailable.decision_evidence.ml_status);
+    assert.strictEqual(networkCalls, 1);
+    assert.strictEqual(recommendationWrites, 1);
+    networkCalls = 0;
+    recommendationWrites = 0;
+
+    // 非 OOD 主动拒答和服务不可用一致：标 not_used 后继续分析；J68 的 OOD 禁令单独保留。
+    const { MlPredictionAbstainedError } = require(path.join(root, 'dist', 'services', 'ml-bridge-service'));
+    replace(ml, 'predict', async () => { mlCalls++; throw new MlPredictionAbstainedError({ abstain_reasons: ['FEATURES_MISSING'] }); });
+    const mlAbstain = await svc.callExternalModel(createTask('M5 ML abstain'), 'M5 Test', { forceProviderId: provider.id, suppressFinalTransition: true });
+    assert.strictEqual(mlAbstain.success, true, mlAbstain.error_message);
+    assert.strictEqual(mlAbstain.decision_evidence.ml_status, 'not_used');
+    assert.strictEqual(mlAbstain.decision_evidence.first_rule_status, 'not_applicable');
+    assert.ok(mlAbstain.decision_evidence.reason_codes.includes('ML_UQ_ABSTAIN'));
+    assert.ok(mlAbstain.decision_evidence.reason_codes.includes('FEATURES_MISSING'));
+    assert.strictEqual(networkCalls, 1);
+    assert.strictEqual(recommendationWrites, 1);
+    networkCalls = 0;
+    recommendationWrites = 0;
+
+    // 已合格模型在正式模式报告 OOD 时仍必须命中 A-01 L1，不能按普通拒答放行。
+    replace(ml, 'predict', async () => { mlCalls++; throw new MlPredictionAbstainedError({ abstain_reasons: ['OUT_OF_DOMAIN'] }); });
+    const qualifiedOodModel = { id: 7001, process_code: 'M5_PROCESS', status: 'active' };
+    replace(registry, 'list', () => [qualifiedOodModel]);
+    replace(registry, 'verifyRegisteredModel', () => ({
+      registry: qualifiedOodModel,
+      evidence: {
+        job: {
+          status: 'validated', source_type: 'LOCAL_TRAINING', source_reference: 'm5-production-run-2026',
+          dataset_snapshot_json: '{"data_origin":"REAL_PRODUCTION","batch_count":8}',
+          training_config_json: '{"target_field_codes":["M5_TARGET"]}',
+        },
+        metrics: {
+          status: { M5_TARGET: {
+            validation_mode: 'time_rolling_batch', validation_available: true, skill_score: 0.2,
+            previous_value_baseline: { available: true, skill_score: 0.1 },
+          } },
+          version: { interval_calibration: { M5_TARGET: {
+            status: 'available', split_mode: 'time_rolling_batch', empirical_coverage: 0.9,
+          } } },
+        },
+      },
+    }));
+    replace(qualification, 'latest', () => ({ qualification_status: 'QUALIFIED', evidence_complete: true }));
+    db.prepare(`INSERT INTO ml_readiness_configuration
+      (process_code,model_registry_id,model_schema_version,capability,config_version,thresholds_json,source_action,created_by_name)
+      VALUES ('M5_PROCESS',7001,'m5-schema','model_qualification','m5-d1-fixture','{"min_interval_coverage":0.8}','M5_TEST','M5 Test')`).run();
+    const oodTask = createTask('M5 ML OOD');
+    runtimeMode.switchMode('PRODUCTION', { name: 'M5 Test' });
+    const mlOod = await svc.callExternalModel(oodTask, 'M5 Test', { forceProviderId: provider.id, suppressFinalTransition: true });
+    assert.strictEqual(mlOod.success, false, JSON.stringify(mlOod.decision_evidence));
+    assert.strictEqual(mlOod.decision_evidence.state, 'blocked');
+    assert.strictEqual(mlOod.decision_evidence.ml_status, 'abstained');
+    assert.ok(mlOod.decision_evidence.reason_codes.includes('OUT_OF_DOMAIN'));
     assert.strictEqual(networkCalls, 0);
+    assert.ok(db.prepare("SELECT 1 FROM audit_logs WHERE action_code='PRODUCTION_OOD_RECOMMENDATION_BLOCKED' AND action_target_id=?").get(oodTask), 'OOD 拒答必须留下专属 L1 审计');
+    runtimeMode.switchMode('DEVELOPMENT', { name: 'M5 Test' });
+
+    // 无 ML 时全局约束违规仍在本机阻断，不能因可选 ML 缺省绕过。
+    replace(registry, 'list', () => []);
+    replace(rules, 'evaluateGlobalConstraints', () => ({
+      passed: false, determinate: true, summary: 'M5 全局约束违规',
+      violations: [{ field_code: 'M5_LIMIT', violation_level: 'critical', rule_description: '约束超限', actual_value: 10, limit_value: 5 }],
+    }));
+    const globalViolation = await svc.callExternalModel(createTask('M5 global violation'), 'M5 Test', { forceProviderId: provider.id, suppressFinalTransition: true });
+    assert.strictEqual(globalViolation.success, false);
+    assert.strictEqual(globalViolation.decision_evidence.reason_codes.includes('GLOBAL_CONSTRAINT_VIOLATION'), true);
+    assert.strictEqual(globalViolation.decision_evidence.rule_status, 'violated');
+    assert.strictEqual(globalViolation.decision_evidence.ml_status, 'not_used');
+    assert.strictEqual(networkCalls, 0, '全局约束违规必须在 provider/HTTP 前阻断');
     assert.strictEqual(recommendationWrites, 0);
+    replace(registry, 'list', processCode => processCode === 'M5_PROCESS'
+      ? [{ id: 7001, process_code: 'M5_PROCESS', status: 'active' }]
+      : []);
+    replace(rules, 'evaluateGlobalConstraints', ruleOk);
 
     // V6.1 M9：特征契约漂移与「服务不可用」必须分开记账。前者重试无意义——模型工件
     // 的特征口径与当前平台不同，重跑多少次都只会算出错值，必须单独原因码 fail-closed。
@@ -152,6 +403,12 @@ app.whenReady().then(async () => {
     assert.strictEqual(normal.success, true, normal.error_message);
     assert.strictEqual(networkCalls, 2);
     assert.strictEqual(recommendationWrites, 1);
+    assert.strictEqual(verifierCalls, 0, '直连链不得调用已停用的 recommendation-verifier');
+    assert.ok(!evidenceWrites.verdict.length, '直连链不得再写 verification_verdict');
+    assert.ok(evidenceWrites.trust.length > 0, '存在合格 ML 预测时保留模型提供的 TrustScore');
+    assert.ok(evidenceWrites.shap.length > 0, '存在合格 ML 预测时才保存 SHAP 一致性');
+    const normalAggregate = evidenceWrites.aggregate.find(write => write.taskId !== noModelTask && write.value === 0.9);
+    assert.ok(normalAggregate, 'verdictToScore 不参与聚合；模型置信度 0.9 单独归一后仍为 0.9');
 
     const evidenceAudits = db.prepare("SELECT detail_json FROM audit_logs WHERE action_code IN ('DECISION_EVIDENCE_BLOCKED','DECISION_EVIDENCE_DEGRADED')").all();
     assert.ok(evidenceAudits.length >= 4);

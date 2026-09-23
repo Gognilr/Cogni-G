@@ -75,6 +75,7 @@ interface CycleWindowRow {
 export function findContainingProductionBatch(
   db: Database.Database,
   win: { win_start: string; win_end: string; process_code?: string | null },
+  options: { confirmedOnly?: boolean } = {},
 ): { batchId: string | null; ambiguous: boolean; candidateBatchIds: string[] } {
   const empty = { batchId: null, ambiguous: false, candidateBatchIds: [] as string[] };
   if (!win.process_code) return empty;   // 未分类工艺的窗不参与批次归属，不猜
@@ -85,8 +86,9 @@ export function findContainingProductionBatch(
     `SELECT bpw.batch_id, bpw.window_start, bpw.window_end
        FROM batch_process_windows bpw
        JOIN production_batches pb ON pb.id = bpw.batch_id
-      WHERE bpw.process_code = ? AND bpw.window_type = 'production_cycle'`
-  ).all(win.process_code) as Array<{ batch_id: string; window_start: string; window_end: string }>;
+      WHERE bpw.process_code = ? AND bpw.window_type = 'production_cycle'
+        AND (?=0 OR pb.status='confirmed')`
+  ).all(win.process_code, options.confirmedOnly ? 1 : 0) as Array<{ batch_id: string; window_start: string; window_end: string }>;
   const hits = new Set<string>();
   for (const c of cycles) {
     const cs = Date.parse(c.window_start);
@@ -102,6 +104,7 @@ export function findContainingProductionBatch(
 export function linkSteadyWindowToProductionBatch(
   db: Database.Database,
   windowId: number,
+  options: { confirmedOnly?: boolean; preferredBatchId?: string } = {},
 ): SteadyWindowLinkResult {
   if (!Number.isSafeInteger(windowId) || windowId <= 0) {
     throw new Error(`稳态窗 ID 非法：${String(windowId)}`);
@@ -127,13 +130,25 @@ export function linkSteadyWindowToProductionBatch(
 
   // 只看同工艺的生产周期窗；'steady' 类型的链接行本身不能再当容器（否则会自我嵌套）。
   // J30：判据抽到 findContainingProductionBatch，与"窗样本入池带批次身份"共用同一份。
-  const containment = findContainingProductionBatch(db, win);
-  if (containment.ambiguous) {
+  const containment = findContainingProductionBatch(db, win, options);
+  let batchId = containment.batchId;
+  if (options.preferredBatchId) {
+    const preferredIsCandidate = containment.ambiguous
+      ? containment.candidateBatchIds.includes(options.preferredBatchId)
+      : containment.batchId === options.preferredBatchId;
+    if (!preferredIsCandidate) {
+      return {
+        ...empty,
+        status: containment.ambiguous ? 'AMBIGUOUS' : 'NO_MATCH',
+        candidateBatchIds: containment.ambiguous ? containment.candidateBatchIds : [],
+      };
+    }
+    batchId = options.preferredBatchId;
+  } else if (containment.ambiguous) {
     return { ...empty, status: 'AMBIGUOUS', candidateBatchIds: containment.candidateBatchIds };
   }
-  if (!containment.batchId) return empty;
+  if (!batchId) return empty;
 
-  const batchId = containment.batchId;
   // V6.7 J26：链接行的血缘随**它链接的那个稳态窗**走（窗自己已从导入回执继承）。
   // 不写就又是一条 LEGACY_EXISTING「来源不明」——而这一行恰恰是训练样本能证明
   // 批次隔离的唯一凭据，是证据链上最不该来路不明的那一行。

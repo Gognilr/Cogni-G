@@ -14,7 +14,7 @@
  *     被写成了故障，看的人只能往 API Key、网络那边排查（「拒答不是不可用」同族）。
  *
  * 判据守**能力**：
- *   ① 拒答的 `ml_status` 是独立的 `abstained`，既不是 failed 也不是 unavailable；
+ *   ① 识别层仍把拒答与故障分开；A1 再把非 OOD 拒答的决策证据记为 `not_used`；
  *   ② 拒答原因里带 OUT_OF_DOMAIN 时，走的是 L1 那条路（原因码 OUT_OF_DOMAIN + 专属审计）；
  *   ③ 不带 OUT_OF_DOMAIN 的普通拒答**不得**误触 L1（否则等于把所有拒答都说成超域）；
  *   ④ 真正的不可用/超时仍记 unavailable（分型不能一锅端）。
@@ -47,9 +47,11 @@ app.whenReady().then(() => {
     const svcPath = path.join(root, 'src', 'services', 'external-model-call-service.ts');
     const src = fs.readFileSync(svcPath, 'utf8');
 
-    check('① `ml_status` 的取值域里有独立的 abstained（拒答不再与故障共用一个态）', () => {
-      assert.ok(/ml_status: 'passed' \| 'failed' \| 'skipped' \| 'unavailable' \| 'abstained'/.test(src),
-        'DecisionEvidenceStatus.ml_status 必须把拒答单列一态');
+    check('① 决策证据区分 not_used 与 abstained，且第一道规则允许记不适用', () => {
+      assert.ok(/ml_status: 'passed' \| 'failed' \| 'skipped' \| 'unavailable' \| 'abstained' \| 'not_used'/.test(src),
+        'DecisionEvidenceStatus.ml_status 必须包含可选 ML 的 not_used');
+      assert.ok(/first_rule_status: 'passed' \| 'violated' \| 'failed' \| 'skipped' \| 'not_applicable'/.test(src),
+        '第一道预测规则必须能明确记录 not_applicable');
     });
     check('① 拒答分支记 abstained（而不是 failed / unavailable）', () => {
       const at = src.indexOf('isMlPredictionAbstained(mlErr)');
@@ -74,11 +76,12 @@ app.whenReady().then(() => {
       assert.ok(/source: 'ml_abstain'/.test(segment), '审计要说清这次 L1 是从拒答那条路来的');
       assert.ok(/reasonCode: 'OUT_OF_DOMAIN'/.test(segment), '给用户的原因码要是 OUT_OF_DOMAIN，不是泛泛的拒答');
     });
-    check('③ 只有带 OUT_OF_DOMAIN 的拒答才走 L1（普通拒答不得被说成超域）', () => {
-      const at = src.indexOf('classified.outOfDomain');
-      const segment = src.slice(at, at + 1400);
-      assert.ok(/const \{ abstainReasonCodes: _codes, outOfDomain: _ood, \.\.\.evidenceStatus \} = classified;/.test(segment),
-        '不带 OUT_OF_DOMAIN 的拒答必须继续走原来的通用分支');
+    check('③ 非 OOD 拒答转为未使用证据，不调用阻断 helper；OOD 专门走 L1', () => {
+      const at = src.indexOf('recordMlNotUsed(classified.reasonCode');
+      assert.ok(at > 0, '非 OOD 拒答应转记 ML_PREDICTION_NOT_USED');
+      const segment = src.slice(at, at + 450);
+      assert.ok(/abstain_reason_codes/.test(segment), '应保留拒答本身的原因码');
+      assert.ok(!/stopForMissingDecisionEvidence/.test(segment), '普通拒答不得继续阻断决策链');
     });
 
     // ── 行为面：拒答错误对象的原因码真的带得出来（不是靠源码字符串猜）────────

@@ -182,6 +182,9 @@ const AutomaticMappingPlanSchema = z.object({
     source_system_name: z.string().trim().min(1).max(256),
     current_mapping_revision: z.number().int().nonnegative(),
     header_fingerprint_sha256: z.string().regex(SHA256).toLowerCase().nullable(),
+    // The automatic-mapping planner carries the approved profile's timezone so
+    // historian imports can interpret local timestamps consistently.
+    default_timezone: z.string().trim().min(1).max(64).optional(),
   }).strict().nullable(),
   source_profile_candidates: z.array(z.object({
     profile_id: z.string().uuid(),

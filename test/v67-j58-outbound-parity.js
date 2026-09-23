@@ -52,6 +52,18 @@ t('离线导出走同一个构建器（三步齐全，一步都不许跳）', ()
   }
 });
 
+t('直连与 CDP 共用模型资格判定，缺省 ML 不伪装成规则失败', () => {
+  assert(directSrc.includes('resolveActiveQualifiedModel(_taskProcCode)'), '直连必须调用共用的工艺模型资格门');
+  assert(exportSrc.includes('resolveActiveQualifiedModel(taskProcessCode)'), 'CDP 必须调用同一模型资格门');
+  assert(exportSrc.includes("first_rule_status: firstRuleStatus"), 'CDP 必须如实区分第一道规则不适用');
+  assert(exportSrc.includes('rule_check_passed: mlPrediction ? ruleResult.passed : null'),
+    '没有 ML 预测时 rule_check_passed 必须为空，不可写成 false');
+  assert(exportSrc.includes('GLOBAL_CONSTRAINT_VIOLATION') && exportSrc.includes('GLOBAL_RULE_INDETERMINATE'),
+    'CDP 导出必须保留直连的全局规则阻断');
+  assert(!/OFFLINE_VERIFIER_CORROBORATED|CORROBORATED/.test(importSrc),
+    '离线接收不得把未执行的佐证写成已佐证');
+});
+
 t('导出侧不得自己拼脱敏/剥离/出境门（否则又变成两套实现）', () => {
   // 这三个是构建器内部的事。导出侧一旦自己调它们，就说明它在另起炉灶。
   for (const forbidden of ['desensitizationPipeline.desensitize(', 'stripRealFieldNames(', 'buildC5OutboundContext(']) {

@@ -46,9 +46,27 @@ app.whenReady().then(async () => {
 
     const csvOverlap = path.join(dir, 'a4-overlap.csv');
     fs.writeFileSync(csvOverlap, 'time,A4-TI\n2026-07-15 08:05:00,101\n2026-07-15 08:10:00,102\n', 'utf8');
-    const resume = await historianImportService.importFile({ filePath: csvOverlap, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-02' } });
-    assert.deepStrictEqual({ inserted: resume.insertedSamples, duplicate: resume.duplicateSamples }, { inserted: 1, duplicate: 1 }, '断点续传/重叠文件必须由样本唯一键幂等处理');
-    await assert.rejects(() => historianImportService.importFile({ filePath: csvOverlap, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-02' } }), /已于.*导入/, '同一来源文件 Hash 必须阻断重复导入');
+    const beforeOverlap = {
+      batches: db.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n,
+      samples: db.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n,
+    };
+    await assert.rejects(
+      () => historianImportService.importFile({ filePath: csvOverlap, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-02' } }),
+      error => error.errorCode === 'HISTORIAN_TIME_RANGE_OVERLAP' && /整文件未导入/.test(error.message),
+      '相邻来源回执共享边界时刻时应按重叠整文件阻断，不能只靠样本唯一键静默去重',
+    );
+    assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n, beforeOverlap.batches, '重叠阻断不得创建导入回执');
+    assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n, beforeOverlap.samples, '重叠阻断不得写入部分样本');
+
+    const csvNextRange = path.join(dir, 'a4-next-range.csv');
+    fs.writeFileSync(csvNextRange, 'time,A4-TI\n2026-07-15 08:10:00,102\n2026-07-15 08:15:00,103\n', 'utf8');
+    const nextRange = await historianImportService.importFile({ filePath: csvNextRange, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-03' } });
+    assert.strictEqual(nextRange.insertedSamples, 2, '不重叠时间范围应可正常导入');
+    await assert.rejects(
+      () => historianImportService.importFile({ filePath: csvNextRange, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-03' } }),
+      /已于.*导入/,
+      '同一来源文件 Hash 必须阻断重复导入',
+    );
     console.log('V5.7 A4 industrial data contract regression passed');
   } finally {
     try { database && database.closeDatabase(); } catch (_) {}

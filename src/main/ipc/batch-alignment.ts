@@ -4,6 +4,7 @@ import { IpcContext } from '../ipc-context';
 import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { batchAlignmentService } from '../../services/batch-alignment-service';
+import { taskBatchAlignmentService } from '../../services/task-batch-alignment-service';
 
 const Input = z.object({
   process_code: z.string().trim().min(1).max(64),
@@ -17,5 +18,14 @@ export function registerBatchAlignmentHandlers(_ctx: IpcContext): void {
     const parsed = parseIpcInput(Input, input); if (!parsed.ok) return parsed.result;
     try { return ipcOk(batchAlignmentService.align(parsed.data)); }
     catch (e) { return ipcErr('BATCH_ALIGNMENT_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('batchAlignment:listTaskReviews', (_e, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({
+      process_code: z.string().trim().min(1).max(64).optional(),
+      limit: z.number().int().positive().max(500).optional(),
+    }).strict(), raw ?? {});
+    if (!parsed.ok) return parsed.result;
+    try { return ipcOk(taskBatchAlignmentService.listPending(parsed.data.process_code, parsed.data.limit)); }
+    catch (e) { return ipcErr('TASK_BATCH_ALIGNMENT_QUEUE_FAILED', (e as Error).message); }
   });
 }

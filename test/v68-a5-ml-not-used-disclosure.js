@@ -1,0 +1,114 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..');
+const disclosure = require(path.join(ROOT, 'src/renderer/pages/three-tier-disclosure.js'));
+const decisionCenter = fs.readFileSync(path.join(ROOT, 'src/renderer/pages/page-decision-center.js'), 'utf8');
+const taskCenter = fs.readFileSync(path.join(ROOT, 'src/renderer/pages/page-task-center.js'), 'utf8');
+const feedbackCenter = fs.readFileSync(path.join(ROOT, 'src/renderer/pages/page-feedback-center.js'), 'utf8');
+const threeTierRenderer = fs.readFileSync(path.join(ROOT, 'src/renderer/pages/three-tier-disclosure.js'), 'utf8');
+
+let checks = 0;
+function check(condition, message) {
+  checks += 1;
+  assert.ok(condition, message);
+  console.log(`PASS ${message}`);
+}
+
+const olderUsed = {
+  id: 20,
+  action_code: 'MODEL_CALL_SUCCEEDED',
+  created_at: '2026-09-23T09:00:00.000Z',
+  detail_json: JSON.stringify({ decision_evidence: { ml_status: 'passed' } }),
+};
+const latestOfflineNotUsed = {
+  id: 22,
+  action_code: 'OFFLINE_IMPORT_VERIFIED',
+  created_at: '2026-09-23T09:02:00.000Z',
+  detail_json: JSON.stringify({
+    decision_evidence: {
+      state: 'complete', source_mode: 'offline_import', ml_status: 'not_used',
+      first_rule_status: 'not_applicable', rule_status: 'passed', decision_allowed: true,
+      reason_codes: ['ML_NO_QUALIFIED_MODEL'],
+    },
+  }),
+};
+const unrelatedNewer = {
+  id: 23,
+  action_code: 'TASK_UPDATED',
+  created_at: '2026-09-23T09:03:00.000Z',
+  detail_json: JSON.stringify({ decision_evidence: { ml_status: 'passed' } }),
+};
+
+const latest = disclosure.latestDecisionEvidenceFromAuditLogs([olderUsed, latestOfflineNotUsed, unrelatedNewer]);
+check(latest && latest.action_code === 'OFFLINE_IMPORT_VERIFIED', '只从最新已完成外发/离线接收事件选证据，不被无关新日志盖掉');
+check(latest && latest.decision_evidence.ml_status === 'not_used', '离线事件里的嵌套 decision_evidence 可被读取');
+check(disclosure.latestDecisionEvidenceFromAuditLogs([{ ...latestOfflineNotUsed, detail_json: '{bad json' }]) === null,
+  '损坏审计 JSON 不被推断成 ML 未使用');
+check(disclosure.latestDecisionEvidenceFromAuditLogs([{ ...latestOfflineNotUsed, action_code: 'TASK_UPDATED' }]) === null,
+  '普通任务审计事件不冒充分析决策收据');
+check(disclosure.latestDecisionEvidenceFromAuditLogs([{ ...latestOfflineNotUsed, detail_json: JSON.stringify({}) }]) === null,
+  '旧事件缺少决策证据时不从“没有预测记录”反推 ML 未使用');
+
+for (const [page, source] of [
+  ['决策中心', decisionCenter],
+  ['任务中心', taskCenter],
+  ['复盘报告', taskCenter],
+]) {
+  check(source.includes('renderMlNotUsedDisclosure'), `${page} 接入共享 ML 未使用三层披露组件`);
+}
+check(feedbackCenter.includes("'fb.openReviewModal'") || taskCenter.includes('window.openReviewModal'),
+  '反馈中心复盘入口落到共用复盘报告披露路径');
+check(/latestDecisionEvidenceFromAuditLogs/.test(threeTierRenderer) && /technicalEvidence:\s*\{/.test(threeTierRenderer),
+  '共享组件把原因码放入技术全文数据模型');
+
+const registeredActions = {};
+let openedTechnicalModel = null;
+const reasonLabels = { ML_NO_QUALIFIED_MODEL: '本工艺尚无完成资格核验的模型' };
+const browserWindow = {
+  HumanLabels: {
+    reason(code) { return reasonLabels[code] ? { known: true, label: reasonLabels[code], code } : { known: false, label: code, code }; },
+    reasonText(code) { return reasonLabels[code] ? `${reasonLabels[code]}（${code}）` : code; },
+  },
+  t(key, params) {
+    return String(key).replace(/\{([^}]+)\}/g, (_match, name) => String(params && params[name] != null ? params[name] : `{${name}}`));
+  },
+  escapeHtml(value) { return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); },
+  icon() { return ''; },
+  gwRegisterActions(actions) { Object.assign(registeredActions, actions); },
+  EvidenceDrawer: { openConclusion(model) { openedTechnicalModel = model; } },
+};
+const rendererSandbox = {
+  window: browserWindow,
+  gwAction(name, ...args) { return `data-test-action="${name} ${args.join(' ')}"`; },
+};
+vm.createContext(rendererSandbox);
+vm.runInContext(threeTierRenderer, rendererSandbox);
+const renderedDisclosure = browserWindow.ThreeTierDisclosure.renderMlNotUsedDisclosure([latestOfflineNotUsed]);
+check(renderedDisclosure.includes('本次未使用历史模型参考（原因：本工艺尚无完成资格核验的模型）'),
+  'L1 将 ML 未使用原因写成人话');
+check(!renderedDisclosure.includes('ML_NO_QUALIFIED_MODEL'), 'L1/L2 不泄露诊断原因码');
+check((renderedDisclosure.match(/class="gw-evidence-cell"/g) || []).length === 6,
+  'L2 保持项目约定的六格证据卡');
+const technicalAction = renderedDisclosure.match(/data-test-action="disclosure\.openTechnical ([^"]+)"/);
+check(!!technicalAction && typeof registeredActions['disclosure.openTechnical'] === 'function', 'L3 技术全文触发点可达');
+if (technicalAction) registeredActions['disclosure.openTechnical'](technicalAction[1]);
+check(openedTechnicalModel && JSON.stringify(openedTechnicalModel.technicalEvidence.reasons.map((item) => item.code)) === JSON.stringify(['ML_NO_QUALIFIED_MODEL']),
+  'L3 技术全文保留原始原因码');
+
+const unknownCodeEvidence = {
+  ...latestOfflineNotUsed,
+  detail_json: JSON.stringify({ decision_evidence: {
+    state: 'complete', source_mode: 'offline_import', ml_status: 'not_used',
+    first_rule_status: 'not_applicable', rule_status: 'passed', decision_allowed: true,
+    reason_codes: ['ML_FUTURE_CODE'],
+  } }),
+};
+const unknownDisclosure = browserWindow.ThreeTierDisclosure.renderMlNotUsedDisclosure([unknownCodeEvidence]);
+check(unknownDisclosure && !unknownDisclosure.includes('ML_FUTURE_CODE'), '未知原因码也不会漏到 L1/L2');
+
+console.log(`V6.8 A5 disclosure contract: ${checks}/${checks} passed`);

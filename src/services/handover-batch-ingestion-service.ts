@@ -161,7 +161,7 @@ export class HandoverBatchIngestionService {
       return acc;
     }, { creates: 0, reuses: 0, updates: 0 });
     const acceptedRows = normalizedRows.map(row => row.rowNumber).sort((a, b) => a - b);
-    const planHash = sha256('handover.ingestion-plan', {
+    const computedPlanHash = sha256('handover.ingestion-plan', {
       fileSha256: context.parsed.sha256,
       templateId: context.templateId,
       processCode: context.processCode,
@@ -176,6 +176,9 @@ export class HandoverBatchIngestionService {
         fact: row.fact,
       })),
     });
+    const planHash = existingReceipt
+      ? this.repository.findReceiptPlanHash(existingReceipt.batch_id) ?? computedPlanHash
+      : computedPlanHash;
     return {
       templateId: context.templateId,
       templateNumber: context.templateId ? CONTROLLED_TEMPLATE_NUMBERS[context.templateId] : null,
@@ -325,6 +328,7 @@ export class HandoverBatchIngestionService {
           fact: planned.fact,
           entityIds: planned.entityIds,
           commitmentHash,
+          planHash: preview.planHash,
         });
       }
       this.auditSink.write({
@@ -481,6 +485,7 @@ export class HandoverBatchIngestionService {
     fact: ControlledFactRow;
     entityIds: string[];
     commitmentHash: string;
+    planHash: string;
   }): number {
     if (input.fact.kind === 'material_lot') {
       this.repository.recordLineage({ ...input, entityType: 'material_lot', entityId: input.entityIds[0] });

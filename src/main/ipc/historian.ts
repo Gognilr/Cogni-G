@@ -88,6 +88,7 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     sourceSystemCode: z.string().trim().min(1).max(64).optional(),
     plantCode: z.string().trim().min(1).max(64).nullable().optional(),
     unitCode: z.string().trim().min(1).max(64).nullable().optional(),
+    operatorConfirmation: z.boolean().optional(),
   });
   const PreviewOpts = z.object({
     adapterKind: z.enum(['csv', 'excel', 'json']).optional(),
@@ -393,14 +394,21 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('historian:confirmWindows', async (_event, windowIds: number[], mode: 'ml_pool' | 'task', extra: { labels?: Record<number, Record<string, number>>; operatorName?: string } | undefined, capabilityToken?: string) => {
+  ipcMain.handle('historian:confirmWindows', async (_event, windowIds: number[], mode: 'ml_pool' | 'task' | 'file_task', extra: { labels?: Record<number, Record<string, number>>; operatorName?: string } | undefined, capabilityToken?: string) => {
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     if (!Array.isArray(windowIds) || windowIds.length === 0) return ipcErr('INVALID_PARAM', 'windowIds 不能为空');
-    if (mode !== 'ml_pool' && mode !== 'task') return ipcErr('INVALID_PARAM', 'mode 必须是 ml_pool 或 task');
+    if (mode !== 'ml_pool' && mode !== 'task' && mode !== 'file_task') return ipcErr('INVALID_PARAM', 'mode 必须是 ml_pool、task 或 file_task');
     try {
       const ids = windowIds.map(i => parseInt(String(i), 10)).filter(i => i > 0);
       productionBatchAccessService.assertSteadyWindows(_ctx.currentUser(), ids);
+      if (mode === 'file_task') {
+        const db = getDatabase();
+        const processCodes = db.prepare(`SELECT DISTINCT w.process_code
+          FROM steady_state_windows w WHERE w.window_id IN (${ids.map(() => '?').join(',')})`)
+          .all(...ids) as Array<{ process_code: string | null }>;
+        for (const row of processCodes) productionBatchAccessService.assertProcessScope(_ctx.currentUser(), row.process_code);
+      }
       // P0-#2：归属服务端权威——注入当前用户 id/display_name（覆盖渲染进程传入）
       const cu = (() => { try { return _ctx.currentUser(); } catch { return null; } })();
       const extraAuth = { ...(extra || {}), operatorName: cu?.display_name || cu?.username || actorName(), operatorUserId: cu?.id ?? null };

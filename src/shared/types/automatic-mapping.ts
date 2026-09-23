@@ -71,6 +71,9 @@ export interface AutomaticMappingCandidate {
   recommended_reason: string;
   conflicts: AutomaticMappingConflict[];
   evidence: AutomaticMappingEvidence[];
+  /** B3 操作员路径：需要先从已登记的同量纲单位中选择来源单位。 */
+  requires_source_unit_confirmation?: boolean;
+  unit_options?: Array<{ unit_code: string; display_label: string }>;
 }
 
 export interface AutomaticAppliedMapping {
@@ -108,6 +111,7 @@ export interface AutomaticMappingSourceProfileRef {
   source_system_name: string;
   current_mapping_revision: number;
   header_fingerprint_sha256: string | null;
+  default_timezone?: string;
 }
 
 export interface AutomaticMappingProfileCandidate {

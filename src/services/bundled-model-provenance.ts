@@ -46,12 +46,19 @@ export interface BundledModelOrigin {
   seededAt: string;
   /** 来源：随包资源目录。留字段是为了将来出现别的来源时能分辨。 */
   source: 'packaged_resources';
+  /** 随包模型的训练数据为合成演示数据；此来源只允许演示，不能用于真实客户预测。 */
+  data_origin: 'SYNTHETIC_DEMO';
+  customer_prediction_allowed: false;
 }
 
 export interface FactoryModelVerdict {
   process_code: string;
   /** 该工艺的模型目录带出厂标记。 */
   bundled: boolean;
+  /** 包内原始训练数据来源，明确告诉操作者它是合成演示数据。 */
+  bundled_data_origin: 'SYNTHETIC_DEMO' | null;
+  /** V6.8 D2：原始随包模型永不具备真实客户预测资格。 */
+  bundled_model_customer_prediction_allowed: false;
   /** 本机训练记录条数（`model_training_runs`）。 */
   local_training_runs: number;
   /** 已走完注册链的行数（`ml_model_registry` 的 approved/active）。 */
@@ -83,6 +90,9 @@ export function readBundledModelOrigin(processDir: string): BundledModelOrigin |
       appVersion: String(parsed.appVersion ?? ''),
       seededAt: String(parsed.seededAt ?? ''),
       source: 'packaged_resources',
+      // 兼容 V6.7 已写入的旧标记：所有当时的 packaged_resources 模型均来自合成训练池。
+      data_origin: 'SYNTHETIC_DEMO',
+      customer_prediction_allowed: false,
     };
   } catch {
     return null;   // 缺失或损坏一律按"没有出厂标记"处理：不压制，保持原样透传
@@ -119,11 +129,13 @@ export function assessFactoryModel(
   return {
     process_code: code,
     bundled: !!origin,
+    bundled_data_origin: origin ? origin.data_origin : null,
+    bundled_model_customer_prediction_allowed: false,
     local_training_runs: localRuns,
     admitted_registry_rows: admitted,
     suppress,
     reason: suppress
-      ? '这台机器上还没有训练过该工艺的模型。当前目录里的是随软件包附带的出厂模型，'
+      ? '这台机器上还没有训练过该工艺的模型。当前目录里的是随软件包附带的出厂模型（训练数据来源：合成演示数据），'
         + '尚未按本机数据验证、也未走完模型注册与启用流程，因此不作为可用模型展示。'
       : '',
     next_step: suppress

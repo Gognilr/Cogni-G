@@ -67,6 +67,13 @@ app.whenReady().then(async () => {
     }
     const own = addChildren(ownTask, 'OWN');
     const other = addChildren(otherTask, 'OTHER');
+    db.prepare('UPDATE analysis_tasks SET process_code=? WHERE id IN (?, ?)').run('PC', ownTask, otherTask);
+    const addField = db.prepare(`INSERT INTO field_dictionary (field_code, field_name, data_type, field_category)
+      VALUES (?, ?, 'number', ?)`);
+    for (const [suffix, category] of [
+      ['x-OWN', 'process'], ['sr-OWN', 'intermediate'], ['p-OWN', 'product'], ['r-OWN', 'raw_material'],
+      ['x-OTHER', 'process'], ['sr-OTHER', 'intermediate'], ['p-OTHER', 'product'], ['r-OTHER', 'raw_material'],
+    ]) addField.run(suffix, suffix, category);
 
     const ownWhatif = Number(db.prepare(`INSERT INTO whatif_runs
       (task_id, overrides_json, result_json) VALUES (?, '{}', '{}')`).run(ownTask).lastInsertRowid);

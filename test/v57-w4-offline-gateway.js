@@ -1,6 +1,6 @@
 'use strict';
 
-/* V5.7 W4：离线结果必须经 Hash/规则/verifier/manifest 原子接入。 */
+/* V5.7 W4：离线结果必须经 Hash/规则/manifest 原子接入，A4 verifier 永久停用。 */
 const assert = require('assert');
 const { app, ipcMain } = require('electron');
 const fs = require('fs');
@@ -56,7 +56,14 @@ app.whenReady().then(async () => {
       // 新契约：导入要按 input_manifest_sha256 认领导出时留在本机的上下文。
       // 夹具里的 exportHash 是 16 位短码，导入侧按前缀匹配，这里补一条同源行。
       db.prepare("INSERT OR REPLACE INTO cdp_export_contexts (task_id,input_manifest_sha256,graph_mode,alias_map_json,c5_context_json,exported_by) VALUES (?,?,0,NULL,?,'W4 User')")
-        .run(task.id, exportHash, JSON.stringify({ allowed_evidence_field_codes: ['w4_temp'], evidence_refs: [], canonical_hash: null }));
+        .run(task.id, exportHash, JSON.stringify({
+          allowed_evidence_field_codes: ['w4_temp'], evidence_refs: [], canonical_hash: null,
+          decision_evidence: {
+            state: 'complete', source_mode: 'offline_import', ml_status: 'not_used',
+            first_rule_status: 'not_applicable', rule_status: 'passed', missing_evidence: [],
+            decision_allowed: true, reason_codes: ['ML_NO_QUALIFIED_MODEL'],
+          },
+        }));
       return { id: task.id, exportHash };
     };
     const payload = (task, overrides = {}) => JSON.stringify({
@@ -86,7 +93,8 @@ app.whenReady().then(async () => {
     const rulePass = () => ({ passed: true, violations: [], summary: '全部通过' });
     replace(rules, 'checkRestoredRecommendations', rulePass);
     replace(rules, 'evaluateGlobalConstraints', rulePass);
-    replace(verifier, 'verifyRecommendations', async () => ({ verdict: 'corroborated', detail: [], verification_score: 1 }));
+    let verifierCalls = 0;
+    replace(verifier, 'verifyRecommendations', async () => { verifierCalls++; throw new Error('A4: verifier must stay disabled'); });
 
     const counts = (taskId) => ({
       recs: db.prepare('SELECT COUNT(*) n FROM recommendations WHERE task_id=?').get(taskId).n,
@@ -132,25 +140,24 @@ app.whenReady().then(async () => {
     assert.strictEqual(ruleFailure.errorCode, 'RULE_EXECUTION_FAILED');
     assertZeroBusinessWrites(ruleTask.id);
 
-    // 2026-09-19 口径变更（J61 第④条）：佐证器与直连同口径——
-    //   contradicted（本地 ML 认为适得其反）硬拦；unverifiable 放行但留痕。
-    //   直连从不拦 unverifiable（佐证器自己的文档：验证是增强不是闸门），
-    //   离线若继续拦，同一份回包走两条路结论不一样。
-    const contradictedTask = createOfflineTask();
-    replace(verifier, 'verifyRecommendations', async () => ({ verdict: 'contradicted', detail: [], verification_score: 0, note: 'offline' }));
-    const contradicted = await receive({}, contradictedTask.id, payload(contradictedTask), 'forged');
-    restoreLast();
-    assert.strictEqual(contradicted.errorCode, 'VERIFIER_CONTRADICTED');
-    assert.strictEqual(contradicted.evidence.state, 'offline_unverified');
-    assertZeroBusinessWrites(contradictedTask.id);
-
-    // 正向对照：unverifiable 必须放行——否则上面那条"只拦 contradicted"是恒真的
-    const unverifiableTask = createOfflineTask();
-    replace(verifier, 'verifyRecommendations', async () => ({ verdict: 'unverifiable', detail: [], verification_score: null, note: 'offline' }));
-    const unverifiable = await receive({}, unverifiableTask.id, payload(unverifiableTask), 'forged');
-    restoreLast();
-    assert.notStrictEqual(unverifiable.ok, false);
-    assert.strictEqual(taskRepo.getTaskById(unverifiableTask.id).task_status, 'awaiting_expert_decision');
+    // A4：即使 verifier 被桩成“反对”并在调用时抛错，离线接入也只由 Hash 与规则决定。
+    // 计数断言保证一旦恢复调用，回归立即失败。
+    const noVerifierTask = createOfflineTask();
+    const noVerifier = await receive({}, noVerifierTask.id, payload(noVerifierTask), 'forged');
+    assert.strictEqual(noVerifier.ok, true, noVerifier.errorMsg || noVerifier.error);
+    assert.strictEqual(verifierCalls, 0, '离线链不得调用已停用的 recommendation-verifier');
+    assert.deepStrictEqual(noVerifier.evidence.reason_codes, ['OFFLINE_HASH_VERIFIED', 'OFFLINE_RULES_PASSED']);
+    assert.deepStrictEqual(noVerifier.evidence.decision_evidence.reason_codes, ['ML_NO_QUALIFIED_MODEL']);
+    assert.strictEqual(noVerifier.evidence.decision_evidence.state, 'complete');
+    assert.strictEqual(noVerifier.evidence.decision_evidence.ml_status, 'not_used');
+    assert.strictEqual(noVerifier.evidence.decision_evidence.first_rule_status, 'not_applicable');
+    assert.strictEqual(noVerifier.evidence.decision_evidence.decision_allowed, true);
+    assert.doesNotMatch(JSON.stringify(noVerifier.evidence), /CORROBORATED/i);
+    assert.ok(!Object.prototype.hasOwnProperty.call(noVerifier.evidence, 'verifier'));
+    assert.strictEqual(taskRepo.getTaskById(noVerifierTask.id).task_status, 'awaiting_expert_decision');
+    const noVerifierManifest = manifests.get('offline_import', noVerifierTask.id);
+    assert.ok(noVerifierManifest);
+    assert.doesNotMatch(noVerifierManifest.settings_json, /verifier|corroborat/i);
 
     const manifestTask = createOfflineTask();
     replace(manifests, 'createOn', () => { throw new Error('manifest disk failure'); });
@@ -171,12 +178,18 @@ app.whenReady().then(async () => {
     assert.strictEqual(success.ok, true, success.errorMsg || success.error);
     assert.strictEqual(success.evidence.state, 'offline_verified');
     assert.strictEqual(success.evidence.decision_allowed, true);
+    assert.deepStrictEqual(success.evidence.reason_codes, ['OFFLINE_HASH_VERIFIED', 'OFFLINE_RULES_PASSED']);
+    assert.deepStrictEqual(success.evidence.decision_evidence.reason_codes, ['ML_NO_QUALIFIED_MODEL']);
+    assert.strictEqual(success.evidence.decision_evidence.state, 'complete');
+    assert.strictEqual(success.evidence.decision_evidence.decision_allowed, true);
+    assert.strictEqual(verifierCalls, 0, 'offline acceptance must not run the disabled verifier');
     assert.ok(/^[a-f0-9]{64}$/.test(success.evidence.payload_sha256[0]));
     const committed = counts(successTask.id);
     assert.deepStrictEqual(committed, { recs: 1, manifests: 1, snapshots: 1, status: 'awaiting_expert_decision' });
     const manifest = manifests.get('offline_import', successTask.id);
     assert.ok(manifest && manifest.snapshot && manifest.snapshot.integrity_ok);
     assert.strictEqual(JSON.parse(manifest.settings_json).evidence_state, 'offline_verified');
+    assert.deepStrictEqual(JSON.parse(manifest.settings_json).decision_evidence.reason_codes, ['ML_NO_QUALIFIED_MODEL']);
     assert.strictEqual(manifest.model_version, '2.1.0');
     const savedRec = recRepo.listRecommendationsByTask(successTask.id)[0];
     assert.match(savedRec.model_reasoning_summary, /^\[Offline Model\]/);

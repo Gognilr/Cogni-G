@@ -19,6 +19,8 @@ async function runProductizationQuicksetup({
         demoSvc111.installNeedleCokeDemoData();
         const status = demoSvc111.getStatus();
         assertEq(status.installed, true);
+        assert(typeof status.supported_process_code === 'string' && status.supported_process_code.length > 0,
+          'demo status 应声明配套业务数据的工艺作用域，供首启向导避免跨工艺安装演示数据');
         // 演示经济账套由 database.ts 的 seedBuiltinNeedleCokeDemo 在库初始化时
         // 无条件播种（不受 T2-1 的 isEconomicsEnabled() 门控——那个门控只管
         // 「一键清除后重装」这条路径，不管建库时的内置种子），故 book_id 恒存在。
@@ -257,4 +259,3 @@ async function runProductizationQuicksetup({
 }
 
 module.exports = { run: runProductizationQuicksetup };
-

@@ -10,7 +10,7 @@ import { isEconomicsEnabled } from '../shared/economics-flag';
 
 const DEMO_PACK_ID = 'builtin-needle-coke-demo';
 const DEMO_BOOK_NAME = '针状焦演示账套（虚构）';
-const DEMO_PROCESS_CODE = 'needle_coke';
+export const DEMO_PROCESS_CODE = 'needle_coke';
 const DEMO_GOLDEN_TASK_CODE = 'DEMO-NC-GOLDEN-001';
 
 const DEMO_QUANTITY_FIELDS = [

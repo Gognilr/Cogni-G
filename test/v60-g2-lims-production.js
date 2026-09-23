@@ -35,7 +35,13 @@ app.whenReady().then(async () => {
 
     const result = await limsImportService.importFile({ filePath: csv, mappings, operatorName: 'G2 测试员', processCode: 'G2-PC' });
     assert.deepStrictEqual({ inserted: result.inserted, lineage: result.lineageRecorded }, { inserted: 1, lineage: 1 });
-    assert.strictEqual(db.prepare('SELECT file_sha256 FROM historian_import_batches WHERE batch_id=?').get(result.batchId).file_sha256, expectedSha, '回执保存真实 SHA');
+    const receipt = db.prepare('SELECT file_sha256, data_origin FROM historian_import_batches WHERE batch_id=?').get(result.batchId);
+    assert.strictEqual(receipt.file_sha256, expectedSha, '回执保存真实 SHA');
+    assert.strictEqual(receipt.data_origin, 'IMPORTED', 'LIMS 产品入口必须把文件回执标记为 IMPORTED');
+    const sample = db.prepare('SELECT data_origin FROM historian_samples WHERE batch_id=? AND field_code=? AND sampled_at=?')
+      .get(result.batchId, 'g2_moisture', '2026-07-20T08:00:00');
+    assert.strictEqual(sample.data_origin, receipt.data_origin,
+      'LIMS 化验样本必须继承回执来源，不能落入 LEGACY_EXISTING 默认值');
     const lineage = db.prepare("SELECT id, source_record_id, verification_status, source_file_sha256, original_value_json FROM data_lineage_records WHERE import_batch_id=?").get(result.batchId);
     assert.strictEqual(lineage.source_record_id, 'S-001');
     assert.strictEqual(lineage.verification_status, 'APPROVED');

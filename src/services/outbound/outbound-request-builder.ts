@@ -23,6 +23,7 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { semanticHashRef, semanticSha256Hex } from '../../shared/contracts/canonical-hash';
 import { contextRetrievalService } from '../context-retrieval-service';
 import { stripRealFieldNames, stripStructuralIdentifiers } from './outbound-scrub';
+import { fieldAliasForClassification, projectOutboundIdentityPayload } from './outbound-identity-projection';
 import { buildKnowledgeContext, buildAnalysisOptions, buildSecurityContext, buildAnalysisHints, buildResamplingSuggestions, buildMLContextBlock, fetchRagBlocks } from './context-builders';
 import { buildOutboundEnvelope, type EnvelopeResult } from './context-envelope';
 import { MAX_OUTBOUND_REQUEST_BYTES } from './http-transport';
@@ -246,6 +247,12 @@ export function buildOutboundContext(input: {
       ? prunedPackage
       : stripStructuralIdentifiers(stripRealFieldNames(prunedPackage));
 
+    // C1：字段码、结构标识和自由文本使用同一套任务级匿名映射。
+    // 在 C5 分类与证据引用生成前完成投影，确保直连/CDP 的全部下游结构一致。
+    if (!isLocalProvider) {
+      strippedPackage = projectOutboundIdentityPayload(taskId, strippedPackage);
+    }
+
     // V6.2 C5：M8 信封之后再过一次最终语义白名单。该层不重新查库拼装上下文，
     // 只删除原始 historian 点、血缘/路径/结构身份，并把已登记 evidence ref
     // 与结构化响应契约放进同一份可审计包。local 也走此契约，只是不套云端 C 类
@@ -258,7 +265,7 @@ export function buildOutboundContext(input: {
       if (!isLocalProvider) {
         try {
           for (const row of auditRepository.listFieldClassifications()) {
-            c5Classifications[row.field_code] = row.external_send_allowed === 0 ? 'C' : row.classification;
+            c5Classifications[fieldAliasForClassification(taskId, row.field_code)] = row.external_send_allowed === 0 ? 'C' : row.classification;
           }
         } catch { /* 白名单读取失败由既有脱敏管线兜底，C5 仍继续做结构/预算门 */ }
       }

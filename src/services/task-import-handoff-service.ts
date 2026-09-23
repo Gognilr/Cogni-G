@@ -1,0 +1,365 @@
+/** V6.8 B5：把已经导入的文件回执原子交接给一个分析任务。 */
+import crypto from 'crypto';
+import { getDatabase } from '../main/database';
+import { semanticHashRef, semanticSha256Hex } from '../shared/contracts/canonical-hash';
+import { ConfidentialityLevel, TaskSource, TaskType } from '../shared/enums';
+import { taskRepository } from '../repositories/task-repository';
+import { auditRepository } from '../repositories/audit-repository';
+import { historianImportService } from './historian-import-service';
+import { persistTaskEvidenceWindow } from './task-evidence-window';
+import { publishTaskFileEvidenceSnapshot } from './task-file-evidence-snapshot-service';
+
+export interface TaskImportHandoffInput {
+  batch_id: number;
+  process_code: string;
+  mode: 'create' | 'attach';
+  task_id?: number;
+  analysis_purpose: string;
+  actor: { user_id: number; name: string };
+}
+
+export interface TaskImportHandoffResult {
+  task_id: number;
+  task_name: string;
+  receipt_id: number;
+  source_kind: 'HISTORIAN_TIMESERIES' | 'CONTROLLED_FACTS';
+  added_field_count: number;
+  linked_only: boolean;
+  idempotent_replay: boolean;
+}
+
+interface ReceiptRow {
+  batch_id: number;
+  file_name: string;
+  file_sha256: string;
+  status: string;
+  process_code: string | null;
+  time_from: string | null;
+  time_to: string | null;
+}
+
+interface AggregatedField {
+  mean: number;
+  std: number;
+  slope: number;
+  n: number;
+  start: string;
+  end: string;
+}
+
+interface AggregateResult {
+  stats: Record<string, AggregatedField>;
+  start: string | null;
+  end: string | null;
+}
+
+function fail(errorCode: string, message: string): never {
+  throw Object.assign(new Error(message), { errorCode });
+}
+
+function normalizeText(value: unknown, field: string, max: number): string {
+  const result = String(value ?? '').trim();
+  if (!result || result.length > max) fail('B5_INVALID_INPUT', `${field} 不能为空且不能超过 ${max} 个字符`);
+  return result;
+}
+
+function aggregateReceiptSamples(batchId: number): AggregateResult {
+  const db = getDatabase();
+  const rows = db.prepare(`SELECT field_code,sampled_at,value FROM historian_samples
+    WHERE batch_id=? ORDER BY field_code,sampled_at`).iterate(batchId) as Iterable<{
+      field_code: string; sampled_at: string; value: number;
+    }>;
+  const working = new Map<string, {
+    n: number; mean: number; m2: number; start: string; end: string;
+  }>();
+  let start: string | null = null;
+  let end: string | null = null;
+  for (const row of rows) {
+    const fieldCode = String(row.field_code || '').trim();
+    const sampledAt = String(row.sampled_at || '').trim();
+    const value = Number(row.value);
+    if (!fieldCode || !sampledAt || !Number.isFinite(value)) continue;
+    let acc = working.get(fieldCode);
+    if (!acc) {
+      acc = { n: 0, mean: 0, m2: 0, start: sampledAt, end: sampledAt };
+      working.set(fieldCode, acc);
+    }
+    acc.n += 1;
+    const delta = value - acc.mean;
+    acc.mean += delta / acc.n;
+    acc.m2 += delta * (value - acc.mean);
+    if (sampledAt < acc.start) acc.start = sampledAt;
+    if (sampledAt > acc.end) acc.end = sampledAt;
+    if (start == null || sampledAt < start) start = sampledAt;
+    if (end == null || sampledAt > end) end = sampledAt;
+  }
+  const stats: Record<string, AggregatedField> = {};
+  for (const [fieldCode, acc] of working) {
+    stats[fieldCode] = {
+      mean: acc.mean,
+      std: Math.sqrt(Math.max(0, acc.m2 / acc.n)),
+      slope: 0,
+      n: acc.n,
+      start: acc.start,
+      end: acc.end,
+    };
+  }
+  return { stats, start, end };
+}
+
+function taskHasAnyField(db: ReturnType<typeof getDatabase>, taskId: number, fields: string[]): string[] {
+  if (fields.length === 0) return [];
+  const placeholders = fields.map(() => '?').join(',');
+  const existing = new Set<string>();
+  const queries = [
+    `SELECT field_code AS code FROM task_process_metric_values WHERE task_id=? AND field_code IN (${placeholders})`,
+    `SELECT result_code AS code FROM task_stage_result_values WHERE task_id=? AND result_code IN (${placeholders})`,
+    `SELECT field_code AS code FROM task_product_result_values WHERE task_id=? AND field_code IN (${placeholders})`,
+    `SELECT field_code AS code FROM task_raw_material_metric_values WHERE task_id=? AND field_code IN (${placeholders})`,
+  ];
+  for (const sql of queries) {
+    for (const row of db.prepare(sql).all(taskId, ...fields) as Array<{ code: string }>) existing.add(row.code);
+  }
+  return [...existing].sort();
+}
+
+function defaultTaskName(fileName: string): string {
+  const base = String(fileName || '导入文件').replace(/\.[^.]+$/, '').trim() || '导入文件';
+  return `${base.slice(0, 175)} · 文件分析`;
+}
+
+function idempotencyKey(input: TaskImportHandoffInput, taskId: number | null): string {
+  return semanticHashRef('task.import-handoff-key.v1', {
+    batch_id: input.batch_id,
+    mode: input.mode,
+    task_id: taskId,
+  });
+}
+
+export const taskImportHandoffService = {
+  handoff(input: TaskImportHandoffInput): TaskImportHandoffResult {
+    const db = getDatabase();
+    const batchId = Number(input.batch_id);
+    const processCode = normalizeText(input.process_code, '工艺', 64);
+    const purpose = normalizeText(input.analysis_purpose, '分析目的', 1000);
+    const actorId = Number(input.actor?.user_id);
+    const actorName = normalizeText(input.actor?.name, '当前操作人', 200);
+    if (!Number.isSafeInteger(batchId) || batchId <= 0) fail('B5_INVALID_INPUT', '导入回执编号无效');
+    if (!Number.isSafeInteger(actorId) || actorId <= 0) fail('B5_INVALID_ACTOR', '当前登录操作人无效');
+    if (input.mode !== 'create' && input.mode !== 'attach') fail('B5_INVALID_INPUT', '任务操作类型无效');
+    const requestedTaskId = input.mode === 'attach' ? Number(input.task_id) : null;
+    if (input.mode === 'attach' && (!Number.isSafeInteger(requestedTaskId) || (requestedTaskId as number) <= 0)) {
+      fail('B5_INVALID_INPUT', '补进已有任务时必须指定任务');
+    }
+
+    const receipt = db.prepare(`SELECT batch_id,file_name,file_sha256,status,process_code,time_from,time_to
+      FROM historian_import_batches WHERE batch_id=?`).get(batchId) as ReceiptRow | undefined;
+    if (!receipt) fail('B5_RECEIPT_NOT_FOUND', `导入回执 #${batchId} 不存在`);
+    if (!/^[a-f0-9]{64}$/i.test(receipt.file_sha256)) fail('B5_RECEIPT_INVALID', '导入回执缺少有效文件指纹');
+    if (receipt.process_code && receipt.process_code !== processCode) {
+      fail('B5_PROCESS_MISMATCH', `回执所属工艺 ${receipt.process_code} 与当前选择的工艺不一致`);
+    }
+    if (!db.prepare('SELECT 1 FROM process_defs WHERE process_code=?').get(processCode)) {
+      fail('B5_PROCESS_NOT_FOUND', `工艺 ${processCode} 尚未登记`);
+    }
+    const sampleCount = Number((db.prepare('SELECT COUNT(*) AS n FROM historian_samples WHERE batch_id=?')
+      .get(batchId) as { n: number }).n);
+    const sourceKind: TaskImportHandoffResult['source_kind'] = sampleCount > 0
+      ? 'HISTORIAN_TIMESERIES'
+      : receipt.status === 'facts_imported' ? 'CONTROLLED_FACTS' : fail('B5_RECEIPT_HAS_NO_ANALYSIS_DATA',
+        '这份回执没有可用于分析的时序样本或受控生产事实');
+    const aggregate = sourceKind === 'HISTORIAN_TIMESERIES' ? aggregateReceiptSamples(batchId) : null;
+    if (aggregate && Object.keys(aggregate.stats).length === 0) {
+      fail('B5_RECEIPT_HAS_NO_ANALYSIS_DATA', '回执中没有可用于任务分析的有效样本');
+    }
+    if (aggregate && (!aggregate.start || !aggregate.end)) {
+      fail('B5_FILE_RANGE_MISSING', '文件回执缺少有效样本时间范围');
+    }
+    if (aggregate) {
+      const invalidFields = db.prepare(`SELECT field_code,process_code FROM field_dictionary
+        WHERE field_code IN (${Object.keys(aggregate.stats).map(() => '?').join(',')})
+          AND process_code IS NOT NULL AND process_code<>?`)
+        .all(...Object.keys(aggregate.stats), processCode) as Array<{ field_code: string; process_code: string }>;
+      if (invalidFields.length > 0) {
+        fail('B5_FIELD_PROCESS_MISMATCH', `字段 ${invalidFields.map(row => row.field_code).join('、')} 不属于工艺 ${processCode}`);
+      }
+    }
+
+    const key = idempotencyKey(input, requestedTaskId);
+    const requestSha = semanticSha256Hex('task.import-handoff-request.v1', {
+      batch_id: batchId,
+      file_sha256: receipt.file_sha256.toLowerCase(),
+      process_code: processCode,
+      mode: input.mode,
+      task_id: requestedTaskId,
+      analysis_purpose: purpose,
+      actor_user_id: actorId,
+    });
+
+    return db.transaction(() => {
+      const replay = db.prepare(`SELECT h.task_id,h.analysis_purpose,h.request_sha256,t.task_name
+        FROM task_import_handoff_links h JOIN analysis_tasks t ON t.id=h.task_id
+        WHERE h.idempotency_key=?`).get(key) as {
+          task_id: number; analysis_purpose: string; request_sha256: string; task_name: string;
+        } | undefined;
+      if (replay) {
+        if (replay.request_sha256 !== requestSha) {
+          fail('B5_IDEMPOTENCY_CONFLICT', '这次导入已交接过任务，分析目的与首次提交不一致；请回到原任务继续');
+        }
+        return {
+          task_id: Number(replay.task_id), task_name: replay.task_name, receipt_id: batchId,
+          source_kind: sourceKind, added_field_count: aggregate ? Object.keys(aggregate.stats).length : 0,
+          linked_only: sourceKind === 'CONTROLLED_FACTS', idempotent_replay: true,
+        };
+      }
+
+      let taskId: number;
+      let taskName: string;
+      if (input.mode === 'create') {
+        taskName = defaultTaskName(receipt.file_name);
+        const purposeLine = `分析目的：${purpose}`;
+        const sourceLine = sourceKind === 'HISTORIAN_TIMESERIES'
+          ? `数据来源：${receipt.file_name}（文件回执 #${batchId}）`
+          : `数据来源：受控生产事实文件 ${receipt.file_name}（回执 #${batchId}）；此类回执不含工况测点数值`;
+        const task = taskRepository.createTask({
+          task_name: taskName,
+          task_type: TaskType.CURRENT_OPTIMIZATION,
+          task_source: TaskSource.MANUAL_CREATE,
+          confidentiality_level: ConfidentialityLevel.NORMAL,
+          target_summary: `${purposeLine}\n${sourceLine}`,
+          creator_name: actorName,
+          creator_user_id: actorId,
+          process_code: processCode,
+          production_batch_id: null,
+        });
+        taskId = Number(task.id);
+        if (!taskRepository.assignTaskParticipants(taskId, actorId, actorId)) {
+          fail('B5_TASK_ASSIGNMENT_FAILED', '任务已创建，但默认负责人和执行人分派失败；事务已回滚');
+        }
+      } else {
+        const existing = db.prepare(`SELECT id,task_name,process_code,production_batch_id,task_status
+          FROM analysis_tasks WHERE id=?`).get(requestedTaskId) as {
+            id: number; task_name: string; process_code: string | null; production_batch_id: string | null; task_status: string;
+          } | undefined;
+        if (!existing) fail('B5_TASK_NOT_FOUND', '指定的任务不存在');
+        if (existing.process_code !== processCode) fail('B5_PROCESS_MISMATCH', '任务工艺与导入回执工艺不一致');
+        if (existing.production_batch_id) fail('B5_BATCH_TASK_IMPORT_FORBIDDEN', '已绑定生产批次的任务不能补入未核验文件');
+        if (existing.task_status !== 'draft') fail('B5_TASK_NOT_DRAFT', '只能向草稿任务补入文件来源数据，避免改写已分析或已决策任务');
+        const collisions = aggregate ? taskHasAnyField(db, Number(existing.id), Object.keys(aggregate.stats)) : [];
+        if (collisions.length > 0) {
+          fail('B5_TASK_FIELD_CONFLICT', `任务中已存在字段 ${collisions.join('、')}；为避免覆盖或重复计入，本次未补入任何数据`);
+        }
+        taskId = Number(existing.id);
+        taskName = existing.task_name;
+      }
+
+      let addedFieldCount = 0;
+      if (aggregate && Object.keys(aggregate.stats).length > 0) {
+        const allFieldTimes = Object.values(aggregate.stats).flatMap(item => [item.start, item.end]).sort();
+        const rangeStart = aggregate.start || allFieldTimes[0];
+        const rangeEnd = aggregate.end || allFieldTimes[allFieldTimes.length - 1];
+        const fakeFileRangeWindow = {
+          window_id: 0,
+          batch_id: batchId,
+          win_start: rangeStart,
+          win_end: rangeEnd,
+          stats_json: JSON.stringify(aggregate.stats),
+          status: 'file_import_range',
+          task_id: taskId,
+          created_at: new Date().toISOString(),
+          process_code: processCode,
+        };
+        const currentWindow = db.prepare(`SELECT evidence_window_start AS start,evidence_window_end AS end
+          FROM analysis_tasks WHERE id=?`).get(taskId) as { start: string | null; end: string | null } | undefined;
+        if (currentWindow?.start || currentWindow?.end) {
+          if (currentWindow.start !== rangeStart || currentWindow.end !== rangeEnd) {
+            fail('B5_FILE_RANGE_CONFLICT', '任务已有不同的证据时间范围；为避免改写证据，请为这段数据新建任务');
+          }
+        } else if (!persistTaskEvidenceWindow(db, taskId, rangeStart, rangeEnd, 'file_import_range')) {
+          fail('B5_FILE_RANGE_CONFLICT', '任务证据时间范围写入失败');
+        }
+        const lineage = historianImportService.fillTaskFromWindowStats(taskId, aggregate.stats, fakeFileRangeWindow, {
+          productionBatchId: null,
+          upstreamImportBatchIds: [batchId],
+          performedBy: actorName,
+          sourceKind: 'file_import_range',
+        });
+        const recorded = new Map(lineage.recorded.map(item => [item.field_code, item.lineage_id]));
+        const skipped = lineage.skipped.filter(item => !recorded.has(item.field_code));
+        const missing = Object.keys(aggregate.stats).filter(field => !recorded.has(field));
+        if (missing.length > 0) {
+          fail('B5_LINEAGE_INCOMPLETE', `文件来源字段血缘未完整写入：${missing.map(field => {
+            const reason = skipped.find(item => item.field_code === field)?.reason;
+            return reason ? `${field}（${reason}）` : field;
+          }).join('；')}`);
+        }
+        const facts = Object.entries(aggregate.stats).map(([fieldCode, stats]) => ({
+          lineage_id: recorded.get(fieldCode)!,
+          field_code: fieldCode,
+          value: stats.mean,
+          unit: (db.prepare('SELECT unit FROM field_dictionary WHERE field_code=?').get(fieldCode) as { unit: string | null } | undefined)?.unit ?? null,
+          locator: {
+            import_batch_id: batchId,
+            range_kind: 'file_import_range',
+            window_id: null,
+            window_start: rangeStart,
+            window_end: rangeEnd,
+            field_code: fieldCode,
+            aggregation: 'mean',
+            sample_count: stats.n,
+          },
+        }));
+        publishTaskFileEvidenceSnapshot(db, {
+          task_id: taskId,
+          process_code: processCode,
+          source_kind: 'HISTORIAN_FILE_WINDOW',
+          import_batch_id: batchId,
+          source_file_name: receipt.file_name,
+          source_file_sha256: receipt.file_sha256.toLowerCase(),
+          evidence_window: { start: rangeStart, end: rangeEnd },
+          facts,
+          actor_user_id: actorId,
+          actor_name: actorName,
+          declared_at: new Date().toISOString(),
+        });
+        addedFieldCount = facts.length;
+      }
+
+      const purposeNote = `\n\n导入分析目的（回执 #${batchId}）：${purpose}`;
+      db.prepare(`UPDATE analysis_tasks SET expert_note=COALESCE(expert_note,'') || ?,updated_at=? WHERE id=?`)
+        .run(purposeNote, new Date().toISOString(), taskId);
+      const createdAt = new Date().toISOString();
+      db.prepare(`INSERT INTO task_import_handoff_links (
+        id,idempotency_key,batch_id,task_id,mode,source_kind,process_code,analysis_purpose,
+        request_sha256,actor_user_id,actor_name,created_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        crypto.randomUUID(), key, batchId, taskId, input.mode, sourceKind, processCode, purpose,
+        requestSha, actorId, actorName, createdAt,
+      );
+      auditRepository.writeAuditLog({
+        action_code: 'TASK_IMPORT_RECEIPT_LINKED',
+        action_target_type: 'analysis_task',
+        action_target_id: taskId,
+        operator_name: actorName,
+        detail_json: JSON.stringify({
+          receipt_id: batchId,
+          source_kind: sourceKind,
+          process_code: processCode,
+          mode: input.mode,
+          added_field_count: addedFieldCount,
+          linked_only: sourceKind === 'CONTROLLED_FACTS',
+          file_sha256: receipt.file_sha256.toLowerCase(),
+        }),
+      });
+      return {
+        task_id: taskId,
+        task_name: taskName,
+        receipt_id: batchId,
+        source_kind: sourceKind,
+        added_field_count: addedFieldCount,
+        linked_only: sourceKind === 'CONTROLLED_FACTS',
+        idempotent_replay: false,
+      };
+    })();
+  },
+};

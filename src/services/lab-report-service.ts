@@ -410,14 +410,15 @@ class LabReportService {
     const db = getDatabase();
 
     let count = 0;
+    // V6.8 H1：样本来源必须从刚写入的导入回执继承。
     const stmt = db.prepare(`
-      INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value)
-      VALUES (?, ?, ?, ?)
+      INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value, data_origin)
+      VALUES (?, ?, ?, ?, COALESCE((SELECT data_origin FROM historian_import_batches WHERE batch_id=?), 'LEGACY_EXISTING'))
     `);
     const inserted: { rowId: number; fieldCode: string }[] = [];
     db.transaction(() => {
       for (const fv of fieldValues) {
-        const r = stmt.run(batchId, fv.field_code, now, fv.value);
+        const r = stmt.run(batchId, fv.field_code, now, fv.value, batchId);
         // INSERT OR IGNORE：重叠采样时刻被幂等吞掉时 changes=0，此行不算新值、也不建血缘
         if (r.changes > 0) inserted.push({ rowId: Number(r.lastInsertRowid), fieldCode: fv.field_code });
         count++;

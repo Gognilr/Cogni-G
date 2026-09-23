@@ -17,10 +17,12 @@ import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { licenseService } from '../../services/license-service';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { mqEnqueue, mqGetStatus } from '../model-queue';
+import { pendingOutboundPreviewTask, resolveOutboundPreviewApproval, setOutboundPreviewWindowProvider } from '../outbound-preview-approval';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
 
 export function registerModelHandlers(ctx: IpcContext): void {
+  setOutboundPreviewWindowProvider(() => ctx.getMainWindow());
   // F3：审计操作者必须来自主进程会话，绝不采信 renderer 传入姓名。
   const actorName = (): string => {
     const user = ctx.currentUser();
@@ -34,6 +36,34 @@ export function registerModelHandlers(ctx: IpcContext): void {
     const { api_key, ...safe } = rec;
     return { ...safe, api_key_configured: !!(api_key && String(api_key).length > 4) };
   };
+
+  ipcMain.handle('model:resolveOutboundPreview', (event, previewId: unknown, approvedHash: unknown) => {
+    if (ctx.mainWindowId === null || event.sender.id !== ctx.mainWindowId) {
+      auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0,
+        operator_name: 'system', detail_json: JSON.stringify({ op: 'model:resolveOutboundPreview', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
+      return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源，请求已拒绝');
+    }
+    const parsed = parseIpcInput(z.tuple([
+      z.string().trim().min(1).max(80),
+      z.string().max(128).nullable(),
+    ]), [previewId, approvedHash]);
+    if (!parsed.ok) return parsed.result;
+    const [safePreviewId, safeApprovedHash] = parsed.data;
+    const taskId = pendingOutboundPreviewTask(safePreviewId);
+    if (taskId == null) return ipcOk(false);
+    try {
+      ctx.requireAuth();
+      ctx.assertEntityAccess('task', taskId, 'execute');
+    } catch {
+      resolveOutboundPreviewApproval(safePreviewId, taskId, null);
+      return ipcOk(true);
+    }
+    if (safeApprovedHash !== null && !/^semantic-sha256:v1:outbound\.request:[a-f0-9]{64}$/i.test(safeApprovedHash)) {
+      resolveOutboundPreviewApproval(safePreviewId, taskId, null);
+      return ipcOk(true);
+    }
+    return ipcOk(resolveOutboundPreviewApproval(safePreviewId, taskId, safeApprovedHash));
+  });
 
   ipcMain.handle('model:setConfig', (_event, config: any) => {
     // I3 残余：外发大模型配置=egress 端点/凭据面，模型配置页 admin-only，补服务层硬门。

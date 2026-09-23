@@ -292,10 +292,10 @@ export interface TrainingEvidenceLike {
   training_config_json?: string | null;
 }
 
-/** 演示/合成/测试来源的标记词（出现在数据集快照或来源引用中即视为非生产证据）。 */
+/** 演示/合成/测试/混合/来源不明标记（出现在数据集快照或来源引用中即视为非生产证据）。 */
 const NON_PRODUCTION_MARKERS = [
   'builtin-needle-coke-demo', 'demo-nc-', '"demo"', 'synthetic', 'data_factory', 'datafactory',
-  'fixture', 'sandbox',
+  'fixture', 'sandbox', 'mixed', 'legacy_existing',
 ];
 
 export interface EvidenceClassification {
@@ -310,7 +310,7 @@ export interface EvidenceClassification {
  * 判据（任一命中即非生产级）：
  *   a) 训练证据未通过数据集验证（status !== 'validated'）；
  *   b) 来源为 LEGACY_MIGRATED（从已退役的实验/DOE 中心迁来的历史收据，其数据来源不可核验）；
- *   c) 数据集快照/来源引用中带演示、合成、数据工厂、沙箱等标记。
+ *   c) 数据集快照/来源引用中带演示、合成、数据工厂、沙箱、混合来源或未核验历史来源标记。
  *
  * ⚠ Wave 1 数据血缘（v45）落地后，此判据应升级为"逐字段血缘可追溯 + 来源为 FILE/MANUAL 真实记录"，
  *   届时在本函数内替换判据 c 即可，调用点不动。

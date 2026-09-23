@@ -38,15 +38,16 @@ import { WINDOW_AGGREGATE_ENTITY_TYPE } from './window-aggregate-lineage-service
  * 工程账 / 证据账纪律（CLAUDE.md #15/#16）：
  *   - model_status=VALIDATED（engineering_complete=1 且 evidence_complete=0）永远落 Experimental，
  *     即使其余六维全绿——这是制度性「证据账待完成」，文案只可说「生产证据未完成」，绝不可说「模型已验证」。
+ *   - model_status=NOT_USED 表示本次未引用历史模型：不作为模型未通过而阻断，但强制 Conditional 封顶。
  *   - 经济维永远不触发 Blocked，仅在 Qualified↔Conditional 之间调级（Rule #15）。
  */
 
-export const EVIDENCE_GATE_VERSION = 'N1-v1';
+export const EVIDENCE_GATE_VERSION = 'N1-v2';
 
 export type EvidenceStatus = 'QUALIFIED' | 'CONDITIONAL' | 'EXPERIMENTAL' | 'BLOCKED';
 
 export type DataGrade = 'A' | 'B' | 'C' | 'D';
-export type ModelStatus = 'DEVELOPMENT' | 'VALIDATED' | 'QUALIFIED' | 'SUSPENDED' | 'RETIRED';
+export type ModelStatus = 'DEVELOPMENT' | 'VALIDATED' | 'QUALIFIED' | 'SUSPENDED' | 'RETIRED' | 'NOT_USED';
 export type OodStatus = 'IN_DOMAIN' | 'NEAR_BOUNDARY' | 'OUT_OF_DOMAIN';
 export type RuleVerdict = 'corroborated' | 'magnitude_doubt' | 'contradicted' | 'unverifiable';
 export type SafetyStatus = 'WITHIN' | 'EXCEEDED' | 'NO_LIMIT_DEFINED';
@@ -57,7 +58,7 @@ export type EconomicStatus = 'ACTUAL_COMPLETE' | 'ESTIMATED' | 'SCENARIO' | 'DEC
 export interface SevenDims {
   /** ① 数据等级；null = 无评估（fail-closed 视同 D）。 */
   dataGrade: DataGrade | null;
-  /** ② 模型资格；null = 无资格记录（视同 DEVELOPMENT）。 */
+  /** ② 模型资格；NOT_USED = 本次未引用历史模型；null = 状态缺失/不可识别（fail-closed）。 */
   modelStatus: ModelStatus | null;
   /** ③ OOD；null = ML 离线 / unknown（缺证，不给绿章）。 */
   ood: OodStatus | null;
@@ -113,7 +114,7 @@ export function evaluate(dims: SevenDims): EvidenceVerdict {
   // —— Blocked 短路（fail-closed；全部收集以便清单化，但状态一旦 Blocked 即定）——
   if (dims.dataGrade === 'D' || dims.dataGrade == null)
     reasons.push(mk('DATA', 'DATA_GRADE_D', '数据等级 D 或缺评估，任何结论无锚', '补采/清洗使该批数据达 C 级以上'));
-  if (!(dims.modelStatus === 'VALIDATED' || dims.modelStatus === 'QUALIFIED'))
+  if (!(dims.modelStatus === 'VALIDATED' || dims.modelStatus === 'QUALIFIED' || dims.modelStatus === 'NOT_USED'))
     reasons.push(mk('MODEL', 'MODEL_NOT_VALIDATED', '模型工程验证未完成或已吊销/退役',
       dims.missingEvidence && dims.missingEvidence.length > 0 ? dims.missingEvidence : '完成六门工程验证后重新评估模型资格'));
   if (dims.ood === 'OUT_OF_DOMAIN')
@@ -135,6 +136,8 @@ export function evaluate(dims: SevenDims): EvidenceVerdict {
 
   // —— Conditional 降级 ——
   const conditions: string[] = [];
+  // 没有历史模型引用时不作模型背书；即使其它维度全绿，也只能带条件进入专家决策。
+  if (dims.modelStatus === 'NOT_USED') conditions.push('MODEL_NOT_USED');
   if (dims.dataGrade === 'C') conditions.push('DATA_GRADE_C');
   if (dims.ruleVerdict === 'magnitude_doubt' || dims.ruleVerdict === 'unverifiable')
     conditions.push('RULE_' + dims.ruleVerdict.toUpperCase());
@@ -174,7 +177,7 @@ function normDataGrade(raw?: string | null): DataGrade | null {
 
 function normModelStatus(raw?: string | null): ModelStatus | null {
   const v = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
-  return v === 'DEVELOPMENT' || v === 'VALIDATED' || v === 'QUALIFIED' || v === 'SUSPENDED' || v === 'RETIRED'
+  return v === 'DEVELOPMENT' || v === 'VALIDATED' || v === 'QUALIFIED' || v === 'SUSPENDED' || v === 'RETIRED' || v === 'NOT_USED'
     ? v as ModelStatus : null;
 }
 
@@ -1029,7 +1032,8 @@ export function deriveSnapshotEvidenceV2(
       max_ood_rate: maxRate, status, source: 'model_qualifications.ood_metrics_json + ml_readiness_configuration' };
     modelRows.push(row); oodRows.push(row);
   }
-  if (refs.model_refs.length !== 1) modelStatus = refs.model_refs.length === 0 ? null : modelStatus;
+  if (refs.model_refs.length === 0) modelStatus = 'NOT_USED';
+  // 多个模型引用没有可判定的单一模型维，保持 null 并 fail-closed。
 
   const targetFieldCode = typeof refs.consumer_refs.target_field_code === 'string'
     ? refs.consumer_refs.target_field_code.trim() : '';
@@ -1094,7 +1098,8 @@ export function deriveSnapshotEvidenceV2(
       gate_version: EVIDENCE_GATE_VERSION, derivation_source: 'SERVER_DB_FACTS', status: verdict.status,
       reasons: verdict.reasons, conditions: verdict.conditions, experimental: verdict.experimental,
       data: { batch_id: authoritative.batch_id, task_id: authoritative.task_id, grade: dims.dataGrade },
-      model: { status: dims.modelStatus, refs: modelRows },
+      model: { status: dims.modelStatus, refs: modelRows,
+        message: dims.modelStatus === 'NOT_USED' ? '本次未使用历史模型参考' : null },
       ood: { status: dims.ood, refs: oodRows },
       rules: { status: dims.ruleVerdict, blocked: dims.ruleBlocked, physics_check_passed: dims.physicsCheckPassed, rows: ruleRows },
       safety: { status: dims.safety, rows: safetyRows },
@@ -1735,8 +1740,11 @@ export class ProductionEvidenceGateService {
             qualification_status: string | null; validation_metrics_json: string | null; process_code: string;
           } | undefined
       : undefined;
-    const modelStatus = authoritativeModel && authoritativeModel.process_code === task.process_code
-      ? normModelStatus(authoritativeModel.qualification_status) : null;
+    const modelRefValue = input.refs?.model_registry_id;
+    const hasModelReference = modelRefValue !== undefined && modelRefValue !== null && modelRefValue !== '';
+    const modelStatus = !hasModelReference ? 'NOT_USED'
+      : authoritativeModel && authoritativeModel.process_code === task.process_code
+        ? normModelStatus(authoritativeModel.qualification_status) : null;
     let missingEvidence: string[] | undefined;
     try {
       const metrics = authoritativeModel?.validation_metrics_json ? JSON.parse(authoritativeModel.validation_metrics_json) as Record<string, { passed?: boolean }> : {};
@@ -1755,7 +1763,7 @@ export class ProductionEvidenceGateService {
       mv: 'NON_MV',
       economic: 'DECLARED_MISSING',
       hierarchicalDivergence: false,
-      missingEvidence,
+      missingEvidence: !hasModelReference ? ['本次没有引用历史模型资格记录'] : missingEvidence,
     });
     const verdict = evaluate(dims);
     const id = randomUUID();

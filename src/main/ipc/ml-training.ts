@@ -19,7 +19,7 @@ import { assessFactoryModel, applyFactoryModelDisclosure } from '../../services/
 import { getMlModelsDir } from '../ml-paths';
 
 export type MlValidationConfig = {
-  mode?: 'random_kfold' | 'group_batch' | 'time_rolling';
+  mode?: 'random_kfold' | 'group_batch' | 'time_rolling' | 'time_rolling_batch';
   groupField?: string;
   timeField?: string;
   folds?: number;

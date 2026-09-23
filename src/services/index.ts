@@ -188,6 +188,8 @@ export {
 export {
   GRAPH_READINESS_CONTRACT,
   GRAPH_READINESS_CHECK_KEYS,
+  GRAPH_READINESS_BASE_CHECK_KEYS,
+  GRAPH_READINESS_ADVANCED_MATURITY_CHECK_KEYS,
   GRAPH_READINESS_STATUSES,
   GRAPH_READINESS_LABELS,
   deriveReadinessOverallStatus,
@@ -595,6 +597,18 @@ export {
   topologyFeatureSchemaSha256,
   topologySnapshotSha256,
 } from '../shared/contracts/topology-temporal-challenger';
+
+export {
+  OperatorMappingConfirmationService,
+  OperatorMappingConfirmationError,
+  ConfirmOperatorMappingsSchema,
+} from './operator-mapping-confirmation-service';
+export {
+  SourceMappingRevocationService,
+  SourceMappingRevocationError,
+  RevokeMappingRevisionSchema,
+  ListMappingRevocationsSchema,
+} from './source-mapping-revocation-service';
 export type {
   H3Decision,
   H3GraphSource,

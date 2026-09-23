@@ -13,8 +13,7 @@
 //  · 三类计数（自动处理/需确认/已阻断）一律取自服务端 plan.summary，本模块不自行计数；
 //  · 禁止渲染字段内部编码、缩放/偏移换算系数、手工表头签名哈希、
 //    来源档案内部编号、图节点内部编号、稳态算法参数、阶段开发代号；
-//  · 候选（decisions[].candidates）只做只读展示（字段人语名称/单位/样例值/推荐原因），
-//    不提供“采纳候选并写映射”的按钮——那会越权创建系统真相；
+//  · V6.8 B3：操作员只能确认服务端候选索引与已登记来源单位；字段编码和换算公式均由主进程核验、生成；
 //  · 未映射/单位冲突/跨工艺/图谱未绑定统一只给“提交管理员处理”入口（本地标记，不写库、
 //    不新增 IPC、不创建 field_dictionary/绑图）；
 //  · 整体状态 BLOCKED（表头/布局等结构性问题）时禁止继续到确认步；
@@ -50,6 +49,9 @@
   var _tsUnitsConfirmed = false;
   var _tsImporting = false;
   var _tsReport = null;       // importFile() 成功后的 ImportReport
+  var _tsChoices = Object.create(null);
+  var _tsMappingConfirming = false;
+  var _tsMappingStopped = false;
 
   // FACTS 分支
   var _factsSourceSystem = 'field_manual';
@@ -57,6 +59,10 @@
   var _factsPreview = null;      // handoverTemplate.previewFacts() 返回
   var _factsCommitting = false;
   var _factsResult = null;       // commitFacts() 成功后的结果
+
+  // B5：只把回执编号和表单进度放本机 localStorage，不保存原始文件路径或样本内容。
+  var _taskHandoff = _emptyTaskHandoff();
+  var _recoveryNotice = '';
 
   // 本地“提交管理员处理”标记：仅 UI 展示用，进程内不持久化，不写库
   var _escalated = Object.create(null);
@@ -95,7 +101,101 @@
     _resetFile();
     container.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在准备导入面板…')) + '</p></div>';
     await _ensureProcesses();
+    await _restoreReceiptDraft();
     _paint();
+  }
+
+  function _emptyTaskHandoff() {
+    return { mode: '', batchId: null, taskId: '', purpose: '', tasks: [], loading: false, saving: false, error: '', result: null };
+  }
+
+  var _recoveryKey = 'cognig.operator-import.b5.receipt.v1';
+  function _clearReceiptRecovery() {
+    try { if (window.localStorage) window.localStorage.removeItem(_recoveryKey); } catch (e) { /* unavailable */ }
+    _taskHandoff = _emptyTaskHandoff();
+    _recoveryNotice = '';
+  }
+
+  function _persistReceiptDraft() {
+    var batchId = _mode === 'TIMESERIES' && _tsReport ? Number(_tsReport.batchId)
+      : _mode === 'FACTS' && _factsResult ? Number(_factsResult.receiptId) : 0;
+    if (!batchId) return;
+    var handoff = _taskHandoff || _emptyTaskHandoff();
+    var summary = _mode === 'TIMESERIES'
+      ? { insertedSamples: Number(_tsReport.insertedSamples) || 0, unmappedCount: (_tsReport.unmappedTags || []).length }
+      : { created: Number(_factsResult.created) || 0, reused: Number(_factsResult.reused) || 0, updated: Number(_factsResult.updated) || 0 };
+    var draft = {
+      version: 1,
+      mode: _mode,
+      batchId: batchId,
+      processCode: _process,
+      fileName: _fileName,
+      summary: summary,
+      handoff: {
+        mode: handoff.mode,
+        taskId: handoff.taskId,
+        purpose: handoff.purpose,
+        result: handoff.result,
+      },
+    };
+    try { if (window.localStorage) window.localStorage.setItem(_recoveryKey, JSON.stringify(draft)); } catch (e) { /* quota/private mode */ }
+  }
+
+  async function _restoreReceiptDraft() {
+    var draft = null;
+    try { draft = JSON.parse(window.localStorage && window.localStorage.getItem(_recoveryKey) || 'null'); } catch (e) { draft = null; }
+    if (!draft || draft.version !== 1 || !Number.isSafeInteger(Number(draft.batchId))
+      || !['TIMESERIES', 'FACTS'].includes(draft.mode) || !draft.processCode) return;
+    var detail = null;
+    try { detail = await window.api.historian.getBatchDetail(Number(draft.batchId)); } catch (e) { detail = null; }
+    if (!detail || !detail.ok || !detail.data || !detail.data.batch) {
+      _recoveryNotice = t('已保存未完成的任务交接。重新登录并进入本页后可继续。');
+      return;
+    }
+    var batch = detail.data.batch;
+    if (batch.process_code && String(batch.process_code) !== String(draft.processCode)) {
+      _clearReceiptRecovery();
+      return;
+    }
+    _process = String(draft.processCode);
+    _fileName = String(batch.file_name || draft.fileName || '');
+    _mode = draft.mode;
+    if (draft.mode === 'TIMESERIES') {
+      var fields = Array.isArray(detail.data.fields) ? detail.data.fields : [];
+      var sampleCount = fields.reduce(function (sum, row) { return sum + (Number(row.sample_count) || 0); }, 0);
+      var unmappedCount = Number(detail.data.unmapped_count) || Number(draft.summary && draft.summary.unmappedCount) || 0;
+      _tsReport = {
+        batchId: Number(batch.batch_id),
+        insertedSamples: sampleCount || Number(draft.summary && draft.summary.insertedSamples) || 0,
+        unmappedTags: Array.from({ length: Math.min(unmappedCount, 1000) }, function () { return {}; }),
+      };
+    } else {
+      var factSummary = draft.summary || {};
+      _factsResult = {
+        receiptId: Number(batch.batch_id),
+        created: Number(factSummary.created) || 0,
+        reused: Number(factSummary.reused) || 0,
+        updated: Number(factSummary.updated) || 0,
+      };
+    }
+    var savedHandoff = draft.handoff || {};
+    _taskHandoff = Object.assign(_emptyTaskHandoff(), {
+      mode: savedHandoff.mode || '',
+      batchId: Number(batch.batch_id),
+      taskId: savedHandoff.taskId || '',
+      purpose: savedHandoff.purpose || '',
+      result: savedHandoff.result || null,
+    });
+    if (_taskHandoff.mode === 'attach' && !_taskHandoff.result) {
+      _taskHandoff.loading = true;
+      var listed = null;
+      try { listed = await window.api.task.list({ process_code: _process, task_status: 'draft', limit: 200, offset: 0 }); }
+      catch (e) { listed = null; }
+      _taskHandoff.loading = false;
+      _taskHandoff.tasks = listed && Array.isArray(listed.tasks) ? listed.tasks : [];
+      if (!listed) _taskHandoff.error = t('读取草稿任务失败，请稍后重试。');
+    }
+    _recoveryNotice = '';
   }
 
   function _resetFile() {
@@ -109,11 +209,15 @@
     _tsUnitsConfirmed = false;
     _tsImporting = false;
     _tsReport = null;
+    _tsChoices = Object.create(null);
+    _tsMappingConfirming = false;
+    _tsMappingStopped = false;
     _factsSourceSystem = FACT_SOURCE_OPTIONS[0];
     _factsDeclaredAt = null;
     _factsPreview = null;
     _factsCommitting = false;
     _factsResult = null;
+    _taskHandoff = _emptyTaskHandoff();
     _escalated = Object.create(null);
     _bindingFingerprint = false;
   }
@@ -139,8 +243,9 @@
     if (!_container) return;
     _container.innerHTML =
       _processGateHtml() +
+      (_recoveryNotice ? '<div class="data-panel" style="margin-bottom:10px;color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(_recoveryNotice) + '</div>' : '') +
       _step1Html() +
-      (_mode ? _step2Html() : '') +
+      (_mode && !_tsReport && !_factsResult ? _step2Html() : '') +
       (_canShowStep3() ? _step3Html() : '');
   }
 
@@ -260,10 +365,91 @@
     var blocked = plan.decisions.filter(function (d) { return d.disposition === 'BLOCKED'; });
 
     var body = head + _countCardsHtml(s.auto_apply, s.needs_confirmation, s.blocked);
-    if (needsConfirm.length) body += _decisionListHtml(t('以下位号需要确认（不会自动写入，仅供核对）'), needsConfirm, true);
+    if (needsConfirm.length) {
+      body += _decisionListHtml(t('以下位号需要逐列确认'), needsConfirm, true);
+      body += _operatorConfirmationHtml(needsConfirm);
+    }
     if (blocked.length) body += _decisionListHtml(t('以下位号已被阻断，无法自动处理'), blocked, false);
 
     return body;
+  }
+
+  function _operatorConfirmationHtml(decisions) {
+    var rows = (decisions || []).map(function (decision, rowIndex) {
+      var choice = _tsChoices[decision.raw_tag] || { candidate_index: -1, source_unit: '', unit_action: '' };
+      var candidates = decision.candidates || [];
+      var options = [{ value: '', label: t('请选择字段候选') }].concat(candidates.map(function (candidate, index) {
+        return { value: String(index), label: candidate.field_name + (candidate.field_unit ? ' · ' + candidate.field_unit : '') };
+      }));
+      var candidateIndex = parseInt(String(choice.candidate_index), 10);
+      var candidate = candidates[candidateIndex];
+      var selectedUnit = choice.source_unit || decision.source_unit || '';
+      var unitHtml = '';
+      var actionHtml = '';
+      if (candidate && candidate.requires_source_unit_confirmation) {
+        var unitOptions = [{ value: '', label: t('请选择源文件单位') }].concat((candidate.unit_options || []).map(function (unit) {
+          return { value: unit.unit_code, label: unit.display_label };
+        }));
+        unitHtml = '<div style="margin-top:6px"><span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
+          escapeHtml(t('源单位')) + '</span> ' +
+          gwSelect({ id: 'opSourceUnit_' + String(rowIndex), value: choice.source_unit || '', options: unitOptions, attrs: gwAction.on('change', 'op.setSourceUnit', decision.raw_tag) }) +
+        '</div>';
+      }
+      if (candidate && selectedUnit && candidate.field_unit
+        && _normalizeOperatorUnit(selectedUnit) !== _normalizeOperatorUnit(candidate.field_unit)) {
+        var actionOptions = [
+          { value: '', label: t('请选择处理方式') },
+          { value: 'CONVERT', label: t('按已登记换算表换算') },
+          { value: 'STOP', label: t('停止本次导入') },
+        ];
+        actionHtml = '<div style="margin-top:6px"><span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
+          escapeHtml(t('单位不一致')) + '</span> ' +
+          gwSelect({ id: 'opUnitAction_' + String(rowIndex), value: choice.unit_action || '', options: actionOptions, attrs: gwAction.on('change', 'op.setUnitAction', decision.raw_tag) }) +
+        '</div>';
+      }
+      return '<div style="padding:8px 0;border-top:1px solid var(--border)">' +
+        '<div style="font-size:calc(12px*var(--font-scale));font-weight:600">' + escapeHtml(decision.raw_tag) + '</div>' +
+        gwSelect({ id: 'opCandidate_' + String(rowIndex), value: candidateIndex >= 0 ? String(candidateIndex) : '', options: options, attrs: gwAction.on('change', 'op.setCandidate', decision.raw_tag) }) +
+        unitHtml + actionHtml +
+      '</div>';
+    }).join('');
+    var hasProfile = !!(_tsPreview && _tsPreview.automaticMapping && _tsPreview.automaticMapping.plan
+      && _tsPreview.automaticMapping.plan.source_profile);
+    var timezoneOptions = ['Asia/Shanghai', 'Asia/Tokyo', 'UTC'].map(function (zone) { return { value: zone, label: zone }; });
+    var timezoneHtml = hasProfile ? '' :
+      '<div style="margin-top:8px"><label style="font-size:calc(12px*var(--font-scale));display:flex;align-items:center;gap:4px">' +
+        escapeHtml(t('源文件时区')) +
+        gwSelect({ id: 'opTzMapping', value: _tsTimezone, options: timezoneOptions, attrs: gwAction.on('change', 'op.setTimezone') }) +
+      '</label></div>';
+    var stopNote = _tsMappingStopped
+      ? '<div style="margin-top:8px;color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('已选择停止，本次文件不会写入映射或导入。')) + '</div>'
+      : '';
+    return '<div class="data-panel" style="margin-top:8px;padding:10px 12px">' +
+      '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:4px">' + escapeHtml(t('确认表头和来源单位')) + '</div>' +
+      '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-bottom:6px">' + escapeHtml(t('字段候选来自系统建议；确认后，同一表头会自动复用。')) + '</div>' +
+      rows + timezoneHtml + stopNote +
+      '<div style="margin-top:10px"><button class="gw-btn gw-btn-primary" ' + (_tsMappingConfirming || !_tsPreview || !_tsPreview.automaticMapping || !_tsPreview.automaticMapping.plan || _tsPreview.automaticMapping.plan.summary.blocked !== 0 || !_operatorChoicesReady(decisions) || _tsMappingStopped ? 'disabled ' : '') + gwAction('op.confirmOperatorMappings') + '>' +
+        escapeHtml(_tsMappingConfirming ? t('正在保存确认…') : t('确认并复用映射')) + '</button></div>' +
+    '</div>';
+  }
+
+  function _operatorChoicesReady(decisions) {
+    return (decisions || []).every(function (decision) {
+      var choice = _tsChoices[decision.raw_tag];
+      if (!choice) return false;
+      var candidate = decision.candidates && decision.candidates[choice.candidate_index];
+      if (!candidate || candidate.conflicts.length || !candidate.field_unit) return false;
+      var unit = choice.source_unit || decision.source_unit || '';
+      if (!unit) return false;
+      var same = _normalizeOperatorUnit(unit) === _normalizeOperatorUnit(candidate.field_unit);
+      return same ? choice.unit_action === 'DIRECT' : choice.unit_action === 'CONVERT';
+    });
+  }
+
+  function _normalizeOperatorUnit(value) {
+    return String(value || '').trim().toLowerCase()
+      .replace(/℃/g, 'c').replace(/℉/g, 'f').replace(/°/g, '')
+      .replace(/²/g, '2').replace(/³/g, '3');
   }
 
   /**
@@ -463,8 +649,14 @@
 
   // ── 步骤 3：只处理例外后确认 ─────────────────────────────────────────────
   function _canShowStep3() {
-    if (_mode === 'TIMESERIES') return !!(_tsPreview && _tsPreview.automaticMapping && _tsPreview.automaticMapping.status === 'READY');
-    if (_mode === 'FACTS') return !!(_factsPreview && _factsPreview.canCommit);
+    if (_mode === 'TIMESERIES') {
+      if (_tsReport) return true;
+      var automatic = _tsPreview && _tsPreview.automaticMapping;
+      var plan = automatic && automatic.plan;
+      return !!(automatic && automatic.status === 'READY' && plan
+        && plan.summary.blocked === 0 && plan.summary.needs_confirmation === 0);
+    }
+    if (_mode === 'FACTS') return !!(_factsResult || (_factsPreview && _factsPreview.canCommit));
     return false;
   }
 
@@ -476,16 +668,8 @@
 
   function _tsConfirmHtml() {
     if (_tsReport) return _tsReceiptHtml();
-    var tzOptions = ['Asia/Shanghai', 'Asia/Tokyo', 'UTC'].map(function (z) { return { value: z, label: z }; });
-    return '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px">' +
-      '<label style="font-size:calc(12px*var(--font-scale));display:flex;align-items:center;gap:4px">' + escapeHtml(t('源文件时区')) +
-        gwSelect({ id: 'opTz', value: _tsTimezone, options: tzOptions, attrs: gwAction.on('change', 'op.setTimezone') }) +
-      '</label>' +
-      '<label style="font-size:calc(12px*var(--font-scale));display:flex;align-items:center;gap:4px">' +
-        '<input type="checkbox" id="opUnitsConfirmed" ' + (_tsUnitsConfirmed ? 'checked' : '') + ' ' + gwAction.on('change', 'op.toggleUnitsConfirmed') + '> ' +
-        escapeHtml(t('已核对源文件数值单位无误')) +
-      '</label>' +
-    '</div>' +
+    return '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);margin-bottom:8px">' +
+      escapeHtml(t('将按已确认的来源表头、单位和时区写入本次导入。')) + '</div>' +
     '<button class="gw-btn gw-btn-primary" ' + (_tsImporting ? 'disabled' : '') + ' ' + gwAction('op.confirmImport') + '>' +
       escapeHtml(_tsImporting ? t('导入中…') : t('确认导入')) +
     '</button>';
@@ -505,6 +689,7 @@
         ? '<div style="margin-top:8px"><button class="gw-btn" ' + gwAction('op.openUnmappedException', rep.batchId) + '>' +
             escapeHtml(t('处理未映射位号')) + '</button></div>'
         : '') +
+      _taskHandoffHtml(Number(rep.batchId), 'TIMESERIES') +
       '<div style="margin-top:8px"><button class="gw-btn" ' + gwAction('op.startOver') + '>' + escapeHtml(t('继续导入下一份文件')) + '</button></div>' +
     '</div>';
   }
@@ -528,22 +713,107 @@
       '<div style="font-weight:600;color:var(--success,var(--color-legacy-16a34a));margin-bottom:6px">' +
         escapeHtml(t('导入完成（回执 #{id}）', { id: res.receiptId })) + '</div>' +
       '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
-        escapeHtml(t('新增 {c} 条，复用 {r} 条，更新 {u} 条', { c: res.created, r: res.reused, u: res.updated })) +
+      escapeHtml(t('新增 {c} 条，复用 {r} 条，更新 {u} 条', { c: res.created, r: res.reused, u: res.updated })) +
       '</div>' +
+      _taskHandoffHtml(Number(res.receiptId), 'FACTS') +
       '<div style="margin-top:8px"><button class="gw-btn" ' + gwAction('op.startOver') + '>' + escapeHtml(t('继续导入下一份文件')) + '</button></div>' +
     '</div>';
+  }
+
+  function _taskHandoffHtml(batchId, kind) {
+    var h = _taskHandoff || _emptyTaskHandoff();
+    if (h.result) {
+      return '<div style="margin-top:10px;padding:9px 10px;border-radius:6px;background:var(--bg-tertiary)">' +
+        '<div style="font-weight:600">' + escapeHtml(t('已关联任务 #{id}', { id: h.result.task_id })) + '</div>' +
+        '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);margin-top:4px">' + escapeHtml(h.result.task_name || '') + '</div>' +
+        (h.result.linked_only
+          ? '<div style="font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706));margin-top:4px">' + escapeHtml(t('受控生产事实已关联回执；该类文件不含工况测点数值，分析前需有工况或化验数据。')) + '</div>'
+          : '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:4px">' + escapeHtml(t('已补入 {n} 个字段；文件来源证据仍标为未核验。', { n: h.result.added_field_count || 0 })) + '</div>') +
+      '</div>';
+    }
+    var buttons = !h.mode
+      ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+        '<button class="gw-btn gw-btn-primary" ' + gwAction('op.openTaskHandoff', 'create', batchId, kind) + '>' + escapeHtml(t('用这份数据建任务')) + '</button>' +
+        '<button class="gw-btn" ' + gwAction('op.openTaskHandoff', 'attach', batchId, kind) + '>' + escapeHtml(t('补进已有任务')) + '</button>' +
+      '</div>'
+      : '';
+    if (!h.mode) return buttons;
+    var taskName = _fileName.replace(/\.[^.]+$/, '').slice(0, 175) + ' · 文件分析';
+    var taskOptions = (h.tasks || []).map(function (task) {
+      return { value: String(task.id), label: `${task.task_name || task.task_code || ('任务 #' + task.id)} · ${task.task_code || task.id}` };
+    });
+    var body = '<div style="margin-top:10px;padding:10px;border:1px solid var(--border);border-radius:7px">' +
+      '<div style="font-weight:600;margin-bottom:6px">' + escapeHtml(t(h.mode === 'create' ? '新任务会自动带入以下信息' : '补入已有任务')) + '</div>' +
+      '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
+        escapeHtml(t('工艺：{process}', { process: _processLabel(_process) })) + '<br>' +
+        (h.mode === 'create'
+          ? escapeHtml(t('任务名：{name}；默认负责人和执行人为当前登录人', { name: taskName }))
+          : escapeHtml(t('只列出当前账号可编辑的草稿任务')) ) +
+      '</div>' +
+      (kind === 'FACTS'
+        ? '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('受控生产事实会关联回执，不会伪装成工况测点数值。')) + '</div>'
+        : '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('时序数据按整份文件的实际时间范围汇总；不会创建或冒充稳态窗。')) + '</div>') +
+      (h.mode === 'attach'
+        ? '<div style="margin-top:8px">' + (h.loading
+          ? escapeHtml(t('正在读取可编辑的草稿任务…'))
+          : gwSelect({ id: 'opHandoffTask', value: h.taskId, options: taskOptions, placeholder: t('请选择草稿任务'), attrs: gwAction.on('change', 'op.setHandoffTask') })) + '</div>'
+        : '') +
+      '<label style="display:block;margin-top:8px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('分析目的')) +
+        '<textarea class="gw-input" rows="2" maxlength="1000" style="display:block;width:100%;margin-top:4px;resize:vertical" ' + gwAction.on('input', 'op.setHandoffPurpose') + '>' + escapeHtml(h.purpose || '') + '</textarea>' +
+      '</label>' +
+      (h.error ? '<div style="margin-top:6px;color:var(--danger,var(--color-legacy-dc2626));font-size:calc(11px*var(--font-scale))">' + escapeHtml(h.error) + '</div>' : '') +
+      '<div style="display:flex;gap:8px;margin-top:8px">' +
+        '<button class="gw-btn gw-btn-primary" ' + ((h.saving || h.loading || (h.mode === 'attach' && !h.taskId)) ? 'disabled ' : '') + gwAction('op.submitTaskHandoff', batchId, kind) + '>' + escapeHtml(h.saving ? t('保存中…') : t(h.mode === 'create' ? '创建任务' : '补入任务')) + '</button>' +
+        '<button class="gw-btn" ' + (h.saving ? 'disabled ' : '') + gwAction('op.cancelTaskHandoff') + '>' + escapeHtml(t('取消')) + '</button>' +
+      '</div>' +
+    '</div>';
+    return body;
   }
 
   // ── 动作 ─────────────────────────────────────────────────────────────────
   gwRegisterActions({
     'op.setProcess': function (el) {
       _process = (el && el.value) ? el.value : '';
+      _clearReceiptRecovery();
       _resetFile();
       _paint();
     },
 
     'op.setTimezone': function (el) { _tsTimezone = (el && el.value) || 'Asia/Shanghai'; },
     'op.toggleUnitsConfirmed': function (el) { _tsUnitsConfirmed = !!(el && el.checked); },
+    'op.setCandidate': function (rawTag, el) {
+      var decision = _operatorDecision(rawTag);
+      if (!decision) return;
+      var index = parseInt(el && el.value, 10);
+      var candidate = decision.candidates && decision.candidates[index];
+      _tsChoices[rawTag] = {
+        candidate_index: isFinite(index) ? index : -1,
+        source_unit: decision.source_unit || '',
+        unit_action: candidate && decision.source_unit && candidate.field_unit
+          ? (_normalizeOperatorUnit(decision.source_unit) === _normalizeOperatorUnit(candidate.field_unit) ? 'DIRECT' : '')
+          : '',
+      };
+      _refreshMappingStopped();
+      _paint();
+    },
+    'op.setSourceUnit': function (rawTag, el) {
+      var decision = _operatorDecision(rawTag);
+      var choice = _tsChoices[rawTag];
+      var candidate = decision && choice && decision.candidates && decision.candidates[choice.candidate_index];
+      if (!decision || !choice || !candidate) return;
+      var sourceUnit = (el && el.value) || '';
+      var same = candidate.field_unit && _normalizeOperatorUnit(sourceUnit) === _normalizeOperatorUnit(candidate.field_unit);
+      _tsChoices[rawTag] = { candidate_index: choice.candidate_index, source_unit: sourceUnit, unit_action: same ? 'DIRECT' : '' };
+      _refreshMappingStopped();
+      _paint();
+    },
+    'op.setUnitAction': function (rawTag, el) {
+      var choice = _tsChoices[rawTag];
+      if (!choice) return;
+      choice.unit_action = (el && el.value) || '';
+      _refreshMappingStopped();
+      _paint();
+    },
     'op.setFactSource': function (el) { _factsSourceSystem = (el && el.value) || FACT_SOURCE_OPTIONS[0]; },
 
     // V6.7 J7：这两条提示**不得**用「已记录 / 等待处理」这类系统完成态措辞。
@@ -563,7 +833,25 @@
     },
 
     'op.startOver': function () {
+      _clearReceiptRecovery();
       _resetFile();
+      _paint();
+    },
+
+    'op.openTaskHandoff': function (mode, batchId, kind) { _openTaskHandoff(mode, batchId, kind); },
+    'op.setHandoffTask': function (el) {
+      _taskHandoff.taskId = el && el.value ? String(el.value) : '';
+      _persistReceiptDraft();
+      _paint();
+    },
+    'op.setHandoffPurpose': function (el) {
+      _taskHandoff.purpose = String(el && el.value || '');
+      _persistReceiptDraft();
+    },
+    'op.submitTaskHandoff': function (batchId, kind) { _submitTaskHandoff(batchId, kind); },
+    'op.cancelTaskHandoff': function () {
+      _taskHandoff = _emptyTaskHandoff();
+      _persistReceiptDraft();
       _paint();
     },
 
@@ -581,6 +869,7 @@
 
     'op.bindFingerprint': function () { _bindFingerprint(); },
     'op.pickFile': function () { _pickFile(); },
+    'op.confirmOperatorMappings': function () { _confirmOperatorMappings(); },
     'op.confirmImport': function () { _confirmImport(); },
     'op.confirmFacts': function () { _confirmFacts(); },
   });
@@ -590,6 +879,7 @@
     var r = null;
     try { r = await window.api.historian.pickFile(); } catch (e) { r = null; }
     if (!r || !r.ok || !r.data) return;
+    _clearReceiptRecovery();
     _resetFile();
     _filePath = r.data;
     _fileName = String(_filePath).split(/[\\/]/).pop();
@@ -621,7 +911,7 @@
   async function _runTimeseriesPreview() {
     var r = null;
     try {
-      r = await window.api.historian.previewFile(_filePath, { automaticMapping: { processCode: _process } });
+      r = await window.api.historian.previewFile(_filePath, { automaticMapping: { processCode: _process, operatorConfirmation: true } });
     } catch (e) { r = null; }
     if (!r || !r.ok) {
       _classifyError = gwApiErr(r, t('预览失败，请重新选择文件。'));
@@ -629,6 +919,82 @@
     }
     _tsPreview = r.data;
     _mode = 'TIMESERIES';
+    var automatic = _tsPreview && _tsPreview.automaticMapping;
+    var plan = automatic && automatic.plan;
+    if (plan && plan.source_profile && plan.source_profile.default_timezone) {
+      _tsTimezone = plan.source_profile.default_timezone;
+    }
+    if (automatic && automatic.status === 'READY' && plan
+      && plan.summary.blocked === 0 && plan.summary.needs_confirmation === 0) {
+      _tsUnitsConfirmed = true;
+    }
+  }
+
+  function _operatorDecision(rawTag) {
+    var plan = _tsPreview && _tsPreview.automaticMapping && _tsPreview.automaticMapping.plan;
+    var items = plan && plan.decisions || [];
+    for (var i = 0; i < items.length; i++) if (items[i].raw_tag === rawTag) return items[i];
+    return null;
+  }
+
+  function _refreshMappingStopped() {
+    _tsMappingStopped = Object.keys(_tsChoices).some(function (key) {
+      return _tsChoices[key] && _tsChoices[key].unit_action === 'STOP';
+    });
+  }
+
+  async function _confirmOperatorMappings() {
+    var automatic = _tsPreview && _tsPreview.automaticMapping;
+    var plan = automatic && automatic.plan;
+    if (_tsMappingConfirming || !plan || automatic.status !== 'READY' || plan.summary.blocked > 0) return;
+    var decisions = plan.decisions.filter(function (decision) { return decision.disposition === 'NEEDS_CONFIRMATION'; });
+    if (!_operatorChoicesReady(decisions)) {
+      showToast(t('请为每个待确认列选择字段、来源单位和处理方式'), 'error');
+      return;
+    }
+    if (_tsMappingStopped) {
+      showToast(t('已选择停止，本次文件不会写入映射或导入'), 'info');
+      return;
+    }
+    var token = await _requestToken();
+    if (!token) return;
+    var choices = decisions.map(function (decision) {
+      var choice = _tsChoices[decision.raw_tag];
+      return {
+        raw_tag: decision.raw_tag,
+        candidate_index: choice.candidate_index,
+        source_unit: choice.source_unit || decision.source_unit,
+        unit_action: choice.unit_action,
+      };
+    });
+    _tsMappingConfirming = true;
+    _paint();
+    var r = null;
+    try {
+      r = await window.api.sourceProfile.confirmOperatorMappings({
+        file_path: _filePath,
+        process_code: _process,
+        default_timezone: _tsTimezone,
+        choices: choices,
+      }, token);
+    } catch (e) { r = null; }
+    _tsMappingConfirming = false;
+    if (!r || !r.ok || !r.data || !r.data.preview) {
+      showToast(gwApiErr(r, t('保存映射确认失败')), 'error');
+      _paint();
+      return;
+    }
+    _tsPreview = r.data.preview;
+    _tsChoices = Object.create(null);
+    var updatedPlan = _tsPreview.automaticMapping && _tsPreview.automaticMapping.plan;
+    if (updatedPlan && updatedPlan.source_profile && updatedPlan.source_profile.default_timezone) {
+      _tsTimezone = updatedPlan.source_profile.default_timezone;
+    }
+    if (updatedPlan && updatedPlan.summary.blocked === 0 && updatedPlan.summary.needs_confirmation === 0) {
+      _tsUnitsConfirmed = true;
+      showToast(t('映射已确认。后续同结构文件将自动复用。'), 'success');
+    }
+    _paint();
   }
 
   async function _runFactsPreview() {
@@ -718,6 +1084,7 @@
       return;
     }
     _tsReport = r.data;
+    _persistReceiptDraft();
     showToast(t('导入完成：入库 {n} 个样本点', { n: _tsReport.insertedSamples }), 'success');
     if (window.GwPipelineShell && typeof window.GwPipelineShell.refresh === 'function') window.GwPipelineShell.refresh();
     _paint();
@@ -747,8 +1114,59 @@
       return;
     }
     _factsResult = r.data;
+    _persistReceiptDraft();
     showToast(t('导入完成'), 'success');
     if (window.GwPipelineShell && typeof window.GwPipelineShell.refresh === 'function') window.GwPipelineShell.refresh();
+    _paint();
+  }
+
+  async function _openTaskHandoff(mode, batchId, kind) {
+    if (mode !== 'create' && mode !== 'attach') return;
+    _taskHandoff = Object.assign(_emptyTaskHandoff(), { mode: mode, batchId: Number(batchId) });
+    if (mode === 'attach') {
+      _taskHandoff.loading = true;
+      _paint();
+      var listed = null;
+      try { listed = await window.api.task.list({ process_code: _process, task_status: 'draft', limit: 200, offset: 0 }); }
+      catch (e) { listed = null; }
+      _taskHandoff.loading = false;
+      _taskHandoff.tasks = listed && Array.isArray(listed.tasks) ? listed.tasks : [];
+      if (!listed) _taskHandoff.error = t('读取草稿任务失败，请稍后重试。');
+    }
+    _persistReceiptDraft();
+    _paint();
+  }
+
+  async function _submitTaskHandoff(batchId, kind) {
+    if (_taskHandoff.saving || !_taskHandoff.mode) return;
+    if (!_taskHandoff.purpose.trim()) {
+      _taskHandoff.error = t('请填写分析目的。');
+      _paint();
+      return;
+    }
+    _taskHandoff.saving = true;
+    _taskHandoff.error = '';
+    _paint();
+    var input = {
+      batch_id: Number(batchId),
+      process_code: _process,
+      mode: _taskHandoff.mode,
+      analysis_purpose: _taskHandoff.purpose.trim(),
+    };
+    if (_taskHandoff.mode === 'attach') input.task_id = Number(_taskHandoff.taskId);
+    var result = null;
+    try { result = await window.api.task.handoffImportedReceipt(input); } catch (e) { result = null; }
+    _taskHandoff.saving = false;
+    if (!result || !result.ok || !result.data) {
+      _taskHandoff.error = gwApiErr(result, t('交接任务失败，请核对数据后重试。'));
+      _paint();
+      return;
+    }
+    _taskHandoff.result = result.data;
+    _taskHandoff.batchId = Number(batchId);
+    _persistReceiptDraft();
+    if (window.GwPipelineShell && typeof window.GwPipelineShell.refresh === 'function') window.GwPipelineShell.refresh();
+    showToast(t('已关联任务 #{id}', { id: result.data.task_id }), 'success');
     _paint();
   }
 

@@ -53,6 +53,7 @@ function scenario({ bundled, localRuns, admittedRows }) {
   if (bundled) {
     mod.writeBundledModelOrigin(procDir, {
       appVersion: '1.1.5', seededAt: new Date().toISOString(), source: 'packaged_resources',
+      data_origin: 'SYNTHETIC_DEMO', customer_prediction_allowed: false,
     });
   }
   const db = new Database(path.join(dir, 'probe.db'));
@@ -98,6 +99,8 @@ check('A1 【主判据】出厂标记 + 本机零训练 + 无已批准注册行 
     assert.strictEqual(v.suppress, true, `未压制：${JSON.stringify(v)}`);
     assert.ok(v.reason && v.reason.length > 10, '压制必须给人话原因');
     assert.ok(v.next_step && v.next_step.length > 10, '压制必须给下一步');
+    assert.strictEqual(v.bundled_data_origin, 'SYNTHETIC_DEMO', '信任来源必须标明合成演示数据');
+    assert.strictEqual(v.bundled_model_customer_prediction_allowed, false, '随包模型不得取得真实客户预测资格');
     // 原因必须说清"这台机器没训练过"，不能只说"不可用"。
     assert.ok(/没有训练过|尚未|出厂/.test(v.reason), `原因没说清是什么情况：${v.reason}`);
   } finally { s.cleanup(); }
@@ -188,7 +191,9 @@ check('C1 【结构·标记只在植入那一刻落】seedBundledMlModels 拷完
   assert.ok(cp > 0, '植入逻辑里找不到 cpSync');
   assert.ok(mark > cp,
     '出厂标记没有写在拷贝之后 —— 植入那一刻是唯一能确知来源的时点，'
-    + '错过它就只能靠"库里有没有记录"反推');
+      + '错过它就只能靠"库里有没有记录"反推');
+  assert.match(body, /data_origin:\s*'SYNTHETIC_DEMO'/, '出厂标记必须写入合成训练来源');
+  assert.match(body, /customer_prediction_allowed:\s*false/, '出厂标记必须明确禁止真实客户预测');
 });
 
 check('C2 【结构·只在一处边界叠加】IPC 叠加、服务层保持侧车原始事实', () => {

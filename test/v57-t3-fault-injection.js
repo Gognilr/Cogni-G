@@ -68,8 +68,8 @@ app.whenReady().then(async () => {
     require(path.join(root, 'dist', 'main', 'ipc', 'system')).registerSystemHandlers(context.createIpcContext());
     ipcMain.handle = originalHandle;
 
-    // ML 离线：从 model IPC 进入，先通过实体、认证、一次性 capability，再由 ML 桥
-    // 注入不可用异常。不得发生外发或推荐写入，返回的证据状态必须是 blocked。
+    // 该工艺没有 active 且资格证据完整的注册模型：从真实 model IPC 进入后不得尝试 ML。
+    // 外发确认仍独立 fail-closed；这条回归防止以后把无模型又改回主链阻断。
     if (!promptTemplateRepository.getActiveTemplate('target_achievement')) {
       db.prepare("INSERT INTO prompt_templates (template_code,template_name,task_type,model_type,is_default,active_version_no,enabled) VALUES ('T3_TPL','T3 模板','target_achievement',NULL,1,'1',1)").run();
       db.prepare("INSERT INTO prompt_template_versions (template_code,version_no,role_prompt,task_prompt,data_prompt,reasoning_prompt,output_prompt,created_by) VALUES ('T3_TPL','1','role','task','{{context}}','reason','json','test')").run();
@@ -81,16 +81,19 @@ app.whenReady().then(async () => {
     db.prepare("UPDATE analysis_tasks SET process_code='T3_PROCESS' WHERE id=?").run(mlTask.id);
     externalModelCallService.setConfig({ endpoint_url: 'http://127.0.0.1:1', timeout_ms: 1000 });
     const originalPredict = mlBridgeService.predict;
-    mlBridgeService.predict = async () => { const error = new Error('ML service offline'); error.code = 'ECONNREFUSED'; throw error; };
+    let mlPredictCalls = 0;
+    mlBridgeService.predict = async () => { mlPredictCalls++; const error = new Error('ML service offline'); error.code = 'ECONNREFUSED'; throw error; };
     const mlToken = capabilityManager.issue('model:callExternalModel', ownerId);
     const mlResult = await handlers.get('model:callExternalModel')({ sender: { id: 1 } }, mlTask.id, 'spoofed', mlToken);
     mlBridgeService.predict = originalPredict;
     assert.strictEqual(mlResult.success, false);
-    assert.strictEqual(mlResult.decision_evidence.state, 'blocked');
-    assert.strictEqual(mlResult.decision_evidence.ml_status, 'unavailable');
+    assert.strictEqual(mlResult.decision_evidence.ml_status, 'not_used');
+    assert.strictEqual(mlResult.decision_evidence.first_rule_status, 'not_applicable');
+    assert.ok(mlResult.decision_evidence.reason_codes.includes('ML_NO_QUALIFIED_MODEL'));
     assert.strictEqual(mlResult.decision_evidence.decision_allowed, false);
+    assert.strictEqual(mlPredictCalls, 0, '没有合格注册模型时侧车不可用也不应被探测');
     assert.strictEqual(Number(db.prepare('SELECT COUNT(*) n FROM recommendations WHERE task_id=?').get(mlTask.id).n), 0);
-    matrix.push({ name: 'ML 离线 fail-closed', file: 'model:callExternalModel', outcome: 'passed', detail: '真实 IPC 返回 blocked，未保存建议' });
+    matrix.push({ name: '无合格模型跳过 ML、外发确认独立阻断', file: 'model:callExternalModel', outcome: 'passed', detail: '真实 IPC 证据为 not_used；ML 未调用，未外发或保存建议' });
 
     // SQLite_BUSY 作为驱动边界故障注入：必须由真实 workflow IPC 触发 rollback，
     // 不能留下 feedback、状态推进或工作流日志。此处模拟的是数据库驱动抛错而非锁等待性能测试。

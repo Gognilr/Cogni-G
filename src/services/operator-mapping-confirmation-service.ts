@@ -1,0 +1,340 @@
+import path from 'path';
+import type Database from 'better-sqlite3';
+import { z } from 'zod';
+import { semanticHashRef } from '../shared/contracts/canonical-hash';
+import { industrialQuantityService } from './industrial-quantity-service';
+import type {
+  AutomaticMappingDecision,
+  AutomaticMappingPlan,
+} from '../shared/types/automatic-mapping';
+import {
+  MappingRevisionService,
+} from './mapping-revision-service';
+import {
+  SourceProfileService,
+  type SourceProfileActor,
+  type SourceProfileView,
+} from './source-profile-service';
+
+export interface OperatorMappingChoice {
+  raw_tag: string;
+  candidate_index: number;
+  source_unit: string;
+  unit_action: 'DIRECT' | 'CONVERT';
+}
+
+export interface ConfirmOperatorMappingsInput {
+  file_path: string;
+  process_code: string;
+  default_timezone: string;
+  choices: OperatorMappingChoice[];
+}
+
+export const ConfirmOperatorMappingsSchema = z.object({
+  file_path: z.string().trim().min(1).max(4096),
+  process_code: z.string().trim().min(1).max(128),
+  default_timezone: z.string().trim().min(1).max(64),
+  choices: z.array(z.object({
+    raw_tag: z.string().trim().min(1).max(256),
+    candidate_index: z.number().int().min(0).max(5000),
+    source_unit: z.string().trim().min(1).max(64),
+    unit_action: z.enum(['DIRECT', 'CONVERT']),
+  }).strict()).min(1).max(5000),
+}).strict();
+
+interface StoredMapping {
+  raw_tag: string;
+  raw_tag_normalized: string;
+  field_code: string;
+  scale_factor: number;
+  offset_value: number;
+  source_unit: string | null;
+  target_unit: string | null;
+  legacy_mapping_id: number | null;
+  authority_rank: number;
+  substitution_order: number;
+}
+
+export class OperatorMappingConfirmationError extends Error {
+  constructor(public readonly errorCode: string, message: string) {
+    super(message);
+    this.name = 'OperatorMappingConfirmationError';
+  }
+}
+
+function normalizedTag(value: string): string {
+  return value.normalize('NFKC').trim().toUpperCase();
+}
+
+function normalizedUnit(value: string | null | undefined): string {
+  return String(value ?? '').trim().toLowerCase().replace(/℃/g, 'c').replace(/℉/g, 'f').replace(/°/g, '');
+}
+
+function idempotencyPrefix(input: unknown, actor: SourceProfileActor, headerFingerprint: string): string {
+  const identity = semanticHashRef('opmap.confirm', {
+    actor: actor.userId,
+    headerFingerprint,
+    input,
+  });
+  return `operator-map.${identity}`;
+}
+
+function profileSourceCode(): string {
+  return 'OPERATOR_FILE';
+}
+
+export class OperatorMappingConfirmationService {
+  constructor(
+    private readonly database: Database.Database,
+    private readonly sourceProfiles: SourceProfileService,
+    private readonly mappingRevisions: MappingRevisionService,
+  ) {}
+
+  confirm(
+    input: ConfirmOperatorMappingsInput,
+    plan: AutomaticMappingPlan,
+    file: {
+      fileName: string;
+      processCode: string;
+      adapterKind: 'csv' | 'excel' | 'json' | 'lims';
+      layout: 'wide' | 'long' | 'table';
+      headerRow: number;
+      sheetName: string | null;
+    },
+    actor: SourceProfileActor,
+  ): { mapping_revision: number; confirmed_columns: number; reused_columns: number } {
+    if (!this.database) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_SCHEMA_NOT_READY', '数据库连接不可用');
+    if (!plan || plan.local_only !== true || plan.summary.disposition === 'BLOCKED') {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PLAN_BLOCKED', '当前文件含阻断项，不能保存操作员映射');
+    }
+    const confirmationDecisions = plan.decisions.filter(item => item.disposition === 'NEEDS_CONFIRMATION');
+    if (plan.summary.blocked !== 0 || confirmationDecisions.length === 0) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PLAN_INVALID', '当前文件没有可确认的映射候选');
+    }
+    if (input.process_code !== file.processCode
+      || (plan.source_profile && input.process_code !== plan.source_profile.process_code)) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROCESS_CONFLICT', '确认工艺与服务端映射计划不一致');
+    }
+    if (input.choices.length !== confirmationDecisions.length) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHOICES_INCOMPLETE', '必须逐列确认所有待确认候选');
+    }
+
+    const decisionByTag = new Map(confirmationDecisions.map(item => [normalizedTag(item.raw_tag), item]));
+    const choiceByTag = new Map<string, OperatorMappingChoice>();
+    for (const choice of input.choices) {
+      const key = normalizedTag(choice.raw_tag);
+      if (choiceByTag.has(key) || !decisionByTag.has(key)) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHOICE_INVALID', '确认列与本次服务端计划不一致或重复');
+      }
+      choiceByTag.set(key, choice);
+    }
+
+    const selected: StoredMapping[] = [];
+    for (const decision of confirmationDecisions) {
+      const choice = choiceByTag.get(normalizedTag(decision.raw_tag));
+      if (!choice) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHOICES_INCOMPLETE', `缺少列 ${decision.raw_tag} 的确认`);
+      const candidate = decision.candidates[choice.candidate_index];
+      if (!candidate || candidate.conflicts.length > 0) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CANDIDATE_INVALID', `列 ${decision.raw_tag} 的候选已失效或含冲突`);
+      }
+      if (candidate.requires_source_unit_confirmation
+        && !candidate.unit_options?.some(option => normalizedUnit(option.unit_code) === normalizedUnit(choice.source_unit))) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_UNIT_NOT_REGISTERED', `列 ${decision.raw_tag} 的来源单位不在服务端已登记候选中`);
+      }
+      if (!candidate.requires_source_unit_confirmation
+        && normalizedUnit(choice.source_unit) !== normalizedUnit(decision.source_unit)) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_SOURCE_UNIT_CHANGED', `列 ${decision.raw_tag} 的来源单位与服务端文件预览不一致`);
+      }
+      const targetUnit = candidate.field_unit;
+      if (!targetUnit) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_TARGET_UNIT_MISSING', `字段 ${candidate.field_name} 没有规范单位`);
+      }
+      const sameUnit = normalizedUnit(choice.source_unit) === normalizedUnit(targetUnit);
+      if ((sameUnit && choice.unit_action !== 'DIRECT') || (!sameUnit && choice.unit_action !== 'CONVERT')) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_UNIT_ACTION_INVALID', `列 ${decision.raw_tag} 必须按已登记单位关系选择直接使用或换算`);
+      }
+      const formula = this.deriveApprovedConversion(candidate.field_code, choice.source_unit, targetUnit);
+      selected.push({
+        raw_tag: decision.raw_tag,
+        raw_tag_normalized: normalizedTag(decision.raw_tag),
+        field_code: candidate.field_code,
+        scale_factor: formula.scale,
+        offset_value: formula.offset,
+        source_unit: choice.source_unit,
+        target_unit: targetUnit,
+        legacy_mapping_id: null,
+        authority_rank: 1000,
+        substitution_order: 0,
+      });
+    }
+
+    const prefix = idempotencyPrefix(input, actor, plan.header_fingerprint_sha256);
+    return this.database.transaction(() => {
+      let profile = this.findSelectedProfile(plan);
+      if (!profile) {
+        profile = this.createAndPublishProfile(input, plan, file, actor, prefix);
+      }
+      if (profile.process_code !== input.process_code || profile.status !== 'approved') {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROFILE_INVALID', '来源范围已变化或未处于已发布状态，请重新预览');
+      }
+      if (plan.source_profile
+        && profile.current_mapping_revision !== plan.source_profile.current_mapping_revision) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROFILE_STALE', '映射版本已被其他人更新，请重新预览');
+      }
+      if (plan.source_profile && !plan.source_profile.header_fingerprint_sha256) {
+        this.sourceProfiles.bindHeaderFingerprint({
+          profile_id: profile.profile_id,
+          version: profile.version,
+          header_fingerprint_sha256: plan.header_fingerprint_sha256,
+        }, actor);
+      }
+
+      const mappings = this.readCurrentMappings(profile);
+      const byTag = new Map(mappings.map(mapping => [mapping.raw_tag_normalized, mapping]));
+      for (const decision of plan.decisions) {
+        if (decision.disposition !== 'AUTO_APPLY' || !decision.applied_mapping) continue;
+        const key = normalizedTag(decision.raw_tag);
+        if (byTag.has(key)) continue;
+        const applied = decision.applied_mapping;
+        const candidate = decision.candidates[0];
+        if (!candidate || candidate.conflicts.length > 0 || !candidate.field_unit) {
+          throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_AUTO_RULE_INVALID', `列 ${decision.raw_tag} 的既有规则无法安全固化`);
+        }
+        byTag.set(key, {
+          raw_tag: decision.raw_tag,
+          raw_tag_normalized: key,
+          field_code: applied.field_code,
+          scale_factor: applied.scale_factor,
+          offset_value: applied.offset_value,
+          source_unit: applied.source_unit,
+          target_unit: applied.target_unit ?? candidate.field_unit,
+          legacy_mapping_id: null,
+          authority_rank: 1000,
+          substitution_order: 0,
+        });
+      }
+      for (const mapping of selected) byTag.set(mapping.raw_tag_normalized, mapping);
+      const proposed = [...byTag.values()]
+        .sort((a, b) => a.raw_tag_normalized.localeCompare(b.raw_tag_normalized))
+        .map(({ raw_tag_normalized: _normalized, ...mapping }) => mapping);
+      const impact = this.mappingRevisions.previewRevisionImpact({
+        profile_id: profile.profile_id,
+        profile_version: profile.version,
+        expected_mapping_revision: profile.current_mapping_revision,
+        proposed_mappings: proposed,
+      });
+      const published = this.sourceProfiles.publishMappingRevision({
+        idempotency_key: `${prefix}.revision`,
+        profile_id: profile.profile_id,
+        profile_version: profile.version,
+        process_code: profile.process_code,
+        expected_mapping_revision: profile.current_mapping_revision,
+        mappings: proposed,
+        governance: {
+          change_summary: '操作员按本次服务端解析候选确认表头映射',
+          approval_reason: '操作员逐列选择候选，并依据字段规范单位确认来源单位；换算仅由已登记单位表计算。',
+          expected_impact_scope_sha256: impact.impact_scope_sha256,
+        },
+      }, actor);
+      return {
+        mapping_revision: published.mapping_revision,
+        confirmed_columns: selected.length,
+        reused_columns: plan.summary.auto_apply,
+      };
+    })();
+  }
+
+  private deriveApprovedConversion(fieldCode: string, sourceUnit: string, targetUnit: string): { scale: number; offset: number } {
+    try {
+      const zero = industrialQuantityService.fromField(fieldCode, 0, sourceUnit, this.database);
+      const one = industrialQuantityService.fromField(fieldCode, 1, sourceUnit, this.database);
+      const convertedZero = industrialQuantityService.toDisplay(zero, targetUnit, this.database).value;
+      const convertedOne = industrialQuantityService.toDisplay(one, targetUnit, this.database).value;
+      const scale = convertedOne - convertedZero;
+      if (!Number.isFinite(scale) || !Number.isFinite(convertedZero)) throw new Error('换算结果不是有限数');
+      return { scale, offset: convertedZero };
+    } catch (error) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CONVERSION_UNAVAILABLE', `没有可用的已登记换算：${(error as Error).message}`);
+    }
+  }
+
+  private findSelectedProfile(plan: AutomaticMappingPlan): SourceProfileView | null {
+    if (!plan.source_profile) return null;
+    const row = this.database.prepare(`SELECT profile_id, version, revision, source_system_code, source_system_name,
+      plant_code, unit_code, process_code, equipment_report_id, file_name_regex, sheet_name, adapter_kind, layout,
+      header_row, unit_row, header_fingerprint_sha256, default_timezone, quality_code_json, unit_convention_json,
+      applicable_scope, status, current_mapping_revision, created_by_user_id, created_by_name,
+      approved_by_user_id, approved_by_name, approved_at, disabled_by_user_id, disabled_by_name, disabled_at,
+      first_used_at, last_used_at, hit_count, last_failure_code, last_failure_message, created_at, updated_at
+      FROM source_profiles WHERE profile_id=? AND version=? AND status='approved'`).get(
+      plan.source_profile.profile_id, plan.source_profile.version,
+    ) as (SourceProfileView & { quality_code_json: string; unit_convention_json: string }) | undefined;
+    if (!row) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROFILE_STALE', '来源档案已变化，请重新预览');
+    return {
+      ...row,
+      quality_code_convention: JSON.parse(row.quality_code_json),
+      unit_convention: JSON.parse(row.unit_convention_json),
+    } as SourceProfileView;
+  }
+
+  private createAndPublishProfile(
+    input: ConfirmOperatorMappingsInput,
+    plan: AutomaticMappingPlan,
+    file: { fileName: string; processCode: string; adapterKind: 'csv' | 'excel' | 'json' | 'lims'; layout: 'wide' | 'long' | 'table'; headerRow: number; sheetName: string | null },
+    actor: SourceProfileActor,
+    prefix: string,
+  ): SourceProfileView {
+    const extension = path.extname(file.fileName).slice(1).toLowerCase();
+    if (!/^[a-z0-9]{1,12}$/.test(extension)) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_FILE_TYPE_UNSUPPORTED', '文件名后缀不受支持，无法安全复用映射');
+    }
+    const draft = this.sourceProfiles.saveDraft({
+      idempotency_key: `${prefix}.draft`,
+      profile: {
+        source_system_code: profileSourceCode(),
+        source_system_name: '操作员确认的文件来源',
+        plant_code: null,
+        unit_code: null,
+        process_code: input.process_code,
+        file_name_regex: `^.*\\.${extension}$`,
+        sheet_name: file.sheetName,
+        adapter_kind: file.adapterKind,
+        layout: file.layout,
+        header_row: file.headerRow,
+        unit_row: null,
+        header_fingerprint_sha256: plan.header_fingerprint_sha256,
+        default_timezone: input.default_timezone,
+        quality_code_convention: {},
+        unit_convention: {},
+        applicable_scope: '按工艺、文件类型、布局和表头指纹复用操作员确认映射',
+      },
+    }, actor);
+    return this.sourceProfiles.publish({
+      idempotency_key: `${prefix}.profile`,
+      profile_id: draft.profile_id,
+      version: draft.version,
+      expected_revision: draft.revision,
+    }, actor);
+  }
+
+  private readCurrentMappings(profile: SourceProfileView): StoredMapping[] {
+    if (profile.current_mapping_revision <= 0) return [];
+    const columns = new Set((this.database.prepare('PRAGMA table_info(source_profile_mappings)').all() as Array<{ name: string }>).map(row => row.name));
+    const hasPolicy = columns.has('authority_rank') && columns.has('substitution_order');
+    const rows = this.database.prepare(`SELECT raw_tag, raw_tag_normalized, field_code, scale_factor, offset_value,
+      source_unit, target_unit, legacy_mapping_id${hasPolicy ? ', authority_rank, substitution_order' : ''}
+      FROM source_profile_mappings
+      WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).all(
+      profile.profile_id, profile.version, profile.current_mapping_revision,
+    ) as Array<Omit<StoredMapping, 'authority_rank' | 'substitution_order'> & Partial<Pick<StoredMapping, 'authority_rank' | 'substitution_order'>>>;
+    return rows.map(row => ({ ...row, authority_rank: row.authority_rank ?? 1000, substitution_order: row.substitution_order ?? 0 }));
+  }
+}
+
+export function parseOperatorMappingConfirmation(raw: unknown): ConfirmOperatorMappingsInput {
+  const parsed = ConfirmOperatorMappingsSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_INPUT_INVALID', parsed.error.issues.map(issue => issue.message).join('；'));
+  }
+  return parsed.data;
+}

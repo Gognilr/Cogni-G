@@ -38,11 +38,13 @@ async function run({
         }
       });
 
-      await t('SC2-4 三处接入点确有调用 EvidenceDrawer.renderBadge', () => {
+      await t('SC2-4 三处接入点经字段徽标模块调用 EvidenceDrawer.renderBadge', () => {
         const tde = fs.readFileSync(path.join(R, 'src/renderer/pages/page-task-data-editor.js'), 'utf8');
+        const taskBadges = fs.readFileSync(path.join(R, 'src/renderer/pages/task-field-evidence-badges.js'), 'utf8');
         const dec = fs.readFileSync(path.join(R, 'src/renderer/pages/page-decision-center.js'), 'utf8');
         const econ = fs.readFileSync(path.join(R, 'src/renderer/pages/page-economics-center.js'), 'utf8');
-        assert(/EvidenceDrawer\.renderBadge/.test(tde), '任务数据编辑器应接入证据徽标');
+        assert(/TaskFieldEvidenceBadges\.render/.test(tde), '任务数据编辑器应接入字段证据徽标模块');
+        assert(/(?:EvidenceDrawer\.renderBadge|drawer\.renderBadge)/.test(taskBadges), '字段证据徽标模块应接入证据抽屉徽标');
         assert(/EvidenceDrawer\.renderBadge/.test(dec), '决策中心应接入证据徽标');
         assert(/EvidenceDrawer\.renderBadge/.test(econ), '经济推演页应接入证据徽标');
       });
@@ -119,4 +121,3 @@ async function run({
 }
 
 module.exports = { run };
-

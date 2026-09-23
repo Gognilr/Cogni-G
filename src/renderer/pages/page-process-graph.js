@@ -3053,28 +3053,58 @@ window.pgRunReadiness = async function () {
     NOT_APPLICABLE: t('不适用'),
   };
   var summary = data.summary || {};
+  var baseSummary = data.base_summary || {};
+  var advancedSummary = data.advanced_summary || {};
+  var readinessSummaryText = function (groupSummary) {
+    return [
+      t('检查项：') + Number(groupSummary.total || 0),
+      t('就绪') + ' ' + Number(groupSummary.ready || 0),
+      t('警告') + ' ' + Number(groupSummary.warning || 0),
+      t('阻断') + ' ' + Number(groupSummary.blocked || 0),
+      t('不适用') + ' ' + Number(groupSummary.not_applicable || 0),
+    ].map(escapeHtml).join(' · ');
+  };
+  var renderReadinessGroup = function (title, status, description, groupSummary) {
+    status = String(status || 'NOT_APPLICABLE');
+    return '<section style="padding:10px 12px;border:1px solid var(--color-border-base);border-radius:6px;background:var(--color-bg-surface)">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><strong style="color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(t(title)) + '</strong><span style="color:' + (colors[status] || colors.NOT_APPLICABLE) + ';font-weight:600">' + escapeHtml(labels[status] || status) + '</span></div>' +
+      '<div style="margin-top:4px;color:var(--color-text-regular,#A6B0C3)">' + escapeHtml(t(description)) + '</div>' +
+      '<div style="margin-top:5px;color:var(--color-text-muted,#5C6A7F);font-size:calc(11px * var(--font-scale))">' + readinessSummaryText(groupSummary) + '</div>' +
+    '</section>';
+  };
+  var renderReadinessChecks = function (groupChecks) {
+    return groupChecks.map(function (check) {
+      var status = String(check.status || 'NOT_APPLICABLE');
+      var evidence = check.evidence && typeof check.evidence === 'object' ? JSON.stringify(check.evidence) : '{}';
+      var remediation = check.remediation || {};
+      return '<section style="padding:9px 10px;margin-bottom:8px;border-left:3px solid ' + (colors[status] || colors.NOT_APPLICABLE) + ';background:var(--color-bg-surface);border-radius:4px">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><strong style="color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(t(String(check.label || check.key || ''))) + '</strong><span style="color:' + (colors[status] || colors.NOT_APPLICABLE) + ';font-weight:600">' + escapeHtml(labels[status] || status) + '</span></div>' +
+        '<div style="margin-top:4px;color:var(--color-text-regular,#A6B0C3)">' + escapeHtml(String(check.impact || '')) + '</div>' +
+        '<div style="margin-top:4px;color:var(--color-text-muted,#5C6A7F);font-size:calc(11px * var(--font-scale));word-break:break-word"><strong>' + t('证据') + '：</strong>' + escapeHtml(evidence) + '</div>' +
+        (remediation.action ? '<div style="margin-top:4px;color:var(--color-text-muted,#5C6A7F);font-size:calc(11px * var(--font-scale))"><strong>' + t('修复') + '：</strong>' + escapeHtml(String(remediation.action)) + ' · ' + escapeHtml(String(remediation.owner_role || '')) + (remediation.entrypoint ? ' · ' + escapeHtml(String(remediation.entrypoint)) : '') + '</div>' : '') +
+      '</section>';
+    }).join('');
+  };
+  var baseCheckKeys = { TOPOLOGY_SCOPE: true, EDGE_CLASSIFICATION: true, MEASUREMENT_BINDING: true, MEASUREMENT_QUALITY: true, EXTERNAL_GOVERNANCE: true };
+  var baseChecks = checks.filter(function (check) { return !!baseCheckKeys[check.key]; });
+  var advancedChecks = checks.filter(function (check) { return !baseCheckKeys[check.key]; });
   var html = '<div style="font-size:calc(13px * var(--font-scale));line-height:1.65">' +
     '<div style="padding:9px 12px;background:color-mix(in srgb,var(--color-status-info) 8%,transparent);border:1px solid color-mix(in srgb,var(--color-status-info) 25%,transparent);border-radius:6px;margin-bottom:12px;color:var(--color-text-regular,#A6B0C3)">' +
       '<div style="font-weight:600;color:var(--color-text-primary,#DDE3EC);margin-bottom:4px">' + t('逐项就绪度清单') + '</div>' +
       escapeHtml(t('当前工艺：')) + '<strong>' + escapeHtml(String(data.process_code || _pgCurrentProcessCode)) + '</strong> · ' +
-      escapeHtml(t('整体状态：')) + '<strong style="color:' + (colors[data.overall_status] || colors.NOT_APPLICABLE) + '">' + escapeHtml(labels[data.overall_status] || String(data.overall_status || '')) + '</strong><br>' +
-      '<span style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(t('统计仅表示各项状态数量，不构成物理总分；每项均需按证据和责任角色修复。')) + '</span>' +
+      '<span style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(t('基础就绪只看拓扑、边分类、测点、计量质量和外发治理；高级能力成熟度包括衡算、模型覆盖和版本历史，不改变基础就绪状态。')) + '</span>' +
     '</div>';
-  html += '<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px">' +
+  html += '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px">' +
+    renderReadinessGroup('基础就绪', data.base_readiness_status, '拓扑、边分类、测点、计量质量与外发治理', baseSummary) +
+    renderReadinessGroup('高级能力成熟度', data.advanced_maturity_status, '衡算、模型覆盖与版本历史', advancedSummary) +
+    '</div>' +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-bottom:5px">' + escapeHtml(t('全部检查项计数（包含高级能力）')) + '</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px">' +
     [['ready', t('就绪')], ['warning', t('警告')], ['blocked', t('阻断')], ['not_applicable', t('不适用')]].map(function (item) {
       return '<div style="padding:6px 8px;border:1px solid var(--color-border-base);border-radius:5px;color:var(--color-text-muted,#5C6A7F);font-size:calc(11px * var(--font-scale))">' + escapeHtml(item[1]) + '<strong style="display:block;font-size:calc(16px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + Number(summary[item[0]] || 0) + '</strong></div>';
     }).join('') + '</div>';
-  html += checks.map(function (check) {
-    var status = String(check.status || 'NOT_APPLICABLE');
-    var evidence = check.evidence && typeof check.evidence === 'object' ? JSON.stringify(check.evidence) : '{}';
-    var remediation = check.remediation || {};
-    return '<section style="padding:9px 10px;margin-bottom:8px;border-left:3px solid ' + (colors[status] || colors.NOT_APPLICABLE) + ';background:var(--color-bg-surface);border-radius:4px">' +
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><strong style="color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(t(String(check.label || check.key || ''))) + '</strong><span style="color:' + (colors[status] || colors.NOT_APPLICABLE) + ';font-weight:600">' + escapeHtml(labels[status] || status) + '</span></div>' +
-      '<div style="margin-top:4px;color:var(--color-text-regular,#A6B0C3)">' + escapeHtml(String(check.impact || '')) + '</div>' +
-      '<div style="margin-top:4px;color:var(--color-text-muted,#5C6A7F);font-size:calc(11px * var(--font-scale));word-break:break-word"><strong>' + t('证据') + '：</strong>' + escapeHtml(evidence) + '</div>' +
-      (remediation.action ? '<div style="margin-top:4px;color:var(--color-text-muted,#5C6A7F);font-size:calc(11px * var(--font-scale))"><strong>' + t('修复') + '：</strong>' + escapeHtml(String(remediation.action)) + ' · ' + escapeHtml(String(remediation.owner_role || '')) + (remediation.entrypoint ? ' · ' + escapeHtml(String(remediation.entrypoint)) : '') + '</div>' : '') +
-    '</section>';
-  }).join('');
+  html += '<h4 style="margin:0 0 8px;color:var(--color-text-primary,#DDE3EC)">' + t('基础就绪检查') + '</h4>' + renderReadinessChecks(baseChecks);
+  html += '<h4 style="margin:12px 0 8px;color:var(--color-text-primary,#DDE3EC)">' + t('高级能力成熟度检查') + '</h4>' + renderReadinessChecks(advancedChecks);
   html += '</div>';
   showModal(t('图谱工业就绪度体检'), html,
     '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>');

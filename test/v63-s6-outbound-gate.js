@@ -73,6 +73,8 @@ app.whenReady().then(async () => {
     const routingRepo = require(path.join(root, 'dist', 'repositories', 'routing-policy-repository')).routingPolicyRepository;
     const outboundRepo = require(path.join(root, 'dist', 'repositories', 'outbound-security-repository')).outboundSecurityRepository;
     const ml = require(path.join(root, 'dist', 'services', 'ml-bridge-service')).mlBridgeService;
+    const modelRegistry = require(path.join(root, 'dist', 'services', 'model-registry-service')).modelRegistryService;
+    const modelQualification = require(path.join(root, 'dist', 'services', 'model-qualification-service')).modelQualificationService;
     const rules = require(path.join(root, 'dist', 'services', 'rule-engine-service')).ruleEngineService;
     const pipeline = require(path.join(root, 'dist', 'services', 'desensitization-pipeline')).desensitizationPipeline;
     const adapter = require(path.join(root, 'dist', 'services', 'v2-protocol-adapter')).v2ProtocolAdapter;
@@ -111,6 +113,12 @@ app.whenReady().then(async () => {
     // ── ML/规则/响应打桩：完整跑到出站审批门，不在 HTTP 层之前提前失败 ─────────
     let networkCalls = 0;
     let recommendationWrites = 0;
+    replace(modelRegistry, 'list', processCode => processCode === 'S6_PROCESS'
+      ? [{ id: 6001, process_code: 'S6_PROCESS', status: 'active' }]
+      : []);
+    replace(modelQualification, 'latest', modelId => modelId === 6001
+      ? { id: 's6-qualified', model_registry_id: modelId, qualification_status: 'QUALIFIED', evidence_complete: true }
+      : null);
     replace(ml, 'predict', async () => ({
       prediction_json: JSON.stringify({ predictions: [], confidence_score: 0.9, ood_status: 'in_distribution' }),
       shap_json: '[]', anomaly_flags_json: null, model_version: 's6-test',
@@ -159,8 +167,36 @@ app.whenReady().then(async () => {
     require(path.join(root, 'dist', 'main', 'ipc', 'phase8')).registerPhase8Handlers(ctx);
     ipcMain.handle = originalHandle;
 
+    // C2: this legacy S6 regression is about the separate outbound-security approval state
+    // machine. Simulate the authenticated local operator approving the exact C2 request hash
+    // so the test can continue to exercise S6's pending/self-approval/reject/consume behavior.
+    // C2 has its own renderer and fingerprint regressions for the actual review UI.
+    const previewApproval = require(path.join(root, 'dist', 'main', 'outbound-preview-approval'));
+    let localPreviewApprovals = 0;
+    previewApproval.setOutboundPreviewWindowProvider(() => ({
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      show: () => {},
+      focus: () => {},
+      webContents: {
+        isDestroyed: () => false,
+        send: (channel, request) => {
+          if (channel !== 'model:outboundPreviewRequired') return;
+          localPreviewApprovals++;
+          assert.match(request.content_sha256, /^[a-f0-9]{64}$/i, 'C2 preview includes the serialized body fingerprint');
+          assert.match(request.request_sha256, /^semantic-sha256:v1:outbound\.request:[a-f0-9]{64}$/i, 'C2 preview includes the versioned full request fingerprint');
+          assert.ok(request.destination_url && request.call_stage, 'C2 preview identifies destination and call stage');
+          previewApproval.resolveOutboundPreviewApproval(
+            request.preview_id,
+            request.task_id,
+            request.can_send ? request.request_sha256 : null,
+          );
+        },
+      },
+    }));
+
     const fakeEvent = { sender: { id: 1 } };
-    const resetCounters = () => { networkCalls = 0; recommendationWrites = 0; };
+    const resetCounters = () => { networkCalls = 0; recommendationWrites = 0; localPreviewApprovals = 0; };
 
     // ═══════════════════════════════════════════════════════════════════════
     // 场景 1：require_outbound_approval=true 时，批准前必须阻塞，不得自动放行；
@@ -198,6 +234,7 @@ app.whenReady().then(async () => {
     const result1 = await callPromise1;
     assert.strictEqual(result1.success, true, result1.error_message);
     assert.strictEqual(networkCalls, 1, '批准后应且仅应发生一次外发');
+    assert.strictEqual(localPreviewApprovals, 1, 'S6 批准后还必须通过一次精确指纹绑定的 C2 本机预览');
     assert.strictEqual(recommendationWrites, 1);
     const rec1Final = outboundRepo.getApproval(rec1.approval_uuid);
     assert.strictEqual(rec1Final.status, 'sent');
@@ -227,6 +264,7 @@ app.whenReady().then(async () => {
     assert.strictEqual(result2.success, false);
     assert.strictEqual(result2.call_status, 'cancelled');
     assert.strictEqual(networkCalls, 0, 'S6_RED_SENT_AFTER_REJECTION：拒绝后仍然外发');
+    assert.strictEqual(localPreviewApprovals, 0, 'S6 外发审批被拒绝后不应进入 C2 发送预览');
     assert.strictEqual(recommendationWrites, 0);
     assert.strictEqual(outboundRepo.getApproval(rec2.approval_uuid).status, 'rejected');
 
@@ -242,6 +280,7 @@ app.whenReady().then(async () => {
     const result3 = await handlers.get('model:callExternalModel')(fakeEvent, taskId3, 'x', token3);
     assert.strictEqual(result3.success, true, result3.error_message);
     assert.strictEqual(networkCalls, 1);
+    assert.strictEqual(localPreviewApprovals, 1, '显式自动外发策略仍不能绕过 C2 本机预览确认');
     const rec3 = outboundRepo.listByTask(taskId3)[0];
     assert.strictEqual(rec3.status, 'sent');
     assert.strictEqual(rec3.operator_name, 'system:auto-policy', 'S6_RED_AUTO_APPROVAL_IMPERSONATES_HUMAN：自动放行不得冒充人工审批人');

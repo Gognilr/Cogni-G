@@ -114,10 +114,14 @@ async function run(input: Input): Promise<SafeXlsxSheet[]> {
     const raw = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
       header: 1,
       defval: null,
-      blankrows: false,
+      // 保留空行位置用于来源行号，随后仅输出非空行以兼容既有调用方。
+      blankrows: true,
       raw: true,
     });
-    const rows = raw.map(rawRow => {
+    const rows: CellValue[][] = [];
+    const rowNumbers: number[] = [];
+    const firstPhysicalRow = (hint.range?.s.r ?? 0) + 1;
+    raw.forEach((rawRow, index) => {
       const row = Array.isArray(rawRow) ? rawRow : [];
       if (row.length > input.limits.maxColumns) {
         throw new WorkerBudgetError('XLSX_COLUMN_BUDGET_EXCEEDED', `Excel 工作表列数超过 ${input.limits.maxColumns}`);
@@ -126,11 +130,16 @@ async function run(input: Input): Promise<SafeXlsxSheet[]> {
       if (budget.cells > input.limits.maxCells) {
         throw new WorkerBudgetError('XLSX_CELL_BUDGET_EXCEEDED', `Excel 单元格数量超过 ${input.limits.maxCells}`);
       }
-      return row.map(value => normalizeCell(value, input.limits, budget));
+      const normalized = row.map(value => normalizeCell(value, input.limits, budget));
+      if (normalized.some(value => value !== null && !(typeof value === 'string' && value.trim() === ''))) {
+        rows.push(normalized);
+        rowNumbers.push(firstPhysicalRow + index);
+      }
     });
     output.push({
       name,
       rows,
+      rowNumbers,
       totalRowsHint: hint.rows || rows.length,
       totalColumnsHint: hint.columns || Math.max(0, ...rows.map(row => row.length)),
       // V6.7 J19：截断只有一种含义——**声明范围超过了我们愿意读的行数**（`sheetRows` 真的切了）。

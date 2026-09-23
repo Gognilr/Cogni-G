@@ -325,9 +325,11 @@ export function scrubOutboundText(taskId: number, text: string): string {
    */
 export function scrubMessagesForOutbound(taskId: number, messages: Array<{ role: string; content: string }>, isLocalProvider: boolean): void {
     if (isLocalProvider) return;
+    const { projectOutboundIdentityText } = require('./outbound-identity-projection') as typeof import('./outbound-identity-projection');
     for (const m of messages) {
       if (m && typeof m.content === 'string' && m.content) {
-        m.content = scrubOutboundText(taskId, m.content);
+        // legacy structural scrubber is best-effort; C1 identity projection is fail-closed.
+        m.content = projectOutboundIdentityText(taskId, scrubOutboundText(taskId, m.content));
       }
     }
   }

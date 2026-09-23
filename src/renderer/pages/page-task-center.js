@@ -324,6 +324,7 @@ function _ctBuildCommonFieldsHtml(path, runtimeMode, defaults) {
   var type = defaults.type || 'target_achievement';
   var conf = defaults.conf || 'normal';
   var routing = defaults.routing || '';
+  var unavailableProductionBatch = runtimeMode === 'PRODUCTION' && Array.isArray(_ctConfirmedBatchesCache) && _ctConfirmedBatchesCache.length === 0;
   var pathSwitchHtml = runtimeMode === 'DEVELOPMENT'
     ? '<div class="form-group"><label class="form-label">' + t('创建方式') + '</label>' +
       '<select class="form-select" id="ctCreationPath" ' + gwAction.on('change', 'task.creationPathChange') + '>' +
@@ -332,7 +333,15 @@ function _ctBuildCommonFieldsHtml(path, runtimeMode, defaults) {
       '</select>' +
       '<div style="margin-top:4px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('研发任务未绑定生产批次，属于非生产证据，不能作为正式生产批次事实使用；生产批次路径的过程窗、字段和来源血缘由批次事实自动灌入。')) + '</div>' +
     '</div>'
-    : '';
+    : runtimeMode === 'PRODUCTION'
+      ? '<div class="form-group"><label class="form-label">' + t('创建方式') + '</label>' +
+        '<select class="form-select" id="ctCreationPath" ' + gwAction.on('change', 'task.creationPathChange') + '>' +
+          '<option value="file_source"' + (path === 'file_source' ? ' selected' : '') + '>' + t('从文件建任务') + '</option>' +
+          '<option value="production_batch"' + (path === 'production_batch' ? ' selected' : '') + (unavailableProductionBatch ? ' disabled' : '') + '>' + t('从生产批次创建') + '</option>' +
+        '</select>' +
+        '<div style="margin-top:4px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('文件来源任务需选择工艺；导入文件后会记录文件级血缘。已确认批次路径仍会自动装配批次上下文。')) + '</div>' +
+      '</div>'
+      : '';
   return pathSwitchHtml +
     '<div class="form-group"><label class="form-label">' + t('任务名称 ★') + '</label><input class="form-input" id="ctName" maxlength="200" placeholder="' + escapeHtml(t('简洁描述本次分析的主题，如：5月反应炉收率异常诊断')) + '"></div>' +
     '<div class="form-row">' +
@@ -440,6 +449,24 @@ async function _ctBuildResearchSectionHtml(defaultType) {
   return cycleSectionHtml + '<div id="ctTypeFields">' + _buildTaskTypeFields(defaultType) + '</div>';
 }
 
+// 正式模式文件来源路径：工艺必须从当前账号可见的注册工艺中选择，其他字段沿用普通任务表单。
+async function _ctBuildFileSourceSectionHtml(defaultType) {
+  var processes = [];
+  try {
+    var processRes = await window.api.graph.listProcesses();
+    if (processRes && processRes.ok && Array.isArray(processRes.data)) processes = processRes.data;
+  } catch (e) { /* 后端仍会校验工艺与授权；读取失败时保留空选择并阻止提交。 */ }
+  var processOptions = processes.map(function(process) {
+    var label = (process.process_name || process.process_code) + ' · ' + process.process_code;
+    return '<option value="' + escapeHtml(process.process_code) + '">' + escapeHtml(label) + '</option>';
+  }).join('');
+  var processHtml = '<div class="form-group"><label class="form-label">' + t('工艺 ★') + '</label>' +
+    '<select class="form-select" id="ctProcessCode"><option value="">' + escapeHtml(t('请选择工艺')) + '</option>' + processOptions + '</select>' +
+    (processes.length ? '' : '<div style="margin-top:4px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('当前账号没有可用工艺，请联系管理员配置工艺或访问范围。')) + '</div>') +
+    '</div>';
+  return processHtml + await _ctBuildResearchSectionHtml(defaultType);
+}
+
 window.showCreateTaskModal = async function(requestedPath) {
   // T2：这里的运行模式只决定表单分流；服务端 taskRepository 仍会按真实运行模式
   // fail-closed，不能把 renderer 的状态当作生产权限依据。
@@ -461,15 +488,18 @@ window.showCreateTaskModal = async function(requestedPath) {
   }
   _ctRuntimeMode = runtimeMode;
   _ctConfirmedBatchesCache = null; // 每次全新打开都重新取数，避免沿用上一次打开时的陈旧批次列表
-  var creationPath = runtimeMode === 'PRODUCTION' ? 'production_batch' : (requestedPath === 'production_batch' ? 'production_batch' : 'research');
+  var creationPath = runtimeMode === 'PRODUCTION'
+    ? (requestedPath === 'production_batch' ? 'production_batch' : 'file_source')
+    : (requestedPath === 'production_batch' ? 'production_batch' : 'research');
+  if (runtimeMode === 'PRODUCTION') _ctConfirmedBatchesCache = await _ctFetchConfirmedBatches();
   if (creationPath === 'production_batch') {
-    _ctConfirmedBatchesCache = await _ctFetchConfirmedBatches();
-    // PRODUCTION 不允许先给出一个必然失败的普通表单；必须先有已确认批次。
+    if (!_ctConfirmedBatchesCache) _ctConfirmedBatchesCache = await _ctFetchConfirmedBatches();
+    // 用户明确选择批次路径但当前没有可见批次时，给出可继续的文件来源入口。
     if (runtimeMode === 'PRODUCTION' && !_ctConfirmedBatchesCache.length) {
       var blockedBody = '<div class="empty-state"><div class="empty-state-title">' + escapeHtml(t('当前授权范围内暂无可用的已确认生产批次')) + '</div>' +
-        '<div class="empty-state-desc">' + escapeHtml(t('正式数据模式下新建任务必须绑定已确认生产批次。请先在导入流水线查看批次状态；若批次已由管理员确认仍不可见，请联系管理员核对工艺授权或任务分派。')) + '</div></div>';
+        '<div class="empty-state-desc">' + escapeHtml(t('你仍可先从文件创建任务并选择工艺；如需使用已确认批次，请联系管理员核对工艺授权或任务分派。')) + '</div></div>';
       var blockedFooter = '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
-        '<button class="btn btn-primary" ' + gwAction('task.goToImportPipeline') + '>' + t('前往导入流水线') + '</button>';
+        '<button class="btn btn-primary" ' + gwAction('task.createFileSourceTask') + '>' + t('从文件建任务') + '</button>';
       showModal(t('创建分析任务'), blockedBody, blockedFooter);
       return;
     }
@@ -480,7 +510,9 @@ window.showCreateTaskModal = async function(requestedPath) {
   var commonHtml = _ctBuildCommonFieldsHtml(creationPath, runtimeMode, defaults);
   var sectionHtml = creationPath === 'production_batch'
     ? await _ctBuildProductionSectionHtml()
-    : await _ctBuildResearchSectionHtml(defaults.type);
+    : creationPath === 'file_source'
+      ? await _ctBuildFileSourceSectionHtml(defaults.type)
+      : await _ctBuildResearchSectionHtml(defaults.type);
   var footer = '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-primary" ' + gwAction('task.createTask') + '>' + t('创建并进入录入') + '</button>';
   // modal-form-compact：创建任务表单字号比全局表单小一档（用户反馈窄弹窗里偏大）
@@ -495,14 +527,27 @@ window.showCreateTaskModal = async function(requestedPath) {
 window.switchCreateTaskPath = async function(path) {
   var section = document.getElementById('ctPathSection');
   if (!section) return; // 弹窗已不在，异常兜底
-  path = (path === 'production_batch') ? 'production_batch' : 'research';
+  var validProductionPath = path === 'production_batch' || path === 'file_source';
+  path = _ctRuntimeMode === 'PRODUCTION'
+    ? (validProductionPath ? path : 'file_source')
+    : (path === 'production_batch' ? 'production_batch' : 'research');
   var typeEl = document.getElementById('ctType');
   var currentType = typeEl ? typeEl.value : 'target_achievement';
   section.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + t('正在加载…') + '</p></div>';
   try {
-    var html = path === 'production_batch'
-      ? await _ctBuildProductionSectionHtml()
-      : await _ctBuildResearchSectionHtml(currentType);
+    var html;
+    if (path === 'production_batch') {
+      var batches = _ctConfirmedBatchesCache || (_ctConfirmedBatchesCache = await _ctFetchConfirmedBatches());
+      html = _ctRuntimeMode === 'PRODUCTION' && !batches.length
+        ? '<div class="empty-state"><div class="empty-state-title">' + escapeHtml(t('当前授权范围内暂无可用的已确认生产批次')) + '</div>' +
+          '<div class="empty-state-desc">' + escapeHtml(t('你仍可先从文件创建任务并选择工艺；如需使用已确认批次，请联系管理员核对工艺授权或任务分派。')) + '</div>' +
+          '<button class="btn btn-primary" ' + gwAction('task.createFileSourceTask') + '>' + t('从文件建任务') + '</button></div>'
+        : await _ctBuildProductionSectionHtml();
+    } else if (path === 'file_source') {
+      html = await _ctBuildFileSourceSectionHtml(currentType);
+    } else {
+      html = await _ctBuildResearchSectionHtml(currentType);
+    }
     // 异步取数期间用户可能已再次切换或关闭弹窗；重新取一次容器与当前选项，只在仍处于本次目标路径时落地。
     var sectionNow = document.getElementById('ctPathSection');
     var pathSelectNow = document.getElementById('ctCreationPath');
@@ -532,8 +577,9 @@ window.createTask = async function() {
   var nameEl = document.getElementById('ctName');
   var name = nameEl ? nameEl.value.trim() : '';
   var creationPathEl = document.getElementById('ctCreationPath');
+  var creationPath = creationPathEl ? creationPathEl.value : (_ctRuntimeMode === 'PRODUCTION' ? 'file_source' : 'research');
   var productionBatchEl = document.getElementById('ctProductionBatch');
-  var isProductionBatchTask = !!productionBatchEl || (creationPathEl && creationPathEl.value === 'production_batch');
+  var isProductionBatchTask = !!productionBatchEl || creationPath === 'production_batch';
   var targetEl = document.getElementById('ctTarget');
   var target = targetEl ? targetEl.value.trim() : '';
   // U4：任务类型/保密级别/运行模式此前只在研发路径读取——生产批次路径的这三项服务端
@@ -542,6 +588,8 @@ window.createTask = async function() {
   var commonTypeEl = document.getElementById('ctType');
   var commonConfEl = document.getElementById('ctConf');
   var commonRoutingEl = document.getElementById('ctRouting');
+  var processCodeEl = document.getElementById('ctProcessCode');
+  var processCode = processCodeEl ? processCodeEl.value.trim() : '';
   var commonType = commonTypeEl ? commonTypeEl.value : '';
   var commonConf = commonConfEl ? commonConfEl.value : '';
   var commonForcedRoutingPolicy = (commonRoutingEl && commonRoutingEl.value) ? commonRoutingEl.value : null;
@@ -604,6 +652,10 @@ window.createTask = async function() {
     showToast(t('请填写目标/描述'), 'error');
     return;
   }
+  if (creationPath === 'file_source' && !processCode) {
+    showToast(t('请选择工艺'), 'error');
+    return;
+  }
   if (target.length > 1000) {
     showToast(t('目标摘要不超过 1000 个字符（当前 {n}）', { n: target.length }), 'error');
     return;
@@ -622,6 +674,7 @@ window.createTask = async function() {
       target_summary: target,
       constraint_summary: constraint || null,
       task_source: 'manual_create',
+      process_code: creationPath === 'file_source' ? processCode : undefined,
       forced_routing_policy: forcedRoutingPolicy,
       cycle_id: cycleId,
       cycle_phase_hours: cyclePhaseHours
@@ -646,21 +699,24 @@ window.viewTaskDetail = async function(taskId) {
   try { if (window.api.task.setUnread) window.api.task.setUnread(taskId, false); } catch (e) { /* 忽略 */ }
   try {
     await ensureFieldMeta();
-    // B-Perf：并行发起任务详情 / ML 结果 / k-匿名性三个独立请求，消除串行等待
+    // B-Perf：并行发起任务详情 / ML 结果 / k-匿名性 / 决策审计四个独立请求，消除串行等待
     var _parallel = await Promise.all([
       window.api.task.getDetail(taskId),
       (window.api.ml && window.api.ml.getPrediction ? window.api.ml.getPrediction(taskId).catch(function(){return null;}) : Promise.resolve(null)),
       (window.api.audit && window.api.audit.computeKAnonymity ? window.api.audit.computeKAnonymity(taskId).catch(function(){return null;}) : Promise.resolve(null)),
+      (window.api.audit && window.api.audit.listAuditLogsByTask ? window.api.audit.listAuditLogsByTask(taskId).catch(function(){return [];}) : Promise.resolve([])),
     ]);
     var detail = _parallel[0];
     var _prefetchedMl = _parallel[1];
     var _prefetchedKa = _parallel[2];
+    var _decisionAuditLogs = Array.isArray(_parallel[3]) ? _parallel[3] : [];
     var t = detail.task;
     var body = '<div class="detail-grid">' +
       '<div class="detail-item"><div class="label">' + window.t('任务编码') + '</div><div class="value">' + escapeHtml(t.task_code) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('任务名称') + '</div><div class="value">' + escapeHtml(t.task_name) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('任务类型') + '</div><div class="value">' + escapeHtml(window.t(taskTypeLabels[t.task_type] || t.task_type)) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('任务状态') + '</div><div class="value"><span class="gw-tag ' + (taskStatusTags[t.task_status] || 'tag-draft') + '"><span class="dot"></span>' + escapeHtml(window.t(taskStatusLabels[t.task_status] || t.task_status)) + '</span></div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('证据依据') + '</div><div class="value">' + escapeHtml(window.t(t.evidence_status === 'batch_confirmed' ? '批次已确认' : (t.evidence_status === 'file_source' ? '文件来源' : '未标记'))) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('保密级别') + '</div><div class="value">' + escapeHtml(t.confidentiality_level === 'core' ? window.t('核心') : (t.confidentiality_level === 'sensitive' ? window.t('敏感') : window.t('普通'))) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('运行模式') + '</div><div class="value">' + (function(){
         var fp = t.forced_routing_policy;
@@ -671,7 +727,13 @@ window.viewTaskDetail = async function(taskId) {
       '<div class="detail-item"><div class="label">' + window.t('创建人') + '</div><div class="value">' + escapeHtml(t.creator_name) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('创建时间') + '</div><div class="value">' + formatDate(t.created_at) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('更新时间') + '</div><div class="value">' + formatDate(t.updated_at) + '</div></div>' +
-    '</div>';
+      '</div>';
+    if (window.ThreeTierDisclosure && typeof window.ThreeTierDisclosure.renderMlNotUsedDisclosure === 'function') {
+      var _mlNotUsedDisclosure = window.ThreeTierDisclosure.renderMlNotUsedDisclosure(_decisionAuditLogs);
+      if (_mlNotUsedDisclosure) {
+        body += '<div class="five-part-section" style="margin-top:12px"><h4>' + window.t('本次模型参考') + '</h4>' + _mlNotUsedDisclosure + '</div>';
+      }
+    }
     if (t.target_summary) {
       body += '<div class="five-part-section" style="margin-top:16px"><h4>' + window.t('目标摘要') + '</h4><p style="font-size:calc(12px * var(--font-scale));color:var(--text-primary)">' + escapeHtml(t.target_summary) + '</p></div>';
     }
@@ -1242,10 +1304,9 @@ window.callModel = async function(taskId, providerIds) {
 };
 
 // 直接重新调用（不重置数据），供失败后"重试"按钮使用。
-// 修复：原实现「设权限 + 立刻 callModel」跳过了选模型弹窗——用户既选不了模型、也看不到
-// 模型可用性，更无法感知期间换过模型。改为复用 confirmOutboundAndSend：它跳过脱敏预览
-// （数据保持不变），但会实时重新拉取 provider 列表、弹出「选择外发方式」弹窗，并在其中
-// 落 outbound_permission=true（补外发授权，绕过云端门禁）→ 由用户勾选模型后再发。
+// 先复用 confirmOutboundAndSend 重新选外发方式和模型；每个真实云端 HTTP 请求仍须经过
+// 主进程完整外发预览。完全相同的正文、目标、请求头和策略指纹会明确标成与上次一致，
+// 但确认弹窗里的明细默认收起，可由操作者点开复核；任何指纹变化都会进入新的完整预览。
 window.retryCallModelDirect = async function(taskId) {
   await confirmOutboundAndSend(taskId);
 };
@@ -1843,8 +1904,17 @@ window.openReviewModal = async function(taskId) {
   try {
     var summary = await window.api.loop.generateDeviationSummary(taskId);
     var drafts = await window.api.loop.generateExperienceDrafts(taskId);
+    var _reviewAuditLogs = (window.api.audit && window.api.audit.listAuditLogsByTask)
+      ? await window.api.audit.listAuditLogsByTask(taskId).catch(function() { return []; })
+      : [];
 
     var html = '';
+    if (window.ThreeTierDisclosure && typeof window.ThreeTierDisclosure.renderMlNotUsedDisclosure === 'function') {
+      var _reviewMlNotUsedDisclosure = window.ThreeTierDisclosure.renderMlNotUsedDisclosure(_reviewAuditLogs);
+      if (_reviewMlNotUsedDisclosure) {
+        html += '<div class="five-part-section" style="margin-bottom:16px"><h4>' + t('本次模型参考') + '</h4>' + _reviewMlNotUsedDisclosure + '</div>';
+      }
+    }
     // 偏差摘要
     if (summary) {
       var resultColor = summary.rejected_count === summary.total_recommendations ? 'var(--danger)' :
@@ -2515,7 +2585,7 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
           '<div class="meta-row">' + t('操作对象：') + escapeHtml(_ctReportActionTarget(r)) + (r.action_direction ? '（' + escapeHtml(actionDirectionLabel(r.action_direction)) + '）' : '') + (rangeStr ? t('，建议范围：') + escapeHtml(rangeStr) : '') + '</div>' +
           (r.model_reasoning_summary ? '<div class="meta-row">' + t('推理依据：') + escapeHtml(r.model_reasoning_summary) + '</div>' : '') +
           (r.expert_feedback_note ? '<div class="meta-row">' + t('专家备注：') + escapeHtml(r.expert_feedback_note) + '</div>' : '') +
-          (r.final_execution_value != null ? '<div class="meta-row">' + t('执行值：') + escapeHtml(String(r.final_execution_value)) + (r.unit ? ' ' + escapeHtml(r.unit) : '') + '</div>' : '') +
+          (r.final_execution_value != null ? '<div class="meta-row">' + t('批准值：') + escapeHtml(String(r.final_execution_value)) + (r.unit ? ' ' + escapeHtml(r.unit) : '') + '</div>' : '') +
         '</div>';
     });
   } else {
@@ -2721,6 +2791,7 @@ gwRegisterActions({
   'task.creationPathChange': function (el) { switchCreateTaskPath(el && el.value); },
   'task.productionBatchChange': function (el) { updateProductionBatchAssignees(el); },
   'task.retryCreateModal': function () { showCreateTaskModal(); },
+  'task.createFileSourceTask': function () { closeModal(); showCreateTaskModal('file_source'); },
   'task.createTask': function () { createTask(); },
   'task.goToImportPipeline': function () { closeModal(); switchPage('page-data-gateway'); },
 
@@ -2792,3 +2863,169 @@ gwRegisterActions({
   // 通用
   'task.closeModal': function () { closeModal(); },
 });
+
+// V6.8 C2：每个云端 HTTP 请求在发送前展示最终序列化正文，并绑定主进程计算的指纹。
+(function registerOutboundPreviewApproval() {
+  if (window.__outboundPreviewApprovalRegistered || !window.api || !window.api.onOutboundPreviewRequired) return;
+  window.__outboundPreviewApprovalRegistered = true;
+  var queue = [];
+  var active = false;
+
+  function stageLabel(stage) {
+    if (stage === 'two_stage_diagnosis') return t('两段式诊断');
+    if (stage === 'two_stage_solution') return t('两段式开方');
+    if (stage === 'final_solution') return t('最终分析');
+    var tool = /^tool_round_(\d+)$/.exec(String(stage || ''));
+    if (tool) return t('工具轮 {n}', { n: tool[1] });
+    var correction = /^graph_correction_retry_(\d+)$/.exec(String(stage || ''));
+    if (correction) return t('图谱纠正重试 {n}', { n: correction[1] });
+    return t('外发阶段：{stage}', { stage: String(stage || '—') });
+  }
+
+  function strategyLabel(strategy) {
+    var labels = {
+      FIELD_ALIAS: t('字段代号映射'), C1_TASK_SCOPED_HMAC_FIELD_ALIAS: t('任务级字段代号'),
+      C1_TASK_SCOPED_HMAC_IDENTITY_ALIAS: t('任务级身份代号'), P0_BLOCK: t('屏蔽'),
+      P1_DEVIATION: t('统计扰动'), P2_AFFINE: t('仿射变换'), P3_PASS: t('原值直传'),
+      DIMENSIONLESS: t('无量纲化'), BUCKINGHAM_PI: t('无量纲化'),
+      FPE_PSEUDONYM: t('可逆伪名'), HMAC_PSEUDONYM: t('不可逆伪名'),
+    };
+    return (labels[strategy] || String(strategy || '—')) + ' [' + String(strategy || '—') + ']';
+  }
+
+  function tableRows(rows, columns, emptyText) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return '<tr><td colspan="' + columns.length + '" style="color:var(--text-muted)">' + escapeHtml(emptyText) + '</td></tr>';
+    }
+    return rows.map(function(row) {
+      return '<tr>' + columns.map(function(column) {
+        var value = row[column.key];
+        if (column.key === 'policy') value = strategyLabel(value);
+        return '<td style="vertical-align:top;overflow-wrap:anywhere">' + escapeHtml(value == null || value === '' ? '—' : String(value)) + '</td>';
+      }).join('') + '</tr>';
+    }).join('');
+  }
+
+  function render(request) {
+    var requestId = String(request.preview_id || '');
+    var taskId = Number(request.task_id);
+    if (!requestId || !Number.isInteger(taskId) || typeof request.request_sha256 !== 'string'
+      || typeof request.content_sha256 !== 'string' || typeof request.outbound_body !== 'string') {
+      active = false;
+      if (requestId) window.api.model.resolveOutboundPreview(requestId, null).catch(function() {});
+      showToast(t('完整外发预览数据无效，已阻断发送'), 'error');
+      setTimeout(next, 0);
+      return;
+    }
+
+    var identityMappings = Array.isArray(request.identity_mappings) ? request.identity_mappings : [];
+    var fieldMappings = Array.isArray(request.field_mappings) ? request.field_mappings : [];
+    var headerSummary = Array.isArray(request.header_summary) ? request.header_summary : [];
+    var coverageIssues = Array.isArray(request.coverage_issues) ? request.coverage_issues : [];
+    var coverageHtml = coverageIssues.length
+      ? '<div role="alert" style="padding:10px 12px;margin-bottom:10px;border:1px solid var(--danger,#E24B4A);border-radius:8px;background:rgba(226,75,74,.08);color:var(--text-primary)">' +
+          '<b>' + t('策略未覆盖，已阻断发送') + '</b><ul style="margin:6px 0 0;padding-left:22px">' +
+          coverageIssues.map(function(issue) {
+            return '<li>' + escapeHtml((issue.field_name || issue.field_code || '') + ' [' + (issue.field_code || '') + ']：' + (issue.reason || '策略覆盖待补齐')) +
+              '<br><b>' + t('处理岗位：{role}', { role: escapeHtml(issue.required_role || t('系统管理员（维护字段分级与脱敏策略）')) }) + '</b></li>';
+          }).join('') + '</ul><div style="margin-top:6px">' + t('完成分级和策略配置后，请重新发起分析。') + '</div></div>'
+      : '';
+    var previewDetailsOpen = request.previously_confirmed ? '' : ' open';
+    var body = '<div style="font-size:calc(12px * var(--font-scale));line-height:1.65;color:var(--text-secondary)">' +
+      '<div style="padding:10px 12px;margin-bottom:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-secondary)">' +
+        (request.previously_confirmed
+          ? '<b style="color:var(--success,#198754)">' + t('与上次确认的预览一致') + '</b>'
+          : '<b style="color:var(--warning,#b7791f)">' + t('请核对本次即将发送的完整请求') + '</b>') +
+        '<div>' + t('任务 #{id} · {stage}', { id: taskId, stage: stageLabel(request.call_stage) }) + '</div>' +
+        '<div style="overflow-wrap:anywhere">' + t('发送目标：{url}', { url: escapeHtml(String(request.destination_url || '—')) }) + '</div>' +
+        '<div>' + t('请求编号：{id}', { id: escapeHtml(String(request.request_id || '—')) }) + '</div>' +
+        '<div style="font-family:var(--font-mono);overflow-wrap:anywhere">' + t('正文 SHA-256：{hash}', { hash: escapeHtml(String(request.content_sha256)) }) + '</div>' +
+        '<div style="font-family:var(--font-mono);overflow-wrap:anywhere">' + t('请求 SHA-256：{hash}', { hash: escapeHtml(String(request.request_sha256)) }) + '</div>' +
+        '<div style="font-family:var(--font-mono);overflow-wrap:anywhere">' + t('策略版本指纹：{hash}', { hash: escapeHtml(String(request.policy_version || '—')) }) + '</div>' +
+        '<p style="margin:6px 0 0">' + t('本地原文和映射只在本机窗口展示；确认后，主进程仅发送上述请求并在发送前复核指纹。') + '</p>' +
+      '</div>' +
+      coverageHtml +
+      '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('完整出境请求体') + '</summary>' +
+        '<pre style="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--bg-tertiary);border-radius:6px;color:var(--text-primary)">' + escapeHtml(request.outbound_body) + '</pre></details>' +
+      '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('发送头（凭据值已隐藏）') + '</summary>' +
+        '<table class="data-table"><thead><tr><th>' + t('名称') + '</th><th>' + t('发送值') + '</th></tr></thead><tbody>' +
+        (headerSummary.length ? headerSummary.map(function(row) {
+          return '<tr><td>' + escapeHtml(row.name == null || row.name === '' ? '—' : String(row.name)) + '</td>' +
+            '<td>' + escapeHtml(row.value == null || row.value === '' ? '—' : String(row.value)) + '</td></tr>';
+        }).join('') : '') +
+        '</tbody></table>' + (!headerSummary.length ? '<div style="color:var(--text-muted)">' + escapeHtml(t('无额外请求头')) + '</div>' : '') + '</details>' +
+      '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('标识映射：本地原文 → 出境代号 → 策略（{n} 项）', { n: identityMappings.length }) + '</summary>' +
+        '<div style="max-height:32vh;overflow:auto"><table class="data-table"><thead><tr><th>' + t('类别') + '</th><th>' + t('本地原文') + '</th><th>' + t('出境形态') + '</th><th>' + t('依据策略') + '</th></tr></thead><tbody>' +
+        (identityMappings.length ? identityMappings.map(function(row) {
+          return '<tr><td>' + escapeHtml(row.label == null || row.label === '' ? '—' : String(row.label)) + '</td>' +
+            '<td>' + escapeHtml(row.local_value == null || row.local_value === '' ? '—' : String(row.local_value)) + '</td>' +
+            '<td>' + escapeHtml(row.outbound_value == null || row.outbound_value === '' ? '—' : String(row.outbound_value)) + '</td>' +
+            '<td>' + escapeHtml(strategyLabel(row.policy)) + '</td></tr>';
+        }).join('') : '') +
+        '</tbody></table>' + (!identityMappings.length ? '<div style="color:var(--text-muted)">' + escapeHtml(t('本次请求没有身份标识映射')) + '</div>' : '') + '</div></details>' +
+      '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('字段映射：本地值 → 出境值 → 策略（{n} 项）', { n: fieldMappings.length }) + '</summary>' +
+        '<div style="max-height:32vh;overflow:auto"><table class="data-table"><thead><tr><th>' + t('类别 / 字段') + '</th><th>' + t('本地原文和值') + '</th><th>' + t('出境形态') + '</th><th>' + t('依据策略') + '</th></tr></thead><tbody>' +
+        (fieldMappings.length ? fieldMappings.map(function(row) {
+          return '<tr><td>' + escapeHtml((row.category || '') + ' / ' + (row.field_name || row.field_code || '—')) + '</td>' +
+            '<td>' + escapeHtml((row.field_code || '') + ' · ' + (row.local_value == null ? '—' : String(row.local_value))) + '</td>' +
+            '<td>' + escapeHtml((row.field_code || '') + ' · ' + String(row.outbound_value == null ? '—' : row.outbound_value)) + '</td>' +
+            '<td>' + escapeHtml(strategyLabel(row.policy)) + '</td></tr>';
+        }).join('') : '') +
+        '</tbody></table>' + (!fieldMappings.length ? '<div style="color:var(--text-muted)">' + escapeHtml(t('本次请求没有数值字段映射')) + '</div>' : '') + '</div></details>' +
+      '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('本地完整任务上下文（仅本机）') + '</summary>' +
+        '<pre style="max-height:34vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--bg-tertiary);border-radius:6px;color:var(--text-primary)">' + escapeHtml(String(request.local_context_json || '')) + '</pre></details>' +
+      '</div>';
+    var footer = '<button type="button" class="btn btn-outline" data-outbound-preview-cancel>' + t('取消并阻断本次发送') + '</button>' +
+      '<button type="button" class="btn btn-primary" data-outbound-preview-approve' + (coverageIssues.length ? ' disabled' : '') + '>' +
+        (coverageIssues.length ? t('发送已阻断，请先处理未覆盖项') : t('确认并发送此完整请求')) + '</button>';
+    showModal(icon('shield-check', { size: 16 }) + ' ' + t('完整外发预览'), body, footer, true);
+    var dialog = document.getElementById('globalModal');
+    if (!dialog) {
+      active = false;
+      window.api.model.resolveOutboundPreview(requestId, null).catch(function() {});
+      setTimeout(next, 0);
+      return;
+    }
+    var buttons = dialog.querySelectorAll('[data-outbound-preview-approve], [data-outbound-preview-cancel]');
+    var settled = false;
+    function resolvePreview(approvedHash) {
+      if (settled) return;
+      settled = true;
+      buttons.forEach(function(button) { button.disabled = true; });
+      window.api.model.resolveOutboundPreview(requestId, approvedHash).then(function(result) {
+        if (!result || !result.ok || !result.data) {
+          active = false;
+          closeModal();
+          showToast(t('预览审批已失效，请重新发起分析'), 'error');
+          setTimeout(next, 0);
+          return;
+        }
+        active = false;
+        closeModal();
+        setTimeout(next, 0);
+      }).catch(function(error) {
+        settled = false;
+        buttons.forEach(function(button) { button.disabled = false; });
+        showToast(t('提交预览确认失败：{error}', { error: gwApiErr(error, t('未知错误')) }), 'error');
+      });
+    }
+    var approve = dialog.querySelector('[data-outbound-preview-approve]');
+    var cancel = dialog.querySelector('[data-outbound-preview-cancel]');
+    if (approve) approve.addEventListener('click', function() { resolvePreview(String(request.request_sha256)); });
+    if (cancel) cancel.addEventListener('click', function() { resolvePreview(null); });
+    dialog.addEventListener('close', function() {
+      if (!settled) resolvePreview(null);
+    }, { once: true });
+  }
+
+  function next() {
+    if (active || queue.length === 0) return;
+    active = true;
+    render(queue.shift());
+  }
+
+  window.api.onOutboundPreviewRequired(function(request) {
+    queue.push(request || {});
+    next();
+  });
+})();

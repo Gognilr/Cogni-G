@@ -70,6 +70,13 @@ function createDb() {
     'corroborated', 'WITHIN', 'ACTUAL_COMPLETE', JSON.stringify({ dims: { mv: 'MV_ACTIONABLE', physicsCheckPassed: true } }), 'VALID',
   );
   db.prepare('INSERT INTO decision_run_manifests(id,task_id,evidence_snapshot_id) VALUES (?,?,?)').run(7201, 6201, 'o2-snapshot');
+  db.prepare(`INSERT INTO production_evidence_snapshots
+    (id,task_id,process_code,evidence_status,data_grade,model_status,ood_status,rule_status,safety_status,economic_status,evidence_json,snapshot_status)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    'o2-no-model-snapshot', 6201, 'O2-PROCESS', 'CONDITIONAL', 'A', 'NOT_USED', null,
+    'corroborated', 'WITHIN', 'ACTUAL_COMPLETE', JSON.stringify({ dims: { mv: 'MV_ACTIONABLE', physicsCheckPassed: true } }), 'VALID',
+  );
+  db.prepare('INSERT INTO decision_run_manifests(id,task_id,evidence_snapshot_id) VALUES (?,?,?)').run(7202, 6201, 'o2-no-model-snapshot');
   return db;
 }
 
@@ -184,6 +191,18 @@ app.whenReady().then(() => {
     assert.throws(() => db.prepare('UPDATE decision_candidate_admissions SET status=\'REJECTED\'').run(), /O2_CANDIDATE_ADMISSION_IMMUTABLE/);
     assert.throws(() => db.prepare('DELETE FROM decision_candidate_admissions').run(), /O2_CANDIDATE_ADMISSION_IMMUTABLE/);
     ok('TC62-ADMISSION-008 准入正文、状态和删除面由 DB 触发器封死');
+
+    const noModelEnvelope = { ...makeEnvelope(set, 'o2-no-model-candidate'), snapshot_id: 'o2-no-model-snapshot' };
+    const noModel = candidateAdmissionService.admitBatch({
+      manifest_id: 7202,
+      actor: { user_id: 62, name: 'O2 Operator' },
+      candidates: [makeInput(set, noModelEnvelope)],
+    }, db);
+    assert.strictEqual(noModel.feasible, true, '无历史模型参考仍可把附条件候选送入专家决策');
+    assert.strictEqual(noModel.conditional_count, 1);
+    assert.strictEqual(noModel.decisions[0].status, 'CONDITIONAL');
+    assert(noModel.decisions[0].condition_codes.includes('MODEL_NOT_USED'));
+    ok('TC62-ADMISSION-009 无历史模型参考不拒绝候选，附条件结果仍进入专家决策');
   } finally {
     db.close();
   }

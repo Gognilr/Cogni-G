@@ -27,6 +27,20 @@ export const GRAPH_READINESS_CHECK_KEYS = [
 ] as const;
 export type GraphReadinessCheckKey = typeof GRAPH_READINESS_CHECK_KEYS[number];
 
+export const GRAPH_READINESS_BASE_CHECK_KEYS = [
+  'TOPOLOGY_SCOPE',
+  'EDGE_CLASSIFICATION',
+  'MEASUREMENT_BINDING',
+  'MEASUREMENT_QUALITY',
+  'EXTERNAL_GOVERNANCE',
+] as const satisfies readonly GraphReadinessCheckKey[];
+
+export const GRAPH_READINESS_ADVANCED_MATURITY_CHECK_KEYS = [
+  'BALANCE_AND_CONSTRAINTS',
+  'MODEL_COVERAGE',
+  'REVISION_HISTORY',
+] as const satisfies readonly GraphReadinessCheckKey[];
+
 export interface GraphReadinessRemediation {
   action: string;
   owner_role: string;
@@ -54,7 +68,15 @@ export interface GraphReadinessReport {
   contract: typeof GRAPH_READINESS_CONTRACT;
   process_code: string;
   generated_at: string;
+  /** 基础就绪只由拓扑、边分类、测点、计量质量和外发治理检查决定。 */
+  base_readiness_status: GraphReadinessStatus;
+  base_summary: GraphReadinessSummary;
+  /** 高级成熟度聚合衡算、模型覆盖和版本历史，不改变基础就绪状态。 */
+  advanced_maturity_status: GraphReadinessStatus;
+  advanced_summary: GraphReadinessSummary;
+  /** 兼容字段：所有检查项中的最弱状态；界面不得将其作为基础就绪门槛。 */
   overall_status: GraphReadinessStatus;
+  /** 兼容字段：全部检查项的状态计数。 */
   summary: GraphReadinessSummary;
   checks: GraphReadinessCheck[];
   /** 对稳定内容（不含 generated_at）计算，便于 UI/审计复核同一事实集。 */

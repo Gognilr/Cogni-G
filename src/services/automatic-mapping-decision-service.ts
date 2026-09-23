@@ -74,6 +74,7 @@ interface SourceProfileRow {
   header_row: number;
   header_fingerprint_sha256: string | null;
   current_mapping_revision: number;
+  default_timezone?: string | null;
 }
 
 interface MappingRow {
@@ -254,7 +255,7 @@ export class AutomaticMappingDecisionService {
     if (!database) throw new AutomaticMappingError('AUTOMAP_SCHEMA_NOT_READY', '未提供数据库连接');
   }
 
-  buildPlan(raw: unknown): AutomaticMappingPlan {
+  buildPlan(raw: unknown, options: { operatorConfirmation?: boolean } = {}): AutomaticMappingPlan {
     this.assertSchema();
     const parsed = AutomaticMappingPreviewSchema.safeParse(raw);
     if (!parsed.success) {
@@ -263,7 +264,8 @@ export class AutomaticMappingDecisionService {
     const input = parsed.data;
     const headers = input.headers;
     const headerFingerprint = computeAutomaticMappingHeaderFingerprint(headers);
-    const profileMatch = this.matchSourceProfile(input, headerFingerprint);
+    const operatorConfirmation = options.operatorConfirmation === true;
+    const profileMatch = this.matchSourceProfile(input, headerFingerprint, operatorConfirmation);
     const fields = this.readFields();
     const fieldCandidateIndex = this.buildFieldCandidateIndex(fields);
     const graphNodesByField = this.readGraphNodes();
@@ -288,6 +290,7 @@ export class AutomaticMappingDecisionService {
       fields,
       fieldCandidateIndex,
       graphNodesByField,
+      operatorConfirmation,
     }));
 
     const autoApply = decisions.filter(decision => decision.disposition === 'AUTO_APPLY').length;
@@ -334,20 +337,25 @@ export class AutomaticMappingDecisionService {
       source_system_name: row.source_system_name,
       current_mapping_revision: row.current_mapping_revision,
       header_fingerprint_sha256: row.header_fingerprint_sha256,
+      ...(row.default_timezone ? { default_timezone: row.default_timezone } : {}),
     };
   }
 
   private matchSourceProfile(
     input: AutomaticMappingPreview,
     headerFingerprint: string,
+    operatorConfirmation: boolean,
   ): {
     selected: SourceProfileRow | null;
     candidates: SourceProfileRow[];
     reason: 'MATCHED' | 'NO_MATCH' | 'AMBIGUOUS' | 'FINGERPRINT_REQUIRED';
   } {
+    const hasTimezone = (this.database.prepare('PRAGMA table_info(source_profiles)').all() as Array<{ name: string }>)
+      .some(column => column.name === 'default_timezone');
     const rows = this.database.prepare(`SELECT profile_id, version, process_code, source_system_code,
       source_system_name, plant_code, unit_code, file_name_regex, sheet_name, adapter_kind, layout,
-      header_row, header_fingerprint_sha256, current_mapping_revision
+      header_row, header_fingerprint_sha256, current_mapping_revision,
+      ${hasTimezone ? 'default_timezone' : 'NULL AS default_timezone'}
       FROM source_profiles
       WHERE status='approved' AND process_code=? AND adapter_kind=? AND layout=?
       ORDER BY profile_id, version DESC`).all(
@@ -379,6 +387,14 @@ export class AutomaticMappingDecisionService {
     }
     if (strongMatches.length > 1) {
       return { selected: null, candidates: strongMatches, reason: 'AMBIGUOUS' };
+    }
+    if (operatorConfirmation && metadataMatches.length === 1) {
+      // A changed fingerprint may add or remove columns. Reuse the unique source scope so exact
+      // known headers remain automatic; only new headers return as confirmation candidates.
+      return { selected: metadataMatches[0], candidates: metadataMatches, reason: 'MATCHED' };
+    }
+    if (operatorConfirmation && metadataMatches.length > 1) {
+      return { selected: null, candidates: metadataMatches, reason: 'AMBIGUOUS' };
     }
     return { selected: null, candidates: metadataMatches, reason: 'FINGERPRINT_REQUIRED' };
   }
@@ -491,6 +507,7 @@ export class AutomaticMappingDecisionService {
     fields: FieldRow[];
     fieldCandidateIndex: Map<string, CandidateIndexEntry[]>;
     graphNodesByField: Map<string, GraphNodeRow[]>;
+    operatorConfirmation: boolean;
   }): AutomaticMappingDecision {
     const { input, column, selectedProfile, exactRule, templateRule, fields } = context;
     const suggestions = this.candidateFields(
@@ -498,8 +515,29 @@ export class AutomaticMappingDecisionService {
       input.process_code,
       context.fieldCandidateIndex,
       context.graphNodesByField,
+      context.operatorConfirmation,
     );
     if (!selectedProfile) {
+      if (context.operatorConfirmation && context.duplicate) {
+        return this.blockedDecision(column, suggestions, 'DUPLICATE_RAW_TAG', [
+          evidence('RAW_TAG', '规范化后存在重复来源列', normalizeProfileExact(column.raw_tag)),
+        ]);
+      }
+      if (context.operatorConfirmation && context.profileReason === 'NO_MATCH') {
+        const safeCandidates = suggestions.filter(candidate => candidate.conflicts.length === 0);
+        if (safeCandidates.length > 0) {
+          return {
+            raw_tag: column.raw_tag,
+            source_unit: column.source_unit ?? null,
+            method: safeCandidates[0].method,
+            reason: { code: 'NAME_OR_ALIAS_CANDIDATE', message: reasonMessage('NAME_OR_ALIAS_CANDIDATE') },
+            evidence: safeCandidates.flatMap(candidate => candidate.evidence),
+            candidates: safeCandidates,
+            disposition: 'NEEDS_CONFIRMATION',
+            applied_mapping: null,
+          };
+        }
+      }
       const code: AutomaticMappingReasonCode = context.profileReason === 'AMBIGUOUS'
         ? 'SOURCE_PROFILE_AMBIGUOUS'
         : context.profileReason === 'FINGERPRINT_REQUIRED'
@@ -608,6 +646,21 @@ export class AutomaticMappingDecisionService {
       ]);
     }
     if (suggestions.length > 1) {
+      if (context.operatorConfirmation) {
+        const safeCandidates = suggestions.filter(candidate => candidate.conflicts.length === 0);
+        if (safeCandidates.length > 0) {
+          return {
+            raw_tag: column.raw_tag,
+            source_unit: column.source_unit ?? null,
+            method: safeCandidates[0].method,
+            reason: { code: 'NAME_OR_ALIAS_CANDIDATE', message: reasonMessage('NAME_OR_ALIAS_CANDIDATE') },
+            evidence: safeCandidates.flatMap(candidate => candidate.evidence),
+            candidates: safeCandidates,
+            disposition: 'NEEDS_CONFIRMATION',
+            applied_mapping: null,
+          };
+        }
+      }
       return this.blockedDecision(column, suggestions, 'AMBIGUOUS_MATCH', [
         evidence('RAW_TAG', '一个来源列命中多个字段候选', column.raw_tag),
       ]);
@@ -671,6 +724,7 @@ export class AutomaticMappingDecisionService {
     processCode: string,
     index: Map<string, CandidateIndexEntry[]>,
     graphNodesByField: Map<string, GraphNodeRow[]>,
+    operatorConfirmation: boolean,
   ): AutomaticMappingCandidate[] {
     const token = normalizeMappingCandidateToken(column.raw_tag);
     if (!token) return [];
@@ -682,6 +736,8 @@ export class AutomaticMappingDecisionService {
         column,
         processCode,
         graphNodesByField,
+        undefined,
+        operatorConfirmation,
       ));
     return matched.sort((a, b) => a.field_code.localeCompare(b.field_code));
   }
@@ -751,6 +807,7 @@ export class AutomaticMappingDecisionService {
     processCode: string,
     graphNodesByField: Map<string, GraphNodeRow[]>,
     rule?: DeterministicRule,
+    operatorConfirmation = false,
   ): AutomaticMappingCandidate {
     const graphNodes = graphNodesByField.get(field.field_code) ?? [];
     const conflicts: AutomaticMappingConflict[] = [];
@@ -776,7 +833,9 @@ export class AutomaticMappingDecisionService {
         message: `来源列单位 ${column.source_unit} 与已审批规则单位 ${rule.source_unit} 不一致`,
       });
     } else {
-      const unitConflict = this.checkUnitCompatibility(sourceUnit, targetUnit, field.standard_field_type);
+      const unitConflict = sourceUnit === null && operatorConfirmation
+        ? null
+        : this.checkUnitCompatibility(sourceUnit, targetUnit, field.standard_field_type);
       if (unitConflict) conflicts.push(unitConflict);
     }
     const evidenceList: AutomaticMappingEvidence[] = [
@@ -795,6 +854,16 @@ export class AutomaticMappingDecisionService {
     }
     for (const value of column.sample_values) {
       evidenceList.push(evidence('SAMPLE_VALUE', '来源样例值', value));
+    }
+    const needsSourceUnit = operatorConfirmation && sourceUnit === null;
+    const unitOptions = needsSourceUnit && targetUnit
+      ? this.registeredCompatibleUnitOptions(targetUnit)
+      : [];
+    if (needsSourceUnit && unitOptions.length === 0) {
+      conflicts.push({
+        code: 'UNIT_CONFLICT',
+        message: `字段 ${field.field_code} 没有可选的已登记来源单位`,
+      });
     }
     return {
       field_code: field.field_code,
@@ -816,7 +885,31 @@ export class AutomaticMappingDecisionService {
               : '来源名称与字段别名一致，仅作为候选',
       conflicts,
       evidence: evidenceList,
+      ...(needsSourceUnit ? {
+        requires_source_unit_confirmation: true,
+        unit_options: unitOptions,
+      } : {}),
     };
+  }
+
+  private registeredCompatibleUnitOptions(targetUnit: string): Array<{ unit_code: string; display_label: string }> {
+    const target = this.unitMetadata(targetUnit);
+    if (!target.dimension) return [];
+    const rows = this.database.prepare(`SELECT unit_code, display_label
+      FROM units
+      WHERE dimension=? AND (convertible=1 OR lower(unit_code)=?)
+      ORDER BY sort_order, unit_code`).all(target.dimension, target.normalized) as Array<{
+        unit_code: string;
+        display_label: string;
+      }>;
+    const byCode = new Map<string, { unit_code: string; display_label: string }>();
+    for (const row of rows) {
+      byCode.set(normalizeUnitCode(row.unit_code), {
+        unit_code: row.unit_code,
+        display_label: row.display_label || row.unit_code,
+      });
+    }
+    return [...byCode.values()];
   }
 
   private readGraphNodes(): Map<string, GraphNodeRow[]> {

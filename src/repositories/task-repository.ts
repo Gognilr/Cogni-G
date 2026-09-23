@@ -111,7 +111,7 @@ export class TaskRepository {
      */
     cycle_id?: number | null;
     cycle_phase_hours?: number | null;
-    /** V6.0 F3：生产任务的权威批次锚点；PRODUCTION 下不得为空。 */
+    /** 生产批次路径使用权威批次锚点；PRODUCTION 文件来源任务可不绑定批次，但必须指定已注册工艺。 */
     production_batch_id?: string | null;
     /** 任务所属工艺。生产批次任务若未显式传入，则从批次权威字段派生。 */
     process_code?: string | null;
@@ -128,8 +128,8 @@ export class TaskRepository {
     const requestedProcessCode = typeof params.process_code === 'string' && params.process_code.trim()
       ? params.process_code.trim() : null;
     let processCode = requestedProcessCode;
-    if (runtimeMode === 'PRODUCTION' && !productionBatchId) {
-      throw new Error('PRODUCTION 模式创建任务必须绑定已确认的生产批次');
+    if (runtimeMode === 'PRODUCTION' && !productionBatchId && !processCode) {
+      throw new Error('PRODUCTION 模式创建文件来源任务必须指定工艺');
     }
     let batchGrade: string | null = null;
     if (productionBatchId) {
@@ -146,6 +146,23 @@ export class TaskRepository {
       processCode = batch.process_code;
       batchGrade = batch.data_quality_grade;
     }
+    if (runtimeMode === 'PRODUCTION') {
+      if (!processCode) {
+        throw new Error('PRODUCTION 模式创建任务必须指定工艺');
+      }
+      if (!productionBatchId) {
+        const registeredProcess = db.prepare('SELECT 1 AS found FROM process_defs WHERE process_code=?')
+          .get(processCode) as { found: number } | undefined;
+        if (!registeredProcess) {
+          throw new Error(`PRODUCTION 模式任务工艺未注册：${processCode}`);
+        }
+      }
+    }
+    // 文件来源是任务的证据分类；实际文件与逐值血缘由后续导入流程写入。
+    // 批次来源则必须已经通过上方的存在性、确认态和工艺一致性校验。
+    const evidenceStatus = runtimeMode === 'PRODUCTION'
+      ? (productionBatchId ? 'batch_confirmed' : 'file_source')
+      : null;
     const businessTime = this.resolveBusinessTime(params.business_at);
     const now = businessTime.toISOString();
 
@@ -170,8 +187,9 @@ export class TaskRepository {
         task_code, task_name, task_type, task_source, confidentiality_level,
         target_summary, constraint_summary, expert_note, creator_name, creator_user_id,
         task_status, outbound_permission, created_at, updated_at, forced_routing_policy,
-        cycle_id, cycle_phase_hours, production_batch_id, process_code, runtime_mode, data_quality_grade
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        cycle_id, cycle_phase_hours, production_batch_id, process_code, runtime_mode, data_quality_grade,
+        evidence_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     // analysis_tasks.task_code 保持 UNIQUE。UUID 碰撞极低，但唯一约束是最终
@@ -186,7 +204,7 @@ export class TaskRepository {
           params.confidentiality_level, params.target_summary,
           params.constraint_summary || null, params.expert_note || null,
           params.creator_name, creatorUserId, now, now, forcedPolicy, cycleId, cyclePhase,
-          productionBatchId, processCode, runtimeMode, batchGrade
+          productionBatchId, processCode, runtimeMode, batchGrade, evidenceStatus
         );
         break;
       } catch (error) {

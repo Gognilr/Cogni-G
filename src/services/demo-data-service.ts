@@ -1,5 +1,5 @@
 import { getDatabase } from '../main/database';
-import { seedNeedleCokeEconomicDemo, seedNeedleCokeOperationalDemo } from '../main/db-seeds-demo';
+import { DEMO_PROCESS_CODE, seedNeedleCokeEconomicDemo, seedNeedleCokeOperationalDemo } from '../main/db-seeds-demo';
 import { DECLARED_TASK_COLUMNS } from '../repositories/task-cascade-policy';
 import { assertDemoSeedAllowed } from './runtime-mode-service';
 import { isEconomicsEnabled } from '../shared/economics-flag';
@@ -57,6 +57,8 @@ export interface DemoDataStatus {
    * 所以口径必须是「只有演示业务数据算数」，工艺包资产不算。
    */
   installed: boolean;
+  /** The process scope supported by the currently built-in demo data installer. */
+  supported_process_code: string;
   book_id: number | null;
   book_active: boolean;
   summary: Record<string, number>;
@@ -98,6 +100,7 @@ export class DemoDataService {
     ).get(DEMO_BOOK_NAME) as { id: number; is_active: number } | undefined;
     return {
       installed: DEMO_BUSINESS_SUMMARY_KEYS.some(key => Number(summary[key] || 0) > 0),
+      supported_process_code: DEMO_PROCESS_CODE,
       book_id: book ? book.id : null,
       book_active: !!book && book.is_active === 1,
       summary,

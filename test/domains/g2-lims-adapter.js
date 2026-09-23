@@ -115,6 +115,9 @@ async function run({
         );
         assertEq(res.count, 1, '应写入 1 条化验值');
         assertEq(res.lineageRecorded, 1, '应产出 1 条逐值级血缘（不是聚合成 1 行批次级）');
+        const importedSample = db.prepare(`SELECT data_origin FROM historian_samples
+          WHERE batch_id=? AND field_code='sg2_moisture' AND sampled_at='2026-03-01T08:00:00'`).get(res.batchId);
+        assertEq(importedSample.data_origin, 'IMPORTED', '实验室报表回录的值必须继承 IMPORTED 回执来源');
         const after = db.prepare("SELECT COUNT(*) n FROM data_lineage_records WHERE entity_type='historian_sample'").get().n;
         assertEq(after - before, 1, '逐值级：每个化验值一行');
         const row = db.prepare("SELECT * FROM data_lineage_records WHERE entity_type='historian_sample' ORDER BY rowid DESC LIMIT 1").get();

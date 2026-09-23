@@ -65,6 +65,8 @@
   var _pubHistory = [];
   var _pubHistoryLoaded = false;
   var _pubHistoryLoading = false;
+  var _pubRevocations = [];
+  var _pubRevoking = false;
 
   // 安全回灌
   var _bfScope = 'SCOPED';
@@ -518,6 +520,7 @@
 
     'src.pubSelectProfile': function (el) { _pubSelectProfile(el && el.value ? el.value : ''); },
     'src.pubUseHistory': function (revision) { _useHistoricalRevision(revision); },
+    'src.revokeMappingRevision': function (revision) { _revokeMappingRevision(revision); },
     'src.pubAddRow': function () { _syncPubRowsFromDom(); _pubRows.push(_emptyPubRow()); _pubPreview = null; _paint(); },
     'src.pubFillTargetUnits': function () { _pubFillTargetUnits(); },
     'src.pubCopyTargetUnit': function () { _pubCopyTargetUnit(); },
@@ -994,6 +997,7 @@
     if (!_pubHistoryLoaded || !_pubHistory.length) return '';
     var rows = _pubHistory.map(function (item) {
       var governance = item.governance;
+      var revoked = (_pubRevocations || []).find(function (entry) { return entry.mapping_revision === item.mapping_revision; });
       // V6.7 K10：当前版本原先只有一个「当前版本」标签、**没有任何带入按钮**。
       // 而发布是**整集替换**：想给现有映射加一条，必须把已有的全部重新录一遍，
       // 否则直接发布就会把它们整批删掉——而且预览把新增与移除混在同一个
@@ -1005,10 +1009,23 @@
           escapeHtml(t('以当前版本为基础继续编辑')) + '</button>'
         : '<button class="gw-btn gw-btn-sm" ' + gwAction('src.pubUseHistory', String(item.mapping_revision)) + '>' +
           escapeHtml(t('以此快照创建回退版本')) + '</button>';
+      if (item.status === 'approved' && !revoked) {
+        action += ' <button class="gw-btn gw-btn-sm" ' + (_pubRevoking ? 'disabled ' : '') +
+          gwAction('src.revokeMappingRevision', String(item.mapping_revision)) + '>' +
+          escapeHtml(_pubRevoking ? t('撤销中…') : t('撤销此映射版本')) + '</button>';
+      }
+      var statusText = revoked
+        ? t('已撤销：回执 {receipts} 份，任务 {tasks} 个；原因：{reason}', {
+          receipts: revoked.affected_receipt_count,
+          tasks: revoked.affected_task_count,
+          reason: revoked.reason,
+        })
+        : (item.status === 'disabled' ? t('已停用') : '');
       return '<tr>' +
         '<td class="mono">' + escapeHtml(String(item.mapping_revision)) + '</td>' +
         '<td>' + escapeHtml(String(item.mapping_count)) + '</td>' +
-        '<td>' + escapeHtml(governance ? governance.change_summary : t('历史兼容版本')) + '</td>' +
+        '<td>' + escapeHtml(governance ? governance.change_summary : t('历史兼容版本')) +
+          (statusText ? '<div style="margin-top:4px;color:var(--warning,var(--color-legacy-d97706));font-size:calc(11px*var(--font-scale))">' + escapeHtml(statusText) + '</div>' : '') + '</td>' +
         '<td>' + escapeHtml(item.approved_by_name || '-') + '</td>' +
         '<td class="mono">' + escapeHtml(item.approved_at || item.created_at || '-') + '</td>' +
         '<td>' + action + '</td>' +
@@ -1121,6 +1138,7 @@
     _pubApprovalReason = '';
     _pubHistory = [];
     _pubHistoryLoaded = false;
+    _pubRevocations = [];
     _paint();
     if (_pubProfile) {
       _ensureDictFields(_pubProfile.process_code).then(function () {
@@ -1138,12 +1156,22 @@
     _pubHistoryLoading = true;
     _paint();
     var r = null;
+    var revocationResult = null;
     try {
-      r = await window.api.mappingRevision.listHistory({
+      var historyInput = {
         profile_id: _pubProfile.profile_id,
         profile_version: _pubProfile.version,
         limit: 200,
-      });
+      };
+      var results = await Promise.all([
+        window.api.mappingRevision.listHistory(historyInput),
+        window.api.sourceProfile.listMappingRevocations({
+          profile_id: _pubProfile.profile_id,
+          profile_version: _pubProfile.version,
+        }),
+      ]);
+      r = results[0];
+      revocationResult = results[1];
     } catch (e) { r = null; }
     _pubHistoryLoading = false;
     _pubHistoryLoaded = true;
@@ -1154,7 +1182,48 @@
       return;
     }
     _pubHistory = r.data || [];
+    _pubRevocations = revocationResult && revocationResult.ok && Array.isArray(revocationResult.data)
+      ? revocationResult.data : [];
+    if (!revocationResult || !revocationResult.ok) showToast(gwApiErr(revocationResult, t('读取映射撤销记录失败')), 'error');
     _paint();
+  }
+
+  async function _revokeMappingRevision(revisionValue) {
+    if (_pubRevoking || !_pubProfile || !_isAdminRole()) return;
+    var mappingRevision = parseInt(String(revisionValue), 10);
+    if (!isFinite(mappingRevision) || mappingRevision <= 0) return;
+    var prior = (_pubRevocations || []).find(function (item) { return item.mapping_revision === mappingRevision; });
+    if (prior) return;
+    var reason = window.prompt(t('请说明撤销该映射版本的原因'), t('发现映射需要停止继续使用'));
+    if (!reason || String(reason).trim().length < 4) {
+      if (reason !== null) showToast(t('撤销原因至少需要 4 个字符'), 'error');
+      return;
+    }
+    if (!window.confirm(t('撤销后该映射版本将停止自动应用，并标记使用它的历史回执和关联任务。继续吗？'))) return;
+    var token = await _requestToken();
+    if (!token) return;
+    _pubRevoking = true;
+    _paint();
+    var r = null;
+    try {
+      r = await window.api.sourceProfile.revokeMappingRevision({
+        profile_id: _pubProfile.profile_id,
+        profile_version: _pubProfile.version,
+        mapping_revision: mappingRevision,
+        reason: String(reason).trim(),
+      }, token);
+    } catch (e) { r = null; }
+    _pubRevoking = false;
+    if (!r || !r.ok) {
+      showToast(gwApiErr(r, t('撤销映射版本失败')), 'error');
+      _paint();
+      return;
+    }
+    showToast(t('映射版本已撤销：受影响回执 {receipts} 份，任务 {tasks} 个', {
+      receipts: r.data.affected_receipt_count,
+      tasks: r.data.affected_task_count,
+    }), 'success');
+    await _loadPubHistory();
   }
 
   async function _useHistoricalRevision(revisionValue) {

@@ -25,7 +25,11 @@ function createV57UsersDb(file, role = 'admin') {
     // V6.4：v88（D3 的语义枚举运行时守卫）在 v70 新增的那些列上建了触发器。
     // 反演必须**从新到旧**：先摘触发器再摘列，否则 DROP COLUMN 之后 SQLite 重解析 schema
     // 时会报 `no such column: NEW.quantity_kind`（本轮完整门就卡在这里）。
-    migration.V88_REVERSE_SQL.map(sql => `${sql};`).join(' ')
+    // V6.8 v104 新增了指向 users 的外键。若先反演 v58 重建 users，SQLite 会把
+    // 该外键改指向临时旧表；即使稍后重放 v104，IF NOT EXISTS 也不会修复旧表结构。
+    // 在把 user_version 回退到 v57 前先移除 v104 产物，让基线重放创建正确外键。
+    migration.V104_REVERSE_SQL
+    + migration.V88_REVERSE_SQL.map(sql => `${sql};`).join(' ')
     + migration.V75_REVERSE_SQL
     + migration.V74_REVERSE_SQL
     + migration.V72_REVERSE_SQL

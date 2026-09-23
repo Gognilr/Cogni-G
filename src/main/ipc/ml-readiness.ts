@@ -30,4 +30,16 @@ export function registerMlReadinessHandlers(ctx: IpcContext): void {
       return ipcErr((error as { errorCode?: string }).errorCode || 'ML_READINESS_QUERY_FAILED', (error as Error).message);
     }
   });
+
+  ipcMain.handle('mlReadiness:coldStartStatus', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({ process_code: z.string().trim().min(1).max(128) }).strict(), raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
+      return ipcOk(mlReadinessService.getProductionColdStartStatus(parsed.data.process_code));
+    } catch (error) {
+      return ipcErr((error as { errorCode?: string }).errorCode || 'ML_COLD_START_STATUS_FAILED', (error as Error).message);
+    }
+  });
 }

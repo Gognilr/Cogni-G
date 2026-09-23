@@ -1843,10 +1843,10 @@ class TrainingEngine:
                 # 注意：group/time 字段不在特征矩阵中，它们仅用于防泄漏的切分。
                 _group_values = None
                 _time_values = None
-                if validation_mode == 'group_batch' and validation_group_field:
+                if validation_mode in ('group_batch', 'time_rolling_batch') and validation_group_field:
                     if validation_group_field in df.columns:
                         _group_values = df[validation_group_field].values[valid_mask]
-                if validation_mode == 'time_rolling' and validation_time_field:
+                if validation_mode in ('time_rolling', 'time_rolling_batch') and validation_time_field:
                     if validation_time_field in df.columns:
                         _time_values = df[validation_time_field].values[valid_mask]
                 cv_splits, validation_info = self._build_validation_splits(
@@ -1859,6 +1859,7 @@ class TrainingEngine:
                 cv_maes, cv_r2s = [], []
                 # J33：训练集均值基线的逐折误差 / 逐折技能分 / 逐折折内标准差。
                 cv_baseline_maes, cv_skill, cv_fold_stds = [], [], []
+                cv_previous_maes, cv_previous_skills, cv_previous_model_maes = [], [], []
                 # R55：本目标的提升轮数。XGBoost 路径由折内早停选出代表轮数（下方），
                 # 其他算法没有"轮数"这个概念，保持不适用。
                 _boost_rounds = XGB_BOOST_ROUNDS
@@ -1988,6 +1989,45 @@ class TrainingEngine:
                         cv_baseline_maes.append(_mae_base)
                         cv_fold_stds.append(float(np.std(_y_eval_t[vl_idx])))
                         cv_skill.append(float(1.0 - cv_maes[-1] / _mae_base) if _mae_base > 0 else None)
+                        if validation_mode in ('time_rolling', 'time_rolling_batch') and _time_values is not None:
+                            # 一步前值基准：每个时间点只使用严格更早的已观测标签；同一时间点
+                            # 的样本互不泄漏。验证窗口内较早时点的实测值可作为后续一步预测的历史。
+                            try:
+                                _time_ns = np.asarray(pd.to_datetime(_time_values, errors='coerce', utc=True).astype('int64'))
+                                _history = [(int(_time_ns[idx]), float(_y_eval_t[idx]), int(idx)) for idx in tr_idx]
+                                _validation_order = sorted((int(idx) for idx in vl_idx), key=lambda idx: (_time_ns[idx], idx))
+                                _prev_abs_errors = []
+                                _paired_model_abs_errors = []
+                                _cursor = 0
+                                while _cursor < len(_validation_order):
+                                    _current_time = int(_time_ns[_validation_order[_cursor]])
+                                    _end_cursor = _cursor + 1
+                                    while _end_cursor < len(_validation_order) and int(_time_ns[_validation_order[_end_cursor]]) == _current_time:
+                                        _end_cursor += 1
+                                    _same_time = _validation_order[_cursor:_end_cursor]
+                                    _prior = [item for item in _history if item[0] < _current_time]
+                                    if _prior:
+                                        _last_value = max(_prior, key=lambda item: (item[0], item[2]))[1]
+                                        for _idx in _same_time:
+                                            _prev_abs_errors.append(abs(float(_y_eval_t[_idx]) - _last_value))
+                                            _paired_model_abs_errors.append(abs(float(_y_eval_t[_idx]) - float(_oof_this[_idx])))
+                                    _history.extend((_current_time, float(_y_eval_t[_idx]), int(_idx)) for _idx in _same_time)
+                                    _cursor = _end_cursor
+                                if _prev_abs_errors:
+                                    _prev_mae = float(np.mean(_prev_abs_errors))
+                                    _paired_model_mae = float(np.mean(_paired_model_abs_errors))
+                                    cv_previous_maes.append(_prev_mae)
+                                    cv_previous_model_maes.append(_paired_model_mae)
+                                    cv_previous_skills.append(float(1.0 - _paired_model_mae / _prev_mae) if _prev_mae > 0 else None)
+                                else:
+                                    cv_previous_maes.append(None)
+                                    cv_previous_model_maes.append(None)
+                                    cv_previous_skills.append(None)
+                            except Exception as _previous_error:
+                                print(f'[ML] 上一值基准计算失败[{target}]：{_previous_error}')
+                                cv_previous_maes.append(None)
+                                cv_previous_model_maes.append(None)
+                                cv_previous_skills.append(None)
                     if cv_maes:
                         metrics[target] = {
                             'mae': round(float(np.mean(cv_maes)), 4),
@@ -2010,6 +2050,18 @@ class TrainingEngine:
                             'skill_score_per_fold': [None if v is None else round(v, 6) for v in cv_skill],
                             'skill_score': (round(float(np.mean([v for v in cv_skill if v is not None])), 6)
                                             if any(v is not None for v in cv_skill) else None),
+                            'previous_value_baseline': {
+                                'kind': 'previous_observed_value',
+                                'forecast_horizon': 'one_step_ahead',
+                                'available': any(v is not None for v in cv_previous_maes),
+                                'mae_per_fold': [None if v is None else round(v, 6) for v in cv_previous_maes],
+                                'mae': (round(float(np.mean([v for v in cv_previous_maes if v is not None])), 6)
+                                        if any(v is not None for v in cv_previous_maes) else None),
+                                'model_mae_per_fold': [None if v is None else round(v, 6) for v in cv_previous_model_maes],
+                                'skill_score_per_fold': [None if v is None else round(v, 6) for v in cv_previous_skills],
+                                'skill_score': (round(float(np.mean([v for v in cv_previous_skills if v is not None])), 6)
+                                                if any(v is not None for v in cv_previous_skills) else None),
+                            },
                             # 折内标签离散度：R² 的分母就是它。远小于整体 σ 时 R² 不可解释，
                             # 看的人据此才知道那个负号是"模型差"还是"这一折没有变化"。
                             # 有几折其实没赢基线。均值会把这件事抹平：首客实测三折
@@ -2195,7 +2247,7 @@ class TrainingEngine:
                 _calibration_mask = np.zeros(n_valid, dtype=bool)
                 _evaluation_mask = np.zeros(n_valid, dtype=bool)
                 if len(_valid_fold_ids) >= 2:
-                    if validation_mode == 'time_rolling':
+                    if validation_mode in ('time_rolling', 'time_rolling_batch'):
                         # 最后一个窗口是严格未来评估；其前一个窗口用于校准。
                         _calibration_fold = _valid_fold_ids[-2]
                         _calibration_mask = _oof_fold_ids == _calibration_fold
@@ -3444,7 +3496,7 @@ class TrainingEngine:
         XGBoost 随机搜索（仅样本 > 50 时实际执行，60s 时间预算/目标）。
         """
         valid_types = {'xgboost', 'random_forest', 'lightgbm', 'pls', 'gaussian_process'}
-        valid_validation_modes = {'random_kfold', 'group_batch', 'time_rolling'}
+        valid_validation_modes = {'random_kfold', 'group_batch', 'time_rolling', 'time_rolling_batch'}
         if model_type not in valid_types:
             return {'ok': False, 'error': f'不支持的 model_type: {model_type}，可选: {sorted(valid_types)}'}
         if validation_mode not in valid_validation_modes:
@@ -3470,6 +3522,10 @@ class TrainingEngine:
         # V6.1 M2：group_batch 只能消费样本身份元数据，禁止调用方拿任意业务列伪装批次。
         if validation_mode == 'group_batch' and validation_group_field != '_production_batch_id':
             return {'ok': False, 'error': 'group_batch 必须使用真实 _production_batch_id 元数据'}
+        if validation_mode == 'time_rolling_batch' and validation_group_field != '_production_batch_id':
+            return {'ok': False, 'error': 'time_rolling_batch 必须使用真实 _production_batch_id 元数据'}
+        if validation_mode in ('time_rolling', 'time_rolling_batch') and not validation_time_field:
+            return {'ok': False, 'error': f'{validation_mode} 必须声明真实时间字段'}
         # V6.1 M9：调用方声明的特征契约必须形态完整（version/hash 均为非空字符串），
         # 畸形声明比不声明更糟——它会把错误的契约身份写进模型工件。
         if window_feature_schema is not None:
@@ -3570,7 +3626,7 @@ class TrainingEngine:
             except Exception as e:
                 info['warning'] = f'group_batch 切分失败：{e}；未回退到随机验证'
                 return [], info
-        else:  # time_rolling
+        elif mode == 'time_rolling':
             if time_values is None:
                 info['warning'] = 'time_rolling 需要 validation_time_field，当前未提供；请显式改选 random_kfold 或补齐时间字段'
                 return [], info
@@ -3595,6 +3651,58 @@ class TrainingEngine:
                     return [], info
             except Exception as e:
                 info['warning'] = f'time_rolling 切分失败：{e}；未回退到随机验证'
+                return [], info
+        else:  # time_rolling_batch
+            if group_values is None or time_values is None:
+                info['warning'] = 'time_rolling_batch 需要 _production_batch_id 与真实时间字段；未回退到随机验证'
+                return [], info
+            try:
+                groups = np.asarray(group_values, dtype=object)
+                parsed = pd.to_datetime(time_values, errors='coerce', utc=True)
+                if bool(parsed.isna().any()):
+                    info['warning'] = 'time_rolling_batch 的时间字段存在无法解析/空值；未回退到随机验证'
+                    return [], info
+                def _missing_group(value):
+                    try:
+                        return value is None or bool(pd.isna(value)) or not str(value).strip()
+                    except (TypeError, ValueError):
+                        return value is None or not str(value).strip()
+                if len(groups) != n_valid or any(_missing_group(value) for value in groups):
+                    info['warning'] = 'time_rolling_batch 的批次字段存在空值或行数不匹配；未回退到随机验证'
+                    return [], info
+                time_ns = np.asarray(parsed.astype('int64'))
+                group_keys = np.asarray([str(value) for value in groups], dtype=object)
+                group_windows = []
+                for group in sorted(set(group_keys), key=lambda key: (int(np.min(time_ns[group_keys == key])), key)):
+                    indices = np.flatnonzero(group_keys == group)
+                    group_windows.append((group, int(np.min(time_ns[indices])), int(np.max(time_ns[indices])), indices))
+                info['groups'] = len(group_windows)
+                if len(group_windows) < 4:
+                    info['warning'] = 'time_rolling_batch 至少需要 4 个可排序的生产批次，当前批次不足；未回退到随机验证'
+                    return [], info
+                n_splits = min(requested, max(2, len(group_windows) // 3))
+                edges = np.linspace(2, len(group_windows), n_splits + 1, dtype=int)
+                splits = []
+                for fold in range(n_splits):
+                    selected = group_windows[int(edges[fold]):int(edges[fold + 1])]
+                    if not selected:
+                        continue
+                    validation_start = min(item[1] for item in selected)
+                    valid_idx = np.concatenate([item[3] for item in selected])
+                    train_groups = [item for item in group_windows if item[2] < validation_start]
+                    if not train_groups:
+                        continue
+                    train_idx = np.concatenate([item[3] for item in train_groups])
+                    if int(np.max(time_ns[train_idx])) >= int(np.min(time_ns[valid_idx])):
+                        continue
+                    if set(group_keys[train_idx]) & set(group_keys[valid_idx]):
+                        continue
+                    splits.append((train_idx, valid_idx))
+                if len(splits) < 2:
+                    info['warning'] = 'time_rolling_batch 无法构造至少两个“早期批次训练、后期批次验证”窗口；未回退到随机验证'
+                    return [], info
+            except Exception as e:
+                info['warning'] = f'time_rolling_batch 切分失败：{e}；未回退到随机验证'
                 return [], info
         info.update({'used_folds': len(splits), 'available': bool(splits)})
         return splits, info

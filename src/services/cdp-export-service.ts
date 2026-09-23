@@ -4,6 +4,8 @@ import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import fs from 'fs';
 import path from 'path';
 import { estimateTokens } from './outbound/http-transport';
+import { resolveActiveQualifiedModel } from './ml-model-eligibility';
+import { assertNoOutboundIdentityLeaks, projectOutboundIdentityPayload } from './outbound/outbound-identity-projection';
 
 const CDP_MAGIC = Buffer.from('CDP1');
 const CDP_VERSION = 1;
@@ -42,12 +44,29 @@ export class CdpExportService {
     const { auditRepository } = require('../repositories/audit-repository') as typeof import('../repositories/audit-repository');
     const { modelConfigService } = require('./model-config-service') as typeof import('./model-config-service');
     const { ruleEngineService } = require('./rule-engine-service') as typeof import('./rule-engine-service');
+    const { isFormalRecommendationAllowed } = require('./runtime-mode-service') as typeof import('./runtime-mode-service');
     const { getDatabase } = require('../main/database') as typeof import('../main/database');
     const { renderOutboundPrompt, buildOutboundContext, assembleOutboundMessages } =
       require('./outbound/outbound-request-builder') as typeof import('./outbound/outbound-request-builder');
 
     const taskDetail = processRepository.getTaskDetail(taskId);
     if (!taskDetail) throw new Error('任务详情获取失败，无法构建外发包');
+    const contextPackage = taskContextBuilder.build(taskDetail);
+
+    // 与直连相同：全局规则不因切到离线搬运而放宽，结论不确定、违规或执行异常均阻断导出。
+    try {
+      const globalResult = ruleEngineService.evaluateGlobalConstraints(taskId);
+      if (globalResult.determinate === false) {
+        throw new Error(`GLOBAL_RULE_INDETERMINATE：${globalResult.summary || '全局规则未形成确定结论'}`);
+      }
+      if (globalResult.violations.length > 0) {
+        throw new Error(`GLOBAL_CONSTRAINT_VIOLATION：${globalResult.summary || `全局约束命中 ${globalResult.violations.length} 项违规`}`);
+      }
+    } catch (error) {
+      const message = (error as Error).message || String(error);
+      if (/^GLOBAL_RULE_(INDETERMINATE|EXECUTION_FAILED)|^GLOBAL_CONSTRAINT_VIOLATION/.test(message)) throw error;
+      throw new Error(`GLOBAL_RULE_EXECUTION_FAILED：${message}`);
+    }
 
     // ── 与直连同源的 provider 配置 ───────────────────────────────────────────
     // 导出包按"当前启用 provider"的模板与预算构建；这是唯一诚实的选择——
@@ -74,30 +93,118 @@ export class CdpExportService {
       if (fromActivation != null) activeTemplateId = fromActivation;
     } catch { /* 无模板配置时忽略，与直连同行为 */ }
 
-    // ── ML 预测与第一道规则校验：用本任务已落库的最新一条 ────────────────────
-    // 与直连的差异只在"新鲜度"：直连现算，导出用已落库的那条（导出时不该顺手触发一次推理）。
-    // 这一点写进包的 assumptions，导入侧可据此判断。
+    // ── 可选 ML 与第一道规则：资格、模型版本都必须与直连一致 ────────────────
+    // 离线导出不另起推理；只携带当前已合格模型版本对应的已存预测。没有可用预测时，
+    // 明确标为 not_used / not_applicable，不能把默认的 passed=false 冒充规则失败。
     let mlPrediction: {
       prediction_json: string; shap_json: string | null;
       anomaly_flags_json: string | null; model_version: string | null;
     } | null = null;
-    try {
-      const row = getDatabase().prepare(
-        `SELECT prediction_json, shap_json, anomaly_flags_json, model_version
-         FROM ml_prediction_results WHERE task_id = ? ORDER BY computed_at DESC LIMIT 1`
-      ).get(taskId) as { prediction_json: string; shap_json: string | null; anomaly_flags_json: string | null; model_version: string | null } | undefined;
-      if (row) mlPrediction = row;
-    } catch { /* 无预测时按 null 走，与直连"ML 不可用"分支同形 */ }
+    let mlPredictionSource = 'absent';
+    const taskProcessCode = typeof task.process_code === 'string' ? task.process_code.trim() : '';
+    if (!taskProcessCode) throw new Error('ML_SKIPPED_NO_PROCESS：任务未落定所属工艺，禁止导出以免误用默认工艺模型');
+    const eligibility = resolveActiveQualifiedModel(taskProcessCode);
+    let mlStatus: 'passed' | 'not_used' = 'not_used';
+    let firstRuleStatus: 'passed' | 'violated' | 'not_applicable' = 'not_applicable';
+    let mlReasonCodes: string[] = eligibility.eligible ? [] : [eligibility.reasonCode];
+    let ruleResult = { passed: true, violations: [] as Array<{ field_code: string; violation_level: string; rule_description: string; actual_value: number; limit_value: number }>, summary: '第一道预测规则不适用：本次未使用 ML' };
 
-    let ruleResult = { passed: false, violations: [] as Array<{ field_code: string; violation_level: string; rule_description: string; actual_value: number; limit_value: number }>, summary: '尚未执行' };
-    if (mlPrediction) {
+    if (eligibility.eligible) {
+      const { mlBridgeService, isMlFeatureContractBlocked, isMlPredictionAbstained } =
+        require('./ml-bridge-service') as typeof import('./ml-bridge-service');
       try {
-        const predictions = JSON.parse(mlPrediction.prediction_json) as Record<string, unknown>;
-        ruleResult = ruleEngineService.checkMLOutput(taskId, { predictions } as never) as typeof ruleResult;
-      } catch { /* 规则校验失败不阻断导出：它只影响包里的 ml 上下文块措辞 */ }
+        const row = getDatabase().prepare(
+          `SELECT prediction_json, shap_json, anomaly_flags_json, model_version
+           FROM ml_prediction_results WHERE task_id = ? ORDER BY computed_at DESC LIMIT 1`
+        ).get(taskId) as { prediction_json: string; shap_json: string | null; anomaly_flags_json: string | null; model_version: string | null } | undefined;
+        if (!row) {
+          mlReasonCodes = ['ML_PREDICTION_RECORD_ABSENT'];
+        } else if (!row.model_version || row.model_version !== eligibility.model.model_version) {
+          mlReasonCodes = ['ML_PREDICTION_RECORD_ABSENT'];
+        } else {
+          mlPrediction = row;
+          mlPredictionSource = 'stored_qualified_model';
+        }
+      } catch {
+        mlReasonCodes = ['ML_PREDICTION_READ_FAILED'];
+      }
+
+      // A1 直连在合格模型缺少现成预测时会尝试一次本机推理。CDP 同样尝试，但用
+      // predictEphemeral 避免覆盖任务基线预测；失败按 A1 分类为 not_used 或 fail-closed。
+      if (!mlPrediction) {
+        try {
+          const output = await mlBridgeService.predictEphemeral({
+            task_id: taskId,
+            context_json: contextPackage as unknown as Record<string, unknown>,
+          });
+          if (!output.prediction_json) throw new Error('ML_OUTPUT_INVALID：缺少 prediction_json');
+          let parsed: { source?: unknown };
+          try { parsed = JSON.parse(output.prediction_json) as { source?: unknown }; }
+          catch { throw new Error('ML_OUTPUT_INVALID：prediction_json 不是合法 JSON'); }
+          if (parsed.source === 'formula') throw new Error('工艺当前没有可用训练模型，本次返回公式估算而非模型预测');
+          mlPrediction = {
+            prediction_json: output.prediction_json,
+            shap_json: output.shap_json ?? null,
+            anomaly_flags_json: output.anomaly_flags_json ?? null,
+            model_version: output.model_version ?? null,
+          };
+          mlPredictionSource = 'current_qualified_model';
+          mlReasonCodes = [];
+        } catch (error) {
+          const message = (error as Error).message || String(error);
+          if (/^ML_OUTPUT_INVALID/.test(message)) throw error;
+          if (isMlFeatureContractBlocked(error)) {
+            throw new Error(`ML_FEATURE_SCHEMA_DRIFT：${message}`);
+          }
+          if (isMlPredictionAbstained(error)) {
+            const abstainReasons = Array.isArray((error as { reasonCodes?: unknown }).reasonCodes)
+              ? (error as { reasonCodes: unknown[] }).reasonCodes.filter((code): code is string => typeof code === 'string')
+              : [];
+            if (abstainReasons.includes('OUT_OF_DOMAIN') && !isFormalRecommendationAllowed(['OUT_OF_DOMAIN'])) {
+              throw new Error(`OUT_OF_DOMAIN：${abstainReasons.join(', ')}`);
+            }
+            mlReasonCodes = [...new Set(['ML_UQ_ABSTAIN', ...abstainReasons])];
+          } else {
+            const isTimeout = /timeout|timed out|超时/i.test(message) || (error as Error).name === 'AbortError';
+            mlReasonCodes = [isTimeout ? 'ML_PREDICT_TIMEOUT' : 'ML_PREDICT_UNAVAILABLE'];
+          }
+        }
+      }
     }
 
-    const contextPackage = taskContextBuilder.build(taskDetail);
+    if (mlPrediction) {
+      let predictions: unknown;
+      let parsed: { predictions?: unknown; applicability_domain?: { level?: string } };
+      try {
+        parsed = JSON.parse(mlPrediction.prediction_json) as {
+          predictions?: unknown;
+          applicability_domain?: { level?: string };
+        };
+      } catch {
+        throw new Error('ML_OUTPUT_INVALID：prediction_json 不是合法 JSON');
+      }
+      try {
+        if (!Array.isArray(parsed.predictions)) throw new Error('ML_OUTPUT_INVALID：prediction_json.predictions 不是数组');
+        if (parsed.applicability_domain?.level === 'OUT_OF_DOMAIN'
+          && !isFormalRecommendationAllowed(['OUT_OF_DOMAIN'])) {
+          throw new Error('OUT_OF_DOMAIN：当前工况超出已合格模型的应用域，生产模式不产出正式建议');
+        }
+        predictions = parsed.predictions;
+      } catch (error) { throw error; }
+      try {
+        ruleResult = ruleEngineService.checkMLOutput(taskId, { predictions } as never) as typeof ruleResult;
+        mlStatus = 'passed';
+        firstRuleStatus = ruleResult.passed ? 'passed' : 'violated';
+      } catch (error) {
+        throw new Error(`FIRST_RULE_EXECUTION_FAILED：${(error as Error).message}`);
+      }
+    }
+    const decisionEvidence = {
+      state: 'complete', source_mode: 'offline_import', ml_status: mlStatus,
+      first_rule_status: firstRuleStatus, rule_status: 'passed',
+      missing_evidence: [], decision_allowed: true, reason_codes: [...new Set(mlReasonCodes)],
+    };
+
     const requestId = `cdp-export-${crypto.randomUUID()}`;
 
     // ── 第一步：脱敏 + 产品模板渲染（isLocalProvider 恒 false —— 导出就是要出网）──
@@ -166,14 +273,20 @@ export class CdpExportService {
         model_type: modelType,
         input_token_limit: inputTokenLimit,
         context_budget: contextBudget,
-        ml_prediction_source: mlPrediction ? 'stored_latest' : 'absent',
-        rule_check_passed: ruleResult.passed,
+        ml_prediction_source: mlPredictionSource,
+        ml_status: mlStatus,
+        first_rule_status: firstRuleStatus,
+        ml_reason_codes: [...new Set(mlReasonCodes)],
+        rule_check_passed: mlPrediction ? ruleResult.passed : null,
       },
       // 允许回写字段：仍然只给本任务已登记的字段码，网关不得凭空造字段。
       allowed_action_targets: this.buildAllowedActionTargets(taskDetail),
     };
 
-    const utf8 = Buffer.from(JSON.stringify(payload, null, 2), 'utf-8');
+    const projectedPayload = projectOutboundIdentityPayload(taskId, payload);
+    assertNoOutboundIdentityLeaks(taskId, projectedPayload, 'cdp');
+
+    const utf8 = Buffer.from(JSON.stringify(projectedPayload, null, 2), 'utf-8');
     const checksum = crypto.createHash('sha256').update(utf8).digest();
     const combined = Buffer.concat([CDP_MAGIC, checksum, utf8]);
 
@@ -182,6 +295,7 @@ export class CdpExportService {
       allowed_evidence_field_codes: ctx.c5Context?.allowed_evidence_field_codes ?? [],
       evidence_refs: ctx.c5EvidenceRefs,
       canonical_hash: ctx.c5Context?.canonical_hash ?? null,
+      decision_evidence: decisionEvidence,
     });
     return combined;
   }
@@ -210,7 +324,12 @@ export class CdpExportService {
     manifestSha256: string,
     msgs: { graphModeEnabled: boolean; graphObfCtx: { exportAliasMap?: () => Record<string, unknown> } | null },
     operatorName: string,
-    c5Context: { allowed_evidence_field_codes: string[]; evidence_refs: unknown[]; canonical_hash: string | null },
+    c5Context: {
+      allowed_evidence_field_codes: string[];
+      evidence_refs: unknown[];
+      canonical_hash: string | null;
+      decision_evidence: Record<string, unknown>;
+    },
   ): void {
     const { getDatabase } = require('../main/database') as typeof import('../main/database');
     let aliasMapJson: string | null = null;

@@ -2,6 +2,7 @@
 import { getDatabase } from '../main/database';
 import { computeBatchQualitySummary, persistableGrade } from './batch-quality-summary';
 import { resolveQualityEvents } from './data-quality-event-service';
+import { taskBatchAlignmentService } from './task-batch-alignment-service';
 
 export interface ConfirmBatchInput {
   batch_id: string;
@@ -153,6 +154,8 @@ class BatchLineageService {
       const now = new Date().toISOString();
       db.prepare(`UPDATE production_batches SET status='confirmed',data_quality_grade=?,locked_at=?,locked_by=?,updated_at=? WHERE id=?`)
         .run(grade, now, operator, now, batchId);
+      // 批次稍后才确认时，重试落在其生产周期内的文件来源任务；歧义会留在数据工程待办。
+      taskBatchAlignmentService.alignTasksForConfirmedBatch(batchId, operator, db);
       return this.card(batchId)!;
     })();
   }

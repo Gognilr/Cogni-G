@@ -3,7 +3,7 @@
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
 <!-- current-baseline:active-status=docs/V6.8/list.md -->
-<!-- current-baseline:migration-head=100 -->
+<!-- current-baseline:migration-head=104 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
 <!-- current-baseline:gateway-electron=43.2.0 -->
@@ -17,13 +17,19 @@
 | 唯一活跃任务状态源 | `docs/V6.8/list.md`（回到本义：导入减负、ML 解绑与脱敏逐项可见，2026-09-23 启用） | 任务领项、四轴状态与完成记录；方案与事实底账为 `docs/V6.8/业务调整决策与解决方案.md` |
 | 上一战线 | `docs/V6.7/list.md`（界面一致性与首客全链验收，2026-09-23 归档） | 只作历史实现与外部待证边界来源，不再领项；其第三/四轴结论原样继承。仍有效的遗留账（J86 残留、Gate 4 许可缺口、导入幂等、验收取证欠账）按 V6.8 list §5 承接 |
 | 更早战线 | `docs/V6.6/list.md`（2026-09-12 归档）、`docs/V6.5/list.md`（2026-09-07 归档） | 同上；更早的 `docs/V6.3/list.md` 中 `F1` 仍 `⏸`，不外推现场/发布结论 |
-| 数据库迁移 head | `v100` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v94 为 R43 生产证据快照阻断首因/维度只读投影，v96 为 J30 登记 winfeat.v2 特征契约（化验配对样本按时滞时段取特征）并弃用 v1；v95 为 R42 生命周期 `LEGACY_V1` 第五态与存量归一化，v97 为 J49 给原料/产品/中间产物三张任务值表补窗口标准差列，v98 为 J53 给中间产物表补 `data_source`/`sampled_at` 两列（首客 FCC 的油浆灰分/密度落在这一层，化验回录此前无处记来源）。v99 为 J58 建 `cdp_export_contexts`：离线外发的图谱别名反查表与 C5 证据白名单落本机（出境的只有别名，解密钥匙留家）。v100 为 J82 建立开发态 synthetic v2 证据快照的受控删除边界，并保持 PRODUCTION/C1 不可篡改保护。活动用户库与本轮开发临时库均以源码 head 为准，未把隔离测试库外推为生产现场结论 |
+| 数据库迁移 head | `v104` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v94 为 R43 生产证据快照阻断首因/维度只读投影，v96 为 J30 登记 winfeat.v2 特征契约（化验配对样本按时滞时段取特征）并弃用 v1；v95 为 R42 生命周期 `LEGACY_V1` 第五态与存量归一化，v97 为 J49 给原料/产品/中间产物三张任务值表补窗口标准差列，v98 为 J53 给中间产物值表补 `data_source`/`sampled_at` 两列。v99 为 J58 建 `cdp_export_contexts` 离线外发上下文表；v100 为 J82 建立开发态 synthetic v2 证据快照的受控删除边界；v101 为 V6.8 B2 建立恒 `BLOCKED` 的文件来源任务证据快照，单独冻结文件回执、逐值血缘与导入声明，不替代 C1 生产准入快照；v102 为 V6.8 B3 建立映射 revision 撤销记录及受影响回执/任务标记；v103 为 V6.8 B4 建立文件来源任务的批次事后对齐结果与歧义待复核台账，不改变恒 `BLOCKED` 文件来源快照；v104 为 V6.8 B5 建立导入回执与任务之间的原子幂等关联。活动用户库与本轮开发临时库均以源码 head 为准，未把隔离测试库外推为生产现场结论 |
 | ML 服务端口 | `17765` | `src/main/bootstrap.ts` 与 `ml/server.py` |
 | 主应用 Electron 版本 | `43.2.0`（精确锁定） | 根 `package.json` 与 `package-lock.json` |
 | CdpGateway Electron 版本 | `43.2.0`（精确锁定） | `CdpGateway/package.json` 与 `CdpGateway/package-lock.json` |
 | 构建 Node / npm 前置 | `24.14.1` / `11.11.0`（精确锁定） | 两项目 `engines`、`.nvmrc`、`.npmrc` 与 lock root metadata |
 | 常规完工门 | `npm run verify` | 根 `package.json` |
 | 发布门 | `npm run verify:release` | 根 `package.json` |
+
+## V6.8 D5 · 安装态 ML 效率实测（2026-09-24）
+
+- 测量对象为本机已安装 CogniG 1.1.5 的打包侧车；安装根 `C:\Users\Administrator\AppData\Local\Programs\CogniG`，`app.asar` SHA-256 `3d36e1ecc03f78cf0d60593e689a3e5fd455ad0ab0cc6c1ececa192ce14ca688`，`ml_server.exe` SHA-256 `2017b7f6facca237f2f48e9eb063f9c677ceb34a686fb152bec0ae2bdf559dc2`。主机为 `Windows_NT 10.0.26200` x64、13th Gen Intel Core i5-13400、16 逻辑核、`34,033,348,608` B RAM。
+- 有效 ML 路径测量：侧车冷启动至 health ready `4798.395 ms`；侧车训练 80 条固定合成样本用时 `1215.765 ms`；训练后同侧车对合成模型预热 10 次、测量 100 次预测，HTTP 往返 p50 `53.609 ms` / p95 `68.614 ms`。侧车峰值 Working Set `209.555 MiB`，峰值 Private Bytes `1149.410 MiB`，每 200 ms 采样共 52 次。分位数使用 nearest-rank（`ceil(p*n)-1`）。这些值只描述该安装二进制、该合成夹具与本机硬件，不外推生产模型、现场数据规模或其它硬件。
+- 同次收据的随包模型预检为 blocked：其 `window_feature_schema=winfeat.v1`，当前侧车运行时为 `winfeat.v2`，原因码 `window_feature_schema_version_unsupported`。因此预测时延只取随后以合成数据在隔离副本新训模型的有效 XGBoost 路径；没有把阻断响应计入 p50/p95。测量仅回环请求，随包模型复制到临时 `ML_MODEL_DIR`，训练写盘隔离并已清理；0 次云端调用。原始收据：[`docs/V6.8/取证/D5-ML效率-2026-09-23T17-19-36-192Z.json`](V6.8/取证/D5-ML效率-2026-09-23T17-19-36-192Z.json)；复跑入口：[`scripts/ml-efficiency-benchmark.js`](../scripts/ml-efficiency-benchmark.js)，命令 `npm run perf:ml-efficiency -- --install-root "<CogniG 安装目录>"`。
 
 ## V6.8 启用（2026-09-23，Claude Opus 5.5）
 

@@ -308,6 +308,7 @@ window['applyPageState_page-feedback-center'] = function(s) {
 var _effectivenessTaskId = null;
 var _effectivenessRecommendations = [];
 var _effectivenessByRecommendation = {};
+var _effectivenessPrefillByRecommendation = {};
 
 function effectivenessRecommendedValue(rec) {
   var min = rec.suggested_range_min;
@@ -346,7 +347,7 @@ function effectivenessMissingLabels(missing) {
     Recommended: t('建议值'),
     Approved: t('批准值'),
     Executed: t('实际执行值'),
-    Observed: t('观察值')
+    Observed: t('观察结果')
   };
   return effectivenessJsonArray(missing).map(function(key) { return labels[key] || String(key); });
 }
@@ -354,11 +355,14 @@ function effectivenessMissingLabels(missing) {
 function renderRecommendationEffectivenessCards() {
   return _effectivenessRecommendations.map(function(rec) {
     var effect = _effectivenessByRecommendation[String(rec.id)] || null;
+    var prefill = _effectivenessPrefillByRecommendation[String(rec.id)] || null;
     var recommended = effect && effect.recommended_value != null ? effect.recommended_value : effectivenessRecommendedValue(rec);
     var approved = effect && effect.approved_value != null ? effect.approved_value : rec.final_execution_value;
     var before = effect ? effect.before_value : null;
-    var executed = effect && effect.executed_value != null ? String(effect.executed_value) : '';
-    var observed = effect && effect.observed_value != null ? String(effect.observed_value) : '';
+    var executedSource = effect && effect.executed_value != null ? null : (prefill && prefill.executed ? prefill.executed : null);
+    var observedSource = effect && effect.observed_value != null ? null : (prefill && prefill.observed ? prefill.observed : null);
+    var executed = effect && effect.executed_value != null ? String(effect.executed_value) : (executedSource ? String(executedSource.value) : '');
+    var observed = effect && effect.observed_value != null ? String(effect.observed_value) : (observedSource ? String(observedSource.value) : '');
     var sideEffects = effect ? effectivenessJsonArray(effect.side_effects_json).join('; ') : '';
     var missing = effect ? effectivenessMissingLabels(effect.missing_json) : [];
     var statusHtml = effect
@@ -367,18 +371,29 @@ function renderRecommendationEffectivenessCards() {
           : '<span class="tag tag-success">' + t('证据完整') + '</span>')
       : '<span class="tag">' + t('尚未记录') + '</span>';
     var unit = rec.unit || '';
+    var windowHtml = prefill
+      ? '<div class="text-xs text-gray-400" style="margin-top:6px">' + t('自动查询范围：{from} 至 {to}', { from: prefill.decision_at, to: prefill.window_end }) + '</div>'
+      : '';
+    var executedSourceHtml = executedSource
+      ? '<div class="text-xs text-gray-400" style="margin-top:4px">' + t('实际执行值来源：时序文件 {file} · {time}', { file: executedSource.file_name, time: executedSource.sampled_at }) + '</div>'
+      : '';
+    var observedSourceHtml = observedSource
+      ? '<div class="text-xs text-gray-400" style="margin-top:4px">' + t('观察结果来源：LIMS 化验 {file} · {time}（{status}）', { file: observedSource.file_name, time: observedSource.sampled_at, status: observedSource.verification_status }) + '</div>'
+      : (!effect || effect.observed_value == null)
+        ? '<div class="text-xs text-gray-400" style="margin-top:4px">' + t('决策后时间窗内暂无已导入化验，观察结果保持待补；导入后重新打开此页可刷新。') + '</div>'
+        : '';
     return '<section class="card" style="padding:var(--space-4);margin-bottom:var(--space-3)">' +
       '<div style="display:flex;justify-content:space-between;gap:var(--space-3);align-items:flex-start">' +
         '<div><div style="font-weight:600">' + escapeHtml(rec.action_target_name || rec.action_target_code || t('未命名建议')) + '</div>' +
         '<div class="text-xs text-gray-400">' + escapeHtml(rec.recommendation_code || ('#' + rec.id)) + ' · ' + escapeHtml(window.HumanLabels.enumLabel('decision', rec.expert_decision_status || 'pending')) + '</div></div>' +
         statusHtml +
-      '</div>' +
+      '</div>' + windowHtml +
       '<div class="form-grid" style="margin-top:var(--space-3)">' +
         '<div><label>' + t('执行前值') + '</label><div class="form-input" aria-readonly="true">' + effectivenessDisplayValue(before, unit) + '</div></div>' +
         '<div><label>' + t('建议值') + '</label><div class="form-input" aria-readonly="true">' + effectivenessDisplayValue(recommended, unit) + '</div></div>' +
         '<div><label>' + t('批准值') + '</label><div class="form-input" aria-readonly="true">' + effectivenessDisplayValue(approved, unit) + '</div></div>' +
-        '<div><label for="effectExecuted-' + rec.id + '">' + t('实际执行值') + '</label><input class="form-input mono-num" id="effectExecuted-' + rec.id + '" inputmode="decimal" value="' + escapeHtml(executed) + '" placeholder="' + escapeHtml(t('可留空，后续补录')) + '"></div>' +
-        '<div><label for="effectObserved-' + rec.id + '">' + t('观察值') + '</label><input class="form-input mono-num" id="effectObserved-' + rec.id + '" inputmode="decimal" value="' + escapeHtml(observed) + '" placeholder="' + escapeHtml(t('可留空，后续补录')) + '"></div>' +
+        '<div><label for="effectExecuted-' + rec.id + '">' + t('实际执行值') + '</label><input class="form-input mono-num" id="effectExecuted-' + rec.id + '" inputmode="decimal" value="' + escapeHtml(executed) + '" placeholder="' + escapeHtml(t('可留空，后续补录')) + '">' + executedSourceHtml + '</div>' +
+        '<div><label for="effectObserved-' + rec.id + '">' + t('观察结果') + '</label><input class="form-input mono-num" id="effectObserved-' + rec.id + '" inputmode="decimal" value="' + escapeHtml(observed) + '" placeholder="' + escapeHtml(t('可留空，后续补录')) + '">' + observedSourceHtml + '</div>' +
       '</div>' +
       '<div style="margin-top:var(--space-3)"><label for="effectSideEffects-' + rec.id + '">' + t('副作用（用分号分隔）') + '</label>' +
         '<input class="form-input" id="effectSideEffects-' + rec.id + '" value="' + escapeHtml(sideEffects) + '" maxlength="4000" placeholder="' + escapeHtml(t('无副作用可留空')) + '"></div>' +
@@ -395,11 +410,21 @@ async function recordRecommendationEffectiveness(taskId) {
     if (!Array.isArray(recs) || !recs.length) { showToast(t('该任务没有可核验的建议'), 'warning'); return; }
     var listed = await window.api.recommendationEffectiveness.list(taskId);
     var effects = listed && listed.ok === true && Array.isArray(listed.data) ? listed.data : [];
+    var prefills = [];
+    try {
+      var prefillResult = await window.api.recommendationEffectiveness.prefillImported(taskId);
+      if (prefillResult && prefillResult.ok === true && Array.isArray(prefillResult.data)) prefills = prefillResult.data;
+      else if (prefillResult && prefillResult.ok === false) showToast(gwApiErr(prefillResult, t('导入数据预填暂不可用')), 'warning');
+    } catch (prefillError) { showToast(gwApiErr(prefillError, t('导入数据预填暂不可用')), 'warning'); }
     _effectivenessTaskId = taskId;
     _effectivenessRecommendations = recs;
     _effectivenessByRecommendation = {};
+    _effectivenessPrefillByRecommendation = {};
     effects.forEach(function(effect) {
       _effectivenessByRecommendation[String(effect.recommendation_id)] = effect;
+    });
+    prefills.forEach(function(prefill) {
+      _effectivenessPrefillByRecommendation[String(prefill.recommendation_id)] = prefill;
     });
     var body = '<p class="text-sm text-gray-400" style="margin-top:0">' + t('逐条记录建议的执行与观察结果；未填项可保存并在后续补录。只有五值证据完整的建议才进入训练候选。') + '</p>' +
       '<div id="effectivenessCards">' + renderRecommendationEffectivenessCards() + '</div>';
@@ -423,6 +448,10 @@ async function saveRecommendationEffectiveness(recommendationId) {
       recommendation_id: recommendationId,
       executed_value: effectivenessNumber(executedEl ? executedEl.value : ''),
       observed_value: effectivenessNumber(observedEl ? observedEl.value : ''),
+      execution_source_sample_id: _effectivenessByRecommendation[String(recommendationId)]?.executed_value == null
+        ? (_effectivenessPrefillByRecommendation[String(recommendationId)]?.executed?.sample_id ?? null) : null,
+      observation_source_sample_id: _effectivenessByRecommendation[String(recommendationId)]?.observed_value == null
+        ? (_effectivenessPrefillByRecommendation[String(recommendationId)]?.observed?.sample_id ?? null) : null,
       side_effects: String(sideEffectsEl ? sideEffectsEl.value : '').split(';').map(function(value) { return value.trim(); }).filter(Boolean),
       capabilityToken: token
     });

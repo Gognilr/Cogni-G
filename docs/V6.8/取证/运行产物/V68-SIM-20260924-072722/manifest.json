@@ -1,0 +1,133 @@
+{
+  "run_id": "V68-SIM-20260924-072722",
+  "created_at": "2026-09-24T07:28:00.2525273+09:00",
+  "scope": "V6.8 simulation-only; all provider calls disabled; test fixtures are synthetic; installed/current-field/user evidence is not claimed",
+  "build_exit_code": 0,
+  "gates": [
+    {
+      "gate": "test:v68-a5-ml-disclosure",
+      "exit_code": 0,
+      "log": "test_v68-a5-ml-disclosure.log"
+    },
+    {
+      "gate": "test:v68-e2-onboarding-choice",
+      "exit_code": 0,
+      "log": "test_v68-e2-onboarding-choice.log"
+    },
+    {
+      "gate": "test:v68-b2-file-lineage",
+      "exit_code": 0,
+      "log": "test_v68-b2-file-lineage.log"
+    },
+    {
+      "gate": "test:v68-b3-operator-mapping",
+      "exit_code": 0,
+      "log": "test_v68-b3-operator-mapping.log"
+    },
+    {
+      "gate": "test:v68-b4-task-alignment",
+      "exit_code": 0,
+      "log": "test_v68-b4-task-alignment.log"
+    },
+    {
+      "gate": "test:v68-b5-import-task-handoff",
+      "exit_code": 0,
+      "log": "test_v68-b5-import-task-handoff.log"
+    },
+    {
+      "gate": "test:v68-b6-feedback-prefill",
+      "exit_code": 0,
+      "log": "test_v68-b6-feedback-prefill.log"
+    },
+    {
+      "gate": "test:v68-c1-outbound-identity",
+      "exit_code": 0,
+      "log": "test_v68-c1-outbound-identity.log"
+    },
+    {
+      "gate": "test:v68-c2-outbound-preview",
+      "exit_code": 0,
+      "log": "test_v68-c2-outbound-preview.log"
+    },
+    {
+      "gate": "test:v68-c3-outbound-policy-coverage",
+      "exit_code": 0,
+      "log": "test_v68-c3-outbound-policy-coverage.log"
+    },
+    {
+      "gate": "test:v68-c4-outbound-retry-preview",
+      "exit_code": 0,
+      "log": "test_v68-c4-outbound-retry-preview.log"
+    },
+    {
+      "gate": "test:v68-d1-production-backtest",
+      "exit_code": 0,
+      "log": "test_v68-d1-production-backtest.log"
+    },
+    {
+      "gate": "test:v68-d2-bundled-model-eligibility",
+      "exit_code": 0,
+      "log": "test_v68-d2-bundled-model-eligibility.log"
+    },
+    {
+      "gate": "test:v68-d3-cold-start",
+      "exit_code": 0,
+      "log": "test_v68-d3-cold-start.log"
+    },
+    {
+      "gate": "test:v67-j14-import-data-origin",
+      "exit_code": 0,
+      "log": "test_v67-j14-import-data-origin.log"
+    },
+    {
+      "gate": "test:v67-j5-license-audit",
+      "exit_code": 0,
+      "log": "test_v67-j5-license-audit.log"
+    },
+    {
+      "gate": "test:v67-j58-outbound-parity",
+      "exit_code": 0,
+      "log": "test_v67-j58-outbound-parity.log"
+    },
+    {
+      "gate": "test:v57-m5-decision-evidence",
+      "exit_code": 0,
+      "log": "test_v57-m5-decision-evidence.log"
+    }
+  ],
+  "ui_smoke": {
+    "command": "npm run test:ui",
+    "exit_code": 0,
+    "elapsed_seconds": 161.4,
+    "failures": 0,
+    "warnings": 0,
+    "zh_pages": 13,
+    "en_pages": 13,
+    "user_data": "temporary isolated profile"
+  },
+  "external_model_calls": 0,
+  "installed_artifact_tested": false,
+  "real_factory_data_used": false,
+  "real_target_users": 0,
+  "documentation_gates": {
+    "docs_truth_exit_code": 0,
+    "task_statuses": 34,
+    "source_assertions": 19,
+    "doc_links_exit_code": 0,
+    "active_broken_links": 0,
+    "historical_broken_links_reported": 30,
+    "git_diff_check_exit_code": 0
+  },
+  "restart_simulation": {
+    "command": "node z1-restart-simulation.js",
+    "exit_code": 0,
+    "processes": 2,
+    "same_isolated_userData": true,
+    "recovery_key": "cognig.operator-import.b5.receipt.v1",
+    "receipt_fields_preserved": 7,
+    "synthetic_receipt_preseeded": true,
+    "product_import_performed": false,
+    "provider_calls": 0,
+    "interpretation": "Composes Electron origin-storage persistence across relaunch with the B5 writer/reader/idempotency regression; does not prove an installed package or a real imported receipt recovery."
+  }
+}

@@ -762,12 +762,15 @@ export class MappingRevisionRepository implements SourceMappingRevisionGovernanc
     sampled_at: string;
     value: number;
   }): number {
+    // V6.8 H1：映射回填仍属于原始导入批次，沿用回执的来源而不是列默认值。
     const result = this.database.prepare(`INSERT INTO historian_samples
-      (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)`).run(
+      (batch_id, field_code, sampled_at, value, data_origin)
+      VALUES (?, ?, ?, ?, COALESCE((SELECT data_origin FROM historian_import_batches WHERE batch_id=?), 'LEGACY_EXISTING'))`).run(
       input.batch_id,
       input.field_code,
       input.sampled_at,
       input.value,
+      input.batch_id,
     );
     return Number(result.lastInsertRowid);
   }

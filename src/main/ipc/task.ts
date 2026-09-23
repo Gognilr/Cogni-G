@@ -19,11 +19,12 @@ import { z } from 'zod';
 import crypto from 'crypto';
 import { semanticHashRef } from '../../shared/contracts/canonical-hash';
 import { ruleEngineService } from '../../services/rule-engine-service';
-import { recommendationVerifier } from '../../services/recommendation-verifier';
 import { taskContextBuilder } from '../../services/task-context-builder';
 import { runManifestService } from '../../services/run-manifest-service';
 import { stableContentSha256, workflowService } from '../../services/workflow-service';
 import { productionBatchTaskService } from '../../services/production-batch-task-service';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
+import { taskImportHandoffService } from '../../services/task-import-handoff-service';
 import { isProductionMode } from '../../services/runtime-mode-service';
 import { TaskType, ConfidentialityLevel } from '../../shared/enums';
 import { processOutboundCompletion } from '../../services/outbound/outbound-completion-processor';
@@ -43,6 +44,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     const productionBatchId = typeof params?.production_batch_id === 'string'
       ? params.production_batch_id.trim()
       : '';
+    const productionMode = isProductionMode(getDatabase());
     if (productionBatchId) {
       if (!cu) return ipcErr('UNAUTHORIZED', '未认证，请先登录');
       try {
@@ -50,11 +52,23 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       } catch (error) {
         return ipcErr((error as { errorCode?: string }).errorCode || 'ENTITY_ACCESS_DENIED', (error as Error).message);
       }
-      if (isProductionMode(getDatabase())) {
+      if (productionMode) {
         return ipcErr(
           'PRODUCTION_BATCH_TASK_CONTROLLED_PATH_REQUIRED',
           '生产模式下必须通过受控的“从生产批次创建任务”入口生成上下文、血缘并显式分派责任人/执行人',
         );
+      }
+    } else if (productionMode) {
+      if (!cu) return ipcErr('UNAUTHORIZED', '未认证，请先登录');
+      const processCode = typeof params?.process_code === 'string' ? params.process_code.trim() : '';
+      if (!processCode) {
+        return ipcErr('PRODUCTION_PROCESS_REQUIRED', '正式数据模式创建文件来源任务必须指定工艺');
+      }
+      try {
+        productionBatchAccessService.assertProcessScope(cu, processCode);
+        params = { ...params, process_code: processCode };
+      } catch (error) {
+        return ipcErr((error as { errorCode?: string }).errorCode || 'ENTITY_ACCESS_DENIED', (error as Error).message);
       }
     }
     if (cu && params) {
@@ -72,6 +86,40 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       }
     }
     return taskRepository.createTask(params);
+  });
+
+  // V6.8 B5：导入完成页把回执交给任务；责任人与操作者身份只取主进程会话。
+  ipcMain.handle('task:handoffImportedReceipt', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({
+      batch_id: z.number().int().positive(),
+      process_code: z.string().trim().min(1).max(64),
+      mode: z.enum(['create', 'attach']),
+      task_id: z.number().int().positive().optional(),
+      analysis_purpose: z.string().trim().min(1).max(1000),
+    }).strict(), raw);
+    if (!parsed.ok) return parsed.result;
+    let actor: ReturnType<typeof ctx.currentUser>;
+    try { actor = ctx.currentUser(); }
+    catch (error) { return ipcErr('UNAUTHORIZED', (error as Error).message); }
+    try {
+      productionBatchAccessService.assertImportBatch(actor, parsed.data.batch_id);
+      productionBatchAccessService.assertProcessScope(actor, parsed.data.process_code);
+      if (parsed.data.mode === 'attach') {
+        if (!parsed.data.task_id) return ipcErr('B5_INVALID_INPUT', '请先选择要补入的任务');
+        ctx.assertEntityAccess('task', parsed.data.task_id, 'write');
+      } else if (parsed.data.task_id !== undefined) {
+        return ipcErr('B5_INVALID_INPUT', '新建任务请求不应携带已有任务编号');
+      }
+      const result = taskImportHandoffService.handoff({
+        ...parsed.data,
+        actor: { user_id: actor.id, name: actor.display_name || actor.username },
+      });
+      // 幂等回放可能指向此前创建的任务，返回前再按当前会话核实可见性。
+      ctx.assertEntityAccess('task', result.task_id, 'read');
+      return ipcOk(result);
+    } catch (error) {
+      return ipcErr((error as { errorCode?: string }).errorCode || 'TASK_IMPORT_HANDOFF_FAILED', (error as Error).message);
+    }
   });
 
   // V6.0 F3：仅将已由 F2 确认的生产批次装配为任务；用户归属始终取服务端会话。
@@ -352,6 +400,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       }
       let allRecs: Parameters<typeof recommendationRepository.saveRecommendations>[1] = [];
       const sourceFiles: Array<Record<string, unknown>> = [];
+      const decisionEvidenceSnapshots: Array<{ ml_status: 'passed' | 'not_used'; first_rule_status: 'passed' | 'violated' | 'not_applicable'; reason_codes: string[] }> = [];
       let globalIdx = 0;
       const exportHashes = new Set(taskRepository.listExportLogs(taskId)
         .map(row => String(row.export_hash || '').toLowerCase()).filter(hash => hash.length >= 16));
@@ -428,8 +477,22 @@ export function registerTaskHandlers(ctx: IpcContext): void {
             '找不到这份导出包在本机留下的上下文（证据白名单与别名映射）。可能是导出后清理过数据，或这份回包并非本机导出的包所产生。',
             ['OFFLINE_EXPORT_CONTEXT_MISSING'], { input_manifest_sha256: inputHash });
         }
-        let c5Saved: { allowed_evidence_field_codes?: string[]; evidence_refs?: unknown[]; canonical_hash?: string | null } = {};
+        let c5Saved: {
+          allowed_evidence_field_codes?: string[];
+          evidence_refs?: unknown[];
+          canonical_hash?: string | null;
+          decision_evidence?: Record<string, unknown>;
+        } = {};
         try { c5Saved = exportCtxRow.c5_context_json ? JSON.parse(exportCtxRow.c5_context_json) : {}; } catch { c5Saved = {}; }
+        const savedDecisionEvidence = c5Saved.decision_evidence ?? {};
+        decisionEvidenceSnapshots.push({
+          ml_status: savedDecisionEvidence.ml_status === 'passed' ? 'passed' : 'not_used',
+          first_rule_status: savedDecisionEvidence.first_rule_status === 'passed' || savedDecisionEvidence.first_rule_status === 'violated'
+            ? savedDecisionEvidence.first_rule_status : 'not_applicable',
+          reason_codes: Array.isArray(savedDecisionEvidence.reason_codes)
+            ? [...new Set(savedDecisionEvidence.reason_codes.filter((code): code is string => typeof code === 'string'))]
+            : ['ML_EVIDENCE_NOT_CAPTURED'],
+        });
 
         let rawRecs: Record<string, unknown>[] = [];
         if (exportCtxRow.graph_mode === 1) {
@@ -625,50 +688,22 @@ export function registerTaskHandlers(ctx: IpcContext): void {
         } catch { /* 审计失败不得改变放行结论 */ }
       }
 
-      const taskDetail = processRepository.getTaskDetail(taskId);
-      if (!taskDetail) return rejectEvidence('TASK_DETAIL_MISSING', '无法构建本地复核上下文', ['OFFLINE_TASK_CONTEXT_MISSING']);
-      const rawContext = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
-      const baseline = getDatabase().prepare(`SELECT prediction_json FROM ml_prediction_results WHERE task_id=? ORDER BY computed_at DESC LIMIT 1`).get(taskId) as { prediction_json: string } | undefined;
-      let verifierResult: Awaited<ReturnType<typeof recommendationVerifier.verifyRecommendations>>;
-      try {
-        verifierResult = await recommendationVerifier.verifyRecommendations(
-          taskId,
-          allRecs.map(rec => ({ action_target_code: rec.action_target_code, suggested_range_min: rec.suggested_range_min, suggested_range_max: rec.suggested_range_max })),
-          rawContext,
-          baseline ? { prediction_json: baseline.prediction_json } : null,
-        );
-      } catch (verifyErr) {
-        return rejectEvidence('VERIFIER_EXECUTION_FAILED', `离线建议 verifier 执行失败：${(verifyErr as Error).message}`, ['OFFLINE_VERIFIER_EXECUTION_FAILED']);
-      }
-      // ⚠ 口径必须与直连一致。佐证器自己的文档写着「ML 离线/无基线 → 整体 unverifiable，
-      //   **不抛错、不阻断主管线**（验证是增强不是闸门）」，直连也确实不拦。
-      //   离线这条路原先把 `!== 'corroborated'` 当硬闸，后果实测过两次：
-      //     ① 建议没有量化幅度时 detail 为空 → unverifiable → 整包拒（J58 第三环）；
-      //     ② 有幅度了，但 predictEphemeral 复算不出来（33/33 条 ml_delta 为 null）
-      //        → 仍是 unverifiable → 还是整包拒。
-      //   两次都不是"建议有问题"，是"佐证复算没跑成"。同样内容走直连能进专家决策，
-      //   走网关进不来 —— 那就是结论不一致。
-      //
-      //   保留的是**真正的反对票**：contradicted 表示本地 ML 认为该动作适得其反，
-      //   这条继续硬拦。unverifiable / magnitude_doubt 放行但留痕，专家看得到佐证结论。
-      if (verifierResult.verdict === 'contradicted') {
-        return rejectEvidence('VERIFIER_CONTRADICTED', '本地模型复算认为该建议适得其反，已阻断导入', ['OFFLINE_VERIFIER_CONTRADICTED'], { verifier: verifierResult });
-      }
-      if (verifierResult.verdict !== 'corroborated') {
-        try {
-          auditRepository.writeAuditLog({
-            action_code: 'OFFLINE_IMPORT_VERIFIER_NOT_CORROBORATED',
-            action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
-            detail_json: JSON.stringify({ verdict: verifierResult.verdict, note: (verifierResult as { note?: string }).note ?? null,
-              unverifiable_targets: (verifierResult.detail || []).filter(d => d.verdict === 'unverifiable').length }),
-          });
-        } catch { /* 审计失败不得改变放行结论 */ }
-      }
-
+      // 决策证据只从本机导出上下文取值，绝不采纳离线网关回包里的自报状态。
+      // 旧版上下文没有 ML 资格快照时明确记为未采集；Hash/规则原因留在外层运输证据。
+      const decisionEvidence = {
+        state: 'complete', source_mode: 'offline_import',
+        ml_status: decisionEvidenceSnapshots.some(snapshot => snapshot.ml_status === 'passed') ? 'passed' : 'not_used',
+        first_rule_status: decisionEvidenceSnapshots.some(snapshot => snapshot.first_rule_status === 'passed')
+          ? 'passed'
+          : decisionEvidenceSnapshots.some(snapshot => snapshot.first_rule_status === 'violated') ? 'violated' : 'not_applicable',
+        rule_status: 'passed', missing_evidence: [], decision_allowed: true,
+        reason_codes: [...new Set(decisionEvidenceSnapshots.flatMap(snapshot => snapshot.reason_codes))],
+      };
       const evidence = {
         state: 'offline_verified', source_mode: 'offline_import', decision_allowed: true,
-        reason_codes: ['OFFLINE_HASH_VERIFIED', 'OFFLINE_RULES_PASSED', 'OFFLINE_VERIFIER_CORROBORATED'],
-        payload_sha256: sourceFiles.map(file => file.payload_sha256), verifier: verifierResult,
+        reason_codes: ['OFFLINE_HASH_VERIFIED', 'OFFLINE_RULES_PASSED'],
+        decision_evidence: decisionEvidence,
+        payload_sha256: sourceFiles.map(file => file.payload_sha256),
       };
       const db = getDatabase();
       const commit = db.transaction(() => {
@@ -687,7 +722,10 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           modelVersion: sourceFiles.map(file => String(file.model_version)).join(','),
           modelPool: sourceFiles.map(file => ({ name: file.model_name, version: file.model_version })),
           ruleSet: { summary: ruleResult.summary, violations: ruleResult.violations },
-          settings: { evidence_state: 'offline_verified', source_mode: 'offline_import', decision_allowed: true, verifier: verifierResult },
+          settings: {
+            evidence_state: 'offline_verified', source_mode: 'offline_import', decision_allowed: true,
+            decision_evidence: decisionEvidence,
+          },
           algorithmVersion: 'offline-gateway-v2',
         });
         const moved = taskStateMachine.transition(taskId, 'awaiting_expert_decision' as any, operatorName);

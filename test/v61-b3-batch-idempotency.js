@@ -71,6 +71,10 @@ function database() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,action_code TEXT NOT NULL,target_id INTEGER NOT NULL,
       operator_name TEXT NOT NULL,detail_json TEXT NOT NULL
     );
+    CREATE TABLE audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,action_code TEXT NOT NULL,action_target_type TEXT NOT NULL,
+      action_target_id INTEGER NOT NULL,detail_json TEXT
+    );
   `);
   return db;
 }
@@ -84,6 +88,13 @@ function auditSink(db, fail = false) {
         event.actionCode,
         event.targetId,
         event.operatorName,
+        JSON.stringify(event.detail),
+      );
+      db.prepare(`INSERT INTO audit_logs(action_code,action_target_type,action_target_id,detail_json)
+        VALUES (?,?,?,?)`).run(
+        event.actionCode,
+        event.targetType,
+        event.targetId,
         JSON.stringify(event.detail),
       );
     },
@@ -143,6 +154,34 @@ async function main() {
   assert.strictEqual(replay.receiptId, cycleCommit.receiptId);
   assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_import_batches').get().n, 1);
   assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM data_lineage_records').get().n, 2);
+
+  const freshReplayPreview = await service.preview(input(cycleFile));
+  assert.strictEqual(freshReplayPreview.idempotent, true);
+  assert.strictEqual(freshReplayPreview.planHash, cyclePreview.planHash,
+    '重预览必须沿用原始确认计划指纹，不能因 CREATE 变 REUSE 产生伪冲突');
+  const receiptsBeforeReplay = db.prepare('SELECT COUNT(*) n FROM historian_import_batches').get().n;
+  const lineageBeforeReplay = db.prepare('SELECT COUNT(*) n FROM data_lineage_records').get().n;
+  const auditsBeforeReplay = db.prepare('SELECT COUNT(*) n FROM audit_logs').get().n;
+  const freshReplay = await commit(service, freshReplayPreview, cycleFile);
+  assert.strictEqual(freshReplay.idempotent, true);
+  assert.strictEqual(freshReplay.receiptId, cycleCommit.receiptId);
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_import_batches').get().n, receiptsBeforeReplay);
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM data_lineage_records').get().n, lineageBeforeReplay);
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM audit_logs').get().n, auditsBeforeReplay);
+
+  // 兼容升级前已存在的回执：原计划哈希从 HANDOVER_FACTS_IMPORTED 审计详情恢复。
+  const legacyLineage = db.prepare(`SELECT id,current_value_json FROM data_lineage_records WHERE import_batch_id=?`)
+    .all(cycleCommit.receiptId);
+  for (const row of legacyLineage) {
+    const value = JSON.parse(row.current_value_json);
+    delete value.__controlledFactPlanHash;
+    db.prepare('UPDATE data_lineage_records SET current_value_json=? WHERE id=?')
+      .run(JSON.stringify(value), row.id);
+  }
+  const legacyReplayPreview = await service.preview(input(cycleFile));
+  assert.strictEqual(legacyReplayPreview.planHash, cyclePreview.planHash,
+    '旧血缘缺少计划指纹时应从原始导入审计恢复');
+  assert.strictEqual((await commit(service, legacyReplayPreview, cycleFile)).idempotent, true);
 
   // 同 SHA 但来源声明或原确认计划不同，不得冒充安全重放。
   await assert.rejects(
@@ -256,7 +295,7 @@ async function main() {
     () => commit(rollbackService, rollbackPreview, rollbackFile),
     error => error.errorCode === 'FACT_IMPORT_FAILED' && /B3 audit failure/.test(error.message),
   );
-  for (const table of ['historian_import_batches', 'production_batches', 'data_lineage_records', 'test_audit']) {
+  for (const table of ['historian_import_batches', 'production_batches', 'data_lineage_records', 'test_audit', 'audit_logs']) {
     assert.strictEqual(rollbackDb.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n, 0, `${table} 必须整包回滚`);
   }
   const handoverIpc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'handover-templates.ts'), 'utf8');

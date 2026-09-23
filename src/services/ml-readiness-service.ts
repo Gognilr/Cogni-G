@@ -10,6 +10,7 @@ import {
   CapabilityMetric,
 } from './capability-gate-contract';
 import { deriveDagEvidenceSummary } from './derived-metric-service';
+import { resolveProductionEligibleModel } from './ml-model-eligibility';
 
 export interface MlReadinessRequest {
   process_code: string;
@@ -57,6 +58,19 @@ export interface MlReadinessResult {
   next_actions: MlReadinessAction[];
 }
 
+export type MlColdStartState = 'zero_data' | 'accumulating' | 'onboarded' | 'unavailable';
+
+export interface MlProductionColdStartStatus {
+  state: MlColdStartState;
+  paired_sample_count: number | null;
+  paired_batch_count: number | null;
+  minimum_sample_count: number | null;
+  minimum_batch_count: number | null;
+  minimum_interval_coverage: number | null;
+  thresholds_frozen: boolean;
+  eligibility_reason_code: string | null;
+}
+
 interface EvidenceRow {
   batch_id: string;
   evidence_key: string;
@@ -96,6 +110,55 @@ function positiveInteger(value: unknown): number | null {
 function finiteNonnegative(value: unknown): number | null {
   const n = Number(value);
   return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function productionPairedTrainingCounts(db: Database.Database, processCode: string): { samples: number; batches: number } | null {
+  const poolColumns = columns(db, 'ml_pool_samples');
+  const batchColumns = columns(db, 'production_batches');
+  if (!['sample_id', 'process_code', 'production_batch_id', 'window_id', 'label_identity', 'lineage_status', 'data_origin'].every(name => poolColumns.has(name))
+    || !['id', 'process_code', 'status', 'data_quality_grade'].every(name => batchColumns.has(name))) return null;
+  const row = db.prepare(`SELECT COUNT(DISTINCT p.sample_id) AS samples,
+      COUNT(DISTINCT p.production_batch_id) AS batches
+    FROM ml_pool_samples p
+    JOIN production_batches b ON b.id=p.production_batch_id AND b.process_code=p.process_code
+    WHERE p.process_code=? AND p.lineage_status='active'
+      AND p.production_batch_id IS NOT NULL AND p.window_id IS NOT NULL
+      AND p.label_identity IS NOT NULL AND trim(p.label_identity)<>''
+      AND p.data_origin IN ('IMPORTED','REAL_PRODUCTION')
+      AND b.status='confirmed' AND b.data_quality_grade IN ('A','B')`)
+    .get(processCode) as { samples?: number; batches?: number } | undefined;
+  if (!row || !Number.isSafeInteger(Number(row.samples)) || !Number.isSafeInteger(Number(row.batches))) return null;
+  return { samples: Number(row.samples), batches: Number(row.batches) };
+}
+
+function coldStartThresholds(db: Database.Database, processCode: string, modelId: number | null): {
+  minimumSamples: number | null; minimumBatches: number | null; minimumCoverage: number | null;
+} {
+  if (!modelId || !tableExists(db, 'ml_readiness_configuration')) {
+    return { minimumSamples: null, minimumBatches: null, minimumCoverage: null };
+  }
+  const row = db.prepare(`SELECT thresholds_json FROM ml_readiness_configuration
+    WHERE process_code=? AND model_registry_id=? AND capability='model_qualification' AND active=1
+    ORDER BY created_at DESC,id DESC LIMIT 1`).get(processCode, modelId) as { thresholds_json?: string } | undefined;
+  const value = parseObject(row?.thresholds_json);
+  const minSamples = Number(value?.min_effective_samples);
+  const minBatches = Number(value?.min_independent_batches);
+  const minCoverage = finiteNonnegative(value?.min_interval_coverage);
+  return {
+    minimumSamples: Number.isSafeInteger(minSamples) && minSamples > 0 ? minSamples : null,
+    minimumBatches: Number.isSafeInteger(minBatches) && minBatches > 0 ? minBatches : null,
+    minimumCoverage: minCoverage !== null && minCoverage > 0 && minCoverage <= 1 ? minCoverage : null,
+  };
+}
+
+export function deriveMlColdStartState(
+  pairedSampleCount: number | null,
+  productionEligible: boolean,
+  eligibilityReasonCode: string | null,
+): MlColdStartState {
+  if (pairedSampleCount === null || eligibilityReasonCode === 'ML_MODEL_ELIGIBILITY_UNAVAILABLE') return 'unavailable';
+  if (productionEligible) return 'onboarded';
+  return pairedSampleCount === 0 ? 'zero_data' : 'accumulating';
 }
 
 function parseObject(raw: unknown): Record<string, unknown> | null {
@@ -520,6 +583,29 @@ export class MlReadinessService {
       capability: definition.key,
       model_registry_id: modelRegistryId,
     }, db));
+  }
+
+  /** Real production paired samples plus the frozen D1 sample/batch thresholds and live promotion predicate. */
+  getProductionColdStartStatus(processCodeRaw: unknown, db: Database.Database = getDatabase()): MlProductionColdStartStatus {
+    const processCode = typeof processCodeRaw === 'string' ? processCodeRaw.trim() : '';
+    if (!processCode || processCode.length > 128) throw new Error('process_code 不合法');
+    const counts = productionPairedTrainingCounts(db, processCode);
+    const active = db.prepare(`SELECT id FROM ml_model_registry
+      WHERE process_code=? AND status='active' ORDER BY id DESC LIMIT 1`).get(processCode) as { id: number } | undefined;
+    const eligibility = resolveProductionEligibleModel(processCode);
+    const frozen = coldStartThresholds(db, processCode, active?.id ?? null);
+    const thresholdsFrozen = frozen.minimumSamples !== null && frozen.minimumBatches !== null && frozen.minimumCoverage !== null;
+    return {
+      state: deriveMlColdStartState(counts?.samples ?? null, eligibility.eligible,
+        eligibility.eligible ? null : eligibility.reasonCode),
+      paired_sample_count: counts?.samples ?? null,
+      paired_batch_count: counts?.batches ?? null,
+      minimum_sample_count: frozen.minimumSamples,
+      minimum_batch_count: frozen.minimumBatches,
+      minimum_interval_coverage: frozen.minimumCoverage,
+      thresholds_frozen: thresholdsFrozen,
+      eligibility_reason_code: eligibility.eligible ? null : eligibility.reasonCode,
+    };
   }
 }
 

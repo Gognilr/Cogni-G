@@ -1,7 +1,7 @@
 'use strict';
 
-// V6.1 T2：普通新建任务必须按真实运行模式分流。该专项覆盖 DEVELOPMENT 的
-// 非生产证据提示，以及 PRODUCTION 在无已确认批次时不渲染可提交空表单。
+// V6.1 T2 / V6.8 B1：普通新建任务必须按真实运行模式分流。正式模式允许文件来源任务，
+// 但要求选用当前账号可见的工艺；批次路径仍使用受控批次创建服务。
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -21,19 +21,25 @@ assert(/batch\.status === 'confirmed'/.test(code), '任务中心只能把已确�
 assert(/window\.api\.task\.createFromProductionBatch\(/.test(code), '从批次创建必须复用受控批次建任务服务');
 assert(/idempotency_key: 'task-center-batch-/.test(code), '批次创建请求必须携带幂等关联键');
 
-// TC61-TASK-008 / NEG：PRODUCTION 无批次时只能引导回流水线，不能先渲染普通表单再失败。
-// V6.4 O64-3 收口时修：U4 把已确认批次改存到 `_ctConfirmedBatchesCache`（切换创建方式不再销毁重建），
-// 本断言原先硬编码旧局部变量名 `confirmedBatches`，能力还在、令牌对不上，于是恒红。
-// 判据改为守"PRODUCTION 且无已确认批次时先阻断"这个性质本身，不锁死持有它的变量叫什么。
-assert(/runtimeMode === 'PRODUCTION' && !\w*[Cc]onfirmedBatch\w*\.length/.test(code), 'PRODUCTION 无批次必须在表单前阻断');
+// B1：正式模式默认走文件来源；工艺选择来自服务端按用户授权过滤的图谱接口。
+assert(/requestedPath === 'production_batch' \? 'production_batch' : 'file_source'/.test(code), 'PRODUCTION 默认创建文件来源任务');
+assert(/window\.api\.graph\.listProcesses\(\)/.test(code) && /id="ctProcessCode"/.test(code), '文件来源表单必须要求选择可见工艺');
+assert(/creationPath === 'file_source' && !processCode/.test(code), '文件来源表单缺少工艺时不得提交');
+assert(/process_code: creationPath === 'file_source' \? processCode/.test(code), '文件来源创建请求必须携带工艺');
+// 明确切到批次路径但无可用批次时，用户仍能直接进入文件来源任务表单。
 assert(/暂无可用的已确认生产批次/.test(code), '必须显示无可用批次的明确空态');
-assert(/前往导入流水线/.test(code) && /task\.goToImportPipeline/.test(code), '空态必须提供前往导入流水线动作');
-assert(/'task\.goToImportPipeline': function \(\) \{ closeModal\(\); switchPage\('page-data-gateway'\); \}/.test(code), '导入流水线动作必须关闭空态并打开数据接入页');
+assert(/task\.createFileSourceTask/.test(code) && /从文件建任务/.test(code), '无批次空态必须提供从文件建任务入口');
+assert(/'task\.createFileSourceTask': function \(\) \{ closeModal\(\); showCreateTaskModal\('file_source'\); \}/.test(code), '文件来源入口必须打开创建表单');
 
-// TC61-TASK-009 / NEG：前端只是提前阻断，后端仍按实际 PRODUCTION 模式 fail-closed。
-assert(/runtimeMode === 'PRODUCTION' && !productionBatchId/.test(repository), 'repository 必须继续拒绝未绑定批次的 PRODUCTION 创建');
+// B1：前端不能代替后端授权与工艺校验，正式模式需登录、校验工艺范围。
+assert(/runtimeMode === 'PRODUCTION' && !productionBatchId && !processCode/.test(repository), 'repository 必须拒绝缺少工艺的正式模式任务');
+assert(/process_defs WHERE process_code=\?/.test(repository), 'repository 必须校验文件来源工艺已注册');
+assert(/if \(!cu\) return ipcErr\('UNAUTHORIZED'/.test(ipc), '正式模式文件来源建任务必须有已登录用户');
+assert(/productionBatchAccessService\.assertProcessScope\(cu, processCode\)/.test(ipc), '正式模式文件来源建任务必须校验工艺范围');
+assert(/PRODUCTION_PROCESS_REQUIRED/.test(ipc), 'IPC 缺工艺时必须 fail-closed');
 assert(/task:createFromProductionBatch/.test(ipc), '批次路径必须经过已有服务端 IPC');
 assert(/只能从已确认的生产批次创建任务/.test(fs.readFileSync(path.join(root, 'src/services/production-batch-task-service.ts'), 'utf8')), '服务端必须继续拒绝未确认批次');
+assert(/task_repository\.createTask|taskRepository\.createTask/.test(fs.readFileSync(path.join(root, 'src/services/production-batch-task-service.ts'), 'utf8')), '批次路径必须继续由受控服务创建任务');
 
 // TC61-TASK-010 / NEG：运行模式读取失败或返回未知值时，前端也必须 fail-closed，
 // 不得默认 DEVELOPMENT 后暴露研发任务入口。

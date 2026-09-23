@@ -49,6 +49,7 @@ export const WINDOW_AGGREGATE_ENTITY_TYPE = 'task_window_aggregate';
 /** 血缘数据类别（决定粒度的唯一输入）。 */
 export const LINEAGE_DATA_CLASSES = [
   'TIMESERIES',        // 时序/历史库导入数据 → 聚合级
+  'FILE_REPORT',       // 任务报表/模板文件值 → 逐值级
   'MANUAL_CORRECTION', // 人工修正值        → 逐值级
   'LAB_RESULT',        // 化验值            → 逐值级
   'ECONOMIC_INPUT',    // 经济输入值        → 逐值级
@@ -65,6 +66,7 @@ export type LineageGranularity = (typeof LINEAGE_GRANULARITIES)[number];
  */
 export const GRANULARITY_BY_DATA_CLASS: Record<LineageDataClass, LineageGranularity> = {
   TIMESERIES: 'AGGREGATE',
+  FILE_REPORT: 'PER_VALUE',
   MANUAL_CORRECTION: 'PER_VALUE',
   LAB_RESULT: 'PER_VALUE',
   ECONOMIC_INPUT: 'PER_VALUE',

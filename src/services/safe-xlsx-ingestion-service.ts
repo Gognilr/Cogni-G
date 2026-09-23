@@ -54,6 +54,8 @@ export interface SafeXlsxParseOptions {
 export interface SafeXlsxSheet {
   name: string;
   rows: CellValue[][];
+  /** 每条 rows 项在原始工作表中的 1-based 行号；空白行不会压缩来源位置。 */
+  rowNumbers: number[];
   totalRowsHint: number;
   totalColumnsHint: number;
   truncated: boolean;
@@ -287,6 +289,11 @@ function assertWorkerResult(result: WorkerReply, limits: {
   for (const sheet of result.sheets) {
     if (!sheet || typeof sheet.name !== 'string' || !Array.isArray(sheet.rows)) {
       throw new SafeXlsxError('XLSX_WORKER_RESULT_INVALID', 'Excel 解析进程返回了非法结果');
+    }
+    if (!Array.isArray(sheet.rowNumbers) || sheet.rowNumbers.length !== sheet.rows.length
+      || sheet.rowNumbers.some((rowNumber, index) => !Number.isSafeInteger(rowNumber) || rowNumber < 1
+        || (index > 0 && rowNumber <= sheet.rowNumbers[index - 1]))) {
+      throw new SafeXlsxError('XLSX_WORKER_RESULT_INVALID', 'Excel 解析进程返回了非法来源行号');
     }
     if (sheet.rows.length > limits.maxRows || sheet.totalColumnsHint > limits.maxColumns) {
       throw new SafeXlsxError('XLSX_WORKER_RESULT_INVALID', 'Excel 解析结果越过预算');

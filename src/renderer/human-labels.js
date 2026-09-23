@@ -33,6 +33,7 @@
     // ── 任务主链路 ──
     TASK_CREATED: '创建任务', TASK_UPDATED: '更新任务', TASK_SUBMITTED: '提交任务',
     TASK_ARCHIVED: '任务归档', OUTBOUND_FIELDS_CONFIRMED: '确认外发字段',
+    OUTBOUND_PREVIEW_CONFIRMED: '确认完整外发请求',
     EXECUTION_VALUE_CONFIRMED: '确认执行值', FEEDBACK_COMPLETED: '反馈完成',
     execution_feedback_submitted: '提交执行反馈',
     REVIEW_STARTED: '开始复盘', REVIEW_COMPLETED: '完成复盘', EXPERIENCE_CREATED: '创建经验',
@@ -103,12 +104,15 @@
     // ── 数据接入与映射 ──
     HISTORIAN_IMPORT: '导入历史数据', HISTORIAN_DELETE: '删除历史数据',
     HISTORIAN_WINDOW_CONFIRMED: '确认稳态窗', HISTORIAN_LABELS_PAIRED: '时滞配对',
+    FILE_TASK_BATCH_ALIGNMENT_RECORDED: '记录文件来源任务批次对齐',
+    TASK_IMPORT_RECEIPT_LINKED: '关联导入回执与分析任务',
     LIMS_FILE_IMPORT: '导入化验文件',
     LAB_REPORT_WRITE_TASK: '化验报告写入任务', LAB_REPORT_WRITE_HISTORIAN: '化验报告写入历史库',
     SOURCE_PROFILE_DRAFT_SAVED: '保存来源档案草稿', SOURCE_PROFILE_PUBLISHED: '发布来源档案',
     SOURCE_PROFILE_HEADER_FINGERPRINT_BOUND: '认领来源档案表头',
     SOURCE_PROFILE_DISABLED: '停用来源档案',
     SOURCE_MAPPING_REVISION_PUBLISHED: '发布映射规则版本',
+    SOURCE_MAPPING_REVISION_REVOKED: '撤销映射规则版本',
     MAPPING_RECEIPT_FROZEN: '冻结映射回执', MAPPING_BACKFILL_COMPLETED: '映射回填完成',
     MAPPING_EXCEPTION_SUBMITTED: '提交映射异常', MAPPING_EXCEPTION_ASSIGNED: '指派映射异常',
     MAPPING_EXCEPTION_RULE_PROPOSED: '提出映射异常规则',
@@ -172,6 +176,9 @@
     ML_CHAMPION_DECISION_RECORDED: '记录冠军模型决策',
     ML_EXPERIMENT_PLAN_EXPORTED: '导出试验计划',
     ML_DISCOVERED_FORMULA_TO_KNOWLEDGE: '发现公式入知识库',
+    ML_PREDICTION_NOT_USED: '本次未调用 ML 预测',
+    ML_PREDICTION_READ_FAILED: 'ML 预测记录读取失败',
+    ML_EVIDENCE_NOT_CAPTURED: '未留存 ML 决策证据',
     ML_PREDICT_SKIPPED_NO_PROCESS: '无工艺范围跳过预测',
     MODEL_QUALIFICATION_ASSESSED: '评估模型资格',
     MODEL_VALIDATION_RUN_RECORDED: '记录模型验证运行',
@@ -341,6 +348,16 @@
     OOD_UNKNOWN: '模型适用域无法判定',
     OOD_STATUS_INVALID: '适用域状态不合法',
     OUT_OF_DOMAIN: '超出适用域',
+    ML_PREDICTION_NOT_USED: '本次未调用 ML 预测',
+    ML_NO_QUALIFIED_MODEL: '本工艺尚无完成资格核验的模型',
+    ML_QUALIFICATION_INCOMPLETE: '模型资格证据尚不完整',
+    ML_NON_PRODUCTION_MODEL: '模型训练数据来源不符合生产上岗要求',
+    ML_PRODUCTION_BACKTEST_INCOMPLETE: '模型尚未通过本厂按时间/批次隔离回测或区间覆盖门',
+    ML_MODEL_ELIGIBILITY_UNAVAILABLE: '当前无法确认模型资格',
+    ML_PREDICT_UNAVAILABLE: '本机 ML 服务当前不可用',
+    ML_PREDICT_TIMEOUT: '本机 ML 预测超时',
+    ML_PREDICTION_READ_FAILED: 'ML 预测记录读取失败',
+    ML_EVIDENCE_NOT_CAPTURED: '未留存 ML 决策证据',
     // V6.7 J68：拒答是**模型跑了、证据不足不敢答**，不是服务故障。
     // 这条码此前只在 app.js 里有一段解释文案，没进原因码注册表——因为它当时只出现在
     // 错误对象里、没有进过任何 `reasonCodes` 字段，普查扫不到它（与 J65 那两个动作码同一形态）。
@@ -412,6 +429,8 @@
     CIRCUIT_NOT_OPEN: '熔断未打开',
     MANUAL_ROLLBACK: '人工回滚',
     ML_PREDICTION_RECORD_ABSENT: '没有对应的 ML 预测记录',
+    ML_PREDICTION_READ_FAILED: 'ML 预测记录读取失败',
+    ML_EVIDENCE_NOT_CAPTURED: '未留存 ML 决策证据',
     // ── 稳态与时序 ──
     NO_STEADY_WINDOW: '没有识别到稳态窗口',
     AMBIGUOUS_STEADY_WINDOW: '稳态窗口存在歧义',
@@ -454,6 +473,7 @@
     // 挂着不可篡改数据（准入证据快照 / 决策证明收据 / 候选准入记录）的任务在结构上就删不掉。
     // 这是产品早就立好的规则，不是本轮新加的限制——J76 之前它以 `C1_SNAPSHOT_IMMUTABLE` 的形态爆出来。
     TASK_DELETE_BLOCKED_IMMUTABLE: '任务挂着不可篡改的记录，不允许彻底删除',
+    OPERATOR_MAPPING_PROFILE_STALE: '来源档案或映射版本已变化，请重新预览',
   };
 
   /**
@@ -513,6 +533,7 @@
     '过滤不可调字段建议': 'Filter non-adjustable field recommendation',
     '建议方向与当前值冲突': 'Recommendation direction conflicts with current value',
     '封存决策回执': 'Seal decision receipt',
+    '确认完整外发请求': 'Confirm full outbound request',
     '降级态建议已阻断': 'Degraded-mode recommendation blocked',
     '分布外建议已阻断': 'Out-of-distribution recommendation blocked',
     '多模型分发开始': 'Multi-model dispatch started',
@@ -542,6 +563,8 @@
     '更新备份策略': 'Update backup policy', '清空备份历史': 'Clear backup history',
     '恢复前预检': 'Restore preflight', '迁移旧备份口令': 'Migrate legacy backup password',
     '导入化验文件': 'Import LIMS file',
+    '记录文件来源任务批次对齐': 'Record batch alignment for file-source task',
+    '关联导入回执与分析任务': 'Link import receipt to analysis task',
     '化验报告写入任务': 'Write lab report to task',
     '化验报告写入历史库': 'Write lab report to historian',
     '保存来源档案草稿': 'Save source profile draft',
@@ -550,11 +573,13 @@
     '空闲自动锁屏': 'Auto-locked after idle',
     '发布来源档案': 'Publish source profile', '停用来源档案': 'Disable source profile',
     '发布映射规则版本': 'Publish mapping revision',
+    '撤销映射规则版本': 'Revoke mapping revision',
     '冻结映射回执': 'Freeze mapping receipt', '映射回填完成': 'Mapping backfill completed',
     '提交映射异常': 'Submit mapping exception', '指派映射异常': 'Assign mapping exception',
     '提出映射异常规则': 'Propose mapping exception rule',
     '批准映射异常规则': 'Approve mapping exception rule',
     '落实映射异常规则': 'Materialize mapping exception rule',
+    '来源档案或映射版本已变化，请重新预览': 'Source profile or mapping revision changed; preview again',
     '导入交接班事实': 'Import handover facts',
     '离线导入校验通过': 'Offline import verified', '离线导入被拒': 'Offline import rejected',
     '离线导入放行软警告建议': 'Offline import passed soft-warning recommendation', '离线导入剔除硬违规建议': 'Offline import dropped hard-violation recommendation',
@@ -589,6 +614,7 @@
     '记录冠军模型决策': 'Record champion model decision',
     '导出试验计划': 'Export experiment plan',
     '发现公式入知识库': 'Discovered formula to knowledge base',
+    '本次未调用 ML 预测': 'ML prediction not called for this run',
     '无工艺范围跳过预测': 'Skip prediction: no process scope',
     '评估模型资格': 'Assess model qualification',
     '记录模型验证运行': 'Record model validation run',

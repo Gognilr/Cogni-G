@@ -1,5 +1,7 @@
 import { net } from 'electron';
 import { processRepository } from '../repositories/process-repository';
+import { resolveActiveQualifiedModel } from './ml-model-eligibility';
+import { isProductionMode } from './runtime-mode-service';
 
 // 端口 17765：避开 Windows 动态/Hyper-V 保留端口段（6944–8380 等会令 bind 报 WinError 10013），
 // 落在 8381–41702 的空闲区间。与 bootstrap.ts 注入的 ML_PORT、server.py 默认值保持一致。
@@ -375,11 +377,12 @@ export class MLBridgeService {
   async predict(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
     // 中优先级3.2：先快速检查健康
     this.assertProcessCodeForPredict(context.task_id, 'predict');
+    const processCode = this.processCodeForTask(context.task_id);
+    if (processCode) this.assertProductionModelEligible(processCode, 'predict');
     const healthy = await this.isHealthy();
     if (!healthy) {
       throw new Error('ML 服务不可用（健康检查失败）');
     }
-    const processCode = this.processCodeForTask(context.task_id);
     // J48：进程健康 ≠ 本工艺那束引擎已就绪，必须按工艺再等一次。
     await this.awaitProcessEngineReady(processCode);
 
@@ -422,12 +425,14 @@ export class MLBridgeService {
    */
   async predictEphemeral(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
     this.assertProcessCodeForPredict(context.task_id, 'predictEphemeral');
+    const processCode = this.processCodeForTask(context.task_id);
+    if (processCode) this.assertProductionModelEligible(processCode, 'predictEphemeral');
     const healthy = await this.isHealthy();
     if (!healthy) throw new Error('ML 服务不可用（健康检查失败）');
     const output = await this.callMLService<MLPredictionOutput>('/predict', {
       task_id: context.task_id,
       task_context: context.context_json,
-      process_code: this.processCodeForTask(context.task_id),
+      process_code: processCode,
     });
     // V6.1 M9：反事实复算同样不得把阻断当成「预测出空结果」——调用方按异常降级为
     // unverifiable，而不是拿一份空对照去宣称「施加建议后无变化」。
@@ -458,6 +463,15 @@ export class MLBridgeService {
       `[P1-01] ${method} 拒绝调用：任务 #${taskId} 未落定所属工艺（analysis_tasks.process_code 为空），`
       + '继续调用会静默回退到默认工艺模型（needle_coke）并给出错误工艺的预测。请先为该任务落定工艺。',
     );
+  }
+
+  /** V6.8 D2: production predictions require a qualified, non-synthetic registered model. */
+  private assertProductionModelEligible(processCode: string, method: 'predict' | 'predictEphemeral'): void {
+    if (!isProductionMode()) return; // bundled models remain available for non-production demonstrations
+    const eligibility = resolveActiveQualifiedModel(processCode);
+    if (!eligibility.eligible) {
+      throw new Error(`[V6.8 D2] ${method} 拒绝调用：工艺 ${processCode} 没有可用于生产的已上岗模型（${eligibility.reasonCode}）`);
+    }
   }
 
   /**
@@ -694,7 +708,7 @@ export class MLBridgeService {
     baselines?: Record<string, { type: string; features: string[] }>,
     chainedTargets?: boolean,
     processCode?: string,
-    validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling'; groupField?: string; timeField?: string; folds?: number },
+    validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling' | 'time_rolling_batch'; groupField?: string; timeField?: string; folds?: number },
     /**
      * V6.1 M9：稳态窗特征契约 {version, hash}（winfeat.v1…）。Python 写进模型工件，
      * 预测时据以判定契约一致性与缺失降级；不传则 Python 用其内置镜像当前版本兜底。

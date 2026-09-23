@@ -94,6 +94,7 @@ for (const requiredGate of [
   'npm run test:v63-q1-online-ml-gate',
   'npm run test:v63-q1-windows-reparse-gate',
   'npm run test:v63-q1-performance-boundary',
+  'npm run test:v68-b6-feedback-prefill',
 ]) {
   assert(qualityGates.includes(requiredGate), `test:quality-gates 缺少必需门：${requiredGate}`);
 }

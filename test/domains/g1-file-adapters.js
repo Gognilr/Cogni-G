@@ -239,7 +239,74 @@ async function run({
         assert(/已.*导入/.test(dupErr.message), `报错应说明已导入过，实为：${dupErr.message}`);
       });
 
-      await t('SG1-12 无声明人的导入被阻断，且不留下半截回执（阻断发生在写库之前）', async () => {
+      // 留一份只有单来源观测的迁移前样本。随后跨工艺导入会合法地产生多来源观测，
+      // 这类 v66 之后的事实无法从 v47 兼容投影重建，不应混进“真实旧库升级”夹具。
+      const g1Base = path.join(g1Dir, 'base.db');
+      let baseErr = null;
+      try { g1db.exec(`VACUUM INTO '${g1Base.replace(/'/g, "''")}'`); } catch (e) { baseErr = e; }
+
+      await t('SG1-12 同工艺的完整/部分时间重叠整文件阻断，跨工艺与不重叠文件可继续', async () => {
+        g1db.prepare('UPDATE field_dictionary SET process_code=? WHERE field_code IN (?,?)')
+          .run('PC-SG1', 'sg1_tag_a', 'sg1_tag_b');
+        g1db.prepare('UPDATE historian_import_batches SET process_code=? WHERE batch_id=?')
+          .run('PC-SG1', g1Report.batchId);
+        const counts = () => ({
+          receipts: g1db.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n,
+          samples: g1db.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n,
+          observations: g1db.prepare('SELECT COUNT(*) AS n FROM historian_observations').get().n,
+          sources: g1db.prepare('SELECT COUNT(*) AS n FROM historian_observation_sources').get().n,
+        });
+        const overlapFiles = [
+          ['sg1-exact-overlap.csv', [
+            ['2026-03-01 08:00:00', 10, 20],
+            ['2026-03-01 08:02:00', 12, 22],
+          ]],
+          ['sg1-partial-overlap.csv', [
+            ['2026-03-01 08:01:00', 11, 21],
+            ['2026-03-01 08:03:00', 13, 23],
+          ]],
+        ];
+        for (const [name, rows] of overlapFiles) {
+          const filePath = path.join(g1Dir, name);
+          fs.writeFileSync(filePath,
+            '﻿' + [HEADER.join(','), ...rows.map(row => row.join(','))].join('\r\n') + '\r\n', 'utf8');
+          const before = counts();
+          let overlapErr = null;
+          try {
+            await histSvcG1.importFile({ filePath, layout: 'wide', operatorName: 'SG1 导入员' });
+          } catch (error) { overlapErr = error; }
+          assertNotNull(overlapErr, `${name} 必须整文件阻断`);
+          assertEq(overlapErr.errorCode, 'HISTORIAN_TIME_RANGE_OVERLAP', '应返回可识别的重叠错误码');
+          assert(/PC-SG1|未分类工艺/.test(overlapErr.message), '错误应说明工艺范围');
+          assert(overlapErr.message.includes(String(g1Report.batchId)), '错误应点名冲突回执');
+          assert(overlapErr.message.includes(path.basename(impPath)), '错误应点名原文件');
+          assertEq(receiptSvc.findReceiptBySha(sha256Of(filePath)), null, '冲突文件不得留下回执');
+          assertEq(JSON.stringify(counts()), JSON.stringify(before), '冲突导入不得留下样本、观测、血缘来源或回执');
+        }
+
+        const nonOverlapPath = path.join(g1Dir, 'sg1-non-overlap.csv');
+        fs.writeFileSync(nonOverlapPath, '﻿' + [
+          HEADER.join(','),
+          '2026-03-01 08:10:00,30,40',
+          '2026-03-01 08:11:00,31,41',
+        ].join('\r\n') + '\r\n', 'utf8');
+        const nonOverlap = await histSvcG1.importFile({ filePath: nonOverlapPath, layout: 'wide', operatorName: 'SG1 导入员' });
+        assertNotNull(nonOverlap.batchId, '同工艺的不重叠时间段仍可导入');
+
+        g1db.prepare('UPDATE field_dictionary SET process_code=? WHERE field_code IN (?,?)')
+          .run('PC-SG1-OTHER', 'sg1_tag_a', 'sg1_tag_b');
+        const otherProcessPath = path.join(g1Dir, 'sg1-other-process-overlap.csv');
+        fs.writeFileSync(otherProcessPath, '﻿' + [
+          HEADER.join(','),
+          '2026-03-01 08:00:00,10,20',
+          '2026-03-01 08:01:00,11,21',
+        ].join('\r\n') + '\r\n', 'utf8');
+        const otherProcess = await histSvcG1.importFile({ filePath: otherProcessPath, layout: 'wide', operatorName: 'SG1 导入员' });
+        const otherReceipt = g1db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(otherProcess.batchId);
+        assertEq(otherReceipt.process_code, 'PC-SG1-OTHER', '时间重合但工艺不同的 DCS 文件应按工艺隔离');
+      });
+
+      await t('SG1-13 无声明人的导入被阻断，且不留下半截回执（阻断发生在写库之前）', async () => {
         const noDeclPath = path.join(g1Dir, 'sg1-nodecl.csv');
         fs.writeFileSync(noDeclPath, [HEADER.join(','), '2026-03-02 08:00:00,30,40'].join('\r\n') + '\r\n', 'utf8');
         let declErr = null;
@@ -249,7 +316,7 @@ async function run({
         assertEq(receiptSvc.findReceiptBySha(sha256Of(noDeclPath)), null, '阻断的导入不得留下回执行');
       });
 
-      await t('SG1-13 数据工厂标准文件端到端：五签名逐环跑通（黑盒正门，非手搓样例）', async () => {
+      await t('SG1-14 数据工厂标准文件端到端：五签名逐环跑通（黑盒正门，非手搓样例）', async () => {
         let dfCsv = path.join(testDir, 'df_a/needle-coke/dcs/DCS历史数据.csv');
         if (!fs.existsSync(dfCsv)) {
           let dfg = null;
@@ -282,7 +349,7 @@ async function run({
       });
 
       // —— v48 迁移四路径 ——
-      await t('SG1-14 路径①新库全量：v48 = LATEST，回执两列就位（迁移阶梯连续）', () => {
+      await t('SG1-15 路径①新库全量：v48 = LATEST，回执两列就位（迁移阶梯连续）', () => {
         assert(migG1.LATEST_MIGRATION_VERSION >= 48, `LATEST 应 ≥48，实为 ${migG1.LATEST_MIGRATION_VERSION}`);
         assertEq(g1db.pragma('user_version', { simple: true }), migG1.LATEST_MIGRATION_VERSION, 'user_version 应等于 LATEST');
         const cols = g1db.prepare('PRAGMA table_info(historian_import_batches)').all().map(c => c.name);
@@ -290,11 +357,6 @@ async function run({
           assert(cols.includes(col), `historian_import_batches 应含列 ${col}`);
         }
       });
-
-      const g1Base = path.join(g1Dir, 'base.db');
-      try { fs.rmSync(g1Base, { force: true }); } catch (_) {}
-      let baseErr = null;
-      try { g1db.exec(`VACUUM INTO '${g1Base.replace(/'/g, "''")}'`); } catch (e) { baseErr = e; }
 
       let revErrG1 = null, revStateG1 = null;
       const g1Up = path.join(g1Dir, 'upgrade.db');
@@ -314,7 +376,7 @@ async function run({
         } catch (e) { revErrG1 = e; }
       }
 
-      await t('SG1-15 路径④反向脚本：两列摘干净、回库到 v47 态且回执行数不丢（已登记 LATEST_PACK_ARTIFACTS）', () => {
+      await t('SG1-16 路径④反向脚本：两列摘干净、回库到 v47 态且回执行数不丢（已登记 LATEST_PACK_ARTIFACTS）', () => {
         if (baseErr) throw baseErr;
         if (revErrG1) throw revErrG1;
         for (const col of ['source_declared_by', 'source_declared_at']) {
@@ -342,7 +404,7 @@ async function run({
         } catch (e) { upErrG1 = e; }
       }
 
-      await t('SG1-16 路径②v47 库升级：两列回补 + 存量批次的血缘声明被回填进回执（搬运不臆造）', () => {
+      await t('SG1-17 路径②v47 库升级：两列回补 + 存量批次的血缘声明被回填进回执（搬运不臆造）', () => {
         if (baseErr) throw baseErr;
         if (upErrG1) throw upErrG1;
         assertEq(upStateG1.ver, migG1.LATEST_MIGRATION_VERSION, '应重迁到 LATEST');
@@ -382,7 +444,7 @@ async function run({
         } catch (_) {}
       }
 
-      await t('SG1-17 路径③中途失败整包回滚：矛盾声明人抛 MigrationError、版本停在 47、两列一列不落地', () => {
+      await t('SG1-18 路径③中途失败整包回滚：矛盾声明人抛 MigrationError、版本停在 47、两列一列不落地', () => {
         if (baseErr) throw baseErr;
         if (failThrewG1) throw failThrewG1;
         assertNotNull(migThrewG1, '同批次矛盾声明人应阻断而非自动取一个');

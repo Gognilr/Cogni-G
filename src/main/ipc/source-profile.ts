@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron';
+import path from 'path';
 import { z } from 'zod';
 import { IpcContext } from '../ipc-context';
 import { capabilityManager } from '../ipc-capabilities';
@@ -22,6 +23,35 @@ import {
   type SourceProfileAuditEvent,
 } from '../../services/source-profile-service';
 import { historianImportService } from '../../services/historian-import-service';
+import {
+  ConfirmOperatorMappingsSchema,
+  OperatorMappingConfirmationService,
+  OperatorMappingConfirmationError,
+} from '../../services/operator-mapping-confirmation-service';
+import { MappingRevisionService, MappingRevisionServiceError } from '../../services/mapping-revision-service';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
+import type { MappingRevisionAuditEvent } from '../../shared/types/mapping-revision';
+import {
+  ListMappingRevocationsSchema,
+  RevokeMappingRevisionSchema,
+  SourceMappingRevocationService,
+  SourceMappingRevocationError,
+  type SourceMappingRevocationAuditEvent,
+} from '../../services/source-mapping-revocation-service';
+
+function revocationService(): SourceMappingRevocationService {
+  return new SourceMappingRevocationService(getDatabase(), {
+    write(event: SourceMappingRevocationAuditEvent): void {
+      auditRepository.writeAuditLog({
+        action_code: event.actionCode,
+        action_target_type: event.targetType,
+        action_target_uuid: event.targetId,
+        operator_name: event.actor.operatorName,
+        detail_json: JSON.stringify(event.detail),
+      });
+    },
+  });
+}
 
 /** B2：渲染层请求体——**刻意不含 header_fingerprint_sha256**，指纹只能由主进程算。 */
 const BindHeaderFingerprintRequestSchema = z.object({
@@ -54,6 +84,7 @@ function actor(ctx: IpcContext): SourceProfileActor {
 function sourceError(error: unknown, fallbackCode: string) {
   if (error instanceof SourceProfileError) return ipcErr(error.errorCode, error.message);
   if (error instanceof MappingRevisionRepositoryError) return ipcErr(error.errorCode, error.message);
+  if (error instanceof MappingRevisionServiceError) return ipcErr(error.errorCode, error.message);
   return ipcErr(fallbackCode, (error as Error).message);
 }
 
@@ -73,6 +104,105 @@ function requireAdminWrite(ctx: IpcContext, capabilityToken?: string) {
 }
 
 export function registerSourceProfileHandlers(ctx: IpcContext): void {
+  ipcMain.handle('sourceProfile:listMappingRevocations', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(ListMappingRevocationsSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAdmin();
+      return ipcOk(revocationService().list(parsed.data));
+    } catch (error) {
+      if (error instanceof SourceMappingRevocationError) return ipcErr(error.errorCode, error.message);
+      return ipcErr('MAPPING_REVOCATION_LIST_FAILED', (error as Error).message);
+    }
+  });
+
+  ipcMain.handle('sourceProfile:revokeMappingRevision', (_event, raw: unknown, capabilityToken?: string) => {
+    const parsed = parseIpcInput(RevokeMappingRevisionSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    const auth = requireAdminWrite(ctx, capabilityToken);
+    if (auth) return auth;
+    try {
+      const currentActor = ctx.actor();
+      return ipcOk(revocationService().revoke(parsed.data, {
+        userId: currentActor.userId,
+        operatorName: currentActor.name,
+      }));
+    } catch (error) {
+      if (error instanceof SourceMappingRevocationError) return ipcErr(error.errorCode, error.message);
+      return ipcErr('MAPPING_REVOCATION_FAILED', (error as Error).message);
+    }
+  });
+
+  ipcMain.handle('sourceProfile:confirmOperatorMappings', async (_event, raw: unknown, capabilityToken?: string) => {
+    const parsed = parseIpcInput(ConfirmOperatorMappingsSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });
+      ctx.assertSafeFilePath(parsed.data.file_path);
+      const current = ctx.currentUser();
+      productionBatchAccessService.assertProcessScope(current, parsed.data.process_code);
+      const preview = await historianImportService.previewFile(parsed.data.file_path, {
+        automaticMapping: { processCode: parsed.data.process_code, operatorConfirmation: true },
+      });
+      const automatic = preview.automaticMapping;
+      if (!automatic?.plan || automatic.status !== 'READY') {
+        return ipcErr(
+          automatic?.errorCode || 'OPERATOR_MAPPING_PREVIEW_BLOCKED',
+          automatic?.blockReason || '本次文件无法生成安全的映射确认计划。',
+        );
+      }
+      if (!preview.adapterKind || preview.headerRowIndex === undefined) {
+        return ipcErr('OPERATOR_MAPPING_PREVIEW_INCOMPLETE', '服务端文件预览缺少适配器或表头行信息。');
+      }
+      const database = getDatabase();
+      const revisionRepository = new MappingRevisionRepository(database);
+      const profiles = new SourceProfileService(database, {
+        write(event: SourceProfileAuditEvent): void {
+          auditRepository.writeAuditLog({
+            action_code: event.actionCode,
+            action_target_type: event.targetType,
+            action_target_uuid: event.targetId,
+            operator_name: event.actor.operatorName,
+            detail_json: JSON.stringify(event.detail),
+          });
+        },
+      }, revisionRepository);
+      const revisions = new MappingRevisionService(revisionRepository, {
+        write(event: MappingRevisionAuditEvent): void {
+          auditRepository.writeAuditLog({
+            action_code: event.actionCode,
+            action_target_type: event.targetType,
+            action_target_uuid: event.targetId,
+            operator_name: event.actor.operatorName,
+            detail_json: JSON.stringify(event.detail),
+          });
+        },
+      });
+      const confirmation = new OperatorMappingConfirmationService(database, profiles, revisions);
+      const currentActor = ctx.actor();
+      const result = confirmation.confirm(parsed.data, automatic.plan, {
+        fileName: path.basename(parsed.data.file_path),
+        processCode: parsed.data.process_code,
+        adapterKind: preview.adapterKind,
+        layout: automatic.layout,
+        headerRow: preview.headerRowIndex + 1,
+        sheetName: preview.sheetName ?? null,
+      }, { userId: currentActor.userId, operatorName: currentActor.name });
+      const refreshed = await historianImportService.previewFile(parsed.data.file_path, {
+        automaticMapping: { processCode: parsed.data.process_code, operatorConfirmation: true },
+      });
+      return ipcOk({ ...result, preview: refreshed });
+    } catch (error) {
+      if (error instanceof OperatorMappingConfirmationError) return ipcErr(error.errorCode, error.message);
+      if (error instanceof SourceProfileError || error instanceof MappingRevisionServiceError) {
+        return sourceError(error, 'OPERATOR_MAPPING_CONFIRM_FAILED');
+      }
+      const code = (error as { errorCode?: string }).errorCode || 'OPERATOR_MAPPING_CONFIRM_FAILED';
+      return ipcErr(code, (error as Error).message);
+    }
+  });
+
   ipcMain.handle('sourceProfile:list', (_event, raw: unknown) => {
     const parsed = parseIpcInput(SourceProfileListSchema, raw);
     if (!parsed.ok) return parsed.result;

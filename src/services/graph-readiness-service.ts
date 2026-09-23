@@ -14,6 +14,8 @@ import {
 } from '../shared/contracts/canonical-hash';
 import {
   deriveReadinessOverallStatus,
+  GRAPH_READINESS_ADVANCED_MATURITY_CHECK_KEYS,
+  GRAPH_READINESS_BASE_CHECK_KEYS,
   GRAPH_READINESS_CONTRACT,
   GRAPH_READINESS_LABELS,
   summarizeReadiness,
@@ -754,11 +756,23 @@ export class GraphReadinessService {
       this.checkModelCoverage(pc),
       this.checkRevisionHistory(pc, facts),
     ];
+    const baseCheckKeys = new Set<string>(GRAPH_READINESS_BASE_CHECK_KEYS);
+    const advancedCheckKeys = new Set<string>(GRAPH_READINESS_ADVANCED_MATURITY_CHECK_KEYS);
+    const baseChecks = checks.filter(check => baseCheckKeys.has(check.key));
+    const advancedChecks = checks.filter(check => advancedCheckKeys.has(check.key));
+    const baseReadinessStatus = deriveReadinessOverallStatus(baseChecks);
+    const advancedMaturityStatus = deriveReadinessOverallStatus(advancedChecks);
+    const baseSummary = summarizeReadiness(baseChecks);
+    const advancedSummary = summarizeReadiness(advancedChecks);
     const summary = summarizeReadiness(checks);
     const overallStatus = deriveReadinessOverallStatus(checks);
     const stableContent = {
       contract: GRAPH_READINESS_CONTRACT,
       process_code: pc,
+      base_readiness_status: baseReadinessStatus,
+      base_summary: baseSummary,
+      advanced_maturity_status: advancedMaturityStatus,
+      advanced_summary: advancedSummary,
       overall_status: overallStatus,
       summary,
       checks,
@@ -767,6 +781,10 @@ export class GraphReadinessService {
       contract: GRAPH_READINESS_CONTRACT,
       process_code: pc,
       generated_at: at,
+      base_readiness_status: baseReadinessStatus,
+      base_summary: baseSummary,
+      advanced_maturity_status: advancedMaturityStatus,
+      advanced_summary: advancedSummary,
       overall_status: overallStatus,
       summary,
       checks,

@@ -556,10 +556,12 @@ export class HandoverBatchIngestionRepository {
     entityId: string;
     batchId?: string | null;
     commitmentHash: string;
+    planHash: string;
   }): string {
     const lineageValue = {
       ...input.fact,
       __controlledFactCommitment: input.commitmentHash,
+      __controlledFactPlanHash: input.planHash,
     };
     return recordOrigin({
       dataClass: 'DERIVED',
@@ -606,6 +608,82 @@ export class HandoverBatchIngestionRepository {
       );
     }
     return [...commitments][0];
+  }
+
+  findReceiptPlanHash(receiptId: number): string | null {
+    const rows = this.database.prepare(`SELECT current_value_json FROM data_lineage_records
+      WHERE import_batch_id=? ORDER BY id`).all(receiptId) as Array<{ current_value_json: string | null }>;
+    if (rows.length > 0) {
+      const planHashes = new Set<string>();
+      let missing = false;
+      for (const row of rows) {
+        try {
+          const value = JSON.parse(row.current_value_json ?? 'null') as Record<string, unknown> | null;
+          const planHash = value?.__controlledFactPlanHash;
+          if (planHash === undefined || planHash === null) {
+            missing = true;
+            continue;
+          }
+          if (typeof planHash !== 'string' || !/^[0-9a-f]{64}$/i.test(planHash)) {
+            throw new HandoverFactRepositoryError(
+              'FACT_REPLAY_EVIDENCE_CORRUPT',
+              `导入回执 ${receiptId} 的原计划指纹无效，禁止按幂等重放返回`,
+            );
+          }
+          planHashes.add(planHash.toLowerCase());
+        } catch (error) {
+          if (error instanceof HandoverFactRepositoryError) throw error;
+          throw new HandoverFactRepositoryError(
+            'FACT_REPLAY_EVIDENCE_CORRUPT',
+            `导入回执 ${receiptId} 的血缘 JSON 损坏，禁止按幂等重放返回`,
+          );
+        }
+      }
+      if (planHashes.size > 1 || (planHashes.size > 0 && missing)) {
+        throw new HandoverFactRepositoryError(
+          'FACT_REPLAY_EVIDENCE_CORRUPT',
+          `导入回执 ${receiptId} 的原计划指纹不一致，禁止按幂等重放返回`,
+        );
+      }
+      if (planHashes.size === 1) return [...planHashes][0];
+    }
+
+    const hasAuditTable = this.database.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_logs'",
+    ).get();
+    if (!hasAuditTable) return null;
+    const audits = this.database.prepare(`SELECT detail_json FROM audit_logs
+      WHERE action_code='HANDOVER_FACTS_IMPORTED'
+        AND action_target_type='historian_import_receipt' AND action_target_id=?
+      ORDER BY id`).all(receiptId) as Array<{ detail_json: string | null }>;
+    if (audits.length === 0) return null;
+    const planHashes = new Set<string>();
+    for (const audit of audits) {
+      try {
+        const detail = JSON.parse(audit.detail_json ?? 'null') as Record<string, unknown> | null;
+        const planHash = detail?.plan_hash;
+        if (typeof planHash !== 'string' || !/^[0-9a-f]{64}$/i.test(planHash)) {
+          throw new HandoverFactRepositoryError(
+            'FACT_REPLAY_EVIDENCE_CORRUPT',
+            `导入回执 ${receiptId} 的审计计划指纹无效，禁止按幂等重放返回`,
+          );
+        }
+        planHashes.add(planHash.toLowerCase());
+      } catch (error) {
+        if (error instanceof HandoverFactRepositoryError) throw error;
+        throw new HandoverFactRepositoryError(
+          'FACT_REPLAY_EVIDENCE_CORRUPT',
+          `导入回执 ${receiptId} 的审计 JSON 损坏，禁止按幂等重放返回`,
+        );
+      }
+    }
+    if (planHashes.size !== 1) {
+      throw new HandoverFactRepositoryError(
+        'FACT_REPLAY_EVIDENCE_CORRUPT',
+        `导入回执 ${receiptId} 的审计计划指纹不一致，禁止按幂等重放返回`,
+      );
+    }
+    return [...planHashes][0];
   }
 
   private planChildBatch(

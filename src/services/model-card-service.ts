@@ -3,6 +3,7 @@ import fs from 'fs';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { ModelRegistryActor, modelRegistryService, RegisteredModelVersion } from './model-registry-service';
+import { assessProductionBacktest } from './ml-production-backtest';
 
 export interface ModelCard {
   id: number;
@@ -135,6 +136,13 @@ export class ModelCardService {
     const config = evidence.metrics && evidence.job.training_config_json ? parseObject(evidence.job.training_config_json, 'training_config_json') : {};
     const snapshot = parseObject(evidence.job.dataset_snapshot_json, 'dataset_snapshot_json');
     const version = evidence.metrics.version && typeof evidence.metrics.version === 'object' && !Array.isArray(evidence.metrics.version) ? evidence.metrics.version as JsonObject : {};
+    const thresholdRow = getDatabase().prepare(`SELECT thresholds_json FROM ml_readiness_configuration
+      WHERE process_code=? AND model_registry_id=? AND capability='model_qualification' AND active=1
+      ORDER BY created_at DESC,id DESC LIMIT 1`).get(registry.process_code, registry.id) as { thresholds_json?: string } | undefined;
+    let minIntervalCoverage: unknown = null;
+    try { minIntervalCoverage = parseObject(thresholdRow?.thresholds_json || '{}', 'thresholds_json').min_interval_coverage ?? null; }
+    catch { minIntervalCoverage = null; }
+    const productionBacktest = assessProductionBacktest(evidence.metrics, config.target_field_codes, minIntervalCoverage);
     const hasIndustrialEvidence = Object.keys(industrialValidation).length > 0;
     const limitations = [
       '功能测试、训练收据或本地回归测试不能替代独立验证集或现场工况回放。',
@@ -165,6 +173,7 @@ export class ModelCardService {
         validation: {
           dataset_receipt: evidence.validation,
           training_metric_error: metricSummary(evidence.metrics, config.target_field_codes),
+          d1_production_backtest: productionBacktest,
           independent_validation: hasIndustrialEvidence ? industrialValidation : { status: '源码中未发现明确证据' },
         },
         model_card_evaluation: modelCardEvidence(evidence.artifacts, registry.training_run_id, config.target_field_codes, registry.id),

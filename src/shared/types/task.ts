@@ -41,10 +41,10 @@ export interface AnalysisTask {
   // cycle_phase_hours = 数据对应周期内第几小时（供六层包/ML 特征注入工况相位）
   cycle_id?: number | null;
   cycle_phase_hours?: number | null;
-  // 阶段 A/B4：任务所属工艺（→ process_defs.process_code）。importSubgraph 导入子图时落定。
+  // 阶段 A/B4：任务所属工艺（→ process_defs.process_code）。导入子图或文件来源建任务时落定。
   // 用于按工艺隔离领域提示词块 / CBR 相似案例 / Few-Shot 召回（1 任务 = 1 工艺）。NULL=未分类。
   process_code?: string | null;
-  /** V6.0 F1/F3：任务的权威生产批次锚点；PRODUCTION 下创建时必填。 */
+  /** V6.0 F1/F3：任务的权威生产批次锚点；文件来源任务可留空，之后再关联。 */
   production_batch_id?: string | null;
   runtime_mode?: string | null;
   evidence_status?: string | null;

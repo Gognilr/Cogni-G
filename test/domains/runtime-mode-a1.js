@@ -101,6 +101,8 @@ async function runRuntimeModeA1({
       assertEq(rtm.classifyTrainingEvidence({ ...goodRun, status: 'candidate' }).productionGrade, false);
       assertEq(rtm.classifyTrainingEvidence({ ...goodRun, source_type: 'LEGACY_MIGRATED' }).productionGrade, false);
       assertEq(rtm.classifyTrainingEvidence({ ...goodRun, dataset_snapshot_json: '{"pack":"builtin-needle-coke-demo"}' }).productionGrade, false);
+      assertEq(rtm.classifyTrainingEvidence({ ...goodRun, dataset_snapshot_json: '{"data_origin":"MIXED"}' }).productionGrade, false);
+      assertEq(rtm.classifyTrainingEvidence({ ...goodRun, dataset_snapshot_json: '{"data_origin":"LEGACY_EXISTING"}' }).productionGrade, false);
       assertEq(rtm.classifyTrainingEvidence(null).productionGrade, false);
     });
 

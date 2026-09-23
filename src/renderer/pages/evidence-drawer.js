@@ -204,6 +204,32 @@
     rows += _kvRow(_t('文件校验(SHA256)'), target.sourceFileSha256 ? '<span class="mono-num" style="font-size:calc(11px * var(--font-scale))">' + _esc(target.sourceFileSha256) + '</span>' : null);
     rows += _kvRow(_t('文件导入回执'), target.importBatchId != null ? _esc(String(target.importBatchId)) : null);
     rows += _kvRow(_t('申报人/时间'), (target.sourceDeclaredBy || target.sourceDeclaredAt) ? _esc([target.sourceDeclaredBy, target.sourceDeclaredAt].filter(Boolean).join(' · ')) : null);
+    if (target.sourceLocator) {
+      var locator = null;
+      try { locator = JSON.parse(String(target.sourceLocator)); } catch (e) { /* 历史来源可能是纯文本定位符 */ }
+      if (locator && typeof locator === 'object' && !Array.isArray(locator)) {
+        var locatorLabels = {
+          file_name: _t('文件名'), worksheet: _t('工作表'), row: _t('行'),
+          source_column: _t('来源列'), cell: _t('单元格'), target_table: _t('目标表'),
+          target_row_id: _t('目标行'), target_column: _t('目标字段'),
+          source_unit: _t('来源单位'), target_unit: _t('任务单位'),
+          window_id: _t('时间窗'), window_start: _t('窗起点'), window_end: _t('窗终点'),
+        };
+        Object.keys(locatorLabels).forEach(function (key) {
+          if (locator[key] != null && locator[key] !== '') rows += _kvRow(locatorLabels[key], _esc(String(locator[key])));
+        });
+        if (locator.unit_conversion && typeof locator.unit_conversion === 'object') {
+          var conversion = locator.unit_conversion;
+          var fromTo = (conversion.from != null ? conversion.from : locator.source_unit) + ' → ' +
+            (conversion.to != null ? conversion.to : locator.target_unit);
+          var converted = conversion.output_value != null ? ' = ' + conversion.output_value
+            : (conversion.value != null ? ' = ' + conversion.value : '');
+          rows += _kvRow(_t('单位换算'), _esc(fromTo + converted));
+        }
+      } else {
+        rows += _kvRow(_t('文件位置'), _esc(String(target.sourceLocator)));
+      }
+    }
     rows += _kvRow(_t('核验人/时间'), (target.verifiedBy || target.verifiedAt) ? _esc([target.verifiedBy, target.verifiedAt].filter(Boolean).join(' · ')) : null);
     rows += _kvRow(_t('核验说明'), target.verificationNote ? _esc(target.verificationNote) : null);
 

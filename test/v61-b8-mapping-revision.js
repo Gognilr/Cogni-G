@@ -165,7 +165,8 @@ const DDL = `
     batch_id INTEGER PRIMARY KEY AUTOINCREMENT,
     file_name TEXT NOT NULL,
     file_sha256 TEXT NOT NULL UNIQUE,
-    process_code TEXT
+    process_code TEXT,
+    data_origin TEXT NOT NULL DEFAULT 'LEGACY_EXISTING'
   );
   CREATE TABLE historian_samples (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -173,6 +174,7 @@ const DDL = `
     field_code TEXT NOT NULL,
     sampled_at TEXT NOT NULL,
     value REAL NOT NULL,
+    data_origin TEXT NOT NULL DEFAULT 'LEGACY_EXISTING',
     UNIQUE(field_code, sampled_at)
   );
   CREATE TABLE historian_unmapped_rows (
@@ -397,8 +399,8 @@ function publish(sourceService, mappingService, idempotencyKey, expectedRevision
 }
 
 function insertBatch(db, id, suffix) {
-  db.prepare(`INSERT INTO historian_import_batches(batch_id,file_name,file_sha256,process_code)
-    VALUES (?,?,?,'PROC-A')`).run(id, `dcs-${suffix}.csv`, String(suffix).repeat(64).slice(0, 64));
+  db.prepare(`INSERT INTO historian_import_batches(batch_id,file_name,file_sha256,process_code,data_origin)
+    VALUES (?,?,?,'PROC-A','IMPORTED')`).run(id, `dcs-${suffix}.csv`, String(suffix).repeat(64).slice(0, 64));
 }
 
 (function run() {
@@ -524,8 +526,10 @@ function insertBatch(db, id, suffix) {
   assert.strictEqual(result.rows_examined, 5);
   assert.strictEqual(result.matched_rows, 4);
   assert.strictEqual(result.inserted_rows, 1);
-  assert.strictEqual(db.prepare(`SELECT value FROM historian_samples
-    WHERE field_code='temp_a' AND sampled_at='2026-01-01T00:00:01.000Z'`).get().value, 10);
+  assert.deepStrictEqual(db.prepare(`SELECT value,data_origin FROM historian_samples
+    WHERE field_code='temp_a' AND sampled_at='2026-01-01T00:00:01.000Z'`).get(), {
+    value: 10, data_origin: 'IMPORTED',
+  }, 'TC61-MAPREV-006：映射回填继承原导入回执来源');
   assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM historian_unmapped_rows
     WHERE batch_id=1 AND sampled_at='2026-01-01T00:00:01.000Z'`).get().n, 0);
   console.log('  ✓ TC61-MAPREV-006 成功行显式 INSERT 后才转移暂存证据');

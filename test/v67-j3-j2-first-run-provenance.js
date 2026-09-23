@@ -237,6 +237,11 @@ app.whenReady().then(async () => {
       }
     });
 
+    check('B5a demo status 声明配套演示业务数据的工艺作用域', () => {
+      assert.strictEqual(demoDataService.getStatus().supported_process_code, 'needle_coke',
+        '首启向导需要据此防止把一套工艺的演示数据装进另一套工艺');
+    });
+
     // B6 守形态：下一个往 historian_samples 插演示行的种子不许再漏血缘两列。
     check('B6 演示种子对 historian_samples 的每条 INSERT 都必须写全血缘两列', () => {
       const seedSrc = fs.readFileSync(path.join(root, 'src', 'services', 'seed-data.ts'), 'utf-8');

@@ -96,11 +96,53 @@
     return { conclusion: conclusion, cells: cells, evidence: evidence, technicalEvidence: technicalEvidence };
   }
 
+  function _parseJsonObject(value) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+    if (typeof value !== 'string' || !value.trim()) return null;
+    try {
+      var parsed = JSON.parse(value);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch (e) { return null; }
+  }
+
+  /**
+   * Find the newest completed online/offline analysis event with captured decision evidence.
+   * Missing logs or legacy rows without a snapshot stay unknown; callers must not infer NOT_USED.
+   */
+  function latestDecisionEvidenceFromAuditLogs(logs) {
+    var allowedActions = {
+      MODEL_CALL_SUCCEEDED: true,
+      MODEL_CALL_FAILED: true,
+      OFFLINE_IMPORT_VERIFIED: true,
+    };
+    var rows = (Array.isArray(logs) ? logs : []).map(function (log) {
+      if (!log || !allowedActions[String(log.action_code || '').toUpperCase()]) return null;
+      var detail = _parseJsonObject(log.detail_json) || {};
+      var evidence = _parseJsonObject(detail.decision_evidence)
+        || _parseJsonObject(detail.decisionEvidence)
+        || _parseJsonObject(detail.evidence && detail.evidence.decision_evidence);
+      if (!evidence || typeof evidence.ml_status !== 'string') return null;
+      return {
+        id: log.id == null ? null : log.id,
+        created_at: log.created_at || null,
+        action_code: String(log.action_code).toUpperCase(),
+        decision_evidence: evidence,
+      };
+    }).filter(Boolean);
+    rows.sort(function (a, b) {
+      var byTime = String(b.created_at || '').localeCompare(String(a.created_at || ''));
+      if (byTime) return byTime;
+      return Number(b.id || 0) - Number(a.id || 0);
+    });
+    return rows.length ? rows[0] : null;
+  }
+
   return {
     CELL_KEYS: CELL_KEYS,
     CELL_LABELS: CELL_LABELS,
     buildCell: buildCell,
     buildDisclosureModel: buildDisclosureModel,
+    latestDecisionEvidenceFromAuditLogs: latestDecisionEvidenceFromAuditLogs,
   };
 });
 
@@ -142,6 +184,70 @@
       '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _esc(label) + '</span>' +
       '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:' + color + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _esc(displayText) + '</span>' +
     '</div>';
+  }
+
+  function renderMlNotUsedDisclosure(auditLogs) {
+    var latest = Model.latestDecisionEvidenceFromAuditLogs(auditLogs);
+    var evidence = latest && latest.decision_evidence;
+    if (!evidence || String(evidence.ml_status).toLowerCase() !== 'not_used') return '';
+
+    var allCodes = Array.isArray(evidence.reason_codes)
+      ? evidence.reason_codes.filter(function (code) { return typeof code === 'string' && code.trim(); })
+      : [];
+    var mlCodes = allCodes.filter(function (code) { return code.indexOf('ML_') === 0; });
+    var humanReasons = mlCodes.map(function (code) {
+      var labelled = window.HumanLabels && typeof window.HumanLabels.reason === 'function'
+        ? window.HumanLabels.reason(code)
+        : null;
+      return labelled && labelled.known ? labelled.label : '';
+    }).filter(Boolean);
+    humanReasons = Array.from(new Set(humanReasons));
+    var reasonSummary = humanReasons.length
+      ? humanReasons.join('；')
+      : _t(allCodes.length ? '具体原因请查看技术全文' : '具体原因未留存，请查看技术全文');
+    var conclusion = _t('本次未使用历史模型参考（原因：{reason}）', { reason: reasonSummary });
+    var modelLabel = _t('本次未使用历史模型参考');
+    var ruleLabels = {
+      passed: _t('通过'),
+      violated: _t('未通过'),
+      failed: _t('检查失败'),
+      skipped: _t('未执行'),
+    };
+    var ruleStatus = String(evidence.rule_status || '').toLowerCase();
+    var ruleTones = { passed: 'success', violated: 'danger', failed: 'danger', skipped: 'muted' };
+    var technicalReasons = allCodes.map(function (code) {
+      var labelled = window.HumanLabels && typeof window.HumanLabels.reasonText === 'function'
+        ? window.HumanLabels.reasonText(code)
+        : code;
+      return { code: code, message: labelled || code };
+    });
+    var technicalConditions = [
+      { reason: _t('来源模式：{mode}', { mode: evidence.source_mode || _t('未知') }) },
+      { reason: _t('ML 状态：{status}', { status: evidence.ml_status }) },
+      { reason: _t('第一道预测规则：{status}', { status: evidence.first_rule_status || _t('未知') }) },
+      { reason: _t('是否允许进入专家决策：{allowed}', { allowed: evidence.decision_allowed === true ? _t('是') : evidence.decision_allowed === false ? _t('否') : _t('未知') }) },
+    ];
+    if (allCodes.length === 0) technicalConditions.push({ reason: _t('ML 原因码未留存') });
+
+    var model = Model.buildDisclosureModel({
+      conclusion: conclusion,
+      modelQualification: { value: modelLabel, tone: 'warning', detail: reasonSummary },
+      ood: { notApplicable: true, detail: _t('本次没有运行历史模型预测') },
+      rules: {
+        value: ruleLabels[ruleStatus] || _t('未知'),
+        tone: ruleTones[ruleStatus] || 'unknown',
+        detail: ruleStatus ? '' : _t('规则状态未留存'),
+      },
+      interval: { notApplicable: true, detail: _t('本次没有历史模型预测区间') },
+      risk: { value: _t('未知'), tone: 'unknown', detail: _t('未据此披露风险结论') },
+      technicalEvidence: {
+        snapshotId: latest.created_at || latest.action_code,
+        status: evidence.state || evidence.ml_status,
+        reasons: technicalReasons,
+        conditions: technicalConditions,
+      },
+    });
+    return render(model, { compact: true });
   }
 
   /**
@@ -197,6 +303,7 @@
     CELL_KEYS: Model.CELL_KEYS,
     CELL_LABELS: Model.CELL_LABELS,
     buildDisclosureModel: Model.buildDisclosureModel,
+    renderMlNotUsedDisclosure: renderMlNotUsedDisclosure,
     render: render,
   };
 

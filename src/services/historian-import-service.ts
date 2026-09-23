@@ -101,6 +101,7 @@ import {
   type HistorianStreamResult,
 } from './historian-stream-ingestion-service';
 import { SteadyAlignmentService, STEADY_ALIGNMENT_CONTRACT } from './steady-alignment-service';
+import { isProductionMode } from './runtime-mode-service';
 
 const log = makeLogger('HistorianImport');
 
@@ -122,6 +123,8 @@ export interface HistorianAutomaticMappingPreviewOptions {
   sourceSystemCode?: string;
   plantCode?: string | null;
   unitCode?: string | null;
+  /** B3：启用操作员逐列确认候选；默认路径保持原 fail-closed 语义。 */
+  operatorConfirmation?: boolean;
 }
 
 export interface HistorianPreviewOptions {
@@ -699,7 +702,7 @@ export class HistorianImportService {
         ...(context.unitCode !== undefined ? { unit_code: context.unitCode } : {}),
         headers: [...parsed.header],
         columns,
-      });
+      }, { operatorConfirmation: context.operatorConfirmation === true });
       return {
         status: 'READY',
         layout,
@@ -998,6 +1001,40 @@ export class HistorianImportService {
       try {
         reportProgress('committing', facts.dataRowCount, facts.dataRowCount);
         report = db.transaction((): ImportReport => {
+          const overlappingReceipt = db.prepare(`
+            SELECT b.batch_id, b.file_name, b.time_from, b.time_to, b.process_code
+              FROM historian_import_batches b
+             WHERE julianday(b.time_from) <= julianday(?)
+               AND julianday(b.time_to) >= julianday(?)
+               AND (? IS NULL OR b.process_code IS NULL OR b.process_code = ?)
+               AND b.template_id IS NULL
+               AND NOT EXISTS (
+                 SELECT 1 FROM data_lineage_records l
+                  WHERE l.import_batch_id = b.batch_id
+                    AND l.source_system IN ('LIMS_FILE_EXPORT', 'lab_report')
+               )
+             ORDER BY b.batch_id
+             LIMIT 1
+          `).get(result.timeTo, result.timeFrom, batchProcessCode, batchProcessCode) as {
+            batch_id: number;
+            file_name: string;
+            time_from: string;
+            time_to: string;
+            process_code: string | null;
+          } | undefined;
+          if (overlappingReceipt) {
+            const priorProcess = overlappingReceipt.process_code ?? '未分类工艺';
+            const currentProcess = batchProcessCode ?? '未分类工艺';
+            throw Object.assign(
+              new Error(
+                `本文件时间范围 ${result.timeFrom} 至 ${result.timeTo} 与既有回执 `
+                  + `#${overlappingReceipt.batch_id}「${overlappingReceipt.file_name}」`
+                  + `（${overlappingReceipt.time_from} 至 ${overlappingReceipt.time_to}，工艺 ${priorProcess}）重叠。`
+                  + `本次工艺为 ${currentProcess}，整文件未导入；请先切分为不重叠时间段，或核实并处理原回执。`,
+              ),
+              { errorCode: 'HISTORIAN_TIME_RANGE_OVERLAP' },
+            );
+          }
           const batchId = writeImportReceipt({
             fileName: facts.fileName,
             fileSha256: facts.sha256,
@@ -1252,7 +1289,9 @@ export class HistorianImportService {
       SELECT b.*,
         (SELECT COUNT(*) FROM historian_samples s WHERE s.batch_id = b.batch_id)       AS sample_count,
         (SELECT COUNT(*) FROM historian_unmapped_rows u WHERE u.batch_id = b.batch_id) AS unmapped_count
-      FROM historian_import_batches b ORDER BY b.batch_id DESC
+      FROM historian_import_batches b
+      WHERE COALESCE(b.status,'') <> 'task_file_imported'
+      ORDER BY b.batch_id DESC
     `).all();
   }
 
@@ -1861,7 +1900,7 @@ export class HistorianImportService {
 
   async confirmWindows(
     windowIds: number[],
-    mode: 'ml_pool' | 'task',
+    mode: 'ml_pool' | 'task' | 'file_task',
     extra?: { labels?: Record<number, Record<string, number>>; operatorName?: string; operatorUserId?: number | null }
   ): Promise<{
     confirmed: number; taskIds?: number[]; mlTotal?: number;
@@ -1877,6 +1916,10 @@ export class HistorianImportService {
       .map(id => db.prepare("SELECT * FROM steady_state_windows WHERE window_id = ? AND status = 'candidate'").get(id) as SteadyWindow | undefined)
       .filter((w): w is SteadyWindow => !!w);
     if (windows.length === 0) throw new Error('所选窗均不存在或已处理（仅 candidate 状态可确认）');
+
+    // B1 的普通任务入口与 J85 的批次确认门保持分离：文件来源任务必须由单独按钮显式选择，
+    // 其值仍只走 fillTaskFromWindowStats 与同事务派生血缘，不伪造成已确认批次事实。
+    if (mode === 'file_task') return this.createFileSourceTasksFromWindows(db, windows, extra);
 
     if (mode === 'ml_pool') {
       // #13：按字段所属工艺分桶路由（杜绝全部落默认 needle_coke 池 + 特征行跨工艺串味）
@@ -2076,10 +2119,21 @@ export class HistorianImportService {
     const taskModeLinks: SteadyWindowLinkResult[] = [];
     for (const w of windows) {
       const { fields: stats } = parseWindowStats(w.stats_json); // A3s：同上，__meta 不得落成幻影测点
-      // 生产模式下，任务必须在创建时绑定唯一且已确认的生产批次。
-      // 这里只做纯查询，不猜测归属；无批次或多批次时让 taskRepository
-      // 在 PRODUCTION 模式下 fail-closed，避免先建出孤儿任务再补链。
+      // B1 放开的是普通文件来源任务创建；稳态窗的“确认并建任务”仍属于批次证据操作，
+      // 正式模式必须在这条专用入口内绑定唯一、已确认批次，不能借通用建任务规则绕过。
       const productionBatch = findContainingProductionBatch(db, w);
+      if (isProductionMode(db) && (!productionBatch.batchId || productionBatch.ambiguous)) {
+        throw new Error(productionBatch.ambiguous
+          ? '正式模式下该稳态窗匹配多个生产批次，无法创建批次任务'
+          : '正式模式下确认稳态窗并建任务必须绑定已确认的生产批次');
+      }
+      if (isProductionMode(db) && productionBatch.batchId) {
+        const batchStatus = db.prepare('SELECT status FROM production_batches WHERE id=?')
+          .get(productionBatch.batchId) as { status: string } | undefined;
+        if (!batchStatus || batchStatus.status !== 'confirmed') {
+          throw new Error('正式模式下确认稳态窗并建任务只能绑定已确认的生产批次');
+        }
+      }
       // #13：先从窗内字段确定唯一工艺，再把工艺归属随任务创建一并落库。
       // 跨工艺或全未分类仍保持 NULL，不能靠时间窗或调用方名称臆断。
       const wProcs = new Set<string>();
@@ -2116,6 +2170,111 @@ export class HistorianImportService {
       taskIds.push(task.id);
     }
     return { confirmed: windows.length, taskIds, batch_link: summarizeSteadyLinks(taskModeLinks) };
+  }
+
+  private createFileSourceTasksFromWindows(
+    db: Database.Database,
+    windows: SteadyWindow[],
+    extra?: { labels?: Record<number, Record<string, number>>; operatorName?: string; operatorUserId?: number | null },
+  ): { confirmed: number; taskIds: number[] } {
+    const { taskRepository } = require('../repositories/task-repository') as typeof import('../repositories/task-repository');
+    const { TaskType, TaskSource, ConfidentialityLevel } = require('../shared/enums') as typeof import('../shared/enums');
+    const { persistTaskEvidenceWindow } = require('./task-evidence-window') as typeof import('./task-evidence-window');
+    const { autopublishEvidenceSnapshot } = require('./evidence-snapshot-autopublish') as typeof import('./evidence-snapshot-autopublish');
+    const { batchTraceService } = require('./batch-trace-service') as typeof import('./batch-trace-service');
+    const { taskBatchAlignmentService } = require('./task-batch-alignment-service') as typeof import('./task-batch-alignment-service');
+    const actorName = String(extra?.operatorName || '').trim();
+    const actorUserId = Number(extra?.operatorUserId);
+    if (!actorName || !Number.isSafeInteger(actorUserId) || actorUserId <= 0) {
+      throw new Error('文件来源稳态窗建任务必须绑定当前登录操作员');
+    }
+
+    const processByField = this.fieldProcessMap();
+    const taskIds: number[] = [];
+    db.transaction(() => {
+      for (const window of windows) {
+        if (window.batch_id == null) throw new Error(`稳态窗 #${window.window_id} 没有文件导入回执，无法冻结文件来源`);
+        const receipt = db.prepare('SELECT batch_id,file_name,file_sha256 FROM historian_import_batches WHERE batch_id=?')
+          .get(window.batch_id) as { batch_id: number; file_name: string; file_sha256: string } | undefined;
+        if (!receipt || !/^[a-f0-9]{64}$/i.test(receipt.file_sha256)) {
+          throw new Error(`稳态窗 #${window.window_id} 的文件回执缺失或 SHA-256 无效`);
+        }
+        const stats = parseWindowStats(window.stats_json).fields;
+        const fields = Object.keys(stats);
+        if (fields.length === 0) throw new Error(`稳态窗 #${window.window_id} 没有可导入字段`);
+        const processes = new Set(fields.map(code => processByField.get(code) ?? null));
+        if (processes.size !== 1 || processes.has(null)) {
+          throw new Error(`稳态窗 #${window.window_id} 涉及多个工艺或无法确认唯一工艺`);
+        }
+        const processCode = window.process_code || [...processes][0];
+        if (!processCode || !processes.has(processCode)) {
+          throw new Error(`稳态窗 #${window.window_id} 的工艺与字段字典不一致`);
+        }
+        const task = taskRepository.createTask({
+          task_name: `文件来源稳态窗 ${window.win_start.replace('T', ' ')} ~ ${window.win_end.slice(11)}`,
+          task_type: TaskType.CURRENT_OPTIMIZATION,
+          task_source: TaskSource.MANUAL_CREATE,
+          confidentiality_level: ConfidentialityLevel.NORMAL,
+          target_summary: `由本地文件 ${receipt.file_name} 的稳态窗（${fields.length} 个字段）生成；尚未关联确认生产批次`,
+          creator_name: actorName,
+          creator_user_id: actorUserId,
+          process_code: processCode,
+          production_batch_id: null,
+        });
+        if (!persistTaskEvidenceWindow(db, task.id, window.win_start, window.win_end, 'steady_window')) {
+          throw new Error(`稳态窗 #${window.window_id} 的证据时间窗写入失败`);
+        }
+        const lineageResult = this.fillTaskFromWindowStats(task.id, stats, window, {
+          productionBatchId: null,
+          upstreamImportBatchIds: [Number(window.batch_id)],
+          performedBy: actorName,
+        });
+        const recordedFields = new Set(lineageResult.recorded.map(item => item.field_code));
+        const missingLineage = fields.filter(field => !recordedFields.has(field));
+        if (missingLineage.length > 0 || lineageResult.recorded.length !== fields.length) {
+          const skipped = lineageResult.skipped.filter(item => missingLineage.includes(item.field_code))
+            .map(item => `${item.field_code}: ${item.reason}`).join('；') || missingLineage.join('、') || '未生成派生血缘';
+          throw new Error(`稳态窗文件来源血缘不完整，字段 ${skipped}`);
+        }
+        const facts = lineageResult.recorded.map(item => ({
+          lineage_id: item.lineage_id,
+          field_code: item.field_code,
+          value: stats[item.field_code].mean,
+          unit: (db.prepare('SELECT unit FROM field_dictionary WHERE field_code=?').get(item.field_code) as { unit: string | null } | undefined)?.unit ?? null,
+          locator: {
+            import_batch_id: Number(window.batch_id),
+            window_id: window.window_id,
+            window_start: window.win_start,
+            window_end: window.win_end,
+            field_code: item.field_code,
+            aggregation: 'mean',
+            sample_count: stats[item.field_code].n,
+          },
+        }));
+        autopublishEvidenceSnapshot(db, {
+          task_id: task.id,
+          process_code: processCode,
+          source_kind: 'HISTORIAN_FILE_WINDOW',
+          import_batch_id: Number(window.batch_id),
+          source_file_name: receipt.file_name,
+          source_file_sha256: receipt.file_sha256.toLowerCase(),
+          evidence_window: { start: window.win_start, end: window.win_end },
+          facts,
+          actor_user_id: actorUserId,
+          actor_name: actorName,
+          declared_at: new Date().toISOString(),
+        });
+        db.prepare("UPDATE steady_state_windows SET status='confirmed',task_id=? WHERE window_id=? AND status='candidate'")
+          .run(task.id, window.window_id);
+        if (!db.prepare('SELECT 1 FROM steady_state_windows WHERE window_id=? AND task_id=? AND status=\'confirmed\'')
+          .get(window.window_id, task.id)) throw new Error(`稳态窗 #${window.window_id} 状态发生并发变化`);
+        // V6.8 B4：批次匹配失败/歧义只写持久待办，不影响文件来源任务继续分析。
+        taskBatchAlignmentService.alignFileTask(task.id, window.window_id, actorName, db);
+        batchTraceService.ensureTaskBatchTrace(task.id);
+        taskIds.push(task.id);
+      }
+    })();
+    return { confirmed: windows.length, taskIds };
   }
 
   // ════ P0-D3 多速率时滞对齐 ═══════════════════════════════════════════════════
@@ -2769,9 +2928,11 @@ export class HistorianImportService {
       productionBatchId?: string | null;
       upstreamImportBatchIds?: number[];
       performedBy?: string | null;
+      /** B5：完整导入回执时间段，不代表通过判稳的 steady_state_windows。 */
+      sourceKind?: 'steady_window' | 'file_import_range';
       onLineage?: (result: WindowAggregateLineageResult) => void;
     },
-  ): void {
+  ): WindowAggregateLineageResult {
     const db = getDatabase();
     interface BoundInfo { node_id: string; node_type: string; display_name: string; node_code: string | null; parent_area_code: string | null; parent_stage_code: string | null; field_name: string; unit: string | null; is_external_send: number }
     const bindStmt = db.prepare(`
@@ -2810,6 +2971,7 @@ export class HistorianImportService {
     // 逐条落库的聚合事实清单，落表后在同一事务里为它们补派生血缘（O64-1/O64-3）。
     const aggregateFacts: WindowAggregateFactInput[] = [];
 
+    let lineageResult: WindowAggregateLineageResult = { recorded: [], skipped: [] };
     db.transaction(() => {
       // 设备字段：area → stage → unit → metric_values
       const areaIds = new Map<string, number>();
@@ -2892,8 +3054,10 @@ export class HistorianImportService {
       }
 
       // 任务备注追加窗口溯源信息
-      db.prepare('UPDATE analysis_tasks SET expert_note = ? WHERE id = ?')
-        .run(`数据来源：历史导入稳态窗 #${win.window_id}（${win.win_start} ~ ${win.win_end}）`, taskId);
+      const sourceNote = options?.sourceKind === 'file_import_range'
+        ? `数据来源：文件导入回执 #${win.batch_id ?? '-'}（完整文件时间范围 ${win.win_start} ~ ${win.win_end}；未声明为稳态窗）`
+        : `数据来源：历史导入稳态窗 #${win.window_id}（${win.win_start} ~ ${win.win_end}）`;
+      db.prepare('UPDATE analysis_tasks SET expert_note = ? WHERE id = ?').run(sourceNote, taskId);
       // V6.1 M9：本任务是按 winfeat.v1 契约口径落表的窗统计任务（mean→actual/current/average、
       // std→fluctuation_value），把契约哈希落在任务上——训练/预测两侧按同一哈希对齐特征，
       // 哈希漂移时下游能识别"该任务的落表口径与当前契约不同"，而不是静默混用。
@@ -2903,16 +3067,21 @@ export class HistorianImportService {
 
       // O64-1/O64-3：聚合事实的派生血缘与事实本身同事务落库。均值不再冒充某条原始观测，
       // 它自己是一条 CALCULATED 血缘，上游经 data_transformations 连回导入回执聚合行。
-      const lineage = recordWindowAggregateLineage(db, aggregateFacts, {
+      lineageResult = recordWindowAggregateLineage(db, aggregateFacts, {
         taskId,
         productionBatchId: options?.productionBatchId ?? null,
-        window: { start: win.win_start, end: win.win_end, windowId: win.window_id ?? null },
+        window: {
+          start: win.win_start,
+          end: win.win_end,
+          windowId: options?.sourceKind === 'file_import_range' ? null : win.window_id ?? null,
+        },
         upstreamImportBatchIds: options?.upstreamImportBatchIds ?? (win.batch_id != null ? [win.batch_id] : []),
         statistic: 'mean',
         performedBy: options?.performedBy ?? null,
       });
-      if (options?.onLineage) options.onLineage(lineage);
+      if (options?.onLineage) options.onLineage(lineageResult);
     })();
+    return lineageResult;
   }
 
   private productionBatchCodeForWindow(win: SteadyWindow): string {

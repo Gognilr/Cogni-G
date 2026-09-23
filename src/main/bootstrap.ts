@@ -214,6 +214,8 @@ function seedBundledMlModels(): void {
         appVersion: app.getVersion(),
         seededAt: new Date().toISOString(),
         source: 'packaged_resources',
+        data_origin: 'SYNTHETIC_DEMO',
+        customer_prediction_allowed: false,
       });
       seeded.push(entry.name);
     }

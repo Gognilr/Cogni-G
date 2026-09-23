@@ -53,11 +53,11 @@ app.whenReady().then(async () => {
     assert.strictEqual(confirmed.confirmed, 1, 'J85：唯一包含批次的稳态窗必须确认成功');
     assert.strictEqual(confirmed.taskIds.length, 1, 'J85：必须生成一条任务');
     const task = db.prepare(
-      'SELECT production_batch_id,process_code,runtime_mode FROM analysis_tasks WHERE id=?'
+      'SELECT production_batch_id,process_code,runtime_mode,evidence_status FROM analysis_tasks WHERE id=?'
     ).get(confirmed.taskIds[0]);
     assert.deepStrictEqual(task, {
-      production_batch_id: 'J85-PB', process_code: 'J85-PC', runtime_mode: 'PRODUCTION',
-    }, 'J85：任务创建时必须带权威生产批次与工艺');
+      production_batch_id: 'J85-PB', process_code: 'J85-PC', runtime_mode: 'PRODUCTION', evidence_status: 'batch_confirmed',
+    }, 'J85：任务创建时必须带权威生产批次、工艺与批次证据分类');
     const linked = db.prepare(
       'SELECT batch_id,steady_state_window_id,window_type,data_origin FROM batch_process_windows WHERE id=?'
     ).get(`steady-link:${winId}`);
@@ -99,4 +99,3 @@ app.whenReady().then(async () => {
     app.quit();
   }
 }).catch(error => { console.error(error); app.exit(1); });
-

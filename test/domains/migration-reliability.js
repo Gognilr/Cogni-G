@@ -39,6 +39,33 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.8 B5：v104 将导入回执与分析任务的幂等关联、来源种类和操作者写入可审计表。
+      104: { drop: mig.V104_REVERSE_SQL,
+             check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_import_handoff_links')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_table_info('task_import_handoff_links') WHERE name='request_sha256')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_foreign_key_list('task_import_handoff_links') WHERE \"table\"='historian_import_batches')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_foreign_key_list('task_import_handoff_links') WHERE \"table\"='analysis_tasks')" },
+      // V6.8 B4：v103 记录文件来源任务的批次对齐结果，并为歧义保留待复核队列。
+      103: { drop: mig.V103_REVERSE_SQL,
+             check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_batch_alignment_reviews')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_table_info('task_batch_alignment_reviews') WHERE name='candidate_batch_ids_json')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_table_info('task_batch_alignment_reviews') WHERE name='confidence_basis')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_foreign_key_list('task_batch_alignment_reviews') WHERE \"table\"='analysis_tasks')" },
+      // V6.8 B3：v102 建映射修订撤销主表及回执/任务影响标记表；
+      // 升级重放必须恢复三表与对映射 revision 的外键边界。
+      102: { drop: mig.V102_REVERSE_SQL,
+             check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_mapping_revision_revocations')"
+                    + " AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_mapping_revision_revocation_receipts')"
+                    + " AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_mapping_revision_revocation_tasks')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_table_info('source_mapping_revision_revocations') WHERE name='affected_tasks_sha256')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_foreign_key_list('source_mapping_revision_revocations') WHERE \"table\"='source_profile_mapping_revisions')" },
+      // V6.8 B2：v101 的产物是独立、恒 BLOCKED 的文件来源任务快照表；
+      // 升级重放必须恢复回执/血缘快照边界与事实载荷列。
+      101: { drop: mig.V101_REVERSE_SQL,
+             check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_file_evidence_snapshots')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_table_info('task_file_evidence_snapshots') WHERE name='source_file_sha256')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_table_info('task_file_evidence_snapshots') WHERE name='payload_json')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_table_info('task_file_evidence_snapshots') WHERE name='evidence_status')" },
       // V6.7 J82：v100 的产物是 v2 生产证据删除触发器的开发态合成边界。
       // 反向脚本恢复 v99 的全量 C1 阻断；重迁后同时钉住 synthetic 例外、
       // runtime profile 判据与 C1 兜底文案，避免只恢复了触发器名称却丢了安全边界。
@@ -263,6 +290,38 @@ async function runMigrationReliability({
     }
     await t('场景1 升级前快照已生成(pre-upgrade-*)且重迁至 LATEST',()=>{ if(s1err) throw s1err; assert(s1snapOk,'期望快照生成+版本达标+产物回补'); });
 
+    await t('v102 中途失败整包回滚并保持 user_version=101',()=>{
+      const p=path.join(fixDir,'v102-malformed.db'); fs.copyFileSync(baseFix,p);
+      const d=new BetterSqlite(p); d.exec(mig.V102_REVERSE_SQL);
+      d.exec('CREATE TABLE source_mapping_revision_revocations (revocation_id TEXT PRIMARY KEY)');
+      d.pragma('user_version = 101'); d.close();
+      let error=null; try{ dbMod.initDatabase(p); }catch(e){ error=e; }
+      try{ dbMod.closeDatabase(); }catch(_e){}
+      assertNotNull(error,'畸形同名 v102 表必须使迁移失败'); assertEq(error.name,'MigrationError');
+      const check=new BetterSqlite(p);
+      assertEq(check.pragma('user_version',{simple:true}),101,'失败不得推进 user_version');
+      assertEq(check.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('source_mapping_revision_revocation_receipts','source_mapping_revision_revocation_tasks')").get().n,0,
+        '失败不得残留同包新建的子表');
+      assertEq(check.prepare('PRAGMA table_info(source_mapping_revision_revocations)').all().map(x=>x.name).join(','),'revocation_id',
+        '迁移失败不得改写预存的畸形表');
+      check.close();
+    });
+
+    await t('v103 中途失败整包回滚并保持 user_version=102',()=>{
+      const p=path.join(fixDir,'v103-malformed.db'); fs.copyFileSync(baseFix,p);
+      const d=new BetterSqlite(p); d.exec(mig.V103_REVERSE_SQL);
+      d.exec('CREATE TABLE task_batch_alignment_reviews (review_id TEXT PRIMARY KEY)');
+      d.pragma('user_version = 102'); d.close();
+      let error=null; try{ dbMod.initDatabase(p); }catch(e){ error=e; }
+      try{ dbMod.closeDatabase(); }catch(_e){}
+      assertNotNull(error,'畸形同名 v103 表必须使迁移失败'); assertEq(error.name,'MigrationError');
+      const check=new BetterSqlite(p);
+      assertEq(check.pragma('user_version',{simple:true}),102,'失败不得推进 user_version');
+      assertEq(check.prepare('PRAGMA table_info(task_batch_alignment_reviews)').all().map(x=>x.name).join(','),'review_id',
+        '迁移失败不得改写预存的畸形表');
+      check.close();
+    });
+
     // —— 场景1b（A1-F 同轮）：升级前快照必须自成一池轮转，且不得误伤滚动池 ——
     // 原行为是**永不清理**（V5.2 B-1 刻意如此），实测一个月攒 97 MB 且仍在涨。改为按
     // PRE_UPGRADE_SNAPSHOT_KEEP 轮转后，必须钉死三件事，否则下次有人调回"永不清理"或
@@ -275,6 +334,11 @@ async function runMigrationReliability({
       const snapDir=path.join(fixDir,'db-snapshots');
       const KEEP=dbMod.PRE_UPGRADE_SNAPSHOT_KEEP;
       assert(Number.isInteger(KEEP)&&KEEP>0,'PRE_UPGRADE_SNAPSHOT_KEEP 必须导出为正整数，门才能守住它');
+      // 场景1已在同一临时目录生成过滚动快照。先清掉旧的 test-only rolling pool，
+      // 避免 guardDatabaseHealth 的正常 DB_SNAPSHOT_KEEP 轮转与本项要测的升级前池隔离互相干扰。
+      for (const f of fs.readdirSync(snapDir).filter(name => name.startsWith('snapshot-'))) {
+        fs.unlinkSync(path.join(snapDir, f));
+      }
       // 造 KEEP+3 份"陈旧"的升级前快照（mtime 依次更老），外加 2 份滚动池快照。
       fs.mkdirSync(snapDir,{recursive:true});
       for(let i=0;i<KEEP+3;i++){

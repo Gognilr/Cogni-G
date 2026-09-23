@@ -18,8 +18,13 @@ function _n2Tone(value) {
   var v = String(value || '').toUpperCase();
   if (['A', 'QUALIFIED', 'IN_DOMAIN', 'CORROBORATED', 'WITHIN', 'ACTUAL_COMPLETE'].indexOf(v) >= 0) return 'success';
   if (['D', 'BLOCKED', 'OUT_OF_DOMAIN', 'EXCEEDED', 'CONTRADICTED'].indexOf(v) >= 0) return 'danger';
-  if (['B', 'C', 'VALIDATED', 'NEAR_BOUNDARY', 'MAGNITUDE_DOUBT', 'UNVERIFIABLE', 'NO_LIMIT_DEFINED', 'ESTIMATED', 'SCENARIO', 'DECLARED_MISSING'].indexOf(v) >= 0) return 'warning';
+  if (['B', 'C', 'VALIDATED', 'NOT_USED', 'NEAR_BOUNDARY', 'MAGNITUDE_DOUBT', 'UNVERIFIABLE', 'NO_LIMIT_DEFINED', 'ESTIMATED', 'SCENARIO', 'DECLARED_MISSING'].indexOf(v) >= 0) return 'warning';
   return 'unknown';
+}
+
+function _n2ModelStatusLabel(value) {
+  if (String(value || '').toUpperCase() === 'NOT_USED') return t('本次未使用历史模型参考');
+  return value || t('未知');
 }
 
 function _buildN2Disclosure(snapshot, rec, taskId) {
@@ -29,17 +34,23 @@ function _buildN2Disclosure(snapshot, rec, taskId) {
   var status = String(snapshot.evidence_status || evidence.status || '').toUpperCase();
   var reasons = Array.isArray(evidence.reasons) ? evidence.reasons : [];
   var conditions = Array.isArray(evidence.conditions) ? evidence.conditions : [];
-  var conclusion = status ? t('证据门状态：') + status + (reasons[0] && reasons[0].message ? ' — ' + reasons[0].message : '') : t('证据快照尚未生成');
+  var modelStatus = snapshot.model_status || dims.modelStatus;
+  var modelNotUsed = String(modelStatus || '').toUpperCase() === 'NOT_USED';
+  var conclusion = status ? t('证据门状态：') + status
+    + (reasons[0] && reasons[0].message ? ' — ' + reasons[0].message : '')
+    + (modelNotUsed ? ' — ' + t('本次未使用历史模型参考') : '') : t('证据快照尚未生成');
   var interval = (rec && (rec.suggested_range_min != null || rec.suggested_range_max != null))
     ? { value: t('建议区间已核验'), tone: _n2Tone(status), detail: t('具体设定值仅向工艺操作角色展示') } : null;
   return window.ThreeTierDisclosure.buildDisclosureModel({
     conclusion: conclusion,
     dataGrade: { value: snapshot.data_grade || dims.dataGrade || t('未知'), tone: _n2Tone(snapshot.data_grade || dims.dataGrade) },
-    modelQualification: { value: snapshot.model_status || dims.modelStatus || t('未知'), tone: _n2Tone(snapshot.model_status || dims.modelStatus) },
+    modelQualification: { value: _n2ModelStatusLabel(modelStatus), tone: _n2Tone(modelStatus) },
     ood: { value: snapshot.ood_status || dims.ood || t('未知'), tone: _n2Tone(snapshot.ood_status || dims.ood) },
     rules: { value: snapshot.rule_status || dims.ruleVerdict || t('未知'), tone: _n2Tone(snapshot.rule_status || dims.ruleVerdict) },
     interval: interval,
-    risk: { value: snapshot.safety_status || dims.safety || t('未知'), tone: _n2Tone(snapshot.safety_status || dims.safety), detail: conditions.join('、') },
+    risk: { value: snapshot.safety_status || dims.safety || t('未知'), tone: _n2Tone(snapshot.safety_status || dims.safety), detail: conditions.map(function(code) {
+      return code === 'MODEL_NOT_USED' ? t('本次未使用历史模型参考') : code;
+    }).join('、') },
     technicalEvidence: { snapshotId: snapshot.id || snapshot.snapshot_id || null, status: status, dims: dims, reasons: reasons, conditions: conditions },
     evidence: rec && rec.action_target_code ? { entityType: 'task_field', entityId: taskId + '::' + rec.action_target_code, fieldCode: rec.action_target_code } : null,
   });
@@ -602,7 +613,10 @@ window.viewDecisionDetail = async function(taskId) {
       (window.api.predictionObservation ? window.api.predictionObservation.summaryForTask(taskId).catch(function() { return null; }) : Promise.resolve(null)),
       (window.api.decisionPipeline && window.api.decisionPipeline.options
         ? window.api.decisionPipeline.options(taskId).catch(function(error) { return { ok: false, errorMsg: error && error.message }; })
-        : Promise.resolve({ ok: false, errorMsg: t('授权清单或模型加载失败') }))
+        : Promise.resolve({ ok: false, errorMsg: t('授权清单或模型加载失败') })),
+      (window.api.audit && window.api.audit.listAuditLogsByTask
+        ? window.api.audit.listAuditLogsByTask(taskId).catch(function() { return []; })
+        : Promise.resolve([]))
     ]);
     var recs = _fetched[0];
     var taskObj = _fetched[1];
@@ -610,6 +624,7 @@ window.viewDecisionDetail = async function(taskId) {
     var _econRaw = _fetched[3];
     var _snapshots = _fetched[4];
     var _n2PerformanceResp = _fetched[6];
+    var _decisionAuditLogs = Array.isArray(_fetched[8]) ? _fetched[8] : [];
     _setDecisionPipelineOptions(taskId, _fetched[7]);
     var _n2Performance = gwUnwrap(_n2PerformanceResp, null);
     var _n2Snapshot = null;
@@ -713,6 +728,15 @@ window.viewDecisionDetail = async function(taskId) {
 
     // V6.3 R2：沿用现有决策详情，不创建平行中心；六步状态均来自 decisionPipeline IPC。
     body += _renderDecisionPipelinePanel(taskId, taskObj, recs, mlPredRaw);
+
+    // V6.8 A5：无历史模型参考时用共享三层披露；L1/L2 只给人话，原因码留在 L3。
+    if (window.ThreeTierDisclosure && typeof window.ThreeTierDisclosure.renderMlNotUsedDisclosure === 'function') {
+      var _mlNotUsedDisclosure = window.ThreeTierDisclosure.renderMlNotUsedDisclosure(_decisionAuditLogs);
+      if (_mlNotUsedDisclosure) {
+        body += '<div class="data-panel" style="margin-bottom:12px"><div class="data-panel-title">' +
+          icon('activity', { size: 14 }) + t('本次模型参考') + '</div>' + _mlNotUsedDisclosure + '</div>';
+      }
+    }
 
     // B2：推理血缘卡（Phase 8 GD-5）
     try {
@@ -991,37 +1015,21 @@ window.viewDecisionDetail = async function(taskId) {
         // 动作方向枚举转中文（模型原样输出 increase/decrease/hold，直接上屏中文用户看不懂）；
         // 与规则中心详情共用 app.js 的领域标签 helper，未知值仍保留并转义，不吞信息。
         var _dirLabel = escapeHtml(actionDirectionLabel(r.action_direction));
-        // B17: confidence bar（P2-4 聚合置信度优先展示，回退 ML 置信度等级）
+        // B17: recommendation confidence bar；只接受有 ML 预测证据支撑的聚合分值。
         var confPct = r.confidence_level === 'high' ? 90 : (r.confidence_level === 'medium' ? 55 : 20);
         var confColor = r.confidence_level === 'high' ? 'var(--success)' : (r.confidence_level === 'medium' ? 'var(--warning)' : 'var(--danger)');
         var confLabel = r.confidence_level === 'high' ? t('高') : (r.confidence_level === 'medium' ? t('中') : t('低'));
-        // P2-4: 使用 aggregated_confidence（聚合值）替换单维 ML 置信度百分比
-        var _aggConf = (r.aggregated_confidence != null && Number.isFinite(r.aggregated_confidence)) ? r.aggregated_confidence : null;
+        // 无 ML 预测的任务忽略历史派生聚合值，避免把未运行的验证当作可信度分量。
+        var _hasMlConfidence = (r.confidence_score != null && Number.isFinite(r.confidence_score));
+        var _aggConf = (_hasMlConfidence && r.aggregated_confidence != null && Number.isFinite(r.aggregated_confidence)) ? r.aggregated_confidence : null;
         if (_aggConf !== null) {
           confPct = Math.round(_aggConf * 100);
           confColor = confPct >= 70 ? 'var(--success)' : (confPct >= 40 ? 'var(--warning)' : 'var(--danger)');
           confLabel = confPct >= 70 ? t('高') : (confPct >= 40 ? t('中') : t('低'));
         }
-        // P2-4: 分量明细 tooltip（悬浮显示 ML/验证/SHAP/自检四分量）
-        var _verifyData = null;
-        try { _verifyData = r.local_verification_json ? JSON.parse(r.local_verification_json) : null; } catch(_e) {}
-        var _shapPct = (_verifyData && _verifyData.shap_consistency != null) ? Math.round(_verifyData.shap_consistency * 100) + '%' : t('待更新');
         var _mlPct = (r.confidence_score != null && Number.isFinite(r.confidence_score)) ? Math.round(r.confidence_score * 100) + '%' : t('待更新');
-        // P2-2：ML 交叉验证裁判"复核章"（四级判级）
-        var _VERDICT_META = {
-          corroborated:    { svgIcon: icon('check', { size: 12, color: 'var(--success)' }),  label: t('本地佐证'),     color: 'var(--success)' },
-          magnitude_doubt: { svgIcon: icon('alert', { size: 12, color: 'var(--warning)' }),  label: t('幅度存疑'),     color: 'var(--warning)' },
-          contradicted:    { svgIcon: icon('alert', { size: 12, color: 'var(--danger)' }),   label: t('本地数据不支持'), color: 'var(--danger)' },
-          unverifiable:    { svgIcon: '',                                                     label: t('无法佐证'),     color: 'var(--text-muted)' }
-        };
-        var _vd = r.verification_verdict && _VERDICT_META[r.verification_verdict] ? _VERDICT_META[r.verification_verdict] : null;
-        var _verifyTip = _vd ? _vd.label : t('待更新');
-        var _confTooltip = t('ML置信度') + ':' + _mlPct + ' | ' + t('影响集中度') + ':' + _shapPct + ' | ' + t('本地验证') + ':' + _verifyTip + ' | ' + t('自检') + ':' + t('待更新');
-        var verifyBadge = _vd
-          ? '<span title="' + escapeHtml(t('ML 本地交叉验证：把本建议动作反事实复算，核对效果方向是否朝目标收敛')) + '" style="display:inline-flex;align-items:center;gap:3px;font-size:calc(10px * var(--font-scale));font-weight:600;color:' + _vd.color + ';border:1px solid ' + _vd.color + ';border-radius:3px;padding:1px 6px;white-space:nowrap">' + (_vd.svgIcon || '') + escapeHtml(_vd.label) + '</span>'
-          : '';
+        var _confTooltip = t('ML置信度') + ':' + _mlPct;
         var confBar = '<div style="display:flex;align-items:center;gap:8px;padding:5px 12px;background:var(--bg-hover);border-bottom:1px solid var(--border)">' +
-          (verifyBadge ? verifyBadge : '') +
           '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);white-space:nowrap" title="' + escapeHtml(_confTooltip) + '">' + t('置信度') + (_aggConf !== null ? ' ⊕' : '') + '</span>' +
           '<div style="flex:1;height:5px;background:var(--border);border-radius:3px;overflow:hidden">' +
             '<div style="height:100%;width:' + confPct + '%;background:' + confColor + ';border-radius:3px"></div>' +
@@ -1195,7 +1203,7 @@ window.viewDecisionDetail = async function(taskId) {
             (r.constraint_notes ? '<div class="five-part-section"><h4>' + t('约束') + '</h4><p style="font-size:calc(12px * var(--font-scale));color:var(--warning)">' + escapeHtml(r.constraint_notes) + '</p></div>' : '') +
             (r.risk_notes ? '<div class="five-part-section"><h4>' + t('风险') + '</h4><p style="font-size:calc(12px * var(--font-scale));color:var(--danger)">' + escapeHtml(r.risk_notes) + '</p></div>' : '') +
             '<div class="five-part-section"><h4>' + t('决策状态') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + escapeHtml(statusLabel) +
-              (r.final_execution_value !== null ? t('，执行值：') + r.final_execution_value + unitStr : '') +
+              (r.final_execution_value !== null ? t('，批准值：') + r.final_execution_value + unitStr : '') +
             '</p></div>' +
             (r.expert_decision_status === 'rejected' && r.rejection_tags_json ? '<div class="five-part-section"><h4>' + t('驳回原因') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + _renderRejectionTagBadges(r.rejection_tags_json) + '</p></div>' : '') +
           '</div>' +
@@ -1215,7 +1223,7 @@ window.viewDecisionDetail = async function(taskId) {
               partialRangeHint +
               '<div style="display:flex;align-items:center;gap:8px">' +
                 '<input type="number" id="partial-val-' + r.id + '" class="form-input" style="flex:1;height:30px;font-size:calc(12px * var(--font-scale))" step="any" ' +
-                  (partialMidVal !== '' ? 'value="' + partialMidVal + '"' : 'placeholder="' + escapeHtml(t('实际执行值（留空=采纳建议值）')) + '"') + '>' +
+                  (partialMidVal !== '' ? 'value="' + partialMidVal + '"' : 'placeholder="' + escapeHtml(t('拟批准值（留空=采纳建议值）')) + '"') + '>' +
                 '<button class="btn btn-primary btn-sm" ' + gwAction('dec.confirmPartialInline', r.id) + '>' + t('确认') + '</button>' +
                 '<button class="btn btn-outline btn-sm" ' + gwAction('dec.cancelPartialInline', r.id) + '>' + t('取消') + '</button>' +
               '</div>' +
@@ -1531,7 +1539,7 @@ window.decideRec = function(recId, decision) {
 
   var body = rangeHintHtml +
     '<div class="form-group">' +
-      '<label class="form-label">' + t('实际执行值') + unitLabel + '</label>' +
+      '<label class="form-label">' + t('拟批准值') + unitLabel + '</label>' +
       '<div style="position:relative">' +
         '<input class="form-input" type="number" id="decideExecVal" placeholder="' + escapeHtml(t('留空表示采纳建议值')) + '" step="any"' +
           (hasRange
@@ -1558,7 +1566,7 @@ window.decideRec = function(recId, decision) {
 };
 
 /**
- * P3-T4: 实时校验实际执行值是否在物理安全区间内
+ * P3-T4: 实时校验拟批准值是否在物理安全区间内
  */
 window._validateExecValRange = function(input) {
   var val = input.value.trim();

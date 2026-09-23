@@ -106,6 +106,7 @@ function economicsApiNamespaces() {
 contextBridge.exposeInMainWorld('api', {
   task: {
     create: (params: unknown) => ipcRenderer.invoke('task:create', params),
+    handoffImportedReceipt: (input: unknown) => ipcRenderer.invoke('task:handoffImportedReceipt', input),
     previewFromProductionBatch: (input: unknown) => ipcRenderer.invoke('task:previewFromProductionBatch', input),
     createFromProductionBatch: (input: unknown) => ipcRenderer.invoke('task:createFromProductionBatch', input),
     list: (params: unknown) => ipcRenderer.invoke('task:list', params),
@@ -430,6 +431,8 @@ contextBridge.exposeInMainWorld('api', {
     deleteConfig: (id: number) => ipcRenderer.invoke('model:deleteConfig', id),
     // F 真·多模型主流程：决策中心读取每模型仲裁 meta
     listArbitration: (taskId: number) => ipcRenderer.invoke('model:listArbitration', taskId),
+    resolveOutboundPreview: (previewId: string, approvedHash: string | null) =>
+      ipcRenderer.invoke('model:resolveOutboundPreview', previewId, approvedHash),
   },
   backup: {
     restore: (password: string, capabilityToken: string) => ipcRenderer.invoke('backup:restore', password, capabilityToken),
@@ -460,6 +463,11 @@ contextBridge.exposeInMainWorld('api', {
     // V6.7 B2：认领表头强指纹。渲染层只给「文件 + 工艺 + 目标档案」，指纹由主进程算。
     bindHeaderFingerprint: (input: unknown, capabilityToken: string) =>
       ipcRenderer.invoke('sourceProfile:bindHeaderFingerprint', input, capabilityToken),
+    confirmOperatorMappings: (input: unknown, capabilityToken: string) =>
+      ipcRenderer.invoke('sourceProfile:confirmOperatorMappings', input, capabilityToken),
+    listMappingRevocations: (input: unknown) => ipcRenderer.invoke('sourceProfile:listMappingRevocations', input),
+    revokeMappingRevision: (input: unknown, capabilityToken: string) =>
+      ipcRenderer.invoke('sourceProfile:revokeMappingRevision', input, capabilityToken),
   },
   fieldMapping: {
     publishRevision: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('fieldMapping:publishRevision', input, capabilityToken),
@@ -501,6 +509,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   ml: {
     readinessGet: (params: { process_code: string; capability: string; model_registry_id?: number }) => ipcRenderer.invoke('mlReadiness:get', params),
+    productionColdStartStatus: (process_code: string) => ipcRenderer.invoke('mlReadiness:coldStartStatus', { process_code }),
     findSimilarArchived: (taskId: number, topN?: number) => ipcRenderer.invoke('ml:findSimilarArchived', taskId, topN),
     getPrediction: (taskId: number) => ipcRenderer.invoke('ml:getPrediction', taskId),
     trainFromArchived: (capabilityToken: string, excludeTaskIds?: number[]) => ipcRenderer.invoke('ml:trainFromArchived', capabilityToken, excludeTaskIds),
@@ -512,7 +521,7 @@ contextBridge.exposeInMainWorld('api', {
     clearData: (processCode?: string) => ipcRenderer.invoke('ml:clearData', processCode),
     trainStatus: (processCode?: string) => ipcRenderer.invoke('ml:trainStatus', processCode),
     modelCardEvidence: (processCode?: string) => ipcRenderer.invoke('ml:modelCardEvidence', processCode),
-    setSchema: (featureCols: string[], labelCols: string[], modelType?: string, baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string, validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling'; groupField?: string; timeField?: string; folds?: number }) => ipcRenderer.invoke('ml:setSchema', featureCols, labelCols, modelType, baselines, chainedTargets, processCode, validation),
+    setSchema: (featureCols: string[], labelCols: string[], modelType?: string, baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string, validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling' | 'time_rolling_batch'; groupField?: string; timeField?: string; folds?: number }) => ipcRenderer.invoke('ml:setSchema', featureCols, labelCols, modelType, baselines, chainedTargets, processCode, validation),
     // #24 异步反算：提交 / 轮询 / 取消
     reverseInferSubmit: (payload: unknown) => ipcRenderer.invoke('ml:reverseInferSubmit', payload),
     reverseInferStatus: (processCode?: string) => ipcRenderer.invoke('ml:reverseInferStatus', processCode),
@@ -560,6 +569,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   batchAlignment: {
     suggest: (input: unknown) => ipcRenderer.invoke('batchAlignment:suggest', input),
+    listTaskReviews: (input?: { process_code?: string; limit?: number }) => ipcRenderer.invoke('batchAlignment:listTaskReviews', input || {}),
   },
   batchLineage: {
     list: (processCode?: string) => ipcRenderer.invoke('batchLineage:list', processCode),
@@ -796,6 +806,7 @@ contextBridge.exposeInMainWorld('api', {
   recommendationEffectiveness: {
     upsert: (input: unknown) => ipcRenderer.invoke('recommendationEffectiveness:upsert', input),
     list: (task_id: number) => ipcRenderer.invoke('recommendationEffectiveness:list', { task_id }),
+    prefillImported: (task_id: number) => ipcRenderer.invoke('recommendationEffectiveness:prefillImported', { task_id }),
   },
   // V6.0 G3c：配置变更集（草稿→影响面预览→双人复核→版本化生效）
   configChangeSet: {
@@ -911,6 +922,10 @@ contextBridge.exposeInMainWorld('api', {
   },
   onModelCallComplete: (callback: (result: unknown) => void) => {
     ipcRenderer.on('model:callComplete', (_event, result) => callback(result));
+  },
+  onOutboundPreviewRequired: (callback: (payload: unknown) => void) => {
+    ipcRenderer.removeAllListeners('model:outboundPreviewRequired');
+    ipcRenderer.on('model:outboundPreviewRequired', (_event, payload) => callback(payload));
   },
   onMlBuildLog: (callback: (line: string) => void) => {
     // 每次调用时先清除旧监听，避免多次点击累积

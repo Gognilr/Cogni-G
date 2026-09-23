@@ -23,7 +23,8 @@ import { argon2id, argon2Verify } from 'hash-wasm';
 import crypto from 'crypto';
 import { reportRegistryService, ReportRegistration } from '../../services/report-registry-service';
 import { reportEvidenceService } from '../../services/report-evidence-service';
-import { safeXlsxIngestionService, xlsxRowsToRecords } from '../../services/safe-xlsx-ingestion-service';
+import { safeXlsxIngestionService } from '../../services/safe-xlsx-ingestion-service';
+import { importTaskTemplateFile } from '../../services/task-file-import-service';
 
 /** R3：报告只接受本地静态标记；移除可执行/远程资源，隐藏窗口再由 CSP 与导航拦截双重约束。 */
 function sanitizeReportHtml(raw: unknown): string {
@@ -437,108 +438,18 @@ export function registerSystemHandlers(ctx: IpcContext): void {
         maxTotalStringChars: 8 * 1024 * 1024,
         timeoutMs: 10_000,
       });
-      const sheets = new Map(workbook.sheets.map(sheet => [sheet.name, sheet.rows] as const));
       const db = getDatabase();
-      type ImportTable = 'task_process_metric_values' | 'task_stage_result_values' | 'task_product_result_values' | 'task_raw_material_metric_values';
-      type PendingUpdate = { table: ImportTable; id: number; values: Record<string, number | null> };
-      const pending: PendingUpdate[] = [];
-
-      const toNum = (v: unknown): number | null => {
-        if (v === null || v === undefined || v === '') return null;
-        const n = parseFloat(String(v));
-        return Number.isFinite(n) ? n : null;
-      };
-      const rowId = (value: unknown, sheetName: string): number | null => {
-        if (value === null || value === undefined || value === '') return null;
-        const text = String(value).trim();
-        if (!/^\d+$/.test(text)) throw reportError('SCHEMA_VALIDATION_FAILED', `${sheetName} 包含非法行 id`);
-        const id = parseInt(text, 10);
-        if (!Number.isInteger(id) || id <= 0) throw reportError('SCHEMA_VALIDATION_FAILED', `${sheetName} 包含非法行 id`);
-        return id;
-      };
-      const stageUpdate = (table: ImportTable, id: number, values: Record<string, number | null>): void => {
-        if (Object.keys(values).length === 0) return;
-        const found = db.prepare(`SELECT task_id FROM ${table} WHERE id = ?`).get(id) as { task_id: number } | undefined;
-        if (!found) throw reportError('ENTITY_NOT_FOUND', '模板包含不存在的任务数据行');
-        if (Number(found.task_id) !== taskId) throw reportError('ENTITY_ACCESS_DENIED', '模板包含无权修改的任务数据行');
-        pending.push({ table, id, values });
-      };
-
-      // Sheet 1: 工艺参数 → setpoint_value / actual_value
-      const ws1 = sheets.get('工艺参数');
-      if (ws1) {
-        const rows = xlsxRowsToRecords(ws1);
-        for (const row of rows) {
-          const id = rowId(row['id'], '工艺参数');
-          if (id == null) continue;
-          const upd: Record<string, number | null> = {};
-          const sv = toNum(row['设定值']); if (sv !== null) upd.setpoint_value = sv;
-          const av = toNum(row['实测值']); if (av !== null) upd.actual_value = av;
-          stageUpdate('task_process_metric_values', id, upd);
-        }
-      }
-
-      // Sheet 2: 中间检测 → current_value_number / target_value_number
-      const ws2 = sheets.get('中间检测');
-      if (ws2) {
-        const rows = xlsxRowsToRecords(ws2);
-        for (const row of rows) {
-          const id = rowId(row['id'], '中间检测');
-          if (id == null) continue;
-          const upd: Record<string, number | null> = {};
-          const cv = toNum(row['当前值']); if (cv !== null) upd.current_value_number = cv;
-          const tv = toNum(row['目标值']); if (tv !== null) upd.target_value_number = tv;
-          stageUpdate('task_stage_result_values', id, upd);
-        }
-      }
-
-      // Sheet 3: 产品指标 → current/target/actual _value_number
-      const ws3 = sheets.get('产品指标');
-      if (ws3) {
-        const rows = xlsxRowsToRecords(ws3);
-        for (const row of rows) {
-          const id = rowId(row['id'], '产品指标');
-          if (id == null) continue;
-          const upd: Record<string, number | null> = {};
-          const cv = toNum(row['当前值']); if (cv !== null) upd.current_value_number = cv;
-          const tv = toNum(row['目标值']); if (tv !== null) upd.target_value_number = tv;
-          const av = toNum(row['实际值']); if (av !== null) upd.actual_value_number = av;
-          stageUpdate('task_product_result_values', id, upd);
-        }
-      }
-
-      // Sheet 4: 原料参数 → value_number
-      const ws4 = sheets.get('原料参数');
-      if (ws4) {
-        const rows = xlsxRowsToRecords(ws4);
-        for (const row of rows) {
-          const id = rowId(row['id'], '原料参数');
-          if (id == null) continue;
-          const vn = toNum(row['数值']);
-          if (vn !== null) stageUpdate('task_raw_material_metric_values', id, { value_number: vn });
-        }
-      }
-
-      // 全文件先验证归属，再在单事务执行；任一越权/不存在/并发变化均不得部分写入。
-      db.transaction(() => {
-        for (const item of pending) {
-          const fields = Object.keys(item.values);
-          const values = fields.map((field) => item.values[field]);
-          const result = db.prepare(
-            `UPDATE ${item.table} SET ${fields.map((field) => `${field} = ?`).join(', ')} WHERE id = ? AND task_id = ?`,
-          ).run(...values, item.id, taskId);
-          if (result.changes !== 1) throw reportError('STATE_CONFLICT', '任务数据行已被并发修改');
-        }
-      })();
-      const count = (table: ImportTable): number => pending.filter((item) => item.table === table).length;
-      const metricCount = count('task_process_metric_values');
-      const stageResultCount = count('task_stage_result_values');
-      const productCount = count('task_product_result_values');
-      const rawCount = count('task_raw_material_metric_values');
-      const total = metricCount + stageResultCount + productCount + rawCount;
+      const user = ctx.currentUser();
+      const imported = importTaskTemplateFile(db, taskId, workbook, {
+        userId: user.id,
+        name: user.display_name || user.username,
+      });
+      const { counts } = imported;
       return {
         ok: true,
-        summary: `工艺参数 ${metricCount} 条，中间检测 ${stageResultCount} 条，产品指标 ${productCount} 条，原料参数 ${rawCount} 条（共 ${total} 条）`,
+        summary: `工艺参数 ${counts.task_process_metric_values} 条，中间检测 ${counts.task_stage_result_values} 条，产品指标 ${counts.task_product_result_values} 条，原料参数 ${counts.task_raw_material_metric_values} 条（共 ${imported.total} 条）；${imported.total ? '已记录文件来源，证据状态为未核验' : '没有可导入数值'}`,
+        evidence_status: imported.total ? 'BLOCKED' : null,
+        evidence_snapshot_id: imported.snapshot_id,
       };
     } catch (e: any) {
       if ((e as CodedError).errorCode) throw e;

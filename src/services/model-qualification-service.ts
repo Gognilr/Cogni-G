@@ -3,6 +3,8 @@ import { NON_EVIDENCE_DATA_ORIGINS } from '../shared/demo-provenance';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { GovernanceError, governanceService } from './governance-service';
+import { classifyTrainingEvidence, isProductionMode } from './runtime-mode-service';
+import { assessProductionBacktest } from './ml-production-backtest';
 
 /** K2：模型资格与注册表生命周期分离。此服务绝不自动修改 ml_model_registry.status。 */
 export type QualificationStatus = 'DEVELOPMENT' | 'VALIDATED' | 'QUALIFIED';
@@ -185,7 +187,8 @@ export class ModelQualificationService {
     const db = getDatabase();
     if (!db.prepare('SELECT 1 FROM ml_model_registry WHERE id=?').get(modelId)) throw new Error('模型注册记录不存在');
     const lineage = db.prepare(`SELECT run.lineage_status,run.lineage_invalidation_reason,run.created_by_user_id,
-        run.status AS training_status,run.dataset_sha256,registry.process_code
+        run.status AS training_status,run.source_type,run.source_reference,run.dataset_sha256,run.dataset_snapshot_json,
+        run.training_config_json,run.training_metrics_json,registry.process_code
       FROM ml_model_registry registry
       INNER JOIN model_training_runs run ON run.id=registry.training_run_evidence_id
       WHERE registry.id=?`).get(modelId) as {
@@ -193,7 +196,12 @@ export class ModelQualificationService {
         lineage_invalidation_reason?: string | null;
         created_by_user_id?: number | null;
         training_status: string;
+        source_type: string;
+        source_reference: string | null;
         dataset_sha256: string;
+        dataset_snapshot_json: string;
+        training_config_json: string;
+        training_metrics_json: string;
         process_code: string;
       } | undefined;
     if (!lineage || (lineage.lineage_status && lineage.lineage_status !== 'active')) {
@@ -310,6 +318,37 @@ export class ModelQualificationService {
     const last = batchFacts.last_time ? Date.parse(batchFacts.last_time) : NaN;
     const oodMetrics = checked.find(gate => gate.name === 'OOD')?.metrics || {};
     const oodRate = Number(oodMetrics.observed_ood_rate ?? oodMetrics.ood_rate);
+    let trainingConfig: Record<string, unknown> = {};
+    let trainingMetrics: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(lineage.training_config_json || '{}') as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) trainingConfig = parsed as Record<string, unknown>;
+    } catch { trainingConfig = {}; }
+    try {
+      const parsed = JSON.parse(lineage.training_metrics_json || '{}') as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) trainingMetrics = parsed as Record<string, unknown>;
+    } catch { trainingMetrics = {}; }
+    const productionBacktestRequired = isProductionMode(db);
+    const productionBacktest = assessProductionBacktest(
+      trainingMetrics,
+      trainingConfig.target_field_codes,
+      frozenNumber('min_interval_coverage'),
+    );
+    const trainingSource = classifyTrainingEvidence({
+      status: lineage.training_status,
+      source_type: lineage.source_type,
+      source_reference: lineage.source_reference,
+      dataset_snapshot_json: lineage.dataset_snapshot_json,
+      training_config_json: lineage.training_config_json,
+    });
+    if (!trainingSource.productionGrade) {
+      productionBacktest.missing.push(...trainingSource.reasons.map(reason => `训练来源：${reason}`));
+      productionBacktest.passed = false;
+    }
+    const d1BacktestPassed = !productionBacktestRequired || productionBacktest.passed;
+    if (productionBacktestRequired && !productionBacktest.passed) {
+      missing.push(...(productionBacktest.missing.length ? productionBacktest.missing : ['D1 上岗回测未通过']));
+    }
     const serverReadiness: DataReadinessEvidence = {
       real_independent_production_data: batchFacts.n > 0,
       independent_batch_count: batchFacts.n,
@@ -332,11 +371,20 @@ export class ModelQualificationService {
       ? readinessFailures(frozenCriteria, serverReadiness)
       : ['缺少与模型及工艺匹配的服务端冻结 ML readiness 配置'];
     missing.push(...readinessMissing);
-    const evidenceComplete = engineeringComplete && readinessMissing.length === 0;
+    const evidenceComplete = engineeringComplete && readinessMissing.length === 0 && d1BacktestPassed;
     const qualificationStatus: QualificationStatus = engineeringComplete
       ? (evidenceComplete ? 'QUALIFIED' : 'VALIDATED') : 'DEVELOPMENT';
     const id = randomUUID(); const now = new Date().toISOString();
-    const validationMetrics = Object.fromEntries(checked.map(gate => [gate.name, { ...gate.metrics, passed: gate.passed }]));
+    const validationMetrics = {
+      ...Object.fromEntries(checked.map(gate => [gate.name, { ...gate.metrics, passed: gate.passed }])),
+      D1_BACKTEST: {
+        ...productionBacktest,
+        required: productionBacktestRequired,
+        passed: d1BacktestPassed,
+        derivation_source: 'IMMUTABLE_TRAINING_RECEIPT_AND_FROZEN_THRESHOLD',
+        training_source: { production_grade: trainingSource.productionGrade, reasons: trainingSource.reasons },
+      },
+    };
     const tx = db.transaction(() => {
       db.prepare(`INSERT INTO model_qualifications
         (id,model_registry_id,qualification_status,engineering_complete,evidence_complete,training_batch_count,validation_batch_count,
@@ -357,12 +405,16 @@ export class ModelQualificationService {
         qualificationStatus === 'QUALIFIED' ? actor : null, qualificationStatus === 'QUALIFIED' ? now : null, now, now, input.actor_user_id,
       );
       auditRepository.writeAuditLog({ action_code: 'MODEL_QUALIFICATION_ASSESSED', action_target_type: 'model_qualifications', action_target_uuid: id, operator_name: actor,
-        detail_json: JSON.stringify({ model_registry_id: modelId, qualification_status: qualificationStatus, engineering_complete: engineeringComplete,
-          evidence_complete: evidenceComplete, missing_evidence: missing, derivation_source: 'SERVER_DB_FACTS' }) });
+      detail_json: JSON.stringify({ model_registry_id: modelId, qualification_status: qualificationStatus, engineering_complete: engineeringComplete,
+          evidence_complete: evidenceComplete, missing_evidence: missing, d1_backtest_required: productionBacktestRequired,
+          derivation_source: 'SERVER_DB_FACTS' }) });
     });
     tx();
     return { id, model_registry_id: modelId, qualification_status: qualificationStatus, engineering_complete: engineeringComplete, evidence_complete: evidenceComplete,
-      missing_evidence: missing, gate_results: Object.fromEntries(checked.map(gate => [gate.name, gate.passed])) };
+      missing_evidence: missing, gate_results: {
+        ...Object.fromEntries(checked.map(gate => [gate.name, gate.passed])),
+        D1_BACKTEST: d1BacktestPassed,
+      } };
   }
 
   /**

@@ -659,18 +659,23 @@ async function _dgRenderExceptionsTab() {
   var el = _dgContent();
   if (!el) return;
   el.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在汇总例外队列…')) + '</p></div>';
-  var unmapped = [], windows = [], dash = null;
+  var unmapped = [], windows = [], dash = null, taskBatchReviews = [];
   try {
     var results = await Promise.all([
       window.api.historian.listUnmappedTags(), window.api.historian.listWindows(undefined, 'candidate', _dgProcess || undefined),
-      window.api.dataQuality.dashboard({ processCode: _dgProcess || null })
+      window.api.dataQuality.dashboard({ processCode: _dgProcess || null }),
+      window.api.batchAlignment.listTaskReviews({ process_code: _dgProcess || undefined, limit: 200 })
     ]);
     unmapped = results[0] && results[0].ok ? (results[0].data || []) : [];
     windows = results[1] && results[1].ok ? (results[1].data || []) : [];
     dash = results[2] && results[2].ok ? results[2].data : null;
+    taskBatchReviews = results[3] && results[3].ok ? (results[3].data || []) : [];
   } catch (e) { /* 保留空队列和工具入口 */ }
   var qualityCount = dash && dash.anomalies ? ((dash.anomalies.critical || 0) + (dash.anomalies.major || 0)) : 0;
   var alignmentExceptions = _dgPipelineAlignmentResult ? (_dgPipelineAlignmentResult.exceptions || []) : [];
+  var taskReviewRows = taskBatchReviews.map(function (review) {
+    return '<tr><td class="mono">' + escapeHtml(review.task_code || String(review.task_id)) + '</td><td>' + escapeHtml(review.task_name || '') + '</td><td class="mono">' + escapeHtml(review.process_code || '') + '</td><td class="mono">' + escapeHtml((review.window_start || '') + ' ~ ' + (review.window_end || '')) + '</td><td class="mono">' + escapeHtml((review.candidate_batch_ids || []).join(', ') || '-') + '</td></tr>';
+  }).join('');
   var row = function(title, count, desc, tab, button) {
     return '<div class="data-panel" style="padding:12px 14px;margin-bottom:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div style="font-weight:600;font-size:calc(13px*var(--font-scale))">' + escapeHtml(title) + ' <span class="mono" style="color:' + (count ? 'var(--warning,var(--color-legacy-d97706))' : 'var(--success,var(--color-legacy-16a34a))') + '">' + escapeHtml(String(count)) + '</span></div><div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(desc) + '</div></div><button class="gw-btn" ' + gwAction('dg.switchTab', tab) + '>' + escapeHtml(button) + '</button></div>';
   };
@@ -678,7 +683,9 @@ async function _dgRenderExceptionsTab() {
     row(t('未映射位号'), unmapped.length, unmapped.length ? t('导入行已暂存，完成映射后可重跑，不会丢失。') : t('当前没有待补录位号。'), 'mapping', t('处理映射')) +
     row(t('待确认稳态窗'), windows.length, windows.length ? t('稳态检测已给出候选，需要人工确认或拒绝。') : t('当前没有等待确认的稳态候选。'), 'steady', t('处理稳态窗')) +
     row(t('质量事件'), qualityCount, qualityCount ? t('仅统计当前范围内的阻断与严重质量事件；详情仍以质量看板为准。') : t('当前范围内没有阻断或严重质量事件。'), 'quality', t('查看质量事件')) +
-    row(t('批次对齐歧义'), alignmentExceptions.length, alignmentExceptions.length ? t('本次只读批次对齐拒绝强配的化验结果，返回流水线可查看候选批次。') : t('尚未运行批次对齐，或本次对齐没有歧义。'), 'pipeline', t('查看对齐建议'));
+    row(t('批次对齐歧义'), alignmentExceptions.length, alignmentExceptions.length ? t('本次只读批次对齐拒绝强配的化验结果，返回流水线可查看候选批次。') : t('尚未运行批次对齐，或本次对齐没有歧义。'), 'pipeline', t('查看对齐建议')) +
+    row(t('文件来源任务批次待复核'), taskBatchReviews.length, taskBatchReviews.length ? t('系统没有替操作员选择候选批次；请由数据工程人员核对时间窗和批次装配链。') : t('当前没有需要人工复核的文件来源任务批次关联。'), 'pipeline', t('查看任务批次待复核')) +
+    (taskReviewRows ? '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('任务编码')) + '</th><th>' + escapeHtml(t('任务名称')) + '</th><th>' + escapeHtml(t('工艺')) + '</th><th>' + escapeHtml(t('时间窗')) + '</th><th>' + escapeHtml(t('候选批次')) + '</th></tr></thead><tbody>' + taskReviewRows + '</tbody></table></div>' : '');
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1330,6 +1337,7 @@ async function _dgRenderSteadyTab(container) {
       '<label style="font-size:calc(12px * var(--font-scale))"><input type="checkbox" id="dgSelectAllWin" ' + gwAction('dg.toggleAllWindows') + ' disabled> ' + escapeHtml(t('全选')) + '</label>' +
       '<button class="gw-btn" id="dgConfirmMlBtn" ' + gwAction('dg.confirmSelected', 'ml_pool') + ' disabled>' + escapeHtml(t('确认为训练样本')) + '</button>' +
       '<button class="gw-btn" id="dgConfirmTaskBtn" ' + gwAction('dg.confirmSelected', 'task') + ' disabled>' + escapeHtml(t('生成分析任务')) + '</button>' +
+      '<button class="gw-btn" id="dgConfirmFileTaskBtn" ' + gwAction('dg.confirmSelected', 'file_task') + ' disabled title="' + escapeHtml(t('文件来源证据待核验，不作为生产准入证据')) + '">' + escapeHtml(t('按文件来源窗建任务')) + '</button>' +
       '<button class="gw-btn" id="dgRejectBtn" ' + gwAction('dg.rejectSelected') + ' style="color:var(--danger,var(--color-legacy-dc2626))" disabled>' + escapeHtml(t('拒绝')) + '</button>' +
     '</div>' +
     '<div id="dgWindowList">' + escapeHtml(t('加载中…')) + '</div>';
@@ -1463,9 +1471,14 @@ function _dgRenderNoWindowDiagnostics(diag) {
 // 二.4：按是否存在「候选」稳态窗联动锁定/解锁三操作按钮 + 全选
 function _dgSetSteadyActionsEnabled(hasCandidates) {
   var lockTip = t('请先识别出稳态窗候选');
-  ['dgConfirmMlBtn', 'dgConfirmTaskBtn', 'dgRejectBtn'].forEach(function (id) {
+  ['dgConfirmMlBtn', 'dgConfirmTaskBtn', 'dgConfirmFileTaskBtn', 'dgRejectBtn'].forEach(function (id) {
     var b = document.getElementById(id);
-    if (b) { b.disabled = !hasCandidates; b.title = hasCandidates ? '' : lockTip; }
+    if (b) {
+      b.disabled = !hasCandidates;
+      b.title = hasCandidates
+        ? (id === 'dgConfirmFileTaskBtn' ? t('文件来源证据待核验，不作为生产准入证据') : '')
+        : lockTip;
+    }
   });
   var sa = document.getElementById('dgSelectAllWin');
   if (sa) { sa.disabled = !hasCandidates; if (!hasCandidates) sa.checked = false; }
@@ -1579,6 +1592,8 @@ window.dgConfirmSelected = async function (mode) {
     showToast(t('已确认 {n} 个窗为训练样本（数据池总量 {total}）。标签列待化验数据配对或在 ML 监控中心补录。', { n: r.data.confirmed, total: r.data.mlTotal != null ? r.data.mlTotal : '-' }), 'success');
     // P2-03：无标签时入池只有特征、训不出目标模型，醒目警示用户先做时滞配对
     if (r.data.warning) { showToast(window.gwSvcMsg(r.data.warning_item, r.data.warning), 'warning'); }
+  } else if (mode === 'file_task') {
+    showToast(t('已按文件来源窗生成 {n} 条任务；证据状态为待核验', { n: (r.data.taskIds || []).length }), 'success');
   } else {
     showToast(t('已生成 {n} 条草稿任务（任务中心可见）', { n: (r.data.taskIds || []).length }), 'success');
   }

@@ -14,6 +14,9 @@ process.on('uncaughtException', error => {
 
 const {
   GraphReadinessService,
+  GRAPH_READINESS_CHECK_KEYS,
+  GRAPH_READINESS_BASE_CHECK_KEYS,
+  GRAPH_READINESS_ADVANCED_MATURITY_CHECK_KEYS,
   GRAPH_READINESS_CONTRACT,
 } = require('../dist/services');
 const { computeGraphRevisionContent } = require('../dist/services/artifact-version-service');
@@ -183,6 +186,10 @@ app.whenReady().then(() => {
     const report = service.get(facts.processCode, at);
     assert.strictEqual(report.contract, GRAPH_READINESS_CONTRACT);
     assert.strictEqual(report.checks.length, 8);
+    assert.strictEqual(report.base_readiness_status, 'READY');
+    assert.strictEqual(report.base_summary.total, 5);
+    assert.strictEqual(report.advanced_maturity_status, 'READY');
+    assert.strictEqual(report.advanced_summary.total, 3);
     assert.strictEqual(report.overall_status, 'READY');
     assert.strictEqual(report.summary.ready, 8);
     assert.strictEqual(Object.prototype.hasOwnProperty.call(report, 'score'), false);
@@ -190,6 +197,10 @@ app.whenReady().then(() => {
     ok('TC62-READY-001 八项检查均由同一工艺作用域事实聚合，输出 READY/WARNING/BLOCKED/NOT_APPLICABLE 而无总分');
 
     const keys = report.checks.map(check => check.key);
+    assert.deepStrictEqual(
+      [...GRAPH_READINESS_BASE_CHECK_KEYS, ...GRAPH_READINESS_ADVANCED_MATURITY_CHECK_KEYS].sort(),
+      [...GRAPH_READINESS_CHECK_KEYS].sort(),
+    );
     assert.deepStrictEqual(keys, [
       'TOPOLOGY_SCOPE', 'EDGE_CLASSIFICATION', 'MEASUREMENT_BINDING', 'MEASUREMENT_QUALITY',
       'BALANCE_AND_CONSTRAINTS', 'EXTERNAL_GOVERNANCE', 'MODEL_COVERAGE', 'REVISION_HISTORY',
@@ -200,16 +211,35 @@ app.whenReady().then(() => {
     }
     ok('TC62-READY-002 每项均带证据对象、影响和责任角色/修复入口');
 
+    const noModelDb = createDb();
+    try {
+      const noModelFacts = seedReady(noModelDb);
+      noModelDb.exec('DELETE FROM model_validation_runs; DELETE FROM model_qualifications; DELETE FROM ml_model_registry;');
+      const noModelReport = new GraphReadinessService(noModelDb, measurementPort()).get(noModelFacts.processCode, at);
+      const noModelCheck = noModelReport.checks.find(check => check.key === 'MODEL_COVERAGE');
+      assert.strictEqual(noModelCheck.status, 'BLOCKED');
+      assert.strictEqual(noModelReport.base_readiness_status, 'READY');
+      assert.strictEqual(noModelReport.base_summary.ready, 5);
+      assert.strictEqual(noModelReport.advanced_maturity_status, 'BLOCKED');
+      assert.strictEqual(noModelReport.advanced_summary.blocked, 1);
+      assert.strictEqual(noModelReport.overall_status, 'BLOCKED');
+    } finally {
+      noModelDb.close();
+    }
+    ok('TC62-READY-003 无模型时模型覆盖仍标阻断，高级成熟度如实反映阻断但基础就绪保持 READY');
+
     db.prepare('UPDATE field_classification SET classification=\'C\', external_send_allowed=1 WHERE field_code=\'w4-flow-out\'').run();
     const blocked = service.get(facts.processCode, at);
     const outbound = blocked.checks.find(check => check.key === 'EXTERNAL_GOVERNANCE');
     assert.strictEqual(outbound.status, 'BLOCKED');
+    assert.strictEqual(blocked.base_readiness_status, 'BLOCKED');
+    assert.strictEqual(blocked.advanced_maturity_status, 'READY');
     assert.strictEqual(blocked.overall_status, 'BLOCKED');
     assert.notStrictEqual(blocked.report_sha256, report.report_sha256);
-    ok('TC62-READY-003 C 类字段外发开关泄漏时明确 BLOCKED，报告哈希随事实变化');
+    ok('TC62-READY-004 C 类字段外发开关泄漏时明确 BLOCKED，报告哈希随事实变化');
 
     assert.throws(() => service.get(''), error => error && error.code === 'PROCESS_CODE_REQUIRED');
-    ok('TC62-READY-004 缺失工艺作用域 fail-closed，不生成跨工艺总览');
+    ok('TC62-READY-005 缺失工艺作用域 fail-closed，不生成跨工艺总览');
 
     const serviceSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'services', 'graph-readiness-service.ts'), 'utf8');
     const ipcSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ipc', 'graph-readiness.ts'), 'utf8');
@@ -218,8 +248,13 @@ app.whenReady().then(() => {
     assert(serviceSource.includes('report_sha256'));
     assert(ipcSource.includes("productionBatchAccessService.assertProcessScope"));
     assert(pageSource.includes("gwAction('pg.runReadiness')"));
+    assert(pageSource.includes('data.base_readiness_status'));
+    assert(pageSource.includes('data.advanced_maturity_status'));
+    assert(pageSource.includes('基础就绪'));
+    assert(pageSource.includes('高级能力成熟度'));
+    assert(!pageSource.includes('data.overall_status'));
     assert(pageSource.includes('不计算总分'));
-    ok('TC62-READY-005 IPC 过程 ACL、preload/UI 只读入口和无总分文案均已接线');
+    ok('TC62-READY-006 IPC 过程 ACL、preload/UI 只读入口、分组状态和无总分文案均已接线');
 
     console.log(`\nV6.2 W4 TC62-READY passed: ${passed} assertions`);
     succeeded = true;

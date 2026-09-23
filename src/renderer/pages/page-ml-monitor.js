@@ -333,6 +333,49 @@ function _mlUnwrapIpc(res) {
   return res;
 }
 
+function _mlColdStartStatusHtml(response) {
+  if (!response || !response.ok || !response.data) {
+    var errorCode = response && response.errorCode ? String(response.errorCode) : t('未知错误');
+    return '<div class="data-panel" style="margin-bottom:10px;padding:12px;border-left:3px solid var(--danger)">' +
+      '<b>' + escapeHtml(t('ML 冷启动状态暂不可用')) + '</b><div style="margin-top:5px;color:var(--text-secondary)">' +
+      escapeHtml(t('读取真实配对数据或模型资格失败（{code}）；当前不能判断本厂数据积累状态。', { code: errorCode })) + '</div></div>';
+  }
+  var row = response.data;
+  var state = row.state === 'onboarded' ? t('本厂模型已通过上岗门')
+    : row.state === 'zero_data' ? t('本厂数据积累从 0 开始')
+      : row.state === 'accumulating' ? t('本厂数据积累中') : t('ML 冷启动状态暂不可用');
+  var color = row.state === 'onboarded' ? 'var(--success)' : row.state === 'unavailable' ? 'var(--danger)' : 'var(--warning)';
+  var countLine = row.paired_sample_count == null || row.paired_batch_count == null
+    ? t('真实工况＋化验配对统计不可用，不能按 0 条处理。')
+    : t('已有 {samples} 条真实工况＋化验配对，覆盖 {batches} 个质量合格生产批次。', {
+      samples: row.paired_sample_count, batches: row.paired_batch_count,
+    });
+  var thresholdLine = row.thresholds_frozen
+    ? t('D1 上岗门槛：至少 {samples} 条、覆盖 {batches} 个批次、区间覆盖率不低于 {coverage}。', {
+      samples: row.minimum_sample_count, batches: row.minimum_batch_count,
+      coverage: Math.round(row.minimum_interval_coverage * 10000) / 100 + '%',
+    })
+    : t('D1 上岗门槛尚未冻结；系统不填默认数值，须待真实回测形成基线后由负责人冻结。');
+  var reasonLabels = {
+    ML_NO_QUALIFIED_MODEL: t('尚无通过本厂 D1 回测的已上岗模型'),
+    ML_QUALIFICATION_INCOMPLETE: t('模型资格证据尚未完成'),
+    ML_NON_PRODUCTION_MODEL: t('当前模型训练来源不是可核验的本厂生产数据'),
+    ML_PRODUCTION_BACKTEST_INCOMPLETE: t('当前模型尚未通过本厂时间／批次回测门'),
+    ML_MODEL_ELIGIBILITY_UNAVAILABLE: t('模型资格事实读取失败，暂不能判断是否已上岗'),
+  };
+  var explanation = row.state === 'onboarded'
+    ? t('本厂模型已通过生产资格与 D1 回测门，可以参与正式分析。')
+    : (reasonLabels[row.eligibility_reason_code] || t('在模型通过本厂上岗门之前，ML 不参与正式分析。'));
+  var usage = row.state === 'onboarded'
+    ? ''
+    : '<div style="margin-top:5px;color:var(--text-secondary)">' + escapeHtml(t('在此之前，分析依据是规则和工艺知识。')) + '</div>';
+  return '<div class="data-panel" style="margin-bottom:10px;padding:12px;border-left:3px solid ' + color + ';font-size:calc(12px * var(--font-scale));line-height:1.65">' +
+    '<b style="color:' + color + '">' + escapeHtml(state) + '</b>' +
+    '<div style="margin-top:5px">' + escapeHtml(countLine) + '</div>' +
+    '<div>' + escapeHtml(thresholdLine) + '</div>' +
+    '<div style="margin-top:5px;color:var(--text-secondary)">' + escapeHtml(explanation) + '</div>' + usage + '</div>';
+}
+
 async function mlRefreshReadiness() {
   var panel = document.getElementById('mlReadinessPanel');
   if (!panel) return;
@@ -388,6 +431,11 @@ async function mlRefreshReadiness() {
         if (activeModelId !== null) params.model_registry_id = activeModelId;
         return readinessGetFn(params);
       }));
+    var coldStartResponse = null;
+    if (!readinessGetOverride && window.api.ml.productionColdStartStatus) {
+      try { coldStartResponse = await window.api.ml.productionColdStartStatus(processCode); }
+      catch (coldStartError) { coldStartResponse = { ok: false, errorMsg: coldStartError && coldStartError.message }; }
+    }
     // U3（TC64-READINESS-CARD）：三张卡片曾各写各的骨架（失败分支短一大截、字号继承
     // body 的 13px 而非同页其它面板用的 11/12px 档位），同行卡片明显大小不一。
     // 统一：卡片根节点走 flex 列布局撑满行高，字号一律走 font-scale 档位，
@@ -448,7 +496,7 @@ async function mlRefreshReadiness() {
         '</div>' +
       cardClose;
     });
-    panel.innerHTML = html + '</div>';
+    panel.innerHTML = _mlColdStartStatusHtml(coldStartResponse) + html + '</div>';
   } catch (error) {
     panel.innerHTML = '<div style="color:var(--danger);padding:12px">' + escapeHtml(t('就绪度加载失败：') + (error.message || '')) + '</div>';
   }
@@ -549,7 +597,7 @@ function _buildSchemaTabHtml() {
           '<div style="display:grid;grid-template-columns:minmax(180px,1fr) minmax(160px,1fr) minmax(110px,0.45fr);gap:10px;align-items:end">' +
             '<label style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('验证模式')) +
               '<select id="mlValidationMode" class="gw-select" style="display:block;width:100%;margin-top:4px" ' + gwAction.on('change', 'ml.updateValidationMode') + '>' +
-                '<option value="random_kfold">' + escapeHtml(t('随机 K 折')) + '</option><option value="group_batch">' + escapeHtml(t('按批次/组留出')) + '</option><option value="time_rolling">' + escapeHtml(t('按时间滚动')) + '</option>' +
+                '<option value="random_kfold">' + escapeHtml(t('随机 K 折')) + '</option><option value="group_batch">' + escapeHtml(t('按批次/组留出')) + '</option><option value="time_rolling">' + escapeHtml(t('按时间滚动')) + '</option><option value="time_rolling_batch">' + escapeHtml(t('按时间滚动并隔离批次')) + '</option>' +
               '</select></label>' +
             '<label id="mlValidationFieldWrap" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('分组/时间字段')) +
               '<input id="mlValidationField" class="gw-input" style="display:block;width:100%;margin-top:4px" placeholder="' + escapeHtml(t('例如：batch_code 或 collected_at')) + '"></label>' +
@@ -925,6 +973,9 @@ async function mlRefreshTrainStatus() {
       html += '<div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--border);'
         + 'border-radius:var(--radius-sm);background:var(--bg-tertiary);font-size:calc(12px * var(--font-scale));line-height:1.7">'
         + '<div style="color:var(--text-primary);margin-bottom:4px">' + escapeHtml(_mlFactory.reason) + '</div>'
+        + (_mlFactory.bundled_data_origin === 'SYNTHETIC_DEMO'
+          ? '<div style="color:var(--warning,#b7791f);margin-bottom:4px">' + t('随包模型信任来源：合成演示数据；真实客户预测资格：禁止') + '</div>'
+          : '')
         + '<div style="color:var(--text-secondary)">' + escapeHtml(_mlFactory.next_step) + '</div>'
         + '</div>';
     }
@@ -1980,7 +2031,7 @@ function _mlReadSchemaSelection() {
 }
 
 function _mlValidationModeLabel(mode) {
-  return t({ random_kfold: '随机 K 折', group_batch: '按批次/组留出', time_rolling: '按时间滚动' }[mode] || '随机 K 折');
+  return t({ random_kfold: '随机 K 折', group_batch: '按批次/组留出', time_rolling: '按时间滚动', time_rolling_batch: '按时间滚动并隔离批次' }[mode] || '随机 K 折');
 }
 
 function _mlValidationDescription(config) {
@@ -1988,6 +2039,7 @@ function _mlValidationDescription(config) {
   var mode = config.mode || 'random_kfold';
   if (mode === 'group_batch') return t('按批次/组留出：同一组不会同时进入训练和验证，可降低同批次泄露；这不自动证明跨时间泛化。');
   if (mode === 'time_rolling') return t('按时间滚动：后续时间窗口只用于评估，避免未来数据泄漏；时间字段必须真实存在且可排序。');
+  if (mode === 'time_rolling_batch') return t('按时间滚动并隔离生产批次：训练只用更早且完整结束的批次，验证使用后续批次；必须提供真实时间字段。');
   return t('随机 K 折：仅反映随机重采样表现，不能证明跨批次或未来时间仍然可信。');
 }
 
@@ -2005,7 +2057,7 @@ window.mlUpdateValidationMode = function() {
       field.placeholder = '_production_batch_id';
     } else {
       if (field.value === '_production_batch_id') field.value = '';
-      field.placeholder = mode === 'time_rolling' ? t('例如：collected_at') : t('随机 K 折无需字段');
+      field.placeholder = (mode === 'time_rolling' || mode === 'time_rolling_batch') ? t('例如：collected_at') : t('随机 K 折无需字段');
     }
   }
   if (help) help.textContent = _mlValidationDescription({ mode: mode });
@@ -2017,8 +2069,8 @@ function _mlReadValidationConfig() {
   var folds = parseInt(String(((document.getElementById('mlValidationFolds') || {}).value) || '5'), 10);
   if (!Number.isFinite(folds) || folds < 2 || folds > 10) return { error: t('验证折数必须在 2 到 10 之间') };
   if (mode === 'group_batch') field = '_production_batch_id';
-  if (mode === 'time_rolling' && !field) return { error: t('按时间滚动需要填写时间字段') };
-  return { mode: mode, groupField: mode === 'group_batch' ? field : null, timeField: mode === 'time_rolling' ? field : null, folds: folds };
+  if ((mode === 'time_rolling' || mode === 'time_rolling_batch') && !field) return { error: t('按时间滚动需要填写时间字段') };
+  return { mode: mode, groupField: (mode === 'group_batch' || mode === 'time_rolling_batch') ? '_production_batch_id' : null, timeField: (mode === 'time_rolling' || mode === 'time_rolling_batch') ? field : null, folds: folds };
 }
 
 window.mlConfigBaselines = function() {
@@ -4850,9 +4902,15 @@ window.mlFreezeThresholds = async function(modelId, capability, capDimensions, c
     }
   }
   if (dims.oodRate) tpl.max_ood_rate = thresholds ? thresholds.max_ood_rate : 0.1;
+  if (capKey === 'model_qualification') {
+    tpl.min_interval_coverage = thresholds && Number.isFinite(Number(thresholds.min_interval_coverage))
+      ? Number(thresholds.min_interval_coverage) : null;
+  }
   var template = JSON.stringify(tpl, null, 2);
   var body = '<p style="line-height:1.6;color:var(--text-secondary)">' +
     escapeHtml(t('门槛必须在评估之前声明并冻结，之后只能追加新版本（旧版本停用、全程入审计）。目标字段必须是该模型真的在预测的目标；定门槛的人不得是训练发起人。')) + '</p>' +
+    (capKey === 'model_qualification' ? '<p style="line-height:1.6;color:var(--text-secondary)">' +
+      escapeHtml(t('区间覆盖率下限没有默认值。生产模式须等本厂真实时间/批次回测形成基线后，由负责人填写并冻结；留空时模型不能取得生产资格。')) + '</p>' : '') +
     (current ? '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' +
       escapeHtml(t('当前已有生效门槛，提交将取代它：') + (current.config_version || '')) + '</p>' : '') +
     '<textarea id="mlThresholdsJson" class="form-input" style="width:100%;height:320px;font-family:monospace;font-size:calc(12px * var(--font-scale));white-space:pre" spellcheck="false">' + escapeHtml(template) + '</textarea>';
@@ -5062,7 +5120,24 @@ window.mlShowModelCard = async function(modelId) {
   var card = result.data || {}; var payload;
   try { payload = JSON.parse(card.card_json || '{}'); } catch (_) { showToast(t('模型卡内容不可解析'), 'error'); return; }
   var evaluation = payload.model_card_evaluation || {}; var targets = evaluation.targets || {};
-  var body = Object.keys(targets).map(function(target) {
+  var d1 = ((payload.validation || {}).d1_production_backtest) || { passed: false, missing: ['D1 回测证据缺失'], targets: {} };
+  var d1Targets = d1.targets || {};
+  var rate = function(value) { return typeof value === 'number' && isFinite(value) ? (Math.round(value * 1000) / 10) + '%' : '—'; };
+  var d1Html = '<section class="data-panel" style="margin-bottom:10px"><h4 style="margin-top:0">' + escapeHtml(t('本厂上岗回测')) + '</h4>' +
+    '<p>' + escapeHtml(t('状态')) + '：' + escapeHtml(d1.passed ? t('满足') : t('未满足')) + '</p>' +
+    Object.keys(d1Targets).map(function(target) {
+      var item = d1Targets[target] || {};
+      var reasons = Array.isArray(item.missing) ? item.missing : [];
+      return '<div style="border-top:1px solid var(--border);padding:8px 0"><b>' + escapeHtml(target) + '</b>' +
+        '<div>' + escapeHtml(t('验证口径')) + '：' + escapeHtml(item.validation_mode ? _mlValidationModeLabel(item.validation_mode) : t('未留存')) + '</div>' +
+        '<div>' + escapeHtml(t('训练均值基准技能分')) + '：' + escapeHtml(_mlCardNum(item.train_mean_skill_score)) + ' · ' +
+        escapeHtml(t('上一实测值基准技能分')) + '：' + escapeHtml(_mlCardNum(item.previous_value_skill_score)) + '</div>' +
+        '<div>' + escapeHtml(t('经验区间覆盖率')) + '：' + escapeHtml(rate(item.interval_coverage)) + ' / ' + escapeHtml(t('负责人冻结下限')) + '：' + escapeHtml(rate(item.interval_coverage_threshold)) + '</div>' +
+        (reasons.length ? '<div style="color:var(--danger)">' + escapeHtml(t('未通过原因：')) + escapeHtml(reasons.join('；')) + '</div>' : '') +
+      '</div>';
+    }).join('') +
+    (Array.isArray(d1.missing) && d1.missing.length ? '<small style="color:var(--text-muted)">' + escapeHtml(d1.missing.join('；')) + '</small>' : '') + '</section>';
+  var body = d1Html + Object.keys(targets).map(function(target) {
     var row = targets[target] || {}; var skill = row.skill_score || {}; var coverage = row.interval_coverage || {}; var ratio = row.error_allowable_ratio || {}; var williams = row.williams || {};
     if (row.status === 'unavailable') return '<section class="data-panel" style="margin-bottom:10px"><b>' + escapeHtml(target) + '</b><p style="color:var(--text-muted)">' + escapeHtml(row.reason || t('暂无可核验评估证据')) + '</p></section>';
     var regimes = coverage.by_regime ? Object.keys(coverage.by_regime).map(function(k) { var g = coverage.by_regime[k]; return escapeHtml(k) + ': ' + _mlCardNum(g.coverage) + ' (n=' + _mlCardNum(g.n) + ')'; }).join(' · ') : t('不可用');

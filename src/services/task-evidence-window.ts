@@ -18,7 +18,7 @@ import type Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 
 /** 证据窗来源。派生分支（steady_window / batch_process_window）表示列未落但可从事实推出。 */
-export type EvidenceWindowSource = 'steady_window' | 'batch_process_window';
+export type EvidenceWindowSource = 'steady_window' | 'batch_process_window' | 'file_import_range';
 
 export interface TaskEvidenceWindow {
   start: string | null;
@@ -98,8 +98,9 @@ export function resolveTaskEvidenceWindow(
 
     const stored = pair(task.s, task.e);
     if (stored) {
-      const src: EvidenceWindowSource =
-        task.src === 'batch_process_window' ? 'batch_process_window' : 'steady_window';
+      const src: EvidenceWindowSource = task.src === 'batch_process_window'
+        ? 'batch_process_window'
+        : task.src === 'file_import_range' ? 'file_import_range' : 'steady_window';
       return { start: stored.start, end: stored.end, source: src, derived: false };
     }
 

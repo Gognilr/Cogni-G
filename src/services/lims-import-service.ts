@@ -229,11 +229,13 @@ export class LimsImportService {
       importedBy: declaration.declaredBy, processCode: input.processCode ?? null,
       sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
     }, db);
-    const insert = db.prepare('INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
+    // V6.8 H1：样本投影继承回执来源，避免已声明的文件导入落到 LEGACY_EXISTING 默认值。
+    const insert = db.prepare(`INSERT INTO historian_samples (batch_id, field_code, sampled_at, value, data_origin)
+      VALUES (?, ?, ?, ?, COALESCE((SELECT data_origin FROM historian_import_batches WHERE batch_id=?), 'LEGACY_EXISTING'))`);
     const inserted: Array<{ id: number; record: LabRecord }> = [];
     db.transaction(() => {
       for (const record of preview.mapped.records) {
-        const result = insert.run(batchId, record.fieldCode, record.sampledAt, record.value);
+        const result = insert.run(batchId, record.fieldCode, record.sampledAt, record.value, batchId);
         if (result.changes !== 1) throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `化验值未能落库：${record.fieldCode} @ ${record.sampledAt}`);
         inserted.push({ id: Number(result.lastInsertRowid), record });
       }

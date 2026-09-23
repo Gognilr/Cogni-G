@@ -1,6 +1,7 @@
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { GovernanceError, governanceService } from './governance-service';
+import { isProductionMode } from './runtime-mode-service';
 import {
   runnableMinimumOf,
   productionDimensionsOf,
@@ -55,6 +56,8 @@ export interface ReadinessThresholdInput {
   min_verified_labels_per_target?: number;
   /** V6.7 J69：只有声明了 `oodRate` 的能力需要（其余能力传了会被拒）。 */
   max_ood_rate?: number;
+  /** D1：负责人依据本厂真实时间/批次回测基线冻结；不提供产品默认值。 */
+  min_interval_coverage?: number | null;
   /** V6.7 J69：同上，按能力声明要求。 */
   target_fields?: string[];
   engineering_tolerance_by_target?: Record<string, number>;
@@ -244,6 +247,21 @@ export class MlReadinessConfigService {
       thresholds.max_ood_rate = maxOod;
     } else if (input?.max_ood_rate != null) {
       throw new Error(`能力「${capabilityLabel}」的生产门不判 OOD 率，不应声明 max_ood_rate`);
+    }
+    if (capability === 'model_qualification') {
+      const rawCoverage = input?.min_interval_coverage;
+      if (rawCoverage == null && isProductionMode(db)) {
+        throw new Error('生产模型资格必须先由负责人根据本厂真实回测冻结区间覆盖率下限；当前没有默认值');
+      }
+      if (rawCoverage != null) {
+        const minCoverage = Number(rawCoverage);
+        if (!Number.isFinite(minCoverage) || minCoverage <= 0 || minCoverage > 1) {
+          throw new Error('区间覆盖率下限必须大于 0 且不超过 1；请依据真实时间/批次回测设定');
+        }
+        thresholds.min_interval_coverage = minCoverage;
+      }
+    } else if (input?.min_interval_coverage != null) {
+      throw new Error(`能力「${capabilityLabel}」不适用模型上岗区间覆盖率门槛`);
     }
     // 工程误差阈值只对逐目标判定的能力有语义（它是"这个目标算不算准"的口径）。
     if (dimensions.perTargetLabels) {

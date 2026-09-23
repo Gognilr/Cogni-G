@@ -78,7 +78,16 @@ async function run({
         assertEq(productionEvidenceGateService.assess({ ...green(), ood: 'out_of_dist' }).status, 'BLOCKED', 'out_of_dist 归一为 OUT_OF_DOMAIN');
       });
 
-      await t('SN1-6 G4 正式快照：批次/模型由 DB 推导，未落权威表的五维 fail-closed', () => {
+      await t('SN1-6 V6.8 A3：未使用历史模型参考不阻断，证据等级封顶 CONDITIONAL', () => {
+        const v = productionEvidenceGateService.assess({ ...green(), modelStatus: 'NOT_USED' });
+        assertEq(v.status, 'CONDITIONAL', '即使其余六维全绿，无模型参考也不能到 QUALIFIED');
+        assertEq(v.reasons.length, 0, '未使用模型不生成 Blocked 原因');
+        assert(v.conditions.includes('MODEL_NOT_USED'), '条件清单明确记录模型维未使用');
+        assertEq(productionEvidenceGateService.assess({ ...green(), modelStatus: 'SUSPENDED' }).status, 'BLOCKED', 'SUSPENDED 仍硬阻断');
+        assertEq(productionEvidenceGateService.assess({ ...green(), modelStatus: 'RETIRED' }).status, 'BLOCKED', 'RETIRED 仍硬阻断');
+      });
+
+      await t('SN1-7 G4 正式快照：批次/模型由 DB 推导，未落权威表的五维 fail-closed', () => {
         const now = new Date().toISOString();
         const userId = Number(db.prepare("INSERT INTO users (username,display_name,password_hash,role,is_active,created_at) VALUES (?,?,?,?,1,?)")
           .run('sn1-governed-' + Date.now(), 'SN1 Governed', 'x', 'admin', now).lastInsertRowid);
@@ -101,11 +110,12 @@ async function run({
         assertEq(out.ood_status, null, '无权威 OOD 表引用时必须缺证');
         const row = db.prepare('SELECT * FROM production_evidence_snapshots WHERE id=?').get(out.id);
         assertNotNull(row); assertEq(row.evidence_status, 'BLOCKED');
-        assertEq(row.data_grade, 'A'); assertEq(row.model_status, null); assertEq(row.ood_status, null);
+        assertEq(row.data_grade, 'A'); assertEq(row.model_status, 'NOT_USED'); assertEq(row.ood_status, null);
         assertEq(row.economic_status, 'DECLARED_MISSING'); assertEq(row.derivation_source, 'SERVER_DB_FACTS');
         assert(!('mv_status' in row), '快照表不得有 mv_status 列（裁定 0-1）');
         const j = JSON.parse(row.evidence_json);
         assertEq(j.gate_version, EVIDENCE_GATE_VERSION, 'evidence_json 带联判器版本号');
+        assertEq(j.dims.modelStatus, 'NOT_USED', '无模型引用如实记为 NOT_USED');
         assertEq(j.dims.mv, 'NON_MV', '无权威 MV 来源时必须 fail-closed');
         assertEq(j.dims.ood, null, 'json 内 OOD 不采信 renderer');
         assertEq(j.refs.assessmentId, 'H1-x', 'refs 原样落库');
@@ -121,4 +131,3 @@ async function run({
 }
 
 module.exports = { run };
-

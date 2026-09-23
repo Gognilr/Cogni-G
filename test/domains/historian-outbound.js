@@ -13,7 +13,7 @@ async function run(ctx) {
   } = ctx;
 
   // ══ S33 P0-B1 历史数据离线文件导入网关 ══════════════════════════════════
-  section('S33 P0-B1 历史导入网关（解析/防重/去重/稳态窗/确认/回填）');
+    section('S33 P0-B1 历史导入网关（解析/防重/时间重叠阻断/稳态窗/确认/回填）');
 
   let histSvc = null;
   try { ({ historianImportService: histSvc } = require(path.join(R, 'dist/services/historian-import-service'))); } catch (e) { /* 加载失败下方 skip */ }
@@ -68,7 +68,7 @@ async function run(ctx) {
       assert(threw, '同 SHA 文件应阻断并提示已导入时间');
     });
 
-    await t('S33-5 重叠时间段导入自动去重（UNIQUE 幂等）', async () => {
+    await t('S33-5 部分重叠时间段整文件阻断（V6.8 H3）', async () => {
       const csvPath = path.join(testDir, 'h33_overlap.csv');
       const lines = ['time,TI-3301.PV'];
       for (let i = 5; i < 15; i++) { // 前 5 行与 S33-3 重叠（注意分钟进位，i≥12 跨到 09 时）
@@ -78,9 +78,18 @@ async function run(ctx) {
         lines.push(`2026-01-01 ${hh}:${mm}:00,${100 + i}`);
       }
       fs.writeFileSync(csvPath, lines.join('\n'), 'utf8');
-      const rep = await histSvc.importFile({ filePath: csvPath, layout: 'wide', operatorName: '测试' });
-      assertEq(rep.duplicateSamples, 5, '与既有数据重叠的 5 行应去重跳过');
-      assertEq(rep.insertedSamples, 5, '新时刻 5 行入库');
+      const before = {
+        batches: hdb.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n,
+        samples: hdb.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n,
+      };
+      let overlapErr = null;
+      try { await histSvc.importFile({ filePath: csvPath, layout: 'wide', operatorName: '测试' }); }
+      catch (error) { overlapErr = error; }
+      assertNotNull(overlapErr, '部分重叠文件不得靠样本级 UNIQUE 静默去重后继续导入');
+      assertEq(overlapErr.errorCode, 'HISTORIAN_TIME_RANGE_OVERLAP', '应返回可识别的重叠错误码');
+      assert(/未分类工艺/.test(overlapErr.message), '工艺范围未知时错误应说明本次按未分类工艺保守阻断');
+      assertEq(hdb.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n, before.batches, '阻断不得留下导入回执');
+      assertEq(hdb.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n, before.samples, '阻断不得留下部分样本');
     });
 
     await t('S33-6 补录映射后 reprocessUnmapped 二次入库', () => {
@@ -330,4 +339,3 @@ async function run(ctx) {
 }
 
 module.exports = { run };
-
