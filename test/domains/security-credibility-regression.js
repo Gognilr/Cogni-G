@@ -371,40 +371,39 @@ async function runSecurityCredibilityRegression({
       assertNotNull(hbFn, '应能定位 doHistorianBackfill 函数体');
     });
 
-    await t('SHB-2 写库失败与「无数据」分别计数，catch 不再并入 missed', () => {
-      assert(/var filled = 0, noData = 0, failed = 0;/.test(hbFn), '应有 filled/noData/failed 三个独立计数');
-      assert(!/catch \(e\) \{ missed\+\+; \}/.test(hbFn), '不得再有把写库失败并入 missed 的 catch');
-      assert(/catch \(e\) \{[\s\S]*?failed\+\+;/.test(hbFn), '写库失败应计入 failed');
+    // V6.8 RV2 补：回填改由服务端单事务完成（整单成功或整单回滚），不再逐格写。
+    // 守的能力不变——「写库失败不得伪装成历史库无数据」——只是判据换到新结构上。
+    const svcSrc = fs.readFileSync(path.join(R, 'src/services/task-historian-backfill-service.ts'), 'utf8');
+
+    await t('SHB-2 回填走服务端单事务接口，渲染层不再逐格调用手工改值接口', () => {
+      assert(/window\.api\.process\.backfillFromHistorian\(/.test(hbFn), '应调用服务端回填接口');
+      assert(!/updateMetricValue\(/.test(hbFn), '回填不得再逐格走手工改值接口（会把历史库来源记成手工录入）');
+      assert(/db\.transaction\(/.test(svcSrc), '服务端回填必须在单个事务内完成');
     });
 
-    await t('SHB-3 写库失败必被诊断记录（field_code + 原始异常）', () => {
-      assert(/failedCodes\.push\(m\.field_code\)/.test(hbFn), '失败字段应记录 field_code 供诊断');
-      assert(/console\.error\('\[historianBackfill\] 字段写入失败'/.test(hbFn), '写库失败应 console.error 原始异常，不得静默吞掉');
+    await t('SHB-3 服务端失败（抛错或 ok:false）走错误提示，不得落入「无数据」分支', () => {
+      const failBranches = hbFn.match(/catch \(e\) \{[\s\S]*?return;\s*\}|if \(!r \|\| r\.ok === false\) \{[^}]*\}/g) || [];
+      assert(failBranches.length >= 2, '应同时处理接口抛错与 ok:false 两种失败');
+      for (const branch of failBranches) {
+        assert(/'error'/.test(branch), '失败必须以 error 级别提示');
+        assert(!/历史库中没有任何字段/.test(branch), '失败分支不得复用「历史库没数据」文案');
+        assert(/return;/.test(branch), '失败后必须结束，不得继续走成功/无数据分支');
+      }
     });
 
-    await t('SHB-4 部分成功且有失败时，toast 必须显式报出失败数（不得只报成功）', () => {
-      assert(/已回填 \{n\} 个字段，但 \{f\} 个字段写入失败/.test(hbFn), '有失败时应走「但 {f} 个字段写入失败」文案');
-      const partial = (hbFn.match(/if \(failed > 0\) \{[\s\S]*?\} else \{/) || [])[0];
-      assertNotNull(partial, '应存在 failed > 0 的分支');
-      assert(/'error'/.test(partial), '部分失败应以 error 级别提示，不得报成 success');
+    await t('SHB-4 只有服务端成功返回后才可能报「无数据」', () => {
+      const successIdx = hbFn.indexOf('var res = r.data');
+      const noDataIdx = hbFn.indexOf('历史库中没有任何字段');
+      assert(successIdx > 0 && noDataIdx > successIdx, '「无数据」提示只能出现在成功返回之后');
     });
 
-    await t('SHB-5 全失败时不得报成「历史库没数据」', () => {
-      assert(/\} else if \(failed > 0\) \{/.test(hbFn), '应有「一个都没写进去但有失败」的独立分支');
-      const allFail = (hbFn.match(/\} else if \(failed > 0\) \{[\s\S]*?\} else \{/) || [])[0];
-      assertNotNull(allFail, '应能定位全失败分支');
-      assert(/回填失败：\{f\} 个字段写入数据库时出错/.test(allFail), '全失败应走专属文案');
-      assert(!/历史库中没有任何字段/.test(allFail), '全失败分支不得复用「历史库没数据」文案');
+    await t('SHB-5 服务端对整字段无命中的行计入 no_data（不漏计）', () => {
+      assert(/if \(cells\.length === 0\) \{\s*result\.no_data \+= 1;/.test(svcSrc), '无任何命中的行应计入 no_data');
     });
 
-    await t('SHB-6 历史库整字段无返回（!hit）应计入 noData，此前漏计导致少报', () => {
-      assert(/if \(!hit\) \{ noData\+\+; continue; \}/.test(hbFn), '!hit 应计入 noData 而不是直接 continue');
-    });
-
-    await t('SHB-7 两条新文案已同步 en.js（i18n 规则 #9）', () => {
+    await t('SHB-6 回填成功提示同步 en.js（i18n 规则 #9）', () => {
       const en = fs.readFileSync(path.join(R, 'src/renderer/locales/en.js'), 'utf8');
-      assert(en.indexOf('已回填 {n} 个字段，但 {f} 个字段写入失败（{m} 个字段历史库无数据）') >= 0, '部分失败文案应有英文');
-      assert(en.indexOf('回填失败：{f} 个字段写入数据库时出错，请查看日志后重试') >= 0, '全失败文案应有英文');
+      assert(en.indexOf('已回填 {n} 个字段的时序数据（{m} 个字段历史库无对应时刻数据）') >= 0, '成功文案应有英文');
     });
   }
 

@@ -439,17 +439,9 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     }
   });
 
-  // ── 时序回填 + 数据浏览（读操作，免 token）─────────────────────────────────
-
-  ipcMain.handle('historian:queryTemporal', (_event, fieldCodes: string[], t0Iso: string, intervalMins: number) => {
-    if (!Array.isArray(fieldCodes) || fieldCodes.length === 0) return ipcErr('INVALID_PARAM', 'fieldCodes 不能为空');
-    if (!t0Iso || typeof t0Iso !== 'string') return ipcErr('INVALID_PARAM', 't0 不能为空');
-    try {
-      return ipcOk(historianImportService.queryTemporal(fieldCodes, t0Iso, parseFloat(String(intervalMins)) || 120));
-    } catch (e) {
-      return ipcErr('TEMPORAL_FAILED', (e as Error).message);
-    }
-  });
+  // ── 数据浏览（读操作，免 token）─────────────────────────────────────────────
+  // V6.8 RV2 补：原 `historian:queryTemporal` 已退役——任务回填改由
+  // `process:backfillFromHistorian` 在服务端取样本、写值并挂血缘，渲染层不再需要读值出口。
 
   ipcMain.handle('historian:querySamples', (_event, fieldCode: string, fromIso?: string, toIso?: string, limit?: number) => {
     if (!fieldCode || typeof fieldCode !== 'string') return ipcErr('INVALID_PARAM', 'fieldCode 不能为空');

@@ -53,15 +53,16 @@ export class CdpExportService {
     if (!taskDetail) throw new Error('任务详情获取失败，无法构建外发包');
     const contextPackage = taskContextBuilder.build(taskDetail);
 
-    // 与直连相同：全局规则不因切到离线搬运而放宽，结论不确定、违规或执行异常均阻断导出。
+    // 与直连相同：全局输入规则违规随分析上下文传递；结论不确定或执行异常仍阻断导出。
+    let globalRuleViolations: Array<{ field_code: string; violation_level: string; rule_description: string; actual_value: number; limit_value: number }> = [];
+    let globalRulePassed = true;
     try {
       const globalResult = ruleEngineService.evaluateGlobalConstraints(taskId);
       if (globalResult.determinate === false) {
         throw new Error(`GLOBAL_RULE_INDETERMINATE：${globalResult.summary || '全局规则未形成确定结论'}`);
       }
-      if (globalResult.violations.length > 0) {
-        throw new Error(`GLOBAL_CONSTRAINT_VIOLATION：${globalResult.summary || `全局约束命中 ${globalResult.violations.length} 项违规`}`);
-      }
+      globalRuleViolations = globalResult.violations;
+      globalRulePassed = globalResult.passed;
     } catch (error) {
       const message = (error as Error).message || String(error);
       if (/^GLOBAL_RULE_(INDETERMINATE|EXECUTION_FAILED)|^GLOBAL_CONSTRAINT_VIOLATION/.test(message)) throw error;
@@ -199,10 +200,18 @@ export class CdpExportService {
         throw new Error(`FIRST_RULE_EXECUTION_FAILED：${(error as Error).message}`);
       }
     }
+    if (globalRuleViolations.length > 0) {
+      ruleResult.violations = [...ruleResult.violations, ...globalRuleViolations];
+      ruleResult.passed = ruleResult.passed && globalRulePassed;
+      ruleResult.summary = `${ruleResult.violations.length}项违规`;
+    }
     const decisionEvidence = {
       state: 'complete', source_mode: 'offline_import', ml_status: mlStatus,
-      first_rule_status: firstRuleStatus, rule_status: 'passed',
-      missing_evidence: [], decision_allowed: true, reason_codes: [...new Set(mlReasonCodes)],
+      first_rule_status: firstRuleStatus,
+      rule_status: globalRuleViolations.length > 0 ? 'violated' : 'passed',
+      rule_violations: ruleResult.violations,
+      missing_evidence: [], decision_allowed: true,
+      reason_codes: [...new Set([...mlReasonCodes, ...(globalRuleViolations.length > 0 ? ['GLOBAL_CONSTRAINT_VIOLATION'] : [])])],
     };
 
     const requestId = `cdp-export-${crypto.randomUUID()}`;

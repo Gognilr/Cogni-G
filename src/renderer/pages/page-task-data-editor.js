@@ -2712,7 +2712,7 @@ function renderEditorRawMaterials(detail, taskType) {
         var _srm = fieldSafeRange(m.field_code);
         var _srmSpan = (_srm.min != null || _srm.max != null) ? '<span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">[' + (_srm.min != null ? _srm.min : '') + '–' + (_srm.max != null ? _srm.max : '') + ']</span>' : '';
         var nameHtml = escapeHtml(m.field_name);
-        var metaHtml = _fieldClsBadge(m.field_code) + _graphNodeTag(m.field_code) + _srmSpan + window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_raw_material_metric_value', m.id, m.field_code, m.field_name) +
+        var metaHtml = _fieldClsBadge(m.field_code) + _graphNodeTag(m.field_code) + _srmSpan + window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_raw_material_metric_value', m.id, m.field_code, m.field_name, m) +
           '<span class="mfc-meta-right">' +
             '<label class="mfc-send" title="' + t('允许脱敏后发送给AI') + '"><input type="checkbox"' + (m.is_external_send ? ' checked' : '') + ' ' + gwAction.on('change', 'tde.updateRawMaterialMetricExternalSend', m.id) + '>' + t('外发') + '</label>' +
             '<button class="btn btn-danger btn-xs mfc-del" ' + gwAction('tde.deleteRawMaterialMetric', m.id) + ' title="' + t('移除该指标') + '">×</button>' +
@@ -2854,7 +2854,7 @@ function renderEditorDeviceAreas(detail, taskType) {
               '<div class="mfc-name" title="' + escapeHtml(m.field_name) + '">' + unitTag + escapeHtml(m.field_name) + '</div>' +
               '<div class="mfc-meta">' +
                 _fieldClsBadge(m.field_code) + _graphNodeTag(m.field_code) + rangeSpan +
-                window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_process_metric_value', m.id, m.field_code, m.field_name) +
+                window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_process_metric_value', m.id, m.field_code, m.field_name, m) +
                 '<span class="mfc-meta-right">' +
                   (m.unit ? '<span class="dmc-unit">' + escapeHtml(m.unit) + '</span>' : '') +
                   '<label class="mfc-send" title="' + t('允许脱敏后发送给AI') + '"><input type="checkbox"' + (m.is_external_send ? ' checked' : '') + ' ' + gwAction.on('change', 'tde.updateMetricExternalSend', m.id) + '>' + t('外发') + '</label>' +
@@ -2900,7 +2900,7 @@ function renderEditorStageResults(detail, taskType) {
     var sc = '<input class="form-input form-input-sm grid-input" data-col="stage-current" data-field-code="' + (r.result_code || '') + '" value="' + (r.current_value_number != null ? r.current_value_number : '') + '" data-tde-in="stage" data-tde-id="' + r.id + '" data-tde-arg="current" data-tde-focussel="1">';
     var stg = '<input class="form-input form-input-sm grid-input" data-col="stage-target" data-field-code="' + (r.result_code || '') + '" value="' + (r.target_value_number != null ? r.target_value_number : '') + '" data-tde-in="stage" data-tde-id="' + r.id + '" data-tde-arg="target" data-tde-focussel="1">';
     var nameHtml = escapeHtml(r.result_name);
-    var metaHtml = _fieldClsBadge(r.result_code) + _graphNodeTag(r.result_code) + window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_stage_result_value', r.id, r.result_code, r.result_name);
+    var metaHtml = _fieldClsBadge(r.result_code) + _graphNodeTag(r.result_code) + window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_stage_result_value', r.id, r.result_code, r.result_name, r);
     var body = '<div class="mfc-dual">' +
         '<div class="mfc-field"><span class="mfc-cap">' + t('当前值') + '</span>' + _valueUnitBox(sc, r.unit) + '</div>' +
         '<div class="mfc-field"><span class="mfc-cap">' + t('目标值') + '</span>' + _valueUnitBox(stg, r.unit) + '</div>' +
@@ -2940,7 +2940,7 @@ function renderEditorProductResults(detail, taskType) {
     var _srp = fieldSafeRange(p.field_code);
     var _srpSpan = (_srp.min != null || _srp.max != null) ? '<span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">[' + (_srp.min != null ? _srp.min : '') + '–' + (_srp.max != null ? _srp.max : '') + ']</span>' : '';
     var nameHtml = escapeHtml(p.field_name);
-    var metaHtml = _fieldClsBadge(p.field_code) + _graphNodeTag(p.field_code) + _srpSpan + window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_product_result_value', p.id, p.field_code, p.field_name) +
+    var metaHtml = _fieldClsBadge(p.field_code) + _graphNodeTag(p.field_code) + _srpSpan + window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_product_result_value', p.id, p.field_code, p.field_name, p) +
       '<span class="mfc-meta-right">' +
         '<button class="btn btn-danger btn-xs mfc-del" ' + gwAction('tde.removeProductResultField', p.id, (p.field_name || p.field_code || '')) + ' title="' + t('从本任务移除该指标（不影响工艺图谱字段绑定）') + '">×</button>' +
       '</span>';
@@ -3451,50 +3451,23 @@ window.doHistorianBackfill = async function() {
   var interval = parseFloat((document.getElementById('histBackfillInterval') || {}).value || '120') || 120;
   if (!t0) { showToast(t('请选择锚点时刻'), 'error'); return; }
   closeModal();
-  var detail;
-  try { detail = await window.api.task.getDetail(taskId); } catch (e) { showToast(t('读取任务数据失败'), 'error'); return; }
-  var metrics = (detail && detail.process_metric_values) || [];
-  var codes = [];
-  metrics.forEach(function(m) { if (m.field_code && codes.indexOf(m.field_code) < 0) codes.push(m.field_code); });
-  if (codes.length === 0) { showToast(t('本任务没有任何工艺参数字段'), 'error'); return; }
-  var r = await window.api.historian.queryTemporal(codes, t0 + ':00', interval);
-  if (!r.ok) { showToast(gwApiErr(r, t('历史库查询失败')), 'error'); return; }
-  var data = r.data || {};
-  // ⚠ 三个计数必须分开：写库失败与「历史库无数据」是两回事，合并计数会把写入失败
-  // 伪装成「历史库没这个时刻」上报给用户（2026-07-18 修复，勿再合并）。
-  var filled = 0, noData = 0, failed = 0;
-  var failedCodes = [];
-  for (var i = 0; i < metrics.length; i++) {
-    var m = metrics[i];
-    var hit = data[m.field_code];
-    if (!hit) { noData++; continue; }   // 历史库整字段无返回，同样属「无数据」，此前漏计导致提示少报
-    // 只写查到的列，查不到的保留原值（不覆盖为 null）
-    var payload = {};
-    if (hit.t0 != null) payload.current_value = hit.t0;
-    if (hit.t_minus_1 != null) payload.value_t_minus_1 = hit.t_minus_1;
-    if (hit.t_minus_2 != null) payload.value_t_minus_2 = hit.t_minus_2;
-    payload.sample_interval_mins = Math.round(interval);
-    if (hit.t0 == null && hit.t_minus_1 == null && hit.t_minus_2 == null) { noData++; continue; }
-    try {
-      await window.api.process.updateMetricValue(m.id, payload);
-      filled++;
-    } catch (e) {
-      failed++;
-      failedCodes.push(m.field_code);
-      console.error('[historianBackfill] 字段写入失败', m.field_code, e);
-    }
+  // V6.8 RV2 补：服务端取样本、写值并挂血缘（连到样本所属导入回执），整次回填同一事务。
+  // 不再逐格调用手工改值接口——那会把历史库来源记成「手工录入」。
+  // ⚠ 写库失败与「历史库无数据」仍须分开报：失败走下方错误分支，绝不伪装成无数据。
+  var r;
+  try {
+    r = await window.api.process.backfillFromHistorian({ task_id: taskId, t0: t0 + ':00', interval_mins: interval });
+  } catch (e) {
+    showToast(gwApiErr(e, t('历史库查询失败')), 'error');
+    return;
   }
+  if (!r || r.ok === false) { showToast(gwApiErr(r, t('历史库查询失败')), 'error'); return; }
+  var res = r.data || {};
+  var filled = Number(res.filled) || 0;
+  var noData = Number(res.no_data) || 0;
   if (filled > 0) {
     renderTaskDataEditor(); // 重新渲染显示回填值
-    if (failed > 0) {
-      // 有成功也有失败：必须显式告知失败数，不能只报成功
-      showToast(t('已回填 {n} 个字段，但 {f} 个字段写入失败（{m} 个字段历史库无数据）', { n: filled, f: failed, m: noData }), 'error');
-    } else {
-      showToast(t('已回填 {n} 个字段的时序数据（{m} 个字段历史库无对应时刻数据）', { n: filled, m: noData }), 'success');
-    }
-  } else if (failed > 0) {
-    // 一个都没写进去且有写库失败——绝不能报成「历史库没数据」
-    showToast(t('回填失败：{f} 个字段写入数据库时出错，请查看日志后重试', { f: failed }), 'error');
+    showToast(t('已回填 {n} 个字段的时序数据（{m} 个字段历史库无对应时刻数据）', { n: filled, m: noData }), 'success');
   } else {
     showToast(t('历史库中没有任何字段在该时刻附近（±15 分钟）有数据，请确认已在「数据导入中心」导入对应时间段'), 'error');
   }

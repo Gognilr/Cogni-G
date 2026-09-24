@@ -34,6 +34,9 @@ export interface OutboundPreviewRequest {
   outbound_body: string;
   identity_mappings: OutboundPreviewIdentityMapping[];
   field_mappings: OutboundPreviewFieldMapping[];
+  new_identity_mapping_indexes: number[];
+  new_field_mapping_indexes: number[];
+  binding_reason: 'initial' | 'new_destination' | 'new_aliases' | null;
   previously_confirmed: boolean;
   can_send: boolean;
   coverage_issues: OutboundPolicyCoverageIssue[];

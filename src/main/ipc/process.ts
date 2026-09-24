@@ -7,8 +7,24 @@ import { settingsRepository } from '../../repositories/settings-repository';
 import { getDatabase } from '../../main/database';
 import { propLookupFromCorrelationsOnly } from '../../services/prop-correlation-service';
 import { mlBridgeService } from '../../services/ml-bridge-service';
+import { updateTaskValueWithManualLineage } from '../../services/task-value-evidence-service';
+import { backfillTaskFromHistorian } from '../../services/task-historian-backfill-service';
+import { z } from 'zod';
+import { parseIpcInput } from '../ipc-policy';
+import { ipcErr, ipcOk } from '../ipc-result';
 
 export function registerProcessHandlers(ctx: IpcContext): void {
+
+  const updateValueWithManualLineage = (
+    table: 'task_raw_material_metric_values' | 'task_process_metric_values' | 'task_stage_result_values' | 'task_product_result_values',
+    entityType: string,
+    id: number,
+    data: unknown,
+    update: () => void,
+  ): void => {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('任务值更新必须是对象');
+    updateTaskValueWithManualLineage(table, entityType, id, data as Record<string, unknown>, ctx.actor(), update);
+  };
 
   // P0-#1 收口：按"子记录 id"（非 taskId）操作的 handler——反查其所属 task_id 做归属校验，
   // 防 operator 凭他人任务的子记录 id 改/删数据。table 为固定字面量（非用户输入），SQL 安全。
@@ -19,6 +35,28 @@ export function registerProcessHandlers(ctx: IpcContext): void {
     if (!row || row.task_id == null) return;
     ctx.assertTaskAccess(row.task_id);
   };
+
+  // V6.8 RV2 补：「从历史库取时序」由服务端取样本、写值并挂血缘（连到样本所属导入回执的
+  // FILE 血缘），不再由渲染层逐格调用手工改值接口——那会把历史库来源记成手工录入。
+  ipcMain.handle('process:backfillFromHistorian', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({
+      task_id: z.number().int().positive(),
+      t0: z.string().trim().min(1).max(40),
+      interval_mins: z.number().positive().max(7 * 24 * 60),
+    }).strict(), raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.assertTaskAccess(parsed.data.task_id);
+      return ipcOk(backfillTaskFromHistorian({
+        taskId: parsed.data.task_id,
+        t0Iso: parsed.data.t0,
+        intervalMins: parsed.data.interval_mins,
+        actor: ctx.actor(),
+      }));
+    } catch (error) {
+      return ipcErr((error as { errorCode?: string }).errorCode || 'HISTORIAN_BACKFILL_FAILED', (error as Error).message);
+    }
+  });
 
   ipcMain.handle('process:saveRawMaterial', (_event, taskId: number, material: any) => {
     ctx.assertTaskAccess(taskId); // P0：operator 仅可写自己的任务数据
@@ -205,13 +243,15 @@ export function registerProcessHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('process:updateRawMaterialMetricValue', (_event, id: number, data: any) => {
     assertOwnsSubRecord('task_raw_material_metric_values', id); // P0-#1
-    processRepository.updateTaskRawMaterialMetricValue(id, data);
+    updateValueWithManualLineage('task_raw_material_metric_values', 'task_raw_material_metric_value', id, data,
+      () => processRepository.updateTaskRawMaterialMetricValue(id, data));
     return true;
   });
 
   ipcMain.handle('process:updateMetricValue', (_event, id: number, data: any) => {
     assertOwnsSubRecord('task_process_metric_values', id); // P0-#1
-    processRepository.updateTaskProcessMetricValue(id, data);
+    updateValueWithManualLineage('task_process_metric_values', 'task_process_metric_value', id, data,
+      () => processRepository.updateTaskProcessMetricValue(id, data));
     return true;
   });
 
@@ -255,13 +295,15 @@ export function registerProcessHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('process:updateStageResultValue', (_event, id: number, data: any) => {
     assertOwnsSubRecord('task_stage_result_values', id); // P0-#1
-    processRepository.updateTaskStageResultValue(id, data);
+    updateValueWithManualLineage('task_stage_result_values', 'task_stage_result_value', id, data,
+      () => processRepository.updateTaskStageResultValue(id, data));
     return true;
   });
 
   ipcMain.handle('process:updateProductMetricValue', (_event, id: number, data: any) => {
     assertOwnsSubRecord('task_product_result_values', id); // P0-#1
-    processRepository.updateTaskProductResultValue(id, data);
+    updateValueWithManualLineage('task_product_result_values', 'task_product_result_value', id, data,
+      () => processRepository.updateTaskProductResultValue(id, data));
     return true;
   });
 

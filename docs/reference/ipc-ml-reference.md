@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-08-06T06:08:20.978Z
-- 命名空间：87　preload 方法：577　handler：715　ML 端点：33
+- 生成时间：2026-09-24T07:35:07.205Z
+- 命名空间：89　preload 方法：617　handler：751　ML 端点：33
 
 ## 一、IPC 通道（window.api）
 
@@ -30,6 +30,7 @@
 
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
+| `attention.bulkAck` | `attention:bulkAck` | `params?` | ipc_result |
 | `attention.getOutstanding` | `attention:getOutstanding` | `params?` | ipc_result |
 | `attention.setAck` | `attention:setAck` | `params` | ipc_result |
 
@@ -71,6 +72,7 @@
 | `auth.createUser` | `auth:createUser` | `p` | ipc_result |
 | `auth.getCurrentUser` | `auth:getCurrentUser` | — | ipc_result |
 | `auth.hasUsers` | `auth:hasUsers` | — | raw_or_unknown |
+| `auth.isStepUpRequired` | `auth:isStepUpRequired` | `op` | ipc_result |
 | `auth.listUsers` | `auth:listUsers` | — | ipc_result |
 | `auth.lock` | `auth:lock` | — | raw_or_unknown |
 | `auth.login` | `auth:login` | `username`, `password` | ipc_result |
@@ -95,6 +97,7 @@
 
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
+| `batchAlignment.listTaskReviews` | `batchAlignment:listTaskReviews` | `input?` | ipc_result |
 | `batchAlignment.suggest` | `batchAlignment:suggest` | `input` | ipc_result |
 
 ### `batchAssembly.*`
@@ -103,6 +106,7 @@
 |---|---|---|---|
 | `batchAssembly.confirm` | `batchAssembly:confirm` | `input`, `token` | ipc_result |
 | `batchAssembly.createDraft` | `batchAssembly:createDraft` | `input`, `token` | ipc_result |
+| `batchAssembly.listCandidates` | `batchAssembly:listCandidates` | `batchId` | ipc_result |
 | `batchAssembly.preflightConfirm` | `batchAssembly:preflightConfirm` | `batchId` | ipc_result |
 | `batchAssembly.updateDraft` | `batchAssembly:updateDraft` | `input`, `token` | ipc_result |
 
@@ -113,6 +117,7 @@
 | `batchLineage.card` | `batchLineage:card` | `batchId` | ipc_result |
 | `batchLineage.list` | `batchLineage:list` | `processCode?` | ipc_result |
 | `batchLineage.listAssignableUsers` | `batchLineage:listAssignableUsers` | `batchId` | ipc_result |
+| `batchLineage.resolveQualityEvents` | `batchLineage:resolveQualityEvents` | `batchId`, `eventIds`, `note`, `token` | ipc_result |
 
 ### `blueprint.*`
 
@@ -196,6 +201,15 @@
 | `dashboard.getCapabilityProgress` | `dashboard:getCapabilityProgress` | `processCode?` | ipc_result |
 | `dashboard.sceneSummary` | `dashboard:sceneSummary` | — | ipc_result |
 
+### `dataLocation.*`
+
+| API | 通道 | 参数 | 返回契约 |
+|---|---|---|---|
+| `dataLocation.browse` | `dataLocation:browse` | — | ipc_result |
+| `dataLocation.change` | `dataLocation:change` | `params`, `token?` | ipc_result |
+| `dataLocation.getStatus` | `dataLocation:getStatus` | — | ipc_result |
+| `dataLocation.resetToDefault` | `dataLocation:resetToDefault` | `token?` | ipc_result |
+
 ### `dataQuality.*`
 
 | API | 通道 | 参数 | 返回契约 |
@@ -204,6 +218,8 @@
 | `dataQuality.approveTraining` | `dataQuality:approveTraining` | `candidateId`, `note`, `token?` | ipc_result |
 | `dataQuality.candidates` | `dataQuality:candidates` | `opts?` | ipc_result |
 | `dataQuality.dashboard` | `dataQuality:dashboard` | `opts?` | ipc_result |
+| `dataQuality.listEvents` | `dataQuality:listEvents` | `opts?` | ipc_result |
+| `dataQuality.resolveEvents` | `dataQuality:resolveEvents` | `eventIds`, `note`, `token?` | ipc_result |
 
 ### `decisionPipeline.*`
 
@@ -348,6 +364,14 @@
 | `goldenBatch.pin` | `goldenBatch:pin` | `taskId`, `label?` | ipc_result |
 | `goldenBatch.unpin` | `goldenBatch:unpin` | `id` | ipc_result |
 
+### `governance.*`
+
+| API | 通道 | 参数 | 返回契约 |
+|---|---|---|---|
+| `governance.grantDuty` | `governance:grantDuty` | `p` | ipc_result |
+| `governance.listDuties` | `governance:listDuties` | `userId` | ipc_result |
+| `governance.revokeDuty` | `governance:revokeDuty` | `p` | ipc_result |
+
 ### `graph.*`
 
 | API | 通道 | 参数 | 返回契约 |
@@ -442,7 +466,6 @@
 | `historian.previewFile` | `historian:previewFile` | `filePath`, `opts?` | ipc_result |
 | `historian.previewLabelPairing` | `historian:previewLabelPairing` | — | ipc_result |
 | `historian.querySamples` | `historian:querySamples` | `fieldCode`, `fromIso?`, `toIso?`, `limit?` | ipc_result |
-| `historian.queryTemporal` | `historian:queryTemporal` | `fieldCodes`, `t0`, `intervalMins` | ipc_result |
 | `historian.rejectWindow` | `historian:rejectWindow` | `windowId`, `token?` | ipc_result |
 | `historian.replayViolations` | `historian:replayViolations` | `opts?` | ipc_result |
 | `historian.reprocessUnmapped` | `historian:reprocessUnmapped` | `batchId`, `token?` | ipc_result |
@@ -605,6 +628,7 @@
 | `ml.health` | `ml:health` | — | raw_or_unknown |
 | `ml.modelCardEvidence` | `ml:modelCardEvidence` | `processCode?` | ipc_result |
 | `ml.pickExcelFile` | `ml:pickExcelFile` | — | raw_or_unknown |
+| `ml.productionColdStartStatus` | `mlReadiness:coldStartStatus` | `process_code` | ipc_result |
 | `ml.readinessGet` | `mlReadiness:get` | `params` | ipc_result |
 | `ml.restart` | `ml:restart` | — | raw_or_unknown |
 | `ml.reverseInferCancel` | `ml:reverseInferCancel` | `processCode?` | raw_or_unknown |
@@ -637,8 +661,9 @@
 | `model.listProviders` | `model:listProviders` | — | raw_or_unknown |
 | `model.queueStatus` | `model:queueStatus` | — | raw_or_unknown |
 | `model.resetProviders` | `model:resetProviders` | — | ipc_result |
+| `model.resolveOutboundPreview` | `model:resolveOutboundPreview` | `previewId`, `approvedHash` | ipc_result |
 | `model.saveProvider` | `model:saveProvider` | `config` | ipc_result |
-| `model.setDefaultProvider` | `model:setDefaultProvider` | `id` | ipc_result |
+| `model.setDefaultProvider` | `model:setDefaultProvider` | `id`, `capabilityToken?` | ipc_result |
 | `model.testConnection` | `model:testConnection` | `id` | raw_or_unknown |
 | `model.upsertConfig` | `model:upsertConfig` | `config` | ipc_result |
 
@@ -646,8 +671,12 @@
 
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
+| `modelQualification.activeThresholds` | `modelQualification:activeThresholds` | `modelId`, `capability?` | ipc_result |
 | `modelQualification.assess` | `modelQualification:assess` | `input` | ipc_result |
+| `modelQualification.declaredTargets` | `modelQualification:declaredTargets` | `modelId` | ipc_result |
+| `modelQualification.freezeThresholds` | `modelQualification:freezeThresholds` | `input` | ipc_result |
 | `modelQualification.listLatest` | `modelQualification:listLatest` | `modelIds` | ipc_result |
+| `modelQualification.readinessProgress` | `modelQualification:readinessProgress` | `modelId` | ipc_result |
 
 ### `modelRegistry.*`
 
@@ -657,6 +686,8 @@
 | `modelRegistry.approve` | `modelRegistry:approve` | `modelId`, `note`, `token` | ipc_result |
 | `modelRegistry.generateCard` | `modelRegistry:generateCard` | `modelId` | ipc_result |
 | `modelRegistry.list` | `modelRegistry:list` | `processCode?` | ipc_result |
+| `modelRegistry.listTrainingReceipts` | `modelRegistry:listTrainingReceipts` | `input?` | ipc_result |
+| `modelRegistry.registerCandidate` | `modelRegistry:registerCandidate` | `trainingRunEvidenceId` | ipc_result |
 | `modelRegistry.validate` | `modelRegistry:validate` | `modelId` | ipc_result |
 
 ### `modelValidation.*`
@@ -717,12 +748,17 @@
 
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
+| `predictionObservation.coverage` | `predictionObservation:coverage` | `model_registry_id`, `target_field_code?` | ipc_result |
+| `predictionObservation.listByModel` | `predictionObservation:listByModel` | `model_registry_id`, `limit?` | ipc_result |
+| `predictionObservation.recordActual` | `predictionObservation:recordActual` | `input` | ipc_result |
+| `predictionObservation.recordPrediction` | `predictionObservation:recordPrediction` | `input` | ipc_result |
 | `predictionObservation.summaryForTask` | `predictionObservation:summaryForTask` | `task_id` | ipc_result |
 
 ### `process.*`
 
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
+| `process.backfillFromHistorian` | `process:backfillFromHistorian` | `input` | ipc_result |
 | `process.clearTaskSection` | `process:clearTaskSection` | `taskId`, `section` | raw_or_unknown |
 | `process.createCatalogMetric` | `process:createCatalogMetric` | `data` | raw_or_unknown |
 | `process.createRawMaterialCatalog` | `process:createRawMaterialCatalog` | `data` | raw_or_unknown |
@@ -757,8 +793,8 @@
 
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
-| `prompt.activateVersion` | `prompt:activateVersion` | `templateCode`, `versionNo` | ipc_result |
-| `prompt.createVersion` | `prompt:createVersion` | `data` | raw_or_unknown |
+| `prompt.activateVersion` | `prompt:activateVersion` | `templateCode`, `versionNo`, `capabilityToken?` | ipc_result |
+| `prompt.createVersion` | `prompt:createVersion` | `data` | ipc_result |
 | `prompt.getProcessDomainBlock` | `prompt:getProcessDomainBlock` | — | ipc_result |
 | `prompt.getTemplateDetail` | `prompt:getTemplateDetail` | `templateCode` | raw_or_unknown |
 | `prompt.getVersionDetail` | `prompt:getVersionDetail` | `templateCode`, `versionNo` | raw_or_unknown |
@@ -804,6 +840,7 @@
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
 | `recommendationEffectiveness.list` | `recommendationEffectiveness:list` | `task_id` | ipc_result |
+| `recommendationEffectiveness.prefillImported` | `recommendationEffectiveness:prefillImported` | `task_id` | ipc_result |
 | `recommendationEffectiveness.upsert` | `recommendationEffectiveness:upsert` | `input` | ipc_result |
 
 ### `report.*`
@@ -849,7 +886,7 @@
 | `rule.listExpressionRules` | `rule:listExpressionRules` | `processCode?` | ipc_result |
 | `rule.markCaseAsGoldenTask` | `rule:markCaseAsGoldenTask` | `caseId`, `capabilityToken?` | ipc_result |
 | `rule.previewConstraintRulesImport` | `rule:previewConstraintRulesImport` | — | ipc_result |
-| `rule.saveExpressionRule` | `rule:saveExpressionRule` | `input` | ipc_result |
+| `rule.saveExpressionRule` | `rule:saveExpressionRule` | `input`, `capabilityToken?` | ipc_result |
 | `rule.updateCaseReview` | `rule:updateCaseReview` | `caseId`, `data`, `capabilityToken?` | raw_or_unknown |
 | `rule.updateConstraintRule` | `rule:updateConstraintRule` | `ruleId`, `data`, `capabilityToken?` | ipc_result |
 | `rule.updateExpertExperience` | `rule:updateExpertExperience` | `expId`, `data`, `capabilityToken?` | raw_or_unknown |
@@ -881,7 +918,9 @@
 |---|---|---|---|
 | `scaleup.assessEcon` | `scaleup:assessEcon` | `params`, `token?` | ipc_result |
 | `scaleup.assessRisk` | `scaleup:assessRisk` | `params`, `token?` | ipc_result |
+| `scaleup.confirmFieldMapping` | `scaleup:confirmFieldMapping` | `params`, `token?` | ipc_result |
 | `scaleup.createProject` | `scaleup:createProject` | `params`, `token?` | ipc_result |
+| `scaleup.crossScope` | `scaleup:crossScope` | `runId` | ipc_result |
 | `scaleup.deleteProject` | `scaleup:deleteProject` | `projectId`, `token?` | ipc_result |
 | `scaleup.diffTopology` | `scaleup:diffTopology` | `projectId`, `levelA`, `levelB` | ipc_result |
 | `scaleup.exportFeasibilityReport` | `scaleup:exportFeasibilityReport` | `runId` | ipc_result |
@@ -893,6 +932,7 @@
 | `scaleup.globalSensitivity` | `scaleup:globalSensitivity` | `params` | ipc_result |
 | `scaleup.listBasisTasks` | `scaleup:listBasisTasks` | `projectId`, `fromLevel` | ipc_result |
 | `scaleup.listFamilyTags` | `scaleup:listFamilyTags` | `projectId?` | ipc_result |
+| `scaleup.listFieldMappings` | `scaleup:listFieldMappings` | `params` | ipc_result |
 | `scaleup.listProjects` | `scaleup:listProjects` | — | ipc_result |
 | `scaleup.listRuns` | `scaleup:listRuns` | `projectId` | ipc_result |
 | `scaleup.mechanismDelete` | `mechanism:delete` | `id`, `token?` | ipc_result |
@@ -901,8 +941,11 @@
 | `scaleup.mechanismSave` | `mechanism:save` | `params`, `token?` | ipc_result |
 | `scaleup.projectSummary` | `scaleup:projectSummary` | `projectId` | ipc_result |
 | `scaleup.recordActuals` | `scaleup:recordActuals` | `params`, `token?` | ipc_result |
+| `scaleup.rejectFieldMapping` | `scaleup:rejectFieldMapping` | `params`, `token?` | ipc_result |
 | `scaleup.run` | `scaleup:run` | `params`, `token?` | ipc_result |
 | `scaleup.setFamilyTag` | `scaleup:setFamilyTag` | `runId`, `tag`, `token?` | ipc_result |
+| `scaleup.setFieldMapping` | `scaleup:setFieldMapping` | `params`, `token?` | ipc_result |
+| `scaleup.suggestFieldMappings` | `scaleup:suggestFieldMappings` | `params`, `token?` | ipc_result |
 | `scaleup.upsertLevel` | `scaleup:upsertLevel` | `params`, `token?` | ipc_result |
 
 ### `setting.*`
@@ -948,10 +991,14 @@
 
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
+| `sourceProfile.bindHeaderFingerprint` | `sourceProfile:bindHeaderFingerprint` | `input`, `capabilityToken` | ipc_result |
+| `sourceProfile.confirmOperatorMappings` | `sourceProfile:confirmOperatorMappings` | `input`, `capabilityToken` | ipc_result |
 | `sourceProfile.disable` | `sourceProfile:disable` | `input`, `capabilityToken` | ipc_result |
 | `sourceProfile.list` | `sourceProfile:list` | `filter?` | ipc_result |
 | `sourceProfile.listLegacyExactMappings` | `sourceProfile:listLegacyExactMappings` | — | ipc_result |
+| `sourceProfile.listMappingRevocations` | `sourceProfile:listMappingRevocations` | `input` | ipc_result |
 | `sourceProfile.publish` | `sourceProfile:publish` | `input`, `capabilityToken` | ipc_result |
+| `sourceProfile.revokeMappingRevision` | `sourceProfile:revokeMappingRevision` | `input`, `capabilityToken` | ipc_result |
 | `sourceProfile.saveDraft` | `sourceProfile:saveDraft` | `input`, `capabilityToken` | ipc_result |
 
 ### `task.*`
@@ -961,11 +1008,13 @@
 | `task.clone` | `task:clone` | `taskId`, `creatorName` | raw_or_unknown |
 | `task.create` | `task:create` | `params` | ipc_result |
 | `task.createFromProductionBatch` | `task:createFromProductionBatch` | `input` | ipc_result |
-| `task.deleteWithCascade` | `task:deleteWithCascade` | `taskId`, `capabilityToken` | raw_or_unknown |
+| `task.deleteWithCascade` | `task:deleteWithCascade` | `taskId`, `capabilityToken` | ipc_result |
 | `task.getById` | `task:getById` | `taskId` | raw_or_unknown |
 | `task.getDetail` | `task:getDetail` | `taskId` | raw_or_unknown |
+| `task.handoffImportedReceipt` | `task:handoffImportedReceipt` | `input` | ipc_result |
 | `task.list` | `task:list` | `params` | raw_or_unknown |
 | `task.listSoftArchived` | `task:listSoftArchived` | `params?` | raw_or_unknown |
+| `task.previewDeleteImpact` | `task:previewDeleteImpact` | `taskId` | ipc_result |
 | `task.previewFromProductionBatch` | `task:previewFromProductionBatch` | `input` | ipc_result |
 | `task.receiveOfflineResult` | `task:receiveOfflineResult` | `taskId`, `jsonTexts`, `operatorName` | raw_or_unknown |
 | `task.restoreArchived` | `task:restoreArchived` | `taskId` | raw_or_unknown |
@@ -987,6 +1036,7 @@
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
 | `trace.down` | `trace:down` | `kind`, `code` | ipc_result |
+| `trace.listCodes` | `trace:listBatchCodes` | `kind` | ipc_result |
 | `trace.seedAll` | `trace:seedAll` | `token?` | ipc_result |
 | `trace.up` | `trace:up` | `kind`, `code` | ipc_result |
 
@@ -1026,36 +1076,36 @@
 
 | 端点 | 源码位置 |
 |---|---|
-| `/clear_data` | ml/server.py:527 |
-| `/cluster_info` | ml/server.py:533 |
-| `/dag_analysis` | ml/server.py:549 |
-| `/discover_correlations` | ml/server.py:504 |
-| `/drift_status` | ml/server.py:508 |
-| `/export_template` | ml/server.py:463 |
-| `/get_version_snapshot` | ml/server.py:516 |
-| `/health` | ml/server.py:389 |
-| `/model_card_evidence` | ml/server.py:545 |
-| `/ocr_extract` | ml/server.py:444 |
-| `/parse_historian_xlsx` | ml/server.py:430 |
-| `/parse_lab_xlsx` | ml/server.py:439 |
-| `/predict` | ml/server.py:380 |
-| `/prop_lookup` | ml/server.py:450 |
-| `/rag/embed` | ml/server.py:599 |
-| `/rag/rebuild` | ml/server.py:620 |
-| `/rag/retrieve` | ml/server.py:609 |
-| `/rag/status` | ml/server.py:649 |
-| `/reconcile` | ml/server.py:383 |
-| `/reverse_infer` | ml/server.py:485 |
-| `/reverse_infer_cancel` | ml/server.py:496 |
-| `/reverse_infer_status` | ml/server.py:492 |
-| `/reverse_infer_submit` | ml/server.py:488 |
-| `/set_schema` | ml/server.py:467 |
-| `/similar_batches` | ml/server.py:460 |
-| `/similar_episodes` | ml/server.py:455 |
-| `/suggest_sampling` | ml/server.py:500 |
-| `/train` | ml/server.py:411 |
-| `/train_from_excel` | ml/server.py:420 |
-| `/train_status` | ml/server.py:530 |
-| `/training_versions` | ml/server.py:513 |
-| `/update_bbn` | ml/server.py:565 |
-| `/validate_excel` | ml/server.py:425 |
+| `/clear_data` | ml/server.py:576 |
+| `/cluster_info` | ml/server.py:582 |
+| `/dag_analysis` | ml/server.py:598 |
+| `/discover_correlations` | ml/server.py:553 |
+| `/drift_status` | ml/server.py:557 |
+| `/export_template` | ml/server.py:512 |
+| `/get_version_snapshot` | ml/server.py:565 |
+| `/health` | ml/server.py:436 |
+| `/model_card_evidence` | ml/server.py:594 |
+| `/ocr_extract` | ml/server.py:493 |
+| `/parse_historian_xlsx` | ml/server.py:479 |
+| `/parse_lab_xlsx` | ml/server.py:488 |
+| `/predict` | ml/server.py:427 |
+| `/prop_lookup` | ml/server.py:499 |
+| `/rag/embed` | ml/server.py:648 |
+| `/rag/rebuild` | ml/server.py:669 |
+| `/rag/retrieve` | ml/server.py:658 |
+| `/rag/status` | ml/server.py:698 |
+| `/reconcile` | ml/server.py:430 |
+| `/reverse_infer` | ml/server.py:534 |
+| `/reverse_infer_cancel` | ml/server.py:545 |
+| `/reverse_infer_status` | ml/server.py:541 |
+| `/reverse_infer_submit` | ml/server.py:537 |
+| `/set_schema` | ml/server.py:516 |
+| `/similar_batches` | ml/server.py:509 |
+| `/similar_episodes` | ml/server.py:504 |
+| `/suggest_sampling` | ml/server.py:549 |
+| `/train` | ml/server.py:458 |
+| `/train_from_excel` | ml/server.py:469 |
+| `/train_status` | ml/server.py:579 |
+| `/training_versions` | ml/server.py:562 |
+| `/update_bbn` | ml/server.py:614 |
+| `/validate_excel` | ml/server.py:474 |

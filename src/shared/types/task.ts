@@ -48,6 +48,15 @@ export interface AnalysisTask {
   production_batch_id?: string | null;
   runtime_mode?: string | null;
   evidence_status?: string | null;
+  /** V6.8 RV2：按任务当前非空值重算的来源概览；与批次对齐内部状态 evidence_status 分离。 */
+  value_evidence_basis?: {
+    basis: 'empty' | 'file_source' | 'batch_confirmed' | 'manual_entry' | 'mixed' | 'unclassified';
+    total: number;
+    file: number;
+    batch: number;
+    manual: number;
+    unclassified: number;
+  };
   data_quality_grade?: string | null;
   /** V6.7 J86：任务上下文沿用数据库行的来源标记，供归档训练台账传播。 */
   data_origin?: string | null;
@@ -81,6 +90,7 @@ export interface RawMaterialMetricValue {
   unit: string | null;
   is_external_send: boolean;
   expert_comment: string | null;
+  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'unclassified';
 }
 
 export interface RawMaterialMetricDefinition {

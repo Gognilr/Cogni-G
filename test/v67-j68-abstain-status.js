@@ -77,7 +77,8 @@ app.whenReady().then(() => {
       assert.ok(/reasonCode: 'OUT_OF_DOMAIN'/.test(segment), '给用户的原因码要是 OUT_OF_DOMAIN，不是泛泛的拒答');
     });
     check('③ 非 OOD 拒答转为未使用证据，不调用阻断 helper；OOD 专门走 L1', () => {
-      const at = src.indexOf('recordMlNotUsed(classified.reasonCode');
+      const continuation = src.indexOf('// 无预测值不是规则通过');
+      const at = continuation >= 0 ? src.indexOf('recordMlNotUsed(classified.reasonCode', continuation) : -1;
       assert.ok(at > 0, '非 OOD 拒答应转记 ML_PREDICTION_NOT_USED');
       const segment = src.slice(at, at + 450);
       assert.ok(/abstain_reason_codes/.test(segment), '应保留拒答本身的原因码');

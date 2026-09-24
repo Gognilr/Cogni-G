@@ -210,7 +210,13 @@ app.whenReady().then(async () => {
     const callPromise1 = handlers.get('model:callExternalModel')(fakeEvent, taskId1, 'spoofed-initiator-name', token1);
 
     const got1 = await waitUntil(() => outboundRepo.listPending().some((p) => p.task_id === taskId1), 8000, 50);
-    assert.ok(got1, 'S6_SETUP_FAILED：等待出站审批单创建超时（管线未能跑到审批门）');
+    if (!got1) {
+      const earlyResult = await Promise.race([
+        callPromise1.then(result => ({ state: 'resolved', result }), error => ({ state: 'rejected', error: String(error?.message || error) })),
+        sleep(100).then(() => null),
+      ]);
+      assert.ok(got1, `S6_SETUP_FAILED：等待出站审批单创建超时（管线未能跑到审批门）；early=${JSON.stringify(earlyResult)}`);
+    }
     const rec1 = outboundRepo.listPending().find((p) => p.task_id === taskId1);
     assert.strictEqual(rec1.status, 'pending');
     assert.notStrictEqual(rec1.escalation_reason, 'manual_override', 'S6_RED_ESCALATION_REASON_HARDCODED：escalation_reason 仍硬编码为人工强制升级');

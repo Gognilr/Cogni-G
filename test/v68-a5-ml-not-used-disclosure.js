@@ -68,7 +68,11 @@ check(/latestDecisionEvidenceFromAuditLogs/.test(threeTierRenderer) && /technica
 
 const registeredActions = {};
 let openedTechnicalModel = null;
-const reasonLabels = { ML_NO_QUALIFIED_MODEL: '本工艺尚无完成资格核验的模型' };
+const reasonLabels = {
+  ML_NO_QUALIFIED_MODEL: '本工艺尚无完成资格核验的模型',
+  ML_DEVELOPMENT_UNQUALIFIED_MODEL: '研发模型未通过本厂生产资格核验',
+  ML_DEVELOPMENT_MODEL_NOT_LOADED: '研发模式没有已加载的 ML 模型',
+};
 const browserWindow = {
   HumanLabels: {
     reason(code) { return reasonLabels[code] ? { known: true, label: reasonLabels[code], code } : { known: false, label: code, code }; },
@@ -110,5 +114,24 @@ const unknownCodeEvidence = {
 };
 const unknownDisclosure = browserWindow.ThreeTierDisclosure.renderMlNotUsedDisclosure([unknownCodeEvidence]);
 check(unknownDisclosure && !unknownDisclosure.includes('ML_FUTURE_CODE'), '未知原因码也不会漏到 L1/L2');
+
+const developmentDemoEvidence = {
+  id: 24,
+  action_code: 'MODEL_CALL_SUCCEEDED',
+  created_at: '2026-09-24T09:04:00.000Z',
+  detail_json: JSON.stringify({ decision_evidence: {
+    state: 'complete', source_mode: 'direct', ml_status: 'passed',
+    first_rule_status: 'passed', rule_status: 'passed', decision_allowed: true,
+    reason_codes: ['ML_DEVELOPMENT_UNQUALIFIED_MODEL'],
+  } }),
+};
+const developmentDemoDisclosure = browserWindow.ThreeTierDisclosure.renderMlNotUsedDisclosure([developmentDemoEvidence]);
+check(developmentDemoDisclosure.includes('研发/演示模型参考，未经本厂回测'), '研发演示模型的 L1/L2 明示未经本厂回测');
+check(!/已验证|已上岗|佐证/.test(developmentDemoDisclosure), '研发演示模型披露不暗示验证、上岗或本地佐证');
+const demoTechnicalAction = developmentDemoDisclosure.match(/data-test-action="disclosure\.openTechnical ([^"]+)"/);
+check(!!demoTechnicalAction, '研发演示模型披露保留可达的 L3 技术全文');
+if (demoTechnicalAction) registeredActions['disclosure.openTechnical'](demoTechnicalAction[1]);
+check(openedTechnicalModel && openedTechnicalModel.technicalEvidence.reasons.some(item => item.code === 'ML_DEVELOPMENT_UNQUALIFIED_MODEL'),
+  'L3 技术全文保留研发演示模型原因码');
 
 console.log(`V6.8 A5 disclosure contract: ${checks}/${checks} passed`);

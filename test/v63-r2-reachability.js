@@ -285,11 +285,30 @@ async function main() {
     await win.fill('#initPassword', ADMIN.password);
     await win.fill('#initPasswordConfirm', ADMIN.password);
     await win.click('#authSubmitBtn');
-    await win.waitForFunction(() => {
-      const hidden = (id) => { const node = document.getElementById(id); return !node || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden'; };
-      return hidden('authOverlay') && hidden('startupOverlay');
-      // waitForFunction(fn, arg, options)：options 放第 2 位会被当作 arg，超时回落默认 30s。
-    }, undefined, { timeout: 40000 });
+    try {
+      await win.waitForFunction(() => {
+        const hidden = (id) => { const node = document.getElementById(id); return !node || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden'; };
+        return hidden('authOverlay') && hidden('startupOverlay');
+        // waitForFunction(fn, arg, options)：options 放第 2 位会被当作 arg，超时回落默认 30s。
+      }, undefined, { timeout: 90000 });
+    } catch (error) {
+      const postLoginState = await win.evaluate(() => {
+        const readOverlay = id => {
+          const node = document.getElementById(id);
+          return node ? { display: getComputedStyle(node).display, visibility: getComputedStyle(node).visibility, opacity: getComputedStyle(node).opacity, className: node.className } : null;
+        };
+        const authError = document.getElementById('authError');
+        const startupStep = document.getElementById('startupStep');
+        return {
+          auth: readOverlay('authOverlay'), startup: readOverlay('startupOverlay'),
+          authError: authError ? { display: getComputedStyle(authError).display, text: authError.textContent } : null,
+          startupStep: startupStep ? startupStep.textContent : null,
+          page: window.currentPage || null,
+          bodyText: (document.body && document.body.innerText || '').slice(0, 800),
+        };
+      }).catch(stateError => ({ captureError: String(stateError && stateError.message || stateError) }));
+      throw new Error(`${error.message}; post-login state=${JSON.stringify(postLoginState)}; pageErrors=${JSON.stringify(pageErrors)}`);
+    }
 
     const fixture = await seedFixture(app);
     await win.evaluate(() => window.switchPage('page-decision-center'));

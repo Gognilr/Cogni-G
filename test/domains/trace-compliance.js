@@ -4,7 +4,7 @@
 async function run(ctx) {
     const { R, path, fs, db, dbMod, taskRepo, section, t, skip, assert, assertEq, assertNotNull } = ctx;
 
-  section('S89 任务中心「直接重调」复用外发选模型弹窗（page-task-center 源码断言）');
+  section('S89 任务中心重试按 R7 重新选择路由并由首个云请求确认');
   {
     const ptc = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-task-center.js'), 'utf8');
     // 截取 retryCallModelDirect 函数体（到下一个 window. 顶层声明为止）
@@ -14,22 +14,28 @@ async function run(ctx) {
       assertNotNull(m, '应能定位 retryCallModelDirect 函数体');
     });
 
-    await t('S89-2 直接重调委托 confirmOutboundAndSend（弹出选模型弹窗）', () => {
+    await t('S89-2 直接重调先进入模型与外发方式选择', () => {
       const body = m ? m[0] : '';
-      assert(/confirmOutboundAndSend\(\s*taskId\s*\)/.test(body),
-        '应委托 confirmOutboundAndSend(taskId) 而非自己发起调用');
+      assert(/chooseOutboundMethod\(\s*taskId\s*\)/.test(body),
+        '重试应重新进入模型与路由选择，不能预先批准具体正文');
     });
 
-    await t('S89-3 直接重调不再自己直调 callModel（避免跳过选模型）', () => {
+    await t('S89-3 直接重调不再自己直调 callModel（避免跳过路由选择）', () => {
       const body = m ? m[0] : '';
       assert(!/callModel\(/.test(body), 'retryCallModelDirect 不应再直接 callModel(');
     });
 
-    await t('S89-4 confirmOutboundAndSend 仍落 outbound_permission:true（补外发授权）', () => {
-      const cm = ptc.match(/window\.confirmOutboundAndSend\s*=\s*async function[\s\S]*?\n};/);
-      assertNotNull(cm, '应能定位 confirmOutboundAndSend 函数体');
-      assert(/task\.update\([^)]*outbound_permission:\s*true/.test(cm[0].replace(/\s+/g, ' ')),
-        'confirmOutboundAndSend 应落 outbound_permission:true');
+    await t('S89-4 选择模型阶段不授权正文，提交阶段仅记录运行授权', () => {
+      assert(/window\.confirmOutboundAndSend\s*=\s*window\.chooseOutboundMethod/.test(ptc),
+        '兼容入口只委托到模型与路由选择');
+      const selection = ptc.match(/window\.chooseOutboundMethod\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(selection, '应能定位模型与路由选择函数');
+      assert(!/outbound_permission/.test(selection ? selection[0] : ''),
+        '选择模型与路由时不能预先记录外发授权');
+      const submit = ptc.match(/window\.executeSubmitTask\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(submit, '应能定位用户确认继续分析后的提交函数');
+      assert(/api\.task\.update\(taskId,\s*\{\s*outbound_permission:\s*true\s*\}\)/.test(submit ? submit[0] : ''),
+        '提交分析时记录运行授权；云端正文仍须通过主进程完整请求预览');
     });
   }
 

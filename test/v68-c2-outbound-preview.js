@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const root = path.resolve(__dirname, '..');
 const approval = require(path.join(root, 'dist', 'main', 'outbound-preview-approval'));
+const binding = require(path.join(root, 'dist', 'services/outbound/outbound-preview-binding'));
 const service = fs.readFileSync(path.join(root, 'src/services/external-model-call-service.ts'), 'utf8');
 const approvalSource = fs.readFileSync(path.join(root, 'src/main/outbound-preview-approval.ts'), 'utf8');
 const ipc = fs.readFileSync(path.join(root, 'src/main/ipc/model.ts'), 'utf8');
@@ -84,18 +85,57 @@ async function run() {
       approval.outboundRequestSha256(url, headers, body + '\n{"injected":"not previewed"}')));
   });
 
-  test('实际 HTTP 包装器先扫最终正文、再展示、确认后重扫并复核三类指纹才发送', () => {
+  test('同地址同策略且别名均已批准时自动沿用；新别名和新地址要求预览；策略变化阻断', () => {
+    const scopes = [];
+    const first = {
+      destination_sha256: 'destination-a', policy_version: 'policy-v1', request_sha256: 'request-1',
+      identity_mapping_keys: ['task-alias', 'process-alias'], field_mapping_keys: ['field-a'],
+    };
+    const initialPlan = binding.planOutboundPreviewBinding(scopes, first);
+    assert.strictEqual(initialPlan.mode, 'confirm');
+    assert.strictEqual(initialPlan.reason, 'initial');
+    binding.recordOutboundPreviewBinding(scopes, first);
+
+    const sameApprovedAliases = { ...first, request_sha256: 'request-2' };
+    assert.strictEqual(binding.planOutboundPreviewBinding(scopes, sameApprovedAliases).mode, 'auto_bind');
+
+    const newAlias = { ...sameApprovedAliases, request_sha256: 'request-3', field_mapping_keys: ['field-a', 'field-b'] };
+    const aliasPlan = binding.planOutboundPreviewBinding(scopes, newAlias);
+    assert.strictEqual(aliasPlan.mode, 'confirm');
+    assert.strictEqual(aliasPlan.reason, 'new_aliases');
+    assert.deepStrictEqual(aliasPlan.new_field_mapping_indexes, [1]);
+    assert.deepStrictEqual(aliasPlan.new_identity_mapping_indexes, []);
+    binding.recordOutboundPreviewBinding(scopes, newAlias);
+    assert.strictEqual(binding.planOutboundPreviewBinding(scopes, { ...newAlias, request_sha256: 'request-4' }).mode, 'auto_bind');
+
+    const newDestination = { ...newAlias, destination_sha256: 'destination-b', request_sha256: 'request-5' };
+    const destinationPlan = binding.planOutboundPreviewBinding(scopes, newDestination);
+    assert.strictEqual(destinationPlan.mode, 'confirm');
+    assert.strictEqual(destinationPlan.reason, 'new_destination');
+    assert.deepStrictEqual(destinationPlan.new_identity_mapping_indexes, [0, 1]);
+    assert.deepStrictEqual(destinationPlan.new_field_mapping_indexes, [0, 1]);
+
+    const changedPolicy = { ...sameApprovedAliases, policy_version: 'policy-v2' };
+    assert.strictEqual(binding.planOutboundPreviewBinding(scopes, changedPolicy).mode, 'blocked');
+  });
+
+  test('每次请求先扫最终正文并查策略覆盖；后续按本轮绑定审计或展示完整预览后才发送', () => {
     const wrapperStart = service.indexOf('async function executeGuardedOutboundAttempt(');
     const wrapperEnd = service.indexOf('export interface ModelCallConfig', wrapperStart);
     assert(wrapperStart >= 0 && wrapperEnd > wrapperStart, '集中外发包装器必须存在');
     const wrapper = service.slice(wrapperStart, wrapperEnd);
     const firstLeakScan = wrapper.indexOf("assertNoOutboundIdentityLeaks(taskId, body, 'direct')");
+    const coverageScan = wrapper.indexOf('inspectOutboundPolicyCoverage(taskId, body)');
+    const bindingPlan = wrapper.indexOf('planOutboundPreviewBinding(');
+    const autoBoundAudit = wrapper.indexOf('AuditActionCode.OUTBOUND_PREVIEW_AUTO_BOUND');
     const prompt = wrapper.indexOf('requestOutboundPreviewApproval({');
     const approvedCheck = wrapper.indexOf('matchesOutboundRequestApproval(requestHash, preview)');
     const secondLeakScan = wrapper.indexOf("assertNoOutboundIdentityLeaks(taskId, body, 'direct')", firstLeakScan + 1);
     const policyRecheck = wrapper.indexOf('outboundPolicyVersion(previewSession) !== policyVersion');
     const transport = wrapper.indexOf('return executeHttpAttempt(...args)');
     assert(firstLeakScan >= 0 && firstLeakScan < prompt);
+    assert(firstLeakScan < coverageScan && coverageScan < bindingPlan && bindingPlan < autoBoundAudit);
+    assert(bindingPlan < prompt);
     assert(prompt < approvedCheck && approvedCheck < secondLeakScan);
     assert(secondLeakScan < policyRecheck && policyRecheck < transport);
     assert.strictEqual((service.match(/executeHttpAttempt\(/g) || []).length, 1,
@@ -110,14 +150,18 @@ async function run() {
     assert(/if \(e instanceof OutboundPreviewRejectedError\) \{[\s\S]{0,350}CallStatus\.CANCELLED/.test(service), '工具轮拒绝必须取消整次调用');
   });
 
-  test('本地 UI 默认展开完整正文、身份与数值映射、原始上下文；确认发送使用请求指纹', () => {
-    assert(ui.includes("var previewDetailsOpen = request.previously_confirmed ? '' : ' open'"),
-      '首次/变化请求须默认展开；仅已确认的完全相同请求才允许收起明细');
+  test('操作员只在首个真实云端请求确认一次；新增别名重新预览并标出，选择阶段不授权正文', () => {
+    assert(ui.includes("var previewDetailsOpen = request.previously_confirmed && !requiresNewScopeReview && coverageIssues.length === 0 ? '' : ' open'"),
+      '首次、变化或新增别名请求须默认展开');
     assert((ui.match(/'<details' \+ previewDetailsOpen/g) || []).length >= 5, '完整清单各区块须按本次指纹展开');
     for (const token of ['request.outbound_body', 'request.local_context_json', 'identity_mappings', 'field_mappings',
-      'request.request_sha256', 'resolvePreview(null)', '本地原文和值', '依据策略', 'coverage_issues', 'issue.required_role']) {
+      'request.request_sha256', 'resolvePreview(null)', '本地原文和值', '依据策略', 'coverage_issues', 'issue.required_role',
+      'new_identity_mapping_indexes', 'new_field_mapping_indexes', '本次新增', 'task.chooseOutboundMethod', '继续分析']) {
       assert(ui.includes(token), `UI 必须展示/处理 ${token}`);
     }
+    assert(ui.includes('window.confirmOutboundAndSend = window.chooseOutboundMethod'));
+    assert(ui.includes('window.api.task.update(taskId, { outbound_permission: true })'));
+    assert(!ui.includes("t('确认无误，授权外发 →')"), '选择阶段不得继续显示二次外发授权按钮');
     assert(preload.includes("ipcRenderer.invoke('model:resolveOutboundPreview'"));
     assert(preload.includes("ipcRenderer.on('model:outboundPreviewRequired'"));
   });
@@ -130,10 +174,13 @@ async function run() {
     assert(ipc.includes('return ipcOk(resolveOutboundPreviewApproval('), '审批 IPC 结果必须走统一 IpcResult 返回契约');
     assert(ui.includes('if (!result || !result.ok || !result.data)'), '渲染层必须检查结构化审批结果');
     assert(service.includes('AuditActionCode.OUTBOUND_PREVIEW_CONFIRMED'));
+    assert(service.includes('AuditActionCode.OUTBOUND_PREVIEW_AUTO_BOUND'));
     assert(service.includes('content_sha256: contentHash'));
     assert(service.includes('request_sha256: requestHash'));
     assert(auditEnum.includes("OUTBOUND_PREVIEW_CONFIRMED = 'OUTBOUND_PREVIEW_CONFIRMED'"));
+    assert(auditEnum.includes("OUTBOUND_PREVIEW_AUTO_BOUND = 'OUTBOUND_PREVIEW_AUTO_BOUND'"));
     assert(humanLabels.includes("OUTBOUND_PREVIEW_CONFIRMED: '确认完整外发请求'"));
+    assert(humanLabels.includes("OUTBOUND_PREVIEW_AUTO_BOUND: '本轮自动沿用外发确认'"));
     assert(approvalSource.includes('10 * 60 * 1000'), '未处理的审批应有有限期限');
   });
 

@@ -138,12 +138,19 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
       const applied = labReportService.applyMapping(parsed.cells, mapping, anchor);
       // V6.7 J53：回录人由主进程注入——台账的实绩回填要记真名，服务层不自己找替身。
       const operatorName = ctx.currentUser().display_name || ctx.currentUser().username;
-      const result = labReportService.writeToTask(params.task_id, applied.fieldValues, applied.sampledAt, params.data_contract, operatorName);
+      // V6.8 RV2 补：带上文件来源，写入任务的每个格子都落 LAB_RESULT/FILE 逐值血缘。
+      const result = labReportService.writeToTask(params.task_id, applied.fieldValues, applied.sampledAt, params.data_contract, operatorName, {
+        filePath: params.file_path,
+        templateId: params.template_id,
+        templateName: tpl.template_name ?? null,
+        actorUserId: ctx.currentUser().id,
+      });
       auditRepository.writeAuditLog({
         action_code: 'LAB_REPORT_WRITE_TASK', action_target_type: 'task', action_target_id: params.task_id,
         operator_name: operatorName,
         detail_json: JSON.stringify({
           written: result.written, not_found: result.notFound, industrial_data_contract: result.dataContract,
+          lineage_recorded: result.lineageRecorded,
           prediction_ledger_filled: result.ledger.filled, prediction_ledger_skipped: result.ledger.skipped,
         }),
       });

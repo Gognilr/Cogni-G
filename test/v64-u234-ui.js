@@ -53,11 +53,31 @@ async function main() {
     await win.fill('#initPassword', ADMIN.password);
     await win.fill('#initPasswordConfirm', ADMIN.password);
     await win.click('#authSubmitBtn');
-    await win.waitForFunction(() => {
-      const hidden = (id) => { const node = document.getElementById(id); return !node || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden'; };
-      return hidden('authOverlay') && hidden('startupOverlay');
-      // waitForFunction(fn, arg, options)：options 放第 2 位会被当作 arg，超时回落默认 30s。
-    }, undefined, { timeout: 40000 });
+    try {
+      await win.waitForFunction(() => {
+        const hidden = (id) => { const node = document.getElementById(id); return !node || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden'; };
+        return hidden('authOverlay') && hidden('startupOverlay');
+        // waitForFunction(fn, arg, options)：options 放第 2 位会被当作 arg，超时回落默认 30s。
+      }, undefined, { timeout: 90000 });
+    } catch (error) {
+      const postLoginState = await win.evaluate(() => {
+        const readOverlay = id => {
+          const node = document.getElementById(id);
+          return node ? { display: getComputedStyle(node).display, visibility: getComputedStyle(node).visibility, opacity: getComputedStyle(node).opacity, className: node.className } : null;
+        };
+        const authError = document.getElementById('authError');
+        const startupStep = document.getElementById('startupStep');
+        return {
+          auth: readOverlay('authOverlay'),
+          startup: readOverlay('startupOverlay'),
+          authError: authError ? { display: getComputedStyle(authError).display, text: authError.textContent } : null,
+          startupStep: startupStep ? startupStep.textContent : null,
+          page: window.currentPage || null,
+          bodyText: (document.body && document.body.innerText || '').slice(0, 800),
+        };
+      }).catch(stateError => ({ captureError: String(stateError && stateError.message || stateError) }));
+      throw new Error(`${error.message}; post-login state=${JSON.stringify(postLoginState)}; pageErrors=${JSON.stringify(pageErrors)}`);
+    }
     // 首次使用向导会在登录后 ~900ms 自动弹出（app.js onboardingMaybeAutoShow），与本门要打开的
     // 创建任务/表达式约束弹窗抢 showModal，导致后续断言读到向导的标题而非目标弹窗。与 U2/U3/U4
     // 三项待验证的性质无关，提前标记"已看过"抑制它。

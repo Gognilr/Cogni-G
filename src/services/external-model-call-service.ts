@@ -17,9 +17,9 @@ import { taskContextBuilder } from './task-context-builder';
 import { desensitizationPipeline } from './desensitization-pipeline';
 import { ruleEngineService } from './rule-engine-service';
 import { mlBridgeService, isMlFeatureContractBlocked, isMlPredictionAbstained, describeMlAbstain } from './ml-bridge-service';
-import { resolveActiveQualifiedModel } from './ml-model-eligibility';
+import { resolveActiveQualifiedModel, resolveProductionEligibleModel } from './ml-model-eligibility';
 
-import { isFormalRecommendationAllowed } from './runtime-mode-service';
+import { isFormalRecommendationAllowed, isProductionMode } from './runtime-mode-service';
 import { v4 as uuidv4 } from 'uuid';
 import { stripRealFieldNames, stripStructuralIdentifiers, scrubOutboundText, scrubMessagesForOutbound, filterHardViolations } from './outbound/outbound-scrub';
 import { buildInputContext, buildKnowledgeContext, buildAnalysisOptions, buildSecurityContext, buildAnalysisHints, buildResamplingSuggestions, buildMLContextBlock, fetchRagBlocks } from './outbound/context-builders';
@@ -37,6 +37,12 @@ import {
   type OutboundPreviewFieldMapping,
   type OutboundPreviewIdentityMapping,
 } from '../main/outbound-preview-approval';
+import {
+  planOutboundPreviewBinding,
+  recordOutboundPreviewBinding,
+  type OutboundPreviewApprovalScope,
+  type OutboundPreviewBindingCandidate,
+} from './outbound/outbound-preview-binding';
 import { MAX_RESPONSE_BYTES, MAX_OUTBOUND_REQUEST_BYTES, loadRetryConfig, isRetryableHttpStatus, executeHttpAttempt, estimateTokens, pruneContextForTokenBudget, compactObject, extractExternalOnly, extractCoreOnly, sleep, TransportDiagnostic } from './outbound/http-transport';
 import { diagnoseEmptyCompletion, isBudgetExhausted } from './outbound/completion-diagnosis';
 import { isReasoningModel } from './model-config-service';
@@ -59,7 +65,7 @@ interface OutboundPreviewSession {
   localContextJson: string;
   activeStrategyTemplateId: number | null;
   taskType: string;
-  confirmedBodies: Map<string, string>;
+  approvedScopes: OutboundPreviewApprovalScope[];
 }
 
 function outboundPolicyVersion(session: OutboundPreviewSession): string {
@@ -130,7 +136,7 @@ function createOutboundPreviewSession(
     localContextJson,
     activeStrategyTemplateId: activeStrategyTemplateId ?? null,
     taskType,
-    confirmedBodies: new Map(),
+    approvedScopes: [],
   };
 }
 
@@ -165,11 +171,36 @@ async function executeGuardedOutboundAttempt(
     const requestHash = outboundRequestSha256(args[0], args[1], body);
     const policyVersion = outboundPolicyVersion(previewSession);
     const coverageIssues = inspectOutboundPolicyCoverage(taskId, body);
-    const previouslyApprovedPolicy = previewSession.confirmedBodies.get(requestHash);
-    if (previouslyApprovedPolicy && previouslyApprovedPolicy !== policyVersion) {
+    const identityMappings = listOutboundIdentityMappings(taskId);
+    const fieldMappings = outboundFieldMappings(taskId);
+    const candidate: OutboundPreviewBindingCandidate = {
+      destination_sha256: semanticHashRef('outbound.destination', args[0]),
+      policy_version: policyVersion,
+      request_sha256: requestHash,
+      identity_mapping_keys: identityMappings.map(mapping => semanticHashRef('outbound.preview.identity', mapping)),
+      field_mapping_keys: fieldMappings.map(mapping => semanticHashRef('outbound.preview.field', mapping)),
+    };
+    const bindingPlan = planOutboundPreviewBinding(previewSession.approvedScopes, candidate);
+    if (bindingPlan.mode === 'blocked') {
       throw new OutboundPreviewRejectedError('外发策略在本次分析中途变化，已阻断发送；请重新预览');
     }
-    if (!previouslyApprovedPolicy) {
+    if (bindingPlan.mode === 'auto_bind' && coverageIssues.length === 0) {
+      auditRepository.writeAuditLog({
+        action_code: AuditActionCode.OUTBOUND_PREVIEW_AUTO_BOUND,
+        action_target_type: 'analysis_task',
+        action_target_id: taskId,
+        operator_name: previewSession.operatorName,
+        detail_json: JSON.stringify({
+          request_id: previewSession.requestId,
+          call_stage: callStage,
+          request_sha256: requestHash,
+          content_sha256: contentHash,
+          destination_sha256: candidate.destination_sha256,
+          policy_version: policyVersion,
+          confirmation_request_sha256: bindingPlan.confirmation_request_sha256,
+        }),
+      });
+    } else {
       const preview = await requestOutboundPreviewApproval({
         task_id: taskId,
         call_stage: callStage,
@@ -187,8 +218,12 @@ async function executeGuardedOutboundAttempt(
           try { return JSON.stringify(JSON.parse(body), null, 2); }
           catch { return body; }
         })(),
-        identity_mappings: listOutboundIdentityMappings(taskId),
-        field_mappings: outboundFieldMappings(taskId),
+        identity_mappings: identityMappings,
+        field_mappings: fieldMappings,
+        new_identity_mapping_indexes: bindingPlan.new_identity_mapping_indexes,
+        new_field_mapping_indexes: bindingPlan.new_field_mapping_indexes,
+        binding_reason: bindingPlan.reason === 'initial' || bindingPlan.reason === 'new_destination'
+          || bindingPlan.reason === 'new_aliases' ? bindingPlan.reason : null,
         previously_confirmed: coverageIssues.length === 0
           && wasOutboundPreviewConfirmed(taskId, contentHash, requestHash, policyVersion),
         can_send: coverageIssues.length === 0,
@@ -197,14 +232,21 @@ async function executeGuardedOutboundAttempt(
       if (!matchesOutboundRequestApproval(requestHash, preview)) {
         throw new OutboundPreviewRejectedError('操作者取消或未确认本次完整外发内容，未发送请求');
       }
-      // Recheck both guards after the user has had time to review the preview.
+      // Recheck identity, coverage, alias snapshots and fingerprints after the operator reviews the preview.
       assertNoOutboundIdentityLeaks(taskId, body, 'direct');
+      const reviewedCoverageIssues = inspectOutboundPolicyCoverage(taskId, body);
+      const reviewedIdentityKeys = listOutboundIdentityMappings(taskId)
+        .map(mapping => semanticHashRef('outbound.preview.identity', mapping));
+      const reviewedFieldKeys = outboundFieldMappings(taskId)
+        .map(mapping => semanticHashRef('outbound.preview.field', mapping));
       if (outboundPolicyVersion(previewSession) !== policyVersion
         || outboundBodySha256(body) !== contentHash
-        || outboundRequestSha256(args[0], args[1], body) !== requestHash) {
+        || outboundRequestSha256(args[0], args[1], body) !== requestHash
+        || reviewedCoverageIssues.length > 0
+        || JSON.stringify(reviewedIdentityKeys) !== JSON.stringify(candidate.identity_mapping_keys)
+        || JSON.stringify(reviewedFieldKeys) !== JSON.stringify(candidate.field_mapping_keys)) {
         throw new OutboundPreviewRejectedError('预览期间外发策略或内容已变化，已阻断发送；请重新预览');
       }
-      previewSession.confirmedBodies.set(requestHash, policyVersion);
       auditRepository.writeAuditLog({
         action_code: AuditActionCode.OUTBOUND_PREVIEW_CONFIRMED,
         action_target_type: 'analysis_task',
@@ -218,8 +260,7 @@ async function executeGuardedOutboundAttempt(
           policy_version: policyVersion,
         }),
       });
-    } else if (outboundPolicyVersion(previewSession) !== policyVersion) {
-      throw new OutboundPreviewRejectedError('外发策略已变化，已阻断发送；请重新预览');
+      recordOutboundPreviewBinding(previewSession.approvedScopes, candidate);
     }
   }
   return executeHttpAttempt(...args);
@@ -268,6 +309,8 @@ export interface DecisionEvidenceStatus {
   /** ML 的第一道预测输出规则只在有合格 ML 结果时适用。 */
   first_rule_status: 'passed' | 'violated' | 'failed' | 'skipped' | 'not_applicable';
   rule_status: 'passed' | 'violated' | 'failed' | 'skipped';
+  /** 输入侧第一道/全局规则命中项；违规可进入分析结果，不等于外发许可或建议值安全结论。 */
+  rule_violations: Array<{ field_code: string; violation_level: string; rule_description: string; actual_value: number; limit_value: number }>;
   verifier_status: 'passed' | 'failed' | 'skipped';
   missing_evidence: string[];
   decision_allowed: boolean;
@@ -303,9 +346,9 @@ function classifyMlFailure(mlErr: unknown): {
   if (isMlFeatureContractBlocked(mlErr)) {
     return {
       reasonCode: 'ML_FEATURE_SCHEMA_DRIFT',
-      message: `ML 特征契约与模型工件不一致，已阻断决策（重训或回滚模型后方可继续）：${msg}`,
-      mlStatus: 'failed',
-      missingEvidence: ['valid_ml_prediction', 'first_rule_check', 'global_rule_check'],
+      message: `ML 特征契约与模型工件不一致，本次不使用该模型并继续规则和大模型分析；管理员需重训或回滚模型：${msg}`,
+      mlStatus: 'not_used',
+      missingEvidence: [],
     };
   }
   const evidence = ['ml_prediction', 'first_rule_check', 'global_rule_check'];
@@ -545,17 +588,21 @@ export class ExternalModelCallService {
     };
     let mlEvidenceStatus: DecisionEvidenceStatus['ml_status'] = 'skipped';
     let firstRuleEvidenceStatus: DecisionEvidenceStatus['first_rule_status'] = 'skipped';
+    let globalRuleEvidenceStatus: DecisionEvidenceStatus['rule_status'] = 'passed';
+    let decisionEvidenceRuleViolations: DecisionEvidenceStatus['rule_violations'] = [];
+    let globalRuleReasonCodes: string[] = [];
     let mlEvidenceReasonCodes: string[] = [];
     const createDecisionEvidence = (allowed: boolean, missingEvidence: string[] = []): DecisionEvidenceStatus => ({
       state: allowed ? 'complete' : 'degraded',
       source_mode: configuredEvidenceSource(),
       ml_status: mlEvidenceStatus,
       first_rule_status: firstRuleEvidenceStatus,
-      rule_status: 'passed',
+      rule_status: globalRuleEvidenceStatus,
+      rule_violations: decisionEvidenceRuleViolations,
       verifier_status: 'skipped',
       missing_evidence: missingEvidence,
       decision_allowed: allowed,
-      reason_codes: [...mlEvidenceReasonCodes],
+      reason_codes: [...new Set([...mlEvidenceReasonCodes, ...globalRuleReasonCodes])],
     });
     const stopForMissingDecisionEvidence = (params: {
       state: 'degraded' | 'blocked';
@@ -573,10 +620,11 @@ export class ExternalModelCallService {
         ml_status: params.mlStatus,
         first_rule_status: params.firstRuleStatus ?? firstRuleEvidenceStatus,
         rule_status: params.ruleStatus,
+        rule_violations: decisionEvidenceRuleViolations,
         verifier_status: 'skipped',
         missing_evidence: params.missingEvidence,
         decision_allowed: false,
-        reason_codes: [...new Set([...mlEvidenceReasonCodes, params.reasonCode])],
+        reason_codes: [...new Set([...mlEvidenceReasonCodes, ...globalRuleReasonCodes, params.reasonCode])],
       };
       let auditId = 0;
       try {
@@ -732,12 +780,14 @@ export class ExternalModelCallService {
     );
 
     // ── ML 推理 + 第一道规则校验（前移：为 GD-3 路由提供新鲜信号）────────────────
-    // 只允许该工艺有 active 注册模型，且最新资格为 QUALIFIED、evidence_complete=true 时调用 ML。
-    // 方案①：通过资格门后，本地可信 ML 服务直接消费【原始】contextPackage（不依赖脱敏，跨任务自洽）。
+    // 正式模式只调用通过生产资格门的模型；研发/演示模式按工艺检查侧车是否确有已加载模型。
+    // 未达生产资格的研发模型只作临时参考并明确披露，不写入生产预测与可信度证据。
+    // 本地 ML 服务直接消费【原始】contextPackage（不依赖脱敏，跨任务自洽）。
     // 前移原因：其 trust/ood/confidence 信号驱动 hybrid 模式的自动升级判断，
     // 必须在 provider 路由决策之前就绪。本地 ML 运行于 localhost + X-ML-Token + 同机，
     // 处于「数据不出本机」的保密边界内。
     let mlPrediction: { prediction_json: string; shap_json: string | null; anomaly_flags_json: string | null; model_version: string | null } | null = null;
+    let developmentDemoModel = false;
     let firstRuleResult: { passed: boolean; violations: Array<{ field_code: string; violation_level: string; rule_description: string; actual_value: number; limit_value: number }>; summary: string } =
       { passed: false, violations: [], summary: '尚未执行' };
     const recordMlNotUsed = (reasonCode: string, detail: Record<string, unknown> = {}): void => {
@@ -779,7 +829,7 @@ export class ExternalModelCallService {
         ruleStatus: 'skipped',
         missingEvidence: ['ml_prediction', 'first_rule_check', 'global_rule_check'],
       });
-    } else {
+    } else if (isProductionMode()) {
       const eligibility = resolveActiveQualifiedModel(_taskProcCode);
 
       if (!eligibility.eligible) {
@@ -812,7 +862,30 @@ export class ExternalModelCallService {
               mlStatus: mlEvidenceStatus, ruleStatus: 'skipped', missingEvidence: ['in_domain_applicability'],
             });
           }
-          if (classified.mlStatus === 'failed') {
+          if (classified.reasonCode === 'ML_FEATURE_SCHEMA_DRIFT') {
+            try {
+              auditRepository.writeAuditLog({
+                action_code: AuditActionCode.ML_FEATURE_SCHEMA_DRIFT_ALERT,
+                action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+                detail_json: JSON.stringify({
+                  request_id: requestId,
+                  process_code: _taskProcCode,
+                  model_registry_id: eligibility.model?.id ?? null,
+                  model_version: eligibility.model?.model_version ?? null,
+                  reason_code: classified.reasonCode,
+                  required_action: 'retrain_or_rollback',
+                  error: classified.message,
+                }),
+              });
+            } catch (auditError) {
+              log.error(`[M5] ML 特征契约漂移管理员告警审计写入失败：${String((auditError as Error)?.message || auditError)}`);
+            }
+            recordMlNotUsed(classified.reasonCode, {
+              administrator_alert: AuditActionCode.ML_FEATURE_SCHEMA_DRIFT_ALERT,
+              model_registry_id: eligibility.model?.id ?? null,
+              model_version: eligibility.model?.model_version ?? null,
+            });
+          } else if (classified.mlStatus === 'failed') {
             mlEvidenceStatus = 'failed';
             mlEvidenceReasonCodes = [classified.reasonCode];
             return stopForMissingDecisionEvidence({
@@ -825,9 +898,40 @@ export class ExternalModelCallService {
             abstain_reason_codes: classified.abstainReasonCodes || [],
           });
         }
+      }
+    } else {
+      try {
+        const modelLoaded = await mlBridgeService.isModelLoadedForProcess(_taskProcCode);
+        if (!modelLoaded) {
+          recordMlNotUsed('ML_DEVELOPMENT_MODEL_NOT_LOADED');
+        } else {
+          // 此查询只用于决定披露和是否持久化；研发模式调用不受生产资格结果阻断。
+          developmentDemoModel = !resolveProductionEligibleModel(_taskProcCode).eligible;
+          mlPrediction = developmentDemoModel
+            ? await mlBridgeService.predictEphemeral({
+                task_id: taskId,
+                context_json: contextPackage as unknown as Record<string, unknown>,
+              })
+            : await mlBridgeService.predict({
+                task_id: taskId,
+                context_json: contextPackage as unknown as Record<string, unknown>,
+              });
+          mlEvidenceStatus = 'passed';
+          if (developmentDemoModel) {
+            mlEvidenceReasonCodes = [...new Set([...mlEvidenceReasonCodes, 'ML_DEVELOPMENT_UNQUALIFIED_MODEL'])];
+          }
+        }
+      } catch (mlErr) {
+        const classified = classifyMlFailure(mlErr);
+        recordMlNotUsed(classified.reasonCode, {
+          abstain_reason_codes: classified.abstainReasonCodes || [],
+          development_mode: true,
+        });
+      }
+    }
 
-        if (mlPrediction) {
-          let predictions: Array<{ field_code: string; predicted_value: number }>;
+    if (mlPrediction) {
+          let predictions: Array<{ field_code: string; predicted_value: number }> = [];
           try {
             const parsed = JSON.parse(mlPrediction.prediction_json || '{}') as {
               predictions?: Array<{ field_code: string; predicted_value: number }>;
@@ -852,58 +956,66 @@ export class ExternalModelCallService {
               });
             }
           } catch (parseErr) {
-            mlEvidenceStatus = 'failed';
-            mlEvidenceReasonCodes = ['ML_OUTPUT_INVALID'];
-            return stopForMissingDecisionEvidence({
-              state: 'blocked',
-              reasonCode: 'ML_OUTPUT_INVALID',
-              message: `ML 输出不可校验：${(parseErr as Error).message}`,
-              mlStatus: mlEvidenceStatus,
-              ruleStatus: 'skipped',
-              missingEvidence: ['valid_ml_prediction', 'first_rule_check', 'global_rule_check'],
-            });
+            if (!isProductionMode()) {
+              mlPrediction = null;
+              developmentDemoModel = false;
+              recordMlNotUsed('ML_OUTPUT_INVALID', { development_mode: true, error: (parseErr as Error).message });
+            } else {
+              mlEvidenceStatus = 'failed';
+              mlEvidenceReasonCodes = ['ML_OUTPUT_INVALID'];
+              return stopForMissingDecisionEvidence({
+                state: 'blocked',
+                reasonCode: 'ML_OUTPUT_INVALID',
+                message: `ML 输出不可校验：${(parseErr as Error).message}`,
+                mlStatus: mlEvidenceStatus,
+                ruleStatus: 'skipped',
+                missingEvidence: ['valid_ml_prediction', 'first_rule_check', 'global_rule_check'],
+              });
+            }
           }
 
           // ML 已在真实物理空间，预测值无需逆变换，直接用于规则校验（对比真实 safe_range）。
-          try {
-            firstRuleResult = ruleEngineService.checkMLOutput(taskId, { predictions });
-            firstRuleEvidenceStatus = firstRuleResult.passed ? 'passed' : 'violated';
-          } catch (ruleErr) {
-            firstRuleEvidenceStatus = 'failed';
-            return stopForMissingDecisionEvidence({
-              state: 'blocked',
-              reasonCode: 'FIRST_RULE_EXECUTION_FAILED',
-              message: `第一道规则校验执行失败：${(ruleErr as Error).message}`,
-              mlStatus: mlEvidenceStatus,
-              ruleStatus: 'failed',
-              missingEvidence: ['first_rule_check', 'global_rule_check'],
-            });
+          if (mlPrediction) {
+            try {
+              firstRuleResult = ruleEngineService.checkMLOutput(taskId, { predictions });
+              firstRuleEvidenceStatus = firstRuleResult.passed ? 'passed' : 'violated';
+              decisionEvidenceRuleViolations = [...firstRuleResult.violations];
+            } catch (ruleErr) {
+              firstRuleEvidenceStatus = 'failed';
+              return stopForMissingDecisionEvidence({
+                state: 'blocked',
+                reasonCode: 'FIRST_RULE_EXECUTION_FAILED',
+                message: `第一道规则校验执行失败：${(ruleErr as Error).message}`,
+                mlStatus: mlEvidenceStatus,
+                ruleStatus: 'failed',
+                missingEvidence: ['first_rule_check', 'global_rule_check'],
+              });
+            }
           }
         }
-      }
-    }
 
     // 通用元规则（global 作用域，G2/G3/G4/G5）：与具体工厂/图谱无关，对输入数据 + 图谱
     // 评估后并入第一道拦截结果（驱动 hybrid 升级判断 + 决策中心可见）。执行异常 fail-closed。
     try {
       const globalRes = ruleEngineService.evaluateGlobalConstraints(taskId);
       if (globalRes.determinate === false) {
+        globalRuleEvidenceStatus = 'failed';
         return stopForMissingDecisionEvidence({ state: 'blocked', reasonCode: 'GLOBAL_RULE_INDETERMINATE', message: globalRes.summary || '全局规则未形成确定结论，已阻断外发', mlStatus: mlEvidenceStatus, ruleStatus: 'failed', missingEvidence: ['global_rule_check'] });
       }
       if (globalRes.violations.length > 0) {
         firstRuleResult.violations = firstRuleResult.violations.concat(
           globalRes.violations as typeof firstRuleResult.violations
         );
+        decisionEvidenceRuleViolations = [...firstRuleResult.violations];
         if (!globalRes.passed) firstRuleResult.passed = false;
         firstRuleResult.summary = `${firstRuleResult.violations.length}项违规`;
-        return stopForMissingDecisionEvidence({
-          state: 'blocked', reasonCode: 'GLOBAL_CONSTRAINT_VIOLATION',
-          message: globalRes.summary || `全局约束命中 ${globalRes.violations.length} 项违规，已阻断外发`,
-          mlStatus: mlEvidenceStatus, ruleStatus: 'violated', firstRuleStatus: firstRuleEvidenceStatus,
-          missingEvidence: [],
-        });
+        // 输入/图谱侧全局规则用于提示与路由升级；warn 和 block 命中都随请求传递给模型，
+        // 让异常工况仍可分析。它们不代替第二道建议值安全规则；规则无法判定或执行异常仍阻断。
+        globalRuleEvidenceStatus = 'violated';
+        globalRuleReasonCodes = ['GLOBAL_CONSTRAINT_VIOLATION'];
       }
     } catch (globalRuleErr) {
+      globalRuleEvidenceStatus = 'failed';
       return stopForMissingDecisionEvidence({
         state: 'blocked',
         reasonCode: 'GLOBAL_RULE_EXECUTION_FAILED',
@@ -1922,14 +2034,14 @@ export class ExternalModelCallService {
             const confidenceLevel = this.computeConfidenceLevel({
               ruleCheckFirst: firstRuleResult,
               ruleCheckSecond: secondRuleResult as unknown as { passed: boolean; violations: Array<{ violation_level: string }> } | null,
-              mlPrediction,
+              mlPrediction: developmentDemoModel ? null : mlPrediction,
               taskId,
             });
             // P2-T2：回写综合可信度数值评分（0-1）
-            const numericConfidence = mlPrediction && typeof (mlPrediction as any).confidence_score === 'number'
+            const numericConfidence = mlPrediction && !developmentDemoModel && typeof (mlPrediction as any).confidence_score === 'number'
               ? (mlPrediction as any).confidence_score as number : null;
             // ADV-1：回写 5 维 TrustScore 及维度明细
-            const trustScore = mlPrediction && typeof (mlPrediction as any).trust_score === 'number'
+            const trustScore = mlPrediction && !developmentDemoModel && typeof (mlPrediction as any).trust_score === 'number'
               ? (mlPrediction as any).trust_score as number : null;
             const trustBreakdown = (mlPrediction as any)?.trust_score_breakdown ?? {};
             responsePersistenceActions.push(() => {
@@ -1941,8 +2053,8 @@ export class ExternalModelCallService {
               }
 
               let shapConsistency: number | null = null;
-              if (mlPrediction) {
-                // A4：只有实际调用了本工艺合格模型，才计算并保存 SHAP 引用一致性。
+              if (mlPrediction && !developmentDemoModel) {
+                // A4/R8：只有生产资格模型才计算并保存 SHAP 引用一致性。
                 const savedRecs = recommendationRepository.listRecommendationsByTask(taskId);
                 const evidenceFields: string[] = [];
                 for (const rec of savedRecs) {
@@ -1974,7 +2086,7 @@ export class ExternalModelCallService {
               }
 
               // P2-T5 + DR-7：写入分析快照（含规范书要求的全部字段）
-              const mlMeta = mlPrediction ? JSON.parse(mlPrediction.prediction_json || '{}') : {};
+              const mlMeta = mlPrediction && !developmentDemoModel ? JSON.parse(mlPrediction.prediction_json || '{}') : {};
 
               // DR-7：提取触发的强制规则列表（第一道 + 第二道拦截违规合并）
               const allViolations: Array<{ rule_code?: string; violation_level?: string; field_code?: string }> = [
@@ -2004,8 +2116,8 @@ export class ExternalModelCallService {
                 prompt_template_code: activeTemplate.template_code,
                 prompt_version_no: parseInt(String(activeTemplate.active_version_no), 10) || 1,
                 rule_version: null,
-                ml_model_version: mlPrediction?.model_version ?? null,
-                ood_status: mlMeta.ood_status ?? (mlPrediction as any)?.ood_status ?? null,
+                ml_model_version: developmentDemoModel ? null : mlPrediction?.model_version ?? null,
+                ood_status: developmentDemoModel ? null : mlMeta.ood_status ?? (mlPrediction as any)?.ood_status ?? null,
                 confidence_score: numericConfidence,
                 // DR-7 新增字段
                 raw_input_hash: rawInputHash,
@@ -2031,7 +2143,7 @@ export class ExternalModelCallService {
             });
             _diagnosisJson = reviewDiagnosis;
             responsePersistenceActions.push(() => {
-              const mlMeta = mlPrediction ? JSON.parse(mlPrediction.prediction_json || '{}') : {};
+              const mlMeta = mlPrediction && !developmentDemoModel ? JSON.parse(mlPrediction.prediction_json || '{}') : {};
               auditRepository.createDecisionSnapshot({
                 snapshot_id: snapshotId,
                 task_id: taskId,
@@ -2039,9 +2151,9 @@ export class ExternalModelCallService {
                 prompt_template_code: activeTemplate.template_code,
                 prompt_version_no: parseInt(String(activeTemplate.active_version_no), 10) || 1,
                 rule_version: null,
-                ml_model_version: mlPrediction?.model_version ?? null,
-                ood_status: mlMeta.ood_status ?? (mlPrediction as any)?.ood_status ?? null,
-                confidence_score: typeof (mlPrediction as any)?.confidence_score === 'number' ? (mlPrediction as any).confidence_score : null,
+                ml_model_version: developmentDemoModel ? null : mlPrediction?.model_version ?? null,
+                ood_status: developmentDemoModel ? null : mlMeta.ood_status ?? (mlPrediction as any)?.ood_status ?? null,
+                confidence_score: !developmentDemoModel && typeof (mlPrediction as any)?.confidence_score === 'number' ? (mlPrediction as any).confidence_score : null,
                 raw_input_hash: rawInputHash,
                 triggered_rules: firstRuleResult.violations.length > 0
                   ? JSON.stringify(firstRuleResult.violations.map(v => ({ rule_code: (v as any).rule_code ?? v.field_code ?? 'UNKNOWN', violation_level: v.violation_level ?? 'unknown' })))

@@ -21,7 +21,14 @@ import { mlBridgeService } from './ml-bridge-service';
 import { validateIndustrialDataContract, type IndustrialDataContract, type IndustrialDataContractInput } from './industrial-data-contract-service';
 import { normalizeSourceDeclaration, writeImportReceipt, findReceiptBySha } from './import-receipt-service';
 import { normalizeTimestamp } from './file-adapters';
-import { recordOrigin } from './data-provenance-service';
+import { recordConsumption, recordOrigin } from './data-provenance-service';
+import {
+  auditFileEvidenceDeviation,
+  currentCellLineageId,
+  taskValueColumns,
+  taskValueEntityType,
+  type TaskValueTable,
+} from './task-value-evidence-service';
 import { predictionObservationService } from './prediction-observation-service';
 import * as fs from 'fs';
 import { makeLogger } from '../main/logger';
@@ -62,7 +69,8 @@ export interface ParsedLabResult {
 }
 
 export interface ApplyResult {
-  fieldValues: { field_code: string; value: number }[];
+  /** `cell` 为取值所在 Excel 坐标（如 B5），写任务时进入逐值血缘定位。 */
+  fieldValues: { field_code: string; value: number; cell?: string }[];
   sampledAt: string | null;
   samplePoint: string | null;
   failures: { field_code: string; reason: string }[];
@@ -96,6 +104,18 @@ function colLetterToIndex(col: string): number {
     n = n * 26 + (ch.charCodeAt(0) - 64);
   }
   return n;
+}
+
+/** {row:5, col:2} → 'B5'（1-based） */
+function toCellRef(row: number, col: number): string {
+  let letters = '';
+  let n = col;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return `${letters}${row}`;
 }
 
 /** 解析 Excel 单元格引用如 'B5' → {row:5, col:2}；失败返回 null */
@@ -201,7 +221,7 @@ class LabReportService {
       }
     }
 
-    const fieldValues: { field_code: string; value: number }[] = [];
+    const fieldValues: { field_code: string; value: number; cell?: string }[] = [];
     const failures: { field_code: string; reason: string }[] = [];
 
     for (const m of mapping) {
@@ -216,7 +236,7 @@ class LabReportService {
           failures.push({ field_code: m.field_code, reason: `单元格 ${m.cell} 值非数值: ${c[2]}` });
           continue;
         }
-        fieldValues.push({ field_code: m.field_code, value: val });
+        fieldValues.push({ field_code: m.field_code, value: val, cell: toCellRef(ref.row, ref.col) });
 
       } else if (m.mode === 'header') {
         if (!m.header) { failures.push({ field_code: m.field_code, reason: '缺少 header 文字' }); continue; }
@@ -228,7 +248,7 @@ class LabReportService {
           if (c[1] === colIdx && c[0] > 1) {
             const val = parseFloat(String(c[2]));
             if (isFinite(val)) {
-              fieldValues.push({ field_code: m.field_code, value: val });
+              fieldValues.push({ field_code: m.field_code, value: val, cell: toCellRef(c[0], c[1]) });
               found = true;
               break;
             }
@@ -274,11 +294,16 @@ class LabReportService {
    */
   writeToTask(
     taskId: number,
-    fieldValues: { field_code: string; value: number }[],
+    fieldValues: { field_code: string; value: number; cell?: string }[],
     sampledAt: string | null,
     dataContract?: IndustrialDataContractInput,
     operatorName?: string | null,
-  ): { written: number; notFound: string[]; dataContract: IndustrialDataContract; ledger: LedgerBackfillSummary } {
+    /**
+     * V6.8 RV2 补：产品入口（IPC）必传——据此给每个写入的任务格子落 LAB_RESULT/FILE 逐值血缘。
+     * 不传时不声称任何文件来源，任务证据依据如实显示为「来源未识别」。
+     */
+    source?: { filePath: string; templateId?: number | null; templateName?: string | null; actorUserId?: number | null } | null,
+  ): { written: number; notFound: string[]; dataContract: IndustrialDataContract; ledger: LedgerBackfillSummary; lineageRecorded: number } {
     const contract = validateIndustrialDataContract(dataContract as IndustrialDataContractInput, 'lab_report', sampledAt || '', `${taskId}:${fieldValues.map(v => v.field_code).sort().join(',')}:${sampledAt || ''}`);
     const db = getDatabase();
     let written = 0;
@@ -287,51 +312,131 @@ class LabReportService {
     // 台账的 observed_at 与任务值同口径归一（锚点文本解析不了就留空，由服务端取当前时刻）。
     const observedAt = sampledAt ? (normalizeTimestamp(sampledAt) ?? null) : null;
 
+    // 写入目标按既有优先级依次尝试：原料 → 工艺 → 产品 → 中间产物。
+    // V6.7 J53：中间产物表（第四张）的键列叫 **result_code**，不是 field_code——
+    // 首客 FCC 的油浆灰分与油浆密度就落在这一层，漏掉它台账永远回不上实绩。
+    const targets: Array<{ table: TaskValueTable; column: string; keyColumn: 'field_code' | 'result_code' }> = [
+      { table: 'task_raw_material_metric_values', column: 'value_number', keyColumn: 'field_code' },
+      { table: 'task_process_metric_values', column: 'actual_value', keyColumn: 'field_code' },
+      { table: 'task_product_result_values', column: 'actual_value_number', keyColumn: 'field_code' },
+      { table: 'task_stage_result_values', column: 'current_value_number', keyColumn: 'result_code' },
+    ];
+
+    // V6.8 RV2 补：产品入口写任务时必须留下文件来源；读不到文件就不写（不能写了值却没有来源）。
+    let realFileSha: string | null = null;
+    let declaration: { declaredBy: string; declaredAt: string } | null = null;
+    if (source) {
+      realFileSha = readFileSha256(source.filePath);
+      if (!realFileSha) throw new Error('化验报告文件无法读取，不能为写入任务的值建立来源证据');
+      declaration = normalizeSourceDeclaration({ sourceDeclaredBy: operatorName, operatorName });
+    }
+    const dictHit = db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?');
+    let lineageRecorded = 0;
+
     db.transaction(() => {
+      let receiptId: number | null = null;
+      if (source && realFileSha && declaration) {
+        // 回执键 = 真实文件 SHA × 本任务 × 取值口径；与写历史库那条链路的回执键分开，
+        // 同一份报告可以合法地既进历史库又进任务。回执不带时间范围，不参与时序重叠判定。
+        const businessKey = [
+          `task:${taskId}`,
+          source.templateId ?? '',
+          observedAt ?? '',
+          [...new Set(fieldValues.map(fv => fv.field_code))].sort().join(','),
+        ].join('|');
+        const receiptSha = crypto.createHash('sha256')
+          .update(`lab_report_task:${realFileSha}|${businessKey}`)
+          .digest('hex');
+        const existing = findReceiptBySha(receiptSha);
+        receiptId = existing
+          ? Number(existing.batch_id)
+          : Number(db.prepare(`INSERT INTO historian_import_batches
+              (file_name,file_sha256,row_count,time_from,time_to,status,imported_by,imported_at)
+              VALUES (?,?,?,NULL,NULL,'lab_task_imported',?,?)`)
+            .run(path.basename(source.filePath), receiptSha, fieldValues.length, declaration.declaredBy, declaration.declaredAt)
+            .lastInsertRowid);
+      }
+
       for (const fv of fieldValues) {
         const sat = sampledAt ?? null;
-
-        // 原料检验指标
-        let r = db.prepare(`
-          UPDATE task_raw_material_metric_values
-             SET value_number = ?, data_source = 'lab_report', sampled_at = ?
-           WHERE task_id = ? AND field_code = ?
-        `).run(fv.value, sat, taskId, fv.field_code);
-        if (r.changes > 0) { written++; recordLedger(fv); continue; }
-
-        // 工艺参数（写入 actual_value）
-        r = db.prepare(`
-          UPDATE task_process_metric_values
-             SET actual_value = ?, data_source = 'lab_report', sampled_at = ?
-           WHERE task_id = ? AND field_code = ?
-        `).run(fv.value, sat, taskId, fv.field_code);
-        if (r.changes > 0) { written++; recordLedger(fv); continue; }
-
-        // 产品质量结果
-        r = db.prepare(`
-          UPDATE task_product_result_values
-             SET actual_value_number = ?, data_source = 'lab_report', sampled_at = ?
-           WHERE task_id = ? AND field_code = ?
-        `).run(fv.value, sat, taskId, fv.field_code);
-        if (r.changes > 0) { written++; recordLedger(fv); continue; }
-
-        // V6.7 J53：中间产物结果（第四张表，此前整张被漏掉）。
-        // ⚠ 这张表的键列叫 **result_code**，不是 field_code——照抄上面三条会永远 0 行。
-        // 首客 FCC 的 11 个模型目标里，油浆灰分与油浆密度就落在这一层
-        // （PROD-FCC-SLURRY 的 product_type='intermediate'），三张表都写不进去 ⇒
-        // 这两个目标的台账永远回不上实绩 ⇒ M8 的 QUALIFIED 永远不亮。
-        r = db.prepare(`
-          UPDATE task_stage_result_values
-             SET current_value_number = ?, data_source = 'lab_report', sampled_at = ?
-           WHERE task_id = ? AND result_code = ?
-        `).run(fv.value, sat, taskId, fv.field_code);
-        if (r.changes > 0) { written++; recordLedger(fv); continue; }
-
+        let hit = false;
+        for (const target of targets) {
+          const rows = db.prepare(`SELECT * FROM ${target.table} WHERE task_id = ? AND ${target.keyColumn} = ? ORDER BY id`)
+            .all(taskId, fv.field_code) as Array<Record<string, unknown>>;
+          if (rows.length === 0) continue;
+          hit = true;
+          for (const row of rows) {
+            const rowId = Number(row.id);
+            const populated = taskValueColumns(target.table).filter(col => row[col] !== null && row[col] !== undefined && row[col] !== '');
+            const priorLineageId = receiptId !== null
+              ? currentCellLineageId(db, target.table, rowId, fv.field_code, target.column, populated)
+              : null;
+            db.prepare(`UPDATE ${target.table} SET ${target.column} = ?, data_source = 'lab_report', sampled_at = ? WHERE id = ?`)
+              .run(fv.value, sat, rowId);
+            if (receiptId === null || !realFileSha || !declaration) continue;
+            const locator = {
+              file_name: path.basename(source!.filePath),
+              file_sha256: realFileSha,
+              cell: fv.cell ?? null,
+              template_id: source!.templateId ?? null,
+              template_name: source!.templateName ?? null,
+              sampled_at: observedAt ?? sat,
+              target_table: target.table,
+              target_row_id: rowId,
+              value_column: target.column,
+              target_column: target.column,
+              field_code: fv.field_code,
+            };
+            const lineage = recordOrigin({
+              dataClass: 'LAB_RESULT',
+              entityType: taskValueEntityType(target.table),
+              entityId: String(rowId),
+              fieldCode: dictHit.get(fv.field_code) ? fv.field_code : null,
+              valueKind: 'OBSERVED',
+              acquisitionSource: 'FILE',
+              verificationStatus: 'UNVERIFIED',
+              qualityGrade: 'B',
+              sourceSystem: 'LIMS_FILE_EXPORT',
+              sourceFileSha256: realFileSha,
+              sourceLocator: JSON.stringify(locator),
+              importBatchId: receiptId,
+              sourceDeclaredBy: declaration.declaredBy,
+              sourceDeclaredAt: declaration.declaredAt,
+              value: fv.value,
+              originalValue: fv.value,
+              unit: (row.unit as string | null) ?? null,
+              // 任务格子血缘不带 timestamp，避免被批次窗口聚合误认成上游（见 task-value-evidence-service）。
+              timestamp: null,
+            }, db);
+            recordConsumption({
+              lineageIds: lineage.id,
+              consumerType: 'task',
+              consumerId: String(taskId),
+              purpose: `lab_report_task:${target.table}:${rowId}:${target.column}`,
+            }, db);
+            lineageRecorded += 1;
+            const before = row[target.column];
+            const changed = !(typeof before === 'number' && Math.abs(before - fv.value) <= 1e-10);
+            if (changed) {
+              auditFileEvidenceDeviation(db, {
+                taskId, table: target.table, entityType: taskValueEntityType(target.table), id: rowId,
+                column: target.column, fieldCode: fv.field_code,
+                originalValue: before ?? null, currentValue: fv.value,
+                priorLineageId, newLineageId: lineage.id,
+                status: 'DEVIATED_AFTER_LAB_REPORT_WRITE',
+                actor: { userId: source!.actorUserId ?? 0, name: declaration.declaredBy },
+                changedAt: declaration.declaredAt,
+              });
+            }
+          }
+          break;
+        }
+        if (hit) { written++; recordLedger(fv); continue; }
         notFound.push(fv.field_code);
       }
     })();
 
-    return { written, notFound, dataContract: contract, ledger };
+    return { written, notFound, dataContract: contract, ledger, lineageRecorded };
 
     // V6.7 J53：只对**真的写进任务**的字段回填；写不进去的字段连实绩都没有，
     // 更不该去认领台账行（那就成了界面替化验编数）。

@@ -99,6 +99,7 @@ async function main() {
     const context = require(path.join(root, 'dist', 'main', 'ipc-context'));
     context.setCurrentUser({ id: userId, username: 'v68-b2-admin', display_name: 'V6.8 B2 管理员', role: 'admin' });
     require(path.join(root, 'dist', 'main', 'ipc', 'system')).registerSystemHandlers(context.createIpcContext());
+    require(path.join(root, 'dist', 'main', 'ipc', 'process')).registerProcessHandlers(context.createIpcContext());
     const importHandler = handlers.get('template:importTaskData');
     assert.ok(importHandler, '真实模板导入 IPC handler 已注册');
     const imported = await importHandler({ sender: { id: 1 } }, taskId);
@@ -159,6 +160,110 @@ async function main() {
       ['SELECT actual_value_number AS value FROM task_product_result_values WHERE id=?', productId],
       ['SELECT value_number AS value FROM task_raw_material_metric_values WHERE id=?', rawId],
     ]) assert.ok(Math.abs(db.prepare(sql).get(id).value - 100) < 1e-6, 'K→c 换算结果必须写入任务值');
+
+    // RV2：逐格手工修改必须原子写人工血缘、沿用旧文件来源并重算真实值来源。
+    const processRepository = require(path.join(root, 'dist', 'repositories', 'process-repository')).processRepository;
+    const processHandlers = {
+      raw: handlers.get('process:updateRawMaterialMetricValue'),
+      process: handlers.get('process:updateMetricValue'),
+      stage: handlers.get('process:updateStageResultValue'),
+      product: handlers.get('process:updateProductMetricValue'),
+    };
+    for (const [name, handler] of Object.entries(processHandlers)) assert.strictEqual(typeof handler, 'function', `${name} 逐值更新 IPC 必须注册`);
+    await processHandlers.process({ sender: { id: 1 } }, metricId, { actual_value: 101.25 });
+    const manualLineage = db.prepare(`SELECT * FROM data_lineage_records WHERE entity_type='task_process_metric_value'
+      AND entity_id=? AND acquisition_source='MANUAL' ORDER BY created_at DESC,id DESC LIMIT 1`).get(String(metricId));
+    assert.ok(manualLineage, '逐格修改后必须写入 MANUAL 人工血缘');
+    assert.strictEqual(manualLineage.verification_status, 'UNVERIFIED', '人工录入不代表独立核验');
+    assert.strictEqual(manualLineage.verified_by, 'V6.8 B2 管理员', '人工来源的必需身份字段应取可信 IPC 会话');
+    const manualLocator = JSON.parse(manualLineage.source_locator);
+    assert.deepStrictEqual([manualLocator.target_table, manualLocator.target_row_id, manualLocator.value_column],
+      ['task_process_metric_values', metricId, 'actual_value'], '人工血缘必须定位到实际被改的值格');
+    const correctionEdge = db.prepare(`SELECT input_lineage_id,transformation_type,performed_by FROM data_transformations
+      WHERE output_lineage_id=? ORDER BY id DESC LIMIT 1`).get(manualLineage.id);
+    assert.ok(correctionEdge && correctionEdge.transformation_type === 'manual_correction', '人工修正必须保留并连接原文件血缘');
+    const oldLineage = db.prepare('SELECT acquisition_source FROM data_lineage_records WHERE id=?').get(correctionEdge.input_lineage_id);
+    assert.strictEqual(oldLineage.acquisition_source, 'INTERNAL', '换算后的旧文件来源仍保留为人工修正的上游');
+    const provenance = require(path.join(root, 'dist', 'services', 'data-provenance-service'));
+    const manualTrace = provenance.traceBack(manualLineage.id, undefined, db);
+    assert.ok(manualTrace.roots.some(row => row.acquisitionSource === 'FILE'), '手工修改抽屉必须能追溯回原文件行');
+    const detailAfterManual = processRepository.getTaskDetail(taskId);
+    assert.deepStrictEqual(detailAfterManual.task.value_evidence_basis,
+      { basis: 'mixed', total: 4, file: 3, batch: 0, manual: 1, unclassified: 0 },
+      '文件导入后改一格应按当前四个非空值显示混合来源和逐类计数');
+    assert.strictEqual(detailAfterManual.process_metric_values.find(row => row.id === metricId).evidence_state,
+      'manual_modified', '被改的任务值徽标必须显示已手工修改');
+    const deviationAudit = db.prepare(`SELECT detail_json FROM audit_logs
+      WHERE action_code='TASK_FILE_EVIDENCE_DEVIATED' AND action_target_id=? ORDER BY id DESC LIMIT 1`).get(taskId);
+    assert.ok(deviationAudit, '已封存文件快照覆盖的值被修改后必须追加偏离记录');
+    assert.strictEqual(JSON.parse(deviationAudit.detail_json).snapshot_id, imported.evidence_snapshot_id);
+    assert.strictEqual(JSON.parse(deviationAudit.detail_json).status, 'DEVIATED_AFTER_MANUAL_EDIT');
+    assert.strictEqual(JSON.parse(db.prepare('SELECT payload_json FROM task_file_evidence_snapshots WHERE id=?')
+      .get(imported.evidence_snapshot_id).payload_json).evidence_status, 'BLOCKED', '原快照保持封存并以偏离记录说明已不代表当前值');
+
+    // RV2 反例：模拟删除人工血缘写入，徽标必须红在值/血缘不一致，不得继续显示“文件来源”。
+    const originalRecordOrigin = provenance.recordOrigin;
+    const originalRecordTransformation = provenance.recordTransformation;
+    provenance.recordOrigin = (input, databaseArg) => input.dataClass === 'MANUAL_CORRECTION'
+      ? { id: 'rv2-reverse-missing-manual-lineage' } : originalRecordOrigin(input, databaseArg);
+    provenance.recordTransformation = () => [];
+    try {
+      await processHandlers.raw({ sender: { id: 1 } }, rawId, { value_number: 101 });
+    } finally {
+      provenance.recordOrigin = originalRecordOrigin;
+      provenance.recordTransformation = originalRecordTransformation;
+    }
+    const detailAfterMissingManualLineage = processRepository.getTaskDetail(taskId);
+    assert.strictEqual(detailAfterMissingManualLineage.raw_material_metrics.find(row => row.id === rawId).evidence_state,
+      'mismatch', '移除人工血缘后，回归必须在“值与血缘不一致”处变红');
+    assert.ok(detailAfterMissingManualLineage.task.value_evidence_basis.unclassified === 0,
+      '没有人工血缘时仍不得把已改变的格子冒充为已手工登记');
+
+    // 空任务从四层表逐格手工填值时，汇总应为纯手工录入，不能沿用创建时 file_source 路径。
+    const manualTaskId = Number(db.prepare(`INSERT INTO analysis_tasks
+      (task_code,task_name,task_type,creator_name,creator_user_id,target_summary,process_code)
+      VALUES (?,?, 'process_optimization', ?, ?, 'RV2 blank task manual entry', ?)`).run(
+      `V68-B2-MANUAL-${Date.now()}`, 'V6.8 B2 空任务手工录入', 'V6.8 B2 管理员', userId, processCode,
+    ).lastInsertRowid);
+    const manualAreaId = Number(db.prepare(`INSERT INTO task_device_areas
+      (task_id,area_code,area_name,area_index) VALUES (?,'RV2-AREA','RV2 区域',0)`).run(manualTaskId).lastInsertRowid);
+    const manualStageId = Number(db.prepare(`INSERT INTO task_process_stages
+      (task_id,task_device_area_id,stage_code,stage_name,stage_index) VALUES (?,?,'RV2-STAGE','RV2 工段',0)`)
+      .run(manualTaskId, manualAreaId).lastInsertRowid);
+    const manualUnitId = Number(db.prepare(`INSERT INTO task_process_units
+      (task_id,task_process_stage_id,unit_code,unit_name,unit_type,unit_index)
+      VALUES (?,?,'RV2-UNIT','RV2 装置','unit',0)`).run(manualTaskId, manualStageId).lastInsertRowid);
+    const manualRawMaterialId = Number(db.prepare(`INSERT INTO task_raw_materials
+      (task_id,material_type_code,material_type_name) VALUES (?,'RV2-RAW','RV2 原料')`).run(manualTaskId).lastInsertRowid);
+    const manualMetricId = Number(db.prepare(`INSERT INTO task_process_metric_values
+      (task_id,task_process_stage_id,task_process_unit_id,field_code,field_name,unit)
+      VALUES (?,?,?,?,?,'c')`).run(manualTaskId, manualStageId, manualUnitId, fieldCode, 'RV2 空任务工艺值').lastInsertRowid);
+    const manualStageResultId = Number(db.prepare(`INSERT INTO task_stage_result_values
+      (task_id,task_process_stage_id,result_code,result_name,unit)
+      VALUES (?,?,?,?,'c')`).run(manualTaskId, manualStageId, fieldCode, 'RV2 空任务中间值').lastInsertRowid);
+    const manualProductId = Number(db.prepare(`INSERT INTO task_product_result_values
+      (task_id,field_code,field_name,unit) VALUES (?,?,?,'c')`)
+      .run(manualTaskId, fieldCode, 'RV2 空任务产品值').lastInsertRowid);
+    const manualRawId = Number(db.prepare(`INSERT INTO task_raw_material_metric_values
+      (task_id,task_raw_material_id,field_code,field_name,unit)
+      VALUES (?,?,?,?,'c')`).run(manualTaskId, manualRawMaterialId, fieldCode, 'RV2 空任务原料值').lastInsertRowid);
+    assert.strictEqual(processRepository.getTaskDetail(manualTaskId).task.value_evidence_basis.basis, 'empty',
+      '无非空任务值时应显示尚未录入');
+    await processHandlers.raw({ sender: { id: 1 } }, manualRawId, { value_number: 5 });
+    await processHandlers.process({ sender: { id: 1 } }, manualMetricId, { actual_value: 6 });
+    await processHandlers.stage({ sender: { id: 1 } }, manualStageResultId, { current_value_number: 7 });
+    await processHandlers.product({ sender: { id: 1 } }, manualProductId, { actual_value_number: 8 });
+    const manualTaskDetail = processRepository.getTaskDetail(manualTaskId);
+    assert.deepStrictEqual(manualTaskDetail.task.value_evidence_basis,
+      { basis: 'manual_entry', total: 4, file: 0, batch: 0, manual: 4, unclassified: 0 },
+      '空任务四层逐格填值后应显示纯手工来源和真实值数量');
+    for (const [rows, rowId] of [
+      [manualTaskDetail.raw_material_metrics, manualRawId],
+      [manualTaskDetail.process_metric_values, manualMetricId],
+      [manualTaskDetail.stage_result_values, manualStageResultId],
+      [manualTaskDetail.product_result_values, manualProductId],
+    ]) assert.strictEqual(rows.find(row => row.id === rowId).evidence_state, 'manual_entry',
+      '四张任务值表各自的手工录入徽标必须有真实来源状态');
 
     const templateReceipt = db.prepare('SELECT batch_id,file_sha256 FROM historian_import_batches WHERE status=?')
       .get('task_file_imported');
@@ -286,7 +391,7 @@ async function main() {
     assert.strictEqual(migrations.LATEST_MIGRATION_VERSION, 104, '当前迁移 head 应包含 v104 B5 导入回执到任务交接表');
 
     exitCode = 0;
-    console.log('V6.8 B2 file-source lineage regression passed (template 4/4; atomic rollback; historian window lineage)');
+    console.log('V6.8 B2 file-source lineage regression passed (template 4/4; manual correction lineage; snapshot deviation; historian window lineage)');
   } finally {
     try { require(path.join(root, 'dist', 'main', 'ipc-context')).setCurrentUser(null); } catch (_) {}
     while (originals.length) { const [object, key, value] = originals.pop(); object[key] = value; }

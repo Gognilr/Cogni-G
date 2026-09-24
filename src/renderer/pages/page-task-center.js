@@ -135,8 +135,8 @@ async function renderTaskCenter() {
             // GD-3：按当前路由策略分支动作（本地不脱敏、云端/混合走脱敏预览）
             var _pol = (typeof currentRoutingPolicy !== 'undefined') ? currentRoutingPolicy : 'cloud_only';
             if (_pol === 'local_only') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.startLocalAnalysis', tid) + ' title="' + window.t('本地模型推理，原始数据不出本机') + '">' + icon('settings',{size:12}) + window.t('本地分析') + '</button>';
-            else if (_pol === 'hybrid') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.openDesensPreview', tid) + ' title="' + window.t('本地优先；若触发升级才脱敏外发') + '">' + icon('refresh',{size:12}) + window.t('分析预览') + '</button>';
-            else primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.openDesensPreview', tid) + '>' + window.t('脱敏预览') + '</button>';
+            else if (_pol === 'hybrid') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.chooseOutboundMethod', tid) + ' title="' + window.t('本地优先；若触发升级才脱敏外发') + '">' + icon('refresh',{size:12}) + window.t('开始分析') + '</button>';
+            else primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.chooseOutboundMethod', tid) + '>' + window.t('选择模型并分析') + '</button>';
           }
           else if (st === 'calling_model') primary = '<span class="gw-tag tag-calling"><span class="dot"></span>' + window.t('调用中…') + '</span>';
           else if (st === 'awaiting_offline_result') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.showReceiveOfflineResultModal', tid) + '>' + window.t('导入结果') + '</button>';
@@ -336,10 +336,10 @@ function _ctBuildCommonFieldsHtml(path, runtimeMode, defaults) {
     : runtimeMode === 'PRODUCTION'
       ? '<div class="form-group"><label class="form-label">' + t('创建方式') + '</label>' +
         '<select class="form-select" id="ctCreationPath" ' + gwAction.on('change', 'task.creationPathChange') + '>' +
-          '<option value="file_source"' + (path === 'file_source' ? ' selected' : '') + '>' + t('从文件建任务') + '</option>' +
+        '<option value="file_source"' + (path === 'file_source' ? ' selected' : '') + '>' + t('新建任务（导入或录入数据）') + '</option>' +
           '<option value="production_batch"' + (path === 'production_batch' ? ' selected' : '') + (unavailableProductionBatch ? ' disabled' : '') + '>' + t('从生产批次创建') + '</option>' +
         '</select>' +
-        '<div style="margin-top:4px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('文件来源任务需选择工艺；导入文件后会记录文件级血缘。已确认批次路径仍会自动装配批次上下文。')) + '</div>' +
+        '<div style="margin-top:4px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('创建空任务后，可选择工艺并导入文件或手工录入；导入文件会记录文件级血缘。已确认批次路径仍会自动装配批次上下文。')) + '</div>' +
       '</div>'
       : '';
   return pathSwitchHtml +
@@ -494,12 +494,12 @@ window.showCreateTaskModal = async function(requestedPath) {
   if (runtimeMode === 'PRODUCTION') _ctConfirmedBatchesCache = await _ctFetchConfirmedBatches();
   if (creationPath === 'production_batch') {
     if (!_ctConfirmedBatchesCache) _ctConfirmedBatchesCache = await _ctFetchConfirmedBatches();
-    // 用户明确选择批次路径但当前没有可见批次时，给出可继续的文件来源入口。
+    // 用户明确选择批次路径但当前没有可见批次时，给出空任务入口。
     if (runtimeMode === 'PRODUCTION' && !_ctConfirmedBatchesCache.length) {
       var blockedBody = '<div class="empty-state"><div class="empty-state-title">' + escapeHtml(t('当前授权范围内暂无可用的已确认生产批次')) + '</div>' +
-        '<div class="empty-state-desc">' + escapeHtml(t('你仍可先从文件创建任务并选择工艺；如需使用已确认批次，请联系管理员核对工艺授权或任务分派。')) + '</div></div>';
+        '<div class="empty-state-desc">' + escapeHtml(t('你仍可先新建空任务，选择工艺后导入文件或手工录入；如需使用已确认批次，请联系管理员核对工艺授权或任务分派。')) + '</div></div>';
       var blockedFooter = '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
-        '<button class="btn btn-primary" ' + gwAction('task.createFileSourceTask') + '>' + t('从文件建任务') + '</button>';
+        '<button class="btn btn-primary" ' + gwAction('task.createFileSourceTask') + '>' + t('新建任务（导入或录入数据）') + '</button>';
       showModal(t('创建分析任务'), blockedBody, blockedFooter);
       return;
     }
@@ -540,8 +540,8 @@ window.switchCreateTaskPath = async function(path) {
       var batches = _ctConfirmedBatchesCache || (_ctConfirmedBatchesCache = await _ctFetchConfirmedBatches());
       html = _ctRuntimeMode === 'PRODUCTION' && !batches.length
         ? '<div class="empty-state"><div class="empty-state-title">' + escapeHtml(t('当前授权范围内暂无可用的已确认生产批次')) + '</div>' +
-          '<div class="empty-state-desc">' + escapeHtml(t('你仍可先从文件创建任务并选择工艺；如需使用已确认批次，请联系管理员核对工艺授权或任务分派。')) + '</div>' +
-          '<button class="btn btn-primary" ' + gwAction('task.createFileSourceTask') + '>' + t('从文件建任务') + '</button></div>'
+          '<div class="empty-state-desc">' + escapeHtml(t('你仍可先新建空任务，选择工艺后导入文件或手工录入；如需使用已确认批次，请联系管理员核对工艺授权或任务分派。')) + '</div>' +
+          '<button class="btn btn-primary" ' + gwAction('task.createFileSourceTask') + '>' + t('新建任务（导入或录入数据）') + '</button></div>'
         : await _ctBuildProductionSectionHtml();
     } else if (path === 'file_source') {
       html = await _ctBuildFileSourceSectionHtml(currentType);
@@ -716,7 +716,18 @@ window.viewTaskDetail = async function(taskId) {
       '<div class="detail-item"><div class="label">' + window.t('任务名称') + '</div><div class="value">' + escapeHtml(t.task_name) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('任务类型') + '</div><div class="value">' + escapeHtml(window.t(taskTypeLabels[t.task_type] || t.task_type)) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('任务状态') + '</div><div class="value"><span class="gw-tag ' + (taskStatusTags[t.task_status] || 'tag-draft') + '"><span class="dot"></span>' + escapeHtml(window.t(taskStatusLabels[t.task_status] || t.task_status)) + '</span></div></div>' +
-      '<div class="detail-item"><div class="label">' + window.t('证据依据') + '</div><div class="value">' + escapeHtml(window.t(t.evidence_status === 'batch_confirmed' ? '批次已确认' : (t.evidence_status === 'file_source' ? '文件来源' : '未标记'))) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('证据依据') + '</div><div class="value">' + (function(){
+        var basis = t.value_evidence_basis || {};
+        var labels = { empty: '尚未录入值', file_source: '文件来源', batch_confirmed: '批次确认来源', manual_entry: '手工录入', mixed: '混合来源', unclassified: '来源未识别' };
+        var label = window.t(labels[basis.basis] || '来源未识别');
+        if (basis.basis === 'mixed') {
+          label += '（' + window.t('文件') + ' ' + Number(basis.file || 0) + ' · ' + window.t('批次') + ' ' + Number(basis.batch || 0) +
+            ' · ' + window.t('手工') + ' ' + Number(basis.manual || 0) + ' · ' + window.t('未识别') + ' ' + Number(basis.unclassified || 0) + '，' + window.t('个值') + '）';
+        } else if (basis.total > 0) {
+          label += '（' + Number(basis.total) + ' ' + window.t('个值') + '）';
+        }
+        return escapeHtml(label);
+      })() + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('保密级别') + '</div><div class="value">' + escapeHtml(t.confidentiality_level === 'core' ? window.t('核心') : (t.confidentiality_level === 'sensitive' ? window.t('敏感') : window.t('普通'))) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('运行模式') + '</div><div class="value">' + (function(){
         var fp = t.forced_routing_policy;
@@ -1277,7 +1288,7 @@ window.callModel = async function(taskId, providerIds) {
   var routeHint = await _showRoutePreview(taskId);
   var hint = isMulti
     ? t('将并行调用所选 {n} 个大模型分析（各走完整安全链路），完成后在决策中心按模型分组对比', { n: providerIds.length })
-    : t('调用外部大模型进行分析，请确认已完成脱敏预览') + (routeHint ? t('（路由：{r}）', { r: routeHint }) : '');
+    : t('将开始分析；首个云端请求构造后会显示完整出境清单，确认前不会发送') + (routeHint ? t('（路由：{r}）', { r: routeHint }) : '');
   var capToken = await requestCapabilityToken('model:enqueue', hint);
   if (!capToken) return;
   try {
@@ -1303,12 +1314,10 @@ window.callModel = async function(taskId, providerIds) {
   }
 };
 
-// 直接重新调用（不重置数据），供失败后"重试"按钮使用。
-// 先复用 confirmOutboundAndSend 重新选外发方式和模型；每个真实云端 HTTP 请求仍须经过
-// 主进程完整外发预览。完全相同的正文、目标、请求头和策略指纹会明确标成与上次一致，
-// 但确认弹窗里的明细默认收起，可由操作者点开复核；任何指纹变化都会进入新的完整预览。
+// 直接重新调用（不重置数据），供失败后"重试"按钮使用。重试作为新的分析运行，
+// 选择阶段不构成外发确认；首个云端请求仍会显示完整实际请求供操作员确认。
 window.retryCallModelDirect = async function(taskId) {
-  await confirmOutboundAndSend(taskId);
+  await chooseOutboundMethod(taskId);
 };
 
 // ── GD-3 本地分析：local_only 模式直接走本地推理，无脱敏预览、无外发确认 ──
@@ -1560,9 +1569,9 @@ window.openDesensPreview = async function(taskId) {
   var footer =
     '<button class="btn btn-outline" ' + gwAction('task.desensGoBackToEdit', taskId) + '>← ' + t('返回修改') + '</button>' +
     '<div style="flex:1"></div>' +
-    '<button class="btn btn-primary" ' + gwAction('task.confirmOutboundAndSend', taskId) + ' style="display:inline-flex;align-items:center;gap:6px">' + icon('check',{size:14,color:'var(--success)'}) + t('确认无误，授权外发 →') + '</button>';
+    '<button class="btn btn-primary" ' + gwAction('task.confirmOutboundAndSend', taskId) + ' style="display:inline-flex;align-items:center;gap:6px">' + icon('check',{size:14,color:'var(--success)'}) + t('下一步：选择模型与方式 →') + '</button>';
 
-  showModal(t('脱敏预览 & 发送确认'), bodyHtml, footer, true);
+  showModal(t('脱敏策略预览'), bodyHtml, footer, true);
 };
 
 // ── Tab 切换（3个Tab）──
@@ -1666,11 +1675,9 @@ window.changeFieldDesensLevel = async function(category, fieldCode, newLevel, ta
   }
 };
 
-// ── 授权外发 + 发送方式选择弹窗 ──
-window.confirmOutboundAndSend = async function(taskId) {
+// ── 选择模型与发送方式；不在此处确认出境内容 ──
+window.chooseOutboundMethod = async function(taskId) {
   closeModal();
-  try { await window.api.task.update(taskId, { outbound_permission: true }); }
-  catch(e) { showToast(t('外发授权记录失败，请重试: ') + gwApiErr(e, t('未知错误')), 'error'); return; }
   var providers = [];
   try { providers = await window.api.model.listProviders(); } catch(e) {}
   var enabledProviders = (providers || []).filter(function(p) { return p.enabled; });
@@ -1722,6 +1729,9 @@ window.confirmOutboundAndSend = async function(taskId) {
     : '';
 
   var body = sandboxBanner + routeBanner +
+    '<div style="padding:9px 12px;margin-bottom:12px;border:1px solid var(--border);border-radius:6px;background:var(--bg-secondary);font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+      t('模型和路由是选择项。首个云端请求构造后会显示完整实际出境内容；确认前不会发送。分析中的后续请求会检查标识、字段和策略，再按本次确认自动沿用或重新预览。') +
+    '</div>' +
     // ── 方式一：在线直发 ──
     '<div style="' + onlineBoxStyle + '">' +
       '<label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin-bottom:4px">' +
@@ -1752,12 +1762,14 @@ window.confirmOutboundAndSend = async function(taskId) {
     '<div style="margin-top:10px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('两种外发方式二选一：分别对应「大模型自动处理」与「离线导入处理结果」两条状态机路径') + '</div>';
 
   var footer =
-    '<button class="btn btn-outline btn-sm" style="margin-right:auto" ' + gwAction('task.openDesensPreview', taskId) + '>← ' + t('返回脱敏预览') + '</button>' +
     '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" ' + gwAction('task.executeSubmitTask', taskId) + '>' + t('确认') + '</button>';
+    '<button class="btn btn-primary" ' + gwAction('task.executeSubmitTask', taskId) + '>' + t('继续分析') + '</button>';
 
-  showModal(t('选择外发方式'), body, footer);
+  showModal(t('选择模型与外发方式'), body, footer);
 };
+
+// 兼容旧委托入口；选择阶段不代表批准具体出境正文。
+window.confirmOutboundAndSend = window.chooseOutboundMethod;
 
 // 问题#20：两种外发方式互斥（radio）——切换时联动模型列表可用性
 window.toggleSendMethod = function() {
@@ -1792,6 +1804,8 @@ window.executeSubmitTask = async function(taskId) {
     }
   }
 
+  try { await window.api.task.update(taskId, { outbound_permission: true }); }
+  catch(e) { showToast(t('外发授权记录失败，请重试: ') + gwApiErr(e, t('未知错误')), 'error'); return; }
   closeModal();
 
   if (doExport) {
@@ -2759,7 +2773,8 @@ gwRegisterActions({
   // 行内主操作按钮（按状态分支，逐一转调原全局函数）
   'task.openDataEditor': function (tid) { openTaskDataEditor(tid); },
   'task.startLocalAnalysis': function (tid) { startLocalAnalysis(tid); },
-  'task.openDesensPreview': function (tid) { openDesensPreview(tid); },
+  'task.openDesensPreview': function (tid) { chooseOutboundMethod(tid); },
+  'task.chooseOutboundMethod': function (tid) { chooseOutboundMethod(tid); },
   'task.showReceiveOfflineResultModal': function (tid) { showReceiveOfflineResultModal(tid); },
   'task.retryCallModel': function (tid) { retryCallModel(tid); },
   'task.openExpertDecision': function (tid) { openExpertDecision(tid); },
@@ -2920,6 +2935,8 @@ gwRegisterActions({
 
     var identityMappings = Array.isArray(request.identity_mappings) ? request.identity_mappings : [];
     var fieldMappings = Array.isArray(request.field_mappings) ? request.field_mappings : [];
+    var newIdentityIndexes = new Set(Array.isArray(request.new_identity_mapping_indexes) ? request.new_identity_mapping_indexes : []);
+    var newFieldIndexes = new Set(Array.isArray(request.new_field_mapping_indexes) ? request.new_field_mapping_indexes : []);
     var headerSummary = Array.isArray(request.header_summary) ? request.header_summary : [];
     var coverageIssues = Array.isArray(request.coverage_issues) ? request.coverage_issues : [];
     var coverageHtml = coverageIssues.length
@@ -2930,10 +2947,16 @@ gwRegisterActions({
               '<br><b>' + t('处理岗位：{role}', { role: escapeHtml(issue.required_role || t('系统管理员（维护字段分级与脱敏策略）')) }) + '</b></li>';
           }).join('') + '</ul><div style="margin-top:6px">' + t('完成分级和策略配置后，请重新发起分析。') + '</div></div>'
       : '';
-    var previewDetailsOpen = request.previously_confirmed ? '' : ' open';
+    var requiresNewScopeReview = request.binding_reason === 'new_destination' || request.binding_reason === 'new_aliases';
+    var previewDetailsOpen = request.previously_confirmed && !requiresNewScopeReview && coverageIssues.length === 0 ? '' : ' open';
+    var bindingNotice = request.binding_reason === 'new_destination'
+      ? '<div role="status" style="padding:9px 12px;margin-bottom:10px;border:1px solid var(--warning,#EF9F27);border-radius:6px;background:color-mix(in srgb, var(--warning) 8%, transparent)">' + t('目的地址发生变化，本次请求需重新确认；新地址下的标识和字段别名已全部标出。') + '</div>'
+      : request.binding_reason === 'new_aliases'
+        ? '<div role="status" style="padding:9px 12px;margin-bottom:10px;border:1px solid var(--warning,#EF9F27);border-radius:6px;background:color-mix(in srgb, var(--warning) 8%, transparent)">' + t('本次请求包含尚未批准的标识或字段别名，已在清单中标出；确认后才会发送。') + '</div>'
+        : '';
     var body = '<div style="font-size:calc(12px * var(--font-scale));line-height:1.65;color:var(--text-secondary)">' +
       '<div style="padding:10px 12px;margin-bottom:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-secondary)">' +
-        (request.previously_confirmed
+        (request.previously_confirmed && !requiresNewScopeReview && coverageIssues.length === 0
           ? '<b style="color:var(--success,#198754)">' + t('与上次确认的预览一致') + '</b>'
           : '<b style="color:var(--warning,#b7791f)">' + t('请核对本次即将发送的完整请求') + '</b>') +
         '<div>' + t('任务 #{id} · {stage}', { id: taskId, stage: stageLabel(request.call_stage) }) + '</div>' +
@@ -2944,7 +2967,7 @@ gwRegisterActions({
         '<div style="font-family:var(--font-mono);overflow-wrap:anywhere">' + t('策略版本指纹：{hash}', { hash: escapeHtml(String(request.policy_version || '—')) }) + '</div>' +
         '<p style="margin:6px 0 0">' + t('本地原文和映射只在本机窗口展示；确认后，主进程仅发送上述请求并在发送前复核指纹。') + '</p>' +
       '</div>' +
-      coverageHtml +
+      bindingNotice + coverageHtml +
       '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('完整出境请求体') + '</summary>' +
         '<pre style="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--bg-tertiary);border-radius:6px;color:var(--text-primary)">' + escapeHtml(request.outbound_body) + '</pre></details>' +
       '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('发送头（凭据值已隐藏）') + '</summary>' +
@@ -2956,8 +2979,9 @@ gwRegisterActions({
         '</tbody></table>' + (!headerSummary.length ? '<div style="color:var(--text-muted)">' + escapeHtml(t('无额外请求头')) + '</div>' : '') + '</details>' +
       '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('标识映射：本地原文 → 出境代号 → 策略（{n} 项）', { n: identityMappings.length }) + '</summary>' +
         '<div style="max-height:32vh;overflow:auto"><table class="data-table"><thead><tr><th>' + t('类别') + '</th><th>' + t('本地原文') + '</th><th>' + t('出境形态') + '</th><th>' + t('依据策略') + '</th></tr></thead><tbody>' +
-        (identityMappings.length ? identityMappings.map(function(row) {
-          return '<tr><td>' + escapeHtml(row.label == null || row.label === '' ? '—' : String(row.label)) + '</td>' +
+        (identityMappings.length ? identityMappings.map(function(row, index) {
+          return '<tr' + (newIdentityIndexes.has(index) ? ' style="background:color-mix(in srgb, var(--warning) 12%, transparent)"' : '') + '><td>' + escapeHtml(row.label == null || row.label === '' ? '—' : String(row.label)) +
+            (newIdentityIndexes.has(index) ? ' <span class="gw-tag tag-warning">' + t('本次新增') + '</span>' : '') + '</td>' +
             '<td>' + escapeHtml(row.local_value == null || row.local_value === '' ? '—' : String(row.local_value)) + '</td>' +
             '<td>' + escapeHtml(row.outbound_value == null || row.outbound_value === '' ? '—' : String(row.outbound_value)) + '</td>' +
             '<td>' + escapeHtml(strategyLabel(row.policy)) + '</td></tr>';
@@ -2965,8 +2989,9 @@ gwRegisterActions({
         '</tbody></table>' + (!identityMappings.length ? '<div style="color:var(--text-muted)">' + escapeHtml(t('本次请求没有身份标识映射')) + '</div>' : '') + '</div></details>' +
       '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('字段映射：本地值 → 出境值 → 策略（{n} 项）', { n: fieldMappings.length }) + '</summary>' +
         '<div style="max-height:32vh;overflow:auto"><table class="data-table"><thead><tr><th>' + t('类别 / 字段') + '</th><th>' + t('本地原文和值') + '</th><th>' + t('出境形态') + '</th><th>' + t('依据策略') + '</th></tr></thead><tbody>' +
-        (fieldMappings.length ? fieldMappings.map(function(row) {
-          return '<tr><td>' + escapeHtml((row.category || '') + ' / ' + (row.field_name || row.field_code || '—')) + '</td>' +
+        (fieldMappings.length ? fieldMappings.map(function(row, index) {
+          return '<tr' + (newFieldIndexes.has(index) ? ' style="background:color-mix(in srgb, var(--warning) 12%, transparent)"' : '') + '><td>' + escapeHtml((row.category || '') + ' / ' + (row.field_name || row.field_code || '—')) +
+            (newFieldIndexes.has(index) ? ' <span class="gw-tag tag-warning">' + t('本次新增') + '</span>' : '') + '</td>' +
             '<td>' + escapeHtml((row.field_code || '') + ' · ' + (row.local_value == null ? '—' : String(row.local_value))) + '</td>' +
             '<td>' + escapeHtml((row.field_code || '') + ' · ' + String(row.outbound_value == null ? '—' : row.outbound_value)) + '</td>' +
             '<td>' + escapeHtml(strategyLabel(row.policy)) + '</td></tr>';

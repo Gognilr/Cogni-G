@@ -51,6 +51,8 @@
 | R4 | 「本地佐证」章与"复算建议效果"停用，直到本厂有干预数据并验证过方法；TrustScore、SHAP 可疑引用在无已上岗模型时不写不显 | **P2-2 本地裁判** |
 | R5 | 脱敏预览逐项展示全部出境内容、默认展开；已批准策略覆盖项不要求逐项操作；预览与出境指纹绑定 | — （负责人新裁定） |
 | R6 | ML 上岗必须凭本厂数据的按时间切分回测、赢过朴素基准；门槛数值待首批真实数据后由负责人拍板 | 随机 k 折指标不再作为上岗证据 |
+| R7 | （2026-09-24）一次分析的外发确认合并成一次：首次发请求时展示完整出境清单并确认；后续各段请求若无新增本地标识/字段且策略未变，自动沿用该次确认，出现新增内容才再确认 | 收窄 C2 的"每次 HTTP 请求各确认一次" |
+| R8 | （2026-09-24）ML 上岗资格门只在正式模式生效；研发模式放开，可调用已加载的任意模型（含随包合成模型）用于演示，但结果必须标明"研发/演示模型参考，未经本厂回测"，不得出现"已验证/已上岗"字样 | 收窄 A1 在研发模式下的资格门 |
 | 保留 | A-01 L1 超域禁令保留，但只对已上岗模型生效；工艺为空不调 ML 保留 | 收窄，不推翻 |
 
 ---
@@ -61,8 +63,8 @@
 
 | ID | 状态 | 优先级 | 任务 | 依赖 | 完成门 | 模型建议 |
 |---|---|---:|---|---|---|---|
-| **A1** | ✅（Codex / GPT-6；推理强度本会话未暴露；负责人明确授权本项跳过 Opus 复核；已完成自审；文件所有权：在线外发服务、M5/J68 回归、标签注册与 V6.8 清单） | **P0** | **在线链 ML 解绑**。`external-model-call-service.ts:540` 起：只在工艺有已上岗模型时调用 `mlBridgeService.predict`（过渡口径：已激活且资格证据完成的注册模型，D1 落地后换成上岗口径）；无模型 / 超时 / 服务不可用 / 非 OOD 拒答（`ML_PREDICT_UNAVAILABLE`、`ML_PREDICT_TIMEOUT`、`ML_UQ_ABSTAIN`）一律不再 `stopForMissingDecisionEvidence`，证据 `ml_status=not_used` 并带原因码；第一道规则 `checkMLOutput` 在不用 ML 时记"不适用"而非"通过"；`:1060` 的 `_degradations` 不得因"未使用 ML"加项，否则 `:1147` 仍会 `PRODUCTION_PIPELINE_DEGRADED`。**保留**：工艺为空不调 ML；已上岗模型判 OOD 仍走 A-01 L1；全局约束与第二道规则照常 fail-closed | — | 新门：①正式模式、该工艺无已上岗模型 → 进入外发审批，证据 `not_used`；②已上岗模型超时/非 OOD 拒答 → 不阻断、带原因；③已上岗模型 OOD → 仍 `PRODUCTION_OOD_RECOMMENDATION_BLOCKED`；④全局约束违规 → 仍阻断；⑤工艺为空 → 不调 ML。反例：把 `not_used` 写成 `passed` → 红；恢复无模型分支的 stop → 红。`test/v57-m5-decision-evidence.js` 等守旧行为的断言**升级为守新能力，不删**。D 级：完整 `npm run verify` 落盘 exit 0 | Opus 🔴 |
-| **A2** | ✅（Codex / GPT-6；推理强度本会话未暴露；负责人明确授权跳过 Opus 复核；已由 Codex 自审；文件所有权：CDP 导出 ML 可选语义、离线接收证据契约、直连/离线 parity 回归、本清单） | **P0** | **离线链同口径 + 证据标签如实**。`src/main/ipc/task.ts`：佐证器停用后不再参与放行；离线原因码只说明实际通过的 Hash 与规则门；`cdp-export-service` 对缺省 ML 的处理与 A1 一致 | A1、A4 | 同一任务走直连与离线，证据状态、原因码、可否进专家决策逐字段一致（对齐 V6.7 J58 的"结果须与直连一致"）；反例：离线证据里出现 `CORROBORATED` 而佐证器未运行 → 红；完整 `npm run verify` exit 0 | Opus ⚠ |
+| **A1** | ✅ **第二轮复核通过**（2026-09-24 Claude Opus：RV1 全局约束恢复不阻断、RV4 契约漂移改 not_used 加管理员告警、RV5 研发模式放开并标演示；独立复跑完整 verify 落盘 exit 0；见 [`复核-第二轮-Claude-20260924.md`](复核-第二轮-Claude-20260924.md)）。原记录：Codex / GPT-6；文件所有权：在线外发服务、M5/J68 回归、标签注册与 V6.8 清单 | **P0** | **在线链 ML 解绑**。`external-model-call-service.ts:540` 起：只在工艺有已上岗模型时调用 `mlBridgeService.predict`（过渡口径：已激活且资格证据完成的注册模型，D1 落地后换成上岗口径）；无模型 / 超时 / 服务不可用 / 非 OOD 拒答（`ML_PREDICT_UNAVAILABLE`、`ML_PREDICT_TIMEOUT`、`ML_UQ_ABSTAIN`）一律不再 `stopForMissingDecisionEvidence`，证据 `ml_status=not_used` 并带原因码；第一道规则 `checkMLOutput` 在不用 ML 时记"不适用"而非"通过"；`:1060` 的 `_degradations` 不得因"未使用 ML"加项，否则 `:1147` 仍会 `PRODUCTION_PIPELINE_DEGRADED`。**保留**：工艺为空不调 ML；已上岗模型判 OOD 仍走 A-01 L1；输入/图谱全局规则违规并入分析证据并驱动 hybrid 升级，不单独阻断 provider；全局规则不确定或执行异常仍 fail-closed；第二道建议值安全规则继续 fail-closed | — | 新门：①正式模式、该工艺无已上岗模型 → 进入外发审批，证据 `not_used`；②已上岗模型超时/非 OOD 拒答 → 不阻断、带原因；③已上岗模型 OOD → 仍 `PRODUCTION_OOD_RECOMMENDATION_BLOCKED`；④全局规则 warn/block 违规都进入决策证据并抵达 provider；`determinate=false` / 执行异常仍在 HTTP 前阻断；⑤工艺为空不调用 ML；⑥第二道建议值规则违规或执行异常均不得保存建议。反例：把 `not_used` 写成 `passed` → 红；恢复无模型分支的 stop → 红；恢复全局违规即阻断 → M5 warn-provider 断言红。`test/v57-m5-decision-evidence.js` 等守旧行为断言升级为守新能力，不删。RV1/RV3/RV5/RV4 定向回归及复核修正后的完整门均已 exit 0（见§8） | Codex 自审 |
+| **A2** | ✅（Codex / GPT-6；推理强度本会话未暴露；负责人明确授权跳过 Opus 复核；已由 Codex 自审；文件所有权：CDP 导出 ML 可选语义、离线接收证据契约、直连/离线 parity 回归、本清单） | **P0** | **离线链同口径 + 证据标签如实**。`src/main/ipc/task.ts`：佐证器停用后不再参与放行；离线原因码只说明实际通过的 Hash 与规则门；`cdp-export-service` 对缺省 ML 的处理与 A1 一致，且输入全局规则违规与直连同样作为分析证据、不单独阻断 | A1、A4 | 同一任务走直连与离线，证据状态、原因码、可否进专家决策逐字段一致（对齐 V6.7 J58 的"结果须与直连一致"）；反例：离线证据里出现 `CORROBORATED` 而佐证器未运行 → 红；完整 `npm run verify` exit 0 | Opus ⚠ |
 | **A3** | ✅（Codex / GPT-6；推理强度本会话未暴露；负责人明确授权跳过 Opus 复核；已完成自审；文件所有权：N1 联判服务、候选准入回归、三层披露模型标签、N1 规格） | **P1** | **生产证据门的模型维**。`production-evidence-gate-service.ts`（N1 七维联判）：无历史模型引用明确落为 `NOT_USED`，不作为模型未通过而阻断；`MODEL_NOT_USED` 封顶 `CONDITIONAL`，决策页显示「本次未使用历史模型参考」，原因留在 L3；`N1-v2` 标记新语义 | A1 | N1 全绿夹具仍最多 `CONDITIONAL`，候选可进入专家决策；`SUSPENDED/RETIRED` 仍短路 `BLOCKED`；正式快照无引用写 `NOT_USED`；完整 verify exit 0 | Opus ⚠ |
 | **A4** | ✅（Codex / GPT-6；推理强度本会话未暴露；负责人明确授权自行复核并跳过 Opus；已完成自审；文件所有权：直连/离线佐证调用、决策中心佐证徽章与 TrustScore/SHAP 写入及聚合、A4 回归、本清单） | **P1** | **撤「本地佐证」章与无据权威信号**。停用 `recommendation-verifier` 反事实复算（直连 `external-model-call-service.ts`、离线 `task.ts`）；决策中心移除佐证章及 SHAP/验证提示；无 ML 预测时不写 TrustScore、SHAP 可疑引用或聚合分值；核实 `verdictToScore` 的下游聚合不把"未运行"当任何分值 | — | 通过：直连/离线回归将 verifier 桩成调用即抛错并断言 0 次调用；无 ML 任务不产生 verdict、TrustScore、SHAP、聚合写入；合格 ML 任务仍保留模型自身证据，verdict 未运行不计分；决策中心不再引用佐证/SHAP/verdict 字段；完整 `npm run verify` exit 0 | Sonnet ⚠（负责人已授权 Codex 自审） |
 | **A5** | ✅（Codex / GPT-6；推理强度本会话未暴露；依赖 A1 已完成；负责人本轮明确授权自审并跳过 Opus；已由 Codex 自审；文件所有权：共享三层披露组件、决策中心/任务中心/复盘页、ML 原因标签与英文词条、A5 回归和三页截图、本清单） | **P1** | **结果如实表达**。分析结果 L1/L2 写明"本次未使用历史模型参考（原因：…）"，原因码只进 L3；决策中心、任务中心、复盘页同口径；i18n 同步 | A1 | 三页取证截图 + 文案扫描；契约 §一.8 三层披露不破 | Sonnet |
@@ -71,8 +73,8 @@
 
 | ID | 状态 | 优先级 | 任务 | 依赖 | 完成门 | 模型建议 |
 |---|---|---:|---|---|---|---|
-| **B1** | ✅（Codex / GPT-6；推理强度本会话未暴露；负责人明确授权跳过 Opus 复核，由 Codex 实施并自审；无数据库迁移；文件所有权：`task-repository.ts`、`ipc/task.ts`、`page-task-center.js`、任务创建回归与本清单） | **P0** | **正式模式建任务不再以批次为前置**。`task-repository.ts` 的"PRODUCTION 必须绑定已确认批次"改为：任务必须有工艺；证据依据标在任务上（文件来源 / 批次确认；先查 `analysis_tasks.evidence_status` 现有取值与约束，能复用就不加列）；`page-task-center.js` 的死胡同提示换成"从文件建任务"入口；复核 J85 的 `confirmWindows('task')` 无批次 fail-closed 是否仍成立 | — | 不需迁移：复用现有 nullable `analysis_tasks.evidence_status`；正式模式无批次、有授权且已登记的工艺 → 可建并标记文件来源；无工艺/无授权/未登记工艺 → 拒；批次路径行为不变；J85 无唯一已确认批次仍拒绝 | Opus 🔴 |
-| **B2** | ✅（Codex / GPT-6；负责人明确授权跳过 Opus 复核，由 Codex 自审；文件所有权：文件导入与时序窗任务服务、快照发布、任务值编辑器与证据抽屉、v101、B2 回归和本清单） | **P0** | **从文件建任务 / 在任务内导入文件，逐值留血缘**。时序文件：以文件时间范围（或人选范围）为窗，复用 `historianImportService.fillTaskFromWindowStats` 与其派生血缘回调；报表文件：`template:importTaskData`（`system.ts:417`）写值时补血缘（文件哈希、工作表/行/列、导入人、时间、单位换算）；`autopublishEvidenceSnapshot` 目前要求 `batch_id`（`evidence-snapshot-autopublish.ts:47`），补文件来源锚点并保持同事务发布；三张任务值表列名不同（契约 §三.5） | B1 | 文件来源任务的每个值都能下钻到文件与位置；证据快照同事务发布；反例：删掉血缘写入 → 快照阻断并指名字段；`template:importTaskData` 不再存在无血缘写值路径 | Opus ⚠ |
+| **B1** | ✅ **第二轮复核通过**（2026-09-24：证据依据按实际值现算；入口改名「新建任务（导入或录入数据）」）。原记录：Codex / GPT-6；无数据库迁移；文件所有权：`task-repository.ts`、`ipc/task.ts`、`page-task-center.js`、任务创建回归与本清单 | **P0** | **正式模式建任务不再以批次为前置**。`task-repository.ts` 的"PRODUCTION 必须绑定已确认批次"改为：任务必须有工艺；证据依据按当前非空值血缘现算（文件来源 / 批次确认 / 手工录入 / 混合；保留 `analysis_tasks.evidence_status` 供 B4 内部批次对齐，不将其当 UI 来源事实）；`page-task-center.js` 的死胡同提示换成"从文件建任务"入口；复核 J85 的 `confirmWindows('task')` 无批次 fail-closed 是否仍成立 | — | 不需迁移：保留既有 nullable `analysis_tasks.evidence_status`；正式模式无批次、有授权且已登记的工艺可建；详情按当前非空值血缘展示文件/批次/手工/混合，无值时显示暂无来源；无工艺/无授权/未登记工艺 → 拒；批次路径行为不变；J85 无唯一已确认批次仍拒绝 | Opus 🔴 |
+| **B2** | ✅ **第二轮复核通过并补齐**（2026-09-24：Codex 完成手工血缘与当前值比对；Claude Opus 补齐化验写任务、历史库回填两条写值路径的来源血缘，见 §8「RV2 补」）。原记录：Codex / GPT-6；文件所有权：文件导入与时序窗任务服务、快照发布、任务值编辑器与证据抽屉、v101、B2 回归和本清单 | **P0** | **从文件建任务 / 在任务内导入文件，逐值留血缘**。时序文件：以文件时间范围（或人选范围）为窗，复用 `historianImportService.fillTaskFromWindowStats` 与其派生血缘回调；报表文件：`template:importTaskData`（`system.ts:417`）写值时补血缘（文件哈希、工作表/行/列、导入人、时间、单位换算）；`autopublishEvidenceSnapshot` 目前要求 `batch_id`（`evidence-snapshot-autopublish.ts:47`），补文件来源锚点并保持同事务发布；三张任务值表列名不同（契约 §三.5） | B1 | 文件来源任务的每个值都能下钻到文件与位置；证据快照同事务发布；反例：删掉血缘写入 → 快照阻断并指名字段；`template:importTaskData` 不再存在无血缘写值路径 | Opus ⚠ |
 | **B3** | ✅（Codex / GPT-6；推理强度本会话未暴露；负责人明确授权 Codex 自审、跳过 Opus；自审及回归通过；文件所有权：自动映射决策与单位候选、操作员导入面板、操作员专用映射服务与 IPC/preload、管理员映射撤销和来源治理高级面板、v102、B3 回归与本清单） | **P1** | **表头对应"一次确认、自动复用"**。首次出现的表头：`automatic-mapping-decision-service` 给候选，操作员逐列点选；确认时同事务写来源档案 + 映射修订（`source-profile-service`、`mapping-revision-service`），署名操作员、全量审计；同指纹下一份零询问，指纹变化只问变化列；量纲与字段字典规范单位不一致 → 必须选换算或停下；管理员可在高级工具撤销，撤销标记受影响回执与任务。**操作员仍不能**新建字段定义、改换算公式、改安全限值（服务端 ACL） | — | 首份文件：只问表头与单位，无"登记来源档案/发布映射"步骤；第二份同格式：零询问；反例：操作员调用新建字段 IPC → 服务端拒；撤掉自动复用 → 红在"第二份零询问" | Opus 🔴（权限边界变更） |
 | **B4** | ✅（Codex / GPT-6；推理强度本会话未暴露；负责人明确授权 Codex 自审、跳过 Opus；自审及回归通过；文件所有权：时序文件任务创建后的批次对齐服务、稳态窗/任务批次关联审计与异常待办、服务端只读 IPC/preload 与数据网关待办展示、v103、B4 回归与本清单） | **P1** | **生产批次事后关联**。文件来源任务建好后，后台按时间窗/原料批尝试关联批次（`task-batch-alignment-service`，不复用仅负责化验时滞建议的 `batch-alignment-service`）；唯一且置信 → 关联并升级证据依据；歧义 → 进数据工程待办，不打断操作员、不静默选最近一个；批次装配链整体保留，服务 ML 训练配对 | B1、B2 | 唯一候选自动关联并审计；多候选不自动选；无候选任务照常可分析 | Sonnet ⚠ |
 | **B5** | ✅（Codex / GPT-6；推理强度本会话未暴露；负责人明确授权 Codex 自审、跳过 Opus；自审及回归通过；文件所有权：导入完成页恢复与任务入口、导入回执到任务的服务端幂等关联、普通时序区间任务血缘/快照、preload/IPC、B5 回归与本清单） | **P1** | **导入完成直接进任务**。操作员导入面板完成页（`operator-import-panel.js:687` `_confirmImport`、`:726` `_confirmFacts`）提供"用这份数据建任务 / 补进已有任务"，任务名、工艺、默认负责人自动带入，只问分析目的；兑现 E1 的按钮承诺 | B2、E1 | 导入到建任务同一页完成、零跳转；退出重进可续；重复点击幂等 | Sonnet |
@@ -83,7 +85,7 @@
 | ID | 状态 | 优先级 | 任务 | 依赖 | 完成门 | 模型建议 |
 |---|---|---:|---|---|---|---|
 | **C1** | 🔄（Codex / GPT-6；负责人授权自行定方案、自审并跳过 Opus；仓库实现与反例门已完成，模拟轮直连/CDP 泄漏反例通过；当前包 X7 安装态复验待现场；文件所有权：共享出境标识投影、直连/CDP 最终载荷门、C1 泄漏反例回归与本清单） | **P0** | **堵出境残留泄露**。安装态 X7 两条失败（V6.7 收据 `12-gate8-x7-x8-cdp-payload.json`）：`.cdp` 包内设备/区域/工段标识明文 28 个、字段码非 `F_` 代号 26 个；同时**逐项核实直连出境内容**是否同样泄露（J58 对齐后两条路同管线，须证明而不是推断） | — | 新门：枚举本地全部标识（区域/工段/设备/物料/产品的编码与名称、字段码、位号），断言直连与离线出境内容零命中；反例：恢复任一明文 → 红并指名该条；安装态复跑 X7 两条通过 | Codex 自审（负责人授权） |
-| **C2** | 🔄（Codex / GPT-6；负责人授权自行定方案、自审并跳过 Opus；仓库实现及指纹反例门通过，完整 `npm run verify` exit 0（日志见 §8），仿真轮 C2 指纹门通过；安装态截图待 Z1；文件所有权：外发预览构建/IPC/preload、发送指纹核验、`page-task-center.js` 完整清单 UI、动态阶段/工具轮确认、C2 反例回归与本清单） | **P0** | **预览所见即出境所得**。在现有逐字段预览（`page-task-center.js:1324` 的五级处理标签）基础上，把**全部出境内容**纳入预览：数值字段、各类名称代号、约束文本、上下文各层、工具轮结果、两段式第二次调用；每项显示本地原文（仅本机）→ 出境形态 → 依据策略；**默认展开完整清单**；确认时记录内容指纹，发送前比对实际出境指纹，不一致即拦 | C1 | 反例：往出境内容加一块预览里没有的内容 → 发送被拦并指名；预览条目数＝出境条目数；安装态截图 | Codex 自审（负责人授权） |
+| **C2** | 🔄 **RV3 复核通过，仅待安装态截图**（2026-09-24：R7 一次操作员确认，后续请求按地址/策略/出境清单自动沿用并审计，策略中途变化阻断；仓库轴成立，安装态截图随 Z1）。原记录：Codex / GPT-6；文件所有权：外发预览构建/IPC/preload、发送指纹核验、`page-task-center.js` 完整清单 UI、分析内确认绑定、C2/C4 回归与本清单 | **P0** | **预览所见即出境所得 + 一次确认**。模型/路由为选择项，不弹单独字段级预览确认；系统构造首个真实云端请求后才显示完整实际出境请求，默认展开正文、标识/字段映射、策略、请求头与本地上下文；操作员确认一次后，后续云端请求每次重做泄漏扫描和策略覆盖检查，仅在目的地址、策略版本一致且所有标识/字段别名已批准时自动沿用并写 `OUTBOUND_PREVIEW_AUTO_BOUND`。新增别名须重新预览并单独标出；策略中途变化阻断；目的地址变化重新预览；拒绝零发送。四眼审批保持不变，本地 provider 不变 | C1 | 两段式/工具轮：首个云请求确认一次，其余合规请求均有自动沿用审计；新增字段别名 → 二次预览标出、拒绝零发送；策略变化阻断；地址变化重新预览；完整出境清单默认展开；C2/C4 定向门通过，当前包安装态截图待 Z1 | Codex 自审（负责人授权） |
 | **C3** | ✅（Codex / GPT-6；仓库策略覆盖/未覆盖分支及发送 fail-closed 回归通过；安装态纳入 Z1） | **P1** | **策略覆盖项不要求逐项操作**。已批准策略覆盖的项目只展示不要求点选；策略未覆盖的项目（新字段、未分级标识）停下并写明由哪个岗位处理，处理前不能发送 | C2 | 全覆盖任务：操作员零逐项点选即可确认；有未覆盖项：发送按钮不可用且指名处理岗位 | Sonnet ⚠ |
 | **C4** | ✅（Codex / GPT-6；负责人授权自审并跳过 Opus；历史审批仅在正文/路由/请求头/策略四类指纹完全相同时显示一致，变化始终重新预览；反例门通过） | **P2** | **重试与重发也看得到**。`retryCallModelDirect`（`page-task-center.js:1249`）：策略版本或内容指纹变过 → 重新预览；未变 → 显示"与上次确认的预览一致"并可一键展开 | C2 | 反例：两次发送之间改脱敏策略 → 重试必须重新预览 | Sonnet |
 
@@ -170,10 +172,43 @@
 ### A1 · 在线链 ML 解绑（2026-09-23，Codex / GPT-6）
 
 - 推理强度：当前会话未暴露。负责人本轮明确授权跳过 Opus 复核，由 Codex 实施并自审。文件所有权：`src/services/external-model-call-service.ts`、`src/renderer/human-labels.js`、`src/renderer/locales/en.js`、M5/J68 回归与本清单。
-- 在线外发仅在工艺范围内存在已激活注册模型，且最新资格记录为 `QUALIFIED`、`evidence_complete=true` 时调用 ML。无合格模型、资格不完整、超时、服务不可用和非 OOD 拒答都写入 `ml_status=not_used` 与原因码，继续非 ML 决策链；未使用 ML 时第一道规则为 `not_applicable`，不会把它计入 `_degradations`。空工艺仍不调用 ML；已合格模型的 OOD 仍阻断；全局约束和第二道规则仍 fail-closed。
+- 在线外发仅在工艺范围内存在已激活注册模型，且最新资格记录为 `QUALIFIED`、`evidence_complete=true` 时调用 ML。无合格模型、资格不完整、超时、服务不可用和非 OOD 拒答都写入 `ml_status=not_used` 与原因码，继续非 ML 决策链；未使用 ML 时第一道规则为 `not_applicable`，不会把它计入 `_degradations`。空工艺仍不调用 ML；已合格模型的 OOD 仍阻断；输入/图谱全局规则违规并入分析证据并驱动 hybrid 升级，不单独阻断 provider；全局规则不确定或执行异常仍 fail-closed，第二道建议值安全规则继续 fail-closed。
 - 成功、失败、外发审批详情及早退路径均携带决策证据。新增 `ML_PREDICTION_NOT_USED` 的审计和诊断中文标签，并同步英文词条，避免标签门将新增码裸露到界面。
 - 验证：`npm run build` exit 0；`test:v57-m5-decision-evidence`、`test:v57-t3-fault-injection`、`test:v63-s6-outbound-gate`、`test:v67-j68-abstain-status` 均 exit 0；`npm run human:label-check -- --sync-i18n` exit 0（191 个动作码、431 条英文标签）；第二轮 `npm run verify` exit 0（日志：`C:\Users\Administrator\AppData\Local\Temp\Cogni-G-V6.8-A1-verify-rerun-20260923.log`）。本机 `ml_server` 未启动，在线端到端 S121 按测试规则跳过；M5 覆盖资格、超时、拒答与 OOD 分支，T3 通过真实 IPC 覆盖无模型路径。首轮完整门因缺少新增码中文标签 exit 1，补齐标签后全量复跑通过。
 - Windows 文件符号链接夹具因环境返回 `EPERM` 未能创建；目录 junction 夹具通过，重解析点门状态为 `GO`。
+
+### RV1 · 全局输入规则违规口径复正（2026-09-24，Codex / GPT-6）
+
+- Claude Opus 复核承认 A1 完成门“全局约束违规仍阻断”是规格错误；出厂 `warn` 与 `block` 输入/图谱规则命中均应进入分析证据并驱动 hybrid 升级，不阻止异常工况分析。`determinate=false`、规则执行异常仍阻断；对模型建议值执行的第二道规则仍 fail-closed。
+- `external-model-call-service.ts` 将全局违规并入首道结果和 `decision_evidence.rule_violations`，补 `GLOBAL_CONSTRAINT_VIOLATION` 与 `rule_status=violated`；保留不可判定/执行异常阻断。`cdp-export-service.ts` 同步输入侧行为，避免 CDP 导出把同样的违规误记成阻断；二者仍由 C1 的出境安全门约束。
+- M5 使用真实出厂规则：`GLOBAL-SP-DEVIATION`（`warn`）和 `GLOBAL-SUSTAINED-VIOLATION`（`block`）分别由测试任务数据触发；两类均断言调用 provider 一次且违规可见；不可判定断言 provider 调用为零；直连/CDP 的状态、原因和违规明细 parity。原有第二道规则执行异常断言保留，确认建议不保存。
+- 验证：`npm run build`、`npm run test:v57-m5-decision-evidence` 均 exit 0。反例：临时恢复“全局违规即阻断”后，M5 以 `warn 级全局输入违规应抵达 provider` 断言 exit 1；精确恢复源文件后再次 build 与 M5 均 exit 0。复核修正后的完整 `npm run verify` exit 0；收据见§8本轮 V6.8 仓库门收口。
+
+### RV3 · 一次分析一次操作员外发确认（2026-09-24，Codex / GPT-6）
+
+- 操作员入口从独立字段级脱敏预览改为模型/外发方式选择；首个真实云端 HTTP 请求构造后再展示完整出境正文、请求头、标识及字段映射、策略覆盖问题和本地上下文。选择阶段只继续分析，不授权具体正文；本机/本地 provider 无变化。真实内容仍在操作员确认前不发送，四眼审批仍按原策略独立执行。
+- 外发包装器对每个云请求重新执行最终标识泄漏扫描、策略覆盖检查、目的地址/策略/别名比较。首个请求确认后，在同地址同策略且身份映射与字段映射签名均已批准时自动沿用并写 `OUTBOUND_PREVIEW_AUTO_BOUND`（包括请求指纹、策略、目标哈希和所引用的上次人工确认指纹）；新别名或新地址须重新预览，新项高亮；策略版本变化阻断。每次人工确认后重扫泄漏、覆盖、映射快照与正文/地址/请求头指纹，审批期间变化即阻断。
+- C4 重试会建立新的空批准范围，所以仍需确认其第一个云请求；如果与既有请求正文/地址/头/策略完全相同，预览提示“与上次确认的预览一致”。只有同一次分析后续请求才可能自动沿用。
+- 验证：`npm run build`、`npm run test:v68-c2-outbound-preview`、`npm run test:v68-c1-outbound-identity`、`npm run test:v68-c3-outbound-policy-coverage`、`npm run test:v68-c4-outbound-retry-preview`、`npm run human:label-check`、`npm run i18n:check` 均 exit 0。C2 helper 回归覆盖相同地址策略/已批准别名自动沿用、新别名与地址变化重新预览、策略变化阻断；复核修正后的完整 `npm run verify` exit 0；收据见§8本轮 V6.8 仓库门收口。真实 provider 外发未发生；安装态复验并入 Z1。
+
+### RV5 · 研发模式允许未上岗模型作演示参考（2026-09-24，Codex / GPT-6）
+
+- R8 已落到在线链：生产模式仍走生产资格门；研发模式只要工艺对应侧车已加载模型即可调用。未达生产资格的模型走 `predictEphemeral`，不持久化预测，不写 TrustScore、SHAP、聚合可信度或正式模型版本/置信度快照；正式资格模型和正式模式行为保持原门。
+- 研发演示预测在决策证据记录 `ML_DEVELOPMENT_UNQUALIFIED_MODEL`，三层披露 L1/L2 明示“研发/演示模型参考，未经本厂回测”，L3 保留原因码；不出现“已验证/已上岗/佐证”。研发 ML 故障仍记 `not_used` 并继续分析。
+- 验证：`npm run build`、`npm run test:v57-m5-decision-evidence`、`npm run test:v68-a5-ml-disclosure`（20/20）、`npm run test:v68-d2-bundled-model-eligibility`（6 项）均 exit 0。反例一：临时恢复所有运行模式共用生产资格门并构建后，M5 在 `test/v57-m5-decision-evidence.js:225` 的研发模型 `ml_status=passed` 断言 exit 1（实际为 `not_used`）；恢复源码后 build exit 0。反例二：临时移除 L1/L2 免责声明后，A5 在“研发演示模型的 L1/L2 明示未经本厂回测”断言 exit 1；先将测试 L3 原因码文案与免责声明区分，排除整段 HTML 搜索导致的假阳性。恢复源码后 A5 20/20 通过。
+
+### RV2 · 任务来源按当前值如实呈现（2026-09-24，Codex / GPT-6）
+
+- 四张任务值表的逐格写值 IPC 统一包在 SQLite 事务中：值发生变化时追加 `MANUAL`、`UNVERIFIED` 血缘，记录可信 IPC 会话的录入人/时间、列定位、原值/新值；原文件/批次血缘通过 `manual_correction` 边保留在上游。导入单位换算输出补了精确目标列定位。
+- 任务证据依据按四张值表当前非空值及其最新逐格血缘现算，返回文件/批次/手工/未分类计数及 `empty`、单一来源或 `mixed`。`evidence_status` 仍是 B4 使用的内部操作状态，不再冒充 UI 来源摘要。数据编辑徽标与证据抽屉比对实时值；不匹配标红，人工改值明确标注并可追溯原文件行。快照保持原封不动，覆盖值被改时追加 `TASK_FILE_EVIDENCE_DEVIATED` 审计。
+- 任务入口改为“新建任务（导入或录入数据）”，空白任务先显示“暂无值来源”；四张表空任务逐格填值后归为手工录入。
+- 验证：`npm run build`、`npm run test:v68-b2-file-lineage`、`npm run test:v68-b4-task-alignment`、`npm run test:v68-b5-import-task-handoff`、`npm run test:v67-j14-import-data-origin`、`npm run test:v63-q1-c2-evidence-drawer` 均 exit 0；C1–C4 与 M5 也通过当前定向回归。RV2 反例：B2 回归将 `recordOrigin`/`recordTransformation` 人工修正路径桩成不写血缘，断言该值状态为 `mismatch`；若回退到仍显示文件来源，则 `test/v68-b2-file-source-lineage.js:218` 断言失败。快照原状态和哈希不被覆盖。复核修正后的完整门已 exit 0；收据见§8本轮 V6.8 仓库门收口。
+
+### RV4 · 正式模型特征契约漂移降级并告警（2026-09-24，Codex / GPT-6）
+
+- 生产 ML 抛出 `ML_FEATURE_SCHEMA_DRIFT` 时记录 `ml_status=not_used` 和原原因码，附模型 ID/版本及重训或回滚动作写入 `ML_FEATURE_SCHEMA_DRIFT_ALERT` 管理员审计，随后继续规则分析及 provider 路径；研发模式故障沿用 `not_used` 继续分析。
+- 验证：`npm run build`、`npm run test:v57-m5-decision-evidence` exit 0；M5 断言 drift 结果完成、provider 调用一次、原因码存在、管理员告警及 `retrain_or_rollback` 动作存在。
+- 反例：临时恢复 `failed` 分类并移除漂移专用降级分支、构建旧行为后，M5 在 `test/v57-m5-decision-evidence.js:409` 的 `productionDrift.success` 断言 exit 1（`false !== true`）；恢复源码后最终 build exit 0。单独恢复 `failed` 分类不足以触发旧阻断，因为专用分支仍会降级；本次反例按完整旧路径验证。
 
 ### A2 · 离线链同口径与证据标签如实（2026-09-23，Codex / GPT-6）
 
@@ -299,6 +334,8 @@
 - 本轮继续定向复核：`npm run test:v68-c1-outbound-identity`（4 项）、`npm run test:v68-c2-outbound-preview`（7 项）、`npm run test:v68-c3-outbound-policy-coverage`（7 项）、`npm run test:v68-c4-outbound-retry-preview`（4 项）、`npm run test:v68-d1-production-backtest`（7/7）、`npm run test:v68-d2-bundled-model-eligibility`（6 项）、`npm run test:v68-d3-cold-start` 和 `npm run test:v67-j14-import-data-origin`（12/12）均 exit 0。
 - 清单更新后的 `npm run test:docs-truth` exit 0（34 项任务状态、19 条源码断言、200 表 / 2235 列事实核验）；`npm run test:doc-links` exit 0（活跃范围零断链）。`git diff --check` 和 D5 新脚本空白/结尾换行检查无错误。仓库门只证明源码、自动回归及文档一致性；不替代清单中保留的安装态、真实工厂基线、负责人裁定、真实外发和目标用户实测。
 
+- 复核修正后的最终全量门：`npm run verify` exit 0，外层 PowerShell 收据明确记录 `VERIFY_EXIT_CODE=0`；日志：`C:\Users\Administrator\AppData\Local\Temp\codex-v68-review-verify-final9-20260924.log`。完整序列包含 Electron build/renderer、`test:docs-truth`（34 项任务状态、19 条源码断言、200 表 / 2235 列）、`test:doc-links`（活跃范围零断链）及最终 `test:quality-gates`，其中 `test:v63-r2-reachability`、`test:v64-u234-ui` 和 V6.8 A5/B/C/D 回归均通过。仓库门结果不改变现场边界：A1/B1/B2/C2 仍等负责人复核；安装态/真实现场、D1 首批真实基线与门槛、H2 许可裁定、真实 provider 外发及 Z2 五名目标用户实测仍待，详见下节。
+
 ### 模拟验收轮（2026-09-24，Codex / GPT-6；SIMULATION_ONLY）
 
 - 运行编号：V68-SIM-20260924-072722；收据目录：[取证/运行产物/V68-SIM-20260924-072722/](取证/运行产物/V68-SIM-20260924-072722/)。
@@ -315,3 +352,16 @@
 - **负责人裁定（H2/D1/Z1）**：`ChatGPT开工提示词.md` §10 明确规定 H2 许可属性、D1 数值门槛、Z1 出境清单/调用次数/费用上限只能由负责人决定；方案决策四进一步要求 D1 等首批真实本厂数据形成基线后定门槛。本轮回归数据是合成夹具，未用它替负责人确定生产阈值，也未发起真实 provider 请求。Z1 需先准备本厂报表和精确出境预览，取得逐项内容、provider、调用数和费用上限批准后再发起。
 - **H2 当前代码口径**：`src/services/license-service.ts` 的 `isPackAuthorized()` 明确在没有有效许可证时放行工艺包；这是保留的兼容行为，不能据代码现状推断产品许可裁定。负责人需先决定内置工艺包导入是否属于许可特性，再按该决定落实服务端守卫或补充许可文档。
 - **目标用户实测（Z2）**：任务门要求至少五名未参与开发的目标岗位人员独立完成流程并记录理解、返工和误解次数；需要负责人组织参与者并提供实测记录。H4 的三选一分类已在本轮仿真后逐项归档；脚本化角色情景不计入真人用户实测。
+
+### RV2 补 · 化验写任务与历史库回填的来源血缘（2026-09-24，Claude Opus 5.5）
+
+- 由第二轮复核发现、负责人指示直接处理。文件所有权：`src/services/lab-report-service.ts`、`src/main/ipc/lab-report.ts`、`src/services/task-historian-backfill-service.ts`（新）、`src/services/historian-import-service.ts`（`queryTemporalSamples`）、`src/services/task-value-evidence-service.ts`、`src/main/ipc/process.ts`、`src/main/ipc/historian.ts`、`src/main/preload.ts`、`src/renderer/pages/page-task-data-editor.js`、`test/v68-b2-lab-historian-lineage.js`（新）、`test/domains/security-credibility-regression.js`（SHB 段）、`package.json`、`docs/reference/ipc-ml-reference.*`（重生成）。
+- **化验报告写任务**（`labReport:writeToTask`）：原先直接 UPDATE 四张任务值表、不写血缘，证据依据显示「来源未识别」。现改为逐行更新，每个写入格子同事务落 `LAB_RESULT` / `FILE` / `UNVERIFIED` / 等级 B 逐值血缘（口径照同文件 `writeToHistorian`），记真实文件 SHA、单元格坐标、模板与采样时刻，挂在按「文件 SHA × 任务 × 取值口径」建立的导入回执上（回执不带时间范围，不参与时序重叠判定）。服务层不带文件来源的调用不写血缘、不冒充文件来源。
+- **从历史库取时序**：原先渲染层查值后逐格调用手工改值接口，历史库来源被记成「手工录入」。现改为新接口 `process:backfillFromHistorian`，服务端按同一套最近邻口径取样本、单事务写值，每格一条派生血缘经 `historian_nearest_sample` 转换边连到样本所属导入回执的 FILE 聚合血缘；样本无上游血缘时如实为「来源未识别」并计入 `unlinked_cells`。`queryTemporal` 改由 `queryTemporalSamples` 派生，最近邻规则仍只有一份实现。
+- **偏离审计共用**：从手工路径抽出 `auditFileEvidenceDeviation`，手工、化验、历史库回填三条写值路径改写文件快照覆盖的格子时都落 `TASK_FILE_EVIDENCE_DEVIATED`；手工路径行为与审计键名不变。
+- **顺带修掉的隐患**：`window-aggregate-lineage-service.findUpstream` 会把「时间戳落在窗内的任意逐值血缘」当作批次窗口聚合的上游。RV2 手工血缘带了采样时间戳，会被别的批次任务误认成上游。三条路径的任务格子血缘现一律 `timestamp=null`，采样时刻只进定位信息。
+- **退役**：渲染层不再需要读值出口，`historian:queryTemporal` 的 preload 桥与 IPC 处理器撤除（`rc-preload-governance` 要求无渲染层调用方的 preload 出口恰为 0，按规矩撤出口而不抬基线）；服务层函数保留。IPC 参考文档重生成（同时补上前两轮新增但未重生成的通道）。
+- **SHB 旧断言升级**：`security-credibility-regression.js` 的 SHB 段原守逐格写入的三计数写法；改为在单事务新结构上守同一能力「写库失败不得伪装成历史库无数据」，未删除。
+- 新门 `test:v68-b2-lab-historian-lineage` 6/6，已接入 verify 链。反例：①化验路径跳过血缘写入 → 红在「每个写入格子都有 LAB_RESULT/FILE 逐值血缘」与「化验写入应为文件来源」；②历史库回填去掉转换边 → 红在「经转换边连到导入回执的 FILE 血缘」与「历史库回填应为文件来源」；两次补丁后编译产物 sha256 逐位还原，复跑 exit 0。
+- 验证：`npm run build`、`test:v67-j53-prediction-ledger-auto`、`test:v68-b2-file-lineage`、`ipc-new-handler-gate`、`ipc:contract`、`i18n:check`、`design-lint`、`empty-catch-census` 均 exit 0。完整 `npm run verify`：第一次落盘 **exit 1**（红在 `rc-preload-governance`，即上文的退役出口；后台通知曾报 exit 0，以落盘为准），修复后重跑落盘 **exit 0**，主回归通过 1177 / 失败 0 / 跳过 37（SHB 由 7 条合并为 6 条，总数 1214），新门在链内 6/6。
+- 状态轴：只落仓库实现/测试轴；安装态与现场不外推。

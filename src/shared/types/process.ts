@@ -57,6 +57,7 @@ export interface ProcessMetricValue {
   value_t_minus_2?: number | null;
   sample_interval_mins?: number | null;
   operator_trend_tag?: string | null;
+  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'unclassified';
 }
 
 export interface StageResultValue {
@@ -76,6 +77,7 @@ export interface StageResultValue {
   unit: string | null;
   sample_process_state?: string | null;
   sample_time_minutes?: number | null;
+  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'unclassified';
 }
 
 export interface ProductMetricValue {
@@ -95,6 +97,7 @@ export interface ProductMetricValue {
   /** V6.7 J49：窗口标准差（`{field}__std` 的取值来源）。人工录入的任务留 NULL。 */
   fluctuation_value?: number | null;
   unit: string | null;
+  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'unclassified';
 }
 
 export interface DeviceAreaTemplate {

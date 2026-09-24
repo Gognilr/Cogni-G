@@ -9,6 +9,7 @@ import {
 import { taskRepository } from './task-repository';
 import { batchTraceService } from '../services/batch-trace-service';
 import { predictionObservationService } from '../services/prediction-observation-service';
+import { inspectTaskValueEvidence } from '../services/task-value-evidence-service';
 
 /**
  * V6.7 J53：预测台账自动登记的记账人。
@@ -72,16 +73,23 @@ export class ProcessRepository {
     const task = taskRepository.getTaskById(taskId);
     if (!task) return null;
 
+    const rawMaterialMetrics = this.getTaskRawMaterialMetrics(taskId);
+    const processMetricValues = this.getTaskProcessMetricValues(taskId);
+    const stageResultValues = this.getTaskStageResultValues(taskId);
+    const productResultValues = this.getTaskProductResultValues(taskId);
+    const valueEvidence = inspectTaskValueEvidence(taskId, task.production_batch_id ?? null);
+    const { byEntity, ...basis } = valueEvidence;
+
     return {
-      task,
+      task: { ...task, value_evidence_basis: basis },
       raw_materials: this.getTaskRawMaterials(taskId),
-      raw_material_metrics: this.getTaskRawMaterialMetrics(taskId),
+      raw_material_metrics: rawMaterialMetrics.map(row => ({ ...row, evidence_state: byEntity[`task_raw_material_metric_value:${row.id}`] })),
       device_areas: this.getTaskDeviceAreas(taskId),
       process_stages: this.getTaskProcessStages(taskId),
       process_units: this.getTaskProcessUnits(taskId),
-      process_metric_values: this.getTaskProcessMetricValues(taskId),
-      stage_result_values: this.getTaskStageResultValues(taskId),
-      product_result_values: this.getTaskProductResultValues(taskId),
+      process_metric_values: processMetricValues.map(row => ({ ...row, evidence_state: byEntity[`task_process_metric_value:${row.id}`] })),
+      stage_result_values: stageResultValues.map(row => ({ ...row, evidence_state: byEntity[`task_stage_result_value:${row.id}`] })),
+      product_result_values: productResultValues.map(row => ({ ...row, evidence_state: byEntity[`task_product_result_value:${row.id}`] })),
     };
   }
 

@@ -481,6 +481,14 @@ const STAGE_PAGE_ROWS = 5_000;
 const MIN_WINDOW_POINTS = 5;          // 窗内最少样本点数（少于此判定数据不足，非稳态）
 const TEMPORAL_TOLERANCE_MS = 15 * 60 * 1000; // queryTemporal 最近邻容差 ±15min
 
+/** 最近邻命中的历史样本身份（样本 id + 所属导入回执），任务回填据此挂血缘。 */
+export interface TemporalSampleHit {
+  sample_id: number;
+  import_batch_id: number;
+  sampled_at: string;
+  value: number;
+}
+
 // ── 工具函数 ─────────────────────────────────────────────────────────────────
 
 /** 中位数（输入会被排序副本处理） */
@@ -3183,6 +3191,21 @@ export class HistorianImportService {
    * 取 T₀ / T₀-interval / T₀-2×interval 三个时刻的值。查不到的留 null。
    */
   queryTemporal(fieldCodes: string[], t0Iso: string, intervalMins: number): Record<string, { t0: number | null; t_minus_1: number | null; t_minus_2: number | null }> {
+    const detailed = this.queryTemporalSamples(fieldCodes, t0Iso, intervalMins);
+    const out: Record<string, { t0: number | null; t_minus_1: number | null; t_minus_2: number | null }> = {};
+    for (const [fc, hit] of Object.entries(detailed)) {
+      out[fc] = { t0: hit.t0?.value ?? null, t_minus_1: hit.t_minus_1?.value ?? null, t_minus_2: hit.t_minus_2?.value ?? null };
+    }
+    return out;
+  }
+
+  /**
+   * V6.8 RV2 补：与 queryTemporal 同一套最近邻口径，但返回命中样本的身份（样本 id、所属导入回执、
+   * 采样时刻），供服务端回填任务值并挂血缘。queryTemporal 由本函数派生，最近邻规则只有这一份实现。
+   */
+  queryTemporalSamples(fieldCodes: string[], t0Iso: string, intervalMins: number): Record<string, {
+    t0: TemporalSampleHit | null; t_minus_1: TemporalSampleHit | null; t_minus_2: TemporalSampleHit | null;
+  }> {
     if (!Array.isArray(fieldCodes) || fieldCodes.length === 0) throw new Error('fieldCodes 不能为空');
     const t0Ms = new Date(t0Iso).getTime();
     if (isNaN(t0Ms)) throw new Error(`锚点时刻无法解析: ${t0Iso}`);
@@ -3191,7 +3214,7 @@ export class HistorianImportService {
     // SQL 仅做范围过滤（本地 ISO 同格式字符串比较安全）；最近邻在 JS 计算，
     // 避免 strftime('%s') 把无时区的本地 ISO 当 UTC 解释造成时区偏移 bug。
     const stmt = db.prepare(`
-      SELECT sampled_at, value FROM historian_samples
+      SELECT id, batch_id, sampled_at, value FROM historian_samples
       WHERE field_code = ? AND sampled_at BETWEEN ? AND ?
     `);
     const toLocal = (ms: number) => {
@@ -3199,21 +3222,24 @@ export class HistorianImportService {
       const p = (n: number) => String(n).padStart(2, '0');
       return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
     };
-    const lookup = (fieldCode: string, targetMs: number): number | null => {
+    const lookup = (fieldCode: string, targetMs: number): TemporalSampleHit | null => {
       const rows = stmt.all(
         fieldCode,
         toLocal(targetMs - TEMPORAL_TOLERANCE_MS),
         toLocal(targetMs + TEMPORAL_TOLERANCE_MS),
-      ) as { sampled_at: string; value: number }[];
-      let best: number | null = null;
+      ) as { id: number; batch_id: number; sampled_at: string; value: number }[];
+      let best: TemporalSampleHit | null = null;
       let bestDist = Infinity;
       for (const r of rows) {
         const dist = Math.abs(new Date(r.sampled_at).getTime() - targetMs);
-        if (dist < bestDist) { bestDist = dist; best = r.value; }
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = { sample_id: Number(r.id), import_batch_id: Number(r.batch_id), sampled_at: r.sampled_at, value: r.value };
+        }
       }
       return best;
     };
-    const out: Record<string, { t0: number | null; t_minus_1: number | null; t_minus_2: number | null }> = {};
+    const out: Record<string, { t0: TemporalSampleHit | null; t_minus_1: TemporalSampleHit | null; t_minus_2: TemporalSampleHit | null }> = {};
     for (const fc of fieldCodes) {
       out[fc] = {
         t0: lookup(fc, t0Ms),

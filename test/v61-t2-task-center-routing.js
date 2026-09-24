@@ -28,7 +28,7 @@ assert(/creationPath === 'file_source' && !processCode/.test(code), '文件来�
 assert(/process_code: creationPath === 'file_source' \? processCode/.test(code), '文件来源创建请求必须携带工艺');
 // 明确切到批次路径但无可用批次时，用户仍能直接进入文件来源任务表单。
 assert(/暂无可用的已确认生产批次/.test(code), '必须显示无可用批次的明确空态');
-assert(/task\.createFileSourceTask/.test(code) && /从文件建任务/.test(code), '无批次空态必须提供从文件建任务入口');
+assert(/task\.createFileSourceTask/.test(code) && /新建任务（导入或录入数据）/.test(code), '无批次空态必须提供导入或录入数据的空任务入口');
 assert(/'task\.createFileSourceTask': function \(\) \{ closeModal\(\); showCreateTaskModal\('file_source'\); \}/.test(code), '文件来源入口必须打开创建表单');
 
 // B1：前端不能代替后端授权与工艺校验，正式模式需登录、校验工艺范围。

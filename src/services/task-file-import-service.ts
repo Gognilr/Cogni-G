@@ -312,6 +312,7 @@ export function importTaskTemplateFile(
           acquisitionSource: 'INTERNAL',
           verificationStatus: 'UNVERIFIED',
           qualityGrade: 'BLOCKED',
+          sourceLocator: JSON.stringify(locator),
           value: item.value,
           originalValue: item.original_value,
           unit: item.target_unit,

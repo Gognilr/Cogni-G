@@ -138,6 +138,8 @@ contextBridge.exposeInMainWorld('api', {
     clearTaskSection: (taskId: number, section: string) => ipcRenderer.invoke('process:clearTaskSection', taskId, section),
     updateRawMaterialMetricValue: (id: number, data: unknown) => ipcRenderer.invoke('process:updateRawMaterialMetricValue', id, data),
     updateMetricValue: (id: number, data: unknown) => ipcRenderer.invoke('process:updateMetricValue', id, data),
+    backfillFromHistorian: (input: { task_id: number; t0: string; interval_mins: number }) =>
+      ipcRenderer.invoke('process:backfillFromHistorian', input),
     updateStageResultValue: (id: number, data: unknown) => ipcRenderer.invoke('process:updateStageResultValue', id, data),
     updateProductMetricValue: (id: number, data: unknown) => ipcRenderer.invoke('process:updateProductMetricValue', id, data),
     listRawMaterialCatalog: (onlyActive?: boolean) => ipcRenderer.invoke('process:listRawMaterialCatalog', onlyActive),
@@ -349,7 +351,6 @@ contextBridge.exposeInMainWorld('api', {
     listWindows:       (batchId?: number, status?: string, processCode?: string | null) => ipcRenderer.invoke('historian:listWindows', batchId, status, processCode),
     confirmWindows:    (windowIds: number[], mode: string, extra?: unknown, token?: string) => ipcRenderer.invoke('historian:confirmWindows', windowIds, mode, extra, token),
     rejectWindow:      (windowId: number, token?: string)                       => ipcRenderer.invoke('historian:rejectWindow', windowId, token),
-    queryTemporal:     (fieldCodes: string[], t0: string, intervalMins: number) => ipcRenderer.invoke('historian:queryTemporal', fieldCodes, t0, intervalMins),
     querySamples:      (fieldCode: string, fromIso?: string, toIso?: string, limit?: number) => ipcRenderer.invoke('historian:querySamples', fieldCode, fromIso, toIso, limit),
     listSampleFields:  ()                                                       => ipcRenderer.invoke('historian:listSampleFields'),
     replayViolations:  (opts?: unknown)                                          => ipcRenderer.invoke('historian:replayViolations', opts),

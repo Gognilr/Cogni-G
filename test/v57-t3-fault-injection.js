@@ -51,6 +51,7 @@ app.whenReady().then(async () => {
     const { externalModelCallService } = require(path.join(root, 'dist', 'services', 'external-model-call-service'));
     const { mlBridgeService } = require(path.join(root, 'dist', 'services', 'ml-bridge-service'));
     const { capabilityManager } = require(path.join(root, 'dist', 'main', 'ipc-capabilities'));
+    const runtimeMode = require(path.join(root, 'dist', 'services', 'runtime-mode-service'));
 
     const ownerId = Number(db.prepare("INSERT INTO users (username,display_name,password_hash,role) VALUES ('t3-owner','T3 Owner','x','operator')").run().lastInsertRowid);
     const taskId = Number(db.prepare(`INSERT INTO analysis_tasks
@@ -68,7 +69,7 @@ app.whenReady().then(async () => {
     require(path.join(root, 'dist', 'main', 'ipc', 'system')).registerSystemHandlers(context.createIpcContext());
     ipcMain.handle = originalHandle;
 
-    // 该工艺没有 active 且资格证据完整的注册模型：从真实 model IPC 进入后不得尝试 ML。
+    // 生产模式下该工艺没有 active 且资格证据完整的注册模型：从真实 model IPC 进入后不得尝试 ML。
     // 外发确认仍独立 fail-closed；这条回归防止以后把无模型又改回主链阻断。
     if (!promptTemplateRepository.getActiveTemplate('target_achievement')) {
       db.prepare("INSERT INTO prompt_templates (template_code,template_name,task_type,model_type,is_default,active_version_no,enabled) VALUES ('T3_TPL','T3 模板','target_achievement',NULL,1,'1',1)").run();
@@ -79,6 +80,7 @@ app.whenReady().then(async () => {
     graphRepository.addNode({ displayName: 'T3 节点', nodeType: 'unit', nodeCode: 'T3-NODE', parentAreaCode: 'T3', parentStageCode: 'T3', processCode: 'T3_PROCESS' });
     const mlTask = taskRepository.createTask({ task_name: 'T3 ML offline', task_type: 'target_achievement', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'T3 Owner', creator_user_id: ownerId, target_summary: 'offline' });
     db.prepare("UPDATE analysis_tasks SET process_code='T3_PROCESS' WHERE id=?").run(mlTask.id);
+    runtimeMode.switchMode('PRODUCTION', { name: 'V5.7 T3 production model gate' });
     externalModelCallService.setConfig({ endpoint_url: 'http://127.0.0.1:1', timeout_ms: 1000 });
     const originalPredict = mlBridgeService.predict;
     let mlPredictCalls = 0;

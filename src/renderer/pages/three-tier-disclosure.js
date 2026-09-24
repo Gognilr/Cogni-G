@@ -189,11 +189,14 @@
   function renderMlNotUsedDisclosure(auditLogs) {
     var latest = Model.latestDecisionEvidenceFromAuditLogs(auditLogs);
     var evidence = latest && latest.decision_evidence;
-    if (!evidence || String(evidence.ml_status).toLowerCase() !== 'not_used') return '';
+    if (!evidence) return '';
 
     var allCodes = Array.isArray(evidence.reason_codes)
       ? evidence.reason_codes.filter(function (code) { return typeof code === 'string' && code.trim(); })
       : [];
+    var developmentDemoReference = String(evidence.ml_status).toLowerCase() === 'passed'
+      && allCodes.indexOf('ML_DEVELOPMENT_UNQUALIFIED_MODEL') >= 0;
+    if (String(evidence.ml_status).toLowerCase() !== 'not_used' && !developmentDemoReference) return '';
     var mlCodes = allCodes.filter(function (code) { return code.indexOf('ML_') === 0; });
     var humanReasons = mlCodes.map(function (code) {
       var labelled = window.HumanLabels && typeof window.HumanLabels.reason === 'function'
@@ -205,8 +208,11 @@
     var reasonSummary = humanReasons.length
       ? humanReasons.join('；')
       : _t(allCodes.length ? '具体原因请查看技术全文' : '具体原因未留存，请查看技术全文');
-    var conclusion = _t('本次未使用历史模型参考（原因：{reason}）', { reason: reasonSummary });
-    var modelLabel = _t('本次未使用历史模型参考');
+    var demoDisclaimer = _t('研发/演示模型参考，未经本厂回测');
+    var conclusion = developmentDemoReference
+      ? demoDisclaimer
+      : _t('本次未使用历史模型参考（原因：{reason}）', { reason: reasonSummary });
+    var modelLabel = developmentDemoReference ? demoDisclaimer : _t('本次未使用历史模型参考');
     var ruleLabels = {
       passed: _t('通过'),
       violated: _t('未通过'),
@@ -232,13 +238,17 @@
     var model = Model.buildDisclosureModel({
       conclusion: conclusion,
       modelQualification: { value: modelLabel, tone: 'warning', detail: reasonSummary },
-      ood: { notApplicable: true, detail: _t('本次没有运行历史模型预测') },
+      ood: { notApplicable: true, detail: developmentDemoReference
+        ? demoDisclaimer
+        : _t('本次没有运行历史模型预测') },
       rules: {
         value: ruleLabels[ruleStatus] || _t('未知'),
         tone: ruleTones[ruleStatus] || 'unknown',
         detail: ruleStatus ? '' : _t('规则状态未留存'),
       },
-      interval: { notApplicable: true, detail: _t('本次没有历史模型预测区间') },
+      interval: { notApplicable: true, detail: developmentDemoReference
+        ? demoDisclaimer
+        : _t('本次没有历史模型预测区间') },
       risk: { value: _t('未知'), tone: 'unknown', detail: _t('未据此披露风险结论') },
       technicalEvidence: {
         snapshotId: latest.created_at || latest.action_code,

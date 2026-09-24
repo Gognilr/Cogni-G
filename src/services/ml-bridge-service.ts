@@ -300,8 +300,8 @@ export class MLBridgeService {
    * 侧车自己在这个状态下明说 `retryable: true`，所以正确处置是**等它热起来**，
    * 而不是把预热当不可用。等不到才报错，且报的是预热超时这件事本身。
    */
-  private async awaitProcessEngineReady(processCode: string | null | undefined, timeoutMs = 120000): Promise<void> {
-    if (!processCode) return;
+  private async awaitProcessEngineReady(processCode: string | null | undefined, timeoutMs = 120000): Promise<MLHealthStatus | null> {
+    if (!processCode) return null;
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       let last: MLHealthStatus;
@@ -318,7 +318,7 @@ export class MLBridgeService {
       // 都会被误杀（TC61-WINFEAT-013 当场红过一次）。
       const state = last.service_state;
       const warming = state === 'warming' || state === 'alive' || last.readiness_code === 'ML_WARMING';
-      if (!warming) return;
+      if (!warming) return last;
       if (last.retryable === false) {
         throw new Error(`工艺 ${processCode} 的 ML 引擎不可用：${last.readiness_message || last.readiness_code || state}`);
       }
@@ -419,9 +419,9 @@ export class MLBridgeService {
   }
 
   /**
-   * P2-2：临时预测（不落库）。用于"反事实复算"——把建议动作施加到特征行后重新预测，
-   * 与基线预测对照。**绝不调用 saveMLPrediction**，避免覆盖任务已保存的基线预测（predict() 会落库）。
-   * 健康检查失败时抛错，由调用方降级为 unverifiable（不阻断主管线）。
+   * 临时预测（不落库），供反事实复算和未上岗的研发/演示模型参考使用。
+   * **绝不调用 saveMLPrediction**，避免把非生产参考覆盖进任务的生产预测缓存。
+   * 健康检查失败时抛错，由调用方记录未使用并继续可选 ML 之外的分析链。
    */
   async predictEphemeral(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
     this.assertProcessCodeForPredict(context.task_id, 'predictEphemeral');
@@ -429,6 +429,7 @@ export class MLBridgeService {
     if (processCode) this.assertProductionModelEligible(processCode, 'predictEphemeral');
     const healthy = await this.isHealthy();
     if (!healthy) throw new Error('ML 服务不可用（健康检查失败）');
+    await this.awaitProcessEngineReady(processCode);
     const output = await this.callMLService<MLPredictionOutput>('/predict', {
       task_id: context.task_id,
       task_context: context.context_json,
@@ -463,6 +464,22 @@ export class MLBridgeService {
       `[P1-01] ${method} 拒绝调用：任务 #${taskId} 未落定所属工艺（analysis_tasks.process_code 为空），`
       + '继续调用会静默回退到默认工艺模型（needle_coke）并给出错误工艺的预测。请先为该任务落定工艺。',
     );
+  }
+
+  /**
+   * V6.8 R8: development/demo may use a locally loaded model without production qualification.
+   * This probes the requested process bundle itself; registration/qualification is deliberately
+   * not part of this availability check.
+   */
+  async isModelLoadedForProcess(processCode: string): Promise<boolean> {
+    const code = typeof processCode === 'string' ? processCode.trim() : '';
+    if (!code) return false;
+    // This is an optional DEVELOPMENT availability check before the separate cloud LLM call.
+    // Waiting for engine warmup here can stall that path for up to two minutes when the local
+    // sidecar is offline. Only report a model that is already loaded; actual predictions keep
+    // using awaitProcessEngineReady() and its full warmup window.
+    const health = await this.callMLService<MLHealthStatus>('/health', { process_code: code }, 3000);
+    return health?.status === 'ok' && health.model_loaded === true;
   }
 
   /** V6.8 D2: production predictions require a qualified, non-synthetic registered model. */

@@ -195,6 +195,31 @@
     '</div>';
   }
 
+  function _renderCurrentValueReview(model, currentValues) {
+    if (!model || model.empty || !model.target) return '';
+    var target = model.target;
+    var locator = null;
+    try { locator = JSON.parse(String(target.sourceLocator || '')); } catch (e) { /* non-JSON legacy locator */ }
+    var column = locator && (locator.value_column || locator.target_column || locator.column);
+    var hasCurrent = column != null && Object.prototype.hasOwnProperty.call(currentValues || {}, String(column));
+    var currentValue = hasCurrent ? currentValues[String(column)] : undefined;
+    var lineageValue = target.value != null ? target.value : target.originalValue;
+    var mismatch = hasCurrent && String(currentValue == null ? '' : currentValue).trim()
+      !== String(lineageValue == null ? '' : lineageValue).trim();
+    var manualEdit = target.acquisitionSource === 'MANUAL' && model.ancestors && model.ancestors.length > 0;
+    if (!manualEdit && !mismatch) return '';
+    var title = manualEdit ? _t('已手工修改') : _t('当前值与血缘不一致');
+    var details = [];
+    if (hasCurrent) details.push(_t('当前字段') + ' ' + String(column));
+    if (mismatch) details.push(_t('当前值') + ' ' + String(currentValue == null ? _t('空') : currentValue)
+      + '；' + _t('血缘记录值') + ' ' + String(lineageValue == null ? _t('空') : lineageValue));
+    if (manualEdit) details.push(_t('原文件或批次来源仍保留在下方变换链中'));
+    return '<div class="gw-card" style="padding:9px 11px;margin-bottom:8px;border-left:3px solid var(--color-status-warning,#f59e0b)" role="status">' +
+      '<strong>' + _esc(title) + '</strong>' +
+      (details.length ? '<div style="margin-top:4px;color:var(--text-secondary);font-size:calc(11px * var(--font-scale))">' + _esc(details.join(' · ')) + '</div>' : '') +
+      '</div>';
+  }
+
   function _renderOriginSection(model) {
     var target = model.target;
     var rows = '';
@@ -203,7 +228,14 @@
     rows += _kvRow(_t('来源记录号'), target.sourceRecordId ? _esc(target.sourceRecordId) : null);
     rows += _kvRow(_t('文件校验(SHA256)'), target.sourceFileSha256 ? '<span class="mono-num" style="font-size:calc(11px * var(--font-scale))">' + _esc(target.sourceFileSha256) + '</span>' : null);
     rows += _kvRow(_t('文件导入回执'), target.importBatchId != null ? _esc(String(target.importBatchId)) : null);
-    rows += _kvRow(_t('申报人/时间'), (target.sourceDeclaredBy || target.sourceDeclaredAt) ? _esc([target.sourceDeclaredBy, target.sourceDeclaredAt].filter(Boolean).join(' · ')) : null);
+    var manualUnverified = target.acquisitionSource === 'MANUAL' && target.verificationStatus === 'UNVERIFIED';
+    if (manualUnverified) {
+      var enteredBy = target.sourceDeclaredBy || target.verifiedBy;
+      var enteredAt = target.sourceDeclaredAt || target.verifiedAt;
+      rows += _kvRow(_t('录入人/时间'), (enteredBy || enteredAt) ? _esc([enteredBy, enteredAt].filter(Boolean).join(' · ')) : null);
+    } else {
+      rows += _kvRow(_t('申报人/时间'), (target.sourceDeclaredBy || target.sourceDeclaredAt) ? _esc([target.sourceDeclaredBy, target.sourceDeclaredAt].filter(Boolean).join(' · ')) : null);
+    }
     if (target.sourceLocator) {
       var locator = null;
       try { locator = JSON.parse(String(target.sourceLocator)); } catch (e) { /* 历史来源可能是纯文本定位符 */ }
@@ -230,7 +262,7 @@
         rows += _kvRow(_t('文件位置'), _esc(String(target.sourceLocator)));
       }
     }
-    rows += _kvRow(_t('核验人/时间'), (target.verifiedBy || target.verifiedAt) ? _esc([target.verifiedBy, target.verifiedAt].filter(Boolean).join(' · ')) : null);
+    if (!manualUnverified) rows += _kvRow(_t('核验人/时间'), (target.verifiedBy || target.verifiedAt) ? _esc([target.verifiedBy, target.verifiedAt].filter(Boolean).join(' · ')) : null);
     rows += _kvRow(_t('核验说明'), target.verificationNote ? _esc(target.verificationNote) : null);
 
     var rootsHtml = '';
@@ -348,6 +380,7 @@
       if (model.empty) { setBody(_renderEmptyState(fieldCode, fieldName)); return; }
 
       setBody(
+        _renderCurrentValueReview(model, opts.currentValues || {}) +
         _renderTargetCard(model.target) +
         _renderOriginSection(model) +
         _renderTransformSection(model) +
@@ -367,7 +400,7 @@
     if (!opts.entityType || opts.entityId == null || opts.entityId === '') return '';
     var label = opts.label || _t('来源');
     return '<span class="gw-badge" tabindex="0" role="button" ' +
-      gwAction('evidence.open', opts.entityType, String(opts.entityId), opts.fieldCode || '', opts.fieldName || '') +
+      gwAction('evidence.open', opts.entityType, String(opts.entityId), opts.fieldCode || '', opts.fieldName || '', opts.currentValues || {}) +
       ' style="cursor:pointer;display:inline-flex;align-items:center;gap:3px" title="' + _esc(_t('查看数据来源与血缘')) + '">' +
       _icon('link', { size: 10 }) + _esc(label) +
       '</span>';
@@ -428,8 +461,8 @@
 
   if (typeof window.gwRegisterActions === 'function') {
     window.gwRegisterActions({
-      'evidence.open': function (entityType, entityId, fieldCode, fieldName) {
-        open({ entityType: entityType, entityId: entityId, fieldCode: fieldCode || null, fieldName: fieldName || null });
+      'evidence.open': function (entityType, entityId, fieldCode, fieldName, currentValues) {
+        open({ entityType: entityType, entityId: entityId, fieldCode: fieldCode || null, fieldName: fieldName || null, currentValues: currentValues || {} });
       },
     });
   }

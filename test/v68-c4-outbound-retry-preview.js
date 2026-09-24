@@ -1,6 +1,6 @@
 'use strict';
 
-/** V6.8 C4: retries re-preview every exact request and expose a compact identical-receipt cue. */
+/** V6.8 C4 / RV3: a retry is a new approval session; only same-run eligible follow-ups auto-bind. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -14,19 +14,23 @@ function check(name, run) {
   catch (error) { failed.push(`${name}：${error && error.message}`); }
 }
 
-check('重试仍回到外发方式与模型选择流程', () => {
+check('重试仍回到模型与外发方式选择流程', () => {
   const at = ui.indexOf('window.retryCallModelDirect = async function(taskId)');
   assert(at >= 0, 'retryCallModelDirect 不存在');
   const body = ui.slice(at, ui.indexOf('\n};', at));
-  assert.match(body, /confirmOutboundAndSend\(taskId\)/);
+  assert.match(body, /chooseOutboundMethod\(taskId\)/);
+  assert(service.includes('approvedScopes: []'), '每次新分析都必须从空的本轮批准范围开始');
 });
 
-check('每次真实云端 HTTP 请求都按精确正文、路由、请求头和当前策略取得新审批', () => {
+check('每个请求都重算精确指纹；本轮已批准的别名范围内后续请求自动沿用并审计', () => {
   assert(service.includes('const contentHash = outboundBodySha256(body)'));
   assert(service.includes('const requestHash = outboundRequestSha256(args[0], args[1], body)'));
   assert(service.includes('const policyVersion = outboundPolicyVersion(previewSession)'));
   assert(service.includes('wasOutboundPreviewConfirmed(taskId, contentHash, requestHash, policyVersion)'));
   assert(service.includes('requestOutboundPreviewApproval({'));
+  assert(service.includes('planOutboundPreviewBinding(previewSession.approvedScopes, candidate)'));
+  assert(service.includes("bindingPlan.mode === 'auto_bind' && coverageIssues.length === 0"));
+  assert(service.includes('AuditActionCode.OUTBOUND_PREVIEW_AUTO_BOUND'));
   assert.match(service, /detail\.content_sha256 === contentHash[\s\S]*detail\.request_sha256 === requestHash[\s\S]*detail\.policy_version === policyVersion/);
   assert(service.includes('matchesOutboundRequestApproval(requestHash, preview)'));
 });
@@ -38,9 +42,10 @@ check('策略或内容改变后不会命中旧确认，策略在预览期间变�
   assert(service.includes('outboundRequestSha256(args[0], args[1], body) !== requestHash'));
 });
 
-check('完全相同的历史请求明确提示一致，明细可展开；首次或变化请求的明细仍默认展开', () => {
+check('新分析中完全相同的历史首个请求仍需确认并提示一致；新目的地/新增别名展开清单', () => {
   assert(ui.includes("t('与上次确认的预览一致')"));
-  assert(ui.includes("var previewDetailsOpen = request.previously_confirmed ? '' : ' open'"));
+  assert(ui.includes("var previewDetailsOpen = request.previously_confirmed && !requiresNewScopeReview && coverageIssues.length === 0 ? '' : ' open'"));
+  assert(ui.includes("request.binding_reason === 'new_destination' || request.binding_reason === 'new_aliases'"));
   assert.strictEqual((ui.match(/'<details' \+ previewDetailsOpen/g) || []).length, 5,
     '请求体、请求头、身份映射、字段映射和本地上下文都应遵守预览展开状态');
 });
