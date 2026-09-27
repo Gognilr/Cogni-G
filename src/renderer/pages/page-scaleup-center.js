@@ -1124,7 +1124,10 @@ window.scaleupSaveActuals = async function(runId) {
 // ── T4：放大可行性报告导出（复用通用 PDF/Word 导出通道）────────────────────
 window.scaleupShowExportReportModal = function(runId) {
   var body = '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-bottom:12px">' +
-      t('报告包含基本信息、预测结果、设备风险、经济性估算、π 相似性、实测对比与结论七个章节，选择导出格式') +
+      // 经济下线时报告后端已不出「经济估算」章（scaleup-service isEconomicsEnabled），说明文案同口径
+      ((typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))
+        ? t('报告包含基本信息、预测结果、设备风险、经济性估算、π 相似性、实测对比与结论七个章节，选择导出格式')
+        : t('报告包含基本信息、预测结果、设备风险、π 相似性、实测对比与结论六个章节，选择导出格式')) +
     '</div>' +
     '<div style="display:flex;gap:10px">' +
       '<button class="btn btn-outline" id="suExportPdfBtn" ' + gwAction('scaleup.exportFeasibilityReport', runId, 'pdf') + '>' + icon('file', { size: 14 }) + ' ' + t('导出 PDF') + '</button>' +

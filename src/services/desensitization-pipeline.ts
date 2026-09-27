@@ -2137,7 +2137,11 @@ export class DesensitizationPipeline {
   /**
    * J60：清掉各层处理器漏下的**原始值列**。
    *
-   * 只管三列：`current_value` / `value_t_minus_1` / `value_t_minus_2`。
+   * 只管三列：`current_value` / T-1 / T-2。
+   *
+   * ⚠ Z1 装机实测：上下文包里 T-1/T-2 的键名是 `t_minus_1` / `t_minus_2`
+   * （task-context-builder 从 `value_t_minus_1` 改名），此前这里只认库表列名，
+   * 于是历史库回填补满 T-1 后，真值原样出境（外发覆盖闸在 C2 预览里拦下）。两种写法都认。
    * 它们与 `actual_value` 同源（都是 task_process_metric_values 的列），
    * 但各策略分支只改了后者——漏下的那三列就这么把真值带出了境。
    *
@@ -2145,7 +2149,7 @@ export class DesensitizationPipeline {
    * 取不到映射一律剔除，不留原值。
    */
   private processResidualRawValues(pkg: TaskContextPackage, taskId: number): void {
-    const RESIDUAL_KEYS = ['current_value', 'value_t_minus_1', 'value_t_minus_2'];
+    const RESIDUAL_KEYS = ['current_value', 't_minus_1', 't_minus_2', 'value_t_minus_1', 'value_t_minus_2'];
     // V6.8 Z1：产品层（layer5）的主值列恰好也叫 current_value，且在 processLayer5 里已经脱敏。
     // 旧实现把它当原值再过一遍 desensitizeBoundValue：统计扰动值被整条剔除（AI 收不到该项），
     // 无量纲比值被再除一次基准（数值悄悄变错）。本字段本次已写下的脱敏输出不是原值，跳过；

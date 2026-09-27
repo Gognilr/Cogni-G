@@ -54,7 +54,9 @@ app.whenReady().then(() => {
     // ── A. 能力：两处修复各自真调 ─────────────────────────────────────────────
     const pkg = {
       layer3_process_dynamic: [{ stages: [{ units: [{ metrics: [
-        { field_code: MAPPED, actual_value: 999, current_value: 500, value_t_minus_1: 250, value_t_minus_2: 125 },
+        // ⚠ 键名用 task-context-builder **真实产出**的 t_minus_1/t_minus_2，不是库表列名 value_t_minus_1——
+        // 夹具曾写库表列名，真实包里从不出现这个键，于是本门恒绿、修复在生产上是死的（Z1 装机被覆盖闸拦下）。
+        { field_code: MAPPED, actual_value: 999, current_value: 500, t_minus_1: 250, t_minus_2: 125 },
         { field_code: UNMAPPED, current_value: 777 },
       ] }] }] }],
       layer6_constraint_boundary: [
@@ -69,8 +71,8 @@ app.whenReady().then(() => {
 
     t('layer3 残留原始值列按同一仿射变换（2x+1），不是随便扰动', () => {
       assert.strictEqual(metrics[0].current_value, 1001, 'current_value 必须映射为 2*500+1');
-      assert.strictEqual(metrics[0].value_t_minus_1, 501, 'value_t_minus_1 必须一并映射');
-      assert.strictEqual(metrics[0].value_t_minus_2, 251, 'value_t_minus_2 必须一并映射');
+      assert.strictEqual(metrics[0].t_minus_1, 501, 't_minus_1（T-1）必须一并映射');
+      assert.strictEqual(metrics[0].t_minus_2, 251, 't_minus_2（T-2）必须一并映射');
     });
 
     t('layer3 已处理的键不得被二次变换（双重脱敏会让坐标系错位）', () => {
@@ -107,8 +109,16 @@ app.whenReady().then(() => {
       const residual = m[1].split(',').map(x => x.trim().replace(/^'|'$/g, '')).filter(Boolean);
       assert(residual.length > 0, 'RESIDUAL_KEYS 为空：清扫等于没做');
 
+      // 库表列进包时可能被改名（value_t_minus_1 → t_minus_1）；清扫认的是**包里的键**，
+      // 所以按组装器源码现取「列 → 包键」再判，不手写对照表
+      const builder = fs.readFileSync(path.join(R, 'src/services/task-context-builder.ts'), 'utf8');
+      const packageKeyOf = (col) => {
+        const hit = builder.match(new RegExp('(\\w+):\\s*\\(m as any\\)\\.' + col + '\\b'));
+        return hit ? hit[1] : col;
+      };
       const covered = new Set([...HANDLED_BY_LAYERS, ...residual]);
-      const orphan = rawValueCols.filter(c => !covered.has(c));
+      const orphan = rawValueCols.filter(c => !covered.has(packageKeyOf(c)));
+      assert.strictEqual(packageKeyOf('value_t_minus_1'), 't_minus_1', '组装器的 T-1 键名解析失败，门自身失明');
       assert.deepStrictEqual(orphan, [],
         '这些原始值列没有任何人负责脱敏，会原样出境：' + JSON.stringify(orphan)
         + '。要么接进 RESIDUAL_KEYS，要么在层处理器里处理；'

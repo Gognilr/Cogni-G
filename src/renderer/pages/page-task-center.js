@@ -149,7 +149,8 @@ async function renderTaskCenter() {
           else if (st === 'review_completed') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.archiveTask', tid) + '>' + icon('archive',{size:12}) + window.t('归档') + '</button>';
           var menuItems = '<div class="task-dropdown-item" ' + gwAction('task.menuViewDetail', tid) + '>' + window.t('详情') + '</div>' +
             '<div class="task-dropdown-item" ' + gwAction('task.menuCloneTask', tid) + '>' + window.t('克隆') + '</div>' +
-            '<div class="task-dropdown-item" ' + gwAction('task.menuOpenEconCalc', tid) + '>' + window.t('经济核算') + '</div>' +
+            ((typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))
+              ? '<div class="task-dropdown-item" ' + gwAction('task.menuOpenEconCalc', tid) + '>' + window.t('经济核算') + '</div>' : '') +
             (st !== 'draft' ? '<div class="task-dropdown-item" ' + gwAction('task.menuOpenContextView', tid) + '>' + window.t('上下文预览') + '</div>' : '') +
             (st === 'feedback_completed' ? '<div class="task-dropdown-item" id="tsr-' + tid + '" style="display:flex;align-items:center;gap:6px" ' + gwAction('task.menuStartReview', tid) + ' title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + icon('search',{size:12}) + window.t('发起复盘（可选）') + '</div>' : '') +
             (['review_completed','archived'].indexOf(st) >= 0 ? '<div class="task-dropdown-item" style="display:flex;align-items:center;gap:6px" ' + gwAction('task.menuOpenTaskReport', tid) + '>' + icon('chart',{size:12}) + window.t('查看报告') + '</div>' : '') +

@@ -26,6 +26,9 @@ function assertIpcOk(result, label) {
   return result.data;
 }
 
+// 经济下线（默认关）时账套价格域在表单与服务层两侧都不可用；打开态才走半张表单回归
+const ECON_ON = require(path.join(ROOT, 'dist', 'shared', 'economics-flag')).isEconomicsEnabled();
+
 async function main() {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-v64-r4-'));
   let app;
@@ -52,7 +55,7 @@ async function main() {
       return hidden('authOverlay') && hidden('startupOverlay');
     }, undefined, { timeout: 40000 });
 
-    const payloads = await win.evaluate(() => {
+    const payloads = await win.evaluate((econOn) => {
       if (typeof window._ccsAddItemForm !== 'function' || typeof window._ccsCollectAfter !== 'function') {
         throw new Error('配置变更集渲染表单函数未加载');
       }
@@ -105,15 +108,18 @@ async function main() {
         if (document.getElementById('ccsFieldCategory')) setSelect('ccsFieldCategory', 'product');
         if (document.getElementById('ccsNotes')) setValue('ccsNotes', 'R4 keep field note');
       });
-      const economics = form('ECONOMIC_PRICE_BOOK', () => {
+      window._ccsDomain = 'RULE';
+      document.body.innerHTML = window._ccsAddItemForm();
+      const econOptionPresent = !!document.querySelector('#ccsDomain option[value="ECONOMIC_PRICE_BOOK"]');
+      const economics = !econOn ? null : form('ECONOMIC_PRICE_BOOK', () => {
         setValue('ccsKey', 'r4_gate_econ');
         setValue('ccsVal', 12.5);
         setValue('ccsCur', 'CNY');
         if (document.getElementById('ccsCoeffType')) setSelect('ccsCoeffType', 'percentage_change');
         if (document.getElementById('ccsNote')) setValue('ccsNote', 'R4 keep economics note');
       });
-      return { rule, field, economics };
-    });
+      return { rule, field, economics, econOptionPresent };
+    }, ECON_ON);
 
     // 服务层回归故意保留原生产表单的“半张”形状；修复后的完整表单另由 payload shape 断言覆盖。
     // 这样即使 UI 后续再次少传一列，服务层合并语义仍会把已有真相保护住。
@@ -126,13 +132,13 @@ async function main() {
         field_code: payloads.field.after.field_code, classification: payloads.field.after.classification,
         external_send_allowed: payloads.field.after.external_send_allowed, restore_whitelist: payloads.field.after.restore_whitelist,
       } },
-      economics: { key: payloads.economics.key, after: {
+      economics: !ECON_ON ? null : { key: payloads.economics.key, after: {
         field_code: payloads.economics.after.field_code, value: payloads.economics.after.value,
         currency: payloads.economics.after.currency,
       } },
     };
 
-    result = await app.evaluate(({ app: electronApp }, { formPayloads, servicePayloads, mutationMode }) => {
+    result = await app.evaluate(({ app: electronApp }, { formPayloads, servicePayloads, mutationMode, econOn }) => {
       const req = process.mainModule.require.bind(process.mainModule);
       const nodePath = req('path');
       const base = electronApp.getAppPath();
@@ -208,7 +214,7 @@ async function main() {
 
       formPayloads.rule.target_key = String(seed.ruleId);
       formPayloads.field.target_key = seed.fieldCode;
-      formPayloads.economics.target_key = seed.econCode;
+      if (econOn) formPayloads.economics.target_key = seed.econCode;
       const applied = {
         rule: runGoverned('R4 RULE partial form', {
           configuration_domain: 'RULE', target_key: formPayloads.rule.target_key, after: servicePayloads.rule.after,
@@ -216,10 +222,19 @@ async function main() {
         field: runGoverned('R4 FIELD partial form', {
           configuration_domain: 'FIELD_CLASSIFICATION', target_key: formPayloads.field.target_key, after: servicePayloads.field.after,
         }),
-        economics: runGoverned('R4 ECON partial form', {
-          configuration_domain: 'ECONOMIC_PRICE_BOOK', target_key: formPayloads.economics.target_key, after: servicePayloads.economics.after,
-        }),
       };
+      let econRejected = null;
+      if (econOn) {
+        applied.economics = runGoverned('R4 ECON partial form', {
+          configuration_domain: 'ECONOMIC_PRICE_BOOK', target_key: formPayloads.economics.target_key, after: servicePayloads.economics.after,
+        });
+      } else {
+        const draft = service.createDraft('R4 ECON offline', requester);
+        try {
+          service.addItem(draft.id, { configuration_domain: 'ECONOMIC_PRICE_BOOK', target_key: seed.econCode, after: { field_code: seed.econCode, value: 99 } }, requester);
+          econRejected = '';
+        } catch (e) { econRejected = String(e && e.message || e); }
+      }
       const truth = {
         rule: db.prepare('SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?').get(seed.ruleId),
         field: db.prepare('SELECT field_code,field_category,classification,restore_whitelist,external_send_allowed,notes FROM field_classification WHERE field_code=?').get(seed.fieldCode),
@@ -232,8 +247,9 @@ async function main() {
         after: { param_code: newKey, param_name: 'R4 new row', min_value: 1, max_value: 2, unit: 'C' },
       });
       const newTruth = db.prepare('SELECT param_code,enabled FROM industrial_limits WHERE param_code=?').get(newKey);
-      return { seed, ruleExpr, payloads: formPayloads, applied, truth, newApplied, newTruth, mutationMode };
-    }, { formPayloads: payloads, servicePayloads: partialPayloads, mutationMode: process.env.R4_DEFAULT_REVERT === '1' });
+      return { seed, ruleExpr, payloads: formPayloads, applied, truth, newApplied, newTruth, mutationMode, econRejected };
+    }, { formPayloads: payloads, servicePayloads: partialPayloads, mutationMode: process.env.R4_DEFAULT_REVERT === '1', econOn: ECON_ON });
+    result.econOptionPresent = payloads.econOptionPresent;
 
     check('TC64-CCS-PARTIAL · RULE 半张表单不得清空表达式与工艺码（修复前此处应转红）', () => {
       assert.strictEqual(result.applied.rule.appliedStatus, 'APPLIED');
@@ -253,17 +269,25 @@ async function main() {
       assert.strictEqual(result.truth.field.notes, 'R4 keep field note');
       assert.strictEqual(result.truth.field.classification, 'B');
     });
-    check('TC64-CCS-PARTIAL · ECONOMIC_PRICE_BOOK 不得重置系数类型与备注', () => {
-      assert.strictEqual(result.truth.economics.coeff_type, 'percentage_change');
-      assert.strictEqual(result.truth.economics.note, 'R4 keep economics note');
-      assert.strictEqual(Number(result.truth.economics.value), 12.5);
-    });
+    if (ECON_ON) {
+      check('TC64-CCS-PARTIAL · ECONOMIC_PRICE_BOOK 不得重置系数类型与备注', () => {
+        assert.strictEqual(result.truth.economics.coeff_type, 'percentage_change');
+        assert.strictEqual(result.truth.economics.note, 'R4 keep economics note');
+        assert.strictEqual(Number(result.truth.economics.value), 12.5);
+      });
+    } else {
+      check('TC64-CCS-PARTIAL · 经济下线态账套价格域：表单不可选、服务层拒收、系数不变', () => {
+        assert.strictEqual(result.econOptionPresent, false, '经济下线态配置变更集下拉仍出现「账套价格」');
+        assert(/经济模块已下线/.test(result.econRejected || ''), `服务层未拒收账套价格域：${result.econRejected}`);
+        assert.strictEqual(Number(result.truth.economics.value), 10, '下线态经济系数被改写');
+      });
+    }
     check('TC64-CCS-PARTIAL · 新建行仍使用默认值', () => {
       assert.strictEqual(result.newApplied.appliedStatus, 'APPLIED');
       assert.strictEqual(result.newTruth.enabled, 1);
     });
     check('TC64-CCS-PARTIAL · 变更集快照确实走过完整生命周期', () => {
-      for (const key of ['rule', 'field', 'economics']) {
+      for (const key of (ECON_ON ? ['rule', 'field', 'economics'] : ['rule', 'field'])) {
         assert.strictEqual(result.applied[key].appliedStatus, 'APPLIED', `${key} 未 APPLIED`);
         assert(result.applied[key].after, `${key} 缺 after_json`);
       }

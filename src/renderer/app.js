@@ -3390,6 +3390,9 @@ function updateMqIndicator(status) {
  * 匹配不到任何已知码时，退回通用四条——**不假装认识它**，并明确提示去审计中心看原始记录。
  */
 var _BLOCK_REASON_GUIDE = [
+  // ── 外发预览（Z1）─────────────────────────────────────────────────────
+  { code: 'OUTBOUND_POLICY_COVERAGE_BLOCKED', text: '外发策略没有覆盖上面点名的字段，请求已被拦下、未发出（不是服务故障）：到「保密与审计」确认该字段的分级与脱敏策略，或把问题反馈给维护方；处理后重新加入队列。' },
+  { code: 'OUTBOUND_PREVIEW_NOT_CONFIRMED', text: '本次完整外发预览被取消或未确认，请求没有发出（不是服务故障）：需要分析时点「重新加入队列」，在预览里核对后确认发送。' },
   { code: 'C5_CONTEXT_TOKEN_BUDGET_EXCEEDED', text: '外发上下文超出 Token 预算：请缩小任务涉及的测点范围，或在系统设置里调高该模型的上下文预算。' },
   { code: 'C5_CONTEXT_BYTE_BUDGET_EXCEEDED', text: '外发上下文超出字节上限：同上，先缩小范围再重试。' },
   { code: 'C5_FINAL_BODY_BYTES_EXCEEDED', text: '最终请求体超出字节上限：提示词模板可能过长，请精简模板或减少附带证据。' },

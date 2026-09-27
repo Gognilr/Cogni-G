@@ -253,6 +253,137 @@ app.whenReady().then(() => {
         '登录恢复仍可能落进没有任务的全屏编辑页');
     });
 
+    test('㉗ 采纳/部分采纳时填写的决策备注随决策一起发到主进程（渲染层行为）', () => {
+      const vm = require('vm');
+      const src = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-decision-center.js'), 'utf8');
+      const cut = (start, end) => src.slice(src.indexOf(start), src.indexOf(end, src.indexOf(start)));
+      const code = cut('async function _doDecideRec(', '// ── 建议采纳/驳回决策 ──') +
+        cut('window.confirmPartialInline = async function', '// B10:') +
+        cut('window.confirmDecideRec = async function', '// P6-11');
+      const calls = [];
+      const els = {
+        'decideExecVal': { value: '' }, 'decideNote': { value: '  维持现状，重点监视  ' },
+        'partial-val-7': { value: '506' }, 'partial-note-7': { value: '与 ROT 合并执行' },
+      };
+      const ctx = {
+        window: { api: { recommendation: { decide: async p => { calls.push(p); return {}; } } }, _pendingDecideRecId: 3, _pendingDecideDecision: 'accepted' },
+        document: { getElementById: id => els[id] || null },
+        t: s => s, showToast: () => {}, gwApiErr: e => String(e), closeModal: () => {}, cancelPartialInline: () => {},
+        viewDecisionDetail: () => {}, currentOperatorName: 'z1',
+      };
+      vm.createContext(ctx);
+      vm.runInContext(code + '\n;window.__do = _doDecideRec;', ctx);
+      ctx.window.confirmDecideRec();
+      ctx.window.confirmPartialInline(7);
+      assert.strictEqual(calls.length, 2);
+      assert.strictEqual(calls[0].expert_feedback_note, '维持现状，重点监视', '采纳弹窗的备注没有发出去');
+      assert.strictEqual(calls[1].expert_feedback_note, '与 ROT 合并执行', '部分采纳的备注没有发出去');
+      assert.strictEqual(calls[1].final_execution_value, 506);
+      els.decideNote.value = '   ';
+      ctx.window.confirmDecideRec();
+      assert.strictEqual(calls[2].expert_feedback_note, null, '空白备注应落 null');
+    });
+
+    test('经济下线态培训评分：不含经济/能耗维，权重在安全与质量上归一（渲染层同口径不显示）', () => {
+      const econOn = require(path.join(root, 'dist', 'shared', 'economics-flag')).isEconomicsEnabled();
+      if (econOn) return; // 打开态由 verify:econ 覆盖
+      const { trainingService } = require(path.join(root, 'dist', 'services', 'training-service'));
+      const action = { at: 'x', overrides: {}, result: { deltaProfit: null, deltaEnergyCost: null, deltaYield: { a: 0 }, oodFlag: false, confidence: 0.9, warnings: [], ruleConsequences: [] } };
+      const score = trainingService.scoreActions([action]);
+      assert.strictEqual(score.economy, null, '下线态经济维仍在计分');
+      assert.strictEqual(score.energy, null, '下线态能耗成本维仍在计分');
+      assert.strictEqual(score.weights.economy, 0);
+      assert.strictEqual(score.weights.energy, 0);
+      assert.ok(Math.abs(score.weights.safety + score.weights.quality - 1) < 1e-3, '安全+质量权重未归一');
+      assert.strictEqual(score.total, 100, '满分工况下总分应只由安全与质量构成');
+      const ui = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-training-center.js'), 'utf8');
+      assert(/score && score\.economy != null \?/.test(ui), '评分卡仍无条件显示「经济」');
+    });
+
+    test('㉛ 外发预览被拦/未确认：错误带原因码，失败弹窗按码给指引而不是「查 API Key」', () => {
+      const vm = require('vm');
+      const svc = fs.readFileSync(path.join(root, 'src', 'services', 'external-model-call-service.ts'), 'utf8');
+      assert(/coverageIssues\.length > 0\) \{\s*throw new OutboundPreviewRejectedError\('OUTBOUND_POLICY_COVERAGE_BLOCKED/.test(svc), '覆盖闸拦下时的拒绝没带原因码');
+      assert(/throw new OutboundPreviewRejectedError\('OUTBOUND_PREVIEW_NOT_CONFIRMED/.test(svc), '未确认的拒绝没带原因码');
+      const app = fs.readFileSync(path.join(root, 'src', 'renderer', 'app.js'), 'utf8');
+      const code = app.slice(app.indexOf('var _BLOCK_REASON_GUIDE = ['), app.indexOf('// 主进程通知任务完成'));
+      const ctx = { t: s => s, escapeHtml: s => String(s) };
+      vm.createContext(ctx);
+      vm.runInContext(code + '\n;this.__g = _blockReasonGuidance;', ctx);
+      const blocked = ctx.__g('OUTBOUND_POLICY_COVERAGE_BLOCKED：外发策略未覆盖，未发送请求。蒸汽消耗［x］：正文含原始数值');
+      assert(/已识别的阻断原因/.test(blocked) && /保密与审计/.test(blocked) && !/API Key/.test(blocked), '覆盖闸拦截仍落回通用话术');
+      const cancelled = ctx.__g('OUTBOUND_PREVIEW_NOT_CONFIRMED：操作者取消或未确认本次完整外发内容，未发送请求');
+      assert(/已识别的阻断原因/.test(cancelled) && !/API Key/.test(cancelled), '取消仍落回通用话术');
+    });
+
+    test('㉝ 设备名是字段名一部分时，文本清洗不得把字段名劈成「单元N…」（整名留给身份投影）', () => {
+      const { scrubOutboundText } = require(path.join(root, 'dist', 'services', 'outbound', 'outbound-scrub'));
+      const node = `${fixture}-regen`;
+      const equip = `Z1G再生器${fixture.slice(-4)}`;
+      const fieldName = `${equip}密相温度`;
+      db.prepare(`INSERT INTO cp_graph_nodes (node_id, node_code, display_name, process_code, is_active) VALUES (?,?,?,?,1)`)
+        .run(node, `${fixture}-R101`, equip, processCode);
+      db.prepare(`INSERT INTO field_dictionary (field_code, field_name, data_type, field_category) VALUES (?,?,'number','process')`)
+        .run(`${fixture}_regen_dense_temp`, fieldName);
+      const out = scrubOutboundText(taskId, `风险：${fieldName}偏高；另需检查${equip}本体。`);
+      assert(out.includes(fieldName), `字段名被劈开：${out}`);
+      assert(!out.replace(fieldName, '').includes(equip), `独立出现的设备名仍须替换：${out}`);
+      assert(/单元\d+本体/.test(out), `独立设备名应换成单元代号：${out}`);
+      // 第二处：结构标识剥离的整包兜底同样替换设备名（装机外发预览实测「单元7密相温度」出自这里）
+      const { stripStructuralIdentifiers } = require(path.join(root, 'dist', 'services', 'outbound', 'outbound-scrub'));
+      const pkgOut = stripStructuralIdentifiers({ layer6_constraint_boundary: [{ field_code: 'x', field_name: fieldName }], note: `检查${equip}本体` });
+      assert.strictEqual(pkgOut.layer6_constraint_boundary[0].field_name, fieldName, `整包兜底把字段名劈开了：${JSON.stringify(pkgOut)}`);
+      assert(!pkgOut.note.includes(equip) && /单元\d+本体/.test(pkgOut.note), `整包兜底仍须替换独立设备名：${pkgOut.note}`);
+    });
+
+    test('㉞ 模型在自由文本里原样引用的脱敏数值，回到本地换回真值（歧义与短数字不动）', () => {
+      const { restoreEchoedDesensitizedValues } = require(path.join(root, 'dist', 'services', 'outbound', 'outbound-value-echo-restore'));
+      const enc = v => desensitizationPipeline.encryptFieldValue(String(v));
+      const ins = db.prepare(`INSERT INTO task_field_mappings (task_id, target_field_category, original_field_code, original_field_name, original_value, desensitized_value, strategy_type, strategy_params_json)
+        VALUES (?, 'product', ?, ?, ?, ?, ?, '{}')`);
+      ins.run(taskId, `${fixture}_sulfur`, '汽油硫', enc(96.4), '114.8746', 'STAT_PERTURB');
+      ins.run(taskId, `${fixture}_short`, '短值', enc(3.1), '2.5', 'STAT_PERTURB');
+      ins.run(taskId, `${fixture}_amb_a`, '歧义A', enc(10.1), '77.7777', 'P2_AFFINE');
+      ins.run(taskId, `${fixture}_amb_b`, '歧义B', enc(20.2), '77.7777', 'P2_AFFINE');
+      ins.run(taskId, `${fixture}_pass`, '直传', enc(505.2), '505.2', 'P3_PASS');
+      const payload = { recommendations: [{ risk_notes: '产品硫（114.8746 μg/g）；阈值2.5；歧义77.7777；已知1114.87460；ROT 505.2', value: 114.8746 }] };
+      const out = restoreEchoedDesensitizedValues(taskId, payload).recommendations[0];
+      assert(out.risk_notes.includes('产品硫（96.4 μg/g）'), `原样引用的扰动值未还原：${out.risk_notes}`);
+      assert(out.risk_notes.includes('阈值2.5'), '短数字（<3 位有效数字）不得替换');
+      assert(out.risk_notes.includes('歧义77.7777'), '同一脱敏串对应两个原值时不得替换');
+      assert(out.risk_notes.includes('已知1114.87460'), '只换完整数字字面，不得命中更长数字的一部分');
+      assert(out.risk_notes.includes('ROT 505.2'), '原值直传不参与');
+      assert.strictEqual(out.value, 114.8746, '结构化数值由管线还原负责，本步只动字符串');
+      const proc = fs.readFileSync(path.join(root, 'src', 'services', 'outbound', 'outbound-completion-processor.ts'), 'utf8');
+      assert(/const finalPayload = restoreEchoedDesensitizedValues\(taskId,/.test(proc), '回包处理没有接上回显值还原（放在管线还原之后）');
+    });
+
+    test('㉟ 决策卡「数据等级」：按字段取本任务输入格血缘的最差等级，没有等级的字段不出现', () => {
+      const { inputQualityGradeByField } = require(path.join(root, 'dist', 'services', 'task-value-evidence-service'));
+      const { recordOrigin } = require(path.join(root, 'dist', 'services', 'data-provenance-service'));
+      const rowOf = code => db.prepare('SELECT id FROM task_process_metric_values WHERE task_id=? AND field_code=?').get(taskId, code).id;
+      const lineage = (code, grade) => recordOrigin({
+        dataClass: 'DERIVED', entityType: 'task_process_metric_value', entityId: String(rowOf(code)), fieldCode: null,
+        valueKind: 'OBSERVED', acquisitionSource: 'INTERNAL', verificationStatus: 'UNVERIFIED', qualityGrade: grade,
+        sourceSystem: 'HISTORIAN_BACKFILL', sourceLocator: '{}', value: 1, originalValue: 1, unit: null, timestamp: null,
+      }, db);
+      lineage(rot, 'B'); lineage(rot, 'C'); lineage(pressure, 'A');
+      const grades = inputQualityGradeByField(taskId, db);
+      assert.strictEqual(grades[rot], 'C', '同字段多格应取最差等级');
+      assert.strictEqual(grades[pressure], 'A');
+      assert(!(flow in grades), '没有等级血缘的字段不得出现（界面显示「未评估」，不拿缺失冒充合格）');
+      const ipc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'rule.ts'), 'utf8');
+      assert(/input_quality_grade: \(row\.action_target_code && grades\[row\.action_target_code\]\) \|\| null/.test(ipc), '建议列表未附带 input_quality_grade');
+    });
+
+    test('㊳ 克隆任务带上工艺（PRODUCTION 下文件来源任务必须指定工艺，否则克隆恒失败）', () => {
+      const { taskRepository } = require(path.join(root, 'dist', 'repositories', 'task-repository'));
+      const cloned = taskRepository.cloneTask(taskId, 'Z1 克隆者', null);
+      assert(cloned && cloned.id !== taskId, '克隆未产出新任务');
+      assert.strictEqual(cloned.process_code, processCode, '克隆任务没有带上原任务的工艺');
+      assert.strictEqual(cloned.task_status, 'draft');
+    });
+
     test('⑬ 台账消费只到 consumed；markSent 后才是 sent 且记发送时刻；重复消费被拒', () => {
       const rec = outboundSecurityRepository.createApproval({
         task_id: taskId, target_provider_id: 'z1g-cloud', desensitization_applied: true,

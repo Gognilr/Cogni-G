@@ -1,4 +1,5 @@
 import { getDatabase } from '../main/database';
+import { mediumContainsAlias } from '../shared/substance-medium-match';
 import { RuleCheckResult } from '../shared/types';
 import { expressionRuleService } from './expression-rule-service';
 // E1/T1-1：规则引擎只需要任务实测值，与经济核算无关；此前经 economic-calc-service
@@ -380,12 +381,14 @@ export class RuleEngineService {
               try { const a = JSON.parse(s.aliases_json || '[]'); if (Array.isArray(a)) aliases = a; } catch { /* 损坏别名忽略 */ }
               for (const al of aliases) if (al) aliasIndex.set(normKey(String(al)), s);
             }
-            // free-text medium → 物质：先整串命中，再子串包含命中（如"高压氢气"含"氢气"）
+            // free-text medium → 物质：先整串命中，再子串包含命中（如"高压氢气"含"氢气"）。
+            // Z1 ㊲：纯字母数字的别名（CO、H2…）必须按词边界命中——子串包含曾把「轻循环油 LCO」
+            // 认成一氧化碳，于是 FCC 每次分析都报「再生器温度超过 CO 自燃点」。
             const matchMedium = (medium: string): typeof subs[number] | null => {
               const k = normKey(medium);
               if (!k) return null;
               if (aliasIndex.has(k)) return aliasIndex.get(k)!;
-              for (const [ak, row] of aliasIndex) { if (ak.length >= 2 && k.includes(ak)) return row; }
+              for (const [ak, row] of aliasIndex) { if (ak.length >= 2 && mediumContainsAlias(k, ak)) return row; }
               return null;
             };
 
@@ -393,18 +396,47 @@ export class RuleEngineService {
             //    ⚠ 按「本任务图谱」隔离：仅取端点节点属于本任务工艺(process_code)的边，避免
             //    跨工艺误报（与 #18/#25/#38-A 多工艺隔离一致）。任务无 process_code → 无可定位
             //    子图，静默跳过（不误报）。
-            let edges: Array<{ medium: string }> = [];
+            let edges: Array<{ medium: string; from_node: string; to_node: string }> = [];
             if (taskProcCode) {
               edges = db.prepare(
-                `SELECT DISTINCT e.medium AS medium
+                `SELECT DISTINCT e.medium AS medium, e.from_node AS from_node, e.to_node AS to_node
                  FROM cp_graph_edges e
                  JOIN cp_graph_nodes n ON (n.node_id = e.from_node OR n.node_id = e.to_node)
                  WHERE e.medium IS NOT NULL AND TRIM(e.medium) <> ''
                    AND n.process_code = ?`
-              ).all(taskProcCode) as Array<{ medium: string }>;
+              ).all(taskProcCode) as Array<{ medium: string; from_node: string; to_node: string }>;
             }
             const hitSubs = new Map<string, typeof subs[number]>();
-            for (const e of edges) { const m = matchMedium(e.medium); if (m) hitSubs.set(m.fluid, m); }
+            // Z1 ㊲：记下每种可燃物质流经的设备节点（边的两端），自燃点兜底只看这些设备上的温度测点
+            const subNodes = new Map<string, Set<string>>();
+            for (const e of edges) {
+              const m = matchMedium(e.medium);
+              if (!m) continue;
+              hitSubs.set(m.fluid, m);
+              const set = subNodes.get(m.fluid) ?? new Set<string>();
+              set.add(e.from_node); set.add(e.to_node);
+              subNodes.set(m.fluid, set);
+            }
+            // 测点 → 所在设备节点（图谱绑定）；燃烧设备本就在可燃物自燃点以上运行，不适用自燃点兜底
+            const COMBUSTION_CLASSES = new Set(['regenerator', 'furnace', 'fired_heater', 'heater', 'incinerator', 'combustor', 'flare', 'boiler', 'thermal_oxidizer']);
+            const fieldNodes = new Map<string, string[]>();
+            const combustionNodes = new Set<string>();
+            if (taskProcCode) {
+              for (const row of db.prepare(
+                `SELECT nm.field_code AS field_code, nm.node_id AS node_id
+                   FROM cp_graph_node_metrics nm JOIN cp_graph_nodes n ON n.node_id = nm.node_id
+                  WHERE n.process_code = ?`
+              ).all(taskProcCode) as Array<{ field_code: string; node_id: string }>) {
+                const list = fieldNodes.get(row.field_code) ?? [];
+                list.push(row.node_id); fieldNodes.set(row.field_code, list);
+              }
+              for (const row of db.prepare(
+                `SELECT node_id, equipment_class, node_type FROM cp_graph_nodes WHERE process_code = ?`
+              ).all(taskProcCode) as Array<{ node_id: string; equipment_class: string | null; node_type: string | null }>) {
+                if (COMBUSTION_CLASSES.has(String(row.equipment_class || '').toLowerCase())
+                  || COMBUSTION_CLASSES.has(String(row.node_type || '').toLowerCase())) combustionNodes.add(row.node_id);
+              }
+            }
 
             if (hitSubs.size > 0) {
               const thr = (gFlam.upper_bound ?? 20) / 100; // 距 LEL/UEL 边界的相对裕度
@@ -446,9 +478,13 @@ export class RuleEngineService {
                 }
                 // (b) 无氧含量命中时兜底：可燃介质温度 ≥ 自燃点
                 if (!warned && sub.autoign != null) {
+                  const carrierNodes = subNodes.get(sub.fluid) ?? new Set<string>();
                   for (const m of tempMetrics) {
                     const v = m.actual_value ?? m.t0;
                     if (v == null) continue;
+                    // Z1 ㊲：只看该介质流经设备上的测点；测点未绑定设备时无法定位，跳过（不误报）；燃烧设备不适用
+                    const nodes = fieldNodes.get(m.field_code) ?? [];
+                    if (!nodes.some(node => carrierNodes.has(node) && !combustionNodes.has(node))) continue;
                     if (v >= sub.autoign) {
                       result.violations.push({
                         field_code: m.field_code,

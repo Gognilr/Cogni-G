@@ -26,7 +26,10 @@ export interface PolicyAppliedPayload {
 }
 
 const AI_HYPOTHESIS_LABEL = '[AI Hypothesis]';
-const NUMBER_RE = /(?<![A-Za-z_])[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi;
+// Z1 ㊴：先整体吞掉标识符形态的词（出境代号 F_E9BFE03C…、ROT2 等），数字只在词外匹配。
+// 旧式只有「前一字符非字母」的回看，会从 "E03C" 的 3 起匹配、把代号劈开，回程再也还原不了。
+const NUMBER_RE = /[A-Za-z_][A-Za-z0-9_]*|(?<![\d.])[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi;
+const IDENTIFIER_RE = /^[A-Za-z_]/;
 
 function isClassification(value: unknown): value is LlmOutputClassification {
   return typeof value === 'string' && (LLM_OUTPUT_CLASSIFICATIONS as readonly string[]).includes(value);
@@ -54,7 +57,7 @@ function isKnownFact(token: string, facts: number[]): boolean {
 function sanitizeNarrative(value: unknown, path: string, facts: number[], flags: FabricatedValueFlag[]): unknown {
   if (typeof value === 'string') {
     return value.replace(NUMBER_RE, token => {
-      if (isKnownFact(token, facts)) return token;
+      if (IDENTIFIER_RE.test(token) || isKnownFact(token, facts)) return token;
       flags.push({ path, value: token, reason: 'UNVERIFIED_NUMERIC_CLAIM' });
       return '[待本地证据复核]';
     });
@@ -106,7 +109,10 @@ export function applyLlmOutputPolicy(rawPayload: Record<string, unknown>, factua
         const evidence = fp.evidence;
         if (evidence && typeof evidence === 'object') {
           const evidenceCopy = { ...(evidence as Record<string, unknown>) };
-          evidenceCopy.model_reasoning_summary = sanitizeNarrative(evidenceCopy.model_reasoning_summary, `recommendations[${index}].evidence.model_reasoning_summary`, facts, flags);
+          // Z1 ㊴：本条建议自己的结构化数值（建议区间等）不是事实声明，叙述里复述它不算自造；
+          // 这些数值本身照样经过规则复核与专家审批。
+          const ownNumbers = collectFactNumbers(recommendation);
+          evidenceCopy.model_reasoning_summary = sanitizeNarrative(evidenceCopy.model_reasoning_summary, `recommendations[${index}].evidence.model_reasoning_summary`, facts.concat(ownNumbers), flags);
           fp.evidence = evidenceCopy;
         }
       }

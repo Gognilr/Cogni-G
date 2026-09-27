@@ -213,12 +213,16 @@ function _trainingRenderSession() {
     '</div>';
   }
 
-  html += '<details class="gw-card" style="padding:14px"><summary style="font-weight:700;cursor:pointer">' +
-    escapeHtml(t('辅助指标：经济与能耗影响')) + '</summary>' +
-    '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">' +
-      _trainingMetricCard('利润变化', _trainingFmt(r && r.deltaProfit, 2), '辅助参考') +
-      _trainingMetricCard('能耗成本变化', _trainingFmt(r && r.deltaEnergyCost, 2), '辅助参考') +
-    '</div></details>';
+  // 经济下线（默认关）时主进程不做经济折算、评分不含经济维，这块整段不渲染
+  var econOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
+  if (econOn) {
+    html += '<details class="gw-card" style="padding:14px"><summary style="font-weight:700;cursor:pointer">' +
+      escapeHtml(t('辅助指标：经济与能耗影响')) + '</summary>' +
+      '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">' +
+        _trainingMetricCard('利润变化', _trainingFmt(r && r.deltaProfit, 2), '辅助参考') +
+        _trainingMetricCard('能耗成本变化', _trainingFmt(r && r.deltaEnergyCost, 2), '辅助参考') +
+      '</div></details>';
+  }
 
   if (_trainingSession.report) {
     var score = _trainingSession.report.score || _trainingSession.score;
@@ -228,8 +232,8 @@ function _trainingRenderSession() {
         _trainingMetricCard('总分', _trainingFmt(score && score.total, 2), '加权综合') +
         _trainingMetricCard('安全', _trainingFmt(score && score.safety, 2), '最高权重') +
         _trainingMetricCard('质量', _trainingFmt(score && score.quality, 2), '达标趋势') +
-        _trainingMetricCard('经济', _trainingFmt(score && score.economy, 2), '毛利变化') +
-        _trainingMetricCard('能耗', _trainingFmt(score && score.energy, 2), '成本变化') +
+        (score && score.economy != null ? _trainingMetricCard('经济', _trainingFmt(score.economy, 2), '毛利变化') : '') +
+        (score && score.energy != null ? _trainingMetricCard('能耗', _trainingFmt(score.energy, 2), '成本变化') : '') +
       '</div>' +
       '<div class="text-xs text-gray-500" style="margin-top:10px">' + escapeHtml(_trainingSession.report.boundary || t('沙箱培训报告，仅用于操作员演练复盘，不写回生产数据。')) + '</div>' +
     '</div>';

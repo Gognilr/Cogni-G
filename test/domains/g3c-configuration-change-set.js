@@ -94,6 +94,15 @@ async function run({
       });
 
       await t('SG3c-7 账套同属高风险域：强制四眼，发起人自审阻断', () => {
+        const econOn = require(path.join(R, 'dist/shared/economics-flag')).isEconomicsEnabled();
+        if (!econOn) {
+          // 经济下线（默认关）：账套价格域整域拒收，不能再经变更集写 field_economics（Z1 装机普查）
+          const d0 = ccs.createDraft('SG3c 账套改价（下线态）', alice);
+          throws(() => ccs.addItem(d0.id, { configuration_domain: 'ECONOMIC_PRICE_BOOK', target_key: 'sg3c_price_01', after: { field_code: 'sg3c_price_01', value: 3.5, currency: 'CNY' } }, alice), /经济模块已下线/);
+          assertEq(db.prepare(`SELECT COUNT(*) AS n FROM field_economics WHERE field_code='sg3c_price_01'`).get().n, 0, '下线态经济系数不得落库');
+          ccs.cancel(d0.id, alice);
+          return;
+        }
         const d = ccs.createDraft('SG3c 账套改价', alice);
         ccs.addItem(d.id, { configuration_domain: 'ECONOMIC_PRICE_BOOK', target_key: 'sg3c_price_01', after: { field_code: 'sg3c_price_01', value: 3.5, currency: 'CNY' } }, alice);
         ccs.previewImpact(d.id);

@@ -24,6 +24,22 @@ assert.strictEqual(payload.result_summary, '建议把温度改到 390，成本�
 for (const category of LLM_OUTPUT_CLASSIFICATIONS) {
   assert.strictEqual(applyLlmOutputPolicy({ output_classification: category, result_summary: '无数值' }, factualContext).policy.classification, category, `四分类应接受 ${category}`);
 }
+// Z1 ㊴：出境代号里「数字接数字」的片段（E03C）不得被当成数值劈开，否则回程还原认不出代号；
+// 本条建议自己的结构化区间在叙述里复述不算自造，区间外的新数值仍须标记。
+{
+  const alias = 'F_E9BFE03C5BF8AF1DAFC8';
+  const out = applyLlmOutputPolicy({
+    recommendations: [{ suggestion_five_part: {
+      magnitude: { suggested_range_min: 506, suggested_range_max: 509 },
+      evidence: { model_reasoning_summary: `当前${alias}为350℃，采用506–509℃保守区间，极限可到 520。` },
+    } }],
+  }, factualContext);
+  const text = out.payload.recommendations[0].suggestion_five_part.evidence.model_reasoning_summary;
+  assert(text.includes(alias), `代号必须原样保留，实际：${text}`);
+  assert(text.includes('506–509℃'), `本条建议自己的区间不得被标记，实际：${text}`);
+  assert(text.includes('350℃'), `事实包数值不得被标记，实际：${text}`);
+  assert.deepStrictEqual(out.policy.fabricated_value_flags.map(flag => flag.value), ['520'], '只有区间外的自造数值被标记');
+}
 assert.strictEqual(markAiHypothesis('候选方向'), '[AI Hypothesis] 候选方向');
 assert.strictEqual(markAiHypothesis('[AI Hypothesis] 候选方向'), '[AI Hypothesis] 候选方向', '标签必须幂等');
 console.log('V6.0 O1 LLM output policy regression passed');

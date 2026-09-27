@@ -604,6 +604,12 @@ export class TaskRepository {
       expert_note: source.expert_note || undefined,
       creator_name: creatorName,
       creator_user_id: creatorUserId ?? null, // P0-#2：克隆出的新任务归属 = 克隆者
+      // V6.8 Z1 ㊳：工艺、批次锚点与任务级路由锁随任务定义一起复制。此前三者都没带，
+      // PRODUCTION 模式下 createTask 以「文件来源任务必须指定工艺」拒绝——克隆在正式环境恒失败。
+      // 批次仍由 createTask 按运行模式重新校验（未确认批次照旧拒绝），不因克隆而放宽。
+      process_code: source.process_code ?? null,
+      production_batch_id: source.production_batch_id ?? null,
+      forced_routing_policy: source.forced_routing_policy ?? null,
       // 注：以下字段在createTask中会被强制重置：
       // task_code 重新生成；task_status='draft'；outbound_permission=0；时间戳取当前
     });

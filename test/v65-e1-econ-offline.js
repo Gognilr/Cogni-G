@@ -183,6 +183,40 @@ app.whenReady().then(() => {
         `${fnName} 尾部必须再压一次模块级显隐——它会把元素恢复显示，不压就漏`);
     }
 
+    // ── ③-b 看不见：页面内「跳去经济页」的入口（Z1 装机普查补）──────────────
+    // 当初普查按「调用经济通道」找依赖；只 switchPage 过去的按钮不调通道，于是漏在决策卡和任务菜单上，
+    // 关闭态点了会被 switchPage 的 fail-closed 弹回驾驶舱（死按钮）。这里按「指向经济页」扫。
+    const rendererDir = path.join(ROOT, 'src', 'renderer');
+    const rendererFiles = [];
+    (function walk(dirPath) {
+      for (const ent of fs.readdirSync(dirPath, { withFileTypes: true })) {
+        const full = path.join(dirPath, ent.name);
+        if (ent.isDirectory()) { if (ent.name !== 'locales' && ent.name !== 'vendor') walk(full); }
+        else if (ent.name.endsWith('.js')) rendererFiles.push(full);
+      }
+    })(rendererDir);
+    const ECON_ENTRY = /gwAction\([^)]*(?:openEcon|OpenEcon|'page-economics-center')/;
+    const ECON_GUARD = /moduleEnabled\('economics'\)|\b_?econOn\b/;
+    // 豁免必须有真实门控：驾驶舱「经营」场景由 _dashSceneLicensed 整块压掉（自检见下）
+    const ENTRY_EXEMPT = { 'pages/page-dashboard.js': '_sceneDomainEconomics' };
+    const entryHits = [];
+    for (const file of rendererFiles) {
+      const rel = path.relative(rendererDir, file).split(path.sep).join('/');
+      if (rel === 'pages/page-economics-center.js') continue;
+      const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+      lines.forEach((line, i) => {
+        if (!ECON_ENTRY.test(line) || /^\s*'[\w.]+':\s*function/.test(line)) return;
+        entryHits.push(rel);
+        const windowText = lines.slice(Math.max(0, i - 4), i + 1).join('\n');
+        if (ENTRY_EXEMPT[rel] && lines.slice(Math.max(0, i - 2), i + 1).join('\n').includes(ENTRY_EXEMPT[rel])) return;
+        check(ECON_GUARD.test(windowText), `${rel}:${i + 1} 有跳去经济页的入口，但没按 moduleEnabled('economics') 条件渲染——关闭态会出现死按钮`);
+      });
+    }
+    check(entryHits.length >= 3, `经济页入口扫描结果异常（实得 ${entryHits.length} 处），门自身失明`);
+    const dashSrc = read('src', 'renderer', 'pages', 'page-dashboard.js');
+    check(/sceneKey === 'economics' && typeof window\.moduleEnabled === 'function' && !window\.moduleEnabled\('economics'\)\) return false/.test(dashSrc),
+      '驾驶舱经营场景的豁免前提不成立：_dashSceneLicensed 必须在关闭态压掉 economics 场景');
+
     // ── ④ 可摘：边界静态断言 ──────────────────────────────────────────────
     const predictSrc = read('src', 'services', 'whatif-predict-service.ts');
     const predictCode = stripComments(predictSrc);
@@ -197,6 +231,32 @@ app.whenReady().then(() => {
     const ruleCode = stripComments(ruleSrc);
     check(!/economic-calc-service/.test(ruleCode), '规则引擎不得再经经济服务读任务值（T1-1 假依赖已切除）');
     check(/task-field-values/.test(ruleCode), '规则引擎必须改用中性的 task-field-values');
+
+    // ④-b 经济模块之外的代码不得绕过总开关用经济计算或写经济表（Z1 装机普查补：培训评分直调
+    // What-if 经济层、配置变更集可写 field_economics，两条都在通道之外，原门看不见）
+    const ECON_OWN = new Set([
+      'economic-calc-service.ts', 'whatif-service.ts', 'batch-economic-accounting-service.ts', 'carbon-accounting-service.ts',
+      'econ-optimizer-service.ts', 'economic-traceability-service.ts', 'equipment-loss-service.ts',
+      'field-economics-derivation-service.ts', 'material-substitution-service.ts', 'econ.ts', 'economics.ts', 'economics-module.ts',
+    ]);
+    // 豁免：数据保管而非经济计算——行业包导入原样保存经济段（下线期休眠、打开即用）
+    const WRITE_EXEMPT = new Set(['industry-pack-service.ts']);
+    const ECON_CALC_IMPORT = /from '(?:\.\.?\/)+(?:services\/)?(?:economic-calc-service|whatif-service)'/;
+    const ECON_TABLE_WRITE = /(?:INSERT(?: OR [A-Z]+)? INTO|UPDATE|DELETE FROM|REPLACE INTO)\s+(?:field_economics|econ_[a-z_]+)\b/;
+    let bypassScanned = 0;
+    for (const sub of [['src', 'services'], ['src', 'main', 'ipc'], ['src', 'repositories']]) {
+      for (const name of fs.readdirSync(path.join(ROOT, ...sub))) {
+        if (!name.endsWith('.ts') || ECON_OWN.has(name)) continue;
+        const code = stripComments(read(...sub, name));
+        const importsCalc = ECON_CALC_IMPORT.test(code);
+        const writesTable = ECON_TABLE_WRITE.test(code) && !WRITE_EXEMPT.has(name);
+        if (!importsCalc && !writesTable) continue;
+        bypassScanned += 1;
+        check(/isEconomicsEnabled\(\)/.test(code),
+          `${sub.join('/')}/${name} ${importsCalc ? '调用经济计算层' : '写经济表'}，却不看总开关——经济下线后这是一条旁路`);
+      }
+    }
+    check(bypassScanned >= 4, `经济旁路扫描结果异常（实得 ${bypassScanned} 个消费者），门自身失明`);
 
     const ipcIndexSrc = stripComments(read('src', 'main', 'ipc', 'index.ts'));
     check(/registerEconomicsModule\(ctx\)/.test(ipcIndexSrc), 'IPC 注册器必须经唯一经济边界注册');

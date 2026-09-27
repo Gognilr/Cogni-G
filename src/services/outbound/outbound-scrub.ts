@@ -7,6 +7,38 @@ const log = makeLogger('Svc/scrub');
  */
 import { auditRepository } from '../../repositories/audit-repository';
 
+/**
+ * Z1 ㉝：设备名常是字段名的一部分（「再生器」⊂「再生器密相温度」）。整段文本里直接把设备名换成
+ * 「单元N」，会把字段名劈成「单元7密相温度」——随后的身份投影再也认不出整个字段名，它既不成 FIELD_
+ * 代号、回来也还原不了。本函数先把「包含某个设备名的完整字段名」换成占位符，执行设备名替换，
+ * 再把字段名放回，交给身份投影整体代号化（字段名不在清单时，设备名本身仍由投影换成 UNIT_ 代号）。
+ * 设备名替换有两处（文本清洗与结构标识剥离的整包兜底），必须共用这一个入口。
+ */
+function replaceDisplayNamesKeepingFieldNames(
+  db: { prepare: (sql: string) => { all: () => unknown[] } },
+  text: string,
+  displayNames: string[],
+  replaceDisplayNames: (input: string) => string,
+): string {
+  let out = text;
+  const protectedNames: string[] = [];
+  try {
+    const names = displayNames.map(nm => nm.trim()).filter(nm => nm.length >= 2);
+    const fieldNames = (db.prepare('SELECT DISTINCT field_name AS name FROM field_dictionary WHERE field_name IS NOT NULL').all() as { name: string }[])
+      .map(row => (row.name || '').trim())
+      .filter(name => name.length >= 2 && names.some(nm => nm !== name && name.includes(nm)))
+      .sort((a, b) => b.length - a.length);
+    for (const name of fieldNames) {
+      if (!out.includes(name)) continue;
+      out = out.split(name).join('\u0000FN' + protectedNames.length + '\u0000');
+      protectedNames.push(name);
+    }
+  } catch { /* 字段名保护失败时退回原行为，不阻断 */ }
+  out = replaceDisplayNames(out);
+  protectedNames.forEach((name, index) => { out = out.split('\u0000FN' + index + '\u0000').join(name); });
+  return out;
+}
+
   /**
    * T5 外发请求字段名清洗：
    * 1. 从 field_classification 表加载 C 类字段（external_send_allowed=0），从外发包中彻底删除
@@ -226,12 +258,18 @@ export function stripStructuralIdentifiers(pkg: Record<string, unknown>): Record
           if (json.includes(row.node_code)) {
             json = json.split(row.node_code).join(code);
           }
-          // display_name 替换（设备真实名称，如"1#焦炭塔"）
-          if (row.display_name && row.display_name.length >= 2 && json.includes(row.display_name)) {
-            const nameAlias = alias ? alias.name : code;
-            json = json.split(row.display_name).join(nameAlias);
-          }
         }
+        // display_name 替换（设备真实名称，如"1#焦炭塔"）——Z1 ㉝：与文本清洗共用字段名保护，
+        // 否则「再生器密相温度」在这里被劈成「单元7密相温度」（装机外发预览实测）
+        json = replaceDisplayNamesKeepingFieldNames(db, json, sorted.map(row => row.display_name || ''), (input) => {
+          let replaced = input;
+          for (const row of sorted) {
+            if (!row.display_name || row.display_name.length < 2 || !replaced.includes(row.display_name)) continue;
+            const alias = aliasNode(row.node_id, row.node_code);
+            replaced = replaced.split(row.display_name).join(alias ? alias.name : 'UNIT');
+          }
+          return replaced;
+        });
         return JSON.parse(json) as Record<string, unknown>;
       }
     } catch { /* 兜底失败不阻断，返回已部分替换的结果 */ }
@@ -288,12 +326,17 @@ export function scrubOutboundText(taskId: number, text: string): string {
         for (const r of [...nodeRows].sort((a, b) => b.node_code.length - a.node_code.length)) {
           if (out.includes(r.node_code)) out = out.split(r.node_code).join('UNIT_' + aliasIdx.get(r.node_code));
         }
-        for (const r of [...nodeRows]
-          .filter(r => r.display_name && r.display_name.trim().length >= 2)
-          .sort((a, b) => b.display_name!.trim().length - a.display_name!.trim().length)) {
-          const nm = r.display_name!.trim();
-          if (out.includes(nm)) out = out.split(nm).join('单元' + aliasIdx.get(r.node_code));
-        }
+        // Z1 ㉝：字段名保护见 replaceDisplayNamesKeepingFieldNames
+        out = replaceDisplayNamesKeepingFieldNames(db, out, nodeRows.map(r => r.display_name || ''), (input) => {
+          let replaced = input;
+          for (const r of [...nodeRows]
+            .filter(r => r.display_name && r.display_name.trim().length >= 2)
+            .sort((a, b) => b.display_name!.trim().length - a.display_name!.trim().length)) {
+            const nm = r.display_name!.trim();
+            if (replaced.includes(nm)) replaced = replaced.split(nm).join('单元' + aliasIdx.get(r.node_code));
+          }
+          return replaced;
+        });
       }
 
       // 3. 原料/产品真实名称 → MAT_n（与金丝雀 materialNames 清单同源）

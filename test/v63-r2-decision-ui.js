@@ -104,4 +104,17 @@ assert(html.includes('<select id="decisionPipelineManifest"'), '必须渲染 man
 assert(html.includes('<select id="decisionPipelineModel"'), '必须渲染 model selector');
 assert(html.includes('snapshot-v1'), 'manifest selector 必须展示主进程返回的证据快照');
 
+// Z1 ㉟：没有可执行清单/已上岗模型、也从没跑过时，整块收成一行可展开说明——
+// 不再把九个输入框和六个「等待主进程权威结果」摆在专家面前（V6.8 R1 云端分析不依赖本地模型）。
+sandbox._decisionPipelineUi[8] = { options: { manifests: [], models: [] } };
+const idle = sandbox._renderDecisionPipelinePanel(8, { task_name: 'cloud task' }, [{ action_target_code: 'x', current_value_at_proposal: 5.58 }], null);
+assert(idle.startsWith('<details') && idle.includes('id="decisionPipelinePanel"'), '无运行条件时应收成 details 一行');
+assert(idle.includes('决策流水线未启用'), '一行说明必须点明「未启用」及原因');
+assert(!idle.includes('decisionPipelineManifest') && !idle.includes('等待主进程权威结果') && !idle.includes('O1'), '无运行条件时不得再渲染下拉框与六步');
+// 有运行条件时照旧完整渲染，且当前值取建议落库时冻结的 current_value_at_proposal
+sandbox._decisionPipelineUi[9] = { options: sandbox._decisionPipelineUi[7].options };
+const ready = sandbox._renderDecisionPipelinePanel(9, { task_name: 'ready task' }, [{ action_target_code: 'x', current_value_at_proposal: 5.58 }], null);
+assert(ready.includes('<select id="decisionPipelineManifest"') && /id="decisionPipelineFrom"[^>]*value="5\.58"/.test(ready), '当前值应取 current_value_at_proposal');
+assert(ready.includes('未启动') && !ready.includes('等待主进程权威结果'), '从未启动的步骤应显示「未启动」');
+
 console.log('V6.3 R2 decision UI contract: real API/actions/six steps/fail-closed passed');

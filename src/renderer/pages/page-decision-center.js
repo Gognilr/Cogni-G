@@ -439,7 +439,9 @@ function _renderDecisionPipelinePanel(taskId, taskObj, recs, mlPredRaw) {
     prediction = Array.isArray(parsed.predictions) && parsed.predictions.length ? parsed.predictions[0] : {};
   } catch (_e) { prediction = {}; }
   var variableCode = firstRec.action_target_code || prediction.field_code || '';
-  var fromValue = firstRec.current_value != null ? firstRec.current_value : (prediction.current_value != null ? prediction.current_value : '');
+  // Z1 ㉟：建议行上没有 current_value 列，真实列是落库时冻结的 current_value_at_proposal（此前恒空）
+  var fromValue = firstRec.current_value_at_proposal != null ? firstRec.current_value_at_proposal
+    : (firstRec.current_value != null ? firstRec.current_value : (prediction.current_value != null ? prediction.current_value : ''));
   var toValue = firstRec.suggested_range_min != null && firstRec.suggested_range_max != null
     ? (Number(firstRec.suggested_range_min) + Number(firstRec.suggested_range_max)) / 2
     : (prediction.predicted_value != null ? prediction.predicted_value : '');
@@ -448,8 +450,26 @@ function _renderDecisionPipelinePanel(taskId, taskObj, recs, mlPredRaw) {
   var reasons = _decisionPipelineReasons(state);
   var options = ui.options || { manifests: [], models: [] };
   var optionsReady = !ui.optionsError && options.manifests.length > 0 && options.models.length > 0;
+  // Z1 ㉟：既没有可执行清单/已上岗模型、也从没跑过时，整块只留一行可展开的说明。
+  // V6.8 R1 起分析不依赖本地模型，这类任务占多数；把九个输入框和六个「等待主进程权威结果」
+  // 摆在专家面前，读起来像系统坏了，实际是这条路在本任务上本就不开。
+  if (!state && (ui.optionsError || !optionsReady)) {
+    return '<details class="data-panel" id="decisionPipelinePanel" style="margin-bottom:12px;padding:8px 12px">' +
+      '<summary style="cursor:pointer;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+        icon('shield', { size: 13 }) + ' ' + escapeHtml(t('决策流水线未启用：需要本工艺已上岗的本地模型和可执行运行清单，当前没有。不影响下方逐条采纳、部分采纳或驳回。')) +
+      '</summary>' +
+      '<div style="margin-top:8px;font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.7">' +
+        escapeHtml(ui.optionsError || t('决策流水线会用已上岗模型对候选值做准入、稳健筛选、压力测试和安全盾，并出具决策收据；本任务是云端分析，没有可用的本地模型证据，所以不启动。')) +
+      '</div>' +
+    '</details>';
+  }
   var status = state ? window.HumanLabels.enumLabel('runState', state.status || 'UNKNOWN') : t('尚未启动');
   var statusClass = state && state.status === 'COMPLETED' ? 'tag-success' : (state && (state.status === 'FAILED' || state.status === 'CANCELLED') ? 'tag-danger' : 'tag-draft');
+  var fieldLabel = function(code) {
+    if (!code) return '';
+    var resolved = (typeof resolveField === 'function') ? resolveField(code) : null;
+    return resolved && resolved.name && resolved.name !== code ? resolved.name : '';
+  };
   var html = '<div class="data-panel" id="decisionPipelinePanel" style="margin-bottom:12px">' +
     '<div class="data-panel-head" style="align-items:flex-start;gap:8px;flex-wrap:wrap">' +
       '<div><div class="data-panel-title">' + icon('shield', { size: 14, cls: 'data-panel-title-icon' }) + t('决策流水线') + '</div>' +
@@ -472,10 +492,10 @@ function _renderDecisionPipelinePanel(taskId, taskObj, recs, mlPredRaw) {
     '<label style="font-size:calc(11px * var(--font-scale))">' + t('运行清单 ID') + '<select id="decisionPipelineManifest" class="form-input" style="margin-top:4px;width:100%"' + (options.manifests.length ? '' : ' disabled') + '>' + _decisionPipelineOptionHtml(options.manifests, 'manifest') + '</select></label>' +
     '<label style="font-size:calc(11px * var(--font-scale))">' + t('模型注册 ID') + '<select id="decisionPipelineModel" class="form-input" style="margin-top:4px;width:100%"' + (options.models.length ? '' : ' disabled') + '>' + _decisionPipelineOptionHtml(options.models, 'model') + '</select></label>' +
     '<label style="font-size:calc(11px * var(--font-scale))">' + t('策略偏好') + '<select id="decisionPipelineStrategy" class="form-input" style="margin-top:4px;width:100%"><option value="BALANCED">' + t('平衡') + '</option><option value="CONSERVATIVE">' + t('保守') + '</option><option value="AGGRESSIVE">' + t('积极') + '</option></select></label>' +
-    '<label style="font-size:calc(11px * var(--font-scale))">' + t('可调字段') + '<input id="decisionPipelineVariable" class="form-input" value="' + escapeHtml(String(variableCode)) + '" style="margin-top:4px;width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale))">' + t('可调字段') + (fieldLabel(variableCode) ? '（' + escapeHtml(fieldLabel(variableCode)) + '）' : '') + '<input id="decisionPipelineVariable" class="form-input" value="' + escapeHtml(String(variableCode)) + '" style="margin-top:4px;width:100%"></label>' +
     '<label style="font-size:calc(11px * var(--font-scale))">' + t('当前值') + '<input id="decisionPipelineFrom" class="form-input" type="number" step="any" value="' + escapeHtml(String(fromValue)) + '" style="margin-top:4px;width:100%"></label>' +
     '<label style="font-size:calc(11px * var(--font-scale))">' + t('候选值') + '<input id="decisionPipelineTo" class="form-input" type="number" step="any" value="' + escapeHtml(String(toValue)) + '" style="margin-top:4px;width:100%"></label>' +
-    '<label style="font-size:calc(11px * var(--font-scale))">' + t('目标字段') + '<input id="decisionPipelineObjective" class="form-input" value="' + escapeHtml(String(objectiveCode)) + '" style="margin-top:4px;width:100%"></label>' +
+    '<label style="font-size:calc(11px * var(--font-scale))">' + t('目标字段') + (fieldLabel(objectiveCode) ? '（' + escapeHtml(fieldLabel(objectiveCode)) + '）' : '') + '<input id="decisionPipelineObjective" class="form-input" value="' + escapeHtml(String(objectiveCode)) + '" style="margin-top:4px;width:100%"></label>' +
     '<label style="font-size:calc(11px * var(--font-scale))">' + t('目标预测值') + '<input id="decisionPipelinePoint" class="form-input" type="number" step="any" value="' + escapeHtml(String(objectivePoint)) + '" style="margin-top:4px;width:100%"></label>' +
     '<label style="font-size:calc(11px * var(--font-scale))">' + t('优化方向') + '<select id="decisionPipelineSense" class="form-input" style="margin-top:4px;width:100%"><option value="maximize">' + t('最大化') + '</option><option value="minimize">' + t('最小化') + '</option></select></label>' +
   '</div>' +
@@ -484,10 +504,10 @@ function _renderDecisionPipelinePanel(taskId, taskObj, recs, mlPredRaw) {
   '<div style="display:grid;grid-template-columns:repeat(3,minmax(180px,1fr));gap:8px;margin-top:12px">';
   _DECISION_PIPELINE_STEPS.forEach(function(item) {
     var step = _decisionPipelineStep(state, item[0]);
-    var stepStatus = step ? window.HumanLabels.enumLabel('runState', step.status) : (state && state.status === 'FAILED' ? t('未执行') : t('等待'));
+    var stepStatus = step ? window.HumanLabels.enumLabel('runState', step.status) : (state && state.status === 'FAILED' ? t('未执行') : (state ? t('等待') : t('未启动')));
     html += '<div style="border:1px solid var(--border);border-radius:6px;padding:8px;background:var(--bg-secondary)">' +
       '<div style="display:flex;gap:6px;align-items:center"><strong>' + escapeHtml(t(item[1])) + '</strong><span class="gw-tag ' + (step ? 'tag-success' : 'tag-draft') + '" style="margin-left:auto">' + escapeHtml(stepStatus) + '</span></div>' +
-      '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:6px">' + escapeHtml(step ? _decisionPipelineSummary(item[0], step.output) : t('等待主进程权威结果')) + '</div>' +
+      '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:6px">' + escapeHtml(step ? _decisionPipelineSummary(item[0], step.output) : (state ? t('等待主进程权威结果') : t('流水线启动后显示本步结论'))) + '</div>' +
       (step && step.output_sha256 ? '<div class="mono-num" style="font-size:calc(9px * var(--font-scale));color:var(--text-muted);margin-top:4px" title="' + escapeHtml(step.output_sha256) + '">' + escapeHtml(step.output_sha256.slice(0, 16)) + '…</div>' : '') +
     '</div>';
   });
@@ -1140,6 +1160,17 @@ window.viewDecisionDetail = async function(taskId) {
           if (_p1Blocked) _ttdRules = { value: t('硬违规'), tone: 'danger', detail: r.block_reason || '' };
           else if (r.self_check_flag === 1 || r.self_check_flag === '1') _ttdRules = { value: t('自检警告'), tone: 'warning', detail: r.self_check_violation || '' };
           else if (_p4Passed) _ttdRules = { value: t('已通过'), tone: 'success' };
+          else if (ruleResult2 && ruleResult2.determinate !== false) {
+            // Z1 ㉟：第二道（还原结果）规则检验在本页已真跑过；逐条按本建议字段取结论，不再因
+            // physics_check_passed 未回写而恒显「未知」。
+            var _ttdViol = (ruleResult2.violations || []).filter(function(v) { return v && v.field_code === r.action_target_code && v.violation_level !== 'PASS'; });
+            var _ttdHard = _ttdViol.filter(function(v) { return v.violation_level === 'HARD_VIOLATION'; });
+            _ttdRules = _ttdHard.length
+              ? { value: t('硬违规'), tone: 'danger', detail: _ttdHard.map(function(v) { return v.rule_description || ''; }).join('；') }
+              : (_ttdViol.length
+                ? { value: t('软警告'), tone: 'warning', detail: _ttdViol.map(function(v) { return v.rule_description || ''; }).join('；') }
+                : { value: t('已通过'), tone: 'success' });
+          }
           else _ttdRules = null;
           var _ttdInterval = (r.suggested_range_min !== null || r.suggested_range_max !== null)
             ? { value: (r.suggested_range_min !== null ? r.suggested_range_min : '?') + ' ~ ' + (r.suggested_range_max !== null ? r.suggested_range_max : '?') + (r.unit || ''), tone: 'muted' }
@@ -1147,15 +1178,22 @@ window.viewDecisionDetail = async function(taskId) {
           var _ttdRisk = r.risk_notes
             ? { value: r.risk_notes, tone: 'warning' }
             : (r.priority_level === 'high' ? { value: t('高优先级'), tone: 'warning' } : null);
+          // Z1 ㉟：本次没有本地模型参与（V6.8 R1 云端分析不依赖 ML）时，模型资格/OOD 是「不适用」，不是「未知」
+          var _ttdNoLocalModel = !(mlPredRaw && mlPredRaw.prediction_json) && _aggConf === null;
+          var _ttdNotUsed = { value: t('本次未使用本地模型'), tone: 'muted', detail: t('本次分析只用了云端大模型，没有本地模型的资格与工况外推判断') };
           var _ttdModelQual = (_aggConf !== null)
             ? { value: confLabel, tone: confPct >= 70 ? 'success' : (confPct >= 40 ? 'warning' : 'danger'), detail: _confTooltip }
-            : null;
+            : (_ttdNoLocalModel ? _ttdNotUsed : null);
+          var _ttdGradeTone = { A: 'success', B: 'success', C: 'warning', D: 'danger' };
+          var _ttdDataGrade = r.input_quality_grade
+            ? { value: t('{g} 级', { g: r.input_quality_grade }), tone: _ttdGradeTone[r.input_quality_grade] || 'muted', detail: t('本任务该字段输入数据的最差质量等级（取自导入/回填血缘）') }
+            : { value: t('未评估'), tone: 'muted', detail: t('该字段的输入数据没有质量等级记录') };
           var _ttdDirPlain = actionDirectionLabel(r.action_direction);
           var _ttdModel = window.ThreeTierDisclosure.buildDisclosureModel({
             conclusion: (r.action_target_name || r.recommendation_code || '') + ' ' + _ttdDirPlain + (_ttdInterval ? ' ' + _ttdInterval.value : ''),
-            dataGrade: null,
+            dataGrade: _ttdDataGrade,
             modelQualification: _ttdModelQual,
-            ood: _ttdOodStatus && _ttdOodMap[_ttdOodStatus] ? _ttdOodMap[_ttdOodStatus] : null,
+            ood: _ttdOodStatus && _ttdOodMap[_ttdOodStatus] ? _ttdOodMap[_ttdOodStatus] : (_ttdNoLocalModel ? _ttdNotUsed : null),
             rules: _ttdRules,
             interval: _ttdInterval,
             risk: _ttdRisk,
@@ -1208,9 +1246,12 @@ window.viewDecisionDetail = async function(taskId) {
             (r.expert_decision_status === 'rejected' && r.rejection_tags_json ? '<div class="five-part-section"><h4>' + t('驳回原因') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + _renderRejectionTagBadges(r.rejection_tags_json) + '</p></div>' : '') +
           '</div>' +
           _p4Footnote +
-          '<div style="padding:6px 12px;border-top:1px solid var(--border);display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
-            '<button class="btn btn-outline btn-sm" ' + gwAction('dec.openEconWhatif', taskId) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('trending-up', { size: 12 }) + ' ' + escapeHtml(t('经济推演')) + '</button>' +
-          '</div>' +
+          // 经济下线（默认关）时整条入口不渲染：点进去只会被 switchPage 的 fail-closed 弹回驾驶舱
+          ((typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))
+            ? '<div style="padding:6px 12px;border-top:1px solid var(--border);display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+                '<button class="btn btn-outline btn-sm" ' + gwAction('dec.openEconWhatif', taskId) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('trending-up', { size: 12 }) + ' ' + escapeHtml(t('经济推演')) + '</button>' +
+              '</div>'
+            : '') +
           (r.expert_decision_status === 'pending' ?
             // 三按钮区（默认显示）
             '<div id="rec-actions-' + r.id + '" style="padding:8px 12px;border-top:1px solid var(--border)">' +
@@ -1227,6 +1268,7 @@ window.viewDecisionDetail = async function(taskId) {
                 '<button class="btn btn-primary btn-sm" ' + gwAction('dec.confirmPartialInline', r.id) + '>' + t('确认') + '</button>' +
                 '<button class="btn btn-outline btn-sm" ' + gwAction('dec.cancelPartialInline', r.id) + '>' + t('取消') + '</button>' +
               '</div>' +
+              '<textarea id="partial-note-' + r.id + '" class="form-textarea" rows="2" style="margin-top:8px;width:100%" placeholder="' + escapeHtml(t('部分采纳原因或执行要点（可选）')) + '"></textarea>' +
             '</div>'
             : '') +
         '</div>';
@@ -1310,13 +1352,15 @@ window.closeDecisionDetail = function() {
 };
 
 // P2-T7: 增加第4参数 rejectionTagsJson（驳回时必须传入）
-async function _doDecideRec(recId, decision, execVal, rejectionTagsJson) {
+async function _doDecideRec(recId, decision, execVal, rejectionTagsJson, note) {
   try {
     await window.api.recommendation.decide({
       recommendation_id: recId,
       expert_decision_status: decision,
       final_execution_value: execVal,
       rejection_tags_json: rejectionTagsJson || null,
+      // Z1 ㉗：决策备注随决策一起落库（反馈闭环与下次分析的历史上下文都读它）
+      expert_feedback_note: note ? String(note).trim() || null : null,
       decided_by: currentOperatorName,
       expected_decision_status: 'pending',
       idempotency_key: 'single-decision:' + recId + ':' + decision + ':' + Date.now()
@@ -1505,8 +1549,10 @@ window.confirmPartialInline = async function(recId) {
   var input = document.getElementById('partial-val-' + recId);
   var val = input ? input.value.trim() : '';
   var execVal = val !== '' ? parseFloat(val) : null;
+  var noteEl = document.getElementById('partial-note-' + recId);
+  var note = noteEl ? noteEl.value : '';
   cancelPartialInline(recId);
-  await _doDecideRec(recId, 'partially_accepted', execVal);
+  await _doDecideRec(recId, 'partially_accepted', execVal, null, note);
 };
 
 // B10: 采纳时使用自定义 Modal（数值框 + 单位 + 备注）
@@ -1521,7 +1567,7 @@ window.decideRec = function(recId, decision) {
   var unitLabel = rec && rec.unit ? ' (' + escapeHtml(rec.unit) + ')' : '';
   var titleLabel = decision === 'accepted' ? t('采纳建议') : t('部分采纳建议');
 
-  // 物理安全区间来自 suggested_range_min/max
+  // 可提交区间即建议范围 suggested_range_min/max（不是规则的物理安全槽位，文案按实说）
   var rangeMin = (rec && rec.suggested_range_min !== null && rec.suggested_range_min !== undefined)
     ? parseFloat(rec.suggested_range_min) : null;
   var rangeMax = (rec && rec.suggested_range_max !== null && rec.suggested_range_max !== undefined)
@@ -1531,9 +1577,9 @@ window.decideRec = function(recId, decision) {
   var rangeHintHtml = hasRange
     ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:8px;padding:5px 8px;' +
         'background:var(--bg-tertiary);border-radius:4px;border-left:3px solid var(--accent)">' +
-        t('物理安全区间：') + '<strong style="font-family:var(--font-mono)">' + rangeMin + ' ~ ' + rangeMax + '</strong>' +
+        t('建议范围：') + '<strong style="font-family:var(--font-mono)">' + rangeMin + ' ~ ' + rangeMax + '</strong>' +
         escapeHtml(rec && rec.unit ? ' ' + rec.unit : '') +
-        t('，超出区间则无法提交') +
+        t('，超出建议范围则无法提交') +
       '</div>'
     : '';
 
@@ -1606,10 +1652,12 @@ window._validateExecValRange = function(input) {
 window.confirmDecideRec = async function() {
   var val = document.getElementById('decideExecVal').value.trim();
   var execVal = val !== '' ? parseFloat(val) : null;
+  var noteEl = document.getElementById('decideNote');
+  var note = noteEl ? noteEl.value : '';
   var recId = window._pendingDecideRecId;
   var decision = window._pendingDecideDecision;
   closeModal();
-  await _doDecideRec(recId, decision, execVal);
+  await _doDecideRec(recId, decision, execVal, null, note);
 };
 
 // P6-11：记录本次反馈弹窗的目标字段列表（field_code → {unit, pred, q10, q90}），供 submitFeedback 采集

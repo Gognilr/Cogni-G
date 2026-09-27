@@ -78,6 +78,50 @@ async function run(ctx) {
         assert(!r2.violations.some(x => /燃爆裕度/.test(x.rule_description)), '无 process_code → 全局图谱不应被误纳入本任务');
       });
 
+      // Z1 ㊲：FCC 装机误报——「轻循环油 LCO」被子串命中为 CO，且任意温度测点都拿去比自燃点
+      await t('S58-6b 英文短别名按词边界：「轻循环油 LCO」不得认成 CO；真 CO 边仍命中', () => {
+        const PC = 'S58_PROC_LCO';
+        const tr = taskRepo.createTask({ task_name: 'S58LCO', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S58测试', target_summary: 'lco' });
+        xdb.prepare("UPDATE analysis_tasks SET process_code=? WHERE id=?").run(PC, tr.id);
+        const a = graphRepo.addNode({ displayName: 'S58塔', nodeType: 'tower', x: 0, y: 0, processCode: PC }).node_id;
+        const b = graphRepo.addNode({ displayName: 'S58出口', nodeType: 'sink', x: 100, y: 0, processCode: PC }).node_id;
+        const e = graphRepo.addEdge({ fromNode: a, toNode: b, edgeType: 'material' });
+        xdb.prepare("UPDATE cp_graph_edges SET medium='轻循环油 LCO' WHERE edge_id=?").run(e.edge_id);
+        insMetric58(tr.id, 'S58_LCO_T', '塔顶温度', 900, '℃');
+        xdb.prepare('INSERT INTO cp_graph_node_metrics (node_id, field_code) VALUES (?, ?)').run(a, 'S58_LCO_T');
+        const r = ruleEngine.evaluateGlobalConstraints(tr.id);
+        assert(!r.violations.some(x => /CarbonMonoxide/.test(x.rule_description || '')), 'LCO 不得被认成一氧化碳');
+        const { mediumContainsAlias } = require(path.join(R, 'dist/shared/substance-medium-match'));
+        assert(mediumContainsAlias('再生烟气co', 'co') && mediumContainsAlias('co+co2', 'co'), '真 CO 介质仍须命中');
+        assert(!mediumContainsAlias('轻循环油lco', 'co'), 'LCO 不得命中 CO');
+      });
+
+      await t('S58-6c 自燃点兜底只看介质流经设备上的测点，燃烧设备不适用', () => {
+        const PC = 'S58_PROC_AUTOIGN';
+        const tr = taskRepo.createTask({ task_name: 'S58自燃', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S58测试', target_summary: 'ai' });
+        xdb.prepare("UPDATE analysis_tasks SET process_code=? WHERE id=?").run(PC, tr.id);
+        const a = graphRepo.addNode({ displayName: 'S58氢源', nodeType: 'source', x: 0, y: 0, processCode: PC }).node_id;
+        const b = graphRepo.addNode({ displayName: 'S58加氢反应器', nodeType: 'reactor', x: 100, y: 0, processCode: PC }).node_id;
+        const other = graphRepo.addNode({ displayName: 'S58无关换热器', nodeType: 'heat-exchanger', x: 200, y: 0, processCode: PC }).node_id;
+        const burner = graphRepo.addNode({ displayName: 'S58加热炉', nodeType: 'reactor', x: 300, y: 0, processCode: PC }).node_id;
+        xdb.prepare("UPDATE cp_graph_nodes SET equipment_class='furnace' WHERE node_id=?").run(burner);
+        const e1 = graphRepo.addEdge({ fromNode: a, toNode: b, edgeType: 'material' });
+        const e2 = graphRepo.addEdge({ fromNode: a, toNode: burner, edgeType: 'material' });
+        xdb.prepare("UPDATE cp_graph_edges SET medium='高压氢气' WHERE edge_id IN (?, ?)").run(e1.edge_id, e2.edge_id);
+        const hot = 900; // 高于氢气自燃点
+        for (const [fc, node] of [['S58_AI_ON', b], ['S58_AI_OFF', other], ['S58_AI_BURN', burner]]) {
+          insMetric58(tr.id, fc, fc + '温度', hot, '℃');
+          xdb.prepare('INSERT INTO cp_graph_node_metrics (node_id, field_code) VALUES (?, ?)').run(node, fc);
+        }
+        insMetric58(tr.id, 'S58_AI_UNBOUND', '未绑定温度', hot, '℃');
+        const fields = ruleEngine.evaluateGlobalConstraints(tr.id).violations
+          .filter(x => /自燃点/.test(x.rule_description || '')).map(x => x.field_code);
+        assert(fields.includes('S58_AI_ON'), '介质流经设备上的超温测点必须报');
+        assert(!fields.includes('S58_AI_OFF'), '不在该介质流经设备上的测点不报');
+        assert(!fields.includes('S58_AI_BURN'), '燃烧设备（加热炉）不适用自燃点兜底');
+        assert(!fields.includes('S58_AI_UNBOUND'), '未绑定设备的测点无法定位，不报');
+      });
+
       // ── 阶段二：能量平衡 GLOBAL-ENERGY-BALANCE ───────────────────────────────
       await t('S58-7 能量边节点进出偏差 50%>5% → 能量平衡预警；平衡节点(2%)不报', () => {
         const PC = 'S58_PROC_ENERGY';

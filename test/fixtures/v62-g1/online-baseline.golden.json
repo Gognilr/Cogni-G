@@ -286,7 +286,10 @@
       "g1c_f_out.r2": 0.9558,
       "g1c_f_out.r2_std": 0.0067,
       "g1c_f_out.samples": 120,
-      "g1c_f_out.cv_folds": 5
+      "g1c_f_out.cv_folds": 5,
+      "g1c_f_out.skill_score": 0.8127,
+      "g1c_f_out.skill_negative_folds": 0,
+      "g1c_f_out.label_std": 4.2187
     },
     "predict_in_domain": {
       "predicted_value": 83.0821,

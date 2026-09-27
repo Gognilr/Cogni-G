@@ -27,6 +27,15 @@ app.whenReady().then(async () => {
     const db = database.getDatabase();
     const context = require(path.join(root, 'dist', 'main', 'ipc-context'));
     const dashboardIpc = require(path.join(root, 'dist', 'main', 'ipc', 'dashboard'));
+    // 经济下线（默认关）时聚合不读经济表，只断言显式下线；打开态才验 owner 过滤（verify:econ 覆盖）
+    const econOn = require(path.join(root, 'dist', 'shared', 'economics-flag')).isEconomicsEnabled();
+    const econSnapshotTask = (scene) => {
+      if (econOn) return scene.data.economics.latest_snapshot.task_id;
+      assert.strictEqual(scene.data.economics.available, false, '经济下线态聚合不得返回经济数据');
+      assert.strictEqual(scene.data.economics.offline, true);
+      assert.strictEqual(scene.data.economics.latest_snapshot, undefined, '经济下线态不得带出经济快照');
+      return null;
+    };
 
     const addUser = db.prepare('INSERT INTO users (username, display_name, password_hash, role) VALUES (?, ?, ?, ?)');
     const ownerId = Number(addUser.run('s2c-owner', 'S2C Owner', 'x', 'operator').lastInsertRowid);
@@ -78,7 +87,8 @@ app.whenReady().then(async () => {
     assert(ownerAttention.data.findings.every(f => f.taskId === ownTask), 'operator 只能看到本人任务发现');
 
     const ownerScene = await handlers.get('dashboard:sceneSummary')({});
-    assert.strictEqual(ownerScene.data.economics.latest_snapshot.task_id, ownTask, 'operator 经济快照必须按 owner 过滤');
+    if (econOn) assert.strictEqual(econSnapshotTask(ownerScene), ownTask, 'operator 经济快照必须按 owner 过滤');
+    else econSnapshotTask(ownerScene);
     assert(ownerScene.data.scaleup.projects.some(p => p.id === projectId), 'scaleup 保持 global_authenticated');
 
     const ackResult = await handlers.get('attention:setAck')({}, {
@@ -121,7 +131,8 @@ app.whenReady().then(async () => {
     const otherAttention = await handlers.get('attention:getOutstanding')({});
     assert.deepStrictEqual(otherAttention.data.findings.map(f => f.findingKey), [`rec:${otherRec}`]);
     const otherScene = await handlers.get('dashboard:sceneSummary')({});
-    assert.strictEqual(otherScene.data.economics.latest_snapshot.task_id, otherTask);
+    if (econOn) assert.strictEqual(econSnapshotTask(otherScene), otherTask);
+    else econSnapshotTask(otherScene);
     assert(otherScene.data.scaleup.projects.some(p => p.id === projectId));
 
     context.setCurrentUser(actor(adminId, 's2c-admin', 'S2C Admin', 'admin'));
@@ -132,7 +143,8 @@ app.whenReady().then(async () => {
       'admin 保留全量发现',
     );
     const adminScene = await handlers.get('dashboard:sceneSummary')({});
-    assert.strictEqual(adminScene.data.economics.latest_snapshot.task_id, otherTask, 'admin 保留全量最新经济快照');
+    if (econOn) assert.strictEqual(econSnapshotTask(adminScene), otherTask, 'admin 保留全量最新经济快照');
+    else econSnapshotTask(adminScene);
     const adminAck = await handlers.get('attention:setAck')({}, { findingKey: `rec:${otherRec}`, state: 'claimed' });
     assert.strictEqual(adminAck.ok, true);
 

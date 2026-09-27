@@ -45,9 +45,12 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { modelQualificationService, type QualificationGate } from '../../services/model-qualification-service';
 import { recordTrainingSnapshot } from '../../services/ml-lineage-invalidation-service';
 import { biasCorrectionService } from '../../services/bias-correction-service';
+import { predictionObservationService } from '../../services/prediction-observation-service';
 import { batchEconomicAccountingService } from '../../services/batch-economic-accounting-service';
 import { economicCalcService } from '../../services/economic-calc-service';
 import { isEconomicsEnabled } from '../../shared/economics-flag';
+import { productionDimensionsOf } from '../../services/capability-gate-contract';
+import { BUILTIN_DEMO_PACK_ID } from '../../shared/demo-provenance';
 import { getArchiveDatabase } from '../../main/database';
 import { hashArgon2idPassword } from '../../main/auth-password';
 import { ingestObservations } from '../../services/observation-ingestion-service';
@@ -1063,13 +1066,21 @@ export class SeedFactoryService {
        source_action,created_by_user_id,created_by_name,created_at,active,pack_id,data_origin)
       VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?)`);
     for (const capability of READINESS_CAPABILITIES) {
+      // V6.7 J69 起逐目标标签与 OOD 两维按能力声明：不声明的能力写了值，整份门槛 fail-closed
+      // （normalizeThresholds 返回 null ⇒ 就绪度只剩「门槛未配置」）。此前这里给 8 项一律写满，
+      // dag/trust_score 等 6 项的冻结门槛因此全部作废（Z1 修复六：完整语料链照出）。
+      const dimensions = productionDimensionsOf(capability);
+      if (!dimensions) throw new Error(`能力 ${capability} 未在门禁契约中声明生产维度`);
       const thresholds = {
         version: 'v65-s8-config-1', process_code: PROCESS_CODE, capability,
         model_registry_id: modelId, model_schema_version: MODEL_SCHEMA_VERSION,
         min_effective_samples: minimums[capability], min_independent_batches: 100,
         min_time_span_days: 1, min_raw_material_domains: 1, min_operating_domains: 1,
-        min_verified_labels_per_target: 1, target_fields: TARGET_FIELDS, max_ood_rate: 0.05,
-        engineering_tolerance_by_target: Object.fromEntries(TARGET_FIELDS.map(field => [field, 1])),
+        ...(dimensions.perTargetLabels ? {
+          min_verified_labels_per_target: 1, target_fields: TARGET_FIELDS,
+          engineering_tolerance_by_target: Object.fromEntries(TARGET_FIELDS.map(field => [field, 1])),
+        } : {}),
+        ...(dimensions.oodRate ? { max_ood_rate: 0.05 } : {}),
       };
       upsertConfig.run(PROCESS_CODE, modelId, MODEL_SCHEMA_VERSION, capability, 'v65-s8-config-1',
         JSON.stringify(thresholds), `V6.5-S8-CONFIG-ACTION:${MARKER}`, users.adminId, MARKER, new Date().toISOString(), PACK_ID, DATA_ORIGIN);
@@ -1137,18 +1148,21 @@ export class SeedFactoryService {
    */
   private ensureClosedLoopArtifacts(taskIds: number[], batches: BatchRef[], modelId: number): void {
     const db = getDatabase();
-    const feedbackTasks = db.prepare(`SELECT DISTINCT task_id,actual_values_json
+    const feedbackTasks = db.prepare(`SELECT task_id,MAX(actual_values_json) AS actual_values_json,MAX(feedback_time) AS feedback_time
       FROM execution_feedbacks WHERE task_id IN (${taskIds.map(() => '?').join(',')})
-        AND feedback_user=? ORDER BY task_id LIMIT 300`).all(...taskIds, DEMO_ACTOR) as Array<{
-      task_id: number; actual_values_json: string | null;
+        AND feedback_user=? GROUP BY task_id ORDER BY task_id LIMIT 300`).all(...taskIds, DEMO_ACTOR) as Array<{
+      task_id: number; actual_values_json: string | null; feedback_time: string | null;
     }>;
+    // J53 起预测落库即自动登记台账；台账区间取保形 conf_lo/conf_hi——不带区间，这 1200 行
+    // 预测观察就全是「无区间」行，区间覆盖率算不出（Z1 修复六·完整语料链照出）。
     const targetPrediction = (taskId: number, index: number): string => JSON.stringify({
-      predictions: TARGET_FIELDS.map((field, fieldIndex) => ({
-        field_code: field,
-        predicted_value: fieldIndex === 0 ? 0.9 + (index % 10) * 0.002 - 0.001 :
+      predictions: TARGET_FIELDS.map((field, fieldIndex) => {
+        const predicted = fieldIndex === 0 ? 0.9 + (index % 10) * 0.002 - 0.001 :
           fieldIndex === 1 ? 0.3 + (index % 9) * 0.01 :
-            fieldIndex === 2 ? 2.1 + (index % 13) * 0.003 : 31 + (index % 7) * 0.4,
-      })),
+            fieldIndex === 2 ? 2.1 + (index % 13) * 0.003 : 31 + (index % 7) * 0.4;
+        const halfWidth = Math.abs(predicted) * 0.03;
+        return { field_code: field, predicted_value: predicted, conf_lo: predicted - halfWidth, conf_hi: predicted + halfWidth };
+      }),
       source_action: `S5-CLOSED-LOOP:${MARKER}`,
       model_registry_id: modelId,
     });
@@ -1162,6 +1176,19 @@ export class SeedFactoryService {
         model_version: 'v65-seed-needle-coke-2.0.0',
       });
     });
+    // 实绩侧同样走产品入口：种子里反馈先于预测落库（真实现场是先预测后化验），化验回录那一刻
+    // 的自动回填（backfillActualFromTask）因此从未触发，台账实绩一律为空。这里按反馈实测补走同一入口。
+    for (const row of feedbackTasks) {
+      let actuals: Record<string, unknown> = {};
+      try { actuals = JSON.parse(row.actual_values_json || '{}') as Record<string, unknown>; } catch { actuals = {}; }
+      for (const field of TARGET_FIELDS) {
+        const value = actuals[field];
+        if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+        predictionObservationService.backfillActualFromTask({
+          task_id: row.task_id, field_code: field, actual_value: value, observed_at: row.feedback_time ?? null,
+        }, DEMO_ACTOR);
+      }
+    }
     for (const row of feedbackTasks) {
       biasCorrectionService.recomputeAndStoreBias(row.task_id, row.actual_values_json ?? undefined);
     }
@@ -1922,7 +1949,7 @@ export class SeedFactoryService {
       if (isEconomicsEnabled()) this.ensureEconomicPriceBook();
       const imported = await this.importTimeline(slices, scenarioTagMap(materialized.scenario), csvHeaders, users.adminId);
       const batches = this.createBatchCorpus(imported.windows, users);
-      const excludedFeatureFields = this.ensureTrainingQualityAssessments(batches);
+      const { excludedFeatureFields, nonAdmissibleReceiptIds } = this.ensureTrainingQualityAssessments(batches);
       // 化验值同样走正式的质量滞后/稳态窗配对服务；不把“有目标字段的行数”
       // 直接当作已对齐训练样本。
       // 正式训练入口拒绝 C 级生产批次；C 级批次仍保留在批次/反馈事实中，
@@ -1937,11 +1964,32 @@ export class SeedFactoryService {
           JOIN batch_process_windows bpw ON bpw.steady_state_window_id=w.window_id
           JOIN production_batches b ON b.id=bpw.batch_id
          WHERE b.source_system=? AND b.data_quality_grade IN ('A','B')
-      `).all(MARKER) as Array<{ field_code: string; sampled_at: string }>)
+           AND s.batch_id NOT IN (SELECT value FROM json_each(?))
+      `).all(MARKER, JSON.stringify(nonAdmissibleReceiptIds)) as Array<{ field_code: string; sampled_at: string }>)
         .filter(row => !excludedFeatureFields.includes(row.field_code));
+      // 化验时刻落在半天切片起点时，减去滞后会对齐到**上一份回执**的稳态窗；准入按
+      // 「窗口所在回执×字段」查等级，所以要按产品自己的两步走：先预览对齐，再剔掉对齐窗
+      // 落在不合格回执上的那几条，最后只提交剩下的（与数据导入中心先看后选同一口径）。
+      const badReceipts = new Set(nonAdmissibleReceiptIds);
+      const windowReceipt = new Map((db.prepare(`SELECT window_id, batch_id FROM steady_state_windows`)
+        .all() as Array<{ window_id: number; batch_id: number }>).map(row => [row.window_id, row.batch_id]));
+      const pairingPreview = await historianImportService.pairLabelsWithFeatures({
+        commit: false,
+        selected: eligibleLabelKeys,
+        excludedFeatureFields,
+      });
+      // 相邻切片在交界时刻各有一条同键（字段+时刻）化验样本，而入选按键匹配、会把两份回执
+      // 都带进候选——所以键只要有一条落在不合格回执上就整体不选。
+      const badLabelKeys = new Set((db.prepare(`SELECT DISTINCT field_code, sampled_at FROM historian_samples
+        WHERE batch_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(nonAdmissibleReceiptIds)) as Array<{ field_code: string; sampled_at: string }>)
+        .map(row => row.field_code + '|' + row.sampled_at));
+      const admissibleLabelKeys = pairingPreview.paired
+        .filter(row => !badReceipts.has(Number(windowReceipt.get(row.window_id))))
+        .filter(row => !badLabelKeys.has(row.field_code + '|' + row.label_sampled_at))
+        .map(row => ({ field_code: row.field_code, sampled_at: row.label_sampled_at }));
       await historianImportService.pairLabelsWithFeatures({
         commit: true,
-        selected: eligibleLabelKeys,
+        selected: admissibleLabelKeys,
         trainingApproval: {
           approvedBy: 'v65_model_validator',
           note: `${DEMO_NOTE}：B 级过程字段仅用于演示训练链路的专家批准留痕，不代表现场或发布批准`,
@@ -1973,7 +2021,9 @@ export class SeedFactoryService {
       markRows(db, 'historian_tag_mappings', 'tag_name IN (?,?,?,?,?,?,?,?)',
         'TIC-1101', 'TIC-2201', 'PIC-1301', 'TIC-1401',
         'LAB-NC-CTE', 'LAB-NC-S', 'LAB-NC-TD', 'LAB-NC-LC');
-      markRows(db, 'quality_lag_configs', 'note LIKE ?', `${MARKER}%`);
+      // 备注前缀 09-14 起改成人读的 DEMO_NOTE（见 ensureBaseInfo），这里按实际写入的备注认领；
+      // 旧的 `${MARKER}%` 匹配从那天起恒为 0 行，时滞配置因此没有包归属（Z1 修复六·完整语料链照出）
+      markRows(db, 'quality_lag_configs', 'note=?', `${DEMO_NOTE}：S9 质量滞后策略`);
       markRows(db, 'operation_cycles', 'created_by=?', DEMO_ACTOR);
       markRows(db, 'cycle_features', 'cycle_id IN (SELECT cycle_id FROM operation_cycles WHERE created_by=?)', DEMO_ACTOR);
       markRows(db, 'label_pairings', 'window_id IN (SELECT window_id FROM steady_state_windows WHERE pack_id=?)', PACK_ID);
@@ -2013,6 +2063,45 @@ export class SeedFactoryService {
     }
   }
 
+  /**
+   * 内置演示包（seed-data.ts：稳态配对示例 + 化验报告模板示例，开发/演示模式首启植入，
+   * pack_id=builtin-needle-coke-demo）写的时序回执与本工厂的针状焦时序同工艺、同时段（2026-06）：
+   *   · V6.8 起导入服务整文件拒收时间重叠的回执（HISTORIAN_TIME_RANGE_OVERLAP）⇒ 完整语料第一片就中断；
+   *   · 化验示例样本落在工厂稳态窗时段内，被配对取成特征，又因单点无法评估让整份训练候选判「未评估」拒批。
+   * verify:econ 的 S11 与种子 CLI 都撞上。工厂语料是这些示例的超集，导入前把它们退役：只删示例自己写的
+   * 回执/样本/稳态窗三类行（化验模板本身保留）；若已被任何别的表引用，宁可停下报错也不猜级联。
+   */
+  private retireBuiltinDemoTimeline(db: ReturnType<typeof getDatabase>): number {
+    const receiptIds = (db.prepare(`SELECT batch_id FROM historian_import_batches WHERE pack_id=? AND data_origin=?`)
+      .all(BUILTIN_DEMO_PACK_ID, DATA_ORIGIN) as Array<{ batch_id: number }>).map(r => r.batch_id);
+    if (receiptIds.length === 0) return 0;
+    const inList = `(${receiptIds.map(() => '?').join(',')})`;
+    const owned: Record<string, number[]> = {
+      historian_import_batches: receiptIds,
+      steady_state_windows: (db.prepare(`SELECT window_id FROM steady_state_windows WHERE batch_id IN ${inList}`).all(...receiptIds) as Array<{ window_id: number }>).map(r => r.window_id),
+      historian_samples: (db.prepare(`SELECT id FROM historian_samples WHERE batch_id IN ${inList}`).all(...receiptIds) as Array<{ id: number }>).map(r => r.id),
+    };
+    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>).map(r => r.name);
+    for (const table of tables) {
+      if (table in owned) continue;
+      const fks = db.prepare(`PRAGMA foreign_key_list("${table}")`).all() as Array<{ table: string; from: string }>;
+      for (const fk of fks) {
+        const ids = owned[fk.table];
+        if (!ids || ids.length === 0) continue;
+        const hit = db.prepare(`SELECT COUNT(*) AS n FROM "${table}" WHERE "${fk.from}" IN (SELECT value FROM json_each(?))`).get(JSON.stringify(ids)) as { n: number };
+        if (hit.n > 0) {
+          throw new Error(`内置演示时序回执已被 ${table}.${fk.from} 引用 ${hit.n} 行，无法安全退役；请先清除演示数据再生成完整语料`);
+        }
+      }
+    }
+    db.transaction(() => {
+      db.prepare(`DELETE FROM steady_state_windows WHERE batch_id IN ${inList}`).run(...receiptIds);
+      db.prepare(`DELETE FROM historian_samples WHERE batch_id IN ${inList}`).run(...receiptIds);
+      db.prepare(`DELETE FROM historian_import_batches WHERE batch_id IN ${inList}`).run(...receiptIds);
+    })();
+    return receiptIds.length;
+  }
+
   private async importTimeline(
     slices: CsvSlice[],
     tagMap: Record<string, string>,
@@ -2020,6 +2109,7 @@ export class SeedFactoryService {
     adminUserId: number,
   ): Promise<{ batchCount: number; sampleCount: number; windows: ImportedWindow[] }> {
     const db = getDatabase();
+    this.retireBuiltinDemoTimeline(db);
     for (const [tag, field] of Object.entries(tagMap)) historianImportService.upsertMapping({ tag_name: tag, field_code: field });
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-v65-seed-csv-'));
     let batchCount = 0;
@@ -2286,7 +2376,7 @@ export class SeedFactoryService {
    * 合成包在这里复用同一个 H1 纯评估/持久化服务，把本批 canonical observations
    * 映射到正式准入使用的 field_series 口径。不会修改 grade，也不会用固定值填充评估结果。
    */
-  private ensureTrainingQualityAssessments(batches: BatchRef[]): string[] {
+  private ensureTrainingQualityAssessments(batches: BatchRef[]): { excludedFeatureFields: string[]; nonAdmissibleReceiptIds: number[] } {
     const db = getDatabase();
     const fields = db.prepare(`
       SELECT DISTINCT o.field_code AS field_code
@@ -2295,6 +2385,9 @@ export class SeedFactoryService {
         JOIN historian_import_batches b ON b.batch_id=s.batch_id
        WHERE b.imported_by=?
     `).all(DEMO_ACTOR) as Array<{ field_code: string }>;
+    // 不足两点的序列评估不了（下方 continue），准入会判「未评估」并整候选拒批——这类字段
+    // 既不能当特征也不能当标签，一并排除（三年语料里有 3 个只出现一次的化验字段）。
+    const unassessable: string[] = [];
     for (const { field_code: fieldCode } of fields) {
       const points = db.prepare(`
         SELECT o.sampled_at AS ts, o.value AS value
@@ -2305,7 +2398,7 @@ export class SeedFactoryService {
          GROUP BY o.field_code, o.sampled_at, o.value
          ORDER BY o.sampled_at
       `).all(DEMO_ACTOR, fieldCode) as Array<{ ts: string; value: number }>;
-      if (points.length < 2) continue;
+      if (points.length < 2) { unassessable.push(fieldCode); continue; }
       const assessment = assessQuality(
         { fieldCode, points: points.map(point => ({ ts: point.ts, value: point.value })) },
         loadFieldMeta(db, fieldCode),
@@ -2366,31 +2459,53 @@ export class SeedFactoryService {
       }
     }
 
-    // V6.7 J21：正式训练准入现在按**数据集真正的来源回执**查等级
-    //（`import_receipt_field` / `<回执>#<字段>`，这正是生产导入链的落库口径），
-    // 不再只看合成包这边补写的 `field_series` 聚合评估。
-    // 因此"不可进正式训练的字段"必须按两种口径一起算：只按旧口径算会漏掉
-    // 那些**聚合后看着还行、但在某个回执上是 C/D** 的字段，把它们带进正式样本池。
-    const nonAdmissible = db.prepare(`
-      SELECT DISTINCT field_code FROM (
-        SELECT entity_id AS field_code, grade, rn FROM (
-          SELECT entity_id, grade,
-            ROW_NUMBER() OVER (PARTITION BY entity_id ORDER BY assessed_at DESC,id DESC) AS rn
-            FROM data_quality_assessments
-           WHERE entity_type='field_series'
-        )
-        UNION ALL
-        SELECT substr(entity_id, instr(entity_id, '#') + 1) AS field_code, grade, rn FROM (
+    // V6.7 J21：正式训练准入按**数据集真正的来源回执**查等级
+    //（`import_receipt_field` / `<回执>#<字段>`，这正是生产导入链的落库口径）。
+    // Z1 修复（六）：J21 曾把"任一回执上 C/D 的字段"整字段全局排除——三年语料 2000+ 回执里
+    // 四个稳态关键 MV 各有注入缺陷的回执，于是四个字段全被排除，而四个化验标签的滞后配对
+    // 恰好只绑这四个字段 ⇒ 配对恒空（S11/verify:econ 与完整语料生成一起断）。
+    // 正确粒度是两层：整体序列（field_series）不合格才全局排除字段；某回执上的 C/D 只让
+    // **那份回执**的样本不入选（回执×字段就是准入查验的粒度，干净回执上的同一字段照常可用）。
+    const seriesExcluded = (db.prepare(`
+      SELECT entity_id AS field_code FROM (
+        SELECT entity_id, grade,
+          ROW_NUMBER() OVER (PARTITION BY entity_id ORDER BY assessed_at DESC,id DESC) AS rn
+          FROM data_quality_assessments
+         WHERE entity_type='field_series'
+      )
+     WHERE rn=1 AND grade NOT IN ('A','B')
+     ORDER BY field_code
+    `).all() as Array<{ field_code: string }>).map(row => row.field_code);
+    const receiptRows = db.prepare(`
+      SELECT substr(entity_id, 1, instr(entity_id, '#') - 1) AS receipt_id,
+             substr(entity_id, instr(entity_id, '#') + 1) AS field_code
+        FROM (
           SELECT entity_id, grade,
             ROW_NUMBER() OVER (PARTITION BY entity_id ORDER BY assessed_at DESC,id DESC) AS rn
             FROM data_quality_assessments
            WHERE entity_type='import_receipt_field' AND instr(entity_id, '#') > 0
         )
-      )
-     WHERE rn=1 AND grade NOT IN ('A','B')
-     ORDER BY field_code
-    `).all() as Array<{ field_code: string }>;
-    return nonAdmissible.map(row => row.field_code);
+       WHERE rn=1 AND grade NOT IN ('A','B')
+    `).all() as Array<{ receipt_id: string; field_code: string }>;
+    const receiptIds = new Set<number>();
+    for (const row of receiptRows) {
+      if (seriesExcluded.includes(row.field_code)) continue; // 该字段已整体排除，不再连坐回执
+      const id = Number(row.receipt_id);
+      if (Number.isSafeInteger(id)) receiptIds.add(id);
+    }
+    // 回执里出现过、却没有任何 field_series 评估的字段（不在 canonical 观测里、或点数不足）同样不可评估
+    const neverAssessed = (db.prepare(`
+      SELECT DISTINCT s.field_code AS field_code
+        FROM historian_samples s
+        JOIN historian_import_batches b ON b.batch_id=s.batch_id
+       WHERE b.imported_by=?
+         AND NOT EXISTS (SELECT 1 FROM data_quality_assessments a
+                          WHERE a.entity_type='field_series' AND a.entity_id=s.field_code)
+    `).all(DEMO_ACTOR) as Array<{ field_code: string }>).map(row => row.field_code);
+    return {
+      excludedFeatureFields: [...new Set([...seriesExcluded, ...unassessable, ...neverAssessed])].sort(),
+      nonAdmissibleReceiptIds: [...receiptIds].sort((a, b) => a - b),
+    };
   }
 
   /**

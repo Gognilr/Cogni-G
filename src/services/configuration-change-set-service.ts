@@ -20,6 +20,7 @@ import { auditRepository } from '../repositories/audit-repository';
 import { GovernanceError, governanceService, type GovernanceAction } from './governance-service';
 import { artifactVersionService } from './artifact-version-service';
 import { contentSha256 } from '../shared/contracts/canonical-hash';
+import { isEconomicsEnabled } from '../shared/economics-flag';
 
 export type ConfigurationDomain =
   | 'RULE' | 'CONSTRAINT_RULE' | 'INDUSTRIAL_LIMIT' | 'FIELD_CLASSIFICATION' | 'ECONOMIC_PRICE_BOOK'
@@ -33,6 +34,16 @@ const FOUR_EYES_DOMAINS: ReadonlySet<ConfigurationDomain> = new Set([
 ]);
 const DOMAINS: ReadonlySet<string> = new Set(FOUR_EYES_DOMAINS);
 const DELETED_MARKER = { __deleted__: true } as const;
+
+/**
+ * 经济下线（默认关）时账套价格域整域不可用：变更集是写 field_economics 的第二条路，
+ * 只关经济 IPC 不关这里，经济系数就能绕过总开关落库（Z1 装机普查发现）。
+ */
+function assertDomainOnline(domain: string): void {
+  if (domain === 'ECONOMIC_PRICE_BOOK' && !isEconomicsEnabled()) {
+    throw new Error('经济模块已下线：账套价格域暂不可用');
+  }
+}
 const NON_TERMINAL: ReadonlyArray<ChangeSetStatus> = ['DRAFT', 'PENDING_REVIEW', 'APPROVED'];
 
 export interface ChangeSetHead {
@@ -124,6 +135,7 @@ export class ConfigurationChangeSetService {
     this.assertDraftOwner(head, normalizeActor(actorInput));
     const domain = input.configuration_domain;
     if (!DOMAINS.has(domain)) throw new Error(`未知配置域 ${domain}`);
+    assertDomainOnline(domain);
     const targetKey = nonEmpty(input.target_key, 'target_key');
     const after = input.after === null ? DELETED_MARKER : this.normalizeAfter(db, domain, targetKey, asObj(input.after));
     // 编辑期即时从真相表读当前行作 before（apply 时再做一次漂移校验）
@@ -269,6 +281,7 @@ export class ConfigurationChangeSetService {
     this.assertGovernedAction(actor, id, 'EXECUTE');
     const items = this.itemsOf(db, id);
     if (items.length === 0) throw new Error('空明细不可生效');
+    for (const it of items) assertDomainOnline(it.configuration_domain);
     const now = new Date().toISOString();
     const tx = db.transaction(() => {
       const version = (db.prepare(`SELECT COALESCE(MAX(configuration_version),0)+1 AS v FROM configuration_change_sets`).get() as { v: number }).v;
@@ -330,6 +343,7 @@ export class ConfigurationChangeSetService {
    */
   registerAutoApplied(domain: ConfigurationDomain, targetKey: string, before: unknown, after: unknown, actor: string): string {
     if (!DOMAINS.has(domain)) throw new Error(`未知配置域 ${domain}`);
+    assertDomainOnline(domain);
     const db = getDatabase();
     const key = nonEmpty(targetKey, 'target_key');
     const id = randomUUID();

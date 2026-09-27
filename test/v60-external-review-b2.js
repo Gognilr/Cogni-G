@@ -160,10 +160,11 @@ app.whenReady().then(async () => {
     assert.throws(() => changeSets.reject(draft.id, ownerActor, 'self reject'), /发起人不可否决/);
     assert.strictEqual(changeSets.reject(draft.id, otherActor, 'review reject').reviewed_by_user_id, otherId);
     const adminDraft = changeSets.createDraft('admin-editable', ownerActor);
+    // 本段守「管理员可编辑他人草稿」，与域无关；账套价格域在经济下线（默认关）时整域拒收，改用极值域
     changeSets.addItem(adminDraft.id, {
-      configuration_domain: 'ECONOMIC_PRICE_BOOK',
-      target_key: 'B2_PRICE',
-      after: { field_code: 'B2_PRICE', value: 1 },
+      configuration_domain: 'INDUSTRIAL_LIMIT',
+      target_key: 'B2_LIMIT',
+      after: { param_code: 'B2_LIMIT', min_value: 0, max_value: 1 },
     }, adminActor);
     changeSets.cancel(adminDraft.id, adminActor);
 

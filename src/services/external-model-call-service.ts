@@ -234,7 +234,13 @@ async function executeGuardedOutboundAttempt(
         coverage_issues: coverageIssues,
       });
       if (!matchesOutboundRequestApproval(requestHash, preview)) {
-        throw new OutboundPreviewRejectedError('操作者取消或未确认本次完整外发内容，未发送请求');
+        // 原因码进消息：失败弹窗按码给排查指引（_blockReasonGuidance）。覆盖闸拦下时点名字段与处理岗位，
+        // 否则一律落回「查 ML / 查 API Key」的通用话术——Z1 装机时就是这样把人往错处带。
+        if (coverageIssues.length > 0) {
+          throw new OutboundPreviewRejectedError('OUTBOUND_POLICY_COVERAGE_BLOCKED：外发策略未覆盖，未发送请求。'
+            + coverageIssues.map(issue => `${issue.field_name}［${issue.field_code}］：${issue.reason}`).join('；'));
+        }
+        throw new OutboundPreviewRejectedError('OUTBOUND_PREVIEW_NOT_CONFIRMED：操作者取消或未确认本次完整外发内容，未发送请求');
       }
       // Recheck identity, coverage, alias snapshots and fingerprints after the operator reviews the preview.
       assertNoOutboundIdentityLeaks(taskId, body, 'direct');

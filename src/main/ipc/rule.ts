@@ -1,6 +1,7 @@
 ﻿import { makeLogger } from '../logger';
 const log = makeLogger('IPC/Rule');
 import { ipcMain, BrowserWindow, dialog } from 'electron';
+import { inputQualityGradeByField } from '../../services/task-value-evidence-service';
 import { z, type ZodType } from 'zod';
 import { IpcContext } from '../ipc-context';
 import { ruleRepository } from '../../repositories/rule-repository';
@@ -543,7 +544,11 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   ipcMain.handle('recommendation:listByTask', (_event, taskId: number) => {
     ctx.assertPositiveInt(taskId, 'taskId');
     ctx.assertEntityAccess('task', taskId, 'read');
-    return recommendationRepository.listRecommendationsByTask(taskId);
+    // Z1 ㉟：附带该建议目标字段的输入数据最差等级，决策卡「数据等级」格据此显示（没有则留空=未评估）
+    const grades = inputQualityGradeByField(taskId);
+    return recommendationRepository.listRecommendationsByTask(taskId).map(row => Object.assign(row, {
+      input_quality_grade: (row.action_target_code && grades[row.action_target_code]) || null,
+    }));
   });
 
   ipcMain.handle('recommendation:getDetail', (_event, recommendationId: number) => {

@@ -193,9 +193,13 @@ function _ccsAfterSummary(domain, after) {
 
 // 结构化行编辑（选择不输入 + 禁裸 JSON）
 function _ccsAddItemForm() {
+  // 经济下线（默认关）时「账套价格」域不可选；主进程变更集服务同口径拒收（历史明细仍按标签显示）
+  var econOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
+  var domainKeys = Object.keys(CCS_DOMAIN_LABELS).filter(function (k) { return econOn || k !== 'ECONOMIC_PRICE_BOOK'; });
+  if (domainKeys.indexOf(_ccsDomain) < 0) _ccsDomain = domainKeys[0];
   var d = _ccsDomain;
   var domainSel = '<select id="ccsDomain" ' + gwAction.on('change', 'ccs.domainChange') + '>'
-    + Object.keys(CCS_DOMAIN_LABELS).map(function (k) { return '<option value="' + k + '"' + (k === d ? ' selected' : '') + '>' + t(CCS_DOMAIN_LABELS[k]) + '</option>'; }).join('') + '</select>';
+    + domainKeys.map(function (k) { return '<option value="' + k + '"' + (k === d ? ' selected' : '') + '>' + t(CCS_DOMAIN_LABELS[k]) + '</option>'; }).join('') + '</select>';
   var fields = '';
   if (d === 'INDUSTRIAL_LIMIT') {
     fields = _ccsRow('目标编码 (field_code)', '<input id="ccsKey" type="text" placeholder="temp_react_01">')

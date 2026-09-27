@@ -19,6 +19,7 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { validateC5StructuredResponse, type C5EvidenceReference } from './c5-outbound-gate';
 import { filterHardViolations } from './outbound-scrub';
 import { restoreOutboundIdentityPayload } from './outbound-identity-projection';
+import { restoreEchoedDesensitizedValues } from './outbound-value-echo-restore';
 
 export interface CompletionProcessBlocked {
   ok: false;
@@ -126,9 +127,10 @@ export function processOutboundCompletion(input: {
     };
   }
 
-  const finalPayload = (secondRuleResult as unknown as { passed: boolean }).passed
+  // ㉞：结构化数值已由管线还原；自由文本里模型原样引用的脱敏数值此时才换回真值（排在最后，不会被二次反变换）。
+  const finalPayload = restoreEchoedDesensitizedValues(taskId, (secondRuleResult as unknown as { passed: boolean }).passed
     ? restoredResult.restored_json
-    : filterHardViolations(restoredResult.restored_json, secondRuleResult as unknown as { violations: Array<{ field_code: string; violation_level: string }> });
+    : filterHardViolations(restoredResult.restored_json, secondRuleResult as unknown as { violations: Array<{ field_code: string; violation_level: string }> }));
 
   const recommendations = v2ProtocolAdapter.parseRecommendations(finalPayload as unknown as V2ResponsePayload);
 

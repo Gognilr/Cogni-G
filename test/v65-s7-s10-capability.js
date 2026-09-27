@@ -69,6 +69,7 @@ async function main() {
   const database = require(path.join(root, 'dist', 'main', 'database'));
   const { seedFactoryService } = require(path.join(root, 'dist', 'tools', 'seed-factory', 'service'));
   const { mlReadinessService } = require(path.join(root, 'dist', 'services', 'ml-readiness-service'));
+  const { productionDimensionsOf } = require(path.join(root, 'dist', 'services', 'capability-gate-contract'));
   const dbPath = path.join(tempDir, 'chemical-decision.db');
   database.initDatabase(dbPath);
 
@@ -118,12 +119,19 @@ async function main() {
       .all(PROCESS_CODE, modelId);
     assert.strictEqual(configs.length, 8, 'S8 必须存在八项冻结配置');
     const originalThresholds = new Map(configs.map(row => [row.id, row.thresholds_json]));
+    // V6.7 J69：OOD 维只对声明了它的能力有语义；给 dag/corpus_export 之流写 OOD 值会让整份门槛
+    // fail-closed 成「未配置」——那是另一条红，不是 OOD 超限。所以反例只压声明了 OOD 的能力。
+    const oodCapabilities = new Set(configs.map(row => row.capability).filter(cap => productionDimensionsOf(cap)?.oodRate === true));
+    assert.ok(oodCapabilities.size >= 1, 'S8 至少要有一项能力声明 OOD 维，反例才有对象');
     const lowerOodThreshold = db.prepare('UPDATE ml_readiness_configuration SET thresholds_json=? WHERE id=?');
-    for (const row of configs) lowerOodThreshold.run(JSON.stringify({ ...JSON.parse(row.thresholds_json), max_ood_rate: 0.001 }), row.id);
-    const oodRed = mlReadinessService.getAll(PROCESS_CODE, modelId, db);
+    for (const row of configs) {
+      if (oodCapabilities.has(row.capability)) lowerOodThreshold.run(JSON.stringify({ ...JSON.parse(row.thresholds_json), max_ood_rate: 0.001 }), row.id);
+    }
+    const oodRed = mlReadinessService.getAll(PROCESS_CODE, modelId, db).filter(result => oodCapabilities.has(result.capability));
+    assert.strictEqual(oodRed.length, oodCapabilities.size);
     assert.ok(oodRed.every(result => !result.production_ready), `低 OOD 阈值后仍有 production_ready: ${JSON.stringify(summarize(oodRed))}`);
     assert.ok(oodRed.every(result => result.quality_blockers.some(blocker => blocker.code === 'OOD_RATE_EXCEEDED' && blocker.count > 0)),
-      `低 OOD 阈值后未全量报告 OOD_RATE_EXCEEDED: ${JSON.stringify(summarize(oodRed))}`);
+      `低 OOD 阈值后声明 OOD 维的能力未报告 OOD_RATE_EXCEEDED: ${JSON.stringify(summarize(oodRed))}`);
     for (const [id, thresholdsJson] of originalThresholds) db.prepare('UPDATE ml_readiness_configuration SET thresholds_json=? WHERE id=?').run(thresholdsJson, id);
 
     // S8 第二个反例：删除配置，必须 fail-closed 到 PRODUCTION_THRESHOLD_CONFIGURATION_MISSING。

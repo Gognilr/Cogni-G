@@ -115,6 +115,20 @@ const unknownCodeEvidence = {
 const unknownDisclosure = browserWindow.ThreeTierDisclosure.renderMlNotUsedDisclosure([unknownCodeEvidence]);
 check(unknownDisclosure && !unknownDisclosure.includes('ML_FUTURE_CODE'), '未知原因码也不会漏到 L1/L2');
 
+// Z1 ㉟：输入侧平台规则只命中软警告时照常分析，不得画成红色「未通过」
+const softRuleEvidence = {
+  ...latestOfflineNotUsed,
+  detail_json: JSON.stringify({ decision_evidence: {
+    state: 'complete', source_mode: 'online_cloud', ml_status: 'not_used',
+    first_rule_status: 'not_applicable', rule_status: 'violated', decision_allowed: true,
+    rule_violations: [{ field_code: 'x', violation_level: 'SOFT_WARNING', rule_description: '[平台·燃爆裕度] 示例' }],
+    reason_codes: ['ML_NO_QUALIFIED_MODEL', 'GLOBAL_CONSTRAINT_VIOLATION'],
+  } }),
+};
+const softDisclosure = browserWindow.ThreeTierDisclosure.renderMlNotUsedDisclosure([softRuleEvidence]);
+check(softDisclosure.includes('输入提示 1 项') && !softDisclosure.includes('未通过'), '软警告命中应显示「输入提示」而非「未通过」');
+check(softDisclosure.includes('见各条建议') && !/>未知</.test(softDisclosure), '数据等级/风险指向各条建议，不再写「未知」');
+
 const developmentDemoEvidence = {
   id: 24,
   action_code: 'MODEL_CALL_SUCCEEDED',

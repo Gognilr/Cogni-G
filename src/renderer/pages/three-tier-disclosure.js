@@ -221,6 +221,16 @@
     };
     var ruleStatus = String(evidence.rule_status || '').toLowerCase();
     var ruleTones = { passed: 'success', violated: 'danger', failed: 'danger', skipped: 'muted' };
+    // Z1 ㉟：这里的规则是分析前对输入/图谱跑的平台元规则（G2–G5），软警告命中时照常分析。
+    // 此前一律画成红色「未通过」，专家读成「建议没通过」；按命中级别如实分档，原文放在悬停说明里。
+    var ruleViolations = Array.isArray(evidence.rule_violations) ? evidence.rule_violations : [];
+    var ruleDetail = ruleViolations.map(function (v) { return v && v.rule_description ? String(v.rule_description) : ''; }).filter(Boolean).join('；');
+    var hardHits = ruleViolations.filter(function (v) { return v && v.violation_level === 'HARD_VIOLATION'; }).length;
+    var ruleCell = (ruleStatus === 'violated' && ruleViolations.length)
+      ? (hardHits
+        ? { value: _t('输入越限 {n} 项', { n: hardHits }), tone: 'danger', detail: ruleDetail }
+        : { value: _t('输入提示 {n} 项', { n: ruleViolations.length }), tone: 'warning', detail: ruleDetail })
+      : { value: ruleLabels[ruleStatus] || _t('未知'), tone: ruleTones[ruleStatus] || 'unknown', detail: ruleStatus ? '' : _t('规则状态未留存') };
     var technicalReasons = allCodes.map(function (code) {
       var labelled = window.HumanLabels && typeof window.HumanLabels.reasonText === 'function'
         ? window.HumanLabels.reasonText(code)
@@ -241,15 +251,12 @@
       ood: { notApplicable: true, detail: developmentDemoReference
         ? demoDisclaimer
         : _t('本次没有运行历史模型预测') },
-      rules: {
-        value: ruleLabels[ruleStatus] || _t('未知'),
-        tone: ruleTones[ruleStatus] || 'unknown',
-        detail: ruleStatus ? '' : _t('规则状态未留存'),
-      },
+      rules: ruleCell,
+      dataGrade: { value: _t('见各条建议'), tone: 'muted', detail: _t('数据等级按建议字段逐条给出') },
       interval: { notApplicable: true, detail: developmentDemoReference
         ? demoDisclaimer
         : _t('本次没有历史模型预测区间') },
-      risk: { value: _t('未知'), tone: 'unknown', detail: _t('未据此披露风险结论') },
+      risk: { value: _t('见各条建议'), tone: 'muted', detail: _t('本块只说明本地模型是否参与；风险结论见各条建议') },
       technicalEvidence: {
         snapshotId: latest.created_at || latest.action_code,
         status: evidence.state || evidence.ml_status,

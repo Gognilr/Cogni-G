@@ -116,7 +116,8 @@ async function main() {
   // trust_score 能力返回值断言，避免 COUNT(*) 把 A/B 过滤和去重损失隐藏掉。
   assert.ok(Number(trustReadiness.effective_sample_count) >= 800,
     `TC65-ASSERT-TARGET trust_score 有效样本不足: ${trustReadiness.effective_sample_count}`);
-  assert.ok(Number(predictions.total) >= 800 && Number(predictions.targets) >= 3 && Number(predictions.months) >= 30 && Number(predictions.incomplete) === 0);
+  assert.ok(Number(predictions.total) >= 800 && Number(predictions.targets) >= 3 && Number(predictions.months) >= 30 && Number(predictions.incomplete) === 0,
+    `TC65-PREDICTION-SHAPE 预测观察形态不足: ${JSON.stringify(predictions)}`);
   // R37：LIFECYCLE_STATES 从 12 态收窄到 11 态（剔除瞬时态 calling_model——
   // 它只在调用模型期间存在几秒，任何静态语料铺出的 calling_model 任务都会在
   // 下一次应用启动被 runCallingModelWatchdog() 判定为僵死并回拨 analysis_failed，

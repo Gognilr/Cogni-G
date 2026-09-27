@@ -388,3 +388,32 @@ export function updateTaskValueWithManualLineage(
   });
   run();
 }
+
+const GRADE_RANK: Record<string, number> = { A: 1, B: 2, C: 3, D: 4 };
+
+/**
+ * V6.8 Z1 ㉟：本任务每个字段的**输入数据最差质量等级**（取自任务格子血缘 quality_grade）。
+ *
+ * 决策卡「数据等级」格此前恒为「未知」——建议行上没有逐条等级字段，而输入格的血缘其实都带等级
+ * （导入回执/历史库回填按上游回执评级）。同一字段多格取最差：A<B<C<D。没有任何带等级的血缘时不出现在结果里，
+ * 界面据此显示「未评估」，不拿缺失冒充合格。
+ */
+export function inputQualityGradeByField(taskId: number, database: Database.Database = getDatabase()): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [table, spec] of Object.entries(VALUE_TABLES)) {
+    let rows: Array<{ code: string | null; grade: string | null }> = [];
+    try {
+      rows = database.prepare(`SELECT t.${spec.fieldColumn} AS code, l.quality_grade AS grade
+          FROM ${table} t
+          JOIN data_lineage_records l ON l.entity_type=? AND l.entity_id=CAST(t.id AS TEXT)
+         WHERE t.task_id=?`).all(spec.entityType, taskId) as typeof rows;
+    } catch { continue; }
+    for (const row of rows) {
+      const code = String(row.code || '').trim();
+      const grade = String(row.grade || '').trim().toUpperCase();
+      if (!code || !GRADE_RANK[grade]) continue;
+      if (!out[code] || GRADE_RANK[grade] > GRADE_RANK[out[code]]) out[code] = grade;
+    }
+  }
+  return out;
+}

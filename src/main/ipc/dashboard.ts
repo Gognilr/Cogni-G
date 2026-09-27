@@ -18,6 +18,7 @@ import { CapabilityGateProgress, evaluateCapabilityGates } from '../../services/
 import { mlReadinessService } from '../../services/ml-readiness-service';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
 import { parseIpcInput } from '../ipc-policy';
+import { isEconomicsEnabled } from '../../shared/economics-flag';
 import { z } from 'zod';
 
 /** B4：批量确认的入参契约。severity 只接受列表用的三档；taskId 为可选的「按任务确认」收窄。 */
@@ -87,7 +88,9 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
     const unavailable = (reason: string) => ({ available: false, reason });
 
     let economics: Record<string, unknown>;
-    try {
+    // 经济下线（默认关）时不再读经济表：渲染层早已不显示该场景，聚合也不该替下线模块取数
+    if (!isEconomicsEnabled()) economics = { available: false, offline: true, reason: '经济模块已下线' };
+    else try {
       const snapshot = db.prepare(`
         SELECT s.id, s.task_id, s.book_id, s.raw_cost, s.energy_cost,
                s.product_revenue, s.gross_margin, s.created_at,

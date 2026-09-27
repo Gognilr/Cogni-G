@@ -301,7 +301,8 @@ async function renderAuditCenter() {
           '<div class="card-subtitle" style="margin-top:4px;color:var(--text-muted)">' + t('本矩阵已随系统内置预制（新装自动写入，无需手动填写）；如需为自定义字段调整分级可直接在下表编辑。') + '</div>' +
         '</div>' +
         '<div style="display:flex;gap:8px">' +
-          '<button class="btn btn-outline btn-sm" ' + gwAction('audit.markEconomicFieldsConfidential') + ' title="' + t('将经济系数和价格账套绑定字段批量标为 C 类，不允许外发') + '">' + icon('lock', { size: 13 }) + ' ' + t('标记经济字段') + '</button>' +
+          ((typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))
+            ? '<button class="btn btn-outline btn-sm" ' + gwAction('audit.markEconomicFieldsConfidential') + ' title="' + t('将经济系数和价格账套绑定字段批量标为 C 类，不允许外发') + '">' + icon('lock', { size: 13 }) + ' ' + t('标记经济字段') + '</button>' : '') +
           '<button class="btn btn-outline btn-sm" ' + gwAction('audit.suggestFieldClassifications') + ' title="' + t('按字段类目与标准类型自动推断 A/B/C 分级，专家复核后一键应用') + '">' + t('智能推断分级') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('audit.exportFieldSafetyTemplate') + ' title="' + t('导出含全部字典字段的 CSV，用 Excel 批量填分级与物理极值后再导入') + '">' + t('导出填表模板') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('audit.importFieldSafetyCsv') + ' title="' + t('选择已填好的 CSV，批量写入字段分级 + 物理极值') + '">' + t('批量导入') + '</button>' +

@@ -2,6 +2,14 @@ import { getDatabase } from '../main/database';
 import { processRepository } from '../repositories/process-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { whatIfService, WhatIfResult } from './whatif-service';
+import { whatIfPredictService, WhatIfPrediction } from './whatif-predict-service';
+import { isEconomicsEnabled } from '../shared/economics-flag';
+
+/**
+ * 经济下线（默认关）时培训只走 What-if 预测层：没有利润/能耗成本（null=未计算，不是 0），
+ * 评分也只在安全与质量两维上归一。此前培训直调经济层，是绕过总开关的第二条路（Z1 装机普查）。
+ */
+export type TrainingWhatIfResult = WhatIfResult | (WhatIfPrediction & { deltaProfit: null; deltaEnergyCost: null });
 
 interface TrainingSessionRow {
   id: number;
@@ -37,7 +45,8 @@ export interface TrainingAction {
   at: string;
   overrides: Record<string, number>;
   result: {
-    deltaProfit: number;
+    /** 经济下线时为 null（未计算）。 */
+    deltaProfit: number | null;
     deltaEnergyCost: number | null;
     deltaYield: Record<string, number>;
     oodFlag: boolean;
@@ -57,8 +66,9 @@ export interface TrainingAction {
 export interface TrainingScore {
   safety: number;
   quality: number;
-  economy: number;
-  energy: number;
+  /** 经济下线时为 null：该维不参与评分。 */
+  economy: number | null;
+  energy: number | null;
   total: number;
   weights: { safety: number; quality: number; economy: number; energy: number };
 }
@@ -92,7 +102,7 @@ export class TrainingService {
     const taskId = this.resolveTaskId(params);
     const detail = processRepository.getTaskDetail(taskId);
     if (!detail) throw new Error(`任务 ${taskId} 不存在`);
-    const fields = whatIfService.listAdjustableFields(taskId).slice(0, 12);
+    const fields = whatIfPredictService.listAdjustableFields(taskId).slice(0, 12);
     const scenario: TrainingScenario = {
       task_id: taskId,
       task_code: String(detail.task.task_code || ''),
@@ -112,14 +122,16 @@ export class TrainingService {
     return { sessionId: Number(r.lastInsertRowid), scenario };
   }
 
-  async applyAction(sessionIdRaw: unknown, overridesRaw: unknown, bookIdRaw?: unknown): Promise<{ sessionId: number; result: WhatIfResult; action: TrainingAction }> {
+  async applyAction(sessionIdRaw: unknown, overridesRaw: unknown, bookIdRaw?: unknown): Promise<{ sessionId: number; result: TrainingWhatIfResult; action: TrainingAction }> {
     const sessionId = this.parsePositiveInt(sessionIdRaw, 'sessionId');
     const session = this.getRequiredSession(sessionId);
     const scenario = this.parseJson<TrainingScenario | null>(session.scenario_json, null);
     if (!scenario || !scenario.task_id) throw new Error(`训练会话 ${sessionId} 缺少任务工况`);
     const overrides = this.normalizeOverrides(overridesRaw);
     const bookId = this.parseOptionalPositiveInt(bookIdRaw, 'bookId');
-    const result = await whatIfService.run({ taskId: scenario.task_id, overrides, bookId });
+    const result: TrainingWhatIfResult = isEconomicsEnabled()
+      ? await whatIfService.run({ taskId: scenario.task_id, overrides, bookId })
+      : { ...(await whatIfPredictService.predict({ taskId: scenario.task_id, overrides })), deltaProfit: null, deltaEnergyCost: null };
     const action: TrainingAction = {
       at: new Date().toISOString(),
       overrides,
@@ -192,18 +204,32 @@ export class TrainingService {
       ? yieldValues.reduce((sum, v) => sum + Math.abs(this.num(v)), 0) / yieldValues.length
       : 0;
     const quality = this.clampScore(100 - avgYieldPenalty * 5);
-    const economy = this.deltaScore(last ? last.deltaProfit : 0, 200);
-    const energy = this.deltaScore((last && last.deltaEnergyCost !== null) ? -last.deltaEnergyCost : 0, 100);
+    const economy = weights.economy > 0 ? this.deltaScore(last && last.deltaProfit !== null ? last.deltaProfit : 0, 200) : null;
+    const energy = weights.energy > 0 ? this.deltaScore((last && last.deltaEnergyCost !== null) ? -last.deltaEnergyCost : 0, 100) : null;
     const total = this.round2(
       safety * weights.safety +
       quality * weights.quality +
-      economy * weights.economy +
-      energy * weights.energy
+      (economy ?? 0) * weights.economy +
+      (energy ?? 0) * weights.energy
     );
     return { safety, quality, economy, energy, total, weights };
   }
 
   private scoreWeights(): TrainingScore['weights'] {
+    const weights = this.configuredWeights();
+    if (isEconomicsEnabled()) return weights;
+    // 经济下线：经济与能耗成本两维不计分，剩余权重在安全/质量上重新归一
+    const kept = weights.safety + weights.quality;
+    if (!(kept > 0)) return { safety: 0.5, quality: 0.5, economy: 0, energy: 0 };
+    return {
+      safety: this.round4(weights.safety / kept),
+      quality: this.round4(weights.quality / kept),
+      economy: 0,
+      energy: 0,
+    };
+  }
+
+  private configuredWeights(): TrainingScore['weights'] {
     const fallback = { safety: 0.4, quality: 0.3, economy: 0.2, energy: 0.1 };
     const raw = settingsRepository.get('training_score_weights');
     if (!raw) return fallback;
@@ -224,9 +250,9 @@ export class TrainingService {
     };
   }
 
-  private summarizeResult(result: WhatIfResult): TrainingAction['result'] {
+  private summarizeResult(result: TrainingWhatIfResult): TrainingAction['result'] {
     return {
-      deltaProfit: this.round2(result.deltaProfit),
+      deltaProfit: result.deltaProfit === null ? null : this.round2(result.deltaProfit),
       // GX-7：能耗差量可能为 null（降级路径"未知"），round2 只接受 number，null 透传保留语义。
       deltaEnergyCost: result.deltaEnergyCost === null ? null : this.round2(result.deltaEnergyCost),
       deltaYield: result.deltaYield || {},

@@ -113,10 +113,12 @@ class NoSilentHoldoutFallbackTests(unittest.TestCase):
     _counter = 0
     _cache = {}
 
-    # 三种"结构化验证不可用"的真实触发方式（均已实测能走到那条分支）。
+    # "结构化验证不可用"的真实触发方式（均已实测能走到那条分支）。
+    # ⚠ 原先还有第三种「time_rolling 不声明时间字段」：训练引擎后来改成在 set_schema 就
+    # fail-closed 拒收（更早、更强），它已走不到"验证不可用"分支——改由 S7 断言那次拒收，
+    # 不能留在这里，否则整组用例在遍历时一起崩（2026-09-27 夜间链照出）。
     UNAVAILABLE_CASES = {
         'sample_below_kfold_floor': dict(count=9, mode='random_kfold', time_field=None),
-        'time_rolling_missing_field': dict(count=40, mode='time_rolling', time_field=None),
         'time_rolling_unparsable': dict(count=40, mode='time_rolling', time_field='sample_at',
                                         time_kind='bad'),
     }
@@ -198,7 +200,7 @@ class NoSilentHoldoutFallbackTests(unittest.TestCase):
 
     # ── 防恒真护栏 ────────────────────────────────────────────────────────
     def test_s5_fixture_really_enters_the_unavailable_branch(self):
-        """S5 护栏：三个用例必须真的走进"验证不可用"分支，否则 S2/S3 恒真。
+        """S5 护栏：每个不可用用例都必须真的走进"验证不可用"分支，否则 S2/S3 恒真。
 
         若哪天切分逻辑放宽、这些配置重新变成"验证可用"，本条会转红，提示夹具失效——
         而不是让 S2/S3 悄悄变成不测任何东西。
@@ -221,6 +223,21 @@ class NoSilentHoldoutFallbackTests(unittest.TestCase):
         offenders = [name for name, metric in modes if metric.get('validation_mode') == 'holdout']
         self.assertEqual(offenders, [],
                          f'S6 以下路径产出了 holdout 验证结论：{offenders}')
+
+    def test_s7_time_rolling_without_time_field_is_rejected_at_schema(self):
+        """S7：time_rolling 不声明时间字段，必须在 set_schema 就被拒收，训练根本不开始。
+
+        这是比"训完再如实报验证不可用"更早的一道闸；它若退回可训练，本条转红，
+        那时应把该触发方式放回 UNAVAILABLE_CASES 让 S2–S6 继续看守。
+        """
+        path = os.path.join(self._tmp_root, 's7')
+        os.makedirs(path, exist_ok=True)
+        training_mod.ML_MODEL_DIR = path
+        engine = TrainingEngine('R56S7')
+        schema = engine.set_schema(FEATURES, [LABEL], 'xgboost', {}, False, {}, False,
+                                   'time_rolling', None, None, 5)
+        self.assertIs(schema.get('ok'), False, f'S7 未声明时间字段的 time_rolling 被接受了：{schema}')
+        self.assertIn('时间字段', str(schema.get('error') or ''), f'S7 拒收原因未点名时间字段：{schema}')
 
 
 if __name__ == '__main__':

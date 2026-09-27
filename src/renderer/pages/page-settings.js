@@ -561,7 +561,9 @@ function renderDemoDataSection() {
       '<div class="settings-card-header">' + t('演示数据') + '</div>' +
       '<div class="settings-card-body" id="settingsDemoDataBody">' +
         '<div class="settings-row">' +
-          '<div class="settings-label"><span>' + t('安装状态') + '</span><span>' + t('针状焦演示工艺包 + 演示任务/放大/SOP 数据 + 配套价格账套') + '</span></div>' +
+          '<div class="settings-label"><span>' + t('安装状态') + '</span><span>' + ((typeof window.moduleEnabled === 'function' && !window.moduleEnabled('economics'))
+            ? t('针状焦演示工艺包 + 演示任务/放大/SOP 数据')
+            : t('针状焦演示工艺包 + 演示任务/放大/SOP 数据 + 配套价格账套')) + '</span></div>' +
           '<span id="settingDemoStatusText" style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('检测中…') + '</span>' +
         '</div>' +
         '<div class="settings-row" style="margin-top:4px">' +

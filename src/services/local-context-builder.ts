@@ -272,6 +272,7 @@ export function buildLocalContextPack(
        FROM substance_safety_props WHERE enabled = 1`
     ).all() as Array<{ fluid: string; aliases_json: string | null; lel: number | null; uel: number | null; flash: number | null; autoign: number | null; tlv: number | null; hazard_class: string | null }>;
     if (subs.length > 0) {
+      const { mediumContainsAlias } = require('../shared/substance-medium-match') as typeof import('../shared/substance-medium-match');
       const normKey = (s: string): string => s.toLowerCase().replace(/\s+/g, '');
       const aliasIndex = new Map<string, typeof subs[number]>();
       for (const s of subs) {
@@ -284,7 +285,8 @@ export function buildLocalContextPack(
         const k = normKey(medium);
         if (!k) return null;
         if (aliasIndex.has(k)) return aliasIndex.get(k)!;
-        for (const [ak, row] of aliasIndex) { if (ak.length >= 2 && k.includes(ak)) return row; }
+        // Z1 ㊲：英文短别名按词边界（「LCO」不得命中 CO）
+        for (const [ak, row] of aliasIndex) { if (ak.length >= 2 && mediumContainsAlias(k, ak)) return row; }
         return null;
       };
       const edges = (scopedGraph?.edges ?? [])
