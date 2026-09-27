@@ -305,9 +305,19 @@ function runJ8Checks() {
   const allCodes = messagesBlock
     ? [...messagesBlock[1].matchAll(/^\s{4}([A-Z_]{4,}):/gm)].map(m => m[1])
     : [];
-  // 这三个是 AUTO_APPLY / NEEDS_CONFIRMATION 的结论，不会作为阻断摆到用户面前。
-  const NON_BLOCKING = new Set(['APPROVED_PROFILE_EXACT', 'APPROVED_TEMPLATE_EXACT', 'NAME_OR_ALIAS_CANDIDATE']);
+  // 这几个是 AUTO_APPLY / NEEDS_CONFIRMATION / IGNORED 的结论，不会作为阻断摆到用户面前。
+  // V6.8 B3 补：PROCESS_FIELD_RANKED_CANDIDATE（待确认的排序候选）与 IGNORED_BY_OPERATOR（操作员已忽略）也不是阻断。
+  // 白名单是手写的，所以下面 C0b 另行证明它们在服务端从不经由 blockedDecision 发出——防止白名单被拿来掩盖真阻断码。
+  const NON_BLOCKING = new Set(['APPROVED_PROFILE_EXACT', 'APPROVED_TEMPLATE_EXACT', 'NAME_OR_ALIAS_CANDIDATE',
+    'PROCESS_FIELD_RANKED_CANDIDATE', 'IGNORED_BY_OPERATOR']);
   const blockingCodes = allCodes.filter(code => !NON_BLOCKING.has(code));
+
+  check('C0b 非阻断白名单里的码在服务端从不经由 blockedDecision 发出（白名单不能掩盖真阻断码）', () => {
+    const blockedCalls = [...svcSrc.matchAll(/blockedDecision\(\s*[^,]+,\s*[^,]+,\s*'([A-Z_]+)'/g)].map(m => m[1]);
+    assert.ok(blockedCalls.length >= 5, `应能从服务端抓到现有阻断调用（抓到 ${blockedCalls.length} 处）——抓不到说明本断言已恒真`);
+    const leaked = blockedCalls.filter(code => NON_BLOCKING.has(code));
+    assert.deepStrictEqual(leaked, [], `这些码被当成阻断码使用却在非阻断白名单里：${leaked.join('、')}`);
+  });
 
   check('C0 前置：能从服务端现算出阻断原因码取值域（算不出来说明扫描口径失效）', () => {
     assert.ok(allCodes.length >= 10, `只扫到 ${allCodes.length} 个原因码`);

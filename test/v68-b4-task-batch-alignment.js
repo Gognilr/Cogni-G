@@ -23,7 +23,7 @@ async function main() {
     const BetterSqlite = require('better-sqlite3');
     const migration = registry.VERSIONED_MIGRATIONS.find(item => item.version === 103);
     assert.ok(migration, 'v103 必须位于唯一版本迁移登记表');
-    assert.strictEqual(db.pragma('user_version', { simple: true }), 104, '新库必须安装到 v104');
+    assert.strictEqual(db.pragma('user_version', { simple: true }), migrations.LATEST_MIGRATION_VERSION, '新库必须安装到最新迁移');
 
     const migrationProbe = new BetterSqlite(':memory:');
     migrationProbe.exec(`CREATE TABLE analysis_tasks(id INTEGER PRIMARY KEY);

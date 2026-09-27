@@ -485,7 +485,11 @@ async function renderTaskDataEditor() {
   var taskId = currentEditTaskId;
   if (!taskId) {
     window._currentEditorTaskId = null;
-    el.innerHTML = '<div class="gw-card p-8"><div class="ui-empty"><div class="ui-empty-icon">' + icon('list') + '</div><div class="ui-empty-title">' + t('请从分析任务中心选择一个任务进入编辑') + '</div></div></div>';
+    // V6.8 Z1 ㉓：本页是全屏模式（侧栏隐藏），空状态必须自带出口——登录后恢复到本页而没有任务时，
+    // 此前页面上没有任何可点的东西，操作员被困住（装机实测靠「分析发现汇聚」才绕出去）。
+    el.innerHTML = '<div class="gw-card p-8"><div class="ui-empty"><div class="ui-empty-icon">' + icon('list') + '</div><div class="ui-empty-title">' + t('请从分析任务中心选择一个任务进入编辑') + '</div>' +
+      '<div style="margin-top:12px"><button class="btn btn-primary btn-sm" ' + gwAction('tde.exitEditorFullscreen') + '>' + t('返回分析任务') + '</button></div>' +
+      '</div></div>';
     return;
   }
   // 供 OCR / LLM 文本抽取等工具读取当前编辑器任务（这两处历史上只在云端确认流程里赋值）
@@ -3432,7 +3436,7 @@ window.showHistorianBackfillModal = function() {
     t('从历史库取时序'),
     '<div style="display:flex;flex-direction:column;gap:10px">' +
       '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
-        t('对每个工艺参数字段，按锚点时刻 T₀ 与间隔从历史库最近邻取值（容差 ±15 分钟），自动填入 T₀ / T-1 / T-2 三列。查不到的字段留空。历史库数据来自「数据导入中心」。') +
+        t('按锚点时刻 T₀ 与间隔从历史库最近邻取值（容差 ±15 分钟）：工艺参数填入 T₀ / T-1 / T-2 三列，实际值为空时补 T₀；原料、中间产物、产品指标的空格补 T₀ 值，已有的数不覆盖。查不到的字段留空。历史库数据来自「数据导入中心」。') +
       '</div>' +
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + t('锚点时刻 T₀') + '</label>' +
         '<input id="histBackfillT0" type="datetime-local" class="gw-input mono" value="' + nowLocal + '" style="width:200px"></div>' +

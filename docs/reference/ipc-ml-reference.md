@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-09-24T07:35:07.205Z
-- 命名空间：89　preload 方法：617　handler：751　ML 端点：33
+- 生成时间：2026-09-25T22:09:36.463Z
+- 命名空间：88　preload 方法：612　handler：746　ML 端点：33
 
 ## 一、IPC 通道（window.api）
 
@@ -710,16 +710,6 @@
 |---|---|---|---|
 | `orchestrator.getStatus` | `orchestrator:getStatus` | — | ipc_result |
 | `orchestrator.preview` | `orchestrator:preview` | `taskId`, `interactive?` | ipc_result |
-
-### `outbound.*`
-
-| API | 通道 | 参数 | 返回契约 |
-|---|---|---|---|
-| `outbound.approve` | `outbound:approve` | `approvalUuid`, `operator`, `note?` | ipc_result |
-| `outbound.getPending` | `outbound:getPending` | `approvalUuid` | ipc_result |
-| `outbound.listAudits` | `outbound:listAudits` | `taskId` | ipc_result |
-| `outbound.listPending` | `outbound:listPending` | — | ipc_result |
-| `outbound.reject` | `outbound:reject` | `approvalUuid`, `operator`, `note?` | ipc_result |
 
 ### `pack.*`
 

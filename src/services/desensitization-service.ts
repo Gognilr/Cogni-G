@@ -40,8 +40,15 @@ export interface DesensitizedPayloadField {
   field_name: string;
   original_value: number | string | null;
   desensitized_value: number | string | null;
-  level: 'P0' | 'P1' | 'P2' | 'P3' | 'DIMLESS';
+  /**
+   * P0–P3/DIMLESS 可在预览下拉里改写为规则；V6.8 Z1 起预览取真实管线输出，另有四种只读档：
+   * AFFINE（系统默认仿射变换+噪声）、DEVIATION（相对目标偏差率）、PSEUDONYM（伪名）、
+   * UNCOVERED（管线没有为该项留下任何策略映射——发送前的覆盖检查会整单阻断）。
+   */
+  level: 'P0' | 'P1' | 'P2' | 'P3' | 'DIMLESS' | 'AFFINE' | 'DEVIATION' | 'PSEUDONYM' | 'UNCOVERED';
   category: string;
+  /** 管线实际应用的策略码（task_field_mappings.strategy_type）；模拟预览时为空。 */
+  strategy_type?: string | null;
 }
 
 export interface DesensitizedPayload {
@@ -52,7 +59,24 @@ export interface DesensitizedPayload {
   p3_count: number;
   /** P4-1：无量纲化字段数（独立计数，前端统计条展示） */
   dimless_count: number;
+  affine_count?: number;
+  deviation_count?: number;
+  pseudonym_count?: number;
+  uncovered_count?: number;
+  /** 'pipeline'＝逐项取自本次真实脱敏管线写下的映射；缺省为旧模拟口径。 */
+  source?: 'pipeline';
 }
+
+const PIPELINE_STRATEGY_LEVEL: Record<string, DesensitizedPayloadField['level']> = {
+  P0_BLOCK: 'P0',
+  STAT_PERTURB: 'P1',
+  RANGE_CLIP: 'P2',
+  P3_PASS: 'P3', P3_ALIAS: 'P3',
+  DIMENSIONLESS: 'DIMLESS', BUCKINGHAM_PI: 'DIMLESS',
+  P2_AFFINE: 'AFFINE',
+  P1_DEVIATION: 'DEVIATION',
+  FPE_PSEUDONYM: 'PSEUDONYM', HMAC_PSEUDONYM: 'PSEUDONYM',
+};
 
 export class DesensitizationService {
   private parseStrategyConfig(rule: any): StrategyConfig & { ref_source?: string } {
@@ -441,6 +465,83 @@ export class DesensitizationService {
   }
 
   // ======================== 预览与辅助功能 ========================
+  /**
+   * V6.8 Z1（R5「看到的就是出去的」）：逐项预览必须取自真实脱敏管线，而不是另算一套。
+   *
+   * 旧预览（previewDesensitizedPayload）自带一套模拟算法：无规则一律按「3% 扰动、固定种子」
+   * 展示；真实管线对原料/工艺指标默认走仿射变换+噪声、对结果/产品走偏差率。装机实测预览列
+   * 29 项「统计扰动」，实际出境 17 项仿射值，另 12 项根本没有策略——操作者核对的不是要发出去的东西。
+   *
+   * 调用前提：刚对该任务跑过 `desensitizationPipeline.desensitize()`（它先清掉本任务未绑定调用的
+   * 旧映射再逐项写入），故 external_call_id 为空的映射即本次运行的完整结果。数值因加噪每次重算
+   * 都会变，最终以发送前逐请求完整预览为准；这里保证的是「策略与形态」和真实发送一致。
+   */
+  previewFromPipelineRun(taskId: number): DesensitizedPayload | null {
+    const detail = processRepository.getTaskDetail(taskId);
+    if (!detail) return null;
+
+    const latest = new Map<string, { strategy_type: string; desensitized_value: string }>();
+    const rows = getDatabase().prepare(`SELECT target_field_category, original_field_code, desensitized_value, strategy_type
+      FROM task_field_mappings
+      WHERE task_id = ? AND external_call_id IS NULL AND strategy_type != 'FIELD_ALIAS'
+      ORDER BY id DESC`).all(taskId) as Array<{
+        target_field_category: string; original_field_code: string; desensitized_value: string; strategy_type: string;
+      }>;
+    for (const row of rows) {
+      const key = `${row.target_field_category}:${row.original_field_code}`;
+      if (!latest.has(key)) latest.set(key, { strategy_type: row.strategy_type, desensitized_value: row.desensitized_value });
+    }
+
+    const fields: DesensitizedPayloadField[] = [];
+    const push = (category: string, fieldCode: string, fieldName: string, original: number | string | null): void => {
+      const applied = latest.get(`${category}:${fieldCode}`);
+      const level = applied ? (PIPELINE_STRATEGY_LEVEL[applied.strategy_type] ?? 'UNCOVERED') : 'UNCOVERED';
+      fields.push({
+        field_code: fieldCode,
+        field_name: fieldName,
+        original_value: original,
+        // 未覆盖项如实展示原值：它就是此刻请求里的样子（发送前会被覆盖检查整单阻断）。
+        desensitized_value: applied ? applied.desensitized_value : original,
+        level,
+        category,
+        strategy_type: applied ? applied.strategy_type : null,
+      });
+    };
+    for (const m of detail.raw_material_metrics) {
+      const orig = m.value_number != null ? m.value_number : (m.value_text || null);
+      if (!m.is_external_send && !latest.has(`${TargetFieldCategory.RAW_MATERIAL}:${m.field_code}`)) continue;
+      push(TargetFieldCategory.RAW_MATERIAL, m.field_code, m.field_name, orig);
+    }
+    for (const m of detail.process_metric_values) {
+      const orig = m.actual_value != null ? m.actual_value : (m.setpoint_value != null ? m.setpoint_value : null);
+      if (!m.is_external_send && !latest.has(`${TargetFieldCategory.METRIC}:${m.field_code}`)) continue;
+      push(TargetFieldCategory.METRIC, m.field_code, m.field_name, orig);
+    }
+    for (const r of detail.stage_result_values) {
+      push(TargetFieldCategory.RESULT, r.result_code, r.result_name,
+        r.current_value_number != null ? r.current_value_number : (r.current_value_text || null));
+    }
+    for (const p of detail.product_result_values) {
+      push(TargetFieldCategory.PRODUCT, p.field_code, p.field_name,
+        p.current_value_number != null ? p.current_value_number : (p.current_value_text || null));
+    }
+
+    const count = (level: DesensitizedPayloadField['level']): number => fields.filter(f => f.level === level).length;
+    return {
+      fields,
+      p0_count: count('P0'),
+      p1_count: count('P1'),
+      p2_count: count('P2'),
+      p3_count: count('P3'),
+      dimless_count: count('DIMLESS'),
+      affine_count: count('AFFINE'),
+      deviation_count: count('DEVIATION'),
+      pseudonym_count: count('PSEUDONYM'),
+      uncovered_count: count('UNCOVERED'),
+      source: 'pipeline',
+    };
+  }
+
   previewDesensitizedPayload(taskId: number): DesensitizedPayload | null {
     const detail = processRepository.getTaskDetail(taskId);
     if (!detail) return null;

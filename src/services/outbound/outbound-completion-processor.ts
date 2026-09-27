@@ -18,6 +18,7 @@ import { applyLlmOutputPolicy } from '../llm-output-policy-service';
 import { auditRepository } from '../../repositories/audit-repository';
 import { validateC5StructuredResponse, type C5EvidenceReference } from './c5-outbound-gate';
 import { filterHardViolations } from './outbound-scrub';
+import { restoreOutboundIdentityPayload } from './outbound-identity-projection';
 
 export interface CompletionProcessBlocked {
   ok: false;
@@ -103,6 +104,8 @@ export function processOutboundCompletion(input: {
 
   let restoredResult: ReturnType<typeof desensitizationPipeline.restore>;
   try {
+    // V6.8 Z1 ⑳：先把出境代号还原为本地字段编码/名称，数值还原与第二道规则校验才对得上字段。
+    responsePayload = restoreOutboundIdentityPayload(taskId, responsePayload);
     restoredResult = desensitizationPipeline.restore(taskId, responsePayload as unknown as Record<string, unknown>);
   } catch (secondRuleErr) {
     return {

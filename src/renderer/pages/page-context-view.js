@@ -95,6 +95,11 @@ var _DZ_LEVEL = {
   P2:      { cls: 'dz-p2', label: '裁剪', desc: '区间裁剪' },
   P3:      { cls: 'dz-p3', label: '直传', desc: '明文出境' },
   DIMLESS: { cls: 'dz-dimless', label: '无量纲', desc: '比值化' },
+  // V6.8 Z1：预览取自真实管线后才会出现的四档（系统默认策略/伪名/未覆盖）。
+  AFFINE:    { cls: 'dz-p2', label: '仿射', desc: '系统默认：仿射变换+噪声' },
+  DEVIATION: { cls: 'dz-p2', label: '偏差率', desc: '系统默认：相对目标偏差率' },
+  PSEUDONYM: { cls: 'dz-dimless', label: '伪名', desc: '伪名替换' },
+  UNCOVERED: { cls: 'dz-p3', label: '未覆盖', desc: '未应用任何策略，发送会被阻断' },
 };
 
 async function _buildOutboundPreflight(taskId) {
@@ -128,6 +133,10 @@ async function _buildOutboundPreflight(taskId) {
     _dzPill('P0', preview.p0_count), _dzPill('P1', preview.p1_count),
     _dzPill('P2', preview.p2_count), _dzPill('P3', preview.p3_count),
     _dzPill('DIMLESS', preview.dimless_count),
+    preview.affine_count ? _dzPill('AFFINE', preview.affine_count) : '',
+    preview.deviation_count ? _dzPill('DEVIATION', preview.deviation_count) : '',
+    preview.pseudonym_count ? _dzPill('PSEUDONYM', preview.pseudonym_count) : '',
+    preview.uncovered_count ? _dzPill('UNCOVERED', preview.uncovered_count) : '',
   ].join('');
   var p3warn = (preview.p3_count > 0)
     ? '<div class="preflight-p3warn">' + icon('alert', { size: 12 }) + ' ' +

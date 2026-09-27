@@ -311,20 +311,20 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     }
 
     // P4-2: 保真度评分 — 构建上下文包、运行脱敏、计算三分量保真度分
+    // V6.8 Z1（R5）：逐项预览取自本次真实管线运行写下的映射，与实际出境同一口径。
+    // 管线跑不起来时不再退回模拟算法——那会把「从未算过的值」当成将要发出去的值展示。
     let fidelity: import('../../services/desensitization-pipeline').FidelityScoreResult | null = null;
-    if (taskDetail) {
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const { taskContextBuilder } = require('../../services/task-context-builder') as
-          { taskContextBuilder: { build(d: typeof taskDetail): import('../../shared/types').TaskContextPackage } };
-        const contextPkg = taskContextBuilder.build(taskDetail);
-        const desensitizedPkg = desensitizationPipeline.desensitize(taskId, contextPkg);
-        fidelity = desensitizationPipeline.computeFidelityScore(contextPkg, desensitizedPkg);
-      } catch { /* ignore — fidelity 是增强信息，不影响主流程 */ }
-    }
+    if (!taskDetail) return null;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { taskContextBuilder } = require('../../services/task-context-builder') as
+      { taskContextBuilder: { build(d: typeof taskDetail): import('../../shared/types').TaskContextPackage } };
+    const contextPkg = taskContextBuilder.build(taskDetail);
+    const desensitizedPkg = desensitizationPipeline.desensitize(taskId, contextPkg);
+    try {
+      fidelity = desensitizationPipeline.computeFidelityScore(contextPkg, desensitizedPkg);
+    } catch { /* ignore — fidelity 是增强信息，不影响主流程 */ }
 
-    // previewDesensitizedPayload 读取 task_field_mappings，需在 desensitize 之后调用
-    const fieldPreview = desensitizationService.previewDesensitizedPayload(taskId);
+    const fieldPreview = desensitizationService.previewFromPipelineRun(taskId);
     return fieldPreview ? { ...fieldPreview, prompt_text: promptText, template_name: templateName, fidelity } : null;
   });
 

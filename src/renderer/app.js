@@ -538,7 +538,13 @@ function _destroyModalNow(dialog) {
   if (tc && tc.parentNode !== document.body) document.body.appendChild(tc);
 }
 
-function showModal(title, bodyHtml, footerHtml, wide) {
+/**
+ * options.dismissible === false：只能通过弹窗里的显式按钮关闭——点遮罩、按 Esc 不关，也不显示右上角 ×。
+ * V6.8 Z1 ⑲：完整外发预览沿用通用弹窗时，点一下遮罩就关闭，而关闭被当作「操作员拒绝」，
+ * 整次分析被静默取消（装机实测：负责人核对完正准备确认时，预览已被取消）。
+ */
+function showModal(title, bodyHtml, footerHtml, wide, options) {
+  var dismissible = !(options && options.dismissible === false);
   closeModal();
   // 关闭动画是异步的：不等它，旧弹层直接摘掉——否则同一个 id 会同时存在两个。
   Array.prototype.slice.call(document.querySelectorAll('#globalModal')).forEach(_destroyModalNow);
@@ -550,7 +556,7 @@ function showModal(title, bodyHtml, footerHtml, wide) {
     '<div class="modal' + (wide ? ' modal-lg' : '') + '">' +
       '<div class="modal-header">' +
         '<h3>' + title + '</h3>' +
-        '<button class="modal-close" ' + gwAction('app.closeModal') + ' aria-label="' + t('关闭') + '">&times;</button>' +
+        (dismissible ? '<button class="modal-close" ' + gwAction('app.closeModal') + ' aria-label="' + t('关闭') + '">&times;</button>' : '') +
       '</div>' +
       '<div class="modal-body">' + bodyHtml + '</div>' +
       (footerHtml ? '<div class="modal-footer">' + footerHtml + '</div>' : '') +
@@ -560,19 +566,19 @@ function showModal(title, bodyHtml, footerHtml, wide) {
   dialog.showModal();
   trapFocus(dialog);
 
-  // 原生 cancel 事件（Esc 键）→ 走动画关闭
+  // 原生 cancel 事件（Esc 键）→ 走动画关闭（不可随手关闭的弹窗只拦截、不关闭）
   dialog.addEventListener('cancel', function(e) {
     e.preventDefault();
-    closeModal();
+    if (dismissible) closeModal();
   });
   // 点击 backdrop 关闭
   dialog.addEventListener('click', function(e) {
-    if (e.target === dialog) closeModal();
+    if (dismissible && e.target === dialog) closeModal();
   });
 
   if (_modalEscHandler) document.removeEventListener('keydown', _modalEscHandler);
   _modalEscHandler = function(e) {
-    if (e.key === 'Escape') { e.preventDefault(); closeModal(); }
+    if (e.key === 'Escape') { e.preventDefault(); if (dismissible) closeModal(); }
   };
   document.addEventListener('keydown', _modalEscHandler);
 }
@@ -1593,7 +1599,8 @@ var _pageRuntimeScripts = {
   'page-process-graph': [
     '../../node_modules/@antv/x6/dist/index.js',
     '../../node_modules/@antv/x6-plugin-export/dist/index.js',
-    'pages/pid-symbols.js', 'pages/pg-node-types.js', 'pages/process-graph-api.js',
+    // pid-symbols.js 已由 index.html 常驻加载（V6.8 Z1 ㉒），此处不再重复加载——重复执行会重置其注册标记。
+    'pages/pg-node-types.js', 'pages/process-graph-api.js',
     'pages/process-graph-state.js', 'pages/process-graph-view.js',
     // V6.4 O64-4：从 page-process-graph.js 搬出的字典 Tab 模块。只声明函数、
     // 加载时不执行渲染，故与主文件先后无关；漏登记的表现是「字典管理里某个 Tab
@@ -3304,7 +3311,10 @@ window._restoreLastPage = async function() {
   try {
     var key = 'ui_last_page:' + currentUserInfo.id;
     var result = await window.api.settingsControl.getPreference(key);
-    return result && result.ok ? result.data : result;
+    var page = result && result.ok ? result.data : result;
+    // V6.8 Z1 ㉓：编辑页只能从具体任务进入；登录恢复时没有当前任务就落到分析任务页，不进全屏空页。
+    if (page === 'page-task-data-editor' && !(typeof currentEditTaskId !== 'undefined' && currentEditTaskId)) return 'page-task-center';
+    return page;
   } catch (e) { return null; }
 };
 

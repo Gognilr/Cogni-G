@@ -662,6 +662,13 @@ export class ModelConfigService {
     this.ensureInitialized();
     const provider = this.providers.find(p => p.id === id);
     if (!provider) return false;
+    // V6.8 Z1：此前只翻 is_default、不看也不改 enabled，IPC 仍照记 MODEL_PROVIDER_ACTIVATED。
+    // 装机实测：填好 Key 点「设为默认」后库里是 enabled=false/is_default=true，选模型弹窗报
+    // 「暂无已启用的大模型」。「设为默认」即激活：可用（本地或已配 Key 的云端）就一并启用，
+    // 不可用则拒绝——不留下「默认却未启用」的状态。
+    const usable = provider.provider_type === 'local' || !!provider.api_key;
+    if (!provider.enabled && !usable) return false;
+    provider.enabled = true;
     this.providers.forEach(p => { p.is_default = (p.id === id); });
     this.saveToStorage();
     return true;

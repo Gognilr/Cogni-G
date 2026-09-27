@@ -228,9 +228,13 @@ function buildSection2(
       }
     }
 
-    // 流量（归一化或原值）
+    // 流量：与设计参数同一口径——能按 industrial_limits 归一化才输出，否则省略。
+    // V6.8 Z1：此前「归一化或原值」直接输出原始工程流量，名字却叫 flow_normalized。
     if (edge.flow_quantity != null) {
-      lines.push(`      flow_normalized: ${edge.flow_quantity.toFixed(4)}`);
+      const normF = ctx.normalizeDimension(edge.flow_quantity, 'flow_quantity');
+      if (normF !== null) {
+        lines.push(`      flow_normalized: ${normF.deviation.toFixed(4)}`);
+      }
     }
 
     if (edge.is_feedback_loop) {
@@ -302,15 +306,24 @@ function buildSection3(
     if (dev2 !== null) {
       lines.push(`      deviation_t2: ${_fmtDev(dev2)}`);
     }
-    // 速率和加速度（有量纲数字已去掉单位，只保留数值趋势）
-    if (derivs.rate_per_hour !== null) {
-      lines.push(`      rate_dimensionless: ${derivs.rate_per_hour >= 0 ? '+' : ''}${derivs.rate_per_hour}`);
+    // V6.8 Z1 ⑨：本段只允许无量纲量出境。此前 rate/accel 是原单位下的每小时变化量（名字叫
+    // dimensionless 其实不是），temporal_description 直接拼了原值（「当前值 504.92，无历史时序」）——
+    // 同一字段在字段映射里走仿射变换，这里却把明文交了出去（装机外发预览实测）。
+    // 速率/加速度按该字段安全范围宽度归一化（与 deviation_t* 同一尺度），取不到范围就不写；
+    // 描述只保留趋势与发散状态，不含任何数值。
+    const range = (m.max_value != null && m.min_value != null) ? m.max_value - m.min_value : null;
+    const perRange = (v: number): string => {
+      const x = Math.round((v / (range as number)) * 1e4) / 1e4;
+      return `${x >= 0 ? '+' : ''}${x}`;
+    };
+    if (derivs.rate_per_hour !== null && range !== null && range > 0) {
+      lines.push(`      rate_dimensionless: ${perRange(derivs.rate_per_hour)}  # 每小时变化量 / 安全范围宽度`);
     }
-    if (derivs.acceleration !== null) {
-      lines.push(`      accel_dimensionless: ${derivs.acceleration >= 0 ? '+' : ''}${derivs.acceleration}`);
+    if (derivs.acceleration !== null && range !== null && range > 0) {
+      lines.push(`      accel_dimensionless: ${perRange(derivs.acceleration)}`);
     }
     lines.push(`      divergence_status: "${derivs.divergence}"`);
-    lines.push(`      temporal_description: "${derivs.natural_language.replace(/\"/g, "'")}"`);
+    lines.push(`      temporal_description: "${outboundTemporalDescription(derivs.rate_per_hour, derivs.divergence)}"`);
 
     // 操作员趋势标签
     if (m.operator_trend_tag && isValidTrendTag(m.operator_trend_tag)) {
@@ -384,6 +397,19 @@ function buildSection4(
 }
 
 // ─── 私有工具函数 ──────────────────────────────────────────────────────────────
+
+/** V6.8 Z1 ⑨：出境用的时序描述——只含趋势与发散状态，不含任何数值（原值、速率均不出现）。 */
+export function outboundTemporalDescription(ratePerHour: number | null, divergence: string): string {
+  if (ratePerHour === null) return '无历史时序，趋势未知';
+  const direction = ratePerHour > 0 ? '上升' : ratePerHour < 0 ? '下降' : '持平';
+  const state: Record<string, string> = {
+    DIVERGING: '呈【加速发散】状态',
+    CONVERGING: '正在【趋于收敛】',
+    OSCILLATING: '存在【振荡】迹象',
+    STABLE: '处于【平稳】状态',
+  };
+  return `近期${direction}${state[divergence] ? '，' + state[divergence] : ''}`;
+}
 
 /** 格式化偏离度：正数加 +，保留 3 位小数 */
 function _fmtDev(dev: number): string {

@@ -577,6 +577,17 @@ function trainingSchemaFacts(
     return {};
   }
 }
+/**
+ * V6.8 Z1 ㉑：同一文件（同 SHA-256）已导入过。带上原回执编号，让界面直接接回那份回执的
+ * 完成页（建任务 / 补进已有任务），而不是只闪一条提示、把人晾在原地。
+ */
+export class DuplicateImportError extends Error {
+  constructor(readonly batchId: number, readonly importedAt: string) {
+    super(`该文件已于 ${importedAt} 导入（批次 #${batchId}）。如需补录未映射位号，请使用"仅重跑映射"功能。`);
+    this.name = 'DuplicateImportError';
+  }
+}
+
 export class HistorianImportService {
   constructor(
     private readonly databaseProvider: () => ReturnType<typeof getDatabase> = getDatabase,
@@ -882,6 +893,11 @@ export class HistorianImportService {
     const mappings = validatedPlan
       ? this.mappingMapFromPlan(validatedPlan)
       : this.loadMappingMap();
+    // V6.8 B3 补：操作员已确认「不导入」的列不产生样本，也不进入未映射例外（否则每次导入都制造同一批噪音）。
+    const ignoredTags = new Set((validatedPlan?.decisions ?? [])
+      .filter(decision => decision.disposition === 'IGNORED')
+      .map(decision => decision.raw_tag.trim()));
+    let ignoredReadings = 0;
     if (validatedPlan && mappings.size === 0) {
       const reasons = [...new Set(validatedPlan.decisions
         .filter(decision => decision.disposition !== 'AUTO_APPLY')
@@ -948,6 +964,7 @@ export class HistorianImportService {
               insertStageSample.run(sample.tag, sample.fieldCode, sample.sampledAt, sample.value);
             }
             for (const row of chunk.unmapped) {
+              if (ignoredTags.has(String(row.tag).trim())) { ignoredReadings += 1; continue; }
               insertStageUnmapped.run(row.tag, row.sampledAt, row.value);
             }
           })();
@@ -960,6 +977,10 @@ export class HistorianImportService {
 
       const facts = metadata as HistorianStreamMetadata;
       const result = streamResult as HistorianStreamResult;
+      if (ignoredTags.size > 0) {
+        result.unmappedTagCounts = result.unmappedTagCounts.filter(item => !ignoredTags.has(String(item.tag).trim()));
+        result.unmappedReadings = Math.max(0, result.unmappedReadings - ignoredReadings);
+      }
       // R30：`timeFrom`/`timeTo` 只由**已映射**读数产生（见 historian-stream-worker 的 take()）。
       // 一条位号都没映射上时它们为 null，下游 `validateIndustrialDataContract` 收到空串后报
       // `eventTime 不能为空`——把一次映射失败说成时间戳缺失，操作员会去查源文件的时间列。
@@ -994,7 +1015,7 @@ export class HistorianImportService {
       );
       const duplicate = findReceiptBySha(facts.sha256, db);
       if (duplicate) {
-        throw new Error(`该文件已于 ${duplicate.imported_at} 导入（批次 #${duplicate.batch_id}）。如需补录未映射位号，请使用"仅重跑映射"功能。`);
+        throw new DuplicateImportError(Number(duplicate.batch_id), String(duplicate.imported_at));
       }
       const fieldProcesses = this.fieldProcessMap();
       const batchProcesses = new Set<string>();

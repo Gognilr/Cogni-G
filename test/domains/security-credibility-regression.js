@@ -398,7 +398,9 @@ async function runSecurityCredibilityRegression({
     });
 
     await t('SHB-5 服务端对整字段无命中的行计入 no_data（不漏计）', () => {
-      assert(/if \(cells\.length === 0\) \{\s*result\.no_data \+= 1;/.test(svcSrc), '无任何命中的行应计入 no_data');
+      // V6.8 Z1 ㉕：只补空格后，「已有值无需补」的行也会 cells 为空——这类行不算没数据；
+      // 仍须保证「整行无任何命中」计入 no_data（功能口径另由 v68-b2-lab-historian-lineage 动态断言）。
+      assert(/if \(cells\.length === 0\) \{[\s\S]{0,300}?if \(!anyHit\) \{\s*result\.no_data \+= 1;/.test(svcSrc), '无任何命中的行应计入 no_data');
     });
 
     await t('SHB-6 回填成功提示同步 en.js（i18n 规则 #9）', () => {

@@ -484,6 +484,10 @@
   <script src="pages/evidence-drawer.js"></script>
   <!-- V6.0 G5c：三层披露通用组件（window.ThreeTierDisclosure，L3 复用上面的 EvidenceDrawer；须在各 page-*.js 之前） -->
   <script src="pages/three-tier-disclosure.js"></script>
+  <!-- V6.8 Z1 ㉒：P&ID 小图标（window.pidMiniSymbol）被任务中心/任务数据编辑直接调用，必须常驻；
+       此前只随工艺组态懒加载，未进过组态页时「从工艺图谱导入装置结构」报 pidMiniSymbol is not a function。
+       本文件加载时不依赖 X6（registerPidSymbols 在调用时才检查 X6）。 -->
+  <script src="pages/pid-symbols.js"></script>
   <!-- 页面模块（按页面导航顺序加载） -->
   <script src="pages/page-dashboard.js"></script>
   <script src="pages/page-task-center.js"></script>

@@ -487,10 +487,11 @@ export class DesensitizationPipeline {
       log.warn(`[DesensitizationPipeline] clearTaskFieldMappings failed:: ${err}`);
     }
 
-    // 构建5级规则映射表（有模板时按模板，无模板时全空）
-    const ruleMaps = (options?.templateId != null && !isNaN(options.templateId))
-      ? this.buildRuleMaps(options.templateId)
-      : { fieldExact: new Map(), standardType: new Map(), sensitivity: new Map(), categoryDefault: new Map(), systemDefault: null } as PipelineRuleMaps;
+    // 构建5级规则映射表：规则表里已启用的规则是基础策略；激活模板若列了规则清单则覆盖之。
+    // V6.8 Z1 ⑭：此前「有模板按模板、无模板全空」，而种子模板的 rule_ids 全是 []——
+    // 规则表页新增的规则、预览下拉写入的规则一条都不生效，操作员配置是死配置。
+    const ruleMaps = this.buildRuleMaps(
+      options?.templateId != null && !isNaN(options.templateId) ? options.templateId : undefined);
 
     // 加载全部字段元数据（standard_field_type / sensitivity_level）供fallback使用
     const fieldMetaMap = this.buildFieldMetaMap();
@@ -635,21 +636,29 @@ export class DesensitizationPipeline {
    *   category_default → categoryDefault map，key = target_field_category
    *   system_default   → systemDefault（单个兜底规则，取最后一条）
    */
-  private buildRuleMaps(templateId: number): PipelineRuleMaps {
+  private buildRuleMaps(templateId?: number): PipelineRuleMaps {
     const maps: PipelineRuleMaps = {
       fieldExact: new Map(), standardType: new Map(),
       sensitivity: new Map(), categoryDefault: new Map(), systemDefault: null,
     };
     try {
-      const template = auditRepository.getStrategyTemplateById(templateId);
-      if (!template || !template.rule_ids || template.rule_ids.length === 0) return maps;
-
       const allRules = auditRepository.listDesensitizationRules();
-      const ruleIdSet = new Set<number>(template.rule_ids);
+      const template = templateId != null ? auditRepository.getStrategyTemplateById(templateId) : null;
+      const templateIds = new Set<number>(template && Array.isArray(template.rule_ids) ? template.rule_ids : []);
+      // 基础规则先登记，模板规则后登记（同键覆盖）。
+      const ordered = [
+        ...allRules.filter(rule => !templateIds.has(rule.id)),
+        ...allRules.filter(rule => templateIds.has(rule.id)),
+      ];
+      // 规则表单的「工艺参数/中间产物」存为 process/intermediate，管线按 metric/result 查找（⑭）。
+      const CATEGORY_ALIAS: Record<string, string> = { process: 'metric', process_metric: 'metric', intermediate: 'result' };
       let exactCount = 0, fallbackCount = 0;
 
-      for (const rule of allRules) {
-        if (!ruleIdSet.has(rule.id) || !rule.enabled) continue;
+      for (const rawRule of ordered) {
+        if (!rawRule.enabled) continue;
+        const rule = CATEGORY_ALIAS[rawRule.target_field_category]
+          ? { ...rawRule, target_field_category: CATEGORY_ALIAS[rawRule.target_field_category] } as typeof rawRule
+          : rawRule;
         const mode = (rule as any).match_mode || 'field_exact';
         switch (mode) {
           case 'standard_type':
@@ -677,7 +686,7 @@ export class DesensitizationPipeline {
             exactCount++;
         }
       }
-      log.info(`[Pipeline] 策略模板「${template.template_name}」激活，精确${exactCount}条，fallback${fallbackCount}条`);
+      log.info(`[Pipeline] 规则映射：${template ? `模板「${template.template_name}」（${templateIds.size} 条覆盖）+ ` : ''}规则表，精确${exactCount}条，fallback${fallbackCount}条`);
     } catch (e) {
       log.error(`[Pipeline] buildRuleMaps 失败:: ${e}`);
     }
@@ -1450,7 +1459,9 @@ export class DesensitizationPipeline {
                   for (const field of metricFields) {
                     const fv = m[field];
                     if (typeof fv === 'number' && isFinite(fv)) {
-                      m[field] = Math.round((fv / dr.ref) * 1e6) / 1e6;
+                      // ⑯：标准差按 |ref| 缩放，基准为负时不产生负的离散度。
+                      const divisor = field === 'fluctuation_value' ? Math.abs(dr.ref) : dr.ref;
+                      m[field] = Math.round((fv / divisor) * 1e6) / 1e6;
                     }
                   }
                   m.field_name = `${origName}_ratio（相对设计基准的比值）`;
@@ -1544,13 +1555,18 @@ export class DesensitizationPipeline {
             const actualVal = m.actual_value as number | null;
             if (typeof actualVal === 'number') {
               const params = this.getAffineParams(fieldCode, actualVal, taskId);
-              const fields = ['actual_value', 'setpoint_value', 'average_value', 'max_value', 'min_value', 'fluctuation_value'] as const;
+              const fields = ['actual_value', 'setpoint_value', 'average_value', 'max_value', 'min_value'] as const;
               for (const field of fields) {
                 const val = m[field] as number | null;
                 if (typeof val === 'number') {
                   const desensitized = params.a * val + params.b + params.epsilon;
                   m[field] = Math.round(desensitized * 10000) / 10000;
                 }
+              }
+              // V6.8 Z1 ⑯：窗口标准差是离散度，平移不变——只乘 |a|。此前与实测值同套 a·x+b+ε，
+              // 装机出境里电耗波动成了 -6267.96（负的标准差），模型拿到的是无意义的数。
+              if (typeof m.fluctuation_value === 'number') {
+                m.fluctuation_value = Math.round(Math.abs(params.a) * (m.fluctuation_value as number) * 10000) / 10000;
               }
               this.saveMapping(taskId, TargetFieldCategory.METRIC, fieldCode,
                 m.field_name as string, String(actualVal), String(m.actual_value),
@@ -1726,12 +1742,80 @@ export class DesensitizationPipeline {
         this.saveMapping(taskId, TargetFieldCategory.RESULT, resultCode,
           r.result_name as string, String(current), r.current_value as string,
           'P1_DEVIATION', JSON.stringify({ target_value: target, target_unit: r.unit as string || '', deviation_rate: Math.round(deviationRate * 10000) / 10000, deviation_display: r.current_value as string }));
+      } else {
+        this.applyUntargetedResultDefault(taskId, TargetFieldCategory.RESULT, resultCode, r, 'result_name');
       }
     }
   }
 
+  /**
+   * V6.8 Z1：阶段结果/产品指标的默认策略原本只有「相对目标的偏差率」一种。没有目标值时
+   * 既不变换也不留映射，数值原样留在上下文里：发送前的策略覆盖检查因此整单阻断，
+   * 预览却把它显示成「已扰动」（装机实测：29 个字段里 12 个如此，全是无目标值的结果）。
+   * 无目标值时按设计值或极值中点转为比值（不用历史 P50，见方法内说明），绝对值不出境；
+   * 基准也缺失时降级为 Laplace 扰动（与无量纲化降级同一参数）；非数值结果一律屏蔽。
+   */
+  private applyUntargetedResultDefault(
+    taskId: number,
+    category: TargetFieldCategory,
+    fieldCode: string,
+    item: Record<string, unknown>,
+    nameKey: 'result_name' | 'field_name',
+  ): void {
+    const rawVal = item.current_value;
+    const origName = String(item[nameKey] ?? fieldCode);
+    const numVal = typeof rawVal === 'number' ? rawVal : (typeof rawVal === 'string' ? parseFloat(rawVal) : NaN);
+    if (!Number.isFinite(numVal)) {
+      const origStr = rawVal == null ? '' : String(rawVal);
+      if (origStr !== '') item.current_value = '[已屏蔽]';
+      this.saveMapping(taskId, category, fieldCode, origName, origStr, origStr === '' ? '' : '[已屏蔽]',
+        'P0_BLOCK', JSON.stringify({ default_reason: origStr === '' ? 'no_value' : 'no_target_non_numeric' }));
+      return;
+    }
+    // V6.8 Z1 ⑫：默认策略不用历史 P50 作基准。单批导入时 P50 就出自这批数据本身，比值恒≈1.000，
+    // 装机外发预览里 12 项产品/结果全是 1.00x，模型读不出任何水平信息；只认设计值/极值中点，
+    // 否则走 Laplace 扰动（保留量级）。显式配置的 dimensionless 规则仍按原口径（含 P50）。
+    const resolved = this.resolveDimensionlessRef(fieldCode, null);
+    const dr = resolved && resolved.source !== 'hist_p50' ? resolved : null;
+    if (dr) {
+      item.current_value = Math.round((numVal / dr.ref) * 1e6) / 1e6;
+      item[nameKey] = `${origName}_ratio（相对设计基准的比值）`;
+      this.saveMapping(taskId, category, fieldCode, origName, String(numVal), String(item.current_value),
+        'DIMENSIONLESS', JSON.stringify({ ref: dr.ref, ref_source: dr.source, default_reason: 'no_target' }));
+      this.recordDimensionlessRef(taskId, fieldCode, dr.ref, dr.source);
+      return;
+    }
+    const sensitivity = Math.max(Math.abs(numVal) * 0.1, 1e-6);
+    const noise = this.laplaceMechanism(sensitivity, 2.0);
+    const perturbed = Math.round((numVal + noise) * 10000) / 10000;
+    item.current_value = perturbed;
+    this.saveMapping(taskId, category, fieldCode, origName, String(numVal), String(perturbed),
+      'STAT_PERTURB', JSON.stringify({ noise: Math.round(noise * 10000) / 10000, epsilon_budget: 2.0, default_reason: 'no_target_no_ref' }));
+  }
+
   private processLayer5(pkg: TaskContextPackage, taskId: number, ruleMaps: PipelineRuleMaps, fieldMetaMap: Map<string, FieldMeta>): void {
     const products = pkg.layer5_product_quality as Array<Record<string, unknown>>;
+    // V6.8 Z1：产品层同时带 current_value 与 actual_value（二者都取自同一实测值），各策略分支只改
+    // 前者——装机外发预览里 9 个产品指标的全精度原值经 actual_value 出境，被兜底扫描拦下。
+    // 处理完后：actual_value 与原 current_value 相同则同步为出境值；不同的交给残留清扫变换或剔除。
+    const originalCurrent = new Map<Record<string, unknown>, unknown>(products.map(p => [p, p.current_value]));
+    try { this.processLayer5Values(products, taskId, ruleMaps, fieldMetaMap); }
+    finally {
+      for (const p of products) {
+        const orig = originalCurrent.get(p);
+        if (typeof p.actual_value !== 'number' || !Number.isFinite(p.actual_value)) continue;
+        if (typeof orig === 'number' && p.actual_value === orig) {
+          p.actual_value = p.current_value;
+        } else {
+          // 与主值不同的实测值：按该字段本次策略同一变换，取不到就剔除，绝不留原值。
+          const mapped = this.desensitizeBoundValue(taskId, String(p.field_code || ''), p.actual_value);
+          p.actual_value = mapped === null ? '[已剔除-无可用脱敏映射]' : mapped;
+        }
+      }
+    }
+  }
+
+  private processLayer5Values(products: Array<Record<string, unknown>>, taskId: number, ruleMaps: PipelineRuleMaps, fieldMetaMap: Map<string, FieldMeta>): void {
     for (const p of products) {
       // V6.7 J49：同 layer2——窗口标准差只服务本机 ML，不外发。
       delete p.fluctuation_value;
@@ -1883,6 +1967,8 @@ export class DesensitizationPipeline {
         this.saveMapping(taskId, TargetFieldCategory.PRODUCT, fieldCode,
           p.field_name as string, String(current), p.current_value as string,
           'P1_DEVIATION', JSON.stringify({ target_value: target, target_unit: p.unit as string || '', deviation_rate: Math.round(deviationRate * 10000) / 10000, deviation_display: p.current_value as string }));
+      } else {
+        this.applyUntargetedResultDefault(taskId, TargetFieldCategory.PRODUCT, fieldCode, p, 'field_name');
       }
     }
   }
@@ -1965,9 +2051,9 @@ export class DesensitizationPipeline {
    * 返回 null 表示"该字段约束应整条剔除"——以下情形即返回 null：
    *   - 无映射（字段未外发 / 不在包内）：保守剔除，不外发任何界值
    *   - P0_BLOCK（屏蔽字段）：界值本身泄露敏感字段量级，spec §P1-4 明确要求整条剔除
-   *   - P1_DEVIATION / RANGE_CLIP / STAT_PERTURB / FPE / HMAC / P3_PASS 等：
+   *   - P1_DEVIATION / RANGE_CLIP / STAT_PERTURB / FPE / HMAC 等：
    *     无干净的绝对线性映射可逆套用界值，保守剔除（宁可不披露，不泄漏）
-   * 仅 P2_AFFINE / BUCKINGHAM_PI 两类线性脱敏返回变换后界值。
+   * 仅 P2_AFFINE / BUCKINGHAM_PI / DIMENSIONLESS 返回变换后界值；P3_PASS（显式原值直传）返回原界值（V6.8 Z1 ⑫）。
    */
   desensitizeBoundValue(taskId: number, fieldCode: string, rawValue: number): number | null {
     if (!isFinite(rawValue)) return null;
@@ -1993,6 +2079,11 @@ export class DesensitizationPipeline {
         const ref = Number(p.ref);
         if (!isFinite(ref) || Math.abs(ref) < 1e-9) return null;
         return Math.round((rawValue / ref) * 1e6) / 1e6;
+      }
+      if (row.strategy_type === 'P3_PASS') {
+        // V6.8 Z1 ⑫：字段已按显式规则原值直传，其界值与字段值同坐标系＝原值；
+        // 字段值本身已明文出境，再藏界值只会让模型失去安全范围、并不增加保密性。
+        return rawValue;
       }
       return null; // P0_BLOCK 及其余非线性策略 → 剔除
     } catch (e) {
@@ -2055,6 +2146,20 @@ export class DesensitizationPipeline {
    */
   private processResidualRawValues(pkg: TaskContextPackage, taskId: number): void {
     const RESIDUAL_KEYS = ['current_value', 'value_t_minus_1', 'value_t_minus_2'];
+    // V6.8 Z1：产品层（layer5）的主值列恰好也叫 current_value，且在 processLayer5 里已经脱敏。
+    // 旧实现把它当原值再过一遍 desensitizeBoundValue：统计扰动值被整条剔除（AI 收不到该项），
+    // 无量纲比值被再除一次基准（数值悄悄变错）。本字段本次已写下的脱敏输出不是原值，跳过；
+    // 原值直传（P3_PASS）不在此列，维持原有剔除行为。
+    const db = require('../main/database').getDatabase();
+    const alreadyDesensitized = (fieldCode: string, value: number): boolean => {
+      try {
+        const rows = db.prepare(
+          "SELECT desensitized_value FROM task_field_mappings WHERE task_id = ? AND original_field_code = ? AND external_call_id IS NULL AND strategy_type NOT IN ('FIELD_ALIAS', 'P3_PASS', 'P3_ALIAS')"
+        ).all(taskId, fieldCode) as Array<{ desensitized_value: string | null }>;
+        return rows.some(row => row.desensitized_value != null && row.desensitized_value !== ''
+          && Number(row.desensitized_value) === value);
+      } catch { return false; }
+    };
     const visit = (node: unknown): void => {
       if (Array.isArray(node)) { node.forEach(visit); return; }
       if (!node || typeof node !== 'object') return;
@@ -2064,11 +2169,16 @@ export class DesensitizationPipeline {
         for (const key of RESIDUAL_KEYS) {
           const raw = obj[key];
           if (typeof raw !== 'number' || !isFinite(raw)) continue;
+          if (alreadyDesensitized(fieldCode, raw)) continue;
           const mapped = this.desensitizeBoundValue(taskId, fieldCode, raw);
           obj[key] = mapped === null ? '[已剔除-无可用脱敏映射]' : mapped;
         }
       }
-      for (const value of Object.values(obj)) visit(value);
+      for (const [key, value] of Object.entries(obj)) {
+        // layer6 已由 processLayer6 按字段策略完整变换；再清扫一遍会把已变换的界值/实测值二次变换。
+        if (key === 'layer6_constraint_boundary') continue;
+        visit(value);
+      }
     };
     visit(pkg as unknown);
   }

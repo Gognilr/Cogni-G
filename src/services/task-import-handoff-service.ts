@@ -247,7 +247,9 @@ export const taskImportHandoffService = {
         if (existing.task_status !== 'draft') fail('B5_TASK_NOT_DRAFT', '只能向草稿任务补入文件来源数据，避免改写已分析或已决策任务');
         const collisions = aggregate ? taskHasAnyField(db, Number(existing.id), Object.keys(aggregate.stats)) : [];
         if (collisions.length > 0) {
-          fail('B5_TASK_FIELD_CONFLICT', `任务中已存在字段 ${collisions.join('、')}；为避免覆盖或重复计入，本次未补入任何数据`);
+          // V6.8 Z1 ㉔：拒绝本身是对的（补入会整套新建结构，放行就重复）；但必须给出正确出路。
+          fail('B5_TASK_FIELD_CONFLICT', `任务中已存在字段 ${collisions.join('、')}；为避免覆盖或重复计入，本次未补入任何数据。`
+            + '若这些字段是从工艺图谱导入的空结构，请到该任务的数据编辑页用「从历史库取时序」回填；也可以新建一个空任务后再补入。');
         }
         taskId = Number(existing.id);
         taskName = existing.task_name;

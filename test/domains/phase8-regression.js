@@ -141,10 +141,12 @@ async function run(ctx) {
       assert(r.ok, '批准成功');
       assertEq(outboundRepo.getApproval(testApprovalUuid)?.status,'approved');
     });
-    await t('T3 consumeApproval 消费 → sent', ()=>{
+    await t('T3 consumeApproval 消费 → consumed；首个 HTTP 发出后 markSent → sent（V6.8 Z1 ⑬）', ()=>{
       if(!testApprovalUuid) return;
       const r = outboundRepo.consumeApproval(testApprovalUuid);
       assert(r.allowed, '消费成功');
+      assertEq(outboundRepo.getApproval(testApprovalUuid)?.status,'consumed');
+      outboundRepo.markSent(testApprovalUuid);
       assertEq(outboundRepo.getApproval(testApprovalUuid)?.status,'sent');
     });
     await t('T3 重复消费被拒（防重放）', ()=>{

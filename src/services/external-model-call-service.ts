@@ -66,6 +66,8 @@ interface OutboundPreviewSession {
   activeStrategyTemplateId: number | null;
   taskType: string;
   approvedScopes: OutboundPreviewApprovalScope[];
+  /** V6.8 Z1 ⑬：本次外发台账单号；首个云端 HTTP 真正发出时据此把台账推进为 sent。 */
+  approvalUuid?: string | null;
 }
 
 function outboundPolicyVersion(session: OutboundPreviewSession): string {
@@ -97,7 +99,9 @@ function outboundFieldMappings(taskId: number): OutboundPreviewFieldMapping[] {
     category: row.target_field_category,
     field_code: row.original_field_code,
     field_name: row.original_field_name,
-    local_value: row.original_value,
+    // V6.8 Z1 ⑱：映射表里本地原值是加密存储的；C2 预览「本地原文和值」要给操作员看明文，
+    // 此前直接展示 enc:… 密文，逐项核对无从下手。解密只在本机、只进预览，不进出境正文。
+    local_value: row.original_value ? desensitizationPipeline.decryptFieldValue(row.original_value) : row.original_value,
     outbound_value: row.desensitized_value,
     policy: row.strategy_type,
   }));
@@ -261,6 +265,12 @@ async function executeGuardedOutboundAttempt(
         }),
       });
       recordOutboundPreviewBinding(previewSession.approvedScopes, candidate);
+    }
+    // V6.8 Z1 ⑬：此处是云端请求真正发出前的唯一出口——台账到这里才记为已发送。
+    if (previewSession.approvalUuid) {
+      const { outboundSecurityRepository } = require('../repositories/outbound-security-repository') as
+        typeof import('../repositories/outbound-security-repository');
+      outboundSecurityRepository.markSent(previewSession.approvalUuid);
     }
   }
   return executeHttpAttempt(...args);
@@ -1103,17 +1113,20 @@ export class ExternalModelCallService {
 
     // P3-1：读取调用模式（single | two_stage）。读取失败/旧库无列 → single（向下兼容）。
     // G7：读取工具调用回路开关（默认关闭）。
-    // S6：读取出站人工审批开关。这是安全闸，读取失败必须 fail-closed（视为需要审批），
-    // 不得像 call_mode/tool_loop_enabled 那样静默降级为"不需要"。
     let _callMode: 'single' | 'two_stage' = 'single';
     let _toolLoopEnabled = false;
-    let _requireOutboundApproval = true;
     try {
       const _rc = routingPolicyRepository.getConfig();
       _callMode = _rc.call_mode;
       _toolLoopEnabled = !!_rc.tool_loop_enabled;
-      _requireOutboundApproval = !!_rc.require_outbound_approval;
-    } catch { _callMode = 'single'; _toolLoopEnabled = false; /* _requireOutboundApproval 保持 true（fail-closed） */ }
+    } catch { _callMode = 'single'; _toolLoopEnabled = false; }
+
+    // V6.8 R12（负责人裁定 2026-09-26）：本产品是单机软件，外发唯一一次人工确认是发送前的逐请求
+    // 完整预览（executeGuardedOutboundAttempt：每个云端请求都须操作者看过完整出境正文并确认，
+    // 拒绝即零发送），不设第二审批人。原 S6 双人审批闸（routing_config.require_outbound_approval，
+    // 审批人≠发起人）在单人装机只会静默轮询 60 分钟后超时，在线分析永久不可达（Z1 装机实测），已撤除。
+    // 审批单与「批准+消费」审计照写，作为外发台账；批准人如实记为 system:auto-policy，不冒充人工。
+    const _approvalMode = 'operator_preview' as const;
 
     // ── 云端路径门禁（本地路径不出网，全部跳过）：外发确认 + DP 预算 ──────────────
     if (!isLocalProvider) {
@@ -1223,12 +1236,12 @@ export class ExternalModelCallService {
     const _c5Context = _ctxBuilt.c5Context;
 
 
-    // GD-2/S6: T3 出站审计记录 + 人工审批闸（仅云端路径）；本地路径在 GD-5 血缘里标注"原始数据未出本机"。
-    // 安全红线（S6）：
-    //   1) require_outbound_approval=true 时必须取得真人批准后才可外发，不得自批准。
+    // GD-2/S6: T3 出站审计记录（仅云端路径）；本地路径在 GD-5 血缘里标注"原始数据未出本机"。
+    // 红线：
+    //   1) 外发的人工确认只有一处：发送前逐请求完整预览（R12，见上方 _approvalMode 说明）。
     //   2) escalation_reason 必须反映 GD-3 路由的真实升级原因，不得硬编码。
     //   3) 审批记录创建/批准/消费的写入失败一律 fail-closed（阻断外发），不得吞异常继续。
-    //   4) 审批人不得是发起人——由 outboundSecurityRepository.approve() 校验 escalation_detail.requested_by。
+    //   4) 台账批准人记为 system:auto-policy，不冒充人工，也不复用发起人身份。
     //   5) 消费审批与"外发已获准"的审计落账必须原子（同一 SQLite 事务）。
     let _outboundApprovalUuid: string | null = null;
     if (!isLocalProvider) {
@@ -1292,10 +1305,8 @@ export class ExternalModelCallService {
               first_rule_status: firstRuleEvidenceStatus,
               reason_codes: mlEvidenceReasonCodes,
             },
-            approval_mode: _requireOutboundApproval ? 'human_required' : 'auto_policy',
-            note: _requireOutboundApproval
-              ? 'Stage1 cloud call - awaiting human approval (require_outbound_approval=true)'
-              : 'Stage1 cloud call - auto-approved by explicit policy (require_outbound_approval=false)',
+            approval_mode: _approvalMode,
+            note: 'Stage1 cloud call - single-workstation product: the operator confirms the exact outbound request in the pre-send preview (R12); no second approver',
             envelope: outboundEnvelope ? {
               level: outboundEnvelope.report.level,
               metrics_before: outboundEnvelope.report.metricsBefore,
@@ -1324,54 +1335,14 @@ export class ExternalModelCallService {
         });
       }
 
-      if (_requireOutboundApproval) {
-        // 人工闸开启：阻塞等待 outbound:approve/reject（IPC，actor 只取主进程会话），
-        // 不得自动放行。轮询到批准单过期为止；超时/拒绝一律终止本次外发。
-        const _deadlineMs = _approval.expires_at
-          ? new Date(_approval.expires_at.replace(' ', 'T') + 'Z').getTime()
-          : Date.now() + 60 * 60 * 1000;
-        const _pollIntervalMs = 300;
-        let _decisionStatus: string = _approval.status;
-        while (Date.now() < _deadlineMs) {
-          const _rec = _osr.getApproval(_approval.approval_uuid);
-          _decisionStatus = _rec ? _rec.status : 'expired';
-          if (_decisionStatus !== 'pending') break;
-          await sleep(_pollIntervalMs);
-        }
-        if (_decisionStatus === 'pending') {
-          // 轮询到截止时间仍未决 → 视为过期，主动落地状态，避免悬空 pending。
-          try { _osr.reject(_approval.approval_uuid, '系统', '等待人工审批超时，自动终止外发'); } catch { /* 状态落地失败不改变阻断结论 */ }
-          _decisionStatus = 'expired';
-        }
-        if (_decisionStatus !== 'approved') {
-          const _reasonCode = _decisionStatus === 'rejected' ? 'OUTBOUND_APPROVAL_REJECTED' : 'OUTBOUND_APPROVAL_TIMEOUT';
-          try {
-            auditRepository.writeAuditLog({
-              action_code: _reasonCode, action_target_type: 'analysis_task', action_target_id: taskId,
-              operator_name: operatorName,
-              detail_json: JSON.stringify({ request_id: requestId, approval_uuid: _approval.approval_uuid, status: _decisionStatus }),
-            });
-          } catch { /* 审计写入失败不得掩盖阻断结论 */ }
-          return {
-            success: false, request_id: requestId, call_status: CallStatus.CANCELLED, audit_id: 0,
-            error_message: _decisionStatus === 'rejected'
-              ? '外发已被人工拒绝，本次分析未发起云端调用'
-              : '等待人工审批超时，本次分析未发起云端调用；请重新发起分析',
-            duration_ms: Date.now() - startTime,
-            decision_evidence: createDecisionEvidence(false, ['outbound_approval']),
-          };
-        }
-      }
-
       // 消费审批 + 落账审计必须原子：任一环节失败（含审计写入失败）整体回滚，不得已消费未记账、
-      // 也不得记账后仍照发。自动策略批准（require_outbound_approval=false）在同一事务内完成"批准+消费"，
-      // 且 actor 明确标注为系统策略，不冒充人工审批、也不复用发起人身份。
+      // 也不得记账后仍照发。台账「批准+消费」在同一事务内完成，actor 明确标注为系统策略，
+      // 不冒充人工审批、也不复用发起人身份；人工确认发生在随后的逐请求完整预览（R12）。
       try {
         const _commit = getDatabase().transaction(() => {
-          if (!_requireOutboundApproval) {
-            const _ar = _osr.approve(_approval.approval_uuid, 'system:auto-policy', '策略放行（require_outbound_approval=false），非人工审批');
-            if (!_ar.ok) throw new Error(_ar.reason || '策略自动批准失败');
-          }
+          const _ar = _osr.approve(_approval.approval_uuid, 'system:auto-policy',
+            '单机产品：外发由发送前逐请求完整预览的操作者确认（R12），不设第二审批人');
+          if (!_ar.ok) throw new Error(_ar.reason || '台账自动批准失败');
           const _cr = _osr.consumeApproval(_approval.approval_uuid);
           if (!_cr.allowed) throw new Error(_cr.reason || '审批单不可用，拒绝外发');
           auditRepository.writeAuditLog({
@@ -1379,7 +1350,7 @@ export class ExternalModelCallService {
             operator_name: operatorName,
             detail_json: JSON.stringify({
               request_id: requestId, approval_uuid: _approval.approval_uuid,
-              approval_mode: _requireOutboundApproval ? 'human_required' : 'auto_policy',
+              approval_mode: _approvalMode,
               escalation_reason: _honestEscalationReason,
             }),
           });
@@ -1400,6 +1371,7 @@ export class ExternalModelCallService {
         });
       }
       _outboundApprovalUuid = _approval.approval_uuid;
+      outboundPreviewSession.approvalUuid = _approval.approval_uuid;
     }
 
     const _msgBuilt = assembleOutboundMessages({

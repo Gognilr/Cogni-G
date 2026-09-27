@@ -228,19 +228,12 @@ async function runServiceAuthorizationIpc({
       ctxI3.requireAdmin(); // admin 不抛
       ipcCtxMod.setCurrentUser(null);
     });
-    await t('I3-3 刻意的操作员工作流不得被误升级为 admin（锁定设计决策）', ()=>{
-      // outbound:approve/reject（操作员批准外发）与 routing:setConfig 是有意的 requireAuth 级操作员动作，
-      // 非 I3 缺口；若被后人"顺手"改成 requireAdmin 会破坏操作员分析闭环，故在此锁定。
+    await t('I3-3（V6.8 R12）第二审批人通道 outbound:approve/reject 已退役，不得再注册', ()=>{
+      // 原 I3-3 锁定「outbound:approve/reject 保持操作员级 requireAuth」；R12（2026-09-26 负责人裁定）
+      // 撤除单机产品的第二审批人，外发唯一人工确认是 C2 逐请求完整预览，这两个通道随之退役。
       const phase8 = fs.readFileSync(path.join(R,'dist/main/ipc/phase8.js'),'utf8');
-      const bodyP = (channel) => {
-        const needle = `ipcMain.handle('${channel}'`;
-        const s = phase8.indexOf(needle); assert(s>=0, `未找到 ${channel}`);
-        const n = phase8.indexOf('ipcMain.handle(', s + needle.length);
-        return phase8.slice(s, n>=0 ? n : phase8.length);
-      };
-      ['outbound:approve','outbound:reject'].forEach(ch=>{
-        const b = bodyP(ch);
-        assert(b.includes('requireAuth') && !b.includes('requireAdmin'), `${ch} 应保持操作员级 requireAuth`);
+      ['outbound:approve','outbound:reject','outbound:getPending','outbound:listPending','outbound:listAudits'].forEach(ch=>{
+        assert(!phase8.includes("ipcMain.handle('" + ch + "'"), ch + ' 已按 R12 退役，不得再注册');
       });
     });
     await t('I3-4 残余缺口收口：model provider 配置写 + ml:setPythonPath 补 requireAdmin', ()=>{

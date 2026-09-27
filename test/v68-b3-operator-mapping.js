@@ -47,7 +47,8 @@ async function main() {
     database.initDatabase(path.join(dir, 'b3.db'));
     const db = database.getDatabase();
     const migrations = require(path.join(root, 'dist', 'main', 'db-migrations'));
-    assert.strictEqual(db.pragma('user_version', { simple: true }), 104, '当前迁移 head v104 应随新库安装');
+    assert.strictEqual(db.pragma('user_version', { simple: true }), migrations.LATEST_MIGRATION_VERSION, '新库应安装到当前迁移 head');
+    assert.ok(migrations.LATEST_MIGRATION_VERSION >= 104, '当前迁移 head 必须包含 v104');
     for (const table of [
       'source_mapping_revision_revocations',
       'source_mapping_revision_revocation_receipts',

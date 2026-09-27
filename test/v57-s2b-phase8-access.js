@@ -63,8 +63,11 @@ app.whenReady().then(async () => {
     phase8.registerPhase8Handlers(ctx);
     ipcMain.handle = originalHandle;
 
+    // V6.8 R12：outbound:* 第二审批人通道已退役，不得再注册。
+    for (const retired of ['outbound:getPending', 'outbound:approve', 'outbound:reject', 'outbound:listAudits', 'outbound:listPending']) {
+      assert.ok(!handlers.has(retired), `${retired} 已按 R12 退役，不得再注册`);
+    }
     const channels = [
-      'outbound:getPending', 'outbound:approve', 'outbound:reject', 'outbound:listAudits',
       'lineage:getByTask', 'orchestrator:preview', 'localReport:generate', 'dpo:judgeAndStore',
     ];
     for (const channel of channels) assert.strictEqual(typeof handlers.get(channel), 'function', `${channel} 应注册真实 handler`);
@@ -132,22 +135,14 @@ app.whenReady().then(async () => {
     };
 
     // owner 正例穿过实际 handler；审批 UUID 由 resolver 反查 task，不接收 renderer taskId。
-    assert.strictEqual((await handlers.get('outbound:getPending')({}, 's2b-own-read')).data.task_id, ownTask);
-    assert.strictEqual((await handlers.get('outbound:listAudits')({}, ownTask)).ok, true);
     assert.strictEqual((await handlers.get('lineage:getByTask')({}, ownTask)).ok, true);
     assert.strictEqual((await handlers.get('orchestrator:preview')({}, ownTask, true)).data.task_id, ownTask);
     assert.strictEqual((await handlers.get('localReport:generate')({}, ownReportInput)).ok, true);
     assert.strictEqual((await handlers.get('dpo:judgeAndStore')({ sender: { id: 1 } }, ownDpoInput, 'spoof')).ok, true);
-    assert.strictEqual((await handlers.get('outbound:approve')({ sender: { id: 1 } }, 's2b-own-approve', 'spoof')).ok, true);
-    assert.strictEqual((await handlers.get('outbound:reject')({ sender: { id: 1 } }, 's2b-own-reject', 'spoof')).ok, true);
-    assert.strictEqual(db.prepare("SELECT status FROM outbound_security_audits WHERE approval_uuid='s2b-own-approve'").get().status, 'approved');
-    assert.strictEqual(db.prepare("SELECT status FROM outbound_security_audits WHERE approval_uuid='s2b-own-reject'").get().status, 'rejected');
 
     // DR-10 必须先于实体 resolver：非法 sender 的 guard 与全部业务副作用都为 0。
     for (const key of Object.keys(effects)) effects[key] = 0;
     Object.defineProperty(ctx, 'mainWindowId', { value: 101, configurable: true });
-    assert.strictEqual((await handlers.get('outbound:approve')({ sender: { id: 202 } }, 's2b-own-read', 'spoof')).errorCode, 'IPC_UNAUTHORIZED_SENDER');
-    assert.strictEqual((await handlers.get('outbound:reject')({ sender: { id: 202 } }, 's2b-own-read', 'spoof')).errorCode, 'IPC_UNAUTHORIZED_SENDER');
     assert.strictEqual((await handlers.get('dpo:judgeAndStore')({ sender: { id: 202 } }, ownDpoInput, 'spoof')).errorCode, 'IPC_UNAUTHORIZED_SENDER');
     assert.deepStrictEqual(effects, {
       guard: 0, outboundGet: 0, approve: 0, reject: 0, outboundList: 0,
@@ -161,10 +156,6 @@ app.whenReady().then(async () => {
     const foreignReportInput = { ...ownReportInput, task_id: otherTask, local_context_pack: { task_id: ownTask, evidence_block_text: '伪造本人 context' } };
     const foreignDpoInput = { ...ownDpoInput, task_id: otherTask };
     const foreignCases = [
-      ['outbound:getPending', [{}, 's2b-other']],
-      ['outbound:approve', [{ sender: { id: 1 } }, 's2b-other', 'spoof']],
-      ['outbound:reject', [{ sender: { id: 1 } }, 's2b-other', 'spoof']],
-      ['outbound:listAudits', [{}, otherTask]],
       ['lineage:getByTask', [{}, otherTask]],
       ['orchestrator:preview', [{}, otherTask, true]],
       ['localReport:generate', [{}, foreignReportInput]],
@@ -181,14 +172,11 @@ app.whenReady().then(async () => {
 
     // 不存在必须与越权稳定区分，且不得落入业务 repository 的自定义 NOT_FOUND。
     for (const key of Object.keys(effects)) effects[key] = 0;
-    await expectEntityError(() => handlers.get('outbound:getPending')({}, 's2b-missing'), 'ENTITY_NOT_FOUND', 'missing approval');
-    await expectEntityError(() => handlers.get('outbound:listAudits')({}, 99999999), 'ENTITY_NOT_FOUND', 'missing task');
-    assert.strictEqual(effects.guard, 2);
-    assert.strictEqual(effects.outboundGet, 0);
-    assert.strictEqual(effects.outboundList, 0);
+    await expectEntityError(() => handlers.get('lineage:getByTask')({}, 99999999), 'ENTITY_NOT_FOUND', 'missing task');
+    assert.strictEqual(effects.guard, 1);
+    assert.strictEqual(effects.lineage, 0);
 
     context.setCurrentUser(actor(adminId, 's2b-admin', 'S2B Admin', 'admin'));
-    assert.strictEqual((await handlers.get('outbound:getPending')({}, 's2b-other')).data.task_id, otherTask);
     assert.strictEqual((await handlers.get('lineage:getByTask')({}, otherTask)).ok, true);
 
     console.log('V5.7 S2-B phase8 access regression passed');

@@ -161,7 +161,7 @@ export function inspectTaskValueEvidence(
   const lineageTableExists = Boolean(database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='data_lineage_records'").get());
   const batchRows = lineageTableExists
     ? database.prepare(`SELECT * FROM data_lineage_records WHERE entity_type='task_window_aggregate'
-        AND entity_id LIKE ? ORDER BY created_at,id`).all(`${taskId}:%`) as Array<Record<string, unknown>>
+        AND entity_id LIKE ? ORDER BY created_at,rowid`).all(`${taskId}:%`) as Array<Record<string, unknown>>
     : [];
 
   for (const [tableName, config] of Object.entries(VALUE_TABLES) as Array<[ValueTable, (typeof VALUE_TABLES)[ValueTable]]>) {
@@ -172,7 +172,7 @@ export function inspectTaskValueEvidence(
       if (!populatedColumns.length) continue;
       const key = `${config.entityType}:${row.id}`;
       const candidates = lineageTableExists
-        ? database.prepare('SELECT * FROM data_lineage_records WHERE entity_type=? AND entity_id=? ORDER BY created_at,id')
+        ? database.prepare('SELECT * FROM data_lineage_records WHERE entity_type=? AND entity_id=? ORDER BY created_at,rowid')
           .all(config.entityType, String(row.id)) as Array<Record<string, unknown>>
         : [];
       const cellKinds: TaskValueEvidenceKind[] = [];
@@ -279,7 +279,9 @@ export function currentCellLineageId(
   populatedColumns: string[],
 ): string | null {
   const entityType = VALUE_TABLES[table].entityType;
-  const rows = database.prepare(`SELECT * FROM data_lineage_records WHERE entity_type=? AND entity_id=? ORDER BY created_at,id`)
+  // 同一毫秒内先后写下的原文件血缘与换算血缘 created_at 相同；id 是随机 UUID，
+  // 以它打破平局会随机挑中较早的一条（v68-b2 在完整 verify 中偶发红）。按插入顺序 rowid 取最新。
+  const rows = database.prepare(`SELECT * FROM data_lineage_records WHERE entity_type=? AND entity_id=? ORDER BY created_at,rowid`)
     .all(entityType, String(id)) as Array<Record<string, unknown>>;
   const hit = latestCellLineage(database, rows, fieldCode, column, populatedColumns);
   return hit ? String(hit.id) : null;
@@ -316,7 +318,7 @@ export function updateTaskValueWithManualLineage(
     const fieldCode = String(after[fieldColumn] || before[fieldColumn] || '').trim();
     const taskId = Number(after.task_id);
     const detail = database.prepare(`SELECT id,source_file_sha256,source_locator,current_value_json,acquisition_source
-      FROM data_lineage_records WHERE entity_type=? AND entity_id=? ORDER BY created_at,id`).all(entityType, String(id)) as Array<Record<string, unknown>>;
+      FROM data_lineage_records WHERE entity_type=? AND entity_id=? ORDER BY created_at,rowid`).all(entityType, String(id)) as Array<Record<string, unknown>>;
     for (const column of changedColumns) {
       if (sameValue(before[column], after[column])) continue;
       const previous = latestCellLineage(database, detail, fieldCode, column, config.columns.filter(c => isPopulated(before[c])));

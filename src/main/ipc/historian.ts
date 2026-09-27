@@ -12,7 +12,7 @@ import { ipcMain, dialog } from 'electron';
 import { z } from 'zod';
 import { IpcContext } from '../ipc-context';
 import { parseIpcInput } from '../ipc-policy';
-import { historianImportService } from '../../services/historian-import-service';
+import { historianImportService, DuplicateImportError } from '../../services/historian-import-service';
 import type { ImportOptions, SteadyWindowOptions } from '../../services/historian-import-service';
 import { supportedExtensions } from '../../services/file-adapters';
 import { taskRepository } from '../../repositories/task-repository';
@@ -167,6 +167,10 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
       });
       return ipcOk(report);
     } catch (e) {
+      // V6.8 Z1 ㉑：重复文件带回原回执编号，界面据此接回那份回执的完成页。
+      if (e instanceof DuplicateImportError) {
+        return { ...ipcErr('IMPORT_DUPLICATE_FILE', e.message), duplicateBatchId: e.batchId, duplicateImportedAt: e.importedAt };
+      }
       return ipcErr('IMPORT_FAILED', (e as Error).message);
     } finally {
       _inflightImports.delete(opts.filePath);

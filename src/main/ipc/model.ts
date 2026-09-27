@@ -166,7 +166,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
     const capErr = consumeCapabilityOrErr(capabilityToken, 'model.activate', { targetType: 'system', targetId: 0 });
     if (capErr) return capErr;
     const activated = modelConfigService.setDefaultProvider(id);
-    if (!activated) return ipcErr('PROVIDER_NOT_ACTIVATABLE', '该 Provider 不存在或未启用，无法设为默认');
+    if (!activated) return ipcErr('PROVIDER_NOT_ACTIVATABLE', '该模型不存在，或尚未配置 API Key，无法设为默认');
     // V6.4 B1：`IPC_POLICIES` 早已为本通道声明 audit='MODEL_PROVIDER_ACTIVATED'，但成功路径
     // 从未写过这条审计（全仓库该动作码只出现在策略表那一行）。默认模型决定后续所有外发
     // 请求的去向，属于必须留痕的治理动作，这里补上。

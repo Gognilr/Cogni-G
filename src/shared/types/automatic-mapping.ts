@@ -1,4 +1,8 @@
-export type AutomaticMappingDisposition = 'AUTO_APPLY' | 'NEEDS_CONFIRMATION' | 'BLOCKED';
+/**
+ * IGNORED：操作员在该来源档案当前映射版本上明确选择「不导入此列」。它不是阻断，
+ * 也不是自动应用（不携带映射），导入时该列不产生样本；下次同格式文件不再询问。
+ */
+export type AutomaticMappingDisposition = 'AUTO_APPLY' | 'NEEDS_CONFIRMATION' | 'BLOCKED' | 'IGNORED';
 
 export type AutomaticMappingMethod =
   | 'APPROVED_PROFILE_EXACT'
@@ -6,12 +10,17 @@ export type AutomaticMappingMethod =
   | 'NORMALIZED_TAG'
   | 'FIELD_NAME'
   | 'FIELD_ALIAS'
+  | 'PROCESS_FIELD_RANKED'
+  | 'OPERATOR_IGNORED'
   | 'NONE';
 
 export type AutomaticMappingReasonCode =
   | 'APPROVED_PROFILE_EXACT'
   | 'APPROVED_TEMPLATE_EXACT'
   | 'NAME_OR_ALIAS_CANDIDATE'
+  | 'PROCESS_FIELD_RANKED_CANDIDATE'
+  | 'NO_CANDIDATE_FIELD'
+  | 'IGNORED_BY_OPERATOR'
   | 'SOURCE_PROFILE_NOT_MATCHED'
   | 'SOURCE_PROFILE_AMBIGUOUS'
   | 'SOURCE_PROFILE_STRONG_FINGERPRINT_REQUIRED'
@@ -74,6 +83,13 @@ export interface AutomaticMappingCandidate {
   /** B3 操作员路径：需要先从已登记的同量纲单位中选择来源单位。 */
   requires_source_unit_confirmation?: boolean;
   unit_options?: Array<{ unit_code: string; display_label: string }>;
+  /**
+   * V6.8 B3 补：建议预选的来源单位。仅当它是已登记选项、且样本值在该单位下落在字段安全范围内时给出；
+   * 否则为 null，由操作员自己选（界面不预选）。它只是预选，操作员确认前可改。
+   */
+  suggested_source_unit?: string | null;
+  /** V6.8 B3 补：按工艺字段排序的候选分值（越大越靠前），仅 PROCESS_FIELD_RANKED 使用。 */
+  rank_score?: number;
 }
 
 export interface AutomaticAppliedMapping {
@@ -136,6 +152,8 @@ export interface AutomaticMappingPlan {
     auto_apply: number;
     needs_confirmation: number;
     blocked: number;
+    /** 操作员已明确忽略的列数（不导入、不询问）。旧计划没有该字段时视为 0。 */
+    ignored?: number;
     disposition: AutomaticMappingDisposition;
   };
 }

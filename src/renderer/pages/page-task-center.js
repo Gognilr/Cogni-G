@@ -1390,9 +1390,11 @@ window.openDesensPreview = async function(taskId) {
     }
   } catch (_rcErr) { /* 读取失败按单段展示 */ }
 
-  var levelColors = { P0: 'var(--color-legacy-e24b4a)', P1: 'var(--color-legacy-ef9f27)', P2: 'var(--color-legacy-2e75b6)', P3: 'var(--color-legacy-6c757d)', DIMLESS: 'var(--color-legacy-7c5cbf)' };
-  var levelLabels = { P0: t('已屏蔽'), P1: t('扰动处理'), P2: t('区间裁剪'), P3: t('原值直传'), DIMLESS: t('无量纲化') };
-  var levelBg    = { P0: '#fdecea', P1: '#fef9ec', P2: '#eaf2fb', P3: '#f5f5f5', DIMLESS: '#f1ecfa' };
+  var levelColors = { P0: 'var(--color-legacy-e24b4a)', P1: 'var(--color-legacy-ef9f27)', P2: 'var(--color-legacy-2e75b6)', P3: 'var(--color-legacy-6c757d)', DIMLESS: 'var(--color-legacy-7c5cbf)',
+    AFFINE: 'var(--color-legacy-2e75b6)', DEVIATION: 'var(--color-legacy-2e75b6)', PSEUDONYM: 'var(--color-legacy-7c5cbf)', UNCOVERED: 'var(--color-legacy-e24b4a)' };
+  var levelLabels = { P0: t('已屏蔽'), P1: t('扰动处理'), P2: t('区间裁剪'), P3: t('原值直传'), DIMLESS: t('无量纲化'),
+    AFFINE: t('系统默认：仿射变换+噪声'), DEVIATION: t('系统默认：相对目标偏差率'), PSEUDONYM: t('伪名'), UNCOVERED: t('未应用策略（发送会被阻断）') };
+  var levelBg    = { P0: '#fdecea', P1: '#fef9ec', P2: '#eaf2fb', P3: '#f5f5f5', DIMLESS: '#f1ecfa', AFFINE: '#eaf2fb', DEVIATION: '#eaf2fb', PSEUDONYM: '#f1ecfa', UNCOVERED: '#fdecea' };
   var categoryLabels = { raw_material: t('原料指标'), metric: t('工艺指标'), result: t('阶段结果'), product: t('产品指标') };
 
   // ── Tab 1：字段脱敏明细 ──
@@ -1403,6 +1405,10 @@ window.openDesensPreview = async function(taskId) {
     '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--color-status-info,#2E75B6)"><span class="status-light is-idle"></span>' + t('变换 {n}', { n: (preview.p2_count || 0) }) + '</span>' +
     ((preview.dimless_count || 0) > 0 ? '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--color-legacy-7c5cbf)"><span class="status-light" style="background:var(--color-legacy-7c5cbf)"></span>' + t('无量纲化 {n}', { n: preview.dimless_count }) + '</span>' : '') +
     '<span style="color:var(--text-muted,#6c757d)">⚪ ' + t('直传 {n}', { n: (preview.p3_count || 0) }) + '</span>' +
+    ((preview.affine_count || 0) > 0 ? '<span style="color:var(--color-status-info,#2E75B6)">' + t('仿射 {n}', { n: preview.affine_count }) + '</span>' : '') +
+    ((preview.deviation_count || 0) > 0 ? '<span style="color:var(--color-status-info,#2E75B6)">' + t('偏差率 {n}', { n: preview.deviation_count }) + '</span>' : '') +
+    ((preview.pseudonym_count || 0) > 0 ? '<span style="color:var(--color-legacy-7c5cbf)">' + t('伪名 {n}', { n: preview.pseudonym_count }) + '</span>' : '') +
+    ((preview.uncovered_count || 0) > 0 ? '<span style="color:var(--danger,#E24B4A);font-weight:600">' + t('未覆盖 {n}', { n: preview.uncovered_count }) + '</span>' : '') +
     '<span style="margin-left:auto">' +
       '<button ' + gwAction('task.showDesensStrategyExplain') + ' ' +
         'style="background:none;border:1px solid var(--border);color:var(--text-secondary);padding:2px 10px;border-radius:10px;cursor:pointer;font-size:calc(11px * var(--font-scale))">ⓘ ' + t('策略说明') + '</button>' +
@@ -1420,6 +1426,9 @@ window.openDesensPreview = async function(taskId) {
       '<select ' + gwAction.on('change', 'task.changeFieldDesensLevel', f.category || '', f.field_code || '', taskId) + ' ' +
         'style="font-size:calc(11px * var(--font-scale));padding:2px 6px;border-radius:4px;border:1px solid ' + clr + ';' +
                'background:transparent;color:' + clr + ';cursor:pointer;outline:none">' +
+        // V6.8 Z1：系统默认策略（仿射/偏差率）、伪名与未覆盖是管线真实结果，只能展示、不能在此选回。
+        (['AFFINE', 'DEVIATION', 'PSEUDONYM', 'UNCOVERED'].indexOf(lv) >= 0
+          ? '<option value="" selected disabled>' + escapeHtml(levelLabels[lv]) + '</option>' : '') +
         '<option value="P0"' + (lv === 'P0' ? ' selected' : '') + '>' + t('不外发 (P0)') + '</option>' +
         '<option value="P1"' + (lv === 'P1' ? ' selected' : '') + '>' + t('统计扰动 (P1)') + '</option>' +
         '<option value="P2"' + (lv === 'P2' ? ' selected' : '') + '>' + t('区间裁剪 (P2)') + '</option>' +
@@ -1479,8 +1488,14 @@ window.openDesensPreview = async function(taskId) {
     '<div style="' + _desensTabBodyOpen + '">' +
       fidelityBadge +
       statsBar +
+      ((preview.uncovered_count || 0) > 0
+        ? '<div role="alert" style="margin-bottom:8px;padding:8px 12px;background:color-mix(in srgb, var(--danger) 10%, transparent);border-left:3px solid var(--danger,#E24B4A);border-radius:4px;font-size:calc(12px * var(--font-scale));color:var(--text-primary)">' +
+            t('{n} 项没有应用任何脱敏策略，按原值留在请求里；发送前的策略覆盖检查会整单阻断。请为这些字段设置处理策略后再发送。', { n: preview.uncovered_count }) +
+          '</div>'
+        : '') +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px;padding:0 2px">' +
         icon('bulb',{size:12}) + ' ' + t('可通过下拉菜单调整每个字段的处理策略，修改后预览自动刷新') +
+        (preview.source === 'pipeline' ? '<br>' + t('「发送给AI的值」取自本次真实脱敏运行；含随机噪声的策略每次重算数值会变，发送前还会逐请求展示最终正文供确认。') : '') +
       '</div>' +
       '<table class="data-table" style="font-size:calc(12px * var(--font-scale))">' +
         '<thead><tr><th>' + t('字段名称') + '</th><th>' + t('类别') + '</th><th>' + t('原始值') + '</th><th>' + t('发送给AI的值') + '</th><th>' + t('处理策略（可调整）') + '</th></tr></thead>' +
@@ -3003,7 +3018,8 @@ gwRegisterActions({
     var footer = '<button type="button" class="btn btn-outline" data-outbound-preview-cancel>' + t('取消并阻断本次发送') + '</button>' +
       '<button type="button" class="btn btn-primary" data-outbound-preview-approve' + (coverageIssues.length ? ' disabled' : '') + '>' +
         (coverageIssues.length ? t('发送已阻断，请先处理未覆盖项') : t('确认并发送此完整请求')) + '</button>';
-    showModal(icon('shield-check', { size: 16 }) + ' ' + t('完整外发预览'), body, footer, true);
+    // ⑲：只能用底部两个显式按钮结束；点遮罩/按 Esc 不再等于「拒绝并取消整次分析」。
+    showModal(icon('shield-check', { size: 16 }) + ' ' + t('完整外发预览'), body, footer, true, { dismissible: false });
     var dialog = document.getElementById('globalModal');
     if (!dialog) {
       active = false;

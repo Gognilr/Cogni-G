@@ -96,9 +96,14 @@
     _container = container;
     if (!container) return;
     opts = opts || {};
-    _process = opts.processCode || (typeof window !== 'undefined' && window._dgProcess) || '';
+    var nextProcess = opts.processCode || (typeof window !== 'undefined' && window._dgProcess) || '';
+    // V6.8 B3 补：数据接入页切换标签会重新调用 render()。此前这里无条件 _resetFile()，
+    // 跳到「高级数据工具」再回来，已选文件、预览和逐列选择全部丢失。只有工艺范围变了、
+    // 或本来就没有进行中的文件时才重置。
+    var keepInProgress = !!_filePath && nextProcess === _process;
+    _process = nextProcess;
     _processOptions = null;
-    _resetFile();
+    if (!keepInProgress) _resetFile();
     container.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在准备导入面板…')) + '</p></div>';
     await _ensureProcesses();
     await _restoreReceiptDraft();
@@ -365,6 +370,10 @@
     var blocked = plan.decisions.filter(function (d) { return d.disposition === 'BLOCKED'; });
 
     var body = head + _countCardsHtml(s.auto_apply, s.needs_confirmation, s.blocked);
+    if (s.ignored) {
+      body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
+        escapeHtml(t('已按此前确认忽略 {n} 列（不导入、不询问）', { n: s.ignored })) + '</div>';
+    }
     if (needsConfirm.length) {
       body += _decisionListHtml(t('以下位号需要逐列确认'), needsConfirm, true);
       body += _operatorConfirmationHtml(needsConfirm);
@@ -380,13 +389,16 @@
       var candidates = decision.candidates || [];
       var options = [{ value: '', label: t('请选择字段候选') }].concat(candidates.map(function (candidate, index) {
         return { value: String(index), label: candidate.field_name + (candidate.field_unit ? ' · ' + candidate.field_unit : '') };
-      }));
-      var candidateIndex = parseInt(String(choice.candidate_index), 10);
+      })).concat([{ value: 'SKIP', label: t('不导入此列') }]);
+      var candidateIndex = choice.skip ? -1 : parseInt(String(choice.candidate_index), 10);
       var candidate = candidates[candidateIndex];
       var selectedUnit = choice.source_unit || decision.source_unit || '';
       var unitHtml = '';
       var actionHtml = '';
-      if (candidate && candidate.requires_source_unit_confirmation) {
+      if (_isDimensionlessCandidate(candidate)) {
+        unitHtml = '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
+          escapeHtml(t('无量纲字段，按原值导入')) + '</div>';
+      } else if (candidate && candidate.requires_source_unit_confirmation) {
         var unitOptions = [{ value: '', label: t('请选择源文件单位') }].concat((candidate.unit_options || []).map(function (unit) {
           return { value: unit.unit_code, label: unit.display_label };
         }));
@@ -409,7 +421,13 @@
       }
       return '<div style="padding:8px 0;border-top:1px solid var(--border)">' +
         '<div style="font-size:calc(12px*var(--font-scale));font-weight:600">' + escapeHtml(decision.raw_tag) + '</div>' +
-        gwSelect({ id: 'opCandidate_' + String(rowIndex), value: candidateIndex >= 0 ? String(candidateIndex) : '', options: options, attrs: gwAction.on('change', 'op.setCandidate', decision.raw_tag) }) +
+        gwSelect({ id: 'opCandidate_' + String(rowIndex), value: choice.skip ? 'SKIP' : (candidateIndex >= 0 ? String(candidateIndex) : ''), options: options, attrs: gwAction.on('change', 'op.setCandidate', decision.raw_tag) }) +
+        (candidate && candidate.recommended_reason
+          ? '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(candidate.recommended_reason) + '</div>'
+          : '') +
+        (choice.skip
+          ? '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('该列不导入；确认后同格式文件不再询问')) + '</div>'
+          : '') +
         unitHtml + actionHtml +
       '</div>';
     }).join('');
@@ -433,12 +451,50 @@
     '</div>';
   }
 
+  function _isDimensionlessCandidate(candidate) {
+    return !!candidate && !candidate.field_unit && !candidate.requires_source_unit_confirmation;
+  }
+
+  function _choiceForCandidate(decision, index) {
+    var candidate = decision.candidates && decision.candidates[index];
+    if (!candidate) return { candidate_index: -1, source_unit: '', unit_action: '' };
+    if (_isDimensionlessCandidate(candidate)) return { candidate_index: index, source_unit: '', unit_action: 'DIRECT' };
+    var unit = decision.source_unit || candidate.suggested_source_unit || '';
+    var action = unit && candidate.field_unit
+      ? (_normalizeOperatorUnit(unit) === _normalizeOperatorUnit(candidate.field_unit) ? 'DIRECT' : '')
+      : '';
+    return { candidate_index: index, source_unit: unit, unit_action: action };
+  }
+
+  // 预选规则：只在系统确有依据时预选，其余留给人判断——系统不瞎猜。
+  //  · 名称/别名只命中一个候选；或
+  //  · 按工艺字段排序的第一名分数 ≥3（至少一条线索）且严格领先第二名。
+  function _seedDefaultChoices() {
+    var plan = _tsPreview && _tsPreview.automaticMapping && _tsPreview.automaticMapping.plan;
+    if (!plan) return;
+    plan.decisions.forEach(function (decision) {
+      if (decision.disposition !== 'NEEDS_CONFIRMATION' || _tsChoices[decision.raw_tag]) return;
+      var cands = decision.candidates || [];
+      if (!cands.length) return;
+      var ranked = decision.method === 'PROCESS_FIELD_RANKED';
+      var first = cands[0];
+      var second = cands[1];
+      var leads = ranked
+        ? ((first.rank_score || 0) >= 3 && (!second || (first.rank_score || 0) > (second.rank_score || 0)))
+        : cands.length === 1;
+      if (leads) _tsChoices[decision.raw_tag] = _choiceForCandidate(decision, 0);
+    });
+  }
+
   function _operatorChoicesReady(decisions) {
     return (decisions || []).every(function (decision) {
       var choice = _tsChoices[decision.raw_tag];
       if (!choice) return false;
+      if (choice.skip) return true;
       var candidate = decision.candidates && decision.candidates[choice.candidate_index];
-      if (!candidate || candidate.conflicts.length || !candidate.field_unit) return false;
+      if (!candidate || candidate.conflicts.length) return false;
+      if (_isDimensionlessCandidate(candidate)) return true;
+      if (!candidate.field_unit) return false;
       var unit = choice.source_unit || decision.source_unit || '';
       if (!unit) return false;
       var same = _normalizeOperatorUnit(unit) === _normalizeOperatorUnit(candidate.field_unit);
@@ -521,6 +577,13 @@
           label: t('去数据源接入配置'), tab: 'onboarding',
         });
       }
+    }
+    if (codes.NO_CANDIDATE_FIELD) {
+      // V6.8 B3 补：本工艺字段字典里没有任何可选字段——这是工艺资产缺口，不是来源档案问题。
+      items.push({
+        text: t('本工艺的字段字典里没有可选的候选字段，需要管理员先在工艺组态中补充字段定义；也可以在确认时把该列选为不导入。'),
+        label: t('去工艺组态补字段'), action: 'op.gotoProcessGraph',
+      });
     }
     if (codes.UNMAPPED_TAG || codes.TARGET_FIELD_NOT_FOUND) {
       items.push({
@@ -680,7 +743,9 @@
     var unmapped = rep.unmappedTags ? rep.unmappedTags.length : 0;
     return '<div style="border:1px solid var(--success,var(--color-legacy-16a34a));border-radius:8px;padding:10px 12px">' +
       '<div style="font-weight:600;color:var(--success,var(--color-legacy-16a34a));margin-bottom:6px">' +
-        escapeHtml(t('导入完成（回执 #{id}）', { id: rep.batchId })) + '</div>' +
+        escapeHtml(rep.duplicateImportedAt
+          ? t('该文件已导入过（回执 #{id}，{time}），以下操作基于这份已有回执', { id: rep.batchId, time: rep.duplicateImportedAt })
+          : t('导入完成（回执 #{id}）', { id: rep.batchId })) + '</div>' +
       '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
         escapeHtml(t('入库样本点 {n} 个', { n: rep.insertedSamples })) + '<br>' +
         escapeHtml(t('未映射位号 {n} 个', { n: unmapped })) +
@@ -784,15 +849,12 @@
     'op.setCandidate': function (rawTag, el) {
       var decision = _operatorDecision(rawTag);
       if (!decision) return;
-      var index = parseInt(el && el.value, 10);
-      var candidate = decision.candidates && decision.candidates[index];
-      _tsChoices[rawTag] = {
-        candidate_index: isFinite(index) ? index : -1,
-        source_unit: decision.source_unit || '',
-        unit_action: candidate && decision.source_unit && candidate.field_unit
-          ? (_normalizeOperatorUnit(decision.source_unit) === _normalizeOperatorUnit(candidate.field_unit) ? 'DIRECT' : '')
-          : '',
-      };
+      if (el && el.value === 'SKIP') {
+        _tsChoices[rawTag] = { skip: true };
+      } else {
+        var index = parseInt(el && el.value, 10);
+        _tsChoices[rawTag] = isFinite(index) ? _choiceForCandidate(decision, index) : { candidate_index: -1, source_unit: '', unit_action: '' };
+      }
       _refreshMappingStopped();
       _paint();
     },
@@ -928,6 +990,7 @@
       && plan.summary.blocked === 0 && plan.summary.needs_confirmation === 0) {
       _tsUnitsConfirmed = true;
     }
+    _seedDefaultChoices();
   }
 
   function _operatorDecision(rawTag) {
@@ -960,6 +1023,9 @@
     if (!token) return;
     var choices = decisions.map(function (decision) {
       var choice = _tsChoices[decision.raw_tag];
+      if (choice.skip) return { raw_tag: decision.raw_tag, skip: true };
+      var candidate = decision.candidates && decision.candidates[choice.candidate_index];
+      if (_isDimensionlessCandidate(candidate)) return { raw_tag: decision.raw_tag, candidate_index: choice.candidate_index };
       return {
         raw_tag: decision.raw_tag,
         candidate_index: choice.candidate_index,
@@ -967,6 +1033,11 @@
         unit_action: choice.unit_action,
       };
     });
+    var hasAutoApply = plan.summary.auto_apply > 0;
+    if (!hasAutoApply && choices.every(function (choice) { return choice.skip; })) {
+      showToast(t('所有列都选择了不导入，本次文件没有可导入的数据'), 'error');
+      return;
+    }
     _tsMappingConfirming = true;
     _paint();
     var r = null;
@@ -986,6 +1057,7 @@
     }
     _tsPreview = r.data.preview;
     _tsChoices = Object.create(null);
+    _seedDefaultChoices();
     var updatedPlan = _tsPreview.automaticMapping && _tsPreview.automaticMapping.plan;
     if (updatedPlan && updatedPlan.source_profile && updatedPlan.source_profile.default_timezone) {
       _tsTimezone = updatedPlan.source_profile.default_timezone;
@@ -1078,6 +1150,24 @@
       }, token);
     } catch (e) { r = null; }
     _tsImporting = false;
+    // V6.8 Z1 ㉑：同一文件已导入过——接回那份回执的完成页（建任务 / 补进已有任务），不再只闪一条提示。
+    if (r && !r.ok && r.errorCode === 'IMPORT_DUPLICATE_FILE' && r.duplicateBatchId) {
+      var detail = null;
+      try { detail = await window.api.historian.getBatchDetail(r.duplicateBatchId); } catch (e) { detail = null; }
+      var data = detail && detail.ok ? detail.data : null;
+      if (data) {
+        var fields = Array.isArray(data.fields) ? data.fields : [];
+        _tsReport = {
+          batchId: Number(r.duplicateBatchId),
+          insertedSamples: fields.reduce(function (sum, f) { return sum + (Number(f.sample_count) || 0); }, 0),
+          unmappedTags: [],
+          duplicateImportedAt: r.duplicateImportedAt || '',
+        };
+        _persistReceiptDraft();
+        _paint();
+        return;
+      }
+    }
     if (!r || !r.ok) {
       showToast(gwApiErr(r, t('导入失败')), 'error');
       _paint();

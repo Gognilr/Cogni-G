@@ -97,7 +97,6 @@ function renderSettingsTabContent(allSettings, currentTheme) {
   } else if (currentSettingsTab === 'ai_routing') {
     tabEl.innerHTML = renderAiRoutingSection();
     _renderAiRoutingCard();         // Phase 8：异步渲染 AI 路由策略卡
-    _renderOutboundPendingQueue();  // S6：异步渲染外发待批队列
   } else if (currentSettingsTab === 'ml_bundle') {
     tabEl.innerHTML = renderMlBundleSection(allSettings);
     _checkSettingsMlBundleStatus(); // 异步刷新打包状态
@@ -644,13 +643,6 @@ function renderAiRoutingSection() {
       '<div class="settings-card-body" id="aiRoutingCardBody">' +
         '<div class="settings-row"><div class="settings-label"><span>' + t('加载中…') + '</span></div></div>' +
       '</div>' +
-    '</div>' +
-    // S6：外发人工审批闸——发起→待批→批准/拒绝→外发或终止的用户可达旅程。
-    '<div class="settings-card" id="settingsOutboundApprovalCard">' +
-      '<div class="settings-card-header">' + t('外发人工审批') + '</div>' +
-      '<div class="settings-card-body" id="outboundApprovalCardBody">' +
-        '<div class="settings-row"><div class="settings-label"><span>' + t('加载中…') + '</span></div></div>' +
-      '</div>' +
     '</div>';
 }
 
@@ -1097,16 +1089,6 @@ async function _renderAiRoutingCard() {
       '</label>' +
     '</div>' +
 
-    // S6：出站人工审批闸。开启后每次云端外发都必须由非发起人在「外发人工审批」处批准，
-    // 关闭则按显式策略自动放行（仍写审计，不再伪装成人工批准）。
-    '<div class="settings-row" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">' +
-      '<div class="settings-label"><span>' + t('出站人工审批') + '</span><span>' + t('开启后每次云端外发调用都需人工批准（审批人不得是发起人）；关闭则按策略自动放行，仍留痕审计') + '</span></div>' +
-      '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale))">' +
-        '<input type="checkbox" id="aiRoutingRequireOutboundApproval" style="width:auto;margin:0"' + (routingCfg.require_outbound_approval ? ' checked' : '') +
-          ' ' + gwAction.on('change', 'settings.requireOutboundApprovalChange') + '> ' +
-        t('启用') +
-      '</label>' +
-    '</div>' +
 
     // 反哺语料库（快速入口）—— 问题#5：统计面板归位到「保密与审计中心 → 反哺语料」页，
     // 这里只保留一个跳转入口，不再用左下角 toast 弹出残缺统计。
@@ -1161,180 +1143,6 @@ window._setRoutingMode = async function(mode) {
     showToast(t('路由策略已切换为：') + t({ cloud_only:'纯云端', local_only:'纯本地', hybrid:'混合' }[mode]), 'success');
     _renderAiRoutingCard(); // 刷新卡片
   } catch (e) { showToast(t('切换失败：') + gwApiErr(e, t('未知错误')), 'error'); }
-};
-
-// ── S6：外发人工审批闸——跨任务待批队列 + 批准/拒绝旅程 ─────────────────────────
-// 「发起 → 待批 → 批准/拒绝 → 外发或终止」在此收口：external-model-call-service
-// 开启 require_outbound_approval 后会阻塞等待此处的批准/拒绝写回 outbound_security_audits，
-// 审批人身份完全由主进程会话派生（IPC 层 actorName()），此处传的 operator 参数会被忽略。
-async function _renderOutboundPendingQueue() {
-  var bodyEl = document.getElementById('outboundApprovalCardBody');
-  if (!bodyEl) return;
-
-  var list = [];
-  try {
-    var _r = await window.api.outbound.listPending();
-    var _data = _r && (_r.data !== undefined ? _r.data : _r);
-    if (Array.isArray(_data)) list = _data;
-  } catch (e) { /* 加载失败按空列表展示，下方仍可点「刷新」重试 */ }
-
-  if (list.length === 0) {
-    bodyEl.innerHTML =
-      '<div class="settings-row">' +
-        '<div class="settings-label"><span>' + t('暂无待批外发请求') + '</span><span>' + t('开启「出站人工审批」后，云端调用会在这里等待批准') + '</span></div>' +
-        '<button class="btn btn-outline btn-sm" ' + gwAction('outbound.refreshPending') + '>' + t('刷新') + '</button>' +
-      '</div>';
-    return;
-  }
-
-  var rows = list.map(function(rec) {
-    var fieldSummary = t('共 {total} 字段：A 类 {a} / B 类 {b} / C 类屏蔽 {c}', {
-      total: rec.field_total_count || 0, a: rec.field_a_count || 0, b: rec.field_b_count || 0, c: rec.field_c_blocked_count || 0,
-    });
-    return '<tr>' +
-      '<td>' + escapeHtml(String(rec.task_id)) + '</td>' +
-      '<td>' + escapeHtml(rec.target_provider_id || '') + '</td>' +
-      '<td style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(fieldSummary) + '</td>' +
-      '<td>' + escapeHtml(rec.escalation_reason || '') + '</td>' +
-      '<td>' + formatDate(rec.created_at) + '</td>' +
-      '<td>' + formatDate(rec.expires_at) + '</td>' +
-      '<td style="white-space:nowrap">' +
-        '<button class="btn btn-primary btn-sm" ' + gwAction('outbound.approvePending', rec.approval_uuid) + '>' + t('批准') + '</button> ' +
-        '<button class="btn btn-outline btn-sm" ' + gwAction('outbound.rejectPending', rec.approval_uuid) + '>' + t('拒绝') + '</button> ' +
-        '<button class="btn btn-outline btn-sm" ' + gwAction('outbound.showPendingDetail', rec.approval_uuid) + '>' + t('详情') + '</button> ' +
-        '<button class="btn btn-outline btn-sm" ' + gwAction('outbound.showAuditTrail', rec.task_id) + '>' + t('审计轨迹') + '</button>' +
-      '</td>' +
-    '</tr>';
-  }).join('');
-
-  bodyEl.innerHTML =
-    '<div class="settings-row">' +
-      '<div class="settings-label"><span>' + t('待批外发请求') + '</span><span>' + t('审批人不得是发起人；过期或被拒绝的请求将自动终止，不会外发；点「详情」核实内容后再批准，点「审计轨迹」查看该任务的完整外发历史') + '</span></div>' +
-      '<button class="btn btn-outline btn-sm" ' + gwAction('outbound.refreshPending') + '>' + t('刷新') + '</button>' +
-    '</div>' +
-    '<div style="overflow-x:auto;margin-top:8px">' +
-      '<table class="data-table"><thead><tr>' +
-        '<th>' + t('任务ID') + '</th><th>' + t('目标模型') + '</th><th>' + t('字段脱敏摘要') + '</th>' +
-        '<th>' + t('来源原因') + '</th><th>' + t('发起时间') + '</th><th>' + t('过期时间') + '</th><th>' + t('操作') + '</th>' +
-      '</tr></thead><tbody>' + rows + '</tbody></table>' +
-    '</div>';
-}
-window._renderOutboundPendingQueue = _renderOutboundPendingQueue;
-
-window._approveOutboundPending = function(approvalUuid) {
-  showConfirmModal(t('确定批准该外发请求吗？批准后将立即发往云端模型。'), async function() {
-    try {
-      var result = await window.api.outbound.approve(approvalUuid, '', '');
-      if (!result || !result.ok) { showToast(t('批准失败: ') + gwApiErr(result, t('未知错误')), 'error'); return; }
-      showToast(t('已批准，正在发往云端模型'), 'success');
-      _renderOutboundPendingQueue();
-    } catch (e) { showToast(t('批准失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
-  }, false);
-};
-
-window._rejectOutboundPending = function(approvalUuid) {
-  showPromptModal(t('请输入拒绝理由（可选）:'), t('拒绝理由'), async function(reason) {
-    try {
-      var result = await window.api.outbound.reject(approvalUuid, '', reason || '');
-      if (!result || !result.ok) { showToast(t('拒绝失败: ') + gwApiErr(result, t('未知错误')), 'error'); return; }
-      showToast(t('已拒绝，本次外发将被终止'), 'success');
-      _renderOutboundPendingQueue();
-    } catch (e) { showToast(t('拒绝失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
-  });
-};
-
-// S6：详情弹窗——审批人在批准前核实内容（脱敏字段映射、发起人、来源原因、有效期）。
-// 消费 outbound:getPending，取代此前"接了 approve/reject 却没有可看的凭据"的半旅程。
-window._showOutboundPendingDetail = async function(approvalUuid) {
-  var loadingBody = '<div class="loading"><div class="spinner"></div><p>' + t('加载中...') + '</p></div>';
-  var footer = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>';
-  showModal(t('外发审批详情'), loadingBody, footer, true);
-
-  var modalBodyEl = document.querySelector('#globalModal .modal-body');
-  try {
-    var _r = await window.api.outbound.getPending(approvalUuid);
-    var rec = _r && (_r.data !== undefined ? _r.data : _r);
-    if (!rec || (_r && _r.ok === false)) {
-      if (modalBodyEl) modalBodyEl.innerHTML = '<div class="empty-state" style="color:var(--danger)"><p>' + t('加载失败: ') + escapeHtml(gwApiErr(_r, t('未知错误'))) + '</p></div>';
-      return;
-    }
-
-    var detail = null;
-    try { detail = rec.escalation_detail_json ? JSON.parse(rec.escalation_detail_json) : null; } catch (e) { detail = null; }
-    var requestedBy = (detail && detail.requested_by) ? String(detail.requested_by) : t('未知');
-    var approvalMode = (detail && detail.approval_mode === 'auto_policy') ? t('策略自动放行') : t('需人工批准');
-
-    var fieldMap = [];
-    try { fieldMap = rec.desens_field_map_json ? JSON.parse(rec.desens_field_map_json) : []; } catch (e) { fieldMap = []; }
-    var fieldRows = fieldMap.slice(0, 50).map(function(f) {
-      return '<tr><td>' + escapeHtml(f.real_label || '') + '</td><td>' + escapeHtml(f.alias || '') + '</td><td>' + escapeHtml(f.class || '') + '</td></tr>';
-    }).join('');
-
-    var row = function(label, value) {
-      return '<div class="settings-row"><div class="settings-label"><span>' + label + '</span></div><span>' + value + '</span></div>';
-    };
-    var html =
-      row(t('任务ID'), escapeHtml(String(rec.task_id))) +
-      row(t('目标模型'), escapeHtml(rec.target_provider_id || '')) +
-      row(t('状态'), escapeHtml(rec.status || '')) +
-      row(t('来源原因'), escapeHtml(rec.escalation_reason || '')) +
-      row(t('审批模式'), escapeHtml(approvalMode)) +
-      row(t('发起人'), escapeHtml(requestedBy)) +
-      row(t('发起时间'), formatDate(rec.created_at)) +
-      row(t('过期时间'), formatDate(rec.expires_at)) +
-      row(t('字段脱敏摘要'), escapeHtml(t('共 {total} 字段：A 类 {a} / B 类 {b} / C 类屏蔽 {c}', {
-        total: rec.field_total_count || 0, a: rec.field_a_count || 0, b: rec.field_b_count || 0, c: rec.field_c_blocked_count || 0,
-      }))) +
-      (fieldRows
-        ? '<div style="margin-top:10px;overflow-x:auto"><table class="data-table"><thead><tr><th>' + t('真实字段') + '</th><th>' + t('脱敏代号') + '</th><th>' + t('分级') + '</th></tr></thead><tbody>' + fieldRows + '</tbody></table></div>'
-        : '');
-
-    if (modalBodyEl) modalBodyEl.innerHTML = html;
-  } catch (e) {
-    if (modalBodyEl) modalBodyEl.innerHTML = '<div class="empty-state" style="color:var(--danger)"><p>' + t('加载失败: ') + escapeHtml(e.message || '') + '</p></div>';
-  }
-};
-
-// S6：审计轨迹弹窗——消费 outbound:listAudits，展示该任务全部外发审批历史
-// （谁发起、谁批准/拒绝、何时消费、发送结果），是"可审计"面向用户的真实出口。
-window._showOutboundAuditTrail = async function(taskId) {
-  var loadingBody = '<div class="loading"><div class="spinner"></div><p>' + t('加载中...') + '</p></div>';
-  var footer = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>';
-  showModal(t('外发审批审计轨迹') + '（' + t('任务') + ' #' + escapeHtml(String(taskId)) + '）', loadingBody, footer, true);
-
-  var modalBodyEl = document.querySelector('#globalModal .modal-body');
-  try {
-    var _r = await window.api.outbound.listAudits(taskId);
-    var list = _r && (_r.data !== undefined ? _r.data : _r);
-    if (!Array.isArray(list)) list = [];
-    if (!modalBodyEl) return;
-    if (list.length === 0) {
-      modalBodyEl.innerHTML = '<div class="empty-state"><p>' + t('该任务暂无外发审批记录') + '</p></div>';
-      return;
-    }
-    var rows = list.map(function(rec) {
-      var detail = null;
-      try { detail = rec.escalation_detail_json ? JSON.parse(rec.escalation_detail_json) : null; } catch (e) { detail = null; }
-      var requestedBy = (detail && detail.requested_by) ? String(detail.requested_by) : '';
-      return '<tr>' +
-        '<td>' + escapeHtml(rec.status || '') + '</td>' +
-        '<td>' + escapeHtml(rec.escalation_reason || '') + '</td>' +
-        '<td>' + escapeHtml(requestedBy) + '</td>' +
-        '<td>' + escapeHtml(rec.operator_name || '') + '</td>' +
-        '<td>' + formatDate(rec.approval_at) + '</td>' +
-        '<td>' + formatDate(rec.sent_at) + '</td>' +
-        '<td>' + escapeHtml(rec.send_result || '') + '</td>' +
-        '<td>' + formatDate(rec.created_at) + '</td>' +
-      '</tr>';
-    }).join('');
-    modalBodyEl.innerHTML =
-      '<div style="overflow-x:auto"><table class="data-table"><thead><tr>' +
-        '<th>' + t('状态') + '</th><th>' + t('来源原因') + '</th><th>' + t('发起人') + '</th><th>' + t('审批人') + '</th>' +
-        '<th>' + t('审批时间') + '</th><th>' + t('发送时间') + '</th><th>' + t('发送结果') + '</th><th>' + t('创建时间') + '</th>' +
-      '</tr></thead><tbody>' + rows + '</tbody></table></div>';
-  } catch (e) {
-    if (modalBodyEl) modalBodyEl.innerHTML = '<div class="empty-state" style="color:var(--danger)"><p>' + t('加载失败: ') + escapeHtml(e.message || '') + '</p></div>';
-  }
 };
 
 // ── ML 智能引擎打包 ────────────────────────────────────────────────────────────
@@ -2086,21 +1894,8 @@ gwRegisterActions({
   'settings.routingThresholdChange': function (el) { window._saveRoutingConfig({ trust_escalation_threshold: parseFloat(el.value) }); },
   'settings.routingCallModeChange': function (el) { window._saveRoutingConfig({ call_mode: el.value }); },
   'settings.routingToolLoopChange': function (el) { window._saveRoutingConfig({ tool_loop_enabled: el.checked }); },
-  // S6：出站人工审批开关——保存后立即刷新待批队列（关闭时旧的待批单仍需人工处理完）。
-  'settings.requireOutboundApprovalChange': function (el) {
-    window._saveRoutingConfig({ require_outbound_approval: el.checked }).then(function (saved) {
-      if (saved && typeof window._renderOutboundPendingQueue === 'function') window._renderOutboundPendingQueue();
-    });
-  },
   // 原多语句内联：跳转前先设定语料 Tab
   'settings.goToCorpusStats': function () { auditCenterTab = 'corpus'; switchPage('page-audit-center'); },
-
-  // S6：外发人工审批闸——待批队列的批准/拒绝/刷新
-  'outbound.approvePending': function (approvalUuid) { window._approveOutboundPending(approvalUuid); },
-  'outbound.rejectPending': function (approvalUuid) { window._rejectOutboundPending(approvalUuid); },
-  'outbound.refreshPending': function () { window._renderOutboundPendingQueue(); },
-  'outbound.showPendingDetail': function (approvalUuid) { window._showOutboundPendingDetail(approvalUuid); },
-  'outbound.showAuditTrail': function (taskId) { window._showOutboundAuditTrail(taskId); },
 
   // 用户管理
   'settings.createUser': function () { settingsCreateUser(); },

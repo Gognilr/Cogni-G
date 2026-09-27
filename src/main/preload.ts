@@ -958,15 +958,7 @@ contextBridge.exposeInMainWorld('api', {
     getModeStatus: ()                                      => ipcRenderer.invoke('routing:getModeStatus'),
   },
 
-  /** GD-2 独立出站审批机制（外发人工核验闸） */
-  outbound: {
-    getPending:  (approvalUuid: string)                     => ipcRenderer.invoke('outbound:getPending', approvalUuid),
-    approve:     (approvalUuid: string, operator: string, note?: string) => ipcRenderer.invoke('outbound:approve', approvalUuid, operator, note),
-    reject:      (approvalUuid: string, operator: string, note?: string) => ipcRenderer.invoke('outbound:reject', approvalUuid, operator, note),
-    listAudits:  (taskId: number)                           => ipcRenderer.invoke('outbound:listAudits', taskId),
-    /** S6：跨任务待批队列（外发审批界面用）。 */
-    listPending: ()                                         => ipcRenderer.invoke('outbound:listPending'),
-  },
+  // outbound:* 第二审批人通道已退役（V6.8 R12）：单机产品外发唯一人工确认是 onOutboundPreviewRequired 的逐请求完整预览。
 
   /** GD-4 反哺语料管理（RAG / Few-Shot / SFT / DPO 超集） */
   corpus: {

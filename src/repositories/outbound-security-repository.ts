@@ -3,7 +3,8 @@
  *
  * Phase 8 Stage 0 · GD-2：脱敏安全闸 + 独立出站审批机制
  *
- * 状态机：pending → approved → sent → completed
+ * 状态机：pending → approved → consumed（已放行）→ sent（首个 HTTP 真正发出）→ completed
+ *   V6.8 Z1 ⑬：此前消费即记 sent；C2 预览被拒、零 HTTP 的调用在台账上仍显示「已发送」。
  *                  → rejected（永久阻断）
  *         超过 expires_at → expired（需重新 prepare）
  *
@@ -28,6 +29,7 @@ export type OutboundEscalationReason = EscalationReason | 'policy_direct_cloud';
 export type ApprovalStatus =
   | 'pending'    // 待人工审批
   | 'approved'   // 已批准（可发送）
+  | 'consumed'   // 已放行、尚未真正发出 HTTP（C2 预览被拒/发送前阻断时停在此态）
   | 'rejected'   // 已拒绝（永久阻断此批次）
   | 'sent'       // 已发送
   | 'completed'  // 发送完成（有结果）
@@ -222,7 +224,7 @@ export class OutboundSecurityRepository {
     if (!rec) return { allowed: false, reason: '审批单不存在' };
     if (rec.status === 'rejected') return { allowed: false, reason: '操作员已拒绝发送' };
     if (rec.status === 'expired')  return { allowed: false, reason: '审批单已过期' };
-    if (rec.status === 'sent' || rec.status === 'completed') {
+    if (rec.status === 'consumed' || rec.status === 'sent' || rec.status === 'completed') {
       return { allowed: false, reason: '该审批单已消费，不可重复发送' };
     }
     if (rec.status !== 'approved') {
@@ -234,9 +236,20 @@ export class OutboundSecurityRepository {
     }
     const db = getDatabase();
     db.prepare(
-      `UPDATE outbound_security_audits SET status='sent', sent_at=datetime('now') WHERE approval_uuid=?`
+      `UPDATE outbound_security_audits SET status='consumed' WHERE approval_uuid=?`
     ).run(approvalUuid);
     return { allowed: true };
+  }
+
+  /**
+   * V6.8 Z1 ⑬：只在第一个云端 HTTP 请求真正发出时调用（发送守卫的唯一出口），
+   * 把台账从 consumed 推进为 sent 并记下首次发送时刻；重复调用幂等。
+   */
+  markSent(approvalUuid: string): void {
+    getDatabase().prepare(
+      `UPDATE outbound_security_audits SET status='sent', sent_at=COALESCE(sent_at, datetime('now'))
+        WHERE approval_uuid=? AND status IN ('consumed','sent')`
+    ).run(approvalUuid);
   }
 
   /** 发送完成后更新结果。 */

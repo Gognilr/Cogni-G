@@ -1,4 +1,5 @@
 import path from 'path';
+import { randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { semanticHashRef } from '../shared/contracts/canonical-hash';
@@ -18,9 +19,12 @@ import {
 
 export interface OperatorMappingChoice {
   raw_tag: string;
-  candidate_index: number;
-  source_unit: string;
-  unit_action: 'DIRECT' | 'CONVERT';
+  /** V6.8 B3 补：true = 操作员确认该列不导入；此时不得携带候选、单位或处理方式。 */
+  skip?: boolean;
+  candidate_index?: number;
+  /** 无量纲字段（字段无规范单位且无物理量类别）可省略。 */
+  source_unit?: string;
+  unit_action?: 'DIRECT' | 'CONVERT';
 }
 
 export interface ConfirmOperatorMappingsInput {
@@ -36,10 +40,19 @@ export const ConfirmOperatorMappingsSchema = z.object({
   default_timezone: z.string().trim().min(1).max(64),
   choices: z.array(z.object({
     raw_tag: z.string().trim().min(1).max(256),
-    candidate_index: z.number().int().min(0).max(5000),
-    source_unit: z.string().trim().min(1).max(64),
-    unit_action: z.enum(['DIRECT', 'CONVERT']),
-  }).strict()).min(1).max(5000),
+    skip: z.boolean().optional(),
+    candidate_index: z.number().int().min(0).max(5000).optional(),
+    source_unit: z.string().trim().min(1).max(64).optional(),
+    unit_action: z.enum(['DIRECT', 'CONVERT']).optional(),
+  }).strict().superRefine((choice, ctx) => {
+    if (choice.skip === true) {
+      if (choice.candidate_index !== undefined || choice.source_unit !== undefined || choice.unit_action !== undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 已选择不导入，不得同时携带候选或单位` });
+      }
+    } else if (choice.candidate_index === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 必须选择候选字段或选择不导入` });
+    }
+  })).min(1).max(5000),
 }).strict();
 
 interface StoredMapping {
@@ -102,7 +115,7 @@ export class OperatorMappingConfirmationService {
       sheetName: string | null;
     },
     actor: SourceProfileActor,
-  ): { mapping_revision: number; confirmed_columns: number; reused_columns: number } {
+  ): { mapping_revision: number; confirmed_columns: number; reused_columns: number; ignored_columns: number } {
     if (!this.database) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_SCHEMA_NOT_READY', '数据库连接不可用');
     if (!plan || plan.local_only !== true || plan.summary.disposition === 'BLOCKED') {
       throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PLAN_BLOCKED', '当前文件含阻断项，不能保存操作员映射');
@@ -130,37 +143,66 @@ export class OperatorMappingConfirmationService {
     }
 
     const selected: StoredMapping[] = [];
+    const skipped: Array<{ raw_tag: string; raw_tag_normalized: string }> = [];
     for (const decision of confirmationDecisions) {
       const choice = choiceByTag.get(normalizedTag(decision.raw_tag));
       if (!choice) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHOICES_INCOMPLETE', `缺少列 ${decision.raw_tag} 的确认`);
-      const candidate = decision.candidates[choice.candidate_index];
+      if (choice.skip === true) {
+        skipped.push({ raw_tag: decision.raw_tag, raw_tag_normalized: normalizedTag(decision.raw_tag) });
+        continue;
+      }
+      const candidate = decision.candidates[choice.candidate_index as number];
       if (!candidate || candidate.conflicts.length > 0) {
         throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CANDIDATE_INVALID', `列 ${decision.raw_tag} 的候选已失效或含冲突`);
       }
+      // 无量纲字段：字段无规范单位、服务端也未要求来源单位 ⇒ 恒等映射，不接受任何单位或换算声明。
+      if (!candidate.field_unit && !candidate.requires_source_unit_confirmation) {
+        if (choice.source_unit !== undefined || (choice.unit_action !== undefined && choice.unit_action !== 'DIRECT')) {
+          throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_DIMENSIONLESS_UNIT', `列 ${decision.raw_tag} 映射到无量纲字段，不得声明单位或换算`);
+        }
+        selected.push({
+          raw_tag: decision.raw_tag,
+          raw_tag_normalized: normalizedTag(decision.raw_tag),
+          field_code: candidate.field_code,
+          scale_factor: 1,
+          offset_value: 0,
+          source_unit: null,
+          target_unit: null,
+          legacy_mapping_id: null,
+          authority_rank: 1000,
+          substitution_order: 0,
+        });
+        continue;
+      }
+      if (!choice.source_unit || !choice.unit_action) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHOICES_INCOMPLETE', `列 ${decision.raw_tag} 必须确认来源单位和处理方式`);
+      }
+      const sourceUnit = choice.source_unit;
       if (candidate.requires_source_unit_confirmation
-        && !candidate.unit_options?.some(option => normalizedUnit(option.unit_code) === normalizedUnit(choice.source_unit))) {
+        && !candidate.unit_options?.some(option => normalizedUnit(option.unit_code) === normalizedUnit(sourceUnit))) {
         throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_UNIT_NOT_REGISTERED', `列 ${decision.raw_tag} 的来源单位不在服务端已登记候选中`);
       }
       if (!candidate.requires_source_unit_confirmation
-        && normalizedUnit(choice.source_unit) !== normalizedUnit(decision.source_unit)) {
+        && normalizedUnit(sourceUnit) !== normalizedUnit(decision.source_unit)) {
         throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_SOURCE_UNIT_CHANGED', `列 ${decision.raw_tag} 的来源单位与服务端文件预览不一致`);
       }
       const targetUnit = candidate.field_unit;
       if (!targetUnit) {
         throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_TARGET_UNIT_MISSING', `字段 ${candidate.field_name} 没有规范单位`);
       }
-      const sameUnit = normalizedUnit(choice.source_unit) === normalizedUnit(targetUnit);
+      const sameUnit = normalizedUnit(sourceUnit) === normalizedUnit(targetUnit);
       if ((sameUnit && choice.unit_action !== 'DIRECT') || (!sameUnit && choice.unit_action !== 'CONVERT')) {
         throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_UNIT_ACTION_INVALID', `列 ${decision.raw_tag} 必须按已登记单位关系选择直接使用或换算`);
       }
-      const formula = this.deriveApprovedConversion(candidate.field_code, choice.source_unit, targetUnit);
+      // 同一单位即恒等映射，不查换算表（%、g/cm³、μg/g、kWh、Nm³ 等未登记换算关系的单位只能走这条）。
+      const formula = sameUnit ? { scale: 1, offset: 0 } : this.deriveApprovedConversion(candidate.field_code, sourceUnit, targetUnit);
       selected.push({
         raw_tag: decision.raw_tag,
         raw_tag_normalized: normalizedTag(decision.raw_tag),
         field_code: candidate.field_code,
         scale_factor: formula.scale,
         offset_value: formula.offset,
-        source_unit: choice.source_unit,
+        source_unit: sourceUnit,
         target_unit: targetUnit,
         legacy_mapping_id: null,
         authority_rank: 1000,
@@ -214,6 +256,20 @@ export class OperatorMappingConfirmationService {
         });
       }
       for (const mapping of selected) byTag.set(mapping.raw_tag_normalized, mapping);
+      if (byTag.size === 0) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_ALL_SKIPPED', '所有列都选择了不导入，本次文件没有可导入的数据');
+      }
+      const previousIgnored = this.readIgnoredTags(profile);
+      if (selected.length === 0) {
+        // 只新增忽略、没有新映射：不另起 revision，忽略记录挂在当前 revision 上。
+        this.writeIgnoredTags(profile, profile.current_mapping_revision, skipped, previousIgnored, byTag, actor);
+        return {
+          mapping_revision: profile.current_mapping_revision,
+          confirmed_columns: 0,
+          reused_columns: plan.summary.auto_apply,
+          ignored_columns: skipped.length,
+        };
+      }
       const proposed = [...byTag.values()]
         .sort((a, b) => a.raw_tag_normalized.localeCompare(b.raw_tag_normalized))
         .map(({ raw_tag_normalized: _normalized, ...mapping }) => mapping);
@@ -236,12 +292,44 @@ export class OperatorMappingConfirmationService {
           expected_impact_scope_sha256: impact.impact_scope_sha256,
         },
       }, actor);
+      // 新 revision 上：沿用此前仍未映射的忽略列 + 本次新忽略的列。
+      this.writeIgnoredTags(profile, published.mapping_revision, skipped, previousIgnored, byTag, actor);
       return {
         mapping_revision: published.mapping_revision,
         confirmed_columns: selected.length,
         reused_columns: plan.summary.auto_apply,
+        ignored_columns: skipped.length,
       };
     })();
+  }
+
+  private readIgnoredTags(profile: SourceProfileView): Array<{ raw_tag: string; raw_tag_normalized: string }> {
+    if (profile.current_mapping_revision <= 0) return [];
+    return this.database.prepare(`SELECT raw_tag, raw_tag_normalized FROM source_profile_ignored_tags
+      WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).all(
+      profile.profile_id, profile.version, profile.current_mapping_revision,
+    ) as Array<{ raw_tag: string; raw_tag_normalized: string }>;
+  }
+
+  private writeIgnoredTags(
+    profile: SourceProfileView,
+    mappingRevision: number,
+    skipped: Array<{ raw_tag: string; raw_tag_normalized: string }>,
+    previous: Array<{ raw_tag: string; raw_tag_normalized: string }>,
+    mapped: Map<string, StoredMapping>,
+    actor: SourceProfileActor,
+  ): void {
+    if (mappingRevision <= 0) return;
+    const insert = this.database.prepare(`INSERT OR IGNORE INTO source_profile_ignored_tags
+      (id, profile_id, profile_version, mapping_revision, process_code, raw_tag, raw_tag_normalized,
+       ignored_by_user_id, ignored_by_name, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`);
+    const now = new Date().toISOString();
+    for (const item of [...previous, ...skipped]) {
+      if (mapped.has(item.raw_tag_normalized)) continue; // 已被映射的列不再算忽略
+      insert.run(randomUUID(), profile.profile_id, profile.version, mappingRevision, profile.process_code,
+        item.raw_tag, item.raw_tag_normalized, actor.userId, actor.operatorName, now);
+    }
   }
 
   private deriveApprovedConversion(fieldCode: string, sourceUnit: string, targetUnit: string): { scale: number; offset: number } {

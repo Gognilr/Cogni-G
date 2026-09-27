@@ -77,5 +77,119 @@ export function inspectOutboundPolicyCoverage(taskId: number, outboundPayload: u
       });
     }
   }
+  issues.push(...inspectRawValueEgress(db, taskId, serialized));
+  return issues;
+}
+
+/**
+ * V6.8 Z1：原值兜底扫描。上面的覆盖检查只核验「正文里出现的字段代号是否有策略」，
+ * 对自由文本里的原始数值、原始区间一概不查——装机外发预览里时空动态段写着
+ * 「当前值 504.92」、规则段写着「[500, 540]」，整单仍被判为可发送，最后靠人工逐屏核对才拦下。
+ *
+ * 判据：正文里出现本任务任一字段的原始数值（原值本身及 1–4 位小数写法，至少 3 位有效数字，
+ * 按数字边界匹配），或该字段原始安全范围/规则界值组成的「[下限, 上限]」，即阻断。
+ * 显式原值直传（本次映射为 P3_PASS）的字段豁免——那是规则允许的明文。
+ * 用 C3 同一出口：进 coverage_issues → C2 预览显示原因、确认按钮置灰、零发送。
+ */
+function inspectRawValueEgress(
+  db: ReturnType<typeof getDatabase>,
+  taskId: number,
+  serialized: string,
+): OutboundPolicyCoverageIssue[] {
+  const hasTable = (table: string): boolean =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
+  const columnsOf = (table: string): Set<string> =>
+    new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(row => row.name));
+
+  const passThrough = new Set<string>();
+  if (hasTable('task_field_mappings')) {
+    const latest = new Map<string, string>();
+    for (const row of db.prepare(`SELECT original_field_code, strategy_type FROM task_field_mappings
+      WHERE task_id=? AND strategy_type != 'FIELD_ALIAS' ORDER BY id DESC`).all(taskId) as Array<{
+        original_field_code: string; strategy_type: string;
+      }>) {
+      if (!latest.has(row.original_field_code)) latest.set(row.original_field_code, row.strategy_type);
+    }
+    for (const [code, strategy] of latest) if (strategy === 'P3_PASS') passThrough.add(code);
+  }
+
+  const values = new Map<string, { name: string; values: number[] }>();
+  const collect = (table: string, codeColumn: string, nameColumn: string, valueColumns: string[]): void => {
+    if (!hasTable(table)) return;
+    const columns = columnsOf(table);
+    const present = valueColumns.filter(column => columns.has(column));
+    if (!columns.has(codeColumn) || present.length === 0) return;
+    const nameSelect = columns.has(nameColumn) ? nameColumn : codeColumn;
+    for (const row of db.prepare(`SELECT ${codeColumn} AS code, ${nameSelect} AS name, ${present.join(',')}
+      FROM ${table} WHERE task_id=?`).all(taskId) as Array<Record<string, unknown>>) {
+      const code = String(row.code || '');
+      if (!code || passThrough.has(code)) continue;
+      const entry = values.get(code) ?? { name: String(row.name || code), values: [] };
+      for (const column of present) {
+        const v = row[column];
+        if (typeof v === 'number' && Number.isFinite(v)) entry.values.push(v);
+      }
+      values.set(code, entry);
+    }
+  };
+  collect('task_process_metric_values', 'field_code', 'field_name',
+    ['actual_value', 'setpoint_value', 'average_value', 'current_value', 'value_t_minus_1', 'value_t_minus_2']);
+  collect('task_raw_material_metric_values', 'field_code', 'field_name', ['value_number']);
+  collect('task_stage_result_values', 'result_code', 'result_name', ['current_value_number', 'target_value_number']);
+  collect('task_product_result_values', 'field_code', 'field_name',
+    ['current_value_number', 'actual_value_number', 'target_value_number']);
+
+  const significantDigits = (text: string): number => text.replace(/^-/, '').replace('.', '').replace(/^0+/, '').length;
+  const renderings = (v: number): string[] => {
+    const out = new Set<string>([String(v)]);
+    for (let digits = 1; digits <= 4; digits += 1) out.add(v.toFixed(digits));
+    return [...out].filter(text => text.includes('.') && significantDigits(text) >= 3);
+  };
+  const numberPattern = (text: string): RegExp =>
+    new RegExp(`(?<![0-9.])${text.replace(/[.\-]/g, match => `\\${match}`)}(?![0-9])`);
+
+  const issues: OutboundPolicyCoverageIssue[] = [];
+  const reported = new Set<string>();
+  for (const [code, entry] of values) {
+    for (const v of entry.values) {
+      const hit = renderings(v).find(text => numberPattern(text).test(serialized));
+      if (!hit || reported.has(code)) continue;
+      reported.add(code);
+      issues.push({
+        field_code: code, field_name: entry.name,
+        reason: `正文含该字段的原始数值「${hit}」（未经脱敏）`,
+        required_role: REQUIRED_ROLE,
+      });
+    }
+  }
+
+  const bounds: Array<{ code: string; lo: number; hi: number }> = [];
+  if (hasTable('industrial_limits')) {
+    for (const row of db.prepare('SELECT param_code, min_value, max_value FROM industrial_limits WHERE enabled=1')
+      .all() as Array<{ param_code: string; min_value: number; max_value: number }>) {
+      bounds.push({ code: row.param_code, lo: row.min_value, hi: row.max_value });
+    }
+  }
+  if (hasTable('constraint_rules') && columnsOf('constraint_rules').has('lower_bound')) {
+    for (const row of db.prepare(`SELECT target_scope_code, lower_bound, upper_bound FROM constraint_rules
+      WHERE lower_bound IS NOT NULL AND upper_bound IS NOT NULL`).all() as Array<{
+        target_scope_code: string; lower_bound: number; upper_bound: number;
+      }>) {
+      bounds.push({ code: row.target_scope_code, lo: row.lower_bound, hi: row.upper_bound });
+    }
+  }
+  for (const bound of bounds) {
+    if (!values.has(bound.code) || reported.has(bound.code)) continue;
+    if (!Number.isFinite(bound.lo) || !Number.isFinite(bound.hi)) continue;
+    const esc = (n: number) => String(n).replace(/[.\-]/g, match => `\\${match}`);
+    if (new RegExp(`\\[\\s*${esc(bound.lo)}\\s*,\\s*${esc(bound.hi)}\\s*\\]`).test(serialized)) {
+      reported.add(bound.code);
+      issues.push({
+        field_code: bound.code, field_name: values.get(bound.code)!.name,
+        reason: `正文含该字段的原始区间「[${bound.lo}, ${bound.hi}]」（未按字段策略变换）`,
+        required_role: REQUIRED_ROLE,
+      });
+    }
+  }
   return issues;
 }

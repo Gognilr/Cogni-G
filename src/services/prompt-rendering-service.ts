@@ -181,7 +181,7 @@ export class PromptRenderingService {
     const task = taskDetail.task;
 
     // 从规则中心和经验中心读取真实数据，并按当前任务类型 + 装置区/工段精确匹配
-    const knowledgeContext = this.buildKnowledgeContextFromDB(taskDetail);
+    const knowledgeContext = this.buildKnowledgeContextFromDB(taskDetail, boundCtx);
 
     const securityContext = {
       outbound_permission: task.outbound_permission,
@@ -493,7 +493,7 @@ export class PromptRenderingService {
    *
    * 约束规则无任务类型字段，全取已启用规则按优先级+任务字段相关性排序。
    */
-  private buildKnowledgeContextFromDB(taskDetail: TaskDetail): { rules: string; experiences: string } {
+  private buildKnowledgeContextFromDB(taskDetail: TaskDetail, boundCtx?: BoundDesensContext): { rules: string; experiences: string } {
     const task = taskDetail.task;
     let rulesText = '无已启用的约束规则';
     let expText = '无已启用的专家经验';
@@ -546,10 +546,22 @@ export class PromptRenderingService {
         // 此时保持"无已启用的约束规则"的默认文案，不要退化成空字符串——
         // 空串会让知识段出现一个没有内容的键，读起来像渲染出错。
         if (scored.length > 0) {
+          // V6.8 Z1 ⑩：云端路径（boundCtx 非空）界值必须与该字段出境值同一坐标系——按本任务
+          // 已应用的字段策略变换（与 physical_constraints 同一 transform）；取不到变换（屏蔽、
+          // 非线性策略、作用域不是字段）就不写界值。此前原样拼 `[500, 540]` 出境，
+          // 字段值做了仿射、界值却是明文，等于把真实量级一并交了出去（装机外发预览实测）。
+          const mapRuleBound = (code: string, raw: number | null): number | null | 'drop' => {
+            if (raw === null) return null;
+            if (!boundCtx) return raw;
+            const mapped = boundCtx.transform(code, raw);
+            return mapped === null ? 'drop' : mapped;
+          };
           rulesText = scored.slice(0, 30).map(({ r }) => {
-            const bound = (r.lower_bound !== null || r.upper_bound !== null)
-              ? ` [${r.lower_bound ?? '-∞'}, ${r.upper_bound ?? '+∞'}]`
-              : '';
+            const lo = mapRuleBound(r.target_scope_code, r.lower_bound);
+            const hi = mapRuleBound(r.target_scope_code, r.upper_bound);
+            const bound = lo === 'drop' || hi === 'drop'
+              ? ''
+              : (lo !== null || hi !== null) ? ` [${lo ?? '-∞'}, ${hi ?? '+∞'}]` : '';
             const desc = r.rule_description || r.trigger_expression || '';
             return `[${r.priority_level}|${r.rule_type}] ${r.target_scope_code}: ${desc}${bound} → ${r.hit_action}`;
           }).join('\n');

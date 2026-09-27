@@ -63,10 +63,17 @@ async function main() {
     const target = await win.evaluate(async () => {
       const providers = await window.api.model.listProviders();
       const before = providers.find(p => p.is_default) || null;
-      const candidate = providers.find(p => !p.is_default) || null;
+      // V6.8 Z1：「设为默认」即激活——只有可用的 provider（本地，或已配 Key 的云端）才能设默认，
+      // 且设完必须处于启用状态。正例取一个未启用的本地预设（逼出「顺带启用」这条路径），
+      // 反例取一个未配 Key 的云端预设。
+      const candidate = providers.find(p => !p.is_default && p.provider_type === 'local' && !p.enabled)
+        || providers.find(p => !p.is_default && p.provider_type === 'local') || null;
+      const unusable = providers.find(p => !p.is_default && p.provider_type === 'cloud' && !p.enabled && !p.api_key_configured) || null;
       return {
         beforeDefaultId: before ? before.id : null,
         candidateId: candidate ? candidate.id : null,
+        candidateEnabledBefore: candidate ? !!candidate.enabled : null,
+        unusableId: unusable ? unusable.id : null,
         total: providers.length,
       };
     });
@@ -129,6 +136,7 @@ async function main() {
         res,
         defaultIdAfter: (providers.find(p => p.is_default) || {}).id || null,
         defaultCount: providers.filter(p => p.is_default).length,
+        newDefaultEnabled: !!(providers.find(p => p.id === id) || {}).enabled,
       };
     }, { id: target.candidateId, password: ADMIN.password });
 
@@ -143,6 +151,36 @@ async function main() {
     });
     check('旧默认被摘掉，全局只剩一个默认', () => {
       assert.strictEqual(withToken.defaultCount, 1, `默认 provider 数量应为 1，实得 ${withToken.defaultCount}`);
+    });
+    check('夹具逼出了「设默认前未启用」的路径', () => {
+      assert.strictEqual(target.candidateEnabledBefore, false, '候选 provider 设默认前已是启用状态，下一条断言恒真');
+    });
+    check('设为默认的 provider 同时处于启用状态（不留「默认却未启用」）', () => {
+      assert.strictEqual(withToken.newDefaultEnabled, true, '设默认后 provider 仍未启用，选模型时会报「暂无已启用的大模型」');
+    });
+
+    // ── 反例③：未配 Key 的云端 provider 不能被设为默认，默认不得变化 ─────────
+    const unusable = await win.evaluate(async ({ id, password }) => {
+      const capability = await window.api.auth.requestCapability(password, 'model.activate');
+      const token = capability && capability.ok && capability.data ? capability.data.token : null;
+      if (!token) return { token: null, capability };
+      const res = await window.api.model.setDefaultProvider(id, token);
+      const providers = await window.api.model.listProviders();
+      return {
+        token: '(已获取)',
+        res,
+        defaultIdAfter: (providers.find(p => p.is_default) || {}).id || null,
+        targetEnabled: !!(providers.find(p => p.id === id) || {}).enabled,
+      };
+    }, { id: target.unusableId, password: ADMIN.password });
+    check('未配 Key 的云端 provider 设默认被拒（PROVIDER_NOT_ACTIVATABLE）', () => {
+      assert(target.unusableId, '预设中必须存在一个未配 Key 的云端 provider');
+      assert(unusable.res && unusable.res.ok === false, `期望失败对象，实得 ${JSON.stringify(unusable.res)}`);
+      assert.strictEqual(unusable.res.errorCode, 'PROVIDER_NOT_ACTIVATABLE');
+    });
+    check('被拒后默认仍是上一步设定的 provider，且目标未被启用', () => {
+      assert.strictEqual(unusable.defaultIdAfter, target.candidateId);
+      assert.strictEqual(unusable.targetEnabled, false);
     });
 
     // ── 审计：成功路径必须留痕（策略表早已声明该动作码，此前从未写过）────────

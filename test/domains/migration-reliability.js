@@ -39,6 +39,10 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.8 B3 补：v105 记录操作员在映射确认时明确「不导入此列」的版本化忽略清单。
+      105: { drop: mig.V105_REVERSE_SQL,
+             check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_profile_ignored_tags')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_foreign_key_list('source_profile_ignored_tags') WHERE \"table\"='source_profile_mapping_revisions')" },
       // V6.8 B5：v104 将导入回执与分析任务的幂等关联、来源种类和操作者写入可审计表。
       104: { drop: mig.V104_REVERSE_SQL,
              check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_import_handoff_links')"

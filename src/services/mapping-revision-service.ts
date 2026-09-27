@@ -159,6 +159,8 @@ const MappingDecisionSchema = z.object({
     'NORMALIZED_TAG',
     'FIELD_NAME',
     'FIELD_ALIAS',
+    'PROCESS_FIELD_RANKED',
+    'OPERATOR_IGNORED',
     'NONE',
   ]),
   reason: z.object({
@@ -167,7 +169,7 @@ const MappingDecisionSchema = z.object({
   }).strict(),
   evidence: z.array(z.unknown()),
   candidates: z.array(z.unknown()),
-  disposition: z.enum(['AUTO_APPLY', 'NEEDS_CONFIRMATION', 'BLOCKED']),
+  disposition: z.enum(['AUTO_APPLY', 'NEEDS_CONFIRMATION', 'BLOCKED', 'IGNORED']),
   applied_mapping: AppliedMappingSchema.nullable(),
 }).strict();
 
@@ -202,7 +204,8 @@ const AutomaticMappingPlanSchema = z.object({
     auto_apply: z.number().int().nonnegative(),
     needs_confirmation: z.number().int().nonnegative(),
     blocked: z.number().int().nonnegative(),
-    disposition: z.enum(['AUTO_APPLY', 'NEEDS_CONFIRMATION', 'BLOCKED']),
+    ignored: z.number().int().nonnegative().optional(),
+    disposition: z.enum(['AUTO_APPLY', 'NEEDS_CONFIRMATION', 'BLOCKED', 'IGNORED']),
   }).strict(),
 }).strict();
 
@@ -245,11 +248,13 @@ export function validateAutomaticMappingPlan(raw: unknown): AutomaticMappingPlan
     auto: plan.decisions.filter(decision => decision.disposition === 'AUTO_APPLY').length,
     confirm: plan.decisions.filter(decision => decision.disposition === 'NEEDS_CONFIRMATION').length,
     blocked: plan.decisions.filter(decision => decision.disposition === 'BLOCKED').length,
+    ignored: plan.decisions.filter(decision => decision.disposition === 'IGNORED').length,
   };
   if (plan.summary.total !== plan.decisions.length
     || plan.summary.auto_apply !== counts.auto
     || plan.summary.needs_confirmation !== counts.confirm
-    || plan.summary.blocked !== counts.blocked) {
+    || plan.summary.blocked !== counts.blocked
+    || (plan.summary.ignored ?? 0) !== counts.ignored) {
     throw new MappingRevisionServiceError('MAPREV_PLAN_INVALID', '映射计划汇总与逐列决策不一致');
   }
   for (const decision of plan.decisions) {

@@ -98,6 +98,75 @@ interface FieldRow {
   standard_field_type: string | null;
   process_code: string | null;
   aliases_json: string | null;
+  safe_range_min?: number | null;
+  safe_range_max?: number | null;
+}
+
+/**
+ * V6.8 B3 补：位号前缀 → 物理量类别（ISA-5.1 首字母）。只用于给「按工艺字段排序的候选」打分，
+ * 永远不直接决定映射——排在第一也需要操作员确认。
+ */
+type QuantityKind = 'temperature' | 'pressure' | 'flow' | 'level' | 'analysis' | 'power' | 'ratio';
+
+function tagQuantityHint(rawTag: string): QuantityKind | null {
+  const match = /^([A-Z]{1,4})[\s\-_.]?\d/.exec(rawTag.normalize('NFKC').trim().toUpperCase());
+  if (!match) return null;
+  const first = match[1][0];
+  switch (first) {
+    case 'T': return 'temperature';
+    case 'P': return 'pressure';
+    case 'F': return 'flow';
+    case 'L': return 'level';
+    case 'A': case 'D': return 'analysis';
+    case 'J': return 'power';
+    case 'C': return 'ratio';
+    default: return null;
+  }
+}
+
+const FLOW_UNITS = new Set(['t', 't/h', 'kg', 'kg/h', 'nm3', 'nm3/h', 'm3', 'm3/h', 'l/h']);
+const POWER_UNITS = new Set(['kwh', 'kw', 'mwh', 'mw']);
+
+function fieldQuantityKind(field: FieldRow): QuantityKind | 'unknown_dimensionless' | null {
+  const type = (field.standard_field_type || '').trim().toLowerCase();
+  if (type === 'temperature' || type === 'temperature_delta') return 'temperature';
+  if (type === 'pressure') return 'pressure';
+  if (type === 'flow' || type === 'mass_flow' || type === 'volume_flow') return 'flow';
+  if (type === 'level') return 'level';
+  if (type === 'density' || type === 'concentration' || type === 'composition') return 'analysis';
+  const unit = normalizeUnitCode(field.unit);
+  if (FLOW_UNITS.has(unit)) return 'flow';
+  if (POWER_UNITS.has(unit)) return 'power';
+  if (!unit && !type) return 'unknown_dimensionless';
+  return null;
+}
+
+function hintMatchesField(hint: QuantityKind, kind: QuantityKind | 'unknown_dimensionless' | null): boolean {
+  if (!kind) return false;
+  if (kind === 'unknown_dimensionless') return hint === 'ratio' || hint === 'analysis';
+  return hint === kind;
+}
+
+function numericMedian(values: ReadonlyArray<string | number | boolean | null>): number | null {
+  const nums = values
+    .map(value => typeof value === 'number' ? value : typeof value === 'string' ? Number.parseFloat(value) : Number.NaN)
+    .filter(value => Number.isFinite(value))
+    .sort((a, b) => a - b);
+  if (nums.length === 0) return null;
+  const mid = Math.floor(nums.length / 2);
+  return nums.length % 2 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+}
+
+/** true=中位数落在安全范围内；false=范围齐全但落在外面；null=字段没有完整范围或样本无数值。 */
+function sampleWithinSafeRange(field: FieldRow, median: number | null): boolean | null {
+  const min = typeof field.safe_range_min === 'number' ? field.safe_range_min : null;
+  const max = typeof field.safe_range_max === 'number' ? field.safe_range_max : null;
+  if (median === null || min === null || max === null) return null;
+  return median >= min && median <= max;
+}
+
+function isDimensionlessField(field: FieldRow): boolean {
+  return !normalizeUnitCode(field.unit) && !(field.standard_field_type || '').trim();
 }
 
 interface GraphNodeRow {
@@ -222,6 +291,9 @@ function reasonMessage(code: AutomaticMappingReasonCode): string {
     APPROVED_PROFILE_EXACT: '命中已审批来源档案的当前精确映射，可自动应用',
     APPROVED_TEMPLATE_EXACT: '命中已审批受控模板的精确映射，可自动应用',
     NAME_OR_ALIAS_CANDIDATE: '名称、位号或别名只构成候选，需要人工确认',
+    PROCESS_FIELD_RANKED_CANDIDATE: '表头与字段名称无直接对应；已按位号类别与样本值范围列出本工艺字段候选，需要人工确认',
+    NO_CANDIDATE_FIELD: '本工艺字段字典中没有可选的候选字段，需要管理员先补充字段定义',
+    IGNORED_BY_OPERATOR: '操作员已确认该列不导入，本次按忽略处理',
     SOURCE_PROFILE_NOT_MATCHED: '没有命中已审批来源档案，不能自动决定来源作用域',
     SOURCE_PROFILE_AMBIGUOUS: '命中多个已审批来源档案，必须先确认来源',
     SOURCE_PROFILE_STRONG_FINGERPRINT_REQUIRED: '来源档案缺少与当前表头一致的强指纹，不能自动应用',
@@ -272,6 +344,7 @@ export class AutomaticMappingDecisionService {
     const selectedProfile = profileMatch.selected;
     const mappings = selectedProfile ? this.readCurrentMappings(selectedProfile) : [];
     const exactByTag = new Map(mappings.map(mapping => [mapping.raw_tag_normalized, mapping]));
+    const ignoredTags = selectedProfile && operatorConfirmation ? this.readIgnoredTags(selectedProfile) : new Set<string>();
     const template = selectedProfile
       ? this.resolveControlledTemplate(selectedProfile, input, headerFingerprint)
       : null;
@@ -291,11 +364,13 @@ export class AutomaticMappingDecisionService {
       fieldCandidateIndex,
       graphNodesByField,
       operatorConfirmation,
+      ignored: ignoredTags.has(normalizeProfileExact(column.raw_tag)),
     }));
 
     const autoApply = decisions.filter(decision => decision.disposition === 'AUTO_APPLY').length;
     const needsConfirmation = decisions.filter(decision => decision.disposition === 'NEEDS_CONFIRMATION').length;
     const blocked = decisions.filter(decision => decision.disposition === 'BLOCKED').length;
+    const ignored = decisions.filter(decision => decision.disposition === 'IGNORED').length;
     return {
       local_only: true,
       header_fingerprint_sha256: headerFingerprint,
@@ -315,6 +390,7 @@ export class AutomaticMappingDecisionService {
         auto_apply: autoApply,
         needs_confirmation: needsConfirmation,
         blocked,
+        ignored,
         disposition: overallDisposition(decisions),
       },
     };
@@ -489,8 +565,13 @@ export class AutomaticMappingDecisionService {
   }
 
   private readFields(): FieldRow[] {
+    // 安全范围只是排序线索：精简/旧 schema 缺这两列时按「无范围」处理，不因可选辅助列缺失而整体失败。
+    const columns = new Set((this.database.prepare("PRAGMA table_info(field_dictionary)").all() as Array<{ name: string }>).map(row => row.name));
+    const rangeCols = columns.has('safe_range_min') && columns.has('safe_range_max')
+      ? 'safe_range_min, safe_range_max'
+      : 'NULL AS safe_range_min, NULL AS safe_range_max';
     return this.database.prepare(`SELECT field_code, field_name, unit, standard_field_type,
-      process_code, aliases_json
+      process_code, aliases_json, ${rangeCols}
       FROM field_dictionary
       ORDER BY field_code`).all() as FieldRow[];
   }
@@ -508,6 +589,8 @@ export class AutomaticMappingDecisionService {
     fieldCandidateIndex: Map<string, CandidateIndexEntry[]>;
     graphNodesByField: Map<string, GraphNodeRow[]>;
     operatorConfirmation: boolean;
+    /** 该列在当前来源档案映射版本上被操作员明确忽略（仅操作员确认模式读取）。 */
+    ignored?: boolean;
   }): AutomaticMappingDecision {
     const { input, column, selectedProfile, exactRule, templateRule, fields } = context;
     const suggestions = this.candidateFields(
@@ -537,6 +620,9 @@ export class AutomaticMappingDecisionService {
             applied_mapping: null,
           };
         }
+        // V6.8 B3 补：真实 DCS 表头是位号（TI-1001），与字段名/别名对不上是常态。此前这里直接落回
+        // 「未匹配来源档案」阻断，操作员被引去登记来源——R3「首次点选确认」对真实报表不可达。
+        return this.rankedOrNoCandidate(column, input.process_code, fields, context.graphNodesByField);
       }
       const code: AutomaticMappingReasonCode = context.profileReason === 'AMBIGUOUS'
         ? 'SOURCE_PROFILE_AMBIGUOUS'
@@ -640,7 +726,23 @@ export class AutomaticMappingDecisionService {
       };
     }
 
+    if (context.operatorConfirmation && context.ignored) {
+      return {
+        raw_tag: column.raw_tag,
+        source_unit: column.source_unit ?? null,
+        method: 'OPERATOR_IGNORED',
+        reason: { code: 'IGNORED_BY_OPERATOR', message: reasonMessage('IGNORED_BY_OPERATOR') },
+        evidence: [evidence('SOURCE_PROFILE', '来源档案当前映射版本上的操作员忽略记录',
+          `${selectedProfile.profile_id}@${selectedProfile.version}#${selectedProfile.current_mapping_revision}`)],
+        candidates: [],
+        disposition: 'IGNORED',
+        applied_mapping: null,
+      };
+    }
     if (suggestions.length === 0) {
+      if (context.operatorConfirmation) {
+        return this.rankedOrNoCandidate(column, input.process_code, fields, context.graphNodesByField);
+      }
       return this.blockedDecision(column, [], 'UNMAPPED_TAG', [
         evidence('RAW_TAG', '规范化位号、字段名称和别名均未命中', column.raw_tag),
       ]);
@@ -811,6 +913,7 @@ export class AutomaticMappingDecisionService {
   ): AutomaticMappingCandidate {
     const graphNodes = graphNodesByField.get(field.field_code) ?? [];
     const conflicts: AutomaticMappingConflict[] = [];
+    const dimensionless = isDimensionlessField(field);
     if (field.process_code !== null && field.process_code !== processCode) {
       conflicts.push({
         code: 'PROCESS_CONFLICT',
@@ -849,16 +952,34 @@ export class AutomaticMappingDecisionService {
         currentProcessNodes.length,
       ),
     ];
-    if (sourceUnit || targetUnit) {
+    if (dimensionless) {
+      evidenceList.push(evidence('UNIT', '字段无规范单位且未声明物理量类别，按无量纲恒等映射', null));
+    } else if (sourceUnit || targetUnit) {
       evidenceList.push(evidence('UNIT', '来源单位与目标单位', `${sourceUnit ?? '未提供'} → ${targetUnit ?? '未登记'}`));
     }
     for (const value of column.sample_values) {
       evidenceList.push(evidence('SAMPLE_VALUE', '来源样例值', value));
     }
-    const needsSourceUnit = operatorConfirmation && sourceUnit === null;
-    const unitOptions = needsSourceUnit && targetUnit
+    const needsSourceUnit = operatorConfirmation && sourceUnit === null && !dimensionless;
+    let unitOptions = needsSourceUnit && targetUnit
       ? this.registeredCompatibleUnitOptions(targetUnit)
       : [];
+    // V6.8 B3 补：%、g/cm³、μg/g、kWh、Nm³ 等单位在单位表里没有登记量纲或换算关系。此前这里给不出任何选项，
+    // 字段被判 UNIT_CONFLICT 排除，操作员根本选不到正确字段。没有换算关系时仍可「按字段规范单位原样导入」——
+    // 同一单位就是恒等映射，不需要换算表；换算（CONVERT）仍只允许已登记关系。
+    const identityOnly = needsSourceUnit && !!targetUnit && unitOptions.length === 0;
+    if (identityOnly && targetUnit) unitOptions = [{ unit_code: targetUnit, display_label: targetUnit }];
+    if (identityOnly) {
+      evidenceList.push(evidence('UNIT', '该单位未登记换算关系，只能按字段规范单位原样导入', targetUnit));
+    }
+    // 预选只在「样本值在规范单位下落在安全范围内」或「只有这一个已登记单位（本就不构成选择）」时给出。
+    const rangeCheck = sampleWithinSafeRange(field, numericMedian(column.sample_values));
+    const canonicalOption = targetUnit
+      ? unitOptions.find(option => normalizeUnitCode(option.unit_code) === normalizeUnitCode(targetUnit))
+      : undefined;
+    const suggestedSourceUnit = canonicalOption && (rangeCheck === true || (rangeCheck === null && unitOptions.length === 1))
+      ? canonicalOption.unit_code
+      : null;
     if (needsSourceUnit && unitOptions.length === 0) {
       conflicts.push({
         code: 'UNIT_CONFLICT',
@@ -888,6 +1009,7 @@ export class AutomaticMappingDecisionService {
       ...(needsSourceUnit ? {
         requires_source_unit_confirmation: true,
         unit_options: unitOptions,
+        suggested_source_unit: suggestedSourceUnit,
       } : {}),
     };
   }
@@ -1026,6 +1148,78 @@ export class AutomaticMappingDecisionService {
     return row.dimensionless === 1
       ? 'dimensionless'
       : `${row.m_exp}:${row.l_exp}:${row.t_exp}:${row.theta_exp}:${standardFieldType === 'temperature_delta' ? 'delta' : 'absolute'}`;
+  }
+
+  /**
+   * V6.8 B3 补：表头与字段名/别名无直接对应时，给出本工艺全部无冲突字段作为候选，
+   * 按「位号前缀物理量一致」「样本中位数落在安全范围」打分排序。排在第一也只是候选，必须人工确认。
+   */
+  private rankedOrNoCandidate(
+    column: AutomaticMappingPreview['columns'][number],
+    processCode: string,
+    fields: FieldRow[],
+    graphNodesByField: Map<string, GraphNodeRow[]>,
+  ): AutomaticMappingDecision {
+    const hint = tagQuantityHint(column.raw_tag);
+    const median = numericMedian(column.sample_values);
+    const ranked = fields
+      .filter(field => field.process_code === processCode)
+      .map(field => {
+        const candidate = this.buildCandidate(
+          field, 'PROCESS_FIELD_RANKED', column.raw_tag, column, processCode, graphNodesByField, undefined, true,
+        );
+        if (candidate.conflicts.length > 0) return null;
+        let score = 0;
+        const reasons: string[] = [];
+        const kind = fieldQuantityKind(field);
+        if (hint && hintMatchesField(hint, kind)) {
+          // 未声明单位与类别的字段只对比值类（C 前缀）算强吻合；分析类位号（A 前缀）多为有单位的化验值，只给弱分。
+          const weak = kind === 'unknown_dimensionless' && hint !== 'ratio';
+          score += weak ? 1 : 3;
+          reasons.push(weak ? '位号前缀与该无量纲字段弱相关' : '位号前缀对应的物理量与该字段一致');
+        } else if (hint && kind) {
+          score -= 1;
+        }
+        const inRange = sampleWithinSafeRange(field, median);
+        if (inRange === true) {
+          score += 3;
+          reasons.push(`样本中位数 ${median} 落在该字段安全范围 [${field.safe_range_min}, ${field.safe_range_max}]`);
+        } else if (inRange === false) {
+          score -= 2;
+        }
+        return {
+          ...candidate,
+          rank_score: score,
+          recommended_reason: (reasons.length ? reasons.join('；') : '本工艺字段，未找到可佐证的线索') + '；仅为候选，需人工确认',
+        } as AutomaticMappingCandidate;
+      })
+      .filter((candidate): candidate is AutomaticMappingCandidate => candidate !== null)
+      .sort((a, b) => (b.rank_score ?? 0) - (a.rank_score ?? 0) || a.field_code.localeCompare(b.field_code));
+    if (ranked.length === 0) {
+      return this.blockedDecision(column, [], 'NO_CANDIDATE_FIELD', [
+        evidence('PROCESS', '本工艺没有无冲突的候选字段', processCode),
+      ]);
+    }
+    return {
+      raw_tag: column.raw_tag,
+      source_unit: column.source_unit ?? null,
+      method: 'PROCESS_FIELD_RANKED',
+      reason: { code: 'PROCESS_FIELD_RANKED_CANDIDATE', message: reasonMessage('PROCESS_FIELD_RANKED_CANDIDATE') },
+      evidence: [evidence('RAW_TAG', '表头与字段名称、别名均无直接对应', column.raw_tag)],
+      candidates: ranked,
+      disposition: 'NEEDS_CONFIRMATION',
+      applied_mapping: null,
+    };
+  }
+
+  private readIgnoredTags(profile: SourceProfileRow): Set<string> {
+    const exists = this.database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_profile_ignored_tags'").get();
+    if (!exists) return new Set();
+    const rows = this.database.prepare(`SELECT raw_tag_normalized FROM source_profile_ignored_tags
+      WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).all(
+      profile.profile_id, profile.version, profile.current_mapping_revision,
+    ) as Array<{ raw_tag_normalized: string }>;
+    return new Set(rows.map(row => row.raw_tag_normalized));
   }
 
   private blockedDecision(

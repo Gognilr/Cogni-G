@@ -170,6 +170,13 @@ async function main() {
       product: handlers.get('process:updateProductMetricValue'),
     };
     for (const [name, handler] of Object.entries(processHandlers)) assert.strictEqual(typeof handler, 'function', `${name} 逐值更新 IPC 必须注册`);
+    // 逼出同一毫秒：原文件血缘与换算血缘 created_at 相同时，「当前值格血缘」仍须取后写入的换算血缘
+    // （曾以随机 UUID 打破平局，完整 verify 中偶发取到原文件血缘）。
+    db.prepare(`UPDATE data_lineage_records SET created_at=(SELECT MIN(created_at) FROM data_lineage_records
+      WHERE entity_type='task_process_metric_value' AND entity_id=?) WHERE entity_type='task_process_metric_value' AND entity_id=?`)
+      .run(String(metricId), String(metricId));
+    assert.ok(db.prepare(`SELECT COUNT(DISTINCT created_at) AS n FROM data_lineage_records
+      WHERE entity_type='task_process_metric_value' AND entity_id=?`).get(String(metricId)).n === 1, '夹具未能把血缘时间戳压成同一时刻');
     await processHandlers.process({ sender: { id: 1 } }, metricId, { actual_value: 101.25 });
     const manualLineage = db.prepare(`SELECT * FROM data_lineage_records WHERE entity_type='task_process_metric_value'
       AND entity_id=? AND acquisition_source='MANUAL' ORDER BY created_at DESC,id DESC LIMIT 1`).get(String(metricId));
@@ -388,7 +395,7 @@ async function main() {
       '时序数据网关必须提供显式文件来源建任务入口');
     const historianIpc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'historian.ts'), 'utf8');
     assert.match(historianIpc, /mode !== 'file_task'/, '时序 IPC 必须接受且校验 file_task 模式');
-    assert.strictEqual(migrations.LATEST_MIGRATION_VERSION, 104, '当前迁移 head 应包含 v104 B5 导入回执到任务交接表');
+    assert.ok(migrations.LATEST_MIGRATION_VERSION >= 104, '当前迁移 head 应包含 v104 B5 导入回执到任务交接表');
 
     exitCode = 0;
     console.log('V6.8 B2 file-source lineage regression passed (template 4/4; manual correction lineage; snapshot deviation; historian window lineage)');

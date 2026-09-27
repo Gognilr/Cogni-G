@@ -24,8 +24,8 @@ async function main() {
     else process.env.COGNIG_RUNTIME_MODE = originalRuntimeMode;
     const db = database.getDatabase();
     const migrations = require(path.join(root, 'dist', 'main', 'db-migrations'));
-    assert.strictEqual(migrations.LATEST_MIGRATION_VERSION, 104, 'B5 回归必须运行最新迁移');
-    assert.strictEqual(db.pragma('user_version', { simple: true }), 104, '新库必须应用 v104');
+    assert.ok(migrations.LATEST_MIGRATION_VERSION >= 104, 'B5 回归必须运行包含 v104 的迁移');
+    assert.strictEqual(db.pragma('user_version', { simple: true }), migrations.LATEST_MIGRATION_VERSION, '新库必须应用到最新迁移');
     assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_import_handoff_links'").get(),
       '任务回执幂等关联表必须存在');
 
@@ -159,7 +159,8 @@ async function main() {
     assert.throws(() => handoffService.handoff({
       batch_id: receiptCollision.batchId, process_code: processCode, mode: 'attach', task_id: taskToSupplement.id,
       analysis_purpose: '重复字段必须阻断', actor,
-    }), error => error.errorCode === 'B5_TASK_FIELD_CONFLICT' && error.message.includes(fields.a));
+    }), error => error.errorCode === 'B5_TASK_FIELD_CONFLICT' && error.message.includes(fields.a)
+      && error.message.includes('从历史库取时序'));  // ㉔：拒绝必须给出正确出路
     assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM task_import_handoff_links').get().n,
       linkCountBeforeCollision, '字段冲突时不得留下回执关联');
 

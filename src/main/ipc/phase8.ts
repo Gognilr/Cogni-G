@@ -1,13 +1,12 @@
 /**
  * phase8.ts — Phase 8 Stage 0 全局契约层 IPC Handlers
  *
- * 注册命名空间：routing / outbound / corpus / knowledge / lineage
- * 共 18 个 handler。全部采用现有 IpcResult<T> 格式（ipcOk / ipcErr）。
+ * 注册命名空间：routing / corpus / knowledge / lineage（outbound:* 审批通道已于 V6.8 R12 退役）
+ * 全部采用现有 IpcResult<T> 格式（ipcOk / ipcErr）。
  *
  * 安全说明：
- *   - outbound:approve / outbound:reject / corpus:validate / knowledge:deleteDoc
+ *   - corpus:validate / knowledge:deleteDoc
  *     均为敏感操作，写审计日志，DR-10 窗口来源校验。
- *   - outbound 命名空间由独立审批机制管理（非 Capability Token），详见 PHASE8_DESIGN.md GD-2。
  */
 import { ipcMain, dialog } from 'electron';
 import crypto from 'crypto';
@@ -15,19 +14,15 @@ import path from 'path';
 import os from 'os';
 import { IpcContext } from '../ipc-context';
 import { ipcOk, ipcErr } from '../ipc-result';
-import { z } from 'zod';
-import { parseIpcInput } from '../ipc-policy';
 import { RateLimiter } from '../utils/rate-limiter';
 import { routingPolicyRepository } from '../../repositories/routing-policy-repository';
 import { localKnowledgeRepository } from '../../repositories/local-knowledge-repository';
-import { outboundSecurityRepository } from '../../repositories/outbound-security-repository';
 import { distillationCorpusRepository, normalizeCorpusQualityWeights } from '../../repositories/distillation-corpus-repository';
 import { settingsRepository } from '../../repositories/settings-repository';
 import { aiInferenceLineageRepository } from '../../repositories/ai-inference-lineage-repository';
 import { auditRepository } from '../../repositories/audit-repository';
 import type { CreateLocalDocParams, LocalDocType } from '../../repositories/local-knowledge-repository';
 import type { CorpusFilter } from '../../repositories/distillation-corpus-repository';
-import { assertEntityAccess } from '../entity-access-guard';
 import type { LocalReportInput } from '../../services/local-report-service';
 import type { DPOJudgeInput } from '../../services/dpo-judge-service';
 const localReportLimiter = new RateLimiter({ tokensPerInterval: 12, intervalMs: 60_000 });
@@ -38,9 +33,6 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
   const actorName = (): string => {
     const user = ctx.currentUser();
     return user.display_name || user.username;
-  };
-  const assertOutboundApprovalAccess = (approvalUuid: string, action: 'read' | 'execute'): void => {
-    assertEntityAccess(ctx.currentUser(), 'outbound_approval', approvalUuid, action);
   };
 
   // ════════════════════════════════════════════════════════════════════════
@@ -101,98 +93,8 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
     }
   });
 
-  // ════════════════════════════════════════════════════════════════════════
-  // outbound:* — GD-2 独立出站审批机制
-  // ════════════════════════════════════════════════════════════════════════
-
-  /** 获取待审批单详情（前端审批弹窗用）。 */
-  ipcMain.handle('outbound:getPending', (_event, approvalUuid: string) => {
-    assertOutboundApprovalAccess(approvalUuid, 'read');
-    try {
-      const rec = outboundSecurityRepository.getApproval(approvalUuid);
-      if (!rec) return ipcErr('OUTBOUND_NOT_FOUND', '审批单不存在');
-      return ipcOk(rec);
-    } catch (e) {
-      return ipcErr('OUTBOUND_GET_FAILED', (e as Error).message);
-    }
-  });
-
-  /** 操作员批准外发（独立审批机制，非 Capability Token）。 */
-  ipcMain.handle('outbound:approve', (event, approvalUuid: string, _operator: string, note?: string) => {
-    // DR-10：窗口来源校验
-    if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
-      auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0, operator_name: '未知', detail_json: JSON.stringify({ op: 'outbound:approve' }) });
-      return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
-    }
-    ctx.requireAuth();
-    assertOutboundApprovalAccess(approvalUuid, 'execute');
-    try {
-      const operator = actorName();
-      const result = outboundSecurityRepository.approve(approvalUuid, operator || '未知', note);
-      if (!result.ok) return ipcErr('OUTBOUND_APPROVE_FAILED', result.reason || '批准失败');
-      auditRepository.writeAuditLog({
-        action_code: 'OUTBOUND_APPROVED',
-        action_target_type: 'outbound_audit',
-        action_target_id: 0,
-        operator_name: operator || '未知',
-        detail_json: JSON.stringify({ approval_uuid: approvalUuid, note }),
-      });
-      return ipcOk(undefined);
-    } catch (e) {
-      return ipcErr('OUTBOUND_APPROVE_FAILED', (e as Error).message);
-    }
-  });
-
-  /** 操作员拒绝外发（永久阻断此批次）。 */
-  ipcMain.handle('outbound:reject', (event, approvalUuid: string, _operator: string, note?: string) => {
-    if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
-      return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
-    }
-    ctx.requireAuth();
-    assertOutboundApprovalAccess(approvalUuid, 'execute');
-    try {
-      const operator = actorName();
-      const result = outboundSecurityRepository.reject(approvalUuid, operator || '未知', note);
-      if (!result.ok) return ipcErr('OUTBOUND_REJECT_FAILED', result.reason || '拒绝失败');
-      auditRepository.writeAuditLog({
-        action_code: 'OUTBOUND_REJECTED',
-        action_target_type: 'outbound_audit',
-        action_target_id: 0,
-        operator_name: operator || '未知',
-        detail_json: JSON.stringify({ approval_uuid: approvalUuid, note }),
-      });
-      return ipcOk(undefined);
-    } catch (e) {
-      return ipcErr('OUTBOUND_REJECT_FAILED', (e as Error).message);
-    }
-  });
-
-  /** 按任务列出外发审批历史。 */
-  ipcMain.handle('outbound:listAudits', (_event, taskId: number) => {
-    ctx.assertEntityAccess('task', taskId, 'read');
-    try {
-      return ipcOk(outboundSecurityRepository.listByTask(taskId));
-    } catch (e) {
-      return ipcErr('OUTBOUND_LIST_FAILED', (e as Error).message);
-    }
-  });
-
-  /**
-   * S6：跨任务待批队列（外发审批界面用）。要求已登录会话——待批单含脱敏字段摘要，
-   * 不对未认证 renderer 开放；具体单据的批准/拒绝仍各自走 assertOutboundApprovalAccess。
-   */
-  // 入参可选：满足 ipc-new-handler-gate 规则②的同时，让 handlerRequired 归零，
-  // 与 preload 的零参调用保持 arity 一致（同 accessScope:listDictionary）。
-  ipcMain.handle('outbound:listPending', (_event, input?: unknown) => {
-    const parsed = parseIpcInput(z.undefined(), input);
-    if (!parsed.ok) return parsed.result;
-    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    try {
-      return ipcOk(outboundSecurityRepository.listPending());
-    } catch (e) {
-      return ipcErr('OUTBOUND_LIST_PENDING_FAILED', (e as Error).message);
-    }
-  });
+  // outbound:* 审批通道已退役（V6.8 R12，2026-09-26）：单机产品不设第二审批人，外发唯一人工确认
+  // 是发送前逐请求完整预览（model:resolveOutboundPreview）；outbound_security_audits 仍作外发台账写入。
 
   // ════════════════════════════════════════════════════════════════════════
   // corpus:* — GD-4 反哺语料管理

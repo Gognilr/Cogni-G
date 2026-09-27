@@ -42,7 +42,11 @@ async function main() {
     const labNoSourceCode = `rv2b_lab_nosrc_${stamp}`;
     const histCode = `rv2b_hist_${stamp}`;
     const orphanCode = `rv2b_orphan_${stamp}`;
-    for (const code of [labCode, labNoSourceCode, histCode, orphanCode]) {
+    // Z1 ㉕：回填覆盖产品与中间产物层（空格补 T₀，已有值不覆盖）。
+    const prodCode = `rv2b_prod_${stamp}`;
+    const prodKeepCode = `rv2b_prodkeep_${stamp}`;
+    const stageCode = `rv2b_stage_${stamp}`;
+    for (const code of [labCode, labNoSourceCode, histCode, orphanCode, prodCode, prodKeepCode, stageCode]) {
       db.prepare(`INSERT INTO field_dictionary (field_code,field_name,unit,data_type,field_category,standard_field_type,process_code)
         VALUES (?,?,'c','number','process','temperature',?)`).run(code, code, processCode);
     }
@@ -65,6 +69,12 @@ async function main() {
     const labNoSourceRowId = metricRow(labNoSourceCode);
     const histRowId = metricRow(histCode);
     const orphanRowId = metricRow(orphanCode);
+    const prodRowId = Number(db.prepare(`INSERT INTO task_product_result_values (task_id,field_code,field_name,unit) VALUES (?,?,?,'c')`)
+      .run(taskId, prodCode, prodCode).lastInsertRowid);
+    const prodKeepRowId = Number(db.prepare(`INSERT INTO task_product_result_values (task_id,field_code,field_name,current_value_number,unit) VALUES (?,?,?,42.5,'c')`)
+      .run(taskId, prodKeepCode, prodKeepCode).lastInsertRowid);
+    const stageRowId = Number(db.prepare(`INSERT INTO task_stage_result_values (task_id,task_process_stage_id,result_code,result_name,unit) VALUES (?,?,?,?,'c')`)
+      .run(taskId, stageId, stageCode, stageCode).lastInsertRowid);
 
     // ── 化验报告写任务 ───────────────────────────────────────────────────────
     const labFile = path.join(dir, 'rv2b-lab.xlsx');
@@ -110,29 +120,42 @@ async function main() {
     const lin = recordAggregateFileLineage({
       batchId: histBatch, fileName: 'rv2b-dcs.csv', fileSha256: 'b'.repeat(64), sourceSystem: 'DCS_FILE_EXPORT',
       declaredBy: 'V6.8 RV2 回归员', declaredAt: new Date().toISOString(), qualityCode: 'GOOD', qualityGrade: 'A',
-      fields: [{ fieldCode: histCode, tag: 'TI-RV2', firstTimestamp: '2026-09-01T04:00:00' }],
+      fields: [histCode, prodCode, prodKeepCode, stageCode].map((fieldCode, i) => ({ fieldCode, tag: `TI-RV2-${i}`, firstTimestamp: '2026-09-01T04:00:00' })),
     }, db);
-    assert.strictEqual(lin.records, 1, '夹具：回执聚合血缘必须登记成功');
+    assert.strictEqual(lin.records, 4, '夹具：回执聚合血缘必须登记成功');
     const sample = db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)');
     for (const [at, value] of [['2026-09-01T08:00:00', 510], ['2026-09-01T06:00:00', 505], ['2026-09-01T04:00:00', 500]]) {
       sample.run(histBatch, histCode, at, value);
       sample.run(orphanBatch, orphanCode, at, value + 1);
     }
+    for (const code of [prodCode, prodKeepCode, stageCode]) sample.run(histBatch, code, '2026-09-01T08:00:00', 88.25);
 
     const backfill = backfillTaskFromHistorian({
       taskId, t0Iso: '2026-09-01T08:00:00', intervalMins: 120, actor: { userId, name: 'V6.8 RV2 回归员' },
     }, db);
 
     test('历史库回填由服务端写值：命中字段回填、无样本字段计入 no_data', () => {
-      assert.strictEqual(backfill.filled, 2, JSON.stringify(backfill));
+      assert.strictEqual(backfill.filled, 5, JSON.stringify(backfill));
       assert.ok(backfill.no_data_codes.includes(labCode) && backfill.no_data_codes.includes(labNoSourceCode));
-      const row = db.prepare('SELECT current_value,value_t_minus_1,value_t_minus_2,sample_interval_mins FROM task_process_metric_values WHERE id=?').get(histRowId);
+      const row = db.prepare('SELECT current_value,value_t_minus_1,value_t_minus_2,sample_interval_mins,actual_value FROM task_process_metric_values WHERE id=?').get(histRowId);
       assert.deepStrictEqual([row.current_value, row.value_t_minus_1, row.value_t_minus_2, row.sample_interval_mins], [510, 505, 500, 120]);
+      // ㉕：实际值为空时补 T₀（界面完成度与提交审核按它判断）。
+      assert.strictEqual(row.actual_value, 510, '工艺参数实际值为空时必须补 T₀');
+    });
+
+    test('㉕ 回填覆盖产品与中间产物：空格补 T₀，已有的数不覆盖', () => {
+      const prod = db.prepare('SELECT current_value_number c, actual_value_number a FROM task_product_result_values WHERE id=?').get(prodRowId);
+      assert.deepStrictEqual([prod.c, prod.a], [88.25, 88.25]);
+      const keep = db.prepare('SELECT current_value_number c, actual_value_number a FROM task_product_result_values WHERE id=?').get(prodKeepRowId);
+      assert.deepStrictEqual([keep.c, keep.a], [42.5, 88.25], '已有当前值不得被覆盖，只补空的实际值');
+      assert.strictEqual(db.prepare('SELECT current_value_number v FROM task_stage_result_values WHERE id=?').get(stageRowId).v, 88.25);
+      const prodLineage = db.prepare("SELECT COUNT(*) n FROM data_lineage_records WHERE entity_type='task_product_result_value' AND entity_id=? AND source_system='HISTORIAN_BACKFILL'").get(String(prodRowId)).n;
+      assert.strictEqual(prodLineage, 2, '产品两格各一条回填血缘');
     });
 
     test('历史库回填格子血缘经转换边连到导入回执的 FILE 血缘，且不是手工来源', () => {
       const rows = lineageOf(histRowId);
-      assert.strictEqual(rows.length, 3, '三个时刻格子各一条血缘');
+      assert.strictEqual(rows.length, 4, '三个时刻格子 + 实际值各一条血缘');
       for (const row of rows) {
         assert.strictEqual(row.acquisition_source, 'INTERNAL', '回填不是手工录入');
         assert.strictEqual(row.timestamp, null, '任务格子血缘不得带 timestamp');
@@ -140,7 +163,7 @@ async function main() {
           JOIN data_lineage_records r ON r.id=t.input_lineage_id WHERE t.output_lineage_id=?`).get(row.id);
         assert.ok(parent && parent.acquisition_source === 'FILE', '必须经转换边连到导入回执的 FILE 血缘');
       }
-      assert.strictEqual(backfill.unlinked_cells, 3, '无上游血缘的回执样本应计为未连通');
+      assert.strictEqual(backfill.unlinked_cells, 4, '无上游血缘的回执样本应计为未连通（孤立行 3 个时刻 + 实际值）');
     });
 
     const evidence = inspectTaskValueEvidence(taskId, null, db);
