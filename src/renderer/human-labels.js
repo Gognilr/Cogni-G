@@ -134,6 +134,7 @@
     PRODUCTION_BATCH_ASSEMBLY_CONFIRMED: '确认批次组装',
     PRODUCTION_BATCH_CONFIRMED: '确认生产批次',
     PRODUCTION_BATCH_TASK_CREATED: '由批次创建任务',
+    GRAPH_TASK_FROM_FILE_EVIDENCE: '由图谱子图按文件来源证据创建任务',
     PRODUCTION_BATCH_TASK_ASSIGNED: '指派批次任务',
     PRODUCTION_EVIDENCE_SNAPSHOT_CREATED: '生成生产证据快照',
     PRODUCTION_EVIDENCE_SNAPSHOT_AUTOPUBLISHED: '自动发布生产证据快照',
@@ -238,6 +239,22 @@
     severity: {
       critical: '极高危', high: '高', medium: '中', low: '低', info: '提示',
       major: '严重', minor: '轻微',
+    },
+    // Z1 ㊹：图谱叠加与时间轴回放——此前直接上屏 UNKNOWN / OBSERVED / PARTIAL / NOT_APPLICABLE_FILE_EVIDENCE 等英文码
+    // 字段决策角色（field_dictionary.decision_role）
+    graphRole: {
+      MV: '操纵变量', CV: '被控变量', DV: '扰动变量', QV: '质量变量', STATE: '状态量',
+      OTHER: '其他', UNKNOWN: '未声明',
+    },
+    // 叠加槽位取值状态（graph-data-overlay-service value_status）
+    overlayValueStatus: { OBSERVED: '实测', SELECTED_BY_SOURCE_PRECEDENCE: '多来源择优', MISSING: '缺值' },
+    // 时间轴回放总状态（GraphReplayStatus）
+    replayStatus: { READY: '完整', PARTIAL: '部分可用', BLOCKED: '已阻断' },
+    // 回放黄金参照状态（graph-replay-service golden lane）
+    replayGoldenStatus: {
+      AVAILABLE: '可用', COHORT_AVAILABLE: '可用（同类批次包络）', NOT_REFERENCED: '未引用黄金批次', BLOCKED_SAME_ORIGIN: '与当前批次同源，不作对照',
+      INVALID_REFERENCE: '黄金批次引用无效', PROCESS_MISMATCH: '黄金批次工艺不一致',
+      NOT_APPLICABLE_FILE_EVIDENCE: '文件来源证据不适用',
     },
     // 外部模型调用结果（external_call_audits.call_status）
     callStatus: { success: '成功', failed: '失败', timeout: '超时', pending: '进行中' },
@@ -598,7 +615,7 @@
     '更新生产批次草稿': 'Update production batch draft',
     '确认批次组装': 'Confirm batch assembly',
     '确认生产批次': 'Confirm production batch',
-    '由批次创建任务': 'Create task from batch', '指派批次任务': 'Assign batch task',
+    '由批次创建任务': 'Create task from batch', '由图谱子图按文件来源证据创建任务': 'Create task from graph subgraph (file-source evidence)', '操纵变量': 'Manipulated variable', '被控变量': 'Controlled variable', '扰动变量': 'Disturbance variable', '质量变量': 'Quality variable', '状态量': 'State variable', '实测': 'Observed', '多来源择优': 'Selected by source precedence', '缺值': 'Missing', '完整': 'Complete', '部分可用': 'Partial', '可用': 'Available', '可用（同类批次包络）': 'Available (cohort envelope)', '未引用黄金批次': 'No golden batch referenced', '与当前批次同源，不作对照': 'Same origin as the current batch; not compared', '黄金批次引用无效': 'Golden batch reference is invalid', '黄金批次工艺不一致': 'Golden batch process does not match', '文件来源证据不适用': 'Not applicable to file-source evidence', '指派批次任务': 'Assign batch task',
     '生成生产证据快照': 'Create production evidence snapshot',
     '自动发布生产证据快照': 'Auto-publish production evidence snapshot',
     '发布生产证据快照（v2）': 'Publish production evidence snapshot (v2)',

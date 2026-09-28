@@ -35,6 +35,7 @@
  */
 
 const { _electron } = require('playwright');
+const { fillInitFormAndSubmit } = require('./helpers/ui-first-login');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
@@ -157,11 +158,8 @@ function sampleTabs(families) {
     win.on('dialog', (d) => { d.dismiss().catch(() => {}); });
 
     await win.waitForSelector('#authInitForm', { state: 'visible', timeout: 60000 });
-    await win.fill('#initDisplayName', ADMIN.displayName);
-    await win.fill('#initUsername', ADMIN.username);
-    await win.fill('#initPassword', ADMIN.password);
-    await win.fill('#initPasswordConfirm', ADMIN.password);
-    await win.click('#authSubmitBtn');
+    // ㊸：填表后核对四字段、空字段先取证落盘再重填一次（完整 verify 中偶发「只剩用户名为空」）
+    await fillInitFormAndSubmit(win, ADMIN, 'v67-i1-selected-state');
     await win.waitForFunction(() => {
       const hidden = (el) => !el || getComputedStyle(el).display === 'none' || el.style.display === 'none';
       return hidden(document.getElementById('authOverlay')) && hidden(document.getElementById('startupOverlay'));

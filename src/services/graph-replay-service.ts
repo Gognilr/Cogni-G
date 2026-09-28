@@ -25,6 +25,7 @@ import {
   type GraphReplayTimeline,
 } from '../shared/contracts/graph-replay';
 import { contextCompilerService } from './context-compiler-service';
+import { FILE_EVIDENCE_KIND, FILE_EVIDENCE_LABEL, isFileEvidenceRef, loadFileEvidenceAuthority } from './file-evidence-snapshot-ref';
 import { goldenCohortMemberSnapshotIds, goldenCohortService } from './golden-cohort-service';
 
 type JsonRecord = Record<string, unknown>;
@@ -624,6 +625,7 @@ export class GraphReplayService {
   /** IPC 在投影前调用：只返回当前快照及显式黄金来源的批次根，供实体 ACL 使用。 */
   resolveAccessBatchIds(snapshotId: string, database?: Database.Database): string[] {
     const db = database ?? getDatabase();
+    if (isFileEvidenceRef(snapshotId)) return [];
     const authority = loadAuthority(db, snapshotId);
     const ids = [authority.batch_id];
     const content = parseJson(authority.evidence_json);
@@ -640,8 +642,138 @@ export class GraphReplayService {
     return [...new Set(ids)];
   }
 
+  /** Z1 ㊹：文件来源证据按所属任务过访问控制（无批次根）；权威快照返回空数组。 */
+  resolveAccessTaskIds(snapshotId: string, database?: Database.Database): number[] {
+    if (!isFileEvidenceRef(snapshotId)) return [];
+    const db = database ?? getDatabase();
+    try { return [loadFileEvidenceAuthority(db, snapshotId).task_id]; } catch (error) {
+      throw new GraphReplayError(String((error as { errorCode?: string }).errorCode || 'FILE_EVIDENCE_INVALID'), (error as Error).message);
+    }
+  }
+
+  /**
+   * Z1 ㊹：文件来源证据的时间轴回放。没有 C1 v2 权威快照可编译，故不经 C2：
+   * 字段取该工艺图谱的测点绑定，曲线按证据窗从本机 historian 分桶聚合，质量 / 化验两条轨道照取任务数据；
+   * 事件、物料平衡校正、黄金批次对照依赖生产批次，一律「不适用」并在诊断中如实声明（状态因此为 PARTIAL）。
+   * 时间口径与权威分支一致（本机解析）；只在 historian SQL 边界用无时区本地串，与采样时刻同口径。
+   */
+  private replayFileEvidence(db: Database.Database, input: GraphReplayInput): GraphReplayTimeline {
+    let auth: ReturnType<typeof loadFileEvidenceAuthority>;
+    try { auth = loadFileEvidenceAuthority(db, input.snapshotId); } catch (error) {
+      throw new GraphReplayError(String((error as { errorCode?: string }).errorCode || 'FILE_EVIDENCE_INVALID'), (error as Error).message);
+    }
+    const evidenceStart = parseInstant(auth.evidence_window_start);
+    const evidenceEnd = parseInstant(auth.evidence_window_end);
+    if (evidenceStart === null || evidenceEnd === null || evidenceStart >= evidenceEnd) {
+      throw new GraphReplayError('EVIDENCE_WINDOW_INVALID', '文件来源证据的时间窗缺失或只有单一时刻，无法回放（从历史库回填时请使用大于 0 的采样间隔，使窗覆盖多个时刻）');
+    }
+    const hasStart = input.windowStart != null;
+    const hasEnd = input.windowEnd != null;
+    if (hasStart !== hasEnd) throw new GraphReplayError('REPLAY_WINDOW_BOUNDS_REQUIRED', '回放视口必须同时提供开始和结束时间');
+    const start = hasStart ? parseInstant(input.windowStart) : evidenceStart;
+    const end = hasEnd ? parseInstant(input.windowEnd) : evidenceEnd;
+    if (start === null || end === null || start >= end) throw new GraphReplayError('REPLAY_WINDOW_INVALID', '回放视口时间边界无效');
+    if (start < evidenceStart || end > evidenceEnd) throw new GraphReplayError('REPLAY_WINDOW_OUTSIDE_EVIDENCE', '回放视口超出证据时间窗');
+    const localNaive = (ms: number): string => {
+      const d = new Date(ms);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    };
+    const bucketCount = boundedBucketCount(input.bucketCount);
+    const diagnostics: GraphReplayDiagnostic[] = [{
+      code: 'FILE_EVIDENCE_NOT_AUTHORITATIVE',
+      message: FILE_EVIDENCE_LABEL + '：事件、物料平衡校正与黄金批次对照依赖生产批次，本次回放不适用',
+    }];
+    const tzRow = hasTable(db, 'plant_calendars')
+      ? db.prepare("SELECT timezone FROM plant_calendars WHERE process_code=? AND timezone IS NOT NULL AND TRIM(timezone)<>'' ORDER BY status='active' DESC, updated_at DESC LIMIT 1").get(auth.process_code) as { timezone?: string } | undefined
+      : undefined;
+    const timezone = text(tzRow?.timezone) || 'UTC';
+    if (!tzRow?.timezone) diagnostics.push({ code: 'EVIDENCE_TIMEZONE_FALLBACK_UTC', message: '该工艺未配置工厂日历时区，时间窗时区按 UTC 声明' });
+
+    if (input.anchorNodeId) {
+      const anchor = db.prepare('SELECT 1 FROM cp_graph_nodes WHERE node_id=? AND process_code=? AND is_active=1').get(input.anchorNodeId, auth.process_code);
+      if (!anchor) throw new GraphReplayError('C2_ANCHOR_NODE_NOT_FOUND', `锚节点不在该工艺图谱中：${input.anchorNodeId}`);
+    }
+    const fieldRows = db.prepare(`SELECT metric.field_code, MIN(metric.sort_order) AS sort_order,
+        field.field_name, field.decision_role, field.canonical_unit, field.unit, field.value_semantics
+      FROM cp_graph_node_metrics metric
+      JOIN cp_graph_nodes node ON node.node_id=metric.node_id AND node.is_active=1 AND node.process_code=?
+      LEFT JOIN field_dictionary field ON field.field_code=metric.field_code
+      WHERE metric.field_code IS NOT NULL AND TRIM(metric.field_code)<>''
+      GROUP BY metric.field_code
+      ORDER BY MIN(metric.sort_order), metric.field_code`).all(auth.process_code) as Array<Record<string, unknown>>;
+    const fields: FieldMeta[] = fieldRows.map(row => ({
+      field_code: String(row.field_code),
+      field_name: text(row.field_name) || String(row.field_code),
+      role: text(row.decision_role),
+      unit: text(row.canonical_unit) || text(row.unit),
+      value_semantics: text(row.value_semantics),
+    }));
+    const fieldLimit = 300;
+    const selectedFields = fields.slice(0, fieldLimit);
+    if (fields.length > fieldLimit) diagnostics.push({ code: 'METRIC_FIELD_BUDGET', message: `字段超过回放上限，已保留前 ${fieldLimit} 个图谱绑定字段`, count: fields.length - fieldLimit });
+    const marks = selectedFields.map(() => '?').join(',');
+    const historianRows = hasTable(db, 'historian_samples') && marks
+      ? db.prepare(`SELECT field_code,sampled_at,value FROM historian_samples
+          WHERE field_code IN (${marks}) AND julianday(sampled_at)>=julianday(?) AND julianday(sampled_at)<=julianday(?)
+          ORDER BY field_code,sampled_at,id LIMIT ?`)
+        .all(...selectedFields.map(field => field.field_code), localNaive(start), localNaive(end), 100000) as HistorianRow[]
+      : [];
+    if (historianRows.length >= 100000) diagnostics.push({ code: 'HISTORIAN_AGGREGATE_TRUNCATED', message: '本机 historian 聚合读取达到安全上限，结果标记为部分' });
+    const rowsByField = new Map<string, HistorianRow[]>();
+    for (const row of historianRows) {
+      const list = rowsByField.get(row.field_code) ?? [];
+      list.push(row);
+      rowsByField.set(row.field_code, list);
+    }
+    const metrics: GraphReplayMetricSeries[] = [];
+    for (const field of selectedFields) {
+      const rows = rowsByField.get(field.field_code) ?? [];
+      if (rows.length === 0) continue;
+      metrics.push({ ...field, source: 'LOCAL_HISTORIAN_AGGREGATE', buckets: aggregateField(rows, start, end, bucketCount) });
+    }
+    if (metrics.length === 0) diagnostics.push({ code: 'METRIC_TIMELINE_EMPTY', message: '证据窗内本机历史库没有该工艺图谱绑定字段的样本' });
+    const quality = qualityLane(db, auth.task_id);
+    const lab = labLane(db, auth.task_id, evidenceStart, start, end);
+    const golden: GraphReplayGoldenLane = { status: 'NOT_APPLICABLE_FILE_EVIDENCE', snapshot_id: null, batch_id: null, batch_no: null, points: [] };
+    const fieldHash = contentSha256({ profile: GRAPH_REPLAY_PROFILE, fields: selectedFields.map(field => field.field_code) });
+    const base = {
+      contract: GRAPH_REPLAY_CONTRACT,
+      status: 'PARTIAL' as GraphReplayStatus,
+      evidence_kind: FILE_EVIDENCE_KIND,
+      evidence_label: FILE_EVIDENCE_LABEL,
+      authority: {
+        snapshot_id: auth.snapshot_ref,
+        task_id: auth.task_id,
+        batch_id: null,
+        batch_no: null,
+        process_code: auth.process_code,
+        snapshot_status: auth.evidence_status,
+        snapshot_sha256: null,
+      },
+      window: {
+        evidence: { start: iso(evidenceStart), end: iso(evidenceEnd), timezone, source: 'EVIDENCE_SNAPSHOT' as const },
+        selected: { start: iso(start), end: iso(end), timezone, source: hasStart ? 'VIEWPORT' as const : 'EVIDENCE_SNAPSHOT' as const },
+        bucket_count: bucketCount,
+      },
+      // 没有 C2 编译：投影只声明纳入了哪些图谱绑定字段；预算按字段上限声明，其余维度不适用记 0
+      projection: {
+        profile: GRAPH_REPLAY_PROFILE,
+        canonical_hash: fieldHash,
+        included_count: selectedFields.length,
+        excluded_count: Math.max(0, fields.length - selectedFields.length),
+        budget: { max_nodes: 0, max_edges: 0, max_fields: fieldLimit, max_facts: 0, max_events: 0, max_bytes: 0, max_tokens: 0 },
+      },
+      lanes: { metrics, events: [] as GraphReplayEvent[], quality, lab, reconciliation: [] as GraphReplayReconciliationPoint[], golden },
+      diagnostics,
+      raw_points_externalized: false as const,
+    };
+    return { ...base, canonical_hash: contentSha256(base) };
+  }
+
   replay(input: GraphReplayInput, database?: Database.Database): GraphReplayTimeline {
     const db = database ?? getDatabase();
+    if (isFileEvidenceRef(input.snapshotId)) return this.replayFileEvidence(db, input);
     const authority = loadAuthority(db, input.snapshotId);
     const window = selectedWindow(authority, input);
     const bucketCount = boundedBucketCount(input.bucketCount);

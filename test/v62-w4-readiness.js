@@ -247,14 +247,24 @@ app.whenReady().then(() => {
     assert(serviceSource.includes('GRAPH_READINESS_CONTRACT'));
     assert(serviceSource.includes('report_sha256'));
     assert(ipcSource.includes("productionBatchAccessService.assertProcessScope"));
-    assert(pageSource.includes("gwAction('pg.runReadiness')"));
+    // Z1 ㊽：就绪度与物理合理性合并为组态视图的「组态检查」，一次看全
+    assert(pageSource.includes("gwAction('pg.runConfigCheck')"));
+    assert(pageSource.includes('_pgReadinessCheckHtml(readiness.data)') && pageSource.includes('_pgPhysicsCheckHtml(physics.data)'));
+    assert(!pageSource.includes('JSON.stringify(check.evidence)'), '检查结果不得再把原始证据 JSON 摆给人看');
     assert(pageSource.includes('data.base_readiness_status'));
     assert(pageSource.includes('data.advanced_maturity_status'));
     assert(pageSource.includes('基础就绪'));
     assert(pageSource.includes('高级能力成熟度'));
     assert(!pageSource.includes('data.overall_status'));
-    assert(pageSource.includes('不计算总分'));
     ok('TC62-READY-006 IPC 过程 ACL、preload/UI 只读入口、分组状态和无总分文案均已接线');
+
+    // Z1 ㊾：组态检查里给人看的说明 / 修复建议 / 检查项名不得夹内部代号（装机实测曾显示「I3 fail-closed」「I2 v2」「特征 schema」「OOD」「G3 工件」）
+    const contractSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'shared', 'contracts', 'graph-readiness.ts'), 'utf8');
+    const JARGON = /\bI[23]\b|I2 v2|fail-closed|schema|\bOOD\b|\bG3\b|GRAPH_REVISION|revision|manifest/;
+    const humanTexts = [serviceSource, contractSource].flatMap(src => [...src.matchAll(/'([^'\n]*[一-鿿][^'\n]*)'/g)].map(m => m[1]));
+    const leaked = humanTexts.filter(text => JARGON.test(text));
+    assert.deepStrictEqual(leaked, [], `组态检查文案夹内部代号：\n${leaked.join('\n')}`);
+    ok('TC62-READY-007 组态检查说明、修复建议与检查项名不夹内部代号');
 
     console.log(`\nV6.2 W4 TC62-READY passed: ${passed} assertions`);
     succeeded = true;

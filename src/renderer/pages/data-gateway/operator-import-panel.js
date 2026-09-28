@@ -287,7 +287,7 @@
   // ── 步骤 1：选文件 ───────────────────────────────────────────────────────
   function _step1Html() {
     var disabled = !_process;
-    var body = '<button class="gw-btn gw-btn-primary" ' + (disabled ? 'disabled' : '') + ' ' + gwAction('op.pickFile') + '>' +
+    var body = '<button class="gw-btn primary" ' + (disabled ? 'disabled' : '') + ' ' + gwAction('op.pickFile') + '>' +
       escapeHtml(t('选择文件')) + '</button>';
     if (_fileName) {
       body += ' <span class="mono" style="margin-left:8px;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
@@ -446,7 +446,7 @@
       '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:4px">' + escapeHtml(t('确认表头和来源单位')) + '</div>' +
       '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-bottom:6px">' + escapeHtml(t('字段候选来自系统建议；确认后，同一表头会自动复用。')) + '</div>' +
       rows + timezoneHtml + stopNote +
-      '<div style="margin-top:10px"><button class="gw-btn gw-btn-primary" ' + (_tsMappingConfirming || !_tsPreview || !_tsPreview.automaticMapping || !_tsPreview.automaticMapping.plan || _tsPreview.automaticMapping.plan.summary.blocked !== 0 || !_operatorChoicesReady(decisions) || _tsMappingStopped ? 'disabled ' : '') + gwAction('op.confirmOperatorMappings') + '>' +
+      '<div style="margin-top:10px"><button class="gw-btn primary" ' + (_tsMappingConfirming || !_tsPreview || !_tsPreview.automaticMapping || !_tsPreview.automaticMapping.plan || _tsPreview.automaticMapping.plan.summary.blocked !== 0 || !_operatorChoicesReady(decisions) || _tsMappingStopped ? 'disabled ' : '') + gwAction('op.confirmOperatorMappings') + '>' +
         escapeHtml(_tsMappingConfirming ? t('正在保存确认…') : t('确认并复用映射')) + '</button></div>' +
     '</div>';
   }
@@ -733,7 +733,7 @@
     if (_tsReport) return _tsReceiptHtml();
     return '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);margin-bottom:8px">' +
       escapeHtml(t('将按已确认的来源表头、单位和时区写入本次导入。')) + '</div>' +
-    '<button class="gw-btn gw-btn-primary" ' + (_tsImporting ? 'disabled' : '') + ' ' + gwAction('op.confirmImport') + '>' +
+    '<button class="gw-btn primary" ' + (_tsImporting ? 'disabled' : '') + ' ' + gwAction('op.confirmImport') + '>' +
       escapeHtml(_tsImporting ? t('导入中…') : t('确认导入')) +
     '</button>';
   }
@@ -767,7 +767,7 @@
         gwSelect({ id: 'opFactSource', value: _factsSourceSystem, options: opts, attrs: gwAction.on('change', 'op.setFactSource') }) +
       '</label>' +
     '</div>' +
-    '<button class="gw-btn gw-btn-primary" ' + (_factsCommitting ? 'disabled' : '') + ' ' + gwAction('op.confirmFacts') + '>' +
+    '<button class="gw-btn primary" ' + (_factsCommitting ? 'disabled' : '') + ' ' + gwAction('op.confirmFacts') + '>' +
       escapeHtml(_factsCommitting ? t('导入中…') : t('确认导入')) +
     '</button>';
   }
@@ -798,7 +798,7 @@
     }
     var buttons = !h.mode
       ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
-        '<button class="gw-btn gw-btn-primary" ' + gwAction('op.openTaskHandoff', 'create', batchId, kind) + '>' + escapeHtml(t('用这份数据建任务')) + '</button>' +
+        '<button class="gw-btn primary" ' + gwAction('op.openTaskHandoff', 'create', batchId, kind) + '>' + escapeHtml(t('用这份数据建任务')) + '</button>' +
         '<button class="gw-btn" ' + gwAction('op.openTaskHandoff', 'attach', batchId, kind) + '>' + escapeHtml(t('补进已有任务')) + '</button>' +
       '</div>'
       : '';
@@ -828,7 +828,7 @@
       '</label>' +
       (h.error ? '<div style="margin-top:6px;color:var(--danger,var(--color-legacy-dc2626));font-size:calc(11px*var(--font-scale))">' + escapeHtml(h.error) + '</div>' : '') +
       '<div style="display:flex;gap:8px;margin-top:8px">' +
-        '<button class="gw-btn gw-btn-primary" ' + ((h.saving || h.loading || (h.mode === 'attach' && !h.taskId)) ? 'disabled ' : '') + gwAction('op.submitTaskHandoff', batchId, kind) + '>' + escapeHtml(h.saving ? t('保存中…') : t(h.mode === 'create' ? '创建任务' : '补入任务')) + '</button>' +
+        '<button class="gw-btn primary" ' + ((h.saving || h.loading || (h.mode === 'attach' && !h.taskId)) ? 'disabled ' : '') + gwAction('op.submitTaskHandoff', batchId, kind) + '>' + escapeHtml(h.saving ? t('保存中…') : t(h.mode === 'create' ? '创建任务' : '补入任务')) + '</button>' +
         '<button class="gw-btn" ' + (h.saving ? 'disabled ' : '') + gwAction('op.cancelTaskHandoff') + '>' + escapeHtml(t('取消')) + '</button>' +
       '</div>' +
     '</div>';

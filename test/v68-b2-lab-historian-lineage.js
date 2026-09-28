@@ -118,7 +118,8 @@ async function main() {
     const histBatch = receipt(`hist-${stamp}`);
     const orphanBatch = receipt(`orphan-${stamp}`);
     const lin = recordAggregateFileLineage({
-      batchId: histBatch, fileName: 'rv2b-dcs.csv', fileSha256: 'b'.repeat(64), sourceSystem: 'DCS_FILE_EXPORT',
+      // 与回执同一个文件哈希（真实导入即如此；此前写死 'b'×64 与回执不一致，Z1 ㊹ 冻结快照时会被判来源不符）
+      batchId: histBatch, fileName: 'rv2b-dcs.csv', fileSha256: crypto.createHash('sha256').update(`hist-${stamp}`).digest('hex'), sourceSystem: 'DCS_FILE_EXPORT',
       declaredBy: 'V6.8 RV2 回归员', declaredAt: new Date().toISOString(), qualityCode: 'GOOD', qualityGrade: 'A',
       fields: [histCode, prodCode, prodKeepCode, stageCode].map((fieldCode, i) => ({ fieldCode, tag: `TI-RV2-${i}`, firstTimestamp: '2026-09-01T04:00:00' })),
     }, db);
@@ -164,6 +165,25 @@ async function main() {
         assert.ok(parent && parent.acquisition_source === 'FILE', '必须经转换边连到导入回执的 FILE 血缘');
       }
       assert.strictEqual(backfill.unlinked_cells, 4, '无上游血缘的回执样本应计为未连通（孤立行 3 个时刻 + 实际值）');
+    });
+
+    test('Z1 ㊹ 回填同事务冻结文件来源证据快照：每个导入回执一份、恒 BLOCKED、窗为 [T₀−最大偏移, T₀]', () => {
+      const snap = backfill.evidence_snapshots;
+      assert.ok(snap, '回填结果必须带 evidence_snapshots');
+      assert.deepStrictEqual(snap.failures, [], `不应有发布失败：${JSON.stringify(snap.failures)}`);
+      assert.deepStrictEqual(snap.window, { start: '2026-09-01T04:00:00', end: '2026-09-01T08:00:00' });
+      assert.strictEqual(snap.published.length, 1, '只有 histBatch 能追溯到文件根，孤立回执不得出快照');
+      assert.strictEqual(snap.published[0].import_batch_id, histBatch);
+      const row = db.prepare('SELECT evidence_status, source_kind, evidence_window_start s, evidence_window_end e, fact_count, payload_json FROM task_file_evidence_snapshots WHERE id=?').get(snap.published[0].snapshot_id);
+      assert.ok(row, '快照必须落库');
+      assert.strictEqual(row.evidence_status, 'BLOCKED', '文件来源快照不得冒充权威生产证据');
+      assert.deepStrictEqual([row.s, row.e], ['2026-09-01T04:00:00', '2026-09-01T08:00:00']);
+      assert.strictEqual(row.fact_count, snap.published[0].fact_count);
+      const facts = JSON.parse(row.payload_json).facts;
+      assert.ok(facts.every(f => f.locator.range_kind === 'historian_backfill' && f.locator.anchor_t0 === '2026-09-01T08:00:00' && Number(f.locator.historian_sample_id) > 0), '每条事实须带回填锚点与历史样本号');
+      assert.ok(snap.excluded_cells >= 4, `孤立回执的 4 个格子必须被排除在快照外，实际 ${snap.excluded_cells}`);
+      const task = db.prepare('SELECT evidence_window_start s, evidence_window_end e, evidence_window_source src FROM analysis_tasks WHERE id=?').get(taskId);
+      assert.deepStrictEqual([task.s, task.e, task.src], ['2026-09-01T04:00:00', '2026-09-01T08:00:00', 'historian_backfill'], '任务证据窗须按回填窗写入');
     });
 
     const evidence = inspectTaskValueEvidence(taskId, null, db);

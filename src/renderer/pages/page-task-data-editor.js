@@ -337,6 +337,7 @@ function _buildGraphBindingOverview(detail) {
       '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--text-primary);display:inline-flex;align-items:center;gap:5px">' + icon('link',{size:13}) + ' ' + t('工艺图谱绑定概览') + '</span>' +
       '<span style="font-size:calc(12px * var(--font-scale));color:var(--color-status-info,#00B4D8);font-weight:600">' + boundNodes.length + ' / ' + uniqueTotal + t(' 个指标已挂接全厂拓扑（') + pct + '%）</span>' +
       '<div style="flex:1"></div>' +
+      ((typeof isPageAllowedForCurrentRole === 'function' && !isPageAllowedForCurrentRole('page-process-graph')) ? '' : '<button class="btn btn-outline btn-sm" ' + gwAction('tde.openTaskOnGraph') + ' style="white-space:nowrap;font-size:calc(12px * var(--font-scale))" title="' + t('把这次任务的数据画到流程图上，可按时间回放') + '">' + t('在流程图上查看本任务数据') + '</button>') +
       '<button class="btn btn-outline btn-sm" ' + gwAction('tde.editorJumpToGraphNode') + ' style="white-space:nowrap;font-size:calc(12px * var(--font-scale))">' + t('打开工艺图谱 →') + '</button>' +
     '</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap">' + chips + '</div>' +
@@ -2137,8 +2138,8 @@ function _renderGraphImportPanel() {
     });
     var procSelectorHtml = '<div style="margin-bottom:8px;display:flex;align-items:center;gap:8px;font-size:calc(11px * var(--font-scale))">' +
       '<span style="color:var(--text-secondary);white-space:nowrap">' + t('工艺范围') + '</span>' +
-      '<select id="graphImportProcessSelect" ' + gwAction.on('change', 'tde.onGraphImportProcessChange') + (_graphImportProcessLocked ? ' disabled' : '') +
-        ' style="flex:1;min-width:0;padding:3px 6px;border:1px solid var(--border);border-radius:5px;background:var(--bg-secondary);color:var(--text-primary);font-size:calc(11px * var(--font-scale))">' +
+      '<select id="graphImportProcessSelect" class="form-select" ' + gwAction.on('change', 'tde.onGraphImportProcessChange') + (_graphImportProcessLocked ? ' disabled' : '') +
+        ' style="flex:1;min-width:0;padding:3px 24px 3px 6px;border:1px solid var(--border);border-radius:5px;background-color:var(--bg-secondary);color:var(--text-primary);font-size:calc(11px * var(--font-scale))">' +
         procOptions + '</select>' +
       (_graphImportProcessLocked ? '<span style="color:var(--text-muted);white-space:nowrap;display:inline-flex;align-items:center" title="' + t('本任务已绑定工艺，一个任务只能导入单一工艺的子图') + '">' + icon('lock',{size:12}) + '</span>' : '') +
       '</div>';
@@ -2824,7 +2825,7 @@ function renderEditorDeviceAreas(detail, taskType) {
                     '</div>' +
                     '<div style="flex:1;min-width:130px">' +
                       '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-bottom:3px">' + t('操作员趋势判断') + '</div>' +
-                      '<select class="form-input form-input-sm" style="width:140px"' +
+                      '<select class="form-select form-input-sm" style="width:140px"' +
                         ' data-tde-in="temporal" data-tde-id="' + m.id + '" data-tde-arg="operator_trend_tag">' +
                         trendOpts +
                       '</select>' +
@@ -3444,7 +3445,7 @@ window.showHistorianBackfillModal = function() {
         '<input id="histBackfillInterval" class="gw-input mono" value="120" style="width:100px" data-tde-focussel="1"></div>' +
     '</div>',
     '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="gw-btn gw-btn-primary" ' + gwAction('tde.doHistorianBackfill') + '>' + t('回填') + '</button>'
+    '<button class="gw-btn primary" ' + gwAction('tde.doHistorianBackfill') + '>' + t('回填') + '</button>'
   );
 };
 
@@ -4545,6 +4546,7 @@ gwRegisterActions({
   // ── 图谱节点标签 / 周期关联 ──
   'tde.showEditorGraphNode':       function (fieldCode) { showEditorGraphNode(fieldCode); },
   'tde.editorJumpToGraphNode':     function () { editorJumpToGraphNode(null); },
+  'tde.openTaskOnGraph':           function () { openTaskOnGraph(window._currentEditorTaskId, { returnToEditor: true }); },
   'tde.editorOpenCycleAssocModal': function (taskId) { editorOpenCycleAssocModal(taskId); },
   'tde.editorClearCycleAssoc':     function (taskId) { editorClearCycleAssoc(taskId); },
   'tde.editorUpdateCycleAssocHours': function (el) { editorUpdateCycleAssocHours(el); },

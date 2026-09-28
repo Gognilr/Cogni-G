@@ -60,7 +60,8 @@ async function _renderRecycleBinList() {
     '</select>',
     '<button class="gw-btn-outline" style="height:36px;box-sizing:border-box;padding:0 14px;font-size:calc(12px * var(--font-scale))" ' + gwAction('recycle.resetFilter') + '>' + t('重置') + '</button>'
   ];
-  var html = gwToolbar({ filters: _rbFilters, count: _recycleFilter.total });
+  // Z1 界面普查：工具栏外无内边距，右侧「共 N 条」贴边被截（任务中心 / 反馈页均有这层）
+  var html = '<div style="padding:14px 16px 0">' + gwToolbar({ filters: _rbFilters, count: _recycleFilter.total }) + '</div>';
 
   if (data.length === 0) {
     html += gwEmpty({ icon: 'trash', title: t('回收站为空'), desc: t('在任务列表「⋯」菜单中点击「移入回收站」可将任务隐藏至此处，随时可恢复') });

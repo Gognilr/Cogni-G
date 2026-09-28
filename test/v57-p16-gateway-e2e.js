@@ -3,7 +3,7 @@
 /*
  * P1-6：外发网关（CdpGateway）离线 E2E。
  *
- * 覆盖真实出站链路：.cdp 解析 → Prompt 构建 → 模型调用 → 回包解析，
+ * 覆盖真实出站链路：.cdp 解析 → 取包内预构建消息 → 模型调用 → 封回包（解析只在主程序），
  * Provider 由 mock 注入（不联网），走的是 index.ts 生产路径同一个 runGatewayPipeline。
  *
  * 前置：需要 CdpGateway 已编译（本脚本会尝试自动 tsc）。缺 node_modules 时 loud skip。
@@ -80,39 +80,19 @@ function makeCdp(payloadObj, opts = {}) {
   return { file, sha256: sum.toString('hex') };
 }
 
+// 主程序导出的 .cdp 自带预构建、已脱敏并过出境门的 request.messages；网关只搬运、不重建提示词。
+const OUTBOUND_MESSAGES = [
+  { role: 'system', content: '【外发系统策略】你是受控分析组件。' },
+  { role: 'user', content: '任务：降低 F_cte；允许回写 F_furnace_temp（℃）；当前 498。' },
+];
 const BASE_PAYLOAD = {
   header: { magic: 'CDP1', version: 2 },
   task: {
     task_code: 'P16-TASK-001',
     process_code: 'P16_PROCESS',
     task_type: 'target_achievement',
-    target_summary: '降低 CTE 至 2.5 以下',
-    constraint_summary: '炉温不超过 530℃',
   },
-  allowed_action_targets: [
-    { field_code: 'F_furnace_temp', unit: '℃' },
-    { field_code: 'F_recycle_ratio', unit: null },
-  ],
-  process_metric_values: [
-    { field_code: 'F_furnace_temp', field_name: 'F_furnace_temp', actual_value: 498, unit: '℃' },
-  ],
-  product_result_values: [
-    { field_code: 'F_cte', metric_name: 'F_cte', actual_value: 3.1, target_value: 2.5, unit: '1e-6/℃' },
-  ],
-};
-
-const GOOD_REC = {
-  recommendation_type: 'parameter_adjustment',
-  goal_text: '降低 CTE',
-  action_target_name: 'F_furnace_temp',
-  action_target_code: 'F_furnace_temp',
-  action_direction: 'increase',
-  suggested_range_min: 505,
-  suggested_range_max: 515,
-  unit: '℃',
-  reasoning: 'CTE 高于目标 0.6，提高炉温促进中间相发育。',
-  priority_level: 1,
-  confidence_level: 'high',
+  request: { model: 'mock', messages: OUTBOUND_MESSAGES },
 };
 
 console.log('\n\x1b[1m\x1b[36mP1-6 网关离线 E2E（mock Provider）\x1b[0m');
@@ -156,54 +136,45 @@ it('SGW-1.6 缺少 header.magic → 文件头不正确', () => {
   assert.throws(() => core.parseCdpFile(file), /文件头不正确/);
 });
 
-// ── 段二：Prompt 构建 ────────────────────────────────────────────────────────
-section('[SGW-2] Prompt 构建');
+// ── 段二：外发内容只取包内预构建消息 ────────────────────────────────────────
+// 旧 SGW-2（网关自建 Prompt、校验允许回写字段）已随「解析与校验只在主程序一处」作废：
+// 网关若自建提示词，发出去的就是未经脱敏与出境门的内容。
+section('[SGW-2] 外发内容只取包内预构建消息');
 
-it('SGW-2.1 任务类型中文化 + 目标/约束/允许回写字段/数据段齐备', () => {
-  const { file } = makeCdp(BASE_PAYLOAD, { name: 'p1' });
-  const prompt = core.buildUserPrompt(core.parseCdpFile(file));
-  assert.ok(prompt.includes('任务类型：达标分析'), 'task_type 应映射为中文');
-  assert.ok(prompt.includes('降低 CTE 至 2.5 以下'), '应含优化目标');
-  assert.ok(prompt.includes('炉温不超过 530℃'), '应含约束条件');
-  assert.ok(prompt.includes('【允许回写字段】'), '应含允许回写字段段');
-  assert.ok(prompt.includes('F_furnace_temp（℃）'), '带单位字段应标注单位');
-  assert.ok(prompt.includes('F_recycle_ratio'), '无单位字段应原样列出');
-  assert.ok(prompt.includes('498'), '应含工艺参数实际值');
-  assert.ok(prompt.includes('F_cte'), '应含产品质量指标');
+it('SGW-2.1 取出的消息与包内 request.messages 逐条一致', () => {
+  const { file } = makeCdp(BASE_PAYLOAD, { name: 'm1' });
+  assert.deepStrictEqual(core.extractOutboundMessages(core.parseCdpFile(file)), OUTBOUND_MESSAGES);
 });
 
-it('SGW-2.2 无允许回写字段 → 拒绝调用模型（不外发）', () => {
-  const { file } = makeCdp({ ...BASE_PAYLOAD, allowed_action_targets: [] }, { name: 'p2' });
-  assert.throws(() => core.buildUserPrompt(core.parseCdpFile(file)), /拒绝调用模型/);
+it('SGW-2.2 旧格式包（有 allowed_action_targets、无 request）→ 拒绝调用模型', () => {
+  const legacy = { header: BASE_PAYLOAD.header, task: BASE_PAYLOAD.task, allowed_action_targets: [{ field_code: 'F_furnace_temp', unit: '℃' }] };
+  const { file } = makeCdp(legacy, { name: 'm2' });
+  assert.throws(() => core.extractOutboundMessages(core.parseCdpFile(file)), /旧版导出包|不含外发消息/);
 });
 
-it('SGW-2.3 Prompt 不泄露脱敏前信息（只出现 F_/N_ 代号）', () => {
-  const { file } = makeCdp(BASE_PAYLOAD, { name: 'p3' });
-  const prompt = core.buildUserPrompt(core.parseCdpFile(file));
-  assert.ok(!prompt.includes('__input_manifest_sha256'), 'Prompt 不应携带来源指纹');
+it('SGW-2.3 外发消息不携带来源指纹', () => {
+  const { file } = makeCdp(BASE_PAYLOAD, { name: 'm3' });
+  const text = JSON.stringify(core.extractOutboundMessages(core.parseCdpFile(file)));
+  assert.ok(!text.includes('__input_manifest_sha256'), '来源指纹只用于回包绑定，不得外发');
 });
 
 // ── 段三：mock Provider 全链路 ───────────────────────────────────────────────
-section('[SGW-3] mock Provider 全链路（构建→调用→解析）');
+section('[SGW-3] mock Provider 全链路（取消息→调用→封回包）');
 
-function mockProvider(responseText, capture) {
-  return async (sys, user, onProgress) => {
-    if (capture) { capture.systemPrompt = sys; capture.userPrompt = user; }
+function mockProvider(responseText, capture, meta = {}) {
+  return async (messages, onProgress) => {
+    if (capture) capture.messages = messages;
     onProgress('mock：已连接');
-    return typeof responseText === 'function' ? responseText() : responseText;
+    const text = typeof responseText === 'function' ? responseText() : responseText;
+    return { text, finishReason: meta.finishReason ?? 'stop', usage: meta.usage ?? { total_tokens: 42 } };
   };
 }
-const goodResponse = '```json\n' + JSON.stringify({ recommendations: [GOOD_REC] }) + '\n```';
+const goodResponse = '```json\n' + JSON.stringify({ recommendations: [{ action_target_code: 'F_furnace_temp' }] }) + '\n```';
 
-it('SGW-3.1 全链路成功：产出 schema_version=2 的 offline_gateway 回包', async () => {
+it('SGW-3.1 全链路成功：产出 schema_version=2 的 offline_gateway 回包，原文逐字带回', async () => {
   const { file, sha256 } = makeCdp(BASE_PAYLOAD, { name: 'e1' });
-  const payload = core.parseCdpFile(file);
   const { result, rawResponse } = await core.runGatewayPipeline({
-    cdpPayload: payload,
-    systemPrompt: core.DEFAULT_PROMPT_TEMPLATE,
-    provider: mockProvider(goodResponse),
-    modelName: 'MockGPT',
-    modelVersion: 'mock-v1',
+    cdpPayload: core.parseCdpFile(file), provider: mockProvider(goodResponse), modelName: 'MockGPT', modelVersion: 'mock-v1',
   });
   assert.strictEqual(result.schema_version, 2);
   assert.strictEqual(result.source, 'offline_gateway');
@@ -212,8 +183,10 @@ it('SGW-3.1 全链路成功：产出 schema_version=2 的 offline_gateway 回包
   assert.strictEqual(result.input_manifest_sha256, sha256, '回包必须绑定入参指纹');
   assert.strictEqual(result.model_name, 'MockGPT');
   assert.strictEqual(result.model_version, 'mock-v1');
-  assert.strictEqual(result.recommendations.length, 1);
-  assert.strictEqual(result.recommendations[0].action_target_code, 'F_furnace_temp');
+  assert.strictEqual(result.raw_completion, goodResponse, '模型原文逐字带回，由主程序解析');
+  assert.ok(!('recommendations' in result), '网关不得自己解析 recommendations');
+  assert.strictEqual(result.finish_reason, 'stop');
+  assert.deepStrictEqual(result.usage, { total_tokens: 42 });
   assert.ok(!Number.isNaN(Date.parse(result.generated_at)), 'generated_at 应为合法 ISO 时间');
   assert.strictEqual(rawResponse, goodResponse, 'rawResponse 应原样回传供留痕');
 });
@@ -221,106 +194,81 @@ it('SGW-3.1 全链路成功：产出 schema_version=2 的 offline_gateway 回包
 it('SGW-3.2 回包字段满足主程序 task:receiveOfflineResult 的入站契约', async () => {
   const { file } = makeCdp(BASE_PAYLOAD, { name: 'e2' });
   const { result } = await core.runGatewayPipeline({
-    cdpPayload: core.parseCdpFile(file),
-    systemPrompt: 'sys',
-    provider: mockProvider(goodResponse),
-    modelName: 'M', modelVersion: 'v',
+    cdpPayload: core.parseCdpFile(file), provider: mockProvider(goodResponse), modelName: 'M', modelVersion: 'v',
   });
-  for (const k of ['schema_version', 'source', 'process_code', 'input_manifest_sha256', 'generated_at', 'model_name', 'model_version', 'recommendations']) {
+  for (const k of ['schema_version', 'source', 'process_code', 'input_manifest_sha256', 'generated_at', 'model_name', 'model_version', 'raw_completion', 'finish_reason', 'usage']) {
     assert.ok(Object.prototype.hasOwnProperty.call(result, k), '入站契约缺字段：' + k);
   }
 });
 
-it('SGW-3.3 Provider 实际收到构建好的 Prompt（构建→调用真实串联）', async () => {
+it('SGW-3.3 Provider 实际收到包内原样消息（取消息→调用真实串联）', async () => {
   const { file } = makeCdp(BASE_PAYLOAD, { name: 'e3' });
   const cap = {};
   await core.runGatewayPipeline({
-    cdpPayload: core.parseCdpFile(file),
-    systemPrompt: core.DEFAULT_PROMPT_TEMPLATE,
-    provider: mockProvider(goodResponse, cap),
-    modelName: 'M', modelVersion: 'v',
+    cdpPayload: core.parseCdpFile(file), provider: mockProvider(goodResponse, cap), modelName: 'M', modelVersion: 'v',
   });
-  assert.ok(cap.systemPrompt.includes('化工工艺智能决策专家'), 'systemPrompt 应为模板原文');
-  assert.ok(cap.userPrompt.includes('【允许回写字段】'), 'userPrompt 应为 buildUserPrompt 产物');
+  assert.deepStrictEqual(cap.messages, OUTBOUND_MESSAGES);
 });
 
-it('SGW-3.4 越权 action_target_code → 阻断（防模型编造回写字段）', async () => {
+it('SGW-3.4 推理预算耗尽（空正文 + finish_reason=length）→ 如实带回形态，不在传输层判死', async () => {
   const { file } = makeCdp(BASE_PAYLOAD, { name: 'e4' });
-  const evil = JSON.stringify({ recommendations: [{ ...GOOD_REC, action_target_code: 'F_secret_valve' }] });
-  await assert.rejects(() => core.runGatewayPipeline({
-    cdpPayload: core.parseCdpFile(file),
-    systemPrompt: 's', provider: mockProvider(evil), modelName: 'M', modelVersion: 'v',
-  }), /未授权 action_target_code/);
-});
-
-it('SGW-3.5 空/缺失 action_target_code → 阻断', async () => {
-  const { file } = makeCdp(BASE_PAYLOAD, { name: 'e5' });
-  const bad = JSON.stringify({ recommendations: [{ ...GOOD_REC, action_target_code: '   ' }] });
-  await assert.rejects(() => core.runGatewayPipeline({
-    cdpPayload: core.parseCdpFile(file),
-    systemPrompt: 's', provider: mockProvider(bad), modelName: 'M', modelVersion: 'v',
-  }), /未授权 action_target_code/);
-});
-
-it('SGW-3.6 模型返回非 JSON / 无 recommendations → 明确报错且回显原文', async () => {
-  const { file } = makeCdp(BASE_PAYLOAD, { name: 'e6' });
-  const payload = core.parseCdpFile(file);
-  const run = (text) => core.runGatewayPipeline({
-    cdpPayload: payload, systemPrompt: 's', provider: mockProvider(text), modelName: 'M', modelVersion: 'v',
+  const { result } = await core.runGatewayPipeline({
+    cdpPayload: core.parseCdpFile(file), provider: mockProvider('', null, { finishReason: 'length' }), modelName: 'M', modelVersion: 'v',
   });
-  await assert.rejects(() => run('服务暂时不可用，请稍后重试'), /未找到有效 JSON/);
-  await assert.rejects(() => run('{ 这不是合法 JSON '), /未找到有效 JSON|JSON 解析失败/);
-  await assert.rejects(() => run(JSON.stringify({ answer: 'ok' })), /未找到 recommendations 数组/);
+  assert.strictEqual(result.raw_completion, '');
+  assert.strictEqual(result.finish_reason, 'length', '归因证据必须保留给主程序');
 });
 
-it('SGW-3.7 缺来源指纹（未经 parseCdpFile 的裸 payload）→ 拒绝出回包', async () => {
+it('SGW-3.5 旧格式包走全链路 → 调用前拒绝，Provider 不被调用', async () => {
+  const legacy = { header: BASE_PAYLOAD.header, task: BASE_PAYLOAD.task, allowed_action_targets: [{ field_code: 'F_furnace_temp' }] };
+  const { file } = makeCdp(legacy, { name: 'e5' });
+  let called = false;
+  await assert.rejects(() => core.runGatewayPipeline({
+    cdpPayload: core.parseCdpFile(file), provider: async () => { called = true; return { text: '' }; }, modelName: 'M', modelVersion: 'v',
+  }), /旧版导出包|不含外发消息/);
+  assert.strictEqual(called, false, '旧包不得触发任何外发');
+});
+
+it('SGW-3.6 缺来源指纹（未经 parseCdpFile 的裸 payload）→ 拒绝出回包', async () => {
   await assert.rejects(() => core.runGatewayPipeline({
     cdpPayload: JSON.parse(JSON.stringify(BASE_PAYLOAD)),   // 无 __input_manifest_sha256
-    systemPrompt: 's', provider: mockProvider(goodResponse), modelName: 'M', modelVersion: 'v',
+    provider: mockProvider(goodResponse), modelName: 'M', modelVersion: 'v',
   }), /缺少来源指纹或 process_code/);
 });
 
-it('SGW-3.8 Provider 抛错（网络/超时/中止）→ 原样上抛供 IPC 转 {ok:false}', async () => {
+it('SGW-3.7 Provider 抛错（网络/超时/中止）→ 原样上抛供 IPC 转 {ok:false}', async () => {
   const { file } = makeCdp(BASE_PAYLOAD, { name: 'e8' });
   await assert.rejects(() => core.runGatewayPipeline({
-    cdpPayload: core.parseCdpFile(file),
-    systemPrompt: 's',
-    provider: async () => { throw new Error('请求已中止'); },
-    modelName: 'M', modelVersion: 'v',
+    cdpPayload: core.parseCdpFile(file), provider: async () => { throw new Error('请求已中止'); }, modelName: 'M', modelVersion: 'v',
   }), /请求已中止/);
 });
 
-// ── 段四：编排行为（进度文案 / 多模型共享 Prompt） ──────────────────────────
+// ── 段四：编排行为（进度文案 / 多模型共享消息） ──────────────────────────────
 section('[SGW-4] 编排行为');
 
-it('SGW-4.1 单模型进度序列：构建 → 调用 → 解析', async () => {
+it('SGW-4.1 单模型进度序列：读取 → 调用 → 封装', async () => {
   const { file } = makeCdp(BASE_PAYLOAD, { name: 'g1' });
   const msgs = [];
   await core.runGatewayPipeline({
-    cdpPayload: core.parseCdpFile(file),
-    systemPrompt: 's', provider: mockProvider(goodResponse),
-    modelName: 'M', modelVersion: 'v',
+    cdpPayload: core.parseCdpFile(file), provider: mockProvider(goodResponse), modelName: 'M', modelVersion: 'v',
     onProgress: (m) => msgs.push(m),
   });
-  assert.deepStrictEqual(msgs, ['正在构建请求...', 'mock：已连接', '正在解析模型响应...']);
+  assert.deepStrictEqual(msgs, ['正在读取外发内容...', 'mock：已连接', '正在封装回包...']);
 });
 
-it('SGW-4.2 多模型路径：复用预构建 Prompt + 自定义进度文案', async () => {
+it('SGW-4.2 多模型路径：复用预取消息 + 自定义进度文案', async () => {
   const { file } = makeCdp(BASE_PAYLOAD, { name: 'g2' });
   const payload = core.parseCdpFile(file);
-  const shared = core.buildUserPrompt(payload);
+  const shared = core.extractOutboundMessages(payload);
   const msgs = [];
   const cap = {};
   const { result } = await core.runGatewayPipeline({
-    cdpPayload: payload,
-    systemPrompt: 's',
-    userPrompt: shared,
-    provider: mockProvider(goodResponse, cap),
+    cdpPayload: payload, messagesOverride: shared, provider: mockProvider(goodResponse, cap),
     modelName: 'DeepSeek-Mock', modelVersion: 'deepseek-chat',
     onProgress: (m) => msgs.push(m),
     messages: { building: '开始调用...', parsing: '解析响应...' },
   });
-  assert.strictEqual(cap.userPrompt, shared, '应复用外层预构建 Prompt，不重复构建');
+  assert.strictEqual(cap.messages, shared, '应复用外层预取的消息，不重复读取');
   assert.deepStrictEqual(msgs, ['开始调用...', 'mock：已连接', '解析响应...']);
   assert.strictEqual(result.model_name, 'DeepSeek-Mock', '多模型路径 model_name 取 label');
 });
@@ -328,10 +276,9 @@ it('SGW-4.2 多模型路径：复用预构建 Prompt + 自定义进度文案', a
 it('SGW-4.3 多模型：单个模型失败不影响其余（Promise.all 语义）', async () => {
   const { file } = makeCdp(BASE_PAYLOAD, { name: 'g3' });
   const payload = core.parseCdpFile(file);
-  const shared = core.buildUserPrompt(payload);
+  const shared = core.extractOutboundMessages(payload);
   const run = (provider, label) => core.runGatewayPipeline({
-    cdpPayload: payload, systemPrompt: 's', userPrompt: shared, provider,
-    modelName: label, modelVersion: label,
+    cdpPayload: payload, messagesOverride: shared, provider, modelName: label, modelVersion: label,
   }).then(r => ({ ok: true, label, result: r.result }), e => ({ ok: false, label, error: e.message }));
 
   const results = await Promise.all([

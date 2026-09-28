@@ -256,10 +256,9 @@ contextBridge.exposeInMainWorld('api', {
     // V6.2 W3：同一权威快照的异常传播与根因证据路径（只读、内部 UI）。
     rootCausePath: (input: unknown)                                => ipcRenderer.invoke('graph:rootCausePath', input),
     // V6.2 H4：时态因果断言的只读历史与追加式修订。
-    listDataOverlayCandidates: (input?: { process_code?: string, limit?: number }) => ipcRenderer.invoke('graph:listDataOverlayCandidates', input || {}),
+    // Z1 ㊽：从任务进入流程图时按任务找可叠加的证据快照
+    findTaskOverlaySnapshot: (input: { task_id: number }) => ipcRenderer.invoke('graph:findTaskOverlaySnapshot', input),
     getReplayTimeline: (input: { snapshot_id: string, window_start?: string | null, window_end?: string | null, bucket_count?: number, anchor_node_id?: string | null }) => ipcRenderer.invoke('graph:getReplayTimeline', input),
-    previewTaskGeneration: (input: unknown) => ipcRenderer.invoke('graph:previewTaskGeneration', input),
-    createTaskFromSubgraph: (input: unknown) => ipcRenderer.invoke('graph:createTaskFromSubgraph', input),
     // V6.2 W6：只读图谱版本差异/MOC 预览，发布必须走配置变更集四眼流程。
     previewVersionMoc: (input: unknown) => ipcRenderer.invoke('graph:previewVersionMoc', input),
     // ── Phase 5.5 旧表退役 ──

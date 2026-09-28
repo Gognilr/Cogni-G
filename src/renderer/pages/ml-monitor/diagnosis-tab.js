@@ -242,7 +242,7 @@ function _renderDiagResult(data) {
 
   // ── 记入案例复盘快捷入口 ────────────────────────────────────────────────
   html += '<div style="margin-top:12px">' +
-    '<button class="btn btn-secondary" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.switchPage', 'page-case-review') + '>' +
+    '<button class="btn btn-outline" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.switchPage', 'page-case-review') + '>' +
       icon('book', { size: 14 }) + t('记入案例复盘') +
     '</button>' +
   '</div>';

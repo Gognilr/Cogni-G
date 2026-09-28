@@ -13,6 +13,8 @@ import { historianImportService, type TemporalSampleHit } from './historian-impo
 import { recordConsumption, recordOrigin, recordTransformation } from './data-provenance-service';
 import { auditFileEvidenceDeviation, currentCellLineageId, taskValueColumns, taskValueEntityType, type TaskValueTable } from './task-value-evidence-service';
 import { QUALITY_GRADES, type QualityGrade } from './industrial-data-point';
+import { publishTaskFileEvidenceSnapshot, type TaskFileEvidenceFact } from './task-file-evidence-snapshot-service';
+import { persistTaskEvidenceWindow } from './task-evidence-window';
 
 const TEMPORAL_TOLERANCE_MINS = 15;
 type HitKey = 't0' | 't_minus_1' | 't_minus_2';
@@ -53,6 +55,25 @@ export interface HistorianBackfillResult {
   lineage_recorded: number;
   /** 命中样本但其导入回执没有上游血缘的格子数——这些格子的证据依据如实为「来源未识别」。 */
   unlinked_cells: number;
+  /**
+   * Z1 ㊹：回填同事务冻结的文件来源证据快照（每个导入回执一份，状态恒为 BLOCKED＝未关联确认生产批次）。
+   * 未能纳入快照的格子（无上游血缘 / 字段不在字典）与失败原因如实列出，不冒充已冻结。
+   */
+  evidence_snapshots: {
+    published: Array<{ snapshot_id: string; import_batch_id: number; fact_count: number }>;
+    window: { start: string; end: string } | null;
+    excluded_cells: number;
+    failures: Array<{ import_batch_id: number; code: string; message: string }>;
+  };
+}
+
+/** 与 t0Iso 同形（本地时刻、无时区后缀）地减去若干分钟，保证快照窗口与定位器按字符串逐字相等。 */
+function shiftLocalIso(t0Iso: string, minusMinutes: number): string {
+  const base = Date.parse(t0Iso);
+  if (!Number.isFinite(base)) return t0Iso;
+  const d = new Date(base - minusMinutes * 60000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function codedError(errorCode: string, message: string): Error {
@@ -90,7 +111,12 @@ export function backfillTaskFromHistorian(
   const dictHit = db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?');
   const result: HistorianBackfillResult = {
     filled: 0, no_data: 0, filled_codes: [], no_data_codes: [], lineage_recorded: 0, unlinked_cells: 0,
+    evidence_snapshots: { published: [], window: null, excluded_cells: 0, failures: [] },
   };
+  const task = db.prepare('SELECT process_code, production_batch_id FROM analysis_tasks WHERE id=?')
+    .get(taskId) as { process_code: string | null; production_batch_id: string | null };
+  // 候选事实：按样本所属导入回执分组，事务末尾统一冻结
+  const pendingFacts = new Map<number, Array<TaskFileEvidenceFact & { offset_minutes: number }>>();
 
   db.transaction(() => {
     const now = new Date().toISOString();
@@ -176,8 +202,36 @@ export function backfillTaskFromHistorian(
               performedBy: actor.name,
               performedAt: now,
             }, db);
+            // 能追溯到文件根的格子才进证据快照；字段不在字典的格子血缘不带 field_code，同样不进
+            if (dictHit.get(fieldCode)) {
+              const list = pendingFacts.get(sample.import_batch_id) || [];
+              list.push({
+                lineage_id: lineage.id,
+                field_code: fieldCode,
+                value: sample.value,
+                unit: (row.unit as string | null) ?? null,
+                offset_minutes: cellSpec.offsetIntervals * interval,
+                locator: {
+                  import_batch_id: sample.import_batch_id,
+                  range_kind: 'historian_backfill',
+                  window_id: null,
+                  field_code: fieldCode,
+                  anchor_t0: t0Iso,
+                  offset_minutes: cellSpec.offsetIntervals * interval,
+                  historian_sample_id: sample.sample_id,
+                  sampled_at: sample.sampled_at,
+                  target_table: spec.table,
+                  target_row_id: rowId,
+                  target_column: cellSpec.column,
+                },
+              });
+              pendingFacts.set(sample.import_batch_id, list);
+            } else {
+              result.evidence_snapshots.excluded_cells += 1;
+            }
           } else {
             result.unlinked_cells += 1;
+            result.evidence_snapshots.excluded_cells += 1;
           }
           recordConsumption({
             lineageIds: lineage.id,
@@ -198,6 +252,51 @@ export function backfillTaskFromHistorian(
         }
         result.filled += 1;
         result.filled_codes.push(fieldCode);
+      }
+    }
+
+    // Z1 ㊹：回填同事务冻结文件来源证据快照。此前「从历史库回填 T₀」只写值与血缘、既不写证据窗也不发
+    // 快照——这样建的任务（任务编辑页先建结构再回填，现场任务 #2/#4 即是）在图谱叠加、回放、子图建任务
+    // 那一侧永远找不到证据。快照恒为 BLOCKED（未关联确认生产批次），不冒充权威生产证据。
+    // 已绑定生产批次的任务不发文件快照（B2 规定文件不得覆盖批次证据）。
+    if (pendingFacts.size > 0 && !task.production_batch_id && task.process_code) {
+      const maxOffset = Math.max(...[...pendingFacts.values()].flat().map(fact => fact.offset_minutes));
+      const window = { start: shiftLocalIso(t0Iso, maxOffset), end: t0Iso };
+      result.evidence_snapshots.window = window;
+      persistTaskEvidenceWindow(db, taskId, window.start, window.end, 'historian_backfill');
+      const receiptStmt = db.prepare('SELECT file_name, file_sha256 FROM historian_import_batches WHERE batch_id=?');
+      for (const [importBatchId, facts] of pendingFacts) {
+        const receipt = receiptStmt.get(importBatchId) as { file_name: string; file_sha256: string } | undefined;
+        if (!receipt || !/^[a-f0-9]{64}$/i.test(String(receipt.file_sha256 || ''))) {
+          result.evidence_snapshots.failures.push({ import_batch_id: importBatchId, code: 'B2_FILE_RECEIPT_MISMATCH', message: '导入回执缺失或文件 SHA-256 无效' });
+          continue;
+        }
+        try {
+          // 快照发布失败只回滚这一份快照，不连带回滚已写入的回填值（回填此前本就不发快照）
+          const published = db.transaction(() => publishTaskFileEvidenceSnapshot(db, {
+            task_id: taskId,
+            process_code: task.process_code as string,
+            source_kind: 'HISTORIAN_FILE_WINDOW',
+            import_batch_id: importBatchId,
+            source_file_name: receipt.file_name,
+            source_file_sha256: receipt.file_sha256.toLowerCase(),
+            evidence_window: window,
+            facts: facts.map(({ offset_minutes: _offset, ...fact }) => ({
+              ...fact,
+              locator: { ...fact.locator, window_start: window.start, window_end: window.end },
+            })),
+            actor_user_id: actor.userId,
+            actor_name: actor.name,
+            declared_at: new Date().toISOString(),
+          }))();
+          result.evidence_snapshots.published.push({ snapshot_id: published.snapshot_id, import_batch_id: importBatchId, fact_count: published.fact_count });
+        } catch (error) {
+          result.evidence_snapshots.failures.push({
+            import_batch_id: importBatchId,
+            code: String((error as { errorCode?: string }).errorCode || 'B2_SNAPSHOT_FAILED'),
+            message: (error as Error).message,
+          });
+        }
       }
     }
   })();

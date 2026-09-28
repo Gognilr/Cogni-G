@@ -93,8 +93,8 @@ function _dgProcessSelectorHtml() {
       return '<option value="' + escapeHtml(p.process_code) + '"' + (p.process_code === _dgProcess ? ' selected' : '') + '>' + escapeHtml(p.process_name || p.process_code) + '</option>';
     }).join('');
   return '<span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;flex-shrink:0">' +
-    '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('工艺范围')) + '</span>' +
-    '<select class="form-input" style="height:28px;padding:2px 8px;font-size:calc(12px * var(--font-scale))" ' + gwAction.on('change', 'dg.setProcess') + ' title="' + escapeHtml(t('限定本中心各功能只处理所选工艺的字段（与任务中心图谱分工艺一致）')) + '">' + opts + '</select>' +
+    '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);white-space:nowrap">' + escapeHtml(t('工艺范围')) + '</span>' +
+    '<select class="form-select" style="height:28px;padding:2px 28px 2px 8px;font-size:calc(12px * var(--font-scale));min-width:160px" ' + gwAction.on('change', 'dg.setProcess') + ' title="' + escapeHtml(t('限定本中心各功能只处理所选工艺的字段（与任务中心图谱分工艺一致）')) + '">' + opts + '</select>' +
   '</span>';
 }
 window.dgSetProcess = function (pc) {
@@ -310,7 +310,7 @@ async function _dgRenderPipelineTab() {
       next: [{ tab: 'exceptions', label: t('查看例外队列') }]
     }) +
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
-      '<button class="gw-btn gw-btn-primary" ' + (_dgPipelineTemplateExporting ? 'disabled aria-busy="true" ' : '') + gwAction('dg.pipelineExportTemplates') + '>' + escapeHtml(_dgPipelineTemplateExporting ? t('正在导出…') : t('下载数据模板包')) + '</button>' +
+      '<button class="gw-btn primary" ' + (_dgPipelineTemplateExporting ? 'disabled aria-busy="true" ' : '') + gwAction('dg.pipelineExportTemplates') + '>' + escapeHtml(_dgPipelineTemplateExporting ? t('正在导出…') : t('下载数据模板包')) + '</button>' +
     '</div>' + _dgPipelineTemplateExportNoticeHtml() + _dgPipelineLimsHtml() +
     _dgPipelineViewSwitchHtml() +
     (_dgPipelineView === 'operator'
@@ -364,8 +364,8 @@ function _dgPipelineViewSwitchHtml() {
     tab('operator', t('三步导入'), t('选文件、看系统识别摘要、只处理少数例外后确认。')) +
     tab('pipeline', t('流水线状态'), t('按导入回执查看六步事实推进与批次组装。')) +
     '<span style="flex:1"></span>' +
-    '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button>' +
-    '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>' +
+    '<button class="gw-btn primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button>' +
+    '<button class="gw-btn primary" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>' +
   '</div>';
 }
 
@@ -476,7 +476,7 @@ function _dgPipelineLimsHtml() {
       '<label style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(t('来源声明时间')) + '<input id="dgLimsDeclaredAt" type="datetime-local" class="form-input" style="display:block;min-width:210px"></label>' +
       (unmappedRows ? '<button class="gw-btn" ' + gwAction('dg.pipelineSubmitLimsRules') + '>' + escapeHtml(t('提交选中映射待审批')) + '</button>' : '') +
       '<button class="gw-btn" ' + gwAction('dg.pipelineRefreshLimsPreview') + '>' + escapeHtml(t('按所选字段重新预览')) + '</button>' +
-      '<button class="gw-btn gw-btn-primary"' + (blocked ? ' disabled title="' + escapeHtml(blockReason) + '"' : '') + ' ' + gwAction('dg.pipelineImportLims') + '>' + escapeHtml(t('确认导入 LIMS 化验')) + '</button>' +
+      '<button class="gw-btn primary"' + (blocked ? ' disabled title="' + escapeHtml(blockReason) + '"' : '') + ' ' + gwAction('dg.pipelineImportLims') + '>' + escapeHtml(t('确认导入 LIMS 化验')) + '</button>' +
     '</div>' + (blocked ? '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('当前不可导入：{reason}。请修复后重新预览。', { reason: blockReason })) + '</div>' : '') +
   '</div>';
 }
@@ -754,7 +754,7 @@ async function _dgRenderImportTab() {
         escapeHtml(t('支持 CSV / Excel（.csv / .xlsx，DCS 历史站导出，单文件上限 50 万行）。下方为支持的两种表格结构，选择文件后系统会自动判断，导入前可手动改正。')) +
       '</div>' +
       _dgFormatHelpHtml() +
-      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pickFile') + ' style="padding:10px 28px;font-size:calc(13px * var(--font-scale))">' + escapeHtml(t('选择文件')) + '</button>' +
+      '<button class="gw-btn primary" ' + gwAction('dg.pickFile') + ' style="padding:10px 28px;font-size:calc(13px * var(--font-scale))">' + escapeHtml(t('选择文件')) + '</button>' +
     '</div>' +
     '<div id="dgPreviewArea"></div>' +
     '<div id="dgReportArea"></div>' +
@@ -810,13 +810,13 @@ function _dgRenderPreview() {
           '<input type="radio" name="dgLayout" value="long" ' + (p.inferredLayout === 'long' ? 'checked' : '') + '> ' + escapeHtml(t('长表（时间/位号/数值三列）')) +
         '</label>' +
         '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px">' + escapeHtml(t('源时区')) +
-          '<select id="dgSourceTimezone" class="form-input" style="width:auto"><option value="Asia/Shanghai">Asia/Shanghai</option><option value="Asia/Tokyo">Asia/Tokyo</option><option value="UTC">UTC</option></select>' +
+          '<select id="dgSourceTimezone" class="form-select" style="width:auto"><option value="Asia/Shanghai">Asia/Shanghai</option><option value="Asia/Tokyo">Asia/Tokyo</option><option value="UTC">UTC</option></select>' +
         '</label>' +
         '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px">' + escapeHtml(t('质量码')) +
-          '<select id="dgQualityCode" class="form-input" style="width:auto"><option value="good">good</option><option value="suspect">suspect</option><option value="bad">bad</option></select>' +
+          '<select id="dgQualityCode" class="form-select" style="width:auto"><option value="good">good</option><option value="suspect">suspect</option><option value="bad">bad</option></select>' +
         '</label>' +
         '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px"><input id="dgUnitsConfirmed" type="checkbox"> ' + escapeHtml(t('已核验源文件单位与受控映射一致')) + '</label>' +
-        '<button class="gw-btn gw-btn-primary" id="dgImportBtn" ' + gwAction('dg.doImport') + '>' + escapeHtml(t('开始导入')) + '</button>' +
+        '<button class="gw-btn primary" id="dgImportBtn" ' + gwAction('dg.doImport') + '>' + escapeHtml(t('开始导入')) + '</button>' +
       '</div>' +
       '<div class="table-wrapper" style="max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
         '<table class="gw-table w-full text-left"><thead class="sticky-head">' + headHtml + '</thead><tbody>' + bodyHtml + '</tbody></table>' +
@@ -1007,7 +1007,7 @@ async function _dgRenderMappingTab(container) {
         'title="' + escapeHtml(t('线性变换倍率：真实工程值 = 原始值 × 倍率 + 偏置。单位一致时填 1（默认）')) + '">' +
       '<input id="dgMapOffset" class="gw-input mono" placeholder="+0" style="width:80px" ' + gwAction.on('focus', 'dg.selectText') + ' ' +
         'title="' + escapeHtml(t('线性变换偏置：真实工程值 = 原始值 × 倍率 + 偏置。无需平移时填 0（默认）')) + '">' +
-      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.saveMapping') + '>' + escapeHtml(t('保存映射')) + '</button>' +
+      '<button class="gw-btn primary" ' + gwAction('dg.saveMapping') + '>' + escapeHtml(t('保存映射')) + '</button>' +
       '<button class="gw-btn" ' + gwAction('dg.importMappingCsv') + ' title="' + escapeHtml(t('上传 CSV 一次性建立大量映射，免去逐条手填')) + '">' + escapeHtml(t('CSV 批量导入')) + '</button>' +
     '</div>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:6px;line-height:1.6;background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;padding:8px 10px">' +
@@ -1029,7 +1029,7 @@ function _dgMappingTemplatePanel() {
       '<span class="gw-tag tag-calling">' + escapeHtml(t('按表头签名自动命中')) + '</span>' +
       '<span style="flex:1"></span>' +
       '<button class="gw-btn" ' + gwAction('dg.checkMappingTemplate') + '>' + icon('search', { size: 13 }) + ' ' + escapeHtml(t('检查命中')) + '</button>' +
-      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.saveMappingTemplate') + '>' + icon('save', { size: 13 }) + ' ' + escapeHtml(t('保存为模板')) + '</button>' +
+      '<button class="gw-btn primary" ' + gwAction('dg.saveMappingTemplate') + '>' + icon('save', { size: 13 }) + ' ' + escapeHtml(t('保存为模板')) + '</button>' +
     '</div>' +
     '<textarea id="dgTemplateHeaders" class="gw-input" style="width:100%;min-height:64px;font-family:monospace" placeholder="' + escapeHtml(t('粘贴 DCS 文件表头，逗号分隔或一行一个；系统会规范化后计算签名')) + '">' + escapeHtml(_dgTemplateHeaders) + '</textarea>' +
     '<div id="dgTemplateHit" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-top:8px"></div>' +
@@ -1327,7 +1327,7 @@ async function _dgRenderSteadyTab(container) {
       _dgParamInput('dgStepMins', t('步进(分钟)'), stepM) +
       _dgParamInput('dgSlopeTol', t('斜率容差(×MAD/h)'), slopeT) +
       _dgParamInput('dgStdTol', t('波动容差(×MAD)'), stdT) +
-      '<button class="gw-btn gw-btn-primary" id="dgDetectBtn" ' + gwAction('dg.detectWindows') + '>' + escapeHtml(t('识别稳态窗')) + '</button>' +
+      '<button class="gw-btn primary" id="dgDetectBtn" ' + gwAction('dg.detectWindows') + '>' + escapeHtml(t('识别稳态窗')) + '</button>' +
     '</div>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' +
       escapeHtml(t('判据：所有关键字段（字典管理中勾选「参与稳态判定」）窗内 |斜率| ≤ 容差×MAD 且标准差 ≤ 容差×MAD（MAD=全批次中位绝对偏差，量纲无关）。相邻稳态窗自动合并。')) +
@@ -1647,7 +1647,7 @@ async function _dgRenderBrowseTab() {
           '<input id="dgBrowseFrom" type="datetime-local" class="gw-input mono" style="width:185px"></div>' +
         '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('结束')) + '</label>' +
           '<input id="dgBrowseTo" type="datetime-local" class="gw-input mono" style="width:185px"></div>' +
-        '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.browseQuery') + '>' + escapeHtml(t('查询')) + '</button>' +
+        '<button class="gw-btn primary" ' + gwAction('dg.browseQuery') + '>' + escapeHtml(t('查询')) + '</button>' +
       '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + escapeHtml(t('默认显示近 30 天，可修改时段后点「查询」。')) + '</div>' +
       '<div id="dgBrowseStats" style="font-size:calc(12px * var(--font-scale));margin-bottom:8px"></div>' +
@@ -1938,7 +1938,7 @@ async function _dgRenderViolationTab() {
         '<input id="dgVioTo" type="datetime-local" class="gw-input mono" style="width:185px"></div>' +
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + t('段间隔 (min)') + '</label>' +
         '<input id="dgVioGap" type="number" class="gw-input mono" value="60" min="1" max="1440" style="width:80px"></div>' +
-      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.vioReplay') + '>' + t('回放越限') + '</button>' +
+      '<button class="gw-btn primary" ' + gwAction('dg.vioReplay') + '>' + t('回放越限') + '</button>' +
     '</div>' +
     '<div id="dgVioSummary"></div>' +
     '<div id="dgVioTable"></div>' +
@@ -2024,7 +2024,7 @@ function _dgRenderViolationResults() {
       '<th>' + t('字段') + '</th><th>' + t('类型') + '</th><th class="col-num">' + t('越限点数') + '</th><th class="col-num">' + t('累计时长') + '</th><th>' + t('最大偏离') + '</th><th>' + t('段数') + '</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
     '<div style="margin-top:12px;display:flex;gap:8px">' +
-      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.vioCreateTask') + ' style="display:inline-flex;align-items:center;gap:6px">' + icon('alert', { size: 14, color: 'currentColor' }) + t('生成复盘诊断任务') + '</button>' +
+      '<button class="gw-btn primary" ' + gwAction('dg.vioCreateTask') + ' style="display:inline-flex;align-items:center;gap:6px">' + icon('alert', { size: 14, color: 'currentColor' }) + t('生成复盘诊断任务') + '</button>' +
       '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);align-self:center">' + t('将越限摘要自动写入任务目标摘要') + '</span>' +
     '</div>';
 }
@@ -2283,7 +2283,7 @@ async function _dgRenderPairingTab() {
       t('把<strong>化验值（稀疏标签）</strong>与<strong>过程值（致密特征）</strong>按滞留时间错位配对：对每条带采样时间的化验值，取 <code>t_feat = 采样时间 − 时滞(lag)</code>，在<strong>已确认稳态窗</strong>中找覆盖 t_feat 的窗 → 窗特征 + 此化验值 = 一条完整训练样本入数据池。时滞在「工艺组态中心 → 字典管理 → 字段字典」为产品/中间产物字段配置（可由图谱滞留时间估算）。') +
     '</div>' +
     '<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">' +
-      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pairPreview') + '>' + t('预览配对') + '</button>' +
+      '<button class="gw-btn primary" ' + gwAction('dg.pairPreview') + '>' + t('预览配对') + '</button>' +
       '<button class="gw-btn" ' + gwAction('dg.pairCommit') + ' id="dgPairCommitBtn" disabled title="' + t('先预览，确认有可配对样本后再入池') + '">' + t('提交配对入池') + '</button>' +
       '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('入池需 ML 服务在线（与稳态样本入池同口径）') + '</span>' +
     '</div>' +
@@ -2460,7 +2460,7 @@ function _labRenderTabContent(el) {
           '<span style="font-weight:600;font-size:calc(13px*var(--font-scale));color:var(--text-secondary);white-space:nowrap">' + escapeHtml(t('化验模板')) + '</span>' +
           '<div style="display:flex;gap:6px;flex-shrink:0">' +
             '<button class="gw-btn gw-btn-sm" style="white-space:nowrap" ' + gwAction('dg.labOpenPresetMenu') + ' title="' + escapeHtml(t('从内置开箱模板复制一份再改')) + '">' + escapeHtml(t('从预制模板')) + '</button>' +
-            '<button class="gw-btn gw-btn-primary gw-btn-sm" style="white-space:nowrap" ' + gwAction('dg.labOpenCreateModal') + '>+ ' + escapeHtml(t('新建')) + '</button>' +
+            '<button class="gw-btn primary gw-btn-sm" style="white-space:nowrap" ' + gwAction('dg.labOpenCreateModal') + '>+ ' + escapeHtml(t('新建')) + '</button>' +
           '</div>' +
         '</div>' +
         '<div style="padding:10px 12px;flex:1;overflow:auto;min-height:0">' + _labTemplateListHtml() + '</div>' +
@@ -2617,7 +2617,7 @@ function _labDetailPanelHtml() {
     '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px">' +
       '<span style="font-weight:600;font-size:calc(14px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(tpl.template_name) + '</span>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-        '<button class="gw-btn gw-btn-primary gw-btn-sm" ' + gwAction('dg.labPickAndApply', tpl.template_id) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('folder', { size: 13 }) + escapeHtml(t('选文件并导入')) + '</button>' +
+        '<button class="gw-btn primary gw-btn-sm" ' + gwAction('dg.labPickAndApply', tpl.template_id) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('folder', { size: 13 }) + escapeHtml(t('选文件并导入')) + '</button>' +
         '<button class="gw-btn gw-btn-sm" ' + gwAction('dg.labOpenEditModal', tpl.template_id) + '>✎ ' + escapeHtml(t('编辑模板')) + '</button>' +
         '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626))" ' + gwAction('dg.labDeleteTemplate', tpl.template_id) + '>' + escapeHtml(t('删除')) + '</button>' +
       '</div>' +
@@ -2743,7 +2743,7 @@ function _labFieldCodeSelect(selectedCode) {
   if (sel && !found) {
     opts += '<option value="' + escapeHtml(sel) + '" selected>' + escapeHtml(sel + ' ' + t('（未在字段字典）')) + '</option>';
   }
-  return '<select class="form-input" data-lab-fc style="width:220px" title="' + escapeHtml(t('选择字段字典中的字段（须已存在）')) + '">' + opts + '</select>';
+  return '<select class="form-select" data-lab-fc style="width:220px" title="' + escapeHtml(t('选择字段字典中的字段（须已存在）')) + '">' + opts + '</select>';
 }
 
 async function _labOpenTemplateModal(tpl) {
@@ -2765,7 +2765,7 @@ async function _labOpenTemplateModal(tpl) {
     return (
       '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px" data-lab-row="' + idx + '">' +
         _labFieldCodeSelect(m && m.field_code) +
-        '<select class="form-input" data-lab-mode style="width:104px">' +
+        '<select class="form-select" data-lab-mode style="width:104px">' +
           '<option value="cell"' + ((!m || m.mode === 'cell') ? ' selected' : '') + '>' + escapeHtml(t('固定坐标')) + '</option>' +
           '<option value="header"' + ((m && m.mode === 'header') ? ' selected' : '') + '>' + escapeHtml(t('表头定位')) + '</option>' +
         '</select>' +
@@ -2821,7 +2821,7 @@ async function _labOpenTemplateModal(tpl) {
 
   var footerHtml =
     '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.labSaveTemplate', isEdit ? tpl.template_id : null) + '>' + (isEdit ? t('保存') : t('创建')) + '</button>';
+    '<button class="gw-btn primary" ' + gwAction('dg.labSaveTemplate', isEdit ? tpl.template_id : null) + '>' + (isEdit ? t('保存') : t('创建')) + '</button>';
 
   showModal((isEdit ? t('编辑化验模板') : t('新建化验模板')), bodyHtml, footerHtml, true);
 }
@@ -2834,7 +2834,7 @@ window._labAddMappingRow = function() {
   div.innerHTML = (
     '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px" data-lab-row="' + idx + '">' +
       _labFieldCodeSelect('') +
-      '<select class="form-input" data-lab-mode style="width:104px">' +
+      '<select class="form-select" data-lab-mode style="width:104px">' +
         '<option value="cell" selected>' + escapeHtml(t('固定坐标')) + '</option>' +
         '<option value="header">' + escapeHtml(t('表头定位')) + '</option>' +
       '</select>' +
@@ -2981,15 +2981,15 @@ function _labShowApplyPreviewModal(filePath, templateId, applied) {
       '<li>' + t('写入当前任务 → 作为该任务的实测值，供决策中心与预测值对照。') + '</li>' +
     '</ul>';
   bodyHtml += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0;font-size:calc(11px*var(--font-scale))">' +
-    '<label>' + t('源时区') + ' <select id="labSourceTimezone" class="form-input" style="width:auto"><option value="Asia/Shanghai">Asia/Shanghai</option><option value="Asia/Tokyo">Asia/Tokyo</option><option value="UTC">UTC</option></select></label>' +
-    '<label>' + t('质量码') + ' <select id="labQualityCode" class="form-input" style="width:auto"><option value="good">good</option><option value="suspect">suspect</option><option value="bad">bad</option></select></label>' +
+    '<label>' + t('源时区') + ' <select id="labSourceTimezone" class="form-select" style="width:auto"><option value="Asia/Shanghai">Asia/Shanghai</option><option value="Asia/Tokyo">Asia/Tokyo</option><option value="UTC">UTC</option></select></label>' +
+    '<label>' + t('质量码') + ' <select id="labQualityCode" class="form-select" style="width:auto"><option value="good">good</option><option value="suspect">suspect</option><option value="bad">bad</option></select></label>' +
     '<label><input id="labUnitsConfirmed" type="checkbox"> ' + t('已核验源文件单位与受控映射一致') + '</label></div>';
 
   var tpl = _labTemplates.find(function(t) { return t.template_id === templateId; });
   var footerHtml =
     '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="gw-btn" ' + gwAction('dg.labDoWriteHistorian', filePath, templateId) + '>' + t('写入历史库') + '</button>' +
-    '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.labDoWriteTaskModal', filePath, templateId) + '>' + t('写入当前任务') + '</button>';
+    '<button class="gw-btn primary" ' + gwAction('dg.labDoWriteTaskModal', filePath, templateId) + '>' + t('写入当前任务') + '</button>';
 
   showModal(t('化验报告解析预览'), bodyHtml, footerHtml);
 }
@@ -3030,9 +3030,9 @@ window._labDoWriteTaskModal = function(filePath, templateId) {
     showModal(
       t('写入任务'),
       '<div style="margin-bottom:8px;font-size:calc(12px*var(--font-scale))">' + t('选择要写入数据的任务（仅显示草稿任务）') + '</div>' +
-      '<select id="labWriteTaskSel" class="form-input" style="width:100%">' + opts + '</select>',
+      '<select id="labWriteTaskSel" class="form-select" style="width:100%">' + opts + '</select>',
       '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + t('取消') + '</button>' +
-      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.labDoWriteTask', filePath, templateId) + '>' + t('确认写入') + '</button>'
+      '<button class="gw-btn primary" ' + gwAction('dg.labDoWriteTask', filePath, templateId) + '>' + t('确认写入') + '</button>'
     );
   }, 220);
 };
@@ -3163,7 +3163,7 @@ function _dgQualityBodyHtml(admissionError) {
         icon: 'upload',
         title: t('尚无数据质量评估记录'),
         desc: t('导入 DCS / 化验文件后，数据质量门会对各位号时序做八维检查并评级 A–D，结果在此汇总。'),
-        action: '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.switchTab', 'import') + '>' + escapeHtml(t('去导入数据')) + '</button>'
+        action: '<button class="gw-btn primary" ' + gwAction('dg.switchTab', 'import') + '>' + escapeHtml(t('去导入数据')) + '</button>'
       });
   }
   return _dgQualityAdmissionCard(admissionError) + _dgQualityStatsHtml(d) + _dgQualityListsHtml(d);
@@ -3198,7 +3198,7 @@ function _dgQualityAdmissionCard(admissionError) {
   var actions = '';
   if (a && a.decision === 'PENDING_APPROVAL') {
     actions = _dgQ.candidateId
-      ? '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.qApprove') + '>' + escapeHtml(t('专家批准进正式训练')) + '</button>'
+      ? '<button class="gw-btn primary" ' + gwAction('dg.qApprove') + '>' + escapeHtml(t('专家批准进正式训练')) + '</button>'
       : '<span style="font-size:calc(11px*var(--font-scale));color:var(--warning)">' + escapeHtml(t('批准须绑定训练候选（留痕对象），请在上方选择候选后再批准')) + '</span>';
   } else if (a && a.approval && a.approval.approved) {
     actions = '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' +
@@ -3383,7 +3383,7 @@ window.dgQApprove = function () {
     '<label style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);display:block;margin-bottom:4px">' + escapeHtml(t('批准理由（必填）')) + '</label>' +
     '<textarea id="dgQApproveNote" class="form-input" rows="3" style="width:100%" placeholder="' + escapeHtml(t('例如：缺口集中在停车时段，不影响稳态样本；已与工艺确认可用')) + '"></textarea>',
     '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + escapeHtml(t('取消')) + '</button>' +
-    '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.qApproveConfirm') + '>' + escapeHtml(t('确认批准')) + '</button>'
+    '<button class="gw-btn primary" ' + gwAction('dg.qApproveConfirm') + '>' + escapeHtml(t('确认批准')) + '</button>'
   );
 };
 
@@ -3445,7 +3445,7 @@ window.dgQOpenResolve = async function () {
           '<option value="__other__">' + escapeHtml(t('其他（请补充说明）')) + '</option>' +
           '</select>' +
           '<input class="form-input" id="dgQResolveNote" style="min-width:280px" placeholder="' + escapeHtml(t('选择"其他"时填写处理说明')) + '">' +
-          '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.qResolveConfirm') + '>' + escapeHtml(t('标记已处理')) + '</button>' +
+          '<button class="gw-btn primary" ' + gwAction('dg.qResolveConfirm') + '>' + escapeHtml(t('标记已处理')) + '</button>' +
           '</div>'
         : '')
   });

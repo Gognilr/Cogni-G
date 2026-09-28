@@ -81,8 +81,9 @@ export function publishTaskFileEvidenceSnapshot(
   if (!Array.isArray(input.facts) || input.facts.length === 0) {
     throw Object.assign(new Error('B2_LINEAGE_MISSING：文件没有可冻结的任务值血缘'), { errorCode: 'B2_LINEAGE_MISSING' });
   }
+  // 文件导入范围与历史库回填都可能退化为单点窗（只取 T₀ 一个时刻）
   assertIsoWindow(input.evidence_window, input.source_kind === 'HISTORIAN_FILE_WINDOW'
-    && input.facts.some(fact => fact?.locator?.range_kind === 'file_import_range'));
+    && input.facts.some(fact => fact?.locator?.range_kind === 'file_import_range' || fact?.locator?.range_kind === 'historian_backfill'));
 
   const seen = new Set<string>();
   const facts = input.facts.map((fact) => {
@@ -151,11 +152,15 @@ export function publishTaskFileEvidenceSnapshot(
       const window = input.evidence_window;
       const fileRange = locator.range_kind === 'file_import_range' && locator.window_id == null;
       const steadyWindow = Number(locator.window_id) > 0;
+      // Z1 ㊹：任务编辑页「从历史库回填 T₀」——样本取自已导入的历史库文件，窗为 [T₀−最大偏移, T₀]；
+      // 须带锚点 T₀ 与历史样本号，便于逐值回到被取用的那一条样本
+      const backfillRange = locator.range_kind === 'historian_backfill' && locator.window_id == null
+        && Number.isFinite(Date.parse(String(locator.anchor_t0 || ''))) && Number(locator.historian_sample_id) > 0;
       if (!window || Number(locator.import_batch_id) !== input.import_batch_id
         || String(locator.field_code || '') !== fieldCode
         || String(locator.window_start || '') !== window.start
         || String(locator.window_end || '') !== window.end
-        || (!fileRange && !steadyWindow)) {
+        || (!fileRange && !steadyWindow && !backfillRange)) {
         throw Object.assign(new Error(`B2_LINEAGE_LOCATOR_MISMATCH：字段 ${fieldCode} 的时序文件窗定位无效`), {
           errorCode: 'B2_LINEAGE_LOCATOR_MISMATCH',
         });

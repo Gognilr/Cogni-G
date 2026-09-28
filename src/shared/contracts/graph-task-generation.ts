@@ -8,6 +8,7 @@ export type GraphTaskGenerationClassification = 'A' | 'B' | 'C' | 'UNKNOWN';
 
 export type GraphTaskGenerationBlockerCode =
   | 'TARGET_REQUIRED'
+  | 'FILE_EVIDENCE_BATCH_CONFLICT'
   | 'ANCHOR_REQUIRED'
   | 'ANCHOR_NOT_SELECTED'
   | 'NODE_SELECTION_REQUIRED'
@@ -49,7 +50,9 @@ export interface GraphTaskGenerationFieldInput {
 
 export interface GraphTaskGenerationEvidenceInput {
   snapshot_id: string;
-  production_batch_id: string;
+  /** Z1 ㊹：FILE_SOURCE＝文件来源证据（未关联确认生产批次），此时 production_batch_id 为空、快照状态为 BLOCKED */
+  evidence_kind?: 'AUTHORITATIVE' | 'FILE_SOURCE';
+  production_batch_id: string | null;
   process_code: string;
   snapshot_status: string;
   authorized: boolean;
@@ -233,9 +236,16 @@ export function buildGraphTaskGenerationPreview(input: GraphTaskGenerationInput)
     timezone: clean(input.evidence?.timezone) || 'UTC',
     quality_grade: clean(input.evidence?.quality_grade) || null,
   };
-  if (!evidence.authorized) addBlocker(blockers, 'EVIDENCE_NOT_AUTHORIZED', '当前账号没有该生产批次的读取/执行授权');
-  if (!evidence.snapshot_id || evidence.snapshot_status !== 'VALID') addBlocker(blockers, 'EVIDENCE_SNAPSHOT_INVALID', '权威证据快照缺失、未发布或已失效');
-  if (!evidence.production_batch_id) addBlocker(blockers, 'EVIDENCE_BATCH_MISSING', '权威证据快照没有绑定生产批次');
+  const fileEvidence = input.evidence?.evidence_kind === 'FILE_SOURCE';
+  if (!evidence.authorized) addBlocker(blockers, 'EVIDENCE_NOT_AUTHORIZED', fileEvidence ? '当前账号没有该任务证据的读取授权' : '当前账号没有该生产批次的读取/执行授权');
+  if (fileEvidence) {
+    // 文件来源证据：恒 BLOCKED（未关联确认生产批次），不得带批次；新任务按所选窗从历史库回填并冻结自己的文件来源快照
+    if (!evidence.snapshot_id || evidence.snapshot_status !== 'BLOCKED') addBlocker(blockers, 'EVIDENCE_SNAPSHOT_INVALID', '文件来源证据快照缺失或状态异常');
+    if (evidence.production_batch_id) addBlocker(blockers, 'FILE_EVIDENCE_BATCH_CONFLICT', '文件来源证据不得携带生产批次');
+  } else {
+    if (!evidence.snapshot_id || evidence.snapshot_status !== 'VALID') addBlocker(blockers, 'EVIDENCE_SNAPSHOT_INVALID', '权威证据快照缺失、未发布或已失效');
+    if (!evidence.production_batch_id) addBlocker(blockers, 'EVIDENCE_BATCH_MISSING', '权威证据快照没有绑定生产批次');
+  }
   if (processCode && evidence.process_code !== processCode) addBlocker(blockers, 'EVIDENCE_PROCESS_MISMATCH', '子图工艺与证据快照工艺不一致');
   if (!evidence.window_start || !evidence.window_end) addBlocker(blockers, 'EVIDENCE_WINDOW_REQUIRED', '必须选择证据时间窗');
   const start = Date.parse(evidence.window_start);

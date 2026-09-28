@@ -10,8 +10,6 @@
 var _pgGraph = null;          // 当前 X6 Graph 实例（重新渲染时先 dispose）
 var _pgSelectedNodeId = window.GwFeatureModules.processGraphState.get('selectedNodeId'); // 当前选中的节点 ID
 // V6.2 W5：Shift+点击形成子图选择；最终创建仍由主进程按快照/ACL 重算。
-var _pgSubgraphNodeIds = [];
-var _pgTaskGenerationDraft = null;
 var _pgEditMode = window.GwFeatureModules.processGraphState.get('editMode');      // 是否处于编辑模式（Phase 5.3）
 var _pgUndoStack = [];        // 撤销栈，每项 { type, data }，最多 20 步
 var _pgPendingChanges = {};   // 待保存变更 Map { nodeId: { x, y, display_name, ... } }
@@ -46,9 +44,6 @@ function _pgCanApplyReplayResponse(request, current) {
     && request.snapshot_id === current.snapshot_id && request.process_code === current.process_code;
 }
 // 保持纯函数，供 UI 契约测试用 deferred promise 验证 A→B 乱序不会覆盖当前状态。
-function _pgCanApplyOverlayCandidates(request, current) {
-  return !!request && !!current && request.generation === current.generation && request.process_code === current.process_code;
-}
 function _pgCanApplyOverlayResponse(request, current) {
   return !!request && !!current && request.generation === current.generation && request.snapshot_id === current.snapshot_id && (!current.process_code || request.process_code === current.process_code);
 }
@@ -164,8 +159,6 @@ window['leave_page-process-graph'] = function () {
     _pgGraph = null;
   }
   _pgSelectedNodeId = null;
-  _pgSubgraphNodeIds = [];
-  _pgTaskGenerationDraft = null;
   _pgEditMode = false;
   _pgUndoStack = [];
   _pgPendingChanges = {};
@@ -240,6 +233,8 @@ function _pgApplyViewMode() {
       el.style.display = visible && !!_pgOverlaySnapshotId ? 'inline-flex' : 'none';
       return;
     }
+    // Z1 ㊾：「← 返回数据编辑」挂在查看视图上，但只在真从数据编辑页跳入时才显示——此前视图刷新会把它无条件带出来
+    if (el.id === 'pgReturnEditorBtn' && !window._pgReturnToEditor) visible = false;
     el.style.display = visible ? (el.getAttribute('data-pg-view-display') || 'inline-flex') : 'none';
   });
   var def = (model.definitions || {})[_pgViewMode] || {};
@@ -270,6 +265,7 @@ window.pgOnViewModeChange = function (mode) {
     _pgApplyViewMode();
     return;
   }
+  if (mode === 'config' && _pgOverlaySnapshotId) pgClearDataOverlay();
   _pgViewMode = mode;
   _pgApplyViewMode();
 };
@@ -287,6 +283,17 @@ async function renderProcessGraph() {
     _pgGraph = null;
   }
   _pgSelectedNodeId = null;
+  // Z1 ㊽：同页重渲染（如在工艺组态页再点一次菜单、或从任务进入流程图）会重建工具栏 DOM 与画布实例，
+  // 但此前不复位编辑态——_pgEditMode 仍为真而编辑工具条已隐藏，切视图提示「请先退出组态编辑模式」却没有退出按钮，界面卡死。
+  // 与离页钩子同口径复位（旧的待保存变更指向已销毁的单元，本就无法再保存）。
+  _pgEditMode = false;
+  _pgUndoStack = [];
+  _pgPendingChanges = {};
+  document.removeEventListener('keydown', _pgKeyHandler);
+  _pgOverlaySnapshotId = null;
+  _pgOverlayData = null;
+  _pgReplayTimeline = null;
+  _pgTaskDataContext = null;
 
   // 预加载区域/工段定义缓存 + 设备类目缓存（供属性面板下拉使用）
   _pgLoadAreaStageDefs();
@@ -304,9 +311,13 @@ async function renderProcessGraph() {
         // U1：页壳已经在标题栏写了「工艺组态」，工具栏再写一遍「可视化工艺组态中心」是同一件事说两遍，
         // 白占一整行工具栏宽度、把真正需要读的视图说明挤成省略号。标题只保留页壳那一处。
         '<span id="pgModeLabel" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-left:4px">' + t('只读模式') + '</span>' +
-        '<label for="pgViewMode" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-left:8px;white-space:nowrap">' + t('工作视图：') + '</label>' +
-        '<select id="pgViewMode" ' + gwAction.on('change', 'pg.viewModeChange') + ' aria-describedby="pgViewModeHint" ' +
-          'style="font-size:calc(11px * var(--font-scale));background:var(--color-bg-surface);color:var(--color-text-primary);border:1px solid var(--color-border-base);border-radius:4px;padding:2px 6px;cursor:pointer"></select>' +
+        // Z1 界面普查：标签与下拉成组、组内不换行（此前「工艺：」停在行尾、下拉被挤到下一行）；
+        // 下拉取 form-select 自绘箭头——内联只能写 background-color，写 background 简写会把箭头背景图清掉
+        '<span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;margin-left:8px">' +
+        '<label for="pgViewMode" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);white-space:nowrap">' + t('工作视图：') + '</label>' +
+        '<select id="pgViewMode" class="form-select" ' + gwAction.on('change', 'pg.viewModeChange') + ' aria-describedby="pgViewModeHint" ' +
+          'style="width:auto;font-size:calc(11px * var(--font-scale));background-color:var(--color-bg-surface);color:var(--color-text-primary);border:1px solid var(--color-border-base);border-radius:4px;padding:2px 26px 2px 6px;cursor:pointer"></select>' +
+        '</span>' +
         '<span id="pgViewModeLabel" style="font-size:calc(11px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5)"></span>' +
         '<span id="pgViewRoleLabel" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)"></span>' +
         // U1：原来是 white-space:nowrap + 单行省略，在"大"字号档（--font-scale:1.42）下
@@ -314,12 +325,14 @@ async function renderProcessGraph() {
         // title 全文兜底：宽度不够时换行而不是截断，鼠标悬停仍可读到完整句子。
         '<span id="pgViewModeHint" role="status" aria-live="polite" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);max-width:360px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35"></span>' +
         // 阶段 A：工艺过滤下拉
-        '<label style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-left:8px;white-space:nowrap">' + t('工艺：') + '</label>' +
-        '<select id="pgProcessFilter" ' + gwAction.on('change', 'pg.processFilterChange') + ' ' +
-          'style="font-size:calc(11px * var(--font-scale));background:var(--color-bg-surface);color:var(--color-text-primary);' +
-          'border:1px solid var(--color-border-base,rgba(255,255,255,0.12));border-radius:4px;padding:2px 6px;cursor:pointer">' +
+        '<span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;margin-left:8px">' +
+        '<label for="pgProcessFilter" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);white-space:nowrap">' + t('工艺：') + '</label>' +
+        '<select id="pgProcessFilter" class="form-select" ' + gwAction.on('change', 'pg.processFilterChange') + ' ' +
+          'style="width:auto;max-width:280px;font-size:calc(11px * var(--font-scale));background-color:var(--color-bg-surface);color:var(--color-text-primary);' +
+          'border:1px solid var(--color-border-base,rgba(255,255,255,0.12));border-radius:4px;padding:2px 26px 2px 6px;cursor:pointer">' +
           '<option value="">' + t('全部工艺') + '</option>' +
         '</select>' +
+        '</span>' +
         // #5(a)：把当前选中工艺设为进入本页的默认显示，避免「全部工艺」节点重叠成一团；
         //         当前选「全部工艺」时点此=清除默认。
         '<button class="btn btn-outline btn-sm" id="pgSetDefaultProcBtn" ' + gwAction('pg.setDefaultProcess') + ' ' +
@@ -332,27 +345,21 @@ async function renderProcessGraph() {
           '<button class="btn btn-outline btn-sm" id="pgReturnEditorBtn" data-pg-view-modes="run" data-pg-view-display="inline-flex" ' +
             gwAction('pg.returnToEditor') + ' title="' + t('返回任务数据编辑页') + '" ' +
             'style="display:none;border-color:var(--primary);color:var(--primary)">' + t('← 返回数据编辑') + '</button>' +
-          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,analysis,config,audit" ' + gwAction('pg.fitView') + ' title="' + t('适应窗口') + '" style="display:inline-flex;align-items:center;gap:6px">' + icon('maximize',{size:12}) + ' ' + t('适应窗口') + '</button>' +
-          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,analysis,config,audit" ' + gwAction('pg.zoomIn') + '  title="' + t('放大') + '">＋</button>' +
-          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,analysis,config,audit" ' + gwAction('pg.zoomOut') + ' title="' + t('缩小') + '">－</button>' +
-          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,analysis,config,audit" ' + gwAction('pg.reload') + '  title="' + t('刷新图谱') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('refresh', { size: 13 }) + t('刷新') + '</button>' +
-          '<label for="pgOverlaySnapshotSelect" data-pg-view-modes="run,analysis,config,audit" data-pg-view-display="inline-block" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);white-space:nowrap">' + t('权威证据快照：') + '</label>' +
-          '<select id="pgOverlaySnapshotSelect" data-pg-view-modes="run,analysis,config,audit" data-pg-view-display="inline-block" ' + gwAction.on('change', 'pg.overlaySnapshotChange') + ' aria-describedby="pgOverlayStatus" ' +
-            'style="max-width:220px;font-size:calc(11px * var(--font-scale));background:var(--color-bg-surface);color:var(--color-text-primary);border:1px solid var(--color-border-base,rgba(255,255,255,0.12));border-radius:4px;padding:2px 6px">' +
-            '<option value="">' + t('正在加载可用证据快照…') + '</option></select>' +
-          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,analysis,config,audit" ' + gwAction('pg.loadDataOverlay') + ' title="' + t('按所选权威证据快照叠加图谱') + '">' + t('加载叠加') + '</button>' +
-          '<button class="btn btn-outline btn-sm" id="pgClearOverlayBtn" data-pg-view-modes="run,analysis,config,audit" data-pg-conditional="true" ' + gwAction('pg.clearDataOverlay') + ' style="display:none" title="' + t('清除批次数据叠加并恢复图谱样式') + '">' + t('清除叠加') + '</button>' +
-          '<button class="btn btn-primary btn-sm" id="pgGraphTaskBtn" data-pg-view-modes="run,analysis" ' + gwAction('pg.openTaskFromSubgraph') + ' title="' + t('Shift+点击选择子图，再从授权生产批次生成任务') + '">' + t('从选中子图生成任务') + '</button>' +
-          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,analysis,config,audit" ' + gwAction('pg.runPhysicsValidation') + ' title="' + t('物理合理性检查：物料是否守恒、流向是否顺重力（不写审计日志）') + '">' + t('物理合理性检查') + '</button>' +
-          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,analysis,config,audit" ' + gwAction('pg.runReadiness') + ' title="' + t('按当前工艺检查图谱工业就绪度，输出逐项可修复清单（不计算总分）') + '">' + t('图谱工业就绪度') + '</button>' +
+          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,config" ' + gwAction('pg.fitView') + ' title="' + t('适应窗口') + '" style="display:inline-flex;align-items:center;gap:6px">' + icon('maximize',{size:12}) + ' ' + t('适应窗口') + '</button>' +
+          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,config" ' + gwAction('pg.zoomIn') + '  title="' + t('放大') + '">＋</button>' +
+          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,config" ' + gwAction('pg.zoomOut') + ' title="' + t('缩小') + '">－</button>' +
+          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,config" ' + gwAction('pg.reload') + '  title="' + t('刷新图谱') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('refresh', { size: 13 }) + t('刷新') + '</button>' +
+          // Z1 ㊽：证据快照下拉 / 加载叠加 / 子图建任务 / 根因路径移出工具栏——某次任务的数据改为从任务进入
+          //（任务详情「在流程图上查看本任务数据」），进入后出现任务数据条；物理合理性 + 工业就绪度合并为组态视图的「组态检查」
+          '<button class="btn btn-outline btn-sm" data-pg-view-modes="config" ' + gwAction('pg.runConfigCheck') + ' title="' + t('检查当前工艺的流程、测点绑定、单位与物料守恒，逐项列出缺什么、去哪里补') + '">' + t('组态检查') + '</button>' +
           '<button class="btn btn-outline btn-sm" data-pg-view-modes="config" ' + gwAction('pg.openPlantCalendar') + ' title="' + t('配置生产日、班次与检修期') + '">' + t('工厂日历') + '</button>' +
-          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run,analysis,audit" ' + gwAction('pg.exportDrawing') + ' title="' + t('把当前工艺图纸导出为 PNG 图片（用于打印或嵌入文档）') + '">' + t('导出图纸') + '</button>' +
-          '<button class="btn btn-outline btn-sm" data-pg-view-modes="config,audit" ' + gwAction('pg.openVersionMoc') + ' title="' + t('查看活图谱与基线版本差异，发布需走配置变更集四眼流程') + '">' + t('版本差异/MOC') + '</button>' +
+          '<button class="btn btn-outline btn-sm" data-pg-view-modes="run" ' + gwAction('pg.exportDrawing') + ' title="' + t('把当前工艺图纸导出为 PNG 图片（用于打印或嵌入文档）') + '">' + t('导出图纸') + '</button>' +
           // #7：图谱重要操作（退役 / 重置 / 行业包导入导出）收进「⚙ 图谱管理 ▾」展开菜单，
           //     不再平铺占据工具栏；点按钮展开，菜单内按管理员权限分段显示。
           '<div data-pg-view-modes="config" data-pg-view-display="inline-block" style="position:relative;display:inline-block">' +
             '<button class="btn btn-outline btn-sm" id="pgRetirementBtn" ' + gwAction('pg.toggleGraphMgmtMenu') + ' title="' + t('图谱管理：退役 / 重置 / 行业包导入导出') + '">' + t('图谱管理 ▾') + '</button>' +
             '<div id="pgGraphMgmtMenu" style="display:none;position:absolute;top:calc(100% + 4px);right:0;z-index:2000;min-width:180px;flex-direction:column;gap:2px;background:var(--color-bg-surface,#1C1F2A);border:1px solid var(--color-border-base,rgba(255,255,255,0.12));border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,0.4);padding:4px">' +
+              _pgMgmtMenuItem(t('版本差异/MOC'), 'versionMoc', t('查看活图谱与基线版本差异，发布需走配置变更集四眼流程'), false) +
               _pgMgmtMenuItem(t('退役管理'), 'checkRetirement', t('查看图谱退役条件（旧六层 JSON 表停写）'), false) +
               // 阶段 B1 / #6：管理员行业包全套（导入文件 / 导入内置 / 导出当前），系统设置入口已下线
               ((typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin')
@@ -368,9 +375,8 @@ async function renderProcessGraph() {
           '</div>' +
           '<button class="btn btn-outline btn-sm" data-pg-view-modes="config" ' + gwAction('pg.toggleDictDrawer') + ' title="' + t('管理区域/工段/原料/产品/字段字典') + '">' + t('字典管理') + '</button>' +
            '<button class="btn btn-outline btn-sm" data-pg-view-modes="config" ' + gwAction('pg.openDeviceEventPanel') + ' title="' + t('装置级工况事件记录（与任务无关的设备事件）') + '">' + t('事件记录') + '</button>' +
-           '<button class="btn btn-outline btn-sm" data-pg-view-modes="analysis" ' + gwAction('pg.runRootCausePath') + ' title="' + t('查看选中异常节点的传播与根因证据路径') + '">' + t('根因证据路径') + '</button>' +
            // Q10：介质流向动画开关（就地实时切换，持久化 graph_flow_animation；状态由 _pgUpdateFlowAnimBtn 回显）
-          '<button class="btn btn-outline btn-sm" id="pgFlowAnimBtn" data-pg-view-modes="run,analysis,config,audit" ' + gwAction('pg.toggleFlowAnim') + ' title="' + t('开关物料流向「蚂蚁线」动画（示意工艺流向）') + '" style="display:inline-flex;align-items:center;gap:5px">' + icon('activity', { size: 13 }) + t('流向动画') + '</button>' +
+          '<button class="btn btn-outline btn-sm" id="pgFlowAnimBtn" data-pg-view-modes="run,config" ' + gwAction('pg.toggleFlowAnim') + ' title="' + t('开关物料流向「蚂蚁线」动画（示意工艺流向）') + '" style="display:inline-flex;align-items:center;gap:5px">' + icon('activity', { size: 13 }) + t('流向动画') + '</button>' +
           '<button class="btn btn-primary btn-sm" data-pg-view-modes="config" data-pg-config-only="true" ' + gwAction('pg.enterEditMode') + ' title="' + t('进入编辑模式（需二次验证）') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('edit', { size: 13 }) + t('编辑图谱') + '</button>' +
         '</div>' +
         // 编辑模式工具（默认隐藏）
@@ -386,13 +392,21 @@ async function renderProcessGraph() {
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.exitEditMode') + ' title="' + t('退出编辑模式') + '">' + t('✕ 退出编辑') + '</button>' +
         '</div>' +
         '<div id="pgStatsLabel" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);padding:0 8px"></div>' +
-        '<div id="pgOverlayStatus" role="status" aria-live="polite" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);padding:0 8px"></div>' +
+      '</div>' +
+      // Z1 ㊽：从任务进入流程图后才出现的任务数据条——标明看的是哪次任务、数据来源，回放 / 明细 / 子图建任务按需展开
+      '<div id="pgTaskDataBar" class="data-panel" style="display:none;margin:8px 16px 0;padding:8px 12px;align-items:center;gap:8px;flex-wrap:wrap">' +
+        '<span id="pgTaskDataTitle" style="font-weight:600;color:var(--color-text-primary,#DDE3EC)"></span>' +
+        '<span id="pgOverlayStatus" role="status" aria-live="polite" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)"></span>' +
+        '<div style="flex:1"></div>' +
+        '<button class="btn btn-outline btn-sm" id="pgOverlayDetailsBtn" aria-pressed="false" ' + gwAction('pg.toggleOverlayDetails') + ' title="' + t('逐个测点列出值、单位与观测时间') + '">' + t('数据明细') + '</button>' +
+        '<button class="btn btn-outline btn-sm" id="pgReplayToggleBtn" aria-pressed="false" ' + gwAction('pg.toggleReplay') + ' title="' + t('按这次任务的时间窗从历史库回放关键测点') + '">' + t('时间回放') + '</button>' +
+        '<button class="btn btn-outline btn-sm" id="pgClearOverlayBtn" ' + gwAction('pg.clearDataOverlay') + ' title="' + t('退出任务数据查看，恢复流程图') + '">' + t('退出查看') + '</button>' +
       '</div>' +
       '<div id="pgOverlayDetails" class="data-panel" style="display:none;margin:8px 16px;padding:8px 10px;max-height:180px;overflow:auto"></div>' +
       // V6.2 W2：时间轴留在图谱中心；只显示主进程分桶结果与证据 lane，不把原始 historian 点写入 DOM。
-      '<div id="pgReplayPanel" data-pg-view-modes="run,analysis,config,audit" data-pg-conditional="true" class="data-panel" style="display:none;margin:0 16px 8px;padding:8px 10px;max-height:300px;overflow:auto">' +
+      '<div id="pgReplayPanel" class="data-panel" style="display:none;margin:0 16px 8px;padding:8px 10px;max-height:300px;overflow:auto">' +
         '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">' +
-          '<span style="font-weight:700;font-size:calc(12px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + t('批次时间轴回放') + '</span>' +
+          '<span style="font-weight:700;font-size:calc(12px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + t('时间回放') + '</span>' +
           '<span id="pgReplayStatus" role="status" aria-live="polite" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)"></span>' +
           '<span id="pgReplayWindowLabel" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)"></span>' +
         '</div>' +
@@ -404,7 +418,7 @@ async function renderProcessGraph() {
         '<div id="pgReplayDetails"></div>' +
       '</div>' +
       // V6.2 W3：根因证据路径留在图谱中心；只展示快照内结构与分级证据，不输出因果总分。
-      '<div id="pgRootCausePanel" data-pg-view-modes="analysis" data-pg-conditional="true" class="data-panel" style="display:none;margin:0 16px 8px;padding:8px 10px;max-height:360px;overflow:auto">' +
+      '<div id="pgRootCausePanel" class="data-panel" style="display:none;margin:0 16px 8px;padding:8px 10px;max-height:360px;overflow:auto">' +
         '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">' +
           '<span style="font-weight:700;font-size:calc(12px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + t('异常传播与根因证据路径') + '</span>' +
           '<span id="pgRootCauseStatus" role="status" aria-live="polite" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)"></span>' +
@@ -422,7 +436,8 @@ async function renderProcessGraph() {
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)">' + t('· 点击节点查看详情 · 滚轮缩放 · 拖拽平移') + '</span>' +
       '</div>' +
       // ── 主体 ─────────────────────────────────────────────────
-      '<div style="display:flex;flex:1;min-height:0;overflow:hidden">' +
+      // Z1 ㊺：主体行（组件坞 + 画布 + 节点详情 + 字典抽屉）可切全屏——叠加 / 回放面板展开后画布与节点详情只剩一条窄带
+      '<div id="pgMainBody" style="display:flex;flex:1;min-height:0;overflow:hidden">' +
         // 组件坞（编辑模式时展开，默认收起）
         '<div id="pgStencilPanel" style="width:0">' +
           '<div id="pgStencilInner">' +
@@ -440,6 +455,7 @@ async function renderProcessGraph() {
             '<button class="pg-zoom-btn" ' + gwAction('pg.zoomOut') + ' title="' + t('缩小') + '" aria-label="' + t('缩小') + '">' + icon('minus', { size: 15 }) + '</button>' +
             '<button class="pg-zoom-btn pg-zoom-btn-wide" ' + gwAction('pg.zoomFit') + ' title="' + t('适应窗口') + '" aria-label="' + t('适应窗口') + '">' + t('适应') + '</button>' +
             '<button class="pg-zoom-btn pg-zoom-btn-wide" ' + gwAction('pg.zoomReset') + ' title="' + t('实际大小') + '" aria-label="' + t('实际大小') + '">100%</button>' +
+            '<button id="pgFullscreenBtn" class="pg-zoom-btn pg-zoom-btn-wide" ' + gwAction('pg.toggleCanvasFullscreen') + ' title="' + t('全屏查看画布与节点详情（Esc 退出）') + '" aria-label="' + t('全屏查看画布与节点详情（Esc 退出）') + '" aria-pressed="false">' + t('全屏') + '</button>' +
           '</div>' +
           // #5(c)：空状态覆盖层（绝对定位于画布之上）。空状态改用它显示，**绝不替换 #pgCanvas 的 innerHTML**——
           //         后者会销毁 X6 挂载 DOM，导致此后切换工艺时 addNode 加进坏掉的图、整页白屏（须刷新才恢复）。
@@ -609,8 +625,6 @@ async function _pgInitGraph() {
   _pgGraph.on('node:click', function (params) {
     var cell = params.node || (params.e && params.cell);
     if (!cell) return;
-    if (params.e && params.e.shiftKey) _pgToggleSubgraphNode(cell.id);
-    else _pgSetSubgraphSelection([cell.id]);
     // B4修复：重置 panning 状态，防止 autoResize 触发后 panning 状态锁住后续点击
     try {
       _pgGraph.disablePanning();
@@ -659,9 +673,9 @@ async function _pgInitGraph() {
 
   // ── 加载数据并渲染 ────────────────────────────────────────────────────────
   await _pgLoadAndRender();
-  await _pgLoadOverlayCandidates();
   // Q4：初始化后检查返回按钮
   _pgCheckReturnBtn();
+  await _pgConsumePendingTaskOverlay();
 }
 
 // ── 数据加载与渲染 ──────────────────────────────────────────────────────────
@@ -759,6 +773,38 @@ async function _pgLoadAndRender() {
 window.pgZoomIn = function () { if (_pgGraph) { try { _pgGraph.zoom(0.15); } catch (e) {} } };
 window.pgZoomOut = function () { if (_pgGraph) { try { _pgGraph.zoom(-0.15); } catch (e) {} } };
 window.pgZoomReset = function () { if (_pgGraph) { try { _pgGraph.zoomTo(1); } catch (e) {} } };
+// Z1 ㊺：画布全屏。只切一个类，尺寸变化交给已有的 ResizeObserver → _pgGraph.resize；弹窗 / 抽屉层级在其之上
+// Z1 ㊾：画布尺寸大变（进出全屏、退出任务数据后面板收起）时，ResizeObserver 只改画布尺寸不重新适应，图缩在一角
+function _pgRefitSoon() {
+  // 先按当前容器尺寸显式 resize 再适应：X6 autoResize 与 ResizeObserver 的回调时机不定，只等两帧会偶发拿旧尺寸去适应
+  requestAnimationFrame(function () { requestAnimationFrame(function () {
+    var wrap = document.getElementById('pgCanvasWrap');
+    if (_pgGraph && wrap) { try { _pgGraph.resize(wrap.clientWidth, wrap.clientHeight); } catch (e) { /* 尺寸同步失败不阻断适应 */ } }
+    if (typeof pgZoomFit === 'function') pgZoomFit();
+  }); });
+}
+window.pgToggleCanvasFullscreen = function (force) {
+  var body = document.getElementById('pgMainBody');
+  if (!body) return;
+  var on = typeof force === 'boolean' ? force : !body.classList.contains('pg-body-fullscreen');
+  body.classList.toggle('pg-body-fullscreen', on);
+  var btn = document.getElementById('pgFullscreenBtn');
+  if (btn) { btn.textContent = on ? t('退出全屏') : t('全屏'); btn.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+  _pgRefitSoon();
+};
+// Z1 ㊾：Esc 退出全屏须与编辑态无关——原挂在 _pgKeyHandler 上，而它只在进入编辑模式时才注册，非编辑态按 Esc 没反应。
+// 独立全局监听只注册一次；有可见弹窗 / 抽屉时让 Esc 先关它们。
+if (!window.__pgFullscreenEscBound) {
+  window.__pgFullscreenEscBound = true;
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !document.querySelector('#pgMainBody.pg-body-fullscreen')) return;
+    var overlayOpen = Array.prototype.some.call(document.querySelectorAll('.modal-overlay, .gw-drawer-overlay, .drawer-overlay'), function (n) {
+      var cs = getComputedStyle(n); return cs.display !== 'none' && cs.visibility !== 'hidden';
+    });
+    if (overlayOpen) return;
+    pgToggleCanvasFullscreen(false);
+  });
+}
 window.pgZoomFit = function () { if (_pgGraph) { try { _pgGraph.zoomToFit({ padding: 40, maxScale: 1.5 }); } catch (e) {} } };
 
 // E5a：只把后端事实包映射为画布样式；无测点、黄金或协调运行时不使用设计值补造。
@@ -781,6 +827,17 @@ function _pgFormatOverlayQuantity(slot, value) {
   var text = typeof window.formatQuantity === 'function' ? window.formatQuantity(slot.field_code, Number(value)) : String(value);
   return text + (slot.unit ? ' ' + slot.unit : '');
 }
+// Z1 ㊹：叠加 / 回放里的枚举码一律人语化（未登记时原样返回，由人语门兜底）
+function _pgEnumText(domain, value, fallback) {
+  if (value == null || String(value) === '') return fallback || t('未知');
+  var labels = window.HumanLabels;
+  return labels && typeof labels.enumLabel === 'function' ? labels.enumLabel(domain, value) : String(value);
+}
+function _pgGoldenDeltaText(data, slot) {
+  if (slot.golden_delta != null && isFinite(Number(slot.golden_delta))) return _pgFormatOverlayQuantity(slot, slot.golden_delta);
+  if (data && data.evidence_kind === 'FILE_SOURCE') return t('不适用');
+  return slot.value == null ? t('无观测值') : t('无黄金参照');
+}
 function _pgPrimaryMetricSlot(node) {
   var slots = Array.isArray(node && node.metric_slots) ? node.metric_slots : [];
   var code = node && node.primary_metric_field_code;
@@ -788,6 +845,9 @@ function _pgPrimaryMetricSlot(node) {
 }
 function _pgOverlaySummary(data, nodeCount) {
   var a = data.authority || {}, b = data.batch || {};
+  if (data.evidence_kind === 'FILE_SOURCE') {
+    return t('已在图上标出 {count} 个测点的值', { count: nodeCount });
+  }
   return t('快照 {snapshot} · 批次 {batch} · 已叠加 {count} 个主指标；节点颜色表示标准化偏差，边颜色表示协调调整量。', {
     snapshot: a.snapshot_id || t('未知'), batch: b.batch_no || b.id || t('未知'), count: nodeCount,
   });
@@ -799,14 +859,14 @@ function _pgRenderOverlayDetails(data) {
   var rows = (Array.isArray(data.nodes) ? data.nodes : []).map(function(node) { return _pgPrimaryMetricSlot(node); }).filter(Boolean).slice(0, 24);
   var slotRows = rows.map(function(slot) {
     var quality = slot.quality || {};
-    var delta = _pgFormatOverlayQuantity(slot, slot.golden_delta);
+    var delta = _pgGoldenDeltaText(data, slot);
     var z = slot.standardized_deviation == null ? t('不可用') : String(slot.standardized_deviation);
     var observed = slot.observed_at != null && String(slot.observed_at).trim()
       ? String(slot.observed_at)
       : slot.relative_sample_time_minutes != null
         ? t('相对取样时间 {minutes} 分钟', { minutes: slot.relative_sample_time_minutes })
         : t('未知');
-    return '<tr><td>' + escapeHtml(String(slot.field_name || slot.field_code || t('未知'))) + '</td><td>' + escapeHtml(_pgFormatOverlayQuantity(slot, slot.value)) + '</td><td>' + escapeHtml(String(slot.role || slot.slot || t('未知'))) + '</td><td>' + escapeHtml(String(quality.value_status || t('未知'))) + '</td><td>' + escapeHtml(observed) + '</td><td>' + escapeHtml(delta) + '</td><td>' + escapeHtml(z) + '</td></tr>';
+    return '<tr><td>' + escapeHtml(String(slot.field_name || slot.field_code || t('未知'))) + '</td><td>' + escapeHtml(_pgFormatOverlayQuantity(slot, slot.value)) + '</td><td>' + escapeHtml(_pgEnumText('graphRole', slot.role || slot.slot)) + '</td><td>' + escapeHtml(_pgEnumText('overlayValueStatus', quality.value_status)) + '</td><td>' + escapeHtml(observed) + '</td><td>' + escapeHtml(delta) + '</td><td>' + escapeHtml(z) + '</td></tr>';
   }).join('');
   var edgeRows = (Array.isArray(data.edges) ? data.edges : []).filter(function(edge) { return edge.reconciliation_adjustment != null || edge.reconciliation_residual != null; }).slice(0, 12).map(function(edge) {
     return '<tr><td>' + escapeHtml(String(edge.flow_field_code || t('未绑定流量字段'))) + '</td><td>' + escapeHtml(edge.reconciliation_adjustment == null ? t('不可用') : String(edge.reconciliation_adjustment)) + '</td><td>' + escapeHtml(edge.reconciliation_residual == null ? t('不可用') : String(edge.reconciliation_residual)) + '</td><td>' + escapeHtml(edge.reconciliation_residual_zscore == null ? t('不可用') : String(edge.reconciliation_residual_zscore)) + '</td></tr>';
@@ -814,9 +874,17 @@ function _pgRenderOverlayDetails(data) {
   host.innerHTML = '<div style="font-weight:600;margin-bottom:6px">' + escapeHtml(t('证据快照 {snapshot}', { snapshot: authority.snapshot_id || t('未知') })) + '</div>' +
     '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('主指标字段')) + '</th><th>' + escapeHtml(t('值与单位')) + '</th><th>' + escapeHtml(t('角色')) + '</th><th>' + escapeHtml(t('质量')) + '</th><th>' + escapeHtml(t('观测时间')) + '</th><th>' + escapeHtml(t('黄金差值')) + '</th><th>' + escapeHtml(t('标准化偏差')) + '</th></tr></thead><tbody>' + (slotRows || '<tr><td colspan="7">' + escapeHtml(t('没有可显示的主指标')) + '</td></tr>') + '</tbody></table></div>' + _pgUncertaintyPanelHtml(data) + _pgSankeyDeclarationHtml(_pgSankeyEdgeScales(data.edges)) +
     '<div style="font-weight:600;margin:8px 0 6px">' + escapeHtml(t('边协调事实')) + '</div><div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('流量字段')) + '</th><th>' + escapeHtml(t('协调调整量')) + '</th><th>' + escapeHtml(t('正式残差')) + '</th><th>' + escapeHtml(t('残差标准分')) + '</th></tr></thead><tbody>' + (edgeRows || '<tr><td colspan="4">' + escapeHtml(t('没有已引用的协调运行')) + '</td></tr>') + '</tbody></table></div>';
-  host.style.display = '';
+  host.style.display = _pgOverlayDetailsOpen ? '' : 'none';
 }
 
+// Z1 ㊾：回放时间此前直接显示 UTC ISO 串（本地 06-01 00:00 显示成「2026-05-31T15:00:00.000Z」），改按本地时间到分钟
+function _pgFmtLocalTime(value) {
+  if (value == null || value === '') return '';
+  var d = new Date(String(value));
+  if (isNaN(d.getTime())) return String(value);
+  var pad = function (n) { return String(n).padStart(2, '0'); };
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
 function _pgReplayBucketForCursor(series, cursor) {
   var buckets = Array.isArray(series && series.buckets) ? series.buckets : [];
   if (!buckets.length) return null;
@@ -845,25 +913,25 @@ function _pgRenderReplayDetails(timeline, cursor) {
   var metrics = Array.isArray(timeline.lanes && timeline.lanes.metrics) ? timeline.lanes.metrics : [];
   var cursorBucket = null;
   metrics.some(function (series) { cursorBucket = _pgReplayBucketForCursor(series, safeCursor); return !!cursorBucket; });
-  if (cursorLabel) cursorLabel.textContent = cursorBucket ? String(cursorBucket.start || '') + ' ~ ' + String(cursorBucket.end || '') : t('该时间桶没有关键字段点');
+  if (cursorLabel) cursorLabel.textContent = cursorBucket ? _pgFmtLocalTime(cursorBucket.start) + ' ~ ' + _pgFmtLocalTime(cursorBucket.end) : t('该时间桶没有关键字段点');
   if (windowLabel) {
     var selected = timeline.window && timeline.window.selected || {};
-    windowLabel.textContent = t('证据窗') + '：' + String(selected.start || '') + ' ~ ' + String(selected.end || '');
+    windowLabel.textContent = t('证据窗') + '：' + _pgFmtLocalTime(selected.start) + ' ~ ' + _pgFmtLocalTime(selected.end);
   }
   if (status) {
     var diagnostics = Array.isArray(timeline.diagnostics) ? timeline.diagnostics : [];
-    status.textContent = String(timeline.status || '') + ' · ' + t('字段 {fields} · 事件 {events} · 质量 {quality} · 化验 {lab} · 协调 {reconciliation} · 黄金 {golden}', {
+    status.textContent = _pgEnumText('replayStatus', timeline.status) + ' · ' + t('字段 {fields} · 事件 {events} · 质量 {quality} · 化验 {lab} · 协调 {reconciliation} · 黄金 {golden}', {
       fields: metrics.length,
       events: Array.isArray(timeline.lanes && timeline.lanes.events) ? timeline.lanes.events.length : 0,
       quality: Array.isArray(timeline.lanes && timeline.lanes.quality) ? timeline.lanes.quality.length : 0,
       lab: Array.isArray(timeline.lanes && timeline.lanes.lab) ? timeline.lanes.lab.length : 0,
       reconciliation: Array.isArray(timeline.lanes && timeline.lanes.reconciliation) ? timeline.lanes.reconciliation.length : 0,
-      golden: timeline.lanes && timeline.lanes.golden && timeline.lanes.golden.status || t('不可用'),
-    }) + (diagnostics.length ? ' · ' + diagnostics.slice(0, 3).map(function (item) { return item.code; }).join(', ') : '');
+      golden: _pgEnumText('replayGoldenStatus', timeline.lanes && timeline.lanes.golden && timeline.lanes.golden.status, t('不可用')),
+    }) + (diagnostics.length ? ' · ' + diagnostics.slice(0, 3).map(function (item) { return item.message || item.code; }).join('；') : '');
   }
   var metricRows = metrics.slice(0, 30).map(function (series) {
     var bucket = _pgReplayBucketForCursor(series, safeCursor);
-    return '<tr><td>' + escapeHtml(String(series.field_name || series.field_code)) + '</td><td>' + escapeHtml(String(series.role || t('未声明'))) + '</td><td>' + escapeHtml(String(series.unit || t('无单位'))) + '</td><td>' + _pgReplayCell(bucket && bucket.min) + ' ~ ' + _pgReplayCell(bucket && bucket.max) + '</td><td>' + _pgReplayCell(bucket && bucket.last) + '</td><td>' + _pgReplayCell(bucket && bucket.rate_per_minute) + '</td><td>' + _pgReplayCell(bucket && bucket.n) + '</td></tr>';
+    return '<tr><td>' + escapeHtml(String(series.field_name || series.field_code)) + '</td><td>' + escapeHtml(_pgEnumText('graphRole', series.role, t('未声明'))) + '</td><td>' + escapeHtml(String(series.unit || t('无单位'))) + '</td><td>' + _pgReplayCell(bucket && bucket.min) + ' ~ ' + _pgReplayCell(bucket && bucket.max) + '</td><td>' + _pgReplayCell(bucket && bucket.last) + '</td><td>' + _pgReplayCell(bucket && bucket.rate_per_minute) + '</td><td>' + _pgReplayCell(bucket && bucket.n) + '</td></tr>';
   });
   var events = Array.isArray(timeline.lanes && timeline.lanes.events) ? timeline.lanes.events : [];
   var eventRows = events.slice(0, 20).map(function (event) {
@@ -891,7 +959,7 @@ function _pgRenderReplayDetails(timeline, cursor) {
     '<div style="font-weight:600;margin:8px 0 5px">' + escapeHtml(t('质量标记')) + '</div>' + _pgReplayTable([t('字段'), t('质量码'), t('影响分钟'), t('说明')], qualityRows, t('没有任务质量标记')) +
     '<div style="font-weight:600;margin:8px 0 5px">' + escapeHtml(t('化验/阶段结果')) + '</div>' + _pgReplayTable([t('指标'), t('值'), t('单位'), t('时间'), t('来源')], labRows, t('没有化验或阶段结果')) +
     '<div style="font-weight:600;margin:8px 0 5px">' + escapeHtml(t('协调残差')) + '</div>' + _pgReplayTable([t('字段'), t('调整量'), t('正式残差'), t('残差标准分'), t('状态')], reconciliationRows, t('快照没有可用的协调残差')) +
-    '<div style="font-weight:600;margin:8px 0 5px">' + escapeHtml(t('黄金参照')) + ' · ' + escapeHtml(String(golden.status || t('不可用'))) + '</div>' + _pgReplayTable([t('字段'), t('黄金值'), t('单位'), t('当前-黄金'), t('标准化偏差')], goldenRows, t('没有可比较的黄金参照'));
+    '<div style="font-weight:600;margin:8px 0 5px">' + escapeHtml(t('黄金参照')) + ' · ' + escapeHtml(_pgEnumText('replayGoldenStatus', golden.status, t('不可用'))) + '</div>' + _pgReplayTable([t('字段'), t('黄金值'), t('单位'), t('当前-黄金'), t('标准化偏差')], goldenRows, t('没有可比较的黄金参照'));
   var panel = document.getElementById('pgReplayPanel');
   if (panel) panel.style.display = '';
 }
@@ -986,7 +1054,10 @@ function _pgClearRootCausePath(message) {
 }
 
 window.pgRunRootCausePath = async function () {
-  if (!_pgOverlaySnapshotId) { showToast(t('请先选择并加载权威证据快照'), 'warning'); return; }
+  if (!_pgOverlaySnapshotId) { showToast(t('请先从任务进入流程图查看数据，再看根因路径'), 'warning'); return; }
+  // Z1 ㊽：根因证据路径建立在「按确认批次冻结」的数据上（批次事件 / 模型归因 / 因果证据）；文件来源数据只剩图上的
+  // 上下游结构，挂在「根因证据」名下会误导——不提供，并说清原因（节点详情里也不渲染该按钮）
+  if (_pgOverlayData && _pgOverlayData.evidence_kind === 'FILE_SOURCE') { showToast(t('根因证据路径需要按确认生产批次冻结的数据；这份是文件来源数据，暂不提供'), 'info'); return; }
   if (!_pgSelectedNodeId || !_pgGraph) { showToast(t('请先选择异常节点'), 'warning'); return; }
   var cell = _pgGraph.getCellById(_pgSelectedNodeId);
   var node = cell && cell.getData ? (cell.getData() || {}) : {};
@@ -1046,56 +1117,16 @@ async function _pgLoadReplayTimeline(snapshotId) {
     _pgClearReplayPanel(t('时间轴回放加载失败：') + String(e));
   }
 }
-async function _pgLoadOverlayCandidates() {
-  var select = document.getElementById('pgOverlaySnapshotSelect');
-  if (!select || !window.api.graph.listDataOverlayCandidates) return;
-  var request = { generation: _pgOverlayRequestGeneration, process_code: _pgCurrentProcessCode || '' };
-  select.disabled = true;
-  select.innerHTML = '<option value="">' + escapeHtml(t('正在加载可用证据快照…')) + '</option>';
-  try {
-    var input = { limit: 100 };
-    if (_pgCurrentProcessCode) input.process_code = _pgCurrentProcessCode;
-    var r = await window.api.graph.listDataOverlayCandidates(input);
-    var current = { generation: _pgOverlayRequestGeneration, process_code: _pgCurrentProcessCode || '' };
-    if (!_pgCanApplyOverlayCandidates(request, current) || !document.getElementById('pgOverlaySnapshotSelect')) return;
-    var rows = r && r.ok && Array.isArray(r.data) ? r.data : [];
-    if (!r || !r.ok) {
-      select.innerHTML = '<option value="">' + escapeHtml(gwApiErr(r, t('可用证据快照加载失败'))) + '</option>';
-      _pgOverlayStatus(t('可用证据快照加载失败'));
-      return;
-    }
-    if (!rows.length) {
-      // D1：空态必须说清"这东西从哪来"并给出去处。原来只写一句"没有可用快照"，
-      // 与"功能坏了"无法区分，用户也无从知道快照是由"确认生产批次后建任务"自动冻结的。
-      select.innerHTML = '<option value="">' + escapeHtml(t('当前工艺没有可用的权威证据快照')) + '</option>';
-      _pgOverlayStatus(
-        t('权威证据快照由「导入流水线 → 确认生产批次 → 由该批次建任务」时自动冻结，不需要手动创建；当前工艺还没有走完这条链。'),
-        { action: 'pg.gotoIngestPipeline', label: t('前往导入流水线') }
-      );
-      return;
-    }
-    select.innerHTML = '<option value="">' + escapeHtml(t('请选择权威证据快照')) + '</option>' + rows.map(function(row) {
-      var label = (row.batch_no || row.batch_id || t('未知')) + ' · ' + (row.process_code || t('未知')) + ' · ' + (row.snapshot_created_at || row.snapshot_id);
-      return '<option value="' + escapeHtml(String(row.snapshot_id || '')) + '">' + escapeHtml(label) + '</option>';
-    }).join('');
-    _pgOverlayStatus(t('请选择权威证据快照后加载叠加'));
-  } catch (e) {
-    select.innerHTML = '<option value="">' + escapeHtml(t('可用证据快照加载失败')) + '</option>';
-    _pgOverlayStatus(t('可用证据快照加载失败'));
-  } finally {
-    var currentFinally = { generation: _pgOverlayRequestGeneration, process_code: _pgCurrentProcessCode || '' };
-    if (_pgCanApplyOverlayCandidates(request, currentFinally) && document.getElementById('pgOverlaySnapshotSelect') === select) select.disabled = false;
-  }
-}
-window.pgLoadDataOverlay = async function () {
-  var select = document.getElementById('pgOverlaySnapshotSelect');
-  var snapshotId = select && select.value ? String(select.value).trim() : '';
-  if (!snapshotId) { _pgOverlayStatus(t('请先选择权威证据快照')); showToast(t('请先选择权威证据快照'), 'warning'); return; }
+window.pgLoadDataOverlay = async function (snapshotIdArg) {
+  var snapshotId = String(snapshotIdArg || _pgOverlaySnapshotId || '').trim();
+  if (!snapshotId) { showToast(t('请从任务进入：在任务详情里点「在流程图上查看本任务数据」'), 'warning'); return; }
   var generation = _pgInvalidateOverlayRequest();
   _pgOverlaySnapshotId = snapshotId;
   _pgOverlayStatus(t('正在加载证据快照叠加…'));
   try {
     var r = await window.api.graph.getDataOverlay({ snapshot_id: snapshotId }); var data = r && r.data;
+    // Z1 ㊹：数值按字段精度格式化依赖字段字典；此前没人预热它，首次叠加整列显示「…」且不会重绘
+    if (typeof window.ensureQuantityDictLoaded === 'function') { try { await window.ensureQuantityDictLoaded(); } catch (_) { /* 兜底位数生效 */ } }
     var authority = data && data.authority || {};
     if (!_pgCanApplyOverlayResponse(
       { generation: generation, snapshot_id: snapshotId, process_code: authority.process_code || '' },
@@ -1105,137 +1136,100 @@ window.pgLoadDataOverlay = async function () {
     var maxFlow = Math.max.apply(null, data.edges.map(function(e){ return Number(e.flow_value) || 0; }).filter(function(v){ return v > 0; }).concat([1]));
     var rendered = 0;
     var uqRuntime = _pgUncertaintyRuntime(data);
-    data.nodes.forEach(function(n) { var cell = _pgGraph && _pgGraph.getCellById(n.node_id); var slot = _pgPrimaryMetricSlot(n); if (!cell || !slot) return; var d = cell.getData() || {}; var label = _pgNodeLabelText(d) + '\n' + String(slot.field_name || slot.field_code || t('主指标')) + ' ' + _pgFormatOverlayQuantity(slot, slot.value) + '\n[' + String(slot.role || slot.slot || t('未知')) + ' · ' + String((slot.quality && slot.quality.value_status) || t('未知')) + ']' + _pgUncertaintyLabelLine(slot.uncertainty, slot, uqRuntime); cell.attr('body/fill', _pgOverlayColor(slot, data.batch && data.batch.quality_grade)); cell.attr('body/strokeWidth', 3); cell.attr('label/text', label); rendered += 1; });
+    data.nodes.forEach(function(n) { var cell = _pgGraph && _pgGraph.getCellById(n.node_id); var slot = _pgPrimaryMetricSlot(n); if (!cell || !slot) return; var d = cell.getData() || {}; var label = _pgNodeLabelText(d) + '\n' + String(slot.field_name || slot.field_code || t('主指标')) + ' ' + _pgFormatOverlayQuantity(slot, slot.value) + '\n[' + _pgEnumText('graphRole', slot.role || slot.slot) + ' · ' + _pgEnumText('overlayValueStatus', slot.quality && slot.quality.value_status) + ']' + _pgUncertaintyLabelLine(slot.uncertainty, slot, uqRuntime); cell.attr('body/fill', _pgOverlayColor(slot, data.batch && data.batch.quality_grade)); cell.attr('body/strokeWidth', 3); _pgSetNodeLabel(cell, label); rendered += 1; });
     _pgApplyUncertaintyBadges(data);
     _pgOverlayData = data;
     var sankey = _pgApplySankeyEdges(data);
     data.edges.forEach(function(e) { var cell = _pgGraph && _pgGraph.getCellById(e.edge_id); if (!cell || e.flow_value == null) return; var width = 1.5 + 7 * Math.min(1, Math.abs(Number(e.flow_value)) / maxFlow); var color = _pgAdjustmentColor(e.reconciliation_adjustment); cell.attr('line/stroke', color); cell.attr('line/strokeWidth', width); cell.attr('line/targetMarker/fill', color); cell.setData(Object.assign({}, cell.getData() || {}, { overlay_flow_value: e.flow_value, reconciliation_adjustment: e.reconciliation_adjustment, reconciliation_residual: e.reconciliation_residual, reconciliation_residual_zscore: e.reconciliation_residual_zscore, reconciliation_status: e.reconciliation_status })); });
     var status = document.getElementById('pgStatsLabel'); if (status) status.textContent = _pgOverlaySummary(data, rendered);
     _pgRenderOverlayDetails(data);
-    _pgOverlayStatus(t('主指标显示字段、单位、角色、质量与观测时间；黄金差值和标准化偏差可在节点详情查看。'));
-    var clear = document.getElementById('pgClearOverlayBtn'); if (clear) clear.style.display = ''; _pgApplyFlowAnim();
-    await _pgLoadReplayTimeline(snapshotId);
+    _pgShowTaskDataBar(data); _pgApplyFlowAnim();
   } catch (e) { if (generation !== _pgOverlayRequestGeneration) return; var error = t('证据快照叠加加载失败：') + String(e); _pgOverlayStatus(error); showToast(error, 'error'); }
 };
-window.pgClearDataOverlay = function () { _pgInvalidateOverlayRequest(); _pgInvalidateReplayRequest(); _pgClearUncertaintyBadges(); _pgClearRootCausePathHighlight(); _pgOverlayData = null; _pgOverlaySnapshotId = null; var btn = document.getElementById('pgClearOverlayBtn'); if (btn) btn.style.display = 'none'; var detail = document.getElementById('pgOverlayDetails'); if (detail) { detail.innerHTML = ''; detail.style.display = 'none'; } _pgClearReplayPanel(); _pgClearRootCausePath(); _pgOverlayStatus(t('已清除证据快照叠加')); _pgLoadAndRender(); };
+window.pgClearDataOverlay = function () { _pgInvalidateOverlayRequest(); _pgInvalidateReplayRequest(); _pgClearUncertaintyBadges(); _pgClearRootCausePathHighlight(); _pgOverlayData = null; _pgOverlaySnapshotId = null; _pgHideTaskDataBar(); var detail = document.getElementById('pgOverlayDetails'); if (detail) { detail.innerHTML = ''; detail.style.display = 'none'; } _pgClearReplayPanel(); _pgClearRootCausePath(); _pgLoadAndRender().then(_pgRefitSoon); };
 
-// ── V6.2 W5：子图选择与受控建任务 ───────────────────────────────────────────
-function _pgApplySubgraphSelection() {
-  if (!_pgGraph) return;
-  _pgGraph.getNodes().forEach(function (node) {
-    var data = node.getData() || {};
-    var typeColor = _PG_NODE_TYPE_COLORS[data.node_type] || 'var(--color-border-subtle)';
-    var selected = _pgSubgraphNodeIds.indexOf(node.id) >= 0;
-    var current = node.id === _pgSelectedNodeId;
-    node.attr('body/stroke', selected || current ? 'var(--color-status-info, #3B82F6)' : typeColor);
-    node.attr('body/strokeWidth', selected ? (current ? 3.5 : 3) : (current ? 2.5 : 1.5));
-  });
-  var btn = document.getElementById('pgGraphTaskBtn');
-  if (btn) btn.textContent = t('从选中子图生成任务') + (_pgSubgraphNodeIds.length ? ' (' + _pgSubgraphNodeIds.length + ')' : '');
+// Z1 ㊽：任务数据条——从任务进入后出现；标明哪次任务、数据来源，回放 / 明细按需展开
+var _pgTaskDataContext = null;
+var _pgOverlayDetailsOpen = false;
+function _pgShowTaskDataBar(data) {
+  var bar = document.getElementById('pgTaskDataBar');
+  if (!bar) return;
+  var ctx = _pgTaskDataContext || {};
+  var authority = (data && data.authority) || {};
+  var code = ctx.task_code || (authority.task_id != null ? '#' + authority.task_id : t('未知任务'));
+  var title = document.getElementById('pgTaskDataTitle');
+  if (title) title.textContent = t('正在查看任务 {code} 的数据', { code: code }) + (ctx.task_name ? ' · ' + ctx.task_name : '');
+  var batch = (data && data.batch) || {};
+  _pgOverlayStatus(data && data.evidence_kind === 'FILE_SOURCE'
+    ? t('文件来源证据 · 未关联确认生产批次')
+    : t('生产批次 {batch}', { batch: batch.batch_no || batch.id || t('未知') }));
+  _pgOverlayDetailsOpen = false;
+  _pgSetToggle('pgOverlayDetailsBtn', false);
+  _pgSetToggle('pgReplayToggleBtn', false);
+  bar.style.display = 'flex';
 }
-function _pgSetSubgraphSelection(nodeIds) {
-  _pgSubgraphNodeIds = [...new Set((Array.isArray(nodeIds) ? nodeIds : []).map(function (id) { return String(id || '').trim(); }).filter(Boolean))];
-  _pgApplySubgraphSelection();
+function _pgHideTaskDataBar() {
+  _pgTaskDataContext = null;
+  // 节点详情是按「正在看的任务数据」渲染的（值、根因按钮），退出后不得残留旧内容
+  var detailPanel = document.getElementById('pgDetailPanel');
+  if (detailPanel && detailPanel.style.width && detailPanel.style.width !== '0' && detailPanel.style.width !== '0px' && typeof pgCloseDetail === 'function') pgCloseDetail();
+  _pgOverlayDetailsOpen = false;
+  var bar = document.getElementById('pgTaskDataBar');
+  if (bar) bar.style.display = 'none';
 }
-function _pgToggleSubgraphNode(nodeId) {
-  var id = String(nodeId || '').trim();
-  if (!id) return;
-  var next = _pgSubgraphNodeIds.slice();
-  var at = next.indexOf(id);
-  if (at >= 0) next.splice(at, 1); else next.push(id);
-  _pgSetSubgraphSelection(next);
+function _pgSetToggle(id, on) {
+  var btn = document.getElementById(id);
+  if (btn) { btn.setAttribute('aria-pressed', on ? 'true' : 'false'); btn.classList.toggle('active', !!on); }
 }
-function _pgTaskAssigneeOptions(users, placeholder) {
-  return '<option value="">' + escapeHtml(t(placeholder)) + '</option>' +
-    (Array.isArray(users) ? users : []).map(function (user) {
-      var label = user.display_name || user.username || ('#' + user.id);
-      if (user.username && user.display_name) label += ' (' + user.username + ')';
-      return '<option value="' + escapeHtml(String(user.id)) + '">' + escapeHtml(label) + '</option>';
-    }).join('');
-}
-function _pgRenderTaskGenerationPreview(preview, users) {
-  var funnel = preview.field_funnel || {};
-  var quality = preview.quality_funnel || {};
-  var funnelValue = function (value) { return escapeHtml(String(value == null ? 0 : value)); };
-  var blockers = Array.isArray(preview.blockers) ? preview.blockers : [];
-  var statusColor = preview.allowed ? 'var(--color-success,#10B981)' : 'var(--color-danger,#EF4444)';
-  var fieldRows = (Array.isArray(preview.fields) ? preview.fields : []).map(function (field) {
-    return '<tr><td>' + escapeHtml(field.field_code) + '</td><td>' + escapeHtml(field.role || '—') + '</td><td>' +
-      escapeHtml(field.classification || 'UNKNOWN') + '</td><td style="color:' + (field.qualified ? 'var(--color-success,#10B981)' : 'var(--color-danger,#EF4444)') + '">' +
-      escapeHtml(field.qualified ? t('合格') : (field.blocked_reason || t('阻断'))) + '</td><td>' +
-      escapeHtml(field.external_allowed ? t('可外发') : t('仅本地/阻断')) + '</td></tr>';
-  }).join('');
-  var blockerHtml = blockers.length
-    ? '<div style="margin-top:10px;color:var(--color-status-danger,#EF4444)"><strong>' + t('阻断项') + '</strong><ul style="margin:4px 0 0 18px">' + blockers.map(function (item) { return '<li>' + escapeHtml(item.code + '：' + item.detail) + '</li>'; }).join('') + '</ul></div>'
-    : '<div style="margin-top:10px;color:var(--color-success,#10B981)">' + t('全部创建前门禁已通过，提交后仍由主进程重算。') + '</div>';
-  var assigneeHtml = preview.allowed
-    ? '<div class="form-row" style="margin-top:12px"><div class="form-group"><label class="form-label">' + t('责任人 ★') + '</label><select class="form-select" id="pgTaskResponsibleUser">' + _pgTaskAssigneeOptions(users, '请选择责任人') + '</select></div><div class="form-group"><label class="form-label">' + t('执行人 ★') + '</label><select class="form-select" id="pgTaskExecutorUser">' + _pgTaskAssigneeOptions(users, '请选择执行人') + '</select></div></div>'
-    : '';
-  return '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-secondary,#94A1B5)">' +
-    '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:8px"><span style="color:' + statusColor + ';font-weight:700">' + escapeHtml(preview.status) + '</span><span>' + t('工艺') + '：' + escapeHtml(preview.process_code || '—') + '</span><span>' + t('授权批次') + '：' + escapeHtml(preview.evidence.production_batch_id) + '</span><span>' + t('证据窗') + '：' + escapeHtml(preview.evidence.window_start) + ' → ' + escapeHtml(preview.evidence.window_end) + '</span></div>' +
-     '<div style="padding:8px 10px;background:var(--color-bg-base,#12151C);border-radius:5px;line-height:1.7">' + t('字段漏斗') + '：' + funnelValue(funnel.source_fields) + ' → ' + funnelValue(funnel.authorized_fields) + ' → ' + funnelValue(funnel.qualified_fields) + ' → ' + funnelValue(funnel.task_fields) + '；' + t('本地模型') + ' ' + funnelValue(funnel.local_model_fields) + '；' + t('可外发') + ' ' + funnelValue(funnel.cloud_included_fields) + '；' + t('质量') + ' ' + funnelValue(quality.observed_fields) + '/' + funnelValue(quality.mapped_fields) + '/' + funnelValue(quality.measurement_ready_fields) + '</div>' +
-    '<div style="margin-top:10px;max-height:180px;overflow:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">' + t('字段') + '</th><th style="text-align:left">' + t('角色') + '</th><th style="text-align:left">' + t('分级') + '</th><th style="text-align:left">' + t('质量') + '</th><th style="text-align:left">' + t('外发') + '</th></tr></thead><tbody>' + fieldRows + '</tbody></table></div>' +
-    blockerHtml + assigneeHtml +
-     '<div style="margin-top:10px;font-family:var(--font-family-mono,monospace);font-size:calc(10px * var(--font-scale))">preview_sha256: ' + escapeHtml(preview.preview_sha256 || '') + '</div></div>';
-}
-window.pgOpenTaskFromSubgraph = async function () {
-  var nodeIds = _pgSubgraphNodeIds.length ? _pgSubgraphNodeIds.slice() : (_pgSelectedNodeId ? [_pgSelectedNodeId] : []);
-  if (!nodeIds.length) { showToast(t('请先选择问题锚点或按住 Shift 选择子图'), 'warning'); return; }
-  if (!_pgOverlaySnapshotId || !_pgReplayTimeline || !_pgReplayTimeline.window || !_pgReplayTimeline.window.selected) {
-    showToast(t('请先加载权威证据快照并完成时间轴回放'), 'warning'); return;
+window.pgToggleOverlayDetails = function () {
+  var host = document.getElementById('pgOverlayDetails');
+  if (!host || !_pgOverlayData) return;
+  _pgOverlayDetailsOpen = !_pgOverlayDetailsOpen;
+  host.style.display = _pgOverlayDetailsOpen ? '' : 'none';
+  _pgSetToggle('pgOverlayDetailsBtn', _pgOverlayDetailsOpen);
+};
+window.pgToggleReplay = async function () {
+  if (!_pgOverlaySnapshotId) return;
+  var panel = document.getElementById('pgReplayPanel');
+  if (_pgReplayTimeline && panel) {
+    var open = panel.style.display === 'none';
+    panel.style.display = open ? '' : 'none';
+    _pgSetToggle('pgReplayToggleBtn', open);
+    return;
   }
-  var anchor = _pgSelectedNodeId && nodeIds.indexOf(_pgSelectedNodeId) >= 0 ? _pgSelectedNodeId : nodeIds[0];
-  showPromptModal(t('请输入本次图上建任务目标'), t('例如：降低出口波动并保持约束'), async function (target) {
-    var targetText = String(target || '').trim();
-    if (!targetText) { showToast(t('任务目标不能为空'), 'error'); return; }
-    var request = {
-      snapshot_id: String(_pgOverlaySnapshotId),
-      node_ids: nodeIds,
-      anchor_node_id: anchor,
-      window_start: String(_pgReplayTimeline.window.selected.start),
-      window_end: String(_pgReplayTimeline.window.selected.end),
-      target_summary: targetText,
-    };
-    try {
-      var response = await window.api.graph.previewTaskGeneration(request);
-      if (!response || !response.ok || !response.data) { showToast(gwApiErr(response, t('图上建任务预览失败')), 'error'); return; }
-      _pgTaskGenerationDraft = { request: request, preview: response.data };
-      var usersResponse = window.api.batchLineage && window.api.batchLineage.listAssignableUsers
-        ? await window.api.batchLineage.listAssignableUsers(response.data.evidence.production_batch_id)
-        : null;
-      var users = usersResponse && usersResponse.ok && Array.isArray(usersResponse.data) ? usersResponse.data : [];
-      var body = _pgRenderTaskGenerationPreview(response.data, users);
-      var footer = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button>';
-      if (response.data.allowed && users.length) footer += '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('pg.createTaskFromSubgraph') + '>' + t('创建任务并导入子图') + '</button>';
-      else if (response.data.allowed) body += '<div style="margin-top:10px;color:var(--color-status-danger,#EF4444)">' + t('当前批次没有可分派责任人/执行人，已阻断创建。') + '</div>';
-      showModal(t('图上选子图生成任务'), body, footer, true);
-    } catch (error) { showToast(t('图上建任务预览失败：') + gwApiErr(error, t('未知错误')), 'error'); }
-  });
+  _pgSetToggle('pgReplayToggleBtn', true);
+  if (panel) panel.style.display = '';
+  await _pgLoadReplayTimeline(_pgOverlaySnapshotId);
 };
-window.pgCreateTaskFromSubgraph = async function () {
-  var draft = _pgTaskGenerationDraft;
-  if (!draft || !draft.preview || !draft.preview.allowed) { showToast(t('当前预览未通过创建门禁'), 'error'); return; }
-  var responsible = Number((document.getElementById('pgTaskResponsibleUser') || {}).value || 0);
-  var executor = Number((document.getElementById('pgTaskExecutorUser') || {}).value || 0);
-  if (!Number.isInteger(responsible) || responsible <= 0 || !Number.isInteger(executor) || executor <= 0) { showToast(t('请选择责任人和执行人'), 'error'); return; }
-  try {
-    var created = await window.api.graph.createTaskFromSubgraph(Object.assign({}, draft.request, { task_name: draft.preview.target_summary, responsible_user_id: responsible, executor_user_id: executor }));
-    if (!created || !created.ok || !created.data) throw new Error(gwApiErr(created, t('从图谱子图创建任务失败')));
-    var imported = await window.api.process.importSubgraph(created.data.task_id, draft.preview.selected_node_ids);
-    if (imported && imported.success === false) throw new Error(imported.error || t('子图字段装配失败'));
-    var taskId = created.data.task_id;
-    closeModal();
-    showToast(t('任务已创建并导入选中子图'), 'success');
-    currentEditTaskId = taskId;
-    switchPage('page-task-data-editor');
-  } catch (error) { showToast(t('图上建任务失败：') + gwApiErr(error, t('未知错误')), 'error'); }
-};
+/** Z1 ㊽：消费来自任务页的「在流程图上查看本任务数据」 */
+async function _pgConsumePendingTaskOverlay() {
+  var taskId = Number(window._pgPendingTaskOverlayId || 0);
+  window._pgPendingTaskOverlayId = null;
+  if (!taskId || !window.api.graph.findTaskOverlaySnapshot) return;
+  if (_pgViewMode !== 'run' && _pgIsViewAllowed('run')) { _pgViewMode = 'run'; _pgApplyViewMode(); }
+  var r = await window.api.graph.findTaskOverlaySnapshot({ task_id: taskId });
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('读取任务数据失败')), 'error'); return; }
+  var found = r.data;
+  if (!found) {
+    showToast(t('这个任务还没有冻结的数据（由确认批次建任务、导入文件或从历史库回填时自动生成），先显示流程图'), 'warning');
+    return;
+  }
+  if (found.process_code && found.process_code !== _pgCurrentProcessCode) {
+    var sel = document.getElementById('pgProcessFilter');
+    if (sel) sel.value = found.process_code;
+    await pgOnProcessFilterChange(found.process_code);
+  }
+  _pgTaskDataContext = found;
+  await pgLoadDataOverlay(found.snapshot_id);
+}
 
-// ── V6.2 W6：版本差异/MOC 只读预览；发布与替代必须转入配置变更集 ─────────────
+// Z1 ㊽（用户拍板撤下）：「从选中子图生成任务」界面入口已撤——预览要求字段语义映射已确认（mapping_status），但产品内没有任何入口能确认映射，现场字段全是 DRAFT，每次都停在满是英文码的阻断预览。建任务走原路径（建任务后在数据编辑页导入子图）。契约 src/shared/contracts/graph-task-generation.ts 保留并由 v62-w5 / v68-z1-file-evidence-graph 守护；将来要拿回须先补「确认语义映射」入口。
 window.pgOpenVersionMoc = async function () {
   if (!_pgCurrentProcessCode) { showToast(t('请先选择一个工艺'), 'warning'); return; }
   try {
     var response = await window.api.graph.previewVersionMoc({ process_code: _pgCurrentProcessCode, phase: 'REVIEW' });
+    // 还没有基线是新工艺的正常状态，不是故障：按提示显示
+    if (response && response.errorCode === 'GRAPH_REVISION_BASE_MISSING') { showToast(gwApiErr(response, t('该工艺还没有可对比的版本基线')), 'info'); return; }
     if (!response || !response.ok || !response.data) { showToast(gwApiErr(response, t('图谱版本 MOC 预览失败')), 'error'); return; }
     var decision = response.data;
     var summary = (decision.diff && decision.diff.summary) || {};
@@ -1326,6 +1320,17 @@ window.pgOnThemeChange = function () {
 };
 
 // 节点双行标签：上行=位号(node_code)、下行=节点名(display_name)。两者相同/缺一时退化为单行。
+/**
+ * Z1 按钮普查：节点标签必须写进该形状真实存在的文字选择器。
+ * P&ID 图元（shape 'pid'，pid-symbols.js 自定义注册）的文字元素叫 label；内置 rect / ellipse 的叫 text。
+ * 顶层 label: 属性只对内置形状有 propHook（→ attrs/text/text），对 pid 不生效——
+ * 于是 P&ID 节点自引入起画布上从不显示名称；统一写 label/text 又会让 rect 节点改名后不刷新。
+ */
+function _pgSetNodeLabel(cell, text) {
+  if (!cell || !cell.attr) return;
+  cell.attr(cell.shape === 'pid' ? 'label/text' : 'text/text', text);
+}
+
 function _pgNodeLabelText(nd) {
   var code = (nd.node_code || '').trim();
   var name = (nd.display_name || '').trim();
@@ -1473,6 +1478,7 @@ function _pgBuildNodeConfig(nd) {
           cursor: 'pointer',
         },
         label: {
+          text:        _pgNodeLabelText(nd),
           fill:        labelFill,
           fontSize:    10,
           lineHeight:  12,
@@ -1571,14 +1577,14 @@ function _pgBuildEdgeConfig(ed) {
       var _off  = (_h & 1) ? -12 : 12;
       return [{
         attrs: {
+          // Z1 ㊻：X6 默认给边标签垫一块 #fff 底板（与文字等大、无留白），暗色主题下是一块刺眼白块；
+          // 文字再叠一圈深色描边就发虚。颜色一律交给主题 CSS（#pgCanvas .x6-edge-label），这里只管几何与字号。
+          body: {
+            ref: 'label', refX: -5, refY: -2, refWidth: 1, refWidth2: 10, refHeight: 1, refHeight2: 4, rx: 3, ry: 3,
+          },
           label: {
             text:               parts.join(' · '),
-            fontSize:           10,
-            fill:               'var(--color-legacy-4b5667)',
-            // 细描边只在复杂交叉边上维持文字可读；不再用固定白色粗描边制造“白框”。
-            stroke:             'var(--color-bg-base, #12151C)',
-            strokeWidth:        1.1,
-            paintOrder:         'stroke',
+            fontSize:           11,
             textAnchor:         'middle',
             textVerticalAnchor: 'middle',
           }
@@ -1608,10 +1614,10 @@ async function _pgSelectNode(nodeId) {
   try {
   // 高亮选中节点（恢复其他节点类型颜色）
   _pgGraph.getNodes().forEach(function (n) {
-    var isSelected = n.id === nodeId || _pgSubgraphNodeIds.indexOf(n.id) >= 0;
+    var isSelected = n.id === nodeId;
     var typeColor = _PG_NODE_TYPE_COLORS[(n.getData() || {}).node_type] || 'rgba(255,255,255,0.12)';
     n.attr('body/stroke', isSelected ? 'var(--color-status-info, #3B82F6)' : typeColor);
-    n.attr('body/strokeWidth', isSelected ? (n.id === nodeId ? 2.5 : 3) : 1.5);
+    n.attr('body/strokeWidth', isSelected ? 2.5 : 1.5);
   });
 
   var cell = _pgGraph.getCellById(nodeId) || _pgGraph.getCellById(nodeId);
@@ -1620,6 +1626,23 @@ async function _pgSelectNode(nodeId) {
 
   var inner = document.getElementById('pgDetailInner');
   if (!inner) return;
+
+  // Z1 按钮普查：DXF 预览里的候选节点还没入库（没有 node_id），不能给它渲染属性保存、测点绑定、
+  // 开始周期等写操作——点下去只会得到「node_id 不能为空」。只提示先确认入库。
+  if (_pgDxfCandidateNodes.some(function (c) { return c.temp_id === nodeId; })) {
+    inner.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">' +
+        '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--color-text-primary,#DDE3EC)">' +
+          escapeHtml(nd.display_name || t('候选节点')) + '</span>' +
+        '<button class="btn btn-outline btn-xs" ' + gwAction('pg.closeDetail') + '>' + t('关闭') + '</button>' +
+      '</div>' +
+      '<div style="font-size:calc(12px * var(--font-scale));line-height:1.7;color:var(--color-text-regular,#94A1B5)">' +
+        t('该节点来自 DXF 图纸预览，尚未写入图谱。请先点击上方「确认入库」，入库后才能编辑属性、绑定测点或开始操作周期。') +
+      '</div>';
+    var candPanel = document.getElementById('pgDetailPanel');
+    if (candPanel) candPanel.style.width = '300px';
+    return;
+  }
 
   var typeLabel  = t(_PG_NODE_TYPE_LABELS[nd.node_type]) || nd.node_type || t('未知');
   var typeColor  = _PG_NODE_TYPE_COLORS[nd.node_type] || 'var(--color-legacy-5c6a7f)';
@@ -1644,8 +1667,8 @@ async function _pgSelectNode(nodeId) {
     (layerHint ? '<div style="font-size:calc(10px * var(--font-scale));color:' + typeColor + ';margin-bottom:10px;' +
       'padding:3px 8px;border-radius:4px;background:rgba(0,0,0,0.15);border-left:2px solid ' + typeColor + '">' +
       escapeHtml(layerHint) + '</div>' : '') +
-    (!isEditing
-      ? '<button class="btn btn-outline btn-sm" data-pg-view-modes="analysis" ' + gwAction('pg.runRootCausePath') +
+    (!isEditing && _pgOverlaySnapshotId && !(_pgOverlayData && _pgOverlayData.evidence_kind === 'FILE_SOURCE')
+      ? '<button class="btn btn-outline btn-sm" ' + gwAction('pg.runRootCausePath') +
           ' style="width:100%;margin-bottom:10px">' + t('查看根因证据路径') + '</button>'
       : '') +
     // ── 基础属性区 ──────────────────────────────────────────────────────────
@@ -2009,7 +2032,7 @@ window.pgReload = async function () {
 // Q4：检查并显示「返回数据编辑」按钮
 function _pgCheckReturnBtn() {
   var btn = document.getElementById('pgReturnEditorBtn');
-  if (btn) btn.style.display = window._pgReturnToEditor ? '' : 'none';
+  if (btn) btn.style.display = window._pgReturnToEditor && _pgViewMode === 'run' ? '' : 'none';
 }
 
 window.pgReturnToEditor = function() {
@@ -2048,7 +2071,7 @@ window.pgEnterEditMode = async function () {
     return;
   }
   if (typeof currentUserInfo === 'undefined' || !currentUserInfo || currentUserInfo.role !== 'admin') {
-    showToast(t('当前账号只能使用运行/分析/审计视图，不能进入组态编辑'), 'error');
+    showToast(t('当前账号只能使用查看视图，不能进入组态编辑'), 'error');
     return;
   }
   // 申请 Capability Token（需要二次密码验证）
@@ -2482,7 +2505,7 @@ window.pgUndo = function () {
       var rnd = rnode.getData() || {};
       var _rndPrev = Object.assign({}, rnd, { display_name: op.prevName });
       rnode.setData(_rndPrev);
-      rnode.setLabel(_pgNodeLabelText(_rndPrev));
+      _pgSetNodeLabel(rnode, _pgNodeLabelText(_rndPrev));
       if (_pgPendingChanges[op.nodeId]) {
         _pgPendingChanges[op.nodeId].displayName = op.prevName;
       }
@@ -2514,25 +2537,25 @@ window.pgAddNodeDialog = function (canvasX, canvasY) {
   var html =
     '<div style="display:flex;flex-direction:column;gap:12px;padding:4px 0">' +
       '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('显示名称 *') + '</label>' +
-        '<input id="pgAddNodeName" class="form-control" style="margin-top:4px" placeholder="' + t('如：一号反应器') + '"></div>' +
+        '<input id="pgAddNodeName" class="form-input" style="margin-top:4px" placeholder="' + t('如：一号反应器') + '"></div>' +
       '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('节点类型') + '</label>' +
-        '<select id="pgAddNodeType" class="form-control" style="margin-top:4px">' + typeOptions + '</select></div>' +
+        '<select id="pgAddNodeType" class="form-select" style="margin-top:4px">' + typeOptions + '</select></div>' +
       '<div style="display:flex;gap:8px">' +
         '<div style="flex:1"><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('X 坐标') + '</label>' +
-          '<input id="pgAddNodeX" class="form-control" type="number" value="' + defaultX + '" style="margin-top:4px"></div>' +
+          '<input id="pgAddNodeX" class="form-input" type="number" value="' + defaultX + '" style="margin-top:4px"></div>' +
         '<div style="flex:1"><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('Y 坐标') + '</label>' +
-          '<input id="pgAddNodeY" class="form-control" type="number" value="' + defaultY + '" style="margin-top:4px"></div>' +
+          '<input id="pgAddNodeY" class="form-input" type="number" value="' + defaultY + '" style="margin-top:4px"></div>' +
       '</div>' +
       '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('高程 Z（米，用于液压头验证）') + '</label>' +
-        '<input id="pgAddNodeZ" class="form-control" type="number" value="0" style="margin-top:4px"></div>' +
+        '<input id="pgAddNodeZ" class="form-input" type="number" value="0" style="margin-top:4px"></div>' +
       '<div style="display:flex;gap:8px">' +
         '<div style="flex:1"><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('位号（node_code，可选）') + '</label>' +
-          '<input id="pgAddNodeCode" class="form-control" placeholder="' + t('如：R-101') + '" style="margin-top:4px"></div>' +
+          '<input id="pgAddNodeCode" class="form-input" placeholder="' + t('如：R-101') + '" style="margin-top:4px"></div>' +
         '<div style="flex:1"><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('所属区域（可选）') + '</label>' +
-          '<input id="pgAddNodeArea" class="form-control" placeholder="' + t('如：AREA-A') + '" style="margin-top:4px"></div>' +
+          '<input id="pgAddNodeArea" class="form-input" placeholder="' + t('如：AREA-A') + '" style="margin-top:4px"></div>' +
       '</div>' +
       '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('关联字段编码（可选）') + '</label>' +
-        '<input id="pgAddNodeField" class="form-control" placeholder="' + t('如：TEMP_REACT_01') + '" style="margin-top:4px"></div>' +
+        '<input id="pgAddNodeField" class="form-input" placeholder="' + t('如：TEMP_REACT_01') + '" style="margin-top:4px"></div>' +
     '</div>';
 
   showModal(t('添加节点'), html,
@@ -2763,7 +2786,7 @@ window.pgCtxRename = function (nodeId) {
     var _ndNext = Object.assign({}, nd, { display_name: newName });
     node.setData(_ndNext);
     // 保持双行标签（上行位号 / 下行节点名），重命名只换下行
-    node.setLabel(_pgNodeLabelText(_ndNext));
+    _pgSetNodeLabel(node, _pgNodeLabelText(_ndNext));
 
     if (!_pgPendingChanges[nodeId]) _pgPendingChanges[nodeId] = {};
     _pgPendingChanges[nodeId].displayName = newName;
@@ -2837,19 +2860,19 @@ window.pgCtxConnectMode = async function (fromNodeId) {
   var html =
     '<div style="display:flex;flex-direction:column;gap:12px;padding:4px 0">' +
       '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('目标节点') + '</label>' +
-        '<select id="pgConnTarget" class="form-control" style="margin-top:4px" ' + gwAction.on('change', 'pg.updateConnToPortHtml') + '>' + options + '</select></div>' +
+        '<select id="pgConnTarget" class="form-select" style="margin-top:4px" ' + gwAction.on('change', 'pg.updateConnToPortHtml') + '>' + options + '</select></div>' +
       (fromPortHtml ? fromPortHtml : '') +
       '<div id="pgConnToPortWrapper">' + toPortHtml + '</div>' +
       '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('边类型') + '</label>' +
-        '<select id="pgConnType" class="form-control" style="margin-top:4px">' +
+        '<select id="pgConnType" class="form-select" style="margin-top:4px">' +
           '<option value="material">' + t('物料流（实线绿）') + '</option>' +
           '<option value="energy">' + t('能量流（虚线黄）') + '</option>' +
           '<option value="signal">' + t('信号流（点线蓝）') + '</option>' +
         '</select></div>' +
       '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('流量值（可选）') + '</label>' +
-        '<input id="pgConnFlow" class="form-control" type="number" placeholder="' + t('设计流量数值') + '" style="margin-top:4px"></div>' +
+        '<input id="pgConnFlow" class="form-input" type="number" placeholder="' + t('设计流量数值') + '" style="margin-top:4px"></div>' +
       '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('流量单位（可选）') + '</label>' +
-        '<input id="pgConnUnit" class="form-control" placeholder="' + t('如 kg/h') + '" style="margin-top:4px"></div>' +
+        '<input id="pgConnUnit" class="form-input" placeholder="' + t('如 kg/h') + '" style="margin-top:4px"></div>' +
       flowFieldHtml +
       '<div style="display:flex;align-items:center;gap:8px">' +
         '<input type="checkbox" id="pgConnFeedback">' +
@@ -2921,30 +2944,9 @@ window._pgDoConnect = async function () {
 // Phase 5.4：物理验证（质量守恒 + 液压头）
 // ═══════════════════════════════════════════════════════════════════════════
 
-/**
- * pgRunPhysicsValidation
- * 调用 graph:validatePhysics IPC（纯预览，不写审计日志），
- * 将质量守恒 + 液压头验证结果在 showModal 中展示。
- */
-window.pgRunPhysicsValidation = async function () {
-  if (!window.api || !window.api.graph || !window.api.graph.validatePhysics) {
-    showToast(t('物理合理性检查 API 不可用'), 'error');
-    return;
-  }
-
-  var result;
-  try {
-    result = await window.api.graph.validatePhysics();
-  } catch (e) {
-    showToast(t('物理合理性检查请求失败：') + String(e), 'error');
-    return;
-  }
-  if (!result || !result.ok) {
-    showToast(t('物理合理性检查失败：') + gwApiErr(result, t('未知错误')), 'error');
-    return;
-  }
-
-  var data = result.data || {};
+// Z1 ㊽：物理合理性（守恒 / 流向）的结果片段，由「组态检查」统一展示
+function _pgPhysicsCheckHtml(data) {
+  data = data || {};
   var mv   = data.mass_violations  || [];
   var hw   = data.head_warnings    || [];
 
@@ -3002,43 +3004,13 @@ window.pgRunPhysicsValidation = async function () {
     });
   }
 
-  // 提示：正式分析时会自动运行并写入审计日志
-  var hasIssue = mv.length > 0 || hw.length > 0;
-  html += '<div style="margin-top:12px;padding:8px 12px;background:rgba(255,255,255,0.04);border-radius:6px;' +
-    'font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)">' +
-    (hasIssue
-      ? icon('alert',{color:'var(--warning,#F59E0B)'}) + ' ' + t('发现 ') + (mv.length + hw.length) + t(' 项物理问题。执行"调用大模型分析"时系统将自动重新检查并写入审计日志，LLM 会在 Prompt 中收到工艺图谱上下文及检查摘要。')
-      : icon('check',{color:'var(--success,#10B981)'}) + ' ' + t('物理合理性检查通过。执行"调用大模型分析"时工艺图谱将被序列化为 YAML 注入 Prompt（{{process_graph}} 占位符）。')) +
-  '</div>';
-
   html += '</div>';
+  return html;
+}
 
-  showModal(t('物理合理性检查结果'), html,
-    '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>');
-};
-
-// V6.2 W4：按当前工艺读取工业就绪度逐项事实，不将不同物理意义压成总分。
-window.pgRunReadiness = async function () {
-  if (!_pgCurrentProcessCode) {
-    showToast(t('请先选择当前工艺，再检查图谱工业就绪度'), 'warning');
-    return;
-  }
-  if (!window.api || !window.api.graph || !window.api.graph.getReadiness) {
-    showToast(t('图谱工业就绪度 API 不可用'), 'error');
-    return;
-  }
-  var result;
-  try {
-    result = await window.api.graph.getReadiness(_pgCurrentProcessCode);
-  } catch (e) {
-    showToast(t('读取图谱工业就绪度失败：') + String(e), 'error');
-    return;
-  }
-  if (!result || !result.ok) {
-    showToast(t('读取图谱工业就绪度失败：') + gwApiErr(result, t('未知错误')), 'error');
-    return;
-  }
-  var data = result.data || {};
+// V6.2 W4 → Z1 ㊽：工业就绪度逐项事实的结果片段（不压成总分），由「组态检查」统一展示
+function _pgReadinessCheckHtml(data) {
+  data = data || {};
   var checks = Array.isArray(data.checks) ? data.checks : [];
   var colors = {
     READY: 'var(--color-success,#10B981)',
@@ -3075,13 +3047,11 @@ window.pgRunReadiness = async function () {
   var renderReadinessChecks = function (groupChecks) {
     return groupChecks.map(function (check) {
       var status = String(check.status || 'NOT_APPLICABLE');
-      var evidence = check.evidence && typeof check.evidence === 'object' ? JSON.stringify(check.evidence) : '{}';
       var remediation = check.remediation || {};
       return '<section style="padding:9px 10px;margin-bottom:8px;border-left:3px solid ' + (colors[status] || colors.NOT_APPLICABLE) + ';background:var(--color-bg-surface);border-radius:4px">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><strong style="color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(t(String(check.label || check.key || ''))) + '</strong><span style="color:' + (colors[status] || colors.NOT_APPLICABLE) + ';font-weight:600">' + escapeHtml(labels[status] || status) + '</span></div>' +
         '<div style="margin-top:4px;color:var(--color-text-regular,#A6B0C3)">' + escapeHtml(String(check.impact || '')) + '</div>' +
-        '<div style="margin-top:4px;color:var(--color-text-muted,#5C6A7F);font-size:calc(11px * var(--font-scale));word-break:break-word"><strong>' + t('证据') + '：</strong>' + escapeHtml(evidence) + '</div>' +
-        (remediation.action ? '<div style="margin-top:4px;color:var(--color-text-muted,#5C6A7F);font-size:calc(11px * var(--font-scale))"><strong>' + t('修复') + '：</strong>' + escapeHtml(String(remediation.action)) + ' · ' + escapeHtml(String(remediation.owner_role || '')) + (remediation.entrypoint ? ' · ' + escapeHtml(String(remediation.entrypoint)) : '') + '</div>' : '') +
+        (remediation.action ? '<div style="margin-top:4px;color:var(--color-text-muted,#5C6A7F);font-size:calc(11px * var(--font-scale))"><strong>' + t('修复') + '：</strong>' + escapeHtml(String(remediation.action)) + (remediation.entrypoint ? ' · ' + t('去哪里补') + '：' + escapeHtml(String(remediation.entrypoint)) : '') + '</div>' : '') +
       '</section>';
     }).join('');
   };
@@ -3090,24 +3060,48 @@ window.pgRunReadiness = async function () {
   var advancedChecks = checks.filter(function (check) { return !baseCheckKeys[check.key]; });
   var html = '<div style="font-size:calc(13px * var(--font-scale));line-height:1.65">' +
     '<div style="padding:9px 12px;background:color-mix(in srgb,var(--color-status-info) 8%,transparent);border:1px solid color-mix(in srgb,var(--color-status-info) 25%,transparent);border-radius:6px;margin-bottom:12px;color:var(--color-text-regular,#A6B0C3)">' +
-      '<div style="font-weight:600;color:var(--color-text-primary,#DDE3EC);margin-bottom:4px">' + t('逐项就绪度清单') + '</div>' +
+      '<div style="font-weight:600;color:var(--color-text-primary,#DDE3EC);margin-bottom:4px">' + t('逐项清单') + '</div>' +
       escapeHtml(t('当前工艺：')) + '<strong>' + escapeHtml(String(data.process_code || _pgCurrentProcessCode)) + '</strong> · ' +
       '<span style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(t('基础就绪只看拓扑、边分类、测点、计量质量和外发治理；高级能力成熟度包括衡算、模型覆盖和版本历史，不改变基础就绪状态。')) + '</span>' +
     '</div>';
   html += '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px">' +
-    renderReadinessGroup('基础就绪', data.base_readiness_status, '拓扑、边分类、测点、计量质量与外发治理', baseSummary) +
-    renderReadinessGroup('高级能力成熟度', data.advanced_maturity_status, '衡算、模型覆盖与版本历史', advancedSummary) +
+    renderReadinessGroup('上线必备项', data.base_readiness_status, '拓扑、边分类、测点、计量质量与外发治理', baseSummary) +
+    renderReadinessGroup('进阶项', data.advanced_maturity_status, '衡算、模型覆盖与版本历史', advancedSummary) +
     '</div>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-bottom:5px">' + escapeHtml(t('全部检查项计数（包含高级能力）')) + '</div>' +
     '<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px">' +
     [['ready', t('就绪')], ['warning', t('警告')], ['blocked', t('阻断')], ['not_applicable', t('不适用')]].map(function (item) {
       return '<div style="padding:6px 8px;border:1px solid var(--color-border-base);border-radius:5px;color:var(--color-text-muted,#5C6A7F);font-size:calc(11px * var(--font-scale))">' + escapeHtml(item[1]) + '<strong style="display:block;font-size:calc(16px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + Number(summary[item[0]] || 0) + '</strong></div>';
     }).join('') + '</div>';
-  html += '<h4 style="margin:0 0 8px;color:var(--color-text-primary,#DDE3EC)">' + t('基础就绪检查') + '</h4>' + renderReadinessChecks(baseChecks);
-  html += '<h4 style="margin:12px 0 8px;color:var(--color-text-primary,#DDE3EC)">' + t('高级能力成熟度检查') + '</h4>' + renderReadinessChecks(advancedChecks);
+  html += '<h4 style="margin:0 0 8px;color:var(--color-text-primary,#DDE3EC)">' + t('上线必备项') + '</h4>' + renderReadinessChecks(baseChecks);
+  html += '<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600;color:var(--color-text-primary,#DDE3EC)">' + t('进阶项（衡算、模型、版本；不影响日常使用）') + '</summary><div style="margin-top:8px">' + renderReadinessChecks(advancedChecks) + '</div></details>';
   html += '</div>';
-  showModal(t('图谱工业就绪度体检'), html,
-    '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>');
+  return html;
+}
+
+// Z1 ㊽（用户拍板）：「物理合理性检查」与「图谱工业就绪度」都在查「组态做对了没有」，却分两个按钮、两套术语、
+// 且挂在看现场视图里——合并为组态视图的一个「组态检查」，一次看全，逐项写缺什么、去哪里补。
+window.pgRunConfigCheck = async function () {
+  if (!_pgCurrentProcessCode) { showToast(t('请先在「工艺」下拉里选择一个工艺，再做组态检查'), 'warning'); return; }
+  if (!window.api || !window.api.graph || !window.api.graph.getReadiness || !window.api.graph.validatePhysics) { showToast(t('组态检查不可用'), 'error'); return; }
+  var results;
+  try {
+    results = await Promise.all([window.api.graph.getReadiness(_pgCurrentProcessCode), window.api.graph.validatePhysics()]);
+  } catch (e) {
+    showToast(t('组态检查请求失败：') + String(e), 'error');
+    return;
+  }
+  var readiness = results[0], physics = results[1];
+  var failBox = function (label, r) {
+    return '<div class="alert alert-warning" style="margin-bottom:10px">' + escapeHtml(label + gwApiErr(r, t('未知错误'))) + '</div>';
+  };
+  var html = '<div style="font-size:calc(13px * var(--font-scale));line-height:1.65">' +
+    '<h4 style="margin:0 0 8px;color:var(--color-text-primary,#DDE3EC)">' + t('测点与流程') + '</h4>' +
+    (readiness && readiness.ok ? _pgReadinessCheckHtml(readiness.data) : failBox(t('测点与流程检查失败：'), readiness)) +
+    '<h4 style="margin:16px 0 8px;color:var(--color-text-primary,#DDE3EC)">' + t('物料守恒与流向') + '</h4>' +
+    (physics && physics.ok ? _pgPhysicsCheckHtml(physics.data) : failBox(t('物料守恒与流向检查失败：'), physics)) +
+    '</div>';
+  showModal(t('组态检查'), html, '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>');
 };
 
 // ── #7：图谱管理下拉菜单（折叠 退役/重置/行业包导入导出 等重要操作）──────────────
@@ -3701,7 +3695,7 @@ window.pgInspectorSaveBasic = async function(nodeId) {
         z:                 z,
       });
       cell.setData(_ndMerged);
-      cell.setLabel(_pgNodeLabelText(_ndMerged));
+      _pgSetNodeLabel(cell, _pgNodeLabelText(_ndMerged));
     }
     showToast(t('节点属性已保存'), 'success');
   } catch (e) {
@@ -4205,7 +4199,7 @@ window.pgOpenStartCycleModal = async function(nodeId) {
   var html =
     '<div style="margin-bottom:10px">' +
       '<label style="display:block;font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-bottom:2px">' + t('周期类型') + '</label>' +
-      '<select class="form-input" id="pgNewCycleType">' + optionsHtml + '</select>' +
+      '<select class="form-select" id="pgNewCycleType">' + optionsHtml + '</select>' +
     '</div>' +
     '<div style="margin-bottom:10px">' +
       '<label style="display:block;font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-bottom:2px">' + t('开始时刻') + '</label>' +
@@ -4595,25 +4589,73 @@ window.pgOpenPlantCalendar = async function () {
   var shifts = current.shifts || [];
   var maintenance = current.maintenance_windows || [];
   function esc(v) { return escapeHtml(v || ''); }
-  function shiftRow(i) { var x = shifts[i] || {}; return '<div style="display:grid;grid-template-columns:1fr 110px;gap:8px"><input id="pgCalShiftName' + i + '" class="form-control" value="' + esc(x.name) + '" placeholder="' + t('班次名称') + '"><input id="pgCalShiftStart' + i + '" class="form-control" value="' + esc(x.start) + '" placeholder="HH:mm"></div>'; }
-  function maintRow(i) { var x = maintenance[i] || {}; return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="pgCalMaintStart' + i + '" class="form-control" value="' + esc(x.start) + '" placeholder="' + t('检修开始 ISO 时间') + '"><input id="pgCalMaintEnd' + i + '" class="form-control" value="' + esc(x.end) + '" placeholder="' + t('检修结束 ISO 时间') + '"></div>'; }
-  var body = '<div style="display:flex;flex-direction:column;gap:12px">' +
-    '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.65">' + t('所有导入与批次对齐均以此处生产日和周期时间坐标解释；历史原始时间戳不会被改写。') + '</div>' +
-    '<label>' + t('日历名称') + '<input id="pgCalName" class="form-control" value="' + esc(current.name || processCode + ' 日历') + '"></label>' +
-    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><label>' + t('生产日边界') + '<input id="pgCalDayStart" class="form-control" value="' + esc(current.production_day_start || '06:00') + '" placeholder="HH:mm"></label><label>' + t('时区') + '<input id="pgCalTimezone" class="form-control" value="' + esc(current.timezone || 'Asia/Shanghai') + '" placeholder="Asia/Shanghai"></label></div>' +
-    '<div><div style="font-weight:600;margin-bottom:6px">' + t('班次（按开始时间排序）') + '</div>' + shiftRow(0) + shiftRow(1) + shiftRow(2) + '</div>' +
-    '<div><div style="font-weight:600;margin-bottom:6px">' + t('检修期（开始与结束均为 ISO 时间）') + '</div>' + maintRow(0) + maintRow(1) + '</div>' +
-    '<label>' + t('周期坐标基准') + '<select id="pgCalBasis" class="form-control"><option value="cycle_start"' + ((current.cycle_basis || 'cycle_start') === 'cycle_start' ? ' selected' : '') + '>' + t('周期开始') + '</option><option value="production_day"' + (current.cycle_basis === 'production_day' ? ' selected' : '') + '>' + t('生产日开始') + '</option></select></label>' +
+  // Z1 界面普查：原版用了样式表里不存在的 form-control（输入框无样式、标签与输入挤在一行），
+  // 且要人手敲 HH:mm / ISO 时间串 / 时区名。改为规范表单组件 + 时间/日期时间选择器 + 时区下拉。
+  function isoToLocalInput(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function field(label, inner) { return '<div class="form-group" style="margin-bottom:0"><label class="form-label">' + label + '</label>' + inner + '</div>'; }
+  function shiftRow(i) {
+    var x = shifts[i] || {};
+    return '<div class="form-row" style="margin-bottom:8px">' +
+      '<input id="pgCalShiftName' + i + '" class="form-input" value="' + esc(x.name) + '" placeholder="' + t('班次名称，如 早班') + '">' +
+      '<input id="pgCalShiftStart' + i + '" class="form-input" type="time" value="' + esc(x.start) + '" style="flex:0 0 130px" aria-label="' + t('开始时间') + '">' +
+    '</div>';
+  }
+  function maintRow(i) {
+    var x = maintenance[i] || {};
+    return '<div class="form-row" style="margin-bottom:8px">' +
+      '<input id="pgCalMaintStart' + i + '" class="form-input" type="datetime-local" value="' + esc(isoToLocalInput(x.start)) + '" aria-label="' + t('检修开始') + '">' +
+      '<input id="pgCalMaintEnd' + i + '" class="form-input" type="datetime-local" value="' + esc(isoToLocalInput(x.end)) + '" aria-label="' + t('检修结束') + '">' +
+    '</div>';
+  }
+  var tz = current.timezone || 'Asia/Shanghai';
+  var tzList = ['Asia/Shanghai', 'Asia/Hong_Kong', 'Asia/Taipei', 'Asia/Singapore', 'Asia/Tokyo', 'UTC'];
+  if (tzList.indexOf(tz) < 0) tzList.unshift(tz);
+  var tzLabels = { 'Asia/Shanghai': '北京时间（Asia/Shanghai）', 'Asia/Hong_Kong': '香港时间（Asia/Hong_Kong）', 'Asia/Taipei': '台北时间（Asia/Taipei）', 'Asia/Singapore': '新加坡时间（Asia/Singapore）', 'Asia/Tokyo': '东京时间（Asia/Tokyo）', 'UTC': '协调世界时（UTC）' };
+  var tzOptions = tzList.map(function (z) { return '<option value="' + esc(z) + '"' + (z === tz ? ' selected' : '') + '>' + esc(t(tzLabels[z] || z)) + '</option>'; }).join('');
+  var sectionTitle = function (text, hint) {
+    return '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:6px">' + text +
+      (hint ? '<span style="font-weight:400;color:var(--text-muted);margin-left:6px">' + hint + '</span>' : '') + '</div>';
+  };
+  var body = '<div style="display:flex;flex-direction:column;gap:14px;font-size:calc(12px * var(--font-scale))">' +
+    '<div style="color:var(--text-secondary);line-height:1.65">' + t('所有导入与批次对齐均以此处生产日和周期时间坐标解释；历史原始时间戳不会被改写。') + '</div>' +
+    field(t('日历名称'), '<input id="pgCalName" class="form-input" value="' + esc(current.name || processCode + ' 日历') + '">') +
+    '<div class="form-row">' +
+      field(t('生产日边界'), '<input id="pgCalDayStart" class="form-input" type="time" value="' + esc(current.production_day_start || '06:00') + '">') +
+      field(t('时区'), '<select id="pgCalTimezone" class="form-select">' + tzOptions + '</select>') +
+    '</div>' +
+    '<div>' + sectionTitle(t('班次'), t('按开始时间排序，不用的行留空')) + shiftRow(0) + shiftRow(1) + shiftRow(2) + '</div>' +
+    '<div>' + sectionTitle(t('检修期'), t('开始与结束，不用的行留空')) + maintRow(0) + maintRow(1) + '</div>' +
+    field(t('周期坐标基准'), '<select id="pgCalBasis" class="form-select"><option value="cycle_start"' + ((current.cycle_basis || 'cycle_start') === 'cycle_start' ? ' selected' : '') + '>' + t('周期开始') + '</option><option value="production_day"' + (current.cycle_basis === 'production_day' ? ' selected' : '') + '>' + t('生产日开始') + '</option></select>') +
     '</div>';
   window._pgPlantCalendarId = current.id || null;
   showModal(t('工厂日历'), body, '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" style="margin-left:8px" ' + gwAction('pg.savePlantCalendar', processCode) + '>' + t('保存') + '</button>');
 };
+
 window.pgSavePlantCalendar = async function (processCode) {
   function val(id) { return ((document.getElementById(id) || {}).value || '').trim(); }
   var shifts = [];
-  for (var i = 0; i < 3; i++) { var name = val('pgCalShiftName' + i); var start = val('pgCalShiftStart' + i); if (name || start) shifts.push({ name: name, start: start }); }
+  for (var i = 0; i < 3; i++) {
+    var name = val('pgCalShiftName' + i); var start = val('pgCalShiftStart' + i);
+    if (!name && !start) continue;
+    if (!name || !start) { showToast(t('第 {n} 个班次请同时填写名称和开始时间', { n: i + 1 }), 'error'); return; }
+    shifts.push({ name: name, start: start });
+  }
   var maintenance = [];
-  for (var j = 0; j < 2; j++) { var startAt = val('pgCalMaintStart' + j); var endAt = val('pgCalMaintEnd' + j); if (startAt || endAt) maintenance.push({ start: startAt, end: endAt }); }
+  for (var j = 0; j < 2; j++) {
+    var startAt = val('pgCalMaintStart' + j); var endAt = val('pgCalMaintEnd' + j);
+    if (!startAt && !endAt) continue;
+    if (!startAt || !endAt) { showToast(t('第 {n} 个检修期请同时选择开始和结束时间', { n: j + 1 }), 'error'); return; }
+    var s = new Date(startAt), e = new Date(endAt);
+    if (isNaN(s.getTime()) || isNaN(e.getTime()) || e <= s) { showToast(t('第 {n} 个检修期的结束时间必须晚于开始时间', { n: j + 1 }), 'error'); return; }
+    maintenance.push({ start: s.toISOString(), end: e.toISOString() });
+  }
+  if (!val('pgCalDayStart')) { showToast(t('请选择生产日边界时间'), 'error'); return; }
   var token = await _pgRequestEditToken(); if (!token) return;
   var res = await window.api.plantCalendar.upsert(window._pgPlantCalendarId, { process_code: processCode, name: val('pgCalName'), production_day_start: val('pgCalDayStart'), timezone: val('pgCalTimezone'), shifts: shifts, maintenance_windows: maintenance, cycle_basis: val('pgCalBasis'), status: 'active' }, token);
   if (!res || res.ok === false) { showToast(t('保存工厂日历失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
@@ -4655,12 +4697,15 @@ async function pgOnProcessFilterChange(val) {
   _pgInvalidateOverlayRequest();
   _pgInvalidateReplayRequest();
   _pgOverlaySnapshotId = null;
+  _pgOverlayData = null;
+  _pgHideTaskDataBar();
+  var _detail = document.getElementById('pgOverlayDetails');
+  if (_detail) { _detail.innerHTML = ''; _detail.style.display = 'none'; }
   _pgClearReplayPanel();
   _pgClearRootCausePath();
   _pgCurrentProcessCode = val || '';
   _pgUpdateSetDefaultBtnState();
   await _pgLoadAndRender();
-  await _pgLoadOverlayCandidates();
   // #38-A：字典抽屉若已打开，切换工艺后同步刷新字段字典（跟随当前工艺）
   if (document.getElementById('pgDictPanel_field')) {
     try { await _pgDictLoadFields(); } catch (_e) {}
@@ -4885,7 +4930,7 @@ function _pgPortSelectHtml(selectId, ports, currentPort, label) {
     opts += '<option value="' + escapeHtml(p) + '"' + (p === currentPort ? ' selected' : '') + '>' + escapeHtml(p) + '</option>';
   });
   return '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + escapeHtml(label) + '</label>' +
-    '<select id="' + selectId + '" class="form-control" style="margin-top:4px">' + opts + '</select></div>';
+    '<select id="' + selectId + '" class="form-select" style="margin-top:4px">' + opts + '</select></div>';
 }
 
 // P0-D4：拉取流量类字段（standard_field_type='flow'），失败返回空数组
@@ -4910,7 +4955,7 @@ function _pgFlowFieldSelectHtml(selectId, currentCode, flowFields) {
     opts += '<option value="' + escapeHtml(f.field_code) + '"' + (f.field_code === currentCode ? ' selected' : '') + '>' + escapeHtml(lbl) + '</option>';
   });
   return '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('实际流量字段（物料衡算用·可选）') + '</label>' +
-    '<select id="' + selectId + '" class="form-control" style="margin-top:4px">' + opts + '</select>' +
+    '<select id="' + selectId + '" class="form-select" style="margin-top:4px">' + opts + '</select>' +
     '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted,#6c757d);margin-top:2px">' + t('绑定后，任务中该字段的实际值即作为本条边的实际流量参与节点物料平衡校验') + '</div></div>';
 }
 
@@ -5084,169 +5129,8 @@ window.pgOpenCodeRuleEditor = async function() {
     '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>', false);
 };
 
-function _pgRenderAreaStageModal() {
-  var areaRows = _pgAreaDefs.map(function(a) {
-    return '<tr>' +
-      '<td style="padding:4px 6px;font-family:var(--font-mono,monospace);font-size:calc(11px * var(--font-scale))">' + escapeHtml(a.area_code) + '</td>' +
-      '<td style="padding:4px 6px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(a.area_name) + '</td>' +
-      '<td style="padding:4px 6px;text-align:center;font-size:calc(12px * var(--font-scale))">' + escapeHtml(a.area_segment) + '</td>' +
-      '<td style="padding:4px 6px;text-align:center">' +
-        '<button class="btn btn-outline btn-xs" ' + gwAction('pg.deleteAreaDef', a.area_code) + ' ' +
-          'style="color:var(--danger);border-color:var(--danger);font-size:calc(10px * var(--font-scale))">' + t('删除') + '</button>' +
-      '</td>' +
-    '</tr>';
-  }).join('');
-
-  var stageRows = _pgStageDefs.map(function(s) {
-    return '<tr>' +
-      '<td style="padding:4px 6px;font-family:var(--font-mono,monospace);font-size:calc(11px * var(--font-scale))">' + escapeHtml(s.stage_code) + '</td>' +
-      '<td style="padding:4px 6px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(s.stage_name) + '</td>' +
-      '<td style="padding:4px 6px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(s.area_code || '—') + '</td>' +
-      '<td style="padding:4px 6px;text-align:center">' +
-        '<button class="btn btn-outline btn-xs" ' + gwAction('pg.deleteStageDef', s.stage_code) + ' ' +
-          'style="color:var(--danger);border-color:var(--danger);font-size:calc(10px * var(--font-scale))">' + t('删除') + '</button>' +
-      '</td>' +
-    '</tr>';
-  }).join('');
-
-  var areaOpts = _pgAreaDefs.map(function(a) {
-    return '<option value="' + escapeHtml(a.area_code) + '">' + escapeHtml(a.area_name) + '</option>';
-  }).join('');
-
-  var body =
-    // Tab 切换
-    '<div style="display:flex;gap:0;border-bottom:1px solid var(--border);margin-bottom:14px">' +
-      '<button class="btn btn-sm" id="pgAreaStageTab1" ' + gwAction('pg.areaStageTab', 1) + ' ' +
-        'style="border-radius:4px 4px 0 0;border-bottom:2px solid var(--primary);font-weight:600">' + t('区域 / 工段') + '</button>' +
-      '<button class="btn btn-sm btn-outline" id="pgAreaStageTab2" ' + gwAction('pg.areaStageTab', 2) + ' ' +
-        'style="border-radius:4px 4px 0 0;border-bottom:2px solid transparent">' + t('编号规则') + '</button>' +
-    '</div>' +
-
-    // 页1：区域/工段
-    '<div id="pgAreaStagePanel1" style="display:flex;gap:16px">' +
-
-    // 左：区域管理
-    '<div style="flex:1;min-width:0">' +
-      '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:8px">' + t('区域管理') + '</div>' +
-      '<table style="width:100%;border-collapse:collapse;margin-bottom:10px">' +
-        '<thead><tr style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' +
-          '<th style="text-align:left;padding:4px 6px">' + t('编码') + '</th>' +
-          '<th style="text-align:left;padding:4px 6px">' + t('名称') + '</th>' +
-          '<th style="text-align:center;padding:4px 6px" title="' + t('百位段：决定位号百位数，如 1→R-1xx') + '">' + t('段') + '</th>' +
-          '<th style="padding:4px 6px"></th>' +
-        '</tr></thead>' +
-        '<tbody id="pgAreaDefRows">' + (areaRows || '<tr><td colspan="4" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);padding:8px;text-align:center">' + t('暂无区域') + '</td></tr>') + '</tbody>' +
-      '</table>' +
-      '<div style="display:flex;gap:6px;align-items:flex-end">' +
-        '<div style="flex:1"><label style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('编码*') + '</label><input class="form-input" id="pgNewAreaCode" placeholder="AREA_RXN" style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale));margin-top:2px"></div>' +
-        '<div style="flex:1"><label style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('名称*') + '</label><input class="form-input" id="pgNewAreaName" placeholder="' + t('反应区') + '" style="font-size:calc(11px * var(--font-scale));margin-top:2px"></div>' +
-        '<div style="width:48px"><label style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('段') + '</label><input class="form-input" id="pgNewAreaSeg" type="number" min="1" max="9" value="1" style="font-size:calc(11px * var(--font-scale));margin-top:2px"></div>' +
-        '<button class="btn btn-outline btn-sm" ' + gwAction('pg.addAreaDef') + ' style="flex-shrink:0;white-space:nowrap">' + t('+ 新增') + '</button>' +
-      '</div>' +
-    '</div>' +
-
-    '<div style="width:1px;background:var(--border);margin:0 4px"></div>' +
-
-    // 右：工段管理
-    '<div style="flex:1;min-width:0">' +
-      '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:8px">' + t('工段管理') + '</div>' +
-      '<table style="width:100%;border-collapse:collapse;margin-bottom:10px">' +
-        '<thead><tr style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' +
-          '<th style="text-align:left;padding:4px 6px">' + t('编码') + '</th>' +
-          '<th style="text-align:left;padding:4px 6px">' + t('名称') + '</th>' +
-          '<th style="text-align:left;padding:4px 6px">' + t('归属区域') + '</th>' +
-          '<th style="padding:4px 6px"></th>' +
-        '</tr></thead>' +
-        '<tbody id="pgStageDefRows">' + (stageRows || '<tr><td colspan="4" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);padding:8px;text-align:center">' + t('暂无工段') + '</td></tr>') + '</tbody>' +
-      '</table>' +
-      '<div style="display:flex;gap:6px;align-items:flex-end">' +
-        '<div style="flex:1"><label style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('编码*') + '</label><input class="form-input" id="pgNewStageCode" placeholder="STG_FEED" style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale));margin-top:2px"></div>' +
-        '<div style="flex:1"><label style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('名称*') + '</label><input class="form-input" id="pgNewStageName" placeholder="' + t('进料工段') + '" style="font-size:calc(11px * var(--font-scale));margin-top:2px"></div>' +
-        '<div style="flex:1"><label style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('归属区域') + '</label>' +
-          '<select class="form-select" id="pgNewStageArea" style="font-size:calc(11px * var(--font-scale));margin-top:2px"><option value="">' + t('— 不限 —') + '</option>' + areaOpts + '</select></div>' +
-        '<button class="btn btn-outline btn-sm" ' + gwAction('pg.addStageDef') + ' style="flex-shrink:0;white-space:nowrap">' + t('+ 新增') + '</button>' +
-      '</div>' +
-    '</div>' +
-
-    '</div>' + // end pgAreaStagePanel1
-
-    // 页2：编号规则
-    '<div id="pgAreaStagePanel2" style="display:none">' +
-      _pgBuildCodeRuleEditorHtml() +
-    '</div>';
-
-  showModal(icon('settings',{size:16}) + ' ' + t('区域 / 工段管理'), body,
-    '<button class="btn btn-primary" ' + gwAction('pg.closeAreaStageModal') + '>' + t('完成') + '</button>',
-    false
-  );
-}
-
-window._pgAddAreaDef = async function() {
-  var code = ((document.getElementById('pgNewAreaCode') || {}).value || '').trim().toUpperCase();
-  var name = ((document.getElementById('pgNewAreaName') || {}).value || '').trim();
-  var seg  = parseInt((document.getElementById('pgNewAreaSeg') || {}).value || '1', 10);
-  if (!code || !name) { showToast(t('编码和名称不能为空'), 'error'); return; }
-  var token = await _pgRequestEditToken();
-  if (!token) return;
-  var res = await window.api.graph.upsertAreaDef({ area_code: code, area_name: name, area_segment: isNaN(seg) ? 1 : seg }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
-  if (typeof window.invalidateQuantityDict === 'function') window.invalidateQuantityDict();
-  showToast(t('区域已保存'), 'success');
-  await _pgLoadAreaStageDefs();
-  _pgRenderAreaStageModal();
-};
-
-window._pgDeleteAreaDef = async function(areaCode) {
-  var token = await _pgRequestEditToken();
-  if (!token) return;
-  var res = await window.api.graph.deleteAreaDef(areaCode, token);
-  if (!res || res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
-  showToast(t('已删除'), 'success');
-  await _pgLoadAreaStageDefs();
-  _pgRenderAreaStageModal();
-};
-
-window._pgAddStageDef = async function() {
-  var code  = ((document.getElementById('pgNewStageCode')  || {}).value || '').trim().toUpperCase();
-  var name  = ((document.getElementById('pgNewStageName')  || {}).value || '').trim();
-  var area  = ((document.getElementById('pgNewStageArea')  || {}).value || '') || null;
-  if (!code || !name) { showToast(t('编码和名称不能为空'), 'error'); return; }
-  var token = await _pgRequestEditToken();
-  if (!token) return;
-  var res = await window.api.graph.upsertStageDef({ stage_code: code, stage_name: name, area_code: area }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
-  showToast(t('工段已保存'), 'success');
-  await _pgLoadAreaStageDefs();
-  _pgRenderAreaStageModal();
-};
-
-window._pgDeleteStageDef = async function(stageCode) {
-  var token = await _pgRequestEditToken();
-  if (!token) return;
-  var res = await window.api.graph.deleteStageDef(stageCode, token);
-  if (!res || res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
-  showToast(t('已删除'), 'success');
-  await _pgLoadAreaStageDefs();
-  _pgRenderAreaStageModal();
-};
-
-// ── Tab 切换 ──────────────────────────────────────────────────────────────
-window._pgAreaStageTab = function(tab) {
-  var p1 = document.getElementById('pgAreaStagePanel1');
-  var p2 = document.getElementById('pgAreaStagePanel2');
-  var t1 = document.getElementById('pgAreaStageTab1');
-  var t2 = document.getElementById('pgAreaStageTab2');
-  if (!p1 || !p2) return;
-  if (tab === 1) {
-    p1.style.display = 'flex'; p2.style.display = 'none';
-    if (t1) { t1.style.borderBottom = '2px solid var(--primary)'; t1.style.fontWeight = '600'; t1.className = 'btn btn-sm'; }
-    if (t2) { t2.style.borderBottom = '2px solid transparent'; t2.style.fontWeight = ''; t2.className = 'btn btn-sm btn-outline'; }
-  } else {
-    p1.style.display = 'none'; p2.style.display = 'block';
-    if (t2) { t2.style.borderBottom = '2px solid var(--primary)'; t2.style.fontWeight = '600'; t2.className = 'btn btn-sm'; }
-    if (t1) { t1.style.borderBottom = '2px solid transparent'; t1.style.fontWeight = ''; t1.className = 'btn btn-sm btn-outline'; }
-  }
-};
+// Z1 按钮普查：「区域/工段管理」弹层的入口早在 V5.4 收官时已随工具栏按钮移除（区域/工段改由字典抽屉维护），
+// 弹层本体与 6 个按钮残留成无入口死代码，已删除。
 
 // ── 编号规则编辑器 ──────────────────────────────────────────────────────────
 
@@ -5293,7 +5177,7 @@ function _pgBuildCodeRuleEditorHtml() {
     '</tr>';
   }).join('');
 
-  return '<div style="font-size:calc(12px * var(--font-scale));margin-bottom:10px">' +
+  return '<div id="pgCodeRuleEditorRoot" style="font-size:calc(12px * var(--font-scale));margin-bottom:10px">' +
     '<div style="display:flex;gap:16px;margin-bottom:12px">' +
       '<div style="flex:1">' +
         '<label style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('格式模板') + '</label>' +
@@ -5410,9 +5294,10 @@ window._pgResetCodeRule = async function() {
       if (!result || result.ok === false) throw new Error(result && result.errorMsg || t('恢复失败'));
     } catch (e) { showToast(t('恢复失败：') + gwApiErr(e, t('未知错误')), 'error'); return; }
   } else { showToast(t('仅管理员可恢复编号规则'), 'error'); return; }
-  // 重新渲染规则编辑器面板
-  var panel = document.getElementById('pgAreaStagePanel2');
-  if (panel) panel.innerHTML = _pgBuildCodeRuleEditorHtml();
+  // 重新渲染规则编辑器（Z1 按钮普查：原先找的 pgAreaStagePanel2 属于已无入口的旧弹层，
+  // 恢复默认后提示成功、表单却仍显示旧规则）
+  var editorRoot = document.getElementById('pgCodeRuleEditorRoot');
+  if (editorRoot) editorRoot.outerHTML = _pgBuildCodeRuleEditorHtml();
   showToast(t('已恢复为默认编号规则'), 'success');
 };
 
@@ -6963,11 +6848,11 @@ function _pgRenderDeviceEventModal(events, nodes) {
           '<select class="form-select form-input-sm" id="pgEvtType" style="height:30px;font-size:calc(11px * var(--font-scale))">' + typeOptions + '</select></div>' +
         '<div class="form-group" style="margin:0;flex:1;min-width:140px"><label class="form-label" style="font-size:calc(11px * var(--font-scale))">' + t('描述') + '</label>' +
           '<input class="form-input form-input-sm" id="pgEvtDesc" placeholder="' + t('简述事件内容') + '" style="height:30px;font-size:calc(11px * var(--font-scale))"></div>' +
-        '<div class="form-group" style="margin:0;width:155px"><label class="form-label" style="font-size:calc(11px * var(--font-scale))">' + t('开始时间') + '</label>' +
+        '<div class="form-group" style="margin:0;flex:0 0 190px"><label class="form-label" style="font-size:calc(11px * var(--font-scale))">' + t('开始时间') + '</label>' +
           '<input class="form-input form-input-sm" id="pgEvtStart" type="datetime-local" value="' + nowStr + '" style="height:30px;font-size:calc(11px * var(--font-scale))"></div>' +
-        '<div class="form-group" style="margin:0;width:155px"><label class="form-label" style="font-size:calc(11px * var(--font-scale))">' + t('结束时间（可选）') + '</label>' +
+        '<div class="form-group" style="margin:0;flex:0 0 190px"><label class="form-label" style="font-size:calc(11px * var(--font-scale))">' + t('结束时间（可选）') + '</label>' +
           '<input class="form-input form-input-sm" id="pgEvtEnd" type="datetime-local" style="height:30px;font-size:calc(11px * var(--font-scale))"></div>' +
-        '<div class="form-group" style="margin:0;width:80px"><label class="form-label" style="font-size:calc(11px * var(--font-scale))">' + t('严重程度') + '</label>' +
+        '<div class="form-group" style="margin:0;flex:0 0 100px"><label class="form-label" style="font-size:calc(11px * var(--font-scale))">' + t('严重程度') + '</label>' +
           '<select class="form-select form-input-sm" id="pgEvtSev" style="height:30px;font-size:calc(11px * var(--font-scale))">' +
             '<option value="info">' + t('一般') + '</option><option value="warning" selected>' + t('警告') + '</option><option value="critical">' + t('严重') + '</option>' +
           '</select></div>' +
@@ -7097,12 +6982,12 @@ async function _pgDictLoadPropCorr() {
  * 尾参 el（el.value/el.checked）；原显式传 event 的改读尾参 ev。
  * ══════════════════════════════════════════════════════════════════════════ */
 gwRegisterActions({
-  // D1：权威证据快照空态的去处——快照由导入流水线走到"确认批次 → 建任务"时自动冻结。
-  'pg.gotoIngestPipeline': function () { switchPage('page-data-gateway'); },
   // ── 工具栏 ──────────────────────────────────────────────────────────────
   'pg.processFilterChange': function (el) { pgOnProcessFilterChange(el.value); },
   'pg.viewModeChange': function (el) { pgOnViewModeChange(el.value); },
-  'pg.overlaySnapshotChange': function () { _pgInvalidateOverlayRequest(); _pgInvalidateReplayRequest(); _pgOverlaySnapshotId = null; _pgClearReplayPanel(); _pgClearRootCausePath(t('已切换证据快照，请加载叠加')); _pgOverlayStatus(t('已切换证据快照，请加载叠加')); },
+  'pg.toggleOverlayDetails': function () { pgToggleOverlayDetails(); },
+  'pg.toggleReplay': function () { pgToggleReplay(); },
+  'pg.runConfigCheck': function () { pgRunConfigCheck(); },
   'pg.replayCursorChange': function (el) { pgReplayCursorChange(el.value); },
   'pg.setDefaultProcess': function () { pgSetDefaultProcess(); },
   'pg.returnToEditor': function () { pgReturnToEditor(); },
@@ -7110,16 +6995,11 @@ gwRegisterActions({
   'pg.zoomIn': function () { pgZoomIn(); },
   'pg.zoomOut': function () { pgZoomOut(); },
   'pg.zoomFit': function () { pgZoomFit(); },
+  'pg.toggleCanvasFullscreen': function () { pgToggleCanvasFullscreen(); },
   'pg.zoomReset': function () { pgZoomReset(); },
   'pg.reload': function () { pgReload(); },
-  'pg.loadDataOverlay': function () { pgLoadDataOverlay(); },
   'pg.clearDataOverlay': function () { pgClearDataOverlay(); },
-  'pg.openTaskFromSubgraph': function () { pgOpenTaskFromSubgraph(); },
-  'pg.createTaskFromSubgraph': function () { pgCreateTaskFromSubgraph(); },
-  'pg.openVersionMoc': function () { pgOpenVersionMoc(); },
   'pg.runRootCausePath': function () { pgRunRootCausePath(); },
-  'pg.runPhysicsValidation': function () { pgRunPhysicsValidation(); },
-  'pg.runReadiness': function () { pgRunReadiness(); },
   'pg.exportDrawing': function () { pgExportDrawing(); },
   'pg.toggleGraphMgmtMenu': function (el, ev) { pgToggleGraphMgmtMenu(ev); },
   'pg.importDxf': function () { pgImportDxf(); },
@@ -7142,6 +7022,7 @@ gwRegisterActions({
     else if (key === 'importBundledPack') pgImportBundledPack();
     else if (key === 'exportCurrentProcess') pgExportCurrentProcess();
     else if (key === 'resetToBuiltin') pgResetToBuiltin();
+    else if (key === 'versionMoc') pgOpenVersionMoc();
   },
   'pg.retireOldTables': function () { closeModal(); setTimeout(pgRetireOldTables, 100); },
   'pg.importBundledPack': function () { pgImportBundledPack(); },
@@ -7197,12 +7078,6 @@ gwRegisterActions({
   'pg.filterPackCards': function (el) { window._pgFilterPackCards(el.value); },
 
   // ── 区域 / 工段管理弹窗 ─────────────────────────────────────────────────
-  'pg.deleteAreaDef': function (areaCode) { window._pgDeleteAreaDef(areaCode); },
-  'pg.deleteStageDef': function (stageCode) { window._pgDeleteStageDef(stageCode); },
-  'pg.areaStageTab': function (tab) { window._pgAreaStageTab(tab); },
-  'pg.addAreaDef': function () { window._pgAddAreaDef(); },
-  'pg.addStageDef': function () { window._pgAddStageDef(); },
-  'pg.closeAreaStageModal': function () { closeModal(); _pgLoadAreaStageDefs(); },
 
   // ── 位号编号规则编辑器 ──────────────────────────────────────────────────
   'pg.previewCode': function (type) { window._pgPreviewCode(type); },

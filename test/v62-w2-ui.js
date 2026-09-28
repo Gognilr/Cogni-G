@@ -71,7 +71,7 @@ check('007', () => {
 
 check('008', () => {
   assert(page.includes('V6.2 W2'));
-  assert(page.includes('批次时间轴回放'));
+  assert(page.includes("t('时间回放')")); // Z1 ㊽：回放标题改为「时间回放」（文件来源证据没有批次），入口在任务数据条
   assert(page.includes('事件'));
   assert(page.includes('质量'));
   assert(page.includes('化验'));
@@ -84,7 +84,9 @@ check('009', () => {
   assert(page.includes("leave_page-process-graph"));
   assert(page.includes("pgClearDataOverlay"));
   assert(page.includes("pgOnProcessFilterChange"));
-  assert(page.includes('data-pg-view-modes="run,analysis,config,audit"'));
+  // Z1 ㊽：回放不再挂视图显隐（原四视图已收成两个），由任务数据条「时间回放」按需展开
+  assert(page.includes("gwAction('pg.toggleReplay')"));
+  assert(/'<div id="pgReplayPanel" class="data-panel"/.test(page), '回放面板不得再挂 data-pg-view-modes（挂了会被视图切换藏掉）');
 });
 
 check('010', () => {

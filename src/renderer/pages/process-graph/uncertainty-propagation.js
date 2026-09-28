@@ -531,7 +531,13 @@ function _pgClearRootCausePathHighlight() {
   }
   _pgRcaHighlightedNodeIds = [];
   _pgRcaHighlightedEdgeIds = [];
-  _pgApplySubgraphSelection();
+  // 熄灭后恢复节点边框（当前选中节点保持高亮）。原由子图选择模块代劳，Z1 ㊽ 撤下子图建任务后就地恢复
+  _pgGraph.getNodes().forEach(function (node) {
+    var data = node.getData() || {};
+    var current = node.id === _pgSelectedNodeId;
+    node.attr('body/stroke', current ? 'var(--color-status-info, #3B82F6)' : (_PG_NODE_TYPE_COLORS[data.node_type] || 'var(--color-border-subtle)'));
+    node.attr('body/strokeWidth', current ? 2.5 : 1.5);
+  });
 }
 
 /** 桑基带上图：只改边的绘制，不动任何节点位置（方案 §4）。 */

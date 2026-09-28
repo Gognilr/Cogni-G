@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('assert');
+const { fillInitFormAndSubmit } = require('./helpers/ui-first-login');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -32,11 +33,8 @@ function wait(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
     win.on('dialog', (dialog) => dialog.dismiss().catch(() => {}));
 
     await win.waitForSelector('#authInitForm', { state: 'visible', timeout: 60000 });
-    await win.fill('#initDisplayName', ADMIN.displayName);
-    await win.fill('#initUsername', ADMIN.username);
-    await win.fill('#initPassword', ADMIN.password);
-    await win.fill('#initPasswordConfirm', ADMIN.password);
-    await win.click('#authSubmitBtn');
+    // ㊸：填表后核对四字段、空字段先取证落盘再重填一次（完整 verify 中偶发「只剩用户名为空」）
+    await fillInitFormAndSubmit(win, ADMIN, 'v68-a5-three-page-evidence');
     await win.waitForFunction(() => {
       const auth = document.getElementById('authOverlay');
       const startup = document.getElementById('startupOverlay');

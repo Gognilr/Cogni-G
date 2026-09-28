@@ -233,7 +233,7 @@
       '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
         escapeHtml(t('每个来源系统首次接入时在此登记一次（来源、厂区/装置、工艺、文件命名规则、表结构、时区、质量码与单位约定）；发布后同来源的后续文件将自动复用，无需重复配置。')) +
       '</div>' +
-      '<div style="margin-top:8px"><button class="gw-btn gw-btn-primary" ' + gwAction('src.openWizardCreate') + '>' + escapeHtml(t('登记新来源')) + '</button></div>' +
+      '<div style="margin-top:8px"><button class="gw-btn primary" ' + gwAction('src.openWizardCreate') + '>' + escapeHtml(t('登记新来源')) + '</button></div>' +
     '</div>';
 
     // ⚠ 空态分支**必须**也接向导（V6.7 J6）。原实现在这里直接 return 空态，
@@ -256,7 +256,7 @@
       if (p.status === 'draft') {
         actions =
           '<button class="gw-btn gw-btn-sm" ' + gwAction('src.openWizardEdit', p.profile_id, p.version) + '>' + escapeHtml(t('编辑草稿')) + '</button> ' +
-          '<button class="gw-btn gw-btn-sm gw-btn-primary" ' + gwAction('src.publishProfile', p.profile_id, p.version, p.revision) + '>' + escapeHtml(t('发布')) + '</button>';
+          '<button class="gw-btn gw-btn-sm primary" ' + gwAction('src.publishProfile', p.profile_id, p.version, p.revision) + '>' + escapeHtml(t('发布')) + '</button>';
       } else if (p.status === 'approved') {
         actions =
           '<button class="gw-btn gw-btn-sm" ' + gwAction('src.openWizardRevise', p.profile_id, p.version) + '>' + escapeHtml(t('基于此建新版本')) + '</button> ' +
@@ -345,7 +345,7 @@
       '<div style="margin-top:12px"><div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:6px">' + escapeHtml(t('质量码约定（源文件编码 → 系统统一编码）')) + '</div>' + _kvRowsHtml('Quality', _wizardQualityKv) + '</div>' +
       '<div style="margin-top:12px"><div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:6px">' + escapeHtml(t('单位换算约定（源单位 → 目标单位）')) + '</div>' + _kvRowsHtml('Unit', _wizardUnitKv) + '</div>' +
       '<div style="margin-top:14px;display:flex;gap:8px">' +
-        '<button class="gw-btn gw-btn-primary" ' + (_wizardSaving ? 'disabled' : '') + ' ' + gwAction('src.saveDraft') + '>' + escapeHtml(_wizardSaving ? t('保存中…') : t('保存草稿')) + '</button>' +
+        '<button class="gw-btn primary" ' + (_wizardSaving ? 'disabled' : '') + ' ' + gwAction('src.saveDraft') + '>' + escapeHtml(_wizardSaving ? t('保存中…') : t('保存草稿')) + '</button>' +
         '<button class="gw-btn" ' + gwAction('src.closeWizard') + '>' + escapeHtml(t('取消')) + '</button>' +
       '</div>' +
     '</div>';
@@ -643,7 +643,7 @@
             '<input type="checkbox" ' + (allSelected ? 'checked' : '') + ' ' + gwAction.on('change', 'src.legacyToggleAll') + '> ' +
             escapeHtml(t('全选可引用的 {n} 条', { n: selectable.length })) +
           '</label>' +
-          '<button class="gw-btn gw-btn-primary gw-btn-sm" ' + (selectedCount ? '' : 'disabled') + ' ' +
+          '<button class="gw-btn primary gw-btn-sm" ' + (selectedCount ? '' : 'disabled') + ' ' +
             gwAction('src.legacyUseSelected') + '>' +
             escapeHtml(t('把所选 {n} 条一起带入映射规则发布', { n: selectedCount })) + '</button>' +
           '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
@@ -892,7 +892,7 @@
         escapeHtml(t('发布时会把审批说明与最新影响范围哈希在同一事务内写入治理记录；影响范围变化会阻断发布。')) +
       '</div></div>';
 
-    var previewBtn = '<button class="gw-btn gw-btn-primary" ' + (_pubPreviewing ? 'disabled' : '') + ' ' + gwAction('src.previewMappingImpact') + '>' +
+    var previewBtn = '<button class="gw-btn primary" ' + (_pubPreviewing ? 'disabled' : '') + ' ' + gwAction('src.previewMappingImpact') + '>' +
       escapeHtml(_pubPreviewing ? t('预览中…') : t('预览影响')) + '</button>';
     var publishBtn = '<button class="gw-btn" ' + (_pubPublishing ? 'disabled' : '') + ' ' + gwAction('src.confirmPublishMappingRevision') + '>' +
       escapeHtml(_pubPublishing ? t('发布中…') : t('确认发布映射版本')) + '</button>';
@@ -1423,7 +1423,7 @@
     '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
     '<div style="margin-top:10px;display:flex;align-items:center;gap:10px">' +
       '<span style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('已勾选 {n} 份', { n: selectedCount })) + '</span>' +
-      '<button class="gw-btn gw-btn-primary" ' + (_bfRunning || !selectedCount ? 'disabled' : '') + ' ' + gwAction('src.confirmBackfill') + '>' +
+      '<button class="gw-btn primary" ' + (_bfRunning || !selectedCount ? 'disabled' : '') + ' ' + gwAction('src.confirmBackfill') + '>' +
         escapeHtml(_bfRunning ? t('回灌中…') : t('确认安全回灌所选回执')) + '</button>' +
     '</div>';
   }

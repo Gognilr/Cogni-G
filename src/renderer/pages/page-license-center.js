@@ -181,16 +181,21 @@
       // 机器指纹（问题 2.4：置于右列首位，方便先复制指纹再激活）
       '<div class="data-panel">',
       '  <div class="data-panel-head"><span class="data-panel-title">' + t('机器指纹') + '</span></div>',
+      // Z1 界面普查：卡片由 .card 迁到 .data-panel 后，.license-right-compact .card 的内边距规则失效，正文贴左框；
+      // 按 data-panel 规范包一层 data-panel-body
+      '  <div class="data-panel-body">',
       '  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">',
       '    <code id="machineFingerprint" style="font-family:monospace;font-size:calc(11px * var(--font-scale));background:var(--bg-tertiary,var(--color-legacy-2a3340));padding:5px 10px;border-radius:6px;user-select:all;flex:1;min-width:0;word-break:break-all">' + escapeHtml(fingerprint) + '</code>',
-      '    <button class="btn btn-secondary btn-sm" ' + gwAction('license.copyFingerprint') + ' style="white-space:nowrap;flex-shrink:0">' + t('复制') + '</button>',
+      '    <button class="btn btn-outline btn-sm" ' + gwAction('license.copyFingerprint') + ' style="white-space:nowrap;flex-shrink:0">' + t('复制') + '</button>',
       '  </div>',
       '  <div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:6px">' + t('提供给许可证颁发方以绑定机器授权') + '</div>',
+      '  </div>',
       '</div>',
 
       // 导入/更换
       '<div class="data-panel">',
       '  <div class="data-panel-head"><span class="data-panel-title">' + (status.tier ? t('更新/替换许可证') : t('激活许可证')) + '</span></div>',
+      '  <div class="data-panel-body">',
       !status.tier ? [
         '  <div style="background:var(--bg-tertiary,var(--color-legacy-2a3340));border-radius:8px;padding:12px;margin-bottom:12px;font-size:calc(12px * var(--font-scale));line-height:1.8;color:var(--text-secondary)">',
         '    <div style="font-weight:600;color:var(--text-primary);margin-bottom:6px">' + t('激活步骤') + '</div>',
@@ -205,24 +210,27 @@
       '      border-radius:6px;padding:8px;margin-bottom:8px"></textarea>',
       '  <div style="display:flex;gap:8px">',
       '    <button class="btn btn-primary btn-sm" ' + gwAction('license.import') + '>' + t('验证并导入') + '</button>',
-      '    <button class="btn btn-secondary btn-sm" ' + gwAction('license.loadFromFile') + '>' + t('从文件加载') + '</button>',
+      '    <button class="btn btn-outline btn-sm" ' + gwAction('license.loadFromFile') + '>' + t('从文件加载') + '</button>',
       '  </div>',
       '  <div id="licenseImportResult" style="margin-top:8px;font-size:calc(12px * var(--font-scale))"></div>',
+      '  </div>',
       '</div>',
 
       // 升级申请
       (status.tier && status.tier !== 'flagship' ? [
         '<div class="data-panel">',
         '  <div class="data-panel-head"><span class="data-panel-title">' + t('申请版本升级') + '</span></div>',
+        '  <div class="data-panel-body">',
         '  <div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' + t('生成升级请求报文发送给许可证颁发方，收到新许可证后在上方重新导入。') + '</div>',
         '  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">',
-        '    <select class="btn btn-outline btn-sm" id="upgradeTargetTier">',
+        '    <select class="form-select form-input-sm" id="upgradeTargetTier">',
         (status.tier === 'standard' ? '      <option value="enterprise">' + t('升级至企业版') + '</option>' : ''),
         '      <option value="flagship">' + t('升级至旗舰版') + '</option>',
         '    </select>',
         '    <button class="btn btn-outline btn-sm" ' + gwAction('license.generateUpgradeRequest') + '>' + t('生成请求') + '</button>',
         '  </div>',
         '  <div id="upgradeRequestResult" style="margin-top:10px"></div>',
+        '  </div>',
         '</div>',
       ].join('') : ''),
 
@@ -242,8 +250,8 @@
       '<div class="page-container flex-col h-full">',
       '<div class="data-panel flex-1 overflow-y-auto" style="padding:20px"><div class="license-center-wrap">',
       statusCard,
-      '<div class="license-two-col">',
-      '<div class="license-col">' + leftCol + '</div>',
+      '<div class="license-two-col' + (leftCol ? '' : ' is-single') + '">',
+      leftCol ? '<div class="license-col">' + leftCol + '</div>' : '',
       '<div class="license-col license-right-compact">' + rightCol + '</div>',
       '</div>',
       tierCard,
@@ -378,7 +386,7 @@
         '<pre style="background:var(--bg-tertiary,var(--color-legacy-2a3340));border-radius:6px;padding:10px;font-size:calc(11px * var(--font-scale));' +
           'white-space:pre-wrap;word-break:break-all;max-height:160px;overflow-y:auto">' +
           escapeHtml(json) + '</pre>' +
-        '<button class="btn btn-secondary btn-sm" ' + gwAction('license.copyUpgradeRequest') + ' style="margin-top:6px">' + t('复制报文') + '</button>';
+        '<button class="btn btn-outline btn-sm" ' + gwAction('license.copyUpgradeRequest') + ' style="margin-top:6px">' + t('复制报文') + '</button>';
       window._upgradeRequestJson = json;
     } catch (e) {
       resultEl.innerHTML = '<span style="color:var(--danger)">' + t('生成失败：') + escapeHtml(String(e)) + '</span>';
@@ -407,7 +415,7 @@
         'background:var(--bg-tertiary,var(--color-legacy-2a3340));color:var(--text-primary);border:1px solid var(--border);' +
         'border-radius:6px;padding:8px"></textarea>' +
       '<div style="display:flex;gap:8px;margin-top:8px">' +
-        '<button class="btn btn-secondary btn-sm" ' + gwAction('license.loadFromFile') + '>' + t('从文件加载') + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('license.loadFromFile') + '>' + t('从文件加载') + '</button>' +
       '</div>' +
       '<div id="licenseImportResult" style="margin-top:8px;font-size:calc(12px * var(--font-scale))"></div>',
       '<button class="btn btn-outline" ' + gwAction('license.closeModal') + '>' + t('取消') + '</button>' +

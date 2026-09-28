@@ -9,24 +9,27 @@ import { getDatabase } from '../main/database';
 import { industrialQuantityService } from './industrial-quantity-service';
 import { goldenCohortMemberSnapshotIds, goldenCohortService } from './golden-cohort-service';
 import type { GoldenCohortFieldEnvelope, GoldenCohortSelection } from '../shared/contracts/golden-cohort';
+import { FILE_EVIDENCE_KIND, FILE_EVIDENCE_LABEL, fileEvidenceRef, isFileEvidenceRef, listFileEvidenceCandidates, loadFileEvidenceAuthority } from './file-evidence-snapshot-ref';
 
 type JsonObject = Record<string, unknown>;
 
 interface SnapshotAuthority {
   snapshot_id: string;
   task_id: number;
-  batch_id: string;
+  /** Z1 ㊹：文件来源证据没有生产批次，以下批次字段为 null；batch_process_code 取任务工艺 */
+  batch_id: string | null;
   evidence_status: string;
   data_grade: string | null;
   snapshot_created_at: string;
   derivation_source: string;
   evidence_json: string;
   task_process_code: string;
-  task_batch_id: string;
-  batch_no: string;
+  task_batch_id: string | null;
+  batch_no: string | null;
   batch_process_code: string;
   batch_quality_grade: string | null;
-  batch_status: string;
+  batch_status: string | null;
+  evidence_kind?: 'AUTHORITATIVE' | typeof FILE_EVIDENCE_KIND;
 }
 
 interface TaskValue {
@@ -110,6 +113,31 @@ function stringArrayRef(refs: JsonObject, pluralKey: string, singularKey: string
 function loadSnapshotAuthority(snapshotId: string): SnapshotAuthority {
   const id = typeof snapshotId === 'string' ? snapshotId.trim() : '';
   if (!id) throw new GraphOverlayError('SNAPSHOT_ID_REQUIRED', '必须选择权威生产证据快照');
+  if (isFileEvidenceRef(id)) {
+    // Z1 ㊹：文件来源证据走独立分支，不经过、也不放宽下面的权威判定
+    let file;
+    try { file = loadFileEvidenceAuthority(getDatabase(), id); } catch (error) {
+      throw new GraphOverlayError(String((error as { errorCode?: string }).errorCode || 'FILE_EVIDENCE_INVALID'), (error as Error).message);
+    }
+    return {
+      snapshot_id: file.snapshot_ref,
+      task_id: file.task_id,
+      batch_id: null,
+      evidence_status: file.evidence_status,
+      data_grade: null,
+      snapshot_created_at: file.published_at,
+      derivation_source: 'TASK_FILE_EVIDENCE',
+      // 不携带任何黄金 / 校正引用：批次相关附加比对对文件证据一律「未引用」
+      evidence_json: '{}',
+      task_process_code: file.process_code,
+      task_batch_id: null,
+      batch_no: null,
+      batch_process_code: file.process_code,
+      batch_quality_grade: null,
+      batch_status: null,
+      evidence_kind: FILE_EVIDENCE_KIND,
+    };
+  }
   const row = getDatabase().prepare(`SELECT
       snapshot.id AS snapshot_id,
       snapshot.task_id,
@@ -713,9 +741,54 @@ function projectUncertainty(
 
 export class GraphDataOverlayService {
   /** Minimal authority resolution for IPC ACL checks before any overlay data is projected. */
+  /** Z1 ㊹：文件来源证据按任务过访问控制（没有批次根）；权威快照返回空数组。 */
+  resolveAccessTaskIds(snapshotId: string): number[] {
+    const id = typeof snapshotId === 'string' ? snapshotId.trim() : '';
+    if (!isFileEvidenceRef(id)) return [];
+    try { return [loadFileEvidenceAuthority(getDatabase(), id).task_id]; } catch (error) {
+      throw new GraphOverlayError(String((error as { errorCode?: string }).errorCode || 'FILE_EVIDENCE_INVALID'), (error as Error).message);
+    }
+  }
+
+  /** Z1 ㊹：文件来源证据候选（未关联确认生产批次的任务）；权限过滤由 IPC 逐任务做。 */
+  /**
+   * Z1 ㊽：从任务进入流程图——按任务找它可叠加的那份证据快照。
+   * 先认按确认批次冻结的权威快照（与 listCandidates 同口径），没有再取该任务最新的文件来源快照；
+   * 都没有返回 null（界面据此如实说明「还没有冻结的数据」）。访问控制由调用方（IPC）按任务 / 批次做。
+   */
+  findSnapshotForTask(taskId: number): Record<string, unknown> | null {
+    if (!Number.isSafeInteger(taskId) || taskId <= 0) throw new GraphOverlayError('TASK_ID_REQUIRED', '必须指定任务');
+    const db = getDatabase();
+    const task = db.prepare('SELECT id, task_code, task_name, process_code, production_batch_id FROM analysis_tasks WHERE id=?')
+      .get(taskId) as { id: number; task_code: string | null; task_name: string | null; process_code: string | null; production_batch_id: string | null } | undefined;
+    if (!task) throw new GraphOverlayError('TASK_NOT_FOUND', '任务不存在或已被删除');
+    const base = { task_id: task.id, task_code: task.task_code, task_name: task.task_name, process_code: task.process_code };
+    if (task.production_batch_id) {
+      const row = db.prepare(`SELECT snapshot.id AS snapshot_id, snapshot.batch_id, batch.batch_no, batch.process_code
+        FROM production_evidence_snapshots snapshot
+        JOIN production_batches batch ON batch.id=snapshot.batch_id
+        WHERE snapshot.task_id=? AND snapshot.batch_id=? AND batch.status='confirmed'
+          AND snapshot.derivation_source='SERVER_DB_FACTS' AND batch.process_code=?
+        ORDER BY snapshot.created_at DESC, snapshot.id LIMIT 1`).get(task.id, task.production_batch_id, task.process_code) as Record<string, unknown> | undefined;
+      if (row) return { ...base, snapshot_id: row.snapshot_id, evidence_kind: 'AUTHORITATIVE', batch_id: row.batch_id, batch_no: row.batch_no ?? null, process_code: row.process_code };
+      return null;
+    }
+    // 未关联批次：取该任务最新一份文件来源快照（有效性在 get / replay 时由 loadFileEvidenceAuthority 再验一遍）
+    const file = db.prepare(`SELECT id FROM task_file_evidence_snapshots
+      WHERE task_id=? AND evidence_status='BLOCKED' AND process_code=?
+      ORDER BY published_at DESC, id LIMIT 1`).get(task.id, task.process_code) as { id: string } | undefined;
+    return file ? { ...base, snapshot_id: fileEvidenceRef(String(file.id)), evidence_kind: FILE_EVIDENCE_KIND, batch_id: null, batch_no: null } : null;
+  }
+
+  listFileCandidates(processCode?: string, limit = 100): Array<Record<string, unknown>> {
+    const normalized = typeof processCode === 'string' && processCode.trim() ? processCode.trim() : null;
+    return listFileEvidenceCandidates(getDatabase(), normalized, limit);
+  }
+
   resolveAccessBatchIds(snapshotId: string): string[] {
     const id = typeof snapshotId === 'string' ? snapshotId.trim() : '';
     if (!id) throw new GraphOverlayError('SNAPSHOT_ID_REQUIRED', '必须选择权威生产证据快照');
+    if (isFileEvidenceRef(id)) return [];
     const root = getDatabase().prepare(`SELECT batch_id,evidence_json
       FROM production_evidence_snapshots WHERE id=?`).get(id) as { batch_id: string; evidence_json: string } | undefined;
     if (!root) throw new GraphOverlayError('EVIDENCE_SNAPSHOT_NOT_FOUND', '生产证据快照不存在');
@@ -931,6 +1004,9 @@ export class GraphDataOverlayService {
 
     return {
       available: true,
+      // Z1 ㊹：证据类别必须随结果一起声明，界面据此标注「文件来源证据 · 未关联确认生产批次」
+      evidence_kind: authority.evidence_kind ?? 'AUTHORITATIVE',
+      evidence_label: authority.evidence_kind === FILE_EVIDENCE_KIND ? FILE_EVIDENCE_LABEL : null,
       authority: {
         snapshot_id: authority.snapshot_id,
         snapshot_created_at: authority.snapshot_created_at,

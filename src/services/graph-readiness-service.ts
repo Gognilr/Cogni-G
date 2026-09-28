@@ -447,9 +447,9 @@ export class GraphReadinessService {
       measurement_gate_blocked_codes: binding.blockedCodes,
     },
       statusImpact(status,
-        '图谱测点绑定、单位/量纲、变量角色和 I3 绑定消费门均已通过。',
+        '图谱测点绑定、单位/量纲、变量角色和测点绑定检查均已通过。',
         '测点绑定可以读取，但仍有部分静态语义事实未完成。',
-        '存在无测点节点、字段缺失、单位/量纲/角色缺失或 I3 fail-closed 阻断；不能把图谱值当作可消费事实。',
+        '存在无测点节点、字段缺失、单位/量纲/角色缺失，或测点绑定检查未通过；这些图谱值暂不能当作可用数据。',
         '当前没有可检查的测点绑定。'),
       { action: '在图谱和测点语义维护入口补齐字段绑定、单位量纲、角色、安装/量程/采样/标定及来源策略。', owner_role: '仪表与工艺数据管理员', entrypoint: '工艺图谱/测点语义' });
   }
@@ -557,9 +557,9 @@ export class GraphReadinessService {
       statusImpact(status,
         '关键物料流股、衡算模型和作用域约束均有可复核事实。',
         '衡算主链可读，但库存项或作用域约束尚未完整登记。',
-        '流量边、流量字段或正式 I2 v2 模型缺失/失效，不能进行可信衡算或约束决策。',
+        '流量边、流量字段或正式物料平衡模型缺失/失效，不能进行可信衡算或约束决策。',
         '当前没有物料流边，暂不适用该检查。'),
-      { action: '补齐流量字段、库存项、有效 I2 v2 模型及工艺/节点/字段约束。', owner_role: '工艺与模型管理员', entrypoint: '衡算模型/约束规则' });
+      { action: '补齐流量字段、库存项、有效的物料平衡模型及工艺/节点/字段约束。', owner_role: '工艺与模型管理员', entrypoint: '衡算模型/约束规则' });
   }
 
   private checkExternalGovernance(facts: GraphFacts): GraphReadinessCheck {
@@ -617,7 +617,7 @@ export class GraphReadinessService {
     const db = this.db();
     if (!hasTable(db, 'ml_model_registry')) {
       return this.makeCheck('MODEL_COVERAGE', 'BLOCKED', { counts: { active_models: 0, qualified_models: 0, feature_schemas: 0, ood_passed: 0 } },
-        '模型注册表不可用，无法证明模型覆盖。', { action: '建立模型注册、资格、特征 schema 和 OOD 验证事实。', owner_role: '模型治理管理员', entrypoint: '模型注册与资格' });
+        '模型注册表不可用，无法证明模型覆盖。', { action: '建立模型注册、资格、特征定义和适用范围验证记录。', owner_role: '模型治理管理员', entrypoint: '模型注册与资格' });
     }
     const activeModels = db.prepare("SELECT * FROM ml_model_registry WHERE process_code=? AND lower(status)='active' ORDER BY id DESC").all(processCode) as DatabaseRow[];
     const schemas = hasTable(db, 'ml_window_feature_schemas')
@@ -663,18 +663,18 @@ export class GraphReadinessService {
       models: modelEvidence,
     },
       statusImpact(status,
-        '当前工艺有已激活且已资格化模型，特征 schema 与 OOD 证据均可追溯。',
-        '模型已资格化，但仍有特征 schema 链接或 OOD 证据缺口；不得宣称生产级覆盖。',
+        '当前工艺有已激活且已资格化模型，特征定义与适用范围验证均可追溯。',
+        '模型已资格化，但特征定义关联或适用范围验证仍有缺口；不得宣称生产级覆盖。',
         '没有已激活/已资格化模型，无法证明该工艺具备可用模型覆盖。',
         '当前没有模型覆盖事实。'),
-      { action: '完成模型注册、双人资格、特征 schema 绑定和 OOD 验证后再激活。', owner_role: '模型治理与算法工程师', entrypoint: '模型注册与资格' });
+      { action: '完成模型注册、双人资格、特征定义绑定和适用范围验证后再激活。', owner_role: '模型治理与算法工程师', entrypoint: '模型注册与资格' });
   }
 
   private checkRevisionHistory(processCode: string, facts: GraphFacts): GraphReadinessCheck {
     const db = this.db();
     if (!hasTable(db, 'artifact_versions')) {
       return this.makeCheck('REVISION_HISTORY', 'BLOCKED', { counts: { active_graph_revisions: 0, historical_manifests: 0, invalid_references: 0 } },
-        'G3 图谱版本事实不可用，无法锚定历史引用。', { action: '建立当前 GRAPH_REVISION 工件并让历史任务引用可复核版本。', owner_role: '版本治理管理员', entrypoint: '版本与运行清单' });
+        '图谱版本记录不可用，无法锚定历史引用。', { action: '建立当前图谱版本，并让历史任务引用可复核的版本。', owner_role: '版本治理管理员', entrypoint: '版本与运行清单' });
     }
     let expectedHash: string | null = null;
     try { expectedHash = contentSha256(computeGraphRevisionContent(db, processCode)); } catch { expectedHash = null; }
@@ -722,11 +722,11 @@ export class GraphReadinessService {
       revoked_manifest_ids: uniqueSorted(revokedReferences),
     },
       statusImpact(status,
-        '当前图谱 revision 与 G3 工件一致，历史任务清单均能找到对应版本。',
+        '当前图谱与已登记的图谱版本一致，历史任务均能找到对应版本。',
         '图谱版本可锚定，但变更记录表不可用；后续 MOC/变更影响范围需人工补证。',
-        '缺少活动图谱 revision、当前图谱哈希漂移或历史任务引用断链；历史结论不可安全复现。',
+        '缺少当前图谱版本、图谱与登记版本不一致，或历史任务引用的版本找不到；历史结论不可安全复现。',
         '当前没有可检查的图谱版本事实。'),
-      { action: '登记当前 GRAPH_REVISION，修复历史 manifest 的图谱引用并补齐变更记录。', owner_role: '版本与变更治理管理员', entrypoint: '版本与运行清单' });
+      { action: '登记当前图谱版本，修复历史任务的图谱引用并补齐变更记录。', owner_role: '版本与变更治理管理员', entrypoint: '版本与运行清单' });
   }
 
   private makeCheck(

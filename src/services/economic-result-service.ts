@@ -206,7 +206,7 @@ export class EconomicResultService {
 
   listForTask(taskId: number): EconomicResultRecord[] {
     return (this.db().prepare(`SELECT * FROM economic_calculation_runs
-      WHERE task_id=? AND economic_result_json<>'{}' ORDER BY created_at ASC,id ASC`).all(taskId) as EconomicRunRow[]).map(parseResult);
+      WHERE task_id=? AND economic_result_json<>'{}' ORDER BY created_at ASC,rowid ASC`).all(taskId) as EconomicRunRow[]).map(parseResult);
   }
 }
 

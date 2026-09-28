@@ -940,7 +940,12 @@ window.viewTaskDetail = async function(taskId) {
 
     // ── 审计报告导出按钮 ──
     var footerBtns = '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + window.t('关闭') + '</button>' +
-      '<button class="btn btn-outline btn-sm" ' + gwAction('task.exportAuditPdf', taskId) + ' style="margin-left:8px;display:inline-flex;align-items:center;gap:6px">' + icon('list',{size:12}) + window.t('导出审计PDF') + '</button>';
+      '<button class="btn btn-outline btn-sm" ' + gwAction('task.exportAuditPdf', taskId) + ' style="margin-left:8px;display:inline-flex;align-items:center;gap:6px">' + icon('list',{size:12}) + window.t('导出审计PDF') + '</button>' +
+      // Z1 ㊽：某次任务的数据改为从任务进入流程图查看（工艺组态工具栏不再放证据快照下拉）
+      // 操作员没有工艺组态页权限（OPERATOR_VISIBLE_PAGES），不给一个点了只会弹「需要管理员权限」的按钮
+      ((typeof isPageAllowedForCurrentRole !== 'function' || isPageAllowedForCurrentRole('page-process-graph'))
+        ? '<button class="btn btn-outline btn-sm" ' + gwAction('task.openOnGraph', taskId) + ' style="margin-left:8px">' + window.t('在流程图上查看本任务数据') + '</button>'
+        : '');
 
     showModal(window.t('任务详情 - ') + escapeHtml(t.task_name), body, footerBtns);
   } catch (e) {
@@ -1424,9 +1429,9 @@ window.openDesensPreview = async function(taskId) {
     var desStr  = f.desensitized_value != null ? String(f.desensitized_value) : '—';
     // 策略下拉选择器 — 用于交互修改字段脱敏级别（gwAction 参数走 JSON 序列化，无需手动转义单引号）
     var selectHtml =
-      '<select ' + gwAction.on('change', 'task.changeFieldDesensLevel', f.category || '', f.field_code || '', taskId) + ' ' +
-        'style="font-size:calc(11px * var(--font-scale));padding:2px 6px;border-radius:4px;border:1px solid ' + clr + ';' +
-               'background:transparent;color:' + clr + ';cursor:pointer;outline:none">' +
+      '<select class="form-select" ' + gwAction.on('change', 'task.changeFieldDesensLevel', f.category || '', f.field_code || '', taskId) + ' ' +
+        'style="width:auto;font-size:calc(11px * var(--font-scale));padding:2px 22px 2px 6px;background-position:right 6px center;border-radius:4px;border:1px solid ' + clr + ';' +
+               'background-color:transparent;color:' + clr + ';cursor:pointer;outline:none">' +
         // V6.8 Z1：系统默认策略（仿射/偏差率）、伪名与未覆盖是管线真实结果，只能展示、不能在此选回。
         (['AFFINE', 'DEVIATION', 'PSEUDONYM', 'UNCOVERED'].indexOf(lv) >= 0
           ? '<option value="" selected disabled>' + escapeHtml(levelLabels[lv]) + '</option>' : '') +
@@ -2893,6 +2898,7 @@ gwRegisterActions({
 
   // 通用
   'task.closeModal': function () { closeModal(); },
+  'task.openOnGraph': function (tid) { closeModal(); openTaskOnGraph(tid); },
 });
 
 // V6.8 C2：每个云端 HTTP 请求在发送前展示最终序列化正文，并绑定主进程计算的指纹。

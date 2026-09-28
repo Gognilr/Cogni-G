@@ -384,7 +384,7 @@ async function renderAuditCenter() {
         '<div></div>' +
         // 三.2：两个子页签都渲染同一按钮盒，非「操作日志」时仅隐藏（占位不可见），
         // 避免按钮有无导致表头高度变化、切换子页签时整页跳动。
-        '<button class="gw-btn gw-btn-secondary" ' + gwAction('audit.verifyChain') + ' style="font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:5px' +
+        '<button class="gw-btn-outline" ' + gwAction('audit.verifyChain') + ' style="font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:5px' +
           (auditLogSubTab === 'operation' ? '' : ';visibility:hidden') + '"' +
           (auditLogSubTab === 'operation' ? '' : ' tabindex="-1" aria-hidden="true" disabled') + '>' +
           icon('link',{size:13}) + ' ' + t('完整性校验') + '</button>' +

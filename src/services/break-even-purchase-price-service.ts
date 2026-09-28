@@ -31,7 +31,7 @@ export class BreakEvenPurchasePriceService {
     const db = getDatabase();
     const run = input.actual_run_id
       ? db.prepare(`SELECT * FROM economic_calculation_runs WHERE id=? AND task_id=? AND calculation_type='ACTUAL' AND status='COMPLETE'`).get(input.actual_run_id, taskId)
-      : db.prepare(`SELECT * FROM economic_calculation_runs WHERE task_id=? AND calculation_type='ACTUAL' AND status='COMPLETE' ORDER BY created_at DESC,id DESC LIMIT 1`).get(taskId);
+      : db.prepare(`SELECT * FROM economic_calculation_runs WHERE task_id=? AND calculation_type='ACTUAL' AND status='COMPLETE' ORDER BY created_at DESC,rowid DESC LIMIT 1`).get(taskId);
     const actual = run as { id: string; source_evidence_sha256: string | null; calculation_snapshot_json: string; energy_cost: number; product_revenue: number } | undefined;
     const declarations: Array<{ code: string; reason: string }> = [];
     if (!actual) declarations.push({ code: 'COMPLETE_ACTUAL_RUN_REQUIRED', reason: '未找到可验证的 COMPLETE ACTUAL 运行，不能反推实际采购上限' });

@@ -26,9 +26,6 @@ import { measurementStateService } from '../../services/measurement-state-servic
 import { constraintCompilerService } from '../../services/constraint-compiler-service';
 import { graphDataOverlayService } from '../../services/graph-data-overlay-service';
 import { graphReplayService } from '../../services/graph-replay-service';
-import { graphTaskGenerationService } from '../../services/graph-task-generation-service';
-import { productionBatchTaskService } from '../../services/production-batch-task-service';
-import { GRAPH_TASK_GENERATION_CONTRACT } from '../../shared/contracts/graph-task-generation';
 import { artifactVersionService, computeGraphRevisionContent } from '../../services/artifact-version-service';
 import { graphVersionMocService } from '../../services/graph-version-moc-service';
 import { contentSha256 } from '../../shared/contracts/canonical-hash';
@@ -46,20 +43,7 @@ const constraintCompilerInputSchema = z.object({
 
 export function registerGraphHandlers(ctx: IpcContext): void {
 
-  const graphTaskGenerationRequestSchema = z.object({
-    snapshot_id: z.string().trim().min(1).max(256),
-    node_ids: z.array(z.string().trim().min(1).max(128)).min(1).max(200),
-    anchor_node_id: z.string().trim().min(1).max(128),
-    window_start: z.string().trim().min(1).max(64),
-    window_end: z.string().trim().min(1).max(64),
-    target_summary: z.string().trim().min(1).max(4000),
-    required_field_codes: z.array(z.string().trim().min(1).max(128)).max(256).optional(),
-  }).strict();
-  const graphTaskGenerationCreateSchema = graphTaskGenerationRequestSchema.extend({
-    task_name: z.string().trim().min(1).max(200),
-    responsible_user_id: z.number().int().positive(),
-    executor_user_id: z.number().int().positive(),
-  }).strict();
+  // Z1 ㊽（用户拍板撤下）：「从选中子图生成任务」界面入口已撤——预览要求字段语义映射已确认（mapping_status），但产品内没有任何入口能确认映射，现场字段全是 DRAFT，每次都停在满是英文码的阻断预览。建任务走原路径（建任务后在数据编辑页导入子图）。契约 src/shared/contracts/graph-task-generation.ts 保留并由 v62-w5 / v68-z1-file-evidence-graph 守护；将来要拿回须先补「确认语义映射」入口。
   const graphVersionMocPreviewSchema = z.object({
     process_code: z.string().trim().min(1).max(128),
     base_artifact_uid: z.string().trim().min(1).max(512).optional(),
@@ -73,99 +57,6 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     external_moc_ref: z.string().trim().max(512).nullable().optional(),
     historical_task_reference: z.string().trim().max(512).nullable().optional(),
   }).strict();
-
-  /** W5：所有字段、授权、快照和时间窗均在主进程重新解析，renderer 只提交选择意图。 */
-  function buildGraphTaskGenerationPreview(
-    input: z.infer<typeof graphTaskGenerationRequestSchema>,
-    action: 'read' | 'execute',
-  ) {
-    for (const batchId of graphDataOverlayService.resolveAccessBatchIds(input.snapshot_id)) {
-      ctx.assertEntityAccess('production_batch', batchId, 'read');
-    }
-    const replay = graphReplayService.replay({
-      snapshotId: input.snapshot_id,
-      windowStart: input.window_start,
-      windowEnd: input.window_end,
-      bucketCount: 32,
-      anchorNodeId: input.anchor_node_id,
-    });
-    if (action === 'execute') ctx.assertEntityAccess('production_batch', replay.authority.batch_id, 'execute');
-
-    const overlay = graphDataOverlayService.get(input.snapshot_id) as Record<string, any>;
-    const selectedIdSet = new Set(input.node_ids);
-    const selectedNodes = graphRepository.listAllNodes().filter(node => selectedIdSet.has(node.node_id));
-    const overlayNodeById = new Map(
-      (Array.isArray(overlay.nodes) ? overlay.nodes : []).map((node: any) => [String(node.node_id), node]),
-    );
-    const fieldCodes = new Set<string>();
-    const metricsByNode = new Map<string, any[]>();
-    for (const node of selectedNodes) {
-      const metrics = graphRepository.listNodeMetrics(node.node_id) as any[];
-      metricsByNode.set(node.node_id, metrics);
-      for (const metric of metrics) if (typeof metric.field_code === 'string' && metric.field_code.trim()) fieldCodes.add(metric.field_code.trim());
-    }
-    const classifications = new Map<string, any>();
-    if (fieldCodes.size > 0) {
-      const codes = [...fieldCodes];
-      try {
-        const rows = getDatabase().prepare(`SELECT field_code,classification,external_send_allowed,enabled
-          FROM field_classification WHERE field_code IN (${codes.map(() => '?').join(',')})`).all(...codes) as any[];
-        for (const row of rows) classifications.set(String(row.field_code), row);
-      } catch {
-        // 没有分级事实时保持 UNKNOWN，不把缺失分级当作可外发或可生成。
-      }
-    }
-    const fields = selectedNodes.flatMap(node => {
-      const projected = overlayNodeById.get(node.node_id);
-      const slots = new Map<string, any>(
-        (Array.isArray(projected?.metric_slots) ? projected.metric_slots : []).map((slot: any) => [String(slot.field_code), slot]),
-      );
-      return (metricsByNode.get(node.node_id) ?? []).map(metric => {
-        const classification = classifications.get(String(metric.field_code));
-        const configuredClass = String(classification?.classification ?? '').toUpperCase();
-        const fieldClassification = (['A', 'B', 'C'].includes(configuredClass) ? configuredClass : 'UNKNOWN') as 'A' | 'B' | 'C' | 'UNKNOWN';
-        return {
-          field_code: String(metric.field_code),
-          field_name: String(metric.field_name || metric.field_code),
-          node_id: node.node_id,
-          role: metric.decision_role ?? metric.variable_role ?? null,
-          mapping_status: metric.mapping_status ?? slots.get(String(metric.field_code))?.quality?.semantic_mapping_status ?? null,
-          mapping_confidence: metric.mapping_confidence ?? slots.get(String(metric.field_code))?.quality?.mapping_confidence ?? null,
-          measurement_status: metric.measurement_status ?? null,
-          value_status: slots.get(String(metric.field_code))?.quality?.value_status ?? null,
-          classification: fieldClassification,
-          classification_enabled: Boolean(classification && Number(classification.enabled ?? 1) === 1),
-          external_send_allowed: Boolean(classification && Number(classification.external_send_allowed) === 1 && fieldClassification !== 'C' && Number(metric.is_external_send) === 1),
-          local_model_allowed: Number(metric.can_ml_input) === 1,
-        };
-      });
-    });
-    return graphTaskGenerationService.preview({
-      node_ids: input.node_ids,
-      anchor_node_id: input.anchor_node_id,
-      target_summary: input.target_summary,
-      required_field_codes: input.required_field_codes,
-      nodes: selectedNodes.map(node => ({
-        node_id: node.node_id,
-        node_type: node.node_type,
-        display_name: node.display_name,
-        process_code: node.process_code ?? null,
-        linked_field_code: node.linked_field_code ?? null,
-      })),
-      fields,
-      evidence: {
-        snapshot_id: replay.authority.snapshot_id,
-        production_batch_id: replay.authority.batch_id,
-        process_code: replay.authority.process_code,
-        snapshot_status: replay.authority.snapshot_status,
-        authorized: true,
-        window_start: replay.window.selected.start,
-        window_end: replay.window.selected.end,
-        timezone: replay.window.selected.timezone,
-        quality_grade: overlay.batch?.quality_grade ?? null,
-      },
-    });
-  }
 
   // ─────────────────────────────────────────────────────────────────────────
   // Phase 5.1：CogniGraph 工艺图谱 IPC handlers（graph:* 命名空间）
@@ -736,9 +627,30 @@ export function registerGraphHandlers(ctx: IpcContext): void {
       for (const batchId of graphDataOverlayService.resolveAccessBatchIds(parsed.data.snapshot_id)) {
         ctx.assertEntityAccess('production_batch', batchId, 'read');
       }
+      // Z1 ㊹：文件来源证据没有批次根，按所属任务 fail-closed（不用 assertTaskAccess：它对不存在的任务放行）
+      for (const taskId of graphDataOverlayService.resolveAccessTaskIds(parsed.data.snapshot_id)) {
+        ctx.assertEntityAccess('task', taskId, 'read');
+      }
       return ipcOk(graphDataOverlayService.get(parsed.data.snapshot_id));
     } catch (err) {
       return ipcErr((err as { errorCode?: string }).errorCode || 'GRAPH_OVERLAY_FAILED', (err as Error).message);
+    }
+  });
+
+  // Z1 ㊽：从任务进入流程图——按任务找可叠加的证据快照。任务读权限 fail-closed（assertEntityAccess，不用对不存在任务放行的
+  // assertTaskAccess）；找到的是权威快照时再过批次读权限。找不到返回 null，由界面如实说明「还没有冻结的数据」。
+  const taskOverlaySchema = z.object({ task_id: z.number().int().positive() }).strict();
+  ipcMain.handle('graph:findTaskOverlaySnapshot', (_event, input: unknown) => {
+    const parsed = parseIpcInput(taskOverlaySchema, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.assertEntityAccess('task', parsed.data.task_id, 'read');
+      const { graphDataOverlayService } = require('../../services/graph-data-overlay-service') as typeof import('../../services/graph-data-overlay-service');
+      const found = graphDataOverlayService.findSnapshotForTask(parsed.data.task_id);
+      if (found && found.batch_id) ctx.assertEntityAccess('production_batch', String(found.batch_id), 'read');
+      return ipcOk(found);
+    } catch (err) {
+      return ipcErr((err as { errorCode?: string }).errorCode || 'GRAPH_TASK_OVERLAY_FAILED', (err as Error).message);
     }
   });
 
@@ -831,24 +743,8 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   });
 
-  const overlayCandidateSchema = z.object({
-    process_code: z.string().trim().min(1).optional(),
-    limit: z.number().int().min(1).max(500).optional(),
-  }).strict();
-  ipcMain.handle('graph:listDataOverlayCandidates', (_event, input: unknown) => {
-    const parsed = parseIpcInput(overlayCandidateSchema, input ?? {});
-    if (!parsed.ok) return parsed.result;
-    try {
-      const actor = ctx.currentUser();
-      const accessibleBatches = productionBatchAccessService.list(actor, parsed.data.process_code);
-      const batchIds = accessibleBatches.map(row => String(row.id || '')).filter(Boolean);
-      const { graphDataOverlayService } = require('../../services/graph-data-overlay-service') as typeof import('../../services/graph-data-overlay-service');
-      return ipcOk(graphDataOverlayService.listCandidates(batchIds, parsed.data.process_code, parsed.data.limit));
-    } catch (err) {
-      return ipcErr((err as { errorCode?: string }).errorCode || 'GRAPH_OVERLAY_CANDIDATES_FAILED', (err as Error).message);
-    }
-  });
-
+  // Z1 ㊽：原 graph:listDataOverlayCandidates（工具栏证据快照下拉的候选）随下拉一并下线——入口改为从任务进入
+  //（graph:findTaskOverlaySnapshot）；候选投影本身仍在 graphDataOverlayService，供服务层测试守护。
   // V6.2 W2：同一权威 snapshot 的批次时间轴回放。主进程只返回已聚合桶，
   // historian 原始点不穿过 IPC；快照及显式黄金批次均先过实体 ACL。
   const replayRequestSchema = z.object({
@@ -866,6 +762,10 @@ export function registerGraphHandlers(ctx: IpcContext): void {
       for (const batchId of graphReplayService.resolveAccessBatchIds(parsed.data.snapshot_id)) {
         ctx.assertEntityAccess('production_batch', batchId, 'read');
       }
+      // Z1 ㊹：文件来源证据按所属任务 fail-closed
+      for (const taskId of graphReplayService.resolveAccessTaskIds(parsed.data.snapshot_id)) {
+        ctx.assertEntityAccess('task', taskId, 'read');
+      }
       return ipcOk(graphReplayService.replay({
         snapshotId: parsed.data.snapshot_id,
         windowStart: parsed.data.window_start ?? null,
@@ -875,53 +775,6 @@ export function registerGraphHandlers(ctx: IpcContext): void {
       }));
     } catch (err) {
       return ipcErr((err as { errorCode?: string }).errorCode || 'GRAPH_REPLAY_FAILED', (err as Error).message);
-    }
-  });
-
-  // V6.2 W5：只读预览。创建任务时必须再次调用同一服务，不能复用 renderer 自报的预览结果。
-  ipcMain.handle('graph:previewTaskGeneration', (_event, input: unknown) => {
-    const parsed = parseIpcInput(graphTaskGenerationRequestSchema, input);
-    if (!parsed.ok) return parsed.result;
-    try {
-      return ipcOk(buildGraphTaskGenerationPreview(parsed.data, 'read'));
-    } catch (err) {
-      const error = err as { errorCode?: string; code?: string; message?: string };
-      return ipcErr(error.errorCode || error.code || 'GRAPH_TASK_PREVIEW_FAILED', error.message || '图上建任务预览失败');
-    }
-  });
-
-  // V6.2 W5：受控生产批次创建；成功后页面再调用既有 process:importSubgraph 完成六层字段装配。
-  ipcMain.handle('graph:createTaskFromSubgraph', (_event, input: unknown) => {
-    const parsed = parseIpcInput(graphTaskGenerationCreateSchema, input);
-    if (!parsed.ok) return parsed.result;
-    try {
-      const currentUser = ctx.currentUser();
-      const preview = buildGraphTaskGenerationPreview(parsed.data, 'execute');
-      if (!preview.allowed) {
-        return ipcErr('GRAPH_TASK_GENERATION_BLOCKED', preview.blockers.map(item => item.code).join(','));
-      }
-      const result = productionBatchTaskService.create({
-        batch_id: preview.evidence.production_batch_id,
-        task_name: parsed.data.task_name,
-        target_summary: preview.target_summary,
-        creator_name: currentUser.display_name || currentUser.username,
-        creator_user_id: currentUser.id,
-        responsible_user_id: parsed.data.responsible_user_id,
-        executor_user_id: parsed.data.executor_user_id,
-        graph_context: {
-          contract: GRAPH_TASK_GENERATION_CONTRACT,
-          snapshot_id: preview.evidence.snapshot_id,
-          window_start: preview.evidence.window_start,
-          window_end: preview.evidence.window_end,
-          node_ids: preview.selected_node_ids,
-          anchor_node_id: preview.anchor_node_id,
-          preview_sha256: preview.preview_sha256,
-        },
-      });
-      return ipcOk({ ...result, preview_sha256: preview.preview_sha256 });
-    } catch (err) {
-      const error = err as { errorCode?: string; code?: string; message?: string };
-      return ipcErr(error.errorCode || error.code || 'GRAPH_TASK_CREATE_FAILED', error.message || '从图谱子图创建任务失败');
     }
   });
 
@@ -935,7 +788,9 @@ export function registerGraphHandlers(ctx: IpcContext): void {
       const base = parsed.data.base_artifact_uid
         ? artifactVersionService.get(parsed.data.base_artifact_uid, db)
         : artifactVersionService.resolveCurrent('GRAPH_REVISION', parsed.data.process_code, db);
-      if (!base) return ipcErr('GRAPH_REVISION_BASE_MISSING', '未找到指定工艺的 GRAPH_REVISION 基线工件，请先建立版本锚');
+      // Z1 按钮普查：基线只在首次基于该工艺建分析任务（自动发布证据快照）或生成运行清单时自动登记，
+      // 界面没有、也不该有手动「建立版本锚」的入口——旧提示让人去做一件做不到的事。
+      if (!base) return ipcErr('GRAPH_REVISION_BASE_MISSING', '该工艺还没有可对比的版本基线。首次基于该工艺建立分析任务时会自动生成基线；之后再修改图谱，这里就能看到改了哪些节点、连线和测点绑定。');
       if (base.kind !== 'GRAPH_REVISION' || base.scope_key !== parsed.data.process_code) {
         return ipcErr('GRAPH_REVISION_BASE_INVALID', '基线工件不是当前工艺的 GRAPH_REVISION');
       }

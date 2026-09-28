@@ -263,11 +263,11 @@
         })) + '</div>' : '') +
         '<input class="gw-input" id="psExcSummary-' + escapeHtml(item.exception_id) +
         '" maxlength="1000" placeholder="' + escapeHtml(t('变更摘要')) + '" style="margin-top:6px">' +
-        '<textarea class="gw-textarea" id="psExcReason-' + escapeHtml(item.exception_id) +
+        '<textarea class="form-textarea" id="psExcReason-' + escapeHtml(item.exception_id) +
         '" maxlength="2000" placeholder="' + escapeHtml(t('审批理由')) + '" style="margin-top:6px"></textarea>' +
         '<div style="margin-top:6px"><button class="gw-btn gw-btn-sm" ' +
         gwAction('ps.excPreviewRule', item.exception_id) + '>' + escapeHtml(t('预览发布影响')) + '</button>' +
-        (impact ? '<button class="gw-btn gw-btn-sm gw-btn-primary" style="margin-left:6px" ' +
+        (impact ? '<button class="gw-btn gw-btn-sm primary" style="margin-left:6px" ' +
           gwAction('ps.excApproveRule', item.exception_id) + '>' + escapeHtml(t('审批并发布新映射版本')) + '</button>' : '') +
         '</div></div>';
     }
@@ -291,7 +291,7 @@
         return _candidateHtml(item, candidate, index);
       }).join('') + '</div>' : '<div class="empty-hint" style="margin-top:8px">' +
         escapeHtml(t('暂无可安全选择的候选，请由管理员补全字段、单位或图谱绑定。')) + '</div>') +
-      '<textarea class="gw-textarea" id="' + escapeHtml(noteId) + '" maxlength="2000" ' +
+      '<textarea class="form-textarea" id="' + escapeHtml(noteId) + '" maxlength="2000" ' +
       'placeholder="' + escapeHtml(t('填写处理意见')) + '" style="margin-top:8px"></textarea>' +
       adminActions + governance +
       '</div>';
@@ -472,7 +472,7 @@
     var total = blocked + pending;
     if (total <= 0) return '';
     return '<div style="margin-top:8px">' +
-      '<button class="gw-btn gw-btn-primary" ' + gwAction('ps.openException', kind) + '>' +
+      '<button class="gw-btn primary" ' + gwAction('ps.openException', kind) + '>' +
       escapeHtml(t('处理 {n} 项例外', { n: total })) + '</button>' +
       '<span style="margin-left:8px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
       escapeHtml(t('在此处直接处理，关闭后回到当前回执与当前步骤。')) + '</span>' +

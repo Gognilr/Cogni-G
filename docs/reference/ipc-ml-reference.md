@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-09-25T22:09:36.463Z
-- 命名空间：88　preload 方法：612　handler：746　ML 端点：33
+- 生成时间：2026-09-28T05:43:16.500Z
+- 命名空间：88　preload 方法：610　handler：744　ML 端点：33
 
 ## 一、IPC 通道（window.api）
 
@@ -379,7 +379,6 @@
 | `graph.addEdge` | `graph:addEdge` | `params`, `token?` | ipc_result |
 | `graph.addNode` | `graph:addNode` | `params`, `token?` | ipc_result |
 | `graph.bindMetric` | `graph:bindMetric` | `params`, `token?` | ipc_result |
-| `graph.createTaskFromSubgraph` | `graph:createTaskFromSubgraph` | `input` | ipc_result |
 | `graph.deleteAreaDef` | `graph:deleteAreaDef` | `areaCode`, `token?` | ipc_result |
 | `graph.deleteEdge` | `graph:deleteEdge` | `edgeId`, `token?` | ipc_result |
 | `graph.deleteEquipmentClass` | `graph:deleteEquipmentClass` | `classCode`, `token?` | ipc_result |
@@ -387,6 +386,7 @@
 | `graph.deleteProductDef` | `graph:deleteProductDef` | `productCode`, `token?` | ipc_result |
 | `graph.deleteProductMetric` | `graph:deleteProductMetric` | `id`, `token?` | ipc_result |
 | `graph.deleteStageDef` | `graph:deleteStageDef` | `stageCode`, `token?` | ipc_result |
+| `graph.findTaskOverlaySnapshot` | `graph:findTaskOverlaySnapshot` | `input` | ipc_result |
 | `graph.getDataOverlay` | `graph:getDataOverlay` | `input` | ipc_result |
 | `graph.getReadiness` | `graphReadiness:get` | `processCode` | ipc_result |
 | `graph.getReplayTimeline` | `graph:getReplayTimeline` | `input` | ipc_result |
@@ -396,7 +396,6 @@
 | `graph.listAll` | `graph:listAll` | `processCode?` | ipc_result |
 | `graph.listAllBoundMetrics` | `graph:listAllBoundMetrics` | — | ipc_result |
 | `graph.listAreaDefs` | `graph:listAreaDefs` | — | ipc_result |
-| `graph.listDataOverlayCandidates` | `graph:listDataOverlayCandidates` | `input?` | ipc_result |
 | `graph.listEdges` | `graph:listEdges` | — | ipc_result |
 | `graph.listEquipmentClasses` | `graph:listEquipmentClasses` | — | ipc_result |
 | `graph.listNodeMetrics` | `graph:listNodeMetrics` | `nodeId` | ipc_result |
@@ -405,7 +404,6 @@
 | `graph.listProductDefs` | `graph:listProductDefs` | `productType?` | ipc_result |
 | `graph.listProductMetrics` | `graph:listProductMetrics` | `productId` | ipc_result |
 | `graph.listStageDefs` | `graph:listStageDefs` | `areaCode?` | ipc_result |
-| `graph.previewTaskGeneration` | `graph:previewTaskGeneration` | `input` | ipc_result |
 | `graph.previewVersionMoc` | `graph:previewVersionMoc` | `input` | ipc_result |
 | `graph.resetToBuiltin` | `graph:resetToBuiltin` | `token?` | ipc_result |
 | `graph.retireOldTables` | `graph:retireOldTables` | `token?` | ipc_result |

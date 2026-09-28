@@ -9,6 +9,7 @@
  * 用法：electron --no-sandbox test/v64-r2-diagnosis.js
  */
 const { _electron } = require('playwright');
+const { fillInitFormAndSubmit } = require('./helpers/ui-first-login');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -39,11 +40,8 @@ async function main() {
     page.on('pageerror', (error) => pageErrors.push(String(error && (error.stack || error))));
 
     await page.waitForSelector('#authInitForm', { state: 'visible', timeout: 40000 });
-    await page.fill('#initDisplayName', ADMIN.displayName);
-    await page.fill('#initUsername', ADMIN.username);
-    await page.fill('#initPassword', ADMIN.password);
-    await page.fill('#initPasswordConfirm', ADMIN.password);
-    await page.click('#authSubmitBtn');
+    // ㊸：填表后核对四字段、空字段先取证落盘再重填一次（完整 verify 中偶发「只剩用户名为空」）
+    await fillInitFormAndSubmit(page, ADMIN, 'v64-r2-diagnosis');
     await page.waitForFunction(() => {
       const hidden = (id) => {
         const el = document.getElementById(id);

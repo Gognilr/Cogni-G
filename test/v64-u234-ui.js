@@ -23,6 +23,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { _electron } = require('playwright');
+const { firstLogin } = require('./helpers/ui-first-login');
 
 const ROOT = path.resolve(__dirname, '..');
 const ADMIN = { displayName: 'U234 门管理员', username: 'u234admin', password: 'U234Gate@12345' };
@@ -47,18 +48,8 @@ async function main() {
     const pageErrors = [];
     win.on('pageerror', error => pageErrors.push(String(error && error.message || error)));
 
-    await win.waitForSelector('#authInitForm', { state: 'visible', timeout: 40000 });
-    await win.fill('#initDisplayName', ADMIN.displayName);
-    await win.fill('#initUsername', ADMIN.username);
-    await win.fill('#initPassword', ADMIN.password);
-    await win.fill('#initPasswordConfirm', ADMIN.password);
-    await win.click('#authSubmitBtn');
     try {
-      await win.waitForFunction(() => {
-        const hidden = (id) => { const node = document.getElementById(id); return !node || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden'; };
-        return hidden('authOverlay') && hidden('startupOverlay');
-        // waitForFunction(fn, arg, options)：options 放第 2 位会被当作 arg，超时回落默认 30s。
-      }, undefined, { timeout: 90000 });
+      await firstLogin(win, ADMIN, { userData, label: 'v64-u234' });
     } catch (error) {
       const postLoginState = await win.evaluate(() => {
         const readOverlay = id => {

@@ -347,6 +347,8 @@
     if (fieldName) subtitleParts.push(fieldName);
     if (fieldCode && fieldCode !== fieldName) subtitleParts.push(fieldCode);
 
+    // Z1 ㊹：数值格式化依赖字段字典；未预热时 formatQuantity 返回占位「…」且不会重绘
+    if (typeof window.ensureQuantityDictLoaded === 'function') { try { await window.ensureQuantityDictLoaded(); } catch (_) { /* 兜底位数生效 */ } }
     var handle = window.gwDrawer({
       title: _t('数据来源与血缘'),
       subtitle: subtitleParts.join(' · '),

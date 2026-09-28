@@ -123,7 +123,7 @@
       desc: isOperator
         ? t('可能尚未导入数据，或当前账号尚未获得目标工艺授权。请先使用三步导入，仍无数据时联系管理员核对授权范围。')
         : t('请使用上方入口导入 DCS/PLC 历史文件或 LIMS 化验文件；系统生成文件导入回执后，可在此原地推进六个步骤。'),
-      action: '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button> ' +
+      action: '<button class="gw-btn primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button> ' +
         '<button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>'
     });
   }
@@ -386,7 +386,7 @@
     // U6：第 1 步「文件与来源」此前只有只读信息，看得见摸不着；补齐导入按钮，
     // 复用 page-data-gateway.js 已注册的 dg.pipelineStartImport / dg.pipelinePickLims。
     var actions = '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
-      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button>' +
+      '<button class="gw-btn primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button>' +
       '<button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>' +
     '</div>';
     return row(t('文件名'), r.fileName) + row(t('来源声明人'), r.sourceDeclaredBy) + row(t('来源声明时间'), r.sourceDeclaredAt) +
@@ -426,7 +426,7 @@
       : t('关联 {n} 个生产批次，均已确认。', { n: linked.length });
     var rows = linked.map(function (b) {
       var actionCell = b.status === 'confirmed'
-        ? '<button class="gw-btn gw-btn-primary" ' + gwAction('ps.openTaskComposer', b.id) + '>' + escapeHtml(t('创建分析任务')) + '</button>'
+        ? '<button class="gw-btn primary" ' + gwAction('ps.openTaskComposer', b.id) + '>' + escapeHtml(t('创建分析任务')) + '</button>'
         // ⚠ 面向用户的文案禁止出现 P4/G4 这类阶段开发代号（见 scripts/user-facing-task-code-check.js）。
         : '<button class="gw-btn' + (_assemblyBatchId === b.id ? ' gw-btn-primary' : '') + '" ' +
           gwAction('ps.openAssembly', b.id) + '>' + escapeHtml(t('继续组装')) + '</button>';

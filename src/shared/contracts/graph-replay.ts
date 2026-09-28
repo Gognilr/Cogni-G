@@ -110,11 +110,14 @@ export interface GraphReplayDiagnostic {
 export interface GraphReplayTimeline {
   contract: typeof GRAPH_REPLAY_CONTRACT;
   status: GraphReplayStatus;
+  /** Z1 ㊹：文件来源证据（未关联确认生产批次）回放时为 FILE_SOURCE，界面据此标注；权威快照为 AUTHORITATIVE。 */
+  evidence_kind?: 'AUTHORITATIVE' | 'FILE_SOURCE';
+  evidence_label?: string | null;
   authority: {
     snapshot_id: string;
     task_id: number;
-    batch_id: string;
-    batch_no: string;
+    batch_id: string | null;
+    batch_no: string | null;
     process_code: string;
     snapshot_status: string;
     snapshot_sha256: string | null;

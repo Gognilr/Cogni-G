@@ -943,6 +943,14 @@ body.sandbox-active .gw-drawer-overlay { inset: 28px 0 0 0; }
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .pg-zoom-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .pg-zoom-btn-wide { min-width: 40px; }
+/* Z1 ㊻：工艺组态连线标签随主题取色——底板与画布同色半透明（压住穿过的线又不成白块），文字不描边 */
+#pgCanvas .x6-edge-label rect { fill: var(--color-bg-base); fill-opacity: 0.88; stroke: var(--color-border-base); stroke-width: 0.5; }
+/* 选择器须压过下方「画布内 text 防黑闪兜底」#pgCanvas svg text:not([fill="#F59E0B"])（特异度 1,1,2 → 本条 1,2,2），
+   否则连线文字恒为兜底灰 #4B5667（Z1 ㊾ 装机实测：改主文字色后暗色下仍偏淡，计算样式即兜底灰） */
+#pgCanvas svg .x6-edge-label text:not([fill="#F59E0B"]) { fill: var(--color-text-primary); stroke: none; font-weight: 500; }
+/* Z1 ㊺：工艺组态画布全屏（层级低于抽屉 900 / 弹窗 1000，弹层照常盖在上面） */
+#pgMainBody.pg-body-fullscreen { position: fixed; inset: 0; z-index: 850; background: var(--color-bg-base); }
+#pgMainBody.pg-body-fullscreen #pgDetailInner { width: 360px; }
 
 /* U6：导入流水线六步传送带卡片 — hover/focus 可点提示，弥补此前只有 cursor:pointer 无视觉反馈 */
 .ps-step-card { transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
@@ -1686,6 +1694,12 @@ tr:hover td { background: var(--bg-hover); }
   color: var(--text-primary);
   cursor: pointer;
   min-width: 100px;
+  /* Z1 界面普查：与 .form-select 统一为自绘箭头（此前是浏览器原生下拉外观，与其他页不一致） */
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%238ba4bc' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  padding-right: 28px;
 }
 
 .setting-input {
@@ -5919,3 +5933,52 @@ dialog.gw-dialog.closing::backdrop {
 .gw-impact-danger { background: color-mix(in srgb, var(--danger) 10%, transparent); border-left: 3px solid var(--danger); color: var(--danger); }
 .gw-impact-delete { background: color-mix(in srgb, var(--danger) 6%, transparent); border-left: 3px solid var(--danger); }
 .gw-impact-keep   { background: var(--bg-secondary); color: var(--text-secondary); }
+
+/* ── Z1 界面普查：渲染层在用、样式表却没有定义的类（页面「还是初始样式」的来源）────────────
+   普查门 test/v68-z1-renderer-class-coverage.js 守住：新写的未定义类会被拦下。
+   只用主题变量，与具体主题无关，故不必在各主题块重复。 */
+/* 加载占位：全仓库 60+ 处 <div class="loading"><div class="spinner">，此前没有样式＝加载时只剩一块空白 */
+.loading { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--text-muted); font-size: calc(12px * var(--font-scale)); }
+.spinner {
+  display: inline-block; width: 18px; height: 18px; flex-shrink: 0;
+  border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%;
+  animation: mqSpin 0.8s linear infinite;
+}
+/* 按钮尺寸：数据接入等页写的是 gw-btn gw-btn-sm / gw-btn-xs */
+.gw-btn.gw-btn-sm, .gw-btn-outline.gw-btn-sm { padding: 4px 10px; font-size: calc(11px * var(--font-scale)); }
+.gw-btn.gw-btn-xs, .gw-btn-outline.gw-btn-xs { padding: 2px 8px; font-size: calc(10px * var(--font-scale)); }
+/* 表格表头默认居中；写了 text-left 的表头（50+ 处）此前仍居中，与左对齐的数据错位 */
+.text-left { text-align: left; }
+.p-3 { padding: 12px; }
+.skeleton.h-2 { height: 8px; }
+/* 证据抽屉 / 三层披露里的小徽标 */
+.gw-badge {
+  display: inline-block; padding: 1px 6px; border-radius: 4px; margin-left: 4px;
+  font-size: calc(10px * var(--font-scale)); line-height: 1.5; white-space: nowrap;
+  color: var(--text-secondary); background: var(--bg-tertiary); border: 1px solid var(--border);
+}
+/* 空态标题 / 说明（任务中心、页面加载失败等） */
+.empty-state-title { font-size: calc(14px * var(--font-scale)); font-weight: 600; color: var(--text-primary); margin-bottom: 6px; }
+.empty-state-desc { font-size: calc(12px * var(--font-scale)); color: var(--text-muted); line-height: 1.6; max-width: 520px; margin: 0 auto; }
+.empty-hint { font-size: calc(12px * var(--font-scale)); color: var(--text-muted); }
+/* 反馈页「执行前值 / 建议值 / 批准值」等并排只读字段：此前无样式，三项竖向堆叠、标签无样式 */
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.form-grid label { display: block; font-size: calc(11px * var(--font-scale)); color: var(--text-secondary); margin-bottom: 4px; font-weight: 500; }
+/* 规则导入等处的提示框 */
+.alert { padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border); font-size: calc(12px * var(--font-scale)); line-height: 1.6; color: var(--text-primary); background: var(--bg-tertiary); }
+.alert-error { border-color: var(--danger, #EF4444); background: color-mix(in srgb, var(--danger, #EF4444) 10%, var(--bg-tertiary)); }
+.alert-warning { border-color: var(--warning, #F59E0B); background: color-mix(in srgb, var(--warning, #F59E0B) 10%, var(--bg-tertiary)); }
+.table-scroll { overflow: auto; }
+.ui-empty .ui-empty-sub { font-size: calc(12px * var(--font-scale)); color: var(--text-muted); max-width: 380px; line-height: 1.6; }
+/* 许可证页：未激活时左列（授权详情）为空，改单列限宽，避免半屏空白 */
+.license-two-col.is-single { grid-template-columns: minmax(0, 760px); }
+/* 多选列表不是下拉：不画下拉箭头（统一下拉样式后，multiple 列表也继承了箭头） */
+.form-select[multiple], .gw-select[multiple], .setting-select[multiple] { background-image: none; padding-right: 12px; }
+/* 节点检查器里的下拉（区域 / 工段 / 设备类目）：与 .form-select 统一自绘箭头 */
+select.pg-inspector-input:not([multiple]) {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%238ba4bc' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  padding-right: 26px;
+}

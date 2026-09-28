@@ -23,17 +23,14 @@ function check(name, fn) {
 
 check('001-role-matrix', () => {
   const modes = role => Array.from(view.allowedModes(role));
+  // Z1 ㊽：两视图（查看 / 组态），系统只有 admin / operator 两种角色
   assert.deepStrictEqual(modes('operator'), ['run']);
-  assert.deepStrictEqual(modes('engineer'), ['analysis']);
-  assert.deepStrictEqual(modes('configurator'), ['config']);
-  assert.deepStrictEqual(modes('auditor'), ['audit']);
-  assert.deepStrictEqual(modes('approver'), ['audit']);
-  assert.deepStrictEqual(modes('admin'), ['run', 'analysis', 'config', 'audit']);
+  assert.deepStrictEqual(modes('admin'), ['run', 'config']);
   assert.deepStrictEqual(modes('unknown'), []);
 });
 
 check('002-read-only-contract', () => {
-  for (const mode of ['run', 'analysis', 'audit']) assert.strictEqual(view.definitions[mode].readOnly, true, mode);
+  assert.strictEqual(view.definitions.run.readOnly, true);
   assert.strictEqual(view.definitions.config.readOnly, false);
   assert.ok(pageSource.includes("if (_pgEditMode && mode !== 'config')"));
   assert.ok(pageSource.includes("if (_pgViewMode !== 'config' || !_pgIsViewAllowed('config'))"));
@@ -48,7 +45,9 @@ check('003-high-risk-isolation', () => {
 });
 
 check('004-moc-read-only', () => {
-  assert.ok(pageSource.includes("data-pg-view-modes=\"config,audit\""));
+  // Z1 ㊽：版本差异/MOC 收进组态视图的「图谱管理」菜单
+  assert.ok(pageSource.includes("_pgMgmtMenuItem(t('版本差异/MOC'), 'versionMoc'"));
+  assert.ok(pageSource.includes("else if (key === 'versionMoc') pgOpenVersionMoc();"));
   assert.ok(pageSource.includes('window.api.graph.previewVersionMoc'));
   assert.ok(pageSource.includes('仅此预览不发布图谱'));
   assert.ok(!/window\.api\.graph\.(publish|apply|supersede)Version/.test(pageSource));

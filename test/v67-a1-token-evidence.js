@@ -33,6 +33,7 @@
  */
 
 const { _electron } = require('playwright');
+const { fillInitFormAndSubmit } = require('./helpers/ui-first-login');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
@@ -264,11 +265,8 @@ function isPureBlack(c) { return String(c).toLowerCase() === '#000000' || String
 
     // 首次初始化管理员并登录——取证要在真实登录后的页面上做，不在登录遮罩上做
     await win.waitForSelector('#authInitForm', { state: 'visible', timeout: 60000 });
-    await win.fill('#initDisplayName', ADMIN.displayName);
-    await win.fill('#initUsername', ADMIN.username);
-    await win.fill('#initPassword', ADMIN.password);
-    await win.fill('#initPasswordConfirm', ADMIN.password);
-    await win.click('#authSubmitBtn');
+    // ㊸：填表后核对四字段、空字段先取证落盘再重填一次（完整 verify 中偶发「只剩用户名为空」）
+    await fillInitFormAndSubmit(win, ADMIN, 'v67-a1-token-evidence');
     await win.waitForFunction(() => {
       const a = document.getElementById('authOverlay');
       const s = document.getElementById('startupOverlay');

@@ -140,7 +140,7 @@ function _pgBuildEquipClassForm(existing) {
   // 新增时提供"常见设备"预设下拉，一键带入代码/端口/属性模板（普通用户无需懂技术参数）。
   var presetSelect = existing ? '' :
     _pgDictLabel(t('常见设备（选一项自动填充，下方仍可微调）')) +
-    '<select class="gw-input" ' + gwAction.on('change', 'pg.equipApplyPreset') + ' style="margin-bottom:4px">' +
+    '<select class="gw-select" ' + gwAction.on('change', 'pg.equipApplyPreset') + ' style="margin-bottom:4px">' +
       '<option value="">' + t('— 从常见设备选择 —') + '</option>' +
       _PG_EQUIP_PRESETS.map(function(p, i) {
         return '<option value="' + i + '">' + escapeHtml(t(p.class_name)) + '</option>';

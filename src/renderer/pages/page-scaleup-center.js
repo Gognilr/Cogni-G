@@ -961,7 +961,7 @@ window.scaleupRenderFamilySummaryBox = async function(projectId) {
       icon: 'activity',
       title: totalRunCount === 0 ? t('暂无推演记录') : t('暂无可聚合的推演族'),
       desc: emptyDesc,
-      action: '<button class="gw-btn gw-btn-primary" ' + gwAction('scaleup.focusRunWizard') + '>' + t('开始推演') + '</button>'
+      action: '<button class="gw-btn primary" ' + gwAction('scaleup.focusRunWizard') + '>' + t('开始推演') + '</button>'
     });
     return;
   }

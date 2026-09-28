@@ -107,18 +107,17 @@ app.whenReady().then(() => {
     const preload = read('src/main/preload.ts');
     const page = read('src/renderer/pages/page-process-graph.js');
     const processIpc = read('src/main/ipc/process.ts');
-    assert(ipc.includes("graph:previewTaskGeneration"));
-    assert(ipc.includes("graph:createTaskFromSubgraph"));
-    assert(ipc.includes('graphDataOverlayService.resolveAccessBatchIds'));
-    assert(ipc.includes('productionBatchTaskService.create'));
-    assert(preload.includes('previewTaskGeneration:'));
-    assert(preload.includes('createTaskFromSubgraph:'));
-    assert(page.includes("pg.openTaskFromSubgraph"));
-    assert(page.includes('_pgRenderTaskGenerationPreview'));
-    assert(page.includes('shiftKey'));
-    assert(page.includes('process.importSubgraph'));
+    // Z1 ㊽（用户拍板撤下界面入口）：预览要求字段语义映射已确认，而产品内没有确认映射的入口 → 真实环境恒阻断。
+    // 契约（上面 001–005）保留；界面 / 预加载 / IPC 三层一并撤掉，不得半撤（半撤＝死入口或 preload-only）。
+    for (const [where, source] of [['IPC', ipc], ['preload', preload]]) {
+      assert(!source.includes('previewTaskGeneration'), `${where} 仍有 previewTaskGeneration`);
+      assert(!source.includes('createTaskFromSubgraph'), `${where} 仍有 createTaskFromSubgraph`);
+    }
+    assert(!page.includes("pg.openTaskFromSubgraph") && !page.includes('_pgRenderTaskGenerationPreview'), '图谱页仍有子图建任务入口');
+    assert(page.includes('从选中子图生成任务」界面入口已撤'), '撤下须在源码留说明（原因与拿回前提）');
+    // 原路径仍在：建任务后在数据编辑页「从工艺图谱导入」子图
     assert(processIpc.includes("process:importSubgraph"));
-    ok('主进程/预加载/图谱 UI 复用既有 importSubgraph，且不新增平行任务数据表');
+    ok('子图建任务界面入口已按裁定整体撤下（契约保留），原「数据编辑页导入子图」路径仍在');
 
     console.log(`[v62-w5-graph-task] 总计 ${passed}/6`);
     app.quit();

@@ -45,7 +45,7 @@ async function _ccsRenderList(el) {
   var res = await window.api.configChangeSet.list();
   var err = _ccsErr(res);
   var rows = _ccsUnwrap(res) || [];
-  var html = '<div class="gw-card">'
+  var html = '<div class="gw-card" style="padding:16px 20px">'
     + '<div class="ccs-toolbar"><h3 class="ccs-h">' + t('配置变更集') + '</h3>'
     + '<button class="btn btn-primary" ' + gwAction('ccs.newDraft') + '>' + t('新建变更集') + '</button></div>'
     + '<p class="ccs-hint">' + t('规则、极值、字段分级、账套价格的改动都在此走「草稿 → 影响面预览 → 复核 → 版本化生效」。极值与字段分级修改强制双人复核（发起≠批准）。') + '</p>';
@@ -131,7 +131,7 @@ async function _ccsRenderDetail(el) {
   if (!d) { _ccsSelectedId = null; return _ccsRenderList(el); }
   var impact = d.impact_preview || (d.impact_preview_json ? JSON.parse(d.impact_preview_json) : null);
   var isDraft = d.status === 'DRAFT';
-  var html = '<div class="gw-card">'
+  var html = '<div class="gw-card" style="padding:16px 20px">'
     + '<div class="ccs-toolbar"><button class="btn btn-outline" ' + gwAction('ccs.backToList') + '>' + t('返回列表') + '</button>'
     + '<h3 class="ccs-h">' + escapeHtml(d.title) + '</h3>' + _ccsStatusBadge(d.status) + '</div>'
     + '<div class="ccs-l1">' + escapeHtml(t('本变更集含 {n} 项配置改动。', { n: d.items.length })) + (impact && impact.summary ? escapeHtml(t('影响约 {f} 个历史批次判定；{e}。', { f: impact.summary.flipped_batches, e: impact.summary.four_eyes_required ? t('需双人复核') : t('单人复核即可') })) : '') + '</div>'
@@ -148,7 +148,7 @@ async function _ccsRenderDetail(el) {
       var summary = after && after.__deleted__ ? t('删除') : _ccsAfterSummary(it.configuration_domain, after);
       html += '<tr><td>' + t(CCS_DOMAIN_LABELS[it.configuration_domain] || it.configuration_domain) + '</td>'
         + '<td>' + escapeHtml(it.target_key) + '</td><td>' + escapeHtml(summary) + '</td>'
-        + (isDraft ? '<td><button class="btn btn-mini btn-outline" ' + gwAction('ccs.removeItem', it.id) + '>' + t('移除') + '</button></td>' : '') + '</tr>';
+        + (isDraft ? '<td><button class="btn btn-sm btn-outline" ' + gwAction('ccs.removeItem', it.id) + '>' + t('移除') + '</button></td>' : '') + '</tr>';
     });
     html += '</tbody></table>';
   }
@@ -198,41 +198,41 @@ function _ccsAddItemForm() {
   var domainKeys = Object.keys(CCS_DOMAIN_LABELS).filter(function (k) { return econOn || k !== 'ECONOMIC_PRICE_BOOK'; });
   if (domainKeys.indexOf(_ccsDomain) < 0) _ccsDomain = domainKeys[0];
   var d = _ccsDomain;
-  var domainSel = '<select id="ccsDomain" ' + gwAction.on('change', 'ccs.domainChange') + '>'
+  var domainSel = '<select class="form-select" id="ccsDomain" ' + gwAction.on('change', 'ccs.domainChange') + '>'
     + domainKeys.map(function (k) { return '<option value="' + k + '"' + (k === d ? ' selected' : '') + '>' + t(CCS_DOMAIN_LABELS[k]) + '</option>'; }).join('') + '</select>';
   var fields = '';
   if (d === 'INDUSTRIAL_LIMIT') {
-    fields = _ccsRow('目标编码 (field_code)', '<input id="ccsKey" type="text" placeholder="temp_react_01">')
-      + _ccsRow('可读名称', '<input id="ccsName" type="text">')
-      + _ccsRow('下界 min', '<input id="ccsMin" type="number" step="any">')
-      + _ccsRow('上界 max', '<input id="ccsMax" type="number" step="any">')
-      + _ccsRow('单位', '<input id="ccsUnit" type="text" placeholder="℃">');
+    fields = _ccsRow('目标字段编码', '<input class="form-input" id="ccsKey" type="text" placeholder="temp_react_01">')
+      + _ccsRow('可读名称', '<input class="form-input" id="ccsName" type="text">')
+      + _ccsRow('下界', '<input class="form-input" id="ccsMin" type="number" step="any">')
+      + _ccsRow('上界', '<input class="form-input" id="ccsMax" type="number" step="any">')
+      + _ccsRow('单位', '<input class="form-input" id="ccsUnit" type="text" placeholder="℃">');
   } else if (d === 'FIELD_CLASSIFICATION') {
-    fields = _ccsRow('字段编码 (field_code)', '<input id="ccsKey" type="text">')
-      + _ccsRow('字段类目', '<select id="ccsFieldCategory"><option value="process">工艺参数</option><option value="raw_material">原料字段</option><option value="intermediate">中间产物</option><option value="product">产品字段</option><option value="metric">指标字段</option><option value="process_metric">process_metric</option></select>')
-      + _ccsRow('分级', '<select id="ccsClass"><option value="A">A</option><option value="B" selected>B</option><option value="C">C</option></select>')
+    fields = _ccsRow('字段编码', '<input class="form-input" id="ccsKey" type="text">')
+      + _ccsRow('字段类目', '<select class="form-select" id="ccsFieldCategory"><option value="process">工艺参数</option><option value="raw_material">原料字段</option><option value="intermediate">中间产物</option><option value="product">产品字段</option><option value="metric">指标字段</option><option value="process_metric">process_metric</option></select>')
+      + _ccsRow('分级', '<select class="form-select" id="ccsClass"><option value="A">A</option><option value="B" selected>B</option><option value="C">C</option></select>')
       + _ccsRow('允许外发', '<input id="ccsSend" type="checkbox">')
       + _ccsRow('恢复白名单', '<input id="ccsRestore" type="checkbox">')
-      + _ccsRow('备注', '<textarea id="ccsNotes" rows="2" maxlength="2000"></textarea>');
+      + _ccsRow('备注', '<textarea class="form-textarea" id="ccsNotes" rows="2" maxlength="2000"></textarea>');
   } else if (d === 'ECONOMIC_PRICE_BOOK') {
-    fields = _ccsRow('字段编码 (field_code)', '<input id="ccsKey" type="text">')
-      + _ccsRow('系数类型', '<select id="ccsCoeffType"><option value="per_unit_change">per_unit_change</option><option value="percentage_change">percentage_change</option><option value="fixed_amount">fixed_amount</option><option value="per_batch">per_batch</option><option value="per_ton">per_ton</option></select>')
-      + _ccsRow('经济系数值', '<input id="ccsVal" type="number" step="any">')
-      + _ccsRow('币种', '<input id="ccsCur" type="text" value="CNY">')
-      + _ccsRow('备注', '<textarea id="ccsNote" rows="2" maxlength="2000"></textarea>');
+    fields = _ccsRow('字段编码', '<input class="form-input" id="ccsKey" type="text">')
+      + _ccsRow('系数类型', '<select class="form-select" id="ccsCoeffType"><option value="per_unit_change">per_unit_change</option><option value="percentage_change">percentage_change</option><option value="fixed_amount">fixed_amount</option><option value="per_batch">per_batch</option><option value="per_ton">per_ton</option></select>')
+      + _ccsRow('经济系数值', '<input class="form-input" id="ccsVal" type="number" step="any">')
+      + _ccsRow('币种', '<input class="form-input" id="ccsCur" type="text" value="CNY">')
+      + _ccsRow('备注', '<textarea class="form-textarea" id="ccsNote" rows="2" maxlength="2000"></textarea>');
   } else if (d === 'RULE') {
-    fields = _ccsRow('规则 ID', '<input id="ccsKey" type="number">')
-      + _ccsRow('规则名称', '<input id="ccsName" type="text">')
-      + _ccsRow('严重级', '<select id="ccsSev"><option value="hard" selected>hard</option><option value="soft">soft</option></select>')
-      + _ccsRow('工艺作用域', '<select id="ccsProcessCode">' + _ccsOptionList(_ccsProcessOptions, '— 无工艺作用域 —') + '</select>')
+    fields = _ccsRow('规则 ID', '<input class="form-input" id="ccsKey" type="number">')
+      + _ccsRow('规则名称', '<input class="form-input" id="ccsName" type="text">')
+      + _ccsRow('严重级', '<select class="form-select" id="ccsSev"><option value="hard" selected>' + t('硬约束（越限即阻断）') + '</option><option value="soft">' + t('软约束（越限仅提示）') + '</option></select>')
+      + _ccsRow('工艺作用域', '<select class="form-select" id="ccsProcessCode">' + _ccsOptionList(_ccsProcessOptions, '— 无工艺作用域 —') + '</select>')
       + '<div class="ccs-structured-editor"><div class="ccs-structured-title">' + t('表达式（结构化构建，禁止裸 JSON）') + '</div>'
-      + _ccsRow('左操作数', '<select id="ccsExprLeftType" ' + gwAction.on('change', 'ccs.exprOperandTypeChange', 'Left') + '><option value="field" selected>字段</option><option value="const">数值</option></select>'
-        + '<select id="ccsExprLeftField">' + _ccsOptionList(_ccsFieldOptions, '— 选择字段 —') + '</select>'
-        + '<input id="ccsExprLeftConst" type="number" step="any" style="display:none">')
-      + _ccsRow('比较符', '<select id="ccsExprOp"><option value=">">大于 &gt;</option><option value=">=">大于等于 ≥</option><option value="<">小于 &lt;</option><option value="<=">小于等于 ≤</option><option value="==">等于 =</option><option value="!=">不等于 ≠</option></select>')
-      + _ccsRow('右操作数', '<select id="ccsExprRightType" ' + gwAction.on('change', 'ccs.exprOperandTypeChange', 'Right') + '><option value="field">字段</option><option value="const" selected>数值</option></select>'
-        + '<select id="ccsExprRightField" style="display:none">' + _ccsOptionList(_ccsFieldOptions, '— 选择字段 —') + '</select>'
-        + '<input id="ccsExprRightConst" type="number" step="any">')
+      + _ccsRow('左操作数', '<select class="form-select" id="ccsExprLeftType" ' + gwAction.on('change', 'ccs.exprOperandTypeChange', 'Left') + '><option value="field" selected>字段</option><option value="const">数值</option></select>'
+        + '<select class="form-select" id="ccsExprLeftField">' + _ccsOptionList(_ccsFieldOptions, '— 选择字段 —') + '</select>'
+        + '<input class="form-input" id="ccsExprLeftConst" type="number" step="any" style="display:none">')
+      + _ccsRow('比较符', '<select class="form-select" id="ccsExprOp"><option value=">">大于 &gt;</option><option value=">=">大于等于 ≥</option><option value="<">小于 &lt;</option><option value="<=">小于等于 ≤</option><option value="==">等于 =</option><option value="!=">不等于 ≠</option></select>')
+      + _ccsRow('右操作数', '<select class="form-select" id="ccsExprRightType" ' + gwAction.on('change', 'ccs.exprOperandTypeChange', 'Right') + '><option value="field">字段</option><option value="const" selected>数值</option></select>'
+        + '<select class="form-select" id="ccsExprRightField" style="display:none">' + _ccsOptionList(_ccsFieldOptions, '— 选择字段 —') + '</select>'
+        + '<input class="form-input" id="ccsExprRightConst" type="number" step="any">')
       + '</div>'
       + _ccsRow('启用', '<input id="ccsEnabled" type="checkbox" checked>');
   }
@@ -303,7 +303,7 @@ function _ccsCollectAfter(domain) {
   }
   window.gwRegisterActions({
     'ccs.newDraft': function () {
-      showModal(t('新建变更集'), '<div class="ccs-field"><label class="ccs-label">' + t('标题') + '</label><input id="ccsNewTitle" type="text" placeholder="' + t('如：一号反应器超温极值收紧') + '"></div>',
+      showModal(t('新建变更集'), '<div class="ccs-field"><label class="ccs-label">' + t('标题') + '</label><input class="form-input" id="ccsNewTitle" type="text" placeholder="' + t('如：一号反应器超温极值收紧') + '"></div>',
         '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button>'
         + '<button class="btn btn-primary" ' + gwAction('ccs.createDraft') + '>' + t('创建') + '</button>', false);
     },

@@ -146,7 +146,7 @@ function _econTaskPickerHtml(tasks) {
     return '<option value="' + task.id + '"' + (task.id === _econTaskId ? ' selected' : '') + '>' +
       escapeHtml(_econTaskOptionLabel(task)) + '</option>';
   }).join('');
-  return '<select class="gw-input" style="min-width:320px;max-width:520px" ' + gwAction.on('change', 'econ.selectCalcTask') + '>' + opts + '</select>';
+  return '<select class="gw-select" style="min-width:320px;max-width:520px" ' + gwAction.on('change', 'econ.selectCalcTask') + '>' + opts + '</select>';
 }
 
 window._econSelectCalcTask = function (value) {
@@ -927,7 +927,7 @@ window._econShowCarbonFactorModal = async function(energyType) {
   }).join('');
   var energyTypeInput = row
     ? '<input id="cfEnergyType" class="form-input" value="' + escapeHtml(row.energy_type) + '" disabled>'
-    : '<select id="cfEnergyType" class="form-input">' + builtinOpts +
+    : '<select id="cfEnergyType" class="form-select">' + builtinOpts +
         factors.filter(function(f) { return !_ECON_ENERGY_TYPES.some(function(e) { return e.value === f.energy_type; }); }).map(function(f) {
           return '<option value="' + escapeHtml(f.energy_type) + '">' + escapeHtml(f.energy_type) + '</option>';
         }).join('') +
@@ -1398,7 +1398,7 @@ async function _econRenderSubstitution() {
     '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px">' +
       '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
         _econTaskPickerHtml(tasks) +
-        '<select class="gw-input" style="min-width:260px;max-width:420px" ' + gwAction.on('change', 'econ.selectAltItem') + '>' + itemOptions + '</select>' +
+        '<select class="gw-select" style="min-width:260px;max-width:420px" ' + gwAction.on('change', 'econ.selectAltItem') + '>' + itemOptions + '</select>' +
         '<button class="gw-btn" ' + gwAction('econ.refreshAnalysis') + '>' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button>' +
         (canEdit ? '<button class="gw-btn primary" ' + gwAction('econ.editAlternative', null) + '>' + icon('plus', { size: 12 }) + ' ' + t('新增候选') + '</button>' : '') +
         (alternatives.length > 1 ? '<button class="gw-btn" ' + gwAction('econ.compareAllAlternatives') + '>' + icon('scale', { size: 12 }) + ' ' + t('一键对比全部') + '</button>' : '') +
@@ -1592,7 +1592,7 @@ function _econQualityFieldOpts(selectedCode) {
 
 function _econQualityRowHtml(fc, val) {
   return '<div class="ema-q-row" style="display:flex;gap:6px;align-items:center;margin-bottom:5px">' +
-    '<select class="ema-q-field gw-input" style="flex:1;min-width:0">' + _econQualityFieldOpts(fc || '') + '</select>' +
+    '<select class="ema-q-field gw-select" style="flex:1;min-width:0">' + _econQualityFieldOpts(fc || '') + '</select>' +
     '<input class="ama-q-val gw-input mono-num" type="number" step="any" style="width:90px" value="' + escapeHtml(fc && val !== undefined ? String(val) : '') + '">' +
     '<button type="button" class="gw-btn" ' + gwAction('econ.removeQualityRow') + ' style="padding:4px 8px;flex-shrink:0">×</button>' +
   '</div>';
@@ -1637,7 +1637,7 @@ window._econEditAlternative = async function (id) {
   var quality = alt && alt.quality_json ? alt.quality_json : '';
   var qualityRowsHtml = _econQualityRows(quality);
   var body = '<div style="display:grid;gap:12px">' +
-    _econField(t('被替代原料'), '<select id="emaItem" class="gw-input" style="width:100%">' + opts + '</select>') +
+    _econField(t('被替代原料'), '<select id="emaItem" class="gw-select" style="width:100%">' + opts + '</select>') +
     _econField(t('候选名称'), '<input id="emaName" class="gw-input" style="width:100%" value="' + escapeHtml(alt ? alt.alt_name : '') + '">') +
     _econField(t('候选单价（C 级机密，仅本地）'), '<input id="emaPrice" class="gw-input mono-num" style="width:100%" value="' + escapeHtml(alt ? String(alt.unit_price) : '') + '">') +
     _econField(t('品质字段差异'), '<div id="emaQualityRows" style="margin-bottom:4px">' + qualityRowsHtml + '</div>' +
@@ -1897,7 +1897,7 @@ window._econEditPrice = function (itemCode, unitPrice, unit) {
     var body = '<div style="display:flex;flex-direction:column;gap:10px">' +
       _econField(t('条目'), isEdit
         ? '<input class="gw-input" style="width:100%" value="' + escapeHtml(itemCode) + '" disabled><input type="hidden" id="epItem" value="' + escapeHtml(itemCode) + '">'
-        : ('<select id="epItem" class="gw-input" style="width:100%">' + opts + '</select>')) +
+        : ('<select id="epItem" class="gw-select" style="width:100%">' + opts + '</select>')) +
       _econField(t('单价（C 级机密，仅本地）'), '<input id="epPrice" class="gw-input mono-num" style="width:100%" value="' + escapeHtml(unitPrice != null ? String(unitPrice) : '') + '">') +
       _econField(t('单位（空=用条目默认单位）'), '<input id="epUnit" class="gw-input" style="width:100%" value="' + escapeHtml(unit || '') + '">') +
       '</div>';
@@ -2047,7 +2047,7 @@ window._econEditItem = function (code) {
       _econField(t('条目编码'), isEdit
         ? '<input class="gw-input mono-num" style="width:100%" value="' + escapeHtml(code) + '" disabled><input type="hidden" id="eiCode" value="' + escapeHtml(code) + '">'
         : '<input id="eiCode" class="gw-input mono-num" style="width:100%" list="eiCodeList" placeholder="raw_ / prod_ / energy_">') +
-      _econField(t('类型'), '<select id="eiType" class="gw-input" style="width:100%">' + typeOpts + '</select>') +
+      _econField(t('类型'), '<select id="eiType" class="gw-select" style="width:100%">' + typeOpts + '</select>') +
       _econField(t('名称'), '<input id="eiName" class="gw-input" style="width:100%" value="' + escapeHtml(it.name || '') + '">') +
       _econField(t('默认单位'), '<input id="eiUnit" class="gw-input" style="width:100%" list="eiUnitList" placeholder="t / kWh / Nm3 / GJ" value="' + escapeHtml(it.default_unit || '') + '">') +
       _econField(t('备注'), '<input id="eiNote" class="gw-input" style="width:100%" value="' + escapeHtml(it.note || '') + '">') +
@@ -2114,13 +2114,13 @@ window._econEditLink = function () {
     var noFields = !fieldOpts;
     var fieldInput = noFields
       ? '<div class="gw-card" style="padding:8px 10px;color:var(--warning);font-size:calc(12px * var(--font-scale))">' + t('暂无可选字段，请先在工艺组态中心维护字段字典') + '</div>'
-      : '<select id="elField" class="gw-input" style="width:100%">' + fieldOpts + '</select>';
+      : '<select id="elField" class="gw-select" style="width:100%">' + fieldOpts + '</select>';
     var body = '<div style="display:flex;flex-direction:column;gap:10px">' +
       _econField(t('工艺字段'), fieldInput) +
-      _econField(t('绑定条目'), '<select id="elItem" class="gw-input" style="width:100%">' + itemOpts + '</select>') +
-      _econField(t('角色'), '<select id="elRole" class="gw-input" style="width:100%">' + roleOpts + '</select>') +
-      _econField(t('计量角色'), '<select id="elMeasurementRole" class="gw-input" style="width:100%"><option value="quantity">' + t('数量') + '</option></select>') +
-      _econField(t('计价资格'), '<select id="elPricingEligibility" class="gw-input" style="width:100%"><option value="direct">' + t('直接计价') + '</option><option value="approved_conversion">' + t('已审核换算') + '</option></select>') +
+      _econField(t('绑定条目'), '<select id="elItem" class="gw-select" style="width:100%">' + itemOpts + '</select>') +
+      _econField(t('角色'), '<select id="elRole" class="gw-select" style="width:100%">' + roleOpts + '</select>') +
+      _econField(t('计量角色'), '<select id="elMeasurementRole" class="gw-select" style="width:100%"><option value="quantity">' + t('数量') + '</option></select>') +
+      _econField(t('计价资格'), '<select id="elPricingEligibility" class="gw-select" style="width:100%"><option value="direct">' + t('直接计价') + '</option><option value="approved_conversion">' + t('已审核换算') + '</option></select>') +
       _econField(t('正式性'), '<label style="display:flex;align-items:flex-start;gap:8px;line-height:1.5"><input id="elRequired" type="checkbox" checked><span>' + escapeHtml(t('缺失时禁止将本任务经济结果作为正式结论')) + '</span></label>') +
       '</div>';
     var footer = '<button class="gw-btn" ' + gwAction('econ.closeModal') + '>' + t('取消') + '</button>' +

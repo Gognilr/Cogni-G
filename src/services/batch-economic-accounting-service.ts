@@ -162,7 +162,7 @@ export class BatchEconomicAccountingService {
 
   listForTask(taskId: number) {
     return getDatabase().prepare(`SELECT id,batch_id,task_id,calculation_type,status,raw_cost,energy_cost,product_revenue,contribution_margin,calculation_snapshot_json,created_at
-      FROM economic_calculation_runs WHERE task_id=? ORDER BY created_at DESC`).all(taskId);
+      FROM economic_calculation_runs WHERE task_id=? ORDER BY created_at DESC,rowid DESC`).all(taskId);
   }
 }
 

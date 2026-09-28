@@ -289,7 +289,7 @@ function _buildStatusTabHtml() {
         '<div style="margin-bottom:8px;font-size:calc(11px * var(--font-scale));color:var(--text-muted);letter-spacing:0.5px">' + t('训练数据来源') + '</div>' +
         '<div class="form-row" style="gap:12px;margin-bottom:16px;flex-wrap:wrap">' +
           '<button class="btn btn-primary" ' + gwAction('ml.trainFromArchived') + ' id="btnTrainArchived">' + t('从已完成任务训练') + '</button>' +
-          '<button class="btn btn-secondary" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.pickAndTrainExcel') + ' id="btnTrainExcel">' + icon('chart',{size:14}) + t('选择 Excel 文件训练') + '</button>' +
+          '<button class="btn btn-outline" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.pickAndTrainExcel') + ' id="btnTrainExcel">' + icon('chart',{size:14}) + t('选择 Excel 文件训练') + '</button>' +
           '<button class="btn btn-outline" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.exportTemplate') + ' id="btnExportTemplate">' + icon('download',{size:14}) + t('导出训练模板') + '</button>' +
           '<button class="btn btn-danger" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.clearData') + ' id="btnClearData">' + icon('trash',{size:14}) + t('清空数据池') + '</button>' +
         '</div>' +
@@ -721,7 +721,7 @@ function _buildReverseTabHtml() {
         '<div style="display:flex;gap:10px;margin-bottom:8px;align-items:flex-end">' +
           '<div class="form-group" style="flex:2;margin:0">' +
             '<label class="form-label">' + t('目标指标') + '</label>' +
-            '<select class="form-input" id="mlRevTargetField"><option value="">' + t('加载中…') + '</option></select>' +
+            '<select class="form-select" id="mlRevTargetField"><option value="">' + t('加载中…') + '</option></select>' +
           '</div>' +
           '<div class="form-group" style="flex:1;margin:0">' +
             '<label class="form-label">' + t('期望值') + '</label>' +
@@ -738,7 +738,7 @@ function _buildReverseTabHtml() {
         '<div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:8px">' +
           '<div class="form-group" style="flex:2;margin:0">' +
             '<label class="form-label">' + t('参数字段') + '</label>' +
-            '<select class="form-input" id="mlRevConstrField"><option value="">' + t('加载中…') + '</option></select>' +
+            '<select class="form-select" id="mlRevConstrField"><option value="">' + t('加载中…') + '</option></select>' +
           '</div>' +
           '<div class="form-group" style="flex:1;margin:0">' +
             '<label class="form-label">' + t('最小值') + '</label>' +
@@ -761,7 +761,7 @@ function _buildReverseTabHtml() {
           '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:4px">' +
             '<div class="form-group" style="flex:2;margin:0;min-width:180px">' +
               '<label class="form-label">' + t('经济目标') + '</label>' +
-              '<select class="form-input" id="mlEconTargetMetric">' +
+              '<select class="form-select" id="mlEconTargetMetric">' +
                 '<option value="profit">' + t('利润最大化') + '</option>' +
                 '<option value="energy">' + t('能耗成本最低') + '</option>' +
                 '<option value="cost">' + t('成本最低') + '</option>' +
@@ -769,7 +769,7 @@ function _buildReverseTabHtml() {
             '</div>' +
             '<div class="form-group" style="flex:1;margin:0;min-width:140px">' +
               '<label class="form-label">' + t('方案数') + '</label>' +
-              '<select class="form-input" id="mlEconNumPareto">' +
+              '<select class="form-select" id="mlEconNumPareto">' +
                 '<option value="1">' + t('单方案') + '</option>' +
                 '<option value="3">' + t('Pareto 三方案（保守/均衡/激进）') + '</option>' +
               '</select>' +
@@ -801,7 +801,7 @@ function _buildPredictTabHtml() {
         '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:12px;padding:0 2px">' + t('当前工艺：') + escapeHtml(_mlCurrentProcessLabel()) + '</div>' +
         '<div class="form-row" style="margin-bottom:16px">' +
           '<div class="form-group" style="flex:2"><label class="form-label">' + t('选择任务') + '</label>' +
-          '<select class="form-input" id="mlTaskId"><option value="">' + t('加载中…') + '</option></select></div>' +
+          '<select class="form-select" id="mlTaskId"><option value="">' + t('加载中…') + '</option></select></div>' +
           '<div class="form-group" style="align-self:flex-end">' +
           '<button class="btn btn-primary" ' + gwAction('ml.queryMLResult') + '>' + t('查询') + '</button></div>' +
         '</div>' +
@@ -1250,7 +1250,7 @@ window.mlDiscoverRun = async function() {
         '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
           '<button class="btn btn-outline btn-xs" ' + gwAction('ml.discoverHandle', i, 'baseline') + '>' + t('采纳为灰箱基线') + '</button>' +
           '<button class="btn btn-outline btn-xs" ' + gwAction('ml.discoverHandle', i, 'knowledge') + '>' + t('存入知识库') + '</button>' +
-          '<button class="btn btn-ghost btn-xs" ' + gwAction('ml.discoverHandle', i, 'discard') + '>' + t('丢弃') + '</button>' +
+          '<button class="btn btn-outline btn-xs" ' + gwAction('ml.discoverHandle', i, 'discard') + '>' + t('丢弃') + '</button>' +
         '</div></div>';
     }).join('');
     // 公式为数学表达式（内嵌字段代号），不改写公式本身，改在下方给出「代号 → 中文名」对照图例

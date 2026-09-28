@@ -316,7 +316,7 @@
             options: lots.map(function (c) { return { value: c.id, label: _materialOptionLabel(c) }; }),
           }) +
           gwSelect({ id: 'baAddLotRelation', value: 'INPUT', options: [{ value: 'INPUT', label: t('投入') }, { value: 'OUTPUT', label: t('产出') }] }) +
-          '<button class="gw-btn gw-btn-primary" ' + gwAction('ba.addMaterial') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('关联原料批')) + '</button>' +
+          '<button class="gw-btn primary" ' + gwAction('ba.addMaterial') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('关联原料批')) + '</button>' +
           '</div>' + _truncatedHtml(_candidates && _candidates.truncated && _candidates.truncated.materialLots)
         : '<div style="margin-top:8px">' + _candidateEmptyHtml(
           t('系统里还没有可关联的原料批。原料批由「数据接入 → 导入流水线」导入交接模板 02《原料采购批次台账》产生，本面板不会新建原料批实体。')) + '</div>';
@@ -344,7 +344,7 @@
       editForm = '<div style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
         '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('修正所选窗口的置信度')) + '</span>' +
         gwInput({ id: 'baConfidenceInput', type: 'number', min: 0, max: 1, step: '0.01', value: selected.confidence != null ? selected.confidence : '' }) +
-        '<button class="gw-btn gw-btn-primary" ' + gwAction('ba.submitConfidence') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('保存置信度')) + '</button>' +
+        '<button class="gw-btn primary" ' + gwAction('ba.submitConfidence') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('保存置信度')) + '</button>' +
         '</div>';
     }
     return _sectionHtml(t('过程时间窗'), table + editForm);
@@ -435,14 +435,14 @@
     var eventsHtml = eventRows
       ? '<ul style="margin:6px 0 0;padding-left:18px;list-style:none">' + eventRows + '</ul>' +
         '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px">' +
-        '<select class="gw-input" id="baResolveReason" style="width:260px"' + (_busy ? ' disabled' : '') + '>' +
+        '<select class="gw-select" id="baResolveReason" style="width:260px"' + (_busy ? ' disabled' : '') + '>' +
         '<option value="' + escapeHtml(t('已复核原始数据，判定为可接受偏差')) + '">' + escapeHtml(t('已复核原始数据，判定为可接受偏差')) + '</option>' +
         '<option value="' + escapeHtml(t('已重新采集并覆盖异常数据')) + '">' + escapeHtml(t('已重新采集并覆盖异常数据')) + '</option>' +
         '<option value="' + escapeHtml(t('已按偏差处理流程闭环')) + '">' + escapeHtml(t('已按偏差处理流程闭环')) + '</option>' +
         '<option value="__other__">' + escapeHtml(t('其他（请补充说明）')) + '</option>' +
         '</select>' +
         '<input class="gw-input" id="baResolveNote" placeholder="' + escapeHtml(t('选择"其他"时填写处理说明')) + '" style="width:260px"' + (_busy ? ' disabled' : '') + '>' +
-        '<button class="gw-btn gw-btn-primary" ' + gwAction('ba.resolveQualityEvents') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('标记已处理')) + '</button>' +
+        '<button class="gw-btn primary" ' + gwAction('ba.resolveQualityEvents') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('标记已处理')) + '</button>' +
         '</div>'
       : '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('暂无未解决质量例外。')) + '</div>';
     var resolvedHtml = resolved.length
@@ -489,7 +489,7 @@
     var refreshBtn = '<button class="gw-btn" ' + gwAction('ba.runPreflight') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('重新检查')) + '</button>';
     var canConfirm = isAdminRole() && pf && pf.ok && !_busy;
     var confirmBtn = isAdminRole()
-      ? '<button class="gw-btn gw-btn-primary" ' + gwAction('ba.confirm') + (canConfirm ? '' : ' disabled') + ' title="' +
+      ? '<button class="gw-btn primary" ' + gwAction('ba.confirm') + (canConfirm ? '' : ' disabled') + ' title="' +
         escapeHtml(canConfirm ? t('确认生产批次为高危操作，需再次输入密码') : t('必要事实不齐全或无管理员权限时不允许确认')) + '">' +
         escapeHtml(t('确认生产批次')) + '</button>'
       : '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('确认生产批次需要管理员权限，请联系管理员处理。')) + '</span>';

@@ -13,6 +13,7 @@
  * 所有实际动作仍从 Chromium DOM 事件经 preload → IPC → service 完成。
  */
 const assert = require('assert');
+const { fillInitFormAndSubmit } = require('./helpers/ui-first-login');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -280,11 +281,8 @@ async function main() {
     win.on('pageerror', error => pageErrors.push(String(error && error.message || error)));
 
     await win.waitForSelector('#authInitForm', { state: 'visible', timeout: 40000 });
-    await win.fill('#initDisplayName', ADMIN.displayName);
-    await win.fill('#initUsername', ADMIN.username);
-    await win.fill('#initPassword', ADMIN.password);
-    await win.fill('#initPasswordConfirm', ADMIN.password);
-    await win.click('#authSubmitBtn');
+    // ㊸：填表后核对四字段、空字段先取证落盘再重填一次（完整 verify 中偶发「只剩用户名为空」）
+    await fillInitFormAndSubmit(win, ADMIN, 'v63-r2-reachability');
     try {
       await win.waitForFunction(() => {
         const hidden = (id) => { const node = document.getElementById(id); return !node || getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden'; };

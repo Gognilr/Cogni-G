@@ -1,4 +1,4 @@
-/* V6.2 W1：图谱中心四视图与角色负向契约。 */
+/* V6.2 W1 → Z1 ㊽：图谱中心两视图（查看 / 组态）与角色负向契约。 */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -20,32 +20,35 @@ function check(name, fn) {
   console.log(`[TC62-VIEW-${name}] PASS`);
 }
 
+// Z1 ㊽（用户拍板）：四视图收成「查看 / 组态」两个；系统只有 admin / operator 两种角色（users.role CHECK）。
 check('001', () => {
-  assert.deepStrictEqual(Object.keys(view.definitions).sort(), ['analysis', 'audit', 'config', 'run']);
+  assert.deepStrictEqual(Object.keys(view.definitions).sort(), ['config', 'run']);
   assert.strictEqual(view.definitions.run.readOnly, true);
-  assert.strictEqual(view.definitions.analysis.readOnly, true);
   assert.strictEqual(view.definitions.config.readOnly, false);
-  assert.strictEqual(view.definitions.audit.readOnly, true);
+  // 每个视图都带「选之前就知道选哪个」的功能后缀（U1）
+  for (const mode of ['run', 'config']) assert.ok(view.definitions[mode].optionSuffixKey, `${mode} 缺功能后缀`);
 });
 
 check('002', () => {
   assert.deepStrictEqual(Array.from(view.allowedModes('operator')), ['run']);
   assert.strictEqual(view.canAccess('operator', 'config'), false);
-  assert.strictEqual(view.canAccess('operator', 'audit'), false);
 });
 
 check('003', () => {
-  assert.deepStrictEqual(Array.from(view.allowedModes('admin')), ['run', 'analysis', 'config', 'audit']);
+  assert.deepStrictEqual(Array.from(view.allowedModes('admin')), ['run', 'config']);
   assert.strictEqual(view.canAccess('admin', 'config'), true);
-  assert.strictEqual(view.canAccess('admin', 'audit'), true);
+  assert.strictEqual(view.defaultMode('admin'), 'run');
 });
 
 check('004', () => {
-  assert.deepStrictEqual(Array.from(view.allowedModes('engineer')), ['analysis']);
-  assert.deepStrictEqual(Array.from(view.allowedModes('analyst')), ['analysis']);
-  assert.deepStrictEqual(Array.from(view.allowedModes('configurator')), ['config']);
-  assert.deepStrictEqual(Array.from(view.allowedModes('auditor')), ['audit']);
-  assert.deepStrictEqual(Array.from(view.allowedModes('approver')), ['audit']);
+  // 已删去的视图与死角色不得回潮：任何角色都拿不到 analysis / audit
+  for (const role of Object.keys(view.roles)) {
+    for (const gone of ['analysis', 'audit']) assert.strictEqual(view.canAccess(role, gone), false, `${role} 仍能进 ${gone}`);
+  }
+  assert.deepStrictEqual(Object.keys(view.roles).sort(), ['admin', 'operator']);
+  // 页面里不得再有只挂在已删视图上的控件（挂了就永远不显示＝死入口）
+  const modesUsed = new Set([...pageSource.matchAll(/data-pg-view-modes="([a-z,]+)"/g)].flatMap(m => m[1].split(',')));
+  assert.deepStrictEqual([...modesUsed].sort(), ['config', 'run']);
 });
 
 check('005', () => {
@@ -71,7 +74,7 @@ check('007', () => {
 });
 
 check('008', () => {
-  // 四视图挂在既有 process graph 页面，不新增路由/平行中心。
+  // 视图挂在既有 process graph 页面，不新增路由/平行中心。
   assert.strictEqual((pageSource.match(/id="pgViewMode"/g) || []).length, 1);
   assert.ok(pageSource.includes('V6.2 W1'));
   assert.ok(pageSource.includes('window.GwFeatureModules.processGraphView'));

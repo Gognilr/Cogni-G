@@ -162,7 +162,7 @@
       icon: 'info',
       title: t('当前筛选条件下没有匹配的生产批次'),
       desc: t('共 {n} 条生产批次，但状态/工艺/批号关键字筛选条件下暂无匹配，可清除筛选查看全部。', { n: _rawRows.length }),
-      action: '<button class="gw-btn gw-btn-primary" ' + gwAction('bl.clearFilters') + '>' + escapeHtml(t('清除筛选')) + '</button>',
+      action: '<button class="gw-btn primary" ' + gwAction('bl.clearFilters') + '>' + escapeHtml(t('清除筛选')) + '</button>',
     });
   }
 
@@ -279,7 +279,7 @@
     if (canContinue) {
       var isOpen = _continueId === row.id;
       continueSlot = '<div style="margin-top:8px">' +
-        '<button class="gw-btn gw-btn-primary" ' + gwAction('bl.continue', row.id) + '>' + escapeHtml(isOpen ? t('收起继续处理') : t('继续处理')) + '</button>' +
+        '<button class="gw-btn primary" ' + gwAction('bl.continue', row.id) + '>' + escapeHtml(isOpen ? t('收起继续处理') : t('继续处理')) + '</button>' +
         '</div>' +
         (isOpen ? '<div id="blContinueSlot-' + escapeHtml(String(row.id)) + '" data-bl-continue-slot="1" style="margin-top:8px"></div>' : '');
     }
@@ -287,7 +287,7 @@
     var taskSlot = '';
     if (row.status === 'confirmed') {
       var taskOpen = _taskComposer && _taskComposer.batchId === row.id;
-      taskSlot = '<div style="margin-top:8px"><button class="gw-btn gw-btn-primary" ' +
+      taskSlot = '<div style="margin-top:8px"><button class="gw-btn primary" ' +
         gwAction('bl.createTask', row.id) + ((taskOpen && _taskComposer.busy) ? ' disabled' : '') + '>' +
         escapeHtml(taskOpen ? t('收起任务创建') : t('创建分析任务')) + '</button></div>' +
         (taskOpen ? _taskComposerHtml() : '');
@@ -305,7 +305,7 @@
       return '<div class="data-panel" style="margin-top:8px;padding:10px 12px"><div style="font-weight:600;margin-bottom:6px">' +
         escapeHtml(t('任务已创建：{code}', { code: r.task_code || ('#' + r.task_id) })) + '</div><div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);margin-bottom:8px">' +
         escapeHtml(r.reused ? t('已复用该生产批次此前创建的同用途任务，未重复写入上下文或血缘。') : t('任务上下文和来源血缘已按所选生产批次写入。')) +
-        '</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="gw-btn gw-btn-primary" ' + gwAction('bl.openCreatedTask', r.task_id) + '>' + escapeHtml(t('打开任务')) + '</button><button class="gw-btn" ' + gwAction('bl.stayPipeline') + '>' + escapeHtml(t('留在流水线')) + '</button><button class="gw-btn" ' + gwAction('bl.viewBatchCard', state.batchId) + '>' + escapeHtml(t('查看批次卡')) + '</button></div></div>';
+        '</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="gw-btn primary" ' + gwAction('bl.openCreatedTask', r.task_id) + '>' + escapeHtml(t('打开任务')) + '</button><button class="gw-btn" ' + gwAction('bl.stayPipeline') + '>' + escapeHtml(t('留在流水线')) + '</button><button class="gw-btn" ' + gwAction('bl.viewBatchCard', state.batchId) + '>' + escapeHtml(t('查看批次卡')) + '</button></div></div>';
     }
     var p = state.preview;
     if (!p) return '';
@@ -322,7 +322,7 @@
     return '<div class="data-panel" style="margin-top:8px;padding:10px 12px"><div style="font-weight:600;margin-bottom:8px">' + escapeHtml(t('创建前摘要')) + '</div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px;margin-bottom:10px;font-size:calc(12px*var(--font-scale))">' +
       _detailRow(t('生产批号'), p.batch_no || p.production_batch_id) + _detailRow(t('工艺'), p.process_code) + _detailRow(t('数据质量等级'), p.data_quality_grade || t('尚无评估')) +
       _detailRow(t('选定过程时间窗'), String(p.window_start) + ' ~ ' + String(p.window_end)) + _detailRow(t('字段数'), t('{n} 个', { n: p.field_count })) + _detailRow(t('来源文件回执数'), t('{n} 个', { n: (p.source_import_batches || []).length })) +
-      '</div><div style="display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:8px;margin-bottom:8px"><label style="font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('责任人 ★')) + '<select id="blTaskResponsible" class="gw-input" style="display:block;width:100%;margin-top:4px">' + userOptions('请选择责任人') + '</select></label><label style="font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('执行人 ★')) + '<select id="blTaskExecutor" class="gw-input" style="display:block;width:100%;margin-top:4px">' + userOptions('请选择执行人') + '</select></label></div><label style="display:block;margin-bottom:6px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('任务名称')) + '<input id="blTaskName" class="gw-input" maxlength="200" value="' + escapeHtml(p.default_task_name || '') + '" style="display:block;width:100%;margin-top:4px"></label><label style="display:block;margin-bottom:8px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('目标摘要')) + '<textarea id="blTaskTarget" class="gw-input" maxlength="4000" style="display:block;width:100%;min-height:64px;margin-top:4px">' + escapeHtml(p.default_target_summary || '') + '</textarea></label><button class="gw-btn gw-btn-primary" ' + gwAction('bl.submitTask', state.batchId) + (state.busy ? ' disabled' : '') + '>' + escapeHtml(state.busy ? t('正在创建任务…') : t('确认创建任务')) + '</button></div>';
+      '</div><div style="display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:8px;margin-bottom:8px"><label style="font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('责任人 ★')) + '<select id="blTaskResponsible" class="gw-select" style="display:block;width:100%;margin-top:4px">' + userOptions('请选择责任人') + '</select></label><label style="font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('执行人 ★')) + '<select id="blTaskExecutor" class="gw-select" style="display:block;width:100%;margin-top:4px">' + userOptions('请选择执行人') + '</select></label></div><label style="display:block;margin-bottom:6px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('任务名称')) + '<input id="blTaskName" class="gw-input" maxlength="200" value="' + escapeHtml(p.default_task_name || '') + '" style="display:block;width:100%;margin-top:4px"></label><label style="display:block;margin-bottom:8px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('目标摘要')) + '<textarea id="blTaskTarget" class="gw-input" maxlength="4000" style="display:block;width:100%;min-height:64px;margin-top:4px">' + escapeHtml(p.default_target_summary || '') + '</textarea></label><button class="gw-btn primary" ' + gwAction('bl.submitTask', state.batchId) + (state.busy ? ' disabled' : '') + '>' + escapeHtml(state.busy ? t('正在创建任务…') : t('确认创建任务')) + '</button></div>';
   }
 
   function _openTaskComposer(batchId) {

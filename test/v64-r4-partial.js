@@ -8,6 +8,7 @@
  * service fixture 代替，否则会把“测试传得比生产表单完整”误判成修复。
  */
 const assert = require('assert');
+const { fillInitFormAndSubmit } = require('./helpers/ui-first-login');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -42,11 +43,8 @@ async function main() {
     });
     const win = await app.firstWindow();
     await win.waitForSelector('#authInitForm', { state: 'visible', timeout: 40000 });
-    await win.fill('#initDisplayName', 'R4 Gate Admin');
-    await win.fill('#initUsername', 'r4gateadmin');
-    await win.fill('#initPassword', 'R4Gate@12345');
-    await win.fill('#initPasswordConfirm', 'R4Gate@12345');
-    await win.click('#authSubmitBtn');
+    // ㊸：填表后核对四字段、空字段先取证落盘再重填一次（完整 verify 中偶发「只剩用户名为空」）
+    await fillInitFormAndSubmit(win, { displayName: 'R4 Gate Admin', username: 'r4gateadmin', password: 'R4Gate@12345' }, 'v64-r4-partial');
     await win.waitForFunction(() => {
       const hidden = (id) => {
         const node = document.getElementById(id);

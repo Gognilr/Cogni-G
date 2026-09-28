@@ -90,8 +90,8 @@ export const GRAPH_READINESS_LABELS: Record<GraphReadinessCheckKey, string> = {
   MEASUREMENT_QUALITY: '计量质量、标定和数据新鲜度',
   BALANCE_AND_CONSTRAINTS: '关键流股、库存项、衡算模型和约束',
   EXTERNAL_GOVERNANCE: '外发分级和脱敏策略',
-  MODEL_COVERAGE: '模型覆盖、特征 schema 和 OOD 支撑',
-  REVISION_HISTORY: '图谱 revision、变更和历史任务引用',
+  MODEL_COVERAGE: '模型覆盖、特征定义和适用范围验证',
+  REVISION_HISTORY: '图谱版本、变更和历史任务引用',
 };
 
 export function readinessStatusSeverity(status: GraphReadinessStatus): number {

@@ -46,6 +46,8 @@ const STEPS = [
   { name: 'B2 成本维度移除', bin: electronBinary, args: ['--no-sandbox', path.join(ROOT, 'test', 'v64-b2-cost-dimension-removal.js')] },
   { name: 'R40 经济数量口径', bin: electronBinary, args: ['--no-sandbox', path.join(ROOT, 'test', 'v65-r40-economic-quantity.js')] },
   { name: 'S11 经济审计', bin: electronBinary, args: ['--no-sandbox', path.join(ROOT, 'test', 'v65-s11-economic-audit.js')] },
+  // Z1 孤儿门普查：I7 自 V6.2 起从未接链，期间同毫秒写入按随机 run_id 排序的缺陷无人发现。
+  { name: 'I7 经济结果分层与动作包', bin: electronBinary, args: ['--no-sandbox', path.join(ROOT, 'test', 'v62-i7-action.js')] },
   { name: 'S2D1 经济访问控制', bin: electronBinary, args: ['--no-sandbox', path.join(ROOT, 'test', 'v57-s2d1-econ-access.js')] },
   { name: 'R4 经济诚实性静态门', bin: process.execPath, args: [path.join(ROOT, 'test', 'v56-r4-honest-econ-static.js')] },
   { name: 'Q1 经济基础契约', bin: process.execPath, args: [path.join(ROOT, 'test', 'v63-q1-economic-foundations-contract.js')] },

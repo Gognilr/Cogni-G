@@ -203,7 +203,7 @@ async function renderHealthTab(tabEl) {
         '<td style="color:var(--text-secondary)">' + escapeHtml(item.detail) + '</td>' +
         '<td style="width:120px;text-align:right">' +
           (item.fixable
-            ? '<button class="gw-btn gw-btn-sm gw-btn-secondary" ' + gwAction('settings.fixHealthItem', item.id) + '>' + escapeHtml(t(item.fix_label || '修复')) + '</button>'
+            ? '<button class="gw-btn-outline gw-btn-sm" ' + gwAction('settings.fixHealthItem', item.id) + '>' + escapeHtml(t(item.fix_label || '修复')) + '</button>'
             : '') +
         '</td>' +
       '</tr>';

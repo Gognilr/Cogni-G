@@ -53,7 +53,11 @@ check('U1 视图说明挂 title 全文兜底', () => {
 });
 
 check('U1 视图下拉每项都带功能后缀', () => {
-  for (const key of ['run', 'analysis', 'config', 'audit']) {
+  // Z1 ㊽：视图清单从 VIEW_DEFINITIONS 源码里取（四视图已收成两个），不再在测试里写死
+  const defs = view.slice(view.indexOf('var VIEW_DEFINITIONS = {'), view.indexOf('var ROLE_VIEWS'));
+  const keys = [...defs.matchAll(/^ {4}([a-z]+): \{/gm)].map(m => m[1]);
+  assert.ok(keys.length >= 2, `视图清单抽取失败：${keys}`);
+  for (const key of keys) {
     const seg = view.slice(view.indexOf(`    ${key}: {`));
     const block = seg.slice(0, seg.indexOf('},'));
     assert.ok(/optionSuffixKey:\s*'[^']+'/.test(block), `${key} 视图缺少选项功能后缀`);

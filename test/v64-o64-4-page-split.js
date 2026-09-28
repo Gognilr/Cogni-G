@@ -20,6 +20,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { _electron } = require('playwright');
+const { firstLogin } = require('./helpers/ui-first-login');
 
 const ROOT = path.resolve(__dirname, '..');
 const ADMIN = { displayName: 'O64-4 门管理员', username: 'o644admin', password: 'O644Gate@12345' };
@@ -129,18 +130,7 @@ async function main() {
     const pageErrors = [];
     win.on('pageerror', error => pageErrors.push(String(error && error.message || error)));
 
-    await win.waitForSelector('#authInitForm', { state: 'visible', timeout: 40000 });
-    await win.fill('#initDisplayName', ADMIN.displayName);
-    await win.fill('#initUsername', ADMIN.username);
-    await win.fill('#initPassword', ADMIN.password);
-    await win.fill('#initPasswordConfirm', ADMIN.password);
-    await win.click('#authSubmitBtn');
-    await win.waitForFunction(() => {
-      const hidden = id => { const n = document.getElementById(id); return !n || getComputedStyle(n).display === 'none' || getComputedStyle(n).visibility === 'hidden'; };
-      return hidden('authOverlay') && hidden('startupOverlay');
-      // waitForFunction(fn, arg, options)：options 放第 2 位会被当作 arg，超时回落默认 30s。
-      // 本轮完整 verify 就是在这里 30s 超时的（报错写 30000、代码写 40000，对不上即此因）。
-    }, undefined, { timeout: 40000 });
+    await firstLogin(win, ADMIN, { userData, label: 'v64-o64-4-page-split' });
     // 首启向导会在登录后 ~900ms 自动弹出并以 <dialog open> 拦掉所有点击，与本门待验证的
     // 性质无关。标记"已看过"只能阻止后续弹出，本次已排入队列的那一次仍会来，故等它出现后
     // 再统一清掉残留 <dialog>（reduced-motion 下 showModal 的关闭动画从不触发，旧节点会滞留）。

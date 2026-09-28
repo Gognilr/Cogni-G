@@ -62,9 +62,12 @@ check('U6-3：两个主导入操作已提升到视图切换同一行、且为主
   assert.ok(fn, '找不到 _dgPipelineViewSwitchHtml 函数体');
   assert.ok(/dg\.pipelineStartImport/.test(fn) && /dg\.pipelinePickLims/.test(fn),
     '视图切换行内未包含"导入时序文件"/"导入 LIMS 化验文件"两个主操作');
-  const importBtnMatches = fn.match(/gw-btn gw-btn-primary[^>]*dg\.pipeline(StartImport|PickLims)/g)
-    || fn.match(/gw-btn-primary[\s\S]{0,80}?dg\.pipeline(StartImport|PickLims)/g);
-  assert.ok(importBtnMatches && importBtnMatches.length >= 2, '两个主导入操作未使用主按钮样式（gw-btn-primary）');
+  // Z1 界面普查：原断言认的是 gw-btn-primary——样式表里根本没有这个类，门绿着、按钮却是次要样式。
+  // 改为认组件真实生效的主按钮写法 `gw-btn primary`，并核对该样式确实存在。
+  const importBtnMatches = fn.match(/class="gw-btn primary"[^>]*dg\.pipeline(StartImport|PickLims)/g)
+    || fn.match(/gw-btn primary[\s\S]{0,80}?dg\.pipeline(StartImport|PickLims)/g);
+  assert.ok(importBtnMatches && importBtnMatches.length >= 2, '两个主导入操作未使用主按钮样式（gw-btn primary）');
+  assert.ok(/\.gw-btn\.primary\s*\{/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'styles.css'), 'utf8')), '样式表缺少 .gw-btn.primary');
 });
 
 check('U6-4：第 1 步「文件与来源」面板内已补导入按钮（此前只有只读信息）', () => {

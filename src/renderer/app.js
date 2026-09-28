@@ -126,7 +126,11 @@ const ruleTypeLabels = {
   deviation_control: '偏差控制',
   sustained_violation: '持续越限',
   mass_balance: '物料平衡',
-  physical_sanity: '物理合理性'
+  physical_sanity: '物理合理性',
+  // Z1 ㊼：平台安全网三类此前漏登记，规则列表 / 类型筛选直接露出 energy_balance、rate_spike 英文码
+  flammability_margin: '燃爆裕度',
+  energy_balance: '能量平衡',
+  rate_spike: '变化率突变'
 };
 
 // 作用域类型标签（含 global 通用作用域）
@@ -134,6 +138,16 @@ const scopeTypeLabels = {
   area: '区域', stage: '工段', unit: '设备', metric: '测点', global: '全局通用'
 };
 window.scopeTypeLabels = scopeTypeLabels;
+
+// Z1 ㊽：从任务进入流程图查看这次任务的数据。工艺组态页是懒加载页，入口放全局；
+// 图谱页渲染完成后消费 _pgPendingTaskOverlayId（按任务找快照 → 切到该工艺 → 叠加 → 出现任务数据条）。
+window.openTaskOnGraph = function (taskId, opts) {
+  var id = Number(taskId);
+  if (!Number.isInteger(id) || id <= 0) return;
+  window._pgPendingTaskOverlayId = id;
+  if (opts && opts.returnToEditor) window._pgReturnToEditor = true;
+  if (typeof switchPage === 'function') switchPage('page-process-graph');
+};
 
 const experienceTypeLabels = {
   // 后端枚举标准类型
@@ -1186,12 +1200,12 @@ async function requestCapabilityToken(op, hint) {
     // 问题#21：弹框文字排版更大气——提示块独立卡片、加大行高与内边距，避免局促换行
     var bodyHtml = '<div style="margin-bottom:14px;color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.7;word-break:break-word">' + escapeHtml(opHint) + '</div>' +
       '<div style="position:relative">' +
-        '<input type="password" id="capabilityPasswordInput" class="form-control" placeholder="' + t('请输入密码') + '" autocomplete="current-password" ' +
+        '<input type="password" id="capabilityPasswordInput" class="form-input" placeholder="' + t('请输入密码') + '" autocomplete="current-password" ' +
         'style="font-size:calc(12px * var(--font-scale));padding:8px 36px 8px 12px;border-radius:6px;border:1px solid var(--border);background:var(--color-bg-elevated);color:var(--text-primary);width:100%;box-sizing:border-box;" />' +
         '<span class="auth-toggle-pwd" ' + gwAction('app.togglePwdVisibility', 'capabilityPasswordInput') + ' title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
       '</div>' +
       '<div id="capabilityError" style="color:var(--error-color,var(--color-legacy-f56565));font-size:calc(12px * var(--font-scale));margin-top:6px;display:none;"></div>';
-    var footerHtml = '<button class="btn btn-secondary" ' + gwAction('app.capabilityCancel') + '>' + t('取消') + '</button>' +
+    var footerHtml = '<button class="btn btn-outline" ' + gwAction('app.capabilityCancel') + '>' + t('取消') + '</button>' +
       '<button class="btn btn-primary" id="capabilitySubmitBtn" ' + gwAction('app.capabilitySubmit', op) + '>' + t('验证') + '</button>';
     window._capResolve = resolve;
     window._capabilitySubmit = async function(submittedOp) {
@@ -2530,7 +2544,7 @@ window.submitAuth = async function() {
         var markdown = reportData && reportData.markdown ? reportData.markdown : t('完整性报告读取失败');
         var body = '<div style="color:var(--danger);font-weight:700;margin-bottom:10px">' + t('数据库已进入只读修复模式，新决策与高风险写入已阻断。') + '</div>' +
           '<pre style="max-height:52vh;overflow:auto;white-space:pre-wrap;padding:12px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px">' + escapeHtml(markdown) + '</pre>';
-        var footer = '<button class="btn btn-secondary" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>' +
+        var footer = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>' +
           '<button class="btn btn-primary" ' + gwAction('app.gotoSettings') + '>' + t('前往备份与恢复') + '</button>';
         showModal(t('数据库完整性修复模式'), body, footer, false);
       } catch (e) { showToast(t('完整性报告读取失败'), 'error'); }

@@ -195,7 +195,12 @@ async function runPresentationSafetyRegression({
       const feedback = read('src/renderer/pages/page-feedback-center.js');
       assert(/\.light-theme \.gw-btn\.danger[\s\S]*color-mix/.test(css) && /\.eye-care-theme \.gw-btn\.danger[\s\S]*color-mix/.test(css), '亮色/护眼危险按钮仍可能回潮为深红实心底');
       assert(/data-panel-body[^\n]*display:flex;align-items:center/.test(license), '许可证顶部状态卡未使用标准内边距正文');
-      assert(/strokeWidth:\s*1\.1/.test(graph) && !/strokeWidth:\s*3[,.]/.test(graph), '图谱连线标签仍使用粗白描边');
+      // Z1 ㊻：原断言锁的是「描边宽 1.1」这个实现；现连线标签文字已去描边、底板改由主题 CSS 取色（运行态由普查 R5 逐标签验计算样式），
+      // 这里守能力：不回潮粗描边，且标签文字无描边、底板随主题取色。
+      assert(!/strokeWidth:\s*3[,.]/.test(graph), '图谱连线标签仍使用粗白描边');
+      // 选择器写法可变（Z1 ㊾ 为压过「画布 text 防黑闪兜底灰」提高了特异度），守的是：文字取主文字色且无描边、底板取画布底色。
+      // 特异度与计算样式由普查 R5 在真窗口里逐标签验。
+      assert(/\.x6-edge-label text[^{]*\{[^}]*fill:\s*var\(--color-text-primary\)[^}]*stroke:\s*none/.test(css) && /\.x6-edge-label rect[^{]*\{[^}]*fill:\s*var\(--color-bg-base\)/.test(css), '图谱连线标签未随主题取色（文字描边 / 白底板回潮）');
       assert(/设备健康经济损失[\s\S]*?_renderCaseEquipmentLoss/.test(review) && /table-wrapper[^\n]*overflow-x:auto/.test(review), '设备损失表缺局部横向滚动');
       assert(!feedback.includes('onboardingOpenFromEmpty()'), '反馈中心空态仍暴露一键载入演示');
     });
