@@ -123,7 +123,7 @@ app.whenReady().then(async () => {
 
     const bridgeSource = fs.readFileSync(path.join(root, 'src/services/ml-bridge-service.ts'), 'utf8');
     const directSource = fs.readFileSync(path.join(root, 'src/services/external-model-call-service.ts'), 'utf8');
-    const uiSource = fs.readFileSync(path.join(root, 'src/renderer/pages/page-ml-monitor.js'), 'utf8');
+    const uiSource = [path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js')].concat(fs.readdirSync(path.join(root, 'src', 'renderer', 'pages', 'ml-monitor')).filter((f) => f.endsWith('.js')).sort().map((f) => path.join(root, 'src', 'renderer', 'pages', 'ml-monitor', f))).map((p) => fs.readFileSync(p, 'utf8')).join('\n') /* Z1 ㊿：门槛表单已搬到 ml-monitor/readiness-thresholds.js */;
     await check('A1 资格投影、predict 双底层门和 UI 来源披露都保持接线', () => {
       assert(directSource.includes('resolveActiveQualifiedModel(_taskProcCode)'));
       assert(bridgeSource.includes('assertProductionModelEligible(processCode, \'predict\')'));

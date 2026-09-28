@@ -1115,17 +1115,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
     }
   });
 
-  // G5：符号回归机理发现（SINDy）——从数据池发现可读经验关联式
-  ipcMain.handle('ml:discoverCorrelations', async (_event, target: string, inputs: string[]) => {
-    if (!target || !Array.isArray(inputs) || inputs.length === 0) {
-      return ipcErr('INVALID_PARAM', '需指定目标与候选输入字段');
-    }
-    try {
-      return ipcOk(await mlBridgeService.discoverCorrelations(target, inputs));
-    } catch (e) {
-      return ipcErr('DISCOVER_FAILED', (e as Error).message);
-    }
-  });
+  // G5 机理发现（ml:discoverCorrelations / ml:dataPoolColumns）已拆到 ./ml-discovery.ts（R14 ⑤）
 
   ipcMain.handle('ml:exportExperimentPlanCsv', async (_event, input: ExperimentPlanInput) => {
     try {
@@ -1372,17 +1362,19 @@ export function registerMlHandlers(ctx: IpcContext): void {
   ipcMain.handle('ml:setPythonPath', (_event, p: string) => {
     // I3 残余：设置 Python 可执行路径→下次 ML 启动会 spawn 该 exe（任意代码执行面），
     // ML 监控/系统设置页 admin-only，补服务层硬门（防 operator/破解 UI 指向恶意 exe）。
-    ctx.requireAdmin();
+    // Z1 ㊿：非法输入此前直接 throw——invoke 被拒，两处调用方一处没接住（模型治理页：未捕获错误 + 未处理拒绝，
+    // 用户什么提示都看不到）。改为按项目约定返回 ipcErr，调用方据 ok 判定。
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     const trimmed = (p || '').trim();
     if (trimmed) {
       const isStdCmd = ['python', 'python3'].includes(trimmed);
       const isAbsolutePath = path.isAbsolute(trimmed);
       if (!isStdCmd && !isAbsolutePath) {
-        throw new Error('Python 路径必须是绝对路径或标准命令（python / python3）');
+        return ipcErr('ML_PYTHON_PATH_INVALID', 'Python 路径必须是完整路径（例如 C:\\Python311\\python.exe）或标准命令 python / python3');
       }
     }
     settingsRepository.set('ml_python_path', trimmed);
-    return true;
+    return ipcOk(true);
   });
 
   // ML 依赖探针：xgboost 等八个库齐全才算"可用于脚本模式"
@@ -1587,7 +1579,16 @@ export function registerMlHandlers(ctx: IpcContext): void {
         targetFieldCodes = Object.keys(normalizePredMap(baselineOut.prediction_json));
       } catch (e) {
         // error 为可翻译模板（{detail} 占位由前端 t() 插值），detail 为后端原始诊断信息
-        return { ok: false, error: 'ML 服务未就绪或模型未训练，无法计算增益矩阵（{detail}）', detail: ((e as Error)?.message || '') };
+        // Z1 ㊿：原先一律报「ML 服务未就绪或模型未训练」——装机实测真因是随包模型的特征契约版本已停用（服务就绪、模型也训练过），
+        // 照着排查服务只会白费功夫。按诊断把真因分出来（阻断原因必须指名真因）。
+        const detail = ((e as Error)?.message || '');
+        if (/window_feature_schema_version_unsupported|window_feature_schema_hash_mismatch|特征契约/.test(detail)) {
+          return { ok: false, error: '当前模型的特征契约版本已停用，系统拒绝用它预测，无法计算增益矩阵；需要用本厂数据重新训练模型（{detail}）', detail };
+        }
+        if (/ECONNREFUSED|fetch failed|ML_UNAVAILABLE|未就绪|not ready/i.test(detail)) {
+          return { ok: false, error: 'ML 服务未就绪，无法计算增益矩阵（{detail}）', detail };
+        }
+        return { ok: false, error: '模型预测失败，无法计算增益矩阵（{detail}）', detail };
       }
     }
 

@@ -2,6 +2,7 @@ import { IpcContext } from '../ipc-context';
 import { registerTaskHandlers } from './task';
 import { registerProcessHandlers } from './process';
 import { registerMlHandlers } from './ml';
+import { registerMlDiscoveryHandlers } from './ml-discovery';
 import { registerAuditHandlers } from './audit';
 import { registerModelHandlers } from './model';
 import { registerGraphHandlers } from './graph';
@@ -80,6 +81,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerTaskHandlers(ctx);
   registerProcessHandlers(ctx);
   registerMlHandlers(ctx);
+  registerMlDiscoveryHandlers();
   registerAuditHandlers(ctx);
   registerModelHandlers(ctx);
   registerGraphHandlers(ctx);
@@ -171,8 +173,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerPredictionObservationHandlers(ctx);
   registerRecommendationEffectivenessHandlers(ctx);
   registerCausalBenefitAttributionHandlers(ctx);
-  // V6.0 G3c：配置变更集（configChangeSet:* 命名空间，submit/approve/apply 走一次性 token；
-  // 极值/分级修改在服务层强制双人复核，发起≠批准阻断式）
+  // 配置修改记录（configChangeSet:* 只读；R14 起变更集审核流程下线，记录由直改同事务补记）
   registerConfigChangeSetHandlers(ctx);
   registerMeasurementHandlers(ctx);
   registerGraphReadinessHandlers(ctx);

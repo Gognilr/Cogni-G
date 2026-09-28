@@ -102,21 +102,34 @@ app.whenReady().then(() => {
     assert.strictEqual(model.created_by_user_id, registrarId, '注册人是乙');
     passed += 1;
 
-    // ── ② 缺陷的形状：训练者本人来验证，必须被挡下 ─────────────────────────
-    // 旧实现拿注册人（乙）当训练者，比的是 乙≠甲 ⇒ 放行；真实情况是甲在验证自己训的模型。
+    // ── ② 训练者本人来验证 ─────────────────────────────────────────────────
+    // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——本人验证放行，
+    // 但必须**如实记成本人复核**。判据仍要比训练收据上的人（甲），不是注册人（乙）：
+    // 旧缺陷那样拿注册人当训练者，甲验证时就会被记成「独立复核」——这正是本条要守的。
+    const auditOf = (code, id) => {
+      const row = db.prepare('SELECT detail_json FROM audit_logs WHERE action_code=? AND CAST(action_target_id AS TEXT)=? ORDER BY id DESC LIMIT 1').get(code, String(id));
+      return row ? JSON.parse(row.detail_json || '{}') : null;
+    };
     grant(registrar, trainerId, 'MODEL_VALIDATOR', 'VALIDATE', String(model.id));
-    const selfValidate = caught(() => registry.validate(model.id, trainer));
-    assert.ok(selfValidate && /训练者不得验证自己的模型/.test(selfValidate.message),
-      '训练者本人验证必须被挡下（判据要比训练收据上的人，不是注册人），实际：'
-      + (selfValidate ? selfValidate.message : '没有抛错 —— 模型被自己的训练者验证通过了'));
+    const selfValidated = registry.validate(model.id, trainer);
+    assert.strictEqual(selfValidated.status, 'validated', 'R13：训练者本人验证须放行');
+    assert.strictEqual((auditOf('ML_MODEL_VALIDATED', model.id) || {}).review_independence, 'SELF_REVIEW',
+      '训练者本人验证必须记成本人复核（判据要比训练收据上的人，不是注册人）');
+    const listed = registry.list('j39_pc').find(row => row.id === model.id);
+    assert.ok(listed && Array.isArray(listed.self_review_steps) && listed.self_review_steps.includes('validate'),
+      '注册表清单必须标出「验证」是本人复核，界面据此标注');
     passed += 1;
 
-    // ── ③ 第三人验证：放行并真的改状态 ─────────────────────────────────────
-    grant(registrar, validatorId, 'MODEL_VALIDATOR', 'VALIDATE', String(model.id));
-    const validated = registry.validate(model.id, validator);
+    // ── ③ 第三人验证：放行、记成独立复核、验证人落库 ───────────────────────
+    const namedRun2 = makeRun('named2', 'j39_pc', trainerId, 'j39-trainer', 403);
+    grant(trainer, registrarId, 'MODEL_TRAINER', 'CREATE', 'training:' + namedRun2);
+    const model2 = registry.registerCandidate(namedRun2, registrar);
+    grant(registrar, validatorId, 'MODEL_VALIDATOR', 'VALIDATE', String(model2.id));
+    const validated = registry.validate(model2.id, validator);
+    assert.strictEqual((auditOf('ML_MODEL_VALIDATED', model2.id) || {}).review_independence, 'INDEPENDENT', '第三人验证记成独立复核');
     assert.strictEqual(validated.status, 'validated', '第三人验证必须放行');
     assert.strictEqual(
-      db.prepare('SELECT validated_by_user_id v FROM ml_model_registry WHERE id=?').get(model.id).v,
+      db.prepare('SELECT validated_by_user_id v FROM ml_model_registry WHERE id=?').get(model2.id).v,
       validatorId, '验证人要落库，事后可查');
     passed += 1;
 

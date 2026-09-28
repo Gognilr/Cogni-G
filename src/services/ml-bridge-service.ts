@@ -576,13 +576,24 @@ export class MLBridgeService {
    * G5：符号回归机理发现（SINDy）。从数据池取 (target, inputs)，候选项库 + LASSO/BIC 稀疏拟合，
    * 返回 1~3 个可读工程公式候选（每个 ≤4 项）+ train/CV R²。门控 n≥100。
    */
-  async discoverCorrelations(target: string, inputs: string[]): Promise<{
+  async discoverCorrelations(target: string, inputs: string[], processCode?: string): Promise<{
     ok: boolean;
     target?: string; n_samples?: number; library_size?: number; small_sample_warning?: boolean;
     candidates?: Array<{ criterion: string; formula: string; intercept: number; train_r2: number; cv_r2: number | null; terms: Array<{ term: string; coef: number }> }>;
     error?: string;
   }> {
-    return this.callMLService('/discover_correlations', { target, inputs });
+    // R14 ⑤：带上工艺码——侧车按 process_code 路由到该工艺的引擎束；缺省时落到默认工艺，
+    // 页面选的是 A 工艺、跑的却是默认工艺的数据池（Z1 ML 普查发现）。
+    const payload: Record<string, unknown> = { target, inputs };
+    if (processCode) payload.process_code = processCode;
+    return this.callMLService('/discover_correlations', payload);
+  }
+
+  /** R14 ⑤：当前工艺数据池各字段的有效数值条数（与机理发现门控同口径），供下拉只列有数据的字段。 */
+  async dataPoolColumns(processCode?: string): Promise<{ ok: boolean; total_rows?: number; columns?: Record<string, number>; error?: string }> {
+    const payload: Record<string, unknown> = {};
+    if (processCode) payload.process_code = processCode;
+    return this.callMLService('/data_pool_columns', payload);
   }
 
   /**

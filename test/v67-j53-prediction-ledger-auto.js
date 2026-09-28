@@ -294,7 +294,7 @@ app.whenReady().then(() => {
 
     // ── ⑦ 进度真的桥到渲染层并被调用（服务在、界面够不着 = 死层）─────────────────
     const preload = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
-    const monitor = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
+    const monitor = [path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js')].concat(fs.readdirSync(path.join(root, 'src', 'renderer', 'pages', 'ml-monitor')).filter((f) => f.endsWith('.js')).sort().map((f) => path.join(root, 'src', 'renderer', 'pages', 'ml-monitor', f))).map((p) => fs.readFileSync(p, 'utf8')).join('\n') /* Z1 ㊿：门槛表单已搬到 ml-monitor/readiness-thresholds.js */;
     assert.ok(preload.includes("ipcRenderer.invoke('modelQualification:readinessProgress'"),
       'preload 必须把资格进度桥给渲染层');
     assert.ok(monitor.includes('window.api.modelQualification.readinessProgress'),

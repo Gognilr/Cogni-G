@@ -37,6 +37,28 @@ def _build_feature_library(np, X, input_names, max_terms=120):
     return F, names, evals
 
 
+def _data_pool_columns_handler(engine, payload):
+    """R14 ⑤（Z1 ML 普查）：机理发现下拉只列当前工艺数据池里真有数据的字段。
+    与 _discover_correlations_handler 同口径（_pool_to_dataframe + to_numeric 强制转换后非空计数），
+    这样界面标出的样本数与点「运行」时的门控看的是同一份数。只读，不触发训练或模型加载。"""
+    ok, mods = _try_import_ml()
+    if not ok:
+        return {'ok': False, 'error': 'ML 依赖未安装'}
+    pd = mods['pd']
+    df = engine._pool_to_dataframe(pd)
+    if df is None or len(df) == 0:
+        return {'ok': True, 'total_rows': 0, 'columns': {}}
+    columns = {}
+    for col in df.columns:
+        name = str(col)
+        if name.startswith('_') or name.endswith('__dev'):
+            continue
+        n = int(pd.to_numeric(df[col], errors='coerce').notna().sum())
+        if n > 0:
+            columns[name] = n
+    return {'ok': True, 'total_rows': int(len(df)), 'columns': columns}
+
+
 def _discover_correlations_handler(engine, payload):
     """G5：符号回归机理发现（SINDy 工业裁剪）。从数据池取 (X=候选输入, y=目标)，
     构造候选项库 → 标准化 LASSO(LassoLarsIC, BIC/AIC) 稀疏拟合 → 反标准化为可读工程公式。

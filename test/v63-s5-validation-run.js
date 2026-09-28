@@ -150,8 +150,11 @@ app.whenReady().then(() => {
       pass: true,
     }, overrides || {});
 
-    assert.throws(() => champ.recordValidationRun(validInput(), trainer), codeIs('VALIDATION_ACTOR_NOT_INDEPENDENT'), 'trainer must not self-validate');
-    ok('TC63-S5-002 trainer self-validation rejected');
+    // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——训练者本人登记验证记录放行，
+    // 执行人如实落库（界面按执行人 = 训练者标注本人复核）；执行人身份缺失的记录在晋级判定里仍不计入。
+    governance.grantAccess(trainer, trainerId, 'MODEL_VALIDATOR', { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(secondCandidate.id), scope: {} });
+    assert.doesNotThrow(() => champ.recordValidationRun(validInput({ dataset_snapshot_id: snap('s5-batch-self') }), trainer), 'R13: trainer may record a validation run');
+    ok('TC63-S5-002 R13 trainer self-validation recorded (single-machine, marked as self review in UI)');
 
     assert.throws(() => champ.recordValidationRun(validInput({ dataset_snapshot_id: '' }), validator), codeIs('DATASET_SNAPSHOT_ID_INVALID'), 'empty dataset snapshot must be rejected');
     assert.throws(() => champ.recordValidationRun(validInput({ dataset_snapshot_id: 'not-a-real-hash' }), validator), codeIs('DATASET_SNAPSHOT_ID_INVALID'), 'non-hash dataset snapshot reference must be rejected');
@@ -210,7 +213,10 @@ app.whenReady().then(() => {
     // Champion also needs a comparable BATCH_HOLDOUT fact for the regression-comparison gate.
     record(firstCandidate.id, 'BATCH_HOLDOUT', 's5-batch-champion-1', { mae_by_target: { quality: 1.0 }, rmse_by_target: { quality: 1.2 } });
 
-    const persisted = db.prepare('SELECT * FROM model_validation_runs WHERE model_registry_id=? AND validation_type=?').get(secondCandidate.id, 'BATCH_HOLDOUT');
+    // R13：同一模型还有一条训练者本人登记的 BATCH_HOLDOUT（TC63-S5-002）；按数据集引用取验证者那一条
+    const persisted = db.prepare('SELECT * FROM model_validation_runs WHERE model_registry_id=? AND validation_type=? AND dataset_snapshot_id=?').get(secondCandidate.id, 'BATCH_HOLDOUT', snap('s5-batch-1'));
+    const selfRun = db.prepare('SELECT * FROM model_validation_runs WHERE model_registry_id=? AND validation_type=? AND dataset_snapshot_id=?').get(secondCandidate.id, 'BATCH_HOLDOUT', snap('s5-batch-self'));
+    assert.strictEqual(selfRun && selfRun.executed_by_user_id, trainerId, 'R13：本人登记的验证记录如实记训练者本人为执行人（界面据此标注本人复核）');
     assert.strictEqual(persisted.executed_by_user_id, validatorId, 'persisted row must record the real validator actor, not a renderer claim');
     assert.strictEqual(persisted.pass, 1);
     assert.deepStrictEqual(JSON.parse(persisted.metrics_json), { mae_by_target: { quality: 0.9 }, rmse_by_target: { quality: 1.1 } });

@@ -62,7 +62,7 @@ const HARD_BLOCK_REASONS = new Set([
   'CANDIDATE_NOT_APPROVED',
   'QUALIFICATION_NOT_QUALIFIED',
   'VALIDATION_EVIDENCE_MISSING',
-  'VALIDATION_ACTOR_NOT_INDEPENDENT',
+  'VALIDATION_ACTOR_UNIDENTIFIED',
   'SHADOW_RECOMMENDATION_WRITE',
   'SHADOW_SNAPSHOT_MISMATCH',
   'CONSTRAINT_VIOLATION_LIMIT_EXCEEDED',
@@ -197,10 +197,10 @@ export class ChampionChallengerService {
     const reference = typeof fact?.dataset_snapshot_id === 'string' && fact.dataset_snapshot_id.trim()
       ? fact.dataset_snapshot_id.trim() : null;
     if (!fact || fact.pass !== 1 || !reference) reasons.push(reason);
-    const trainer = this.trainerUserId(model);
-    if (!fact?.executed_by_user_id || !Number.isSafeInteger(fact.executed_by_user_id)
-      || (trainer !== null && fact.executed_by_user_id === trainer)) {
-      reasons.push('VALIDATION_ACTOR_NOT_INDEPENDENT');
+    // R13（2026-09-28 负责人裁定）：单机产品不设第二审批人——训练者本人登记的验证记录照样计入；
+    // 执行人身份缺失的记录仍不计入（说不清谁做的验证，就不能当证据）。是否本人复核由界面按执行人 = 训练者推导标注。
+    if (!fact?.executed_by_user_id || !Number.isSafeInteger(fact.executed_by_user_id)) {
+      reasons.push('VALIDATION_ACTOR_UNIDENTIFIED');
     }
     return {
       gate: { passed: reasons.length === 0, evidence_reference: reference, metrics: {
@@ -539,9 +539,9 @@ export class ChampionChallengerService {
 
     if (typeof input.pass !== 'boolean') throw new ChampionChallengerError('VALIDATION_PASS_INVALID', 'pass 必须是布尔值');
 
-    // 训练者不得自验：先查真实训练者身份，再核验 governance ACL 是否授予验证职责。
-    const trainer = this.trainerUserId(model);
-    governanceService.assertDifferentActors(trainer, actor.userId, 'VALIDATION_ACTOR_NOT_INDEPENDENT', '验证执行者不得是该模型的训练者本人');
+    // 核验 governance ACL 是否授予验证职责（R13 起训练者本人也可登记验证记录）。
+    // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——训练者本人可做此步，不再拒绝；如实记录是否本人复核（审计 + 界面标注），客观质量门不变。
+    // 本步操作人已随记录保存，是否本人复核由界面按「操作人 = 训练者」推导标注；训练者身份缺失照旧 fail-closed
     try {
       governanceService.assertResourceAccess(actor, { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(modelId) });
     } catch (error) {

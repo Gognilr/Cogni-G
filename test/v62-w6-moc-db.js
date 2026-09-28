@@ -1,5 +1,11 @@
 'use strict';
 
+/**
+ * ⚠ 已退役（2026-09-29，R14 负责人裁定：配置变更集审核流程下线）——本文件不再接入任何 npm 脚本，请 git rm。
+ * 原守护：经变更集四眼发布 GRAPH_REVISION 与替代链。该能力随变更集的起草 / 提交 / 第二人批准 / 生效流程一并撤除，
+ * 修改记录的留痕与只读查询改由 test/domains/g3c-configuration-change-set.js、v62-g4-governance、v60-external-review-b2 守护。
+ */
+
 /** V6.2 W6：GRAPH_REVISION 配置变更集草稿→四眼→原子替代的最小 DB 回归。 */
 const assert = require('assert');
 const fs = require('fs');

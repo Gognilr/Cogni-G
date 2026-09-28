@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { generateArtifactManifest, verifyArtifactManifest } = require('./ml-artifact-manifest');
-const { MANIFEST_NAME: TRUST_MANIFEST_NAME, generateTrustManifests, verifyTrustManifests } = require('./generate-ml-trust-manifests');
+const { assertNoBundledModels } = require('./bundled-models-policy');
 const { loadReleaseContract } = require('./ml-supply-chain');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -277,44 +277,8 @@ function copyDirectoryStrict(source, destination, label) {
   });
 }
 
-// 受控模型清单里，哪些该真的进 staging。
-//
-// 信任清单是**按 staging 现场重新生成**的构建产物，其 generated_at 绑定 HEAD 的
-// SOURCE_DATE_EPOCH——每出一次新提交，仓库里那份就必然过时。所以即便它被提交进版本
-// 控制（dev 态 ml/models 下的加载器要用），也不能带进 staging：generateTrustManifests
-// 用 'wx' 独占写，撞上就是 EEXIST，而且是在冻结完侧车之后才炸，代价极高。
-// 与 prepare-fieldtest-ml-staging.js「先清旧清单再重新生成」是同一个道理。
-function stagingModelPaths(listed) {
-  for (const relative of listed) {
-    if (!relative.startsWith('ml/models/')) releaseError(`ML 模型路径越界：${relative}`);
-  }
-  return listed.filter(relative => path.basename(relative) !== TRUST_MANIFEST_NAME);
-}
-
-function copyTrackedModels(destination) {
-  const listed = run('git', ['ls-files', '-z', '--', 'ml/models'], { capture: true })
-    .split('\0')
-    .filter(Boolean);
-  if (listed.length === 0) releaseError('Git commit 未跟踪任何 ML 模型文件');
-  fs.mkdirSync(destination);
-  let copied = 0;
-  for (const relative of stagingModelPaths(listed)) {
-    const source = assertPlainFile(path.join(ROOT, relative), '受控 ML 模型');
-    const blob = run('git', ['rev-parse', `HEAD:${relative}`], { capture: true });
-    const workingHash = run('git', ['hash-object', source], { capture: true });
-    if (blob !== workingHash) releaseError(`ML 模型与 HEAD blob 不一致：${relative}`);
-    const modelRelative = relative.slice('ml/models/'.length);
-    const target = path.join(destination, ...modelRelative.split('/'));
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
-    copied += 1;
-  }
-  if (copied === 0) releaseError('Git commit 只跟踪了信任清单，没有任何 ML 模型工件');
-}
-
-function sourceDateEpoch() {
-  return Number.parseInt(run('git', ['show', '-s', '--format=%ct', 'HEAD'], { capture: true }), 10);
-}
+// R14（2026-09-29 负责人裁定）：正式包同样不带随包模型与数据池（仓库 ml/models 全是种子合成数据训练的，
+// 按 R6/R1 永不上岗、契约已停用）。staging 只放空的 ml_models，唯一判据见 scripts/bundled-models-policy.js。
 
 function prepareWheelhouse(options, contract) {
   const python = assertPython(path.resolve(options.python || process.env.COGNIG_PYTHON_EXE || ''), contract);
@@ -380,8 +344,8 @@ function buildArtifactInTemp(options, contract) {
     fs.mkdirSync(staging);
     copyDirectoryStrict(pyinstallerOutput, path.join(staging, 'ml_server'), 'PyInstaller 输出');
     const stagedModels = path.join(staging, 'ml_models');
-    copyTrackedModels(stagedModels);
-    generateTrustManifests({ modelsRoot: stagedModels, sourceDateEpoch: sourceDateEpoch() });
+    fs.mkdirSync(stagedModels);
+    assertNoBundledModels(stagedModels, releaseError);
     const executable = assertPlainFile(
       path.join(staging, 'ml_server', process.platform === 'win32' ? 'ml_server.exe' : 'ml_server'),
       'ML 入口程序'
@@ -432,7 +396,7 @@ function buildRelease(options, contract) {
     assertCleanRepository();
     const staging = assertPlainDirectory(path.resolve(suppliedStaging), 'COGNIG_ML_STAGING');
     const manifest = assertPlainFile(path.join(staging, 'ml-artifact.manifest.json'), 'ML artifact manifest');
-    verifyTrustManifests({ modelsRoot: path.join(staging, 'ml_models'), sourceDateEpoch: sourceDateEpoch() });
+    assertNoBundledModels(path.join(staging, 'ml_models'), releaseError);
     verifyArtifactManifest({ root: ROOT, staging, manifest });
     built = { tempRoot: null, staging, manifest };
   } else {
@@ -454,10 +418,10 @@ function buildRelease(options, contract) {
       COGNIG_RELEASE_OUTPUT: releaseOutput
     };
     verifyArtifactManifest({ root: ROOT, staging: built.staging, manifest: built.manifest });
-    verifyTrustManifests({ modelsRoot: path.join(built.staging, 'ml_models'), sourceDateEpoch: sourceDateEpoch() });
+    assertNoBundledModels(path.join(built.staging, 'ml_models'), releaseError);
     run(process.execPath, [builder, '--config', path.join(ROOT, 'scripts', 'electron-builder-release.cjs')], { env: releaseEnv });
     verifyArtifactManifest({ root: ROOT, staging: built.staging, manifest: built.manifest });
-    verifyTrustManifests({ modelsRoot: path.join(built.staging, 'ml_models'), sourceDateEpoch: sourceDateEpoch() });
+    assertNoBundledModels(path.join(built.staging, 'ml_models'), releaseError);
     writeReleaseArtifactChecksums(releaseOutput);
   } finally {
     if (built.tempRoot) safeRemoveTemp(built.tempRoot);
@@ -502,6 +466,5 @@ module.exports = {
   parseArgs,
   prepareWheelhouse,
   publishArtifact,
-  safeRemoveTemp,
-  stagingModelPaths
+  safeRemoveTemp
 };

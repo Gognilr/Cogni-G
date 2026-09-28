@@ -234,7 +234,7 @@ app.whenReady().then(() => {
 
     // ── ⑥ IPC 契约必须跟上（服务层收了、通道不收 = 界面照样冻不出正确门槛）──
     const ipcSrc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'model-qualification.ts'), 'utf8');
-    const rendererSrc = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
+    const rendererSrc = [path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js')].concat(fs.readdirSync(path.join(root, 'src', 'renderer', 'pages', 'ml-monitor')).filter((f) => f.endsWith('.js')).sort().map((f) => path.join(root, 'src', 'renderer', 'pages', 'ml-monitor', f))).map((p) => fs.readFileSync(p, 'utf8')).join('\n') /* Z1 ㊿：门槛表单已搬到 ml-monitor/readiness-thresholds.js */;
     check('⑥ 冻结 IPC 的入参 schema 收 min_effective_samples', () => {
       assert.ok(/min_effective_samples:\s*z\.number\(\)\.int\(\)\.positive\(\)/.test(ipcSrc),
         'FreezeThresholdsSchema 必须收这个必填项，否则界面传不进来');

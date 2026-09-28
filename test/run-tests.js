@@ -885,7 +885,7 @@ app.whenReady().then(async () => {
     const capsSrc = fs.readFileSync(path.join(R, 'src/main/ipc-capabilities.ts'), 'utf8');
     assert(capsSrc.includes("'model.validation.record'"), 'model.validation.record 必须登记为高危 op');
     const champSrc = fs.readFileSync(path.join(R, 'src/services/champion-challenger-service.ts'), 'utf8');
-    assert(champSrc.includes('recordValidationRun(') && champSrc.includes('VALIDATION_ACTOR_NOT_INDEPENDENT') && champSrc.includes('CROSS_PROCESS_REFERENCE') && champSrc.includes('VALIDATION_RUN_DUPLICATE'), '唯一写入口必须拒绝训练者自验/跨工艺引用/重复登记');
+    assert(champSrc.includes('recordValidationRun(') && champSrc.includes('VALIDATION_ACTOR_UNIDENTIFIED') && champSrc.includes('CROSS_PROCESS_REFERENCE') && champSrc.includes('VALIDATION_RUN_DUPLICATE'), '唯一写入口必须拒绝训练者自验/跨工艺引用/重复登记');
     assert(fs.existsSync(path.join(R, 'test/v63-s5-validation-run.js')), '独立先红后绿动态测试必须存在：node test/v63-s5-validation-run.js');
   });
 

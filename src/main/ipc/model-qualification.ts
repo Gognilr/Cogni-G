@@ -17,7 +17,8 @@ const ActiveThresholdsSchema = z.object({
   capability: z.string().refine(value => CAPABILITY_KEYS.has(value as CapabilityKey)).optional(),
 });
 const LatestListSchema = z.object({ modelIds: z.array(z.number().int().positive()).min(1).max(200) });
-const GateSchema = z.object({ passed: z.boolean(), evidence_reference: z.string().trim().max(500), metrics: z.record(z.unknown()).optional() });
+// R14（资格评估表单化）：passed 由服务端现算、不采信自报，改为可选；readiness_criteria / readiness_evidence 服务端从不读取，同样可选。
+const GateSchema = z.object({ passed: z.boolean().optional(), evidence_reference: z.string().trim().max(500), metrics: z.record(z.unknown()).optional() });
 const ReadinessCriteriaSchema = z.object({
   min_independent_batches: z.number().int().positive(), min_time_span_days: z.number().positive(),
   min_raw_material_domains: z.number().int().positive(), min_operating_domains: z.number().int().positive(),
@@ -32,7 +33,7 @@ const ReadinessEvidenceSchema = z.object({
 const AssessSchema = z.object({
   modelId: z.number().int().positive(), capabilityToken: z.string().trim().min(1), data_gate: GateSchema, time_holdout: GateSchema,
   batch_holdout: GateSchema, ood: GateSchema, engineering_tolerance: GateSchema, shadow: GateSchema,
-  readiness_criteria: ReadinessCriteriaSchema, readiness_evidence: ReadinessEvidenceSchema,
+  readiness_criteria: ReadinessCriteriaSchema.optional(), readiness_evidence: ReadinessEvidenceSchema.optional(),
   training_batch_count: z.number().int().nonnegative().optional(), validation_batch_count: z.number().int().nonnegative().optional(),
   training_time_start: z.string().trim().max(40).optional(), training_time_end: z.string().trim().max(40).optional(),
   validation_time_start: z.string().trim().max(40).optional(), validation_time_end: z.string().trim().max(40).optional(),
@@ -60,6 +61,9 @@ const FreezeThresholdsSchema = z.object({
   max_ood_rate: z.number().min(0).max(1).optional(),
   target_fields: z.array(z.string().trim().min(1)).max(64).optional(),
   engineering_tolerance_by_target: z.record(z.number().positive()).optional(),
+  // Z1 ㊿：区间覆盖率下限此前不在通道 schema 里——zod 默认剥掉未知键，服务端永远收不到它；而生产模式下
+  // 服务端要求 model_qualification 必须带这项（「当前没有默认值」），于是门槛在生产模式恒冻不了、资格恒不可达。
+  min_interval_coverage: z.number().gt(0).max(1).nullable().optional(),
 });
 
 /** V6.0 K3：资格是 model_qualifications 的独立事实账；绝不改写注册表生命周期。 */

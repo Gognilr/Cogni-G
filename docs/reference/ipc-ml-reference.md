@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-09-28T05:43:16.500Z
-- 命名空间：88　preload 方法：610　handler：744　ML 端点：33
+- 生成时间：2026-09-28T19:38:26.522Z
+- 命名空间：88　preload 方法：601　handler：735　ML 端点：34
 
 ## 一、IPC 通道（window.api）
 
@@ -149,18 +149,8 @@
 
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
-| `configChangeSet.addItem` | `configChangeSet:addItem` | `input` | ipc_result |
-| `configChangeSet.apply` | `configChangeSet:apply` | `id`, `capabilityToken` | ipc_result |
-| `configChangeSet.approve` | `configChangeSet:approve` | `id`, `capabilityToken`, `note?` | ipc_result |
-| `configChangeSet.cancel` | `configChangeSet:cancel` | `id` | ipc_result |
-| `configChangeSet.cloneAsDraft` | `configChangeSet:cloneAsDraft` | `id` | ipc_result |
-| `configChangeSet.createDraft` | `configChangeSet:createDraft` | `title` | ipc_result |
 | `configChangeSet.get` | `configChangeSet:get` | `id` | ipc_result |
-| `configChangeSet.list` | `configChangeSet:list` | `status?` | ipc_result |
-| `configChangeSet.previewImpact` | `configChangeSet:previewImpact` | `id` | ipc_result |
-| `configChangeSet.reject` | `configChangeSet:reject` | `id`, `capabilityToken`, `note?` | ipc_result |
-| `configChangeSet.removeItem` | `configChangeSet:removeItem` | `changeSetId`, `itemId` | ipc_result |
-| `configChangeSet.submit` | `configChangeSet:submit` | `id`, `capabilityToken` | ipc_result |
+| `configChangeSet.list` | `configChangeSet:list` | `limit?` | ipc_result |
 
 ### `context.*`
 
@@ -607,7 +597,8 @@
 | `ml.computeGainMatrix` | `ml:computeGainMatrix` | `taskId` | raw_or_unknown |
 | `ml.dagAnalysis` | `ml:dagAnalysis` | — | ipc_result |
 | `ml.dagStatus` | `ml:dagStatus` | — | ipc_result |
-| `ml.discoverCorrelations` | `ml:discoverCorrelations` | `target`, `inputs` | ipc_result |
+| `ml.dataPoolColumns` | `ml:dataPoolColumns` | `processCode?` | ipc_result |
+| `ml.discoverCorrelations` | `ml:discoverCorrelations` | `target`, `inputs`, `processCode?` | ipc_result |
 | `ml.driftStatus` | `ml:driftStatus` | `context`, `processCode?` | raw_or_unknown |
 | `ml.exportExperimentPlanCsv` | `ml:exportExperimentPlanCsv` | `input` | ipc_result |
 | `ml.exportTemplate` | `ml:exportTemplate` | `processCode?` | raw_or_unknown |
@@ -633,7 +624,7 @@
 | `ml.reverseInferStatus` | `ml:reverseInferStatus` | `processCode?` | raw_or_unknown |
 | `ml.reverseInferSubmit` | `ml:reverseInferSubmit` | `payload` | raw_or_unknown |
 | `ml.sampleClassStats` | `ml:sampleClassStats` | — | raw_or_unknown |
-| `ml.setPythonPath` | `ml:setPythonPath` | `p` | raw_or_unknown |
+| `ml.setPythonPath` | `ml:setPythonPath` | `p` | ipc_result |
 | `ml.setSchema` | `ml:setSchema` | `featureCols`, `labelCols`, `modelType?`, `baselines?`, `chainedTargets?`, `processCode?`, `validation?` | raw_or_unknown |
 | `ml.stop` | `ml:stop` | — | raw_or_unknown |
 | `ml.suggestSampling` | `ml:suggestSampling` | `opts?` | ipc_result |
@@ -1064,24 +1055,25 @@
 
 | 端点 | 源码位置 |
 |---|---|
-| `/clear_data` | ml/server.py:576 |
-| `/cluster_info` | ml/server.py:582 |
-| `/dag_analysis` | ml/server.py:598 |
+| `/clear_data` | ml/server.py:580 |
+| `/cluster_info` | ml/server.py:586 |
+| `/dag_analysis` | ml/server.py:602 |
+| `/data_pool_columns` | ml/server.py:557 |
 | `/discover_correlations` | ml/server.py:553 |
-| `/drift_status` | ml/server.py:557 |
+| `/drift_status` | ml/server.py:561 |
 | `/export_template` | ml/server.py:512 |
-| `/get_version_snapshot` | ml/server.py:565 |
+| `/get_version_snapshot` | ml/server.py:569 |
 | `/health` | ml/server.py:436 |
-| `/model_card_evidence` | ml/server.py:594 |
+| `/model_card_evidence` | ml/server.py:598 |
 | `/ocr_extract` | ml/server.py:493 |
 | `/parse_historian_xlsx` | ml/server.py:479 |
 | `/parse_lab_xlsx` | ml/server.py:488 |
 | `/predict` | ml/server.py:427 |
 | `/prop_lookup` | ml/server.py:499 |
-| `/rag/embed` | ml/server.py:648 |
-| `/rag/rebuild` | ml/server.py:669 |
-| `/rag/retrieve` | ml/server.py:658 |
-| `/rag/status` | ml/server.py:698 |
+| `/rag/embed` | ml/server.py:652 |
+| `/rag/rebuild` | ml/server.py:673 |
+| `/rag/retrieve` | ml/server.py:662 |
+| `/rag/status` | ml/server.py:702 |
 | `/reconcile` | ml/server.py:430 |
 | `/reverse_infer` | ml/server.py:534 |
 | `/reverse_infer_cancel` | ml/server.py:545 |
@@ -1093,7 +1085,7 @@
 | `/suggest_sampling` | ml/server.py:549 |
 | `/train` | ml/server.py:458 |
 | `/train_from_excel` | ml/server.py:469 |
-| `/train_status` | ml/server.py:579 |
-| `/training_versions` | ml/server.py:562 |
-| `/update_bbn` | ml/server.py:614 |
+| `/train_status` | ml/server.py:583 |
+| `/training_versions` | ml/server.py:566 |
+| `/update_bbn` | ml/server.py:618 |
 | `/validate_excel` | ml/server.py:474 |

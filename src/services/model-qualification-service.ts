@@ -11,7 +11,8 @@ export type QualificationStatus = 'DEVELOPMENT' | 'VALIDATED' | 'QUALIFIED';
 export type ValidationType = 'TIME_HOLDOUT' | 'BATCH_HOLDOUT' | 'OOD' | 'ENGINEERING_TOLERANCE' | 'SHADOW';
 
 export interface QualificationGate {
-  passed: boolean;
+  /** R14：通过与否一律由服务端按库里事实现算，调用方自报的值不采信（可省略）。 */
+  passed?: boolean;
   /** 可复核的快照/文件/批次集合标识；空值不能算作通过。 */
   evidence_reference: string;
   metrics?: Record<string, unknown>;
@@ -51,8 +52,9 @@ export interface QualificationAssessmentInput {
   ood: QualificationGate;
   engineering_tolerance: QualificationGate;
   shadow: QualificationGate;
-  readiness_criteria: DataReadinessCriteria;
-  readiness_evidence: DataReadinessEvidence;
+  /** R14：门槛只认「预声明门槛」冻结的配置、证据一律从库里现算——这两段服务端不采信，保留为可选只为兼容旧调用方。 */
+  readiness_criteria?: DataReadinessCriteria;
+  readiness_evidence?: DataReadinessEvidence;
   training_batch_count?: number;
   validation_batch_count?: number;
   training_time_start?: string;
@@ -219,8 +221,8 @@ export class ModelQualificationService {
       throw new GovernanceError('GOV_TRAINER_IDENTITY_REQUIRED', '训练者身份缺失，禁止生成模型资格');
     }
     const trainerUserId = Number(lineage.created_by_user_id);
-    governanceService.assertDifferentActors(trainerUserId, input.actor_user_id,
-      'GOV_TRAINER_VALIDATOR_SEPARATION', '模型训练者不得评估自己的模型资格');
+    // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——训练者本人可评估资格，不再拒绝；
+    // 评估人随资格记录保存，界面按「评估人 = 训练者」如实标「本人复核」。训练者身份缺失照旧 fail-closed。
     governanceService.assertResourceAccess(
       { userId: input.actor_user_id, name: actor, role: input.actor_role },
       { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(modelId) },
@@ -246,8 +248,9 @@ export class ModelQualificationService {
       let metrics: Record<string, unknown> = {};
       try { metrics = fact ? JSON.parse(fact.metrics_json) as Record<string, unknown> : {}; } catch { metrics = {}; }
       let authorizedValidationFact = false;
-      if (fact?.pass === 1 && Number.isSafeInteger(fact.executed_by_user_id) && Number(fact.executed_by_user_id) > 0
-        && Number(fact.executed_by_user_id) !== trainerUserId) {
+      // R13/R14（Z1 ㊿ 补漏）：训练者本人登记的验证记录照样计入——单机不设第二人；是否本人复核写进 metrics.self_review。
+      // 此前这里仍按「执行人 ≠ 训练者」剔除，单人装机的五个验证门因此永远不通过（R13 那一轮漏改的最后一处）。
+      if (fact?.pass === 1 && Number.isSafeInteger(fact.executed_by_user_id) && Number(fact.executed_by_user_id) > 0) {
         const validator = db.prepare(`SELECT id,username,display_name,role FROM users WHERE id=? AND is_active=1`).get(fact.executed_by_user_id) as {
           id: number; username: string; display_name: string | null; role: 'admin' | 'operator';
         } | undefined;
@@ -265,6 +268,7 @@ export class ModelQualificationService {
         ...metrics, evidence_reference: reference, executed_at: fact?.executed_at ?? null,
         executed_by_user_id: fact?.executed_by_user_id ?? null,
         authorized_validation_fact: authorizedValidationFact, derivation_source: 'SERVER_DB_FACTS',
+        self_review: fact ? Number(fact.executed_by_user_id) === trainerUserId : null,
       } });
     }
     const engineeringComplete = checked.every(gate => gate.passed);

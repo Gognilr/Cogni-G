@@ -62,13 +62,17 @@ function loadChangeSetErr(source, gwApiErr) {
   return context._ccsErr;
 }
 
+// R14：变更集页改为只读「配置修改记录」，_ccsErr 的兜底文案随之改为「读取修改记录失败」。
+// 静态门守「接入 gwApiErr」这一能力，兜底文案取页面实际写的那个，不把文案本身当判据。
+const CCS_FALLBACK = '读取修改记录失败';
+
 function staticGate(sources) {
   assert(!/res\.error\s*\|\|/.test(sources.audit), 'audit-center 仍裸读 res.error');
   assert(!/res\.error\s*\|\|/.test(sources.graph), 'process-graph 仍裸读 res.error');
   assert(!/r\.error\s*\|\|\s*r\.message/.test(sources.changeset), 'config-changeset 仍裸读 r.error/r.message');
   assert(sources.audit.includes("gwApiErr(res, t('保存失败'))"), '字段分级保存未接入 gwApiErr');
   assert(sources.audit.includes("gwApiErr(res, t('删除失败'))"), '字段分级删除未接入 gwApiErr');
-  assert(sources.changeset.includes("gwApiErr(r, t('操作失败'))"), '_ccsErr 未接入 gwApiErr');
+  assert(sources.changeset.includes(`gwApiErr(r, t('${CCS_FALLBACK}'))`), '_ccsErr 未接入 gwApiErr');
   assert(sources.graph.includes("gwApiErr(res, t('未知错误'))"), '工厂日历保存未接入 gwApiErr');
 }
 
@@ -88,7 +92,7 @@ function main() {
     const ccsErr = loadChangeSetErr(sources.changeset, gwApiErr);
     const message = ccsErr(serverFailure);
     assert(message.includes('R7 服务端真实原因'), `toast 丢失服务端原因：${message}`);
-    assert(!message.includes('操作失败'), `toast 被 fallback 覆盖：${message}`);
+    assert(!message.includes(CCS_FALLBACK), `toast 被 fallback 覆盖：${message}`);
   }, results);
   check('TC64-ERRFIELD · gwApiErr 保留旧 error 字段兼容回退', () => {
     assert.strictEqual(gwApiErr({ ok: false, error: 'legacy error' }, 'fallback'), 'legacy error');
@@ -99,8 +103,8 @@ function main() {
     const mutatedSources = {
       ...sources,
       changeset: sources.changeset.replace(
-        "gwApiErr(r, t('操作失败'))",
-        "r.error || r.message || t('操作失败')",
+        `gwApiErr(r, t('${CCS_FALLBACK}'))`,
+        `r.error || r.message || t('${CCS_FALLBACK}')`,
       ),
     };
     const mutationResults = [];

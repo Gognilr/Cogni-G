@@ -154,7 +154,7 @@ app.whenReady().then(() => {
 
     // ── ⑥ 入口必须真的桥到渲染层（服务在、界面够不着 = 这次缺陷的原形）────────
     const preload = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
-    const monitor = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
+    const monitor = [path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js')].concat(fs.readdirSync(path.join(root, 'src', 'renderer', 'pages', 'ml-monitor')).filter((f) => f.endsWith('.js')).sort().map((f) => path.join(root, 'src', 'renderer', 'pages', 'ml-monitor', f))).map((p) => fs.readFileSync(p, 'utf8')).join('\n') /* Z1 ㊿：门槛表单已搬到 ml-monitor/readiness-thresholds.js */;
     assert.ok(preload.includes("ipcRenderer.invoke('predictionObservation:recordPrediction'")
       && preload.includes("ipcRenderer.invoke('predictionObservation:recordActual'"),
       'preload 必须把预测与实绩两条写入通道桥给渲染层');

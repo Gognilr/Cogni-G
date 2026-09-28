@@ -359,7 +359,7 @@ async function renderProcessGraph() {
           '<div data-pg-view-modes="config" data-pg-view-display="inline-block" style="position:relative;display:inline-block">' +
             '<button class="btn btn-outline btn-sm" id="pgRetirementBtn" ' + gwAction('pg.toggleGraphMgmtMenu') + ' title="' + t('图谱管理：退役 / 重置 / 行业包导入导出') + '">' + t('图谱管理 ▾') + '</button>' +
             '<div id="pgGraphMgmtMenu" style="display:none;position:absolute;top:calc(100% + 4px);right:0;z-index:2000;min-width:180px;flex-direction:column;gap:2px;background:var(--color-bg-surface,#1C1F2A);border:1px solid var(--color-border-base,rgba(255,255,255,0.12));border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,0.4);padding:4px">' +
-              _pgMgmtMenuItem(t('版本差异/MOC'), 'versionMoc', t('查看活图谱与基线版本差异，发布需走配置变更集四眼流程'), false) +
+              _pgMgmtMenuItem(t('版本差异/MOC'), 'versionMoc', t('查看活图谱与基线版本的差异'), false) +
               _pgMgmtMenuItem(t('退役管理'), 'checkRetirement', t('查看图谱退役条件（旧六层 JSON 表停写）'), false) +
               // 阶段 B1 / #6：管理员行业包全套（导入文件 / 导入内置 / 导出当前），系统设置入口已下线
               ((typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin')
@@ -1227,25 +1227,22 @@ async function _pgConsumePendingTaskOverlay() {
 window.pgOpenVersionMoc = async function () {
   if (!_pgCurrentProcessCode) { showToast(t('请先选择一个工艺'), 'warning'); return; }
   try {
-    var response = await window.api.graph.previewVersionMoc({ process_code: _pgCurrentProcessCode, phase: 'REVIEW' });
+    // R14：只做对比——按 DRAFT 阶段取差异。发布判定（物理 / 规则 / 模型重检、独立复核）在单机上无从完成，
+    // 也不存在「发布」动作，不再把那套阻断项和英文状态码摆给用户。
+    var response = await window.api.graph.previewVersionMoc({ process_code: _pgCurrentProcessCode, phase: 'DRAFT' });
     // 还没有基线是新工艺的正常状态，不是故障：按提示显示
     if (response && response.errorCode === 'GRAPH_REVISION_BASE_MISSING') { showToast(gwApiErr(response, t('该工艺还没有可对比的版本基线')), 'info'); return; }
     if (!response || !response.ok || !response.data) { showToast(gwApiErr(response, t('图谱版本 MOC 预览失败')), 'error'); return; }
     var decision = response.data;
     var summary = (decision.diff && decision.diff.summary) || {};
-    var blockers = Array.isArray(decision.blockers) ? decision.blockers : [];
-    var blockerHtml = blockers.length
-      ? '<ul style="margin:6px 0 0 18px;color:var(--color-status-danger,#EF4444)">' + blockers.map(function (item) { return '<li>' + escapeHtml(item.code + '：' + item.message) + '</li>'; }).join('') + '</ul>'
-      : '<div style="margin-top:6px;color:var(--color-success,#10B981)">' + t('当前技术门无阻断项') + '</div>';
     var body = '<div style="font-size:calc(12px * var(--font-scale));line-height:1.7">' +
-      '<div><strong>' + escapeHtml(String(decision.status || '—')) + '</strong> · ' + escapeHtml(_pgCurrentProcessCode) + '</div>' +
+      '<div><strong>' + escapeHtml(t('当前图谱与版本基线的差异')) + '</strong> · ' + escapeHtml(_pgCurrentProcessCode) + '</div>' +
       '<div style="margin-top:8px;padding:8px 10px;background:var(--color-bg-base,#12151C);border-radius:5px">' +
         t('节点') + ' +' + Number(summary.node_added || 0) + ' / −' + Number(summary.node_removed || 0) + ' / Δ' + Number(summary.node_changed || 0) + '；' +
         t('边') + ' +' + Number(summary.edge_added || 0) + ' / −' + Number(summary.edge_removed || 0) + ' / Δ' + Number(summary.edge_changed || 0) + '；' +
         t('字段绑定') + ' +' + Number(summary.field_binding_added || 0) + ' / −' + Number(summary.field_binding_removed || 0) + ' / Δ' + Number(summary.field_binding_changed || 0) +
       '</div>' +
-      '<div style="margin-top:10px"><strong>' + t('阻断项') + '</strong>' + blockerHtml + '</div>' +
-      '<div style="margin-top:10px;color:var(--color-text-muted,#94A1B5)">' + t('仅此预览不发布图谱；请在配置变更集中提交 GRAPH_REVISION，经物理/规则/模型重检和独立复核后再替代旧版本。') + '</div>' +
+      '<div style="margin-top:10px;color:var(--color-text-muted,#94A1B5)">' + t('这里只做对比。图谱修改保存后即生效；之后新建分析任务或生成运行清单时，系统会按当时的图谱自动登记新版本并在证据中引用。') + '</div>' +
       '<div style="margin-top:8px;font-family:var(--font-family-mono,monospace);font-size:calc(10px * var(--font-scale))">diff_sha256: ' + escapeHtml(String((decision.diff || {}).diff_sha256 || '')) + '</div></div>';
     showModal(t('图谱版本差异/MOC'), body, '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>', true);
   } catch (error) { showToast(t('图谱版本 MOC 预览失败：') + gwApiErr(error, t('未知错误')), 'error'); }

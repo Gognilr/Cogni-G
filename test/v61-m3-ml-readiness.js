@@ -138,7 +138,7 @@ app.whenReady().then(() => {
       'TC61-MLREADY-008: a plant-only scope cannot authorize a process-only receipt or readiness aggregate',
     );
 
-    const monitor = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
+    const monitor = [path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js')].concat(fs.readdirSync(path.join(root, 'src', 'renderer', 'pages', 'ml-monitor')).filter((f) => f.endsWith('.js')).sort().map((f) => path.join(root, 'src', 'renderer', 'pages', 'ml-monitor', f))).map((p) => fs.readFileSync(p, 'utf8')).join('\n') /* Z1 ㊿：门槛表单已搬到 ml-monitor/readiness-thresholds.js */;
     const dashboard = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-dashboard.js'), 'utf8');
     const readinessIpc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'ml-readiness.ts'), 'utf8');
     for (const field of ['effective_sample_count', 'independent_batch_count', 'next_actions', 'quality_blockers']) {

@@ -73,6 +73,9 @@ app.whenReady().then(async () => {
     db.pragma('user_version = 75');
     assert(db.prepare("SELECT 1 FROM pragma_table_info('field_dictionary') WHERE name='measurement_status'").get());
     assert(db.prepare("SELECT 1 FROM pragma_table_info('source_profile_mappings') WHERE name='authority_rank'").get());
+    // R14：上面把库回退到 v72 再手工重放 v73–v75，v073 的旧契约触发器（发起人≠批准人）被重建；
+    // 补放 v107，让本夹具与真实 head 的衡算批准契约一致。
+    db.transaction(() => migrations.migrateV107ForTest(db))();
     assert.strictEqual(db.pragma('foreign_key_check').length, 0);
 
     const processCode = 'I2-V2-PC';
@@ -235,13 +238,16 @@ app.whenReady().then(async () => {
       auditRepository.writeAuditLog = originalAudit;
     });
 
-    await tc('TC62-BAL-GOV-002', 'approval is independent, governed, trigger-enforced and atomic', async () => {
+    // R14（2026-09-29 负责人裁定）：单机产品不设第二审批人——发起人本人可批准，但仍须持有批准职责，
+    // 审计如实记 review_independence；触发器其余契约（批准人 / 批准时刻 / 定义哈希 / 有效期）不变。
+    await tc('TC62-BAL-GOV-002', 'approval is governed, trigger-enforced and atomic; self review allowed and recorded', async () => {
       const draft = reconciliationService.save(null, baseDefinition('four-eyes', happyTerms, happyOutputs), requester);
-      assert.throws(() => reconciliationService.approveModel(String(draft.id), requester, null), /批准人不得与发起人相同/);
+      assert.throws(() => reconciliationService.approveModel(String(draft.id), requester, null),
+        error => error && error.code === 'GOV_ACCESS_DENIED', '没有批准职责时本人批准仍须被拒');
       assert.throws(() => reconciliationService.approveModel(String(draft.id), outsider, null),
         error => error && error.code === 'GOV_ACCESS_DENIED');
-      assert.throws(() => db.prepare(`UPDATE reconciliation_models SET status='active',approved_by='same',approved_at=?,approved_by_user_id=requested_by_user_id WHERE id=?`)
-        .run(now, draft.id), /BAL_V2_APPROVAL_CONTRACT_REQUIRED/);
+      assert.throws(() => db.prepare(`UPDATE reconciliation_models SET status='active',approved_by='same',approved_at=NULL,approved_by_user_id=requested_by_user_id WHERE id=?`)
+        .run(draft.id), /BAL_V2_APPROVAL_CONTRACT_REQUIRED/, '缺批准时刻仍须被库层契约拒绝');
       auditRepository.writeAuditLog = () => { throw new Error('approval-audit-injected'); };
       assert.throws(() => reconciliationService.approveModel(String(draft.id), approver, null), /approval-audit-injected/);
       assert.strictEqual(reconciliationService.get(String(draft.id)).status, 'draft');
@@ -250,6 +256,22 @@ app.whenReady().then(async () => {
       assert.strictEqual(active.status, 'active');
       assert.strictEqual(Number(active.requested_by_user_id), requesterId);
       assert.strictEqual(Number(active.approved_by_user_id), approverId);
+      const independentAudit = db.prepare(`SELECT detail_json FROM audit_logs WHERE action_code='RECONCILIATION_MODEL_APPROVED'
+        AND action_target_uuid=? ORDER BY id DESC LIMIT 1`).get(String(draft.id));
+      assert.strictEqual(JSON.parse(independentAudit.detail_json).review_independence, 'INDEPENDENT');
+    });
+
+    await tc('TC62-BAL-GOV-003', 'R14 single machine: requester with approve duty may approve own model, recorded as self review', async () => {
+      governanceService.grantAccess(admin, requesterId, 'SAFETY_REVIEWER', {
+        action: 'APPROVE', resource_type: 'RECONCILIATION_MODEL', resource_id: '*', scope: { process_code: processCode },
+      });
+      const draft = reconciliationService.save(null, baseDefinition('self-review', happyTerms, happyOutputs), requester);
+      const active = reconciliationService.approveModel(String(draft.id), requester, 'single machine self review');
+      assert.strictEqual(active.status, 'active');
+      assert.strictEqual(Number(active.approved_by_user_id), requesterId);
+      const audit = db.prepare(`SELECT detail_json FROM audit_logs WHERE action_code='RECONCILIATION_MODEL_APPROVED'
+        AND action_target_uuid=? ORDER BY id DESC LIMIT 1`).get(String(draft.id));
+      assert.strictEqual(JSON.parse(audit.detail_json).review_independence, 'SELF_REVIEW', '本人批准必须如实记为 SELF_REVIEW');
     });
 
     const happyModel = approve(baseDefinition('kg-plus-tonne', happyTerms, happyOutputs));

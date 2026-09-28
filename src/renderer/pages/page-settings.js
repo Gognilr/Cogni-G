@@ -1173,7 +1173,9 @@ window.settingsSavePythonPath = async function() {
   if (!input) return;
   var p = input.value.trim();
   try {
-    await window.api.ml.setPythonPath(p);
+    // Z1 ㊿：通道改为返回 ipcErr（不再 throw）——必须按 ok 判定，否则非法路径会被当成保存成功
+    var saved = await window.api.ml.setPythonPath(p);
+    if (!saved || saved.ok === false) { showToast(t('保存失败: ') + gwApiErr(saved, t('未知错误')), 'error'); return; }
     input.classList.remove('setting-modified');
     showToast(t('Python 路径已保存') + (p ? ': ' + p : t('（已清空，使用系统默认）')), 'success');
   } catch (e) {
@@ -1392,7 +1394,7 @@ async function _renderScopeModalBody(userId, displayName) {
     // V6.7 J38：业务职责授权已挪到自己的弹层（用户列表里每一行都有入口）。
     // 留在这里的话，它就只对"非管理员且非当前用户"可见——首客机上唯一的 admin 永远打不开。
     '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:0">' +
-      t('业务职责授权（模型验证、决策、配置变更集等）在用户列表的「业务职责授权」按钮里。') +
+      t('业务职责授权（模型验证、决策等）在用户列表的「业务职责授权」按钮里。') +
     '</p>' +
   '</div>';
 }
@@ -1401,7 +1403,7 @@ async function _renderScopeModalBody(userId, displayName) {
 // 生产范围授权回答的是“这个人能碰哪些厂区/装置/工艺”，业务职责授权回答的是
 // “这个人在某个具体资源上担的是什么职责、能做哪个动作”。后者此前**没有任何写入路径**：
 // grantAccess 全仓库零调用者，而十余处 assertResourceAccess 一律 fail-closed，
-// 于是权威证据快照、决策候选流水线、配置变更集等能力对所有人永久不可达（管理员也没有旁路）。
+// 于是权威证据快照、决策候选流水线等能力对所有人永久不可达（管理员也没有旁路）。
 // 这里补上具名 admin 入口；职责分离规则（不得自授复核/批准/验证/激活）仍由服务端把守。
 async function _renderGovernanceDutyBlock(userId, displayName) {
   var listRes = await window.api.governance.listDuties(userId).catch(function() { return null; });
@@ -1433,7 +1435,7 @@ async function _renderGovernanceDutyBlock(userId, displayName) {
           '<button class="btn btn-danger btn-xs" ' + gwAction('settings.revokeDuty', String(g.id), userId, displayName) + '>' + t('回收') + '</button>' +
         '</div>';
       }).join('')
-    : '<p style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('该用户当前没有任何业务职责授权。没有职责授权就无法发布权威证据快照、推进决策候选或提交配置变更集。') + '</p>';
+    : '<p style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('该用户当前没有任何业务职责授权。没有职责授权就无法发布权威证据快照或推进决策候选。') + '</p>';
 
   return '<div>' +
     '<h4 style="margin:0 0 6px;font-size:calc(12px * var(--font-scale))">' + t('业务职责授权') + '</h4>' +
@@ -1453,8 +1455,7 @@ async function _renderGovernanceDutyBlock(userId, displayName) {
       { value: 'RECONCILIATION_MODEL', label: t('衡算校正模型') },
       { value: 'DECISION_CANDIDATE', label: t('决策候选') },
       { value: 'DECISION', label: t('决策') },
-      { value: 'EXPORT', label: t('导出') },
-      { value: 'CONFIGURATION_CHANGE_SET', label: t('配置变更集') }
+      { value: 'EXPORT', label: t('导出') }
     ], attrs: gwAction.on('change', 'settings.dutyResourceTypeChanged') }) }) +
     // 资源标识：生产批次仍走下拉（选择优于输入）；其它类型的标识形状各不相同
     // （如模型验证是 training:<训练收据号>），给输入框并在 placeholder 里写清格式。

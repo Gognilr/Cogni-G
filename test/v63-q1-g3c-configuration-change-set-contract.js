@@ -19,13 +19,15 @@ assert.ok(
 );
 assert.ok(domainSource.includes("section('SG3c "), 'G3c 配置变更集领域缺少 SG3c section');
 assert.ok(!runnerSource.includes("section('SG3c "), '主运行器不得残留 SG3c section');
+// R14（2026-09-29）：审核流程下线，领域改守「流程三层下线 + 直改补记 + 只读查询 + 配置版本闭环」。
 for (const injected of [
   'configuration-change-set-service',
   'run-manifest-service',
-  'createDraft',
+  'submitForReview',
   'PENDING_REVIEW',
   'requires_four_eyes',
-  'previewImpact',
+  'listRecords',
+  'getRecord',
   'configuration_version',
   'registerAutoApplied',
   'config_version',

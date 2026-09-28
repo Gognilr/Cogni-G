@@ -283,9 +283,21 @@ export class ModelRegistryService {
   list(processCode?: unknown): RegisteredModelVersion[] {
     const code = processCode == null ? '' : String(processCode).trim();
     const db = getDatabase();
-    return (code
+    const rows = (code
       ? db.prepare('SELECT * FROM ml_model_registry WHERE process_code=? ORDER BY id DESC').all(code)
       : db.prepare('SELECT * FROM ml_model_registry ORDER BY id DESC').all()) as RegisteredModelVersion[];
+    // R13：随行给出训练者与「哪几步是本人复核」，界面据此标注，不让单人完成的晋级看起来像经过了第二人
+    const trainerOf = db.prepare('SELECT created_by_user_id FROM model_training_runs WHERE id=?');
+    return rows.map(row => {
+      const trainer = (trainerOf.get(row.training_run_evidence_id) as { created_by_user_id: number | null } | undefined)?.created_by_user_id ?? null;
+      const self = (by: number | null | undefined) => trainer != null && by != null && Number(by) === Number(trainer);
+      const selfReviewSteps = [
+        self(row.validated_by_user_id) ? 'validate' : null,
+        self(row.approved_by_user_id) ? 'approve' : null,
+        self(row.activated_by_user_id) ? 'activate' : null,
+      ].filter((step): step is string => !!step);
+      return { ...row, trainer_user_id: trainer, self_review_steps: selfReviewSteps };
+    });
   }
 
   /**
@@ -380,15 +392,15 @@ export class ModelRegistryService {
     if (current.status !== 'candidate') throw new Error('仅 candidate 模型可执行验证');
     const evidence = this.verifyRun(current.training_run_evidence_id);
     if (current.evidence_sha256 !== evidence.evidenceSha256 || current.model_version !== evidence.modelVersion) throw new Error('模型注册证据已漂移，禁止验证');
-    governanceService.assertDifferentActors(this.trainerUserId(evidence.job), actor.userId,
-      'GOV_TRAINER_VALIDATOR_SEPARATION', '模型训练者不得验证自己的模型');
+    // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——训练者本人可做此步，不再拒绝；如实记录是否本人复核（审计 + 界面标注），客观质量门不变。
+    const validateIndependence = governanceService.reviewIndependence(this.trainerUserId(evidence.job), actor.userId);
     governanceService.assertResourceAccess(actor, { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(id) });
     db.transaction(() => {
       const changed = db.prepare(`UPDATE ml_model_registry SET status='validated',validated_by_user_id=?,validated_by_name=?,validated_at=datetime('now') WHERE id=? AND status='candidate'`)
         .run(actor.userId, actor.name, id);
       if (changed.changes !== 1) throw new Error('模型状态已被并发修改');
       auditRepository.writeAuditLog({ action_code: 'ML_MODEL_VALIDATED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name,
-        detail_json: JSON.stringify({ evidence_sha256: current.evidence_sha256 }) });
+        detail_json: JSON.stringify({ evidence_sha256: current.evidence_sha256, review_independence: validateIndependence }) });
     })();
     const row = db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion;
     return row;
@@ -409,8 +421,8 @@ export class ModelRegistryService {
       .get(id) as RegisteredModelVersion | undefined;
     if (!current) throw new Error('模型注册记录不存在');
     const evidence = this.verifyRun(current.training_run_evidence_id);
-    governanceService.assertDifferentActors(this.trainerUserId(evidence.job), actor.userId,
-      'GOV_TRAINER_APPROVER_SEPARATION', '模型训练者不得审批自己的模型');
+    // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——训练者本人可做此步，不再拒绝；如实记录是否本人复核（审计 + 界面标注），客观质量门不变。
+    const approveIndependence = governanceService.reviewIndependence(this.trainerUserId(evidence.job), actor.userId);
     governanceService.assertResourceAccess(actor, { action: 'APPROVE', resource_type: 'MODEL_VALIDATION', resource_id: String(id) });
     // A-01③：生产模式下测试模型不得取得发布资格（Qualified）。非生产模式行为不变。
     assertModelPromotionAllowed(this.evidenceRowOf(id), 'approve');
@@ -419,7 +431,7 @@ export class ModelRegistryService {
       const changed = db.prepare(`UPDATE ml_model_registry SET status='approved',approved_by_user_id=?,approved_by_name=?,approved_at=datetime('now'),approval_note=? WHERE id=? AND status='validated'`)
         .run(actor.userId, actor.name, memo, id);
       if (changed.changes !== 1) throw new Error('仅 validated 模型可审批，或模型状态已变更');
-      auditRepository.writeAuditLog({ action_code: 'ML_MODEL_APPROVED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name, detail_json: JSON.stringify({ note: memo }) });
+      auditRepository.writeAuditLog({ action_code: 'ML_MODEL_APPROVED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name, detail_json: JSON.stringify({ note: memo , review_independence: approveIndependence }) });
     })();
     const row = db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion;
     return row;
@@ -435,8 +447,8 @@ export class ModelRegistryService {
     if (!allowed.includes(current.status)) throw new Error(rollback ? '仅 approved 或 retired 模型可回滚' : '仅 approved 模型可激活');
     const evidence = this.verifyRun(current.training_run_evidence_id);
     if (evidence.evidenceSha256 !== current.evidence_sha256) throw new Error('模型证据已漂移，激活/回滚已阻断');
-    governanceService.assertDifferentActors(this.trainerUserId(evidence.job), actor.userId,
-      'GOV_TRAINER_ACTIVATOR_SEPARATION', '模型训练者不得激活自己的模型');
+    // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——训练者本人可做此步，不再拒绝；如实记录是否本人复核（审计 + 界面标注），客观质量门不变。
+    const activateIndependence = governanceService.reviewIndependence(this.trainerUserId(evidence.job), actor.userId);
     governanceService.assertResourceAccess(actor, { action: 'ACTIVATE', resource_type: 'MODEL_VALIDATION', resource_id: String(id) });
     // A-01③：生产模式下测试模型（未验证证据 / 退役模块迁来的历史收据 / 演示合成数据集）不得被激活。
     assertModelPromotionAllowed(evidence.job, 'activate');
@@ -447,7 +459,7 @@ export class ModelRegistryService {
         .run(actor.userId, actor.name, id);
       if (changed.changes !== 1) throw new Error('模型状态已被并发修改');
       auditRepository.writeAuditLog({ action_code: rollback ? 'ML_MODEL_ROLLED_BACK' : 'ML_MODEL_ACTIVATED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name,
-        detail_json: JSON.stringify({ process_code: current.process_code, note: memo, evidence_sha256: current.evidence_sha256 }) });
+        detail_json: JSON.stringify({ process_code: current.process_code, note: memo, evidence_sha256: current.evidence_sha256, review_independence: activateIndependence }) });
     });
     tx();
     const row = db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion;

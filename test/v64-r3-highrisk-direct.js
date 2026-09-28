@@ -244,8 +244,9 @@ async function main() {
         if (!snap) continue;
         assert.strictEqual(snap.reviewed_by, null, `「${label}」快照谎报复核人 ${snap.reviewed_by}`);
         assert.strictEqual(snap.reviewed_at, null, `「${label}」快照谎报复核时刻 ${snap.reviewed_at}`);
-        assert(String(snap.review_note || '').includes('未经复核'),
-          `「${label}」快照未如实标注未经复核：${snap.review_note}`);
+        // R14：单机不设第二人复核，备注如实写「未经第二人复核」
+        assert(String(snap.review_note || '').includes('未经第二人复核'),
+          `「${label}」快照未如实标注未经第二人复核：${snap.review_note}`);
       }
     });
 

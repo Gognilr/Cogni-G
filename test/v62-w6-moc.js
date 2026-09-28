@@ -107,13 +107,14 @@ try {
   const rule = fs.readFileSync(path.join(ROOT, 'src/main/ipc/rule.ts'), 'utf8');
   const artifact = fs.readFileSync(path.join(ROOT, 'src/services/artifact-version-service.ts'), 'utf8');
   assert(config.includes("'GRAPH_REVISION'") && config.includes("'MODEL_QUALIFICATION'"));
-  assert(config.includes('FOUR_EYES_DOMAINS'));
+  // R14：变更集审核流程下线，四眼域随之撤除；受管域直改仍须同事务补记修改记录（registerAutoApplied）。
+  assert(config.includes('registerAutoApplied') && !config.includes('FOUR_EYES_DOMAINS'));
   for (const source of [audit, economics, rule]) {
     assert(!source.includes('登记失败不阻断'), '高风险治理拒绝不得被吞掉');
   }
   assert(artifact.includes('computeGraphRevisionContent'));
   assert(!/SELECT[\s\S]{0,160}graph_snapshots/i.test(artifact), 'GRAPH_REVISION 不得读取退役 graph_snapshots');
-  ok('TC62-MOC-007 高危直写 fail-closed、四眼域和活图谱工件来源静态门');
+  ok('TC62-MOC-007 高危直写 fail-closed、直改补记修改记录和活图谱工件来源静态门');
 
   console.log(`\n✅ TC62-MOC passed: ${passed}/7`);
 } catch (error) {

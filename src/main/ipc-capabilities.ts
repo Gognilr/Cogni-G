@@ -73,11 +73,6 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'scaleup:confirmFieldMapping': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project' },
   'scaleup:rejectFieldMapping': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project' },
   'scaleup:setFieldMapping': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project' },
-  // V6.0 G3c：配置变更集四关口（submit/approve/reject/apply 各消费独立一次性 token）。
-  'configChangeSet:submit': { auth: 'login', stepUp: 'single_use', capabilityOp: 'config.changeset.submit', entity: 'system', audit: 'CONFIG_CHANGESET_SUBMITTED' },
-  'configChangeSet:approve': { auth: 'login', stepUp: 'single_use', capabilityOp: 'config.changeset.approve', entity: 'system', audit: 'CONFIG_CHANGESET_APPROVED' },
-  'configChangeSet:reject': { auth: 'login', stepUp: 'single_use', capabilityOp: 'config.changeset.reject', entity: 'system', audit: 'CONFIG_CHANGESET_REJECTED' },
-  'configChangeSet:apply': { auth: 'login', stepUp: 'single_use', capabilityOp: 'config.changeset.apply', entity: 'system', audit: 'CONFIG_CHANGESET_APPLIED' },
 });
 
 /**
@@ -175,10 +170,6 @@ export const HIGH_RISK_OPS = new Set([
   'provenance.edit',     // V6.0 C1：数据血缘补录（原始来源/变换/消费），会话级 reusable
   'production.evidence.snapshot', // V6.0 N1：写入生产证据门联判快照（影响正式建议准入），会话级 reusable
   'demo.manage',         // O2：演示数据一键载入/清除（admin-only，破坏性——清除按标记批量删演示行，默认 30s 一次性消费，不给会话级复用）
-  'config.changeset.submit',  // V6.0 G3c：提交配置变更集进入复核
-  'config.changeset.approve', // V6.0 G3c：批准配置变更集（双人复核门在服务层：批准≠发起）
-  'config.changeset.reject',  // V6.0 外部审查 B2：否决也必须由具备复核权限的二次认证用户执行
-  'config.changeset.apply',   // V6.0 G3c：生效配置变更集（原子写回真相表 + 打配置版本号）
 ]);
 
 // ── V6.7 K1：安全档位（二次验证的执行强度）───────────────────────────────────

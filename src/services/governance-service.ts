@@ -14,12 +14,27 @@ export const GOVERNANCE_ACTIONS = [
 ] as const;
 export type GovernanceAction = typeof GOVERNANCE_ACTIONS[number];
 
+// Z1 ㊿：拒绝原因须指名缺哪项职责、去哪里补（与「系统设置 → 用户管理 → 业务职责」下拉同名）。
+// 此前一律报「缺少匹配 action、resource 与生产作用域的业务授权」——管理员在模型门点「注册为候选模型」只看到这句，
+// 不知道要授「模型训练员」、也不知道在哪授。
+const DUTY_LABELS: Record<string, string> = {
+  PROCESS_ENGINEER: '工艺工程师', ANALYST: '分析员', MODEL_TRAINER: '模型训练员', MODEL_VALIDATOR: '模型验证员',
+  MODEL_ACTIVATOR: '模型激活员', SAFETY_REVIEWER: '安全复核员', DECISION_APPROVER: '决策批准人', AUDITOR: '审计员',
+};
+const ACTION_LABELS: Record<string, string> = {
+  READ: '查看', CREATE: '创建', EDIT: '编辑', SUBMIT: '提交', REVIEW: '复核', APPROVE: '批准',
+  VALIDATE: '验证', ACTIVATE: '激活', EXECUTE: '执行', EXPORT: '导出', DELETE: '删除',
+};
+
 export const GOVERNED_RESOURCE_TYPES = [
   'PRODUCTION_BATCH', 'GRAPH_REVISION', 'FIELD_SEMANTIC',
   'MECHANISM_ASSERTION', 'CAUSAL_ASSERTION', 'MODEL_VALIDATION',
-  'RECONCILIATION_MODEL', 'DECISION_CANDIDATE', 'DECISION', 'EXPORT', 'CONFIGURATION_CHANGE_SET',
+  'RECONCILIATION_MODEL', 'DECISION_CANDIDATE', 'DECISION', 'EXPORT',
+  // R14（2026-09-29）：CONFIGURATION_CHANGE_SET 随变更集审核流程下线移出受管资源（库 CHECK 仍含旧值，不再授出）
 ] as const;
 export type GovernedResourceType = typeof GOVERNED_RESOURCE_TYPES[number];
+/** R13/R14：单机产品不设第二审批人，这些资源允许本人授予自己复核类职责（审计与界面如实标「本人复核」）。 */
+const SELF_REVIEW_RESOURCE_TYPES: ReadonlySet<string> = new Set(['MODEL_VALIDATION', 'RECONCILIATION_MODEL']);
 
 export interface GovernanceScope {
   site_code?: string | null;
@@ -96,11 +111,6 @@ const POLICY: Readonly<Record<GovernedResourceType, Partial<Record<GovernanceAct
     EXECUTE: ['DECISION_APPROVER'], EXPORT: ['AUDITOR', 'DECISION_APPROVER'],
   },
   EXPORT: { READ: ['AUDITOR'], EXPORT: ['AUDITOR', 'DECISION_APPROVER'] },
-  CONFIGURATION_CHANGE_SET: {
-    READ: ['PROCESS_ENGINEER', 'SAFETY_REVIEWER', 'AUDITOR'], CREATE: ['PROCESS_ENGINEER'],
-    EDIT: ['PROCESS_ENGINEER'], SUBMIT: ['PROCESS_ENGINEER'], REVIEW: ['SAFETY_REVIEWER'],
-    APPROVE: ['SAFETY_REVIEWER'], EXECUTE: ['SAFETY_REVIEWER'],
-  },
 };
 
 /**
@@ -158,7 +168,12 @@ export class GovernanceService {
     if (!POLICY[request.resource_type]?.[request.action]?.includes(duty)) {
       throw new GovernanceError('GOV_DUTY_ACTION_MISMATCH', '业务职责不能执行该资源动作');
     }
-    if (grantor.userId === granteeUserId && ['REVIEW', 'APPROVE', 'VALIDATE', 'ACTIVATE'].includes(request.action)) {
+    // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——模型验证类资源允许给自己授权
+    // （单人装机时唯一的管理员必须能让自己成为验证 / 激活人），本人复核照样在审计与界面如实标注。
+    // R14（2026-09-29）：正式衡算模型同理——发起人本人可批准，界面标「本人复核」。
+    // 其余资源类型（生产批次、导出等）不在裁定范围，仍禁止自授复核类职责。
+    if (grantor.userId === granteeUserId && !SELF_REVIEW_RESOURCE_TYPES.has(request.resource_type)
+      && ['REVIEW', 'APPROVE', 'VALIDATE', 'ACTIVATE'].includes(request.action)) {
       throw new GovernanceError('GOV_SELF_GRANT_REVIEW_FORBIDDEN', '不得给自己授予复核、批准、验证或激活职责');
     }
     const db = getDatabase();
@@ -223,7 +238,12 @@ export class GovernanceService {
       }>;
     const match = rows.find(row => allowedDuties.includes(row.business_duty)
       && scopeContains(row, request.scope || {}));
-    if (!match) throw new GovernanceError('GOV_ACCESS_DENIED', '缺少匹配 action、resource 与生产作用域的业务授权');
+    if (!match) {
+      const duties = allowedDuties.map(duty => DUTY_LABELS[duty] || duty).join(' / ');
+      const scopeText = request.scope && request.scope.process_code ? `，工艺 ${request.scope.process_code}` : '';
+      throw new GovernanceError('GOV_ACCESS_DENIED',
+        `当前账号还没有「${duties}」业务职责（${ACTION_LABELS[request.action] || request.action}${scopeText}）。请到「系统设置 → 用户管理 → 业务职责」为该账号授予后再操作。`);
+    }
     return { allowed: true, duty: match.business_duty, grant_id: match.id };
   }
 
@@ -307,12 +327,6 @@ export class GovernanceService {
       if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '候选运行清单不存在或生产证据作用域无效');
       return row;
     }
-    if (resourceType === 'CONFIGURATION_CHANGE_SET') {
-      const row = db.prepare(`SELECT site_code,plant_code,process_code,batch_id
-        FROM configuration_change_sets WHERE id=?`).get(id) as GovernanceScope | undefined;
-      if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '配置变更集不存在');
-      return row;
-    }
     throw new GovernanceError('GOV_RESOURCE_NOT_IMPLEMENTED', '该治理资源尚无权威业务实体，拒绝授权');
   }
 
@@ -337,6 +351,18 @@ export class GovernanceService {
         action_target_uuid: id, operator_name: grantor.name, detail_json: JSON.stringify({ reason: note }),
       });
     })();
+  }
+
+  /**
+   * R13（2026-09-28 负责人裁定）：R12「单机产品不设第二审批人」推广到模型治理。
+   * 模型链上「训练者 ≠ 验证 / 资格评估 / 批准 / 激活 / 定门槛 / 登记验证记录的人」不再拒绝，
+   * 改为如实给出这一步是不是本人复核，由调用方写进审计、界面据此标注「本人复核（单机，未经第二人）」。
+   * 训练者身份本身仍须真实（身份缺失照旧 fail-closed，见各处 GOV_TRAINER_IDENTITY_REQUIRED），
+   * 否则「是不是本人」这句话就是编的。
+   */
+  reviewIndependence(trainerUserId: number | null | undefined, actorUserId: number): 'SELF_REVIEW' | 'INDEPENDENT' | 'TRAINER_UNKNOWN' {
+    if (trainerUserId == null || !Number.isSafeInteger(Number(trainerUserId)) || Number(trainerUserId) <= 0) return 'TRAINER_UNKNOWN';
+    return Number(trainerUserId) === actorUserId ? 'SELF_REVIEW' : 'INDEPENDENT';
   }
 
   assertDifferentActors(firstUserId: number | null | undefined, secondUserId: number, code: string, message: string): void {

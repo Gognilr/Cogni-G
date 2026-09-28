@@ -132,51 +132,22 @@ app.whenReady().then(async () => {
       task_id: ownerTask, dims: {}, refs: deep, capabilityToken: 'ok',
     })).ok, false, 'deep refs must be rejected');
 
+    // R14（2026-09-29）：配置变更集审核流程下线，IPC 只剩只读「配置修改记录」两条通道。
+    // 原本这里守的草稿归属 / 否决权限 / addItem 危险 JSON 键，随写入通道一起消失；改守只读面的边界。
     const changeSets = require(dist('services', 'configuration-change-set-service')).configurationChangeSetService;
-    const ownerActor = serviceActor(ownerId, 'Review Owner');
-    const otherActor = serviceActor(otherId, 'Review Other');
-    const adminActor = serviceActor(adminId, 'Review Admin', 'admin');
-    const draft = changeSets.createDraft('B2 owner draft', ownerActor);
-    assert.strictEqual(draft.requested_by_user_id, ownerId);
-    const limitItem = {
-      configuration_domain: 'INDUSTRIAL_LIMIT',
-      target_key: 'B2_LIMIT',
-      after: { param_code: 'B2_LIMIT', param_name: 'B2', min_value: 0, max_value: 10 },
-    };
-    assert.throws(() => changeSets.addItem(draft.id, limitItem, otherActor), /发起人或管理员/);
-    assert.throws(() => changeSets.previewImpact(draft.id, otherActor), /发起人或管理员/);
-    assert.throws(() => changeSets.cancel(draft.id, otherActor), /发起人或管理员/);
-    assert.throws(() => changeSets.getDetail(draft.id, otherActor), /无权读取/);
-    assert(!changeSets.listChangeSets(undefined, otherActor).some(row => row.id === draft.id));
-    changeSets.addItem(draft.id, limitItem, ownerActor);
-    changeSets.previewImpact(draft.id, ownerActor);
-    changeSets.submitForReview(draft.id, ownerActor);
-    governance.grantAccess(grantor, ownerId, 'SAFETY_REVIEWER', {
-      action: 'REVIEW', resource_type: 'CONFIGURATION_CHANGE_SET', resource_id: draft.id, scope: {},
-    });
-    governance.grantAccess(grantor, otherId, 'SAFETY_REVIEWER', {
-      action: 'REVIEW', resource_type: 'CONFIGURATION_CHANGE_SET', resource_id: draft.id, scope: {},
-    });
-    assert.throws(() => changeSets.reject(draft.id, ownerActor, 'self reject'), /发起人不可否决/);
-    assert.strictEqual(changeSets.reject(draft.id, otherActor, 'review reject').reviewed_by_user_id, otherId);
-    const adminDraft = changeSets.createDraft('admin-editable', ownerActor);
-    // 本段守「管理员可编辑他人草稿」，与域无关；账套价格域在经济下线（默认关）时整域拒收，改用极值域
-    changeSets.addItem(adminDraft.id, {
-      configuration_domain: 'INDUSTRIAL_LIMIT',
-      target_key: 'B2_LIMIT',
-      after: { param_code: 'B2_LIMIT', min_value: 0, max_value: 1 },
-    }, adminActor);
-    changeSets.cancel(adminDraft.id, adminActor);
-
-    const dangerous = JSON.parse('{"__proto__":{"polluted":true}}');
-    const draftViaIpc = await invoke('configChangeSet:createDraft', { title: 'bounded json' });
-    assert.strictEqual(draftViaIpc.ok, true);
-    assert.strictEqual((await invoke('configChangeSet:addItem', {
-      changeSetId: draftViaIpc.data.id,
-      configuration_domain: 'RULE',
-      target_key: '1',
-      after: dangerous,
-    })).ok, false, 'dangerous JSON keys must be rejected');
+    const recordId = db.transaction(() => changeSets.registerAutoApplied('INDUSTRIAL_LIMIT', 'B2_LIMIT', null,
+      { param_code: 'B2_LIMIT', param_name: 'B2', min_value: 0, max_value: 10 }, 'Review Owner'))();
+    for (const retired of ['createDraft', 'addItem', 'removeItem', 'previewImpact', 'submit', 'approve', 'reject', 'apply', 'cancel', 'cloneAsDraft']) {
+      assert(!handlers.has(`configChangeSet:${retired}`), `R14 后不得再注册 configChangeSet:${retired}`);
+    }
+    const listed = await invoke('configChangeSet:list');
+    assert.strictEqual(listed.ok, true);
+    assert(listed.data.some(row => row.id === recordId), '修改记录必须能被只读列出');
+    const got = await invoke('configChangeSet:get', { id: recordId });
+    assert.strictEqual(got.ok, true);
+    assert.strictEqual(got.data.items[0].target_key, 'B2_LIMIT');
+    assert.strictEqual((await invoke('configChangeSet:get', { id: 'no-such-record' })).ok, false, '不存在的记录必须明确报错');
+    assert.strictEqual((await invoke('configChangeSet:list', { limit: 0 })).ok, false, 'list 入参须有界');
 
     const selected = require(dist('main', 'selected-file-access'));
     const csv = path.join(dir, 'selected.csv');

@@ -28,6 +28,7 @@ const os = require('os');
 const path = require('path');
 const { _electron } = require('playwright');
 const { firstLogin } = require('./helpers/ui-first-login');
+const { declaredActions: scanDeclared, launchCensusApp, createCensusEngine } = require('./helpers/ui-action-census');
 
 const ROOT = path.resolve(__dirname, '..');
 const ADMIN = { displayName: 'PG 普查管理员', username: 'pgcensus', password: 'PgCensus@12345' };
@@ -45,15 +46,7 @@ const PG_SOURCES = [
   ...fs.readdirSync(path.join(ROOT, 'src/renderer/pages/process-graph')).filter(f => f.endsWith('.js')).map(f => 'src/renderer/pages/process-graph/' + f),
 ];
 
-/** 渲染处出现过的 pg.* action（gwAction('pg.x') / gwAction.on('evt','pg.x')）。 */
-function declaredActions() {
-  const names = new Set();
-  for (const rel of PG_SOURCES) {
-    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    for (const m of src.matchAll(/gwAction(?:\.on\(\s*'[a-z]+'\s*,\s*|\(\s*)'(pg\.[A-Za-z0-9_]+)'/g)) names.add(m[1]);
-  }
-  return names;
-}
+const declaredActions = () => scanDeclared('pg.', PG_SOURCES);
 
 /** 普查夹具里到不了的控件：每条必须写明原因。能补状态的不要写进来。 */
 const NOT_REACHED = {
@@ -70,12 +63,9 @@ const DISPATCHERS = new Set(['pg.mgmt', 'pg.runDictAction', 'pg.runContextAction
 /** 高危：普查结束后单独触发。 */
 const HIGH_RISK = new Set(['pg.doResetBaseline', 'pg.retireOldTables']);
 /** 破坏性：同一快照里排在最后触发。 */
-const isDestructive = name => /delete|Delete|remove|Remove|unbind|Unbind|endCycle|retire|Reset|Cancel/.test(name);
-const LEAK_RE = /undefined|\bnull\b|NaN|\[object Object\]|is not a function|Cannot read|is not defined|未知错误/;
-const MODAL_SEL = '#globalModal, .modal-overlay, dialog[open], .gw-drawer';
-
-const failures = [];
-const clicked = new Map();   // action name -> 次数
+// failures / clicked 由普查引擎提供（main 里赋值）
+let failures = [];
+let clicked = new Map();   // action name -> 次数
 
 function writeDxfFixture(dir) {
   const g = (code, value) => `${code}\n${value}\n`;
@@ -92,83 +82,49 @@ async function main() {
   const declared = declaredActions();
   assert(declared.size >= 100, `声明的 pg.* action 只扫到 ${declared.size} 个，扫描口径失效`);
 
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-v68-pg-census-'));
-  const dxfFile = writeDxfFixture(userData);
+  const fixDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-v68-pg-census-fx-'));
+  const dxfFile = writeDxfFixture(fixDir);
   const packFile = path.join(ROOT, 'resources', 'industry-packs', 'needle-coke-demo.cgpack');
   assert(fs.existsSync(packFile), '夹具缺失：resources/industry-packs/needle-coke-demo.cgpack');
   let app;
+  let userData;
   try {
-    app = await _electron.launch({
-      executablePath: require('electron'),
-      args: ['--disable-gpu', '--no-sandbox', `--user-data-dir=${userData}`, '.'],
-      cwd: ROOT,
-      env: { ...process.env, GZT_SMOKE: '1', GZT_SMOKE_USERDATA: userData },
-    });
     // 文件对话框：打开类按过滤器扩展名返回对应夹具（DXF / 工艺包），其余取消；保存类一律取消
-    await app.evaluate(({ dialog }, fixtures) => {
-      const pick = (opts) => {
+    ({ app, userData } = await launchCensusApp({
+      label: 'v68-pg-census',
+      fixtures: { dxf: dxfFile, pack: packFile },
+      pickOpenFile: (opts, fx) => {
         const exts = [].concat(...(((opts || {}).filters) || []).map(f => f.extensions || [])).map(e => String(e).toLowerCase());
-        if (exts.includes('dxf')) return fixtures.dxf;
-        if (exts.includes('cgpack')) return fixtures.pack;
+        if (exts.includes('dxf')) return fx.dxf;
+        if (exts.includes('cgpack')) return fx.pack;
         return null;
-      };
-      dialog.showOpenDialog = async (a, b) => { const f = pick(b || a); return f ? { canceled: false, filePaths: [f] } : { canceled: true, filePaths: [] }; };
-      dialog.showSaveDialog = async () => ({ canceled: true, filePath: undefined });
-      dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
-    }, { dxf: dxfFile, pack: packFile });
-    // 图谱写操作的硬许可证门桩成放行（evaluate 体内没有 require，经 process.mainModule 取同一份模块缓存）
-    const stubbed = await app.evaluate((_electronModule, distDir) => {
-      const ls = process.mainModule.require(distDir + '/services/license-service').licenseService;
-      ls.requireFeature = () => {};
-      return typeof ls.requireFeature === 'function';
-    }, path.join(ROOT, 'dist').replace(/\\/g, '/'));
-    assert(stubbed, '许可证门未能桩成放行');
-
+      },
+    }));
     const win = await app.firstWindow();
-    const pageErrors = [];
-    win.on('pageerror', e => pageErrors.push(String(e && e.message || e)));
-    const consoleErrors = [];
-    win.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+    const eng = createCensusEngine({
+      win, prefix: 'pg.', pageId: 'page-process-graph', adminPassword: ADMIN.password,
+      dispatchers: DISPATCHERS, subAttrRe: /^data-pg-[a-z-]*action$/, highRisk: HIGH_RISK, noDrill: NO_DRILL,
+      maxDepth: MAX_DEPTH, verbose: VERBOSE,
+      beforeRestore: async () => {
+        // 残留的 DXF 预览会把未入库的候选节点留在画布上，污染后续状态
+        await win.evaluate(async () => { if (document.getElementById('pgDxfBanner') && window.pgDxfCancelImport) await window.pgDxfCancelImport(); });
+        await win.evaluate(() => { try { if (window._pgCloseGraphMgmtMenu) window._pgCloseGraphMgmtMenu(); } catch (e) { /* */ } });
+      },
+    });
+    failures = eng.failures;
+    clicked = eng.clicked;
+    const { cleanModals, fillCapability, snapshotControls, fire, checkAfter, restoreBase, crawl, clickIfVisible, pageErrors, consoleErrors } = eng;
 
     await firstLogin(win, ADMIN, { userData, label: 'v68-z1-pg-button-census' });
     await win.evaluate(() => { try { localStorage.setItem('__onboarding_shown_v1', '1'); } catch (e) { /* ignore */ } });
     await win.waitForTimeout(1500);
-
-    // 记录：未处理的 Promise 拒绝、用户可见提示
-    await win.evaluate(() => {
-      window.__pgc = { rejections: [], toasts: [] };
-      window.addEventListener('unhandledrejection', ev => {
-        const r = ev.reason; window.__pgc.rejections.push(String(r && (r.stack || r.message) || r));
-      });
-      const orig = window.showToast;
-      window.showToast = function (msg, type) { window.__pgc.toasts.push({ msg: String(msg), type: String(type || '') }); return orig.apply(this, arguments); };
-    });
-
-    const cleanModals = async () => {
-      await win.evaluate(() => {
-        try { if (typeof window.closeModal === 'function') window.closeModal(); } catch (e) { /* ignore */ }
-        document.querySelectorAll('dialog').forEach(d => { try { d.close && d.close(); } catch (e) { /* */ } try { d.remove(); } catch (e) { /* */ } });
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        // 右键菜单 / 管理菜单等浮层靠「下一次点击文档」收起：点一下空白，顺带消耗残留的一次性监听
-        document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      });
-      await win.waitForTimeout(150);
-    };
+    await eng.instrument();
     await cleanModals();
 
     // ── 进入工艺组态（懒加载页） ───────────────────────────────────────────────
     await win.evaluate(() => window.switchPage('page-process-graph'));
     await win.waitForFunction(() => typeof window._pgBuildNodeConfig === 'function', undefined, { timeout: 60000 });
     await win.waitForTimeout(800);
-
-    const fillCapability = async () => {
-      const has = await win.evaluate(() => !!document.getElementById('capabilityPasswordInput'));
-      if (!has) return false;
-      await win.fill('#capabilityPasswordInput', ADMIN.password);
-      await win.evaluate(() => document.getElementById('capabilitySubmitBtn').click());
-      await win.waitForTimeout(600);
-      return true;
-    };
 
     // ② 夹具：经工艺库画廊导入催化裂化（画廊里的其余控件在普查「管理菜单」态里覆盖）
     await win.evaluate(() => window.pgImportBundledPack());
@@ -184,184 +140,12 @@ async function main() {
     await win.waitForFunction(() => window._pgGraph && window._pgGraph.getNodes && window._pgGraph.getNodes().length > 0, undefined, { timeout: 60000 });
     if (VERBOSE) console.log(`夹具：${packPicked}，节点 ${await win.evaluate(() => window._pgGraph.getNodes().length)}`);
 
-    // ③ 普查工具
-    const snapshotControls = async (scope) => win.evaluate((scopeSel) => {
-      const roots = scopeSel ? Array.from(document.querySelectorAll(scopeSel)) : [document];
-      const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-      const out = [];
-      const seen = new Set();
-      roots.forEach(root => Array.from(root.querySelectorAll('[data-action^="pg."]')).filter(visible).forEach(el => {
-        if (seen.has(el)) return; seen.add(el);
-        el.setAttribute('data-pgc-id', Math.random().toString(36).slice(2, 12));
-        out.push({ id: el.getAttribute('data-pgc-id'), name: el.getAttribute('data-action'), args: el.getAttribute('data-action-args') || '', sub: Array.from(el.attributes).filter(a => /^data-pg-[a-z-]*action$/.test(a.name)).map(a => a.value).join('/'), event: el.getAttribute('data-action-event') || 'click', text: (el.textContent || el.value || '').trim().slice(0, 30) });
-      }));
-      return out;
-    }, scope || null);
-
-    const modalOpen = async () => win.evaluate(() => {
-      const vis = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
-      return Array.from(document.querySelectorAll('#globalModal, .modal-overlay, dialog[open], .gw-drawer-overlay')).some(vis);
-    });
-
-    const drain = async () => win.evaluate(() => ({ rejections: window.__pgc.rejections.splice(0), toasts: window.__pgc.toasts.splice(0) }));
-
-    const fire = async (ctl) => win.evaluate((c) => {
-      const el = document.querySelector('[data-pgc-id="' + c.id + '"]');
-      if (!el) return 'gone';
-      // 提交类按钮：先把同一表单容器里的空输入填上测试值，走到真实写入的成功路径（只测校验提示没有意义）
-      if (/[sS]ave|[sS]ubmit|[aA]dd[A-Z]|[cC]onfirm|doStart|doConnect|[cC]reate[A-Z]|doAdd/.test(c.name)) {
-        const vis = n => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-        // 表单范围＝离按钮最近的、内含空输入框的祖先（字典里一屏有多组同构的新增行，不能按类名取大容器）
-        const emptyInputs = n => Array.from(n.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=password]), textarea')).some(i => vis(i) && !i.readOnly && !i.disabled && !String(i.value || '').trim());
-        let box = el.parentElement;
-        for (let up = 0; box && up < 8 && !emptyInputs(box); up++) box = box.parentElement;
-        window.__pgcSeq = (window.__pgcSeq || 0) + 1;
-        const seq = window.__pgcSeq;
-        if (box) {
-          box.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]), textarea').forEach(inp => {
-            if (!vis(inp) || inp.readOnly || inp.disabled || String(inp.value || '').trim()) return;
-            if (inp.type === 'number') inp.value = '1';
-            else if (inp.type === 'password') return;
-            else if (/code|Code|CODE/.test(inp.id + ' ' + (inp.name || ''))) inp.value = 'PGC' + seq;
-            else inp.value = '普查' + seq;
-            inp.dispatchEvent(new Event('input', { bubbles: true }));
-            inp.dispatchEvent(new Event('change', { bubbles: true }));
-          });
-          box.querySelectorAll('select').forEach(sel => {
-            if (!vis(sel) || sel.disabled || sel.value) return;
-            const opt = Array.from(sel.options).find(o => o.value && !o.disabled);
-            if (opt) { sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); }
-          });
-        }
-      }
-      if (c.event === 'click') { el.click(); return 'ok'; }
-      if (c.event === 'change') {
-        if (el.tagName === 'SELECT' && el.options.length) {
-          const next = Array.from(el.options).findIndex((o, i) => i !== el.selectedIndex && !o.disabled);
-          if (next >= 0) el.selectedIndex = next;
-        } else if (el.type === 'checkbox' || el.type === 'radio') { el.checked = !el.checked; }
-        else { el.value = el.value || '1'; }
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        return 'ok';
-      }
-      if (c.event === 'input') { el.value = 'a'; el.dispatchEvent(new Event('input', { bubbles: true })); el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; }
-      el.dispatchEvent(new Event(c.event, { bubbles: true }));
-      return 'ok';
-    }, ctl);
-
-    const seenKeys = new Set();
-    // 右键菜单 / 字典新增等共用一个派发 action、不带参数，靠 data-pg-*-action 区分功能
-    const keyOf = c => DISPATCHERS.has(c.name) ? c.name + '|' + c.args + '|' + c.sub : c.name;
-    const highRiskPaths = new Map();   // name -> { stateName, enter, pathKeys }
-
-    // 公共输入框（重命名 / 图上建任务目标等，app.* 按钮）：填测试文本并确认，让动作走完
-    const answerPrompt = async () => win.evaluate(() => {
-      const inp = document.getElementById('promptModalInput');
-      const ok = document.querySelector('[data-action="app.executePrompt"]');
-      if (!inp || !ok || !inp.getBoundingClientRect().width) return false;
-      inp.value = '普查输入'; ok.click(); return true;
-    });
-    const checkAfter = async (label, beforeErrCount, beforeConsole) => {
-      await win.waitForTimeout(350);
-      for (let i = 0; i < 4 && await fillCapability(); i++) { /* 连续的二次验证 */ }
-      if (await answerPrompt()) { await win.waitForTimeout(600); for (let i = 0; i < 3 && await fillCapability(); i++) { /* */ } }
-      const d = await drain();
-      const newPageErr = pageErrors.slice(beforeErrCount);
-      const newConsole = consoleErrors.slice(beforeConsole).filter(t => /\[gwAction\]/.test(t));
-      if (newPageErr.length) failures.push(`${label}：未捕获错误 ${newPageErr.join(' | ')}`);
-      if (d.rejections.length) failures.push(`${label}：未处理的 Promise 拒绝 ${d.rejections.map(r => r.split('\n')[0]).join(' | ')}`);
-      if (newConsole.length) failures.push(`${label}：${newConsole.join(' | ')}`);
-      for (const tst of d.toasts) if (LEAK_RE.test(tst.msg)) failures.push(`${label}：提示把内部错误漏给了用户「${tst.msg.slice(0, 120)}」`);
-      if (VERBOSE) console.log('   ·', label, d.toasts.map(t => `[${t.type}]${t.msg.slice(0, 60)}`).join(' '));
-      return d.toasts;
-    };
-
-    const restoreBase = async (enter) => {
-      await cleanModals();
-      // 残留的 DXF 预览会把未入库的候选节点留在画布上，污染后续状态
-      await win.evaluate(async () => { if (document.getElementById('pgDxfBanner') && window.pgDxfCancelImport) await window.pgDxfCancelImport(); });
-      await win.evaluate(() => { try { if (window._pgCloseGraphMgmtMenu) window._pgCloseGraphMgmtMenu(); } catch (e) { /* */ } });
-      const onPage = await win.evaluate(() => { const p = document.getElementById('page-process-graph'); return !!p && p.classList.contains('active'); });
-      if (!onPage) {
-        await win.evaluate(() => window.switchPage('page-process-graph'));
-        await win.waitForTimeout(800);
-      }
-      if (await modalOpen()) {
-        await cleanModals();
-        if (await modalOpen()) failures.push('恢复基态后仍有关不掉的遮罩/弹层');
-      }
-      if (enter) await enter();
-    };
-
-    /** 回到状态并按路径依次触发父控件；任一父控件找不到即返回 false。 */
-    const replay = async (enter, pathKeys) => {
-      await restoreBase(enter);
-      for (const k of pathKeys) {
-        const c = (await snapshotControls(null)).find(x => keyOf(x) === k);
-        if (!c) return false;
-        await drain();
-        await fire(c);
-        await win.waitForTimeout(450);
-        for (let i = 0; i < 3 && await fillCapability(); i++) { /* */ }
-      }
-      await drain();
-      return true;
-    };
-
-    /**
-     * 普查一层：depth 0 取 scope 内全部可见控件；更深层只取「父控件触发后新出现」的控件。
-     * 每个控件触发前都从状态起点重放父路径，保证它面对的是干净的前置状态。
-     */
-    // 上次触发只得到警告/错误提示（前置条件不满足）的控件，允许在后续状态各重试一次
-    const retryable = new Set();
-    const crawlLevel = async (stateName, enter, scope, pathKeys, parentBefore, triedHere) => {
-      if (!(await replay(enter, pathKeys))) return;
-      let candidates = await snapshotControls(pathKeys.length ? null : scope);
-      if (parentBefore) candidates = candidates.filter(c => !parentBefore.has(keyOf(c)));
-      for (const c of candidates) {
-        if (HIGH_RISK.has(c.name) && !highRiskPaths.has(c.name)) highRiskPaths.set(c.name, { stateName, enter, pathKeys });
-      }
-      candidates = candidates.filter(c => !HIGH_RISK.has(c.name));
-      candidates.sort((a, b) => Number(isDestructive(a.name)) - Number(isDestructive(b.name)));
-      for (const c of candidates) {
-        const key = keyOf(c);
-        if (triedHere.has(key)) continue;
-        if (seenKeys.has(key) && !retryable.has(key)) continue;
-        triedHere.add(key);
-        seenKeys.add(key);
-        if (!(await replay(enter, pathKeys))) break;
-        const pre = await snapshotControls(null);
-        const preKeys = new Set(pre.map(keyOf));
-        const fresh = pre.find(x => keyOf(x) === key);
-        if (!fresh) { seenKeys.delete(key); continue; }
-        const label = `[${stateName}${pathKeys.length ? ' → ' + pathKeys.join(' → ') : ''}] ${c.name}${c.args ? ' ' + c.args.slice(0, 40) : ''}「${c.text}」`;
-        const e0 = pageErrors.length, c0 = consoleErrors.length;
-        if ((await fire(fresh)) !== 'ok') { seenKeys.delete(key); continue; }
-        clicked.set(c.name, (clicked.get(c.name) || 0) + 1);
-        const toasts = await checkAfter(label, e0, c0);
-        if (toasts.some(t => t.type === 'warning' || t.type === 'error' || /^请先/.test(t.msg || ''))) retryable.add(key); else retryable.delete(key);
-        if (pathKeys.length < MAX_DEPTH && !NO_DRILL.has(c.name)) {
-          const post = await snapshotControls(null);
-          const appeared = post.some(x => !preKeys.has(keyOf(x)) && (!seenKeys.has(keyOf(x)) || HIGH_RISK.has(x.name)));
-          if (appeared) await crawlLevel(stateName, enter, scope, pathKeys.concat([key]), preKeys, triedHere);
-        }
-      }
-    };
-    const crawl = (stateName, enter, scope) => crawlLevel(stateName, enter, scope, [], null, new Set());
-
     // 状态构造
     const setMode = mode => async () => {
       await win.evaluate((m) => {
         const s = document.getElementById('pgViewMode');
         if (s && s.value !== m && Array.from(s.options).some(o => o.value === m)) { s.value = m; s.dispatchEvent(new Event('change', { bubbles: true })); }
       }, mode);
-      await win.waitForTimeout(450);
-    };
-    const clickIfVisible = async (action) => {
-      await win.evaluate((a) => {
-        const el = Array.from(document.querySelectorAll('[data-action="' + a + '"]')).find(e => e.getBoundingClientRect().width > 0);
-        if (el) el.click();
-      }, action);
       await win.waitForTimeout(450);
     };
     const inEdit = async () => win.evaluate(() => { const t = document.getElementById('pgEditTools'); return !!t && getComputedStyle(t).display !== 'none'; });
@@ -686,28 +470,13 @@ async function main() {
       console.log('[R5] 连线标签', probe.length, '个，样例', JSON.stringify(probe[0] || null));
     }
 
-    // 高危操作：普查末尾按记录的路径单独触发
-    for (const name of HIGH_RISK) {
-      const found = highRiskPaths.get(name);
-      if (!found) continue;
-      if (!(await replay(found.enter, found.pathKeys))) { failures.push(`[高危] ${name}：记录的路径无法重放`); continue; }
-      const ctl = (await snapshotControls(null)).find(c => c.name === name);
-      if (!ctl) { failures.push(`[高危] ${name}：重放后控件不在`); continue; }
-      const e0 = pageErrors.length, c0 = consoleErrors.length;
-      await fire(ctl);
-      clicked.set(name, (clicked.get(name) || 0) + 1);
-      await checkAfter(`[高危·${found.stateName}] ${name}`, e0, c0);
-    }
-
-    // ④ 覆盖率
-    const notClicked = [...declared].filter(n => !clicked.has(n) && !NOT_REACHED[n]).sort();
-    const staleExclusions = Object.keys(NOT_REACHED).filter(n => clicked.has(n) || !declared.has(n));
-    console.log(`\n[TC68-PG-CENSUS] 声明 ${declared.size} · 触发 ${[...declared].filter(n => clicked.has(n)).length} · 排除 ${Object.keys(NOT_REACHED).length} · 未覆盖 ${notClicked.length}`);
-    if (notClicked.length) failures.push(`以下 pg.* 未被触发，且不在 NOT_REACHED：\n     ${notClicked.join('\n     ')}`);
-    if (staleExclusions.length) failures.push(`NOT_REACHED 里有已可触发或已不存在的条目（应删除）：${staleExclusions.join(', ')}`);
+    // 高危操作：普查末尾按记录的路径单独触发；④ 覆盖率
+    await eng.runHighRisk();
+    eng.coverage(declared, NOT_REACHED, 'TC68-PG-CENSUS');
   } finally {
     if (app) { try { await app.close(); } catch (e) { /* ignore */ } }
-    try { fs.rmSync(userData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    try { if (userData) fs.rmSync(userData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    try { fs.rmSync(fixDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
   }
 
   if (failures.length) {

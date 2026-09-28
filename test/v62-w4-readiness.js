@@ -196,6 +196,19 @@ app.whenReady().then(() => {
     assert.strictEqual(report.report_sha256, service.get(facts.processCode, at).report_sha256);
     ok('TC62-READY-001 八项检查均由同一工艺作用域事实聚合，输出 READY/WARNING/BLOCKED/NOT_APPLICABLE 而无总分');
 
+    // R14（2026-09-29）：正式衡算模型是休眠后端（界面无入口、用户建不出来）。没有它时衡算项不得判阻断，
+    // 修复提示也不得指向不存在的「衡算模型」入口；判据只看流量字段绑定与作用域约束。
+    // 回退判据（重新要求有效正式模型）时本段转红：状态会掉成 BLOCKED。
+    const savedModel = db.prepare("SELECT * FROM reconciliation_models WHERE id='w4-model'").get();
+    db.prepare("DELETE FROM reconciliation_models WHERE id='w4-model'").run();
+    const noFormal = service.get(facts.processCode, at).checks.find(check => check.key === 'BALANCE_AND_CONSTRAINTS');
+    assert.strictEqual(noFormal.status, 'READY', '没有正式衡算模型时，流量绑定与约束齐全即应 READY');
+    assert(!/衡算模型/.test(JSON.stringify(noFormal.remediation)), `修复提示不得指向不存在的衡算模型入口：${JSON.stringify(noFormal.remediation)}`);
+    const cols = Object.keys(savedModel);
+    db.prepare(`INSERT INTO reconciliation_models (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map(c => savedModel[c]));
+    assert.strictEqual(service.get(facts.processCode, at).report_sha256, report.report_sha256, '夹具须恢复原状');
+    ok('TC62-READY-001b R14：无正式衡算模型时衡算项不阻断、不指向不存在的入口');
+
     const keys = report.checks.map(check => check.key);
     assert.deepStrictEqual(
       [...GRAPH_READINESS_BASE_CHECK_KEYS, ...GRAPH_READINESS_ADVANCED_MATURITY_CHECK_KEYS].sort(),

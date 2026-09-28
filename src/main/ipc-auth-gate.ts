@@ -76,7 +76,7 @@ export function withAuthGate(register: () => void): void {
         return ipcErr('DATABASE_REPAIR_MODE', '数据库存在引用孤儿，当前为只读修复模式；请先备份并按完整性报告修复后复检');
       }
       if (HIGH_RISK_DIRECT_MUTATION_CHANNELS.has(channel)) {
-        return ipcErr('GOV_CHANGESET_REQUIRED', '高风险配置修改必须通过配置变更集提交、独立复核并生效');
+        return ipcErr('GOV_CHANGESET_REQUIRED', '该配置当前被列为禁止直接修改');
       }
       return listener(event, ...args);
     };

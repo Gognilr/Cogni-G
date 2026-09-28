@@ -183,11 +183,14 @@ window.mlSwitchTab = async function(tab) {
   _mlStopReversePoll();   // #24：切走时停旧轮询（切到反算 Tab 会由 _mlReverseTabOnEnter 按需重启）
   mlMonitorTab = tab;
   await _mlEnsureFieldMeta();
-  // B7修复：通过 onclick 属性匹配而非 index，避免 querySelectorAll 返回顺序问题
+  // B7修复：按按钮自身携带的 Tab 键匹配而非 index，避免 querySelectorAll 返回顺序问题。
+  // Z1 ㊿：P1-4 事件委托迁移后按钮已无 onclick 属性，原按 onclick 文本匹配恒不命中——切换后没有任何 Tab 高亮。
+  //        改读 gwAction 写入的 data-action / data-action-args。
   var buttons = document.querySelectorAll('.pm-tab-btn');
   buttons.forEach(function(btn) {
-    var onclickStr = btn.getAttribute('onclick') || '';
-    var isActive = onclickStr.indexOf("mlSwitchTab('" + tab + "')") >= 0;
+    var args = [];
+    try { args = JSON.parse(btn.getAttribute('data-action-args') || '[]'); } catch (e) { args = []; }
+    var isActive = btn.getAttribute('data-action') === 'ml.switchTab' && args[0] === tab;
     btn.className = 'pm-tab-btn' + (isActive ? ' pm-tab-active' : '');
   });
   _renderMlTabContent();
@@ -1178,25 +1181,55 @@ window.mlDiscoverInit = async function() {
   area.innerHTML = '<div class="loading" style="padding:12px"><div class="spinner"></div><p>' + t('加载字段…') + '</p></div>';
   try {
     await _mlEnsureFieldMeta();
-    var r = await window.api.dict.listFields();
+    // R14 ⑤（Z1 ML 普查）：下拉只列**当前工艺数据池里真有数据**的字段并标样本数。
+    // 此前列出字典里全部产品 / 中间产物字段，选了没数据的只得到「暂无历史数据」，只能一个个试；
+    // 数据池条数与点「运行」时的门控同口径（侧车 /data_pool_columns）。
+    var results = await Promise.all([
+      window.api.dict.listFields(),
+      window.api.ml.dataPoolColumns(_mlCurrentProcessCode || undefined).catch(function (e) { return { ok: false, errorMsg: String(e && e.message || e) }; }),
+    ]);
+    var r = results[0];
     var fields = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
-    var targets = fields.filter(function(f) { return f.field_category === 'product' || f.field_category === 'intermediate'; });
-    var procs = fields.filter(function(f) { return (f.field_category || 'process') === 'process' || f.field_category === 'raw_material'; });
-    if (!targets.length || !procs.length) {
-      area.innerHTML = '<div style="color:var(--text-muted);padding:12px;font-size:calc(12px * var(--font-scale))">' + t('字段字典中需有产品/中间产物（目标）与工艺/原料（候选输入）字段') + '</div>';
+    var poolRes = results[1];
+    if (!poolRes || poolRes.ok === false) {
+      area.innerHTML = '<div style="color:var(--text-muted);padding:12px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(gwApiErr(poolRes, t('读取数据池失败'))) + '</div>';
       return;
     }
-    var tOpts = targets.map(function(f) { return '<option value="' + escapeHtml(f.field_code) + '">' + escapeHtml((f.field_name || f.field_code)) + '</option>'; }).join('');
-    var iOpts = procs.map(function(f) { return '<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 8px 2px 0;font-size:calc(11px * var(--font-scale))"><input type="checkbox" class="mlDiscInput" value="' + escapeHtml(f.field_code) + '">' + escapeHtml((f.field_name || f.field_code)) + '</label>'; }).join('');
+    var counts = (poolRes.data && poolRes.data.columns) || {};
+    var MIN_SAMPLES = 100;
+    var withCount = function (f) { return Number(counts[f.field_code] || 0); };
+    var targets = fields.filter(function(f) { return (f.field_category === 'product' || f.field_category === 'intermediate') && withCount(f) > 0; });
+    var procs = fields.filter(function(f) { return ((f.field_category || 'process') === 'process' || f.field_category === 'raw_material') && withCount(f) > 0; });
+    if (!targets.length || !procs.length) {
+      area.innerHTML = '<div style="color:var(--text-muted);padding:12px;font-size:calc(12px * var(--font-scale))">' +
+        escapeHtml(!targets.length && !procs.length
+          ? t('当前工艺的数据池里还没有数据，无法做机理发现。请先导入本厂历史数据并入池。')
+          : (!targets.length ? t('当前工艺的数据池里没有产品或中间产物（目标）的数据，无法做机理发现。') : t('当前工艺的数据池里没有工艺参数或原料（候选输入）的数据，无法做机理发现。'))) +
+        '<div style="margin-top:8px"><button class="btn btn-outline btn-sm" ' + gwAction('ml.switchPage', 'page-data-gateway') + '>' + t('前往数据导入中心') + '</button></div></div>';
+      return;
+    }
+    targets.sort(function (a, b) { return withCount(b) - withCount(a); });
+    var enoughTarget = targets.some(function (f) { return withCount(f) >= MIN_SAMPLES; });
+    var tOpts = targets.map(function(f) {
+      var n = withCount(f);
+      var short = n < MIN_SAMPLES;
+      return '<option value="' + escapeHtml(f.field_code) + '"' + (short ? ' disabled' : '') + '>' +
+        escapeHtml((f.field_name || f.field_code) + '（' + t('{n} 条', { n: n }) + (short ? '，' + t('不足 {m} 条', { m: MIN_SAMPLES }) : '') + '）') + '</option>';
+    }).join('');
+    var iOpts = procs.map(function(f) { return '<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 8px 2px 0;font-size:calc(11px * var(--font-scale))"><input type="checkbox" class="mlDiscInput" value="' + escapeHtml(f.field_code) + '">' + escapeHtml((f.field_name || f.field_code) + '（' + t('{n} 条', { n: withCount(f) }) + '）') + '</label>'; }).join('');
     area.innerHTML =
       '<div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:10px;flex-wrap:wrap">' +
         '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + t('目标（待发现机理）') + '</label>' +
           '<select id="mlDiscTarget" class="gw-select" style="min-width:200px">' + tOpts + '</select></div>' +
-        '<button class="btn btn-primary btn-sm" ' + gwAction('ml.discoverRun') + '>' + t('运行机理发现') + '</button>' +
+        '<button class="btn btn-primary btn-sm" ' + gwAction('ml.discoverRun') + (enoughTarget ? '' : ' disabled') + '>' + t('运行机理发现') + '</button>' +
       '</div>' +
+      (enoughTarget ? '' : '<div style="margin-bottom:8px;color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + escapeHtml(t('每个目标至少需要 {m} 条样本才能做机理发现；当前数据池里的目标都不够。', { m: MIN_SAMPLES })) + '</div>') +
       '<div style="margin-bottom:6px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('候选输入（勾选参与项库）：') + '</div>' +
       '<div style="max-height:90px;overflow-y:auto;margin-bottom:10px">' + iOpts + '</div>' +
       '<div id="mlDiscResult"></div>';
+    // 默认选中第一个样本够的目标（disabled 的选项不能作为默认值）
+    var sel = document.getElementById('mlDiscTarget');
+    if (sel) { var firstOk = Array.prototype.find.call(sel.options, function (o) { return !o.disabled; }); if (firstOk) sel.value = firstOk.value; }
   } catch (e) { area.innerHTML = '<div style="color:var(--danger);padding:12px">' + escapeHtml(t('加载失败：') + (e.message || '')) + '</div>'; }
 };
 
@@ -1207,7 +1240,7 @@ window.mlDiscoverRun = async function() {
   if (!tgt || inputs.length === 0) { showToast(t('请选目标并勾选至少一个候选输入'), 'warning'); return; }
   if (res) res.innerHTML = '<div class="loading" style="padding:12px"><div class="spinner"></div><p>' + t('LASSO 稀疏拟合中…（需 ML 在线、样本 ≥100）') + '</p></div>';
   try {
-    var r = await window.api.ml.discoverCorrelations(tgt, inputs);
+    var r = await window.api.ml.discoverCorrelations(tgt, inputs, _mlCurrentProcessCode || undefined);
     var d = (r && r.ok) ? r.data : null;
     if (!d || !d.ok) {
       // 四.3：把暴露内部字段代号的报错改成人话（中文名 + 可执行指引）
@@ -1497,7 +1530,10 @@ window.mlSavePythonPath = async function() {
   var input = document.getElementById('mlPythonPathInput');
   if (!input) return;
   var p = input.value.trim();
-  await window.api.ml.setPythonPath(p);
+  // Z1 ㊿：保存失败（如路径非法）时如实提示并留在弹窗里，不去重启服务
+  var saved = null;
+  try { saved = await window.api.ml.setPythonPath(p); } catch (e) { saved = { ok: false, errorMsg: String(e && e.message || e) }; }
+  if (!saved || saved.ok === false) { showToast(gwApiErr(saved, t('Python 路径保存失败')), 'error'); input.focus(); return; }
   closeModal();
   showToast(t('已保存，正在重启 ML 服务…'), 'info');
   try {
@@ -3917,7 +3953,7 @@ window.mlWhatIfSelectTask = async function(taskIdStr) {
     if (shapFields.length === 0) {
       sp.innerHTML = '<div style="padding:16px;color:var(--text-muted);font-size:calc(11px * var(--font-scale));line-height:1.7">' +
         icon('search') + ' ' + t('该任务暂无各因素影响度数据，因此左侧没有可拖动的滑块。') + '<br>' +
-        t('请先在「预测分析」Tab 对该任务运行一次 ML 预测（需 ML 服务在线）；预测产出各因素影响度后，可调工艺字段会在此显示为滑块。') +
+        t('只有该任务在分析时调用过已上岗的 ML 模型、产出了各因素影响度，这里才会出现可拖动的滑块（本页不单独运行预测）。') +
         '</div>';
       return;
     }
@@ -4808,6 +4844,7 @@ window.mlRefreshModelGovernance = async function() {
       actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.predictionLedger', row.id) + '>' + t('预测台账') + '</button>';
       return '<section style="border:1px solid var(--border);border-radius:var(--radius-md);padding:14px;margin-bottom:12px">' +
         '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><b class="mono">' + escapeHtml(row.model_version || ('#' + row.id)) + '</b><div style="margin-top:4px;color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺：')) + escapeHtml(row.process_code || '-') + ' · ' + escapeHtml(t('注册状态：')) + escapeHtml(_mlGovernanceStatusLabel(row.status)) + '</div></div>' + productionStatusBadge(productionStatus, formalOk ? t('允许进入正式建议链') : t('尚未满足正式建议模型门')) + '</div>' +
+        _mlSelfReviewNote(row) +
         '<ol style="columns:2;min-width:280px;margin:12px 0;padding-left:18px;font-size:calc(12px * var(--font-scale))">' + gateRows + '</ol>' +
         _mlReadinessProgressHtml(progress.data[row.id] || null, progress.errors[row.id] || null) +
         '<div style="display:flex;gap:8px;flex-wrap:wrap">' + actions + '</div></section>';
@@ -4816,23 +4853,15 @@ window.mlRefreshModelGovernance = async function() {
 };
 
 /**
- * V6.7 J40：模板要**预填服务端已知的事实**，不能让人猜。
- *
- * 判据是服务端定的：data_gate 的证据索引必须等于该模型训练收据的 dataset_sha256；
- * 五个验证门的证据索引必须命中已登记的验证记录（model_validation_runs.dataset_snapshot_id）。
- * 这两样产品自己都知道，此前模板却给一串空字符串——照着提交必然六门全灭，
- * 而界面只说「缺少证据索引」，不说该填什么。
- *
- * readiness_criteria / readiness_evidence 保留是因为 IPC 契约仍要求这两段，但**服务端一律不采信**：
- * 门槛只认冻结配置（见「预声明门槛」按钮），证据一律从库里现算。模板里直接写清楚这件事。
+ * R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——训练者本人可验证 / 批准 / 激活，
+ * 但必须在界面如实标出，不让单人完成的晋级看起来像经过了第二人复核。步骤来自服务端 self_review_steps。
  */
-function _mlQualificationTemplate(datasetSha256) {
-  var gate = { passed: true, evidence_reference: String(datasetSha256 || '') };
-  return JSON.stringify({
-    _说明: '证据索引已按该模型的训练数据集哈希预填；五个验证门要求先用「登记验证记录」把对应验证登记进来（快照哈希填同一个值）。门槛来自「预声明门槛」冻结的配置，下面两段不会被服务端采信。',
-    data_gate: gate, time_holdout: gate, batch_holdout: gate, ood: gate, engineering_tolerance: gate, shadow: gate,
-    readiness_criteria: { min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1, min_operating_domains: 1, min_verified_labels_per_target: 1, engineering_tolerance_by_target: { target_field_code: 1 }, max_ood_rate: 0.1 },
-    readiness_evidence: { real_independent_production_data: false, independent_batch_count: 0, time_span_days: 0, raw_material_domain_count: 0, operating_domain_count: 0, verified_labels_by_target: { target_field_code: 0 }, observed_ood_rate: 1 } }, null, 2);
+function _mlSelfReviewNote(row) {
+  var steps = row && Array.isArray(row.self_review_steps) ? row.self_review_steps : [];
+  if (!steps.length) return '';
+  var names = { validate: t('技术验证'), approve: t('批准'), activate: t('激活') };
+  var list = steps.map(function (step) { return names[step] || step; }).join('、');
+  return '<div class="tag tag-warning" style="display:inline-block;margin-top:8px">' + escapeHtml(t('本人复核（单机，未经第二人）') + '：' + list) + '</div>';
 }
 
 /** 从已加载的注册表行里取该模型的训练数据集哈希（服务端事实，不是界面自己算的）。 */
@@ -4843,99 +4872,6 @@ function _mlModelRow(modelId) {
   }
   return null;
 }
-
-/**
- * V6.7 J40：预声明并冻结 readiness 门槛。
- * 资格判定只认服务端冻结的这组阈值——此前这张表全仓库只有种子工厂写过，
- * 于是真实客户环境里资格永远停在「缺少服务端冻结 ML readiness 配置」。
- */
-window.mlFreezeThresholds = async function(modelId, capability, capDimensions, capRunnableMinimum) {
-  // V6.7 J69：capability 可选（默认 model_qualification）。此前只有那一个能力能冻，
-  // 另外 7 项没有任何入口，`production_ready` 结构性恒 false。
-  var capKey = capability || 'model_qualification';
-  var current = null;
-  try {
-    var cur = await window.api.modelQualification.activeThresholds(parseInt(modelId, 10), capKey);
-    current = (cur && cur.ok) ? cur.data : null;
-  } catch (_) { current = null; }
-  var thresholds = (current && current.thresholds) ? current.thresholds : null;
-  // V6.7 J63：min_effective_samples 是读取方的必填项，模板里漏了它，
-  // 用户照模板填出来的门槛会冻结成功但读不回来（能力门 production_ready 恒 false）。
-  // V6.7 J69：模板按**该能力声明的维度**生成。写了它不要的维度会被服务层拒
-  //（那是 fail-closed，不是刁难：契约与配置不一致时宁可不放行）。
-  // ⚠ 维度**由调用方传进来**——渲染层不再抄一份契约（抄一份就是"两处各写各的"的起点）。
-  //   驾驶舱的能力卡直接带着 `productionDimensions`（它随 `capability:progress` 一起下发）。
-  //   没传时取**最严的那组**（= model_qualification 的形状）：这是本页模型治理行的真实场景，
-  //   而且万一用在别的能力上，多出来的维度会被服务端**明确拒绝**，不会静默冻出一份错门槛。
-  var dims = capDimensions || { perTargetLabels: true, oodRate: true };
-  // V6.7 J69：没有旧门槛时，target_fields **预填该模型声明的训练目标**。
-  // 此前给的是空数组——用户照模板填必被拒（「必须至少为一个目标字段声明门槛」），
-  // 而那些目标就在训练收据里、产品完全知道。「每层只说缺什么、不说去哪补」不能再犯。
-  var declaredTargets = [];
-  if (dims.perTargetLabels && !thresholds) {
-    try {
-      var dt = await window.api.modelQualification.declaredTargets(parseInt(modelId, 10));
-      declaredTargets = (dt && dt.ok && Array.isArray(dt.data)) ? dt.data : [];
-    } catch (_) { declaredTargets = []; }
-  }
-  var tpl = { reason: '' };
-  if (dims.perTargetLabels) tpl.target_fields = thresholds ? (thresholds.target_fields || []) : declaredTargets;
-  // ⚠ 默认值必须是**可提交的**：服务端校验「生产充分线不得低于该能力的算法可运行下限」，
-  //   写死 1 会让 `ml_train`（下限 5）之类的能力照模板填也过不去——
-  //   这与 target_fields 给空数组是同一类毛病（模板给的默认值自己过不了自己的门）。
-  tpl.min_effective_samples = thresholds
-    ? thresholds.min_effective_samples
-    : Math.max(1, Number(capRunnableMinimum) || 1);
-  tpl.min_independent_batches = thresholds ? thresholds.min_independent_batches : 3;
-  tpl.min_time_span_days = thresholds ? thresholds.min_time_span_days : 14;
-  tpl.min_raw_material_domains = thresholds ? thresholds.min_raw_material_domains : 1;
-  tpl.min_operating_domains = thresholds ? thresholds.min_operating_domains : 1;
-  if (dims.perTargetLabels) {
-    tpl.min_verified_labels_per_target = thresholds ? thresholds.min_verified_labels_per_target : 30;
-    if (thresholds) {
-      tpl.engineering_tolerance_by_target = thresholds.engineering_tolerance_by_target || {};
-    } else {
-      // 每个目标预填一个占位阈值，用户按工艺实际改——空对象同样会被服务端拒。
-      var tol = {};
-      for (var ti = 0; ti < declaredTargets.length; ti += 1) tol[declaredTargets[ti]] = 1;
-      tpl.engineering_tolerance_by_target = tol;
-    }
-  }
-  if (dims.oodRate) tpl.max_ood_rate = thresholds ? thresholds.max_ood_rate : 0.1;
-  if (capKey === 'model_qualification') {
-    tpl.min_interval_coverage = thresholds && Number.isFinite(Number(thresholds.min_interval_coverage))
-      ? Number(thresholds.min_interval_coverage) : null;
-  }
-  var template = JSON.stringify(tpl, null, 2);
-  var body = '<p style="line-height:1.6;color:var(--text-secondary)">' +
-    escapeHtml(t('门槛必须在评估之前声明并冻结，之后只能追加新版本（旧版本停用、全程入审计）。目标字段必须是该模型真的在预测的目标；定门槛的人不得是训练发起人。')) + '</p>' +
-    (capKey === 'model_qualification' ? '<p style="line-height:1.6;color:var(--text-secondary)">' +
-      escapeHtml(t('区间覆盖率下限没有默认值。生产模式须等本厂真实时间/批次回测形成基线后，由负责人填写并冻结；留空时模型不能取得生产资格。')) + '</p>' : '') +
-    (current ? '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' +
-      escapeHtml(t('当前已有生效门槛，提交将取代它：') + (current.config_version || '')) + '</p>' : '') +
-    '<textarea id="mlThresholdsJson" class="form-input" style="width:100%;height:320px;font-family:monospace;font-size:calc(12px * var(--font-scale));white-space:pre" spellcheck="false">' + escapeHtml(template) + '</textarea>';
-  showModal(t('预声明 ML readiness 门槛'), body,
-    '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" ' + gwAction('ml.submitThresholds', modelId, capKey) + '>' + t('冻结门槛') + '</button>');
-};
-
-window.mlSubmitThresholds = async function(modelId, capability) {
-  var textarea = document.getElementById('mlThresholdsJson');
-  if (!textarea) return;
-  var input;
-  try { input = JSON.parse(textarea.value); } catch (_) { showToast(t('门槛 JSON 格式无效'), 'error'); return; }
-  var res = await withCapability('model.qualification.assess', t('冻结 readiness 门槛会成为资格判定的唯一依据，请二次验证'), function(token) {
-    return window.api.modelQualification.freezeThresholds(Object.assign({}, input, {
-      modelId: parseInt(modelId, 10),
-      // V6.7 J69：把能力键一并送上（默认 model_qualification）
-      capability: capability || 'model_qualification',
-      capabilityToken: token,
-    }));
-  });
-  if (!res) return;
-  if (!res.ok) { showToast(gwApiErr(res, t('门槛冻结失败')), 'error'); return; }
-  closeModal(); showToast(t('门槛已冻结，可以发起资格评估'), 'success'); mlRefreshModelGovernance();
-};
 
 /**
  * V6.7 J41：预测 → 实绩台账。
@@ -5068,28 +5004,7 @@ window.mlFillActual = function(observationId) {
   });
 };
 
-window.mlStartQualification = function(modelId) {
-  var row = _mlModelRow(modelId);
-  var body = '<p style="line-height:1.6;color:var(--text-secondary)">' + escapeHtml(t('逐项填写可复核证据索引与预声明门槛。未通过或缺少证据将保持工程验证/证据待完成，不能伪造 Qualified。')) + '</p>' +
-    (row && row.dataset_sha256
-      ? '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + escapeHtml(t('证据索引已按训练数据集哈希预填；门槛以「预声明门槛」冻结的配置为准。')) + '</p>'
-      : '<p style="color:var(--danger);font-size:calc(11px * var(--font-scale))">' + escapeHtml(t('读不到该模型的训练数据集哈希，证据索引需要手工填写。')) + '</p>') +
-    '<textarea id="mlQualificationJson" class="form-input" style="width:100%;height:360px;font-family:monospace;font-size:calc(12px * var(--font-scale));white-space:pre" spellcheck="false">' + escapeHtml(_mlQualificationTemplate(row && row.dataset_sha256)) + '</textarea>';
-  showModal(t('发起模型资格评估'), body, '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" ' + gwAction('ml.submitQualification', modelId) + '>' + t('提交资格评估') + '</button>');
-};
-
-window.mlSubmitQualification = async function(modelId) {
-  var textarea = document.getElementById('mlQualificationJson');
-  if (!textarea) return;
-  var input;
-  try { input = JSON.parse(textarea.value); } catch (_) { showToast(t('资格评估 JSON 格式无效'), 'error'); return; }
-  var res = await withCapability('model.qualification.assess', t('资格评估会写入正式证据账并影响正式建议准入，请二次验证'), function(token) {
-    return window.api.modelQualification.assess(Object.assign({}, input, { modelId: parseInt(modelId, 10), capabilityToken: token }));
-  });
-  if (!res) return;
-  if (!res.ok) { showToast(gwApiErr(res, t('资格评估失败')), 'error'); return; }
-  closeModal(); showToast(t('模型资格评估已记录'), 'success'); mlRefreshModelGovernance();
-};
+// R14：「发起模型资格评估」已改为表单，见 ml-monitor/qualification-form.js
 
 window.mlRegistryValidate = async function(modelId) {
   var res = await window.api.modelRegistry.validate(parseInt(modelId, 10));

@@ -49,7 +49,8 @@ check('004-moc-read-only', () => {
   assert.ok(pageSource.includes("_pgMgmtMenuItem(t('版本差异/MOC'), 'versionMoc'"));
   assert.ok(pageSource.includes("else if (key === 'versionMoc') pgOpenVersionMoc();"));
   assert.ok(pageSource.includes('window.api.graph.previewVersionMoc'));
-  assert.ok(pageSource.includes('仅此预览不发布图谱'));
+  // R14：MOC 弹窗须明说「只做对比、不发布」，图谱版本由系统自动登记
+  assert.ok(pageSource.includes('这里只做对比。图谱修改保存后即生效'));
   assert.ok(!/window\.api\.graph\.(publish|apply|supersede)Version/.test(pageSource));
 });
 
@@ -63,8 +64,9 @@ check('005-keyboard-and-status', () => {
 check('006-v6-i18n', () => {
   for (const key of [
     '版本差异/MOC',
-    '查看活图谱与基线版本差异，发布需走配置变更集四眼流程',
-    '仅此预览不发布图谱；请在配置变更集中提交 GRAPH_REVISION，经物理/规则/模型重检和独立复核后再替代旧版本。',
+    // R14：变更集审核流程下线，MOC 提示改为「只做对比、图谱版本自动登记」
+    '查看活图谱与基线版本的差异',
+    '这里只做对比。图谱修改保存后即生效；之后新建分析任务或生成运行清单时，系统会按当时的图谱自动登记新版本并在证据中引用。',
     '图谱版本差异/MOC',
     '当前技术门无阻断项',
   ]) {

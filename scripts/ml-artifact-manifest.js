@@ -162,7 +162,8 @@ function listArtifactFiles(staging, manifestPath) {
   for (const required of REQUIRED_ARTIFACT_FILES) {
     if (!paths.has(required)) fail(`ML staging 缺少发布必需文件：${required}`);
   }
-  if (!files.some(file => file.path.startsWith('ml_models/'))) fail('ML staging 缺少受控模型目录内容');
+  // R14（2026-09-29）：安装包不带随包模型，ml_models 为空是正确形态；是否带模型由
+  // scripts/bundled-models-policy.js 在打包侧判定，本工具只负责逐文件清单。
   return files;
 }
 

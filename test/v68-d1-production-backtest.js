@@ -74,7 +74,7 @@ check('资格服务、生产模型选择与模型卡共用回测判据，随机�
   const qualification = fs.readFileSync(path.join(root, 'src', 'services', 'model-qualification-service.ts'), 'utf8');
   const eligibility = fs.readFileSync(path.join(root, 'src', 'services', 'ml-model-eligibility.ts'), 'utf8');
   const card = fs.readFileSync(path.join(root, 'src', 'services', 'model-card-service.ts'), 'utf8');
-  const renderer = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
+  const renderer = [path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js')].concat(fs.readdirSync(path.join(root, 'src', 'renderer', 'pages', 'ml-monitor')).filter((f) => f.endsWith('.js')).sort().map((f) => path.join(root, 'src', 'renderer', 'pages', 'ml-monitor', f))).map((p) => fs.readFileSync(p, 'utf8')).join('\n') /* Z1 ㊿：门槛表单已搬到 ml-monitor/readiness-thresholds.js */;
   assert.ok(qualification.includes('assessProductionBacktest') && qualification.includes('isProductionMode(db)'));
   assert.ok(eligibility.includes('ML_PRODUCTION_BACKTEST_INCOMPLETE') && eligibility.includes('assessProductionBacktest'));
   assert.ok(card.includes('d1_production_backtest') && card.includes('assessProductionBacktest'));

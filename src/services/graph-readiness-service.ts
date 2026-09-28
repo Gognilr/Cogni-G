@@ -492,7 +492,7 @@ export class GraphReadinessService {
     if (materialEdges.length === 0) {
       return this.makeCheck('BALANCE_AND_CONSTRAINTS', 'NOT_APPLICABLE', {
         counts: { material_edges: 0, active_v2_models: 0, valid_v2_models: 0, constraint_rules: 0 },
-      }, '当前作用域没有物料流边，暂不适用物料流股/库存/衡算覆盖检查。', { action: '若该工艺需要衡算，请先建立物料流边和边上的流量字段。', owner_role: '工艺工程师', entrypoint: '工艺图谱/衡算模型' });
+      }, '当前作用域没有物料流边，暂不适用物料流股/衡算覆盖检查。', { action: '若该工艺需要衡算，请先建立物料流边和边上的流量字段。', owner_role: '工艺工程师', entrypoint: '工艺图谱/连接节点' });
     }
     const db = this.db();
     const flowMissing = materialEdges.filter(row => !rowText(row, 'linked_flow_field_code'));
@@ -534,9 +534,14 @@ export class GraphReadinessService {
       constraintRows = (db.prepare('SELECT * FROM constraint_rules').all() as DatabaseRow[]).filter(row =>
         Number(row.enabled ?? 1) === 1 && targetCodes.has(String(row.target_scope_code ?? '')));
     }
-    const status: GraphReadinessStatus = flowMissing.length > 0 || invalidFlowCodes.length > 0 || validModels.length === 0 || invalidModelIds.length > 0
+    // R14（2026-09-29 负责人裁定）：正式衡算模型是**休眠后端**——6 个 IPC 通道从未桥接到界面，用户建不出来。
+    // 此前本项把「没有有效正式衡算模型」判 BLOCKED、把「没有库存项」（只能来自正式模型定义）判 WARNING，
+    // 并指向不存在的「衡算模型」入口——照着提示永远补不上。改为只看用户能做到的事：
+    // 物料边的流量字段绑定（任务数据编辑页的「衡算检查」就靠它）与作用域约束（规则与约束页）。
+    // 正式模型若真存在（后端 / 行业包写入），定义失效仍如实判 BLOCKED；其条数与库存项只作信息计数。
+    const status: GraphReadinessStatus = flowMissing.length > 0 || invalidFlowCodes.length > 0 || invalidModelIds.length > 0
       ? 'BLOCKED'
-      : (constraintRows.length === 0 || inventoryTermCount === 0 ? 'WARNING' : 'READY');
+      : (constraintRows.length === 0 ? 'WARNING' : 'READY');
     return this.makeCheck('BALANCE_AND_CONSTRAINTS', status, {
       counts: {
         material_edges: materialEdges.length,
@@ -555,11 +560,11 @@ export class GraphReadinessService {
       active_model_ids: uniqueSorted(v2Models.map(row => String(row.id))),
     },
       statusImpact(status,
-        '关键物料流股、衡算模型和作用域约束均有可复核事实。',
-        '衡算主链可读，但库存项或作用域约束尚未完整登记。',
-        '流量边、流量字段或正式物料平衡模型缺失/失效，不能进行可信衡算或约束决策。',
+        '物料流边均已绑定有效的流量字段，作用域约束已登记；可在任务数据编辑页用「衡算检查」校核物料平衡。',
+        '物料流边均已绑定有效的流量字段，但该工艺尚未登记作用域约束。',
+        '有物料流边未绑定流量字段、流量字段缺单位或量纲，或已启用的正式衡算模型定义失效，不能可信地做衡算检查。',
         '当前没有物料流边，暂不适用该检查。'),
-      { action: '补齐流量字段、库存项、有效的物料平衡模型及工艺/节点/字段约束。', owner_role: '工艺与模型管理员', entrypoint: '衡算模型/约束规则' });
+      { action: '为每条物料边绑定本工艺的流量字段（须有规范单位与量纲），并在「规则与约束」里登记工艺 / 节点 / 字段约束。', owner_role: '工艺工程师', entrypoint: '工艺图谱/连接节点、规则与约束' });
   }
 
   private checkExternalGovernance(facts: GraphFacts): GraphReadinessCheck {

@@ -144,14 +144,16 @@ app.whenReady().then(() => {
       '给模型不预测的目标定门槛必须被拒（否则门槛是空的），实际：' + (wrongTarget ? wrongTarget.message : '没有抛错'));
     passed += 1;
 
-    const selfFreeze = caught(() => readinessConfig.freeze(model.id, {
-      reason: '训练者自己定门槛', target_fields: TARGETS,
+    // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——训练者本人定门槛不再拒绝。
+    // 这里只验「本人定门槛不被挡」；冻结的正式用例在下方由原定门槛人完成，互不影响版本序列。
+    const selfFreezeErr = caught(() => readinessConfig.freeze(model.id, {
+      reason: '训练者自己定门槛（R13 单机）', target_fields: TARGETS,
       min_effective_samples: 1, min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1,
       min_operating_domains: 1, min_verified_labels_per_target: 1, max_ood_rate: 0.1,
       engineering_tolerance_by_target: { quality: 1, yield: 1 },
     }, trainer));
-    assert.ok(selfFreeze && /训练者不得为自己的模型预声明门槛/.test(selfFreeze.message),
-      '训练发起人不得给自己定门槛，实际：' + (selfFreeze ? selfFreeze.message : '没有抛错'));
+    assert.ok(!selfFreezeErr || !/不得为自己的模型预声明门槛/.test(selfFreezeErr.message),
+      'R13：训练者本人定门槛不得再被职责分离挡下，实际：' + (selfFreezeErr ? selfFreezeErr.message : '已冻结'));
     passed += 1;
 
     const noReason = caught(() => readinessConfig.freeze(model.id, {
@@ -184,7 +186,7 @@ app.whenReady().then(() => {
 
     // ── ⑤ 入口必须真的桥到渲染层（服务在、界面够不着 = 这次缺陷的原形）────────
     const preload = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
-    const monitor = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
+    const monitor = [path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js')].concat(fs.readdirSync(path.join(root, 'src', 'renderer', 'pages', 'ml-monitor')).filter((f) => f.endsWith('.js')).sort().map((f) => path.join(root, 'src', 'renderer', 'pages', 'ml-monitor', f))).map((p) => fs.readFileSync(p, 'utf8')).join('\n') /* Z1 ㊿：门槛表单已搬到 ml-monitor/readiness-thresholds.js */;
     assert.ok(preload.includes("ipcRenderer.invoke('modelQualification:freezeThresholds'"),
       'preload 必须桥出冻结门槛通道');
     assert.ok(monitor.includes('window.api.modelQualification.freezeThresholds'),
@@ -193,7 +195,31 @@ app.whenReady().then(() => {
       '模型门面板必须给出「预声明门槛」按钮并注册 action');
     passed += 1;
 
-    console.log('v67-j40-readiness-thresholds: ' + passed + '/8 passed');
+    // ── ⑥ Z1 ㊿：通道层必须把区间覆盖率下限原样送到服务端 ─────────────────────────
+    // 此前通道 schema 没有这一项，zod 默认剥掉未知键——服务层测试（上面 ①–④）直接调服务，看不见这层丢值；
+    // 而生产模式下服务端要求 model_qualification 必须带它，于是门槛在装机上恒冻不了。这里走真实 IPC handler。
+    const { ipcMain } = require('electron');
+    const context = require(dist('main', 'ipc-context'));
+    const capabilityManager = require(dist('main', 'ipc-capabilities')).capabilityManager;
+    const handlers = new Map();
+    const originalHandle = ipcMain.handle;
+    ipcMain.handle = (channel, handler) => { handlers.set(channel, handler); };
+    try { require(dist('main', 'ipc', 'model-qualification')).registerModelQualificationHandlers(context.createIpcContext()); }
+    finally { ipcMain.handle = originalHandle; }
+    context.setCurrentUser({ id: validatorId, username: 'j40-validator', display_name: 'j40-validator', role: 'admin' });
+    const token = capabilityManager.issue('model.qualification.assess', validatorId);
+    const viaIpc = handlers.get('modelQualification:freezeThresholds')({}, {
+      modelId: model.id, capabilityToken: token, reason: '经通道冻结，带区间覆盖率下限', target_fields: TARGETS,
+      min_effective_samples: 1, min_independent_batches: 2, min_time_span_days: 2, min_raw_material_domains: 1,
+      min_operating_domains: 1, min_verified_labels_per_target: 2, max_ood_rate: 0.05,
+      engineering_tolerance_by_target: { quality: 0.4, yield: 0.7 }, min_interval_coverage: 0.8,
+    });
+    assert.ok(viaIpc && viaIpc.ok, '经通道冻结失败：' + JSON.stringify(viaIpc));
+    const stored = JSON.parse(db.prepare('SELECT thresholds_json FROM ml_readiness_configuration WHERE model_registry_id=? AND active=1').get(model.id).thresholds_json);
+    assert.strictEqual(stored.min_interval_coverage, 0.8, '区间覆盖率下限必须经通道送达并冻结，实际：' + JSON.stringify(stored.min_interval_coverage));
+    passed += 1;
+
+    console.log('v67-j40-readiness-thresholds: ' + passed + '/9 passed');
   } catch (e) {
     console.error((e && e.stack) || e);
     code = 1;

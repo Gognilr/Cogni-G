@@ -48,6 +48,8 @@ app.whenReady().then(() => {
     assert(db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_governance_revocation_terminal'").get());
     assert.strictEqual(db.pragma('foreign_key_check').length, 0);
     ok('TC62-GOV-001 fresh/reverse/re-migrate v72 preserves FK integrity');
+    // 重迁 v72 会把 v106（R13）撤除的模型职责分离触发器建回来；按真实升级顺序补放 v106，后续用例面对的才是现行库
+    db.transaction(() => migrations.migrateV106ForTest(db))();
 
     const addUser = (username, role = 'operator') => Number(db.prepare(`INSERT INTO users
       (username,display_name,password_hash,role,is_active,created_at) VALUES (?,?,?,?,1,?)`)
@@ -101,82 +103,48 @@ app.whenReady().then(() => {
     gov.grantAccess(grantor, trainerId, 'MODEL_TRAINER', {
       action: 'CREATE', resource_type: 'MODEL_VALIDATION', resource_id: '*', scope: { process_code: 'G4-PC-A' },
     });
-    assert.throws(() => gov.grantAccess(grantor, trainerId, 'MODEL_VALIDATOR', {
+    // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——同一人可同时持有训练员与验证员 / 激活员职责，
+    // 本人复核改为如实记录（审计 review_independence、界面标注），不再在授权层拒绝。
+    assert.doesNotThrow(() => gov.grantAccess(grantor, trainerId, 'MODEL_VALIDATOR', {
       action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: '*', scope: { process_code: 'G4-PC-A' },
-    }), /GOV_CONFLICTING_MODEL_DUTIES/);
-    ok('TC62-GOV-004 third-party grant cannot combine trainer and validator/activator duties');
+    }));
+    ok('TC62-GOV-004 R13 single-machine: trainer may also hold validator duty (self review recorded, not blocked)');
 
-    console.log('\n── TC62-GOV four-eyes change-set and rollback ──');
+    console.log('\n── TC62-GOV R14 change-set review retired, change records kept ──');
+    // R14（2026-09-29 负责人裁定）：配置变更集的起草 / 提交 / 第二人批准 / 生效流程下线，
+    // 只保留直改同事务补记的修改记录。原 005–008 守的「经变更集写回真相表 / 作者≠复核人 / 审计失败回滚」
+    // 随之改向：流程确实没了、变更集类职责授不出、补记如实留痕、补记审计失败连带整体回滚。
     const changes = require(path.join(ROOT, 'dist/services/configuration-change-set-service')).configurationChangeSetService;
-    const grantChangeActions = (changeSetId) => {
-      gov.grantAccess(grantor, reviewerId, 'SAFETY_REVIEWER', {
-        action: 'APPROVE', resource_type: 'CONFIGURATION_CHANGE_SET', resource_id: changeSetId, scope: {},
-      });
-      gov.grantAccess(grantor, reviewerId, 'SAFETY_REVIEWER', {
-        action: 'EXECUTE', resource_type: 'CONFIGURATION_CHANGE_SET', resource_id: changeSetId, scope: {},
-      });
-    };
-    const submit = (detail) => { changes.previewImpact(detail.id, author); return changes.submitForReview(detail.id, author); };
+    for (const m of ['createDraft', 'addItem', 'previewImpact', 'submitForReview', 'approve', 'reject', 'apply', 'cancel', 'cloneAsDraft']) {
+      assert.strictEqual(typeof changes[m], 'undefined', `R14 后服务不得保留审核流程方法 ${m}`);
+    }
+    assert.throws(() => gov.grantAccess(grantor, reviewerId, 'SAFETY_REVIEWER', {
+      action: 'APPROVE', resource_type: 'CONFIGURATION_CHANGE_SET', resource_id: 'any', scope: {},
+    }), codeIs('GOV_INVALID_GRANT'));
+    ok('TC62-GOV-005 R14: change-set review workflow and its duty grants are gone');
 
-    let set = changes.createDraft('create tracked rules', author);
-    changes.addItem(set.id, { configuration_domain: 'RULE', target_key: '99001', after: {
-      id: 99001, name: 'G4 expression', process_code: 'G4-PC-A', expr_json: { op: 'gt', value: 1 }, severity: 'hard', enabled: 1,
-    } }, author);
-    changes.addItem(set.id, { configuration_domain: 'CONSTRAINT_RULE', target_key: 'G4-CONSTRAINT-1', after: {
-      rule_code: 'G4-CONSTRAINT-1', rule_name: 'G4 constraint', rule_type: 'parameter_limit',
-      target_scope_type: 'metric', target_scope_code: 'TEMP', trigger_expression: 'TEMP > 100',
-      lower_bound: 0, upper_bound: 100, priority_level: 'high', hit_action: 'block', enabled: 1, pack_id: 'g4-pack', source: 'manual',
-    } }, author);
-    submit(set); grantChangeActions(set.id);
-    changes.approve(set.id, reviewer, 'independent review');
-    changes.apply(set.id, reviewer);
-    assert.strictEqual(db.prepare('SELECT id FROM expression_rules WHERE id=99001').get().id, 99001);
-    const constraint = db.prepare("SELECT target_scope_code,priority_level,pack_id FROM constraint_rules WHERE rule_code='G4-CONSTRAINT-1'").get();
-    assert.deepStrictEqual(constraint, { target_scope_code: 'TEMP', priority_level: 'high', pack_id: 'g4-pack' });
-    ok('TC62-GOV-005 draft→apply creates stable-key RULE and schema-correct CONSTRAINT_RULE');
-
-    set = changes.createDraft('update tracked expression', author);
-    changes.addItem(set.id, { configuration_domain: 'RULE', target_key: '99001', after: {
-      id: 99001, name: 'G4 expression v2', process_code: 'G4-PC-A', expr_json: { op: 'gt', value: 2 }, severity: 'hard', enabled: 1,
-    } }, author);
-    submit(set); grantChangeActions(set.id); changes.approve(set.id, reviewer, 'update review'); changes.apply(set.id, reviewer);
-    assert.strictEqual(db.prepare('SELECT name FROM expression_rules WHERE id=99001').get().name, 'G4 expression v2');
-    ok('TC62-GOV-006 RULE update remains traceable by explicit target id');
-
-    const selfSet = changes.createDraft('self review must fail', author);
-    changes.addItem(selfSet.id, { configuration_domain: 'RULE', target_key: '99002', after: {
-      id: 99002, name: 'self', process_code: 'G4-PC-A', expr_json: {}, severity: 'hard', enabled: 1,
-    } }, author);
-    submit(selfSet);
-    gov.grantAccess(grantor, authorId, 'SAFETY_REVIEWER', {
-      action: 'APPROVE', resource_type: 'CONFIGURATION_CHANGE_SET', resource_id: selfSet.id, scope: {},
-    });
-    assert.throws(() => changes.approve(selfSet.id, author, 'self'), codeIs('GOV_SELF_REVIEW_BLOCKED'));
-    // V6.4 R3（负责人 2026-08-13 裁定「高风险配置不走变更集」）：registerAutoApplied 由
-    // "无条件抛错"恢复为"补记一条 APPLIED 快照"。判据随裁定改向——守的能力从
-    // 「拒绝直改」变成「直改必须留痕且不得篡改真相表」，不是把断言删掉了事。
     const autoId = changes.registerAutoApplied('RULE', '99003', null, { id: 99003, name: 'auto', expr_json: {} }, 'legacy');
     const autoHead = db.prepare('SELECT status, requires_four_eyes, reviewed_by, review_note FROM configuration_change_sets WHERE id=?').get(autoId);
     assert.strictEqual(autoHead.status, 'APPLIED');
-    assert.strictEqual(autoHead.reviewed_by, null, '退化登记不得谎报复核人');
-    assert(String(autoHead.review_note || '').includes('未经复核'), '退化登记须如实标注未经复核');
+    assert.strictEqual(autoHead.requires_four_eyes, 0);
+    assert.strictEqual(autoHead.reviewed_by, null, '补记不得谎报复核人');
+    assert(String(autoHead.review_note || '').includes('未经第二人复核'), '补记须如实标注未经第二人复核');
     assert.strictEqual(db.prepare('SELECT 1 FROM expression_rules WHERE id=99003').get(), undefined,
       'registerAutoApplied 只登记痕迹，不得写真相表');
-    ok('TC62-GOV-007 author≠reviewer; direct-edit auto-apply is recorded without touching truth');
+    ok('TC62-GOV-007 direct-edit record is kept honestly without touching truth');
 
-    const rollbackSet = changes.createDraft('audit rollback', author);
-    changes.addItem(rollbackSet.id, { configuration_domain: 'RULE', target_key: '99001', after: {
-      id: 99001, name: 'must rollback', process_code: 'G4-PC-A', expr_json: {}, severity: 'hard', enabled: 1,
-    } }, author);
-    submit(rollbackSet); grantChangeActions(rollbackSet.id); changes.approve(rollbackSet.id, reviewer, 'rollback test');
     const audit = require(path.join(ROOT, 'dist/repositories/audit-repository')).auditRepository;
     const originalAudit = audit.writeAuditLog;
+    const countBefore = db.prepare('SELECT COUNT(*) AS n FROM configuration_change_sets').get().n;
     audit.writeAuditLog = () => { throw new Error('TC62 injected audit failure'); };
-    assert.throws(() => changes.apply(rollbackSet.id, reviewer), /injected audit failure/);
+    assert.throws(() => db.transaction(() => {
+      db.prepare(`INSERT INTO expression_rules (id,name,process_code,expr_json,severity,enabled) VALUES (99004,'rollback','G4-PC-A','{}','hard',1)`).run();
+      changes.registerAutoApplied('RULE', '99004', null, { id: 99004, name: 'rollback', expr_json: {} }, 'legacy');
+    })(), /injected audit failure/);
     audit.writeAuditLog = originalAudit;
-    assert.strictEqual(db.prepare('SELECT name FROM expression_rules WHERE id=99001').get().name, 'G4 expression v2');
-    assert.strictEqual(db.prepare('SELECT status FROM configuration_change_sets WHERE id=?').get(rollbackSet.id).status, 'APPROVED');
-    ok('TC62-GOV-008 audit failure rolls back truth write and workflow state');
+    assert.strictEqual(db.prepare('SELECT 1 FROM expression_rules WHERE id=99004').get(), undefined, '审计失败必须连带调用方的真相写入回滚');
+    assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM configuration_change_sets').get().n, countBefore, '审计失败不得留下半条修改记录');
+    ok('TC62-GOV-008 audit failure rolls back both the truth write and the change record');
 
     console.log('\n── TC62-GOV server-derived model/evidence facts ──');
     const hash = 'a'.repeat(64);
@@ -218,6 +186,18 @@ app.whenReady().then(() => {
     db.prepare("UPDATE model_validation_runs SET executed_by_user_id=NULL WHERE id='g4-val-0'").run();
     assert.strictEqual(qualification.assess(modelId, looseInput).qualification_status, 'DEVELOPMENT');
     ok('TC62-GOV-009 green booleans/loose thresholds and legacy NULL validator cannot self-qualify');
+
+    // R13/R14（Z1 ㊿ 补漏）：单机不设第二人——训练者本人登记的验证记录照样计入资格判定，
+    // 并在该门 metrics 里如实标 self_review。修复前这里仍按「执行人 ≠ 训练者」剔除，
+    // 单人装机五个验证门永远不通过；回退那一行，本段会从 VALIDATED 掉回 DEVELOPMENT。
+    db.prepare("UPDATE model_validation_runs SET executed_by_user_id=?, executed_by='g4-trainer' WHERE id='g4-val-0'").run(trainerId);
+    const selfAssessed = qualification.assess(modelId, { ...looseInput, actor_name: 'g4-trainer', actor_user_id: trainerId });
+    assert.strictEqual(selfAssessed.qualification_status, 'VALIDATED', 'trainer-registered validation run must count on a single-machine install');
+    assert.strictEqual(selfAssessed.gate_results.TIME_HOLDOUT, true);
+    const selfMetrics = JSON.parse(db.prepare('SELECT validation_metrics_json FROM model_qualifications WHERE id=?').get(selfAssessed.id).validation_metrics_json);
+    assert.strictEqual(selfMetrics.TIME_HOLDOUT.self_review, true, 'trainer-registered gate must be recorded as self review');
+    assert.strictEqual(selfMetrics.BATCH_HOLDOUT.self_review, false, 'independently registered gate must not be marked self review');
+    ok('TC62-GOV-009b R13 single machine: trainer-registered validation counts and is recorded as self review');
 
     const taskRepo = require(path.join(ROOT, 'dist/repositories/task-repository')).taskRepository;
     const enums = require(path.join(ROOT, 'dist/shared/enums'));

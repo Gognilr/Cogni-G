@@ -222,7 +222,7 @@ app.whenReady().then(() => {
     const ipcSrc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'model-qualification.ts'), 'utf8');
     const preloadSrc = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
     const dashSrc = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-dashboard.js'), 'utf8');
-    const mlSrc = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
+    const mlSrc = [path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js')].concat(fs.readdirSync(path.join(root, 'src', 'renderer', 'pages', 'ml-monitor')).filter((f) => f.endsWith('.js')).sort().map((f) => path.join(root, 'src', 'renderer', 'pages', 'ml-monitor', f))).map((p) => fs.readFileSync(p, 'utf8')).join('\n') /* Z1 ㊿：门槛表单已搬到 ml-monitor/readiness-thresholds.js */;
     check('④ IPC 收 capability，且合法值取自契约（不在通道层另抄一份能力清单）', () => {
       assert.ok(/capability: z\.string\(\)\.refine\(value => CAPABILITY_KEYS\.has/.test(ipcSrc),
         '冻结 schema 必须收 capability');

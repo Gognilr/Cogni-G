@@ -465,12 +465,9 @@ export class ReconciliationService {
     if (Number(model.contract_version ?? 1) !== 2) throw new Error('独立批准流只适用于正式衡算 v2 模型');
     if (model.status !== 'draft') throw new Error(`只有 draft 正式衡算模型可批准，当前 ${model.status}`);
     if (!model.requested_by_user_id) throw new GovernanceError('BAL_MODEL_REQUESTER_MISSING', '正式衡算模型缺少发起人 user id');
-    governanceService.assertDifferentActors(
-      model.requested_by_user_id,
-      actor.userId,
-      'GOV_SELF_REVIEW_BLOCKED',
-      '双人复核：正式衡算批准人不得与发起人相同',
-    );
+    // R14（2026-09-29 负责人裁定）：单机产品不设第二审批人——发起人本人可批准正式衡算模型；
+    // 是否本人复核如实写进审计（review_independence），不让单人完成的批准看起来像经过了第二人。
+    const reviewIndependence = Number(model.requested_by_user_id) === actor.userId ? 'SELF_REVIEW' : 'INDEPENDENT';
     governanceService.assertResourceAccess(
       { userId: actor.userId, name: actor.name, role: actor.role },
       { action: 'APPROVE', resource_type: 'RECONCILIATION_MODEL', resource_id: model.id },
@@ -516,6 +513,7 @@ export class ReconciliationService {
         action_target_uuid: id,
         operator_name: actor.name,
         detail_json: JSON.stringify({ requester_user_id: model.requested_by_user_id, approver_user_id: actor.userId,
+          review_independence: reviewIndependence,
           model_series_id: modelSeriesId, supersedes_model_id: model.supersedes_model_id ?? null,
           model_version: model.version, model_definition_sha256: model.definition_sha256,
           definition, note: note?.trim().slice(0, 512) || null }),

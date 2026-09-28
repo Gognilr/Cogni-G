@@ -123,7 +123,7 @@
           </div>
           <div class="nav-item" data-page="page-config-changeset" role="link" tabindex="0">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/><circle cx="18" cy="18" r="3"/></svg>
-            <span data-i18n="配置变更集">配置变更集</span>
+            <span data-i18n="配置修改记录">配置修改记录</span>
           </div>
           <div class="nav-item" id="navTrainingCenter" data-page="page-training-center" role="link" tabindex="0">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M9 3h6l1 3h4l-3 15H7L4 6h4l1-3Z"/><path d="M9 10h6"/><path d="M10 14h4"/></svg>
@@ -518,6 +518,8 @@
        故与 page-ml-monitor.js 的先后无关；放在其后仅为阅读顺序。 -->
   <script src="pages/ml-monitor/dag-causal-tab.js"></script>
   <script src="pages/ml-monitor/diagnosis-tab.js"></script>
+  <script src="pages/ml-monitor/readiness-thresholds.js"></script>
+  <script src="pages/ml-monitor/qualification-form.js"></script>
   <!-- V6.1 P2：流水线原地工作台模块必须先于 page-data-gateway.js 加载（后者渲染时直接调用 GwPipelineShell）。 -->
   <script src="pages/data-gateway/pipeline-exception-drawer.js"></script>
   <script src="pages/data-gateway/pipeline-batch-assembly.js"></script>

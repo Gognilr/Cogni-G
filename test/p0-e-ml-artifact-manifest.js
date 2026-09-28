@@ -9,7 +9,6 @@ const path = require('path');
 const { createReleaseConfig } = require('../scripts/electron-release-config');
 const { generateArtifactManifest, verifyArtifactManifest, workingMatchesCommittedBlob } = require('../scripts/ml-artifact-manifest');
 const { generateTrustManifests } = require('../scripts/generate-ml-trust-manifests');
-const { stagingModelPaths } = require('../scripts/ml-release-build');
 const { loadReleaseContract } = require('../scripts/ml-supply-chain');
 
 const workspaceRoot = path.resolve(__dirname, '..');
@@ -192,7 +191,7 @@ try {
   fs.unlinkSync(path.join(staging, 'release-evidence', 'ml-capabilities.json'));
   mustFail(() => verifyArtifactManifest({ root: repo, staging, manifest: first.manifestPath }), '缺失 capabilities 必须硬失败');
   for (const [name, relative] of [
-    ['models', 'ml_models/needle_coke/model.pkl'],
+    // R14（2026-09-29）：安装包不带随包模型，ml_models 为空是正确形态——「缺模型必须失败」已随之撤除
     ['sbom', 'release-evidence/release-sbom.json'],
     ['provenance', 'release-evidence/release-provenance.json']
   ]) {
@@ -315,37 +314,24 @@ try {
     'provenance 记录的必须是 blob 字节的 sha256（不是工作区字节），否则跨机器不可复现',
   );
 
-  // ② 受控模型不得把仓库里已跟踪的信任清单带进 staging（2026-09-08 卡住正式包）。
-  // generateTrustManifests 用 'wx' 独占写，撞上已存在的清单就是 EEXIST。
-  const trackedModelFiles = childProcess
-    .execFileSync('git', ['ls-files', '--', 'ml/models'], { cwd: workspaceRoot, encoding: 'utf8' })
-    .split('\n').filter(Boolean);
-  const trackedManifests = trackedModelFiles.filter(p => path.basename(p) === 'cognig-ml-trust-manifest.v1.json');
-  assert(
-    trackedManifests.length > 0,
-    '守卫前提消失：ml/models 下已不再跟踪任何信任清单——若这是有意退役，请连同本段一起改，'
-    + '不要让它静默变成恒真断言',
-  );
-  const staged = stagingModelPaths(trackedModelFiles);
-  assert(
-    staged.every(p => path.basename(p) !== 'cognig-ml-trust-manifest.v1.json'),
-    '继承的信任清单必须被挡在 staging 之外',
-  );
-  assert(
-    staged.some(p => /\.(pkl|joblib)$/i.test(p)),
-    '过滤不得把模型工件本身也滤掉（否则 staging 里没有模型，等于换个方式炸）',
-  );
-  // 反例：把未过滤的清单摆进模型目录，generateTrustManifests 必须硬失败——
-  // 证明「过滤掉」不是可有可无的洁癖，而是这一步能不能跑通的前提。
-  const eexistRoot = path.join(temp, 'eexist', 'ml_models', 'needle_coke');
-  fs.mkdirSync(eexistRoot, { recursive: true });
-  fs.writeFileSync(path.join(eexistRoot, 'xgb_model_demo.pkl'), 'model fixture\n');
-  fs.writeFileSync(path.join(eexistRoot, 'cognig-ml-trust-manifest.v1.json'), '{"stale":true}\n');
-  assert.throws(
-    () => generateTrustManifests({ modelsRoot: path.join(temp, 'eexist', 'ml_models'), sourceDateEpoch: 1 }),
-    /EEXIST|已存在|信任清单/,
-    '反例失效：staging 里残留旧清单居然能生成成功，说明这段守卫没有复现那个缺陷',
-  );
+  // ② R14（2026-09-29 负责人裁定）：安装包不带随包模型与数据池。
+  // 原本这里守「复制仓库受控模型时挡掉已跟踪的信任清单」（2026-09-08 卡住正式包）——
+  // 复制这一步已随 R14 撤除，改守唯一判据本身与两条打包路径确实接上了它。
+  const { assertNoBundledModels } = require('../scripts/bundled-models-policy');
+  const emptyModels = path.join(temp, 'r14-empty', 'ml_models');
+  fs.mkdirSync(emptyModels, { recursive: true });
+  assertNoBundledModels(emptyModels);
+  const leakedModels = path.join(temp, 'r14-leak', 'ml_models');
+  fs.mkdirSync(path.join(leakedModels, 'needle_coke'), { recursive: true });
+  fs.writeFileSync(path.join(leakedModels, 'needle_coke', 'data_pool.json'), '[]\n');
+  assert.throws(() => assertNoBundledModels(leakedModels), /R14/, '反例失效：staging 里混进了工艺目录（哪怕只有数据池）居然放行');
+  assert.throws(() => assertNoBundledModels(path.join(temp, 'r14-missing', 'ml_models')), /缺少 ml_models/,
+    '打包态布局要求 ml_models 目录存在（内容为空）');
+  for (const relative of ['scripts/ml-release-build.js', 'scripts/prepare-fieldtest-ml-staging.js', 'scripts/electron-builder-fieldtest.cjs']) {
+    const source = fs.readFileSync(path.join(workspaceRoot, relative), 'utf8');
+    assert(/assertNoBundledModels\(/.test(source), `${relative} 必须经 bundled-models-policy 判定 ml_models 为空`);
+    assert(!/cpSync\(modelsDir|copyTrackedModels\(|ls-files[^\n]*ml\/models/.test(source), `${relative} 不得再把仓库 ml/models 复制进 staging`);
+  }
 
   // ③ 发布器不得用 .cmd 包装器起子进程（Node 20+ CVE-2024-27980 缓解 → EINVAL），
   // 也不得用 shell: true 绕过（那等于把缓解掉的注入面重新打开）。

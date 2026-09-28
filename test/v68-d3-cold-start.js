@@ -72,7 +72,7 @@ app.whenReady().then(() => {
 
     const ipc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'ml-readiness.ts'), 'utf8');
     const preload = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
-    const renderer = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
+    const renderer = [path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js')].concat(fs.readdirSync(path.join(root, 'src', 'renderer', 'pages', 'ml-monitor')).filter((f) => f.endsWith('.js')).sort().map((f) => path.join(root, 'src', 'renderer', 'pages', 'ml-monitor', f))).map((p) => fs.readFileSync(p, 'utf8')).join('\n') /* Z1 ㊿：门槛表单已搬到 ml-monitor/readiness-thresholds.js */;
     assert(ipc.includes("mlReadiness:coldStartStatus") && ipc.includes('ctx.requireAuth()')
       && ipc.includes('assertProcessScope(ctx.currentUser(), parsed.data.process_code)'));
     assert(preload.includes("ipcRenderer.invoke('mlReadiness:coldStartStatus'"));

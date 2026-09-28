@@ -161,7 +161,7 @@ async function runShellNavigationUi({
       'page-feedback-center': '反馈与验证', 'page-process-graph': '工艺组态', 'page-rules-center': '规则与约束',
       'page-experience-center': '专家经验', 'page-case-review': '案例复盘', 'page-economics-center': '经济推演',
       'page-scaleup-center': '放大推演', 'page-ml-monitor': '模型治理', 'page-audit-center': '保密与审计',
-      'page-config-changeset': '配置变更集', 'page-training-center': '沙盘培训',
+      'page-config-changeset': '配置修改记录', 'page-training-center': '沙盘培训',
     };
     // 基线：page id / data-feature 键的对照真值（V6.0 G3c 起纳入 page-config-changeset）
     const PRE_E4A_PAGE_IDS = [

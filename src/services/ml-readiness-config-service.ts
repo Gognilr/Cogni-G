@@ -175,8 +175,8 @@ export class MlReadinessConfigService {
       throw new GovernanceError('GOV_TRAINER_IDENTITY_REQUIRED',
         '训练收据没有记录发起人，无法判定"定门槛的人 ≠ 训练者"，冻结已阻断');
     }
-    governanceService.assertDifferentActors(Number(model.created_by_user_id), actor.userId,
-      'GOV_TRAINER_VALIDATOR_SEPARATION', '模型训练者不得为自己的模型预声明门槛');
+    // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——训练者本人可做此步，不再拒绝；如实记录是否本人复核（审计 + 界面标注），客观质量门不变。
+    // 本步操作人已随记录保存，是否本人复核由界面按「操作人 = 训练者」推导标注；训练者身份缺失照旧 fail-closed
     governanceService.assertResourceAccess(actor,
       { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(modelRegistryId) });
 

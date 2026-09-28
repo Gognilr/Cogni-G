@@ -92,7 +92,7 @@ from engines.ood import _mspc_fit, _mspc_score
 from engines.mass import _mass_distance, _similar_episodes_handler
 from engines.similar_batches import find_similar_batches
 from engines.gpbo import _lhs_unit, _expected_improvement, _suggest_sampling_handler
-from engines.sindy import _build_feature_library, _discover_correlations_handler, _format_formula
+from engines.sindy import _build_feature_library, _discover_correlations_handler, _data_pool_columns_handler, _format_formula
 from engines.training import TrainingEngine
 from engines.predict import PredictionEngine
 from engines.reverse import ReverseInferenceEngine, _ReverseCancelled
@@ -553,6 +553,10 @@ class MLHandler(BaseHTTPRequestHandler):
             elif self.path == '/discover_correlations':
                 # G5：符号回归机理发现（SINDy，特征库 + LASSO/BIC 稀疏拟合 + 可读工程公式）
                 result = _discover_correlations_handler(_te, payload)
+
+            elif self.path == '/data_pool_columns':
+                # R14 ⑤：当前工艺数据池各字段的有效数值条数（机理发现下拉只列有数据的字段），只读
+                result = _data_pool_columns_handler(_te, payload)
 
             elif self.path == '/drift_status':
                 context = payload.get('context', payload)

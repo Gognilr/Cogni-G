@@ -74,7 +74,8 @@ app.whenReady().then(() => {
 
     // ① 没有授权时必须挡下——后面那条"授权后能注册"才有意义
     const denied = caught(() => registry.registerCandidate(runId, admin));
-    assert.ok(denied && /缺少匹配 action、resource 与生产作用域的业务授权/.test(denied.message),
+    // Z1 ㊿：拒绝原因改为指名职责与去处；判据仍是「被业务授权断言挡下」
+    assert.ok(denied && /还没有「模型训练员」业务职责/.test(denied.message) && /系统设置 → 用户管理 → 业务职责/.test(denied.message),
       '未授权时注册必须被这条业务授权断言挡下，实际：' + (denied ? denied.message : '没有抛错'));
     passed += 1;
 
@@ -100,7 +101,7 @@ app.whenReady().then(() => {
 
     // ④ 授权只对那一份收据有效：另一份收据（另一个工艺）仍然被挡
     const spill = caught(() => registry.registerCandidate(otherRunId, admin));
-    assert.ok(spill && /缺少匹配 action、resource 与生产作用域的业务授权/.test(spill.message),
+    assert.ok(spill && /还没有「模型训练员」业务职责/.test(spill.message),
       '按 training:<id> 授出去的权限不得外溢到别的训练收据，实际：' + (spill ? spill.message : '没有抛错'));
     passed += 1;
 

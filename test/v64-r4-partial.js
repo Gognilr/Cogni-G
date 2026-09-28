@@ -1,6 +1,12 @@
 'use strict';
 
 /**
+ * ⚠ 已退役（2026-09-29，R14 负责人裁定：配置变更集审核流程下线）——本文件不再接入任何 npm 脚本，请 git rm。
+ * 原守护：变更集表单部分字段合并语义（RULE/字段分级/账套）。该能力随变更集的起草 / 提交 / 第二人批准 / 生效流程一并撤除，
+ * 修改记录的留痕与只读查询改由 test/domains/g3c-configuration-change-set.js、v62-g4-governance、v60-external-review-b2 守护。
+ */
+
+/**
  * V6.4 R4 · TC64-CCS-PARTIAL
  *
  * 这个门故意从 renderer 的配置变更集表单收集 payload，再把同一份 payload

@@ -23,7 +23,7 @@
 const fs = require('fs');
 const path = require('path');
 const packageJson = require('../package.json');
-const { verifyTrustManifests } = require('./generate-ml-trust-manifests');
+const { assertNoBundledModels } = require('./bundled-models-policy');
 const { validateFieldTestSeedDb } = require('./validate-fieldtest-seed-db.cjs');
 
 if (process.env.COGNIG_FIELD_TEST_BUILD !== '1') {
@@ -44,13 +44,14 @@ const stagedModels = path.join(staging, 'ml_models');
 if (!fs.existsSync(sidecarExe)) throw new Error(`staging 里没有 ML 侧车：${sidecarExe}`);
 if (!fs.existsSync(stagedModels)) throw new Error(`staging 里没有模型目录：${stagedModels}`);
 
-// 打包前再验一次信任清单：staging 是外部传进来的目录，配置文件不该信任调用方说它验过了。
-// 清单与工件对不上时，目标机器上的表现是"ML 服务在、一加载模型就被拒"——那时离根因很远。
+// R14（2026-09-29）：安装包不带随包模型与数据池。staging 是外部传进来的目录，配置不信任调用方，
+// 打包前再验一次 ml_models 为空（与 prepare 脚本共用 scripts/bundled-models-policy.js 的唯一判据）。
+assertNoBundledModels(stagedModels);
+// COGNIG_FIELD_TEST_EPOCH 仍须提供：它是 prepare 脚本打印的 HEAD 提交时间，用作可复现构建标记。
 const sourceDateEpoch = Number.parseInt(process.env.COGNIG_FIELD_TEST_EPOCH || '', 10);
 if (!Number.isInteger(sourceDateEpoch) || sourceDateEpoch < 0) {
-  throw new Error('COGNIG_FIELD_TEST_EPOCH 必须与生成清单时使用的值一致（prepare 脚本会打印）');
+  throw new Error('COGNIG_FIELD_TEST_EPOCH 必须与 prepare 脚本打印的 source_date_epoch 一致');
 }
-verifyTrustManifests({ modelsRoot: stagedModels, sourceDateEpoch });
 
 // 随包演示语料库（可选）：给出 COGNIG_FIELD_TEST_SEED_DB 时把它打进 `resources/seed-db/`，
 // 由 `bootstrap.ts` 的 `seedBundledDatabase()` 在目标机**首次**启动时植入。

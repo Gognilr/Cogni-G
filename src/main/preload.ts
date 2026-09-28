@@ -536,7 +536,8 @@ contextBridge.exposeInMainWorld('api', {
     suggestSampling: (opts?: { acquisition?: 'ei' | 'explore' | 'auto'; topK?: number; target?: string; processCode?: string; currentValues?: Record<string, number> }) => ipcRenderer.invoke('ml:suggestSampling', opts),
     exportExperimentPlanCsv: (input: unknown) => ipcRenderer.invoke('ml:exportExperimentPlanCsv', input),
     // G5：符号回归机理发现（SINDy）
-    discoverCorrelations: (target: string, inputs: string[]) => ipcRenderer.invoke('ml:discoverCorrelations', target, inputs),
+    discoverCorrelations: (target: string, inputs: string[], processCode?: string) => ipcRenderer.invoke('ml:discoverCorrelations', target, inputs, processCode),
+    dataPoolColumns: (processCode?: string) => ipcRenderer.invoke('ml:dataPoolColumns', processCode),
     handleDiscoveredFormula: (action: string, payload: unknown) => ipcRenderer.invoke('ml:handleDiscoveredFormula', action, payload),
     clusterInfo: (processCode?: string) => ipcRenderer.invoke('ml:clusterInfo', processCode),
     getFeatureLineage: () => ipcRenderer.invoke('ml:getFeatureLineage'),
@@ -808,20 +809,10 @@ contextBridge.exposeInMainWorld('api', {
     list: (task_id: number) => ipcRenderer.invoke('recommendationEffectiveness:list', { task_id }),
     prefillImported: (task_id: number) => ipcRenderer.invoke('recommendationEffectiveness:prefillImported', { task_id }),
   },
-  // V6.0 G3c：配置变更集（草稿→影响面预览→双人复核→版本化生效）
+  // 配置修改记录（R14：变更集审核流程下线，只读）
   configChangeSet: {
-    list: (status?: string) => ipcRenderer.invoke('configChangeSet:list', status == null ? undefined : { status }),
+    list: (limit?: number) => ipcRenderer.invoke('configChangeSet:list', limit == null ? undefined : { limit }),
     get: (id: string) => ipcRenderer.invoke('configChangeSet:get', { id }),
-    createDraft: (title: string) => ipcRenderer.invoke('configChangeSet:createDraft', { title }),
-    addItem: (input: unknown) => ipcRenderer.invoke('configChangeSet:addItem', input),
-    removeItem: (changeSetId: string, itemId: string) => ipcRenderer.invoke('configChangeSet:removeItem', { changeSetId, itemId }),
-    previewImpact: (id: string) => ipcRenderer.invoke('configChangeSet:previewImpact', { id }),
-    submit: (id: string, capabilityToken: string) => ipcRenderer.invoke('configChangeSet:submit', { id, capabilityToken }),
-    approve: (id: string, capabilityToken: string, note?: string) => ipcRenderer.invoke('configChangeSet:approve', { id, note, capabilityToken }),
-    reject: (id: string, capabilityToken: string, note?: string) => ipcRenderer.invoke('configChangeSet:reject', { id, note, capabilityToken }),
-    apply: (id: string, capabilityToken: string) => ipcRenderer.invoke('configChangeSet:apply', { id, capabilityToken }),
-    cancel: (id: string) => ipcRenderer.invoke('configChangeSet:cancel', { id }),
-    cloneAsDraft: (id: string) => ipcRenderer.invoke('configChangeSet:cloneAsDraft', { id }),
   },
   integrity: {
     getRepairMode: () => ipcRenderer.invoke('integrity:getRepairMode'),

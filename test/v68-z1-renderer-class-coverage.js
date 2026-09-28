@@ -21,7 +21,7 @@ const path = require('path');
 const RENDERER = path.resolve(__dirname, '..', 'src', 'renderer');
 
 /** 冻结存量：JS 钩子、按前缀拼接的类（普查取不到全名）、带完整内联样式的一次性类。 */
-const BASELINE = new Set(('attn-sev- audit-seg-bar auth-mini-btn btn- ccs-l3 ccs-status- ccs-structured-editor ccs-structured-title '
+const BASELINE = new Set(('attn-sev- audit-seg-bar auth-mini-btn btn- '
   + 'cls- col- dash-family-row dash-num-roll decision-authorized-selector device-pane dg-pair-cb dmc-group-head ed-rail- '
   + 'ed-rail-muted edge-child edge-count edge-p-value edge-parent editor-section-card ema-q-row error-state ev-kv-row ewz- '
   + 'expr-operand flow- graph-import-area-toggle gw-three-tier-disclosure ldKbChk log-action-code log-created-at log-operator '
