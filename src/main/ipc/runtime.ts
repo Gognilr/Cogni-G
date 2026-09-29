@@ -10,7 +10,7 @@
  * 切换成功后向渲染进程广播 `runtime:modeChanged`，A2 状态条据此即时刷新，无需轮询。
  * 三个 channel 均按 ipc-new-handler-gate 要求：ipcOk/ipcErr 返回 + parseIpcInput 校验入参。
  */
-import { ipcMain } from 'electron';
+import { app, ipcMain } from 'electron';
 import { z } from 'zod';
 import { IpcContext } from '../ipc-context';
 import { ipcOk, ipcErr } from '../ipc-result';
@@ -31,7 +31,8 @@ export function registerRuntimeHandlers(ctx: IpcContext): void {
   ipcMain.handle('runtime:getMode', (_event, input?: unknown) => {
     const parsed = parseIpcInput(NoInputSchema, input); if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk({ mode: getActiveMode(), modes: [...RUNTIME_MODES] });
+      // packaged：是否打包安装版（首启向导据此决定「许可证一步是否必需、不可跳过」，S1-6 / R20）
+      return ipcOk({ mode: getActiveMode(), modes: [...RUNTIME_MODES], packaged: app.isPackaged });
     } catch (e) {
       return ipcErr('RUNTIME_MODE_READ_FAILED', (e as Error).message);
     }

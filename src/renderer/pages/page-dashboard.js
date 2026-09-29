@@ -147,6 +147,7 @@ async function _loadDashboard() {
     ['corpusSt', _fetchCorpusStats], ['sampleSt', _fetchSampleStats],
     ['dictCount', _fetchFieldDictCount], ['ruleCount', _fetchRuleCount],
     ['sceneRaw', function () { return window.api.dashboard.sceneSummary(); }],
+    ['startup', _fetchStartupState],
   ];
   var results = await Promise.allSettled(FETCHES.map(function (entry) { return entry[1](); }));
   var d = {};
@@ -174,6 +175,7 @@ async function _loadDashboard() {
   // F1 四行一屏网格布局
   body.innerHTML =
     '<div class="dash-grid">' +
+      _startupChecklistCard(d.startup, isOperator) +
       _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) +
       _pipelineCard(tasks) +
       '<div class="dash-main-area">' +
@@ -976,6 +978,58 @@ function _assetRow(label, value, sub) {
 }
 
 // ── 数据拉取函数（沿用原版，逐项独立失败安全）─────────────────────────────────
+// ── S1-6：开工清单（管理员）────────────────────────────────────────────────────
+// 装机后要做的五件事，按库状态自动打勾，每项一个直达按钮；全部完成后整张卡自动隐藏。
+// 读不到某项状态时按「未完成」处理（宁可多提示一次，不虚报已就绪）。
+async function _fetchStartupState() {
+  var state = { license: null, processes: null, providers: null, batches: null, tasks: null };
+  var jobs = [
+    ['license', function () { return window.api.license.getStatus(); }, function (r) { return !!(r && r.valid); }],
+    ['processes', function () { return window.api.graph.listProcesses(); }, function (r) {
+      var list = (r && r.ok && Array.isArray(r.data)) ? r.data : (Array.isArray(r) ? r : []); return list.length > 0; }],
+    ['providers', function () { return window.api.model.listProviders(); }, function (r) {
+      return (Array.isArray(r) ? r : []).some(function (p) { return p && p.enabled; }); }],
+    ['batches', function () { return window.api.historian.listBatches(); }, function (r) {
+      var list = (r && r.ok && Array.isArray(r.data)) ? r.data : (Array.isArray(r) ? r : []); return list.length > 0; }],
+    ['tasks', function () { return window.api.task.list({ limit: 1, offset: 0 }); }, function (r) {
+      var list = (r && r.tasks) ? r.tasks : (Array.isArray(r) ? r : []); return list.length > 0; }],
+  ];
+  await Promise.all(jobs.map(function (job) {
+    return Promise.resolve().then(job[1]).then(function (r) { state[job[0]] = job[2](r); }).catch(function () { state[job[0]] = false; });
+  }));
+  return state;
+}
+
+/** 纯函数：由状态算出清单五项（便于测试）。 */
+window.dashStartupChecklist = function (state) {
+  state = state || {};
+  var items = [
+    { key: 'license',   label: '导入许可证', done: state.license === true,   action: 'dash.startup.license',   button: '去导入' },
+    { key: 'processes', label: '载入工艺包', done: state.processes === true, action: 'dash.startup.pack',      button: '去载入' },
+    { key: 'model',     label: '配置大模型', done: state.providers === true, action: 'dash.startup.model',     button: '去配置' },
+    { key: 'data',      label: '导入第一份数据', done: state.batches === true, action: 'dash.startup.data',   button: '去导入' },
+    { key: 'task',      label: '建第一个分析任务', done: state.tasks === true, action: 'dash.startup.task',   button: '去新建' },
+  ];
+  return { items: items, allDone: items.every(function (i) { return i.done; }) };
+};
+
+function _startupChecklistCard(state, isOperator) {
+  if (isOperator || !state) return '';
+  var list = window.dashStartupChecklist(state);
+  if (list.allDone) return '';
+  var rows = list.items.map(function (item) {
+    return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--border)">' +
+      '<span style="width:18px;text-align:center;color:' + (item.done ? 'var(--success)' : 'var(--text-muted)') + '">' + (item.done ? '✓' : '○') + '</span>' +
+      '<span style="flex:1;font-size:calc(13px * var(--font-scale));' + (item.done ? 'color:var(--text-muted);text-decoration:line-through' : 'font-weight:600') + '">' + escapeHtml(t(item.label)) + '</span>' +
+      (item.done ? '' : '<button class="btn btn-outline btn-sm" ' + gwAction(item.action) + '>' + escapeHtml(t(item.button)) + '</button>') +
+    '</div>';
+  }).join('');
+  return '<div class="gw-card" id="dashStartupChecklist" style="padding:12px 14px;margin-bottom:10px">' +
+    '<div style="font-weight:600;margin-bottom:6px">' + escapeHtml(t('开工清单')) + '</div>' +
+    '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + escapeHtml(t('完成下面几项，就可以开始分析了；全部完成后这张卡会自动隐藏。')) + '</div>' +
+    rows + '</div>';
+}
+
 async function _fetchTasks() {
   var r = await window.api.task.list({ limit: 500, offset: 0 });
   return (r && r.tasks) ? r.tasks : (Array.isArray(r) ? r : []);
@@ -1135,6 +1189,19 @@ function _capabilityCard(capData) {
  * 全局函数（page-scaleup-center.js 定义），bare 调用解析到 window，同原内联口径。
  * ────────────────────────────────────────────────────────────────────────── */
 gwRegisterActions({
+  // S1-6 开工清单直达按钮
+  'dash.startup.license': function () { switchPage('page-license-center'); },
+  'dash.startup.pack': function () { if (typeof window.onboardingOpen === 'function') window.onboardingOpen({ sourcePage: 'page-dashboard' }); },
+  'dash.startup.model': function () {
+    switchPage('page-settings');
+    setTimeout(function () { if (typeof switchSettingsTab === 'function') switchSettingsTab('model_config'); }, 80);
+  },
+  'dash.startup.data': function () { window._dgPipelineView = 'operator'; switchPage('page-data-gateway'); },
+  'dash.startup.task': function () {
+    switchPage('page-task-center');
+    setTimeout(function () { if (typeof showCreateTaskModal === 'function') showCreateTaskModal(); }, 80);
+  },
+
   'dash.switchPage':          function (page) { switchPage(page); },
   // V6.7 J64：能力就绪度详情（8 项三态）。此前那张卡是死代码，进不了 DOM。
   'dash.openCapabilityDetail': function () { window.dashOpenCapabilityDetail(); },

@@ -352,15 +352,15 @@ async function renderProcessGraph() {
           // Z1 ㊽：证据快照下拉 / 加载叠加 / 子图建任务 / 根因路径移出工具栏——某次任务的数据改为从任务进入
           //（任务详情「在流程图上查看本任务数据」），进入后出现任务数据条；物理合理性 + 工业就绪度合并为组态视图的「组态检查」
           '<button class="btn btn-outline btn-sm" data-pg-view-modes="config" ' + gwAction('pg.runConfigCheck') + ' title="' + t('检查当前工艺的流程、测点绑定、单位与物料守恒，逐项列出缺什么、去哪里补') + '">' + t('组态检查') + '</button>' +
-          '<button class="btn btn-outline btn-sm" data-pg-view-modes="config" ' + gwAction('pg.openPlantCalendar') + ' title="' + t('配置生产日、班次与检修期') + '">' + t('工厂日历') + '</button>' +
           '<button class="btn btn-outline btn-sm" data-pg-view-modes="run" ' + gwAction('pg.exportDrawing') + ' title="' + t('把当前工艺图纸导出为 PNG 图片（用于打印或嵌入文档）') + '">' + t('导出图纸') + '</button>' +
           // #7：图谱重要操作（退役 / 重置 / 行业包导入导出）收进「⚙ 图谱管理 ▾」展开菜单，
           //     不再平铺占据工具栏；点按钮展开，菜单内按管理员权限分段显示。
           '<div data-pg-view-modes="config" data-pg-view-display="inline-block" style="position:relative;display:inline-block">' +
-            '<button class="btn btn-outline btn-sm" id="pgRetirementBtn" ' + gwAction('pg.toggleGraphMgmtMenu') + ' title="' + t('图谱管理：退役 / 重置 / 行业包导入导出') + '">' + t('图谱管理 ▾') + '</button>' +
+            '<button class="btn btn-outline btn-sm" id="pgMoreMenuBtn" ' + gwAction('pg.toggleGraphMgmtMenu') + ' title="' + t('更多：版本差异 / 事件记录 / 行业包导入导出 / 重置') + '">' + t('更多 ▾') + '</button>' +
             '<div id="pgGraphMgmtMenu" style="display:none;position:absolute;top:calc(100% + 4px);right:0;z-index:2000;min-width:180px;flex-direction:column;gap:2px;background:var(--color-bg-surface,#1C1F2A);border:1px solid var(--color-border-base,rgba(255,255,255,0.12));border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,0.4);padding:4px">' +
               _pgMgmtMenuItem(t('版本差异/MOC'), 'versionMoc', t('查看活图谱与基线版本的差异'), false) +
-              _pgMgmtMenuItem(t('退役管理'), 'checkRetirement', t('查看图谱退役条件（旧六层 JSON 表停写）'), false) +
+              // S1-7：「事件记录」从工具栏收进这里；旧表退役入口已删除（主进程 handler 保留）
+              _pgMgmtMenuItem(t('事件记录'), 'deviceEvents', t('装置级工况事件记录（与任务无关的设备事件）'), false) +
               // 阶段 B1 / #6：管理员行业包全套（导入文件 / 导入内置 / 导出当前），系统设置入口已下线
               ((typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin')
                 ? '<div style="height:1px;background:var(--color-border-subtle,rgba(255,255,255,0.08));margin:3px 0"></div>' +
@@ -374,7 +374,6 @@ async function renderProcessGraph() {
             '</div>' +
           '</div>' +
           '<button class="btn btn-outline btn-sm" data-pg-view-modes="config" ' + gwAction('pg.toggleDictDrawer') + ' title="' + t('管理区域/工段/原料/产品/字段字典') + '">' + t('字典管理') + '</button>' +
-           '<button class="btn btn-outline btn-sm" data-pg-view-modes="config" ' + gwAction('pg.openDeviceEventPanel') + ' title="' + t('装置级工况事件记录（与任务无关的设备事件）') + '">' + t('事件记录') + '</button>' +
            // Q10：介质流向动画开关（就地实时切换，持久化 graph_flow_animation；状态由 _pgUpdateFlowAnimBtn 回显）
           '<button class="btn btn-outline btn-sm" id="pgFlowAnimBtn" data-pg-view-modes="run,config" ' + gwAction('pg.toggleFlowAnim') + ' title="' + t('开关物料流向「蚂蚁线」动画（示意工艺流向）') + '" style="display:inline-flex;align-items:center;gap:5px">' + icon('activity', { size: 13 }) + t('流向动画') + '</button>' +
           '<button class="btn btn-primary btn-sm" data-pg-view-modes="config" data-pg-config-only="true" ' + gwAction('pg.enterEditMode') + ' title="' + t('进入编辑模式（需二次验证）') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('edit', { size: 13 }) + t('编辑图谱') + '</button>' +
@@ -386,7 +385,6 @@ async function renderProcessGraph() {
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.addNodeDialog') + ' title="' + t('手动添加节点（对话框）') + '">' + t('＋ 节点') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openCodeRuleEditor') + ' title="' + t('配置位号自动生成规则') + '" style="display:inline-flex;align-items:center;gap:6px">' + icon('settings',{size:12}) + ' ' + t('编号规则') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.toggleDictDrawer') + ' title="' + t('管理区域/工段/原料/产品/字段字典') + '">' + t('字典管理') + '</button>' +
-          '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openDeviceEventPanel') + ' title="' + t('装置级工况事件记录') + '">' + t('事件记录') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.importDxf') + ' title="' + t('从 DXF/P&ID 图纸自动提取拓扑候选（需人工校对）') + '">' + t('导入 DXF') + '</button>' +
           '<button class="btn btn-danger btn-sm"  ' + gwAction('pg.saveChanges') + ' id="pgSaveBtn" style="display:none">' + t('保存变更') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.exitEditMode') + ' title="' + t('退出编辑模式') + '">' + t('✕ 退出编辑') + '</button>' +
@@ -1596,10 +1594,15 @@ function _pgBuildEdgeConfig(ed) {
 // ── 节点选中 + 详情面板 ───────────────────────────────────────────────────────
 // ── 节点类型 → 业务语义标注（属性栏 header 用）─────────────────────────────
 var _PG_NODE_LAYER_HINT = {
-  'source': '进料口 · 原料质量 → layer2',
-  'sink':   '产品口 · 产品质量 → layer5',
-  'sample': '采样点 · 中间产出 → layer4',
+  'source': '进料口 · 原料质量',
+  'sink':   '产品口 · 产品质量',
+  'sample': '采样点 · 中间产出',
 };
+// S1-7：敏感级一律显示中文，不上屏 low / medium / high / critical
+function _pgSensLabel(level) {
+  var map = { low: '低', medium: '中', high: '高', critical: '极敏感' };
+  return t(map[level] || map.medium);
+}
 
 /**
  * 选中节点 → 展开右侧属性栏（Phase 2 全面升级版）
@@ -2520,7 +2523,7 @@ var _pgKeyHandler = function (e) {
 };
 
 // ── 添加节点对话框 ──────────────────────────────────────────────────────────
-window.pgAddNodeDialog = function (canvasX, canvasY) {
+window.pgAddNodeDialog = async function (canvasX, canvasY) {
   var defaultX = canvasX != null ? Math.round(canvasX) : 100;
   var defaultY = canvasY != null ? Math.round(canvasY) : 100;
 
@@ -2530,6 +2533,26 @@ window.pgAddNodeDialog = function (canvasX, canvasY) {
   ].map(function (o) {
     return '<option value="' + o[0] + '">' + o[1] + '</option>';
   }).join('');
+
+  // S1-7：所属区域、关联字段不再让人手打编码——区域取本工艺已定义的区域；字段取本工艺字典里
+  // 「还没绑定到任何节点」的字段（field_code 全局唯一，已被占用的不再出现），选中即绑定。
+  if (!Array.isArray(_pgAreaDefs) || _pgAreaDefs.length === 0) { try { await _pgLoadAreaStageDefs(); } catch (e) { /* 降级为不指定 */ } }
+  var areaOptions = '<option value="">' + escapeHtml(t('（不指定）')) + '</option>' +
+    (Array.isArray(_pgAreaDefs) ? _pgAreaDefs : []).filter(function (a) {
+      return !a.process_code || !_pgCurrentProcessCode || a.process_code === _pgCurrentProcessCode;
+    }).map(function (a) {
+      return '<option value="' + escapeHtml(a.area_code) + '">' + escapeHtml(a.area_name || a.area_code) + '</option>';
+    }).join('');
+  var fieldOptions = '<option value="">' + escapeHtml(t('（不关联字段）')) + '</option>';
+  try {
+    var fr = await window.api.dict.listFields(undefined, _pgCurrentProcessCode || undefined);
+    var fields = (fr && fr.data) ? fr.data : (Array.isArray(fr) ? fr : []);
+    var br = await window.api.graph.listAllBoundMetrics();
+    var bound = new Set(((br && br.data) ? br.data : (Array.isArray(br) ? br : [])).map(function (b) { return b && b.field_code; }));
+    fieldOptions += fields.filter(function (f) { return f && f.field_code && !bound.has(f.field_code); }).map(function (f) {
+      return '<option value="' + escapeHtml(f.field_code) + '">' + escapeHtml(f.field_name || f.field_code) + '</option>';
+    }).join('');
+  } catch (e) { /* 读不到就只留「不关联字段」，仍可先建节点后在属性栏绑定 */ }
 
   var html =
     '<div style="display:flex;flex-direction:column;gap:12px;padding:4px 0">' +
@@ -2546,13 +2569,13 @@ window.pgAddNodeDialog = function (canvasX, canvasY) {
       '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('高程 Z（米，用于液压头验证）') + '</label>' +
         '<input id="pgAddNodeZ" class="form-input" type="number" value="0" style="margin-top:4px"></div>' +
       '<div style="display:flex;gap:8px">' +
-        '<div style="flex:1"><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('位号（node_code，可选）') + '</label>' +
+        '<div style="flex:1"><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('位号（可选）') + '</label>' +
           '<input id="pgAddNodeCode" class="form-input" placeholder="' + t('如：R-101') + '" style="margin-top:4px"></div>' +
         '<div style="flex:1"><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('所属区域（可选）') + '</label>' +
-          '<input id="pgAddNodeArea" class="form-input" placeholder="' + t('如：AREA-A') + '" style="margin-top:4px"></div>' +
+          '<select id="pgAddNodeArea" class="form-select" style="margin-top:4px">' + areaOptions + '</select></div>' +
       '</div>' +
-      '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('关联字段编码（可选）') + '</label>' +
-        '<input id="pgAddNodeField" class="form-input" placeholder="' + t('如：TEMP_REACT_01') + '" style="margin-top:4px"></div>' +
+      '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('关联字段（可选，只列还没绑定的）') + '</label>' +
+        '<select id="pgAddNodeField" class="form-select" style="margin-top:4px">' + fieldOptions + '</select></div>' +
     '</div>';
 
   showModal(t('添加节点'), html,
@@ -3129,7 +3152,7 @@ window._pgCloseGraphMgmtMenu = function () {
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Phase 5.5：旧表退役管理
+// （旧表退役界面已于 V6.8 S1-7 删除；主进程 graph:getRetirementStatus / retireOldTables 保留）
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
@@ -3153,133 +3176,6 @@ window.pgResetToBuiltin = async function () {
   } catch (e) {
     showToast(t('重置失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
-};
-
-/**
- * pgCheckRetirement
- * 查询退役条件当前状态并弹窗展示。
- * 若满足所有条件且持有 Flagship license，展示"执行退役"按钮。
- */
-window.pgCheckRetirement = async function () {
-  if (!window.api || !window.api.graph || !window.api.graph.getRetirementStatus) {
-    showToast(t('退役管理 API 不可用'), 'error');
-    return;
-  }
-
-  var result;
-  try {
-    result = await window.api.graph.getRetirementStatus();
-  } catch (e) {
-    showToast(t('状态查询失败：') + String(e), 'error');
-    return;
-  }
-  if (!result || !result.ok) {
-    showToast(t('状态查询失败：') + gwApiErr(result, t('未知')), 'error');
-    return;
-  }
-
-  var d = result.data || {};
-  var cond = d.conditions || {};
-  var isRetired = d.is_retired;
-
-  function condRow(ok, label, detail) {
-    var statusIcon = ok ? icon('check',{size:14,color:'var(--success)'}) : icon('alert',{size:14,color:'var(--danger)'});
-    var color = ok ? 'var(--success)' : 'var(--danger)';
-    return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">' +
-      '<span style="display:inline-flex;align-items:center">' + statusIcon + '</span>' +
-      '<div style="flex:1">' +
-        '<div style="font-size:calc(13px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(label) + '</div>' +
-        '<div style="font-size:calc(11px * var(--font-scale));color:' + color + '">' + escapeHtml(detail) + '</div>' +
-      '</div>' +
-    '</div>';
-  }
-
-  var allMet = cond.nodes_ok && cond.calls_ok;
-
-  var html = '<div style="font-size:calc(13px * var(--font-scale));line-height:1.6">';
-
-  if (isRetired) {
-    html += '<div style="padding:10px 14px;background:var(--bg-tertiary);border:1px solid var(--success);border-radius:var(--radius-sm);margin-bottom:16px;color:var(--text-primary)">' +
-      icon('check',{color:'var(--success)'}) + ' <strong>' + t('图谱模式已激活') + '</strong> — ' + t('系统已切换至工艺图谱驱动模式，六层 JSON 表停止写入。分析时将优先使用图谱上下文（{{process_graph}} 占位符）。') +
-    '</div>';
-  }
-
-  html += '<div style="margin-bottom:12px;font-weight:600;color:var(--text-primary)">' + t('退役前提条件检查') + '</div>';
-  html += condRow(
-    cond.nodes_ok,
-    t('① 工艺图谱节点数 ≥ 10'),
-    t('当前节点数：') + d.node_count + t('，边数：') + d.edge_count + t('（需 ≥ 10 个节点）')
-  );
-  html += condRow(
-    cond.calls_ok,
-    t('② 关联工艺段提取已被触发 ≥ 5 次'),
-    t('当前调用次数：') + d.graph_rag_call_count + t('（每次大模型分析时自动触发）')
-  );
-  html += condRow(
-    false,
-    t('③ 管理员手动确认（Flagship 许可证）'),
-    t('本次弹窗"执行退役"按钮即为此步骤')
-  );
-
-  html += '<div style="margin-top:12px;padding:8px 12px;background:var(--bg-tertiary);border-radius:var(--radius-sm);font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
-    // 【修复】删除 "is_graph_mode 置 1" 相关内容，永久使用图谱模式
-    t('归档操作将：① 将所有分析任务的六层 JSON 上下文序列化并归档到 archive.db；② 旧表结构保留（仍可读取历史数据）。此操作不可逆，执行前请确保工艺图谱节点/边数据已充分录入。') +
-  '</div>';
-
-  html += '</div>';
-
-  var footerBtns = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>';
-  if (allMet) {
-    footerBtns = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>' +
-      '<button class="btn btn-danger" style="margin-left:8px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('pg.retireOldTables') + '>' + icon('alert',{size:14,color:'white'}) + ' ' + t('执行历史归档') + '</button>';
-  }
-
-  showModal(t('图谱退役管理'), html, footerBtns);
-};
-
-/**
- * pgRetireOldTables
- * 最终确认 + 调用 retireOldTables IPC 执行退役。
- */
-window.pgRetireOldTables = function () {
-  showConfirmModal(
-    t('警告：此操作将把全部分析任务的六层 JSON 上下文归档到 archive.db，并激活工艺图谱驱动模式。操作不可逆，建议先备份数据库。确认执行？'),
-    _pgRetireOldTablesConfirmed,
-    true
-  );
-};
-
-async function _pgRetireOldTablesConfirmed() {
-  var _retireTok = await _pgRequestEditToken();
-  if (!_retireTok) { showToast(t('需要二次验证才能执行退役操作'), 'error'); return; }
-
-  showToast(t('正在执行归档操作…'), 'info');
-
-  var result;
-  try {
-    result = await window.api.graph.retireOldTables(_retireTok);
-  } catch (e) {
-    showToast(t('退役操作失败：') + String(e), 'error');
-    return;
-  }
-  if (!result || !result.ok) {
-    var msg = gwApiErr(result, t('未知错误'));
-    // 许可证不足时给出清晰提示
-    if (result && result.errorCode === 'FEATURE_NOT_LICENSED') {
-      showToast(t('需要 Flagship 许可证才能执行图谱退役'), 'error');
-    } else {
-      showToast(t('退役失败：') + msg, 'error');
-    }
-    return;
-  }
-
-  var d = result.data || {};
-  showToast(
-    t('图谱退役成功！已归档 ') + d.archived_tasks + ' / ' + d.total_tasks + t(' 个任务快照，系统已切换至图谱模式'),
-    'success'
-  );
-  // 刷新退役按钮状态
-  pgCheckRetirement();
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3825,7 +3721,7 @@ function _pgMetricBadgeHtml(m, nodeId, isEditing) {
     '<div style="flex:1;overflow:hidden">' +
       '<div style="display:flex;align-items:center;gap:4px">' +
         '<span class="pg-metric-name">' + escapeHtml(m.field_name || m.field_code) + '</span>' +
-         '<span class="pg-metric-sensitivity ' + sensClass + '">' + escapeHtml(m.sensitivity_level || 'medium') + '</span>' +
+         '<span class="pg-metric-sensitivity ' + sensClass + '">' + escapeHtml(_pgSensLabel(m.sensitivity_level)) + '</span>' +
          measurementGateHtml +
       '</div>' +
       '<div style="display:flex;align-items:center;gap:6px;margin-top:1px">' +
@@ -4446,7 +4342,7 @@ function _pgFieldPickerListHtml(fields, boundCodes, nodeId, catLabel, otherBound
       '<div style="flex:1;overflow:hidden">' +
         '<div style="display:flex;align-items:center;gap:6px">' +
           '<span style="font-size:calc(12px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(f.field_name) + '</span>' +
-          '<span class="pg-metric-sensitivity ' + sensClass + '">' + escapeHtml(f.sensitivity_level || '') + '</span>' +
+          '<span class="pg-metric-sensitivity ' + sensClass + '">' + escapeHtml(_pgSensLabel(f.sensitivity_level)) + '</span>' +
           categoryTag +
         '</div>' +
         '<div style="font-size:calc(10px * var(--font-scale));font-family:var(--font-family-mono,monospace);color:var(--text-muted);margin-top:1px">' +
@@ -4577,8 +4473,9 @@ function _pgClearEditTokenCache() {
 window._pgClearEditTokenCache = _pgClearEditTokenCache;
 
 // ── V6.0 G2t：工厂时间语义（结构化日历编辑，不向业务用户暴露 JSON）──────────
-window.pgOpenPlantCalendar = async function () {
-  var processCode = _pgCurrentProcessCode;
+// S1-7：入口已从图谱工具栏挪到「系统设置 → 工厂日历」；可传入工艺编码（设置页里由下拉选择）
+window.pgOpenPlantCalendar = async function (explicitProcessCode) {
+  var processCode = (typeof explicitProcessCode === 'string' && explicitProcessCode) ? explicitProcessCode : _pgCurrentProcessCode;
   if (!processCode) { showToast(t('请先选择一个工艺后再配置工厂日历'), 'info'); return; }
   var rows = [];
   try { var res = await window.api.plantCalendar.list(processCode); rows = (res && res.data) || []; } catch (e) { showToast(t('读取工厂日历失败'), 'error'); return; }
@@ -5043,7 +4940,7 @@ function _pgInspectorClassSelectHtml(currentClass, currentAttrsJson, isEditing, 
 
   // 已有类目但不在列表时（停用类目）保留选项
   if (currentClass && !_pgEquipClassList.find(function(c) { return c.class_code === currentClass; })) {
-    opts += '<option value="' + escapeHtml(currentClass) + '" selected>' + escapeHtml(currentClass) + ' ' + t('(已停用)') + '</option>';
+    opts += '<option value="' + escapeHtml(currentClass) + '" selected>' + escapeHtml(t('已停用的设备类目')) + '</option>';
   }
 
   // 类属性表单（按所选类目的 attr_template_json 动态渲染）
@@ -7001,7 +6898,6 @@ gwRegisterActions({
   'pg.toggleGraphMgmtMenu': function (el, ev) { pgToggleGraphMgmtMenu(ev); },
   'pg.importDxf': function () { pgImportDxf(); },
   'pg.toggleDictDrawer': function () { pgToggleDictDrawer(); },
-  'pg.openDeviceEventPanel': function () { pgOpenDeviceEventPanel(); },
   'pg.toggleFlowAnim': function () { pgToggleFlowAnim(); },
   'pg.enterEditMode': function () { pgEnterEditMode(); },
   'pg.exitEditMode': function () { pgExitEditMode(); },
@@ -7014,14 +6910,13 @@ gwRegisterActions({
   // #7 图谱管理菜单：先关菜单再执行动作，白名单派发（仿 pgRunContextAction 风格，禁 window[key]() 动态调用）
   'pg.mgmt': function (key) {
     _pgCloseGraphMgmtMenu();
-    if (key === 'checkRetirement') pgCheckRetirement();
+    if (key === 'deviceEvents') pgOpenDeviceEventPanel();
     else if (key === 'importIndustryPack') pgImportIndustryPack();
     else if (key === 'importBundledPack') pgImportBundledPack();
     else if (key === 'exportCurrentProcess') pgExportCurrentProcess();
     else if (key === 'resetToBuiltin') pgResetToBuiltin();
     else if (key === 'versionMoc') pgOpenVersionMoc();
   },
-  'pg.retireOldTables': function () { closeModal(); setTimeout(pgRetireOldTables, 100); },
   'pg.importBundledPack': function () { pgImportBundledPack(); },
 
   // ── 字典抽屉 tab ────────────────────────────────────────────────────────
@@ -7144,7 +7039,6 @@ gwRegisterActions({
   'pg.propCorrTypeHint': function () { _pgPropCorrTypeHint(); },
   'pg.propCorrAdd': function () { window._pgPropCorrAdd(); },
   'pg.propCorrSaveEdit': function (id) { window._pgPropCorrSaveEdit(id); },
-  'pg.openPlantCalendar': function () { window.pgOpenPlantCalendar(); },
   'pg.savePlantCalendar': function (processCode) { window.pgSavePlantCalendar(processCode); },
   'pg.confirmPropCorrDelete': function (id) { closeModal(); window._pgDoPropCorrDelete(id); },
 });

@@ -2301,6 +2301,7 @@ window.initRuntimeStatusBar = async function() {
   try {
     var r = await window.api.runtime.getMode();
     var data = (typeof window.gwUnwrap === 'function') ? window.gwUnwrap(r) : (r && r.data);
+    window._appPackaged = !!(data && data.packaged);   // S1-6：首启向导据此判断许可证一步是否必需
     window.applyRuntimeModeBadge(data && data.mode);
   } catch (e) {
     // A2：取数失败必须降级显示，绝不阻塞页面渲染或抛出未捕获异常。

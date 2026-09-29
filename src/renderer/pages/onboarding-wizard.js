@@ -1,33 +1,61 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// onboarding-wizard.js — U1 首启向导（V5.1 P0，本波次最高杠杆）
+// ─────────────────────────────────────────────────────────────────────
+// onboarding-wizard.js — 首启向导（V5.1 U1；V6.8 S1-6 / R19 / R20 改为四步）
 //
-// 管理员三步：①从随包清单选择并载入工艺模板（pack.listBundled/importBundled）
-// ②仅当所选工艺有对应演示数据时安装演示数据（demo:install + econ:activateBook）
-// ③交给 app.js 既有「全流程总向导条」继续引导。操作员无 pack.import/demo.manage 权限。
+// 管理员四步：①导入许可证（打包版正式模式下必需、不可跳过；开发/测试环境可跳过，避免 UI 冒烟被卡）
+// ②从随包清单选择并载入工艺包（pack.listBundled/importBundled）③配置大模型（含「测试连接」，可稍后配置）
+// ④导入第一份数据（直接打开数据接入的三步导入）。不再有演示数据这一步：客户只有正式模式，
+// 演示/培训走沙盘（沙盘内固定演示模式，见 S2-4）。操作员无 pack.import 权限，只看「开始使用」。
 //
-// Token 时序（Opus 契约，list.md「U1 · 首启向导双 token 时序」）：三步各自当场取
-// 30s 一次性 token，不预取、不跨步复用；econ.activateBook 是 8h 会话级 token，取自
-// demo:status 返回的 book_id。任一步 withCapability 返回 null（用户取消二次验证）
-// 或 IPC !ok → 停在当前步，不静默跳过、不回滚已完成步。
+// Token 时序（沿用 Opus 契约）：需要 Capability Token 的一步（pack.import）当场取 30s 一次性 token，
+// 不预取、不跨步复用；withCapability 返回 null（用户取消二次验证）或 IPC !ok → 停在当前步，
+// 不静默跳过、不回滚已完成步。许可证导入与模型保存走各自既有接口的授权（admin），API 密钥只从输入框读取、
+// 提交后立即清空，不进入向导状态、不写日志。
 //
-// 铁律：只消费既有 window.api.*；组件复用 gwButton；escapeHtml 已由被引用的开发者
-// 常量字符串规避（无用户数据拼接）；i18n 用 t()，本文件顶层无 t 形参遮蔽，直接用全局 t()。
-// ─────────────────────────────────────────────────────────────────────────────
+// 铁律：只消费既有 window.api.*；组件复用 gwButton；用户可输入的内容进 HTML 前一律 escapeHtml；
+// i18n 用 t()，本文件顶层无 t 形参遮蔽，直接用全局 t()。
+// ─────────────────────────────────────────────────────────────────────
 (function () {
   'use strict';
 
   var LS_SHOWN_KEY = '__onboarding_shown_v1';
 
-  var _ow = {
-    step: 1, packs: [], packListFailed: false, packFile: null, packName: '', processCode: '',
-    importedPackFile: null, packImported: false, demoStatus: null, demoInstallSupported: false,
-    bookId: null, bookActive: false, demoInstalled: false, detailCount: 0, sourcePage: null, intent: null
-  };
+  function _owFreshState(opts) {
+    opts = opts || {};
+    return {
+      step: 1, licenseValid: false, licenseChecked: false, licenseError: '', licenseBusy: false,
+      packs: [], packListFailed: false, packFile: null, packName: '', processCode: '',
+      importedPackFile: null, packImported: false,
+      providers: [], providerId: '', llmTested: false, llmMessage: '', llmBusy: false,
+      sourcePage: typeof opts.sourcePage === 'string' ? opts.sourcePage : null,
+      intent: typeof opts.intent === 'string' ? opts.intent : null
+    };
+  }
+  var _ow = _owFreshState();
+
+  /** 打包版正式模式：许可证是第一步、必需、不可跳过（R19/R20）。开发与测试环境不强制。 */
+  function _owLicenseRequired() {
+    return window._appPackaged === true && window._runtimeMode === 'PRODUCTION';
+  }
 
   // ── 首启自动触发：admin + 库内无用户任务 + 本机从未展示过一次 ──
+  // 例外（R20）：打包版正式模式下没有有效许可证时，无论是否展示过，都要把向导（许可证一步）打开——
+  // 没有许可证，图谱编辑等功能都不可用，不能让使用者自己去找入口。
   window.onboardingMaybeAutoShow = async function () {
     try {
       if (!currentUserInfo || currentUserInfo.role !== 'admin') return;
+      // 启动时的运行模式读取是异步的：没拿到「是否打包版」之前不能误判为可跳过
+      if (window._appPackaged === undefined && window.api && window.api.runtime && window.api.runtime.getMode) {
+        try {
+          var rr = await window.api.runtime.getMode();
+          var rd = (typeof window.gwUnwrap === 'function') ? window.gwUnwrap(rr) : (rr && rr.data);
+          if (rd) { window._appPackaged = !!rd.packaged; if (!window._runtimeMode && rd.mode) window._runtimeMode = rd.mode; }
+        } catch (e) { /* 读取失败按非打包版处理 */ }
+      }
+      if (_owLicenseRequired() && window.api && window.api.license) {
+        var ls = null;
+        try { ls = await window.api.license.getStatus(); } catch (e) { ls = null; }
+        if (!(ls && ls.valid)) { window.onboardingOpen(); return; }
+      }
       var seen = false;
       try { seen = localStorage.getItem(LS_SHOWN_KEY) === '1'; } catch (e) { /* 隐私模式等：视为未见过 */ }
       if (seen) return;
@@ -38,55 +66,18 @@
     } catch (e) { /* 向导只是引导，探测失败静默跳过，不阻断登录 */ }
   };
 
-  // ── 手动重新打开（设置页 U2 重开入口 / U3 空状态引导按钮 均调此函数）──
+  // ── 手动重新打开（设置页重开入口 / 空状态引导按钮 / 驾驶舱开工清单 均调此函数）──
   window.onboardingOpen = async function (opts) {
     opts = opts && typeof opts === 'object' ? opts : {};
     try { localStorage.setItem(LS_SHOWN_KEY, '1'); } catch (e) {}
-    _ow = {
-      step: 1, packs: [], packListFailed: false, packFile: null, packName: '', processCode: '',
-      importedPackFile: null, packImported: false, demoStatus: null, demoInstallSupported: false,
-      bookId: null, bookActive: false,
-      demoInstalled: false, detailCount: 0,
-      sourcePage: typeof opts.sourcePage === 'string' ? opts.sourcePage : null,
-      intent: typeof opts.intent === 'string' ? opts.intent : null,
-    };
-    if (!currentUserInfo || currentUserInfo.role !== 'admin') _ow.step = 3;
+    _ow = _owFreshState(opts);
+    if (!currentUserInfo || currentUserInfo.role !== 'admin') _ow.step = 4;
     await _owRefreshStatus();
     _owRender();
   };
   window.onboardingOpenFromEmpty = function (sourcePage, intent) {
     return window.onboardingOpen({ sourcePage: sourcePage || null, intent: intent || null });
   };
-
-  // E2/T2-2：经济模块已下线（默认关）时价格账套本就不会生成/激活，
-  // 「账套已激活」不应作为第②步的完成判据，否则向导会卡在「请重试」死循环。
-  /**
-   * V6.7 J77：当前是否正式生产模式。
-   *
-   * 实测缘由：PRODUCTION 下演示数据在服务层是**硬拒**的（A-01 禁令①），
-   * 而向导第二步仍然把「安装演示数据」作为主按钮推给用户。按永久规则
-   * 「发现『要使用者手动绕过』时，默认答案是让软件自己兜住」——
-   * 正确做法是**根本不把人引向一个必定被拒的动作**，而不是让他点了再看提示。
-   */
-  function _owProductionMode() {
-    return window._runtimeMode === 'PRODUCTION';
-  }
-
-  function _owStep2Ready() {
-    // 生产模式下演示数据不会安装、也不该安装：这一步没有"未就绪"可言，直接视为已交代清楚。
-    if (_owProductionMode() || !_ow.demoInstallSupported) return true;
-    var econOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
-    return _ow.demoInstalled && (!econOn || _ow.bookActive);
-  }
-
-  function _owSyncDemoScope() {
-    var supportedProcessCode = _ow.demoStatus && _ow.demoStatus.supported_process_code;
-    _ow.demoInstallSupported = !!_ow.processCode && !!supportedProcessCode && _ow.processCode === supportedProcessCode;
-    _ow.demoInstalled = _ow.demoInstallSupported && !!(_ow.demoStatus && _ow.demoStatus.installed);
-    _ow.bookId = _ow.demoInstallSupported ? (_ow.demoStatus.book_id || null) : null;
-    _ow.bookActive = _ow.demoInstallSupported && !!_ow.demoStatus.book_active;
-    _ow.detailCount = _ow.demoInstallSupported ? (_ow.demoStatus.installed_detail_count || 0) : 0;
-  }
 
   function _owSelectedPack() {
     for (var i = 0; i < _ow.packs.length; i++) {
@@ -102,7 +93,7 @@
     }
     if (!selected) {
       _ow.packFile = null; _ow.packName = ''; _ow.processCode = ''; _ow.packImported = false;
-      _owSyncDemoScope(); _owRender(); return;
+      _owRender(); return;
     }
     var manifest = selected.manifest || {};
     _ow.packFile = selected.file;
@@ -110,17 +101,29 @@
     // renamed import paths retain the effective code returned by the importer for this session.
     if (_ow.importedPackFile !== selected.file) _ow.processCode = manifest.process_code || '';
     _ow.packImported = !!selected.imported || _ow.importedPackFile === selected.file;
-    _owSyncDemoScope();
-    if (_ow.step === 1 && _ow.packImported) _ow.step = 2;
+    _owRender();
+  };
+
+  window._owSelectProvider = function (id) {
+    _ow.providerId = typeof id === 'string' ? id : '';
+    _ow.llmTested = false;
+    _ow.llmMessage = '';
     _owRender();
   };
 
   gwRegisterActions({
     'onboarding.selectPack': function (el) { window._owSelectPack(el && el.value); },
+    'onboarding.selectProvider': function (el) { window._owSelectProvider(el && el.value); },
   });
 
   async function _owRefreshStatus() {
     if (!currentUserInfo || currentUserInfo.role !== 'admin') return;
+    // 许可证：读不到状态（接口不存在/失败）时按「未导入」处理，由 _owLicenseRequired 决定能不能跳过
+    try {
+      var ls = (window.api && window.api.license) ? await window.api.license.getStatus() : null;
+      _ow.licenseValid = !!(ls && ls.valid);
+    } catch (e) { _ow.licenseValid = false; }
+    _ow.licenseChecked = true;
     try {
       var pr = await window.api.pack.listBundled();
       if (pr && pr.ok && Array.isArray(pr.data)) {
@@ -143,19 +146,26 @@
       }
     } catch (e) { _ow.packListFailed = true; _ow.packs = []; }
     try {
-      var dr = await window.api.demo.status();
-      _ow.demoStatus = dr && dr.ok && dr.data ? dr.data : null;
-    } catch (e) { /* 忽略 */ }
-    _owSyncDemoScope();
-    if (_ow.step === 1 && _ow.packImported) _ow.step = 2;
-    if (_ow.step === 2 && _owStep2Ready()) _ow.step = 3;
+      var mr = (window.api && window.api.model && window.api.model.listProviders) ? await window.api.model.listProviders() : [];
+      _ow.providers = Array.isArray(mr) ? mr : [];
+      if (!_ow.providerId) {
+        var pick = _ow.providers.filter(function (p) { return p && p.enabled && p.is_default; })[0]
+          || _ow.providers.filter(function (p) { return p && p.enabled; })[0]
+          || _ow.providers[0];
+        _ow.providerId = pick ? pick.id : '';
+      }
+    } catch (e) { _ow.providers = []; }
+    // 已完成的步骤自动跳过：许可证有效 → 工艺包；工艺包已载入 → 大模型
+    if (_ow.step === 1 && _ow.licenseValid) _ow.step = 2;
+    if (_ow.step === 2 && _ow.packImported) _ow.step = 3;
   }
 
   function _owStepperHtml() {
     var steps = [
-      { key: 1, label: '选择工艺模板' },
-      { key: 2, label: '安装演示数据' },
-      { key: 3, label: '开始使用' }
+      { key: 1, label: '导入许可证' },
+      { key: 2, label: '选择工艺包' },
+      { key: 3, label: '配置大模型' },
+      { key: 4, label: '导入第一份数据' }
     ];
     return '<div class="flow-steps" style="margin-bottom:16px;flex-wrap:wrap">' + steps.map(function (s) {
       var state = s.key < _ow.step ? 'done' : (s.key === _ow.step ? 'active' : 'todo');
@@ -173,7 +183,25 @@
       '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.6">' + escapeHtml(t(desc)) + '</div></div></div>';
   }
 
-  function _owStep1Body() {
+  // ── ① 许可证 ──
+  function _owLicenseBody() {
+    var required = _owLicenseRequired();
+    if (_ow.licenseValid) {
+      return _owLead('key', '许可证已就绪', '本机已有有效许可证，可以继续。') +
+        '<div style="display:flex;align-items:center;gap:6px;color:var(--success)">' + window.icon('check', { size: 14 }) + escapeHtml(t('许可证有效')) + '</div>';
+    }
+    return _owLead('key', '导入许可证',
+      required
+        ? '许可证是使用本软件的前提：请粘贴或选择许可证文件，验证通过后才能继续。'
+        : '请粘贴或选择许可证文件并验证导入；当前环境不强制，也可暂时跳过，稍后到「系统设置 → 许可证」导入。') +
+      '<textarea id="owLicenseText" rows="6" class="gw-input" style="width:100%;box-sizing:border-box;font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))" ' +
+        'placeholder="' + escapeHtml(t('在此粘贴许可证内容…')) + '"></textarea>' +
+      '<div style="margin-top:6px">' + gwButton({ label: '选择许可证文件', variant: 'outline', onclick: '_owPickLicenseFile()' }) + '</div>' +
+      (_ow.licenseError ? '<div role="alert" style="margin-top:8px;color:var(--danger);font-size:calc(12px * var(--font-scale))">' + escapeHtml(_ow.licenseError) + '</div>' : '');
+  }
+
+  // ── ② 工艺包 ──
+  function _owPackBody() {
     var done = _ow.packImported;
     var options = _ow.packs.map(function (pack) {
       var manifest = pack.manifest || {};
@@ -195,85 +223,146 @@
     var selectedStatus = done
       ? '<div style="display:flex;align-items:center;gap:6px;color:var(--success);margin-top:8px">' + window.icon('check', { size: 14 }) + escapeHtml(t('已载入所选工艺包：')) + escapeHtml(_ow.packName) + '</div>'
       : '';
-    return _owLead('package',
-      _owProductionMode() ? '载入所选标准工艺模板' : '选择并载入随包工艺',
-      _owProductionMode()
-        ? '载入所选工艺包中的规范化拓扑与字段字典；它不是现场数据，载入后请由现场工艺工程师按真实产线调整。'
-        : '从随软件预制的工艺包中选择一套模板。演示数据只会在该工艺包有对应支持时提供。') +
+    return _owLead('package', '载入所选标准工艺模板',
+      '载入所选工艺包中的规范化拓扑与字段字典；它不是现场数据，载入后请由现场工艺工程师按真实产线调整。') +
       selection + emptyNotice + selectedStatus;
   }
 
-  function _owStep2Body() {
-    if (_owProductionMode()) {
-      return _owLead('shield', '这台机器是正式生产使用，不安装演示数据',
-        '演示业务数据（任务、工艺档案、SOP/知识库等）只用于演示和培训，'
-        + '装进生产库会和现场真实数据混在一起。所以这一步在正式生产模式下不执行。') +
-        '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.8">'
-        + escapeHtml(t('接下来请从「数据接入」导入本厂的历史数据，再建第一个分析任务。'))
-        + '<br>' + escapeHtml(t('确实需要先用演示数据走一遍流程的，请由管理员在系统设置里把运行模式切换到演示模式。'))
-        + '</div>';
-    }
-    if (!_ow.demoInstallSupported) {
-      return _owLead('info', '当前工艺包没有配套演示数据',
-        '已载入所选工艺模板。为避免混入其他工艺的演示业务数据，本向导不会执行演示数据安装。') +
-        '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.8">' +
-        escapeHtml(t('接下来可通过「数据接入」导入本厂历史数据，或创建第一个分析任务。')) + '</div>';
-    }
-    var ready = _owStep2Ready();
-    // E2/T2-2：经济模块已下线（默认关）时引导文案不提经济中心（账套本就不会生成/激活）
-    var econOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
-    return _owLead('zap', '安装并激活演示数据',
-      econOn
-        ? '生成针状焦黄金批次任务、放大档案、SOP/知识库等演示业务数据，并激活配套的虚构价格账套（否则经济中心毛利全为 0）。'
-        : '生成针状焦黄金批次任务、放大档案、SOP/知识库等演示业务数据。') +
-      (ready
-        ? '<div style="display:flex;align-items:center;gap:6px;color:var(--success)">' + window.icon('check', { size: 14 }) + escapeHtml(t('演示数据已安装并激活，共 ')) + fmtInt(_ow.detailCount) + '</div>'
-        : (_ow.demoInstalled ? '<div style="color:var(--warning,#d97706);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('演示数据已安装，账套尚未激活，请重试本步骤')) + '</div>' : ''));
+  // ── ③ 大模型 ──
+  function _owLlmBody() {
+    var options = _ow.providers.map(function (p) {
+      if (!p || !p.id) return '';
+      var label = (p.name || p.id) + (p.model_name ? ' · ' + p.model_name : '') + (p.provider_type === 'local' ? ' · ' + t('本地') : '');
+      return '<option value="' + escapeHtml(p.id) + '"' + (p.id === _ow.providerId ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
+    }).join('');
+    var current = null;
+    for (var i = 0; i < _ow.providers.length; i++) { if (_ow.providers[i] && _ow.providers[i].id === _ow.providerId) current = _ow.providers[i]; }
+    var needKey = !!(current && current.provider_type !== 'local');
+    var keyHtml = needKey
+      ? '<label for="owApiKey" style="display:block;font-size:calc(12px * var(--font-scale));margin:10px 0 5px;color:var(--text-secondary)">' + escapeHtml(t('接口密钥')) + '</label>' +
+        '<input id="owApiKey" type="password" autocomplete="off" class="gw-input" style="width:100%;box-sizing:border-box" placeholder="' +
+        escapeHtml(current && current.api_key_configured ? t('已配置；留空则沿用') : t('粘贴大模型接口密钥')) + '">'
+      : '';
+    return _owLead('cpu', '配置大模型',
+      '选择要用来做分析的大模型并测试连接。也可以点「稍后配置」，之后在「系统设置 → 大模型」里配置；没有大模型时无法开始分析。') +
+      '<label for="owProviderSelect" style="display:block;font-size:calc(12px * var(--font-scale));margin:10px 0 5px;color:var(--text-secondary)">' + escapeHtml(t('选择大模型')) + '</label>' +
+      '<select id="owProviderSelect" class="gw-select" style="width:100%" ' + gwAction.on('change', 'onboarding.selectProvider') + ' ' + (_ow.providers.length ? '' : 'disabled') + '>' +
+        (options || '<option value="">' + escapeHtml(t('暂无可选的大模型')) + '</option>') + '</select>' +
+      keyHtml +
+      (_ow.llmMessage ? '<div role="status" style="margin-top:8px;font-size:calc(12px * var(--font-scale));color:' + (_ow.llmTested ? 'var(--success)' : 'var(--warning,#d97706)') + '">' + escapeHtml(_ow.llmMessage) + '</div>' : '');
   }
 
-  function _owStep3Body(forOperator) {
-    return _owLead('rocket', forOperator ? '开始使用' : '一切就绪',
-      forOperator
-        ? '演示数据由管理员统一配置。点击「开始使用」进入分析任务中心，页面顶部的流程条会带你走完一遍完整流程：建任务 → 录入数据 → 提交分析 → 查看建议 → 执行反馈。'
-        : (_owProductionMode()
-          // J77 实测：生产库里演示数据一条都没有（也装不了），这句话是假的。
-          ? '工艺模板已就位。点击「开始使用」进入分析任务中心，页面顶部的流程条会带你走完一遍完整流程：建任务 → 录入数据 → 提交分析 → 查看建议 → 执行反馈。'
-          : (_ow.demoInstallSupported && _ow.demoInstalled
-            ? '演示工艺与数据已准备好。点击「开始使用」进入分析任务中心，页面顶部的流程条会带你走完一遍完整流程：建任务 → 录入数据 → 提交分析 → 查看建议 → 执行反馈。'
-            : '所选工艺模板已就位。该工艺暂无配套演示数据，可从数据接入导入本厂数据或直接新建分析任务。')));
+  // ── ④ 第一份数据 ──
+  function _owDataBody() {
+    return _owLead('upload', '导入第一份数据',
+      '从「数据接入」选一份 DCS/历史数据文件：系统自动识别表头，只在第一次问你确认对应关系，之后同格式文件不再询问；导入后一步就能用这份数据建任务并开始分析。') +
+      '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.8">' +
+      escapeHtml(t('也可以直接新建分析任务，手工录入工艺数据。')) + '</div>';
+  }
+
+  function _owOperatorBody() {
+    return _owLead('rocket', '开始使用',
+      '点击「开始使用」进入分析任务中心，页面顶部的流程条会带你走完一遍完整流程：导入或录入数据 → 建任务 → 开始分析 → 查看建议并决策 → 执行反馈。');
   }
 
   function _owRender() {
     var admin = !!(currentUserInfo && currentUserInfo.role === 'admin');
     var title = t('首次使用向导');
     var body, footer;
+    var required = _owLicenseRequired();
+    var mustImportLicense = admin && _ow.step === 1 && !_ow.licenseValid && required;
     if (!admin) {
-      body = _owStep3Body(true);
+      body = _owOperatorBody();
       footer = gwButton({ label: '开始使用', variant: 'primary', onclick: '_owFinish()' }) +
         gwButton({ label: '跳过', variant: 'outline', onclick: '_owSkip()' });
     } else if (_ow.step === 1) {
-      body = _owStepperHtml() + _owStep1Body();
+      body = _owStepperHtml() + _owLicenseBody();
+      footer = gwButton({
+        label: _ow.licenseValid ? '下一步' : '验证并导入', variant: 'primary',
+        onclick: _ow.licenseValid ? '_owGoStep(2)' : '_owDoImportLicense()', disabled: _ow.licenseBusy
+      }) + (_ow.licenseValid || required ? '' : gwButton({ label: '暂时跳过', variant: 'outline', onclick: '_owGoStep(2)' }));
+    } else if (_ow.step === 2) {
+      body = _owStepperHtml() + _owPackBody();
       footer = gwButton({
         label: _ow.packImported ? '下一步' : '一键装配所选工艺', variant: 'primary',
-        onclick: _ow.packImported ? '_owGoStep(2)' : '_owDoImportPack()', disabled: !_ow.packImported && !_ow.packFile
-      }) + gwButton({ label: '跳过本向导', variant: 'outline', onclick: '_owSkip()' });
-    } else if (_ow.step === 2) {
-      var ready = _owStep2Ready();
-      body = _owStepperHtml() + _owStep2Body();
-      footer = gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(1)' }) +
-        // 生产模式下 ready 恒真（见 _owStep2Ready），因此这里给出的始终是「下一步」，
-        // 不存在一个点下去必被服务层拒绝的按钮。
-        gwButton({ label: ready ? '下一步' : '安装演示数据', variant: 'primary', onclick: ready ? '_owGoStep(3)' : '_owDoInstallDemo()' }) +
+        onclick: _ow.packImported ? '_owGoStep(3)' : '_owDoImportPack()', disabled: !_ow.packImported && !_ow.packFile
+      }) + gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(1)' }) +
         gwButton({ label: '跳过本向导', variant: 'outline', onclick: '_owSkip()' });
+    } else if (_ow.step === 3) {
+      body = _owStepperHtml() + _owLlmBody();
+      footer = gwButton({
+        label: _ow.llmTested ? '下一步' : '保存并测试连接', variant: 'primary',
+        onclick: _ow.llmTested ? '_owGoStep(4)' : '_owDoSaveAndTestLlm()', disabled: _ow.llmBusy || (!_ow.llmTested && !_ow.providerId)
+      }) + gwButton({ label: '稍后配置', variant: 'outline', onclick: '_owGoStep(4)' }) +
+        gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(2)' });
     } else {
-      body = _owStepperHtml() + _owStep3Body(false);
-      footer = gwButton({ label: '开始使用', variant: 'primary', onclick: '_owFinish()' });
+      body = _owStepperHtml() + _owDataBody();
+      footer = gwButton({ label: '打开数据导入', variant: 'primary', onclick: '_owOpenImport()' }) +
+        gwButton({ label: '稍后再说', variant: 'outline', onclick: '_owFinish()' }) +
+        gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(3)' });
     }
-    showModal(title, '<div style="min-width:360px;max-width:440px">' + body + '</div>', footer, false);
+    // 必需的许可证一步不允许点遮罩/Esc 关掉；其余步骤可以
+    showModal(title, '<div style="min-width:360px;max-width:440px">' + body + '</div>', footer, false, { dismissible: !mustImportLicense });
   }
 
-  window._owGoStep = function (n) { _ow.step = n; _owRender(); };
+  window._owGoStep = function (n) {
+    // 必需的许可证一步：没有有效许可证时，任何入口都不能越过它（按钮本就不提供，这里再守一道）
+    if (n > 1 && _ow.step === 1 && !_ow.licenseValid && _owLicenseRequired()) { _owRender(); return; }
+    _ow.step = n; _owRender();
+  };
 
+  // ── ① 导入许可证：粘贴内容 / 选择文件 → 既有 license.import（验证签名、机器绑定、有效期）──
+  window._owPickLicenseFile = function () {
+    var fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.json,.lic,.license';
+    fileInput.style.display = 'none';
+    document.body.appendChild(fileInput);
+    fileInput.addEventListener('change', function () {
+      var file = fileInput.files && fileInput.files[0];
+      if (!file) { document.body.removeChild(fileInput); return; }
+      var reader = new FileReader();
+      reader.onload = function (e) {
+        var box = document.getElementById('owLicenseText');
+        if (box) box.value = String(e.target.result || '');
+        document.body.removeChild(fileInput);
+      };
+      reader.onerror = function () {
+        document.body.removeChild(fileInput);
+        showToast(t('读取许可证文件失败'), 'error');
+      };
+      reader.readAsText(file);
+    });
+    fileInput.click();
+  };
+
+  window._owDoImportLicense = async function () {
+    var box = document.getElementById('owLicenseText');
+    var text = box ? String(box.value || '').trim() : '';
+    if (!text) {
+      _ow.licenseError = t('请先粘贴或选择许可证内容');
+      _owRender();
+      return;
+    }
+    _ow.licenseBusy = true; _ow.licenseError = '';
+    var res = null;
+    try { res = await window.api.license.import(text); }
+    catch (e) { res = { ok: false, error: gwApiErr(e, t('未知错误')) }; }
+    _ow.licenseBusy = false;
+    if (res && res.ok) {
+      _ow.licenseValid = true;
+      if (window._refreshLicenseStatus) window._refreshLicenseStatus();
+      showToast(t('许可证导入成功'), 'success');
+      _ow.step = 2;
+      await _owRefreshStatus();
+      _owRender();
+      return;
+    }
+    _ow.licenseError = t('许可证验证失败：') + ((res && res.error) ? String(res.error) : t('未知错误'));
+    _owRender();
+  };
+
+  // ── ② 载入工艺包 ──
   window._owDoImportPack = async function () {
     if (!_ow.packFile) { showToast(t('请先从清单中选择一套随包工艺'), 'error'); return; }
     var opts = { strategy: 'skip' };
@@ -297,50 +386,44 @@
     if (importedManifest && typeof importedManifest.pack_name === 'string') _ow.packName = importedManifest.pack_name;
     _ow.importedPackFile = _ow.packFile;
     _ow.packImported = true;
-    _owSyncDemoScope();
     showToast(t('所选工艺包已装配'), 'success');
-    _ow.step = 2;
+    _ow.step = 3;
     await _owRefreshStatus();
     _owRender();
   };
 
-  window._owDoInstallDemo = async function () {
-    if (!_ow.demoInstallSupported) {
-      showToast(t('当前所选工艺没有配套演示数据'), 'info');
-      _ow.step = 3; _owRender(); return;
-    }
-    var res = await window.withCapability('demo.manage', t('安装演示数据将写入演示任务/放大/SOP 等业务行，请输入密码确认'),
-      function (tok) { return window.api.demo.install(tok); });
-    if (res === null) return; // 用户取消：停在当前步
-    if (!res || !res.ok) {
-      if (res && res.errorCode === 'UNAUTHORIZED') { showToast(t('仅管理员可执行该步骤'), 'error'); return; }
-      showToast(t('安装失败：') + gwApiErr(res, t('未知')), 'error');
-      return;
-    }
-    var bookId = null;
-    try {
-      var st = await window.api.demo.status();
-      if (st && st.ok && st.data) bookId = st.data.book_id;
-    } catch (e) { /* 状态查询失败不阻断，激活步跳过 */ }
-    // E2/T2-5：演示账套由建库时的内置种子无条件创建（不受总开关影响），book_id 恒非空；
-    // 但激活它要走 econ:activateBook，经济模块关闭时该通道未注册、window.api.econ 为
-    // undefined，此处必须先判 moduleEnabled 再调用，否则直接抛错（且不在 try/catch 内）。
-    var econOnForActivation = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
-    if (bookId != null && econOnForActivation) {
-      var actRes = await window.withCapability('econ.edit', t('激活演示价格账套用于经济中心核算演示，请输入密码确认'),
-        function (tok) { return window.api.econ.activateBook(bookId, tok); });
-      if (actRes === null) {
-        showToast(t('演示数据已安装，账套激活已取消，可重新点击本步骤完成激活'), 'info');
-        await _owRefreshStatus(); _owRender(); return;
-      }
-      if (!actRes.ok) {
-        showToast(t('账套激活失败：') + gwApiErr(actRes, t('未知错误')), 'error');
-        await _owRefreshStatus(); _owRender(); return;
-      }
-    }
-    showToast(t('演示数据安装完成'), 'success');
-    await _owRefreshStatus();
+  // ── ③ 保存并测试大模型连接（密钥只从输入框读取，用后清空，不进入状态）──
+  window._owDoSaveAndTestLlm = async function () {
+    if (!_ow.providerId || _ow.llmBusy) return;
+    var keyBox = document.getElementById('owApiKey');
+    var apiKey = keyBox ? String(keyBox.value || '') : '';
+    var config = { id: _ow.providerId, enabled: true };
+    if (apiKey) config.api_key = apiKey;   // 留空 → 服务端保留已存密钥
+    if (keyBox) keyBox.value = '';
+    apiKey = '';
+    _ow.llmBusy = true; _ow.llmMessage = t('正在保存并测试连接…'); _ow.llmTested = false;
     _owRender();
+    var ok = false;
+    var message = '';
+    try {
+      var saved = await window.api.model.saveProvider(config);
+      if (saved && saved.ok === false) throw Object.assign(new Error(saved.errorMsg || saved.error || ''), { envelope: saved });
+      var test = await window.api.model.testConnection(_ow.providerId);
+      ok = !!(test && test.success);
+      message = ok ? t('连接成功，可以用它开始分析') : t('连接失败：') + ((test && test.message) ? String(test.message) : t('未知错误'));
+    } catch (e) {
+      message = t('保存或测试失败：') + gwApiErr(e && e.envelope ? e.envelope : e, t('未知错误'));
+    }
+    _ow.llmBusy = false; _ow.llmTested = ok; _ow.llmMessage = message;
+    if (ok) await _owRefreshStatus();
+    _owRender();
+  };
+
+  // ── ④ 打开数据接入的三步导入 ──
+  window._owOpenImport = function () {
+    closeModal();
+    window._dgPipelineView = 'operator';
+    switchPage('page-data-gateway');
   };
 
   window._owSkip = function () { closeModal(); };
@@ -349,11 +432,6 @@
     closeModal();
     var destination = _ow.sourcePage || 'page-task-center';
     switchPage(destination);
-    // 业务页空态发起的安装完成后，导航本身会触发一次渲染；再延迟刷新可覆盖
-    // 同页未发生 page change 的场景，保证新账套/绑定立即可见。
-    if (destination === 'page-economics-center' && typeof renderEconomicsCenter === 'function') {
-      setTimeout(function () { renderEconomicsCenter(); }, 80);
-    }
   };
 
 })();

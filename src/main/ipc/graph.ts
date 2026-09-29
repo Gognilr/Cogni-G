@@ -861,7 +861,7 @@ export function registerGraphHandlers(ctx: IpcContext): void {
       const { licenseService: ls } = require('../../services/license-service') as typeof import('../../services/license-service');
       ls.requireFeature('graph.retire');
     } catch (e) {
-      return ipcErr('FEATURE_NOT_LICENSED', `功能 graph.retire 未授权：${(e as Error).message}`);
+      return ipcErr('FEATURE_NOT_LICENSED', (e as Error).message);
     }
 
     try {

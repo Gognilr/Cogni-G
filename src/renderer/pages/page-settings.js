@@ -25,6 +25,7 @@ function _settingsNavGroups() {
       { key: 'storage',   icon: 'archive', label: '存储维护' },
       { key: 'backup',    icon: 'save',    label: '数据备份' },
       { key: 'demo_data', icon: 'zap',     label: '演示数据' },
+      { key: 'plant_calendar', icon: 'calendar', label: '工厂日历' },
     ] },
     { title: '系统', items: [
       { key: 'release', icon: 'package',  label: '版本与安装' },
@@ -111,6 +112,9 @@ function renderSettingsTabContent(allSettings, currentTheme) {
     // 6.2：数据备份中心迁入系统设置 Tab（复用 page-backup.js 的 renderBackup，渲染到此容器）
     tabEl.innerHTML = '<div id="settingsBackupBody">' + loading + '</div>';
     if (typeof renderBackup === 'function') renderBackup();
+  } else if (currentSettingsTab === 'plant_calendar') {
+    tabEl.innerHTML = loading;
+    renderPlantCalendarSettingsTab(tabEl);
   } else if (currentSettingsTab === 'demo_data') {
     tabEl.innerHTML = renderDemoDataSection();
     _refreshSettingsDemoStatus();
@@ -257,6 +261,31 @@ window.settingsFixHealthItem = async function(id, btn) {
     if (btn) { btn.disabled = false; }
   }
 };
+
+// V6.8 S1-7：工厂日历（生产日、班次、检修期）——原在工艺图谱工具栏，与图谱编辑无关，挪到系统设置。
+async function renderPlantCalendarSettingsTab(tabEl) {
+  if (!tabEl) return;
+  var procs = [];
+  try {
+    var r = await window.api.graph.listProcesses();
+    procs = (r && r.ok && Array.isArray(r.data)) ? r.data : (Array.isArray(r) ? r : []);
+  } catch (e) { procs = []; }
+  var options = procs.map(function(p) {
+    return '<option value="' + escapeHtml(p.process_code) + '">' + escapeHtml(p.process_name || p.process_code) + '</option>';
+  }).join('');
+  tabEl.innerHTML =
+    '<div class="data-panel" style="padding:16px">' +
+      '<div class="data-panel-title" style="margin-bottom:6px">' + t('工厂日历') + '</div>' +
+      '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:12px;line-height:1.7">' +
+        t('配置各工艺的生产日、班次与检修期；分析时据此判断数据是否处在稳定生产期。') + '</div>' +
+      (procs.length
+        ? '<div style="display:flex;gap:8px;align-items:center">' +
+            '<select id="settingsPlantCalendarProcess" class="gw-select" style="min-width:220px">' + options + '</select>' +
+            '<button class="btn btn-primary btn-sm" ' + gwAction('settings.openPlantCalendar') + '>' + t('配置工厂日历') + '</button>' +
+          '</div>'
+        : '<div style="color:var(--text-muted)">' + t('还没有工艺，请先载入工艺包后再配置。') + '</div>') +
+    '</div>';
+}
 
 window.switchSettingsTab = function(tab) {
   if (tab === 'models') tab = 'model_config'; // 2026-06-09：模型配置已并入系统设置 Tab
@@ -1829,6 +1858,10 @@ gwRegisterActions({
   // 'general'→'appearance' 归一化，行为原样保留；test/smoke-actions.js 的两处
   // [onclick*="switchSettingsTab('sandbox'/'general')"] 选择器需改指 settings.switchTab）
   'settings.switchTab': function (tab) { switchSettingsTab(tab); },
+  'settings.openPlantCalendar': function () {
+    var sel = document.getElementById('settingsPlantCalendarProcess');
+    if (sel && sel.value && typeof window.pgOpenPlantCalendar === 'function') window.pgOpenPlantCalendar(sel.value);
+  },
 
   // 许可证 Tab 降级视图
   'settings.showLicenseImportModal': function () { showLicenseImportModal(); },

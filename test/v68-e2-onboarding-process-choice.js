@@ -25,6 +25,9 @@ function makeHarness(packList) {
   const win = {
     _runtimeMode: 'DEMO',
     api: {
+      // V6.8 S1-6：向导第一步是许可证；本测试守的是「工艺包选择」，所以这里给一个有效许可证，让向导直接落在工艺包一步
+      license: { getStatus: async () => ({ valid: true }) },
+      model: { listProviders: async () => [] },
       pack: packApi,
       demo: { status: async () => ({ ok: true, data: {
         supported_process_code: 'legacy_demo', installed: false, book_id: null,
@@ -78,8 +81,10 @@ async function main() {
   harness.actions['onboarding.selectPack']({ value: 'fcc.cgpack' });
   assert(!/<button disabled>一键装配所选工艺<\/button>/.test(harness.view.footer), '选择 FCC 后应开放装配动作');
   await harness.win._owDoImportPack();
-  assert(harness.view.body.includes('该工艺暂无配套演示数据'), 'FCC 应进入不安装其他工艺演示数据的明确引导');
-  assert(!harness.view.body.includes('演示工艺与数据已准备好'), '不得把其它工艺的演示数据误报为 FCC 配套数据');
+  // V6.8 S1-6：向导不再有「安装演示数据」一步（客户只有正式模式，演示走沙盘）。装配完工艺包直接进入「配置大模型」，
+  // 且不得出现任何演示数据的说法（原断言守的是「不把其它工艺的演示数据误报为 FCC 配套数据」，现在该说法整体不存在）。
+  assert(harness.view.body.includes('配置大模型'), '装配完工艺包应进入配置大模型一步');
+  assert(!harness.view.body.includes('演示'), '向导不得再出现演示数据的说法');
 
   const importedFcc = makeHarness([{ ...fcc, imported: true }]);
   await importedFcc.win.onboardingOpen();

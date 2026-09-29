@@ -44,6 +44,33 @@ export type LicenseFeature =
   | 'scaleup'                // 放大中心整页（小试→中试→生产推演）
   | string;
 
+/**
+ * V6.8 S1-7（R20）：许可功能的中文名——被拒时的提示只写人话，不外露 `cognigraph.edit` 之类的内部权限码。
+ * 与渲染层 `HumanLabels.enumLabel('licenseFeature', …)` 是同一份口径（test:v68-s1-graph-humanize 校验两边键与文案一致）。
+ */
+export const LICENSE_FEATURE_LABELS: Record<string, string> = {
+  'ml.train': '本地 ML 训练与预测',
+  'offline.cdp': 'CDP 离线数据包',
+  'multi.model.dispatch': '多模型并行调度',
+  'causal.dag': '贝叶斯 DAG 因果推断',
+  'cognigraph.edit': '工艺图谱编辑',
+  'graphrag.inference': 'GraphRAG 子图推理',
+  'dxf.import': 'DXF/P&ID 图纸导入',
+  'active.sampling': '高级主动补采样',
+  'econ.advanced': '经济中心进阶功能',
+  'scaleup': '研发放大推演',
+  'doe': '实验设计 DOE',
+  'graph.retire': '工艺图谱退役',
+};
+
+/** 许可被拒时给使用者看的话：不含功能码、版本档位码与已授权功能清单，并指向「系统设置 → 许可证」。 */
+export function licenseDeniedMessage(feature: string, hasValidLicense: boolean): string {
+  const label = LICENSE_FEATURE_LABELS[feature] || '该功能';
+  return hasValidLicense
+    ? `当前许可证不包含「${label}」。请到「系统设置 → 许可证」查看已授权的功能，或联系供应商升级许可证后再使用。`
+    : `当前尚未导入有效的许可证，无法使用「${label}」。请到「系统设置 → 许可证」导入许可证后再使用。`;
+}
+
 export interface LicensePayload {
   /** 许可证格式版本，当前为 1 */
   version: number;
@@ -170,13 +197,10 @@ export class LicenseService {
   requireFeature(feature: LicenseFeature): void {
     const status = this.getLicenseStatus();
     if (!status.valid && !status.in_grace_period) {
-      throw new Error(`功能 ${feature} 需要有效的许可证（当前未导入许可证）`);
+      throw new Error(licenseDeniedMessage(feature, false));
     }
     if (!status.features.includes(feature)) {
-      throw new Error(
-        `功能 ${feature} 未在当前许可证中授权（当前版本：${status.tier ?? '未授权'}，` +
-        `已授权功能：${status.features.join('、') || '无'}）`,
-      );
+      throw new Error(licenseDeniedMessage(feature, true));
     }
   }
 
@@ -195,10 +219,7 @@ export class LicenseService {
     const status = this.getLicenseStatus();
     if (!status.valid && !status.in_grace_period) return; // 演示态放行（无证=全显可用）
     if (!status.features.includes(feature)) {
-      throw new Error(
-        `功能 ${feature} 未在当前许可证中授权（当前版本：${status.tier ?? '未授权'}，` +
-        `已授权功能：${status.features.join('、') || '无'}）`,
-      );
+      throw new Error(licenseDeniedMessage(feature, true));
     }
   }
 

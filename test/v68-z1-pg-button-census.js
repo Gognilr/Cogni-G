@@ -53,7 +53,7 @@ const NOT_REACHED = {
   'pg.runRootCausePath': '根因证据路径只对「按确认生产批次冻结」的数据提供（文件来源数据只有图上结构，挂根因名下会误导，界面不渲染该按钮）；普查夹具是回填得到的文件来源数据。服务由 v62-w3-rca 守护',
   'pg.dictDeriveEconomics': '经济模块默认关闭（E1 下线），字段字典不渲染「推导经济系数」按钮——按设计不可见',
   'pg.refreshNodeLoss': '「健康经济损失」卡片随经济模块关闭整块不渲染（E2/T2-2）——按设计不可见',
-  'pg.retireOldTables': '退役按钮只在退役前置条件全部满足时渲染，新库不满足；退役本身由 V6.7 J1（graph.retire）门守护',
+  // V6.8 S1-7：旧表「退役管理」界面入口已整块删除（pg.retireOldTables / 菜单项），不再声明也不再渲染；主进程 handler 保留，由 V6.7 J1（graph.retire）门守护
   // Z1 ㊽：叠加 / 回放 / 子图建任务原排除于此（夹具没有证据快照）。现以「历史库回填建任务」夹具（同事务冻结文件来源快照）
   // 经真实入口 openTaskOnGraph 进入任务数据条普查，三项已移出本表。
 };
@@ -61,7 +61,7 @@ const NOT_REACHED = {
 /** 派发型 action：同名不同参数是不同功能，按「名+参数」去重。 */
 const DISPATCHERS = new Set(['pg.mgmt', 'pg.runDictAction', 'pg.runContextAction', 'pg.dictSwitchTab', 'pg.areaStageTab']);
 /** 高危：普查结束后单独触发。 */
-const HIGH_RISK = new Set(['pg.doResetBaseline', 'pg.retireOldTables']);
+const HIGH_RISK = new Set(['pg.doResetBaseline']);
 /** 破坏性：同一快照里排在最后触发。 */
 // failures / clicked 由普查引擎提供（main 里赋值）
 let failures = [];
@@ -176,6 +176,16 @@ async function main() {
 
     const modes = await win.evaluate(() => { const s = document.getElementById('pgViewMode'); return s ? Array.from(s.options).map(o => o.value) : []; });
     assert(modes.includes('config'), `视图模式里没有 config：${modes.join(',')}`);
+
+    // V6.8 S1-7：「事件记录」收进「更多」菜单、「工厂日历」挪到系统设置，工具栏上不再有直达按钮。
+    // 这两个弹层里的控件（新增/删除事件及确认、保存日历）改由本普查直接打开（深度 0），保持「声明的 pg.* 必须触发」覆盖不退；
+    // 必须排在所有「模式」态之前——经「更多」菜单进入要多两层，「确认删除」会超出下钻深度，而同名动作一旦在别处点过就不再重复触发。
+    await crawl('config·事件记录', at('config', async () => { await win.evaluate(() => window.pgOpenDeviceEventPanel()); await win.waitForTimeout(600); }), null);
+    await crawl('config·工厂日历（设置页入口）', at('config', async () => {
+      const pc = await win.evaluate(() => { const s = document.getElementById('pgProcessFilter'); const o = s && Array.from(s.options).find(x => x.value); return o ? o.value : ''; });
+      await win.evaluate((v) => window.pgOpenPlantCalendar(v || undefined), pc);
+      await win.waitForTimeout(600);
+    }), null);
 
     for (const m of modes) await crawl('模式·' + m, at(m), '#page-process-graph');
     for (const m of modes) await crawl(m + '·选中节点', at(m, () => graphEvent('node:click', { index: 0 })), '#page-process-graph');

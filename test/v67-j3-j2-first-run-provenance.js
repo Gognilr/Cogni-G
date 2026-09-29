@@ -301,27 +301,17 @@ app.whenReady().then(async () => {
         '真的装了演示业务数据却仍判为未安装——那这条判据反过来又失效了');
     });
 
-    check('C2 生产模式下向导不得给出「安装演示数据」这个必被拒的按钮', () => {
+    check('C2 向导不得给出「安装演示数据」这个必被拒的按钮（V6.8 S1-6 起整步移除，演示走沙盘）', () => {
       const wizardSrc = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'onboarding-wizard.js'), 'utf-8');
-      const at = wizardSrc.indexOf('function _owStep2Ready');
-      assert.ok(at > 0, '找不到 _owStep2Ready——扫描口径失效了');
-      const body = wizardSrc.slice(at, wizardSrc.indexOf('\n  }', at + 1));
-      assert.ok(/_owProductionMode\(\)/.test(body),
-        '第二步的就绪判定不看运行模式——生产模式下仍会把「安装演示数据」作为主按钮，'
-        + '而服务层对它是硬拒的（把绕过步骤交给了用户）');
-      // 判据的主语是「按钮怎么来的」：footer 里那个动作按钮由 ready 决定，
-      // 而 ready 在生产模式下必须为真 ⇒ 给出的是「下一步」。
-      const footerAt = wizardSrc.indexOf("onclick: ready ? '_owGoStep(3)' : '_owDoInstallDemo()'");
-      assert.ok(footerAt > 0, '第二步的按钮不再由 ready 决定，本条判据的前提已不成立，需要重写');
+      // 原判据守「生产模式下第二步的按钮由 ready 决定、不给必被拒的动作」；S1-6 把这一步整体删除，能力升级为：
+      // 向导里根本没有安装演示数据的入口，也不调用 demo.install。
+      assert.ok(!/_owDoInstallDemo|demo\.install|安装演示数据/.test(wizardSrc),
+        '向导里仍有安装演示数据的入口——生产库对它是硬拒的（把绕过步骤交给了用户）');
     });
 
-    check('C3 生产模式下不得再宣称「演示工艺与数据已准备好」（实测里一条演示数据都没有）', () => {
+    check('C3 向导不得再宣称「演示工艺与数据已准备好」（实测里一条演示数据都没有）', () => {
       const wizardSrc = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'onboarding-wizard.js'), 'utf-8');
-      const at = wizardSrc.indexOf('function _owStep3Body');
-      assert.ok(at > 0, '找不到 _owStep3Body——扫描口径失效了');
-      const body = wizardSrc.slice(at, wizardSrc.indexOf('\n  }', at + 1));
-      assert.ok(/_owProductionMode\(\)/.test(body),
-        '收尾文案不分运行模式——生产库里会说「演示工艺与数据已准备好」，而那句话是假的');
+      assert.ok(!/演示工艺与数据已准备好/.test(wizardSrc), '收尾文案仍会说「演示工艺与数据已准备好」，而生产库里那句话是假的');
     });
 
     console.log(`[TC67-J3-J2-FIRST-RUN-PROVENANCE] 通过 ${passed.length} 项`);

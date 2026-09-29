@@ -1,0 +1,141 @@
+
+> chemical-process-decision-client@1.1.5 test:v68-s1-graph-humanize
+> electron --no-sandbox test/v68-s1-graph-humanize.js
+
+[5927:0929/124539.404578:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[5927:0929/124539.524791:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[5927:0929/124539.524868:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[5927:0929/124539.524883:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[2026-09-29T12:45:39.632Z] [INFO ] [Migration] [DB Migration] 已应用 v2：V4.0 A1 经济核算快照表
+[2026-09-29T12:45:39.634Z] [INFO ] [Migration] [DB Migration] 已应用 v3：W3-7 field_code 全局唯一 DB 约束（cp_graph_node_metrics backstop）
+[2026-09-29T12:45:39.635Z] [INFO ] [Migration] [DB Migration] 已应用 v4：V4.0 A5 原料替代候选表
+[2026-09-29T12:45:39.635Z] [INFO ] [Migration] [DB Migration] 已应用 v5：V4.0 A8 碳排因子表
+[2026-09-29T12:45:39.636Z] [INFO ] [Migration] [DB Migration] 已应用 v6：V4.0 D1 沙盘培训会话表
+[2026-09-29T12:45:39.637Z] [INFO ] [Migration] [DB Migration] 已应用 v7：V4.0 B3 放大推演落工况点（风险敏感度复算依据）
+[2026-09-29T12:45:39.642Z] [INFO ] [Migration] [DB Migration] 已应用 v8：V4.0 D2 经济条目/字段绑定/碳因子 pack_id 溯源列（行业包经济段）
+[2026-09-29T12:45:39.643Z] [INFO ] [Migration] [DB Migration] 已应用 v9：V5.0 速赢项：historian 映射模板、批次谱系、SOP 文档
+[2026-09-29T12:45:39.644Z] [INFO ] [Migration] [DB Migration] 已应用 v10：V5.0 V5-4 DOE 实验战役与轮次表
+[2026-09-29T12:45:39.644Z] [INFO ] [Migration] [DB Migration] 已应用 v11：V5.0 V5-7 异常诊断会话日志表
+[2026-09-29T12:45:39.645Z] [INFO ] [Migration] [DB Migration] 已应用 v12：V5.0 V5-1 HAZOP 研究与分析行表
+[2026-09-29T12:45:39.645Z] [INFO ] [Migration] [DB Migration] 已应用 v13：V5.0 V5-2 MOC 变更管理：图谱快照 + 变更单表
+[2026-09-29T12:45:39.645Z] [INFO ] [Migration] [DB Migration] 已应用 v14：V5.0 V5-9 离线协作包交换台账表
+[2026-09-29T12:45:39.651Z] [INFO ] [Migration] [DB Migration] 已应用 v15：V4/V5 整改 O1：四张业务主表补业务单据号 code（PREFIX-YYYYMMDD-NNN）
+[2026-09-29T12:45:39.653Z] [INFO ] [Migration] [DB Migration] 已应用 v16：V4/V5 整改 O1：graph_snapshots 补 prev_sha256 哈希链（MOC 快照防篡改，报告第十节#4）
+[2026-09-29T12:45:39.659Z] [INFO ] [Migration] [DB Migration] 已应用 v17：V5.3 T1/T2 推演溯源与实测回录列
+[2026-09-29T12:45:39.660Z] [INFO ] [Migration] [DB Migration] 已应用 v18：V5.3 X2 经济全表聚合覆盖索引
+[2026-09-29T12:45:39.660Z] [INFO ] [Migration] [DB Migration] 已应用 v19：V5.3 E1 规则引擎 2.0 表达式约束规则表（跨字段关系 AST）
+[2026-09-29T12:45:39.661Z] [INFO ] [Migration] [DB Migration] 已应用 v20：V5.3 W1 HAZOP 引导词覆盖范围快照
+[2026-09-29T12:45:39.663Z] [INFO ] [Migration] [DB Migration] 已应用 v21：V5.3 X1 诊断症状关联字段
+[2026-09-29T12:45:39.667Z] [INFO ] [Migration] [DB Migration] 已应用 v22：V5.4 M2 机理关联式库及推演和反哺扩展列
+[2026-09-29T12:45:39.705Z] [INFO ] [Migration] [DB Migration] 已应用 v23：V5.5 W1/W3/E1/R1 工作流、HAZOP、实验记录与运行清单底座
+[2026-09-29T12:45:39.712Z] [INFO ] [Migration] [DB Migration] 已应用 v24：V1.1.5.6 F1 单机专家复核语义
+[2026-09-29T12:45:39.713Z] [INFO ] [Migration] [DB Migration] 已应用 v25：V1.1.5.6 F4 审计归档跨库锚点
+[2026-09-29T12:45:39.713Z] [INFO ] [Migration] [DB Migration] 已应用 v26：V1.1.5.6 R1 运行清单内容快照
+[2026-09-29T12:45:39.715Z] [INFO ] [Migration] [DB Migration] 已应用 v27：V1.1.5.6 P3 放大运行固化快照
+[2026-09-29T12:45:39.718Z] [INFO ] [Migration] [DB Migration] 已应用 v28：V1.1.5.6 P5 DOE 战役因子与随机设计
+[2026-09-29T12:45:39.727Z] [INFO ] [Migration] [DB Migration] 已应用 v29：V1.1.5.6 P8 受控实验与样品流转
+[2026-09-29T12:45:39.733Z] [INFO ] [Migration] [DB Migration] 已应用 v30：V1.1.5.6 P6/P7 训练暂存与实测来源
+[2026-09-29T12:45:39.733Z] [INFO ] [Migration] [DB Migration] 已应用 v31：V1.1.5.6 R3 报告注册表
+[2026-09-29T12:45:39.734Z] [INFO ] [Migration] [DB Migration] 已应用 v32：V1.1.5.6 R4 批次谱系事件
+[2026-09-29T12:45:39.744Z] [INFO ] [Migration] [DB Migration] 已应用 v33：V5.7 M2 实验训练适配执行收据
+[2026-09-29T12:45:39.744Z] [INFO ] [Migration] [DB Migration] 已应用 v34：V5.7 M3 可追溯模型注册表
+[2026-09-29T12:45:39.744Z] [INFO ] [Migration] [DB Migration] 已应用 v35：V5.7 M6 模型卡与工业验证证据门
+[2026-09-29T12:45:39.745Z] [INFO ] [Migration] [DB Migration] 已应用 v36：V5.6 I1 工艺包放大模板按工艺隔离
+[2026-09-29T12:45:39.746Z] [INFO ] [Migration] [DB Migration] 已应用 v37：V5.8 B1 经济字段正式核算必填标记
+[2026-09-29T12:45:39.749Z] [INFO ] [Migration] [DB Migration] 已应用 v38：V5.8 B3 经济字段角色与计价资格契约
+[2026-09-29T12:45:39.750Z] [INFO ] [Migration] [DB Migration] 已应用 v39：V5.8 R13 审计日志查询索引
+[2026-09-29T12:45:39.753Z] [INFO ] [Migration] [DB Migration] 已应用 v40：V5.8 R5 规则检查不确定状态审计
+[2026-09-29T12:45:39.754Z] [INFO ] [Migration] [DB Migration] 已应用 v41：V5.8 R13 历史裁剪审计表索引补偿
+[2026-09-29T12:45:39.765Z] [INFO ] [Migration] [DB Migration] 已应用 v42：V6.0 Q1 训练解耦：通用训练候选/训练证据两表 + ml_model_registry 重建
+[2026-09-29T12:45:39.767Z] [INFO ] [Migration] [v43] 退役删表待删清单：[{"table":"doe_campaign_constraints","rows":0,"indexes":["idx_doe_campaign_constraints_campaign"]},{"table":"doe_campaign_factors","rows":0,"indexes":["idx_doe_campaign_factors_campaign"]},{"table":"doe_runs","rows":0,"indexes":["idx_doe_runs_campaign"]},{"table":"doe_campaigns","rows":0,"indexes":["idx_doe_campaigns_process","idx_doe_campaigns_code"]},{"table":"experiment_training_jobs","rows":0,"indexes":["idx_experiment_training_jobs_scope","idx_experiment_training_jobs_run"]},{"table":"training_staging_items","rows":0,"indexes":["idx_training_staging_scope"]},{"table":"experiment_sample_events","rows":0,"indexes":["idx_experiment_sample_events_scope"]},{"table":"experiment_feedback_candidates","rows":0,"indexes":["idx_experiment_feedback_candidates_scope"]},{"table":"experiment_attachments","rows":0,"indexes":["idx_experiment_attachments_record"]},{"table":"experiment_measurements","rows":0,"indexes":["idx_experiment_measurements_record","idx_experiment_measurements_sample"]},{"table":"experiment_samples","rows":0,"indexes":["idx_experiment_samples_experiment"]},{"table":"experiment_assignments","rows":0,"indexes":["idx_experiment_assignments_user"]},{"table":"experiment_records","rows":0,"indexes":["idx_experiment_records_scope","idx_experiment_records_owner"]},{"table":"hazop_rows","rows":0,"indexes":["idx_hazop_rows_study"]},{"table":"hazop_studies","rows":0,"indexes":["idx_hazop_studies_code","idx_hazop_studies_status"]},{"table":"moc_requests","rows":0,"indexes":["idx_moc_requests_process","idx_moc_requests_code"]}]
+[2026-09-29T12:45:39.767Z] [INFO ] [Migration] [v43] 迁移前 foreign_key_check 命中数=0（仅记录；退役表相互外键将随删表消失）
+[2026-09-29T12:45:39.770Z] [INFO ] [Migration] [DB Migration] 已应用 v43：V6.0 Q4 非核心模块退役：DROP 16 张 DOE/实验/HAZOP/MOC 专属表
+[2026-09-29T12:45:39.770Z] [INFO ] [Migration] [v44] system_runtime_profiles 就位（foreign_key_check=0）
+[2026-09-29T12:45:39.770Z] [INFO ] [Migration] [DB Migration] 已应用 v44：V6.0 A1 运行模式：system_runtime_profiles（唯一 active 部分索引）
+[2026-09-29T12:45:39.771Z] [INFO ] [Migration] [v45] audit_logs 仅追加守卫就位（foreign_key_check=0）
+[2026-09-29T12:45:39.771Z] [INFO ] [Migration] [DB Migration] 已应用 v45：V6.0 QW1 审计仅追加强制：audit_logs UPDATE/DELETE 触发器守卫
+[2026-09-29T12:45:39.783Z] [INFO ] [Migration] [v46] field_dictionary 9 列 + 血缘 3 表 + 质量 2 表就位（foreign_key_check=0）
+[2026-09-29T12:45:39.784Z] [INFO ] [Migration] [DB Migration] 已应用 v46：V6.0 V45 合包：field_dictionary 9 列 + 血缘 3 表 + 质量 2 表
+[2026-09-29T12:45:39.801Z] [INFO ] [Migration] [v47] 批次事实链地基就位：批次最小集 4 表 + 协调 2 表 + 工厂日历 + 血缘 batch FK（foreign_key_check=0）
+[2026-09-29T12:45:39.801Z] [INFO ] [Migration] [DB Migration] 已应用 v47：V6.0 F1 合包：批次最小集 4 表 + analysis_tasks 4 列 + 归宿列 + 协调 2 表 + 工厂日历
+[2026-09-29T12:45:39.805Z] [INFO ] [Migration] [v48] 导入回执来源声明两列就位（foreign_key_check=0）
+[2026-09-29T12:45:39.805Z] [INFO ] [Migration] [DB Migration] 已应用 v48：V6.0 G1：historian_import_batches 补 source_declared_by/source_declared_at + 存量回填
+[2026-09-29T12:45:39.811Z] [INFO ] [Migration] [DB Migration] 已应用 v49：V6.0 F2：data_quality_events 批次实体化并补 production_batches 外键
+[2026-09-29T12:45:39.813Z] [INFO ] [Migration] [v50] 模型资格 3 表 + 生产证据快照 + 配置变更集就位（foreign_key_check=0）
+[2026-09-29T12:45:39.813Z] [INFO ] [Migration] [DB Migration] 已应用 v50：V6.0 K1 合包：模型资格 3 表 + 生产证据快照 + 配置变更集
+[2026-09-29T12:45:39.814Z] [INFO ] [Migration] [v51] prediction_observations 已就位（foreign_key_check=0）
+[2026-09-29T12:45:39.814Z] [INFO ] [Migration] [DB Migration] 已应用 v51：V6.0 M1：prediction_observations 预测—实绩闭环
+[2026-09-29T12:45:39.816Z] [INFO ] [Migration] [v52] J1 经济结构已就位（foreign_key_check=0）
+[2026-09-29T12:45:39.816Z] [INFO ] [Migration] [DB Migration] 已应用 v52：V6.0 J1 合包：转换公式 + 经济运行/明细/批次结果
+[2026-09-29T12:45:39.817Z] [INFO ] [Migration] [DB Migration] 已应用 v53：V6.0 M2 建议兑现五值与副作用证据
+[2026-09-29T12:45:39.818Z] [INFO ] [Migration] [DB Migration] 已应用 v54：V6.0 C3a 配对相似批次因果收益归因
+[2026-09-29T12:45:39.833Z] [INFO ] [Migration] [DB Migration] 已应用 v55：V6.0 外部审查 B1：批次经济结果引用/账型一致性与最新事实表结构收口
+[2026-09-29T12:45:39.834Z] [INFO ] [Migration] [DB Migration] 已应用 v56：V6.0 外部审查 B2：配置变更集稳定用户归属
+[2026-09-29T12:45:39.856Z] [INFO ] [Migration] [DB Migration] 已应用 v57：V6.0 外部审查 B5：经济事实来源、公式审批与追溯证据
+[2026-09-29T12:45:39.865Z] [INFO ] [Migration] [DB Migration] 已应用 v58：外部审核整改 R-B：用户角色数据库约束
+[2026-09-29T12:45:39.868Z] [INFO ] [Migration] [DB Migration] 已应用 v59：V6.1 B6：版本化来源档案与作用域精确映射
+[2026-09-29T12:45:39.871Z] [INFO ] [Migration] [DB Migration] 已应用 v60：V6.1 B8：映射版本治理四表（回执冻结、影响审批、安全回灌、例外事实）
+[2026-09-29T12:45:39.873Z] [INFO ] [Migration] [DB Migration] 已应用 v61：V6.1 B8 修正：导入冻结回执 operator_user_id 放开为可空（身份底线由 operator_name 承担）
+[2026-09-29T12:45:39.884Z] [INFO ] [Migration] [DB Migration] 已应用 v62：V6.1 P8：统一 DCS/LIMS 映射例外可恢复队列与审批状态机
+[2026-09-29T12:45:39.901Z] [INFO ] [Migration] [DB Migration] 已应用 v63：V6.1 R3：统一实体作用域授权与生产批次责任人模型
+[2026-09-29T12:45:39.932Z] [INFO ] [Migration] [DB Migration] 已应用 v64：V6.1 M5：训练快照、SQLite 样本池与上游失效传播
+[2026-09-29T12:45:39.932Z] [INFO ] [Migration] [DB Migration] 已应用 v65：V6.1 B5：historian 大批次按时间窗/回执的覆盖索引
+[2026-09-29T12:45:39.937Z] [INFO ] [Migration] [DB Migration] 已应用 v66：V6.1 M7：观测与回执解耦（canonical observation + 多来源 + 冲突版本）、按工艺必需稳态键、批次质量聚合
+[2026-09-29T12:45:39.948Z] [INFO ] [Migration] [DB Migration] 已应用 v67：V6.1 M10：analysis_tasks 标准证据时间窗（evidence_window_start/end/source）
+[2026-09-29T12:45:39.956Z] [INFO ] [Migration] [DB Migration] 已应用 v68：V6.1 M9：稳态窗特征契约注册表与训练快照/任务特征 schema 哈希
+[2026-09-29T12:45:39.965Z] [INFO ] [Migration] [DB Migration] 已应用 v69：V6.1 R5：生产批次纠错语义（作废/被取代四列）与批次交付报告实体
+[2026-09-29T12:45:40.012Z] [INFO ] [Migration] [DB Migration] 已应用 v70：V6.2 G2：工业字段语义 v1（不可变 semantic_id、量类/基准/角色/映射状态）与追加式语义修订表
+[2026-09-29T12:45:40.016Z] [INFO ] [Migration] [DB Migration] 已应用 v71：V6.2 G3：版本与哈希契约（工件版本登记、依赖 DAG 与失效传播审计）
+[2026-09-29T12:45:40.045Z] [INFO ] [Migration] [DB Migration] 已应用 v72：V6.2 G4：资源级 ACL、职责分离与服务端证据推导标记
+[2026-09-29T12:45:40.111Z] [INFO ] [Migration] [DB Migration] 已应用 v73：V6.2 I2：正式物料/能量衡算 v2 契约、运行分类与版本证据
+[2026-09-29T12:45:40.177Z] [INFO ] [Migration] [DB Migration] 已应用 v74：V6.2 C1：权威生产证据快照 v2、不可变替代链与工件锚
+[2026-09-29T12:45:40.199Z] [INFO ] [Migration] [DB Migration] 已应用 v75：V6.2 I3：测点安装/量程/标定状态与来源权威/替代顺序
+[2026-09-29T12:45:40.200Z] [INFO ] [Migration] [DB Migration] 已应用 v76：V6.2 I4：稳态/产品/工况必需字段与对齐策略
+[2026-09-29T12:45:40.201Z] [INFO ] [Migration] [DB Migration] 已应用 v77：V6.2 C6：携证据决策收据与不可变替代链
+[2026-09-29T12:45:40.227Z] [INFO ] [Migration] [DB Migration] 已应用 v78：V6.2 I6：事件—周期—设备健康证据闭环
+[2026-09-29T12:45:40.291Z] [INFO ] [Migration] [DB Migration] 已应用 v79：V6.2 I7：经济分层、结构化动作包与反馈证据
+[2026-09-29T12:45:40.292Z] [INFO ] [Migration] [DB Migration] 已应用 v80：V6.2 H4：时态因果机理断言与追加式证据修订
+[2026-09-29T12:45:40.293Z] [INFO ] [Migration] [DB Migration] 已应用 v81：V6.2 H6：Champion/Challenger 资格决策账
+[2026-09-29T12:45:40.294Z] [INFO ] [Migration] [DB Migration] 已应用 v82：V6.2 O2：统一候选信封与准入追加式明细账
+[2026-09-29T12:45:40.296Z] [INFO ] [Migration] [DB Migration] 已应用 v83：V6.3 O-4：决策流水线运行台账迁出可归档审计表
+[2026-09-29T12:45:40.309Z] [INFO ] [Migration] [DB Migration] 已应用 v84：V6.4 B2：删除外发审计 Token 计价列（payload_cost_estimate）
+[2026-09-29T12:45:40.319Z] [INFO ] [Migration] [DB Migration] 已应用 v85：V6.4 B3：批次谱系种类枚举收口（raw/batch 归一 + CHECK 约束）
+[2026-09-29T12:45:40.320Z] [INFO ] [Migration] [DB Migration] 已应用 v86：V6.4 X2：图谱节点位号唯一约束（NULL 工艺归一为哨兵值）+ 清理完全重复的失活行
+[2026-09-29T12:45:40.324Z] [INFO ] [Migration] [DB Migration] 已应用 v87：V6.4 D2：expression_rules 补 source 列（区分演示种子与用户自建规则）
+[2026-09-29T12:45:40.326Z] [INFO ] [Migration] [DB Migration] 已应用 v88：V6.4 D3：field_dictionary 语义枚举运行时守卫（越界值写不进去，不再等到下次迁移才发现）
+[2026-09-29T12:45:40.326Z] [INFO ] [Migration] [DB Migration] 已应用 v89：V6.4 Q1-B：放大推演级别间字段映射表（建议与确认分离，禁止静默自动绑定）
+[2026-09-29T12:45:40.333Z] [INFO ] [Migration] [DB Migration] 已应用 v90：V6.4 Q1：scaleup_runs 补跨装置口径披露列（正文与内容哈希分列存放）
+[2026-09-29T12:45:40.650Z] [INFO ] [Migration] [DB Migration] 已应用 v91：V6.5 S6/S8/S11：演示来源隔离、ML readiness 配置与经济价格时态版本
+[2026-09-29T12:45:40.651Z] [INFO ] [Migration] [DB Migration] 已应用 v92：V6.5 R14：驳回沉淀草稿来源血缘迁出可编辑描述，改用关联表
+[2026-09-29T12:45:40.665Z] [INFO ] [Migration] [DB Migration] 已应用 v93：V6.5 R34：建议侧留存提出时刻的权威当前值，供方向自洽校验与复算
+[2026-09-29T12:45:40.676Z] [INFO ] [Migration] [DB Migration] 已应用 v94：V6.5 R43：生产证据快照阻断首因与维度只读投影
+[2026-09-29T12:45:40.676Z] [INFO ] [Migration] [DB Migration] 已应用 v95：V6.5 R42：生产证据快照生命周期第五态 LEGACY_V1
+[2026-09-29T12:45:40.682Z] [INFO ] [Migration] [DB Migration] 已应用 v96：V6.7 J30：登记 winfeat.v2 特征契约（化验配对样本按时滞时段取特征）并弃用 v1
+[2026-09-29T12:45:40.697Z] [INFO ] [Migration] [DB Migration] 已应用 v97：V6.7 J49：原料/产品/中间产物三张任务值表补窗口标准差列（winfeat.v2 的 __std 无处可放）
+[2026-09-29T12:45:40.706Z] [INFO ] [Migration] [DB Migration] 已应用 v98：V6.7 J53：中间产物值表补来源与采样时刻列（化验回录在这一层无处记来源，两个模型目标的证据链断开）
+[2026-09-29T12:45:40.707Z] [INFO ] [Migration] [DB Migration] 已应用 v99：V6.7 J58：离线外发别名反查表落本机（出境的只有别名，解密钥匙留家）
+[2026-09-29T12:45:40.708Z] [INFO ] [Migration] [DB Migration] 已应用 v100：V6.7 J82：开发态合成证据快照受控清除边界
+[2026-09-29T12:45:40.710Z] [INFO ] [Migration] [DB Migration] 已应用 v101：V6.8 B2：文件来源任务证据快照
+[2026-09-29T12:45:40.711Z] [INFO ] [Migration] [DB Migration] 已应用 v102：V6.8 B3：映射 revision 撤销及回执任务影响标记
+[2026-09-29T12:45:40.712Z] [INFO ] [Migration] [DB Migration] 已应用 v103：V6.8 B4：文件来源任务生产批次事后对齐与歧义待办
+[2026-09-29T12:45:40.713Z] [INFO ] [Migration] [DB Migration] 已应用 v104：V6.8 B5：导入回执到任务的原子幂等关联
+[2026-09-29T12:45:40.714Z] [INFO ] [Migration] [DB Migration] 已应用 v105：V6.8 B3 补：操作员确认「不导入此列」的版本化记录
+[2026-09-29T12:45:40.715Z] [INFO ] [Migration] [DB Migration] 已应用 v106：V6.8 Z1 R13：模型治理不设第二审批人（撤除训练者≠验证 / 激活者与冲突职责三道库层触发器）
+[2026-09-29T12:45:40.716Z] [INFO ] [Migration] [DB Migration] 已应用 v107：V6.8 Z1 R14：正式衡算模型不设第二审批人（契约触发器去掉发起人≠批准人）
+[2026-09-29T12:45:40.723Z] [INFO ] [RuntimeMode] [RuntimeMode] 运行模式档案已初始化：DEVELOPMENT
+  ✗ ① 许可被拒只说人话：无功能码、无档位码、无已授权清单，指向系统设置 → 许可证
+    AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+
+  assert.ok(/尚未导入有效的许可证/.test(cases[0][1]) && /不包含/.test(cases[1][1]))
+
+    at /home/user/Cogni-G/test/v68-s1-graph-humanize.js:61:14
+    at test (/home/user/Cogni-G/test/v68-s1-graph-humanize.js:30:15)
+    at /home/user/Cogni-G/test/v68-s1-graph-humanize.js:49:11
+  ✓ ② 主进程与渲染层的许可功能中文名同一份口径
+  ✓ ⑧ 该挡的仍挡：无证 / 缺功能仍抛错，有该功能则放行
+  ✓ ③ 加节点弹窗：区域/字段是下拉，字段只列本工艺尚未绑定的，没有自由输入的字段编码框
+  ✓ ④ 「退役管理」界面入口已删，主进程 handler 保留
+  ✓ ⑤ 工厂日历移到系统设置；事件记录只在「更多」菜单里
+  ✓ ⑥ 节点检查器：层级提示无 layerN；敏感级中文；停用设备类目不露编码
+  ✓ ⑦ 组态检查弹层没有原始 JSON
+[V68-S1-GRAPH-HUMANIZE] 7/8 通过
