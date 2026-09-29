@@ -865,6 +865,14 @@ export class DesensitizationPipeline {
         if (typeof p.target_value !== 'number') return null;
         return Math.round((p.target_value * (1 + val)) * 10000) / 10000;
       }
+      if (strategyType === 'STAT_PERTURB') {
+        // V6.8 F2：统计扰动是一次已记录的平移（出境值 = 原值 + noise）。模型给出的建议值落在同一
+        // 平移坐标里，扣回 noise 即「真实当前值 + 模型给出的调整量」。只认实际施加并记账的 noise；
+        // 旧版工艺参数行记的是另一次抽样（noise_sample），不能拿来扣，保持不还原。
+        const noise = typeof p.noise === 'number' ? p.noise : NaN;
+        if (!isFinite(noise)) return null;
+        return Math.round((val - noise) * 10000) / 10000;
+      }
       if (strategyType === 'DIMENSIONLESS') {
         // P4-1: real = sent × ref（ref 查 dimensionless_refs，params.ref 兜底）
         if (!fieldCode) return null;
@@ -1011,6 +1019,15 @@ export class DesensitizationPipeline {
         } else if (m.strategy_type === 'P1_DEVIATION') {
           if (item.suggested_deviation_rate != null)
             item.suggested_actual_restored = Math.round((p.target_value * (1 + Number(item.suggested_deviation_rate))) * 10000) / 10000;
+        } else if (m.strategy_type === 'STAT_PERTURB') {
+          // V6.8 F2：平移扣回；调整量对平移不变，原样即真实调整量。
+          if (item.recommended_value != null) {
+            const r = inverseTransform('STAT_PERTURB', Number(item.recommended_value), p);
+            if (r != null) item.recommended_value_restored = r;
+          }
+          if (item.adjustment_amount != null && isFinite(Number(item.adjustment_amount)) && typeof p.noise === 'number') {
+            item.adjustment_amount_restored = Number(item.adjustment_amount);
+          }
         } else if (m.strategy_type === 'P3_ALIAS') {
           item.alias_used = p.alias;
           item.original_name_restored = p.original_name;
@@ -1368,6 +1385,10 @@ export class DesensitizationPipeline {
             const fieldCode = m.field_code as string;
             const meta = fieldMetaMap.get(`metric:${fieldCode}`);
             const rule = this.lookupRule(ruleMaps, 'metric', fieldCode, meta?.standard_field_type, meta?.sensitivity_level);
+            // V6.8 F2：工艺参数是大模型给出调整建议的对象，不用统计扰动（六个量各自独立加噪、
+            // 噪声按 |值|×10% 对 ℃ 这类区间标度无物理意义，建议值还原不回真实坐标）。
+            // 命中 P1（显式规则或无量纲化缺基准降级）时回落到下方可精确还原的默认仿射，并记下原因。
+            let p1RefusedReason: string | null = null;
 
             // P1-1：默认剥离 hist；仅 P2_AFFINE / BUCKINGHAM_PI 线性分支末尾按同一映射挂回。
             const histStat = m.hist;
@@ -1426,25 +1447,9 @@ export class DesensitizationPipeline {
               continue;
             }
 
-            // ── 策略模板：statistical_perturbation（小幅噪声）───────
+            // ── 策略模板：statistical_perturbation —— V6.8 F2：工艺参数不适用，回落默认仿射 ──
             if (rule && rule.strategy_type === 'statistical_perturbation') {
-              const actualNum = typeof m.actual_value === 'number' ? m.actual_value as number : null;
-              if (actualNum !== null) {
-                const sensitivity = Math.max(Math.abs(actualNum) * 0.1, 1e-6);
-                const metricFields = ['actual_value', 'setpoint_value', 'average_value', 'max_value', 'min_value', 'fluctuation_value'] as const;
-                for (const field of metricFields) {
-                  const fv = m[field] as number | null;
-                  if (typeof fv === 'number') {
-                    const noise = this.laplaceMechanism(sensitivity, 2.0);
-                    m[field] = Math.round((fv + noise) * 10000) / 10000;
-                  }
-                }
-                const noise0 = this.laplaceMechanism(sensitivity, 2.0);
-                this.saveMapping(taskId, TargetFieldCategory.METRIC, fieldCode,
-                  m.field_name as string, String(actualNum), String(m.actual_value), 'STAT_PERTURB',
-                  JSON.stringify({ noise_sample: Math.round(noise0 * 10000) / 10000, epsilon_budget: 2.0 }));
-              }
-              continue;
+              p1RefusedReason = 'rule_statistical_perturbation';
             }
 
             // ── P4-1: 无量纲化脱敏通道（全部数值键同除 ref，同一坐标系）──────
@@ -1472,22 +1477,13 @@ export class DesensitizationPipeline {
                   // P1-1 伴生：统计量同除 ref
                   const h = this.mapHist(histStat, (x) => x / dr.ref);
                   if (h) m.hist = h;
-                } else {
-                  // 降级 P1 统计扰动（与 statistical_perturbation 分支同口径）
-                  const sensitivity = Math.max(Math.abs(numVal) * 0.1, 1e-6);
-                  for (const field of metricFields) {
-                    const fv = m[field] as number | null;
-                    if (typeof fv === 'number') {
-                      const noise = this.laplaceMechanism(sensitivity, 2.0);
-                      m[field] = Math.round((fv + noise) * 10000) / 10000;
-                    }
-                  }
-                  this.saveMapping(taskId, TargetFieldCategory.METRIC, fieldCode,
-                    m.field_name as string, String(numVal), String(m.actual_value), 'STAT_PERTURB',
-                    JSON.stringify({ epsilon_budget: 2.0, degraded_from: 'dimensionless', degrade_reason: '设计值/物理极值/历史P50均缺失' }));
+                  continue;
                 }
+                // V6.8 F2：设计值/物理极值/历史P50均缺失——工艺参数不降级为统计扰动，回落默认仿射。
+                p1RefusedReason = 'dimensionless_no_ref';
+              } else {
+                continue;
               }
-              continue;
             }
 
             // ── G5: Buckingham π 无量纲化同构脱敏 ──────────────────────────
@@ -1570,7 +1566,8 @@ export class DesensitizationPipeline {
               }
               this.saveMapping(taskId, TargetFieldCategory.METRIC, fieldCode,
                 m.field_name as string, String(actualVal), String(m.actual_value),
-                'P2_AFFINE', JSON.stringify({ a: params.a, b: params.b, epsilon: params.epsilon, hist_mean: actualVal, hist_std: (params.a > 0 ? 1 / (3 * params.a) : 1), unit_type_group: 'process' }));
+                'P2_AFFINE', JSON.stringify({ a: params.a, b: params.b, epsilon: params.epsilon, hist_mean: actualVal, hist_std: (params.a > 0 ? 1 / (3 * params.a) : 1), unit_type_group: 'process',
+                  ...(p1RefusedReason ? { p1_refused: p1RefusedReason } : {}) }));
               // P1-1：统计量套同一仿射 a·x+b+ε（与上方 actual_value 等字段同参数），归一化位置不变
               const h = this.mapHist(histStat, (x) => params.a * x + params.b + params.epsilon);
               if (h) m.hist = h;

@@ -32,6 +32,9 @@ app.whenReady().then(() => {
     app.setPath('userData', dir);
     database = require(path.join(ROOT, 'dist/main/database'));
     database.initDatabase(path.join(dir, 'c1.db'));
+    // V6.8 单机单人：本测试守受控档（controlled）的逐项业务职责授权；单机档管理员隐式职责由 v68-single-user-duty 守。
+    database.getDatabase().prepare("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES ('security_profile','controlled')").run();
+    require(path.join(ROOT, 'dist', 'main', 'ipc-capabilities')).bindSecurityProfileResolver(() => 'controlled');
     const db = database.getDatabase();
     const migrations = require(path.join(ROOT, 'dist/main/db-migrations'));
     const { productionEvidenceGateService: gate } = require(path.join(ROOT, 'dist/services/production-evidence-gate-service'));

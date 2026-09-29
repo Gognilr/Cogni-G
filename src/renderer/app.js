@@ -83,7 +83,7 @@ if (!window.api || !window.api.moduleFlags || window.api.moduleFlags.economics !
 
 const taskStatusLabels = {
   draft: '草稿',
-  ready_for_review: '待审核',
+  ready_for_review: '待分析',  // V6.8 单机单人：没有第二人审核，此状态即「数据已齐、待发送分析」
   calling_model: '调用中',
   awaiting_offline_result: '等待离线结果',
   analysis_failed: '分析失败',
