@@ -167,9 +167,9 @@ async function renderTaskCenter() {
           else if (st === 'reviewing') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.openReviewModal', tid) + '>' + window.t('生成复盘报告') + '</button>';
           else if (st === 'review_completed') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.archiveTask', tid) + '>' + icon('archive',{size:12}) + window.t('归档') + '</button>';
           var menuItems = '<div class="task-dropdown-item" ' + gwAction('task.menuViewDetail', tid) + '>' + window.t('详情') + '</div>' +
-            (st === 'draft' || st === 'ready_for_review' ? '<div class="task-dropdown-item" ' + gwAction('task.openDataEditor', tid) + '>' + window.t('录入/修改数据') + '</div>' : '') +
-            (st === 'ready_for_review' ? '<div class="task-dropdown-item" ' + gwAction('task.openDesensPreview', tid) + '>' + window.t('调整脱敏策略') + '</div>' +
-              '<div class="task-dropdown-item" ' + gwAction('task.chooseOutboundMethod', tid) + '>' + window.t('选择模型与发送方式') + '</div>' : '') +
+            (st === 'draft' || st === 'ready_for_review' ? '<div class="task-dropdown-item" tabindex="0" role="menuitem" ' + gwAction('task.openDataEditor', tid) + '>' + window.t('录入/修改数据') + '</div>' : '') +
+            (st === 'ready_for_review' ? '<div class="task-dropdown-item" tabindex="0" role="menuitem" ' + gwAction('task.openDesensPreview', tid) + '>' + window.t('调整脱敏策略') + '</div>' +
+              '<div class="task-dropdown-item" tabindex="0" role="menuitem" ' + gwAction('task.chooseOutboundMethod', tid) + '>' + window.t('选择模型与发送方式') + '</div>' : '') +
             '<div class="task-dropdown-item" ' + gwAction('task.menuCloneTask', tid) + '>' + window.t('克隆') + '</div>' +
             ((typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))
               ? '<div class="task-dropdown-item" ' + gwAction('task.menuOpenEconCalc', tid) + '>' + window.t('经济核算') + '</div>' : '') +
@@ -3108,7 +3108,7 @@ window.outboundPreviewCountdown = function(expiresAtMs, nowMs, maxExpiresAtMs) {
       settled = true;
       stopCountdown();
       // 主进程的定时器同时到期并按「未确认」处理；这里只负责收起窗口并如实告知，什么都没发送
-      window.api.model.resolveOutboundPreview(requestId, null).catch(function() {});
+      window.api.model.resolveOutboundPreview(requestId, null).catch(function() { /* 主进程定时器同样会到期并按未确认处理，这里失败无需处理 */ });
       active = false;
       closeModal();
       showToast(t('完整外发预览已超时，本次未发送任何内容，请重新发起分析'), 'warning');

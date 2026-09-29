@@ -27,7 +27,7 @@ const FOCUSABLE_TAGS = new Set(['button', 'a', 'input', 'select', 'textarea']);
  * 锁定基数：当前存量不可达控件数。
  * **只许降不许升**——升了说明又写了一个纯鼠标控件。
  */
-const DEFAULT_BASELINE = 81;
+const DEFAULT_BASELINE = 80;
 const LOCKED_BASELINE = process.env.GZT_KEYBOARD_BASELINE
   ? Number(process.env.GZT_KEYBOARD_BASELINE)
   : DEFAULT_BASELINE;

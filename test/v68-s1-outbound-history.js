@@ -46,8 +46,8 @@ app.whenReady().then(async () => {
     ipcMain.handle = (channel, fn) => { handlers[channel] = fn; };
     let denyAccess = false;
     try {
-      const { registerAuditHandlers } = require(path.join(root, 'dist', 'main', 'ipc', 'audit'));
-      registerAuditHandlers(new Proxy({
+      const { registerModelHandlers } = require(path.join(root, 'dist', 'main', 'ipc', 'model'));
+      registerModelHandlers(new Proxy({
         currentUser: () => ({ username: 'u', display_name: 'u' }),
         requireAuth() {}, requireAdmin() {},
         assertEntityAccess() { if (denyAccess) throw new Error('无权访问该任务'); },

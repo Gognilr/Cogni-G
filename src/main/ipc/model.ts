@@ -20,6 +20,7 @@ import { mqEnqueue, mqGetStatus } from '../model-queue';
 import { extendOutboundPreviewApproval, pendingOutboundPreviewTask, resolveOutboundPreviewApproval, setOutboundPreviewWindowProvider } from '../outbound-preview-approval';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
+import { getDatabase } from '../database';
 
 export function registerModelHandlers(ctx: IpcContext): void {
   setOutboundPreviewWindowProvider(() => ctx.getMainWindow());
@@ -67,6 +68,21 @@ export function registerModelHandlers(ctx: IpcContext): void {
 
   // V6.8 S1-4：延长 C2 完整外发预览的确认窗口（+10 分钟，累计 ≤ 60 分钟）。只认主窗口；
   // 与 resolve 同样校验登录与任务访问权。延长不等于批准——批准仍只能由 resolveOutboundPreview 带指纹完成。
+  // V6.8 S1-2（通道在 model.ts：audit.ts 的 handler 数已锁基线，且这条读的正是外发预览确认历史）：该任务所在工艺是否已有过「人工确认的完整外发」（审计 OUTBOUND_PREVIEW_CONFIRMED 关联任务的工艺）。
+  // 「开始分析」据此决定要不要先弹脱敏策略预览：从没确认过的工艺一律先弹；查不到（含审计已归档）也按「没确认过」处理。
+  ipcMain.handle('desensitization:outboundHistory', (_event, taskId: unknown) => {
+    const parsed = parseIpcInput(z.number().int().positive(), taskId);
+    if (!parsed.ok) return parsed.result;
+    ctx.assertEntityAccess('task', parsed.data, 'execute');
+    const row = getDatabase().prepare(`
+      SELECT 1 AS hit FROM audit_logs a
+      JOIN analysis_tasks t ON t.id = a.action_target_id
+      WHERE a.action_code = 'OUTBOUND_PREVIEW_CONFIRMED' AND a.action_target_type = 'analysis_task'
+        AND t.process_code IS NOT NULL AND t.process_code = (SELECT process_code FROM analysis_tasks WHERE id = ?)
+      LIMIT 1`).get(parsed.data) as { hit: number } | undefined;
+    return ipcOk({ confirmed_before: !!row });
+  });
+
   ipcMain.handle('model:extendOutboundPreview', (event, previewId: unknown) => {
     if (ctx.mainWindowId === null || event.sender.id !== ctx.mainWindowId) {
       auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0,

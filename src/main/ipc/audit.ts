@@ -285,21 +285,6 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     return desensitizationService.previewDesensitizedPayload(taskId);
   });
 
-  // V6.8 S1-2：该任务所在工艺是否已有过「人工确认的完整外发」（审计 OUTBOUND_PREVIEW_CONFIRMED 关联任务的工艺）。
-  // 「开始分析」据此决定要不要先弹脱敏策略预览：从没确认过的工艺一律先弹；查不到（含审计已归档）也按「没确认过」处理。
-  ipcMain.handle('desensitization:outboundHistory', (_event, taskId: unknown) => {
-    const parsed = parseIpcInput(z.number().int().positive(), taskId);
-    if (!parsed.ok) return parsed.result;
-    ctx.assertEntityAccess('task', parsed.data, 'execute');
-    const row = getDatabase().prepare(`
-      SELECT 1 AS hit FROM audit_logs a
-      JOIN analysis_tasks t ON t.id = a.action_target_id
-      WHERE a.action_code = 'OUTBOUND_PREVIEW_CONFIRMED' AND a.action_target_type = 'analysis_task'
-        AND t.process_code IS NOT NULL AND t.process_code = (SELECT process_code FROM analysis_tasks WHERE id = ?)
-      LIMIT 1`).get(parsed.data) as { hit: number } | undefined;
-    return ipcOk({ confirmed_before: !!row });
-  });
-
   ipcMain.handle('desensitization:previewFull', (_event, taskId: number) => {
     // 在读取任务详情、构建 prompt 和运行脱敏管线前完成实体授权。
     ctx.assertEntityAccess('task', taskId, 'execute');
