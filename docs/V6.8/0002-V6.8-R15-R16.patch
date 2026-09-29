@@ -1,0 +1,884 @@
+From cc10a6bb5c85569c13752d7e28abe8292a7e5121 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Sep 2026 08:24:29 +0000
+Subject: [PATCH 2/2] =?UTF-8?q?V6.8=20R15/R16=EF=BC=9A=E7=BB=9F=E8=AE=A1?=
+ =?UTF-8?q?=E6=89=B0=E5=8A=A8=E5=BB=BA=E8=AE=AE=E5=80=BC=E6=8C=89=E8=B0=83?=
+ =?UTF-8?q?=E6=95=B4=E9=87=8F=E8=BF=98=E5=8E=9F=EF=BC=9B=E5=8D=95=E6=9C=BA?=
+ =?UTF-8?q?=E5=8D=95=E4=BA=BA=E5=85=8D=E9=80=90=E9=A1=B9=E4=B8=9A=E5=8A=A1?=
+ =?UTF-8?q?=E8=81=8C=E8=B4=A3=E6=8E=88=E6=9D=83?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+R15（负责人裁定「按建议」）：工艺参数命中统计扰动规则或无量纲化缺基准时
+回落可精确还原的仿射并记 p1_refused；原料/结果/产品层统计扰动按已记账
+noise 还原建议值（= 真实当前值 + 调整量），旧 noise_sample 行不还原；
+预览对工艺参数置灰 P1，修正策略说明与失实的「固定随机种子」文案。
+
+R16（负责人裁定「全部改成单机版单人模式」）：single_user 档下在用管理员
+隐式具备全部业务职责（grant_id=single_user:implicit-admin），显式授权优先；
+操作员、冒称 admin、停用账号、策略表外动作仍拒；controlled 档不变。
+任务链「提交审核/待审核/待审查」统一为「提交分析/待分析」。
+
+新门 test:v68-f2-perturb-restore 8/8、test:v68-single-user-duty 7/7，
+接入 test:quality-gates；7 个旧治理测试切 controlled 档守原能力，断言未删。
+云端 Linux 以 Node + 本地 electron 替身验证，完整 npm run verify 待
+Windows 本机补跑（详见 list.md 记录）。
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01AtpY43YoR98NfRdf5ugMcc
+---
+ docs/V6.8/list.md                             |  11 ++
+ ...45\244\215\345\256\241-Claude-20260929.md" |  22 +++
+ package.json                                  |   4 +-
+ src/main/ipc-capabilities.ts                  |   9 +-
+ src/renderer/app.js                           |   2 +-
+ src/renderer/locales/en.js                    |  14 +-
+ src/renderer/pages/page-settings.js           |   2 +
+ src/renderer/pages/page-task-center.js        |  11 +-
+ src/renderer/pages/page-task-data-editor.js   |   8 +-
+ src/services/desensitization-pipeline.ts      |  63 +++----
+ src/services/governance-service.ts            |  12 +-
+ test/v62-c1-snapshot.js                       |   3 +
+ test/v62-g4-governance.js                     |   3 +
+ test/v62-i2-balance-v2.js                     |   3 +
+ test/v63-s3-candidate-governance.js           |   3 +
+ test/v63-s5-validation-run.js                 |   3 +
+ test/v67-j38-grant-then-register.js           |   3 +
+ test/v67-j40-readiness-thresholds.js          |   3 +
+ test/v68-f2-perturb-restore.js                | 175 ++++++++++++++++++
+ test/v68-single-user-duty.js                  | 110 +++++++++++
+ 20 files changed, 411 insertions(+), 53 deletions(-)
+ create mode 100644 test/v68-f2-perturb-restore.js
+ create mode 100644 test/v68-single-user-duty.js
+
+diff --git a/docs/V6.8/list.md b/docs/V6.8/list.md
+index efe7104..82dc8fc 100644
+--- a/docs/V6.8/list.md
++++ b/docs/V6.8/list.md
+@@ -59,6 +59,8 @@
+ | R12 | （2026-09-26，负责人裁定）**单机产品不设第二审批人**：工智策是单机软件，不论几人登录都不影响正常业务。撤除 S6 双人审批闸（`routing_config.require_outbound_approval`，审批人≠发起人，静默轮询 60 分钟）及 `outbound:approve/reject/getPending/listPending/listAudits` 通道、设置页「出站人工审批」开关与「外发人工审批」卡片。外发唯一一次人工确认是发送前 C2 逐请求完整预览（拒绝即零发送）；`outbound_security_audits` 仍作外发台账写入，批准人记 `system:auto-policy`、`approval_mode=operator_preview`。推翻 C2 行「四眼审批保持不变」 | 单人装机在线外发永久不可达（Z1 实测） |
+ | R13 | （2026-09-28，负责人裁定）**R12 推广到模型治理**：单机产品不设第二审批人——模型链上训练者本人可验证、评估资格、冻结门槛、登记验证记录、批准、激活，也可给自己授予模型验证类职责；每一步照样留审计并如实标「本人复核（单机，未经第二人）」，客观质量门（数据资格、时间外/批次外验证、OOD、工程精度、Shadow、区间覆盖率）不变。配置变更集与正式衡算模型的处置见 R14 | 单人装机模型永远停在候选、上岗链不可达（Z1 ML 普查实测） |
+ | R14 | （2026-09-29，负责人裁定）**配置变更集下线、只留修改记录；正式衡算按 R13 放开；随包不带模型**：① 配置变更集的起草 / 影响预览 / 提交 / 第二人批准 / 生效整套审核流程下线（单机第二人审核无意义）；直接编辑时同事务自动补记的修改记录（改前改后、谁、何时、递增配置版本号）保留——它是运行清单的配置版本锚、审计 90 天归档后唯一的长期修改史、图谱就绪度「修订历史」的计数源；原页面改为只读「配置修改记录」。② 正式衡算模型发起人本人可批准，如实标「本人复核（单机，未经第二人）」。③ 安装包不带随包模型与合成数据池（它们来自种子合成数据，按 R6/R1 永不上岗且契约已停用），装机即诚实零数据态。④ 资格评估改逐项表单。⑤ 机理发现只列当前工艺数据池内有数据的目标 / 输入并标样本数 | 变更集提交在单机永远卡「待复核」；正式衡算永不生效；随包合成模型被当成历史数据喂给机理发现（Z1 ML 普查） |
++| R15 | （2026-09-29，负责人裁定「按建议」，见 [`简化与上手复审-Claude-20260929.md`](简化与上手复审-Claude-20260929.md) F2）**统计扰动不用于工艺参数，扰动字段的建议值按调整量还原**：工艺参数（layer3）命中统计扰动规则或无量纲化缺基准时回落可精确还原的默认仿射并记 `p1_refused`；原料/结果/产品层统计扰动按已记账的实际偏移还原（= 真实当前值 + 模型给出的调整量），旧行只有 `noise_sample` 的不还原；界面对工艺参数置灰 P1。出境量类边界（复审 F3）另待裁定 | 统计扰动字段的建议值留在扰动坐标、按 \|值\|×10% 加噪（502.9 ℃ 尺度约 25 ℃），且界面把 P1 推荐给温度/压力 |
++| R16 | （2026-09-29，负责人裁定「全部改成单机版单人模式，不再使用多人审核机制，包括新建任务业务链」）**单机档管理员隐式具备全部业务职责**：`single_user` 档（默认）下管理员无需逐资源给自己授权，授权结果标 `single_user:implicit-admin` 随调用方审计落账；身份取库里真实角色，操作员、停用账号、策略表不允许的动作照旧拒绝；`controlled` 档保持逐项授权。任务链「提交审核 / 待审核 / 待审查」统一为「提交分析 / 待分析」 | R13/R14 撤了第二审批人，但唯一的管理员仍要为每个模型、每个批次手工给自己授职责、手打 `training:<收据号>` |
+ | 保留 | A-01 L1 超域禁令保留，但只对已上岗模型生效；工艺为空不调 ML 保留 | 收窄，不推翻 |
+ 
+ ---
+@@ -629,3 +631,12 @@
+ - **修复 ⑨「处理质量例外」抽屉（负责人要求顺带修）**：原抽屉最多列 200 条、无全选、无严重度筛选——降等级只需处理阻断 / 严重，却得在上百条提示 / 轻微里逐条找着勾（实测 31 条散在约 180 行）；**更严重的连带缺陷**：服务端只按时间倒序截前 N 条，未处理例外一多，早先的阻断级被截掉、界面看不见、等级永远降不下来。修：服务端按严重度优先排序；抽屉搬出为 `pages/data-gateway/quality-exceptions-drawer.js`（主页面旧实现删除，只留一份），严重度筛选在服务端生效、默认「阻断 + 严重（影响训练准入）」，表头全选只作用于当前筛选，按钮显示已选条数，处理后列表原地刷新；新门 `test:v68-z1-quality-exceptions-drawer`（真库：210 条新提示 + 早先阻断 / 严重，截 200 时阻断必在前——把排序改回即指名转红，已验；已接 verify 链）。
+ - **记账（待裁定）**：`ml:trainFromExcel` 把工艺写死为 `needle_coke`（不看页面当前工艺），且按设计恒为研发训练、不产可晋级模型——界面「导出训练模板 → 选择 Excel 训练」对首客是一条出不了正式模型的路，文案未说明；`ml.ts` 注释仍写「训练侧声明 winfeat.v1」（常量实为 v2）。
+ - 装机顺带发现（记账不修）：图谱工业就绪度弹层「证据」直接显示原始 JSON（违反禁裸 JSON）；许可证页已授权功能列出「经济中心进阶功能」（经济已下线，㉙ 同类残留）；节点检查器「设备类目」显示内部码 `heat_exchanger (已停用)`；节点改名 / 保存基础信息不写审计日志（仅 capability_auto_granted），是否应审计待核。
++
++### 云端 · R15 统计扰动还原 + R16 单机单人收口（2026-09-29，Claude Opus 5.5；负责人裁定「按建议」「全部改成单机版单人模式」）
++
++- 来源：[`简化与上手复审-Claude-20260929.md`](简化与上手复审-Claude-20260929.md) F1/F2/F6（第 00 节为对照最新 main `d21a087` 后的逐条状态）。文件所有权：`src/services/desensitization-pipeline.ts`、`src/services/governance-service.ts`、`src/main/ipc-capabilities.ts`、`src/renderer/app.js`、`src/renderer/pages/page-task-center.js`、`page-task-data-editor.js`、`page-settings.js`、`src/renderer/locales/en.js`、两道新门与 7 个受控档测试、`package.json`、本清单。无数据库迁移。
++- **R15**：工艺参数（layer3）命中统计扰动规则、或无量纲化缺基准时，不再加噪，回落可精确还原的默认仿射，映射参数记 `p1_refused`（`rule_statistical_perturbation` / `dimensionless_no_ref`）；原料/结果/产品层的统计扰动按映射里已记账的实际 `noise` 还原（V2 建议区间与扁平 `recommended_value` 扣回偏移，`adjustment_amount` 原样即真实调整量），旧行只有 `noise_sample`（另一次抽样）的保持不还原。界面：预览下拉对工艺参数置灰 P1；策略说明不再把 P1 推荐给温度/压力，删除已失实的「固定随机种子」说法。
++- **R16**：`governanceService.assertAccess` 在 `single_user` 档（默认）下，对库里角色为 admin 的在用账号，无显式授权时返回隐式职责（`grant_id=single_user:implicit-admin`，随调用方审计落账）；显式授权仍优先；操作员、冒称 admin、停用账号、策略表不允许的动作照旧拒绝；`controlled` 档保持逐项授权。新增 `currentSecurityProfile()`（与 `isStepUpRequired` 同口径）。设置页「业务职责授权」加一句单机说明。任务链「提交审核 / 待审核 / 待审查」统一为「提交分析 / 待分析」，英文词条同步、删除两条失去引用的旧词条。
++- 旧测试「升级不刷掉」：`v62-g4`、`v63-s3`、`v62-c1`、`v63-s5`、`v62-i2`、`v67-j38`、`v67-j40` 原本守的是「管理员无授权即拒」，改为在测试开头切到 `controlled` 档继续守原能力，断言一条未删。
++- 新门：`test:v68-f2-perturb-restore` 8/8、`test:v68-single-user-duty` 7/7，均接入 `test:quality-gates`（`v68-z1-test-script-wiring` 4/4）。反例：①撤掉扣回偏移 → 红在「V2 建议区间扣回 noise」「扁平建议扣回 noise」；②工艺参数命中 P1 不回落 → 红在 ①③；③撤掉单机隐式职责 → 红在单人门 ①；编译产物还原后 sha256 逐位一致。
++- **验证环境与边界（如实）**：云端 Linux 容器，Node 24.14.1。出站策略拒绝 `registry.npmmirror.com`、`cdn.sheetjs.com`、`www.electronjs.org`、`artifacts.electronjs.org`，因此：依赖改走 npmjs 官方源安装（锁文件不变）；xlsx 以 npmjs 的 0.18.5 临时放入本地 node_modules；Electron 原生模块无法按项目脚本重建（仅允许 win32），better-sqlite3 改为按 Node ABI 本地编译；测试以 Node + 仅限本地的 `electron` 最小替身运行（未进仓库）。`npm run build` exit 0；`i18n:check`、`human:label-check`、`test:docs-truth` exit 0；脱敏/任务页相关 68 个测试 62 通过，失败 6 个（`ui-smoke`、`v64-u234-ui`、`v65-r18-r19`、`v65-r7-r10-ui`、`v67-j72-j76-failure-envelope`、`v68-a5-three-page-evidence`）在最新 main 基线上同样失败；治理相关 65 个测试 62 通过，失败 3 个（`v63-r2-reachability`、`v65-r7-r10-ui`、`v68-z1-ml-button-census`）在最新 main 基线上同样失败（需真实 Electron 窗口 / Windows ML 虚拟环境 / 参数）；`design:lint` exit 1 与 main 基线逐行一致（Linux 下文件基线对不上）。**未跑完整 `npm run verify`、`test:ui`，按契约 §五 本项属 D 级，须在负责人 Windows 本机补跑完整门后才能视为收口。**
+diff --git "a/docs/V6.8/\347\256\200\345\214\226\344\270\216\344\270\212\346\211\213\345\244\215\345\256\241-Claude-20260929.md" "b/docs/V6.8/\347\256\200\345\214\226\344\270\216\344\270\212\346\211\213\345\244\215\345\256\241-Claude-20260929.md"
+index 9abd9c1..93ae38d 100644
+--- "a/docs/V6.8/\347\256\200\345\214\226\344\270\216\344\270\212\346\211\213\345\244\215\345\256\241-Claude-20260929.md"
++++ "b/docs/V6.8/\347\256\200\345\214\226\344\270\216\344\270\212\346\211\213\345\244\215\345\256\241-Claude-20260929.md"
+@@ -8,6 +8,28 @@
+ 
+ ---
+ 
++## 00. 更正与状态（2026-09-29 下午，对照最新 main `d21a087`）
++
++**更正**：本文初稿基于云端会话检出的 `946f31a`（2026-09-27 09:49），未先抓取远端；其后负责人本地又推送了 4 个提交（`aed6339`、`8d3aa85`、`e2e815c`、`d21a087`，180 个文件），其中 R13/R14 与 Z1 修复（六）以后的多项已覆盖本文部分发现。下表是逐条对照最新 main 源码后的真实状态，正文保留初稿原文作记录。
++
++| # | 当前状态（最新 main + 本轮） |
++|---|---|
++| F1 | **已由 R13 处理**（模型链本人可做、可自授模型验证类职责、如实标「本人复核」）。**本轮收口**：负责人 09-29 裁定「全部改成单机单人、不再用多人审核」——单机档管理员隐式具备全部业务职责，不再逐资源给自己授权（见下） |
++| F2 | **本轮处理**（负责人裁定「按建议」）：工艺参数拒用统计扰动、回落可精确还原的仿射；原料/结果/产品层的统计扰动按已记账的偏移还原（等价于「真实当前值 + 模型给出的调整量」）；界面置灰并改正说明 |
++| F3 | 待负责人确认出境边界 |
++| F4 | 仍在：向导条仅操作员可见（`app.js:1837`），首启向导文案仍称有流程条 |
++| F5 | 仍在：管理员「导入时序文件」仍进旧高级导入页（`page-data-gateway.js:424`） |
++| F6 | 部分：术语本轮统一为「提交分析 / 待分析」；交接结果卡无出口、模型默认全选、C2 无倒计时仍在（㉜ 已给超时补了原因码） |
++| F7 | **已由 Z1 ㉟ 处理**（无可执行清单时收成一行说明） |
++| F8 | 部分：R14 ④ 已改为逐项表单；表单默认值（批次 3、跨度 14 天、域 1/1、覆盖率空、容差占位 1）仍与 R10 不一致（`ml-monitor/readiness-thresholds.js:52-70`） |
++| F9 | **已由 R14 ① 处理**（只读「配置修改记录」） |
++| F10 | 仍在（`operator-import-panel.js:378`） |
++| F11 | 仍在（`operator-import-panel.js:820`） |
++| F12 | 部分：正式模式克隆已由 ㊳ 修好；任务中心仍无「全部阶段」，决策阶段仍不能克隆 |
++| F13 | 仍在（`onboarding-wizard.js:157`） |
++
++---
++
+ ## 0. 一句话结论
+ 
+ **V6.8 已经把核心链（导入 → 建任务 → 出境确认 → 大模型 → 决策 → 反馈）在仓库轴上打通，剩下的难度主要不在"功能缺失"，而在三处错配：**
+diff --git a/package.json b/package.json
+index 403c2cb..692b482 100644
+--- a/package.json
++++ b/package.json
+@@ -53,7 +53,7 @@
+     "test:p0-e-release": "node test/p0-e-ml-artifact-manifest.js",
+     "test:p2-p3-boundaries": "node test/p2-p3-boundaries.js",
+     "test:remediation-core": "npm run test:p0a-rule-governance && node test/p0b-safe-xlsx.js && npm --prefix CdpGateway test && npm run test:p2-p3-boundaries",
+-    "test:quality-gates": "node test/coverage-performance-gates.js && npm run test:v62-closeout && npm run test:v63-b1-sbom && npm run test:v63-s1-settings-control && npm run test:v63-s3-candidate-governance && npm run test:v63-c1-ci && npm run test:v63-h1-semantic-hash && npm run test:v57-t3-fault-injection && npm run test:v63-r1-pipeline && npm run test:v63-r2-decision-ui && npm run test:v63-r2-reachability && npm run test:v63-r2-preload-classification && npm run test:v63-q1-online-ml-gate && npm run test:v63-q1-windows-reparse-gate && npm run test:v63-q1-performance-boundary && npm run test:v63-q1-core-foundation && npm run test:v63-q1-task-lifecycle && npm run test:v63-q1-context-security && npm run test:v63-q1-phase8-regression && npm run test:v63-q1-graph-builder && npm run test:v63-q1-historian-outbound && npm run test:v63-q1-derived-evidence && npm run test:v63-q1-industry-pack && npm run test:v63-q1-two-stage-dimensionless && npm run test:v63-q1-dvr-props-tools && npm run test:v63-q1-ownership-process-isolation && npm run test:v63-q1-process-pack-roundtrip && npm run test:v63-q1-ml-namespace-capability && npm run test:v63-q1-platform-safety-net && npm run test:v63-q1-units-arbitration-historian && npm run test:v63-q1-s64-online-ml && npm run test:v63-q1-s65-s66-llm-golden-batch && npm run test:v63-q1-scaleup-risk-topology && npm run test:v63-q1-health-industry-sandbox && npm run test:v63-q1-trace-compliance && npm run test:v63-q1-quality-sop-diagnosis && npm run test:v63-q1-demo-governance-license && npm run test:v63-q1-collaboration-csv-backlog && npm run test:v63-q1-seed-lineage-demo && npm run test:v63-q1-productization-quicksetup && npm run test:v63-q1-migration-reliability && npm run test:v63-q1-service-authorization-ipc && npm run test:v63-q1-installation-license-repository && npm run test:v63-q1-page-auth-safety && npm run test:v63-q1-backup-release-governance && npm run test:v63-q1-whatif-scaleup-ui && npm run test:v63-q1-simulation-feedback && npm run test:v63-q1-expression-scaleup-parsing && npm run test:v63-q1-dashboard-diagnostics && npm run test:v63-q1-mechanism-governance && npm run test:v63-q1-quality-aggregation && npm run test:v67-k1-security-profile && npm run test:v67-k3-import-remedy && npm run test:v67-b2-header-fingerprint && npm run test:v67-b1-legacy-batch-assign && npm run test:v67-k5-idle-lock && npm run test:v67-k6-setting-domain && npm run test:v67-k7-mapping-units && npm run test:v67-k9-mapping-field-errors && npm run test:v67-k10-revision-set-replacement && npm run test:v67-k12-impact-signature-parity && npm run test:v67-j13-pack-graph-binding && npm run test:v67-k15-login-overlay-race && npm run test:v67-j14-import-data-origin && npm run test:v67-j15-text-encoding && npm run test:v67-j16-steady-state-keys && npm run test:v67-j17-steady-diagnostics-state && npm run test:v67-j18-fact-source && npm run test:v67-j19-handover-template && npm run test:v67-j20-process-scope && npm run test:v67-j21-admission-entity && npm run test:v67-j24-quality-humanization && npm run test:v67-j26-fact-origin && npm run test:v67-j28-training-outcome && npm run test:v67-j29-training-schema && npm run test:v67-j30-label-feature && npm run test:v67-j37-governance-grant && npm run test:v67-j38-registration-reach && npm run test:v63-q1-security-credibility-regression && npm run test:v63-q1-ml-safety-offline && npm run test:v63-q1-ui-governance-static && npm run test:v63-q1-presentation-safety-regression && npm run test:v63-q1-quantity-formatting && npm run test:v63-q1-data-factory-mechanism && npm run test:v63-q1-data-factory-defects && npm run test:v63-q1-data-factory-versioning && npm run test:v63-q1-runtime-mode-a1 && npm run test:v63-q1-shell-navigation-ui && npm run test:v63-q1-audit-chain-qw1 && npm run test:v63-q1-retired-module-cleanup && npm run test:v63-q1-v45-migration && npm run test:v63-q1-b1-four-orthogonal && npm run test:v63-q1-h1-quality-gate && npm run test:v63-q1-h2-training-admission && npm run test:v63-q1-c1-provenance && npm run test:v63-q1-d1-variable-semantics && npm run test:v63-q1-e1-quantity-core && npm run test:v63-q1-b3-six-layer-provenance && npm run test:v63-q1-o1b-outbound-provenance && npm run test:v63-q1-c2-evidence-drawer && npm run test:v63-q1-g5c-three-tier-disclosure && npm run test:v63-q1-f1-v47-migration && npm run test:v63-q1-k1-v50-migration && npm run test:v63-q1-g1-file-adapters && npm run test:v63-q1-a3s-steady-state && npm run test:v63-q1-g2-lims-adapter && npm run test:v63-q1-i1-reconciliation-precision && npm run test:v63-q1-n1-production-evidence && npm run test:v63-q1-g3c-configuration-change-set && npm run test:v63-q1-n01-sandbox-alias && npm run test:v63-m1-graph-registrar && npm run test:v63-m1-maintainability && npm run test:v63-m1-maintainability-metric && npm run test:v64-b1-model-default && npm run test:v64-b3-genealogy && npm run test:v64-b4-attention-bulk && npm run test:v64-d1-evidence-reach && npm run test:v64-u1-g2-process-graph && npm run test:v64-u567-ui && npm run test:v64-a1-product-identity && npm run test:v64-a2-data-location && npm run test:v64-x2-adjacent && npm run test:v64-d2-expression-seed && npm run test:v64-g1-process-consistency && npm run test:v64-d3-semantic-fill && npm run test:v64-u234-ui && npm run test:v64-u5-report-time && npm run test:v64-q1-scaleup-scope && npm run test:v64-o64-4-page-split && npm run test:v64-r3-highrisk-direct && npm run test:v64-r1-whatif-override && npm run test:v64-r2-contract && npm run test:v64-r2-diagnosis && npm run test:v64-r5-ts-canon && npm run test:v64-r6-move-safety && npm run test:v66-r65-seed-reseed && npm run test:v66-r66-uninstall-wipe && npm run test:v64-r7-errfield && npm run test:v65-light && npm run css:var-check && npm run table:align-check && npm run human:label-check && npm run demo:origin-check && npm run test:v68-a5-ml-disclosure && npm run test:v68-e2-onboarding-choice && npm run test:v68-e3-value-wording && npm run test:v68-b2-file-lineage && npm run test:v68-b2-lab-historian-lineage && npm run test:v68-z1-file-evidence-graph && npm run test:v68-z1-enum-label-coverage && npm run test:v68-b3-operator-mapping && npm run test:v68-b3-tag-header-ranking && npm run test:v68-b4-task-alignment && npm run test:v68-b5-import-task-handoff && npm run test:v68-b6-feedback-prefill && npm run test:v68-c1-outbound-identity && npm run test:v68-c2-outbound-preview && npm run test:v68-c3-outbound-policy-coverage && npm run test:v68-c4-outbound-retry-preview && npm run test:v68-z1-preview-parity && npm run test:v68-z1-outbound-leak-guard && npm run test:v68-d2-bundled-model-eligibility && npm run test:v68-d4-recommendation-reactivation && npm run test:v68-d1-production-backtest && npm run test:v68-d3-cold-start",
++    "test:quality-gates": "node test/coverage-performance-gates.js && npm run test:v62-closeout && npm run test:v63-b1-sbom && npm run test:v63-s1-settings-control && npm run test:v63-s3-candidate-governance && npm run test:v63-c1-ci && npm run test:v63-h1-semantic-hash && npm run test:v57-t3-fault-injection && npm run test:v63-r1-pipeline && npm run test:v63-r2-decision-ui && npm run test:v63-r2-reachability && npm run test:v63-r2-preload-classification && npm run test:v63-q1-online-ml-gate && npm run test:v63-q1-windows-reparse-gate && npm run test:v63-q1-performance-boundary && npm run test:v63-q1-core-foundation && npm run test:v63-q1-task-lifecycle && npm run test:v63-q1-context-security && npm run test:v63-q1-phase8-regression && npm run test:v63-q1-graph-builder && npm run test:v63-q1-historian-outbound && npm run test:v63-q1-derived-evidence && npm run test:v63-q1-industry-pack && npm run test:v63-q1-two-stage-dimensionless && npm run test:v63-q1-dvr-props-tools && npm run test:v63-q1-ownership-process-isolation && npm run test:v63-q1-process-pack-roundtrip && npm run test:v63-q1-ml-namespace-capability && npm run test:v63-q1-platform-safety-net && npm run test:v63-q1-units-arbitration-historian && npm run test:v63-q1-s64-online-ml && npm run test:v63-q1-s65-s66-llm-golden-batch && npm run test:v63-q1-scaleup-risk-topology && npm run test:v63-q1-health-industry-sandbox && npm run test:v63-q1-trace-compliance && npm run test:v63-q1-quality-sop-diagnosis && npm run test:v63-q1-demo-governance-license && npm run test:v63-q1-collaboration-csv-backlog && npm run test:v63-q1-seed-lineage-demo && npm run test:v63-q1-productization-quicksetup && npm run test:v63-q1-migration-reliability && npm run test:v63-q1-service-authorization-ipc && npm run test:v63-q1-installation-license-repository && npm run test:v63-q1-page-auth-safety && npm run test:v63-q1-backup-release-governance && npm run test:v63-q1-whatif-scaleup-ui && npm run test:v63-q1-simulation-feedback && npm run test:v63-q1-expression-scaleup-parsing && npm run test:v63-q1-dashboard-diagnostics && npm run test:v63-q1-mechanism-governance && npm run test:v63-q1-quality-aggregation && npm run test:v67-k1-security-profile && npm run test:v67-k3-import-remedy && npm run test:v67-b2-header-fingerprint && npm run test:v67-b1-legacy-batch-assign && npm run test:v67-k5-idle-lock && npm run test:v67-k6-setting-domain && npm run test:v67-k7-mapping-units && npm run test:v67-k9-mapping-field-errors && npm run test:v67-k10-revision-set-replacement && npm run test:v67-k12-impact-signature-parity && npm run test:v67-j13-pack-graph-binding && npm run test:v67-k15-login-overlay-race && npm run test:v67-j14-import-data-origin && npm run test:v67-j15-text-encoding && npm run test:v67-j16-steady-state-keys && npm run test:v67-j17-steady-diagnostics-state && npm run test:v67-j18-fact-source && npm run test:v67-j19-handover-template && npm run test:v67-j20-process-scope && npm run test:v67-j21-admission-entity && npm run test:v67-j24-quality-humanization && npm run test:v67-j26-fact-origin && npm run test:v67-j28-training-outcome && npm run test:v67-j29-training-schema && npm run test:v67-j30-label-feature && npm run test:v67-j37-governance-grant && npm run test:v67-j38-registration-reach && npm run test:v63-q1-security-credibility-regression && npm run test:v63-q1-ml-safety-offline && npm run test:v63-q1-ui-governance-static && npm run test:v63-q1-presentation-safety-regression && npm run test:v63-q1-quantity-formatting && npm run test:v63-q1-data-factory-mechanism && npm run test:v63-q1-data-factory-defects && npm run test:v63-q1-data-factory-versioning && npm run test:v63-q1-runtime-mode-a1 && npm run test:v63-q1-shell-navigation-ui && npm run test:v63-q1-audit-chain-qw1 && npm run test:v63-q1-retired-module-cleanup && npm run test:v63-q1-v45-migration && npm run test:v63-q1-b1-four-orthogonal && npm run test:v63-q1-h1-quality-gate && npm run test:v63-q1-h2-training-admission && npm run test:v63-q1-c1-provenance && npm run test:v63-q1-d1-variable-semantics && npm run test:v63-q1-e1-quantity-core && npm run test:v63-q1-b3-six-layer-provenance && npm run test:v63-q1-o1b-outbound-provenance && npm run test:v63-q1-c2-evidence-drawer && npm run test:v63-q1-g5c-three-tier-disclosure && npm run test:v63-q1-f1-v47-migration && npm run test:v63-q1-k1-v50-migration && npm run test:v63-q1-g1-file-adapters && npm run test:v63-q1-a3s-steady-state && npm run test:v63-q1-g2-lims-adapter && npm run test:v63-q1-i1-reconciliation-precision && npm run test:v63-q1-n1-production-evidence && npm run test:v63-q1-g3c-configuration-change-set && npm run test:v63-q1-n01-sandbox-alias && npm run test:v63-m1-graph-registrar && npm run test:v63-m1-maintainability && npm run test:v63-m1-maintainability-metric && npm run test:v64-b1-model-default && npm run test:v64-b3-genealogy && npm run test:v64-b4-attention-bulk && npm run test:v64-d1-evidence-reach && npm run test:v64-u1-g2-process-graph && npm run test:v64-u567-ui && npm run test:v64-a1-product-identity && npm run test:v64-a2-data-location && npm run test:v64-x2-adjacent && npm run test:v64-d2-expression-seed && npm run test:v64-g1-process-consistency && npm run test:v64-d3-semantic-fill && npm run test:v64-u234-ui && npm run test:v64-u5-report-time && npm run test:v64-q1-scaleup-scope && npm run test:v64-o64-4-page-split && npm run test:v64-r3-highrisk-direct && npm run test:v64-r1-whatif-override && npm run test:v64-r2-contract && npm run test:v64-r2-diagnosis && npm run test:v64-r5-ts-canon && npm run test:v64-r6-move-safety && npm run test:v66-r65-seed-reseed && npm run test:v66-r66-uninstall-wipe && npm run test:v64-r7-errfield && npm run test:v65-light && npm run css:var-check && npm run table:align-check && npm run human:label-check && npm run demo:origin-check && npm run test:v68-a5-ml-disclosure && npm run test:v68-e2-onboarding-choice && npm run test:v68-e3-value-wording && npm run test:v68-b2-file-lineage && npm run test:v68-b2-lab-historian-lineage && npm run test:v68-z1-file-evidence-graph && npm run test:v68-z1-enum-label-coverage && npm run test:v68-b3-operator-mapping && npm run test:v68-b3-tag-header-ranking && npm run test:v68-b4-task-alignment && npm run test:v68-b5-import-task-handoff && npm run test:v68-b6-feedback-prefill && npm run test:v68-c1-outbound-identity && npm run test:v68-c2-outbound-preview && npm run test:v68-c3-outbound-policy-coverage && npm run test:v68-c4-outbound-retry-preview && npm run test:v68-z1-preview-parity && npm run test:v68-f2-perturb-restore && npm run test:v68-single-user-duty && npm run test:v68-z1-outbound-leak-guard && npm run test:v68-d2-bundled-model-eligibility && npm run test:v68-d4-recommendation-reactivation && npm run test:v68-d1-production-backtest && npm run test:v68-d3-cold-start",
+     "test:v63-q1-performance-boundary": "node test/v63-q1-performance-boundary.js",
+     "test:v63-q1-core-foundation": "node test/v63-q1-core-foundation-contract.js",
+     "test:v63-q1-task-lifecycle": "node test/v63-q1-task-lifecycle-contract.js",
+@@ -337,6 +337,8 @@
+     "test:v68-c2-outbound-preview": "node test/v68-c2-outbound-preview.js",
+     "test:v68-c3-outbound-policy-coverage": "electron --no-sandbox test/v68-c3-outbound-policy-coverage.js",
+     "test:v68-z1-preview-parity": "electron --no-sandbox test/v68-z1-preview-pipeline-parity.js",
++    "test:v68-f2-perturb-restore": "electron --no-sandbox test/v68-f2-perturb-restore.js",
++    "test:v68-single-user-duty": "electron --no-sandbox test/v68-single-user-duty.js",
+     "test:v68-z1-outbound-leak-guard": "electron --no-sandbox test/v68-z1-outbound-leak-guard.js",
+     "test:v68-c4-outbound-retry-preview": "node test/v68-c4-outbound-retry-preview.js",
+     "test:v68-d2-bundled-model-eligibility": "electron --no-sandbox test/v68-d2-bundled-model-eligibility.js",
+diff --git a/src/main/ipc-capabilities.ts b/src/main/ipc-capabilities.ts
+index e3867d2..393ea1d 100644
+--- a/src/main/ipc-capabilities.ts
++++ b/src/main/ipc-capabilities.ts
+@@ -248,11 +248,14 @@ export function bindSecurityProfileResolver(resolver: () => SecurityProfile): vo
+   securityProfileResolver = resolver;
+ }
+ 
++/** 当前安全档位；读取失败按默认档（单机专家）处理，与 isStepUpRequired 同口径。 */
++export function currentSecurityProfile(): SecurityProfile {
++  try { return securityProfileResolver() === 'controlled' ? 'controlled' : 'single_user'; } catch { return DEFAULT_SECURITY_PROFILE; }
++}
++
+ /** 该 op 在当前档位下是否仍要求二次验证。 */
+ export function isStepUpRequired(op: string): boolean {
+-  let profile: SecurityProfile;
+-  try { profile = securityProfileResolver(); } catch { profile = DEFAULT_SECURITY_PROFILE; }
+-  if (profile === 'controlled') return true;
++  if (currentSecurityProfile() === 'controlled') return true;
+   return ALWAYS_STEP_UP_OPS.has(op);
+ }
+ 
+diff --git a/src/renderer/app.js b/src/renderer/app.js
+index 264aff6..3e849c0 100644
+--- a/src/renderer/app.js
++++ b/src/renderer/app.js
+@@ -83,7 +83,7 @@ if (!window.api || !window.api.moduleFlags || window.api.moduleFlags.economics !
+ 
+ const taskStatusLabels = {
+   draft: '草稿',
+-  ready_for_review: '待审核',
++  ready_for_review: '待分析',  // V6.8 单机单人：没有第二人审核，此状态即「数据已齐、待发送分析」
+   calling_model: '调用中',
+   awaiting_offline_result: '等待离线结果',
+   analysis_failed: '分析失败',
+diff --git a/src/renderer/locales/en.js b/src/renderer/locales/en.js
+index 5230ac8..665fec2 100644
+--- a/src/renderer/locales/en.js
++++ b/src/renderer/locales/en.js
+@@ -1113,7 +1113,9 @@ window.__I18N_EN = {
+   "此操作不可恢复！": "This action cannot be undone!",
+   "永久删除任务将同时移除所有关联数据且不可恢复": "Permanently deleting the task will also remove all associated data and cannot be undone",
+   "清空重选": "Clear & Reselect",
+-  "温度、流量、压力、浓度等连续型工艺参数": "Continuous process parameters such as temperature, flow, pressure, concentration",
++  "原料性质、产品质量等非调节指标（工艺参数不可用：调整建议须能精确还原）": "Non-manipulated indicators such as feed properties and product quality (not for process parameters: adjustment advice must restore exactly)",
++  "单机模式下管理员账号自动具备全部业务职责，无需在此给自己授权；本区只用于给操作员账号授权。": "In single-machine mode the administrator account holds all business duties automatically; no self-grant is needed here. Use this section only for operator accounts.",
++  "统计扰动 (P1)：工艺参数不可用": "Statistical perturbation (P1): not available for process parameters",
+   "渲染 PDF 文档...": "Rendering PDF document...",
+   "点击选择结果文件（可多选）": "Click to select result files (multiple allowed)",
+   "特征值": "Feature Value",
+@@ -1194,7 +1196,7 @@ window.__I18N_EN = {
+   "阶段结果": "Stage Result",
+   "隐私等级": "Privacy Level",
+   "预测值": "Predicted Value",
+-  "预览中\"发送给AI的值\"（P1）为计算示例，使用固定随机种子以便查看效果，实际发送时每次随机不同。": "The \"value sent to AI\" (P1) in the preview is a computed sample using a fixed random seed for illustration; actual sends use a different random value each time.",
++  "预览中\"发送给AI的值\"取自本次真实脱敏运行；扰动与仿射的噪声每次重新抽样，以发送前完整外发预览里的值为准。": "The \"value sent to AI\" in the preview comes from this actual desensitization run; perturbation and affine noise are re-sampled each time, so the full outbound preview before sending is authoritative.",
+   "颜色、外观、气味等非敏感描述性字段": "Non-sensitive descriptive fields such as color, appearance, odor",
+   "风险": "At Risk",
+   "风险信号：": "Risk Signal: ",
+@@ -2873,7 +2875,6 @@ window.__I18N_EN = {
+   "推算目标": "Calculation Target",
+   "描述": "Description",
+   "描述质量问题": "Describe quality issue",
+-  "提交审核": "Submit for Review",
+   "操作员趋势判断": "Operator trend assessment",
+   "数据已保存": "Data saved",
+   "数据录入导航": "DATA ENTRY NAVIGATION",
+@@ -2889,7 +2890,7 @@ window.__I18N_EN = {
+   "暂无数据质量标记": "No data quality flags",
+   "暂无装置数据，点击下方按钮从模板导入": "No device data yet, click the button below to import from template",
+   "暂无（先导入图谱）": "None (import from graph first)",
+-  "本任务类型所需的必填项均已录入，可提交审核": "All required fields for this task type have been filled — ready to submit for review",
++  "本任务类型所需的必填项均已录入，可提交分析": "All required fields for this task type have been filled — ready to submit for analysis",
+   "本地大模型": "Local Model",
+   "本次笔记已保存（仅用于本次分析）": "Note saved (for this analysis only)",
+   "检验指标由工艺图谱 source 节点测点定义，在工艺图谱页维护": "Inspection metrics are defined by the measurement points of source nodes in the Process Graph — manage them in the Process Graph page",
+@@ -3743,7 +3744,7 @@ window.__I18N_EN = {
+   "残差阈值 {p}%。请复核标黄字段的流量数据是否录入有误。": "Residual threshold {p}%. Please re-check whether the flow data of the highlighted fields was entered correctly.",
+   "物料不平衡 {p}%（进 {i} / 出 {o}）": "Material imbalance {p}% (in {i} / out {o})",
+   "物料衡算发现 {n} 处不平衡（仅供复核，不阻断提交）": "Material balance found {n} imbalance(s) (for review only, does not block submission)",
+-  "物料衡算发现 {n} 处不平衡（仅供复核，不阻断提交）。是否仍提交审核？": "Material balance found {n} imbalance(s) (for review only, non-blocking). Submit for review anyway?",
++  "物料衡算发现 {n} 处不平衡（仅供复核，不阻断提交）。是否仍提交分析？": "Material balance found {n} imbalance(s) (for review only, non-blocking). Submit for analysis anyway?",
+   "物料衡算通过": "Material balance passed",
+   "绑定后，任务中该字段的实际值即作为本条边的实际流量参与节点物料平衡校验": "Once bound, this field's actual value in the task is used as the actual flow of this edge in node material-balance checks",
+   "衡算检查失败: ": "Balance check failed: ",
+@@ -6087,6 +6088,8 @@ window.__I18N_EN = {
+   "按字段类目与标准类型自动推断 A/B/C 分级，专家复核后一键应用": "Auto-infer A/B/C classification by field category and standard type; apply in one click after expert review",
+   "接下来会发生什么": "What happens next",
+   "推断失败：": "Inference failed: ",
++  "待分析": "Ready for analysis",
++  "任务已提交分析": "Task submitted for analysis",
+   "提交分析": "Submit for analysis",
+   "搜索工艺（如 FCC / 加氢 / 乙烯）": "Search processes (e.g. FCC / hydrocracking / ethylene)",
+   "新建一个分析任务": "Create a new analysis task",
+@@ -6528,7 +6531,6 @@ window.__I18N_EN = {
+   "③ 点右上角「导出指令微调样本/优劣偏好对」→ 生成 .jsonl 文件；": "③ Click \"Export SFT samples / preference pairs\" at the top-right → a .jsonl file is generated;",
+   "从工艺图谱导入": "Import from Process Graph",
+   "以下字段脱敏值唯一，存在隐私风险（k=1）：": "The following fields have unique masked values, posing a privacy risk (k=1):",
+-  "任务已提交审核！": "Task submitted for review!",
+   "任务已提交，当前状态：": "Task submitted, current status: ",
+   "优劣偏好对（": "Preference pairs (",
+   "优选": "Preferred",
+diff --git a/src/renderer/pages/page-settings.js b/src/renderer/pages/page-settings.js
+index 175dbfe..67eddc4 100644
+--- a/src/renderer/pages/page-settings.js
++++ b/src/renderer/pages/page-settings.js
+@@ -1439,6 +1439,8 @@ async function _renderGovernanceDutyBlock(userId, displayName) {
+ 
+   return '<div>' +
+     '<h4 style="margin:0 0 6px;font-size:calc(12px * var(--font-scale))">' + t('业务职责授权') + '</h4>' +
++    // V6.8 单机单人裁定：单机档下管理员自动具备全部业务职责，不必给自己逐项授权；本区只用于操作员账号或受控档。
++    '<p style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale));margin:0 0 8px">' + t('单机模式下管理员账号自动具备全部业务职责，无需在此给自己授权；本区只用于给操作员账号授权。') + '</p>' +
+     granted +
+     '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:8px 0">' + t('生产批次的「执行」职责由工艺工程师承担；由已确认批次建任务时自动冻结权威证据快照，需要该职责。') + '</p>' +
+     // V6.7 J37：三个枚举此前都被截断了——资源类型只给「生产批次」1/11 种、职责 3/8、动作 3/11。
+diff --git a/src/renderer/pages/page-task-center.js b/src/renderer/pages/page-task-center.js
+index 1a14e5a..abee61f 100644
+--- a/src/renderer/pages/page-task-center.js
++++ b/src/renderer/pages/page-task-center.js
+@@ -65,7 +65,7 @@ async function renderTaskCenter() {
+       gwAction.on('change', 'task.filterStatusChange') + '>' +
+       '<option value="">' + t('全部分析阶段') + '</option>' +
+       '<option value="draft"' + (taskListFilter.task_status==='draft'?' selected':'') + '>' + t('草稿') + '</option>' +
+-      '<option value="ready_for_review"' + (taskListFilter.task_status==='ready_for_review'?' selected':'') + '>' + t('待审查') + '</option>' +
++      '<option value="ready_for_review"' + (taskListFilter.task_status==='ready_for_review'?' selected':'') + '>' + t('待分析') + '</option>' +
+       '<option value="calling_model"' + (taskListFilter.task_status==='calling_model'?' selected':'') + '>' + t('调用中') + '</option>' +
+       '<option value="awaiting_offline_result"' + (taskListFilter.task_status==='awaiting_offline_result'?' selected':'') + '>' + t('等待离线结果') + '</option>' +
+       '<option value="result_generated"' + (taskListFilter.task_status==='result_generated'?' selected':'') + '>' + t('已生成') + '</option>' +
+@@ -1436,7 +1436,10 @@ window.openDesensPreview = async function(taskId) {
+         (['AFFINE', 'DEVIATION', 'PSEUDONYM', 'UNCOVERED'].indexOf(lv) >= 0
+           ? '<option value="" selected disabled>' + escapeHtml(levelLabels[lv]) + '</option>' : '') +
+         '<option value="P0"' + (lv === 'P0' ? ' selected' : '') + '>' + t('不外发 (P0)') + '</option>' +
+-        '<option value="P1"' + (lv === 'P1' ? ' selected' : '') + '>' + t('统计扰动 (P1)') + '</option>' +
++        // V6.8 F2：工艺参数是调整建议的对象，统计扰动的建议值还原不回真实坐标——主进程回落仿射，此处置灰说明。
++        (f.category === 'metric'
++          ? '<option value="P1" disabled>' + t('统计扰动 (P1)：工艺参数不可用') + '</option>'
++          : '<option value="P1"' + (lv === 'P1' ? ' selected' : '') + '>' + t('统计扰动 (P1)') + '</option>') +
+         '<option value="P2"' + (lv === 'P2' ? ' selected' : '') + '>' + t('区间裁剪 (P2)') + '</option>' +
+         '<option value="DIMLESS"' + (lv === 'DIMLESS' ? ' selected' : '') + '>' + t('无量纲化（比值）') + '</option>' +
+         '<option value="P3"' + (lv === 'P3' ? ' selected' : '') + '>' + t('原值直传 (P3)') + '</option>' +
+@@ -1637,7 +1640,7 @@ window.showDesensStrategyExplain = function() {
+             '<td style="padding:8px 10px"><span style="color:var(--warning,#EF9F27);font-weight:700;font-size:calc(14px * var(--font-scale))">P1</span></td>' +
+             '<td style="padding:8px 10px;white-space:nowrap">' + t('统计扰动') + '</td>' +
+             '<td style="padding:8px 10px">' + t('在原值基础上叠加 ±X% 随机噪声（如 200°C → 197.4°C），数量级/趋势不变，精确值被模糊') + '</td>' +
+-            '<td style="padding:8px 10px;color:var(--text-secondary)">' + t('温度、流量、压力、浓度等连续型工艺参数') + '</td>' +
++            '<td style="padding:8px 10px;color:var(--text-secondary)">' + t('原料性质、产品质量等非调节指标（工艺参数不可用：调整建议须能精确还原）') + '</td>' +
+           '</tr>' +
+           '<tr style="border-bottom:1px solid var(--border)">' +
+             '<td style="padding:8px 10px"><span style="color:var(--color-status-info,#2E75B6);font-weight:700;font-size:calc(14px * var(--font-scale))">P2</span></td>' +
+@@ -1654,7 +1657,7 @@ window.showDesensStrategyExplain = function() {
+         '</tbody>' +
+       '</table>' +
+       '<div style="margin-top:12px;padding:8px 12px;background:var(--bg-tertiary);border-radius:4px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
+-        icon('bulb',{size:12}) + ' ' + t('预览中"发送给AI的值"（P1）为计算示例，使用固定随机种子以便查看效果，实际发送时每次随机不同。') +
++        icon('bulb',{size:12}) + ' ' + t('预览中"发送给AI的值"取自本次真实脱敏运行；扰动与仿射的噪声每次重新抽样，以发送前完整外发预览里的值为准。') +
+         '&nbsp;&nbsp;' + t('可在预览界面通过下拉菜单随时调整字段的处理级别。') +
+       '</div>' +
+     '</div>';
+diff --git a/src/renderer/pages/page-task-data-editor.js b/src/renderer/pages/page-task-data-editor.js
+index 2dd2f1e..9f60e0b 100644
+--- a/src/renderer/pages/page-task-data-editor.js
++++ b/src/renderer/pages/page-task-data-editor.js
+@@ -732,12 +732,12 @@ function renderEditorStepper(detail) {
+     '</div>';
+   } else if (readyForReview) {
+     submitSeg = '<div class="ribbon-submit">' +
+-      '<button class="ribbon-submit-btn active" ' + gwAction('tde.submitTaskForReview', taskId) + ' title="' + t('本任务类型所需的必填项均已录入，可提交审核') + '" style="display:inline-flex;align-items:center;gap:5px">' + icon('rocket',{size:14}) + ' ' + t('提交审核') + '</button>' +
++      '<button class="ribbon-submit-btn active" ' + gwAction('tde.submitTaskForReview', taskId) + ' title="' + t('本任务类型所需的必填项均已录入，可提交分析') + '" style="display:inline-flex;align-items:center;gap:5px">' + icon('rocket',{size:14}) + ' ' + t('提交分析') + '</button>' +
+     '</div>';
+   } else {
+     var _missingTip = readiness.missing.length ? (t('尚缺：') + readiness.missing.join('、')) : t('数据尚未满足提交条件');
+     submitSeg = '<div class="ribbon-submit" title="' + escapeHtml(_missingTip) + '">' +
+-      '<button class="ribbon-submit-btn inactive" disabled>' + t('提交审核') + '</button>' +
++      '<button class="ribbon-submit-btn inactive" disabled>' + t('提交分析') + '</button>' +
+       '<span style="font-size:calc(9px * var(--font-scale));color:var(--text-muted);margin-left:4px">' + t('必填项未齐全') + '</span>' +
+     '</div>';
+   }
+@@ -3061,7 +3061,7 @@ window.submitTaskForReview = async function(taskId) {
+     var bal = await window.runTaskBalanceCheck(taskId, false);
+     if (bal && bal.violations && bal.violations.length > 0) {
+       showConfirmModal(
+-        t('物料衡算发现 {n} 处不平衡（仅供复核，不阻断提交）。是否仍提交审核？', { n: bal.violations.length }),
++        t('物料衡算发现 {n} 处不平衡（仅供复核，不阻断提交）。是否仍提交分析？', { n: bal.violations.length }),
+         function() { _doSubmitTaskForReview(taskId); }
+       );
+       return; // 等用户确认；取消则停留在编辑器复核
+@@ -3073,7 +3073,7 @@ window.submitTaskForReview = async function(taskId) {
+ async function _doSubmitTaskForReview(taskId) {
+   try {
+     await window.api.task.transition(taskId, 'ready_for_review', currentOperatorName);
+-    showToast(t('任务已提交审核！'), 'success');
++    showToast(t('任务已提交分析'), 'success');
+     // 先退出编辑器全屏（恢复侧边栏，避免脱敏预览/外发流程结束后用户被锁在
+     // editor-fullscreen 页面、侧边栏隐藏无法返回其他页面 —— issue #2），
+     // 再弹出脱敏预览。脱敏预览是模态框，切到任务中心后照常弹出。
+diff --git a/src/services/desensitization-pipeline.ts b/src/services/desensitization-pipeline.ts
+index 8f73aa1..902e9ec 100644
+--- a/src/services/desensitization-pipeline.ts
++++ b/src/services/desensitization-pipeline.ts
+@@ -865,6 +865,14 @@ export class DesensitizationPipeline {
+         if (typeof p.target_value !== 'number') return null;
+         return Math.round((p.target_value * (1 + val)) * 10000) / 10000;
+       }
++      if (strategyType === 'STAT_PERTURB') {
++        // V6.8 F2：统计扰动是一次已记录的平移（出境值 = 原值 + noise）。模型给出的建议值落在同一
++        // 平移坐标里，扣回 noise 即「真实当前值 + 模型给出的调整量」。只认实际施加并记账的 noise；
++        // 旧版工艺参数行记的是另一次抽样（noise_sample），不能拿来扣，保持不还原。
++        const noise = typeof p.noise === 'number' ? p.noise : NaN;
++        if (!isFinite(noise)) return null;
++        return Math.round((val - noise) * 10000) / 10000;
++      }
+       if (strategyType === 'DIMENSIONLESS') {
+         // P4-1: real = sent × ref（ref 查 dimensionless_refs，params.ref 兜底）
+         if (!fieldCode) return null;
+@@ -1011,6 +1019,15 @@ export class DesensitizationPipeline {
+         } else if (m.strategy_type === 'P1_DEVIATION') {
+           if (item.suggested_deviation_rate != null)
+             item.suggested_actual_restored = Math.round((p.target_value * (1 + Number(item.suggested_deviation_rate))) * 10000) / 10000;
++        } else if (m.strategy_type === 'STAT_PERTURB') {
++          // V6.8 F2：平移扣回；调整量对平移不变，原样即真实调整量。
++          if (item.recommended_value != null) {
++            const r = inverseTransform('STAT_PERTURB', Number(item.recommended_value), p);
++            if (r != null) item.recommended_value_restored = r;
++          }
++          if (item.adjustment_amount != null && isFinite(Number(item.adjustment_amount)) && typeof p.noise === 'number') {
++            item.adjustment_amount_restored = Number(item.adjustment_amount);
++          }
+         } else if (m.strategy_type === 'P3_ALIAS') {
+           item.alias_used = p.alias;
+           item.original_name_restored = p.original_name;
+@@ -1368,6 +1385,10 @@ export class DesensitizationPipeline {
+             const fieldCode = m.field_code as string;
+             const meta = fieldMetaMap.get(`metric:${fieldCode}`);
+             const rule = this.lookupRule(ruleMaps, 'metric', fieldCode, meta?.standard_field_type, meta?.sensitivity_level);
++            // V6.8 F2：工艺参数是大模型给出调整建议的对象，不用统计扰动（六个量各自独立加噪、
++            // 噪声按 |值|×10% 对 ℃ 这类区间标度无物理意义，建议值还原不回真实坐标）。
++            // 命中 P1（显式规则或无量纲化缺基准降级）时回落到下方可精确还原的默认仿射，并记下原因。
++            let p1RefusedReason: string | null = null;
+ 
+             // P1-1：默认剥离 hist；仅 P2_AFFINE / BUCKINGHAM_PI 线性分支末尾按同一映射挂回。
+             const histStat = m.hist;
+@@ -1426,25 +1447,9 @@ export class DesensitizationPipeline {
+               continue;
+             }
+ 
+-            // ── 策略模板：statistical_perturbation（小幅噪声）───────
++            // ── 策略模板：statistical_perturbation —— V6.8 F2：工艺参数不适用，回落默认仿射 ──
+             if (rule && rule.strategy_type === 'statistical_perturbation') {
+-              const actualNum = typeof m.actual_value === 'number' ? m.actual_value as number : null;
+-              if (actualNum !== null) {
+-                const sensitivity = Math.max(Math.abs(actualNum) * 0.1, 1e-6);
+-                const metricFields = ['actual_value', 'setpoint_value', 'average_value', 'max_value', 'min_value', 'fluctuation_value'] as const;
+-                for (const field of metricFields) {
+-                  const fv = m[field] as number | null;
+-                  if (typeof fv === 'number') {
+-                    const noise = this.laplaceMechanism(sensitivity, 2.0);
+-                    m[field] = Math.round((fv + noise) * 10000) / 10000;
+-                  }
+-                }
+-                const noise0 = this.laplaceMechanism(sensitivity, 2.0);
+-                this.saveMapping(taskId, TargetFieldCategory.METRIC, fieldCode,
+-                  m.field_name as string, String(actualNum), String(m.actual_value), 'STAT_PERTURB',
+-                  JSON.stringify({ noise_sample: Math.round(noise0 * 10000) / 10000, epsilon_budget: 2.0 }));
+-              }
+-              continue;
++              p1RefusedReason = 'rule_statistical_perturbation';
+             }
+ 
+             // ── P4-1: 无量纲化脱敏通道（全部数值键同除 ref，同一坐标系）──────
+@@ -1472,22 +1477,13 @@ export class DesensitizationPipeline {
+                   // P1-1 伴生：统计量同除 ref
+                   const h = this.mapHist(histStat, (x) => x / dr.ref);
+                   if (h) m.hist = h;
+-                } else {
+-                  // 降级 P1 统计扰动（与 statistical_perturbation 分支同口径）
+-                  const sensitivity = Math.max(Math.abs(numVal) * 0.1, 1e-6);
+-                  for (const field of metricFields) {
+-                    const fv = m[field] as number | null;
+-                    if (typeof fv === 'number') {
+-                      const noise = this.laplaceMechanism(sensitivity, 2.0);
+-                      m[field] = Math.round((fv + noise) * 10000) / 10000;
+-                    }
+-                  }
+-                  this.saveMapping(taskId, TargetFieldCategory.METRIC, fieldCode,
+-                    m.field_name as string, String(numVal), String(m.actual_value), 'STAT_PERTURB',
+-                    JSON.stringify({ epsilon_budget: 2.0, degraded_from: 'dimensionless', degrade_reason: '设计值/物理极值/历史P50均缺失' }));
++                  continue;
+                 }
++                // V6.8 F2：设计值/物理极值/历史P50均缺失——工艺参数不降级为统计扰动，回落默认仿射。
++                p1RefusedReason = 'dimensionless_no_ref';
++              } else {
++                continue;
+               }
+-              continue;
+             }
+ 
+             // ── G5: Buckingham π 无量纲化同构脱敏 ──────────────────────────
+@@ -1570,7 +1566,8 @@ export class DesensitizationPipeline {
+               }
+               this.saveMapping(taskId, TargetFieldCategory.METRIC, fieldCode,
+                 m.field_name as string, String(actualVal), String(m.actual_value),
+-                'P2_AFFINE', JSON.stringify({ a: params.a, b: params.b, epsilon: params.epsilon, hist_mean: actualVal, hist_std: (params.a > 0 ? 1 / (3 * params.a) : 1), unit_type_group: 'process' }));
++                'P2_AFFINE', JSON.stringify({ a: params.a, b: params.b, epsilon: params.epsilon, hist_mean: actualVal, hist_std: (params.a > 0 ? 1 / (3 * params.a) : 1), unit_type_group: 'process',
++                  ...(p1RefusedReason ? { p1_refused: p1RefusedReason } : {}) }));
+               // P1-1：统计量套同一仿射 a·x+b+ε（与上方 actual_value 等字段同参数），归一化位置不变
+               const h = this.mapHist(histStat, (x) => params.a * x + params.b + params.epsilon);
+               if (h) m.hist = h;
+diff --git a/src/services/governance-service.ts b/src/services/governance-service.ts
+index 5e0c44c..82a2386 100644
+--- a/src/services/governance-service.ts
++++ b/src/services/governance-service.ts
+@@ -1,6 +1,7 @@
+ import { randomUUID } from 'crypto';
+ import { getDatabase } from '../main/database';
+ import { auditRepository } from '../repositories/audit-repository';
++import { currentSecurityProfile } from '../main/ipc-capabilities';
+ 
+ export const GOVERNANCE_DUTIES = [
+   'PROCESS_ENGINEER', 'ANALYST', 'MODEL_TRAINER', 'MODEL_VALIDATOR',
+@@ -34,6 +35,8 @@ export const GOVERNED_RESOURCE_TYPES = [
+ ] as const;
+ export type GovernedResourceType = typeof GOVERNED_RESOURCE_TYPES[number];
+ /** R13/R14：单机产品不设第二审批人，这些资源允许本人授予自己复核类职责（审计与界面如实标「本人复核」）。 */
++/** 单机档管理员的隐式业务职责标记（不对应 governance_acl_grants 行）。 */
++export const SINGLE_USER_IMPLICIT_GRANT_ID = 'single_user:implicit-admin';
+ const SELF_REVIEW_RESOURCE_TYPES: ReadonlySet<string> = new Set(['MODEL_VALIDATION', 'RECONCILIATION_MODEL']);
+ 
+ export interface GovernanceScope {
+@@ -227,7 +230,7 @@ export class GovernanceService {
+       throw new GovernanceError('GOV_ACTION_NOT_ALLOWED', '该资源不允许此动作');
+     }
+     const db = getDatabase();
+-    const user = db.prepare('SELECT is_active FROM users WHERE id=?').get(actor.userId) as { is_active: number } | undefined;
++    const user = db.prepare('SELECT is_active, role FROM users WHERE id=?').get(actor.userId) as { is_active: number; role: string } | undefined;
+     if (!user || user.is_active !== 1) throw new GovernanceError('GOV_ACCESS_DENIED', '用户不存在或已停用');
+     const rows = db.prepare(`SELECT id,business_duty,site_code,plant_code,process_code,batch_id
+       FROM governance_acl_grants
+@@ -238,6 +241,13 @@ export class GovernanceService {
+       }>;
+     const match = rows.find(row => allowedDuties.includes(row.business_duty)
+       && scopeContains(row, request.scope || {}));
++    // V6.8 单机单人（负责人 2026-09-29 裁定，R12/R13/R14 的收口）：单机档（single_user）下管理员本人
++    // 隐式具备全部业务职责，不再要求逐资源给自己授权——那只是一个人给自己点确认的仪式。
++    // 身份取库里的真实角色（不信调用方传入的 role）；显式授权仍优先（保留其作用域与 grant id）；
++    // 受控档（controlled）保持逐项授权。grant_id 固定标记，随调用方审计落账，可追溯为「单机隐式职责」。
++    if (!match && user.role === 'admin' && currentSecurityProfile() === 'single_user') {
++      return { allowed: true, duty: allowedDuties[0], grant_id: SINGLE_USER_IMPLICIT_GRANT_ID };
++    }
+     if (!match) {
+       const duties = allowedDuties.map(duty => DUTY_LABELS[duty] || duty).join(' / ');
+       const scopeText = request.scope && request.scope.process_code ? `，工艺 ${request.scope.process_code}` : '';
+diff --git a/test/v62-c1-snapshot.js b/test/v62-c1-snapshot.js
+index 8b8821a..4a60151 100644
+--- a/test/v62-c1-snapshot.js
++++ b/test/v62-c1-snapshot.js
+@@ -32,6 +32,9 @@ app.whenReady().then(() => {
+     app.setPath('userData', dir);
+     database = require(path.join(ROOT, 'dist/main/database'));
+     database.initDatabase(path.join(dir, 'c1.db'));
++    // V6.8 单机单人：本测试守受控档（controlled）的逐项业务职责授权；单机档管理员隐式职责由 v68-single-user-duty 守。
++    database.getDatabase().prepare("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES ('security_profile','controlled')").run();
++    require(path.join(ROOT, 'dist', 'main', 'ipc-capabilities')).bindSecurityProfileResolver(() => 'controlled');
+     const db = database.getDatabase();
+     const migrations = require(path.join(ROOT, 'dist/main/db-migrations'));
+     const { productionEvidenceGateService: gate } = require(path.join(ROOT, 'dist/services/production-evidence-gate-service'));
+diff --git a/test/v62-g4-governance.js b/test/v62-g4-governance.js
+index 7cbd97e..feb0cfb 100644
+--- a/test/v62-g4-governance.js
++++ b/test/v62-g4-governance.js
+@@ -24,6 +24,9 @@ app.whenReady().then(() => {
+     app.setPath('userData', dir);
+     database = require(path.join(ROOT, 'dist/main/database'));
+     database.initDatabase(path.join(dir, 'g4.db'));
++    // V6.8 单机单人：本测试守受控档（controlled）的逐项业务职责授权；单机档管理员隐式职责由 v68-single-user-duty 守。
++    database.getDatabase().prepare("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES ('security_profile','controlled')").run();
++    require(path.join(ROOT, 'dist', 'main', 'ipc-capabilities')).bindSecurityProfileResolver(() => 'controlled');
+     const db = database.getDatabase();
+     const migrations = require(path.join(ROOT, 'dist/main/db-migrations'));
+ 
+diff --git a/test/v62-i2-balance-v2.js b/test/v62-i2-balance-v2.js
+index 480ddc6..76d9a17 100644
+--- a/test/v62-i2-balance-v2.js
++++ b/test/v62-i2-balance-v2.js
+@@ -17,6 +17,9 @@ app.whenReady().then(async () => {
+     app.setPath('userData', dir);
+     database = require(path.join(root, 'dist', 'main', 'database'));
+     database.initDatabase(path.join(dir, 'i2-v2.db'));
++    // V6.8 单机单人：本测试守受控档（controlled）的逐项业务职责授权；单机档管理员隐式职责由 v68-single-user-duty 守。
++    database.getDatabase().prepare("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES ('security_profile','controlled')").run();
++    require(path.join(root, 'dist', 'main', 'ipc-capabilities')).bindSecurityProfileResolver(() => 'controlled');
+     const db = database.getDatabase();
+     const migrations = require(path.join(root, 'dist', 'main', 'db-migrations'));
+     const { reconciliationService } = require(path.join(root, 'dist', 'services', 'reconciliation-service'));
+diff --git a/test/v63-s3-candidate-governance.js b/test/v63-s3-candidate-governance.js
+index c1ab6c5..893ecb2 100644
+--- a/test/v63-s3-candidate-governance.js
++++ b/test/v63-s3-candidate-governance.js
+@@ -19,6 +19,9 @@ app.whenReady().then(async () => {
+     app.setPath('userData', dir);
+     database = require(path.join(root, 'dist', 'main', 'database'));
+     database.initDatabase(path.join(dir, 's3.db'));
++    // V6.8 单机单人：本测试守受控档（controlled）的逐项业务职责授权；单机档管理员隐式职责由 v68-single-user-duty 守。
++    database.getDatabase().prepare("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES ('security_profile','controlled')").run();
++    require(path.join(root, 'dist', 'main', 'ipc-capabilities')).bindSecurityProfileResolver(() => 'controlled');
+     const db = database.getDatabase();
+     const context = require(path.join(root, 'dist', 'main', 'ipc-context'));
+     const { governanceService } = require(path.join(root, 'dist', 'services', 'governance-service'));
+diff --git a/test/v63-s5-validation-run.js b/test/v63-s5-validation-run.js
+index 207bf69..8a6b7e4 100644
+--- a/test/v63-s5-validation-run.js
++++ b/test/v63-s5-validation-run.js
+@@ -48,6 +48,9 @@ app.whenReady().then(() => {
+     app.setPath('userData', dir);
+     database = require(dist('main', 'database'));
+     database.initDatabase(path.join(dir, 's5.db'));
++    // V6.8 单机单人：本测试守受控档（controlled）的逐项业务职责授权；单机档管理员隐式职责由 v68-single-user-duty 守。
++    database.getDatabase().prepare("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES ('security_profile','controlled')").run();
++    require(path.join(ROOT, 'dist', 'main', 'ipc-capabilities')).bindSecurityProfileResolver(() => 'controlled');
+     const db = database.getDatabase();
+ 
+     assert(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_validation_runs'").get(), 'model_validation_runs table missing');
+diff --git a/test/v67-j38-grant-then-register.js b/test/v67-j38-grant-then-register.js
+index 723ee53..7fbf02f 100644
+--- a/test/v67-j38-grant-then-register.js
++++ b/test/v67-j38-grant-then-register.js
+@@ -32,6 +32,9 @@ app.whenReady().then(() => {
+     app.setPath('userData', dir);
+     const database = require(dist('main', 'database'));
+     database.initDatabase(path.join(dir, 'j38.db'));
++    // V6.8 单机单人（R16）：本测试守受控档（controlled）的逐项业务职责授权；单机档管理员隐式职责由 v68-single-user-duty 守。
++    database.getDatabase().prepare("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES ('security_profile','controlled')").run();
++    require(path.join(root, 'dist', 'main', 'ipc-capabilities')).bindSecurityProfileResolver(() => 'controlled');
+     const db = database.getDatabase();
+     const governance = require(dist('services', 'governance-service')).governanceService;
+     const registry = require(dist('services', 'model-registry-service')).modelRegistryService;
+diff --git a/test/v67-j40-readiness-thresholds.js b/test/v67-j40-readiness-thresholds.js
+index f654af8..c22d084 100644
+--- a/test/v67-j40-readiness-thresholds.js
++++ b/test/v67-j40-readiness-thresholds.js
+@@ -32,6 +32,9 @@ app.whenReady().then(() => {
+     app.setPath('userData', dir);
+     const database = require(dist('main', 'database'));
+     database.initDatabase(path.join(dir, 'j40.db'));
++    // V6.8 单机单人（R16）：本测试守受控档（controlled）的逐项业务职责授权；单机档管理员隐式职责由 v68-single-user-duty 守。
++    database.getDatabase().prepare("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES ('security_profile','controlled')").run();
++    require(path.join(root, 'dist', 'main', 'ipc-capabilities')).bindSecurityProfileResolver(() => 'controlled');
+     const db = database.getDatabase();
+     const governance = require(dist('services', 'governance-service')).governanceService;
+     const registry = require(dist('services', 'model-registry-service')).modelRegistryService;
+diff --git a/test/v68-f2-perturb-restore.js b/test/v68-f2-perturb-restore.js
+new file mode 100644
+index 0000000..e7bfb5d
+--- /dev/null
++++ b/test/v68-f2-perturb-restore.js
+@@ -0,0 +1,175 @@
++'use strict';
++
++/**
++ * V6.8 F2（负责人 2026-09-29 裁定「按建议」）：统计扰动与调整建议的还原。
++ *
++ * 缺陷（2026-09-29 云端复审推导）：
++ *   · 工艺参数（layer3）走统计扰动时，六个量各自独立加噪、噪声按 |值|×10%（502.9 ℃ → 尺度约 25 ℃），
++ *     记账的是另一次抽样（noise_sample）；模型给出的建议区间落在扰动坐标里，还原时没有 STAT_PERTURB 分支，
++ *     原样当真值展示——专家看到「升 15 ℃」，模型本意是「升 3–5 ℃」。
++ *   · 原料/结果/产品层的统计扰动虽然记了实际 noise，还原同样不扣。
++ *
++ * 本门锁定：
++ *   ① 工艺参数命中统计扰动规则 → 回落可精确还原的默认仿射，并记 p1_refused；
++ *   ② 工艺参数无量纲化缺基准 → 不再降级为统计扰动，同样回落仿射；
++ *   ③ 回落后的工艺参数建议值按仿射还原到真实坐标（真实当前值 + 模型给出的调整量）；
++ *   ④ 产品层统计扰动：出境值 = 原值 + 已记账 noise；V2 建议区间扣回 noise；
++ *   ⑤ 扁平建议：recommended_value 扣回 noise，adjustment_amount 原样即真实调整量；
++ *   ⑥ 旧版只记 noise_sample 的行不拿另一次抽样去扣（保持不还原，不制造第二种错误）；
++ *   ⑦ 界面：预览下拉对工艺参数置灰 P1；策略说明不再把 P1 推荐给工艺参数，也不再称「固定随机种子」。
++ */
++const assert = require('assert');
++const fs = require('fs');
++const os = require('os');
++const path = require('path');
++const { app } = require('electron');
++const root = path.resolve(__dirname, '..');
++const fixture = `f2p_${Date.now()}`;
++let failed = 0;
++let total = 0;
++function test(name, run) {
++  total++;
++  try { run(); console.log('  ✓ ' + name); }
++  catch (error) { failed++; console.error('  ✗ ' + name + '\n    ' + (error && error.stack || error)); }
++}
++const near = (actual, expected, tol, msg) => assert(Math.abs(Number(actual) - expected) <= tol, `${msg}：期望 ${expected}，实得 ${actual}`);
++
++app.whenReady().then(() => {
++  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v68-f2p-'));
++  try {
++    app.setPath('userData', userData);
++    const database = require(path.join(root, 'dist', 'main', 'database'));
++    database.initDatabase(path.join(userData, 'f2p.db'));
++    const db = database.getDatabase();
++
++    const processCode = `${fixture}_process`;
++    db.prepare(`INSERT INTO process_defs (process_code,process_name,is_builtin) VALUES (?, 'F2 fixture', 1)`).run(processCode);
++    const taskId = Number(db.prepare(`INSERT INTO analysis_tasks
++      (task_code,task_name,task_type,task_source,task_status,confidentiality_level,creator_name,process_code,target_summary)
++      VALUES (?, ?, 'current_optimization','manual','draft','normal','F2 fixture',?,'F2 fixture')`)
++      .run(`${fixture}_task`, `${fixture} task`, processCode).lastInsertRowid);
++    const area = db.prepare(`INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,0)`)
++      .run(taskId, 'F2A', 'F2区').lastInsertRowid;
++    const stage = db.prepare(`INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,0)`)
++      .run(taskId, area, 'F2S', 'F2段').lastInsertRowid;
++    const unit = db.prepare(`INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,'reactor',0)`)
++      .run(taskId, stage, 'F2U', 'F2单元').lastInsertRowid;
++
++    const metricP1 = `${fixture}_rxn_temp`;      // 显式统计扰动规则
++    const metricDimless = `${fixture}_cat_oil`;  // 无量纲化规则、无任何基准
++    const productP1 = `${fixture}_gasoline_ron`; // 无目标无基准 → 产品层默认统计扰动
++    const legacyCode = `${fixture}_legacy`;      // 旧版只记 noise_sample
++    const ORIG = { metricP1: 502.9137, metricDimless: 5.4913, productP1: 88.43217 };
++
++    const insertMetric = db.prepare(`INSERT INTO task_process_metric_values
++      (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit, is_external_send)
++      VALUES (?,?,?,?,?,?,?,1)`);
++    insertMetric.run(taskId, stage, unit, metricP1, '反应温度', ORIG.metricP1, '℃');
++    insertMetric.run(taskId, stage, unit, metricDimless, '剂油比', ORIG.metricDimless, '');
++    db.prepare(`INSERT INTO task_product_result_values (task_id, field_code, field_name, current_value_number, actual_value_number, unit)
++      VALUES (?,?,?,?,?,'')`).run(taskId, productP1, '催化汽油 RON', ORIG.productP1, ORIG.productP1);
++    for (const [code, category] of [[metricP1, 'process_metric'], [metricDimless, 'process_metric'], [productP1, 'product'], [legacyCode, 'product']]) {
++      db.prepare(`INSERT INTO field_classification
++        (field_code,field_category,classification,restore_whitelist,external_send_allowed,enabled)
++        VALUES (?,?,'A',1,1,1)`).run(code, category);
++    }
++    const insertRule = db.prepare(`INSERT INTO desensitization_rules (rule_code, target_field_code, target_field_category, strategy_type,
++      allow_external_send, enabled, created_at, updated_at) VALUES (?, ?, 'process', ?, 1, 1, datetime('now'), datetime('now'))`);
++    insertRule.run(`${fixture}-p1`, metricP1, 'statistical_perturbation');
++    insertRule.run(`${fixture}-dimless`, metricDimless, 'dimensionless');
++
++    const { processRepository } = require(path.join(root, 'dist', 'repositories', 'process-repository'));
++    const { taskContextBuilder } = require(path.join(root, 'dist', 'services', 'task-context-builder'));
++    const { desensitizationPipeline } = require(path.join(root, 'dist', 'services', 'desensitization-pipeline'));
++    const { auditRepository } = require(path.join(root, 'dist', 'repositories', 'audit-repository'));
++
++    desensitizationPipeline.desensitize(taskId, taskContextBuilder.build(processRepository.getTaskDetail(taskId)));
++    const restoreJson = (payload) => desensitizationPipeline.restore(taskId, payload).restored_json;
++    const mappingOf = (code) => db.prepare(`SELECT strategy_type, desensitized_value, strategy_params_json FROM task_field_mappings
++      WHERE task_id=? AND original_field_code=? AND strategy_type != 'FIELD_ALIAS' ORDER BY id DESC LIMIT 1`).get(taskId, code);
++
++    test('① 工艺参数命中统计扰动规则 → 回落仿射并记 p1_refused', () => {
++      const row = mappingOf(metricP1);
++      assert(row, '夹具前提：该字段应有映射');
++      assert.strictEqual(row.strategy_type, 'P2_AFFINE', `仍走了 ${row.strategy_type}`);
++      assert.strictEqual(JSON.parse(row.strategy_params_json).p1_refused, 'rule_statistical_perturbation');
++      const perturbRows = db.prepare(`SELECT COUNT(*) AS n FROM task_field_mappings WHERE task_id=? AND original_field_code=? AND strategy_type='STAT_PERTURB'`)
++        .get(taskId, metricP1).n;
++      assert.strictEqual(perturbRows, 0, '工艺参数仍写出了统计扰动映射');
++    });
++
++    test('② 工艺参数无量纲化缺基准 → 不降级统计扰动，回落仿射', () => {
++      const row = mappingOf(metricDimless);
++      assert.strictEqual(row.strategy_type, 'P2_AFFINE', `仍走了 ${row.strategy_type}`);
++      assert.strictEqual(JSON.parse(row.strategy_params_json).p1_refused, 'dimensionless_no_ref');
++    });
++
++    test('③ 回落后的工艺参数建议区间还原到真实坐标（真实当前值 + 调整量）', () => {
++      const p = JSON.parse(mappingOf(metricP1).strategy_params_json);
++      const toSent = (x) => p.a * x + p.b + p.epsilon;
++      const restored = restoreJson({ recommendations: [{ suggestion_five_part: {
++        action: { action_target_code: metricP1, action_target_name: 'x', action_direction: 'increase' },
++        magnitude: { suggested_range_min: toSent(ORIG.metricP1 + 3), suggested_range_max: toSent(ORIG.metricP1 + 5), unit: '℃' },
++      } }] });
++      const mag = restored.recommendations[0].suggestion_five_part.magnitude;
++      near(mag.suggested_range_min, ORIG.metricP1 + 3, 1e-3, '下限');
++      near(mag.suggested_range_max, ORIG.metricP1 + 5, 1e-3, '上限');
++    });
++
++    const productRow = mappingOf(productP1);
++    const productParams = JSON.parse(productRow.strategy_params_json || '{}');
++    const sentProduct = Number(productRow.desensitized_value);
++
++    test('④ 产品层统计扰动：出境值 = 原值 + 已记账 noise', () => {
++      assert.strictEqual(productRow.strategy_type, 'STAT_PERTURB', '夹具前提：无目标无基准产品走统计扰动');
++      assert.strictEqual(typeof productParams.noise, 'number', '未记账实际施加的 noise');
++      near(sentProduct, ORIG.productP1 + productParams.noise, 2e-4, '出境值与记账 noise 不一致');
++    });
++
++    test('④ V2 建议区间扣回 noise，回到真实坐标', () => {
++      const restored = restoreJson({ recommendations: [{ suggestion_five_part: {
++        action: { action_target_code: productP1, action_target_name: 'x', action_direction: 'increase' },
++        magnitude: { suggested_range_min: sentProduct + 0.5, suggested_range_max: sentProduct + 1.2, unit: '' },
++      } }] });
++      const mag = restored.recommendations[0].suggestion_five_part.magnitude;
++      near(mag.suggested_range_min, ORIG.productP1 + 0.5, 1e-3, '下限未扣回 noise');
++      near(mag.suggested_range_max, ORIG.productP1 + 1.2, 1e-3, '上限未扣回 noise');
++    });
++
++    test('⑤ 扁平建议：推荐值扣回 noise，调整量原样即真实调整量', () => {
++      const restored = restoreJson({ quality_predictions: [
++        { field_code: productP1, recommended_value: sentProduct + 0.8, adjustment_amount: 0.8 },
++      ] });
++      const item = restored.quality_predictions[0];
++      near(item.recommended_value_restored, ORIG.productP1 + 0.8, 1e-3, '推荐值未扣回 noise');
++      assert.strictEqual(item.adjustment_amount_restored, 0.8);
++    });
++
++    test('⑥ 旧版只记 noise_sample 的行不拿另一次抽样去扣', () => {
++      auditRepository.createTaskFieldMapping({
++        task_id: taskId, external_call_id: null, target_field_category: 'product', original_field_code: legacyCode,
++        original_field_name: '旧行', original_value: '', desensitized_value: '100', strategy_type: 'STAT_PERTURB',
++        strategy_params_json: JSON.stringify({ noise_sample: 7.5, epsilon_budget: 2.0 }),
++      });
++      const restored = restoreJson({ quality_predictions: [
++        { field_code: legacyCode, recommended_value: 101 },
++      ] });
++      assert.strictEqual(restored.quality_predictions[0].recommended_value_restored, undefined, '用 noise_sample 做了还原');
++    });
++
++    test('⑦ 界面：工艺参数 P1 置灰；策略说明不再推荐给工艺参数、不再称固定随机种子（源码锁定）', () => {
++      const src = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-task-center.js'), 'utf8');
++      assert(/f\.category === 'metric'[\s\S]{0,120}<option value="P1" disabled>/.test(src), '工艺参数的 P1 选项未置灰');
++      assert(!src.includes('温度、流量、压力、浓度等连续型工艺参数'), '策略说明仍把 P1 推荐给工艺参数');
++      assert(!src.includes('使用固定随机种子以便查看效果'), '仍保留「固定随机种子」陈旧说明');
++    });
++  } catch (error) {
++    failed++;
++    console.error('  ✗ 夹具执行失败\n    ' + (error && error.stack || error));
++  } finally {
++    try { require(path.join(root, 'dist', 'main', 'database')).closeDatabase?.(); } catch { /* ignore */ }
++    try { fs.rmSync(userData, { recursive: true, force: true }); } catch { /* ignore */ }
++    console.log(`[V68-F2-PERTURB-RESTORE] ${total - failed}/${total} 通过`);
++    process.exit(failed ? 1 : 0);
++  }
++});
+diff --git a/test/v68-single-user-duty.js b/test/v68-single-user-duty.js
+new file mode 100644
+index 0000000..3c77c0d
+--- /dev/null
++++ b/test/v68-single-user-duty.js
+@@ -0,0 +1,110 @@
++'use strict';
++
++/**
++ * V6.8 单机单人（负责人 2026-09-29 裁定「全部改成单机版单人模式，不再使用多人审核机制」）。
++ *
++ * R12/R13/R14 已撤掉外发、模型链、配置变更、正式衡算的第二审批人，但逐资源的业务职责授权仍在：
++ * 唯一的管理员要为每个模型、每个批次手工给自己授「训练/验证/批准/激活/执行」职责，
++ * 还要手打 `training:<收据号>`——这是一个人给自己点确认的仪式。
++ *
++ * 本门锁定：
++ *   ① 单机档（single_user，默认）：管理员无授权也放行，grant_id 为固定的单机隐式标记；
++ *   ② 管理员有显式授权时仍用显式授权（保留作用域与 grant id）；
++ *   仍须挡住的（契约：凡「不再要求」的改动必须同时证明该挡的还挡着）：
++ *   ③ 操作员无授权 → 拒；
++ *   ④ 身份取库里真实角色：操作员冒称 admin → 拒；
++ *   ⑤ 停用的管理员 → 拒；
++ *   ⑥ 资源不允许的动作 → 仍拒（隐式职责不越过策略表）；
++ *   ⑦ 受控档（controlled）：管理员无授权 → 拒。
++ */
++const assert = require('assert');
++const fs = require('fs');
++const os = require('os');
++const path = require('path');
++const { app } = require('electron');
++const root = path.resolve(__dirname, '..');
++let failed = 0;
++let total = 0;
++function test(name, run) {
++  total++;
++  try { run(); console.log('  ✓ ' + name); }
++  catch (error) { failed++; console.error('  ✗ ' + name + '\n    ' + (error && error.stack || error)); }
++}
++const codeIs = (code) => (error) => error && (error.code === code || error.errorCode === code);
++
++app.whenReady().then(() => {
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v68-sud-'));
++  try {
++    app.setPath('userData', dir);
++    const database = require(path.join(root, 'dist', 'main', 'database'));
++    database.initDatabase(path.join(dir, 'sud.db'));
++    const db = database.getDatabase();
++    const capabilities = require(path.join(root, 'dist', 'main', 'ipc-capabilities'));
++    const { governanceService, SINGLE_USER_IMPLICIT_GRANT_ID } = require(path.join(root, 'dist', 'services', 'governance-service'));
++    capabilities.bindSecurityProfileResolver(() => 'single_user');
++
++    const NOW = new Date().toISOString();
++    const addUser = (username, role, active = 1) => Number(db.prepare(`INSERT INTO users
++      (username,display_name,password_hash,role,is_active,created_at) VALUES (?,?,?,?,?,?)`)
++      .run(username, username, 'test-hash', role, active, NOW).lastInsertRowid);
++    const adminId = addUser('sud-admin', 'admin');
++    const operatorId = addUser('sud-operator', 'operator');
++    const retiredAdminId = addUser('sud-retired', 'admin', 0);
++    const actor = (userId, role) => ({ userId, name: `u${userId}`, role });
++    const request = (overrides = {}) => ({
++      action: 'EXECUTE', resource_type: 'PRODUCTION_BATCH', resource_id: 'sud-batch-1', scope: { process_code: 'sud' }, ...overrides,
++    });
++
++    test('① 单机档管理员无授权放行，标记为单机隐式职责', () => {
++      const result = governanceService.assertAccess(actor(adminId, 'admin'), request());
++      assert.strictEqual(result.allowed, true);
++      assert.strictEqual(result.grant_id, SINGLE_USER_IMPLICIT_GRANT_ID);
++      assert.strictEqual(result.duty, 'PROCESS_ENGINEER');
++      const model = governanceService.assertAccess(actor(adminId, 'admin'),
++        request({ action: 'ACTIVATE', resource_type: 'MODEL_VALIDATION', resource_id: '7' }));
++      assert.strictEqual(model.grant_id, SINGLE_USER_IMPLICIT_GRANT_ID, '模型激活仍要求逐项授权');
++    });
++
++    test('② 管理员有显式授权时仍用显式授权', () => {
++      const grantId = governanceService.grantAccess(actor(adminId, 'admin'), adminId, 'PROCESS_ENGINEER',
++        request({ resource_id: 'sud-batch-2' }));
++      const result = governanceService.assertAccess(actor(adminId, 'admin'), request({ resource_id: 'sud-batch-2' }));
++      assert.strictEqual(result.grant_id, grantId);
++    });
++
++    test('③ 操作员无授权 → 拒', () => {
++      assert.throws(() => governanceService.assertAccess(actor(operatorId, 'operator'), request()), codeIs('GOV_ACCESS_DENIED'));
++    });
++
++    test('④ 身份取库里真实角色：操作员冒称 admin → 拒', () => {
++      assert.throws(() => governanceService.assertAccess(actor(operatorId, 'admin'), request()), codeIs('GOV_ACCESS_DENIED'));
++    });
++
++    test('⑤ 停用的管理员 → 拒', () => {
++      assert.throws(() => governanceService.assertAccess(actor(retiredAdminId, 'admin'), request()), codeIs('GOV_ACCESS_DENIED'));
++    });
++
++    test('⑥ 资源不允许的动作仍拒（隐式职责不越过策略表）', () => {
++      assert.throws(() => governanceService.assertAccess(actor(adminId, 'admin'),
++        request({ action: 'ACTIVATE', resource_type: 'PRODUCTION_BATCH' })), codeIs('GOV_ACTION_NOT_ALLOWED'));
++    });
++
++    test('⑦ 受控档管理员无授权 → 拒', () => {
++      capabilities.bindSecurityProfileResolver(() => 'controlled');
++      try {
++        assert.throws(() => governanceService.assertAccess(actor(adminId, 'admin'), request({ resource_id: 'sud-batch-3' })),
++          codeIs('GOV_ACCESS_DENIED'));
++      } finally {
++        capabilities.bindSecurityProfileResolver(() => 'single_user');
++      }
++    });
++  } catch (error) {
++    failed++;
++    console.error('  ✗ 夹具执行失败\n    ' + (error && error.stack || error));
++  } finally {
++    try { require(path.join(root, 'dist', 'main', 'database')).closeDatabase?.(); } catch { /* ignore */ }
++    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
++    console.log(`[V68-SINGLE-USER-DUTY] ${total - failed}/${total} 通过`);
++    process.exit(failed ? 1 : 0);
++  }
++});
+-- 
+2.43.0
+
