@@ -17,7 +17,7 @@ import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { licenseService } from '../../services/license-service';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { mqEnqueue, mqGetStatus } from '../model-queue';
-import { pendingOutboundPreviewTask, resolveOutboundPreviewApproval, setOutboundPreviewWindowProvider } from '../outbound-preview-approval';
+import { extendOutboundPreviewApproval, pendingOutboundPreviewTask, resolveOutboundPreviewApproval, setOutboundPreviewWindowProvider } from '../outbound-preview-approval';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
 
@@ -63,6 +63,27 @@ export function registerModelHandlers(ctx: IpcContext): void {
       return ipcOk(true);
     }
     return ipcOk(resolveOutboundPreviewApproval(safePreviewId, taskId, safeApprovedHash));
+  });
+
+  // V6.8 S1-4：延长 C2 完整外发预览的确认窗口（+10 分钟，累计 ≤ 60 分钟）。只认主窗口；
+  // 与 resolve 同样校验登录与任务访问权。延长不等于批准——批准仍只能由 resolveOutboundPreview 带指纹完成。
+  ipcMain.handle('model:extendOutboundPreview', (event, previewId: unknown) => {
+    if (ctx.mainWindowId === null || event.sender.id !== ctx.mainWindowId) {
+      auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0,
+        operator_name: 'system', detail_json: JSON.stringify({ op: 'model:extendOutboundPreview', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
+      return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源，请求已拒绝');
+    }
+    const parsed = parseIpcInput(z.string().trim().min(1).max(80), previewId);
+    if (!parsed.ok) return parsed.result;
+    const taskId = pendingOutboundPreviewTask(parsed.data);
+    if (taskId == null) return ipcOk({ ok: false, reason: 'NOT_FOUND' });
+    try {
+      ctx.requireAuth();
+      ctx.assertEntityAccess('task', taskId, 'execute');
+    } catch (e) {
+      return ipcErr('UNAUTHORIZED', (e as Error).message);
+    }
+    return ipcOk(extendOutboundPreviewApproval(parsed.data, taskId));
   });
 
   ipcMain.handle('model:setConfig', (_event, config: any) => {

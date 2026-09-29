@@ -628,62 +628,8 @@ function _calcAreaCompletionMap(detail) {
   return map;
 }
 
-// 与后端 task-state-machine.validateTaskForSubmission() 严格对齐的提交就绪度判定
-// （单一事实来源：按任务类型判断各层"是否已有合法数据"，而非笼统的填写百分比阈值——
-//  原 c.rawPct>=50 && c.procPct>=50 的笼统口径存在两个问题：
-//  ①未考虑任务类型——如"当前优化"根本不需要原料数据，却会被 rawPct 卡住；
-//  ②即便原料/工艺各自过半，仍可能在产品目标值/中间检测结果缺失时被后端拒绝，
-//    导致按钮"可点"但提交必然失败。现改为与后端完全一致的必填项判定）
-function _computeSubmissionReadiness(detail) {
-  var taskType = (detail.task && detail.task.task_type) || '';
-  var hasRaw = (detail.raw_materials || []).length > 0;
-  var procMetrics = detail.process_metric_values || [];
-  var hasProcess = (detail.device_areas || []).length > 0 &&
-    procMetrics.filter(function(v) { return v.actual_value != null; }).length > 0;
-  var hasStage = (detail.stage_result_values || []).filter(function(v) { return v.current_value_number != null; }).length > 0;
-  // 产品质量按任务类型校验不同列：达标攻关/反推类要「目标值」，复盘诊断要「实测值(当前值)」。
-  // 原先统一只看 target_value_number，导致复盘诊断填了实测值仍判「必填项未齐全」、提交按钮不激活。
-  var prodList = detail.product_result_values || [];
-  var hasProductTarget = prodList.some(function(p) { return p.target_value_number != null; });
-  var hasProductActual = prodList.some(function(p) { return p.current_value_number != null; });
-  // 工艺反推等任务 process_metric_values 可能为空；同时检查原料检验指标的外发标记，
-  // 确保 source 节点的 is_external_send 也能满足"至少一个字段允许外发"的通用校验
-  var rawMetrics = detail.raw_material_metrics || [];
-  var hasExternalSend = procMetrics.some(function(v) { return v.is_external_send === 1; }) ||
-                        rawMetrics.some(function(v) { return v.is_external_send === 1; });
-
-  var missing = [];
-  switch (taskType) {
-    case 'target_achievement':
-      if (!hasRaw) missing.push(t('原料条件'));
-      if (!hasProcess) missing.push(t('工艺参数'));
-      if (!hasProductTarget) missing.push(t('成品质量目标值'));
-      break;
-    case 'current_optimization':
-      if (!hasProcess) missing.push(t('工艺参数（需含实际值）'));
-      break;
-    case 'raw_material_reverse':
-      if (!hasProcess) missing.push(t('工艺参数（固定工艺条件）'));
-      if (!hasProductTarget) missing.push(t('目标产品质量'));
-      break;
-    case 'process_reverse':
-      if (!hasRaw) missing.push(t('原料条件（固定原料）'));
-      if (!hasProductTarget) missing.push(t('目标产品质量'));
-      break;
-    case 'review_diagnosis':
-      if (!hasProcess) missing.push(t('工艺参数（需含实测值）'));
-      if (!hasProductActual) missing.push(t('成品质量（需含实测值）'));
-      if (!hasStage) missing.push(t('中间检测结果'));
-      break;
-    default:
-      // 未知任务类型兜底：沿用最基本口径（原料 + 工艺均需有数据）
-      if (!hasRaw) missing.push(t('原料条件'));
-      if (!hasProcess) missing.push(t('工艺参数'));
-  }
-  if (!hasExternalSend) missing.push(t('至少一个字段勾选"允许外发"'));
-
-  return { ready: missing.length === 0, missing: missing };
-}
+// 提交就绪度判定（_computeSubmissionReadiness）已移到 task-readiness.js（V6.8 S1-2）：
+// 交接结果卡、任务列表与本编辑器共用同一份，逻辑一字未改。
 
 function renderEditorStepper(detail) {
   var c = calcEditorCompletion(detail);
@@ -3048,7 +2994,9 @@ window.runTaskBalanceCheck = async function(taskId, manual) {
   }
 };
 
-// ── 提交审核：草稿 → ready_for_review ──
+// ── 提交分析（V6.8 S1-2：与交接结果卡、任务列表共用 startTaskAnalysis 一个入口）──
+// 就绪判定、衡算确认、状态流转、是否弹脱敏策略预览、选模型都在 task-readiness.js 里，这里只负责
+// 把编辑器里还在输入的内容先落库，再交给统一入口。
 window.submitTaskForReview = async function(taskId) {
   // blur 当前焦点确保 onchange 触发（数据落库后再做衡算校验）
   var focused = document.activeElement;
@@ -3056,33 +3004,8 @@ window.submitTaskForReview = async function(taskId) {
     focused.blur();
     await new Promise(function(resolve) { setTimeout(resolve, 80); });
   }
-  // P0-D4：提交前自动跑一次物料衡算校正（只警告不阻断）。有不平衡则二次确认后再提交。
-  try {
-    var bal = await window.runTaskBalanceCheck(taskId, false);
-    if (bal && bal.violations && bal.violations.length > 0) {
-      showConfirmModal(
-        t('物料衡算发现 {n} 处不平衡（仅供复核，不阻断提交）。是否仍提交分析？', { n: bal.violations.length }),
-        function() { _doSubmitTaskForReview(taskId); }
-      );
-      return; // 等用户确认；取消则停留在编辑器复核
-    }
-  } catch (_e) { /* 衡算校验异常不阻断提交 */ }
-  await _doSubmitTaskForReview(taskId);
+  return window.startTaskAnalysis(taskId);
 };
-
-async function _doSubmitTaskForReview(taskId) {
-  try {
-    await window.api.task.transition(taskId, 'ready_for_review', currentOperatorName);
-    showToast(t('任务已提交分析'), 'success');
-    // 先退出编辑器全屏（恢复侧边栏，避免脱敏预览/外发流程结束后用户被锁在
-    // editor-fullscreen 页面、侧边栏隐藏无法返回其他页面 —— issue #2），
-    // 再弹出脱敏预览。脱敏预览是模态框，切到任务中心后照常弹出。
-    if (typeof switchPage === 'function') switchPage('page-task-center');
-    setTimeout(function() { openDesensPreview(taskId); }, 300);
-  } catch (e) {
-    showToast(t('提交失败: ') + gwApiErr(e, t('未知错误')), 'error');
-  }
-}
 
 window.saveTaskDataEditor = async function(taskId) {
   var btn = document.getElementById('editorSaveAllBtn');

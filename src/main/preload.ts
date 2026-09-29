@@ -363,6 +363,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   desensitization: {
     previewFull: (taskId: number) => ipcRenderer.invoke('desensitization:previewFull', taskId),
+    // V6.8 S1-2：该任务所在工艺是否已有过人工确认的完整外发（决定「开始分析」要不要先弹脱敏策略预览）
+    outboundHistory: (taskId: number) => ipcRenderer.invoke('desensitization:outboundHistory', taskId),
     confirmOutboundFields: (taskId: number, confirmations: unknown[]) => ipcRenderer.invoke('desensitization:confirmOutboundFields', taskId, confirmations),
     pipelineProcess: (taskId: number) => ipcRenderer.invoke('desensitization:pipelineProcess', taskId),
   },
@@ -433,6 +435,9 @@ contextBridge.exposeInMainWorld('api', {
     listArbitration: (taskId: number) => ipcRenderer.invoke('model:listArbitration', taskId),
     resolveOutboundPreview: (previewId: string, approvedHash: string | null) =>
       ipcRenderer.invoke('model:resolveOutboundPreview', previewId, approvedHash),
+    // V6.8 S1-4：延长完整外发预览的确认窗口（+10 分钟，累计 ≤ 60 分钟）；不等于批准
+    extendOutboundPreview: (previewId: string) =>
+      ipcRenderer.invoke('model:extendOutboundPreview', previewId),
   },
   backup: {
     restore: (password: string, capabilityToken: string) => ipcRenderer.invoke('backup:restore', password, capabilityToken),

@@ -375,7 +375,7 @@
         escapeHtml(t('已按此前确认忽略 {n} 列（不导入、不询问）', { n: s.ignored })) + '</div>';
     }
     if (needsConfirm.length) {
-      body += _decisionListHtml(t('以下位号需要逐列确认'), needsConfirm, true);
+      // S1-1：需确认的列只在下面这一份确认表里出现一次（此前前面还有一份只读列表，同一位号出现两遍）
       body += _operatorConfirmationHtml(needsConfirm);
     }
     if (blocked.length) body += _decisionListHtml(t('以下位号已被阻断，无法自动处理'), blocked, false);
@@ -399,7 +399,7 @@
         unitHtml = '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
           escapeHtml(t('无量纲字段，按原值导入')) + '</div>';
       } else if (candidate && candidate.requires_source_unit_confirmation) {
-        var unitOptions = [{ value: '', label: t('请选择源文件单位') }].concat((candidate.unit_options || []).map(function (unit) {
+        var unitOptions = [{ value: '', label: t('请选择源文件单位') }].concat(_orderedUnitOptions(candidate).map(function (unit) {
           return { value: unit.unit_code, label: unit.display_label };
         }));
         unitHtml = '<div style="margin-top:6px"><span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
@@ -455,11 +455,26 @@
     return !!candidate && !candidate.field_unit && !candidate.requires_source_unit_confirmation;
   }
 
+  // S1-1：字段有规范单位时，规范单位排在单位下拉的第一位（其余保持原有顺序）
+  function _orderedUnitOptions(candidate) {
+    var options = (candidate && candidate.unit_options || []).slice();
+    if (!candidate || !candidate.field_unit) return options;
+    var canonical = _normalizeOperatorUnit(candidate.field_unit);
+    var lead = options.filter(function (unit) { return _normalizeOperatorUnit(unit.unit_code) === canonical; });
+    var rest = options.filter(function (unit) { return _normalizeOperatorUnit(unit.unit_code) !== canonical; });
+    return lead.concat(rest);
+  }
+
   function _choiceForCandidate(decision, index) {
     var candidate = decision.candidates && decision.candidates[index];
     if (!candidate) return { candidate_index: -1, source_unit: '', unit_action: '' };
     if (_isDimensionlessCandidate(candidate)) return { candidate_index: index, source_unit: '', unit_action: 'DIRECT' };
     var unit = decision.source_unit || candidate.suggested_source_unit || '';
+    // S1-1：候选只有一个可选单位时自动选中（只有这一个合法选项，不是猜测）；
+    // 与字段规范单位不一致时，下面 action 仍为空——换算/停止仍须操作员显式选择。
+    if (!unit && candidate.requires_source_unit_confirmation && candidate.unit_options && candidate.unit_options.length === 1) {
+      unit = candidate.unit_options[0].unit_code || '';
+    }
     var action = unit && candidate.field_unit
       ? (_normalizeOperatorUnit(unit) === _normalizeOperatorUnit(candidate.field_unit) ? 'DIRECT' : '')
       : '';
@@ -794,6 +809,11 @@
         (h.result.linked_only
           ? '<div style="font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706));margin-top:4px">' + escapeHtml(t('受控生产事实已关联回执；该类文件不含工况测点数值，分析前需有工况或化验数据。')) + '</div>'
           : '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:4px">' + escapeHtml(t('已补入 {n} 个字段；文件来源证据仍标为未核验。', { n: h.result.added_field_count || 0 })) + '</div>') +
+      // S1-2：交接完成后直接给出口——一步「开始分析」（未就绪时会带去编辑器并列出缺项），或先看看数据
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+        '<button class="gw-btn primary" ' + gwAction('op.startAnalysis', h.result.task_id) + '>' + escapeHtml(t('开始分析')) + '</button>' +
+        '<button class="gw-btn" ' + gwAction('op.viewTaskData', h.result.task_id) + '>' + escapeHtml(t('先看看数据')) + '</button>' +
+      '</div>' +
       '</div>';
     }
     var buttons = !h.mode
@@ -929,6 +949,14 @@
       }
     },
 
+    'op.startAnalysis': function (taskId) {
+      var id = parseInt(String(taskId), 10);
+      if (isFinite(id) && typeof window.startTaskAnalysis === 'function') window.startTaskAnalysis(id);
+    },
+    'op.viewTaskData': function (taskId) {
+      var id = parseInt(String(taskId), 10);
+      if (isFinite(id) && typeof window.openTaskDataEditor === 'function') window.openTaskDataEditor(id);
+    },
     'op.bindFingerprint': function () { _bindFingerprint(); },
     'op.pickFile': function () { _pickFile(); },
     'op.confirmOperatorMappings': function () { _confirmOperatorMappings(); },

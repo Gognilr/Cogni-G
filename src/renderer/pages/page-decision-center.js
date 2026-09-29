@@ -23,7 +23,7 @@ function _n2Tone(value) {
 }
 
 function _n2ModelStatusLabel(value) {
-  if (String(value || '').toUpperCase() === 'NOT_USED') return t('本次未使用历史模型参考');
+  if (String(value || '').toUpperCase() === 'NOT_USED') return t('本次无本厂历史数据支撑');
   return value || t('未知');
 }
 
@@ -38,7 +38,7 @@ function _buildN2Disclosure(snapshot, rec, taskId) {
   var modelNotUsed = String(modelStatus || '').toUpperCase() === 'NOT_USED';
   var conclusion = status ? t('证据门状态：') + status
     + (reasons[0] && reasons[0].message ? ' — ' + reasons[0].message : '')
-    + (modelNotUsed ? ' — ' + t('本次未使用历史模型参考') : '') : t('证据快照尚未生成');
+    + (modelNotUsed ? ' — ' + t('本次无本厂历史数据支撑') : '') : t('证据快照尚未生成');
   var interval = (rec && (rec.suggested_range_min != null || rec.suggested_range_max != null))
     ? { value: t('建议区间已核验'), tone: _n2Tone(status), detail: t('具体设定值仅向工艺操作角色展示') } : null;
   return window.ThreeTierDisclosure.buildDisclosureModel({
@@ -49,7 +49,7 @@ function _buildN2Disclosure(snapshot, rec, taskId) {
     rules: { value: snapshot.rule_status || dims.ruleVerdict || t('未知'), tone: _n2Tone(snapshot.rule_status || dims.ruleVerdict) },
     interval: interval,
     risk: { value: snapshot.safety_status || dims.safety || t('未知'), tone: _n2Tone(snapshot.safety_status || dims.safety), detail: conditions.map(function(code) {
-      return code === 'MODEL_NOT_USED' ? t('本次未使用历史模型参考') : code;
+      return code === 'MODEL_NOT_USED' ? t('本次无本厂历史数据支撑') : code;
     }).join('、') },
     technicalEvidence: { snapshotId: snapshot.id || snapshot.snapshot_id || null, status: status, dims: dims, reasons: reasons, conditions: conditions },
     evidence: rec && rec.action_target_code ? { entityType: 'task_field', entityId: taskId + '::' + rec.action_target_code, fieldCode: rec.action_target_code } : null,
@@ -1319,6 +1319,8 @@ window.viewDecisionDetail = async function(taskId) {
           '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));white-space:nowrap;flex-shrink:0">' + t('专家决策') + '</div>' +
           '<div style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">' + taskName + '</div>' +
           taskStatusTag +
+          // S1-5：任何决策阶段都能「用同样数据再分析」（复用任务中心的克隆，成功后跳到任务中心）
+          (_managementView ? '' : '<button class="btn btn-outline btn-sm" ' + gwAction('dec.cloneTask', taskId) + ' title="' + escapeHtml(t('复制本任务的数据生成一个新草稿，重新走分析')) + '" style="flex-shrink:0;white-space:nowrap">' + t('克隆任务（用同样数据再分析）') + '</button>') +
           ((typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin')
             ? '<button class="btn btn-outline btn-sm" ' + gwAction('dec.toggleManagementSummary') + ' style="flex-shrink:0">' + (_managementView ? t('返回操作视图') : t('管理摘要')) + '</button>' : '') +
           '<div style="flex-shrink:0;margin-left:auto">' +
@@ -2672,6 +2674,7 @@ gwRegisterActions({
   // 反馈 / 返回列表 / 完成决策
   'dec.showFeedbackModal': function (taskId) { showFeedbackModal(taskId); },
   'dec.closeDetail': function () { closeDecisionDetail(); },
+  'dec.cloneTask': function (taskId) { return cloneTask(taskId, { goToTaskCenter: true }); },
   'dec.confirmCompleteDecision': function (taskId, pendingCount) { confirmCompleteDecision(taskId, pendingCount); },
 
   // 通用弹窗关闭（原多处内联 click 处理器 closeModal()，行为完全相同，合并成一个 action）

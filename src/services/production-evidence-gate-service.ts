@@ -1099,7 +1099,7 @@ export function deriveSnapshotEvidenceV2(
       reasons: verdict.reasons, conditions: verdict.conditions, experimental: verdict.experimental,
       data: { batch_id: authoritative.batch_id, task_id: authoritative.task_id, grade: dims.dataGrade },
       model: { status: dims.modelStatus, refs: modelRows,
-        message: dims.modelStatus === 'NOT_USED' ? '本次未使用历史模型参考' : null },
+        message: dims.modelStatus === 'NOT_USED' ? '本次无本厂历史数据支撑' : null },
       ood: { status: dims.ood, refs: oodRows },
       rules: { status: dims.ruleVerdict, blocked: dims.ruleBlocked, physics_check_passed: dims.physicsCheckPassed, rows: ruleRows },
       safety: { status: dims.safety, rows: safetyRows },

@@ -11,7 +11,8 @@ const ROOT = path.join(__dirname, '..');
 const EVIDENCE_DIR = path.join(ROOT, 'docs', 'V6.8', '取证');
 const ADMIN = { displayName: 'A5 取证管理员', username: 'v68a5probe', password: 'Probe@12345' };
 const TASK_NAME = 'V6.8 A5 证据演示任务';
-const EXPECTED_L1 = '本次未使用历史模型参考（原因：本工艺尚无完成资格核验的模型）';
+// V6.8 R17（S1-8）：L1 统一为「本次无本厂历史数据支撑」；原因人话在 L2 的说明里，原因码只在 L3。
+const EXPECTED_L1 = '本次无本厂历史数据支撑';
 const REASON_CODE = 'ML_NO_QUALIFIED_MODEL';
 
 function wait(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
@@ -92,7 +93,7 @@ function wait(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
       const disclosure = fixture.locator('.gw-three-tier-disclosure');
       await disclosure.waitFor({ state: 'visible', timeout: 10000 });
       const visibleText = await disclosure.innerText();
-      assert.ok(visibleText.includes(EXPECTED_L1), `${target.label} 应显示本次 ML 未使用的人话原因`);
+      assert.ok(visibleText.includes(EXPECTED_L1), `${target.label} 应显示本次无本厂历史数据支撑的统一口径`);
       assert.ok(!visibleText.includes(REASON_CODE), `${target.label} 的 L1/L2 不得展示原因码`);
       assert.strictEqual(await disclosure.locator('.gw-evidence-cell').count(), 6,
         `${target.label} 应展示三层披露约定的六格证据卡`);

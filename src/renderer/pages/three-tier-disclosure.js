@@ -209,10 +209,11 @@
       ? humanReasons.join('；')
       : _t(allCodes.length ? '具体原因请查看技术全文' : '具体原因未留存，请查看技术全文');
     var demoDisclaimer = _t('研发/演示模型参考，未经本厂回测');
-    var conclusion = developmentDemoReference
-      ? demoDisclaimer
-      : _t('本次未使用历史模型参考（原因：{reason}）', { reason: reasonSummary });
-    var modelLabel = developmentDemoReference ? demoDisclaimer : _t('本次未使用历史模型参考');
+    // V6.8 R17（S1-8）：L1/L2 统一写「本次无本厂历史数据支撑」；原因人话放进「模型资格」这一格的说明里，
+    // 原因码只进 L3 技术全文。
+    var noSupport = _t('本次无本厂历史数据支撑');
+    var conclusion = developmentDemoReference ? demoDisclaimer : noSupport;
+    var modelLabel = developmentDemoReference ? demoDisclaimer : noSupport;
     var ruleLabels = {
       passed: _t('通过'),
       violated: _t('未通过'),

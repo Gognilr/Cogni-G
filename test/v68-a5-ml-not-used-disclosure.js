@@ -93,8 +93,11 @@ const rendererSandbox = {
 vm.createContext(rendererSandbox);
 vm.runInContext(threeTierRenderer, rendererSandbox);
 const renderedDisclosure = browserWindow.ThreeTierDisclosure.renderMlNotUsedDisclosure([latestOfflineNotUsed]);
-check(renderedDisclosure.includes('本次未使用历史模型参考（原因：本工艺尚无完成资格核验的模型）'),
-  'L1 将 ML 未使用原因写成人话');
+check(renderedDisclosure.includes('本次无本厂历史数据支撑'), 'L1 统一写「本次无本厂历史数据支撑」（R17）');
+check(!/本次无本厂历史数据支撑（原因/.test(renderedDisclosure) && !renderedDisclosure.includes('本次未使用历史模型参考'),
+  'L1 不再把原因拼在结论句里，也不再使用旧口径「未使用历史模型参考」');
+check(/title="[^"]*本工艺尚无完成资格核验的模型[^"]*"/.test(renderedDisclosure),
+  '原因人话放在 L2「模型资格」一格的说明里');
 check(!renderedDisclosure.includes('ML_NO_QUALIFIED_MODEL'), 'L1/L2 不泄露诊断原因码');
 check((renderedDisclosure.match(/class="gw-evidence-cell"/g) || []).length === 6,
   'L2 保持项目约定的六格证据卡');
