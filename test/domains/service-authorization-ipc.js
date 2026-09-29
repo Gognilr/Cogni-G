@@ -163,7 +163,7 @@ async function runServiceAuthorizationIpc({
         assert(!promptIpcSrc.includes(token), `prompt.ts 不应再出现 ${token}`);
       });
     });
-    await t('I2-2 prompt IPC 通道数保持 18 个，通道契约未收缩', ()=>{
+    await t('I2-2 prompt IPC 原 18 个通道契约未收缩（V6.8 S1-9 只增不减 3 个出厂模板通道，共 21 个）', ()=>{
       const expected = [
         'prompt:listTemplates','prompt:getTemplateDetail','prompt:listVersions','prompt:getVersionWinRates',
         'prompt:getVersionDetail','prompt:createVersion','prompt:activateVersion','prompt:rollbackVersion',
@@ -171,9 +171,11 @@ async function runServiceAuthorizationIpc({
         'prompt:isSeedVersion','prompt:canDeleteVersion','prompt:deleteVersion','prompt:getProcessDomainBlock',
         'prompt:setProcessDomainBlock','context:build',
       ];
+      // V6.8 S1-9 新增（出厂模板升级提示与恢复出厂）：只增不减，原 18 个必须全在
+      const added = ['prompt:getFactoryNotices','prompt:ackFactoryNotices','prompt:restoreFactory'];
       const channels = Array.from(promptIpcSrc.matchAll(/ipcMain\.handle\('([^']+)'/g)).map(m=>m[1]);
-      assertEq(channels.length, expected.length, `prompt.ts handler 数应为 ${expected.length}`);
-      expected.forEach(ch=>assert(channels.includes(ch), `缺少 IPC 通道 ${ch}`));
+      assertEq(channels.length, expected.length + added.length, `prompt.ts handler 数应为 ${expected.length + added.length}`);
+      expected.concat(added).forEach(ch=>assert(channels.includes(ch), `缺少 IPC 通道 ${ch}`));
     });
     await t('I2-3 prompt-management-service 承接领域块 SQL、审计与上下文构建', ()=>{
       assert(promptSvcSrc.includes('class PromptManagementService'), '应有 PromptManagementService');

@@ -1,0 +1,39 @@
+
+> chemical-process-decision-client@1.1.5 test:doc-links
+> node scripts/doc-link-check.js
+
+[doc-link-check] 扫描 295 份 Markdown，校验 1335 条仓库内相对链接。
+[doc-link-check] 历史范围断链 30 条（记录性文档，只报告不 gate）。
+[doc-link-check] 失败：活跃范围 32 条断链。
+  docs/CURRENT_BASELINE.md:812 → V6.7/取证/运行产物/R2-GATE3-J84-20260921-194331/
+  docs/V6.7/list.md:152 → 取证/运行产物/R2-ACCEPTANCE-20260920-181447/34-gate2-development-ui-clear-proof.json
+  docs/V6.7/list.md:152 → 取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-修复汇总.md
+  docs/V6.7/list.md:152 → 取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-development-clear-pass-final.json
+  docs/V6.7/list.md:152 → 取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-production-c1-reject.json
+  docs/V6.7/list.md:153 → 取证/运行产物/R2-ACCEPTANCE-20260920-181447/41-gate3-production-reseed-blocker-proof.json
+  docs/V6.7/list.md:3910 → 取证/运行产物/R2-REPAIR-J83-20260920-230906/J83-修复汇总.md
+  docs/V6.7/list.md:3924 → 取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-修复汇总.md
+  docs/V6.7/list.md:3932 → 取证/运行产物/R2-REGRESSION-J82-20260921-150128/
+  docs/V6.7/list.md:3934 → 取证/运行产物/R2-REGRESSION-J82-20260921-150128/j82-ui-clear.json
+  docs/V6.7/list.md:3937 → 取证/运行产物/R2-REGRESSION-J82-20260921-150128/first-run-decline.json
+  docs/V6.7/list.md:3995 → 取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/
+  docs/V6.7/list.md:3997 → 取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/15-gate8-external-provider-diagnostic-20260922.json
+  docs/V6.7/list.md:3999 → 取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/16-gate8-business-chain-proof-20260922.json
+  docs/V6.7/list.md:4001 → 取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/17a-gate8-backup-integrity-20260922.json
+  docs/V6.7/list.md:4001 → 取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/17-gate8-fcc-training-attempt-20260922.json
+  docs/V6.7/list.md:4001 → 取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/18-gate8-business-retry-after-fcc-20260922.json
+  docs/V6.7/首客生产环境全链验收-第二轮-Code执行计划.md:722 → 取证/运行产物/R2-REGRESSION-J82-20260921-150128/
+  docs/V6.7/首客生产环境全链验收-第二轮-Code执行计划.md:854 → 取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/16-gate8-business-chain-proof-20260922.json
+  docs/V6.7/首客生产环境全链验收-第二轮-Code执行计划.md:868 → 取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/17-gate8-fcc-training-attempt-20260922.json
+  docs/V6.7/首客生产环境全链验收-第二轮-Code执行计划.md:868 → 取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/17a-gate8-backup-integrity-20260922.json
+  docs/V6.7/首客生产环境全链验收-第二轮-Code执行计划.md:878 → 取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/18-gate8-business-retry-after-fcc-20260922.json
+  docs/V6.7/首客生产环境全链验收-计划表.md:929 → 取证/运行产物/R2-ACCEPTANCE-20260920-181447/
+  docs/V6.7/首客生产环境全链验收-计划表.md:999 → 取证/运行产物/R2-REPAIR-J83-20260920-230906/J83-修复汇总.md
+  docs/V6.7/首客生产环境全链验收-计划表.md:1018 → 取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-development-clear-pass-final.json
+  docs/V6.7/首客生产环境全链验收-计划表.md:1019 → 取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-production-c1-reject.json
+  docs/V6.7/首客生产环境全链验收-计划表.md:1039 → 取证/运行产物/R2-REPAIR-J82-20260921-133200/J82-修复汇总.md
+  docs/V6.7/首客生产环境全链验收-计划表.md:1070 → 取证/运行产物/R2-REGRESSION-J82-20260921-150128/
+  docs/易用性收敛-源码调查与改造建议-20260922.md:344 → V6.7/取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/15-gate8-external-provider-diagnostic-20260922.json
+  docs/易用性收敛-源码调查与改造建议-20260922.md:345 → V6.7/取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/16-gate8-business-chain-proof-20260922.json
+  docs/易用性收敛-源码调查与改造建议-20260922.md:346 → V6.7/取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/17-gate8-fcc-training-attempt-20260922.json
+  docs/易用性收敛-源码调查与改造建议-20260922.md:347 → V6.7/取证/运行产物/R2-REPAIR-J85J86-INSTALLED-20260922-095338/18-gate8-business-retry-after-fcc-20260922.json

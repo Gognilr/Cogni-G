@@ -1,0 +1,30 @@
+# S1 全量链失败步骤 vs S0 基线（干净 HEAD 已在 S0 逐项复跑，失败与退出码一致）
+
+SAME step=1 exit=1 base(S0)=1  npm run test:p0d-electron-policy
+SAME step=8 exit=1 base(S0)=1  electron --no-sandbox test/run-tests.js
+SAME step=15 exit=1 base(S0)=1  npm run test:v60-c2b-constrained-bo
+SAME step=20 exit=1 base(S0)=1  npm run test:v68-z1-ml-button-census
+SAME step=43 exit=127 base(S0)=127  .\ml\.venv\Scripts\python.exe test\v62-h2-hybrid.py
+SAME step=51 exit=1 base(S0)=1  npm run test:v60-x2-properties
+SAME step=82 exit=127 base(S0)=127  .\ml\.venv\Scripts\python.exe test\v61-m2-group-batch-runtime.py
+SAME step=92 exit=127 base(S0)=127  .\ml\.venv\Scripts\python.exe test\v61-m9-window-feature-runtime.py
+SAME step=117 exit=127 base(S0)=127  .\ml\.venv\Scripts\python.exe test\v62-h5-uq.py
+SAME step=118 exit=1 base(S0)=1  node test\v62-h5-uq.js
+SAME step=120 exit=127 base(S0)=127  npm run test:v63-s2-safe-artifact-loader
+SAME step=128 exit=1 base(S0)=1  node scripts/design-lint.js
+SAME step=182 exit=127 base(S0)=127  .\ml\.venv\Scripts\python.exe test\v67-j49-window-std-runtime.py
+SAME step=210 exit=1 base(S0)=1  npm run test:v57-t1-permission-matrix
+SAME step=212 exit=1 base(S0)=1  npm run test:v57-t3-fault-injection
+SAME step=222 exit=1 base(S0)=1  node test/p0b-safe-xlsx.js
+SAME step=223 exit=1 base(S0)=1  npm --prefix CdpGateway test
+SAME step=227 exit=1 base(S0)=1  npm run test:doc-links
+SAME step=228 exit=1 base(S0)=1  npm run test:p1-verify-runner
+SAME step=234 exit=127 base(S0)=127  .\ml\.venv\Scripts\python.exe test\v62-h5-uq.py
+SAME step=235 exit=1 base(S0)=1  node test\v62-h5-uq.js
+SAME step=264 exit=1 base(S0)=1  npm run test:v57-t3-fault-injection
+SAME step=275 exit=1 base(S0)=1  node scripts/windows-reparse-gate.js
+SAME step=276 exit=2 base(S0)=2  npm run test:v63-q1-performance-boundary
+SAME step=397 exit=1 base(S0)=1  npm run test:v64-r5-ts-canon
+SAME step=449 exit=127 base(S0)=127  .\ml\.venv\Scripts\python.exe test\v68-d1-temporal-backtest.py
+
+合计：PASS 425 / FAIL 26 / SKIP 1；相对 S0 基线新增失败：0

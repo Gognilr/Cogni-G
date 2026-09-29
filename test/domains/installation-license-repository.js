@@ -30,11 +30,12 @@ async function runInstallationLicenseRepository({
       assert(smokeJs.includes('runV52S1FirstInstallChecks(win)'), 'main() 应调用 S1 冒烟函数');
     });
     await t('S1-2 首启向导/demo 安装链路使用既有高危 token 契约', () => {
-      assert(onboardingSrc.includes('window.api.pack.importBundled'), '向导应接入演示工艺包导入');
+      // V6.8 S1-6（R19）：向导改为「许可证→工艺包→大模型→导入」，不再安装演示数据（演示走沙盘）；
+      // 工艺包导入仍走 pack.import token；后端 demo:install 与其高危 token 校验保持不变（只是前台不再从向导进入）。
+      assert(onboardingSrc.includes('window.api.pack.importBundled'), '向导应接入随包工艺包导入');
       assert(onboardingSrc.includes("window.withCapability('pack.import'"), '导入包应走 pack.import token');
-      assert(onboardingSrc.includes("window.withCapability('demo.manage'"), '安装 demo 应走 demo.manage token');
-      assert(onboardingSrc.includes('window.api.demo.install'), '向导应调用 demo.install');
-      assert(onboardingSrc.includes('window.api.econ.activateBook'), '演示账套应激活后用于经济中心');
+      assert(!onboardingSrc.includes('window.api.demo.install'), '向导不得再安装演示数据（R19）');
+      assert(!onboardingSrc.includes("'demo.manage'"), '向导不得再申请 demo.manage 令牌');
       assert(demoIpcSrc.includes("ipcMain.handle('demo:status'"), 'demo:status 应存在');
       assert(demoIpcSrc.includes('requireDemoManage(token)'), 'demo install/clear 应复用高危 token 校验');
       assert(demoIpcSrc.includes('demoDataService.installNeedleCokeDemoData'), 'demo 安装应落到 demoDataService');
