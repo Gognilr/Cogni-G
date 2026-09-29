@@ -32,6 +32,9 @@ app.whenReady().then(() => {
     app.setPath('userData', dir);
     const database = require(dist('main', 'database'));
     database.initDatabase(path.join(dir, 'j38.db'));
+    // V6.8 单机单人（R16）：本测试守受控档（controlled）的逐项业务职责授权；单机档管理员隐式职责由 v68-single-user-duty 守。
+    database.getDatabase().prepare("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES ('security_profile','controlled')").run();
+    require(path.join(root, 'dist', 'main', 'ipc-capabilities')).bindSecurityProfileResolver(() => 'controlled');
     const db = database.getDatabase();
     const governance = require(dist('services', 'governance-service')).governanceService;
     const registry = require(dist('services', 'model-registry-service')).modelRegistryService;

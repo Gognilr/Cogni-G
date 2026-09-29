@@ -248,11 +248,14 @@ export function bindSecurityProfileResolver(resolver: () => SecurityProfile): vo
   securityProfileResolver = resolver;
 }
 
+/** 当前安全档位；读取失败按默认档（单机专家）处理，与 isStepUpRequired 同口径。 */
+export function currentSecurityProfile(): SecurityProfile {
+  try { return securityProfileResolver() === 'controlled' ? 'controlled' : 'single_user'; } catch { return DEFAULT_SECURITY_PROFILE; }
+}
+
 /** 该 op 在当前档位下是否仍要求二次验证。 */
 export function isStepUpRequired(op: string): boolean {
-  let profile: SecurityProfile;
-  try { profile = securityProfileResolver(); } catch { profile = DEFAULT_SECURITY_PROFILE; }
-  if (profile === 'controlled') return true;
+  if (currentSecurityProfile() === 'controlled') return true;
   return ALWAYS_STEP_UP_OPS.has(op);
 }
 

@@ -65,7 +65,7 @@ async function renderTaskCenter() {
       gwAction.on('change', 'task.filterStatusChange') + '>' +
       '<option value="">' + t('全部分析阶段') + '</option>' +
       '<option value="draft"' + (taskListFilter.task_status==='draft'?' selected':'') + '>' + t('草稿') + '</option>' +
-      '<option value="ready_for_review"' + (taskListFilter.task_status==='ready_for_review'?' selected':'') + '>' + t('待审查') + '</option>' +
+      '<option value="ready_for_review"' + (taskListFilter.task_status==='ready_for_review'?' selected':'') + '>' + t('待分析') + '</option>' +
       '<option value="calling_model"' + (taskListFilter.task_status==='calling_model'?' selected':'') + '>' + t('调用中') + '</option>' +
       '<option value="awaiting_offline_result"' + (taskListFilter.task_status==='awaiting_offline_result'?' selected':'') + '>' + t('等待离线结果') + '</option>' +
       '<option value="result_generated"' + (taskListFilter.task_status==='result_generated'?' selected':'') + '>' + t('已生成') + '</option>' +
@@ -1436,7 +1436,10 @@ window.openDesensPreview = async function(taskId) {
         (['AFFINE', 'DEVIATION', 'PSEUDONYM', 'UNCOVERED'].indexOf(lv) >= 0
           ? '<option value="" selected disabled>' + escapeHtml(levelLabels[lv]) + '</option>' : '') +
         '<option value="P0"' + (lv === 'P0' ? ' selected' : '') + '>' + t('不外发 (P0)') + '</option>' +
-        '<option value="P1"' + (lv === 'P1' ? ' selected' : '') + '>' + t('统计扰动 (P1)') + '</option>' +
+        // V6.8 F2：工艺参数是调整建议的对象，统计扰动的建议值还原不回真实坐标——主进程回落仿射，此处置灰说明。
+        (f.category === 'metric'
+          ? '<option value="P1" disabled>' + t('统计扰动 (P1)：工艺参数不可用') + '</option>'
+          : '<option value="P1"' + (lv === 'P1' ? ' selected' : '') + '>' + t('统计扰动 (P1)') + '</option>') +
         '<option value="P2"' + (lv === 'P2' ? ' selected' : '') + '>' + t('区间裁剪 (P2)') + '</option>' +
         '<option value="DIMLESS"' + (lv === 'DIMLESS' ? ' selected' : '') + '>' + t('无量纲化（比值）') + '</option>' +
         '<option value="P3"' + (lv === 'P3' ? ' selected' : '') + '>' + t('原值直传 (P3)') + '</option>' +
@@ -1637,7 +1640,7 @@ window.showDesensStrategyExplain = function() {
             '<td style="padding:8px 10px"><span style="color:var(--warning,#EF9F27);font-weight:700;font-size:calc(14px * var(--font-scale))">P1</span></td>' +
             '<td style="padding:8px 10px;white-space:nowrap">' + t('统计扰动') + '</td>' +
             '<td style="padding:8px 10px">' + t('在原值基础上叠加 ±X% 随机噪声（如 200°C → 197.4°C），数量级/趋势不变，精确值被模糊') + '</td>' +
-            '<td style="padding:8px 10px;color:var(--text-secondary)">' + t('温度、流量、压力、浓度等连续型工艺参数') + '</td>' +
+            '<td style="padding:8px 10px;color:var(--text-secondary)">' + t('原料性质、产品质量等非调节指标（工艺参数不可用：调整建议须能精确还原）') + '</td>' +
           '</tr>' +
           '<tr style="border-bottom:1px solid var(--border)">' +
             '<td style="padding:8px 10px"><span style="color:var(--color-status-info,#2E75B6);font-weight:700;font-size:calc(14px * var(--font-scale))">P2</span></td>' +
@@ -1654,7 +1657,7 @@ window.showDesensStrategyExplain = function() {
         '</tbody>' +
       '</table>' +
       '<div style="margin-top:12px;padding:8px 12px;background:var(--bg-tertiary);border-radius:4px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
-        icon('bulb',{size:12}) + ' ' + t('预览中"发送给AI的值"（P1）为计算示例，使用固定随机种子以便查看效果，实际发送时每次随机不同。') +
+        icon('bulb',{size:12}) + ' ' + t('预览中"发送给AI的值"取自本次真实脱敏运行；扰动与仿射的噪声每次重新抽样，以发送前完整外发预览里的值为准。') +
         '&nbsp;&nbsp;' + t('可在预览界面通过下拉菜单随时调整字段的处理级别。') +
       '</div>' +
     '</div>';

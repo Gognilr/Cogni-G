@@ -732,12 +732,12 @@ function renderEditorStepper(detail) {
     '</div>';
   } else if (readyForReview) {
     submitSeg = '<div class="ribbon-submit">' +
-      '<button class="ribbon-submit-btn active" ' + gwAction('tde.submitTaskForReview', taskId) + ' title="' + t('本任务类型所需的必填项均已录入，可提交审核') + '" style="display:inline-flex;align-items:center;gap:5px">' + icon('rocket',{size:14}) + ' ' + t('提交审核') + '</button>' +
+      '<button class="ribbon-submit-btn active" ' + gwAction('tde.submitTaskForReview', taskId) + ' title="' + t('本任务类型所需的必填项均已录入，可提交分析') + '" style="display:inline-flex;align-items:center;gap:5px">' + icon('rocket',{size:14}) + ' ' + t('提交分析') + '</button>' +
     '</div>';
   } else {
     var _missingTip = readiness.missing.length ? (t('尚缺：') + readiness.missing.join('、')) : t('数据尚未满足提交条件');
     submitSeg = '<div class="ribbon-submit" title="' + escapeHtml(_missingTip) + '">' +
-      '<button class="ribbon-submit-btn inactive" disabled>' + t('提交审核') + '</button>' +
+      '<button class="ribbon-submit-btn inactive" disabled>' + t('提交分析') + '</button>' +
       '<span style="font-size:calc(9px * var(--font-scale));color:var(--text-muted);margin-left:4px">' + t('必填项未齐全') + '</span>' +
     '</div>';
   }
@@ -3061,7 +3061,7 @@ window.submitTaskForReview = async function(taskId) {
     var bal = await window.runTaskBalanceCheck(taskId, false);
     if (bal && bal.violations && bal.violations.length > 0) {
       showConfirmModal(
-        t('物料衡算发现 {n} 处不平衡（仅供复核，不阻断提交）。是否仍提交审核？', { n: bal.violations.length }),
+        t('物料衡算发现 {n} 处不平衡（仅供复核，不阻断提交）。是否仍提交分析？', { n: bal.violations.length }),
         function() { _doSubmitTaskForReview(taskId); }
       );
       return; // 等用户确认；取消则停留在编辑器复核
@@ -3073,7 +3073,7 @@ window.submitTaskForReview = async function(taskId) {
 async function _doSubmitTaskForReview(taskId) {
   try {
     await window.api.task.transition(taskId, 'ready_for_review', currentOperatorName);
-    showToast(t('任务已提交审核！'), 'success');
+    showToast(t('任务已提交分析'), 'success');
     // 先退出编辑器全屏（恢复侧边栏，避免脱敏预览/外发流程结束后用户被锁在
     // editor-fullscreen 页面、侧边栏隐藏无法返回其他页面 —— issue #2），
     // 再弹出脱敏预览。脱敏预览是模态框，切到任务中心后照常弹出。
