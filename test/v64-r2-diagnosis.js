@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * TC64-R2：模型治理 -> 异常诊断的真实 Electron 诊断 Tab 门禁。
+ * TC64-R2：模型治理 -> 异常诊断的真实 Electron 门禁。
  *
- * 该门直接启动当前应用并经真实 renderer/IPC 链路检查症状清单。
- * 在修复前，diag IPC 返回 { ok, data }，旧 renderer 读取 success，
- * 因而本门应观察到“症状清单加载失败”；这不是可接受的通过条件。
+ * 该门直接启动当前应用并经真实 renderer/IPC 链路检查。
+ * 历史：diag IPC 返回 { ok, data }，旧 renderer 读取 success，症状清单加载失败。
+ * V6.8 S2-3（R18）起前端入口已移除，本门改守「入口不可达」与「diag IPC 信封仍是 { ok, data }」。
  * 用法：electron --no-sandbox test/v64-r2-diagnosis.js
  */
 const { _electron } = require('playwright');
@@ -52,9 +52,9 @@ async function main() {
 
     await page.evaluate(() => window.switchPage('page-ml-monitor'));
     await page.waitForTimeout(900);
-    // 「异常诊断」属研究级 Tab，只有点开「高级分析」后才渲染（基础 4 个常显）。
-    // 少了这一步，下面的 locator 必然超时——门会红在找不到元素上，
-    // 看起来像页面没加载，实际是根本没展开到被测 Tab。
+    // V6.8 S2-3（R18）：「异常诊断」等研究级页签的前端入口已移除（页签与「高级分析」开关都不再渲染）。
+    // 本门原本经 UI 点进诊断页签，验证「diag IPC 返回 { ok, data }、渲染层读的是 ok/data 而不是 success」。
+    // 入口没了，就改守两件事：① 研究入口确实不可达；② 后端 diag IPC 的返回信封仍然是 { ok, data }（S3 后台化还要用它）。
     // 进入页面时可能有全局模态（引导/提示）覆盖在上层，会拦截后续所有点击。
     // 关掉它而不是加长等待——等再久它也不会自己消失。
     await page.evaluate(() => {
@@ -62,38 +62,24 @@ async function main() {
       if (dlg && dlg.open) { if (typeof window.closeModal === 'function') window.closeModal(); else dlg.close(); }
     });
     await page.waitForTimeout(300);
-    const advancedToggle = page.locator('[data-action="ml.toggleAdvanced"]').first();
-    await advancedToggle.waitFor({ state: 'visible', timeout: 10000 });
-    const diagnosisSelector = '[data-action="ml.switchTab"][data-action-args=\'["diagnosis"]\']';
-    if (await page.locator(diagnosisSelector).count() === 0) {
-      await advancedToggle.click();
-      await page.waitForTimeout(600);
-    }
-    const diagnosisTab = page.locator(diagnosisSelector).first();
-    await diagnosisTab.waitFor({ state: 'visible', timeout: 10000 });
-    await diagnosisTab.click();
-    await page.waitForTimeout(1200);
+    const entry = await page.evaluate(async () => {
+      const tabs = Array.from(document.querySelectorAll('[data-action="ml.switchTab"]')).map((b) => { try { return JSON.parse(b.getAttribute('data-action-args') || '[]')[0]; } catch (e) { return null; } });
+      const toggle = !!document.querySelector('[data-action="ml.toggleAdvanced"]');
+      await window.mlSwitchTab('diagnosis');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const active = Array.from(document.querySelectorAll('.pm-tab-btn.pm-tab-active')).map((b) => { try { return JSON.parse(b.getAttribute('data-action-args') || '[]')[0]; } catch (e) { return null; } });
+      return { tabs, toggle, active, diagPanel: !!document.getElementById('diagSymptomPanel') };
+    });
+    assert(!entry.tabs.includes('diagnosis') && !entry.toggle, `异常诊断入口不应再出现：${JSON.stringify(entry)}`);
+    assert(entry.active.length === 1 && entry.active[0] === 'governance' && !entry.diagPanel,
+      `mlSwitchTab('diagnosis') 应回到模型门且不渲染诊断面板：${JSON.stringify(entry)}`);
 
-    const symptomState = await page.evaluate(() => ({
-      text: document.getElementById('diagSymptomPanel')?.textContent || '',
-      html: document.getElementById('diagSymptomPanel')?.innerHTML || '',
-      groups: document.querySelectorAll('#diagSymptomPanel input[type="checkbox"]').length,
-    }));
-    assert(!/症状清单加载失败|加载失败/.test(symptomState.text),
-      `症状清单仍进入失败分支：${JSON.stringify(symptomState)}`);
-
-    const firstCheckbox = page.locator('#diagSymptomPanel input[type="checkbox"]').first();
-    if (await firstCheckbox.count()) {
-      await firstCheckbox.check();
-      await page.click('#btnDiagRun');
-      await page.waitForTimeout(1800);
-      const result = await page.evaluate(() => ({
-        text: document.getElementById('diagResultPanel')?.textContent || '',
-        html: document.getElementById('diagResultPanel')?.innerHTML || '',
-      }));
-      assert(!/诊断失败|加载失败/.test(result.text), `诊断结果仍进入失败分支：${JSON.stringify(result)}`);
-      assert(/证据等级|insufficient|evidence/i.test(result.text), `诊断结果缺少 evidence level 或明确降级结果：${JSON.stringify(result)}`);
-    }
+    const envelope = await page.evaluate(async () => {
+      const res = await window.api.diag.symptoms();
+      return { hasOk: !!res && typeof res.ok === 'boolean', hasSuccess: !!res && 'success' in res, ok: !!res && res.ok, dataType: res && res.data ? typeof res.data : null };
+    });
+    assert(envelope.hasOk && !envelope.hasSuccess, `diag IPC 返回信封必须是 { ok, data }：${JSON.stringify(envelope)}`);
+    const symptomState = { groups: envelope.ok && envelope.dataType === 'object' ? 1 : 0 };
     assert(pageErrors.length === 0, `pageErrors 非空：${pageErrors.join(' | ')}`);
     console.log(JSON.stringify({ ok: true, symptomGroups: symptomState.groups, pageErrors }));
   } finally {

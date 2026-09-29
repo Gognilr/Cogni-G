@@ -140,9 +140,12 @@ module.exports = {
 
   'page-ml-monitor': [
     {
-      desc: 'G3 增益矩阵 Tab 切换（gainmatrix tab 渲染）',
+      // V6.8 S2-3（R18）：研究页签入口已移除，页签只剩 模型门 / 服务状态 / 训练历史，轮巡这三个
+      desc: '模型治理页签切换（模型门 / 训练历史 / 服务状态）',
       steps: [
-        { click: '[data-action="ml.switchTab"][data-action-args=\'["gainmatrix"]\']' },
+        { click: '[data-action="ml.switchTab"][data-action-args=\'["history"]\']' },
+        { wait: 500 },
+        { click: '[data-action="ml.switchTab"][data-action-args=\'["governance"]\']' },
         { wait: 500 },
         { click: '[data-action="ml.switchTab"][data-action-args=\'["status"]\']' },
         { wait: 300 },

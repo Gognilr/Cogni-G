@@ -2,7 +2,9 @@
 /**
  * V6.8 Z1 · 模型治理页按钮普查（TC68-ML-CENSUS）
  *
- * 模型治理页 14 个 Tab（基础 5 + 研究级 9）、87 个 ml.* 交互，此前没有按钮级普查。本门沿用工艺组态普查的引擎
+ * 模型治理页 ml.* 交互，此前没有按钮级普查。V6.8 S2-3（R18）起前台只留「模型门 / 服务状态 / 训练历史」三个页签，
+ * 研究类页签（预测查询、调整收益矩阵、指标 Schema、分析工具、目标反算、因果关系分析、数据来源链路、RAG、实际效果对照、敏感性分析、异常诊断）
+ * 与「高级分析」开关的入口已移除——本门守「删掉的页签不可达」，其渲染代码与后端暂留，随 S3-4 整页替换清理。本门沿用工艺组态普查的引擎
  * （test/helpers/ui-action-census.js）：每个渲染出的 ml.* 都要被真实委托触发一次，或在 NOT_REACHED 写明原因；
  * 触发后断言无未捕获错误 / 未处理拒绝 / 未注册 action / 内部错误漏给用户 / 残留遮罩。
  *
@@ -37,28 +39,32 @@ const NOT_REACHED = {
   'ml.showPythonPathConfigLink': '「配置 Python 路径」链接只在 ML 以 Python 脚本模式运行或启动失败时出现；普查不在本机起停 ML 进程，到不了这两种启动态。链接打开的配置弹窗本身在「Python 路径配置」状态直接普查',
   'ml.loadEquipmentLossSummary': '「设备健康经济损失」卡片随经济模块关闭（默认）整块不渲染——按设计不可见；经济打开态由 verify:econ 守护',
   'ml.loadEquipmentLossSummarySelect': '同上：经济模块关闭时不渲染',
-  'ml.runEconOptimize': '反算页「③ 经济目标寻优」随经济模块关闭（默认）整块不渲染——按设计不可见',
   'ml.versionPagePrev': '训练版本不足一页（>10 条才分页）时不渲染翻页；夹具只有随包模型的版本',
   'ml.versionPageNext': '同上：版本不足一页时不渲染',
   'ml.sentinelConfirm': '训练数据哨兵只在已完成任务里发现缺批次 / 缺来源血缘的可疑任务时弹出；夹具没有已完成任务',
   'ml.confirmExcelTrain': '需要选中一份合规的训练 Excel 才会弹出确认；普查的文件对话框对 Excel 一律取消（Excel 训练链由 v57-m2 等守护，装机实测走真实文件）',
   'ml.savePythonPath': '合法路径会保存并重启本机 ML 进程（与起停同类），普查不触发；非法路径的提示由下方 R2 专项验证',
-  'ml.runDagAnalysis': '贝叶斯 DAG 引擎需累计 200 个样本才解锁，未解锁时只显示进度条；夹具样本远不足',
-  'ml.toggleDagFusion': '同上：DAG 解锁后才渲染因果拓扑融合开关',
-  'ml.whatIfActivateField': 'What-if 滑块只在该任务分析时调用过已上岗 ML 模型、产出各因素影响度后出现；夹具任务没有预测（R1：未上岗不调 ML）',
-  'ml.whatIfSliderInput': '同上：需要任务的预测影响度才出现滑块',
-  'ml.whatIfToggleMode': '同上：多变量模式开关随滑块面板出现',
-  'ml.g2ClearBias': 'EWMA 偏差校正状态只在有预测且回填实绩后出现；夹具没有预测',
-  'ml.diagToggleDetail': '「展开路径链」只在诊断命中因果路径时出现；夹具图谱没有可命中的历史标签路径',
-  'ml.gainMatrixExportCsv': '「导出 CSV」只在增益矩阵算出结果后出现；随包模型的特征契约是 winfeat.v1、运行时只接受 v2，侧车拒绝用它预测（报错已改为指名真因，见 R3）。需用本厂数据重训后才可达',
-  'ml.cancelReverseJob': '反算异步任务需先在指标 Schema 配好目标 / 控制变量角色才会启动（未配置时「开始反算」转去「前往指标角色配置」，该入口已普查）；取消按钮只在运行中的任务上出现',
 };
+const R18_REMOVED = `
+  ml.updateValidationMode ml.configBaselines ml.applySchemaFromPicker ml.clearSchema
+  ml.loadSchemaMetrics ml.saveBaselineConfig ml.jumpToSchemaConfig ml.loadClusterInfo
+  ml.suggestSampling ml.discoverInit ml.discoverRun ml.discoverHandle
+  ml.samplingCreateTask ml.samplingExportPlan ml.addReverseTarget ml.addReverseConstraint
+  ml.runEconOptimize ml.runReverseInferForm ml.runParetoInfer ml.clearReverseForm
+  ml.cancelReverseJob ml.revTargetRemove ml.revConstrRemove ml.queryMLResult
+  ml.runDagAnalysis ml.toggleDagFusion ml.loadFeatureLineage ml.rebuildRagIndex
+  ml.loadRagStatus ml.whatIfSelectTask ml.whatIfToggleMode ml.whatIfActivateField
+  ml.whatIfSliderInput ml.g2ClearBias ml.gainMatrixCompute ml.gainMatrixExportCsv
+  ml.gainMatrixTaskChange ml.diagRun ml.diagClearSelection ml.diagShowAlignmentSuggestions
+  ml.diagToggle ml.diagToggleDetail
+`.trim().split(/\s+/);
+for (const name of R18_REMOVED) NOT_REACHED[name] = 'V6.8 S2-3（R18）：研究类页签入口已移除，前台不可达；渲染代码与后端暂留，随 S3-4 整页替换清理（不可达由下方「研究页签不可达」专项验证）';
 /** 派发型 action：同名不同参数是不同功能 */
 const DISPATCHERS = new Set(['ml.switchTab', 'ml.switchPage']);
 /** 高危：普查结束后单独触发（只打在隔离 ML 服务上） */
 const HIGH_RISK = new Set(['ml.clearData']);
 /** 换状态 / 离页类：触发后不下钻 */
-const NO_DRILL = new Set(['ml.switchTab', 'ml.switchPage', 'ml.toggleAdvanced']);
+const NO_DRILL = new Set(['ml.switchTab', 'ml.switchPage']);
 // 永不触发：会在本机起停 / 重启 ML 进程的控件（其余 NOT_REACHED 是到不了，不是不能点）
 const SKIP = new Set(['ml.startService', 'ml.restartService', 'ml.stopService', 'ml.savePythonPath']);
 
@@ -161,12 +167,7 @@ async function main() {
     const health = await win.evaluate(() => (document.getElementById('mlServiceLabel') || {}).textContent || '');
     if (VERBOSE) console.log('ML 服务状态栏：', health);
 
-    const setAdvanced = async (on) => {
-      await win.evaluate(async (want) => { if (!!window._mlAdvancedMode !== want && typeof window.mlToggleAdvanced === 'function') await window.mlToggleAdvanced(); }, on);
-      await win.waitForTimeout(600);
-    };
-    const atTab = (tab, advanced) => async () => {
-      await setAdvanced(!!advanced);
+    const atTab = (tab) => async () => {
       await win.evaluate(async (tb) => { await window.mlSwitchTab(tb); }, tab);
       await win.waitForTimeout(1500);
     };
@@ -214,92 +215,39 @@ async function main() {
     else if (receipt.grantErrors && receipt.grantErrors.length) eng.failures.push(`R13 单人授权失败（单机不设第二审批人，同一人须能持有训练 / 验证 / 激活职责）：${receipt.grantErrors.join('；')}`);
     if (VERBOSE) console.log('训练收据夹具：', JSON.stringify(receipt));
 
-    // ③ 按 Tab 普查：基础 Tab → 打开研究级后的全部 Tab
-    await eng.restoreBase(() => setAdvanced(false));
+    // ③ 按 Tab 普查：前台只有三个页签（R18）；页签集合本身也是被守的对象——多出来的研究页签就是回归
     const basic = await tabsOf();
-    for (const tab of basic) await crawl(`基础·${tab}`, atTab(tab, false), '#page-ml-monitor');
-    await eng.restoreBase(() => setAdvanced(true));
-    const all = await tabsOf();
-    for (const tab of all.filter(tb => !basic.includes(tb))) await crawl(`研究级·${tab}`, atTab(tab, true), '#page-ml-monitor');
-    if (VERBOSE) console.log('Tab：基础', basic.join(','), '· 研究级', all.filter(tb => !basic.includes(tb)).join(','));
+    if (JSON.stringify(basic) !== JSON.stringify(['governance', 'status', 'history'])) eng.failures.push(`R18 模型治理页签应恰为 governance/status/history，实际 ${JSON.stringify(basic)}`);
+    if (await win.evaluate(() => !!document.querySelector('[data-action="ml.toggleAdvanced"]'))) eng.failures.push('R18 「高级分析」开关不应再出现');
+    for (const tab of basic) await crawl(`基础·${tab}`, atTab(tab), '#page-ml-monitor');
+    if (VERBOSE) console.log('Tab：', basic.join(','));
 
     // 模型门补扫：技术验证之后才出现「批准」，批准之后才出现「激活」——各补一轮
-    await crawl('基础·governance·二轮', atTab('governance', false), '#page-ml-monitor');
-    await crawl('基础·governance·三轮', atTab('governance', false), '#page-ml-monitor');
+    await crawl('基础·governance·二轮', atTab('governance'), '#page-ml-monitor');
+    await crawl('基础·governance·三轮', atTab('governance'), '#page-ml-monitor');
 
     // Python 路径配置弹窗：链接只在脚本模式 / 启动失败时出现（见 NOT_REACHED），弹窗内的检测 / 浏览 / 保存直接普查
     await crawl('Python 路径配置', async () => { await win.evaluate(() => window.mlShowPythonPathConfig && window.mlShowPythonPathConfig()); await win.waitForTimeout(800); }, null);
 
-    // 反算：先加好目标 / 约束，「开始反算」才有东西算，「取消」「删除约束」才会出现
-    const reverseWith = (withConstraint) => async () => {
-      await atTab('reverse', true)();
-      await win.evaluate((c) => {
-        const pick = (id) => { const sel = document.getElementById(id); const opt = sel && Array.from(sel.options).find(o => o.value); if (opt) { sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); } };
-        pick('mlRevTargetField');
-        const v = document.getElementById('mlRevTargetValue'); if (v) v.value = '1';
-        if (window.mlAddReverseTarget) window.mlAddReverseTarget();
-        if (c) {
-          pick('mlRevConstrField');
-          const lo = document.getElementById('mlRevConstrMin'); const hi = document.getElementById('mlRevConstrMax');
-          if (lo) lo.value = '0'; if (hi) hi.value = '10';
-          if (window.mlAddReverseConstraint) window.mlAddReverseConstraint();
-        }
-      }, withConstraint);
-      await win.waitForTimeout(800);
-    };
-    await crawl('研究级·reverse·已加目标', reverseWith(false), '#page-ml-monitor');
-    await crawl('研究级·reverse·已加目标与约束', reverseWith(true), '#page-ml-monitor');
-
-    // 增益矩阵：「计算」在选中基准任务前是禁用的——先选任务，算完才出现「导出 CSV」
-    await crawl('基础·gainmatrix·已选任务', async () => {
-      await atTab('gainmatrix', false)();
-      await win.evaluate(() => { const sel = document.getElementById('gmTaskSelect'); const opt = sel && Array.from(sel.options).find(o => o.value); if (opt) { sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); } });
-      await win.waitForTimeout(1500);
-    }, '#page-ml-monitor');
-    // R3（Z1 ㊿）：增益矩阵算不出来时，提示必须指名真因。随包模型特征契约是 winfeat.v1（运行时只收 v2），
-    // 原先一律报「ML 服务未就绪或模型未训练」——服务明明是好的，照着排查只会白费功夫
+    // R18 专项：研究页签不可达——任何入口（含控制台直调、旧页面状态恢复）都只会落回模型门，不渲染研究面板
     {
-      await eng.restoreBase(async () => { await atTab('gainmatrix', false)(); await win.evaluate(() => { const sel = document.getElementById('gmTaskSelect'); const opt = sel && Array.from(sel.options).find(o => o.value); if (opt) { sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); } }); await win.waitForTimeout(1500); });
-      await win.evaluate(async () => { if (window.mlGainMatrixCompute) await window.mlGainMatrixCompute(); });
-      await win.waitForTimeout(3000);
-      const gm = await win.evaluate(() => ({
-        text: ((document.getElementById('gmResultPanel') || {}).innerText || '').replace(/\s+/g, ' ').slice(0, 300),
-        exportShown: (() => { const b = document.getElementById('gmExportBtn'); return !!(b && b.style.display !== 'none' && b.offsetParent); })(),
-      }));
-      if (VERBOSE) console.log('增益矩阵结果：', gm.text);
-      if (!gm.exportShown) {
-        if (/未就绪或模型未训练/.test(gm.text)) eng.failures.push(`R3 增益矩阵失败提示仍是笼统的「未就绪或模型未训练」：${gm.text}`);
-        if (/window_feature_schema/.test(gm.text) && !/特征契约版本已停用/.test(gm.text)) eng.failures.push(`R3 增益矩阵因特征契约停用失败，提示却没说出这个真因：${gm.text}`);
-        if (!gm.text) eng.failures.push('R3 增益矩阵既没有结果也没有任何提示');
+      const researchTabs = ['predict', 'gainmatrix', 'schema', 'analysis', 'reverse', 'dag', 'lineage', 'rag', 'performance', 'whatif', 'diagnosis'];
+      const researchPanels = ['gmTaskSelect', 'mlRevTargetField', 'ragStatusPanel', 'perfReportPanel', 'diagSymptomPanel', 'mlDiscTarget', 'wiTaskSelect', 'mlSchemaPickerArea', 'mlLineageContent', 'dagStatusCard'];
+      for (const tab of researchTabs) {
+        await win.evaluate(async (tb) => { await window.mlSwitchTab(tb); }, tab);
+        await win.waitForTimeout(500);
+        const st = await win.evaluate((ids) => ({
+          active: Array.from(document.querySelectorAll('.pm-tab-btn.pm-tab-active')).map(b => { try { return JSON.parse(b.getAttribute('data-action-args') || '[]')[0]; } catch (e) { return null; } }),
+          panels: ids.filter(id => !!document.getElementById(id)),
+        }), researchPanels);
+        if (st.active.length !== 1 || st.active[0] !== 'governance') eng.failures.push(`R18 mlSwitchTab('${tab}') 应回到模型门，实际高亮 ${JSON.stringify(st.active)}`);
+        if (st.panels.length) eng.failures.push(`R18 mlSwitchTab('${tab}') 不应渲染研究面板：${st.panels.join(',')}`);
       }
-    }
-    // 物理基线：须先「加载工艺指标」
-    await crawl('研究级·schema·已加载指标', async () => {
-      await atTab('schema', true)();
-      await win.evaluate(async () => { if (window.mlLoadSchemaMetrics) await window.mlLoadSchemaMetrics(); });
-      await win.waitForTimeout(1500);
-    }, '#page-ml-monitor');
-    // 机理发现：须选目标并勾选候选输入
-    await crawl('研究级·analysis·机理发现已选', async () => {
-      await atTab('analysis', true)();
-      await win.evaluate(async () => { if (window.mlDiscoverInit) await window.mlDiscoverInit(); });
+      // 旧页面状态里存着研究页签：恢复后也只能回到模型门
+      await win.evaluate(async () => { await window['applyPageState_page-ml-monitor']({ tab: 'reverse', advanced: true }); });
       await win.waitForTimeout(1200);
-      await win.evaluate(() => {
-        const sel = document.getElementById('mlDiscTarget'); const opt = sel && Array.from(sel.options).find(o => o.value);
-        if (opt) { sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); }
-        Array.from(document.querySelectorAll('.mlDiscInput')).filter(c => !sel || c.value !== sel.value).slice(0, 3).forEach(c => { c.checked = true; });
-      });
-    }, '#page-ml-monitor');
-
-    if (VERBOSE) {
-      await eng.restoreBase(async () => { await atTab('analysis', true)(); await win.evaluate(async () => { if (window.mlDiscoverInit) await window.mlDiscoverInit(); }); await win.waitForTimeout(1200); });
-      const disc = await win.evaluate(async () => {
-        const sel = document.getElementById('mlDiscTarget'); const opts = sel ? Array.from(sel.options).map(o => o.value).filter(Boolean) : [];
-        const out = [];
-        for (const v of opts.slice(0, 6)) { sel.value = v; Array.from(document.querySelectorAll('.mlDiscInput')).forEach((c, i) => { c.checked = c.value !== v && i < 4; }); await window.mlDiscoverRun(); await new Promise(r => setTimeout(r, 2500)); out.push(v + ' => ' + ((document.getElementById('mlDiscResult') || {}).innerText || '').replace(/\s+/g, ' ').slice(0, 120)); }
-        return out;
-      });
-      console.log('机理发现逐目标：', JSON.stringify(disc, null, 1));
+      const restored = await win.evaluate(() => Array.from(document.querySelectorAll('.pm-tab-btn.pm-tab-active')).map(b => { try { return JSON.parse(b.getAttribute('data-action-args') || '[]')[0]; } catch (e) { return null; } }));
+      if (restored.length !== 1 || restored[0] !== 'governance') eng.failures.push(`R18 旧页面状态恢复出研究页签：高亮 ${JSON.stringify(restored)}`);
     }
 
     // R2（Z1 ㊿）：Python 路径填非法值保存——须中文提示、留在弹窗、不重启服务，不得抛未捕获错误 / 未处理拒绝
@@ -318,8 +266,8 @@ async function main() {
     }
 
     // R1（Z1 ㊿）：切到任一 Tab 后恰好该 Tab 高亮——此前按 onclick 文本匹配，委托迁移后恒不命中，切换后没有任何 Tab 高亮
-    for (const tab of all) {
-      await atTab(tab, true)();
+    for (const tab of basic) {
+      await atTab(tab)();
       const active = await win.evaluate(() => Array.from(document.querySelectorAll('.pm-tab-btn.pm-tab-active')).map(b => { try { return JSON.parse(b.getAttribute('data-action-args') || '[]')[0]; } catch (e) { return null; } }));
       if (active.length !== 1 || active[0] !== tab) eng.failures.push(`R1 切到「${tab}」后高亮的 Tab 是 ${JSON.stringify(active)}`);
     }
@@ -335,7 +283,7 @@ async function main() {
     const offline = await win.evaluate(() => (document.getElementById('mlServiceLabel') || {}).textContent || '');
     if (VERBOSE) console.log('离线态服务状态栏：', offline);
     if (/在线|运行正常/.test(offline)) eng.failures.push(`ML 服务已停，状态栏仍显示「${offline}」`);
-    for (const tab of basic) await crawl(`离线·${tab}`, atTab(tab, false), '#page-ml-monitor');
+    for (const tab of basic) await crawl(`离线·${tab}`, atTab(tab), '#page-ml-monitor');
 
     // ④ 覆盖率
     eng.coverage(declared, NOT_REACHED, 'TC68-ML-CENSUS');

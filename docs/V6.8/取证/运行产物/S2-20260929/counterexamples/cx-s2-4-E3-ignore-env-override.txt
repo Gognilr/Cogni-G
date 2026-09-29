@@ -1,0 +1,9 @@
+# E3-ignore-env-override
+# 变异文件：dist/main/first-run-mode-prompt.js
+# 变异："if ((input.envMode || '').trim())" → 'if (false)'
+# 原文件 sha256=bda6fb7cc24ba579e536769aa608b1a4e0c9da5c04fb4d35caaf14d8e7a392ca
+# restored_identical=yes
+# exit=1
+[V68-S2-CUSTOMER-FORMAL-MODE] 通过 26 项
+[V68-S2-CUSTOMER-FORMAL-MODE] 失败 1 项
+  ✗ ① 该挡的仍挡：显式 COGNIG_RUNTIME_MODE → 跳过（不覆盖显式指定，客户包也不改写）：{"envMode":"DEMO","cleanCustomerPackage":true}

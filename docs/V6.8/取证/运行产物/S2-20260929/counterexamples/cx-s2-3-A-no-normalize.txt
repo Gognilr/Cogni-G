@@ -1,0 +1,2 @@
+  ✗ ④ 该挡的仍挡：mlSwitchTab 传研究页签一律回到模型门，且不渲染研究面板
+[V68-S2-ML-RESEARCH-ENTRY] 7/8 通过

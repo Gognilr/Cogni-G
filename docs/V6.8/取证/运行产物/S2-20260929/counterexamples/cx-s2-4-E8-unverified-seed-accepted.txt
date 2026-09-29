@@ -1,0 +1,11 @@
+# E8-unverified-seed-accepted
+# 变异文件：dist/main/sandbox-license-seed.js
+# 变异：'deps.importLicense(text);' → 'void text;'
+# 原文件 sha256=94a91c21003dabb7b3401f432cecf10bb9e918d49f931822ef96480d7a650ec3
+# restored_identical=yes
+# exit=1
+[V68-S2-CUSTOMER-FORMAL-MODE] 通过 24 项
+[V68-S2-CUSTOMER-FORMAL-MODE] 失败 3 项
+  ✗ ⑥ 有许可证 → 写种子；验签通过才导入；种子用后即删：Expected values to be strictly equal:
+  ✗ ⑥ 该挡的仍挡：验签不过（篡改 / 过期 / 机器不符）→ 不导入，种子照样删除：Expected values to be strictly equal:
+  ✗ ⑥ 用真实许可证服务：篡改的种子被验签拒绝，不进库：伪造的许可证竟被导入：{"status":"imported"}

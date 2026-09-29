@@ -139,6 +139,9 @@ async function loginViaVisibleForm(win, expectSuccess) {
   }));
 }
 
+// V6.8 S2-3（R18）：「机理发现 (SINDy)」「工况自动分群」两张就绪度卡随研究入口移除，前台只剩「ML 模型训练」一张
+const READINESS_CARD_COUNT = 1;
+
 async function waitForStartupToSettle(win) {
   await win.waitForFunction(() => {
     const overlay = document.getElementById('startupOverlay');
@@ -149,7 +152,7 @@ async function waitForStartupToSettle(win) {
 async function waitForReadinessCards(win) {
   await win.waitForFunction(() => {
     const panel = document.getElementById('mlReadinessPanel');
-    return panel && panel.querySelectorAll('.ml-readiness-card').length === 3
+    return panel && panel.querySelectorAll('.ml-readiness-card').length === READINESS_CARD_COUNT
       && !String(panel.textContent || '').includes('正在聚合能力证据');
   }, undefined, { timeout: 60000 });
 }
@@ -284,10 +287,10 @@ async function runRedR8(artifactDir) {
     await waitForStartupToSettle(win);
     const cards = await navigateToReadiness(win);
     const states = readinessState(cards);
-    assert.strictEqual(states.filter(row => row.technicalOnly).length, 3,
-      `R8 红态应三张卡均仅技术可运行：${JSON.stringify(states)}`);
-    assert.strictEqual(states.filter(row => row.missingConfig).length, 3,
-      `R8 红态应三张卡均显示配置缺失码：${JSON.stringify(states)}`);
+    assert.strictEqual(states.filter(row => row.technicalOnly).length, READINESS_CARD_COUNT,
+      `R8 红态应全部就绪度卡均仅技术可运行：${JSON.stringify(states)}`);
+    assert.strictEqual(states.filter(row => row.missingConfig).length, READINESS_CARD_COUNT,
+      `R8 红态应全部就绪度卡均显示配置缺失码：${JSON.stringify(states)}`);
     assert.strictEqual(states.filter(row => row.wrongMissingConfigCode).length, 0,
       `R8 已删除的 ENTRY_UNAVAILABLE 原因码不得复活（J69 之后 8 项全部有冻结入口）：${JSON.stringify(states)}`);
     console.log(JSON.stringify({ gate: 'TC65-READINESS-REACH', result: 'RED', states }));
@@ -369,9 +372,9 @@ async function runGreen(artifactDir, evidenceDir) {
     // R8-①：真实 renderer 路径必须拿到 active model id，并让证据充分的三张卡显示生产就绪。
     const greenCards = await navigateToReadiness(win);
     const greenStates = readinessState(greenCards);
-    assert.strictEqual(greenStates.length, 3);
-    assert.strictEqual(greenStates.filter(row => row.productionReady).length, 3,
-      `R8 绿态三张卡必须 production_ready=true：${JSON.stringify(greenStates)}`);
+    assert.strictEqual(greenStates.length, READINESS_CARD_COUNT);
+    assert.strictEqual(greenStates.filter(row => row.productionReady).length, READINESS_CARD_COUNT,
+      `R8 绿态全部就绪度卡必须 production_ready=true：${JSON.stringify(greenStates)}`);
 
     // R8-②：删除配置后同一路径必须回到准确的配置缺失码。
     {
@@ -382,8 +385,8 @@ async function runGreen(artifactDir, evidenceDir) {
     await win.evaluate(() => window.mlRefreshReadiness());
     const noConfigCards = await readReadinessCards(win);
     const noConfigStates = readinessState(noConfigCards);
-    assert.strictEqual(noConfigStates.filter(row => row.missingConfig).length, 3,
-      `R8 配置删除反例必须三张均报告配置缺失：${JSON.stringify(noConfigStates)}`);
+    assert.strictEqual(noConfigStates.filter(row => row.missingConfig).length, READINESS_CARD_COUNT,
+      `R8 配置删除反例必须全部就绪度卡报告配置缺失：${JSON.stringify(noConfigStates)}`);
 
     // 恢复配置后再验证 R8-③：无 active 模型必须显示事实文案，不得误报配置缺失。
     {
@@ -396,7 +399,7 @@ async function runGreen(artifactDir, evidenceDir) {
     await win.evaluate(() => window.mlRefreshReadiness());
     const noModelCards = await readReadinessCards(win);
     const noModelStates = readinessState(noModelCards);
-    assert.strictEqual(noModelStates.filter(row => row.noActiveModel).length, 3,
+    assert.strictEqual(noModelStates.filter(row => row.noActiveModel).length, READINESS_CARD_COUNT,
       `R8 无 active 模型必须显示如实文案：${JSON.stringify(noModelStates)}`);
     assert.strictEqual(noModelStates.filter(row => row.missingConfig).length, 0,
       `R8 无 active 模型不得误报配置缺失：${JSON.stringify(noModelStates)}`);
@@ -422,7 +425,7 @@ async function runGreen(artifactDir, evidenceDir) {
     await win.evaluate(() => window.mlRefreshReadiness());
     const registryFailCards = await readReadinessCards(win);
     const registryFailStates = readinessState(registryFailCards);
-    assert.strictEqual(registryFailStates.filter(row => row.registryError).length, 3,
+    assert.strictEqual(registryFailStates.filter(row => row.registryError).length, READINESS_CARD_COUNT,
       `R8 登记查询失败必须如实报告失败：${JSON.stringify(registryFailStates)}`);
     assert.strictEqual(registryFailStates.filter(row => row.noActiveModel).length, 0,
       `R8 查询失败不得被改写成"尚无已发布模型"：${JSON.stringify(registryFailStates)}`);
@@ -435,7 +438,7 @@ async function runGreen(artifactDir, evidenceDir) {
     }
     await win.evaluate(() => window.mlRefreshReadiness());
     const recoveredStates = readinessState(await readReadinessCards(win));
-    assert.strictEqual(recoveredStates.filter(row => row.productionReady).length, 3,
+    assert.strictEqual(recoveredStates.filter(row => row.productionReady).length, READINESS_CARD_COUNT,
       `R8 故障恢复后应回到生产就绪：${JSON.stringify(recoveredStates)}`);
 
     // R10：先确认当前页，再从真实导航点击驾驶舱；记录多个时点和最终截图。

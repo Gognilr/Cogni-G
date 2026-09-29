@@ -1,0 +1,14 @@
+# E1-clean-package-becomes-development
+# 变异文件：dist/main/first-run-mode-prompt.js
+# 变异："mode: 'PRODUCTION', reason: '干净客户包" → "mode: 'DEVELOPMENT', reason: '干净客户包"
+# 原文件 sha256=bda6fb7cc24ba579e536769aa608b1a4e0c9da5c04fb4d35caaf14d8e7a392ca
+# restored_identical=yes
+# exit=1
+[V68-S2-CUSTOMER-FORMAL-MODE] 通过 21 项
+[V68-S2-CUSTOMER-FORMAL-MODE] 失败 6 项
+  ✗ ① 干净客户包 + 全新库 → 不问，固定 PRODUCTION：Expected values to be strictly deep-equal:
+  ✗ ④ 干净客户包首启 → 库是 PRODUCTION，演示样本与任务一条都没有：Expected values to be strictly equal:
+  ✗ ④ 该挡的仍挡：正式库安装演示数据被硬拒，并留审计：Missing expected exception.
+  ✗ ⑤ 空库 + 没有工艺 → 建任务被拒，且是人话（不是静默失败）：Missing expected exception.
+  ✗ ⑤ 空库 + 已注册工艺 → 文件来源任务能建：Expected values to be strictly equal:
+  ✗ ④ 沙盘新库 → DEMO，演示数据安装成功；生产库的演示数据仍为 0（两库互不串）：生产库被串进了演示样本

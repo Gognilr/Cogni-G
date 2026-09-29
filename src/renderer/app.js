@@ -258,7 +258,7 @@ var auditLogSubTab = 'external';  // 'external' | 'operation'
 var auditOpLogPage = 1;
 var _desenFilterText = '';
 var _desenFilterCategory = '';
-var mlMonitorTab = 'status';      // 'status' | 'history' | 'reverse' | 'predict' | 'dag'
+var mlMonitorTab = 'status';      // 'governance' | 'status' | 'history'（V6.8 S2-3：研究页签入口已移除）
 var _rulesFilter = null;
 var _rulesFilterTimer = null;
 var _expFilter = null;
@@ -1803,90 +1803,12 @@ function switchPage(pageId) {
   // B4: 进页后恢复页面状态 + 记录最后访问页
   if (typeof window.restorePageState === 'function') window.restorePageState(pageId);
   _saveLastPage(pageId);
-  if (typeof renderFlowGuide === 'function') renderFlowGuide(); // 全流程总向导条（操作员）
+  if (typeof renderFlowGuide === 'function') renderFlowGuide(); // 全流程总向导条（所有角色，pages/flow-guide.js）
   // B1：每次进页顺手刷新「分析发现」顶栏徽标（任务派生静态快照，非实时；进页即重算）
   if (typeof window.refreshAttentionBadge === 'function') window.refreshAttentionBadge();
 }
 
-// ── 全流程总向导（操作员一条龙：建任务→录入数据→提交分析→查看建议→执行反馈）──────
-// 自动追踪"操作员最近在办的一项任务"，按其状态高亮当前步并给「继续」一键跳到正确页面。
-// 复用任务中心既有跳转（currentEditTaskId / openExpertDecision / openDesensPreview / 反馈列表页），零新增 IPC。
-var FLOW_GUIDE_PAGES = ['page-task-center', 'page-decision-center', 'page-feedback-center'];
-var _FLOW_STAGES = [
-  { key: 1, label: '建任务' }, { key: 2, label: '录入数据' }, { key: 3, label: '提交分析' },
-  { key: 4, label: '查看建议' }, { key: 5, label: '执行反馈' }
-];
-// 任务状态 → { stage, next 文案, act 动作, wait 是否等待态 }
-function _flowStageOf(status) {
-  switch (status) {
-    case 'draft':                    return { stage: 2, next: '继续录入数据', act: 'editor', wait: false };
-    case 'ready_for_review':         return { stage: 3, next: '去脱敏预览并发送分析', act: 'desens', wait: false };
-    case 'calling_model':            return { stage: 3, next: 'AI 分析中，请稍候', act: '', wait: true };
-    case 'result_generated':         return { stage: 4, next: '查看分析建议', act: 'decision', wait: false };
-    case 'awaiting_expert_decision': return { stage: 4, next: '查看建议并决策', act: 'decision', wait: false };
-    case 'decision_finalized':       return { stage: 5, next: '填写执行反馈', act: 'feedback', wait: false };
-    case 'awaiting_feedback':        return { stage: 5, next: '填写执行反馈', act: 'feedback', wait: false };
-    default: return null; // 已完成/复盘/归档 → 不在向导范围
-  }
-}
-
-window.renderFlowGuide = async function() {
-  var bar = document.getElementById('flowGuideBar');
-  if (!bar) return;
-  // 仅操作员 + 三个作业页显示（编辑器全屏、配置页不显示）
-  var show = (typeof isOperatorRole === 'function' && isOperatorRole()) && FLOW_GUIDE_PAGES.indexOf(currentPage) !== -1;
-  if (!show) { bar.style.display = 'none'; return; }
-
-  var focus = null;
-  try {
-    var res = await window.api.task.list({
-      task_statuses: ['draft', 'ready_for_review', 'calling_model', 'result_generated', 'awaiting_expert_decision', 'decision_finalized', 'awaiting_feedback'],
-      limit: 50, offset: 0
-    });
-    var tasks = (res && res.tasks) ? res.tasks : (Array.isArray(res) ? res : []);
-    tasks.sort(function(a, b) { return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')); });
-    focus = tasks[0] || null;
-  } catch (e) { /* 离线/失败：退化为建任务引导 */ }
-
-  var curStage, nextLabel, act, taskId, taskName, waiting;
-  if (!focus) {
-    curStage = 1; nextLabel = t('新建一个分析任务'); act = 'create'; taskId = 0; taskName = ''; waiting = false;
-  } else {
-    var info = _flowStageOf(focus.task_status);
-    if (!info) { bar.style.display = 'none'; return; } // 焦点任务已完成 → 不打扰
-    curStage = info.stage; nextLabel = t(info.next); act = info.act; waiting = info.wait;
-    taskId = focus.id; taskName = focus.task_name || focus.task_code || ('#' + focus.id);
-  }
-
-  var steps = _FLOW_STAGES.map(function(s) {
-    var state = s.key < curStage ? 'done' : (s.key === curStage ? 'active' : 'todo');
-    return '<div class="flow-step flow-' + state + '">' +
-      '<span class="flow-step-no">' + (state === 'done' ? '✓' : s.key) + '</span>' +
-      '<span class="flow-step-label">' + t(s.label) + '</span>' +
-    '</div>';
-  }).join('<span class="flow-arrow">›</span>');
-
-  var ctx = focus
-    ? '<span class="flow-ctx">' + t('当前任务：') + escapeHtml(taskName) + '</span>'
-    : '<span class="flow-ctx">' + t('还没有进行中的任务') + '</span>';
-  var btn = waiting
-    ? '<button class="btn btn-outline btn-sm" disabled>' + nextLabel + '</button>'
-    : '<button class="btn btn-primary btn-sm" ' + gwAction('app.flowGuideContinue', taskId, act) + '>' + nextLabel + ' ›</button>';
-
-  bar.innerHTML = '<div class="flow-guide-inner"><div class="flow-steps">' + steps + '</div><div class="flow-spacer"></div>' + ctx + btn + '</div>';
-  bar.style.display = 'block';
-};
-
-window.flowGuideContinue = function(taskId, act) {
-  switch (act) {
-    case 'create':   if (typeof showCreateTaskModal === 'function') showCreateTaskModal(); else switchPage('page-task-center'); break;
-    case 'editor':   currentEditTaskId = taskId; switchPage('page-task-data-editor'); break;
-    case 'desens':   switchPage('page-task-center'); if (typeof openDesensPreview === 'function') setTimeout(function() { openDesensPreview(taskId); }, 60); break;
-    case 'decision': if (typeof openExpertDecision === 'function') openExpertDecision(taskId); else switchPage('page-decision-center'); break;
-    case 'feedback': switchPage('page-feedback-center'); break;
-    default: break;
-  }
-};
+// 全流程总向导（流程条）已抽到 pages/flow-guide.js（V6.8 S2-1：对所有角色显示，阶段按 V6.8 旅程）。
 
 // i18n：语言切换后重渲染顶栏标题/副标题（供 setLang 调用）
 window.refreshTopbarTitles = function () {

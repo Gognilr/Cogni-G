@@ -1291,5 +1291,6 @@
   window.GwOperatorImport = {
     render: render,
     isEmbedded: isEmbedded,
+    pickFile: function () { return _pickFile(); },
   };
 })();

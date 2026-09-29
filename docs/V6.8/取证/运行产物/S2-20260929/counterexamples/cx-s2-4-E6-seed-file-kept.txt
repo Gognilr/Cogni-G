@@ -1,0 +1,11 @@
+# E6-seed-file-kept
+# 变异文件：dist/main/sandbox-license-seed.js
+# 变异：'fs_1.default.rmSync(file, { force: true });' → 'void 0;'
+# 原文件 sha256=94a91c21003dabb7b3401f432cecf10bb9e918d49f931822ef96480d7a650ec3
+# restored_identical=yes
+# exit=1
+[V68-S2-CUSTOMER-FORMAL-MODE] 通过 24 项
+[V68-S2-CUSTOMER-FORMAL-MODE] 失败 3 项
+  ✗ ⑥ 有许可证 → 写种子；验签通过才导入；种子用后即删：种子文件用后必须删掉
+  ✗ ⑥ 该挡的仍挡：验签不过（篡改 / 过期 / 机器不符）→ 不导入，种子照样删除：被拒的种子也必须删除（不留许可证副本）
+  ✗ ⑥ 该挡的仍挡：沙盘库里已有许可证 → 不覆盖：The expression evaluated to a falsy value:

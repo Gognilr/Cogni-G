@@ -1,6 +1,6 @@
 // ============================================================
 // 数据导入中心（P0-B1 历史数据离线文件导入网关 + P0-B3 化验报告模板解析）
-// 六个 Tab：文件导入 / 位号映射 / 稳态样本 / 数据浏览 / 越限回放 / 化验报告
+// 六个 Tab：批量入库（不建任务）/ 位号映射 / 稳态样本 / 数据浏览 / 越限回放 / 化验报告
 // 鉴权：写操作 historian.import capability token（会话级缓存，
 //       离开页面清除——与工艺组态中心 graph.edit 同语义）
 // ============================================================
@@ -182,7 +182,7 @@ async function renderDataGateway() {
         (isAdmin ? '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" ' + gwAction(_dgAdvancedMode ? 'dg.hideAdvanced' : 'dg.showAdvanced') + ' title="' + escapeHtml(t('展开或收起跨回执映射、质量诊断、稳态管理等管理员工具')) + '">' + escapeHtml(_dgAdvancedMode ? t('收起高级数据工具') : t('高级数据工具')) + '</button>' : '') +
         (isAdmin && _dgAdvancedMode ?
           _dgTabBtn('onboarding', t('数据源接入配置')) +
-          _dgTabBtn('import', t('文件导入')) +
+          _dgTabBtn('import', t('批量入库（不建任务）')) +
           _dgTabBtn('mapping', t('位号映射')) +
           _dgTabBtn('browse', t('数据浏览')) +
           _dgTabBtn('quality', t('数据质量')) +
@@ -421,7 +421,20 @@ function _dgPipelineMesErpHtml() {
   '</div>';
 }
 
-window.dgPipelineStartImport = function () { _dgActiveTab = 'import'; _dgAdvancedMode = true; renderDataGateway(); };
+// V6.8 S2-2（复审 F5 前半）：「导入时序文件」进的是三步导入视图（选文件 → 识别摘要 → 只处理例外后确认），
+// 不再掉进高级「批量入库（不建任务）」页；那一页只留在高级数据工具里给管理员批量入库用。
+// 已经在三步导入视图上再点，就直接打开选文件对话框（否则按钮点了没有任何反应）。
+window.dgPipelineStartImport = function () {
+  var alreadyThere = _dgActiveTab === 'pipeline' && _dgPipelineView === 'operator' && !!document.getElementById('dgOperatorImportHost');
+  _dgActiveTab = 'pipeline';
+  _dgPipelineView = 'operator';
+  try { window.localStorage.setItem(_DG_PIPELINE_VIEW_LS_KEY, 'operator'); } catch (e) { /* 隐私模式等：不持久化 */ }
+  if (alreadyThere && window.GwOperatorImport && typeof window.GwOperatorImport.pickFile === 'function') {
+    window.GwOperatorImport.pickFile();
+    return;
+  }
+  renderDataGateway();
+};
 async function _dgEnsureLimsFields() {
   if (_dgDictFields && _dgDictFields.length) return;
   var r = await window.api.dict.listFields(undefined, _dgProcess || undefined);
@@ -689,7 +702,7 @@ async function _dgRenderExceptionsTab() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Tab 1：文件导入
+// Tab 1：批量入库（不建任务；原「文件导入」，V6.8 S2-2 改名）
 // ═══════════════════════════════════════════════════════════════════════════
 
 // 文件格式说明卡片（按 historian-import-service 真实解析逻辑撰写，勿编造）
@@ -1305,7 +1318,7 @@ async function _dgRenderSteadyTab(container) {
       what: t('从历史时序中自动识别「稳态运行窗口」，提取高质量训练样本'),
       input: t('已导入并绑定的历史批次（建议 ≥1000 行）'),
       output: t('稳态窗口 → 写入历史训练库 → ML 训练样本质量大幅提升'),
-      next: [{ label: t('去文件导入'), tab: 'import' }]
+      next: [{ label: t('去批量入库'), tab: 'import' }]
     }) +
     '<div class="data-panel" style="margin-bottom:12px">' +
       '<div class="data-panel-head"><span class="data-panel-title">' + icon('shield', { size: 14 }) + escapeHtml(t('数据去向与保密边界')) + '</span></div>' +
@@ -1624,7 +1637,7 @@ async function _dgRenderBrowseTab() {
   var fr = await window.api.historian.listSampleFields();
   var fields = (fr && fr.ok && fr.data) ? fr.data : [];
   if (fields.length === 0) {
-    el.innerHTML = gwEmpty({ icon: 'upload', title: t('历史库暂无数据'), desc: t('请先切换到「文件导入」Tab，导入 DCS 历史导出文件，即可在此浏览或检索历史数据。') });
+    el.innerHTML = gwEmpty({ icon: 'upload', title: t('历史库暂无数据'), desc: t('请先切换到「批量入库（不建任务）」Tab，导入 DCS 历史导出文件，即可在此浏览或检索历史数据。') });
     return;
   }
   var opts = fields.map(function (f) {
@@ -1912,7 +1925,7 @@ async function _dgRenderViolationTab() {
   var fr = await window.api.historian.listSampleFields();
   var fields = (fr && fr.ok && fr.data) ? fr.data : [];
   if (fields.length === 0) {
-    el.innerHTML = gwEmpty({ icon: 'upload', title: t('历史库暂无数据'), desc: t('请先切换到「文件导入」Tab，导入 DCS 历史导出文件，即可在此检索和回放历史数据。') });
+    el.innerHTML = gwEmpty({ icon: 'upload', title: t('历史库暂无数据'), desc: t('请先切换到「批量入库（不建任务）」Tab，导入 DCS 历史导出文件，即可在此检索和回放历史数据。') });
     return;
   }
 
@@ -2493,7 +2506,7 @@ async function _labLoadImportHistory(templateId) {
   if (!filtered.length) {
     var emptyMsg = templateId != null
       ? t('该模板尚无导入记录。点击「选文件并导入」将化验报告写入历史库。')
-      : t('暂无导入记录。用上方模板「选文件并导入」写入历史库后，记录将出现在此（与「文件导入」Tab 的 DCS 导入合并展示）。');
+      : t('暂无导入记录。用上方模板「选文件并导入」写入历史库后，记录将出现在此（与「批量入库（不建任务）」Tab 的 DCS 导入合并展示）。');
     box.innerHTML = title + '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);line-height:1.6">' + emptyMsg + '</div>';
     return;
   }

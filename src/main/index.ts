@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 import { closeDatabase } from './database';
 import { mqInit } from './model-queue';
 import { bootstrapApp, getLastBootstrapFailure, stopMlService, scheduleQuitBackup } from './bootstrap';
-import { shouldPromptFirstRunMode, promptFirstRunMode } from './first-run-mode-prompt';
+import { shouldPromptFirstRunMode, promptFirstRunMode, applyAutomaticFirstRunMode } from './first-run-mode-prompt';
 import {
   createIpcContext,
   setMainWindow,
@@ -478,6 +478,9 @@ app.whenReady().then(() => {
   // V6.7 J3：**建库之前**问一次"这台机器怎么用"。必须在 bootstrapApp() 之前——
   // 随包演示语料植入与演示种子都在它里面，等窗口起来再问已经晚了。
   // 只在全新库 + 没给 COGNIG_RUNTIME_MODE + 非冒烟/沙箱时出现；用户选择退出则不建库。
+  // V6.8 S2-4（R19）：客户只有正式模式——干净客户包首启不问、固定 PRODUCTION；沙盘新库固定 DEMO。
+  // 只有未打包 / 内部功能测试包才走下面的首启询问（研发 / 正式二元对照测试要用）。
+  applyAutomaticFirstRunMode();
   if (shouldPromptFirstRunMode() && promptFirstRunMode() === null) {
     app.quit();
     return;

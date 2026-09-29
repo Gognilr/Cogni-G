@@ -1,0 +1,10 @@
+# E4-sandbox-not-demo
+# 变异文件：dist/main/first-run-mode-prompt.js
+# 变异："mode: 'DEMO', reason" → "mode: 'PRODUCTION', reason"
+# 原文件 sha256=bda6fb7cc24ba579e536769aa608b1a4e0c9da5c04fb4d35caaf14d8e7a392ca
+# restored_identical=yes
+# exit=1
+[V68-S2-CUSTOMER-FORMAL-MODE] 通过 25 项
+[V68-S2-CUSTOMER-FORMAL-MODE] 失败 2 项
+  ✗ ① 沙盘新库 → 不问，固定 DEMO（即使是干净客户包）：clean=false
+  ✗ ④ 沙盘新库 → DEMO，演示数据安装成功；生产库的演示数据仍为 0（两库互不串）：Expected values to be strictly equal:

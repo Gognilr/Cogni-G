@@ -1,0 +1,2 @@
+  ✗ ③ 就绪度只查 ml_train，不再查 mechanism / clustering
+[V68-S2-ML-RESEARCH-ENTRY] 7/8 通过

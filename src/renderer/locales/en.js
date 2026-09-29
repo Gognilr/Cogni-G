@@ -2303,7 +2303,7 @@ window.__I18N_EN = {
   "导入时间": "Imported at",
   "文件": "File",
   "状态": "Status",
-  "暂无导入记录。用上方模板「选文件并导入」写入历史库后，记录将出现在此（与「文件导入」Tab 的 DCS 导入合并展示）。": "No import records yet. After importing into the history store via a template above (\"Pick file & import\"), records will appear here (merged with DCS imports from the \"File Import\" tab).",
+  "暂无导入记录。用上方模板「选文件并导入」写入历史库后，记录将出现在此（与「批量入库（不建任务）」Tab 的 DCS 导入合并展示）。": "No import records yet. After importing into the history store via a template above (\"Pick file & import\"), records will appear here (merged with DCS imports from the \"Bulk Import (No Task)\" tab).",
   "样本积累进度": "Sample Accumulation Progress",
   "检测失败: ": "Detection failed: ",
   "模型指标（K-Fold 交叉验证）": "Model Metrics (K-Fold Cross Validation)",
@@ -6562,8 +6562,8 @@ window.__I18N_EN = {
   // ── 2026-06-23 UI低风险批 ──────────────────────────────────────────────────
   // S-3 历史库空态
   "历史库暂无数据": "No Historical Data",
-  "请先切换到「文件导入」Tab，导入 DCS 历史导出文件，即可在此浏览或检索历史数据。": "Please switch to the \"File Import\" tab and import a DCS historical export file first — then you can browse or query historical data here.",
-  "请先切换到「文件导入」Tab，导入 DCS 历史导出文件，即可在此检索和回放历史数据。": "Please switch to the \"File Import\" tab and import a DCS historical export file first — then you can query and replay historical data here.",
+  "请先切换到「批量入库（不建任务）」Tab，导入 DCS 历史导出文件，即可在此浏览或检索历史数据。": "Please switch to the \"Bulk Import (No Task)\" tab and import a DCS historical export file first — then you can browse or query historical data here.",
+  "请先切换到「批量入库（不建任务）」Tab，导入 DCS 历史导出文件，即可在此检索和回放历史数据。": "Please switch to the \"Bulk Import (No Task)\" tab and import a DCS historical export file first — then you can query and replay historical data here.",
   // S-5c 三标题
   "工况事件 ": "Operating Events ",
   "（记录开停车/异常/维修等事件，纳入 AI 上下文）": "(Record start/stop, anomaly, maintenance events — included in AI context)",
@@ -6713,7 +6713,7 @@ window.__I18N_EN = {
   "从历史时序中自动识别「稳态运行窗口」，提取高质量训练样本": "Auto-detect steady-state windows from historical time-series and extract high-quality training samples",
   "已导入并绑定的历史批次（建议 ≥1000 行）": "Imported and mapped historical batches (≥1000 rows recommended)",
   "稳态窗口 → 写入历史训练库 → ML 训练样本质量大幅提升": "Steady-state windows → written to training DB → significantly improves ML sample quality",
-  "去文件导入": "Go to File Import",
+  "去批量入库": "Go to Bulk Import",
   "查看已导入的历史时序曲线，并检索形态相似的历史工况片段": "View imported historical time-series curves and search for shape-similar historical operating segments",
   "已导入并绑定的字段数据，可按时间段查询": "Imported and mapped field data, queryable by time range",
   "相似工况片段 → 可导入当前任务实测值，用于决策对照": "Similar-condition segments → can be imported as current-task measured values for decision comparison",
@@ -11026,4 +11026,15 @@ window.__I18N_EN = {
   "当前筛选下没有未处理的质量例外": "No unresolved quality exceptions match the current filter",
   "标记已处理（{n} 条）": "Mark resolved ({n})",
   "阻断 + 严重（影响训练准入）": "Blocking + major (affects training admission)",
+  // ── V6.8 S2-1/S2-2 ──
+  "导入或录入数据": "Import or enter data",
+  "建任务": "Create task",
+  "继续开始分析": "Continue to start analysis",
+  "查看原因并重试": "See why and retry",
+  "导入离线结果": "Import offline result",
+  "AI 分析中，请稍候": "AI is analysing, please wait",
+  "查看建议并决策": "Review advice and decide",
+  "查看分析建议": "View analysis advice",
+  "填写执行反馈": "Fill in execution feedback",
+  "批量入库（不建任务）": "Bulk Import (No Task)",
 };

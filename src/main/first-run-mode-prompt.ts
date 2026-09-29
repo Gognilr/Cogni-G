@@ -3,9 +3,12 @@ import { app, dialog } from 'electron';
 import { getDatabasePath } from './database';
 import {
   RUNTIME_MODE_ENV_KEY,
+  getFirstRunModeSelection,
   setFirstRunModeSelection,
   type RuntimeMode,
 } from '../services/runtime-mode-service';
+import { isCleanCustomerPackage } from './seed-db-residue';
+import { isSandboxActive } from './sandbox-mode';
 import { makeLogger } from './logger';
 
 const log = makeLogger('FirstRunMode');
@@ -53,27 +56,80 @@ const MODE_CHOICES: Array<{ mode: RuntimeMode; label: string; detail: string }> 
 /** 用户关闭对话框 / 选「先退出」时的返回值。 */
 export const FIRST_RUN_MODE_DECLINED = null;
 
+/** 首启运行模式的决定：不管（skip）/ 问（prompt）/ 不问直接定（auto）。 */
+export type FirstRunModeDecision =
+  | { action: 'skip'; reason: string }
+  | { action: 'prompt'; reason: string }
+  | { action: 'auto'; mode: RuntimeMode; reason: string };
+
 /**
- * 这次启动是否该问"这台机器怎么用"。
+ * V6.8 S2-4（R19）：**客户只有正式模式**——判据全是纯输入，便于逐分支逼出来。
  *
- * 三个条件同时成立才问，判据全部取**正向证据**：
- *   ① 主库文件不存在 —— 全新安装。⚠ 不用"表数为 0"之类的间接信号反推库的身份：
- *      首启被打断留下的半成品库会被那种判据误判（历史教训：库身份二分判据漏中断态）。
- *      文件不在就是不在，没有中间态。
- *   ② 没有显式给 `COGNIG_RUNTIME_MODE` —— 显式给了就不该再问
- *      （无人值守安装、取证夹具、TC-RUNTIME-001 都靠它）。
- *   ③ 不是冒烟 / 沙箱实例 —— 它们跑的是隔离 userData，没有人坐在屏幕前回答。
+ * 次序即优先级，前面命中就不再往下：
+ *   ① 冒烟 / 测试实例（GZT_SMOKE…）→ skip：跑的是隔离 userData，没有人坐在屏幕前回答；
+ *   ② 显式给了 `COGNIG_RUNTIME_MODE` → skip：显式给了就不该再问（无人值守安装 / 取证夹具 / TC-RUNTIME-001）；
+ *   ③ 主库已存在 → skip：运行模式已经是库里的事实，不是启动时再定一遍的事；
+ *   ④ 沙盘里的**新库** → auto DEMO：售前 / 培训在沙盘里装演示数据，生产库永远拿不到（A-01 ① 不变）；
+ *      沙盘复制了生产库的（③ 已 skip），沿用库里已有的模式；
+ *   ⑤ **干净客户包**（已打包且包内无随包语料）→ auto PRODUCTION：客户不该被问「这台机器怎么用」，
+ *      更不该有机会选到开发模式后被植入演示数据；
+ *   ⑥ 其余（未打包的开发 / 测试，带语料的内部功能测试包）→ prompt：保持原来的首启选择，
+ *      否则研发 / 正式二元对照测试无法进行。
  */
-export function shouldPromptFirstRunMode(): boolean {
-  if (process.env.GZT_SMOKE === '1' || process.env.GZT_SMOKE_USERDATA) return false;
-  if ((process.env[RUNTIME_MODE_ENV_KEY] || '').trim()) return false;
+export function decideFirstRunMode(input: {
+  smoke: boolean;
+  envMode: string;
+  dbExists: boolean;
+  sandboxActive: boolean;
+  cleanCustomerPackage: boolean;
+}): FirstRunModeDecision {
+  if (input.smoke) return { action: 'skip', reason: '冒烟 / 测试实例，隔离 userData，无人应答' };
+  if ((input.envMode || '').trim()) return { action: 'skip', reason: '已显式给出 COGNIG_RUNTIME_MODE' };
+  if (input.dbExists) return { action: 'skip', reason: '主库已存在，运行模式以库内档案为准' };
+  if (input.sandboxActive) return { action: 'auto', mode: 'DEMO', reason: '沙盘新库固定 DEMO（售前 / 培训用，生产库不受影响）' };
+  if (input.cleanCustomerPackage) return { action: 'auto', mode: 'PRODUCTION', reason: '干净客户包首启固定 PRODUCTION，不询问' };
+  return { action: 'prompt', reason: '未打包 / 内部功能测试包：保持首启选择' };
+}
+
+/** 读取当前进程的实际输入，交给 `decideFirstRunMode`。 */
+export function currentFirstRunModeDecision(): FirstRunModeDecision {
+  const smoke = process.env.GZT_SMOKE === '1' || !!process.env.GZT_SMOKE_USERDATA;
+  const envMode = process.env[RUNTIME_MODE_ENV_KEY] || '';
+  let dbExists = false;
   try {
-    return !fs.existsSync(getDatabasePath());
+    dbExists = fs.existsSync(getDatabasePath());
   } catch (e) {
     // 连路径都取不到时不拦启动：后续 initDatabase 会给出可诊断的失败。
     log.warn(`[FirstRunMode] 主库路径探测失败，跳过首启询问：${(e as Error).message}`);
-    return false;
+    return { action: 'skip', reason: '主库路径探测失败' };
   }
+  return decideFirstRunMode({
+    smoke, envMode, dbExists,
+    sandboxActive: isSandboxActive(),
+    cleanCustomerPackage: isCleanCustomerPackage({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath }),
+  });
+}
+
+/**
+ * 这次启动是否该问"这台机器怎么用"——只在 `decideFirstRunMode` 判为 prompt 时问。
+ * ⚠ 判据全部取**正向证据**：不用"表数为 0"之类的间接信号反推库的身份（首启被打断留下的半成品库会被误判）；
+ *   文件不在就是不在，没有中间态。
+ */
+export function shouldPromptFirstRunMode(): boolean {
+  if (getFirstRunModeSelection()) return false; // 已经由自动决定定下来了
+  return currentFirstRunModeDecision().action === 'prompt';
+}
+
+/**
+ * 不问直接定：干净客户包 → PRODUCTION，沙盘新库 → DEMO。写进一次性槽位，由 `ensureRuntimeProfile` 在建库时落库。
+ * 返回定下的模式；没有自动决定时返回 null（调用方再看要不要问）。必须早于建库、早于随包语料植入。
+ */
+export function applyAutomaticFirstRunMode(): RuntimeMode | null {
+  const decision = currentFirstRunModeDecision();
+  if (decision.action !== 'auto') return null;
+  setFirstRunModeSelection(decision.mode);
+  log.info(`[FirstRunMode] ${decision.reason}：${decision.mode}（应用版本 ${app.getVersion()}）`);
+  return decision.mode;
 }
 
 /**

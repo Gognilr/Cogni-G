@@ -305,74 +305,78 @@ async function main() {
     }
 
     // ════════════════════════════════════════════════════════════════════
-    // U3：模型治理「能力就绪度」三卡——混合一张成功卡 + 一张失败卡，
-    // 锁住"同行卡片等宽等高、字号跟随档位"。
+    // U3：模型治理「能力就绪度」卡——成功分支与失败分支必须同宽同高、字号跟随档位。
+    // V6.8 S2-3（R18）：「机理发现 (SINDy)」「工况自动分群」两张卡随研究入口移除，前台只剩「ML 模型训练」一张；
+    // 原来「同一行三张卡混合成功/失败」的对比，改为同一张卡分别渲染成功、失败两个分支再对比，守的仍是骨架一致。
     // ════════════════════════════════════════════════════════════════════
     try {
     await win.evaluate(() => { window.switchPage('page-ml-monitor'); });
     await win.waitForTimeout(300);
-    await win.evaluate(() => {
-      const successRow = {
-        production_ready: true, runnable: true,
-        effective_sample_count: 120, independent_batch_count: 6, time_span_days: 30,
-        raw_material_domain_count: 3, operating_domain_count: 4,
-        verified_labels_by_target: { yield: 80 },
-        quality_blockers: [{ code: 'x', count: 1 }],
-        next_actions: [{ label: 'y' }],
-      };
-      // window.api 由 contextBridge.exposeInMainWorld 暴露，页面上下文无法重新赋值其属性
-      // （contextIsolation 深冻结）。page-ml-monitor.js 已改为经 window._mlReadinessGetFn
-      // 间接调用（默认回退到 window.api.ml.readinessGet），这是纯页面变量，测试可控制。
-      window._mlReadinessGetFn = async (params) => {
-        if (params && params.capability === 'ml_train') return { ok: true, data: successRow };
-        return { ok: false, error: { message: 'forced failure for U3 gate' } };
-      };
-      return window.mlRefreshReadiness();
+    const renderReadiness = async (mode) => {
+      await win.evaluate((m) => {
+        const successRow = {
+          production_ready: true, runnable: true,
+          effective_sample_count: 120, independent_batch_count: 6, time_span_days: 30,
+          raw_material_domain_count: 3, operating_domain_count: 4,
+          verified_labels_by_target: { yield: 80 },
+          quality_blockers: [{ code: 'x', count: 1 }],
+          next_actions: [{ label: 'y' }],
+        };
+        // window.api 由 contextBridge.exposeInMainWorld 暴露，页面上下文无法重新赋值其属性
+        // （contextIsolation 深冻结）。page-ml-monitor.js 已改为经 window._mlReadinessGetFn
+        // 间接调用（默认回退到 window.api.ml.readinessGet），这是纯页面变量，测试可控制。
+        window._mlReadinessGetFn = async () => (m === 'success'
+          ? { ok: true, data: successRow }
+          : { ok: false, error: { message: 'forced failure for U3 gate' } });
+        return window.mlRefreshReadiness();
+      }, mode);
+      await win.waitForFunction(() => {
+        const panel = document.getElementById('mlReadinessPanel');
+        return panel && panel.querySelectorAll('.ml-readiness-card').length === 1
+          && !String(panel.textContent || '').includes('正在聚合能力证据');
+        // 同上：options 此前放在 arg 位，写的 15000 从未生效、实际一直是默认 30s。
+        // 这里**保持既有的实际行为（30s）**，不借修参数位置之名把预算收紧到 15s。
+      }, undefined, { timeout: 30000 });
+      return win.evaluate(() => {
+        const cards = Array.from(document.querySelectorAll('#mlReadinessPanel .ml-readiness-card'));
+        const rects = cards.map(c => c.getBoundingClientRect());
+        return {
+          count: cards.length,
+          height: rects[0] ? Math.round(rects[0].height) : 0,
+          width: rects[0] ? Math.round(rects[0].width) : 0,
+          fontSize: cards[0] ? getComputedStyle(cards[0]).fontSize : '',
+          fontScale: parseFloat(getComputedStyle(document.body).getPropertyValue('--font-scale')) || null,
+          stateText: cards[0] ? ((cards[0].querySelector('span[style*="color"]') || {}).textContent || '') : '',
+          // 内层 flex 列 wrapper 必须撑满卡片内容区（成功 / 失败分支共用同一骨架）
+          fill: (() => {
+            if (!cards[0] || !cards[0].firstElementChild) return null;
+            const cs = getComputedStyle(cards[0]);
+            const inner = cards[0].firstElementChild.getBoundingClientRect().height;
+            return Math.round(rects[0].height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth) - inner);
+          })(),
+        };
+      });
+    };
+    const okLayout = await renderReadiness('success');
+    const failLayout = await renderReadiness('fail');
+    check('就绪度只剩一张卡（研究类两张已移除），且成功 / 失败两个分支各走各的（不是同一分支）', () => {
+      assert.strictEqual(okLayout.count, 1, `期望 1 张卡片，实得 ${okLayout.count}`);
+      assert.strictEqual(failLayout.count, 1, `期望 1 张卡片，实得 ${failLayout.count}`);
+      assert(okLayout.stateText.includes('生产证据已就绪'), `成功卡文案不对：${okLayout.stateText}`);
+      assert(failLayout.stateText.includes('就绪度暂不可用'), `失败卡文案不对：${failLayout.stateText}`);
     });
-    await win.waitForFunction(() => {
-      const panel = document.getElementById('mlReadinessPanel');
-      return panel && panel.querySelectorAll('.ml-readiness-card').length === 3;
-      // 同上：options 此前放在 arg 位，写的 15000 从未生效、实际一直是默认 30s。
-      // 这里**保持既有的实际行为（30s）**，不借修参数位置之名把预算收紧到 15s——
-      // 作者从未观察过 15s 下的表现，收紧属于新引入的风险，不是修复。
-    }, undefined, { timeout: 30000 });
-
-    const readinessLayout = await win.evaluate(() => {
-      const cards = Array.from(document.querySelectorAll('#mlReadinessPanel .ml-readiness-card'));
-      const rects = cards.map(c => c.getBoundingClientRect());
-      const fontSizes = cards.map(c => getComputedStyle(c).fontSize);
-      const fontScale = parseFloat(getComputedStyle(document.body).getPropertyValue('--font-scale')) || null;
-      const stateTexts = cards.map(c => (c.querySelector('span[style*="color"]') || {}).textContent || '');
-      return {
-        count: cards.length,
-        heights: rects.map(r => Math.round(r.height)),
-        widths: rects.map(r => Math.round(r.width)),
-        fontSizes,
-        fontScale,
-        stateTexts,
-      };
+    check('成功卡与失败卡宽度相等', () => {
+      assert(Math.abs(okLayout.width - failLayout.width) <= 2, `宽度不等：${okLayout.width} vs ${failLayout.width}`);
     });
-    check('三张就绪度卡片同时渲染，且真的是一张成功 + 两张强制失败（不是全部走同一分支）', () => {
-      assert.strictEqual(readinessLayout.count, 3, `期望 3 张卡片，实得 ${readinessLayout.count}`);
-      const successCount = readinessLayout.stateTexts.filter(s => s.includes('生产证据已就绪')).length;
-      const failedCount = readinessLayout.stateTexts.filter(s => s.includes('就绪度暂不可用')).length;
-      assert.strictEqual(successCount, 1, `期望 1 张成功卡，实得 ${successCount}（stateTexts=${JSON.stringify(readinessLayout.stateTexts)}）`);
-      assert.strictEqual(failedCount, 2, `期望 2 张失败卡，实得 ${failedCount}（stateTexts=${JSON.stringify(readinessLayout.stateTexts)}）`);
-    });
-    check('同行三张卡片宽度两两相等', () => {
-      const [a, b, c] = readinessLayout.widths;
-      assert(Math.abs(a - b) <= 2 && Math.abs(b - c) <= 2, `宽度不等：${JSON.stringify(readinessLayout.widths)}`);
-    });
-    check('同行三张卡片高度两两相等（失败分支不再比成功分支矮一截）', () => {
-      const [a, b, c] = readinessLayout.heights;
-      assert(Math.abs(a - b) <= 2 && Math.abs(b - c) <= 2, `高度不等：${JSON.stringify(readinessLayout.heights)}`);
+    check('成功卡与失败卡内层 wrapper 都撑满卡片内容区（同一骨架；失败分支明细更少所以更矮是正常的，但不能塌缩）', () => {
+      assert(okLayout.fill !== null && Math.abs(okLayout.fill) <= 2, `成功卡内层未撑满：差 ${okLayout.fill}px`);
+      assert(failLayout.fill !== null && Math.abs(failLayout.fill) <= 2, `失败卡内层未撑满：差 ${failLayout.fill}px`);
     });
     check('卡片字号一致，且等于 calc(12px * var(--font-scale)) 档位（不是继承 body 的 13px 档）', () => {
-      const unique = Array.from(new Set(readinessLayout.fontSizes));
-      assert.strictEqual(unique.length, 1, `卡片字号不一致：${JSON.stringify(readinessLayout.fontSizes)}`);
-      assert(readinessLayout.fontScale, '未取到 --font-scale');
-      const expected = Math.round(12 * readinessLayout.fontScale * 100) / 100 + 'px';
-      assert.strictEqual(unique[0], expected, `卡片字号 ${unique[0]}，期望 ${expected}`);
+      assert.strictEqual(okLayout.fontSize, failLayout.fontSize, `卡片字号不一致：${okLayout.fontSize} vs ${failLayout.fontSize}`);
+      assert(okLayout.fontScale, '未取到 --font-scale');
+      const expected = Math.round(12 * okLayout.fontScale * 100) / 100 + 'px';
+      assert.strictEqual(okLayout.fontSize, expected, `卡片字号 ${okLayout.fontSize}，期望 ${expected}`);
     });
     await win.evaluate(() => { delete window._mlReadinessGetFn; });
     } catch (error) {

@@ -20,14 +20,14 @@ var _editorCyclesInProgress = [];
 
 // ── 任务向导模式（第 2 步：操作员瘦身）──────────────────────────────────────────
 // 把"一屏全摊开"的专家式录入改造为操作员可用的「① 导入装置 → ② 录入数据 → ③ 提交分析」三步向导。
-// _editorWizardMode: null=按角色自动（操作员开/管理员关）；true/false=用户手动覆盖（顶栏切换）。
+// _editorWizardMode: null=默认开（V6.8 S2-1：对所有角色，不再只给操作员）；true/false=用户手动覆盖（顶栏切换）。
 var _editorWizardMode = null;
 var _wizardStep = window.GwFeatureModules.taskDataEditorState.get('wizardStep');     // 当前步（1/2/3）
 var _wizardTaskId = window.GwFeatureModules.taskDataEditorState.get('wizardTaskId'); // 步状态归属任务（切任务时重置步）
 var _wizardActive = false; // 本次渲染是否启用了三步向导（供 renderTaskDataEditor 决定是否应用步态）
 function _isEditorWizardMode() {
   if (_editorWizardMode !== null) return _editorWizardMode;
-  return (typeof window.isOperatorRole === 'function') ? window.isOperatorRole() : false;
+  return true;
 }
 // 各步的标题 + 大白话引导（操作员一眼知道现在该干什么）
 var _WIZARD_STEPS = [

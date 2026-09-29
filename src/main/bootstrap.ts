@@ -18,7 +18,9 @@ import { mlBridgeService } from '../services/ml-bridge-service';
 import { archiveMaintenanceService, MAINTENANCE_INTERVAL_MS } from '../services/archive-maintenance-service';
 import { backupService } from '../services/backup-service';
 import { getIsQuitting } from './ipc-context';
-import { isSandboxActive } from './sandbox-mode';
+import { isSandboxActive, getSandboxDir } from './sandbox-mode';
+import { applySandboxLicenseSeed } from './sandbox-license-seed';
+import { licenseService } from '../services/license-service';
 import { makeLogger } from './logger';
 import { referentialIntegrityService } from '../services/referential-integrity-service';
 import { getMlModelsDir } from './ml-paths';
@@ -674,6 +676,16 @@ export function bootstrapApp(): boolean {
     seedBundledDatabase();
     stage = 'init_database';
     initDatabase();
+    // V6.8 S2-4：沙盘新库带上生产库已验证的许可证（重新验签；验不过就不导入）。失败不阻断启动。
+    if (isSandboxActive()) {
+      try {
+        applySandboxLicenseSeed(getSandboxDir(), {
+          hasLicense: () => !!settingsRepository.get('license_file'),
+          importLicense: (json) => licenseService.importLicense(json),
+          log,
+        });
+      } catch (seedError) { log.warn(`[SandboxLicense] 处理种子许可证失败：${(seedError as Error).message}`); }
+    }
     stage = 'integrity_check';
     const integrityReport = referentialIntegrityService.refreshRepairMode();
     if (integrityReport.repair_mode.active) {

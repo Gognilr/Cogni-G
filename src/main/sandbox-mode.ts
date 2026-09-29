@@ -23,6 +23,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
+import { writeSandboxLicenseSeed } from './sandbox-license-seed';
 
 // 模块加载时捕获——此刻尚未发生沙箱重定向。UI 冒烟显式 userData 隔离优先，
 // 避免测试进程读写真实用户的共享主题文件。
@@ -198,7 +199,16 @@ export async function cloneProductionToSandbox(): Promise<void> {
 export async function enterSandbox(opts: { cloneProduction?: boolean }): Promise<void> {
   if (_sandboxActive) throw new Error('已在沙箱模式中');
   if (opts.cloneProduction) await cloneProductionToSandbox();
-  else fs.mkdirSync(SANDBOX_DIR, { recursive: true });
+  else {
+    fs.mkdirSync(SANDBOX_DIR, { recursive: true });
+    // V6.8 S2-4：沙盘新库是空库、沙盘内又禁止导入许可证——把生产库当前的许可证作为一次性种子带过去，
+    // 沙盘首次建库后由 applySandboxLicenseSeed 重新验签再导入。复制生产库的沙盘（上面一支）库里本来就有，不需要。
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { settingsRepository } = require('../repositories/settings-repository') as typeof import('../repositories/settings-repository');
+      writeSandboxLicenseSeed(SANDBOX_DIR, settingsRepository.get('license_file'));
+    } catch { /* 读不到生产库许可证就不带：沙盘仍可用，只是没有授权上下文 */ }
+  }
   fs.writeFileSync(FLAG_FILE, new Date().toISOString(), 'utf-8');
 }
 

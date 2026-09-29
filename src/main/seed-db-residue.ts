@@ -19,6 +19,27 @@ export const SUPERSEDED_KEEP = 1;
 /** 逃生阀：置 1 时保留目标机已有数据、放弃植入（= R65 之前的行为）。 */
 export const KEEP_EXISTING_DB_ENV = 'COGNIG_KEEP_EXISTING_DB';
 
+/** 随包语料目录名（相对 `process.resourcesPath`）。 */
+export const SEED_DB_DIR_NAME = 'seed-db';
+
+/**
+ * V6.8 S2-4（R19）：**干净客户包**——已打包，且包内没有随包语料目录 `resources/seed-db`。
+ * 判的是包的身份（与 `planSeedDatabaseAction` 的 `skip_no_corpus` 同一判据），不是目标机的状态：
+ * 带语料的是内部功能测试包（V6.7 B7 那类研发 / 正式二元对照要靠首启选择），不带的是交给客户的包。
+ * 未打包（开发、测试）一律不算，保持现状。
+ */
+export function isCleanCustomerPackage(input: {
+  isPackaged: boolean;
+  resourcesPath?: string | null;
+  exists?: (target: string) => boolean;
+}): boolean {
+  if (!input.isPackaged) return false;
+  const resourcesPath = typeof input.resourcesPath === 'string' ? input.resourcesPath.trim() : '';
+  if (!resourcesPath) return false; // 连资源目录都不知道时不冒进：按非干净包处理，走原来的首启询问
+  const exists = input.exists ?? ((target: string) => fs.existsSync(target));
+  return !exists(path.join(resourcesPath, SEED_DB_DIR_NAME));
+}
+
 export interface SeedCorpusOrigin {
   appVersion: string;
   mainSize: number;

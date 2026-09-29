@@ -1,0 +1,9 @@
+# E2-ignore-existing-db
+# 变异文件：dist/main/first-run-mode-prompt.js
+# 变异：'if (input.dbExists)' → 'if (false)'
+# 原文件 sha256=bda6fb7cc24ba579e536769aa608b1a4e0c9da5c04fb4d35caaf14d8e7a392ca
+# restored_identical=yes
+# exit=1
+[V68-S2-CUSTOMER-FORMAL-MODE] 通过 26 项
+[V68-S2-CUSTOMER-FORMAL-MODE] 失败 1 项
+  ✗ ① 该挡的仍挡：库已存在 → 跳过（不改已有库的运行模式，含复制了生产库的沙盘）：{"dbExists":true,"cleanCustomerPackage":true}

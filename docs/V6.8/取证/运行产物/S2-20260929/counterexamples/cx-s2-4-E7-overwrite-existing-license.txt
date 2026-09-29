@@ -1,0 +1,9 @@
+# E7-overwrite-existing-license
+# 变异文件：dist/main/sandbox-license-seed.js
+# 变异：'if (deps.hasLicense())' → 'if (false)'
+# 原文件 sha256=94a91c21003dabb7b3401f432cecf10bb9e918d49f931822ef96480d7a650ec3
+# restored_identical=yes
+# exit=1
+[V68-S2-CUSTOMER-FORMAL-MODE] 通过 26 项
+[V68-S2-CUSTOMER-FORMAL-MODE] 失败 1 项
+  ✗ ⑥ 该挡的仍挡：沙盘库里已有许可证 → 不覆盖：Expected values to be strictly equal:

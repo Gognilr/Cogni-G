@@ -8,28 +8,22 @@ var mlTrainStatusTimer = null;
 var _mlRevPollTimer = null;
 var _mlRevJobRunning = false;
 
-// ── 基础 / 高级 分层（降低门槛）──────────────────────────────────────────────
-// 默认只显示工程师日常真用得上的 4 个 Tab（服务状态/训练历史/预测查询/增益矩阵）；
-// 其余 7 个研究级 Tab（分析工具/反推推理/因果推断/特征谱系/RAG/实绩对照/What-if）
-// 与训练高级旋钮（算法/链式多目标/物理基线）收进「高级分析」开关后面。
-var _mlAdvancedMode = false;
-var ML_BASIC_TABS = ['governance', 'status', 'history', 'predict', 'gainmatrix'];
+// ── 前台只留三个页签（V6.8 S2-3 · R18：研究类功能不设前端入口）────────────────────────
+// 模型门 / 服务状态 / 训练历史；预测查询、调整收益矩阵、指标 Schema、分析工具、目标反算、因果关系分析、
+// 数据来源链路、RAG 向量库、实际效果对照、敏感性分析、异常诊断的入口（页签与「高级分析」开关）已移除。
+// 这些页签的渲染函数与后端服务 / IPC / preload 暂时原样保留：S3 的后台化要调用服务，整页由 S3-4 的只读卡片取代时再一并清理。
+// 因此 mlSwitchTab / 页面状态恢复只认这三个页签，别的一律回到模型门（不能用控制台或旧的页面状态绕回研究页签）。
+var _mlAdvancedMode = false;   // 恒为 false：高级分析开关已移除（保留变量供尚未清理的研究页签渲染函数读取）
+var ML_BASIC_TABS = ['governance', 'status', 'history'];
+function _mlNormalizeTab(tab) { return ML_BASIC_TABS.indexOf(tab) !== -1 ? tab : 'governance'; }
+// 「目标未训练」错误卡片（目标反算页签，已不可达）里的跳转：指标 Schema 页签已移除，训练相关设置都在「服务状态」页签
+window.mlJumpToSchemaConfig = function() {
+  mlMonitorTab = 'status';
+  renderMLMonitor();
+};
 var _mlGovernanceRows = [];
 var _mlLastSamplingAdjustable = [];
 var _mlDiscoverCandidateStore = [];
-window.mlToggleAdvanced = function() {
-  _mlAdvancedMode = !_mlAdvancedMode;
-  // 关闭高级时若当前停留在高级 Tab，回落到服务状态
-  if (!_mlAdvancedMode && ML_BASIC_TABS.indexOf(mlMonitorTab) === -1) mlMonitorTab = 'status';
-  renderMLMonitor();
-};
-
-// #四.4(b)：从反算「目标未训练」错误卡片一键跳到「指标 Schema」配置（自动展开高级分析）
-window.mlJumpToSchemaConfig = function() {
-  _mlAdvancedMode = true;
-  mlMonitorTab = 'schema';
-  renderMLMonitor();
-};
 
 // #18/#25 P4b：当前选中工艺（池级操作上下文：训练状态/清空池/Schema 配置按此工艺路由）。
 // 空串 = 默认工艺（needle_coke），向后兼容老行为。
@@ -112,6 +106,7 @@ async function _mlShowAppliedSchemaHint() {
 async function renderMLMonitor() {
   var el = getPageContentEl();
   if (!el) return;
+  mlMonitorTab = _mlNormalizeTab(mlMonitorTab);   // R18：app.js 里的初值或旧状态若是研究页签，回到模型门
   await _mlEnsureFieldMeta();
   if (mlTrainStatusTimer) { clearInterval(mlTrainStatusTimer); mlTrainStatusTimer = null; }
   _mlStopReversePoll();   // #24：重渲整页时停反算轮询（reverse Tab 入场会按需重启）
@@ -135,26 +130,11 @@ async function renderMLMonitor() {
         '</div>' +
         ''
     }) + '</div>' +
-    // Tab 导航栏（基础 4 个常显；研究级 7 个仅「高级分析」开启时显示）
+    // Tab 导航栏（只留三个：模型门 / 服务状态 / 训练历史，见文件头 R18 说明）
     '<div class="pm-tab-bar" style="margin-bottom:16px;display:flex;align-items:center;flex-wrap:wrap;gap:2px">' +
       '<button class="pm-tab-btn' + (mlMonitorTab === 'governance' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'governance') + '>' + t('模型门') + '</button>' +
       '<button class="pm-tab-btn' + (mlMonitorTab === 'status'  ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'status') + '>' + t('服务状态') + '</button>' +
       '<button class="pm-tab-btn' + (mlMonitorTab === 'history' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'history') + '>' + t('训练历史') + '</button>' +
-      '<button class="pm-tab-btn' + (mlMonitorTab === 'predict' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'predict') + '>' + t('预测查询') + '</button>' +
-      '<button class="pm-tab-btn' + (mlMonitorTab === 'gainmatrix' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'gainmatrix') + '>' + t('调整收益矩阵') + '</button>' +
-      '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" ' + gwAction('ml.toggleAdvanced') + ' title="' + t('展开/收起因果推断、反推、机理发现等研究级分析功能') + '" data-research="true">' + (_mlAdvancedMode ? t('收起高级分析') : t('高级分析')) + '</button>' +
-      (_mlAdvancedMode ?
-        '<span style="width:1px;height:18px;background:var(--border);margin:0 6px;flex-shrink:0"></span>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'schema' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'schema') + '>' + t('指标 Schema') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'analysis' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'analysis') + '>' + t('分析工具') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'reverse' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'reverse') + '>' + t('目标反算') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'dag'     ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'dag') + ' title="' + t('因果关系分析（DAG/BBN）') + '">' + t('因果关系分析') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'lineage' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'lineage') + '>' + t('数据来源链路') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'rag'        ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'rag') + '>' + t('RAG 向量库') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'performance' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'performance') + '>' + t('实际效果对照') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'whatif'     ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'whatif') + ' title="' + t('假设推演：拖动滑块改变某项参数，看模型预测如何响应（What-if）') + '">' + t('敏感性分析') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'diagnosis'  ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'diagnosis') + ' title="' + t('勾选异常症状，沿因果网反向排序可能根因') + '">' + t('异常诊断') + '</button>'
-        : '') +
     '</div>' +
     // Tab 内容区
     '<div class="data-panel flex-1 overflow-y-auto" style="padding:14px" id="mlTabContent"></div>' +
@@ -171,16 +151,13 @@ async function renderMLMonitor() {
     await mlRefreshTrainStatus();
     await mlRefreshReadiness();
     await mlLoadEquipmentLossSummary();
-  } else if (mlMonitorTab === 'analysis') {
-    mlLoadClusterInfo();
-  } else if (mlMonitorTab === 'dag') {
-    await mlDagLoadStatus();
   }
 }
 
 // ── Tab 切换 ──────────────────────────────────────────────────────────────────
 window.mlSwitchTab = async function(tab) {
   _mlStopReversePoll();   // #24：切走时停旧轮询（切到反算 Tab 会由 _mlReverseTabOnEnter 按需重启）
+  tab = _mlNormalizeTab(tab);   // R18：研究页签不可达，别的一律回模型门
   mlMonitorTab = tab;
   await _mlEnsureFieldMeta();
   // B7修复：按按钮自身携带的 Tab 键匹配而非 index，避免 querySelectorAll 返回顺序问题。
@@ -200,21 +177,10 @@ window.mlSwitchTab = async function(tab) {
     await mlRefreshTrainStatus();
     await mlRefreshReadiness();
     await mlLoadEquipmentLossSummary();
-  } else if (tab === 'analysis') {
-    mlLoadClusterInfo();
   } else if (tab === 'history') {
     await mlRefreshVersions();
     mlRefreshSampleClassStats();
-  } else if (tab === 'dag') {
-    await mlDagLoadStatus();
-  } else if (tab === 'lineage') {
-    mlLoadFeatureLineage();
-  } else if (tab === 'rag') {
-    mlLoadRagStatus();
-  } else if (tab === 'diagnosis') {
-    mlDiagLoadSymptoms();
   }
-  // whatif: 由 _renderMlTabContent → mlWhatIfInit 初始化
 };
 
 function _renderMlTabContent() {
@@ -226,44 +192,10 @@ function _renderMlTabContent() {
     el.innerHTML = _buildStatusTabHtml();
     _mlShowAppliedSchemaHint();
     mlPopulateProcessSelect(); // #18/#25 P4b：填充工艺选择器
-  } else if (mlMonitorTab === 'schema') {
-    el.innerHTML = _buildSchemaTabHtml();
-    window.mlUpdateValidationMode();
-    mlPopulateProcessSelect();   // 填充工艺选择器（回显当前工艺）
-    _mlShowAppliedSchemaHint();  // 回显该工艺已应用的 Schema
-  } else if (mlMonitorTab === 'analysis') {
-    el.innerHTML = _buildAnalysisToolsTabHtml();
-    mlLoadClusterInfo();
   } else if (mlMonitorTab === 'history') {
     el.innerHTML = _buildHistoryTabHtml();
-  } else if (mlMonitorTab === 'reverse') {
-    el.innerHTML = _buildReverseTabHtml();
-    mlPopulateReverseDropdowns();
-    _mlReverseTabOnEnter();   // #24：渲染已有目标 chip + 重连在跑/已完成的反算任务
-  } else if (mlMonitorTab === 'predict') {
-    el.innerHTML = _buildPredictTabHtml();
-    mlPopulateTaskDropdown();
-  } else if (mlMonitorTab === 'dag') {
-    el.innerHTML = _buildDagTabHtml();
-  } else if (mlMonitorTab === 'lineage') {
-    el.innerHTML = _buildLineageTabHtml();
-    mlLoadFeatureLineage();
-  } else if (mlMonitorTab === 'rag') {
-    el.innerHTML = '<div id="ragStatusPanel"><div class="loading"><div class="spinner"></div><p>' + t('加载 RAG 状态…') + '</p></div></div>';
-    mlLoadRagStatus();
-  } else if (mlMonitorTab === 'performance') {
-    el.innerHTML = '<div id="perfReportPanel"><div class="loading"><div class="spinner"></div><p>' + t('加载实绩对照数据…') + '</p></div></div>';
-    mlLoadPerformanceReport();
-  } else if (mlMonitorTab === 'whatif') {
-    el.innerHTML = _buildWhatIfTabHtml();
-    mlWhatIfInit();
-  } else if (mlMonitorTab === 'gainmatrix') {
-    el.innerHTML = _buildGainMatrixTabHtml();
-    mlGainMatrixInit();
-  } else if (mlMonitorTab === 'diagnosis') {
-    el.innerHTML = _buildDiagnosisTabHtml();
-    mlDiagLoadSymptoms();
   }
+  // R18：研究页签（schema/analysis/reverse/predict/dag/lineage/rag/performance/whatif/gainmatrix/diagnosis）不再渲染
 }
 
 // ── Tab 1：服务状态 ───────────────────────────────────────────────────────────
@@ -386,9 +318,7 @@ async function mlRefreshReadiness() {
   var processCode = _mlCurrentProcessCode || 'needle_coke';
   try {
     var capabilities = [
-      { key: 'ml_train', label: t('ML 模型训练') },
-      { key: 'mechanism', label: t('机理发现 (SINDy)') },
-      { key: 'clustering', label: t('工况自动分群') }
+      { key: 'ml_train', label: t('ML 模型训练') }
     ];
     // 经 window._mlReadinessGetFn 间接调用：contextBridge 暴露的 window.api 是深冻结的，
     // 测试无法直接替身来构造"一张成功卡+多张失败卡混排"的场景验证 U3 等高/字号骨架。
@@ -4649,13 +4579,12 @@ window.mlGainMatrixExportCsv = function() {
 
 // B4: 状态记忆
 window['getPageState_page-ml-monitor'] = function() {
-  return { tab: mlMonitorTab, advanced: _mlAdvancedMode };
+  return { tab: mlMonitorTab };
 };
 window['applyPageState_page-ml-monitor'] = function(s) {
   if (!s) return;
-  if (s.advanced) _mlAdvancedMode = true;
-  if (s.tab) { mlMonitorTab = s.tab; }
-  renderMlMonitor();
+  if (s.tab) { mlMonitorTab = _mlNormalizeTab(s.tab); }   // R18：旧页面状态里的研究页签回到模型门
+  renderMLMonitor();
 };
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -5209,7 +5138,6 @@ gwRegisterActions({
 
   // Tab 导航 / 高级模式
   'ml.switchTab': function (tab) { mlSwitchTab(tab); },
-  'ml.toggleAdvanced': function () { mlToggleAdvanced(); },
   'ml.switchPage': function (page) { switchPage(page); },
   'ml.refreshModelGovernance': function () { mlRefreshModelGovernance(); },
   'ml.startQualification': function (id) { mlStartQualification(id); },
