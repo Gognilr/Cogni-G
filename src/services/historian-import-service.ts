@@ -17,6 +17,7 @@
  *   即本地时间，全链路同一规范化路径保证可比性）
  */
 
+import { effectiveValidationForSamples, validationReceiptFields, type EffectiveValidation } from './ml-validation-policy';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -1912,19 +1913,22 @@ export class HistorianImportService {
     db: ReturnType<typeof getDatabase>,
     processCode: string | undefined,
     samples: Record<string, unknown>[],
-  ): Promise<void> {
+  ): Promise<EffectiveValidation | null> {
     const keys = samples.flatMap(sample => Object.keys(sample));
     const { featureCols, labelCols } = splitTrainingSchemaColumns(db, keys);
     // 说不清角色（没有标签或没有特征）就不声明：让下游如实报"未配置 Schema"，
     // 而不是随便凑一个 schema 把训练糊过去。
-    if (labelCols.length === 0 || featureCols.length === 0) return;
+    if (labelCols.length === 0 || featureCols.length === 0) return null;
     const { buildMonotonicMap, getConfiguredMlValidation } =
       require('../main/ipc/ml-training') as typeof import('../main/ipc/ml-training');
+    // Z1 D1 第六堵墙（负责人裁定）：按批次留出遇到无批次样本（文件导入不绑批次）时本次改用时间滚动留出
+    const validation = effectiveValidationForSamples(getConfiguredMlValidation(processCode), samples);
     await mlBridgeService.setSchema(
       featureCols, labelCols, buildMonotonicMap(featureCols, labelCols),
-      undefined, undefined, undefined, processCode, getConfiguredMlValidation(processCode),
+      undefined, undefined, undefined, processCode, validation,
       { version: WINDOW_FEATURE_SCHEMA_VERSION, hash: WINDOW_FEATURE_SCHEMA_CURRENT_HASH },
     );
+    return validation;
   }
 
   async confirmWindows(
@@ -1981,6 +1985,11 @@ export class HistorianImportService {
           _data_origin: w.data_origin || 'LEGACY_EXISTING',
           _steady_state_window_id: w.window_id,
           _production_batch_id: windowBatchIds.get(w.window_id) ?? null,
+          // Z1 D1 第六堵墙：无批次样本按时间滚动留出验证，窗结束时刻即样本时间
+          _sampled_at: w.win_end,
+          _sampled_at_source: 'steady_window',
+          _window_start: w.win_start,
+          _window_end: w.win_end,
         };
         // B1c：将 A3s 的 PELT 分段带入训练池，供 Mondrian CQR 逐工况校准。
         if (typeof meta?.regime_index === 'number') sample.regime_index = meta.regime_index;
@@ -2041,6 +2050,8 @@ export class HistorianImportService {
           trainingConfig: { entry: "confirmWindows('ml_pool')", ...trainingSchemaFacts(db, subs) },
         });
         let res;
+        // Z1 D1 第六堵墙：本次实际采用的验证口径（无批次样本时改用时间滚动留出），写进收据
+        let effectiveValidation: EffectiveValidation | null = null;
         try {
           // V6.7 J30 现场：侧车冷启动的 prewarm 会在 import xgboost 之后去"恢复已持久化模型"，
           // 那一步要按信任清单校验 data_pool.json。若此时我们正好在写新池（整池替换 8.3MB），
@@ -2062,7 +2073,7 @@ export class HistorianImportService {
           // J29：声明失败不得打断入池——与 ipc/ml.ts 同口径（log 后继续），
           // 训练那一侧会如实报「未配置 Schema」，由 J28 的收据带给用户。
           try {
-            await this.declareTrainingSchema(db, pc, subs);
+            effectiveValidation = await this.declareTrainingSchema(db, pc, subs);
           } catch (schemaError) {
             log.warn(`[J29] 工艺 ${pc || '-'} 声明训练 Schema 失败，继续入池：${schemaError instanceof Error ? schemaError.message : String(schemaError)}`);
           }
@@ -2102,7 +2113,7 @@ export class HistorianImportService {
           // V6.7 J35：把"这份数据集过了训练准入闸"如实写成数据集验证收据。
           // 不写它，模型注册第一关就断在「数据集验证收据与训练数据哈希不一致」——
           // 而这个形状此前**只有测试夹具造过**，产品三条入口一条都没产出过。
-          validation: datasetValidationReceipt(db, gate.run.runId, gate.run.admission),
+          validation: { ...datasetValidationReceipt(db, gate.run.runId, gate.run.admission), ...validationReceiptFields(effectiveValidation) },
           failureReason: outcome.trained ? null
             : (outcome.timedOut ? `训练未在预算内完成：${outcome.message}` : outcome.message || '训练未完成'),
         });
@@ -2724,6 +2735,8 @@ export class HistorianImportService {
         // 同时学两套自变量定义——必须整池替换把旧样本逐出，而不是追加上去。
         const replacePool = stalePairings > 0;
         let res;
+        // Z1 D1 第六堵墙：本次实际采用的验证口径（无批次样本时改用时间滚动留出），写进收据
+        let effectiveValidation: EffectiveValidation | null = null;
         try {
           // V6.7 J30 现场：侧车冷启动的 prewarm 会在 import xgboost 之后去"恢复已持久化模型"，
           // 那一步要按信任清单校验 data_pool.json。若此时我们正好在写新池（整池替换 8.3MB），
@@ -2745,7 +2758,7 @@ export class HistorianImportService {
           // J29：声明失败不得打断入池——与 ipc/ml.ts 同口径（log 后继续），
           // 训练那一侧会如实报「未配置 Schema」，由 J28 的收据带给用户。
           try {
-            await this.declareTrainingSchema(db, pc, subs);
+            effectiveValidation = await this.declareTrainingSchema(db, pc, subs);
           } catch (schemaError) {
             log.warn(`[J29] 工艺 ${pc || '-'} 声明训练 Schema 失败，继续入池：${schemaError instanceof Error ? schemaError.message : String(schemaError)}`);
           }
@@ -2773,7 +2786,7 @@ export class HistorianImportService {
             return { metrics: shaped.metrics, artifactPaths: shaped.artifactPaths ?? undefined };
           })(),
           // V6.7 J35：同上——数据集验证收据要如实落库，否则注册永远过不去。
-          validation: datasetValidationReceipt(db, gate.run.runId, gate.run.admission),
+          validation: { ...datasetValidationReceipt(db, gate.run.runId, gate.run.admission), ...validationReceiptFields(effectiveValidation) },
           failureReason: !res.ok ? (res.error || 'ML 数据池写入失败')
             : (outcome?.trained ? null : (outcome?.message || '训练未完成')),
         });

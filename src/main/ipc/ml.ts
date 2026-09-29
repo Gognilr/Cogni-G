@@ -8,8 +8,9 @@ import { spawn, spawnSync } from 'child_process';
 import { IpcContext } from '../ipc-context';
 import { WINDOW_FEATURE_SCHEMA_VERSION, WINDOW_FEATURE_SCHEMA_CURRENT_HASH } from '../../shared/ml/window-feature-schema';
 import { openGatedTrainingRun, finishTrainingRun, isTrainingAdmissionBlocked, assessableEntitiesForFeatureKeys, datasetValidationReceipt,
-  mergeTrainingDataOrigins,
+  mergeTrainingDataOrigins, importReceiptIdsForTask, registrableMetrics,
 } from '../../services/formal-training-run-service';
+import { sampleTimeForTask, effectiveValidationForSamples } from '../../services/ml-validation-policy';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { taskRepository } from '../../repositories/task-repository';
 import { cycleRepository } from '../../repositories/cycle-repository';
@@ -224,6 +225,20 @@ async function diagnoseEmptyTargets(taskId: number): Promise<string> {
  * 返回 {feature_code: {target_field_code: 1|-1}}——仅保留本次训练实际存在的目标列、
  * 仅接受 ±1 方向（0/缺失/非法一律忽略）。读取失败退化为空（无约束），绝不阻断训练。
  */
+/**
+ * Z1 D1 装机实测（第五堵墙）：从已完成任务训练的收据须按注册闸要的 status / version 两层摆指标，
+ * 并带回侧车的工件清单。V6.7 J36 只给数据接入两条入池路径做了（historian-import-service），
+ * 本入口漏了 ⇒ 注册闸恒报「训练收据缺少可验证的目标指标」。与 J36 同一实现（registrableMetrics），
+ * 证据不齐时照旧保持平铺、由注册闸如实报缺。放在注册函数外，不增加 registerMlHandlers 的圈复杂度。
+ */
+async function taskTrainingReceiptMetrics(
+  trained: boolean, trainingRunId: string, processCode: string, targetMetrics: Record<string, unknown>, sampleCount: number,
+): Promise<{ metrics: Record<string, unknown>; artifactPaths: Record<string, unknown> | undefined }> {
+  const version = trained ? await mlBridgeService.trainingVersionFor(trainingRunId, processCode).catch(() => null) : null;
+  const shaped = registrableMetrics({ targetMetrics, version, trainingRunId, sampleCount });
+  return { metrics: shaped.metrics, artifactPaths: shaped.artifactPaths ?? undefined };
+}
+
 export function registerMlHandlers(ctx: IpcContext): void {
   // G3：训练域独立注册；外部仍只调用 registerMlHandlers，IPC 通道名保持不变。
   registerMlTrainingHandlers(ctx);
@@ -551,6 +566,10 @@ export function registerMlHandlers(ctx: IpcContext): void {
           .map(row => row.import_batch_id)
           .filter((id): id is number => Number.isSafeInteger(id) && Number(id) > 0)));
       }
+      // Z1 D1：文件导入建 / 挂的任务不绑生产批次，回执关联记在导入交接表——并入，否则准入等级恒「未评估」
+      taskImportReceiptIds = importReceiptIdsForTask(getDatabase(), taskId, taskImportReceiptIds);
+      // Z1 D1 第六堵墙：不绑生产批次的任务（文件导入）也要有样本时间，供时间滚动留出验证
+      const sampleTime = sampleTimeForTask(getDatabase(), taskId, taskWindow);
       // M2：身份元数据只作血缘、去重和 group_batch 切分；所有字段以下划线
       // 开头，且不进入 featKeys/labelKeys，绝不可成为模型特征。
       const sample: Record<string, unknown> = {
@@ -564,9 +583,10 @@ export function registerMlHandlers(ctx: IpcContext): void {
         _source_lineage_ids: taskLineageIds,
         _source_import_receipt_ids: taskImportReceiptIds,
         _steady_state_window_id: taskWindow?.id ?? null,
-        _sampled_at: taskWindow?.window_end ?? null,
-        _window_start: taskWindow?.window_start ?? null,
-        _window_end: taskWindow?.window_end ?? null,
+        _sampled_at: sampleTime.end,
+        _sampled_at_source: sampleTime.source,
+        _window_start: sampleTime.start,
+        _window_end: sampleTime.end,
         _quality_grade: task?.data_quality_grade ?? null,
         // J86：归档训练沿用任务实体的来源；旧任务无标记时才如实保留 LEGACY_EXISTING。
         _data_origin: task?.data_origin ?? 'LEGACY_EXISTING',
@@ -715,6 +735,8 @@ export function registerMlHandlers(ctx: IpcContext): void {
         b.labelKeys.forEach(k => labelColSet.add(k));
       }
       const groupSamples = groupBuilt.map(b => b.sample);
+      // Z1 D1 第六堵墙（负责人裁定）：按批次留出遇到无批次样本时本次改用时间滚动留出，原因进收据
+      const validation = effectiveValidationForSamples(getConfiguredMlValidation(pc), groupSamples);
       // 方案①：动态设定本工艺 schema（特征=工艺+原料+数据质量；标签=产品质量），再训练。
       // P6-2：携带单调约束（按本组 feature/label 列从 field_dictionary 装配）。
       try {
@@ -722,7 +744,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
         const labelColsArr = [...labelColSet];
         await mlBridgeService.setSchema(
           featureColsArr, labelColsArr, buildMonotonicMap(featureColsArr, labelColsArr),
-          undefined, undefined, undefined, pc, getConfiguredMlValidation(pc),
+          undefined, undefined, undefined, pc, validation,
           // V6.1 M9：训练侧声明本次特征契约（winfeat.v1）。Python 把它写进模型工件，
           // 预测运行时按它判定"模型要求的特征与 payload 契约是否一致"（缺失显式降级）。
           { version: WINDOW_FEATURE_SCHEMA_VERSION, hash: WINDOW_FEATURE_SCHEMA_CURRENT_HASH }
@@ -755,7 +777,13 @@ export function registerMlHandlers(ctx: IpcContext): void {
           dataOrigin: mergeTrainingDataOrigins(groupSamples.map(sample => sample._data_origin)),
           actorUserId: actor.userId ?? null,
           purpose: trainingPurpose,
-          trainingConfig: { validation: getConfiguredMlValidation(pc) ?? null, entry: 'ml:trainFromArchived' },
+          // Z1 D1 装机实测：收据必须声明本次训练的特征列与目标列（与上面送给侧车 setSchema 的同一份）。
+          // J34 只给数据接入的两条入池路径补了这两项，本入口漏了 ⇒ 注册闸第一步即拒
+          // 「训练配置未声明特征/目标字段，注册已阻断」——从已完成任务训练出来的模型永远注册不了。
+          trainingConfig: {
+            validation, entry: 'ml:trainFromArchived',
+            feature_field_codes: [...featureColSet].sort(), target_field_codes: [...labelColSet].sort(),
+          },
         });
       } catch (error) {
         const message = isTrainingAdmissionBlocked(error)
@@ -810,14 +838,16 @@ export function registerMlHandlers(ctx: IpcContext): void {
         ? ((r as any)?.error || '训练失败')
         : (outcome?.timedOut ? `训练未在预算内完成：${outcome.message}` : (outcome?.message || '训练未完成'));
       try {
+        const receipt = await taskTrainingReceiptMetrics(ok, gate.run.trainingRunId, pc,
+          { sample_count: sqlitePool.length, snapshot_id: recorded.snapshot_id, ...(outcome?.metrics || {}) }, sqlitePool.length);
         finishTrainingRun(getDatabase(), {
           runId: gate.run.runId, ok, actorName: actor.name,
-          metrics: { sample_count: sqlitePool.length, snapshot_id: recorded.snapshot_id, ...(outcome?.metrics || {}) },
+          metrics: receipt.metrics, artifactPaths: receipt.artifactPaths,
           // V6.7 J35：只写 mode 不构成数据集验证收据——注册闸要的是 passed + 同一份数据的哈希。
           // 这条入口原先同样过不了注册；验证口径并进收据一起写，两件事都不丢。
           validation: {
             ...datasetValidationReceipt(getDatabase(), gate.run.runId, gate.run.admission),
-            mode: getConfiguredMlValidation(pc)?.mode ?? 'random_kfold',
+            mode: validation.mode,
           },
           failureReason: ok ? null : failureDetail,
         });

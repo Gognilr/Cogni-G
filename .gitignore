@@ -106,3 +106,6 @@ resources/seed-db/
 # 同上：功能测试包的随包 ML 侧车 staging（PyInstaller onedir 输出 + needle_coke 模型，约 553MB）。
 # 正式发布走 scripts/ml-release-build.js 的受控 staging，这里只是手工功能测试包的落脚点。
 resources/cognig-ml-release/
+
+# 运行产物：跑门禁时写出的知识库索引（非源码，每次 verify 都会重写）
+ml/engines/models/

@@ -72,6 +72,27 @@ export function mergeTrainingDataOrigins(values: ReadonlyArray<unknown>): string
 }
 
 /**
+ * Z1 D1 装机实测（2026-09-29）：任务的来源导入回执 = 生产批次血缘推出的回执 ∪ 导入交接关联的回执。
+ *
+ * 训练样本原先只从「生产批次 → data_usage_links(production_batch_task_context) → 血缘 → 回执」推回执，
+ * 要求任务绑定生产批次。V6.8 R2 已拍板导入改为批次事后关联：从文件导入建 / 挂的任务
+ * **不带 production_batch_id**，回执关联记在 B5 的 `task_import_handoff_links`。
+ * 样本于是没有回执 → 准入实体退回 `field_series` → 等级恒「未评估」→
+ * V6.8 主推的「文件导入 → 建任务 → 反馈 → 正式训练」永远过不了准入
+ * （装机提示：「数据尚未过质量门（无评估记录）」——而该回执的 29 个字段早已逐条评估）。
+ * 质量评估实体是 `<回执号>#<字段>`，回执号即交接关联的 batch_id，口径一致。
+ */
+export function importReceiptIdsForTask(db: Database.Database, taskId: number, fromBatchLineage: ReadonlyArray<number>): number[] {
+  const ids = new Set<number>(fromBatchLineage.filter(id => Number.isSafeInteger(id) && id > 0));
+  const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_import_handoff_links'").get();
+  if (hasTable) {
+    const rows = db.prepare('SELECT DISTINCT batch_id FROM task_import_handoff_links WHERE task_id=?').all(taskId) as Array<{ batch_id: number }>;
+    for (const row of rows) if (Number.isSafeInteger(Number(row.batch_id)) && Number(row.batch_id) > 0) ids.add(Number(row.batch_id));
+  }
+  return [...ids].sort((a, b) => a - b);
+}
+
+/**
  * 把训练特征列名归约成"可被质量门评估的实体清单"。
  *
  * 必须做这一步：训练特征里混着派生列（`__std`/`__rate`/`__cyc_*`）和标量上下文键
@@ -365,10 +386,19 @@ export function startTrainingRun(
     }
 
     // ④ 原子消费（仅 FORMAL）。单语句带 status 前置条件，重复点击只可能成功一次。
+    // Z1 D1 装机实测：同一数据集正式训练成功一次后即永久不可再训——上一份收据若因缺陷注册不了
+    // （如漏声明特征 / 目标列），缺陷修好后也只能换数据，等于把绕过步骤交给用户。
+    // 现允许「有意重训」：候选已消费、已有一次成功完成（validated）的运行、且**没有进行中的运行**
+    // （status='candidate' 且未 finished）时可再次开跑。双击仍只成功一次——第一次点击在同一事务里
+    // 已插入进行中的收据，第二次看见它照样被拒；已驳回的候选一律不放。
+    const retrain = purpose === 'FORMAL' && cand.status === 'consumed';
     let consumed = false;
     if (purpose === 'FORMAL') {
-      const res = db.prepare("UPDATE model_training_candidates SET status='consumed' WHERE id=? AND status='ready'")
-        .run(input.candidateId);
+      const res = db.prepare(`UPDATE model_training_candidates SET status='consumed' WHERE id=? AND (status='ready' OR (
+          status='consumed'
+          AND NOT EXISTS (SELECT 1 FROM model_training_runs WHERE candidate_id=? AND status='candidate' AND finished_at IS NULL)
+          AND EXISTS (SELECT 1 FROM model_training_runs WHERE candidate_id=? AND status='validated')))`)
+        .run(input.candidateId, input.candidateId, input.candidateId);
       if (res.changes !== 1) {
         blocked = { candidateId: cand.id, decision: 'CANDIDATE_NOT_READY', grade: admission.grade,
           reason: `训练候选 #${cand.id} 状态为 ${cand.status}，不可用于正式训练（已被消费或已驳回）` };
@@ -406,6 +436,7 @@ export function startTrainingRun(
         data_origin: normalizeTrainingDataOrigin(cand.data_origin),
         admission_grade: admission.grade, admission_decision: admission.decision,
         candidate_consumed: consumed,
+        retrain_of_consumed_candidate: retrain,
       }),
     });
     return { runId, trainingRunId, candidateId: input.candidateId, purpose,

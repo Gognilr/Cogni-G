@@ -125,6 +125,9 @@ export function listQualityEvents(
     resolved,resolved_by,resolved_at,created_at
     FROM data_quality_events
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-    ORDER BY resolved, created_at DESC, id
+    -- Z1 D1：按严重度优先再按时间——只按时间倒序截前 N 条时，未处理例外一多，早先的阻断级会被截掉、界面看不见
+    ORDER BY resolved,
+      CASE severity WHEN 'critical' THEN 0 WHEN 'major' THEN 1 WHEN 'minor' THEN 2 ELSE 3 END,
+      created_at DESC, id
     LIMIT ${limit}`).all(...params) as ReturnType<typeof listQualityEvents>;
 }

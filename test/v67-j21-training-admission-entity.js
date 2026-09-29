@@ -52,6 +52,7 @@ const {
 } = require(path.join(root, 'dist', 'services', 'training-admission-service'));
 const {
   assessableEntitiesForFeatureKeys,
+  importReceiptIdsForTask,
 } = require(path.join(root, 'dist', 'services', 'formal-training-run-service'));
 const {
   resolveQualityEvents,
@@ -300,11 +301,31 @@ const admissionFor = (db, entities, purpose) => evaluateTrainingAdmission(db, {
   ok();
 }
 
-console.log(`v67-j21-training-admission-entity: ${passed}/9 passed`);
+// ── ⑩ Z1 D1 装机实测：文件导入建 / 挂的任务（不绑生产批次）必须认得出来源回执 ────────────
+// V6.8 R2 把导入改为批次事后关联，任务与回执的关联记在 task_import_handoff_links；样本装配原先只走
+// 「生产批次 → 血缘 → 回执」，这类任务回执恒空 ⇒ 实体退回 field_series ⇒ 等级恒「未评估」。
+// 回退 importReceiptIdsForTask 的交接表分支，本段即红在「交接关联的回执必须被认出」。
+{
+  const db = database();
+  db.exec(`CREATE TABLE task_import_handoff_links (id TEXT PRIMARY KEY, batch_id INTEGER NOT NULL, task_id INTEGER NOT NULL)`);
+  db.prepare("INSERT INTO task_import_handoff_links (id, batch_id, task_id) VALUES ('h1', 5, 7), ('h2', 5, 7)").run();
+  for (const field of FIELDS) assess(db, 5, field, 'A', []);
+  const receipts = importReceiptIdsForTask(db, 7, []);
+  assert.deepStrictEqual(receipts, [5], '交接关联的回执必须被认出（且去重）');
+  const verdict = admissionFor(db, assessableEntitiesForFeatureKeys(db, [...FIELDS], receipts));
+  assert.notStrictEqual(verdict.grade, 'UNASSESSED', '文件导入任务的数据已逐字段评估，准入不得再报「未评估」');
+  assert.strictEqual(verdict.grade, 'A');
+  assert.deepStrictEqual(importReceiptIdsForTask(db, 8, []), [], '没有关联的任务不得凭空冒出回执（仍 fail-closed 为未评估）');
+  assert.deepStrictEqual(importReceiptIdsForTask(db, 7, [3]), [3, 5], '批次血缘推出的回执与交接关联的回执须合并');
+  db.close();
+  ok();
+}
+
+console.log(`v67-j21-training-admission-entity: ${passed}/10 passed`);
 // V6.7 J79：只打印「N/9」而不检查 N，等于允许"少跑几项也算过"。
 // assert 抛出时 node 会非零退出，但**用例被跳过 / 提前 return / 分支没走到**时
 // 这里曾经是静默通过的——那正是「夹具没逼出的路径」那类恒真。
-if (passed !== 9) {
-  console.error(`v67-j21-training-admission-entity: 期望 9 项，实到 ${passed} —— 有用例没有执行`);
+if (passed !== 10) {
+  console.error(`v67-j21-training-admission-entity: 期望 10 项，实到 ${passed} —— 有用例没有执行`);
   process.exitCode = 1;
 }

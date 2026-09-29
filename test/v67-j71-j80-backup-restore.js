@@ -315,8 +315,12 @@ app.whenReady().then(async () => {
 
     check('E2 计数型测试必须检查"是否所有用例都跑了"，不能只打印 N/M', () => {
       const src = fs.readFileSync(path.join(root, 'test', 'v67-j21-training-admission-entity.js'), 'utf-8');
-      assert.ok(/passed !== 9/.test(src),
-        '只打印 N/9 而不检查 N，等于允许"少跑几项也算过"');
+      // 守能力不守数字：打印的总数 M 取自源码本身（J21 用例数会增长，Z1 D1 加了第 10 项），
+      // 要求同一个 M 被 `passed !== M` 检查——少跑一项就必须红。
+      const printed = src.match(/\$\{passed\}\/(\d+) passed/);
+      assert.ok(printed, '找不到 J21 的「N/M passed」汇总行，本段会变成恒真');
+      assert.ok(new RegExp(`passed !== ${printed[1]}\\b`).test(src),
+        `只打印 N/${printed[1]} 而不检查 N，等于允许"少跑几项也算过"`);
       assert.ok(/process\.exitCode = 1/.test(src), '发现少跑用例时没有落非零退出码');
     });
 

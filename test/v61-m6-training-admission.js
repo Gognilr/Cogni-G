@@ -150,6 +150,24 @@ app.whenReady().then(async () => {
       console.log('TC61-MLADMIT-004 通过：候选原子消费，重复提交只成功一次');
     }
 
+    // ── TC61-MLADMIT-004b（Z1 D1 装机实测）：上一次正式训练结束后允许有意重训 ─────────
+    // 同一数据集训练成功一次后即永久不可再训 ⇒ 收据因缺陷注册不了时，修好也只能换数据。
+    // 现在：已消费 + 有 validated 运行 + 无进行中运行 ⇒ 可再开跑一次，审计标 retrain；进行中时仍拒。
+    {
+      const first = db.prepare('SELECT id FROM model_training_runs WHERE candidate_id=? ORDER BY id').get(candA.candidateId);
+      svc.finishTrainingRun(db, { runId: first.id, ok: true, actorName: 'M6测试' });
+      const again = svc.startTrainingRun(db, { candidateId: candA.candidateId, purpose: 'FORMAL', actorName: 'M6测试' });
+      assert.ok(again && again.runId !== first.id, '004b: 上次已成功结束的候选必须允许重训');
+      const audit = db.prepare("SELECT detail_json FROM audit_logs WHERE action_code='TRAINING_RUN_STARTED' ORDER BY id DESC LIMIT 1").get();
+      assert.strictEqual(JSON.parse(audit.detail_json).retrain_of_consumed_candidate, true, '004b: 重训必须在审计里标明');
+      let thrown = null;
+      try { svc.startTrainingRun(db, { candidateId: candA.candidateId, purpose: 'FORMAL', actorName: 'M6测试' }); }
+      catch (e) { thrown = e; }
+      assert.ok(thrown && thrown.decision === 'CANDIDATE_NOT_READY', '004b: 重训进行中时重复点击仍只成功一次');
+      svc.finishTrainingRun(db, { runId: again.runId, ok: true, actorName: 'M6测试' });
+      console.log('TC61-MLADMIT-004b 通过：训练结束后可有意重训（审计标明），进行中仍防重复');
+    }
+
     // ── TC61-MLADMIT-005：B/C/D 真值表与专家批准 ─────────────────────────────
     {
       const mk = (fc, grade, ref) => {

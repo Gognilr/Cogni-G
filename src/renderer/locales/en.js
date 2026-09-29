@@ -10955,4 +10955,11 @@ window.__I18N_EN = {
   "由训练收据自动带出，不需要填写": "Taken from the training receipt automatically; nothing to fill in",
   "选择作为本门证据的那条已登记验证记录；通过与否由系统按记录判定": "Choose the registered validation record used as evidence for this gate; pass/fail is judged by the system from that record",
   "当前图谱与版本基线的差异": "Differences between the current graph and the baseline version",
+  // Z1 D1：处理质量例外抽屉（严重度筛选 + 全选）
+  "全选当前筛选出的例外": "Select all exceptions in the current filter",
+  "只列出未处理的例外，按严重度优先；处理会写入处理人、处理时刻与审计留痕。训练准入等级只受阻断 / 严重例外影响。": "Unresolved exceptions only, most severe first; resolving records the operator, time and an audit trail. The training admission grade depends only on blocking / major exceptions.",
+  "只显示前 {n} 条（按严重度优先）；处理完这一批后再打开，会列出剩下的。": "Only the first {n} are shown (most severe first); reopen after resolving this batch to see the rest.",
+  "当前筛选下没有未处理的质量例外": "No unresolved quality exceptions match the current filter",
+  "标记已处理（{n} 条）": "Mark resolved ({n})",
+  "阻断 + 严重（影响训练准入）": "Blocking + major (affects training admission)",
 };
