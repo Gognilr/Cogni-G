@@ -1,0 +1,22 @@
+
+> chemical-process-decision-client@1.1.5 test:v68-z1-ml-button-census
+> node test/v68-z1-ml-button-census.js
+
+AssertionError [ERR_ASSERTION]: 缺少 ML 虚拟环境：/home/user/Cogni-G/ml/.venv/Scripts/python.exe
+    at startIsolatedMl (/home/user/Cogni-G/test/v68-z1-ml-button-census.js:83:3)
+    at main (/home/user/Cogni-G/test/v68-z1-ml-button-census.js:113:16)
+    at Object.<anonymous> (/home/user/Cogni-G/test/v68-z1-ml-button-census.js:358:1)
+    at Module._compile (node:internal/modules/cjs/loader:1812:14)
+    at Object..js (node:internal/modules/cjs/loader:1943:10)
+    at Module.load (node:internal/modules/cjs/loader:1533:32)
+    at Module._load (node:internal/modules/cjs/loader:1335:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}

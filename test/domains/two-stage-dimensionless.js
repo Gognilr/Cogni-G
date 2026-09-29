@@ -189,16 +189,22 @@ async function run(ctx) {
         assert(txt.indexOf('"ref"') < 0 && txt.indexOf('ref_source') < 0, 'ref 参数键不应出现在外发包');
       });
 
-      await t('S42-5 验收③：三源皆缺 → 自动降级 P1 扰动 + degraded_from 标记可见', () => {
+      await t('S42-5 验收③：三源皆缺 → 回落可精确还原的仿射（R15：不再降级统计扰动）+ p1_refused 标记可见', () => {
+        // V6.8 R15：统计扰动不用于工艺参数（建议区间须能精确还原）。三源皆缺时不再降级为 STAT_PERTURB，
+        // 而是回落默认仿射并记 p1_refused；本测试原守「降级 P1 扰动 + degraded_from」，升级为守新行为，断言不删。
         const m = desens.layer3_process_dynamic[0].stages[0].units[0].metrics[3];
-        assert(typeof m.actual_value === 'number', '降级后仍为数值（扰动）');
-        assert(String(m.field_name).indexOf('_ratio') < 0, '降级字段不应带 _ratio 后缀');
+        assert(typeof m.actual_value === 'number', '回落后仍为数值');
+        assert(String(m.field_name).indexOf('_ratio') < 0, '回落字段不应带 _ratio 后缀');
         const row = xdb.prepare("SELECT strategy_type, strategy_params_json FROM task_field_mappings WHERE task_id=? AND original_field_code='S42_D' ORDER BY id DESC LIMIT 1").get(s42Tid);
-        assertEq(row.strategy_type, 'STAT_PERTURB', '降级映射策略应为 STAT_PERTURB');
+        assertEq(row.strategy_type, 'P2_AFFINE', '回落映射策略应为可精确还原的 P2_AFFINE');
         const p = JSON.parse(row.strategy_params_json);
-        assertEq(p.degraded_from, 'dimensionless', '应记录 degraded_from=dimensionless（预览据此展示说明）');
+        assertEq(p.p1_refused, 'dimensionless_no_ref', '应记录 p1_refused=dimensionless_no_ref（回落原因可见）');
+        assert(p.degraded_from === undefined, '不再有 degraded_from（没有降级为统计扰动）');
         const refRow = xdb.prepare("SELECT 1 AS x FROM dimensionless_refs WHERE task_id=? AND field_code='S42_D'").get(s42Tid);
-        assert(!refRow, '降级字段不应有 ref 记录');
+        assert(!refRow, '回落字段不应有 ref 记录');
+        // 该挡的仍挡：工艺参数不得再落统计扰动映射（否则建议区间留在扰动坐标里）
+        const stat = xdb.prepare("SELECT COUNT(*) AS c FROM task_field_mappings WHERE task_id=? AND original_field_code='S42_D' AND strategy_type='STAT_PERTURB'").get(s42Tid);
+        assertEq(stat.c, 0, '工艺参数不得出现 STAT_PERTURB 映射');
       });
 
       await t('S42-6 伴生一致：hist 同除 ref + 约束界值 desensitizeBoundValue 同坐标系', () => {

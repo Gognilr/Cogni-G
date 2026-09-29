@@ -1,0 +1,6 @@
+PASS  v57-s2b-phase8-access  2s  <- electron 直跑
+PASS  v57-s2d1-ingest-access  2s  <- electron 直跑
+PASS  v68-z1-test-script-wiring  0s  <- test:v68-z1-test-script-wiring
+FAIL(1)  v63-r2-reachability  1s  <- electron 直跑
+PASS  v63-r2-preload-classification  2s  <- test:v63-r2-preload-classification
+FAILS: v63-r2-reachability

@@ -732,12 +732,12 @@ function renderEditorStepper(detail) {
     '</div>';
   } else if (readyForReview) {
     submitSeg = '<div class="ribbon-submit">' +
-      '<button class="ribbon-submit-btn active" ' + gwAction('tde.submitTaskForReview', taskId) + ' title="' + t('本任务类型所需的必填项均已录入，可提交审核') + '" style="display:inline-flex;align-items:center;gap:5px">' + icon('rocket',{size:14}) + ' ' + t('提交审核') + '</button>' +
+      '<button class="ribbon-submit-btn active" ' + gwAction('tde.submitTaskForReview', taskId) + ' title="' + t('本任务类型所需的必填项均已录入，可提交分析') + '" style="display:inline-flex;align-items:center;gap:5px">' + icon('rocket',{size:14}) + ' ' + t('提交分析') + '</button>' +
     '</div>';
   } else {
     var _missingTip = readiness.missing.length ? (t('尚缺：') + readiness.missing.join('、')) : t('数据尚未满足提交条件');
     submitSeg = '<div class="ribbon-submit" title="' + escapeHtml(_missingTip) + '">' +
-      '<button class="ribbon-submit-btn inactive" disabled>' + t('提交审核') + '</button>' +
+      '<button class="ribbon-submit-btn inactive" disabled>' + t('提交分析') + '</button>' +
       '<span style="font-size:calc(9px * var(--font-scale));color:var(--text-muted);margin-left:4px">' + t('必填项未齐全') + '</span>' +
     '</div>';
   }
@@ -3061,7 +3061,7 @@ window.submitTaskForReview = async function(taskId) {
     var bal = await window.runTaskBalanceCheck(taskId, false);
     if (bal && bal.violations && bal.violations.length > 0) {
       showConfirmModal(
-        t('物料衡算发现 {n} 处不平衡（仅供复核，不阻断提交）。是否仍提交审核？', { n: bal.violations.length }),
+        t('物料衡算发现 {n} 处不平衡（仅供复核，不阻断提交）。是否仍提交分析？', { n: bal.violations.length }),
         function() { _doSubmitTaskForReview(taskId); }
       );
       return; // 等用户确认；取消则停留在编辑器复核
@@ -3073,7 +3073,7 @@ window.submitTaskForReview = async function(taskId) {
 async function _doSubmitTaskForReview(taskId) {
   try {
     await window.api.task.transition(taskId, 'ready_for_review', currentOperatorName);
-    showToast(t('任务已提交审核！'), 'success');
+    showToast(t('任务已提交分析'), 'success');
     // 先退出编辑器全屏（恢复侧边栏，避免脱敏预览/外发流程结束后用户被锁在
     // editor-fullscreen 页面、侧边栏隐藏无法返回其他页面 —— issue #2），
     // 再弹出脱敏预览。脱敏预览是模态框，切到任务中心后照常弹出。
@@ -4122,9 +4122,10 @@ window.applyOcrCandidates = function() {
  * 打开 LLM 文本抽取 Modal
  * 触发入口：编辑器工具栏「✨ 从文本抽取」按钮
  *
- * 安全约束（永久）：
- *   - 默认 local_only；无本地模型时弹二次确认框后方可走云端（allowCloud=true）
- *   - 原始文本不脱敏，审计日志仅记录元数据（char_count/event_count/value_count）
+ * 安全约束（永久；V6.8 S0-3）：
+ *   - 只使用本地模型：原始文本不脱敏、不经外发闸，服务端一律拒绝云端路径，前端也不再提供「改用云端」
+ *   - 无本地模型时提示「粘贴日志识别需要本地模型；也可直接手工录入或导入文件」
+ *   - 审计日志仅记录元数据（char_count/event_count/value_count）
  */
 window.showLlmExtractModal = function() {
   var taskId = window._currentEditorTaskId;
@@ -4136,7 +4137,7 @@ window.showLlmExtractModal = function() {
   var body =
     '<div style="margin-bottom:8px;font-size:calc(12px*var(--font-scale));color:var(--text-muted)">' +
       t('粘贴交接班记录、维修日志或操作记录，AI 将自动提取工况事件和工艺数值。') + '<br>' +
-      '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning)">' + icon('alert', { size: 13, color: 'var(--warning)' }) + t('原始文本默认使用本地模型处理（不外发）。若无本地模型将弹确认框后走云端。') + '</span>' +
+      '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning)">' + icon('alert', { size: 13, color: 'var(--warning)' }) + t('原始文本只交给本机的本地模型处理，不会发往云端。') + '</span>' +
     '</div>' +
     '<textarea id="llmExtractText" rows="10" ' +
       'style="width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--border);border-radius:4px;' +
@@ -4153,10 +4154,9 @@ window.showLlmExtractModal = function() {
 };
 
 /**
- * 执行 LLM 抽取调用，allowCloud=false 为首次调用；
- * 若后端返回 requireCloudConfirm=true，则弹二次确认框后以 allowCloud=true 再调用。
+ * 执行 LLM 抽取调用（只用本地模型；服务端拒绝云端路径，这里不再传 allowCloud）。
  */
-window._llmExtractStart = async function(allowCloud) {
+window._llmExtractStart = async function() {
   var taskId = window._currentEditorTaskId;
   var textEl = document.getElementById('llmExtractText');
   var statusEl = document.getElementById('llmExtractStatus');
@@ -4174,12 +4174,12 @@ window._llmExtractStart = async function(allowCloud) {
     return;
   }
 
-  statusEl.textContent = (allowCloud ? t('云端') : t('本地')) + t('模型分析中，请稍候…');
+  statusEl.textContent = t('本地') + t('模型分析中，请稍候…');
   statusEl.style.color = 'var(--text-muted)';
 
   var res;
   try {
-    res = await window.api.llmExtract.fromText(text, taskId, allowCloud);
+    res = await window.api.llmExtract.fromText(text, taskId);
   } catch (e) {
     statusEl.textContent = t('调用失败: ') + (e.message || String(e));
     statusEl.style.color = 'var(--danger)';
@@ -4187,29 +4187,16 @@ window._llmExtractStart = async function(allowCloud) {
   }
 
   if (!res || !res.ok) {
-    statusEl.textContent = gwApiErr(res, t('抽取失败'));
+    // 没有本地模型 / 旧调用方要求云端：给固定的人话，不外露错误码
+    var code = res && res.errorCode;
+    statusEl.textContent = (code === 'NO_MODEL_AVAILABLE' || code === 'CLOUD_EXTRACT_NOT_ALLOWED')
+      ? t('粘贴日志识别需要本地模型；也可直接手工录入或导入文件。')
+      : gwApiErr(res, t('抽取失败'));
     statusEl.style.color = 'var(--danger)';
     return;
   }
 
   var data = res.data;
-
-  // 无本地模型 — 弹云端使用确认框
-  if (data && data.requireCloudConfirm) {
-    closeModal();
-    showModal(t('云端模型确认'),
-      '<div style="padding:16px 0;line-height:1.7;font-size:calc(12px*var(--font-scale))">' +
-        '<p style="color:var(--text-primary)">' + t('未找到可用的本地模型。') + '</p>' +
-        '<p style="color:var(--text-primary)">' + t('如果继续，') + '<strong>' + t('原始文本将被发送至云端模型') + '</strong>' + t('进行处理。') + '</p>' +
-        '<p style="color:var(--warning);display:flex;align-items:center;gap:4px">' + icon('alert', { size: 14, color: 'var(--warning)' }) + t('原始文本未经脱敏，请确认文本不含敏感生产数据，或已在「模型配置中心」配置本地模型。') + '</p>' +
-      '</div>',
-      '<button class="gw-btn btn-primary" ' + gwAction('tde.llmExtractCloudConfirmed') + '>' + t('确认使用云端模型') + '</button>' +
-      '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>'
-    );
-    window._llmExtractPendingText = text;
-    window._llmExtractPendingTaskId = taskId;
-    return;
-  }
 
   // Zod 解析失败 — 展示原始输出供手动摘录
   if (data && !data.parse_ok) {
@@ -4235,47 +4222,13 @@ window._llmExtractStart = async function(allowCloud) {
 };
 
 /**
- * 用户确认使用云端模型后，以 allowCloud=true 重新发起抽取。
- */
-window._llmExtractCloudConfirmed = async function() {
-  var text = window._llmExtractPendingText;
-  var taskId = window._llmExtractPendingTaskId;
-  window._llmExtractPendingText = null;
-  window._llmExtractPendingTaskId = null;
-  if (!text || !taskId) return;
-
-  closeModal();
-
-  // 重新打开输入 Modal（预填文本）并自动触发云端调用
-  var body =
-    '<div style="margin-bottom:8px;font-size:calc(12px*var(--font-scale));color:var(--warning)">' +
-      t('正在使用云端模型处理（已确认）…') +
-    '</div>' +
-    '<textarea id="llmExtractText" rows="10" ' +
-      'style="width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--border);border-radius:4px;' +
-             'background:var(--surface-2);color:var(--text-primary);font-size:calc(12px*var(--font-scale));' +
-             'font-family:var(--font-mono);resize:vertical">' +
-      escapeHtml(text) +
-    '</textarea>' +
-    '<div id="llmExtractStatus" style="margin-top:6px;min-height:20px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + t('云端模型分析中，请稍候…') + '</div>';
-
-  showModal(t('LLM 文本抽取（云端）'),
-    body,
-    '<button class="gw-btn" ' + gwAction('tde.closeModal') + ' disabled>' + t('取消') + '</button>'
-  );
-
-  window._currentEditorTaskId = taskId;
-  await window._llmExtractStart(true);
-};
-
-/**
  * 显示抽取结果确认 Modal
  * 分两区：工况事件列表 + 工艺数值表
  */
 function _showLlmExtractResultModal(data, taskId) {
   var events = data.events || [];
   var values = data.values || [];
-  var sourceLabel = data.source === 'cloud' ? (icon('cloud',{size:13}) + ' ' + t('云端模型')) : (icon('monitor',{size:13}) + ' ' + t('本地模型'));
+  var sourceLabel = icon('monitor',{size:13}) + ' ' + t('本地模型');
 
   // ── 事件列表 ──
   var eventTypeLabels = {
@@ -4637,7 +4590,6 @@ gwRegisterActions({
   'tde.doSanityReplace':           function (cand) { window._doSanityReplace(cand); },
   'tde.doSanityConfirm':           function () { window._doSanityConfirm(); },
   'tde.applyOcrCandidates':        function () { applyOcrCandidates(); },
-  'tde.llmExtractStart':           function () { window._llmExtractStart(false); },
-  'tde.llmExtractCloudConfirmed':  function () { window._llmExtractCloudConfirmed(); },
+  'tde.llmExtractStart':           function () { window._llmExtractStart(); },
   'tde.applyLlmExtractResult':     function () { window.applyLlmExtractResult(); },
 });

@@ -1,0 +1,16 @@
+AssertionError [ERR_ASSERTION]: 错误码应稳定为 XLSX_SYMLINK_FORBIDDEN，实际 undefined
++ actual - expected
+
++ undefined
+- 'XLSX_SYMLINK_FORBIDDEN'
+
+    at expectCode (/tmp/claude-0/-home-user-Cogni-G/70ed2a98-c1ea-52e9-98fa-fe61964add92/scratchpad/wt/test/p0b-safe-xlsx.js:23:10)
+    at async runReparseFixture (/tmp/claude-0/-home-user-Cogni-G/70ed2a98-c1ea-52e9-98fa-fe61964add92/scratchpad/wt/test/p0b-safe-xlsx.js:115:3)
+    at async /tmp/claude-0/-home-user-Cogni-G/70ed2a98-c1ea-52e9-98fa-fe61964add92/scratchpad/wt/test/p0b-safe-xlsx.js:183:5 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: undefined,
+  expected: 'XLSX_SYMLINK_FORBIDDEN',
+  operator: 'strictEqual',
+  diff: 'simple'
+}

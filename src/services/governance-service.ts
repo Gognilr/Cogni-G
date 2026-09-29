@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
+import { currentSecurityProfile } from '../main/ipc-capabilities';
 
 export const GOVERNANCE_DUTIES = [
   'PROCESS_ENGINEER', 'ANALYST', 'MODEL_TRAINER', 'MODEL_VALIDATOR',
@@ -34,6 +35,8 @@ export const GOVERNED_RESOURCE_TYPES = [
 ] as const;
 export type GovernedResourceType = typeof GOVERNED_RESOURCE_TYPES[number];
 /** R13/R14：单机产品不设第二审批人，这些资源允许本人授予自己复核类职责（审计与界面如实标「本人复核」）。 */
+/** 单机档管理员的隐式业务职责标记（不对应 governance_acl_grants 行）。 */
+export const SINGLE_USER_IMPLICIT_GRANT_ID = 'single_user:implicit-admin';
 const SELF_REVIEW_RESOURCE_TYPES: ReadonlySet<string> = new Set(['MODEL_VALIDATION', 'RECONCILIATION_MODEL']);
 
 export interface GovernanceScope {
@@ -227,7 +230,7 @@ export class GovernanceService {
       throw new GovernanceError('GOV_ACTION_NOT_ALLOWED', '该资源不允许此动作');
     }
     const db = getDatabase();
-    const user = db.prepare('SELECT is_active FROM users WHERE id=?').get(actor.userId) as { is_active: number } | undefined;
+    const user = db.prepare('SELECT is_active, role FROM users WHERE id=?').get(actor.userId) as { is_active: number; role: string } | undefined;
     if (!user || user.is_active !== 1) throw new GovernanceError('GOV_ACCESS_DENIED', '用户不存在或已停用');
     const rows = db.prepare(`SELECT id,business_duty,site_code,plant_code,process_code,batch_id
       FROM governance_acl_grants
@@ -238,6 +241,13 @@ export class GovernanceService {
       }>;
     const match = rows.find(row => allowedDuties.includes(row.business_duty)
       && scopeContains(row, request.scope || {}));
+    // V6.8 单机单人（负责人 2026-09-29 裁定，R12/R13/R14 的收口）：单机档（single_user）下管理员本人
+    // 隐式具备全部业务职责，不再要求逐资源给自己授权——那只是一个人给自己点确认的仪式。
+    // 身份取库里的真实角色（不信调用方传入的 role）；显式授权仍优先（保留其作用域与 grant id）；
+    // 受控档（controlled）保持逐项授权。grant_id 固定标记，随调用方审计落账，可追溯为「单机隐式职责」。
+    if (!match && user.role === 'admin' && currentSecurityProfile() === 'single_user') {
+      return { allowed: true, duty: allowedDuties[0], grant_id: SINGLE_USER_IMPLICIT_GRANT_ID };
+    }
     if (!match) {
       const duties = allowedDuties.map(duty => DUTY_LABELS[duty] || duty).join(' / ');
       const scopeText = request.scope && request.scope.process_code ? `，工艺 ${request.scope.process_code}` : '';

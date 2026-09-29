@@ -19,6 +19,9 @@ app.whenReady().then(async () => {
     app.setPath('userData', dir);
     database = require(path.join(root, 'dist', 'main', 'database'));
     database.initDatabase(path.join(dir, 's3.db'));
+    // V6.8 单机单人：本测试守受控档（controlled）的逐项业务职责授权；单机档管理员隐式职责由 v68-single-user-duty 守。
+    database.getDatabase().prepare("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES ('security_profile','controlled')").run();
+    require(path.join(root, 'dist', 'main', 'ipc-capabilities')).bindSecurityProfileResolver(() => 'controlled');
     const db = database.getDatabase();
     const context = require(path.join(root, 'dist', 'main', 'ipc-context'));
     const { governanceService } = require(path.join(root, 'dist', 'services', 'governance-service'));

@@ -4,16 +4,16 @@
  * 从任意交接班记录/维修日志/操作记录文本中，用本地 LLM 提取结构化的
  * 工况事件（events）和工艺数值（values），供用户确认后写入系统。
  *
- * 安全约束（永久）：
- *   - 默认使用本地模型（local_only），原始文本不脱敏，不允许直接外发云端
- *   - 云端路径需调用方显式传入 allowCloud:true，且由 IPC 层弹二次确认
+ * 安全约束（永久；V6.8 S0-3，负责人 2026-09-29 裁定）：
+ *   - **只使用本地模型**（provider_type='local'）。原始交接班文本未经脱敏，也不经过 C1/C2/C3 外发闸，
+ *     所以服务端一律拒绝云端路径（无论调用方传什么参数），零 HTTP；恢复云端抽取须另立任务先接入外发闸
  *   - 审计日志（LLM_EXTRACT）不含原始文本内容，仅记录元数据
  */
 
 import { z } from 'zod';
 import { getDatabase } from '../main/database';
-import { settingsRepository } from '../repositories/settings-repository';
 import { routingPolicyRepository } from '../repositories/routing-policy-repository';
+import { modelConfigService, normalizeProviderEndpoint } from './model-config-service';
 import { buildProviderHeaders, buildProviderRequestBody, normalizeProviderResponseText } from './outbound/provider-protocol';
 
 // ─── 内置提取 Prompt ─────────────────────────────────────────────────────────
@@ -113,14 +113,19 @@ export interface LlmExtractResult {
   raw_text: string;               // 原始 LLM 输出（Zod 失败时展示）
   parse_ok: boolean;
   model_used: string;
-  source: 'local' | 'cloud';
+  source: 'local';
 }
 
 export interface LlmExtractParams {
   text: string;
   taskId: number;
-  allowCloud?: boolean;           // 默认 false；true = 调用方已确认可走云端
+  /** 已停用：云端抽取被服务端拒绝。仍保留字段，是为了让传入 true 的旧调用方得到明确拒绝而不是被静默忽略。 */
+  allowCloud?: boolean;
 }
+
+/** 无可用本地模型时的人话提示（前台原样展示）。 */
+export const LLM_EXTRACT_LOCAL_MODEL_REQUIRED_MESSAGE =
+  '粘贴日志识别需要本地模型；也可直接手工录入或导入文件。';
 
 // ─── Levenshtein 编辑距离 ─────────────────────────────────────────────────────
 
@@ -228,44 +233,28 @@ interface ModelConfig {
   max_tokens: number;
 }
 
+/**
+ * 只从「provider_type='local' 且已启用」的 provider 里选。路由里配置的交互/深度本地模型优先，
+ * 未配置时退回任一启用的本地 provider（与 ai-orchestrator 同口径）。云端 provider 永远不会被选中。
+ */
 function selectLocalModel(): ModelConfig | null {
   try {
     const routing = routingPolicyRepository.getConfig();
-    const localCode = routing.interactive_provider_id ?? routing.deep_provider_id;
-    const all = settingsRepository.getEnabledModelConfigs();
-    if (!localCode) return null;
-    const found = all.find(m => m.model_code === localCode);
+    const candidates: Array<ReturnType<typeof modelConfigService.getProvider>> = [
+      routing.interactive_provider_id ? modelConfigService.getProvider(routing.interactive_provider_id) : null,
+      routing.deep_provider_id ? modelConfigService.getProvider(routing.deep_provider_id) : null,
+      modelConfigService.findEnabledProviderByType('local'),
+    ];
+    const found = candidates.find(p => !!p && p.enabled && p.provider_type === 'local');
     if (!found) return null;
     return {
       model_name: found.model_name,
-      model_code: found.model_code,
-      provider: found.provider,
-      endpoint_url: found.endpoint_url,
-      api_key: found.api_key_encrypted,      // already decrypted by getEnabledModelConfigs
-      timeout_ms: found.timeout_seconds * 1000,
-      max_tokens: Math.min(found.max_tokens, 2048),  // 抽取任务不需要太长
-    };
-  } catch {
-    return null;
-  }
-}
-
-function selectCloudModel(): ModelConfig | null {
-  try {
-    const routing = routingPolicyRepository.getConfig();
-    const cloudCode = routing.cloud_provider_id;
-    const all = settingsRepository.getEnabledModelConfigs();
-    if (!cloudCode) return null;
-    const found = all.find(m => m.model_code === cloudCode);
-    if (!found) return null;
-    return {
-      model_name: found.model_name,
-      model_code: found.model_code,
-      provider: found.provider,
-      endpoint_url: found.endpoint_url,
-      api_key: found.api_key_encrypted,
-      timeout_ms: found.timeout_seconds * 1000,
-      max_tokens: Math.min(found.max_tokens, 2048),
+      model_code: found.id,
+      provider: found.vendor,
+      endpoint_url: normalizeProviderEndpoint(found),
+      api_key: found.api_key || null,
+      timeout_ms: Math.max(found.timeout_ms || 30_000, 30_000),
+      max_tokens: Math.min(found.max_tokens || 2048, 2048),  // 抽取任务不需要太长
     };
   } catch {
     return null;
@@ -282,14 +271,12 @@ async function callLlm(model: ModelConfig, text: string): Promise<string> {
     endpoint_url: model.endpoint_url,
     api_key: model.api_key || undefined,
     vendor: model.provider,
-    model_type: model.model_name,
+    model_type: `${model.provider}:${model.model_name}`,
   };
   const headers = buildProviderHeaders(wireConfig);
 
-  // 从 endpoint_url 中推断 model_name 参数（OpenAI-compatible）
-  const modelName = model.model_name.includes(':')
-    ? model.model_name.split(':').slice(1).join(':')
-    : model.model_name;
+  // provider 的 model_name 就是请求里的模型名（Ollama 的 qwen2.5:14b 之类带冒号的标签不能再切）
+  const modelName = model.model_name;
 
   const body = buildProviderRequestBody(wireConfig, {
     model: modelName,
@@ -337,31 +324,25 @@ function extractJsonFromText(raw: string): string {
 // ─── 主导出 ───────────────────────────────────────────────────────────────────
 
 /**
- * 从文本中用 LLM 提取结构化事件和数值。
+ * 从文本中用本地 LLM 提取结构化事件和数值。
  *
- * 默认使用本地模型（local_only）。
- * 若 allowCloud=true 且无可用本地模型，则改用云端模型
- * （调用方有责任先弹二次确认，并确保文本已脱敏或用户明确知情）。
+ * 只使用本地模型。`allowCloud=true`（旧版「无本地模型时确认改用云端」）一律拒绝，且在选模型、发请求之前拒绝。
  *
- * @throws 无可用模型时 throw 'NO_MODEL_AVAILABLE'
+ * @throws 调用方要求云端时 throw 'CLOUD_EXTRACT_NOT_ALLOWED'；无可用本地模型时 throw 'NO_MODEL_AVAILABLE'
  */
 export async function extractFromText(params: LlmExtractParams): Promise<LlmExtractResult> {
   const { text, allowCloud = false } = params;
 
-  // 1. 选模型
-  let model = selectLocalModel();
-  let source: 'local' | 'cloud' = 'local';
-
-  if (!model) {
-    if (!allowCloud) {
-      throw Object.assign(new Error('NO_MODEL_AVAILABLE'), { code: 'NO_MODEL_AVAILABLE' });
-    }
-    model = selectCloudModel();
-    if (!model) {
-      throw Object.assign(new Error('NO_MODEL_AVAILABLE'), { code: 'NO_MODEL_AVAILABLE' });
-    }
-    source = 'cloud';
+  if (allowCloud) {
+    throw Object.assign(new Error('CLOUD_EXTRACT_NOT_ALLOWED'), { code: 'CLOUD_EXTRACT_NOT_ALLOWED' });
   }
+
+  // 1. 选模型（仅本地）
+  const model = selectLocalModel();
+  if (!model) {
+    throw Object.assign(new Error('NO_MODEL_AVAILABLE'), { code: 'NO_MODEL_AVAILABLE' });
+  }
+  const source: 'local' = 'local';
 
   // 2. 调用 LLM
   const rawText = await callLlm(model, text);

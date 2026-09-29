@@ -1,0 +1,17 @@
+AssertionError [ERR_ASSERTION]: 错误码应稳定为 XLSX_SYMLINK_FORBIDDEN，实际 undefined
++ actual - expected
+
++ undefined
+- 'XLSX_SYMLINK_FORBIDDEN'
+
+    at expectCode (/home/user/Cogni-G/test/p0b-safe-xlsx.js:23:10)
+    at async runReparseFixture (/home/user/Cogni-G/test/p0b-safe-xlsx.js:115:3)
+    at async /home/user/Cogni-G/test/p0b-safe-xlsx.js:183:5 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: undefined,
+  expected: 'XLSX_SYMLINK_FORBIDDEN',
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+WINDOWS_REPARSE_GATE status=FAIL reason=security_fixture_failed child_exit=1

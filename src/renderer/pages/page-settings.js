@@ -1439,6 +1439,8 @@ async function _renderGovernanceDutyBlock(userId, displayName) {
 
   return '<div>' +
     '<h4 style="margin:0 0 6px;font-size:calc(12px * var(--font-scale))">' + t('业务职责授权') + '</h4>' +
+    // V6.8 单机单人裁定：单机档下管理员自动具备全部业务职责，不必给自己逐项授权；本区只用于操作员账号或受控档。
+    '<p style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale));margin:0 0 8px">' + t('单机模式下管理员账号自动具备全部业务职责，无需在此给自己授权；本区只用于给操作员账号授权。') + '</p>' +
     granted +
     '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:8px 0">' + t('生产批次的「执行」职责由工艺工程师承担；由已确认批次建任务时自动冻结权威证据快照，需要该职责。') + '</p>' +
     // V6.7 J37：三个枚举此前都被截断了——资源类型只给「生产批次」1/11 种、职责 3/8、动作 3/11。

@@ -1,0 +1,29 @@
+S0 反例汇总（dist 上临时改动 → 跑对应门 → 从备份逐字节还原；每行 sha256 为改前 / 改后 / 还原后，还原后均与改前一致）
+
+【S0-1 · R15/R16】
+1-inverse   dist/services/desensitization-pipeline.js   撤掉 inverseTransform 与扁平建议路径的 STAT_PERTURB 分支
+            门 test:v68-f2-perturb-restore exit=1；转红：④ V2 建议区间扣回 noise、⑤ 扁平建议扣回 noise
+            510e42142fc8e282f9e1eba868c18f55d656b11459f9eea037e46f00f18b775c / 81ae4f396befdc07cda13d305c577cc695b2a9f6b7147ef161e0389f3bdc44c2 / 510e4214…b775c
+2-refuse    dist/services/desensitization-pipeline.js   layer3 的 p1RefusedReason 赋值改回 continue
+            门 test:v68-f2-perturb-restore exit=1；转红：① 工艺参数命中统计扰动规则回落仿射、③ 回落后建议区间还原
+            510e4214…b775c / 8487f63e6e6f0c33a830e2eda5ce9f525bb271ac8f096bf4354bc4483d5797d5 / 510e4214…b775c
+3-implicit  dist/services/governance-service.js          单机隐式职责判断改成不成立
+            门 test:v68-single-user-duty exit=1；转红：① 单机档管理员无授权放行
+            66af633745f29ffc54f023253d08f118e184b4781572e5d93d15b40a5fd8afa1 / e1e184778dcdae6b671150762a6f8e7f857b247dd4f7258a8a218f483cc76884 / 66af6337…afa1
+
+【S0-3 · 出境旁路】门 test:v68-s0-outbound-bypass
+A1 dist/services/dpo-judge-service.js   回到旧行为：取默认 provider、两道本地断言全撤   exit=1；转红 ①②③
+   92d0795700f68e7733dc71f6604cb1161caea4874e67f5364e8a60a25d2975f6 / e7f7caa776e10a3de4c35aa358a8504ed796f181ec2787aa76407ef6972149ac / 92d07957…75f6
+A2 只撤第二道断言（发请求前的 provider_type 断言）   exit=0（如实：第一道过滤仍拦得住，两层互为冗余，单撤一层不转红）
+   92d07957…75f6 / 2e336fc3fd72e283306bb741eb6bfd6e48658204611d88652b6fc1d086a012b9 / 92d07957…75f6
+A3 只撤第一道过滤（选择函数里的 provider_type 过滤）   exit=0（同上：第二道断言独立守住 ②）
+   92d07957…75f6 / 068bcdcfdb54d04dd07e0a5d52f36c2a04206f0ba469ff97d550f14b5503c445 / 92d07957…75f6
+   → 两层都撤才转红（A1）；各撤一层仍零 HTTP，是有意保留的纵深防御。
+B1 dist/services/llm-extract-service.js 撤掉 allowCloud 拒绝                exit=1；转红 ④⑦
+   72e2eedf49fef6741c617d97974c391b06e9d9bfcdd50ad8e971effd93fa1859 / 2bff953603543baf437cd995f47b24dab04bdb3915fec1449c6bfa8c5e6a192b / 72e2eedf…1859
+B2 dist/services/llm-extract-service.js 选模型不再要求 provider_type=local   exit=1；转红 ⑤（路由指向云端也被选中并发请求）
+   72e2eedf…1859 / 56f609a83032ec0a96a2b40dfef29eb8ec68c0ec0cfc69137c54bef144dcd862 / 72e2eedf…1859
+
+【S0-3 · 出站调用点白名单静态门】node test/v68-s0-outbound-callsite-whitelist.js
+C  在 src/services 临时新增 __s0-probe.ts（含 fetch 调用）  exit=1；转红 ②，指名 src/services/__s0-probe.ts:1；探针文件已删除
+D  在白名单文件 llm-extract-service.ts 末尾追加一处 fetch   exit=1；转红 ③「登记 1 处，实际 2 处（行 292,399）」；已从备份还原（sha256 一致）

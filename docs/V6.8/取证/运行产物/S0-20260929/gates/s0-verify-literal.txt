@@ -1,0 +1,31 @@
+
+> chemical-process-decision-client@1.1.5 verify
+> node scripts/verify-runner.js
+
+[verify-runner] 已获取仓库锁；隔离目录：/tmp/cognig-verify-d12786e47bd2-ovVzUf
+
+> chemical-process-decision-client@1.1.5 test:p0d-electron-policy
+> node test/p0d-electron-policy.js
+
+node:internal/assert/utils:77
+    throw err;
+    ^
+
+AssertionError [ERR_ASSERTION]: 主应用 Electron 可执行文件缺失
+    at Object.<anonymous> (/home/user/Cogni-G/test/p0d-electron-policy.js:96:10)
+    at Module._compile (node:internal/modules/cjs/loader:1812:14)
+    at Object..js (node:internal/modules/cjs/loader:1943:10)
+    at Module.load (node:internal/modules/cjs/loader:1533:32)
+    at Module._load (node:internal/modules/cjs/loader:1335:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+
+Node.js v24.14.1

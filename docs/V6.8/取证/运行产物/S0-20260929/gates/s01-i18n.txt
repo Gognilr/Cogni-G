@@ -1,0 +1,49 @@
+
+> chemical-process-decision-client@1.1.5 i18n:check
+> node scripts/i18n-check.js
+
+===== i18n 守卫报告 =====
+字典 key 总数: 10049
+待译（值为空）: 0
+
+t() 用到但字典缺失: 0
+
+data-i18n 属性缺失: 0
+
+pageTitles/Subtitles 值缺失: 0
+
+未被 t() 包裹的中文字面量: 1854（基线 1935）
+   [未包裹] src/renderer/app.js:8  驾驶舱
+   [未包裹] src/renderer/app.js:10  分析任务
+   [未包裹] src/renderer/app.js:11  规则与约束
+   [未包裹] src/renderer/app.js:12  专家经验
+   [未包裹] src/renderer/app.js:13  案例复盘
+   [未包裹] src/renderer/app.js:14  决策分析
+   [未包裹] src/renderer/app.js:15  反馈与验证
+   [未包裹] src/renderer/app.js:16  经济推演
+   [未包裹] src/renderer/app.js:17  放大推演
+   [未包裹] src/renderer/app.js:18  沙盘培训
+   [未包裹] src/renderer/app.js:19  保密与审计
+   [未包裹] src/renderer/app.js:20  配置修改记录
+   [未包裹] src/renderer/app.js:21  提示词中心
+   [未包裹] src/renderer/app.js:22  数据备份中心
+   [未包裹] src/renderer/app.js:23  系统设置
+   [未包裹] src/renderer/app.js:24  上下文数据预览
+   [未包裹] src/renderer/app.js:25  模型治理
+   [未包裹] src/renderer/app.js:26  任务数据编辑
+   [未包裹] src/renderer/app.js:27  许可证管理
+   [未包裹] src/renderer/app.js:28  工艺组态
+   [未包裹] src/renderer/app.js:29  数据接入
+   [未包裹] src/renderer/app.js:30  任务回收站
+   [未包裹] src/renderer/app.js:31  分析发现汇聚
+   [未包裹] src/renderer/app.js:32  组件画廊
+   [未包裹] src/renderer/app.js:42  全局总览 · 任务流转 · AI 状态 · 风险
+   [未包裹] src/renderer/app.js:43  草稿 · 待审查 · 调用中 · 已生成 · 分
+   [未包裹] src/renderer/app.js:44  待决策建议 · 人工二次博弈审批
+   [未包裹] src/renderer/app.js:45  执行反馈 · 任务闭环确认
+   [未包裹] src/renderer/app.js:46  价格账套 · 能耗核算 · 毛利总览 · Wha
+   [未包裹] src/renderer/app.js:47  小试 · 中试 · 生产 · 放大推演
+   … 其余 1824 处
+
+=========================
+✓ i18n 检查通过

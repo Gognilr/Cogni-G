@@ -986,7 +986,7 @@ window.viewDecisionDetail = async function(taskId) {
       body += '<div style="display:flex;align-items:center;gap:8px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--border)">' +
         '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);flex:1">' + t('{n} 条待决策', { n: pendingCount }) + '</span>' +
         (recs && recs.length >= 2 && window.api.dpo
-          ? '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:4px" title="' + escapeHtml(t('DPO 偏好对比：由云端大模型作为裁判，对两条候选建议做优劣评判，结果用于沉淀人工偏好语料（DPO 微调用），不影响你的采纳/驳回决策')) + '" ' + gwAction('dec.launchDpoJudge', taskId) + '>' + icon('scale',{size:13}) + ' ' + t('方案优选对比') + '</button>'
+          ? '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:4px" title="' + escapeHtml(t('DPO 偏好对比：由本地大模型作为裁判，对两条候选建议做优劣评判，结果用于沉淀人工偏好语料（DPO 微调用），不影响你的采纳/驳回决策')) + '" ' + gwAction('dec.launchDpoJudge', taskId) + '>' + icon('scale',{size:13}) + ' ' + t('方案优选对比') + '</button>'
           : '') +
         '<button class="btn btn-primary btn-sm" ' + gwAction('dec.batchDecideAll', 'accepted', taskId) + '>' + t('全部采纳') + '</button>' +
         '<button class="btn btn-danger btn-sm" ' + gwAction('dec.batchDecideAll', 'rejected', taskId) + '>' + t('全部驳回') + '</button>' +
@@ -2213,7 +2213,7 @@ window['leave_page-decision-center'] = function() {
   _destroyDecisionGraphOverlay();
 };
 
-// ── B3 / #33：方案优选对比（云端裁判）——重设计为「预览选择 → 发送 → 结果留痕」──────
+// ── B3 / #33：方案优选对比（本地裁判；V6.8 S0-3 起不再发往云端）——重设计为「预览选择 → 发送 → 结果留痕」──────
 // 旧版直接取前 2 条、用通用提示词发送、只 toast 优选字母后无痕。现改为：①弹预览框，>2 条可选
 // 哪两条对比、展示将发送的方案文本 + 提示词、确认才发；②返回内联展示优选方案+裁判理由+留痕说明
 // （结果已沉淀到反哺语料，可在审计中心回看）。
@@ -2233,15 +2233,15 @@ window._launchDpoJudge = function(taskId) {
   };
   var body = '<div style="display:flex;flex-direction:column;gap:12px;font-size:calc(12px * var(--font-scale))">' +
     '<div style="padding:10px 12px;background:var(--bg-secondary);border-radius:6px;color:var(--text-secondary);line-height:1.6">' +
-      t('把两条候选建议交给云端大模型当裁判，判定哪条更优；结果沉淀为「优劣偏好对」语料（供 DPO 微调，可在「保密与审计中心 → 反哺语料」回看），不影响你的采纳/驳回决策。') +
+      t('把两条候选建议交给本地大模型当裁判，判定哪条更优；结果沉淀为「优劣偏好对」语料（供 DPO 微调，可在「保密与审计中心 → 反哺语料」回看），不影响你的采纳/驳回决策。') +
     '</div>' +
     '<div><label class="form-label">' + t('方案 A') + '</label><select id="dpoSelA" class="form-select" style="width:100%">' + optHtml(0) + '</select></div>' +
     '<div><label class="form-label">' + t('方案 B') + '</label><select id="dpoSelB" class="form-select" style="width:100%">' + optHtml(1) + '</select></div>' +
-    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('将发送两方案的文本摘要（已脱敏）由裁判模型评判。') + '</div>' +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('两方案的文本只交给本机的本地模型评判，不会发往云端；没有本地模型时无法使用本功能。') + '</div>' +
   '</div>';
   showModal(t('方案优选对比'), body,
     '<button class="btn btn-outline" ' + gwAction('dec.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('dec.doDpoJudge', taskId) + '>' + t('发送对比') + '</button>');
+    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('dec.doDpoJudge', taskId) + '>' + t('开始对比') + '</button>');
 };
 
 window._doDpoJudge = async function(taskId) {

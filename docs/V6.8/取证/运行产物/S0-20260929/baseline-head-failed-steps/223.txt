@@ -1,0 +1,16 @@
+
+> cdp-gateway@1.0.0 test
+> tsc -p tsconfig.main.json && node test/security-boundaries.test.js
+
+AssertionError [ERR_ASSERTION]: The input did not match the regular expression /受限网络/. Input:
+
+'Error: getaddrinfo ENOTFOUND [::1]'
+
+    at async main (/tmp/claude-0/-home-user-Cogni-G/70ed2a98-c1ea-52e9-98fa-fe61964add92/scratchpad/wt/CdpGateway/test/security-boundaries.test.js:101:5) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: [Error],
+  expected: /受限网络/,
+  operator: 'rejects',
+  diff: 'simple'
+}

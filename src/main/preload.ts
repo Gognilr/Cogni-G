@@ -900,7 +900,7 @@ contextBridge.exposeInMainWorld('api', {
     selectImage: () => ipcRenderer.invoke('ocr:selectImage'),
     extractFromImage: (imagePath: string) => ipcRenderer.invoke('ocr:extractFromImage', imagePath),
   },
-  // P0-B5：LLM 文本抽取（读操作免 token；默认 local_only，allowCloud=true 需前端已弹确认）
+  // P0-B5：LLM 文本抽取（读操作免 token；V6.8 S0-3 起只用本地模型，allowCloud=true 被服务端拒绝）
   llmExtract: {
     fromText: (text: string, taskId: number, allowCloud?: boolean) =>
       ipcRenderer.invoke('llmExtract:fromText', text, taskId, allowCloud),

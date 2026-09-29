@@ -1,0 +1,5 @@
+
+> chemical-process-decision-client@1.1.5 test:v63-s2-safe-artifact-loader
+> .\ml\.venv\Scripts\python.exe test\v63-s2-safe-artifact-loader.py
+
+sh: 1: .ml.venvScriptspython.exe: not found

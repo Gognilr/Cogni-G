@@ -1,10 +1,10 @@
 /**
- * dpo-judge-service.ts — DPO 偏好对采集（云端当裁判）
+ * dpo-judge-service.ts — DPO 偏好对采集（本地模型当裁判）
  *
  * Phase 8 Stage 4 · 8.12
  *
  * 职责：
- *   本地模型或多模型产出两个候选建议后，发送给云端 LLM 进行偏好评估，
+ *   多模型产出两个候选建议后，交给**本地** LLM 进行偏好评估，
  *   将偏好结果（chosen/rejected + 理由）存入 T4 distillation_corpus，
  *   为未来 DPO 微调积累高质量偏好对。
  *
@@ -13,27 +13,32 @@
  *   2. 本地 vs 云端：两条建议同时存在时
  *   3. 用户手动触发：在决策中心选择两条建议发起比较
  *
- * 安全保证：
- *   - 发送给云端的候选内容必须已脱敏（调用方保证）
- *   - 偏好结果存入 T4 时标注 desens_state='desensitized'
- *   - 不主动触发云端调用，由调用方决定是否发起
+ * 安全保证（V6.8 S0-3，负责人 2026-09-29 裁定）：
+ *   - 裁判**只允许本地模型**（provider_type='local'）。候选文本是决策页拼出的、已还原的真实建议
+ *     （真实参数名与建议摘要），并未经过 C1 身份投影 / C2 完整预览 / C3 覆盖检查，因此绝不发往云端；
+ *     云端 provider 一律拒绝，零 HTTP。恢复云端评判须另立任务先接入外发闸。
+ *   - 不主动触发模型调用，由调用方决定是否发起
  */
 import crypto from 'crypto';
 import http from 'http';
 import https from 'https';
 import { URL } from 'url';
 import { distillationCorpusRepository } from '../repositories/distillation-corpus-repository';
-import { modelConfigService } from './model-config-service';
+import { modelConfigService, normalizeProviderEndpoint, type ModelProviderConfig } from './model-config-service';
 import { buildProviderHeaders, buildProviderRequestBody, normalizeProviderResponseText } from './outbound/provider-protocol';
+
+/** 云端 provider / 无本地模型时的人话原因（前台原样展示，不含内部码）。 */
+export const DPO_LOCAL_JUDGE_REQUIRED_MESSAGE =
+  '方案优选对比需要本地大模型：候选建议含真实参数名与数值，不会交给云端模型评判。请先在「系统设置 → 大模型」启用本地模型。';
 
 export interface DPOJudgeInput {
   task_id: number;
   task_type: string;
-  /** 已脱敏的问题描述（原始 prompt） */
+  /** 问题描述（原始 prompt） */
   desensitized_prompt: string;
-  /** 候选方案 A（已脱敏的建议文本） */
+  /** 候选方案 A（建议文本；只交给本地裁判） */
   candidate_a: string;
-  /** 候选方案 B（已脱敏的建议文本） */
+  /** 候选方案 B（建议文本；只交给本地裁判） */
   candidate_b: string;
   /** 方案 A 来源（如 'local_qwen14b'） */
   source_a?: string;
@@ -71,14 +76,14 @@ const JUDGE_PROMPT_TEMPLATE = `你是化工工艺优化领域的资深专家评�
 
 class DPOJudgeService {
   /**
-   * 调用云端 LLM 对两个候选建议进行偏好评估，结果存入 T4。
-   * @param input     DPO 评审输入（调用方确保 prompt 和候选均已脱敏）
+   * 调用**本地** LLM 对两个候选建议进行偏好评估，结果存入 T4。
+   * @param input     DPO 评审输入
    * @param operatorName 操作人
    */
   async judgeAndStore(input: DPOJudgeInput, operatorName = '系统'): Promise<DPOJudgeResult> {
     try {
-      // 调用云端 LLM 进行评审
-      const judgeResult = await this._callCloudJudge(input);
+      // 调用本地 LLM 进行评审（云端一律拒绝，见 _callLocalJudge）
+      const judgeResult = await this._callLocalJudge(input);
       if (!judgeResult.ok) {
         return { ok: false, preferred: null, error: judgeResult.error };
       }
@@ -94,7 +99,7 @@ class DPOJudgeService {
         candidate_b: input.candidate_b,
         preferred_label: judgeResult.preferred ?? undefined,
         preference_reason: judgeResult.preference_reason,
-        preference_judge: this._getCloudModelId(),
+        preference_judge: judgeResult.judge_model || 'unknown',
         desens_state: 'desensitized',
       });
 
@@ -121,15 +126,26 @@ class DPOJudgeService {
 
   // ── 私有方法 ──────────────────────────────────────────────────────────────
 
-  private async _callCloudJudge(input: DPOJudgeInput): Promise<{
+  /** S0-3：裁判只取启用的本地 provider（默认本地优先）。云端 provider 永远不会被选中。 */
+  private _resolveLocalJudgeProvider(): ModelProviderConfig | null {
+    const provider = modelConfigService.findEnabledProviderByType('local');
+    return provider && provider.provider_type === 'local' ? provider : null;
+  }
+
+  private async _callLocalJudge(input: DPOJudgeInput): Promise<{
     ok: boolean;
     preferred: 'a' | 'b' | null;
     preference_reason?: string;
     error?: string;
+    judge_model?: string;
   }> {
-    const provider = modelConfigService.getDefaultProvider();
-    if (!provider || provider.provider_type !== 'cloud') {
-      return { ok: false, preferred: null, error: '未找到可用的云端 provider（DPO 裁判需要云端模型）' };
+    const provider = this._resolveLocalJudgeProvider();
+    if (!provider) {
+      return { ok: false, preferred: null, error: DPO_LOCAL_JUDGE_REQUIRED_MESSAGE };
+    }
+    // 发请求前再断言一次：任何路径都不能让非本地 provider 走到 _httpPost。
+    if (provider.provider_type !== 'local') {
+      return { ok: false, preferred: null, error: DPO_LOCAL_JUDGE_REQUIRED_MESSAGE };
     }
 
     const prompt = JUDGE_PROMPT_TEMPLATE
@@ -152,16 +168,16 @@ class DPOJudgeService {
 
     try {
       const responseText = await this._httpPost(
-        provider.endpoint_url,
+        normalizeProviderEndpoint(provider),
         body,
         buildProviderHeaders(provider),
         Math.max(provider.timeout_ms || 30_000, 30_000)
       );
       const rawJson = JSON.parse(responseText);
       const content = rawJson?.choices?.[0]?.message?.content ?? '';
-      return this._parseJudgeResponse(content);
+      return { ...this._parseJudgeResponse(content), judge_model: provider.model_name || 'unknown' };
     } catch (e) {
-      return { ok: false, preferred: null, error: `云端裁判调用失败: ${(e as Error).message}` };
+      return { ok: false, preferred: null, error: `本地裁判调用失败: ${(e as Error).message}` };
     }
   }
 
@@ -211,13 +227,6 @@ class DPOJudgeService {
       preferred: preferred as 'a' | 'b',
       preference_reason: reason.slice(0, 500),
     };
-  }
-
-  private _getCloudModelId(): string {
-    try {
-      const provider = modelConfigService.getDefaultProvider();
-      return provider?.model_name || 'unknown';
-    } catch { return 'unknown'; }
   }
 
   private _httpPost(url: string, body: string, headers: Record<string, string>, timeoutMs: number): Promise<string> {

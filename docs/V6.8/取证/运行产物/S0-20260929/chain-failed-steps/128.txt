@@ -1,0 +1,87 @@
+═══ 设计 lint（渲染层令牌违例扫描）═══
+
+[裸 px 字号（应走 --text-*/calc(*var(--font-scale))）] 0 处
+
+[硬编码颜色（应走 var(--color-*) 令牌）] 0 处
+
+合计违例：0 处（增量门槛：新代码不得新增，存量逐步清）
+
+[XSS·HTML 模板未转义插值（应走 safeHtml`` 或 escapeHtml()）] 0 处
+
+XSS 未转义插值：0 处（启发式 census，报告模式不阻断）
+
+[H4·内联事件处理器 JS 字符串参数未转义（必须 gwOnArg()）] 0 处
+
+[R3·动态完整 handler / 函数名拼接（存量登记，禁止新增）] 0 处
+
+H4/R3·内联事件字符串参数按文件基线（只降不升）
+
+[R4③·旧版 .gw-tag 短类名拼接（零容忍，禁止新增）] 0 处
+
+R4③·rgba() 颜色字面量按文件基线（pages/*.js，只降不升）
+  · src/renderer/pages/ml-build-capsule.js: 3 / 基线 0
+  · src/renderer/pages/page-audit-center.js: 28 / 基线 0
+  · src/renderer/pages/page-case-review.js: 4 / 基线 0
+  · src/renderer/pages/page-data-gateway.js: 5 / 基线 0
+  · src/renderer/pages/page-experience-center.js: 2 / 基线 0
+  · src/renderer/pages/page-license-center.js: 1 / 基线 0
+  · src/renderer/pages/page-process-graph.js: 64 / 基线 0
+  · src/renderer/pages/page-prompt-center.js: 4 / 基线 0
+  · src/renderer/pages/page-settings.js: 6 / 基线 0
+  · src/renderer/pages/page-task-center.js: 19 / 基线 0
+  · src/renderer/pages/page-task-data-editor.js: 30 / 基线 0
+  · src/renderer/pages/ui-components.js: 1 / 基线 0
+
+QW2/G1·硬编码 toFixed(n) 冒充精度按文件基线（pages/*.js + app.js，只降不升；新代码走 formatQuantity()）
+  · src/renderer/app.js: 2 / 基线 0
+  · src/renderer/pages/audit-compliance.js: 1 / 基线 0
+  · src/renderer/pages/ml-monitor/dag-causal-tab.js: 15 / 基线 0
+  · src/renderer/pages/ml-monitor/diagnosis-tab.js: 1 / 基线 0
+  · src/renderer/pages/page-audit-center.js: 4 / 基线 0
+  · src/renderer/pages/page-case-review.js: 1 / 基线 0
+  · src/renderer/pages/page-context-view.js: 2 / 基线 0
+  · src/renderer/pages/page-dashboard.js: 10 / 基线 0
+  · src/renderer/pages/page-data-gateway.js: 3 / 基线 0
+  · src/renderer/pages/page-decision-center.js: 2 / 基线 0
+  · src/renderer/pages/page-economics-center.js: 7 / 基线 0
+  · src/renderer/pages/page-ml-monitor.js: 36 / 基线 0
+  · src/renderer/pages/page-process-graph.js: 7 / 基线 0
+  · src/renderer/pages/page-rules-center.js: 2 / 基线 0
+  · src/renderer/pages/page-scaleup-center.js: 28 / 基线 0
+  · src/renderer/pages/page-task-center.js: 7 / 基线 0
+  · src/renderer/pages/page-task-data-editor.js: 2 / 基线 0
+  · src/renderer/pages/ui-components.js: 1 / 基线 0
+
+增量基线：scripts/design-lint-baseline.json（发现新增违例）
+
+✗ 设计 lint 未通过（strict=false）
+  → rgbaLiteralByFile src/renderer/pages/ml-build-capsule.js 3 > 基线 0
+  → rgbaLiteralByFile src/renderer/pages/page-audit-center.js 28 > 基线 0
+  → rgbaLiteralByFile src/renderer/pages/page-case-review.js 4 > 基线 0
+  → rgbaLiteralByFile src/renderer/pages/page-data-gateway.js 5 > 基线 0
+  → rgbaLiteralByFile src/renderer/pages/page-experience-center.js 2 > 基线 0
+  → rgbaLiteralByFile src/renderer/pages/page-license-center.js 1 > 基线 0
+  → rgbaLiteralByFile src/renderer/pages/page-process-graph.js 64 > 基线 0
+  → rgbaLiteralByFile src/renderer/pages/page-prompt-center.js 4 > 基线 0
+  → rgbaLiteralByFile src/renderer/pages/page-settings.js 6 > 基线 0
+  → rgbaLiteralByFile src/renderer/pages/page-task-center.js 19 > 基线 0
+  → rgbaLiteralByFile src/renderer/pages/page-task-data-editor.js 30 > 基线 0
+  → rgbaLiteralByFile src/renderer/pages/ui-components.js 1 > 基线 0
+  → toFixedLiteralByFile src/renderer/app.js 2 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/audit-compliance.js 1 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/ml-monitor/dag-causal-tab.js 15 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/ml-monitor/diagnosis-tab.js 1 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-audit-center.js 4 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-case-review.js 1 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-context-view.js 2 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-dashboard.js 10 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-data-gateway.js 3 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-decision-center.js 2 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-economics-center.js 7 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-ml-monitor.js 36 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-process-graph.js 7 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-rules-center.js 2 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-scaleup-center.js 28 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-task-center.js 7 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/page-task-data-editor.js 2 > 基线 0
+  → toFixedLiteralByFile src/renderer/pages/ui-components.js 1 > 基线 0

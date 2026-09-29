@@ -1,0 +1,23 @@
+SAME  mine=1 base=1  npm run test:p0d-electron-policy
+SAME  mine=1 base=1  electron --no-sandbox test/run-tests.js
+SAME  mine=1 base=1  npm run test:v60-c2b-constrained-bo
+SAME  mine=1 base=1  npm run test:v68-z1-ml-button-census
+SAME  mine=127 base=127  .\ml\.venv\Scripts\python.exe test\v62-h2-hybrid.py
+SAME  mine=1 base=1  npm run test:v60-x2-properties
+SAME  mine=127 base=127  .\ml\.venv\Scripts\python.exe test\v61-m2-group-batch-runtime.py
+SAME  mine=127 base=127  .\ml\.venv\Scripts\python.exe test\v61-m9-window-feature-runtime.py
+SAME  mine=127 base=127  .\ml\.venv\Scripts\python.exe test\v62-h5-uq.py
+SAME  mine=1 base=1  node test\v62-h5-uq.js
+SAME  mine=127 base=127  npm run test:v63-s2-safe-artifact-loader
+SAME  mine=1 base=1  node scripts/design-lint.js
+SAME  mine=127 base=127  .\ml\.venv\Scripts\python.exe test\v67-j49-window-std-runtime.py
+SAME  mine=1 base=1  npm run test:v57-t1-permission-matrix
+SAME  mine=1 base=1  npm run test:v57-t3-fault-injection
+SAME  mine=1 base=1  node test/p0b-safe-xlsx.js
+SAME  mine=1 base=1  npm --prefix CdpGateway test
+SAME  mine=1 base=1  npm run test:doc-links
+SAME  mine=1 base=1  npm run test:p1-verify-runner
+SAME  mine=1 base=1  node scripts/windows-reparse-gate.js
+SAME  mine=2 base=2  npm run test:v63-q1-performance-boundary
+SAME  mine=1 base=1  npm run test:v64-r5-ts-canon
+SAME  mine=127 base=127  .\ml\.venv\Scripts\python.exe test\v68-d1-temporal-backtest.py

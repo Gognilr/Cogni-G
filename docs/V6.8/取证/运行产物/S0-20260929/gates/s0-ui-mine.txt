@@ -1,0 +1,62 @@
+
+> chemical-process-decision-client@1.1.5 test:ui
+> node test/ui-smoke.js
+
+╔════════════════════════════════════════╗
+║      工智策 UI 冒烟（H5）              ║
+╚════════════════════════════════════════╝
+隔离 userData: /tmp/gzt_smoke_1790682309619
+
+  ✓ 初始化管理员并登录
+  ✓ 启动动画退场，进入主界面
+  ✓ Q2 状态栏显示正式产品版本 V1.1.5.6（5.6）
+  ✓ V6.5 E1 经济下线态：侧栏无经济入口（真实渲染层核验）
+  ✓ V5.1 H3 许可证刷新主路径已加载
+  ✓ V5.1 H3 直达受限页不白屏
+  ✓ P1-4 事件委托：真实点击派发 + 参数保真（数字/脏字符串）+ (el,ev) 尾参 + change 惰性监听
+  ✓ P1-4 设置页左树：data-action 带参选择器实点生效（→ security）
+  ✓ page-backup：创建/恢复 tab + 密码/自动配置 tab + 密码显隐 实点覆盖
+  ✓ page-model-config：新增模型 Modal 开/关 实点覆盖
+  ✓ V5.2 C3 标准版隐藏旗舰菜单并阻断直达页
+  ✓ V5.2 C3 旗舰版恢复菜单并允许直达页
+  ✓ V5.2 S2 演示态全显且直达放行
+  ✓ V5.2 S2 企业版隐藏旗舰菜单并阻断直达页
+  ✓ V5.2 S1 首次安装链路 UI 冒烟通过
+  ✓ V5.9 U28 正常模式隐藏、操作员沙箱模式显示培训入口
+  ✓ Q2 键盘：可聚焦 + Enter/Space 可触发 + 原生控件不重复触发
+  ✓ Q2 响应式：1280x800 / 字号 normal 无横向溢出
+  ✓ Q2 响应式：1024x700 / 字号 normal 无横向溢出
+  ✓ Q2 响应式：1024x700 / 字号 large 无横向溢出
+  ✓ Q2 主题：亮 rgb(239, 236, 230) / 暗 rgb(18, 21, 28) 均可读
+── ZH 语言遍历（13 页）──
+  ✓ page-dashboard
+  ✓ page-data-gateway（2 个动作）
+  ✓ page-task-center（1 个动作）
+  ✓ page-decision-center
+  ✓ page-feedback-center
+  ✓ page-process-graph（1 个动作）
+  ✓ page-rules-center（1 个动作）
+  ✓ page-experience-center（2 个动作）
+  ✓ page-case-review
+  ✓ page-scaleup-center
+  ✓ page-ml-monitor（1 个动作）
+  ✓ page-audit-center（1 个动作）
+  ✓ page-config-changeset
+  ✓ 已切换英文
+── EN 语言遍历（13 页）──
+  ✓ page-dashboard
+  ✓ page-data-gateway（2 个动作）
+  ✓ page-task-center（1 个动作）
+  ✓ page-decision-center
+  ✓ page-feedback-center
+  ✓ page-process-graph（1 个动作）
+  ✓ page-rules-center（1 个动作）
+  ✓ page-experience-center（2 个动作）
+  ✓ page-case-review
+  ✓ page-scaleup-center
+  ✓ page-ml-monitor（1 个动作）
+  ✓ page-audit-center（1 个动作）
+  ✓ page-config-changeset
+
+══ 冒烟结果 ══
+  耗时 160.3s | 失败 0 | 警告 0

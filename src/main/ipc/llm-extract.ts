@@ -3,14 +3,14 @@
  *
  * 鉴权：llmExtract:fromText 为只读预览操作（仅返回候选，不写 DB），免 Capability Token。
  *
- * 安全约束（永久）：
- *   - 默认 local_only；无本地模型时返回 requireCloudConfirm=true，由前端弹二次确认
- *   - 云端路径须前端显式传入 allowCloud:true（代表用户已确认）
+ * 安全约束（永久；V6.8 S0-3，负责人 2026-09-29 裁定）：
+ *   - 只使用本地模型：原始交接班文本未脱敏、不经 C1/C2/C3 外发闸，服务端一律拒绝云端路径
+ *   - 第三个参数 allowCloud 已停用：传 true 直接拒绝（不选模型、不发请求）；无本地模型时给出人话提示
  *   - 审计日志（LLM_EXTRACT）不含原始文本内容，仅记录元数据（char_count/event_count/value_count）
  */
 import { ipcMain } from 'electron';
 import type { IpcContext } from '../ipc-context';
-import { extractFromText } from '../../services/llm-extract-service';
+import { extractFromText, LLM_EXTRACT_LOCAL_MODEL_REQUIRED_MESSAGE } from '../../services/llm-extract-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { auditRepository } from '../../repositories/audit-repository';
 
@@ -19,9 +19,8 @@ export function registerLlmExtractHandlers(ctx: IpcContext): void {
   /**
    * llmExtract:fromText
    * 用 LLM 从文本中提取工况事件和工艺数值候选。
-   * 默认使用本地模型（local_only）。
-   * 若无本地模型且 allowCloud=false，返回 { requireCloudConfirm: true } 让前端弹确认框；
-   * 前端确认后以 allowCloud=true 重新调用本 handler。
+   * 只使用本地模型。无本地模型 → NO_MODEL_AVAILABLE（人话提示，不再有「改用云端」的确认路径）；
+   * 调用方要求云端（allowCloud=true）→ CLOUD_EXTRACT_NOT_ALLOWED。
    */
   ipcMain.handle('llmExtract:fromText',
     async (_event, text: string, taskId: number, allowCloud: boolean = false) => {
@@ -41,12 +40,11 @@ export function registerLlmExtractHandlers(ctx: IpcContext): void {
         result = await extractFromText({ text, taskId, allowCloud });
       } catch (e: unknown) {
         const err = e as { code?: string; message?: string };
-        if (err?.code === 'NO_MODEL_AVAILABLE' && !allowCloud) {
-          // 无本地模型 — 告知前端弹云端使用确认框
-          return ipcOk({ requireCloudConfirm: true });
+        if (err?.code === 'CLOUD_EXTRACT_NOT_ALLOWED') {
+          return ipcErr('CLOUD_EXTRACT_NOT_ALLOWED', '粘贴日志识别只使用本地模型，不会把原始文本发往云端。');
         }
-        if (err?.code === 'NO_MODEL_AVAILABLE' && allowCloud) {
-          return ipcErr('NO_MODEL_AVAILABLE', '未找到可用的模型配置，请在「模型配置中心」完成配置');
+        if (err?.code === 'NO_MODEL_AVAILABLE') {
+          return ipcErr('NO_MODEL_AVAILABLE', LLM_EXTRACT_LOCAL_MODEL_REQUIRED_MESSAGE);
         }
         return ipcErr('EXTRACT_FAILED', `抽取失败: ${err?.message ?? String(e)}`);
       }

@@ -1,0 +1,16 @@
+
+> chemical-process-decision-client@1.1.5 build
+> npm run renderer:build && tsc
+
+
+> chemical-process-decision-client@1.1.5 renderer:build
+> vite build --config vite.renderer.config.ts
+
+The CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.
+vite v5.4.21 building for production...
+transforming...
+✓ 1 modules transformed.
+rendering chunks...
+computing gzip size...
+src/renderer/assets/v6-renderer.js  2.50 kB │ gzip: 0.88 kB │ map: 6.07 kB
+✓ built in 86ms

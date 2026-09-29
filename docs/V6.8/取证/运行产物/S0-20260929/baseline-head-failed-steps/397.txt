@@ -1,0 +1,21 @@
+
+> chemical-process-decision-client@1.1.5 test:v64-r5-ts-canon
+> node test/v64-r5-ts-canon.js
+
+TC64-TS-CANON precondition observed: date=2026-08-13T01:00:00 text=2026-08-13T10:00:00
+AssertionError [ERR_ASSERTION]: TC64-TS-CANON-1: Excel date-format cell 与同显示文本 cell 的 sampled_at 必须相等
++ actual - expected
+
++ '2026-08-13T01:00:00'
+- '2026-08-13T10:00:00'
+              ^
+
+    at main (/tmp/claude-0/-home-user-Cogni-G/70ed2a98-c1ea-52e9-98fa-fe61964add92/scratchpad/wt/test/v64-r5-ts-canon.js:62:10)
+    at Object.<anonymous> (/tmp/claude-0/-home-user-Cogni-G/70ed2a98-c1ea-52e9-98fa-fe61964add92/scratchpad/wt/test/v64-r5-ts-canon.js:134:1)
+    at Module._compile (node:internal/modules/cjs/loader:1812:14)
+    at Object..js (node:internal/modules/cjs/loader:1943:10)
+    at Module.load (node:internal/modules/cjs/loader:1533:32)
+    at Module._load (node:internal/modules/cjs/loader:1335:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47

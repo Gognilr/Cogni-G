@@ -1,0 +1,8 @@
+
+> chemical-process-decision-client@1.1.5 human:label-check
+> node scripts/human-label-check.js
+
+[human-label-check] 人语标签门
+  诊断原因码：注册表 167 条 + 15 条前缀规则；静态候选 86 个，其中未登记 0（上限 0）
+  源码审计动作码 191，注册表 224 条，枚举域 13 个
+[human-label-check] 通过：191 个动作码全部有中文名，471 条标签英文词条齐全，无自建映射表。

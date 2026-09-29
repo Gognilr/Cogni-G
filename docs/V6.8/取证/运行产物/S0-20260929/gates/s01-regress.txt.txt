@@ -1,0 +1,20 @@
+PASS  v68-z1-preview-pipeline-parity  2s  <- test:v68-z1-preview-parity
+PASS  v68-z1-outbound-leak-guard  2s  <- test:v68-z1-outbound-leak-guard
+PASS  v67-j60-outbound-raw-value  2s  <- test:v67-j60-outbound-raw-value
+PASS  v67-j58-outbound-parity  0s  <- test:v67-j58-outbound-parity
+PASS  v68-c3-outbound-policy-coverage  2s  <- test:v68-c3-outbound-policy-coverage
+PASS  v57-m5-decision-evidence  2s  <- test:v57-m5-decision-evidence
+PASS  v62-g4-governance  2s  <- test:v62-g4-governance
+PASS  v63-s3-candidate-governance  2s  <- test:v63-s3-candidate-governance
+PASS  v62-c1-snapshot  2s  <- test:v62-c1-snapshot
+PASS  v63-s5-validation-run  2s  <- test:v63-s5-validation-run
+PASS  v62-i2-balance-v2  3s  <- test:v62-i2-balance
+PASS  v67-j38-grant-then-register  2s  <- test:v67-j38-grant-register
+PASS  v67-j40-readiness-thresholds  2s  <- test:v67-j40-readiness-thresholds
+FAIL(1)  v67-j37-governance-grant  0s  <- electron 直跑
+FAIL(1)  v67-j39-model-grant-ui  0s  <- electron 直跑
+FAILS: v67-j37-governance-grant,v67-j39-model-grant-ui
+PASS  v67-j37-governance-grant-coverage  0s  <- test:v67-j37-governance-grant
+PASS  v67-j39-trainer-identity  2s  <- test:v67-j39-trainer-identity
+PASS  v68-z1-test-script-wiring  0s  <- test:v68-z1-test-script-wiring
+FAILS: none
