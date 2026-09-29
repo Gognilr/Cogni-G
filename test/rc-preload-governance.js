@@ -16,6 +16,11 @@ const removed = new Map([
   ['econ.approveConversionFormula', 'econ:approveConversionFormula'],
   ['econ.evaluateConversionFormula', 'econ:evaluateConversionFormula'],
   ['provenance.get', 'provenance:get'],
+  // V6.8 S1-7：旧表退役界面入口整块删除，两个 preload 出口随之失去唯一消费者，按本门规矩摘除、handler 保留为 backend-only 例外
+  ['graph.getRetirementStatus', 'graph:getRetirementStatus'],
+  ['graph.retireOldTables', 'graph:retireOldTables'],
+  // V6.8 S1-6：首启向导不再有演示数据一步，demo.install 失去消费者；S2-4 的沙盘安装流程接上后再恢复暴露
+  ['demo.install', 'demo:install'],
 ]);
 
 const current = analyzeProject({ root: ROOT, today: '2026-07-28' });

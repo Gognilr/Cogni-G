@@ -41,8 +41,15 @@ async function renderPromptCenter() {
       promptCenterState.versions = Array.isArray(_vs) ? _vs : [];
     } catch (e) { /* 预选失败不阻断 */ }
   }
+  // V6.8 S1-9（R23）：软件升级带来新的出厂版本、而某个模板当前用的是客户自建版本时，顶部提示，不自动覆盖
+  var _factoryNotices = [];
+  try {
+    var _fnRes = await window.api.prompt.getFactoryNotices();
+    _factoryNotices = (_fnRes && _fnRes.ok && Array.isArray(_fnRes.data)) ? _fnRes.data : [];
+  } catch (e) { _factoryNotices = []; }
   el.innerHTML =
     '<div class="page-container flex-col h-full">' +
+    _factoryNoticeBannerHtml(_factoryNotices) +
     // V6.7 I1：这两个页签原本自己用内联三元拼「主色 + 下划线」，是全仓库第四套页签写法，
     // 改 CSS 时改不到它（`.tab-btn` 这个类在 styles.css 里根本没有规则）。现改用与
     // 模型治理/备份中心同一套 `pm-tab-bar` / `pm-tab-btn`，选中态由 CSS 统一给。
@@ -58,6 +65,29 @@ async function renderPromptCenter() {
   if (_pcActiveTab === 'domain') {
     renderDomainBlockPanel();
   }
+}
+
+function _factoryNoticeBannerHtml(notices) {
+  if (!notices || !notices.length) return '';
+  var names = notices.map(function(n) { return escapeHtml(n.template_name || n.template_code); }).join('、');
+  return '<div role="status" style="display:flex;align-items:center;gap:10px;padding:9px 12px;margin-bottom:10px;border:1px solid var(--warning,#EF9F27);border-radius:6px;background:color-mix(in srgb, var(--warning) 8%, transparent);font-size:calc(12px * var(--font-scale))">' +
+    '<span style="flex:1">' + window.t('有新的出厂版本，可对比后决定：') + names + '。' +
+      window.t('你正在使用的是本厂版本，系统不会自动替换；可在版本列表里对比出厂版本，或点「恢复出厂」。') + '</span>' +
+    '<button class="btn btn-outline btn-sm" ' + gwAction('prompt.ackFactoryNotices') + '>' + window.t('知道了') + '</button>' +
+  '</div>';
+}
+
+// 最新出厂版本号：出厂版本里「出厂版本 rN」最大者（历史首版视为 r1）
+function _pcLatestFactoryVersionNo(versions) {
+  var best = null, bestRev = -1;
+  (versions || []).forEach(function(v) {
+    if (!v.is_system_seed) return;
+    var m = /^出厂版本 r(\d+)/.exec(String(v.version_note || ''));
+    var rev = m ? parseInt(m[1], 10) : 1;
+    var no = parseInt(String(v.version_no).replace(/^v/i, ''), 10) || 0;
+    if (rev > bestRev || (rev === bestRev && no > (parseInt(String(best).replace(/^v/i, ''), 10) || 0))) { bestRev = rev; best = v.version_no; }
+  });
+  return best;
 }
 
 function _buildPromptTemplatesTab() {
@@ -171,7 +201,7 @@ function renderPromptTemplateDetail() {
         '</label>' +
         '<div class="version-info" style="flex:1;min-width:0">' +
           '<span class="version-no">v' + escapeHtml(v.version_no) + '</span>' +
-          (v.is_system_seed ? '<span class="seed-badge">' + window.t('种子') + '</span>' : '') +
+          (v.is_system_seed ? '<span class="seed-badge">' + window.t('出厂') + '</span>' : '') +
           '<div class="version-meta">' + escapeHtml(v.version_note || window.t('无备注')) + ' · ' + formatDate(v.created_at) + '</div>' +
           (winRateHtml ? '<div style="margin-top:2px">' + winRateHtml + '</div>' : '') +
         '</div>' +
@@ -189,7 +219,12 @@ function renderPromptTemplateDetail() {
         '</div>';
     }
   }
-  html += '<div style="margin-top:12px"><button class="btn btn-primary btn-sm" ' + gwAction('prompt.showCreateVersionModal', t.template_code) + '>+ ' + window.t('新建版本') + '</button></div>';
+  var _latestFactoryNo = _pcLatestFactoryVersionNo(promptCenterState.versions);
+  html += '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" ' + gwAction('prompt.showCreateVersionModal', t.template_code) + '>+ ' + window.t('新建版本') + '</button>' +
+    (_latestFactoryNo && t.active_version_no !== _latestFactoryNo
+      ? '<button class="btn btn-outline btn-sm" ' + gwAction('prompt.restoreFactory', t.template_code) + ' title="' + escapeHtml(window.t('切回最新出厂版本；你自己的版本都保留')) + '">' + window.t('恢复出厂') + '</button>'
+      : '') +
+    '</div>';
   html += '</div>';
   return html;
 }
@@ -206,6 +241,23 @@ window.activatePromptVersion = async function(templateCode, versionNo) {
     showToast(t('版本已激活'), 'success');
     selectPromptTemplate(templateCode);
   } catch (e) { showToast(t('激活失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+};
+
+// V6.8 S1-9：恢复出厂 = 激活最新出厂版本（与「激活」同一道一次性令牌门槛）；客户自己的版本全部保留
+window.restorePromptFactory = async function(templateCode) {
+  var token = await requestCapabilityToken('prompt.activate', t('恢复出厂会切换到最新出厂版本，改变后续所有模型调用使用的提示词（你自己的版本都会保留），请输入密码确认'));
+  if (!token) return;
+  try {
+    var res = await window.api.prompt.restoreFactory(templateCode, token);
+    if (res && res.ok === false) { showToast(t('恢复出厂失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+    showToast(t('已恢复到最新出厂版本'), 'success');
+    renderPromptCenter();
+  } catch (e) { showToast(t('恢复出厂失败：') + gwApiErr(e, t('未知错误')), 'error'); }
+};
+
+window.ackPromptFactoryNotices = async function() {
+  try { await window.api.prompt.ackFactoryNotices(); } catch (e) { /* 提示是次要信息，失败不打扰 */ }
+  renderPromptCenter();
 };
 
 window.viewPromptVersionDetail = async function(templateCode, versionNo) {
@@ -523,6 +575,8 @@ gwRegisterActions({
   'prompt.toggleDiffVersion': function (versionNo) { toggleDiffVersion(versionNo); },
   'prompt.activateVersion': function (templateCode, versionNo) { activatePromptVersion(templateCode, versionNo); },
   'prompt.viewVersionDetail': function (templateCode, versionNo) { viewPromptVersionDetail(templateCode, versionNo); },
+  'prompt.restoreFactory': function (templateCode) { restorePromptFactory(templateCode); },
+  'prompt.ackFactoryNotices': function () { ackPromptFactoryNotices(); },
   'prompt.versionPagePrev': function () { _promptVersionPage--; renderPromptCenter(); },
   'prompt.versionPageNext': function () { _promptVersionPage++; renderPromptCenter(); },
   'prompt.showCreateVersionModal': function (templateCode) { showCreateVersionModal(templateCode); },

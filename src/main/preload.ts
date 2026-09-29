@@ -262,8 +262,6 @@ contextBridge.exposeInMainWorld('api', {
     // V6.2 W6：只读图谱版本差异/MOC 预览，发布必须走配置变更集四眼流程。
     previewVersionMoc: (input: unknown) => ipcRenderer.invoke('graph:previewVersionMoc', input),
     // ── Phase 5.5 旧表退役 ──
-    getRetirementStatus: ()                               => ipcRenderer.invoke('graph:getRetirementStatus'),
-    retireOldTables:     (token?: string)                 => ipcRenderer.invoke('graph:retireOldTables', token),
     // #10：管理员重置为内置工艺图谱（清空+重新播种），需 Capability Token op='graph.reset'
     resetToBuiltin:      (token?: string)                 => ipcRenderer.invoke('graph:resetToBuiltin', token),
     // ── CogniGraph Builder P0：节点-测点绑定 + 批量坐标 ──
@@ -415,6 +413,10 @@ contextBridge.exposeInMainWorld('api', {
     getVersionDetail: (templateCode: string, versionNo: string) => ipcRenderer.invoke('prompt:getVersionDetail', templateCode, versionNo),
     createVersion: (data: unknown) => ipcRenderer.invoke('prompt:createVersion', data),
     activateVersion: (templateCode: string, versionNo: string, capabilityToken?: string) => ipcRenderer.invoke('prompt:activateVersion', templateCode, versionNo, capabilityToken),
+    // V6.8 S1-9（R23）：出厂版本提示 / 知道了 / 恢复出厂
+    getFactoryNotices: () => ipcRenderer.invoke('prompt:getFactoryNotices'),
+    ackFactoryNotices: () => ipcRenderer.invoke('prompt:ackFactoryNotices'),
+    restoreFactory: (templateCode: string, capabilityToken?: string) => ipcRenderer.invoke('prompt:restoreFactory', templateCode, capabilityToken),
     getProcessDomainBlock: () => ipcRenderer.invoke('prompt:getProcessDomainBlock'),
     setProcessDomainBlock: (processCode: string, text: string) => ipcRenderer.invoke('prompt:setProcessDomainBlock', processCode, text),
   },
@@ -869,7 +871,6 @@ contextBridge.exposeInMainWorld('api', {
   // O2：演示数据一键载入/清除（demo:* 命名空间，install/clear 需 Capability Token op=demo.manage + admin，status 只读免 token）
   demo: {
     status:  ()                => ipcRenderer.invoke('demo:status'),
-    install: (token?: string)  => ipcRenderer.invoke('demo:install', token),
     clear:   (token?: string)  => ipcRenderer.invoke('demo:clear', token),
   },
   // P0-B3：化验报告（LIMS）模板解析（写操作需 Capability Token op=historian.import）

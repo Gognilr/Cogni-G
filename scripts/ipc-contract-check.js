@@ -58,6 +58,24 @@ const RETIRED_PRELOAD_HANDLER_CHANNELS = Object.freeze([
 
 const BACKEND_ONLY_ALLOWLIST = Object.freeze([
   {
+    channel: 'graph:getRetirementStatus',
+    reason: 'V6.8 S1-7 removed the legacy-table retirement UI (graph management menu / dialogs); the handler and service stay backend-only, guarded by the V6.7 J1 graph.retire gate. Preload exposure retired per the R-C rule (no renderer consumer).',
+    owner: 'V6.8-S1-7',
+    reviewDate: '2026-12-31',
+  },
+  {
+    channel: 'graph:retireOldTables',
+    reason: 'V6.8 S1-7 removed the legacy-table retirement UI; the handler stays backend-only under the graph.retire license + capability gate. Preload exposure retired per the R-C rule.',
+    owner: 'V6.8-S1-7',
+    reviewDate: '2026-12-31',
+  },
+  {
+    channel: 'demo:install',
+    reason: 'V6.8 S1-6 removed the demo-data step from the first-run wizard (customers are production-only; demo/training moves to the sandbox). The handler stays; the preload bridge is re-exposed when the sandbox install flow (S2-4) consumes it.',
+    owner: 'V6.8-S1-6',
+    reviewDate: '2026-12-31',
+  },
+  {
     channel: 'task:archive',
     reason: 'The legacy direct archive channel is deliberately retained only to return a stable rejection; archiving must use task:transition with CAS and idempotency.',
     owner: 'W5-workflow-concurrency',

@@ -172,6 +172,8 @@ export class PromptTemplateRepository {
     reasoning_prompt: string;
     output_prompt: string;
     extra_prompt?: string;
+    /** V6.8 S1-9：出厂版本号标记（「出厂版本 rN」）；缺省为历史首版说明。 */
+    version_note?: string;
   }): { template: PromptTemplate; version: PromptTemplateVersion } {
     const db = getDatabase();
     const now = new Date().toISOString();
@@ -191,10 +193,11 @@ export class PromptTemplateRepository {
       INSERT INTO prompt_template_versions (template_code, version_no, role_prompt, task_prompt, data_prompt,
         reasoning_prompt, output_prompt, extra_prompt, version_note, created_by, created_at,
         is_system_seed, source_version_no, updated_at)
-      VALUES (?, 'v1', ?, ?, ?, ?, ?, ?, '系统默认首版模板', 'system', ?, 1, NULL, ?)
+      VALUES (?, 'v1', ?, ?, ?, ?, ?, ?, ?, 'system', ?, 1, NULL, ?)
     `).run(
       data.template_code, data.role_prompt, data.task_prompt, data.data_prompt,
-      data.reasoning_prompt, data.output_prompt, data.extra_prompt || null, now, now
+      data.reasoning_prompt, data.output_prompt, data.extra_prompt || null,
+      data.version_note || '系统默认首版模板', now, now
     );
 
     const version = db.prepare('SELECT * FROM prompt_template_versions WHERE id = ?').get(versionResult.lastInsertRowid) as PromptTemplateVersion;

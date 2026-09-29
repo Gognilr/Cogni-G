@@ -3,6 +3,9 @@ import { IpcContext } from '../ipc-context';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { promptManagementService } from '../../services/prompt-management-service';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
+import { parseIpcInput } from '../ipc-policy';
+import { z } from 'zod';
+import { ackFactoryNotices, listFactoryNotices, restoreFactoryVersion } from '../../services/prompt-factory-service';
 
 export function registerPromptHandlers(ctx: IpcContext): void {
 
@@ -54,6 +57,34 @@ export function registerPromptHandlers(ctx: IpcContext): void {
     const capErr = consumeCapabilityOrErr(capabilityToken, 'prompt.activate', { targetType: 'prompt_template', targetId: 0 });
     if (capErr) return capErr;
     return promptManagementService.rollbackVersion(templateCode, targetVersionNo);
+  });
+
+  // ── V6.8 S1-9（R23）：出厂版本提示与「恢复出厂」──────────────────────────────
+  // 顶部提示：当前激活的是客户自建版本、且软件升级带来了更高出厂版本号的模板（只读）。
+  ipcMain.handle('prompt:getFactoryNotices', (_event, input?: unknown) => {
+    const parsed = parseIpcInput(z.undefined().optional(), input); if (!parsed.ok) return parsed.result;
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    return ipcOk(listFactoryNotices());
+  });
+
+  // 客户点「知道了」：只记下已确认的出厂版本号，不改任何模板。
+  ipcMain.handle('prompt:ackFactoryNotices', (_event, input?: unknown) => {
+    const parsed = parseIpcInput(z.undefined().optional(), input); if (!parsed.ok) return parsed.result;
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    return ipcOk({ acknowledged: ackFactoryNotices() });
+  });
+
+  // 恢复出厂 = 激活最新出厂版本（客户的版本全部保留）。激活会改变最终出境提示词，
+  // 与 prompt:activateVersion 同一道门槛：登录 + 一次性 Capability Token（op=prompt.activate）。
+  ipcMain.handle('prompt:restoreFactory', (_event, templateCode: unknown, capabilityToken?: unknown) => {
+    const parsed = parseIpcInput(z.tuple([z.string().trim().min(1).max(120), z.string().max(512).optional()]), [templateCode, capabilityToken]);
+    if (!parsed.ok) return parsed.result;
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const capErr = consumeCapabilityOrErr(parsed.data[1], 'prompt.activate', { targetType: 'prompt_template', targetId: 0 });
+    if (capErr) return capErr;
+    const restored = restoreFactoryVersion(parsed.data[0]);
+    if (!restored) return ipcErr('NOT_FOUND', '该模板没有出厂版本可恢复');
+    return ipcOk(restored);
   });
 
   ipcMain.handle('prompt:getActiveTemplate', (_event, taskType: string, modelType?: string) => {

@@ -596,7 +596,7 @@ function renderDemoDataSection() {
           '<span id="settingDemoStatusText" style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('检测中…') + '</span>' +
         '</div>' +
         '<div class="settings-row" style="margin-top:4px">' +
-          '<div class="settings-label"><span>' + t('重新打开首启向导') + '</span><span>' + t('可重新走一遍演示数据载入与激活流程') + '</span></div>' +
+          '<div class="settings-label"><span>' + t('重新打开首启向导') + '</span><span>' + t('可重新走一遍许可证、工艺包、大模型与首份数据的装机步骤') + '</span></div>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('settings.openOnboarding') + '>' + t('打开向导') + '</button>' +
         '</div>' +
         (isAdmin ?
