@@ -191,7 +191,7 @@ interface NodeEntry {
 function loadNodeEntries(): NodeEntry[] {
   const db = getDatabase();
   const rows = db.prepare(
-    `SELECT node_id, node_name, node_code FROM cp_graph_nodes WHERE is_active = 1`
+    `SELECT node_id, display_name AS node_name, node_code FROM cp_graph_nodes WHERE is_active = 1`
   ).all() as Array<{ node_id: string; node_name: string; node_code: string }>;
   return rows;
 }

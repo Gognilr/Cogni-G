@@ -135,7 +135,7 @@
 |---|---|---:|---|---|---|---|
 | **S0-1** | 🔄（Claude Sonnet 5.5，推理强度低；2026-09-29；文件所有权：补丁 0002 涉及的全部源码/测试/`package.json`/`en.js`、`docs/V6.8/list.md`、复审文档、`test/domains/two-stage-dimensionless.js`、删除补丁中转件；实施完毕，定向门/反例/test:ui 已 exit 0，完整 `npm run verify` 因容器环境不可能 exit 0，待负责人 Windows 本机补跑；待 Opus 复核，记录见 §8「S0-1」） | **P0** | **合入 R15/R16**：`git am` 补丁 0001/0002，清理补丁中转件，改写云端记录为本地实测 | — | 方案 §3 S0-1；完整 verify + test:ui exit 0 | Sonnet ⚠ |
 | **S0-2** | ✅（2026-09-29 云端 Claude，本方案分支；A 级文档） | **P0** | **云端分支协作规则**：CLAUDE.md / AGENTS.md / 契约 §四.6 加「云端只推 `claude/` 分支、main 由负责人合并、须经本地完整门」 | — | `test:docs-truth` exit 0 | Opus |
-| **S0-3** | 🔄（Claude Sonnet 5.5，推理强度低；2026-09-29；文件所有权：`src/services/dpo-judge-service.ts`、`src/services/llm-extract-service.ts`、`src/main/ipc/llm-extract.ts`、`page-task-data-editor.js` 粘贴日志段、`en.js`、新增两道门与 `package.json` 接线、`docs/V6.8/list.md`；实施完毕，新门/反例/test:ui 已 exit 0，完整 verify 同上待 Windows 本机；待 Opus 复核，记录见 §8「S0-3」，含 5 项待裁定） | **P0** | **封堵两条出境旁路**：DPO 评判与日志抽取的云端路径服务端拒绝，只留本地模型；出站调用点白名单门 | — | 方案 §3 S0-3 | Sonnet ⚠ |
+| **S0-3** | 🔄（Claude Sonnet 5.5，推理强度低；2026-09-29；文件所有权：`src/services/dpo-judge-service.ts`、`src/services/llm-extract-service.ts`、`src/main/ipc/llm-extract.ts`、`page-task-data-editor.js` 粘贴日志段、`en.js`、新增两道门与 `package.json` 接线、`docs/V6.8/list.md`；实施完毕，新门/反例/test:ui 已 exit 0，完整 verify 同上待 Windows 本机；待 Opus 复核，记录见 §8「S0-3」，含待裁定 ③④⑤ 三项） | **P0** | **封堵两条出境旁路**：DPO 评判与日志抽取的云端路径服务端拒绝，只留本地模型；出站调用点白名单门 | — | 方案 §3 S0-3 | Sonnet ⚠ |
 | **S1-1** | ⬜ | **P1** | **导入确认页只显示一份确认表**；唯一单位自动选中（复审 F10） | S0-1 | 方案 §4 S1-1 | Sonnet |
 | **S1-2** | ⬜ | **P0** | **「开始分析」统一入口**：交接结果卡、任务列表、编辑器共用；策略预览仅在未覆盖/首次/主动时出现；C2 仍是唯一必经确认（复审 F6） | S0-1 | 方案 §4 S1-2 四条 + 反例 | Sonnet ⚠ |
 | **S1-3** | ⬜ | **P1** | **多模型默认只勾默认模型** | S0-1 | 方案 §4 S1-3 | Sonnet |
@@ -691,9 +691,9 @@
 - **运行时门** `test:v68-s0-outbound-bypass`（8 项，桩掉 `http.request`/`https.request`/`fetch` 数调用）：云端 provider 零 HTTP（DPO / 抽取各路）；路由的交互/深度模型指向云端 provider 也不被选中；本地路径照常（各恰好一次、目标为本地端点）；IPC 层拒绝与人话提示；界面与说明源码锁定。
 - 反例（见 `counterexamples/SUMMARY.txt`）：DPO 回到旧行为 → 红 ①②③；撤 `allowCloud` 拒绝 → 红 ④⑦；选模型不要求 local → 红 ⑤；`src` 临时新增 `fetch` 探针 → 白名单门红并指名文件；白名单文件里多一处调用 → 红。**如实：DPO 两层本地断言各撤一层仍零 HTTP（有意的纵深防御），两层都撤才转红。**
 - 验证：`npm run build`、`i18n:check`、`human:label-check`、`tsc` exit 0；两道新门 exit 0；`v57-s2b-phase8-access`、`v57-s2d1-ingest-access`、`v63-r2-reachability`、`v63-r2-preload-classification`、`rc-preload-governance` exit 0；`test:ui` exit 0；完整 verify 同 S0-1 的环境说明（443 步展开，与干净 HEAD 失败集一致）。**只标 🔄，待 Windows 本机完整门与 Opus 复核。**
-- **待裁定（负责人）**：
-  1. **日志抽取原先选模型的口径与方案不符**：旧代码在遗留表 `model_configs`（无 `provider_type` 列）里按路由里的 provider id 去找 `model_code`，而路由/编排器用的是 `modelConfigService` 的 provider id，两边通常对不上，「本地模型」既可能永远找不到、也无法证明它是本地。本次改为按 `modelConfigService` 的 `provider_type='local'` 选取（与 DPO、`ai-orchestrator` 同口径）——这是为让「只留本地」可被证明而做的最小改动，**请确认**；旧表 `model_configs` 未动。
-  2. **日志抽取的节点匹配查询有既有缺陷（与本批无关，未改）**：`loadNodeEntries` 查 `cp_graph_nodes.node_name`，该表列名是 `display_name`，查询恒抛错并被 `catch` 吞掉，导致即使本地模型返回合法 JSON 也被当成「解析失败」。粘贴日志识别实际很可能从未成功。是否另立任务修？
+- **待裁定与处置**（①②已处理，③④⑤仍待负责人）：
+  1. ✅ **已裁定（负责人 2026-09-29「按你建议执行」）· 日志抽取选模型口径**：旧代码在遗留表 `model_configs`（无 `provider_type` 列）里按路由 provider id 找 `model_code`，两边 id 通常对不上，且无法证明是本地。现按 `modelConfigService` 的 `provider_type='local'` 选取（与 DPO、`ai-orchestrator` 同口径）；旧表未动，别的功能照常读它。影响：只波及粘贴日志识别；此前几乎必然找不到模型，仅「只在旧表配了本地模型且路由 id 恰等于其代号」的用户会改为提示「需要本地模型」，到「模型接口配置」启用本地 provider 即可（未在真实库验证，属推断）。顺带修：provider 模型名不再按冒号切（Ollama 的 `qwen2.5:14b` 之类）。
+  2. ✅ **已修（同批）· 节点匹配查询列名**：`loadNodeEntries` 查 `cp_graph_nodes.node_name`，该表列名是 `display_name`，查询恒抛错并被 `catch` 吞掉，本地模型返回合法 JSON 也被当成「解析失败」。改为 `display_name AS node_name`；`test:v68-s0-outbound-bypass` 增加 ⑥ 的 `parse_ok` 断言与 ⑥b（事件按节点显示名匹配到图谱节点）共 9/9 exit 0；反例：把列名改回旧的 → 红在 ⑥、⑥b（`counterexamples/cx-s0b-C-nodecol.txt`，sha256 逐字节还原）。
   3. **`local:ping` 的探测地址由渲染层传入且未限定回环**（`local-model-health-service.ts`，只发 GET、不带密钥与任务数据，不属出境，但可探测任意主机）；另外「本地 provider」是使用者自己声明的类型，端点并未校验为回环/内网。是否要求本地 provider 端点必须为回环/内网地址？
   4. **DPO 语料标签**：方案优选对比存入 `distillation_corpus` 的候选文本是已还原的真实建议，却写 `desens_state='desensitized'`；而该表可经「反哺语料」导出。本批只堵了发往云端，语料标签与导出边界未动。是否纳入 S5-2 反哺语料导出的评审？
   5. `CdpGateway` 是独立应用，其出站调用未纳入本白名单门（本批只覆盖主应用 `src`）。

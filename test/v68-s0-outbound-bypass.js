@@ -14,7 +14,8 @@
  *   ③ DPO：云端为默认、本地也启用时，只向本地端点发一次请求，云端零请求；
  *   ④ 抽取：allowCloud=true 一律拒绝，零 HTTP（哪怕云端已配置且路由指向它）；
  *   ⑤ 抽取：路由的交互/深度模型指向云端 provider、且没有本地模型 → 无模型，零 HTTP；
- *   ⑥ 抽取：启用本地 provider → 恰好一次 fetch，目标为本地端点，结果标 local；
+ *   ⑥ 抽取：启用本地 provider → 恰好一次 fetch，目标为本地端点，结果标 local，合法 JSON 解析成功；
+ *   ⑥b 抽取：事件按节点显示名匹配到图谱节点（修 cp_graph_nodes 列名缺陷）；
  *   ⑦ 抽取 IPC：allowCloud=true → CLOUD_EXTRACT_NOT_ALLOWED；无本地模型 → 人话提示，不再返回 requireCloudConfirm；
  *   ⑧ 界面与说明源码锁定：粘贴日志不再有「改用云端」确认、决策页不再说云端裁判。
  */
@@ -171,7 +172,24 @@ app.whenReady().then(async () => {
         assert.deepStrictEqual(calls[0], { via: 'fetch', host: '127.0.0.1' });
         assert.strictEqual(result.source, 'local');
         assert.strictEqual(result.model_used, 'qwen2.5:14b');
-        // 不断言 parse_ok：loadNodeEntries 查询 cp_graph_nodes.node_name（该表列名是 display_name）是与本批无关的既有缺陷，已记待裁定。
+        assert.strictEqual(result.parse_ok, true, '本地模型返回合法 JSON 应解析成功（曾因节点匹配查错列名恒判失败）');
+      } finally { removeStubs(); setLocalEnabled(false); }
+    });
+
+    await test('⑥b 抽取：合法 JSON 解析成功，工况事件按节点显示名匹配到图谱节点（修 cp_graph_nodes 列名）', async () => {
+      const db = database.getDatabase();
+      db.prepare(`INSERT INTO cp_graph_nodes (node_id, node_type, display_name, node_code, process_code, is_active)
+        VALUES ('s0-node-1', 'equipment', '2号加热炉', 'F-102', 's0-proc', 1)`).run();
+      const reply = JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+        events: [{ event_type: 'drum_switch', description: '08:30 切鼓', affected_node_names: ['2号加热炉'] }], values: [] }) } }] });
+      setLocalEnabled(true);
+      installStubs(reply); resetCalls();
+      try {
+        const result = await extractFromText({ text: extractText, taskId: 1, allowCloud: false });
+        assert.strictEqual(result.parse_ok, true);
+        const match = result.events[0].node_matches[0].match;
+        assert.ok(match && match.node_id === 's0-node-1', `应匹配到 2号加热炉：${JSON.stringify(match)}`);
+        assert.strictEqual(calls.length, 1);
       } finally { removeStubs(); setLocalEnabled(false); }
     });
 

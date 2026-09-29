@@ -27,3 +27,7 @@ B2 dist/services/llm-extract-service.js 选模型不再要求 provider_type=loca
 【S0-3 · 出站调用点白名单静态门】node test/v68-s0-outbound-callsite-whitelist.js
 C  在 src/services 临时新增 __s0-probe.ts（含 fetch 调用）  exit=1；转红 ②，指名 src/services/__s0-probe.ts:1；探针文件已删除
 D  在白名单文件 llm-extract-service.ts 末尾追加一处 fetch   exit=1；转红 ③「登记 1 处，实际 2 处（行 292,399）」；已从备份还原（sha256 一致）
+
+【S0-3 后续 · 待裁定②：节点匹配列名】门 test:v68-s0-outbound-bypass
+E  dist/services/llm-extract-service.js 把 display_name AS node_name 改回 node_name   exit=1；转红 ⑥（parse_ok）、⑥b（节点匹配）
+   f4affe1cc90d12f73c3c02cab7e8b90ef38a8c2f5b8587837acc2e9e515d87de / 72e2eedf49fef6741c617d97974c391b06e9d9bfcdd50ad8e971effd93fa1859 / f4affe1c…87de
