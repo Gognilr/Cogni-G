@@ -1,0 +1,24 @@
+# R27 反例 B：开工清单删掉「配置大模型」一项（把大模型当成不需要），跑 test/v68-s1-onboarding-steps.js
+# sha256 before=20696bd49cf7ceea9cdbf673f5b9d9bdb809ffb580e0980a565709669b04cb38
+  ✓ ① 管理员三步条，且不再有「安装演示数据」「配置大模型」两步
+  ✓ ② 打包版正式模式无许可证：不可跳过；非打包版可跳过
+  ✓ ③ 打包版正式模式无有效许可证 → 自动打开向导（哪怕展示过、已有任务）；有效许可证 → 不打扰
+  ✓ ④ 导入失败停在这一步并显示原因；成功进入工艺包
+  ✓ ⑤ 该挡的仍挡：必需许可证的一步，直接调用 _owGoStep 也越不过去
+  ✗ ⑥ R27：向导不碰大模型配置，装配完工艺包直达首份数据；该挡的仍挡
+    AssertionError [ERR_ASSERTION]: 开工清单仍须列出配置大模型并给直达按钮
+    at /home/user/Cogni-G/test/v68-s1-onboarding-steps.js:155:12
+    at async test (/home/user/Cogni-G/test/v68-s1-onboarding-steps.js:25:9)
+    at async /home/user/Cogni-G/test/v68-s1-onboarding-steps.js:139:3
+  ✓ ⑦ 第三步「打开数据导入」直达数据接入的三步导入视图
+  ✗ ⑧ 开工清单：按库状态打勾；读不到按未完成；全部完成后隐藏；操作员不显示
+    AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+4 !== 5
+
+    at /home/user/Cogni-G/test/v68-s1-onboarding-steps.js:174:12
+    at test (/home/user/Cogni-G/test/v68-s1-onboarding-steps.js:25:15)
+    at /home/user/Cogni-G/test/v68-s1-onboarding-steps.js:170:9
+[V68-S1-ONBOARDING-STEPS] 6/8 通过
+exit=1
+# restored sha256=20696bd49cf7ceea9cdbf673f5b9d9bdb809ffb580e0980a565709669b04cb38 restored_identical=yes

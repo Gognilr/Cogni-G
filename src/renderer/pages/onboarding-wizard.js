@@ -1,15 +1,16 @@
 // ─────────────────────────────────────────────────────────────────────
-// onboarding-wizard.js — 首启向导（V5.1 U1；V6.8 S1-6 / R19 / R20 改为四步）
+// onboarding-wizard.js — 首启向导（V5.1 U1；V6.8 S1-6 / R19 / R20；R27 去掉大模型一步，改为三步）
 //
-// 管理员四步：①导入许可证（打包版正式模式下必需、不可跳过；开发/测试环境可跳过，避免 UI 冒烟被卡）
-// ②从随包清单选择并载入工艺包（pack.listBundled/importBundled）③配置大模型（含「测试连接」，可稍后配置）
-// ④导入第一份数据（直接打开数据接入的三步导入）。不再有演示数据这一步：客户只有正式模式，
-// 演示/培训走沙盘（沙盘内固定演示模式，见 S2-4）。操作员无 pack.import 权限，只看「开始使用」。
+// 管理员三步：①导入许可证（打包版正式模式下必需、不可跳过；开发/测试环境可跳过，避免 UI 冒烟被卡）
+// ②从随包清单选择并载入工艺包（pack.listBundled/importBundled）③导入第一份数据（直接打开数据接入的三步导入）。
+// 首次安装不需要设置大模型接口（R27）：到开始分析时再按需配置——「选择发送方式」里没有已启用模型时
+// 直接给「前往模型配置」入口，也可以离线导出；驾驶舱开工清单保留「配置大模型」一项。
+// 不再有演示数据这一步：客户只有正式模式，演示/培训走沙盘（沙盘内固定演示模式，见 S2-4）。
+// 操作员无 pack.import 权限，只看「开始使用」。
 //
 // Token 时序（沿用 Opus 契约）：需要 Capability Token 的一步（pack.import）当场取 30s 一次性 token，
 // 不预取、不跨步复用；withCapability 返回 null（用户取消二次验证）或 IPC !ok → 停在当前步，
-// 不静默跳过、不回滚已完成步。许可证导入与模型保存走各自既有接口的授权（admin），API 密钥只从输入框读取、
-// 提交后立即清空，不进入向导状态、不写日志。
+// 不静默跳过、不回滚已完成步。许可证导入走既有接口的授权（admin）。
 //
 // 铁律：只消费既有 window.api.*；组件复用 gwButton；用户可输入的内容进 HTML 前一律 escapeHtml；
 // i18n 用 t()，本文件顶层无 t 形参遮蔽，直接用全局 t()。
@@ -25,7 +26,6 @@
       step: 1, licenseValid: false, licenseChecked: false, licenseError: '', licenseBusy: false,
       packs: [], packListFailed: false, packFile: null, packName: '', processCode: '',
       importedPackFile: null, packImported: false,
-      providers: [], providerId: '', llmTested: false, llmMessage: '', llmBusy: false,
       sourcePage: typeof opts.sourcePage === 'string' ? opts.sourcePage : null,
       intent: typeof opts.intent === 'string' ? opts.intent : null
     };
@@ -71,7 +71,7 @@
     opts = opts && typeof opts === 'object' ? opts : {};
     try { localStorage.setItem(LS_SHOWN_KEY, '1'); } catch (e) {}
     _ow = _owFreshState(opts);
-    if (!currentUserInfo || currentUserInfo.role !== 'admin') _ow.step = 4;
+    if (!currentUserInfo || currentUserInfo.role !== 'admin') _ow.step = 3;
     await _owRefreshStatus();
     _owRender();
   };
@@ -104,16 +104,8 @@
     _owRender();
   };
 
-  window._owSelectProvider = function (id) {
-    _ow.providerId = typeof id === 'string' ? id : '';
-    _ow.llmTested = false;
-    _ow.llmMessage = '';
-    _owRender();
-  };
-
   gwRegisterActions({
     'onboarding.selectPack': function (el) { window._owSelectPack(el && el.value); },
-    'onboarding.selectProvider': function (el) { window._owSelectProvider(el && el.value); },
   });
 
   async function _owRefreshStatus() {
@@ -145,17 +137,7 @@
         _ow.packs = [];
       }
     } catch (e) { _ow.packListFailed = true; _ow.packs = []; }
-    try {
-      var mr = (window.api && window.api.model && window.api.model.listProviders) ? await window.api.model.listProviders() : [];
-      _ow.providers = Array.isArray(mr) ? mr : [];
-      if (!_ow.providerId) {
-        var pick = _ow.providers.filter(function (p) { return p && p.enabled && p.is_default; })[0]
-          || _ow.providers.filter(function (p) { return p && p.enabled; })[0]
-          || _ow.providers[0];
-        _ow.providerId = pick ? pick.id : '';
-      }
-    } catch (e) { _ow.providers = []; }
-    // 已完成的步骤自动跳过：许可证有效 → 工艺包；工艺包已载入 → 大模型
+    // 已完成的步骤自动跳过：许可证有效 → 工艺包；工艺包已载入 → 第一份数据
     if (_ow.step === 1 && _ow.licenseValid) _ow.step = 2;
     if (_ow.step === 2 && _ow.packImported) _ow.step = 3;
   }
@@ -164,8 +146,7 @@
     var steps = [
       { key: 1, label: '导入许可证' },
       { key: 2, label: '选择工艺包' },
-      { key: 3, label: '配置大模型' },
-      { key: 4, label: '导入第一份数据' }
+      { key: 3, label: '导入第一份数据' }
     ];
     return '<div class="flow-steps" style="margin-bottom:16px;flex-wrap:wrap">' + steps.map(function (s) {
       var state = s.key < _ow.step ? 'done' : (s.key === _ow.step ? 'active' : 'todo');
@@ -228,31 +209,7 @@
       selection + emptyNotice + selectedStatus;
   }
 
-  // ── ③ 大模型 ──
-  function _owLlmBody() {
-    var options = _ow.providers.map(function (p) {
-      if (!p || !p.id) return '';
-      var label = (p.name || p.id) + (p.model_name ? ' · ' + p.model_name : '') + (p.provider_type === 'local' ? ' · ' + t('本地') : '');
-      return '<option value="' + escapeHtml(p.id) + '"' + (p.id === _ow.providerId ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
-    }).join('');
-    var current = null;
-    for (var i = 0; i < _ow.providers.length; i++) { if (_ow.providers[i] && _ow.providers[i].id === _ow.providerId) current = _ow.providers[i]; }
-    var needKey = !!(current && current.provider_type !== 'local');
-    var keyHtml = needKey
-      ? '<label for="owApiKey" style="display:block;font-size:calc(12px * var(--font-scale));margin:10px 0 5px;color:var(--text-secondary)">' + escapeHtml(t('接口密钥')) + '</label>' +
-        '<input id="owApiKey" type="password" autocomplete="off" class="gw-input" style="width:100%;box-sizing:border-box" placeholder="' +
-        escapeHtml(current && current.api_key_configured ? t('已配置；留空则沿用') : t('粘贴大模型接口密钥')) + '">'
-      : '';
-    return _owLead('cpu', '配置大模型',
-      '选择要用来做分析的大模型并测试连接。也可以点「稍后配置」，之后在「系统设置 → 大模型」里配置；没有大模型时无法开始分析。') +
-      '<label for="owProviderSelect" style="display:block;font-size:calc(12px * var(--font-scale));margin:10px 0 5px;color:var(--text-secondary)">' + escapeHtml(t('选择大模型')) + '</label>' +
-      '<select id="owProviderSelect" class="gw-select" style="width:100%" ' + gwAction.on('change', 'onboarding.selectProvider') + ' ' + (_ow.providers.length ? '' : 'disabled') + '>' +
-        (options || '<option value="">' + escapeHtml(t('暂无可选的大模型')) + '</option>') + '</select>' +
-      keyHtml +
-      (_ow.llmMessage ? '<div role="status" style="margin-top:8px;font-size:calc(12px * var(--font-scale));color:' + (_ow.llmTested ? 'var(--success)' : 'var(--warning,#d97706)') + '">' + escapeHtml(_ow.llmMessage) + '</div>' : '');
-  }
-
-  // ── ④ 第一份数据 ──
+  // ── ③ 第一份数据 ──
   function _owDataBody() {
     return _owLead('upload', '导入第一份数据',
       '从「数据接入」选一份 DCS/历史数据文件：系统自动识别表头，只在第一次问你确认对应关系，之后同格式文件不再询问；导入后一步就能用这份数据建任务并开始分析。') +
@@ -288,18 +245,11 @@
         onclick: _ow.packImported ? '_owGoStep(3)' : '_owDoImportPack()', disabled: !_ow.packImported && !_ow.packFile
       }) + gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(1)' }) +
         gwButton({ label: '跳过本向导', variant: 'outline', onclick: '_owSkip()' });
-    } else if (_ow.step === 3) {
-      body = _owStepperHtml() + _owLlmBody();
-      footer = gwButton({
-        label: _ow.llmTested ? '下一步' : '保存并测试连接', variant: 'primary',
-        onclick: _ow.llmTested ? '_owGoStep(4)' : '_owDoSaveAndTestLlm()', disabled: _ow.llmBusy || (!_ow.llmTested && !_ow.providerId)
-      }) + gwButton({ label: '稍后配置', variant: 'outline', onclick: '_owGoStep(4)' }) +
-        gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(2)' });
     } else {
       body = _owStepperHtml() + _owDataBody();
       footer = gwButton({ label: '打开数据导入', variant: 'primary', onclick: '_owOpenImport()' }) +
         gwButton({ label: '稍后再说', variant: 'outline', onclick: '_owFinish()' }) +
-        gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(3)' });
+        gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(2)' });
     }
     // 必需的许可证一步不允许点遮罩/Esc 关掉；其余步骤可以
     showModal(title, '<div style="min-width:360px;max-width:440px">' + body + '</div>', footer, false, { dismissible: !mustImportLicense });
@@ -392,34 +342,7 @@
     _owRender();
   };
 
-  // ── ③ 保存并测试大模型连接（密钥只从输入框读取，用后清空，不进入状态）──
-  window._owDoSaveAndTestLlm = async function () {
-    if (!_ow.providerId || _ow.llmBusy) return;
-    var keyBox = document.getElementById('owApiKey');
-    var apiKey = keyBox ? String(keyBox.value || '') : '';
-    var config = { id: _ow.providerId, enabled: true };
-    if (apiKey) config.api_key = apiKey;   // 留空 → 服务端保留已存密钥
-    if (keyBox) keyBox.value = '';
-    apiKey = '';
-    _ow.llmBusy = true; _ow.llmMessage = t('正在保存并测试连接…'); _ow.llmTested = false;
-    _owRender();
-    var ok = false;
-    var message = '';
-    try {
-      var saved = await window.api.model.saveProvider(config);
-      if (saved && saved.ok === false) throw Object.assign(new Error(saved.errorMsg || saved.error || ''), { envelope: saved });
-      var test = await window.api.model.testConnection(_ow.providerId);
-      ok = !!(test && test.success);
-      message = ok ? t('连接成功，可以用它开始分析') : t('连接失败：') + ((test && test.message) ? String(test.message) : t('未知错误'));
-    } catch (e) {
-      message = t('保存或测试失败：') + gwApiErr(e && e.envelope ? e.envelope : e, t('未知错误'));
-    }
-    _ow.llmBusy = false; _ow.llmTested = ok; _ow.llmMessage = message;
-    if (ok) await _owRefreshStatus();
-    _owRender();
-  };
-
-  // ── ④ 打开数据接入的三步导入 ──
+  // ── ③ 打开数据接入的三步导入 ──
   window._owOpenImport = function () {
     closeModal();
     window._dgPipelineView = 'operator';

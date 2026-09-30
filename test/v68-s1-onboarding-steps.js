@@ -1,16 +1,19 @@
 'use strict';
 
 /**
- * V6.8 S1-6 · 首启向导四步（许可证 → 工艺包 → 大模型 → 首份数据）与驾驶舱「开工清单」（R19 / R20）。
+ * V6.8 S1-6 · 首启向导与驾驶舱「开工清单」（R19 / R20）；R27（2026-09-30）去掉大模型一步，
+ * 首启向导改为三步（许可证 → 工艺包 → 首份数据），首次安装不需要设置大模型接口。
  *
- *   ① 管理员四步条；不再有「安装演示数据」一步（演示走沙盘）；
+ *   ① 管理员三步条；不再有「安装演示数据」「配置大模型」两步（演示走沙盘，大模型按需配置）；
  *   ② 打包版正式模式且没有有效许可证：许可证一步不可跳过（无「暂时跳过」、弹窗不可点遮罩关闭），
  *      非打包版（开发/测试）可以跳过——UI 冒烟不被卡；
  *   ③ 打包版正式模式没有有效许可证 → 自动打开向导（哪怕本机展示过、库里已有任务）；有效许可证 → 不再打扰；
  *   ④ 许可证导入失败停在这一步并显示原因；成功则进入工艺包；
  *   ⑤ 该挡的仍挡：必需许可证的一步，任何入口（含直接调用 _owGoStep）都越不过去；
- *   ⑥ 大模型一步：保存时密钥只发给 saveProvider 且输入框立刻清空；连接失败不能点「下一步」；可「稍后配置」；
- *   ⑦ 第四步「打开数据导入」直达数据接入的三步导入视图；
+ *   ⑥ R27：向导全程不读、不写、不测任何大模型配置（不调 listProviders / saveProvider / testConnection，
+ *      没有密钥输入框）；装配完工艺包直接进入「导入第一份数据」；
+ *      该挡的仍挡：开工清单仍列「配置大模型」，没有已启用模型时「选择发送方式」的在线直发仍不可选并给配置入口；
+ *   ⑦ 第三步「打开数据导入」直达数据接入的三步导入视图；
  *   ⑧ 开工清单：五项按库状态打勾；读不到的按未完成；全部完成后整张卡隐藏；操作员不显示。
  */
 const assert = require('assert');
@@ -26,7 +29,7 @@ async function test(name, run) {
 function boot(over) {
   over = over || {};
   const view = { title: '', body: '', footer: '', opts: null };
-  const log = { imports: [], saves: [], tests: [], pages: [], opened: 0 };
+  const log = { imports: [], saves: [], tests: [], lists: 0, pages: [], opened: 0 };
   const keyBox = { value: 'sk-secret-123' };
   const licenseBox = { value: over.licenseText === undefined ? '{"lic":1}' : over.licenseText };
   const env = loadRenderer(['src/renderer/pages/onboarding-wizard.js'], {
@@ -56,7 +59,7 @@ function boot(over) {
           importBundled: async () => ({ ok: true, data: { manifest: { process_code: 'fcc', pack_name: '催化裂化' } } }),
         },
         model: {
-          listProviders: async () => over.providers || [{ id: 'p1', name: '云端A', model_name: 'm', enabled: false, is_default: false, provider_type: 'cloud' }],
+          listProviders: async () => { log.lists++; return over.providers || [{ id: 'p1', name: '云端A', model_name: 'm', enabled: false, is_default: false, provider_type: 'cloud' }]; },
           saveProvider: async (c) => { log.saves.push(c); return { ok: true }; },
           testConnection: async (id) => { log.tests.push(id); return over.testResult || { success: true, message: 'ok' }; },
         },
@@ -70,11 +73,13 @@ function boot(over) {
 }
 
 (async () => {
-  await test('① 管理员四步条，且不再有「安装演示数据」一步', async () => {
+  await test('① 管理员三步条，且不再有「安装演示数据」「配置大模型」两步', async () => {
     const t = boot({ licenseValid: true, packImported: true });
     await t.open();
-    for (const label of ['导入许可证', '选择工艺包', '配置大模型', '导入第一份数据']) assert.ok(t.view.body.includes(label), `缺少步骤：${label}`);
+    for (const label of ['导入许可证', '选择工艺包', '导入第一份数据']) assert.ok(t.view.body.includes(label), `缺少步骤：${label}`);
     assert.ok(!/演示/.test(t.view.body + t.view.footer), '不得再出现演示数据的说法');
+    assert.ok(!t.view.body.includes('配置大模型'), '首启向导不得再有配置大模型一步（R27）');
+    assert.ok(!t.view.body.includes('flow-step-no">4<'), '步骤条只有三步');
   });
 
   await test('② 打包版正式模式无许可证：不可跳过；非打包版可跳过', async () => {
@@ -131,29 +136,32 @@ function boot(over) {
     assert.ok(dev.view.body.includes('选择随包工艺包'), '非打包版可以跳过');
   });
 
-  await test('⑥ 大模型一步：密钥只发给 saveProvider 并立刻清空；连接失败不能下一步；可稍后配置', async () => {
+  await test('⑥ R27：向导不碰大模型配置，装配完工艺包直达首份数据；该挡的仍挡', async () => {
+    const fs = require('fs');
+    const path = require('path');
+    const t = boot({ packaged: true, licenseValid: false, packImported: false });
+    await t.open();
+    await t.env.window._owDoImportLicense();
+    t.env.window._owSelectPack('fcc.cgpack');
+    await t.env.window._owDoImportPack();
+    assert.ok(t.view.body.includes('导入第一份数据') && t.view.footer.includes('打开数据导入'), '装配完工艺包应直接进入导入第一份数据');
+    for (let n = 1; n <= 4; n++) { t.env.window._owGoStep(n); assert.ok(!/owApiKey|owProviderSelect|接口密钥/.test(t.view.body), `第 ${n} 步不得出现大模型配置`); }
+    assert.deepStrictEqual([t.log.lists, t.log.saves.length, t.log.tests.length], [0, 0, 0], '向导不得读取、保存或测试大模型配置');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'pages', 'onboarding-wizard.js'), 'utf8');
+    assert.ok(!/api\.model\.|_owDoSaveAndTestLlm|_owLlmBody|onboarding\.selectProvider/.test(src), '向导源码不得再接入大模型配置接口');
+    // 该挡的仍挡：大模型只是挪到「用时再配」，不是不需要
+    const dash = loadRenderer(['src/renderer/pages/page-dashboard.js'], { window: { api: {} } });
+    const item = dash.window.dashStartupChecklist({}).items.find((i) => i.key === 'model');
+    assert.ok(item && item.label === '配置大模型' && item.button === '去配置', '开工清单仍须列出配置大模型并给直达按钮');
+    const tc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'pages', 'page-task-center.js'), 'utf8');
+    assert.ok(/var onlineDisabled = !hasProviders;/.test(tc), '没有已启用模型时在线直发必须不可选');
+    assert.ok(tc.includes("gwAction('task.goToModelConfig')") && tc.includes('暂无已启用的大模型'), '没有已启用模型时必须给前往模型配置的入口');
+  });
+
+  await test('⑦ 第三步「打开数据导入」直达数据接入的三步导入视图', async () => {
     const t = boot({ licenseValid: true, packImported: true });
     await t.open();
     t.env.window._owGoStep(3);
-    assert.ok(t.view.body.includes('接口密钥') && t.view.body.includes('选择大模型'));
-    await t.env.window._owDoSaveAndTestLlm();
-    assert.deepStrictEqual(JSON.parse(JSON.stringify(t.log.saves[0])), { id: 'p1', enabled: true, api_key: 'sk-secret-123' });
-    assert.strictEqual(t.keyBox.value, '', '密钥输入框必须立刻清空');
-    assert.ok(!t.view.body.includes('sk-secret-123'), '密钥不得出现在界面里');
-    assert.ok(t.view.footer.includes('data-on="_owGoStep(4)">下一步'), '连接成功后应可下一步');
-    const fail = boot({ licenseValid: true, packImported: true, testResult: { success: false, message: '401' } });
-    await fail.open();
-    fail.env.window._owGoStep(3);
-    await fail.env.window._owDoSaveAndTestLlm();
-    assert.ok(fail.view.body.includes('连接失败：401'));
-    assert.ok(!fail.view.footer.includes('data-on="_owGoStep(4)">下一步') && fail.view.footer.includes('保存并测试连接'), '连接失败不能点下一步');
-    assert.ok(fail.view.footer.includes('稍后配置'), '仍可稍后配置');
-  });
-
-  await test('⑦ 第四步「打开数据导入」直达数据接入的三步导入视图', async () => {
-    const t = boot({ licenseValid: true, packImported: true });
-    await t.open();
-    t.env.window._owGoStep(4);
     assert.ok(t.view.body.includes('导入第一份数据') && t.view.footer.includes('打开数据导入'));
     t.env.window._owOpenImport();
     assert.deepStrictEqual([t.env.context._dgPipelineView, t.log.pages[0]], ['operator', 'page-data-gateway']);

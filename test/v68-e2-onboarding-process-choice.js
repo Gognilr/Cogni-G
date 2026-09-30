@@ -81,9 +81,11 @@ async function main() {
   harness.actions['onboarding.selectPack']({ value: 'fcc.cgpack' });
   assert(!/<button disabled>一键装配所选工艺<\/button>/.test(harness.view.footer), '选择 FCC 后应开放装配动作');
   await harness.win._owDoImportPack();
-  // V6.8 S1-6：向导不再有「安装演示数据」一步（客户只有正式模式，演示走沙盘）。装配完工艺包直接进入「配置大模型」，
-  // 且不得出现任何演示数据的说法（原断言守的是「不把其它工艺的演示数据误报为 FCC 配套数据」，现在该说法整体不存在）。
-  assert(harness.view.body.includes('配置大模型'), '装配完工艺包应进入配置大模型一步');
+  // V6.8 S1-6：向导不再有「安装演示数据」一步（客户只有正式模式，演示走沙盘）；R27 又去掉「配置大模型」一步，
+  // 装配完工艺包直接进入「导入第一份数据」，且不得出现任何演示数据的说法（原断言守的是「不把其它工艺的演示数据
+  // 误报为 FCC 配套数据」，现在该说法整体不存在）。
+  assert(harness.view.body.includes('导入第一份数据'), '装配完工艺包应进入导入第一份数据一步');
+  assert(!harness.view.body.includes('配置大模型'), '首启向导不得再有配置大模型一步（R27）');
   assert(!harness.view.body.includes('演示'), '向导不得再出现演示数据的说法');
 
   const importedFcc = makeHarness([{ ...fcc, imported: true }]);
