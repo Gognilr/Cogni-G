@@ -8,6 +8,10 @@ import { auditRepository } from '../repositories/audit-repository';
 import { historianImportService } from './historian-import-service';
 import { persistTaskEvidenceWindow } from './task-evidence-window';
 import { publishTaskFileEvidenceSnapshot } from './task-file-evidence-snapshot-service';
+import {
+  selectEvidenceWindow, loadReceiptSeries, steadyKeyFieldsFor, trendForCard,
+  type EvidenceWindowMode, type EvidenceWindowSelection,
+} from './file-evidence-window';
 
 export interface TaskImportHandoffInput {
   batch_id: number;
@@ -16,6 +20,8 @@ export interface TaskImportHandoffInput {
   task_id?: number;
   analysis_purpose: string;
   actor: { user_id: number; name: string };
+  /** V6.8 S3-6：证据时段。auto（默认）= 文件末段最近一段稳态时段，找不到退回整份；whole_file = 整份文件。 */
+  window_mode?: EvidenceWindowMode;
 }
 
 export interface TaskImportHandoffResult {
@@ -26,6 +32,8 @@ export interface TaskImportHandoffResult {
   added_field_count: number;
   linked_only: boolean;
   idempotent_replay: boolean;
+  /** V6.8 S3-6：本次实际使用的证据时段（受控事实回执与幂等回放为 null） */
+  evidence_window: EvidenceWindowSelection | null;
 }
 
 interface ReceiptRow {
@@ -63,7 +71,9 @@ function normalizeText(value: unknown, field: string, max: number): string {
   return result;
 }
 
-function aggregateReceiptSamples(batchId: number): AggregateResult {
+function aggregateReceiptSamples(batchId: number, range?: { start: string; end: string } | null): AggregateResult {
+  const fromMs = range ? Date.parse(range.start) : Number.NEGATIVE_INFINITY;
+  const toMs = range ? Date.parse(range.end) : Number.POSITIVE_INFINITY;
   const db = getDatabase();
   const rows = db.prepare(`SELECT field_code,sampled_at,value FROM historian_samples
     WHERE batch_id=? ORDER BY field_code,sampled_at`).iterate(batchId) as Iterable<{
@@ -79,6 +89,10 @@ function aggregateReceiptSamples(batchId: number): AggregateResult {
     const sampledAt = String(row.sampled_at || '').trim();
     const value = Number(row.value);
     if (!fieldCode || !sampledAt || !Number.isFinite(value)) continue;
+    if (range) {   // S3-6：只汇总所选证据时段内的样本（时间按 Date.parse，与选窗同口径）
+      const t = Date.parse(sampledAt);
+      if (!Number.isFinite(t) || t < fromMs || t > toMs) continue;
+    }
     let acc = working.get(fieldCode);
     if (!acc) {
       acc = { n: 0, mean: 0, m2: 0, start: sampledAt, end: sampledAt };
@@ -168,7 +182,13 @@ export const taskImportHandoffService = {
       ? 'HISTORIAN_TIMESERIES'
       : receipt.status === 'facts_imported' ? 'CONTROLLED_FACTS' : fail('B5_RECEIPT_HAS_NO_ANALYSIS_DATA',
         '这份回执没有可用于分析的时序样本或受控生产事实');
-    const aggregate = sourceKind === 'HISTORIAN_TIMESERIES' ? aggregateReceiptSamples(batchId) : null;
+    const windowMode: EvidenceWindowMode = input.window_mode === 'whole_file' ? 'whole_file' : 'auto';
+    const evidenceWindow = sourceKind === 'HISTORIAN_TIMESERIES'
+      ? selectEvidenceWindow(loadReceiptSeries(db, batchId), steadyKeyFieldsFor(db, processCode), windowMode)
+      : null;
+    const aggregate = sourceKind === 'HISTORIAN_TIMESERIES'
+      ? aggregateReceiptSamples(batchId, evidenceWindow && evidenceWindow.kind === 'tail_steady' ? evidenceWindow : null)
+      : null;
     if (aggregate && Object.keys(aggregate.stats).length === 0) {
       fail('B5_RECEIPT_HAS_NO_ANALYSIS_DATA', '回执中没有可用于任务分析的有效样本');
     }
@@ -210,6 +230,7 @@ export const taskImportHandoffService = {
           task_id: Number(replay.task_id), task_name: replay.task_name, receipt_id: batchId,
           source_kind: sourceKind, added_field_count: aggregate ? Object.keys(aggregate.stats).length : 0,
           linked_only: sourceKind === 'CONTROLLED_FACTS', idempotent_replay: true,
+          evidence_window: null,   // 回放：沿用首次交接时选定的时段（以任务的证据窗为准）
         };
       }
 
@@ -351,6 +372,10 @@ export const taskImportHandoffService = {
           added_field_count: addedFieldCount,
           linked_only: sourceKind === 'CONTROLLED_FACTS',
           file_sha256: receipt.file_sha256.toLowerCase(),
+          // S3-6：证据时段怎么选的（末段稳态 / 整份文件及原因），事后可复核
+          evidence_window: evidenceWindow
+            ? { kind: evidenceWindow.kind, reason: evidenceWindow.reason, start: evidenceWindow.start, end: evidenceWindow.end, key_fields: evidenceWindow.key_fields }
+            : null,
         }),
       });
       return {
@@ -361,7 +386,25 @@ export const taskImportHandoffService = {
         added_field_count: addedFieldCount,
         linked_only: sourceKind === 'CONTROLLED_FACTS',
         idempotent_replay: false,
+        evidence_window: evidenceWindow,
       };
     })();
+  },
+
+  /**
+   * V6.8 S3-6：建任务卡的只读预览——按同一选窗口径给出默认证据时段与趋势条，不写库。
+   * 受控事实回执（没有时序样本）返回 null。
+   */
+  previewEvidenceWindow(batchIdRaw: unknown, processCodeRaw: unknown, modeRaw?: unknown): {
+    selection: EvidenceWindowSelection; trend: ReturnType<typeof trendForCard>;
+  } | null {
+    const db = getDatabase();
+    const batchId = Number(batchIdRaw);
+    const processCode = normalizeText(processCodeRaw, '工艺', 64);
+    if (!Number.isSafeInteger(batchId) || batchId <= 0) fail('B5_INVALID_INPUT', '导入回执编号无效');
+    const series = loadReceiptSeries(db, batchId);
+    const selection = selectEvidenceWindow(series, steadyKeyFieldsFor(db, processCode), modeRaw === 'whole_file' ? 'whole_file' : 'auto');
+    if (!selection) return null;
+    return { selection, trend: trendForCard(series, selection) };
   },
 };

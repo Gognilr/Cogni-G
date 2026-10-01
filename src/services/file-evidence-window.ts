@@ -1,0 +1,131 @@
+/**
+ * V6.8 S3-6（复审 F11）：文件建任务默认取**文件末段最近一段稳态时段**作为证据时段。
+ *
+ * 此前交接把整份文件的时间范围一锅平均：文件里工况变过（升降负荷、切换原料）时，均值描述的是一个不存在的工况。
+ * 现在默认从文件最后时刻往前，按 8 → 4 小时依次试，取「所有稳态判定关键字段都判为稳态」的最长一段；
+ * 找不到 / 文件不足 4 小时 / 没有设关键字段 → 退回整份文件，并给出人话提示。使用者可在建任务卡上改为整份文件。
+ *
+ * 判稳口径与 `historian-import-service.detectSteadyWindows` 一致：Cao–Rhinehart R 统计量判稳，且窗内无 PELT 变点。
+ * 选中的只是**证据时段**，不写 steady_state_windows、不冒充已确认的稳态窗（B5 边界不变）。
+ * 本模块的选窗函数是纯函数；读库函数只读。时间一律 Date.parse（与配对 / 识别同口径）。
+ */
+import type Database from 'better-sqlite3';
+import { isSteadySeries, peltChangePoints } from './steady-state-detector';
+
+export type EvidenceWindowMode = 'auto' | 'whole_file';
+export type EvidenceWindowReason = 'TAIL_STEADY' | 'USER_WHOLE_FILE' | 'FILE_TOO_SHORT' | 'NO_STEADY_KEYS' | 'NO_TAIL_STEADY';
+
+export interface EvidenceWindowSelection {
+  kind: 'tail_steady' | 'whole_file';
+  reason: EvidenceWindowReason;
+  start: string;
+  end: string;
+  hours: number;
+  key_fields: string[];
+  /** 给建任务卡的人话说明 */
+  hint: string;
+}
+
+export interface SeriesPoint { t: number; at: string; v: number }
+
+export const TAIL_WINDOW_MAX_HOURS = 8;
+export const TAIL_WINDOW_MIN_HOURS = 4;
+/** 每个关键字段在窗内至少要有这么多点才判（少于则这一档窗长不算稳态，不放宽） */
+export const TAIL_WINDOW_MIN_POINTS = 10;
+
+const HOUR = 3_600_000;
+
+const HINTS: Record<EvidenceWindowReason, string> = {
+  TAIL_STEADY: '已取文件末段最近一段稳态时段的数据汇总；如需按整份文件汇总，可改为整份文件。',
+  USER_WHOLE_FILE: '已按整份文件的时间范围汇总。',
+  FILE_TOO_SHORT: '文件时长不足 4 小时，已按整份文件汇总。',
+  NO_STEADY_KEYS: '这份文件里没有设置稳态判定关键字段的测点，已按整份文件汇总（可在「工艺图谱 → 字典管理」勾选关键字段）。',
+  NO_TAIL_STEADY: '文件内工况有明显变化，末段找不到 4 小时以上的稳态时段，已按整份文件汇总。',
+};
+
+function wholeFile(series: Record<string, SeriesPoint[]>, reason: EvidenceWindowReason, keyFields: string[]): EvidenceWindowSelection | null {
+  const all = Object.values(series).flat();
+  if (all.length === 0) return null;
+  let first = all[0];
+  let last = all[0];
+  for (const p of all) { if (p.t < first.t) first = p; if (p.t > last.t) last = p; }
+  return { kind: 'whole_file', reason, start: first.at, end: last.at, hours: (last.t - first.t) / HOUR, key_fields: keyFields, hint: HINTS[reason] };
+}
+
+/**
+ * 纯函数：给定各字段时间序列与稳态关键字段，选证据时段。
+ * mode='whole_file' → 整份文件（USER_WHOLE_FILE）；没有任何样本 → null。
+ */
+export function selectEvidenceWindow(
+  series: Record<string, SeriesPoint[]>,
+  steadyKeyFields: readonly string[],
+  mode: EvidenceWindowMode = 'auto',
+): EvidenceWindowSelection | null {
+  const keys = steadyKeyFields.filter(code => (series[code] || []).length > 0).sort();
+  if (mode === 'whole_file') return wholeFile(series, 'USER_WHOLE_FILE', keys);
+  if (keys.length === 0) return wholeFile(series, 'NO_STEADY_KEYS', keys);
+  const all = Object.values(series).flat();
+  if (all.length === 0) return null;
+  const fileStart = Math.min(...all.map(p => p.t));
+  const fileEnd = Math.max(...all.map(p => p.t));
+  if (fileEnd - fileStart < TAIL_WINDOW_MIN_HOURS * HOUR) return wholeFile(series, 'FILE_TOO_SHORT', keys);
+  const tailEnd = Math.max(...keys.map(code => series[code][series[code].length - 1].t));
+  for (let hours = TAIL_WINDOW_MAX_HOURS; hours >= TAIL_WINDOW_MIN_HOURS; hours--) {
+    const from = tailEnd - hours * HOUR;
+    if (from < fileStart) continue;   // 文件不够这么长：试更短的
+    const steady = keys.every(code => {
+      const values = series[code].filter(p => p.t >= from && p.t <= tailEnd).map(p => p.v);
+      if (values.length < TAIL_WINDOW_MIN_POINTS) return false;
+      if (!isSteadySeries(values).steady) return false;
+      return peltChangePoints(values).length === 0;
+    });
+    if (steady) {
+      const inWindow = all.filter(p => p.t >= from && p.t <= tailEnd);
+      const startPoint = inWindow.reduce((a, b) => (b.t < a.t ? b : a), inWindow[0]);
+      const endPoint = inWindow.reduce((a, b) => (b.t > a.t ? b : a), inWindow[0]);
+      return { kind: 'tail_steady', reason: 'TAIL_STEADY', start: startPoint.at, end: endPoint.at, hours, key_fields: keys, hint: HINTS.TAIL_STEADY };
+    }
+  }
+  return wholeFile(series, 'NO_TAIL_STEADY', keys);
+}
+
+/** 读一份导入回执的全部样本（按字段分组、时间升序；非有限值丢弃）。 */
+export function loadReceiptSeries(db: Database.Database, batchId: number): Record<string, SeriesPoint[]> {
+  const rows = db.prepare('SELECT field_code, sampled_at, value FROM historian_samples WHERE batch_id=? ORDER BY field_code, sampled_at')
+    .all(batchId) as Array<{ field_code: string; sampled_at: string; value: number }>;
+  const out: Record<string, SeriesPoint[]> = {};
+  for (const row of rows) {
+    const code = String(row.field_code || '').trim();
+    const at = String(row.sampled_at || '').trim();
+    const t = Date.parse(at);
+    const v = Number(row.value);
+    if (!code || !Number.isFinite(t) || !Number.isFinite(v)) continue;
+    (out[code] = out[code] || []).push({ t, at, v });
+  }
+  for (const code of Object.keys(out)) out[code].sort((a, b) => a.t - b.t);
+  return out;
+}
+
+/** 该工艺（含无归属的共享字段）里勾了 is_steady_key 的字段。 */
+export function steadyKeyFieldsFor(db: Database.Database, processCode: string): string[] {
+  return (db.prepare(`SELECT field_code FROM field_dictionary
+    WHERE is_steady_key=1 AND (process_code=? OR process_code IS NULL) ORDER BY field_code`).all(processCode) as Array<{ field_code: string }>)
+    .map(row => row.field_code);
+}
+
+/** 建任务卡用的趋势条：取第一个关键字段（没有则取样本最多的字段），等间隔抽 ≤60 点，标出是否在所选时段内。 */
+export function trendForCard(series: Record<string, SeriesPoint[]>, selection: EvidenceWindowSelection, maxPoints = 60): {
+  field_code: string | null; points: Array<{ v: number; in_window: boolean }>;
+} {
+  const code = selection.key_fields[0]
+    || Object.keys(series).sort((a, b) => series[b].length - series[a].length)[0]
+    || null;
+  if (!code) return { field_code: null, points: [] };
+  const list = series[code];
+  const step = Math.max(1, Math.ceil(list.length / maxPoints));
+  const from = Date.parse(selection.start);
+  const to = Date.parse(selection.end);
+  const points: Array<{ v: number; in_window: boolean }> = [];
+  for (let i = 0; i < list.length; i += step) points.push({ v: list[i].v, in_window: list[i].t >= from && list[i].t <= to });
+  return { field_code: code, points };
+}
