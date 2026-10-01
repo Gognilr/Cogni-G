@@ -1,0 +1,205 @@
+// H5 变异反例执行器：改源码 → 编译 → 跑门 → 记录红在哪条 → 逐字节还原 → 再编译 → 校验源文件与 dist 均还原。
+// 用法：node counterexample-runner.js <仓库根> <输出目录>
+// 写法沿用 S3-6 的执行器：锚点里的换行按目标文件行尾自适配；每个变异只改一处，跑完立刻还原。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const GATE = 'test/v68-h5-second-rule-both-ends.js';
+const SRC = 'src/services/rule-engine-service.ts';
+const DIST = 'dist/services/rule-engine-service.js';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+
+const MUTATIONS = [
+  {
+    id: 'cx-h5-0-old-single-end', item: '① 原缺陷复现',
+    from: "[['lower', lo], ['upper', hi]] as Array", to: "[['upper', hi ?? lo]] as Array",
+    expectRed: '① 下端越界、上端合规', why: '回到旧行为：只校一端（max ?? min）',
+  },
+  {
+    id: 'cx-h5-1-lower-skipped', item: '①',
+    from: "[['lower', lo], ['upper', hi]] as Array", to: "[['lower', null], ['upper', hi]] as Array",
+    expectRed: '① 下端越界、上端合规', why: '下端不再校验',
+  },
+  {
+    id: 'cx-h5-2-upper-skipped', item: '②',
+    from: "[['lower', lo], ['upper', hi]] as Array", to: "[['lower', lo], ['upper', null]] as Array",
+    expectRed: '② 上端越界', why: '上端不再校验（与旧行为相反的退化）',
+  },
+  {
+    id: 'cx-h5-3-reversed-check-too-eager', item: '③',
+    from: 'lo > hi) {', to: 'lo >= hi) {',
+    expectRed: '③ 两端都合规', why: '倒置判据放宽到等号：点值区间被误杀',
+  },
+  {
+    id: 'cx-h5-4-missing-end-as-zero', item: '④',
+    from: 'if (v === undefined || v === null) return null; // 这一端没给', to: 'if (v === undefined || v === null) return 0; // (mutation)',
+    expectRed: '④ 单端建议', why: '没给的那一端被当成 0：合规的单端建议被误杀',
+  },
+  {
+    id: 'cx-h5-5-outside-field-passes', item: '⑤',
+    from: 'if (!rule && !taskFields.has(fieldCode)) {', to: 'if (taskFields.size < 0 && !rule) {',
+    expectRed: '⑤ 建议了任务外字段', why: '任务外字段重新静默放行（原缺陷之二）',
+  },
+  {
+    id: 'cx-h5-6-in-task-no-rule-blocked', item: '⑥',
+    from: 'if (!rule && !taskFields.has(fieldCode)) {', to: 'if (!rule) {',
+    expectRed: '⑥ 任务内但无安全范围', why: '任务内无约束字段被一并硬拦（误杀）',
+  },
+  {
+    id: 'cx-h5-6b-stage-table-not-in-field-set', item: '⑥',
+    from: 'UNION SELECT result_code FROM task_stage_result_values', to: "UNION SELECT 'h5_mut_none' FROM task_stage_result_values",
+    expectRed: '⑥ 任务内但无安全范围', why: '任务字段集漏掉中间产物表（键列 result_code）：该表字段被当成任务外',
+  },
+  {
+    id: 'cx-h5-7-soft-lower-skipped', item: '⑦',
+    from: 'const level = this.checkSoftConstraints(value, rule);', to: "const level = end === 'upper' ? this.checkSoftConstraints(value, rule) : ('PASS' as const);",
+    expectRed: '⑦ soft 约束两端同样生效', why: '软约束只校上端',
+  },
+  {
+    id: 'cx-h5-8-reversed-not-checked', item: '⑧',
+    from: 'if (lo !== null && hi !== null && lo > hi) {', to: 'if (lo !== null && hi !== null && lo > hi && taskFields.size < 0) {',
+    expectRed: '⑧ 区间下端大于上端', why: '倒置区间不再拦截',
+  },
+  {
+    id: 'cx-h5-9-nested-shape-ignored', item: '⑨',
+    from: 'if (!code && action) {', to: 'if (taskFields.size < 0 && action) {',
+    expectRed: '⑨ V2 嵌套形态', why: '只认扁平形态：在线链真实形态（suggestion_five_part）整条跳过',
+  },
+  {
+    id: 'cx-h5-10-limit-is-max-or-min', item: '⑩',
+    from: 'if (rule.safe_range_min !== null && value < rule.safe_range_min) return rule.safe_range_min;\n    if (rule.safe_range_max !== null && value > rule.safe_range_max) return rule.safe_range_max;\n    if (soft) {',
+    to: 'if (rule.safe_range_min !== null && value < rule.safe_range_min) return rule.safe_range_max ?? rule.safe_range_min;\n    if (rule.safe_range_max !== null && value > rule.safe_range_max) return rule.safe_range_max;\n    if (soft) {',
+    expectRed: '⑩ 违规记录写清实际值', why: '下端违规的限值又报成上限（旧的 max ?? min 口径）',
+  },
+  {
+    id: 'cx-h5-11-alias-not-resolved', item: '⑪',
+    from: "AND strategy_type = 'FIELD_ALIAS' AND desensitized_value = ?", to: "AND strategy_type = 'NO_SUCH' AND desensitized_value = ?",
+    expectRed: '⑪ 嵌套建议里的脱敏别名', why: '别名不还原：合规别名被当任务外字段误杀',
+  },
+  {
+    id: 'cx-h5-12-non-field-targets-blocked', item: '⑫',
+    from: "if (targetType === 'area' || targetType === 'stage' || targetType === 'unit') return null;", to: 'void targetType;',
+    expectRed: '⑫ 区域/阶段/装置类目标', why: '区域/阶段/装置目标被当字段误杀',
+  },
+  {
+    id: 'cx-h5-13-invalid-end-ignored', item: '⑬',
+    from: 'invalidEnds.push(end);', to: 'void end;',
+    expectRed: '⑬ 区间端点不是有限数值', why: '非数值端点被静默当作"没给"',
+  },
+  {
+    id: 'cx-h5-14-clamped-treated-as-ok', item: '⑮',
+    from: 'if (target.physicalOverflowClamped) {', to: 'if (target.physicalOverflowClamped && taskFields.size < 0) {',
+    expectRed: '⑮ 还原时被夹到安全边界', why: '夹到边界的建议被当作合规',
+  },
+  {
+    id: 'cx-h5-15-unrestored-compared', item: '⑯',
+    from: 'if (target.valuesNotRestored) {', to: 'if (target.valuesNotRestored && taskFields.size < 0) {',
+    expectRed: '⑯ 数值未还原', why: '脱敏空间的数值被拿去与真实限值比较（结论随脱敏数值随机）',
+  },
+  {
+    id: 'cx-h5-16-restoration-failed-ignored', item: '⑰',
+    from: 'if (target.restorationFailed) {', to: 'if (target.restorationFailed && taskFields.size < 0) {',
+    expectRed: '⑰ 还原失败', why: '还原失败条目只要字段码在任务内就放行',
+  },
+  {
+    id: 'cx-h5-17-pipeline-no-unrestored-flag', item: '⑱',
+    file: 'src/services/desensitization-pipeline.ts', dist: 'dist/services/desensitization-pipeline.js',
+    from: '(item as Record<string, unknown>)._values_not_restored = true;', to: 'void 0;',
+    expectRed: '⑱ 端到端', why: 'pipeline 不再给 B 类条目打未还原标记：第二道规则回到拿脱敏数值比较',
+  },
+  {
+    id: 'cx-h5-18-pipeline-no-clamp-flag', item: '⑱',
+    file: 'src/services/desensitization-pipeline.ts', dist: 'dist/services/desensitization-pipeline.js',
+    from: '(item as Record<string, unknown>)._physical_overflow_clamped = true;', to: 'void 0;',
+    expectRed: '⑱ 端到端', why: 'pipeline 不再给夹边界条目打标记：夹过的值重新被当合规',
+  },
+  {
+    id: 'cx-h5-19-numeric-restore-failure-unflagged', item: '⑲',
+    file: 'src/services/desensitization-pipeline.ts', dist: 'dist/services/desensitization-pipeline.js',
+    from: 'if (numericRestoreFailed) item.restoration_failed = true;', to: 'void numericRestoreFailed;',
+    expectRed: '⑲ 数值变换策略参数缺失', why: '数值变换策略逆变换失败不再标还原失败（数值留在脱敏空间被当真值比较）',
+  },
+  {
+    id: 'cx-h5-20-null-inferred-as-failure', item: '⑲',
+    file: 'src/services/desensitization-pipeline.ts', dist: 'dist/services/desensitization-pipeline.js',
+    from: 'else if (NUMERIC_TRANSFORM_STRATEGIES.has(mV2.strategy_type)) numericRestoreFailed = true;', to: 'else numericRestoreFailed = true;',
+    expectRed: '⑲ 数值变换策略参数缺失', why: '靠 null 本身推断失败：P3_PASS 等直通字段被误标还原失败（误杀）',
+  },
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+function gate() {
+  const r = spawnSync(path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe'), ['--no-sandbox', GATE],
+    { cwd: ROOT, env, encoding: 'utf8', timeout: 600_000 });
+  const text = (r.stdout || '') + (r.stderr || '');
+  return { code: r.status, lines: text.split(/\r?\n/).filter(l => /^\s+[✓✗] /.test(l) || /\[TC68-H5/.test(l)) };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const abs0 = path.join(ROOT, SRC);
+const pipeAbs = path.join(ROOT, 'src/services/desensitization-pipeline.ts');
+const pipeDist = path.join(ROOT, 'dist/services/desensitization-pipeline.js');
+const pipeSrcBefore0 = sha(pipeAbs), pipeDistBefore0 = sha(pipeDist);
+const abs = abs0;
+const originalAll = fs.readFileSync(abs);
+const srcBefore0 = sha(abs);
+const distBefore0 = sha(path.join(ROOT, DIST));
+const summary = [];
+for (const m of MUTATIONS) {
+  const abs = path.join(ROOT, m.file || SRC);
+  const distAbs = path.join(ROOT, m.dist || DIST);
+  const original = fs.readFileSync(abs);
+  const srcBefore = sha(abs);
+  const distBefore = sha(distAbs);
+  const text = original.toString('utf8');
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const from = m.from.replace(/\r?\n/g, eol);
+  const to = m.to.replace(/\r?\n/g, eol);
+  if (text.split(from).length !== 2) throw new Error(`${m.id}：锚点不唯一或不存在`);
+  let result;
+  try {
+    fs.writeFileSync(abs, text.replace(from, () => to), 'utf8');
+    build();
+    result = gate();
+  } finally {
+    fs.writeFileSync(abs, original);
+    build();
+  }
+  const srcAfter = sha(abs);
+  const distAfter = sha(distAbs);
+  const red = result.lines.filter(l => l.includes('✗'));
+  const redAtExpected = red.some(l => l.includes(m.expectRed));
+  const restored = srcAfter === srcBefore && distAfter === distBefore;
+  const record = [
+    `# ${m.id}（${m.item}）`,
+    `变异：${m.why}`,
+    `文件：${m.file || SRC}`,
+    `改前：${m.from.replace(/\r?\n/g, '⏎')}`,
+    `改后：${m.to.replace(/\r?\n/g, '⏎')}`,
+    `门退出码：${result.code}`,
+    `预期转红：${m.expectRed} → ${redAtExpected ? '是' : '否'}`,
+    '门输出：',
+    ...result.lines,
+    `源文件 sha256 改前 ${srcBefore} / 还原后 ${srcAfter}`,
+    `dist 产物 sha256 改前 ${distBefore} / 还原后 ${distAfter}`,
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, code: result.code, red: red.length, redAtExpected, restored, redNames: red.map(l => l.trim().slice(0, 14)) });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const finalRestored = sha(pipeAbs) === pipeSrcBefore0 && sha(pipeDist) === pipeDistBefore0 && sha(abs) === srcBefore0 && sha(path.join(ROOT, DIST)) === distBefore0 && Buffer.compare(fs.readFileSync(abs), originalAll) === 0;
+const ok = finalRestored && summary.every(s => s.code !== 0 && s.redAtExpected && s.restored);
+console.log(`源文件/dist 最终 sha256 与开始时一致：${finalRestored}`);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

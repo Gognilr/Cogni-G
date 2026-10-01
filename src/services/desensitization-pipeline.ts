@@ -57,6 +57,16 @@ export interface FidelityScoreResult {
   };
 }
 
+/**
+ * H5：数值变换类脱敏策略集合——这些策略把数值搬进了脱敏空间，A 类/未分级字段本应逆变换还原。
+ * 其中任一非空端点逆变换失败（参数缺失/无参照）＝数值仍在脱敏空间，必须按还原失败处理（restoration_failed，第二道规则 HARD fail-closed）。
+ * 不在集合内的策略（P3_PASS、P3_ALIAS、FIELD_ALIAS、FPE 等）不改数值，逆变换落到末尾 return null 是正常情形，
+ * 数值本来就是真值，不打标记、照常比较。显式列集合，不用「返回 null」本身去推断。
+ */
+export const NUMERIC_TRANSFORM_STRATEGIES: ReadonlySet<string> = new Set([
+  'P2_AFFINE', 'BUCKINGHAM_PI', 'P1_DEVIATION', 'STAT_PERTURB', 'DIMENSIONLESS',
+]);
+
 export class DesensitizationPipeline {
   private affineParamsCache = new Map<string, AffineParams>(); // key: `${taskId}:${fieldCode}`
   private taskSaltCache = new Map<number, { scale: number; offset: number }>();
@@ -937,6 +947,9 @@ export class DesensitizationPipeline {
           // B 类：保留脱敏代号注释，数值不反变换
           if (clsV2.restore_whitelist === 0 && clsV2.external_send_allowed === 1) {
             action.action_target_name = `${mV2.original_field_name}（脱敏代号: ${v2Code}）`;
+            // H5：显式标记「magnitude 数值仍在脱敏空间、未还原」——第二道规则据此不拿它与真实安全限值比较（比较结论是随机的），
+            //   改记 SOFT 级「无法核对」。不要靠 action_target_name 里的「脱敏代号」字样判断。
+            (item as Record<string, unknown>)._values_not_restored = true;
             restoreAuditLogs.push({ task_id: taskId, field_code: v2Code, restore_mode: 'LABEL_ONLY', operator_name: operatorName });
             continue;
           }
@@ -944,12 +957,16 @@ export class DesensitizationPipeline {
           // A 类 / 未分级：原地还原 magnitude 的 min/max
           action.action_target_name = mV2.original_field_name;
           let restoredAny = false;
+          let numericRestoreFailed = false;
           for (const key of ['suggested_range_min', 'suggested_range_max']) {
             const raw = magnitude[key];
             if (raw == null) continue;
             const r = inverseTransform(mV2.strategy_type, Number(raw), pV2, realV2Code);
             if (r != null) { magnitude[key] = r; restoredAny = true; }
+            else if (NUMERIC_TRANSFORM_STRATEGIES.has(mV2.strategy_type)) numericRestoreFailed = true; // 该端点保持原样，不写成 null 掩盖
           }
+          // H5：数值变换类策略任一非空端点还原失败（含部分成功）→ 整条按还原失败处理，第二道规则 HARD fail-closed。
+          if (numericRestoreFailed) item.restoration_failed = true;
           // 物理边界沙箱：还原后的 min/max 必须落在 safe_range 内
           // N-01：必须用 realV2Code（FIELD_ALIAS 反查后的真实 field_code）；
           // 传 F_xxxx 别名时 getFieldSafeRange 全链路 miss，clamp 静默失效且无审计。

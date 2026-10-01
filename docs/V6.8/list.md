@@ -179,10 +179,11 @@
 | **H2** | ✅ **负责人裁定 R9**（2026-09-24：工艺包导入不属许可特性；现行代码已一致，无需改动） | **P1** | **无许可证仍可导入内置工艺包**（V6.7 Gate 4 SECURITY GAP，收据 `55b-gate4-no-license-capability-proof-corrected.json`）。先由负责人裁定工艺包导入是否属许可特性，再实施 | 负责人裁定 | 按裁定：属许可 → `requireFeature` 硬挡且许可清单补键；不属 → 在许可文档写明 | Opus |
 | **H3** | ✅（Codex / GPT-6；负责人已授权 Codex 自审并跳过 Opus；同文件重放、重叠整文件阻断回归通过；文件所有权：模板 05 重放判定/事实冻结、DCS 时间段重叠整文件阻断、对应导入回归与本清单） | **P2** | **导入幂等两处**（V6.7 Gate 5）：模板 05 重放命中 `FACT_REPLAY_CONFIRMATION_CONFLICT`；重叠时间段的重复回执未整文件阻断。B 组让导入成为主路径，幂等必须先稳 | — | 同一文件重放：零新增；部分重叠：给出明确处理而非静默重复 | Sonnet ⚠ |
 | **H4** | ✅（Codex / GPT-6；V6.7 欠账逐项按后续收据/V6.8 裁定完成三选一分类；仍欠项保留在仿真收据，不冒充已通过） | **P3** | **V6.7 验收取证欠账**：G7/G8 字段字典与单位量纲、G11 图谱退役、L9b 错误密钥负例、D4e 线性换算、T8/T10/T15、M9–M14（SHAP/OOD/SINDy/分群/DAG/漂移）。P0-1b 已并入 D2。随 Z1 按需带上，不单独开轮 | Z1 | 每项给出"已取证 / 因 V6.8 裁定不再适用 / 仍欠"三选一结论 | 随 Z1 |
-| **H5** | ⬜ | **P1** | **第二道安全规则校验建议区间两端（全任务类型）**：现只取 `suggested_range_max ?? suggested_range_min` 一端（`rule-engine-service.ts:102`），下端越界、上端合规的区间被放行；建议了任务外字段时静默放行（`:100`）。改为两端都校、任务外字段 fail-closed（须先查清对既有任务类型的影响并按「升级不刷掉」处理） | — | 门：下端越界必拦、点值照旧、任务外字段拦、普通合规区间不误杀；每条配变异反例；完整 verify | Sonnet ⚠ |
+| **H5** | ✅ **仓库轴**（2026-10-02，Claude Opus 5.5 复核通过：新门 19/19、22 个反例复跑全部转红并还原；实现 Claude Sonnet 5.5；见 §8「H5」「H5 复核」）；原记录： **实现完毕，待 Opus 复核**（Claude Sonnet 5.5，推理强度高；2026-10-02；记录见 §8「H5」；文件所有权：`src/services/rule-engine-service.ts`（仅 `checkRestoredRecommendations` 及其新增私有辅助）、`src/shared/types/process.ts`（违规类型加可选 `range_end`）、新门 `test/v68-h5-second-rule-both-ends.js`、受影响既有测试、`package.json` 接线、本清单；复核通过前最多标 🔄 | **P1** | **第二道安全规则校验建议区间两端（全任务类型）**：现只取 `suggested_range_max ?? suggested_range_min` 一端（`rule-engine-service.ts:102`），下端越界、上端合规的区间被放行；建议了任务外字段时静默放行（`:100`）。改为两端都校、任务外字段 fail-closed（须先查清对既有任务类型的影响并按「升级不刷掉」处理） | — | 门：下端越界必拦、点值照旧、任务外字段拦、普通合规区间不误杀；每条配变异反例；完整 verify | Sonnet ⚠ |
 | **H6** | ⬜ | **P2** | **新克隆在本机可复现 verify**：`src/renderer/ts/*.ts` 被 autocrlf 检出成 CRLF 使 `v6-renderer.js.map` 与提交不一致（74）；活跃文档链到被忽略的 V6.7 取证目录（干净检出 32 条断链）。定 `.gitattributes` 行尾与生成物确定性，链接改指已入库位置或移出活跃范围 | — | 干净 `git worktree` 检出后完整 verify exit 0 | Sonnet |
 | **H7** | ⬜ | **P2** | **`test:v65-r6-field-artifact` 恢复**：① 经济下线后 seed-factory R23 硬要 ACTUAL 经济任务，r6 未开 `COGNIG_ECONOMICS`；② 打开后 R26 退化面扫描 RED（`historian_import_batches.row_count` 恒 24、`label_pairings.window_feature_schema_hash` 恒一值、失效豁免 `evidence-snapshot-model-status`）。先判明是语料真退化（改生成器）还是合理恒值（写豁免理由），不调门 | — | r6 与 r7-r10 绿态 exit 0 | Sonnet |
 | **H8** | ⬜ | **P3** | **判稳器 PELT 在白噪声上误报变点**（S3-6 夹具调试发现：纯噪声 6 小时段报 1 个变点，选窗退一档）。先量化误报率再决定是否调惩罚项；判稳器与 `detectSteadyWindows` 共用，改动须过全部稳态相关门 | — | 误报率实测收据；如改须全部稳态门 exit 0 | Sonnet |
+| **H9** | ⬜ | **P1** | **G1 单步幅度元规则与表达式中点在在线链上不生效**（H5 实现中发现）：`evaluateStepChange` 与表达式中点叠加只读扁平 `field_code`，在线链 `desensitizationPipeline.restore` 交来的是 V2 嵌套形态（`suggestion_five_part.action.action_target_code` + `magnitude`），整条跳过。复用 H5 的 `extractRecommendationTarget` 与三类还原标记口径（夹边界 / 未还原 / 还原失败）；S4 放大专用模式须在此之上做 | H5 | 门：嵌套形态经真实 restore 后 G1 越幅拦截、表达式中点生效；未还原 / 还原失败条目不参与中点；变异反例；完整 verify | Sonnet ⚠ |
 
 **不再承接**：Gate 5 稳态窗采样密度不足、Gate 6 训练有效样本不足、单批次注册不可用——这些在 R2 之后不再挡建任务，转为 D 组"模型何时上岗"的正常积累过程，由 D3 如实告知用户。
 
@@ -916,3 +917,48 @@
   - **O2 多个原因同时成立时只报先遇到的那个**：`keys.every` 按字段名排序短路，排在前面的关键字段稀疏、后面的关键字段有台阶时报 `KEY_FIELDS_SPARSE`（探针实测），顺序反过来则报 `NO_TAIL_STEADY`。两者都是真的，但提示只说一个。
   - **O3 回放字段数依赖审计行**：门未覆盖「补进已有任务」后的回放（`rv2-5` 存活）；另审计行会被归档服务移出主库，届时回退为按本次方式重算——与修复前同口径，不更坏。
 - **改动文件**：仅本清单（§4.7 S3-6 行、本节）。
+
+### H5 · 第二道安全规则校验建议区间两端（2026-10-02，Claude Sonnet 5.5，推理强度高；🔄 实现完毕，待 Claude Opus 复核，复核前不标 ✅）
+
+**改动**
+- `src/services/rule-engine-service.ts`（仅 `checkRestoredRecommendations` 的逐条建议循环 + 新增私有辅助 `loadTaskFieldCodes` / `extractRecommendationTarget` / `crossedLimit`）：
+  - 区间**两端各自**过 `checkHardConstraints` / `checkSoftConstraints`；单端建议照单端校；violation 逐端一条，限值是**被越过的那一个**（`crossedLimit`），不再 `max ?? min`。
+  - 任务外字段 fail-closed（HARD）；任务内但无约束的字段保持放行，未加 SOFT 提示（避免汇总文案/计数漂移）。**任务字段集口径**＝四张值表字段键并集（过程值/原料/产品 `field_code` + 中间产物 `result_code`），不要求 `is_external_send=1`、不要求字典有行，写在 `loadTaskFieldCodes` 注释里。
+  - 还原后下端>上端：选「硬违规拦截」（`range_end='range'`），不静默交换（交换替模型改写含义）；对所有目标为字段的建议生效（含任务内无约束字段）。
+  - 端点非有限数值（字符串/NaN/Infinity）→ HARD；null/undefined 才算「这一端没给」（C 类屏蔽后为 null）。
+- `src/shared/types/process.ts`：violation 加可选 `range_end?: 'lower'|'upper'|'range'|'field'`（旧消费方无感）。
+- 新门 `test/v68-h5-second-rule-both-ends.js`（`npm run test:v68-h5-second-rule-both-ends`，已接入 `test:quality-gates`），14 项 ①–⑭。
+- 受影响既有测试升级：`test/domains/economic-expression-rules.js` 的 E1-6（仅 `COGNIG_ECONOMICS=1` 时运行）原夹具字段不在任务内，新规则下 `passed=false` 会被「任务外字段」顶成真（恒真断言）。就地升级：先把 fA/fB 登记进任务，再断言违规里有 `[表达式约束]` 且无 `range_end==='field'`；原断言一条未删。其余既有门（v63-s6、v57-m5、v57-w4）把第二道规则桩掉，行为不变。
+
+**⚠ 需 Opus 特别复核的发现（偏离/扩展）**
+1. **在线链上第二道规则原本是空操作**：`desensitizationPipeline.restore` 交给它的是 V2 嵌套建议（`suggestion_five_part.action.action_target_code` + `magnitude.suggested_range_*`），旧代码只读顶层 `field_code`，嵌套建议整条 `continue`；仓库内无任何测试用真实规则引擎覆盖这条路径。若只做「两端」，修复在线链上不生效，故 `extractRecommendationTarget` 同时接受扁平与嵌套形态，嵌套里的脱敏别名（`task_field_mappings.strategy_type='FIELD_ALIAS'`）先还原成真实字段码；`action_target_type` 为 area/stage/unit 的目标不是字段，跳过不判任务外。**这使在线链上的第二道规则首次真正生效，是行为面扩大**，请复核误杀面：B 类（`restore_whitelist=0`）字段数值保持脱敏空间、不反变换，现会拿去与真实限值比较（偏向多拦而非漏拦）；`restoration_failed` 的条目同理。未做特殊豁免。
+2. 同一缺陷也存在于 `evaluateStepChange`（G1）与表达式中点叠加：二者仍只读扁平 `field_code`，在线链嵌套形态下仍是空操作。按任务约束未改 G1 语义，**未处理，建议另立项**（S4 放大专用模式落地时必须一并面对）。
+3. 嵌套形态的区域/阶段/装置判定只认 `action_target_type`；若模型把非字段码标成 `metric` 会被当任务外字段硬拦（fail-closed，有意）。
+
+**门与变异反例**（收据：`docs/V6.8/取证/运行产物/H5-20261002/`，执行器 `counterexample-runner.js.txt`，每例 改源码→`npx tsc`→跑门→逐字节还原→再编译，源文件与 dist 的 sha256 均回到原值，终态 `ALL_COUNTEREXAMPLES_RED_AND_RESTORED`）：15 个变异全部转红且红在预期条：旧单端行为复现→①；下端跳过→①；上端跳过→②；倒置判据放宽→③；缺端当 0→④（并带红⑭）；任务外放行→⑤；任务内无约束被拦→⑥；中间产物表漏出字段集→⑥；soft 只校上端→⑦；倒置不拦→⑧；只认扁平→⑨（并带红①②⑤⑪）；下端限值报成上限→⑩；别名不还原→⑪；区域/阶段目标被误杀→⑫；非数值端点当没给→⑬。⑭（空条目/无 recommendations 仍 indeterminate）改动未触及，无独立变异。
+
+**验证**（均 `env -u NODE_ENV`；落盘退出码）：`npm run build` 通过；新门单跑 exit 0（14/14）；`npm test` exit 0（1175 通过/0 失败）；`COGNIG_ECONOMICS=1 electron test/run-tests.js` exit 0（1235/0，E1-6 通过）；`test:v63-s6-outbound-gate`、`test:v57-m5-decision-evidence`、`test:v57-w4-offline-gateway`、`test:v63-q1-economic-expression-rules` 均 exit 0；完整 `npm run verify` exit 0（日志含 `[TC68-H5-SECOND-RULE-BOTH-ENDS] 通过 14/14 项`，无失败行）；`npm run test:ui` exit 0（失败 0、警告 0）。无超时。
+
+**未完成/边界**：仓库轴；未做安装态/真实大模型取证；G1 与表达式中点的嵌套形态空操作未处理（见上 2）；未提交。
+
+**复核意见与修复**（Claude Opus 复核 → R29 裁定，同日由 Claude Sonnet 5.5 实现；仍 🔄 待复核）
+
+复核意见：主体认可，但在线嵌套链有三处必须一并修，依据 `desensitization-pipeline.ts` V2 嵌套还原分支：A 类越界端点被物理边界沙箱夹到限值、第二道规则看到的永远是「合规边界值」；B 类（`restore_whitelist=0` 且 `external_send_allowed=1`）数值留在脱敏空间、拿去与真实限值比较结论随机；`restoration_failed` 条目数值语义不明；而 `_physical_overflow_clamped` / `restoration_failed` 全仓库无下游消费方。
+
+修复：
+- `desensitization-pipeline.ts`：V2 B 类分支新增显式标记 `item._values_not_restored = true`（与 `_physical_overflow_clamped` 同风格，不靠 `action_target_name` 的「脱敏代号」字样）。
+- `rule-engine-service.ts`：条目标记先于一切数值比较处理——① `restoration_failed` → HARD「还原失败，无法核对安全范围」（`range_end='unverifiable'`，字段码在任务字段集内也拦，无字段码也拦）；② `_values_not_restored` → **不做数值比较**，有约束的字段记 SOFT「数值处于脱敏空间、按设计不还原」（`unrestored`），不翻 passed，任务外字段仍硬拦；③ `_physical_overflow_clamped` → HARD「模型建议越过安全范围，还原时已被夹到边界」（`clamped`，夹在限值上则给 actual/limit）。`range_end` 类型随之扩 3 个取值。
+- 新门 ⑮–⑱（共 18 项）：⑮ 夹边界硬拦（同数值无标记仍合规，证明拦的是标记）；⑯ B 类脱敏数值落在范围内/范围外/负值三种夹具，结论一致（无 HARD、恰一条 SOFT、passed 不变）；⑰ 还原失败硬拦（含无字段码）；⑱ **端到端**：真实 `desensitizationPipeline.restore`（P2_AFFINE 映射 + A/B 分级）→ 第二道规则，覆盖夹边界硬拦、B 类 [500,900]/[30,60] 均只 SOFT、无映射还原失败硬拦、合规放行零违规。
+- 新增 5 个变异反例（共 20 个，全部转红、红在预期条、rule-engine 与 pipeline 的源文件/dist sha256 均还原，终态 `ALL_COUNTEREXAMPLES_RED_AND_RESTORED`）：夹边界分支失效→⑮⑱；未还原仍比较→⑯⑱；还原失败放行→⑰⑱；pipeline 不打未还原标记→⑱；pipeline 不打夹边界标记→⑱。
+
+遗留（不在本批，按裁定另立 H9）：G1（`evaluateStepChange`）与表达式中点叠加在在线嵌套形态下仍是空操作。另发现并如实记账、未改：V2 A 类/未分级条目若逆变换返回 null（`restoredAny=false`，如策略无逆变换或参数缺失），数值同样留在脱敏空间却无标记，第二道规则会照常比较——与 B 类同源风险，是否也打 `_values_not_restored`（P3_PASS 直通字段数值本为真值，打了会产生多余 SOFT）需复核裁定。
+
+验证（`env -u NODE_ENV`，落盘退出码）：build 通过；新门 18/18 exit 0；`npm test` exit 0（1175/0/37）；`COGNIG_ECONOMICS=1` 整轮 exit 0（1235/0/32）；v63-s6、v57-m5、v57-w4、v68-c1、v68-c2、v68-f2 均 exit 0；完整 `npm run verify` exit 0（日志含 `[TC68-H5-SECOND-RULE-BOTH-ENDS] 通过 18/18 项`，无失败行，无超时）；`npm run test:ui` exit 0（失败 0、警告 0）。
+
+**第二轮裁定与修复（A 类/未分级逆变换返回 null，Opus 按 R29 裁定，同日实现）**：按策略区分。`desensitization-pipeline.ts` 新增导出常量 `NUMERIC_TRANSFORM_STRATEGIES`（P2_AFFINE、BUCKINGHAM_PI、P1_DEVIATION、STAT_PERTURB、DIMENSIONLESS），V2 A 类/未分级分支里数值变换类策略任一非空端点逆变换返回 null（含部分成功）⇒ 条目置 `restoration_failed = true`，该端点保持原样、不写成 null；第二道规则已按 HARD fail-closed 处理。非数值变换策略（P3_PASS、P3_ALIAS、FIELD_ALIAS、FPE 等）不打任何标记、数值按真实值照常比较——用显式集合区分，不靠 null 本身推断。新门 ⑲（共 19 项）：P2_AFFINE 缺 a ⇒ 硬拦且原因是还原失败（端点保持原值）、部分端点失败按失败、P3_PASS 越界按真实值硬拦、合规放行零违规。新增 2 个变异反例（共 22 个，全部转红且还原）：删掉标记判定 ⇒ ⑲；改成靠 null 推断 ⇒ ⑲（P3_PASS 被误杀）。验证：新门 19/19 exit 0；`npm test` exit 0（1175/0/37）；`COGNIG_ECONOMICS=1` exit 0（1235/0/32）；v63-s6、v57-m5、v57-w4、v68-c1/c2/f2、v64-p3-prompt-desens 均 exit 0；完整 `npm run verify` exit 0（日志含 `[TC68-H5-SECOND-RULE-BOTH-ENDS] 通过 19/19 项`，无失败行）；`npm run test:ui` exit 0（失败 0、警告 0）。
+
+### H5 复核（2026-10-02，Claude Opus 5.5；实现者为 Claude Sonnet 5.5，非本人）
+
+- **结论：通过（仓库轴）。** 我复跑：`npm run build` exit 0；新门 `test:v68-h5-second-rule-both-ends` 19/19；收据执行器 22 个变异反例全部在预期断言转红，源文件与 dist sha256 还原（`ALL_COUNTEREXAMPLES_RED_AND_RESTORED`）。实现者在最终代码上的完整 `npm run verify` 与 `npm run test:ui` 均 exit 0（日志含新门 19/19）。
+- **复核中扩大的范围（均为安全向，已由实现者完成）**：① 实现者发现在线链第二道规则原本对 V2 嵌套建议整条跳过（只读顶层 `field_code`）——修后首次生效；② 我追查还原代码发现三处在线链缺口并裁定：A 类越界端点被「物理边界沙箱」夹到限值、仅打 `_physical_overflow_clamped` 无人消费 → 硬拦；B 类数值按设计不还原、却被拿去与真实限值比较（结论随机，可能放过危险值）→ 新标记 `_values_not_restored`，不做数值比较、只记 SOFT；`restoration_failed` 无人消费 → 硬拦；③ 数值变换类策略（`NUMERIC_TRANSFORM_STRATEGIES` 显式集合）逆变换失败（含部分端点）→ 按还原失败硬拦，非数值变换策略（P3_PASS 等）照常按真值比较。
+- **核对**：违规记录逐端一条、限值为被越过的那一个；任务字段集取四张值表键并集（中间产物用 `result_code`）；任务内无约束字段放行不硬拦；min>max 硬拦不交换；非有限端点硬拦。G1 与表达式中点的同源问题另立 **H9**（P1）。

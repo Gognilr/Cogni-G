@@ -95,37 +95,141 @@ export class RuleEngineService {
       this.saveRuleCheckLog(taskId, 'second', result);
       return result;
     }
+    // H5：第二道规则对建议区间**两端**各自校验；建议了任务外字段 fail-closed。
+    const taskFields = this.loadTaskFieldCodes(taskId);
     for (const rec of restoredResult.recommendations) {
-      if (!rec.field_code) continue;
-      const rule = constraints.find(c => c.field_code === rec.field_code);
-      if (!rule) continue;
-      const checkValue = rec.suggested_range_max ?? rec.suggested_range_min;
-      if (checkValue === undefined) continue;
-      // P1-4 埋点：能匹配到约束规则（rule）即说明该字段约束已进入前置披露块
-      if (rule.constraint_type === 'hard') {
-        const level = this.checkHardConstraints(checkValue, rule);
-        if (level !== 'PASS') {
-          result.passed = false;
+      const target = this.extractRecommendationTarget(taskId, rec, taskFields);
+      if (!target) continue; // 无目标字段（或目标是区域/阶段/装置，不是字段）：没有可核对的字段安全范围
+      const { field_code: fieldCode, lo, hi } = target;
+      const rule = constraints.find(c => c.field_code === fieldCode);
+
+      // H5 复核（R29）：还原条目带的三个标记决定数值能不能当真，先于一切数值比较处理。
+      // 还原失败：数值语义不明，fail-closed——即使字段码碰巧在任务字段集内也拦。
+      if (target.restorationFailed) {
+        result.passed = false;
+        violations.push({
+          field_code: fieldCode || '(未知字段)',
+          violation_level: 'HARD_VIOLATION',
+          rule_description: `${rule ? rule.field_name : (fieldCode || '建议')} 还原失败，无法核对安全范围，已按硬违规拦截`,
+          actual_value: target.firstFinite ?? 0,
+          limit_value: 0,
+          range_end: 'unverifiable',
+        });
+        continue;
+      }
+
+      // (a) 任务外字段：既不在本任务任何一张值表里，也没有可用约束 → 模型编造或越出本工艺，无法核对安全范围，必须拦。
+      if (!rule && !taskFields.has(fieldCode)) {
+        result.passed = false;
+        violations.push({
+          field_code: fieldCode,
+          violation_level: 'HARD_VIOLATION',
+          rule_description: `建议了本任务数据中不存在的字段 ${fieldCode}，无法核对其安全范围，已按硬违规拦截`,
+          actual_value: target.firstFinite ?? 0,
+          limit_value: 0,
+          range_end: 'field',
+        });
+        continue;
+      }
+
+      // 脱敏空间未还原（B 类 LABEL_ONLY，由 pipeline 显式打 _values_not_restored）：数值与真实限值不在同一坐标系，
+      // 比较结论随脱敏数值随机变化（可能误拦也可能放过危险值），所以**不做数值比较**，只记 SOFT 级「无法核对」，不翻 passed。
+      if (target.valuesNotRestored) {
+        if (rule) {
           violations.push({
-            field_code: rec.field_code,
-            violation_level: 'HARD_VIOLATION',
-            rule_description: `${rule.field_name} 还原后建议值违反硬约束`,
-            actual_value: checkValue,
-            limit_value: rule.safe_range_max ?? rule.safe_range_min ?? 0,
+            field_code: fieldCode,
+            violation_level: 'SOFT_WARNING',
+            rule_description: `${rule.field_name} 建议数值处于脱敏空间、按设计不还原，无法核对安全范围`,
+            actual_value: target.firstFinite ?? 0,
+            limit_value: 0,
+            range_end: 'unrestored',
             was_predisclosed: true,
           });
         }
-      } else {
-        const level = this.checkSoftConstraints(checkValue, rule);
-        if (level !== 'PASS') {
-          violations.push({
-            field_code: rec.field_code,
-            violation_level: level,
-            rule_description: `${rule.field_name} 软约束警告`,
-            actual_value: checkValue,
-            limit_value: rule.safe_range_max ?? rule.safe_range_min ?? 0,
-            was_predisclosed: true,
-          });
+        continue;
+      }
+
+      // 还原时被夹到安全边界（pipeline 物理边界沙箱，_physical_overflow_clamped）：夹过的值恰好落在限值上、必然「合规」，
+      // 但那是被改写后的结果——模型原建议越过了安全范围。不得把夹过的值当合规。
+      if (target.physicalOverflowClamped) {
+        result.passed = false;
+        const atLimit = rule
+          ? [lo, hi].find(v => v !== null && (v === rule.safe_range_min || v === rule.safe_range_max)) ?? null
+          : null;
+        violations.push({
+          field_code: fieldCode,
+          violation_level: 'HARD_VIOLATION',
+          rule_description: `${rule ? rule.field_name : fieldCode} 模型建议越过安全范围，还原时已被夹到边界，不能按合规边界值呈现`,
+          actual_value: atLimit ?? target.firstFinite ?? 0,
+          limit_value: atLimit ?? 0,
+          range_end: 'clamped',
+          ...(rule ? { was_predisclosed: true } : {}),
+        });
+        continue;
+      }
+
+      // 区间端点必须是有限数值：非数值/NaN/Infinity 一律 fail-closed（null/undefined 才视为"这一端没给"）。
+      for (const badEnd of target.invalidEnds) {
+        result.passed = false;
+        violations.push({
+          field_code: fieldCode,
+          violation_level: 'HARD_VIOLATION',
+          rule_description: `${rule ? rule.field_name : fieldCode} 建议区间${badEnd === 'lower' ? '下端' : '上端'}不是有限数值，无法核对安全范围`,
+          actual_value: 0,
+          limit_value: 0,
+          range_end: badEnd,
+        });
+      }
+
+      // 还原后下端 > 上端：区间自相矛盾。选择「硬违规拦截」而非静默交换——交换会替模型改写含义，
+      // 而这类输出通常说明还原/模型出了问题；该字段的每一端仍照常各自校验，使记录完整。
+      if (lo !== null && hi !== null && lo > hi) {
+        result.passed = false;
+        violations.push({
+          field_code: fieldCode,
+          violation_level: 'HARD_VIOLATION',
+          rule_description: `${rule ? rule.field_name : fieldCode} 还原后建议区间下端(${lo})大于上端(${hi})，区间自相矛盾`,
+          actual_value: lo,
+          limit_value: hi,
+          range_end: 'range',
+          ...(rule ? { was_predisclosed: true } : {}),
+        });
+      }
+
+      // (b) 字段在任务里但没有可用约束（不在外发过程值表/字典无行/未配置安全范围）：保持放行，不硬拦。
+      if (!rule) continue;
+
+      // P1-4 埋点：能匹配到约束规则（rule）即说明该字段约束已进入前置披露块
+      for (const [end, value] of [['lower', lo], ['upper', hi]] as Array<['lower' | 'upper', number | null]>) {
+        if (value === null) continue;
+        const endLabel = end === 'lower' ? '下端' : '上端';
+        if (rule.constraint_type === 'hard') {
+          const level = this.checkHardConstraints(value, rule);
+          if (level !== 'PASS') {
+            result.passed = false;
+            violations.push({
+              field_code: fieldCode,
+              violation_level: 'HARD_VIOLATION',
+              rule_description: `${rule.field_name} 还原后建议区间${endLabel}(${value})违反硬约束: [${rule.safe_range_min ?? '-∞'}, ${rule.safe_range_max ?? '+∞'}]`,
+              actual_value: value,
+              limit_value: this.crossedLimit(value, rule, false),
+              range_end: end,
+              was_predisclosed: true,
+            });
+          }
+        } else {
+          const level = this.checkSoftConstraints(value, rule);
+          if (level !== 'PASS') {
+            violations.push({
+              field_code: fieldCode,
+              violation_level: level,
+              rule_description: `${rule.field_name} 建议区间${endLabel}(${value})触及软约束警戒区: [${rule.safe_range_min ?? '-∞'}, ${rule.safe_range_max ?? '+∞'}]`,
+              actual_value: value,
+              limit_value: this.crossedLimit(value, rule, true),
+              range_end: end,
+              was_predisclosed: true,
+            });
+          }
         }
       }
     }
@@ -612,6 +716,97 @@ export class RuleEngineService {
       }
     } catch { /* 异常退化为空 */ }
     return out;
+  }
+
+  /**
+   * H5：「任务字段集」的权威口径——本任务四张值表的字段键并集：
+   *   过程值 task_process_metric_values.field_code、原料 task_raw_material_metric_values.field_code、
+   *   产品结果 task_product_result_values.field_code、中间产物 task_stage_result_values.result_code
+   *   （四张表键列名不同，见工程契约 §三.5）。不要求 is_external_send=1、不要求字典有行——
+   *   「字段属于本任务」与「该字段配置了可外发的安全范围」是两件事：
+   *     字段在此集合内但没有约束（loadConstraints 取不到）→ 放行；
+   *     字段不在此集合内 → 任务外字段，第二道规则 fail-closed。
+   * 查询失败直接抛出（调用方按"第二道规则执行失败"处理，阻断落库），不吞。
+   */
+  private loadTaskFieldCodes(taskId: number): Set<string> {
+    const db = getDatabase();
+    const rows = db.prepare(`
+      SELECT field_code AS code FROM task_process_metric_values WHERE task_id = ?
+      UNION SELECT field_code FROM task_raw_material_metric_values WHERE task_id = ?
+      UNION SELECT field_code FROM task_product_result_values WHERE task_id = ?
+      UNION SELECT result_code FROM task_stage_result_values WHERE task_id = ?
+    `).all(taskId, taskId, taskId, taskId) as Array<{ code: string | null }>;
+    const out = new Set<string>();
+    for (const r of rows) if (r.code) out.add(r.code);
+    return out;
+  }
+
+  /**
+   * H5：把一条建议规整成「字段 + 区间两端」。同时接受两种形态：
+   *   - 扁平：{ field_code, suggested_range_min, suggested_range_max }（IPC rule:checkRestored、离线导入）
+   *   - V2 嵌套：{ suggestion_five_part: { action: { action_target_type, action_target_code }, magnitude: {…} } }
+   *     （在线链 desensitizationPipeline.restore 交给本函数的真实形态；此前只认扁平，嵌套建议的字段码
+   *     取不到而被整条跳过，第二道规则在在线链上实际不生效）。
+   * 返回 null = 没有可核对的字段目标：无目标码；或嵌套建议的目标类型是 area/stage/unit（其代码不是字段码）。
+   * 嵌套建议里的脱敏别名（FIELD_ALIAS）按本任务映射还原成真实字段码后再比对。
+   */
+  private extractRecommendationTarget(
+    taskId: number,
+    rec: unknown,
+    taskFields: Set<string>,
+  ): { field_code: string; lo: number | null; hi: number | null; invalidEnds: Array<'lower' | 'upper'>; firstFinite: number | null;
+    restorationFailed: boolean; valuesNotRestored: boolean; physicalOverflowClamped: boolean } | null {
+    if (!rec || typeof rec !== 'object') return null;
+    const r = rec as Record<string, unknown>;
+    const fp = (r.suggestion_five_part && typeof r.suggestion_five_part === 'object') ? r.suggestion_five_part as Record<string, unknown> : null;
+    const action = fp && fp.action && typeof fp.action === 'object' ? fp.action as Record<string, unknown> : null;
+    const magnitude = fp && fp.magnitude && typeof fp.magnitude === 'object' ? fp.magnitude as Record<string, unknown> : null;
+
+    // pipeline 在还原条目上打的标记（V2 嵌套与扁平条目都读条目顶层）。
+    const restorationFailed = r.restoration_failed === true;
+    const valuesNotRestored = r._values_not_restored === true;
+    const physicalOverflowClamped = r._physical_overflow_clamped === true;
+    let code = typeof r.field_code === 'string' && r.field_code ? r.field_code : '';
+    let rawLo: unknown = r.suggested_range_min;
+    let rawHi: unknown = r.suggested_range_max;
+    if (!code && action) {
+      const targetType = typeof action.action_target_type === 'string' ? action.action_target_type.toLowerCase() : '';
+      if (targetType === 'area' || targetType === 'stage' || targetType === 'unit') return null;
+      code = typeof action.action_target_code === 'string' ? action.action_target_code : '';
+      if (rawLo === undefined) rawLo = magnitude ? magnitude.suggested_range_min : undefined;
+      if (rawHi === undefined) rawHi = magnitude ? magnitude.suggested_range_max : undefined;
+      if (code && !taskFields.has(code)) {
+        const alias = getDatabase().prepare(
+          "SELECT original_field_code AS c FROM task_field_mappings WHERE task_id = ? AND strategy_type = 'FIELD_ALIAS' AND desensitized_value = ? ORDER BY id DESC LIMIT 1"
+        ).get(taskId, code) as { c: string | null } | undefined;
+        if (alias && alias.c) code = alias.c;
+      }
+    }
+    if (!code && !restorationFailed) return null;
+
+    const invalidEnds: Array<'lower' | 'upper'> = [];
+    const norm = (v: unknown, end: 'lower' | 'upper'): number | null => {
+      if (v === undefined || v === null) return null; // 这一端没给（含 C 类脱敏屏蔽后的 null）
+      if (typeof v === 'number' && Number.isFinite(v)) return v;
+      invalidEnds.push(end);
+      return null;
+    };
+    const lo = norm(rawLo, 'lower');
+    const hi = norm(rawHi, 'upper');
+    if (lo === null && hi === null && invalidEnds.length === 0 && !restorationFailed) return null; // 没有任何数值端点：无物可核
+    return { field_code: code, lo, hi, invalidEnds, firstFinite: hi ?? lo, restorationFailed, valuesNotRestored, physicalOverflowClamped };
+  }
+
+  /** H5：违规时报告**被越过的那一个限值**（硬/软口径与 checkHard/SoftConstraints 一致），不再 `max ?? min` 只给一端。 */
+  private crossedLimit(value: number, rule: ConstraintRule, soft: boolean): number {
+    if (rule.safe_range_min !== null && value < rule.safe_range_min) return rule.safe_range_min;
+    if (rule.safe_range_max !== null && value > rule.safe_range_max) return rule.safe_range_max;
+    if (soft) {
+      const margin = this.getSoftConstraintMargin();
+      if (rule.safe_range_max !== null && value > rule.safe_range_max * (1 - margin)) return rule.safe_range_max * (1 - margin);
+      if (rule.safe_range_min !== null && value < rule.safe_range_min * (1 + margin)) return rule.safe_range_min * (1 + margin);
+    }
+    return rule.safe_range_max ?? rule.safe_range_min ?? 0;
   }
 
   private loadConstraints(taskId: number): ConstraintRule[] {

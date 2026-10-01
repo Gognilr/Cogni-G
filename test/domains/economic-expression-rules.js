@@ -205,11 +205,21 @@ async function runEconomicExpressionRules({
       await t('E1-6 第二道拦截：建议区间中点叠加语义', () => {
         zdb.prepare('UPDATE expression_rules SET enabled = 1 WHERE id = ?').run(ruleIds[0]);
         zdb.prepare('UPDATE expression_rules SET enabled = 0 WHERE id = ?').run(ruleIds[1]);
+        // H5 升级（不刷掉）：第二道规则对「任务外字段」fail-closed。原夹具里 fA/fB 并不在任务 tkE1 的值表中，
+        // passed=false 会被「任务外字段」硬拦顶成真（恒真断言）。先把两字段登记进该任务，使断言只可能由表达式中点语义触发。
+        const e16Area = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, ?, ?, 1)').run(tkE1.id, 'sme1_a_' + stampE1, 'SME1区').lastInsertRowid;
+        const e16Stage = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, ?, ?, 1)').run(tkE1.id, e16Area, 'sme1_s_' + stampE1, 'SME1阶段').lastInsertRowid;
+        const e16Unit = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, ?, ?, ?, 1)').run(tkE1.id, e16Stage, 'sme1_u_' + stampE1, 'SME1单元', 'reactor').lastInsertRowid;
+        for (const fc of [fA, fB]) {
+          zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, is_external_send) VALUES (?, ?, ?, ?, ?, 75, 0)').run(tkE1.id, e16Stage, e16Unit, fc, fc);
+        }
         const res = ruleEng.checkRestoredRecommendations(tkE1.id, { recommendations: [
           { field_code: fA, suggested_range_min: 60, suggested_range_max: 80 },
           { field_code: fB, suggested_range_min: 80, suggested_range_max: 90 },
         ] });
         assert(res.passed === false, '建议中点（70 vs 85）触发 hard 表达式违规应翻 passed=false');
+        assert(res.violations.some(v => String(v.rule_description).includes('[表达式约束]')), '必须是表达式中点语义触发，而不是别的原因');
+        assert(!res.violations.some(v => v.range_end === 'field'), '字段已在任务内，不得再出现「任务外字段」硬拦');
       });
 
       for (const rid of ruleIds) { try { exprSvc.delete(rid); } catch (_) {} }

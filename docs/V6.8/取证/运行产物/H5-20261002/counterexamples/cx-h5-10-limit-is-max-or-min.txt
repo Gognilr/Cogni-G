@@ -1,0 +1,31 @@
+# cx-h5-10-limit-is-max-or-min（⑩）
+变异：下端违规的限值又报成上限（旧的 max ?? min 口径）
+文件：src/services/rule-engine-service.ts
+改前：if (rule.safe_range_min !== null && value < rule.safe_range_min) return rule.safe_range_min;⏎    if (rule.safe_range_max !== null && value > rule.safe_range_max) return rule.safe_range_max;⏎    if (soft) {
+改后：if (rule.safe_range_min !== null && value < rule.safe_range_min) return rule.safe_range_max ?? rule.safe_range_min;⏎    if (rule.safe_range_max !== null && value > rule.safe_range_max) return rule.safe_range_max;⏎    if (soft) {
+门退出码：1
+预期转红：⑩ 违规记录写清实际值 → 是
+门输出：
+[TC68-H5-SECOND-RULE-BOTH-ENDS] 通过 17/19 项
+  ✗ ① 下端越界、上端合规 → 硬拦，并指明下端与对应限值
+  ✓ ② 上端越界 → 硬拦（原行为不退化）
+  ✓ ③ 两端都合规（含恰在边界、点值）→ 通过，不误杀
+  ✓ ④ 单端建议照单端校：合规一端放行、越界一端拦截
+  ✓ ⑤ 建议了任务外字段 → 硬拦（扁平与嵌套形态）
+  ✓ ⑥ 任务内但无安全范围的字段 → 不硬拦（过程值无范围/不外发、产品、原料、中间产物表）
+  ✓ ⑦ soft 约束两端同样生效，只告警不翻 passed
+  ✓ ⑧ 区间下端大于上端 → 硬拦（自相矛盾），无约束字段同样
+  ✓ ⑨ V2 嵌套形态：字段码与区间取自 suggestion_five_part（在线链真实形态）
+  ✗ ⑩ 违规记录写清实际值与被越过的对应限值，且已落 rule_check_logs
+  ✓ ⑪ 嵌套建议里的脱敏别名先还原成真实字段码再校验（合规别名放行，越界别名按真实字段拦）
+  ✓ ⑫ 区域/阶段/装置类目标不是字段，不按任务外字段误杀
+  ✓ ⑬ 区间端点不是有限数值（字符串/NaN/Infinity）→ 硬拦，不被静默当作"没给"
+  ✓ ⑭ 无推荐/无目标的条目照旧不产生违规；无 recommendations 仍为 indeterminate
+  ✓ ⑮ 还原时被夹到安全边界（_physical_overflow_clamped）→ 硬拦，不把夹过的值当合规
+  ✓ ⑯ 数值未还原（_values_not_restored，B 类）→ 不做数值比较，只记 SOFT，passed 不变，结论不随脱敏数值变化
+  ✓ ⑰ 还原失败（restoration_failed）→ 硬拦，即使字段码在任务字段集内
+  ✓ ⑱ 端到端：真实 desensitizationPipeline.restore → 第二道规则（A 类夹边界硬拦、B 类不比较、还原失败硬拦、合规放行）
+  ✓ ⑲ 数值变换策略参数缺失 → 还原失败硬拦；非数值变换策略（P3_PASS）直通字段按真实值比较
+源文件 sha256 改前 5bdd5c0e066b14b2cd7080b98d9fa0632fe8fef1a48e346d9fb1edfbf9bb0a77 / 还原后 5bdd5c0e066b14b2cd7080b98d9fa0632fe8fef1a48e346d9fb1edfbf9bb0a77
+dist 产物 sha256 改前 a7d5eb04def908c26b242c7e14ca3ccc76892002c6274bbde974fb8b25988e1b / 还原后 a7d5eb04def908c26b242c7e14ca3ccc76892002c6274bbde974fb8b25988e1b
+restored_identical=yes
