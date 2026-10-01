@@ -3097,7 +3097,7 @@ export class HistorianImportService {
 
       // 任务备注追加窗口溯源信息
       const sourceNote = options?.sourceKind === 'file_import_range'
-        ? `数据来源：文件导入回执 #${win.batch_id ?? '-'}（完整文件时间范围 ${win.win_start} ~ ${win.win_end}；未声明为稳态窗）`
+        ? `数据来源：文件导入回执 #${win.batch_id ?? '-'}（证据时间范围 ${win.win_start} ~ ${win.win_end}；未声明为稳态窗）`
         : `数据来源：历史导入稳态窗 #${win.window_id}（${win.win_start} ~ ${win.win_end}）`;
       db.prepare('UPDATE analysis_tasks SET expert_note = ? WHERE id = ?').run(sourceNote, taskId);
       // V6.1 M9：本任务是按 winfeat.v1 契约口径落表的窗统计任务（mean→actual/current/average、

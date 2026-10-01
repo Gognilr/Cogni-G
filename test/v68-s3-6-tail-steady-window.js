@@ -210,6 +210,9 @@ async function main() {
       const audit = JSON.parse(db.prepare(`SELECT detail_json FROM audit_logs WHERE action_code='TASK_IMPORT_RECEIPT_LINKED'
         AND action_target_id=?`).get(created.task_id).detail_json);
       assert.strictEqual(audit.evidence_window.reason, 'TAIL_STEADY', '审计必须记下证据时段是怎么选的');
+      // 独立复核：任务备注会进大模型提示词（专家经验），不得把所选时段说成「完整文件时间范围」
+      const note = db.prepare('SELECT expert_note FROM analysis_tasks WHERE id=?').get(created.task_id).expert_note || '';
+      assert.ok(!note.includes('完整文件') && note.includes(iso(AB + 4 * HOUR)), `任务备注必须如实写所选证据时段：${note}`);
     });
     await test('② whole_file：任务值 = 整份文件均值，证据窗 = 整份文件', () => {
       const { batchId, base } = createReceipt('tail-whole', tailData());
@@ -243,6 +246,15 @@ async function main() {
         mode: 'create', analysis_purpose: '整份', actor, window_mode: 'whole_file' });
       assert.deepStrictEqual(whole.omitted_field_names, []);
       assert.strictEqual(whole.added_field_count, 4);
+    });
+    await test('② 所选时段上界：关键字段止于 12 小时、其它字段延续到 14 小时，时段之后的样本不进汇总（独立复核）', () => {
+      const data = { [f.k1]: series(12, () => 100, 40), [f.k2]: series(12, () => 50, 41), [f.x]: series(14, h => (h <= 12 ? 10 : 50), 63) };
+      const { batchId, base } = createReceipt('tail-upper', data);
+      const created = handoffService.handoff({ batch_id: batchId, process_code: processCode, mode: 'create', analysis_purpose: '上界', actor });
+      const ew = created.evidence_window;
+      assert.deepStrictEqual({ kind: ew.kind, end: ew.end }, { kind: 'tail_steady', end: iso(base + 12 * HOUR) });
+      const from = Date.parse(ew.start) - base + T0;
+      close(valueOf(created.task_id, f.x), mean(data[f.x].filter(p => p.t >= from && p.t <= T0 + 12 * HOUR)), '所选时段之后的样本不得计入');
     });
     await test('② 不写 steady_state_windows（证据时段不冒充稳态窗）', () => {
       assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM steady_state_windows').get().n, steadyBefore);
