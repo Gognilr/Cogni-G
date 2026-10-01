@@ -149,6 +149,7 @@ window.__I18N_EN = {
   '已按整份文件的时间范围汇总。': 'Aggregated over the whole file’s time range.',
   '文件时长不足 4 小时，已按整份文件汇总。': 'The file covers less than 4 hours, so the whole file is aggregated.',
   '这份文件里没有设置稳态判定关键字段的测点，已按整份文件汇总（可在「工艺图谱 → 字典管理」勾选关键字段）。': 'No steady-state key fields are present in this file, so the whole file is aggregated (key fields can be ticked under “Process Graph → Dictionary”).',
+  '稳态判定关键字段在文件末段的数据点太少（4 小时内不足 10 个），无法判断是否稳定，已按整份文件汇总。': 'The steady-state key fields have too few points at the end of the file (fewer than 10 within 4 hours) to judge stability, so the whole file is aggregated.',
   '文件内工况有明显变化，末段找不到 4 小时以上的稳态时段，已按整份文件汇总。': 'Operating conditions change noticeably within the file and no steady period of 4 hours or more was found at the end, so the whole file is aggregated.',
   '正在读取可编辑的草稿任务…': 'Loading editable draft tasks…',
   '分析目的': 'Analysis purpose',

@@ -68,6 +68,46 @@ const MUTATIONS = [
     expectRed: '④ 连续切换',
     why: '去掉预览序号保护（复核 R3 的原缺陷）',
   },
+  {
+    id: 'cx-s3-6-8-no-downsample', item: '① F1',
+    file: 'src/services/file-evidence-window.ts', dist: 'dist/services/file-evidence-window.js',
+    from: 'export const STEADY_CHECK_MAX_POINTS = 600;',
+    to: 'export const STEADY_CHECK_MAX_POINTS = 1_000_000_000;',
+    expectRed: '① 密集采样',
+    why: '判稳前不再降采样（独立复核 F1 的原缺陷：1 秒一点的文件选窗卡主进程几十秒）',
+  },
+  {
+    id: 'cx-s3-6-9-sparse-reason-back', item: '① F5',
+    file: 'src/services/file-evidence-window.ts', dist: 'dist/services/file-evidence-window.js',
+    from: "sparseAtShortest ? 'KEY_FIELDS_SPARSE' : 'NO_TAIL_STEADY'",
+    to: "'NO_TAIL_STEADY'",
+    expectRed: '① 关键字段窗内点数不足 10',
+    why: '数据太稀仍说成「工况有明显变化」（独立复核 F5）',
+  },
+  {
+    id: 'cx-s3-6-10-preview-auth-removed', item: '③ F4',
+    file: 'src/main/ipc/task.ts', dist: 'dist/main/ipc/task.js',
+    from: 'productionBatchAccessService.assertImportBatch(actor, parsed.data.batch_id);\n      productionBatchAccessService.assertProcessScope(actor, parsed.data.process_code);\n      return ipcOk(taskImportHandoffService.previewEvidenceWindow(',
+    to: 'return ipcOk(taskImportHandoffService.previewEvidenceWindow(',
+    expectRed: '③ 预览 / 交接通道真实鉴权',
+    why: '预览通道去掉回执与工艺鉴权（独立复核 F4：此前只有源码正则断言，删掉鉴权门照绿）',
+  },
+  {
+    id: 'cx-s3-6-11-process-check-window-only', item: '② F5',
+    file: 'src/services/task-import-handoff-service.ts', dist: 'dist/services/task-import-handoff-service.js',
+    from: 'const receiptFields = series ? Object.keys(series) : Object.keys(aggregate.stats);',
+    to: 'const receiptFields = Object.keys(aggregate.stats);',
+    expectRed: '② 外工艺字段即使只在所选时段之外也拒绝',
+    why: '工艺归属只查所选时段内的字段（独立复核 F5：两种方式结论不一致）',
+  },
+  {
+    id: 'cx-s3-6-12-replay-count-recomputed', item: '③ F5',
+    file: 'src/services/task-import-handoff-service.ts', dist: 'dist/services/task-import-handoff-service.js',
+    from: 'added_field_count: Number.isSafeInteger(originalCount) ? originalCount : (aggregate ? Object.keys(aggregate.stats).length : 0),',
+    to: 'added_field_count: aggregate ? Object.keys(aggregate.stats).length : 0,',
+    expectRed: '② 所选时段内无样本的字段',
+    why: '回放按本次所选方式重算字段数（独立复核 F5）',
+  },
 ];
 
 function build() {
@@ -89,10 +129,14 @@ for (const m of MUTATIONS) {
   const srcBefore = sha(abs);
   const distBefore = m.dist ? sha(path.join(ROOT, m.dist)) : null;
   const text = original.toString('utf8');
-  if (text.split(m.from).length !== 2) throw new Error(`${m.id}：锚点不唯一或不存在`);
+  // 锚点里的换行按目标文件的行尾风格适配（检出方式不同，同一文件可能是 LF 或 CRLF）
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const from = m.from.replace(/\r?\n/g, eol);
+  const to = m.to.replace(/\r?\n/g, eol);
+  if (text.split(from).length !== 2) throw new Error(`${m.id}：锚点不唯一或不存在`);
   let result;
   try {
-    fs.writeFileSync(abs, text.replace(m.from, m.to), 'utf8');
+    fs.writeFileSync(abs, text.replace(from, to), 'utf8');
     if (m.dist) build();
     result = gate();
   } finally {

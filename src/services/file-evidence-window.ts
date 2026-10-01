@@ -13,7 +13,7 @@ import type Database from 'better-sqlite3';
 import { isSteadySeries, peltChangePoints } from './steady-state-detector';
 
 export type EvidenceWindowMode = 'auto' | 'whole_file';
-export type EvidenceWindowReason = 'TAIL_STEADY' | 'USER_WHOLE_FILE' | 'FILE_TOO_SHORT' | 'NO_STEADY_KEYS' | 'NO_TAIL_STEADY';
+export type EvidenceWindowReason = 'TAIL_STEADY' | 'USER_WHOLE_FILE' | 'FILE_TOO_SHORT' | 'NO_STEADY_KEYS' | 'NO_TAIL_STEADY' | 'KEY_FIELDS_SPARSE';
 
 export interface EvidenceWindowSelection {
   kind: 'tail_steady' | 'whole_file';
@@ -32,6 +32,12 @@ export const TAIL_WINDOW_MAX_HOURS = 8;
 export const TAIL_WINDOW_MIN_HOURS = 4;
 /** 每个关键字段在窗内至少要有这么多点才判（少于则这一档窗长不算稳态，不放宽） */
 export const TAIL_WINDOW_MIN_POINTS = 10;
+/**
+ * 判稳前每个关键字段在窗内最多保留的点数：超过就按等时长分桶取均值再判（台阶与漂移的形状保留）。
+ * S3-6 独立复核 F1：1 秒一点的文件不降采样时 PELT 近 O(n²)，10 个关键字段 × 12 小时要 30 多秒，
+ * 打开建任务卡 / 切换方式 / 提交都卡主进程。点数下限（TAIL_WINDOW_MIN_POINTS）仍按原始点数判。
+ */
+export const STEADY_CHECK_MAX_POINTS = 600;
 
 const HOUR = 3_600_000;
 
@@ -41,6 +47,7 @@ const HINTS: Record<EvidenceWindowReason, string> = {
   FILE_TOO_SHORT: '文件时长不足 4 小时，已按整份文件汇总。',
   NO_STEADY_KEYS: '这份文件里没有设置稳态判定关键字段的测点，已按整份文件汇总（可在「工艺图谱 → 字典管理」勾选关键字段）。',
   NO_TAIL_STEADY: '文件内工况有明显变化，末段找不到 4 小时以上的稳态时段，已按整份文件汇总。',
+  KEY_FIELDS_SPARSE: '稳态判定关键字段在文件末段的数据点太少（4 小时内不足 10 个），无法判断是否稳定，已按整份文件汇总。',
 };
 
 function wholeFile(series: Record<string, SeriesPoint[]>, reason: EvidenceWindowReason, keyFields: string[]): EvidenceWindowSelection | null {
@@ -74,12 +81,17 @@ export function selectEvidenceWindow(
   if (fileEnd - fileStart < TAIL_WINDOW_MIN_HOURS * HOUR) return wholeFile(series, 'FILE_TOO_SHORT', keys);
   let tailEnd = -Infinity;
   for (const code of keys) tailEnd = Math.max(tailEnd, series[code][series[code].length - 1].t);
+  let sparseAtShortest = false;   // 最短一档里有关键字段点数不足：原因是数据太稀，不是工况变化
   for (let hours = TAIL_WINDOW_MAX_HOURS; hours >= TAIL_WINDOW_MIN_HOURS; hours--) {
     const from = tailEnd - hours * HOUR;
     if (from < fileStart) continue;   // 文件不够这么长：试更短的
     const steady = keys.every(code => {
-      const values = series[code].filter(p => p.t >= from && p.t <= tailEnd).map(p => p.v);
-      if (values.length < TAIL_WINDOW_MIN_POINTS) return false;
+      const points = series[code].filter(p => p.t >= from && p.t <= tailEnd);
+      if (points.length < TAIL_WINDOW_MIN_POINTS) {
+        if (hours === TAIL_WINDOW_MIN_HOURS) sparseAtShortest = true;
+        return false;
+      }
+      const values = bucketMeans(points, from, tailEnd, STEADY_CHECK_MAX_POINTS);
       if (!isSteadySeries(values).steady) return false;
       return peltChangePoints(values).length === 0;
     });
@@ -90,7 +102,23 @@ export function selectEvidenceWindow(
       return { kind: 'tail_steady', reason: 'TAIL_STEADY', start: startPoint.at, end: endPoint.at, hours, key_fields: keys, hint: HINTS.TAIL_STEADY };
     }
   }
-  return wholeFile(series, 'NO_TAIL_STEADY', keys);
+  return wholeFile(series, sparseAtShortest ? 'KEY_FIELDS_SPARSE' : 'NO_TAIL_STEADY', keys);
+}
+
+/** 等时长分桶取均值，桶数 ≤ max；点数不超过 max 时原样返回（不改变现有口径）。 */
+function bucketMeans(points: SeriesPoint[], from: number, to: number, max: number): number[] {
+  if (points.length <= max) return points.map(p => p.v);
+  const width = (to - from) / max;
+  const sums = new Array<number>(max).fill(0);
+  const counts = new Array<number>(max).fill(0);
+  for (const p of points) {
+    const i = Math.min(max - 1, Math.max(0, Math.floor((p.t - from) / width)));
+    sums[i] += p.v;
+    counts[i] += 1;
+  }
+  const out: number[] = [];
+  for (let i = 0; i < max; i++) if (counts[i] > 0) out.push(sums[i] / counts[i]);
+  return out;
 }
 
 /**

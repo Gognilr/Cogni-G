@@ -96,7 +96,8 @@ async function main() {
       const s = { k1: series(12, () => 100, 13), k2: series(12, () => 50, 14, 60) };
       const sel = win.selectEvidenceWindow(s, keys);
       assert.strictEqual(sel.kind, 'whole_file', '稀疏字段不能撑起稳态判定');
-      assert.strictEqual(sel.reason, 'NO_TAIL_STEADY');
+      assert.strictEqual(sel.reason, 'KEY_FIELDS_SPARSE', '原因是数据太稀，不得说成工况变化（独立复核 F5）');
+      assert.ok(/数据点太少/.test(sel.hint));
     });
     await test('① 大文件（22 万点，超过 V8 展开参数上限）不得抛错，仍选出末段稳态（复核 R1）', () => {
       const s = {};
@@ -109,6 +110,37 @@ async function main() {
       const sel = win.selectEvidenceWindow(s, keys);
       assert.strictEqual(sel.kind, 'tail_steady');
       assert.strictEqual(sel.hours, 8);
+    });
+    await test('① 密集采样（10 个关键字段 × 1 秒一点 × 12 小时）选窗不得阻塞主进程：< 5 秒且仍选出末段稳态（独立复核 F1）', () => {
+      const s = {};
+      const keys10 = [];
+      for (let i = 0; i < 10; i++) {
+        const code = `dense_k${i}`;
+        keys10.push(code);
+        const r = noise(200 + i);
+        const list = new Array(12 * 3600 + 1);
+        for (let k = 0; k <= 12 * 3600; k++) { const t = T0 + k * 1000; list[k] = { t, at: '', v: 100 + i + r() }; }
+        s[code] = list;
+      }
+      for (const code of keys10) { const list = s[code]; list[0].at = iso(list[0].t); list[list.length - 1].at = iso(list[list.length - 1].t); }
+      const started = Date.now();
+      const sel = win.selectEvidenceWindow(s, keys10);
+      const elapsed = Date.now() - started;
+      assert.ok(elapsed < 5000, `选窗耗时 ${elapsed} ms（修复前实测约 32 秒）`);
+      assert.strictEqual(sel.kind, 'tail_steady');
+      assert.strictEqual(sel.hours, 8);
+    });
+    await test('① 降采样后末段台阶仍被识别（1 秒一点、最后 3 小时跳变 → 退回整份文件）', () => {
+      const r1 = noise(300);
+      const r2 = noise(301);
+      const a = []; const b = [];
+      for (let k = 0; k <= 12 * 3600; k++) {
+        const t = T0 + k * 1000;
+        a.push({ t, at: iso(t), v: (k < 9 * 3600 ? 100 : 104) + r1() });
+        b.push({ t, at: iso(t), v: 50 + r2() });
+      }
+      const sel = win.selectEvidenceWindow({ k1: a, k2: b }, keys);
+      assert.deepStrictEqual({ kind: sel.kind, reason: sel.reason }, { kind: 'whole_file', reason: 'NO_TAIL_STEADY' });
     });
     await test('① 所选时段内无样本的字段被列出；整份文件时为空（复核 R2）', () => {
       const s = { k1: series(12, () => 100, 40), k2: series(12, () => 50, 41), early: series(3, () => 7, 42) };
@@ -242,6 +274,10 @@ async function main() {
       const audit = JSON.parse(db.prepare(`SELECT detail_json FROM audit_logs WHERE action_code='TASK_IMPORT_RECEIPT_LINKED'
         AND action_target_id=?`).get(created.task_id).detail_json);
       assert.deepStrictEqual(audit.omitted_fields, [f.early], '审计必须记下未补入的字段');
+      const replayWhole = handoffService.handoff({ batch_id: batchId, process_code: processCode, mode: 'create',
+        analysis_purpose: '时段外字段', actor, window_mode: 'whole_file' });
+      assert.strictEqual(replayWhole.idempotent_replay, true);
+      assert.strictEqual(replayWhole.added_field_count, 3, '回放返回首次实际补入的字段数，不按本次方式重算（独立复核 F5）');
       const whole = handoffService.handoff({ batch_id: createReceipt('tail-omit-whole', data).batchId, process_code: processCode,
         mode: 'create', analysis_purpose: '整份', actor, window_mode: 'whole_file' });
       assert.deepStrictEqual(whole.omitted_field_names, []);
@@ -255,6 +291,19 @@ async function main() {
       assert.deepStrictEqual({ kind: ew.kind, end: ew.end }, { kind: 'tail_steady', end: iso(base + 12 * HOUR) });
       const from = Date.parse(ew.start) - base + T0;
       close(valueOf(created.task_id, f.x), mean(data[f.x].filter(p => p.t >= from && p.t <= T0 + 12 * HOUR)), '所选时段之后的样本不得计入');
+    });
+    await test('② 外工艺字段即使只在所选时段之外也拒绝——两种方式结论一致（独立复核 F5）', () => {
+      db.prepare(`INSERT OR IGNORE INTO process_defs (process_code,process_name,is_builtin) VALUES ('s36_foreign','S3-6 外工艺',1)`).run();
+      const foreign = `s36_foreign_${stamp}`;
+      db.prepare(`INSERT INTO field_dictionary (field_code,field_name,unit,data_type,field_category,standard_field_type,process_code,is_steady_key)
+        VALUES (?,?,'c','number','process','temperature','s36_foreign',0)`).run(foreign, 'S3-6 外工艺字段');
+      const data = { ...tailData(), [foreign]: series(3, () => 9, 71) };
+      for (const mode of ['auto', 'whole_file']) {
+        const { batchId } = createReceipt(`foreign-${mode}`, data);
+        assert.throws(() => handoffService.handoff({ batch_id: batchId, process_code: processCode, mode: 'create',
+          analysis_purpose: '外工艺', actor, window_mode: mode }), e => e.errorCode === 'B5_FIELD_PROCESS_MISMATCH',
+          `${mode} 必须拒绝外工艺字段`);
+      }
     });
     await test('② 不写 steady_state_windows（证据时段不冒充稳态窗）', () => {
       assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM steady_state_windows').get().n, steadyBefore);
@@ -279,6 +328,42 @@ async function main() {
       db.prepare(`INSERT OR IGNORE INTO process_defs (process_code,process_name,is_builtin) VALUES ('s36_other','S3-6 另一工艺',1)`).run();
       assert.throws(() => handoffService.previewEvidenceWindow(autoBatch, 's36_other'), e => e.errorCode === 'B5_PROCESS_MISMATCH');
       assert.throws(() => handoffService.previewEvidenceWindow(999999, processCode), e => e.errorCode === 'B5_RECEIPT_NOT_FOUND');
+    });
+    await test('③ 预览 / 交接通道真实鉴权：未登录拒、无工艺作用域的操作员拒、回执不存在拒；管理员通过（独立复核 F4）', async () => {
+      const { ipcMain } = require('electron');
+      const context = require(path.join(root, 'dist', 'main', 'ipc-context'));
+      const handlers = new Map();
+      const originalHandle = ipcMain.handle;
+      ipcMain.handle = (channel, handler) => { handlers.set(channel, handler); };
+      try {
+        require(path.join(root, 'dist', 'main', 'ipc', 'task')).registerTaskHandlers(context.createIpcContext());
+      } finally { ipcMain.handle = originalHandle; }
+      const invoke = (channel, input) => handlers.get(channel)({}, input);
+      const { batchId } = createReceipt('ipc-auth', tailData());
+      const preview = { batch_id: batchId, process_code: processCode };
+      const handoff = { batch_id: batchId, process_code: processCode, mode: 'create', analysis_purpose: '鉴权' };
+      const operatorId = Number(db.prepare(`INSERT INTO users (username,display_name,password_hash,role,is_active)
+        VALUES ('v68-s3-6-no-scope','S3-6 无授权操作员','x','operator',1)`).run().lastInsertRowid);
+      try {
+        context.setCurrentUser(null);
+        for (const [channel, input] of [['task:previewImportWindow', preview], ['task:handoffImportedReceipt', handoff]]) {
+          const r = await invoke(channel, input);
+          assert.strictEqual(r.ok, false, `未登录不得放行 ${channel}`);
+        }
+        context.setCurrentUser({ id: operatorId, username: 'v68-s3-6-no-scope', display_name: 'S3-6 无授权操作员', role: 'operator' });
+        const linksBefore = db.prepare('SELECT COUNT(*) AS n FROM task_import_handoff_links').get().n;
+        for (const [channel, input] of [['task:previewImportWindow', preview], ['task:handoffImportedReceipt', handoff]]) {
+          const r = await invoke(channel, input);
+          assert.strictEqual(r.ok, false, `无该工艺作用域的操作员不得放行 ${channel}：${JSON.stringify(r)}`);
+        }
+        assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM task_import_handoff_links').get().n, linksBefore, '被拒的交接不得留下关联');
+        context.setCurrentUser({ id: userId, username: 'v68-s3-6-operator', display_name: 'S3-6 操作员', role: 'admin' });
+        const ok = await invoke('task:previewImportWindow', preview);
+        assert.strictEqual(ok.ok, true, JSON.stringify(ok));
+        assert.strictEqual(ok.data.selection.kind, 'tail_steady');
+        const missing = await invoke('task:previewImportWindow', { batch_id: 99999999, process_code: processCode });
+        assert.strictEqual(missing.ok, false, '回执不存在必须拒绝');
+      } finally { context.setCurrentUser(null); }
     });
     await test('③ 幂等回放返回原任务，证据窗与任务值不变（改 window_mode 也不另建）', () => {
       const tasksBefore = db.prepare('SELECT COUNT(*) AS n FROM analysis_tasks').get().n;

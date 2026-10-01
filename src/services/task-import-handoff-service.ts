@@ -209,10 +209,13 @@ export const taskImportHandoffService = {
       fail('B5_FILE_RANGE_MISSING', '文件回执缺少有效样本时间范围');
     }
     if (aggregate) {
+      // S3-6 独立复核 F5：按整份回执的全部字段查工艺归属，而不只查所选时段内的字段——
+      // 否则同一份文件选「末段稳态」放行、选「整份文件」拒绝，两种方式结论不一致。
+      const receiptFields = series ? Object.keys(series) : Object.keys(aggregate.stats);
       const invalidFields = db.prepare(`SELECT field_code,process_code FROM field_dictionary
-        WHERE field_code IN (${Object.keys(aggregate.stats).map(() => '?').join(',')})
+        WHERE field_code IN (${receiptFields.map(() => '?').join(',')})
           AND process_code IS NOT NULL AND process_code<>?`)
-        .all(...Object.keys(aggregate.stats), processCode) as Array<{ field_code: string; process_code: string }>;
+        .all(...receiptFields, processCode) as Array<{ field_code: string; process_code: string }>;
       if (invalidFields.length > 0) {
         fail('B5_FIELD_PROCESS_MISMATCH', `字段 ${invalidFields.map(row => row.field_code).join('、')} 不属于工艺 ${processCode}`);
       }
@@ -239,9 +242,16 @@ export const taskImportHandoffService = {
         if (replay.request_sha256 !== requestSha) {
           fail('B5_IDEMPOTENCY_CONFLICT', '这次导入已交接过任务，分析目的与首次提交不一致；请回到原任务继续');
         }
+        // S3-6 独立复核 F5：回放返回首次交接时实际补入的字段数（审计里记着），不按本次所选方式重算。
+        const firstAudit = db.prepare(`SELECT detail_json FROM audit_logs WHERE action_code='TASK_IMPORT_RECEIPT_LINKED'
+          AND action_target_id=? ORDER BY id ASC`).all(replay.task_id) as Array<{ detail_json: string | null }>;
+        const firstDetail = firstAudit.map(row => { try { return JSON.parse(row.detail_json || '{}'); } catch { return {}; } })
+          .find(detail => Number(detail.receipt_id) === batchId);
+        const originalCount = Number(firstDetail?.added_field_count);
         return {
           task_id: Number(replay.task_id), task_name: replay.task_name, receipt_id: batchId,
-          source_kind: sourceKind, added_field_count: aggregate ? Object.keys(aggregate.stats).length : 0,
+          source_kind: sourceKind,
+          added_field_count: Number.isSafeInteger(originalCount) ? originalCount : (aggregate ? Object.keys(aggregate.stats).length : 0),
           linked_only: sourceKind === 'CONTROLLED_FACTS', idempotent_replay: true,
           evidence_window: null,   // 回放：沿用首次交接时选定的时段（以任务的证据窗为准）
           omitted_field_names: [],
