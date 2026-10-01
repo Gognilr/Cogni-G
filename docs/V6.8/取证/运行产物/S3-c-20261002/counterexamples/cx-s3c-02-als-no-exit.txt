@@ -1,0 +1,17 @@
+# cx-s3c-02-als-no-exit
+变异：nudge 排队不再退出上下文：有效期内排的定时器回调继承凭据
+门：test/v68-s3-2-data-engine.js
+文件：src/main/data-engine-identity.ts
+改前：return storage.exit(fn);
+改后：return fn();
+门退出码：1
+预期转红：ALS：编排器在仍处于有效期的上下文内被 nudge → 是
+门输出（红的行）：
+  ✓ #8 全部客观门通过 → 自动激活；旧模型 retired；分析改引用新模型；验证记录挂引擎收据；审计「数据引擎自动」
+  ✓ #2 随机 k 折很好（R²=0.99）但时间切分输给「上一值」朴素基准 → 回测验证记录不通过、资格不是 QUALIFIED、不上岗
+  ✓ 阻断 C：工程精度门用时间滚动绝对误差 P95——P95 超容差（MAE 仍小）→ 不通过；P95 缺失 → 部分缺失记 pass=0 并明示、全缺 fail-closed
+v68-s3-2-data-engine: 28 通过，1 失败
+  ✗ ALS：编排器在仍处于有效期的上下文内被 nudge，排队回调也不继承凭据（storage.exit）
+源文件 src/main/data-engine-identity.ts sha256 改前 11a18388a0e41a67b3746f2c60c3ff472aaf8fd5899793b0f44ae911026a77b8 / 还原后 11a18388a0e41a67b3746f2c60c3ff472aaf8fd5899793b0f44ae911026a77b8
+dist 产物 sha256 改前 a8348dc8fcc34d4bd2f95467d8e7052cb688c45cc2f4ca3ea605477b4767c09a / 还原后 a8348dc8fcc34d4bd2f95467d8e7052cb688c45cc2f4ca3ea605477b4767c09a
+restored_identical=yes

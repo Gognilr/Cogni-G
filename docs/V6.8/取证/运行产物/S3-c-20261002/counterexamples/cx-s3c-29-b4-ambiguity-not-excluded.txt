@@ -1,0 +1,15 @@
+# cx-s3c-29-b4-ambiguity-not-excluded
+变异：歧义任务的样本不再被排除出训练
+门：test/v68-s3-3-auto-pairing.js
+文件：src/services/task-batch-alignment-service.ts
+改前：return !!row;
+改后：return false;
+门退出码：1
+预期转红：④ B4 歧义：status=AMBIGUOUS → 是
+门输出（红的行）：
+v68-s3-3-auto-pairing: 5 通过，2 失败
+  ✗ ④ B4 歧义：status=AMBIGUOUS、候选全摆出来不自选、审计 TASK_BATCH_ALIGNMENT_AMBIGUOUS、不进待办、样本不入训练
+  ✗ ④ 「无候选」不是歧义（样本仍可作无批次样本）；后来对齐成功即解除排除；旧 PENDING_REVIEW 行保留只读且仍排除
+源文件 src/services/task-batch-alignment-service.ts sha256 改前 31393e8598c35e16b0bb350716a8b0f50f3e653dcbc4ccf0eafa80e8871adc58 / 还原后 31393e8598c35e16b0bb350716a8b0f50f3e653dcbc4ccf0eafa80e8871adc58
+dist 产物 sha256 改前 66ca151a43541e7c25d910222ad9aecb592856e04c04472894f06ffd3d486efa / 还原后 66ca151a43541e7c25d910222ad9aecb592856e04c04472894f06ffd3d486efa
+restored_identical=yes

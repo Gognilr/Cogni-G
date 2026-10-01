@@ -1,5 +1,6 @@
 ﻿import { makeLogger } from '../logger';
 const log = makeLogger('IPC/Rule');
+import { mlEngineOrchestrator } from '../../services/ml-engine-orchestrator';
 import { ipcMain, BrowserWindow, dialog } from 'electron';
 import { inputQualityGradeByField } from '../../services/task-value-evidence-service';
 import { z, type ZodType } from 'zod';
@@ -716,9 +717,15 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       }
     }
     const user = ctx.currentUser();
-    return executionFeedbackWorkflowService.submit(params, {
+    const submitted = executionFeedbackWorkflowService.submit(params, {
       userId: user.id, name: user.display_name || user.username, role: user.role,
     });
+    // V6.8 S3-c：反馈保存成功后让数据引擎排一轮（只排队不等待；失败不影响反馈本身）。
+    try {
+      const row = getDatabase().prepare('SELECT process_code FROM analysis_tasks WHERE id=?').get(params.task_id) as { process_code?: string | null } | undefined;
+      if (row?.process_code) mlEngineOrchestrator.nudge(row.process_code, 'feedback_saved');
+    } catch { /* 触发失败不影响业务 */ }
+    return submitted;
   };
 
   ipcMain.handle('workflow:submitExecutionFeedback', (_event, params: any) => {

@@ -1,0 +1,17 @@
+# cx-s3c-40-b-grade-approval-unaudited
+变异：B 级自动准入不再写批准审计（也就不再放行）
+门：test/v68-s3-2-data-engine.js
+文件：src/services/historian-import-service.ts
+改前：approveTrainingCandidateWithAudit(db, { candidateId: candidate.candidateId, approvedBy: approval.approvedBy, note: approval.note });
+改后：void approval;
+门退出码：1
+预期转红：B 级自动准入 → 是
+门输出（红的行）：
+  ✓ #8 全部客观门通过 → 自动激活；旧模型 retired；分析改引用新模型；验证记录挂引擎收据；审计「数据引擎自动」
+  ✓ #2 随机 k 折很好（R²=0.99）但时间切分输给「上一值」朴素基准 → 回测验证记录不通过、资格不是 QUALIFIED、不上岗
+  ✓ 阻断 C：工程精度门用时间滚动绝对误差 P95——P95 超容差（MAE 仍小）→ 不通过；P95 缺失 → 部分缺失记 pass=0 并明示、全缺 fail-closed
+v68-s3-2-data-engine: 28 通过，1 失败
+  ✗ B 级自动准入（真实 confirmWindows）：系统自动准入写审计、备注「R22 系统自动准入（B 级）」；不带准入则照旧被拦；C 级仍被拒
+源文件 src/services/historian-import-service.ts sha256 改前 74496e04ff8715060b72eb51aadf5fa5e48e57dc1f7e4b6d3bdd3ddd5fd9fa11 / 还原后 74496e04ff8715060b72eb51aadf5fa5e48e57dc1f7e4b6d3bdd3ddd5fd9fa11
+dist 产物 sha256 改前 090198c11c65e53182c8a9bee22bd58fe7ab52b916fff3f582abdaeb944a9ae8 / 还原后 090198c11c65e53182c8a9bee22bd58fe7ab52b916fff3f582abdaeb944a9ae8
+restored_identical=yes

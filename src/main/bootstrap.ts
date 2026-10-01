@@ -19,6 +19,9 @@ import { archiveMaintenanceService, MAINTENANCE_INTERVAL_MS } from '../services/
 import { backupService } from '../services/backup-service';
 import { getIsQuitting } from './ipc-context';
 import { isSandboxActive, getSandboxDir } from './sandbox-mode';
+import { mlEngineOrchestrator, engineStartDecision } from '../services/ml-engine-orchestrator';
+import { isProductionMode as isEngineProductionMode } from '../services/runtime-mode-service';
+import { securityProfileForAuthorization as engineSecurityProfile } from './ipc-capabilities';
 import { applySandboxLicenseSeed } from './sandbox-license-seed';
 import { licenseService } from '../services/license-service';
 import { makeLogger } from './logger';
@@ -575,6 +578,8 @@ export function startMlService(isRestart = false): void {
 }
 
 export function stopMlService(): void {
+  // V6.8 S3-c：退出时停止数据引擎并把遗留 RUNNING 标 INTERRUPTED（stopMlService 是 before-quit 的必经点）。
+  try { mlEngineOrchestrator.stop(); } catch { /* 退出阶段不阻断 */ }
   if (mlRestartTimer) {
     clearTimeout(mlRestartTimer);
     mlRestartTimer = null;
@@ -722,6 +727,18 @@ export function bootstrapApp(): boolean {
   } else {
     startMlService(); // 自动启动 ML 服务（含崩溃自动重启）
   }
+
+  // V6.8 S3-c（R22）：数据引擎只在 PRODUCTION、非沙盘、非冒烟、非受控档启动；其余环境一律不启动。
+  try {
+    const decision = engineStartDecision({
+      productionMode: isEngineProductionMode(),
+      sandbox: isSandboxActive(),
+      smoke: process.env.GZT_SMOKE === '1' || !!process.env.GZT_SMOKE_USERDATA,
+      securityProfile: engineSecurityProfile(),
+    });
+    if (decision.start) mlEngineOrchestrator.start();
+    else log.info(`[MlEngine] 数据引擎未启动：${decision.reason}`);
+  } catch (engineError) { log.warn(`[MlEngine] 数据引擎启动判定失败：${(engineError as Error).message}`); }
 
   // W4-1 健康探针：启动 2 分钟后生效，每 60 秒检测一次；连续 3 次失败视为僵死进程，强制重启
   const ML_HEALTH_PROBE_START_DELAY_MS = 2 * 60 * 1000;

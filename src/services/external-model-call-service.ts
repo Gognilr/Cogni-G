@@ -17,8 +17,9 @@ import { taskStateMachine } from './task-state-machine';
 import { taskContextBuilder } from './task-context-builder';
 import { desensitizationPipeline } from './desensitization-pipeline';
 import { ruleEngineService } from './rule-engine-service';
-import { mlBridgeService, isMlFeatureContractBlocked, isMlPredictionAbstained, describeMlAbstain } from './ml-bridge-service';
+import { mlBridgeService, isMlFeatureContractBlocked, isMlLoadedModelMismatch, isMlPredictionAbstained, describeMlAbstain } from './ml-bridge-service';
 import { resolveActiveQualifiedModel, resolveProductionEligibleModel } from './ml-model-eligibility';
+import { mlEngineOrchestrator } from './ml-engine-orchestrator';
 
 import { isFormalRecommendationAllowed, isProductionMode } from './runtime-mode-service';
 import { v4 as uuidv4 } from 'uuid';
@@ -365,6 +366,14 @@ function classifyMlFailure(mlErr: unknown): {
 } {
   const msg = (mlErr as Error).message || '未知 ML 异常';
   const isTimeout = /timeout|timed out|超时/i.test(msg) || (mlErr as Error).name === 'AbortError';
+  if (isMlLoadedModelMismatch(mlErr)) {
+    return {
+      reasonCode: 'ML_LOADED_MODEL_MISMATCH',
+      message: `侧车当前加载的不是已上岗模型，本次不使用本地模型并继续规则和大模型分析：${msg}`,
+      mlStatus: 'not_used',
+      missingEvidence: [],
+    };
+  }
   if (isMlFeatureContractBlocked(mlErr)) {
     return {
       reasonCode: 'ML_FEATURE_SCHEMA_DRIFT',
@@ -852,6 +861,9 @@ export class ExternalModelCallService {
         missingEvidence: ['ml_prediction', 'first_rule_check', 'global_rule_check'],
       });
     } else if (isProductionMode()) {
+      // V6.8 S3-c：数据引擎影子期——把本次分析的原始包排给候选模型做影子预测（只排队；结果只写预测台账 SHADOW，
+      // 不写 ml_prediction_results、不回到本分析、不进外发包；非生产 / 沙盘 / 受控档内部直接忽略）。
+      try { mlEngineOrchestrator.queueShadowObservation(taskId, _taskProcCode, contextPackage as unknown as Record<string, unknown>); } catch { /* 影子排队失败不影响分析 */ }
       const eligibility = resolveActiveQualifiedModel(_taskProcCode);
 
       if (!eligibility.eligible) {

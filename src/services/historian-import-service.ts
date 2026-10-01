@@ -371,6 +371,30 @@ export interface ParsedWindowStats {
 }
 
 /**
+ * 稳态窗确认入池的训练闸门：人工路径 = 原 openGatedTrainingRun（B 级须专家批准，未批准即抛 TRAINING_ADMISSION_BLOCKED）；
+ * 数据引擎路径（R22 / R28）= 冻结 → B 级按系统自动准入留审计批准 → 开训练收据。C / D / 未评估照旧被闸门拒绝，
+ * A 级无需批准（APPROVAL_NOT_NEEDED 不算失败）。与 pairLabelsWithFeatures 的 trainingApproval 同一口径。
+ */
+function openGateForConfirm(
+  db: ReturnType<typeof getDatabase>,
+  approval: { approvedBy: string; note: string } | undefined,
+  input: Parameters<typeof openGatedTrainingRun>[1],
+): ReturnType<typeof openGatedTrainingRun> {
+  // 与 openGatedTrainingRun 同一实现（冻结 → 开收据）；人工路径不带批准，B 级照旧被闸门拒。
+  const candidate = freezeTrainingCandidate(db, input);
+  if (approval) try {
+    approveTrainingCandidateWithAudit(db, { candidateId: candidate.candidateId, approvedBy: approval.approvedBy, note: approval.note });
+  } catch (error) {
+    if ((error as { errorCode?: string }).errorCode !== 'APPROVAL_NOT_NEEDED') throw error;
+  }
+  const run = startTrainingRun(db, {
+    candidateId: candidate.candidateId, purpose: input.purpose, actorName: input.createdBy,
+    actorUserId: input.actorUserId ?? null, trainingConfig: input.trainingConfig,
+  });
+  return { candidate, run };
+}
+
+/**
  * A3s：稳态窗 `stats_json` 的**唯一解析入口**（向后兼容）。
  *
  * 两条纪律：
@@ -466,6 +490,11 @@ export interface LabelPairingResult {
   stale_contract_pairings?: number;
   /** 本次入池是否整池替换（仅 commit）。 */
   pool_replaced?: boolean;
+  /**
+   * V6.8 S3-c：本次提交实际开出的训练收据（逐工艺一条）。数据引擎凭它找到训练证据行去注册候选，
+   * 不靠「取最新一条」猜——并发 / 重试时最新一条可能是别人的训练。仅 commit 有值。
+   */
+  training_runs?: Array<{ process_code: string; run_db_id: number; training_run_id: string; trained: boolean; failure_reason: string | null }>;
 }
 
 // 解析产物类型统一由文件适配器层给出（勿在本文件另立一份，避免口径漂移）
@@ -1934,7 +1963,11 @@ export class HistorianImportService {
   async confirmWindows(
     windowIds: number[],
     mode: 'ml_pool' | 'task' | 'file_task',
-    extra?: { labels?: Record<number, Record<string, number>>; operatorName?: string; operatorUserId?: number | null }
+    extra?: {
+      labels?: Record<number, Record<string, number>>; operatorName?: string; operatorUserId?: number | null;
+      /** V6.8 S3-c（R22）：仅数据引擎传——B 级数据按 R28 由系统自动准入并审计（A 自动，C / D 照旧拒）。 */
+      trainingApproval?: { approvedBy: string; note: string };
+    }
   ): Promise<{
     confirmed: number; taskIds?: number[]; mlTotal?: number;
     /** J28：入池成功但训练没成的逐工艺记录（界面据此给下一步，不再静默）。 */
@@ -2018,7 +2051,7 @@ export class HistorianImportService {
       /** J28：入池成功但训练没成的如实记录，返回给界面提示下一步。 */
       const trainingShortfalls: Array<{ processCode: string | null; message: string; timedOut: boolean }> = [];
       for (const [pc, subs] of byProcess) {
-        const gate = openGatedTrainingRun(db, {
+        const gate = openGateForConfirm(db, extra?.trainingApproval, {
           processCode: pc || 'needle_coke',
           sourceKind: 'steady_window',
           sourceReference: `steady_window:${windows.map(w => w.window_id).sort((a, b) => a - b).join(',')}`,
@@ -2350,6 +2383,13 @@ export class HistorianImportService {
      * 晋级闸据此 fail-closed，不拿注册人顶替训练者。
      */
     actor?: { userId?: number | null; name?: string };
+    /**
+     * V6.8 S3-c（R22）：数据引擎只收本厂真实来源。给定后，窗与标签合并后的来源不在名单内的化验值
+     * 不配对（落未配对，原因码 DATA_ORIGIN_NOT_ADMITTED），预览与提交同口径。人工路径不传 = 行为不变。
+     */
+    admittedDataOrigins?: readonly string[];
+    /** V6.8 S3-c：只配这些标签字段（数据引擎只训练有化验方法重复性的目标）。人工路径不传 = 全部标签字段。 */
+    restrictLabelFields?: readonly string[];
   }): Promise<LabelPairingResult> {
     const db = getDatabase();
     const actorName = (opts?.actor?.name || '').trim() || '系统';
@@ -2371,6 +2411,10 @@ export class HistorianImportService {
       "SELECT field_code, field_name, lag_minutes FROM field_dictionary WHERE field_category IN ('product','intermediate')"
     ).all() as { field_code: string; field_name: string; lag_minutes: number }[]) {
       labelFields.set(r.field_code, { lag: Math.max(0, r.lag_minutes | 0), name: r.field_name || r.field_code });
+    }
+    if (opts?.restrictLabelFields) {
+      const allowed = new Set(opts.restrictLabelFields.map(code => String(code)));
+      for (const code of [...labelFields.keys()]) if (!allowed.has(code)) labelFields.delete(code);
     }
     if (labelFields.size === 0) return { paired: [], unpaired: [], already_paired: 0, committed: 0 };
 
@@ -2530,6 +2574,24 @@ export class HistorianImportService {
       }
       const lagMinutes = candidate.lagMinutes;
       const tFeat = tMs - candidate.lagMinutes * 60000;
+      // V6.8 S3-c：数据引擎只收本厂真实来源（白名单）。放在批次判定之前：来源不对的样本不必再谈批次。
+      if (opts?.admittedDataOrigins) {
+        const mergedOrigin = mergeTrainingDataOrigins([w.data_origin, s.data_origin]);
+        if (!opts.admittedDataOrigins.includes(mergedOrigin)) {
+          unpaired.push({
+            field_code: s.field_code,
+            field_name: lf.name,
+            label_value: s.value,
+            label_sampled_at: s.sampled_at,
+            lag_minutes: lagMinutes,
+            t_feat: new Date(tFeat).toISOString(),
+            reason_code: 'DATA_ORIGIN_NOT_ADMITTED',
+            reason_detail: `数据来源「${mergedOrigin}」不是本厂真实来源，不进数据引擎的训练样本`,
+            alignment_status: alignment.status,
+          });
+          continue;
+        }
+      }
       // 训练池中的每一行都必须锚定且只锚定一个真实生产批次；零批次和多批次都
       // 不能以 null/猜测身份进入池，否则 group_batch 无法证明跨批次隔离。
       if (Number(w.production_batch_count) !== 1 || !w.production_batch_id) {
@@ -2661,6 +2723,7 @@ export class HistorianImportService {
     }
 
     let committed = 0, mlTotal: number | undefined;
+    const trainingRuns: NonNullable<LabelPairingResult['training_runs']> = [];
     if (opts?.commit && commitRecords.length > 0) {
       // 逐工艺写对应模型池；任一桶失败即抛错（不记 label_pairings，事务后置保证可重试）
       // V6.1 M6：配对样本入池同样是训练入口，必须过统一闸门（冻结→准入→消费→收据）。
@@ -2790,6 +2853,11 @@ export class HistorianImportService {
           failureReason: !res.ok ? (res.error || 'ML 数据池写入失败')
             : (outcome?.trained ? null : (outcome?.message || '训练未完成')),
         });
+        trainingRuns.push({
+          process_code: processCode, run_db_id: gate.run.runId, training_run_id: gate.run.trainingRunId,
+          trained: !!res.ok && !!outcome?.trained,
+          failure_reason: !res.ok ? (res.error || 'ML 数据池写入失败') : (outcome?.trained ? null : (outcome?.message || '训练未完成')),
+        });
         if (!res.ok) throw new Error(`ML 数据池写入失败${pc ? `（工艺 ${pc}）` : ''}: ${res.error || '未知错误'}（请确认 ML 服务在线）`);
         total = res.total ?? total;
       }
@@ -2838,6 +2906,7 @@ export class HistorianImportService {
       paired, unpaired, already_paired: alreadyCount, committed, mlTotal,
       stale_contract_pairings: stalePairings,
       pool_replaced: opts?.commit ? stalePairings > 0 : undefined,
+      training_runs: opts?.commit ? trainingRuns : undefined,
     };
   }
 

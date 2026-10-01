@@ -7,7 +7,38 @@ import { findContainingProductionBatch, linkSteadyWindowToProductionBatch } from
 
 const ALIGNMENT_METHOD = 'PROCESS_AND_UNIQUE_CONFIRMED_FULL_CONTAINMENT_V1';
 
-export type FileTaskBatchAlignmentStatus = 'LINKED' | 'PENDING_REVIEW' | 'NO_MATCH' | 'ALREADY_LINKED';
+/**
+ * V6.8 S3-3（R22 / R28）：批次对齐有歧义（多个候选 / 原料批号冲突 / 既有链接冲突 / 候选变化）时，
+ * 不再进数据工程待办（旧的 PENDING_REVIEW），也**不自动选最近一个**：结果记为 AMBIGUOUS、写审计
+ * TASK_BATCH_ALIGNMENT_AMBIGUOUS，该任务的样本不进训练（见 isTaskExcludedFromTrainingByBatchAmbiguity）。
+ * 'PENDING_REVIEW' 保留在类型里只因为库里已有的旧行（只读保留，不迁移、不删除）。
+ */
+export type FileTaskBatchAlignmentStatus = 'LINKED' | 'PENDING_REVIEW' | 'NO_MATCH' | 'ALREADY_LINKED' | 'AMBIGUOUS';
+
+/**
+ * 歧义类原因码——与「无候选」（NO_CONFIRMED_CONTAINING_BATCH）区分开：前者说明有事实但无法唯一确定，
+ * 样本归属不明因此不入训练；后者只是还没有可对的批次，样本仍可作无批次样本（时间滚动留出）使用。
+ */
+export const BATCH_ALIGNMENT_AMBIGUITY_REASON_CODES: readonly string[] = Object.freeze([
+  'EXISTING_STEADY_LINK_CONFLICT',
+  'MATERIAL_BATCH_NOT_LINKED_TO_TIME_CANDIDATES',
+  'MULTIPLE_CONFIRMED_MATERIAL_MATCHES',
+  'MULTIPLE_CONFIRMED_CONTAINING_BATCHES',
+  'CANDIDATE_CHANGED_DURING_ALIGNMENT',
+  'STEADY_WINDOW_LINK_NOT_UNIQUE',
+]);
+
+/**
+ * 该任务是否因批次对齐歧义而不得进入训练：存在歧义类对齐记录（新：NO_MATCH + 歧义原因码；旧：PENDING_REVIEW 行）。
+ * 一旦同一 (任务, 稳态窗) 后来对齐成功（LINKED），该行被覆盖为 LINKED，排除自然解除。
+ */
+export function isTaskExcludedFromTrainingByBatchAmbiguity(db: Database.Database, taskId: number): boolean {
+  const marks = BATCH_ALIGNMENT_AMBIGUITY_REASON_CODES.map(() => '?').join(',');
+  const row = db.prepare(`SELECT 1 FROM task_batch_alignment_reviews
+    WHERE task_id=? AND (status='PENDING_REVIEW' OR (status='NO_MATCH' AND reason_code IN (${marks}))) LIMIT 1`)
+    .get(taskId, ...BATCH_ALIGNMENT_AMBIGUITY_REASON_CODES);
+  return !!row;
+}
 
 export interface FileTaskBatchAlignmentResult {
   task_id: number;
@@ -71,6 +102,9 @@ function persistReview(
   operator: string,
 ): void {
   const now = new Date().toISOString();
+  const ambiguous = result.status === 'AMBIGUOUS';
+  // 库里 status 列的取值域（v103 CHECK）没有 AMBIGUOUS：歧义记为 NO_MATCH + 歧义原因码（不进待办，仍可被排除训练的判定读到）。
+  const storedStatus = ambiguous ? 'NO_MATCH' : result.status;
   const candidatesJson = JSON.stringify([...result.candidate_batch_ids].sort());
   const existing = db.prepare(`SELECT review_id,status,production_batch_id,candidate_batch_ids_json,
       alignment_method,confidence_basis,reason_code
@@ -80,16 +114,18 @@ function persistReview(
       alignment_method: string; confidence_basis: string; reason_code: string | null;
     } | undefined;
   const unchanged = existing
-    && existing.status === result.status
+    && existing.status === storedStatus
     && existing.production_batch_id === result.production_batch_id
     && existing.candidate_batch_ids_json === candidatesJson
     && existing.alignment_method === ALIGNMENT_METHOD
     && existing.confidence_basis === confidenceBasis
     && existing.reason_code === result.reason_code;
   if (unchanged) return;
+  // 旧的 PENDING_REVIEW 行保留只读：歧义结果不得把它改写成别的状态（只有后来对齐成功才允许覆盖为 LINKED）。
+  const keepLegacyPendingRow = ambiguous && existing?.status === 'PENDING_REVIEW';
 
   const reviewId = existing?.review_id || stableId(result.task_id, result.window_id);
-  db.prepare(`INSERT INTO task_batch_alignment_reviews
+  if (!keepLegacyPendingRow) db.prepare(`INSERT INTO task_batch_alignment_reviews
       (review_id,task_id,window_id,process_code,status,production_batch_id,candidate_batch_ids_json,
        alignment_method,confidence_basis,reason_code,created_at,updated_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
@@ -99,12 +135,12 @@ function persistReview(
       candidate_batch_ids_json=excluded.candidate_batch_ids_json,
       alignment_method=excluded.alignment_method,confidence_basis=excluded.confidence_basis,
       reason_code=excluded.reason_code,updated_at=excluded.updated_at`)
-    .run(reviewId, result.task_id, result.window_id, processCode, result.status,
+    .run(reviewId, result.task_id, result.window_id, processCode, storedStatus,
       result.production_batch_id, candidatesJson, ALIGNMENT_METHOD, confidenceBasis,
       result.reason_code, now, now);
 
   auditRepository.writeAuditLog({
-    action_code: 'FILE_TASK_BATCH_ALIGNMENT_RECORDED',
+    action_code: ambiguous ? 'TASK_BATCH_ALIGNMENT_AMBIGUOUS' : 'FILE_TASK_BATCH_ALIGNMENT_RECORDED',
     action_target_type: 'analysis_task',
     action_target_id: result.task_id,
     operator_name: operator,
@@ -179,7 +215,7 @@ function alignFileTaskWithDatabase(
   if (row.linked_batch_id && !timeCandidates.includes(row.linked_batch_id)) {
     const candidates = [...new Set([row.linked_batch_id, ...timeCandidates])].sort();
     const result: FileTaskBatchAlignmentResult = {
-      task_id: taskId, window_id: windowId, status: 'PENDING_REVIEW',
+      task_id: taskId, window_id: windowId, status: 'AMBIGUOUS',
       production_batch_id: null, candidate_batch_ids: candidates, reason_code: 'EXISTING_STEADY_LINK_CONFLICT',
     };
     persistReview(db, result, processCode, 'EXISTING_LINK_CONFLICT', operator);
@@ -212,7 +248,7 @@ function alignFileTaskWithDatabase(
     materialMatchApplied = eligibleCandidates.length > 0;
     if (eligibleCandidates.length === 0) {
       const result: FileTaskBatchAlignmentResult = {
-        task_id: taskId, window_id: windowId, status: 'PENDING_REVIEW',
+        task_id: taskId, window_id: windowId, status: 'AMBIGUOUS',
         production_batch_id: null, candidate_batch_ids: timeCandidates,
         reason_code: 'MATERIAL_BATCH_NOT_LINKED_TO_TIME_CANDIDATES',
       };
@@ -224,7 +260,7 @@ function alignFileTaskWithDatabase(
   if (row.linked_batch_id && !eligibleCandidates.includes(row.linked_batch_id)) {
     const candidates = [...new Set([row.linked_batch_id, ...eligibleCandidates])].sort();
     const result: FileTaskBatchAlignmentResult = {
-      task_id: taskId, window_id: windowId, status: 'PENDING_REVIEW',
+      task_id: taskId, window_id: windowId, status: 'AMBIGUOUS',
       production_batch_id: null, candidate_batch_ids: candidates, reason_code: 'EXISTING_STEADY_LINK_CONFLICT',
     };
     persistReview(db, result, processCode, 'EXISTING_LINK_CONFLICT', operator);
@@ -233,7 +269,7 @@ function alignFileTaskWithDatabase(
 
   if (eligibleCandidates.length > 1) {
     const result: FileTaskBatchAlignmentResult = {
-      task_id: taskId, window_id: windowId, status: 'PENDING_REVIEW',
+      task_id: taskId, window_id: windowId, status: 'AMBIGUOUS',
       production_batch_id: null, candidate_batch_ids: eligibleCandidates,
       reason_code: materialMatchApplied ? 'MULTIPLE_CONFIRMED_MATERIAL_MATCHES' : 'MULTIPLE_CONFIRMED_CONTAINING_BATCHES',
     };
@@ -247,7 +283,7 @@ function alignFileTaskWithDatabase(
     .get(selectedBatchId) as { id: string; process_code: string; status: string; data_quality_grade: string | null } | undefined;
   if (!batch || batch.status !== 'confirmed' || batch.process_code !== processCode) {
     const result: FileTaskBatchAlignmentResult = {
-      task_id: taskId, window_id: windowId, status: 'PENDING_REVIEW', production_batch_id: null,
+      task_id: taskId, window_id: windowId, status: 'AMBIGUOUS', production_batch_id: null,
       candidate_batch_ids: [selectedBatchId], reason_code: 'CANDIDATE_CHANGED_DURING_ALIGNMENT',
     };
     persistReview(db, result, processCode, 'CANDIDATE_REVALIDATION_FAILED', operator);
@@ -260,7 +296,7 @@ function alignFileTaskWithDatabase(
   });
   if ((link.status !== 'LINKED' && link.status !== 'ALREADY_LINKED') || link.productionBatchId !== batch.id) {
     const result: FileTaskBatchAlignmentResult = {
-      task_id: taskId, window_id: windowId, status: 'PENDING_REVIEW', production_batch_id: null,
+      task_id: taskId, window_id: windowId, status: 'AMBIGUOUS', production_batch_id: null,
       candidate_batch_ids: link.candidateBatchIds.length ? link.candidateBatchIds : [batch.id],
       reason_code: 'STEADY_WINDOW_LINK_NOT_UNIQUE',
     };

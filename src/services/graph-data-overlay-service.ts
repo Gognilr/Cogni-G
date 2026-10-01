@@ -565,7 +565,7 @@ function uncertaintyForSnapshot(authority: SnapshotAuthority): UncertaintyContex
   // ① 首选来源：prediction_observations。它是**追加式**的预测—实绩台账，
   //    并被快照 model_refs.task_evidence_ids 钉住，所以能与冻结证据对得上。
   const observationRows = db.prepare(`SELECT id,target_field_code,predicted_value,predicted_lower,predicted_upper,created_at
-    FROM prediction_observations WHERE task_id=? ORDER BY created_at,id`).all(authority.task_id) as Array<{
+    FROM prediction_observations WHERE task_id=? AND purpose='ANALYSIS' ORDER BY created_at,id`).all(authority.task_id) as Array<{
       id: string; target_field_code: string;
       predicted_value: number | null; predicted_lower: number | null; predicted_upper: number | null;
       created_at: string;

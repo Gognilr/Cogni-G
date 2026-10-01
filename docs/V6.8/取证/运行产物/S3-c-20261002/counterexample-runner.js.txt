@@ -1,0 +1,190 @@
+// S3-c 变异反例执行器：改源码 → 编译 → 跑门 → 记录红在哪条 → 逐字节还原 → 再编译 → 校验源文件与 dist 均还原。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [--check]（--check 只核对锚点唯一、不改任何文件）
+// 沿用 H5 执行器：锚点里的换行按目标文件行尾自适配；每个变异只改一处（或一组），跑完立刻还原。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const CHECK_ONLY = process.argv.includes('--check');
+const G2 = 'test/v68-s3-2-data-engine.js';
+const G3 = 'test/v68-s3-3-auto-pairing.js';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const toDist = src => src.replace(/^src\//, 'dist/').replace(/\.ts$/, '.js');
+
+const IDENT = 'src/main/data-engine-identity.ts';
+const ORCH = 'src/services/ml-engine-orchestrator.ts';
+const BRIDGE = 'src/services/ml-bridge-service.ts';
+const OBS = 'src/services/prediction-observation-service.ts';
+const CONTRACT = 'src/services/ml-engine-contract.ts';
+const REPO = 'src/repositories/ml-engine-run-repository.ts';
+const SAMPLE = 'src/services/ml-engine-sample-service.ts';
+const ALIGN = 'src/services/task-batch-alignment-service.ts';
+const ARCH = 'src/services/archive-training-service.ts';
+const BOOT = 'src/main/bootstrap.ts';
+const HISTIPC = 'src/main/ipc/historian.ts';
+const EXT = 'src/services/external-model-call-service.ts';
+
+const m = (id, gate, expectRed, why, edits) => ({ id, gate, expectRed, why, edits });
+const e = (file, from, to) => ({ file, from, to });
+
+const MUTATIONS = [
+  // ── 身份 / ALS ──
+  m('cx-s3c-01-als-no-revocation', G2, 'ALS：上下文内注册的', '凭据不再随运行结束吊销：上下文内建的定时器 / 监听器 / 懒单例之后每次回调都带系统凭据',
+    [e(IDENT, 'return !!scope && scope.active && scope.credential === CREDENTIAL;', 'return !!scope && scope.credential === CREDENTIAL;')]),
+  m('cx-s3c-02-als-no-exit', G2, 'ALS：编排器在仍处于有效期的上下文内被 nudge', 'nudge 排队不再退出上下文：有效期内排的定时器回调继承凭据',
+    [e(IDENT, 'return storage.exit(fn);', 'return fn();')]),
+  // ── predictShadow 边界 ──
+  m('cx-s3c-03-shadow-accepts-manual-model', G2, '#1/#7 predictShadow 拒绝', '影子预测不再要求「数据引擎训练」：人工训练的模型也能进影子期',
+    [e(BRIDGE, 'if (Number(row.created_by_user_id) !== DATA_ENGINE_USER_ID) {', 'if (Date.now() < 0) {')]),
+  m('cx-s3c-04-shadow-accepts-synthetic', G2, '#1/#7 predictShadow 拒绝', '影子预测不再核对「本厂真实来源」：合成 / 随包 / 来源不明的模型也能进影子期',
+    [e(BRIDGE, 'if (!evidence.productionGrade || !isEngineAdmittedOrigin(row.data_origin)) {', 'if (Date.now() < 0) {')]),
+  m('cx-s3c-05-shadow-accepts-any-status', G2, '#1/#7 predictShadow 拒绝', '影子预测不再限定 candidate / validated：已批准的模型也能影子预测',
+    [e(BRIDGE, "if (row.status !== 'candidate' && row.status !== 'validated') {", 'if (Date.now() < 0) {')]),
+  m('cx-s3c-06-shadow-skips-loaded-check', G2, '#1/#7 predictShadow 拒绝', '不再核对侧车加载的是否就是该候选：别的模型的预测记在候选头上',
+    [e(BRIDGE, "if (!loaded || String(loaded.training_run_id || '').trim() !== String(row.training_run_id || '').trim() || !row.training_run_id) {", 'if (Date.now() < 0) {')]),
+  m('cx-s3c-07-shadow-writes-analysis-result', G2, '#7 predictShadow：只写预测台账', '影子预测顺手写 ml_prediction_results（进了分析的预测缓存）',
+    [e(BRIDGE, 'const oodStatus = output?.ood_status ?? null;', "if (output) processRepository.saveMLPrediction(taskId, { task_id: taskId, prediction_json: output.prediction_json, shap_json: null, anomaly_flags_json: null, model_version: null });\n    const oodStatus = output?.ood_status ?? null;")]),
+  m('cx-s3c-08-task-summary-includes-shadow', G2, '#7 predictShadow：只写预测台账', '任务级汇总不再只认分析行：影子行混进分析口径',
+    [e(OBS, "FROM prediction_observations WHERE task_id=? AND purpose='ANALYSIS'`).get(taskId)", 'FROM prediction_observations WHERE task_id=?`).get(taskId)')]),
+  // ── 编排器主流程 ──
+  m('cx-s3c-09-train-without-origin-whitelist', G2, '主流程 ①–⑤', '提交训练时不再带来源白名单：合成 / 测试 / 随包来源样本也能训练',
+    [e(ORCH, 'admittedDataOrigins: ENGINE_ADMITTED_DATA_ORIGINS, restrictLabelFields: config.target_fields,', 'restrictLabelFields: config.target_fields,')]),
+  m('cx-s3c-10-train-all-labels-incl-no-repeatability', G2, '主流程 ①–⑤', '训练目标不再限定为有重复性的目标：缺重复性的目标也进训练 / 目标集',
+    [e(ORCH, 'admittedDataOrigins: ENGINE_ADMITTED_DATA_ORIGINS, restrictLabelFields: config.target_fields,', 'admittedDataOrigins: ENGINE_ADMITTED_DATA_ORIGINS,')]),
+  m('cx-s3c-11-activate-without-qualified', G2, '#2 随机 k 折很好', '资格评估没到 QUALIFIED 也照样走批准 / 激活（输给朴素基准的模型上岗）',
+    [e(ORCH, "if (assessed.qualification_status !== 'QUALIFIED') {", 'if (Date.now() < 0) {')]),
+  m('cx-s3c-12-shadow-gate-too-loose', G2, '影子期未满', '影子期观测数门槛被降到 3（R28-Q3 是每目标 ≥10）',
+    [e(CONTRACT, 'export const SHADOW_MIN_OBSERVATIONS_PER_TARGET = 10;', 'export const SHADOW_MIN_OBSERVATIONS_PER_TARGET = 3;')]),
+  m('cx-s3c-13-no-retire-on-drift', G2, '#8 自动退回（契约漂移）', '特征契约漂移告警不再触发自动退回',
+    [e(ORCH, 'if (drift) { code =', 'if (Date.now() < 0) { code =')]),
+  m('cx-s3c-14-no-retire-on-coverage', G2, '#8 自动退回（覆盖率）', '区间覆盖率跌破冻结门槛不再触发自动退回',
+    [e(ORCH, 'if (recent.coverage !== null && recent.coverage < min) {', 'if (recent.coverage !== null && recent.coverage < min && Date.now() < 0) {')]),
+  m('cx-s3c-15-retire-window-too-small', G2, '#8 自动退回（覆盖率）', '自动退回只看最近 3 条（R28-Q4 是 10 条）：证据不足也退回',
+    [e(CONTRACT, 'export const RETIRE_RECENT_OBSERVATIONS = 10;', 'export const RETIRE_RECENT_OBSERVATIONS = 3;')]),
+  // ── 启停 / 单飞 ──
+  m('cx-s3c-16-sandbox-starts-engine', G2, '#9 沙盘 / 冒烟', '沙盘实例也启动数据引擎',
+    [e(ORCH, 'if (input.sandbox) return { start: false', 'if (Date.now() < 0) return { start: false')]),
+  m('cx-s3c-17-dev-mode-starts-engine', G2, '#9 沙盘 / 冒烟', 'DEVELOPMENT / 非生产模式也启动数据引擎',
+    [e(ORCH, 'if (!input.productionMode) return { start: false', 'if (Date.now() < 0) return { start: false')]),
+  m('cx-s3c-18-controlled-profile-runs-engine', G2, '#9 沙盘 / 冒烟', '受控档也跑数据引擎（R28-Q6 受控档保留人工治理）',
+    [e(ORCH, "if (input.securityProfile !== 'single_user') return { start: false", 'if (Date.now() < 0) return { start: false')]),
+  m('cx-s3c-19-runtime-gate-ignored', G2, '#9 沙盘 / 冒烟', 'enabled() 不再看运行环境：DEVELOPMENT / 受控档下 nudge 与 runOnce 照跑',
+    [e(ORCH, 'securityProfile: securityProfileForAuthorization() }).start;', 'securityProfile: securityProfileForAuthorization() }).start || true;')]),
+  m('cx-s3c-20-bootstrap-never-stops-engine', G2, '#9 沙盘 / 冒烟', '退出时不再停止编排器、不再把 RUNNING 标 INTERRUPTED',
+    [e(BOOT, 'try { mlEngineOrchestrator.stop(); }', 'try { void 0; }')]),
+  m('cx-s3c-21-concurrent-runs-not-single-flight', G2, '#10 同工艺并发触发', '进程内单飞与库层 RUNNING 唯一索引都失效：同工艺并发触发各跑一遍',
+    [e(ORCH, 'const inFlight = this.running.get(pc);', 'const inFlight = undefined as unknown as Promise<EngineRunOutcome> | undefined;'),
+     e(REPO, 'if (/UNIQUE constraint failed/i.test((error as Error).message)) throw new EngineRunBusyError(input.process_code);', 'if (Date.now() < 0) throw new EngineRunBusyError(input.process_code);')]),
+  m('cx-s3c-22-no-nudge-on-import', G2, '触发点', '历史库导入提交后不再 nudge 数据引擎',
+    [e(HISTIPC, "mlEngineOrchestrator.nudge(opts.processCode || '', 'historian_import');", 'void 0;')]),
+  m('cx-s3c-23-no-shadow-hook-in-analysis', G2, '触发点', '分析链不再把原始包排给影子期',
+    [e(EXT, 'try { mlEngineOrchestrator.queueShadowObservation(taskId, _taskProcCode, contextPackage as unknown as Record<string, unknown>); }', 'try { void 0; }')]),
+  // ── S3-3 ──
+  m('cx-s3c-24-overlap-windows-confirmed', G3, '② 两窗时间重叠', '两窗重叠不再判歧义（被当成各自唯一而确认）',
+    [e(SAMPLE, 'if (overlapped.length > 0) {', 'if (Date.now() < 0) {')]),
+  m('cx-s3c-25-two-batches-pick-one', G3, '② 窗落在两个候选批次内', '窗落在两个候选批次时退回「选一个」：仍当作 eligible 去确认',
+    [e(SAMPLE, 'if (containing.ambiguous) {', 'if (containing.ambiguous) { out.eligible.push(w.window_id); continue; }\n    if (Date.now() < 0) {')]),
+  m('cx-s3c-26-origin-not-checked', G3, '③ 来源非本厂真实', '稳态窗来源不再核对：合成 / 来源不明的窗也确认入池',
+    [e(SAMPLE, 'if (!isEngineAdmittedOrigin(w.data_origin)) {', 'if (Date.now() < 0) {')]),
+  m('cx-s3c-27-unsteady-confirmed', G3, '③ 来源非本厂真实', '未判稳的窗也被当作置信',
+    [e(SAMPLE, 'if (unsteady.length > 0) {', 'if (Date.now() < 0) {')]),
+  m('cx-s3c-28-b4-ambiguity-picks-first', G3, '④ B4 歧义：status=AMBIGUOUS', 'B4 批次歧义退回「选一个」：多候选时自动取第一个并关联',
+    [e(ALIGN, 'if (eligibleCandidates.length > 1) {', 'if (Date.now() < 0) {')]),
+  m('cx-s3c-29-b4-ambiguity-not-excluded', G3, '④ B4 歧义：status=AMBIGUOUS', '歧义任务的样本不再被排除出训练',
+    [e(ALIGN, 'return !!row;', 'return false;')]),
+  m('cx-s3c-30-b4-ambiguity-audit-missing', G3, '④ B4 歧义：status=AMBIGUOUS', '歧义不再写 TASK_BATCH_ALIGNMENT_AMBIGUOUS 审计',
+    [e(ALIGN, "action_code: ambiguous ? 'TASK_BATCH_ALIGNMENT_AMBIGUOUS' : 'FILE_TASK_BATCH_ALIGNMENT_RECORDED',", "action_code: 'FILE_TASK_BATCH_ALIGNMENT_RECORDED',")]),
+  m('cx-s3c-31-b4-legacy-pending-overwritten', G3, '④ 「无候选」不是歧义', '歧义结果改写已有的 PENDING_REVIEW 行（旧行不再只读）',
+    [e(ALIGN, "const keepLegacyPendingRow = ambiguous && existing?.status === 'PENDING_REVIEW';", 'const keepLegacyPendingRow = false;')]),
+  m('cx-s3c-32-archive-training-ignores-ambiguity', G3, '④ B4 歧义：status=AMBIGUOUS', '归档训练装配样本时不再排除批次歧义的任务',
+    [e(ARCH, 'if (isTaskExcludedFromTrainingByBatchAmbiguity(getDatabase(), taskId)) return null;', 'void taskId;')]),
+  // ── 复核修复（阻断 A–D + 补反例）──
+  m('cx-s3c-33-loaded-model-not-checked', G2, '阻断 A', '预测前不再核对侧车加载版本是否等于上岗模型（候选 / 人工训练顶掉权重后照常出预测）',
+    [e(BRIDGE, 'if (!wanted || !loadedId || loadedId !== wanted) {', 'if (Date.now() < 0) {')]),
+  m('cx-s3c-34-mismatch-not-downgraded', G2, '阻断 A', '分析链不再把 ML_LOADED_MODEL_MISMATCH 按「未使用 ML」降级',
+    [e(EXT, "reasonCode: 'ML_LOADED_MODEL_MISMATCH',", "reasonCode: 'ML_PREDICT_UNAVAILABLE',")]),
+  m('cx-s3c-35-retrain-while-active', G2, '阻断 B', '已有上岗模型时仍训练新候选（顶掉侧车单槽位里的上岗权重）',
+    [e(ORCH, "    if (active) {\n      return { state: 'QUALIFIED' as EngineState, code: 'ENGINE_RETRAIN_DEFERRED_SINGLE_SLOT',", "    if (active && Date.now() < 0) {\n      return { state: 'QUALIFIED' as EngineState, code: 'ENGINE_RETRAIN_DEFERRED_SINGLE_SLOT',")]),
+  m('cx-s3c-36-missing-p95-passes', G2, '阻断 C', 'P95 缺失的目标被当作 0 误差而放行（不 fail-closed）',
+    [e(ORCH, 'p95Missing.length === 0 && targets.every(t => p95[t] <= tol[t]);', 'targets.every(t => (p95[t] ?? 0) <= tol[t]);')]),
+  m('cx-s3c-37-engineering-compares-mae', G2, '阻断 C', '工程精度门又拿平均误差 MAE 去比重复性 r',
+    [e(ORCH, 'targets.every(t => p95[t] <= tol[t]);', 'targets.every(t => mae[t] <= tol[t]);')]),
+  m('cx-s3c-38-training-not-serialized', G2, '阻断 D', '训练步不再全局串行：两个工艺的训练提交重叠',
+    [e(ORCH, 'const run = this.trainChain.then(job, job);', 'const run = job();')]),
+  m('cx-s3c-39-backfill-not-layered', G2, '回填分层', '实绩回填只回填影子行：分析行被挡在回填之外',
+    [e(OBS, "for (const purpose of ['ANALYSIS', 'SHADOW']) {", "for (const purpose of ['SHADOW']) {")]),
+  m('cx-s3c-40-b-grade-approval-unaudited', G2, 'B 级自动准入', 'B 级自动准入不再写批准审计（也就不再放行）',
+    [e('src/services/historian-import-service.ts', 'approveTrainingCandidateWithAudit(db, { candidateId: candidate.candidateId, approvedBy: approval.approvedBy, note: approval.note });', 'void approval;')]),
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+function gate(file) {
+  const r = spawnSync(path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe'), ['--no-sandbox', file],
+    { cwd: ROOT, env, encoding: 'utf8', timeout: 600_000 });
+  const text = (r.stdout || '') + (r.stderr || '');
+  return { code: r.status, lines: text.split(/\r?\n/).filter(l => /^\s+[✓✗] /.test(l) || /v68-s3-[23]-/.test(l)) };
+}
+const adapt = (text, s) => s.replace(/\r?\n/g, text.includes('\r\n') ? '\r\n' : '\n');
+
+if (CHECK_ONLY) {
+  let bad = 0;
+  for (const mu of MUTATIONS) for (const ed of mu.edits) {
+    const text = fs.readFileSync(path.join(ROOT, ed.file), 'utf8');
+    const n = text.split(adapt(text, ed.from)).length - 1;
+    if (n !== 1) { bad++; console.log(`${mu.id}: 锚点出现 ${n} 次 → ${ed.file}`); }
+  }
+  console.log(bad ? 'ANCHOR_PROBLEM' : 'ALL_ANCHORS_UNIQUE');
+  process.exit(bad ? 1 : 0);
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const touched = new Set(MUTATIONS.flatMap(mu => mu.edits.map(ed => ed.file)));
+const initial = new Map([...touched].map(f => [f, { src: sha(path.join(ROOT, f)), dist: sha(path.join(ROOT, toDist(f))), buf: fs.readFileSync(path.join(ROOT, f)) }]));
+const summary = [];
+for (const mu of MUTATIONS) {
+  const originals = mu.edits.map(ed => ({ ed, abs: path.join(ROOT, ed.file), buf: fs.readFileSync(path.join(ROOT, ed.file)) }));
+  const before = originals.map(o => ({ src: sha(o.abs), dist: sha(path.join(ROOT, toDist(o.ed.file))) }));
+  let result;
+  try {
+    for (const o of originals) {
+      const text = o.buf.toString('utf8');
+      const from = adapt(text, o.ed.from);
+      if (text.split(from).length !== 2) throw new Error(`${mu.id}：锚点不唯一或不存在 ${o.ed.file}`);
+      fs.writeFileSync(o.abs, text.replace(from, () => adapt(text, o.ed.to)), 'utf8');
+    }
+    build();
+    result = gate(mu.gate);
+  } finally {
+    for (const o of originals) fs.writeFileSync(o.abs, o.buf);
+    build();
+  }
+  const after = originals.map(o => ({ src: sha(o.abs), dist: sha(path.join(ROOT, toDist(o.ed.file))) }));
+  const red = result.lines.filter(l => l.includes('✗'));
+  const redAtExpected = red.some(l => l.includes(mu.expectRed));
+  const restored = before.every((b, i) => b.src === after[i].src && b.dist === after[i].dist);
+  const record = [
+    `# ${mu.id}`, `变异：${mu.why}`, `门：${mu.gate}`,
+    ...mu.edits.map(ed => `文件：${ed.file}\n改前：${ed.from.replace(/\r?\n/g, '⏎')}\n改后：${ed.to.replace(/\r?\n/g, '⏎')}`),
+    `门退出码：${result.code}`, `预期转红：${mu.expectRed} → ${redAtExpected ? '是' : '否'}`, '门输出（红的行）：',
+    ...result.lines.filter(l => l.includes('✗') || /通过/.test(l)),
+    ...originals.map((o, i) => `源文件 ${o.ed.file} sha256 改前 ${before[i].src} / 还原后 ${after[i].src}\ndist 产物 sha256 改前 ${before[i].dist} / 还原后 ${after[i].dist}`),
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${mu.id}.txt`), record + '\n');
+  summary.push({ id: mu.id, code: result.code, red: red.length, redAtExpected, restored, redNames: red.map(l => l.trim().slice(0, 18)) });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const finalRestored = [...initial].every(([f, v]) => sha(path.join(ROOT, f)) === v.src && sha(path.join(ROOT, toDist(f))) === v.dist && Buffer.compare(fs.readFileSync(path.join(ROOT, f)), v.buf) === 0);
+const ok = finalRestored && summary.every(s => s.code !== 0 && s.redAtExpected && s.restored);
+console.log(`源文件/dist 最终 sha256 与开始时一致：${finalRestored}`);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

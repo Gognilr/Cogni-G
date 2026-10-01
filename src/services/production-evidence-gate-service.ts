@@ -1247,7 +1247,7 @@ export function collectValidatedSnapshotReferencesV2(
   if (rawModelIds === undefined) {
     if (hasColumns(db, 'prediction_observations', ['model_registry_id', 'task_id', 'batch_id', 'observed_at'])) {
       const discovered = db.prepare(`SELECT DISTINCT model_registry_id FROM prediction_observations
-        WHERE task_id=? AND batch_id=? AND observed_at IS NOT NULL AND observed_at>=? AND observed_at<=?
+        WHERE task_id=? AND batch_id=? AND observed_at IS NOT NULL AND observed_at>=? AND observed_at<=? AND purpose='ANALYSIS'
         ORDER BY model_registry_id`).all(authoritative.task_id, authoritative.batch_id,
         authoritative.evidence_window.start, authoritative.evidence_window.end) as Array<{ model_registry_id: number }>;
       modelIds.push(...discovered.map(row => Number(row.model_registry_id)));
@@ -1319,7 +1319,7 @@ export function collectValidatedSnapshotReferencesV2(
       }
       const observations = (db.prepare(`SELECT id,target_field_code,predicted_value,predicted_lower,predicted_upper,
           actual_value,actual_unit,actual_lineage_id,observed_at,created_at
-        FROM prediction_observations WHERE model_registry_id=? AND task_id=? AND batch_id=? ORDER BY id`)
+        FROM prediction_observations WHERE model_registry_id=? AND task_id=? AND batch_id=? AND purpose='ANALYSIS' ORDER BY id`)
         .all(modelId, authoritative.task_id, authoritative.batch_id) as Array<Record<string, unknown>>)
         .filter(row => {
           const at = instant(row.observed_at ?? row.created_at); return at !== null && at >= startMs && at <= endMs;

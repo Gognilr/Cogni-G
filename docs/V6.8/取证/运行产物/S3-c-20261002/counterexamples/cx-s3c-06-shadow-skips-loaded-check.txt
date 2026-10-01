@@ -1,0 +1,17 @@
+# cx-s3c-06-shadow-skips-loaded-check
+变异：不再核对侧车加载的是否就是该候选：别的模型的预测记在候选头上
+门：test/v68-s3-2-data-engine.js
+文件：src/services/ml-bridge-service.ts
+改前：if (!loaded || String(loaded.training_run_id || '').trim() !== String(row.training_run_id || '').trim() || !row.training_run_id) {
+改后：if (Date.now() < 0) {
+门退出码：1
+预期转红：#1/#7 predictShadow 拒绝 → 是
+门输出（红的行）：
+  ✓ #8 全部客观门通过 → 自动激活；旧模型 retired；分析改引用新模型；验证记录挂引擎收据；审计「数据引擎自动」
+  ✓ #2 随机 k 折很好（R²=0.99）但时间切分输给「上一值」朴素基准 → 回测验证记录不通过、资格不是 QUALIFIED、不上岗
+  ✓ 阻断 C：工程精度门用时间滚动绝对误差 P95——P95 超容差（MAE 仍小）→ 不通过；P95 缺失 → 部分缺失记 pass=0 并明示、全缺 fail-closed
+v68-s3-2-data-engine: 28 通过，1 失败
+  ✗ #1/#7 predictShadow 拒绝：合成 / 随包 / 来源不明 / 人工训练 / 已批准 / 工艺不符 / 演示任务 / 侧车加载的不是该候选
+源文件 src/services/ml-bridge-service.ts sha256 改前 dc5bfa775f5256b124064f80a76d46c402eb96510cd7e2fd4d921e11e5693e42 / 还原后 dc5bfa775f5256b124064f80a76d46c402eb96510cd7e2fd4d921e11e5693e42
+dist 产物 sha256 改前 bc3adcdeed38235c83de8bd3e8a6e13b64e0ed659bd52667a9c63d26725bbe1b / 还原后 bc3adcdeed38235c83de8bd3e8a6e13b64e0ed659bd52667a9c63d26725bbe1b
+restored_identical=yes

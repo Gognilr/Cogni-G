@@ -23,6 +23,7 @@ import { biasCorrectionService } from './bias-correction-service';
 import { reconciliationService } from './reconciliation-service';
 import { rebuildMlPoolFromSqlite, recordTrainingSnapshot } from './ml-lineage-invalidation-service';
 import { buildMonotonicMap, getConfiguredMlValidation } from '../main/ipc/ml-training';
+import { isTaskExcludedFromTrainingByBatchAmbiguity } from './task-batch-alignment-service';
 
 const log = makeLogger('Service/ArchiveTraining');
 
@@ -71,6 +72,9 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
     const labels = (fc.labels && typeof fc.labels === 'object') ? fc.labels as Record<string, number> : {};
     // 必须同时有特征与标签才是有效训练样本
     if (Object.keys(features).length === 0 || Object.keys(labels).length === 0) return null;
+    // V6.8 S3-3（R22 / R28）：批次对齐有歧义（多个候选 / 原料批号冲突等）的任务，样本归属不明，不进训练；
+    // 任务本身照常用于分析。后来对齐成功（LINKED）即自动解除。
+    if (isTaskExcludedFromTrainingByBatchAmbiguity(getDatabase(), taskId)) return null;
     // P2-T9: 读取该任务的样本权重（由 completeReview 写入 execution_feedbacks；未复盘默认 1.0）
     let sampleWeight = 1.0;
     let sampleClass: 'A' | 'B' | 'C' | null = null;

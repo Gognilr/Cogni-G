@@ -1,0 +1,17 @@
+# cx-s3c-15-retire-window-too-small
+变异：自动退回只看最近 3 条（R28-Q4 是 10 条）：证据不足也退回
+门：test/v68-s3-2-data-engine.js
+文件：src/services/ml-engine-contract.ts
+改前：export const RETIRE_RECENT_OBSERVATIONS = 10;
+改后：export const RETIRE_RECENT_OBSERVATIONS = 3;
+门退出码：1
+预期转红：#8 自动退回（覆盖率） → 是
+门输出（红的行）：
+  ✓ #8 全部客观门通过 → 自动激活；旧模型 retired；分析改引用新模型；验证记录挂引擎收据；审计「数据引擎自动」
+  ✓ #2 随机 k 折很好（R²=0.99）但时间切分输给「上一值」朴素基准 → 回测验证记录不通过、资格不是 QUALIFIED、不上岗
+  ✓ 阻断 C：工程精度门用时间滚动绝对误差 P95——P95 超容差（MAE 仍小）→ 不通过；P95 缺失 → 部分缺失记 pass=0 并明示、全缺 fail-closed
+v68-s3-2-data-engine: 28 通过，1 失败
+  ✗ #8 自动退回（覆盖率）：最近 10 条观测区间覆盖率 < 冻结门槛 → 退回；不足 10 条 / 达标 → 不退回
+源文件 src/services/ml-engine-contract.ts sha256 改前 d760156adc97088b64dabc82ff796b81dd38c30e5d981ead9652f9218a28a011 / 还原后 d760156adc97088b64dabc82ff796b81dd38c30e5d981ead9652f9218a28a011
+dist 产物 sha256 改前 5af91ec97fc0bf2f895d64e4bb6615a5f22adb637bf74d2da263612cf9b75357 / 还原后 5af91ec97fc0bf2f895d64e4bb6615a5f22adb637bf74d2da263612cf9b75357
+restored_identical=yes

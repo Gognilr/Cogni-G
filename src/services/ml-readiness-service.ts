@@ -377,12 +377,14 @@ function gatherEvidence(db: Database.Database, request: MlReadinessRequest): Gat
     capabilityTimeSpanDays = summary.time_span_days;
     capabilityFacts = { dag_evidence: summary };
   } else if (capabilityDefinition.metric === 'closed_loop_prediction_events' && tableExists(db, 'prediction_observations')) {
+    // V6.8 S3-c（v110）：影子预测不是闭环事件（候选模型没有被分析用到），只数分析台账；老库没有 purpose 列时口径不变。
+    const analysisOnly = columns(db, 'prediction_observations').has('purpose') ? " AND p.purpose='ANALYSIS'" : '';
     const rows = db.prepare(`SELECT p.id,p.batch_id,p.target_field_code,p.observed_at,p.created_at
       FROM prediction_observations p
       JOIN production_batches b ON b.id=p.batch_id
       WHERE b.process_code=? AND p.predicted_lower IS NOT NULL AND p.predicted_upper IS NOT NULL
         AND p.actual_value IS NOT NULL AND b.status='confirmed'
-        AND b.data_quality_grade IN ('A','B')
+        AND b.data_quality_grade IN ('A','B')${analysisOnly}
       ORDER BY COALESCE(p.observed_at,p.created_at) DESC,p.id DESC`)
       .all(request.process_code) as Array<{
         id: string; batch_id: string; target_field_code: string;

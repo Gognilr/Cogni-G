@@ -1,0 +1,21 @@
+# cx-s3c-07-shadow-writes-analysis-result
+变异：影子预测顺手写 ml_prediction_results（进了分析的预测缓存）
+门：test/v68-s3-2-data-engine.js
+文件：src/services/ml-bridge-service.ts
+改前：const oodStatus = output?.ood_status ?? null;
+改后：if (output) processRepository.saveMLPrediction(taskId, { task_id: taskId, prediction_json: output.prediction_json, shap_json: null, anomaly_flags_json: null, model_version: null });⏎    const oodStatus = output?.ood_status ?? null;
+门退出码：1
+预期转红：#7 predictShadow：只写预测台账 → 是
+门输出（红的行）：
+  ✓ #8 全部客观门通过 → 自动激活；旧模型 retired；分析改引用新模型；验证记录挂引擎收据；审计「数据引擎自动」
+  ✓ #2 随机 k 折很好（R²=0.99）但时间切分输给「上一值」朴素基准 → 回测验证记录不通过、资格不是 QUALIFIED、不上岗
+  ✓ 阻断 C：工程精度门用时间滚动绝对误差 P95——P95 超容差（MAE 仍小）→ 不通过；P95 缺失 → 部分缺失记 pass=0 并明示、全缺 fail-closed
+v68-s3-2-data-engine: 24 通过，5 失败
+  ✗ #7 predictShadow：只写预测台账（purpose=SHADOW）；不写 ml_prediction_results、不进分析口径；外发相关表零命中
+  ✗ #7 影子期全程：ml_prediction_results 仍为 0 行；影子行从未成为任何分析的输入
+  ✗ 阻断 A：生产模式预测前核对侧车加载版本——加载的不是上岗模型（含人工训练后未上岗）→ ML_LOADED_MODEL_MISMATCH；一致则放行
+  ✗ 回填分层：同一任务同一字段的分析行与影子行各自回填、互不串（各按自己的预测算误差）
+  ✗ #8 自动退回（契约漂移）：RV4 漂移告警出现 → 系统身份 retire，分析回到「无已上岗模型」，管理员告警审计
+源文件 src/services/ml-bridge-service.ts sha256 改前 dc5bfa775f5256b124064f80a76d46c402eb96510cd7e2fd4d921e11e5693e42 / 还原后 dc5bfa775f5256b124064f80a76d46c402eb96510cd7e2fd4d921e11e5693e42
+dist 产物 sha256 改前 bc3adcdeed38235c83de8bd3e8a6e13b64e0ed659bd52667a9c63d26725bbe1b / 还原后 bc3adcdeed38235c83de8bd3e8a6e13b64e0ed659bd52667a9c63d26725bbe1b
+restored_identical=yes

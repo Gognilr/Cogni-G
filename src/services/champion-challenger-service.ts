@@ -447,11 +447,12 @@ export class ChampionChallengerService {
       return;
     }
     if (type === 'ENGINEERING_TOLERANCE') {
-      const tolerance = metrics.max_abs_error_by_target;
-      if (!tolerance || typeof tolerance !== 'object' || Array.isArray(tolerance)) invalid('必须包含 max_abs_error_by_target 对象');
+      // V6.8 S3-c：数据引擎写 abs_error_p95_by_target（时间滚动绝对误差 P95，与化验重复性 r 同口径）；旧 max_abs_error_by_target 保留给人工路径。
+      const tolerance = metrics.abs_error_p95_by_target ?? metrics.max_abs_error_by_target;
+      if (!tolerance || typeof tolerance !== 'object' || Array.isArray(tolerance)) invalid('必须包含 abs_error_p95_by_target 或 max_abs_error_by_target 对象');
       const entries = Object.entries(tolerance as Record<string, unknown>);
       if (entries.length === 0 || entries.some(([, v]) => finiteNumber(v) === null || (finiteNumber(v) as number) < 0)) {
-        invalid('max_abs_error_by_target 每个目标必须是有限非负数值');
+        invalid('abs_error_p95_by_target / max_abs_error_by_target 每个目标必须是有限非负数值');
       }
       return;
     }

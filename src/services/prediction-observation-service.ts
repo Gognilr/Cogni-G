@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
+import { NON_EVIDENCE_DATA_ORIGINS } from '../shared/demo-provenance';
 
 export interface PredictionInput {
   model_registry_id: number; task_id?: number | null; batch_id?: string | null; target_field_code: string;
@@ -19,6 +20,38 @@ export interface PredictionObservation {
   actual_unit: string | null; actual_lineage_id: string | null; error_value: number | null; error_percent: number | null; observed_at: string | null; created_at: string;
 }
 export interface IntervalCoverage { total: number; with_interval: number; covered: number; coverage: number | null; }
+/**
+ * V6.8 S3-2（S3-c，迁移 v110）：台账行用途。
+ *  · ANALYSIS：任务分析实际用到的预测（J53 自动登记 / 手工登记）——现有全部读取口径只认它；
+ *  · SHADOW：数据引擎对候选模型的影子预测，只写本台账，不写 ml_prediction_results、不进分析上下文、不进外发包。
+ */
+export type ObservationPurpose = 'ANALYSIS' | 'SHADOW';
+/** 影子预测写台账的输入（仅数据引擎内部使用，不经 IPC）。predicted_value 为空 = 这次影子预测失败（计入失败率）。 */
+export interface ShadowPredictionInput {
+  model_registry_id: number; task_id: number; batch_id?: string | null; target_field_code: string;
+  predicted_value: number | null; predicted_lower?: number | null; predicted_upper?: number | null;
+  /** 检测器是否判「超出应用域」；取不到传 null。 */
+  ood_flag: boolean | null;
+  created_at?: string | null;
+}
+/** 影子期逐目标的统计（服务端现算）。 */
+export interface ShadowTargetStats {
+  target_field_code: string;
+  /** 已登记的影子预测行数（含失败行）。 */
+  attempts: number;
+  /** 预测失败（无预测值）的行数。 */
+  failed: number;
+  /** 已回填实绩且有预测值的行数（= 影子观测数）。 */
+  observed: number;
+  /** 其中同时有区间的行数 / 实绩落在区间内的行数。 */
+  with_interval: number; covered: number; coverage: number | null;
+  /** 影子观测的平均绝对误差；无观测为 null。 */
+  mae: number | null;
+  /** 观测所属的互异批次数（行上的 batch_id，缺则取任务绑定的生产批次；都没有不计）。 */
+  batches: number;
+  /** 影子预测中检测器判超出应用域的行数 / 有 OOD 判定的行数。 */
+  ood_flagged: number; ood_judged: number;
+}
 /** V6.7 J53：一次任务预测落库要自动登记的台账输入（预测侧）。 */
 export interface PredictionAutoRegisterInput {
   task_id: number;
@@ -56,7 +89,7 @@ const text = (value: unknown, label: string, max: number): string => {
   return value.trim();
 };
 
-interface ParsedPredictionTarget {
+export interface ParsedPredictionTarget {
   field_code: string; predicted_value: number | null;
   predicted_lower: number | null; predicted_upper: number | null;
 }
@@ -69,7 +102,7 @@ interface ParsedPredictionTarget {
  * 猜错口径会让"拿到了预测"看起来像"没有区间"，台账于是全是无区间行，
  * 区间覆盖率永远算不出来。取不到保形区间时退到分位对，两者都没有才留空。
  */
-function parsePredictionTargets(rawJson: string | null | undefined): ParsedPredictionTarget[] {
+export function parsePredictionTargets(rawJson: string | null | undefined): ParsedPredictionTarget[] {
   if (typeof rawJson !== 'string' || !rawJson.trim()) return [];
   let parsed: unknown;
   try { parsed = JSON.parse(rawJson); } catch { return []; }
@@ -207,7 +240,7 @@ export class PredictionObservationService {
       model_registry_id: model.id, batch_id: batchId,
       registered: [], duplicated: [], skipped: [], blocked_reason: null,
     };
-    const dedupe = db.prepare('SELECT 1 FROM prediction_observations WHERE task_id=? AND target_field_code=? AND created_at=?');
+    const dedupe = db.prepare("SELECT 1 FROM prediction_observations WHERE task_id=? AND target_field_code=? AND created_at=? AND purpose='ANALYSIS'");
     for (const target of targets) {
       if (target.predicted_value == null) { result.skipped.push({ field_code: target.field_code, reason: 'NO_PREDICTED_VALUE' }); continue; }
       if (!db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?').get(target.field_code)) {
@@ -257,28 +290,131 @@ export class PredictionObservationService {
       field = text(input.field_code, 'field_code', 128);
     } catch (e) { return skip(`INVALID_INPUT:${(e as Error).message}`); }
     if (typeof input.actual_value !== 'number' || !Number.isFinite(input.actual_value)) return skip('ACTUAL_NOT_FINITE');
-    const row = getDatabase().prepare(`SELECT id FROM prediction_observations
+    // V6.8 S3-c：分析行与影子行是两条独立的台账线——实绩（化验值）对两者都是事实，各回填最近一条未回填的行。
+    // 若只取「最近一条」，晚于分析预测落下的影子行会把分析行永远挡在回填之外。返回值仍是分析行的结果（沿用既有语义）；
+    // 没有分析行时返回影子行的结果。
+    const openRows = getDatabase().prepare(`SELECT id,purpose FROM prediction_observations
       WHERE task_id=? AND target_field_code=? AND actual_value IS NULL
-      ORDER BY created_at DESC,rowid DESC LIMIT 1`).get(taskId, field) as { id: string } | undefined;
-    if (!row) return skip('NO_OPEN_OBSERVATION');
-    try {
-      this.recordActual(row.id, {
-        actual_value: input.actual_value,
-        actual_unit: input.actual_unit ?? null,
-        observed_at: input.observed_at ?? null,
-      }, actor.trim());
-      return { field_code: field, filled: true, observation_id: row.id, reason: null };
-    } catch (e) {
-      return { field_code: field, filled: false, observation_id: row.id, reason: `RECORD_ACTUAL_FAILED:${(e as Error).message}` };
+      ORDER BY created_at DESC,rowid DESC`).all(taskId, field) as Array<{ id: string; purpose: string }>;
+    const latest = new Map<string, string>();
+    for (const open of openRows) if (!latest.has(open.purpose)) latest.set(open.purpose, open.id);
+    if (latest.size === 0) return skip('NO_OPEN_OBSERVATION');
+    const outcomes: ActualBackfillOutcome[] = [];
+    for (const purpose of ['ANALYSIS', 'SHADOW']) {
+      const id = latest.get(purpose);
+      if (!id) continue;
+      try {
+        this.recordActual(id, {
+          actual_value: input.actual_value,
+          actual_unit: input.actual_unit ?? null,
+          observed_at: input.observed_at ?? null,
+        }, actor.trim());
+        outcomes.push({ field_code: field, filled: true, observation_id: id, reason: null });
+      } catch (e) {
+        outcomes.push({ field_code: field, filled: false, observation_id: id, reason: `RECORD_ACTUAL_FAILED:${(e as Error).message}` });
+      }
     }
+    return outcomes.find(outcome => outcome.filled) ?? outcomes[0];
   }
 
-  coverage(modelIdRaw: unknown, targetRaw?: unknown): IntervalCoverage {
+  /**
+   * V6.8 S3-c：影子预测写台账（purpose='SHADOW'）。**只写 prediction_observations**——不写 ml_prediction_results、
+   * 不进分析上下文、不进外发包。只接受候选 / 已验证（未批准）的模型：已上岗的模型走分析台账，退役 / 已批准的模型不再观测。
+   * 同一 (模型, 任务, 目标) 只留一行（影子期按「独立任务」计观测数，重复触发幂等）。返回新行 id；重复返回 null。
+   */
+  recordShadowPrediction(raw: ShadowPredictionInput, actor: string): string | null {
+    const db = getDatabase();
+    const modelId = positiveInt(raw.model_registry_id, 'model_registry_id');
+    const taskId = positiveInt(raw.task_id, 'task_id');
+    const target = text(raw.target_field_code, 'target_field_code', 128);
+    const predicted = finiteOrNull(raw.predicted_value, 'predicted_value');
+    const lower = finiteOrNull(raw.predicted_lower, 'predicted_lower'); const upper = finiteOrNull(raw.predicted_upper, 'predicted_upper');
+    if ((lower == null) !== (upper == null)) throw new Error('预测区间必须同时给出上下界');
+    if (lower != null && upper != null && lower > upper) throw new Error('预测区间下界不能大于上界');
+    if (predicted == null && (lower != null || upper != null)) throw new Error('没有预测值时不能带区间');
+    const model = db.prepare('SELECT status FROM ml_model_registry WHERE id=?').get(modelId) as { status: string } | undefined;
+    if (!model) throw new Error('模型注册记录不存在');
+    if (model.status !== 'candidate' && model.status !== 'validated') {
+      throw new Error(`影子预测只接受候选或已验证（未批准）的模型，当前状态为 ${model.status}`);
+    }
+    const task = db.prepare('SELECT production_batch_id, data_origin FROM analysis_tasks WHERE id=?').get(taskId) as
+      { production_batch_id: string | null; data_origin: string | null } | undefined;
+    if (!task) throw new Error('分析任务不存在');
+    if (!db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?').get(target)) throw new Error('目标字段不存在于字典');
+    if (db.prepare("SELECT 1 FROM prediction_observations WHERE model_registry_id=? AND task_id=? AND target_field_code=? AND purpose='SHADOW'")
+      .get(modelId, taskId, target)) return null;
+    const batchCandidate = raw.batch_id ?? task.production_batch_id;
+    const batchId = batchCandidate && db.prepare('SELECT 1 FROM production_batches WHERE id=?').get(batchCandidate) ? String(batchCandidate) : null;
+    const createdAt = raw.created_at == null ? new Date().toISOString() : text(raw.created_at, 'created_at', 64);
+    if (!Number.isFinite(Date.parse(createdAt))) throw new Error('created_at必须是有效 ISO 时间');
+    const id = randomUUID();
+    // 实绩的来源口径随任务走：演示 / 回环 / 手工来源的任务不会被观测（见编排器），这里仍把任务来源带上，让资格评估的同口径排除可见。
+    db.prepare(`INSERT INTO prediction_observations
+      (id,model_registry_id,task_id,batch_id,target_field_code,predicted_value,predicted_lower,predicted_upper,created_at,purpose,ood_flag,data_origin)
+      VALUES (?,?,?,?,?,?,?,?,?,'SHADOW',?,?)`).run(id, modelId, taskId, batchId, target, predicted, lower, upper, createdAt,
+      raw.ood_flag == null ? null : (raw.ood_flag ? 1 : 0), task.data_origin || 'LEGACY_EXISTING');
+    auditRepository.writeAuditLog({ action_code: 'PREDICTION_OBSERVATION_RECORDED', action_target_type: 'prediction_observation', action_target_uuid: id, operator_name: actor,
+      detail_json: JSON.stringify({ purpose: 'SHADOW', model_registry_id: modelId, task_id: taskId, target_field_code: target, failed: predicted == null }) });
+    return id;
+  }
+
+  /** 影子期逐目标统计（服务端现算，影子评估的唯一数据来源）。 */
+  shadowStats(modelIdRaw: unknown, targets: readonly string[]): ShadowTargetStats[] {
+    const modelId = positiveInt(modelIdRaw, 'model_registry_id'); const db = getDatabase();
+    const placeholders = NON_EVIDENCE_DATA_ORIGINS.map(() => '?').join(',');
+    const one = db.prepare(`SELECT COUNT(*) AS attempts,
+        SUM(CASE WHEN o.predicted_value IS NULL THEN 1 ELSE 0 END) AS failed,
+        SUM(CASE WHEN o.predicted_value IS NOT NULL AND o.actual_value IS NOT NULL AND COALESCE(o.data_origin,'') NOT IN (${placeholders}) THEN 1 ELSE 0 END) AS observed,
+        SUM(CASE WHEN o.predicted_value IS NOT NULL AND o.actual_value IS NOT NULL AND o.predicted_lower IS NOT NULL AND o.predicted_upper IS NOT NULL
+                 AND COALESCE(o.data_origin,'') NOT IN (${placeholders}) THEN 1 ELSE 0 END) AS with_interval,
+        SUM(CASE WHEN o.predicted_value IS NOT NULL AND o.actual_value IS NOT NULL AND o.predicted_lower IS NOT NULL AND o.predicted_upper IS NOT NULL
+                 AND o.actual_value BETWEEN o.predicted_lower AND o.predicted_upper AND COALESCE(o.data_origin,'') NOT IN (${placeholders}) THEN 1 ELSE 0 END) AS covered,
+        AVG(CASE WHEN o.predicted_value IS NOT NULL AND o.actual_value IS NOT NULL AND COALESCE(o.data_origin,'') NOT IN (${placeholders})
+                 THEN ABS(o.actual_value - o.predicted_value) END) AS mae,
+        COUNT(DISTINCT CASE WHEN o.predicted_value IS NOT NULL AND o.actual_value IS NOT NULL AND COALESCE(o.data_origin,'') NOT IN (${placeholders})
+                 THEN COALESCE(o.batch_id, t.production_batch_id) END) AS batches,
+        SUM(CASE WHEN o.ood_flag=1 THEN 1 ELSE 0 END) AS ood_flagged,
+        SUM(CASE WHEN o.ood_flag IS NOT NULL THEN 1 ELSE 0 END) AS ood_judged
+      FROM prediction_observations o LEFT JOIN analysis_tasks t ON t.id=o.task_id
+      WHERE o.model_registry_id=? AND o.purpose='SHADOW' AND o.target_field_code=?`);
+    const origins = [...NON_EVIDENCE_DATA_ORIGINS];
+    return Array.from(new Set(targets.map(String))).sort().map(target => {
+      const row = one.get(...origins, ...origins, ...origins, ...origins, ...origins, modelId, target) as Record<string, number | null>;
+      const withInterval = Number(row.with_interval || 0); const covered = Number(row.covered || 0);
+      return {
+        target_field_code: target, attempts: Number(row.attempts || 0), failed: Number(row.failed || 0),
+        observed: Number(row.observed || 0), with_interval: withInterval, covered,
+        coverage: withInterval ? covered / withInterval : null,
+        mae: row.mae == null ? null : Number(row.mae), batches: Number(row.batches || 0),
+        ood_flagged: Number(row.ood_flagged || 0), ood_judged: Number(row.ood_judged || 0),
+      };
+    });
+  }
+
+  /**
+   * V6.8 S3-c：某模型**最近 N 条**已回填实绩且有区间的观测的区间覆盖率（自动退回的判据，R28-Q4）。
+   * 分析与影子两种用途一起看（都是这个模型对真实化验值的预测）；不足 N 条返回 null（证据不足不退回）。
+   */
+  recentCoverage(modelIdRaw: unknown, limit: number): { n: number; covered: number; coverage: number | null } {
+    const modelId = positiveInt(modelIdRaw, 'model_registry_id');
+    const placeholders = NON_EVIDENCE_DATA_ORIGINS.map(() => '?').join(',');
+    const rows = getDatabase().prepare(`SELECT actual_value, predicted_lower, predicted_upper FROM prediction_observations
+      WHERE model_registry_id=? AND actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL
+        AND COALESCE(data_origin,'') NOT IN (${placeholders})
+      ORDER BY COALESCE(observed_at, created_at) DESC, rowid DESC LIMIT ?`).all(modelId, ...NON_EVIDENCE_DATA_ORIGINS, limit) as
+      Array<{ actual_value: number; predicted_lower: number; predicted_upper: number }>;
+    const covered = rows.filter(row => row.actual_value >= row.predicted_lower && row.actual_value <= row.predicted_upper).length;
+    return { n: rows.length, covered, coverage: rows.length >= limit ? covered / rows.length : null };
+  }
+
+  /** 区间覆盖率。缺省只数分析台账（现有口径不变）；影子期评估传 'SHADOW'，两者合看传 'ALL'。 */
+  coverage(modelIdRaw: unknown, targetRaw?: unknown, purposeRaw: ObservationPurpose | 'ALL' = 'ANALYSIS'): IntervalCoverage {
     const modelId = positiveInt(modelIdRaw, 'model_registry_id'); const db = getDatabase();
     const target = targetRaw == null ? null : text(targetRaw, 'target_field_code', 128);
+    const purpose = purposeRaw === 'ALL' ? null : purposeRaw === 'SHADOW' ? 'SHADOW' : 'ANALYSIS';
     const row = db.prepare(`SELECT COUNT(*) AS total, SUM(CASE WHEN actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL THEN 1 ELSE 0 END) AS with_interval,
       SUM(CASE WHEN actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL AND actual_value BETWEEN predicted_lower AND predicted_upper THEN 1 ELSE 0 END) AS covered
-      FROM prediction_observations WHERE model_registry_id=? AND (? IS NULL OR target_field_code=?)`).get(modelId, target, target) as { total: number; with_interval: number | null; covered: number | null };
+      FROM prediction_observations WHERE model_registry_id=? AND (? IS NULL OR target_field_code=?) AND (? IS NULL OR purpose=?)`).get(modelId, target, target, purpose, purpose) as { total: number; with_interval: number | null; covered: number | null };
     const withInterval = Number(row.with_interval || 0); const covered = Number(row.covered || 0);
     return { total: Number(row.total || 0), with_interval: withInterval, covered, coverage: withInterval ? covered / withInterval : null };
   }
@@ -290,7 +426,7 @@ export class PredictionObservationService {
       AVG(CASE WHEN error_percent IS NOT NULL THEN ABS(error_percent) END) AS error_percent,
       SUM(CASE WHEN actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL THEN 1 ELSE 0 END) AS with_interval,
       SUM(CASE WHEN actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL AND actual_value BETWEEN predicted_lower AND predicted_upper THEN 1 ELSE 0 END) AS covered
-      FROM prediction_observations WHERE task_id=?`).get(taskId) as { observations: number; error_percent: number | null; with_interval: number | null; covered: number | null };
+      FROM prediction_observations WHERE task_id=? AND purpose='ANALYSIS'`).get(taskId) as { observations: number; error_percent: number | null; with_interval: number | null; covered: number | null };
     const withInterval = Number(row.with_interval || 0); const covered = Number(row.covered || 0);
     return { observations: Number(row.observations || 0), error_percent: row.error_percent == null ? null : Number(row.error_percent), with_interval: withInterval, coverage: withInterval ? covered / withInterval : null };
   }
@@ -302,13 +438,14 @@ export class PredictionObservationService {
    * 而"哪几条还没回填实绩"正是操作员每天要看的东西。模型资格的
    * 「每目标已核验标签」数的也是这张表里 actual_value 非空的行。
    */
-  listByModel(modelIdRaw: unknown, limitRaw?: unknown): PredictionObservation[] {
+  listByModel(modelIdRaw: unknown, limitRaw?: unknown, purposeRaw: ObservationPurpose | 'ALL' = 'ANALYSIS'): PredictionObservation[] {
     const modelId = positiveInt(modelIdRaw, 'model_registry_id');
     const requested = Number(limitRaw);
     const limit = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, 200) : 50;
+    const purpose = purposeRaw === 'ALL' ? null : purposeRaw === 'SHADOW' ? 'SHADOW' : 'ANALYSIS';
     return getDatabase().prepare(`SELECT * FROM prediction_observations
-      WHERE model_registry_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?`)
-      .all(modelId, limit) as PredictionObservation[];
+      WHERE model_registry_id=? AND (? IS NULL OR purpose=?) ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .all(modelId, purpose, purpose, limit) as PredictionObservation[];
   }
 
   get(idRaw: unknown): PredictionObservation | null {

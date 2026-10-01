@@ -1,4 +1,5 @@
 /** V6.0 G2：表格型 LIMS 本地文件入口（独立于旧的单报告模板 labReport:*）。 */
+import { mlEngineOrchestrator } from '../../services/ml-engine-orchestrator';
 import { dialog, ipcMain } from 'electron';
 import { z } from 'zod';
 import type { IpcContext } from '../ipc-context';
@@ -79,6 +80,8 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
         operator_name: actor(),
         detail_json: JSON.stringify({ batch_id: result.batchId, file_sha256: result.fileSha256, inserted: result.inserted, lineage_records: result.lineageRecorded, time_range: result.timeRange, process_code: data.process_code ?? null }),
       });
+      // V6.8 S3-c：化验导入提交成功后让数据引擎排一轮（只排队不等待）。
+      mlEngineOrchestrator.nudge(data.process_code || '', 'lims_import');
       return ipcOk(result);
     } catch (e) {
       const error = e as Error & { errorCode?: string };

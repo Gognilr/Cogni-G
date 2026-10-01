@@ -1,0 +1,14 @@
+# cx-s3c-31-b4-legacy-pending-overwritten
+变异：歧义结果改写已有的 PENDING_REVIEW 行（旧行不再只读）
+门：test/v68-s3-3-auto-pairing.js
+文件：src/services/task-batch-alignment-service.ts
+改前：const keepLegacyPendingRow = ambiguous && existing?.status === 'PENDING_REVIEW';
+改后：const keepLegacyPendingRow = false;
+门退出码：1
+预期转红：④ 「无候选」不是歧义 → 是
+门输出（红的行）：
+v68-s3-3-auto-pairing: 6 通过，1 失败
+  ✗ ④ 「无候选」不是歧义（样本仍可作无批次样本）；后来对齐成功即解除排除；旧 PENDING_REVIEW 行保留只读且仍排除
+源文件 src/services/task-batch-alignment-service.ts sha256 改前 31393e8598c35e16b0bb350716a8b0f50f3e653dcbc4ccf0eafa80e8871adc58 / 还原后 31393e8598c35e16b0bb350716a8b0f50f3e653dcbc4ccf0eafa80e8871adc58
+dist 产物 sha256 改前 66ca151a43541e7c25d910222ad9aecb592856e04c04472894f06ffd3d486efa / 还原后 66ca151a43541e7c25d910222ad9aecb592856e04c04472894f06ffd3d486efa
+restored_identical=yes

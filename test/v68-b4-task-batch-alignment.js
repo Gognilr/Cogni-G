@@ -98,10 +98,11 @@ async function main() {
     addBatch('b4-ambiguous-b', ambiguousProcess, '2026-04-01T00:00:00.000Z', '2026-04-03T00:00:00.000Z');
     const ambiguous = addTaskWindow(ambiguousProcess, 'ambiguous', '2026-04-01T05:00:00.000Z', '2026-04-01T08:00:00.000Z');
     const pending = service.alignFileTask(ambiguous.taskId, ambiguous.windowId, 'B4 操作员');
-    assert.strictEqual(pending.status, 'PENDING_REVIEW', '多个候选必须转入人工待复核');
+    assert.strictEqual(pending.status, 'AMBIGUOUS', '多个候选必须记为歧义（S3-3：不进待办、不自选、样本不入训练）');
     assert.deepStrictEqual(pending.candidate_batch_ids, ['b4-ambiguous-a', 'b4-ambiguous-b'], '不得静默选最近一个批次');
     assert.strictEqual(db.prepare('SELECT evidence_status FROM analysis_tasks WHERE id=?').get(ambiguous.taskId).evidence_status, 'file_source', '歧义不得升级任务证据等级');
-    assert.strictEqual(service.listPending(ambiguousProcess).length, 1, '歧义记录必须出现在数据工程待办队列');
+    assert.strictEqual(service.listPending(ambiguousProcess).length, 0, 'S3-3：歧义不再进入数据工程待办');
+    assert.strictEqual(db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='TASK_BATCH_ALIGNMENT_AMBIGUOUS' AND action_target_id=?").get(ambiguous.taskId).n, 1, '歧义必须留审计');
 
     const materialConflictProcess = process('materialconflict'); addProcess(materialConflictProcess);
     addBatch('b4-material-conflict', materialConflictProcess, '2026-04-10T00:00:00.000Z', '2026-04-11T00:00:00.000Z');
@@ -109,7 +110,7 @@ async function main() {
     db.prepare(`INSERT INTO task_raw_materials(task_id,material_type_code,material_type_name,material_batch_code)
       VALUES(?,'B4-RAW','B4 原料','MAT-NOT-LINKED')`).run(materialConflict.taskId);
     const conflict = service.alignFileTask(materialConflict.taskId, materialConflict.windowId, 'B4 操作员');
-    assert.strictEqual(conflict.status, 'PENDING_REVIEW', '原料批号与候选装配链冲突时不得自动关联');
+    assert.strictEqual(conflict.status, 'AMBIGUOUS', '原料批号与候选装配链冲突时不得自动关联');
     assert.deepStrictEqual(conflict.candidate_batch_ids, ['b4-material-conflict']);
 
     const noMatchProcess = process('none'); addProcess(noMatchProcess);

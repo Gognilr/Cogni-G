@@ -1348,10 +1348,6 @@ async function _dgRenderSteadyTab(container) {
     // 二.4：未识别出稳态窗候选前，三个操作按钮 + 全选默认锁定（_dgLoadWindows 按候选数解锁）
     '<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">' +
       '<label style="font-size:calc(12px * var(--font-scale))"><input type="checkbox" id="dgSelectAllWin" ' + gwAction('dg.toggleAllWindows') + ' disabled> ' + escapeHtml(t('全选')) + '</label>' +
-      '<button class="gw-btn" id="dgConfirmMlBtn" ' + gwAction('dg.confirmSelected', 'ml_pool') + ' disabled>' + escapeHtml(t('确认为训练样本')) + '</button>' +
-      '<button class="gw-btn" id="dgConfirmTaskBtn" ' + gwAction('dg.confirmSelected', 'task') + ' disabled>' + escapeHtml(t('生成分析任务')) + '</button>' +
-      '<button class="gw-btn" id="dgConfirmFileTaskBtn" ' + gwAction('dg.confirmSelected', 'file_task') + ' disabled title="' + escapeHtml(t('文件来源证据待核验，不作为生产准入证据')) + '">' + escapeHtml(t('按文件来源窗建任务')) + '</button>' +
-      '<button class="gw-btn" id="dgRejectBtn" ' + gwAction('dg.rejectSelected') + ' style="color:var(--danger,var(--color-legacy-dc2626))" disabled>' + escapeHtml(t('拒绝')) + '</button>' +
     '</div>' +
     '<div id="dgWindowList">' + escapeHtml(t('加载中…')) + '</div>';
   _dgLoadWindows();
@@ -2297,7 +2293,6 @@ async function _dgRenderPairingTab() {
     '</div>' +
     '<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">' +
       '<button class="gw-btn primary" ' + gwAction('dg.pairPreview') + '>' + t('预览配对') + '</button>' +
-      '<button class="gw-btn" ' + gwAction('dg.pairCommit') + ' id="dgPairCommitBtn" disabled title="' + t('先预览，确认有可配对样本后再入池') + '">' + t('提交配对入池') + '</button>' +
       '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('入池需 ML 服务在线（与稳态样本入池同口径）') + '</span>' +
     '</div>' +
     '<div id="dgPairArea">' + (_dgPairResult ? _dgPairResultHtml(_dgPairResult) : '<div style="color:var(--text-muted);padding:20px 0">' + t('点击「预览配对」查看可配对与未配对的化验值') + '</div>') + '</div>';
@@ -2472,8 +2467,6 @@ function _labRenderTabContent(el) {
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);background:var(--bg-secondary);flex-shrink:0">' +
           '<span style="font-weight:600;font-size:calc(13px*var(--font-scale));color:var(--text-secondary);white-space:nowrap">' + escapeHtml(t('化验模板')) + '</span>' +
           '<div style="display:flex;gap:6px;flex-shrink:0">' +
-            '<button class="gw-btn gw-btn-sm" style="white-space:nowrap" ' + gwAction('dg.labOpenPresetMenu') + ' title="' + escapeHtml(t('从内置开箱模板复制一份再改')) + '">' + escapeHtml(t('从预制模板')) + '</button>' +
-            '<button class="gw-btn primary gw-btn-sm" style="white-space:nowrap" ' + gwAction('dg.labOpenCreateModal') + '>+ ' + escapeHtml(t('新建')) + '</button>' +
           '</div>' +
         '</div>' +
         '<div style="padding:10px 12px;flex:1;overflow:auto;min-height:0">' + _labTemplateListHtml() + '</div>' +
@@ -2631,8 +2624,6 @@ function _labDetailPanelHtml() {
       '<span style="font-weight:600;font-size:calc(14px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(tpl.template_name) + '</span>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
         '<button class="gw-btn primary gw-btn-sm" ' + gwAction('dg.labPickAndApply', tpl.template_id) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('folder', { size: 13 }) + escapeHtml(t('选文件并导入')) + '</button>' +
-        '<button class="gw-btn gw-btn-sm" ' + gwAction('dg.labOpenEditModal', tpl.template_id) + '>✎ ' + escapeHtml(t('编辑模板')) + '</button>' +
-        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626))" ' + gwAction('dg.labDeleteTemplate', tpl.template_id) + '>' + escapeHtml(t('删除')) + '</button>' +
       '</div>' +
     '</div>' +
     anchorHtml +
@@ -3000,9 +2991,7 @@ function _labShowApplyPreviewModal(filePath, templateId, applied) {
 
   var tpl = _labTemplates.find(function(t) { return t.template_id === templateId; });
   var footerHtml =
-    '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="gw-btn" ' + gwAction('dg.labDoWriteHistorian', filePath, templateId) + '>' + t('写入历史库') + '</button>' +
-    '<button class="gw-btn primary" ' + gwAction('dg.labDoWriteTaskModal', filePath, templateId) + '>' + t('写入当前任务') + '</button>';
+    '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + t('取消') + '</button>';
 
   showModal(t('化验报告解析预览'), bodyHtml, footerHtml);
 }

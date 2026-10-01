@@ -8,6 +8,7 @@
  * 审计：导入/删除批次写 audit_logs（HISTORIAN_IMPORT / HISTORIAN_DELETE，
  * 记 file_sha256 与行数）。
  */
+import { mlEngineOrchestrator } from '../../services/ml-engine-orchestrator';
 import { ipcMain, dialog } from 'electron';
 import { z } from 'zod';
 import { IpcContext } from '../ipc-context';
@@ -165,6 +166,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
           industrial_data_contract: report.dataContract,
         }),
       });
+      // V6.8 S3-c：导入提交成功后让数据引擎排一轮（只排队不等待；非生产 / 沙盘 / 受控档内部直接忽略）。
+      mlEngineOrchestrator.nudge(opts.processCode || '', 'historian_import');
       return ipcOk(report);
     } catch (e) {
       // V6.8 Z1 ㉑：重复文件带回原回执编号，界面据此接回那份回执的完成页。

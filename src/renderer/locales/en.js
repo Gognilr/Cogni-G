@@ -4986,6 +4986,10 @@ window.__I18N_EN = {
 
   // ── 审计操作日志动态 key（auditActionLabels[code] 经 t(map[code]) 消费 + 详情键标签，extract 无法静态发现，#15③）──
   // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "批次对齐有歧义（样本不入训练）": "Batch alignment ambiguous (sample excluded from training)",
+  "数据引擎自动退回模型（管理员告警）": "Data engine auto-retired a model (admin alert)",
+  "模型退役": "Model retired",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
   "拒绝冒用系统账号": "Refused misuse of the system account",
   "数据引擎训练前预注册门槛": "Data engine pre-registered thresholds before training",
   // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──

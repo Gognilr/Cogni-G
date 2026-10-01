@@ -26,13 +26,13 @@ function stripComments(code) {
 }
 
 /** 取出每个 openGatedTrainingRun(...) 调用的实参文本（按括号配对）。 */
-function callSites(code) {
+function callSites(code, name = 'openGatedTrainingRun(') {
   const out = [];
   let from = 0;
   for (;;) {
-    const at = code.indexOf('openGatedTrainingRun(', from);
+    const at = code.indexOf(name, from);
     if (at < 0) break;
-    const open = at + 'openGatedTrainingRun('.length;
+    const open = at + name.length;
     let depth = 1; let i = open;
     for (; i < code.length && depth > 0; i += 1) {
       if (code[i] === '(') depth += 1;
@@ -87,7 +87,7 @@ check('每个非研发的正式训练闸门调用都在收据里声明特征 / �
   for (const file of files) {
     const code = stripComments(fs.readFileSync(file, 'utf8'));
     if (!code.includes('openGatedTrainingRun(') || /export function openGatedTrainingRun\(/.test(code)) continue;
-    for (const site of callSites(code)) {
+    for (const site of [...callSites(code), ...callSites(code, 'openGateForConfirm(').filter(s => !/^\s*db:/.test(s))]) {
       const verdict = siteDeclaresSchema(site, code);
       if (verdict === null) continue;
       formalSites += 1;

@@ -437,6 +437,30 @@ export class ModelRegistryService {
     return row;
   }
 
+  /**
+   * V6.8 S3-2（S3-c）：把**当前上岗**的模型退役（数据引擎自动退回：特征契约漂移 / 区间覆盖率连续跌破冻结门槛）。
+   * 退役后该工艺没有 active 模型，分析自然回到「本次无本厂历史数据支撑」（resolveActiveQualifiedModel → ML_NO_QUALIFIED_MODEL）。
+   * 治理口径与激活 / 回滚同一条（MODEL_VALIDATION + ACTIVATE）：人工路径需要激活职责（单机档管理员隐式具备），
+   * 数据引擎只能在其执行上下文内以系统账号进入。原因必填，写进注册表与审计，事后可复核。
+   */
+  retire(modelIdRaw: unknown, reason: unknown, actor: ModelRegistryActor): RegisteredModelVersion {
+    const id = positiveId(modelIdRaw, 'modelId'); const memo = String(reason ?? '').trim();
+    if (!memo) throw new Error('模型退役必须填写原因');
+    const db = getDatabase();
+    const current = db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion | undefined;
+    if (!current) throw new Error('模型注册记录不存在');
+    if (current.status !== 'active') throw new Error('仅 active 模型可退役');
+    governanceService.assertResourceAccess(actor, { action: 'ACTIVATE', resource_type: 'MODEL_VALIDATION', resource_id: String(id) });
+    db.transaction(() => {
+      const changed = db.prepare(`UPDATE ml_model_registry SET status='retired',retired_at=datetime('now'),retired_reason=? WHERE id=? AND status='active'`)
+        .run(`retired:${memo}`, id);
+      if (changed.changes !== 1) throw new Error('模型状态已被并发修改');
+      auditRepository.writeAuditLog({ action_code: 'ML_MODEL_RETIRED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name,
+        detail_json: JSON.stringify({ process_code: current.process_code, reason: memo, evidence_sha256: current.evidence_sha256 }) });
+    })();
+    return db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion;
+  }
+
   activate(modelIdRaw: unknown, note: unknown, actor: ModelRegistryActor, rollback = false): RegisteredModelVersion {
     const id = positiveId(modelIdRaw, 'modelId'); const memo = String(note ?? '').trim();
     if (!memo) throw new Error(rollback ? '模型回滚必须填写原因' : '模型激活必须填写发布说明');

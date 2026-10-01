@@ -1,0 +1,23 @@
+# cx-s3c-09-train-without-origin-whitelist
+变异：提交训练时不再带来源白名单：合成 / 测试 / 随包来源样本也能训练
+门：test/v68-s3-2-data-engine.js
+文件：src/services/ml-engine-orchestrator.ts
+改前：admittedDataOrigins: ENGINE_ADMITTED_DATA_ORIGINS, restrictLabelFields: config.target_fields,
+改后：restrictLabelFields: config.target_fields,
+门退出码：1
+预期转红：主流程 ①–⑤ → 是
+门输出（红的行）：
+  ✓ #2 随机 k 折很好（R²=0.99）但时间切分输给「上一值」朴素基准 → 回测验证记录不通过、资格不是 QUALIFIED、不上岗
+  ✓ 阻断 C：工程精度门用时间滚动绝对误差 P95——P95 超容差（MAE 仍小）→ 不通过；P95 缺失 → 部分缺失记 pass=0 并明示、全缺 fail-closed
+v68-s3-2-data-engine: 21 通过，8 失败
+  ✗ 主流程 ①–⑤：一轮 → 预注册早于训练收据；缺重复性的目标不进目标集；注册候选；冻结兑现预注册；三条回测验证记录；状态 SHADOW
+  ✗ 影子期未满：观测不足 → 状态 SHADOW 写人话进度，不上岗；不弹窗不进待办
+  ✗ #8 全部客观门通过 → 自动激活；旧模型 retired；分析改引用新模型；验证记录挂引擎收据；审计「数据引擎自动」
+  ✗ #7 影子期全程：ml_prediction_results 仍为 0 行；影子行从未成为任何分析的输入
+  ✗ 阻断 B：已有上岗模型且未触发退回 → 不进训练步（ENGINE_RETRAIN_DEFERRED_SINGLE_SLOT），状态保持 QUALIFIED
+  ✗ 阻断 A：生产模式预测前核对侧车加载版本——加载的不是上岗模型（含人工训练后未上岗）→ ML_LOADED_MODEL_MISMATCH；一致则放行
+  ✗ 回填分层：同一任务同一字段的分析行与影子行各自回填、互不串（各按自己的预测算误差）
+  ✗ #8 自动退回（契约漂移）：RV4 漂移告警出现 → 系统身份 retire，分析回到「无已上岗模型」，管理员告警审计
+源文件 src/services/ml-engine-orchestrator.ts sha256 改前 b456b97bfe2cf465e5a822ae84c0a8ee7723b467ac91cf86b749a2d2577996cf / 还原后 b456b97bfe2cf465e5a822ae84c0a8ee7723b467ac91cf86b749a2d2577996cf
+dist 产物 sha256 改前 483303d0e599a41dddd2748559324b5e5b1ad5b7198d034e702d7281209c1673 / 还原后 483303d0e599a41dddd2748559324b5e5b1ad5b7198d034e702d7281209c1673
+restored_identical=yes

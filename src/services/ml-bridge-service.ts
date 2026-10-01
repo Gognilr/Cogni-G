@@ -1,7 +1,12 @@
 import { net } from 'electron';
 import { processRepository } from '../repositories/process-repository';
 import { resolveActiveQualifiedModel } from './ml-model-eligibility';
-import { isProductionMode } from './runtime-mode-service';
+import { isProductionMode, classifyTrainingEvidence } from './runtime-mode-service';
+import { getDatabase } from '../main/database';
+import { DATA_ENGINE_USER_ID, DATA_ENGINE_DISPLAY_NAME } from '../main/data-engine-identity';
+import { predictionObservationService, parsePredictionTargets } from './prediction-observation-service';
+import { NON_EVIDENCE_DATA_ORIGINS } from '../shared/demo-provenance';
+import { isEngineAdmittedOrigin, ShadowPredictionRefusedError } from './ml-engine-contract';
 
 // 端口 17765：避开 Windows 动态/Hyper-V 保留端口段（6944–8380 等会令 bind 报 WinError 10013），
 // 落在 8381–41702 的空闲区间。与 bootstrap.ts 注入的 ML_PORT、server.py 默认值保持一致。
@@ -151,6 +156,22 @@ export class MlFeatureContractBlockedError extends Error {
 export function isMlFeatureContractBlocked(error: unknown): boolean {
   return !!error && typeof error === 'object'
     && (error as { code?: string }).code === 'ML_FEATURE_SCHEMA_DRIFT';
+}
+
+/**
+ * V6.8 S3-c（复核阻断 A）：侧车一工艺只加载最近一次训练的模型，而注册表里的「上岗」只是一个指针。
+ * 候选 / 人工归档训练一完成，侧车加载的就不再是上岗模型的权重——此时正式预测必须拒用 ML，
+ * 走与「无已上岗模型」相同的降级路径（分析照常、R17 披露），不能拿未经资格评估的权重出预测。
+ */
+export class MlLoadedModelMismatchError extends Error {
+  readonly code = 'ML_LOADED_MODEL_MISMATCH';
+  constructor(message = '侧车当前加载的不是已上岗模型') {
+    super(message);
+    this.name = 'MlLoadedModelMismatchError';
+  }
+}
+export function isMlLoadedModelMismatch(error: unknown): boolean {
+  return !!error && typeof error === 'object' && (error as { code?: string }).code === 'ML_LOADED_MODEL_MISMATCH';
 }
 
 /** H5 ABSTAIN must not be persisted as an apparently successful empty prediction. */
@@ -393,6 +414,7 @@ export class MLBridgeService {
       process_code: processCode,
     };
 
+    await this.assertLoadedModelIsActive(processCode);
     const output = await this.callMLService<MLPredictionOutput>('/predict', payload);
     // V6.1 M9：契约漂移阻断必须在落库之前抛出——否则这条空预测会覆盖任务已保存的
     // 有效基线预测，等于用「什么都没算出来」抹掉上一次真实结果。
@@ -430,6 +452,7 @@ export class MLBridgeService {
     const healthy = await this.isHealthy();
     if (!healthy) throw new Error('ML 服务不可用（健康检查失败）');
     await this.awaitProcessEngineReady(processCode);
+    await this.assertLoadedModelIsActive(processCode);
     const output = await this.callMLService<MLPredictionOutput>('/predict', {
       task_id: context.task_id,
       task_context: context.context_json,
@@ -480,6 +503,126 @@ export class MLBridgeService {
     // using awaitProcessEngineReady() and its full warmup window.
     const health = await this.callMLService<MLHealthStatus>('/health', { process_code: code }, 3000);
     return health?.status === 'ok' && health.model_loaded === true;
+  }
+
+  /**
+   * V6.8 S3-2（R22 / S3-c）：候选模型的**影子预测**——数据引擎在影子期用真实任务的原始包给候选模型出预测，
+   * 等化验值回来后与实绩比对，作为上岗的最后一道证据。
+   *
+   * 三条硬边界（门逐条守，且各有变异反例）：
+   *  1. 只接受「本厂真实来源训练、由数据引擎训练、状态为 candidate / validated」的模型——其它一律抛
+   *     ShadowPredictionRefusedError（合成 / 测试 / 随包来源、人工训练、已批准 / 已上岗 / 已退役都不行）；
+   *  2. 结果**只写预测台账（purpose='SHADOW'）**：绝不调用 saveMLPrediction（不写 ml_prediction_results）、
+   *     不返回可被分析链当预测用的结构（返回值只有计数），因此不可能进分析上下文与外发包；
+   *  3. 侧车一工艺只加载最近一次训练的模型，所以先核对「当前加载的就是这个候选」（训练版本日志最后一条的
+   *     training_run_id）——对不上就拒绝，不拿别的模型的预测记在候选头上。
+   * 模型自己的失败（特征契约阻断、拒答、公式回退）记为失败行（计入影子失败率）；ML 服务不可达这类环境问题照常抛出、不记行。
+   */
+  async predictShadow(
+    modelRegistryId: number,
+    rawPackage: { task_id: number; context_json: Record<string, unknown> },
+  ): Promise<{ model_registry_id: number; task_id: number; written: number; duplicated: number; failed: number; ood_status: string | null }> {
+    const db = getDatabase();
+    const modelId = Number(modelRegistryId);
+    const row = Number.isSafeInteger(modelId) && modelId > 0 ? db.prepare(`SELECT r.id, r.status, r.process_code, r.training_run_id,
+        run.created_by_user_id, run.source_type, run.status AS run_status, run.data_origin, run.source_reference,
+        run.dataset_snapshot_json, run.training_config_json
+      FROM ml_model_registry r JOIN model_training_runs run ON run.id=r.training_run_evidence_id WHERE r.id=?`).get(modelId) as {
+        id: number; status: string; process_code: string; training_run_id: string | null; created_by_user_id: number | null;
+        source_type: string | null; run_status: string; data_origin: string | null; source_reference: string | null;
+        dataset_snapshot_json: string; training_config_json: string | null;
+      } | undefined : undefined;
+    if (!row) throw new ShadowPredictionRefusedError('SHADOW_MODEL_NOT_FOUND', '影子预测拒绝：模型注册记录不存在');
+    if (row.status !== 'candidate' && row.status !== 'validated') {
+      throw new ShadowPredictionRefusedError('SHADOW_MODEL_STATUS_NOT_ALLOWED', `影子预测拒绝：只有候选或已验证（未批准）的模型才进影子期，当前状态为 ${row.status}`);
+    }
+    if (Number(row.created_by_user_id) !== DATA_ENGINE_USER_ID) {
+      throw new ShadowPredictionRefusedError('SHADOW_MODEL_NOT_ENGINE_TRAINED', '影子预测拒绝：该模型不是数据引擎训练的（人工训练的模型走模型治理）');
+    }
+    const evidence = classifyTrainingEvidence({
+      status: row.run_status, source_type: row.source_type, source_reference: row.source_reference,
+      dataset_snapshot_json: row.dataset_snapshot_json, training_config_json: row.training_config_json,
+    });
+    if (!evidence.productionGrade || !isEngineAdmittedOrigin(row.data_origin)) {
+      throw new ShadowPredictionRefusedError('SHADOW_MODEL_NOT_PRODUCTION_SOURCE',
+        `影子预测拒绝：该模型不是用本厂真实来源的数据训练的（${[...evidence.reasons, `数据来源=${row.data_origin ?? '未知'}`].join('；')}）`);
+    }
+    const taskId = Number(rawPackage?.task_id);
+    const task = Number.isSafeInteger(taskId) && taskId > 0
+      ? db.prepare('SELECT process_code, data_origin FROM analysis_tasks WHERE id=?').get(taskId) as { process_code: string | null; data_origin: string | null } | undefined
+      : undefined;
+    if (!task || String(task.process_code || '').trim() !== row.process_code
+      || (NON_EVIDENCE_DATA_ORIGINS as readonly string[]).includes(String(task.data_origin || ''))) {
+      throw new ShadowPredictionRefusedError('SHADOW_TASK_NOT_OBSERVABLE', '影子预测拒绝：任务不存在、不属于该模型的工艺，或其数据来源是演示 / 测试');
+    }
+    let targets: string[] = [];
+    try {
+      const config = JSON.parse(row.training_config_json || '{}') as { target_field_codes?: unknown };
+      targets = Array.isArray(config.target_field_codes) ? config.target_field_codes.map(String).map(x => x.trim()).filter(Boolean) : [];
+    } catch { targets = []; }
+    if (targets.length === 0) throw new ShadowPredictionRefusedError('SHADOW_MODEL_NOT_FOUND', '影子预测拒绝：训练收据没有声明预测目标');
+
+    if (!(await this.isHealthy())) throw new Error('ML 服务不可用（健康检查失败）');
+    await this.awaitProcessEngineReady(row.process_code);
+    const versions = await this.trainingVersions(row.process_code);
+    const loaded = Array.isArray(versions?.versions) && versions.versions.length > 0 ? versions.versions[versions.versions.length - 1] : null;
+    if (!loaded || String(loaded.training_run_id || '').trim() !== String(row.training_run_id || '').trim() || !row.training_run_id) {
+      throw new ShadowPredictionRefusedError('SHADOW_MODEL_NOT_LOADED',
+        '影子预测拒绝：侧车当前加载的不是这个候选模型（侧车一工艺只加载最近一次训练的模型）');
+    }
+
+    let output: MLPredictionOutput | null = null;
+    let modelFailure = false;
+    try {
+      output = await this.callMLService<MLPredictionOutput>('/predict', {
+        task_id: taskId, task_context: rawPackage.context_json, process_code: row.process_code,
+      });
+      this.assertFeatureContractNotBlocked(output);
+      this.assertModelBackedPrediction(output, row.process_code);
+      this.assertPredictionNotAbstained(output);
+    } catch (error) {
+      if (isMlFeatureContractBlocked(error) || isMlPredictionAbstained(error)
+        || /没有可用的训练模型|灰箱组合已阻断/.test(String((error as Error)?.message || ''))) modelFailure = true;
+      else throw error;
+    }
+    const oodStatus = output?.ood_status ?? null;
+    const oodFlag = oodStatus === 'out_of_dist' ? true : (oodStatus === 'in_dist' || oodStatus === 'near_boundary' ? false : null);
+    const parsed = modelFailure || !output ? [] : parsePredictionTargets(output.prediction_json);
+    const byField = new Map(parsed.map(item => [item.field_code, item] as const));
+    const result = { model_registry_id: modelId, task_id: taskId, written: 0, duplicated: 0, failed: 0, ood_status: oodStatus as string | null };
+    for (const target of targets) {
+      const item = byField.get(target);
+      const failed = !item || item.predicted_value == null;
+      const id = predictionObservationService.recordShadowPrediction({
+        model_registry_id: modelId, task_id: taskId, target_field_code: target,
+        predicted_value: failed ? null : item!.predicted_value,
+        predicted_lower: failed ? null : item!.predicted_lower, predicted_upper: failed ? null : item!.predicted_upper,
+        ood_flag: failed ? null : oodFlag,
+      }, DATA_ENGINE_DISPLAY_NAME);
+      if (id === null) result.duplicated += 1; else result.written += 1;
+      if (failed && id !== null) result.failed += 1;
+    }
+    return result;
+  }
+
+  /**
+   * V6.8 S3-c（复核阻断 A）：生产模式下，侧车该工艺当前加载版本的 training_run_id 必须等于上岗模型的 training_run_id。
+   * 取不到加载版本同样视为不一致（宁可不用 ML，也不拿来路不明的权重出预测）。
+   */
+  private async assertLoadedModelIsActive(processCode: string | undefined): Promise<void> {
+    if (!processCode || !isProductionMode()) return;
+    const eligibility = resolveActiveQualifiedModel(processCode);
+    if (!eligibility.eligible) return;   // 无上岗模型已由 assertProductionModelEligible 拒绝
+    const wanted = String(eligibility.model.training_run_id || '').trim();
+    let loadedId = '';
+    try {
+      const versions = await this.trainingVersions(processCode);
+      const list = Array.isArray(versions?.versions) ? versions.versions : [];
+      loadedId = list.length > 0 ? String(list[list.length - 1].training_run_id || '').trim() : '';
+    } catch { loadedId = ''; }
+    if (!wanted || !loadedId || loadedId !== wanted) {
+      throw new MlLoadedModelMismatchError(`侧车当前加载的不是已上岗模型（工艺 ${processCode}），本次不使用本地模型预测`);
+    }
   }
 
   /** V6.8 D2: production predictions require a qualified, non-synthetic registered model. */

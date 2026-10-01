@@ -1,0 +1,14 @@
+# cx-s3c-24-overlap-windows-confirmed
+变异：两窗重叠不再判歧义（被当成各自唯一而确认）
+门：test/v68-s3-3-auto-pairing.js
+文件：src/services/ml-engine-sample-service.ts
+改前：if (overlapped.length > 0) {
+改后：if (Date.now() < 0) {
+门退出码：1
+预期转红：② 两窗时间重叠 → 是
+门输出（红的行）：
+v68-s3-3-auto-pairing: 6 通过，1 失败
+  ✗ ② 两窗时间重叠 → 两个都是歧义：不确认、状态不变、不生成待办
+源文件 src/services/ml-engine-sample-service.ts sha256 改前 9617f6d9eda28fdff132efa0bbbcf9d9fa1155d0bf4c7e5b95bac4fa2ebb90b9 / 还原后 9617f6d9eda28fdff132efa0bbbcf9d9fa1155d0bf4c7e5b95bac4fa2ebb90b9
+dist 产物 sha256 改前 c0f57dca2ef2758b4aea62dbf4c7a2e54eef575331cc934546f5464f0d4e3428 / 还原后 c0f57dca2ef2758b4aea62dbf4c7a2e54eef575331cc934546f5464f0d4e3428
+restored_identical=yes

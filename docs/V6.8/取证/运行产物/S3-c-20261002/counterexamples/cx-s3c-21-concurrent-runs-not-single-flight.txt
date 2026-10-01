@@ -1,0 +1,24 @@
+# cx-s3c-21-concurrent-runs-not-single-flight
+变异：进程内单飞与库层 RUNNING 唯一索引都失效：同工艺并发触发各跑一遍
+门：test/v68-s3-2-data-engine.js
+文件：src/services/ml-engine-orchestrator.ts
+改前：const inFlight = this.running.get(pc);
+改后：const inFlight = undefined as unknown as Promise<EngineRunOutcome> | undefined;
+文件：src/repositories/ml-engine-run-repository.ts
+改前：if (/UNIQUE constraint failed/i.test((error as Error).message)) throw new EngineRunBusyError(input.process_code);
+改后：if (Date.now() < 0) throw new EngineRunBusyError(input.process_code);
+门退出码：1
+预期转红：#10 同工艺并发触发 → 是
+门输出（红的行）：
+  ✓ #8 全部客观门通过 → 自动激活；旧模型 retired；分析改引用新模型；验证记录挂引擎收据；审计「数据引擎自动」
+  ✓ #2 随机 k 折很好（R²=0.99）但时间切分输给「上一值」朴素基准 → 回测验证记录不通过、资格不是 QUALIFIED、不上岗
+v68-s3-2-data-engine: 25 通过，4 失败
+  ✗ #10 同工艺并发触发 → 只跑一次（进程内单飞 + 合并补跑）；库里已有 RUNNING 行时第二次被唯一索引挡下
+  ✗ 阻断 C：工程精度门用时间滚动绝对误差 P95——P95 超容差（MAE 仍小）→ 不通过；P95 缺失 → 部分缺失记 pass=0 并明示、全缺 fail-closed
+  ✗ 阻断 D：训练步全局串行——两个工艺同时触发，训练提交不重叠
+  ✗ 失败停在该步：训练被准入闸拒 → FAILED + reason_code + 人话，状态 FAILED，不弹窗不进待办
+源文件 src/services/ml-engine-orchestrator.ts sha256 改前 b456b97bfe2cf465e5a822ae84c0a8ee7723b467ac91cf86b749a2d2577996cf / 还原后 b456b97bfe2cf465e5a822ae84c0a8ee7723b467ac91cf86b749a2d2577996cf
+dist 产物 sha256 改前 483303d0e599a41dddd2748559324b5e5b1ad5b7198d034e702d7281209c1673 / 还原后 483303d0e599a41dddd2748559324b5e5b1ad5b7198d034e702d7281209c1673
+源文件 src/repositories/ml-engine-run-repository.ts sha256 改前 5d50d2555763bfa24872442ebf85f7a12de0a24e795b8dc3793d0be0a3dd47a6 / 还原后 5d50d2555763bfa24872442ebf85f7a12de0a24e795b8dc3793d0be0a3dd47a6
+dist 产物 sha256 改前 2101776c16a6c865ef4d1c86725888b2f6dc2fbc39b3f2e17f2e804357a0325a / 还原后 2101776c16a6c865ef4d1c86725888b2f6dc2fbc39b3f2e17f2e804357a0325a
+restored_identical=yes

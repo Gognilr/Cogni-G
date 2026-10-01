@@ -75,6 +75,10 @@ def main():
     assert prior.get('kind') == 'previous_observed_value'
     assert prior.get('available') is True, f'previous-value baseline unavailable: {prior}'
     assert len(prior.get('skill_score_per_fold') or []) >= 2, f'per-fold prior-value skills missing: {prior}'
+    # V6.8 S3-c：工程精度门要的时间滚动绝对误差 P95（样本足够时必须给出有限非负数，且不小于平均误差）
+    p95 = metric.get('abs_error_p95')
+    assert p95 is not None and p95 >= 0 and p95 >= metric.get('mae') - 1e-6, f'abs_error_p95 missing or inconsistent: {metric}'
+    assert metric.get('abs_error_n', 0) >= 20, f'abs_error_n too small: {metric}'
     interval = (train._interval_calibration or {}).get('y') or {}
     assert interval.get('split_mode') == 'time_rolling_batch', f'interval evidence does not match temporal split: {interval}'
     print('v68-d1-temporal-backtest: time/batch separation, fail-closed missing time, previous-value baseline and interval split passed')

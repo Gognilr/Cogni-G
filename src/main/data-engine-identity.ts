@@ -29,16 +29,59 @@ export interface DataEngineActor {
 }
 
 const CREDENTIAL: unique symbol = Symbol('cogni-g.data-engine.credential');
-const storage = new AsyncLocalStorage<{ credential: symbol }>();
 
-/** 在数据引擎的执行上下文里运行 fn（同步或异步均可；上下文随 async 链传播，离开 fn 即失效）。 */
-export function runAsDataEngine<T>(fn: () => T): T {
-  return storage.run({ credential: CREDENTIAL }, fn);
+/**
+ * 执行范围：凭据 + 「是否仍在有效期」。AsyncLocalStorage 的上下文会被在其内**新建**的定时器、事件监听器、
+ * Promise 链外的长寿命回调、懒初始化的单例继承——之后每一次回调都会带着系统凭据（S3-b 复核点名的泄漏面）。
+ * 所以 `runAsDataEngine` 在 fn 结束（同步返回 / Promise 落定 / 抛错）时**吊销**本范围：此后即使有回调
+ * 仍挂着这个 store，`isDataEngineContextActive()` 也为假，治理层照常拒绝。吊销只作用于本次运行自己的范围对象，
+ * 不影响别的并发运行。
+ */
+interface EngineScope { credential: symbol; active: boolean }
+const storage = new AsyncLocalStorage<EngineScope>();
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return !!value && (typeof value === 'object' || typeof value === 'function')
+    && typeof (value as { then?: unknown }).then === 'function';
 }
 
-/** governance-service 用：当前调用链是否由 `runAsDataEngine` 进入。不可伪造——凭据 Symbol 不出本模块。 */
+/**
+ * 在数据引擎的执行上下文里运行 fn（同步或异步均可；离开 fn 即吊销）。
+ * ⚠ 编排器只应把**短小的同步治理段**包进来（注册 / 验证记录 / 评估 / 批准 / 激活 / 退回），
+ * 不要在其内创建定时器、监听器或长寿命资源；训练、配对、预测这类 await 工作不需要凭据，放在外面。
+ */
+export function runAsDataEngine<T>(fn: () => T): T {
+  const scope: EngineScope = { credential: CREDENTIAL, active: true };
+  let result: T;
+  try {
+    result = storage.run(scope, fn);
+  } catch (error) {
+    scope.active = false;
+    throw error;
+  }
+  if (isThenable(result)) {
+    return (result as unknown as Promise<unknown>).then(
+      value => { scope.active = false; return value; },
+      error => { scope.active = false; throw error; },
+    ) as unknown as T;
+  }
+  scope.active = false;
+  return result;
+}
+
+/**
+ * 退出任何数据引擎上下文再运行 fn：fn 内新建的定时器 / 监听器 / 懒单例不会继承凭据。
+ * 编排器在「上下文外启动」的资源（队列消费、定时器、nudge 排队）一律经此入口。它只会**丢掉**权限，不增加权限，
+ * 因此任何文件都可以导入。
+ */
+export function runOutsideDataEngineContext<T>(fn: () => T): T {
+  return storage.exit(fn);
+}
+
+/** governance-service 用：当前调用链是否由 `runAsDataEngine` 进入且仍在有效期。不可伪造——凭据 Symbol 不出本模块。 */
 export function isDataEngineContextActive(): boolean {
-  return storage.getStore()?.credential === CREDENTIAL;
+  const scope = storage.getStore();
+  return !!scope && scope.active && scope.credential === CREDENTIAL;
 }
 
 /** 只在引擎上下文里给出系统身份；上下文之外调用即抛错（不返回可复用的对象）。 */

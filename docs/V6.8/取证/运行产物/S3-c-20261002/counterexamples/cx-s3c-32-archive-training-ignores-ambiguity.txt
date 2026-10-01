@@ -1,0 +1,14 @@
+# cx-s3c-32-archive-training-ignores-ambiguity
+变异：归档训练装配样本时不再排除批次歧义的任务
+门：test/v68-s3-3-auto-pairing.js
+文件：src/services/archive-training-service.ts
+改前：if (isTaskExcludedFromTrainingByBatchAmbiguity(getDatabase(), taskId)) return null;
+改后：void taskId;
+门退出码：1
+预期转红：④ B4 歧义：status=AMBIGUOUS → 是
+门输出（红的行）：
+v68-s3-3-auto-pairing: 6 通过，1 失败
+  ✗ ④ B4 歧义：status=AMBIGUOUS、候选全摆出来不自选、审计 TASK_BATCH_ALIGNMENT_AMBIGUOUS、不进待办、样本不入训练
+源文件 src/services/archive-training-service.ts sha256 改前 22d54579377f8703f0d5ea0db26c414cd8d0b05976ca263314c5864cc923aec6 / 还原后 22d54579377f8703f0d5ea0db26c414cd8d0b05976ca263314c5864cc923aec6
+dist 产物 sha256 改前 d7cd4ba1b1a5d84fc2f454339483883e1df598b5e885a5510d06d1f77e94965b / 还原后 d7cd4ba1b1a5d84fc2f454339483883e1df598b5e885a5510d06d1f77e94965b
+restored_identical=yes

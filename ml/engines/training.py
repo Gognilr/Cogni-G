@@ -1857,6 +1857,8 @@ class TrainingEngine:
                 if not validation_info['available']:
                     print(f'[ML] M1 验证不可用[{target}]：{validation_info["warning"]}')
                 cv_maes, cv_r2s = [], []
+                # V6.8 S3-c：时间滚动回测的逐点绝对误差（各验证折合并），供工程精度门取 P95
+                cv_abs_errors = []
                 # J33：训练集均值基线的逐折误差 / 逐折技能分 / 逐折折内标准差。
                 cv_baseline_maes, cv_skill, cv_fold_stds = [], [], []
                 cv_previous_maes, cv_previous_skills, cv_previous_model_maes = [], [], []
@@ -1976,6 +1978,7 @@ class TrainingEngine:
                             _oof_this[vl_idx] = _p_full
                             _oof_fold_ids[vl_idx] = _fold_id
                         cv_maes.append(float(mae_fn(_y_eval_t[vl_idx], _p_full)))
+                        cv_abs_errors.extend(np.abs(np.asarray(_y_eval_t[vl_idx], dtype=float) - np.asarray(_p_full, dtype=float)).tolist())
                         cv_r2s.append(float(r2_fn(_y_eval_t[vl_idx], _p_full)))
                         # V6.7 J33：R² 的隐含基线是**验证折自身均值**——那个基线偷看了答案。
                         # R55 白纸黑字写的是"不如直接取**训练集**均值"，那才是模型真能做到的基线。
@@ -2031,6 +2034,10 @@ class TrainingEngine:
                     if cv_maes:
                         metrics[target] = {
                             'mae': round(float(np.mean(cv_maes)), 4),
+                            # V6.8 S3-c：验证折合并后的绝对误差 P95。化验方法重复性 r 是「两次测量差的 95% 界」，
+                            # 工程精度门拿同口径的 P95 去比，而不是更宽松的平均误差。样本不足 20 条按缺失（None）。
+                            'abs_error_p95': (round(float(np.percentile(cv_abs_errors, 95)), 6) if len(cv_abs_errors) >= 20 else None),
+                            'abs_error_n': len(cv_abs_errors),
                             'mae_std': round(float(np.std(cv_maes)), 4),
                             'r2':  round(float(np.mean(cv_r2s)), 4),
                             'r2_std': round(float(np.std(cv_r2s)), 4),
