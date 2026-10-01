@@ -1,0 +1,18 @@
+# cx-h9-3-g1-smaller-step-wins（③）
+变异：取较小幅度（非保守口径）：一端越幅被另一端掩盖
+文件：src/services/rule-engine-service.ts
+改前：if (Math.abs(v - current) > Math.abs(target - current)) target = v;
+改后：if (Math.abs(v - current) < Math.abs(target - current)) target = v;
+门退出码：1
+预期转红：③ 区间两端中一端越幅 → 是
+门输出：
+[TC68-H9-STEP-EXPRESSION-NESTED] 通过 4/6 项
+  ✓ ① 嵌套建议经真实 restore 后，G1 越幅 → 按原级别（block ⇒ HARD）拦截，含别名还原
+  ✓ ② 嵌套建议幅度合规 → 不误拦（含恰在阈值上、点值、单端）
+  ✗ ③ 区间两端中一端越幅 → 拦（保守口径：两端各算、取较大幅度；单端用那一端）
+  ✓ ④ 嵌套建议参与表达式中点：中点违反 hard 规则 → 拦；合规 → 过
+  ✓ ⑤ restoration_failed / _values_not_restored / 夹边界条目不参与 G1 与中点，且不产生重复违规
+  ✗ ⑥ 扁平形态（IPC rule:checkRestored、离线导入）G1 与中点行为不变
+源文件 sha256 改前 befda8164743d82b0b13091f968a6740d1c896b9b32ddd911456bafff7034020 / 还原后 befda8164743d82b0b13091f968a6740d1c896b9b32ddd911456bafff7034020
+dist 产物 sha256 改前 937235f87e891115c9e8510bfc61e5a46c6b633612a849afe3049a4d3cd83a93 / 还原后 937235f87e891115c9e8510bfc61e5a46c6b633612a849afe3049a4d3cd83a93
+restored_identical=yes

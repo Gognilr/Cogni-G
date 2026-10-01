@@ -84,7 +84,7 @@ export class RuleEngineService {
     return result;
   }
 
-  checkRestoredRecommendations(taskId: number, restoredResult: { recommendations?: Array<{ field_code?: string; suggested_range_min?: number; suggested_range_max?: number }> }): RuleCheckResult {
+  checkRestoredRecommendations(taskId: number, restoredResult: { recommendations?: unknown[] }): RuleCheckResult {
     const constraints = this.loadConstraints(taskId);
     const violations: RuleCheckResult['violations'] = [];
     const result: RuleCheckResult = { passed: true, determinate: true, violations: [], summary: '' };
@@ -236,7 +236,7 @@ export class RuleEngineService {
     // G1：通用「单次调整幅度」元规则——建议值相对当前值的调整幅度（占量程百分比）
     const metaEvalErrors: string[] = [];
     try {
-      const stepViolations = this.evaluateStepChange(taskId, restoredResult.recommendations);
+      const stepViolations = this.evaluateStepChange(taskId, restoredResult.recommendations, taskFields);
       for (const sv of stepViolations) {
         violations.push(sv);
         if (sv.violation_level === 'HARD_VIOLATION') result.passed = false;
@@ -252,11 +252,13 @@ export class RuleEngineService {
     let exprWarnings: string[] = [];
     try {
       const valuesMap = readTaskNumericValues(taskId);
+      // H9：与 H5 同一个目标提取（扁平 + V2 嵌套 + FIELD_ALIAS 还原），在线链的嵌套建议同样参与中点覆盖。
+      // 带还原标记（还原失败 / 数值未还原 / 夹边界）的条目数值不可信：不参与中点，也不另起违规（H5 段已计过）。
       for (const rec of restoredResult.recommendations) {
-        if (!rec.field_code) continue;
-        const lo = rec.suggested_range_min, hi = rec.suggested_range_max;
-        if (typeof lo === 'number' && Number.isFinite(lo) && typeof hi === 'number' && Number.isFinite(hi)) {
-          valuesMap[rec.field_code] = (lo + hi) / 2; // 建议区间中点覆盖当前值
+        const tg = this.extractRecommendationTarget(taskId, rec, taskFields);
+        if (!tg || !tg.field_code || this.hasUntrustedValues(tg)) continue;
+        if (tg.lo !== null && tg.hi !== null) {
+          valuesMap[tg.field_code] = (tg.lo + tg.hi) / 2; // 建议区间中点覆盖当前值
         }
       }
       exprWarnings = this.foldExpressionRules(taskId, valuesMap, violations, result);
@@ -679,36 +681,48 @@ export class RuleEngineService {
   }
 
   /** G1：单次调整幅度——建议值相对当前值的调整幅度是否超过量程百分比。 */
-  private evaluateStepChange(taskId: number, recommendations: Array<{ field_code?: string; suggested_range_min?: number; suggested_range_max?: number }>): RuleCheckResult['violations'] {
+  private evaluateStepChange(taskId: number, recommendations: unknown[], taskFields: Set<string>): RuleCheckResult['violations'] {
     const out: RuleCheckResult['violations'] = [];
     const rules = this.loadGlobalRules();
     const g1 = rules.get('GLOBAL-STEP-CHANGE');
     if (!g1) return out;
+    // H9：字段码与区间两端取自 H5 的 extractRecommendationTarget（扁平 + V2 嵌套 + FIELD_ALIAS 还原）。
+    // 目标提取放在 try 之外：别名查询失败必须上抛，由调用方置 determinate=false（不得静默变成「G1 没跑」）。
+    const items: Array<{ code: string; ends: number[] }> = [];
+    for (const rec of recommendations) {
+      const tg = this.extractRecommendationTarget(taskId, rec, taskFields);
+      if (!tg || !tg.field_code) continue;
+      // 带还原标记的条目数值不可信（脱敏空间 / 被夹过 / 还原失败），不参与幅度计算；H5 段已对它们计过 HARD/SOFT，不重复起违规。
+      if (this.hasUntrustedValues(tg)) continue;
+      const ends = [tg.lo, tg.hi].filter((v): v is number => v !== null);
+      if (ends.length === 0) continue;
+      items.push({ code: tg.field_code, ends });
+    }
     try {
       const db = getDatabase();
       const thr = (g1.upper_bound ?? 20) / 100;
       const level = this._actionToLevel(g1.hit_action);
-      for (const rec of recommendations) {
-        if (!rec.field_code) continue;
-        const target = rec.suggested_range_max ?? rec.suggested_range_min;
-        if (target == null) continue;
+      for (const it of items) {
         const row = db.prepare(`
           SELECT m.actual_value AS actual, m.setpoint_value AS sp, fd.safe_range_min AS smin, fd.safe_range_max AS smax, m.field_name AS fn
           FROM task_process_metric_values m
           LEFT JOIN field_dictionary fd ON fd.field_code = m.field_code
           WHERE m.task_id = ? AND m.field_code = ? LIMIT 1
-        `).get(taskId, rec.field_code) as { actual: number | null; sp: number | null; smin: number | null; smax: number | null; fn: string | null } | undefined;
+        `).get(taskId, it.code) as { actual: number | null; sp: number | null; smin: number | null; smax: number | null; fn: string | null } | undefined;
         if (!row) continue;
         const current = row.actual ?? row.sp;
         if (current == null || row.smin == null || row.smax == null) continue;
         const span = row.smax - row.smin;
         if (!(span > 0)) continue;
+        // 区间建议取保守口径：两端各算相对当前值的幅度，取较大者（只看一端会放过「一端合规、另一端大跳」的区间）；单端建议用那一端。
+        let target = it.ends[0];
+        for (const v of it.ends) if (Math.abs(v - current) > Math.abs(target - current)) target = v;
         const step = Math.abs(target - current) / span;
         if (step > thr) {
           out.push({
-            field_code: rec.field_code,
+            field_code: it.code,
             violation_level: level,
-            rule_description: `[通用·单次调整幅度] ${row.fn || rec.field_code} 建议调整幅度 ${(step * 100).toFixed(1)}%（${current}→${target}，>${(thr * 100).toFixed(0)}% 量程，须安全确认）`,
+            rule_description: `[通用·单次调整幅度] ${row.fn || it.code} 建议调整幅度 ${(step * 100).toFixed(1)}%（${current}→${target}，>${(thr * 100).toFixed(0)}% 量程，须安全确认）`,
             actual_value: target,
             limit_value: current,
           });
@@ -716,6 +730,11 @@ export class RuleEngineService {
       }
     } catch { /* 异常退化为空 */ }
     return out;
+  }
+
+  /** H9：还原标记表明区间数值不可信（还原失败 / 留在脱敏空间 / 被物理边界夹过）。G1 与表达式中点都不得用这些数值。 */
+  private hasUntrustedValues(tg: { restorationFailed: boolean; valuesNotRestored: boolean; physicalOverflowClamped: boolean }): boolean {
+    return tg.restorationFailed || tg.valuesNotRestored || tg.physicalOverflowClamped;
   }
 
   /**

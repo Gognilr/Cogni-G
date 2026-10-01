@@ -183,7 +183,7 @@
 | **H6** | ⬜ | **P2** | **新克隆在本机可复现 verify**：`src/renderer/ts/*.ts` 被 autocrlf 检出成 CRLF 使 `v6-renderer.js.map` 与提交不一致（74）；活跃文档链到被忽略的 V6.7 取证目录（干净检出 32 条断链）。定 `.gitattributes` 行尾与生成物确定性，链接改指已入库位置或移出活跃范围 | — | 干净 `git worktree` 检出后完整 verify exit 0 | Sonnet |
 | **H7** | ⬜ | **P2** | **`test:v65-r6-field-artifact` 恢复**：① 经济下线后 seed-factory R23 硬要 ACTUAL 经济任务，r6 未开 `COGNIG_ECONOMICS`；② 打开后 R26 退化面扫描 RED（`historian_import_batches.row_count` 恒 24、`label_pairings.window_feature_schema_hash` 恒一值、失效豁免 `evidence-snapshot-model-status`）。先判明是语料真退化（改生成器）还是合理恒值（写豁免理由），不调门 | — | r6 与 r7-r10 绿态 exit 0 | Sonnet |
 | **H8** | ⬜ | **P3** | **判稳器 PELT 在白噪声上误报变点**（S3-6 夹具调试发现：纯噪声 6 小时段报 1 个变点，选窗退一档）。先量化误报率再决定是否调惩罚项；判稳器与 `detectSteadyWindows` 共用，改动须过全部稳态相关门 | — | 误报率实测收据；如改须全部稳态门 exit 0 | Sonnet |
-| **H9** | ⬜ | **P1** | **G1 单步幅度元规则与表达式中点在在线链上不生效**（H5 实现中发现）：`evaluateStepChange` 与表达式中点叠加只读扁平 `field_code`，在线链 `desensitizationPipeline.restore` 交来的是 V2 嵌套形态（`suggestion_five_part.action.action_target_code` + `magnitude`），整条跳过。复用 H5 的 `extractRecommendationTarget` 与三类还原标记口径（夹边界 / 未还原 / 还原失败）；S4 放大专用模式须在此之上做 | H5 | 门：嵌套形态经真实 restore 后 G1 越幅拦截、表达式中点生效；未还原 / 还原失败条目不参与中点；变异反例；完整 verify | Sonnet ⚠ |
+| **H9** | 🔄 **实现完毕，待 Opus 复核**（Claude Sonnet 5.5，推理强度高；2026-10-02；记录见 §8「H9」；文件所有权：`src/services/rule-engine-service.ts`（仅 `checkRestoredRecommendations` 的 G1/表达式中点两段、`evaluateStepChange` 及其新增私有辅助）、新门 `test/v68-h9-step-and-expression-nested.js`、受影响既有测试、`package.json` 接线、本清单；复核通过前最多标 🔄） | **P1** | **G1 单步幅度元规则与表达式中点在在线链上不生效**（H5 实现中发现）：`evaluateStepChange` 与表达式中点叠加只读扁平 `field_code`，在线链 `desensitizationPipeline.restore` 交来的是 V2 嵌套形态（`suggestion_five_part.action.action_target_code` + `magnitude`），整条跳过。复用 H5 的 `extractRecommendationTarget` 与三类还原标记口径（夹边界 / 未还原 / 还原失败）；S4 放大专用模式须在此之上做 | H5 | 门：嵌套形态经真实 restore 后 G1 越幅拦截、表达式中点生效；未还原 / 还原失败条目不参与中点；变异反例；完整 verify | Sonnet ⚠ |
 | **H10** | ⬜ | **P1** | **ML 侧车按版本加载**（S3-c 复核发现）：侧车一工艺只加载最近一次训练的模型，候选训练会顶掉上岗模型。S3-c 已以两道 fail-closed 兜住（正式预测核对侧车加载版本 = 上岗模型，否则拒用 ML；已有上岗模型时暂停自动训练，记 `ENGINE_RETRAIN_DEFERRED_SINGLE_SLOT`），但代价是上岗后不再自动迭代、人工训练后分析会失去 ML。根治：侧车按 `training_run_id` 保留并加载多个版本，预测请求指定版本；随后撤掉「暂停训练」 | S3-c | 门：候选训练后上岗模型预测不变；按版本预测；撤掉暂停后影子期与上岗并存；变异反例；完整 verify；**重冻侧车** | Sonnet ⚠ |
 
 **不再承接**：Gate 5 稳态窗采样密度不足、Gate 6 训练有效样本不足、单批次注册不可用——这些在 R2 之后不再挡建任务，转为 D 组"模型何时上岗"的正常积累过程，由 D3 如实告知用户。
@@ -963,6 +963,34 @@
 - **结论：通过（仓库轴）。** 我复跑：`npm run build` exit 0；新门 `test:v68-h5-second-rule-both-ends` 19/19；收据执行器 22 个变异反例全部在预期断言转红，源文件与 dist sha256 还原（`ALL_COUNTEREXAMPLES_RED_AND_RESTORED`）。实现者在最终代码上的完整 `npm run verify` 与 `npm run test:ui` 均 exit 0（日志含新门 19/19）。
 - **复核中扩大的范围（均为安全向，已由实现者完成）**：① 实现者发现在线链第二道规则原本对 V2 嵌套建议整条跳过（只读顶层 `field_code`）——修后首次生效；② 我追查还原代码发现三处在线链缺口并裁定：A 类越界端点被「物理边界沙箱」夹到限值、仅打 `_physical_overflow_clamped` 无人消费 → 硬拦；B 类数值按设计不还原、却被拿去与真实限值比较（结论随机，可能放过危险值）→ 新标记 `_values_not_restored`，不做数值比较、只记 SOFT；`restoration_failed` 无人消费 → 硬拦；③ 数值变换类策略（`NUMERIC_TRANSFORM_STRATEGIES` 显式集合）逆变换失败（含部分端点）→ 按还原失败硬拦，非数值变换策略（P3_PASS 等）照常按真值比较。
 - **核对**：违规记录逐端一条、限值为被越过的那一个；任务字段集取四张值表键并集（中间产物用 `result_code`）；任务内无约束字段放行不硬拦；min>max 硬拦不交换；非有限端点硬拦。G1 与表达式中点的同源问题另立 **H9**（P1）。
+
+
+### H9 · G1 单步幅度元规则与表达式中点在在线链上生效（2026-10-02，Claude Sonnet 5.5，推理强度高；🔄 实现完毕，待 Claude Opus 复核，复核前不标 ✅）
+
+**改动**
+- `src/services/rule-engine-service.ts`（仅 `checkRestoredRecommendations` 的 G1 调用与表达式中点两段、`evaluateStepChange`、新增私有辅助 `hasUntrustedValues`）：
+  - 两段都改为复用 H5 的 `extractRecommendationTarget`（扁平 + V2 嵌套 `suggestion_five_part.action.action_target_code` + `magnitude`、FIELD_ALIAS 还原、area/stage/unit 不当字段），没有写第三套取值逻辑；`evaluateStepChange` 多接收 H5 已算好的任务字段集 `taskFields`；`checkRestoredRecommendations` 入参类型放宽为 `unknown[]`（形态判定统一在提取函数里）。
+  - 还原标记口径与 H5 一致：`restoration_failed` / `_values_not_restored` / `_physical_overflow_clamped` 任一为真的条目，**不参与** G1 幅度计算与表达式中点（数值不可信：被夹过、留在脱敏空间或还原失败），也不另起违规（H5 段已对它们计 HARD / SOFT），由 `hasUntrustedValues` 统一判定。
+  - **G1 取值口径（保守）**：区间建议**两端各算相对当前值的幅度、取较大者**；单端建议用那一端。理由：旧口径 `max ?? min` 只看上端，「上端合规、下端大幅回调」的区间会被放过；G1 的目的是拦大阶跃，宁可按最大跳变判。每个字段仍只记一条违规（`actual_value` 为幅度较大的那一端、`limit_value` 为当前值）。
+  - **表达式中点**：仅当两端均为有限值才覆盖同名字段（单端不足以定一个点，不覆盖，与原口径一致）；嵌套形态现在同样参与。
+  - G1 目标提取放在原 `try/catch {}` 之外：别名查询失败会上抛，由调用方置 `determinate=false`，不再静默变成「G1 没跑」。
+  - 不改 G1 阈值（`upper_bound` 20%）与语义、不改表达式规则本身。
+- 新门 `test/v68-h9-step-and-expression-nested.js`（`npm run test:v68-h9-step-and-expression-nested`，已接入 `test:quality-gates`）6 项 ①–⑥：① 真实 `desensitizationPipeline.restore` 后嵌套越幅按 block ⇒ HARD 拦（含别名还原、area 目标不参与）；② 合规不误拦（恰在 20% 阈值、点值、单端）；③ 区间一端越幅拦（下端大跳 / 上端大跳 / 单端）；④ 嵌套参与表达式中点（违反 hard 规则拦、合规过、单端不覆盖）；⑤ 三类标记条目（真实 restore 产生的还原失败 / B 类未还原 / 夹边界 + 直接标记的扁平与嵌套）不参与 G1 与中点、且违规条数不重复（只剩 H5 的那一条）；⑥ 扁平形态 G1 与中点回归。夹具前置断言 G1 种子规则启用/阻断/阈值 20%，表达式中点用例的当前值本身合规（证明拦的是中点）。
+- 无受影响既有测试需升级：既有门（v63-s6、v57-m5、v57-w4）桩掉第二道规则；`test/domains/economic-expression-rules.js` E1-6（扁平中点）行为不变、仍绿；H5 门原先在夹具里关掉了 G1 与表达式规则，隔离仍成立。
+
+**行为面说明（请复核）**
+1. **扁平形态的 G1 也收紧了一步**：旧口径 `max ?? min` 只取上端；现在两端各算取大者。对「单端建议」与「两端幅度同向」的区间结果不变；只对「上端幅度小、下端幅度大」的区间新拦——这是有意的安全向变化（扁平路径只有 IPC `rule:checkRestored`、离线导入），不是退化。
+2. 在线链上 G1 与表达式中点首次真正生效，**行为面扩大**：此前嵌套建议整条跳过，现在越幅建议会被 G1 硬拦（`hit_action='block'`）、中点违反 hard 表达式规则会翻 `passed=false`。
+3. B 类（未还原）、还原失败、夹边界条目不算 G1/中点是刻意选择：它们已由 H5 段硬拦或记 SOFT，重复起违规会放大噪声；风险是这几类条目的**幅度**不被 G1 单独看——但它们要么已被硬拦（失败/夹边界），要么按设计不还原（B 类，数值与真实坐标不在同一空间，算幅度无意义）。
+4. S4 放大专用模式落地时直接复用 `extractRecommendationTarget` + `hasUntrustedValues`，不要再各写一份。
+
+**门与变异反例**（收据：`docs/V6.8/取证/运行产物/H9-20261002/`，执行器 `counterexample-runner.js.txt`，输出 `counterexamples/*.txt` 与 `counterexample-run.log`；每例 改源码→`npx tsc`→跑门→逐字节还原→再编译，源文件与 dist 的 sha256 均回到原值，终态 `ALL_COUNTEREXAMPLES_RED_AND_RESTORED`）：14 个变异全部转红且红在预期条：G1 只认扁平→①（并带红③⑤）；G1 只取上端（旧口径）→③；G1 取较小幅度→③（并带红⑥）；阈值 `>` 改 `>=`→②；G1 不排除带标记条目→⑤；区域目标被当字段→①；别名不还原→①；G1 只认嵌套→⑥；中点只认扁平→④（并带红⑤）；中点不排除带标记条目→⑤；单端也覆盖→④（并带红⑥）；`hasUntrustedValues` 分别漏掉夹边界 / 未还原 / 还原失败→均红⑤。
+
+**验证**（均 `env -u NODE_ENV`；落盘退出码）：`npm run build` exit 0；新门单跑 exit 0（6/6）；H5 门 exit 0（19/19）；`test:v63-s6-outbound-gate`、`test:v57-m5-decision-evidence`、`test:v57-w4-offline-gateway`、`test:v57-s2a-access`、`test:v63-q1-economic-expression-rules`、`test:v68-c1-outbound-identity`、`test:v68-c2-outbound-preview`、`test:v68-f2-perturb-restore`、`test:v64-p3-prompt-desens` 均 exit 0；`npm test` exit 0（1175 通过/0 失败/37 跳过）；`COGNIG_ECONOMICS=1 electron test/run-tests.js` exit 0（1235/0/32，E1-6 通过）；完整 `npm run verify` 与 `npm run test:ui` 见下一行。
+
+VERIFY_PLACEHOLDER
+
+**未完成/边界**：仓库轴；未做安装态/真实大模型取证；未提交。
 
 
 ### S3-c · 编排器主流程、影子台账（迁移 v110）、S3-3 自动配对（2026-10-02，Claude Sonnet 5.5，推理强度高；🔴 实现完毕，待 Claude Opus 复核，复核前不标 ✅）
