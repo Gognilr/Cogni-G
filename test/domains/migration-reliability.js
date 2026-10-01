@@ -39,6 +39,13 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.8 S3-2（S3-b）：v109 建数据引擎系统账号（users.account_kind + 唯一系统账号行）、门槛预注册表（追加式）、引擎运行与状态表；
+      // 产物＝列在、系统账号恰一行且 account_kind=system、三张引擎表在、预注册追加式触发器在。
+      109: { drop: mig.V109_REVERSE_SQL,
+             check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM pragma_table_info('users') WHERE name='account_kind')"
+                    + " AND (SELECT COUNT(*) FROM users WHERE account_kind='system' AND username='system.data-engine')=1"
+                    + " AND (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('ml_engine_threshold_registrations','ml_engine_runs','ml_engine_state'))=3"
+                    + " AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_ml_engine_threshold_registrations_frozen')" },
       // V6.8 S3-1：v108 给字段字典加化验方法重复性两列与两道正数校验触发器；产物＝两列都在且两道触发器都在。
       108: { drop: mig.V108_REVERSE_SQL,
              check: "SELECT 1 WHERE (SELECT COUNT(*) FROM pragma_table_info('field_dictionary') WHERE name IN ('repeatability_r','repeatability_note'))=2 AND (SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('trg_field_dictionary_repeatability_insert','trg_field_dictionary_repeatability_update'))=2" },

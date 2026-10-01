@@ -1,0 +1,60 @@
+[2026-10-01T11:03:37.612Z] [INFO ] [Migration] [DB Migration] 已应用 v68：V6.1 M9：稳态窗特征契约注册表与训练快照/任务特征 schema 哈希
+[2026-10-01T11:03:37.631Z] [INFO ] [Migration] [DB Migration] 已应用 v69：V6.1 R5：生产批次纠错语义（作废/被取代四列）与批次交付报告实体
+[2026-10-01T11:03:37.740Z] [INFO ] [Migration] [DB Migration] 已应用 v70：V6.2 G2：工业字段语义 v1（不可变 semantic_id、量类/基准/角色/映射状态）与追加式语义修订表
+[2026-10-01T11:03:37.749Z] [INFO ] [Migration] [DB Migration] 已应用 v71：V6.2 G3：版本与哈希契约（工件版本登记、依赖 DAG 与失效传播审计）
+[2026-10-01T11:03:37.811Z] [INFO ] [Migration] [DB Migration] 已应用 v72：V6.2 G4：资源级 ACL、职责分离与服务端证据推导标记
+[2026-10-01T11:03:37.832Z] [INFO ] [Migration] [DB Migration] 已应用 v73：V6.2 I2：正式物料/能量衡算 v2 契约、运行分类与版本证据
+[2026-10-01T11:03:37.957Z] [INFO ] [Migration] [DB Migration] 已应用 v74：V6.2 C1：权威生产证据快照 v2、不可变替代链与工件锚
+[2026-10-01T11:03:38.000Z] [INFO ] [Migration] [DB Migration] 已应用 v75：V6.2 I3：测点安装/量程/标定状态与来源权威/替代顺序
+[2026-10-01T11:03:38.001Z] [INFO ] [Migration] [DB Migration] 已应用 v76：V6.2 I4：稳态/产品/工况必需字段与对齐策略
+[2026-10-01T11:03:38.001Z] [INFO ] [Migration] [DB Migration] 已应用 v77：V6.2 C6：携证据决策收据与不可变替代链
+[2026-10-01T11:03:38.003Z] [INFO ] [Migration] [DB Migration] 已应用 v78：V6.2 I6：事件—周期—设备健康证据闭环
+[2026-10-01T11:03:38.006Z] [INFO ] [Migration] [DB Migration] 已应用 v79：V6.2 I7：经济分层、结构化动作包与反馈证据
+[2026-10-01T11:03:38.006Z] [INFO ] [Migration] [DB Migration] 已应用 v80：V6.2 H4：时态因果机理断言与追加式证据修订
+[2026-10-01T11:03:38.007Z] [INFO ] [Migration] [DB Migration] 已应用 v81：V6.2 H6：Champion/Challenger 资格决策账
+[2026-10-01T11:03:38.008Z] [INFO ] [Migration] [DB Migration] 已应用 v82：V6.2 O2：统一候选信封与准入追加式明细账
+[2026-10-01T11:03:38.009Z] [INFO ] [Migration] [DB Migration] 已应用 v83：V6.3 O-4：决策流水线运行台账迁出可归档审计表
+[2026-10-01T11:03:38.009Z] [INFO ] [Migration] [DB Migration] 已应用 v84：V6.4 B2：删除外发审计 Token 计价列（payload_cost_estimate）
+[2026-10-01T11:03:38.010Z] [INFO ] [Migration] [DB Migration] 已应用 v85：V6.4 B3：批次谱系种类枚举收口（raw/batch 归一 + CHECK 约束）
+[2026-10-01T11:03:38.010Z] [INFO ] [Migration] [DB Migration] 已应用 v86：V6.4 X2：图谱节点位号唯一约束（NULL 工艺归一为哨兵值）+ 清理完全重复的失活行
+[2026-10-01T11:03:38.011Z] [INFO ] [Migration] [DB Migration] 已应用 v87：V6.4 D2：expression_rules 补 source 列（区分演示种子与用户自建规则）
+[2026-10-01T11:03:38.012Z] [INFO ] [Migration] [DB Migration] 已应用 v88：V6.4 D3：field_dictionary 语义枚举运行时守卫（越界值写不进去，不再等到下次迁移才发现）
+[2026-10-01T11:03:38.013Z] [INFO ] [Migration] [DB Migration] 已应用 v89：V6.4 Q1-B：放大推演级别间字段映射表（建议与确认分离，禁止静默自动绑定）
+[2026-10-01T11:03:38.013Z] [INFO ] [Migration] [DB Migration] 已应用 v90：V6.4 Q1：scaleup_runs 补跨装置口径披露列（正文与内容哈希分列存放）
+[2026-10-01T11:03:38.062Z] [INFO ] [Migration] [DB Migration] 已应用 v91：V6.5 S6/S8/S11：演示来源隔离、ML readiness 配置与经济价格时态版本
+[2026-10-01T11:03:38.063Z] [INFO ] [Migration] [DB Migration] 已应用 v92：V6.5 R14：驳回沉淀草稿来源血缘迁出可编辑描述，改用关联表
+[2026-10-01T11:03:38.063Z] [INFO ] [Migration] [DB Migration] 已应用 v93：V6.5 R34：建议侧留存提出时刻的权威当前值，供方向自洽校验与复算
+[2026-10-01T11:03:38.065Z] [INFO ] [Migration] [DB Migration] 已应用 v94：V6.5 R43：生产证据快照阻断首因与维度只读投影
+[2026-10-01T11:03:38.065Z] [INFO ] [Migration] [DB Migration] 已应用 v95：V6.5 R42：生产证据快照生命周期第五态 LEGACY_V1
+[2026-10-01T11:03:38.066Z] [INFO ] [Migration] [DB Migration] 已应用 v96：V6.7 J30：登记 winfeat.v2 特征契约（化验配对样本按时滞时段取特征）并弃用 v1
+[2026-10-01T11:03:38.067Z] [INFO ] [Migration] [DB Migration] 已应用 v97：V6.7 J49：原料/产品/中间产物三张任务值表补窗口标准差列（winfeat.v2 的 __std 无处可放）
+[2026-10-01T11:03:38.068Z] [INFO ] [Migration] [DB Migration] 已应用 v98：V6.7 J53：中间产物值表补来源与采样时刻列（化验回录在这一层无处记来源，两个模型目标的证据链断开）
+[2026-10-01T11:03:38.069Z] [INFO ] [Migration] [DB Migration] 已应用 v99：V6.7 J58：离线外发别名反查表落本机（出境的只有别名，解密钥匙留家）
+[2026-10-01T11:03:38.069Z] [INFO ] [Migration] [DB Migration] 已应用 v100：V6.7 J82：开发态合成证据快照受控清除边界
+[2026-10-01T11:03:38.070Z] [INFO ] [Migration] [DB Migration] 已应用 v101：V6.8 B2：文件来源任务证据快照
+[2026-10-01T11:03:38.071Z] [INFO ] [Migration] [DB Migration] 已应用 v102：V6.8 B3：映射 revision 撤销及回执任务影响标记
+[2026-10-01T11:03:38.071Z] [INFO ] [Migration] [DB Migration] 已应用 v103：V6.8 B4：文件来源任务生产批次事后对齐与歧义待办
+[2026-10-01T11:03:38.073Z] [INFO ] [Migration] [DB Migration] 已应用 v104：V6.8 B5：导入回执到任务的原子幂等关联
+[2026-10-01T11:03:38.076Z] [INFO ] [Migration] [DB Migration] 已应用 v105：V6.8 B3 补：操作员确认「不导入此列」的版本化记录
+[2026-10-01T11:03:38.077Z] [INFO ] [Migration] [DB Migration] 已应用 v106：V6.8 Z1 R13：模型治理不设第二审批人（撤除训练者≠验证 / 激活者与冲突职责三道库层触发器）
+[2026-10-01T11:03:38.079Z] [INFO ] [Migration] [DB Migration] 已应用 v107：V6.8 Z1 R14：正式衡算模型不设第二审批人（契约触发器去掉发起人≠批准人）
+[2026-10-01T11:03:38.080Z] [INFO ] [Migration] [DB Migration] 已应用 v108：V6.8 S3-1：字段字典增加化验方法重复性 r 与说明（工程精度门的容差来源）
+[R-B] 临时目录将在进程退出后由系统回收：EPERM, Permission denied: \\?\C:\Users\ADMINI~1\AppData\Local\Temp\cogni-rb-rbBr7b '\\?\C:\Users\ADMINI~1\AppData\Local\Temp\cogni-rb-rbBr7b'
+MigrationError: [DB Migration] 应用 v109（V6.8 S3-2（S3-b）：数据引擎系统账号、门槛预注册表、引擎运行与状态表）失败，已回滚该包、user_version 仍为 v108：[v109] 用户名 system.data-engine 已被真人账号占用（id=900000001），拒绝改写；请先改名后重试
+    at Object.finalizeMigrationBaseline (E:\GitHub\Cogni-G\dist\main\db-migrations.js:340:19)
+    at testRoleMigration (E:\GitHub\Cogni-G\test\rb-auth-navigation.js:89:13)
+    at E:\GitHub\Cogni-G\test\rb-auth-navigation.js:160:5 {
+  cause: MigrationError: [v109] 用户名 system.data-engine 已被真人账号占用（id=900000001），拒绝改写；请先改名后重试
+      at installUsers (E:\GitHub\Cogni-G\dist\main\migrations\v109.js:42:15)
+      at install (E:\GitHub\Cogni-G\dist\main\migrations\v109.js:126:5)
+      at E:\GitHub\Cogni-G\dist\main\migrations\v109.js:191:9
+      at sqliteTransaction (E:\GitHub\Cogni-G\node_modules\better-sqlite3\lib\methods\transaction.js:65:24)
+      at Object.run (E:\GitHub\Cogni-G\dist\main\migrations\v109.js:193:7)
+      at E:\GitHub\Cogni-G\dist\main\db-migrations.js:335:23
+      at sqliteTransaction (E:\GitHub\Cogni-G\node_modules\better-sqlite3\lib\methods\transaction.js:65:24)
+      at Object.finalizeMigrationBaseline (E:\GitHub\Cogni-G\dist\main\db-migrations.js:337:15)
+      at testRoleMigration (E:\GitHub\Cogni-G\test\rb-auth-navigation.js:89:13)
+      at E:\GitHub\Cogni-G\test\rb-auth-navigation.js:160:5 {
+    cause: undefined
+  }
+}

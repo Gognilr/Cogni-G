@@ -1,0 +1,462 @@
+{"i":0,"cmd":"npm run test:p0d-electron-policy","status":"PASS","code":0,"sec":1.3}
+{"i":1,"cmd":"npm run test:p0d-electron-runtime","status":"PASS","code":0,"sec":0.8}
+{"i":2,"cmd":"npm run renderer:build","status":"PASS","code":0,"sec":0.9}
+{"i":3,"cmd":"npm run renderer:build","status":"PASS","code":0,"sec":0.8}
+{"i":4,"cmd":"tsc -p tsconfig.renderer.json --pretty false","status":"PASS","code":0,"sec":0.4}
+{"i":5,"cmd":"node test/v60-x1-renderer-build.js","status":"PASS","code":0,"sec":0.1}
+{"i":6,"cmd":"tsc","status":"PASS","code":0,"sec":1.6}
+{"i":7,"cmd":"electron --no-sandbox test/run-tests.js","status":"PASS","code":0,"sec":91.8}
+{"i":8,"cmd":"npm run test:v60-review-b2","status":"PASS","code":0,"sec":1.9}
+{"i":9,"cmd":"npm run test:v60-review-b3","status":"PASS","code":0,"sec":4.4}
+{"i":10,"cmd":"npm run test:v60-m1-prediction-observation","status":"PASS","code":0,"sec":2.1}
+{"i":11,"cmd":"npm run test:v60-m2-effectiveness","status":"PASS","code":0,"sec":2.1}
+{"i":12,"cmd":"npm run test:v60-c3a-causal-attribution","status":"PASS","code":0,"sec":2.1}
+{"i":13,"cmd":"npm run test:v60-e5-graph-data-overlay","status":"PASS","code":0,"sec":2.3}
+{"i":14,"cmd":"npm run test:v60-c2b-constrained-bo","status":"PASS","code":0,"sec":0.7}
+{"i":15,"cmd":"npm run test:v60-n2-recommendation-evidence","status":"PASS","code":0,"sec":1.9}
+{"i":16,"cmd":"npm run test:v60-o1-llm-output-policy","status":"PASS","code":0,"sec":0.5}
+{"i":17,"cmd":"npm run test:v68-z1-test-script-wiring","status":"PASS","code":0,"sec":0.7}
+{"i":18,"cmd":"npm run test:v68-z1-pg-button-census","status":"PASS","code":0,"sec":557.1}
+{"i":19,"cmd":"npm run test:v68-z1-ml-button-census","status":"PASS","code":0,"sec":171.9}
+{"i":20,"cmd":"npm run test:v68-z1-single-instance-guard","status":"PASS","code":0,"sec":0.5}
+{"i":21,"cmd":"npm run test:v68-z1-training-receipt-schema","status":"PASS","code":0,"sec":0.7}
+{"i":22,"cmd":"npm run test:v68-z1-quality-exceptions-drawer","status":"PASS","code":0,"sec":0.5}
+{"i":23,"cmd":"npm run test:v68-z1-ml-validation-policy","status":"PASS","code":0,"sec":0.6}
+{"i":24,"cmd":"npm run test:v68-z1-renderer-class-coverage","status":"PASS","code":0,"sec":1.2}
+{"i":25,"cmd":"npm run test:v60-g6a-case-sedimentation","status":"PASS","code":0,"sec":2.2}
+{"i":26,"cmd":"npm run test:v60-review-b4","status":"PASS","code":0,"sec":2.7}
+{"i":27,"cmd":"npm run test:v60-review-b5","status":"PASS","code":0,"sec":0.5}
+{"i":28,"cmd":"npm run test:v64-o64-3-window-aggregate-lineage","status":"PASS","code":0,"sec":2.1}
+{"i":29,"cmd":"npm run test:v67-j84-fieldtest-seed-provenance","status":"PASS","code":0,"sec":0.6}
+{"i":30,"cmd":"npm run test:v65-r34-direction-vs-current-value","status":"PASS","code":0,"sec":14.6}
+{"i":31,"cmd":"npm run test:v67-j85-task-batch-binding","status":"PASS","code":0,"sec":2.2}
+{"i":32,"cmd":"npm run test:v57-p16-gateway-e2e","status":"PASS","code":0,"sec":1.5}
+{"i":33,"cmd":"npm run test:v62-g4-governance","status":"PASS","code":0,"sec":2.7}
+{"i":34,"cmd":"npm run test:v62-i5-golden","status":"PASS","code":0,"sec":2.1}
+{"i":35,"cmd":"npm run test:v62-i6-health","status":"PASS","code":0,"sec":0.9}
+{"i":36,"cmd":"npm run test:v62-w3-rca","status":"PASS","code":0,"sec":2.2}
+{"i":37,"cmd":"npm run test:v62-w1-views","status":"PASS","code":0,"sec":0.5}
+{"i":38,"cmd":"electron --no-sandbox test/v62-w2-replay.js","status":"PASS","code":0,"sec":1.6}
+{"i":39,"cmd":"node test/v62-w2-ui.js","status":"PASS","code":0,"sec":0.1}
+{"i":40,"cmd":"npm run test:v62-h1-mechanism","status":"PASS","code":0,"sec":1.9}
+{"i":41,"cmd":"electron --no-sandbox test/v62-h2-hybrid.js","status":"PASS","code":0,"sec":0.5}
+{"i":42,"cmd":".\\ml\\.venv\\Scripts\\python.exe test\\v62-h2-hybrid.py","status":"PASS","code":0,"sec":0.2}
+{"i":43,"cmd":"npm run test:v62-h4-causal","status":"PASS","code":0,"sec":0.8}
+{"i":44,"cmd":"npm run test:v60-g4r-report-evidence","status":"PASS","code":0,"sec":1.8}
+{"i":45,"cmd":"npm run test:v60-p1-pilot-workbench","status":"PASS","code":0,"sec":0.7}
+{"i":46,"cmd":"npm run test:v60-x3-status-tokens","status":"PASS","code":0,"sec":0.5}
+{"i":47,"cmd":"npm run test:v60-x4-kpi","status":"PASS","code":0,"sec":0.8}
+{"i":48,"cmd":"tsc","status":"PASS","code":0,"sec":1.9}
+{"i":49,"cmd":"node test/v60-d1p-timeseries-foundation.js","status":"PASS","code":0,"sec":0.1}
+{"i":50,"cmd":"npm run test:v60-x2-properties","status":"PASS","code":0,"sec":1.4}
+{"i":51,"cmd":"npm run test:v61-b1-template-export","status":"PASS","code":0,"sec":0.6}
+{"i":52,"cmd":"npm run test:v61-b2-handover-fact-ingestion","status":"PASS","code":0,"sec":2.3}
+{"i":53,"cmd":"npm run test:v61-b3-batch-idempotency","status":"PASS","code":0,"sec":3}
+{"i":54,"cmd":"npm run test:v61-b4-batch-assembly","status":"PASS","code":0,"sec":1.9}
+{"i":55,"cmd":"electron --no-sandbox test/v61-b5-stream-ingest.js","status":"PASS","code":0,"sec":6.6}
+{"i":56,"cmd":"electron --no-sandbox test/v61-b5-query-scale.js","status":"PASS","code":0,"sec":15.6}
+{"i":57,"cmd":"npm run test:v61-b6-source-profile","status":"PASS","code":0,"sec":0.6}
+{"i":58,"cmd":"npm run test:v61-b7-automatic-mapping","status":"PASS","code":0,"sec":0.5}
+{"i":59,"cmd":"npm run test:v61-b7-historian-runtime-preview","status":"PASS","code":0,"sec":0.9}
+{"i":60,"cmd":"npm run test:v61-b8-mapping-revision","status":"PASS","code":0,"sec":0.5}
+{"i":61,"cmd":"npm run test:v61-b8-import-freeze-wiring","status":"PASS","code":0,"sec":2.5}
+{"i":62,"cmd":"npm run test:v61-x1-dxf-entry","status":"PASS","code":0,"sec":0.4}
+{"i":63,"cmd":"npm run test:v61-x2-dxf-transaction","status":"PASS","code":0,"sec":1.8}
+{"i":64,"cmd":"npm run test:v61-x3-dxf-boundary","status":"PASS","code":0,"sec":2}
+{"i":65,"cmd":"npm run test:v61-p1-pipeline-state","status":"PASS","code":0,"sec":2.3}
+{"i":66,"cmd":"npm run test:v61-p2-pipeline-inplace","status":"PASS","code":0,"sec":0.5}
+{"i":67,"cmd":"npm run test:v61-p3-exception-drawer","status":"PASS","code":0,"sec":0.5}
+{"i":68,"cmd":"npm run test:v61-p4-batch-assembly-panel","status":"PASS","code":0,"sec":0.5}
+{"i":69,"cmd":"npm run test:v61-p5-batch-list","status":"PASS","code":0,"sec":0.5}
+{"i":70,"cmd":"npm run test:v61-p6-operator-import","status":"PASS","code":0,"sec":0.6}
+{"i":71,"cmd":"npm run test:v61-p7-source-onboarding","status":"PASS","code":0,"sec":0.5}
+{"i":72,"cmd":"npm run test:v61-p7-mapping-revision-governance","status":"PASS","code":0,"sec":0.6}
+{"i":73,"cmd":"electron --no-sandbox test/v61-p8-mapping-exception-queue.js","status":"PASS","code":0,"sec":2.2}
+{"i":74,"cmd":"electron --no-sandbox test/v61-p8-lims-rule-reuse.js","status":"PASS","code":0,"sec":2.3}
+{"i":75,"cmd":"npm run test:v61-r1-expert-menu-rbac","status":"PASS","code":0,"sec":0.4}
+{"i":76,"cmd":"node test/v61-t1-batch-task-pipeline.js","status":"PASS","code":0,"sec":0.1}
+{"i":77,"cmd":"electron --no-sandbox test/v60-f3-production-batch-task.js","status":"PASS","code":0,"sec":1.8}
+{"i":78,"cmd":"npm run test:v61-m1-capability-gate-contract","status":"PASS","code":0,"sec":0.7}
+{"i":79,"cmd":"npm run test:v61-t2-task-center-routing","status":"PASS","code":0,"sec":0.5}
+{"i":80,"cmd":"node test/v61-m2-batch-aware-training.js","status":"PASS","code":0,"sec":0.1}
+{"i":81,"cmd":".\\ml\\.venv\\Scripts\\python.exe test\\v61-m2-group-batch-runtime.py","status":"PASS","code":0,"sec":1.3}
+{"i":82,"cmd":"npm run test:v61-r3-production-batch-acl","status":"PASS","code":0,"sec":2}
+{"i":83,"cmd":"npm run test:v61-r4-role-closure","status":"PASS","code":0,"sec":2}
+{"i":84,"cmd":"npm run test:v61-m3-derived-metrics","status":"PASS","code":0,"sec":2.8}
+{"i":85,"cmd":"npm run test:v61-m4-derived-metrics","status":"PASS","code":0,"sec":2.5}
+{"i":86,"cmd":"npm run test:v61-m5-ml-lineage","status":"PASS","code":0,"sec":2.4}
+{"i":87,"cmd":"npm run test:v61-m7-dqobs","status":"PASS","code":0,"sec":2.5}
+{"i":88,"cmd":"npm run test:v61-q1-recovery","status":"PASS","code":0,"sec":2.5}
+{"i":89,"cmd":"npm run test:v61-m10-evidence-time","status":"PASS","code":0,"sec":2.1}
+{"i":90,"cmd":"electron --no-sandbox test/v61-m9-window-feature-contract.js","status":"PASS","code":0,"sec":25.5}
+{"i":91,"cmd":".\\ml\\.venv\\Scripts\\python.exe test\\v61-m9-window-feature-runtime.py","status":"PASS","code":0,"sec":1.6}
+{"i":92,"cmd":"npm run test:v61-m6-training-admission","status":"PASS","code":0,"sec":9.4}
+{"i":93,"cmd":"npm run test:v61-m8-outbound-envelope","status":"PASS","code":0,"sec":0.6}
+{"i":94,"cmd":"npm run test:v61-m11-accuracy-benchmark","status":"PASS","code":0,"sec":0.5}
+{"i":95,"cmd":"npm run test:v61-r5-batch-lifecycle","status":"PASS","code":0,"sec":2.1}
+{"i":96,"cmd":"npm run test:v61-x4-dxf-stability","status":"PASS","code":0,"sec":2}
+{"i":97,"cmd":"npm run test:v61-q3-full-chain","status":"PASS","code":0,"sec":8.9}
+{"i":98,"cmd":"npm run test:v62-g1-characterization","status":"PASS","code":0,"sec":2.4}
+{"i":99,"cmd":"npm run test:v62-g2-semantics","status":"PASS","code":0,"sec":2.9}
+{"i":100,"cmd":"npm run test:v62-g3-version","status":"PASS","code":0,"sec":2.2}
+{"i":101,"cmd":"electron --no-sandbox test/v62-i1-graph-data-overlay.js","status":"PASS","code":0,"sec":1.7}
+{"i":102,"cmd":"node test/v62-i1-ui-overlay.js","status":"PASS","code":0,"sec":0.1}
+{"i":103,"cmd":"electron --no-sandbox test/v66-g1-graph-uncertainty.js","status":"PASS","code":0,"sec":1.8}
+{"i":104,"cmd":"node test/v66-g1-ui-uncertainty.js","status":"PASS","code":0,"sec":0.1}
+{"i":105,"cmd":"npm run test:v66-g2-graph-viz","status":"PASS","code":0,"sec":1.9}
+{"i":106,"cmd":"npm run test:v62-i2-balance","status":"PASS","code":0,"sec":2.9}
+{"i":107,"cmd":"npm run test:v62-c1-snapshot","status":"PASS","code":0,"sec":1.9}
+{"i":108,"cmd":"npm run test:v62-i3-measurement","status":"PASS","code":0,"sec":2.1}
+{"i":109,"cmd":"npm run test:v62-c2-compiler","status":"PASS","code":0,"sec":2.2}
+{"i":110,"cmd":"npm run test:v62-c3-retrieval","status":"PASS","code":0,"sec":2.2}
+{"i":111,"cmd":"npm run test:v62-c4-temporal","status":"PASS","code":0,"sec":0.5}
+{"i":112,"cmd":"npm run test:v62-c5-outbound","status":"PASS","code":0,"sec":0.8}
+{"i":113,"cmd":"npm run test:v62-i4-steady","status":"PASS","code":0,"sec":0.9}
+{"i":114,"cmd":"npm run test:v62-c6-proof","status":"PASS","code":0,"sec":1}
+{"i":115,"cmd":"npm run test:v62-w4-readiness","status":"PASS","code":0,"sec":1.5}
+{"i":116,"cmd":".\\ml\\.venv\\Scripts\\python.exe test\\v62-h5-uq.py","status":"PASS","code":0,"sec":0.1}
+{"i":117,"cmd":"node test\\v62-h5-uq.js","status":"PASS","code":0,"sec":6.6}
+{"i":118,"cmd":"npm run test:v63-s2-backup-trust","status":"PASS","code":0,"sec":56.7}
+{"i":119,"cmd":"npm run test:v63-s2-safe-artifact-loader","status":"PASS","code":0,"sec":2}
+{"i":120,"cmd":"npm run test:v63-s2-release-model-trust","status":"PASS","code":0,"sec":16.9}
+{"i":121,"cmd":"npm run test:v63-s4-scope-grant","status":"PASS","code":0,"sec":2}
+{"i":122,"cmd":"npm run test:v63-s5-validation-run","status":"PASS","code":0,"sec":2.1}
+{"i":123,"cmd":"npm run test:v63-s6-outbound-gate","status":"PASS","code":0,"sec":12.5}
+{"i":124,"cmd":"node scripts/i18n-check.js","status":"PASS","code":0,"sec":0.2}
+{"i":125,"cmd":"node scripts/i18n-indirect-check.js","status":"PASS","code":0,"sec":0.2}
+{"i":126,"cmd":"node scripts/user-facing-task-code-check.js","status":"PASS","code":0,"sec":0.3}
+{"i":127,"cmd":"node scripts/design-lint.js","status":"PASS","code":0,"sec":0.2}
+{"i":128,"cmd":"node scripts/keyboard-reachability-census.js","status":"PASS","code":0,"sec":0.1}
+{"i":129,"cmd":"node scripts/empty-catch-census.js","status":"PASS","code":0,"sec":0.2}
+{"i":130,"cmd":"node scripts/inline-handler-census.js","status":"PASS","code":0,"sec":0.2}
+{"i":131,"cmd":"node scripts/ipc-new-handler-gate.js","status":"PASS","code":0,"sec":0.6}
+{"i":132,"cmd":"node scripts/preload-stepup-token-gate.js --self-test","status":"PASS","code":0,"sec":0.1}
+{"i":133,"cmd":"node scripts/preload-stepup-token-gate.js","status":"PASS","code":0,"sec":0.1}
+{"i":134,"cmd":"node scripts/test-exit-code-census.js","status":"PASS","code":0,"sec":0.2}
+{"i":135,"cmd":"npm run test:v57-p14-action-delegation","status":"PASS","code":0,"sec":0.6}
+{"i":136,"cmd":"node scripts/secret-scan.js","status":"PASS","code":0,"sec":0.1}
+{"i":137,"cmd":"node scripts/offline-guard.js","status":"PASS","code":0,"sec":0.3}
+{"i":138,"cmd":"node test/v56-f8-outbound-prompt-contract.js","status":"PASS","code":0,"sec":0.1}
+{"i":139,"cmd":"npm run test:v64-p1-prompt-wiring","status":"PASS","code":0,"sec":1.8}
+{"i":140,"cmd":"npm run test:v64-p2-prompt-content","status":"PASS","code":0,"sec":2.1}
+{"i":141,"cmd":"npm run test:v64-p3-prompt-desens","status":"PASS","code":0,"sec":2}
+{"i":142,"cmd":"node test/v57-w1-w2-ipc-contract.js","status":"PASS","code":0,"sec":4.5}
+{"i":143,"cmd":"electron --no-sandbox test/v57-s2a-model-access.js","status":"PASS","code":0,"sec":0.7}
+{"i":144,"cmd":"electron --no-sandbox test/v57-s2a-rule-access.js","status":"PASS","code":0,"sec":1.7}
+{"i":145,"cmd":"electron --no-sandbox test/v57-s2a-audit-access.js","status":"PASS","code":0,"sec":2}
+{"i":146,"cmd":"electron --no-sandbox test/v57-s2b-ml-access.js","status":"PASS","code":0,"sec":0.7}
+{"i":147,"cmd":"electron --no-sandbox test/v57-s2b-prompt-access.js","status":"PASS","code":0,"sec":1.6}
+{"i":148,"cmd":"electron --no-sandbox test/v57-s2b-phase8-access.js","status":"PASS","code":0,"sec":1.7}
+{"i":149,"cmd":"electron --no-sandbox test/v57-s2c-system-access.js","status":"PASS","code":0,"sec":2.3}
+{"i":150,"cmd":"electron --no-sandbox test/v57-s2c-manifest-access.js","status":"PASS","code":0,"sec":1.5}
+{"i":151,"cmd":"electron --no-sandbox test/v57-s2c-dashboard-access.js","status":"PASS","code":0,"sec":1.8}
+{"i":152,"cmd":"electron --no-sandbox test/v57-s2d1-golden-graph-access.js","status":"PASS","code":0,"sec":2}
+{"i":153,"cmd":"electron --no-sandbox test/v57-s2d1-ingest-access.js","status":"PASS","code":0,"sec":1.9}
+{"i":154,"cmd":"electron --no-sandbox test/v57-s2d2-events-trace-access.js","status":"PASS","code":0,"sec":1.8}
+{"i":155,"cmd":"electron --no-sandbox test/v57-s2d2-training-access.js","status":"PASS","code":0,"sec":1.9}
+{"i":156,"cmd":"npm run test:v57-s2e-access","status":"PASS","code":0,"sec":2}
+{"i":157,"cmd":"electron --no-sandbox test/v57-s3-rule-admin.js","status":"PASS","code":0,"sec":1.7}
+{"i":158,"cmd":"electron --no-sandbox test/v57-s3-routing-admin.js","status":"PASS","code":0,"sec":2.2}
+{"i":159,"cmd":"electron --no-sandbox test/p0a-rule-governance.js","status":"PASS","code":0,"sec":1.9}
+{"i":160,"cmd":"npm run test:v57-s4-audit-disclosure","status":"PASS","code":0,"sec":2}
+{"i":161,"cmd":"npm run test:v57-s5-local-protection","status":"PASS","code":0,"sec":2.2}
+{"i":162,"cmd":"npm run test:v57-w3-feedback-workflow","status":"PASS","code":0,"sec":2.6}
+{"i":163,"cmd":"npm run test:v57-w4-offline-gateway","status":"PASS","code":0,"sec":2.5}
+{"i":164,"cmd":"npm run test:v57-w5-workflow-concurrency","status":"PASS","code":0,"sec":2.4}
+{"i":165,"cmd":"npm run test:v57-w6-integrity-repair","status":"PASS","code":0,"sec":2}
+{"i":166,"cmd":"npm run test:gx1-audit-pdf","status":"PASS","code":0,"sec":2.3}
+{"i":167,"cmd":"npm run test:v57-m1-training-receipt","status":"PASS","code":0,"sec":1.8}
+{"i":168,"cmd":"npm run test:v57-m2-training-adapter","status":"PASS","code":0,"sec":1.9}
+{"i":169,"cmd":"npm run test:v57-m3-model-registry","status":"PASS","code":0,"sec":1.9}
+{"i":170,"cmd":"npm run test:v67-j38-grant-register","status":"PASS","code":0,"sec":1.8}
+{"i":171,"cmd":"npm run test:v67-j39-trainer-identity","status":"PASS","code":0,"sec":2.2}
+{"i":172,"cmd":"npm run test:v67-j40-readiness-thresholds","status":"PASS","code":0,"sec":2.4}
+{"i":173,"cmd":"npm run test:v67-j41-prediction-ledger","status":"PASS","code":0,"sec":2.2}
+{"i":174,"cmd":"npm run test:v67-j42-batch-dropdown","status":"PASS","code":0,"sec":0.5}
+{"i":175,"cmd":"npm run test:v67-j43-assembly-candidates","status":"PASS","code":0,"sec":2.4}
+{"i":176,"cmd":"npm run test:v67-j44-assembly-write-actions","status":"PASS","code":0,"sec":3.8}
+{"i":177,"cmd":"npm run test:v67-j45-batch-card-lab-evidence","status":"PASS","code":0,"sec":1.9}
+{"i":178,"cmd":"npm run test:v67-j46-task-composer-entry","status":"PASS","code":0,"sec":4.6}
+{"i":179,"cmd":"npm run test:v67-j47-dimensionless-evidence","status":"PASS","code":0,"sec":2.5}
+{"i":180,"cmd":"electron --no-sandbox test/v67-j49-window-std-coverage.js","status":"PASS","code":0,"sec":2.1}
+{"i":181,"cmd":".\\ml\\.venv\\Scripts\\python.exe test\\v67-j49-window-std-runtime.py","status":"PASS","code":0,"sec":0.1}
+{"i":182,"cmd":"npm run test:v67-j50-completion-shape","status":"PASS","code":0,"sec":0.7}
+{"i":183,"cmd":"npm run test:v67-j51-drawer-footer","status":"PASS","code":0,"sec":1.4}
+{"i":184,"cmd":"npm run test:v67-j52-abstain-diagnosis","status":"PASS","code":0,"sec":0.6}
+{"i":185,"cmd":"npm run test:v67-j53-prediction-ledger-auto","status":"PASS","code":0,"sec":2.3}
+{"i":186,"cmd":"npm run test:v67-j54-batch-task-relock","status":"PASS","code":0,"sec":2.1}
+{"i":187,"cmd":"npm run test:v67-j58-outbound-parity","status":"PASS","code":0,"sec":0.9}
+{"i":188,"cmd":"npm run test:v67-j60-outbound-raw-value","status":"PASS","code":0,"sec":2}
+{"i":189,"cmd":"npm run test:v67-j63-readiness-threshold-roundtrip","status":"PASS","code":0,"sec":1.9}
+{"i":190,"cmd":"npm run test:v67-j65-audit-chain","status":"PASS","code":0,"sec":2}
+{"i":191,"cmd":"npm run test:v67-j66-evidence-drilldown","status":"PASS","code":0,"sec":1.9}
+{"i":192,"cmd":"npm run test:v67-j64-capability-card-reachable","status":"PASS","code":0,"sec":0.8}
+{"i":193,"cmd":"npm run test:v67-j68-abstain-status","status":"PASS","code":0,"sec":2.3}
+{"i":194,"cmd":"npm run test:v67-j69-capability-freeze-coverage","status":"PASS","code":0,"sec":2.4}
+{"i":195,"cmd":"npm run test:v67-j70-dashboard-data-consumed","status":"PASS","code":0,"sec":0.9}
+{"i":196,"cmd":"npm run test:v67-j72-j76-failure-envelope","status":"PASS","code":0,"sec":5.7}
+{"i":197,"cmd":"npm run test:v67-j3-j2-first-run-provenance","status":"PASS","code":0,"sec":5.8}
+{"i":198,"cmd":"npm run test:v67-j7-j10-data-onboarding","status":"PASS","code":0,"sec":4.5}
+{"i":199,"cmd":"npm run test:v67-j71-j80-backup-restore","status":"PASS","code":0,"sec":3.3}
+{"i":200,"cmd":"npm run test:v67-j81-factory-model","status":"PASS","code":0,"sec":0.7}
+{"i":201,"cmd":"npm run test:v67-j83-production-restart","status":"PASS","code":0,"sec":0.5}
+{"i":202,"cmd":"npm run test:v67-j5-license-audit","status":"PASS","code":0,"sec":1.8}
+{"i":203,"cmd":"npm run test:v60-k2-model-qualification","status":"PASS","code":0,"sec":2.2}
+{"i":204,"cmd":"npm run test:v57-m5-decision-evidence","status":"PASS","code":0,"sec":26.6}
+{"i":205,"cmd":"npm run test:v57-m6-model-card","status":"PASS","code":0,"sec":2.4}
+{"i":206,"cmd":"npm run test:v57-a1-ipc-dto-contract","status":"PASS","code":0,"sec":2.4}
+{"i":207,"cmd":"npm run test:v57-a2-audit-slice","status":"PASS","code":0,"sec":0.5}
+{"i":208,"cmd":"npm run test:v57-a4-industrial-data-contract","status":"PASS","code":0,"sec":2.2}
+{"i":209,"cmd":"npm run test:v57-t1-permission-matrix","status":"PASS","code":0,"sec":12.9}
+{"i":210,"cmd":"npm run test:v57-t2-core-e2e","status":"PASS","code":0,"sec":2.6}
+{"i":211,"cmd":"npm run test:v57-t3-fault-injection","status":"PASS","code":0,"sec":11.3}
+{"i":212,"cmd":"electron --no-sandbox test/v59-u18-u25-u29-runtime.js","status":"PASS","code":0,"sec":2.2}
+{"i":213,"cmd":"electron --no-sandbox test/v59-u14-u21-runtime.js","status":"PASS","code":0,"sec":0.5}
+{"i":214,"cmd":"node test/v59-report-export-toast.js","status":"PASS","code":0,"sec":0.1}
+{"i":215,"cmd":"electron --no-sandbox test/v59-pdf-render-e2e.js","status":"PASS","code":0,"sec":3.1}
+{"i":216,"cmd":"npm run test:p1-state-auth-audit","status":"PASS","code":0,"sec":12.6}
+{"i":217,"cmd":"npm run test:remediation-auth-a11y","status":"PASS","code":0,"sec":6.3}
+{"i":218,"cmd":"electron --no-sandbox test/rc-main-thread-boundary.js","status":"PASS","code":0,"sec":1.8}
+{"i":219,"cmd":"node test/rc-preload-governance.js","status":"PASS","code":0,"sec":2.3}
+{"i":220,"cmd":"npm run test:p0a-rule-governance","status":"PASS","code":0,"sec":2.3}
+{"i":221,"cmd":"node test/p0b-safe-xlsx.js","status":"PASS","code":0,"sec":1.3}
+{"i":222,"cmd":"npm --prefix CdpGateway test","status":"PASS","code":0,"sec":1.6}
+{"i":223,"cmd":"npm run test:p2-p3-boundaries","status":"PASS","code":0,"sec":0.4}
+{"i":224,"cmd":"node scripts/docs-truth-check.js --self-test","status":"PASS","code":0,"sec":0.1}
+{"i":225,"cmd":"node scripts/docs-truth-check.js","status":"PASS","code":0,"sec":0.4}
+{"i":226,"cmd":"npm run test:doc-links","status":"PASS","code":0,"sec":0.6}
+{"i":227,"cmd":"npm run test:p1-verify-runner","status":"PASS","code":0,"sec":51}
+{"i":228,"cmd":"npm run test:p0-e-release","status":"PASS","code":0,"sec":35.9}
+{"i":229,"cmd":"node test/coverage-performance-gates.js","status":"PASS","code":0,"sec":0.2}
+{"i":230,"cmd":"npm run test:v62-list-truth","status":"PASS","code":0,"sec":0.5}
+{"i":231,"cmd":"tsc --pretty false","status":"PASS","code":0,"sec":2.8}
+{"i":232,"cmd":"node test/v62-h3-topology.js","status":"PASS","code":0,"sec":0.1}
+{"i":233,"cmd":".\\ml\\.venv\\Scripts\\python.exe test\\v62-h5-uq.py","status":"PASS","code":0,"sec":0.1}
+{"i":234,"cmd":"node test\\v62-h5-uq.js","status":"PASS","code":0,"sec":6}
+{"i":235,"cmd":"npm run test:v62-h6-champion","status":"PASS","code":0,"sec":2.6}
+{"i":236,"cmd":"npm run test:v62-o1-constraints","status":"PASS","code":0,"sec":1.4}
+{"i":237,"cmd":"npm run test:v62-o2-admission","status":"PASS","code":0,"sec":1.7}
+{"i":238,"cmd":"npm run test:v62-o3-robust","status":"PASS","code":0,"sec":1.6}
+{"i":239,"cmd":"npm run test:v62-o4-stress","status":"PASS","code":0,"sec":1.4}
+{"i":240,"cmd":"npm run test:v62-o5-safety-shield","status":"PASS","code":0,"sec":1.5}
+{"i":241,"cmd":"npm run test:v62-o6-pilot","status":"PASS","code":0,"sec":1.3}
+{"i":242,"cmd":"npm run test:v62-o7-policy","status":"PASS","code":0,"sec":1.3}
+{"i":243,"cmd":"npm run test:v62-field-evidence-demo","status":"PASS","code":0,"sec":0.4}
+{"i":244,"cmd":"tsc --pretty false","status":"PASS","code":0,"sec":1.7}
+{"i":245,"cmd":"node test/v62-test-closure.js","status":"PASS","code":0,"sec":0.1}
+{"i":246,"cmd":"npm run test:v62-v1-db","status":"PASS","code":0,"sec":2.7}
+{"i":247,"cmd":"npm run test:v62-v2-chem","status":"PASS","code":0,"sec":1.5}
+{"i":248,"cmd":"npm run test:v62-v3-accuracy","status":"PASS","code":0,"sec":1.5}
+{"i":249,"cmd":"npm run test:v62-v4-security","status":"PASS","code":0,"sec":1.6}
+{"i":250,"cmd":"npm run test:v62-v5-performance","status":"PASS","code":0,"sec":2}
+{"i":251,"cmd":"npm run test:v62-v6-ux","status":"PASS","code":0,"sec":0.5}
+{"i":252,"cmd":"npm run test:v62-v7-acceptance","status":"PASS","code":0,"sec":1.4}
+{"i":253,"cmd":"npm run test:v62-v8-docs","status":"PASS","code":0,"sec":0.5}
+{"i":254,"cmd":"npm run test:v62-w5-graph-task","status":"PASS","code":0,"sec":1.5}
+{"i":255,"cmd":"npm run test:v62-w6-moc","status":"PASS","code":0,"sec":0.5}
+{"i":256,"cmd":"npm run test:v63-b1-sbom","status":"PASS","code":0,"sec":0.5}
+{"i":257,"cmd":"npm run test:v63-s1-settings-control","status":"PASS","code":0,"sec":2.8}
+{"i":258,"cmd":"npm run test:v63-s3-candidate-governance","status":"PASS","code":0,"sec":16.4}
+{"i":259,"cmd":"npm run test:v63-c1-ci","status":"PASS","code":0,"sec":1.2}
+{"i":260,"cmd":"npm run renderer:build","status":"PASS","code":0,"sec":0.8}
+{"i":261,"cmd":"tsc","status":"PASS","code":0,"sec":1.4}
+{"i":262,"cmd":"node test/v63-h1-semantic-hash.js","status":"PASS","code":0,"sec":0.5}
+{"i":263,"cmd":"npm run test:v57-t3-fault-injection","status":"PASS","code":0,"sec":11.1}
+{"i":264,"cmd":"npm run renderer:build","status":"PASS","code":0,"sec":0.9}
+{"i":265,"cmd":"tsc","status":"PASS","code":0,"sec":1.6}
+{"i":266,"cmd":"electron --no-sandbox test/v63-r1-pipeline.js","status":"PASS","code":0,"sec":1.8}
+{"i":267,"cmd":"npm run test:v63-r2-decision-ui","status":"PASS","code":0,"sec":0.4}
+{"i":268,"cmd":"npm run renderer:build","status":"PASS","code":0,"sec":0.8}
+{"i":269,"cmd":"tsc","status":"PASS","code":0,"sec":1.6}
+{"i":270,"cmd":"node test/v63-r2-reachability.js","status":"FAIL","code":1,"sec":7.7}
+{"i":271,"cmd":"npm run test:v63-r2-preload-classification","status":"PASS","code":0,"sec":1.9}
+{"i":272,"cmd":"npm run test:v63-q1-online-ml-gate","status":"PASS","code":0,"sec":0.6}
+{"i":273,"cmd":"node test/v63-q1-windows-reparse-gate.js","status":"PASS","code":0,"sec":0.1}
+{"i":274,"cmd":"node scripts/windows-reparse-gate.js","status":"PASS","code":0,"sec":1.5}
+{"i":275,"cmd":"npm run test:v63-q1-performance-boundary","status":"PASS","code":0,"sec":5.3}
+{"i":276,"cmd":"npm run test:v63-q1-core-foundation","status":"PASS","code":0,"sec":0.4}
+{"i":277,"cmd":"npm run test:v63-q1-task-lifecycle","status":"PASS","code":0,"sec":0.4}
+{"i":278,"cmd":"npm run test:v63-q1-context-security","status":"PASS","code":0,"sec":0.5}
+{"i":279,"cmd":"npm run test:v63-q1-phase8-regression","status":"PASS","code":0,"sec":0.5}
+{"i":280,"cmd":"npm run test:v63-q1-graph-builder","status":"PASS","code":0,"sec":0.5}
+{"i":281,"cmd":"npm run test:v63-q1-historian-outbound","status":"PASS","code":0,"sec":0.5}
+{"i":282,"cmd":"npm run test:v63-q1-derived-evidence","status":"PASS","code":0,"sec":0.4}
+{"i":283,"cmd":"npm run test:v63-q1-industry-pack","status":"PASS","code":0,"sec":0.4}
+{"i":284,"cmd":"npm run test:v63-q1-two-stage-dimensionless","status":"PASS","code":0,"sec":0.4}
+{"i":285,"cmd":"npm run test:v63-q1-dvr-props-tools","status":"PASS","code":0,"sec":0.4}
+{"i":286,"cmd":"npm run test:v63-q1-ownership-process-isolation","status":"PASS","code":0,"sec":0.4}
+{"i":287,"cmd":"npm run test:v63-q1-process-pack-roundtrip","status":"PASS","code":0,"sec":0.4}
+{"i":288,"cmd":"npm run test:v63-q1-ml-namespace-capability","status":"PASS","code":0,"sec":0.4}
+{"i":289,"cmd":"npm run test:v63-q1-platform-safety-net","status":"PASS","code":0,"sec":0.4}
+{"i":290,"cmd":"npm run test:v63-q1-units-arbitration-historian","status":"PASS","code":0,"sec":0.4}
+{"i":291,"cmd":"npm run test:v63-q1-s64-online-ml","status":"PASS","code":0,"sec":0.5}
+{"i":292,"cmd":"npm run test:v63-q1-s65-s66-llm-golden-batch","status":"PASS","code":0,"sec":0.5}
+{"i":293,"cmd":"npm run test:v63-q1-scaleup-risk-topology","status":"PASS","code":0,"sec":0.5}
+{"i":294,"cmd":"npm run test:v63-q1-health-industry-sandbox","status":"PASS","code":0,"sec":0.5}
+{"i":295,"cmd":"npm run test:v63-q1-trace-compliance","status":"PASS","code":0,"sec":0.5}
+{"i":296,"cmd":"npm run test:v63-q1-quality-sop-diagnosis","status":"PASS","code":0,"sec":0.5}
+{"i":297,"cmd":"npm run test:v63-q1-demo-governance-license","status":"PASS","code":0,"sec":0.5}
+{"i":298,"cmd":"npm run test:v63-q1-collaboration-csv-backlog","status":"PASS","code":0,"sec":0.4}
+{"i":299,"cmd":"npm run test:v63-q1-seed-lineage-demo","status":"PASS","code":0,"sec":0.5}
+{"i":300,"cmd":"npm run test:v63-q1-productization-quicksetup","status":"PASS","code":0,"sec":0.5}
+{"i":301,"cmd":"npm run test:v63-q1-migration-reliability","status":"PASS","code":0,"sec":0.5}
+{"i":302,"cmd":"npm run test:v63-q1-service-authorization-ipc","status":"PASS","code":0,"sec":0.5}
+{"i":303,"cmd":"npm run test:v63-q1-installation-license-repository","status":"PASS","code":0,"sec":0.5}
+{"i":304,"cmd":"npm run test:v63-q1-page-auth-safety","status":"PASS","code":0,"sec":0.5}
+{"i":305,"cmd":"node test/v63-q1-backup-release-governance-contract.js","status":"PASS","code":0,"sec":0.1}
+{"i":306,"cmd":"node test/v63-u1-update-retirement.js","status":"PASS","code":0,"sec":0.1}
+{"i":307,"cmd":"npm run test:v63-q1-whatif-scaleup-ui","status":"PASS","code":0,"sec":0.5}
+{"i":308,"cmd":"npm run test:v63-q1-simulation-feedback","status":"PASS","code":0,"sec":0.4}
+{"i":309,"cmd":"npm run test:v63-q1-expression-scaleup-parsing","status":"PASS","code":0,"sec":0.4}
+{"i":310,"cmd":"npm run test:v63-q1-dashboard-diagnostics","status":"PASS","code":0,"sec":0.4}
+{"i":311,"cmd":"npm run test:v63-q1-mechanism-governance","status":"PASS","code":0,"sec":0.5}
+{"i":312,"cmd":"npm run test:v63-q1-quality-aggregation","status":"PASS","code":0,"sec":0.4}
+{"i":313,"cmd":"npm run test:v67-k1-security-profile","status":"PASS","code":0,"sec":0.4}
+{"i":314,"cmd":"npm run test:v67-k3-import-remedy","status":"PASS","code":0,"sec":0.4}
+{"i":315,"cmd":"npm run test:v67-b2-header-fingerprint","status":"PASS","code":0,"sec":0.5}
+{"i":316,"cmd":"npm run test:v67-b1-legacy-batch-assign","status":"PASS","code":0,"sec":0.4}
+{"i":317,"cmd":"npm run test:v67-k5-idle-lock","status":"PASS","code":0,"sec":0.4}
+{"i":318,"cmd":"npm run test:v67-k6-setting-domain","status":"PASS","code":0,"sec":0.4}
+{"i":319,"cmd":"npm run test:v67-k7-mapping-units","status":"PASS","code":0,"sec":0.4}
+{"i":320,"cmd":"npm run test:v67-k9-mapping-field-errors","status":"PASS","code":0,"sec":0.5}
+{"i":321,"cmd":"npm run test:v67-k10-revision-set-replacement","status":"PASS","code":0,"sec":0.5}
+{"i":322,"cmd":"npm run test:v67-k12-impact-signature-parity","status":"PASS","code":0,"sec":0.5}
+{"i":323,"cmd":"npm run test:v67-j13-pack-graph-binding","status":"PASS","code":0,"sec":0.4}
+{"i":324,"cmd":"npm run test:v67-k15-login-overlay-race","status":"PASS","code":0,"sec":0.4}
+{"i":325,"cmd":"npm run test:v67-j14-import-data-origin","status":"PASS","code":0,"sec":0.5}
+{"i":326,"cmd":"npm run test:v67-j15-text-encoding","status":"PASS","code":0,"sec":0.4}
+{"i":327,"cmd":"npm run test:v67-j16-steady-state-keys","status":"PASS","code":0,"sec":0.4}
+{"i":328,"cmd":"npm run test:v67-j17-steady-diagnostics-state","status":"PASS","code":0,"sec":0.4}
+{"i":329,"cmd":"npm run test:v67-j18-fact-source","status":"PASS","code":0,"sec":2}
+{"i":330,"cmd":"npm run test:v67-j19-handover-template","status":"PASS","code":0,"sec":1.6}
+{"i":331,"cmd":"npm run test:v67-j20-process-scope","status":"PASS","code":0,"sec":0.5}
+{"i":332,"cmd":"npm run test:v67-j21-admission-entity","status":"PASS","code":0,"sec":0.6}
+{"i":333,"cmd":"npm run test:v67-j24-quality-humanization","status":"PASS","code":0,"sec":0.5}
+{"i":334,"cmd":"npm run test:v67-j26-fact-origin","status":"PASS","code":0,"sec":2}
+{"i":335,"cmd":"npm run test:v67-j28-training-outcome","status":"PASS","code":0,"sec":21.1}
+{"i":336,"cmd":"npm run test:v67-j29-training-schema","status":"PASS","code":0,"sec":0.5}
+{"i":337,"cmd":"npm run test:v67-j30-label-feature","status":"PASS","code":0,"sec":0.6}
+{"i":338,"cmd":"npm run test:v67-j37-governance-grant","status":"PASS","code":0,"sec":0.4}
+{"i":339,"cmd":"npm run test:v67-j38-registration-reach","status":"PASS","code":0,"sec":0.4}
+{"i":340,"cmd":"npm run test:v63-q1-security-credibility-regression","status":"PASS","code":0,"sec":0.5}
+{"i":341,"cmd":"npm run test:v63-q1-ml-safety-offline","status":"PASS","code":0,"sec":0.4}
+{"i":342,"cmd":"npm run test:v63-q1-ui-governance-static","status":"PASS","code":0,"sec":0.4}
+{"i":343,"cmd":"npm run test:v63-q1-presentation-safety-regression","status":"PASS","code":0,"sec":0.4}
+{"i":344,"cmd":"npm run test:v63-q1-quantity-formatting","status":"PASS","code":0,"sec":0.4}
+{"i":345,"cmd":"npm run test:v63-q1-data-factory-mechanism","status":"PASS","code":0,"sec":0.5}
+{"i":346,"cmd":"npm run test:v63-q1-data-factory-defects","status":"PASS","code":0,"sec":0.5}
+{"i":347,"cmd":"npm run test:v63-q1-data-factory-versioning","status":"PASS","code":0,"sec":0.4}
+{"i":348,"cmd":"npm run test:v63-q1-runtime-mode-a1","status":"PASS","code":0,"sec":0.4}
+{"i":349,"cmd":"npm run test:v63-q1-shell-navigation-ui","status":"PASS","code":0,"sec":0.4}
+{"i":350,"cmd":"npm run test:v63-q1-audit-chain-qw1","status":"PASS","code":0,"sec":0.4}
+{"i":351,"cmd":"npm run test:v63-q1-retired-module-cleanup","status":"PASS","code":0,"sec":0.4}
+{"i":352,"cmd":"npm run test:v63-q1-v45-migration","status":"PASS","code":0,"sec":0.4}
+{"i":353,"cmd":"npm run test:v63-q1-b1-four-orthogonal","status":"PASS","code":0,"sec":0.5}
+{"i":354,"cmd":"npm run test:v63-q1-h1-quality-gate","status":"PASS","code":0,"sec":0.4}
+{"i":355,"cmd":"npm run test:v63-q1-h2-training-admission","status":"PASS","code":0,"sec":0.4}
+{"i":356,"cmd":"npm run test:v63-q1-c1-provenance","status":"PASS","code":0,"sec":0.4}
+{"i":357,"cmd":"npm run test:v63-q1-d1-variable-semantics","status":"PASS","code":0,"sec":0.4}
+{"i":358,"cmd":"npm run test:v63-q1-e1-quantity-core","status":"PASS","code":0,"sec":0.4}
+{"i":359,"cmd":"npm run test:v63-q1-b3-six-layer-provenance","status":"PASS","code":0,"sec":0.4}
+{"i":360,"cmd":"npm run test:v63-q1-o1b-outbound-provenance","status":"PASS","code":0,"sec":0.4}
+{"i":361,"cmd":"npm run test:v63-q1-c2-evidence-drawer","status":"PASS","code":0,"sec":0.5}
+{"i":362,"cmd":"npm run test:v63-q1-g5c-three-tier-disclosure","status":"PASS","code":0,"sec":0.4}
+{"i":363,"cmd":"npm run test:v63-q1-f1-v47-migration","status":"PASS","code":0,"sec":0.5}
+{"i":364,"cmd":"npm run test:v63-q1-k1-v50-migration","status":"PASS","code":0,"sec":0.5}
+{"i":365,"cmd":"npm run test:v63-q1-g1-file-adapters","status":"PASS","code":0,"sec":0.4}
+{"i":366,"cmd":"npm run test:v63-q1-a3s-steady-state","status":"PASS","code":0,"sec":0.5}
+{"i":367,"cmd":"node test/v63-q1-g2-lims-adapter-contract.js","status":"PASS","code":0,"sec":0.1}
+{"i":368,"cmd":"electron --no-sandbox test/v60-g2-lims-production.js","status":"PASS","code":0,"sec":1.7}
+{"i":369,"cmd":"npm run test:v63-q1-i1-reconciliation-precision","status":"PASS","code":0,"sec":0.5}
+{"i":370,"cmd":"npm run test:v63-q1-n1-production-evidence","status":"PASS","code":0,"sec":0.5}
+{"i":371,"cmd":"npm run test:v63-q1-g3c-configuration-change-set","status":"PASS","code":0,"sec":0.5}
+{"i":372,"cmd":"npm run test:v63-q1-n01-sandbox-alias","status":"PASS","code":0,"sec":0.5}
+{"i":373,"cmd":"npm run test:v63-m1-graph-registrar","status":"PASS","code":0,"sec":0.5}
+{"i":374,"cmd":"npm run test:v63-m1-maintainability","status":"PASS","code":0,"sec":1.2}
+{"i":375,"cmd":"npm run test:v63-m1-maintainability-metric","status":"PASS","code":0,"sec":5.2}
+{"i":376,"cmd":"npm run test:v64-b1-model-default","status":"PASS","code":0,"sec":8.3}
+{"i":377,"cmd":"npm run test:v64-b3-genealogy","status":"PASS","code":0,"sec":1.7}
+{"i":378,"cmd":"npm run test:v64-b4-attention-bulk","status":"PASS","code":0,"sec":1.8}
+{"i":379,"cmd":"npm run test:v64-d1-evidence-reach","status":"PASS","code":0,"sec":1.7}
+{"i":380,"cmd":"npm run test:v64-u1-g2-process-graph","status":"PASS","code":0,"sec":0.4}
+{"i":381,"cmd":"npm run test:v64-u567-ui","status":"PASS","code":0,"sec":0.4}
+{"i":382,"cmd":"npm run test:v64-a1-product-identity","status":"PASS","code":0,"sec":2.3}
+{"i":383,"cmd":"npm run test:v64-a2-data-location","status":"PASS","code":0,"sec":0.9}
+{"i":384,"cmd":"npm run test:v64-x2-adjacent","status":"PASS","code":0,"sec":1.9}
+{"i":385,"cmd":"npm run test:v64-d2-expression-seed","status":"PASS","code":0,"sec":3.7}
+{"i":386,"cmd":"npm run test:v64-g1-process-consistency","status":"PASS","code":0,"sec":1.7}
+{"i":387,"cmd":"npm run test:v64-d3-semantic-fill","status":"PASS","code":0,"sec":1.7}
+{"i":388,"cmd":"npm run test:v64-u234-ui","status":"PASS","code":0,"sec":10.5}
+{"i":389,"cmd":"npm run test:v64-u5-report-time","status":"PASS","code":0,"sec":0.5}
+{"i":390,"cmd":"npm run test:v64-q1-scaleup-scope","status":"PASS","code":0,"sec":2.1}
+{"i":391,"cmd":"npm run test:v64-o64-4-page-split","status":"PASS","code":0,"sec":11.5}
+{"i":392,"cmd":"npm run test:v64-r3-highrisk-direct","status":"PASS","code":0,"sec":9.6}
+{"i":393,"cmd":"npm run test:v64-r1-whatif-override","status":"PASS","code":0,"sec":0.9}
+{"i":394,"cmd":"npm run test:v64-r2-contract","status":"PASS","code":0,"sec":0.4}
+{"i":395,"cmd":"npm run test:v64-r2-diagnosis","status":"PASS","code":0,"sec":10.3}
+{"i":396,"cmd":"npm run test:v64-r5-ts-canon","status":"PASS","code":0,"sec":0.7}
+{"i":397,"cmd":"npm run test:v64-r6-move-safety","status":"PASS","code":0,"sec":0.7}
+{"i":398,"cmd":"npm run test:v66-r65-seed-reseed","status":"PASS","code":0,"sec":0.6}
+{"i":399,"cmd":"npm run test:v66-r66-uninstall-wipe","status":"PASS","code":0,"sec":0.6}
+{"i":400,"cmd":"npm run test:v64-r7-errfield","status":"PASS","code":0,"sec":0.6}
+{"i":401,"cmd":"npm run test:v65-delivery-routing","status":"PASS","code":0,"sec":0.6}
+{"i":402,"cmd":"npm run test:v65-r26-degeneracy-scan","status":"PASS","code":0,"sec":1.6}
+{"i":403,"cmd":"npm run test:v65-s1-seed-defect","status":"PASS","code":0,"sec":2.1}
+{"i":404,"cmd":"npm run test:v65-s2-seed-entry","status":"PASS","code":0,"sec":25.2}
+{"i":405,"cmd":"npm run test:v65-s6-demo-isolation","status":"PASS","code":0,"sec":13.7}
+{"i":406,"cmd":"npm run test:v65-r37-transient-state","status":"PASS","code":0,"sec":12}
+{"i":407,"cmd":"npm run test:v65-r42-blocked-semantics","status":"PASS","code":0,"sec":2.2}
+{"i":408,"cmd":"npm run test:v65-r43-blocked-reason","status":"PASS","code":0,"sec":1.1}
+{"i":409,"cmd":"npm run test:v65-e1-econ-offline","status":"PASS","code":0,"sec":2.1}
+{"i":410,"cmd":"npm run test:v65-e1-golden-econ-attr","status":"PASS","code":0,"sec":2.1}
+{"i":411,"cmd":"npm run css:var-check","status":"PASS","code":0,"sec":0.6}
+{"i":412,"cmd":"npm run table:align-check","status":"PASS","code":0,"sec":0.6}
+{"i":413,"cmd":"npm run human:label-check","status":"PASS","code":0,"sec":0.8}
+{"i":414,"cmd":"npm run demo:origin-check","status":"PASS","code":0,"sec":0.5}
+{"i":415,"cmd":"npm run test:v68-a5-ml-disclosure","status":"PASS","code":0,"sec":0.5}
+{"i":416,"cmd":"npm run test:v68-e2-onboarding-choice","status":"PASS","code":0,"sec":0.5}
+{"i":417,"cmd":"npm run test:v68-e3-value-wording","status":"PASS","code":0,"sec":0.5}
+{"i":418,"cmd":"npm run test:v68-b2-file-lineage","status":"PASS","code":0,"sec":2.4}
+{"i":419,"cmd":"npm run test:v68-b2-lab-historian-lineage","status":"PASS","code":0,"sec":1.9}
+{"i":420,"cmd":"npm run test:v68-z1-file-evidence-graph","status":"PASS","code":0,"sec":1.9}
+{"i":421,"cmd":"npm run test:v68-z1-enum-label-coverage","status":"PASS","code":0,"sec":0.5}
+{"i":422,"cmd":"npm run test:v68-b3-operator-mapping","status":"PASS","code":0,"sec":1.7}
+{"i":423,"cmd":"npm run test:v68-b3-tag-header-ranking","status":"PASS","code":0,"sec":2.3}
+{"i":424,"cmd":"npm run test:v68-b4-task-alignment","status":"PASS","code":0,"sec":1.7}
+{"i":425,"cmd":"npm run test:v68-b5-import-task-handoff","status":"PASS","code":0,"sec":2}
+{"i":426,"cmd":"npm run test:v68-b6-feedback-prefill","status":"PASS","code":0,"sec":1.9}
+{"i":427,"cmd":"npm run test:v68-c1-outbound-identity","status":"PASS","code":0,"sec":1.9}
+{"i":428,"cmd":"npm run test:v68-c2-outbound-preview","status":"PASS","code":0,"sec":0.5}
+{"i":429,"cmd":"npm run test:v68-c3-outbound-policy-coverage","status":"PASS","code":0,"sec":1.7}
+{"i":430,"cmd":"npm run test:v68-c4-outbound-retry-preview","status":"PASS","code":0,"sec":0.5}
+{"i":431,"cmd":"npm run test:v68-z1-preview-parity","status":"PASS","code":0,"sec":1.8}
+{"i":432,"cmd":"npm run test:v68-f2-perturb-restore","status":"PASS","code":0,"sec":1.8}
+{"i":433,"cmd":"npm run test:v68-single-user-duty","status":"PASS","code":0,"sec":1.8}
+{"i":434,"cmd":"npm run test:v68-rv1-local-endpoint","status":"PASS","code":0,"sec":1.9}
+{"i":435,"cmd":"npm run test:v68-s0-outbound-bypass","status":"PASS","code":0,"sec":1.8}
+{"i":436,"cmd":"npm run test:v68-s0-outbound-callsite-whitelist","status":"PASS","code":0,"sec":0.7}
+{"i":437,"cmd":"npm run test:v68-s1-import-confirm-once","status":"PASS","code":0,"sec":0.6}
+{"i":438,"cmd":"npm run test:v68-s1-model-default-check","status":"PASS","code":0,"sec":0.5}
+{"i":439,"cmd":"npm run test:v68-s1-task-center-stages","status":"PASS","code":0,"sec":0.5}
+{"i":440,"cmd":"npm run test:v68-s1-preview-countdown","status":"PASS","code":0,"sec":2}
+{"i":441,"cmd":"npm run test:v68-s1-start-analysis","status":"PASS","code":0,"sec":0.6}
+{"i":442,"cmd":"npm run test:v68-s1-onboarding-steps","status":"PASS","code":0,"sec":0.5}
+{"i":443,"cmd":"npm run test:v68-s1-graph-humanize","status":"PASS","code":0,"sec":1.9}
+{"i":444,"cmd":"npm run test:v68-s1-prompt-factory","status":"PASS","code":0,"sec":2}
+{"i":445,"cmd":"npm run test:v68-s1-outbound-history","status":"PASS","code":0,"sec":1.9}
+{"i":446,"cmd":"npm run test:v68-s2-flow-guide","status":"PASS","code":0,"sec":0.5}
+{"i":447,"cmd":"npm run test:v68-s2-import-entry","status":"PASS","code":0,"sec":0.8}
+{"i":448,"cmd":"npm run test:v68-s2-sandbox-entry-copy","status":"PASS","code":0,"sec":0.4}
+{"i":449,"cmd":"npm run test:v68-s2-scaleup-strict","status":"PASS","code":0,"sec":0.8}
+{"i":450,"cmd":"npm run test:v68-s2-ml-research-entry","status":"PASS","code":0,"sec":1.4}
+{"i":451,"cmd":"npm run test:v68-s2-customer-formal-mode","status":"PASS","code":0,"sec":6.9}
+{"i":452,"cmd":"npm run test:v68-s3-1-repeatability","status":"PASS","code":0,"sec":2}
+{"i":453,"cmd":"npm run test:v68-s3-7-graph-readiness-line","status":"PASS","code":0,"sec":0.5}
+{"i":454,"cmd":"npm run test:v68-s3-6-tail-steady-window","status":"PASS","code":0,"sec":2.6}
+{"i":455,"cmd":"npm run test:v68-s3-2-identity-preregistration","status":"PASS","code":0,"sec":2.8}
+{"i":456,"cmd":"npm run test:v68-z1-outbound-leak-guard","status":"PASS","code":0,"sec":1.9}
+{"i":457,"cmd":"npm run test:v68-d2-bundled-model-eligibility","status":"PASS","code":0,"sec":1.9}
+{"i":458,"cmd":"npm run test:v68-d4-recommendation-reactivation","status":"PASS","code":0,"sec":0.4}
+{"i":459,"cmd":".\\ml\\.venv\\Scripts\\python.exe test\\v68-d1-temporal-backtest.py","status":"PASS","code":0,"sec":2.6}
+{"i":460,"cmd":"node test/v68-d1-production-backtest.js","status":"PASS","code":0,"sec":0.1}
+{"i":461,"cmd":"npm run test:v68-d3-cold-start","status":"PASS","code":0,"sec":0.8}

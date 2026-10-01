@@ -383,7 +383,8 @@ app.whenReady().then(async () => {
     });
     assert.strictEqual(initialAdminBlocked.ok, false);
     assert.strictEqual(initialAdminBlocked.errorCode, 'AUDIT_UNAVAILABLE');
-    assert.strictEqual(Number(db.prepare('SELECT COUNT(*) AS n FROM users').get().n), 0);
+    // V6.8 S3-2（S3-b）：v109 起库里恒有一个系统账号（数据引擎），这里数的是真人账号。
+    assert.strictEqual(Number(db.prepare("SELECT COUNT(*) AS n FROM users WHERE account_kind='human'").get().n), 0);
     assert.strictEqual(context.getCurrentUser(), null);
     auditRepository.writeAuditLog = originalWriteAudit;
     const initialAdmin = await invoke('auth:createInitialAdmin', {

@@ -8,13 +8,19 @@
  * 渲染进程若在启动期崩溃一次，刚填好的表单即被清空。以前的写法把这条证据连同临时 userData 一起删了。
  *
  * 本助手：填完核对四个输入确有值再提交；全程计数页面加载次数；失败时把 authError、输入状态、
- * userData/logs/main-error.log（崩溃自愈日志）打印并追加到仓库外的 E:/cg-ui-login-anomalies.log；
+ * userData/logs/main-error.log（崩溃自愈日志）打印并追加到仓库外的 E:/CogniG-scratch/ui-login-anomalies.log；
  * **只有确认页面被重载过**才重填重试一次，并大声告警——不把崩溃静默吞掉。
  */
 const fs = require('fs');
 const path = require('path');
 
-const ANOMALY_LOG = process.env.COGNIG_UI_LOGIN_ANOMALY_LOG || 'E:/cg-ui-login-anomalies.log';
+// 仓库外的测试产物统一放 E:/CogniG-scratch/，不得散落在盘符根目录（负责人 2026-10-01）
+const ANOMALY_LOG = process.env.COGNIG_UI_LOGIN_ANOMALY_LOG || 'E:/CogniG-scratch/ui-login-anomalies.log';
+
+function appendAnomaly(evidence) {
+  fs.mkdirSync(path.dirname(ANOMALY_LOG), { recursive: true });
+  fs.appendFileSync(ANOMALY_LOG, evidence);
+}
 
 async function readyState(win) {
   return win.evaluate(() => {
@@ -88,7 +94,7 @@ async function fillAndSubmit(win, admin, label) {
     const evidence = `[${new Date().toISOString()}] ${label || 'ui-test'}: 填表后有空字段 ${JSON.stringify(st.lengths)}（字段序 ${INIT_FIELDS.join(',')}）\n`
       + `trap=${JSON.stringify(report)}\n\n`;
     console.warn('⚠ ' + evidence);
-    try { fs.appendFileSync(ANOMALY_LOG, evidence); } catch { /* 仓库外证据文件写失败不影响判定 */ }
+    try { appendAnomaly(evidence); } catch { /* 仓库外证据文件写失败不影响判定 */ }
     await win.waitForTimeout(300);
     await fillAll(win, admin);
     st = await readyState(win);
@@ -121,7 +127,7 @@ async function firstLogin(win, admin, opts) {
         const evidence = `[${new Date().toISOString()}] ${label}: 提交后页面被重载（load ${loadsAtSubmit}→${loads}），表单已清空，重填重试一次。\n`
           + `state=${JSON.stringify(st)}\nmain-error.log:\n${crashLog(opts.userData) || '(无)'}\n\n`;
         console.warn('⚠ ' + evidence);
-        try { fs.appendFileSync(ANOMALY_LOG, evidence); } catch { /* 仓库外证据文件写失败不影响判定 */ }
+        try { appendAnomaly(evidence); } catch { /* 仓库外证据文件写失败不影响判定 */ }
         retried = true;
         await fillAndSubmit(win, admin, label);
         continue;
@@ -129,7 +135,7 @@ async function firstLogin(win, admin, opts) {
       if (Date.now() > deadline) {
         const evidence = `[${new Date().toISOString()}] ${label}: 首次登录 ${timeout / 1000}s 未完成。loads=${loads}（提交时 ${loadsAtSubmit}），retried=${retried}\n`
           + `state=${JSON.stringify(st)}\nmain-error.log:\n${crashLog(opts.userData) || '(无)'}\n\n`;
-        try { fs.appendFileSync(ANOMALY_LOG, evidence); } catch { /* ignore */ }
+        try { appendAnomaly(evidence); } catch { /* ignore */ }
         throw new Error('首次登录未完成：' + evidence);
       }
       await win.waitForTimeout(500);

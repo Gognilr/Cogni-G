@@ -125,7 +125,8 @@ function database() {
 // ── ⑤ 每条入池训练路径都必须先声明 schema ───────────────────────────────────
 // 这是缺陷的形态本身：Python 侧的兜底删掉后，只补了一处调用点。
 {
-  const files = ['src/services/historian-import-service.ts', 'src/main/ipc/ml.ts', 'src/main/ipc/ml-training.ts'];
+  // V6.8 S3-2（S3-b）：归档训练主体已纯移动到 archive-training-service，入池调用点随之换了文件。
+  const files = ['src/services/historian-import-service.ts', 'src/main/ipc/ml.ts', 'src/services/archive-training-service.ts', 'src/main/ipc/ml-training.ts'];
   const callSites = [];
   for (const file of files) {
     const source = fs.readFileSync(path.join(root, file), 'utf8');

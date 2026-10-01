@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { securityProfileForAuthorization } from '../main/ipc-capabilities';
+import { isDataEngineContextActive } from '../main/data-engine-identity';
 
 export const GOVERNANCE_DUTIES = [
   'PROCESS_ENGINEER', 'ANALYST', 'MODEL_TRAINER', 'MODEL_VALIDATOR',
@@ -34,9 +35,16 @@ export const GOVERNED_RESOURCE_TYPES = [
   // R14（2026-09-29）：CONFIGURATION_CHANGE_SET 随变更集审核流程下线移出受管资源（库 CHECK 仍含旧值，不再授出）
 ] as const;
 export type GovernedResourceType = typeof GOVERNED_RESOURCE_TYPES[number];
-/** R13/R14：单机产品不设第二审批人，这些资源允许本人授予自己复核类职责（审计与界面如实标「本人复核」）。 */
+/**
+ * V6.8 S3-2（R22 / R28）：数据引擎系统账号在模型链上唯一被放行的动作（注册、验证记录、资格评估、批准、激活 / 退回）。
+ * 其余资源与动作一律拒绝；放行本身还要求调用链由 `runAsDataEngine` 进入（见 data-engine-identity）。
+ */
+const SYSTEM_ENGINE_ALLOWED_ACTIONS: ReadonlySet<string> = new Set(['READ', 'CREATE', 'VALIDATE', 'REVIEW', 'APPROVE', 'ACTIVATE']);
+/** 系统账号放行时返回的 grant_id 固定标记（随调用方审计落账，可追溯为「系统自动（数据引擎）」）。 */
+export const SYSTEM_DATA_ENGINE_GRANT_ID = 'system:data-engine';
 /** 单机档管理员的隐式业务职责标记（不对应 governance_acl_grants 行）。 */
 export const SINGLE_USER_IMPLICIT_GRANT_ID = 'single_user:implicit-admin';
+/** R13/R14：单机产品不设第二审批人，这些资源允许本人授予自己复核类职责（审计与界面如实标「本人复核」）。 */
 const SELF_REVIEW_RESOURCE_TYPES: ReadonlySet<string> = new Set(['MODEL_VALIDATION', 'RECONCILIATION_MODEL']);
 
 export interface GovernanceScope {
@@ -180,8 +188,10 @@ export class GovernanceService {
       throw new GovernanceError('GOV_SELF_GRANT_REVIEW_FORBIDDEN', '不得给自己授予复核、批准、验证或激活职责');
     }
     const db = getDatabase();
-    const user = db.prepare('SELECT is_active FROM users WHERE id=?').get(granteeUserId) as { is_active: number } | undefined;
+    const user = db.prepare('SELECT is_active, account_kind FROM users WHERE id=?').get(granteeUserId) as { is_active: number; account_kind: string } | undefined;
     if (!user || user.is_active !== 1) throw new GovernanceError('GOV_INVALID_USER', '被授权用户不存在或已停用');
+    // 系统账号的职责只来自数据引擎的执行凭据，不接受人工授权（否则授权行本身就成了绕开凭据的后门）。
+    if (user.account_kind === 'system') throw new GovernanceError('GOV_SYSTEM_ACCOUNT_NOT_GRANTABLE', '系统账号（数据引擎）不接受业务职责授权');
     const id = randomUUID();
     const scope = request.scope || {};
     // V6.7 J38：同一条授权重复授予会撞唯一索引 ux_governance_acl_active，
@@ -230,8 +240,27 @@ export class GovernanceService {
       throw new GovernanceError('GOV_ACTION_NOT_ALLOWED', '该资源不允许此动作');
     }
     const db = getDatabase();
-    const user = db.prepare('SELECT is_active, role FROM users WHERE id=?').get(actor.userId) as { is_active: number; role: string } | undefined;
+    const user = db.prepare('SELECT is_active, role, account_kind FROM users WHERE id=?').get(actor.userId) as
+      { is_active: number; role: string; account_kind: string } | undefined;
     if (!user || user.is_active !== 1) throw new GovernanceError('GOV_ACCESS_DENIED', '用户不存在或已停用');
+    // V6.8 S3-2：系统账号（数据引擎）——身份取库里的真实 account_kind，不信调用方传入的 name / role。
+    // 没有 runAsDataEngine 进入的执行凭据一律拒绝并留痕；有凭据也只放行模型链的固定动作，且不吃 R16 单机隐式职责。
+    if (user.account_kind === 'system') {
+      if (!isDataEngineContextActive()) {
+        try {
+          auditRepository.writeAuditLog({
+            action_code: 'GOV_SYSTEM_ACTOR_FORBIDDEN', action_target_type: request.resource_type,
+            action_target_uuid: resourceId, operator_name: actor.name,
+            detail_json: JSON.stringify({ action: request.action, user_id: actor.userId }),
+          });
+        } catch { /* 审计不可用时仍须拒绝：拒绝不能因为留痕失败而放行 */ }
+        throw new GovernanceError('GOV_SYSTEM_ACTOR_FORBIDDEN', '系统账号只能由数据引擎在其执行上下文内使用，已拒绝');
+      }
+      if (request.resource_type !== 'MODEL_VALIDATION' || !SYSTEM_ENGINE_ALLOWED_ACTIONS.has(request.action)) {
+        throw new GovernanceError('GOV_SYSTEM_ACTOR_OUT_OF_SCOPE', '数据引擎只能执行模型链的注册、验证、评估、批准与激活，不能做其它操作');
+      }
+      return { allowed: true, duty: allowedDuties[0], grant_id: SYSTEM_DATA_ENGINE_GRANT_ID };
+    }
     const rows = db.prepare(`SELECT id,business_duty,site_code,plant_code,process_code,batch_id
       FROM governance_acl_grants
       WHERE user_id=? AND action=? AND resource_type=? AND resource_id IN (?, '*') AND revoked_at IS NULL`)

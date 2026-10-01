@@ -182,7 +182,9 @@ async function main() {
   // ── ④ 收据的成败不得直接取自 /train 的返回值 ────────────────────────────
   {
     const historian = fs.readFileSync(path.join(root, 'src', 'services', 'historian-import-service.ts'), 'utf8');
-    const mlIpc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'ml.ts'), 'utf8');
+    // V6.8 S3-2（S3-b）：归档训练主体已纯移动到 archive-training-service，守同一批代码。
+    const mlIpc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'ml.ts'), 'utf8')
+      + '\n' + fs.readFileSync(path.join(root, 'src', 'services', 'archive-training-service.ts'), 'utf8');
     const entries = [...historian.matchAll(/finishTrainingRun\(db, \{[\s\S]{0,400}?\}\)/g)].map(m => m[0]);
     assert(entries.length >= 2,
       `只找到 ${entries.length} 处训练收据落库（应 >=2），本段会变成恒真断言`);

@@ -3,7 +3,9 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
-const ipc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'ml.ts'), 'utf8');
+// V6.8 S3-2（S3-b）：归档训练主体已纯移动到 services/archive-training-service，断言照旧守同一批代码——读 IPC 薄壳 + 服务。
+const ipc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'ml.ts'), 'utf8')
+  + '\n' + fs.readFileSync(path.join(root, 'src', 'services', 'archive-training-service.ts'), 'utf8');
 const historian = fs.readFileSync(path.join(root, 'src', 'services', 'historian-import-service.ts'), 'utf8');
 const trainingIpc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'ml-training.ts'), 'utf8');
 const monitor = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');

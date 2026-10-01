@@ -1,0 +1,25 @@
+  ✓ page-rules-center（1 个动作）
+  ✓ page-experience-center（2 个动作）
+  ✓ page-case-review
+  ✓ page-scaleup-center
+  ✓ page-ml-monitor（1 个动作）
+  ✓ page-audit-center（1 个动作）
+  ✓ page-config-changeset
+  ✓ 已切换英文
+── EN 语言遍历（13 页）──
+  ✓ page-dashboard
+  ✓ page-data-gateway（2 个动作）
+  ✓ page-task-center（1 个动作）
+  ✓ page-decision-center
+  ✓ page-feedback-center
+  ✓ page-process-graph（1 个动作）
+  ✓ page-rules-center（1 个动作）
+  ✓ page-experience-center（2 个动作）
+  ✓ page-case-review
+  ✓ page-scaleup-center
+  ✓ page-ml-monitor（1 个动作）
+  ✓ page-audit-center（1 个动作）
+  ✓ page-config-changeset
+
+══ 冒烟结果 ══
+  耗时 167.5s | 失败 0 | 警告 0

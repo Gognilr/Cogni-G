@@ -135,6 +135,7 @@ export function registerAccessScopeHandlers(ctx: IpcContext): void {
     }
     const target = userRepository.findById(userId);
     if (!target) return ipcErr('NOT_FOUND', '目标用户不存在');
+    if (target.account_kind === 'system') return ipcErr('FORBIDDEN', '系统账号（数据引擎）不接受作用域授权');
     if (target.is_active !== 1) return ipcErr('INVALID_PARAM', '不能为已停用账户授予作用域');
     const dictionary = scopeDictionary();
     if (plantCode && !dictionary.plants.includes(plantCode)) {

@@ -29,7 +29,10 @@ function createV57UsersDb(file, role = 'admin') {
     // 该外键改指向临时旧表；即使稍后重放 v104，IF NOT EXISTS 也不会修复旧表结构。
     // 在把 user_version 回退到 v57 前先移除 v104 产物，让基线重放创建正确外键。
     // V6.8 v105（映射忽略清单）同样有指向 users 的外键，须与 v104 一样先于 v58 反演移除。
-    migration.V105_REVERSE_SQL
+    // V6.8 S3-2（S3-b）：v109 给 users 加了 account_kind 并写入系统账号行。反演 v58 会重建 users 表、丢掉该列，
+    // 重放 v109 时那一行就会被当成「真人占用了系统账号用户名」——所以要和 v104 / v105 一样先于 v58 反演摘掉。
+    migration.V109_REVERSE_SQL
+    + migration.V105_REVERSE_SQL
     + migration.V104_REVERSE_SQL
     + migration.V88_REVERSE_SQL.map(sql => `${sql};`).join(' ')
     + migration.V75_REVERSE_SQL

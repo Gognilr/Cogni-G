@@ -54,7 +54,9 @@ check('按批次留出遇到无批次样本 ⇒ 改用时间滚动留出并写�
 });
 
 check('ml.ts：送侧车与写收据用的是实际口径，样本时间来自 sampleTimeForTask', () => {
-  const ml = fs.readFileSync(path.join(ROOT, 'src/main/ipc/ml.ts'), 'utf8');
+  // V6.8 S3-2（S3-b）：归档训练主体已纯移动到 archive-training-service，守同一批代码。
+  const ml = fs.readFileSync(path.join(ROOT, 'src/main/ipc/ml.ts'), 'utf8')
+    + '\n' + fs.readFileSync(path.join(ROOT, 'src/services/archive-training-service.ts'), 'utf8');
   assert(/const validation = effectiveValidationForSamples\(getConfiguredMlValidation\(pc\), groupSamples\)/.test(ml), '未按样本计算实际验证口径');
   assert(!/pc,\s*getConfiguredMlValidation\(pc\),/.test(ml), 'setSchema 仍直接送配置口径（无批次样本时必然不可验证）');
   assert(/trainingConfig:\s*\{\s*validation, entry: 'ml:trainFromArchived'/.test(ml), '收据未记录实际验证口径');

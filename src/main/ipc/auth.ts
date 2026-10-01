@@ -38,6 +38,7 @@ const ADMIN_ONLY_CAPABILITY_OPS = new Set([
 // 登录属于独立攻击面：不与其它高风险操作共用令牌桶，避免正常维护操作影响认证。
 const loginLimiter = new RateLimiter({ tokensPerInterval: 10, intervalMs: 60_000 });
 const loginLimitersByUsername = new BoundedKeyedRateLimiter(1_000, 10 * 60_000, 5, 60_000);
+const SYSTEM_ACCOUNT_UNMANAGEABLE = '系统账号（数据引擎）由系统自动使用，不能修改、重置密码或停用';
 const AUDIT_UNAVAILABLE_MESSAGE = '审计服务不可用，认证或高危授权已阻断';
 
 export class AuthAuditUnavailableError extends Error {
@@ -155,7 +156,11 @@ export function registerAuthHandlers(ctx: IpcContext): void {
   ipcMain.handle('auth:login', async (_event, username: string, password: string) => {
     if (!username || !password) return ipcErr('INVALID_PARAM', '用户名和密码不能为空');
     if (!loginLimiter.tryRemoveTokens() || !loginLimitersByUsername.tryRemoveToken(username)) return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '登录尝试过于频繁，请稍后再试');
-    const user = userRepository.findByUsername(username);
+    const found = userRepository.findByUsername(username);
+    // V6.8 S3-2：系统账号（数据引擎）永不可登录——在校验密码之前就按「不存在」处理，
+    // 对外同一句「用户名或密码错误」，不暴露这个账号存在；审计里如实记原因。
+    const systemAccount = !!found && found.account_kind === 'system';
+    const user = systemAccount ? null : found;
     // 不存在用户也执行同量级 Argon2id 工作，避免通过响应时差枚举用户名。
     const ok = user
       ? await argon2Verify({ password, hash: user.password_hash })
@@ -163,7 +168,7 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     if (!user) {
       await hashPassword(password);
       try {
-        writeAuthAudit({ action_code: 'LOGIN_FAILED', action_target_type: 'user', operator_name: username, detail_json: JSON.stringify({ reason: 'unknown_username' }) });
+        writeAuthAudit({ action_code: 'LOGIN_FAILED', action_target_type: 'user', operator_name: username, detail_json: JSON.stringify({ reason: systemAccount ? 'system_account_login_refused' : 'unknown_username' }) });
       } catch (error) {
         return authCommitError(error);
       }
@@ -254,6 +259,7 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     const passwordError = passwordPolicyError(params.password);
     if (passwordError) return passwordError;
     if (params.role !== 'admin' && params.role !== 'operator') return ipcErr('INVALID_PARAM', '用户角色无效');
+    if (/^system\./i.test(String(params.username).trim())) return ipcErr('INVALID_PARAM', '「system.」开头的用户名为系统保留');
     if (userRepository.findByUsername(params.username)) return ipcErr('ALREADY_EXISTS', '用户名已存在');
     const hash = await hashPassword(params.password);
     let user: ReturnType<typeof userRepository.create>;
@@ -290,6 +296,7 @@ export function registerAuthHandlers(ctx: IpcContext): void {
   ipcMain.handle('auth:updateUser', (_event, id: number, data: { display_name?: string; role?: 'admin' | 'operator' }) => {
     try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!id) return ipcErr('INVALID_PARAM', 'id 不能为空');
+    if (userRepository.isSystemAccount(id)) return ipcErr('FORBIDDEN', SYSTEM_ACCOUNT_UNMANAGEABLE);
     if (data.role !== undefined && data.role !== 'admin' && data.role !== 'operator') {
       return ipcErr('INVALID_PARAM', '用户角色无效');
     }
@@ -328,6 +335,7 @@ export function registerAuthHandlers(ctx: IpcContext): void {
   ipcMain.handle('auth:resetPassword', async (_event, id: number, newPassword: string) => {
     try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!id || !newPassword) return ipcErr('INVALID_PARAM', '参数不完整');
+    if (userRepository.isSystemAccount(id)) return ipcErr('FORBIDDEN', SYSTEM_ACCOUNT_UNMANAGEABLE);
     const passwordError = passwordPolicyError(newPassword);
     if (passwordError) return passwordError;
     const hash = await hashPassword(newPassword);
@@ -353,6 +361,7 @@ export function registerAuthHandlers(ctx: IpcContext): void {
   ipcMain.handle('auth:setUserActive', (_event, id: number, active: boolean) => {
     try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!id) return ipcErr('INVALID_PARAM', 'id 不能为空');
+    if (userRepository.isSystemAccount(id)) return ipcErr('FORBIDDEN', SYSTEM_ACCOUNT_UNMANAGEABLE);
     try {
       const ok = getDatabase().transaction(() => {
         const target = userRepository.findById(id);

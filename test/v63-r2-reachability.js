@@ -106,7 +106,9 @@ async function seedFixture(app) {
     const db = dbModule.getDatabase();
     const { governanceService } = req(req('path').join(args.root, 'dist', 'services', 'governance-service'));
     const { mlBridgeService } = req(req('path').join(args.root, 'dist', 'services', 'ml-bridge-service'));
-    const actor = { userId: 1, name: args.actorName, role: 'admin' };
+    // V6.8 S3-2（S3-b）：v109 起库里先有系统账号，首位真人管理员不再恒为 id=1——按用户名取真实 id。
+    const adminId = db.prepare('SELECT id FROM users WHERE username=?').get(args.adminUsername).id;
+    const actor = { userId: adminId, name: args.actorName, role: 'admin' };
     const taskCode = 'R2-UI-TASK';
     const batchId = 'r2-ui-batch';
     const snapshotId = 'r2-ui-snapshot';
@@ -198,7 +200,7 @@ async function seedFixture(app) {
 
     const scope = governanceService.resolveResourceScope('DECISION_CANDIDATE', String(ids.manifestId));
     try {
-      governanceService.grantAccess(actor, 1, 'ANALYST', {
+      governanceService.grantAccess(actor, adminId, 'ANALYST', {
         action: 'CREATE', resource_type: 'DECISION_CANDIDATE', resource_id: String(ids.manifestId), scope,
       });
     } catch (error) {
@@ -209,7 +211,7 @@ async function seedFixture(app) {
       ood_status: 'in_dist',
     });
     return ids;
-  }, { root: ROOT, actorName: ADMIN.displayName, now: NOW });
+  }, { root: ROOT, actorName: ADMIN.displayName, adminUsername: ADMIN.username, now: NOW });
 }
 
 async function patchMl(app, delayMs) {
@@ -252,7 +254,8 @@ async function backgroundStart(app, fixture, supersedesRunId, delayMs) {
       await new Promise(resolve => setTimeout(resolve, args.delayMs));
       return { prediction_json: JSON.stringify({ predictions: [{ field_code: 'MV_TEMP', predicted_value: 490, lower: 480, upper: 500, unit: 'C' }] }), ood_status: 'in_dist' };
     };
-    const actor = { userId: 1, name: args.actorName, role: 'admin' };
+    const dbForActor = req(path.join(electronApp.getAppPath(), 'dist', 'main', 'database')).getDatabase();
+    const actor = { userId: dbForActor.prepare('SELECT id FROM users WHERE username=?').get(args.adminUsername).id, name: args.actorName, role: 'admin' };
     const scope = governanceService.resolveResourceScope('DECISION_CANDIDATE', String(args.fixture.manifestId));
     const grant = governanceService.assertAccess(actor, {
       action: 'CREATE', resource_type: 'DECISION_CANDIDATE', resource_id: String(args.fixture.manifestId), scope,
@@ -263,7 +266,7 @@ async function backgroundStart(app, fixture, supersedesRunId, delayMs) {
     const db = req(path.join(electronApp.getAppPath(), 'dist', 'main', 'database')).getDatabase();
     const row = db.prepare("SELECT action_target_uuid AS run_id FROM audit_logs WHERE action_code='DECISION_PIPELINE_STARTED' ORDER BY id DESC LIMIT 1").get();
     return row ? row.run_id : null;
-  }, { fixture, request: makeRequest(fixture.manifestId, fixture.modelId, `r2-bg-${Date.now()}`, supersedesRunId), delayMs, actorName: ADMIN.displayName });
+  }, { fixture, request: makeRequest(fixture.manifestId, fixture.modelId, `r2-bg-${Date.now()}`, supersedesRunId), delayMs, actorName: ADMIN.displayName, adminUsername: ADMIN.username });
 }
 
 async function main() {

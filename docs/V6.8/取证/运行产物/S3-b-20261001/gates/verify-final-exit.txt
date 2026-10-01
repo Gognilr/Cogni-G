@@ -1,0 +1,1 @@
+VERIFY_EXIT_FILE=0（取自单独落盘的退出码文件；日志 30574 行；无 SOURCE_POLLUTION）

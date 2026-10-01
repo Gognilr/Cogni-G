@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { NON_EVIDENCE_DATA_ORIGINS } from '../shared/demo-provenance';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
+import { mlEngineRunRepository } from '../repositories/ml-engine-run-repository';
 import { GovernanceError, governanceService } from './governance-service';
 import { classifyTrainingEvidence, isProductionMode } from './runtime-mode-service';
 import { assessProductionBacktest } from './ml-production-backtest';
@@ -251,10 +252,14 @@ export class ModelQualificationService {
       // R13/R14（Z1 ㊿ 补漏）：训练者本人登记的验证记录照样计入——单机不设第二人；是否本人复核写进 metrics.self_review。
       // 此前这里仍按「执行人 ≠ 训练者」剔除，单人装机的五个验证门因此永远不通过（R13 那一轮漏改的最后一处）。
       if (fact?.pass === 1 && Number.isSafeInteger(fact.executed_by_user_id) && Number(fact.executed_by_user_id) > 0) {
-        const validator = db.prepare(`SELECT id,username,display_name,role FROM users WHERE id=? AND is_active=1`).get(fact.executed_by_user_id) as {
-          id: number; username: string; display_name: string | null; role: 'admin' | 'operator';
+        const validator = db.prepare(`SELECT id,username,display_name,role,account_kind FROM users WHERE id=? AND is_active=1`).get(fact.executed_by_user_id) as {
+          id: number; username: string; display_name: string | null; role: 'admin' | 'operator'; account_kind: string;
         } | undefined;
-        if (validator) {
+        if (validator?.account_kind === 'system') {
+          // V6.8 S3-2：系统账号（数据引擎）的验证记录**不要求此刻持有执行凭据**（资格评估可能由人从界面触发），
+          // 而是要求它挂着一条本模型、本工艺、未失败的引擎运行收据（metrics.engine_run_id）。没有收据的不计入。
+          authorizedValidationFact = mlEngineRunRepository.receiptCoversModel(metrics.engine_run_id, modelId, lineage.process_code);
+        } else if (validator) {
           try {
             governanceService.assertResourceAccess(
               { userId: validator.id, name: validator.display_name || validator.username, role: validator.role },

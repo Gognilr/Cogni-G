@@ -1,0 +1,13 @@
+$ node test/v63-r2-reachability.js
+
+
+--- stderr ---
+electronApplication.evaluate: GovernanceError: 被授权用户不存在或已停用
+    at GovernanceService.grantAccess (E:\GitHub\Cogni-G\dist\services\governance-service.js:160:19)
+    at eval (eval at evaluate (:302:30), <anonymous>:100:25)
+    at UtilityScript.evaluate (<anonymous>:304:16)
+    at UtilityScript.<anonymous> (<anonymous>:1:44)
+    at seedFixture (E:\GitHub\Cogni-G\test\v63-r2-reachability.js:102:14)
+    at main (E:\GitHub\Cogni-G\test\v63-r2-reachability.js:311:27)
+
+exit=1 signal=null error=

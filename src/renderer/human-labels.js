@@ -197,6 +197,9 @@
     // V6.7 J40 新增的两个码上一轮漏登记，审计中心会直接上屏裸英文（本轮 J43 收口时补）。
     ML_READINESS_THRESHOLDS_FROZEN: '冻结 ML 生产证据门槛',
     ML_READINESS_THRESHOLDS_SUPERSEDED: '停用旧 ML 证据门槛版本',
+    // V6.8 S3-2（S3-b）：数据引擎系统身份与训练前预注册。
+    ML_ENGINE_THRESHOLDS_PREREGISTERED: '数据引擎训练前预注册门槛',
+    GOV_SYSTEM_ACTOR_FORBIDDEN: '拒绝冒用系统账号',
     // ── 语料与蒸馏 ──
     CORPUS_VALIDATED: '验证语料', CORPUS_PREFERENCE_SET: '标注语料偏好',
     CORPUS_QUALITY_RECALCULATED: '重算语料质量',
@@ -654,6 +657,8 @@
     '导入许可证': 'Import license', '许可证导入失败': 'License import failed', '撤销许可证': 'Revoke license',
     '冻结 ML 生产证据门槛': 'Freeze ML production evidence thresholds',
     '停用旧 ML 证据门槛版本': 'Supersede the previous ML evidence threshold version',
+    '数据引擎训练前预注册门槛': 'Data engine pre-registered thresholds before training',
+    '拒绝冒用系统账号': 'Refused misuse of the system account',
     '重算语料质量': 'Recalculate corpus quality',
     '更新语料质量权重': 'Update corpus quality weights',
     '导出语料（SFT）': 'Export corpus (SFT)', '导出语料（DPO）': 'Export corpus (DPO)',

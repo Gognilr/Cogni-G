@@ -1,6 +1,7 @@
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { GovernanceError, governanceService } from './governance-service';
+import { mlEngineThresholdRegistry } from './ml-engine-threshold-registry';
 import { isProductionMode } from './runtime-mode-service';
 import {
   runnableMinimumOf,
@@ -159,12 +160,12 @@ export class MlReadinessConfigService {
     if (!Number.isSafeInteger(modelRegistryId) || modelRegistryId <= 0) throw new Error('modelId 必须是正整数');
     const db = getDatabase();
     const model = db.prepare(`SELECT registry.process_code, registry.model_version, registry.training_run_evidence_id,
-        run.training_config_json, run.created_by_user_id
+        run.training_config_json, run.created_by_user_id, run.created_at AS training_created_at
       FROM ml_model_registry registry
       INNER JOIN model_training_runs run ON run.id=registry.training_run_evidence_id
       WHERE registry.id=?`).get(modelRegistryId) as {
         process_code: string; model_version: string; training_run_evidence_id: number;
-        training_config_json: string | null; created_by_user_id: number | null;
+        training_config_json: string | null; created_by_user_id: number | null; training_created_at: string;
       } | undefined;
     if (!model) throw new Error('模型注册记录不存在');
 
@@ -179,6 +180,14 @@ export class MlReadinessConfigService {
     // 本步操作人已随记录保存，是否本人复核由界面按「操作人 = 训练者」推导标注；训练者身份缺失照旧 fail-closed
     governanceService.assertResourceAccess(actor,
       { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(modelRegistryId) });
+    // V6.8 S3-2（R22 / S3-b）：数据引擎（系统账号）的冻结必须是「训练前预注册」的兑现——
+    // 预注册行登记时间早于训练收据、且冻结内容与该行逐项一致；晚于训练的预注册等于事后补写，一律拒绝。
+    // 只对系统账号强制；人工路径（研发 / 受控档）不变，仍是冻结人 + 依据 + 审计。
+    const actorKind = (db.prepare('SELECT account_kind FROM users WHERE id=?').get(actor.userId) as { account_kind?: string } | undefined)?.account_kind;
+    if (actorKind === 'system') {
+      mlEngineThresholdRegistry.assertSystemFreezeMatchesPreRegistration(
+        model.process_code, capability, model.training_created_at, input as unknown as Record<string, unknown>);
+    }
 
     const reason = String(input?.reason ?? '').trim();
     if (!reason) throw new Error('必须写明这组门槛的依据（写入审计，事后可复核）');

@@ -1,0 +1,156 @@
+// S3-b 变异反例执行器：改源码 → 编译 → 跑门 → 记录红在哪条 → 逐字节还原 → 再编译 → 校验源文件与 dist 均还原。
+// 用法：node counterexample-runner.js.txt <仓库根> <输出目录> [只跑的变异 id 前缀…]
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv.slice(4);
+const GATE = 'test/v68-s3-2-identity-preregistration.js';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+
+const MUTATIONS = [
+  { id: 'cx-s3-b-01-freeze-skips-prereg', item: '③',
+    file: 'src/services/ml-readiness-config-service.ts', dist: 'dist/services/ml-readiness-config-service.js',
+    from: "if (actorKind === 'system') {", to: "if (actorKind === 'never-system') {",
+    expectRed: '③ 预注册晚于训练收据', why: '系统路径 freeze 不再检查训练前预注册（事后补写的门槛也能冻结）' },
+  { id: 'cx-s3-b-02-time-order-ignored', item: '③',
+    file: 'src/services/ml-engine-threshold-registry.ts', dist: 'dist/services/ml-engine-threshold-registry.js',
+    from: 'filter(row => toEpochMs(row.registered_at) < trained)', to: 'filter(row => toEpochMs(row.registered_at) < trained || true)',
+    expectRed: '③ 预注册晚于训练收据', why: '先后次序不再比较：任何预注册行都算「训练前已生效」' },
+  { id: 'cx-s3-b-03-content-not-compared', item: '③',
+    file: 'src/services/ml-engine-threshold-registry.ts', dist: 'dist/services/ml-engine-threshold-registry.js',
+    from: 'if (contentSha256(normalizeThresholds(rest)) !== inEffect.config_sha256) {', to: 'if (false) {',
+    expectRed: '③ 没有预注册', why: '冻结内容与预注册行不再逐项比对' },
+  { id: 'cx-s3-b-04-forged-actor-allowed', item: '④',
+    file: 'src/services/governance-service.ts', dist: 'dist/services/governance-service.js',
+    from: 'if (!isDataEngineContextActive()) {', to: 'if (false) {',
+    expectRed: '④ 非编排器构造系统身份', why: '系统账号不再要求执行凭据（任何人手写 userId 即可冒用）' },
+  { id: 'cx-s3-b-05-system-scope-unbounded', item: '④',
+    file: 'src/services/governance-service.ts', dist: 'dist/services/governance-service.js',
+    from: "if (request.resource_type !== 'MODEL_VALIDATION' || !SYSTEM_ENGINE_ALLOWED_ACTIONS.has(request.action)) {", to: 'if (false) {',
+    expectRed: '④ 系统账号放行只限模型链', why: '有凭据的系统身份不再限定在模型链动作' },
+  { id: 'cx-s3-b-06-not-grantable-removed', item: '④',
+    file: 'src/services/governance-service.ts', dist: 'dist/services/governance-service.js',
+    from: "if (user.account_kind === 'system') throw new GovernanceError('GOV_SYSTEM_ACCOUNT_NOT_GRANTABLE'", to: "if (false) throw new GovernanceError('GOV_SYSTEM_ACCOUNT_NOT_GRANTABLE'",
+    expectRed: '④ 系统账号不接受人工授权', why: '人工授权行成为绕开执行凭据的后门' },
+  { id: 'cx-s3-b-07-login-allowed', item: '④',
+    file: 'src/main/ipc/auth.ts', dist: 'dist/main/ipc/auth.js',
+    from: 'const user = systemAccount ? null : found;', to: 'const user = found;',
+    expectRed: '④ 系统账号登录', why: '登录入口不再在校验密码前拒绝系统账号' },
+  { id: 'cx-s3-b-08-reset-password-guard', item: '④',
+    file: 'src/main/ipc/auth.ts', dist: 'dist/main/ipc/auth.js',
+    from: "if (!id || !newPassword) return ipcErr('INVALID_PARAM', '参数不完整');\n    if (userRepository.isSystemAccount(id)) return ipcErr('FORBIDDEN', SYSTEM_ACCOUNT_UNMANAGEABLE);",
+    to: "if (!id || !newPassword) return ipcErr('INVALID_PARAM', '参数不完整');",
+    expectRed: '④ 用户管理各写通道', why: '重置密码通道不再显式拒绝系统账号（仓储层 AND account_kind 仍兜底，但错误码变了）' },
+  { id: 'cx-s3-b-09-scope-grant-guard', item: '④',
+    file: 'src/main/ipc/access-scope.ts', dist: 'dist/main/ipc/access-scope.js',
+    from: "if (target.account_kind === 'system') return ipcErr('FORBIDDEN', '系统账号（数据引擎）不接受作用域授权');", to: '',
+    expectRed: '④ 用户管理各写通道', why: '作用域授权通道不再拒绝系统账号' },
+  { id: 'cx-s3-b-10-listall-includes-system', item: '④',
+    file: 'src/repositories/user-repository.ts', dist: 'dist/repositories/user-repository.js',
+    from: "FROM users WHERE account_kind='human' ORDER BY role DESC, id ASC", to: 'FROM users ORDER BY role DESC, id ASC',
+    expectRed: '① 迁移 v109：真人账号计数与用户列表', why: 'listUsers 把系统账号列进用户管理' },
+  { id: 'cx-s3-b-11-countall-includes-system', item: '④',
+    file: 'src/repositories/user-repository.ts', dist: 'dist/repositories/user-repository.js',
+    from: "SELECT COUNT(*) as n FROM users WHERE account_kind='human'", to: 'SELECT COUNT(*) as n FROM users',
+    expectRed: '① 迁移 v109：真人账号计数与用户列表', why: '「已有用户」把系统账号也算进去（全新库首次管理员向导被挡）' },
+  { id: 'cx-s3-b-12-system-account-trigger-off', item: '①',
+    file: 'src/main/migrations/v109.ts', dist: 'dist/main/migrations/v109.js',
+    from: "WHEN OLD.account_kind='system' AND (", to: "WHEN OLD.account_kind='never' AND (",
+    expectRed: '① 库层触发器', why: '库层不再挡改系统账号（role 可被改成 admin，R16 隐式职责随之覆盖它）' },
+  { id: 'cx-s3-b-13-system-id-drift', item: '①',
+    file: 'src/main/migrations/v109.ts', dist: 'dist/main/migrations/v109.js',
+    from: 'export const V109_SYSTEM_USER_ID = 900000001;', to: 'export const V109_SYSTEM_USER_ID = 900000002;',
+    expectRed: '① 迁移 v109：新库恰有一个系统账号', why: '迁移里的系统账号 id 与身份模块常量不一致' },
+  { id: 'cx-s3-b-14-registration-deletable', item: '②',
+    file: 'src/main/migrations/v109.ts', dist: 'dist/main/migrations/v109.js',
+    from: 'BEFORE DELETE ON ml_engine_threshold_registrations\n    BEGIN', to: 'BEFORE DELETE ON ml_engine_threshold_registrations WHEN 0\n    BEGIN',
+    expectRed: '② 预注册表追加式', why: '预注册行可被删除（预声明可事后抹掉）' },
+  { id: 'cx-s3-b-15-single-flight-off', item: '②',
+    file: 'src/main/migrations/v109.ts', dist: 'dist/main/migrations/v109.js',
+    from: "ON ml_engine_runs(process_code) WHERE status='RUNNING'", to: "ON ml_engine_runs(process_code, id) WHERE status='RUNNING'",
+    expectRed: '② 引擎运行表单飞', why: '同工艺可同时有多条 RUNNING（单飞索引失效）' },
+  { id: 'cx-s3-b-16-receipt-always-true', item: '⑤',
+    file: 'src/repositories/ml-engine-run-repository.ts', dist: 'dist/repositories/ml-engine-run-repository.js',
+    from: 'return !!run && run.process_code === processCode && run.model_registry_id === modelRegistryId && RECEIPT_STATUSES.has(run.status);', to: 'return true;',
+    expectRed: '⑤ 系统账号的验证记录', why: '系统账号的验证记录不再要求引擎运行收据' },
+  { id: 'cx-s3-b-17-missing-tolerance-defaulted', item: '⑥',
+    file: 'src/services/ml-engine-threshold-registry.ts', dist: 'dist/services/ml-engine-threshold-registry.js',
+    from: 'const targets = Object.keys(got.tolerances).sort();', to: 'for (const c of candidateTargets) if (!(c in got.tolerances)) got.tolerances[c] = 1; const targets = Object.keys(got.tolerances).sort();',
+    expectRed: '⑥ 缺重复性的目标不进目标集', why: '缺重复性的目标被塞进目标集并给默认容差 1（fail-open）' },
+  { id: 'cx-s3-b-18-shell-drops-purpose', item: '⑦',
+    file: 'src/main/ipc/ml.ts', dist: 'dist/main/ipc/ml.js',
+    from: 'purpose: trainingPurpose, actor:', to: "purpose: 'FORMAL', actor:",
+    expectRed: '⑦ ml:trainFromArchived 抽成', why: 'IPC 薄壳转发时丢掉研发 / 正式训练口径' },
+  { id: 'cx-s3-b-19-second-runas-caller', item: '④',
+    file: 'src/services/lab-repeatability-service.ts', dist: 'dist/services/lab-repeatability-service.js',
+    from: "import type Database from 'better-sqlite3';", to: "import type Database from 'better-sqlite3';\nimport { runAsDataEngine } from '../main/data-engine-identity';\nexport const __leakedEntry = runAsDataEngine;",
+    expectRed: '④ 静态', why: '编排器之外的文件也能进入数据引擎执行上下文' },
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+function gate() {
+  const r = spawnSync(path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe'), ['--no-sandbox', GATE],
+    { cwd: ROOT, env, encoding: 'utf8', timeout: 600000 });
+  const text = (r.stdout || '') + (r.stderr || '');
+  return { code: r.status, lines: text.split(/\r?\n/).filter(l => /^\s+[✓✗] /.test(l) || /通过，\d+ 失败/.test(l)), crash: /\bError\b/.test(text) && !/[✓✗]/.test(text) ? text.slice(-1500) : '' };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY.length && !ONLY.some(p => m.id.startsWith(p))) continue;
+  const abs = path.join(ROOT, m.file);
+  const original = fs.readFileSync(abs);
+  const srcBefore = sha(abs);
+  const distBefore = sha(path.join(ROOT, m.dist));
+  const text = original.toString('utf8');
+  const crlf = text.includes('\r\n');
+  const eol = s => (crlf ? s.replace(/\r?\n/g, '\r\n') : s);
+  const from = eol(m.from); const to = eol(m.to);
+  if (text.split(from).length !== 2) throw new Error(`${m.id}：锚点不唯一或不存在`);
+  let result;
+  try {
+    fs.writeFileSync(abs, text.replace(from, () => to), 'utf8');
+    build();
+    result = gate();
+  } finally {
+    fs.writeFileSync(abs, original);
+    build();
+  }
+  const srcAfter = sha(abs);
+  const distAfter = sha(path.join(ROOT, m.dist));
+  const red = result.lines.filter(l => l.includes('✗'));
+  const redAtExpected = red.some(l => l.includes(m.expectRed));
+  const restored = srcAfter === srcBefore && distAfter === distBefore;
+  const record = [
+    `# ${m.id}（${m.item}）`,
+    `变异：${m.why}`,
+    `文件：${m.file}`,
+    `改前：${m.from.replace(/\r?\n/g, '⏎')}`,
+    `改后：${m.to.replace(/\r?\n/g, '⏎') || '（删除该段）'}`,
+    `门退出码：${result.code}`,
+    `预期转红：${m.expectRed} → ${redAtExpected ? '是' : '否'}`,
+    '门输出：',
+    ...result.lines,
+    ...(result.crash ? ['（门崩溃输出尾部）', result.crash] : []),
+    `源文件 sha256 改前 ${srcBefore} / 还原后 ${srcAfter}`,
+    `dist 产物 sha256 改前 ${distBefore} / 还原后 ${distAfter}`,
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, code: result.code, red: red.length, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.every(s => s.code !== 0 && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);
