@@ -11,6 +11,7 @@
  * 架构决议来源：2026-05-28《工智策·CogniGraph 架构重构决议与 Phase 5 演进令》
  * 白皮书来源：工智策工艺图谱与立体拓扑重构架构白皮书.md
  */
+import { setFieldRepeatability } from '../services/lab-repeatability-service';
 import { getDatabase } from '../main/database';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -189,6 +190,10 @@ export interface FieldDictionaryEntry {
   precision_abs: number | null;
   /** P0-C：检测标准号，如 GB/T 8929 */
   test_method: string | null;
+  /** V6.8 S3-1：化验方法重复性 r（与字段同单位；NULL=未提供，数据引擎据此 fail-closed） */
+  repeatability_r?: number | null;
+  /** V6.8 S3-1：重复性说明（方法、适用范围、来源，如「参考值，未经化验室确认」） */
+  repeatability_note?: string | null;
   /** P0-C：别名 JSON 数组，如 '["TIC-1101","顶温"]' */
   aliases_json: string | null;
   /** P6-2：单调约束 JSON '{target_field_code: 1|-1}'（该特征对各目标的单调方向，0/缺失=不约束） */
@@ -244,6 +249,10 @@ export interface UpsertFieldParams {
   precision_abs?: number | null;
   /** P0-C：检测标准号，如 GB/T 8929 */
   test_method?: string | null;
+  /** V6.8 S3-1：化验方法重复性 r（隔离更新，不传不清零；只接受有限正数或 null） */
+  repeatability_r?: number | null;
+  /** V6.8 S3-1：重复性说明（隔离更新，不传不清零） */
+  repeatability_note?: string | null;
   /** P0-C：别名 JSON 数组字符串，如 '["TIC-1101"]' */
   aliases_json?: string | null;
   /** P6-2：单调约束 JSON 字符串，如 '{"true_density":1,"CTE_value":-1}'（隔离更新，不传不清零） */
@@ -973,6 +982,10 @@ export class GraphRepository {
     if (params.test_method !== undefined) {
       db.prepare('UPDATE field_dictionary SET test_method = ? WHERE field_code = ?')
         .run(params.test_method ?? null, params.field_code);
+    }
+    // V6.8 S3-1：化验方法重复性同样隔离更新（不传不清零；只接受有限正数或 null，非法值抛错）。
+    if (params.repeatability_r !== undefined || params.repeatability_note !== undefined) {
+      setFieldRepeatability(db, params.field_code, params.repeatability_r, params.repeatability_note);
     }
     if (params.aliases_json !== undefined) {
       db.prepare('UPDATE field_dictionary SET aliases_json = ? WHERE field_code = ?')

@@ -52,6 +52,8 @@ export interface PackFieldDict {
   constraint_type?: string; description: string | null; monotonic_json?: string | null;
   is_steady_key?: number; precision_abs?: number | null; test_method?: string | null; aliases_json?: string | null;
   process_code?: string | null;
+  /** V6.8 S3-1：化验方法重复性 r（与字段同单位）与说明；缺省 = 包不带，导入时不改动现场已有值。 */
+  repeatability_r?: number | null; repeatability_note?: string | null;
 }
 export interface PackFieldClassification { field_code: string; field_category: string; classification: 'A' | 'B' | 'C'; notes?: string | null; }
 export interface PackConstraintRule {
@@ -202,6 +204,19 @@ export const PACK_SCHEMA_VERSION = 1;
  * `node scripts/build-industry-packs.js` 重新生成，用户自己手上导出的旧包会在导入时
  * 被判"内容散列不匹配"。这是明确取舍——旧包**响亮失败**，不会被静默当成有效包收下。
  */
+/** v108 之前的库（老夹具）没有重复性两列：导入导出都按「没有」处理。 */
+function fieldDictionaryHasRepeatability(db: Database.Database): boolean {
+  try {
+    return (db.prepare('PRAGMA table_info(field_dictionary)').all() as Array<{ name: string }>).some(c => c.name === 'repeatability_r');
+  } catch { return false; }
+}
+/** 重复性 r：只接受有限正数，其余（含 0、负数、非数字）一律视为未提供。 */
+export function normalizeRepeatability(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = typeof value === 'number' ? value : parseFloat(String(value));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 export function computePackHash(payload: PackPayload): string {
   return semanticHashRef('pack.content', payload);
 }
@@ -513,6 +528,7 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
     // —— 字段字典（含 monotonic_priors，折叠在 monotonic_json）—————————————
     if (p.field_dictionary && p.field_dictionary.length) {
       const s = stat('field_dictionary');
+      const hasRepeatability = fieldDictionaryHasRepeatability(db);
       if (onlyIfEmpty && tableCount(db, 'field_dictionary') > 0) { s.skipped += p.field_dictionary.length; }
       else for (const f of p.field_dictionary) {
         const fProcessCode = f.process_code ?? pack.manifest.process_code ?? null;
@@ -534,6 +550,13 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
           db.prepare(`INSERT INTO field_dictionary (field_name, unit, data_type, field_category, standard_field_type, sensitivity_level, masking_required, safe_range_min, safe_range_max, constraint_type, description, is_steady_key, precision_abs, test_method, aliases_json, monotonic_json, pack_id, process_code, field_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
             .run(...vals, f.field_code);
           s.inserted++;
+        }
+        // V6.8 S3-1：包里**明确带了**重复性才写（新插入或按 overwrite 覆盖时）；旧包不带这两个键，
+        // 不能把现场在字典管理里改过的值冲成空。非正数 / 非有限值由 v108 触发器在库层挡住。
+        const wrote = !exists || strategy === 'overwrite';
+        if (hasRepeatability && wrote && (f.repeatability_r !== undefined || f.repeatability_note !== undefined)) {
+          db.prepare('UPDATE field_dictionary SET repeatability_r=?, repeatability_note=? WHERE field_code=?')
+            .run(normalizeRepeatability(f.repeatability_r), f.repeatability_note ?? null, f.field_code);
         }
       }
     }
@@ -941,10 +964,13 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
     ? q<any>('SELECT stage_code, stage_name, area_code, sort_order, process_code FROM cp_graph_stage_defs WHERE process_code=? ORDER BY sort_order, stage_code', pc)
     : q<any>('SELECT stage_code, stage_name, area_code, sort_order, process_code FROM cp_graph_stage_defs ORDER BY sort_order, stage_code'))
     .map(r => ({ stage_code: r.stage_code, stage_name: r.stage_name, area_code: r.area_code ?? null, sort_order: r.sort_order ?? 0, process_code: r.process_code ?? null }));
+  // V6.8 S3-1：重复性两列只在 v108 之后的库里存在（q 出错会静默返回空数组，不能直接加列）
+  const repCols = fieldDictionaryHasRepeatability(db) ? ', repeatability_r, repeatability_note' : '';
   const field_dictionary: PackFieldDict[] = (pc
-    ? q<any>('SELECT field_code, field_name, unit, data_type, field_category, standard_field_type, sensitivity_level, masking_required, safe_range_min, safe_range_max, constraint_type, description, is_steady_key, precision_abs, test_method, aliases_json, monotonic_json, process_code FROM field_dictionary WHERE process_code=? ORDER BY field_code', pc)
-    : q<any>('SELECT field_code, field_name, unit, data_type, field_category, standard_field_type, sensitivity_level, masking_required, safe_range_min, safe_range_max, constraint_type, description, is_steady_key, precision_abs, test_method, aliases_json, monotonic_json, process_code FROM field_dictionary ORDER BY field_code'))
-    .map(r => ({ field_code: r.field_code, field_name: r.field_name, unit: r.unit ?? null, data_type: r.data_type || 'number', field_category: r.field_category ?? null, standard_field_type: r.standard_field_type ?? null, sensitivity_level: r.sensitivity_level || 'medium', masking_required: r.masking_required ?? 0, safe_range_min: r.safe_range_min ?? null, safe_range_max: r.safe_range_max ?? null, constraint_type: r.constraint_type || 'soft', description: r.description ?? null, is_steady_key: r.is_steady_key ?? 0, precision_abs: r.precision_abs ?? null, test_method: r.test_method ?? null, aliases_json: r.aliases_json ?? null, monotonic_json: r.monotonic_json ?? null, process_code: r.process_code ?? null }));
+    ? q<any>('SELECT field_code, field_name, unit, data_type, field_category, standard_field_type, sensitivity_level, masking_required, safe_range_min, safe_range_max, constraint_type, description, is_steady_key, precision_abs, test_method, aliases_json, monotonic_json, process_code' + repCols + ' FROM field_dictionary WHERE process_code=? ORDER BY field_code', pc)
+    : q<any>('SELECT field_code, field_name, unit, data_type, field_category, standard_field_type, sensitivity_level, masking_required, safe_range_min, safe_range_max, constraint_type, description, is_steady_key, precision_abs, test_method, aliases_json, monotonic_json, process_code' + repCols + ' FROM field_dictionary ORDER BY field_code'))
+    .map(r => ({ field_code: r.field_code, field_name: r.field_name, unit: r.unit ?? null, data_type: r.data_type || 'number', field_category: r.field_category ?? null, standard_field_type: r.standard_field_type ?? null, sensitivity_level: r.sensitivity_level || 'medium', masking_required: r.masking_required ?? 0, safe_range_min: r.safe_range_min ?? null, safe_range_max: r.safe_range_max ?? null, constraint_type: r.constraint_type || 'soft', description: r.description ?? null, is_steady_key: r.is_steady_key ?? 0, precision_abs: r.precision_abs ?? null, test_method: r.test_method ?? null, aliases_json: r.aliases_json ?? null, monotonic_json: r.monotonic_json ?? null, process_code: r.process_code ?? null,
+      ...(r.repeatability_r != null || r.repeatability_note != null ? { repeatability_r: r.repeatability_r ?? null, repeatability_note: r.repeatability_note ?? null } : {}) }));
   // #26：字段分级/物理极值/约束规则三表无 process_code 列，但 field_code/param_code 全局唯一
   // （#38 Layer2 未放宽），工艺归属经 field_dictionary.process_code 派生。按工艺导出（pc）时
   // 仅取属于本工艺的条目，避免「导出当前工艺」误打包他工艺的分级/极值/规则（跨工艺污染）。

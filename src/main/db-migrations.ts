@@ -92,6 +92,7 @@ export { migrateV104ForTest, V104_REVERSE_SQL } from './migrations/v104';
 export { migrateV105ForTest, V105_REVERSE_SQL } from './migrations/v105';
 export { migrateV106ForTest, V106_REVERSE_SQL } from './migrations/v106';
 export { migrateV107ForTest, V107_REVERSE_SQL } from './migrations/v107';
+export { migrateV108ForTest, V108_REVERSE_SQL } from './migrations/v108';
 
 /**
  * 注册表最新版本（= 全新库建成 / 存量库升级完成后应达到的 user_version）。

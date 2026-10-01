@@ -39,6 +39,9 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.8 S3-1：v108 给字段字典加化验方法重复性两列与两道正数校验触发器；产物＝两列都在且两道触发器都在。
+      108: { drop: mig.V108_REVERSE_SQL,
+             check: "SELECT 1 WHERE (SELECT COUNT(*) FROM pragma_table_info('field_dictionary') WHERE name IN ('repeatability_r','repeatability_note'))=2 AND (SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('trg_field_dictionary_repeatability_insert','trg_field_dictionary_repeatability_update'))=2" },
       // V6.8 Z1 R14：v107 重建正式衡算两道契约触发器，去掉发起人≠批准人；产物＝两道触发器在且不含该条件。
       107: { drop: mig.V107_REVERSE_SQL,
              check: "SELECT 1 WHERE (SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('trg_reconciliation_v2_active_contract','trg_reconciliation_v2_update_contract') AND sql NOT LIKE '%requested_by_user_id=NEW.approved_by_user_id%')=2" },

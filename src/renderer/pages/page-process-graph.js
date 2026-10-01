@@ -674,6 +674,7 @@ async function _pgInitGraph() {
   // Q4：初始化后检查返回按钮
   _pgCheckReturnBtn();
   await _pgConsumePendingTaskOverlay();
+  await _pgConsumePendingConfigCheck();
 }
 
 // ── 数据加载与渲染 ──────────────────────────────────────────────────────────
@@ -1200,6 +1201,21 @@ window.pgToggleReplay = async function () {
   await _pgLoadReplayTimeline(_pgOverlaySnapshotId);
 };
 /** Z1 ㊽：消费来自任务页的「在流程图上查看本任务数据」 */
+// V6.8 S3-7：驾驶舱「图谱可用于分析：还缺 N 项」点进来——切到该工艺，切到组态视图并打开「组态检查」逐项清单。
+async function _pgConsumePendingConfigCheck() {
+  var pending = window._pgPendingConfigCheck;
+  window._pgPendingConfigCheck = null;
+  var processCode = pending && typeof pending.processCode === 'string' ? pending.processCode : '';
+  if (!processCode) return;
+  if (processCode !== _pgCurrentProcessCode) {
+    var sel = document.getElementById('pgProcessFilter');
+    if (sel) sel.value = processCode;
+    await pgOnProcessFilterChange(processCode);
+  }
+  if (_pgViewMode !== 'config' && _pgIsViewAllowed('config')) { _pgViewMode = 'config'; _pgApplyViewMode(); }
+  await window.pgRunConfigCheck();
+}
+
 async function _pgConsumePendingTaskOverlay() {
   var taskId = Number(window._pgPendingTaskOverlayId || 0);
   window._pgPendingTaskOverlayId = null;
@@ -6177,7 +6193,8 @@ function _pgDictRenderFieldPanel() {
       '<td style="padding:4px 5px;font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#6B7280);white-space:nowrap">' + escapeHtml(t(CAT_LABEL[f.field_category]) || f.field_category || '—') + '</td>' +
       '<td style="padding:4px 5px;font-size:calc(9px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);white-space:nowrap">' +
         (f.precision_abs != null ? '±' + f.precision_abs : '') +
-        (f.test_method ? '<br>' + escapeHtml(f.test_method.slice(0, 12)) : '') + '</td>' +
+        (f.test_method ? '<br>' + escapeHtml(f.test_method.slice(0, 12)) : '') +
+        (f.repeatability_r != null ? '<br><span title="' + escapeHtml(t('化验方法重复性 r') + (f.repeatability_note ? '：' + f.repeatability_note : '')) + '">r=' + escapeHtml(String(f.repeatability_r)) + '</span>' : '') + '</td>' +
       '<td style="padding:4px 5px;text-align:center">' + badge(f.is_steady_key ? '✓' : '—', !!f.is_steady_key, t('参与稳态窗判定的关键字段（数据导入中心识别稳态时使用）')) + '</td>' +
       '<td style="padding:4px 5px;text-align:center">' + badge(monoCount ? t('单调·{n}', { n: monoCount }) : '—', !!monoCount, t('单调影响：本特征对预测目标的单调方向约束')) + '</td>' +
       '<td style="padding:4px 5px;text-align:center">' + (isLabelCat ? badge(lagVal > 0 ? lagVal + 'min' : '—', lagVal > 0, t('时滞：该质量指标对应多少分钟前的工艺状态')) : '<span style="color:var(--color-text-muted,#5C6A7F);font-size:calc(10px * var(--font-scale))">—</span>') + '</td>' +
@@ -6277,6 +6294,13 @@ function _pgDictFieldFormHtml(entry) {
           ['GB/T 8929', 'GB/T 384', 'GB/T 268', 'GB/T 2541', 'GB/T 2001', 'GB/T 2007', 'GB/T 3536', 'GB/T 4929', 'SH/T 0246', 'SH/T 0604', 'ASTM D2638', 'ASTM D5004', 'ASTM D6791']
             .map(function(s){ return '<option value="' + s + '">'; }).join('') +
         '</datalist></div>' +
+    '</div>' +
+    // V6.8 S3-1：化验方法重复性 r（数据引擎工程精度门的容差；不填 = 该指标不能作为模型上岗目标）
+    '<div style="display:flex;gap:6px;margin-bottom:6px;align-items:flex-end">' +
+      '<div style="flex:1">' + _pgDictLabel(t('方法重复性 r（可选，与字段同单位）')) +
+        '<input class="form-input" id="pgDictFldRepeatability" type="number" step="any" min="0" placeholder="' + t('如 0.0005') + '" value="' + (e.repeatability_r != null ? e.repeatability_r : '') + '" style="font-size:calc(11px * var(--font-scale))"></div>' +
+      '<div style="flex:2">' + _pgDictLabel(t('重复性说明（可选：方法、适用范围、是否经化验室确认）')) +
+        '<input class="form-input" id="pgDictFldRepeatabilityNote" maxlength="500" placeholder="' + t('如 GB/T 1884 透明样，化验室已确认') + '" value="' + escapeHtml(e.repeatability_note || '') + '" style="font-size:calc(11px * var(--font-scale))"></div>' +
     '</div>' +
     '<div style="margin-bottom:6px">' + _pgDictLabel(t('别名（可选，逗号分隔）')) +
       '<input class="form-input" id="pgDictFldAliases" placeholder="' + t('如 TIC-1101, 顶温') + '" value="' + escapeHtml(aliasStr) + '" style="font-size:calc(11px * var(--font-scale));width:100%;box-sizing:border-box"></div>' +
@@ -6441,6 +6465,11 @@ window.pgDictSaveFieldEditor = async function() {
   var cat = _catHidden ? _catHidden.value : ((document.getElementById('pgDictFldCat') || {}).value || 'process');
   var precRaw = parseFloat(((document.getElementById('pgDictFldPrecision') || {}).value || '').trim());
   var method = (((document.getElementById('pgDictFldMethod') || {}).value || '').trim()) || null;
+  // V6.8 S3-1：重复性 r 显式 parseFloat；填了但不是正数 → 当场拦下（服务端同样拒绝），留空 = 未提供
+  var repText = ((document.getElementById('pgDictFldRepeatability') || {}).value || '').trim();
+  var repRaw = repText ? parseFloat(repText) : null;
+  if (repText && !(isFinite(repRaw) && repRaw > 0)) { showToast(t('方法重复性 r 必须是大于 0 的数值；不知道时请留空'), 'error'); return; }
+  var repNote = (((document.getElementById('pgDictFldRepeatabilityNote') || {}).value || '').trim()) || null;
   var aliasRaw = (((document.getElementById('pgDictFldAliases') || {}).value || '').trim());
   var aliasArr = aliasRaw ? aliasRaw.split(/[,，]+/).map(function(s){ return s.trim(); }).filter(Boolean) : null;
   var fluidRaw = (((document.getElementById('pgDictFldFluid') || {}).value || '').trim());
@@ -6483,6 +6512,8 @@ window.pgDictSaveFieldEditor = async function() {
     field_code: code, field_name: name, unit: unit, field_category: cat,
     precision_abs: isNaN(precRaw) ? null : precRaw,
     test_method: method,
+    repeatability_r: repRaw,
+    repeatability_note: repNote,
     aliases_json: aliasArr ? JSON.stringify(aliasArr) : null,
     fluid: fluidRaw || null, phase_hint: phaseHint,
     is_computed: isComputed ? 1 : 0, compute_expr: computeExpr,

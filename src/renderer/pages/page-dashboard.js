@@ -148,6 +148,7 @@ async function _loadDashboard() {
     ['dictCount', _fetchFieldDictCount], ['ruleCount', _fetchRuleCount],
     ['sceneRaw', function () { return window.api.dashboard.sceneSummary(); }],
     ['startup', _fetchStartupState],
+    ['graphReady', _fetchGraphReadiness],
   ];
   var results = await Promise.allSettled(FETCHES.map(function (entry) { return entry[1](); }));
   var d = {};
@@ -176,6 +177,7 @@ async function _loadDashboard() {
   body.innerHTML =
     '<div class="dash-grid">' +
       _startupChecklistCard(d.startup, isOperator) +
+      _graphReadinessLine(d.graphReady) +
       _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) +
       _pipelineCard(tasks) +
       '<div class="dash-main-area">' +
@@ -1000,6 +1002,49 @@ async function _fetchStartupState() {
   return state;
 }
 
+// ── V6.8 S3-7：一行「图谱可用于分析」──────────────────────────────────────────
+// 只看基础就绪（拓扑 / 边分类 / 测点 / 计量质量 / 外发治理，E4 的 base_readiness_status），不看模型覆盖等进阶项。
+// 每个已登记工艺一行：就绪显示 ✓；否则「还缺 N 项」，点击直达该工艺的组态检查逐项清单。读不到就不显示（不虚报就绪）。
+async function _fetchGraphReadiness() {
+  var pr = await window.api.graph.listProcesses();
+  var list = (pr && pr.ok && Array.isArray(pr.data)) ? pr.data : (Array.isArray(pr) ? pr : []);
+  var out = [];
+  for (var i = 0; i < list.length && i < 6; i++) {
+    var p = list[i] || {};
+    var code = typeof p === 'string' ? p : (p.process_code || '');
+    if (!code) continue;
+    try {
+      var r = await window.api.graph.getReadiness(code);
+      if (r && r.ok && r.data) out.push({ process_code: code, process_name: (typeof p === 'object' && (p.process_name || p.name)) || code, data: r.data });
+    } catch (e) { /* 单个工艺读不到：不显示该行 */ }
+  }
+  return out;
+}
+
+/** 纯函数：由就绪度结果算出一行的显示（便于测试）。缺项 = 基础检查里状态为 BLOCKED 或 WARNING 的项。 */
+window.dashGraphReadinessRow = function (entry) {
+  var data = (entry && entry.data) || {};
+  var baseKeys = { TOPOLOGY_SCOPE: true, EDGE_CLASSIFICATION: true, MEASUREMENT_BINDING: true, MEASUREMENT_QUALITY: true, EXTERNAL_GOVERNANCE: true };
+  var checks = Array.isArray(data.checks) ? data.checks : [];
+  var missing = checks.filter(function (c) { return baseKeys[c && c.key] && (c.status === 'BLOCKED' || c.status === 'WARNING'); }).length;
+  var ready = data.base_readiness_status === 'READY' && missing === 0;
+  return { process_code: entry && entry.process_code, process_name: entry && entry.process_name, ready: ready, missing: ready ? 0 : Math.max(missing, 1) };
+};
+
+function _graphReadinessLine(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return '';
+  var rows = entries.map(function (entry) {
+    var row = window.dashGraphReadinessRow(entry);
+    var name = escapeHtml(String(row.process_name || row.process_code || ''));
+    return row.ready
+      ? '<span style="margin-right:14px"><span style="color:var(--success)">✓</span> ' + name + ' ' + escapeHtml(t('图谱可用于分析')) + '</span>'
+      : '<button class="btn btn-outline btn-sm" style="margin-right:8px" ' + gwAction('dash.graphReadinessCheck', row.process_code) + '>' +
+          name + ' ' + escapeHtml(t('图谱还缺 {n} 项', { n: row.missing })) + '</button>';
+  }).join('');
+  return '<div class="gw-card" id="dashGraphReadiness" style="padding:8px 14px;margin-bottom:10px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:calc(13px * var(--font-scale))">' +
+    '<span style="font-weight:600;margin-right:10px">' + escapeHtml(t('图谱可用于分析')) + '</span>' + rows + '</div>';
+}
+
 /** 纯函数：由状态算出清单五项（便于测试）。 */
 window.dashStartupChecklist = function (state) {
   state = state || {};
@@ -1191,6 +1236,10 @@ function _capabilityCard(capData) {
 gwRegisterActions({
   // S1-6 开工清单直达按钮
   'dash.startup.license': function () { switchPage('page-license-center'); },
+  'dash.graphReadinessCheck': function (processCode) {
+    window._pgPendingConfigCheck = { processCode: String(processCode || '') };
+    switchPage('page-process-graph');
+  },
   'dash.startup.pack': function () { if (typeof window.onboardingOpen === 'function') window.onboardingOpen({ sourcePage: 'page-dashboard' }); },
   'dash.startup.model': function () {
     switchPage('page-settings');

@@ -3,7 +3,7 @@
     "pack_id": "builtin-fcc",
     "pack_name": "催化裂化 FCC 标准装置（预制模板）",
     "industry": "fcc_catalytic_cracking",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "fcc",
@@ -440,7 +440,10 @@
         "safe_range_min": 0.88,
         "safe_range_max": 0.95,
         "description": "VGO 原料20℃密度检验值",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "test_method": "GB/T 1884（密度计法，20℃）",
+        "repeatability_r": 0.0005,
+        "repeatability_note": "参考值，未经化验室确认"
       },
       {
         "field_code": "fcc_rm_vgo_ccr",
@@ -452,7 +455,10 @@
         "safe_range_min": 0,
         "safe_range_max": 6,
         "description": "VGO 康氏残炭值，关联再生烧焦负荷",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "test_method": "GB/T 17144（微量残炭法）",
+        "repeatability_r": null,
+        "repeatability_note": "按标准重复性公式取本厂常见水平，待化验室给定"
       },
       {
         "field_code": "fcc_rm_vgo_sulfur",
@@ -464,7 +470,10 @@
         "safe_range_min": 0,
         "safe_range_max": 2,
         "description": "VGO 硫含量，影响产品硫分与烟气SOx",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "test_method": "GB/T 17040（能量色散 X 射线荧光）",
+        "repeatability_r": null,
+        "repeatability_note": "按标准重复性公式取本厂常见水平，待化验室给定"
       },
       {
         "field_code": "fcc_rm_vgo_metal",
@@ -476,7 +485,10 @@
         "safe_range_min": 0,
         "safe_range_max": 30,
         "description": "镍钒含量，毒化催化剂活性",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "test_method": "ICP 法（标准号待化验室确认）",
+        "repeatability_r": null,
+        "repeatability_note": "待化验室给定"
       },
       {
         "field_code": "fcc_rm_air_o2",
@@ -500,7 +512,10 @@
         "safe_range_min": 88,
         "safe_range_max": 95,
         "description": "催化汽油研究法辛烷值，核心产品质量指标",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "test_method": "GB/T 5487（研究法辛烷值）",
+        "repeatability_r": 0.2,
+        "repeatability_note": "参考值，未经化验室确认；GB/T 5487 重复性"
       },
       {
         "field_code": "fcc_prod_gasoline_sulfur",
@@ -512,7 +527,10 @@
         "safe_range_min": 0,
         "safe_range_max": 50,
         "description": "催化汽油硫含量，国VI排放约束",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "test_method": "SH/T 0689（紫外荧光法）",
+        "repeatability_r": null,
+        "repeatability_note": "重复性随含量变化：按 SH/T 0689 重复性公式取本厂常见含量水平，待化验室给定"
       },
       {
         "field_code": "fcc_prod_lco_density",
@@ -524,7 +542,10 @@
         "safe_range_min": 0.9,
         "safe_range_max": 0.96,
         "description": "轻循环油密度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "test_method": "GB/T 1884（密度计法）",
+        "repeatability_r": 0.0005,
+        "repeatability_note": "参考值，未经化验室确认；透明样 0.0005 g/cm³，不透明样 0.0006 g/cm³"
       },
       {
         "field_code": "fcc_prod_lco_cetane",
@@ -536,7 +557,10 @@
         "safe_range_min": 18,
         "safe_range_max": 30,
         "description": "轻循环油十六烷指数",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "test_method": "GB/T 11139（计算法十六烷指数）",
+        "repeatability_r": null,
+        "repeatability_note": "由密度与馏程误差传递，待化验室给定"
       },
       {
         "field_code": "fcc_prod_lpg_c3c4",
@@ -548,7 +572,10 @@
         "safe_range_min": 90,
         "safe_range_max": 99,
         "description": "液化气中 C3+C4 组分含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "test_method": "SH/T 0230（气相色谱法）",
+        "repeatability_r": null,
+        "repeatability_note": "待化验室给定"
       },
       {
         "field_code": "fcc_prod_slurry_density",
@@ -560,7 +587,10 @@
         "safe_range_min": 1,
         "safe_range_max": 1.15,
         "description": "主分馏塔底油浆密度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "test_method": "GB/T 1884（密度计法）",
+        "repeatability_r": 0.0006,
+        "repeatability_note": "参考值，未经化验室确认；不透明样"
       },
       {
         "field_code": "fcc_prod_slurry_ash",
@@ -572,7 +602,10 @@
         "safe_range_min": 0,
         "safe_range_max": 0.3,
         "description": "油浆灰分（催化剂细粉含量）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "test_method": "GB/T 508（灰分）",
+        "repeatability_r": null,
+        "repeatability_note": "重复性随含量分段，待化验室给定"
       },
       {
         "field_code": "fcc_raw_rm_fcc_vgo_amount",
@@ -1843,5 +1876,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:e9f0cd4a966a75df4a5fc6225d2c92e79d2ea905f3c8515add9d0c195b163f85"
+  "sha256": "semantic-sha256:v1:pack.content:f9c276701dcf7262f386bd2318ccab5219835437d0b530f1e340cfcb101f578b"
 }

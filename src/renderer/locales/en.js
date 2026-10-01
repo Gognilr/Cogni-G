@@ -661,6 +661,14 @@ window.__I18N_EN = {
   '沙盘培训使用演示数据，只在训练沙箱里开放，避免与真实生产数据混在一起。请到「系统设置 → 训练沙箱」进入沙箱后再使用。':
     'Sandbox Training uses demo data and is only available inside the training sandbox, so it never mixes with real production data. Go to System Settings → Training Sandbox and enter the sandbox to use it.',
   '前往训练沙箱': 'Go to Training Sandbox',
+  '化验方法重复性 r': 'Test-method repeatability r',
+  '图谱可用于分析': 'Graph ready for analysis',
+  '图谱还缺 {n} 项': 'Graph is missing {n} item(s)',
+  '方法重复性 r（可选，与字段同单位）': 'Method repeatability r (optional, same unit as the field)',
+  '如 0.0005': 'e.g. 0.0005',
+  '重复性说明（可选：方法、适用范围、是否经化验室确认）': 'Repeatability note (optional: method, scope, whether confirmed by the lab)',
+  '如 GB/T 1884 透明样，化验室已确认': 'e.g. GB/T 1884 transparent samples, confirmed by the lab',
+  '方法重复性 r 必须是大于 0 的数值；不知道时请留空': 'Method repeatability r must be a number greater than 0; leave it blank if unknown',
 
   // ── 导航条目 / 页面标题 ──
   '分析任务中心': 'Task Center',

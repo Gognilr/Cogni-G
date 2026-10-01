@@ -3,7 +3,7 @@
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
 <!-- current-baseline:active-status=docs/V6.8/list.md -->
-<!-- current-baseline:migration-head=107 -->
+<!-- current-baseline:migration-head=108 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
 <!-- current-baseline:gateway-electron=43.2.0 -->
@@ -17,7 +17,7 @@
 | 唯一活跃任务状态源 | `docs/V6.8/list.md`（回到本义：导入减负、ML 解绑与脱敏逐项可见，2026-09-23 启用） | 任务领项、四轴状态与完成记录；方案与事实底账为 `docs/V6.8/业务调整决策与解决方案.md` |
 | 上一战线 | `docs/V6.7/list.md`（界面一致性与首客全链验收，2026-09-23 归档） | 只作历史实现与外部待证边界来源，不再领项；其第三/四轴结论原样继承。仍有效的遗留账（J86 残留、Gate 4 许可缺口、导入幂等、验收取证欠账）按 V6.8 list §5 承接 |
 | 更早战线 | `docs/V6.6/list.md`（2026-09-12 归档）、`docs/V6.5/list.md`（2026-09-07 归档） | 同上；更早的 `docs/V6.3/list.md` 中 `F1` 仍 `⏸`，不外推现场/发布结论 |
-| 数据库迁移 head | `v107` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v94 为 R43 生产证据快照阻断首因/维度只读投影，v96 为 J30 登记 winfeat.v2 特征契约（化验配对样本按时滞时段取特征）并弃用 v1；v95 为 R42 生命周期 `LEGACY_V1` 第五态与存量归一化，v97 为 J49 给原料/产品/中间产物三张任务值表补窗口标准差列，v98 为 J53 给中间产物值表补 `data_source`/`sampled_at` 两列。v99 为 J58 建 `cdp_export_contexts` 离线外发上下文表；v100 为 J82 建立开发态 synthetic v2 证据快照的受控删除边界；v101 为 V6.8 B2 建立恒 `BLOCKED` 的文件来源任务证据快照，单独冻结文件回执、逐值血缘与导入声明，不替代 C1 生产准入快照；v102 为 V6.8 B3 建立映射 revision 撤销记录及受影响回执/任务标记；v103 为 V6.8 B4 建立文件来源任务的批次事后对齐结果与歧义待复核台账，不改变恒 `BLOCKED` 文件来源快照；v104 为 V6.8 B5 建立导入回执与任务之间的原子幂等关联。活动用户库与本轮开发临时库均以源码 head 为准，未把隔离测试库外推为生产现场结论 v101–v104 为 V6.8 B2–B5；v105 为 V6.8 B3 补：操作员确认「不导入此列」的版本化忽略清单；v106 为 V6.8 Z1 R13：撤除模型治理三道职责分离触发器（单机不设第二审批人）；v107 为 V6.8 Z1 R14：正式衡算两道契约触发器去掉「发起人≠批准人」。 |
+| 数据库迁移 head | `v108` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v94 为 R43 生产证据快照阻断首因/维度只读投影，v96 为 J30 登记 winfeat.v2 特征契约（化验配对样本按时滞时段取特征）并弃用 v1；v95 为 R42 生命周期 `LEGACY_V1` 第五态与存量归一化，v97 为 J49 给原料/产品/中间产物三张任务值表补窗口标准差列，v98 为 J53 给中间产物值表补 `data_source`/`sampled_at` 两列。v99 为 J58 建 `cdp_export_contexts` 离线外发上下文表；v100 为 J82 建立开发态 synthetic v2 证据快照的受控删除边界；v101 为 V6.8 B2 建立恒 `BLOCKED` 的文件来源任务证据快照，单独冻结文件回执、逐值血缘与导入声明，不替代 C1 生产准入快照；v102 为 V6.8 B3 建立映射 revision 撤销记录及受影响回执/任务标记；v103 为 V6.8 B4 建立文件来源任务的批次事后对齐结果与歧义待复核台账，不改变恒 `BLOCKED` 文件来源快照；v104 为 V6.8 B5 建立导入回执与任务之间的原子幂等关联。活动用户库与本轮开发临时库均以源码 head 为准，未把隔离测试库外推为生产现场结论 v101–v104 为 V6.8 B2–B5；v105 为 V6.8 B3 补：操作员确认「不导入此列」的版本化忽略清单；v106 为 V6.8 Z1 R13：撤除模型治理三道职责分离触发器（单机不设第二审批人）；v107 为 V6.8 Z1 R14：正式衡算两道契约触发器去掉「发起人≠批准人」；v108 为 V6.8 S3-1：字段字典增加化验方法重复性 r 与说明（数据引擎工程精度门的容差来源，非正数由触发器挡住）。 |
 | ML 服务端口 | `17765` | `src/main/bootstrap.ts` 与 `ml/server.py` |
 | 主应用 Electron 版本 | `43.2.0`（精确锁定） | 根 `package.json` 与 `package-lock.json` |
 | CdpGateway Electron 版本 | `43.2.0`（精确锁定） | `CdpGateway/package.json` 与 `CdpGateway/package-lock.json` |
