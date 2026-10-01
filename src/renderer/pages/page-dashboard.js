@@ -159,7 +159,7 @@ async function _loadDashboard() {
   var tasks = d.tasks, mlHealth = d.mlHealth, driftSt = d.driftSt, modeStats = d.modeStats,
       dpBudget = d.dpBudget, pendingDec = d.pendingDec, pendingFb = d.pendingFb,
       draftRules = d.draftRules, graphStats = d.graphStats, corpusSt = d.corpusSt,
-      sampleSt = d.sampleSt, dictCount = d.dictCount, ruleCount = d.ruleCount;
+      sampleSt = d.sampleSt, dictCount = d.dictCount, ruleCount = d.ruleCount, graphReady = d.graphReady;
   var sceneRaw = d.sceneRaw;
   var scene = (sceneRaw && sceneRaw.ok) ? sceneRaw.data : null;
 
@@ -177,7 +177,7 @@ async function _loadDashboard() {
   body.innerHTML =
     '<div class="dash-grid">' +
       _startupChecklistCard(d.startup, isOperator) +
-      _graphReadinessLine(d.graphReady) +
+      _graphReadinessLine(graphReady) +
       _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) +
       _pipelineCard(tasks) +
       '<div class="dash-main-area">' +

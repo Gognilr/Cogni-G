@@ -15,8 +15,10 @@ const engine = fs.readFileSync(path.join(root, 'ml/engines/gpbo.py'), 'utf8');
 assert(ipc.includes("ipcErr('PROCESS_CODE_REQUIRED'"), '主动采样必须阻断缺失 processCode');
 assert(ipc.includes('(process_code = ? OR process_code IS NULL)'), '字段边界必须按工艺过滤');
 assert(ipc.includes('t.process_code = ? AND v.actual_value IS NOT NULL'), '步限基准必须来自同工艺权威实测值');
-assert(preload.includes('processCode?: string; currentValues?: Record<string, number>'), 'preload 必须暴露新契约');
-assert(page.includes("processCode: _mlCurrentProcessCode || 'needle_coke'"), '真实 UI 必须传递当前工艺');
+// V6.8 S2-3（R18）：研究页签连同「主动采样」入口已移除，preload 出口按 R-C 撤下；主进程 handler 与 ML 引擎保留给
+// S3 数据引擎调用。原两条「preload 暴露新契约 / 页面传当前工艺」升级为守「已撤出」，上面的服务端工艺边界断言照旧。
+assert(!/suggestSampling\s*:/.test(preload), 'R18：研究页签已移除，preload 不得再暴露 ml.suggestSampling');
+assert(!/\.suggestSampling\(/.test(page), 'R18：模型治理页不得再调用主动采样');
 assert(server.includes("result = _suggest_sampling_handler(_te, payload)"), 'ML 路由必须使用按 process_code 选出的局部引擎');
 assert(engine.includes("'optimizer_generated': True"), '优化器建议必须携带显式来源标记，供 N2 安全门识别');
 

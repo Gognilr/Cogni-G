@@ -42,6 +42,9 @@ function freshDb(database, dir, name) {
 
 app.whenReady().then(async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-s24-'));
+  // ③ 读的是 app.getPath('userData') 下有没有主库。不隔离就会读到本机 %APPDATA%\Electron 里的遗留库，
+  // 把「未打包 → 仍要问」误判成「主库已存在 → 跳过」（2026-10-01 Windows 本机实测；干净容器里恰好没有这份库）。
+  app.setPath('userData', path.join(tmpDir, 'userData'));
   try {
     delete process.env.COGNIG_RUNTIME_MODE;
     const database = require(path.join(root, 'dist', 'main', 'database'));

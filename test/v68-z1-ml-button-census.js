@@ -99,7 +99,8 @@ async function startIsolatedMl(tempDir) {
 
 async function main() {
   const declared = declaredActions('ml.', ML_SOURCES);
-  assert(declared.size >= 60, `声明的 ml.* action 只扫到 ${declared.size} 个，扫描口径失效`);
+  // 口径下限：V6.8 S2-3（R18）删除研究页签 42 个动作注册后实测 45 个；下限只防扫描器失效（扫到个位数），不随删减抬高
+  assert(declared.size >= 40, `声明的 ml.* action 只扫到 ${declared.size} 个，扫描口径失效`);
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-v68-ml-census-'));
   const packFile = path.join(ROOT, 'resources', 'industry-packs', 'needle-coke-demo.cgpack');
   let ml, app, userData, eng;

@@ -150,11 +150,12 @@ async function waitForStartupToSettle(win) {
 }
 
 async function waitForReadinessCards(win) {
-  await win.waitForFunction(() => {
+  // 回调在页面里执行，拿不到 Node 侧常量：卡片数必须作为参数传进去（此前直接引用 → 页面内 ReferenceError）
+  await win.waitForFunction((expectedCount) => {
     const panel = document.getElementById('mlReadinessPanel');
-    return panel && panel.querySelectorAll('.ml-readiness-card').length === READINESS_CARD_COUNT
+    return panel && panel.querySelectorAll('.ml-readiness-card').length === expectedCount
       && !String(panel.textContent || '').includes('正在聚合能力证据');
-  }, undefined, { timeout: 60000 });
+  }, READINESS_CARD_COUNT, { timeout: 60000 });
 }
 
 async function readReadinessCards(win) {
