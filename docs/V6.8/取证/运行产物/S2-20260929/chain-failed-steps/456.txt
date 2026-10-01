@@ -1,0 +1,6 @@
+$ .\ml\.venv\Scripts\python.exe test\v68-d1-temporal-backtest.py
+
+--- stderr ---
+bash: line 1: .ml.venvScriptspython.exe: command not found
+
+exit=127

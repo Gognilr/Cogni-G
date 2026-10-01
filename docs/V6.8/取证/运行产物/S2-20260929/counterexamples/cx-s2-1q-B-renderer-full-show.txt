@@ -1,0 +1,10 @@
+# 反例 cx-s2-1q-B-renderer-full-show：src/renderer/app.js 执行 sed 's/var FEATURE_STRICT_WHEN_PACKAGED_PRODUCTION = \['scaleup'\];/var FEATURE_STRICT_WHEN_PACKAGED_PRODUCTION = [];/'（changed=yes），跑 test/v68-s2-scaleup-strict.js
+# sha256 before=3c7fd87f14964a98654d55950b003805a5144b616e7242598e4cbb64b6af0aa8
+  ✗ ① 打包版正式模式无证 → 放大推演隐；打包 / 模式未知 → 隐（fail-closed）
+  ✓ ② 该放的仍放：未打包无证显、演示 / 开发模式无证显、旗舰显、不含键的证隐
+  ✓ ③ 只收紧 scaleup：其它分层功能在打包版正式模式无证时仍全显
+  ✓ ④ 服务层同口径：打包版正式模式无证拒绝 scaleup（人话），其余情形照旧
+  ✗ ⑤ 两侧清单一致；运行模式取到后重新套用显隐
+[V68-S2-SCALEUP-STRICT] 3/5 通过
+exit=1
+# restored_identical=yes

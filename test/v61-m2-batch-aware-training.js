@@ -27,6 +27,8 @@ assert(/同一生产批次跨训练\/验证集；已阻断/.test(training), '跨
 assert(/not c\.startswith\('_'\)/.test(training), 'Python 特征推断不得吸收下划线身份元数据');
 assert(/getConfiguredMlValidation\(pc\)/.test(ipc), '归档训练重派生 schema 时必须保留按工艺配置的验证策略');
 assert(/configuredValidationByProcess/.test(trainingIpc), '验证策略必须按工艺保存，禁止被归档训练静默重置');
-assert(/field = '_production_batch_id'/.test(monitor) && /field\.readOnly = mode === 'group_batch'/.test(monitor),
-  'group_batch UI 必须固定真实生产批次元数据，不允许填写任意业务列');
+// V6.8 S2-3（R18，2026-09-30）：「指标 Schema」研究页签整段删除，前端不再提供验证策略与分组字段的填写入口；
+// 「group_batch 只能按真实生产批次分组」由上方 training.py 的服务端断言守，这里改守「前端没有任何可填分组列的入口」。
+assert(!/mlValidationGroupField|validation_group_field|id="mlValidationMode"/.test(monitor),
+  'R18：前端不得再提供可填写的验证分组字段（group_batch 只能固定真实生产批次元数据）');
 console.log('V6.1 M2 batch-aware training checks passed');

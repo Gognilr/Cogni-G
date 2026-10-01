@@ -1,0 +1,10 @@
+# 反例 cx-s2-1q-A-service-demo-pass：dist/services/license-service.js 第 184 行把打包版正式模式无证拒绝改成 if (false)（恢复演示态放行），跑 test/v68-s2-scaleup-strict.js
+# sha256 before=5b668ebae346199d581a8a9a22e2d4799b7657efca5d4dbc034279efdc9eeb5c
+  ✓ ① 打包版正式模式无证 → 放大推演隐；打包 / 模式未知 → 隐（fail-closed）
+  ✓ ② 该放的仍放：未打包无证显、演示 / 开发模式无证显、旗舰显、不含键的证隐
+  ✓ ③ 只收紧 scaleup：其它分层功能在打包版正式模式无证时仍全显
+  ✗ ④ 服务层同口径：打包版正式模式无证拒绝 scaleup（人话），其余情形照旧
+  ✓ ⑤ 两侧清单一致；运行模式取到后重新套用显隐
+[V68-S2-SCALEUP-STRICT] 4/5 通过
+exit=1
+# restored_identical=yes

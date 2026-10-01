@@ -1,0 +1,13 @@
+# 反例 rv-1-A-save-unchecked：dist/services/model-config-service.js 执行 sed 's/(0, local_endpoint_policy_1.assertLocalEndpoint)(merged.endpoint_url);/void 0;/'（changed=yes），跑 test/v68-rv1-local-endpoint.js
+# sha256 before=3666f1bc1b5078d28eb7fb59d57418d4033ea6f1fb35deccb94ecf84077e8275
+  ✓ ① 判定：回环 / 私网 / ULA / 映射通过；公网、边界外、主机名、非 http(s) 不通过
+  ✗ ② 保存：本地填外网 → 拒；填内网 IP → 通过；坏配置可停用不可启用；云端不受影响
+  ✓ ③ 测试连接：本地端点在外网 → 失败、人话、零 HTTP
+  ✓ ④ DPO：启用的「本地」provider 端点在外网 → 拒，零 HTTP
+  ✓ ⑤ 日志抽取：「本地」端点在外网 → 服务拒、IPC 人话、零 HTTP
+  ✓ ⑥ local:ping：外网地址拒绝且零 HTTP；本机地址照常探测
+  ✓ ⑦ 主分析链：入口与发送函数内两处校验（源码锁定）
+  ✓ ⑧ 该放行的仍放行：本地端点在本机 → DPO / 抽取各恰好一次、发往本机
+[V68-RV1-LOCAL-ENDPOINT] 7/8 通过
+exit=1
+# restored_identical=yes

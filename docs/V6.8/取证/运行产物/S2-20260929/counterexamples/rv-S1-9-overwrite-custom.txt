@@ -1,0 +1,29 @@
+# 复核反例 rv-S1-9-overwrite-custom：dist/services/prompt-factory-service.js 执行 sed '94s/if (active \&\& active.is_system_seed) {/if (true) {/'（changed=yes），跑 test:v68-s1-prompt-factory
+# sha256 before=3a79275ece13ca76fb363cd9fe62f60728db8cf2c5ba2046915807fc0deb5dd0
+  ✓ ① 新库：五个在用模板的 v1 是「出厂版本 r2」，输出结构不变
+  ✓ ② 渲染结果（无本厂模型参考）不含 SHAP/ML 预测值等必用措辞，含机理主线与边界余量要求
+  ✓ ③ 旧库升级（激活的是出厂版本）：插入新出厂版本并自动切换；旧出厂版本文风段原样保留
+  ✓ ⑥ 幂等：重复启动不再插入新版本
+  ✗ ④ 该挡的仍挡：激活的是客户自建版本 → 不切换、不改写，出现提示；知道了后不再提示；更高出厂版本再提示
+    AssertionError [ERR_ASSERTION]: 客户激活的版本不得被切走
+
+'v3' !== 'v2'
+
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s1-prompt-factory.js:130:14
+    at test (/tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s1-prompt-factory.js:26:15)
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s1-prompt-factory.js:120:11
+  ✗ ⑤ 恢复出厂：激活最新出厂版本，客户版本全部保留
+    AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
++ actual - expected
+
++ '出厂版本 r2'
+- '出厂版本 r3'
+         ^
+
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s1-prompt-factory.js:151:14
+    at test (/tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s1-prompt-factory.js:26:15)
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s1-prompt-factory.js:145:11
+  ✓ ⑦ 恢复出厂 IPC 与激活同一道令牌门槛：无令牌不改任何东西；有令牌才切换
+[V68-S1-PROMPT-FACTORY] 5/7 通过
+exit=1
+# restored_identical=yes

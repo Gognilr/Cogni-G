@@ -37,8 +37,9 @@ async function runInstallationLicenseRepository({
       assert(!onboardingSrc.includes('window.api.demo.install'), '向导不得再安装演示数据（R19）');
       assert(!onboardingSrc.includes("'demo.manage'"), '向导不得再申请 demo.manage 令牌');
       assert(demoIpcSrc.includes("ipcMain.handle('demo:status'"), 'demo:status 应存在');
-      assert(demoIpcSrc.includes('requireDemoManage(token)'), 'demo install/clear 应复用高危 token 校验');
-      assert(demoIpcSrc.includes('demoDataService.installNeedleCokeDemoData'), 'demo 安装应落到 demoDataService');
+      // 2026-09-30 负责人裁定：demo:install 主进程 handler 一并删除（客户只有正式模式，演示走沙盘）；清除仍走高危 token。
+      assert(!demoIpcSrc.includes("ipcMain.handle('demo:install'"), 'demo:install handler 应已删除');
+      assert(/ipcMain\.handle\('demo:clear'[\s\S]{0,200}requireDemoManage\(token\)/.test(demoIpcSrc), 'demo:clear 应复用高危 token 校验');
     });
     if (!taskRepo || !recommendRepo || !econCalcS1 || !ruleEngineS1 || !db || !BetterSqlite3) {
       skip('S1-3 依赖缺失');

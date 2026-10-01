@@ -1,0 +1,2 @@
+[docs-truth-check] 自检通过：不存在的表、IPC、方法与迁移均会失败；列提取覆盖 CREATE/ALTER 且排除约束子句；活跃战线门跟随 active-status 且拒绝自指归档。
+[docs-truth-check] 通过：34 项任务状态、19 条源码断言、9 份 V5.7 Markdown、动态基线、架构书逐列核验（DDL 事实源 200 表 / 2235 列）已核验。

@@ -1,0 +1,29 @@
+# 复核反例 rv-S0-1-implicit-any-role：dist/services/governance-service.js 执行 sed '203s/user.role === 'admin' \&\& //'（changed=yes），跑 test:v68-single-user-duty
+# sha256 before=66af633745f29ffc54f023253d08f118e184b4781572e5d93d15b40a5fd8afa1
+[2026-09-30T23:45:06.979Z] [INFO ] [Migration] [DB Migration] 已应用 v100：V6.7 J82：开发态合成证据快照受控清除边界
+[2026-09-30T23:45:06.981Z] [INFO ] [Migration] [DB Migration] 已应用 v101：V6.8 B2：文件来源任务证据快照
+[2026-09-30T23:45:06.983Z] [INFO ] [Migration] [DB Migration] 已应用 v102：V6.8 B3：映射 revision 撤销及回执任务影响标记
+[2026-09-30T23:45:06.984Z] [INFO ] [Migration] [DB Migration] 已应用 v103：V6.8 B4：文件来源任务生产批次事后对齐与歧义待办
+[2026-09-30T23:45:06.985Z] [INFO ] [Migration] [DB Migration] 已应用 v104：V6.8 B5：导入回执到任务的原子幂等关联
+[2026-09-30T23:45:06.986Z] [INFO ] [Migration] [DB Migration] 已应用 v105：V6.8 B3 补：操作员确认「不导入此列」的版本化记录
+[2026-09-30T23:45:06.987Z] [INFO ] [Migration] [DB Migration] 已应用 v106：V6.8 Z1 R13：模型治理不设第二审批人（撤除训练者≠验证 / 激活者与冲突职责三道库层触发器）
+[2026-09-30T23:45:06.988Z] [INFO ] [Migration] [DB Migration] 已应用 v107：V6.8 Z1 R14：正式衡算模型不设第二审批人（契约触发器去掉发起人≠批准人）
+[2026-09-30T23:45:06.999Z] [INFO ] [RuntimeMode] [RuntimeMode] 运行模式档案已初始化：DEVELOPMENT
+  ✓ ① 单机档管理员无授权放行，标记为单机隐式职责
+  ✓ ② 管理员有显式授权时仍用显式授权
+  ✗ ③ 操作员无授权 → 拒
+    AssertionError [ERR_ASSERTION]: Missing expected exception.
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-single-user-duty.js:76:14
+    at test (/tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-single-user-duty.js:30:9)
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-single-user-duty.js:75:5
+  ✗ ④ 身份取库里真实角色：操作员冒称 admin → 拒
+    AssertionError [ERR_ASSERTION]: Missing expected exception.
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-single-user-duty.js:80:14
+    at test (/tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-single-user-duty.js:30:9)
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-single-user-duty.js:79:5
+  ✓ ⑤ 停用的管理员 → 拒
+  ✓ ⑥ 资源不允许的动作仍拒（隐式职责不越过策略表）
+  ✓ ⑦ 受控档管理员无授权 → 拒
+[V68-SINGLE-USER-DUTY] 5/7 通过
+exit=1
+# restored_identical=yes

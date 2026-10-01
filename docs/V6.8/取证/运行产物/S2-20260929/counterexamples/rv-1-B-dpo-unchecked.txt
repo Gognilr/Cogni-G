@@ -1,0 +1,13 @@
+# 反例 rv-1-B-dpo-unchecked：dist/services/dpo-judge-service.js 执行 sed 's/if (!endpointVerdict.ok)/if (false)/'（changed=yes），跑 test/v68-rv1-local-endpoint.js
+# sha256 before=ef784f16d95d450ce2f9813074670c03a3bd44718703a28a2ba0bc4dd05807ba
+  ✓ ① 判定：回环 / 私网 / ULA / 映射通过；公网、边界外、主机名、非 http(s) 不通过
+  ✓ ② 保存：本地填外网 → 拒；填内网 IP → 通过；坏配置可停用不可启用；云端不受影响
+  ✓ ③ 测试连接：本地端点在外网 → 失败、人话、零 HTTP
+  ✗ ④ DPO：启用的「本地」provider 端点在外网 → 拒，零 HTTP
+  ✓ ⑤ 日志抽取：「本地」端点在外网 → 服务拒、IPC 人话、零 HTTP
+  ✓ ⑥ local:ping：外网地址拒绝且零 HTTP；本机地址照常探测
+  ✓ ⑦ 主分析链：入口与发送函数内两处校验（源码锁定）
+  ✓ ⑧ 该放行的仍放行：本地端点在本机 → DPO / 抽取各恰好一次、发往本机
+[V68-RV1-LOCAL-ENDPOINT] 7/8 通过
+exit=1
+# restored_identical=yes

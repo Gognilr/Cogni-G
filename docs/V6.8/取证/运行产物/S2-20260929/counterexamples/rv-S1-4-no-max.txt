@@ -1,0 +1,29 @@
+# 复核反例 rv-S1-4-no-max：dist/main/outbound-preview-approval.js 执行 sed '83s/if (nextExpiry > maxMs) {/if (false) {/'（changed=yes），跑 test:v68-s1-preview-countdown
+# sha256 before=3383528e618b656c718434332aa0286ab12a0b5cc2013d90103175e97073e92f
+[2026-09-30T23:44:59.860Z] [INFO ] [Migration] [DB Migration] 已应用 v105：V6.8 B3 补：操作员确认「不导入此列」的版本化记录
+[2026-09-30T23:44:59.860Z] [INFO ] [Migration] [DB Migration] 已应用 v106：V6.8 Z1 R13：模型治理不设第二审批人（撤除训练者≠验证 / 激活者与冲突职责三道库层触发器）
+[2026-09-30T23:44:59.862Z] [INFO ] [Migration] [DB Migration] 已应用 v107：V6.8 Z1 R14：正式衡算模型不设第二审批人（契约触发器去掉发起人≠批准人）
+[2026-09-30T23:44:59.872Z] [INFO ] [RuntimeMode] [RuntimeMode] 运行模式档案已初始化：DEVELOPMENT
+  ✓ ① 请求携带到期时间：expires_at = 创建 +10 分钟，max_expires_at = 创建 +60 分钟
+  ✓ ② 延长：新到期 = 旧到期 + 10 分钟；旧定时器被清除，原时刻不再触发
+  ✗ ③ 累计到 60 分钟后拒绝再延长，到期时间不变
+    AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
++   ok: true,
++   reason: undefined
+-   ok: false,
+-   reason: 'MAX_REACHED'
+  }
+
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s1-preview-countdown.js:113:14
+    at test (/tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s1-preview-countdown.js:29:15)
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s1-preview-countdown.js:108:11
+  ✓ ④ 超时（含延长后的最终到期）→ 解析为 null（零发送），条目移除
+  ✓ ⑤ 该挡的仍挡：延长不批准；任务号不符/已结束的预览不能延长；批准仍须带指纹
+  ✓ ⑥ 非主窗口来源调用延长 IPC → 拒绝，且不延长
+  ✓ ⑦ 界面倒计时：剩 ≤2 分钟变色可延长；超出上限不再出现延长；到期视为超时；接线源码锁定
+[V68-S1-PREVIEW-COUNTDOWN] 6/7 通过
+exit=1
+# restored_identical=yes

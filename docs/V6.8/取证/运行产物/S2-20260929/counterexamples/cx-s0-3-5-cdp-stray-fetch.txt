@@ -1,0 +1,18 @@
+# 反例 S0-3⑤：CdpGateway/src/main/cdp-core.ts 末尾追加一处未登记的 fetch，跑白名单门
+  ✓ ① 扫描器能识别各类出站写法，且不误伤注释与同名方法
+  ✗ ② 没有任何白名单之外的出站调用点
+    出现未登记的出站调用点：新增网络请求必须先走外发闸（C1/C2/C3），或在本门白名单登记理由并经复核
++ actual - expected
+
++ [
++   'CdpGateway/src/main/cdp-core.ts:179'
++ ]
+- []
+
+  ✓ ③ 白名单文件的调用点数量与登记一致
+  ✓ ④ 白名单没有过期条目，且每条都写了理由
+  ✓ ⑤ 两条旧旁路的源码锁定：云端裁判/云端抽取的分支不复存在
+  ✓ ⑥ CdpGateway 唯一出站点：先校验公网 HTTPS 目的地，解析走公网专用 lookup，且扫描覆盖到它
+[V68-S0-OUTBOUND-CALLSITE-WHITELIST] 5/6 通过
+exit=1
+# restored_identical=yes

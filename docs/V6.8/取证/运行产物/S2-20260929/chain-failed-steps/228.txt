@@ -1,0 +1,13 @@
+$ npm run test:p1-verify-runner
+
+> chemical-process-decision-client@1.1.5 test:p1-verify-runner
+> node test/p1-verify-runner.js
+
+
+--- stderr ---
+Error: 强杀场景 body/子孙或受控原子注册表未就绪
+    at Timeout.poll [as _onTimeout] (/home/user/Cogni-G/test/p1-verify-runner.js:35:16)
+    at listOnTimeout (node:internal/timers:605:17)
+    at process.processTimers (node:internal/timers:541:7)
+
+exit=1

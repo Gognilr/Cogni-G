@@ -1,0 +1,29 @@
+$ npm run test:v57-t3-fault-injection
+
+> chemical-process-decision-client@1.1.5 test:v57-t3-fault-injection
+> electron --no-sandbox test/v57-t3-fault-injection.js
+
+
+--- stderr ---
+[8110:1001/002852.407131:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[8110:1001/002852.566071:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[8110:1001/002852.566200:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[8110:1001/002852.566348:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+AssertionError [ERR_ASSERTION]: 规则异常/离线规则复核回滚 failed:
+
+[1001/002852.639078:FATAL:electron/shell/app/electron_main_delegate.cc:224] Running as root without --no-sandbox is not supported. See https://crbug.com/638180.
+
+
+null !== 0
+
+    at runEvidence (/home/user/Cogni-G/test/v57-t3-fault-injection.js:21:10)
+    at /home/user/Cogni-G/test/v57-t3-fault-injection.js:35:17 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: null,
+  expected: 0,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+exit=1

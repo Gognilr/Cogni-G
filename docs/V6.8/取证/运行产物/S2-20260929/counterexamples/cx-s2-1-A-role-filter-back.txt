@@ -1,0 +1,24 @@
+# 反例 cx-s2-1-A-role-filter-back：src/renderer/pages/flow-guide.js 执行 sed '40s/if (FLOW_GUIDE_PAGES.indexOf(currentPage) === -1)/if (FLOW_GUIDE_PAGES.indexOf(currentPage) === -1 || !currentUserInfo || currentUserInfo.role !== 'operator')/'（changed=yes），跑 test/v68-s2-flow-guide.js
+# sha256 before=fd35cd827cd851ae30a0bf3bae8fc56a832754f48c19bd24d83875ff1f2f5274
+
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-flow-guide.js:111:12
+    at async test (/tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-flow-guide.js:28:9)
+    at async /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-flow-guide.js:108:3
+  ✓ ⑥ 该挡的仍挡：非作业页不显示；焦点任务已完成不打扰
+  ✗ ⑦ 读取任务失败 → 退化为第 1 步引导，不抛错
+    AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+'none' !== 'block'
+
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-flow-guide.js:139:12
+    at async test (/tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-flow-guide.js:28:9)
+    at async /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-flow-guide.js:136:3
+  ✗ ⑧ 追踪状态含失败与离线态，不含已完成 / 归档
+    TypeError: Cannot read properties of undefined (reading 'task_statuses')
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-flow-guide.js:146:36
+    at async test (/tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-flow-guide.js:28:9)
+    at async /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-flow-guide.js:143:3
+  ✓ ⑨ 三步向导默认对所有角色开启；app.js 不再有仅操作员条件
+[V68-S2-FLOW-GUIDE] 2/9 通过
+exit=1
+# restored_identical=yes

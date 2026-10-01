@@ -179,7 +179,9 @@ async function runPresentationSafetyRegression({
       assert(carbon.includes('warning_items') && /createWarnCollector\(warnings, warningItems\)/.test(carbon), '碳排核算降级提示未结构化双写');
       assert(scaleupService.includes('ci_k_hint_item') && /gwSvcMsg\(hr\.ci_k_hint_item/.test(scaleupPage), 'CI 命中率建议仍以中文成品串直接上屏');
       assert(historianService.includes('warning_item') && /gwSvcMsg\(r\.data\.warning_item/.test(gatewayPage), '历史样本无标签警告仍以中文成品串直接上屏');
-      assert(/scope:\s*evidence\.applicability\s*\?\s*t\(/.test(scaleupPage) && /scope:\s*diagEvidence\.applicability\s*\?\s*t\(/.test(mlPage), '证据适用范围仍绕过 i18n 渲染边界');
+      assert(/scope:\s*evidence\.applicability\s*\?\s*t\(/.test(scaleupPage), '放大推演证据适用范围仍绕过 i18n 渲染边界');
+      // V6.8 S2-3（R18，2026-09-30）：异常诊断页签整段删除，模型治理页不再渲染诊断证据（适用范围由后端随 S3 后台化处理）。
+      assert(!/diagEvidence/.test(mlPage), 'R18：模型治理页不应再渲染异常诊断证据');
       for (const key of [
         'CI 名义覆盖≥80% 而实测命中率仅 {rate}%，区间偏窄，建议调大 scaleup_ci_k',
         '这些稳态窗未包含任何产品质量标签（产品/中间产物字段），仅特征入池不会训练出预测目标。建议先在「化验时滞配对」补标签后再训练。',

@@ -1,0 +1,20 @@
+# 反例 cx-s2-2-A-entry-to-advanced：src/renderer/pages/page-data-gateway.js 执行 sed '429,430s/'pipeline'/'advanced'/;430s/'operator'/'advanced'/'（changed=yes），跑 test/v68-s2-import-entry.js
+# sha256 before=4fbaa8e336d1f154b28f3d93af9862648032809150ec068270da1054285e0c2b
+  ✗ ① 管理员在批量入库页点「导入时序文件」→ 回到三步导入视图并记住
+    AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
++ actual - expected
+
++ 'advanced'
+- 'pipeline'
+
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-import-entry.js:59:12
+    at async test (/tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-import-entry.js:25:9)
+    at async /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s2-import-entry.js:53:3
+  ✓ ② 已在三步导入视图 → 再点直接选文件，不重绘
+  ✓ ③ 操作员点同一入口 → 同样是三步导入
+  ✓ ④ 高级页签改名「批量入库（不建任务）」，不再出现「文件导入」页签名
+  ✓ ⑤ 该挡的仍挡：批量入库页仍可达（管理员）；操作员切不进去
+  ✓ ⑥ 「导入 LIMS 化验文件」按钮与动作保持现状
+[V68-S2-IMPORT-ENTRY] 5/6 通过
+exit=1
+# restored_identical=yes

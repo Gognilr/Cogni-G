@@ -1,0 +1,29 @@
+# 复核反例 rv-S0-3-allow-cloud：dist/services/llm-extract-service.js 执行 sed '252s/if (allowCloud) {/if (false) {/'（changed=yes），跑 test:v68-s0-outbound-bypass
+# sha256 before=f4affe1cc90d12f73c3c02cab7e8b90ef38a8c2f5b8587837acc2e9e515d87de
+  ✗ ④ 抽取：allowCloud=true 一律拒绝，零 HTTP（云端已配置且路由指向它）
+    AssertionError [ERR_ASSERTION]: The validation function is expected to return "true". Received false
+
+Caught error:
+
+Error: NO_MODEL_AVAILABLE
+    at async /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s0-outbound-bypass.js:150:9
+    at async test (/tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s0-outbound-bypass.js:34:9)
+    at async /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s0-outbound-bypass.js:146:5
+  ✓ ⑤ 抽取：路由的交互/深度模型指向云端 provider、且无本地模型 → 无模型，零 HTTP
+  ✓ ⑥ 抽取：启用本地 provider → 恰好一次 fetch，目标为本地端点，结果标 local
+  ✓ ⑥b 抽取：合法 JSON 解析成功，工况事件按节点显示名匹配到图谱节点（修 cp_graph_nodes 列名）
+  ✗ ⑦ 抽取 IPC：allowCloud=true → CLOUD_EXTRACT_NOT_ALLOWED；无本地模型 → 人话提示且不再返回 requireCloudConfirm
+    AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
++ actual - expected
+
++ 'NO_MODEL_AVAILABLE'
+- 'CLOUD_EXTRACT_NOT_ALLOWED'
+
+    at /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s0-outbound-bypass.js:213:16
+    at async test (/tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s0-outbound-bypass.js:34:9)
+    at async /tmp/claude-0/-home-user-Cogni-G/f7338706-ead1-58c0-82ef-f2c2b5fcf853/scratchpad/wt/test/v68-s0-outbound-bypass.js:196:5
+  ✓ ⑧ 界面与说明源码锁定：粘贴日志无「改用云端」，决策页不再说云端裁判
+[V68-S0-OUTBOUND-BYPASS] 7/9 通过
+[4379:0930/234504.757085:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+exit=1
+# restored_identical=yes
