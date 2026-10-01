@@ -827,83 +827,8 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   });
 
-  // ── Phase 5.5：旧表退役条件检查 + 执行 ──────────────────────────────────
-
-  ipcMain.handle('graph:getRetirementStatus', () => {
-    try {
-      const { settingsRepository: sr } = require('../../repositories/settings-repository') as typeof import('../../repositories/settings-repository');
-      const stats = graphRepository.getStats();
-      const callCountStr = sr.get('graph_rag_call_count');
-      const graphRagCallCount = parseInt(callCountStr ?? '0', 10);
-      // 【修复】删除 is_graph_mode 运行时开关，永远使用图谱模式
-      return ipcOk({
-        node_count: stats.nodeCount,
-        edge_count: stats.edgeCount,
-        graph_rag_call_count: isNaN(graphRagCallCount) ? 0 : graphRagCallCount,
-        // 删除 is_retired 字段，永久使用图谱模式（Clean-cut 原则）
-        conditions: {
-          nodes_ok: stats.nodeCount >= 10,
-          calls_ok: (!isNaN(graphRagCallCount) && graphRagCallCount >= 5),
-        },
-      });
-    } catch (err) {
-      return ipcErr('RETIREMENT_STATUS_FAILED', `状态查询失败: ${err}`);
-    }
-  });
-
-  ipcMain.handle('graph:retireOldTables', async (_event, capabilityToken?: string) => {
-    // C-2 加固：退役操作不可逆且破坏性极强，在 license 守卫基础上额外要求 Capability Token 二次确认
-    const authErr = requireGraphEdit(capabilityToken);
-    if (authErr) return authErr;
-
-    // license 守卫：须具备 flagship license
-    try {
-      const { licenseService: ls } = require('../../services/license-service') as typeof import('../../services/license-service');
-      ls.requireFeature('graph.retire');
-    } catch (e) {
-      return ipcErr('FEATURE_NOT_LICENSED', (e as Error).message);
-    }
-
-    try {
-      const { settingsRepository: sr } = require('../../repositories/settings-repository') as typeof import('../../repositories/settings-repository');
-      const stats = graphRepository.getStats();
-      if (stats.nodeCount < 10) {
-        return ipcErr('RETIREMENT_CONDITION_FAILED', `节点数（${stats.nodeCount}）不足 10，暂不满足退役条件`);
-      }
-      const callCount = parseInt(sr.get('graph_rag_call_count') ?? '0', 10);
-      if (isNaN(callCount) || callCount < 5) {
-        return ipcErr('RETIREMENT_CONDITION_FAILED', `GraphRAG 调用次数（${isNaN(callCount) ? 0 : callCount}）不足 5，暂不满足退役条件`);
-      }
-
-      const { archiveMaintenanceService: ams } = require('../../services/archive-maintenance-service') as typeof import('../../services/archive-maintenance-service');
-      const archiveResult = ams.archiveContextSnapshots();
-
-      // 【修复】删除 is_graph_mode 设置，永久使用图谱模式，不再有运行时切换
-
-      const { auditRepository: ar } = require('../../repositories/audit-repository') as typeof import('../../repositories/audit-repository');
-      ar.writeAuditLog({
-        action_code: 'GRAPH_MODE_ACTIVATED',
-        action_target_type: 'system',
-        action_target_id: 0,
-        operator_name: 'admin',
-        detail_json: JSON.stringify({
-          archived_tasks: archiveResult.archived,
-          total_tasks: archiveResult.total,
-          node_count: stats.nodeCount,
-          graph_rag_call_count: callCount,
-          activated_at: new Date().toISOString(),
-        }),
-      });
-
-      return ipcOk({
-        archived_tasks: archiveResult.archived,
-        total_tasks: archiveResult.total,
-        is_graph_mode: true,
-      });
-    } catch (err) {
-      return ipcErr('RETIREMENT_FAILED', `退役操作失败: ${err}`);
-    }
-  });
+  // Phase 5.5 旧表退役（graph:getRetirementStatus / graph:retireOldTables）：界面于 V6.8 S1-7 删除，
+  // 主进程 handler 于 2026-09-30 负责人裁定一并删除（永久图谱模式，无运行时切换可退役）。
 
   // #10 配套：管理员「重置为内置工艺图谱」——#1 按工艺范围隔离：仅重置内置针状焦+未分类节点，
   // 保留其它已导入工艺包（FCC/乙烯等），重新播种内置针状焦完整拓扑。

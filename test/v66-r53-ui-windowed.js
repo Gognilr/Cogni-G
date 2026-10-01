@@ -47,10 +47,9 @@ function pageFunction(name, extraContext) {
     _mlFieldLabel: (code) => String(code),
     _mlCalibrationPct: null,
   }, extraContext || {});
-  // _mlCalibrationPct 是被测函数的真实依赖，用页面里的真实实现，不用桩。
+  // _mlCalibrationPct 曾是预测查询页签函数的真实依赖；该页签于 V6.8 S2-3（R18）删除后，仍在用的函数不依赖它。
   const pctSource = page.match(/function _mlCalibrationPct\([\s\S]*?\n\}/);
-  assert(pctSource, '缺少 _mlCalibrationPct');
-  vm.runInNewContext(`${pctSource[0]}; ${found[0]}; this.result = ${name};`, context);
+  vm.runInNewContext(`${pctSource ? pctSource[0] : ''}; ${found[0]}; this.result = ${name};`, context);
   return context.result;
 }
 
@@ -84,44 +83,27 @@ const METRICS = {
   },
 };
 
-tc('TC66-R53-UI-1', '分时间窗覆盖率：窗口说人话，代号一个都不上界面', () => {
-  const render = pageFunction('_mlTimeWindowCoverageRows');
-  const html = render(REPORT);
-  assert(html && html.length > 0, '有报告时必须渲染出内容');
-  assert(html.includes('最近 3 个月'), '缺"最近 3 个月"的人语');
-  assert(html.includes('3–6 个月前'), '缺"3–6 个月前"的人语');
-  for (const code of WINDOW_CODES) {
-    assert(!html.includes(code), `窗口代号 ${code} 泄漏到了界面文案`);
+// V6.8 S2-3（R18，2026-09-30）：「预测查询」研究页签整段删除——分时间窗覆盖率与区间校准摘要不再在前端渲染
+// （后端报告那一半仍由 test/v66-r53-windowed-metrics.py 的 S8 守）。原 UI-1～UI-4 守的是那段渲染，
+// 升级为守「它确实不在前端了、且不会以裸代号 / 裸 JSON 的形式回来」。
+tc('TC66-R53-UI-1', '分时间窗覆盖率渲染随预测查询页签移除（R18）', () => {
+  assert(!/function _mlTimeWindowCoverageRows\b/.test(page), '预测查询页签的覆盖率渲染应已删除');
+  assert(!/function _mlIntervalCalibrationSummary\b/.test(page), '预测查询页签的校准摘要应已删除');
+});
+
+tc('TC66-R53-UI-2', '禁裸 JSON：模型治理页不得把覆盖率报告对象甩上界面', () => {
+  for (const token of ['windowed_coverage_report.v1', 'global_fallback_group_unavailable', 'REPORT_ONLY']) {
+    assert(!page.includes(token), `界面源码出现了机器字段：${token}`);
   }
 });
 
-tc('TC66-R53-UI-2', '禁裸 JSON：报告对象不得被 stringify 甩到界面上', () => {
-  const render = pageFunction('_mlTimeWindowCoverageRows');
-  const html = render(REPORT);
-  for (const token of ['margin_source', 'global_fallback_group_unavailable', 'REPORT_ONLY',
-    'windowed_coverage_report.v1', '"status"', '{"']) {
-    assert(!html.includes(token), `界面上出现了机器字段/裸 JSON：${token}`);
-  }
-  assert(!/JSON\.stringify/.test(page.slice(page.indexOf('function _mlTimeWindowCoverageRows'),
-    page.indexOf('function _mlIntervalCalibrationSummary'))), '该段不得 JSON.stringify');
+tc('TC66-R53-UI-3', '窗口代号不进用户文案（仍在用的分层评分只用人语名）', () => {
+  const literals = (page.match(/t\('([^']*)'/g) || []).join('\n');
+  for (const code of WINDOW_CODES) assert(!literals.includes(code), `窗口代号 ${code} 出现在界面文案里`);
 });
 
-tc('TC66-R53-UI-3', '不许编：样本不足的窗说"样本不足 + 用的是全局边际"，不给覆盖率数字', () => {
-  const render = pageFunction('_mlTimeWindowCoverageRows');
-  const html = render(REPORT);
-  const thinLine = html.split('<div style="padding:3px 0">').find((chunk) => chunk.includes('12 个月以前'));
-  assert(thinLine, '缺"12 个月以前"这一行');
-  assert(thinLine.includes('样本不足'), '样本不足的窗必须说出来');
-  assert(thinLine.includes('全局边际'), '必须说明改用了全局边际，不得让读者以为这是本窗保证');
-  assert(!/覆盖\s*\d/.test(thinLine), '样本不足的窗不得显示覆盖率数字');
-  assert(html.includes('86.7'), '可用窗必须显示实测覆盖率百分数');
-});
-
-tc('TC66-R53-UI-4', '空报告不渲染任何东西（没有报告时不许留一个空壳标题）', () => {
-  const render = pageFunction('_mlTimeWindowCoverageRows');
-  assert.strictEqual(render(null), '');
-  assert.strictEqual(render({}), '');
-  assert.strictEqual(render({ windows: null }), '');
+tc('TC66-R53-UI-4', '研究页签不可达：页签白名单只有模型门 / 服务状态 / 训练历史', () => {
+  assert(/var ML_BASIC_TABS = \['governance', 'status', 'history'\];/.test(page), '页签白名单应只剩三个');
 });
 
 tc('TC66-R53-UI-5', '分层评分表：窗口人语、样本不足如实、并自曝不构成覆盖保证', () => {
@@ -138,14 +120,13 @@ tc('TC66-R53-UI-5', '分层评分表：窗口人语、样本不足如实、并�
   assert.strictEqual(render({}), '', '没有分层评分时不渲染空壳');
 });
 
-tc('TC66-R53-UI-6', 'metric_weighted=false 的含义在界面上写成人话，并指出近期视图在哪', () => {
-  const found = page.match(/function _mlIntervalCalibrationSummary\([^)]*\) \{[\s\S]*?\n\}/);
-  assert(found, '缺少 _mlIntervalCalibrationSummary');
-  // 只看真正会进界面的文案（t('…') 的字面量），注释里提字段名是允许的。
+tc('TC66-R53-UI-6', 'metric_weighted=false 的含义：仍在用的分层评分自曝不加权、字段名不进文案', () => {
+  // 原断言守预测查询页签里 _mlIntervalCalibrationSummary 的说明文案；该页签已删（R18）。
+  // 「不按新旧加权」的人话说明仍须出现在训练历史的分层评分里。
+  const found = page.match(/function _mlWindowedMetricsSection\([^)]*\) \{[\s\S]*?\n\}/);
+  assert(found, '缺少 _mlWindowedMetricsSection');
   const literals = (found[0].match(/t\('([^']*)'/g) || []).join('\n');
-  assert(literals.includes('不按样本新旧加权'), '界面必须说清覆盖率不按新旧加权');
-  assert(literals.includes('历史全部样本混在一起'), '必须点破这是历史混合分布上的数');
-  assert(literals.includes('按时间窗分层的数字'), '必须指出近期视图去哪看');
+  assert(/不按新旧加权|同样不按新旧加权/.test(literals), '界面必须说清不按新旧加权');
   assert(!literals.includes('metric_weighted'), '字段名不得直接出现在界面文案里');
 });
 

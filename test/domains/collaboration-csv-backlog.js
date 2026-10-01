@@ -176,13 +176,16 @@ async function run(ctx) {
         try { mlIpc99.buildExperimentPlanCsvForTest({ fields: [{ field_code: 'x', levels: 3 }, { field_code: 'y', levels: 3 }] }, { x: { safe_range_min: 0, safe_range_max: 1 } }); } catch { threw = true; }
         assert(threw, '缺 safe_range 应阻断');
       });
-      await t('S99-4 前端/预加载暴露补项入口', () => {
+      await t('S99-4 补项后端保留、前端入口按 R18 移除（V6.8 S2-3，2026-09-30）', () => {
+        // 原断言守「preload 暴露 + 页面有入口」。R18 起研究类功能不设前端入口：试验表导出、机理候选处置的
+        // 页面入口与 preload 出口已撤，主进程 handler 保留给 S3 数据引擎后台化调用。
         const preload = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf-8');
         const page = fs.readFileSync(path.join(R, 'src/renderer/pages/page-ml-monitor.js'), 'utf-8');
-        assert(preload.includes('exportExperimentPlanCsv'), 'preload 暴露 exportExperimentPlanCsv');
-        assert(preload.includes('handleDiscoveredFormula'), 'preload 暴露 handleDiscoveredFormula');
-        assert(page.includes('mlSamplingExportPlan'), '页面含试验表导出入口');
-        assert(page.includes('mlDiscoverHandle'), '页面含机理候选处置入口');
+        const mlIpc = fs.readFileSync(path.join(R, 'src/main/ipc/ml.ts'), 'utf-8');
+        assert(mlIpc.includes("ipcMain.handle('ml:exportExperimentPlanCsv'"), '后端 ml:exportExperimentPlanCsv 必须保留');
+        assert(mlIpc.includes("ipcMain.handle('ml:handleDiscoveredFormula'"), '后端 ml:handleDiscoveredFormula 必须保留');
+        assert(!preload.includes('exportExperimentPlanCsv') && !preload.includes('handleDiscoveredFormula'), 'R18：preload 不再暴露研究出口');
+        assert(!page.includes('mlSamplingExportPlan') && !page.includes('mlDiscoverHandle'), 'R18：页面不再有研究入口');
       });
     }
   }

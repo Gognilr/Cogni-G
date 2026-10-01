@@ -10,6 +10,7 @@
  *   - 审计日志（LLM_EXTRACT）不含原始文本内容，仅记录元数据
  */
 
+import { assertLocalEndpoint } from './local-endpoint-policy';
 import { z } from 'zod';
 import { getDatabase } from '../main/database';
 import { routingPolicyRepository } from '../repositories/routing-policy-repository';
@@ -264,6 +265,8 @@ function selectLocalModel(): ModelConfig | null {
 // ─── LLM HTTP 调用 ────────────────────────────────────────────────────────────
 
 async function callLlm(model: ModelConfig, text: string): Promise<string> {
+  // RV-1：原始交接班文本未脱敏，端点不在本机或内网就不发（在任何网络动作之前）
+  assertLocalEndpoint(model.endpoint_url);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), model.timeout_ms);
 

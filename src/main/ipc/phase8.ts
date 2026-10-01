@@ -8,6 +8,7 @@
  *   - corpus:validate / knowledge:deleteDoc
  *     均为敏感操作，写审计日志，DR-10 窗口来源校验。
  */
+import { checkLocalEndpoint, localEndpointRejectedMessage } from '../../services/local-endpoint-policy';
 import { ipcMain, dialog } from 'electron';
 import crypto from 'crypto';
 import path from 'path';
@@ -470,6 +471,9 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       if (!localProvider) {
         return ipcErr('LOCAL_REPORT_NO_PROVIDER', '未找到可用的本地 LLM provider（请先在模型配置页登记本地模型）');
       }
+      // RV-1：端点不在本机或内网就不发
+      const endpointVerdict = checkLocalEndpoint(localProvider.endpoint_url);
+      if (!endpointVerdict.ok) return ipcErr('LOCAL_ENDPOINT_NOT_PRIVATE', localEndpointRejectedMessage(endpointVerdict));
 
       const result = await localReportService.generate(
         inp,
@@ -646,6 +650,9 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
 
   /** 探测单个 local provider 的连通性与已加载模型列表（30s 缓存）。 */
   ipcMain.handle('local:ping', async (_event, providerId: string, endpointUrl: string) => {
+    // RV-1：探测地址由渲染层传入——只探本机或内网，不能被当成任意主机的探针
+    const endpointVerdict = checkLocalEndpoint(endpointUrl);
+    if (!endpointVerdict.ok) return ipcErr('LOCAL_ENDPOINT_NOT_PRIVATE', localEndpointRejectedMessage(endpointVerdict));
     try {
       const { localModelHealthService } = require('../../services/local-model-health-service') as typeof import('../../services/local-model-health-service');
       const result = await localModelHealthService.ping(providerId, endpointUrl);

@@ -138,6 +138,7 @@ async function runInstallationLicenseRepository({
       flagship:   { valid: true,  in_grace_period: false, tier: 'flagship',   features: ['econ.advanced', 'scaleup', 'doe'] },
     };
     // 渲染层 featureVisible 纯函数（镜像 app.js window.featureVisible：无证=全显，有证按 features 白名单）
+    // V6.8（2026-09-30）：打包版正式模式无证时 scaleup 隐藏且服务层拒绝，由 test/v68-s2-scaleup-strict.js 守；本矩阵在测试进程（未打包）里仍成立。
     const hasCtx = (st) => !!(st && (st.valid || st.in_grace_period));
     const navVisible = (st, key) => !hasCtx(st) || (Array.isArray(st.features) && st.features.indexOf(key) !== -1);
 

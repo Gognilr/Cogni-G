@@ -112,9 +112,9 @@ app.whenReady().then(async () => {
     });
 
     const pg = read('src/renderer/pages/page-process-graph.js');
-    await test('④ 「退役管理」界面入口已删，主进程 handler 保留', async () => {
+    await test('④ 「退役管理」界面入口已删，主进程 handler 也已删除（2026-09-30 负责人裁定）', async () => {
       assert.ok(!/pgCheckRetirement|pgRetireOldTables|'pg\.retireOldTables'|checkRetirement|退役管理/.test(pg), '图谱页仍有退役管理入口/函数');
-      assert.ok(/graph:retireOldTables/.test(read('src/main/ipc/graph.ts')), '主进程 handler 必须保留');
+      assert.ok(!/ipcMain\.handle\('graph:(?:retireOldTables|getRetirementStatus)'/.test(read('src/main/ipc/graph.ts')), '主进程退役 handler 应已删除');
     });
 
     await test('⑤ 工厂日历移到系统设置；事件记录只在「更多」菜单里', async () => {

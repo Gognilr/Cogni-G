@@ -17,6 +17,7 @@ window.__I18N_EN = {
   '导出时间': 'Exported at',
   '确认完整外发请求': 'Confirm full outbound request',
   '本轮自动沿用外发确认': 'Outbound approval auto-bound within this analysis',
+  '本地模型地址不在本机或内网，已拒绝发送': 'Local model address is not on this machine or the internal network; sending refused',
   '两段式诊断': 'Two-stage diagnosis',
   '两段式开方': 'Two-stage solution',
   '最终分析': 'Final analysis',
@@ -657,8 +658,9 @@ window.__I18N_EN = {
   '需要': 'Required',
   '沙盘培训': 'Sandbox Training',
   '正式数据模式下不可用': 'Not available in Production Evidence mode',
-  '沙盘培训使用虚构/演示数据，正式数据证据模式下为避免与真实生产数据混淆已收起，请切换至演示或开发模式后再进入。':
-    'Sandbox Training uses fictional/demo data. It is collapsed in Production Evidence mode to avoid confusion with real production data — switch to Demo or Development mode to use it.',
+  '沙盘培训使用演示数据，只在训练沙箱里开放，避免与真实生产数据混在一起。请到「系统设置 → 训练沙箱」进入沙箱后再使用。':
+    'Sandbox Training uses demo data and is only available inside the training sandbox, so it never mixes with real production data. Go to System Settings → Training Sandbox and enter the sandbox to use it.',
+  '前往训练沙箱': 'Go to Training Sandbox',
 
   // ── 导航条目 / 页面标题 ──
   '分析任务中心': 'Task Center',

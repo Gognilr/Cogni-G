@@ -64,6 +64,32 @@ export const LICENSE_FEATURE_LABELS: Record<string, string> = {
 };
 
 /** 许可被拒时给使用者看的话：不含功能码、版本档位码与已授权功能清单，并指向「系统设置 → 许可证」。 */
+/**
+ * 分层页级功能里，打包版正式模式下「无证即挡」的那几个（其余仍按「无证=演示态全显」）。
+ * 与渲染层 `window.featureVisible` 的 `FEATURE_STRICT_WHEN_PACKAGED_PRODUCTION` 必须同一份清单。
+ */
+export const STRICT_WHEN_PACKAGED_PRODUCTION: ReadonlySet<string> = new Set(['scaleup']);
+
+let packagedProductionOverride: (() => boolean) | null = null;
+/** 测试注入：替换「是否打包版正式模式」的探测。传 null 恢复真实探测。 */
+export function _setPackagedProductionProbeForTests(probe: (() => boolean) | null): void {
+  packagedProductionOverride = probe;
+}
+function packagedProductionProbe(): boolean {
+  if (packagedProductionOverride) return packagedProductionOverride();
+  try {
+    // 延迟 require：纯 node 脚本里没有 electron；探测失败按「不是打包版」处理（与渲染层未取到时的口径一致见下）
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { app } = require('electron') as typeof import('electron');
+    if (!app || !app.isPackaged) return false;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { isProductionMode } = require('./runtime-mode-service') as typeof import('./runtime-mode-service');
+    return isProductionMode();
+  } catch {
+    return false;
+  }
+}
+
 export function licenseDeniedMessage(feature: string, hasValidLicense: boolean): string {
   const label = LICENSE_FEATURE_LABELS[feature] || '该功能';
   return hasValidLicense
@@ -217,7 +243,14 @@ export class LicenseService {
    */
   requireFeatureIfLicensed(feature: LicenseFeature): void {
     const status = this.getLicenseStatus();
-    if (!status.valid && !status.in_grace_period) return; // 演示态放行（无证=全显可用）
+    if (!status.valid && !status.in_grace_period) {
+      // V6.8 S2 待裁定 ①（负责人 2026-09-30）：打包版正式模式没有许可证时，放大推演不再「演示态放行」——
+      // 客户装机即正式模式（R19）、许可证必需（R20），无证的正式装机不是演示态。开发 / 测试 / 沙盘（演示模式）照旧放行。
+      if (STRICT_WHEN_PACKAGED_PRODUCTION.has(feature) && packagedProductionProbe()) {
+        throw new Error(licenseDeniedMessage(feature, false));
+      }
+      return; // 演示态放行（无证=全显可用）
+    }
     if (!status.features.includes(feature)) {
       throw new Error(licenseDeniedMessage(feature, true));
     }

@@ -50,10 +50,12 @@ async function main() {
   const mlModules = ['dag-causal-tab.js', 'diagnosis-tab.js'];
   const pgModules = ['dict-equipment-class-tab.js', 'dict-unit-property-tab.js'];
 
-  check('① 模型治理页搬出的两个 Tab 模块存在，且经 index.html 装载', () => {
+  // V6.8 S2-3（R18，2026-09-30）：模型治理页搬出的「因果关系分析」「异常诊断」两个研究页签整段删除
+  // （负责人裁定不接受留到 S3-4）。①/⑤ 原守「搬出后还能用」，升级为守「确实删干净、不再装载、运行时不存在」。
+  check('① 模型治理页的两个研究页签模块已删除，index.html 不再装载', () => {
     for (const f of mlModules) {
-      assert(fs.existsSync(path.join(ROOT, 'src/renderer/pages/ml-monitor', f)), `缺模块 ${f}`);
-      assert(indexHtml.includes('pages/ml-monitor/' + f), `index.html 未装载 ${f}`);
+      assert(!fs.existsSync(path.join(ROOT, 'src/renderer/pages/ml-monitor', f)), `研究页签模块应已删除：${f}`);
+      assert(!indexHtml.includes('pages/ml-monitor/' + f), `index.html 不应再装载 ${f}`);
     }
   });
 
@@ -62,9 +64,9 @@ async function main() {
     assert(!/function _buildDiagnosisTabHtml\b/.test(mlMain), 'page-ml-monitor.js 仍声明 _buildDiagnosisTabHtml');
     assert(!/function _pgDictRenderEquipClassPanel\b/.test(pgMain), 'page-process-graph.js 仍声明 _pgDictRenderEquipClassPanel');
     assert(!/function _pgDictRenderUnitPanel\b/.test(pgMain), 'page-process-graph.js 仍声明 _pgDictRenderUnitPanel');
-    // 调用方一律未改：Tab 分发与 action 注册表仍按原名转调。
-    assert(/_buildDagTabHtml\(\)/.test(mlMain), 'Tab 分发不再调用 _buildDagTabHtml');
-    assert(/_buildDiagnosisTabHtml\(\)/.test(mlMain), 'Tab 分发不再调用 _buildDiagnosisTabHtml');
+    // R18：Tab 分发也不再转调研究页签（否则运行时 undefined）。
+    assert(!/_buildDagTabHtml\(\)/.test(mlMain), 'Tab 分发不应再调用 _buildDagTabHtml');
+    assert(!/_buildDiagnosisTabHtml\(\)/.test(mlMain), 'Tab 分发不应再调用 _buildDiagnosisTabHtml');
   });
 
   check('② 工艺组态页是懒加载页：模块必须登记在 _pageRuntimeScripts 且早于主文件；index.html 不得装载', () => {
@@ -109,11 +111,12 @@ async function main() {
   check('④ design-lint toFixed 存量总量守恒：拆分只是把债务搬家，没有新开额度', () => {
     const dl = JSON.parse(read('scripts/design-lint-baseline.json'));
     const t = dl.toFixedLiteralByFile;
-    const sum = t['src\\renderer\\pages\\page-ml-monitor.js']
-      + t['src\\renderer\\pages\\ml-monitor\\dag-causal-tab.js']
-      + t['src\\renderer\\pages\\ml-monitor\\diagnosis-tab.js'];
-    assert.strictEqual(sum, ML_TOFIXED_BEFORE_SPLIT,
-      `拆分后三项之和 ${sum} ≠ 拆分前 ${ML_TOFIXED_BEFORE_SPLIT}：借拆文件抬高了存量额度`);
+    // R18 删除研究页签后，被删文件的存量随之清零；剩余额度只能更少，不能借删文件把额度挪到别处。
+    const sum = (t['src\\renderer\\pages\\page-ml-monitor.js'] || 0)
+      + (t['src\\renderer\\pages\\ml-monitor\\dag-causal-tab.js'] || 0)
+      + (t['src\\renderer\\pages\\ml-monitor\\diagnosis-tab.js'] || 0);
+    assert(sum <= ML_TOFIXED_BEFORE_SPLIT,
+      `模型治理页 toFixed 存量 ${sum} > 拆分前 ${ML_TOFIXED_BEFORE_SPLIT}：借删改抬高了额度`);
   });
 
   // ══ 动态一段：真实窗口点开四个 Tab ═══════════════════════════════════════
@@ -170,38 +173,25 @@ async function main() {
     };
 
     // ── 模型治理页：高级分析 → 因果关系分析 / 异常诊断 ──────────────────────
-    await checkAsync('⑤ 模型治理页「因果关系分析」Tab 点开后骨架真的渲染出来（漏装载则函数 undefined）', async () => {
+    await checkAsync('⑤ 模型治理页研究页签不可达：没有「高级分析」开关，切到 dag / diagnosis 回到模型门，函数运行时不存在', async () => {
       await win.evaluate(() => window.switchPage('page-ml-monitor'));
       await win.waitForSelector('#page-ml-monitor.active', { timeout: 30000 });
       await forceCleanModals();
-      // 因果/诊断属研究级 Tab，先展开「高级分析」——走真实按钮而不是改内部变量。
-      await clickBySelector('button[data-research="true"]');
-      await clickTabByText('因果关系分析');
-      await win.waitForSelector('#dagStatusCard', { timeout: 30000 });
-      const html = await win.evaluate(() => {
-        const el = document.getElementById('dagStatusCard');
-        return el ? el.innerHTML : '';
+      const state = await win.evaluate(async () => {
+        const toggle = !!document.querySelector('button[data-research="true"]');
+        const labels = Array.prototype.slice.call(document.querySelectorAll('.pm-tab-btn')).map(b => (b.textContent || '').trim());
+        await window.mlSwitchTab('dag');
+        await window.mlSwitchTab('diagnosis');
+        return {
+          toggle, labels,
+          active: Array.prototype.slice.call(document.querySelectorAll('.pm-tab-btn.pm-tab-active')).map(b => (b.textContent || '').trim()),
+          fns: [typeof window._buildDagTabHtml, typeof window._buildDiagnosisTabHtml, typeof window._renderDiagSymptomPanel],
+        };
       });
-      assert(html && html.length > 0, '#dagStatusCard 渲染为空');
-      const seen = await win.evaluate(() => ({
-        skeleton: typeof window._buildDagTabHtml,
-        result: typeof window._buildDagResultHtml,
-        svg: typeof window._buildDagSvg,
-      }));
-      assert.strictEqual(seen.skeleton, 'function', '_buildDagTabHtml 未装载');
-      assert.strictEqual(seen.result, 'function', '_buildDagResultHtml 未装载');
-      assert.strictEqual(seen.svg, 'function', '_buildDagSvg 未装载');
-    });
-
-    await checkAsync('⑤ 模型治理页「异常诊断」Tab 点开后症状面板真的渲染出来', async () => {
-      await clickTabByText('异常诊断');
-      await win.waitForFunction(() => {
-        const el = document.getElementById('mlTabContent') || document.querySelector('#page-ml-monitor .page-content');
-        return !!el && /异常诊断向导/.test(el.textContent || '');
-      }, undefined, { timeout: 30000 });
-      const ok = await win.evaluate(() => typeof window._buildDiagnosisTabHtml === 'function'
-        && typeof window._renderDiagSymptomPanel === 'function');
-      assert(ok, '搬出的诊断函数在运行时不可见——模块未被装载');
+      assert(!state.toggle, '不应再有「高级分析」开关');
+      assert(!state.labels.some(l => /因果关系分析|异常诊断/.test(l)), `页签条不应再有研究页签：${state.labels.join('、')}`);
+      assert(state.active.length === 1 && /模型门/.test(state.active[0]), `切到研究页签应回到模型门：${state.active.join('、')}`);
+      assert(state.fns.every(f => f === 'undefined'), `研究页签函数应已不存在：${state.fns.join(',')}`);
     });
 
     // ── 工艺组态页（唯一懒加载页）：字典管理 → 设备类目 / 单位 ───────────────

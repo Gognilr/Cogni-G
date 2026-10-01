@@ -15,6 +15,10 @@
  * 新增出站调用点必须先走外发闸，或在此登记理由并经复核。
  *
  * 只扫源码，不依赖构建产物。渲染层无 Node 网络能力（CSP + contextIsolation），另有 Electron 策略门守着。
+ *
+ * 2026-09-30（负责人裁定 S0-3 待裁定 ⑤「要补」）：扫描范围扩到独立应用 `CdpGateway/src`（含其渲染层）；
+ * 增加「http/https 模块别名」规则（`const lib = https;` 之后再 `lib.request(...)` 的写法此前只能靠 import 行间接识别）；
+ * CdpGateway 唯一出站点须先过 `assertPublicHttpsDestination`、解析走 `publicOnlyLookup`（源码锁定）。
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -22,6 +26,7 @@ const path = require('path');
 
 const root = path.resolve(__dirname, '..');
 const SRC = path.join(root, 'src');
+const CDP_SRC = path.join(root, 'CdpGateway', 'src');
 
 /** file → { calls: 登记的调用点行数, reason: 为什么它不需要外发闸 } */
 const WHITELIST = {
@@ -38,11 +43,11 @@ const WHITELIST = {
     reason: '模型「连接测试」：请求体是固定的探测短句，不含任何任务/工艺数据；只在管理员点「测试连接」时发起。',
   },
   'src/services/local-report-service.ts': {
-    calls: 2,
+    calls: 3,
     reason: '本地融合报告：调用方（phase8 localReport:generate）只选 provider_type=local 且已启用的模型，不会发往云端 provider。',
   },
   'src/services/dpo-judge-service.ts': {
-    calls: 2,
+    calls: 3,
     reason: 'S0-3：DPO 评判只允许本地模型（provider_type=local），云端 provider 一律拒绝、零 HTTP；候选文本是已还原的真实建议，不得外发。',
   },
   'src/services/llm-extract-service.ts': {
@@ -50,8 +55,12 @@ const WHITELIST = {
     reason: 'S0-3：粘贴日志抽取只允许本地模型（provider_type=local），服务端拒绝云端路径；原文未脱敏，不得外发。',
   },
   'src/services/local-model-health-service.ts': {
+    calls: 3,
+    reason: '本地模型健康探测：只发无正文、无密钥的 GET（读模型列表），不携带任务数据；RV-1 起探测地址在 IPC 入口限定为本机或内网。',
+  },
+  'CdpGateway/src/main/index.ts': {
     calls: 2,
-    reason: '本地模型健康探测：只发无正文、无密钥的 GET（读模型列表），不携带任务数据。⚠ 探测地址由调用方传入，未限定回环；已记待裁定。',
+    reason: '离线外发网关（独立应用）：只把主程序导出的 .cdp 包里已脱敏、已过 C1 投影的消息原样发给模型；目的地强制公网 HTTPS（assertPublicHttpsDestination），DNS 解析拒绝私网（publicOnlyLookup），拒绝重定向，响应限 2 MiB。',
   },
 };
 
@@ -63,6 +72,7 @@ const PATTERNS = {
   'fetch 调用': /(?:^|[^.\w$])fetch\s*\(|\bglobalThis\.fetch\b|\bwindow\.fetch\b/,
   'Electron net 调用': /\bnet\.(?:request|fetch|connect)\s*\(/,
   'XHR / WebSocket': /\bXMLHttpRequest\b|\bnew\s+WebSocket\b/,
+  'http/https 模块别名': /(?:=|\?|:)\s*(?:https?|http2)\s*(?:[;,):]|$)/,
 };
 
 /** 返回出现调用点的行号（同一行只计一次；忽略 // 与块注释行）。 */
@@ -80,7 +90,7 @@ function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (full === path.join(SRC, 'renderer')) continue;
+      if (full === path.join(SRC, 'renderer')) continue;   // 主应用渲染层另有 Electron 策略门；CdpGateway 渲染层照扫
       walk(full, out);
     } else if (/\.(?:ts|tsx|js|mjs|cjs)$/.test(entry.name) && !/\.d\.ts$/.test(entry.name)) {
       out.push(full);
@@ -109,6 +119,8 @@ test('① 扫描器能识别各类出站写法，且不误伤注释与同名方�
     "import axios from 'axios';",
     'const s = new WebSocket(url);',
     'https.request(options, cb);',
+    'const lib = https;',
+    'const lib = isHttps ? https : http;',
   ];
   for (const line of positives) assert.deepStrictEqual(scanSource(line), [1], `应识别：${line}`);
   const negatives = [
@@ -123,7 +135,7 @@ test('① 扫描器能识别各类出站写法，且不误伤注释与同名方�
 
 // ── 真实源码扫描 ─────────────────────────────────────────────────────────────
 const found = {};
-for (const file of walk(SRC)) {
+for (const file of [...walk(SRC), ...(fs.existsSync(CDP_SRC) ? walk(CDP_SRC) : [])]) {
   const lines = scanSource(fs.readFileSync(file, 'utf8'));
   if (lines.length) found[path.relative(root, file).split(path.sep).join('/')] = lines;
 }
@@ -160,6 +172,19 @@ test('⑤ 两条旧旁路的源码锁定：云端裁判/云端抽取的分支不
   const extract = fs.readFileSync(path.join(SRC, 'services', 'llm-extract-service.ts'), 'utf8');
   assert.ok(!/selectCloudModel/.test(extract), '日志抽取不得再有云端模型选择');
   assert.ok(/CLOUD_EXTRACT_NOT_ALLOWED/.test(extract), '日志抽取必须显式拒绝云端路径');
+});
+
+test('⑥ CdpGateway 唯一出站点：先校验公网 HTTPS 目的地，解析走公网专用 lookup，且扫描覆盖到它', () => {
+  assert.ok(fs.existsSync(CDP_SRC), 'CdpGateway/src 必须在扫描范围内');
+  assert.ok(found['CdpGateway/src/main/index.ts'], 'CdpGateway 的出站点必须被扫描识别（含别名写法）');
+  const gw = fs.readFileSync(path.join(CDP_SRC, 'main', 'index.ts'), 'utf8');
+  const guard = gw.indexOf('await assertPublicHttpsDestination(');
+  const send = gw.indexOf('.request(');
+  assert.ok(guard > 0 && send > guard, '发请求之前必须先 assertPublicHttpsDestination');
+  assert.ok(/lookup:\s*publicOnlyLookup/.test(gw.slice(send, send + 400)), '请求必须使用 publicOnlyLookup 解析（拒绝私网 / 重绑定）');
+  const renderer = path.join(CDP_SRC, 'renderer');
+  const rendererHits = fs.existsSync(renderer) ? walk(renderer).filter((f) => scanSource(fs.readFileSync(f, 'utf8')).length) : [];
+  assert.deepStrictEqual(rendererHits, [], 'CdpGateway 渲染层不得有出站调用');
 });
 
 console.log(`[V68-S0-OUTBOUND-CALLSITE-WHITELIST] ${total - failed}/${total} 通过`);

@@ -171,24 +171,19 @@ async function runDashboardDiagnostics({
       assert(/if \(fc\) tag\.field_code = fc;/.test(submitFn[0]), '已选字段应并入 tag.field_code（可选，不选则不带该键）');
     });
 
-    await t('SMX1-UI-2 对齐建议清单调用 alignmentSuggestions 且无任何写操作调用', () => {
-      const fn = pmlX1.match(/window\.mlDiagShowAlignmentSuggestions\s*=\s*async function[\s\S]*?\n};/);
-      assertNotNull(fn, '应能定位 mlDiagShowAlignmentSuggestions 函数体');
-      const body = fn[0];
-      assert(/window\.api\.diag\.alignmentSuggestions\(\)/.test(body), '应调用 diag.alignmentSuggestions()');
-      assert(!/window\.api\.(dict|graph|rule)\.\w*(upsert|delete|update|decide|set)/i.test(body), '对齐建议清单必须纯只读，不得出现写操作调用');
-      assert(/data-panel/.test(body) || /gw-card/.test(body), '内容区应有 gw-card/data-panel 容器（UX 公约④）');
-      assert(/仅为建议清单，不会自动改写历史数据/.test(body), '应有「仅为建议清单」的说明文案');
-      assert(/历史标签均已关联或无可对齐项/.test(body), '空态应给出「历史标签均已关联或无可对齐项」文案');
+    await t('SMX1-UI-2 异常诊断页签按 R18 移除；后端对齐建议仍只读（V6.8 S2-3，2026-09-30）', () => {
+      // 原断言守模型治理页「历史标签对齐建议」弹窗的 UI。R18 起该研究页签整页删除，
+      // 后端 diag:alignmentSuggestions 保留（S3 后台化可用）——仍须是只读、不写任何字典/图谱/规则。
+      assert(!/mlDiagShowAlignmentSuggestions|历史标签对齐建议/.test(pmlX1), 'R18：模型治理页不应再有对齐建议入口');
+      const diagIpc = fs.readFileSync(path.join(R, 'src/main/ipc/diag.ts'), 'utf8');
+      const handler = diagIpc.slice(diagIpc.indexOf("ipcMain.handle('diag:alignmentSuggestions'"), diagIpc.indexOf("ipcMain.handle('diag:alignmentSuggestions'") + 1200);
+      assert(handler.length > 50, '后端 diag:alignmentSuggestions 必须保留');
+      assert(!/(dict|graph|rule)\w*\.(upsert|delete|update|decide|set)\w*\(/i.test(handler), '对齐建议后端必须纯只读');
     });
 
-    await t('SMX1-UI-3 文案 escapeHtml/t() 合规抽查（人语字段名优先，编码次要标注）', () => {
-      const fn = pmlX1.match(/window\.mlDiagShowAlignmentSuggestions\s*=\s*async function[\s\S]*?\n};/)[0];
-      assert(/escapeHtml\(s\.tag_text/.test(fn), '历史标签文本上屏必须 escapeHtml');
-      assert(/escapeHtml\(c\.field_name \|\| c\.field_code\)/.test(fn), '候选字段应人语 field_name 优先展示');
+    await t('SMX1-UI-3 驳回抽屉字段下拉 escapeHtml 合规（人语字段名优先，编码次要标注）', () => {
       const selHtml = pdcX1.match(/function _rjFieldOptionsHtml[\s\S]*?\n}/)[0];
       assert(/escapeHtml\(name\)/.test(selHtml) && /escapeHtml\(code\)/.test(selHtml), '关联字段下拉选项应 escapeHtml 且字段名优先、编码次标注');
-      assert(/icon\('list'/.test(pmlX1.slice(pmlX1.indexOf('历史标签对齐建议') - 200, pmlX1.indexOf('历史标签对齐建议') + 50)), '入口按钮应用 window.icon()（无 emoji）');
     });
   }
 

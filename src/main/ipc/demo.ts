@@ -6,7 +6,7 @@ import { demoDataService } from '../../services/demo-data-service';
 
 // O2：针状焦演示数据「一键载入 / 一键清除」的高危 IPC 门禁（demo:* 命名空间）。
 // 设计边界：数据构造/SQL 归 G6（demo-data-service），本模块只负责安全那一半——
-//   · install / clear = 破坏性管理动作 → admin + demo.manage 一次性 token（consume，防重放）；
+//   · clear = 破坏性管理动作 → admin + demo.manage 一次性 token（consume，防重放）；
 //   · status = 只读，免 token，供 UI 决定按钮态；
 //   · 幂等由 service 保证（重复载入只补缺、重复清除 = 0 变更）。
 export function registerDemoHandlers(ctx: IpcContext): void {
@@ -26,18 +26,8 @@ export function registerDemoHandlers(ctx: IpcContext): void {
     }
   });
 
-  // 高危：载入针状焦演示数据（admin + demo.manage token）。
-  ipcMain.handle('demo:install', (_event, token?: string) => {
-    const authErr = requireDemoManage(token);
-    if (authErr) return authErr;
-    try { return ipcOk(demoDataService.installNeedleCokeDemoData()); }
-    catch (e) {
-      // V6.0 A1：生产模式拒绝给独立错误码，UI 可据此提示"请先切换运行模式"而非当作故障重试。
-      const code = (e as { errorCode?: string }).errorCode === 'RUNTIME_MODE_FORBIDDEN'
-        ? 'RUNTIME_MODE_FORBIDDEN' : 'INSTALL_FAILED';
-      return ipcErr(code, (e as Error).message);
-    }
-  });
+  // demo:install 已删除（2026-09-30 负责人裁定）：客户只有正式模式（R19），演示 / 培训走沙盘；
+  // 首启向导不再装演示数据（S1-6），preload 出口已于 S1-7 撤除。演示数据服务本身保留（种子与测试用）。
 
   // 高危：整体清除针状焦演示数据（admin + demo.manage token，按 pack_id / 演示标记批量删）。
   ipcMain.handle('demo:clear', (_event, token?: string) => {

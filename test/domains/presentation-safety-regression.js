@@ -130,8 +130,9 @@ async function runPresentationSafetyRegression({
     await t('V59-UX02-1 机理公式和 K 匿名字段均走人语化显示', async () => {
       const ml = read('src/renderer/pages/page-ml-monitor.js');
       const task = read('src/renderer/pages/page-task-center.js');
-      assert(/function _mlHumanizeMechanismText\b/.test(ml), '机理公式人语化转换器缺失');
-      assert(/_mlHumanizeMechanismText\(c\.formula/.test(ml) && /_mlHumanizeMechanismText\(tm\.term/.test(ml), '机理公式或项列表仍直接展示 field_code');
+      // V6.8 S2-3（R18，2026-09-30）：机理发现页签整段删除，不再有前台展示机理公式的地方（S3 后台化）；
+      // 守住「不会以裸 field_code 的形式重新出现」。
+      assert(!/mlDiscoverRun|机理发现 \(SINDy\)|_buildAnalysisToolsTabHtml/.test(ml), 'R18：模型治理页不应再有机理发现入口');
       assert(/vulnerable_fields\.map\(function\(fc\).*fieldText\(fc/.test(task), '任务详情 K 匿名风险字段未通过字段元数据转换');
     });
 

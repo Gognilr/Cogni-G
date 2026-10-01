@@ -1,5 +1,6 @@
 ﻿import { makeLogger } from '../main/logger';
 const log = makeLogger('Svc/ExtModel');
+import { checkLocalEndpoint, localEndpointRejectedMessage } from './local-endpoint-policy';
 import { TaskType, CallStatus, AuditActionCode, TaskStatus, RecommendationType, GoalType, ActionTargetType, ActionDirection, PriorityLevel, RiskLevel, ConfidenceLevel, ExpertDecisionStatus } from '../shared/enums';
 import { semanticHashRef, semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import { promptTemplateRepository } from '../repositories/prompt-template-repository';
@@ -165,6 +166,11 @@ async function executeGuardedOutboundAttempt(
   callStage: string,
   ...args: Parameters<typeof executeHttpAttempt>
 ): ReturnType<typeof executeHttpAttempt> {
+  if (isLocalProvider) {
+    // RV-1 纵深：本地路径明文发送，每次发请求前再确认目的地在本机或内网（入口处已校验一次）
+    const endpointVerdict = checkLocalEndpoint(args[0]);
+    if (!endpointVerdict.ok) throw new OutboundPreviewRejectedError(localEndpointRejectedMessage(endpointVerdict));
+  }
   if (!isLocalProvider) {
     const body = args[2];
     assertNoOutboundIdentityLeaks(taskId, body, 'direct');
@@ -1176,6 +1182,25 @@ export class ExternalModelCallService {
         duration_ms: Date.now() - startTime,
         decision_evidence: createDecisionEvidence(false, ['provider_endpoint']),
       };
+    }
+    // RV-1（2026-09-30 负责人裁定）：本地路径是明文、不脱敏、不经 C2 的——「本地」又只是配置里自报的类型，
+    // 所以端点必须真的在本机或内网，否则在任何 HTTP 之前拒绝（不回落云端、不静默改走脱敏路径）。
+    if (isLocalProvider) {
+      const endpointVerdict = checkLocalEndpoint(this.config.endpoint_url);
+      if (!endpointVerdict.ok) {
+        auditRepository.writeAuditLog({
+          action_code: 'LOCAL_ENDPOINT_REJECTED', action_target_type: 'analysis_task', action_target_id: taskId,
+          operator_name: operatorName,
+          detail_json: JSON.stringify({ provider_id: _resolvedProviderId, host: endpointVerdict.host, reason: endpointVerdict.reason }),
+        });
+        return {
+          success: false, request_id: requestId, call_status: CallStatus.FAILED,
+          audit_id: 0,
+          error_message: localEndpointRejectedMessage(endpointVerdict),
+          duration_ms: Date.now() - startTime,
+          decision_evidence: createDecisionEvidence(false, ['provider_endpoint']),
+        };
+      }
     }
 
     // ── 外发内容构建：与离线导出共用同一实现（outbound-request-builder）──────────

@@ -16,10 +16,41 @@ const removed = new Map([
   ['econ.approveConversionFormula', 'econ:approveConversionFormula'],
   ['econ.evaluateConversionFormula', 'econ:evaluateConversionFormula'],
   ['provenance.get', 'provenance:get'],
-  // V6.8 S1-7：旧表退役界面入口整块删除，两个 preload 出口随之失去唯一消费者，按本门规矩摘除、handler 保留为 backend-only 例外
+  // V6.8 S2-3（R18）：研究页签渲染代码于 2026-09-30 删除，这些出口失去唯一消费者，摘除并保留 handler 为 backend-only 例外（供 S3 数据引擎调用）
+  ['ml.modelCardEvidence', 'ml:modelCardEvidence'],
+  ['ml.setSchema', 'ml:setSchema'],
+  ['ml.reverseInferSubmit', 'ml:reverseInferSubmit'],
+  ['ml.reverseInferCancel', 'ml:reverseInferCancel'],
+  ['ml.getPerformanceReport', 'ml:getPerformanceReport'],
+  ['ml.getTrustScoreCalibrationReport', 'ml:getTrustScoreCalibrationReport'],
+  ['ml.suggestSampling', 'ml:suggestSampling'],
+  ['ml.exportExperimentPlanCsv', 'ml:exportExperimentPlanCsv'],
+  ['ml.discoverCorrelations', 'ml:discoverCorrelations'],
+  ['ml.dataPoolColumns', 'ml:dataPoolColumns'],
+  ['ml.handleDiscoveredFormula', 'ml:handleDiscoveredFormula'],
+  ['ml.clusterInfo', 'ml:clusterInfo'],
+  ['ml.getFeatureLineage', 'ml:getFeatureLineage'],
+  ['ml.dagStatus', 'ml:dagStatus'],
+  ['ml.dagAnalysis', 'ml:dagAnalysis'],
+  ['ml.getCausalEdges', 'ml:getCausalEdges'],
+  ['ml.computeGainMatrix', 'ml:computeGainMatrix'],
+  ['ml.whatIfSweep', 'ml:whatIfSweep'],
+  ['ml.whatIfPoint', 'ml:whatIfPoint'],
+  ['ml.getBiasState', 'ml:getBiasState'],
+  ['ml.clearBiasState', 'ml:clearBiasState'],
+  ['settingsControl.getDagFusionEnabled', 'settingsControl:getDagFusionEnabled'],
+  ['settingsControl.setDagFusionEnabled', 'settingsControl:setDagFusionEnabled'],
+  ['diag.symptoms', 'diag:symptoms'],
+  ['diag.run', 'diag:run'],
+  ['diag.alignmentSuggestions', 'diag:alignmentSuggestions'],
+  ['rag.rebuild', 'rag:rebuild'],
+  ['rag.status', 'rag:status'],
+]);
+// V6.8：出口先于 S1-6/S1-7 撤出 preload，主进程 handler 再于 2026-09-30 负责人裁定一并删除——
+// 整条通道不复存在：不暴露、不留 backend-only 例外、主进程不再注册。
+const deleted = new Map([
   ['graph.getRetirementStatus', 'graph:getRetirementStatus'],
   ['graph.retireOldTables', 'graph:retireOldTables'],
-  // V6.8 S1-6：首启向导不再有演示数据一步，demo.install 失去消费者；S2-4 的沙盘安装流程接上后再恢复暴露
   ['demo.install', 'demo:install'],
 ]);
 
@@ -62,6 +93,15 @@ const backendChannels = new Set(BACKEND_ONLY_ALLOWLIST.map(entry => entry.channe
 for (const [api, channel] of removed) {
   assert(!exposedApis.has(api), `${api} 不应继续暴露到 renderer`);
   assert(backendChannels.has(channel), `${channel} 必须保留有 owner/reviewDate 的 backend-only 例外`);
+}
+const mainIpcSource = fs.readdirSync(path.join(ROOT, 'src', 'main', 'ipc'))
+  .filter(name => name.endsWith('.ts'))
+  .map(name => fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc', name), 'utf8'))
+  .join('\n');
+for (const [api, channel] of deleted) {
+  assert(!exposedApis.has(api), `${api} 不应继续暴露到 renderer`);
+  assert(!backendChannels.has(channel), `${channel} 已删除，不应再留 backend-only 例外`);
+  assert(!mainIpcSource.includes(`ipcMain.handle('${channel}'`), `${channel} 的主进程 handler 应已删除`);
 }
 
 // 门禁必须把新出现且没有源码、测试、文档、工具引用的 preload 暴露转红。

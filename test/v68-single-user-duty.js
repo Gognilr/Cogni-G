@@ -15,7 +15,8 @@
  *   ④ 身份取库里真实角色：操作员冒称 admin → 拒；
  *   ⑤ 停用的管理员 → 拒；
  *   ⑥ 资源不允许的动作 → 仍拒（隐式职责不越过策略表）；
- *   ⑦ 受控档（controlled）：管理员无授权 → 拒。
+ *   ⑦ 受控档（controlled）：管理员无授权 → 拒；
+ *   ⑧ 档位读取失败（第三轮复核 RV-2）：按受控档处理，管理员无授权 → 拒（授权侧 fail-closed）。
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -94,6 +95,17 @@ app.whenReady().then(() => {
       try {
         assert.throws(() => governanceService.assertAccess(actor(adminId, 'admin'), request({ resource_id: 'sud-batch-3' })),
           codeIs('GOV_ACCESS_DENIED'));
+      } finally {
+        capabilities.bindSecurityProfileResolver(() => 'single_user');
+      }
+    });
+
+    test('⑧ 档位读取失败按受控档：管理员无授权 → 拒；二次验证口径不变', () => {
+      capabilities.bindSecurityProfileResolver(() => { throw new Error('app_settings 读取失败'); });
+      try {
+        assert.throws(() => governanceService.assertAccess(actor(adminId, 'admin'), request({ resource_id: 'sud-batch-4' })),
+          codeIs('GOV_ACCESS_DENIED'));
+        assert.strictEqual(capabilities.currentSecurityProfile(), 'single_user', '二次验证口径不变：读不到仍按默认档');
       } finally {
         capabilities.bindSecurityProfileResolver(() => 'single_user');
       }

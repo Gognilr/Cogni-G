@@ -45,20 +45,8 @@ const NOT_REACHED = {
   'ml.confirmExcelTrain': '需要选中一份合规的训练 Excel 才会弹出确认；普查的文件对话框对 Excel 一律取消（Excel 训练链由 v57-m2 等守护，装机实测走真实文件）',
   'ml.savePythonPath': '合法路径会保存并重启本机 ML 进程（与起停同类），普查不触发；非法路径的提示由下方 R2 专项验证',
 };
-const R18_REMOVED = `
-  ml.updateValidationMode ml.configBaselines ml.applySchemaFromPicker ml.clearSchema
-  ml.loadSchemaMetrics ml.saveBaselineConfig ml.jumpToSchemaConfig ml.loadClusterInfo
-  ml.suggestSampling ml.discoverInit ml.discoverRun ml.discoverHandle
-  ml.samplingCreateTask ml.samplingExportPlan ml.addReverseTarget ml.addReverseConstraint
-  ml.runEconOptimize ml.runReverseInferForm ml.runParetoInfer ml.clearReverseForm
-  ml.cancelReverseJob ml.revTargetRemove ml.revConstrRemove ml.queryMLResult
-  ml.runDagAnalysis ml.toggleDagFusion ml.loadFeatureLineage ml.rebuildRagIndex
-  ml.loadRagStatus ml.whatIfSelectTask ml.whatIfToggleMode ml.whatIfActivateField
-  ml.whatIfSliderInput ml.g2ClearBias ml.gainMatrixCompute ml.gainMatrixExportCsv
-  ml.gainMatrixTaskChange ml.diagRun ml.diagClearSelection ml.diagShowAlignmentSuggestions
-  ml.diagToggle ml.diagToggleDetail
-`.trim().split(/\s+/);
-for (const name of R18_REMOVED) NOT_REACHED[name] = 'V6.8 S2-3（R18）：研究类页签入口已移除，前台不可达；渲染代码与后端暂留，随 S3-4 整页替换清理（不可达由下方「研究页签不可达」专项验证）';
+// V6.8 S2-3（R18）：研究页签的 42 个动作在 2026-09-30 连同渲染代码一并删除（负责人裁定不接受留到 S3-4），
+// 它们已不再被声明，故不再登记在 NOT_REACHED 里；页签不可达由下方「研究页签不可达」专项继续验证。
 /** 派发型 action：同名不同参数是不同功能 */
 const DISPATCHERS = new Set(['ml.switchTab', 'ml.switchPage']);
 /** 高危：普查结束后单独触发（只打在隔离 ML 服务上） */

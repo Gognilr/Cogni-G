@@ -17,9 +17,10 @@ assert.match(reverse, /make_objective\(deviation_penalty_weight: float, cvar_wei
 assert.match(reverse, /risk_return/, '反算结果必须携带风险收益证据');
 assert.match(training, /cvar_calibration/, '训练必须固化 OOF 尾部校准证据');
 assert.match(training, /_calibration_mask/, 'CVaR 证据必须来自隔离校准折');
-assert.match(page, /_riskReturnFrontierHtml\b/, '前端必须渲染风险—收益前沿');
-assert.match(page, /最差 5% 情形（CVaR）/, '建议卡必须展示最差 5% 情形');
-assert.match(en, /'风险—收益前沿':/, '新增 UI 文案必须有英文翻译');
+// V6.8 S2-3（R18，2026-09-30）：目标反算研究页签已从前端删除，风险—收益前沿不再在模型治理页渲染；
+// 计算与证据（上方与下方的 Python 断言）保留给后台与 S4 放大推演 / 任务分析使用。
+assert.doesNotMatch(page, /_riskReturnFrontierHtml\b|最差 5% 情形（CVaR）/, 'R18：模型治理页不应再渲染反算的风险—收益前沿');
+assert.match(en, /'风险—收益前沿':/, '已有英文词条保留（后续任务分析复用时不必重译）');
 
 const python = path.join(root, 'ml', '.venv', 'Scripts', 'python.exe');
 const script = [

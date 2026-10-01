@@ -46,6 +46,9 @@ export function registerLlmExtractHandlers(ctx: IpcContext): void {
         if (err?.code === 'NO_MODEL_AVAILABLE') {
           return ipcErr('NO_MODEL_AVAILABLE', LLM_EXTRACT_LOCAL_MODEL_REQUIRED_MESSAGE);
         }
+        if (err?.code === 'LOCAL_ENDPOINT_NOT_PRIVATE') {
+          return ipcErr('LOCAL_ENDPOINT_NOT_PRIVATE', err.message || '本地模型的服务地址必须在本机或内网');
+        }
         return ipcErr('EXTRACT_FAILED', `抽取失败: ${err?.message ?? String(e)}`);
       }
 

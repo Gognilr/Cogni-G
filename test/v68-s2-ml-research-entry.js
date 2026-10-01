@@ -5,7 +5,9 @@
  *
  * 客户界面不再放「预测查询 / 调整收益矩阵 / 指标 Schema / 分析工具 / 目标反算 / 因果关系分析 / 数据来源链路 /
  * RAG 向量库 / 实际效果对照 / 敏感性分析 / 异常诊断」这些研究页签与「高级分析」开关，就绪度也不再列「机理发现 / 工况自动分群」。
- * 只移入口：渲染函数、后端服务、IPC、preload 都保留（S3 后台化要调用，整页由 S3-4 只读卡片取代时再清理）。
+ * 2026-09-30（负责人裁定 S2 待裁定 ③「不接受留到 S3-4」）：研究页签的渲染代码与 42 个动作注册一并删除，
+ * dag-causal-tab.js / diagnosis-tab.js 两个模块整体删除，失去消费者的 28 个 preload 出口撤下；
+ * 后端服务与 IPC handler 保留（S3 后台化要调用），通道登记为 backend-only 例外。
  * 本门在 vm 沙盘里加载真实的 page-ml-monitor.js（含其拆出的子文件）：
  *   ① 页签条恰为 模型门 / 服务状态 / 训练历史，没有「高级分析」开关；
  *   ② 三个保留页签照常渲染（模型门有登记入口，服务状态有训练入口，训练历史有版本刷新）；
@@ -14,8 +16,8 @@
  *   ④ mlSwitchTab 传任一研究页签（含控制台直调）→ 回到模型门，不渲染研究面板；
  *   ⑤ 旧页面状态里存着研究页签 / advanced=true → 恢复后仍回到模型门，且不再有高级开关；
  *   ⑥ 页签条里没有任何研究页签的动作；
- *   ⑦ 后端能力没被拿掉：window.api 的 preload 出口与 IPC 通道仍在（本门只读 preload 源码核对）；
- *   ⑧ 保留页签的动作注册没丢（服务起停 / 模型门 / 训练 / 版本 / Python 路径）。
+ *   ⑦ 后端能力没被拿掉：研究相关 IPC handler 仍注册；preload 已撤、通道登记为 backend-only 例外；
+ *   ⑧ 保留页签的动作注册没丢（服务起停 / 模型门 / 训练 / 版本 / Python 路径），42 个研究动作一个不剩、研究渲染函数不复存在。
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -34,11 +36,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 const FILES = [
   'src/renderer/pages/page-ml-monitor.js',
-  'src/renderer/pages/ml-monitor/dag-causal-tab.js',
-  'src/renderer/pages/ml-monitor/diagnosis-tab.js',
   'src/renderer/pages/ml-monitor/qualification-form.js',
   'src/renderer/pages/ml-monitor/readiness-thresholds.js',
 ];
+const RETIRED = [["ml.modelCardEvidence", "ml:modelCardEvidence"], ["ml.setSchema", "ml:setSchema"], ["ml.reverseInferSubmit", "ml:reverseInferSubmit"], ["ml.reverseInferCancel", "ml:reverseInferCancel"], ["ml.getPerformanceReport", "ml:getPerformanceReport"], ["ml.getTrustScoreCalibrationReport", "ml:getTrustScoreCalibrationReport"], ["ml.suggestSampling", "ml:suggestSampling"], ["ml.exportExperimentPlanCsv", "ml:exportExperimentPlanCsv"], ["ml.discoverCorrelations", "ml:discoverCorrelations"], ["ml.dataPoolColumns", "ml:dataPoolColumns"], ["ml.handleDiscoveredFormula", "ml:handleDiscoveredFormula"], ["ml.clusterInfo", "ml:clusterInfo"], ["ml.getFeatureLineage", "ml:getFeatureLineage"], ["ml.dagStatus", "ml:dagStatus"], ["ml.dagAnalysis", "ml:dagAnalysis"], ["ml.getCausalEdges", "ml:getCausalEdges"], ["ml.computeGainMatrix", "ml:computeGainMatrix"], ["ml.whatIfSweep", "ml:whatIfSweep"], ["ml.whatIfPoint", "ml:whatIfPoint"], ["ml.getBiasState", "ml:getBiasState"], ["ml.clearBiasState", "ml:clearBiasState"], ["settingsControl.getDagFusionEnabled", "settingsControl:getDagFusionEnabled"], ["settingsControl.setDagFusionEnabled", "settingsControl:setDagFusionEnabled"], ["diag.symptoms", "diag:symptoms"], ["diag.run", "diag:run"], ["diag.alignmentSuggestions", "diag:alignmentSuggestions"], ["rag.rebuild", "rag:rebuild"], ["rag.status", "rag:status"]];
+const R18_REMOVED = ["ml.updateValidationMode", "ml.configBaselines", "ml.applySchemaFromPicker", "ml.clearSchema", "ml.loadSchemaMetrics", "ml.saveBaselineConfig", "ml.jumpToSchemaConfig", "ml.loadClusterInfo", "ml.suggestSampling", "ml.discoverInit", "ml.discoverRun", "ml.discoverHandle", "ml.samplingCreateTask", "ml.samplingExportPlan", "ml.addReverseTarget", "ml.addReverseConstraint", "ml.runEconOptimize", "ml.runReverseInferForm", "ml.runParetoInfer", "ml.clearReverseForm", "ml.cancelReverseJob", "ml.revTargetRemove", "ml.revConstrRemove", "ml.queryMLResult", "ml.runDagAnalysis", "ml.toggleDagFusion", "ml.loadFeatureLineage", "ml.rebuildRagIndex", "ml.loadRagStatus", "ml.whatIfSelectTask", "ml.whatIfToggleMode", "ml.whatIfActivateField", "ml.whatIfSliderInput", "ml.g2ClearBias", "ml.gainMatrixCompute", "ml.gainMatrixExportCsv", "ml.gainMatrixTaskChange", "ml.diagRun", "ml.diagClearSelection", "ml.diagShowAlignmentSuggestions", "ml.diagToggle", "ml.diagToggleDetail"];
 const RESEARCH_TABS = ['predict', 'gainmatrix', 'schema', 'analysis', 'reverse', 'dag', 'lineage', 'rag', 'performance', 'whatif', 'diagnosis'];
 
 function boot(over) {
@@ -141,11 +143,17 @@ const tabsIn = (html) => [...html.matchAll(/data-act="ml\.switchTab" data-arg="(
     }
   });
 
-  await test('⑦ 后端能力没被拿掉：research 相关 preload 出口与 IPC 通道仍在', async () => {
+  await test('⑦ 后端能力没被拿掉：研究 IPC handler 仍注册；preload 已撤、登记为 backend-only 例外', async () => {
+    const ipcDir = path.join(root, 'src/main/ipc');
+    const ipcSrc = fs.readdirSync(ipcDir).filter((f) => f.endsWith('.ts')).map((f) => fs.readFileSync(path.join(ipcDir, f), 'utf8')).join('\n');
     const preload = read('src/main/preload.ts');
-    for (const needle of ['diag:', 'predict', 'ml:']) assert.ok(preload.includes(needle), `preload 缺 ${needle}`);
-    assert.ok(/diag:\s*\{/.test(preload) && /symptoms/.test(preload), 'diag.symptoms 出口仍应保留');
-    assert.ok(fs.readdirSync(path.join(root, 'src/main/ipc')).some((f) => /^ml\.ts$/.test(f)), 'ml IPC 仍应保留');
+    const contract = read('scripts/ipc-contract-check.js');
+    for (const [api, channel] of RETIRED) {
+      assert.ok(ipcSrc.includes(`ipcMain.handle('${channel}'`), `后端 ${channel} handler 应保留`);
+      assert.ok(!preload.includes(`'${channel}'`), `preload 不应再暴露 ${api}`);
+      assert.ok(contract.includes(`channel: '${channel}'`), `${channel} 应登记为 backend-only 例外`);
+    }
+    assert.ok(!/\bdiag:\s*\{/.test(preload) && !/\brag:\s*\{/.test(preload), 'diag / rag 命名空间应整体撤下');
   });
 
   await test('⑧ 保留页签的动作注册没丢', async () => {
@@ -156,6 +164,15 @@ const tabsIn = (html) => [...html.matchAll(/data-act="ml\.switchTab" data-arg="(
       assert.strictEqual(typeof s.env.actions[action], 'function', `${action} 未注册`);
     }
     assert.strictEqual(s.env.actions['ml.toggleAdvanced'], undefined, 'ml.toggleAdvanced 应已移除注册');
+    const left = R18_REMOVED.filter((a) => s.env.actions[a] !== undefined);
+    assert.deepStrictEqual(left, [], '研究页签的动作注册应已全部删除');
+    const pageSrc = FILES.map(read).join('\n');
+    for (const fn of ['_buildPredictTabHtml', '_buildReverseTabHtml', '_buildSchemaTabHtml', '_buildAnalysisToolsTabHtml', '_buildLineageTabHtml', '_buildWhatIfTabHtml', '_buildGainMatrixTabHtml', 'queryMLResult', 'mlLoadRagStatus', 'mlLoadPerformanceReport', '_buildDagTabHtml', '_buildDiagnosisTabHtml']) {
+      assert.ok(!new RegExp('(function ' + fn + '\\b|window\\.' + fn + '\\s*=)').test(pageSrc), `研究渲染函数 ${fn} 应已删除`);
+    }
+    for (const f of ['dag-causal-tab.js', 'diagnosis-tab.js']) {
+      assert.ok(!fs.existsSync(path.join(root, 'src/renderer/pages/ml-monitor', f)), `${f} 应已删除`);
+    }
   });
 
   console.log(`[V68-S2-ML-RESEARCH-ENTRY] ${passed}/${passed + failed} 通过`);

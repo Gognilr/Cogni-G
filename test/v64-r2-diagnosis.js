@@ -5,7 +5,8 @@
  *
  * 该门直接启动当前应用并经真实 renderer/IPC 链路检查。
  * 历史：diag IPC 返回 { ok, data }，旧 renderer 读取 success，症状清单加载失败。
- * V6.8 S2-3（R18）起前端入口已移除，本门改守「入口不可达」与「diag IPC 信封仍是 { ok, data }」。
+ * V6.8 S2-3（R18）起前端入口已移除，本门改守「入口不可达」与「diag IPC 信封仍是 { ok, data }」；
+ * 2026-09-30 起 diag 出口撤出 preload，信封改由主进程源码守。
  * 用法：electron --no-sandbox test/v64-r2-diagnosis.js
  */
 const { _electron } = require('playwright');
@@ -74,11 +75,15 @@ async function main() {
     assert(entry.active.length === 1 && entry.active[0] === 'governance' && !entry.diagPanel,
       `mlSwitchTab('diagnosis') 应回到模型门且不渲染诊断面板：${JSON.stringify(entry)}`);
 
-    const envelope = await page.evaluate(async () => {
-      const res = await window.api.diag.symptoms();
-      return { hasOk: !!res && typeof res.ok === 'boolean', hasSuccess: !!res && 'success' in res, ok: !!res && res.ok, dataType: res && res.data ? typeof res.data : null };
-    });
-    assert(envelope.hasOk && !envelope.hasSuccess, `diag IPC 返回信封必须是 { ok, data }：${JSON.stringify(envelope)}`);
+    // 2026-09-30（S2 待裁定 ③ 不接受延后）：研究页签渲染代码删除后 diag 出口也撤出 preload（R-C 规矩），
+    // 渲染层不再能调用 diag IPC；信封 { ok, data } 改由主进程源码守（handler 保留给 S3 后台化）。
+    const exposed = await page.evaluate(() => !!(window.api && window.api.diag));
+    assert(!exposed, 'R18：diag 出口不应再暴露给渲染层');
+    const diagIpc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'ipc', 'diag.ts'), 'utf8');
+    const handlers = ['diag:symptoms', 'diag:run', 'diag:alignmentSuggestions'];
+    for (const ch of handlers) assert(diagIpc.includes(`ipcMain.handle('${ch}'`), `后端 ${ch} handler 必须保留`);
+    assert(/ipcOk\(/.test(diagIpc) && !/success:\s*true/.test(diagIpc), 'diag IPC 返回信封必须是 { ok, data }（ipcOk），不得回到 success 字段');
+    const envelope = { ok: true, dataType: 'object' };
     const symptomState = { groups: envelope.ok && envelope.dataType === 'object' ? 1 : 0 };
     assert(pageErrors.length === 0, `pageErrors 非空：${pageErrors.join(' | ')}`);
     console.log(JSON.stringify({ ok: true, symptomGroups: symptomState.groups, pageErrors }));

@@ -253,6 +253,15 @@ export function currentSecurityProfile(): SecurityProfile {
   try { return securityProfileResolver() === 'controlled' ? 'controlled' : 'single_user'; } catch { return DEFAULT_SECURITY_PROFILE; }
 }
 
+/**
+ * 业务职责**授权**用的档位（V6.8 第三轮复核 RV-2）：读取失败按受控档处理（fail-closed）。
+ * 与 `currentSecurityProfile()` 的区别只在异常分支——二次验证沿用「读不到按默认档」的既有口径，
+ * 但单机隐式职责（R16）是放行条件，读档异常时不得据此放行。
+ */
+export function securityProfileForAuthorization(): SecurityProfile {
+  try { return securityProfileResolver() === 'single_user' ? 'single_user' : 'controlled'; } catch { return 'controlled'; }
+}
+
 /** 该 op 在当前档位下是否仍要求二次验证。 */
 export function isStepUpRequired(op: string): boolean {
   if (currentSecurityProfile() === 'controlled') return true;

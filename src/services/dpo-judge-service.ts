@@ -19,6 +19,7 @@
  *     云端 provider 一律拒绝，零 HTTP。恢复云端评判须另立任务先接入外发闸。
  *   - 不主动触发模型调用，由调用方决定是否发起
  */
+import { checkLocalEndpoint, localEndpointRejectedMessage } from './local-endpoint-policy';
 import crypto from 'crypto';
 import http from 'http';
 import https from 'https';
@@ -165,6 +166,10 @@ class DPOJudgeService {
       temperature: 0.1,
       stream: false,
     });
+
+    // RV-1：「本地」是自报类型——端点不在本机或内网就不发（候选文本是还原后的真实建议）
+    const endpointVerdict = checkLocalEndpoint(normalizeProviderEndpoint(provider));
+    if (!endpointVerdict.ok) return { ok: false, preferred: null, error: localEndpointRejectedMessage(endpointVerdict) };
 
     try {
       const responseText = await this._httpPost(

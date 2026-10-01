@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
-import { currentSecurityProfile } from '../main/ipc-capabilities';
+import { securityProfileForAuthorization } from '../main/ipc-capabilities';
 
 export const GOVERNANCE_DUTIES = [
   'PROCESS_ENGINEER', 'ANALYST', 'MODEL_TRAINER', 'MODEL_VALIDATOR',
@@ -245,7 +245,8 @@ export class GovernanceService {
     // 隐式具备全部业务职责，不再要求逐资源给自己授权——那只是一个人给自己点确认的仪式。
     // 身份取库里的真实角色（不信调用方传入的 role）；显式授权仍优先（保留其作用域与 grant id）；
     // 受控档（controlled）保持逐项授权。grant_id 固定标记，随调用方审计落账，可追溯为「单机隐式职责」。
-    if (!match && user.role === 'admin' && currentSecurityProfile() === 'single_user') {
+    // 档位读取失败按受控档处理（RV-2）：读不到就不放行隐式职责。
+    if (!match && user.role === 'admin' && securityProfileForAuthorization() === 'single_user') {
       return { allowed: true, duty: allowedDuties[0], grant_id: SINGLE_USER_IMPLICIT_GRANT_ID };
     }
     if (!match) {

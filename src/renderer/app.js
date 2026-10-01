@@ -1543,11 +1543,22 @@ window.applyModuleVisibility = applyModuleVisibility;
 window.isOperatorRole = isOperatorRole; // 供任务向导按角色默认开启
 
 // G1：功能键显隐（许可证 featureVisible 语义：无证=全显；有证按 features 白名单）
+// V6.8 S2 待裁定 ①（负责人 2026-09-30）：例外——打包版正式模式无证时，放大推演隐藏（与服务层
+// license-service 的 STRICT_WHEN_PACKAGED_PRODUCTION 同一份清单）。是否打包版 / 运行模式尚未取到时按隐藏处理
+// （fail-closed），取到后 initRuntimeStatusBar / 模式推送会重新套用显隐。
 window.__licenseStatus = null;
+var FEATURE_STRICT_WHEN_PACKAGED_PRODUCTION = ['scaleup'];
 window.featureVisible = function(key) {
   var st = window.__licenseStatus;
   var hasCtx = !!(st && (st.valid || st.in_grace_period));
-  if (!hasCtx) return true;
+  if (!hasCtx) {
+    if (FEATURE_STRICT_WHEN_PACKAGED_PRODUCTION.indexOf(key) !== -1) {
+      var packagedKnownFalse = window._appPackaged === false;
+      var nonProductionMode = window._runtimeMode === 'DEVELOPMENT' || window._runtimeMode === 'DEMO';
+      return packagedKnownFalse || nonProductionMode;
+    }
+    return true;
+  }
   return Array.isArray(st.features) && st.features.indexOf(key) !== -1;
 };
 
@@ -1671,12 +1682,14 @@ function switchPage(pageId) {
     pageId = 'page-dashboard';
   }
   // E4a：正式数据证据模式下沙盘培训收敛——菜单置灰只是 UX，直达同样必须 fail-closed。
+  // V6.8 R19 后客户没有运行模式切换入口（沙盘新库固定演示模式），提示改为指向「系统设置 → 训练沙箱」。
   if (pageId === 'page-training-center' && window._runtimeMode === 'PRODUCTION') {
     showModal(
       t('正式数据模式下不可用'),
       '<div style="font-size:calc(13px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
-        escapeHtml(t('沙盘培训使用虚构/演示数据，正式数据证据模式下为避免与真实生产数据混淆已收起，请切换至演示或开发模式后再进入。')) + '</div>',
-      '<button class="btn btn-primary" ' + gwAction('app.closeModal') + '>' + t('我知道了') + '</button>', false);
+        escapeHtml(t('沙盘培训使用演示数据，只在训练沙箱里开放，避免与真实生产数据混在一起。请到「系统设置 → 训练沙箱」进入沙箱后再使用。')) + '</div>',
+      '<button class="btn btn-primary" ' + gwAction('app.openSandboxSettings') + '>' + t('前往训练沙箱') + '</button>' +
+      '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('我知道了') + '</button>', false);
     return;
   }
   // 培训页是沙箱专属工作台。菜单显隐只是 UX，直达同样必须 fail-closed。
@@ -2225,6 +2238,7 @@ window.initRuntimeStatusBar = async function() {
     var data = (typeof window.gwUnwrap === 'function') ? window.gwUnwrap(r) : (r && r.data);
     window._appPackaged = !!(data && data.packaged);   // S1-6：首启向导据此判断许可证一步是否必需
     window.applyRuntimeModeBadge(data && data.mode);
+    try { applyFeatureVisibility(); } catch (_fe) { /* 未登录 / DOM 未就绪时忽略：登录后 _refreshLicenseStatus 会再套用 */ }
   } catch (e) {
     // A2：取数失败必须降级显示，绝不阻塞页面渲染或抛出未捕获异常。
     window.applyRuntimeModeBadge('DEVELOPMENT');
@@ -2233,6 +2247,7 @@ window.initRuntimeStatusBar = async function() {
     if (window.api && typeof window.api.onRuntimeModeChanged === 'function') {
       window.api.onRuntimeModeChanged(function(payload) {
         window.applyRuntimeModeBadge(payload && payload.mode);
+        try { applyFeatureVisibility(); } catch (_fe) { /* 同上 */ }
       });
     }
   } catch (e) { /* 订阅失败不影响主流程，状态条保持启动时取到的静态徽标 */ }
@@ -3550,6 +3565,11 @@ window.showQueueStatus = async function() {
       // 抽屉 / 模态骨架
       'app.closeDrawer': function () { closeDrawer(); },
       'app.closeModal': function () { closeModal(); },
+      'app.openSandboxSettings': function () {
+        closeModal();
+        switchPage('page-settings');
+        if (typeof window.switchSettingsTab === 'function') window.switchSettingsTab('sandbox');
+      },
       'app.executeConfirm': function () { window._executeConfirm(); },
       'app.cancelPrompt': function () { window._cancelPrompt(); },
       'app.executePrompt': function () { window._executePrompt(); },

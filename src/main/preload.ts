@@ -527,27 +527,11 @@ contextBridge.exposeInMainWorld('api', {
     exportTemplate: (processCode?: string) => ipcRenderer.invoke('ml:exportTemplate', processCode),
     clearData: (processCode?: string) => ipcRenderer.invoke('ml:clearData', processCode),
     trainStatus: (processCode?: string) => ipcRenderer.invoke('ml:trainStatus', processCode),
-    modelCardEvidence: (processCode?: string) => ipcRenderer.invoke('ml:modelCardEvidence', processCode),
-    setSchema: (featureCols: string[], labelCols: string[], modelType?: string, baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string, validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling' | 'time_rolling_batch'; groupField?: string; timeField?: string; folds?: number }) => ipcRenderer.invoke('ml:setSchema', featureCols, labelCols, modelType, baselines, chainedTargets, processCode, validation),
-    // #24 异步反算：提交 / 轮询 / 取消
-    reverseInferSubmit: (payload: unknown) => ipcRenderer.invoke('ml:reverseInferSubmit', payload),
     reverseInferStatus: (processCode?: string) => ipcRenderer.invoke('ml:reverseInferStatus', processCode),
-    reverseInferCancel: (processCode?: string) => ipcRenderer.invoke('ml:reverseInferCancel', processCode),
     driftStatus: (context: unknown, processCode?: string) => ipcRenderer.invoke('ml:driftStatus', context, processCode),
     trainingVersions: (processCode?: string) => ipcRenderer.invoke('ml:trainingVersions', processCode),
     getVersionSnapshot: (versionId: number, processCode?: string) => ipcRenderer.invoke('ml:getVersionSnapshot', versionId, processCode),
     sampleClassStats: () => ipcRenderer.invoke('ml:sampleClassStats'),
-    getPerformanceReport: () => ipcRenderer.invoke('ml:getPerformanceReport'),
-    getTrustScoreCalibrationReport: () => ipcRenderer.invoke('ml:getTrustScoreCalibrationReport'),
-    // P5-4/G4：主动采样建议（GP EI / 纯探索 / 区间+OOD）
-    suggestSampling: (opts?: { acquisition?: 'ei' | 'explore' | 'auto'; topK?: number; target?: string; processCode?: string; currentValues?: Record<string, number> }) => ipcRenderer.invoke('ml:suggestSampling', opts),
-    exportExperimentPlanCsv: (input: unknown) => ipcRenderer.invoke('ml:exportExperimentPlanCsv', input),
-    // G5：符号回归机理发现（SINDy）
-    discoverCorrelations: (target: string, inputs: string[], processCode?: string) => ipcRenderer.invoke('ml:discoverCorrelations', target, inputs, processCode),
-    dataPoolColumns: (processCode?: string) => ipcRenderer.invoke('ml:dataPoolColumns', processCode),
-    handleDiscoveredFormula: (action: string, payload: unknown) => ipcRenderer.invoke('ml:handleDiscoveredFormula', action, payload),
-    clusterInfo: (processCode?: string) => ipcRenderer.invoke('ml:clusterInfo', processCode),
-    getFeatureLineage: () => ipcRenderer.invoke('ml:getFeatureLineage'),
     health: () => ipcRenderer.invoke('ml:health'),
     restart: () => ipcRenderer.invoke('ml:restart'),
     stop: () => ipcRenderer.invoke('ml:stop'),           // W4-1
@@ -558,22 +542,6 @@ contextBridge.exposeInMainWorld('api', {
     autoDetectPython: () => ipcRenderer.invoke('ml:autoDetectPython'),
     getBundleStatus: () => ipcRenderer.invoke('ml:getBundleStatus'),
     buildExe: () => ipcRenderer.invoke('ml:buildExe'),
-    /** 贝叶斯 DAG：查询解锁状态（结构化驳回样本数 / 200） */
-    dagStatus: () => ipcRenderer.invoke('ml:dagStatus'),
-    /** 贝叶斯 DAG：运行 PC 算法因果推断（需已解锁） */
-    dagAnalysis: () => ipcRenderer.invoke('ml:dagAnalysis'),
-    /** T8：读取 causal_edges 所有 BBN 驳回驱动边（供 DAG Tab 叠加显示） */
-    getCausalEdges: () => ipcRenderer.invoke('ml:getCausalEdges'),
-    /** G3 增益矩阵：中心差分计算 ∂target/∂param（ephemeral，不落库） */
-    computeGainMatrix: (taskId: number) => ipcRenderer.invoke('ml:computeGainMatrix', taskId),
-    /** P6-12 What-if：单字段 20 点响应曲线扫描（ephemeral，不落库） */
-    whatIfSweep: (taskId: number, sweepFieldCode: string) => ipcRenderer.invoke('ml:whatIfSweep', taskId, sweepFieldCode),
-    /** P6-12 What-if：多字段联动单点预测（ephemeral，不落库） */
-    whatIfPoint: (taskId: number, overrideValues: Record<string, number>) => ipcRenderer.invoke('ml:whatIfPoint', taskId, overrideValues),
-    /** G2 EWMA 化验偏差滚动校正：读取当前偏差状态 + 守卫检查结果 */
-    getBiasState: () => ipcRenderer.invoke('ml:getBiasState'),
-    /** G2 EWMA 化验偏差滚动校正：清零偏差状态（重训后自动调用，也可手动触发） */
-    clearBiasState: () => ipcRenderer.invoke('ml:clearBiasState'),
   },
   batchAlignment: {
     suggest: (input: unknown) => ipcRenderer.invoke('batchAlignment:suggest', input),
@@ -632,8 +600,6 @@ contextBridge.exposeInMainWorld('api', {
     setCanaryMode: (mode: 'block' | 'warn', capabilityToken: string) => ipcRenderer.invoke('settingsControl:setCanaryMode', { mode, capabilityToken }),
     getCorpusQualityWeights: () => ipcRenderer.invoke('settingsControl:getCorpusQualityWeights'),
     setCorpusQualityWeights: (value: string, capabilityToken: string) => ipcRenderer.invoke('settingsControl:setCorpusQualityWeights', { value, capabilityToken }),
-    getDagFusionEnabled: () => ipcRenderer.invoke('settingsControl:getDagFusionEnabled'),
-    setDagFusionEnabled: (enabled: boolean, capabilityToken: string) => ipcRenderer.invoke('settingsControl:setDagFusionEnabled', { enabled, capabilityToken }),
     getNodeCodeRule: () => ipcRenderer.invoke('settingsControl:getNodeCodeRule'),
     setNodeCodeRule: (value: string, capabilityToken: string) => ipcRenderer.invoke('settingsControl:setNodeCodeRule', { value, capabilityToken }),
   },
@@ -825,12 +791,6 @@ contextBridge.exposeInMainWorld('api', {
     getRepairMode: () => ipcRenderer.invoke('integrity:getRepairMode'),
     orphanReport: (maxRows?: number) => ipcRenderer.invoke('integrity:orphanReport', maxRows),
   },
-  // V5.0 V5-7：异常诊断向导（diag:* 命名空间，只读+轻量会话日志，全免 token）
-  diag: {
-    symptoms: ()                        => ipcRenderer.invoke('diag:symptoms'),
-    run:      (symptoms: string[])      => ipcRenderer.invoke('diag:run', symptoms),
-    alignmentSuggestions: ()             => ipcRenderer.invoke('diag:alignmentSuggestions'),
-  },
   // V5.0 V5-9：离线协作包（collab:* 命名空间，导出/提交导入需 Capability Token op=collab.import，admin-only）
   collab: {
     export:       (opts: unknown, token?: string)                           => ipcRenderer.invoke('collab:export', opts, token),
@@ -990,14 +950,6 @@ contextBridge.exposeInMainWorld('api', {
   orchestrator: {
     getStatus:     ()                                    => ipcRenderer.invoke('orchestrator:getStatus'),
     preview:       (taskId: number, interactive?: boolean) => ipcRenderer.invoke('orchestrator:preview', taskId, interactive),
-  },
-
-  /** Stage 2 · 8.6 本地化二次报告生成（hybrid 模式后处理） */
-
-  /** Stage 3 · 8.9 RAG 规则蒸馏（代理 Python 向量库） */
-  rag: {
-    rebuild:     ()                                                          => ipcRenderer.invoke('rag:rebuild'),
-    status:      ()                                                          => ipcRenderer.invoke('rag:status'),
   },
 
   /** Stage 3 · 8.10 Few-Shot 范例银行 */

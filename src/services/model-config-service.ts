@@ -1,3 +1,4 @@
+import { assertLocalEndpoint, checkLocalEndpoint, localEndpointRejectedMessage } from './local-endpoint-policy';
 import { makeLogger } from '../main/logger';
 const log = makeLogger('Svc/service');
 import { settingsRepository } from '../repositories/settings-repository';
@@ -600,6 +601,7 @@ export class ModelConfigService {
     if (config.id) {
       const idx = this.providers.findIndex(p => p.id === config.id);
       if (idx >= 0) {
+        this.assertLocalEndpointOnSave({ ...this.providers[idx], ...config }, config);
         if (config.is_default) {
           this.providers.forEach(p => { if (p.id !== config.id) p.is_default = false; });
         }
@@ -609,6 +611,7 @@ export class ModelConfigService {
       }
     }
 
+    this.assertLocalEndpointOnSave({ provider_type: config.provider_type || 'cloud', endpoint_url: config.endpoint_url || '', enabled: config.enabled ?? false }, config);
     const id = config.id || `provider_custom_${Date.now()}`;
     const newProvider: ModelProviderConfig = {
       id,
@@ -648,6 +651,20 @@ export class ModelConfigService {
     return { ...newProvider };
   }
 
+  /**
+   * RV-1（2026-09-30 负责人裁定）：本地 provider 的端点必须在本机或内网。
+   * 提交了端点、或要启用它时校验；只是停用则放行（坏配置必须能被关掉）。调用前各处还会再校验一次。
+   */
+  private assertLocalEndpointOnSave(
+    merged: Pick<ModelProviderConfig, 'provider_type' | 'endpoint_url' | 'enabled'>,
+    submitted: Partial<ModelProviderConfig>,
+  ): void {
+    if (merged.provider_type !== 'local') return;
+    const touchesEndpoint = submitted.endpoint_url !== undefined || submitted.provider_type !== undefined;
+    if (!merged.enabled && (!touchesEndpoint || !String(merged.endpoint_url || '').trim())) return;
+    assertLocalEndpoint(merged.endpoint_url);
+  }
+
   deleteProvider(id: string): boolean {
     this.ensureInitialized();
     const idx = this.providers.findIndex(p => p.id === id);
@@ -682,6 +699,10 @@ export class ModelConfigService {
     }
     if (!provider.endpoint_url) {
       return { success: false, message: '未配置端点URL' };
+    }
+    if (provider.provider_type === 'local') {
+      const verdict = checkLocalEndpoint(provider.endpoint_url);
+      if (!verdict.ok) return { success: false, message: localEndpointRejectedMessage(verdict) };
     }
 
     const startTime = Date.now();
@@ -740,6 +761,7 @@ export class ModelConfigService {
     const provider = this.providers.find(p => p.id === id);
     if (!provider) throw new Error('供应商不存在');
     if (!provider.endpoint_url) throw new Error('未配置端点 URL');
+    if (provider.provider_type === 'local') assertLocalEndpoint(provider.endpoint_url);   // RV-1
 
     const headers = buildProviderHeaders(provider);
     const syntheticPrompt = [

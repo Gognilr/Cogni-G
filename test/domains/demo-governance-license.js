@@ -321,6 +321,8 @@ async function run(ctx) {
     // app.js 渲染层非可 require 模块，此处以「语义镜像」钉死授权闭环不变量：
     //   featureVisible 与 applyFeatureVisibility 的显隐/恢复判定必须与 app.js 逐字对齐。
     // 任一实现回归此真值表 = 防黑屏红线破口，S119 即失败。
+    // V6.8（2026-09-30）例外：打包版正式模式无证时 scaleup 隐藏，由 test/v68-s2-scaleup-strict.js 直接执行 app.js 守；
+    // 本镜像守的是开发 / 演示态（未打包或非正式模式）的语义，仍然成立。
     function featureVisible(status, key) {
       var hasCtx = !!(status && (status.valid || status.in_grace_period));
       if (!hasCtx) return true;                              // 无证/硬过期 = 开发演示态，全显（绝不黑屏）

@@ -35,6 +35,7 @@
     TASK_ARCHIVED: '任务归档', OUTBOUND_FIELDS_CONFIRMED: '确认外发字段',
       OUTBOUND_PREVIEW_CONFIRMED: '确认完整外发请求',
       OUTBOUND_PREVIEW_AUTO_BOUND: '本轮自动沿用外发确认',
+      LOCAL_ENDPOINT_REJECTED: '本地模型地址不在本机或内网，已拒绝发送',
     TASK_FILE_EVIDENCE_DEVIATED: '文件证据快照发生手工偏离',
     ML_FEATURE_SCHEMA_DRIFT_ALERT: '模型特征契约漂移告警',
     EXECUTION_VALUE_CONFIRMED: '确认执行值', FEEDBACK_COMPLETED: '反馈完成',

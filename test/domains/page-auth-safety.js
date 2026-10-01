@@ -52,10 +52,10 @@ async function runPageAuthSafety({
     const graphPage = fs.readFileSync(path.join(R, 'src/renderer/pages/page-process-graph.js'), 'utf8');
     const designLint = fs.readFileSync(path.join(R, 'scripts/design-lint.js'), 'utf8');
 
-    await t('F1-1 采样任务备注按原值传递，不再执行遗留 URL 解码', () => {
-      assert(mlPage.includes('window.mlSamplingCreateTask = function(note)'), '回调参数应为原始 note');
+    await t('F1-1 采样建议建任务入口按 R18 移除，且不得复活遗留 URL 解码（V6.8 S2-3，2026-09-30）', () => {
+      // 原断言守采样建议「建任务」回调的备注传递；R18 起该研究入口整段删除。
+      assert(!mlPage.includes('mlSamplingCreateTask'), 'R18：模型治理页不应再有采样建议建任务入口');
       assert(!mlPage.includes('decodeURIComponent(noteEnc)'), '不得继续 URL 解码 gwOnArg 已还原的备注');
-      assert(mlPage.includes("note = String(note == null ? '' : note)"), '备注仅做字符串归一化');
     });
     await t('F1-2 审计段控使用 data-* 固定事件委托，不拼接动态函数名', () => {
       assert(auditPage.includes('data-audit-seg-action='), '段控按钮应声明固定 data action');
