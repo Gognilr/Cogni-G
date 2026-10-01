@@ -115,7 +115,9 @@ assert(!/\.toFixed\(\s*\d+\s*\)/.test(code), '禁止硬编码 toFixed(n)');
 // · color —— 固定 CSS var() 字面量，不是数据库/用户输入（同 P5 测试白名单口径）；
 // · d.raw_tag —— 拼接的是内部状态 key（非 HTML 输出），真正上屏处一律经 escapeHtml(d.raw_tag)；
 // · c.field_unit —— 拼进 gwSelect() 的 label 字段，gwSelect 内部对 label 统一 _esc() 转义。
-const SAFE_INTERP_IDENTIFIERS = new Set(['body', 'rows', 'head', 'candHtml', 'btn', 'unmappedHtml', 'color', 'd.raw_tag', 'c.field_unit']);
+// · band / detail —— V6.8 S3-6 建任务卡：band 是趋势条底色矩形（坐标已逐个 escapeHtml(String(n))），
+//   detail 是证据时段说明（各段文字已 escapeHtml，末尾接 _handoffTrendSvg 的整段 SVG）。
+const SAFE_INTERP_IDENTIFIERS = new Set(['body', 'rows', 'head', 'candHtml', 'btn', 'unmappedHtml', 'color', 'd.raw_tag', 'c.field_unit', 'band', 'detail']);
 const interpolations = (src.match(/'\s*\+\s*(?!escapeHtml)([A-Za-z_$][\w$.]*)\s*\+\s*'/g) || [])
   .filter(m => {
     const name = m.replace(/^'\s*\+\s*/, '').replace(/\s*\+\s*'$/, '');

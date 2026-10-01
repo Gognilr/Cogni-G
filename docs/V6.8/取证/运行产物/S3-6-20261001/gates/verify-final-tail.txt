@@ -1,0 +1,19 @@
+D1 3 PASS 时间回测输给历史均值时阻断
+D1 4 PASS 时间回测输给上一实测值时阻断
+D1 5 PASS 区间覆盖率低于预先冻结下限时阻断
+D1 6 PASS 缺负责人阈值、缺区间证据或目标字段时均阻断且不填默认数
+D1 7 PASS 资格服务、生产模型选择与模型卡共用回测判据，随机验证不能绕过
+v68-d1-production-backtest: 7/7 passed
+
+> chemical-process-decision-client@1.1.5 test:v68-d3-cold-start
+> electron --no-sandbox test/v68-d3-cold-start.js
+
+
+v68-d3-cold-start: zero-data, accumulating and onboarded disclosure passed
+5654:V6.0 C2b constrained BO contract passed
+5803:[TC68-ML-CENSUS] 通过
+8578:V6.1 P6 operator import panel checks passed
+18938:[TC67-J70-DASHBOARD-DATA-CONSUMED] 通过 14 项
+27266:V6.8 B5 import-task handoff regression passed (create, supplement, recovery wiring, idempotency, rollback)
+29588:[V68-S2-CUSTOMER-FORMAL-MODE] 通过 27 项
+29900:V6.8 S3-6 末段稳态证据时段：18 通过，0 失败

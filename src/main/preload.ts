@@ -107,6 +107,7 @@ contextBridge.exposeInMainWorld('api', {
   task: {
     create: (params: unknown) => ipcRenderer.invoke('task:create', params),
     handoffImportedReceipt: (input: unknown) => ipcRenderer.invoke('task:handoffImportedReceipt', input),
+    previewImportWindow: (input: unknown) => ipcRenderer.invoke('task:previewImportWindow', input),
     previewFromProductionBatch: (input: unknown) => ipcRenderer.invoke('task:previewFromProductionBatch', input),
     createFromProductionBatch: (input: unknown) => ipcRenderer.invoke('task:createFromProductionBatch', input),
     list: (params: unknown) => ipcRenderer.invoke('task:list', params),

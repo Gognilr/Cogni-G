@@ -1,0 +1,10 @@
+  [32m✓[0m [90mpage-rules-center（1 个动作）[0m
+  [32m✓[0m [90mpage-experience-center（2 个动作）[0m
+  [32m✓[0m [90mpage-case-review[0m
+  [32m✓[0m [90mpage-scaleup-center[0m
+  [32m✓[0m [90mpage-ml-monitor（1 个动作）[0m
+  [32m✓[0m [90mpage-audit-center（1 个动作）[0m
+  [32m✓[0m [90mpage-config-changeset[0m
+
+[1m[36m══ 冒烟结果 ══[0m
+  耗时 162.5s | [31m失败 0[0m | [33m警告 0[0m

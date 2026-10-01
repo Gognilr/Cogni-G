@@ -1,0 +1,45 @@
+// 展开 verify:body 的 && 链，逐步执行、遇红继续，结果落盘。仅本会话取证用，不进仓库。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const ROOT = 'E:\\GitHub\\Cogni-G';
+const OUT = process.argv[2];
+const ONLY_EXPAND = process.argv.includes('--list');
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+
+function expand(cmd, depth = 0) {
+  const parts = cmd.split('&&').map(s => s.trim()).filter(Boolean);
+  const out = [];
+  for (const part of parts) {
+    const m = /^npm run ([^\s]+)$/.exec(part);
+    if (m && pkg.scripts[m[1]] && pkg.scripts[m[1]].includes("&&") && depth < 20) out.push(...expand(pkg.scripts[m[1]], depth + 1));
+    else out.push(part);
+  }
+  return out;
+}
+
+const steps = expand(pkg.scripts['verify:body']).filter(s => !/verify-runner\.js --assert-lock/.test(s));
+fs.mkdirSync(path.join(OUT, 'logs'), { recursive: true });
+fs.writeFileSync(path.join(OUT, 'steps.json'), JSON.stringify(steps, null, 1));
+if (ONLY_EXPAND) { console.log(steps.length); process.exit(0); }
+
+const results = path.join(OUT, 'results.jsonl');
+fs.writeFileSync(results, '');
+const env = { ...process.env };
+delete env.NODE_ENV;
+env.PATH = path.join(ROOT, 'node_modules', '.bin') + path.delimiter + env.PATH;
+steps.forEach((cmd, i) => {
+  const t0 = Date.now();
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmd], {
+    cwd: ROOT, env, encoding: 'utf8', timeout: 30 * 60_000, maxBuffer: 256 * 1024 * 1024, windowsHide: true,
+  });
+  const sec = Math.round((Date.now() - t0) / 100) / 10;
+  const timedOut = r.error && r.error.code === 'ETIMEDOUT';
+  const status = timedOut ? 'TIMEOUT' : (r.status === 0 ? 'PASS' : 'FAIL');
+  const id = String(i).padStart(3, '0');
+  fs.writeFileSync(path.join(OUT, 'logs', `${id}.txt`), `$ ${cmd}\n\n${r.stdout || ''}\n--- stderr ---\n${r.stderr || ''}\nexit=${r.status} signal=${r.signal} error=${r.error ? r.error.message : ''}\n`);
+  fs.appendFileSync(results, JSON.stringify({ i, cmd, status, code: r.status, sec }) + '\n');
+});
+fs.writeFileSync(path.join(OUT, 'DONE'), 'done');

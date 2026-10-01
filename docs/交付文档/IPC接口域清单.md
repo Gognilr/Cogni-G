@@ -3,15 +3,15 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码自动生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 本文档只读分析产出，不改任何 `src/` 业务代码、不删任何接口、不表示"可删除"结论——分类评审是独立的下一步任务。
 
-- 生成时间：2026-09-28T19:38:26.522Z
-- 活口径基线（与 `npm run ipc:contract` 一致）：renderer 601 methods / 954 calls；preload 601；handlers 735；backend-only exceptions 137；exposed without renderer 0
+- 生成时间：2026-10-01T05:40:45.667Z
+- 活口径基线（与 `npm run ipc:contract` 一致）：renderer 576 methods / 928 calls；preload 576；handlers 738；backend-only exceptions 165；exposed without renderer 0
 
 ## 〇、对账：域清单行数 vs. 602 个 handler
 
 域清单以 `preload 暴露的 channel ∪ handler 注册的 channel` 为行的并集，逐行标注返回轨/schema/token。
 
-- 域清单总行数：**735**
-- 其中能匹配到 handler 的行数：**735**（应等于 handler 总数 602：实测 735）
+- 域清单总行数：**738**
+- 其中能匹配到 handler 的行数：**738**（应等于 handler 总数 602：实测 738）
 - 无法匹配到 handler 的行数：**0**（正常应为 0——若非 0，说明该 channel 只有 preload 暴露但没有注册 handler，这是 `ipc:contract` 的 `PRELOAD_WITHOUT_HANDLER` 错误项，理论上已被门禁挡住，不应出现在绿色基线里）
 - 差额来源说明：域清单行数按 **channel** 去重（1 channel = 1 行），而不是按 preload **method** 计（因为存在 4 个 channel-alias 例外——report:exportPdf、report:exportDoc、graph:listAll——两个 method 共享同一个 handler，method 数会比 channel 数多；handler 数与 channel 数天然一一对应，故对账以 handler 数 602 为准）。
 
@@ -19,11 +19,11 @@
 
 | 维度 | 数量 | 占比（/handlers=602）|
 |---|---|---|
-| 返回轨 = `ipc_result`（新轨，走 ipcOk/ipcErr/executePolicy） | 551 | 75.0% |
-| 返回轨 = `raw_or_unknown`（旧轨，裸返回/未识别） | 184 | 25.0% |
+| 返回轨 = `ipc_result`（新轨，走 ipcOk/ipcErr/executePolicy） | 554 | 75.1% |
+| 返回轨 = `raw_or_unknown`（旧轨，裸返回/未识别） | 184 | 24.9% |
 | 返回轨 = `no_handler`（preload 暴露但无对应 handler，见下方对账） | 0 | — |
-| 有 schema（handler 体内调用 `parseIpcInput(`） | 203 | 27.6% |
-| 判定需要 Capability Token | 65 | 8.8% |
+| 有 schema（handler 体内调用 `parseIpcInput(`） | 209 | 28.3% |
+| 判定需要 Capability Token | 66 | 8.9% |
 
 > **schema 判定方法论**：handler 回调体内直接调用 `parseIpcInput(` 记为有 schema；或 handler 使用 `executePolicy(...)` 包装（`src/main/ipc-policy.ts` 内 `executePolicy` 总是先调用 `parseIpcInput` 校验入参，只是该字面量不出现在调用方文本里）也记为有 schema。除此之外的直接 `zod`/`.safeParse(` 用法未纳入统计（当前仅 2 个非 executePolicy 文件直接使用 zod，占比极小）。
 >
@@ -41,16 +41,16 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `accessScope:grant` | `accessScope.grant` | src/renderer/pages/page-settings.js:1566 | ipc_result | ✓ | — | — |
-| `accessScope:listDictionary` | `accessScope.listDictionary` | src/renderer/pages/page-settings.js:1361 | ipc_result | ✓ | — | — |
-| `accessScope:listForUser` | `accessScope.listForUser` | src/renderer/pages/page-settings.js:1360 | ipc_result | ✓ | — | — |
-| `accessScope:revoke` | `accessScope.revoke` | src/renderer/pages/page-settings.js:1573 | ipc_result | ✓ | — | — |
+| `accessScope:grant` | `accessScope.grant` | src/renderer/pages/page-settings.js:1597 | ipc_result | ✓ | — | — |
+| `accessScope:listDictionary` | `accessScope.listDictionary` | src/renderer/pages/page-settings.js:1390 | ipc_result | ✓ | — | — |
+| `accessScope:listForUser` | `accessScope.listForUser` | src/renderer/pages/page-settings.js:1389 | ipc_result | ✓ | — | — |
+| `accessScope:revoke` | `accessScope.revoke` | src/renderer/pages/page-settings.js:1604 | ipc_result | ✓ | — | — |
 
 ### `app`（2 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `app:getDisplayVersion` | `app.getDisplayVersion` | src/renderer/app.js:2553<br>src/renderer/pages/page-settings.js:954 | ipc_result | ✓ | — | — |
+| `app:getDisplayVersion` | `app.getDisplayVersion` | src/renderer/app.js:2491<br>src/renderer/pages/page-settings.js:983 | ipc_result | ✓ | — | — |
 | `app:relaunch` | `app.relaunch` | src/renderer/pages/ml-build-capsule.js:287 | ipc_result | — | — | — |
 
 ### `attention`（3 条）
@@ -58,7 +58,7 @@
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `attention:bulkAck` | `attention.bulkAck` | src/renderer/pages/page-attention-center.js:247<br>src/renderer/pages/page-attention-center.js:291 | ipc_result | ✓ | — | — |
-| `attention:getOutstanding` | `attention.getOutstanding` | src/renderer/app.js:1968<br>src/renderer/pages/page-attention-center.js:27<br>src/renderer/pages/page-attention-center.js:90 | ipc_result | — | — | — |
+| `attention:getOutstanding` | `attention.getOutstanding` | src/renderer/app.js:1903<br>src/renderer/pages/page-attention-center.js:27<br>src/renderer/pages/page-attention-center.js:90 | ipc_result | — | — | — |
 | `attention:setAck` | `attention.setAck` | src/renderer/pages/page-attention-center.js:276<br>src/renderer/pages/page-attention-center.js:314 | ipc_result | — | — | — |
 
 ### `audit`（27 条）
@@ -68,19 +68,19 @@
 | `audit:activateTemplateForTaskType` | `audit.activateTemplateForTaskType` | src/renderer/pages/page-audit-center.js:1620<br>src/renderer/pages/page-audit-center.js:1663<br>src/renderer/pages/page-audit-center.js:1701 | raw_or_unknown | — | — | — |
 | `audit:complianceReportHtml` | `audit.complianceReportHtml` | src/renderer/pages/audit-compliance.js:104 | ipc_result | — | — | — |
 | `audit:complianceStats` | `audit.complianceStats` | src/renderer/pages/audit-compliance.js:87 | ipc_result | — | — | — |
-| `audit:computeKAnonymity` | `audit.computeKAnonymity` | src/renderer/pages/page-audit-center.js:1337<br>src/renderer/pages/page-task-center.js:707<br>src/renderer/pages/page-task-center.js:2266 | raw_or_unknown | — | — | — |
+| `audit:computeKAnonymity` | `audit.computeKAnonymity` | src/renderer/pages/page-audit-center.js:1337<br>src/renderer/pages/page-task-center.js:729<br>src/renderer/pages/page-task-center.js:2297 | raw_or_unknown | — | — | — |
 | `audit:computeReidentificationRisk` | `audit.computeReidentificationRisk` | src/renderer/pages/page-audit-center.js:1373 | raw_or_unknown | — | — | — |
 | `audit:createDesensitizationRule` | `audit.createDesensitizationRule` | src/renderer/pages/page-audit-center.js:1920 | ipc_result | — | — | — |
 | `audit:createStrategyTemplate` | `audit.createStrategyTemplate` | src/renderer/pages/page-audit-center.js:1960 | ipc_result | — | — | — |
 | `audit:deactivateTemplateForTaskType` | `audit.deactivateTemplateForTaskType` | src/renderer/pages/page-audit-center.js:1627<br>src/renderer/pages/page-audit-center.js:1713 | raw_or_unknown | — | — | — |
 | `audit:deleteDesensitizationRule` | `audit.deleteDesensitizationRule` | src/renderer/pages/page-audit-center.js:1131 | ipc_result | — | ✓ | consume(audit:deleteDesensitizationRule); high_risk_op(channel-as-op) |
-| `audit:exportPdf` | `audit.exportPdf` | src/renderer/pages/page-task-center.js:962 | raw_or_unknown | — | — | — |
+| `audit:exportPdf` | `audit.exportPdf` | src/renderer/pages/page-task-center.js:984 | raw_or_unknown | — | — | — |
 | `audit:getActiveTemplateForTaskType` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `audit:getDpBudget` | `audit.getDpBudget` | src/renderer/pages/page-audit-center.js:1405<br>src/renderer/pages/page-context-view.js:109<br>src/renderer/pages/page-dashboard.js:991 | raw_or_unknown | — | — | — |
+| `audit:getDpBudget` | `audit.getDpBudget` | src/renderer/pages/page-audit-center.js:1405<br>src/renderer/pages/page-context-view.js:109<br>src/renderer/pages/page-dashboard.js:1090 | raw_or_unknown | — | — | — |
 | `audit:getExternalCallAuditDetail` | `audit.getExternalCallAuditDetail` | src/renderer/pages/page-audit-center.js:1284 | raw_or_unknown | — | — | — |
 | `audit:listAuditLogs` | `audit.listAuditLogs` | src/renderer/pages/page-audit-center.js:170 | raw_or_unknown | — | — | — |
-| `audit:listAuditLogsByTask` | `audit.listAuditLogsByTask` | src/renderer/pages/page-decision-center.js:638<br>src/renderer/pages/page-task-center.js:708<br>src/renderer/pages/page-task-center.js:1943<br>src/renderer/pages/page-task-center.js:2268<br>src/renderer/pages/page-task-data-editor.js:563 | raw_or_unknown | — | — | — |
-| `audit:listDecisionSnapshots` | `audit.listDecisionSnapshots` | src/renderer/pages/page-decision-center.js:629<br>src/renderer/pages/page-task-center.js:920<br>src/renderer/pages/page-task-center.js:2267 | raw_or_unknown | — | — | — |
+| `audit:listAuditLogsByTask` | `audit.listAuditLogsByTask` | src/renderer/pages/page-decision-center.js:638<br>src/renderer/pages/page-task-center.js:730<br>src/renderer/pages/page-task-center.js:1974<br>src/renderer/pages/page-task-center.js:2299<br>src/renderer/pages/page-task-data-editor.js:563 | raw_or_unknown | — | — | — |
+| `audit:listDecisionSnapshots` | `audit.listDecisionSnapshots` | src/renderer/pages/page-decision-center.js:629<br>src/renderer/pages/page-task-center.js:942<br>src/renderer/pages/page-task-center.js:2298 | raw_or_unknown | — | — | — |
 | `audit:listDesensitizationRules` | `audit.listDesensitizationRules` | src/renderer/pages/page-audit-center.js:133<br>src/renderer/pages/page-audit-center.js:1927 | raw_or_unknown | — | — | — |
 | `audit:listExternalCallAudits` | `audit.listExternalCallAudits` | src/renderer/pages/page-audit-center.js:168 | raw_or_unknown | — | — | — |
 | `audit:listStrategyTemplates` | `audit.listStrategyTemplates` | src/renderer/pages/page-audit-center.js:134<br>src/renderer/pages/page-audit-center.js:1636<br>src/renderer/pages/page-audit-center.js:1926 | raw_or_unknown | — | — | — |
@@ -90,27 +90,27 @@
 | `audit:setDpBudgetLimit` | `audit.setDpBudgetLimit` | src/renderer/pages/page-audit-center.js:1436 | ipc_result | — | — | — |
 | `audit:updateDesensitizationRule` | `audit.updateDesensitizationRule` | src/renderer/pages/page-audit-center.js:1116<br>src/renderer/pages/page-audit-center.js:1846 | ipc_result | — | — | — |
 | `audit:updateStrategyTemplate` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `audit:upsertRuleForField` | `audit.upsertRuleForField` | src/renderer/pages/page-task-center.js:1691 | ipc_result | — | — | — |
+| `audit:upsertRuleForField` | `audit.upsertRuleForField` | src/renderer/pages/page-task-center.js:1718 | ipc_result | — | — | — |
 | `audit:verifyChain` | `audit.verifyChain` | src/renderer/pages/page-audit-center.js:1306 | ipc_result | — | — | — |
 
 ### `auth`（14 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `auth:changeOwnPassword` | `auth.changeOwnPassword` | src/renderer/app.js:3361 | ipc_result | — | — | — |
-| `auth:createInitialAdmin` | `auth.createInitialAdmin` | src/renderer/app.js:2492 | ipc_result | — | — | — |
-| `auth:createUser` | `auth.createUser` | src/renderer/pages/page-settings.js:1327 | ipc_result | — | — | — |
-| `auth:getCurrentUser` | `auth.getCurrentUser` | src/renderer/app.js:2840 | ipc_result | — | — | — |
-| `auth:hasUsers` | `auth.hasUsers` | src/renderer/app.js:2327 | raw_or_unknown | — | — | — |
+| `auth:changeOwnPassword` | `auth.changeOwnPassword` | src/renderer/app.js:3299 | ipc_result | — | — | — |
+| `auth:createInitialAdmin` | `auth.createInitialAdmin` | src/renderer/app.js:2430 | ipc_result | — | — | — |
+| `auth:createUser` | `auth.createUser` | src/renderer/pages/page-settings.js:1356 | ipc_result | — | — | — |
+| `auth:getCurrentUser` | `auth.getCurrentUser` | src/renderer/app.js:2778 | ipc_result | — | — | — |
+| `auth:hasUsers` | `auth.hasUsers` | src/renderer/app.js:2265 | raw_or_unknown | — | — | — |
 | `auth:isStepUpRequired` | `auth.isStepUpRequired` | src/renderer/app.js:1192 | ipc_result | ✓ | — | — |
-| `auth:listUsers` | `auth.listUsers` | src/renderer/pages/page-settings.js:1253 | ipc_result | — | — | — |
-| `auth:lock` | `auth.lock` | src/renderer/app.js:2401 | raw_or_unknown | — | — | — |
-| `auth:login` | `auth.login` | src/renderer/app.js:2500 | ipc_result | — | — | — |
+| `auth:listUsers` | `auth.listUsers` | src/renderer/pages/page-settings.js:1282 | ipc_result | — | — | — |
+| `auth:lock` | `auth.lock` | src/renderer/app.js:2339 | raw_or_unknown | — | — | — |
+| `auth:login` | `auth.login` | src/renderer/app.js:2438 | ipc_result | — | — | — |
 | `auth:requestCapability` | `auth.requestCapability` | src/renderer/app.js:1194<br>src/renderer/app.js:1218 | ipc_result | — | — | — |
-| `auth:resetPassword` | `auth.resetPassword` | src/renderer/pages/page-settings.js:1343 | ipc_result | — | — | — |
-| `auth:setUserActive` | `auth.setUserActive` | src/renderer/pages/page-settings.js:1586<br>src/renderer/pages/page-settings.js:1592 | ipc_result | — | — | — |
-| `auth:updateUser` | `auth.updateUser` | src/renderer/pages/page-settings.js:1580 | ipc_result | — | — | — |
-| `auth:verifyPassword` | `auth.verifyPassword` | src/renderer/app.js:1733 | raw_or_unknown | — | — | — |
+| `auth:resetPassword` | `auth.resetPassword` | src/renderer/pages/page-settings.js:1372 | ipc_result | — | — | — |
+| `auth:setUserActive` | `auth.setUserActive` | src/renderer/pages/page-settings.js:1617<br>src/renderer/pages/page-settings.js:1623 | ipc_result | — | — | — |
+| `auth:updateUser` | `auth.updateUser` | src/renderer/pages/page-settings.js:1611 | ipc_result | — | — | — |
+| `auth:verifyPassword` | `auth.verifyPassword` | src/renderer/app.js:1746 | raw_or_unknown | — | — | — |
 
 ### `backup`（8 条）
 
@@ -118,7 +118,7 @@
 |---|---|---|---|---|---|---|
 | `backup:create` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | ✓ | consume(backup:create); policy(backup:create); high_risk_op(channel-as-op) |
 | `backup:createWithStored` | `backup.createWithStored` | src/renderer/pages/page-backup.js:658 | ipc_result | — | ✓ | consume(backup:createWithStored); policy(backup:createWithStored); high_risk_op(channel-as-op) |
-| `backup:getArchiveStatus` | `backup.getArchiveStatus` | src/renderer/pages/page-settings.js:859 | raw_or_unknown | — | — | — |
+| `backup:getArchiveStatus` | `backup.getArchiveStatus` | src/renderer/pages/page-settings.js:888 | raw_or_unknown | — | — | — |
 | `backup:hasPassword` | `backup.hasPassword` | src/renderer/pages/page-backup.js:23 | raw_or_unknown | — | — | — |
 | `backup:listHistory` | `backup.listHistory` | src/renderer/pages/page-backup.js:564 | raw_or_unknown | — | — | — |
 | `backup:restore` | `backup.restore` | src/renderer/pages/page-backup.js:687 | ipc_result | — | ✓ | consume(backup:restore); policy(backup:restore); high_risk_op(channel-as-op) |
@@ -129,8 +129,8 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `batchAlignment:listTaskReviews` | `batchAlignment.listTaskReviews` | src/renderer/pages/page-data-gateway.js:667 | ipc_result | ✓ | — | — |
-| `batchAlignment:suggest` | `batchAlignment.suggest` | src/renderer/pages/page-data-gateway.js:642 | ipc_result | ✓ | — | — |
+| `batchAlignment:listTaskReviews` | `batchAlignment.listTaskReviews` | src/renderer/pages/page-data-gateway.js:680 | ipc_result | ✓ | — | — |
+| `batchAlignment:suggest` | `batchAlignment.suggest` | src/renderer/pages/page-data-gateway.js:655 | ipc_result | ✓ | — | — |
 
 ### `batchAssembly`（5 条）
 
@@ -149,18 +149,18 @@
 | `batchLineage:bindQualityEvents` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
 | `batchLineage:card` | `batchLineage.card` | src/renderer/pages/data-gateway/pipeline-batch-assembly.js:134<br>src/renderer/pages/data-gateway/pipeline-batch-list.js:243 | ipc_result | ✓ | — | — |
 | `batchLineage:confirm` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `batchLineage:list` | `batchLineage.list` | src/renderer/pages/data-gateway/pipeline-batch-list.js:102<br>src/renderer/pages/data-gateway/pipeline-shell.js:102<br>src/renderer/pages/page-ml-monitor.js:4905<br>src/renderer/pages/page-settings.js:1417<br>src/renderer/pages/page-task-center.js:317 | ipc_result | ✓ | — | — |
-| `batchLineage:listAssignableUsers` | `batchLineage.listAssignableUsers` | src/renderer/pages/data-gateway/pipeline-batch-list.js:340<br>src/renderer/pages/page-task-center.js:294<br>src/renderer/pages/page-task-center.js:395 | ipc_result | ✓ | — | — |
+| `batchLineage:list` | `batchLineage.list` | src/renderer/pages/data-gateway/pipeline-batch-list.js:102<br>src/renderer/pages/data-gateway/pipeline-shell.js:102<br>src/renderer/pages/page-ml-monitor.js:1712<br>src/renderer/pages/page-settings.js:1446<br>src/renderer/pages/page-task-center.js:339 | ipc_result | ✓ | — | — |
+| `batchLineage:listAssignableUsers` | `batchLineage.listAssignableUsers` | src/renderer/pages/data-gateway/pipeline-batch-list.js:340<br>src/renderer/pages/page-task-center.js:316<br>src/renderer/pages/page-task-center.js:417 | ipc_result | ✓ | — | — |
 | `batchLineage:resolveQualityEvents` | `batchLineage.resolveQualityEvents` | src/renderer/pages/data-gateway/pipeline-batch-assembly.js:672 | ipc_result | ✓ | — | — |
 
 ### `blueprint`（4 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `blueprint:cancelDxfImport` | `blueprint.cancelDxfImport` | src/renderer/pages/page-process-graph.js:3508 | ipc_result | ✓ | — | — |
-| `blueprint:commitDxfImport` | `blueprint.commitDxfImport` | src/renderer/pages/page-process-graph.js:3575 | ipc_result | ✓ | — | — |
-| `blueprint:parseDxf` | `blueprint.parseDxf` | src/renderer/pages/page-process-graph.js:3352 | ipc_result | ✓ | — | — |
-| `blueprint:pickDxfFile` | `blueprint.pickDxfFile` | src/renderer/pages/page-process-graph.js:3338 | ipc_result | ✓ | — | — |
+| `blueprint:cancelDxfImport` | `blueprint.cancelDxfImport` | src/renderer/pages/page-process-graph.js:3417 | ipc_result | ✓ | — | — |
+| `blueprint:commitDxfImport` | `blueprint.commitDxfImport` | src/renderer/pages/page-process-graph.js:3484 | ipc_result | ✓ | — | — |
+| `blueprint:parseDxf` | `blueprint.parseDxf` | src/renderer/pages/page-process-graph.js:3261 | ipc_result | ✓ | — | — |
+| `blueprint:pickDxfFile` | `blueprint.pickDxfFile` | src/renderer/pages/page-process-graph.js:3247 | ipc_result | ✓ | — | — |
 
 ### `causalAttribution`（2 条）
 
@@ -173,10 +173,10 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `cdp:export` | `cdp.export` | src/renderer/pages/page-task-center.js:1837 | raw_or_unknown | — | ✓ | consume(cdp:export); high_risk_op(channel-as-op) |
+| `cdp:export` | `cdp.export` | src/renderer/pages/page-task-center.js:1868 | raw_or_unknown | — | ✓ | consume(cdp:export); high_risk_op(channel-as-op) |
 | `cdp:import` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `cdp:listExports` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `cdp:pickResultFile` | `cdp.pickResultFile` | src/renderer/pages/page-task-center.js:2132 | raw_or_unknown | — | — | — |
+| `cdp:pickResultFile` | `cdp.pickResultFile` | src/renderer/pages/page-task-center.js:2163 | raw_or_unknown | — | — | — |
 | `cdp:verify` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 
 ### `collab`（5 条）
@@ -209,7 +209,7 @@
 | `corpus:exportDPO` | `corpus.exportDPO` | src/renderer/pages/page-audit-center.js:2366 | ipc_result | — | — | — |
 | `corpus:exportSFT` | `corpus.exportSFT` | src/renderer/pages/page-audit-center.js:2352 | ipc_result | — | — | — |
 | `corpus:flywheelStats` | `corpus.flywheelStats` | src/renderer/pages/page-audit-center.js:1972 | ipc_result | — | — | — |
-| `corpus:getStats` | `corpus.getStats` | src/renderer/pages/page-audit-center.js:2052<br>src/renderer/pages/page-dashboard.js:1015<br>src/renderer/pages/page-ml-monitor.js:3734 | ipc_result | — | — | — |
+| `corpus:getStats` | `corpus.getStats` | src/renderer/pages/page-audit-center.js:2052<br>src/renderer/pages/page-dashboard.js:1114 | ipc_result | — | — | — |
 | `corpus:list` | `corpus.list` | src/renderer/pages/page-audit-center.js:2090 | ipc_result | — | — | — |
 | `corpus:recalcQualityScores` | `corpus.recalcQualityScores` | src/renderer/pages/page-audit-center.js:2183 | ipc_result | — | — | — |
 | `corpus:updatePreference` | `corpus.updatePreference` | src/renderer/pages/page-audit-center.js:2328 | ipc_result | — | — | — |
@@ -219,44 +219,44 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `cycle:delete` | `cycle.delete` | src/renderer/pages/page-process-graph.js:4270 | ipc_result | — | — | — |
-| `cycle:end` | `cycle.end` | src/renderer/pages/page-process-graph.js:4251 | ipc_result | — | — | — |
+| `cycle:delete` | `cycle.delete` | src/renderer/pages/page-process-graph.js:4179 | ipc_result | — | — | — |
+| `cycle:end` | `cycle.end` | src/renderer/pages/page-process-graph.js:4160 | ipc_result | — | — | — |
 | `cycle:getContext` | `cycle.getContext` | src/renderer/pages/page-task-data-editor.js:207 | ipc_result | — | — | — |
 | `cycle:getTimeCoordinate` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `cycle:list` | `cycle.list` | src/renderer/pages/page-process-graph.js:4045 | ipc_result | — | — | — |
-| `cycle:listInProgress` | `cycle.listInProgress` | src/renderer/pages/page-task-center.js:417<br>src/renderer/pages/page-task-data-editor.js:214<br>src/renderer/pages/page-task-data-editor.js:388 | ipc_result | — | — | — |
-| `cycle:listTypes` | `cycle.listTypes` | src/renderer/pages/page-process-graph.js:4186 | ipc_result | — | — | — |
+| `cycle:list` | `cycle.list` | src/renderer/pages/page-process-graph.js:3954 | ipc_result | — | — | — |
+| `cycle:listInProgress` | `cycle.listInProgress` | src/renderer/pages/page-task-center.js:439<br>src/renderer/pages/page-task-data-editor.js:214<br>src/renderer/pages/page-task-data-editor.js:388 | ipc_result | — | — | — |
+| `cycle:listTypes` | `cycle.listTypes` | src/renderer/pages/page-process-graph.js:4095 | ipc_result | — | — | — |
 | `cycle:recordHealthEvidence` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `cycle:resetHealthBaseline` | `cycle.resetHealthBaseline` | src/renderer/pages/page-process-graph.js:4320 | ipc_result | — | — | — |
-| `cycle:start` | `cycle.start` | src/renderer/pages/page-process-graph.js:4230 | ipc_result | — | — | — |
+| `cycle:resetHealthBaseline` | `cycle.resetHealthBaseline` | src/renderer/pages/page-process-graph.js:4229 | ipc_result | — | — | — |
+| `cycle:start` | `cycle.start` | src/renderer/pages/page-process-graph.js:4139 | ipc_result | — | — | — |
 | `cycle:update` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 
 ### `dashboard`（2 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `dashboard:getCapabilityProgress` | `dashboard.getCapabilityProgress` | src/renderer/pages/page-dashboard.js:1038 | ipc_result | — | — | — |
+| `dashboard:getCapabilityProgress` | `dashboard.getCapabilityProgress` | src/renderer/pages/page-dashboard.js:1137 | ipc_result | — | — | — |
 | `dashboard:sceneSummary` | `dashboard.sceneSummary` | src/renderer/pages/page-dashboard.js:131<br>src/renderer/pages/page-dashboard.js:149<br>src/renderer/pages/page-economics-center.js:367 | ipc_result | — | — | — |
 
 ### `dataLocation`（4 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `dataLocation:browse` | `dataLocation.browse` | src/renderer/pages/page-settings.js:911 | ipc_result | ✓ | — | — |
-| `dataLocation:change` | `dataLocation.change` | src/renderer/pages/page-settings.js:928 | ipc_result | ✓ | — | — |
-| `dataLocation:getStatus` | `dataLocation.getStatus` | src/renderer/pages/page-settings.js:800 | ipc_result | ✓ | — | — |
-| `dataLocation:resetToDefault` | `dataLocation.resetToDefault` | src/renderer/pages/page-settings.js:942 | ipc_result | ✓ | — | — |
+| `dataLocation:browse` | `dataLocation.browse` | src/renderer/pages/page-settings.js:940 | ipc_result | ✓ | — | — |
+| `dataLocation:change` | `dataLocation.change` | src/renderer/pages/page-settings.js:957 | ipc_result | ✓ | — | — |
+| `dataLocation:getStatus` | `dataLocation.getStatus` | src/renderer/pages/page-settings.js:829 | ipc_result | ✓ | — | — |
+| `dataLocation:resetToDefault` | `dataLocation.resetToDefault` | src/renderer/pages/page-settings.js:971 | ipc_result | ✓ | — | — |
 
 ### `dataQuality`（6 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `dataQuality:admission` | `dataQuality.admission` | src/renderer/pages/page-data-gateway.js:3144 | ipc_result | ✓ | — | — |
-| `dataQuality:approveTraining` | `dataQuality.approveTraining` | src/renderer/pages/page-data-gateway.js:3400 | ipc_result | ✓ | ✓ | consume(training.admission.approve) |
-| `dataQuality:candidates` | `dataQuality.candidates` | src/renderer/pages/page-data-gateway.js:3138 | ipc_result | ✓ | — | — |
-| `dataQuality:dashboard` | `dataQuality.dashboard` | src/renderer/pages/page-data-gateway.js:666<br>src/renderer/pages/page-data-gateway.js:3134 | ipc_result | ✓ | — | — |
-| `dataQuality:listEvents` | `dataQuality.listEvents` | src/renderer/pages/page-data-gateway.js:3415 | ipc_result | ✓ | — | — |
-| `dataQuality:resolveEvents` | `dataQuality.resolveEvents` | src/renderer/pages/page-data-gateway.js:3475 | ipc_result | ✓ | ✓ | consume(data.quality.event.resolve) |
+| `dataQuality:admission` | `dataQuality.admission` | src/renderer/pages/page-data-gateway.js:3157 | ipc_result | ✓ | — | — |
+| `dataQuality:approveTraining` | `dataQuality.approveTraining` | src/renderer/pages/page-data-gateway.js:3413 | ipc_result | ✓ | ✓ | consume(training.admission.approve) |
+| `dataQuality:candidates` | `dataQuality.candidates` | src/renderer/pages/page-data-gateway.js:3151 | ipc_result | ✓ | — | — |
+| `dataQuality:dashboard` | `dataQuality.dashboard` | src/renderer/pages/page-data-gateway.js:679<br>src/renderer/pages/page-data-gateway.js:3147 | ipc_result | ✓ | — | — |
+| `dataQuality:listEvents` | `dataQuality.listEvents` | src/renderer/pages/data-gateway/quality-exceptions-drawer.js:37 | ipc_result | ✓ | — | — |
+| `dataQuality:resolveEvents` | `dataQuality.resolveEvents` | src/renderer/pages/data-gateway/quality-exceptions-drawer.js:136 | ipc_result | ✓ | ✓ | consume(data.quality.event.resolve) |
 
 ### `decisionPipeline`（5 条）
 
@@ -268,24 +268,24 @@
 | `decisionPipeline:retry` | `decisionPipeline.retry` | src/renderer/pages/page-decision-center.js:604 | ipc_result | ✓ | — | — |
 | `decisionPipeline:start` | `decisionPipeline.start` | src/renderer/pages/page-decision-center.js:583 | ipc_result | ✓ | — | — |
 
-### `demo`（3 条）
+### `demo`（2 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `demo:clear` | `demo.clear` | src/renderer/pages/page-settings.js:600 | ipc_result | — | — | — |
-| `demo:install` | `demo.install` | src/renderer/pages/onboarding-wizard.js:313 | ipc_result | — | — | — |
-| `demo:status` | `demo.status` | src/renderer/pages/onboarding-wizard.js:146<br>src/renderer/pages/onboarding-wizard.js:322<br>src/renderer/pages/page-economics-center.js:368<br>src/renderer/pages/page-settings.js:586 | ipc_result | — | — | — |
+| `demo:clear` | `demo.clear` | src/renderer/pages/page-settings.js:629 | ipc_result | — | — | — |
+| `demo:status` | `demo.status` | src/renderer/pages/page-economics-center.js:368<br>src/renderer/pages/page-settings.js:615 | ipc_result | — | — | — |
 
-### `desensitization`（8 条）
+### `desensitization`（9 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `desensitization:confirmOutboundFields` | `desensitization.confirmOutboundFields` | src/renderer/pages/page-context-view.js:216 | raw_or_unknown | — | — | — |
 | `desensitization:getMappings` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `desensitization:outboundHistory` | `desensitization.outboundHistory` | src/renderer/pages/task-readiness.js:129 | ipc_result | ✓ | — | — |
 | `desensitization:pipelineProcess` | `desensitization.pipelineProcess` | src/renderer/pages/page-context-view.js:43 | raw_or_unknown | — | — | — |
 | `desensitization:pipelineRestore` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `desensitization:preview` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `desensitization:previewFull` | `desensitization.previewFull` | src/renderer/pages/page-context-view.js:108<br>src/renderer/pages/page-context-view.js:211<br>src/renderer/pages/page-task-center.js:1374 | raw_or_unknown | — | — | — |
+| `desensitization:previewFull` | `desensitization.previewFull` | src/renderer/pages/page-context-view.js:108<br>src/renderer/pages/page-context-view.js:211<br>src/renderer/pages/page-task-center.js:1398<br>src/renderer/pages/task-readiness.js:124 | raw_or_unknown | — | — | — |
 | `desensitization:process` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `desensitization:restore` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | ✓ | consume(desensitization:restore); high_risk_op(channel-as-op) |
 
@@ -293,32 +293,32 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `diag:alignmentSuggestions` | `diag.alignmentSuggestions` | src/renderer/pages/ml-monitor/diagnosis-tab.js:89 | ipc_result | — | — | — |
-| `diag:run` | `diag.run` | src/renderer/pages/ml-monitor/diagnosis-tab.js:161 | ipc_result | — | — | — |
+| `diag:alignmentSuggestions` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
+| `diag:run` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `diag:sessions` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `diag:symptoms` | `diag.symptoms` | src/renderer/pages/ml-monitor/diagnosis-tab.js:37 | ipc_result | — | — | — |
+| `diag:symptoms` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 
 ### `dict`（4 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `dict:deleteField` | `dict.deleteField` | src/renderer/pages/page-process-graph.js:6676 | ipc_result | — | — | — |
+| `dict:deleteField` | `dict.deleteField` | src/renderer/pages/page-process-graph.js:6601 | ipc_result | — | — | — |
 | `dict:getField` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `dict:listFields` | `dict.listFields` | src/renderer/app.js:892<br>src/renderer/format-quantity.js:88<br>src/renderer/pages/data-gateway/source-onboarding-studio.js:138<br>src/renderer/pages/page-audit-center.js:649<br>src/renderer/pages/page-audit-center.js:838<br>src/renderer/pages/page-dashboard.js:1026<br>…共 30 处 | ipc_result | — | — | — |
-| `dict:upsertField` | `dict.upsertField` | src/renderer/pages/page-process-graph.js:6612 | ipc_result | — | — | — |
+| `dict:listFields` | `dict.listFields` | src/renderer/app.js:892<br>src/renderer/format-quantity.js:88<br>src/renderer/pages/data-gateway/source-onboarding-studio.js:138<br>src/renderer/pages/page-audit-center.js:649<br>src/renderer/pages/page-audit-center.js:838<br>src/renderer/pages/page-dashboard.js:1125<br>…共 27 处 | ipc_result | — | — | — |
+| `dict:upsertField` | `dict.upsertField` | src/renderer/pages/page-process-graph.js:6537 | ipc_result | — | — | — |
 
 ### `dpo`（2 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `dpo:judgeAndStore` | `dpo.judgeAndStore` | src/renderer/pages/page-decision-center.js:2256 | ipc_result | — | — | — |
+| `dpo:judgeAndStore` | `dpo.judgeAndStore` | src/renderer/pages/page-decision-center.js:2258 | ipc_result | — | — | — |
 | `dpo:listPairs` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 
 ### `econ`（47 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `econ:activateBook` | `econ.activateBook` | src/renderer/pages/onboarding-wizard.js:331<br>src/renderer/pages/page-economics-center.js:584<br>src/renderer/pages/page-economics-center.js:1862 | ipc_result | — | — | — |
+| `econ:activateBook` | `econ.activateBook` | src/renderer/pages/page-economics-center.js:584<br>src/renderer/pages/page-economics-center.js:1862 | ipc_result | — | — | — |
 | `econ:approveConversionFormula` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | ✓ | consume(econ.formula.approve) |
 | `econ:breakEvenPurchasePrice` | `econ.breakEvenPurchasePrice` | src/renderer/pages/page-economics-center.js:759 | ipc_result | ✓ | — | — |
 | `econ:calcTask` | `econ.calcTask` | src/renderer/pages/page-case-review.js:374<br>src/renderer/pages/page-economics-center.js:366<br>src/renderer/pages/page-economics-center.js:784<br>src/renderer/pages/page-economics-center.js:998 | ipc_result | — | — | — |
@@ -330,10 +330,10 @@
 | `econ:deleteFieldLink` | `econ.deleteFieldLink` | src/renderer/pages/page-economics-center.js:2154 | ipc_result | — | — | — |
 | `econ:deleteItem` | `econ.deleteItem` | src/renderer/pages/page-economics-center.js:2084 | ipc_result | — | — | — |
 | `econ:deletePrice` | `econ.deletePrice` | src/renderer/pages/page-economics-center.js:1935 | ipc_result | — | — | — |
-| `econ:deriveCoefficients` | `econ.deriveCoefficients` | src/renderer/pages/page-process-graph.js:6751 | ipc_result | — | — | — |
+| `econ:deriveCoefficients` | `econ.deriveCoefficients` | src/renderer/pages/page-process-graph.js:6676 | ipc_result | — | — | — |
 | `econ:energyByArea` | `econ.energyByArea` | src/renderer/pages/page-economics-center.js:785 | ipc_result | — | — | — |
-| `econ:equipmentLoss` | `econ.equipmentLoss` | src/renderer/pages/page-case-review.js:572<br>src/renderer/pages/page-dashboard.js:372<br>src/renderer/pages/page-ml-monitor.js:530 | ipc_result | — | — | — |
-| `econ:equipmentLossNode` | `econ.equipmentLossNode` | src/renderer/pages/page-process-graph.js:1877 | ipc_result | — | — | — |
+| `econ:equipmentLoss` | `econ.equipmentLoss` | src/renderer/pages/page-case-review.js:572<br>src/renderer/pages/page-dashboard.js:376<br>src/renderer/pages/page-ml-monitor.js:425 | ipc_result | — | — | — |
+| `econ:equipmentLossNode` | `econ.equipmentLossNode` | src/renderer/pages/page-process-graph.js:1893 | ipc_result | — | — | — |
 | `econ:evaluateAlternative` | `econ.evaluateAlternative` | src/renderer/pages/page-economics-center.js:1435<br>src/renderer/pages/page-economics-center.js:1519 | ipc_result | — | — | — |
 | `econ:evaluateConversionFormula` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
 | `econ:getBatchRunTrace` | `econ.getBatchRunTrace` | src/renderer/pages/page-economics-center.js:716 | ipc_result | ✓ | — | — |
@@ -350,7 +350,7 @@
 | `econ:listSnapshots` | `econ.listSnapshots` | src/renderer/pages/page-economics-center.js:415 | ipc_result | — | — | — |
 | `econ:marginalImpact` | `econ.marginalImpact` | src/renderer/pages/page-decision-center.js:669 | ipc_result | — | — | — |
 | `econ:marginalImpactDistribution` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `econ:optimizeSubmit` | `econ.optimizeSubmit` | src/renderer/pages/page-economics-center.js:621<br>src/renderer/pages/page-ml-monitor.js:2562 | ipc_result | — | — | — |
+| `econ:optimizeSubmit` | `econ.optimizeSubmit` | src/renderer/pages/page-economics-center.js:621 | ipc_result | — | — | — |
 | `econ:quickSetup` | `econ.quickSetup` | src/renderer/pages/page-economics-center.js:574 | ipc_result | — | — | — |
 | `econ:recordResultLayer` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
 | `econ:registerConversionFormula` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
@@ -370,17 +370,17 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `economics:delete` | `economics.delete` | src/renderer/pages/page-process-graph.js:6622 | ipc_result | — | — | — |
-| `economics:list` | `economics.list` | src/renderer/pages/page-decision-center.js:627<br>src/renderer/pages/page-process-graph.js:6207 | ipc_result | — | — | — |
-| `economics:upsert` | `economics.upsert` | src/renderer/pages/page-process-graph.js:6620 | ipc_result | — | — | — |
+| `economics:delete` | `economics.delete` | src/renderer/pages/page-process-graph.js:6547 | ipc_result | — | — | — |
+| `economics:list` | `economics.list` | src/renderer/pages/page-decision-center.js:627<br>src/renderer/pages/page-process-graph.js:6117 | ipc_result | — | — | — |
+| `economics:upsert` | `economics.upsert` | src/renderer/pages/page-process-graph.js:6545 | ipc_result | — | — | — |
 
 ### `event`（4 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `event:create` | `event.create` | src/renderer/pages/page-process-graph.js:6897<br>src/renderer/pages/page-task-data-editor.js:2466<br>src/renderer/pages/page-task-data-editor.js:4409 | ipc_result | — | — | — |
-| `event:delete` | `event.delete` | src/renderer/pages/page-process-graph.js:6929<br>src/renderer/pages/page-task-data-editor.js:2496 | ipc_result | — | — | — |
-| `event:list` | `event.list` | src/renderer/pages/page-process-graph.js:6801<br>src/renderer/pages/page-task-data-editor.js:2348 | ipc_result | — | — | — |
+| `event:create` | `event.create` | src/renderer/pages/page-process-graph.js:6822<br>src/renderer/pages/page-task-data-editor.js:2412<br>src/renderer/pages/page-task-data-editor.js:4285 | ipc_result | — | — | — |
+| `event:delete` | `event.delete` | src/renderer/pages/page-process-graph.js:6854<br>src/renderer/pages/page-task-data-editor.js:2442 | ipc_result | — | — | — |
+| `event:list` | `event.list` | src/renderer/pages/page-process-graph.js:6726<br>src/renderer/pages/page-task-data-editor.js:2294 | ipc_result | — | — | — |
 | `event:update` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 
 ### `fewShot`（2 条）
@@ -432,115 +432,113 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `governance:grantDuty` | `governance.grantDuty` | src/renderer/pages/page-settings.js:1521 | ipc_result | ✓ | — | — |
-| `governance:listDuties` | `governance.listDuties` | src/renderer/pages/page-settings.js:1409 | ipc_result | ✓ | — | — |
-| `governance:revokeDuty` | `governance.revokeDuty` | src/renderer/pages/page-settings.js:1531 | ipc_result | ✓ | — | — |
+| `governance:grantDuty` | `governance.grantDuty` | src/renderer/pages/page-settings.js:1552 | ipc_result | ✓ | — | — |
+| `governance:listDuties` | `governance.listDuties` | src/renderer/pages/page-settings.js:1438 | ipc_result | ✓ | — | — |
+| `governance:revokeDuty` | `governance.revokeDuty` | src/renderer/pages/page-settings.js:1562 | ipc_result | ✓ | — | — |
 
-### `graph`（50 条）
+### `graph`（48 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `graph:addEdge` | `graph.addEdge` | src/renderer/pages/page-process-graph.js:2919 | ipc_result | — | — | — |
-| `graph:addNode` | `graph.addNode` | src/renderer/pages/page-process-graph.js:2411<br>src/renderer/pages/page-process-graph.js:2582 | ipc_result | — | — | — |
+| `graph:addEdge` | `graph.addEdge` | src/renderer/pages/page-process-graph.js:2955 | ipc_result | — | — | — |
+| `graph:addNode` | `graph.addNode` | src/renderer/pages/page-process-graph.js:2427<br>src/renderer/pages/page-process-graph.js:2618 | ipc_result | — | — | — |
 | `graph:appendCausalAssertion` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
 | `graph:batchUpdatePositions` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `graph:bindMetric` | `graph.bindMetric` | src/renderer/pages/page-process-graph.js:3910 | ipc_result | — | — | — |
+| `graph:bindMetric` | `graph.bindMetric` | src/renderer/pages/page-process-graph.js:3819 | ipc_result | — | — | — |
 | `graph:compileConstraints` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `graph:deleteAreaDef` | `graph.deleteAreaDef` | src/renderer/pages/page-process-graph.js:5722 | ipc_result | — | — | — |
-| `graph:deleteEdge` | `graph.deleteEdge` | src/renderer/pages/page-process-graph.js:2757 | ipc_result | — | — | — |
+| `graph:deleteAreaDef` | `graph.deleteAreaDef` | src/renderer/pages/page-process-graph.js:5632 | ipc_result | — | — | — |
+| `graph:deleteEdge` | `graph.deleteEdge` | src/renderer/pages/page-process-graph.js:2793 | ipc_result | — | — | — |
 | `graph:deleteEquipmentClass` | `graph.deleteEquipmentClass` | src/renderer/pages/process-graph/dict-equipment-class-tab.js:242 | ipc_result | — | — | — |
-| `graph:deleteNode` | `graph.deleteNode` | src/renderer/pages/page-process-graph.js:2812 | ipc_result | — | — | — |
-| `graph:deleteProductDef` | `graph.deleteProductDef` | src/renderer/pages/page-process-graph.js:6104 | ipc_result | — | — | — |
-| `graph:deleteProductMetric` | `graph.deleteProductMetric` | src/renderer/pages/page-process-graph.js:6186 | ipc_result | — | — | — |
-| `graph:deleteStageDef` | `graph.deleteStageDef` | src/renderer/pages/page-process-graph.js:5813 | ipc_result | — | — | — |
+| `graph:deleteNode` | `graph.deleteNode` | src/renderer/pages/page-process-graph.js:2848 | ipc_result | — | — | — |
+| `graph:deleteProductDef` | `graph.deleteProductDef` | src/renderer/pages/page-process-graph.js:6014 | ipc_result | — | — | — |
+| `graph:deleteProductMetric` | `graph.deleteProductMetric` | src/renderer/pages/page-process-graph.js:6096 | ipc_result | — | — | — |
+| `graph:deleteStageDef` | `graph.deleteStageDef` | src/renderer/pages/page-process-graph.js:5723 | ipc_result | — | — | — |
 | `graph:extractSubgraph` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `graph:findTaskOverlaySnapshot` | `graph.findTaskOverlaySnapshot` | src/renderer/pages/page-process-graph.js:1210 | ipc_result | ✓ | — | — |
+| `graph:findTaskOverlaySnapshot` | `graph.findTaskOverlaySnapshot` | src/renderer/pages/page-process-graph.js:1224 | ipc_result | ✓ | — | — |
 | `graph:getCausalAssertionHistory` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `graph:getDataOverlay` | `graph.getDataOverlay` | src/renderer/pages/page-process-graph.js:1127 | ipc_result | ✓ | — | — |
+| `graph:getDataOverlay` | `graph.getDataOverlay` | src/renderer/pages/page-process-graph.js:1126 | ipc_result | ✓ | — | — |
 | `graph:getEdge` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `graph:getNode` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `graph:getReplayTimeline` | `graph.getReplayTimeline` | src/renderer/pages/page-process-graph.js:1107 | ipc_result | ✓ | — | — |
-| `graph:getRetirementStatus` | `graph.getRetirementStatus` | src/renderer/pages/page-process-graph.js:3174 | ipc_result | — | — | — |
-| `graph:getStats` | `graph.getStats` | src/renderer/pages/page-dashboard.js:1011 | ipc_result | — | — | — |
+| `graph:getReplayTimeline` | `graph.getReplayTimeline` | src/renderer/pages/page-process-graph.js:1106 | ipc_result | ✓ | — | — |
+| `graph:getStats` | `graph.getStats` | src/renderer/pages/page-dashboard.js:1110 | ipc_result | — | — | — |
 | `graph:getSubgraph` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `graph:listAll` | `graph.listAll` / `graph.list` | src/renderer/pages/page-decision-center.js:2394<br>src/renderer/pages/page-process-graph.js:687<br>src/renderer/pages/page-task-center.js:419<br>src/renderer/pages/process-graph-api.js:2<br>src/renderer/pages/task-data-editor-api.js:2 | ipc_result | — | — | — |
-| `graph:listAllBoundMetrics` | `graph.listAllBoundMetrics` | src/renderer/pages/page-decision-center.js:2363<br>src/renderer/pages/page-process-graph.js:4362 | ipc_result | — | — | — |
-| `graph:listAreaDefs` | `graph.listAreaDefs` | src/renderer/pages/page-process-graph.js:4889<br>src/renderer/pages/page-rules-center.js:34<br>src/renderer/pages/page-rules-center.js:255<br>src/renderer/pages/page-task-data-editor.js:186 | ipc_result | — | — | — |
+| `graph:listAll` | `graph.listAll` / `graph.list` | src/renderer/pages/page-decision-center.js:2396<br>src/renderer/pages/page-process-graph.js:686<br>src/renderer/pages/page-task-center.js:441<br>src/renderer/pages/process-graph-api.js:2<br>src/renderer/pages/task-data-editor-api.js:2 | ipc_result | — | — | — |
+| `graph:listAllBoundMetrics` | `graph.listAllBoundMetrics` | src/renderer/pages/page-decision-center.js:2365<br>src/renderer/pages/page-process-graph.js:2566<br>src/renderer/pages/page-process-graph.js:4271 | ipc_result | — | — | — |
+| `graph:listAreaDefs` | `graph.listAreaDefs` | src/renderer/pages/page-process-graph.js:4799<br>src/renderer/pages/page-rules-center.js:34<br>src/renderer/pages/page-rules-center.js:255<br>src/renderer/pages/page-task-data-editor.js:186 | ipc_result | — | — | — |
 | `graph:listCausalAssertions` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `graph:listEdges` | `graph.listEdges` | src/renderer/pages/page-dashboard.js:365<br>src/renderer/pages/page-task-data-editor.js:181 | ipc_result | — | — | — |
-| `graph:listEquipmentClasses` | `graph.listEquipmentClasses` | src/renderer/pages/page-process-graph.js:4899 | ipc_result | — | — | — |
-| `graph:listNodeMetrics` | `graph.listNodeMetrics` | src/renderer/pages/page-process-graph.js:3717<br>src/renderer/pages/page-process-graph.js:4359 | ipc_result | — | — | — |
-| `graph:listNodes` | `graph.listNodes` | src/renderer/pages/page-audit-center.js:2475<br>src/renderer/pages/page-dashboard.js:357<br>src/renderer/pages/page-process-graph.js:6785<br>src/renderer/pages/page-rules-center.js:37<br>src/renderer/pages/page-rules-center.js:258<br>src/renderer/pages/page-scaleup-center.js:1330<br>…共 9 处 | ipc_result | — | — | — |
-| `graph:listProcesses` | `graph.listProcesses` | src/renderer/pages/data-gateway/operator-import-panel.js:233<br>src/renderer/pages/data-gateway/source-onboarding-studio.js:128<br>src/renderer/pages/page-audit-center.js:850<br>src/renderer/pages/page-backup.js:233<br>src/renderer/pages/page-case-review.js:155<br>src/renderer/pages/page-data-gateway.js:53<br>…共 17 处 | ipc_result | — | — | — |
-| `graph:listProductDefs` | `graph.listProductDefs` | src/renderer/pages/page-process-graph.js:6011 | ipc_result | — | — | — |
-| `graph:listProductMetrics` | `graph.listProductMetrics` | src/renderer/pages/page-process-graph.js:6134<br>src/renderer/pages/page-process-graph.js:6178<br>src/renderer/pages/page-process-graph.js:6189 | ipc_result | — | — | — |
-| `graph:listStageDefs` | `graph.listStageDefs` | src/renderer/pages/page-process-graph.js:4891<br>src/renderer/pages/page-rules-center.js:35<br>src/renderer/pages/page-rules-center.js:256<br>src/renderer/pages/page-task-data-editor.js:193 | ipc_result | — | — | — |
-| `graph:previewVersionMoc` | `graph.previewVersionMoc` | src/renderer/pages/page-process-graph.js:1230 | ipc_result | ✓ | — | — |
-| `graph:resetToBuiltin` | `graph.resetToBuiltin` | src/renderer/pages/page-process-graph.js:3149 | ipc_result | — | ✓ | consume(graph.reset) |
-| `graph:retireOldTables` | `graph.retireOldTables` | src/renderer/pages/page-process-graph.js:3263 | ipc_result | — | — | — |
-| `graph:rootCausePath` | `graph.rootCausePath` | src/renderer/pages/page-process-graph.js:1073 | ipc_result | ✓ | — | — |
-| `graph:unbindMetric` | `graph.unbindMetric` | src/renderer/pages/page-process-graph.js:3985<br>src/renderer/pages/page-process-graph.js:4516 | ipc_result | — | — | — |
-| `graph:updateEdge` | `graph.updateEdge` | src/renderer/pages/page-process-graph.js:2733 | ipc_result | — | — | — |
-| `graph:updateNode` | `graph.updateNode` | src/renderer/pages/page-process-graph.js:2458<br>src/renderer/pages/page-process-graph.js:3681 | ipc_result | — | — | — |
-| `graph:upsertAreaDef` | `graph.upsertAreaDef` | src/renderer/pages/page-process-graph.js:5708 | ipc_result | — | — | — |
+| `graph:listEdges` | `graph.listEdges` | src/renderer/pages/page-dashboard.js:369<br>src/renderer/pages/page-task-data-editor.js:181 | ipc_result | — | — | — |
+| `graph:listEquipmentClasses` | `graph.listEquipmentClasses` | src/renderer/pages/page-process-graph.js:4809 | ipc_result | — | — | — |
+| `graph:listNodeMetrics` | `graph.listNodeMetrics` | src/renderer/pages/page-process-graph.js:3626<br>src/renderer/pages/page-process-graph.js:4268 | ipc_result | — | — | — |
+| `graph:listNodes` | `graph.listNodes` | src/renderer/pages/page-audit-center.js:2475<br>src/renderer/pages/page-dashboard.js:361<br>src/renderer/pages/page-process-graph.js:6710<br>src/renderer/pages/page-rules-center.js:37<br>src/renderer/pages/page-rules-center.js:258<br>src/renderer/pages/page-scaleup-center.js:1330<br>…共 9 处 | ipc_result | — | — | — |
+| `graph:listProcesses` | `graph.listProcesses` | src/renderer/pages/data-gateway/operator-import-panel.js:240<br>src/renderer/pages/data-gateway/source-onboarding-studio.js:128<br>src/renderer/pages/page-audit-center.js:850<br>src/renderer/pages/page-backup.js:233<br>src/renderer/pages/page-case-review.js:155<br>src/renderer/pages/page-dashboard.js:990<br>…共 20 处 | ipc_result | — | — | — |
+| `graph:listProductDefs` | `graph.listProductDefs` | src/renderer/pages/page-process-graph.js:5921 | ipc_result | — | — | — |
+| `graph:listProductMetrics` | `graph.listProductMetrics` | src/renderer/pages/page-process-graph.js:6044<br>src/renderer/pages/page-process-graph.js:6088<br>src/renderer/pages/page-process-graph.js:6099 | ipc_result | — | — | — |
+| `graph:listStageDefs` | `graph.listStageDefs` | src/renderer/pages/page-process-graph.js:4801<br>src/renderer/pages/page-rules-center.js:35<br>src/renderer/pages/page-rules-center.js:256<br>src/renderer/pages/page-task-data-editor.js:193 | ipc_result | — | — | — |
+| `graph:previewVersionMoc` | `graph.previewVersionMoc` | src/renderer/pages/page-process-graph.js:1246 | ipc_result | ✓ | — | — |
+| `graph:resetToBuiltin` | `graph.resetToBuiltin` | src/renderer/pages/page-process-graph.js:3185 | ipc_result | — | ✓ | consume(graph.reset) |
+| `graph:rootCausePath` | `graph.rootCausePath` | src/renderer/pages/page-process-graph.js:1072 | ipc_result | ✓ | — | — |
+| `graph:unbindMetric` | `graph.unbindMetric` | src/renderer/pages/page-process-graph.js:3894<br>src/renderer/pages/page-process-graph.js:4425 | ipc_result | — | — | — |
+| `graph:updateEdge` | `graph.updateEdge` | src/renderer/pages/page-process-graph.js:2769 | ipc_result | — | — | — |
+| `graph:updateNode` | `graph.updateNode` | src/renderer/pages/page-process-graph.js:2474<br>src/renderer/pages/page-process-graph.js:3590 | ipc_result | — | — | — |
+| `graph:upsertAreaDef` | `graph.upsertAreaDef` | src/renderer/pages/page-process-graph.js:5618 | ipc_result | — | — | — |
 | `graph:upsertEquipmentClass` | `graph.upsertEquipmentClass` | src/renderer/pages/process-graph/dict-equipment-class-tab.js:194<br>src/renderer/pages/process-graph/dict-equipment-class-tab.js:230 | ipc_result | — | — | — |
-| `graph:upsertProductDef` | `graph.upsertProductDef` | src/renderer/pages/page-process-graph.js:6092 | ipc_result | — | — | — |
-| `graph:upsertProductMetric` | `graph.upsertProductMetric` | src/renderer/pages/page-process-graph.js:6175 | ipc_result | — | — | — |
-| `graph:upsertStageDef` | `graph.upsertStageDef` | src/renderer/pages/page-process-graph.js:5800 | ipc_result | — | — | — |
-| `graph:validatePhysics` | `graph.validatePhysics` | src/renderer/pages/page-process-graph.js:3089 | ipc_result | — | — | — |
-| `graph:validateTaskBalance` | `graph.validateTaskBalance` | src/renderer/pages/page-decision-center.js:2355<br>src/renderer/pages/page-task-data-editor.js:3037 | ipc_result | — | — | — |
-| `graphReadiness:get` | `graph.getReadiness` | src/renderer/pages/page-process-graph.js:3089 | ipc_result | ✓ | — | — |
+| `graph:upsertProductDef` | `graph.upsertProductDef` | src/renderer/pages/page-process-graph.js:6002 | ipc_result | — | — | — |
+| `graph:upsertProductMetric` | `graph.upsertProductMetric` | src/renderer/pages/page-process-graph.js:6085 | ipc_result | — | — | — |
+| `graph:upsertStageDef` | `graph.upsertStageDef` | src/renderer/pages/page-process-graph.js:5710 | ipc_result | — | — | — |
+| `graph:validatePhysics` | `graph.validatePhysics` | src/renderer/pages/page-process-graph.js:3125 | ipc_result | — | — | — |
+| `graph:validateTaskBalance` | `graph.validateTaskBalance` | src/renderer/pages/page-decision-center.js:2357<br>src/renderer/pages/page-task-data-editor.js:2983 | ipc_result | — | — | — |
+| `graphReadiness:get` | `graph.getReadiness` | src/renderer/pages/page-dashboard.js:1017<br>src/renderer/pages/page-process-graph.js:3125 | ipc_result | ✓ | — | — |
 
 ### `handoverTemplate`（4 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `handoverTemplate:commitFacts` | `handoverTemplate.commitFacts` | src/renderer/pages/data-gateway/operator-import-panel.js:1199 | ipc_result | ✓ | ✓ | consume(historian.import) |
+| `handoverTemplate:commitFacts` | `handoverTemplate.commitFacts` | src/renderer/pages/data-gateway/operator-import-panel.js:1295 | ipc_result | ✓ | ✓ | consume(historian.import) |
 | `handoverTemplate:exportAll` | `handoverTemplate.exportAll` | src/renderer/pages/page-data-gateway.js:390 | ipc_result | ✓ | — | — |
-| `handoverTemplate:previewFacts` | `handoverTemplate.previewFacts` | src/renderer/pages/data-gateway/operator-import-panel.js:1081 | ipc_result | ✓ | — | — |
-| `handoverTemplate:recognize` | `handoverTemplate.recognize` | src/renderer/pages/data-gateway/operator-import-panel.js:957<br>src/renderer/pages/page-data-gateway.js:586 | ipc_result | ✓ | — | — |
+| `handoverTemplate:previewFacts` | `handoverTemplate.previewFacts` | src/renderer/pages/data-gateway/operator-import-panel.js:1177 | ipc_result | ✓ | — | — |
+| `handoverTemplate:recognize` | `handoverTemplate.recognize` | src/renderer/pages/data-gateway/operator-import-panel.js:1053<br>src/renderer/pages/page-data-gateway.js:599 | ipc_result | ✓ | — | — |
 
 ### `health`（2 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `health:fix` | `health.fix` | src/renderer/pages/page-settings.js:248 | ipc_result | — | — | — |
-| `health:runCheck` | `health.runCheck` | src/renderer/pages/page-settings.js:235 | ipc_result | — | — | — |
+| `health:fix` | `health.fix` | src/renderer/pages/page-settings.js:252 | ipc_result | — | — | — |
+| `health:runCheck` | `health.runCheck` | src/renderer/pages/page-settings.js:239 | ipc_result | — | — | — |
 
 ### `historian`（30 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `historian:commitLabelPairing` | `historian.commitLabelPairing` | src/renderer/pages/page-data-gateway.js:2397 | ipc_result | — | — | — |
-| `historian:computeHeaderSig` | `historian.computeHeaderSig` | src/renderer/pages/page-data-gateway.js:1056 | ipc_result | — | — | — |
-| `historian:confirmWindows` | `historian.confirmWindows` | src/renderer/pages/page-data-gateway.js:1589 | ipc_result | — | — | — |
-| `historian:createViolationTask` | `historian.createViolationTask` | src/renderer/pages/page-data-gateway.js:2189 | ipc_result | — | — | — |
-| `historian:deleteBatch` | `historian.deleteBatch` | src/renderer/pages/page-data-gateway.js:959 | ipc_result | — | — | — |
-| `historian:deleteMapping` | `historian.deleteMapping` | src/renderer/pages/page-data-gateway.js:1255 | ipc_result | — | — | — |
-| `historian:deleteMappingTemplate` | `historian.deleteMappingTemplate` | src/renderer/pages/page-data-gateway.js:1130 | ipc_result | — | — | — |
-| `historian:detectWindows` | `historian.detectWindows` | src/renderer/pages/page-data-gateway.js:1381 | ipc_result | — | — | — |
-| `historian:estimateResidence` | `historian.estimateResidence` | src/renderer/pages/page-process-graph.js:6658 | ipc_result | — | — | — |
-| `historian:findSimilarEpisodes` | `historian.findSimilarEpisodes` | src/renderer/pages/page-data-gateway.js:1707 | ipc_result | — | — | — |
-| `historian:getBatchDetail` | `historian.getBatchDetail` | src/renderer/pages/data-gateway/operator-import-panel.js:155<br>src/renderer/pages/data-gateway/operator-import-panel.js:1156<br>src/renderer/pages/page-data-gateway.js:2532 | ipc_result | — | — | — |
-| `historian:importFile` | `historian.importFile` | src/renderer/pages/data-gateway/operator-import-panel.js:1137<br>src/renderer/pages/page-data-gateway.js:841 | ipc_result | — | — | — |
-| `historian:importMappingsCsv` | `historian.importMappingsCsv` | src/renderer/pages/page-data-gateway.js:1269 | ipc_result | — | — | — |
-| `historian:listBatches` | `historian.listBatches` | src/renderer/pages/data-gateway/pipeline-shell.js:113<br>src/renderer/pages/page-data-gateway.js:916<br>src/renderer/pages/page-data-gateway.js:1289<br>src/renderer/pages/page-data-gateway.js:2486 | ipc_result | — | — | — |
-| `historian:listMappings` | `historian.listMappings` | src/renderer/pages/page-data-gateway.js:1139 | ipc_result | — | — | — |
-| `historian:listMappingTemplates` | `historian.listMappingTemplates` | src/renderer/pages/page-data-gateway.js:1113 | ipc_result | — | — | — |
-| `historian:listSampleFields` | `historian.listSampleFields` | src/renderer/pages/page-data-gateway.js:1624<br>src/renderer/pages/page-data-gateway.js:1912 | ipc_result | — | — | — |
-| `historian:listUnmappedTags` | `historian.listUnmappedTags` | src/renderer/pages/page-data-gateway.js:665<br>src/renderer/pages/page-data-gateway.js:987 | ipc_result | — | — | — |
-| `historian:listWindows` | `historian.listWindows` | src/renderer/pages/page-data-gateway.js:665<br>src/renderer/pages/page-data-gateway.js:1512 | ipc_result | — | — | — |
-| `historian:matchTemplate` | `historian.matchTemplate` | src/renderer/pages/page-data-gateway.js:1066 | ipc_result | — | — | — |
-| `historian:pickFile` | `historian.pickFile` | src/renderer/pages/data-gateway/operator-import-panel.js:942<br>src/renderer/pages/page-data-gateway.js:584<br>src/renderer/pages/page-data-gateway.js:771 | ipc_result | — | — | — |
-| `historian:pickMappingCsv` | `historian.pickMappingCsv` | src/renderer/pages/page-data-gateway.js:1265 | ipc_result | — | — | — |
-| `historian:previewFile` | `historian.previewFile` | src/renderer/pages/data-gateway/operator-import-panel.js:976<br>src/renderer/pages/page-data-gateway.js:774 | ipc_result | ✓ | — | — |
-| `historian:previewLabelPairing` | `historian.previewLabelPairing` | src/renderer/pages/page-data-gateway.js:2358 | ipc_result | — | — | — |
-| `historian:querySamples` | `historian.querySamples` | src/renderer/pages/page-data-gateway.js:1832<br>src/renderer/pages/page-data-gateway.js:2086 | ipc_result | — | — | — |
-| `historian:rejectWindow` | `historian.rejectWindow` | src/renderer/pages/page-data-gateway.js:1610 | ipc_result | — | — | — |
-| `historian:replayViolations` | `historian.replayViolations` | src/renderer/pages/page-data-gateway.js:1969 | ipc_result | — | — | — |
-| `historian:reprocessUnmapped` | `historian.reprocessUnmapped` | src/renderer/pages/page-data-gateway.js:907 | ipc_result | — | — | — |
-| `historian:saveMappingTemplate` | `historian.saveMappingTemplate` | src/renderer/pages/page-data-gateway.js:1095 | ipc_result | — | — | — |
-| `historian:upsertMapping` | `historian.upsertMapping` | src/renderer/pages/page-data-gateway.js:1219<br>src/renderer/pages/page-data-gateway.js:1241 | ipc_result | — | — | — |
+| `historian:commitLabelPairing` | `historian.commitLabelPairing` | src/renderer/pages/page-data-gateway.js:2410 | ipc_result | — | — | — |
+| `historian:computeHeaderSig` | `historian.computeHeaderSig` | src/renderer/pages/page-data-gateway.js:1069 | ipc_result | — | — | — |
+| `historian:confirmWindows` | `historian.confirmWindows` | src/renderer/pages/page-data-gateway.js:1602 | ipc_result | — | — | — |
+| `historian:createViolationTask` | `historian.createViolationTask` | src/renderer/pages/page-data-gateway.js:2202 | ipc_result | — | — | — |
+| `historian:deleteBatch` | `historian.deleteBatch` | src/renderer/pages/page-data-gateway.js:972 | ipc_result | — | — | — |
+| `historian:deleteMapping` | `historian.deleteMapping` | src/renderer/pages/page-data-gateway.js:1268 | ipc_result | — | — | — |
+| `historian:deleteMappingTemplate` | `historian.deleteMappingTemplate` | src/renderer/pages/page-data-gateway.js:1143 | ipc_result | — | — | — |
+| `historian:detectWindows` | `historian.detectWindows` | src/renderer/pages/page-data-gateway.js:1394 | ipc_result | — | — | — |
+| `historian:estimateResidence` | `historian.estimateResidence` | src/renderer/pages/page-process-graph.js:6583 | ipc_result | — | — | — |
+| `historian:findSimilarEpisodes` | `historian.findSimilarEpisodes` | src/renderer/pages/page-data-gateway.js:1720 | ipc_result | — | — | — |
+| `historian:getBatchDetail` | `historian.getBatchDetail` | src/renderer/pages/data-gateway/operator-import-panel.js:160<br>src/renderer/pages/data-gateway/operator-import-panel.js:1252<br>src/renderer/pages/page-data-gateway.js:2545 | ipc_result | — | — | — |
+| `historian:importFile` | `historian.importFile` | src/renderer/pages/data-gateway/operator-import-panel.js:1233<br>src/renderer/pages/page-data-gateway.js:854 | ipc_result | — | — | — |
+| `historian:importMappingsCsv` | `historian.importMappingsCsv` | src/renderer/pages/page-data-gateway.js:1282 | ipc_result | — | — | — |
+| `historian:listBatches` | `historian.listBatches` | src/renderer/pages/data-gateway/pipeline-shell.js:113<br>src/renderer/pages/page-dashboard.js:994<br>src/renderer/pages/page-data-gateway.js:929<br>src/renderer/pages/page-data-gateway.js:1302<br>src/renderer/pages/page-data-gateway.js:2499 | ipc_result | — | — | — |
+| `historian:listMappings` | `historian.listMappings` | src/renderer/pages/page-data-gateway.js:1152 | ipc_result | — | — | — |
+| `historian:listMappingTemplates` | `historian.listMappingTemplates` | src/renderer/pages/page-data-gateway.js:1126 | ipc_result | — | — | — |
+| `historian:listSampleFields` | `historian.listSampleFields` | src/renderer/pages/page-data-gateway.js:1637<br>src/renderer/pages/page-data-gateway.js:1925 | ipc_result | — | — | — |
+| `historian:listUnmappedTags` | `historian.listUnmappedTags` | src/renderer/pages/page-data-gateway.js:678<br>src/renderer/pages/page-data-gateway.js:1000 | ipc_result | — | — | — |
+| `historian:listWindows` | `historian.listWindows` | src/renderer/pages/page-data-gateway.js:678<br>src/renderer/pages/page-data-gateway.js:1525 | ipc_result | — | — | — |
+| `historian:matchTemplate` | `historian.matchTemplate` | src/renderer/pages/page-data-gateway.js:1079 | ipc_result | — | — | — |
+| `historian:pickFile` | `historian.pickFile` | src/renderer/pages/data-gateway/operator-import-panel.js:1038<br>src/renderer/pages/page-data-gateway.js:597<br>src/renderer/pages/page-data-gateway.js:784 | ipc_result | — | — | — |
+| `historian:pickMappingCsv` | `historian.pickMappingCsv` | src/renderer/pages/page-data-gateway.js:1278 | ipc_result | — | — | — |
+| `historian:previewFile` | `historian.previewFile` | src/renderer/pages/data-gateway/operator-import-panel.js:1072<br>src/renderer/pages/page-data-gateway.js:787 | ipc_result | ✓ | — | — |
+| `historian:previewLabelPairing` | `historian.previewLabelPairing` | src/renderer/pages/page-data-gateway.js:2371 | ipc_result | — | — | — |
+| `historian:querySamples` | `historian.querySamples` | src/renderer/pages/page-data-gateway.js:1845<br>src/renderer/pages/page-data-gateway.js:2099 | ipc_result | — | — | — |
+| `historian:rejectWindow` | `historian.rejectWindow` | src/renderer/pages/page-data-gateway.js:1623 | ipc_result | — | — | — |
+| `historian:replayViolations` | `historian.replayViolations` | src/renderer/pages/page-data-gateway.js:1982 | ipc_result | — | — | — |
+| `historian:reprocessUnmapped` | `historian.reprocessUnmapped` | src/renderer/pages/page-data-gateway.js:920 | ipc_result | — | — | — |
+| `historian:saveMappingTemplate` | `historian.saveMappingTemplate` | src/renderer/pages/page-data-gateway.js:1108 | ipc_result | — | — | — |
+| `historian:upsertMapping` | `historian.upsertMapping` | src/renderer/pages/page-data-gateway.js:1232<br>src/renderer/pages/page-data-gateway.js:1254 | ipc_result | — | — | — |
 
 ### `industrialLimits`（4 条）
 
@@ -555,8 +553,8 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `integrity:getRepairMode` | `integrity.getRepairMode` | src/renderer/app.js:2539 | ipc_result | — | — | — |
-| `integrity:orphanReport` | `integrity.orphanReport` | src/renderer/app.js:2542 | ipc_result | — | — | — |
+| `integrity:getRepairMode` | `integrity.getRepairMode` | src/renderer/app.js:2477 | ipc_result | — | — | — |
+| `integrity:orphanReport` | `integrity.orphanReport` | src/renderer/app.js:2480 | ipc_result | — | — | — |
 | `integrity:refreshRepairMode` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `integrity:scanOrphans` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 
@@ -564,60 +562,60 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `knowledge:addDoc` | `knowledge.addDoc` | src/renderer/pages/page-audit-center.js:2497<br>src/renderer/pages/page-task-data-editor.js:1969 | ipc_result | — | — | — |
+| `knowledge:addDoc` | `knowledge.addDoc` | src/renderer/pages/page-audit-center.js:2497<br>src/renderer/pages/page-task-data-editor.js:1915 | ipc_result | — | — | — |
 | `knowledge:deleteDoc` | `knowledge.deleteDoc` | src/renderer/pages/page-audit-center.js:2505 | ipc_result | — | — | — |
-| `knowledge:listDocs` | `knowledge.listDocs` | src/renderer/pages/page-audit-center.js:2388<br>src/renderer/pages/page-task-data-editor.js:1930 | ipc_result | — | — | — |
+| `knowledge:listDocs` | `knowledge.listDocs` | src/renderer/pages/page-audit-center.js:2388<br>src/renderer/pages/page-task-data-editor.js:1876 | ipc_result | — | — | — |
 
 ### `labReport`（8 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `labReport:applyAndPreview` | `labReport.applyAndPreview` | src/renderer/pages/page-data-gateway.js:2924 | ipc_result | — | — | — |
-| `labReport:deleteTemplate` | `labReport.deleteTemplate` | src/renderer/pages/page-data-gateway.js:2901 | ipc_result | — | — | — |
-| `labReport:listTemplates` | `labReport.listTemplates` | src/renderer/pages/page-data-gateway.js:2430 | ipc_result | — | — | — |
+| `labReport:applyAndPreview` | `labReport.applyAndPreview` | src/renderer/pages/page-data-gateway.js:2937 | ipc_result | — | — | — |
+| `labReport:deleteTemplate` | `labReport.deleteTemplate` | src/renderer/pages/page-data-gateway.js:2914 | ipc_result | — | — | — |
+| `labReport:listTemplates` | `labReport.listTemplates` | src/renderer/pages/page-data-gateway.js:2443 | ipc_result | — | — | — |
 | `labReport:parseFile` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `labReport:pickFile` | `labReport.pickFile` | src/renderer/pages/page-data-gateway.js:2917 | ipc_result | — | — | — |
-| `labReport:upsertTemplate` | `labReport.upsertTemplate` | src/renderer/pages/page-data-gateway.js:2883 | ipc_result | — | — | — |
-| `labReport:writeToHistorian` | `labReport.writeToHistorian` | src/renderer/pages/page-data-gateway.js:3005 | ipc_result | — | — | — |
-| `labReport:writeToTask` | `labReport.writeToTask` | src/renderer/pages/page-data-gateway.js:3050 | ipc_result | — | — | — |
+| `labReport:pickFile` | `labReport.pickFile` | src/renderer/pages/page-data-gateway.js:2930 | ipc_result | — | — | — |
+| `labReport:upsertTemplate` | `labReport.upsertTemplate` | src/renderer/pages/page-data-gateway.js:2896 | ipc_result | — | — | — |
+| `labReport:writeToHistorian` | `labReport.writeToHistorian` | src/renderer/pages/page-data-gateway.js:3018 | ipc_result | — | — | — |
+| `labReport:writeToTask` | `labReport.writeToTask` | src/renderer/pages/page-data-gateway.js:3063 | ipc_result | — | — | — |
 
 ### `license`（4 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `auth:getLicenseStatus` | `license.getStatus` | src/renderer/app.js:1595<br>src/renderer/app.js:2236<br>src/renderer/pages/page-license-center.js:20<br>src/renderer/pages/page-license-center.js:372<br>src/renderer/pages/page-settings.js:145<br>src/renderer/pages/page-settings.js:1636 | raw_or_unknown | — | — | — |
-| `auth:getMachineFingerprint` | `license.getMachineFingerprint` | src/renderer/pages/page-license-center.js:21<br>src/renderer/pages/page-license-center.js:373<br>src/renderer/pages/page-settings.js:148 | raw_or_unknown | — | — | — |
-| `auth:importLicense` | `license.import` | src/renderer/pages/page-license-center.js:296 | ipc_result | — | — | — |
+| `auth:getLicenseStatus` | `license.getStatus` | src/renderer/app.js:1606<br>src/renderer/app.js:2171<br>src/renderer/pages/onboarding-wizard.js:56<br>src/renderer/pages/onboarding-wizard.js:115<br>src/renderer/pages/page-dashboard.js:989<br>src/renderer/pages/page-license-center.js:20<br>…共 9 处 | raw_or_unknown | — | — | — |
+| `auth:getMachineFingerprint` | `license.getMachineFingerprint` | src/renderer/pages/page-license-center.js:21<br>src/renderer/pages/page-license-center.js:373<br>src/renderer/pages/page-settings.js:152 | raw_or_unknown | — | — | — |
+| `auth:importLicense` | `license.import` | src/renderer/pages/onboarding-wizard.js:299<br>src/renderer/pages/page-license-center.js:296 | ipc_result | — | — | — |
 | `auth:revokeLicense` | `license.revoke` | src/renderer/pages/page-license-center.js:353 | ipc_result | — | — | — |
 
 ### `limsImport`（4 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `limsImport:importFile` | `limsImport.importFile` | src/renderer/pages/page-data-gateway.js:576 | ipc_result | ✓ | — | — |
+| `limsImport:importFile` | `limsImport.importFile` | src/renderer/pages/page-data-gateway.js:589 | ipc_result | ✓ | — | — |
 | `limsImport:listForAlignment` | `limsImport.listForAlignment` | src/renderer/pages/data-gateway/pipeline-shell.js:335 | ipc_result | ✓ | — | — |
-| `limsImport:pickFile` | `limsImport.pickFile` | src/renderer/pages/page-data-gateway.js:485 | ipc_result | ✓ | — | — |
-| `limsImport:preview` | `limsImport.preview` | src/renderer/pages/page-data-gateway.js:494 | ipc_result | ✓ | — | — |
+| `limsImport:pickFile` | `limsImport.pickFile` | src/renderer/pages/page-data-gateway.js:498 | ipc_result | ✓ | — | — |
+| `limsImport:preview` | `limsImport.preview` | src/renderer/pages/page-data-gateway.js:507 | ipc_result | ✓ | — | — |
 
 ### `lineage`（2 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `lineage:getByTask` | `lineage.getByTask` | src/renderer/pages/page-decision-center.js:765 | ipc_result | — | — | — |
-| `lineage:getModeStats` | `lineage.getModeStats` | src/renderer/pages/page-dashboard.js:988 | ipc_result | — | — | — |
+| `lineage:getModeStats` | `lineage.getModeStats` | src/renderer/pages/page-dashboard.js:1087 | ipc_result | — | — | — |
 
 ### `llmExtract`（1 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `llmExtract:fromText` | `llmExtract.fromText` | src/renderer/pages/page-task-data-editor.js:4182 | ipc_result | — | — | — |
+| `llmExtract:fromText` | `llmExtract.fromText` | src/renderer/pages/page-task-data-editor.js:4105 | ipc_result | — | — | — |
 
 ### `local`（2 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `local:clearHealthCache` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `local:ping` | `local.ping` | src/renderer/app.js:2075<br>src/renderer/pages/page-model-config.js:287 | ipc_result | — | — | — |
+| `local:ping` | `local.ping` | src/renderer/app.js:2010<br>src/renderer/pages/page-model-config.js:287 | ipc_result | — | — | — |
 
 ### `localReport`（1 条）
 
@@ -629,10 +627,10 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `loop:completeReview` | `loop.completeReview` | src/renderer/pages/page-task-center.js:2025 | raw_or_unknown | — | — | — |
-| `loop:convertDraftToExperience` | `loop.convertDraftToExperience` | src/renderer/pages/page-decision-center.js:1916<br>src/renderer/pages/page-task-center.js:2084 | raw_or_unknown | — | — | — |
-| `loop:generateDeviationSummary` | `loop.generateDeviationSummary` | src/renderer/pages/page-task-center.js:1940 | raw_or_unknown | — | — | — |
-| `loop:generateExperienceDrafts` | `loop.generateExperienceDrafts` | src/renderer/pages/page-decision-center.js:1845<br>src/renderer/pages/page-task-center.js:1941 | raw_or_unknown | — | — | — |
+| `loop:completeReview` | `loop.completeReview` | src/renderer/pages/page-task-center.js:2056 | raw_or_unknown | — | — | — |
+| `loop:convertDraftToExperience` | `loop.convertDraftToExperience` | src/renderer/pages/page-decision-center.js:1918<br>src/renderer/pages/page-task-center.js:2115 | raw_or_unknown | — | — | — |
+| `loop:generateDeviationSummary` | `loop.generateDeviationSummary` | src/renderer/pages/page-task-center.js:1971 | raw_or_unknown | — | — | — |
+| `loop:generateExperienceDrafts` | `loop.generateExperienceDrafts` | src/renderer/pages/page-decision-center.js:1847<br>src/renderer/pages/page-task-center.js:1972 | raw_or_unknown | — | — | — |
 
 ### `manifest`（2 条）
 
@@ -652,7 +650,7 @@
 | `mappingException:list` | `mappingException.list` | src/renderer/pages/data-gateway/pipeline-exception-drawer.js:222 | ipc_result | ✓ | — | — |
 | `mappingException:materializeReceipt` | `mappingException.materializeReceipt` | src/renderer/pages/data-gateway/pipeline-exception-drawer.js:211 | ipc_result | ✓ | — | — |
 | `mappingException:previewRuleImpact` | `mappingException.previewRuleImpact` | src/renderer/pages/data-gateway/pipeline-exception-drawer.js:392 | ipc_result | ✓ | — | — |
-| `mappingException:proposeRule` | `mappingException.proposeRule` | src/renderer/pages/data-gateway/pipeline-exception-drawer.js:343<br>src/renderer/pages/page-data-gateway.js:549 | ipc_result | ✓ | — | — |
+| `mappingException:proposeRule` | `mappingException.proposeRule` | src/renderer/pages/data-gateway/pipeline-exception-drawer.js:343<br>src/renderer/pages/page-data-gateway.js:562 | ipc_result | ✓ | — | — |
 | `mappingException:submit` | `mappingException.submit` | src/renderer/pages/data-gateway/pipeline-exception-drawer.js:457 | ipc_result | ✓ | — | — |
 
 ### `mappingRevision`（5 条）
@@ -669,100 +667,101 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `measurement:bind` | `measurement.bind` | src/renderer/pages/page-process-graph.js:4493<br>src/renderer/pages/page-process-graph.js:6633 | ipc_result | ✓ | — | — |
-| `measurement:evaluateBinding` | `measurement.evaluateBinding` | src/renderer/pages/page-process-graph.js:3855 | ipc_result | ✓ | — | — |
-| `measurement:get` | `measurement.get` | src/renderer/pages/page-process-graph.js:3920 | ipc_result | ✓ | — | — |
-| `measurement:listExceptions` | `measurement.listExceptions` | src/renderer/pages/page-process-graph.js:3857 | ipc_result | ✓ | — | — |
-| `measurement:revise` | `measurement.revise` | src/renderer/pages/page-process-graph.js:3966 | ipc_result | ✓ | — | — |
-| `measurement:select` | `measurement.select` | src/renderer/pages/page-process-graph.js:3856 | ipc_result | ✓ | — | — |
+| `measurement:bind` | `measurement.bind` | src/renderer/pages/page-process-graph.js:4402<br>src/renderer/pages/page-process-graph.js:6558 | ipc_result | ✓ | — | — |
+| `measurement:evaluateBinding` | `measurement.evaluateBinding` | src/renderer/pages/page-process-graph.js:3764 | ipc_result | ✓ | — | — |
+| `measurement:get` | `measurement.get` | src/renderer/pages/page-process-graph.js:3829 | ipc_result | ✓ | — | — |
+| `measurement:listExceptions` | `measurement.listExceptions` | src/renderer/pages/page-process-graph.js:3766 | ipc_result | ✓ | — | — |
+| `measurement:revise` | `measurement.revise` | src/renderer/pages/page-process-graph.js:3875 | ipc_result | ✓ | — | — |
+| `measurement:select` | `measurement.select` | src/renderer/pages/page-process-graph.js:3765 | ipc_result | ✓ | — | — |
 
 ### `mesErp`（2 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `mesErp:pickFile` | `mesErp.pickFile` | src/renderer/pages/page-data-gateway.js:596 | ipc_result | ✓ | — | — |
-| `mesErp:previewFile` | `mesErp.previewFile` | src/renderer/pages/page-data-gateway.js:598 | ipc_result | ✓ | — | — |
+| `mesErp:pickFile` | `mesErp.pickFile` | src/renderer/pages/page-data-gateway.js:609 | ipc_result | ✓ | — | — |
+| `mesErp:previewFile` | `mesErp.previewFile` | src/renderer/pages/page-data-gateway.js:611 | ipc_result | ✓ | — | — |
 
 ### `ml`（52 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `ml:admitCandidates` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `ml:autoDetectPython` | `ml.autoDetectPython` | src/renderer/pages/page-ml-monitor.js:1498<br>src/renderer/pages/page-settings.js:1210 | raw_or_unknown | — | — | — |
-| `ml:browsePythonPath` | `ml.browsePythonPath` | src/renderer/pages/page-ml-monitor.js:1478<br>src/renderer/pages/page-settings.js:1194 | raw_or_unknown | — | — | — |
+| `ml:autoDetectPython` | `ml.autoDetectPython` | src/renderer/pages/page-ml-monitor.js:763<br>src/renderer/pages/page-settings.js:1239 | raw_or_unknown | — | — | — |
+| `ml:browsePythonPath` | `ml.browsePythonPath` | src/renderer/pages/page-ml-monitor.js:743<br>src/renderer/pages/page-settings.js:1223 | raw_or_unknown | — | — | — |
 | `ml:buildExe` | `ml.buildExe` | src/renderer/pages/ml-build-capsule.js:260 | raw_or_unknown | — | — | — |
-| `ml:clearBiasState` | `ml.clearBiasState` | src/renderer/pages/page-ml-monitor.js:4396 | raw_or_unknown | — | — | — |
-| `ml:clearData` | `ml.clearData` | src/renderer/pages/page-ml-monitor.js:1949 | raw_or_unknown | — | — | — |
-| `ml:clusterInfo` | `ml.clusterInfo` | src/renderer/pages/page-ml-monitor.js:1327 | raw_or_unknown | — | — | — |
-| `ml:computeGainMatrix` | `ml.computeGainMatrix` | src/renderer/pages/page-ml-monitor.js:4491 | raw_or_unknown | — | — | — |
-| `ml:dagAnalysis` | `ml.dagAnalysis` | src/renderer/pages/ml-monitor/dag-causal-tab.js:143 | ipc_result | — | — | — |
-| `ml:dagStatus` | `ml.dagStatus` | src/renderer/pages/ml-monitor/dag-causal-tab.js:30 | ipc_result | — | — | — |
-| `ml:dataPoolColumns` | `ml.dataPoolColumns` | src/renderer/pages/page-ml-monitor.js:1189 | ipc_result | ✓ | — | — |
-| `ml:discoverCorrelations` | `ml.discoverCorrelations` | src/renderer/pages/page-ml-monitor.js:1243 | ipc_result | ✓ | — | — |
-| `ml:driftStatus` | `ml.driftStatus` | src/renderer/pages/page-dashboard.js:985 | raw_or_unknown | — | — | — |
-| `ml:exportExperimentPlanCsv` | `ml.exportExperimentPlanCsv` | src/renderer/pages/page-ml-monitor.js:1146 | ipc_result | — | — | — |
-| `ml:exportTemplate` | `ml.exportTemplate` | src/renderer/pages/page-ml-monitor.js:1925 | raw_or_unknown | — | — | — |
-| `ml:findSimilarArchived` | `ml.findSimilarArchived` | src/renderer/pages/page-decision-center.js:2096 | ipc_result | — | — | — |
-| `ml:getBiasState` | `ml.getBiasState` | src/renderer/pages/page-ml-monitor.js:3367<br>src/renderer/pages/page-ml-monitor.js:4328 | raw_or_unknown | — | — | — |
-| `ml:getBundleStatus` | `ml.getBundleStatus` | src/renderer/pages/page-ml-monitor.js:1403<br>src/renderer/pages/page-ml-monitor.js:1436<br>src/renderer/pages/page-settings.js:1156 | raw_or_unknown | — | — | — |
-| `ml:getCausalEdges` | `ml.getCausalEdges` | src/renderer/pages/ml-monitor/dag-causal-tab.js:156 | ipc_result | — | — | — |
-| `ml:getFeatureLineage` | `ml.getFeatureLineage` | src/renderer/pages/page-ml-monitor.js:3618 | raw_or_unknown | — | — | — |
-| `ml:getPerformanceReport` | `ml.getPerformanceReport` | src/renderer/pages/page-ml-monitor.js:4281 | raw_or_unknown | — | — | — |
-| `ml:getPrediction` | `ml.getPrediction` | src/renderer/pages/page-decision-center.js:625<br>src/renderer/pages/page-decision-center.js:1690<br>src/renderer/pages/page-ml-monitor.js:3366<br>src/renderer/pages/page-ml-monitor.js:3931<br>src/renderer/pages/page-task-center.js:706<br>src/renderer/pages/page-task-center.js:2265 | raw_or_unknown | — | — | — |
-| `ml:getPythonPath` | `ml.getPythonPath` | src/renderer/pages/page-ml-monitor.js:1413<br>src/renderer/pages/page-ml-monitor.js:1433 | raw_or_unknown | — | — | — |
-| `ml:getStatus` | `ml.getStatus` | src/renderer/pages/page-ml-monitor.js:1566 | raw_or_unknown | — | — | — |
-| `ml:getTrustScoreCalibrationReport` | `ml.getTrustScoreCalibrationReport` | src/renderer/pages/page-ml-monitor.js:3046 | raw_or_unknown | — | — | — |
-| `ml:getVersionSnapshot` | `ml.getVersionSnapshot` | src/renderer/pages/page-ml-monitor.js:2304 | raw_or_unknown | — | — | — |
-| `ml:handleDiscoveredFormula` | `ml.handleDiscoveredFormula` | src/renderer/pages/page-ml-monitor.js:1309 | ipc_result | — | — | — |
-| `ml:health` | `ml.health` | src/renderer/app.js:2047<br>src/renderer/pages/page-dashboard.js:983<br>src/renderer/pages/page-ml-monitor.js:1563 | raw_or_unknown | — | — | — |
-| `ml:modelCardEvidence` | `ml.modelCardEvidence` | src/renderer/pages/page-ml-monitor.js:3566 | ipc_result | ✓ | — | — |
-| `ml:pickExcelFile` | `ml.pickExcelFile` | src/renderer/pages/page-ml-monitor.js:1817 | raw_or_unknown | — | — | — |
+| `ml:clearBiasState` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:clearData` | `ml.clearData` | src/renderer/pages/page-ml-monitor.js:1214 | raw_or_unknown | — | — | — |
+| `ml:clusterInfo` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:computeGainMatrix` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:dagAnalysis` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
+| `ml:dagStatus` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
+| `ml:dataPoolColumns` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
+| `ml:discoverCorrelations` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
+| `ml:driftStatus` | `ml.driftStatus` | src/renderer/pages/page-dashboard.js:1084 | raw_or_unknown | — | — | — |
+| `ml:exportExperimentPlanCsv` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
+| `ml:exportTemplate` | `ml.exportTemplate` | src/renderer/pages/page-ml-monitor.js:1190 | raw_or_unknown | — | — | — |
+| `ml:findSimilarArchived` | `ml.findSimilarArchived` | src/renderer/pages/page-decision-center.js:2098 | ipc_result | — | — | — |
+| `ml:getBiasState` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:getBundleStatus` | `ml.getBundleStatus` | src/renderer/pages/page-ml-monitor.js:668<br>src/renderer/pages/page-ml-monitor.js:701<br>src/renderer/pages/page-settings.js:1185 | raw_or_unknown | — | — | — |
+| `ml:getCausalEdges` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
+| `ml:getFeatureLineage` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:getPerformanceReport` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:getPrediction` | `ml.getPrediction` | src/renderer/pages/page-decision-center.js:625<br>src/renderer/pages/page-decision-center.js:1692<br>src/renderer/pages/page-task-center.js:728<br>src/renderer/pages/page-task-center.js:2296 | raw_or_unknown | — | — | — |
+| `ml:getPythonPath` | `ml.getPythonPath` | src/renderer/pages/page-ml-monitor.js:678<br>src/renderer/pages/page-ml-monitor.js:698 | raw_or_unknown | — | — | — |
+| `ml:getStatus` | `ml.getStatus` | src/renderer/pages/page-ml-monitor.js:831 | raw_or_unknown | — | — | — |
+| `ml:getTrustScoreCalibrationReport` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:getVersionSnapshot` | `ml.getVersionSnapshot` | src/renderer/pages/page-ml-monitor.js:1309 | raw_or_unknown | — | — | — |
+| `ml:handleDiscoveredFormula` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
+| `ml:health` | `ml.health` | src/renderer/app.js:1982<br>src/renderer/pages/page-dashboard.js:1082<br>src/renderer/pages/page-ml-monitor.js:828 | raw_or_unknown | — | — | — |
+| `ml:modelCardEvidence` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
+| `ml:pickExcelFile` | `ml.pickExcelFile` | src/renderer/pages/page-ml-monitor.js:1082 | raw_or_unknown | — | — | — |
 | `ml:predict` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `ml:restart` | `ml.restart` | src/renderer/pages/page-ml-monitor.js:1540<br>src/renderer/pages/page-ml-monitor.js:1673 | raw_or_unknown | — | — | — |
+| `ml:restart` | `ml.restart` | src/renderer/pages/page-ml-monitor.js:805<br>src/renderer/pages/page-ml-monitor.js:938 | raw_or_unknown | — | — | — |
 | `ml:reverseInfer` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `ml:reverseInferCancel` | `ml.reverseInferCancel` | src/renderer/pages/page-ml-monitor.js:2596 | raw_or_unknown | — | — | — |
-| `ml:reverseInferStatus` | `ml.reverseInferStatus` | src/renderer/pages/page-economics-center.js:641<br>src/renderer/pages/page-ml-monitor.js:2616<br>src/renderer/pages/page-ml-monitor.js:2646 | raw_or_unknown | — | — | — |
-| `ml:reverseInferSubmit` | `ml.reverseInferSubmit` | src/renderer/pages/page-ml-monitor.js:2516 | raw_or_unknown | — | — | — |
-| `ml:sampleClassStats` | `ml.sampleClassStats` | src/renderer/pages/page-dashboard.js:1019<br>src/renderer/pages/page-ml-monitor.js:2351 | raw_or_unknown | — | — | — |
-| `ml:setPythonPath` | `ml.setPythonPath` | src/renderer/pages/page-ml-monitor.js:1535<br>src/renderer/pages/page-settings.js:1177 | ipc_result | — | — | — |
-| `ml:setSchema` | `ml.setSchema` | src/renderer/pages/page-ml-monitor.js:2194<br>src/renderer/pages/page-ml-monitor.js:2215 | raw_or_unknown | — | — | — |
-| `ml:stop` | `ml.stop` | src/renderer/pages/page-ml-monitor.js:1639 | raw_or_unknown | — | — | — |
-| `ml:suggestSampling` | `ml.suggestSampling` | src/renderer/pages/page-ml-monitor.js:1082 | ipc_result | — | — | — |
-| `ml:trainFromArchived` | `ml.trainFromArchived` | src/renderer/pages/page-ml-monitor.js:1743 | raw_or_unknown | — | ✓ | consume(ml:trainFromArchived); high_risk_op(channel-as-op) |
-| `ml:trainFromExcel` | `ml.trainFromExcel` | src/renderer/pages/page-ml-monitor.js:1895 | raw_or_unknown | — | — | — |
-| `ml:trainingVersions` | `ml.trainingVersions` | src/renderer/pages/page-ml-monitor.js:2245 | raw_or_unknown | — | — | — |
-| `ml:trainSentinelCheck` | `ml.trainSentinelCheck` | src/renderer/pages/page-ml-monitor.js:1772 | ipc_result | — | — | — |
-| `ml:trainStatus` | `ml.trainStatus` | src/renderer/app.js:2192<br>src/renderer/pages/page-ml-monitor.js:954 | raw_or_unknown | — | — | — |
+| `ml:reverseInferCancel` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:reverseInferStatus` | `ml.reverseInferStatus` | src/renderer/pages/page-economics-center.js:641 | raw_or_unknown | — | — | — |
+| `ml:reverseInferSubmit` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:sampleClassStats` | `ml.sampleClassStats` | src/renderer/pages/page-dashboard.js:1118<br>src/renderer/pages/page-ml-monitor.js:1356 | raw_or_unknown | — | — | — |
+| `ml:setPythonPath` | `ml.setPythonPath` | src/renderer/pages/page-ml-monitor.js:800<br>src/renderer/pages/page-settings.js:1206 | ipc_result | — | — | — |
+| `ml:setSchema` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:stop` | `ml.stop` | src/renderer/pages/page-ml-monitor.js:904 | raw_or_unknown | — | — | — |
+| `ml:suggestSampling` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
+| `ml:trainFromArchived` | `ml.trainFromArchived` | src/renderer/pages/page-ml-monitor.js:1008 | raw_or_unknown | — | ✓ | consume(ml:trainFromArchived); high_risk_op(channel-as-op) |
+| `ml:trainFromExcel` | `ml.trainFromExcel` | src/renderer/pages/page-ml-monitor.js:1160 | raw_or_unknown | — | — | — |
+| `ml:trainingVersions` | `ml.trainingVersions` | src/renderer/pages/page-ml-monitor.js:1250 | raw_or_unknown | — | — | — |
+| `ml:trainSentinelCheck` | `ml.trainSentinelCheck` | src/renderer/pages/page-ml-monitor.js:1037 | ipc_result | — | — | — |
+| `ml:trainStatus` | `ml.trainStatus` | src/renderer/app.js:2127<br>src/renderer/pages/page-ml-monitor.js:544 | raw_or_unknown | — | — | — |
 | `ml:updateBbn` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `ml:validateExcel` | `ml.validateExcel` | src/renderer/pages/page-ml-monitor.js:1830 | raw_or_unknown | — | — | — |
-| `ml:whatIfPoint` | `ml.whatIfPoint` | src/renderer/pages/page-ml-monitor.js:4123 | raw_or_unknown | — | — | — |
-| `ml:whatIfSweep` | `ml.whatIfSweep` | src/renderer/pages/page-ml-monitor.js:4103 | raw_or_unknown | — | — | — |
-| `mlReadiness:coldStartStatus` | `ml.productionColdStartStatus` | src/renderer/pages/page-ml-monitor.js:439 | ipc_result | ✓ | — | — |
-| `mlReadiness:get` | `ml.readinessGet` | src/renderer/pages/page-ml-monitor.js:398 | ipc_result | ✓ | — | — |
+| `ml:validateExcel` | `ml.validateExcel` | src/renderer/pages/page-ml-monitor.js:1095 | raw_or_unknown | — | — | — |
+| `ml:whatIfPoint` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:whatIfSweep` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `mlReadiness:coldStartStatus` | `ml.productionColdStartStatus` | src/renderer/pages/page-ml-monitor.js:334 | ipc_result | ✓ | — | — |
+| `mlReadiness:get` | `ml.readinessGet` | src/renderer/pages/page-ml-monitor.js:293 | ipc_result | ✓ | — | — |
 
-### `model`（19 条）
+### `model`（20 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `model:callExternalModel` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | ✓ | consume(model:callExternalModel); high_risk_op(channel-as-op) |
-| `model:deleteConfig` | `model.deleteConfig` | src/renderer/pages/page-settings.js:779 | ipc_result | — | — | — |
+| `model:deleteConfig` | `model.deleteConfig` | src/renderer/pages/page-settings.js:808 | ipc_result | — | — | — |
 | `model:deleteProvider` | `model.deleteProvider` | src/renderer/pages/page-model-config.js:480 | ipc_result | — | — | — |
 | `model:diagnoseConnection` | `model.diagnoseConnection` | src/renderer/pages/page-model-config.js:397 | ipc_result | ✓ | — | — |
-| `model:enqueue` | `model.enqueue` | src/renderer/pages/page-task-center.js:1301 | ipc_result | — | ✓ | consume(model:enqueue); high_risk_op(channel-as-op) |
+| `model:enqueue` | `model.enqueue` | src/renderer/pages/page-task-center.js:1325 | ipc_result | — | ✓ | consume(model:enqueue); high_risk_op(channel-as-op) |
+| `model:extendOutboundPreview` | `model.extendOutboundPreview` | src/renderer/pages/page-task-center.js:3129 | ipc_result | ✓ | — | — |
 | `model:getActiveConfig` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `model:getConfig` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `model:getProvider` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `model:listArbitration` | `model.listArbitration` | src/renderer/pages/page-decision-center.js:684 | raw_or_unknown | — | — | — |
-| `model:listConfigs` | `model.listConfigs` | src/renderer/pages/page-settings.js:666<br>src/renderer/pages/page-settings.js:738 | raw_or_unknown | — | — | — |
-| `model:listProviders` | `model.listProviders` | src/renderer/app.js:2034<br>src/renderer/app.js:2066<br>src/renderer/pages/page-model-config.js:30<br>src/renderer/pages/page-model-config.js:345<br>src/renderer/pages/page-model-config.js:358<br>src/renderer/pages/page-model-config.js:470<br>…共 8 处 | raw_or_unknown | — | — | — |
-| `model:queueStatus` | `model.queueStatus` | src/renderer/app.js:3495 | raw_or_unknown | — | — | — |
+| `model:listConfigs` | `model.listConfigs` | src/renderer/pages/page-settings.js:695<br>src/renderer/pages/page-settings.js:767 | raw_or_unknown | — | — | — |
+| `model:listProviders` | `model.listProviders` | src/renderer/app.js:1969<br>src/renderer/app.js:2001<br>src/renderer/pages/page-dashboard.js:992<br>src/renderer/pages/page-model-config.js:30<br>src/renderer/pages/page-model-config.js:345<br>src/renderer/pages/page-model-config.js:358<br>…共 10 处 | raw_or_unknown | — | — | — |
+| `model:queueStatus` | `model.queueStatus` | src/renderer/app.js:3433 | raw_or_unknown | — | — | — |
 | `model:resetProviders` | `model.resetProviders` | src/renderer/pages/page-model-config.js:493 | ipc_result | — | — | — |
-| `model:resolveOutboundPreview` | `model.resolveOutboundPreview` | src/renderer/pages/page-task-center.js:2952<br>src/renderer/pages/page-task-center.js:3033<br>src/renderer/pages/page-task-center.js:3043 | ipc_result | ✓ | — | — |
+| `model:resolveOutboundPreview` | `model.resolveOutboundPreview` | src/renderer/pages/page-task-center.js:3007<br>src/renderer/pages/page-task-center.js:3090<br>src/renderer/pages/page-task-center.js:3111<br>src/renderer/pages/page-task-center.js:3150 | ipc_result | ✓ | — | — |
 | `model:saveProvider` | `model.saveProvider` | src/renderer/pages/page-model-config.js:341<br>src/renderer/pages/page-model-config.js:356<br>src/renderer/pages/page-model-config.js:553 | ipc_result | — | — | — |
 | `model:setConfig` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `model:setDefaultProvider` | `model.setDefaultProvider` | src/renderer/pages/page-model-config.js:467 | ipc_result | — | ✓ | consume(model.activate); policy(model.activate) |
 | `model:testConnection` | `model.testConnection` | src/renderer/pages/page-model-config.js:372 | raw_or_unknown | — | — | — |
-| `model:upsertConfig` | `model.upsertConfig` | src/renderer/pages/page-settings.js:769 | ipc_result | — | — | — |
+| `model:upsertConfig` | `model.upsertConfig` | src/renderer/pages/page-settings.js:798 | ipc_result | — | — | — |
 
 ### `modelChampion`（4 条）
 
@@ -777,62 +776,62 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `modelQualification:activeThresholds` | `modelQualification.activeThresholds` | src/renderer/pages/ml-monitor/readiness-thresholds.js:21<br>src/renderer/pages/page-ml-monitor.js:4892 | ipc_result | ✓ | — | — |
+| `modelQualification:activeThresholds` | `modelQualification.activeThresholds` | src/renderer/pages/ml-monitor/readiness-thresholds.js:21<br>src/renderer/pages/page-ml-monitor.js:1699 | ipc_result | ✓ | — | — |
 | `modelQualification:assess` | `modelQualification.assess` | src/renderer/pages/ml-monitor/qualification-form.js:77 | ipc_result | ✓ | ✓ | consume(model.qualification.assess) |
 | `modelQualification:declaredTargets` | `modelQualification.declaredTargets` | src/renderer/pages/ml-monitor/readiness-thresholds.js:40 | ipc_result | ✓ | — | — |
 | `modelQualification:freezeThresholds` | `modelQualification.freezeThresholds` | src/renderer/pages/ml-monitor/readiness-thresholds.js:157 | ipc_result | ✓ | ✓ | consume(model.qualification.assess) |
 | `modelQualification:latest` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `modelQualification:listLatest` | `modelQualification.listLatest` | src/renderer/pages/page-ml-monitor.js:4812 | ipc_result | ✓ | — | — |
-| `modelQualification:readinessProgress` | `modelQualification.readinessProgress` | src/renderer/pages/page-ml-monitor.js:4738 | ipc_result | ✓ | — | — |
+| `modelQualification:listLatest` | `modelQualification.listLatest` | src/renderer/pages/page-ml-monitor.js:1619 | ipc_result | ✓ | — | — |
+| `modelQualification:readinessProgress` | `modelQualification.readinessProgress` | src/renderer/pages/page-ml-monitor.js:1545 | ipc_result | ✓ | — | — |
 
 ### `modelRegistry`（11 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `modelRegistry:activate` | `modelRegistry.activate` | src/renderer/pages/page-ml-monitor.js:5018 | ipc_result | — | — | — |
-| `modelRegistry:approve` | `modelRegistry.approve` | src/renderer/pages/page-ml-monitor.js:5014 | ipc_result | — | — | — |
-| `modelRegistry:generateCard` | `modelRegistry.generateCard` | src/renderer/pages/page-ml-monitor.js:5033 | ipc_result | — | — | — |
+| `modelRegistry:activate` | `modelRegistry.activate` | src/renderer/pages/page-ml-monitor.js:1825 | ipc_result | — | — | — |
+| `modelRegistry:approve` | `modelRegistry.approve` | src/renderer/pages/page-ml-monitor.js:1821 | ipc_result | — | — | — |
+| `modelRegistry:generateCard` | `modelRegistry.generateCard` | src/renderer/pages/page-ml-monitor.js:1840 | ipc_result | — | — | — |
 | `modelRegistry:getCard` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `modelRegistry:list` | `modelRegistry.list` | src/renderer/pages/page-dashboard.js:309<br>src/renderer/pages/page-ml-monitor.js:405<br>src/renderer/pages/page-ml-monitor.js:4809 | ipc_result | — | — | — |
-| `modelRegistry:listTrainingReceipts` | `modelRegistry.listTrainingReceipts` | src/renderer/pages/page-ml-monitor.js:4798 | ipc_result | ✓ | — | — |
+| `modelRegistry:list` | `modelRegistry.list` | src/renderer/pages/page-dashboard.js:313<br>src/renderer/pages/page-ml-monitor.js:300<br>src/renderer/pages/page-ml-monitor.js:1616 | ipc_result | — | — | — |
+| `modelRegistry:listTrainingReceipts` | `modelRegistry.listTrainingReceipts` | src/renderer/pages/page-ml-monitor.js:1605 | ipc_result | ✓ | — | — |
 | `modelRegistry:recordIndustrialValidation` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `modelRegistry:registerCandidate` | `modelRegistry.registerCandidate` | src/renderer/pages/page-ml-monitor.js:4787 | ipc_result | — | — | — |
+| `modelRegistry:registerCandidate` | `modelRegistry.registerCandidate` | src/renderer/pages/page-ml-monitor.js:1594 | ipc_result | — | — | — |
 | `modelRegistry:releaseGate` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `modelRegistry:rollback` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `modelRegistry:validate` | `modelRegistry.validate` | src/renderer/pages/page-ml-monitor.js:5010 | ipc_result | — | — | — |
+| `modelRegistry:validate` | `modelRegistry.validate` | src/renderer/pages/page-ml-monitor.js:1817 | ipc_result | — | — | — |
 
 ### `modelValidation`（2 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `modelValidation:list` | `modelValidation.list` | src/renderer/pages/ml-monitor/qualification-form.js:36<br>src/renderer/pages/page-ml-monitor.js:5187 | ipc_result | ✓ | — | — |
-| `modelValidation:record` | `modelValidation.record` | src/renderer/pages/page-ml-monitor.js:5171 | ipc_result | ✓ | ✓ | consume(model.validation.record) |
+| `modelValidation:list` | `modelValidation.list` | src/renderer/pages/ml-monitor/qualification-form.js:36<br>src/renderer/pages/page-ml-monitor.js:1994 | ipc_result | ✓ | — | — |
+| `modelValidation:record` | `modelValidation.record` | src/renderer/pages/page-ml-monitor.js:1978 | ipc_result | ✓ | ✓ | consume(model.validation.record) |
 
 ### `ocr`（2 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `ocr:extractFromImage` | `ocr.extractFromImage` | src/renderer/pages/page-task-data-editor.js:4004 | ipc_result | — | — | — |
-| `ocr:selectImage` | `ocr.selectImage` | src/renderer/pages/page-task-data-editor.js:4001 | ipc_result | — | — | — |
+| `ocr:extractFromImage` | `ocr.extractFromImage` | src/renderer/pages/page-task-data-editor.js:3927 | ipc_result | — | — | — |
+| `ocr:selectImage` | `ocr.selectImage` | src/renderer/pages/page-task-data-editor.js:3924 | ipc_result | — | — | — |
 
 ### `orchestrator`（3 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `orchestrator:applyDecision` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `orchestrator:getStatus` | `orchestrator.getStatus` | src/renderer/app.js:2863<br>src/renderer/app.js:3060<br>src/renderer/pages/page-settings.js:991<br>src/renderer/pages/page-settings.js:1141 | ipc_result | — | — | — |
-| `orchestrator:preview` | `orchestrator.preview` | src/renderer/pages/page-task-center.js:1279 | ipc_result | — | — | — |
+| `orchestrator:getStatus` | `orchestrator.getStatus` | src/renderer/app.js:2801<br>src/renderer/app.js:2998<br>src/renderer/pages/page-settings.js:1020<br>src/renderer/pages/page-settings.js:1170 | ipc_result | — | — | — |
+| `orchestrator:preview` | `orchestrator.preview` | src/renderer/pages/page-task-center.js:1303 | ipc_result | — | — | — |
 
 ### `pack`（6 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `pack:export` | `pack.export` | src/renderer/pages/page-process-graph.js:4879 | ipc_result | — | — | — |
+| `pack:export` | `pack.export` | src/renderer/pages/page-process-graph.js:4789 | ipc_result | — | — | — |
 | `pack:exportDemoPack` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `pack:import` | `pack.import` | src/renderer/pages/page-process-graph.js:4784 | ipc_result | — | ✓ | consume(pack.import); policy(pack.import) |
-| `pack:importBundled` | `pack.importBundled` | src/renderer/pages/onboarding-wizard.js:287<br>src/renderer/pages/page-process-graph.js:4858 | ipc_result | — | ✓ | consume(pack.import); policy(pack.import) |
-| `pack:listBundled` | `pack.listBundled` | src/renderer/pages/onboarding-wizard.js:125<br>src/renderer/pages/page-process-graph.js:4814 | ipc_result | — | — | — |
-| `pack:selectAndPreview` | `pack.selectAndPreview` | src/renderer/pages/page-process-graph.js:4735 | ipc_result | — | — | — |
+| `pack:import` | `pack.import` | src/renderer/pages/page-process-graph.js:4694 | ipc_result | — | ✓ | consume(pack.import); policy(pack.import) |
+| `pack:importBundled` | `pack.importBundled` | src/renderer/pages/onboarding-wizard.js:326<br>src/renderer/pages/page-process-graph.js:4768 | ipc_result | — | ✓ | consume(pack.import); policy(pack.import) |
+| `pack:listBundled` | `pack.listBundled` | src/renderer/pages/onboarding-wizard.js:120<br>src/renderer/pages/page-process-graph.js:4724 | ipc_result | — | — | — |
+| `pack:selectAndPreview` | `pack.selectAndPreview` | src/renderer/pages/page-process-graph.js:4645 | ipc_result | — | — | — |
 
 ### `pipeline`（1 条）
 
@@ -846,46 +845,46 @@
 |---|---|---|---|---|---|---|
 | `plantCalendar:coordinate` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
 | `plantCalendar:get` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `plantCalendar:list` | `plantCalendar.list` | src/renderer/pages/page-process-graph.js:4587 | ipc_result | ✓ | — | — |
-| `plantCalendar:upsert` | `plantCalendar.upsert` | src/renderer/pages/page-process-graph.js:4660 | ipc_result | ✓ | — | — |
+| `plantCalendar:list` | `plantCalendar.list` | src/renderer/pages/page-process-graph.js:4497 | ipc_result | ✓ | — | — |
+| `plantCalendar:upsert` | `plantCalendar.upsert` | src/renderer/pages/page-process-graph.js:4570 | ipc_result | ✓ | — | — |
 
 ### `predictionObservation`（6 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `predictionObservation:coverage` | `predictionObservation.coverage` | src/renderer/pages/page-ml-monitor.js:4899 | ipc_result | ✓ | — | — |
+| `predictionObservation:coverage` | `predictionObservation.coverage` | src/renderer/pages/page-ml-monitor.js:1706 | ipc_result | ✓ | — | — |
 | `predictionObservation:get` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `predictionObservation:listByModel` | `predictionObservation.listByModel` | src/renderer/pages/page-ml-monitor.js:4898 | ipc_result | ✓ | — | — |
-| `predictionObservation:recordActual` | `predictionObservation.recordActual` | src/renderer/pages/page-ml-monitor.js:4998 | ipc_result | ✓ | — | — |
-| `predictionObservation:recordPrediction` | `predictionObservation.recordPrediction` | src/renderer/pages/page-ml-monitor.js:4981 | ipc_result | ✓ | — | — |
+| `predictionObservation:listByModel` | `predictionObservation.listByModel` | src/renderer/pages/page-ml-monitor.js:1705 | ipc_result | ✓ | — | — |
+| `predictionObservation:recordActual` | `predictionObservation.recordActual` | src/renderer/pages/page-ml-monitor.js:1805 | ipc_result | ✓ | — | — |
+| `predictionObservation:recordPrediction` | `predictionObservation.recordPrediction` | src/renderer/pages/page-ml-monitor.js:1788 | ipc_result | ✓ | — | — |
 | `predictionObservation:summaryForTask` | `predictionObservation.summaryForTask` | src/renderer/pages/page-decision-center.js:633 | ipc_result | ✓ | — | — |
 
 ### `process`（40 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `process:backfillFromHistorian` | `process.backfillFromHistorian` | src/renderer/pages/page-task-data-editor.js:3464 | ipc_result | ✓ | — | — |
+| `process:backfillFromHistorian` | `process.backfillFromHistorian` | src/renderer/pages/page-task-data-editor.js:3387 | ipc_result | ✓ | — | — |
 | `process:checkFieldDesensitization` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `process:clearTaskSection` | `process.clearTaskSection` | src/renderer/pages/page-task-data-editor.js:3253 | raw_or_unknown | — | — | — |
-| `process:createCatalogMetric` | `process.createCatalogMetric` | src/renderer/pages/page-process-graph.js:5988 | raw_or_unknown | — | — | — |
-| `process:createRawMaterialCatalog` | `process.createRawMaterialCatalog` | src/renderer/pages/page-process-graph.js:5905<br>src/renderer/pages/page-task-data-editor.js:3329 | raw_or_unknown | — | — | — |
-| `process:deleteCatalogMetric` | `process.deleteCatalogMetric` | src/renderer/pages/page-process-graph.js:5999 | raw_or_unknown | — | — | — |
-| `process:deleteDeviceArea` | `process.deleteDeviceArea` | src/renderer/pages/page-task-data-editor.js:3233 | raw_or_unknown | — | — | — |
+| `process:clearTaskSection` | `process.clearTaskSection` | src/renderer/pages/page-task-data-editor.js:3176 | raw_or_unknown | — | — | — |
+| `process:createCatalogMetric` | `process.createCatalogMetric` | src/renderer/pages/page-process-graph.js:5898 | raw_or_unknown | — | — | — |
+| `process:createRawMaterialCatalog` | `process.createRawMaterialCatalog` | src/renderer/pages/page-process-graph.js:5815<br>src/renderer/pages/page-task-data-editor.js:3252 | raw_or_unknown | — | — | — |
+| `process:deleteCatalogMetric` | `process.deleteCatalogMetric` | src/renderer/pages/page-process-graph.js:5909 | raw_or_unknown | — | — | — |
+| `process:deleteDeviceArea` | `process.deleteDeviceArea` | src/renderer/pages/page-task-data-editor.js:3156 | raw_or_unknown | — | — | — |
 | `process:deleteEvent` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `process:deleteLagConfig` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `process:deleteProductResultValue` | `process.deleteProductResultValue` | src/renderer/pages/page-task-data-editor.js:2976 | raw_or_unknown | — | — | — |
-| `process:deleteRawMaterial` | `process.deleteRawMaterial` | src/renderer/pages/page-task-data-editor.js:3206 | raw_or_unknown | — | — | — |
-| `process:deleteRawMaterialCatalog` | `process.deleteRawMaterialCatalog` | src/renderer/pages/page-process-graph.js:5918<br>src/renderer/pages/page-task-data-editor.js:3355 | raw_or_unknown | — | — | — |
-| `process:deleteRawMaterialMetricValue` | `process.deleteRawMaterialMetricValue` | src/renderer/pages/page-task-data-editor.js:3216 | raw_or_unknown | — | — | — |
+| `process:deleteProductResultValue` | `process.deleteProductResultValue` | src/renderer/pages/page-task-data-editor.js:2922 | raw_or_unknown | — | — | — |
+| `process:deleteRawMaterial` | `process.deleteRawMaterial` | src/renderer/pages/page-task-data-editor.js:3129 | raw_or_unknown | — | — | — |
+| `process:deleteRawMaterialCatalog` | `process.deleteRawMaterialCatalog` | src/renderer/pages/page-process-graph.js:5828<br>src/renderer/pages/page-task-data-editor.js:3278 | raw_or_unknown | — | — | — |
+| `process:deleteRawMaterialMetricValue` | `process.deleteRawMaterialMetricValue` | src/renderer/pages/page-task-data-editor.js:3139 | raw_or_unknown | — | — | — |
 | `process:getHistoricalParamStats` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `process:importSubgraph` | `process.importSubgraph` | src/renderer/pages/page-task-data-editor.js:2304 | raw_or_unknown | — | — | — |
-| `process:listCatalogMetrics` | `process.listCatalogMetrics` | src/renderer/pages/page-process-graph.js:5948<br>src/renderer/pages/page-process-graph.js:5991<br>src/renderer/pages/page-process-graph.js:6001<br>src/renderer/pages/page-task-data-editor.js:3175 | raw_or_unknown | — | — | — |
-| `process:listDataQualityFlags` | `process.listDataQualityFlags` | src/renderer/pages/page-task-data-editor.js:2510 | raw_or_unknown | — | — | — |
+| `process:importSubgraph` | `process.importSubgraph` | src/renderer/pages/page-task-data-editor.js:2250 | raw_or_unknown | — | — | — |
+| `process:listCatalogMetrics` | `process.listCatalogMetrics` | src/renderer/pages/page-process-graph.js:5858<br>src/renderer/pages/page-process-graph.js:5901<br>src/renderer/pages/page-process-graph.js:5911<br>src/renderer/pages/page-task-data-editor.js:3098 | raw_or_unknown | — | — | — |
+| `process:listDataQualityFlags` | `process.listDataQualityFlags` | src/renderer/pages/page-task-data-editor.js:2456 | raw_or_unknown | — | — | — |
 | `process:listEvents` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `process:listFieldTemplates` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `process:listLagConfigs` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `process:listRawMaterialCatalog` | `process.listRawMaterialCatalog` | src/renderer/pages/page-process-graph.js:5825<br>src/renderer/pages/page-task-data-editor.js:3114<br>src/renderer/pages/page-task-data-editor.js:3266<br>src/renderer/pages/page-task-data-editor.js:3331<br>src/renderer/pages/page-task-data-editor.js:3339<br>src/renderer/pages/page-task-data-editor.js:3357 | raw_or_unknown | — | — | — |
-| `process:saveDataQualityFlag` | `process.saveDataQualityFlag` | src/renderer/pages/page-task-data-editor.js:2609 | raw_or_unknown | — | — | — |
+| `process:listRawMaterialCatalog` | `process.listRawMaterialCatalog` | src/renderer/pages/page-process-graph.js:5735<br>src/renderer/pages/page-task-data-editor.js:3037<br>src/renderer/pages/page-task-data-editor.js:3189<br>src/renderer/pages/page-task-data-editor.js:3254<br>src/renderer/pages/page-task-data-editor.js:3262<br>src/renderer/pages/page-task-data-editor.js:3280 | raw_or_unknown | — | — | — |
+| `process:saveDataQualityFlag` | `process.saveDataQualityFlag` | src/renderer/pages/page-task-data-editor.js:2555 | raw_or_unknown | — | — | — |
 | `process:saveDeviceAreas` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `process:saveEvent` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `process:saveLagConfig` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
@@ -893,17 +892,17 @@
 | `process:saveProcessStages` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `process:saveProcessUnits` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `process:saveProductResultValues` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `process:saveRawMaterial` | `process.saveRawMaterial` | src/renderer/pages/page-task-data-editor.js:3166 | raw_or_unknown | — | — | — |
-| `process:saveRawMaterialMetrics` | `process.saveRawMaterialMetrics` | src/renderer/pages/page-task-data-editor.js:3187 | raw_or_unknown | — | — | — |
+| `process:saveRawMaterial` | `process.saveRawMaterial` | src/renderer/pages/page-task-data-editor.js:3089 | raw_or_unknown | — | — | — |
+| `process:saveRawMaterialMetrics` | `process.saveRawMaterialMetrics` | src/renderer/pages/page-task-data-editor.js:3110 | raw_or_unknown | — | — | — |
 | `process:saveStageResultValues` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `process:updateCatalogMetric` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `process:updateLagConfig` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `process:updateMetricValue` | `process.updateMetricValue` | src/renderer/pages/page-task-data-editor.js:3378<br>src/renderer/pages/page-task-data-editor.js:3385<br>src/renderer/pages/page-task-data-editor.js:3409 | raw_or_unknown | — | — | — |
-| `process:updateProductMetricValue` | `process.updateProductMetricValue` | src/renderer/pages/page-task-data-editor.js:3811 | raw_or_unknown | — | — | — |
-| `process:updateRawMaterialCatalog` | `process.updateRawMaterialCatalog` | src/renderer/pages/page-process-graph.js:5900<br>src/renderer/pages/page-task-data-editor.js:3338 | raw_or_unknown | — | — | — |
-| `process:updateRawMaterialMetricValue` | `process.updateRawMaterialMetricValue` | src/renderer/pages/page-task-data-editor.js:3367<br>src/renderer/pages/page-task-data-editor.js:3369<br>src/renderer/pages/page-task-data-editor.js:3483 | raw_or_unknown | — | — | — |
-| `process:updateStageResultValue` | `process.updateStageResultValue` | src/renderer/pages/page-task-data-editor.js:3802 | raw_or_unknown | — | — | — |
-| `process:valueSanityCheck` | `process.valueSanityCheck` | src/renderer/pages/page-task-data-editor.js:3910 | raw_or_unknown | — | — | — |
+| `process:updateMetricValue` | `process.updateMetricValue` | src/renderer/pages/page-task-data-editor.js:3301<br>src/renderer/pages/page-task-data-editor.js:3308<br>src/renderer/pages/page-task-data-editor.js:3332 | raw_or_unknown | — | — | — |
+| `process:updateProductMetricValue` | `process.updateProductMetricValue` | src/renderer/pages/page-task-data-editor.js:3734 | raw_or_unknown | — | — | — |
+| `process:updateRawMaterialCatalog` | `process.updateRawMaterialCatalog` | src/renderer/pages/page-process-graph.js:5810<br>src/renderer/pages/page-task-data-editor.js:3261 | raw_or_unknown | — | — | — |
+| `process:updateRawMaterialMetricValue` | `process.updateRawMaterialMetricValue` | src/renderer/pages/page-task-data-editor.js:3290<br>src/renderer/pages/page-task-data-editor.js:3292<br>src/renderer/pages/page-task-data-editor.js:3406 | raw_or_unknown | — | — | — |
+| `process:updateStageResultValue` | `process.updateStageResultValue` | src/renderer/pages/page-task-data-editor.js:3725 | raw_or_unknown | — | — | — |
+| `process:valueSanityCheck` | `process.valueSanityCheck` | src/renderer/pages/page-task-data-editor.js:3833 | raw_or_unknown | — | — | — |
 
 ### `productionEvidence`（4 条）
 
@@ -914,34 +913,37 @@
 | `productionEvidence:listByTask` | `productionEvidence.listByTask` | src/renderer/pages/page-decision-center.js:631 | ipc_result | ✓ | — | — |
 | `productionEvidence:snapshot` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | ✓ | consume(production.evidence.snapshot) |
 
-### `prompt`（17 条）
+### `prompt`（20 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `prompt:activateVersion` | `prompt.activateVersion` | src/renderer/pages/page-prompt-center.js:204 | ipc_result | — | ✓ | consume(prompt.activate); policy(prompt.activate) |
+| `prompt:ackFactoryNotices` | `prompt.ackFactoryNotices` | src/renderer/pages/page-prompt-center.js:259 | ipc_result | ✓ | — | — |
+| `prompt:activateVersion` | `prompt.activateVersion` | src/renderer/pages/page-prompt-center.js:239 | ipc_result | — | ✓ | consume(prompt.activate); policy(prompt.activate) |
 | `prompt:canDeleteVersion` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `prompt:createVersion` | `prompt.createVersion` | src/renderer/pages/page-prompt-center.js:403 | ipc_result | — | — | — |
+| `prompt:createVersion` | `prompt.createVersion` | src/renderer/pages/page-prompt-center.js:455 | ipc_result | — | — | — |
 | `prompt:deleteVersion` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `prompt:getActiveTemplate` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `prompt:getProcessDomainBlock` | `prompt.getProcessDomainBlock` | src/renderer/pages/page-prompt-center.js:421 | ipc_result | — | — | — |
-| `prompt:getTemplateDetail` | `prompt.getTemplateDetail` | src/renderer/pages/page-prompt-center.js:38<br>src/renderer/pages/page-prompt-center.js:98 | raw_or_unknown | — | — | — |
+| `prompt:getFactoryNotices` | `prompt.getFactoryNotices` | src/renderer/pages/page-prompt-center.js:47 | ipc_result | ✓ | — | — |
+| `prompt:getProcessDomainBlock` | `prompt.getProcessDomainBlock` | src/renderer/pages/page-prompt-center.js:473 | ipc_result | — | — | — |
+| `prompt:getTemplateDetail` | `prompt.getTemplateDetail` | src/renderer/pages/page-prompt-center.js:38<br>src/renderer/pages/page-prompt-center.js:128 | raw_or_unknown | — | — | — |
 | `prompt:getUsageByTask` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `prompt:getVersionDetail` | `prompt.getVersionDetail` | src/renderer/pages/page-prompt-center.js:213<br>src/renderer/pages/page-prompt-center.js:259<br>src/renderer/pages/page-prompt-center.js:260<br>src/renderer/pages/page-prompt-center.js:356 | raw_or_unknown | — | — | — |
-| `prompt:getVersionWinRates` | `prompt.getVersionWinRates` | src/renderer/pages/page-prompt-center.js:104 | raw_or_unknown | — | — | — |
+| `prompt:getVersionDetail` | `prompt.getVersionDetail` | src/renderer/pages/page-prompt-center.js:265<br>src/renderer/pages/page-prompt-center.js:311<br>src/renderer/pages/page-prompt-center.js:312<br>src/renderer/pages/page-prompt-center.js:408 | raw_or_unknown | — | — | — |
+| `prompt:getVersionWinRates` | `prompt.getVersionWinRates` | src/renderer/pages/page-prompt-center.js:134 | raw_or_unknown | — | — | — |
 | `prompt:isSeedVersion` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `prompt:listTemplates` | `prompt.listTemplates` | src/renderer/app.js:1989<br>src/renderer/pages/page-prompt-center.js:8<br>src/renderer/pages/page-settings.js:1622 | raw_or_unknown | — | — | — |
-| `prompt:listVersions` | `prompt.listVersions` | src/renderer/pages/page-prompt-center.js:40<br>src/renderer/pages/page-prompt-center.js:100 | raw_or_unknown | — | — | — |
+| `prompt:listTemplates` | `prompt.listTemplates` | src/renderer/app.js:1924<br>src/renderer/pages/page-prompt-center.js:8<br>src/renderer/pages/page-settings.js:1653 | raw_or_unknown | — | — | — |
+| `prompt:listVersions` | `prompt.listVersions` | src/renderer/pages/page-prompt-center.js:40<br>src/renderer/pages/page-prompt-center.js:130 | raw_or_unknown | — | — | — |
 | `prompt:renderPreview` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `prompt:renderTemplate` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `prompt:restoreFactory` | `prompt.restoreFactory` | src/renderer/pages/page-prompt-center.js:251 | ipc_result | ✓ | ✓ | consume(prompt.activate) |
 | `prompt:rollbackVersion` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | ✓ | consume(prompt.activate); policy(prompt.activate) |
-| `prompt:setProcessDomainBlock` | `prompt.setProcessDomainBlock` | src/renderer/pages/page-prompt-center.js:498 | ipc_result | — | — | — |
+| `prompt:setProcessDomainBlock` | `prompt.setProcessDomainBlock` | src/renderer/pages/page-prompt-center.js:550 | ipc_result | — | — | — |
 
 ### `prop`（4 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `prop:deleteCorrelation` | `prop.deleteCorrelation` | src/renderer/pages/process-graph/dict-unit-property-tab.js:272 | ipc_result | — | — | — |
-| `prop:listCorrelations` | `prop.listCorrelations` | src/renderer/pages/page-process-graph.js:6973 | ipc_result | — | — | — |
+| `prop:listCorrelations` | `prop.listCorrelations` | src/renderer/pages/page-process-graph.js:6898 | ipc_result | — | — | — |
 | `prop:lookup` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `prop:upsertCorrelation` | `prop.upsertCorrelation` | src/renderer/pages/process-graph/dict-unit-property-tab.js:210<br>src/renderer/pages/process-graph/dict-unit-property-tab.js:251 | ipc_result | — | — | — |
 
@@ -962,21 +964,21 @@
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `rag:distillRule` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `rag:rebuild` | `rag.rebuild` | src/renderer/pages/page-ml-monitor.js:3797 | ipc_result | — | — | — |
+| `rag:rebuild` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `rag:retrieve` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `rag:status` | `rag.status` | src/renderer/pages/page-ml-monitor.js:3730 | ipc_result | — | — | — |
+| `rag:status` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 
 ### `recommendation`（8 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `recommendation:buildActionPackage` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `recommendation:decide` | `recommendation.decide` | src/renderer/pages/page-decision-center.js:1357 | raw_or_unknown | — | — | — |
-| `recommendation:decideBatch` | `recommendation.decideBatch` | src/renderer/pages/page-decision-center.js:1435 | ipc_result | — | — | — |
+| `recommendation:decide` | `recommendation.decide` | src/renderer/pages/page-decision-center.js:1359 | raw_or_unknown | — | — | — |
+| `recommendation:decideBatch` | `recommendation.decideBatch` | src/renderer/pages/page-decision-center.js:1437 | ipc_result | — | — | — |
 | `recommendation:getActionPackage` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
 | `recommendation:getDetail` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `recommendation:getFeedbacks` | `recommendation.getFeedbacks` | src/renderer/pages/page-task-center.js:2264 | raw_or_unknown | — | — | — |
-| `recommendation:listByTask` | `recommendation.listByTask` | src/renderer/pages/page-decision-center.js:623<br>src/renderer/pages/page-feedback-center.js:409<br>src/renderer/pages/page-task-center.js:2263 | raw_or_unknown | — | — | — |
+| `recommendation:getFeedbacks` | `recommendation.getFeedbacks` | src/renderer/pages/page-task-center.js:2295 | raw_or_unknown | — | — | — |
+| `recommendation:listByTask` | `recommendation.listByTask` | src/renderer/pages/page-decision-center.js:623<br>src/renderer/pages/page-feedback-center.js:409<br>src/renderer/pages/page-task-center.js:2294 | raw_or_unknown | — | — | — |
 | `recommendation:saveFeedback` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 
 ### `recommendationEffectiveness`（3 条）
@@ -1002,24 +1004,24 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `report:exportDoc` | `report.exportDoc` / `report.exportDocRegistered` | src/renderer/pages/audit-compliance.js:109<br>src/renderer/pages/page-scaleup-center.js:1152<br>src/renderer/pages/page-case-review.js:394<br>src/renderer/pages/page-task-center.js:2383 | raw_or_unknown | — | — | — |
-| `report:exportPdf` | `report.exportPdf` / `report.exportPdfRegistered` | src/renderer/pages/audit-compliance.js:109<br>src/renderer/pages/page-scaleup-center.js:1151<br>src/renderer/pages/page-task-center.js:2355 | raw_or_unknown | — | — | — |
-| `report:pickAndVerify` | `report.pickAndVerify` | src/renderer/pages/page-task-center.js:2322 | ipc_result | ✓ | — | — |
+| `report:exportDoc` | `report.exportDoc` / `report.exportDocRegistered` | src/renderer/pages/audit-compliance.js:109<br>src/renderer/pages/page-scaleup-center.js:1152<br>src/renderer/pages/page-case-review.js:394<br>src/renderer/pages/page-task-center.js:2414 | raw_or_unknown | — | — | — |
+| `report:exportPdf` | `report.exportPdf` / `report.exportPdfRegistered` | src/renderer/pages/audit-compliance.js:109<br>src/renderer/pages/page-scaleup-center.js:1151<br>src/renderer/pages/page-task-center.js:2386 | raw_or_unknown | — | — | — |
+| `report:pickAndVerify` | `report.pickAndVerify` | src/renderer/pages/page-task-center.js:2353 | ipc_result | ✓ | — | — |
 
 ### `routing`（3 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `routing:getConfig` | `routing.getConfig` | src/renderer/pages/page-settings.js:993<br>src/renderer/pages/page-task-center.js:1390 | ipc_result | — | — | — |
+| `routing:getConfig` | `routing.getConfig` | src/renderer/pages/page-settings.js:1022<br>src/renderer/pages/page-task-center.js:1414 | ipc_result | — | — | — |
 | `routing:getModeStatus` | `routing.getModeStatus` | src/renderer/pages/page-context-view.js:110 | ipc_result | — | — | — |
-| `routing:setConfig` | `routing.setConfig` | src/renderer/app.js:3047 | ipc_result | — | ✓ | consume(setting.setMultiple) |
+| `routing:setConfig` | `routing.setConfig` | src/renderer/app.js:2985 | ipc_result | — | ✓ | consume(setting.setMultiple) |
 
 ### `rule`（25 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `rule:confirmDraftRule` | `rule.confirmDraftRule` | src/renderer/pages/page-rules-center.js:576 | ipc_result | — | ✓ | policy(rule:confirmDraftRule); high_risk_op(channel-as-op) |
-| `rule:countDraftRules` | `rule.countDraftRules` | src/renderer/pages/page-dashboard.js:1003<br>src/renderer/pages/page-rules-center.js:109 | ipc_result | — | — | — |
+| `rule:countDraftRules` | `rule.countDraftRules` | src/renderer/pages/page-dashboard.js:1102<br>src/renderer/pages/page-rules-center.js:109 | ipc_result | — | — | — |
 | `rule:createCaseReviewFromTask` | `rule.createCaseReviewFromTask` | src/renderer/pages/page-case-review.js:547 | raw_or_unknown | — | — | — |
 | `rule:createConstraintRule` | `rule.createConstraintRule` | src/renderer/pages/page-rules-center.js:431 | ipc_result | — | ✓ | policy(rule.expression.edit) |
 | `rule:createExpertExperience` | `rule.createExpertExperience` | src/renderer/pages/page-experience-center.js:259 | raw_or_unknown | — | — | — |
@@ -1034,7 +1036,7 @@
 | `rule:ignoreDraftRule` | `rule.ignoreDraftRule` | src/renderer/pages/page-rules-center.js:594 | ipc_result | — | ✓ | policy(rule:ignoreDraftRule); high_risk_op(channel-as-op) |
 | `rule:importConstraintRules` | `rule.importConstraintRules` | src/renderer/pages/page-rules-center.js:665 | ipc_result | — | ✓ | policy(rule:importConstraintRules); high_risk_op(channel-as-op) |
 | `rule:listCaseReviews` | `rule.listCaseReviews` | src/renderer/pages/page-case-review.js:170<br>src/renderer/pages/page-case-review.js:493 | raw_or_unknown | — | — | — |
-| `rule:listConstraintRules` | `rule.listConstraintRules` | src/renderer/pages/command-palette.js:107<br>src/renderer/pages/page-dashboard.js:1031<br>src/renderer/pages/page-rules-center.js:108<br>src/renderer/pages/page-rules-center.js:289 | raw_or_unknown | — | — | — |
+| `rule:listConstraintRules` | `rule.listConstraintRules` | src/renderer/pages/command-palette.js:107<br>src/renderer/pages/page-dashboard.js:1130<br>src/renderer/pages/page-rules-center.js:108<br>src/renderer/pages/page-rules-center.js:289 | raw_or_unknown | — | — | — |
 | `rule:listExpertExperiences` | `rule.listExpertExperiences` | src/renderer/pages/page-experience-center.js:30 | raw_or_unknown | — | — | — |
 | `rule:listExpressionRules` | `rule.listExpressionRules` | src/renderer/pages/page-rules-center.js:713 | ipc_result | — | — | — |
 | `rule:markCaseAsGoldenTask` | `rule.markCaseAsGoldenTask` | src/renderer/pages/page-case-review.js:661 | ipc_result | — | ✓ | policy(rule:markCaseAsGoldenTask); high_risk_op(channel-as-op) |
@@ -1055,7 +1057,7 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `runtime:getMode` | `runtime.getMode` | src/renderer/app.js:2302<br>src/renderer/pages/page-task-center.js:476 | ipc_result | ✓ | — | — |
+| `runtime:getMode` | `runtime.getMode` | src/renderer/app.js:2237<br>src/renderer/pages/onboarding-wizard.js:49<br>src/renderer/pages/page-task-center.js:498 | ipc_result | ✓ | — | — |
 | `runtime:listProfiles` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
 | `runtime:switchMode` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | ✓ | consume(runtime.switchMode) |
 
@@ -1063,9 +1065,9 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `sandbox:enter` | `sandbox.enter` | src/renderer/pages/page-settings.js:338 | ipc_result | — | — | — |
-| `sandbox:exit` | `sandbox.exit` | src/renderer/pages/page-settings.js:357 | ipc_result | — | ✓ | consume(sandbox.wipe) |
-| `sandbox:getStatus` | `sandbox.getStatus` | src/renderer/app.js:2265<br>src/renderer/app.js:2566<br>src/renderer/pages/page-context-view.js:111<br>src/renderer/pages/page-settings.js:273<br>src/renderer/pages/page-training-center.js:274 | ipc_result | — | — | — |
+| `sandbox:enter` | `sandbox.enter` | src/renderer/pages/page-settings.js:367 | ipc_result | — | — | — |
+| `sandbox:exit` | `sandbox.exit` | src/renderer/pages/page-settings.js:386 | ipc_result | — | ✓ | consume(sandbox.wipe) |
+| `sandbox:getStatus` | `sandbox.getStatus` | src/renderer/app.js:2200<br>src/renderer/app.js:2504<br>src/renderer/pages/page-context-view.js:111<br>src/renderer/pages/page-settings.js:302<br>src/renderer/pages/page-training-center.js:274 | ipc_result | — | — | — |
 
 ### `scaleup`（33 条）
 
@@ -1085,7 +1087,7 @@
 | `scaleup:deleteProject` | `scaleup.deleteProject` | src/renderer/pages/page-scaleup-center.js:564 | ipc_result | — | — | — |
 | `scaleup:diffTopology` | `scaleup.diffTopology` | src/renderer/pages/page-scaleup-center.js:1329 | ipc_result | — | — | — |
 | `scaleup:exportFeasibilityReport` | `scaleup.exportFeasibilityReport` | src/renderer/pages/page-scaleup-center.js:1146 | ipc_result | — | — | — |
-| `scaleup:familySummary` | `scaleup.familySummary` | src/renderer/pages/page-dashboard.js:848<br>src/renderer/pages/page-scaleup-center.js:948 | ipc_result | — | — | — |
+| `scaleup:familySummary` | `scaleup.familySummary` | src/renderer/pages/page-dashboard.js:852<br>src/renderer/pages/page-scaleup-center.js:948 | ipc_result | — | — | — |
 | `scaleup:getActualCandidates` | `scaleup.getActualCandidates` | src/renderer/pages/page-scaleup-center.js:1072 | ipc_result | — | — | — |
 | `scaleup:getDeletionDisposition` | `scaleup.getDeletionDisposition` | src/renderer/pages/page-scaleup-center.js:536<br>src/renderer/pages/page-scaleup-center.js:2128 | ipc_result | ✓ | — | — |
 | `scaleup:getLevelCurrentValues` | `scaleup.getLevelCurrentValues` | src/renderer/pages/page-scaleup-center.js:671 | ipc_result | — | — | — |
@@ -1109,10 +1111,10 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `setting:clearDatabase` | `setting.clearDatabase` | src/renderer/pages/page-settings.js:1802 | ipc_result | — | ✓ | consume(setting.clearDatabase) |
-| `setting:getSuperDevPasswordStatus` | `setting.getSuperDevPasswordStatus` | src/renderer/pages/page-settings.js:1680 | raw_or_unknown | — | — | — |
+| `setting:clearDatabase` | `setting.clearDatabase` | src/renderer/pages/page-settings.js:1833 | ipc_result | — | ✓ | consume(setting.clearDatabase) |
+| `setting:getSuperDevPasswordStatus` | `setting.getSuperDevPasswordStatus` | src/renderer/pages/page-settings.js:1711 | raw_or_unknown | — | — | — |
 | `setting:selectDirectory` | `setting.selectDirectory` | src/renderer/pages/page-backup.js:518<br>src/renderer/pages/page-backup.js:716 | raw_or_unknown | — | — | — |
-| `setting:setSuperDevPassword` | `setting.setSuperDevPassword` | src/renderer/pages/page-settings.js:1753 | ipc_result | — | ✓ | consume(setting.setSuperDevPassword) |
+| `setting:setSuperDevPassword` | `setting.setSuperDevPassword` | src/renderer/pages/page-settings.js:1784 | ipc_result | — | ✓ | consume(setting.setSuperDevPassword) |
 
 ### `settingsControl`（17 条）
 
@@ -1121,20 +1123,20 @@
 | `settingsControl:getBackupPolicy` | `settingsControl.getBackupPolicy` | src/renderer/pages/page-backup.js:15<br>src/renderer/pages/page-backup.js:728 | ipc_result | ✓ | — | — |
 | `settingsControl:getCanaryMode` | `settingsControl.getCanaryMode` | src/renderer/pages/page-audit-center.js:155 | ipc_result | ✓ | — | — |
 | `settingsControl:getCorpusQualityWeights` | `settingsControl.getCorpusQualityWeights` | src/renderer/pages/page-audit-center.js:2147 | ipc_result | ✓ | — | — |
-| `settingsControl:getDagFusionEnabled` | `settingsControl.getDagFusionEnabled` | src/renderer/pages/ml-monitor/dag-causal-tab.js:40 | ipc_result | ✓ | — | — |
-| `settingsControl:getNodeCodeRule` | `settingsControl.getNodeCodeRule` | src/renderer/pages/page-process-graph.js:5152 | ipc_result | ✓ | — | — |
-| `settingsControl:getPreference` | `settingsControl.getPreference` | src/renderer/app.js:3117<br>src/renderer/app.js:3157<br>src/renderer/app.js:3307<br>src/renderer/app.js:3327<br>src/renderer/pages/page-decision-center.js:2527<br>src/renderer/pages/page-ml-monitor.js:84<br>…共 12 处 | ipc_result | ✓ | — | — |
-| `settingsControl:listPreferences` | `settingsControl.listPreferences` | src/renderer/app.js:1955<br>src/renderer/app.js:2811<br>src/renderer/pages/page-data-gateway.js:1296<br>src/renderer/pages/page-settings.js:50 | ipc_result | ✓ | — | — |
+| `settingsControl:getDagFusionEnabled` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
+| `settingsControl:getNodeCodeRule` | `settingsControl.getNodeCodeRule` | src/renderer/pages/page-process-graph.js:5062 | ipc_result | ✓ | — | — |
+| `settingsControl:getPreference` | `settingsControl.getPreference` | src/renderer/app.js:3055<br>src/renderer/app.js:3095<br>src/renderer/app.js:3245<br>src/renderer/app.js:3265<br>src/renderer/pages/page-decision-center.js:2529<br>src/renderer/pages/page-ml-monitor.js:47<br>…共 12 处 | ipc_result | ✓ | — | — |
+| `settingsControl:listPreferences` | `settingsControl.listPreferences` | src/renderer/app.js:1890<br>src/renderer/app.js:2749<br>src/renderer/pages/page-data-gateway.js:1309<br>src/renderer/pages/page-settings.js:51 | ipc_result | ✓ | — | — |
 | `settingsControl:migrateSecrets` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
 | `settingsControl:rotateSecrets` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
 | `settingsControl:setBackupPolicy` | `settingsControl.setBackupPolicy` | src/renderer/pages/page-backup.js:743 | ipc_result | ✓ | ✓ | policy(settings.control.admin) |
 | `settingsControl:setCanaryMode` | `settingsControl.setCanaryMode` | src/renderer/pages/page-audit-center.js:1458 | ipc_result | ✓ | ✓ | policy(settings.control.admin) |
 | `settingsControl:setCorpusQualityWeights` | `settingsControl.setCorpusQualityWeights` | src/renderer/pages/page-audit-center.js:2172 | ipc_result | ✓ | ✓ | policy(settings.control.admin) |
-| `settingsControl:setDagFusionEnabled` | `settingsControl.setDagFusionEnabled` | src/renderer/pages/ml-monitor/dag-causal-tab.js:120 | ipc_result | ✓ | ✓ | policy(settings.control.admin) |
+| `settingsControl:setDagFusionEnabled` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | ✓ | policy(settings.control.admin) |
 | `settingsControl:setDpBudgetLimit` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | ✓ | policy(settings.control.admin) |
-| `settingsControl:setNodeCodeRule` | `settingsControl.setNodeCodeRule` | src/renderer/pages/page-process-graph.js:5274<br>src/renderer/pages/page-process-graph.js:5290 | ipc_result | ✓ | ✓ | policy(settings.control.admin) |
-| `settingsControl:setPreference` | `settingsControl.setPreference` | src/renderer/app.js:3094<br>src/renderer/app.js:3100<br>src/renderer/app.js:3108<br>src/renderer/app.js:3257<br>src/renderer/app.js:3296<br>src/renderer/app.js:3320<br>…共 10 处 | ipc_result | ✓ | — | — |
-| `settingsControl:setPreferences` | `settingsControl.setPreferences` | src/renderer/pages/page-data-gateway.js:1372 | ipc_result | ✓ | — | — |
+| `settingsControl:setNodeCodeRule` | `settingsControl.setNodeCodeRule` | src/renderer/pages/page-process-graph.js:5184<br>src/renderer/pages/page-process-graph.js:5200 | ipc_result | ✓ | ✓ | policy(settings.control.admin) |
+| `settingsControl:setPreference` | `settingsControl.setPreference` | src/renderer/app.js:3032<br>src/renderer/app.js:3038<br>src/renderer/app.js:3046<br>src/renderer/app.js:3195<br>src/renderer/app.js:3234<br>src/renderer/app.js:3258<br>…共 9 处 | ipc_result | ✓ | — | — |
+| `settingsControl:setPreferences` | `settingsControl.setPreferences` | src/renderer/pages/page-data-gateway.js:1385 | ipc_result | ✓ | — | — |
 
 ### `sop`（7 条）
 
@@ -1152,8 +1154,8 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `sourceProfile:bindHeaderFingerprint` | `sourceProfile.bindHeaderFingerprint` | src/renderer/pages/data-gateway/operator-import-panel.js:1107 | ipc_result | ✓ | — | — |
-| `sourceProfile:confirmOperatorMappings` | `sourceProfile.confirmOperatorMappings` | src/renderer/pages/data-gateway/operator-import-panel.js:1045 | ipc_result | ✓ | ✓ | consume(historian.import) |
+| `sourceProfile:bindHeaderFingerprint` | `sourceProfile.bindHeaderFingerprint` | src/renderer/pages/data-gateway/operator-import-panel.js:1203 | ipc_result | ✓ | — | — |
+| `sourceProfile:confirmOperatorMappings` | `sourceProfile.confirmOperatorMappings` | src/renderer/pages/data-gateway/operator-import-panel.js:1141 | ipc_result | ✓ | ✓ | consume(historian.import) |
 | `sourceProfile:disable` | `sourceProfile.disable` | src/renderer/pages/data-gateway/source-onboarding-studio.js:605 | ipc_result | ✓ | — | — |
 | `sourceProfile:list` | `sourceProfile.list` | src/renderer/pages/data-gateway/source-onboarding-studio.js:148 | ipc_result | ✓ | — | — |
 | `sourceProfile:listLegacyExactMappings` | `sourceProfile.listLegacyExactMappings` | src/renderer/pages/data-gateway/source-onboarding-studio.js:157 | ipc_result | ✓ | — | — |
@@ -1162,39 +1164,40 @@
 | `sourceProfile:revokeMappingRevision` | `sourceProfile.revokeMappingRevision` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1209 | ipc_result | ✓ | — | — |
 | `sourceProfile:saveDraft` | `sourceProfile.saveDraft` | src/renderer/pages/data-gateway/source-onboarding-studio.js:564 | ipc_result | ✓ | — | — |
 
-### `task`（22 条）
+### `task`（23 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `task:archive` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
-| `task:clone` | `task.clone` | src/renderer/pages/page-task-center.js:981 | raw_or_unknown | — | — | — |
-| `task:create` | `task.create` | src/renderer/pages/page-task-center.js:669 | ipc_result | — | — | — |
-| `task:createFromProductionBatch` | `task.createFromProductionBatch` | src/renderer/pages/data-gateway/pipeline-batch-list.js:462<br>src/renderer/pages/page-task-center.js:610 | ipc_result | ✓ | — | — |
+| `task:clone` | `task.clone` | src/renderer/pages/page-task-center.js:1004 | raw_or_unknown | — | — | — |
+| `task:create` | `task.create` | src/renderer/pages/page-task-center.js:691 | ipc_result | — | — | — |
+| `task:createFromProductionBatch` | `task.createFromProductionBatch` | src/renderer/pages/data-gateway/pipeline-batch-list.js:462<br>src/renderer/pages/page-task-center.js:632 | ipc_result | ✓ | — | — |
 | `task:delete` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | ✓ | consume(task:delete); high_risk_op(channel-as-op) |
-| `task:deleteWithCascade` | `task.deleteWithCascade` | src/renderer/pages/page-task-center.js:1152 | ipc_result | — | ✓ | consume(task:deleteWithCascade); high_risk_op(channel-as-op) |
+| `task:deleteWithCascade` | `task.deleteWithCascade` | src/renderer/pages/page-task-center.js:1176 | ipc_result | — | ✓ | consume(task:deleteWithCascade); high_risk_op(channel-as-op) |
 | `task:getByCode` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
-| `task:getById` | `task.getById` | src/renderer/pages/page-decision-center.js:624<br>src/renderer/pages/page-decision-center.js:1406<br>src/renderer/pages/page-task-center.js:993<br>src/renderer/pages/page-task-center.js:2052<br>src/renderer/pages/page-task-center.js:2261 | raw_or_unknown | — | — | — |
-| `task:getDetail` | `task.getDetail` | src/renderer/pages/page-ml-monitor.js:3969<br>src/renderer/pages/page-task-center.js:705<br>src/renderer/pages/page-task-center.js:2262<br>src/renderer/pages/page-task-data-editor.js:399<br>src/renderer/pages/page-task-data-editor.js:471<br>src/renderer/pages/page-task-data-editor.js:499<br>…共 10 处 | raw_or_unknown | — | — | — |
-| `task:handoffImportedReceipt` | `task.handoffImportedReceipt` | src/renderer/pages/data-gateway/operator-import-panel.js:1248 | ipc_result | ✓ | — | — |
-| `task:list` | `task.list` | src/renderer/app.js:1842<br>src/renderer/pages/command-palette.js:92<br>src/renderer/pages/data-gateway/operator-import-panel.js:197<br>src/renderer/pages/data-gateway/operator-import-panel.js:1220<br>src/renderer/pages/onboarding-wizard.js:34<br>src/renderer/pages/page-audit-center.js:150<br>…共 22 处 | raw_or_unknown | — | — | — |
+| `task:getById` | `task.getById` | src/renderer/pages/page-decision-center.js:624<br>src/renderer/pages/page-decision-center.js:1408<br>src/renderer/pages/page-task-center.js:1017<br>src/renderer/pages/page-task-center.js:2083<br>src/renderer/pages/page-task-center.js:2292 | raw_or_unknown | — | — | — |
+| `task:getDetail` | `task.getDetail` | src/renderer/pages/page-task-center.js:727<br>src/renderer/pages/page-task-center.js:2293<br>src/renderer/pages/page-task-data-editor.js:399<br>src/renderer/pages/page-task-data-editor.js:471<br>src/renderer/pages/page-task-data-editor.js:499<br>src/renderer/pages/page-task-data-editor.js:734<br>…共 10 处 | raw_or_unknown | — | — | — |
+| `task:handoffImportedReceipt` | `task.handoffImportedReceipt` | src/renderer/pages/data-gateway/operator-import-panel.js:1371 | ipc_result | ✓ | — | — |
+| `task:list` | `task.list` | src/renderer/pages/command-palette.js:92<br>src/renderer/pages/data-gateway/operator-import-panel.js:204<br>src/renderer/pages/data-gateway/operator-import-panel.js:1316<br>src/renderer/pages/flow-guide.js:44<br>src/renderer/pages/onboarding-wizard.js:62<br>src/renderer/pages/page-audit-center.js:150<br>…共 20 处 | raw_or_unknown | — | — | — |
 | `task:listArchived` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `task:listSoftArchived` | `task.listSoftArchived` | src/renderer/pages/page-recycle-bin.js:34 | raw_or_unknown | — | — | — |
-| `task:previewDeleteImpact` | `task.previewDeleteImpact` | src/renderer/pages/page-task-center.js:1109 | ipc_result | ✓ | — | — |
+| `task:previewDeleteImpact` | `task.previewDeleteImpact` | src/renderer/pages/page-task-center.js:1133 | ipc_result | ✓ | — | — |
 | `task:previewFromProductionBatch` | `task.previewFromProductionBatch` | src/renderer/pages/data-gateway/pipeline-batch-list.js:339 | ipc_result | ✓ | — | — |
-| `task:receiveOfflineResult` | `task.receiveOfflineResult` | src/renderer/pages/page-task-center.js:2218 | raw_or_unknown | — | — | — |
-| `task:restoreArchived` | `task.restoreArchived` | src/renderer/pages/page-task-center.js:1189 | raw_or_unknown | — | — | — |
-| `task:saveLocalNotes` | `task.saveLocalNotes` | src/renderer/pages/page-task-data-editor.js:1962 | ipc_result | — | — | — |
-| `task:setUnread` | `task.setUnread` | src/renderer/pages/page-decision-center.js:619<br>src/renderer/pages/page-decision-center.js:1684<br>src/renderer/pages/page-task-center.js:700<br>src/renderer/pages/page-task-center.js:2254 | raw_or_unknown | — | — | — |
-| `task:softArchive` | `task.softArchive` | src/renderer/pages/page-task-center.js:1036 | raw_or_unknown | — | — | — |
-| `task:transition` | `task.transition` | src/renderer/pages/page-decision-center.js:1409<br>src/renderer/pages/page-task-center.js:995<br>src/renderer/pages/page-task-center.js:1310<br>src/renderer/pages/page-task-center.js:1675<br>src/renderer/pages/page-task-center.js:1848<br>src/renderer/pages/page-task-center.js:1884<br>…共 10 处 | raw_or_unknown | — | — | — |
-| `task:update` | `task.update` | src/renderer/pages/page-task-center.js:1828<br>src/renderer/pages/page-task-data-editor.js:438<br>src/renderer/pages/page-task-data-editor.js:460 | raw_or_unknown | — | — | — |
+| `task:previewImportWindow` | `task.previewImportWindow` | src/renderer/pages/data-gateway/operator-import-panel.js:1334 | ipc_result | ✓ | — | — |
+| `task:receiveOfflineResult` | `task.receiveOfflineResult` | src/renderer/pages/page-task-center.js:2249 | raw_or_unknown | — | — | — |
+| `task:restoreArchived` | `task.restoreArchived` | src/renderer/pages/page-task-center.js:1213 | raw_or_unknown | — | — | — |
+| `task:saveLocalNotes` | `task.saveLocalNotes` | src/renderer/pages/page-task-data-editor.js:1908 | ipc_result | — | — | — |
+| `task:setUnread` | `task.setUnread` | src/renderer/pages/page-decision-center.js:619<br>src/renderer/pages/page-decision-center.js:1686<br>src/renderer/pages/page-task-center.js:722<br>src/renderer/pages/page-task-center.js:2285 | raw_or_unknown | — | — | — |
+| `task:softArchive` | `task.softArchive` | src/renderer/pages/page-task-center.js:1060 | raw_or_unknown | — | — | — |
+| `task:transition` | `task.transition` | src/renderer/pages/page-decision-center.js:1411<br>src/renderer/pages/page-task-center.js:1019<br>src/renderer/pages/page-task-center.js:1334<br>src/renderer/pages/page-task-center.js:1702<br>src/renderer/pages/page-task-center.js:1879<br>src/renderer/pages/page-task-center.js:1915<br>…共 10 处 | raw_or_unknown | — | — | — |
+| `task:update` | `task.update` | src/renderer/pages/page-task-center.js:1859<br>src/renderer/pages/page-task-data-editor.js:438<br>src/renderer/pages/page-task-data-editor.js:460<br>src/renderer/pages/task-readiness.js:173 | raw_or_unknown | — | — | — |
 
 ### `template`（2 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `template:exportTaskData` | `template.exportTaskData` | src/renderer/pages/page-task-data-editor.js:3843 | raw_or_unknown | — | — | — |
-| `template:importTaskData` | `template.importTaskData` | src/renderer/pages/page-task-data-editor.js:3876 | raw_or_unknown | — | — | — |
+| `template:exportTaskData` | `template.exportTaskData` | src/renderer/pages/page-task-data-editor.js:3766 | raw_or_unknown | — | — | — |
+| `template:importTaskData` | `template.importTaskData` | src/renderer/pages/page-task-data-editor.js:3799 | raw_or_unknown | — | — | — |
 
 ### `trace`（9 条）
 
@@ -1226,7 +1229,7 @@
 | `unit:add` | `unit.add` | src/renderer/pages/process-graph/dict-unit-property-tab.js:78 | ipc_result | — | ✓ | policy(graph.edit) |
 | `unit:delete` | `unit.delete` | src/renderer/pages/process-graph/dict-unit-property-tab.js:88 | ipc_result | — | ✓ | policy(graph.edit) |
 | `unit:listAll` | `unit.listAll` | src/renderer/pages/process-graph/dict-unit-property-tab.js:11 | ipc_result | — | — | — |
-| `unit:listForSelect` | `unit.listForSelect` | src/renderer/app.js:2947 | ipc_result | — | — | — |
+| `unit:listForSelect` | `unit.listForSelect` | src/renderer/app.js:2885 | ipc_result | — | — | — |
 
 ### `window`（3 条）
 
@@ -1240,7 +1243,7 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `workflow:submitExecutionFeedback` | `workflow.submitExecutionFeedback` | src/renderer/pages/page-decision-center.js:1820 | ipc_result | — | — | — |
+| `workflow:submitExecutionFeedback` | `workflow.submitExecutionFeedback` | src/renderer/pages/page-decision-center.js:1822 | ipc_result | — | — | — |
 
 ## 三、101 个「preload 暴露但渲染端不消费」入口（评审专用，仅事实标注，不作删除结论）
 

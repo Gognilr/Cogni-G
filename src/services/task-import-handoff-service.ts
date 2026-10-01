@@ -9,7 +9,7 @@ import { historianImportService } from './historian-import-service';
 import { persistTaskEvidenceWindow } from './task-evidence-window';
 import { publishTaskFileEvidenceSnapshot } from './task-file-evidence-snapshot-service';
 import {
-  selectEvidenceWindow, loadReceiptSeries, steadyKeyFieldsFor, trendForCard,
+  selectEvidenceWindow, loadReceiptSeries, steadyKeyFieldsFor, trendForCard, fieldsOutsideWindow,
   type EvidenceWindowMode, type EvidenceWindowSelection,
 } from './file-evidence-window';
 
@@ -34,6 +34,8 @@ export interface TaskImportHandoffResult {
   idempotent_replay: boolean;
   /** V6.8 S3-6：本次实际使用的证据时段（受控事实回执与幂等回放为 null） */
   evidence_window: EvidenceWindowSelection | null;
+  /** S3-6 复核 R2：所选时段内没有样本、因而未补入任务的字段（人话名；整份文件 / 回放为空） */
+  omitted_field_names: string[];
 }
 
 interface ReceiptRow {
@@ -121,6 +123,15 @@ function aggregateReceiptSamples(batchId: number, range?: { start: string; end: 
   return { stats, start, end };
 }
 
+/** 字段人话名（字典 field_name；查不到时退回编码，不吞掉这一项） */
+function fieldNames(db: ReturnType<typeof getDatabase>, codes: string[]): string[] {
+  if (codes.length === 0) return [];
+  const rows = db.prepare(`SELECT field_code,field_name FROM field_dictionary
+    WHERE field_code IN (${codes.map(() => '?').join(',')})`).all(...codes) as Array<{ field_code: string; field_name: string | null }>;
+  const byCode = new Map(rows.map(row => [row.field_code, row.field_name]));
+  return codes.map(code => String(byCode.get(code) || '').trim() || code);
+}
+
 function taskHasAnyField(db: ReturnType<typeof getDatabase>, taskId: number, fields: string[]): string[] {
   if (fields.length === 0) return [];
   const placeholders = fields.map(() => '?').join(',');
@@ -183,9 +194,11 @@ export const taskImportHandoffService = {
       : receipt.status === 'facts_imported' ? 'CONTROLLED_FACTS' : fail('B5_RECEIPT_HAS_NO_ANALYSIS_DATA',
         '这份回执没有可用于分析的时序样本或受控生产事实');
     const windowMode: EvidenceWindowMode = input.window_mode === 'whole_file' ? 'whole_file' : 'auto';
-    const evidenceWindow = sourceKind === 'HISTORIAN_TIMESERIES'
-      ? selectEvidenceWindow(loadReceiptSeries(db, batchId), steadyKeyFieldsFor(db, processCode), windowMode)
+    const series = sourceKind === 'HISTORIAN_TIMESERIES' ? loadReceiptSeries(db, batchId) : null;
+    const evidenceWindow = series
+      ? selectEvidenceWindow(series, steadyKeyFieldsFor(db, processCode), windowMode)
       : null;
+    const omittedFields = series && evidenceWindow ? fieldsOutsideWindow(series, evidenceWindow) : [];
     const aggregate = sourceKind === 'HISTORIAN_TIMESERIES'
       ? aggregateReceiptSamples(batchId, evidenceWindow && evidenceWindow.kind === 'tail_steady' ? evidenceWindow : null)
       : null;
@@ -231,6 +244,7 @@ export const taskImportHandoffService = {
           source_kind: sourceKind, added_field_count: aggregate ? Object.keys(aggregate.stats).length : 0,
           linked_only: sourceKind === 'CONTROLLED_FACTS', idempotent_replay: true,
           evidence_window: null,   // 回放：沿用首次交接时选定的时段（以任务的证据窗为准）
+          omitted_field_names: [],
         };
       }
 
@@ -376,6 +390,7 @@ export const taskImportHandoffService = {
           evidence_window: evidenceWindow
             ? { kind: evidenceWindow.kind, reason: evidenceWindow.reason, start: evidenceWindow.start, end: evidenceWindow.end, key_fields: evidenceWindow.key_fields }
             : null,
+          omitted_fields: omittedFields,   // R2：所选时段内无样本、未补入的字段，事后可查
         }),
       });
       return {
@@ -387,6 +402,7 @@ export const taskImportHandoffService = {
         linked_only: sourceKind === 'CONTROLLED_FACTS',
         idempotent_replay: false,
         evidence_window: evidenceWindow,
+        omitted_field_names: fieldNames(db, omittedFields),
       };
     })();
   },
@@ -396,15 +412,22 @@ export const taskImportHandoffService = {
    * 受控事实回执（没有时序样本）返回 null。
    */
   previewEvidenceWindow(batchIdRaw: unknown, processCodeRaw: unknown, modeRaw?: unknown): {
-    selection: EvidenceWindowSelection; trend: ReturnType<typeof trendForCard>;
+    selection: EvidenceWindowSelection; trend: ReturnType<typeof trendForCard>; omitted_field_names: string[];
   } | null {
     const db = getDatabase();
     const batchId = Number(batchIdRaw);
     const processCode = normalizeText(processCodeRaw, '工艺', 64);
     if (!Number.isSafeInteger(batchId) || batchId <= 0) fail('B5_INVALID_INPUT', '导入回执编号无效');
+    // 与 handoff 同口径：回执必须存在、所属工艺必须与当前选择一致（否则预览的时段与提交时不是同一份数据）
+    const receipt = db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?')
+      .get(batchId) as { process_code: string | null } | undefined;
+    if (!receipt) fail('B5_RECEIPT_NOT_FOUND', `导入回执 #${batchId} 不存在`);
+    if (receipt.process_code && receipt.process_code !== processCode) {
+      fail('B5_PROCESS_MISMATCH', `回执所属工艺 ${receipt.process_code} 与当前选择的工艺不一致`);
+    }
     const series = loadReceiptSeries(db, batchId);
     const selection = selectEvidenceWindow(series, steadyKeyFieldsFor(db, processCode), modeRaw === 'whole_file' ? 'whole_file' : 'auto');
     if (!selection) return null;
-    return { selection, trend: trendForCard(series, selection) };
+    return { selection, trend: trendForCard(series, selection), omitted_field_names: fieldNames(db, fieldsOutsideWindow(series, selection)) };
   },
 };

@@ -158,7 +158,7 @@
 | **S3-3** | ⬜ | **P1** | **训练样本自动配对**：稳态窗/时滞/批次唯一即确认，歧义丢弃不进待办（R22） | S3-2 | 方案 §6 S3-3 | Sonnet 🔴 |
 | **S3-4** | ⬜ | **P1** | **驾驶舱「本厂数据引擎」只读卡；模型治理撤出导航；单机档隐藏职责授权**（R18） | S3-2 | 方案 §6 S3-4 | Sonnet 🔴 |
 | **S3-5** | ⬜ | **P1** | **化验文件纳入三步导入**（复审 F5 后半） | S2-2 | 方案 §6 S3-5 | Sonnet 🔴 |
-| **S3-6** | 🔄（云端 Claude Opus 档；2026-09-30 **进行中**：后端选窗已写、IPC / 建任务卡 / 门未做，半成品只在 `claude/` 分支的 WIP 提交，**未进 main**；见 §8「S3-a」） | **P2** | **文件建任务默认取末段稳态窗**（复审 F11） | S3-3 | 方案 §6 S3-6 | Sonnet 🔴 |
+| **S3-6** | 🔄（2026-10-01 **复核 R1–R3 已修，待独立复核**（🔴）：自审发现的大文件崩溃、时段外字段静默丢弃、预览乱序已修并补门与反例，见 §8「S3-6 复核修复」；本机完整 verify / test:ui 见该节；由 **Claude Opus 5.5（Windows 本机会话），推理强度低** 接手；后端选窗（云端 Claude Opus 档 2026-09-30 写，已随 PR #1 进 main `99c7263`）之上补 IPC 预览、建任务卡、新门。文件所有权：`src/main/ipc/task.ts`、`src/main/preload.ts`、`src/services/task-import-handoff-service.ts`、`src/renderer/pages/data-gateway/operator-import-panel.js`、`src/renderer/locales/en.js`、`test/v68-s3-6-tail-steady-window.js`、`package.json`（脚本接线）；见 §8「S3-6」） | **P2** | **文件建任务默认取末段稳态窗**（复审 F11） | S3-3 | 方案 §6 S3-6 | Sonnet 🔴 |
 | **S3-7** | 🔄（云端 Claude Opus 档；2026-09-30 **实现完毕**，定向门通过；待 Windows 本机完整门；见 §8「S3-a」） | **P2** | **驾驶舱一行「图谱可用于分析」** | S2 | 方案 §6 S3-7 | Sonnet |
 | **S4-1** | ⬜ | **P1** | **放大推演实现方案**：放大推演任务类型、跨工艺上下文、身份投影与目标装置安全校核、界面 7→3 页签（R24） | S1 | 方案 §7「实现方案必须回答的问题」 | Sonnet 🔴（只写方案） |
 | **S4-2** | ⬜ | **P1** | **放大推演实施**（按 Opus 复核通过的 S4-1 方案） | S4-1 复核通过 | 方案 §7.3 完成门 | Sonnet 🔴 |
@@ -776,7 +776,45 @@
 
 - **S3-1（R21 / R28-Q1）**：迁移 **v108** 给 `field_dictionary` 加 `repeatability_r`（与字段同单位）、`repeatability_note`，两道触发器在库层挡住 0 / 负数 / 非数值（登记 registry、`db-migrations` 导出、`CURRENT_BASELINE` head、`migration-reliability` 的 `LATEST_PACK_ARTIFACTS`）。工艺包导入只在包**明确带了**这两个键时写入（旧包按 overwrite 导入不冲掉现场值，老夹具库无此两列时跳过）；导出只给有值的字段写这两个键。FCC 包 11 个化验字段补方法，4 项（RON 0.2、LCO 密度 0.0005、油浆密度 0.0006、VGO 密度 0.0005）给 r 并标「参考值，未经化验室确认」，其余写「待化验室给定」；数据集中在 `scripts/lib/fcc-lab-methods.js`，生成脚本与一次性补丁脚本 `scripts/apply-fcc-lab-methods.js` 共用（仓库 fcc.cgpack 已与生成脚本分叉，不整包重生成），包版本 1.1.0 → 1.2.0。字典编辑界面加「方法重复性 r」「重复性说明」两栏（显式 parseFloat，非正数当场拦下；服务端 `setFieldRepeatability` 同样拒绝、不传不清零）。新服务 `lab-repeatability-service.toleranceForTargets`：有 r 给容差，没有 r 的目标列入 missing 并写人话原因（指向字典管理），不当 0 / 无穷大（fail-closed），参考值标「待化验室确认」——供 S3-2 预注册门槛用。新门 `test:v68-s3-1-repeatability` 7 项（含迁移中途失败回滚、反向脚本、旧包不冲值）。可维护性门曾因仓库层多 2 处 `prepare` 转红，已把写入挪到服务层。
 - **S3-7**：驾驶舱在开工清单下加一行「图谱可用于分析」：每个已登记工艺一项，只看基础就绪（拓扑 / 边分类 / 测点 / 计量质量 / 外发治理），就绪显示 ✓，否则「图谱还缺 N 项」按钮——点击直达工艺图谱该工艺的组态检查逐项清单（`_pgConsumePendingConfigCheck`，只消费一次）；只有进阶项（模型覆盖 / 衡算 / 版本）阻断时不显示为还缺（E4 口径）；读不到不显示。新门 `test:v68-s3-7-graph-readiness-line` 5 项。
-- **S3-6**：进行中。后端选窗（文件末段 8→4 小时内所有稳态关键字段判稳且无变点的最长一段，找不到 / 不足 4 小时 / 无关键字段退回整份文件并给人话提示；不写稳态窗表）已写，IPC 预览、建任务卡时段与趋势条、门尚未做；负责人要求合并 main 转本地继续时，半成品**只放在 `claude/` 分支的 WIP 提交**，未进 main。
+- **S3-6**：进行中。后端选窗（文件末段 8→4 小时内所有稳态关键字段判稳且无变点的最长一段，找不到 / 不足 4 小时 / 无关键字段退回整份文件并给人话提示；不写稳态窗表）已写，IPC 预览、建任务卡时段与趋势条、门尚未做；负责人要求合并 main 转本地继续时，半成品放在 `claude/` 分支的 WIP 提交 `f29a3e4`。**更正（2026-10-01）**：该 WIP 提交已随 PR #1 合进 main（合并提交 `99c7263`），后端选窗与 `previewEvidenceWindow` 当时即在 main 上；后续接手见 §8「S3-6」。
 - **验证**（云端 Linux，非 Windows 本机）：`npm run build`、两道新门、`v68-b5-import-task-handoff`、`v63-m1-maintainability`、`v63-q1-migration-reliability-contract`、`test:docs-truth`、`i18n:check`、`human:label-check`、`lint:empty-catch`、键盘可达、`ipc-contract-check`、`rc-preload-governance` 均通过；`run-tests.js` 9 项失败与 S1 基线逐条一致。**未重跑完整展开链与 `test:ui`**（负责人要求合并后转本地），须在 Windows 本机跑完整 `npm run verify` 与 `npm run test:ui`。
 - **按负责人指示合并 main**（2026-09-30「把这些工作合并到 main 拉取到本地」）：与契约 §四.6「云端不得合并 main」冲突，按负责人当场明确指示执行；合并内容仍须本地完整门。
 
+### S3-6 · 文件建任务默认取末段稳态时段（2026-10-01，Claude Opus 5.5，Windows 本机会话，推理强度低；负责人「继续 V6.8 S3-6」）
+
+- **接手前提**：后端选窗（`file-evidence-window.ts`）与交接服务的 `window_mode` / `previewEvidenceWindow` 由云端 2026-09-30 写成，已随 PR #1 进 main（`99c7263`），本批在其上补齐 IPC、建任务卡与门。⚠ 任务表依赖列写的是 S3-3（⬜），本项按负责人当场指示先行，未等 S3-3；S3-6 只用现有稳态判定，不依赖 S3-3 的自动配对。
+- **IPC**（`src/main/ipc/task.ts`）：`task:handoffImportedReceipt` 的 schema 加 `window_mode: z.enum(['auto','whole_file']).optional()`；新增只读通道 `task:previewImportWindow {batch_id, process_code, window_mode?}`，`.strict()` 校验，鉴权与交接同口径（`assertImportBatch` + `assertProcessScope`），返回 `ipcOk / ipcErr`。preload 出口 `task.previewImportWindow`，渲染层调用方为建任务卡。`ipc:new-handler-gate`、`ipc:contract`、`rc-preload-governance`、`v63-m1-maintainability`（task.ts 22 → 23 个 handler，红线 45）均 exit 0。
+- **服务**（`task-import-handoff-service.ts`）：`previewEvidenceWindow` 补上与 `handoff` 同口径的回执存在性与工艺一致性校验（`B5_RECEIPT_NOT_FOUND` / `B5_PROCESS_MISMATCH`），否则预览时段与提交时可能不是同一份数据。交接主体、证据窗 / 血缘 / 快照一路（`persistTaskEvidenceWindow` → `fillTaskFromWindowStats` → `publishTaskFileEvidenceSnapshot`）未改，按所选时段记录；`evidence_window_source` 仍为 `file_import_range`，不写 `steady_state_windows`。
+- **建任务卡**（`operator-import-panel.js`）：时序回执打开即预览；显示「证据时段：起 — 止（约 N 小时）」、服务端人话提示、趋势条（inline SVG，第一个关键测点走势，所选时段以 `--accent-translucent` 底色高亮，折线用 `--accent`，三套主题都有定义）；「末段稳态时段（推荐）/ 整份文件」下拉切换后重新预览；预览进行中禁用提交；提交时带 `window_mode`；完成后显示实际证据时段。原文案「时序数据按整份文件的实际时间范围汇总；不会创建或冒充稳态窗。」替换为「这只是汇总用的证据时段，不会创建或冒充稳态窗。」（保留「不冒充稳态窗」）。受控事实回执（FACTS）不预览、不显示时段、不带 `window_mode`。所选方式随回执草稿保存，重新进页恢复后重新预览。新增 14 条英文词条（含服务端 5 条提示语），删除失去引用的旧词条 1 条。
+- **新门** `test:v68-s3-6-tail-steady-window`（18 项，接入 `package.json` 与 `test:quality-gates`）：① 选窗纯函数 8 项（末段稳态选中 8 小时档；8 小时档含台阶退到 6 小时档；末段漂移 / 末段台阶 → NO_TAIL_STEADY；不足 4 小时 → FILE_TOO_SHORT；无关键字段 / 关键字段无样本 → NO_STEADY_KEYS；每小时一点的关键字段 8 小时只有 9 点 → 不判稳；whole_file / 空样本）；② 交接 4 项（任务值 = 所选时段均值且与整份均值差 > 1、证据窗 / 快照 / 逐值定位 / 样本数 / 审计原因与所选时段一致；whole_file 用整份；找不到稳态退回整份；不写 `steady_state_windows`）；③ 3 项（预览前后 `total_changes()` 不变；事实回执预览为 null、工艺不一致 / 回执不存在拒绝；幂等回放返回原任务、改 `window_mode` 不另建、证据窗与任务值不变）；④ 2 项（vm 沙盘加载真实面板：显示时段 / 时长 / 提示 / 趋势条 / 不冒充稳态窗、旧文案已替换、切换后重新预览、提交带 `window_mode`；事实回执不预览不显示）；接线 1 项。
+- **反例**（`取证/运行产物/S3-6-20261001/counterexamples/`，改源码 → 重新编译 → 跑门 → 逐字节还原并重新编译，源文件与 dist 产物 sha256 均还原）：`cx-s3-6-1-min-points`（每字段最少点数 10 → 3）红在 ①「点数不足 10」；`cx-s3-6-2-default-whole-file`（交接默认取整份，方案指定反例）红在 ②「末段稳态」及 ③「回放任务值不变」；`cx-s3-6-3-preview-writes`（预览顺手写库）红在 ③「预览只读」；`cx-s3-6-4-submit-drops-mode`（提交丢掉 `window_mode`）红在 ④「时序回执」。
+- **偏离方案**：① 方案写「找不到 → 提示码 `WHOLE_FILE_FALLBACK`」，云端实现分成三个原因码 `FILE_TOO_SHORT` / `NO_STEADY_KEYS` / `NO_TAIL_STEADY`（`kind='whole_file'` 即退回整份），本批沿用并按负责人本次指示以三码为准；② 方案写「一键『改为整份文件』」，做成二选一下拉（可以切回末段稳态）；③ 趋势条只画一个关键测点、不标数值、不显示字段编码（`v61-p6` 禁止导入面板露 `field_code`）；④ 幂等回放时 `evidence_window` 仍返回 null（以任务上已落的证据窗为准，回放不改写）。
+- **观察项（未改，交复核）**：夹具调试中发现判稳器 PELT 在纯白噪声段上会报假变点（种子 4 的 6 小时纯噪声段报 1 个），导致选窗退一档；选窗逻辑本身正确，判稳器与 `detectSteadyWindows` 共用，不在本项范围。新门对应用例换用不触发误报的种子并在注释写明。
+- **连带修复（拉取 `99c7263` 后本机完整门暴露的既有红，均非 S3-6 引入；属本项文件所有权之外，按「完整门 exit 0」要求一并处理）**：
+  1. `test/v60-c2b-constrained-bo.js`：S2-3 撤下 `ml.suggestSampling` preload 出口与页面调用后，两条源码文本断言（preload 暴露 / 页面传工艺）恒红。按「升级不刷掉」改守「R18 已撤出」，服务端工艺边界断言与 Python 单测保留（Python 段实跑通过）。云端 S2 收据 `chain-failed-steps/015.txt` 记录的正是这句报错，但只按步名与 S1 基线比对、归成了环境原因。
+  2. `test/v68-z1-ml-button-census.js`：S2-3 删除 42 个动作注册后 `ml.*` 只剩 45 个，扫描口径下限仍写 ≥60，普查在启动 ML 前即退出。下限改为 ≥40（只防扫描器失效）并注释原因；修后本机实跑：声明 45 · 触发 34 · 排除 11 · 未覆盖 0，exit 0。
+  3. `src/renderer/pages/page-dashboard.js`：S3-7 的 `graphReady` 拉取结果未按文件约定解构就直接 `d.graphReady` 使用，`v67-j70-dashboard-data-consumed` ①-a 判为「拉了没用」。补一行解构，门不改。
+  4. `test/v68-s2-customer-formal-mode.js`：③「未打包 → 仍要问」读的是 `app.getPath('userData')` 下有无主库，测试未隔离 userData，本机 `%APPDATA%\Electron\` 有 7 月遗留库即判成「主库已存在 → 跳过」（干净容器恰好没有）。测试改为把 userData 指向临时目录；未删除本机遗留文件。
+  5. `test/v65-r7-r10-ui.js`：S2（`d0ec470`）引入的 `READINESS_CARD_COUNT` 在 `page.waitForFunction` 回调（页面上下文）里直接引用，必抛 ReferenceError。改为作为参数传入；修后在干净 main 副本上绿态 exit 0。
+  6. `test/v61-p6-operator-import.js`：本批卡片的 SVG 插值按该门约定逐个 `escapeHtml(String(n))`，两个已转义的组合片段 `band` / `detail` 登记进白名单并写明理由（本批自身问题，首轮 verify 抓到）。
+- **生成文件**：`npm run ipc:reference` 重生成 `docs/reference/ipc-ml-reference.{md,json}`、`docs/交付文档/IPC接口域清单.md`（自 S1/S2 删除出口后未刷新：preload 601 → 576、handler 735 → 738）。
+- **验证**：Windows 本机。`npm run build` exit 0；新门 18/18；`v68-b5-import-task-handoff` 通过；四个反例全部在预期断言转红并逐字节还原；`ipc:new-handler-gate`、`ipc:contract`、`rc-preload-governance`、`v63-m1-maintainability`、`i18n:check`、`design:lint`、`human:label-check`、`lint:empty-catch`、`v68-z1-test-script-wiring`、`test:docs-truth` exit 0；展开链 461 步 PASS 461 / FAIL 0（1581 s）；**完整 `npm run verify` exit 0（1628 s，第二轮；首轮 exit 1 于 878 s 抓到本批 `v61-p6` 两处，已修）**，日志内可 grep 到新门「18 通过，0 失败」与五处连带修复各自的通过行；**`npm run test:ui` exit 0（162.5 s，失败 0、警告 0）**。收据：[`取证/运行产物/S3-6-20261001/`](取证/运行产物/S3-6-20261001/README.md)。
+- **未覆盖 / 仍待**：`test:v65-r6-field-artifact` 本机两层阻断，均早于本批：① 不开 `COGNIG_ECONOMICS` 时 seed-factory 在 R23 硬要 ACTUAL 经济任务而失败（经济下线后 r6 未随之打开开关）；② 打开后 R26 退化面扫描 RED：`historian_import_batches.row_count` 恒 24、`label_pairings.window_feature_schema_hash` 恒一值两条未豁免，另有失效豁免 `evidence-snapshot-model-status`。未处理，登记待裁定。🔴 项按 list §6 须交 Claude Opus 复核（查源码、复跑门与反例）后才能标 ✅，本批标 🔄 待复核。
+
+### S3-6 复核（2026-10-01，Claude Opus 5.5，同一会话自审——实现者即复核者，**不能替代 🔴 要求的独立复核**）
+
+- **R1（P1，须修）大文件默认模式崩溃**：`file-evidence-window.ts:69-70` 用 `Math.min(...all.map(...))` / `Math.max(...)` 展开全部样本。实测 13 万点即 `RangeError: Maximum call stack size exceeded`（5 万点正常）；20 测点 × 1 分钟 × 5 天就会撞上。`handoff` 默认 `auto` 走这条路径 ⇒ 大文件**无法建任务**（S3-6 之前整份汇总不受影响，属回归）；`whole_file` / 无关键字段走早返回不受影响。新门夹具只有几百点，此路径恒绿。修法：改单次循环求极值；新门补一条 ≥20 万点的用例，反例为恢复展开写法。
+- **R2（P2，须修）所选时段外的字段被静默丢弃**：汇总只取所选时段后，只在文件前段有样本的字段不进任务，结果与界面只显示变少的「已补入 N 个字段」，不说丢了哪些。修法：结果带回 `omitted_fields`（人话名），建任务卡与审计如实列出；新门补用例。
+- **R3（P3）建任务卡预览乱序**：连续切换模式时两次预览无序号保护，后发先至会让显示的时段与所选方式不一致（提交值本身正确）。修法：按请求序号丢弃过期结果。
+- **R4（记录，不改）**：时段外的外工艺字段不再触发 `B5_FIELD_PROCESS_MISMATCH`（不写入任务，无污染）；预览 / 交接 IPC 的鉴权只有源码文本断言、无真实拒绝用例（与 B5 既有做法同口径）。
+- **核对通过的点**：样本时间在导入时统一规范为同一格式，选窗（`Date.parse`）与汇总（字符串比较）口径一致；证据窗 / 快照 / 逐值定位与所选时段一致；不写 `steady_state_windows`；幂等回放不改写；FACTS 不预览。
+
+### S3-6 复核修复（2026-10-01，Claude Opus 5.5，Windows 本机会话，推理强度低）
+
+- **R1**：`file-evidence-window.ts` 文件起止与末段终点改为单次循环求极值，不再 `Math.min(...arr)` 展开（注释写明 12.5 万点上限）。新门 ① 增「22 万点（22 字段 × 1 分钟 × 7 天）不抛错且仍选出 8 小时末段稳态」。
+- **R2**：新增纯函数 `fieldsOutsideWindow(series, selection)`（整份文件恒空，时间口径与汇总一致）。交接结果新增 `omitted_field_names`（字典人话名，查不到退回编码），审计 `TASK_IMPORT_RECEIPT_LINKED` 新增 `omitted_fields`（编码）；预览同样返回 `omitted_field_names`。建任务卡提交前提示「以下字段在所选时段内没有数据，不会补入任务：…。如需保留，请改为整份文件。」，提交后列出「未补入（所选时段内没有数据）：…」。新门 ① ② ④ 各增一条。
+- **R3**：建任务卡预览按请求序号只认最后一次返回，过期结果直接丢弃。新门 ④ 增「先发的预览后返回不得覆盖最后一次」（可控延迟桩复现乱序）。
+- **新门**：`test:v68-s3-6-tail-steady-window` 18 → 23 项，全部通过。顺带修正门内一处恒真风险：`op.submitTaskHandoff` 动作处理器不返回 Promise，断言结果卡前须等提交完成。
+- **反例**（7 个，执行器 `counterexample-runner.js.txt`）：原 4 个照旧；新增 `cx-s3-6-5-spread-back`（恢复展开写法）红在 ①「大文件」、`cx-s3-6-6-omitted-silent`（结果不报时段外字段）红在 ②「所选时段内无样本的字段」、`cx-s3-6-7-stale-preview`（去掉序号保护）红在 ④「连续切换」。全部转红，源文件与 dist sha256 逐字节还原。
+- **验证**：Windows 本机。`npm run build` exit 0；新门 23/23；7 个反例全部在预期断言转红并逐字节还原；`v68-b5-import-task-handoff`、`v61-p6-operator-import`、`i18n:check`、`design:lint`、`human:label-check`、`v63-m1-maintainability`、`ipc:contract`、`rc-preload-governance`、`lint:empty-catch` exit 0；**完整 `npm run verify` exit 0（1658 s）**，日志内新门「23 通过，0 失败」；**`npm run test:ui` exit 0（163.3 s，失败 0、警告 0）**。收据：`取证/运行产物/S3-6-20261001/gates/verify-r1r3-tail.txt`、`gates/test-ui-r1r3-tail.txt`、`counterexamples/`。
+- **仍待**：🔴 独立复核（须另一会话 / 另一执行者，查源码、复跑门与 7 个反例）。

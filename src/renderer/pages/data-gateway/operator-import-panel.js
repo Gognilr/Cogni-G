@@ -111,7 +111,11 @@
   }
 
   function _emptyTaskHandoff() {
-    return { mode: '', batchId: null, taskId: '', purpose: '', tasks: [], loading: false, saving: false, error: '', result: null };
+    // S3-6：windowMode = 证据时段（auto 末段稳态 / whole_file 整份文件）；preview = 服务端按同一口径选出的时段与趋势条
+    return {
+      mode: '', batchId: null, taskId: '', purpose: '', tasks: [], loading: false, saving: false, error: '', result: null,
+      windowMode: 'auto', preview: null, previewLoading: false, previewError: '',
+    };
   }
 
   var _recoveryKey = 'cognig.operator-import.b5.receipt.v1';
@@ -141,6 +145,7 @@
         taskId: handoff.taskId,
         purpose: handoff.purpose,
         result: handoff.result,
+        windowMode: handoff.windowMode,
       },
     };
     try { if (window.localStorage) window.localStorage.setItem(_recoveryKey, JSON.stringify(draft)); } catch (e) { /* quota/private mode */ }
@@ -190,7 +195,9 @@
       taskId: savedHandoff.taskId || '',
       purpose: savedHandoff.purpose || '',
       result: savedHandoff.result || null,
+      windowMode: savedHandoff.windowMode === 'whole_file' ? 'whole_file' : 'auto',
     });
+    if (draft.mode === 'TIMESERIES' && _taskHandoff.mode && !_taskHandoff.result) await _fetchHandoffPreview(_taskHandoff);
     if (_taskHandoff.mode === 'attach' && !_taskHandoff.result) {
       _taskHandoff.loading = true;
       var listed = null;
@@ -800,6 +807,71 @@
     '</div>';
   }
 
+  function _handoffTime(value) {
+    return typeof formatDate === 'function' ? formatDate(value) : String(value || '');
+  }
+
+  // S3-6：趋势条——一个关键字段的走势，所选证据时段用底色高亮。只是示意，不标数值。
+  function _handoffTrendSvg(trend) {
+    var points = trend && Array.isArray(trend.points) ? trend.points : [];
+    if (points.length < 2) return '';
+    var W = 300, H = 36, pad = 3;
+    var values = points.map(function (p) { return Number(p.v); });
+    var min = Math.min.apply(null, values), max = Math.max.apply(null, values);
+    var range = max - min || 1;
+    var xAt = function (i) { return Math.round((pad + i * (W - 2 * pad) / (points.length - 1)) * 10) / 10; };
+    var yAt = function (v) { return Math.round((H - pad - (v - min) / range * (H - 2 * pad)) * 10) / 10; };
+    var first = -1, last = -1;
+    points.forEach(function (p, i) { if (p.in_window) { if (first < 0) first = i; last = i; } });
+    var band = first >= 0
+      ? '<rect x="' + escapeHtml(String(xAt(first))) + '" y="0" width="' + escapeHtml(String(Math.max(1, xAt(last) - xAt(first)))) +
+        '" height="' + escapeHtml(String(H)) + '" style="fill:var(--accent-translucent)"/>'
+      : '';
+    var line = points.map(function (p, i) { return xAt(i) + ',' + yAt(Number(p.v)); }).join(' ');
+    return '<svg viewBox="0 0 ' + escapeHtml(String(W)) + ' ' + escapeHtml(String(H)) + '" width="100%" height="' + escapeHtml(String(H)) +
+      '" preserveAspectRatio="none" role="img" aria-label="' +
+      escapeHtml(t('趋势条（关键测点走势），底色为所选证据时段')) + '" style="display:block;margin-top:4px;border:1px solid var(--border);border-radius:4px">' +
+      band + '<polyline points="' + escapeHtml(line) + '" fill="none" style="stroke:var(--accent)" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+  }
+
+  // S3-6 复核 R2：所选时段内没有样本的字段不会进任务——提交前、提交后都如实列出（只列人话名）。
+  function _handoffOmittedHtml(names, beforeSubmit) {
+    var list = Array.isArray(names) ? names.filter(function (n) { return String(n || '').trim(); }) : [];
+    if (list.length === 0) return '';
+    var text = beforeSubmit
+      ? t('以下字段在所选时段内没有数据，不会补入任务：{names}。如需保留，请改为整份文件。', { names: list.join('、') })
+      : t('未补入（所选时段内没有数据）：{names}', { names: list.join('、') });
+    return '<div style="margin-top:4px;color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(text) + '</div>';
+  }
+
+  // S3-6：时序回执的证据时段——默认末段稳态时段，可改为整份文件；只是汇总用的时段，不是稳态窗。
+  function _handoffWindowHtml(h) {
+    var options = [
+      { value: 'auto', label: t('末段稳态时段（推荐）') },
+      { value: 'whole_file', label: t('整份文件') },
+    ];
+    var preview = h.preview;
+    var detail;
+    if (h.previewLoading) {
+      detail = escapeHtml(t('正在确定证据时段…'));
+    } else if (preview && preview.selection) {
+      var sel = preview.selection;
+      detail = escapeHtml(t('证据时段：{start} — {end}（约 {hours} 小时）', {
+        start: _handoffTime(sel.start), end: _handoffTime(sel.end), hours: Math.round(Number(sel.hours) * 10) / 10,
+      })) + '<br>' + escapeHtml(t(sel.hint || '')) + _handoffTrendSvg(preview.trend) +
+        _handoffOmittedHtml(preview.omitted_field_names, true);
+    } else {
+      detail = escapeHtml(h.previewError || t('暂时读不到证据时段；提交时仍按所选方式汇总。'));
+    }
+    return '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
+      '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(t('证据时段')) +
+        gwSelect({ id: 'opHandoffWindow', value: h.windowMode || 'auto', options: options, attrs: gwAction.on('change', 'op.setHandoffWindowMode') }) +
+      '</label>' +
+      '<div style="margin-top:4px">' + detail + '</div>' +
+      '<div style="margin-top:4px">' + escapeHtml(t('这只是汇总用的证据时段，不会创建或冒充稳态窗。')) + '</div>' +
+    '</div>';
+  }
+
   function _taskHandoffHtml(batchId, kind) {
     var h = _taskHandoff || _emptyTaskHandoff();
     if (h.result) {
@@ -809,6 +881,11 @@
         (h.result.linked_only
           ? '<div style="font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706));margin-top:4px">' + escapeHtml(t('受控生产事实已关联回执；该类文件不含工况测点数值，分析前需有工况或化验数据。')) + '</div>'
           : '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:4px">' + escapeHtml(t('已补入 {n} 个字段；文件来源证据仍标为未核验。', { n: h.result.added_field_count || 0 })) + '</div>') +
+        (h.result.evidence_window
+          ? '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:2px">' + escapeHtml(t('证据时段：{start} — {end}', {
+            start: _handoffTime(h.result.evidence_window.start), end: _handoffTime(h.result.evidence_window.end) })) + '</div>'
+          : '') +
+        _handoffOmittedHtml(h.result.omitted_field_names, false) +
       // S1-2：交接完成后直接给出口——一步「开始分析」（未就绪时会带去编辑器并列出缺项），或先看看数据
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
         '<button class="gw-btn primary" ' + gwAction('op.startAnalysis', h.result.task_id) + '>' + escapeHtml(t('开始分析')) + '</button>' +
@@ -837,7 +914,7 @@
       '</div>' +
       (kind === 'FACTS'
         ? '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('受控生产事实会关联回执，不会伪装成工况测点数值。')) + '</div>'
-        : '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('时序数据按整份文件的实际时间范围汇总；不会创建或冒充稳态窗。')) + '</div>') +
+        : _handoffWindowHtml(h)) +
       (h.mode === 'attach'
         ? '<div style="margin-top:8px">' + (h.loading
           ? escapeHtml(t('正在读取可编辑的草稿任务…'))
@@ -848,7 +925,7 @@
       '</label>' +
       (h.error ? '<div style="margin-top:6px;color:var(--danger,var(--color-legacy-dc2626));font-size:calc(11px*var(--font-scale))">' + escapeHtml(h.error) + '</div>' : '') +
       '<div style="display:flex;gap:8px;margin-top:8px">' +
-        '<button class="gw-btn primary" ' + ((h.saving || h.loading || (h.mode === 'attach' && !h.taskId)) ? 'disabled ' : '') + gwAction('op.submitTaskHandoff', batchId, kind) + '>' + escapeHtml(h.saving ? t('保存中…') : t(h.mode === 'create' ? '创建任务' : '补入任务')) + '</button>' +
+        '<button class="gw-btn primary" ' + ((h.saving || h.loading || h.previewLoading || (h.mode === 'attach' && !h.taskId)) ? 'disabled ' : '') + gwAction('op.submitTaskHandoff', batchId, kind) + '>' + escapeHtml(h.saving ? t('保存中…') : t(h.mode === 'create' ? '创建任务' : '补入任务')) + '</button>' +
         '<button class="gw-btn" ' + (h.saving ? 'disabled ' : '') + gwAction('op.cancelTaskHandoff') + '>' + escapeHtml(t('取消')) + '</button>' +
       '</div>' +
     '</div>';
@@ -929,6 +1006,11 @@
     'op.setHandoffPurpose': function (el) {
       _taskHandoff.purpose = String(el && el.value || '');
       _persistReceiptDraft();
+    },
+    'op.setHandoffWindowMode': function (el) {
+      _taskHandoff.windowMode = el && el.value === 'whole_file' ? 'whole_file' : 'auto';
+      _persistReceiptDraft();
+      return _loadHandoffPreview();
     },
     'op.submitTaskHandoff': function (batchId, kind) { _submitTaskHandoff(batchId, kind); },
     'op.cancelTaskHandoff': function () {
@@ -1252,7 +1334,37 @@
       if (!listed) _taskHandoff.error = t('读取草稿任务失败，请稍后重试。');
     }
     _persistReceiptDraft();
+    // S3-6：只有时序回执有证据时段；受控事实回执不预览、不显示时段
+    if (kind === 'TIMESERIES') return _loadHandoffPreview();
     _paint();
+  }
+
+  /** S3-6：向主进程要默认证据时段与趋势条（只读）；结果只写进传入的这张卡。 */
+  async function _fetchHandoffPreview(h) {
+    // S3-6 复核 R3：连续切换时两次预览可能后发先至——只认最后一次请求的结果
+    h.previewSeq = (h.previewSeq || 0) + 1;
+    var seq = h.previewSeq;
+    h.previewLoading = true;
+    h.previewError = '';
+    var res = null;
+    try {
+      res = await window.api.task.previewImportWindow({
+        batch_id: Number(h.batchId), process_code: _process, window_mode: h.windowMode === 'whole_file' ? 'whole_file' : 'auto',
+      });
+    } catch (e) { res = null; }
+    if (seq !== h.previewSeq) return;   // 已有更新的请求，丢弃这次（过期）结果
+    h.previewLoading = false;
+    h.preview = res && res.ok ? (res.data || null) : null;
+    if (!res || !res.ok) h.previewError = gwApiErr(res, t('暂时读不到证据时段；提交时仍按所选方式汇总。'));
+  }
+
+  async function _loadHandoffPreview() {
+    var h = _taskHandoff;
+    if (!h || !h.mode || h.result || !h.batchId) return;
+    h.previewLoading = true;
+    _paint();
+    await _fetchHandoffPreview(h);
+    if (_taskHandoff === h) _paint();   // 卡片期间被关闭 / 重开则丢弃这次结果
   }
 
   async function _submitTaskHandoff(batchId, kind) {
@@ -1272,6 +1384,7 @@
       analysis_purpose: _taskHandoff.purpose.trim(),
     };
     if (_taskHandoff.mode === 'attach') input.task_id = Number(_taskHandoff.taskId);
+    if (kind === 'TIMESERIES') input.window_mode = _taskHandoff.windowMode === 'whole_file' ? 'whole_file' : 'auto';
     var result = null;
     try { result = await window.api.task.handoffImportedReceipt(input); } catch (e) { result = null; }
     _taskHandoff.saving = false;

@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-09-28T19:38:26.522Z
-- 命名空间：88　preload 方法：601　handler：735　ML 端点：34
+- 生成时间：2026-10-01T05:40:45.667Z
+- 命名空间：86　preload 方法：576　handler：738　ML 端点：34
 
 ## 一、IPC 通道（window.api）
 
@@ -226,7 +226,6 @@
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
 | `demo.clear` | `demo:clear` | `token?` | ipc_result |
-| `demo.install` | `demo:install` | `token?` | ipc_result |
 | `demo.status` | `demo:status` | — | ipc_result |
 
 ### `desensitization.*`
@@ -234,16 +233,9 @@
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
 | `desensitization.confirmOutboundFields` | `desensitization:confirmOutboundFields` | `taskId`, `confirmations` | raw_or_unknown |
+| `desensitization.outboundHistory` | `desensitization:outboundHistory` | `taskId` | ipc_result |
 | `desensitization.pipelineProcess` | `desensitization:pipelineProcess` | `taskId` | raw_or_unknown |
 | `desensitization.previewFull` | `desensitization:previewFull` | `taskId` | raw_or_unknown |
-
-### `diag.*`
-
-| API | 通道 | 参数 | 返回契约 |
-|---|---|---|---|
-| `diag.alignmentSuggestions` | `diag:alignmentSuggestions` | — | ipc_result |
-| `diag.run` | `diag:run` | `symptoms` | ipc_result |
-| `diag.symptoms` | `diag:symptoms` | — | ipc_result |
 
 ### `dict.*`
 
@@ -380,7 +372,6 @@
 | `graph.getDataOverlay` | `graph:getDataOverlay` | `input` | ipc_result |
 | `graph.getReadiness` | `graphReadiness:get` | `processCode` | ipc_result |
 | `graph.getReplayTimeline` | `graph:getReplayTimeline` | `input` | ipc_result |
-| `graph.getRetirementStatus` | `graph:getRetirementStatus` | — | ipc_result |
 | `graph.getStats` | `graph:getStats` | — | ipc_result |
 | `graph.list` | `graph:listAll` | — | ipc_result |
 | `graph.listAll` | `graph:listAll` | `processCode?` | ipc_result |
@@ -396,7 +387,6 @@
 | `graph.listStageDefs` | `graph:listStageDefs` | `areaCode?` | ipc_result |
 | `graph.previewVersionMoc` | `graph:previewVersionMoc` | `input` | ipc_result |
 | `graph.resetToBuiltin` | `graph:resetToBuiltin` | `token?` | ipc_result |
-| `graph.retireOldTables` | `graph:retireOldTables` | `token?` | ipc_result |
 | `graph.rootCausePath` | `graph:rootCausePath` | `input` | ipc_result |
 | `graph.unbindMetric` | `graph:unbindMetric` | `nodeId`, `fieldCode`, `token?` | ipc_result |
 | `graph.updateEdge` | `graph:updateEdge` | `edgeId`, `params`, `token?` | ipc_result |
@@ -591,51 +581,30 @@
 | `ml.autoDetectPython` | `ml:autoDetectPython` | — | raw_or_unknown |
 | `ml.browsePythonPath` | `ml:browsePythonPath` | — | raw_or_unknown |
 | `ml.buildExe` | `ml:buildExe` | — | raw_or_unknown |
-| `ml.clearBiasState` | `ml:clearBiasState` | — | raw_or_unknown |
 | `ml.clearData` | `ml:clearData` | `processCode?` | raw_or_unknown |
-| `ml.clusterInfo` | `ml:clusterInfo` | `processCode?` | raw_or_unknown |
-| `ml.computeGainMatrix` | `ml:computeGainMatrix` | `taskId` | raw_or_unknown |
-| `ml.dagAnalysis` | `ml:dagAnalysis` | — | ipc_result |
-| `ml.dagStatus` | `ml:dagStatus` | — | ipc_result |
-| `ml.dataPoolColumns` | `ml:dataPoolColumns` | `processCode?` | ipc_result |
-| `ml.discoverCorrelations` | `ml:discoverCorrelations` | `target`, `inputs`, `processCode?` | ipc_result |
 | `ml.driftStatus` | `ml:driftStatus` | `context`, `processCode?` | raw_or_unknown |
-| `ml.exportExperimentPlanCsv` | `ml:exportExperimentPlanCsv` | `input` | ipc_result |
 | `ml.exportTemplate` | `ml:exportTemplate` | `processCode?` | raw_or_unknown |
 | `ml.findSimilarArchived` | `ml:findSimilarArchived` | `taskId`, `topN?` | ipc_result |
-| `ml.getBiasState` | `ml:getBiasState` | — | raw_or_unknown |
 | `ml.getBundleStatus` | `ml:getBundleStatus` | — | raw_or_unknown |
-| `ml.getCausalEdges` | `ml:getCausalEdges` | — | ipc_result |
-| `ml.getFeatureLineage` | `ml:getFeatureLineage` | — | raw_or_unknown |
-| `ml.getPerformanceReport` | `ml:getPerformanceReport` | — | raw_or_unknown |
 | `ml.getPrediction` | `ml:getPrediction` | `taskId` | raw_or_unknown |
 | `ml.getPythonPath` | `ml:getPythonPath` | — | raw_or_unknown |
 | `ml.getStatus` | `ml:getStatus` | — | raw_or_unknown |
-| `ml.getTrustScoreCalibrationReport` | `ml:getTrustScoreCalibrationReport` | — | raw_or_unknown |
 | `ml.getVersionSnapshot` | `ml:getVersionSnapshot` | `versionId`, `processCode?` | raw_or_unknown |
-| `ml.handleDiscoveredFormula` | `ml:handleDiscoveredFormula` | `action`, `payload` | ipc_result |
 | `ml.health` | `ml:health` | — | raw_or_unknown |
-| `ml.modelCardEvidence` | `ml:modelCardEvidence` | `processCode?` | ipc_result |
 | `ml.pickExcelFile` | `ml:pickExcelFile` | — | raw_or_unknown |
 | `ml.productionColdStartStatus` | `mlReadiness:coldStartStatus` | `process_code` | ipc_result |
 | `ml.readinessGet` | `mlReadiness:get` | `params` | ipc_result |
 | `ml.restart` | `ml:restart` | — | raw_or_unknown |
-| `ml.reverseInferCancel` | `ml:reverseInferCancel` | `processCode?` | raw_or_unknown |
 | `ml.reverseInferStatus` | `ml:reverseInferStatus` | `processCode?` | raw_or_unknown |
-| `ml.reverseInferSubmit` | `ml:reverseInferSubmit` | `payload` | raw_or_unknown |
 | `ml.sampleClassStats` | `ml:sampleClassStats` | — | raw_or_unknown |
 | `ml.setPythonPath` | `ml:setPythonPath` | `p` | ipc_result |
-| `ml.setSchema` | `ml:setSchema` | `featureCols`, `labelCols`, `modelType?`, `baselines?`, `chainedTargets?`, `processCode?`, `validation?` | raw_or_unknown |
 | `ml.stop` | `ml:stop` | — | raw_or_unknown |
-| `ml.suggestSampling` | `ml:suggestSampling` | `opts?` | ipc_result |
 | `ml.trainFromArchived` | `ml:trainFromArchived` | `capabilityToken`, `excludeTaskIds?` | raw_or_unknown |
 | `ml.trainFromExcel` | `ml:trainFromExcel` | `filePath` | raw_or_unknown |
 | `ml.trainingVersions` | `ml:trainingVersions` | `processCode?` | raw_or_unknown |
 | `ml.trainSentinelCheck` | `ml:trainSentinelCheck` | — | ipc_result |
 | `ml.trainStatus` | `ml:trainStatus` | `processCode?` | raw_or_unknown |
 | `ml.validateExcel` | `ml:validateExcel` | `filePath` | raw_or_unknown |
-| `ml.whatIfPoint` | `ml:whatIfPoint` | `taskId`, `overrideValues` | raw_or_unknown |
-| `ml.whatIfSweep` | `ml:whatIfSweep` | `taskId`, `sweepFieldCode` | raw_or_unknown |
 
 ### `model.*`
 
@@ -645,6 +614,7 @@
 | `model.deleteProvider` | `model:deleteProvider` | `id` | ipc_result |
 | `model.diagnoseConnection` | `model:diagnoseConnection` | `id` | ipc_result |
 | `model.enqueue` | `model:enqueue` | `taskId`, `operatorName`, `capabilityToken`, `providerIds?` | ipc_result |
+| `model.extendOutboundPreview` | `model:extendOutboundPreview` | `previewId` | ipc_result |
 | `model.listArbitration` | `model:listArbitration` | `taskId` | raw_or_unknown |
 | `model.listConfigs` | `model:listConfigs` | — | raw_or_unknown |
 | `model.listProviders` | `model:listProviders` | — | raw_or_unknown |
@@ -772,14 +742,17 @@
 
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
+| `prompt.ackFactoryNotices` | `prompt:ackFactoryNotices` | — | ipc_result |
 | `prompt.activateVersion` | `prompt:activateVersion` | `templateCode`, `versionNo`, `capabilityToken?` | ipc_result |
 | `prompt.createVersion` | `prompt:createVersion` | `data` | ipc_result |
+| `prompt.getFactoryNotices` | `prompt:getFactoryNotices` | — | ipc_result |
 | `prompt.getProcessDomainBlock` | `prompt:getProcessDomainBlock` | — | ipc_result |
 | `prompt.getTemplateDetail` | `prompt:getTemplateDetail` | `templateCode` | raw_or_unknown |
 | `prompt.getVersionDetail` | `prompt:getVersionDetail` | `templateCode`, `versionNo` | raw_or_unknown |
 | `prompt.getVersionWinRates` | `prompt:getVersionWinRates` | `templateCode` | raw_or_unknown |
 | `prompt.listTemplates` | `prompt:listTemplates` | `params?` | raw_or_unknown |
 | `prompt.listVersions` | `prompt:listVersions` | `templateCode` | raw_or_unknown |
+| `prompt.restoreFactory` | `prompt:restoreFactory` | `templateCode`, `capabilityToken?` | ipc_result |
 | `prompt.setProcessDomainBlock` | `prompt:setProcessDomainBlock` | `processCode`, `text` | ipc_result |
 
 ### `prop.*`
@@ -797,13 +770,6 @@
 | `provenance.ofEntity` | `provenance:ofEntity` | `entityType`, `entityId` | ipc_result |
 | `provenance.traceBack` | `provenance:traceBack` | `lineageId`, `maxDepth?` | ipc_result |
 | `provenance.traceForward` | `provenance:traceForward` | `lineageId`, `maxDepth?` | ipc_result |
-
-### `rag.*`
-
-| API | 通道 | 参数 | 返回契约 |
-|---|---|---|---|
-| `rag.rebuild` | `rag:rebuild` | — | ipc_result |
-| `rag.status` | `rag:status` | — | ipc_result |
 
 ### `recommendation.*`
 
@@ -943,14 +909,12 @@
 | `settingsControl.getBackupPolicy` | `settingsControl:getBackupPolicy` | — | ipc_result |
 | `settingsControl.getCanaryMode` | `settingsControl:getCanaryMode` | — | ipc_result |
 | `settingsControl.getCorpusQualityWeights` | `settingsControl:getCorpusQualityWeights` | — | ipc_result |
-| `settingsControl.getDagFusionEnabled` | `settingsControl:getDagFusionEnabled` | — | ipc_result |
 | `settingsControl.getNodeCodeRule` | `settingsControl:getNodeCodeRule` | — | ipc_result |
 | `settingsControl.getPreference` | `settingsControl:getPreference` | `key` | ipc_result |
 | `settingsControl.listPreferences` | `settingsControl:listPreferences` | — | ipc_result |
 | `settingsControl.setBackupPolicy` | `settingsControl:setBackupPolicy` | `p` | ipc_result |
 | `settingsControl.setCanaryMode` | `settingsControl:setCanaryMode` | `mode`, `capabilityToken` | ipc_result |
 | `settingsControl.setCorpusQualityWeights` | `settingsControl:setCorpusQualityWeights` | `value`, `capabilityToken` | ipc_result |
-| `settingsControl.setDagFusionEnabled` | `settingsControl:setDagFusionEnabled` | `enabled`, `capabilityToken` | ipc_result |
 | `settingsControl.setNodeCodeRule` | `settingsControl:setNodeCodeRule` | `value`, `capabilityToken` | ipc_result |
 | `settingsControl.setPreference` | `settingsControl:setPreference` | `key`, `value` | ipc_result |
 | `settingsControl.setPreferences` | `settingsControl:setPreferences` | `values` | ipc_result |
@@ -995,6 +959,7 @@
 | `task.listSoftArchived` | `task:listSoftArchived` | `params?` | raw_or_unknown |
 | `task.previewDeleteImpact` | `task:previewDeleteImpact` | `taskId` | ipc_result |
 | `task.previewFromProductionBatch` | `task:previewFromProductionBatch` | `input` | ipc_result |
+| `task.previewImportWindow` | `task:previewImportWindow` | `input` | ipc_result |
 | `task.receiveOfflineResult` | `task:receiveOfflineResult` | `taskId`, `jsonTexts`, `operatorName` | raw_or_unknown |
 | `task.restoreArchived` | `task:restoreArchived` | `taskId` | raw_or_unknown |
 | `task.saveLocalNotes` | `task:saveLocalNotes` | `taskId`, `notes`, `noteType?` | ipc_result |

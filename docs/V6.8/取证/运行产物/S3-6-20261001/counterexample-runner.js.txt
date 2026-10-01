@@ -1,0 +1,127 @@
+// S3-6 变异反例执行器：改源码 → 编译 → 跑门 → 记录红在哪条 → 逐字节还原 → 再编译 → 校验源文件与 dist 均还原。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const GATE = 'test/v68-s3-6-tail-steady-window.js';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+
+const MUTATIONS = [
+  {
+    id: 'cx-s3-6-1-min-points', item: '①',
+    file: 'src/services/file-evidence-window.ts', dist: 'dist/services/file-evidence-window.js',
+    from: 'export const TAIL_WINDOW_MIN_POINTS = 10;', to: 'export const TAIL_WINDOW_MIN_POINTS = 3;',
+    expectRed: '① 关键字段窗内点数不足 10',
+    why: '放宽每字段最少点数 → 稀疏关键字段也能撑起稳态判定',
+  },
+  {
+    id: 'cx-s3-6-2-default-whole-file', item: '②',
+    file: 'src/services/task-import-handoff-service.ts', dist: 'dist/services/task-import-handoff-service.js',
+    from: "aggregateReceiptSamples(batchId, evidenceWindow && evidenceWindow.kind === 'tail_steady' ? evidenceWindow : null)",
+    to: 'aggregateReceiptSamples(batchId, null)',
+    expectRed: '② 末段稳态（默认 auto）',
+    why: '默认取整份文件汇总（方案 §3 S3-6 指定的反例）',
+  },
+  {
+    id: 'cx-s3-6-3-preview-writes', item: '③',
+    file: 'src/services/task-import-handoff-service.ts', dist: 'dist/services/task-import-handoff-service.js',
+    from: '    const series = loadReceiptSeries(db, batchId);\r\n    const selection = selectEvidenceWindow(series, steadyKeyFieldsFor(db, processCode), modeRaw',
+    to: "    const series = loadReceiptSeries(db, batchId);\r\n    db.prepare('UPDATE historian_import_batches SET status=status WHERE batch_id=?').run(batchId);\r\n    const selection = selectEvidenceWindow(series, steadyKeyFieldsFor(db, processCode), modeRaw",
+    expectRed: '③ 预览只读',
+    why: '预览顺手写库',
+  },
+  {
+    id: 'cx-s3-6-4-submit-drops-mode', item: '④',
+    file: 'src/renderer/pages/data-gateway/operator-import-panel.js', dist: null,
+    from: "    if (kind === 'TIMESERIES') input.window_mode = _taskHandoff.windowMode === 'whole_file' ? 'whole_file' : 'auto';\r\n",
+    to: '',
+    expectRed: '④ 时序回执',
+    why: '建任务卡提交时丢掉所选证据时段',
+  },
+  {
+    id: 'cx-s3-6-5-spread-back', item: '① R1',
+    file: 'src/services/file-evidence-window.ts', dist: 'dist/services/file-evidence-window.js',
+    from: '  for (const p of all) { if (p.t < fileStart) fileStart = p.t; if (p.t > fileEnd) fileEnd = p.t; }',
+    to: '  fileStart = Math.min(...all.map(p => p.t)); fileEnd = Math.max(...all.map(p => p.t));',
+    expectRed: '① 大文件',
+    why: '恢复 Math.min/max 展开写法（复核 R1 的原缺陷）',
+  },
+  {
+    id: 'cx-s3-6-6-omitted-silent', item: '② R2',
+    file: 'src/services/task-import-handoff-service.ts', dist: 'dist/services/task-import-handoff-service.js',
+    from: '        omitted_field_names: fieldNames(db, omittedFields),',
+    to: '        omitted_field_names: [],',
+    expectRed: '② 所选时段内无样本的字段',
+    why: '交接结果不再报出时段外字段（复核 R2 的原缺陷）',
+  },
+  {
+    id: 'cx-s3-6-7-stale-preview', item: '④ R3',
+    file: 'src/renderer/pages/data-gateway/operator-import-panel.js', dist: null,
+    from: '    if (seq !== h.previewSeq) return;   // 已有更新的请求，丢弃这次（过期）结果',
+    to: '    // (mutation) 序号保护已移除',
+    expectRed: '④ 连续切换',
+    why: '去掉预览序号保护（复核 R3 的原缺陷）',
+  },
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+function gate() {
+  const r = spawnSync(path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe'), ['--no-sandbox', GATE],
+    { cwd: ROOT, env, encoding: 'utf8', timeout: 600_000 });
+  const text = (r.stdout || '') + (r.stderr || '');
+  return { code: r.status, lines: text.split(/\r?\n/).filter(l => /^\s+[✓✗] /.test(l) || /通过，\d+ 失败/.test(l)) };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  const abs = path.join(ROOT, m.file);
+  const original = fs.readFileSync(abs);
+  const srcBefore = sha(abs);
+  const distBefore = m.dist ? sha(path.join(ROOT, m.dist)) : null;
+  const text = original.toString('utf8');
+  if (text.split(m.from).length !== 2) throw new Error(`${m.id}：锚点不唯一或不存在`);
+  let result;
+  try {
+    fs.writeFileSync(abs, text.replace(m.from, m.to), 'utf8');
+    if (m.dist) build();
+    result = gate();
+  } finally {
+    fs.writeFileSync(abs, original);
+    if (m.dist) build();
+  }
+  const srcAfter = sha(abs);
+  const distAfter = m.dist ? sha(path.join(ROOT, m.dist)) : null;
+  const red = result.lines.filter(l => l.includes('✗'));
+  const redAtExpected = red.some(l => l.includes(m.expectRed));
+  const restored = srcAfter === srcBefore && distAfter === distBefore;
+  const record = [
+    `# ${m.id}（${m.item}）`,
+    `变异：${m.why}`,
+    `文件：${m.file}`,
+    `改前：${m.from.replace(/\r\n/g, '⏎')}`,
+    `改后：${m.to.replace(/\r\n/g, '⏎') || '（删除该行）'}`,
+    `门退出码：${result.code}`,
+    `预期转红：${m.expectRed} → ${redAtExpected ? '是' : '否'}`,
+    '门输出：',
+    ...result.lines,
+    `源文件 sha256 改前 ${srcBefore} / 还原后 ${srcAfter}`,
+    m.dist ? `dist 产物 sha256 改前 ${distBefore} / 还原后 ${distAfter}` : 'dist：不适用（渲染层脚本直接加载）',
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, code: result.code, red: red.length, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.every(s => s.code !== 0 && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

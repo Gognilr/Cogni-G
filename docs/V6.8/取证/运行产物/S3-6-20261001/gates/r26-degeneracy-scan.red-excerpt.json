@@ -1,0 +1,54 @@
+{
+ "gate": "TC65-DEGENERACY-SCAN",
+ "result": "RED",
+ "scope": {
+  "pack_id": "v65-needle-coke-3y",
+  "marker": "V65_SYNTHETIC_DEMO"
+ },
+ "finding_counts": {
+  "total": 597,
+  "exempted": 595,
+  "unresolved": 2,
+  "report_only": 0,
+  "unused_exemptions": 1,
+  "by_check": {
+   "constant_column": 2
+  },
+  "report_only_by_check": {}
+ },
+ "unresolved_findings": [
+  {
+   "check": "constant_column",
+   "table": "historian_import_batches",
+   "column": "row_count",
+   "rows": 2190,
+   "scope": "pack_id=v65-needle-coke-3y",
+   "observed": "恒 24",
+   "threshold": "distinct >= 2",
+   "reason": "historian_import_batches.row_count 在 2190 行上只有一个取值——该变的维度没有变",
+   "exemption_id": null,
+   "exemption_reason": null
+  },
+  {
+   "check": "constant_column",
+   "table": "label_pairings",
+   "column": "window_feature_schema_hash",
+   "rows": 8223,
+   "scope": "pack_id=v65-needle-coke-3y",
+   "observed": "恒 e98a1c9fab9d5340e76665913002ef25fd4eea97c4cb47e0533f7ff2419b",
+   "threshold": "distinct >= 2",
+   "reason": "label_pairings.window_feature_schema_hash 在 8223 行上只有一个取值——该变的维度没有变",
+   "exemption_id": null,
+   "exemption_reason": null
+  }
+ ],
+ "unused_exemptions": [
+  {
+   "id": "evidence-snapshot-model-status",
+   "check": "constant_column",
+   "table": "production_evidence_snapshots",
+   "column": "model_status"
+  }
+ ],
+ "note": "节选：完整扫描 595 条已豁免发现未收录"
+}

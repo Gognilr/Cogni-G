@@ -1,0 +1,7 @@
+
+> chemical-process-decision-client@1.1.5 test:v68-d3-cold-start
+> electron --no-sandbox test/v68-d3-cold-start.js
+
+
+v68-d3-cold-start: zero-data, accumulating and onboarded disclosure passed
+29905:V6.8 S3-6 末段稳态证据时段：23 通过，0 失败

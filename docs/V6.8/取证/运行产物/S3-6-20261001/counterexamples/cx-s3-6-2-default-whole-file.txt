@@ -1,0 +1,35 @@
+# cx-s3-6-2-default-whole-file（②）
+变异：默认取整份文件汇总（方案 §3 S3-6 指定的反例）
+文件：src/services/task-import-handoff-service.ts
+改前：aggregateReceiptSamples(batchId, evidenceWindow && evidenceWindow.kind === 'tail_steady' ? evidenceWindow : null)
+改后：aggregateReceiptSamples(batchId, null)
+门退出码：1
+预期转红：② 末段稳态（默认 auto） → 是
+门输出：
+  ✓ ① 末段稳态 → 选中最长一档（8 小时），起止落在所选时段
+  ✓ ① 8 小时档含台阶时退到能判稳的最长一档（6 小时）
+  ✓ ① 末段漂移 → 整份文件，原因 NO_TAIL_STEADY
+  ✓ ① 末段台阶（最后 3 小时跳变）→ 整份文件，原因 NO_TAIL_STEADY
+  ✓ ① 文件不足 4 小时 → FILE_TOO_SHORT
+  ✓ ① 没有关键字段 → NO_STEADY_KEYS（含「关键字段在文件里没有样本」）
+  ✓ ① 关键字段窗内点数不足 10 → 不得判稳（每小时一点，8 小时只有 9 点）
+  ✓ ① 大文件（22 万点，超过 V8 展开参数上限）不得抛错，仍选出末段稳态（复核 R1）
+  ✓ ① 所选时段内无样本的字段被列出；整份文件时为空（复核 R2）
+  ✓ ① whole_file 模式 → USER_WHOLE_FILE；没有任何样本 → null
+  ✓ ② whole_file：任务值 = 整份文件均值，证据窗 = 整份文件
+  ✓ ② 末段找不到稳态 → 退回整份文件并带 NO_TAIL_STEADY
+  ✓ ② 不写 steady_state_windows（证据时段不冒充稳态窗）
+  ✓ ③ 预览只读：返回与交接同口径的时段与趋势条，库内零写入
+  ✓ ③ 预览：受控事实回执返回 null；回执与工艺不一致拒绝
+  ✓ ④ 时序回执：打开即预览，显示时段 / 提示 / 趋势条与「不冒充稳态窗」；切换后重新预览，提交带 window_mode
+  ✓ ④ 时段外字段：提交前提示、提交后列出未补入（复核 R2）
+  ✓ ④ 连续切换：先发的预览后返回不得覆盖最后一次（复核 R3）
+  ✓ ④ 受控事实回执：不预览、不显示时段，提交不带 window_mode
+  ✓ 接线：handoff schema 收 window_mode；预览通道与交接同口径鉴权；preload 有出口
+V6.8 S3-6 末段稳态证据时段：20 通过，3 失败
+  ✗ ② 末段稳态（默认 auto）：任务值 = 所选时段均值，证据窗 / 快照 / 定位 = 所选时段
+  ✗ ② 所选时段内无样本的字段：不进任务，结果 / 审计 / 预览如实列出（复核 R2）
+  ✗ ③ 幂等回放返回原任务，证据窗与任务值不变（改 window_mode 也不另建）
+源文件 sha256 改前 154b5a67bc492a4ec8065daea226e25a3cb442bd48274f70ee2602fb6f996840 / 还原后 154b5a67bc492a4ec8065daea226e25a3cb442bd48274f70ee2602fb6f996840
+dist 产物 sha256 改前 d7f3c1796f517c9582069c55a85db3f765847323ce12ad29b3c8e6b74c8c4b69 / 还原后 d7f3c1796f517c9582069c55a85db3f765847323ce12ad29b3c8e6b74c8c4b69
+restored_identical=yes

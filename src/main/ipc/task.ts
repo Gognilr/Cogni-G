@@ -96,6 +96,8 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       mode: z.enum(['create', 'attach']),
       task_id: z.number().int().positive().optional(),
       analysis_purpose: z.string().trim().min(1).max(1000),
+      // V6.8 S3-6：证据时段（缺省 = 末段稳态时段，找不到退回整份文件）
+      window_mode: z.enum(['auto', 'whole_file']).optional(),
     }).strict(), raw);
     if (!parsed.ok) return parsed.result;
     let actor: ReturnType<typeof ctx.currentUser>;
@@ -119,6 +121,28 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       return ipcOk(result);
     } catch (error) {
       return ipcErr((error as { errorCode?: string }).errorCode || 'TASK_IMPORT_HANDOFF_FAILED', (error as Error).message);
+    }
+  });
+
+  // V6.8 S3-6：建任务卡的证据时段预览（只读，不写库）；回执与工艺鉴权与交接同口径。
+  ipcMain.handle('task:previewImportWindow', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({
+      batch_id: z.number().int().positive(),
+      process_code: z.string().trim().min(1).max(64),
+      window_mode: z.enum(['auto', 'whole_file']).optional(),
+    }).strict(), raw);
+    if (!parsed.ok) return parsed.result;
+    let actor: ReturnType<typeof ctx.currentUser>;
+    try { actor = ctx.currentUser(); }
+    catch (error) { return ipcErr('UNAUTHORIZED', (error as Error).message); }
+    try {
+      productionBatchAccessService.assertImportBatch(actor, parsed.data.batch_id);
+      productionBatchAccessService.assertProcessScope(actor, parsed.data.process_code);
+      return ipcOk(taskImportHandoffService.previewEvidenceWindow(
+        parsed.data.batch_id, parsed.data.process_code, parsed.data.window_mode,
+      ));
+    } catch (error) {
+      return ipcErr((error as { errorCode?: string }).errorCode || 'TASK_IMPORT_WINDOW_PREVIEW_FAILED', (error as Error).message);
     }
   });
 

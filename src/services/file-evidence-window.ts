@@ -66,10 +66,14 @@ export function selectEvidenceWindow(
   if (keys.length === 0) return wholeFile(series, 'NO_STEADY_KEYS', keys);
   const all = Object.values(series).flat();
   if (all.length === 0) return null;
-  const fileStart = Math.min(...all.map(p => p.t));
-  const fileEnd = Math.max(...all.map(p => p.t));
+  // 单次循环求极值：不得用 Math.min(...arr) 展开——样本超过约 12.5 万点即超出 V8 参数上限抛 RangeError
+  // （20 测点 × 1 分钟 × 5 天就会撞上，S3-6 复核 R1）。
+  let fileStart = Infinity;
+  let fileEnd = -Infinity;
+  for (const p of all) { if (p.t < fileStart) fileStart = p.t; if (p.t > fileEnd) fileEnd = p.t; }
   if (fileEnd - fileStart < TAIL_WINDOW_MIN_HOURS * HOUR) return wholeFile(series, 'FILE_TOO_SHORT', keys);
-  const tailEnd = Math.max(...keys.map(code => series[code][series[code].length - 1].t));
+  let tailEnd = -Infinity;
+  for (const code of keys) tailEnd = Math.max(tailEnd, series[code][series[code].length - 1].t);
   for (let hours = TAIL_WINDOW_MAX_HOURS; hours >= TAIL_WINDOW_MIN_HOURS; hours--) {
     const from = tailEnd - hours * HOUR;
     if (from < fileStart) continue;   // 文件不够这么长：试更短的
@@ -87,6 +91,17 @@ export function selectEvidenceWindow(
     }
   }
   return wholeFile(series, 'NO_TAIL_STEADY', keys);
+}
+
+/**
+ * 所选时段内一个样本都没有的字段——汇总只取所选时段，这些字段不会进任务（S3-6 复核 R2：此前静默丢弃）。
+ * 整份文件时恒为空。时间口径与汇总一致（Date.parse，闭区间）。
+ */
+export function fieldsOutsideWindow(series: Record<string, SeriesPoint[]>, selection: EvidenceWindowSelection): string[] {
+  if (selection.kind !== 'tail_steady') return [];
+  const from = Date.parse(selection.start);
+  const to = Date.parse(selection.end);
+  return Object.keys(series).filter(code => !series[code].some(p => p.t >= from && p.t <= to)).sort();
 }
 
 /** 读一份导入回执的全部样本（按字段分组、时间升序；非有限值丢弃）。 */
