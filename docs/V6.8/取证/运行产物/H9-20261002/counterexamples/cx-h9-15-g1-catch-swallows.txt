@@ -1,0 +1,13 @@
+# cx-h9-15-g1-catch-swallows
+变异：G1 内层恢复 catch { /* 异常退化为空 */ }（查询失败被吞成「无违规」）
+预期转红：⑦ → 是
+门退出码：1
+[TC68-H9-STEP-EXPRESSION-NESTED] 通过 6/7 项
+  ✓ ① 嵌套建议经真实 restore 后，G1 越幅 → 按原级别（block ⇒ HARD）拦截，含别名还原
+  ✓ ② 嵌套建议幅度合规 → 不误拦（含恰在阈值上、点值、单端）
+  ✓ ③ 区间两端中一端越幅 → 拦（保守口径：两端各算、取较大幅度；单端用那一端）
+  ✓ ④ 嵌套建议参与表达式中点：中点违反 hard 规则 → 拦；合规 → 过
+  ✓ ⑤ restoration_failed / _values_not_restored / 夹边界条目不参与 G1 与中点，且不产生重复违规
+  ✓ ⑥ 扁平形态（IPC rule:checkRestored、离线导入）G1 与中点行为不变
+  ✗ ⑦ G1 查询失败不得被吞成「无违规」：结果 determinate=false 并说明 G1 未能执行（复核补）
+restored_identical=yes

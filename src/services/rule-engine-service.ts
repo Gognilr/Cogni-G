@@ -698,7 +698,9 @@ export class RuleEngineService {
       if (ends.length === 0) continue;
       items.push({ code: tg.field_code, ends });
     }
-    try {
+    // 不在此吞异常：查询失败必须抛给调用方（checkRestoredRecommendations 会置 determinate=false 并留痕），
+    // 否则「G1 没能执行」会被当成「G1 没有违规」。
+    {
       const db = getDatabase();
       const thr = (g1.upper_bound ?? 20) / 100;
       const level = this._actionToLevel(g1.hit_action);
@@ -728,7 +730,7 @@ export class RuleEngineService {
           });
         }
       }
-    } catch { /* 异常退化为空 */ }
+    }
     return out;
   }
 

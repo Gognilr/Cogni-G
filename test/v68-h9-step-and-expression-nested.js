@@ -203,6 +203,18 @@ async function main() {
       assert.strictEqual(run([{}, { field_code: '' }]).passed, true);
       assert.strictEqual(ruleEngineService.checkRestoredRecommendations(task, {}).determinate, false);
     });
+
+    check('⑦ G1 查询失败不得被吞成「无违规」：结果 determinate=false 并说明 G1 未能执行（复核补）', () => {
+      const originalPrepare = db.prepare;
+      db.prepare = function (sql) {
+        if (String(sql).includes('m.setpoint_value AS sp')) throw new Error('H9 复核注入：G1 查询失败');
+        return originalPrepare.call(this, sql);
+      };
+      let res;
+      try { res = run([flat(F.step, 90, 99)]); } finally { db.prepare = originalPrepare; }
+      assert.strictEqual(res.determinate, false, 'G1 没能执行时结论必须是「无法确定」');
+      assert.ok(/G1/.test(String(res.summary)), `摘要须说明 G1 评估异常：${res.summary}`);
+    });
   } finally {
     try { if (databaseModule && databaseModule.closeDatabase) databaseModule.closeDatabase(); } catch { /* ignore */ }
     try { fs.rmSync(userData, { recursive: true, force: true }); } catch { /* ignore */ }
