@@ -1,0 +1,30 @@
+# cx-s3-5-15-panel-previews-window-for-lims
+变异：化验回执的建任务卡也去预览末段稳态证据时段
+文件：src/renderer/pages/data-gateway/operator-import-panel.js
+改前[1]：    if (kind === 'TIMESERIES') return _loadHandoffPreview();
+改后[1]：    if (kind === 'TIMESERIES' || kind === 'LIMS') return _loadHandoffPreview();
+门 s3-5 退出码：1
+    ✓ ① 首份化验文件：逐项候选待确认；确认后同格式第二份零询问（已确认忽略的项目也不再问）
+    ✓ ① 导入：回执 / 样本 / 逐值血缘同事务；冻结的映射版本就是驱动本次导入的那一版；忽略的项目不入库
+    ✓ ② 新建任务（无证据时段）：每个化验项目取最新一条落产品层 actual_value_number；任务依据为文件来源
+    ✓ ② 逐值血缘（来源 lims_import）：LAB_RESULT / FILE，经转换边连回化验值自己的血缘，再下钻到文件行
+    ✓ ② 时滞：任务有证据时段 → 只取「对应工况落在时段内」的化验值（辛烷值滞后 60–120 分钟）
+    ✓ ②b 化验回执不套末段稳态选窗：不写证据窗 / 稳态窗 / 时序文件快照；选窗预览对化验回执返回空
+    ✓ ⑤ 补进已有任务：证据时段内没有对应化验值 → 整体拒绝，任务与交接链接零残余；已有数据的字段不被覆盖
+    ✓ ④ 渲染层不得注入字段编码 / 新字段：确认入参 schema 严格拒绝
+    ✓ ④ 本工艺没有候选字段：只能阻断，确认被服务端拒，字典 / 来源档案 / 映射版本不变（不会替操作员新建字段）
+    ✓ ④ 同格式文件里新增的化验项目只问新增那一个；未确认前直接导入被服务端拒，库内零写入
+    ✓ ③ 撤销映射版本：受影响回执与任务（经交接链接表找到）都被标记；撤销后同来源文件不再被自动复用
+    ✓ ⑦ 化验落层与时序交接同规则：sample → 中间产物层（result_code / current_value_number），source → 原料层，sink 与未绑定 → 产品层，其余设备 → 工艺层
+    ✓ ⑧ 同一字段经时序交接与经化验交接落在同一张表（分层规则只有一份实现）
+    ✓ ⑨ 化验落值回填预测台账实绩（与 RV2 同口径）；取不到具名回录人时不回填
+    ✓ ⑥ 入口：「导入 LIMS 化验文件」→ 回到三步导入视图（化验分支），不再走管理员专用的另一套 LIMS 预览
+    ✓ ⑥ 面板：第一步有「选择化验文件」；化验分支走 previewOperator → 逐项确认（走化验确认通道）→ 确认导入（带令牌）→ 完成页
+    ✓ ⑥ 面板：阻断（缺必需列等）→ 给人话原因，不出现确认导入；GwOperatorImport.pickFile('lims') 进化验选择器
+    ✓ 接线：三个新通道在 preload 有出口；化验导入提交后仍 nudge 编排器（S3-3 触发保持：原入口 + 三步导入各一次）
+    ✗ ⑤ 完成页：「用这份数据建任务 / 补进已有任务」；化验回执不预览证据时段、提交不带 window_mode、结果说明落产品层
+      AssertionError [ERR_ASSERTION]: 化验回执不得预览证据时段
+  V6.8 S3-5 化验文件纳入三步导入：18 通过，1 失败
+预期转红（任一）：⑤ 完成页 → 是
+sha256 src/renderer/pages/data-gateway/operator-import-panel.js 改前 6b9e93dd5bb5235aef99dd8f48f5749d4387221b0a1bc8c654a188ef3fbf773a / 还原后 6b9e93dd5bb5235aef99dd8f48f5749d4387221b0a1bc8c654a188ef3fbf773a
+restored_identical=yes

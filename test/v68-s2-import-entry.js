@@ -11,7 +11,7 @@
  *   ④ 高级页签改名「批量入库（不建任务）」，界面上不再出现「文件导入」页签名与相关引导话术；
  *   该挡的仍挡：
  *   ⑤ 批量入库页仍在，管理员仍可经高级数据工具到达（能力没被拿掉）；操作员依旧进不去（切页签被拉回流水线）；
- *   ⑥ 「导入 LIMS 化验文件」按钮不变（S3-5 之前保持现状）。
+ *   ⑥ 「导入 LIMS 化验文件」按钮与动作仍在（S3-5 起它进三步导入的化验分支，见 test/v68-s3-5-lims-three-step.js）。
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -101,7 +101,7 @@ const tabOf = (env) => env.context._dgActiveTab;
     assert.strictEqual(tabOf(op.env), 'pipeline', '操作员必须被拉回流水线');
   });
 
-  await test('⑥ 「导入 LIMS 化验文件」按钮与动作保持现状', async () => {
+  await test('⑥ 「导入 LIMS 化验文件」按钮与动作仍在（去向由 v68-s3-5 门守）', async () => {
     const s = boot('admin');
     s.env.window.dgSwitchTab('pipeline'); await settle();
     assert.ok(s.content.innerHTML.includes('data-act="dg.pipelinePickLims"'), 'LIMS 导入按钮应保留');

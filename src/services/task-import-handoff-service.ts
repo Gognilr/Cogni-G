@@ -39,7 +39,13 @@ export interface TaskImportHandoffResult {
   /** S3-6 复核 R2：所选时段内没有样本、因而未补入任务的字段（人话名；整份文件 / 回放为空） */
   omitted_field_names: string[];
   /** V6.8 S3-5：化验回执的落值口径说明（其余回执为 null） */
-  lab: { written: number; basis: 'LAG_ALIGNED_TO_EVIDENCE_WINDOW' | 'LATEST_SAMPLE'; evidence_window: { start: string; end: string } | null } | null;
+  lab: {
+    written: number; basis: 'LAG_ALIGNED_TO_EVIDENCE_WINDOW' | 'LATEST_SAMPLE'; evidence_window: { start: string; end: string } | null;
+    /** 每个化验项目实际落到的任务值表（与时序交接同分层规则） */
+    tables: Record<string, string>;
+    /** 预测台账实绩回填结果（取不到具名回录人时不回填） */
+    ledger: { filled: string[]; skipped: Array<{ field_code: string; reason: string }> };
+  } | null;
 }
 
 interface ReceiptRow {
@@ -408,7 +414,7 @@ export const taskImportHandoffService = {
           selection, actor: { user_id: actorId, name: actorName },
         });
         addedFieldCount = written.written;
-        labOutcome = { written: written.written, basis: selection.picks[0].basis, evidence_window: selection.evidence_window };
+        labOutcome = { written: written.written, basis: selection.picks[0].basis, evidence_window: selection.evidence_window, tables: written.tables, ledger: written.ledger };
       }
 
       const purposeNote = `\n\n导入分析目的（回执 #${batchId}）：${purpose}`;

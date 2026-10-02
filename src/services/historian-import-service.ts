@@ -103,6 +103,7 @@ import {
 } from './historian-stream-ingestion-service';
 import { SteadyAlignmentService, STEADY_ALIGNMENT_CONTRACT } from './steady-alignment-service';
 import { isProductionMode } from './runtime-mode-service';
+import { TaskLayerPlacement, lookupFieldBinding, layerForBinding, type BoundInfo } from './task-layer-placement';
 
 const log = makeLogger('HistorianImport');
 
@@ -3045,34 +3046,26 @@ export class HistorianImportService {
     },
   ): WindowAggregateLineageResult {
     const db = getDatabase();
-    interface BoundInfo { node_id: string; node_type: string; display_name: string; node_code: string | null; parent_area_code: string | null; parent_stage_code: string | null; field_name: string; unit: string | null; is_external_send: number }
-    const bindStmt = db.prepare(`
-      SELECT n.node_id, n.node_type, n.display_name, n.node_code, n.parent_area_code, n.parent_stage_code,
-             fd.field_name, fd.unit, m.is_external_send
-      FROM cp_graph_node_metrics m
-      JOIN cp_graph_nodes n ON n.node_id = m.node_id AND n.is_active = 1
-      JOIN field_dictionary fd ON fd.field_code = m.field_code
-      WHERE m.field_code = ?
-    `);
+    // 分层规则与父行创建在 task-layer-placement 里只有一份（化验文件交接共用）。
+    const placement = new TaskLayerPlacement(db, taskId);
     const fieldNameStmt = db.prepare('SELECT field_name, unit FROM field_dictionary WHERE field_code = ?');
 
-    interface UnitGroup { areaCode: string; stageCode: string; node: BoundInfo | null; fields: { code: string; name: string; unit: string | null; ext: number; st: FieldWindowStats }[] }
+    interface UnitGroup { node: BoundInfo | null; fields: { code: string; name: string; unit: string | null; ext: number; st: FieldWindowStats }[] }
     const deviceGroups = new Map<string, UnitGroup>(); // key = node_id 或 '__fallback__'
     const sourceFields: { node: BoundInfo; code: string; st: FieldWindowStats }[] = [];
     const sinkFields: { node: BoundInfo; code: string; st: FieldWindowStats }[] = [];
     const sampleFields: { node: BoundInfo; code: string; st: FieldWindowStats }[] = [];
 
     for (const [code, st] of Object.entries(stats)) {
-      const bind = bindStmt.get(code) as BoundInfo | undefined;
-      if (bind && bind.node_type === 'source') { sourceFields.push({ node: bind, code, st }); continue; }
-      if (bind && bind.node_type === 'sink') { sinkFields.push({ node: bind, code, st }); continue; }
-      if (bind && bind.node_type === 'sample') { sampleFields.push({ node: bind, code, st }); continue; }
+      const bind = lookupFieldBinding(db, code);
+      const layer = layerForBinding(bind);
+      if (bind && layer === 'raw_material') { sourceFields.push({ node: bind, code, st }); continue; }
+      if (bind && layer === 'product') { sinkFields.push({ node: bind, code, st }); continue; }
+      if (bind && layer === 'stage_result') { sampleFields.push({ node: bind, code, st }); continue; }
       const key = bind ? bind.node_id : '__fallback__';
       let g = deviceGroups.get(key);
       if (!g) {
-        g = bind
-          ? { areaCode: bind.parent_area_code || '装置区', stageCode: bind.parent_stage_code || '主工段', node: bind, fields: [] }
-          : { areaCode: '历史导入', stageCode: '未绑定测点', node: null, fields: [] };
+        g = { node: bind ?? null, fields: [] };
         deviceGroups.set(key, g);
       }
       const meta = bind ?? (fieldNameStmt.get(code) as { field_name: string; unit: string | null } | undefined);
@@ -3085,27 +3078,8 @@ export class HistorianImportService {
     let lineageResult: WindowAggregateLineageResult = { recorded: [], skipped: [] };
     db.transaction(() => {
       // 设备字段：area → stage → unit → metric_values
-      const areaIds = new Map<string, number>();
-      const stageIds = new Map<string, number>();
-      let areaIdx = 0, stageIdx = 0, unitIdx = 0;
       for (const [, g] of deviceGroups) {
-        let areaId = areaIds.get(g.areaCode);
-        if (areaId === undefined) {
-          areaId = db.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, ?, ?, ?)')
-            .run(taskId, g.areaCode, g.areaCode, areaIdx++).lastInsertRowid as number;
-          areaIds.set(g.areaCode, areaId);
-        }
-        const stageKey = `${g.areaCode}::${g.stageCode}`;
-        let stageId = stageIds.get(stageKey);
-        if (stageId === undefined) {
-          stageId = db.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, ?, ?, ?)')
-            .run(taskId, areaId, g.stageCode, g.stageCode, stageIdx++).lastInsertRowid as number;
-          stageIds.set(stageKey, stageId);
-        }
-        const unitCode = g.node ? (g.node.node_code || g.node.node_id.slice(-8)) : 'HIST_IMPORT';
-        const unitName = g.node ? g.node.display_name : '历史导入（未绑定测点）';
-        const unitId = db.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index, is_key_unit) VALUES (?, ?, ?, ?, ?, ?, 0)')
-          .run(taskId, stageId, unitCode, unitName, g.node?.node_type ?? 'unit', unitIdx++).lastInsertRowid as number;
+        const { stageId, unitId } = placement.processParents(g.node);
         for (const f of g.fields) {
           db.prepare(`
             INSERT INTO task_process_metric_values
@@ -3122,14 +3096,8 @@ export class HistorianImportService {
 
       // source 字段 → 原料 + 检验值（按节点分组）
       const historianMaterialBatch = this.materialBatchCodeForWindow(win);
-      const matIds = new Map<string, number>();
       for (const { node, code, st } of sourceFields) {
-        let matId = matIds.get(node.node_id);
-        if (matId === undefined) {
-          matId = db.prepare('INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name, material_batch_code, source_note, is_replaceable) VALUES (?, ?, ?, ?, ?, 1)')
-            .run(taskId, node.node_code || node.node_id.slice(-8), node.display_name, historianMaterialBatch, `历史导入批次 #${win.batch_id ?? '-'} / 稳态窗 #${win.window_id}`).lastInsertRowid as number;
-          matIds.set(node.node_id, matId);
-        }
+        const matId = placement.rawMaterial(node, historianMaterialBatch, `历史导入批次 #${win.batch_id ?? '-'} / 稳态窗 #${win.window_id}`);
         // V6.7 J49：窗口标准差与均值同源落表。此前只有过程值表能放 std，原料/产品/中间产物
         // 三层没有列可放 ⇒ 这些字段的 `{field}__std` 在预测侧永远缺席，模型恒判特征缺失。
         db.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, fluctuation_value, unit, is_external_send, sampled_at, data_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -3148,13 +3116,7 @@ export class HistorianImportService {
 
       // sample 字段 → 中间产物结果（挂兜底 stage：取已建任一 stage，无则建一个）
       if (sampleFields.length > 0) {
-        let stageId = (db.prepare('SELECT id FROM task_process_stages WHERE task_id = ? LIMIT 1').get(taskId) as { id: number } | undefined)?.id;
-        if (stageId === undefined) {
-          const areaId = db.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, ?, ?, 0)')
-            .run(taskId, '历史导入', '历史导入').lastInsertRowid as number;
-          stageId = db.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, ?, ?, 0)')
-            .run(taskId, areaId, '采样点', '采样点').lastInsertRowid as number;
-        }
+        const stageId = placement.sampleStage();
         for (const { node, code, st } of sampleFields) {
           db.prepare('INSERT INTO task_stage_result_values (task_id, task_process_stage_id, result_code, result_name, current_value_number, fluctuation_value, unit) VALUES (?, ?, ?, ?, ?, ?, ?)')
             .run(taskId, stageId, code, node.field_name, st.mean, st.std, node.unit);

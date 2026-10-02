@@ -1,0 +1,151 @@
+// S3-5 变异反例执行器：改源码 →（TS 则编译）→ 跑新门 → 记录红在哪条 → 逐字节还原 →（TS 则再编译）→ 校验源文件与 dist 均还原。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀]
+// 写法沿用 H10 / S3-6 的执行器：锚点里的换行按目标文件行尾自适配；每个变异只在一次运行内存在，跑完立刻还原。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const GATE = { cmd: ELECTRON, args: ['--no-sandbox', 'test/v68-s3-5-lims-three-step.js'] };
+
+const OPERATOR = ['src/services/lims-operator-import-service.ts', 'dist/services/lims-operator-import-service.js'];
+const LAB = ['src/services/lims-lab-handoff.ts', 'dist/services/lims-lab-handoff.js'];
+const HANDOFF = ['src/services/task-import-handoff-service.ts', 'dist/services/task-import-handoff-service.js'];
+const REVOKE = ['src/services/source-mapping-revocation-service.ts', 'dist/services/source-mapping-revocation-service.js'];
+const LIMS_SVC = ['src/services/lims-import-service.ts', 'dist/services/lims-import-service.js'];
+const LIMS_IPC = ['src/main/ipc/lims-import.ts', 'dist/main/ipc/lims-import.js'];
+
+const MUTATIONS = [
+  { id: 'cx-s3-5-01-confirm-writes-wrong-adapter', files: OPERATOR, build: true,
+    edits: [{ from: "      adapterKind: 'lims',\n      layout: 'table',\n      headerRow: preview.headerRowIndex + 1,", to: "      adapterKind: 'csv',\n      layout: 'table',\n      headerRow: preview.headerRowIndex + 1," }],
+    expectRed: ['① 首份化验文件'], why: '确认写下的来源档案适配器种类不对：同格式第二份文件匹配不上，又得重新询问' },
+  { id: 'cx-s3-5-02-ignored-items-not-excluded', files: LIMS_SVC, build: true,
+    edits: [{ from: '      unmapped: mappedAll.unmapped.filter(row => !isIgnored(row.itemName)),', to: '      unmapped: mappedAll.unmapped,' }],
+    expectRed: ['① 导入：回执'], why: '已确认「不导入」的化验项目仍算未映射：整份文件被「存在未映射项目」拦住，零询问落空' },
+  { id: 'cx-s3-5-03-no-mapping-freeze', files: OPERATOR, build: true,
+    edits: [{ from: '        revisionService(db).freezeImportReceipt({', to: '        if (batchId > 0) return;\n        revisionService(db).freezeImportReceipt({' }],
+    expectRed: ['① 导入：回执'], why: '导入后不冻结映射版本：回执与「驱动本次导入的那一版映射」断链，撤销时也找不到受影响回执' },
+  { id: 'cx-s3-5-04-lag-ignored', files: LAB, build: true,
+    edits: [{ from: '      const lo = startMs + lag.min * 60_000;\n      const hi = endMs + lag.max * 60_000;', to: '      const lo = startMs;\n      const hi = endMs;' }],
+    expectRed: ['② 时滞'], why: '落值时不考虑 quality_lag_configs 时滞：辛烷值取不到对应工况时段的那条化验值' },
+  { id: 'cx-s3-5-05-no-lineage-transformation', files: LAB, build: true,
+    edits: [{ from: '    if (upstream) {\n      recordTransformation({', to: '    if (false as boolean && upstream) {\n      recordTransformation({' }],
+    expectRed: ['② 逐值血缘'], why: '任务格子的血缘不连回化验值自己的血缘：无法下钻到源文件那一行' },
+  { id: 'cx-s3-5-06-lab-handled-as-timeseries', files: HANDOFF, build: true,
+    edits: [{ from: 'const isLab = sampleCount > 0 && isLimsLabReceipt(db, batchId);', to: 'const isLab = false as boolean && sampleCount > 0 && isLimsLabReceipt(db, batchId);' }],
+    expectRed: ['② 新建任务'], why: '化验回执被当成时序回执交接：化验值按「均值」落进过程层，不在产品层' },
+  { id: 'cx-s3-5-07-lab-preview-window', files: HANDOFF, build: true,
+    edits: [{ from: '    if (isLimsLabReceipt(db, batchId)) return null;', to: '    if (false as boolean) return null;' }],
+    expectRed: ['②b'], why: '选窗预览对化验回执也给出末段稳态时段：化验回执被套上不该有的证据时段' },
+  { id: 'cx-s3-5-08-lab-overwrites-existing', files: LAB, build: true,
+    edits: [{ from: "  if (conflicts.length > 0) {\n    fail('B5_TASK_FIELD_CONFLICT'", to: "  if (false as boolean) {\n    fail('B5_TASK_FIELD_CONFLICT'" }],
+    expectRed: ['⑤ 补进已有任务'], why: '补进已有任务时覆盖任务里已有的化验值' },
+  { id: 'cx-s3-5-09-revocation-misses-handoff-tasks', files: REVOKE, build: true,
+    edits: [{ from: `if (this.database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_import_handoff_links'").get()) {`, to: 'if (false as boolean) {' }],
+    expectRed: ['③ 撤销映射版本'], why: '撤销映射版本时不按交接链接表找任务：化验文件建的任务不会被标记' },
+  { id: 'cx-s3-5-10-import-skips-pending-check', files: OPERATOR, build: true,
+    edits: [{ from: "    if (plan.summary.blocked > 0 || plan.summary.needs_confirmation > 0) {\n      throw new LimsImportError('LIMS_OPERATOR_MAPPING_PENDING'", to: "    if (false as boolean) {\n      throw new LimsImportError('LIMS_OPERATOR_MAPPING_PENDING'" }],
+    expectRed: ['① 首份化验文件', '④ 同格式文件里新增', '④ 本工艺没有候选字段'], why: '服务端导入不再核对「是否还有未确认项目」：操作员可绕过确认步直接导入' },
+  { id: 'cx-s3-5-11-confirm-schema-loosened', file: LIMS_IPC[0],
+    edits: [{ from: 'const parsed = parseIpcInput(ConfirmOperatorMappingsSchema, raw); if (!parsed.ok) return parsed.result;\n    try {\n      ctx.requireAuth();\n      capabilityManager.verify(capabilityToken', to: 'const parsed = parseIpcInput(z.any() as typeof ConfirmOperatorMappingsSchema, raw); if (!parsed.ok) return parsed.result;\n    try {\n      ctx.requireAuth();\n      capabilityManager.verify(capabilityToken' }],
+    expectRed: ['④ 渲染层不得注入'], why: '化验确认通道不再使用严格 schema：渲染层可以夹带字段编码 / 新字段' },
+  { id: 'cx-s3-5-12-nudge-removed', file: LIMS_IPC[0],
+    edits: [{ from: "      mlEngineOrchestrator.nudge(parsed.data.process_code, 'lims_import');", to: '' }],
+    expectRed: ['接线：三个新通道'], why: '三步导入提交后不再 nudge 编排器（S3-3 触发丢失）' },
+  { id: 'cx-s3-5-13-entry-not-lims-branch', file: 'src/renderer/pages/page-data-gateway.js',
+    edits: [{ from: "    window.GwOperatorImport.pickFile('lims');", to: '    window.GwOperatorImport.pickFile();' }],
+    expectRed: ['⑥ 入口'], why: '「导入 LIMS 化验文件」在三步导入视图上再点时打开的是时序文件选择器，不是化验分支' },
+  { id: 'cx-s3-5-14-panel-confirm-uses-timeseries-channel', file: 'src/renderer/pages/data-gateway/operator-import-panel.js',
+    edits: [{ from: "      r = _mode === 'LIMS'\n        ? await window.api.limsImport.confirmOperatorMappings", to: "      r = false\n        ? await window.api.limsImport.confirmOperatorMappings" }],
+    expectRed: ['⑥ 面板：第一步'], why: '化验分支的逐项确认走了时序文件的确认通道（对化验文件必然失败）' },
+  { id: 'cx-s3-5-15-panel-previews-window-for-lims', file: 'src/renderer/pages/data-gateway/operator-import-panel.js',
+    edits: [{ from: "    if (kind === 'TIMESERIES') return _loadHandoffPreview();", to: "    if (kind === 'TIMESERIES' || kind === 'LIMS') return _loadHandoffPreview();" }],
+    expectRed: ['⑤ 完成页'], why: '化验回执的建任务卡也去预览末段稳态证据时段' },
+  // ── 复核第一轮（R1 分层 / R2 台账回填）──
+  { id: 'cx-s3-5-16-force-product-layer', files: LAB, build: true,
+    edits: [{ from: "  return bind ? layerForBinding(bind) : 'product';", to: "  return 'product' as TaskValueLayer;" }],
+    expectRed: ['⑦ 化验落层'], why: '化验项目一律强制落产品层：sample / source / 其余设备的化验值落错表' },
+  { id: 'cx-s3-5-17-lab-own-layering-copy', files: LAB, build: true,
+    edits: [{ from: "  return bind ? layerForBinding(bind) : 'product';", to: "  return bind ? (bind.node_type === 'sink' || bind.node_type === 'sample' ? 'product' : 'process') : 'product';" }],
+    expectRed: ['⑧ 同一字段'], why: '化验路径自带一份偏离的分层副本：同一字段经时序交接与经化验交接落在不同的表' },
+  { id: 'cx-s3-5-18-no-ledger-backfill', files: LAB, build: true,
+    edits: [{ from: "      observed_at: pick.sampled_at,\n    }, input.actor.name);", to: "      observed_at: pick.sampled_at,\n    }, null);" }],
+    expectRed: ['⑨ 化验落值回填'], why: '去掉台账回填（回录人一律当作取不到）：化验落值后预测台账实绩永远是空' },
+  { id: 'cx-s3-5-19-ledger-substitutes-actor', files: LAB, build: true,
+    edits: [{ from: "      observed_at: pick.sampled_at,\n    }, input.actor.name);", to: "      observed_at: pick.sampled_at,\n    }, input.actor.name.trim() || '系统');" }],
+    expectRed: ['⑨ 化验落值回填'], why: '取不到具名回录人时拿「系统」顶替回录人身份去回填台账' },
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+
+function runGate() {
+  const r = spawnSync(GATE.cmd, GATE.args, { cwd: ROOT, env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 * 1024 * 1024 });
+  const all = ((r.stdout || '') + (r.stderr || '')).split(/\r?\n/);
+  const lines = [];
+  all.forEach((l, i) => { if (/^\s+[✓✗] /.test(l)) { lines.push(l); if (l.includes('✗') && all[i + 1]) lines.push('    ' + all[i + 1].trim().slice(0, 240)); } });
+  const tail = all.filter(l => /V6\.8 S3-5 化验文件纳入三步导入/.test(l));
+  return { gate: 's3-5', code: r.status, lines: [...lines, ...tail] };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  const files = m.files ? [m.files[0]] : [m.file];
+  const dists = m.files ? [m.files[1]] : [];
+  const tracked = [...files, ...dists].map(f => path.join(ROOT, f));
+  const before = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const originals = Object.fromEntries(tracked.map(f => [f, fs.readFileSync(f)]));
+  const target = path.join(ROOT, files[0]);
+  const text = originals[target].toString('utf8');
+  let mutated = text;
+  for (const e of m.edits) {
+    // 行尾自适配：先按 LF 找，找不到再按 CRLF（部分文件行尾混用）
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length === 2);
+    if (variants.length === 0 || (variants.length === 2 && variants[0].from !== variants[1].from)) {
+      throw new Error(`${m.id}：锚点不唯一或不存在：${e.from.slice(0, 70)}`);
+    }
+    mutated = mutated.replace(variants[0].from, () => variants[0].to);
+  }
+  const results = [];
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    if (m.build) build();
+    results.push(runGate());
+  } finally {
+    fs.writeFileSync(target, originals[target]);
+    if (m.build) build();
+  }
+  const after = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const restored = tracked.every(f => before[f] === after[f]);
+  const anyRed = results.some(r => r.code !== 0);
+  const redAtExpected = anyRed && m.expectRed.some(e => results.some(r => r.code !== 0 && r.lines.some(l => l.includes('✗') && l.includes(e))));
+  const record = [
+    `# ${m.id}`,
+    `变异：${m.why}`,
+    `文件：${files[0]}${m.build ? '（含 tsc 重编译）' : ''}`,
+    ...m.edits.flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    ...results.flatMap(r => [`门 ${r.gate} 退出码：${r.code}`, ...r.lines.map(l => '  ' + l)]),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    ...tracked.map(f => `sha256 ${path.relative(ROOT, f).replace(/\\/g, '/')} 改前 ${before[f]} / 还原后 ${after[f]}`),
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

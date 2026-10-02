@@ -1,0 +1,30 @@
+# cx-s3-5-01-confirm-writes-wrong-adapter
+变异：确认写下的来源档案适配器种类不对：同格式第二份文件匹配不上，又得重新询问
+文件：src/services/lims-operator-import-service.ts（含 tsc 重编译）
+改前[1]：      adapterKind: 'lims',⏎      layout: 'table',⏎      headerRow: preview.headerRowIndex + 1,
+改后[1]：      adapterKind: 'csv',⏎      layout: 'table',⏎      headerRow: preview.headerRowIndex + 1,
+门 s3-5 退出码：1
+    ✓ ④ 渲染层不得注入字段编码 / 新字段：确认入参 schema 严格拒绝
+    ✓ ④ 本工艺没有候选字段：只能阻断，确认被服务端拒，字典 / 来源档案 / 映射版本不变（不会替操作员新建字段）
+    ✗ ① 首份化验文件：逐项候选待确认；确认后同格式第二份零询问（已确认忽略的项目也不再问）
+      AssertionError [ERR_ASSERTION]: 确认后同一份文件不再有待确认项
+    ✗ ① 导入：回执 / 样本 / 逐值血缘同事务；冻结的映射版本就是驱动本次导入的那一版；忽略的项目不入库
+      LimsImportError: 仍有化验项目没有完成确认，请先在第二步逐项确认后再导入
+    ✗ ② 新建任务（无证据时段）：每个化验项目取最新一条落产品层 actual_value_number；任务依据为文件来源
+      Error: 导入回执编号无效
+    ✗ ② 逐值血缘（来源 lims_import）：LAB_RESULT / FILE，经转换边连回化验值自己的血缘，再下钻到文件行
+      TypeError: Cannot read properties of undefined (reading 'file_sha256')
+    ✗ ② 时滞：任务有证据时段 → 只取「对应工况落在时段内」的化验值（辛烷值滞后 60–120 分钟）
+      Error: 导入回执编号无效
+    ✗ ②b 化验回执不套末段稳态选窗：不写证据窗 / 稳态窗 / 时序文件快照；选窗预览对化验回执返回空
+      TypeError: Cannot read properties of undefined (reading 's')
+    ✗ ⑤ 补进已有任务：证据时段内没有对应化验值 → 整体拒绝，任务与交接链接零残余；已有数据的字段不被覆盖
+      AssertionError [ERR_ASSERTION]: The validation function is expected to return "true". Received false
+    ✗ ④ 同格式文件里新增的化验项目只问新增那一个；未确认前直接导入被服务端拒，库内零写入
+      AssertionError [ERR_ASSERTION]: 已确认的辛烷值复用，只问新增的那一项
+    ✗ ③ 撤销映射版本：受影响回执与任务（经交接链接表找到）都被标记；撤销后同来源文件不再被自动复用
+      AssertionError [ERR_ASSERTION]: 两份化验回执都用了这一版映射
+预期转红（任一）：① 首份化验文件 → 是
+sha256 src/services/lims-operator-import-service.ts 改前 e0a3d7d9a6afdaa46bf80264ff359de72e55a15583bdf859d50f15251d6c19d8 / 还原后 e0a3d7d9a6afdaa46bf80264ff359de72e55a15583bdf859d50f15251d6c19d8
+sha256 dist/services/lims-operator-import-service.js 改前 e28b0e215cc621ca0f664293c442429bd5abaa1130b64de6febc0aac1ff2d712 / 还原后 e28b0e215cc621ca0f664293c442429bd5abaa1130b64de6febc0aac1ff2d712
+restored_identical=yes
