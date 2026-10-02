@@ -153,6 +153,13 @@ export class SourceMappingRevocationService {
         FROM task_file_evidence_snapshots s JOIN analysis_tasks t ON t.id=s.task_id
         WHERE s.import_batch_id IN (${placeholders})`).all(...batchIds) as Array<{ task_id: number; task_name: string; batch_id: number }>);
     }
+    // V6.8 S3-5：化验文件建 / 补进任务不发时序文件快照，任务与回执的关联只在交接链接表里——
+    // 撤销映射版本时这些任务同样要被标记（沿用 B3 口径，不能因为没有快照就漏标）。
+    if (this.database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_import_handoff_links'").get()) {
+      add(this.database.prepare(`SELECT DISTINCT h.task_id, t.task_name, h.batch_id
+        FROM task_import_handoff_links h JOIN analysis_tasks t ON t.id=h.task_id
+        WHERE h.batch_id IN (${placeholders})`).all(...batchIds) as Array<{ task_id: number; task_name: string; batch_id: number }>);
+    }
     const steadyColumns = new Set((this.database.prepare('PRAGMA table_info(steady_state_windows)').all() as Array<{ name: string }>).map(row => row.name));
     if (steadyColumns.has('task_id') && steadyColumns.has('batch_id')) {
       add(this.database.prepare(`SELECT DISTINCT w.task_id, t.task_name, w.batch_id

@@ -493,12 +493,19 @@ function _dgPipelineLimsHtml() {
     '</div>' + (blocked ? '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('当前不可导入：{reason}。请修复后重新预览。', { reason: blockReason })) + '</div>' : '') +
   '</div>';
 }
-window.dgPipelinePickLims = async function () {
-  await _dgEnsureLimsFields();
-  var picked = await window.api.limsImport.pickFile();
-  if (!picked || !picked.ok || !picked.data) return;
-  _dgPipelineLimsPreview = { filePath: picked.data, ok: true, data: null };
-  await window.dgPipelineRefreshLimsPreview();
+// V6.8 S3-5（复审 F5 后半）：「导入 LIMS 化验文件」与「导入时序文件」同一做法——进三步导入视图的化验分支
+// （选化验文件 → 看识别摘要、首次点选化验项目对应的字段 → 确认导入 → 建任务 / 补进已有任务），
+// 不再走管理员专用的另一套 LIMS 预览会话。已经在三步导入视图上再点，直接打开化验文件选择器。
+window.dgPipelinePickLims = function () {
+  var alreadyThere = _dgActiveTab === 'pipeline' && _dgPipelineView === 'operator' && !!document.getElementById('dgOperatorImportHost');
+  _dgActiveTab = 'pipeline';
+  _dgPipelineView = 'operator';
+  try { window.localStorage.setItem(_DG_PIPELINE_VIEW_LS_KEY, 'operator'); } catch (e) { /* 隐私模式等：不持久化 */ }
+  if (alreadyThere && window.GwOperatorImport && typeof window.GwOperatorImport.pickFile === 'function') {
+    window.GwOperatorImport.pickFile('lims');
+    return;
+  }
+  renderDataGateway();
 };
 window.dgPipelineRefreshLimsPreview = async function () {
   if (!_dgPipelineLimsPreview || !_dgPipelineLimsPreview.filePath) return;

@@ -56,6 +56,15 @@ export interface LimsImportInput {
   operatorName: string;
   sourceDeclaredAt?: string | null;
   processCode?: string | null;
+  /**
+   * V6.8 S3-5：操作员在三步导入里明确选择「不导入」的化验项目（服务端从来源档案的忽略记录读出，
+   * 不接受渲染层传入）。这些项目的记录既不入库也不算「未映射」。
+   */
+  ignoredItems?: readonly string[];
+  /** V6.8 S3-5：与回执 / 样本 / 血缘同一个事务内调用（冻结映射版本等必须同事务落库的事实）。 */
+  onCommitted?: (batchId: number) => void;
+  /** V6.8 S3-5：操作者数据库主键（IPC 从会话注入）。 */
+  operatorUserId?: number;
 }
 
 export interface LimsImportResult {
@@ -111,6 +120,7 @@ export class LimsImportService {
     filePath: string,
     mappings: Record<string, LabItemMapping>,
     processCode?: string | null,
+    ignoredItems?: readonly string[],
   ): Promise<LimsImportPreview> {
     const parsed = await limsFileAdapter.parseLocalFile(filePath);
     const validation = limsFileAdapter.validateSchema(parsed);
@@ -171,7 +181,15 @@ export class LimsImportService {
       }
     }
 
-    const mapped = limsFileAdapter.mapFields(parsed, effectiveMappings, { validation });
+    const mappedAll = limsFileAdapter.mapFields(parsed, effectiveMappings, { validation });
+    // S3-5：被操作员明确忽略的化验项目从「未映射」里剔除（既不入库，也不拖低映射覆盖率）。
+    const ignored = new Set((ignoredItems ?? []).map(item => String(item).normalize('NFKC').trim().toUpperCase()));
+    const isIgnored = (name: string): boolean => ignored.has(String(name).normalize('NFKC').trim().toUpperCase());
+    const mapped: LimsMappedResult = ignored.size === 0 ? mappedAll : {
+      ...mappedAll,
+      unmapped: mappedAll.unmapped.filter(row => !isIgnored(row.itemName)),
+      unmappedItemCounts: mappedAll.unmappedItemCounts.filter(item => !isIgnored(item.itemName)),
+    };
     const { sha256 } = readFileWithSha(filePath);
     return {
       fileName: path.basename(filePath), fileSha256: sha256, validation, mapped,
@@ -192,7 +210,7 @@ export class LimsImportService {
   async importFile(input: LimsImportInput): Promise<LimsImportResult> {
     const filePath = String(input?.filePath ?? '').trim();
     if (!filePath) throw new LimsImportError('LIMS_IMPORT_INVALID', 'filePath 不能为空');
-    const preview = await this.preview(filePath, input.mappings, input.processCode);
+    const preview = await this.preview(filePath, input.mappings, input.processCode, input.ignoredItems);
     if (!preview.validation.ok) throw new LimsImportError('LIMS_SCHEMA_INVALID', preview.validation.errors.join('；'));
     if (!preview.quality.assessable || preview.quality.qualityScore === null) {
       throw new LimsImportError('LIMS_QUALITY_UNASSESSABLE', '文件没有任何可评分的有效化验读数，已阻断正式导入');
@@ -207,7 +225,13 @@ export class LimsImportService {
 
     const declaration = normalizeSourceDeclaration({ operatorName: input.operatorName, sourceDeclaredAt: input.sourceDeclaredAt });
     const duplicate = findReceiptBySha(preview.fileSha256);
-    if (duplicate) throw new LimsImportError('LIMS_FILE_ALREADY_IMPORTED', `该 LIMS 文件已于 ${duplicate.imported_at} 导入（批次 ${duplicate.batch_id}）`);
+    if (duplicate) {
+      // S3-5：带上已有回执编号，三步导入据此接回那份回执的完成页（建任务 / 补进已有任务），同时序文件的 Z1 ㉑ 口径。
+      throw Object.assign(
+        new LimsImportError('LIMS_FILE_ALREADY_IMPORTED', `该 LIMS 文件已于 ${duplicate.imported_at} 导入（批次 ${duplicate.batch_id}）`),
+        { duplicateBatchId: Number(duplicate.batch_id), duplicateImportedAt: String(duplicate.imported_at) },
+      );
+    }
 
     const db = getDatabase();
     const seen = new Set<string>();
@@ -223,6 +247,8 @@ export class LimsImportService {
       }
     }
 
+    // S3-5：回执、样本、逐值血缘与（可选的）映射冻结同一事务提交——要么整份文件落库、要么一行都不落。
+    return db.transaction((): LimsImportResult => {
     const batchId = writeImportReceipt({
       fileName: preview.fileName, fileSha256: preview.fileSha256, rowCount: preview.mapped.records.length,
       timeFrom: preview.timeRange.from, timeTo: preview.timeRange.to, status: 'imported',
@@ -233,13 +259,11 @@ export class LimsImportService {
     const insert = db.prepare(`INSERT INTO historian_samples (batch_id, field_code, sampled_at, value, data_origin)
       VALUES (?, ?, ?, ?, COALESCE((SELECT data_origin FROM historian_import_batches WHERE batch_id=?), 'LEGACY_EXISTING'))`);
     const inserted: Array<{ id: number; record: LabRecord }> = [];
-    db.transaction(() => {
-      for (const record of preview.mapped.records) {
-        const result = insert.run(batchId, record.fieldCode, record.sampledAt, record.value, batchId);
-        if (result.changes !== 1) throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `化验值未能落库：${record.fieldCode} @ ${record.sampledAt}`);
-        inserted.push({ id: Number(result.lastInsertRowid), record });
-      }
-    })();
+    for (const record of preview.mapped.records) {
+      const result = insert.run(batchId, record.fieldCode, record.sampledAt, record.value, batchId);
+      if (result.changes !== 1) throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `化验值未能落库：${record.fieldCode} @ ${record.sampledAt}`);
+      inserted.push({ id: Number(result.lastInsertRowid), record });
+    }
 
     let lineageRecorded = 0;
     for (const row of inserted) {
@@ -255,7 +279,9 @@ export class LimsImportService {
       lineageRecorded++;
     }
 
+    if (input.onCommitted) input.onCommitted(batchId);
     return { batchId, inserted: inserted.length, lineageRecorded, fileSha256: preview.fileSha256, timeRange: preview.timeRange, quality: preview.quality };
+    })();
   }
 
   /** G4 的生产数据入口：只返回来自 LIMS_FILE_EXPORT 的逐值记录，绝不把 DCS 时序误当化验值。 */

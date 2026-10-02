@@ -60,6 +60,14 @@
   var _factsCommitting = false;
   var _factsResult = null;       // commitFacts() 成功后的结果
 
+  // LIMS 分支（V6.8 S3-5）：化验文件，沿用来源档案 + 映射版本口径（首次点选、确认后零询问、可撤销）
+  var _limsPreview = null;       // limsImport.previewOperator() 返回：与时序预览同形的 automaticMapping + 文件概况
+  var _limsImporting = false;
+  var _limsReport = null;        // limsImport.importOperator() 成功后的结果
+
+  /** 当前分支用来逐项确认的预览（时序 = 历史预览；化验 = 化验预览）。 */
+  function _mappingPreview() { return _mode === 'LIMS' ? _limsPreview : _tsPreview; }
+
   // B5：只把回执编号和表单进度放本机 localStorage，不保存原始文件路径或样本内容。
   var _taskHandoff = _emptyTaskHandoff();
   var _recoveryNotice = '';
@@ -127,11 +135,14 @@
 
   function _persistReceiptDraft() {
     var batchId = _mode === 'TIMESERIES' && _tsReport ? Number(_tsReport.batchId)
+      : _mode === 'LIMS' && _limsReport ? Number(_limsReport.batchId)
       : _mode === 'FACTS' && _factsResult ? Number(_factsResult.receiptId) : 0;
     if (!batchId) return;
     var handoff = _taskHandoff || _emptyTaskHandoff();
     var summary = _mode === 'TIMESERIES'
       ? { insertedSamples: Number(_tsReport.insertedSamples) || 0, unmappedCount: (_tsReport.unmappedTags || []).length }
+      : _mode === 'LIMS'
+      ? { inserted: Number(_limsReport.inserted) || 0 }
       : { created: Number(_factsResult.created) || 0, reused: Number(_factsResult.reused) || 0, updated: Number(_factsResult.updated) || 0 };
     var draft = {
       version: 1,
@@ -155,7 +166,7 @@
     var draft = null;
     try { draft = JSON.parse(window.localStorage && window.localStorage.getItem(_recoveryKey) || 'null'); } catch (e) { draft = null; }
     if (!draft || draft.version !== 1 || !Number.isSafeInteger(Number(draft.batchId))
-      || !['TIMESERIES', 'FACTS'].includes(draft.mode) || !draft.processCode) return;
+      || !['TIMESERIES', 'FACTS', 'LIMS'].includes(draft.mode) || !draft.processCode) return;
     var detail = null;
     try { detail = await window.api.historian.getBatchDetail(Number(draft.batchId)); } catch (e) { detail = null; }
     if (!detail || !detail.ok || !detail.data || !detail.data.batch) {
@@ -178,6 +189,12 @@
         batchId: Number(batch.batch_id),
         insertedSamples: sampleCount || Number(draft.summary && draft.summary.insertedSamples) || 0,
         unmappedTags: Array.from({ length: Math.min(unmappedCount, 1000) }, function () { return {}; }),
+      };
+    } else if (draft.mode === 'LIMS') {
+      var limsFields = Array.isArray(detail.data.fields) ? detail.data.fields : [];
+      _limsReport = {
+        batchId: Number(batch.batch_id),
+        inserted: limsFields.reduce(function (sum, row) { return sum + (Number(row.sample_count) || 0); }, 0) || Number(draft.summary && draft.summary.inserted) || 0,
       };
     } else {
       var factSummary = draft.summary || {};
@@ -229,6 +246,9 @@
     _factsPreview = null;
     _factsCommitting = false;
     _factsResult = null;
+    _limsPreview = null;
+    _limsImporting = false;
+    _limsReport = null;
     _taskHandoff = _emptyTaskHandoff();
     _escalated = Object.create(null);
     _bindingFingerprint = false;
@@ -257,7 +277,7 @@
       _processGateHtml() +
       (_recoveryNotice ? '<div class="data-panel" style="margin-bottom:10px;color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(_recoveryNotice) + '</div>' : '') +
       _step1Html() +
-      (_mode && !_tsReport && !_factsResult ? _step2Html() : '') +
+      (_mode && !_tsReport && !_factsResult && !_limsReport ? _step2Html() : '') +
       (_canShowStep3() ? _step3Html() : '');
   }
 
@@ -295,7 +315,10 @@
   function _step1Html() {
     var disabled = !_process;
     var body = '<button class="gw-btn primary" ' + (disabled ? 'disabled' : '') + ' ' + gwAction('op.pickFile') + '>' +
-      escapeHtml(t('选择文件')) + '</button>';
+      escapeHtml(t('选择文件')) + '</button> ' +
+      // V6.8 S3-5：化验文件是三步导入的第二种类型——同样先选文件、看摘要、只处理例外后确认
+      '<button class="gw-btn" ' + (disabled ? 'disabled' : '') + ' ' + gwAction('op.pickLimsFile') + '>' +
+      escapeHtml(t('选择化验文件')) + '</button>';
     if (_fileName) {
       body += ' <span class="mono" style="margin-left:8px;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
         escapeHtml(_fileName) + '</span>';
@@ -329,6 +352,7 @@
       }));
     }
     if (_mode === 'TIMESERIES') return _stepShellHtml(2, t('系统处理摘要'), _tsSummaryHtml());
+    if (_mode === 'LIMS') return _stepShellHtml(2, t('系统处理摘要'), _limsSummaryHtml());
     if (_mode === 'FACTS') return _stepShellHtml(2, t('系统处理摘要'), _factsSummaryHtml());
     return '';
   }
@@ -438,10 +462,12 @@
         unitHtml + actionHtml +
       '</div>';
     }).join('');
-    var hasProfile = !!(_tsPreview && _tsPreview.automaticMapping && _tsPreview.automaticMapping.plan
-      && _tsPreview.automaticMapping.plan.source_profile);
+    var activePreview = _mappingPreview();
+    var hasProfile = !!(activePreview && activePreview.automaticMapping && activePreview.automaticMapping.plan
+      && activePreview.automaticMapping.plan.source_profile);
+    var isLims = _mode === 'LIMS';
     var timezoneOptions = ['Asia/Shanghai', 'Asia/Tokyo', 'UTC'].map(function (zone) { return { value: zone, label: zone }; });
-    var timezoneHtml = hasProfile ? '' :
+    var timezoneHtml = (hasProfile || isLims) ? '' :
       '<div style="margin-top:8px"><label style="font-size:calc(12px*var(--font-scale));display:flex;align-items:center;gap:4px">' +
         escapeHtml(t('源文件时区')) +
         gwSelect({ id: 'opTzMapping', value: _tsTimezone, options: timezoneOptions, attrs: gwAction.on('change', 'op.setTimezone') }) +
@@ -450,10 +476,10 @@
       ? '<div style="margin-top:8px;color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('已选择停止，本次文件不会写入映射或导入。')) + '</div>'
       : '';
     return '<div class="data-panel" style="margin-top:8px;padding:10px 12px">' +
-      '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:4px">' + escapeHtml(t('确认表头和来源单位')) + '</div>' +
-      '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-bottom:6px">' + escapeHtml(t('字段候选来自系统建议；确认后，同一表头会自动复用。')) + '</div>' +
+      '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:4px">' + escapeHtml(isLims ? t('确认化验项目对应的字段和单位') : t('确认表头和来源单位')) + '</div>' +
+      '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-bottom:6px">' + escapeHtml(isLims ? t('字段候选来自系统建议；确认后，同格式的化验文件会自动复用。') : t('字段候选来自系统建议；确认后，同一表头会自动复用。')) + '</div>' +
       rows + timezoneHtml + stopNote +
-      '<div style="margin-top:10px"><button class="gw-btn primary" ' + (_tsMappingConfirming || !_tsPreview || !_tsPreview.automaticMapping || !_tsPreview.automaticMapping.plan || _tsPreview.automaticMapping.plan.summary.blocked !== 0 || !_operatorChoicesReady(decisions) || _tsMappingStopped ? 'disabled ' : '') + gwAction('op.confirmOperatorMappings') + '>' +
+      '<div style="margin-top:10px"><button class="gw-btn primary" ' + (_tsMappingConfirming || !activePreview || !activePreview.automaticMapping || !activePreview.automaticMapping.plan || activePreview.automaticMapping.plan.summary.blocked !== 0 || !_operatorChoicesReady(decisions) || _tsMappingStopped ? 'disabled ' : '') + gwAction('op.confirmOperatorMappings') + '>' +
         escapeHtml(_tsMappingConfirming ? t('正在保存确认…') : t('确认并复用映射')) + '</button></div>' +
     '</div>';
   }
@@ -492,7 +518,8 @@
   //  · 名称/别名只命中一个候选；或
   //  · 按工艺字段排序的第一名分数 ≥3（至少一条线索）且严格领先第二名。
   function _seedDefaultChoices() {
-    var plan = _tsPreview && _tsPreview.automaticMapping && _tsPreview.automaticMapping.plan;
+    var seedPreview = _mappingPreview();
+    var plan = seedPreview && seedPreview.automaticMapping && seedPreview.automaticMapping.plan;
     if (!plan) return;
     plan.decisions.forEach(function (decision) {
       if (decision.disposition !== 'NEEDS_CONFIRMATION' || _tsChoices[decision.raw_tag]) return;
@@ -584,8 +611,9 @@
     if (codes.SOURCE_PROFILE_STRONG_FINGERPRINT_REQUIRED) {
       // B2：这一条不是"去别处补配置"，而是就地认领——指纹是本次文件的**客观事实**，
       // 不是需要人去想的政策，所以不该把人赶到另一个页面重填一遍。
-      var cands = (_tsPreview && _tsPreview.automaticMapping && _tsPreview.automaticMapping.plan
-        && _tsPreview.automaticMapping.plan.source_profile_candidates) || [];
+      var remedyPreview = _mappingPreview();
+      var cands = (remedyPreview && remedyPreview.automaticMapping && remedyPreview.automaticMapping.plan
+        && remedyPreview.automaticMapping.plan.source_profile_candidates) || [];
       if (cands.length === 1) {
         items.push({
           text: t('来源档案「{name}」还没有记住这份表头的样子。认领一次之后，同结构的文件都会自动匹配到它。', {
@@ -741,12 +769,20 @@
       return !!(automatic && automatic.status === 'READY' && plan
         && plan.summary.blocked === 0 && plan.summary.needs_confirmation === 0);
     }
+    if (_mode === 'LIMS') {
+      if (_limsReport) return true;
+      var limsAutomatic = _limsPreview && _limsPreview.automaticMapping;
+      var limsPlan = limsAutomatic && limsAutomatic.plan;
+      return !!(limsAutomatic && limsAutomatic.status === 'READY' && limsPlan
+        && limsPlan.summary.blocked === 0 && limsPlan.summary.needs_confirmation === 0);
+    }
     if (_mode === 'FACTS') return !!(_factsResult || (_factsPreview && _factsPreview.canCommit));
     return false;
   }
 
   function _step3Html() {
     if (_mode === 'TIMESERIES') return _stepShellHtml(3, t('确认导入'), _tsConfirmHtml());
+    if (_mode === 'LIMS') return _stepShellHtml(3, t('确认导入'), _limsConfirmHtml());
     if (_mode === 'FACTS') return _stepShellHtml(3, t('确认导入'), _factsConfirmHtml());
     return '';
   }
@@ -777,6 +813,73 @@
             escapeHtml(t('处理未映射位号')) + '</button></div>'
         : '') +
       _taskHandoffHtml(Number(rep.batchId), 'TIMESERIES') +
+      '<div style="margin-top:8px"><button class="gw-btn" ' + gwAction('op.startOver') + '>' + escapeHtml(t('继续导入下一份文件')) + '</button></div>' +
+    '</div>';
+  }
+
+  // ── V6.8 S3-5：化验文件分支 ──────────────────────────────────────────────
+  function _limsSummaryHtml() {
+    var pv = _limsPreview;
+    if (!pv) return '';
+    var am = pv.automaticMapping;
+    if (!am) {
+      return '<div style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(t('系统未能生成映射决策，请重新选择文件。')) + '</div>';
+    }
+    if (am.status === 'BLOCKED') {
+      return '<div style="color:var(--danger,var(--color-legacy-dc2626));line-height:1.6">' +
+        escapeHtml(t('本次文件暂无法自动处理：{r}', { r: am.blockReason || t('未知原因') })) +
+      '</div>';
+    }
+    var plan = am.plan;
+    if (!plan) return '';
+    var s = plan.summary;
+    var overview = pv.summary || {};
+    var range = overview.timeRange || {};
+    var profileText = plan.source_profile
+      ? t('已匹配来源档案：{name}', { name: plan.source_profile.source_system_name || plan.source_profile.source_system_code })
+      : t('未匹配到已发布的来源档案');
+    var head = '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.7;margin-bottom:8px">' +
+      escapeHtml(profileText) + '<br>' +
+      escapeHtml(t('文件共 {records} 条化验记录，涉及 {items} 个化验项目、{samples} 个样品；采样时间 {from} 至 {to}', {
+        records: Number(overview.recordCount) || 0, items: Number(overview.itemCount) || 0, samples: Number(overview.sampleCount) || 0,
+        from: _handoffTime(range.from), to: _handoffTime(range.to),
+      })) +
+      (Array.isArray(pv.warnings) ? pv.warnings.map(function (w) {
+        return '<br><span style="color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(w) + '</span>';
+      }).join('') : '') +
+    '</div>';
+    var needsConfirm = plan.decisions.filter(function (d) { return d.disposition === 'NEEDS_CONFIRMATION'; });
+    var blockedList = plan.decisions.filter(function (d) { return d.disposition === 'BLOCKED'; });
+    var body = head + _countCardsHtml(s.auto_apply, s.needs_confirmation, s.blocked);
+    if (s.ignored) {
+      body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
+        escapeHtml(t('已按此前确认忽略 {n} 个化验项目（不导入、不询问）', { n: s.ignored })) + '</div>';
+    }
+    if (needsConfirm.length) body += _operatorConfirmationHtml(needsConfirm);
+    if (blockedList.length) body += _decisionListHtml(t('以下化验项目已被阻断，无法自动处理'), blockedList, false);
+    return body;
+  }
+
+  function _limsConfirmHtml() {
+    if (_limsReport) return _limsReceiptHtml();
+    return '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);margin-bottom:8px">' +
+      escapeHtml(t('将按已确认的化验项目对应关系写入历史库；建任务时再按采样时间与时滞落到任务的产品层。')) + '</div>' +
+    '<button class="gw-btn primary" ' + (_limsImporting ? 'disabled' : '') + ' ' + gwAction('op.confirmLimsImport') + '>' +
+      escapeHtml(_limsImporting ? t('导入中…') : t('确认导入')) +
+    '</button>';
+  }
+
+  function _limsReceiptHtml() {
+    var rep = _limsReport;
+    return '<div style="border:1px solid var(--success,var(--color-legacy-16a34a));border-radius:8px;padding:10px 12px">' +
+      '<div style="font-weight:600;color:var(--success,var(--color-legacy-16a34a));margin-bottom:6px">' +
+        escapeHtml(rep.duplicateImportedAt
+          ? t('该文件已导入过（回执 #{id}，{time}），以下操作基于这份已有回执', { id: rep.batchId, time: rep.duplicateImportedAt })
+          : t('导入完成（回执 #{id}）', { id: rep.batchId })) + '</div>' +
+      '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
+        escapeHtml(t('入库化验记录 {n} 条', { n: Number(rep.inserted) || 0 })) +
+      '</div>' +
+      _taskHandoffHtml(Number(rep.batchId), 'LIMS') +
       '<div style="margin-top:8px"><button class="gw-btn" ' + gwAction('op.startOver') + '>' + escapeHtml(t('继续导入下一份文件')) + '</button></div>' +
     '</div>';
   }
@@ -881,6 +984,9 @@
         (h.result.linked_only
           ? '<div style="font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706));margin-top:4px">' + escapeHtml(t('受控生产事实已关联回执；该类文件不含工况测点数值，分析前需有工况或化验数据。')) + '</div>'
           : '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:4px">' + escapeHtml(t('已补入 {n} 个字段；文件来源证据仍标为未核验。', { n: h.result.added_field_count || 0 })) + '</div>') +
+        (h.result.lab
+          ? '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:2px">' + escapeHtml(t('已按采样时间与时滞把 {n} 个化验项目落入任务产品层。', { n: h.result.lab.written || 0 })) + '</div>'
+          : '') +
         (h.result.evidence_window
           ? '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:2px">' + escapeHtml(t('证据时段：{start} — {end}', {
             start: _handoffTime(h.result.evidence_window.start), end: _handoffTime(h.result.evidence_window.end) })) + '</div>'
@@ -914,7 +1020,9 @@
       '</div>' +
       (kind === 'FACTS'
         ? '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('受控生产事实会关联回执，不会伪装成工况测点数值。')) + '</div>'
-        : _handoffWindowHtml(h)) +
+        : kind === 'LIMS'
+          ? '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('化验值按采样时间与各项目的时滞落到任务的产品层；不取末段稳态时段，也不会创建稳态窗。')) + '</div>'
+          : _handoffWindowHtml(h)) +
       (h.mode === 'attach'
         ? '<div style="margin-top:8px">' + (h.loading
           ? escapeHtml(t('正在读取可编辑的草稿任务…'))
@@ -1041,6 +1149,8 @@
     },
     'op.bindFingerprint': function () { _bindFingerprint(); },
     'op.pickFile': function () { _pickFile(); },
+    'op.pickLimsFile': function () { _pickLimsFile(); },
+    'op.confirmLimsImport': function () { _confirmLimsImport(); },
     'op.confirmOperatorMappings': function () { _confirmOperatorMappings(); },
     'op.confirmImport': function () { _confirmImport(); },
     'op.confirmFacts': function () { _confirmFacts(); },
@@ -1104,7 +1214,8 @@
   }
 
   function _operatorDecision(rawTag) {
-    var plan = _tsPreview && _tsPreview.automaticMapping && _tsPreview.automaticMapping.plan;
+    var decisionPreview = _mappingPreview();
+    var plan = decisionPreview && decisionPreview.automaticMapping && decisionPreview.automaticMapping.plan;
     var items = plan && plan.decisions || [];
     for (var i = 0; i < items.length; i++) if (items[i].raw_tag === rawTag) return items[i];
     return null;
@@ -1117,7 +1228,8 @@
   }
 
   async function _confirmOperatorMappings() {
-    var automatic = _tsPreview && _tsPreview.automaticMapping;
+    var currentPreview = _mappingPreview();
+    var automatic = currentPreview && currentPreview.automaticMapping;
     var plan = automatic && automatic.plan;
     if (_tsMappingConfirming || !plan || automatic.status !== 'READY' || plan.summary.blocked > 0) return;
     var decisions = plan.decisions.filter(function (decision) { return decision.disposition === 'NEEDS_CONFIRMATION'; });
@@ -1151,13 +1263,16 @@
     _tsMappingConfirming = true;
     _paint();
     var r = null;
+    var confirmPayload = {
+      file_path: _filePath,
+      process_code: _process,
+      default_timezone: _tsTimezone,
+      choices: choices,
+    };
     try {
-      r = await window.api.sourceProfile.confirmOperatorMappings({
-        file_path: _filePath,
-        process_code: _process,
-        default_timezone: _tsTimezone,
-        choices: choices,
-      }, token);
+      r = _mode === 'LIMS'
+        ? await window.api.limsImport.confirmOperatorMappings(confirmPayload, token)
+        : await window.api.sourceProfile.confirmOperatorMappings(confirmPayload, token);
     } catch (e) { r = null; }
     _tsMappingConfirming = false;
     if (!r || !r.ok || !r.data || !r.data.preview) {
@@ -1165,17 +1280,91 @@
       _paint();
       return;
     }
-    _tsPreview = r.data.preview;
+    if (_mode === 'LIMS') _limsPreview = r.data.preview; else _tsPreview = r.data.preview;
     _tsChoices = Object.create(null);
     _seedDefaultChoices();
-    var updatedPlan = _tsPreview.automaticMapping && _tsPreview.automaticMapping.plan;
-    if (updatedPlan && updatedPlan.source_profile && updatedPlan.source_profile.default_timezone) {
+    var refreshedPreview = _mappingPreview();
+    var updatedPlan = refreshedPreview.automaticMapping && refreshedPreview.automaticMapping.plan;
+    if (_mode !== 'LIMS' && updatedPlan && updatedPlan.source_profile && updatedPlan.source_profile.default_timezone) {
       _tsTimezone = updatedPlan.source_profile.default_timezone;
     }
     if (updatedPlan && updatedPlan.summary.blocked === 0 && updatedPlan.summary.needs_confirmation === 0) {
       _tsUnitsConfirmed = true;
       showToast(t('映射已确认。后续同结构文件将自动复用。'), 'success');
     }
+    _paint();
+  }
+
+  // V6.8 S3-5：选化验文件——主进程文件选择器授权后，由主进程重新解析、生成逐项决策计划。
+  async function _pickLimsFile() {
+    if (!_process || _classifying) return;
+    var r = null;
+    try { r = await window.api.limsImport.pickFile(); } catch (e) { r = null; }
+    if (!r || !r.ok || !r.data) return;
+    _clearReceiptRecovery();
+    _resetFile();
+    _filePath = r.data;
+    _fileName = String(_filePath).split(/[\\/]/).pop();
+    _classifying = true;
+    _paint();
+    await _runLimsPreview();
+    _classifying = false;
+    _paint();
+  }
+
+  async function _runLimsPreview() {
+    var r = null;
+    try { r = await window.api.limsImport.previewOperator({ file_path: _filePath, process_code: _process }); } catch (e) { r = null; }
+    if (!r || !r.ok) {
+      _classifyError = gwApiErr(r, t('预览失败，请重新选择文件。'));
+      return;
+    }
+    _limsPreview = r.data;
+    _mode = 'LIMS';
+    _seedDefaultChoices();
+  }
+
+  async function _confirmLimsImport() {
+    if (_limsImporting || !_limsPreview || !_limsPreview.automaticMapping || _limsPreview.automaticMapping.status !== 'READY') return;
+    var token = await _requestToken();
+    if (!token) return;
+    _limsImporting = true;
+    _paint();
+    var r = null;
+    try {
+      r = await window.api.limsImport.importOperator({
+        file_path: _filePath,
+        process_code: _process,
+        source_declared_at: new Date().toISOString(),
+      }, token);
+    } catch (e) { r = null; }
+    _limsImporting = false;
+    // 同一份化验文件已导入过：接回那份回执的完成页（建任务 / 补进已有任务），与时序文件同口径。
+    if (r && !r.ok && r.errorCode === 'LIMS_FILE_ALREADY_IMPORTED' && r.duplicateBatchId) {
+      var detail = null;
+      try { detail = await window.api.historian.getBatchDetail(r.duplicateBatchId); } catch (e) { detail = null; }
+      var data = detail && detail.ok ? detail.data : null;
+      if (data) {
+        var fields = Array.isArray(data.fields) ? data.fields : [];
+        _limsReport = {
+          batchId: Number(r.duplicateBatchId),
+          inserted: fields.reduce(function (sum, f) { return sum + (Number(f.sample_count) || 0); }, 0),
+          duplicateImportedAt: r.duplicateImportedAt || '',
+        };
+        _persistReceiptDraft();
+        _paint();
+        return;
+      }
+    }
+    if (!r || !r.ok) {
+      showToast(gwApiErr(r, t('导入失败')), 'error');
+      _paint();
+      return;
+    }
+    _limsReport = r.data;
+    _persistReceiptDraft();
+    showToast(t('导入完成：入库 {n} 条化验记录', { n: Number(_limsReport.inserted) || 0 }), 'success');
+    if (window.GwPipelineShell && typeof window.GwPipelineShell.refresh === 'function') window.GwPipelineShell.refresh();
     _paint();
   }
 
@@ -1404,6 +1593,7 @@
   window.GwOperatorImport = {
     render: render,
     isEmbedded: isEmbedded,
-    pickFile: function () { return _pickFile(); },
+    // kind === 'lims' → 化验文件分支（S3-5）；缺省 = 时序 / 受控事实文件
+    pickFile: function (kind) { return kind === 'lims' ? _pickLimsFile() : _pickFile(); },
   };
 })();

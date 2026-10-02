@@ -43,8 +43,20 @@ export const AutomaticMappingPreviewSchema = z.object({
   plant_code: z.string().trim().min(1).max(128).regex(IDENTIFIER).nullable().optional(),
   unit_code: z.string().trim().min(1).max(128).regex(IDENTIFIER).nullable().optional(),
   headers: z.array(z.string().trim().min(1).max(256)).min(1).max(MAX_COLUMNS),
+  /**
+   * V6.8 S3-5：化验文件（lims / table）的待映射项是**数据行里的化验项目名**，不是表头。
+   * 声明 'cell_value' 时放行「待映射列必须来自表头」这条校验；该入参只由主进程在解析同一份文件后构造，
+   * 且只允许 lims 适配器使用（见下方校验）。表头指纹仍取自完整 header。
+   */
+  raw_tag_origin: z.literal('cell_value').optional(),
   columns: z.array(PreviewColumnSchema).min(1).max(MAX_COLUMNS),
 }).strict().superRefine((value, ctx) => {
+  if (value.raw_tag_origin === 'cell_value') {
+    if (value.adapter_kind !== 'lims') {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['raw_tag_origin'], message: '只有化验文件的待映射项可以来自数据行' });
+    }
+    return;
+  }
   const headers = new Set(value.headers.map(normalizeProfileExact));
   value.columns.forEach((column, index) => {
     if (!headers.has(normalizeProfileExact(column.raw_tag))) {

@@ -850,6 +850,12 @@ contextBridge.exposeInMainWorld('api', {
     preview: (input: unknown) => ipcRenderer.invoke('limsImport:preview', input),
     importFile: (input: unknown, token?: string) => ipcRenderer.invoke('limsImport:importFile', { ...input as object, capabilityToken: token }),
     listForAlignment: (input?: unknown) => ipcRenderer.invoke('limsImport:listForAlignment', input),
+    // V6.8 S3-5：化验文件三步导入（预览 / 逐项确认 / 确认导入）。
+    previewOperator: (input: unknown) => ipcRenderer.invoke('limsImport:previewOperator', input),
+    confirmOperatorMappings: (input: unknown, capabilityToken: string) =>
+      ipcRenderer.invoke('limsImport:confirmOperatorMappings', input, capabilityToken),
+    importOperator: (input: unknown, capabilityToken: string) =>
+      ipcRenderer.invoke('limsImport:importOperator', input, capabilityToken),
   },
   // V6.0 G3：只读预览人工导出的 MES/ERP 文件；正式落库由后续批次/经济工作流负责。
   mesErp: {

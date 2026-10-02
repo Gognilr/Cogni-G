@@ -8,6 +8,7 @@ import { auditRepository } from '../repositories/audit-repository';
 import { historianImportService } from './historian-import-service';
 import { persistTaskEvidenceWindow } from './task-evidence-window';
 import { publishTaskFileEvidenceSnapshot } from './task-file-evidence-snapshot-service';
+import { isLimsLabReceipt, selectLabValues, writeLabValuesToTask } from './lims-lab-handoff';
 import {
   selectEvidenceWindow, loadReceiptSeries, steadyKeyFieldsFor, trendForCard, fieldsOutsideWindow,
   type EvidenceWindowMode, type EvidenceWindowSelection,
@@ -28,7 +29,8 @@ export interface TaskImportHandoffResult {
   task_id: number;
   task_name: string;
   receipt_id: number;
-  source_kind: 'HISTORIAN_TIMESERIES' | 'CONTROLLED_FACTS';
+  /** V6.8 S3-5：LIMS_LAB_RESULTS = 化验文件回执（化验值落任务产品层；链接表的物理 source_kind 仍记 HISTORIAN_TIMESERIES，见 handoff 内注释） */
+  source_kind: 'HISTORIAN_TIMESERIES' | 'CONTROLLED_FACTS' | 'LIMS_LAB_RESULTS';
   added_field_count: number;
   linked_only: boolean;
   idempotent_replay: boolean;
@@ -36,6 +38,8 @@ export interface TaskImportHandoffResult {
   evidence_window: EvidenceWindowSelection | null;
   /** S3-6 复核 R2：所选时段内没有样本、因而未补入任务的字段（人话名；整份文件 / 回放为空） */
   omitted_field_names: string[];
+  /** V6.8 S3-5：化验回执的落值口径说明（其余回执为 null） */
+  lab: { written: number; basis: 'LAG_ALIGNED_TO_EVIDENCE_WINDOW' | 'LATEST_SAMPLE'; evidence_window: { start: string; end: string } | null } | null;
 }
 
 interface ReceiptRow {
@@ -189,10 +193,22 @@ export const taskImportHandoffService = {
     }
     const sampleCount = Number((db.prepare('SELECT COUNT(*) AS n FROM historian_samples WHERE batch_id=?')
       .get(batchId) as { n: number }).n);
+    // S3-5：化验文件回执（样本带 LIMS 化验血缘）单独走化验落值口径，不套时序的末段稳态选窗。
+    const isLab = sampleCount > 0 && isLimsLabReceipt(db, batchId);
     const sourceKind: TaskImportHandoffResult['source_kind'] = sampleCount > 0
-      ? 'HISTORIAN_TIMESERIES'
+      ? (isLab ? 'LIMS_LAB_RESULTS' : 'HISTORIAN_TIMESERIES')
       : receipt.status === 'facts_imported' ? 'CONTROLLED_FACTS' : fail('B5_RECEIPT_HAS_NO_ANALYSIS_DATA',
         '这份回执没有可用于分析的时序样本或受控生产事实');
+    if (isLab) {
+      const labFields = (db.prepare('SELECT DISTINCT field_code FROM historian_samples WHERE batch_id=?')
+        .all(batchId) as Array<{ field_code: string }>).map(row => row.field_code);
+      const wrongProcess = labFields.length === 0 ? [] : db.prepare(`SELECT field_code FROM field_dictionary
+        WHERE field_code IN (${labFields.map(() => '?').join(',')}) AND process_code IS NOT NULL AND process_code<>?`)
+        .all(...labFields, processCode) as Array<{ field_code: string }>;
+      if (wrongProcess.length > 0) {
+        fail('B5_FIELD_PROCESS_MISMATCH', `字段 ${wrongProcess.map(row => row.field_code).join('、')} 不属于工艺 ${processCode}`);
+      }
+    }
     const windowMode: EvidenceWindowMode = input.window_mode === 'whole_file' ? 'whole_file' : 'auto';
     const series = sourceKind === 'HISTORIAN_TIMESERIES' ? loadReceiptSeries(db, batchId) : null;
     const evidenceWindow = series
@@ -255,6 +271,7 @@ export const taskImportHandoffService = {
           linked_only: sourceKind === 'CONTROLLED_FACTS', idempotent_replay: true,
           evidence_window: null,   // 回放：沿用首次交接时选定的时段（以任务的证据窗为准）
           omitted_field_names: [],
+          lab: null,
         };
       }
 
@@ -372,6 +389,28 @@ export const taskImportHandoffService = {
         addedFieldCount = facts.length;
       }
 
+      // S3-5：化验回执——按采样时间与时滞把化验值落到任务产品层（逐值血缘同 RV2）；不写证据窗、不发时序快照。
+      let labOutcome: TaskImportHandoffResult['lab'] = null;
+      let labOmitted: string[] = [];
+      if (isLab) {
+        const taskWindow = db.prepare(`SELECT evidence_window_start AS start,evidence_window_end AS end
+          FROM analysis_tasks WHERE id=?`).get(taskId) as { start: string | null; end: string | null } | undefined;
+        const window = taskWindow?.start && taskWindow?.end ? { start: taskWindow.start, end: taskWindow.end } : null;
+        const selection = selectLabValues(db, batchId, processCode, window);
+        labOmitted = selection.omitted.map(item => item.field_code);
+        if (selection.picks.length === 0) {
+          fail('B5_RECEIPT_HAS_NO_ANALYSIS_DATA', window
+            ? '所选任务证据时段内没有对应的化验值（已按各化验项目的时滞核对），本次未补入任何数据。'
+            : '这份化验文件没有可落入任务的化验值');
+        }
+        const written = writeLabValuesToTask(db, {
+          taskId, processCode, receipt: { batch_id: batchId, file_name: receipt.file_name, file_sha256: receipt.file_sha256 },
+          selection, actor: { user_id: actorId, name: actorName },
+        });
+        addedFieldCount = written.written;
+        labOutcome = { written: written.written, basis: selection.picks[0].basis, evidence_window: selection.evidence_window };
+      }
+
       const purposeNote = `\n\n导入分析目的（回执 #${batchId}）：${purpose}`;
       db.prepare(`UPDATE analysis_tasks SET expert_note=COALESCE(expert_note,'') || ?,updated_at=? WHERE id=?`)
         .run(purposeNote, new Date().toISOString(), taskId);
@@ -380,7 +419,9 @@ export const taskImportHandoffService = {
         id,idempotency_key,batch_id,task_id,mode,source_kind,process_code,analysis_purpose,
         request_sha256,actor_user_id,actor_name,created_at
       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-        crypto.randomUUID(), key, batchId, taskId, input.mode, sourceKind, processCode, purpose,
+        // 链接表 source_kind 受 v104 CHECK 约束（仅两个取值）；化验回执的样本存在 historian_samples，物理上记
+        // HISTORIAN_TIMESERIES，真实口径写在下方审计里（source_kind=LIMS_LAB_RESULTS）与逐值血缘上，不为此另起迁移。
+        crypto.randomUUID(), key, batchId, taskId, input.mode, sourceKind === 'LIMS_LAB_RESULTS' ? 'HISTORIAN_TIMESERIES' : sourceKind, processCode, purpose,
         requestSha, actorId, actorName, createdAt,
       );
       auditRepository.writeAuditLog({
@@ -400,7 +441,8 @@ export const taskImportHandoffService = {
           evidence_window: evidenceWindow
             ? { kind: evidenceWindow.kind, reason: evidenceWindow.reason, start: evidenceWindow.start, end: evidenceWindow.end, key_fields: evidenceWindow.key_fields }
             : null,
-          omitted_fields: omittedFields,   // R2：所选时段内无样本、未补入的字段，事后可查
+          omitted_fields: isLab ? labOmitted : omittedFields,   // R2：所选时段内无样本、未补入的字段，事后可查
+          lab: labOutcome,
         }),
       });
       return {
@@ -412,7 +454,8 @@ export const taskImportHandoffService = {
         linked_only: sourceKind === 'CONTROLLED_FACTS',
         idempotent_replay: false,
         evidence_window: evidenceWindow,
-        omitted_field_names: fieldNames(db, omittedFields),
+        omitted_field_names: fieldNames(db, isLab ? labOmitted : omittedFields),
+        lab: labOutcome,
       };
     })();
   },
@@ -428,6 +471,8 @@ export const taskImportHandoffService = {
     const batchId = Number(batchIdRaw);
     const processCode = normalizeText(processCodeRaw, '工艺', 64);
     if (!Number.isSafeInteger(batchId) || batchId <= 0) fail('B5_INVALID_INPUT', '导入回执编号无效');
+    // S3-5：化验回执不用证据时段（化验值是离散检测结果，按时滞落值），没有可预览的时段
+    if (isLimsLabReceipt(db, batchId)) return null;
     // 与 handoff 同口径：回执必须存在、所属工艺必须与当前选择一致（否则预览的时段与提交时不是同一份数据）
     const receipt = db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?')
       .get(batchId) as { process_code: string | null } | undefined;
