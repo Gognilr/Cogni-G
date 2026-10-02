@@ -1,0 +1,59 @@
+# cx-h10-28-production-version-not-resolved
+变异：生产模式不解析上岗版本（不指名版本、也不核对）
+文件：src/services/ml-bridge-service.ts（含 tsc 重编译）
+改前[1]：    if (!processCode || !isProductionMode()) return undefined;⏎    const eligibility
+改后[1]：    if (!processCode || !isProductionMode() || processCode) return undefined;⏎    const eligibility
+门 h10 退出码：1
+    ✓ 主流程（真实侧车）：编排器训练候选 → 注册 → 影子期；训练产物落在不可覆盖的版本目录，自带清单（条目数 = 目录文件数），工艺目录清单不含 versions/
+    ✓ 影子期（真实侧车）：predictShadow 经版本请求；影子预测与直连按该版本预测逐值一致；写 SHADOW 台账、不写分析结果
+    ✓ 基线：生产模式 predictEphemeral 请求上岗版本（V1），侧车回传服务的就是 V1
+    ✓ ④ 已有上岗模型时编排器照常训练候选进入影子期（不再 ENGINE_RETRAIN_DEFERRED_SINGLE_SLOT）；上岗模型仍是 V1；两个版本目录并存
+    ✓ ② 按候选版本预测得到候选结果（≠ 上岗版本，且与「最近一次训练」入口及影子预测一致）
+    ✓ ⑥ 旧调用方（不带版本）行为不变：直连 /predict 取最近一次训练；开发模式 predictEphemeral 不请求版本、取最近一次训练
+    ✓ 清理的侧车端护栏：keep_recent 取 0 时仍不删「最近一次训练」入口对应的版本；非法参数被拒；点名保护的未退役模型不被删
+    ✓ 备份恢复：<工艺>/versions/<run>/ 按版本目录各写一份清单，工艺目录清单不含 versions/ 条目
+    ✗ ① 训练候选之后，按上岗版本预测的整份回应与训练候选之前逐值一致（生产模式经 bridge、真实侧车）
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+    ✗ ③a 不存在的版本 → 侧车 409 ML_VERSION_UNAVAILABLE（VERSION_NOT_FOUND），不回退；非法版本号同样拒绝
+      AssertionError [ERR_ASSERTION]: null
+    ✗ ③b 工件被篡改（V1 已加载并缓存之后才篡改）/ 文件缺失 / 清单被删 → 明确拒绝（不回退、不靠缓存放行）；还原后恢复且结果不变
+      AssertionError [ERR_ASSERTION]: 经 bridge：null
+    ✗ ⑤ 清理不删上岗（V1）与影子期（V2）版本，只清理超出「最近 N 个」的其余版本；有清理即写审计 ML_MODEL_VERSIONS_PRUNED
+      AssertionError [ERR_ASSERTION]: 清理之后上岗版本的预测仍逐值一致
+门 s3c 退出码：1
+    ✓ 迁移 v110：新库两列 + 两道触发器 + 索引；旧库升级保住旧行（默认 ANALYSIS）；非法用途被拒
+    ✓ 迁移 v110：中途失败整体回滚（预存非法用途行 → verify 抛 MigrationError，列与触发器一个不留）
+    ✓ #7 predictShadow：只写预测台账（purpose=SHADOW）；不写 ml_prediction_results、不进分析口径；外发相关表零命中
+    ✓ #1/#7 predictShadow 拒绝：合成 / 随包 / 来源不明 / 人工训练 / 已批准 / 工艺不符 / 演示任务 / 侧车加载的不是该候选
+    ✓ #1 合成来源模型：生产模式下 approve / activate 仍被 A-01③ 挡住（引擎不能绕开）
+    ✓ 主流程 ①–⑤：一轮 → 预注册早于训练收据；缺重复性的目标不进目标集；注册候选；冻结兑现预注册；三条回测验证记录；状态 SHADOW
+    ✓ 影子期未满：观测不足 → 状态 SHADOW 写人话进度，不上岗；不弹窗不进待办
+    ✓ #8 全部客观门通过 → 自动激活；旧模型 retired；分析改引用新模型；验证记录挂引擎收据；审计「数据引擎自动」
+    ✓ #7 影子期全程：ml_prediction_results 仍为 0 行；影子行从未成为任何分析的输入
+    ✓ 回填分层：同一任务同一字段的分析行与影子行各自回填、互不串（各按自己的预测算误差）
+    ✓ #5 已上岗模型 OOD 仍触发 A-01 L1：L1 禁令函数照旧、分析链的 L1 分支原样保留
+    ✓ #8 自动退回（覆盖率）：最近 10 条观测区间覆盖率 < 冻结门槛 → 退回；不足 10 条 / 达标 → 不退回
+    ✓ #2 随机 k 折很好（R²=0.99）但时间切分输给「上一值」朴素基准 → 回测验证记录不通过、资格不是 QUALIFIED、不上岗
+    ✓ #6 全部目标缺重复性 → FAILED（人话 + 还差什么），不预注册、不训练、不注册
+    ✓ #3 预注册晚于训练收据 → 系统路径 freeze 拒（回归）
+    ✓ #4 非编排器构造系统身份 → 注册 / 验证记录 / 评估 / 退回 / 冻结 全拒（回归）
+    ✓ ALS：上下文内注册的 setInterval / EventEmitter 监听器 / 懒单例，回调里凭据无效（治理层拒绝）
+    ✓ ALS：编排器在仍处于有效期的上下文内被 nudge，排队回调也不继承凭据（storage.exit）
+    ✓ ALS 静态：编排器里 runAsDataEngine 只出现在同步治理段，不 await、不建定时器 / 监听器
+    ✓ #9 沙盘 / 冒烟 / 非生产 / 受控档 → 不启动；bootstrap 用同一判定；退出时停止
+    ✓ 触发点：historian:importFile / LIMS 导入 / 反馈保存成功后 nudge（只排队）
+    ✓ #10 同工艺并发触发 → 只跑一次（进程内单飞 + 合并补跑）；库里已有 RUNNING 行时第二次被唯一索引挡下
+    ✓ 阻断 C：工程精度门用时间滚动绝对误差 P95——P95 超容差（MAE 仍小）→ 不通过；P95 缺失 → 部分缺失记 pass=0 并明示、全缺 fail-closed
+    ✓ 阻断 D：训练步全局串行——两个工艺同时触发，训练提交不重叠
+    ✓ B 级自动准入（真实 confirmWindows）：系统自动准入写审计、备注「R22 系统自动准入（B 级）」；不带准入则照旧被拦；C 级仍被拒
+    ✓ 失败停在该步：训练被准入闸拒 → FAILED + reason_code + 人话，状态 FAILED，不弹窗不进待办
+    ✗ H10 · 阻断 B 已撤：已有上岗模型时引擎照常训练候选进入影子期，与上岗模型并存；正式分析仍请求上岗版本；每轮结束整理旧版本
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+    ✗ 阻断 A（H10 版）：生产模式预测请求上岗版本并核对侧车可加载、回传身份一致；版本不可加载 / 身份对不上 / 取不到状态 / 旧侧车不回传 → ML_LOADED_MODEL_MISMATCH
+      AssertionError [ERR_ASSERTION]: 请求的是上岗版本
+    ✗ #8 自动退回（契约漂移）：RV4 漂移告警出现 → 系统身份 retire，分析回到「无已上岗模型」，管理员告警审计
+      AssertionError [ERR_ASSERTION]: 退回后无上岗模型才重新训练
+预期转红（任一）：① 训练候选之后 | 阻断 A（H10 版） → 是
+sha256 src/services/ml-bridge-service.ts 改前 087502e8fb86aca4c341fa6ac9ab3369f73df279cc85809da0e72275864b589a / 还原后 087502e8fb86aca4c341fa6ac9ab3369f73df279cc85809da0e72275864b589a
+sha256 dist/services/ml-bridge-service.js 改前 d8dacf4bf6a9c8e3ea2f838cf98fc38183675c9dc6408a2bf93a1109c02afef6 / 还原后 d8dacf4bf6a9c8e3ea2f838cf98fc38183675c9dc6408a2bf93a1109c02afef6
+restored_identical=yes

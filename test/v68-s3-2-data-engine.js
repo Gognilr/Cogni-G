@@ -5,7 +5,7 @@
  *
  * 夹具说明（门的诚实边界）：侧车（Python）不在隔离库里起，所以只替换**与侧车通信**的那几个方法——
  *   historianImportService.pairLabelsWithFeatures（样本配对 + 训练，替身按真实形状伪造训练收据）与
- *   mlBridgeService 的 isHealthy / awaitProcessEngineReady / trainingVersions / callMLService（影子预测）。
+ *   mlBridgeService 的 isHealthy / awaitProcessEngineReady / callMLService（H10 起按版本：/model_version_status、/predict、/prune_versions）。
  * 其余全部走真实服务：预注册、治理、冻结、验证记录、资格评估、批准、激活、退回、预测台账、单飞、状态表。
  *
  *   1 合成 / 测试 / 随包来源不能上岗      2 随机 k 折好看但时间切分输给朴素基准不能上岗
@@ -148,13 +148,25 @@ app.whenReady().then(async () => {
     };
     bridge.isHealthy = async () => true;
     bridge.awaitProcessEngineReady = async () => null;
-    bridge.trainingVersions = async () => ({ ok: true, versions: [{ version_id: 1, training_run_id: state.loadedTrainingRun }] });
-    bridge.callMLService = async (route) => {
+    // H10：侧车按 training_run_id 加载版本。unloadable 里的版本侧车回 409 ML_VERSION_UNAVAILABLE；servedOverride 模拟「服务了别的版本」。
+    state.unloadable = new Set(); state.servedOverride = null; state.versionCalls = []; state.pruneCalls = [];
+    const versionGone = () => new Error('ML Service error 409: {"error":"模型版本不存在","code":"ML_VERSION_UNAVAILABLE","reason_code":"VERSION_NOT_FOUND"}');
+    bridge.callMLService = async (route, payload) => {
+      if (route === '/model_version_status') {
+        state.versionCalls.push(payload.training_run_id);
+        if (state.statusDown) throw new Error('ML Service connection error: 侧车不可达');
+        if (state.unloadable.has(payload.training_run_id)) throw versionGone();
+        return { ok: true, loadable: true, training_run_id: payload.training_run_id };
+      }
+      if (route === '/prune_versions') { state.pruneCalls.push(JSON.parse(JSON.stringify(payload))); return { ok: true, removed: [], kept: [], protected_present: [] }; }
       assert.strictEqual(route, '/predict');
       state.predictCalls += 1;
+      state.lastPredictPayload = payload;
+      if (payload.training_run_id && state.unloadable.has(payload.training_run_id)) throw versionGone();
       const fields = state.shadowTargets;
       return { prediction_json: JSON.stringify({ source: 'model', predictions: fields.map(f => ({ field_code: f, predicted_value: 10, conf_lo: 9, conf_hi: 11 })) }),
-        shap_json: null, anomaly_flags_json: null, model_version: 'xgboost-v2.0.0', ood_status: state.ood };
+        shap_json: null, anomaly_flags_json: null, model_version: 'xgboost-v2.0.0', ood_status: state.ood,
+        ...(state.omitServed ? {} : { served_training_run_id: state.servedOverride || payload.training_run_id || null }) };
     };
     const countAnalysisResults = () => db.prepare('SELECT COUNT(*) AS n FROM ml_prediction_results').get().n;
 
@@ -255,9 +267,14 @@ app.whenReady().then(async () => {
       await refusal(shadowModel.id, otherTasks[0], 'SHADOW_TASK_NOT_OBSERVABLE', '任务不属于该模型的工艺');
       db.prepare("UPDATE analysis_tasks SET data_origin='SYNTHETIC_DEMO' WHERE id=?").run(shadowTasks[2]);
       await refusal(shadowModel.id, shadowTasks[2], 'SHADOW_TASK_NOT_OBSERVABLE', '演示来源的任务');
-      state.loadedTrainingRun = 'someone-else';
-      await refusal(shadowModel.id, shadowTasks[3], 'SHADOW_MODEL_NOT_LOADED', '侧车当前加载的不是该候选');
-      state.loadedTrainingRun = db.prepare('SELECT training_run_id FROM ml_model_registry WHERE id=?').get(shadowModel.id).training_run_id;
+      const shadowRunId = db.prepare('SELECT training_run_id FROM ml_model_registry WHERE id=?').get(shadowModel.id).training_run_id;
+      state.unloadable.add(shadowRunId);
+      await refusal(shadowModel.id, shadowTasks[3], 'SHADOW_MODEL_NOT_LOADED', '侧车无法加载该候选的版本');
+      state.unloadable.delete(shadowRunId);
+      state.servedOverride = 'someone-else';
+      const servedMismatch = await bridge.predictShadow(shadowModel.id, { task_id: shadowTasks[3], context_json: {} }).then(() => null, e => e);
+      assert.ok(servedMismatch && servedMismatch.code === 'ML_LOADED_MODEL_MISMATCH', '侧车回传的服务版本对不上 → 拒绝（不记失败行、不当成该候选的预测）：' + (servedMismatch && servedMismatch.message));
+      state.servedOverride = null;
       assert.strictEqual(db.prepare("SELECT COUNT(*) AS n FROM prediction_observations WHERE model_registry_id IN (?,?,?,?)").get(syn.id, legacy.id, marker.id, manual.id).n, 0, '被拒的模型不留任何台账行');
     });
 
@@ -345,39 +362,58 @@ app.whenReady().then(async () => {
       assert.ok(obs.coverage(candidate.id, null, 'SHADOW').total >= 60);
     });
 
-    await test('阻断 B：已有上岗模型且未触发退回 → 不进训练步（ENGINE_RETRAIN_DEFERRED_SINGLE_SLOT），状态保持 QUALIFIED', async () => {
+    await test('H10 · 阻断 B 已撤：已有上岗模型时引擎照常训练候选进入影子期，与上岗模型并存；正式分析仍请求上岗版本；每轮结束整理旧版本', async () => {
+      const active = eligibility.resolveActiveQualifiedModel(PC).model;
       const commitsBefore = state.pairCalls.filter(c => c.commit).length;
+      state.pruneCalls.length = 0;
       const out = await orchestrator.runOnce(PC, 'gate');
-      assert.strictEqual(out.status, 'SUCCEEDED');
-      assert.strictEqual(out.reason_code, 'ENGINE_RETRAIN_DEFERRED_SINGLE_SLOT', JSON.stringify(out));
-      assert.ok(/不训练新候选/.test(out.reason_text));
-      assert.strictEqual(state.pairCalls.filter(c => c.commit).length, commitsBefore, '没有提交训练');
-      assert.strictEqual(mlEngineRunRepository.getState(PC).state, 'QUALIFIED');
-      assert.strictEqual(db.prepare("SELECT COUNT(*) AS n FROM ml_model_registry WHERE process_code=? AND status IN ('candidate','validated')").get(PC).n, 0, '没有新候选');
+      assert.strictEqual(out.status, 'SUCCEEDED', JSON.stringify(out));
+      assert.strictEqual(out.reason_code, 'SHADOW_STARTED', JSON.stringify(out));
+      assert.notStrictEqual(out.reason_code, 'ENGINE_RETRAIN_DEFERRED_SINGLE_SLOT');
+      assert.strictEqual(state.pairCalls.filter(c => c.commit).length, commitsBefore + 1, '已有上岗模型也提交了训练');
+      const newCand = db.prepare("SELECT id, training_run_id FROM ml_model_registry WHERE process_code=? AND status='candidate' ORDER BY id DESC").get(PC);
+      assert.ok(newCand && newCand.id !== active.id, '新候选进入影子期');
+      assert.strictEqual(mlEngineRunRepository.getState(PC).state, 'SHADOW');
+      const el = eligibility.resolveActiveQualifiedModel(PC);
+      assert.ok(el.eligible && el.model.id === active.id, '上岗模型仍是原来的那个（候选只是并存）');
+      // 正式分析仍请求上岗版本（不是刚训练出来的候选）
+      state.shadowTargets = TARGETS;
+      await bridge.predictEphemeral({ task_id: mainTasks[0], context_json: { layer: 'raw' } });
+      assert.strictEqual(state.lastPredictPayload.training_run_id, active.training_run_id);
+      assert.notStrictEqual(state.lastPredictPayload.training_run_id, newCand.training_run_id);
+      // 每轮结束整理旧版本：保护集含上岗与影子期候选，保留最近 5 个
+      assert.ok(state.pruneCalls.length >= 1, '每轮结束调用清理');
+      const prune = state.pruneCalls[state.pruneCalls.length - 1];
+      assert.strictEqual(prune.keep_recent, orchestratorModule.ML_VERSION_KEEP_RECENT);
+      assert.ok(prune.protected_run_ids.includes(active.training_run_id) && prune.protected_run_ids.includes(newCand.training_run_id), '保护集 = 上岗 + 影子期候选：' + JSON.stringify(prune));
+      // 夹具复位：退役这个额外候选，后续用例按原先的「无影子期候选」前提继续
+      db.prepare("UPDATE ml_model_registry SET status='retired' WHERE id=?").run(newCand.id);
     });
 
-    await test('阻断 A：生产模式预测前核对侧车加载版本——加载的不是上岗模型（含人工训练后未上岗）→ ML_LOADED_MODEL_MISMATCH；一致则放行', async () => {
+    await test('阻断 A（H10 版）：生产模式预测请求上岗版本并核对侧车可加载、回传身份一致；版本不可加载 / 身份对不上 / 取不到状态 / 旧侧车不回传 → ML_LOADED_MODEL_MISMATCH', async () => {
       const active = eligibility.resolveActiveQualifiedModel(PC).model;
       const ctx = { task_id: mainTasks[0], context_json: { layer: 'raw' } };
       state.shadowTargets = TARGETS;
-      const original = bridge.trainingVersions;
       const attempt = async (call) => { try { await call(); return null; } catch (e) { return e; } };
-      try {
-        bridge.trainingVersions = async () => ({ ok: true, versions: [{ training_run_id: active.training_run_id }] });
-        assert.strictEqual(await attempt(() => bridge.predictEphemeral(ctx)), null, '加载的就是上岗模型 → 放行');
-        // 人工归档训练了一个新模型但没上岗：侧车加载被顶成它
-        const manual = forgeRun(PC, TARGETS, { createdBy: humanAdminId, createdByName: human.name });
-        registry.registerCandidate(manual.runId, human);
-        bridge.trainingVersions = async () => ({ ok: true, versions: [{ training_run_id: active.training_run_id }, { training_run_id: manual.trainingRunId }] });
-        for (const call of [() => bridge.predictEphemeral(ctx), () => bridge.predict(ctx)]) {
+      const both = [() => bridge.predictEphemeral(ctx), () => bridge.predict(ctx)];
+      assert.strictEqual(await attempt(() => bridge.predictEphemeral(ctx)), null, '可加载且回传一致 → 放行');
+      assert.strictEqual(state.lastPredictPayload.training_run_id, active.training_run_id, '请求的是上岗版本');
+      // 人工归档训练了新模型但没上岗：H10 起不再把上岗模型的权重顶掉——仍请求上岗版本、照常放行
+      const manual = forgeRun(PC, TARGETS, { createdBy: humanAdminId, createdByName: human.name });
+      registry.registerCandidate(manual.runId, human);
+      assert.strictEqual(await attempt(() => bridge.predictEphemeral(ctx)), null, '人工训练了别的版本不影响上岗版本的预测');
+      assert.strictEqual(state.lastPredictPayload.training_run_id, active.training_run_id);
+      const expectMismatch = async (label) => {
+        for (const call of both) {
           const error = await attempt(call);
-          assert.ok(error && error.code === 'ML_LOADED_MODEL_MISMATCH' && /侧车当前加载的不是已上岗模型/.test(error.message), String(error && error.message));
+          assert.ok(error && error.code === 'ML_LOADED_MODEL_MISMATCH' && /侧车(无法加载已上岗版本|返回的预测不是已上岗版本)/.test(error.message), label + '：' + String(error && error.message));
         }
-        bridge.trainingVersions = async () => { throw new Error('侧车不可达'); };
-        assert.strictEqual((await attempt(() => bridge.predictEphemeral(ctx))).code, 'ML_LOADED_MODEL_MISMATCH', '取不到加载版本同样拒用');
-        bridge.trainingVersions = async () => ({ ok: true, versions: [] });
-        assert.strictEqual((await attempt(() => bridge.predictEphemeral(ctx))).code, 'ML_LOADED_MODEL_MISMATCH');
-      } finally { bridge.trainingVersions = original; }
+      };
+      state.unloadable.add(active.training_run_id); await expectMismatch('上岗版本在侧车不可加载（不存在 / 工件被篡改）'); state.unloadable.clear();
+      state.servedOverride = manual.trainingRunId; await expectMismatch('侧车服务的是别的版本（回传身份对不上）'); state.servedOverride = null;
+      state.omitServed = true; await expectMismatch('旧侧车忽略版本参数、不回传服务版本'); state.omitServed = false;
+      state.statusDown = true; await expectMismatch('取不到侧车的版本状态'); state.statusDown = false;
+      assert.strictEqual(await attempt(() => bridge.predictEphemeral(ctx)), null, '复位后恢复放行');
       const ext = fs.readFileSync(path.join(root, 'src', 'services', 'external-model-call-service.ts'), 'utf8');
       assert.ok(/isMlLoadedModelMismatch\(mlErr\)[\s\S]{0,200}ML_LOADED_MODEL_MISMATCH[\s\S]{0,300}mlStatus: 'not_used'/.test(ext), '分析链把它按「未使用 ML」降级（R17 披露），不抛成报错');
       assert.strictEqual(countAnalysisResults(), 0, '被拒的预测不得写 ml_prediction_results');

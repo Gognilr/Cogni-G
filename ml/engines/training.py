@@ -11,7 +11,12 @@ from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_mod
     _compute_derivative_features, _spearman_rho, _select_pls_components,
     _search_xgb_hyperparams, _extract_feature_row)
 from engines.safe_artifact_loader import (safe_joblib_load, verify_ml_artifacts, write_trust_manifest,
-    atomic_write_json, MlArtifactIntegrityError, integrity_cause)
+    atomic_write_json, MlArtifactIntegrityError, integrity_cause, VERSIONS_DIR_NAME,
+    _is_reparse_point)
+import re
+import shutil
+import tempfile
+from pathlib import Path
 from engines.ood import _mspc_fit, _mspc_score
 from engines.window_feature_schema import (
     SCHEMA_VERSION as _WF_SCHEMA_VERSION, SCHEMA_HASH as _WF_SCHEMA_HASH,
@@ -30,6 +35,23 @@ from engines.uncertainty import (
 
 # 回退用：OOD 分数缺失时按状态映射认知不确定性。
 _EPISTEMIC_BY_OOD_STATUS = {'in_dist': 0.1, 'near_boundary': 0.5, 'out_of_dist': 0.9, 'unknown': 0.5}
+
+# V6.8 H10：版本目录名 = training_run_id，来自 HTTP 请求体，必须是**单段安全目录名**
+# （不含路径分隔符 / 冒号 / 空白；首尾不得是点——Windows 会悄悄剥掉结尾的点，使 `x.` 与 `x` 撞名）。
+_VERSION_ID_RE = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?$')
+
+
+class ModelVersionUnavailable(RuntimeError):
+    """V6.8 H10：请求的模型版本不存在 / 工件不全 / 信任校验失败 / 身份对不上。
+
+    调用方（server.py）据此回 409 + 结构化 code；**绝不回退到别的版本静默预测**。
+    code: VERSION_ID_INVALID | VERSION_NOT_FOUND | VERSION_ARTIFACTS_INCOMPLETE |
+          VERSION_INTEGRITY_FAILED | VERSION_RUN_ID_MISMATCH | VERSION_LOAD_FAILED
+    """
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
 
 
 # R54：XGBoost 提升轮数的**单一口径**。CV 折、超参搜索与最终全量模型
@@ -337,11 +359,25 @@ class TrainingEngine:
         'calcination_temp': '煅烧温度',
     }
 
-    def __init__(self, process_code: str = None):
+    def __init__(self, process_code: str = None, version_run_id: str = None):
         # #18/#25 P2：工艺隔离——每个工艺一个独立引擎实例 + 独立 models/<process_code>/ 目录。
         self._process_code = process_code or self.DEFAULT_PROCESS_CODE
-        self._model_dir = os.path.join(ML_MODEL_DIR, self._process_code)
-        os.makedirs(self._model_dir, exist_ok=True)
+        _process_dir = os.path.join(ML_MODEL_DIR, self._process_code)
+        self._versions_root = os.path.join(_process_dir, VERSIONS_DIR_NAME)
+        # V6.8 H10：只读「版本引擎」——模型目录指向 versions/<run_id>/，只用于按版本预测。
+        # 它不迁移旧文件、不建目录、不写任何东西（add_samples / clear_data 等写入口不会路由到它）。
+        self._version_run_id = None
+        if version_run_id is not None:
+            vid = self.normalize_version_id(version_run_id)
+            if vid is None:
+                raise ModelVersionUnavailable('VERSION_ID_INVALID', f'模型版本号不合法：{version_run_id!r}')
+            self._version_run_id = vid
+            self._model_dir = os.path.join(self._versions_root, vid)
+            if not os.path.isdir(self._model_dir):
+                raise ModelVersionUnavailable('VERSION_NOT_FOUND', f'模型版本不存在：工艺 {self._process_code} / {vid}')
+        else:
+            self._model_dir = _process_dir
+            os.makedirs(self._model_dir, exist_ok=True)
         # 实例级持久化路径（覆盖旧扁平路径，按工艺隔离）
         self.DATA_POOL_FILE = os.path.join(self._model_dir, 'data_pool.json')
         self.VERSION_LOG_FILE = os.path.join(self._model_dir, 'version_log.json')
@@ -352,7 +388,12 @@ class TrainingEngine:
         self.OOD_DETECTOR_FILE = os.path.join(self._model_dir, 'ood_detector.pkl')
         self.CLUSTER_DIR = os.path.join(self._model_dir, 'clusters')
         # 存量扁平文件一次性迁入默认工艺子目录（幂等：已迁移/无源文件则跳过）
-        self._migrate_legacy_flat_files()
+        if self._version_run_id is None:
+            self._migrate_legacy_flat_files()
+        # V6.8 H10：当前内存里这套权重对应的 training_run_id（恢复自 meta / 训练落定时写入）；
+        # /predict 回传它，主进程据此核对「实际服务的版本 = 请求的版本」。
+        self._loaded_training_run_id = None
+        self._support_sample_count = None
         self._lock = threading.Lock()
         # V6.5 R33：纯数据 JSON 工件的"写盘 + 重签清单"必须成对且互斥执行。
         # RLock：_persist_json_artifact 内部还会调用 _resign_trust_manifest。
@@ -775,6 +816,13 @@ class TrainingEngine:
                         os.remove(os.path.join(self._model_dir, f))
                     except Exception:
                         pass
+        except Exception:
+            pass
+        # V6.8 H10：清空是显式的整体重置——按版本保留的模型一并删除（否则会留下无人可见、仍可被
+        # 带 training_run_id 的预测加载的旧权重）。工艺目录清单本就不含 versions/，无需重签。
+        try:
+            if os.path.isdir(self._versions_root) and not os.path.islink(self._versions_root):
+                shutil.rmtree(self._versions_root, ignore_errors=True)
         except Exception:
             pass
         # R33：删文件同样会让清单与磁盘对不上（清单仍登记已删除的工件 →
@@ -2589,6 +2637,9 @@ class TrainingEngine:
 
             # ── 5. 持久化 ──
             self._set_progress(88, '保存模型文件…')
+            # V6.8 H10：版本目录占位检查必须在**任何**落盘之前——同一 training_run_id 重复训练是调用方
+            # 的身份碰撞，拒绝训练（不覆盖旧版本、也不顶掉「最近一次训练」入口），而不是静默覆盖。
+            _version_id = self._assert_version_slot_free(training_run_id)
             for target, b in models.items():
                 joblib.dump(b, self.MODEL_FILE_PREFIX + target + '.pkl')
             for target, b in q10_models.items():
@@ -2609,6 +2660,9 @@ class TrainingEngine:
                 'target_cols': list(models.keys()),
                 'metrics': metrics,
                 'sample_count': len(df),
+                # V6.8 H10：训练时数据池规模。按版本预测时「样本支持度」取它，而不是当前（会继续增长的）数据池，
+                # 否则同一版本的预测会随之后入池的样本而变。
+                'support_sample_count': len(self._data_pool),
                 'trained_at': _now_iso(),
                 'training_run_id': training_run_id,
                 'feature_medians': feature_medians,
@@ -2676,6 +2730,15 @@ class TrainingEngine:
             # 半个 model_meta.json 顶着正式名。清单在本 worker 收尾处统一重签。
             atomic_write_json(self.META_FILE, meta, indent=2)
 
+            # V6.8 H10：把本次训练产物发布到不可覆盖的版本目录（自带清单，发布前已自校验）。
+            # 上面写在工艺目录里的那一份仍是「最近一次训练」的兼容入口（旧调用方不带版本时用它）。
+            _version_dir = None
+            if _version_id is not None:
+                _version_dir = self._publish_version_dir(
+                    _version_id, list(models.keys()), ood_detector is not None,
+                    n_clusters_new if cluster_models_new else 0, cluster_models_new,
+                    set(q10_models.keys()), set(q90_models.keys()))
+
             # ── 6. 更新内存状态 + 版本日志 ──
             with self._lock:
                 self._models       = models
@@ -2696,6 +2759,8 @@ class TrainingEngine:
                 self._error_drift = error_drift             # W3-6
                 self._model_type = _model_type
                 self._window_feature_schema = meta.get('window_feature_schema')  # V6.1 M9
+                self._loaded_training_run_id = training_run_id           # V6.8 H10
+                self._support_sample_count = meta.get('support_sample_count')
                 if ood_detector is not None:
                     self._ood_detector = ood_detector
                 self._mspc = mspc_model  # G1：MSPC 控制限（None=未拟合）
@@ -2790,12 +2855,20 @@ class TrainingEngine:
                     # 可这些路径**只有侧车知道**，此前从没回传过 ⇒ 主进程永远拼不出注册要的证据，
                     # M6 在所有入口都不可达。路径在这里随版本条目一起公布，
                     # 与 `training_run_id` 同条记录，主进程据此把两者对上，不必猜也不必自己拼路径。
+                    #
+                    # V6.8 H10：有版本目录时，工件路径指向**版本目录内**的绝对路径（不可覆盖，
+                    # 之后再训练也不会改写它们）；没有 training_run_id 的旧调用方仍指向工艺目录里
+                    # 的「最近一次训练」入口。
                     'artifacts': {
                         'snapshot_path': os.path.join(self.VERSION_SNAPSHOTS_DIR, f'{_vid}.json'),
-                        'model_meta': self.META_FILE,
-                        'scaler': self.SCALER_FILE,
-                        'models': [f'{self.MODEL_FILE_PREFIX}{t}.pkl' for t in sorted(models.keys())],
+                        'model_meta': os.path.join(_version_dir, 'model_meta.json') if _version_dir else self.META_FILE,
+                        'scaler': os.path.join(_version_dir, 'feature_scaler.pkl') if _version_dir else self.SCALER_FILE,
+                        'models': [
+                            (os.path.join(_version_dir, f'xgb_model_{t}.pkl') if _version_dir else f'{self.MODEL_FILE_PREFIX}{t}.pkl')
+                            for t in sorted(models.keys())
+                        ],
                     },
+                    'version_dir': _version_dir,
                 }
                 self._version_log.append(version_entry)
                 if len(self._version_log) > 20:
@@ -2826,10 +2899,14 @@ class TrainingEngine:
                     atomic_write_json(_snap_path, _snap, indent=2)
                     # M2：仅报告已经由本次 worker 实际写入的文件路径；不构造 model_version。
                     _artifact_paths = {
-                        'model_meta': self.META_FILE,
-                        'scaler': self.SCALER_FILE,
-                        'ood_detector': self.OOD_DETECTOR_FILE if ood_detector is not None else None,
-                        'models': [self.MODEL_FILE_PREFIX + target + '.pkl' for target in models.keys()],
+                        'model_meta': os.path.join(_version_dir, 'model_meta.json') if _version_dir else self.META_FILE,
+                        'scaler': os.path.join(_version_dir, 'feature_scaler.pkl') if _version_dir else self.SCALER_FILE,
+                        'ood_detector': ((os.path.join(_version_dir, 'ood_detector.pkl') if _version_dir else self.OOD_DETECTOR_FILE)
+                                         if ood_detector is not None else None),
+                        'models': [
+                            (os.path.join(_version_dir, f'xgb_model_{target}.pkl') if _version_dir else self.MODEL_FILE_PREFIX + target + '.pkl')
+                            for target in models.keys()
+                        ],
                     }
                     version_entry['snapshot_path'] = _snap_path
                     version_entry['artifact_paths'] = _artifact_paths
@@ -2847,7 +2924,11 @@ class TrainingEngine:
             self._save_data_pool()
             # S2：训练产生的全部可持久化工件（含 JSON 版本快照）必须以同目录
             # 哈希清单原子发布；下次预热不会加载清单外或被篡改的 pickle。
-            write_trust_manifest(self._model_dir)
+            # V6.8 H10：必须与 data_pool.json 的「原子写盘 + 重签」互斥（_artifact_lock，同 _persist_json_artifact）。
+            # 状态在此之前已置为完成，调用方一旦立刻提交下一次训练，其 add_samples 的写池 / 重签会与这里的
+            # 重签并发：Windows 下 os.replace 撞上读句柄报 WinError 5，或 os.walk 撞见对方的清单临时文件报「路径不在白名单」。
+            with self._artifact_lock:
+                write_trust_manifest(self._model_dir)
 
             print(f'[ML] 训练完成: {list(models.keys())} 样本={len(df)} CV-R²={avg_r2}')
 
@@ -3275,7 +3356,8 @@ class TrainingEngine:
             try:
                 verify_ml_artifacts(self._model_dir)
             except MlArtifactIntegrityError as integrity_error:
-                if not self._quarantine_untrusted_data_pool(integrity_error):
+                # V6.8 H10：版本目录是不可变的信任根——不得「隔离后重签」，任何不一致一律 fail-closed。
+                if self._version_run_id is not None or not self._quarantine_untrusted_data_pool(integrity_error):
                     raise
                 verify_ml_artifacts(self._model_dir)
 
@@ -3296,6 +3378,9 @@ class TrainingEngine:
                 self._target_cols = meta.get('target_cols', [])
                 self._last_metrics = meta.get('metrics', {})
                 self._feature_medians = meta.get('feature_medians', {})
+                # V6.8 H10：这套权重的身份与训练时数据池规模（版本引擎据此复现「样本支持度」，不依赖当前数据池）。
+                self._loaded_training_run_id = meta.get('training_run_id')
+                self._support_sample_count = meta.get('support_sample_count', meta.get('sample_count'))
                 # V6.1 M9：恢复模型工件的特征契约身份；旧模型无此键 → None（legacy 如实标记）。
                 self._window_feature_schema = meta.get('window_feature_schema')
                 self._training_ref_stats = meta.get('psi_ref_stats', {})
@@ -3479,6 +3564,204 @@ class TrainingEngine:
             self._persist_json_artifact(self.VERSION_LOG_FILE, self._version_log)
         except Exception as e:
             print(f'[ML] 保存训练版本历史失败: {e}')
+
+    # ── V6.8 H10：按 training_run_id 保留的不可覆盖版本目录 ─────────────────────
+    #
+    # 背景：侧车一工艺只有一套固定路径的模型工件，每次训练覆盖；/predict 总用最近一次训练的模型，
+    # 候选训练因此会顶掉上岗模型的权重。现在每次带 training_run_id 的训练把产物**另存**到
+    # <工艺目录>/versions/<training_run_id>/（一次写成、此后不可覆盖，自带信任清单），
+    # 工艺目录里原有那一份仍是「最近一次训练」的兼容入口。/predict 可带 training_run_id 指名版本。
+
+    @staticmethod
+    def normalize_version_id(value):
+        """合法的版本号（单段安全目录名）原样返回，否则 None。不做 strip / 改写——差一个字符就是另一个版本。"""
+        return value if isinstance(value, str) and _VERSION_ID_RE.fullmatch(value) else None
+
+    def support_sample_count(self) -> int:
+        """预测「样本支持度」用的样本规模。版本引擎取训练时记录的数据池规模（可复现），其余取当前数据池。"""
+        if self._version_run_id is not None and isinstance(self._support_sample_count, int) \
+                and not isinstance(self._support_sample_count, bool):
+            return self._support_sample_count
+        return len(self._data_pool)
+
+    def _assert_version_slot_free(self, training_run_id):
+        """训练落盘前的占位检查：返回可用的版本号；无 / 非法 training_run_id → None（沿用旧行为，不建版本目录）。"""
+        if not training_run_id:
+            return None
+        vid = self.normalize_version_id(training_run_id)
+        if vid is None:
+            print(f'[ML] H10 training_run_id 不是合法目录名，本次训练不建版本目录（兼容旧调用方）: {training_run_id!r}')
+            return None
+        if os.path.lexists(os.path.join(self._versions_root, vid)):
+            raise RuntimeError(f'训练版本目录已存在（{vid}）：同一 training_run_id 不得重复训练，拒绝覆盖已发布的版本')
+        return vid
+
+    def _publish_version_dir(self, vid: str, target_cols: list, has_ood: bool, n_clusters: int,
+                             cluster_models: dict, q10_targets=(), q90_targets=()) -> str:
+        """把本次训练产物逐字节复制到临时目录 → 写清单并自校验 → 原子 rename 成 versions/<vid>/。
+
+        只复制本次**新训练**的工件（目标主模型 / 分位数模型 / 簇子模型 / 尺度器 / OOD / meta），
+        不拾取工艺目录里可能残留的旧文件。任何一步失败都清掉临时目录并抛出（训练按失败处理）。
+        """
+        with self._artifact_lock:
+            os.makedirs(self._versions_root, exist_ok=True)
+            final = os.path.join(self._versions_root, vid)
+            if os.path.lexists(final):
+                raise RuntimeError(f'训练版本目录已存在（{vid}），拒绝覆盖')
+            tmp = tempfile.mkdtemp(prefix='.tmp-', dir=self._versions_root)
+            try:
+                def put(src, rel):
+                    dst = os.path.join(tmp, *rel.split('/'))
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copyfile(src, dst)
+                put(self.META_FILE, 'model_meta.json')
+                put(self.SCALER_FILE, 'feature_scaler.pkl')
+                if has_ood and os.path.exists(self.OOD_DETECTOR_FILE):
+                    put(self.OOD_DETECTOR_FILE, 'ood_detector.pkl')
+                for t in target_cols:
+                    put(self.MODEL_FILE_PREFIX + t + '.pkl', f'xgb_model_{t}.pkl')
+                    if t in q10_targets:
+                        put(self.MODEL_FILE_PREFIX + t + '_q10.pkl', f'xgb_model_{t}_q10.pkl')
+                    if t in q90_targets:
+                        put(self.MODEL_FILE_PREFIX + t + '_q90.pkl', f'xgb_model_{t}_q90.pkl')
+                for c, per_target in (cluster_models or {}).items():
+                    for t in per_target:
+                        src = os.path.join(self.CLUSTER_DIR, f'c{c}_{t}.pkl')
+                        if os.path.exists(src):
+                            put(src, f'clusters/c{c}_{t}.pkl')
+                write_trust_manifest(tmp)
+                verify_ml_artifacts(tmp)
+                last_error = None
+                for attempt in range(4):
+                    try:
+                        os.rename(tmp, final)
+                        last_error = None
+                        break
+                    except PermissionError as exc:   # Windows：索引器 / 杀软偶发占用刚写完的目录
+                        last_error = exc
+                        time.sleep(0.25 * (attempt + 1))
+                if last_error is not None:
+                    raise last_error
+            except BaseException:
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise
+        print(f'[ML] H10 已发布不可覆盖的模型版本目录: {final}')
+        return final
+
+    @classmethod
+    def load_version(cls, process_code: str, training_run_id: str):
+        """加载一个版本目录为只读「版本引擎」。任何一步不成立都抛 ModelVersionUnavailable，不回退别的版本。
+
+        信任强度与「最近一次训练」恢复同级：版本目录自带清单，先 verify_ml_artifacts 全量校验，
+        再经 safe_joblib_load（白名单 + 哈希，同一句柄再核验）反序列化；版本目录不走「隔离后重签」。
+        """
+        engine = cls(process_code, version_run_id=training_run_id)   # VERSION_ID_INVALID / VERSION_NOT_FOUND
+        vid = engine._version_run_id
+        if not os.path.isfile(engine.META_FILE) or not os.path.isfile(engine.SCALER_FILE):
+            raise ModelVersionUnavailable('VERSION_ARTIFACTS_INCOMPLETE', f'模型版本工件不全（缺 model_meta.json 或 feature_scaler.pkl）：{vid}')
+        engine.prewarm_dependencies()
+        message = ''
+        if isinstance(engine._ml_modules, dict):
+            message = str(engine._ml_modules.get('error') or '')
+        if engine._dependency_state == 'failed':
+            integrity = engine._artifact_integrity is not None or re.search('信任清单|哈希|白名单|信任目录|越过', message)
+            raise ModelVersionUnavailable(
+                'VERSION_INTEGRITY_FAILED' if integrity else 'VERSION_LOAD_FAILED',
+                f'模型版本无法加载（{vid}）：{message}')
+        if engine._dependency_state != 'ready':
+            raise ModelVersionUnavailable('VERSION_LOAD_FAILED', f'模型版本无法加载（{vid}）：ML 依赖不可用 {message}')
+        if not engine._models or set(engine._target_cols) != set(engine._models.keys()):
+            raise ModelVersionUnavailable('VERSION_ARTIFACTS_INCOMPLETE', f'模型版本工件不全（目标模型缺失）：{vid}')
+        if engine._loaded_training_run_id != vid:
+            raise ModelVersionUnavailable(
+                'VERSION_RUN_ID_MISMATCH',
+                f'模型版本身份对不上：目录 {vid}，工件记录的 training_run_id 是 {engine._loaded_training_run_id!r}')
+        return engine
+
+    @staticmethod
+    def version_dir_path(process_code: str, vid: str) -> str:
+        return os.path.join(ML_MODEL_DIR, process_code or TrainingEngine.DEFAULT_PROCESS_CODE, VERSIONS_DIR_NAME, vid)
+
+    @staticmethod
+    def fingerprint_dir(model_dir: str) -> tuple:
+        """目录内全部文件的 (相对路径, 大小, mtime_ns)。缓存命中时用来发现「加载之后被改动」，改动即作废重载（重载会重新校验）。
+        目录不存在 → 空元组（与任何已缓存的非空指纹不等）。"""
+        items = []
+        for current, dirs, names in os.walk(model_dir):
+            dirs.sort()
+            for name in sorted(names):
+                path = os.path.join(current, name)
+                stat = os.stat(path)
+                items.append((os.path.relpath(path, model_dir).replace(os.sep, '/'), stat.st_size, stat.st_mtime_ns))
+        return tuple(items)
+
+    def version_summary(self) -> dict:
+        return {
+            'process_code': self._process_code,
+            'training_run_id': self._loaded_training_run_id,
+            'model_type': self._model_type,
+            'targets': list(self._target_cols),
+            'feature_count': len(self._feature_cols),
+            'support_sample_count': self.support_sample_count(),
+        }
+
+    def list_version_dirs(self) -> list:
+        """已发布的版本目录（不含临时目录），按训练时间升序。训练时间只用于排序，读不到 meta 时按目录 mtime。"""
+        entries = []
+        if not os.path.isdir(self._versions_root):
+            return entries
+        for name in os.listdir(self._versions_root):
+            path = os.path.join(self._versions_root, name)
+            if self.normalize_version_id(name) is None or os.path.islink(path) or _is_reparse_point(Path(path)) \
+                    or not os.path.isdir(path):
+                continue
+            trained_at = ''
+            try:
+                with open(os.path.join(path, 'model_meta.json'), 'r', encoding='utf-8') as handle:
+                    trained_at = str((json.load(handle) or {}).get('trained_at') or '')
+            except Exception:
+                trained_at = ''
+            entries.append({'training_run_id': name, 'path': path, 'trained_at': trained_at,
+                            'mtime_ns': os.stat(path).st_mtime_ns})
+        entries.sort(key=lambda e: (e['trained_at'], e['mtime_ns'], e['training_run_id']))
+        return entries
+
+    def prune_versions(self, keep_recent: int, protected_run_ids=()) -> dict:
+        """清理旧版本目录：保留最近 keep_recent 个 + 调用方点名保护的（上岗 / 影子期 / 已批准）+ 当前「最近一次训练」。
+
+        返回 {removed, kept, protected_present}，由主进程写审计。只删 versions/ 下合法命名、非链接的子目录；
+        残留的 .tmp- 临时目录（训练被杀留下的）超过 1 小时一并清掉。
+        """
+        keep = max(0, int(keep_recent))
+        protected = {self.normalize_version_id(x) for x in (protected_run_ids or [])}
+        protected.discard(None)
+        removed, kept = [], []
+        with self._artifact_lock:
+            entries = self.list_version_dirs()
+            recent = {e['training_run_id'] for e in (entries[-keep:] if keep else [])}
+            latest = self._loaded_training_run_id
+            if latest is None:
+                # 预热尚未完成时内存里还没有身份：从工艺目录的 model_meta.json 读，宁可多留不可误删。
+                try:
+                    with open(self.META_FILE, 'r', encoding='utf-8') as handle:
+                        latest = (json.load(handle) or {}).get('training_run_id')
+                except Exception:
+                    latest = None
+            for entry in entries:
+                rid = entry['training_run_id']
+                if rid in protected or rid in recent or rid == latest:
+                    kept.append(rid)
+                    continue
+                shutil.rmtree(entry['path'])
+                removed.append(rid)
+            if os.path.isdir(self._versions_root):
+                for name in os.listdir(self._versions_root):
+                    path = os.path.join(self._versions_root, name)
+                    if name.startswith('.tmp-') and os.path.isdir(path) and not os.path.islink(path) \
+                            and time.time() - os.stat(path).st_mtime > 3600:
+                        shutil.rmtree(path, ignore_errors=True)
+        return {'removed': removed, 'kept': kept,
+                'protected_present': sorted(p for p in protected if p in set(kept))}
 
     def _set_progress(self, pct: int, msg: str):
         with self._lock:

@@ -1,0 +1,15 @@
+# cx-h10-07-support-count-live-pool
+变异：样本支持度取当前数据池规模：之后入池的样本会让同一版本的预测变化
+文件：ml/engines/predict.py
+改前[1]：        sample_count = self._training.support_sample_count()
+改后[1]：        sample_count = len(self._training._data_pool)
+门 py 退出码：1
+  Traceback (most recent call last):
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 252, in <module>
+      main()
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 113, in main
+      assert support_a == 0.6, ('版本引擎的样本支持度必须取训练当时的数据池规模（60 条 → 0.6）', support_a)
+  AssertionError: ('版本引擎的样本支持度必须取训练当时的数据池规模（60 条 → 0.6）', 0.3)
+预期转红（任一）：版本引擎的样本支持度必须取训练当时的数据池规模 | 按版本预测与当时「最近一次训练」入口必须逐值一致 → 是
+sha256 ml/engines/predict.py 改前 0a5950ac8e9c0329dd282735730cf44a2421836eeb1933de8762d975904e19d4 / 还原后 0a5950ac8e9c0329dd282735730cf44a2421836eeb1933de8762d975904e19d4
+restored_identical=yes

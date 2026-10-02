@@ -1,0 +1,23 @@
+# cx-h10-15-cache-unbounded
+变异：版本引擎缓存没有上限（内存随版本数增长）
+文件：ml/server.py
+改前[1]：            while len(_version_cache) > ML_VERSION_CACHE_MAX:
+改后[1]：            while False:
+门 py 退出码：1
+      self._restore_persisted_model(modules)
+      self._restore_persisted_model_locked(modules)
+      raise RuntimeError(f'恢复模型失败: {e}') from e
+  RuntimeError: 恢复模型失败: ML 工件不在信任目录内或文件缺失: xgb_model_y.pkl
+  Traceback (most recent call last):
+      _version_id = self._assert_version_slot_free(training_run_id)
+      raise RuntimeError(f'训练版本目录已存在（{vid}）：同一 training_run_id 不得重复训练，拒绝覆盖已发布的版本')
+  RuntimeError: 训练版本目录已存在（run-aaa）：同一 training_run_id 不得重复训练，拒绝覆盖已发布的版本
+  Traceback (most recent call last):
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 252, in <module>
+      main()
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 230, in main
+      assert keys == ['run-c1', 'run-c3'], f'LRU 淘汰顺序不对: {keys}'
+  AssertionError: LRU 淘汰顺序不对: ['run-c2', 'run-c1', 'run-c3']
+预期转红（任一）：LRU 淘汰顺序不对 → 是
+sha256 ml/server.py 改前 238653bd842477b34194cc4578159ee95fd58eb309779af66a9aca50a597107a / 还原后 238653bd842477b34194cc4578159ee95fd58eb309779af66a9aca50a597107a
+restored_identical=yes

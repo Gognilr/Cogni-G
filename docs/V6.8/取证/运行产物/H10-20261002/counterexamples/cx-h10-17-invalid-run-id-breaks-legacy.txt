@@ -1,0 +1,23 @@
+# cx-h10-17-invalid-run-id-breaks-legacy
+变异：旧调用方传了非目录名的 training_run_id 时训练直接失败（行为退化）
+文件：ml/engines/training.py
+改前[1]：（兼容旧调用方）: {training_run_id!r}')⏎            return None
+改后[1]：（兼容旧调用方）: {training_run_id!r}')⏎            raise RuntimeError('非法 training_run_id')
+门 py 退出码：1
+  Traceback (most recent call last):
+      _version_id = self._assert_version_slot_free(training_run_id)
+      raise RuntimeError(f'训练版本目录已存在（{vid}）：同一 training_run_id 不得重复训练，拒绝覆盖已发布的版本')
+  RuntimeError: 训练版本目录已存在（run-aaa）：同一 training_run_id 不得重复训练，拒绝覆盖已发布的版本
+  Traceback (most recent call last):
+      _version_id = self._assert_version_slot_free(training_run_id)
+      raise RuntimeError('非法 training_run_id')
+  RuntimeError: 非法 training_run_id
+  Traceback (most recent call last):
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 252, in <module>
+      main()
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 190, in main
+      assert _train(engine, '../evil', 50, 1.0, 2.0)
+  AssertionError
+预期转红（任一）：'../evil' → 是
+sha256 ml/engines/training.py 改前 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557 / 还原后 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557
+restored_identical=yes

@@ -172,6 +172,43 @@ try {
     expectReject(() => generateTrustManifests({ modelsRoot: path.dirname(totalRoot), sourceDateEpoch: epoch }), /总体积/);
   });
 
+  test('H10 版本目录各自独立成清单（条目数 = 该目录文件数），工艺目录清单不含 versions/，篡改版本只拒该版本', () => {
+    const modelsRoot = path.join(temp, 'versions', 'ml_models');
+    const processRoot = path.join(modelsRoot, 'process_v');
+    const versionRoot = path.join(processRoot, 'versions', 'run-a');
+    fs.mkdirSync(path.join(versionRoot, 'clusters'), { recursive: true });
+    for (const name of ['xgb_model_y.pkl', 'model_meta.json']) fs.writeFileSync(path.join(processRoot, name), 'root-' + name);
+    const versionFiles = ['xgb_model_y.pkl', 'feature_scaler.pkl', 'model_meta.json', 'clusters/c0_y.pkl'];
+    for (const name of versionFiles) fs.writeFileSync(path.join(versionRoot, ...name.split('/')), 'v-' + name);
+    const generated = generateTrustManifests({ modelsRoot, sourceDateEpoch: epoch });
+    assert.strictEqual(generated.length, 2, '工艺目录 1 份 + 版本目录 1 份');
+    const processManifest = JSON.parse(fs.readFileSync(path.join(processRoot, MANIFEST_NAME), 'utf8'));
+    assert.deepStrictEqual(processManifest.files.map(item => item.rel_path).sort(), ['model_meta.json', 'xgb_model_y.pkl'], '工艺目录清单不得含 versions/ 子树');
+    const versionManifest = JSON.parse(fs.readFileSync(path.join(versionRoot, MANIFEST_NAME), 'utf8'));
+    assert.strictEqual(versionManifest.files.length, versionFiles.length, '版本清单条目数 = 版本目录文件数');
+    assert.deepStrictEqual(versionManifest.files.map(item => item.rel_path).sort(), [...versionFiles].sort());
+    verifyTrustManifests({ modelsRoot, sourceDateEpoch: epoch });
+    pythonVerify(processRoot, true);
+    pythonVerify(versionRoot, true);
+    // 篡改版本里的一个 pkl：release verifier 与 safe loader 都拒该版本；工艺目录清单不受牵连（各自独立信任根）
+    const target = path.join(versionRoot, 'xgb_model_y.pkl');
+    fs.appendFileSync(target, ' ');
+    expectReject(() => verifyTrustManifests({ modelsRoot, sourceDateEpoch: epoch }), /篡改|不一致/);
+    pythonVerify(versionRoot, false);
+    pythonVerify(processRoot, true);
+    fs.truncateSync(target, fs.statSync(target).size - 1);
+    verifyTrustManifests({ modelsRoot, sourceDateEpoch: epoch });
+    // 版本目录里缺清单 / 夹带残留临时目录 / 命名不合法 → 生成与校验都拒
+    fs.rmSync(path.join(versionRoot, MANIFEST_NAME));
+    expectReject(() => verifyTrustManifests({ modelsRoot, sourceDateEpoch: epoch }), /ML 信任清单不存在|不存在/);
+    fs.mkdirSync(path.join(processRoot, 'versions', '.tmp-leftover'));
+    expectReject(() => verifyTrustManifests({ modelsRoot, sourceDateEpoch: epoch }), /命名不合法/);
+    fs.rmSync(path.join(processRoot, 'versions', '.tmp-leftover'), { recursive: true });
+    fs.writeFileSync(path.join(processRoot, 'versions', 'stray.json'), '{}');
+    expectReject(() => verifyTrustManifests({ modelsRoot, sourceDateEpoch: epoch }), /只允许版本子目录/);
+    fs.rmSync(path.join(processRoot, 'versions', 'stray.json'));
+  });
+
   test('release 顺序先生成清单再 probe，普通 bootstrap 不补签 userData', () => {
     const releaseSource = fs.readFileSync(path.join(ROOT, 'scripts', 'ml-release-build.js'), 'utf8');
     const bootstrapSource = fs.readFileSync(path.join(ROOT, 'src', 'main', 'bootstrap.ts'), 'utf8');
@@ -180,7 +217,7 @@ try {
     assert(!bootstrapSource.includes('write_trust_manifest'));
   });
 
-  process.stdout.write(`TC63-BACKUP-TRUST release model manifests: ${passed}/8 passed\n`);
+  process.stdout.write(`TC63-BACKUP-TRUST release model manifests: ${passed}/9 passed\n`);
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });
 }

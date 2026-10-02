@@ -1,0 +1,23 @@
+# cx-h10-01-dup-run-id-precheck-off
+变异：同一 training_run_id 的占位检查失效：训练中途才在发布处失败，「最近一次训练」入口已被改写
+文件：ml/engines/training.py
+改前[1]：        if os.path.lexists(os.path.join(self._versions_root, vid)):
+改后[1]：        if False:
+门 py 退出码：1
+      self._restore_persisted_model(modules)
+      self._restore_persisted_model_locked(modules)
+      raise RuntimeError(f'恢复模型失败: {e}') from e
+  RuntimeError: 恢复模型失败: ML 工件不在信任目录内或文件缺失: xgb_model_y.pkl
+  Traceback (most recent call last):
+      _version_dir = self._publish_version_dir(
+      raise RuntimeError(f'训练版本目录已存在（{vid}），拒绝覆盖')
+  RuntimeError: 训练版本目录已存在（run-aaa），拒绝覆盖
+  Traceback (most recent call last):
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 252, in <module>
+      main()
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 179, in main
+      assert (process_dir / 'model_meta.json').read_bytes() == root_meta_before, '重复训练不得改写「最近一次训练」入口'
+  AssertionError: 重复训练不得改写「最近一次训练」入口
+预期转红（任一）：不得改写「最近一次训练」入口 → 是
+sha256 ml/engines/training.py 改前 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557 / 还原后 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557
+restored_identical=yes

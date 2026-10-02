@@ -1010,8 +1010,11 @@ export class BackupService {
     for (const file of files) {
       const normalized = normalizeRelativePath(file.relPath);
       const parts = normalized.split('/');
-      const group = parts.length > 1 ? parts[0] : '';
-      const relative = parts.length > 1 ? parts.slice(1).join('/') : parts[0];
+      // V6.8 H10：<工艺>/versions/<run_id>/ 是独立的信任根（自带清单），备份恢复时按版本目录各写一份清单，
+      // 不并入工艺目录清单——与侧车 write_trust_manifest / 发布生成器的约定一致。
+      const versioned = parts.length >= 4 && parts[1] === 'versions';
+      const group = versioned ? parts.slice(0, 3).join('/') : (parts.length > 1 ? parts[0] : '');
+      const relative = versioned ? parts.slice(3).join('/') : (parts.length > 1 ? parts.slice(1).join('/') : parts[0]);
       const list = groups.get(group) || [];
       list.push({ rel_path: relative, size: file.size, sha256: file.sha256 });
       groups.set(group, list);

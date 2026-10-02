@@ -97,6 +97,11 @@ interface MLPredictionOutput {
   shap_json: string | null;
   anomaly_flags_json: string | null;
   model_version: string | null;
+  /**
+   * V6.8 H10：侧车实际用来出这份预测的模型版本（training_run_id）。主进程请求了指定版本时据此核对
+   * 「服务的版本 = 请求的版本」；旧侧车不回传即视为不一致、拒用 ML（打包前须重冻侧车）。
+   */
+  served_training_run_id?: string | null;
   /** P2-T1 OOD 检测结果（顶层暴露，无需解析 prediction_json）*/
   ood_status?: 'in_dist' | 'near_boundary' | 'out_of_dist' | 'unknown';
   ood_score?: number | null;
@@ -159,13 +164,14 @@ export function isMlFeatureContractBlocked(error: unknown): boolean {
 }
 
 /**
- * V6.8 S3-c（复核阻断 A）：侧车一工艺只加载最近一次训练的模型，而注册表里的「上岗」只是一个指针。
- * 候选 / 人工归档训练一完成，侧车加载的就不再是上岗模型的权重——此时正式预测必须拒用 ML，
- * 走与「无已上岗模型」相同的降级路径（分析照常、R17 披露），不能拿未经资格评估的权重出预测。
+ * V6.8 S3-c（复核阻断 A）：注册表里的「上岗」只是一个指针，正式预测必须用**上岗模型自己的权重**。
+ * H10 起侧车按 training_run_id 保留并加载多个版本，正式预测显式请求上岗版本；本错误表示「上岗版本在侧车
+ * 不可加载 / 版本不存在 / 工件被篡改 / 服务的不是请求的版本」——此时必须拒用 ML，走与「无已上岗模型」
+ * 相同的降级路径（分析照常、R17 披露），绝不回退到别的版本（比如最近一次训练的候选）出预测。
  */
 export class MlLoadedModelMismatchError extends Error {
   readonly code = 'ML_LOADED_MODEL_MISMATCH';
-  constructor(message = '侧车当前加载的不是已上岗模型') {
+  constructor(message = '侧车无法加载已上岗版本的模型') {
     super(message);
     this.name = 'MlLoadedModelMismatchError';
   }
@@ -414,8 +420,10 @@ export class MLBridgeService {
       process_code: processCode,
     };
 
-    await this.assertLoadedModelIsActive(processCode);
-    const output = await this.callMLService<MLPredictionOutput>('/predict', payload);
+    // H10：生产模式显式请求上岗版本；不是上岗版本的权重一律不出预测（开发 / 演示模式不带版本，行为不变）。
+    const modelRunId = await this.assertLoadedModelIsActive(processCode);
+    if (modelRunId) payload.training_run_id = modelRunId;
+    const output = await this.callVersionedPredict(payload, modelRunId, processCode);
     // V6.1 M9：契约漂移阻断必须在落库之前抛出——否则这条空预测会覆盖任务已保存的
     // 有效基线预测，等于用「什么都没算出来」抹掉上一次真实结果。
     this.assertFeatureContractNotBlocked(output);
@@ -452,12 +460,13 @@ export class MLBridgeService {
     const healthy = await this.isHealthy();
     if (!healthy) throw new Error('ML 服务不可用（健康检查失败）');
     await this.awaitProcessEngineReady(processCode);
-    await this.assertLoadedModelIsActive(processCode);
-    const output = await this.callMLService<MLPredictionOutput>('/predict', {
+    const modelRunId = await this.assertLoadedModelIsActive(processCode);
+    const output = await this.callVersionedPredict({
       task_id: context.task_id,
       task_context: context.context_json,
       process_code: processCode,
-    });
+      ...(modelRunId ? { training_run_id: modelRunId } : {}),
+    }, modelRunId, processCode);
     // V6.1 M9：反事实复算同样不得把阻断当成「预测出空结果」——调用方按异常降级为
     // unverifiable，而不是拿一份空对照去宣称「施加建议后无变化」。
     this.assertFeatureContractNotBlocked(output);
@@ -514,8 +523,8 @@ export class MLBridgeService {
    *     ShadowPredictionRefusedError（合成 / 测试 / 随包来源、人工训练、已批准 / 已上岗 / 已退役都不行）；
    *  2. 结果**只写预测台账（purpose='SHADOW'）**：绝不调用 saveMLPrediction（不写 ml_prediction_results）、
    *     不返回可被分析链当预测用的结构（返回值只有计数），因此不可能进分析上下文与外发包；
-   *  3. 侧车一工艺只加载最近一次训练的模型，所以先核对「当前加载的就是这个候选」（训练版本日志最后一条的
-   *     training_run_id）——对不上就拒绝，不拿别的模型的预测记在候选头上。
+   *  3. H10 起按版本加载：显式请求候选自己的 training_run_id，先核对侧车可加载该版本、预测后核对服务的
+   *     就是该版本——对不上就拒绝，不拿别的模型的预测记在候选头上（影子期因此与上岗模型并存、互不顶替）。
    * 模型自己的失败（特征契约阻断、拒答、公式回退）记为失败行（计入影子失败率）；ML 服务不可达这类环境问题照常抛出、不记行。
    */
   async predictShadow(
@@ -564,19 +573,24 @@ export class MLBridgeService {
 
     if (!(await this.isHealthy())) throw new Error('ML 服务不可用（健康检查失败）');
     await this.awaitProcessEngineReady(row.process_code);
-    const versions = await this.trainingVersions(row.process_code);
-    const loaded = Array.isArray(versions?.versions) && versions.versions.length > 0 ? versions.versions[versions.versions.length - 1] : null;
-    if (!loaded || String(loaded.training_run_id || '').trim() !== String(row.training_run_id || '').trim() || !row.training_run_id) {
+    // H10：显式请求候选自己的版本；侧车不能加载该版本（不存在 / 工件不全 / 校验失败）就拒绝，绝不回退到别的版本。
+    const candidateRunId = String(row.training_run_id || '').trim();
+    if (!candidateRunId) {
+      throw new ShadowPredictionRefusedError('SHADOW_MODEL_NOT_LOADED', '影子预测拒绝：候选模型没有训练身份（training_run_id），无法指名版本');
+    }
+    try { await this.requireVersionLoadable(row.process_code, candidateRunId); }
+    catch (error) {
+      if (!isMlLoadedModelMismatch(error)) throw error;
       throw new ShadowPredictionRefusedError('SHADOW_MODEL_NOT_LOADED',
-        '影子预测拒绝：侧车当前加载的不是这个候选模型（侧车一工艺只加载最近一次训练的模型）');
+        `影子预测拒绝：侧车无法加载这个候选模型的版本（${(error as Error).message}）`);
     }
 
     let output: MLPredictionOutput | null = null;
     let modelFailure = false;
     try {
-      output = await this.callMLService<MLPredictionOutput>('/predict', {
-        task_id: taskId, task_context: rawPackage.context_json, process_code: row.process_code,
-      });
+      output = await this.callVersionedPredict({
+        task_id: taskId, task_context: rawPackage.context_json, process_code: row.process_code, training_run_id: candidateRunId,
+      }, candidateRunId, row.process_code);
       this.assertFeatureContractNotBlocked(output);
       this.assertModelBackedPrediction(output, row.process_code);
       this.assertPredictionNotAbstained(output);
@@ -606,23 +620,81 @@ export class MLBridgeService {
   }
 
   /**
-   * V6.8 S3-c（复核阻断 A）：生产模式下，侧车该工艺当前加载版本的 training_run_id 必须等于上岗模型的 training_run_id。
-   * 取不到加载版本同样视为不一致（宁可不用 ML，也不拿来路不明的权重出预测）。
+   * V6.8 S3-c（复核阻断 A）→ H10：生产模式下，正式预测必须用**上岗模型自己的版本**。
+   * 返回要请求的上岗版本 training_run_id（开发 / 演示模式、无上岗模型返回 undefined——后者已由
+   * assertProductionModelEligible 拒绝）；上岗版本没有训练身份或侧车不可加载（版本不存在 / 工件不全 /
+   * 信任校验失败 / 取不到）一律抛 MlLoadedModelMismatchError，宁可不用 ML，也不拿别的版本的权重出预测。
    */
-  private async assertLoadedModelIsActive(processCode: string | undefined): Promise<void> {
-    if (!processCode || !isProductionMode()) return;
+  private async assertLoadedModelIsActive(processCode: string | undefined): Promise<string | undefined> {
+    if (!processCode || !isProductionMode()) return undefined;
     const eligibility = resolveActiveQualifiedModel(processCode);
-    if (!eligibility.eligible) return;   // 无上岗模型已由 assertProductionModelEligible 拒绝
+    if (!eligibility.eligible) return undefined;   // 无上岗模型已由 assertProductionModelEligible 拒绝
     const wanted = String(eligibility.model.training_run_id || '').trim();
-    let loadedId = '';
-    try {
-      const versions = await this.trainingVersions(processCode);
-      const list = Array.isArray(versions?.versions) ? versions.versions : [];
-      loadedId = list.length > 0 ? String(list[list.length - 1].training_run_id || '').trim() : '';
-    } catch { loadedId = ''; }
-    if (!wanted || !loadedId || loadedId !== wanted) {
-      throw new MlLoadedModelMismatchError(`侧车当前加载的不是已上岗模型（工艺 ${processCode}），本次不使用本地模型预测`);
+    if (!wanted) {
+      throw new MlLoadedModelMismatchError(`上岗模型没有训练身份（工艺 ${processCode}），侧车无法指名加载其版本，本次不使用本地模型预测`);
     }
+    await this.requireVersionLoadable(processCode, wanted);
+    return wanted;
+  }
+
+  /**
+   * H10：问侧车「这个版本你能不能加载」（同时预热侧车的版本缓存）。侧车回 409 ML_VERSION_UNAVAILABLE、
+   * 回应对不上请求的版本、或根本取不到（旧侧车没有该端点 / 不可达）→ 一律 MlLoadedModelMismatchError。
+   */
+  private async requireVersionLoadable(processCode: string, trainingRunId: string): Promise<void> {
+    const wanted = String(trainingRunId || '').trim();
+    let status: { loadable?: boolean; training_run_id?: string | null } | null = null;
+    try {
+      status = await this.callMLService<{ loadable?: boolean; training_run_id?: string | null }>(
+        '/model_version_status', { process_code: processCode, training_run_id: wanted }, 60000);
+    } catch (error) {
+      throw this.versionUnavailableError(error, processCode, wanted);
+    }
+    if (!status || status.loadable !== true || String(status.training_run_id || '').trim() !== wanted) {
+      throw new MlLoadedModelMismatchError(`侧车无法加载已上岗版本（工艺 ${processCode}，版本 ${wanted}），本次不使用本地模型预测`);
+    }
+  }
+
+  private versionUnavailableError(error: unknown, processCode: string, trainingRunId: string): MlLoadedModelMismatchError {
+    if (isMlLoadedModelMismatch(error)) return error as MlLoadedModelMismatchError;
+    const text = String((error as Error)?.message || error || '');
+    const reason = /"reason_code"\s*:\s*"([A-Z_]+)"/.exec(text)?.[1];
+    const detail = /ML_VERSION_UNAVAILABLE/.test(text)
+      ? `侧车报告该版本不可用${reason ? `（${reason}）` : ''}`
+      : '取不到侧车的版本状态';
+    return new MlLoadedModelMismatchError(`侧车无法加载已上岗版本（工艺 ${processCode}，版本 ${trainingRunId}）：${detail}，本次不使用本地模型预测`);
+  }
+
+  /**
+   * H10：带版本的 /predict。请求指名版本时，侧车回应必须自报同一个版本（served_training_run_id），
+   * 否则（旧侧车忽略版本参数、或服务了别的版本）一律按不一致拒用——这是「不得回退到别的版本静默预测」的主进程侧兜底。
+   */
+  private async callVersionedPredict(payload: Record<string, unknown>, trainingRunId: string | undefined, processCode: string | undefined): Promise<MLPredictionOutput> {
+    let output: MLPredictionOutput;
+    try {
+      output = await this.callMLService<MLPredictionOutput>('/predict', payload);
+    } catch (error) {
+      if (trainingRunId && /ML_VERSION_UNAVAILABLE/.test(String((error as Error)?.message || ''))) {
+        throw this.versionUnavailableError(error, processCode || '', trainingRunId);
+      }
+      throw error;
+    }
+    if (trainingRunId) {
+      const served = String(output?.served_training_run_id ?? '').trim();
+      if (served !== trainingRunId) {
+        throw new MlLoadedModelMismatchError(
+          `侧车返回的预测不是已上岗版本（工艺 ${processCode || '未知'}，请求 ${trainingRunId}，实际 ${served || '未声明'}），本次不使用本地模型预测`);
+      }
+    }
+    return output;
+  }
+
+  /**
+   * H10：清理旧版本目录。保留最近 keepRecent 个 + protectedRunIds（上岗 / 影子期 / 已批准，由调用方点名）+
+   * 工艺当前「最近一次训练」；返回被删与保留的版本号，调用方负责写审计。
+   */
+  async pruneModelVersions(processCode: string, keepRecent: number, protectedRunIds: string[]): Promise<{ ok: boolean; removed: string[]; kept: string[]; protected_present: string[]; error?: string }> {
+    return this.callMLService('/prune_versions', { process_code: processCode, keep_recent: keepRecent, protected_run_ids: protectedRunIds }, 60000);
   }
 
   /** V6.8 D2: production predictions require a qualified, non-synthetic registered model. */

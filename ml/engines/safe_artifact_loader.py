@@ -16,6 +16,12 @@ from pathlib import Path, PurePosixPath
 TRUST_MANIFEST_NAME = "cognig-ml-trust-manifest.v1.json"
 TRUST_MANIFEST_SCHEMA = "cognig.ml.artifact-trust.v1"
 
+# V6.8 H10：按 training_run_id 保留的不可覆盖版本目录（<工艺目录>/versions/<run_id>/）。
+# 每个版本目录是**独立的信任根**：自带一份清单，只登记自己目录内的文件，路径白名单与
+# 加载器零改动（目录内相对路径与工艺目录同形）。工艺目录自己的清单因此不再遍历 versions/ 子树——
+# 否则一个旧版本被篡改会让「最近一次训练」的恢复一并 fail-closed，且每次重签都要重哈希全部历史版本。
+VERSIONS_DIR_NAME = "versions"
+
 
 class MlArtifactIntegrityError(RuntimeError):
     """V6.5 R33：单个受信工件与清单不一致。
@@ -352,6 +358,9 @@ def write_trust_manifest(model_dir: str, metadata: dict = None):
         reparse_dirs = [d for d in dirs if Path(current, d).is_symlink() or _is_reparse_point(Path(current, d))]
         if reparse_dirs:
             raise RuntimeError(f"ML 工件目录包含符号链接或 reparse point: {reparse_dirs[0]}")
+        if Path(current) == root:
+            # V6.8 H10：版本目录各自是独立信任根，不计入工艺目录清单（上面的 reparse 检查已覆盖它本身）。
+            dirs[:] = [d for d in dirs if d != VERSIONS_DIR_NAME]
         dirs[:] = sorted(dirs)
         for name in sorted(names):
             if name == TRUST_MANIFEST_NAME:

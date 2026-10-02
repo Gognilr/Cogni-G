@@ -1,0 +1,20 @@
+# cx-h10-19-generator-versions-not-verified
+变异：发布校验器不校验版本目录清单：被篡改的版本照样通过
+文件：scripts/generate-ml-trust-manifests.js
+改前[1]：    for (const versionRoot of versionDirectories(processRoot, path.resolve(modelsRoot))) {⏎      const versionRecords = scanProcessDirectory(versionRoot, path.resolve(modelsRoot), { isProcessRoot: false });⏎      const versionManifestPath = path.join(versionRoot, MANIFEST_NAME);⏎      const versionStat
+改后[1]：    for (const versionRoot of []) {⏎      const versionRecords = scanProcessDirectory(versionRoot, path.resolve(modelsRoot), { isProcessRoot: false });⏎      const versionManifestPath = path.join(versionRoot, MANIFEST_NAME);⏎      const versionStat
+门 trust 退出码：1
+    ✓ 受跟踪的既有模型按工艺生成确定性 canonical 清单
+    ✓ safe loader 验证当前既有模型目录及全部 size/sha256
+    ✓ 工件篡改同时被 release verifier 与 safe loader fail-closed
+    ✓ 重复 manifest 路径被 release verifier 与 safe loader 拒绝
+    ✓ 未知扩展与未登记 pickle 用途均拒绝生成
+    ✓ junction/reparse 路径在生成前拒绝
+    ✓ 数量、单文件与总体积上限在哈希前阻断
+  node:assert:152
+    throw new AssertionError(obj);
+  AssertionError [ERR_ASSERTION]: Missing expected exception.
+    code: 'ERR_ASSERTION',
+预期转红（任一）：Missing expected exception → 是
+sha256 scripts/generate-ml-trust-manifests.js 改前 d483991ca10395e6cfee0b882182561d1d7fa36eaddb294643ad2595036731ef / 还原后 d483991ca10395e6cfee0b882182561d1d7fa36eaddb294643ad2595036731ef
+restored_identical=yes

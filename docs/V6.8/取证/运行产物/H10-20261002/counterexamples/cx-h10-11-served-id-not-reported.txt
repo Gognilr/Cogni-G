@@ -1,0 +1,29 @@
+# cx-h10-11-served-id-not-reported
+变异：侧车不回传服务的版本身份（主进程无从核对，按旧侧车处理即拒用）
+文件：ml/server.py
+改前[1]：                    result['served_training_run_id'] = _served_run
+改后[1]：                    pass
+门 h10 退出码：1
+    ✓ 主流程（真实侧车）：编排器训练候选 → 注册 → 影子期；训练产物落在不可覆盖的版本目录，自带清单（条目数 = 目录文件数），工艺目录清单不含 versions/
+    ✓ ⑥ 旧调用方（不带版本）行为不变：直连 /predict 取最近一次训练；开发模式 predictEphemeral 不请求版本、取最近一次训练
+    ✓ 清理的侧车端护栏：keep_recent 取 0 时仍不删「最近一次训练」入口对应的版本；非法参数被拒；点名保护的未退役模型不被删
+    ✓ 备份恢复：<工艺>/versions/<run>/ 按版本目录各写一份清单，工艺目录清单不含 versions/ 条目
+    ✗ 影子期（真实侧车）：predictShadow 经版本请求；影子预测与直连按该版本预测逐值一致；写 SHADOW 台账、不写分析结果
+      MlLoadedModelMismatchError: 侧车返回的预测不是已上岗版本（工艺 h10_main，请求 run-h10-muqju6k4-1，实际 未声明），本次不使用本地模型预测
+    ✗ 基线：生产模式 predictEphemeral 请求上岗版本（V1），侧车回传服务的就是 V1
+      AssertionError [ERR_ASSERTION]: {"eligible":false,"reasonCode":"ML_NO_QUALIFIED_MODEL"}
+    ✗ ④ 已有上岗模型时编排器照常训练候选进入影子期（不再 ENGINE_RETRAIN_DEFERRED_SINGLE_SLOT）；上岗模型仍是 V1；两个版本目录并存
+      AssertionError [ERR_ASSERTION]: {"coalesced":false,"run_id":2,"status":"SUCCEEDED","stage":"SHADOW","reason_code":"SHADOW_ACCUMULATING","reason_text":"影子期观测中：h10_main_q 已有 0 条、0 个批次（每目标至少 10 条、跨 2 个批次）"}
+    ✗ ① 训练候选之后，按上岗版本预测的整份回应与训练候选之前逐值一致（生产模式经 bridge、真实侧车）
+      Error: [V6.8 D2] predictEphemeral 拒绝调用：工艺 h10_main 没有可用于生产的已上岗模型（ML_NO_QUALIFIED_MODEL）
+    ✗ ② 按候选版本预测得到候选结果（≠ 上岗版本，且与「最近一次训练」入口及影子预测一致）
+      AssertionError [ERR_ASSERTION]: 候选结果应明显不同于上岗版本：14.765 vs undefined
+    ✗ ③a 不存在的版本 → 侧车 409 ML_VERSION_UNAVAILABLE（VERSION_NOT_FOUND），不回退；非法版本号同样拒绝
+      AssertionError [ERR_ASSERTION]: [V6.8 D2] predictEphemeral 拒绝调用：工艺 h10_main 没有可用于生产的已上岗模型（ML_NO_QUALIFIED_MODEL）
+    ✗ ③b 工件被篡改（V1 已加载并缓存之后才篡改）/ 文件缺失 / 清单被删 → 明确拒绝（不回退、不靠缓存放行）；还原后恢复且结果不变
+      AssertionError [ERR_ASSERTION]: 经 bridge：[V6.8 D2] predictEphemeral 拒绝调用：工艺 h10_main 没有可用于生产的已上岗模型（ML_NO_QUALIFIED_MODEL）
+    ✗ ⑤ 清理不删上岗（V1）与影子期（V2）版本，只清理超出「最近 N 个」的其余版本；有清理即写审计 ML_MODEL_VERSIONS_PRUNED
+      AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+预期转红（任一）：基线：生产模式 predictEphemeral → 是
+sha256 ml/server.py 改前 238653bd842477b34194cc4578159ee95fd58eb309779af66a9aca50a597107a / 还原后 238653bd842477b34194cc4578159ee95fd58eb309779af66a9aca50a597107a
+restored_identical=yes

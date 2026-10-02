@@ -202,6 +202,7 @@
     GOV_SYSTEM_ACTOR_FORBIDDEN: '拒绝冒用系统账号',
     TASK_BATCH_ALIGNMENT_AMBIGUOUS: '批次对齐有歧义（样本不入训练）',
     ML_MODEL_RETIRED: '模型退役',
+    ML_MODEL_VERSIONS_PRUNED: '清理旧模型版本',
     ML_ENGINE_AUTO_RETIRED_ALERT: '数据引擎自动退回模型（管理员告警）',
     // ── 语料与蒸馏 ──
     CORPUS_VALIDATED: '验证语料', CORPUS_PREFERENCE_SET: '标注语料偏好',
@@ -664,6 +665,7 @@
     '拒绝冒用系统账号': 'Refused misuse of the system account',
     '批次对齐有歧义（样本不入训练）': 'Batch alignment ambiguous (sample excluded from training)',
     '模型退役': 'Model retired',
+    '清理旧模型版本': 'Pruned old model versions',
     '数据引擎自动退回模型（管理员告警）': 'Data engine auto-retired a model (admin alert)',
     '重算语料质量': 'Recalculate corpus quality',
     '更新语料质量权重': 'Update corpus quality weights',

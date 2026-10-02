@@ -1,0 +1,207 @@
+// H10 变异反例执行器：改源码（可多处）→（TS 则编译）→ 跑相关门 → 记录红在哪条 → 逐字节还原 →（TS 则再编译）→ 校验源文件与 dist 均还原。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀]
+// 写法沿用 H9 / S3-6 的执行器：锚点里的换行按目标文件行尾自适配；每个变异只在一次运行内存在，跑完立刻还原。
+// 门类型：py（Python 单测，红在哪条以回溯里的断言行 / 消息为准）、electron（逐条 ✓/✗）、node（release 信任清单门）。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const PYTHON = path.join(ROOT, 'ml', '.venv', 'Scripts', 'python.exe');
+
+const GATES = {
+  py: { kind: 'py', cmd: PYTHON, args: ['test/v68-h10-versioned-sidecar.py'] },
+  h10: { kind: 'electron', cmd: ELECTRON, args: ['--no-sandbox', 'test/v68-h10-versioned-sidecar.js'] },
+  s3c: { kind: 'electron', cmd: ELECTRON, args: ['--no-sandbox', 'test/v68-s3-2-data-engine.js'] },
+  trust: { kind: 'node', cmd: process.execPath, args: ['test/v63-s2-release-model-trust.js'] },
+};
+
+const TRAIN = 'ml/engines/training.py';
+const SERVER = 'ml/server.py';
+const LOADER = 'ml/engines/safe_artifact_loader.py';
+const PREDICT = 'ml/engines/predict.py';
+const BRIDGE = ['src/services/ml-bridge-service.ts', 'dist/services/ml-bridge-service.js'];
+const ORCH = ['src/services/ml-engine-orchestrator.ts', 'dist/services/ml-engine-orchestrator.js'];
+const BACKUP = ['src/services/backup-service.ts', 'dist/services/backup-service.js'];
+
+const MUTATIONS = [
+  { id: 'cx-h10-01-dup-run-id-precheck-off', file: TRAIN, gates: ['py'],
+    edits: [{ from: "        if os.path.lexists(os.path.join(self._versions_root, vid)):", to: '        if False:' }],
+    expectRed: ['不得改写「最近一次训练」入口'], why: '同一 training_run_id 的占位检查失效：训练中途才在发布处失败，「最近一次训练」入口已被改写' },
+  { id: 'cx-h10-02-version-dir-overwritable', file: TRAIN, gates: ['py'],
+    edits: [
+      { from: "        if os.path.lexists(os.path.join(self._versions_root, vid)):", to: '        if False:' },
+      { from: "            if os.path.lexists(final):\n                raise RuntimeError(f'训练版本目录已存在（{vid}），拒绝覆盖')", to: '            if os.path.lexists(final):\n                shutil.rmtree(final)' },
+    ],
+    expectRed: ['重复 run_id 必须训练失败'], why: '版本目录可被覆盖：重复 run_id 的训练悄悄替换已发布版本' },
+  { id: 'cx-h10-03-version-identity-unchecked', file: TRAIN, gates: ['py'],
+    edits: [{ from: '        if engine._loaded_training_run_id != vid:', to: '        if False:' }],
+    expectRed: ['版本目录身份对不上'], why: '加载版本目录时不核对工件记录的 training_run_id：换名复制的版本目录被当成请求的版本' },
+  { id: 'cx-h10-04-artifacts-point-to-root', file: TRAIN, gates: ['py', 'h10'],
+    edits: [{
+      from: "                        'snapshot_path': os.path.join(self.VERSION_SNAPSHOTS_DIR, f'{_vid}.json'),\n                        'model_meta': os.path.join(_version_dir, 'model_meta.json') if _version_dir else self.META_FILE,\n                        'scaler': os.path.join(_version_dir, 'feature_scaler.pkl') if _version_dir else self.SCALER_FILE,",
+      to: "                        'snapshot_path': os.path.join(self.VERSION_SNAPSHOTS_DIR, f'{_vid}.json'),\n                        'model_meta': self.META_FILE,\n                        'scaler': self.SCALER_FILE,",
+    }],
+    expectRed: ['必须指向版本目录内'], why: '版本条目的工件路径仍指向会被覆盖的工艺目录入口（注册证据随下一次训练失真）' },
+  { id: 'cx-h10-05-version-manifest-not-written', file: TRAIN, gates: ['py'],
+    edits: [{ from: '                write_trust_manifest(tmp)\n                verify_ml_artifacts(tmp)', to: '                verify_ml_artifacts(tmp)' }],
+    expectRed: ['信任清单缺失'], why: '版本目录不写自己的信任清单（加载将无从校验）' },
+  { id: 'cx-h10-06-root-manifest-includes-versions', file: LOADER, gates: ['py', 'h10'],
+    edits: [{ from: '            dirs[:] = [d for d in dirs if d != VERSIONS_DIR_NAME]', to: '            pass' }],
+    expectRed: ['versions/run-aaa', '工艺目录清单不含 versions/'], why: '工艺目录清单遍历 versions/ 子树：旧版本被篡改会连累「最近一次训练」恢复，且每次重签重哈希全部历史' },
+  { id: 'cx-h10-07-support-count-live-pool', file: PREDICT, gates: ['py'],
+    edits: [{ from: '        sample_count = self._training.support_sample_count()', to: '        sample_count = len(self._training._data_pool)' }],
+    expectRed: ['版本引擎的样本支持度必须取训练当时的数据池规模', '按版本预测与当时「最近一次训练」入口必须逐值一致'], why: '样本支持度取当前数据池规模：之后入池的样本会让同一版本的预测变化' },
+  { id: 'cx-h10-08-cache-no-fingerprint', file: SERVER, gates: ['py', 'h10'],
+    edits: [{ from: "            if entry is not None and entry['fingerprint'] == fingerprint and fingerprint:", to: '            if entry is not None:' }],
+    expectRed: ['缓存命中后才被篡改', '③b'], why: '缓存命中不核对目录指纹：加载之后才被篡改的版本继续放行' },
+  { id: 'cx-h10-09-fallback-to-latest', file: SERVER, gates: ['h10'],
+    edits: [{
+      from: "                    _entry = _versioned_bundle(_pc, _requested_run)\n                    result = _entry['prediction'].predict(_ctx)\n                    _served_run = _entry['engine']._loaded_training_run_id",
+      to: "                    try:\n                        _entry = _versioned_bundle(_pc, _requested_run)\n                        result = _entry['prediction'].predict(_ctx)\n                        _served_run = _entry['engine']._loaded_training_run_id\n                    except ModelVersionUnavailable:\n                        result = _pe.predict(_ctx)\n                        _served_run = _te._loaded_training_run_id",
+    }],
+    expectRed: ['③a'], why: '版本不可用时静默回退到「最近一次训练」出预测' },
+  { id: 'cx-h10-10-requested-version-ignored', file: SERVER, gates: ['h10'],
+    edits: [{ from: '                if _requested_run is not None:', to: '                if False:' }],
+    expectRed: ['① 训练候选之后'], why: '侧车忽略请求的 training_run_id，永远用最近一次训练' },
+  { id: 'cx-h10-11-served-id-not-reported', file: SERVER, gates: ['h10'],
+    edits: [{ from: "                    result['served_training_run_id'] = _served_run", to: '                    pass' }],
+    expectRed: ['基线：生产模式 predictEphemeral'], why: '侧车不回传服务的版本身份（主进程无从核对，按旧侧车处理即拒用）' },
+  { id: 'cx-h10-12-prune-ignores-protected', file: TRAIN, gates: ['py', 'h10'],
+    edits: [{ from: '                if rid in protected or rid in recent or rid == latest:', to: '                if rid in recent or rid == latest:' }],
+    expectRed: ['点名保护的版本不得删除', '⑤'], why: '清理不认点名保护：上岗 / 影子期的版本被删' },
+  { id: 'cx-h10-13-prune-ignores-recent', file: TRAIN, gates: ['py', 'h10'],
+    edits: [{ from: "            recent = {e['training_run_id'] for e in (entries[-keep:] if keep else [])}", to: '            recent = set()' }],
+    expectRed: ['最近 N 个不得删除', '⑤'], why: '清理不留最近 N 个：全部未点名的版本都被删' },
+  { id: 'cx-h10-14-prune-deletes-latest', file: TRAIN, gates: ['py', 'h10'],
+    edits: [{ from: '                if rid in protected or rid in recent or rid == latest:', to: '                if rid in protected or rid in recent:' }],
+    expectRed: ['最近一次训练的版本不得被清理', '清理的侧车端护栏'], why: '清理删掉「最近一次训练」入口对应的版本' },
+  { id: 'cx-h10-15-cache-unbounded', file: SERVER, gates: ['py'],
+    edits: [{ from: '            while len(_version_cache) > ML_VERSION_CACHE_MAX:', to: '            while False:' }],
+    expectRed: ['LRU 淘汰顺序不对'], why: '版本引擎缓存没有上限（内存随版本数增长）' },
+  { id: 'cx-h10-16-clear-keeps-versions', file: TRAIN, gates: ['py'],
+    edits: [{ from: '                shutil.rmtree(self._versions_root, ignore_errors=True)', to: '                pass' }],
+    expectRed: ["(process_dir / 'versions').exists()"], why: '清空数据时版本目录残留（仍可被带版本号的预测加载）' },
+  { id: 'cx-h10-17-invalid-run-id-breaks-legacy', file: TRAIN, gates: ['py'],
+    edits: [{ from: "（兼容旧调用方）: {training_run_id!r}')\n            return None", to: "（兼容旧调用方）: {training_run_id!r}')\n            raise RuntimeError('非法 training_run_id')" }],
+    expectRed: ["'../evil'"], why: '旧调用方传了非目录名的 training_run_id 时训练直接失败（行为退化）' },
+  { id: 'cx-h10-18-generator-versions-in-process-manifest', file: 'scripts/generate-ml-trust-manifests.js', gates: ['trust'],
+    edits: [{ from: "if (isProcessRoot && directory === processRoot && entry.name === VERSIONS_DIR_NAME) continue;", to: '' }],
+    expectRed: ['路径/用途不在白名单内'], why: '发布生成器把 versions/ 子树并入工艺目录清单' },
+  { id: 'cx-h10-19-generator-versions-not-verified', file: 'scripts/generate-ml-trust-manifests.js', gates: ['trust'],
+    edits: [{ from: '    for (const versionRoot of versionDirectories(processRoot, path.resolve(modelsRoot))) {\n      const versionRecords = scanProcessDirectory(versionRoot, path.resolve(modelsRoot), { isProcessRoot: false });\n      const versionManifestPath = path.join(versionRoot, MANIFEST_NAME);\n      const versionStat', to: '    for (const versionRoot of []) {\n      const versionRecords = scanProcessDirectory(versionRoot, path.resolve(modelsRoot), { isProcessRoot: false });\n      const versionManifestPath = path.join(versionRoot, MANIFEST_NAME);\n      const versionStat' }],
+    expectRed: ['Missing expected exception'], why: '发布校验器不校验版本目录清单：被篡改的版本照样通过' },
+
+  { id: 'cx-h10-20-bridge-no-served-check', files: BRIDGE, build: true, gates: ['s3c'],
+    edits: [{ from: "    if (trainingRunId) {\n      const served = String(output?.served_training_run_id ?? '').trim();", to: "    if (false as boolean) {\n      const served = String(output?.served_training_run_id ?? '').trim();" }],
+    expectRed: ['阻断 A（H10 版）', '#1/#7 predictShadow 拒绝'], why: '主进程不核对侧车回传的服务版本：旧侧车 / 服务了别的版本也照常出预测' },
+  { id: 'cx-h10-21-bridge-preflight-skipped', files: BRIDGE, build: true, gates: ['s3c'],
+    edits: [{ from: "    const wanted = String(trainingRunId || '').trim();\n    let status:", to: "    const wanted = String(trainingRunId || '').trim();\n    if (wanted) return;\n    let status:" }],
+    expectRed: ['阻断 A（H10 版）'], why: '预测前不问侧车该版本能否加载（取不到版本状态也放行）' },
+  { id: 'cx-h10-22-ephemeral-no-version-request', files: BRIDGE, build: true, gates: ['h10', 's3c'],
+    edits: [{ from: '      ...(modelRunId ? { training_run_id: modelRunId } : {}),\n    }, modelRunId, processCode);', to: '    }, modelRunId, processCode);' }],
+    expectRed: ['① 训练候选之后', 'H10 · 阻断 B 已撤'], why: '生产模式 predictEphemeral 不请求上岗版本，吃到「最近一次训练」' },
+  { id: 'cx-h10-23-pause-restored', files: ORCH, build: true, gates: ['h10', 's3c'],
+    edits: [{ from: '    return this.newCycle(pc, runId, setStage);\n  }', to: "    if (getDatabase().prepare(\"SELECT id FROM ml_model_registry WHERE process_code=? AND status='active' LIMIT 1\").get(pc)) return { state: 'QUALIFIED' as EngineState, code: 'ENGINE_RETRAIN_DEFERRED_SINGLE_SLOT', text: '已有上岗模型，暂停训练' };\n    return this.newCycle(pc, runId, setStage);\n  }" }],
+    expectRed: ['④ 已有上岗模型时编排器照常训练候选', 'H10 · 阻断 B 已撤'], why: '恢复「已有上岗模型就暂停自动训练」' },
+  { id: 'cx-h10-24-prune-protected-empty', files: ORCH, build: true, gates: ['h10', 's3c'],
+    edits: [{ from: '      const protectedIds = Array.from(new Set(rows.map(r => String(r.training_run_id).trim())));', to: '      const protectedIds: string[] = []; void rows;' }],
+    expectRed: ['⑤ 清理不删上岗', 'H10 · 阻断 B 已撤'], why: '编排器清理时不点名保护上岗 / 影子期版本' },
+  { id: 'cx-h10-25-prune-no-audit', files: ORCH, build: true, gates: ['h10'],
+    edits: [{ from: 'if (result?.ok && Array.isArray(result.removed) && result.removed.length > 0) {', to: 'if (result?.ok && Array.isArray(result.removed) && result.removed.length > 9999) {' }],
+    expectRed: ['⑤ 清理不删上岗'], why: '清理了版本却不写审计' },
+  { id: 'cx-h10-26-shadow-no-version-request', files: BRIDGE, build: true, gates: ['h10'],
+    edits: [{ from: 'task_context: rawPackage.context_json, process_code: row.process_code, training_run_id: candidateRunId,', to: 'task_context: rawPackage.context_json, process_code: row.process_code,' }],
+    expectRed: ['⑤ 清理不删上岗'], why: '影子预测不请求候选自己的版本：候选不是最近一次训练时拿别的版本的预测记在候选头上' },
+  { id: 'cx-h10-27-backup-no-version-groups', files: BACKUP, build: true, gates: ['h10'],
+    edits: [{ from: "const versioned = parts.length >= 4 && parts[1] === 'versions';", to: 'const versioned = false as boolean;' }],
+    expectRed: ['备份恢复'], why: '备份恢复把版本目录并进工艺目录清单（版本目录没有自己的清单，恢复后无法加载）' },
+  { id: 'cx-h10-28-production-version-not-resolved', files: BRIDGE, build: true, gates: ['h10', 's3c'],
+    edits: [{ from: '    if (!processCode || !isProductionMode()) return undefined;\n    const eligibility', to: '    if (!processCode || !isProductionMode() || processCode) return undefined;\n    const eligibility' }],
+    expectRed: ['① 训练候选之后', '阻断 A（H10 版）'], why: '生产模式不解析上岗版本（不指名版本、也不核对）' },
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+
+function runGate(name) {
+  const g = GATES[name];
+  const r = spawnSync(g.cmd, g.args, { cwd: ROOT, env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 * 1024 * 1024 });
+  const text = (r.stdout || '') + (r.stderr || '');
+  const all = text.split(/\r?\n/);
+  let lines;
+  if (g.kind === 'electron') {
+    lines = [];
+    all.forEach((l, i) => { if (/^\s+[✓✗] /.test(l)) { lines.push(l); if (l.includes('✗') && all[i + 1]) lines.push('    ' + all[i + 1].trim().slice(0, 240)); } });
+  } else if (g.kind === 'py') {
+    lines = all.filter(l => /^\s+File ".*v68-h10-versioned-sidecar\.py"/.test(l) || /^\s{4}\S/.test(l) && !l.includes('[ML]') || /^(AssertionError|RuntimeError|Traceback|[A-Za-z.]+Error|v68-h10)/.test(l))
+      .filter(l => !/^\[ML/.test(l)).slice(-14);
+  } else {
+    lines = all.filter(l => /^\s+✓ /.test(l) || /(Error|Missing expected|assert)/i.test(l)).slice(0, 12);
+  }
+  return { gate: name, code: r.status, lines };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  const files = m.files ? [m.files[0]] : [m.file];
+  const dists = m.files ? [m.files[1]] : [];
+  const tracked = [...files, ...dists].map(f => path.join(ROOT, f));
+  const before = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const originals = Object.fromEntries(tracked.map(f => [f, fs.readFileSync(f)]));
+  const target = path.join(ROOT, files[0]);
+  const text = originals[target].toString('utf8');
+  let mutated = text;
+  for (const e of m.edits) {
+    // 行尾自适配：先按 LF 找，找不到再按 CRLF（部分文件行尾混用）
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length === 2);
+    if (variants.length === 0 || (variants.length === 2 && variants[0].from !== variants[1].from)) {
+      throw new Error(`${m.id}：锚点不唯一或不存在：${e.from.slice(0, 70)}`);
+    }
+    mutated = mutated.replace(variants[0].from, () => variants[0].to);
+  }
+  const results = [];
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    if (m.build) build();
+    for (const g of m.gates) results.push(runGate(g));
+  } finally {
+    fs.writeFileSync(target, originals[target]);
+    if (m.build) build();
+  }
+  const after = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const restored = tracked.every(f => before[f] === after[f]);
+  const redLines = results.flatMap(r => r.lines.filter(l => l.includes('✗') || r.gate === 'py' || r.gate === 'trust'));
+  const anyRed = results.some(r => r.code !== 0);
+  const redAtExpected = anyRed && m.expectRed.some(e => results.some(r => r.code !== 0 && r.lines.some(l => l.includes(e))));
+  const record = [
+    `# ${m.id}`,
+    `变异：${m.why}`,
+    `文件：${files[0]}${m.build ? '（含 tsc 重编译）' : ''}`,
+    ...m.edits.flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    ...results.flatMap(r => [`门 ${r.gate} 退出码：${r.code}`, ...r.lines.map(l => '  ' + l)]),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    ...tracked.map(f => `sha256 ${path.relative(ROOT, f).replace(/\\/g, '/')} 改前 ${before[f]} / 还原后 ${after[f]}`),
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+  void redLines;
+}
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

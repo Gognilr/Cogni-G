@@ -1,0 +1,21 @@
+# cx-h10-05-version-manifest-not-written
+变异：版本目录不写自己的信任清单（加载将无从校验）
+文件：ml/engines/training.py
+改前[1]：                write_trust_manifest(tmp)⏎                verify_ml_artifacts(tmp)
+改后[1]：                verify_ml_artifacts(tmp)
+门 py 退出码：1
+  Traceback (most recent call last):
+      _version_dir = self._publish_version_dir(
+      verify_ml_artifacts(tmp)
+      return _load_manifest(model_dir)
+      raise RuntimeError(f"ML 信任清单缺失: {manifest_path}")
+  RuntimeError: ML 信任清单缺失: C:\Users\Administrator\AppData\Local\Temp\cogni-v68-h10-2n70p6tl\h10_versioned\versions\.tmp-_7mwpm8e\cognig-ml-trust-manifest.v1.json
+  Traceback (most recent call last):
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 252, in <module>
+      main()
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 73, in main
+      assert _train(engine, 'run-aaa', 60, 2.0, 1.0), engine._message
+  AssertionError: 训练失败: ML 信任清单缺失: C:\Users\Administrator\AppData\Local\Temp\cogni-v68-h10-2n70p6tl\h10_versioned\versions\.tmp-_7mwpm8e\cognig-ml-trust-manifest.v1.json
+预期转红（任一）：信任清单缺失 → 是
+sha256 ml/engines/training.py 改前 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557 / 还原后 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557
+restored_identical=yes

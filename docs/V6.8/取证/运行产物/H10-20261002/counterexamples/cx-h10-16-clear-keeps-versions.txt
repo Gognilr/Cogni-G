@@ -1,0 +1,23 @@
+# cx-h10-16-clear-keeps-versions
+变异：清空数据时版本目录残留（仍可被带版本号的预测加载）
+文件：ml/engines/training.py
+改前[1]：                shutil.rmtree(self._versions_root, ignore_errors=True)
+改后[1]：                pass
+门 py 退出码：1
+      verify_ml_artifacts(self._model_dir)
+      return _load_manifest(model_dir)
+      raise MlArtifactIntegrityError(
+  Traceback (most recent call last):
+      self._restore_persisted_model(modules)
+      self._restore_persisted_model_locked(modules)
+      raise RuntimeError(f'恢复模型失败: {e}') from e
+  RuntimeError: 恢复模型失败: ML 工件哈希不匹配: xgb_model_y.pkl
+  Traceback (most recent call last):
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 252, in <module>
+      main()
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 245, in main
+      assert not (process_dir / 'versions').exists()
+  AssertionError
+预期转红（任一）：(process_dir / 'versions').exists() → 是
+sha256 ml/engines/training.py 改前 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557 / 还原后 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557
+restored_identical=yes

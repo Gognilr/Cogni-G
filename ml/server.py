@@ -93,7 +93,7 @@ from engines.mass import _mass_distance, _similar_episodes_handler
 from engines.similar_batches import find_similar_batches
 from engines.gpbo import _lhs_unit, _expected_improvement, _suggest_sampling_handler
 from engines.sindy import _build_feature_library, _discover_correlations_handler, _data_pool_columns_handler, _format_formula
-from engines.training import TrainingEngine
+from engines.training import TrainingEngine, ModelVersionUnavailable
 from engines.predict import PredictionEngine
 from engines.reverse import ReverseInferenceEngine, _ReverseCancelled
 from engines.bbn import BayesianBeliefUpdater
@@ -145,6 +145,62 @@ _training_engine = _default_bundle['training']
 _prediction_engine = _default_bundle['prediction']
 _reverse_engine = _default_bundle['reverse']
 _rag_engine = RagEngine()              # Phase 8 Stage 3 · 8.9
+
+# ─────────────────────────────────────────────
+# V6.8 H10：按 training_run_id 加载的「版本引擎」缓存（LRU，有上限）
+# ─────────────────────────────────────────────
+# /predict 带 training_run_id 时，从 <工艺目录>/versions/<run_id>/ 加载该版本的只读引擎（自带信任清单、
+# 全量校验后才反序列化），缓存复用。版本不存在 / 工件不全 / 校验失败 / 身份对不上 → ModelVersionUnavailable
+# → HTTP 409，**绝不回退到「最近一次训练」或别的版本**。缓存命中时先比目录指纹：加载之后目录被改动 → 作废重载
+# （重载会重新校验，被篡改的版本因此在下一次预测就被拒，而不是靠缓存继续放行）。
+ML_VERSION_CACHE_MAX = 6
+_version_cache = {}                    # (process_code, run_id) -> {'engine','prediction','fingerprint'}（插入序 = LRU 序）
+_version_cache_lock = threading.Lock()
+_version_load_locks = {}               # (process_code, run_id) -> Lock（同一版本并发加载只做一次）
+
+
+def _version_cache_evict(process_code: str = None, run_ids=None) -> int:
+    """作废缓存：给定 run_ids 只清这些，否则清该工艺全部（process_code 为 None 则清全部）。返回清掉的条数。"""
+    pc = (process_code or _DEFAULT_PROCESS) if process_code is not None else None
+    wanted = set(run_ids) if run_ids is not None else None
+    removed = 0
+    with _version_cache_lock:
+        for key in list(_version_cache.keys()):
+            if pc is not None and key[0] != pc:
+                continue
+            if wanted is not None and key[1] not in wanted:
+                continue
+            del _version_cache[key]
+            removed += 1
+    return removed
+
+
+def _versioned_bundle(process_code: str, run_id):
+    """取（必要时加载）某工艺某版本的版本引擎束；失败一律抛 ModelVersionUnavailable。"""
+    pc = process_code or _DEFAULT_PROCESS
+    vid = TrainingEngine.normalize_version_id(run_id)
+    if vid is None:
+        raise ModelVersionUnavailable('VERSION_ID_INVALID', f'模型版本号不合法：{run_id!r}')
+    key = (pc, vid)
+    with _version_cache_lock:
+        key_lock = _version_load_locks.setdefault(key, threading.Lock())
+    with key_lock:
+        # 指纹先于加载取：取完到加载校验之间目录若被改动，下一次命中就会发现并重载。
+        fingerprint = TrainingEngine.fingerprint_dir(TrainingEngine.version_dir_path(pc, vid))
+        with _version_cache_lock:
+            entry = _version_cache.get(key)
+            if entry is not None and entry['fingerprint'] == fingerprint and fingerprint:
+                _version_cache[key] = _version_cache.pop(key)      # 命中 → 移到最近使用端
+                return entry
+            if entry is not None:
+                del _version_cache[key]                            # 目录已变：作废，重新校验加载
+        engine = TrainingEngine.load_version(pc, vid)
+        entry = {'engine': engine, 'prediction': PredictionEngine(engine), 'fingerprint': fingerprint}
+        with _version_cache_lock:
+            _version_cache[key] = entry
+            while len(_version_cache) > ML_VERSION_CACHE_MAX:
+                _version_cache.pop(next(iter(_version_cache)))     # 淘汰最久未用
+        return entry
 
 
 def _health_payload(training_engine: TrainingEngine) -> dict:
@@ -425,7 +481,40 @@ class MLHandler(BaseHTTPRequestHandler):
 
         try:
             if self.path == '/predict':
-                result = _pe.predict(payload.get('task_context', payload))
+                # V6.8 H10：带 training_run_id → 只用该版本的工件预测（加载 / 校验失败即 409，不回退）；
+                # 不带（缺省 / null）→ 保持现行为：工艺目录里「最近一次训练」的模型。
+                _ctx = payload.get('task_context', payload)
+                _requested_run = payload.get('training_run_id') if isinstance(payload, dict) else None
+                if _requested_run is not None:
+                    _entry = _versioned_bundle(_pc, _requested_run)
+                    result = _entry['prediction'].predict(_ctx)
+                    _served_run = _entry['engine']._loaded_training_run_id
+                else:
+                    result = _pe.predict(_ctx)
+                    _served_run = _te._loaded_training_run_id
+                # 回传实际服务的版本身份：主进程据此核对「请求版本 = 服务版本」，旧侧车不回传即按不一致拒用。
+                if isinstance(result, dict):
+                    result['served_training_run_id'] = _served_run
+
+            elif self.path == '/model_version_status':
+                # V6.8 H10：核对某版本侧车是否可加载（并预热缓存）。不可加载 → 409 + 结构化原因，不回退。
+                _entry = _versioned_bundle(_pc, payload.get('training_run_id'))
+                result = {'ok': True, 'loadable': True, **_entry['engine'].version_summary()}
+
+            elif self.path == '/prune_versions':
+                # V6.8 H10：清理旧版本目录。keep_recent 个最近的 + protected_run_ids（上岗 / 影子期 / 已批准，
+                # 主进程点名）+ 工艺当前「最近一次训练」一律不删；返回 removed / kept 供主进程写审计。
+                _keep = payload.get('keep_recent', 5)
+                if isinstance(_keep, bool) or not isinstance(_keep, int) or _keep < 0:
+                    result = {'ok': False, 'error': 'keep_recent 必须是非负整数'}
+                else:
+                    _prot = payload.get('protected_run_ids') or []
+                    if not isinstance(_prot, list):
+                        result = {'ok': False, 'error': 'protected_run_ids 必须是数组'}
+                    else:
+                        result = {'ok': True, **_te.prune_versions(_keep, _prot)}
+                        if result['removed']:
+                            _version_cache_evict(_pc, result['removed'])
 
             elif self.path == '/reconcile':
                 # V6 I1: pure numpy data-reconciliation engine.  It is deliberately
@@ -579,6 +668,7 @@ class MLHandler(BaseHTTPRequestHandler):
 
             elif self.path == '/clear_data':
                 result = _te.clear_data()
+                _version_cache_evict(_pc)   # V6.8 H10：版本目录随清空一并删除，缓存同步作废
 
             elif self.path == '/train_status':
                 result = _te.get_status()
@@ -683,6 +773,10 @@ class MLHandler(BaseHTTPRequestHandler):
 
             self._send_json(result)
 
+        except ModelVersionUnavailable as e:
+            # V6.8 H10：请求的版本不可用——明确 409 + 结构化原因码，不是 500，更不是回退别的版本。
+            print(f'[ML] H10 模型版本不可用 {e.code}: {e}')
+            self._send_error(409, str(e), {'code': 'ML_VERSION_UNAVAILABLE', 'reason_code': e.code})
         except Exception as e:
             traceback.print_exc()
             self._send_error(500, str(e))
@@ -714,9 +808,11 @@ class MLHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(response)
 
-    def _send_error(self, code: int, message: str):
+    def _send_error(self, code: int, message: str, extra: dict = None):
         # R33：错误响应带上当前 readiness，让调用方不必再猜"是不是 ML 没起来"。
         payload = {'error': message}
+        if isinstance(extra, dict):
+            payload.update(extra)   # V6.8 H10：结构化原因码（如 ML_VERSION_UNAVAILABLE）
         # 只在服务端故障（5xx）时附带；鉴权失败等 4xx 不向未通过鉴权的调用方吐露状态。
         if code >= 500:
             try:

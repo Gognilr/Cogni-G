@@ -360,7 +360,8 @@ class PredictionEngine:
           ood_score  < -0.3                 : 0.3
           无 OOD 检测器时：按样本量映射
         """
-        sample_count = len(self._training._data_pool)
+        # V6.8 H10：按版本预测时取训练当时的数据池规模（可复现）；其余仍是当前数据池规模。
+        sample_count = self._training.support_sample_count()
 
         if ood_score is not None:
             score_val = float(ood_score)

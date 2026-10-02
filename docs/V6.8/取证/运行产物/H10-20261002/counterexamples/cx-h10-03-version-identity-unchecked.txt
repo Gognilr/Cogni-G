@@ -1,0 +1,23 @@
+# cx-h10-03-version-identity-unchecked
+变异：加载版本目录时不核对工件记录的 training_run_id：换名复制的版本目录被当成请求的版本
+文件：ml/engines/training.py
+改前[1]：        if engine._loaded_training_run_id != vid:
+改后[1]：        if False:
+门 py 退出码：1
+      raise MlArtifactIntegrityError(
+  Traceback (most recent call last):
+      self._restore_persisted_model(modules)
+      self._restore_persisted_model_locked(modules)
+      raise RuntimeError(f'恢复模型失败: {e}') from e
+  RuntimeError: 恢复模型失败: ML 工件不在信任目录内或文件缺失: xgb_model_y.pkl
+  Traceback (most recent call last):
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 252, in <module>
+      main()
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 164, in main
+      _expect_unavailable(lambda: TrainingEngine.load_version('h10_versioned', 'run-swapped'), 'VERSION_RUN_ID_MISMATCH', '版本目录身份对不上')
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 59, in _expect_unavailable
+      raise AssertionError(f'{label}: 必须抛 ModelVersionUnavailable({code})，却成功了——静默回退或放行')
+  AssertionError: 版本目录身份对不上: 必须抛 ModelVersionUnavailable(VERSION_RUN_ID_MISMATCH)，却成功了——静默回退或放行
+预期转红（任一）：版本目录身份对不上 → 是
+sha256 ml/engines/training.py 改前 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557 / 还原后 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557
+restored_identical=yes

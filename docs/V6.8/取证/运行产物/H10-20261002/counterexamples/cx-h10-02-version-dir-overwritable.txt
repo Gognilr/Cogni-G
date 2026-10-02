@@ -1,0 +1,25 @@
+# cx-h10-02-version-dir-overwritable
+变异：版本目录可被覆盖：重复 run_id 的训练悄悄替换已发布版本
+文件：ml/engines/training.py
+改前[1]：        if os.path.lexists(os.path.join(self._versions_root, vid)):
+改后[1]：        if False:
+改前[2]：            if os.path.lexists(final):⏎                raise RuntimeError(f'训练版本目录已存在（{vid}），拒绝覆盖')
+改后[2]：            if os.path.lexists(final):⏎                shutil.rmtree(final)
+门 py 退出码：1
+      verify_ml_artifacts(self._model_dir)
+      return _load_manifest(model_dir)
+      raise MlArtifactIntegrityError(
+  Traceback (most recent call last):
+      self._restore_persisted_model(modules)
+      self._restore_persisted_model_locked(modules)
+      raise RuntimeError(f'恢复模型失败: {e}') from e
+  RuntimeError: 恢复模型失败: ML 工件不在信任目录内或文件缺失: xgb_model_y.pkl
+  Traceback (most recent call last):
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 252, in <module>
+      main()
+    File "E:\GitHub\Cogni-G\test\v68-h10-versioned-sidecar.py", line 177, in main
+      assert not _train(engine, 'run-aaa', 60, 9.0, 9.0, 99.0), '重复 run_id 必须训练失败'
+  AssertionError: 重复 run_id 必须训练失败
+预期转红（任一）：重复 run_id 必须训练失败 → 是
+sha256 ml/engines/training.py 改前 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557 / 还原后 be8bfd802b25a9fad2129137a9b2946ab827539c361f810e5144f5dcb1372557
+restored_identical=yes

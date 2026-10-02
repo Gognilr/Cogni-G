@@ -41,6 +41,8 @@ import {
 const log = makeLogger('Service/MlEngine');
 const CAP = 'model_qualification' as const;
 const AUTO_APPROVAL_NOTE = 'R22 系统自动准入（B 级）';
+/** H10：每工艺侧车保留的最近版本数（另加上岗 / 影子期 / 已批准的被点名保护的版本）。 */
+export const ML_VERSION_KEEP_RECENT = 5;
 
 export type EngineTrigger = string;
 export interface EngineRunOutcome {
@@ -188,13 +190,37 @@ export class MlEngineOrchestrator {
       this.pending.set(pc, trigger);
       return Promise.resolve({ coalesced: true, run_id: null, status: 'COALESCED', stage: 'COALESCED', reason_code: null, reason_text: '同工艺已有一轮在运行，本次触发已合并' });
     }
-    const promise = this.execute(pc, trigger).finally(() => {
+    // 每轮结束（成败皆然）整理一次旧版本目录：留最近 N 个 + 上岗 / 影子期 / 已批准，其余清理并写审计。
+    const promise = this.execute(pc, trigger).then(async outcome => { await this.pruneVersions(pc); return outcome; }).finally(() => {
       this.running.delete(pc);
       const again = this.pending.get(pc);
       if (again !== undefined) { this.pending.delete(pc); void this.runOnce(pc, again).catch(() => undefined); }
     });
     this.running.set(pc, promise);
     return promise;
+  }
+
+  /**
+   * H10：旧模型版本目录清理（体积上限）。保护集 = 本工艺所有未退役的已注册模型（候选 / 已验证 = 影子期、已批准、上岗）
+   * 的 training_run_id，再加最近 `ML_VERSION_KEEP_RECENT` 个版本（含已退役的，供审计 / 回退）；侧车另外永远不删
+   * 「最近一次训练」。有清理才写审计 `ML_MODEL_VERSIONS_PRUNED`（操作者「数据引擎」，详情带被删与保留的版本号）。
+   * 清理失败只记日志，绝不影响引擎主流程。
+   */
+  private async pruneVersions(pc: string): Promise<void> {
+    try {
+      const rows = getDatabase().prepare(
+        "SELECT training_run_id FROM ml_model_registry WHERE process_code=? AND status IN ('candidate','validated','approved','active') AND training_run_id IS NOT NULL AND trim(training_run_id)<>''",
+      ).all(pc) as Array<{ training_run_id: string }>;
+      const protectedIds = Array.from(new Set(rows.map(r => String(r.training_run_id).trim())));
+      const result = await mlBridgeService.pruneModelVersions(pc, ML_VERSION_KEEP_RECENT, protectedIds);
+      if (result?.ok && Array.isArray(result.removed) && result.removed.length > 0) {
+        auditRepository.writeAuditLog({
+          action_code: 'ML_MODEL_VERSIONS_PRUNED', action_target_type: 'process', action_target_id: 0,
+          operator_name: DATA_ENGINE_DISPLAY_NAME,
+          detail_json: JSON.stringify({ process_code: pc, keep_recent: ML_VERSION_KEEP_RECENT, removed: result.removed, kept: result.kept, protected_run_ids: protectedIds }),
+        });
+      }
+    } catch (error) { log.warn(`[${pc}] 旧模型版本清理未完成：${pretty(error)}`); }
   }
 
   private async execute(pc: string, trigger: EngineTrigger): Promise<EngineRunOutcome> {
@@ -230,13 +256,8 @@ export class MlEngineOrchestrator {
     // 有在影子期的候选 → 推进它（步骤 6–7）；没有才开新一轮（步骤 1–5）
     const candidate = this.shadowCandidate(pc);
     if (candidate) return this.advanceShadow(pc, runId, candidate, setStage);
-    // 侧车一工艺只有单槽位：候选一训练就会顶掉上岗模型的权重（H10「侧车按版本加载」落地前的保护）。
-    // 已有上岗模型且没触发退回 → 不进训练步；退回之后无上岗模型才重新训练。
-    const active = getDatabase().prepare("SELECT id FROM ml_model_registry WHERE process_code=? AND status='active' LIMIT 1").get(pc) as { id: number } | undefined;
-    if (active) {
-      return { state: 'QUALIFIED' as EngineState, code: 'ENGINE_RETRAIN_DEFERRED_SINGLE_SLOT',
-        text: `已有上岗模型（#${active.id}），为避免新训练顶掉它的权重，本轮不训练新候选；模型出现漂移或覆盖率跌破门槛被自动退回后才会重新训练` };
-    }
+    // H10：侧车按 training_run_id 保留并加载多个版本，候选训练不再顶掉上岗模型的权重——
+    // 已有上岗模型时照常训练新候选进入影子期，与上岗模型并存（正式分析仍请求上岗版本）。
     return this.newCycle(pc, runId, setStage);
   }
 

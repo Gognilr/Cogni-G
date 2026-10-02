@@ -369,7 +369,7 @@ function classifyMlFailure(mlErr: unknown): {
   if (isMlLoadedModelMismatch(mlErr)) {
     return {
       reasonCode: 'ML_LOADED_MODEL_MISMATCH',
-      message: `侧车当前加载的不是已上岗模型，本次不使用本地模型并继续规则和大模型分析：${msg}`,
+      message: `侧车无法加载已上岗版本的模型，本次不使用本地模型并继续规则和大模型分析：${msg}`,
       mlStatus: 'not_used',
       missingEvidence: [],
     };

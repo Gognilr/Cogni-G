@@ -1,0 +1,20 @@
+# cx-h10-18-generator-versions-in-process-manifest
+变异：发布生成器把 versions/ 子树并入工艺目录清单
+文件：scripts/generate-ml-trust-manifests.js
+改前[1]：if (isProcessRoot && directory === processRoot && entry.name === VERSIONS_DIR_NAME) continue;
+改后[1]：
+门 trust 退出码：1
+    ✓ 受跟踪的既有模型按工艺生成确定性 canonical 清单
+    ✓ safe loader 验证当前既有模型目录及全部 size/sha256
+    ✓ 工件篡改同时被 release verifier 与 safe loader fail-closed
+    ✓ 重复 manifest 路径被 release verifier 与 safe loader 拒绝
+    ✓ 未知扩展与未登记 pickle 用途均拒绝生成
+    ✓ junction/reparse 路径在生成前拒绝
+    ✓ 数量、单文件与总体积上限在哈希前阻断
+    throw error;
+  Error: ML 工件路径/用途不在白名单内：versions/run-a/clusters/c0_y.pkl
+      at assertAllowedRelative (E:\GitHub\Cogni-G\scripts\generate-ml-trust-manifests.js:81:3)
+    code: 'ML_TRUST_MANIFEST_ERROR'
+预期转红（任一）：路径/用途不在白名单内 → 是
+sha256 scripts/generate-ml-trust-manifests.js 改前 d483991ca10395e6cfee0b882182561d1d7fa36eaddb294643ad2595036731ef / 还原后 d483991ca10395e6cfee0b882182561d1d7fa36eaddb294643ad2595036731ef
+restored_identical=yes
