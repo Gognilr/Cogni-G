@@ -254,7 +254,7 @@ export class CollabPackService {
                 t.task_code AS task_code
          FROM case_reviews c
          LEFT JOIN analysis_tasks t ON t.id = c.linked_task_id
-         WHERE c.enabled = 1
+         WHERE c.enabled = 1 AND (t.id IS NULL OR t.task_type <> 'scale_up_deduction')
          ORDER BY c.case_code`
       ).all() as CgxCaseRow[];
     }
@@ -263,7 +263,7 @@ export class CollabPackService {
         `SELECT t.task_code AS task_code, g.label
          FROM golden_batches g
          JOIN analysis_tasks t ON t.id = g.task_id
-         WHERE g.is_active = 1
+         WHERE g.is_active = 1 AND t.task_type <> 'scale_up_deduction'
          ORDER BY t.task_code`
       ).all() as CgxGoldenRow[];
     }

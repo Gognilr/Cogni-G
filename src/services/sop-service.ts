@@ -267,6 +267,7 @@ export class SopService {
           JOIN execution_feedbacks f ON f.task_id = t.id
          WHERE t.process_code = ?
            AND f.sample_class = 'A'
+           AND t.task_type <> 'scale_up_deduction'
            AND t.production_batch_id IS NOT NULL
          GROUP BY t.id, t.production_batch_id
       ),

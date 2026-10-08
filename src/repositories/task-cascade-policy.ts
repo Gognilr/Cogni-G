@@ -128,6 +128,8 @@ export const TASK_RELATION_LABELS: Record<string, string> = {
   ai_inference_lineage: 'AI 推理血缘',
   distillation_corpus: '精炼语料',
   golden_batches: '黄金批次标记',
+  // 放大推演任务的来源档案（任务级联删除时随任务一起走）
+  scaleup_deduction_tasks: '放大推演档案',
   // ── 外发与审计 ──
   external_call_audits: '外发调用审计',
   outbound_security_audits: '外发安全审计',

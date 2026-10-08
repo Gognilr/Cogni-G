@@ -55,6 +55,15 @@ function _computeSubmissionReadiness(detail) {
       if (!hasRaw) missing.push(t('原料条件（固定原料）'));
       if (!hasProductTarget) missing.push(t('目标产品质量'));
       break;
+    case 'scale_up_deduction':
+      // V6.8 S4-2a：放大推演任务由放大页建出，数值来自放大基准。四层里至少要有一个数值（与后端同口径）。
+      var hasScaleBasis =
+        procMetrics.some(function(v) { return v.actual_value != null; }) ||
+        rawMetrics.some(function(v) { return v.value_number != null; }) ||
+        prodList.some(function(p) { return p.actual_value_number != null; }) ||
+        hasStage;
+      if (!hasScaleBasis) missing.push(t('放大基准数值（请回到放大推演页重新发起）'));
+      break;
     case 'review_diagnosis':
       if (!hasProcess) missing.push(t('工艺参数（需含实测值）'));
       if (!hasProductActual) missing.push(t('成品质量（需含实测值）'));

@@ -15,6 +15,7 @@ import { auditFileEvidenceDeviation, currentCellLineageId, taskValueColumns, tas
 import { QUALITY_GRADES, type QualityGrade } from './industrial-data-point';
 import { publishTaskFileEvidenceSnapshot, type TaskFileEvidenceFact } from './task-file-evidence-snapshot-service';
 import { persistTaskEvidenceWindow } from './task-evidence-window';
+import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 
 const TEMPORAL_TOLERANCE_MINS = 15;
 type HitKey = 't0' | 't_minus_1' | 't_minus_2';
@@ -96,6 +97,8 @@ export function backfillTaskFromHistorian(
   }
   if (!actor || !actor.name || !actor.name.trim()) throw codedError('HISTORIAN_BACKFILL_ACTOR_REQUIRED', '回填必须绑定已登录操作员');
   if (!db.prepare('SELECT 1 FROM analysis_tasks WHERE id=?').get(taskId)) throw codedError('ENTITY_NOT_FOUND', '任务不存在');
+  // V6.8 S4-2a：放大推演任务的数值来自放大基准，不从历史库回填。
+  if (isScaleupDeductionTask(db, taskId)) throw codedError('SCALEUP_DEDUCTION_TASK_NO_IMPORT', '放大推演任务的数值来自放大基准，不能再补入文件 / 化验 / 历史库数据（混进来源不同的数据，基准值就分不清了）；请回到放大推演页重新发起。');
 
   const tables = TABLE_SPECS.map(spec => ({
     spec,

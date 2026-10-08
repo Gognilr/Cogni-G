@@ -1,0 +1,16 @@
+# cx-s4-a27-migration-base-task-fk
+变异：基准任务 id 误加外键：基准任务被删会连坐放大任务
+文件：src/main/migrations/v111.ts（含 tsc 重编译）
+改前[1]：    base_task_id INTEGER NOT NULL CHECK(base_task_id>0),
+改后[1]：    base_task_id INTEGER NOT NULL CHECK(base_task_id>0) REFERENCES analysis_tasks(id),
+门 v68-s4-deduction-task 退出码：1
+    ✗ 迁移·新库：head≥111，放大档案表 / 外键 / 索引 / CHECK 齐全（倍数非有限正数被库层拒、基准任务不加外键）
+      MigrationError: [DB Migration] 应用 v111（V6.8 S4-2a：放大推演任务档案表 scaleup_deduction_tasks）失败，已回滚该包、user_version 仍为 v110：[v111] scaleup_deduction_tasks.base_task_id 不得加外键（基准任务被删不应连坐放大任务）
+    ✗ 迁移·老库升级：v110 老库（带数据）升到 head，既有任务行保留、放大档案表补出且为空；幂等重跑无副作用
+      MigrationError: [DB Migration] 应用 v111（V6.8 S4-2a：放大推演任务档案表 scaleup_deduction_tasks）失败，已回滚该包、user_version 仍为 v110：[v111] scaleup_deduction_tasks.base_task_id 不得加外键（基准任务被删不应连坐放大任务）
+    ✗ 迁移·中途失败整包回滚：同名畸形表使 v111 失败，user_version 停在 110、不残留本包索引
+      MigrationError: [DB Migration] 应用 v111（V6.8 S4-2a：放大推演任务档案表 scaleup_deduction_tasks）失败，已回滚该包、user_version 仍为 v110：[v111] scaleup_deduction_tasks.base_task_id 不得加外键（基准任务被删不应连坐放大任务）
+预期转红（任一）：迁移·新库 → 是
+sha256 src/main/migrations/v111.ts 改前 330fb4f089d446a3b324c354bdffcca485ca96ccedaa127ca37960f5b756bf2d / 还原后 330fb4f089d446a3b324c354bdffcca485ca96ccedaa127ca37960f5b756bf2d
+sha256 dist/main/migrations/v111.js 改前 c607e31dce22b87b09ff5c596e98776d52f94471f7dc7b9bb7edd5c30f67bd46 / 还原后 c607e31dce22b87b09ff5c596e98776d52f94471f7dc7b9bb7edd5c30f67bd46
+restored_identical=yes

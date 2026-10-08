@@ -648,6 +648,7 @@ function renderEditorStepper(detail) {
     raw_material_reverse: { raw: false, proc: true,  prod: true  },
     process_reverse:      { raw: true,  proc: false, prod: true  },
     review_diagnosis:     { raw: false, proc: true,  prod: true  },
+    scale_up_deduction:   { raw: true,  proc: true,  prod: true  },
   };
   var ribbonShow = _RIBBON_SHOW[taskType] || { raw: true, proc: true, prod: true };
 
@@ -1704,7 +1705,8 @@ function renderEditorDataContent(detail) {
     current_optimization: { raw: '选填',  proc: '★必填（重点填偏差）', stage: '建议填', prod: '选填' },
     raw_material_reverse: { raw: '填采购约束（品质指标由AI推算）', proc: '★必填（固定工艺）', stage: '不需要', prod: '★必填（目标质量）' },
     process_reverse:      { raw: '★必填（固定原料）', proc: '选填', stage: '不需要', prod: '★必填（目标质量）' },
-    review_diagnosis:     { raw: '参考填', proc: '★必填（含实测值）', stage: '★建议填', prod: '★必填（含实测值）' }
+    review_diagnosis:     { raw: '参考填', proc: '★必填（含实测值）', stage: '★建议填', prod: '★必填（含实测值）' },
+    scale_up_deduction:   { raw: '来自放大基准（只读参考）', proc: '★放大基准换算值（不要手改）', stage: '放大基准换算值', prod: '放大基准换算值' }
   };
   var guide = typeGuide[taskType] || typeGuide.target_achievement;
   var _srcReq   = (_EDITOR_SECTION_REQUIREMENT[taskType] || {}).source || 'required';
@@ -1981,7 +1983,8 @@ var _TASK_TYPE_RELEVANT_IMPORT_CATS = {
   current_optimization: { source: true,  device: true,  sample: true,  sink: true  }, // 工艺(重点) + 原料/中间/产品(选填，默认可导以便补充)
   raw_material_reverse: { source: true,  device: true,  sample: false, sink: true  }, // 固定工艺 + 进料口采购约束(#35) + 目标产品质量（中间产物整区隐藏）
   process_reverse:      { source: true,  device: false, sample: false, sink: true  }, // 固定原料 + 目标产品质量（工艺参数待反推、中间产物均整区隐藏）
-  review_diagnosis:     { source: true,  device: true,  sample: true,  sink: true  }  // 工艺实测 + 成品实测 + 中间检测 + 原料(参考)
+  review_diagnosis:     { source: true,  device: true,  sample: true,  sink: true  },  // 工艺实测 + 成品实测 + 中间检测 + 原料(参考)
+  scale_up_deduction:   { source: true,  device: true,  sample: true,  sink: true  }  // 放大基准换算值：各层都可能有
 };
 var _GRAPH_IMPORT_CAT_LABEL = { source: '原料口', device: '工艺设备', sample: '采样点', sink: '产品口' };
 
@@ -2576,7 +2579,8 @@ var _EDITOR_SECTION_REQUIREMENT = {
   current_optimization: { source: 'optional',  sample: 'suggested', sink: 'optional' },
   raw_material_reverse: { source: 'reverse',   sample: 'na',        sink: 'reverse'  },
   process_reverse:      { source: 'required',  sample: 'na',        sink: 'reverse'  },
-  review_diagnosis:     { source: 'suggested', sample: 'suggested', sink: 'required' }
+  review_diagnosis:     { source: 'suggested', sample: 'suggested', sink: 'required' },
+  scale_up_deduction:   { source: 'suggested', sample: 'suggested', sink: 'required' }
 };
 // 工艺区（proc）填写要求按任务类型
 var _EDITOR_PROC_REQUIREMENT = {
@@ -2584,7 +2588,8 @@ var _EDITOR_PROC_REQUIREMENT = {
   current_optimization: 'required',
   raw_material_reverse: 'required',
   process_reverse:      'na',
-  review_diagnosis:     'required'
+  review_diagnosis:     'required',
+  scale_up_deduction:   'required'
 };
 // 常驻填写要求徽标（挂在区块标题右侧）
 function _editorReqBadge(level) {

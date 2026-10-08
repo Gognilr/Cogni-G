@@ -302,6 +302,17 @@ export class TaskStateMachine {
           if (!hasRaw) errors.push('原料条件未录入（固定原料）');
           if (!hasProduct) errors.push('目标产品质量未录入');
           break;
+        case 'scale_up_deduction': {
+          // V6.8 S4-2a：放大推演任务的数值是建任务时由基准任务经已确认映射换算来的；四层里至少要有一个数值，
+          // 否则等于拿一张空表去问大模型。判据与前端 _computeSubmissionReadiness 同口径（「前后端就绪一致」门逐夹具比对）。
+          const hasNumericBasis =
+            (detail.process_metric_values || []).some((v: { actual_value: number | null }) => v.actual_value != null) ||
+            (detail.raw_material_metrics || []).some((v: { value_number: number | null }) => v.value_number != null) ||
+            (detail.product_result_values || []).some((v: { actual_value_number: number | null }) => v.actual_value_number != null) ||
+            hasStage;
+          if (!hasNumericBasis) errors.push('没有任何放大基准数值（任务不是由放大推演页建出，或基准值已被清空）');
+          break;
+        }
         case 'review_diagnosis':
           if (!hasProcess) errors.push('工艺参数未录入（需含实测值）');
           if (!hasProduct) errors.push('成品质量未录入（需含实测值）');

@@ -9,6 +9,7 @@ import { historianImportService } from './historian-import-service';
 import { persistTaskEvidenceWindow } from './task-evidence-window';
 import { publishTaskFileEvidenceSnapshot } from './task-file-evidence-snapshot-service';
 import { isLimsLabReceipt, selectLabValues, writeLabValuesToTask } from './lims-lab-handoff';
+import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 import {
   selectEvidenceWindow, loadReceiptSeries, steadyKeyFieldsFor, trendForCard, fieldsOutsideWindow,
   type EvidenceWindowMode, type EvidenceWindowSelection,
@@ -310,6 +311,7 @@ export const taskImportHandoffService = {
             id: number; task_name: string; process_code: string | null; production_batch_id: string | null; task_status: string;
           } | undefined;
         if (!existing) fail('B5_TASK_NOT_FOUND', '指定的任务不存在');
+        if (isScaleupDeductionTask(db, Number(existing.id))) fail('SCALEUP_DEDUCTION_TASK_NO_IMPORT', '放大推演任务的数值来自放大基准，不能再补入文件 / 化验 / 历史库数据（混进来源不同的数据，基准值就分不清了）；请回到放大推演页重新发起。');
         if (existing.process_code !== processCode) fail('B5_PROCESS_MISMATCH', '任务工艺与导入回执工艺不一致');
         if (existing.production_batch_id) fail('B5_BATCH_TASK_IMPORT_FORBIDDEN', '已绑定生产批次的任务不能补入未核验文件');
         if (existing.task_status !== 'draft') fail('B5_TASK_NOT_DRAFT', '只能向草稿任务补入文件来源数据，避免改写已分析或已决策任务');

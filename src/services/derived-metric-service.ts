@@ -48,6 +48,7 @@ export function deriveTrainingSentinelReport(db: Database.Database): TrainingSen
       SELECT 1 FROM analysis_tasks trashed
       WHERE trashed.id = ar.original_task_id AND trashed.is_archived = 1
     )
+      AND ar.task_type <> 'scale_up_deduction'
     ORDER BY ar.original_task_id
   `).all() as SentinelRow[];
 
@@ -160,6 +161,7 @@ export function deriveDagEvidenceSummary(
     WHERE r.rejection_tags_json IS NOT NULL
       AND r.rejection_tags_json != ''
       AND r.rejection_tags_json != '[]'
+      AND t.task_type <> 'scale_up_deduction'
       AND (? IS NULL OR t.process_code = ?)
     ORDER BY COALESCE(r.updated_at, r.created_at, t.updated_at, t.created_at) DESC, r.id DESC
   `).all(processCode || null, processCode || null) as DagEventRow[];

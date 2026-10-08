@@ -73,6 +73,11 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'scaleup:confirmFieldMapping': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project' },
   'scaleup:rejectFieldMapping': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project' },
   'scaleup:setFieldMapping': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project' },
+  // V6.8 S4-2a（R24）：放大推演任务。建任务会同事务落基准值并写放大档案，与其余放大写操作同级鉴权；
+  // 就绪判定与清单只读，但同样要登录 + 许可门 + 项目归属。任务建出后的「开始分析」走通用任务通道。
+  'scaleupDeduction:create': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_DEDUCTION_TASK_CREATED' },
+  'scaleupDeduction:assess': { auth: 'login', entity: 'project' },
+  'scaleupDeduction:list': { auth: 'login', entity: 'project' },
 });
 
 /**

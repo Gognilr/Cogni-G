@@ -159,7 +159,8 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       idempotency_key: z.string().trim().min(8).max(128).optional(),
       responsible_user_id: z.number().int().positive(),
       executor_user_id: z.number().int().positive(),
-      task_type: z.nativeEnum(TaskType).optional(),
+      // V6.8 S4-2a：放大推演类型只能由放大页发起，从这里手工指定一律拒收（createTask 另有一道兜底）。
+      task_type: z.nativeEnum(TaskType).refine(type => type !== TaskType.SCALE_UP_DEDUCTION, '放大推演任务只能从放大推演页发起').optional(),
       confidentiality_level: z.nativeEnum(ConfidentialityLevel).optional(),
       forced_routing_policy: z.enum(['cloud_only', 'local_only', 'hybrid']).nullable().optional(),
     }), raw);

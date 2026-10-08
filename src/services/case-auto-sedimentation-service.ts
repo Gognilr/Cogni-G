@@ -3,7 +3,9 @@ import { distillationCorpusRepository } from '../repositories/distillation-corpu
 export class CaseAutoSedimentationService {
   sediment(taskId: number, caseReviewId: number | null) {
     const db = getDatabase();
-    const task = db.prepare('SELECT process_code,production_batch_id FROM analysis_tasks WHERE id=?').get(taskId) as any;
+    const task = db.prepare('SELECT process_code,production_batch_id,task_type FROM analysis_tasks WHERE id=?').get(taskId) as any;
+    // V6.8 S4-2a（§3.6）：放大推演任务不沉淀语料案例。
+    if (task?.task_type === 'scale_up_deduction') return { created: false, reason: '放大推演任务不沉淀案例' };
     const effect = db.prepare(`SELECT * FROM recommendation_effectiveness WHERE task_id=? AND missing_json='[]' ORDER BY updated_at DESC LIMIT 1`).get(taskId) as any;
     const feedback = db.prepare('SELECT actual_values_json,actual_result_summary,deviation_reason FROM execution_feedbacks WHERE task_id=? ORDER BY id DESC LIMIT 1').get(taskId) as any;
     if (!task?.process_code || !task.production_batch_id || !effect || !feedback?.actual_values_json) return { created: false, reason: '证据不足' };

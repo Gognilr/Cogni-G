@@ -25,7 +25,7 @@ function historicalParamStats(
     FROM task_process_metric_values
     WHERE field_code = ?
       AND actual_value IS NOT NULL
-      AND task_id IN (SELECT id FROM analysis_tasks WHERE task_status = 'archived')
+      AND task_id IN (SELECT id FROM analysis_tasks WHERE task_status = 'archived' AND task_type <> 'scale_up_deduction')
   `).all(fieldCode) as { actual_value: number }[];
   if (rows.length === 0) return null;
 

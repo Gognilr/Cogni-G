@@ -167,7 +167,7 @@ function readTaskWindow(db: Database.Database, taskId: number, windowId: number)
     FROM analysis_tasks t
     JOIN steady_state_windows s ON s.window_id=? AND s.task_id=t.id
     LEFT JOIN batch_process_windows existing ON existing.id=('steady-link:' || s.window_id)
-    WHERE t.id=?`).get(windowId, taskId) as TaskWindowRow | undefined;
+    WHERE t.id=? AND t.task_type <> 'scale_up_deduction'`).get(windowId, taskId) as TaskWindowRow | undefined;
 }
 
 function alignFileTaskWithDatabase(
@@ -343,6 +343,7 @@ class TaskBatchAlignmentService {
         FROM steady_state_windows s JOIN analysis_tasks t ON t.id=s.task_id
         WHERE s.status='confirmed' AND s.process_code=? AND t.process_code=s.process_code
           AND t.evidence_status='file_source' AND t.production_batch_id IS NULL
+          AND t.task_type <> 'scale_up_deduction'
           AND s.win_start>=? AND s.win_end<=? AND s.task_id IS NOT NULL`)
         .all(cycle.process_code, cycle.window_start, cycle.window_end) as Array<{ window_id: number; task_id: number }>;
       for (const row of rows) windows.set(Number(row.window_id), Number(row.task_id));

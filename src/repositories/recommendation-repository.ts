@@ -403,7 +403,9 @@ export class RecommendationRepository {
     const incomplete = (db.prepare(`SELECT 1 FROM execution_feedbacks
       WHERE task_id=? AND feedback_evidence_status IS NOT NULL
         AND feedback_evidence_status<>'COMPLETE' LIMIT 1`).get(taskId));
-    const effectiveClass = sampleClass === 'A' && incomplete ? null : sampleClass;
+    // V6.8 S4-2a（§3.6）：放大推演任务的执行反馈不产生训练样本分层（A/B/C 都不写）——它的数值是放大基准，不是目标装置实测。
+    const isDeduction = !!db.prepare("SELECT 1 FROM analysis_tasks WHERE id=? AND task_type='scale_up_deduction'").get(taskId);
+    const effectiveClass = isDeduction || (sampleClass === 'A' && incomplete) ? null : sampleClass;
     const effectiveWeight = effectiveClass == null ? null : sampleWeight;
     db.prepare(
       'UPDATE execution_feedbacks SET sample_class = ?, sample_weight = ?, updated_at = ? WHERE task_id = ?',
@@ -502,6 +504,7 @@ export class RecommendationRepository {
         GROUP_CONCAT(CASE WHEN expert_decision_status = 'rejected' THEN id END) AS source_recommendation_ids,
         GROUP_CONCAT(DISTINCT CASE WHEN expert_decision_status = 'rejected' THEN task_id END) AS source_task_ids
       FROM recommendations
+      WHERE task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
       GROUP BY action_target_code, action_direction
       HAVING total_count >= 3 AND rejection_rate >= 0.6
       ORDER BY rejection_rate DESC, total_count DESC
@@ -551,6 +554,7 @@ export class RecommendationRepository {
              COALESCE(SUM(CASE WHEN expert_decision_status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected_count
         FROM recommendations
        WHERE action_target_code = ? AND action_direction = ?
+         AND task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
        GROUP BY action_target_code, action_direction
     `).get(actionTargetCode, actionDirection) as {
       action_target_code: string;

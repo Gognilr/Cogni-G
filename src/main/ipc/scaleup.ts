@@ -17,6 +17,7 @@ import { capabilityManager } from '../ipc-capabilities';
 import { licenseService } from '../../services/license-service';
 import { scaleupService } from '../../services/scaleup-service';
 import { scaleupFieldMappingService } from '../../services/scaleup-field-mapping-service';
+import { scaleupDeductionService } from '../../services/scaleup-deduction-service';
 import { mechanismCorrelationService } from '../../services/mechanism-correlation-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { executePolicy, parseIpcInput } from '../ipc-policy';
@@ -632,6 +633,49 @@ export function registerScaleupHandlers(ctx: IpcContext): void {
     } catch (e) {
       return ipcErr('ACTUAL_CANDIDATES_FAILED', (e as Error).message);
     }
+  });
+
+  // ── V6.8 S4-2a（R24）：放大推演任务 scaleupDeduction:* ──────────────────────────────────
+  // 三个通道都：登录 + 许可门（requireScaleupLicense 同口径）+ 严格 schema（多余字段一律拒收）+ 项目归属；
+  // 建任务另需 scaleup.edit 令牌，发起人只取主进程会话，不接受前端传入。
+  const DeductionInputSchema = z.object({
+    project_id: z.number().int().positive(),
+    from_level: z.enum(['lab', 'pilot', 'prod']),
+    to_level: z.enum(['lab', 'pilot', 'prod']),
+    base_task_id: z.number().int().positive(),
+  }).strict();
+
+  ipcMain.handle('scaleupDeduction:assess', (_event, input: unknown) => {
+    return executePolicy(ctx, 'scaleupDeduction:assess', undefined, input, DeductionInputSchema,
+      data => scaleupDeductionService.assess(data), {
+        licenseGuard: throwIfUnlicensed,
+        entityGuard: data => {
+          ctx.assertEntityAccess('project', data.project_id, 'read');
+          ctx.assertEntityAccess('task', data.base_task_id, 'read');
+        },
+      });
+  });
+
+  ipcMain.handle('scaleupDeduction:create', (_event, input: unknown, token?: string) => {
+    return executePolicy(ctx, 'scaleupDeduction:create', token, input, DeductionInputSchema,
+      data => {
+        const user = ctx.currentUser();
+        return scaleupDeductionService.create(data, { userId: user.id, name: user.display_name || user.username });
+      }, {
+        licenseGuard: throwIfUnlicensed,
+        entityGuard: data => {
+          ctx.assertEntityAccess('project', data.project_id, 'write');
+          ctx.assertEntityAccess('task', data.base_task_id, 'read');
+        },
+      });
+  });
+
+  ipcMain.handle('scaleupDeduction:list', (_event, input: unknown) => {
+    return executePolicy(ctx, 'scaleupDeduction:list', undefined, input, z.object({ project_id: z.number().int().positive() }).strict(),
+      data => scaleupDeductionService.listByProject(data.project_id), {
+        licenseGuard: throwIfUnlicensed,
+        entityGuard: data => { ctx.assertEntityAccess('project', data.project_id, 'read'); },
+      });
   });
 
   /** B5：三级图谱拓扑差异对比（只读，免 token） */

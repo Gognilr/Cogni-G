@@ -705,6 +705,12 @@ contextBridge.exposeInMainWorld('api', {
     rejectFieldMapping: (params: unknown, token?: string) => ipcRenderer.invoke('scaleup:rejectFieldMapping', params, token),
     setFieldMapping: (params: unknown, token?: string) => ipcRenderer.invoke('scaleup:setFieldMapping', params, token),
   },
+  // V6.8 S4-2a：放大推演任务（建任务需 scaleup.edit 令牌；就绪判定与清单只读）。
+  scaleupDeduction: {
+    assess: (params: unknown) => ipcRenderer.invoke('scaleupDeduction:assess', params),
+    create: (params: unknown, token?: string) => ipcRenderer.invoke('scaleupDeduction:create', params, token),
+    list: (params: unknown) => ipcRenderer.invoke('scaleupDeduction:list', params),
+  },
   // G0：行业包导入导出（管理员；导入需 Capability Token op=pack.import）
   pack: {
     export:           (manifest?: unknown)                              => ipcRenderer.invoke('pack:export', manifest),

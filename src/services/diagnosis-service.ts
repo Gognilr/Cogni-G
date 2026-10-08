@@ -355,6 +355,7 @@ export class DiagnosisService {
         rows = db.prepare(
           `SELECT id, task_code, task_name FROM analysis_tasks
            WHERE (task_name LIKE ? OR IFNULL(target_summary,'') LIKE ?)
+             AND task_type <> 'scale_up_deduction'
            ORDER BY id DESC LIMIT 5`
         ).all(`%${kw}%`, `%${kw}%`) as Array<{ id: number; task_code: string | null; task_name: string | null }>;
       } catch { rows = []; }

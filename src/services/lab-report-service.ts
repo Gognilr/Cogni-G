@@ -30,6 +30,7 @@ import {
   type TaskValueTable,
 } from './task-value-evidence-service';
 import { predictionObservationService } from './prediction-observation-service';
+import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 import * as fs from 'fs';
 import { makeLogger } from '../main/logger';
 
@@ -304,6 +305,8 @@ class LabReportService {
      */
     source?: { filePath: string; templateId?: number | null; templateName?: string | null; actorUserId?: number | null } | null,
   ): { written: number; notFound: string[]; dataContract: IndustrialDataContract; ledger: LedgerBackfillSummary; lineageRecorded: number } {
+    // V6.8 S4-2a：放大推演任务的数值来自放大基准，化验报告不能写进去（先于一切校验，直接拒绝）。
+    if (isScaleupDeductionTask(getDatabase(), taskId)) throw Object.assign(new Error('放大推演任务的数值来自放大基准，不能再补入文件 / 化验 / 历史库数据（混进来源不同的数据，基准值就分不清了）；请回到放大推演页重新发起。'), { errorCode: 'SCALEUP_DEDUCTION_TASK_NO_IMPORT' });
     const contract = validateIndustrialDataContract(dataContract as IndustrialDataContractInput, 'lab_report', sampledAt || '', `${taskId}:${fieldValues.map(v => v.field_code).sort().join(',')}:${sampledAt || ''}`);
     const db = getDatabase();
     let written = 0;

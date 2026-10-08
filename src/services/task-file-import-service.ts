@@ -6,6 +6,7 @@ import { xlsxRowsToRecords } from './safe-xlsx-ingestion-service';
 import { industrialQuantityService } from './industrial-quantity-service';
 import { recordConsumption, recordOrigin, recordTransformation } from './data-provenance-service';
 import { autopublishEvidenceSnapshot } from './evidence-snapshot-autopublish';
+import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 
 export interface TaskFileImportActor {
   userId: number;
@@ -159,6 +160,8 @@ export function importTaskTemplateFile(
   const task = db.prepare('SELECT id,process_code,production_batch_id FROM analysis_tasks WHERE id=?')
     .get(taskId) as { id: number; process_code: string | null; production_batch_id: string | null } | undefined;
   if (!task) throw codedError('ENTITY_NOT_FOUND', '任务不存在');
+  // V6.8 S4-2a：放大推演任务的数值来自放大基准，不接受模板文件导入。
+  if (isScaleupDeductionTask(db, taskId)) throw codedError('SCALEUP_DEDUCTION_TASK_NO_IMPORT', '放大推演任务的数值来自放大基准，不能再补入文件 / 化验 / 历史库数据（混进来源不同的数据，基准值就分不清了）；请回到放大推演页重新发起。');
 
   const byName = new Map(workbook.sheets.map(sheet => [sheet.name, sheet] as const));
   const authorizedRows: Array<{

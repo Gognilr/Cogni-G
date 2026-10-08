@@ -154,12 +154,19 @@ export function normalizeCorpusQualityWeights(value: unknown): CorpusQualityWeig
   return result;
 }
 
+/** V6.8 S4-2a（§3.6）：语料读取口径统一排除放大推演任务的行（写入处另有拦截；这里兜住演示种子等旁路写入）。 */
+const CORPUS_NOT_DEDUCTION = "(distillation_corpus.task_id IS NULL OR distillation_corpus.task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction'))";
+
 export class DistillationCorpusRepository {
   /**
    * 新增语料条目（全保真采集，corpus_uuid 自动生成）。
    */
   create(params: CreateCorpusParams): CorpusEntry {
     const db = getDatabase();
+    // V6.8 S4-2a（§3.6）：放大推演任务不得进入蒸馏语料（写入处一刀切；读取处另有同口径排除兜底）。
+    if (params.task_id != null && db.prepare("SELECT 1 FROM analysis_tasks WHERE id=? AND task_type='scale_up_deduction'").get(params.task_id)) {
+      throw Object.assign(new Error('放大推演任务不进入蒸馏语料'), { errorCode: 'SCALEUP_DEDUCTION_CORPUS_FORBIDDEN' });
+    }
     const uuid = crypto.randomUUID();
     db.prepare(`
       INSERT INTO distillation_corpus
@@ -240,6 +247,7 @@ export class DistillationCorpusRepository {
     if (filter.usable_for_dpo)    { conds.push('usable_for_dpo=1'); }
     if (filter.validated_only)    { conds.push('validated=1'); }
     if (filter.task_type)         { conds.push('task_type=?'); vals.push(filter.task_type); }
+    conds.push(CORPUS_NOT_DEDUCTION);
     // B4 工艺隔离：源任务 process_code 须与目标工艺一致（null-safe IS）
     if (filter.process_isolation) {
       conds.push('EXISTS (SELECT 1 FROM analysis_tasks at WHERE at.id = distillation_corpus.task_id AND at.process_code IS ?)');
@@ -316,6 +324,7 @@ export class DistillationCorpusRepository {
       FROM distillation_corpus
       WHERE usable_for_fewshot=1 AND validated=1
         AND feature_vector_json IS NOT NULL
+        AND ${CORPUS_NOT_DEDUCTION}
         ${isoClause}
       ORDER BY created_at DESC
     `);
@@ -342,6 +351,7 @@ export class DistillationCorpusRepository {
     const rows = db.prepare(
       `SELECT corpus_uuid, system_prompt, desensitized_prompt, cloud_response_full
        FROM distillation_corpus WHERE usable_for_sft=1 AND validated=1
+       AND ${CORPUS_NOT_DEDUCTION}
        AND cloud_response_full IS NOT NULL${scoreFilter} ORDER BY created_at`
     ).all(...(scoreFilter ? [minScore] : [])) as Array<{
       corpus_uuid: string;
@@ -368,6 +378,7 @@ export class DistillationCorpusRepository {
       `SELECT corpus_uuid, desensitized_prompt, candidate_a, candidate_b, preferred_label
        FROM distillation_corpus
        WHERE usable_for_dpo=1 AND validated=1
+         AND ${CORPUS_NOT_DEDUCTION}
          AND preferred_label IS NOT NULL
          AND candidate_a IS NOT NULL AND candidate_b IS NOT NULL
        ${scoreFilter} ORDER BY created_at`

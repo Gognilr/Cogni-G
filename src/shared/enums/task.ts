@@ -10,6 +10,10 @@ export enum TaskType {
   PROFIT_MAX = 'profit_max',
   ENERGY_MIN = 'energy_min',
   COST_MIN = 'cost_min',
+  // V6.8 S4-2a（R24）· 放大推演：一类普通分析任务，只能由放大页的 scaleupDeduction:create 建出，
+  // 不得从「新建任务」入口手工创建，也不得被改成别的类型（task-repository 在创建 / 改类型两处挡）。
+  // 其数值是起始规模基准值贴着目标级字段名，一律不得进入训练 / 语料 / 案例（§3.6，test:v68-s4-train-exclusion）。
+  SCALE_UP_DEDUCTION = 'scale_up_deduction',
 }
 
 export enum TaskSource {

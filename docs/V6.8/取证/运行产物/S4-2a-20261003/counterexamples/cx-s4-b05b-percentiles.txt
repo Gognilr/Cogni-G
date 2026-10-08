@@ -1,0 +1,37 @@
+# cx-s4-b05b-percentiles
+变异：历史分位数不再排除放大任务（三张任务值表的三处）
+文件：src/repositories/process-repository.ts（含 tsc 重编译）
+改前[1]（×3）：⏎            AND task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
+改后[1]：
+门 v68-s4-train-exclusion 退出码：1
+    ✓ [T01] 训练候选：listTrainableLiveTasks（反馈完成 / 复盘完成的活跃任务）不含放大任务，普通孪生照常在内
+    ✓ [T02] 训练特征与归档快照：buildFeatureContextForTask 对放大任务返回 null；archiveTask 不为放大任务落特征上下文，普通孪生照常落
+    ✓ [T03] 训练样本装配（archive-training-service）：即便上游两层都漏了，放大任务也进不了训练池；普通任务照常进池
+    ✓ [T03b] 已归档的旧快照里即便带着特征，放大任务也进不了训练池（归档来源那一路）
+    ✓ [T04] 相似案例：findSimilarArchivedTasks 不把放大任务当案例（放大任务自己也检索不到同类放大任务）；普通任务照常检索
+    ✓ [T06] 历史基线只读 worker：historicalParamStats 与主线程口径一致，不吃放大任务
+    ✓ [T07] ml:dagAnalysis 的特征样本（已归档任务的过程值）不含放大任务
+    ✓ [T08] ml:suggestSampling 的「当前值」不取放大任务的值（它们是放大基准，不是装置当前读数）
+    ✓ [T09] 预测—实绩看板与 TrustScore 校准报告：放大任务的预测 / 反馈不计入；普通孪生照常计入
+    ✓ [T10] 训练哨兵与 DAG 证据：放大任务的归档行 / 驳回标签不计入
+    ✓ [T11] 驳回沉淀：aggregateRejectionPatterns / getRejectionEvidence 不统计放大任务的建议；普通任务照常统计
+    ✓ [T12] 反馈样本分层：updateTaskFeedbackSampleClass 对放大任务写 NULL（不产生 A/B/C），普通任务照常分层
+    ✓ [T13] 案例沉淀：createCaseReviewFromTask 与语料案例沉淀都跳过放大任务；普通任务照常
+    ✓ [T14] 蒸馏语料：create 拒绝放大任务；读取口径（SFT / DPO / few-shot / 列表）排除放大任务的旁路行；普通任务的行照常
+    ✓ [T15] 预测台账：登记 / 回填 / 影子都拒绝放大任务；普通任务照常走各自判定
+    ✓ [T16] 黄金批次：放大任务不能钦定；普通任务照常
+    ✓ [T17] SOP 运行包络（A 类反馈批次值）：取不到放大任务的值
+    ✓ [T18] 建议证据里的案例复盘：不引用放大任务的案例；普通任务的案例照常引用
+    ✓ [T19] ML 就绪度的两处任务取样（已关闭任务的批次 / A 类反馈批次）：放大任务不计
+    ✓ [T20] 诊断向导的相似案例关键词检索 / 字段经济推导的扰动基线：都不取放大任务
+    ✓ [T21] 协作包导出（案例 / 黄金批次）：不带出放大任务
+    ✓ [T22] 批次事后对齐（文件来源任务）：放大任务不参与对齐候选与窗读取
+    ✓ [T23] 配对因果收益的未处理对照池：放大任务不进（静态扫描——该路径还要完整经济运行证据，夹具成本过高，且经济模块默认下线）
+    ✓ [S01] 数据引擎样本配对 / 编排器按稳态窗取样、不读 analysis_tasks；放大任务从不挂稳态窗 / 配对行；窗口特征契约哈希不写
+    ✗ [T05] 历史基线：getHistoricalParamStats / getFieldHistoricalPercentiles / valueSanityCheck 都不吃放大任务的值；普通任务的值照常计入
+      AssertionError [ERR_ASSERTION]: 分位数样本数只算普通任务
+  V6.8 S4-2a 放大推演任务不进训练 / 语料 / 案例 / 台账：24 通过，1 失败
+预期转红（任一）：[T05] → 是
+sha256 src/repositories/process-repository.ts 改前 425c09b1836777607f3c8ff59bc9b72405da9cd2e8972b2bd5a78452ed7a97ab / 还原后 425c09b1836777607f3c8ff59bc9b72405da9cd2e8972b2bd5a78452ed7a97ab
+sha256 dist/repositories/process-repository.js 改前 5bddba4e2d62168fa93c000c41a914e36407778d867eae91ac13935d748a3828 / 还原后 5bddba4e2d62168fa93c000c41a914e36407778d867eae91ac13935d748a3828
+restored_identical=yes

@@ -178,6 +178,7 @@ function evidenceCases(
     FROM case_reviews c
     JOIN analysis_tasks t ON t.id=c.linked_task_id
     WHERE c.enabled=1 AND t.created_at < ?
+      AND t.task_type <> 'scale_up_deduction'
       AND EXISTS (SELECT 1 FROM recommendations r
                    WHERE r.task_id=c.linked_task_id AND r.action_target_code=?)
     ORDER BY t.created_at DESC, c.case_code

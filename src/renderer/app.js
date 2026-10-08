@@ -71,6 +71,8 @@ const taskTypeLabels = {
   raw_material_reverse: '原料反推',
   process_reverse: '工艺反推',
   review_diagnosis: '复盘诊断',
+  // V6.8 S4-2a：放大推演（只能从放大页发起，不在「新建任务」下拉里；这里登记是为了列表筛选与类型徽标不露英文码）
+  scale_up_deduction: '放大推演',
 };
 // E2/T2-3：经济模块已下线（默认关）时标签映射条件化——枚举定义/CHECK 约束原样未动
 // （§2.9 ①⑨），本段早于 window.moduleEnabled 定义之前执行，直接读 preload 暴露的原始标志。

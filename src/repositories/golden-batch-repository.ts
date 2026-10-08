@@ -31,9 +31,11 @@ export class GoldenBatchRepository {
   pin(taskId: number, label?: string): GoldenBatch {
     const db = getDatabase();
     const now = new Date().toISOString();
-    const task = db.prepare('SELECT production_batch_id FROM analysis_tasks WHERE id=?').get(taskId) as
-      { production_batch_id: string | null } | undefined;
+    const task = db.prepare('SELECT production_batch_id, task_type FROM analysis_tasks WHERE id=?').get(taskId) as
+      { production_batch_id: string | null; task_type: string | null } | undefined;
     if (!task) throw new Error('关联任务不存在');
+    // V6.8 S4-2a（§3.6）：放大推演任务不能当黄金批次（黄金批次是其它任务对照与 SOP 的参照，数值是放大基准不是真实观测）。
+    if (task.task_type === 'scale_up_deduction') throw new Error('放大推演任务不能钦定为黄金批次');
     const productionBatchId = task.production_batch_id ?? null;
     if (productionBatchId && !db.prepare('SELECT 1 FROM production_batches WHERE id=?').get(productionBatchId)) {
       throw new Error('任务关联的生产批次不存在');

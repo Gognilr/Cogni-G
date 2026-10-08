@@ -6,6 +6,18 @@ import { batchTraceService } from '../services/batch-trace-service';
 import { getActiveMode } from '../services/runtime-mode-service';
 import { executeTaskCascade, previewTaskCascadeImpact, type CascadeImpactRow } from './task-cascade-policy';
 
+/**
+ * V6.8 S4-2a：放大推演任务（task_type='scale_up_deduction'）的创建授权。
+ *
+ * 放大推演任务的数值是「起始规模基准值贴着目标级字段名」，只能由放大页的 scaleupDeduction:create 建出
+ * （同事务落基准值、写放大档案）。`task:create` 等 IPC 把渲染层传来的 params 原样交给 createTask，
+ * 所以授权不能放在 params 里——这里用模块私有 Symbol 做第二个参数：Symbol 过不了 IPC 的结构化克隆，
+ * 渲染层既拿不到也伪造不了；进程内只有放大推演服务显式 import 它。
+ */
+export const SCALEUP_DEDUCTION_CREATE_GRANT: unique symbol = Symbol('scaleup-deduction-create-grant');
+export const SCALEUP_DEDUCTION_MANUAL_CREATE_MESSAGE = '放大推演任务只能从放大推演页发起，不能手工新建；请到「放大推演」页选择起始级、目标级与基准任务。';
+export const SCALEUP_DEDUCTION_TYPE_LOCKED_MESSAGE = '放大推演任务的类型不能被改动（也不能把别的任务改成放大推演）；它的数值来自放大基准，混作普通任务会污染训练与案例。';
+
 /** 仅接受有限实数（拒绝 NaN/±Infinity/null/非数值），否则返回 null。 */
 function _numFinite(x: unknown): number | null {
   return typeof x === 'number' && Number.isFinite(x) ? x : null;
@@ -120,7 +132,10 @@ export class TaskRepository {
      * 普通用户任务仍按当前时间生成编码。
      */
     business_at?: string | Date | null;
-  }): AnalysisTask {
+  }, options?: { scaleupDeductionGrant?: symbol }): AnalysisTask {
+    if (params.task_type === TaskType.SCALE_UP_DEDUCTION && options?.scaleupDeductionGrant !== SCALEUP_DEDUCTION_CREATE_GRANT) {
+      throw Object.assign(new Error(SCALEUP_DEDUCTION_MANUAL_CREATE_MESSAGE), { errorCode: 'SCALEUP_DEDUCTION_MANUAL_CREATE_FORBIDDEN' });
+    }
     const db = getDatabase();
     const runtimeMode = getActiveMode(db);
     const productionBatchId = typeof params.production_batch_id === 'string' && params.production_batch_id.trim()
@@ -343,6 +358,17 @@ export class TaskRepository {
   updateTask(taskId: number, updates: Partial<AnalysisTask>): AnalysisTask | null {
     const db = getDatabase();
     const now = new Date().toISOString();
+
+    // V6.8 S4-2a：放大推演任务的类型被锁死——既不能把它改成普通类型（基准值会变成「普通任务数据」进训练），
+    // 也不能把普通任务改成放大推演（会绕过放大档案与基准值落行）。
+    if ('task_type' in updates) {
+      const current = db.prepare('SELECT task_type FROM analysis_tasks WHERE id = ?').get(taskId) as { task_type: string } | undefined;
+      const next = String((updates as Record<string, unknown>).task_type ?? '');
+      if (current && current.task_type !== next
+        && (current.task_type === TaskType.SCALE_UP_DEDUCTION || next === TaskType.SCALE_UP_DEDUCTION)) {
+        throw Object.assign(new Error(SCALEUP_DEDUCTION_TYPE_LOCKED_MESSAGE), { errorCode: 'SCALEUP_DEDUCTION_TYPE_LOCKED' });
+      }
+    }
 
     const fields: string[] = [];
     const values: unknown[] = [];
@@ -587,6 +613,8 @@ export class TaskRepository {
   cloneTask(taskId: number, creatorName: string, creatorUserId?: number | null): AnalysisTask | null {
     const source = this.getTaskById(taskId);
     if (!source) return null;
+    // V6.8 S4-2a：放大推演任务不可复制——这里把 task_type 原样交给 createTask，而 createTask 对放大类型要求创建授权，
+    // 所以克隆放大任务会被 createTask 拒掉（门里有克隆用例；不另写一道重复的判断）。
 
     // 高优先级2.6修复：克隆时字段冲突规避
     // - 不复制 task_code（createTask 内部会重新生成唯一编码）
@@ -725,6 +753,9 @@ export class TaskRepository {
     const db = getDatabase();
     const task = this.getTaskById(taskId);
     if (!task) return null;
+    // V6.8 S4-2a（§3.6）：放大推演任务的数值是起始规模基准值贴着目标级字段名，不是目标装置的真实观测——
+    // 归档快照与「反馈完成即训练」两条路径共用本方法，在这里返回 null 即两路都拿不到特征。
+    if (task.task_type === TaskType.SCALE_UP_DEDUCTION) return null;
     try {
       const features: Record<string, number> = {};
       const labels: Record<string, number> = {};
@@ -810,7 +841,8 @@ export class TaskRepository {
       `SELECT id, task_type, process_code, production_batch_id, cycle_id, cycle_phase_hours
          FROM analysis_tasks
         WHERE task_status IN ('feedback_completed','review_completed')
-          AND (is_archived IS NULL OR is_archived = 0)`
+          AND (is_archived IS NULL OR is_archived = 0)
+          AND task_type <> 'scale_up_deduction'`
     ).all() as Array<{ id: number; task_type: string; process_code: string | null; production_batch_id: string | null; cycle_id: number | null; cycle_phase_hours: number | null }>;
   }
 
@@ -1034,7 +1066,7 @@ export class TaskRepository {
     if (!archivedVecs || Date.now() > archivedVecs.expireAt) {
       // 加载所有归档任务的过程参数（B4：process_code IS ? 同工艺隔离，null-safe 比较）
       const archivedTasks = db.prepare(
-        "SELECT id, task_name, task_code, target_summary FROM analysis_tasks WHERE task_status = 'archived' AND task_type = ? AND process_code IS ? AND id != ?"
+        "SELECT id, task_name, task_code, target_summary FROM analysis_tasks WHERE task_status = 'archived' AND task_type = ? AND task_type <> 'scale_up_deduction' AND process_code IS ? AND id != ?"
       ).all(taskType, processCode, taskId) as Array<{ id: number; task_name: string; task_code: string; target_summary: string }>;
 
       const data: Array<{ taskId: number; taskName: string; taskCode: string; vec: Record<string, number>; summary: string }> = [];

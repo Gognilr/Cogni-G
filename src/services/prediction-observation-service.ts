@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { NON_EVIDENCE_DATA_ORIGINS } from '../shared/demo-provenance';
+import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 
 export interface PredictionInput {
   model_registry_id: number; task_id?: number | null; batch_id?: string | null; target_field_code: string;
@@ -142,6 +143,8 @@ export class PredictionObservationService {
     const taskId = raw.task_id == null ? null : positiveInt(raw.task_id, 'task_id');
     const batchId = raw.batch_id == null ? null : text(raw.batch_id, 'batch_id', 128);
     if (taskId != null && !db.prepare('SELECT 1 FROM analysis_tasks WHERE id=?').get(taskId)) throw new Error('分析任务不存在');
+    // V6.8 S4-2a（§3.6）：放大推演任务不进预测—实绩台账（它的预测没有独立的实测可比，登记只会污染模型资格证据）。
+    if (taskId != null && isScaleupDeductionTask(db, taskId)) throw new Error('放大推演任务不进预测台账');
     if (batchId != null && !db.prepare('SELECT 1 FROM production_batches WHERE id=?').get(batchId)) throw new Error('生产批次不存在');
     if (!db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?').get(target)) throw new Error('目标字段不存在于字段字典');
     if (taskId != null && batchId != null) {
@@ -222,6 +225,7 @@ export class PredictionObservationService {
     const task = db.prepare('SELECT process_code,production_batch_id FROM analysis_tasks WHERE id=?').get(taskId) as
       { process_code: string | null; production_batch_id: string | null } | undefined;
     if (!task) return empty('TASK_NOT_FOUND');
+    if (isScaleupDeductionTask(db, taskId)) return empty('SCALEUP_DEDUCTION_TASK');
     if (!task.process_code) return empty('TASK_HAS_NO_PROCESS_CODE');
 
     // 只认**当前正式版本**：把标签记到候选/退役模型头上，等于让 M8 的证据落在错的主语上。
@@ -290,6 +294,8 @@ export class PredictionObservationService {
       field = text(input.field_code, 'field_code', 128);
     } catch (e) { return skip(`INVALID_INPUT:${(e as Error).message}`); }
     if (typeof input.actual_value !== 'number' || !Number.isFinite(input.actual_value)) return skip('ACTUAL_NOT_FINITE');
+    // V6.8 S4-2a（§3.6）：放大推演任务不回填台账实绩。
+    if (isScaleupDeductionTask(getDatabase(), taskId)) return skip('SCALEUP_DEDUCTION_TASK');
     // V6.8 S3-c：分析行与影子行是两条独立的台账线——实绩（化验值）对两者都是事实，各回填最近一条未回填的行。
     // 若只取「最近一条」，晚于分析预测落下的影子行会把分析行永远挡在回填之外。返回值仍是分析行的结果（沿用既有语义）；
     // 没有分析行时返回影子行的结果。
@@ -340,6 +346,7 @@ export class PredictionObservationService {
     const task = db.prepare('SELECT production_batch_id, data_origin FROM analysis_tasks WHERE id=?').get(taskId) as
       { production_batch_id: string | null; data_origin: string | null } | undefined;
     if (!task) throw new Error('分析任务不存在');
+    if (isScaleupDeductionTask(db, taskId)) throw new Error('放大推演任务不进预测台账');
     if (!db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?').get(target)) throw new Error('目标字段不存在于字典');
     if (db.prepare("SELECT 1 FROM prediction_observations WHERE model_registry_id=? AND task_id=? AND target_field_code=? AND purpose='SHADOW'")
       .get(modelId, taskId, target)) return null;

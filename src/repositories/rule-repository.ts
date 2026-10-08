@@ -181,6 +181,8 @@ export class RuleRepository {
     const db = getDatabase();
     const task = db.prepare('SELECT * FROM analysis_tasks WHERE id = ?').get(taskId) as Record<string, unknown> | undefined;
     if (!task) return null;
+    // V6.8 S4-2a（§3.6）：放大推演任务不沉淀案例（案例会被引用为相似案例 / 打包分享，其数值是放大基准不是真实观测）。
+    if (task.task_type === 'scale_up_deduction') return null;
 
     // W-18 修复：追加时间戳后缀防止 UNIQUE constraint 冲突（同一任务可多次创建复盘）
     const caseCode = `CASE-${(task.task_code as string).replace('AT-', '')}-${Date.now().toString(36).toUpperCase()}`;

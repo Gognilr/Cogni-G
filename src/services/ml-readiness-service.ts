@@ -309,6 +309,7 @@ function gatherEvidence(db: Database.Database, request: MlReadinessRequest): Gat
       FROM analysis_tasks
       WHERE process_code=? AND production_batch_id IS NOT NULL
         AND task_status IN ('feedback_completed','review_completed','archived')
+        AND task_type <> 'scale_up_deduction'
       ORDER BY production_batch_id,id`).all(request.process_code) as Array<{
         id: number; production_batch_id: string; task_status: string; created_at: string | null;
       }>;
@@ -414,6 +415,7 @@ function gatherEvidence(db: Database.Database, request: MlReadinessRequest): Gat
       JOIN analysis_tasks t ON t.id=f.task_id
       JOIN production_batches b ON b.id=t.production_batch_id
       WHERE t.process_code=? AND f.sample_class='A'
+        AND t.task_type <> 'scale_up_deduction'
         AND b.status='confirmed' AND b.data_quality_grade IN ('A','B')
       GROUP BY t.production_batch_id
       ORDER BY event_at DESC`).all(request.process_code) as Array<{ batch_id: string; event_at: string | null }>;

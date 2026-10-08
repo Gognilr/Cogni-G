@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-10-02T09:37:47.915Z
-- 命名空间：86　preload 方法：579　handler：741　ML 端点：36
+- 生成时间：2026-10-08T00:27:43.778Z
+- 命名空间：87　preload 方法：582　handler：744　ML 端点：36
 
 ## 一、IPC 通道（window.api）
 
@@ -895,6 +895,14 @@
 | `scaleup.setFieldMapping` | `scaleup:setFieldMapping` | `params`, `token?` | ipc_result |
 | `scaleup.suggestFieldMappings` | `scaleup:suggestFieldMappings` | `params`, `token?` | ipc_result |
 | `scaleup.upsertLevel` | `scaleup:upsertLevel` | `params`, `token?` | ipc_result |
+
+### `scaleupDeduction.*`
+
+| API | 通道 | 参数 | 返回契约 |
+|---|---|---|---|
+| `scaleupDeduction.assess` | `scaleupDeduction:assess` | `params` | ipc_result |
+| `scaleupDeduction.create` | `scaleupDeduction:create` | `params`, `token?` | ipc_result |
+| `scaleupDeduction.list` | `scaleupDeduction:list` | `params` | ipc_result |
 
 ### `setting.*`
 

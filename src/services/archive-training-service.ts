@@ -24,6 +24,7 @@ import { reconciliationService } from './reconciliation-service';
 import { rebuildMlPoolFromSqlite, recordTrainingSnapshot } from './ml-lineage-invalidation-service';
 import { buildMonotonicMap, getConfiguredMlValidation } from '../main/ipc/ml-training';
 import { isTaskExcludedFromTrainingByBatchAmbiguity } from './task-batch-alignment-service';
+import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 
 const log = makeLogger('Service/ArchiveTraining');
 
@@ -75,6 +76,8 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
     // V6.8 S3-3（R22 / R28）：批次对齐有歧义（多个候选 / 原料批号冲突等）的任务，样本归属不明，不进训练；
     // 任务本身照常用于分析。后来对齐成功（LINKED）即自动解除。
     if (isTaskExcludedFromTrainingByBatchAmbiguity(getDatabase(), taskId)) return null;
+    // V6.8 S4-2a（§3.6）：放大推演任务的数值是起始规模基准值贴着目标级字段名，一律不进训练（归档快照与现场构建两路共用本装配器）。
+    if (isScaleupDeductionTask(getDatabase(), taskId)) return null;
     // P2-T9: 读取该任务的样本权重（由 completeReview 写入 execution_feedbacks；未复盘默认 1.0）
     let sampleWeight = 1.0;
     let sampleClass: 'A' | 'B' | 'C' | null = null;

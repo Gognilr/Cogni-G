@@ -73,6 +73,7 @@ export class CausalBenefitAttributionService {
          AND er.source_evidence_sha256 IS NOT NULL
          AND json_extract(er.calculation_snapshot_json,'$.source_contract.kind')='CONFIRMED_BATCH_OBSERVATION'
       WHERE t.process_code=? AND t.id<>? AND t.production_batch_id IS NOT NULL
+        AND t.task_type <> 'scale_up_deduction'
         AND NOT EXISTS (SELECT 1 FROM recommendation_effectiveness e WHERE e.task_id=t.id)
       ORDER BY er.created_at DESC LIMIT 100`).all(treated.process_code, taskId) as Array<any>;
     const candidates = controls.map(c => ({ ...c, features: features(c.id) })).filter(c => Object.keys(c.features).length > 0);

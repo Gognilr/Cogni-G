@@ -18,7 +18,7 @@ async function main() {
   assert.strictEqual(resolveWorkerDatabasePath(db), path.resolve(dbPath));
   db.pragma('journal_mode = WAL');
   db.exec(`
-    CREATE TABLE analysis_tasks (id INTEGER PRIMARY KEY, task_status TEXT NOT NULL);
+    CREATE TABLE analysis_tasks (id INTEGER PRIMARY KEY, task_status TEXT NOT NULL, task_type TEXT NOT NULL DEFAULT 'current_optimization');
     CREATE TABLE task_process_metric_values (
       id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, field_code TEXT NOT NULL, actual_value REAL
     );

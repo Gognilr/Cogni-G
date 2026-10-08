@@ -79,7 +79,7 @@ export interface ScaleupProjectDetail extends ScaleupProject {
 
 export interface ScaleupProjectDeletionDisposition {
   action: 'delete' | 'archive' | 'none';
-  evidence: { runs: number; manifests: number; verified_runs: number; workflow_logs: number };
+  evidence: { runs: number; manifests: number; verified_runs: number; workflow_logs: number; deduction_tasks: number };
 }
 
 export interface ScaleupProjectSummaryLevel {
@@ -638,7 +638,7 @@ export const SCALE_BASIS_REQUIRED_KEYS: Array<{ key: string; unit: string; label
  * CI 不放大、外推域判定恒不触发，而结果看上去与真做了放大的推演一模一样。
  * 现在由 `runScaleup` 据此**响亮拒绝**，不再给出这种无声降级的结果。
  */
-function scaleBasis(json: string | null): number | null {
+export function scaleBasis(json: string | null): number | null {
   if (!json) return null;
   try {
     const o = JSON.parse(json) as Record<string, unknown>;
@@ -774,6 +774,11 @@ export class ScaleupService {
       // 与原「有事实证据不可物理删除」的语义等价（且不再依赖将被删除的实验系表）。
       verified_runs: Number((db.prepare("SELECT COUNT(*) AS n FROM scaleup_runs WHERE project_id = ? AND actual_json IS NOT NULL AND TRIM(actual_json) != ''").get(pid) as { n: number }).n),
       workflow_logs: Number((db.prepare("SELECT COUNT(*) AS n FROM workflow_action_logs WHERE entity_type = 'scaleup_project' AND entity_id = ?").get(pid) as { n: number }).n),
+      // V6.8 S4-2a：已建的放大推演任务（及其放大档案）也是事实证据——有则删除请求转归档，不物理删项目。
+      deduction_tasks: (() => {
+        try { return Number((db.prepare('SELECT COUNT(*) AS n FROM scaleup_deduction_tasks WHERE project_id = ?').get(pid) as { n: number }).n); }
+        catch { return 0; }   // 老库尚未迁到 v111：没有这类任务
+      })(),
     };
     const hasEvidence = Object.values(evidence).some((n) => n > 0);
     return { action: project.status === 'archived' ? 'none' : (hasEvidence ? 'archive' : 'delete'), evidence };

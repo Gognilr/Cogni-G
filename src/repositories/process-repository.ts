@@ -536,14 +536,14 @@ export class ProcessRepository {
       FROM task_process_metric_values 
       WHERE field_code = ? 
         AND actual_value IS NOT NULL
-        AND task_id IN (SELECT id FROM analysis_tasks WHERE task_status = 'archived')
+        AND task_id IN (SELECT id FROM analysis_tasks WHERE task_status = 'archived' AND task_type <> 'scale_up_deduction')
     `).get(fieldCode) as { mean_val: number | null; cnt: number; min_val: number | null; max_val: number | null };
     if (!row || row.cnt === 0) return null;
     const rows = db.prepare(`
       SELECT actual_value FROM task_process_metric_values 
       WHERE field_code = ? 
         AND actual_value IS NOT NULL
-        AND task_id IN (SELECT id FROM analysis_tasks WHERE task_status = 'archived')
+        AND task_id IN (SELECT id FROM analysis_tasks WHERE task_status = 'archived' AND task_type <> 'scale_up_deduction')
     `).all(fieldCode) as { actual_value: number }[];
     if (rows.length === 0) return null;
     const values = rows.map(r => r.actual_value);
@@ -607,12 +607,15 @@ export class ProcessRepository {
         SELECT v FROM (
           SELECT actual_value AS v, task_id AS tid FROM task_process_metric_values
             WHERE field_code = ? AND actual_value IS NOT NULL
+            AND task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
           UNION ALL
           SELECT value_number AS v, task_id AS tid FROM task_raw_material_metric_values
             WHERE field_code = ? AND value_number IS NOT NULL
+            AND task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
           UNION ALL
           SELECT actual_value_number AS v, task_id AS tid FROM task_product_result_values
             WHERE field_code = ? AND actual_value_number IS NOT NULL
+            AND task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
         ) ORDER BY tid DESC
       `).all(fieldCode, fieldCode, fieldCode) as { v: number }[];
       ordered = taskRows.map(r => r.v).filter(isFin);
@@ -653,12 +656,15 @@ export class ProcessRepository {
     const taskRows = db.prepare(`
       SELECT actual_value AS v FROM task_process_metric_values
         WHERE field_code = ? AND actual_value IS NOT NULL
+        AND task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
       UNION ALL
       SELECT value_number AS v FROM task_raw_material_metric_values
         WHERE field_code = ? AND value_number IS NOT NULL
+        AND task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
       UNION ALL
       SELECT actual_value_number AS v FROM task_product_result_values
         WHERE field_code = ? AND actual_value_number IS NOT NULL
+        AND task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
     `).all(fieldCode, fieldCode, fieldCode) as { v: number }[];
 
     const histRows = db.prepare(
@@ -673,7 +679,9 @@ export class ProcessRepository {
 
     // 若值超出物理极限（已有其他警告），不在此处重复标记
     const limitRow = db.prepare(
-      "SELECT min_value, max_value FROM industrial_limits WHERE field_code = ? AND enabled = 1"
+      // V6.8 S4-2a 顺带修复：industrial_limits 的主键列叫 param_code，此前这里写成不存在的 field_code，
+      // 历史值凑够 20 个之后每次调用都抛 no such column（只在样本量够大的现场才会暴露）。
+      "SELECT min_value, max_value FROM industrial_limits WHERE param_code = ? AND enabled = 1"
     ).get(fieldCode) as { min_value: number | null; max_value: number | null } | undefined;
     if (limitRow) {
       const outside =

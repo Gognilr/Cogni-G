@@ -4986,6 +4986,8 @@ window.__I18N_EN = {
 
   // ── 审计操作日志动态 key（auditActionLabels[code] 经 t(map[code]) 消费 + 详情键标签，extract 无法静态发现，#15③）──
   // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "创建放大推演任务": "Create scale-up deduction task",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
   "清理旧模型版本": "Pruned old model versions",
   // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
   "批次对齐有歧义（样本不入训练）": "Batch alignment ambiguous (sample excluded from training)",
@@ -11072,4 +11074,8 @@ window.__I18N_EN = {
   "导入完成：入库 {n} 条化验记录": "Import complete: {n} lab record(s) stored",
   "已按采样时间与时滞把 {n} 个化验项目落入任务产品层。": "{n} lab item(s) were placed in the task product layer by sampling time and lag.",
   "化验值按采样时间与各项目的时滞落到任务的产品层；不取末段稳态时段，也不会创建稳态窗。": "Lab values are placed in the task product layer by sampling time and each item's lag; the tail steady period is not used and no steady window is created.",
+  "放大基准数值（请回到放大推演页重新发起）": "Scale-up basis values (please start the scale-up deduction again from the scale-up page)",
+  "来自放大基准（只读参考）": "From the scale-up basis (read-only reference)",
+  "★放大基准换算值（不要手改）": "★Converted scale-up basis values (do not edit by hand)",
+  "放大基准换算值": "Converted scale-up basis values",
 };

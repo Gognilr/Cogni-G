@@ -111,6 +111,7 @@ export class FieldEconomicsDerivationService {
         WHERE process_code = ?
           AND task_status = 'archived'
           AND (is_archived IS NULL OR is_archived = 0)
+          AND task_type <> 'scale_up_deduction'
         ORDER BY id DESC LIMIT 1`
     ).get(code) as { id: number } | undefined;
     if (!taskRow) {

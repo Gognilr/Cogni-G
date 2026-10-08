@@ -440,6 +440,7 @@ export class PromptRenderingService {
       raw_material_reverse: '原料反推',
       process_reverse: '工艺反推',
       review_diagnosis: '复盘诊断',
+      scale_up_deduction: '放大推演',
     };
 
     return {

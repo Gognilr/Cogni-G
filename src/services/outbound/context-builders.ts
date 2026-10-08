@@ -480,6 +480,7 @@ export async function fetchRagBlocks(
         raw_material_reverse: '原料反推',
         process_reverse: '工艺反推',
         review_diagnosis: '复盘诊断',
+        scale_up_deduction: '放大推演',
       };
       const typeTerm = taskTypeCN[task?.task_type ?? ''] ?? (task?.task_type ?? '');
       const nameTerm = task?.task_name ?? '';

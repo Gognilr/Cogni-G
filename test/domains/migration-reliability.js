@@ -39,6 +39,12 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.8 S4-2a：v111 建放大推演任务档案表 scaleup_deduction_tasks（放大倍数 / 映射快照 / 绝对放大依据只存本地）与两个索引；
+      // 产物＝表在、task_id 引用 analysis_tasks、两个索引都在（只验一件，另一件没回补也会判通过）。
+      111: { drop: mig.V111_REVERSE_SQL,
+             check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='scaleup_deduction_tasks')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_foreign_key_list('scaleup_deduction_tasks') WHERE \"table\"='analysis_tasks')"
+                    + " AND (SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_scaleup_deduction_tasks_project','idx_scaleup_deduction_tasks_base'))=2" },
       // V6.8 S3-2（S3-c）：v110 给预测台账加用途（分析 / 影子）与影子 OOD 标记两列、两道用途校验触发器与用途索引；
       // 产物＝两列都在、两道触发器都在、索引在（只验一件，另一件没回补也会判通过）。
       110: { drop: mig.V110_REVERSE_SQL,

@@ -24,6 +24,7 @@ import { recordConsumption, recordOrigin, recordTransformation } from './data-pr
 import { taskValueEntityType, type TaskValueTable } from './task-value-evidence-service';
 import { TaskLayerPlacement, lookupFieldBinding, layerForBinding, type TaskValueLayer } from './task-layer-placement';
 import { predictionObservationService } from './prediction-observation-service';
+import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 
 export interface LabPick {
   field_code: string;
@@ -175,6 +176,8 @@ export function writeLabValuesToTask(
   },
 ): LabWriteResult {
   const { taskId, receipt, selection } = input;
+  // V6.8 S4-2a：放大推演任务的数值来自放大基准，化验值不能落进去（也就不会触发台账回填）。
+  if (isScaleupDeductionTask(db, taskId)) fail('SCALEUP_DEDUCTION_TASK_NO_IMPORT', '放大推演任务的数值来自放大基准，不能再补入文件 / 化验 / 历史库数据（混进来源不同的数据，基准值就分不清了）；请回到放大推演页重新发起。');
   const fieldInfo = db.prepare('SELECT field_name, unit FROM field_dictionary WHERE field_code=?');
   const sampleLineage = db.prepare(`SELECT id FROM data_lineage_records
     WHERE entity_type='historian_sample' AND entity_id=? AND source_system='LIMS_FILE_EXPORT' ORDER BY rowid LIMIT 1`);

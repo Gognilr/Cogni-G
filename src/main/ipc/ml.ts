@@ -320,6 +320,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
       JOIN task_process_metric_values mpv ON mpv.task_id = t.id
       WHERE t.task_status = 'archived'
         AND (t.is_archived IS NULL OR t.is_archived = 0)
+        AND t.task_type <> 'scale_up_deduction'
         AND mpv.actual_value IS NOT NULL
       ORDER BY COALESCE(t.updated_at, t.created_at), t.id
     `).all() as Array<{
@@ -735,6 +736,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
         FROM task_process_metric_values v
         JOIN analysis_tasks t ON t.id = v.task_id
         WHERE t.process_code = ? AND v.actual_value IS NOT NULL
+          AND t.task_type <> 'scale_up_deduction'
         ORDER BY CASE WHEN v.sampled_at IS NULL THEN 1 ELSE 0 END, v.sampled_at DESC, t.updated_at DESC, v.id DESC`
       ).all(processCode) as Array<{ field_code: string; actual_value: number }>;
       for (const row of latestRows) {
@@ -895,6 +897,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
       FROM latest_feedback lf
       INNER JOIN analysis_tasks t ON t.id = lf.task_id
       INNER JOIN ml_prediction_results mp ON mp.task_id = lf.task_id
+      WHERE t.task_type <> 'scale_up_deduction'
       ORDER BY COALESCE(lf.feedback_time, lf.created_at) DESC
       LIMIT 500
     `).all() as Array<{
@@ -922,6 +925,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
       JOIN ml_prediction_results mp ON mp.task_id = ef.task_id
       WHERE ef.actual_values_json IS NOT NULL
         AND ef.actual_values_json != ''
+        AND ef.task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
       ORDER BY ef.feedback_time DESC
       LIMIT 200
     `).all() as Array<{ task_id: number; feedback_time: string; actual_values_json: string; prediction_json: string }>;
