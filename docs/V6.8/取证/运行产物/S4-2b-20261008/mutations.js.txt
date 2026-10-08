@@ -1,0 +1,168 @@
+// S4-2b 变异反例清单。每条：改一处源码（删清单扩展 / 放行 / 退回只校一端 / 摘掉许可门……）→ 对应门必须转红，且红在预期那条。
+// 门：O = outbound-two-process，S = safety-gate，M = ml-prior，L = license-guard，A = deduction-task（扩展），B = train-exclusion（扩展）。
+const T = src => [src, src.replace(/^src\//, 'dist/').replace(/\.ts$/, '.js')];
+const IDENT = T('src/services/outbound/outbound-identity-projection.ts');
+const PIPE = T('src/services/desensitization-pipeline.ts');
+const OUTB = T('src/services/scaleup-deduction-outbound.ts');
+const COVER = T('src/services/outbound/outbound-policy-coverage.ts');
+const ENVELOPE = T('src/services/outbound/context-envelope.ts');
+const RULE = T('src/services/rule-engine-service.ts');
+const EXPR = T('src/services/expression-rule-service.ts');
+const SCALEUP = T('src/services/scaleup-service.ts');
+const EXTCALL = T('src/services/external-model-call-service.ts');
+const GUARD = T('src/services/outbound/scaleup-deduction-license-guard.ts');
+const CDP = T('src/services/cdp-export-service.ts');
+const DEDSVC = T('src/services/scaleup-deduction-service.ts');
+const TASKREPO = T('src/repositories/task-repository.ts');
+const SEED = T('src/services/seed-data.ts');
+const GATESVC = T('src/services/production-evidence-gate-service.ts');
+const EVID = T('src/services/task-value-evidence-service.ts');
+
+const mk = (id, files, gate, expectRed, why, edits) => ({ id, files, build: true, gate, expectRed: [].concat(expectRed), why, edits });
+
+module.exports = [
+  // ═══ O · outbound-two-process ═══
+  mk('cx-s4-o01-source-inventory-removed', IDENT, 'O', ['① 本地标识清单带出起始级全部标识', '② 任务摘要'],
+    '去掉本地标识清单的放大扩展：起始级标识不进清单——自由文本里混进去不被替换、最终扫描也认不出',
+    [{ from: '  collectScaleupSourceScope(builder, taskId);', to: '  // mutation: collectScaleupSourceScope(builder, taskId);' }]),
+  mk('cx-s4-o02-base-task-not-collected', IDENT, 'O', ['① 本地标识清单带出起始级全部标识'],
+    '清单扩展不收基准任务自己的标识（任务名 / 区域 / 工段 / 设备 / 物料）',
+    [{ from: '    task: base ?? null,', to: '    task: null,' }, { from: '    taskId: base ? dossier.base_task_id : null,', to: '    taskId: null,' }]),
+  mk('cx-s4-o03-project-name-not-collected', IDENT, 'O', ['① 本地标识清单带出起始级全部标识', '② 任务摘要'],
+    '清单扩展漏掉放大项目名',
+    [{ from: "    if (project?.name) b.add('scaleup_source', project.name, '放大项目名称');", to: "    if (false as boolean && project?.name) b.add('scaleup_source', project.name, '放大项目名称');" }]),
+  mk('cx-s4-o05-source-kind-wins-collisions', IDENT, 'O', ['① 本地标识清单带出起始级全部标识'],
+    '起始级种类优先级最高：与目标级撞名的标识（如共用的区域 / 工段码）被改归起始级——改变了原有行为',
+    [{ from: "    'field_code', 'task', 'process', 'plant', 'area_code', 'area_name', 'stage_code', 'stage_name',", to: "    'scaleup_source', 'field_code', 'task', 'process', 'plant', 'area_code', 'area_name', 'stage_code', 'stage_name'," }]),
+  mk('cx-s4-o06-scaleup-context-not-processed', PIPE, 'O', ['③ 脱敏后的 scaleup_context', '④ 先验数值'],
+    '脱敏管线不调 processScaleupContext：出境块没经白名单重建，先验原值原样出境',
+    [{ from: '    this.processScaleupContext(result, taskId);', to: '    // mutation removed' }]),
+  mk('cx-s4-o07-prior-affine-replaced-by-identity', PIPE, 'O', ['④ 先验数值'],
+    '先验数值的仿射变换换成原样',
+    [{ from: '            const point = round6(tf.map(entry.predicted_value));', to: '            const point = round6(entry.predicted_value);' }]),
+  mk('cx-s4-o08-no-transform-falls-back-to-raw', PIPE, 'O', ['⑦ 取不到干净线性映射的先验条目整条剔除'],
+    '取不到变换时改为放行（回退原值）而不是整条剔除',
+    [{ from: '            const tf = this.getFieldLinearTransform(taskId, entry.field_code) ?? this.getStatPerturbTranslation(taskId, entry.field_code);', to: '            const tf = this.getFieldLinearTransform(taskId, entry.field_code) ?? this.getStatPerturbTranslation(taskId, entry.field_code) ?? { map: (x: number) => x };' }]),
+  mk('cx-s4-o09-whitelist-rebuild-bypassed', PIPE, 'O', ['③ 脱敏后的 scaleup_context', '④ 先验数值'],
+    '出境块不走白名单重建，直接把脱敏前的块（连同污染键）发出去',
+    [{ from: '    root.scaleup_context = out;', to: '    root.scaleup_context = block;' }]),
+  mk('cx-s4-o10-absolute-basis-in-context', OUTB, 'O', ['③ scaleup_context（脱敏前）'],
+    '出境块带出绝对放大依据（容积 / 处理量）',
+    [{ from: '      scale_ratio: round6(Number(dossier.scale_ratio)),', to: "      scale_ratio: round6(Number(dossier.scale_ratio)),\n      absolute_basis: JSON.parse((db.prepare('SELECT scale_basis_json FROM scaleup_deduction_tasks WHERE task_id=?').get(taskId) as { scale_basis_json: string }).scale_basis_json)," }]),
+  mk('cx-s4-o11-basis-key-in-similarity', OUTB, 'O', ['③ scaleup_context（脱敏前）'],
+    '相似度条目带出 basis_key（字段码形态的规模基准键）',
+    [{ from: '      dimension_key: String(entry.dimension_key),', to: '      dimension_key: String(entry.dimension_key),\n      basis_key: entry.basis_key,' }]),
+  mk('cx-s4-o12-coverage-ignores-base-values', COVER, 'O', ['⑧ 最终扫描'],
+    '策略覆盖检查不再看基准任务的原值与绝对放大依据',
+    [{ from: '    if (dossier) {', to: '    if (false as boolean && dossier) {' }]),
+  mk('cx-s4-o13-scaleup-context-not-protected', ENVELOPE, 'O', ['⑨ envelope'],
+    'scaleup_context 不再是受保护键（预算裁剪会把「基准值不是当前读数」的说明丢掉）',
+    [{ from: "  'scaleup_context',\n];", to: '];' }]),
+
+  // ═══ S · safety-gate ═══
+  mk('cx-s4-s01-only-upper-end-checked', RULE, 'S', ['① 下端越界而上端合法'],
+    '两端校验改回只校上端',
+    [{ from: "      for (const [end, value] of [['lower', lo], ['upper', hi]] as Array<['lower' | 'upper', number | null]>) {", to: "      for (const [end, value] of [['upper', hi]] as Array<['lower' | 'upper', number | null]>) {" }]),
+  mk('cx-s4-s02-step-rule-disabled-for-all-types', RULE, 'S', ['⑤ G1 停用不外溢'],
+    '单步幅度规则的停用条件改成全部任务类型（外溢到普通任务）',
+    [{ from: '    if (scaleup) {\n      // V6.8 S4-2b：放大推演停用单步幅度', to: '    if (true as boolean) {\n      // V6.8 S4-2b：放大推演停用单步幅度' }]),
+  mk('cx-s4-s03-outside-field-allowed', RULE, 'S', ['③ 任务外字段 fail-closed'],
+    '删掉任务外字段的硬违规',
+    [{ from: '      if (!rule && !taskFields.has(fieldCode)) {', to: '      if (false as boolean && !rule && !taskFields.has(fieldCode)) {' }]),
+  mk('cx-s4-s04-point-values-allowed', RULE, 'S', ['② 点值一律拒收'],
+    '放大模式不再拒收点值',
+    [{ from: '      if (scaleup && target.invalidEnds.length === 0 && !target.restorationFailed && (lo === null || hi === null || lo === hi)) {', to: '      if (false as boolean) {' }]),
+  mk('cx-s4-s05-bare-field-recommendation-allowed', RULE, 'S', ['② 点值一律拒收'],
+    '扁平建议点了字段却没给任何范围时不再拦',
+    [{ from: "        const bareCode = scaleup && rec && typeof rec === 'object' ? (rec as Record<string, unknown>).field_code : null;", to: '        const bareCode = null as string | null;' }]),
+  mk('cx-s4-s06-scaleup-mode-for-all-types', RULE, 'S', ['⑤ G1 停用不外溢'],
+    '放大模式对所有任务类型开启（普通任务的点值被当违规、G1 被停用）',
+    [{ from: '    const scaleup = isScaleupDeductionTask(getDatabase(), taskId);', to: '    const scaleup = true as boolean;' }]),
+  mk('cx-s4-s07-step-rule-skip-not-audited', RULE, 'S', ['① 大幅离开基准值但仍在安全区间内'],
+    '停用 G1 不写审计',
+    [{ from: '      this.auditScaleupStepRuleSkipped(taskId);', to: '      // mutation: no audit' }]),
+  mk('cx-s4-s08-no-extrapolation-warning', RULE, 'S', ['① 放大倍数超出可信外推范围'],
+    '超出外推范围的放大倍数不再给软警示',
+    [{ from: '      if (extrapolation && extrapolation.extrapolation_exceeded === 1 && !target.restorationFailed) {', to: '      if (extrapolation && (false as boolean)) {' }]),
+  mk('cx-s4-s09-expression-coverage-missing', RULE, 'S', ['① 表达式规则'],
+    '表达式规则不给已校核 / 未判定计数',
+    [{ from: '    if (coverage) { coverage.evaluated = exprRes.evaluated; coverage.unresolved = exprRes.skipped; }', to: '' }]),
+  mk('cx-s4-s10-negative-slope-not-swapped', PIPE, 'S', ['① 还原后 min<max'],
+    '负斜率变换后的区间两端不互换（合法区间被判「自相矛盾」）',
+    [{ from: '              if (decreasing) { magnitude.suggested_range_min = hiRestored; magnitude.suggested_range_max = loRestored; }', to: '              if (false as boolean) { magnitude.suggested_range_min = hiRestored; magnitude.suggested_range_max = loRestored; }' }]),
+  mk('cx-s4-s11-positive-slope-also-swapped', PIPE, 'S', ['① 还原后 min<max'],
+    '不看斜率正负一律互换（模型自己给反的区间被悄悄改成合法区间）',
+    [{ from: "              if (mV2.strategy_type === 'P2_AFFINE') decreasing = Number(pV2.a) < 0;", to: "              if (mV2.strategy_type === 'P2_AFFINE') decreasing = true;" }]),
+
+  // ═══ M · ml-prior ═══
+  mk('cx-s4-m01-eligibility-always-true', OUTB, 'M', ['④ 生产模式、起始级没有已上岗模型'],
+    '资格判据改恒真：没有已上岗模型也照调 ML',
+    [{ from: '    if (!eligibility.eligible) return finish({ ...base(), reason_code: eligibility.reasonCode });', to: '    if (false as boolean && !eligibility.eligible) return finish({ ...base(), reason_code: eligibility.reasonCode });' }]),
+  mk('cx-s4-m02-prior-uses-persisting-predict', SCALEUP, 'M', ['① 生产模式、起始级有已上岗模型', '⑤⑥ 先验不写'],
+    '先验改走会落库的 predict（写 ml_prediction_results）',
+    [{ from: 'out = await mlBridgeService.predictEphemeral({ task_id: basisTaskId, context_json: modCtx });', to: 'out = await mlBridgeService.predict({ task_id: basisTaskId, context_json: modCtx });' }]),
+  mk('cx-s4-m03-recommendation-verifier-connected', OUTB, 'M', ['⑤⑥ 先验不写'],
+    '先验流程里接上「复算建议效果」（D4 保持关闭）',
+    [{ from: '  const production = isProductionMode();', to: "  const production = isProductionMode();\n  try { await (require('./recommendation-verifier') as { recommendationVerifier: { verifyRecommendations: (...a: unknown[]) => Promise<unknown> } }).recommendationVerifier.verifyRecommendations(taskId); } catch { /* mutation */ }" }]),
+  mk('cx-s4-m04-development-label-dropped', OUTB, 'M', ['② 研发模式用已加载的模型'],
+    '研发模式的先验不再标「研发/演示模型参考」',
+    [{ from: "      ...base(), status: 'available', development_reference: development, reason_code: null,", to: "      ...base(), status: 'available', development_reference: false, reason_code: null," }]),
+  mk('cx-s4-m05-ood-prior-still-used', OUTB, 'M', ['⑦ ML 失败'],
+    '先验 OOD 时仍当可用先验输出',
+    [{ from: '    if (result.mlOod) {', to: '    if (false as boolean && result.mlOod) {' }]),
+  mk('cx-s4-m06-prior-failure-blocks-analysis', EXTCALL, 'M', ['⑦ 线上全链', '⑧ 先验槽位独立'],
+    '先验缺省 / 失败时阻断整次分析（把可选先验变成硬依赖）',
+    [{ from: '      try { await refreshScaleupMlPrior(taskId); } catch (priorErr) {', to: "      try { const priorResult = await refreshScaleupMlPrior(taskId); if (priorResult && priorResult.status !== 'available') return stopForMissingDecisionEvidence({ state: 'blocked', reasonCode: 'ML_PRIOR_NOT_AVAILABLE', message: 'x', mlStatus: mlEvidenceStatus, ruleStatus: 'skipped', missingEvidence: ['ml_prior'] }); } catch (priorErr) {" }]),
+  mk('cx-s4-m07-prior-reuses-stale-result', OUTB, 'M', ['③ 先验不沿用旧结果'],
+    '先验沿用旧结果（不按此刻的上岗情况重算）',
+    [{ from: '  if (!dossier) return null;\n  const base = (): StoredMlPrior => ({', to: '  if (!dossier) return null;\n  if (dossier.ml_prior_json) return parseStoredPrior(dossier.ml_prior_json);\n  const base = (): StoredMlPrior => ({' }]),
+  mk('cx-s4-m08-development-skips-model-probe', OUTB, 'M', ['④ 研发模式、侧车没有加载'],
+    '研发模式不再探测侧车是否真的加载了模型就直接预测',
+    [{ from: '      if (!(await mlBridgeService.isModelLoadedForProcess(fromPc))) {', to: '      if (false as boolean) {' }]),
+  mk('cx-s4-m09-predicts-on-deduction-task', OUTB, 'M', ['① 生产模式、起始级有已上岗模型'],
+    '先验拿放大推演任务（目标级工艺）去预测，而不是起始级的基准任务',
+    [{ from: 'basisTaskId: dossier.base_task_id, operatingPoint: {}, scaleRatio: Number(dossier.scale_ratio),', to: 'basisTaskId: taskId, operatingPoint: {}, scaleRatio: Number(dossier.scale_ratio),' }]),
+  mk('cx-s4-m10-interval-not-widened', SCALEUP, 'M', ['① 生产模式、起始级有已上岗模型'],
+    '区间不按放大倍数放宽',
+    [{ from: '      const width = baseWidth * amplify;', to: '      const width = baseWidth * 1;' }]),
+
+  // ═══ L · license-guard ═══
+  mk('cx-s4-l01-outbound-license-gate-removed', EXTCALL, 'L', ['② 已建任务后许可证降档'],
+    '摘掉外发入口的许可门',
+    [{ from: '      assertScaleupDeductionLicense(task.task_type);', to: '      void task.task_type;' }]),
+  mk('cx-s4-l02-guard-never-throws', GUARD, 'L', ['② 已建任务后许可证降档'],
+    '许可门函数恒放行',
+    [{ from: "  if (!isScaleupDeductionTaskType(taskType)) return;\n  licenseService.requireFeatureIfLicensed('scaleup');", to: "  if (true as boolean) return;\n  licenseService.requireFeatureIfLicensed('scaleup');" }]),
+  mk('cx-s4-l03-cdp-export-license-gate-removed', CDP, 'L', ['⑤ 离线包导出'],
+    '摘掉离线包导出的许可门',
+    [{ from: '    assertScaleupDeductionLicense(task.task_type);', to: '    void task;' }]),
+  mk('cx-s4-l04-guard-blocks-all-task-types', GUARD, 'L', ['⑥ 其它任务类型不受这道门影响'],
+    '许可门对所有任务类型生效（过度拦截）',
+    [{ from: '  if (!isScaleupDeductionTaskType(taskType)) return;', to: '  if (false as boolean) return;' }]),
+  mk('cx-s4-l05-guard-demo-state-not-allowed', GUARD, 'L', ['④ 开发 / 测试 / 沙盘'],
+    '许可门改用「无证即拒」的 requireFeature（开发 / 沙盘演示态也被拒）',
+    [{ from: "  licenseService.requireFeatureIfLicensed('scaleup');", to: "  licenseService.requireFeature('scaleup');" }]),
+
+  // ═══ A / B · S4-2a 复核移交项 ═══
+  mk('cx-s4-a01-evidence-status-file-source', TASKREPO, 'A', ['⑤ 证据口径'],
+    '放大任务的 evidence_status 退回 file_source（冒充文件来源）',
+    [{ from: "      ? 'scaleup_basis'", to: "      ? 'file_source'" }]),
+  mk('cx-s4-a02-no-value-lineage', DEDSVC, 'A', ['⑤ 证据口径'],
+    '基准值行不写逐值血缘（证据依据落回「来源未识别」）',
+    [{ from: "        recordOrigin({\n          dataClass: 'DERIVED',", to: "        if (true as boolean) return;\n        recordOrigin({\n          dataClass: 'DERIVED'," }]),
+  mk('cx-s4-a03-product-current-value-not-written', DEDSVC, 'A', ['⑤ 证据口径'],
+    '产品层只写实测值、不写当前值（脱敏管线会把这个字段当「没有值」整条屏蔽）',
+    [{ from: '.run(task.id, item.to_field_code, name, item.value, item.value, unit, SCALEUP_BASIS_DATA_SOURCE).lastInsertRowid);', to: '.run(task.id, item.to_field_code, name, null, item.value, unit, SCALEUP_BASIS_DATA_SOURCE).lastInsertRowid);' }]),
+  mk('cx-s4-a04-strategy-activation-not-prebound', SEED, 'A', ['⑥ 脱敏策略模板预绑'],
+    '不为放大推演预绑脱敏策略模板（回退 global）',
+    [{ from: "      if (!existingTypes.has('scale_up_deduction')) activate('scale_up_deduction', PROCESS);", to: "      if (false as boolean) activate('scale_up_deduction', PROCESS);" }]),
+  mk('cx-s4-a05-createV2-snapshot-guard-removed', GATESVC, 'B', ['[T24]'],
+    '权威证据快照 createV2 不再拒绝放大任务',
+    [{ from: '    if (isScaleupDeductionTask(db, Number(input.task_id))) {', to: '    if (false as boolean) {' }]),
+  mk('cx-s4-a06-snapshot-guard-removed', GATESVC, 'B', ['[T24]'],
+    '生产证据快照 snapshot 不再拒绝放大任务',
+    [{ from: '    if (isScaleupDeductionTask(db, taskId)) {', to: '    if (false as boolean) {' }]),
+  mk('cx-s4-a07-scaleup-basis-kind-removed', EVID, 'A', ['⑤ 证据口径'],
+    '值证据判定不认放大基准值血缘（落回「来源未识别」）',
+    [{ from: "  if (lineage.source_system === SCALEUP_BASIS_LINEAGE_SOURCE_SYSTEM) return 'scaleup_basis';", to: '' }]),
+];

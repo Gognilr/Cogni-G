@@ -20,6 +20,7 @@
       mismatch: t('当前值与血缘不一致'),
       file: t('文件来源'),
       batch: t('批次来源'),
+      scaleup_basis: t('放大基准值（非目标装置读数）'),
     };
     var directLabel = stateLabels[row && row.evidence_state] || t('来源');
     var direct = rowId !== undefined && rowId !== null

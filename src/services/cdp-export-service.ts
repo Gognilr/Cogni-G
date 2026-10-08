@@ -6,6 +6,9 @@ import path from 'path';
 import { estimateTokens } from './outbound/http-transport';
 import { resolveActiveQualifiedModel } from './ml-model-eligibility';
 import { assertNoOutboundIdentityLeaks, projectOutboundIdentityPayload } from './outbound/outbound-identity-projection';
+import { assertScaleupDeductionLicense } from './outbound/scaleup-deduction-license-guard';
+import { refreshScaleupMlPrior } from './scaleup-deduction-outbound';
+import { isScaleupDeductionTaskType } from '../shared/scaleup-deduction-exclusion';
 
 const CDP_MAGIC = Buffer.from('CDP1');
 const CDP_VERSION = 1;
@@ -48,6 +51,11 @@ export class CdpExportService {
     const { getDatabase } = require('../main/database') as typeof import('../main/database');
     const { renderOutboundPrompt, buildOutboundContext, assembleOutboundMessages } =
       require('./outbound/outbound-request-builder') as typeof import('./outbound/outbound-request-builder');
+
+    // V6.8 S4-2b：离线导出就是一次外发——放大推演任务在这里同样先过许可门（建任务后许可证降档 / 过期也拒），
+    // 且 ML 先验与直连同口径刷新（只有起始级工艺有已上岗模型才调用，缺省 / 离线 / OOD 都不阻断导出）。
+    assertScaleupDeductionLicense(task.task_type);
+    if (isScaleupDeductionTaskType(task.task_type)) await refreshScaleupMlPrior(taskId);
 
     const taskDetail = processRepository.getTaskDetail(taskId);
     if (!taskDetail) throw new Error('任务详情获取失败，无法构建外发包');

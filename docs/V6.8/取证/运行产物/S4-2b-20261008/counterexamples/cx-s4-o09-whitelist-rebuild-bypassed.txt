@@ -1,0 +1,26 @@
+# cx-s4-o09-whitelist-rebuild-bypassed
+变异：出境块不走白名单重建，直接把脱敏前的块（连同污染键）发出去
+文件：src/services/desensitization-pipeline.ts（含 tsc 重编译）
+改前[1]：    root.scaleup_context = out;
+改后[1]：    root.scaleup_context = block;
+门 v68-s4-outbound-two-process 退出码：1
+    ✓ ① 本地标识清单带出起始级全部标识（种类 scaleup_source）；目标级标识与种类不变
+    ✓ ① 普通任务的清单一字不变：基准任务自己的清单里没有 scaleup_source，也看不到放大项目名
+    ✓ ② 任务摘要 / 专家备注 / 关联式名称里混进起始级标识 → 全部被替换，最终扫描零命中
+    ✓ ③ scaleup_context（脱敏前）：只含约定键；放大倍数是比值；无 basis_key / 绝对放大依据 / 起始级标识
+    ✓ ⑥ 未映射的起始级字段不出境：值行与出境块里都没有 s42f_lonely 的字段码、名称和值
+    ✓ ⑧ 最终扫描：正文里恢复任一起始级标识 → 阻断并指出；基准原始数值 / 绝对放大依据混进正文 → 策略覆盖检查出问题项
+    ✓ ⑨ envelope：scaleup_context 是受保护键（预算裁剪的各级都保留）；C5 优先级高于一切低优先级块
+    ✓ ⑤ 线上全链：callExternalModel → C2 预览（无覆盖缺口）→ HTTP 桩；发出的正文里起始级标识零出现、基准值与放大依据原值零出现
+    ✓ ⑤ 离线包导出（CDP）与直连同源：导出文件里同样带 scaleup_context、起始级标识与原值零出现
+    ✗ ③ 脱敏后的 scaleup_context：同样只含白名单键，比值原样，污染键（basis_key / 绝对放大依据 / 起始级字段码）被白名单重建丢掉
+      AssertionError [ERR_ASSERTION]: 污染键必须被丢弃
+    ✗ ④ 先验数值按目标级字段的线性映射变换（逐值等于 a·x+b+ε），区间两端有序，原值零出现
+      AssertionError [ERR_ASSERTION]: s42t_prod 点值应是仿射变换后的值
+    ✗ ⑦ 取不到干净线性映射的先验条目整条剔除（C 类屏蔽字段），绝不回退原值；其余条目照常
+      AssertionError [ERR_ASSERTION]: C 类字段的先验条目必须整条剔除
+  V6.8 S4-2b 放大推演出境（两个工艺）：9 通过，3 失败
+预期转红（任一）：③ 脱敏后的 scaleup_context | ④ 先验数值 → 是
+sha256 src/services/desensitization-pipeline.ts 改前 354deab2794e40bc8f12cee551a65557d144cb03bffa5c5b15e2619607edc524 / 还原后 354deab2794e40bc8f12cee551a65557d144cb03bffa5c5b15e2619607edc524
+sha256 dist/services/desensitization-pipeline.js 改前 a940a5d2eeef29bcbf69e92ac756efcc6e91c05579fc755810a078d6be8299d1 / 还原后 a940a5d2eeef29bcbf69e92ac756efcc6e91c05579fc755810a078d6be8299d1
+restored_identical=yes

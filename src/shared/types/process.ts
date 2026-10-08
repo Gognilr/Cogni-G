@@ -57,7 +57,7 @@ export interface ProcessMetricValue {
   value_t_minus_2?: number | null;
   sample_interval_mins?: number | null;
   operator_trend_tag?: string | null;
-  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'unclassified';
+  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'scaleup_basis' | 'unclassified';
 }
 
 export interface StageResultValue {
@@ -77,7 +77,7 @@ export interface StageResultValue {
   unit: string | null;
   sample_process_state?: string | null;
   sample_time_minutes?: number | null;
-  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'unclassified';
+  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'scaleup_basis' | 'unclassified';
 }
 
 export interface ProductMetricValue {
@@ -97,7 +97,7 @@ export interface ProductMetricValue {
   /** V6.7 J49：窗口标准差（`{field}__std` 的取值来源）。人工录入的任务留 NULL。 */
   fluctuation_value?: number | null;
   unit: string | null;
-  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'unclassified';
+  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'scaleup_basis' | 'unclassified';
 }
 
 export interface DeviceAreaTemplate {
@@ -254,7 +254,7 @@ export interface RuleCheckResult {
     actual_value: number;
     limit_value: number;
     /** H5：第二道规则的区间违规落在哪一端：lower=下端、upper=上端、range=区间自相矛盾、field=任务外字段、clamped=还原时被夹到安全边界、unrestored=数值未还原无法核对、unverifiable=还原失败无法核对。 */
-    range_end?: 'lower' | 'upper' | 'range' | 'field' | 'clamped' | 'unrestored' | 'unverifiable';
+    range_end?: 'lower' | 'upper' | 'range' | 'field' | 'clamped' | 'unrestored' | 'unverifiable' | 'point';
     /**
      * P1-4 埋点：该违规字段的约束是否已在 prompt 中"前置披露"（hard_constraints 块）。
      * 用于上线后验证"披露 → 拦截率下降"假设（ML 监控中心对比）。
@@ -263,6 +263,11 @@ export interface RuleCheckResult {
     was_predisclosed?: boolean;
   }>;
   summary: string;
+  /**
+   * V6.8 S4-2b：放大推演任务的第二道规则按「放大专用模式」校核时才有。
+   * 表达式规则里缺少基准值的规则记「未判定」、不阻断；这里给出已校核 / 未判定个数，供 L2 如实显示。
+   */
+  expression_rule_coverage?: { evaluated: number; unresolved: number };
 }
 
 export interface TaskContextPackage {

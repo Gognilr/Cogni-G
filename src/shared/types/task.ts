@@ -50,11 +50,12 @@ export interface AnalysisTask {
   evidence_status?: string | null;
   /** V6.8 RV2：按任务当前非空值重算的来源概览；与批次对齐内部状态 evidence_status 分离。 */
   value_evidence_basis?: {
-    basis: 'empty' | 'file_source' | 'batch_confirmed' | 'manual_entry' | 'mixed' | 'unclassified';
+    basis: 'empty' | 'file_source' | 'batch_confirmed' | 'manual_entry' | 'scaleup_basis' | 'mixed' | 'unclassified';
     total: number;
     file: number;
     batch: number;
     manual: number;
+    scaleup_basis: number;
     unclassified: number;
   };
   data_quality_grade?: string | null;
@@ -90,7 +91,7 @@ export interface RawMaterialMetricValue {
   unit: string | null;
   is_external_send: boolean;
   expert_comment: string | null;
-  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'unclassified';
+  evidence_state?: 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'scaleup_basis' | 'unclassified';
 }
 
 export interface RawMaterialMetricDefinition {

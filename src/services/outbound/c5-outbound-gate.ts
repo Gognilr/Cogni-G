@@ -125,6 +125,7 @@ const STRUCTURAL_IDENTIFIER_KEYS = new Set([
 const PRIORITY_BY_KEY: Record<string, number> = {
   task_summary: 100,
   layer6_constraint_boundary: 96,
+  scaleup_context: 97,
   data_quality: 94,
   lag_config: 92,
   temporal_summary: 90,

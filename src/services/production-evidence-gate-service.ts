@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { governanceService } from './governance-service';
+import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 import {
   PRODUCTION_EVIDENCE_SNAPSHOT_CONTRACT,
   productionEvidenceSnapshotSha256,
@@ -1479,6 +1480,12 @@ export class ProductionEvidenceGateService {
   /** C1：权威生产证据快照 v2 的唯一发布入口。REJECTED 尝试不产生任何持久化副作用。 */
   createV2(input: CreateEvidenceSnapshotV2Input): CreateEvidenceSnapshotV2Result {
     const db = getDatabase();
+    // V6.8 S4-2b（S4-2a 复核移交②）：放大推演任务的值是起始规模基准值，不是目标装置的生产事实——
+    // 它不绑生产批次，结构上本来就发不出权威快照；这里在源头硬拒，使「按快照取样」的训练准入 / 候选准入 /
+    // 决策凭证 / 治理各处永远看不到由放大任务产生的快照（唯一判据见 shared/scaleup-deduction-exclusion）。
+    if (isScaleupDeductionTask(db, Number(input.task_id))) {
+      throw Object.assign(new Error('放大推演任务的数值是起始规模的基准值，不是目标装置的生产事实，不能发布生产证据快照'), { errorCode: 'SCALEUP_DEDUCTION_NO_EVIDENCE_SNAPSHOT' });
+    }
     const batchId = typeof input.batch_id === 'string' ? input.batch_id.trim() : '';
     const actorName = typeof input.actor_name === 'string' ? input.actor_name.trim() : '';
     // 权限先于任何事实读取/哈希/幂等探测，避免无权调用者借错误差异枚举快照。
@@ -1717,6 +1724,9 @@ export class ProductionEvidenceGateService {
         id: number; production_batch_id: string | null; process_code: string | null; data_quality_grade: string | null;
       } | undefined;
     if (!task) throw new Error('分析任务不存在');
+    if (isScaleupDeductionTask(db, taskId)) {
+      throw Object.assign(new Error('放大推演任务的数值是起始规模的基准值，不是目标装置的生产事实，不能发布生产证据快照'), { errorCode: 'SCALEUP_DEDUCTION_NO_EVIDENCE_SNAPSHOT' });
+    }
     if (recommendationId != null) {
       const recommendation = db.prepare('SELECT task_id FROM recommendations WHERE id=?').get(recommendationId) as { task_id: number } | undefined;
       if (!recommendation) throw new Error('建议不存在');

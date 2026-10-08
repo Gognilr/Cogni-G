@@ -1,0 +1,36 @@
+# cx-s4-a02-no-value-lineage
+变异：基准值行不写逐值血缘（证据依据落回「来源未识别」）
+文件：src/services/scaleup-deduction-service.ts（含 tsc 重编译）
+改前[1]：        recordOrigin({⏎          dataClass: 'DERIVED',
+改后[1]：        if (true as boolean) return;⏎        recordOrigin({⏎          dataClass: 'DERIVED',
+门 v68-s4-deduction-task 退出码：1
+    ✓ 迁移·新库：head≥111，放大档案表 / 外键 / 索引 / CHECK 齐全（倍数非有限正数被库层拒、基准任务不加外键）
+    ✓ 迁移·老库升级：v110 老库（带数据）升到 head，既有任务行保留、放大档案表补出且为空；幂等重跑无副作用
+    ✓ 迁移·中途失败整包回滚：同名畸形表使 v111 失败，user_version 停在 110、不残留本包索引
+    ✓ ① 就绪满足：assess 通过且给出倍数 / 外推标记；缺项人话里没有字段码
+    ✓ ① 建任务：类型 / 目标级工艺 / 草稿 / 基准值落在目标图谱绑定的层 / data_source=scaleup_basis / 值正确
+    ✓ ③ 起始级标识不进任务：字段码 / 工艺码 / 基准任务名 / 项目名均不在值行与目标摘要里
+    ✓ ① 起始级独有的字段按原因分类、不进任务（未映射 / 需换算 / 多对一 / 无绑定），其余照常
+    ✓ ④ 重放幂等：同一请求返回同一任务（reused=true），任务数 / 档案数不增；基准值变了才是新请求；回收站里的不复用
+    ✓ ① 同工艺放大：映射恒等（无需映射行）；目标图谱没有绑定的字段不进任务
+    ✓ 反例① 跨工艺且无任何已确认映射 → 不建（零写入）
+    ✓ 反例② 放大依据缺失 / 为零 / 倍数非有限 → 不建，且明说不按 1 倍估算；缺项一次列全
+    ✓ 反例③ 需换算单位的字段不进任务（不按原值带入），其余字段不受影响
+    ✓ 反例⑤ 基准任务不合格：不存在 / 放大任务本身 / 在回收站 / 工艺与起始级不符 / 无任何数值 / 项目已完成 / 目标级未绑工艺
+    ✓ 反例④ 不能手工创建：createTask 无授权被拒；task:create / 生产批次 schema / 新建任务下拉都进不去；改类型（两个方向）与克隆被拒
+    ✓ 反例⑦ 放大任务不接受文件 / 化验 / 历史库补入（来源混了基准值就分不清）
+    ✓ 反例⑦ 删项目：已有放大任务 → 转归档不物理删；级联删放大任务连带放大档案（外键不炸）
+    ✓ 反例⑦b 项目已归档后不能再发起放大推演；级联删放大任务连带放大档案
+    ✓ ② 前后端就绪分支对同一夹具结论一致（同一份 getTaskDetail 喂两边；覆盖仅有产品层 / 仅有中间产物层 / 无外发 / 全空）
+    ✓ ⑤ 正式模式同样：放大任务 evidence_status 仍是 scaleup_basis，不是 file_source（否则会被当文件来源任务进批次事后对齐）
+    ✓ ⑤ 注册面：枚举与策略模板激活白名单、中文名 + 英文词条、数据编辑器五张常量表与就绪分支都有显式条目
+    ✓ ⑤ 出厂提示词 r1：模板在、v1 是出厂版本且已激活；只给范围、守安全边界、不引经济词；沿用出厂版本机制
+    ✓ ⑥ 脱敏策略模板预绑（S4-2a 复核移交④）：scale_up_deduction 有自己的激活映射（工艺优化模板），不再回退 global；用户停用后不被重播
+    ✓ ⑥ scaleupDeduction:* 通道：严格 schema（多余字段 / 非法级别 / 缺字段一律拒）、受控档位无令牌被拒、许可门、归属、preload 出口
+    ✗ ⑤ 证据口径：evidence_status 标 scaleup_basis（开发 / 正式模式一样，不再冒充 file_source）；值行逐值血缘 SCALEUP_BASIS；证据依据显示放大基准值而非「来源未识别」
+      AssertionError [ERR_ASSERTION]: {"total":4,"file":0,"batch":0,"manual":0,"scaleup_basis":0,"unclassified":4,"basis":"unclassified"}
+  V6.8 S4-2a 放大推演任务骨架：23 通过，1 失败
+预期转红（任一）：⑤ 证据口径 → 是
+sha256 src/services/scaleup-deduction-service.ts 改前 6594a66e6539755a0eb11936ca291530f8ff76fb5f65223659f0548b6d16f77b / 还原后 6594a66e6539755a0eb11936ca291530f8ff76fb5f65223659f0548b6d16f77b
+sha256 dist/services/scaleup-deduction-service.js 改前 2278469a34f0fe8e7f8c12578f72f214e7667a0e5189ec0ceb21c9af235c8c5b / 还原后 2278469a34f0fe8e7f8c12578f72f214e7667a0e5189ec0ceb21c9af235c8c5b
+restored_identical=yes

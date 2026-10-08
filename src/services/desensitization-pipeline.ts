@@ -535,6 +535,10 @@ export class DesensitizationPipeline {
     // 候选列从**库表结构**现取，将来再加原始值列会被自动抓住，而不是等下一次人工反查。
     this.processResidualRawValues(result, taskId);
 
+    // V6.8 S4-2b：放大推演出境块。与伴生量同位同纪律——复用各层已写进 task_field_mappings 的线性映射，
+    // 取不到干净映射整条剔除、绝不原样放行；排在 processResidualRawValues 之后，保证这里变换过的值不被二次清扫。
+    this.processScaleupContext(result, taskId);
+
     // O1b 防御纵深：脱敏深拷贝会把 provenance 作为未知兄弟键原样直穿（评审 §3.1）。
     // 构造侧（build）已只产出白名单形态，此处兜底——凡 provenance 内残留真实位号/系统名即整块剔除。
     this.scrubLeakedProvenance(result as unknown);
@@ -610,6 +614,124 @@ export class DesensitizationPipeline {
       log.warn(`[Pipeline] processGoldenDeltas failed（整块剔除）: ${(e as Error).message}`);
       delete root.golden_batch_deltas;
     }
+  }
+
+  /**
+   * V6.8 S4-2b：统计扰动（STAT_PERTURB）在本任务里是一次**已记账的平移**（出境值 = 原值 + noise，R15 / F2）。
+   * 放大推演的基准值落在产品层 / 中间产物层时没有目标值与基准参考，默认走统计扰动；先验预测要和这个基准值
+   * 处在同一个出境坐标里才有意义，故按同一个记账的 noise 做同样的平移（斜率恒为 1，仍是干净的仿射变换）。
+   * 不并进 getFieldLinearTransform：那是黄金批次 / 工具结果共用的单一变换通道，它对扰动整条剔除是既有口径，不在此改动。
+   * 取不到有限的 noise（旧版只记 noise_sample）→ null，调用方整条剔除。
+   */
+  private getStatPerturbTranslation(taskId: number, fieldCode: string): { map: (x: number) => number } | null {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const db = require('../main/database').getDatabase();
+      const row = db.prepare(
+        'SELECT strategy_type, strategy_params_json FROM task_field_mappings WHERE task_id = ? AND original_field_code = ? ORDER BY id DESC LIMIT 1'
+      ).get(taskId, fieldCode) as { strategy_type: string; strategy_params_json: string | null } | undefined;
+      if (!row || row.strategy_type !== 'STAT_PERTURB') return null;
+      const noise = Number((JSON.parse(row.strategy_params_json || '{}') as Record<string, unknown>).noise);
+      if (!isFinite(noise)) return null;
+      return { map: x => x + noise };
+    } catch { return null; }
+  }
+
+  /**
+   * V6.8 S4-2b（S4 方案 §3.1）：放大推演出境块 `scaleup_context` 的最小暴露重建。
+   *
+   * 只出**比值**与**仿射变换后的值**：
+   *   · 白名单重建——只认目的句 / 基准说明（本地写死的字符串）、放大倍数与外推上限（无量纲比值）、
+   *     π 相似度（量纲名 + 比值 + 布尔）、未映射个数、ML 先验；其余任何键（绝对放大依据 scale_basis、
+   *     相似度的 basis_key、起始级字段码……）即使被误带进来也不会被复制到出境块；
+   *   · ML 先验的数值（预测值与区间两端）按**目标级字段**在本任务实际套用的线性映射变换
+   *     （getFieldLinearTransform：P2_AFFINE / DIMENSIONLESS / BUCKINGHAM_PI / P3_PASS；统计扰动字段按已记账的 noise 做同样的平移）；
+   *     负斜率时区间两端互换；取不到干净映射（P0 屏蔽 / 扰动 / 裁剪 / 无映射）的条目**整条剔除**，绝不回退原值；
+   *   · 任何异常按最保守处理：先验整块换成「不可用」说明，绝对值不会漏出。
+   */
+  private processScaleupContext(pkg: TaskContextPackage, taskId: number): void {
+    const root = pkg as unknown as Record<string, unknown>;
+    const source = root.scaleup_context;
+    if (!source || typeof source !== 'object' || Array.isArray(source)) return;
+    const block = source as Record<string, unknown>;
+    const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+    const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
+    const out: Record<string, unknown> = {};
+    if (typeof block.purpose === 'string') out.purpose = block.purpose;
+    if (typeof block.basis_note === 'string') out.basis_note = block.basis_note;
+
+    const scale = block.scale && typeof block.scale === 'object' ? block.scale as Record<string, unknown> : null;
+    if (scale && finite(scale.scale_ratio)) {
+      out.scale = {
+        scale_ratio: scale.scale_ratio,
+        extrapolation_exceeded: scale.extrapolation_exceeded === true,
+        ...(finite(scale.extrapolation_limit_ratio) ? { extrapolation_limit_ratio: scale.extrapolation_limit_ratio } : {}),
+      };
+    }
+    if (finite(block.unmapped_count)) out.unmapped_count = block.unmapped_count;
+    if (Array.isArray(block.similarity)) {
+      const similarity = block.similarity
+        .filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object')
+        .filter(entry => typeof entry.dimension_key === 'string' && finite(entry.ratio))
+        .map(entry => ({
+          dimension_key: entry.dimension_key as string, ratio: entry.ratio as number,
+          conserved: entry.conserved === true, judged: entry.judged === true,
+        }));
+      if (similarity.length > 0) out.similarity = similarity;
+    }
+
+    const noPrior = (status: string, note: string): Record<string, unknown> => ({ status, note });
+    const prior = block.ml_prior && typeof block.ml_prior === 'object' ? block.ml_prior as Record<string, unknown> : null;
+    if (prior) {
+      try {
+        const status = typeof prior.status === 'string' ? prior.status : 'unavailable';
+        const note = typeof prior.note === 'string' ? prior.note : '';
+        const next: Record<string, unknown> = { status, note };
+        if (prior.development_reference === true) next.development_reference = true;
+        if (status === 'available') {
+          next.extrapolated = prior.extrapolated === true;
+          const entries: Array<Record<string, unknown>> = [];
+          let dropped = 0;
+          for (const raw of Array.isArray(prior.entries) ? prior.entries : []) {
+            const entry = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+            if (!entry || typeof entry.field_code !== 'string' || !finite(entry.predicted_value)
+              || !finite(entry.ci_low) || !finite(entry.ci_high)) { dropped++; continue; }
+            const tf = this.getFieldLinearTransform(taskId, entry.field_code) ?? this.getStatPerturbTranslation(taskId, entry.field_code);
+            if (!tf) { dropped++; continue; } // 取不到干净线性映射：整条剔除，不回退原值
+            const point = round6(tf.map(entry.predicted_value));
+            const a = round6(tf.map(entry.ci_low));
+            const b = round6(tf.map(entry.ci_high));
+            if (![point, a, b].every(Number.isFinite)) { dropped++; continue; }
+            entries.push({
+              field_code: entry.field_code,
+              ...(typeof entry.field_name === 'string' ? { field_name: entry.field_name } : {}),
+              predicted_value: point,
+              ci_low: Math.min(a, b),
+              ci_high: Math.max(a, b),
+              ...(typeof entry.unit === 'string' ? { unit: entry.unit } : {}),
+            });
+          }
+          if (entries.length === 0) {
+            out.ml_prior = noPrior('unavailable', '模型先验在脱敏后没有可用的条目；请不要自行编造模型预测值或 SHAP 数值。');
+          } else {
+            next.entries = entries;
+            if (dropped > 0) next.dropped_entry_count = dropped;
+            if (Array.isArray(prior.mechanism_verdicts)) {
+              next.mechanism_verdicts = prior.mechanism_verdicts
+                .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object' && typeof (item as Record<string, unknown>).name === 'string')
+                .map(item => ({ name: item.name as string, passed: item.passed === true ? true : item.passed === false ? false : null }));
+            }
+            out.ml_prior = next;
+          }
+        } else {
+          out.ml_prior = next;
+        }
+      } catch (e) {
+        log.warn(`[Pipeline] processScaleupContext 先验脱敏失败（先验整块换成不可用说明）: ${(e as Error).message}`);
+        out.ml_prior = noPrior('unavailable', '模型先验暂不可用；请不要自行编造模型预测值或 SHAP 数值。');
+      }
+    }
+    root.scaleup_context = out;
   }
 
   /**
@@ -964,6 +1086,20 @@ export class DesensitizationPipeline {
             const r = inverseTransform(mV2.strategy_type, Number(raw), pV2, realV2Code);
             if (r != null) { magnitude[key] = r; restoredAny = true; }
             else if (NUMERIC_TRANSFORM_STRATEGIES.has(mV2.strategy_type)) numericRestoreFailed = true; // 该端点保持原样，不写成 null 掩盖
+          }
+          // V6.8 S4-2b（S4 方案 §3.2）：负斜率变换（P2_AFFINE a<0、BUCKINGHAM_PI scale<0、DIMENSIONLESS ref<0）把区间两端的先后次序
+          // 整个反过来——模型在脱敏空间给的是 lo<hi，逐端逆变换后变成 lo>hi，第二道规则会把一个本来合法的区间当成「自相矛盾」拦掉。
+          // 这种情形下两端互换后才是真实空间里的 [下限, 上限]；斜率为正（或未知）时 lo>hi 仍是模型自己给反了，原样留给第二道规则硬拦。
+          if (restoredAny && !numericRestoreFailed) {
+            const loRestored = magnitude.suggested_range_min;
+            const hiRestored = magnitude.suggested_range_max;
+            if (typeof loRestored === 'number' && typeof hiRestored === 'number' && isFinite(loRestored) && isFinite(hiRestored) && loRestored > hiRestored) {
+              let decreasing = false;
+              if (mV2.strategy_type === 'P2_AFFINE') decreasing = Number(pV2.a) < 0;
+              else if (mV2.strategy_type === 'BUCKINGHAM_PI') decreasing = Number(pV2.scale) < 0;
+              else if (mV2.strategy_type === 'DIMENSIONLESS') decreasing = (lookupRefForRestore(realV2Code, pV2)?.ref ?? 1) < 0;
+              if (decreasing) { magnitude.suggested_range_min = hiRestored; magnitude.suggested_range_max = loRestored; }
+            }
           }
           // H5：数值变换类策略任一非空端点还原失败（含部分成功）→ 整条按还原失败处理，第二道规则 HARD fail-closed。
           if (numericRestoreFailed) item.restoration_failed = true;

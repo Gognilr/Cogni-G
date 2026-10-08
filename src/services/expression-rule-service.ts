@@ -248,7 +248,7 @@ export class ExpressionRuleService {
    * @returns 违规数组（含 severity、人语描述、参与字段实际值快照）+ loud warnings
    */
   checkExpressionRules(valuesMap: Record<string, number>, processCode: string | null): ExpressionCheckResult {
-    const out: ExpressionCheckResult = { violations: [], warnings: [] };
+    const out: ExpressionCheckResult = { violations: [], warnings: [], evaluated: 0, skipped: 0 };
     let rows: ExpressionRuleRow[];
     try {
       const db = getDatabase();
@@ -278,6 +278,7 @@ export class ExpressionRuleService {
       try {
         result = evaluateExprAst(ast, valuesMap);
       } catch (e) {
+        out.skipped += 1;
         if (e instanceof ExprEvalSkip) {
           out.warnings.push(`[表达式规则·跳过] 规则「${row.name}」(#${row.id}) ${e.reason}，本条规则整体跳过（不判违规）`);
         } else {
@@ -286,6 +287,7 @@ export class ExpressionRuleService {
         continue;
       }
 
+      out.evaluated += 1;
       if (result) continue; // 约束成立 → 通过
       // 求值为 false → 违规
       const severity: 'hard' | 'soft' = row.severity === 'soft' ? 'soft' : 'hard';
@@ -318,6 +320,10 @@ export interface ExpressionRuleViolation {
 export interface ExpressionCheckResult {
   violations: ExpressionRuleViolation[];
   warnings: string[];
+  /** V6.8 S4-2b：真正求出结论（通过或违规）的规则个数。 */
+  evaluated: number;
+  /** V6.8 S4-2b：缺字段 / 除零 / 求值异常而整体跳过（未判定）的规则个数。 */
+  skipped: number;
 }
 
 export const expressionRuleService = new ExpressionRuleService();

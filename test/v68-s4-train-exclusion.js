@@ -448,6 +448,34 @@ async function main() {
       assert.match(controls.slice(0, controls.indexOf('.all(')), /t\.task_type <> 'scale_up_deduction'/);
     });
 
+    await test('[T24] 放大任务发不出权威证据快照（S4-2a 复核移交②，源头硬拒）：createV2 / snapshot 都抛 SCALEUP_DEDUCTION_NO_EVIDENCE_SNAPSHOT 且不写快照表；普通任务不被这道守卫误伤', () => {
+      const gate = require(dist('services', 'production-evidence-gate-service')).productionEvidenceGateService;
+      const n = mkTask('current_optimization', { process_code: 's4xsnap', production_batch_id: 'B-SNAP-N' });
+      const d = mkTask(DED, { process_code: 's4xsnap', production_batch_id: 'B-SNAP-D' });   // 即使旁路给它挂了批次，也不得发快照
+      const countSnaps = () => db.prepare('SELECT COUNT(*) AS c FROM production_evidence_snapshots').get().c;
+      const before = countSnaps();
+      const codeOf = run => { try { run(); return null; } catch (e) { return e && e.errorCode ? e.errorCode : String(e && e.message || e); } };
+      const actor = { actor_user_id: 1, actor_name: 'S4X', actor_role: 'admin' };
+      assert.strictEqual(codeOf(() => gate.snapshot({ task_id: d, batch_id: 'B-SNAP-D', ...actor })), 'SCALEUP_DEDUCTION_NO_EVIDENCE_SNAPSHOT', 'snapshot 对放大任务');
+      assert.strictEqual(codeOf(() => gate.createV2({
+        task_id: d, batch_id: 'B-SNAP-D', evidence_window: { start: '2026-09-01T00:00:00Z', end: '2026-09-01T02:00:00Z', timezone: 'UTC' },
+        artifact_uids: { graph: 'g', field_semantics: 's', units: 'u', constraints: 'c' }, ...actor,
+      })), 'SCALEUP_DEDUCTION_NO_EVIDENCE_SNAPSHOT', 'createV2 对放大任务');
+      assert.strictEqual(countSnaps(), before, '被拒后快照表一行不增');
+      // 普通任务走原有拒绝原因（批次不存在 / 权限等），不是放大任务的守卫
+      const normalSnapshot = codeOf(() => gate.snapshot({ task_id: n, batch_id: 'B-SNAP-N', ...actor }));
+      assert.notStrictEqual(normalSnapshot, 'SCALEUP_DEDUCTION_NO_EVIDENCE_SNAPSHOT', '普通任务不应被放大任务的守卫拦');
+      const normalV2 = codeOf(() => gate.createV2({
+        task_id: n, batch_id: 'B-SNAP-N', evidence_window: { start: '2026-09-01T00:00:00Z', end: '2026-09-01T02:00:00Z', timezone: 'UTC' },
+        artifact_uids: { graph: 'g', field_semantics: 's', units: 'u', constraints: 'c' }, ...actor,
+      }));
+      assert.notStrictEqual(normalV2, 'SCALEUP_DEDUCTION_NO_EVIDENCE_SNAPSHOT');
+      // 守卫判据用共享的单一来源，且按快照取样的读取方（训练准入 / 候选准入 / 决策凭证 / 治理）因此永远看不到由放大任务产生的快照
+      const gateSrc = src('src/services/production-evidence-gate-service.ts');
+      assert.match(gateSrc, /isScaleupDeductionTask\(db, Number\(input\.task_id\)\)/);
+      assert.match(gateSrc, /isScaleupDeductionTask\(db, taskId\)/);
+    });
+
     // ═══ 结构：数据引擎按稳态窗取样，不读 analysis_tasks ═══════════════════════════════════════
     await test('[S01] 数据引擎样本配对 / 编排器按稳态窗取样、不读 analysis_tasks；放大任务从不挂稳态窗 / 配对行；窗口特征契约哈希不写', () => {
       for (const rel of ['src/services/ml-engine-sample-service.ts', 'src/services/ml-engine-orchestrator.ts']) {

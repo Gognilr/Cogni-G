@@ -969,73 +969,13 @@ export class ScaleupService {
       return { ok: false, error: `工艺 ${from.process_code} 尚无任务数据，无法构造推演上下文。请先为该工艺创建并导入一个任务` };
     }
 
-    // 4. 原始六层包 + 工况点嵌套覆盖（§0-E.2）
-    let contextPkg: Record<string, unknown>;
-    try {
-      const taskDetail = processRepository.getTaskDetail(taskRow.id);
-      if (!taskDetail) return { ok: false, error: `任务 #${taskRow.id} 详情读取失败，无法构造推演上下文` };
-      contextPkg = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
-    } catch (e) {
-      return { ok: false, error: `构造六层数据包失败：${(e as Error).message}` };
-    }
-    const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-    const unmatched = this.applyOverrides(modCtx, operatingPoint);
-    for (const fc of unmatched) warn('工况点字段 {field} 未命中任务上下文，未生效', { field: fc });
-
-    // 5. 临时预测（不落库）
-    let out;
-    try {
-      out = await mlBridgeService.predictEphemeral({ task_id: taskRow.id, context_json: modCtx });
-    } catch (e) {
-      return { ok: false, error: `ML 预测失败：${(e as Error).message}。请确认 ML 服务在线且该工艺已训练模型` };
-    }
-
-    // 公式回退（该工艺无已训模型）不是可信的放大依据 → 明确拒绝而非给假 CI
-    let predRoot: Record<string, unknown> = {};
-    try { predRoot = JSON.parse(out.prediction_json) as Record<string, unknown>; } catch { /* 下方按空处理 */ }
-    if (predRoot['source'] === 'formula') {
-      return { ok: false, error: `工艺 ${from.process_code} 尚未训练 ML 模型（预测走公式回退），放大推演不可用。请先训练模型` };
-    }
-
-    // 6. CI 放大：ci_width = base_width × (1 + k·ln(max(ratio,1)))
-    const k = settingNum('scaleup_ci_k', 0.5);
-    const ratioForCI = Math.max(scaleRatio, 1);
-    const amplify = 1 + k * Math.log(ratioForCI);
-
-    const predictions: Record<string, ScaleupPrediction> = {};
-    const predList = Array.isArray(predRoot['predictions']) ? (predRoot['predictions'] as Array<Record<string, unknown>>) : [];
-    for (const p of predList) {
-      const fc = p['field_code'] as string | undefined;
-      const mean = typeof p['predicted_value'] === 'number' ? (p['predicted_value'] as number) : null;
-      if (!fc || mean === null || !isFinite(mean)) continue;
-      const q10 = typeof p['q10'] === 'number' ? (p['q10'] as number) : null;
-      const q90 = typeof p['q90'] === 'number' ? (p['q90'] as number) : null;
-      let baseWidth: number;
-      if (q10 !== null && q90 !== null && isFinite(q10) && isFinite(q90)) {
-        baseWidth = Math.abs(q90 - q10);
-      } else {
-        baseWidth = Math.abs(mean) * 0.2;   // 无分位模型时的保守缺省宽度
-        warn('目标 {field} 无模型分位区间，CI 按 ±10% 缺省宽度估计', { field: fc });
-      }
-      const width = baseWidth * amplify;
-      predictions[fc] = {
-        mean: Math.round(mean * 10000) / 10000,
-        ci_low: Math.round((mean - width / 2) * 10000) / 10000,
-        ci_high: Math.round((mean + width / 2) * 10000) / 10000,
-        base_q10: q10, base_q90: q90,
-      };
-    }
-    if (Object.keys(predictions).length === 0) {
-      return { ok: false, error: '模型未产出任何数值目标，无法推演。请确认该工艺模型已训练并配置了目标字段' };
-    }
-
-    // 7. OOD/外推判定（红线二）：ML OOD 或放大倍数超可信外推域，二者任一即警示
-    const mlOod = out.ood_status !== 'in_dist';   // near_boundary/out_of_dist/unknown 均按 OOD 保守处理
-    const maxRatio = settingNum('scaleup_extrapolation_ratio', 10);
-    const extrapolated = scaleRatio > maxRatio;
-    if (extrapolated) warn('放大倍数 {ratio}× 超出可信外推域（上限 {maxRatio}×），结果仅供参考', { ratio: scaleRatio.toFixed(1), maxRatio });
-    if (mlOod) warn('工况点超出模型训练域（OOD），推演结果仅供参考');
-    const ood = mlOod || extrapolated;
+    // 4–7. 工况点预测 + CI 放大 + OOD / 外推判定。
+    //      V6.8 S4-2b 起抽成 predictAtOperatingPoint（只移动、不改行为）；放大推演的 ML 先验证据复用同一实现。
+    const prediction = await this.predictAtOperatingPoint({
+      basisTaskId: taskRow.id, operatingPoint, scaleRatio, fromProcessCode: from.process_code, warn,
+    });
+    if (!prediction.ok) return { ok: false, error: prediction.error };
+    const { out, predictions, ood, maxRatio, k } = prediction;
 
     // 8. M4 机理校核：基准任务实测值 vs 预测值 + 用户工况覆盖。只提示，不阻断推演。
     const basisValues = this.taskValuesWithUnits(taskRow.id);
@@ -1108,6 +1048,122 @@ export class ScaleupService {
       warnings,
       warning_items: warningItems,
     };
+  }
+
+  /**
+   * 在给定工况点上做一次临时预测（不落库）、按放大倍数放宽区间、判定 OOD / 外推。
+   *
+   * V6.8 S4-2b：从 runScaleup 的第 4–7 步原样抽出（只移动、不改行为；错误文案与警示顺序逐字保持）。
+   * 它只调 predictEphemeral——不写 ml_prediction_results、不碰基准任务自己的基线预测；
+   * 资格（生产模式须已上岗模型、H10 按上岗版本加载）由 mlBridgeService 内部把关，不在此放宽。
+   */
+  async predictAtOperatingPoint(args: {
+    basisTaskId: number;
+    operatingPoint: Record<string, number>;
+    scaleRatio: number;
+    fromProcessCode: string;
+    warn: ReturnType<typeof createWarnCollector>;
+  }): Promise<
+    { ok: false; error: string }
+    | {
+      ok: true;
+      out: Awaited<ReturnType<typeof mlBridgeService.predictEphemeral>>;
+      predictions: Record<string, ScaleupPrediction>;
+      ood: boolean; mlOod: boolean; extrapolated: boolean; maxRatio: number; k: number;
+    }
+  > {
+    const { basisTaskId, operatingPoint, scaleRatio, fromProcessCode, warn } = args;
+    // 4. 原始六层包 + 工况点嵌套覆盖（§0-E.2）
+    let contextPkg: Record<string, unknown>;
+    try {
+      const taskDetail = processRepository.getTaskDetail(basisTaskId);
+      if (!taskDetail) return { ok: false, error: `任务 #${basisTaskId} 详情读取失败，无法构造推演上下文` };
+      contextPkg = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
+    } catch (e) {
+      return { ok: false, error: `构造六层数据包失败：${(e as Error).message}` };
+    }
+    const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
+    const unmatched = this.applyOverrides(modCtx, operatingPoint);
+    for (const fc of unmatched) warn('工况点字段 {field} 未命中任务上下文，未生效', { field: fc });
+
+    // 5. 临时预测（不落库）
+    let out;
+    try {
+      out = await mlBridgeService.predictEphemeral({ task_id: basisTaskId, context_json: modCtx });
+    } catch (e) {
+      return { ok: false, error: `ML 预测失败：${(e as Error).message}。请确认 ML 服务在线且该工艺已训练模型` };
+    }
+
+    // 公式回退（该工艺无已训模型）不是可信的放大依据 → 明确拒绝而非给假 CI
+    let predRoot: Record<string, unknown> = {};
+    try { predRoot = JSON.parse(out.prediction_json) as Record<string, unknown>; } catch { /* 下方按空处理 */ }
+    if (predRoot['source'] === 'formula') {
+      return { ok: false, error: `工艺 ${fromProcessCode} 尚未训练 ML 模型（预测走公式回退），放大推演不可用。请先训练模型` };
+    }
+
+    // 6. CI 放大：ci_width = base_width × (1 + k·ln(max(ratio,1)))
+    const k = settingNum('scaleup_ci_k', 0.5);
+    const ratioForCI = Math.max(scaleRatio, 1);
+    const amplify = 1 + k * Math.log(ratioForCI);
+
+    const predictions: Record<string, ScaleupPrediction> = {};
+    const predList = Array.isArray(predRoot['predictions']) ? (predRoot['predictions'] as Array<Record<string, unknown>>) : [];
+    for (const p of predList) {
+      const fc = p['field_code'] as string | undefined;
+      const mean = typeof p['predicted_value'] === 'number' ? (p['predicted_value'] as number) : null;
+      if (!fc || mean === null || !isFinite(mean)) continue;
+      const q10 = typeof p['q10'] === 'number' ? (p['q10'] as number) : null;
+      const q90 = typeof p['q90'] === 'number' ? (p['q90'] as number) : null;
+      let baseWidth: number;
+      if (q10 !== null && q90 !== null && isFinite(q10) && isFinite(q90)) {
+        baseWidth = Math.abs(q90 - q10);
+      } else {
+        baseWidth = Math.abs(mean) * 0.2;   // 无分位模型时的保守缺省宽度
+        warn('目标 {field} 无模型分位区间，CI 按 ±10% 缺省宽度估计', { field: fc });
+      }
+      const width = baseWidth * amplify;
+      predictions[fc] = {
+        mean: Math.round(mean * 10000) / 10000,
+        ci_low: Math.round((mean - width / 2) * 10000) / 10000,
+        ci_high: Math.round((mean + width / 2) * 10000) / 10000,
+        base_q10: q10, base_q90: q90,
+      };
+    }
+    if (Object.keys(predictions).length === 0) {
+      return { ok: false, error: '模型未产出任何数值目标，无法推演。请确认该工艺模型已训练并配置了目标字段' };
+    }
+
+    // 7. OOD/外推判定（红线二）：ML OOD 或放大倍数超可信外推域，二者任一即警示
+    const mlOod = out.ood_status !== 'in_dist';   // near_boundary/out_of_dist/unknown 均按 OOD 保守处理
+    const maxRatio = settingNum('scaleup_extrapolation_ratio', 10);
+    const extrapolated = scaleRatio > maxRatio;
+    if (extrapolated) warn('放大倍数 {ratio}× 超出可信外推域（上限 {maxRatio}×），结果仅供参考', { ratio: scaleRatio.toFixed(1), maxRatio });
+    if (mlOod) warn('工况点超出模型训练域（OOD），推演结果仅供参考');
+    const ood = mlOod || extrapolated;
+    return { ok: true, out, predictions, ood, mlOod, extrapolated, maxRatio, k };
+  }
+
+  /**
+   * V6.8 S4-2b：机理校核结论（只给关联式名称与通过 / 偏差，不含数值），供放大推演的 ML 先验证据。
+   * 判据与 runScaleup 第 8 步同一个（基准任务实测值 vs 基准值被预测值覆盖后的目标值），只是不落库、不带数值。
+   */
+  mechanismVerdicts(
+    basisTaskId: number,
+    fromProcessCode: string,
+    predictions: Record<string, ScaleupPrediction>,
+  ): Array<{ name: string; passed: boolean | null }> {
+    const basisValues = this.taskValuesWithUnits(basisTaskId);
+    const targetValues: Record<string, MechanismValue> = { ...basisValues };
+    for (const [fieldCode, value] of Object.entries(predictions)) {
+      const basis = basisValues[fieldCode];
+      targetValues[fieldCode] = typeof basis === 'object' ? { value: value.mean, unit: basis.unit } : value.mean;
+    }
+    return mechanismCorrelationService.list(fromProcessCode)
+      .filter((row) => row.enabled === 1)
+      .map((row) => {
+        const evaluation = mechanismCorrelationService.evaluateCorrelation(row, basisValues, targetValues);
+        return { name: row.name, passed: evaluation.passed === true ? true : evaluation.passed === false ? false : null };
+      });
   }
 
   /** 推演记录回看（predict_json/risk_json/econ_json 原样返回，由前端 JSON.parse） */

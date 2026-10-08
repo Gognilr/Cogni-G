@@ -34,6 +34,9 @@ export const PROTECTED_KEYS: readonly string[] = [
   'data_quality',              // 质量警告
   'lag_config',                // 时滞口径（单位语义的一部分）
   'desensitization_note',      // 脱敏说明（血缘可解释性）
+  // V6.8 S4-2b：放大推演出境块——「基准值不是目标装置当前读数」的说明、放大倍数与外推警示、ML 先验。
+  // 丢了它模型会把基准值当成当前读数推理；块里只有比值与已变换的值，体量很小，不参与外发面裁剪。
+  'scaleup_context',
 ];
 
 /** core_only 保留的层（PLAN §8.6-2 点名的真实键 + 受保护键）。 */

@@ -6,7 +6,9 @@ type IdentityKind =
   | 'task' | 'process' | 'plant' | 'area_code' | 'area_name' | 'stage_code' | 'stage_name'
   | 'unit_code' | 'unit_name' | 'node_id' | 'node_code' | 'material_code' | 'material_name'
   | 'material_batch' | 'supplier' | 'product_code' | 'product_name' | 'field_code'
-  | 'field_name' | 'field_alias' | 'historian_tag' | 'source_file';
+  | 'field_name' | 'field_alias' | 'historian_tag' | 'source_file'
+  /** V6.8 S4-2b：放大推演任务的起始级标识（永不出境，仅作兜底扫描与替换）。 */
+  | 'scaleup_source';
 
 interface IdentityToken {
   value: string;
@@ -50,7 +52,7 @@ const ALIAS_PREFIX: Record<IdentityKind, string> = {
   unit_code: 'UNIT', unit_name: '单元', node_id: 'NODE', node_code: 'UNIT',
   material_code: 'MAT', material_name: '物料', material_batch: 'BATCH', supplier: 'SUPPLIER',
   product_code: 'PRODUCT', product_name: '产品', field_code: 'F', field_name: 'FIELD',
-  field_alias: 'TAG', historian_tag: 'TAG', source_file: 'SRCFILE',
+  field_alias: 'TAG', historian_tag: 'TAG', source_file: 'SRCFILE', scaleup_source: 'SRCLEVEL',
 };
 
 function normalized(value: string): string {
@@ -99,53 +101,49 @@ function ensureFieldAliasMapping(taskId: number, fieldCode: string, alias: strin
   });
 }
 
+interface InventoryBuilder {
+  db: ReturnType<typeof getDatabase>;
+  add: (kind: IdentityKind, raw: unknown, label: string) => void;
+  rows: <T>(table: string, sql: string, ...params: unknown[]) => T[];
+}
+
+interface ScopeTaskRow {
+  task_code: string; task_name: string; process_code: string | null; plant_code: string | null;
+}
+
+interface ScopeSpec {
+  /** 任务表（区域 / 工段 / 设备 / 原料 / 四张值表 / 来源文件）按此任务取；null = 只收工艺口径的那几张表。 */
+  taskId: number | null;
+  task: ScopeTaskRow | null;
+  /** 字典 / 来源档案 / 图谱节点按此工艺取。 */
+  processCode: string | null;
+  /** 为 true 时收全库共享的 DCS 位号映射与产品定义（整个清单只收一次）。 */
+  includeGlobals: boolean;
+  /** V6.8 S4-2b：放大推演的起始级扩展——这一范围内的全部标识登记成这个种类、标签带前缀。 */
+  asKind?: IdentityKind;
+  labelPrefix?: string;
+}
+
 /**
- * Load a task-scoped inventory of identifiers that can occur in outbound context.
- * Missing optional domain tables mean that domain is unused in this installation;
- * SQL/schema errors in an existing table are fatal so an incomplete inventory can
- * never silently authorize a send.
+ * 收集某一范围（一个任务 + 一个工艺）里的全部本地标识。
+ *
+ * V6.8 S4-2b：从 buildInventory 原样抽出（只移动、不改行为），原任务调用一次；
+ * 放大推演任务对「起始级工艺 + 基准任务」再调用一次，作兜底扫描——这些标识本来就不该出境，
+ * 登记进清单是为了让混进自由文本的起始级标识被替换、并让最终泄漏扫描认得它们。
+ * 收集顺序与抽取前逐步一致（token 的 surfaces 顺序依赖插入顺序）。
  */
-function buildInventory(taskId: number): IdentityInventory {
-  const db = getDatabase();
-  const key = activeHmacKey();
-  const task = db.prepare(`SELECT task_code, task_name, process_code, plant_code
-    FROM analysis_tasks WHERE id=?`).get(taskId) as {
-      task_code: string; task_name: string; process_code: string | null; plant_code: string | null;
-    } | undefined;
-  if (!task) throw new OutboundIdentityProjectionError('无法读取任务标识清单，已阻断外发');
+function collectScope(b: InventoryBuilder, scope: ScopeSpec): void {
+  const { db, rows } = b;
+  const { taskId, task } = scope;
+  const add = (kind: IdentityKind, raw: unknown, label: string): void =>
+    b.add(scope.asKind ?? kind, raw, `${scope.labelPrefix ?? ''}${label}`);
 
-  const byValue = new Map<string, IdentityToken>();
-  const priority: IdentityKind[] = [
-    'field_code', 'task', 'process', 'plant', 'area_code', 'area_name', 'stage_code', 'stage_name',
-    'unit_code', 'unit_name', 'node_id', 'node_code', 'material_code', 'material_name', 'material_batch',
-    'supplier', 'product_code', 'product_name', 'field_name', 'field_alias', 'historian_tag', 'source_file',
-  ];
-  const priorityOf = (kind: IdentityKind) => priority.indexOf(kind);
-  const add = (kind: IdentityKind, raw: unknown, label: string): void => {
-    if (raw === null || raw === undefined) return;
-    const original = String(raw).trim();
-    const value = original.normalize('NFKC').trim();
-    if (!value) return;
-    const norm = normalized(value);
-    const surfaces = [...new Set([value, original].filter(Boolean))];
-    const token: IdentityToken = { value, normalized: norm, kind, alias: opaqueAlias(taskId, kind, value, key), label, surfaces };
-    const current = byValue.get(norm);
-    if (!current || priorityOf(kind) < priorityOf(current.kind)) {
-      if (current) token.surfaces = [...new Set([...token.surfaces, ...current.surfaces])];
-      byValue.set(norm, token);
-    } else {
-      current.surfaces = [...new Set([...current.surfaces, ...surfaces])];
-    }
-  };
-  const rows = <T>(table: string, sql: string, ...params: unknown[]): T[] => {
-    if (!tableExists(db, table)) return [];
-    return db.prepare(sql).all(...params) as T[];
-  };
-
-  add('task', task.task_code, '任务编码');
-  add('task', task.task_name, '任务名称');
-  add('process', task.process_code, '工艺编码');
-  add('plant', task.plant_code, '厂区编码');
+  if (task) {
+    add('task', task.task_code, '任务编码');
+    add('task', task.task_name, '任务名称');
+    add('process', task.process_code, '工艺编码');
+    add('plant', task.plant_code, '厂区编码');
+  }
 
   // V6.8 Z1 ⑪：导入来源文件名（及去扩展名的主干）是本地标识——任务摘要/备注里原样写着
   // 「数据来源：FCC-历史数据-批次1-低苛刻度.csv」，装机外发预览实测原样出境。
@@ -156,56 +154,58 @@ function buildInventory(taskId: number): IdentityInventory {
     const stem = base.replace(/\.[A-Za-z0-9]{1,6}$/, '');
     if (stem !== base && stem.trim().length >= 4) add('source_file', stem, '来源文件名');
   };
-  if (tableColumns(db, 'task_file_evidence_snapshots').has('source_file_name')) {
-    for (const row of db.prepare('SELECT DISTINCT source_file_name FROM task_file_evidence_snapshots WHERE task_id=?')
-      .all(taskId) as Array<{ source_file_name: string | null }>) addSourceFile(row.source_file_name);
-  }
-  if (tableExists(db, 'task_import_handoff_links') && tableColumns(db, 'historian_import_batches').has('file_name')) {
-    for (const row of db.prepare(`SELECT DISTINCT b.file_name FROM task_import_handoff_links l
-      JOIN historian_import_batches b ON b.batch_id = l.batch_id WHERE l.task_id=?`)
-      .all(taskId) as Array<{ file_name: string | null }>) addSourceFile(row.file_name);
-  }
-
-  for (const row of rows<{ area_code: string; area_name: string; constraint_summary: string | null; expert_note: string | null }>(
-    'task_device_areas', `SELECT area_code,area_name,constraint_summary,expert_note FROM task_device_areas WHERE task_id=?`, taskId,
-  )) {
-    add('area_code', row.area_code, '区域编码'); add('area_name', row.area_name, '区域名称');
-  }
-  for (const row of rows<{ stage_code: string; stage_name: string }>(
-    'task_process_stages', `SELECT stage_code,stage_name FROM task_process_stages WHERE task_id=?`, taskId,
-  )) {
-    add('stage_code', row.stage_code, '工段编码'); add('stage_name', row.stage_name, '工段名称');
-  }
-  for (const row of rows<{ unit_code: string; unit_name: string }>(
-    'task_process_units', `SELECT unit_code,unit_name FROM task_process_units WHERE task_id=?`, taskId,
-  )) {
-    add('unit_code', row.unit_code, '设备/单元编码'); add('unit_name', row.unit_name, '设备/单元名称');
-  }
-  for (const row of rows<{ material_type_code: string; material_type_name: string; material_batch_code: string | null; supplier_code: string | null }>(
-    'task_raw_materials', `SELECT material_type_code,material_type_name,material_batch_code,supplier_code
-      FROM task_raw_materials WHERE task_id=?`, taskId,
-  )) {
-    add('material_code', row.material_type_code, '物料编码'); add('material_name', row.material_type_name, '物料名称');
-    add('material_batch', row.material_batch_code, '物料批次编码'); add('supplier', row.supplier_code, '供应商编码');
-  }
-
-  for (const [table, codeColumn, nameColumn, label] of [
-    ['task_process_metric_values', 'field_code', 'field_name', '工艺字段'],
-    ['task_raw_material_metric_values', 'field_code', 'field_name', '原料字段'],
-    ['task_stage_result_values', 'result_code', 'result_name', '阶段结果字段'],
-    ['task_product_result_values', 'field_code', 'field_name', '产品字段'],
-  ] as const) {
-    const columns = tableColumns(db, table);
-    if (columns.size === 0) continue;
-    if (!columns.has(codeColumn) || !columns.has('task_id')) {
-      throw new OutboundIdentityProjectionError(`无法枚举${label}编码，已阻断外发`);
+  if (taskId !== null) {
+    if (tableColumns(db, 'task_file_evidence_snapshots').has('source_file_name')) {
+      for (const row of db.prepare('SELECT DISTINCT source_file_name FROM task_file_evidence_snapshots WHERE task_id=?')
+        .all(taskId) as Array<{ source_file_name: string | null }>) addSourceFile(row.source_file_name);
     }
-    const nameSelect = columns.has(nameColumn) ? `,${nameColumn} AS identity_name` : ',NULL AS identity_name';
-    const valueRows = db.prepare(`SELECT DISTINCT ${codeColumn} AS identity_code${nameSelect}
-      FROM ${table} WHERE task_id=?`).all(taskId) as Array<{ identity_code: string; identity_name: string | null }>;
-    for (const row of valueRows) {
-      add('field_code', row.identity_code, label);
-      if (row.identity_name) add('field_name', row.identity_name, `${label}名称`);
+    if (tableExists(db, 'task_import_handoff_links') && tableColumns(db, 'historian_import_batches').has('file_name')) {
+      for (const row of db.prepare(`SELECT DISTINCT b.file_name FROM task_import_handoff_links l
+        JOIN historian_import_batches b ON b.batch_id = l.batch_id WHERE l.task_id=?`)
+        .all(taskId) as Array<{ file_name: string | null }>) addSourceFile(row.file_name);
+    }
+
+    for (const row of rows<{ area_code: string; area_name: string; constraint_summary: string | null; expert_note: string | null }>(
+      'task_device_areas', `SELECT area_code,area_name,constraint_summary,expert_note FROM task_device_areas WHERE task_id=?`, taskId,
+    )) {
+      add('area_code', row.area_code, '区域编码'); add('area_name', row.area_name, '区域名称');
+    }
+    for (const row of rows<{ stage_code: string; stage_name: string }>(
+      'task_process_stages', `SELECT stage_code,stage_name FROM task_process_stages WHERE task_id=?`, taskId,
+    )) {
+      add('stage_code', row.stage_code, '工段编码'); add('stage_name', row.stage_name, '工段名称');
+    }
+    for (const row of rows<{ unit_code: string; unit_name: string }>(
+      'task_process_units', `SELECT unit_code,unit_name FROM task_process_units WHERE task_id=?`, taskId,
+    )) {
+      add('unit_code', row.unit_code, '设备/单元编码'); add('unit_name', row.unit_name, '设备/单元名称');
+    }
+    for (const row of rows<{ material_type_code: string; material_type_name: string; material_batch_code: string | null; supplier_code: string | null }>(
+      'task_raw_materials', `SELECT material_type_code,material_type_name,material_batch_code,supplier_code
+        FROM task_raw_materials WHERE task_id=?`, taskId,
+    )) {
+      add('material_code', row.material_type_code, '物料编码'); add('material_name', row.material_type_name, '物料名称');
+      add('material_batch', row.material_batch_code, '物料批次编码'); add('supplier', row.supplier_code, '供应商编码');
+    }
+
+    for (const [table, codeColumn, nameColumn, label] of [
+      ['task_process_metric_values', 'field_code', 'field_name', '工艺字段'],
+      ['task_raw_material_metric_values', 'field_code', 'field_name', '原料字段'],
+      ['task_stage_result_values', 'result_code', 'result_name', '阶段结果字段'],
+      ['task_product_result_values', 'field_code', 'field_name', '产品字段'],
+    ] as const) {
+      const columns = tableColumns(db, table);
+      if (columns.size === 0) continue;
+      if (!columns.has(codeColumn) || !columns.has('task_id')) {
+        throw new OutboundIdentityProjectionError(`无法枚举${label}编码，已阻断外发`);
+      }
+      const nameSelect = columns.has(nameColumn) ? `,${nameColumn} AS identity_name` : ',NULL AS identity_name';
+      const valueRows = db.prepare(`SELECT DISTINCT ${codeColumn} AS identity_code${nameSelect}
+        FROM ${table} WHERE task_id=?`).all(taskId) as Array<{ identity_code: string; identity_name: string | null }>;
+      for (const row of valueRows) {
+        add('field_code', row.identity_code, label);
+        if (row.identity_name) add('field_name', row.identity_name, `${label}名称`);
+      }
     }
   }
 
@@ -213,7 +213,7 @@ function buildInventory(taskId: number): IdentityInventory {
   if (dictionaryColumns.size > 0) {
     const dictionaryRows = db.prepare(`SELECT field_code,field_name${dictionaryColumns.has('aliases_json') ? ',aliases_json' : ',NULL AS aliases_json'}
       FROM field_dictionary${dictionaryColumns.has('process_code') ? ' WHERE process_code=? OR process_code IS NULL' : ''}`)
-      .all(...(dictionaryColumns.has('process_code') ? [task.process_code] : [])) as Array<{
+      .all(...(dictionaryColumns.has('process_code') ? [scope.processCode] : [])) as Array<{
         field_code: string; field_name: string; aliases_json: string | null;
       }>;
     const classifications = new Map<string, { classification: string | null; external_send_allowed: number | null }>();
@@ -239,10 +239,12 @@ function buildInventory(taskId: number): IdentityInventory {
     }
   }
 
-  for (const row of rows<{ tag_name: string; field_code: string }>(
-    'historian_tag_mappings', `SELECT tag_name,field_code FROM historian_tag_mappings`,
-  )) {
-    add('historian_tag', row.tag_name, 'DCS 位号'); add('field_code', row.field_code, '字段编码');
+  if (scope.includeGlobals) {
+    for (const row of rows<{ tag_name: string; field_code: string }>(
+      'historian_tag_mappings', `SELECT tag_name,field_code FROM historian_tag_mappings`,
+    )) {
+      add('historian_tag', row.tag_name, 'DCS 位号'); add('field_code', row.field_code, '字段编码');
+    }
   }
   const profileColumns = tableColumns(db, 'source_profile_mappings');
   if (profileColumns.size > 0) {
@@ -250,16 +252,16 @@ function buildInventory(taskId: number): IdentityInventory {
       throw new OutboundIdentityProjectionError('来源档案位号清单结构无效，已阻断外发');
     }
     for (const row of db.prepare(`SELECT raw_tag,field_code FROM source_profile_mappings WHERE process_code=?`)
-      .all(task.process_code) as Array<{ raw_tag: string; field_code: string }>) {
+      .all(scope.processCode) as Array<{ raw_tag: string; field_code: string }>) {
       add('historian_tag', row.raw_tag, '来源档案位号'); add('field_code', row.field_code, '字段编码');
     }
   }
 
   const graphColumns = tableColumns(db, 'cp_graph_nodes');
   if (graphColumns.size > 0) {
-    const graphScope = graphColumns.has('process_code') && task.process_code
+    const graphScope = graphColumns.has('process_code') && scope.processCode
       ? ' AND (process_code=? OR process_code IS NULL)' : '';
-    const graphParams = graphColumns.has('process_code') && task.process_code ? [task.process_code] : [];
+    const graphParams = graphColumns.has('process_code') && scope.processCode ? [scope.processCode] : [];
     for (const row of db.prepare(`SELECT node_id,node_code,display_name,parent_area_code${graphColumns.has('parent_stage_code') ? ',parent_stage_code' : ',NULL AS parent_stage_code'}
       FROM cp_graph_nodes WHERE COALESCE(is_active,1)=1${graphScope}`).all(...graphParams) as Array<{
         node_id: string; node_code: string | null; display_name: string | null;
@@ -270,16 +272,125 @@ function buildInventory(taskId: number): IdentityInventory {
       add('stage_code', row.parent_stage_code, '工段编码');
     }
   }
-  for (const row of rows<{ product_code: string; product_name: string }>(
-    'cp_graph_product_defs', `SELECT product_code,product_name FROM cp_graph_product_defs WHERE COALESCE(is_active,1)=1`,
-  )) {
-    add('product_code', row.product_code, '产品编码'); add('product_name', row.product_name, '产品名称');
+  if (scope.includeGlobals) {
+    for (const row of rows<{ product_code: string; product_name: string }>(
+      'cp_graph_product_defs', `SELECT product_code,product_name FROM cp_graph_product_defs WHERE COALESCE(is_active,1)=1`,
+    )) {
+      add('product_code', row.product_code, '产品编码'); add('product_name', row.product_name, '产品名称');
+    }
+    for (const row of rows<{ field_code: string; field_name: string }>(
+      'cp_graph_product_metrics', `SELECT field_code,field_name FROM cp_graph_product_metrics`,
+    )) {
+      add('field_code', row.field_code, '产品字段编码'); add('field_name', row.field_name, '产品字段名称');
+    }
   }
-  for (const row of rows<{ field_code: string; field_name: string }>(
-    'cp_graph_product_metrics', `SELECT field_code,field_name FROM cp_graph_product_metrics`,
-  )) {
-    add('field_code', row.field_code, '产品字段编码'); add('field_name', row.field_name, '产品字段名称');
+}
+
+/**
+ * V6.8 S4-2b（S4 方案 §3.1）：放大推演任务的「起始级」本地标识。
+ *
+ * 出境词汇表只有目标级一个工艺；起始级的字段码 / 名、基准任务编码与名称、起始级工艺码、项目名永远不出境。
+ * 这里把它们全部登记成 `scaleup_source` 种类的本地标识：自由文本（任务摘要、专家备注、机理关联式名称……）里
+ * 若混进这些字样会被替换成代号，最终泄漏扫描命中则阻断。
+ * 起始级与目标级相同的标识（同工艺放大、共用字典）按既有优先级归目标级，不改变原行为。
+ */
+function collectScaleupSourceScope(b: InventoryBuilder, deductionTaskId: number): void {
+  const { db } = b;
+  if (!tableExists(db, 'scaleup_deduction_tasks')) return;
+  const dossier = db.prepare(`SELECT project_id, from_process_code, base_task_id, mapping_snapshot_json
+    FROM scaleup_deduction_tasks WHERE task_id=?`).get(deductionTaskId) as {
+      project_id: number; from_process_code: string; base_task_id: number; mapping_snapshot_json: string;
+    } | undefined;
+  if (!dossier) return;
+  const source = (raw: unknown, label: string): void => b.add('scaleup_source', raw, `起始级${label}`);
+  source(dossier.from_process_code, '工艺编码');
+
+  if (tableExists(db, 'scaleup_projects')) {
+    const project = db.prepare('SELECT name FROM scaleup_projects WHERE id=?').get(dossier.project_id) as { name: string | null } | undefined;
+    if (project?.name) b.add('scaleup_source', project.name, '放大项目名称');
   }
+
+  const base = db.prepare('SELECT task_code, task_name, process_code, plant_code FROM analysis_tasks WHERE id=?')
+    .get(dossier.base_task_id) as ScopeTaskRow | undefined;
+  collectScope(b, {
+    taskId: base ? dossier.base_task_id : null,
+    task: base ?? null,
+    processCode: dossier.from_process_code,
+    includeGlobals: false,
+    asKind: 'scaleup_source',
+    labelPrefix: '起始级',
+  });
+
+  // 建任务时冻结的映射快照里出现过的起始级字段码（基准任务事后被改 / 被删也照样拦），连同字典里的名称。
+  let snapshot: Record<string, unknown> = {};
+  try { snapshot = JSON.parse(dossier.mapping_snapshot_json) as Record<string, unknown>; } catch { snapshot = {}; }
+  const fromCodes = new Set<string>();
+  const collectFrom = (value: unknown): void => {
+    if (!Array.isArray(value)) return;
+    for (const item of value) {
+      if (typeof item === 'string') fromCodes.add(item);
+      else if (item && typeof item === 'object' && typeof (item as { from_field_code?: unknown }).from_field_code === 'string') {
+        fromCodes.add((item as { from_field_code: string }).from_field_code);
+      }
+    }
+  };
+  for (const key of ['carried', 'unmapped', 'excluded_unit_conversion', 'excluded_unbound', 'excluded_many_to_one']) collectFrom(snapshot[key]);
+  const nameOf = tableColumns(db, 'field_dictionary').has('field_name')
+    ? db.prepare('SELECT field_name FROM field_dictionary WHERE field_code=?') : null;
+  for (const code of [...fromCodes].sort()) {
+    source(code, '字段编码');
+    const row = nameOf?.get(code) as { field_name: string | null } | undefined;
+    if (row?.field_name) source(row.field_name, '字段名称');
+  }
+}
+
+/**
+ * Load a task-scoped inventory of identifiers that can occur in outbound context.
+ * Missing optional domain tables mean that domain is unused in this installation;
+ * SQL/schema errors in an existing table are fatal so an incomplete inventory can
+ * never silently authorize a send.
+ */
+function buildInventory(taskId: number): IdentityInventory {
+  const db = getDatabase();
+  const key = activeHmacKey();
+  const task = db.prepare(`SELECT task_code, task_name, process_code, plant_code
+    FROM analysis_tasks WHERE id=?`).get(taskId) as ScopeTaskRow | undefined;
+  if (!task) throw new OutboundIdentityProjectionError('无法读取任务标识清单，已阻断外发');
+
+  const byValue = new Map<string, IdentityToken>();
+  const priority: IdentityKind[] = [
+    'field_code', 'task', 'process', 'plant', 'area_code', 'area_name', 'stage_code', 'stage_name',
+    'unit_code', 'unit_name', 'node_id', 'node_code', 'material_code', 'material_name', 'material_batch',
+    'supplier', 'product_code', 'product_name', 'field_name', 'field_alias', 'historian_tag', 'source_file',
+    // 放大推演的起始级标识优先级最低：与目标级撞名时归目标级，行为不变。
+    'scaleup_source',
+  ];
+  const priorityOf = (kind: IdentityKind) => priority.indexOf(kind);
+  const add = (kind: IdentityKind, raw: unknown, label: string): void => {
+    if (raw === null || raw === undefined) return;
+    const original = String(raw).trim();
+    const value = original.normalize('NFKC').trim();
+    if (!value) return;
+    const norm = normalized(value);
+    const surfaces = [...new Set([value, original].filter(Boolean))];
+    const token: IdentityToken = { value, normalized: norm, kind, alias: opaqueAlias(taskId, kind, value, key), label, surfaces };
+    const current = byValue.get(norm);
+    if (!current || priorityOf(kind) < priorityOf(current.kind)) {
+      if (current) token.surfaces = [...new Set([...token.surfaces, ...current.surfaces])];
+      byValue.set(norm, token);
+    } else {
+      current.surfaces = [...new Set([...current.surfaces, ...surfaces])];
+    }
+  };
+  const rows = <T>(table: string, sql: string, ...params: unknown[]): T[] => {
+    if (!tableExists(db, table)) return [];
+    return db.prepare(sql).all(...params) as T[];
+  };
+  const builder: InventoryBuilder = { db, add, rows };
+
+  collectScope(builder, { taskId, task, processCode: task.process_code, includeGlobals: true });
+  // 放大推演任务：起始级的标识并入清单兜底（普通任务这里什么都不做）。
+  collectScaleupSourceScope(builder, taskId);
 
   const longest = (token: IdentityToken): number => Math.max(...token.surfaces.map(surface => surface.length));
   const tokens = [...byValue.values()].sort((a, b) => longest(b) - longest(a) || a.normalized.localeCompare(b.normalized));

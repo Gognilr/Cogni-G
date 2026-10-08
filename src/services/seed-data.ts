@@ -1306,6 +1306,15 @@ function initializeDefaultTemplateActivations(): void {
       activate('global', GENERAL);                // 全局兜底 → 化工通用标准
     }
 
+    // V6.8 S4-2b（S4-2a 复核移交④）：放大推演预绑「工艺优化」脱敏模板，不再回退 global 兜底。
+    // 与经济 3 类同一做法：一次性补种（settings 标记），老库升级也能拿到默认绑定；只填空槽、不覆盖
+    // 用户已有的手动激活，补过之后用户改绑 / 停用均不再重播。放大推演的外发内容本质是参数调整方向类任务。
+    const SCALEUP_FLAG = 'seed_scaleup_deduction_strategy_activation_done';
+    if (settingsRepository.get(SCALEUP_FLAG) !== '1') {
+      if (!existingTypes.has('scale_up_deduction')) activate('scale_up_deduction', PROCESS);
+      settingsRepository.set(SCALEUP_FLAG, '1');
+    }
+
     // V4.0 C2 经济 3 类 → 工艺优化模板（价值优化外发内容本质是参数调整方向类任务）。
     // 一次性补种（settings 标记），老库升级也能拿到默认绑定；仅填空槽不覆盖，
     // 补过之后用户改绑/停用均不再重播。

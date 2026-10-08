@@ -1,0 +1,28 @@
+# cx-s4-o02-base-task-not-collected
+变异：清单扩展不收基准任务自己的标识（任务名 / 区域 / 工段 / 设备 / 物料）
+文件：src/services/outbound/outbound-identity-projection.ts（含 tsc 重编译）
+改前[1]：    task: base ?? null,
+改后[1]：    task: null,
+改前[2]：    taskId: base ? dossier.base_task_id : null,
+改后[2]：    taskId: null,
+门 v68-s4-outbound-two-process 退出码：1
+    ✓ ① 普通任务的清单一字不变：基准任务自己的清单里没有 scaleup_source，也看不到放大项目名
+    ✓ ③ scaleup_context（脱敏前）：只含约定键；放大倍数是比值；无 basis_key / 绝对放大依据 / 起始级标识
+    ✓ ③ 脱敏后的 scaleup_context：同样只含白名单键，比值原样，污染键（basis_key / 绝对放大依据 / 起始级字段码）被白名单重建丢掉
+    ✓ ④ 先验数值按目标级字段的线性映射变换（逐值等于 a·x+b+ε），区间两端有序，原值零出现
+    ✓ ⑥ 未映射的起始级字段不出境：值行与出境块里都没有 s42f_lonely 的字段码、名称和值
+    ✓ ⑦ 取不到干净线性映射的先验条目整条剔除（C 类屏蔽字段），绝不回退原值；其余条目照常
+    ✓ ⑨ envelope：scaleup_context 是受保护键（预算裁剪的各级都保留）；C5 优先级高于一切低优先级块
+    ✓ ⑤ 线上全链：callExternalModel → C2 预览（无覆盖缺口）→ HTTP 桩；发出的正文里起始级标识零出现、基准值与放大依据原值零出现
+    ✓ ⑤ 离线包导出（CDP）与直连同源：导出文件里同样带 scaleup_context、起始级标识与原值零出现
+    ✗ ① 本地标识清单带出起始级全部标识（种类 scaleup_source）；目标级标识与种类不变
+      AssertionError [ERR_ASSERTION]: 清单里缺起始级标识「ZQ起始基准任务甲」
+    ✗ ② 任务摘要 / 专家备注 / 关联式名称里混进起始级标识 → 全部被替换，最终扫描零命中
+      AssertionError [ERR_ASSERTION]: 投影前扫描应命中这些起始级标识
+    ✗ ⑧ 最终扫描：正文里恢复任一起始级标识 → 阻断并指出；基准原始数值 / 绝对放大依据混进正文 → 策略覆盖检查出问题项
+      AssertionError [ERR_ASSERTION]: 最终扫描应命中「ZQ起始基准任务甲」
+  V6.8 S4-2b 放大推演出境（两个工艺）：9 通过，3 失败
+预期转红（任一）：① 本地标识清单带出起始级全部标识 → 是
+sha256 src/services/outbound/outbound-identity-projection.ts 改前 f43cffa535ac6626355170f29120dfc5e4edc7ff6fe406b7518bd2e9a98ba341 / 还原后 f43cffa535ac6626355170f29120dfc5e4edc7ff6fe406b7518bd2e9a98ba341
+sha256 dist/services/outbound/outbound-identity-projection.js 改前 f5741ff62b1bc89898b31bda3c28b018c5223fa0cdae2e90609214835876f717 / 还原后 f5741ff62b1bc89898b31bda3c28b018c5223fa0cdae2e90609214835876f717
+restored_identical=yes

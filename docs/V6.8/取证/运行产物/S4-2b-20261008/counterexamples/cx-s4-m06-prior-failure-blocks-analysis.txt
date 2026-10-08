@@ -1,0 +1,22 @@
+# cx-s4-m06-prior-failure-blocks-analysis
+变异：先验缺省 / 失败时阻断整次分析（把可选先验变成硬依赖）
+文件：src/services/external-model-call-service.ts（含 tsc 重编译）
+改前[1]：      try { await refreshScaleupMlPrior(taskId); } catch (priorErr) {
+改后[1]：      try { const priorResult = await refreshScaleupMlPrior(taskId); if (priorResult && priorResult.status !== 'available') return stopForMissingDecisionEvidence({ state: 'blocked', reasonCode: 'ML_PRIOR_NOT_AVAILABLE', message: 'x', mlStatus: mlEvidenceStatus, ruleStatus: 'skipped', missingEvidence: ['ml_prior'] }); } catch (priorErr) {
+门 v68-s4-ml-prior 退出码：1
+    ✓ ④ 生产模式、起始级没有已上岗模型 → 不调 ML（零调用），先验 unavailable，披露「本次无本厂历史数据支撑」，原因码只进 L3
+    ✓ ④ 研发模式、侧车没有加载起始级工艺的模型 → 同样不调预测
+    ✓ ① 生产模式、起始级有已上岗模型 → 只预测起始级基准工况：任务号 = 基准任务、工况点不覆盖任何字段；区间按放大倍数放宽并带外推标记
+    ✓ ⑤⑥ 先验不写 ml_prediction_results、不覆盖基准任务自己的基线预测、不碰放大任务的预测；recommendation-verifier 零调用（D4）
+    ✓ ② 研发模式用已加载的模型：先验标「研发/演示模型参考，未经本厂回测」，不出现「已上岗 / 已验证」字样；生产模式不带这句
+    ✓ ③ 先验不沿用旧结果：模型被下线后再刷新 → 回到 unavailable，旧预测值不再残留
+    ✓ ⑦ ML 失败 / 公式回退 / ML 服务不可达 → failed；先验 OOD → ood（置不可用）；刷新函数都不抛出
+    ✗ ⑦ 线上全链：先验 failed / ood / unavailable 时分析照样发出（HTTP 桩收到恰好一次请求），先验不改变 A1 的 ML 状态
+      AssertionError [ERR_ASSERTION]: ML 失败：先验缺省也必须照常发出请求（[ML_PRIOR_NOT_AVAILABLE] x）
+    ✗ ⑧ 先验槽位独立：外发主链里刷新函数的返回值不参与 A1 的 mlEvidenceStatus / 第一道规则；放大任务的 A1 仍按目标级工艺判资格
+      AssertionError [ERR_ASSERTION]: 返回值不赋给任何 A1 变量：try { const priorResult = await refreshScaleupMlPrior(taskId); if (priorResult && priorResult.status !== 'available') return stopForMissingDecisionEvidence({ state: 'blocked', reasonCode: 'ML_P
+  V6.8 S4-2b 放大推演 ML 先验证据：7 通过，2 失败
+预期转红（任一）：⑦ 线上全链 | ⑧ 先验槽位独立 → 是
+sha256 src/services/external-model-call-service.ts 改前 aacf98b6e06b7e2c0dc61aaad025d532b78f6560a05b87f15d5239fa0d2c2d43 / 还原后 aacf98b6e06b7e2c0dc61aaad025d532b78f6560a05b87f15d5239fa0d2c2d43
+sha256 dist/services/external-model-call-service.js 改前 7bfe43478a02e4f2a8323e603ce9ac5a7499e290b92acdbd95634edc344edb52 / 还原后 7bfe43478a02e4f2a8323e603ce9ac5a7499e290b92acdbd95634edc344edb52
+restored_identical=yes

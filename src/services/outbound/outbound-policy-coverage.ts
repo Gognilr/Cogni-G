@@ -114,14 +114,14 @@ function inspectRawValueEgress(
   }
 
   const values = new Map<string, { name: string; values: number[] }>();
-  const collect = (table: string, codeColumn: string, nameColumn: string, valueColumns: string[]): void => {
+  const collect = (table: string, codeColumn: string, nameColumn: string, valueColumns: string[], owner: number = taskId): void => {
     if (!hasTable(table)) return;
     const columns = columnsOf(table);
     const present = valueColumns.filter(column => columns.has(column));
     if (!columns.has(codeColumn) || present.length === 0) return;
     const nameSelect = columns.has(nameColumn) ? nameColumn : codeColumn;
     for (const row of db.prepare(`SELECT ${codeColumn} AS code, ${nameSelect} AS name, ${present.join(',')}
-      FROM ${table} WHERE task_id=?`).all(taskId) as Array<Record<string, unknown>>) {
+      FROM ${table} WHERE task_id=?`).all(owner) as Array<Record<string, unknown>>) {
       const code = String(row.code || '');
       if (!code || passThrough.has(code)) continue;
       const entry = values.get(code) ?? { name: String(row.name || code), values: [] };
@@ -138,6 +138,35 @@ function inspectRawValueEgress(
   collect('task_stage_result_values', 'result_code', 'result_name', ['current_value_number', 'target_value_number']);
   collect('task_product_result_values', 'field_code', 'field_name',
     ['current_value_number', 'actual_value_number', 'target_value_number']);
+
+  // V6.8 S4-2b：放大推演任务——起始级的原始数值也是「不得出境」的原值。
+  //   · 基准任务四张值表里的原值（含没有已确认映射、根本没进任务的起始级字段）：正文出现即阻断；
+  //     已进任务的字段，基准值就是任务值，出境时必须是变换后的值，同样不得原样出现；
+  //   · 绝对放大依据（容积 / 处理量）：只存本地档案，出境只允许比值。
+  if (hasTable('scaleup_deduction_tasks')) {
+    const dossier = db.prepare('SELECT base_task_id, scale_basis_json FROM scaleup_deduction_tasks WHERE task_id=?')
+      .get(taskId) as { base_task_id: number; scale_basis_json: string } | undefined;
+    if (dossier) {
+      collect('task_process_metric_values', 'field_code', 'field_name',
+        ['actual_value', 'setpoint_value', 'average_value', 'current_value', 'value_t_minus_1', 'value_t_minus_2'], dossier.base_task_id);
+      collect('task_raw_material_metric_values', 'field_code', 'field_name', ['value_number'], dossier.base_task_id);
+      collect('task_stage_result_values', 'result_code', 'result_name', ['current_value_number', 'target_value_number'], dossier.base_task_id);
+      collect('task_product_result_values', 'field_code', 'field_name',
+        ['current_value_number', 'actual_value_number', 'target_value_number'], dossier.base_task_id);
+      try {
+        const basis = JSON.parse(dossier.scale_basis_json) as { from?: Record<string, unknown> | null; to?: Record<string, unknown> | null };
+        const basisNumbers: number[] = [];
+        for (const level of [basis.from, basis.to]) {
+          if (!level || typeof level !== 'object') continue;
+          for (const raw of Object.values(level)) {
+            const n = typeof raw === 'number' ? raw : parseFloat(String(raw));
+            if (Number.isFinite(n) && n > 0) basisNumbers.push(n);
+          }
+        }
+        if (basisNumbers.length > 0) values.set('(放大依据)', { name: '绝对放大依据', values: basisNumbers });
+      } catch { /* 放大依据解析失败：没有可扫的数，构造上它本来就不进出境块 */ }
+    }
+  }
 
   const significantDigits = (text: string): number => text.replace(/^-/, '').replace('.', '').replace(/^0+/, '').length;
   const renderings = (v: number): string[] => {

@@ -577,6 +577,48 @@ async function main() {
       restore();
     });
 
+    // ═══ 证据口径（S4-2a 复核移交①，S4-2b 落地）══════════════════════════════════════════════
+    await test('⑤ 证据口径：evidence_status 标 scaleup_basis（开发 / 正式模式一样，不再冒充 file_source）；值行逐值血缘 SCALEUP_BASIS；证据依据显示放大基准值而非「来源未识别」', () => {
+      const detail = processRepository.getTaskDetail(state.taskId);
+      assert.strictEqual(detail.task.evidence_status, 'scaleup_basis');
+      const basis = detail.task.value_evidence_basis;
+      assert.strictEqual(basis.basis, 'scaleup_basis', JSON.stringify(basis));
+      assert.strictEqual(basis.unclassified, 0, '不得落进「来源未识别」');
+      assert.strictEqual(basis.scaleup_basis, basis.total);
+      assert.ok(basis.total >= 4, '过程 1 + 原料 1 + 产品 2 列（当前值 / 实测值）');
+      const rowsWithState = [...detail.process_metric_values, ...detail.raw_material_metrics, ...detail.product_result_values];
+      assert.ok(rowsWithState.length >= 3 && rowsWithState.every(r => r.evidence_state === 'scaleup_basis'), rowsWithState.map(r => r.evidence_state).join());
+      // 逐值血缘：每个有值的格子各一条，来源系统 SCALEUP_BASIS、内部来源、假设值；定位符不带起始级标识
+      const lineage = db.prepare("SELECT * FROM data_lineage_records WHERE source_system='SCALEUP_BASIS'").all();
+      assert.ok(lineage.length >= 4);
+      for (const row of lineage) {
+        assert.strictEqual(row.acquisition_source, 'INTERNAL');
+        assert.strictEqual(row.value_kind, 'ASSUMED');
+        assert.ok(!/s4f_|S4起始|S4保密项目名甲/.test(String(row.source_locator) + String(row.field_code)), '血缘里不带起始级标识');
+        assert.ok(/^s4[ts]_/.test(String(row.field_code)), '血缘按目标级字段记：' + JSON.stringify(row));
+      }
+      const productRow = detail.product_result_values.find(r => r.field_code === 's4t_prod');
+      assert.strictEqual(productRow.current_value_number, 88.2, '产品层当前值与实测值取同一个基准值（脱敏管线按当前值走策略，只写实测值会整条被屏蔽）');
+      assert.strictEqual(productRow.actual_value_number, 88.2);
+    });
+
+    await test('⑤ 正式模式同样：放大任务 evidence_status 仍是 scaleup_basis，不是 file_source（否则会被当文件来源任务进批次事后对齐）', () => {
+      const runtime = require(dist('services', 'runtime-mode-service'));
+      const another = makeBaseTask(FROM, 'S4另一个基准任务', { process: [['s4f_temp', 171.5]], raw: [['s4f_feed', 91.25]], product: [['s4f_prod', 81.75]] });
+      replace(runtime, 'getActiveMode', () => 'PRODUCTION');
+      try {
+        const PP = mkProject('S4正式模式项目', { pc: FROM, basis: '{"volume_m3":0.001}' }, { pc: TO, basis: '{"volume_m3":0.5}' });
+        const res = scaleupDeductionService.create(input(PP, another.id), actor);
+        assert.strictEqual(res.reused, false);
+        const row = db.prepare('SELECT evidence_status, production_batch_id, runtime_mode FROM analysis_tasks WHERE id=?').get(res.task_id);
+        assert.strictEqual(row.evidence_status, 'scaleup_basis');
+        assert.strictEqual(row.production_batch_id, null);
+        assert.notStrictEqual(row.evidence_status, 'file_source');
+      } finally {
+        originals.splice(0).reverse().forEach(([object, key, value]) => { object[key] = value; });
+      }
+    });
+
     // ═══ 注册面：枚举 / 标签 / 英文 / 常量表 / 提示词 ═══════════════════════════════════════
     await test('⑤ 注册面：枚举与策略模板激活白名单、中文名 + 英文词条、数据编辑器五张常量表与就绪分支都有显式条目', () => {
       assert.ok(Object.values(TaskType).includes('scale_up_deduction'));
@@ -616,6 +658,24 @@ async function main() {
       assert.strictEqual(version.output_prompt.includes('suggested_range_min'), true, '沿用 V2 输出结构，不改解析器');
       const active = promptTemplateRepository.getActiveTemplate('scale_up_deduction');
       assert.ok(active && active.template_code === 'scale_up_deduction');
+    });
+
+    await test('⑥ 脱敏策略模板预绑（S4-2a 复核移交④）：scale_up_deduction 有自己的激活映射（工艺优化模板），不再回退 global；用户停用后不被重播', () => {
+      const ar = require(dist('repositories', 'audit-repository')).auditRepository;
+      const acts = ar.listTemplateActivations();
+      const mine = acts.find(a => a.task_type === 'scale_up_deduction');
+      const process = acts.find(a => a.task_type === 'current_optimization');
+      const global = acts.find(a => a.task_type === 'global');
+      assert.ok(mine, '播种后必须有放大推演自己的激活映射');
+      assert.strictEqual(mine.activated_by, 'system_seed');
+      assert.strictEqual(mine.template_id, process.template_id, '放大推演外发内容本质是参数调整类 → 工艺优化模板');
+      assert.notStrictEqual(mine.template_id, global.template_id, '不是 global 兜底');
+      assert.strictEqual(ar.getActiveTemplateIdForTaskType('scale_up_deduction'), mine.template_id);
+      // 用户停用 / 改绑后再播种不重播（一次性补种）
+      assert.strictEqual(ar.deactivateTemplateForTaskType('scale_up_deduction'), true);
+      require(dist('services', 'seed-data')).initializeSeedData();
+      assert.ok(!ar.listTemplateActivations().some(a => a.task_type === 'scale_up_deduction'), '用户停用后不得被重播');
+      ar.activateTemplateForTaskType('scale_up_deduction', mine.template_id, 'test');   // 还原
     });
 
     // ═══ IPC：严格 schema / 受控档位令牌 / 许可门 / 实体归属 / preload 出口 ═══════════════════════

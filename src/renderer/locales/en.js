@@ -4986,6 +4986,9 @@ window.__I18N_EN = {
 
   // ── 审计操作日志动态 key（auditActionLabels[code] 经 t(map[code]) 消费 + 详情键标签，extract 无法静态发现，#15③）──
   // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "放大推演停用单步幅度规则": "Scale-up deduction: single-step change rule not applied",
+  "放大推演模型先验": "Scale-up deduction model prior",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
   "创建放大推演任务": "Create scale-up deduction task",
   // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
   "清理旧模型版本": "Pruned old model versions",
@@ -11078,4 +11081,6 @@ window.__I18N_EN = {
   "来自放大基准（只读参考）": "From the scale-up basis (read-only reference)",
   "★放大基准换算值（不要手改）": "★Converted scale-up basis values (do not edit by hand)",
   "放大基准换算值": "Converted scale-up basis values",
+  "放大基准值（非目标装置读数）": "Scale-up basis value (not a reading from the target unit)",
+  "放大基准": "Scale-up basis",
 };

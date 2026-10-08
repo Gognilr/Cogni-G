@@ -5,6 +5,7 @@ import { expressionRuleService } from './expression-rule-service';
 // E1/T1-1：规则引擎只需要任务实测值，与经济核算无关；此前经 economic-calc-service
 // 取值属假依赖，已切到中性的 task-field-values。
 import { readTaskNumericValues } from './task-field-values';
+import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 
 interface ConstraintRule {
   field_code: string;
@@ -97,9 +98,34 @@ export class RuleEngineService {
     }
     // H5：第二道规则对建议区间**两端**各自校验；建议了任务外字段 fail-closed。
     const taskFields = this.loadTaskFieldCodes(taskId);
+    // V6.8 S4-2b（S4 方案 §3.4）：放大推演任务走「放大专用模式」——只对 scale_up_deduction 开启，其它任务一字不变：
+    //   · 区间必须两端齐全且 lo<hi，点值（含只给一端、两端相等）一律硬违规；
+    //   · 停用单步幅度 G1（基准在起始规模，大幅变化是预期行为），改由目标装置安全区间两端承担；
+    //   · 表达式规则缺基准值的记「未判定」、不阻断，并给出已校核 / 未判定个数。
+    // 模式由任务类型在此处自己判定（不由调用方传入），任何调用点——在线还原、离线导入、手动校核——都绕不开。
+    const scaleup = isScaleupDeductionTask(getDatabase(), taskId);
+    // 超出可信外推范围的放大倍数：每条落在字段上的建议都带一条软警示（不阻断），披露「只是中试验证的起点」。
+    const extrapolation = scaleup
+      ? getDatabase().prepare('SELECT scale_ratio, extrapolation_exceeded FROM scaleup_deduction_tasks WHERE task_id = ?').get(taskId) as { scale_ratio: number; extrapolation_exceeded: number } | undefined
+      : undefined;
     for (const rec of restoredResult.recommendations) {
       const target = this.extractRecommendationTarget(taskId, rec, taskFields);
-      if (!target) continue; // 无目标字段（或目标是区域/阶段/装置，不是字段）：没有可核对的字段安全范围
+      if (!target) {
+        // 放大模式：扁平形态的建议点了字段却没给任何数值区间（连一个点都没有）——同样是「没给范围」，必须拦。
+        const bareCode = scaleup && rec && typeof rec === 'object' ? (rec as Record<string, unknown>).field_code : null;
+        if (typeof bareCode === 'string' && bareCode) {
+          result.passed = false;
+          violations.push({
+            field_code: bareCode,
+            violation_level: 'HARD_VIOLATION',
+            rule_description: `放大推演要求给出参数范围（下限与上限），建议「${bareCode}」没有给出任何范围，已按硬违规拦截`,
+            actual_value: 0,
+            limit_value: 0,
+            range_end: 'point',
+          });
+        }
+        continue; // 无目标字段（或目标是区域/阶段/装置，不是字段）：没有可核对的字段安全范围
+      }
       const { field_code: fieldCode, lo, hi } = target;
       const rule = constraints.find(c => c.field_code === fieldCode);
 
@@ -130,6 +156,32 @@ export class RuleEngineService {
           range_end: 'field',
         });
         continue;
+      }
+
+      // V6.8 S4-2b：放大模式拒收点值。区间两端必须都给，且下限严格小于上限（两端相等 = 一个点；
+      // 在线链 V2 适配器会把没给的一端补成 0，故「全 0」同样落在这里）。形状与坐标系无关，先于一切数值比较判定；
+      // 不 continue——该字段每一端仍照常各自核对，使记录完整。有无效端点的另有「不是有限数值」的违规，不重复计。
+      if (scaleup && target.invalidEnds.length === 0 && !target.restorationFailed && (lo === null || hi === null || lo === hi)) {
+        result.passed = false;
+        violations.push({
+          field_code: fieldCode,
+          violation_level: 'HARD_VIOLATION',
+          rule_description: `放大推演要求给出参数范围（下限与上限），${rule ? rule.field_name : fieldCode} 只给了一个数，已按硬违规拦截`,
+          actual_value: target.firstFinite ?? 0,
+          limit_value: 0,
+          range_end: 'point',
+          ...(rule ? { was_predisclosed: true } : {}),
+        });
+      }
+
+      if (extrapolation && extrapolation.extrapolation_exceeded === 1 && !target.restorationFailed) {
+        violations.push({
+          field_code: fieldCode,
+          violation_level: 'SOFT_WARNING',
+          rule_description: `放大倍数约 ${Math.round(extrapolation.scale_ratio * 100) / 100} 倍，超出可信外推范围：${rule ? rule.field_name : fieldCode} 的建议范围只作中试验证的起点，不是可直接采用的设定值`,
+          actual_value: extrapolation.scale_ratio,
+          limit_value: 0,
+        });
       }
 
       // 脱敏空间未还原（B 类 LABEL_ONLY，由 pipeline 显式打 _values_not_restored）：数值与真实限值不在同一坐标系，
@@ -235,7 +287,12 @@ export class RuleEngineService {
     }
     // G1：通用「单次调整幅度」元规则——建议值相对当前值的调整幅度（占量程百分比）
     const metaEvalErrors: string[] = [];
-    try {
+    if (scaleup) {
+      // V6.8 S4-2b：放大推演停用单步幅度——基准值在起始规模，放大后的大幅变化是预期行为，按「当前值」判会误杀；
+      // 改由上面对目标装置安全区间**两端**的校核承担。停用本身写一行审计，且只对本任务类型生效。
+      metaEvalErrors.push('放大推演：基准在起始规模，单步幅度规则不适用；改由目标装置安全区间两端校核');
+      this.auditScaleupStepRuleSkipped(taskId);
+    } else try {
       const stepViolations = this.evaluateStepChange(taskId, restoredResult.recommendations, taskFields);
       for (const sv of stepViolations) {
         violations.push(sv);
@@ -249,6 +306,7 @@ export class RuleEngineService {
 
     // E1 规则引擎 2.0：表达式（跨字段）约束——上下文 = 任务当前数值，叠加建议区间**中点**
     // ((min+max)/2，仅当两端均为有限值时覆盖同名字段；单端建议不足以定一个点，不覆盖）。
+    const exprCoverage = scaleup ? { evaluated: 0, unresolved: 0 } : undefined;
     let exprWarnings: string[] = [];
     try {
       const valuesMap = readTaskNumericValues(taskId);
@@ -261,7 +319,7 @@ export class RuleEngineService {
           valuesMap[tg.field_code] = (tg.lo + tg.hi) / 2; // 建议区间中点覆盖当前值
         }
       }
-      exprWarnings = this.foldExpressionRules(taskId, valuesMap, violations, result);
+      exprWarnings = this.foldExpressionRules(taskId, valuesMap, violations, result, exprCoverage);
     } catch (exprErr) {
       // GX-10：同第一道——表达式约束整体评估异常不再静默通过。
       result.determinate = false;
@@ -271,9 +329,28 @@ export class RuleEngineService {
     result.violations = violations;
     result.summary = violations.length === 0 ? '全部通过' : `${violations.length}项违规`;
     const _secondWarnings = metaEvalErrors.concat(exprWarnings);
+    if (exprCoverage) {
+      result.expression_rule_coverage = exprCoverage;
+      _secondWarnings.push(`表达式规则：已校核 ${exprCoverage.evaluated} 项 / 未判定 ${exprCoverage.unresolved} 项（缺少基准值的规则记为未判定，不阻断）`);
+    }
     if (_secondWarnings.length) result.summary += ` | ${_secondWarnings.join('；')}`;
     this.saveRuleCheckLog(taskId, 'second', result);
     return result;
+  }
+
+  /** V6.8 S4-2b：放大推演停用单步幅度规则时留一行审计（审计失败不影响校核本身）。 */
+  private auditScaleupStepRuleSkipped(taskId: number): void {
+    try {
+      // 惰性 require：audit-repository 体量大且间接依赖本文件的调用方，避免顶层成环。
+      const { auditRepository } = require('../repositories/audit-repository') as typeof import('../repositories/audit-repository');
+      auditRepository.writeAuditLog({
+        action_code: 'SCALEUP_DEDUCTION_STEP_RULE_SKIPPED',
+        action_target_type: 'analysis_task',
+        action_target_id: taskId,
+        operator_name: 'system',
+        detail_json: JSON.stringify({ rule: 'GLOBAL-STEP-CHANGE', reason: '放大推演：基准在起始规模，单步幅度规则不适用；改由目标装置安全区间两端校核' }),
+      });
+    } catch { /* 审计失败不把规则停用变成阻断 */ }
   }
 
   /**
@@ -286,11 +363,13 @@ export class RuleEngineService {
     valuesMap: Record<string, number>,
     violations: RuleCheckResult['violations'],
     result: RuleCheckResult,
+    coverage?: { evaluated: number; unresolved: number },
   ): string[] {
     const db = getDatabase();
     const row = db.prepare('SELECT process_code FROM analysis_tasks WHERE id = ?').get(taskId) as { process_code: string | null } | undefined;
     const processCode = row?.process_code ?? null;
     const exprRes = expressionRuleService.checkExpressionRules(valuesMap, processCode);
+    if (coverage) { coverage.evaluated = exprRes.evaluated; coverage.unresolved = exprRes.skipped; }
     for (const ev of exprRes.violations) {
       const snap = Object.entries(ev.field_values).map(([k, v]) => `${k}=${v}`).join('、');
       violations.push({

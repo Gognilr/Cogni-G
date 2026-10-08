@@ -4,15 +4,20 @@ import { AuditActionCode } from '../shared/enums/audit';
 import { auditRepository } from '../repositories/audit-repository';
 import { recordOrigin, recordTransformation } from './data-provenance-service';
 
-export type TaskValueEvidenceKind = 'file' | 'batch' | 'manual' | 'unclassified';
-export type TaskValueEvidenceState = 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'unclassified';
+/** V6.8 S4-2b：scaleup_basis = 放大推演的基准值（起始规模的值贴着目标级字段名，不是目标装置读数）。 */
+export type TaskValueEvidenceKind = 'file' | 'batch' | 'manual' | 'scaleup_basis' | 'unclassified';
+export type TaskValueEvidenceState = 'file' | 'batch' | 'manual_entry' | 'manual_modified' | 'mismatch' | 'scaleup_basis' | 'unclassified';
+
+/** 放大推演基准值行的血缘来源系统标记（建任务时逐值写入，见 scaleup-deduction-service）。 */
+export const SCALEUP_BASIS_LINEAGE_SOURCE_SYSTEM = 'SCALEUP_BASIS';
 
 export interface TaskValueEvidenceSummary {
-  basis: 'empty' | 'file_source' | 'batch_confirmed' | 'manual_entry' | 'mixed' | 'unclassified';
+  basis: 'empty' | 'file_source' | 'batch_confirmed' | 'manual_entry' | 'scaleup_basis' | 'mixed' | 'unclassified';
   total: number;
   file: number;
   batch: number;
   manual: number;
+  scaleup_basis: number;
   unclassified: number;
   byEntity: Record<string, TaskValueEvidenceState>;
 }
@@ -106,6 +111,8 @@ function kindForLineage(
 ): TaskValueEvidenceKind {
   if (!lineage) return hasBatchAggregate ? 'batch' : 'unclassified';
   if (lineage.acquisition_source === 'MANUAL') return 'manual';
+  // 放大基准值：不是文件、不是批次、不是手工——如实标出，不让它落进「来源未识别」。
+  if (lineage.source_system === SCALEUP_BASIS_LINEAGE_SOURCE_SYSTEM) return 'scaleup_basis';
   if (lineage.source_system === 'WINDOW_AGGREGATE'
     && productionBatchId && String(lineage.batch_id || '') === productionBatchId) return 'batch';
   if (lineage.acquisition_source === 'FILE' || ancestors.some(row => row.acquisition_source === 'FILE')) return 'file';
@@ -143,11 +150,12 @@ function latestCellLineage(
 
 function summarizeBasis(counts: Omit<TaskValueEvidenceSummary, 'basis' | 'byEntity'>): TaskValueEvidenceSummary['basis'] {
   if (counts.total === 0) return 'empty';
-  const kinds = (['file', 'batch', 'manual', 'unclassified'] as const).filter(key => counts[key] > 0);
+  const kinds = (['file', 'batch', 'manual', 'scaleup_basis', 'unclassified'] as const).filter(key => counts[key] > 0);
   if (kinds.length > 1) return 'mixed';
   if (kinds[0] === 'file') return 'file_source';
   if (kinds[0] === 'batch') return 'batch_confirmed';
   if (kinds[0] === 'manual') return 'manual_entry';
+  if (kinds[0] === 'scaleup_basis') return 'scaleup_basis';
   return 'unclassified';
 }
 
@@ -156,7 +164,7 @@ export function inspectTaskValueEvidence(
   productionBatchId: string | null,
   database: Database.Database = getDatabase(),
 ): TaskValueEvidenceSummary {
-  const counts = { total: 0, file: 0, batch: 0, manual: 0, unclassified: 0 };
+  const counts = { total: 0, file: 0, batch: 0, manual: 0, scaleup_basis: 0, unclassified: 0 };
   const byEntity: Record<string, TaskValueEvidenceState> = {};
   const lineageTableExists = Boolean(database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='data_lineage_records'").get());
   const batchRows = lineageTableExists
@@ -192,7 +200,7 @@ export function inspectTaskValueEvidence(
         if (exactLineage && !sameValue(exactLineage.current_value_json, row[column])) mismatch = true;
       }
       const rowKind = cellKinds.includes('manual') ? 'manual' : cellKinds.includes('file') ? 'file'
-        : cellKinds.includes('batch') ? 'batch' : 'unclassified';
+        : cellKinds.includes('batch') ? 'batch' : cellKinds.includes('scaleup_basis') ? 'scaleup_basis' : 'unclassified';
       byEntity[key] = mismatch ? 'mismatch' : manualModified ? 'manual_modified'
         : rowKind === 'manual' ? 'manual_entry' : rowKind;
       for (const kind of cellKinds) {

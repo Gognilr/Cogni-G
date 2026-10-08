@@ -15,7 +15,9 @@
  * 其余各条按 analysis_tasks 取样的查询里的排除见 test:v68-s4-train-exclusion。
  *
  * 创建授权：createTask 对该类型要求模块私有的 SCALEUP_DEDUCTION_CREATE_GRANT，本服务是唯一持有者。
- * 出境（起始级标识并入本地清单、scaleup_context 块、第二道规则放大模式）属于 S4-2b，本批不做。
+ * 出境（S4-2b）：起始级标识并入本地标识清单（outbound-identity-projection 的 collectScaleupSourceScope）、
+ * scaleup_context 块与 ML 先验（scaleup-deduction-outbound）、第二道规则放大模式（rule-engine-service）、
+ * 外发入口许可门（outbound/scaleup-deduction-license-guard）；值行逐值血缘与 evidence_status='scaleup_basis' 也在建任务时一并写下。
  */
 import { getDatabase } from '../main/database';
 import { settingsRepository } from '../repositories/settings-repository';
@@ -26,6 +28,8 @@ import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import { scaleBasis, scaleBasisMissingError } from './scaleup-service';
 import { scaleupFieldMappingService } from './scaleup-field-mapping-service';
 import { TaskLayerPlacement, layerForBinding, type BoundInfo, type TaskValueLayer } from './task-layer-placement';
+import { recordOrigin } from './data-provenance-service';
+import { SCALEUP_BASIS_LINEAGE_SOURCE_SYSTEM, taskValueEntityType, type TaskValueTable } from './task-value-evidence-service';
 
 export type DeductionBlockCode =
   | 'SCALEUP_PROJECT_NOT_FOUND' | 'SCALEUP_PROJECT_NOT_ACTIVE' | 'SCALEUP_LEVELS_INVALID'
@@ -379,6 +383,18 @@ export class ScaleupDeductionService {
 
       const placement = new TaskLayerPlacement(db, task.id);
       const fieldInfo = db.prepare('SELECT field_name, unit FROM field_dictionary WHERE field_code=?');
+      // V6.8 S4-2b（S4-2a 复核移交①）：每个基准值逐值写一条血缘（来源系统 SCALEUP_BASIS），
+      // 任务详情的证据依据与逐值证据抽屉据此如实显示「放大基准值（非目标装置读数）」，而不是「来源未识别」。
+      // 血缘定位符只记表 / 行 / 列 / 目标级字段码，不带基准任务或起始级字段码。
+      const writeLineage = (table: TaskValueTable, rowId: number, fieldCode: string, column: string, value: number, unit: string | null): void => {
+        recordOrigin({
+          dataClass: 'DERIVED', entityType: taskValueEntityType(table), entityId: String(rowId), fieldCode,
+          valueKind: 'ASSUMED', acquisitionSource: 'INTERNAL', verificationStatus: 'UNVERIFIED', qualityGrade: 'C',
+          sourceSystem: SCALEUP_BASIS_LINEAGE_SOURCE_SYSTEM,
+          sourceLocator: JSON.stringify({ target_table: table, target_row_id: rowId, value_column: column, field_code: fieldCode }),
+          value, unit,
+        }, db);
+      };
       for (const item of plan.carried) {
         const bind = targetBinding(toPc, item.to_field_code);
         if (!bind) throw new ScaleupDeductionError('SCALEUP_TARGET_BINDING_LOST', '目标装置图谱在建任务过程中发生了变化，请重新发起');
@@ -386,19 +402,27 @@ export class ScaleupDeductionService {
         const name = info?.field_name || item.to_field_code;
         const unit = info?.unit ?? null;
         if (item.layer === 'product') {
-          db.prepare(`INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, unit, data_source)
-            VALUES (?,?,?,?,?,?)`).run(task.id, item.to_field_code, name, item.value, unit, SCALEUP_BASIS_DATA_SOURCE);
+          // 产品层的脱敏管线（processLayer5）按 current_value 走策略、actual_value 只是跟随它——
+          // 只写 actual 会让这个字段被当成「没有值」整条屏蔽，基准值根本出不了境（先验里的产品目标也会因此没有可用映射）。
+          // 与文件导入的产品行一致：当前值与实测值取同一个基准值，两列各记一条血缘。
+          const rowId = Number(db.prepare(`INSERT INTO task_product_result_values (task_id, field_code, field_name, current_value_number, actual_value_number, unit, data_source)
+            VALUES (?,?,?,?,?,?,?)`).run(task.id, item.to_field_code, name, item.value, item.value, unit, SCALEUP_BASIS_DATA_SOURCE).lastInsertRowid);
+          writeLineage('task_product_result_values', rowId, item.to_field_code, 'current_value_number', item.value, unit);
+          writeLineage('task_product_result_values', rowId, item.to_field_code, 'actual_value_number', item.value, unit);
         } else if (item.layer === 'stage_result') {
-          db.prepare(`INSERT INTO task_stage_result_values (task_id, task_process_stage_id, result_code, result_name, current_value_number, unit, data_source)
-            VALUES (?,?,?,?,?,?,?)`).run(task.id, placement.sampleStage(), item.to_field_code, name, item.value, unit, SCALEUP_BASIS_DATA_SOURCE);
+          const rowId = Number(db.prepare(`INSERT INTO task_stage_result_values (task_id, task_process_stage_id, result_code, result_name, current_value_number, unit, data_source)
+            VALUES (?,?,?,?,?,?,?)`).run(task.id, placement.sampleStage(), item.to_field_code, name, item.value, unit, SCALEUP_BASIS_DATA_SOURCE).lastInsertRowid);
+          writeLineage('task_stage_result_values', rowId, item.to_field_code, 'current_value_number', item.value, unit);
         } else if (item.layer === 'raw_material') {
           const matId = placement.rawMaterial(bind, '放大基准', '放大推演基准值（非目标装置当前读数）');
-          db.prepare(`INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, unit, is_external_send, data_source)
-            VALUES (?,?,?,?,?,?,?,?)`).run(task.id, matId, item.to_field_code, name, item.value, unit, item.is_external_send, SCALEUP_BASIS_DATA_SOURCE);
+          const rowId = Number(db.prepare(`INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, unit, is_external_send, data_source)
+            VALUES (?,?,?,?,?,?,?,?)`).run(task.id, matId, item.to_field_code, name, item.value, unit, item.is_external_send, SCALEUP_BASIS_DATA_SOURCE).lastInsertRowid);
+          writeLineage('task_raw_material_metric_values', rowId, item.to_field_code, 'value_number', item.value, unit);
         } else {
           const parents = placement.processParents(bind);
-          db.prepare(`INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, unit, is_external_send, actual_value, data_source)
-            VALUES (?,?,?,?,?,?,?,?,?)`).run(task.id, parents.stageId, parents.unitId, item.to_field_code, name, unit, item.is_external_send, item.value, SCALEUP_BASIS_DATA_SOURCE);
+          const rowId = Number(db.prepare(`INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, unit, is_external_send, actual_value, data_source)
+            VALUES (?,?,?,?,?,?,?,?,?)`).run(task.id, parents.stageId, parents.unitId, item.to_field_code, name, unit, item.is_external_send, item.value, SCALEUP_BASIS_DATA_SOURCE).lastInsertRowid);
+          writeLineage('task_process_metric_values', rowId, item.to_field_code, 'actual_value', item.value, unit);
         }
       }
 

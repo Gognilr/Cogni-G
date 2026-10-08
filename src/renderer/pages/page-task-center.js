@@ -741,11 +741,12 @@ window.viewTaskDetail = async function(taskId) {
       '<div class="detail-item"><div class="label">' + window.t('任务状态') + '</div><div class="value"><span class="gw-tag ' + (taskStatusTags[t.task_status] || 'tag-draft') + '"><span class="dot"></span>' + escapeHtml(window.t(taskStatusLabels[t.task_status] || t.task_status)) + '</span></div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('证据依据') + '</div><div class="value">' + (function(){
         var basis = t.value_evidence_basis || {};
-        var labels = { empty: '尚未录入值', file_source: '文件来源', batch_confirmed: '批次确认来源', manual_entry: '手工录入', mixed: '混合来源', unclassified: '来源未识别' };
+        var labels = { empty: '尚未录入值', file_source: '文件来源', batch_confirmed: '批次确认来源', manual_entry: '手工录入', scaleup_basis: '放大基准值（非目标装置读数）', mixed: '混合来源', unclassified: '来源未识别' };
         var label = window.t(labels[basis.basis] || '来源未识别');
         if (basis.basis === 'mixed') {
           label += '（' + window.t('文件') + ' ' + Number(basis.file || 0) + ' · ' + window.t('批次') + ' ' + Number(basis.batch || 0) +
-            ' · ' + window.t('手工') + ' ' + Number(basis.manual || 0) + ' · ' + window.t('未识别') + ' ' + Number(basis.unclassified || 0) + '，' + window.t('个值') + '）';
+            ' · ' + window.t('手工') + ' ' + Number(basis.manual || 0) + ' · ' + window.t('放大基准') + ' ' + Number(basis.scaleup_basis || 0) +
+            ' · ' + window.t('未识别') + ' ' + Number(basis.unclassified || 0) + '，' + window.t('个值') + '）';
         } else if (basis.total > 0) {
           label += '（' + Number(basis.total) + ' ' + window.t('个值') + '）';
         }

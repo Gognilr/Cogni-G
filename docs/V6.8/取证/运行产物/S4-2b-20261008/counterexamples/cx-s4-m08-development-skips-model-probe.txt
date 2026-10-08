@@ -1,0 +1,23 @@
+# cx-s4-m08-development-skips-model-probe
+变异：研发模式不再探测侧车是否真的加载了模型就直接预测
+文件：src/services/scaleup-deduction-outbound.ts（含 tsc 重编译）
+改前[1]：      if (!(await mlBridgeService.isModelLoadedForProcess(fromPc))) {
+改后[1]：      if (false as boolean) {
+门 v68-s4-ml-prior 退出码：1
+    ✓ ④ 生产模式、起始级没有已上岗模型 → 不调 ML（零调用），先验 unavailable，披露「本次无本厂历史数据支撑」，原因码只进 L3
+    ✓ ① 生产模式、起始级有已上岗模型 → 只预测起始级基准工况：任务号 = 基准任务、工况点不覆盖任何字段；区间按放大倍数放宽并带外推标记
+    ✓ ⑤⑥ 先验不写 ml_prediction_results、不覆盖基准任务自己的基线预测、不碰放大任务的预测；recommendation-verifier 零调用（D4）
+    ✓ ② 研发模式用已加载的模型：先验标「研发/演示模型参考，未经本厂回测」，不出现「已上岗 / 已验证」字样；生产模式不带这句
+    ✓ ③ 先验不沿用旧结果：模型被下线后再刷新 → 回到 unavailable，旧预测值不再残留
+    ✓ ⑧ 先验槽位独立：外发主链里刷新函数的返回值不参与 A1 的 mlEvidenceStatus / 第一道规则；放大任务的 A1 仍按目标级工艺判资格
+    ✗ ④ 研发模式、侧车没有加载起始级工艺的模型 → 同样不调预测
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+    ✗ ⑦ ML 失败 / 公式回退 / ML 服务不可达 → failed；先验 OOD → ood（置不可用）；刷新函数都不抛出
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+    ✗ ⑦ 线上全链：先验 failed / ood / unavailable 时分析照样发出（HTTP 桩收到恰好一次请求），先验不改变 A1 的 ML 状态
+      AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  V6.8 S4-2b 放大推演 ML 先验证据：6 通过，3 失败
+预期转红（任一）：④ 研发模式、侧车没有加载 → 是
+sha256 src/services/scaleup-deduction-outbound.ts 改前 b126f86e04cb7eb6400a94ed33cee3a11e5c41c7e983549f015c98932ad19e57 / 还原后 b126f86e04cb7eb6400a94ed33cee3a11e5c41c7e983549f015c98932ad19e57
+sha256 dist/services/scaleup-deduction-outbound.js 改前 b167644f731dd0b497c050252f39c6bd8d20d5b6593fc2586e5fd157d5374593 / 还原后 b167644f731dd0b497c050252f39c6bd8d20d5b6593fc2586e5fd157d5374593
+restored_identical=yes

@@ -29,6 +29,8 @@ import { buildOutboundEnvelope, OutboundSessionBudget, type EnvelopeResult } fro
 import { processOutboundCompletion } from './outbound/outbound-completion-processor';
 import { renderOutboundPrompt, buildOutboundContext, assembleOutboundMessages } from './outbound/outbound-request-builder';
 import { assertNoOutboundIdentityLeaks, listOutboundIdentityMappings } from './outbound/outbound-identity-projection';
+import { assertScaleupDeductionLicense, SCALEUP_DEDUCTION_LICENSE_REASON } from './outbound/scaleup-deduction-license-guard';
+import { refreshScaleupMlPrior } from './scaleup-deduction-outbound';
 import { inspectOutboundPolicyCoverage } from './outbound/outbound-policy-coverage';
 import {
   OutboundPreviewRejectedError,
@@ -681,6 +683,22 @@ export class ExternalModelCallService {
       };
     };
 
+    // V6.8 S4-2b（S4 方案 §3.4）：放大推演任务的外发入口许可门。建任务时过的是 scaleup 通道的许可门，
+    // 任务建出后许可证降档（不再含 scaleup）或过期，已建任务仍可从通用分析入口发出去——这里在任何
+    // ML / 脱敏 / 网络动作之前再过一次同口径的门（直连与队列都经过本函数；离线导出在 cdp-export-service 里同样过门）。
+    try {
+      assertScaleupDeductionLicense(task.task_type);
+    } catch (licenseErr) {
+      return stopForMissingDecisionEvidence({
+        state: 'blocked',
+        reasonCode: SCALEUP_DEDUCTION_LICENSE_REASON,
+        message: (licenseErr as Error).message,
+        mlStatus: mlEvidenceStatus,
+        ruleStatus: 'skipped',
+        missingEvidence: ['scaleup_license'],
+      });
+    }
+
     // 注：外发确认（outbound_permission）门禁已下移到「GD-3 provider 路由」之后，
     // 仅对云端路径强制；本地路径数据不出本机，无需外发确认（见下方 isLocalProvider 分支）。
 
@@ -785,6 +803,14 @@ export class ExternalModelCallService {
     // P1-4：renderTemplate 已下移到 desensitize 之后（约束界值脱敏依赖脱敏阶段写入的
     // task_field_mappings 仿射参数，且需知 isLocalProvider 决定云端脱敏/本地明文）。
     let renderedPrompt: RenderedPrompt;
+
+    // V6.8 S4-2b（S4 方案 §3.5）：放大推演任务的 ML 先验证据——构造上下文之前先（异步）刷新一次，
+    // 因为 taskContextBuilder.build 是同步的、先验可能要等侧车。只有起始级工艺有已上岗模型才会真的调 ML，
+    // 且只预测起始级基准工况；没有模型 / 离线 / OOD 时先验缺省，**永不阻断**分析，也不碰下面 A1 主链的 ML 状态。
+    // 函数本身不抛出；这里仍兜一层，防止可选先验把整次分析拖垮。
+    if (task.task_type === TaskType.SCALE_UP_DEDUCTION) {
+      try { await refreshScaleupMlPrior(taskId); } catch (priorErr) { log.warn(`[ml-prior] 先验刷新失败（不阻断）:: ${(priorErr as Error).message}`); }
+    }
 
     const contextPackage = taskContextBuilder.build(taskDetail);
 

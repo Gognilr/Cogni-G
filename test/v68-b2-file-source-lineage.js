@@ -196,7 +196,7 @@ async function main() {
     assert.ok(manualTrace.roots.some(row => row.acquisitionSource === 'FILE'), '手工修改抽屉必须能追溯回原文件行');
     const detailAfterManual = processRepository.getTaskDetail(taskId);
     assert.deepStrictEqual(detailAfterManual.task.value_evidence_basis,
-      { basis: 'mixed', total: 4, file: 3, batch: 0, manual: 1, unclassified: 0 },
+      { basis: 'mixed', total: 4, file: 3, batch: 0, manual: 1, scaleup_basis: 0, unclassified: 0 },
       '文件导入后改一格应按当前四个非空值显示混合来源和逐类计数');
     assert.strictEqual(detailAfterManual.process_metric_values.find(row => row.id === metricId).evidence_state,
       'manual_modified', '被改的任务值徽标必须显示已手工修改');
@@ -262,7 +262,7 @@ async function main() {
     await processHandlers.product({ sender: { id: 1 } }, manualProductId, { actual_value_number: 8 });
     const manualTaskDetail = processRepository.getTaskDetail(manualTaskId);
     assert.deepStrictEqual(manualTaskDetail.task.value_evidence_basis,
-      { basis: 'manual_entry', total: 4, file: 0, batch: 0, manual: 4, unclassified: 0 },
+      { basis: 'manual_entry', total: 4, file: 0, batch: 0, manual: 4, scaleup_basis: 0, unclassified: 0 },
       '空任务四层逐格填值后应显示纯手工来源和真实值数量');
     for (const [rows, rowId] of [
       [manualTaskDetail.raw_material_metrics, manualRawId],

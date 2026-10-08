@@ -175,9 +175,14 @@ export class TaskRepository {
     }
     // 文件来源是任务的证据分类；实际文件与逐值血缘由后续导入流程写入。
     // 批次来源则必须已经通过上方的存在性、确认态和工艺一致性校验。
-    const evidenceStatus = runtimeMode === 'PRODUCTION'
-      ? (productionBatchId ? 'batch_confirmed' : 'file_source')
-      : null;
+    // V6.8 S4-2b（S4-2a 复核移交①）：放大推演任务的值是「起始规模基准值贴着目标级字段名」，既不是文件来源也不是批次来源，
+    // 不论运行模式一律标 scaleup_basis——它不会被当成文件来源任务进批次事后对齐（那里按 file_source 取候选），
+    // 任务详情的证据依据如实显示「放大基准值（非目标装置读数）」。
+    const evidenceStatus = params.task_type === TaskType.SCALE_UP_DEDUCTION
+      ? 'scaleup_basis'
+      : runtimeMode === 'PRODUCTION'
+        ? (productionBatchId ? 'batch_confirmed' : 'file_source')
+        : null;
     const businessTime = this.resolveBusinessTime(params.business_at);
     const now = businessTime.toISOString();
 

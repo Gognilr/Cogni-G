@@ -375,6 +375,16 @@ export class TaskContextBuilder {
           deviation_summary: t.constraint_summary,
         };
         break;
+      case TaskType.SCALE_UP_DEDUCTION: {
+        // V6.8 S4-2b（S4 方案 §3.1）：放大推演任务的出境块（脱敏前）。只含本地写死的目的句、放大倍数（比值）、
+        // 外推标记、π 相似度（量纲名 + 比值）、ML 先验与机理校核结论；绝对放大依据、basis_key、起始级标识一概不进。
+        // 块里的数值由脱敏管线 processScaleupContext 按目标级字段的线性映射变换，取不到变换整条剔除。
+        // 惰性 require：scaleup-service 反向依赖本文件，直接 import 会成环。
+        const { buildScaleupContextBlock } = require('./scaleup-deduction-outbound') as typeof import('./scaleup-deduction-outbound');
+        const scaleupContext = buildScaleupContextBlock(t.id);
+        if (scaleupContext) (contextPkg as unknown as Record<string, unknown>).scaleup_context = scaleupContext;
+        break;
+      }
     }
 
     // P0-A3：工况相位上下文（与 ML 训练侧 ml:trainFromArchived 严格同列名：

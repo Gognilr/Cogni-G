@@ -1,0 +1,25 @@
+# cx-s4-l02-guard-never-throws
+变异：许可门函数恒放行
+文件：src/services/outbound/scaleup-deduction-license-guard.ts（含 tsc 重编译）
+改前[1]：  if (!isScaleupDeductionTaskType(taskType)) return;⏎  licenseService.requireFeatureIfLicensed('scaleup');
+改后[1]：  if (true as boolean) return;⏎  licenseService.requireFeatureIfLicensed('scaleup');
+门 v68-s4-license-guard 退出码：1
+    ✓ ① 含 scaleup 键的许可证（打包版 · 正式模式）：可建可发——建任务通道放行，外发请求真正发出（HTTP 桩收到 1 次）
+    ✓ ④ 开发 / 测试 / 沙盘（无证，非打包版或非正式模式）沿用现有口径放行：建与发都不被这道门拦
+    ✓ ③ 有证但不含 scaleup：建任务通道也被拒
+    ✓ ⑥ 其它任务类型不受这道门影响：同一降档 / 无证状态下，普通孪生任务照常发出
+    ✗ ① 无证 ∧ 打包版 ∧ 正式模式：建任务被拒（零写入）；已建的放大推演任务外发同样被拒（零外发 / 零 ML / 零脱敏映射）
+      AssertionError [ERR_ASSERTION]: 无证打包正式：错误带原因码：模型已返回响应，但本次内容未能解析出任何可用的结构化建议（已自动纠正并重试仍失败）。任务不会进入待决策，请点击「重试」重新调用；若反复出现，请检查 Prompt 模板格式要求或更换模型。
+    ✗ ② 已建任务后许可证降档（有证但不含 scaleup）：外发被拒——零外发 / 零 ML / 零脱敏映射，审计留痕
+      AssertionError [ERR_ASSERTION]: 降档：错误带原因码：模型已返回响应，但本次内容未能解析出任何可用的结构化建议（已自动纠正并重试仍失败）。任务不会进入待决策，请点击「重试」重新调用；若反复出现，请检查 Prompt 模板格式要求或更换模型。
+    ✗ ④ 许可证硬过期 ∧ 打包版：外发被拒（过期不是演示态）；同一过期状态在非打包版仍放行
+      AssertionError [ERR_ASSERTION]: 过期打包：错误带原因码：模型已返回响应，但本次内容未能解析出任何可用的结构化建议（已自动纠正并重试仍失败）。任务不会进入待决策，请点击「重试」重新调用；若反复出现，请检查 Prompt 模板格式要求或更换模型。
+    ✗ ⑤ 离线包导出同样是一次外发：降档 / 打包版无证时拒绝，且不落文件、不写导出日志
+      AssertionError [ERR_ASSERTION]: 应拒绝
+    ✗ 结构：许可门在 callExternalModel 里先于图谱 / ML / 脱敏等一切动作；离线导出在 buildPayload 开头；判据与 scaleup 通道同一个（requireFeatureIfLicensed(scaleup)）
+      AssertionError [ERR_ASSERTION]: The input did not match the regular expression /isScaleupDeductionTaskType\(taskType\)/. Input:
+  V6.8 S4-2b 放大推演许可门：4 通过，5 失败
+预期转红（任一）：② 已建任务后许可证降档 → 是
+sha256 src/services/outbound/scaleup-deduction-license-guard.ts 改前 c2da5b2959f73c273f48d50d2600481c7c94d205bd3233f8d3ae1f2cfe023d45 / 还原后 c2da5b2959f73c273f48d50d2600481c7c94d205bd3233f8d3ae1f2cfe023d45
+sha256 dist/services/outbound/scaleup-deduction-license-guard.js 改前 5013d8557711637ae360deee45324787b557acd65c01769340d0544d08351ad3 / 还原后 5013d8557711637ae360deee45324787b557acd65c01769340d0544d08351ad3
+restored_identical=yes
