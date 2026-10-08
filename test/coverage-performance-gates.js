@@ -102,6 +102,11 @@ assert(
   qualityGates.indexOf('npm run test:v63-q1-online-ml-gate') < qualityGates.indexOf('npm run test:v63-q1-performance-boundary'),
   'online ML gate must run before performance boundary',
 );
+// V6.8 S4-2b 复核：Windows cmd 单条命令上限 8191 字符，超了 npm 只报「The command line is too long.」、整条链一项不跑。
+// 链太长就拆成子脚本（如 test:quality-gates → test:quality-gates-v68），不要等到 verify 里才炸。
+for (const [name, body] of Object.entries(pkg.scripts)) {
+  assert(body.length <= 8000, `package.json 脚本 ${name} 长 ${body.length} 字符，超过 Windows 命令行安全上限 8000，请拆成子脚本`);
+}
 assert.strictEqual(pkg.scripts['coverage:gate'], 'node scripts/coverage-gate.js');
 assert.strictEqual(pkg.scripts['performance:gate'], 'node scripts/performance-gate.js');
 assert.strictEqual(pkg.scripts['test:v63-q1-performance-boundary'], 'node test/v63-q1-performance-boundary.js');
