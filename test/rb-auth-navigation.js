@@ -139,7 +139,7 @@ function testNavigationAndViewport() {
     assert(/\stabindex="0"/.test(item), `导航缺 tabindex=0: ${item}`);
   }
   assert(/event\.key !== 'Enter' && event\.key !== ' '/.test(app), '导航必须支持 Enter/Space');
-  assert(/setNavItemVisibility\(item,\s*roleVisible && sandboxVisible\)/.test(app));
+  assert(/setNavItemVisibility\(item,\s*roleVisible && sandboxVisible && isNavItemProfileVisible\(item\)\)/.test(app));
   assert(/setNavItemVisibility\(el,\s*isPageAllowedForCurrentRole\(page\)\)/.test(app));
   assert(/item\.setAttribute\('tabindex', visible \? '0' : '-1'\)/.test(app));
   assert(/item\.setAttribute\('aria-current', 'page'\)/.test(app));

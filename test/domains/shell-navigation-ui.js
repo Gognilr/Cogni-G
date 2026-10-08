@@ -154,7 +154,7 @@ async function runShellNavigationUi({
       { title: '工艺资产', pages: ['page-process-graph', 'page-rules-center', 'page-experience-center', 'page-case-review'] },
       { title: '推演工具', pages: ['page-economics-center', 'page-scaleup-center'] },
       // V6.0 G3c：治理与监控组新增「配置变更集」入口（规则/极值/分级/账套变更工作流），基线 13→14。
-      { title: '治理与监控', pages: ['page-ml-monitor', 'page-audit-center', 'page-config-changeset', 'page-training-center'] },
+      { title: '治理与监控', pages: ['page-ml-monitor', 'page-audit-center', 'page-config-changeset', 'page-training-center'] },   // V6.8 S3-4 复核 R1：模型治理仅受控档显示（data-profile-gate），静态 DOM 里仍在，基线 14
     ];
     const EXPECTED_LABELS = {
       'page-data-gateway': '数据接入', 'page-task-center': '分析任务', 'page-decision-center': '决策分析',
@@ -171,7 +171,7 @@ async function runShellNavigationUi({
       'page-config-changeset',
     ];
 
-    await t('SE4A-1 侧栏共 14 个业务 nav-item（不含驾驶舱），page id 集合与基线完全一致（防静默增删）', () => {
+    await t('SE4A-1 侧栏共 14 个业务 nav-item（不含驾驶舱），page id 集合与基线完全一致（防静默增删；模型治理仅受控档显示，见下条）', () => {
       const ids = [...navMenuBlock.matchAll(/class="nav-item[^"]*"[^>]*data-page="([^"]+)"/g)].map(m => m[1])
         .filter(id => id !== 'page-dashboard');
       assert(ids.length === 14, `业务 nav-item 应为 14 个，实际 ${ids.length}`);
@@ -220,10 +220,11 @@ async function runShellNavigationUi({
       }
     });
 
-    await t('SE4A-6 两处指定改名：反馈结果中心→反馈与验证、ML 服务监控中心→模型治理', () => {
+    await t('SE4A-6 反馈结果中心→反馈与验证；模型治理 nav-item 挂 data-profile-gate="controlled" 且默认隐藏（单机档不显示，档位显隐由 v68-s3-4-engine-card 实跑）', () => {
       assert(/data-page="page-feedback-center"[^]*?反馈与验证/.test(navMenuBlock), '"反馈结果"未改名为"反馈与验证"');
       assert(/'page-feedback-center':\s*'反馈与验证'/.test(appSrc), 'pageTitles 中反馈结果中心未改名');
-      assert(/data-page="page-ml-monitor"[^]*?模型治理/.test(navMenuBlock), '"ML 服务监控"未改名为"模型治理"');
+      assert(/data-page="page-ml-monitor"[^>]*data-profile-gate="controlled"[^>]*style="display:none"[^]*?模型治理/.test(navMenuBlock), '模型治理必须是默认隐藏、仅受控档显示的 nav-item');
+      assert(/id="page-ml-monitor"/.test(htmlSrc), '模型治理页面容器暂留');
       assert(/'page-ml-monitor':\s*'模型治理'/.test(appSrc), 'pageTitles 中 ML 服务监控中心未改名');
     });
 

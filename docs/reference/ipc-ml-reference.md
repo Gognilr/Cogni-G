@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-10-08T00:27:43.778Z
-- 命名空间：87　preload 方法：582　handler：744　ML 端点：36
+- 生成时间：2026-10-08T15:31:35.594Z
+- 命名空间：87　preload 方法：587　handler：749　ML 端点：36
 
 ## 一、IPC 通道（window.api）
 
@@ -586,6 +586,7 @@
 | `ml.buildExe` | `ml:buildExe` | — | raw_or_unknown |
 | `ml.clearData` | `ml:clearData` | `processCode?` | raw_or_unknown |
 | `ml.driftStatus` | `ml:driftStatus` | `context`, `processCode?` | raw_or_unknown |
+| `ml.engineStatus` | `mlEngine:status` | `process_code` | ipc_result |
 | `ml.exportTemplate` | `ml:exportTemplate` | `processCode?` | raw_or_unknown |
 | `ml.findSimilarArchived` | `ml:findSimilarArchived` | `taskId`, `topN?` | ipc_result |
 | `ml.getBundleStatus` | `ml:getBundleStatus` | — | raw_or_unknown |
@@ -901,8 +902,11 @@
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
 | `scaleupDeduction.assess` | `scaleupDeduction:assess` | `params` | ipc_result |
+| `scaleupDeduction.basisTasks` | `scaleupDeduction:basisTasks` | `params` | ipc_result |
 | `scaleupDeduction.create` | `scaleupDeduction:create` | `params`, `token?` | ipc_result |
+| `scaleupDeduction.exportReport` | `scaleupDeduction:exportReport` | `params` | ipc_result |
 | `scaleupDeduction.list` | `scaleupDeduction:list` | `params` | ipc_result |
+| `scaleupDeduction.report` | `scaleupDeduction:report` | `params` | ipc_result |
 
 ### `setting.*`
 
@@ -922,6 +926,7 @@
 | `settingsControl.getCorpusQualityWeights` | `settingsControl:getCorpusQualityWeights` | — | ipc_result |
 | `settingsControl.getNodeCodeRule` | `settingsControl:getNodeCodeRule` | — | ipc_result |
 | `settingsControl.getPreference` | `settingsControl:getPreference` | `key` | ipc_result |
+| `settingsControl.getSecurityProfile` | `settingsControl:getSecurityProfile` | — | ipc_result |
 | `settingsControl.listPreferences` | `settingsControl:listPreferences` | — | ipc_result |
 | `settingsControl.setBackupPolicy` | `settingsControl:setBackupPolicy` | `p` | ipc_result |
 | `settingsControl.setCanaryMode` | `settingsControl:setCanaryMode` | `mode`, `capabilityToken` | ipc_result |

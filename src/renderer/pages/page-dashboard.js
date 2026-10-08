@@ -149,6 +149,7 @@ async function _loadDashboard() {
     ['sceneRaw', function () { return window.api.dashboard.sceneSummary(); }],
     ['startup', _fetchStartupState],
     ['graphReady', _fetchGraphReadiness],
+    ['engine', _fetchEngineStatus],
   ];
   var results = await Promise.allSettled(FETCHES.map(function (entry) { return entry[1](); }));
   var d = {};
@@ -177,7 +178,9 @@ async function _loadDashboard() {
   body.innerHTML =
     '<div class="dash-grid">' +
       _startupChecklistCard(d.startup, isOperator) +
-      _graphReadinessLine(graphReady) +
+      // 两张一行式卡片收进同一个网格子项：.dash-grid 的行模板按固定子项数设计（minmax(0,1fr) 落在第 3 行），
+      // 多出一个并列子项会把引擎卡挤进 1fr 行而被压成 0 高度、压在 KPI 条底下。
+      _dashTopLines(_graphReadinessLine(graphReady) + _engineCard(d.engine)) +
       _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) +
       _pipelineCard(tasks) +
       '<div class="dash-main-area">' +
@@ -320,7 +323,7 @@ window.dashFreezeCapabilityThreshold = async function (capabilityKey) {
     return;
   }
   if (typeof window.mlFreezeThresholds !== 'function') {
-    showToast(t('门槛冻结入口尚未加载，请切到「模型治理」页后重试'), 'error');
+    showToast(t('门槛冻结入口尚未加载，请刷新后重试'), 'error');
     return;
   }
   window.mlFreezeThresholds(active.id, capabilityKey, item.productionDimensions || null, item.runnableMinimum);
@@ -515,7 +518,7 @@ function _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
       'switchPage(\'page-decision-center\')') +
     _si('AI 引擎健康度',
       '<span style="color:' + aiColor + '">' + escapeHtml(aiState) + '</span>',
-      '', 'switchPage(\'page-ml-monitor\')') +
+      '', '') +
     _si('外发算力额度',
       '<span style="color:' + budColor + '">' + escapeHtml(budVal) + '</span>',
       '', '') +
@@ -554,7 +557,7 @@ function _kpiRow(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
   // 3) AI 引擎健康度
   var aiState, aiColor, aiSub;
   if (!mlHealth) { aiState = '—'; aiColor = 'var(--text-muted)'; aiSub = t('服务离线'); }
-  else if (!mlHealth.healthy) { aiState = t('离线'); aiColor = 'var(--text-muted)'; aiSub = t('点击查看 ML 监控'); }
+  else if (!mlHealth.healthy) { aiState = t('离线'); aiColor = 'var(--text-muted)'; aiSub = t('服务离线'); }
   else {
     var highNovelty = driftSt && driftSt.ok && driftSt.overall_novelty === 'high';
     if (highNovelty) { aiState = 'WARN'; aiColor = 'var(--warning)'; aiSub = t('当前输入相对训练分布新颖度较高'); }
@@ -563,8 +566,7 @@ function _kpiRow(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
   var c3 = _kpiCard(
     t('AI 分析引擎健康度'),
     '<span style="color:' + aiColor + '">' + escapeHtml(aiState) + '</span>', '',
-    '<span class="dash-kpi-sub" style="color:' + aiColor + '">' + escapeHtml(aiSub) + '</span>',
-    'page-ml-monitor'
+    '<span class="dash-kpi-sub" style="color:' + aiColor + '">' + escapeHtml(aiSub) + '</span>'
   );
 
   // 4) 外发算力额度
@@ -892,7 +894,7 @@ function _riskCard(pendingDec, pendingFb, draftRules, driftSt, modeStats) {
   if (driftSt && driftSt.ok && driftSt.overall_novelty === 'high') {
     html += '<div class="dash-risk-row" style="border-left-color:var(--danger)">' +
       '<span class="dash-risk-label">' + t('数据质量告警：当前输入相对训练分布新颖度较高') + '</span>' +
-      '<span style="font-size:calc(12px * var(--font-scale));color:var(--danger);font-weight:600;cursor:pointer" ' + gwAction('dash.switchPage', 'page-ml-monitor') + '>' + t('建议复核近期数据') + '</span>' +
+      '<span style="font-size:calc(12px * var(--font-scale));color:var(--danger);font-weight:600">' + t('建议复核近期数据') + '</span>' +
     '</div>';
   }
 
@@ -1000,6 +1002,152 @@ async function _fetchStartupState() {
     return Promise.resolve().then(job[1]).then(function (r) { state[job[0]] = job[2](r); }).catch(function () { state[job[0]] = false; });
   }));
   return state;
+}
+
+// ── V6.8 S3-4（R18）：「本厂数据引擎」只读卡 ──────────────────────────────────────
+// 驾驶舱唯一的模型状态入口（模型治理页已撤出导航）。**无按钮**：引擎全自动，人只看不点。
+// 数据来自主进程 mlEngine:status（S3-c 的 ml_engine_state / ml_engine_runs + 在岗模型 + 冷启动计数）。
+// 文案只按 phase 与原因码映射成人话；引擎自己写的 reason_text 带窗口号、字段编码，属审计口径，不上卡片。
+function _engineReasonText(code) {
+  switch (code) {
+    case 'ML_ENGINE_NO_REPEATABILITY': return t('化验室还没给出该工艺目标指标的重复性，无法确定精度门槛');
+    case 'ML_ENGINE_TRAINING_BLOCKED': return t('样本没有通过训练前的准入检查');
+    case 'ML_ENGINE_NO_TRAINING_RUN': return t('这一轮没有产生训练结果');
+    case 'ML_ENGINE_TRAINING_FAILED': return t('训练没有成功');
+    case 'ML_ENGINE_REGISTER_BLOCKED': return t('训练出的候选模型未能登记');
+    case 'ML_ENGINE_FREEZE_REFUSED': return t('候选模型的验证门槛未能锁定');
+    case 'ML_ENGINE_ABS_ERROR_P95_MISSING': return t('样本量不足，评估不出预测误差');
+    case 'ML_ENGINE_NO_FROZEN_THRESHOLDS': return t('候选模型缺少验证门槛');
+    case 'ENGINE_UNEXPECTED_ERROR': return t('引擎遇到意外情况，数据更新后会自动重试');
+    case 'SHADOW_ACCUMULATING': return t('真实任务的比对观测还不够');
+    case 'SHADOW_NO_OOD_JUDGEMENT': return t('比对观测里还缺少「是否超出应用范围」的判定');
+    case 'QUALIFICATION_NOT_MET': return t('验证指标暂未达到上岗门槛，会继续观察');
+    case 'ML_FEATURE_SCHEMA_DRIFT': return t('数据口径发生了变化');
+    case 'COVERAGE_BELOW_THRESHOLD': return t('预测区间的实际覆盖率低于门槛');
+    default: return '';
+  }
+}
+// 这些原因码是正常推进，不当作「为什么还没上岗」的阻碍说明
+var _ENGINE_PLAIN_CODES = { ACCUMULATING: 1, SHADOW_STARTED: 1, ACTIVATED: 1 };
+
+async function _fetchEngineStatus() {
+  var pr = await window.api.graph.listProcesses();
+  var list = (pr && pr.ok && Array.isArray(pr.data)) ? pr.data : (Array.isArray(pr) ? pr : []);
+  var out = [];
+  for (var i = 0; i < list.length && i < 6; i++) {
+    var p = list[i] || {};
+    var code = typeof p === 'string' ? p : (p.process_code || '');
+    if (!code) continue;
+    try {
+      var r = await window.api.ml.engineStatus(code);
+      if (r && r.ok && r.data) out.push({ process_code: code, process_name: (typeof p === 'object' && (p.process_name || p.name)) || code, data: r.data });
+    } catch (e) { /* 单个工艺读不到：不显示该行 */ }
+  }
+  return out;
+}
+
+function _engineTime(iso) {
+  var s = String(iso || '');
+  return s ? s.slice(0, 16).replace('T', ' ') : '';
+}
+
+// 一个工艺的卡片内容：{ tagClass, headline, lines[] }。纯函数，门直接断言它。
+window.dashEngineCardModel = function (st) {
+  st = st || {};
+  var phase = st.phase || 'NOT_STARTED';
+  var lines = [];
+  var tagClass = 'tag-draft';
+  var headline;
+  var prog = st.progress && st.progress.required > 0 ? st.progress : null;
+  // V6.8 S3-4 复核 R1：档位缺省按受控档（与服务端同口径 fail-closed）
+  var controlled = st.security_profile !== 'single_user';
+  var reasonCode = st.reason_code || (st.last_run && st.last_run.reason_code) || null;
+  var reasonText = (reasonCode && !_ENGINE_PLAIN_CODES[reasonCode]) ? _engineReasonText(reasonCode) : '';
+
+  if (phase === 'QUALIFIED') {
+    tagClass = 'tag-success';
+    headline = t('已上岗');
+    var am = st.active_model || {};
+    lines.push(t('正式分析正在引用本厂模型 {v}', { v: am.model_version || '' }) + (am.activated_at ? t('，{d} 起生效', { d: _engineTime(am.activated_at) }) : ''));
+    if (st.candidate_in_shadow) lines.push(t('新版本模型正在影子期验证，通过后会自动替换，期间不影响正式分析'));
+  } else if (phase === 'TRAINING') {
+    tagClass = 'tag-calling';
+    headline = t('训练中');
+    lines.push(t('引擎正在整理本厂样本并训练，完成后结果会显示在这里，无需操作'));
+  } else if (phase === 'SHADOW') {
+    tagClass = 'tag-warning';
+    headline = t('影子期验证中');
+    lines.push(t('候选模型已训练完成，正在用真实任务悄悄比对，不影响正式分析'));
+    if (prog) lines.push(t('已验证 {cur} / {req} 条', { cur: prog.current, req: prog.required }));
+    if (reasonText) lines.push(t('还差：{r}', { r: reasonText }));
+  } else if (phase === 'ACCUMULATING') {
+    headline = t('积累数据中');
+    if (prog) lines.push(t('已有 {cur} / {req} 条可配对样本，数据够了会自动开始训练', { cur: prog.current, req: prog.required }));
+    else lines.push(t('本厂数据还在积累，够了会自动开始训练'));
+    if (reasonText) lines.push(t('还差：{r}', { r: reasonText }));
+  } else if (phase === 'FAILED') {
+    tagClass = 'tag-danger';
+    headline = t('上一轮未通过');
+    lines.push(t('本厂模型暂时没有上岗，分析按「本次无本厂历史数据支撑」披露'));
+    lines.push(reasonText ? t('原因：{r}', { r: reasonText }) : t('原因已记入审计日志'));
+  } else if (phase === 'RETIRED') {
+    tagClass = 'tag-danger';
+    headline = t('已退回');
+    lines.push(t('原先上岗的本厂模型已自动退回，分析暂时回到「本次无本厂历史数据支撑」；数据够了会自动重新训练'));
+    if (reasonText) lines.push(t('原因：{r}', { r: reasonText }));
+  } else {
+    headline = t('未开始');
+    if (controlled) lines.push(t('受控档不自动训练，模型由管理员在「模型治理」里人工治理'));
+    else lines.push(st.engine_enabled === false
+      ? t('当前使用方式下，数据引擎不会自动运行')
+      : t('还没有可用于训练的本厂数据；导入历史数据和化验结果后，引擎会自动开始'));
+  }
+  if (controlled && phase !== 'NOT_STARTED') lines.push(t('受控档不自动训练，模型由管理员在「模型治理」里人工治理'));
+
+  if (st.paired_sample_count != null && phase !== 'QUALIFIED') {
+    lines.push(t('已配对样本 {n} 条', { n: st.paired_sample_count }) + (st.paired_batch_count != null ? t('，覆盖 {b} 个批次', { b: st.paired_batch_count }) : ''));
+  }
+  var last = st.last_run;
+  if (last && last.status && phase !== 'TRAINING') {
+    var resultText = last.status === 'SUCCEEDED' ? t('正常完成')
+      : last.status === 'INTERRUPTED' ? t('中途被打断，下次会自动重来')
+      : last.status === 'SKIPPED' ? t('本环境未运行')
+      : t('未完成');
+    var when = _engineTime(last.finished_at || st.updated_at);
+    lines.push(t('上一轮：{r}', { r: resultText }) + (when ? ' · ' + when : ''));
+  }
+  return { tagClass: tagClass, headline: headline, lines: lines, controlled: controlled };
+};
+
+function _dashTopLines(innerHtml) {
+  return innerHtml ? '<div id="dashTopLines">' + innerHtml + '</div>' : '';
+}
+
+function _engineCard(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return '';
+  var rows = entries.map(function (entry) {
+    var m = window.dashEngineCardModel(entry.data);
+    var name = escapeHtml(String(entry.process_name || entry.process_code || ''));
+    return '<div style="padding:6px 0;border-top:1px solid var(--border)">' +
+      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:2px">' +
+        '<span style="font-weight:600">' + name + '</span>' +
+        '<span class="gw-tag ' + escapeHtml(m.tagClass) + '">' + escapeHtml(m.headline) + '</span>' +
+      '</div>' +
+      m.lines.map(function (line) {
+        return '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(line) + '</div>';
+      }).join('') +
+    '</div>';
+  }).join('');
+  // 受控档的卡上允许有且只有这一个导航按钮（受控档不跑引擎，模型只能去模型治理人工治理）；单机档的卡保持无按钮
+  var anyControlled = entries.some(function (entry) { return window.dashEngineCardModel(entry.data).controlled; });
+  var govButton = anyControlled
+    ? '<div style="margin-bottom:4px"><button class="btn btn-outline btn-sm" ' + gwAction('dash.openModelGovernance') + '>' + escapeHtml(t('打开模型治理')) + ' →</button></div>'
+    : '';
+  return '<div class="gw-card" id="dashEngineCard" style="padding:10px 14px;margin-bottom:10px;font-size:calc(13px * var(--font-scale))">' +
+    '<div style="font-weight:600;margin-bottom:4px">' + escapeHtml(t('本厂数据引擎')) + '</div>' +
+    '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale));margin-bottom:4px">' +
+      escapeHtml(t('引擎在后台用本厂真实数据自动训练、验证并上岗模型，这里只显示进展，不需要操作')) + '</div>' +
+    govButton + rows + '</div>';
 }
 
 // ── V6.8 S3-7：一行「图谱可用于分析」──────────────────────────────────────────
@@ -1217,7 +1365,7 @@ function _capabilityCard(capData) {
             // model_qualification 有入口，另外 7 项被指向一个不存在的按钮。
             (!productionReady && needsThreshold
               ? '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))" ' + gwAction('dash.freezeCapabilityThreshold', item.key) + '>' + escapeHtml(t('预声明门槛')) + ' →</button>'
-              : (!productionReady
+              : (!productionReady && (((firstAction && firstAction.page) || item.gotoPage) !== 'page-ml-monitor' || window.__securityProfile !== 'single_user')   // S3-4：单机档模型治理已撤出导航，不向它发跳转按钮；受控档仍给
                 ? '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))" ' + gwAction('dash.switchPage', (firstAction && firstAction.page) || item.gotoPage) + '>' + escapeHtml(t((firstAction && firstAction.label) || '补齐证据')) + ' →</button>'
                 : '')) +
           '</div>' +
@@ -1252,6 +1400,8 @@ gwRegisterActions({
   },
 
   'dash.switchPage':          function (page) { switchPage(page); },
+  // V6.8 S3-4 复核 R1：受控档引擎卡上唯一的导航按钮
+  'dash.openModelGovernance': function () { switchPage('page-ml-monitor'); },
   // V6.7 J64：能力就绪度详情（8 项三态）。此前那张卡是死代码，进不了 DOM。
   'dash.openCapabilityDetail': function () { window.dashOpenCapabilityDetail(); },
   // V6.7 J69：就地冻结该能力的生产门槛（8 项全部可冻，不再只有 model_qualification）。

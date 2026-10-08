@@ -1,0 +1,44 @@
+# cx-s3-4-21-nav-restored
+变异：侧栏模型治理项去掉档位门与默认隐藏：变回无条件入口
+文件：src/renderer/index.html
+改前[1]：data-page="page-ml-monitor" data-profile-gate="controlled" role="link" tabindex="0" style="display:none">
+改后[1]：data-page="page-ml-monitor" role="link" tabindex="0">
+门 s3-4 退出码：1
+    ✓ ① 未开始：无状态行、无运行、无在岗模型；环境不跑引擎时同样是未开始但带 engine_enabled=false
+    ✓ ① 积累中：状态行 ACCUMULATING 12/30 → phase ACCUMULATING，进度原样带出；上一轮结果取最近一条已结束运行
+    ✓ ① 训练中：该工艺有一条 RUNNING 运行 → phase TRAINING（压过状态行），结束后回到状态行的阶段
+    ✓ ① 影子期：状态行 SHADOW 4/10 且尚无在岗模型 → phase SHADOW
+    ✓ ① 已上岗：注册表有 active 模型 → phase QUALIFIED 并带版本与生效时间；另有候选在影子期要标出
+    ✓ ① 退回：状态行 RETIRED 且已无在岗模型 → phase RETIRED；状态行写着 QUALIFIED 但在岗模型已不在 → 不虚报已上岗
+    ✓ ① 未通过：状态行 FAILED → phase FAILED，原因码取自最近运行
+    ✓ ① 状态源不外带引擎自己的原文（reason_text 带窗口号 / 字段编码，属审计口径）
+    ✓ ② 未开始：引擎会跑 → 「导入数据后自动开始」；环境不跑引擎 → 另一句，两句不同
+    ✓ ② 积累中：进度「已有 12 / 30 条」「已配对样本 N 条」来自状态源
+    ✓ ② 训练中：只说在训练、无需操作；不叠加「上一轮」
+    ✓ ② 影子期：「已验证 4 / 10 条」＋还差什么（比对观测不够）
+    ✓ ② 已上岗：说明在用哪个版本、几号起生效；有新候选在影子期要说；已上岗不再写「已配对样本」
+    ✓ ② 退回：说明已自动退回、分析回到「本次无本厂历史数据支撑」、会自动重训，原因译成人话
+    ✓ ② 未通过：说明没有上岗＋原因译成人话（化验室没给重复性）
+    ✓ ③ 七种状态的卡片：无按钮 / 无 data-act / 无输入控件，不露任何内部标识
+    ✓ ③ 未知原因码不回显（只说「已记入审计日志」）；引擎原文里的窗口号 / 字段编码不上卡片
+    ✓ ③ 原因码映射表覆盖编排器写得出的全部失败 / 退回原因（新增原因码而卡片不会说人话 → 红）
+    ✓ ④ 只有一条 mlEngine:status 通道（读），带登录与工艺范围校验；preload 只暴露 engineStatus
+    ✓ ⑤ 单机档：侧栏没有模型治理入口（其余入口照常）
+    ✓ ⑤ 受控档：侧栏有模型治理入口且可达（管理员可见、nav-item 未隐藏）；操作员仍被角色闸挡住
+    ✓ ⑤ 档位读不到（抛错 / ok:false / 空数据 / 未知值 / null）→ 按受控档显示（fail-closed）
+    ✓ ⑤ 驾驶舱：AI 引擎健康度不再带跳转；风险行不再有「复核」链接；能力详情不向模型治理发跳转按钮
+    ✓ ③ 受控档引擎卡：说明「不自动训练、人工治理」＋有且只有一个「打开模型治理」按钮；单机档卡零按钮；档位缺省按受控档
+    ✓ ⑥ 只撤导航不删后端：模型治理的 IPC / preload / 服务 / 渲染入口全部还在，且服务可调用
+    ✓ ⑦ 驾驶舱首屏：_loadDashboard 把引擎卡渲染进网格（工艺中文名＋状态）；读不到状态则整张卡不出现
+    ✓ ⑧ 单机档：用户列表没有「业务职责授权」按钮、生产范围弹层里没有指向它的指引；其余按钮不受影响
+    ✓ ⑧ 受控档：每一行仍有「业务职责授权」入口，范围弹层里的指引仍在
+    ✓ ⑧ 档位读不到 / 通道报错 / 返回异常 → 按受控档显示（fail-closed，与服务端职责授权同口径）
+    ✓ ⑨ settingsControl:getSecurityProfile：只读、要求登录、用 fail-closed 的 securityProfileForAuthorization；preload 暴露
+    ✗ ⑤ index.html：模型治理 nav-item 保留，挂 data-profile-gate="controlled" 且默认隐藏（不再是无条件入口）
+      AssertionError [ERR_ASSERTION]: <div class="nav-item" data-page="page-ml-monitor" role="link" tabindex="0">
+    ✗ ⑤ 站内其余跳转不再指向模型治理：渲染层只剩 app.js 的标题 / 渲染分发三处，其余文件零引用
+      AssertionError [ERR_ASSERTION]: 这些位置仍可跳到模型治理：
+  v68-s3-4-engine-card: 30 通过，2 失败
+预期转红（任一）：⑤ index.html → 是
+sha256 src/renderer/index.html 改前 55587420066b80b02c042bcd6f002e1e2478c2fb58d20d1c13592d6d2e2348aa / 还原后 55587420066b80b02c042bcd6f002e1e2478c2fb58d20d1c13592d6d2e2348aa
+restored_identical=yes

@@ -1,0 +1,8 @@
+S3-4 完整门收据（2026-10-08，Windows 本机，env -u NODE_ENV；只认自己写盘的退出码）
+verify 第 1 轮：exit 1（test/rb-auth-navigation.js 断言侧栏 nav-item >= 15，撤模型治理后为 14；已改为 >= 14 并注明）
+verify 第 2 轮：exit 3（test:v63-s3-candidate-governance 通过后进程退出崩溃：PostQueuedCompletionStatus，Electron 退出期 libuv 句柄错误；与本批无关，原样重跑）
+verify 第 3 轮：exit 0（主回归 通过 1175 / 失败 0 / 跳过 37；日志可 grep 到 v68-s3-4-engine-card: 28 通过，0 失败 与 TC68-ML-CENSUS 通过）
+test:ui：exit 0（失败 0、警告 0）
+npm test 单跑：exit 0（1175 / 0 / 37）；test:v68-z1-ml-button-census 单跑 exit 0（声明 45 · 触发 34 · 排除 11 · 未覆盖 0）；test:v65-r7-r10-ui（交付库 r6b-artifact）5 次 3 次 exit 0、2 次登录表单等待超时
+
+【复核第一轮修复，2026-10-09】反例 45 个全量重跑 ALL_COUNTEREXAMPLES_RED_AND_RESTORED；新门 32/32；npm test exit 0（1175/0/37）；test:remediation-auth-a11y exit 0；test:v65-r7-r10-ui exit 0；完整 verify exit 0（一轮）；test:ui exit 0（失败 0、警告 0）

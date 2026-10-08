@@ -1277,8 +1277,16 @@ window.settingsBuildMlExe = function() {
 
 // ── W-33 用户管理 Tab ──────────────────────────────────────────────────────────
 
+// V6.8 S3-4（R16/R18）：单机档下管理员隐式具备全部业务职责，「业务职责授权」整块不显示；受控档仍逐项授权。
+// 档位读不到按受控档处理（显示），与服务端职责授权同口径 fail-closed。
+var _hideDutyGrant = false;
+window.settingsDutyGrantHidden = function (profileResponse) {
+  return !!(profileResponse && profileResponse.ok !== false && profileResponse.data && profileResponse.data.profile === 'single_user');
+};
 async function renderUserManagementTab(tabEl) {
   if (!tabEl) return;
+  var profileRes = await (window.api.settingsControl && window.api.settingsControl.getSecurityProfile ? window.api.settingsControl.getSecurityProfile() : Promise.resolve(null)).catch(function() { return null; });
+  _hideDutyGrant = window.settingsDutyGrantHidden(profileRes);
   var res = await window.api.auth.listUsers().catch(function() { return null; });
   if (!res || res.ok === false) {
     tabEl.innerHTML = '<div class="gw-card p-6"><p style="color:var(--danger)">' + escapeHtml(gwApiErr(res, t('权限不足'))) + '</p></div>';
@@ -1304,7 +1312,7 @@ async function renderUserManagementTab(tabEl) {
         // 「生产范围授权」按钮里、而该按钮对管理员和当前用户都不渲染 ⇒ 首客机上只有
         // 一个 admin 用户（他自己），于是 J37 把表单里的枚举补全之后，**表单本身仍然
         // 打不开**：模型注册要的 MODEL_VALIDATION + CREATE 还是授不出去。
-        '<button class="btn btn-outline btn-xs" ' + gwAction('settings.manageDuties', u.id, u.display_name) + ' style="margin-right:4px">' + t('业务职责授权') + '</button>' +
+        (_hideDutyGrant ? '' : '<button class="btn btn-outline btn-xs" ' + gwAction('settings.manageDuties', u.id, u.display_name) + ' style="margin-right:4px">' + t('业务职责授权') + '</button>') +
         (isCurrentUser
           ? '<button class="btn btn-outline btn-xs" ' + gwAction('settings.showChangePasswordModal') + '>' + t('修改密码') + '</button>'
           : '<button class="btn btn-outline btn-xs" ' + gwAction('settings.resetPassword', u.id, u.username) + ' style="margin-right:4px">' + t('重置密码') + '</button>' +
@@ -1422,9 +1430,9 @@ async function _renderScopeModalBody(userId, displayName) {
     '</div>' +
     // V6.7 J38：业务职责授权已挪到自己的弹层（用户列表里每一行都有入口）。
     // 留在这里的话，它就只对"非管理员且非当前用户"可见——首客机上唯一的 admin 永远打不开。
-    '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:0">' +
+    (_hideDutyGrant ? '' : '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:0">' +
       t('业务职责授权（模型验证、决策等）在用户列表的「业务职责授权」按钮里。') +
-    '</p>' +
+    '</p>') +
   '</div>';
 }
 

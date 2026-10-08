@@ -113,7 +113,9 @@
         </div>
         <div class="nav-section">
           <div class="nav-section-title" data-i18n="治理与监控">治理与监控</div>
-          <div class="nav-item" data-page="page-ml-monitor" role="link" tabindex="0">
+          <!-- V6.8 S3-4（R18 + 复核 R1）：单机档由数据引擎自动治理，「模型治理」不进导航（进展看驾驶舱引擎卡）；受控档不跑引擎、模型只能人工治理，故保留入口。
+               data-profile-gate="controlled"：仅受控档显示，由 app.js applyRoleVisibility 按安全档位显隐，默认隐藏，档位读不到按受控档显示。 -->
+          <div class="nav-item" data-page="page-ml-monitor" data-profile-gate="controlled" role="link" tabindex="0" style="display:none">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
             <span data-i18n="模型治理">模型治理</span>
           </div>

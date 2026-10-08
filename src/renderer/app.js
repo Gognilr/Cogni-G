@@ -1471,6 +1471,15 @@ var OPERATOR_VISIBLE_PAGES = [
 if (typeof window === 'undefined' || !window.api || !window.api.moduleFlags || window.api.moduleFlags.economics !== false) {
   OPERATOR_VISIBLE_PAGES.push('page-economics-center');
 }
+// V6.8 S3-4 复核 R1：带 data-profile-gate="controlled" 的导航项只在受控档显示（单机档由引擎自动治理，不设入口）。
+// 档位缓存 window.__securityProfile 由 _refreshLicenseStatus 登录后拉取；读不到（null）按受控档处理＝显示，
+// 与服务端职责授权、设置页同口径 fail-closed。
+window.__securityProfile = null;
+function isNavItemProfileVisible(item) {
+  var gate = item.getAttribute('data-profile-gate');
+  if (gate !== 'controlled') return true;
+  return window.__securityProfile !== 'single_user';
+}
 function isOperatorRole() { return !!currentUserInfo && currentUserInfo.role !== 'admin'; }
 function isPageAllowedForCurrentRole(pageId) {
   return !isOperatorRole() || OPERATOR_VISIBLE_PAGES.indexOf(pageId) !== -1;
@@ -1489,7 +1498,7 @@ function applyRoleVisibility() {
     var roleVisible = !operator || OPERATOR_VISIBLE_PAGES.indexOf(page) !== -1;
     // U28：培训中心是沙箱内工作台，生产模式仅保留系统设置里的进入入口。
     var sandboxVisible = page !== 'page-training-center' || !!window._sandboxActive;
-    setNavItemVisibility(item, roleVisible && sandboxVisible);
+    setNavItemVisibility(item, roleVisible && sandboxVisible && isNavItemProfileVisible(item));
   });
   document.querySelectorAll('.nav-section').forEach(function(sec) {
     var items = sec.querySelectorAll('.nav-item');
@@ -1607,6 +1616,12 @@ async function _refreshLicenseStatus() {
     if (!window.api || !window.api.license) return;
     window.__licenseStatus = await window.api.license.getStatus() || null;
   } catch (_e) { window.__licenseStatus = null; }
+  // V6.8 S3-4 复核 R1：安全档位（决定受控档才有的「模型治理」入口）；读不到记 null＝按受控档显示
+  try {
+    var _pr = window.api && window.api.settingsControl && window.api.settingsControl.getSecurityProfile ? await window.api.settingsControl.getSecurityProfile() : null;
+    var _prof = _pr && _pr.ok !== false && _pr.data ? _pr.data.profile : null;
+    window.__securityProfile = (_prof === 'single_user' || _prof === 'controlled') ? _prof : null;
+  } catch (_ep) { window.__securityProfile = null; }
   try { applyRoleVisibility(); } catch (_e2) { /* 未登录/DOM 未就绪时忽略 */ }
   applyFeatureVisibility();
   // 状态栏文案同步（refreshLicenseStatus 只刷底栏，不动缓存）
@@ -2067,6 +2082,8 @@ function _ensureMlTrainChip() {
   chip.style.display = 'none';
   chip.title = t('点击查看训练详情');
   chip.onclick = function() {
+    // V6.8 S3-4：单机档模型治理已撤出导航，训练进展看驾驶舱的「本厂数据引擎」卡；受控档仍去模型治理页（人工治理）
+    if (window.__securityProfile === 'single_user') { switchPage('page-dashboard'); return; }
     switchPage('page-ml-monitor');
     setTimeout(function() { if (typeof window.mlSwitchTab === 'function') window.mlSwitchTab('status'); }, 60);
   };

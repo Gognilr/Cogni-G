@@ -1,0 +1,236 @@
+// S3-4 变异反例执行器：改源码 →（TS 且门读 dist 时编译）→ 跑新门 → 记录红在哪条 → 逐字节还原 →（再编译）→ 校验源文件与 dist 均还原。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀]
+// 写法沿用 S3-5 / S3-6 的执行器：锚点里的换行按目标文件行尾自适配；每个变异只在一次运行内存在，跑完立刻还原。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const GATE = { cmd: ELECTRON, args: ['--no-sandbox', 'test/v68-s3-4-engine-card.js'] };
+
+const STATUS = ['src/services/ml-engine-status-service.ts', 'dist/services/ml-engine-status-service.js'];
+const ML_IPC = 'src/main/ipc/ml-readiness.ts';
+const SET_IPC = 'src/main/ipc/settings-control.ts';
+const PRELOAD = 'src/main/preload.ts';
+const DASH = 'src/renderer/pages/page-dashboard.js';
+const SETTINGS = 'src/renderer/pages/page-settings.js';
+const HTML = 'src/renderer/index.html';
+const APP = 'src/renderer/app.js';
+
+const MUTATIONS = [
+  // ── 状态源（TS，门读 dist，需编译）──
+  { id: 'cx-s3-4-01-running-ignored', files: STATUS, build: true,
+    edits: [{ from: "if (running) phase = 'TRAINING';", to: "if (false as boolean && running) phase = 'TRAINING';" }],
+    expectRed: ['① 训练中'], why: '不看 RUNNING 运行：引擎正在训练时卡片仍显示上一阶段' },
+  { id: 'cx-s3-4-02-active-model-ignored', files: STATUS, build: true,
+    edits: [{ from: "else if (active) phase = 'QUALIFIED';", to: "else if (false as boolean && active) phase = 'QUALIFIED';" }],
+    expectRed: ['① 已上岗'], why: '不看在岗模型：已有上岗模型的工艺卡片不显示「已上岗」' },
+  { id: 'cx-s3-4-03-stale-qualified-trusted', files: STATUS, build: true,
+    edits: [{ from: "else if (state && state.state !== 'QUALIFIED') phase = state.state as EnginePhase;", to: "else if (state) phase = state.state as EnginePhase;" }],
+    expectRed: ['① 退回'], why: '状态行写着 QUALIFIED 就信：在岗模型已不在仍虚报「已上岗」' },
+  { id: 'cx-s3-4-04-progress-dropped', files: STATUS, build: true,
+    edits: [{ from: 'progress: progressValid ? {', to: 'progress: false as boolean ? {' }],
+    expectRed: ['① 积累中', '① 影子期'], why: '丢掉状态行里的进度：「已有 N / M 条」「已验证 x / y 条」没有数' },
+  { id: 'cx-s3-4-05-reason-text-leaked', files: STATUS, build: true,
+    edits: [{ from: '      reason_code: state && state.last_run_id ?', to: "      ...{ reason_text: ((mlEngineRunRepository.getState(processCode) as unknown as { reason_text?: string } | null)?.reason_text) ?? null },\n      reason_code: state && state.last_run_id ?" }],
+    expectRed: ['① 状态源不外带'], why: '状态源把引擎自己写的 reason_text（带窗口号 / 字段编码）一并交给渲染层' },
+  { id: 'cx-s3-4-06-shadow-flag-without-active', files: STATUS, build: true,
+    edits: [{ from: 'candidate_in_shadow: candidate && !!active,', to: 'candidate_in_shadow: candidate,' }],
+    expectRed: ['① 影子期'], why: '没有在岗模型时也标「新版本在影子期」：首个候选的影子期被说成替换' },
+  { id: 'cx-s3-4-07-engine-enabled-hardcoded', files: STATUS, build: true,
+    edits: [{ from: 'engine_enabled: options.engineEnabled,', to: 'engine_enabled: true,' }],
+    expectRed: ['① 未开始', '② 未开始'], why: '环境不跑引擎（受控档 / 非正式）时仍说「导入数据后引擎会自动开始」' },
+  // ── IPC / preload / 设置通道（门读源码，无需编译）──
+  { id: 'cx-s3-4-08-status-without-scope-check', file: ML_IPC,
+    edits: [{ from: 'productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);\n      return ipcOk(mlEngineStatusService', to: 'return ipcOk(mlEngineStatusService' }],
+    expectRed: ['④ 只有一条'], why: '状态通道不校验工艺范围：别的工艺的引擎进展可读' },
+  { id: 'cx-s3-4-09-extra-write-channel', file: ML_IPC,
+    edits: [{ from: "'ML_ENGINE_STATUS_FAILED', (error as Error).message);\n    }\n  });", to: "'ML_ENGINE_STATUS_FAILED', (error as Error).message);\n    }\n  });\n  ipcMain.handle('mlEngine:retrain', () => ipcOk(true));" }],
+    expectRed: ['④ 只有一条'], why: '引擎卡的状态通道旁边多出一条写通道（重训）' },
+  { id: 'cx-s3-4-10-preload-channel-renamed', file: PRELOAD,
+    edits: [{ from: "ipcRenderer.invoke('mlEngine:status', { process_code })", to: "ipcRenderer.invoke('mlEngine:statuz', { process_code })" }],
+    expectRed: ['④ 只有一条'], why: 'preload 调的通道与主进程注册的对不上：卡片永远读不到状态' },
+  { id: 'cx-s3-4-11-backend-channel-removed', file: ML_IPC,
+    edits: [{ from: "ipcMain.handle('mlReadiness:coldStartStatus'", to: "ipcMain.handle('mlReadiness:coldStartStatusX'" }],
+    expectRed: ['⑥ 只撤导航不删后端'], why: '撤导航时顺手把后端冷启动状态通道也删了' },
+  { id: 'cx-s3-4-12-profile-fail-open', file: SET_IPC,
+    edits: [{ from: 'return ipcOk({ profile: securityProfileForAuthorization() });', to: "return ipcOk({ profile: currentSecurityProfile() });" },
+      { from: "import { securityProfileForAuthorization } from '../ipc-capabilities';", to: "import { securityProfileForAuthorization, currentSecurityProfile } from '../ipc-capabilities';" }],
+    expectRed: ['⑨ settingsControl'], why: '档位通道改用「读不到按单机」的 currentSecurityProfile：读档异常时按单机档隐藏授权入口（放宽）' },
+  { id: 'cx-s3-4-13-profile-without-auth', file: SET_IPC,
+    edits: [{ from: 'try { ctx.requireAuth(); return ipcOk({ profile:', to: 'try { return ipcOk({ profile:' }],
+    expectRed: ['⑨ settingsControl'], why: '档位通道不要求登录' },
+  // ── 渲染层（门读源码 / vm 加载真实页面，无需编译）──
+  { id: 'cx-s3-4-14-card-has-button', file: DASH,
+    edits: [{ from: "'<div style=\"font-weight:600;margin-bottom:4px\">' + escapeHtml(t('本厂数据引擎')) + '</div>' +", to: "'<div style=\"font-weight:600;margin-bottom:4px\">' + escapeHtml(t('本厂数据引擎')) + '<button class=\"btn btn-outline btn-sm\">x</button></div>' +" }],
+    expectRed: ['③ 七种状态'], why: '引擎卡长出一个按钮（不再只读）' },
+  { id: 'cx-s3-4-15-unknown-reason-echoed', file: DASH,
+    edits: [{ from: ": t('原因已记入审计日志'));", to: ": String(reasonCode));" }],
+    expectRed: ['③ 未知原因码'], why: '遇到未映射的原因码，卡片把原始编码回显给用户' },
+  { id: 'cx-s3-4-16-version-missing', file: DASH,
+    edits: [{ from: "{ v: am.model_version || '' }", to: "{ v: '' }" }],
+    expectRed: ['② 已上岗'], why: '已上岗卡片不说是哪个版本' },
+  { id: 'cx-s3-4-17-progress-hardcoded', file: DASH,
+    edits: [{ from: "t('已有 {cur} / {req} 条可配对样本，数据够了会自动开始训练', { cur: prog.current, req: prog.required })", to: "t('已有 {cur} / {req} 条可配对样本，数据够了会自动开始训练', { cur: 12, req: prog.required })" }],
+    expectRed: ['② 积累中'], why: '积累进度的数字不跟状态源走（写死）' },
+  { id: 'cx-s3-4-18-engine-disabled-ignored', file: DASH,
+    edits: [{ from: 'lines.push(st.engine_enabled === false', to: 'lines.push(false' }],
+    expectRed: ['② 未开始'], why: '环境不跑引擎时卡片仍说「引擎会自动开始」' },
+  { id: 'cx-s3-4-19-retired-reason-dropped', file: DASH,
+    edits: [{ from: "if (reasonText) lines.push(t('原因：{r}', { r: reasonText }));", to: "if (false) lines.push(t('原因：{r}', { r: reasonText }));" }],
+    expectRed: ['② 退回'], why: '退回卡片不说为什么退回' },
+  { id: 'cx-s3-4-20-reason-mapping-gap', file: DASH,
+    edits: [{ from: "    case 'ML_ENGINE_NO_TRAINING_RUN': return t('这一轮没有产生训练结果');\n", to: '' }],
+    expectRed: ['③ 原因码映射表'], why: '编排器写得出的原因码卡片没有对应人话' },
+  { id: 'cx-s3-4-21-nav-restored', file: HTML,
+    edits: [{ from: 'data-page="page-ml-monitor" data-profile-gate="controlled" role="link" tabindex="0" style="display:none">', to: 'data-page="page-ml-monitor" role="link" tabindex="0">' }],
+    expectRed: ['⑤ index.html'], why: '侧栏模型治理项去掉档位门与默认隐藏：变回无条件入口' },
+  { id: 'cx-s3-4-22-chip-goes-to-ml-monitor', file: APP,
+    edits: [{ from: "    if (window.__securityProfile === 'single_user') { switchPage('page-dashboard'); return; }", to: "    switchPage('page-ml-monitor');\n    if (window.__securityProfile === 'single_user') { switchPage('page-dashboard'); return; }" }],
+    expectRed: ['⑤ 站内其余跳转'], why: '右下角训练提示条无条件先跳模型治理（单机档也去）' },
+  { id: 'cx-s3-4-23-risk-link-restored', file: DASH,
+    edits: [{ from: "font-weight:600\">' + t('建议复核近期数据')", to: "font-weight:600;cursor:pointer\" ' + gwAction('dash.switchPage', 'page-ml-monitor') + '>' + t('建议复核近期数据')" }],
+    expectRed: ['⑤ 站内其余跳转', '⑤ 驾驶舱'], why: '驾驶舱风险行又链到模型治理' },
+  { id: 'cx-s3-4-24-kpi-link-restored', file: DASH,
+    edits: [{ from: "      '', '') +\n    _si('外发算力额度',", to: "      '', 'switchPage(\\'page-ml-monitor\\')') +\n    _si('外发算力额度'," }],
+    expectRed: ['⑤ 站内其余跳转', '⑤ 驾驶舱'], why: '「AI 引擎健康度」KPI 又指向模型治理' },
+  { id: 'cx-s3-4-25-capability-guard-removed', file: DASH,
+    edits: [{ from: ": (!productionReady && (((firstAction && firstAction.page) || item.gotoPage) !== 'page-ml-monitor' || window.__securityProfile !== 'single_user')", to: ': (!productionReady' }],
+    expectRed: ['⑤ 驾驶舱'], why: '能力详情的「补齐证据」按钮单机档也会跳到模型治理' },
+  { id: 'cx-s3-4-34-capability-guard-blocks-controlled', file: DASH,
+    edits: [{ from: "!== 'page-ml-monitor' || window.__securityProfile !== 'single_user')", to: "!== 'page-ml-monitor')" }],
+    expectRed: ['⑤ 驾驶舱', '⑤ 站内'], why: '能力详情的跳转守卫不分档位：受控档也被挡' },
+  // ── 复核第一轮 R1：受控档保留入口 ──
+  { id: 'cx-s3-4-35-controlled-hides-entry', file: APP,
+    edits: [{ from: "  return window.__securityProfile !== 'single_user';\n}", to: '  return false;\n}' }],
+    expectRed: ['⑤ 受控档', '⑤ 档位读不到'], why: '受控档也隐藏模型治理（受控档模型无处可治）' },
+  { id: 'cx-s3-4-36-single-shows-entry', file: APP,
+    edits: [{ from: "  return window.__securityProfile !== 'single_user';\n}", to: '  return true;\n}' }],
+    expectRed: ['⑤ 单机档'], why: '单机档也显示模型治理' },
+  { id: 'cx-s3-4-37-unreadable-hides-entry', file: APP,
+    edits: [{ from: "  return window.__securityProfile !== 'single_user';\n}", to: "  return window.__securityProfile === 'controlled';\n}" }],
+    expectRed: ['⑤ 档位读不到'], why: '读不到档位时隐藏入口（fail-open）' },
+  { id: 'cx-s3-4-38-profile-not-fetched', file: APP,
+    edits: [{ from: "window.__securityProfile = (_prof === 'single_user' || _prof === 'controlled') ? _prof : null;", to: 'window.__securityProfile = null;' }],
+    expectRed: ['⑤ 单机档'], why: '登录后不拉安全档位：单机档也一直显示' },
+  { id: 'cx-s3-4-39-profile-bypasses-role-gate', file: APP,
+    edits: [{ from: 'setNavItemVisibility(item, roleVisible && sandboxVisible && isNavItemProfileVisible(item));', to: 'setNavItemVisibility(item, isNavItemProfileVisible(item));' }],
+    expectRed: ['⑤ 受控档'], why: '档位放行压过了角色闸：操作员在受控档也能看到模型治理' },
+  { id: 'cx-s3-4-40-controlled-card-no-button', file: DASH,
+    edits: [{ from: 'var anyControlled = entries.some(function (entry) { return window.dashEngineCardModel(entry.data).controlled; });', to: 'var anyControlled = false;' }],
+    expectRed: ['③ 受控档引擎卡'], why: '受控档的引擎卡没有去模型治理的按钮' },
+  { id: 'cx-s3-4-41-single-card-has-button', file: DASH,
+    edits: [{ from: 'var anyControlled = entries.some(function (entry) { return window.dashEngineCardModel(entry.data).controlled; });', to: 'var anyControlled = true;' }],
+    expectRed: ['③ 七种状态', '③ 受控档引擎卡'], why: '单机档的引擎卡也长出按钮' },
+  { id: 'cx-s3-4-42-card-profile-default-single', file: DASH,
+    edits: [{ from: "var controlled = st.security_profile !== 'single_user';", to: "var controlled = st.security_profile === 'controlled';" }],
+    expectRed: ['③ 受控档引擎卡'], why: '卡片拿不到档位字段时按单机档（fail-open）' },
+  { id: 'cx-s3-4-43-service-profile-default-single', files: STATUS, build: true,
+    edits: [{ from: "options.securityProfile === 'single_user' ? 'single_user' : 'controlled'", to: "options.securityProfile === 'controlled' ? 'controlled' : 'single_user'" }],
+    expectRed: ['③ 受控档引擎卡'], why: '状态源未传档位时按单机档（fail-open）' },
+  { id: 'cx-s3-4-44-status-ipc-drops-profile', file: ML_IPC,
+    edits: [{ from: ', securityProfile: securityProfileForAuthorization() }', to: ' }' }],
+    expectRed: ['④ 只有一条'], why: '状态通道不再带安全档位：卡永远按受控档说话' },
+  { id: 'cx-s3-4-45-controlled-sentence-missing-when-active', file: DASH,
+    edits: [{ from: "if (controlled && phase !== 'NOT_STARTED') lines.push(", to: "if (false && controlled && phase !== 'NOT_STARTED') lines.push(" }],
+    expectRed: ['③ 受控档引擎卡'], why: '受控档已上岗的卡不说明「人工治理」' },
+  { id: 'cx-s3-4-26-card-not-in-grid', file: DASH,
+    edits: [{ from: '_dashTopLines(_graphReadinessLine(graphReady) + _engineCard(d.engine))', to: '_dashTopLines(_graphReadinessLine(graphReady))' }],
+    expectRed: ['⑦ 驾驶舱首屏'], why: '引擎卡没有接进驾驶舱网格' },
+  { id: 'cx-s3-4-33-card-not-in-top-lines-wrapper', file: DASH,
+    edits: [{ from: '_dashTopLines(_graphReadinessLine(graphReady) + _engineCard(d.engine))', to: '(_graphReadinessLine(graphReady) + _engineCard(d.engine))' }],
+    expectRed: ['⑦ 驾驶舱首屏'], why: '引擎卡作为网格独立子项：被挤进 1fr 行压成 0 高度、盖在 KPI 条下面' },
+  { id: 'cx-s3-4-27-status-not-fetched', file: DASH,
+    edits: [{ from: "    ['engine', _fetchEngineStatus],\n", to: '' }],
+    expectRed: ['⑦ 驾驶舱首屏'], why: '驾驶舱不拉引擎状态：卡永远不出现' },
+  { id: 'cx-s3-4-28-duty-always-shown', file: SETTINGS,
+    edits: [{ from: '_hideDutyGrant = window.settingsDutyGrantHidden(profileRes);', to: '_hideDutyGrant = false;' }],
+    expectRed: ['⑧ 单机档'], why: '单机档仍显示业务职责授权' },
+  { id: 'cx-s3-4-29-duty-always-hidden', file: SETTINGS,
+    edits: [{ from: '_hideDutyGrant = window.settingsDutyGrantHidden(profileRes);', to: '_hideDutyGrant = true;' }],
+    expectRed: ['⑧ 受控档'], why: '受控档也看不到业务职责授权（受控档逐项授权被断掉）' },
+  { id: 'cx-s3-4-30-duty-hidden-when-unreadable', file: SETTINGS,
+    edits: [{ from: "  return !!(profileResponse && profileResponse.ok !== false && profileResponse.data && profileResponse.data.profile === 'single_user');", to: "  return !(profileResponse && profileResponse.data && profileResponse.data.profile === 'controlled');" }],
+    expectRed: ['⑧ 档位读不到'], why: '档位读不到时按单机档隐藏（fail-open），受控档会因一次读取失败丢掉授权入口' },
+  { id: 'cx-s3-4-31-duty-hint-still-shown', file: SETTINGS,
+    edits: [{ from: "(_hideDutyGrant ? '' : '<p style=\"color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:0\">' +", to: "('<p style=\"color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:0\">' +" }],
+    expectRed: ['⑧ 单机档'], why: '生产范围弹层里仍留着「去业务职责授权按钮」的指引' },
+  { id: 'cx-s3-4-32-duty-button-not-hidden', file: SETTINGS,
+    edits: [{ from: "(_hideDutyGrant ? '' : '<button class=\"btn btn-outline btn-xs\" ' + gwAction('settings.manageDuties'", to: "(false ? '' : '<button class=\"btn btn-outline btn-xs\" ' + gwAction('settings.manageDuties'" }],
+    expectRed: ['⑧ 单机档'], why: '用户列表的业务职责授权按钮没有随单机档隐藏' },
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+
+function runGate() {
+  const r = spawnSync(GATE.cmd, GATE.args, { cwd: ROOT, env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 * 1024 * 1024 });
+  const all = ((r.stdout || '') + (r.stderr || '')).split(/\r?\n/);
+  const lines = [];
+  all.forEach((l, i) => { if (/^\s+[✓✗] /.test(l)) { lines.push(l); if (l.includes('✗') && all[i + 1]) lines.push('    ' + all[i + 1].trim().slice(0, 240)); } });
+  const tail = all.filter(l => /v68-s3-4-engine-card: \d+ 通过/.test(l));
+  return { gate: 's3-4', code: r.status, lines: [...lines, ...tail] };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  if (process.env.CX_START && m.id < process.env.CX_START) continue;   // 续跑：跳过 id 字典序小于该值的已完成项
+  const files = m.files ? [m.files[0]] : [m.file];
+  const dists = m.files ? [m.files[1]] : [];
+  const tracked = [...files, ...dists].map(f => path.join(ROOT, f));
+  const before = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const originals = Object.fromEntries(tracked.map(f => [f, fs.readFileSync(f)]));
+  const target = path.join(ROOT, files[0]);
+  const text = originals[target].toString('utf8');
+  let mutated = text;
+  for (const e of m.edits) {
+    // 行尾自适配：先按 LF 找，找不到再按 CRLF（部分文件行尾混用）
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length === 2);
+    if (variants.length === 0 || (variants.length === 2 && variants[0].from !== variants[1].from)) {
+      throw new Error(`${m.id}：锚点不唯一或不存在：${e.from.slice(0, 70)}`);
+    }
+    mutated = mutated.replace(variants[0].from, () => variants[0].to);
+  }
+  const results = [];
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    if (m.build) build();
+    results.push(runGate());
+  } finally {
+    fs.writeFileSync(target, originals[target]);
+    if (m.build) build();
+  }
+  const after = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const restored = tracked.every(f => before[f] === after[f]);
+  const anyRed = results.some(r => r.code !== 0);
+  const redAtExpected = anyRed && m.expectRed.some(e => results.some(r => r.code !== 0 && r.lines.some(l => l.includes('✗') && l.includes(e))));
+  const record = [
+    `# ${m.id}`,
+    `变异：${m.why}`,
+    `文件：${files[0]}${m.build ? '（含 tsc 重编译）' : ''}`,
+    ...m.edits.flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    ...results.flatMap(r => [`门 ${r.gate} 退出码：${r.code}`, ...r.lines.map(l => '  ' + l)]),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    ...tracked.map(f => `sha256 ${path.relative(ROOT, f).replace(/\\/g, '/')} 改前 ${before[f]} / 还原后 ${after[f]}`),
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

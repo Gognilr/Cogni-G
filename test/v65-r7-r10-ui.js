@@ -172,6 +172,9 @@ async function readReadinessCards(win) {
 }
 
 async function navigateToReadiness(win) {
+  // V6.8 S3-4（R18）：模型治理已撤出侧栏，就绪度页只能经深链进入（页面与后端暂留）；侧栏里不得再有入口
+  const navStill = await win.evaluate(() => { const it = document.querySelector('.nav-item[data-page="page-ml-monitor"]'); return !!it && !it.hidden && getComputedStyle(it).display !== 'none'; });
+  assert.strictEqual(navStill, false, 'S3-4：单机档（本门的默认档）侧栏不得显示模型治理入口');
   await win.evaluate(() => window.switchPage('page-ml-monitor'));
   await win.waitForSelector('#page-ml-monitor.active', { timeout: 30000 });
   await win.waitForFunction(() => document.getElementById('mlReadinessPanel'), undefined, { timeout: 30000 });
@@ -209,7 +212,10 @@ async function measureDashboard(win, evidenceDir) {
       const body = document.getElementById('dashBody');
       const cap = document.getElementById('dashCapMini');
       const graph = document.getElementById('dashGraphSlot');
+      const engine = document.getElementById('dashEngineCard');
       return {
+        // V6.8 S3-4：本厂数据引擎只读卡——渲染出来，且没有任何可点控件
+        engineCard: engine ? { controls: engine.querySelectorAll('button, a, input, select, textarea, [data-action]').length } : null,
         active: !!(page && page.classList.contains('active')),
         hasGrid: !!(body && body.querySelector('.dash-grid')),
         skeletonCount: body ? body.querySelectorAll('.skeleton').length : 0,
@@ -447,6 +453,8 @@ async function runGreen(artifactDir, evidenceDir) {
     assert.ok(dashboard.finalState.active && dashboard.finalState.hasGrid, 'R10 最终页不是驾驶舱或未形成主网格');
     assert.strictEqual(dashboard.finalState.skeletonCount, 0, `R10 最终仍有骨架：${JSON.stringify(dashboard.finalState)}`);
     assert.strictEqual(dashboard.finalState.graphLoading, false, 'R10 最终图谱插槽仍在加载');
+    assert.ok(dashboard.finalState.engineCard, 'S3-4 驾驶舱最终没有渲染「本厂数据引擎」只读卡');
+    assert.strictEqual(dashboard.finalState.engineCard.controls, 0, 'S3-4 引擎卡必须无按钮 / 链接 / 委托动作');
     assert.strictEqual(pageErrors.length, 0, `R10 页面存在 pageerror：${JSON.stringify(pageErrors)}`);
     assert.strictEqual(consoleErrors.length, 0, `R10 页面存在 console.error：${JSON.stringify(consoleErrors)}`);
 

@@ -4,6 +4,7 @@ import type { IpcContext } from '../ipc-context';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
+import { securityProfileForAuthorization } from '../ipc-capabilities';
 import { settingsControlService } from '../../services/settings-control-service';
 import { protectedSettingsSecretService, type ProtectedSettingSecretName } from '../../services/protected-settings-secret-service';
 
@@ -46,6 +47,14 @@ export function registerSettingsControlHandlers(ctx: IpcContext): void {
     const parsed = parseIpcInput(z.undefined(), input);
     if (!parsed.ok) return parsed;
     try { ctx.requireAuth(); return ipcOk(settingsControlService.listPublicPreferences(ctx.actor())); }
+    catch (error) { return invalid(error); }
+  });
+
+  // V6.8 S3-4：当前安全档位，只读。读不到按受控档（与职责授权同口径 fail-closed），界面据此决定是否隐藏单机档用不到的入口。
+  ipcMain.handle('settingsControl:getSecurityProfile', (_event, input?: unknown) => {
+    const parsed = parseIpcInput(z.undefined(), input);
+    if (!parsed.ok) return parsed;
+    try { ctx.requireAuth(); return ipcOk({ profile: securityProfileForAuthorization() }); }
     catch (error) { return invalid(error); }
   });
 

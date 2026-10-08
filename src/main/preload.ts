@@ -518,6 +518,8 @@ contextBridge.exposeInMainWorld('api', {
   ml: {
     readinessGet: (params: { process_code: string; capability: string; model_registry_id?: number }) => ipcRenderer.invoke('mlReadiness:get', params),
     productionColdStartStatus: (process_code: string) => ipcRenderer.invoke('mlReadiness:coldStartStatus', { process_code }),
+    // V6.8 S3-4：驾驶舱「本厂数据引擎」只读卡（只读，无写通道）
+    engineStatus: (process_code: string) => ipcRenderer.invoke('mlEngine:status', { process_code }),
     findSimilarArchived: (taskId: number, topN?: number) => ipcRenderer.invoke('ml:findSimilarArchived', taskId, topN),
     getPrediction: (taskId: number) => ipcRenderer.invoke('ml:getPrediction', taskId),
     trainFromArchived: (capabilityToken: string, excludeTaskIds?: number[]) => ipcRenderer.invoke('ml:trainFromArchived', capabilityToken, excludeTaskIds),
@@ -592,6 +594,8 @@ contextBridge.exposeInMainWorld('api', {
   // V6.3 S1：公开偏好与受控系统参数仅通过具名设置控制面进入主进程。
   settingsControl: {
     listPreferences: () => ipcRenderer.invoke('settingsControl:listPreferences'),
+    // V6.8 S3-4：当前安全档位（single_user / controlled），只读；设置页据此隐藏单机档下用不到的职责授权入口
+    getSecurityProfile: () => ipcRenderer.invoke('settingsControl:getSecurityProfile'),
     getPreference: (key: string) => ipcRenderer.invoke('settingsControl:getPreference', { key }),
     setPreference: (key: string, value: string) => ipcRenderer.invoke('settingsControl:setPreference', { key, value }),
     setPreferences: (values: Record<string, string>) => ipcRenderer.invoke('settingsControl:setPreferences', { values }),

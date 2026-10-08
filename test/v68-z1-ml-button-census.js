@@ -4,7 +4,10 @@
  *
  * 模型治理页 ml.* 交互，此前没有按钮级普查。V6.8 S2-3（R18）起前台只留「模型门 / 服务状态 / 训练历史」三个页签，
  * 研究类页签（预测查询、调整收益矩阵、指标 Schema、分析工具、目标反算、因果关系分析、数据来源链路、RAG、实际效果对照、敏感性分析、异常诊断）
- * 与「高级分析」开关的入口已移除——本门守「删掉的页签不可达」，其渲染代码与后端暂留，随 S3-4 整页替换清理。本门沿用工艺组态普查的引擎
+ * 与「高级分析」开关的入口已移除——本门守「删掉的页签不可达」，其渲染代码与后端暂留。
+ * V6.8 S3-4（R18）起模型治理整页撤出侧栏、驾驶舱改由一张无按钮的「本厂数据引擎」只读卡呈现模型进展：本门新增在真实应用里
+ * 断言「侧栏无入口 + 引擎卡渲染出来且无任何可点控件、不露内部标识」，其后仍经深链进入该页普查其余动作（页面代码暂留，后续版本再删）。
+ * 本门沿用工艺组态普查的引擎
  * （test/helpers/ui-action-census.js）：每个渲染出的 ml.* 都要被真实委托触发一次，或在 NOT_REACHED 写明原因；
  * 触发后断言无未捕获错误 / 未处理拒绝 / 未注册 action / 内部错误漏给用户 / 残留遮罩。
  *
@@ -149,7 +152,34 @@ async function main() {
     await cleanModals();
     if (VERBOSE) console.log('夹具工艺包：', packPicked);
 
-    // ── 进入模型治理 ────────────────────────────────────────────────────────────
+    // ── S3-4（R18）新入口集合：侧栏没有模型治理；驾驶舱只有一张无按钮的「本厂数据引擎」只读卡 ──────────────
+    // 真实应用里实测：不是读源码，而是看渲染出来的 DOM。
+    // 复核 R1：单机档（测试实例默认档）侧栏里模型治理不可见；受控档可见；读不到档位（null）也可见
+    const navState = (profile) => win.evaluate((p) => {
+      window.__securityProfile = p; window.applyRoleVisibility();
+      const it = document.querySelector('.nav-item[data-page="page-ml-monitor"]');
+      return !!it && !it.hidden && getComputedStyle(it).display !== 'none';
+    }, profile);
+    const realProfile = await win.evaluate(async () => { const r = await window.api.settingsControl.getSecurityProfile(); return r && r.data && r.data.profile; });
+    if (realProfile !== 'single_user') eng.failures.push('S3-4：普查实例应为单机档，实际 ' + realProfile);
+    if (await navState('single_user')) eng.failures.push('S3-4：单机档侧栏仍显示模型治理');
+    if (!(await navState('controlled'))) eng.failures.push('S3-4：受控档侧栏应显示模型治理');
+    if (!(await navState(null))) eng.failures.push('S3-4：读不到档位时侧栏应显示模型治理（fail-closed）');
+    await navState('single_user');
+    await win.evaluate(() => window.switchPage('page-dashboard'));
+    const engineCard = await win.waitForSelector('#dashEngineCard', { timeout: 60000 }).then(() => win.evaluate(() => {
+      const card = document.getElementById('dashEngineCard');
+      return { html: card.innerHTML, text: card.textContent.replace(/\s+/g, ' ').trim(), controls: card.querySelectorAll('button, a, input, select, textarea, [data-action]').length };
+    })).catch(() => null);
+    if (!engineCard) eng.failures.push('S3-4：驾驶舱没有渲染「本厂数据引擎」卡');
+    else {
+      if (engineCard.controls !== 0) eng.failures.push(`S3-4：引擎卡必须无按钮 / 链接 / 委托动作，实际有 ${engineCard.controls} 个`);
+      if (/[A-Z]{2,}_[A-Z0-9_]{2,}|#\d+/.test(engineCard.text)) eng.failures.push(`S3-4：引擎卡露出了内部标识：${engineCard.text.slice(0, 160)}`);
+      if (!/本厂数据引擎/.test(engineCard.text)) eng.failures.push(`S3-4：引擎卡标题缺失：${engineCard.text.slice(0, 120)}`);
+    }
+    if (VERBOSE) console.log('引擎卡：', engineCard && engineCard.text);
+
+    // ── 进入模型治理（深链：侧栏已无入口，页面与后端暂留，其动作仍须各自可触发）──────────────────────────
     await win.evaluate(() => window.switchPage('page-ml-monitor'));
     await win.waitForFunction(() => typeof window.mlSwitchTab === 'function', undefined, { timeout: 60000 });
     await win.waitForTimeout(2500);

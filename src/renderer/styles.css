@@ -4296,7 +4296,8 @@ html[lang="en"] .sidebar-brand-text {
    所有区块由 grid 分配高度，行3用 minmax(0,1fr) 吃剩余空间，超出内滚。
    窗口高度 < 720px 时退到自然流（不强硬压缩）。
    ──────────────────────────────────────────────────────────────────────────── */
-.dash-grid { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 10px; height: 100%; min-height: 0; }
+/* V6.8 S3-4：1fr 行给 72px 下限——开工清单 + 图谱一行 + 引擎卡把前两行撑满时，第 3 行（KPI 条，固定 72px 高）不再被压成 0 而盖在管道卡底下（改成可滚动，不再裁剪） */
+.dash-grid { display: grid; grid-template-rows: auto auto minmax(72px, 1fr) auto; gap: 10px; height: 100%; min-height: 0; }
 /* 行3：左58%工艺图 | 右42%风险预警 */
 .dash-main-area { display: grid; grid-template-columns: 58fr 42fr; gap: 10px; min-height: 0; }
 .dash-main-left { min-height: 0; overflow: hidden; background: var(--color-bg-surface, var(--bg-card)); border: 1px solid var(--color-border-base, var(--border)); border-radius: var(--radius); display: flex; flex-direction: column; }
