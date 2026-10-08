@@ -1,0 +1,23 @@
+# cx-s4c-r14-verdict-ignores-order
+变异：命中判定不整理区间次序（两端颠倒的区间全判成偏离）
+文件：src/services/scaleup-deduction-report.ts（含 tsc 重编译）
+改前[1]：  const lo = Math.min(min, max);⏎  const hi = Math.max(min, max);
+改后[1]：  const lo = min;⏎  const hi = max;
+门 v68-s4-report-readonly 退出码：1
+    ✓ 夹具自检：放大任务三层 + 中间产物层都有值行；基准任务是普通任务
+    ✓ ③ 改数值（四类值行的每个写入口）→ 抛 SCALEUP_DEDUCTION_VALUES_READONLY + 原提示语；库里一个字节不变
+    ✓ ③ 编辑器真实路径（手工修改 + 血缘事务）同样被拒，且不留手工修订血缘
+    ✓ ③ 放行：只改「是否外发」「专家备注」不改数值；普通任务（基准任务）数值照常可改可删可新增（防过度锁）
+    ✓ ③ 前端同口径：编辑器对放大任务只留外发开关，其余输入 / 按钮禁用，并展示同一句提示（静态）
+    ✓ ③ 其余会写值行的入口同样拒绝：导入图谱子图 IPC、模板文件导入、化验 / 历史库回填（静态：每个入口自己带守卫，且在写之前）
+    ✓ ⑤ 结案的放大任务出现在「已归档」列表：行带 task_type=scale_up_deduction 可识别、可按类型过滤；不带特征上下文，不会成为训练样本；普通结案任务不受影响
+    ✓ 基准任务清单：起始级工艺下的草稿也可选（Q8）；放大任务本身 / 回收站 / 没有数值 / 别的工艺的任务不在清单里；不绑定工艺的级别返回空
+    ✓ 放大任务的执行反馈实测不占偏置校正的最近窗口：最近 5 条全是放大任务反馈时，较早的普通任务反馈仍被计入
+    ✓ 接线：preload / 能力表 / IPC 同时登记 report、exportReport、basisTasks；三个 IPC 都过许可门 + 严格 schema + 实体访问；渲染适配器暴露
+    ✗ 报告判定：命中 / 高于 / 低于 / 待实测 / 无区间；区间颠倒按有序处理；报告 HTML 转义用户文本、不含字段编码
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  V6.8 S4-2c 放大推演值行只读 / 已归档口径 / 报告：10 通过，1 失败
+预期转红（任一）：报告判定 → 是
+sha256 src/services/scaleup-deduction-report.ts 改前 8a1d3afed59d8ede6a0374eff9875b6973e85141521f4c21493c6a426ebc60fe / 还原后 8a1d3afed59d8ede6a0374eff9875b6973e85141521f4c21493c6a426ebc60fe
+sha256 dist/services/scaleup-deduction-report.js 改前 aaaeba62151b7caf1334829b1d920bdee262163187e6e4f6ffaf59ff63c3038d / 还原后 aaaeba62151b7caf1334829b1d920bdee262163187e6e4f6ffaf59ff63c3038d
+restored_identical=yes

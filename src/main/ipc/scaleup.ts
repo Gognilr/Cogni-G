@@ -18,6 +18,7 @@ import { licenseService } from '../../services/license-service';
 import { scaleupService } from '../../services/scaleup-service';
 import { scaleupFieldMappingService } from '../../services/scaleup-field-mapping-service';
 import { scaleupDeductionService } from '../../services/scaleup-deduction-service';
+import { getDeductionReport, listDeductionReports, buildDeductionReport } from '../../services/scaleup-deduction-report';
 import { mechanismCorrelationService } from '../../services/mechanism-correlation-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { executePolicy, parseIpcInput } from '../ipc-policy';
@@ -675,6 +676,45 @@ export function registerScaleupHandlers(ctx: IpcContext): void {
       data => scaleupDeductionService.listByProject(data.project_id), {
         licenseGuard: throwIfUnlicensed,
         entityGuard: data => { ctx.assertEntityAccess('project', data.project_id, 'read'); },
+      });
+  });
+
+  ipcMain.handle('scaleupDeduction:basisTasks', (_event, input: unknown) => {
+    return executePolicy(ctx, 'scaleupDeduction:basisTasks', undefined, input,
+      z.object({ project_id: z.number().int().positive(), from_level: z.enum(['lab', 'pilot', 'prod']) }).strict(),
+      data => scaleupDeductionService.listBasisTasks(data.project_id, data.from_level), {
+        licenseGuard: throwIfUnlicensed,
+        entityGuard: data => { ctx.assertEntityAccess('project', data.project_id, 'read'); },
+      });
+  });
+
+  // V6.8 S4-2c（S4 方案 §3.8）：「报告与实测」只读汇总 + 可导出报告。
+  // report 按项目（报告页列表）或按任务（反馈弹窗取建议条目）二选一；不写任何表，实测回录走既有执行反馈。
+  ipcMain.handle('scaleupDeduction:report', (_event, input: unknown) => {
+    return executePolicy(ctx, 'scaleupDeduction:report', undefined, input,
+      z.object({ project_id: z.number().int().positive().optional(), task_id: z.number().int().positive().optional() }).strict()
+        .refine(v => (v.project_id === undefined) !== (v.task_id === undefined), '须且只能指定项目或任务之一'),
+      data => {
+        if (data.task_id !== undefined) {
+          const report = getDeductionReport(data.task_id);
+          if (!report) throw new Error('该任务不是放大推演任务');
+          return report;
+        }
+        return listDeductionReports(data.project_id as number);
+      }, {
+        licenseGuard: throwIfUnlicensed,
+        entityGuard: data => {
+          if (data.task_id !== undefined) ctx.assertEntityAccess('task', data.task_id, 'read');
+          else ctx.assertEntityAccess('project', data.project_id as number, 'read');
+        },
+      });
+  });
+
+  ipcMain.handle('scaleupDeduction:exportReport', (_event, input: unknown) => {
+    return executePolicy(ctx, 'scaleupDeduction:exportReport', undefined, input, z.object({ task_id: z.number().int().positive() }).strict(),
+      data => buildDeductionReport(data.task_id), {
+        licenseGuard: throwIfUnlicensed,
+        entityGuard: data => { ctx.assertEntityAccess('task', data.task_id, 'export'); },
       });
   });
 

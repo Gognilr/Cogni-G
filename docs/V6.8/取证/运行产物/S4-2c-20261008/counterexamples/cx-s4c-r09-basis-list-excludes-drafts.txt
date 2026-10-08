@@ -1,0 +1,23 @@
+# cx-s4c-r09-basis-list-excludes-drafts
+变异：基准任务清单排除草稿（Q8 反例）
+文件：src/services/scaleup-deduction-service.ts（含 tsc 重编译）
+改前[1]：AND (t.is_archived IS NULL OR t.is_archived = 0) AND t.task_type <> 'scale_up_deduction'
+改后[1]：AND (t.is_archived IS NULL OR t.is_archived = 0) AND t.task_type <> 'scale_up_deduction' AND t.task_status <> 'draft'
+门 v68-s4-report-readonly 退出码：1
+    ✓ 夹具自检：放大任务三层 + 中间产物层都有值行；基准任务是普通任务
+    ✓ ③ 改数值（四类值行的每个写入口）→ 抛 SCALEUP_DEDUCTION_VALUES_READONLY + 原提示语；库里一个字节不变
+    ✓ ③ 编辑器真实路径（手工修改 + 血缘事务）同样被拒，且不留手工修订血缘
+    ✓ ③ 放行：只改「是否外发」「专家备注」不改数值；普通任务（基准任务）数值照常可改可删可新增（防过度锁）
+    ✓ ③ 前端同口径：编辑器对放大任务只留外发开关，其余输入 / 按钮禁用，并展示同一句提示（静态）
+    ✓ ③ 其余会写值行的入口同样拒绝：导入图谱子图 IPC、模板文件导入、化验 / 历史库回填（静态：每个入口自己带守卫，且在写之前）
+    ✓ ⑤ 结案的放大任务出现在「已归档」列表：行带 task_type=scale_up_deduction 可识别、可按类型过滤；不带特征上下文，不会成为训练样本；普通结案任务不受影响
+    ✓ 放大任务的执行反馈实测不占偏置校正的最近窗口：最近 5 条全是放大任务反馈时，较早的普通任务反馈仍被计入
+    ✓ 报告判定：命中 / 高于 / 低于 / 待实测 / 无区间；区间颠倒按有序处理；报告 HTML 转义用户文本、不含字段编码
+    ✓ 接线：preload / 能力表 / IPC 同时登记 report、exportReport、basisTasks；三个 IPC 都过许可门 + 严格 schema + 实体访问；渲染适配器暴露
+    ✗ 基准任务清单：起始级工艺下的草稿也可选（Q8）；放大任务本身 / 回收站 / 没有数值 / 别的工艺的任务不在清单里；不绑定工艺的级别返回空
+      AssertionError [ERR_ASSERTION]: 草稿基准任务应在清单里
+  V6.8 S4-2c 放大推演值行只读 / 已归档口径 / 报告：10 通过，1 失败
+预期转红（任一）：基准任务清单 → 是
+sha256 src/services/scaleup-deduction-service.ts 改前 95825b55998b5f92bebb9a2fbe7878237c2a33e83cd7e4474d58bc1881050436 / 还原后 95825b55998b5f92bebb9a2fbe7878237c2a33e83cd7e4474d58bc1881050436
+sha256 dist/services/scaleup-deduction-service.js 改前 9ad2c19f198335ea42adab1ef7b8bff3eb97af44e1aa970b1397dce5e727a5e1 / 还原后 9ad2c19f198335ea42adab1ef7b8bff3eb97af44e1aa970b1397dce5e727a5e1
+restored_identical=yes

@@ -1701,6 +1701,22 @@ window.showFeedbackModal = async function(taskId) {
     var predList = Array.isArray(predictions) ? predictions
                  : (predictions && Array.isArray(predictions.predictions)) ? predictions.predictions
                  : [];
+    // V6.8 S4-2c：放大推演任务没有 ML 预测；实测输入框改按它的建议条目生成，键 = 建议条目的目标级字段，
+    // 这样「报告与实测」才能把中试实测值对回建议区间（使用者不手打任何编码）。
+    var isDeductionFeedback = false;
+    if (predList.length === 0 && window.api.scaleupDeduction && window.api.scaleupDeduction.report) {
+      try {
+        var dedRes = await window.api.scaleupDeduction.report({ task_id: taskId });
+        var dedRep = dedRes && dedRes.ok ? dedRes.data : null;
+        if (dedRep && Array.isArray(dedRep.rows) && dedRep.rows.length > 0) {
+          isDeductionFeedback = true;
+          dedRep.rows.forEach(function(r) {
+            if (!r.target_code) return;
+            predList.push({ field_code: r.target_code, field_name: r.target_name, predicted_value: null, q10: r.range_min, q90: r.range_max, unit: r.unit || '' });
+          });
+        }
+      } catch (_de) { /* 报告取不到就退回无实测输入框，不阻断反馈 */ }
+    }
     if (predList.length > 0) {
       predList.forEach(function(p) {
         var fc = p.field_code || p.field_name;
@@ -1726,11 +1742,11 @@ window.showFeedbackModal = async function(taskId) {
       }).join('');
       targetHtml =
         '<div class="form-group" style="margin-bottom:14px">' +
-          '<label class="form-label" style="margin-bottom:6px">' + t('实际目标指标值') + ' <span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);font-weight:400">' + t('（选填，用于 ML 预测精度审计）') + '</span></label>' +
+          '<label class="form-label" style="margin-bottom:6px">' + (isDeductionFeedback ? t('中试实测值') : t('实际目标指标值')) + ' <span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);font-weight:400">' + (isDeductionFeedback ? t('（选填，用于对照放大推演的建议区间）') : t('（选填，用于 ML 预测精度审计）')) + '</span></label>' +
           '<table style="width:100%;border-collapse:collapse">' +
             '<thead><tr style="border-bottom:1px solid var(--border-light)">' +
               '<th style="padding:4px 6px;font-size:calc(11px * var(--font-scale));text-align:left;color:var(--text-muted);white-space:nowrap">' + t('目标字段') + '</th>' +
-              '<th style="padding:4px 6px;font-size:calc(11px * var(--font-scale));text-align:right;color:var(--text-muted);white-space:nowrap">' + t('预测值 [90%区间]') + '</th>' +
+              '<th style="padding:4px 6px;font-size:calc(11px * var(--font-scale));text-align:right;color:var(--text-muted);white-space:nowrap">' + (isDeductionFeedback ? t('建议区间') : t('预测值 [90%区间]')) + '</th>' +
               '<th style="padding:4px 6px;font-size:calc(11px * var(--font-scale));text-align:left;color:var(--text-muted);white-space:nowrap">' + t('实际值') + '</th>' +
             '</tr></thead>' +
             '<tbody>' + rows + '</tbody>' +

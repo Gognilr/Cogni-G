@@ -470,6 +470,28 @@ export class ScaleupDeductionService {
     return row ?? null;
   }
 
+  /**
+   * 放大推演可选的基准任务（S4-2c）：起始级绑定工艺下、未进回收站、不是放大推演任务、至少有一个数值的任务；
+   * 草稿也可（Q8）。旧 `scaleup:listBasisTasks` 要求「已分析」，口径不动，本流程另有口径。新的在前，最多 30 条。
+   */
+  listBasisTasks(projectId: number, fromLevel: string): Array<{ id: number; task_name: string; task_status: string; created_at: string }> {
+    if (!levelOk(fromLevel)) return [];
+    const db = getDatabase();
+    const level = db.prepare('SELECT process_code FROM scaleup_levels WHERE project_id = ? AND level = ?').get(projectId, fromLevel) as { process_code: string | null } | undefined;
+    const pc = (level?.process_code || '').trim();
+    if (!pc) return [];
+    return db.prepare(`
+      SELECT t.id, t.task_name, t.task_status, t.created_at FROM analysis_tasks t
+       WHERE t.process_code = ? AND (t.is_archived IS NULL OR t.is_archived = 0) AND t.task_type <> 'scale_up_deduction'
+         AND ((SELECT COUNT(*) FROM task_process_metric_values WHERE task_id = t.id AND actual_value IS NOT NULL)
+            + (SELECT COUNT(*) FROM task_raw_material_metric_values WHERE task_id = t.id AND value_number IS NOT NULL)
+            + (SELECT COUNT(*) FROM task_stage_result_values WHERE task_id = t.id AND current_value_number IS NOT NULL)
+            + (SELECT COUNT(*) FROM task_product_result_values WHERE task_id = t.id AND (actual_value_number IS NOT NULL OR current_value_number IS NOT NULL))) > 0
+    ORDER BY t.created_at DESC, t.id DESC LIMIT 30
+    `).all(pc) as Array<{ id: number; task_name: string; task_status: string; created_at: string }>;
+  }
+
+  /** 项目下的放大推演任务清单（只读）。 */
   /** 项目下的放大推演任务清单（只读）。 */
   listByProject(projectId: number): Array<Record<string, unknown>> {
     return getDatabase().prepare(`

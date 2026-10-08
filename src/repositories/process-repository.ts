@@ -10,6 +10,7 @@ import { taskRepository } from './task-repository';
 import { batchTraceService } from '../services/batch-trace-service';
 import { predictionObservationService } from '../services/prediction-observation-service';
 import { inspectTaskValueEvidence } from '../services/task-value-evidence-service';
+import { assertTaskValuesWritable, assertValueRowWritable } from '../shared/scaleup-deduction-exclusion';
 
 /**
  * V6.7 J53：预测台账自动登记的记账人。
@@ -123,6 +124,7 @@ export class ProcessRepository {
 
   saveTaskRawMaterialMetrics(taskId: number, rawMaterialId: number, metrics: Omit<RawMaterialMetricValue, 'id' | 'task_id' | 'task_raw_material_id'>[]): void {
     const db = getDatabase();
+    assertTaskValuesWritable(db, taskId); // S4-2c：放大推演任务的值行只读
     const stmt = db.prepare(`
       INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name,
         value_number, value_text, unit, is_external_send, expert_comment)
@@ -145,6 +147,7 @@ export class ProcessRepository {
 
   updateTaskRawMaterialMetricValue(id: number, data: Partial<RawMaterialMetricValue>): void {
     const db = getDatabase();
+    assertValueRowWritable(db, 'task_raw_material_metric_values', id, data as Record<string, unknown>);
     const safe = buildSafeUpdate('task_raw_material_metric_values', data as Record<string, unknown>);
     if (!safe) return;
     safe.values.push(id);
@@ -153,11 +156,13 @@ export class ProcessRepository {
 
   deleteTaskRawMaterialMetricValue(id: number): void {
     const db = getDatabase();
+    assertValueRowWritable(db, 'task_raw_material_metric_values', id);
     db.prepare('DELETE FROM task_raw_material_metric_values WHERE id = ?').run(id);
   }
 
   deleteTaskRawMaterial(id: number): void {
     const db = getDatabase();
+    assertValueRowWritable(db, 'task_raw_materials', id);
     db.prepare('DELETE FROM task_raw_material_metric_values WHERE task_raw_material_id = ?').run(id);
     db.prepare('DELETE FROM task_raw_materials WHERE id = ?').run(id);
   }
@@ -183,6 +188,7 @@ export class ProcessRepository {
 
   deleteTaskDeviceArea(id: number): void {
     const db = getDatabase();
+    assertValueRowWritable(db, 'task_device_areas', id);
     db.transaction((areaId: number) => {
       const stages = db.prepare('SELECT id FROM task_process_stages WHERE task_device_area_id = ?').all(areaId) as { id: number }[];
       for (const stage of stages) {
@@ -204,6 +210,7 @@ export class ProcessRepository {
    */
   clearTaskSection(taskId: number, section: 'raw' | 'stage' | 'product'): void {
     const db = getDatabase();
+    assertTaskValuesWritable(db, taskId);
     if (section === 'raw') {
       db.transaction(() => {
         db.prepare('DELETE FROM task_raw_material_metric_values WHERE task_id = ?').run(taskId);
@@ -260,6 +267,7 @@ export class ProcessRepository {
 
   saveTaskProcessMetricValues(taskId: number, stageId: number, unitId: number, metrics: Omit<ProcessMetricValue, 'id' | 'task_id' | 'task_process_stage_id' | 'task_process_unit_id'>[]): void {
     const db = getDatabase();
+    assertTaskValuesWritable(db, taskId);
     const stmt = db.prepare(`
       INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name,
         setpoint_value, actual_value, average_value, max_value, min_value, fluctuation_value, unit, is_external_send, expert_comment)
@@ -283,6 +291,7 @@ export class ProcessRepository {
 
   updateTaskProcessMetricValue(id: number, data: Partial<ProcessMetricValue>): void {
     const db = getDatabase();
+    assertValueRowWritable(db, 'task_process_metric_values', id, data as Record<string, unknown>);
     const safe = buildSafeUpdate('task_process_metric_values', data as Record<string, unknown>);
     if (!safe) return;
     safe.values.push(id);
@@ -291,6 +300,7 @@ export class ProcessRepository {
 
   saveTaskStageResultValues(taskId: number, stageId: number, results: Omit<StageResultValue, 'id' | 'task_id' | 'task_process_stage_id'>[]): void {
     const db = getDatabase();
+    assertTaskValuesWritable(db, taskId);
     const stmt = db.prepare(`
       INSERT INTO task_stage_result_values (task_id, task_process_stage_id, result_code, result_name,
         current_value_number, current_value_text, target_value_number, target_value_text, deviation_value, conclusion_flag, unit)
@@ -314,6 +324,7 @@ export class ProcessRepository {
 
   updateTaskStageResultValue(id: number, data: Partial<StageResultValue>): void {
     const db = getDatabase();
+    assertValueRowWritable(db, 'task_stage_result_values', id, data as Record<string, unknown>);
     const safe = buildSafeUpdate('task_stage_result_values', data as Record<string, unknown>);
     if (!safe) return;
     safe.values.push(id);
@@ -322,6 +333,7 @@ export class ProcessRepository {
 
   saveTaskProductResultValues(taskId: number, products: Omit<ProductMetricValue, 'id' | 'task_id'>[]): void {
     const db = getDatabase();
+    assertTaskValuesWritable(db, taskId);
     const stmt = db.prepare(`
       INSERT INTO task_product_result_values (task_id, field_code, field_name,
         current_value_number, target_value_number, actual_value_number,
@@ -348,11 +360,13 @@ export class ProcessRepository {
 
   deleteTaskProductResultValue(id: number): void {
     const db = getDatabase();
+    assertValueRowWritable(db, 'task_product_result_values', id);
     db.prepare('DELETE FROM task_product_result_values WHERE id = ?').run(id);
   }
 
   updateTaskProductResultValue(id: number, data: Partial<ProductMetricValue>): void {
     const db = getDatabase();
+    assertValueRowWritable(db, 'task_product_result_values', id, data as Record<string, unknown>);
     const safe = buildSafeUpdate('task_product_result_values', data as Record<string, unknown>);
     if (!safe) return;
     safe.values.push(id);

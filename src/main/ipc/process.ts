@@ -9,6 +9,7 @@ import { propLookupFromCorrelationsOnly } from '../../services/prop-correlation-
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { updateTaskValueWithManualLineage } from '../../services/task-value-evidence-service';
 import { backfillTaskFromHistorian } from '../../services/task-historian-backfill-service';
+import { assertTaskValuesWritable } from '../../shared/scaleup-deduction-exclusion';
 import { z } from 'zod';
 import { parseIpcInput } from '../ipc-policy';
 import { ipcErr, ipcOk } from '../ipc-result';
@@ -322,6 +323,7 @@ export function registerProcessHandlers(ctx: IpcContext): void {
     const { graphRepository } = require('../../repositories/graph-repository') as typeof import('../../repositories/graph-repository');
     const { getDatabase } = require('../../main/database') as typeof import('../../main/database');
     const db = getDatabase();
+    assertTaskValuesWritable(db, taskId); // S4-2c：放大推演任务的值行只读（导入子图会在任务里补出一批空值行）
 
     // 设备分类按「排除法」：source/sink/sample 是特殊路由类型，其余一律视为工艺设备/操作单元。
     // 不再用硬编码白名单——行业包自定义的设备类型（如 furnace/coke-drum/fractionator）才不会被静默丢弃。

@@ -710,6 +710,9 @@ contextBridge.exposeInMainWorld('api', {
     assess: (params: unknown) => ipcRenderer.invoke('scaleupDeduction:assess', params),
     create: (params: unknown, token?: string) => ipcRenderer.invoke('scaleupDeduction:create', params, token),
     list: (params: unknown) => ipcRenderer.invoke('scaleupDeduction:list', params),
+    basisTasks: (params: unknown) => ipcRenderer.invoke('scaleupDeduction:basisTasks', params),
+    report: (params: unknown) => ipcRenderer.invoke('scaleupDeduction:report', params),
+    exportReport: (params: unknown) => ipcRenderer.invoke('scaleupDeduction:exportReport', params),
   },
   // G0：行业包导入导出（管理员；导入需 Capability Token op=pack.import）
   pack: {

@@ -1,0 +1,23 @@
+# cx-s4c-u23-page-feature-key-removed
+变异：页面容器去掉 data-feature="scaleup"
+文件：src/renderer/index.html
+改前[1]：<div id="page-scaleup-center" class="page" data-feature="scaleup">
+改后[1]：<div id="page-scaleup-center" class="page">
+门 v68-s4-ui-three-tabs 退出码：1
+    ✓ ① 页签集合恰为三个：项目与规模 / 推演 / 报告与实测（经济开关关闭）；经济渲染函数一次都不被调用
+    ✓ ⑥ 旧页签键（dashboard / levels / pi / runs / risk / topo / mechanism / economy / 任意未知键）经 scaleupSwitchTab 一律落回三个新页签之一；runs → 推演；经济关闭时 economy 不可达
+    ✓ ② 项目与规模页：只读摘要容器（原驾驶舱 + π）+ 三级档案 + 字段对应入口卡；没有新建推演向导与报告
+    ✓ ② 字段对应弹层：先摆有疑问的（待确认 / 已否决 / 需人工换算），已确认的折叠；没有疑问时给出明确空态
+    ✓ ③ 推演页：新建向导三个下拉 + 就绪清单 + 任务列表 + 折叠区；折叠区默认收起，旧向导 / 族速览 / 旧接口一次都不渲染不调用
+    ✓ ③ 就绪清单：条件满足 → 显示倍数 / 可换算个数 / 外推警示、「开始推演」可点；不满足 → 一次列全缺项、按钮不可点；不露字段编码
+    ✓ ③ 基准任务下拉：草稿也可选，带状态；任务名转义；起始级变化重载并重新核对
+    ✓ ③ 开始推演：先取 scaleup.edit 令牌建任务，建出后直接走统一入口 window.startTaskAnalysis(taskId)；同一请求重放返回已有任务时只打开不重复分析；失败给出原因不开始分析
+    ✓ ③ 任务列表：状态 / 方向 / 倍数 / 外推 / 先验证据一行看全；草稿显示「开始分析」；任务名转义；操作员看不到「开始分析」与「开始推演」
+    ✓ ④ 报告与实测页：逐条命中 / 偏高 / 待实测 + 计数 + 先验证据 + 披露语 + 导出；任务名转义；不露字段编码；录入实测入口只在决策完成后出现
+    ✓ ⑦ 渲染层纪律：新页签代码没有内联 JS（onclick 等）、没有 emoji、没有裸 JSON 输入框；动作全部登记；英文词典同步
+    ✗ ⑤ 入口只在 featureVisible(scaleup) 时出现：菜单项与页面容器都带 data-feature="scaleup"，路由表指向同一个键；建任务入口只在放大页
+      AssertionError [ERR_ASSERTION]: The input did not match the regular expression /<div id="page-scaleup-center" class="page" data-feature="scaleup">/. Input:
+  V6.8 S4-2c 放大推演界面三页签：11 通过，1 失败
+预期转红（任一）：⑤ 入口只在 → 是
+sha256 src/renderer/index.html 改前 6e70752f4e8db9f0891dd4951ba11895feac95d26bb32d43199c450e8c91e8f5 / 还原后 6e70752f4e8db9f0891dd4951ba11895feac95d26bb32d43199c450e8c91e8f5
+restored_identical=yes

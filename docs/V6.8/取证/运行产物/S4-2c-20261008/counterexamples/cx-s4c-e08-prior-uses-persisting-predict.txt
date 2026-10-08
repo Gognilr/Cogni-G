@@ -1,0 +1,21 @@
+# cx-s4c-e08-prior-uses-persisting-predict
+变异：先验改走会落库的 predict（覆盖基准任务基线预测）
+文件：src/services/scaleup-service.ts（含 tsc 重编译）
+改前[1]：      out = await mlBridgeService.predictEphemeral({ task_id: basisTaskId, context_json: modCtx });
+改后[1]：      out = await mlBridgeService.predict({ task_id: basisTaskId, context_json: modCtx } as never);
+门 v68-s4-e2e 退出码：1
+    ✓ A1 建任务：就绪判定通过 → 建出 scale_up_deduction 任务（process_code=目标级），草稿；不能从普通通道手工创建
+    ✓ A2 开始分析：C2 预览无覆盖缺口且可发送；发出的正文只有目标级代号，起始级标识 / 基准原值零出现；披露「本次无本厂历史数据支撑」；零 ML 调用
+    ✓ A3 桩返回区间建议 → 还原到目标级真实字段与真实量纲 → 第二道规则通过 → 建议落库（区间两端有序、在安全区间 [100,300] 内）
+    ✓ A4 越界建议被拦：下端越界上端合法 / 两端越界 / 点值——一条都不落库
+    ✓ A5 旧项目与旧推演记录照常可读（不被放大推演任务改动 / 混入）
+    ✓ A6 报告与实测（无模型）：建议区间 + 披露「本次无本厂历史数据支撑」；中试实测经既有执行反馈回录后逐条命中 / 偏离
+    ✗ B1 有已上岗模型：先验出现——只预测基准任务（任务号 = 基准任务）、不走 predict、不写 ml_prediction_results；建议仍落库、先验不改建议
+      AssertionError [ERR_ASSERTION]: 恰好一次临时预测
+    ✗ B2 报告里先验证据有条目：目标级字段人名 + 预测均值 + 放宽区间；L2/L3 单独一格（不含字段编码）；无先验任务仍是披露句
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  V6.8 S4-2c 放大推演端到端（无模型 / 有已上岗模型）：6 通过，2 失败
+预期转红（任一）：B1 有已上岗模型 → 是
+sha256 src/services/scaleup-service.ts 改前 870a8f50f8a7de3b911f13672782cd06e5d14605fefbd3aad951bf6839b32366 / 还原后 870a8f50f8a7de3b911f13672782cd06e5d14605fefbd3aad951bf6839b32366
+sha256 dist/services/scaleup-service.js 改前 94fd988c3ffd2c54ff7a8f0e37d022eab7ff8919336ed3f49693ebd7fe366551 / 还原后 94fd988c3ffd2c54ff7a8f0e37d022eab7ff8919336ed3f49693ebd7fe366551
+restored_identical=yes

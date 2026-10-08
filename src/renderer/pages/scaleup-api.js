@@ -9,6 +9,10 @@
     // V6.8 S4-2a：放大推演任务通道的页面侧适配（S4-2c 的「推演」页签消费；建任务透传 scaleup.edit 令牌）。
     deductionAssess: function (params) { return window.api.scaleupDeduction.assess(params); },
     deductionCreate: function (params, token) { return window.api.scaleupDeduction.create(params, token); },
-    deductionList: function (params) { return window.api.scaleupDeduction.list(params); }
+    deductionList: function (params) { return window.api.scaleupDeduction.list(params); },
+    // S4-2c：报告与实测（按项目取列表 / 按任务取单个）与导出。
+    deductionBasisTasks: function (params) { return window.api.scaleupDeduction.basisTasks(params); },
+    deductionReport: function (params) { return window.api.scaleupDeduction.report(params); },
+    deductionExportReport: function (params) { return window.api.scaleupDeduction.exportReport(params); }
   };
 }());

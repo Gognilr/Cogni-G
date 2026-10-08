@@ -75,6 +75,7 @@ class BiasCorrectionService {
       FROM execution_feedbacks ef
       WHERE ef.actual_values_json IS NOT NULL
         AND ef.actual_values_json != ''
+        AND ef.task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
       ORDER BY ef.id DESC
       LIMIT ?
     `).all(WINDOW_SIZE) as Array<{ actual_values_json: string | null; task_id: number }>;

@@ -78,6 +78,10 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'scaleupDeduction:create': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_DEDUCTION_TASK_CREATED' },
   'scaleupDeduction:assess': { auth: 'login', entity: 'project' },
   'scaleupDeduction:list': { auth: 'login', entity: 'project' },
+  // V6.8 S4-2c：报告与实测只读；按项目取列表、按任务取单个（反馈弹窗用），导出另走任务导出口径。
+  'scaleupDeduction:basisTasks': { auth: 'login', entity: 'project' },
+  'scaleupDeduction:report': { auth: 'login' },
+  'scaleupDeduction:exportReport': { auth: 'login', entity: 'task' },
 });
 
 /**

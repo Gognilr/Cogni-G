@@ -515,6 +515,9 @@ async function renderTaskDataEditor() {
     renderEditorLayout(taskId, detail) +
     '</div></div>';
 
+  // V6.8 S4-2c：放大推演任务的值行是基准任务换算来的，编辑器里只读（服务端同样拒写，这里只是不给假入口）
+  if (detail.task && detail.task.task_type === 'scale_up_deduction') _tdeApplyDeductionReadOnly();
+
   // P0-B4：矩形粘贴——在 editorScrollContainer 上注册委托，渲染完即生效
   var _scrollEl = document.getElementById('editorScrollContainer');
   if (_scrollEl) {
@@ -542,7 +545,7 @@ async function renderTaskDataEditor() {
   }, 95);
 
   // P1：首次未导入时自动弹出抽屉（仅未导入状态；重渲后不重复弹）
-  if (!hasImported) {
+  if (!hasImported && !(detail.task && detail.task.task_type === 'scale_up_deduction')) {
     setTimeout(openImportDrawer, 120);
   }
 
@@ -553,6 +556,36 @@ async function renderTaskDataEditor() {
 
   // 任务向导：渲染后应用当前步态（显隐三大块 + 头/底同步）
   if (_wizardActive) setTimeout(function() { _applyEditorWizardStep(_wizardStep); }, 0);
+}
+
+// V6.8 S4-2c（S4-2a 复核移交③）：放大推演任务的数值全部只读。
+// 放大基准值来自基准任务，在这里手改会让数值和它的来源标记对不上；允许调整的只有「是否外发」开关（外发清单由使用者决定）。
+// 服务端（process-repository）对这类任务的值行写入同样拒绝，这里只是不给一个点了没用的假入口。
+var TDE_DEDUCTION_HIDDEN_ACTIONS = [
+  'tde.openImportDrawer', 'tde.importTaskDataTemplate', 'tde.saveTaskDataEditor', 'tde.showOcrPickModal',
+  'tde.showLlmExtractModal', 'tde.showHistorianBackfillModal', 'tde.clearTaskSection', 'tde.onDrawerImport'
+];
+function _tdeApplyDeductionReadOnly() {
+  var root = document.getElementById('editorScrollContainer');
+  if (!root) return;
+  root.querySelectorAll('.editor-pane').forEach(function(pane) {
+    pane.querySelectorAll('input, select, textarea').forEach(function(ctrl) {
+      if (ctrl.type === 'checkbox' && ctrl.closest('.mfc-send')) return;
+      ctrl.disabled = true;
+    });
+    pane.querySelectorAll('button').forEach(function(btn) { btn.disabled = true; });
+  });
+  document.querySelectorAll('[data-action]').forEach(function(node) {
+    if (TDE_DEDUCTION_HIDDEN_ACTIONS.indexOf(node.getAttribute('data-action')) >= 0) node.style.display = 'none';
+  });
+  if (!document.getElementById('tdeDeductionReadonlyBanner')) {
+    var banner = document.createElement('div');
+    banner.id = 'tdeDeductionReadonlyBanner';
+    banner.className = 'gw-card';
+    banner.style.cssText = 'padding:10px 14px;margin-bottom:10px;border:1px solid var(--warning);color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.6';
+    banner.textContent = t('放大基准值来自基准任务，如需调整请改基准任务后重新发起');
+    root.insertBefore(banner, root.firstChild);
+  }
 }
 
 // #37：回填上次保存的本地补充笔记（存于审计日志 LOCAL_TASK_NOTES_SAVED），重进编辑页不丢失
