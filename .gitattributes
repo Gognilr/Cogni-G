@@ -3,3 +3,25 @@
 src/renderer/ts/*.ts text eol=lf
 src/renderer/assets/v6-renderer.js text eol=lf
 src/renderer/assets/v6-renderer.js.map text eol=lf
+
+# V6.8 H6 第二轮: 代码与测试目录的文本文件一律 LF。测试里有按 `\n` 切源码的正则(如
+# source-onboarding-studio.js 的 /...\}\n/),autocrlf=true 的新克隆若检出成 CRLF 会匹配不到而假红。
+# 索引内这些文件本就是 LF,无需 renormalize;docs 不在此列。
+src/**/*.js text eol=lf
+src/**/*.ts text eol=lf
+src/**/*.json text eol=lf
+src/**/*.css text eol=lf
+src/**/*.html text eol=lf
+src/**/*.py text eol=lf
+test/**/*.js text eol=lf
+test/**/*.ts text eol=lf
+test/**/*.json text eol=lf
+test/**/*.css text eol=lf
+test/**/*.html text eol=lf
+test/**/*.py text eol=lf
+scripts/**/*.js text eol=lf
+scripts/**/*.ts text eol=lf
+scripts/**/*.json text eol=lf
+scripts/**/*.css text eol=lf
+scripts/**/*.html text eol=lf
+scripts/**/*.py text eol=lf

@@ -1515,6 +1515,15 @@
 - 验证：临时 worktree（autocrlf=true，node_modules 目录联接，已逐个 rmdir 联接后 `git worktree remove`）干净检出后 `npm run build` exit 0、生成物零差异，`test:doc-links` 通过（活跃范围零断链，历史 57 条仅报告）；主工作区 build、`test:doc-links`、`test:docs-truth` 均 exit 0。
 - 反例（仅记录，未运行）：去掉 `.gitattributes` 规则 → autocrlf 干净检出 ts 为 CRLF → map 与提交不一致 → 74；把 `docs/V6.7/` 从历史范围移除 → 活跃范围 32 条断链。
 - 未跑 npm test / 完整 verify / test:ui；干净检出完整 verify 由复核方在统一阶段跑。
+- **第二轮（2026-10-10，Claude Sonnet 5.5）**：
+  - **根因**：第一轮干净检出完整 verify 红在 `test:v67-k10-revision-set-replacement`——该测试用 `/...}
+/` 切 `source-onboarding-studio.js` 源码，autocrlf=true 的检出把 src/test/scripts 下的文本文件转成 CRLF 后匹配不到。第一轮只固定了 renderer ts 与生成物，范围不够。
+  - **.gitattributes 范围**：新增 `src/**`、`test/**`、`scripts/**` 下 `*.js *.ts *.json *.css *.html *.py` 一律 `text eol=lf`；docs 不动。先核索引（`git ls-files --eol`）：这三目录上述类型 1414 个文件在索引内全为 LF，**无需 `git add --renormalize`**；主工作区 `git status` 只多 `.gitattributes` 一项，没有成批已修改（主工作区现存 CRLF 工作副本在 eol=lf 下被视为无差异）。
+  - **干净检出准备步骤**（`E:CogniG-scratchh6-r2-20261009wt`）：① `git worktree add --detach --no-checkout` + `git reset` 填索引；② 把新 `.gitattributes` 先放进工作树，再 `checkout-index`（除 .gitattributes 外），使检出按新规则落盘（等价于新克隆）；③ 目录联接 `node_modules`、`CdpGateway/node_modules`、`ml/.venv`；④ **复制**被忽略的本地资源：`resources/seed-db`、`resources/cognig-ml-release`、`scripts/.keys`、`ml/engines/models`；⑤ `npm run build`。收据 `E:CogniG-scratchh6-r2-20261009`（临时目录，不入库）。
+  - **展开链（遇红继续）**：494 步全部 PASS，零失败（即第一轮那一个红是干净检出下唯一一类行尾问题，且已被新规则消除）。
+  - **干净检出正式 `npm run verify`**：exit **0**（写盘退出码；展开链 494 步全绿后再跑，日志 36111 行，末行 H14 10/10）
+  - 主工作区：`npm run build`、`test:docs-truth` 结果 均 exit 0；清理：先 rmdir 三个目录联接（主仓库 node_modules 完好）→ `git worktree remove` → `prune`，`git worktree list` 仅剩主工作区；主工作区完整 verify 留给复核方。
+  - 代码问题：无。
 
 ### H13 · 夜间链既有红（2026-10-09，Claude Sonnet 5.5，推理强度高；实现完毕，待统一复核与统一门，复核前不标 ✅）
 
