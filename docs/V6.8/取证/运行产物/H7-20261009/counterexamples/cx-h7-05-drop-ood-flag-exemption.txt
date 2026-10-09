@@ -1,0 +1,11 @@
+# cx-h7-05-drop-ood-flag-exemption
+变异：撤掉台账 ood_flag 的豁免：整列为空重新被判退化
+文件：scripts/v65-degeneracy-exemptions.json
+改前[1]："table": "prediction_observations",⏎      "column": "ood_flag",
+改后[1]："table": "prediction_observations",⏎      "column": "ood_flag_x",
+门 degeneracy-scan 退出码：1
+  ✗ unresolved:prediction_observations.ood_flag
+  result=RED
+预期转红（任一）：unresolved:prediction_observations.ood_flag → 是
+sha256 scripts/v65-degeneracy-exemptions.json 改前 05c55c889313ad342274152a858da2bec241f938048dff8207a418192737d2ef / 还原后 05c55c889313ad342274152a858da2bec241f938048dff8207a418192737d2ef
+restored_identical=yes

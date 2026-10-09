@@ -1,0 +1,11 @@
+# cx-h7-06-r6-economics-off
+变异：r6 不再以经济打开态生成交付库：seed-factory 在 R23 要 ACTUAL 经济任务处失败
+文件：test/v65-r6-field-artifact.js
+改前[1]：process.env.COGNIG_ECONOMICS = '1';⏎
+改后[1]：
+门 r6 退出码：1
+  ✗ AssertionError [ERR_ASSERTION]: --db-path seed-factory 失败：Error: R23 没有可用于真实 v2 证据链的 ACTUAL 经济任务
+  ✗ 1 !== 0
+预期转红（任一）：seed-factory 失败 | R23 → 是
+sha256 test/v65-r6-field-artifact.js 改前 5668eb61fd928d30d99fc1974a425c4f785640a0acb6f77484ed9d245a5e0046 / 还原后 5668eb61fd928d30d99fc1974a425c4f785640a0acb6f77484ed9d245a5e0046
+restored_identical=yes

@@ -1,0 +1,11 @@
+# cx-h7-03-drop-pairing-schema-hash-exemption
+变异：撤掉配对 schema 哈希的豁免：恒值重新被判退化
+文件：scripts/v65-degeneracy-exemptions.json
+改前[1]："table": "label_pairings",⏎      "column": "window_feature_schema_hash",
+改后[1]："table": "label_pairings",⏎      "column": "window_feature_schema_hash_x",
+门 degeneracy-scan 退出码：1
+  ✗ unresolved:label_pairings.window_feature_schema_hash
+  result=RED
+预期转红（任一）：unresolved:label_pairings.window_feature_schema_hash → 是
+sha256 scripts/v65-degeneracy-exemptions.json 改前 05c55c889313ad342274152a858da2bec241f938048dff8207a418192737d2ef / 还原后 05c55c889313ad342274152a858da2bec241f938048dff8207a418192737d2ef
+restored_identical=yes
