@@ -6,6 +6,7 @@ import { recommendationRepository } from '../repositories/recommendation-reposit
 import { processRepository } from '../repositories/process-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { scrubOutboundText } from './outbound/outbound-scrub';
+import { createEffectiveBoundsResolver, mapBoundPair, EFFECTIVE_BOUNDS_CONFLICT_NOTE } from './effective-bounds';
 import { PromptTemplateVersion, RenderedPromptMetadata } from '../shared/types';
 
 export interface RenderedPrompt {
@@ -257,19 +258,30 @@ export class PromptRenderingService {
         return t === null ? { v: null, drop: true } : { v: t, drop: false };
       };
       const constraintLines: string[] = [];
+      // V6.8 H19：披露有效边界 = 字典安全范围 ∩ 作用域硬规则上下界（与第二道规则同源）。
+      const effectiveBounds = createEffectiveBoundsResolver(require('../main/database').getDatabase(), taskDetail.task.process_code);
       // getFieldSafeRange 已内置 industrial_limits 兜底（见 process-repository.ts）
       const pmvFields = (taskDetail.process_metric_values ?? []).filter(m => m.is_external_send);
       for (const pmv of pmvFields) {
         const fc = pmv.field_code;
         if (!fc) continue;
         const sr = processRepository.getFieldSafeRange(fc);
-        if (sr.safe_range_min === null && sr.safe_range_max === null) continue;
-        const loR = mapBound(fc, sr.safe_range_min);
-        const hiR = mapBound(fc, sr.safe_range_max);
+        const eff = effectiveBounds.resolve(fc, sr.safe_range_min, sr.safe_range_max);
+        if (eff.min === null && eff.max === null && !eff.conflict) continue;
+        if (eff.conflict) {
+          // 无交集：不出境矛盾区间，如实说明无可行区间（不含任何数值）。
+          constraintLines.push(`  - ${pmv.field_name ?? fc}（${fc}）${EFFECTIVE_BOUNDS_CONFLICT_NOTE}`);
+          continue;
+        }
+        const loR = mapBound(fc, eff.min);
+        const hiR = mapBound(fc, eff.max);
         // 云端：任一界值因屏蔽被剔除 → 整条约束剔除（界值泄露量级，spec §P1-4 验收②）
         if (loR.drop || hiR.drop) continue;
-        const lo = loR.v !== null ? String(loR.v) : '-∞';
-        const hi = hiR.v !== null ? String(hiR.v) : '+∞';
+        // 云端负斜率变换使两端互换（下界仍在前），与 desensitizeBoundValue 同一口径。
+        const swapped = cloud ? mapBoundPair(boundCtx!.transform, fc, eff.min, eff.max) : null;
+        if (cloud && !swapped) continue;
+        const lo = (cloud ? swapped!.lo : loR.v) !== null ? String(cloud ? swapped!.lo : loR.v) : '-∞';
+        const hi = (cloud ? swapped!.hi : hiR.v) !== null ? String(cloud ? swapped!.hi : hiR.v) : '+∞';
         constraintLines.push(`  - ${pmv.field_name ?? fc}（${fc}）推荐值必须在 [${lo}, ${hi}] 区间内`);
       }
 
@@ -387,6 +399,7 @@ export class PromptRenderingService {
       }
 
       const lines: string[] = [];
+      const effectiveBounds = createEffectiveBoundsResolver(require('../main/database').getDatabase(), taskDetail.task.process_code);
       for (const pmv of pmvList) {
         const fc = pmv.field_code;
         const lim = limitsMap.get(fc);
@@ -394,8 +407,14 @@ export class PromptRenderingService {
 
         // 工程设计范围
         const sr = processRepository.getFieldSafeRange(fc);
-        const designMin = sr?.safe_range_min ?? null;
-        const designMax = sr?.safe_range_max ?? null;
+        // V6.8 H19：设计范围取有效边界（字典 ∩ 作用域硬规则）；无交集如实说明、不出境矛盾区间。
+        const eff = effectiveBounds.resolve(fc, sr?.safe_range_min ?? null, sr?.safe_range_max ?? null);
+        if (eff.conflict) {
+          lines.push(`  - ${pmv.field_name ?? fc}（${fc}）${EFFECTIVE_BOUNDS_CONFLICT_NOTE}`);
+          continue;
+        }
+        const designMin = eff.min;
+        const designMax = eff.max;
 
         // 候选空间 = 取更严格的边界
         let lo = designMin !== null && lim.min_value !== null
@@ -409,8 +428,10 @@ export class PromptRenderingService {
         // ⚠ 必须在矛盾检测之前完成变换：脱敏前用原始 lo/hi 判 lo>hi 矛盾，避免脱敏空间符号误判。
         const rawConflict = lo !== null && hi !== null && lo > hi;
         if (boundCtx) {
-          if (lo !== null) { const t = boundCtx.transform(fc, lo); if (t === null) continue; lo = t; }
-          if (hi !== null) { const t = boundCtx.transform(fc, hi); if (t === null) continue; hi = t; }
+          // 取不到干净变换整条剔除；负斜率两端互换（V6.8 H19，与 desensitizeBoundValue 同一口径）。
+          const pair = mapBoundPair(boundCtx.transform, fc, lo, hi);
+          if (!pair) continue;
+          lo = pair.lo; hi = pair.hi;
         }
 
         const loStr = lo !== null ? String(lo) : '−∞';

@@ -193,7 +193,7 @@
 | **H16** | ⬜ | **P2** | **节点物理约束与连线设计参数没有编辑器**（S6-1 实现发现）：参数边界卡对 `physical_constraints_json` 与连线设计参数的「在哪里改」只能落到工艺组态里选中节点，节点属性面板只能改名称、位号、区域、设备类目 ⇒ 这两类边界界面上不可编辑（只能经工艺包导入）。补结构化编辑（选择优于输入、单位对字典、校验上下限），变更走既有组态变更集与审计 | S6-1 | 门：两类边界可在界面增改删并进审计；非法值被拒；参数边界卡「在哪里改」直达；变异反例 | Sonnet |
 | **H17** | 🔄（**实现完毕，待 Opus 复核；完整 verify 待统一门**，2026-10-09，执行者 Claude Sonnet 5.5，推理强度高；⚠ P0 安全缺口，复核前不标 ✅；文件所有权：`src/services/rule-engine-service.ts`、`src/services/constraint-compiler-service.ts`、`src/shared/types/process.ts`、两道门与链尾；调查、改动、门与反例见 §8「H17」） | **P0** | **第二道规则不读字段作用域约束规则 ⇒ 越界建议放行**（H15 实证）：`rule-engine-service.checkRestoredRecommendations` 只读字段字典安全范围、`expression_rules` 与全局元规则，不读 `constraint_rules` 中按字段 / 设备 / 区域 / 工段作用域的规则。夹具：字典 [300,700]、block 规则 [500,540]，大模型建议 [550,560] 第二道 `passed=true`（决策流水线准入经 H15 修后已拦，但第二道是出境建议的最后一道硬门）。修：第二道按 H15 同一作用域解析读取约束规则，hit_action=block / 缺失按硬规则两端校验（复用 H5 两端口径与 extractRecommendationTarget），不可编译规则如实计入「未判定」；与编译集判定口径一致 | H15 | 门：上述夹具第二道拦截并指名规则；硬 / 软规则口径；不可编译规则计未判定不放行静默；普通任务与放大任务均生效；变异反例；H5 / H9 / S4 safety-gate 不退 | Sonnet ⚠ |
 | **H18** | ⬜ | **P2** | **约束规则缺结构化绑定**（H15 发现）：种子里的禁调、工段负荷、区域偏差类约束规则只有自由文本触发表达式，无法编译、也无法被任何判定执行，只能「如实标不可编译」。给 `constraint_rules` 增结构化约束形态（禁调字段集合 / 聚合量上下限 / 偏差限），编辑器选择优于输入，编译器与第二道规则共用 | H15、H17 | 门：三类规则结构化后被编译并被第二道执行；旧文本规则仍标不可编译；变异反例 | Sonnet ⚠ |
-| **H19** | ⬜ | **P2** | **提示词只披露字典安全范围、不披露作用域硬规则**（H17 复核发现）：第二道规则已按 H17 执行字段 / 设备 / 工段作用域硬规则，但出境提示词的安全范围仍只来自字段字典 ⇒ 大模型在不知情下给出被硬规则收窄区间外的建议，随后被拦（`was_predisclosed` 为假）。出境时披露「有效边界 = 字典 ∩ 作用域硬规则」，按该字段实际出境变换脱敏（与 H5 / S4-2b 同一变换口径），C1 / C2 出境门不退 | H17 | 门：有效边界进出境载荷且经变换；硬规则收窄后建议被拦时 was_predisclosed=true；C1 出境泄漏门、预览一致门不退；变异反例 | Sonnet ⚠ |
+| **H19** | 🔄（**实现完毕，待 Opus 复核；完整 verify 待统一门**，2026-10-09，执行者 Claude Sonnet 5.5，推理强度高；复核前不标 ✅；文件所有权：`src/services/effective-bounds.ts`（新）、`src/services/task-context-builder.ts`、`src/services/prompt-rendering-service.ts`、`src/services/desensitization-pipeline.ts`（仅 processLayer6）、`src/services/rule-engine-service.ts`（仅 was_predisclosed）、新门与链尾；调查、改动、门与反例见 §8「H19」） | **P2** | **提示词只披露字典安全范围、不披露作用域硬规则**（H17 复核发现）：第二道规则已按 H17 执行字段 / 设备 / 工段作用域硬规则，但出境提示词的安全范围仍只来自字段字典 ⇒ 大模型在不知情下给出被硬规则收窄区间外的建议，随后被拦（`was_predisclosed` 为假）。出境时披露「有效边界 = 字典 ∩ 作用域硬规则」，按该字段实际出境变换脱敏（与 H5 / S4-2b 同一变换口径），C1 / C2 出境门不退 | H17 | 门：有效边界进出境载荷且经变换；硬规则收窄后建议被拦时 was_predisclosed=true；C1 出境泄漏门、预览一致门不退；变异反例 | Sonnet ⚠ |
 
 **不再承接**：Gate 5 稳态窗采样密度不足、Gate 6 训练有效样本不足、单批次注册不可用——这些在 R2 之后不再挡建任务，转为 D 组"模型何时上岗"的正常积累过程，由 D3 如实告知用户。
 
@@ -1445,3 +1445,21 @@
 - **结论：通过，待统一完整门。** 复跑：`npm run build` exit 0；`test:v68-h12-versioned-endpoints`（py + Electron 11/11）、`test:remediation-main-thread`、`test:v68-s5-3-entry-consolidation` exit 0。
 - **第一轮两处（已修）**：R1 生产模式无上岗模型时六个端点（含反算 submit / status / cancel）一律拒用、请求侧车前即拒，开发模式不变——status / cancel 同拒属正确（生产模式无上岗模型不可能存在合法的进行中反算任务）；R2 复核时发现 `rc-preload-governance` 在 HEAD 上已红（S5-1 / S5-3 撤页面入口后留下 4 个悬空 preload：`graph:getStats`、`ml:driftStatus`、`lineage:getModeStats`、`dpo:judgeAndStore`），按 S2-3 R-C 先例退役 preload、保留 handler 与服务、登记 `BACKEND_ONLY_ALLOWLIST`，S5-1 / S5-3 / H12 门就地升级守「已退役、handler 在、已登记」。教训：只跑快门的批次漏掉了治理链里的门——统一门前的批量复跑必须包含 `test:remediation-main-thread`。
 - **记账**：`/discover_correlations` 读样本池不读权重，版本参数只做加载校验——接受；反算任务状态随版本缓存条目，LRU 淘汰或重载会丢进行中任务——接受（单机、上限 6）；`test:v62-g1-characterization-online` 自 H10 起 5 处响应键偏移、不在日常 verify 链，并入 **H13**（夜间链既有红）处理；**打包前须重冻侧车**。
+
+### H19 · 提示词披露有效边界（2026-10-09，Claude Sonnet 5.5，推理强度高；实现完毕，待 Claude Opus 复核，完整 verify 待统一门，复核前不标 ✅）
+
+- **缺陷**：出境提示词的安全范围只来自字段字典；H17 让第二道执行字段 / 设备作用域硬规则后，大模型不知情地给出被硬规则收窄区间外的建议，随后被拦且 `was_predisclosed` 为假。
+- **三处披露同源改为「有效边界 = 字典安全范围 ∩ 作用域硬规则上下界」**：新增 `src/services/effective-bounds.ts`（`createEffectiveBoundsResolver` 复用 `readScopedRuleContext` + `classifyScopedRule`，只收 `bounded` 且 `hard` 的规则，软规则 / 不可编译 / 元规则不参与；无交集判据 `下界 >= 上界` 与编译器 `CONSTRAINT_CONFLICT` 同口径；读取失败退回字典范围、不抛）。接入点：`task-context-builder`（`buildConstraintBoundary`、`buildSixLayerPack` 的 layer6）、`prompt-rendering-service`（`physical_constraints`、`candidate_space`）。
+- **无交集**：不出境矛盾区间——layer6 区间置空并带 `safe_range_note`「无可行区间」说明，物理约束 / 候选槽位写同一句说明，三处都不含任何数值；不阻断出境（编译集 / 候选准入仍按 CONSTRAINT_CONFLICT 阻断，披露侧只如实说明）。
+- **变换口径**：`mapBoundPair` 与 `processLayer6` 新增负斜率两端互换（斜率符号由 0 与 1e6 两探针点判定；此前 physical_constraints / candidate_space / layer6 都是两端各自独立变换、不互换）；任一端取不到干净变换（P0_BLOCK / 无映射）整条剔除，不回退原值。
+- **第二道**：`rule-engine-service` 对作用域硬规则（`ruleHard && rule`）的越界违规置 `was_predisclosed=true`；软规则不置真（它不进有效边界）。
+- **门**：`test/v68-h19-effective-bounds-disclosure.js`（11 条，`npm run test:v68-h19-effective-bounds-disclosure`，接 `test:quality-gates-v68` 链尾）。**反例 21 个**全部转红于预期条目并逐字节还原（src 与 dist sha256 回到原值），收据与执行器见 `docs/V6.8/取证/运行产物/H19-20261009/`。
+- **验证（按负责人调整，不跑完整 verify / test:ui / npm test）**：`npm run build` exit 0；新门 exit 0；直接受影响门 exit 0——H15、H17、S6-1、S6-2、C1 出境身份、C2 预览、Z1 预览一致 / 泄漏门、J58、J60、S4 两工艺出境、P3 提示词脱敏、M8 出境信封、O1 约束、Q1 六层 / 图谱 / 两段无量纲 / 衍生证据 / 放大风险拓扑 / O1b 出境血缘、S5-3，另 `test:remediation-main-thread` 与 `ipc:contract` 均 exit 0。
+- **复核注意**：① `knowledge_context` 的规则文本（`buildKnowledgeContextFromDB`，Z1 ⑩）本就逐条披露规则自身界值，本项未动，也未做负斜率互换；② 披露用 `getFieldSafeRange` 含 industrial_limits 兜底，与第二道所用 `field_dictionary` 范围在「字典无范围、仅有极值」的字段上口径不同（披露侧更宽松，第二道仍以规则界拦），属既有差异；③ `buildSixLayerPack` 当前只有测试调用方，本项同源接入但生产路径经 `build()`；④ 软规则不进有效边界是设计选择（硬规则才有「被拦」语义）。
+
+### H19 复核（2026-10-09，Claude Opus 5.5；实现者 Claude Sonnet 5.5，非本人）
+
+- **结论：通过，待统一完整门。** 复跑：`npm run build` exit 0；`test:v68-h19-effective-bounds-disclosure` 11/11、`test:v68-c1-outbound-identity`、`test:v68-z1-outbound-leak-guard` exit 0。
+- **核对**：有效边界与编译器 / 第二道同源（`readScopedRuleContext` + `classifyScopedRule`，只收 bounded 且 hard）；随字段实际出境变换脱敏，取不到变换整条剔除；无交集披露「无可行区间」且不含数值（第二道对该字段任何建议必拦，故不阻断出境——同意）；软规则不进有效边界——同意（只有硬规则有「被拦」语义）。
+- **顺带修复**：`physical_constraints`、`candidate_space`、layer6 此前对负斜率变换两端各自独立变换，出境区间会变成 lo>hi——本项统一两端互换，属既有缺陷修复。
+- **记账**：① 知识上下文里的规则文本（Z1 ⑩）逐条披露规则自身界值、未做负斜率互换——仅影响文本可读，不影响判定，并入 **H18**（规则结构化后由同一变换出披露）；② 披露侧 `getFieldSafeRange` 含 industrial_limits 兜底、第二道只认字典——字典无范围、仅有物理极值的字段上披露略宽、第二道不校，属既有差异，S6-2「可调缺安全范围」已对此类字段提示，接受。

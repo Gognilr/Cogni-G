@@ -314,6 +314,9 @@ export class RuleEngineService {
             actual_value: value,
             limit_value: below ? (ruleLower as number) : (ruleUpper as number),
             range_end: end,
+            // V6.8 H19：硬规则的上下界已并入出境「有效边界」随字段一并披露（字典 ∩ 作用域硬规则），故属已预披露；
+            // 软规则不进有效边界，不置真。
+            ...(ruleHard && rule ? { was_predisclosed: true } : {}),
           });
         }
       });

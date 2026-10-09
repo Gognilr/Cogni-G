@@ -1,0 +1,22 @@
+# cx-h19-09-pair-fallback-on-null
+变异：一端取不到干净变换仍披露另一端：半条界值出境
+文件：src/services/effective-bounds.ts（含 tsc 重编译）
+改前[1]：if ((lo !== null && a === null) || (hi !== null && b === null)) return null;
+改后[1]：if (false as boolean) return null;
+门 s3-5 退出码：1
+    ✓ ① layer6 出境：温度的安全范围是有效边界（字典 ∩ 硬规则）且经变换，规则 / 字典原值零出现
+    ✓ ② 软规则不收窄；无规则字段保持字典范围（变换后）
+    ✓ ③ 无交集：压力字典 [1.5,9.5] 与硬规则 [20.25,30.75] 无交集——三处披露都不出境矛盾区间，如实说无可行区间
+    ✓ ④ physical_constraints：云端为有效边界经变换，本地为明文有效边界；字典原值不出现
+    ✓ ⑤ candidate_space：云端 / 本地同源取有效边界（与工业极值再取交集）
+    ✓ ⑥ 负斜率变换：layer6 两端互换（下界仍在前），物理约束文本同口径
+    ✓ ⑧ 第二道：被收窄区间外的建议被拦且 was_predisclosed=true；软规则越界不置真
+    ✓ ⑨ 披露与校核等价：有效边界内放行，边界外一格被拦（披露的区间就是第二道执行的区间）
+    ✓ ⑪ 图谱六层包构建器（buildSixLayerPack）的 layer6 同源取有效边界；无交集同样不出境矛盾区间
+    ✓ ⑩ 接线：出境策略覆盖检查零问题；链尾与脚本长度上限
+    ✗ ⑦ 取不到干净变换（P0_BLOCK 屏蔽 / 无映射）：界值整条剔除，不回退原值
+      AssertionError [ERR_ASSERTION]: 任一端取不到变换即整条剔除
+预期转红（任一）：⑦ 取不到 → 是
+sha256 src/services/effective-bounds.ts 改前 5cf08d88667d51a35da52df2c4ecf719768394ee151925dac75ede12bce02488 / 还原后 5cf08d88667d51a35da52df2c4ecf719768394ee151925dac75ede12bce02488
+sha256 dist/services/effective-bounds.js 改前 15069498823ca06ae35a8316a51bf6bffc4f064afb784cd2326845cdc3347ca9 / 还原后 15069498823ca06ae35a8316a51bf6bffc4f064afb784cd2326845cdc3347ca9
+restored_identical=yes

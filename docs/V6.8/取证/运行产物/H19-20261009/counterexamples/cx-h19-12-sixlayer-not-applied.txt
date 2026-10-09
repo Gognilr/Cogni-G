@@ -1,0 +1,22 @@
+# cx-h19-12-sixlayer-not-applied
+变异：图谱六层包 layer6 不取有效边界
+文件：src/services/task-context-builder.ts（含 tsc 重编译）
+改前[1]：      applyEffectiveBounds(item, effectiveBounds); // V6.8 H19
+改后[1]：
+门 s3-5 退出码：1
+    ✓ ① layer6 出境：温度的安全范围是有效边界（字典 ∩ 硬规则）且经变换，规则 / 字典原值零出现
+    ✓ ② 软规则不收窄；无规则字段保持字典范围（变换后）
+    ✓ ③ 无交集：压力字典 [1.5,9.5] 与硬规则 [20.25,30.75] 无交集——三处披露都不出境矛盾区间，如实说无可行区间
+    ✓ ④ physical_constraints：云端为有效边界经变换，本地为明文有效边界；字典原值不出现
+    ✓ ⑤ candidate_space：云端 / 本地同源取有效边界（与工业极值再取交集）
+    ✓ ⑥ 负斜率变换：layer6 两端互换（下界仍在前），物理约束文本同口径
+    ✓ ⑦ 取不到干净变换（P0_BLOCK 屏蔽 / 无映射）：界值整条剔除，不回退原值
+    ✓ ⑧ 第二道：被收窄区间外的建议被拦且 was_predisclosed=true；软规则越界不置真
+    ✓ ⑨ 披露与校核等价：有效边界内放行，边界外一格被拦（披露的区间就是第二道执行的区间）
+    ✓ ⑩ 接线：出境策略覆盖检查零问题；链尾与脚本长度上限
+    ✗ ⑪ 图谱六层包构建器（buildSixLayerPack）的 layer6 同源取有效边界；无交集同样不出境矛盾区间
+      AssertionError [ERR_ASSERTION]: 六层包 layer6 应为有效边界：[{"field_code":"h19_temp","field_name":"提升管出口温度","unit":"C","actual_value":null,"safe_range":{"min":301.23,"max":698.77},"constraint_type":"hard","provenance":{"source_system":"UNKNOWN","sou
+预期转红（任一）：⑪ 图谱 → 是
+sha256 src/services/task-context-builder.ts 改前 3009e1eec6f985546343351747b86f97c71b56add162c4ebd4d7f4cb770705c7 / 还原后 3009e1eec6f985546343351747b86f97c71b56add162c4ebd4d7f4cb770705c7
+sha256 dist/services/task-context-builder.js 改前 d86a9e400ca2014f432cf06e875bc082153a1be63c97ccdb7f5d78300d212bbd / 还原后 d86a9e400ca2014f432cf06e875bc082153a1be63c97ccdb7f5d78300d212bbd
+restored_identical=yes

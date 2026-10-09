@@ -1,0 +1,25 @@
+# cx-h19-14-physical-local-dict-bounds
+变异：本地物理约束仍披露字典范围（含本地路径误走云端变换）
+文件：src/services/prompt-rendering-service.ts（含 tsc 重编译）
+改前[1]：const loR = mapBound(fc, eff.min);⏎        const hiR = mapBound(fc, eff.max);
+改后[1]：const loR = mapBound(fc, sr.safe_range_min);⏎        const hiR = mapBound(fc, sr.safe_range_max);
+改前[2]：const swapped = cloud ? mapBoundPair(
+改后[2]：const swapped = cloud || true ? mapBoundPair(
+门 s3-5 退出码：1
+    ✓ ① layer6 出境：温度的安全范围是有效边界（字典 ∩ 硬规则）且经变换，规则 / 字典原值零出现
+    ✓ ② 软规则不收窄；无规则字段保持字典范围（变换后）
+    ✓ ⑤ candidate_space：云端 / 本地同源取有效边界（与工业极值再取交集）
+    ✓ ⑥ 负斜率变换：layer6 两端互换（下界仍在前），物理约束文本同口径
+    ✓ ⑦ 取不到干净变换（P0_BLOCK 屏蔽 / 无映射）：界值整条剔除，不回退原值
+    ✓ ⑧ 第二道：被收窄区间外的建议被拦且 was_predisclosed=true；软规则越界不置真
+    ✓ ⑨ 披露与校核等价：有效边界内放行，边界外一格被拦（披露的区间就是第二道执行的区间）
+    ✓ ⑪ 图谱六层包构建器（buildSixLayerPack）的 layer6 同源取有效边界；无交集同样不出境矛盾区间
+    ✓ ⑩ 接线：出境策略覆盖检查零问题；链尾与脚本长度上限
+    ✗ ③ 无交集：压力字典 [1.5,9.5] 与硬规则 [20.25,30.75] 无交集——三处披露都不出境矛盾区间，如实说无可行区间
+      AssertionError [ERR_ASSERTION]: 本地 physical_constraints 应有且仅有一条压力说明：（当前任务无已配置的物理安全约束）
+    ✗ ④ physical_constraints：云端为有效边界经变换，本地为明文有效边界；字典原值不出现
+      AssertionError [ERR_ASSERTION]: 本地：
+预期转红（任一）：④ physical_constraints → 是
+sha256 src/services/prompt-rendering-service.ts 改前 355e8e0ad2d0d9721ead49a2a46893bd0bd03f33b69401637aa8fc583f9a701d / 还原后 355e8e0ad2d0d9721ead49a2a46893bd0bd03f33b69401637aa8fc583f9a701d
+sha256 dist/services/prompt-rendering-service.js 改前 ea7bddcb6a1f301fc82f1a000096a3b2dcc033ec379df686aa6dfbbf2835527f / 还原后 ea7bddcb6a1f301fc82f1a000096a3b2dcc033ec379df686aa6dfbbf2835527f
+restored_identical=yes

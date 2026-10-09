@@ -2278,6 +2278,15 @@ export class DesensitizationPipeline {
       if (range && typeof range === 'object') {
         range.min = mapValue(fieldCode, range.min);
         range.max = mapValue(fieldCode, range.max);
+        // V6.8 H19：负斜率变换使区间两端互换（下界仍在前），与 S4-2b 先验区间同一口径；
+        // 斜率符号由 0 与 1e6 两个探针点判定，取不到干净变换时两端已是剔除标记，无需互换。
+        const p0 = this.desensitizeBoundValue(taskId, fieldCode, 0);
+        const p1 = this.desensitizeBoundValue(taskId, fieldCode, 1e6);
+        if (p0 !== null && p1 !== null && p1 < p0) {
+          const lowEnd = range.min;
+          range.min = range.max;
+          range.max = lowEnd;
+        }
       }
       const alias = aliasOf(fieldCode);
       if (alias) item.field_name = alias;

@@ -15,6 +15,7 @@ import { recommendationRepository } from '../repositories/recommendation-reposit
 import { eventRepository } from '../repositories/event-repository';
 import { evaluateComputeExpr } from './prop-correlation-service';
 import { goldenBatchComparisonService, GoldenDeltaBlock } from './golden-batch-comparison-service';
+import { createEffectiveBoundsResolver, applyEffectiveBounds } from './effective-bounds';
 import {
   resolveTaskEvidenceWindow, expandEvidenceWindow, type TaskEvidenceWindow,
 } from './task-evidence-window';
@@ -918,6 +919,11 @@ export class TaskContextBuilder {
         c.constraint_type = def.constraint_type || 'soft';
       }
     }
+    // V6.8 H19：披露有效边界 = 字典安全范围 ∩ 作用域硬规则上下界（与第二道规则同源）；无交集不出境矛盾区间。
+    const resolver = createEffectiveBoundsResolver(db, (taskDetail.task as { process_code?: string | null }).process_code);
+    for (const c of constraints as Array<Record<string, unknown>>) {
+      applyEffectiveBounds(c, resolver);
+    }
     return constraints;
   }
 
@@ -1311,6 +1317,7 @@ export class TaskContextBuilder {
     // layer6：跨全部节点收集外发字段的安全区间（去重，字典优先）
     const constraintSeen = new Set<string>();
     const layer6: unknown[] = [];
+    const effectiveBounds = createEffectiveBoundsResolver(d, options.processCode ?? null);
     const pushConstraint = (m: GMetric): void => {
       if (!m.is_external_send || constraintSeen.has(m.field_code)) return;
       constraintSeen.add(m.field_code);
@@ -1318,7 +1325,7 @@ export class TaskContextBuilder {
         .get(m.field_code) as { safe_range_min: number | null; safe_range_max: number | null; constraint_type?: string | null } | undefined;
       const min = def?.safe_range_min ?? m.safe_range_min ?? null;
       const max = def?.safe_range_max ?? m.safe_range_max ?? null;
-      layer6.push({
+      const item: Record<string, unknown> = {
         field_code: m.field_code,
         field_name: m.field_name,
         unit: m.unit ?? null,
@@ -1326,7 +1333,9 @@ export class TaskContextBuilder {
         safe_range: { min, max },
         constraint_type: def?.constraint_type || 'soft',
         provenance: prov(m.field_code),
-      });
+      };
+      applyEffectiveBounds(item, effectiveBounds); // V6.8 H19
+      layer6.push(item);
     };
 
     for (const n of nodes) {
