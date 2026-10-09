@@ -20,6 +20,11 @@
  *
  * ⚠ 本门是静态结构判据。"抽屉真渲染出来了"由装机复验脚本用真 DOM 取证。
  *
+ * V6.8 S5-1（R25）升级：驾驶舱收拢为四块，知识底座迷你卡与它的五行资产抽屉随首页一起撤出（只撤入口）。
+ * ① 的两条（每项拉取都有出口、渲染函数无空形参）原样保留——它们守的是「不白拉数据」这个能力，不随布局变；
+ * ② ③ 原来守「五行统计有可达入口」，入口按 R25 撤出后改守：入口、渲染函数、缓存与那五次 IPC 拉取**一并**撤掉，
+ * 不许留下「函数删了、拉取还在」的白拉形态。
+ *
  * 用法：npx electron --no-sandbox test/v67-j70-dashboard-data-consumed.js
  */
 const assert = require('assert');
@@ -63,9 +68,9 @@ app.whenReady().then(() => {
     const fetched = entries.map(e => e.fetch).filter(f => f !== '(inline)');
     const resultVars = entries.map(e => e.name);
     check('① 前置：解析出了主拉取表（候选集非空且形状正确）', () => {
-      assert.ok(fetched.length >= 10,
-        `只解析出 ${fetched.length} 个拉取项（应 ≥ 10）：${JSON.stringify(fetched)}——解析退化了，本段会变恒真`);
-      assert.ok(resultVars.length === entries.length && resultVars.length >= 10,
+      assert.ok(fetched.length >= 8,
+        `只解析出 ${fetched.length} 个拉取项（应 ≥ 8）：${JSON.stringify(fetched)}——解析退化了，本段会变恒真`);
+      assert.ok(resultVars.length === entries.length && resultVars.length >= 8,
         `只解析出 ${resultVars.length} 个结果名：${JSON.stringify(resultVars)}`);
     });
     check('① 主拉取批不得退回位置索引（错一位是静默的）', () => {
@@ -125,75 +130,21 @@ app.whenReady().then(() => {
         + '。用不到就别收——否则它会一直遮着"这份数据其实没人显示"这个事实。');
     });
 
-    /**
-     * ①-c 缓存这一跳不许断：存进 `_dashAssetsCache` 的每个字段都必须被抽屉读出来渲染。
-     * 没有这条，"抽屉不再渲染 `_assetsCard`"时缓存仍在、变量仍"有人用"，白拉照旧发生。
-     */
-    check('①-c 缓存的每个字段都被抽屉读出来（cache → render 这一跳不许断）', () => {
-      const at = src.indexOf('_dashAssetsCache = {');
-      assert.ok(at > 0, '找不到缓存赋值');
-      const fields = (src.slice(at, src.indexOf('}', at)).match(/(\w+)\s*:/g) || [])
-        .map(s => s.replace(':', '').trim());
-      assert.ok(fields.length >= 5, `缓存字段只解析出 ${fields.length} 个（应 ≥ 5）：${JSON.stringify(fields)}`);
-      const unread = fields.filter(f => !new RegExp('c\\.' + f + '\\b').test(src));
-      assert.deepStrictEqual(unread, [],
-        '这些字段存进了缓存却没人读出来渲染：' + JSON.stringify(unread)
-        + '——存起来不等于显示出来，那三次 IPC 依旧白打。');
+    // ── ②（S5-1 升级）知识底座入口撤出时，函数、缓存与那几次拉取必须一并撤掉 ─────────────
+    check('② 知识底座迷你卡 / 详情抽屉 / 五行资产渲染 / 缓存已一并撤出（只撤入口，数据不留）', () => {
+      for (const needle of ["dash.openKnowledgeBaseDetail", 'dashOpenKnowledgeBaseDetail', '_assetsCard', '_assetRow', '_dashAssetsCache', 'dashAssetsMini']) {
+        assert.strictEqual(codeHits(needle), 0, `${needle} 仍在驾驶舱源码里`);
+      }
     });
-
-    // ── ② 五行统计有可达入口 ───────────────────────────────────────────────
-    check('② 知识底座迷你卡带打开详情的 action', () => {
-      assert.ok(src.includes("gwAction('dash.openKnowledgeBaseDetail')"),
-        '迷你卡必须可点击打开资产详情');
+    check('② 只服务于那五行统计的五次 IPC 拉取（语料 / 训练样本 / 图谱规模 / 字段字典 / 规则库）已一并去掉', () => {
+      for (const needle of ['_fetchCorpusStats', '_fetchSampleStats', '_fetchGraphStats', '_fetchFieldDictCount', '_fetchRuleCount',
+        'corpus.getStats', 'sampleClassStats', 'graph.getStats', 'dict.listFields', 'listConstraintRules']) {
+        assert.strictEqual(codeHits(needle), 0, `${needle} 还在拉——函数删了、拉取留着，就是 J70 当年的白拉形态`);
+      }
     });
-    check('② 该 action 已注册（挂了按钮没注册处理器＝点了没反应）', () => {
-      assert.ok(/'dash\.openKnowledgeBaseDetail':\s*function/.test(src), '必须在 gwRegisterActions 里注册');
-    });
-    check('② 处理器真的渲染 `_assetsCard`（不是只弹个空抽屉）', () => {
-      const at = src.indexOf('window.dashOpenKnowledgeBaseDetail');
-      assert.ok(at > 0, '缺少资产详情抽屉实现');
-      const body = src.slice(at, at + 1800);
-      assert.ok(/gwDrawer\(/.test(body), '应当用抽屉承载');
-      assert.ok(/_assetsCard\(c\.graphStats, c\.corpusSt, c\.sampleSt, c\.dictCount, c\.ruleCount\)/.test(body),
-        '抽屉必须渲染 `_assetsCard` 的五行统计——那才是本条要救活的东西');
-    });
-    check('② `_assetsCard` 现在确有调用方（此前零调用方）', () => {
-      assert.ok(codeHits('_assetsCard(c.graphStats') >= 1, '`_assetsCard` 仍无人调用');
-    });
-    check('② 抽屉的数据来自渲染主流程的缓存（不再为一个抽屉重发一遍 IPC）', () => {
-      assert.ok(/_dashAssetsCache = \{ graphStats: graphStats, corpusSt: corpusSt, sampleSt: sampleSt, dictCount: dictCount, ruleCount: ruleCount \}/.test(src),
-        '主流程必须把这五项缓存下来');
-      assert.ok(/var c = _dashAssetsCache;/.test(src), '抽屉必须读缓存');
-    });
-
-    /**
-     * ②-d 「确实没有」与「取不到」不得画成同一个符号。
-     *
-     * 装机复验实测：训练样本那一行显示 `—`。追下去是**真的没有分类样本**
-     * （T14 实测 `execution_feedbacks.sample_class` 全为 NULL），
-     * 但旧写法"三层任一缺失就整行 `—`"让它和"这次调用失败"长得一模一样，
-     * 看的人无从判断该不该去排查——本仓库在 `EVIDENCE_METRIC_UNAVAILABLE` 上吃过同一个亏。
-     */
-    check('②-d 训练样本行：拉到了就显示 0，只有拉取失败才是 `—`', () => {
-      const at = src.indexOf("_assetRow(t('训练样本");
-      assert.ok(at > 0, '找不到训练样本那一行');
-      const seg = src.slice(at - 200, at + 400);
-      assert.ok(/sampleSt\s*\?\s*\(_fmt\(sampleSt\.A \|\| 0\)/.test(seg),
-        '必须按"拉到了就逐层显示、没有就是 0"渲染');
-      assert.ok(!/\(sA != null && sB != null && sC != null\)/.test(src),
-        '不得退回"任一层缺失就整行 —"——那会把"确实没有"和"取不到"混成一个符号');
-    });
-
-    // ── ③ 改入口不得丢导航 ─────────────────────────────────────────────────
-    check('③ 工艺图谱在驾驶舱仍有入口（迷你卡改成开抽屉，不能把这条导航弄丢）', () => {
-      const n = codeHits("gwAction('dash.switchPage', 'page-process-graph')");
-      assert.ok(n >= 2,
-        `page-process-graph 的入口只剩 ${n} 处——迷你卡改用途后必须确认别处还进得去`);
-    });
-    check('③ 抽屉里补了「完整图谱 →」（原来那条导航的替代）', () => {
-      const at = src.indexOf('window.dashOpenKnowledgeBaseDetail');
-      const body = src.slice(at, at + 1800);
-      assert.ok(/page-process-graph/.test(body), '抽屉里应当能跳到完整图谱');
+    check('③ 工艺图谱的入口没有丢：开工清单 / 图谱一行就绪的直达按钮仍进工艺图谱', () => {
+      assert.ok(codeHits("window._pgPendingConfigCheck = {") >= 1 && codeHits("switchPage('page-process-graph')") >= 1,
+        '图谱一行就绪的直达动作（写待办并切到工艺图谱）不见了');
     });
 
     console.log(`[TC67-J70-DASHBOARD-DATA-CONSUMED] 通过 ${passed.length} 项`);

@@ -12,7 +12,7 @@
  *   ② 卡片文案与状态源一致：进度、样本与批次数、在岗版本、上一轮结果、原因都按状态源的值出，不另算
  *   ③ 卡片无按钮、无内部码：不露原因码 / 窗口号 / 字段编码；未知原因码不回显、改说「已记入审计日志」；引擎自己写的 reason_text 不上卡片
  *   ④ 状态源只读：只有一条 mlEngine:status 通道、带工艺范围校验；preload 只暴露读
- *   ⑤ 模型治理导航不可达：侧栏没有入口；站内其余跳转（训练提示条、驾驶舱 KPI / 风险行 / 能力详情）不再指向它
+ *   ⑤ 模型治理导航不可达：侧栏没有入口；站内其余跳转（训练提示条、驾驶舱能力详情）不再指向它（S5-1：指标条与风险行已随首页收拢撤出）
  *   ⑥ 后端仍可用：IPC / preload / 服务 / 页面容器与渲染入口原样保留（只撤导航，不删后端）
  *   ⑦ 驾驶舱集成：_loadDashboard 真的把引擎卡渲染进首屏
  *   ⑧ 单机档隐藏业务职责授权（用户列表按钮 + 生产范围弹层里的指引），受控档仍显示；档位读不到按受控档（显示）
@@ -359,14 +359,11 @@ app.whenReady().then(async () => {
       assert.strictEqual(hits.filter(h => h.startsWith('app.js:')).length, 4, 'app.js 应只剩 pageTitles / pageSubtitles / 渲染分发 / 受控档训练提示条跳转四处');
     });
 
-    await test('⑤ 驾驶舱：AI 引擎健康度不再带跳转；风险行不再有「复核」链接；能力详情不向模型治理发跳转按钮', () => {
+    await test('⑤ 驾驶舱：AI 引擎健康度指标条与风险行已随 S5-1 收拢撤出（更不会指向模型治理）；能力详情不向模型治理发跳转按钮', () => {
       const api = { ml: {}, graph: {} };
       const d = loadRenderer(['src/renderer/pages/page-dashboard.js'], { switchPage: () => {}, window: { api, __securityProfile: 'single_user' } });
-      const strip = d.context._kpiStrip([], 0, 0, { healthy: true }, { ok: true, overall_novelty: 'high' }, null);
-      assert.ok(!/page-ml-monitor/.test(strip), 'KPI 条不得指向模型治理');
-      const risk = d.context._riskCard(0, 0, [], { ok: true, overall_novelty: 'high' }, null);
-      assert.ok(/建议复核近期数据/.test(risk), '风险提示文字仍在');
-      assert.ok(!/page-ml-monitor/.test(risk), '风险行不得再指向模型治理');
+      assert.strictEqual(typeof d.context._kpiStrip, 'undefined', 'S5-1：指标条（含 AI 引擎健康度）已撤出');
+      assert.strictEqual(typeof d.context._riskCard, 'undefined', 'S5-1：风险行（含新颖度告警）已并入待办块，旧函数不留');
       const cap = d.context._capabilityCard({ mlAvailable: true, items: [{
         key: 'model_qualification', label: '模型资格', current: 1, threshold: 10, runnable: false, production_ready: false,
         quality_blockers: [], next_actions: [{ page: 'page-ml-monitor', label: '补齐证据' }], gotoPage: 'page-ml-monitor',
@@ -435,9 +432,10 @@ app.whenReady().then(async () => {
       await d.context._loadDashboard();
       assert.deepStrictEqual(calls, ['gate_active'], '每个工艺读一次状态源');
       assert.ok(body.innerHTML.includes('id="dashEngineCard"') && body.innerHTML.includes('催化裂化') && body.innerHTML.includes('已上岗'), body.innerHTML.slice(0, 300));
-      // 版面：.dash-grid 的行模板（minmax(0,1fr) 落第 3 行）按固定子项数设计，引擎卡必须与图谱一行同装一个网格子项，
-      // 否则被挤进 1fr 行压成 0 高度、盖在 KPI 条底下（装机截图实测出过）
-      assert.ok(/id="dashTopLines">(?:(?!id="dashTopLines")[\s\S])*id="dashEngineCard"/.test(body.innerHTML), '引擎卡须收进 dashTopLines 容器，不得作为网格的独立子项');
+      // 版面（S5-1 升级）：S3-4 当时为避免多一个并列子项把引擎卡挤进 1fr 行，把它和图谱一行合装进 #dashTopLines 止血；
+      // 现在网格不再有按子项数写死的行模板，引擎卡就是并列的一块，须带块身份标记、且不得再套 dashTopLines。
+      assert.ok(/class="gw-card dash-block dash-block--engine" id="dashEngineCard" data-dash-block="engine"/.test(body.innerHTML), '引擎卡应是带块身份标记的并列块');
+      assert.ok(!body.innerHTML.includes('dashTopLines'), '止血用的 dashTopLines 容器应已撤掉');
       const emptyBody = { innerHTML: '' };
       const api2 = new Proxy({ graph: { listProcesses: async () => ({ ok: true, data: [{ process_code: 'p', process_name: 'P' }] }) }, ml: { engineStatus: async () => ({ ok: false }) } },
         { get: (t, k) => (k in t ? t[k] : new Proxy({}, { get: () => async () => ({ ok: false }) })) });

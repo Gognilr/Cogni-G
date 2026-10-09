@@ -1,5 +1,6 @@
 // ============================================================
-// page-dashboard.js — 驾驶舱总览首页（Q8 · 现代工业指挥舱版）
+// page-dashboard.js — 驾驶舱总览首页（Q8 · 现代工业指挥舱版；V6.8 S5-1 收拢为四块）
+// 全局场景只有四块：开工清单、待办、本厂数据引擎只读卡（含能力进度）、图谱一行就绪。
 // 所有数据来自现有 IPC，不新建后端/IPC/数据库表。
 // 每张卡片独立 try/catch（Promise.allSettled），任一 IPC 失败只让该卡显示「—/暂不可用」。
 // 无轮询、无实时，进入页面拉一次 + 右上角手动刷新按钮。
@@ -8,22 +9,8 @@
 
 'use strict';
 
-// ── 阶段聚合口径（与 12 状态机对齐）。id=ascii 用于跳转；page=正确落地页 ─────────
-// 待录入/待脱敏/分析中 → 任务中心（带多状态阶段筛选）；待决策 → 决策中心；
-// 待反馈/已结案 → 反馈结果中心（已结案在「已归档」页签）。
-var _DASHBOARD_STAGES = [
-  { id: 'intake',    key: '待录入',  statuses: ['draft'],                                          page: 'page-task-center' },
-  { id: 'desens',    key: '待脱敏',  statuses: ['ready_for_review', 'awaiting_offline_result'],     page: 'page-task-center' },
-  { id: 'analyzing', key: '分析中',  statuses: ['calling_model', 'analysis_failed'],                page: 'page-task-center' },
-  { id: 'decision',  key: '待决策',  statuses: ['result_generated', 'awaiting_expert_decision'],    page: 'page-decision-center' },
-  { id: 'feedback',  key: '待反馈',  statuses: ['decision_finalized', 'awaiting_feedback'],         page: 'page-feedback-center' },
-  { id: 'closed',    key: '已结案',  statuses: ['feedback_completed', 'reviewing', 'review_completed', 'archived'], page: 'page-feedback-center' }
-];
 var _CLOSED_STATUSES = ['feedback_completed', 'reviewing', 'review_completed', 'archived'];
 var _WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-
-var _LICENSE_LABELS = { standard: '标准版', enterprise: '企业版', flagship: '旗舰版' };
-var _ROUTING_LABELS = { cloud_only: '纯云端', local_only: '纯本地', hybrid: '混合' };
 
 // ── D2：场景切换状态 ──────────────────────────────────────────────────────────
 var _dashScene = 'global'; // 'global'|'economics'|'scaleup'
@@ -54,21 +41,6 @@ window.dashSwitchScene = function(scene) {
 };
 
 function _fmt(n) { try { return Number(n).toLocaleString(); } catch (e) { return String(n); } }
-
-// ── 阶段跳转：带正确筛选落地（核心——「分析中」点击后任务列表只显示分析中那批）──
-window.dashGotoStageByKey = function(id) {
-  var stage = _DASHBOARD_STAGES.filter(function(s) { return s.id === id; })[0];
-  if (!stage) return;
-  if (stage.page === 'page-task-center' && typeof taskListFilter !== 'undefined' && taskListFilter) {
-    taskListFilter.task_status = '';
-    taskListFilter.task_statuses = stage.statuses.slice();   // 多状态阶段筛选
-    taskListFilter.stageLabel = t(stage.key);
-    taskListFilter.keyword = '';
-    taskListFilter.task_type = '';
-    taskListFilter.page = 1;
-  }
-  switchPage(stage.page);
-};
 
 // ── 主入口 ──────────────────────────────────────────────────────────────────
 window.renderDashboard = async function() {
@@ -102,10 +74,6 @@ function _skeletonCard() {
   return '<div class="gw-card dash-kpi-card"><div class="skeleton h-3" style="width:90px;margin-bottom:10px"></div><div class="skeleton h-8" style="width:60px"></div></div>';
 }
 
-function _sectionTitle(label) {
-  return '<div class="dash-sec-title"><span class="bar"></span><span class="txt">' + t(label) + '</span></div>';
-}
-
 function _bindRefreshBtn() {
   var btn = document.getElementById('dashRefreshBtn');
   if (!btn) return;
@@ -133,20 +101,17 @@ async function _loadDashboard() {
     return;
   }
 
-  // 全局场景：主批次不含能力进度卡（_fetchCapabilityProgress 走 ML /train_status，
-  // ML 离线时最长等 5s timeout，会阻塞整个驾驶舱渲染）
-  // V6.7 J70：改为**按名取值**。原来是 `val(0)…val(14)` 的位置索引——
-  // 增删任何一项都要手工重排后面全部下标，错一位是静默的（拿到别人的数据，界面照样渲染）。
-  // 同轮去掉了 `_fetchLicenseStatus()`：它的结果只传给 `_riskCard` 的一个**从没用过的形参**，
-  // 许可证状态由状态栏自己拉自己显示 ⇒ 这是首屏热路径上白打的一次 IPC。
+  // V6.8 S5-1（R25）：全局场景只留四块——开工清单、待办（待决策 / 待反馈 / 导入例外 / 待确认草稿规则，
+  // 并入原「分析发现汇聚」）、本厂数据引擎只读卡（并入能力进度）、图谱一行就绪。
+  // 原指标条里的 ML 健康度 / 漂移 / 差分隐私预算，以及流程管道、工艺一张图、知识底座、四域迷你卡一并撤出首页，
+  // 对应的 IPC 拉取同步去掉（首屏不再为没有出口的数据白打请求，见 test/v67-j70）。
+  // 能力进度卡走 ML /train_status，ML 离线时最长等 5s timeout，所以不在主批次里，渲染后异步填入引擎卡。
+  // V6.7 J70：按**名字**取值，不用位置索引（增删一项错一位是静默的）。
   var FETCHES = [
-    ['tasks', _fetchTasks], ['mlHealth', _fetchMlHealth], ['driftSt', _fetchDriftStatus],
-    ['modeStats', _fetchModeStats], ['dpBudget', _fetchDpBudget],
+    ['tasks', _fetchTasks],
     ['pendingDec', _fetchPendingDecisions], ['pendingFb', _fetchPendingFeedbacks],
-    ['draftRules', _fetchDraftRules], ['graphStats', _fetchGraphStats],
-    ['corpusSt', _fetchCorpusStats], ['sampleSt', _fetchSampleStats],
-    ['dictCount', _fetchFieldDictCount], ['ruleCount', _fetchRuleCount],
-    ['sceneRaw', function () { return window.api.dashboard.sceneSummary(); }],
+    ['importExc', _fetchImportExceptions], ['draftRules', _fetchDraftRules],
+    ['findings', _fetchFindings],
     ['startup', _fetchStartupState],
     ['graphReady', _fetchGraphReadiness],
     ['engine', _fetchEngineStatus],
@@ -157,47 +122,26 @@ async function _loadDashboard() {
     d[entry[0]] = results[i].status === 'fulfilled' ? results[i].value : null;
   });
 
-  var tasks = d.tasks, mlHealth = d.mlHealth, driftSt = d.driftSt, modeStats = d.modeStats,
-      dpBudget = d.dpBudget, pendingDec = d.pendingDec, pendingFb = d.pendingFb,
-      draftRules = d.draftRules, graphStats = d.graphStats, corpusSt = d.corpusSt,
-      sampleSt = d.sampleSt, dictCount = d.dictCount, ruleCount = d.ruleCount, graphReady = d.graphReady;
-  var sceneRaw = d.sceneRaw;
-  var scene = (sceneRaw && sceneRaw.ok) ? sceneRaw.data : null;
-
+  var tasks = d.tasks, pendingDec = d.pendingDec, pendingFb = d.pendingFb,
+      importExc = d.importExc, draftRules = d.draftRules, findings = d.findings,
+      startup = d.startup, graphReady = d.graphReady, engine = d.engine;
   var isOperator = typeof isOperatorRole === 'function' && isOperatorRole();
 
-  // D3：工艺一张图插槽（异步填充，进页拉一次不轮询）
-  var firstTask = tasks && tasks.length ? tasks[0] : null;
-
-  // V6.7 J70：知识底座详情抽屉要用这五项，缓存下来供抽屉复用（抽屉不再自己发一遍 IPC）。
-  // ⚠ 其中 corpusSt / sampleSt / ruleCount **只有** `_assetsCard` 消费——
-  //   它失去调用方那段时间里，这三次 IPC 每次进驾驶舱都照打、结果直接丢掉。
-  _dashAssetsCache = { graphStats: graphStats, corpusSt: corpusSt, sampleSt: sampleSt, dictCount: dictCount, ruleCount: ruleCount };
-
-  // F1 四行一屏网格布局
+  // 四块并列；开工清单对操作员不出、全部完成后自动隐藏，其余三块有数据才出现（见各自的渲染函数）。
   body.innerHTML =
     '<div class="dash-grid">' +
-      _startupChecklistCard(d.startup, isOperator) +
-      // 两张一行式卡片收进同一个网格子项：.dash-grid 的行模板按固定子项数设计（minmax(0,1fr) 落在第 3 行），
-      // 多出一个并列子项会把引擎卡挤进 1fr 行而被压成 0 高度、压在 KPI 条底下。
-      _dashTopLines(_graphReadinessLine(graphReady) + _engineCard(d.engine)) +
-      _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) +
-      _pipelineCard(tasks) +
-      '<div class="dash-main-area">' +
-        '<div class="dash-main-left" id="dashGraphSlot"><div class="dash-graph-loading">' + escapeHtml(t('工艺图谱加载中…')) + '</div></div>' +
-        '<div class="dash-main-right">' + _riskCard(pendingDec, pendingFb, draftRules, driftSt, modeStats) + '</div>' +
-      '</div>' +
-      _bottomMiniRow(scene, graphStats, dictCount, isOperator) +
+      _startupChecklistCard(startup, isOperator) +
+      _todoCard({ tasks: tasks, pendingDec: pendingDec, pendingFb: pendingFb, importExc: importExc, draftRules: draftRules, findings: findings }, isOperator) +
+      _engineCard(engine, !isOperator) +
+      _graphReadinessLine(graphReady) +
     '</div>';
 
-  // 工艺一张图异步加载（不阻塞主体渲染）
-  _loadProcessGraphAsync(firstTask ? firstTask.id : null, firstTask ? (firstTask.process_code || null) : null);
-
-  // 能力进度迷你卡异步填充（#dashCapMini 由 _bottomMiniRow 置入）
+  // 能力进度异步填入引擎卡（#dashCapMini 由 _engineCard 置入）
   if (!isOperator) _loadCapabilityCardAsync();
+  _focusTodoIfRequested();
 }
 
-// 骨架/正卡均返回「内层」HTML（不含 .gw-card 外壳——外壳由 #dashCapCard slot 充当）
+// 骨架/正卡均返回「内层」HTML（不含外壳——外壳由引擎卡里的 #dashCapMini 或能力详情抽屉充当）
 function _capabilityCardSkeleton() {
   return '<div class="skeleton h-3" style="width:140px;margin-bottom:12px"></div>' +
     '<div class="skeleton h-2" style="width:100%;margin-bottom:8px"></div>' +
@@ -211,23 +155,16 @@ function _capabilityCardSkeleton() {
  */
 var _dashCapDataCache = null;
 
-/** V6.7 J70：知识底座五项资产统计的最近一次取值，供详情抽屉复用。渲染主流程每次覆盖。 */
-var _dashAssetsCache = null;
-
 async function _loadCapabilityCardAsync() {
-  // F1：优先填充迷你卡（#dashCapMini），fallback 旧 slot（#dashCapCard）
-  var slot = document.getElementById('dashCapMini') || document.getElementById('dashCapCard');
+  // V6.8 S5-1：能力进度并入本厂数据引擎卡，只有 #dashCapMini 这一个出口
+  var slot = document.getElementById('dashCapMini');
   if (!slot) return;
   var capData = null;
   try { capData = await _fetchCapabilityProgress(); } catch (_e) { /* 离线静默 */ }
   _dashCapDataCache = capData;
-  slot = document.getElementById('dashCapMini') || document.getElementById('dashCapCard');
+  slot = document.getElementById('dashCapMini');
   if (!slot) return;
-  if (slot.id === 'dashCapMini') {
-    slot.innerHTML = _capabilityMiniContent(capData);
-  } else {
-    slot.innerHTML = _capabilityCard(capData);
-  }
+  slot.innerHTML = _capabilityMiniContent(capData);
 }
 
 /**
@@ -258,42 +195,6 @@ window.dashOpenCapabilityDetail = async function () {
   }
   var bodyEl = handle.el && handle.el.querySelector('.gw-drawer-body');
   if (bodyEl) bodyEl.innerHTML = _capabilityCard(capData);
-};
-
-/**
- * V6.7 J70：知识底座详情抽屉。
- *
- * 缺陷背景：`_assetsCard()` 渲染五行资产统计（精炼语料 / 训练样本 A·B·C / 图谱节点·边 /
- * 字段字典 / 约束规则库），原本挂在 `_splitLayout()` 的第二栏；F1 四行网格启用后
- * `_splitLayout` 零调用方，J64 删掉它时 `_assetsCard` 随之彻底失去调用方。
- *
- * 比"渲染函数死掉"更难看的是：`corpusSt` / `sampleSt` / `ruleCount` **只有它消费**，
- * 于是 `_fetchCorpusStats` / `_fetchSampleStats` / `_fetchRuleCount` 这三次 IPC
- * **每次进驾驶舱都照打、结果直接丢掉**——首屏热路径上白付的成本。
- *
- * 修法沿用 J64 立的那条模式（迷你卡 → 详情抽屉）：数据已经在拉，接上即可；
- * 不动 F1 四行布局——要不要给这五行一个常驻位置是产品决策，抽屉绕开了它。
- * ⚠ 迷你卡原来点了跳工艺图谱，改成开抽屉会拿掉那条导航，故在抽屉里补一个「完整图谱 →」；
- *   同页 `page-process-graph` 另有两个入口（工艺一张图卡本体 + 完整图谱按钮），不丢东西。
- */
-window.dashOpenKnowledgeBaseDetail = function () {
-  if (typeof window.gwDrawer !== 'function') return;
-  var c = _dashAssetsCache;
-  var handle = window.gwDrawer({
-    title: t('知识与系统底座'),
-    subtitle: t('语料 / 训练样本 / 图谱 / 字典 / 规则'),
-    icon: 'database',
-    width: '480px',
-    body: c
-      ? (_assetsCard(c.graphStats, c.corpusSt, c.sampleSt, c.dictCount, c.ruleCount) +
-        '<div style="margin-top:12px;text-align:right">' +
-          '<button class="btn btn-outline btn-sm" ' + gwAction('dash.switchPage', 'page-process-graph') + '>' +
-            escapeHtml(t('完整图谱')) + ' →</button>' +
-        '</div>')
-      : '<div class="gw-card" style="padding:20px;color:var(--text-muted)">' +
-          escapeHtml(t('资产统计尚未加载，请刷新驾驶舱后重试')) + '</div>',
-  });
-  return handle;
 };
 
 /**
@@ -355,383 +256,11 @@ function _capabilityMiniContent(capData) {
     '</div>';
 }
 
-// ── D3：工艺一张图（轻量只读 SVG，进页拉一次，无轮询）──────────────────────────
-async function _loadProcessGraphAsync(taskId, processCode) {
-  var slot = document.getElementById('dashGraphSlot');
-  if (!slot) return;
-  var nodes = [], edges = [], lossMap = {};
-  try {
-    var nr = await window.api.graph.listNodes();
-    nodes = (nr && nr.ok && Array.isArray(nr.data)) ? nr.data.filter(function(n) {
-      return n.is_active && isFinite(parseFloat(String(n.x))) && isFinite(parseFloat(String(n.y)));
-    }) : [];
-    if (processCode) nodes = nodes.filter(function(n) { return n.process_code === processCode; });
-  } catch (e) { nodes = []; }
-  if (!nodes.length) { slot.innerHTML = '<div class="dash-graph-empty">' + escapeHtml(t('暂无工艺图谱数据')) + '</div>'; return; }
-  try {
-    var er = await window.api.graph.listEdges();
-    var allEdges = (er && er.ok && Array.isArray(er.data)) ? er.data : [];
-    var nodeIds = new Set(nodes.map(function(n) { return n.node_id; }));
-    edges = allEdges.filter(function(e) { return nodeIds.has(e.from_node) && nodeIds.has(e.to_node); });
-  } catch (e) { edges = []; }
-  if (taskId && (typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics'))) {
-    try {
-      var lr = await window.api.econ.equipmentLoss(taskId);
-      var losses = (lr && lr.ok && Array.isArray(lr.data)) ? lr.data : [];
-      losses.forEach(function(l) { if (l.node_code && l.dailyLossCny != null) lossMap[l.node_code] = l.dailyLossCny; });
-    } catch (e) { /* 无损失数据时静默 */ }
-  }
-  slot = document.getElementById('dashGraphSlot');
-  if (!slot) return;
-  slot.innerHTML = _processGraphSvg(nodes, edges, lossMap);
-}
-
-function _processGraphSvg(nodes, edges, lossMap) {
-  var W = 560, H = 220, PAD = 14, R = 7;
-  var xs = nodes.map(function(n) { return parseFloat(String(n.x || 0)); });
-  var ys = nodes.map(function(n) { return parseFloat(String(n.y || 0)); });
-  var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
-  var minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
-  var rangeX = maxX - minX || 1, rangeY = maxY - minY || 1;
-  function mapX(x) { return PAD + (parseFloat(String(x)) - minX) / rangeX * (W - PAD * 2); }
-  function mapY(y) { return PAD + (parseFloat(String(y)) - minY) / rangeY * (H - PAD * 2); }
-
-  // 节点坐标 map
-  var posMap = {};
-  nodes.forEach(function(n) { posMap[n.node_id] = { x: mapX(n.x), y: mapY(n.y) }; });
-
-  // 经济损失色阶（无损失=灰，损失越大越红）
-  var allLoss = Object.values(lossMap).filter(function(v) { return v > 0; });
-  var maxLoss = allLoss.length ? Math.max.apply(null, allLoss) : 0;
-  function lossColor(nodeCode) {
-    var v = lossMap[nodeCode];
-    if (!v || v <= 0) return 'var(--text-muted)';
-    var ratio = maxLoss > 0 ? Math.min(v / maxLoss, 1) : 0;
-    if (ratio > 0.7) return 'var(--color-legacy-ef4444)';
-    if (ratio > 0.3) return 'var(--color-legacy-f59e0b)';
-    return 'var(--color-legacy-22c55e)';
-  }
-  function lossOpacity(nodeCode) {
-    return lossMap[nodeCode] ? '0.9' : '0.35';
-  }
-
-  // 绘制边
-  var edgesSvg = edges.map(function(e) {
-    var a = posMap[e.from_node], b = posMap[e.to_node];
-    if (!a || !b) return '';
-    return '<line x1="' + a.x.toFixed(1) + '" y1="' + a.y.toFixed(1) + '" x2="' + b.x.toFixed(1) + '" y2="' + b.y.toFixed(1) + '"' +
-      ' stroke="var(--border)" stroke-width="1.2" stroke-opacity="0.5"/>';
-  }).join('');
-
-  // 绘制节点
-  var nodesSvg = nodes.map(function(n) {
-    var p = posMap[n.node_id];
-    if (!p) return '';
-    var code = n.node_code || '';
-    var title = escapeHtml(code + (n.display_name ? ' ' + n.display_name : '') +
-      (lossMap[code] ? ' | ' + t('损失') + ' ¥' + parseFloat(String(lossMap[code])).toFixed(0) + t('/天') : ''));
-    return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + R + '"' +
-      ' fill="' + lossColor(code) + '" opacity="' + lossOpacity(code) + '"' +
-      ' style="cursor:pointer" ' + gwAction('dash.switchPage', 'page-process-graph') + '>' +
-      '<title>' + title + '</title>' +
-    '</circle>';
-  }).join('');
-
-  var hasLoss = Object.keys(lossMap).length > 0;
-  var legend = hasLoss
-    ? '<circle cx="8" cy="8" r="5" fill="var(--color-legacy-22c55e)"/><text x="16" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('低损')) + '</text>' +
-      '<circle cx="60" cy="8" r="5" fill="var(--color-legacy-f59e0b)"/><text x="68" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('中损')) + '</text>' +
-      '<circle cx="112" cy="8" r="5" fill="var(--color-legacy-ef4444)"/><text x="120" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('高损')) + '</text>'
-    : '';
-
-  // F1：dash-main-left 本身已是带边框的卡片容器，SVG 填满剩余高度
-  return '<div style="display:flex;flex-direction:column;height:100%;padding:10px 12px">' +
-    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-shrink:0">' +
-      '<div style="font-weight:600;font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺一张图')) + '</div>' +
-      '<div style="display:flex;gap:5px;align-items:center">' +
-        '<span class="gw-tag tag-draft" style="font-size:calc(10px*var(--font-scale))">' + escapeHtml(t('静态快照 · 非实时')) + '</span>' +
-        '<button class="gw-btn" ' + gwAction('dash.switchPage', 'page-process-graph') + ' style="padding:2px 8px;font-size:calc(11px*var(--font-scale))">' + icon('maximize-2', { size: 11 }) + ' ' + t('完整图谱') + '</button>' +
-      '</div>' +
-    '</div>' +
-    '<div style="flex:1;min-height:0;overflow:hidden">' +
-    '<svg viewBox="0 -20 ' + W + ' ' + (H + 20) + '" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="background:var(--bg-secondary);border-radius:4px;display:block">' +
-      (legend ? '<g transform="translate(4,14)">' + legend + '</g>' : '') +
-      '<g transform="translate(0,' + (legend ? 20 : 0) + ')">' + edgesSvg + nodesSvg + '</g>' +
-    '</svg>' +
-    '</div>' +
-  '</div>';
-}
-
-// ── F1：紧凑 KPI 横条（行1，高约 72px，取代原四张大 KPI 卡）────────────────────
-function _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
-  // 在办任务
-  var inProgress = '—', weekNew = null;
-  if (tasks) {
-    var weekAgo = new Date(Date.now() - _WEEK_MS).toISOString();
-    inProgress = _fmt(tasks.filter(function(x) { return x.task_status && _CLOSED_STATUSES.indexOf(x.task_status) === -1; }).length);
-    weekNew = tasks.filter(function(x) { return x.created_at && x.created_at >= weekAgo; }).length;
-  }
-  // 积压待办
-  var backlog = (pendingDec !== null || pendingFb !== null) ? (pendingDec || 0) + (pendingFb || 0) : null;
-  var backlogColor = (backlog !== null && backlog > 0) ? 'var(--danger)' : 'var(--text-primary)';
-  // AI 健康
-  var aiState, aiColor;
-  if (!mlHealth) { aiState = '—'; aiColor = 'var(--text-muted)'; }
-  else if (!mlHealth.healthy) { aiState = t('离线'); aiColor = 'var(--text-muted)'; }
-  else {
-    var highNovelty = driftSt && driftSt.ok && driftSt.overall_novelty === 'high';
-    aiState = highNovelty ? 'WARN' : 'OK';
-    aiColor = highNovelty ? 'var(--warning)' : 'var(--success)';
-  }
-  // 外发算力
-  var budVal = '—', budColor = 'var(--text-muted)';
-  if (dpBudget && typeof dpBudget.used === 'number' && dpBudget.limit > 0) {
-    var usedPct = Math.min(100, Math.round(dpBudget.used / dpBudget.limit * 100));
-    budColor = usedPct >= 90 ? 'var(--danger)' : (usedPct >= 70 ? 'var(--warning)' : 'var(--success)');
-    budVal = (100 - usedPct) + '%';
-  }
-
-  function _si(labelKey, valueHtml, subHtml, gotoExpr) {
-    var page = gotoExpr === "switchPage('page-task-center')" ? 'page-task-center'
-      : gotoExpr === "switchPage('page-decision-center')" ? 'page-decision-center' : '';
-    return '<div class="dash-kpi-strip-item"' + (page ? ' data-dashboard-page="' + page + '" ' + gwAction('dash.openKpi') : '') + '>' +
-      '<div class="dash-kpi-strip-label">' + escapeHtml(t(labelKey)) + '</div>' +
-      '<div class="dash-kpi-strip-value">' + valueHtml + '</div>' +
-      (subHtml ? '<div class="dash-kpi-strip-sub">' + subHtml + '</div>' : '') +
-      '</div>';
-  }
-
-  window.dashboardOpenKpi = function(item) {
-    var page = item && item.dataset ? item.dataset.dashboardPage : '';
-    if (page === 'page-task-center' || page === 'page-decision-center') switchPage(page);
-  };
-
-  return '<div class="dash-kpi-strip">' +
-    _si('在办任务', escapeHtml(inProgress),
-      weekNew !== null ? '<span style="color:var(--success)">▲ ' + escapeHtml(t('本周新建 {n}', { n: weekNew })) + '</span>' : '',
-      'switchPage(\'page-task-center\')') +
-    _si('核心行动焦点',
-      '<span style="color:' + backlogColor + '">' + escapeHtml(backlog !== null ? _fmt(backlog) : '—') + '</span>',
-      backlog !== null && backlog > 0
-        ? '<span style="color:var(--danger)">' + escapeHtml(t('需人工介入')) + '</span>'
-        : '<span>' + escapeHtml(t('暂无积压')) + '</span>',
-      'switchPage(\'page-decision-center\')') +
-    _si('AI 引擎健康度',
-      '<span style="color:' + aiColor + '">' + escapeHtml(aiState) + '</span>',
-      '', '') +
-    _si('外发算力额度',
-      '<span style="color:' + budColor + '">' + escapeHtml(budVal) + '</span>',
-      '', '') +
-    '</div>';
-}
-
-// ── 顶部 KPI 阵列 ─────────────────────────────────────────────────────────────
-function _kpiRow(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
-  // 1) 在办任务总数 + 本周新建
-  var inProgress = '—', weekNew = null;
-  if (tasks) {
-    var weekAgo = new Date(Date.now() - _WEEK_MS).toISOString();
-    inProgress = _fmt(tasks.filter(function(x) { return x.task_status && _CLOSED_STATUSES.indexOf(x.task_status) === -1; }).length);
-    weekNew = tasks.filter(function(x) { return x.created_at && x.created_at >= weekAgo; }).length;
-  }
-  var c1 = _kpiCard(
-    t('在办任务总数'), inProgress, '',
-    (weekNew !== null
-      ? '<span class="dash-kpi-sub" style="color:var(--success)">▲ ' + t('本周新建 {n}', { n: weekNew }) + '</span>'
-      : '')
-  );
-
-  // 2) 核心行动焦点（积压待办）= 待决策 + 待反馈
-  var backlog = null;
-  if (pendingDec !== null || pendingFb !== null) backlog = (pendingDec || 0) + (pendingFb || 0);
-  var c2 = _kpiCard(
-    t('核心行动焦点（积压待办）'),
-    backlog !== null ? _fmt(backlog) : '—',
-    backlog !== null && backlog > 0 ? 'danger' : '',
-    backlog !== null && backlog > 0
-      ? '<span class="dash-kpi-sub" style="color:var(--danger)">' + t('需人工决策与反馈介入') + '</span>'
-      : '<span class="dash-kpi-sub" style="color:var(--text-muted)">' + t('暂无积压') + '</span>',
-    'page-decision-center'
-  );
-
-  // 3) AI 引擎健康度
-  var aiState, aiColor, aiSub;
-  if (!mlHealth) { aiState = '—'; aiColor = 'var(--text-muted)'; aiSub = t('服务离线'); }
-  else if (!mlHealth.healthy) { aiState = t('离线'); aiColor = 'var(--text-muted)'; aiSub = t('服务离线'); }
-  else {
-    var highNovelty = driftSt && driftSt.ok && driftSt.overall_novelty === 'high';
-    if (highNovelty) { aiState = 'WARN'; aiColor = 'var(--warning)'; aiSub = t('当前输入相对训练分布新颖度较高'); }
-    else { aiState = 'OK'; aiColor = 'var(--success)'; aiSub = t('引擎运行正常'); }
-  }
-  var c3 = _kpiCard(
-    t('AI 分析引擎健康度'),
-    '<span style="color:' + aiColor + '">' + escapeHtml(aiState) + '</span>', '',
-    '<span class="dash-kpi-sub" style="color:' + aiColor + '">' + escapeHtml(aiSub) + '</span>'
-  );
-
-  // 4) 外发算力额度
-  var budVal = '—', budColor = 'var(--text-muted)', budSub = '';
-  if (dpBudget && typeof dpBudget.used === 'number' && dpBudget.limit > 0) {
-    var usedPct = Math.min(100, Math.round(dpBudget.used / dpBudget.limit * 100));
-    var freePct = 100 - usedPct;
-    budColor = usedPct >= 90 ? 'var(--danger)' : (usedPct >= 70 ? 'var(--warning)' : 'var(--success)');
-    budVal = '<span style="color:' + budColor + '">' + freePct + '%</span>';
-    budSub = (usedPct >= 70 ? t('额度偏紧，注意外发频次') : t('资源充沛，运行平稳'));
-  }
-  var c4 = _kpiCard(
-    t('外发算力额度（每日）'), budVal, '',
-    budSub ? '<span class="dash-kpi-sub" style="color:' + budColor + '">' + escapeHtml(budSub) + '</span>' : ''
-  );
-
-  return '<div class="dash-kpi-grid">' + c1 + c2 + c3 + c4 + '</div>';
-}
-
-function _kpiCard(title, valueHtml, variant, subHtml, gotoPage) {
-  var cls = 'gw-card dash-kpi-card' + (variant === 'danger' ? ' is-danger' : '');
-  var click = gotoPage ? ' ' + gwAction('dash.switchPage', gotoPage) + ' style="cursor:pointer"' : '';
-  return '<div class="' + cls + '"' + click + '>' +
-    '<div class="dash-kpi-title">' + title + '</div>' +
-    '<div class="dash-kpi-value">' + valueHtml + '</div>' +
-    (subHtml || '') +
-  '</div>';
-}
-
-// ── 业务流程全景管道（漏斗，自动高亮拥堵阶段）─────────────────────────────────
-function _pipelineCard(tasks) {
-  var html = '<div class="gw-card dash-pipe-card">' + _sectionTitle('业务流程全景管道');
-  if (!tasks) {
-    return html + '<div class="dash-na">' + t('暂不可用') + '</div></div>';
-  }
-  // 各阶段计数
-  var counts = _DASHBOARD_STAGES.map(function(stage) {
-    return tasks.filter(function(x) { return x.task_status && stage.statuses.indexOf(x.task_status) !== -1; }).length;
-  });
-  // 拥堵：在前 5 个活跃阶段中取计数最大者（>0）
-  var congIdx = -1, congMax = 0;
-  for (var i = 0; i < 5; i++) { if (counts[i] > congMax) { congMax = counts[i]; congIdx = i; } }
-
-  html += '<div class="dash-pipe">';
-  _DASHBOARD_STAGES.forEach(function(stage, idx) {
-    var congested = (idx === congIdx && congMax > 0);
-    var isClosed = (stage.id === 'closed');
-    var numColor = congested ? 'var(--danger)' : (isClosed ? 'var(--success)' : 'var(--primary)');
-    html += '<div class="dash-step' + (congested ? ' is-congested' : '') + '" ' +
-      gwAction('dash.gotoStageByKey', stage.id) + ' title="' + t('点击查看该阶段任务') + '">' +
-      '<div class="dash-step-num" style="color:' + numColor + '">' + counts[idx] + '</div>' +
-      '<div class="dash-step-label' + (congested ? ' is-congested' : '') + '">' + t(stage.key) +
-        (congested ? ' · ' + t('拥堵') : '') + '</div>' +
-    '</div>';
-  });
-  html += '</div></div>';
-  return html;
-}
-
-// ── D2：全局场景四域摘要行 ────────────────────────────────────────────────────
-function _sceneSummaryRow(scene) {
-  if (!scene) return '';
-  var cards = [
-    _sceneMiniCard('经营',
-      scene.economics && scene.economics.available ? (
-        scene.economics.latest_snapshot
-          ? _numRoll(_fmt(scene.economics.latest_snapshot.gross_margin || 0))
-          : '<span style="color:var(--text-muted)">—</span>'
-      ) : null,
-      scene.economics && scene.economics.available && (scene.economics.missing_price_count > 0 || scene.economics.missing_binding_count > 0)
-        ? '<span style="color:var(--warning)">' + t('缺价/绑定 {n}', { n: (scene.economics.missing_price_count || 0) + (scene.economics.missing_binding_count || 0) }) + '</span>'
-        : null,
-      'economics'
-    ),
-    _sceneMiniCard('研发放大',
-      scene.scaleup && scene.scaleup.available
-        ? _fmt((scene.scaleup.projects || []).length) + ' ' + t('个项目')
-        : null,
-      scene.scaleup && scene.scaleup.available ? (function() {
-        var oodCnt = (scene.scaleup.projects || []).filter(function(p) { return p.latest_run && p.latest_run.ood; }).length;
-        return oodCnt > 0 ? '<span style="color:var(--warning)">' + t('{n} 项超训练域', { n: oodCnt }) + '</span>' : null;
-      })() : null,
-      'scaleup'
-    )
-  ];
-  return '<div class="dash-kpi-grid" style="margin-bottom:0">' + cards.join('') + '</div>';
-}
-
-// V6.7 J70：`page` 形参收了从没用过——本卡的跳转走的是 `dash.switchScene`，不是按页跳。
-// 形参照收不用会让调用方误以为"这个值有人用"，已去掉。
-function _sceneMiniCard(titleKey, valueHtml, subHtml, sceneKey) {
-  if (!_dashSceneLicensed(sceneKey)) return '';  // H3：未授权域不出卡
-  return '<div class="gw-card dash-kpi-card" style="cursor:pointer" ' + gwAction('dash.switchScene', sceneKey) + '>' +
-    '<div class="dash-kpi-title">' + escapeHtml(t(titleKey)) + ' ' + icon('chevron-right', { size: 11 }) + '</div>' +
-    '<div class="dash-kpi-value">' + (valueHtml !== null && valueHtml !== undefined ? valueHtml : '<span style="color:var(--text-muted)">—</span>') + '</div>' +
-    (subHtml ? '<div class="dash-kpi-sub">' + subHtml + '</div>' : '') +
-  '</div>';
-}
-
 // ── D2：数字滚动动画（CSS/rAF）─────────────────────────────────────────────────
 function _numRoll(displayText) {
   // 纯 CSS 自带 tabular-nums，实际数字直接输出即可。
   // 动画通过初始 opacity:0 + transition 实现淡入滚动效果（无库）。
   return '<span class="dash-num-roll">' + escapeHtml(String(displayText)) + '</span>';
-}
-
-// ── F1：四行底部迷你卡（行4）= 四域结论 + 知识底座 + 能力进度 ──────────────────
-// ⚠ V6.7 J70：这里**曾经**收 `corpusSt` / `sampleSt` / `ruleCount` 三个形参却一个都没用过。
-// 那三项数据因此看着"有人接"、实则谁也没显示——`_assetsCard` 失去调用方之后，
-// 它们每次进驾驶舱被拉一次就丢一次。形参照收不用是这类浪费的遮蔽物，已去掉：
-// 现在它们只经 `_dashAssetsCache` 流向知识底座详情抽屉，链路一眼可查。
-function _bottomMiniRow(scene, graphStats, dictCount, isOperator) {
-  var econ = scene && scene.economics;
-  var scaleup = scene && scene.scaleup;
-
-  function _domainMini(sceneKey, labelKey, available, valueHtml, subHtml) {
-    if (!_dashSceneLicensed(sceneKey)) return '';  // H3：未授权域不出卡
-    var val = (available && valueHtml) ? valueHtml : '<span style="color:var(--text-muted)">—</span>';
-    return '<div class="gw-card dash-bottom-mini" ' + gwAction('dash.switchScene', sceneKey) + '>' +
-      '<div class="dash-bottom-mini-title">' + escapeHtml(t(labelKey)) + ' ' + icon('chevron-right', { size: 10 }) + '</div>' +
-      '<div class="dash-bottom-mini-value">' + val + '</div>' +
-      (available && subHtml ? '<div class="dash-bottom-mini-sub">' + subHtml + '</div>' : '') +
-    '</div>';
-  }
-
-  var econVal = (econ && econ.available && econ.latest_snapshot)
-    ? _numRoll(_fmt(econ.latest_snapshot.gross_margin || 0)) : null;
-  var econSub = (econ && econ.available && (econ.missing_price_count > 0 || econ.missing_binding_count > 0))
-    ? '<span style="color:var(--warning)">' + escapeHtml(t('缺价/绑定')) + '</span>' : null;
-
-  var scaleupVal = (scaleup && scaleup.available)
-    ? escapeHtml(_fmt((scaleup.projects || []).length) + ' ' + t('个项目')) : null;
-
-  var cards = [
-    _domainMini('economics',   '经营',     econ && econ.available,         econVal,         econSub),
-    _domainMini('scaleup',     '研发放大', scaleup && scaleup.available,    scaleupVal,      null),
-  ];
-
-  if (!isOperator) {
-    // 知识底座迷你卡
-    // V6.7 J70：点击改为打开**五行资产统计**详情抽屉，而不是跳去工艺图谱。
-    // 迷你卡只显示「节点 / 字段」两个数，而 `_assetsCard` 那五行（语料 / 训练样本 A·B·C /
-    // 图谱节点·边 / 字典 / 规则）此前**没有任何地方显示**，拉回来的数据被直接丢掉。
-    // 工艺图谱的入口同页另有两个，改这条不丢导航；抽屉里也补了「完整图谱 →」。
-    var nodeCount = graphStats ? graphStats.nodeCount : null;
-    var knowledgeVal = nodeCount != null ? escapeHtml(_fmt(nodeCount) + ' / ' + _fmt(dictCount || 0)) : '—';
-    cards.push(
-      '<div id="dashAssetsMini" class="gw-card dash-bottom-mini" ' + gwAction('dash.openKnowledgeBaseDetail') + '>' +
-        '<div class="dash-bottom-mini-title">' + escapeHtml(t('知识底座')) + '</div>' +
-        '<div class="dash-bottom-mini-value">' + knowledgeVal + '</div>' +
-        '<div class="dash-bottom-mini-sub">' + escapeHtml(t('节点 / 字段')) + '</div>' +
-      '</div>'
-    );
-    // 能力进度迷你卡（异步填充）
-    // V6.7 J64：点击改为打开**8 项三态详情抽屉**，而不是跳去 ML 监控页
-    //（那一页的就绪度面板只列 3 项，且同样没有 production_ready 的整体口径）。
-    cards.push(
-      '<div id="dashCapMini" class="gw-card dash-bottom-mini" ' + gwAction('dash.openCapabilityDetail') + '>' +
-        '<div class="dash-bottom-mini-title">' + escapeHtml(t('能力进度')) + '</div>' +
-        '<div class="skeleton h-3" style="width:55%;margin-top:6px"></div>' +
-      '</div>'
-    );
-  }
-
-  return '<div class="dash-row-bottom">' + cards.join('') + '</div>';
 }
 
 // ── D2：域场景展开视图 ──────────────────────────────────────────────────────────
@@ -862,123 +391,133 @@ window._dashLoadFamilyBox = async function() {
   });
 };
 
-// ⚠ V6.7 J64：这里原本是 `_splitLayout()`（下部三栏：风险与待办 / 知识与系统底座 /
-// 能力解锁进度），F1 改成四行网格布局之后它**零调用方**，于是它产出的 `#dashCapCard`
-// 永不进 DOM，挂在那个 slot 上的 `_capabilityCard()`（8 项三态卡）也就成了死代码——
-// 用户唯一看得到的是迷你卡那句「N / 8 项已解锁」，而那个 N 是 `runnable`。
-// 死函数已删；三态卡改由迷你卡点击打开的详情抽屉承载（见 `dashOpenCapabilityDetail`）。
-// ⚠ `_assetsCard()`（知识与系统底座：语料 / 训练样本 / 图谱 / 字典 / 规则）随之也没有调用方了。
-//   **没有一并删**：它呈现的是迷你卡没覆盖的信息，要不要在新布局里给它一个位置是产品决策，
-//   已单独登记待拍板，不在这里替产品做主，也不留一句"以后再说"就当没看见。
+// ── V6.8 S5-1（R25）：待办块 ────────────────────────────────────────────────────
+// 把原来分散的「风险预警与待办行动」「顶栏分析发现汇聚页」收成驾驶舱里一块：
+//   四类待办（待专家决策 / 待填报反馈 / 导入例外 / 待确认草稿规则）各一行，带数量与直达按钮；
+//   下面一小节「分析发现」列出任务派生的最新几条发现（物理拦截 / 验证存疑 / 待决策），可就地确认。
+// 顶栏角标点击回到这里（window.dashOpenTodo）；独立的汇聚页不再有任何入口。
+function _todoCount(v) { return (typeof v === 'number' && isFinite(v) && v >= 0) ? v : null; }
 
-// V6.7 J70：`license` 形参收了从没用过。许可证状态由状态栏自己拉自己显示，
-// 驾驶舱这一份 `_fetchLicenseStatus()` 因此是**白打的 IPC**——已连同该拉取一并去掉。
-function _riskCard(pendingDec, pendingFb, draftRules, driftSt, modeStats) {
-  var html = '<div class="data-panel">' +
-    '<div class="dash-sec-title is-danger"><span class="dot-glow"></span><span class="txt">' + t('风险预警与待办行动') + '</span></div>';
-
-  // 待专家决策
-  html += _riskRow('danger', t('待专家人工决策'),
-    _actionBtn('danger', t('去处理'), pendingDec, 'page-decision-center'),
-    pendingDec === null);
-  // 待填业务反馈
-  html += _riskRow('warning', t('待填报执行反馈'),
-    _actionBtn('warning', t('去填报'), pendingFb, 'page-feedback-center'),
-    pendingFb === null);
-  // 待确认草稿规则
-  html += _riskRow('warning', t('待确认草稿规则（驳回沉淀）'),
-    _actionBtn('warning', t('去确认'), draftRules, 'page-rules-center'),
-    draftRules === null);
-
-  // 单点标准化新颖度告警（不把单点距离误称为 PSI 或模型漂移）
-  if (driftSt && driftSt.ok && driftSt.overall_novelty === 'high') {
-    html += '<div class="dash-risk-row" style="border-left-color:var(--danger)">' +
-      '<span class="dash-risk-label">' + t('数据质量告警：当前输入相对训练分布新颖度较高') + '</span>' +
-      '<span style="font-size:calc(12px * var(--font-scale));color:var(--danger);font-weight:600">' + t('建议复核近期数据') + '</span>' +
-    '</div>';
+/** 纯函数：四类待办的行模型（便于测试）。导入例外只有管理员能处理，操作员视图不出这一行。 */
+window.dashTodoModel = function (d, isOperator) {
+  d = d || {};
+  var imp = d.importExc && typeof d.importExc === 'object' ? d.importExc : null;
+  var rows = [
+    { kind: 'decision', label: '待专家人工决策', button: '去处理', tone: 'danger', count: _todoCount(d.pendingDec), action: 'dash.switchPage', arg: 'page-decision-center' },
+    { kind: 'feedback', label: '待填报执行反馈', button: '去填报', tone: 'warning', count: _todoCount(d.pendingFb), action: 'dash.switchPage', arg: 'page-feedback-center' },
+  ];
+  if (!isOperator) {
+    rows.push({ kind: 'import_exception', label: '待处理导入例外（影响训练准入）', button: '去处理', tone: 'warning',
+      count: _todoCount(imp ? imp.count : null), capped: !!(imp && imp.capped), action: 'dash.openImportExceptions', arg: '' });
   }
+  rows.push({ kind: 'draft_rule', label: '待确认草稿规则（驳回沉淀）', button: '去确认', tone: 'warning', count: _todoCount(d.draftRules), action: 'dash.switchPage', arg: 'page-rules-center' });
+  var total = rows.reduce(function (sum, r) { return sum + (r.count || 0); }, 0);
+  return { rows: rows, total: total };
+};
 
-  // 路由模式分布（小条）
-  if (modeStats && modeStats.length) {
-    var total = modeStats.reduce(function(a, s) { return a + (s.count || 0); }, 0);
-    if (total > 0) {
-      html += '<div style="margin-top:10px">' +
-        '<div class="dash-risk-label" style="margin-bottom:6px">' + t('近期外发路由分布') + '</div>';
-      modeStats.forEach(function(s) {
-        var pct = Math.round((s.count || 0) / total * 100);
-        var lab = t(_ROUTING_LABELS[s.routing_mode] || s.routing_mode || '');
-        html += '<div class="dash-bar-row">' +
-          '<span class="dash-bar-label">' + escapeHtml(lab) + '</span>' +
-          '<div class="dash-bar-track"><div class="dash-bar-fill" style="width:' + pct + '%"></div></div>' +
-          '<span class="dash-bar-pct">' + pct + '%</span>' +
-        '</div>';
-      });
-      html += '</div>';
-    }
+function _todoRow(row) {
+  var color = row.tone === 'danger' ? 'var(--danger)' : 'var(--warning)';
+  var right;
+  if (row.count === null) {
+    right = '<span class="dash-na-inline">' + escapeHtml(t('暂不可用')) + '</span>';
+  } else if (!row.count) {
+    right = '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('无')) + '</span>';
+  } else {
+    right = '<button class="dash-action-btn" style="background:' + color + '" ' + gwAction(row.action, row.arg) + '>' +
+      escapeHtml(t(row.button)) + ' <span class="dash-action-badge">' + escapeHtml(_fmt(row.count) + (row.capped ? '+' : '')) + '</span></button>';
   }
-
-  html += '</div>';
-  return html;
+  return '<div class="dash-risk-row" data-todo-kind="' + escapeHtml(row.kind) + '" data-todo-count="' + (row.count === null ? '' : escapeHtml(String(row.count))) + '" style="border-left-color:' + color + '">' +
+    '<span class="dash-risk-label">' + escapeHtml(t(row.label)) + '</span>' + right + '</div>';
 }
 
-// 风险行：彩色左边框 + 标签 + 右侧动作/数值
-function _riskRow(sev, label, rightHtml, na) {
-  var color = sev === 'danger' ? 'var(--danger)' : 'var(--warning)';
-  return '<div class="dash-risk-row" style="border-left-color:' + color + '">' +
-    '<span class="dash-risk-label">' + escapeHtml(label) + '</span>' +
-    (na ? '<span class="dash-na-inline">' + t('暂不可用') + '</span>' : rightHtml) +
+/** 在办任务与本周新建（原指标条里留下的两个数，并进待办块标题行）。 */
+function _todoStats(tasks) {
+  if (!Array.isArray(tasks)) return '';
+  var weekAgo = new Date(Date.now() - _WEEK_MS).toISOString();
+  var open = tasks.filter(function (x) { return x.task_status && _CLOSED_STATUSES.indexOf(x.task_status) === -1; }).length;
+  var fresh = tasks.filter(function (x) { return x.created_at && x.created_at >= weekAgo; }).length;
+  return '<span class="dash-todo-stat" data-todo-stat="in_progress">' +
+    escapeHtml(t('在办任务 {n}', { n: _fmt(open) })) + ' · ' + escapeHtml(t('本周新建 {n}', { n: fresh })) + '</span>';
+}
+
+var _DASH_FINDING_SEV = {
+  critical: { tag: 'tag-high',   label: '物理拦截' },
+  high:     { tag: 'tag-medium', label: '验证存疑' },
+  medium:   { tag: 'tag-normal', label: '待决策' },
+};
+
+function _todoFindingRow(f) {
+  var sev = _DASH_FINDING_SEV[f.severity] || _DASH_FINDING_SEV.medium;
+  var taskId = parseInt(String(f.taskId), 10);
+  return '<div class="dash-risk-row" data-todo-finding="' + escapeHtml(String(f.findingKey || '')) + '">' +
+    '<span class="gw-tag ' + escapeHtml(sev.tag) + '">' + escapeHtml(t(sev.label)) + '</span>' +
+    '<div style="flex:1;min-width:0">' +
+      '<div class="txt-1line" style="font-weight:500">' + escapeHtml(t(f.title)) + '</div>' +
+      '<div class="txt-1line" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
+        escapeHtml(String(f.taskCode || '')) + (f.taskName ? ' · ' + escapeHtml(String(f.taskName)) : '') + '</div>' +
+    '</div>' +
+    '<button class="btn btn-outline btn-sm" ' + gwAction('dash.openFinding', taskId) + '>' + escapeHtml(t('前往决策')) + '</button>' +
+    '<button class="btn btn-outline btn-sm" ' + gwAction('dash.ackFinding', String(f.findingKey || '')) + '>' + escapeHtml(t('确认')) + '</button>' +
   '</div>';
 }
 
-function _actionBtn(sev, label, count, page) {
-  var bg = sev === 'danger' ? 'var(--danger)' : 'var(--warning)';
-  var n = (count === null || count === undefined) ? 0 : count;
-  // 数值嵌在按钮里（参考稿手法），0 时弱化为只读
-  if (!n) {
-    return '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('无') + '</span>';
+function _todoFindings(data) {
+  var head = '<div class="dash-risk-label" style="margin:12px 0 6px;font-weight:600">' + escapeHtml(t('分析发现')) + '</div>';
+  if (!data || typeof data !== 'object') {
+    return '<div data-todo-section="findings">' + head + '<div class="dash-na">' + escapeHtml(t('暂不可用')) + '</div></div>';
   }
-  return '<button class="dash-action-btn" style="background:' + bg + '" ' + gwAction('dash.switchPage', page) + '>' +
-    escapeHtml(label) + ' <span class="dash-action-badge">' + _fmt(n) + '</span></button>';
-}
-
-function _assetsCard(graphStats, corpusSt, sampleSt, dictCount, ruleCount) {
-  var html = '<div class="data-panel">' + _sectionTitle('知识与系统底座');
-
-  var corpusTotal = (corpusSt && corpusSt.total != null) ? corpusSt.total : null;
-  var corpusValidated = (corpusSt && corpusSt.sft_validated != null) ? corpusSt.sft_validated : null;
-  html += _assetRow(t('精炼语料资产'),
-    corpusTotal !== null ? _fmt(corpusTotal) : '—',
-    corpusValidated !== null ? ('(' + t('已验证') + ' ' + _fmt(corpusValidated) + ')') : '');
-
-  // V6.7 J70：**「确实没有」和「取不到」不能画成同一个 `—`**。
-  // 旧写法是三层任一为 undefined 就整行 `—`；而 `_fetchSampleStats` 只把**有 sample_class 的行**
-  // 放进 map，所以"库里一条分类样本都没有"（T14 实测：`execution_feedbacks.sample_class` 全为 NULL）
-  // 会和"这次调用失败"长得一模一样，看的人无从判断该不该去排查。
-  // 现在：拉取失败（sampleSt 为 null）才是 `—`；拉到了就逐层显示，没有就是 0。
-  html += _assetRow(t('训练样本（A / B / C 层）'),
-    sampleSt
-      ? (_fmt(sampleSt.A || 0) + ' / ' + _fmt(sampleSt.B || 0) + ' / ' + _fmt(sampleSt.C || 0))
-      : '—');
-
-  var nodeCount = graphStats ? graphStats.nodeCount : null;
-  var edgeCount = graphStats ? graphStats.edgeCount : null;
-  html += _assetRow(t('工艺图谱（节点 / 边）'),
-    (nodeCount !== null && edgeCount !== null) ? (_fmt(nodeCount) + ' / ' + _fmt(edgeCount)) : '—');
-
-  html += _assetRow(t('业务字段字典'), dictCount !== null ? _fmt(dictCount) : '—');
-  html += _assetRow(t('系统约束规则库'), ruleCount !== null ? _fmt(ruleCount) : '—');
-
-  html += '</div>';
-  return html;
-}
-
-function _assetRow(label, value, sub) {
-  return '<div class="dash-asset-row">' +
-    '<span class="dash-asset-label">' + escapeHtml(label) + '</span>' +
-    '<span class="dash-asset-val">' + escapeHtml(value) +
-      (sub ? '<span class="dash-asset-sub">' + escapeHtml(sub) + '</span>' : '') +
-    '</span>' +
+  var counts = data.counts || {};
+  var active = (data.findings || []).filter(function (f) { return f && f.ackState !== 'muted' && f.ackState !== 'acknowledged'; }).slice(0, 6);
+  var tags = '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">' +
+    '<span class="gw-tag tag-high">' + escapeHtml(t('物理拦截')) + ' ' + (parseInt(String(counts.critical), 10) || 0) + '</span>' +
+    '<span class="gw-tag tag-medium">' + escapeHtml(t('验证存疑')) + ' ' + (parseInt(String(counts.high), 10) || 0) + '</span>' +
+    '<span class="gw-tag tag-normal">' + escapeHtml(t('待决策')) + ' ' + (parseInt(String(counts.medium), 10) || 0) + '</span>' +
   '</div>';
+  var body = active.length
+    ? active.map(_todoFindingRow).join('')
+    : '<div class="dash-na">' + escapeHtml(t('当前无待办发现')) + '</div>';
+  var more = (parseInt(String(counts.total), 10) || 0) > active.length
+    ? '<div class="dash-na" style="margin-top:4px">' + escapeHtml(t('仅显示最近 {n} 条', { n: active.length })) + '</div>' : '';
+  return '<div data-todo-section="findings">' + head + tags + body + more + '</div>';
+}
+
+function _todoCard(d, isOperator) {
+  var model = window.dashTodoModel(d, isOperator);
+  return '<div class="gw-card dash-block dash-block--todo" id="dashTodo" data-dash-block="todo" tabindex="-1">' +
+    '<div class="dash-sec-title is-danger"><span class="dot-glow"></span><span class="txt">' + escapeHtml(t('待办')) + '</span>' + _todoStats(d.tasks) + '</div>' +
+    model.rows.map(_todoRow).join('') +
+    _todoFindings(d.findings) +
+  '</div>';
+}
+
+// 顶栏「分析发现」角标点击：回驾驶舱全局场景并定位到待办块（独立汇聚页已不再作为入口）
+var _dashFocusTodoPending = false;
+window.dashOpenTodo = function () {
+  _dashScene = 'global';
+  _dashFocusTodoPending = true;
+  switchPage('page-dashboard');
+};
+function _focusTodoIfRequested() {
+  if (!_dashFocusTodoPending) return;
+  _dashFocusTodoPending = false;
+  var el = document.getElementById('dashTodo');
+  if (!el) return;
+  if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start' });
+  if (typeof el.focus === 'function') el.focus();
+}
+
+// 待办里「导入例外」的数据：未处理且阻断 / 严重（影响训练准入）的质量例外。与「处理质量例外」抽屉默认筛选同口径，
+// 上限 500 条（服务端上限），达到上限时数字后加「+」。
+async function _fetchImportExceptions() {
+  var r = await window.api.dataQuality.listEvents({ resolved: false, severities: ['critical', 'major'], limit: 500 });
+  if (!r || !r.ok || !Array.isArray(r.data)) return null;
+  return { count: r.data.length, capped: r.data.length >= 500 };
+}
+// 待办里「分析发现」的数据：顶栏角标同一个来源（任务派生的静态快照），取最近几条。
+async function _fetchFindings() {
+  var res = await window.api.attention.getOutstanding({ limit: 6 });
+  var data = (res && res.ok !== false) ? (res.data || res) : null;
+  return (data && typeof data === 'object') ? data : null;
 }
 
 // ── 数据拉取函数（沿用原版，逐项独立失败安全）─────────────────────────────────
@@ -1119,13 +658,11 @@ window.dashEngineCardModel = function (st) {
   return { tagClass: tagClass, headline: headline, lines: lines, controlled: controlled };
 };
 
-function _dashTopLines(innerHtml) {
-  return innerHtml ? '<div id="dashTopLines">' + innerHtml + '</div>' : '';
-}
-
-function _engineCard(entries) {
-  if (!Array.isArray(entries) || entries.length === 0) return '';
-  var rows = entries.map(function (entry) {
+function _engineCard(entries, withCapability) {
+  var hasEntries = Array.isArray(entries) && entries.length > 0;
+  if (!hasEntries && !withCapability) return '';
+  var list = hasEntries ? entries : [];
+  var rows = list.map(function (entry) {
     var m = window.dashEngineCardModel(entry.data);
     var name = escapeHtml(String(entry.process_name || entry.process_code || ''));
     return '<div style="padding:6px 0;border-top:1px solid var(--border)">' +
@@ -1139,15 +676,22 @@ function _engineCard(entries) {
     '</div>';
   }).join('');
   // 受控档的卡上允许有且只有这一个导航按钮（受控档不跑引擎，模型只能去模型治理人工治理）；单机档的卡保持无按钮
-  var anyControlled = entries.some(function (entry) { return window.dashEngineCardModel(entry.data).controlled; });
+  var anyControlled = list.some(function (entry) { return window.dashEngineCardModel(entry.data).controlled; });
   var govButton = anyControlled
     ? '<div style="margin-bottom:4px"><button class="btn btn-outline btn-sm" ' + gwAction('dash.openModelGovernance') + '>' + escapeHtml(t('打开模型治理')) + ' →</button></div>'
     : '';
-  return '<div class="gw-card" id="dashEngineCard" style="padding:10px 14px;margin-bottom:10px;font-size:calc(13px * var(--font-scale))">' +
+  // V6.8 S5-1：能力进度并入本卡（异步填入 #dashCapMini）。单机档只读；受控档整段可点，打开能力就绪度详情
+  //（详情里的「预声明门槛」「补齐证据」是受控档人工治理的入口，单机档引擎全自动，不向用户发这些入口）。
+  var capSlot = withCapability
+    ? '<div id="dashCapMini" style="padding:6px 0;border-top:1px solid var(--border)"' +
+        (anyControlled ? ' ' + gwAction('dash.openCapabilityDetail') + ' title="' + escapeHtml(t('点击查看能力就绪度详情')) + '"' : '') + '>' +
+        '<div class="skeleton h-3" style="width:55%;margin-top:6px"></div></div>'
+    : '';
+  return '<div class="gw-card dash-block dash-block--engine" id="dashEngineCard" data-dash-block="engine" style="padding:10px 14px;font-size:calc(13px * var(--font-scale))">' +
     '<div style="font-weight:600;margin-bottom:4px">' + escapeHtml(t('本厂数据引擎')) + '</div>' +
     '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale));margin-bottom:4px">' +
       escapeHtml(t('引擎在后台用本厂真实数据自动训练、验证并上岗模型，这里只显示进展，不需要操作')) + '</div>' +
-    govButton + rows + '</div>';
+    govButton + rows + capSlot + '</div>';
 }
 
 // ── V6.8 S3-7：一行「图谱可用于分析」──────────────────────────────────────────
@@ -1189,7 +733,7 @@ function _graphReadinessLine(entries) {
       : '<button class="btn btn-outline btn-sm" style="margin-right:8px" ' + gwAction('dash.graphReadinessCheck', row.process_code) + '>' +
           name + ' ' + escapeHtml(t('图谱还缺 {n} 项', { n: row.missing })) + '</button>';
   }).join('');
-  return '<div class="gw-card" id="dashGraphReadiness" style="padding:8px 14px;margin-bottom:10px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:calc(13px * var(--font-scale))">' +
+  return '<div class="gw-card dash-block dash-block--graph" id="dashGraphReadiness" data-dash-block="graph" style="padding:8px 14px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:calc(13px * var(--font-scale))">' +
     '<span style="font-weight:600;margin-right:10px">' + escapeHtml(t('图谱可用于分析')) + '</span>' + rows + '</div>';
 }
 
@@ -1217,7 +761,7 @@ function _startupChecklistCard(state, isOperator) {
       (item.done ? '' : '<button class="btn btn-outline btn-sm" ' + gwAction(item.action) + '>' + escapeHtml(t(item.button)) + '</button>') +
     '</div>';
   }).join('');
-  return '<div class="gw-card" id="dashStartupChecklist" style="padding:12px 14px;margin-bottom:10px">' +
+  return '<div class="gw-card dash-block dash-block--startup" id="dashStartupChecklist" data-dash-block="startup" style="padding:12px 14px">' +
     '<div style="font-weight:600;margin-bottom:6px">' + escapeHtml(t('开工清单')) + '</div>' +
     '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + escapeHtml(t('完成下面几项，就可以开始分析了；全部完成后这张卡会自动隐藏。')) + '</div>' +
     rows + '</div>';
@@ -1227,15 +771,6 @@ async function _fetchTasks() {
   var r = await window.api.task.list({ limit: 500, offset: 0 });
   return (r && r.tasks) ? r.tasks : (Array.isArray(r) ? r : []);
 }
-async function _fetchMlHealth() { return await window.api.ml.health(); }
-async function _fetchDriftStatus() {
-  try { return await window.api.ml.driftStatus({}); } catch (e) { return null; }
-}
-async function _fetchModeStats() {
-  var r = await window.api.lineage.getModeStats();
-  return (r && r.data) ? r.data : (Array.isArray(r) ? r : null);
-}
-async function _fetchDpBudget() { return await window.api.audit.getDpBudget(); }
 async function _fetchPendingDecisions() {
   var r = await window.api.task.list({ task_statuses: ['result_generated', 'awaiting_expert_decision'], limit: 500 });
   var arr = (r && r.tasks) ? r.tasks : (Array.isArray(r) ? r : []);
@@ -1252,33 +787,6 @@ async function _fetchDraftRules() {
   if (typeof r === 'number') return r;
   if (r && typeof r.count === 'number') return r.count;
   if (r && typeof r.data === 'number') return r.data;
-  return 0;
-}
-async function _fetchGraphStats() {
-  var r = await window.api.graph.getStats();
-  return (r && r.data) ? r.data : null;
-}
-async function _fetchCorpusStats() {
-  var r = await window.api.corpus.getStats();
-  return (r && r.data) ? r.data : null;
-}
-async function _fetchSampleStats() {
-  var r = await window.api.ml.sampleClassStats();
-  if (!Array.isArray(r)) return null;
-  var map = {};
-  r.forEach(function(row) { if (row && row.sample_class) map[row.sample_class] = row.sample_count || 0; });
-  return map;
-}
-async function _fetchFieldDictCount() {
-  var r = await window.api.dict.listFields();
-  var arr = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
-  return arr.length;
-}
-async function _fetchRuleCount() {
-  var r = await window.api.rule.listConstraintRules({ limit: 9999 });
-  if (Array.isArray(r)) return r.length;
-  if (r && Array.isArray(r.rules)) return r.rules.length;
-  if (r && Array.isArray(r.data)) return r.data.length;
   return 0;
 }
 async function _fetchCapabilityProgress() {
@@ -1382,6 +890,21 @@ function _capabilityCard(capData) {
  * 全局函数（page-scaleup-center.js 定义），bare 调用解析到 window，同原内联口径。
  * ────────────────────────────────────────────────────────────────────────── */
 gwRegisterActions({
+  // V6.8 S5-1：待办块
+  'dash.openFinding': function (taskId) {
+    try { window._attnFocusTaskId = taskId; } catch (e) { /* ignore */ }
+    switchPage('page-decision-center');
+  },
+  'dash.ackFinding': async function (findingKey) {
+    try { await window.api.attention.setAck({ findingKey: findingKey, state: 'acknowledged' }); } catch (e) { /* 失败静默：刷新后仍在，可重试 */ }
+    if (window.refreshAttentionBadge) window.refreshAttentionBadge();
+    renderDashboard();
+  },
+  // 导入例外：直接打开「处理质量例外」抽屉（数据接入页同一个抽屉，默认筛选阻断 + 严重）；抽屉脚本未加载时退回到数据接入页
+  'dash.openImportExceptions': function () {
+    if (typeof window.dgQOpenResolve === 'function') window.dgQOpenResolve();
+    else switchPage('page-data-gateway');
+  },
   // S1-6 开工清单直达按钮
   'dash.startup.license': function () { switchPage('page-license-center'); },
   'dash.graphReadinessCheck': function (processCode) {
@@ -1406,10 +929,6 @@ gwRegisterActions({
   'dash.openCapabilityDetail': function () { window.dashOpenCapabilityDetail(); },
   // V6.7 J69：就地冻结该能力的生产门槛（8 项全部可冻，不再只有 model_qualification）。
   'dash.freezeCapabilityThreshold': function (capabilityKey) { window.dashFreezeCapabilityThreshold(capabilityKey); },
-  // V6.7 J70：知识底座五行资产统计详情（此前 `_assetsCard` 零调用方，数据白拉）。
-  'dash.openKnowledgeBaseDetail': function () { window.dashOpenKnowledgeBaseDetail(); },
   'dash.switchScene':         function (sceneKey) { dashSwitchScene(sceneKey); },
-  'dash.gotoStageByKey':      function (id) { dashGotoStageByKey(id); },
-  'dash.openKpi':             function (el) { dashboardOpenKpi(el); },
   'dash.openScaleupProject':  function (pid) { openScaleupProject(pid); },
 });

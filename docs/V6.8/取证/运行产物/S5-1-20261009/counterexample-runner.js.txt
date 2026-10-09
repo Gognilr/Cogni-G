@@ -1,0 +1,228 @@
+// S5-1 变异反例执行器：改源码 → 跑新门 test/v68-s5-1-dashboard.js → 记录红在哪条 → 逐字节还原 → 校验 sha256 回到原值。
+// 本批改动全在渲染层 / 静态文件 / 门本身，没有 TS 源码被变异，所以不需要 tsc 重编译；dist 另行记录改前改后 sha 作为旁证（应始终不变）。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀]
+// 写法沿用 S3-5 的执行器：锚点里的换行按目标文件行尾自适配；每个变异只在一次运行内存在，跑完立刻还原。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const GATE = { cmd: ELECTRON, args: ['--no-sandbox', 'test/v68-s5-1-dashboard.js'] };
+
+const D = 'src/renderer/pages/page-dashboard.js';
+const IDX = 'src/renderer/pages/index-actions.js';
+const ATT = 'src/renderer/pages/page-attention-center.js';
+const HTML = 'src/renderer/index.html';
+const APP = 'src/renderer/app.js';
+const CSS = 'src/renderer/styles.css';
+const PRE = 'src/main/preload.ts';
+const GATEFILE = 'test/v68-s5-1-dashboard.js';
+
+const MUTATIONS = [
+  // ── ① 四块 ──
+  { id: 'cx-s5-1-01-fifth-block-kpi-strip', file: D,
+    edits: [{ from: "      _graphReadinessLine(graphReady) +\n    '</div>';", to: "      _graphReadinessLine(graphReady) +\n      '<div class=\"dash-kpi-strip\">x</div>' +\n    '</div>';" }],
+    expectRed: ['① 管理员首屏', '① 首页上不再有别的块'], why: '首页多出第五块（旧指标条复活，且没有身份标记）' },
+  { id: 'cx-s5-1-02-todo-block-missing', file: D,
+    edits: [{ from: '_todoCard({ tasks: tasks, pendingDec', to: "(function () { return ''; })({ tasks: tasks, pendingDec" }],
+    expectRed: ['① 管理员首屏', '① 开工清单全部完成'], why: '待办块整块不渲染' },
+  { id: 'cx-s5-1-03-engine-block-missing', file: D,
+    edits: [{ from: '      _engineCard(engine, !isOperator) +', to: "      '' +" }],
+    expectRed: ['① 管理员首屏'], why: '本厂数据引擎卡整块不渲染' },
+  { id: 'cx-s5-1-04-graph-block-missing', file: D,
+    edits: [{ from: '      _graphReadinessLine(graphReady) +', to: "      '' +" }],
+    expectRed: ['① 管理员首屏'], why: '图谱一行就绪整块不渲染' },
+  { id: 'cx-s5-1-05-startup-shown-to-operator', file: D,
+    edits: [{ from: "  if (isOperator || !state) return '';", to: "  if (!state) return '';" }],
+    expectRed: ['① 开工清单全部完成'], why: '操作员视图也出开工清单' },
+  { id: 'cx-s5-1-06-todo-block-no-identity', file: D,
+    edits: [{ from: 'data-dash-block="todo" tabindex="-1"', to: 'tabindex="-1"' }],
+    expectRed: ['① 管理员首屏'], why: '待办块不带身份标记' },
+  { id: 'cx-s5-1-07-engine-card-always-renders', file: D,
+    edits: [{ from: "  if (!hasEntries && !withCapability) return '';", to: '  if (false) return \'\';' }],
+    expectRed: ['① 其余三块缺数据', '⑤ 引擎卡原约束'], why: '读不到引擎状态时引擎卡仍占位（虚报）' },
+  // ── ② 待办四类 ──
+  { id: 'cx-s5-1-08-decision-count-from-feedback', file: D,
+    edits: [{ from: 'count: _todoCount(d.pendingDec)', to: 'count: _todoCount(d.pendingFb)' }],
+    expectRed: ['② 待办四类'], why: '待决策一行用了待反馈的数字' },
+  { id: 'cx-s5-1-09-import-exception-counts-minor', file: D,
+    edits: [{ from: "severities: ['critical', 'major'], limit: 500", to: "severities: ['critical', 'major', 'minor'], limit: 500" }],
+    expectRed: ['② 数字来自对的来源', '② 导入例外用真实库对账'], why: '导入例外把轻微例外也数进去（与处理抽屉默认筛选不同口径）' },
+  { id: 'cx-s5-1-10-import-exception-counts-resolved', file: D,
+    edits: [{ from: 'listEvents({ resolved: false, severities', to: 'listEvents({ resolved: true, severities' }],
+    expectRed: ['② 数字来自对的来源', '② 导入例外用真实库对账'], why: '导入例外数的是已处理的而不是未处理的' },
+  { id: 'cx-s5-1-11-operator-sees-import-row', file: D,
+    edits: [{ from: "  if (!isOperator) {\n    rows.push({ kind: 'import_exception'", to: "  if (true) {\n    rows.push({ kind: 'import_exception'" }],
+    expectRed: ['② 操作员没有'], why: '操作员也看到只有管理员能处理的导入例外' },
+  { id: 'cx-s5-1-12-unavailable-shown-as-zero', file: D,
+    edits: [{ from: "function _todoCount(v) { return (typeof v === 'number' && isFinite(v) && v >= 0) ? v : null; }", to: "function _todoCount(v) { return (typeof v === 'number' && isFinite(v) && v >= 0) ? v : 0; }" }],
+    expectRed: ['② 读不到的行'], why: '读不到的待办被画成 0（「确实没有」与「取不到」混成一个数）' },
+  { id: 'cx-s5-1-13-draft-rule-wrong-page', file: D,
+    edits: [{ from: "action: 'dash.switchPage', arg: 'page-rules-center'", to: "action: 'dash.switchPage', arg: 'page-decision-center'" }],
+    expectRed: ['② 待办四类'], why: '待确认草稿规则的按钮跳到了决策中心' },
+  { id: 'cx-s5-1-14-feedback-statuses-narrowed', file: D,
+    edits: [{ from: "task_statuses: ['decision_finalized', 'awaiting_feedback'], limit: 500", to: "task_statuses: ['decision_finalized'], limit: 500" }],
+    expectRed: ['② 待办四类', '② 数字来自对的来源'], why: '待反馈少数了「待填报反馈」状态' },
+  { id: 'cx-s5-1-15-findings-keep-muted-and-acked', file: D,
+    edits: [{ from: "return f && f.ackState !== 'muted' && f.ackState !== 'acknowledged'; }).slice(0, 6);", to: 'return !!f; }).slice(0, 6);' }],
+    expectRed: ['② 分析发现并入待办块'], why: '分析发现列出了已确认 / 已静默的发现' },
+  { id: 'cx-s5-1-16-finding-task-name-unescaped', file: D,
+    edits: [{ from: "escapeHtml(String(f.taskName))", to: 'String(f.taskName)' }],
+    expectRed: ['② 分析发现并入待办块'], why: '发现行的任务名不转义（HTML 注入面）' },
+  { id: 'cx-s5-1-17-ack-writes-muted', file: D,
+    edits: [{ from: "state: 'acknowledged' }); } catch (e) { /* 失败静默：刷新后仍在，可重试 */ }", to: "state: 'muted' }); } catch (e) { /* 失败静默：刷新后仍在，可重试 */ }" }],
+    expectRed: ['② 分析发现的动作'], why: '「确认」写成了「静默」' },
+  { id: 'cx-s5-1-18-ack-no-badge-refresh', file: D,
+    edits: [{ from: "    if (window.refreshAttentionBadge) window.refreshAttentionBadge();\n    renderDashboard();", to: '    renderDashboard();' }],
+    expectRed: ['② 分析发现的动作'], why: '确认发现后顶栏角标不刷新' },
+  { id: 'cx-s5-1-19-import-exception-no-drawer', file: D,
+    edits: [{ from: "    if (typeof window.dgQOpenResolve === 'function') window.dgQOpenResolve();\n    else switchPage('page-data-gateway');", to: "    switchPage('page-data-gateway');" }],
+    expectRed: ['② 分析发现的动作'], why: '导入例外的按钮不打开处理抽屉，只切页' },
+  { id: 'cx-s5-1-20-open-finding-loses-task', file: D,
+    edits: [{ from: "    try { window._attnFocusTaskId = taskId; } catch (e) { /* ignore */ }\n", to: '' }],
+    expectRed: ['② 分析发现的动作'], why: '前往决策不带任务定位' },
+  // ── ③ 被撤的指标与入口 ──
+  { id: 'cx-s5-1-21-ml-health-fetch-back', file: D,
+    edits: [{ from: "    ['engine', _fetchEngineStatus],", to: "    ['engine', _fetchEngineStatus], ['mlHealth', function () { return window.api.ml.health(); }]," }],
+    expectRed: ['③ 指标条上的', '③ 被撤块'], why: 'ML 健康度的取数复活' },
+  { id: 'cx-s5-1-22-scene-summary-fetch-back', file: D,
+    edits: [{ from: "    ['engine', _fetchEngineStatus],", to: "    ['engine', _fetchEngineStatus], ['sceneRaw', function () { return window.api.dashboard.sceneSummary(); }]," }],
+    expectRed: ['③ 指标条上的'], why: '首页又去拉四域摘要（该块已撤，数据白拉）' },
+  { id: 'cx-s5-1-23-health-wording-back', file: D,
+    edits: [{ from: 'data-todo-stat="in_progress">\'', to: "data-todo-stat=\"in_progress\">AI 引擎健康度 '" }],
+    expectRed: ['③ 指标条上的'], why: '首屏重新出现「AI 引擎健康度」' },
+  { id: 'cx-s5-1-24-pipeline-fn-back', file: D,
+    edits: [{ from: 'gwRegisterActions({\n', to: "function _pipelineCard() { return ''; }\ngwRegisterActions({\n" }],
+    expectRed: ['③ 被撤块'], why: '流程管道渲染函数没删干净' },
+  { id: 'cx-s5-1-25-kpi-action-back', file: D,
+    edits: [{ from: "  'dash.openFinding': function (taskId) {", to: "  'dash.openKpi': function () {},\n  'dash.openFinding': function (taskId) {" }],
+    expectRed: ['③ 被撤块'], why: '指标条的委托动作仍注册着' },
+  { id: 'cx-s5-1-26-badge-opens-attention-page', file: IDX,
+    edits: [{ from: "function () { if (typeof window.dashOpenTodo === 'function') window.dashOpenTodo(); else switchPage('page-dashboard'); }", to: "function () { switchPage('page-attention-center'); }" }],
+    expectRed: ['③ 独立的', '④ 顶栏角标'], why: '角标又通往独立的汇聚页' },
+  { id: 'cx-s5-1-27-popup-open-center-action-back', file: ATT,
+    edits: [{ from: "  'attn.setSeverity': function (val)", to: "  'attn.openCenter': function () { closeModal(); switchPage('page-attention-center'); },\n  'attn.setSeverity': function (val)" }],
+    expectRed: ['③ 独立的'], why: '弹窗里的「打开汇聚中心」动作复活' },
+  { id: 'cx-s5-1-28-backend-bulkack-deleted', file: PRE,
+    edits: [{ from: 'bulkAck: (params?:', to: 'bulkAckX: (params?:' }],
+    expectRed: ['③ 只撤入口不删后端'], why: '后端 preload 通道被误删（只撤入口、不删后端）' },
+  // ── ④ 角标跳转 ──
+  { id: 'cx-s5-1-29-badge-action-changed', file: HTML,
+    edits: [{ from: '<button id="attnBadge" class="attn-badge" data-action="idx.openAttention"', to: '<button id="attnBadge" class="attn-badge" data-action="idx.gotoPage"' }],
+    expectRed: ['④ 顶栏角标'], why: '角标不再指向 idx.openAttention' },
+  { id: 'cx-s5-1-30-badge-refresh-removed', file: APP,
+    edits: [{ from: 'window.refreshAttentionBadge = function() {', to: 'window.refreshAttentionBadgeRemoved = function() {' }],
+    expectRed: ['④ 顶栏角标'], why: '角标计数刷新函数被删，角标变成死数字' },
+  { id: 'cx-s5-1-31-open-todo-keeps-scene', file: D,
+    edits: [{ from: "  _dashScene = 'global';\n  _dashFocusTodoPending = true;", to: '  _dashFocusTodoPending = true;' }],
+    expectRed: ['④ 顶栏角标'], why: '角标点击时停在别的场景，待办块根本不在页面上' },
+  { id: 'cx-s5-1-32-focus-every-refresh', file: D,
+    edits: [{ from: "  _dashFocusTodoPending = false;\n  var el = document.getElementById('dashTodo');", to: "  var el = document.getElementById('dashTodo');" }],
+    expectRed: ['④ 顶栏角标'], why: '定位标记不清除：之后每次刷新都抢滚动' },
+  { id: 'cx-s5-1-33-open-todo-no-switch-page', file: D,
+    edits: [{ from: "  _dashFocusTodoPending = true;\n  switchPage('page-dashboard');", to: '  _dashFocusTodoPending = true;' }],
+    expectRed: ['④ 顶栏角标'], why: '角标点击不切到驾驶舱' },
+  // ── ⑤ 引擎卡并入能力进度 ──
+  { id: 'cx-s5-1-34-cap-clickable-in-single-user', file: D,
+    edits: [{ from: "(anyControlled ? ' ' + gwAction('dash.openCapabilityDetail')", to: "(true ? ' ' + gwAction('dash.openCapabilityDetail')" }],
+    expectRed: ['⑤ 能力进度并入'], why: '单机档的引擎卡里能力进度也可点（只读约束被破）' },
+  { id: 'cx-s5-1-35-cap-not-clickable-in-controlled', file: D,
+    edits: [{ from: "(anyControlled ? ' ' + gwAction('dash.openCapabilityDetail')", to: "(false ? ' ' + gwAction('dash.openCapabilityDetail')" }],
+    expectRed: ['⑤ 受控档'], why: '受控档的能力详情失去入口（详情抽屉成死代码）' },
+  { id: 'cx-s5-1-36-cap-slot-missing', file: D,
+    edits: [{ from: "var capSlot = withCapability\n    ? '<div id=\"dashCapMini\"", to: "var capSlot = false\n    ? '<div id=\"dashCapMini\"" }],
+    expectRed: ['⑤ 能力进度并入'], why: '能力进度没有并入引擎卡' },
+  { id: 'cx-s5-1-37-cap-leaks-internal-code', file: D,
+    edits: [{ from: "    '<div class=\"dash-bottom-mini-value\">' + escapeHtml(String(productionReady)) +", to: "    '<div class=\"dash-bottom-mini-value\" title=\"production_ready\">' + escapeHtml(String(productionReady)) +" }],
+    expectRed: ['⑤ 能力进度并入'], why: '能力进度露出字段编码' },
+  { id: 'cx-s5-1-38-engine-name-unescaped', file: D,
+    edits: [{ from: "    var name = escapeHtml(String(entry.process_name || entry.process_code || ''));", to: "    var name = String(entry.process_name || entry.process_code || '');" }],
+    expectRed: ['⑤ 引擎卡原约束'], why: '引擎卡工艺名不转义' },
+  { id: 'cx-s5-1-39-operator-gets-cap-slot', file: D,
+    edits: [{ from: '      _engineCard(engine, !isOperator) +', to: '      _engineCard(engine, true) +' }],
+    expectRed: ['⑤ 能力进度并入'], why: '操作员视图也出能力进度' },
+  // ── ⑥ 版面 ──
+  { id: 'cx-s5-1-40-grid-row-template-back', file: CSS,
+    edits: [{ from: '.dash-grid { display: grid; grid-template-columns:', to: '.dash-grid { display: grid; grid-template-rows: auto auto minmax(72px, 1fr) auto; grid-template-columns:' }],
+    expectRed: ['⑥ 网格理顺'], why: '按子项数写死的行模板与 72px 止血复活' },
+  { id: 'cx-s5-1-41-engine-block-style-missing', file: CSS,
+    edits: [{ from: '.dash-block--engine { grid-column: 2; }', to: '.dash-block--engine { }' }],
+    expectRed: ['⑥ 网格理顺'], why: '引擎块没有样式定义' },
+  { id: 'cx-s5-1-42-narrow-window-two-columns', file: CSS,
+    edits: [{ from: '@media (max-width: 1000px) { .dash-grid { grid-template-columns: minmax(0, 1fr); }', to: '@media (max-width: 1000px) { .dash-grid { grid-template-columns: minmax(0, 3fr); }' }],
+    expectRed: ['⑥ 网格理顺'], why: '窄窗口不退单列' },
+  { id: 'cx-s5-1-44-graph-block-spans-rows', file: CSS,
+    edits: [{ from: '.dash-block--graph { grid-column: 1 / -1; }', to: '.dash-block--graph { grid-column: 1 / -1; grid-row: span 2; }' }],
+    expectRed: ['⑥ 网格理顺'], why: '又出现跨行块（会把相邻行撑出空档）' },
+  // ── ⑦ 门自检：把块解析器弄瞎，① 与 ⑦ 都必须红（门不能在失明时仍绿）──
+  { id: 'cx-s5-1-43-gate-parser-blind', file: GATEFILE,
+    edits: [{ from: 'if (depth === 2) out.push(m[0]);', to: 'if (depth === 3) out.push(m[0]);' }],
+    expectRed: ['① 管理员首屏', '⑦ 门自检'], why: '块解析器数错了层级（失明）：① 与 ⑦ 必须同时转红' },
+];
+
+function runGate() {
+  const r = spawnSync(GATE.cmd, GATE.args, { cwd: ROOT, env, encoding: 'utf8', timeout: 300_000, maxBuffer: 64 * 1024 * 1024 });
+  const all = ((r.stdout || '') + (r.stderr || '')).split(/\r?\n/);
+  const lines = [];
+  all.forEach((l, i) => { if (/^\s+[✓✗] /.test(l)) { lines.push(l); if (l.includes('✗') && all[i + 1]) lines.push('    ' + all[i + 1].trim().slice(0, 240)); } });
+  const tail = all.filter(l => /v68-s5-1-dashboard: /.test(l));
+  return { gate: 's5-1', code: r.status, lines: [...lines, ...tail] };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  const distRel = m.file.startsWith('src/') && m.file.endsWith('.ts') ? m.file.replace(/^src\//, 'dist/').replace(/\.ts$/, '.js') : null;
+  const tracked = [m.file, ...(distRel ? [distRel] : [])].map(f => path.join(ROOT, f));
+  const before = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const originals = Object.fromEntries(tracked.map(f => [f, fs.readFileSync(f)]));
+  const target = path.join(ROOT, m.file);
+  const text = originals[target].toString('utf8');
+  let mutated = text;
+  for (const e of m.edits) {
+    // 行尾自适配：先按 LF 找，找不到再按 CRLF
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length === 2);
+    if (variants.length === 0 || (variants.length === 2 && variants[0].from !== variants[1].from)) {
+      throw new Error(`${m.id}：锚点不唯一或不存在：${e.from.slice(0, 70)}`);
+    }
+    mutated = mutated.replace(variants[0].from, () => variants[0].to);
+  }
+  if (process.env.DRY) { console.log("anchor ok", m.id); continue; }
+  const results = [];
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    results.push(runGate());
+  } finally {
+    fs.writeFileSync(target, originals[target]);
+  }
+  const after = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const restored = tracked.every(f => before[f] === after[f]);
+  const anyRed = results.some(r => r.code !== 0);
+  const redAtExpected = anyRed && m.expectRed.some(e => results.some(r => r.code !== 0 && r.lines.some(l => l.includes('✗') && l.includes(e))));
+  const record = [
+    `# ${m.id}`,
+    `变异：${m.why}`,
+    `文件：${m.file}`,
+    ...m.edits.flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    ...results.flatMap(r => [`门 ${r.gate} 退出码：${r.code}`, ...r.lines.map(l => '  ' + l)]),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    ...tracked.map(f => `sha256 ${path.relative(ROOT, f).replace(/\\/g, '/')} 改前 ${before[f]} / 还原后 ${after[f]}`),
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

@@ -20,7 +20,7 @@
     'idx.toggleSidebar':     function () { toggleSidebar(); },
     'idx.toggleUserBar':     function (el, ev) { toggleUserBarPopover(ev); },
     'idx.gotoPage':          function (page) { switchPage(page); },
-    'idx.openAttention':     function (el, ev) { openAttentionPopup(ev); },
+    'idx.openAttention':     function () { if (typeof window.dashOpenTodo === 'function') window.dashOpenTodo(); else switchPage('page-dashboard'); },
     'idx.showQueueStatus':   function () { showQueueStatus(); },
     'idx.toggleDisplayMenu': function (el, ev) { toggleDisplayMenu(ev); },
     'idx.winMinimize':       function () { window.api.window.minimize(); },

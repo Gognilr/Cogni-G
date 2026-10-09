@@ -11189,4 +11189,9 @@ window.__I18N_EN = {
   "，覆盖 {b} 个批次": ", covering {b} batches",
   "受控档不自动训练，模型由管理员在「模型治理」里人工治理": "In controlled mode models are not trained automatically; administrators govern them manually in \"Model governance\"",
   "打开模型治理": "Open model governance",
+  // V6.8 S5-1：驾驶舱收拢（待办块 / 引擎卡并入能力进度）
+  "分析发现": "Findings",
+  "在办任务 {n}": "Tasks in progress: {n}",
+  "仅显示最近 {n} 条": "Showing the latest {n} only",
+  "点击查看能力就绪度详情": "Click to see capability readiness details",
 };

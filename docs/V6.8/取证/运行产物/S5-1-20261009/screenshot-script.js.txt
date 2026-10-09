@@ -1,0 +1,100 @@
+// S5-1 驾驶舱亮色截图：Playwright + Electron，隔离 userData（空库首次建管理员）；
+// 经主进程当前库插入最小夹具（任务 / 发现 / 导入例外），再进驾驶舱截图。不碰任何真实数据。
+// 用法：cd <仓库根> && env -u NODE_ENV node <本脚本> <输出目录>
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const ROOT = process.cwd();
+const { _electron } = require(path.join(ROOT, 'node_modules', 'playwright'));
+const { fillInitFormAndSubmit } = require(path.join(ROOT, 'test', 'helpers', 'ui-first-login'));
+const OUT = process.argv[2];
+const ADMIN = { displayName: 'S5 截图管理员', username: 's5shotadmin', password: 'S5Shot@12345' };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-s5-1-shot-'));
+  let app = null;
+  const pageErrors = [];
+  try {
+    app = await _electron.launch({
+      executablePath: require(path.join(ROOT, 'node_modules', 'electron')),
+      args: ['--disable-gpu', '--no-sandbox', `--user-data-dir=${userData}`, '.'],
+      cwd: ROOT,
+      env: { ...process.env, GZT_SMOKE: '1', GZT_SMOKE_USERDATA: userData, NODE_ENV: '' },
+    });
+    const win = await app.firstWindow();
+    await win.setViewportSize({ width: 1440, height: 900 });
+    win.on('pageerror', (e) => pageErrors.push(String((e && e.stack) || e)));
+    win.on('dialog', (d) => d.dismiss().catch(() => {}));
+    await win.waitForSelector('#authInitForm', { state: 'visible', timeout: 60000 });
+    await fillInitFormAndSubmit(win, ADMIN, 'v68-s5-1-shot');
+    await win.waitForFunction(() => {
+      const hid = (n) => !n || getComputedStyle(n).display === 'none';
+      return hid(document.getElementById('authOverlay')) && hid(document.getElementById('startupOverlay'));
+    }, null, { timeout: 60000 });
+
+    // 夹具：任务（待决策 3 / 待反馈 2 / 草稿 1）、未决策建议（分析发现）、质量例外（阻断 + 严重 5 条）
+    const seeded = await app.evaluate(({ app: electronApp }) => {
+      const req = process.mainModule.require.bind(process.mainModule);
+      const db = req(req('path').join(electronApp.getAppPath(), 'dist', 'main', 'database')).getDatabase();
+      const uid = db.prepare('SELECT id FROM users ORDER BY id LIMIT 1').get().id;
+      const addTask = db.prepare(`INSERT INTO analysis_tasks (task_code, task_name, task_type, creator_name, creator_user_id, target_summary, task_status)
+        VALUES (?, ?, 'process_optimization', '截图管理员', ?, '演示', ?)`);
+      const ids = [];
+      [['result_generated', '催化裂化汽油辛烷值调优'], ['awaiting_expert_decision', '重整进料硫含量异常'], ['result_generated', '加氢裂化转化率评估'],
+        ['decision_finalized', '常减压拔出率复盘'], ['awaiting_feedback', '焦化炉管温度调整'], ['draft', '新建分析任务']].forEach(([st, name], i) => {
+        ids.push(Number(addTask.run('S5-T-' + (i + 1), name, uid, st).lastInsertRowid));
+      });
+      const addRec = db.prepare(`INSERT INTO recommendations (task_id, recommendation_code, recommendation_type, goal_type, goal_text,
+        action_target_type, action_target_code, action_target_name, action_direction, expert_decision_status, physics_check_passed, created_at)
+        VALUES (?, ?, 'adjustment', 'quality', ?, 'field', 'f', 'F', 'increase', 'pending', ?, datetime('now'))`);
+      addRec.run(ids[0], 'S5-R-1', '提高反应温度 5 ℃', 0);
+      addRec.run(ids[1], 'S5-R-2', '降低进料量 3%', 1);
+      const addEv = db.prepare(`INSERT INTO data_quality_events (id, event_type, severity, message, resolved, created_at) VALUES (?,?,?,?,0,datetime('now'))`);
+      ['critical', 'critical', 'critical', 'major', 'major'].forEach((sev, i) => addEv.run('s5-ev-' + i, 'OUT_OF_RANGE', sev, '夹具'));
+      return { tasks: ids.length };
+    });
+    console.log('seeded', JSON.stringify(seeded));
+
+    // 亮色主题
+    await win.evaluate(() => { if (typeof window.setTheme === 'function') window.setTheme('light'); });
+    await win.evaluate(() => window.switchPage('page-dashboard'));
+    await win.waitForSelector('#page-dashboard.active', { timeout: 30000 });
+    await win.waitForFunction(() => {
+      const body = document.getElementById('dashBody');
+      return body && body.querySelector('.dash-grid') && body.querySelectorAll('.skeleton').length === 0;
+    }, undefined, { timeout: 30000 });
+    await wait(800);
+    const info = await win.evaluate(() => ({
+      theme: document.documentElement.getAttribute('data-theme'),
+      blocks: Array.from(document.querySelectorAll('#dashBody .dash-grid > [data-dash-block]')).map((n) => n.getAttribute('data-dash-block')),
+      todo: Array.from(document.querySelectorAll('#dashTodo [data-todo-kind]')).map((n) => n.getAttribute('data-todo-kind') + '=' + n.getAttribute('data-todo-count')),
+      gridChildren: document.querySelector('#dashBody .dash-grid').children.length,
+    }));
+    console.log('state', JSON.stringify(info));
+    await win.screenshot({ path: path.join(OUT, 'dashboard-light-1440x900.png') });
+    await win.setViewportSize({ width: 1440, height: 1250 });
+    await wait(400);
+    await win.screenshot({ path: path.join(OUT, 'dashboard-light-1440x1250-full.png') });
+    await win.setViewportSize({ width: 1000, height: 900 });
+    await wait(500);
+    await win.screenshot({ path: path.join(OUT, 'dashboard-light-1000x900.png') });
+    // 角标点击回待办
+    await win.setViewportSize({ width: 1440, height: 900 });
+    await win.evaluate(() => window.switchPage('page-task-center'));
+    await win.waitForSelector('#page-task-center.active', { timeout: 30000 });
+    await win.click('#attnBadge');
+    await win.waitForSelector('#page-dashboard.active', { timeout: 30000 });
+    await win.waitForSelector('#dashTodo', { timeout: 30000 });
+    await wait(600);
+    const badge = await win.evaluate(() => ({ page: window.currentPage, hasTodo: !!document.getElementById('dashTodo'), focused: document.activeElement && document.activeElement.id }));
+    console.log('badge', JSON.stringify(badge));
+    await win.screenshot({ path: path.join(OUT, 'dashboard-light-after-badge-click.png') });
+    console.log('pageErrors', pageErrors.length, pageErrors.slice(0, 3).join(' | '));
+  } finally {
+    if (app) await app.close().catch(() => {});
+    try { fs.rmSync(userData, { recursive: true, force: true }); } catch { /* 忽略 */ }
+  }
+})().catch((e) => { console.error(e); process.exit(1); });
