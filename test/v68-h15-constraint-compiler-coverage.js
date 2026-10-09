@@ -17,7 +17,7 @@
  *   ⑥ 冲突 fail-closed：硬规则与既有边界无交集 → 集合阻断
  *   ⑦ 作用域隔离：他艺字段 / 停用 / 无关工段不收；设备按位号与节点 id 都能定位
  *   ⑧ 确定性：规则顺序不影响哈希
- *   ⑨ 真实库读取路径与 compile(input) 一致；真实种子库逐工艺逐条核对；第二道规则对照（观察，不断言）
+ *   ⑨ 真实库读取路径与 compile(input) 一致；真实种子库逐工艺逐条核对；第二道规则对照（H17 起断言：第二道也拦）
  *   ⑩ 接线：链尾 + npm 脚本长度上限
  */
 const assert = require('assert');
@@ -255,25 +255,27 @@ app.whenReady().then(async () => {
         }
       }
       console.log(`    种子库：${procs.length} 个工艺，字段作用域种子规则逐条核对 ${checked} 次`);
-      // 第二道规则对照（只观察，不断言：本项不改规则引擎的读取行为）。
-      try {
-        const { ruleEngineService } = require(dist('services', 'rule-engine-service'));
-        const task = db.prepare(`INSERT INTO analysis_tasks(task_code,task_name,task_type,task_source,creator_name,confidentiality_level,target_summary,process_code)
-          VALUES('H15-T','H15 对照','current_optimization','manual','H15','normal','h15',?)`).run(P).lastInsertRowid;
-        const area = db.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, ?, ?, 1)').run(task, 'h15a', 'H15区').lastInsertRowid;
-        const stage = db.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, ?, ?, 1)').run(task, area, 'h15s', 'H15阶段').lastInsertRowid;
-        const unit = db.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, ?, ?, ?, 1)').run(task, stage, 'h15u', 'H15单元', 'reactor').lastInsertRowid;
-        db.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, is_external_send) VALUES (?, ?, ?, ?, ?, ?, 1)').run(task, stage, unit, 'h15_rot', 'H15提升管出口温度', 520);
-        const res = ruleEngineService.checkRestoredRecommendations(task, { recommendations: [{ field_code: 'h15_rot', suggested_range_min: 550, suggested_range_max: 560 }] });
-        console.log(`    观察：同一建议 [550,560]，第二道规则 passed=${res.passed}；编译集 evaluateCandidate(560).passed=${compiler.evaluateCandidate(set, { h15_rot: 560 }).passed}（第二道只读字段字典安全范围，不读字段作用域的 constraint_rules）`);
-      } catch (error) { console.log('    观察：第二道规则对照未能执行：' + (error && error.message)); }
+      // 第二道规则对照（H17 起由「只观察」升级为「第二道也拦」：第二道与编译集读同一套作用域约束规则）。
+      const { ruleEngineService } = require(dist('services', 'rule-engine-service'));
+      const task = db.prepare(`INSERT INTO analysis_tasks(task_code,task_name,task_type,task_source,creator_name,confidentiality_level,target_summary,process_code)
+        VALUES('H15-T','H15 对照','current_optimization','manual','H15','normal','h15',?)`).run(P).lastInsertRowid;
+      const area = db.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, ?, ?, 1)').run(task, 'h15a', 'H15区').lastInsertRowid;
+      const stage = db.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, ?, ?, 1)').run(task, area, 'h15s', 'H15阶段').lastInsertRowid;
+      const unit = db.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, ?, ?, ?, 1)').run(task, stage, 'h15u', 'H15单元', 'reactor').lastInsertRowid;
+      db.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, is_external_send) VALUES (?, ?, ?, ?, ?, ?, 1)').run(task, stage, unit, 'h15_rot', 'H15提升管出口温度', 520);
+      const res = ruleEngineService.checkRestoredRecommendations(task, { recommendations: [{ field_code: 'h15_rot', suggested_range_min: 550, suggested_range_max: 560 }] });
+      const compiled = compiler.evaluateCandidate(set, { h15_rot: 560 }).passed;
+      console.log(`    对照：同一建议 [550,560]，第二道规则 passed=${res.passed}；编译集 evaluateCandidate(560).passed=${compiled}（H17 后两者一致）`);
+      assert.strictEqual(res.passed, false, '字典 [300,700] 内但越过 block 规则 [500,540]：第二道必须拦（H17 前被放行）');
+      assert.strictEqual(compiled, false); assert.strictEqual(res.passed, compiled, '第二道与编译集判定一致');
+      assert.ok(res.violations.some(v => v.violation_level === 'HARD_VIOLATION' && v.rule_description.includes('H15出口温度')), '违规指名规则');
     });
 
-    await test('⑩ 接线：新门接在 test:quality-gates-v68 链尾；任一 npm 脚本不超过 8000 字符', () => {
+    await test('⑩ 接线：新门接在 test:quality-gates-v68 链内；任一 npm 脚本不超过 8000 字符', () => {
       const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
       assert.ok(pkg.scripts['test:v68-h15-constraint-compiler-coverage'], '缺少单独脚本');
       const chain = pkg.scripts['test:quality-gates-v68'];
-      assert.ok(chain.trim().endsWith('npm run test:v68-h15-constraint-compiler-coverage'), '新门必须在 test:quality-gates-v68 链尾');
+      assert.ok(chain.includes('npm run test:v68-h15-constraint-compiler-coverage'), '新门必须接在 test:quality-gates-v68 链内（H17 起链尾是 H17 门）');
       for (const [name, body] of Object.entries(pkg.scripts)) assert.ok(String(body).length <= 8000, `${name} 超过 8000 字符`);
     });
   } finally {

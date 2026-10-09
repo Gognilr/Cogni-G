@@ -1,0 +1,126 @@
+// H17 变异反例执行器：改源码 → tsc 编译 → 跑新门 → 记录红在哪条 → 逐字节还原 → 再编译 → 校验源文件与 dist 均还原。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀]
+// 沿用 S3-5 / S6-1 执行器写法：锚点里的换行按目标文件行尾自适配；每个变异只在一次运行内存在，跑完立刻还原。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const GATE = { cmd: ELECTRON, args: ['--no-sandbox', 'test/v68-h17-second-rule-scoped-constraints.js'] };
+
+const RE = ['src/services/rule-engine-service.ts', 'dist/services/rule-engine-service.js'];
+const CC = ['src/services/constraint-compiler-service.ts', 'dist/services/constraint-compiler-service.js'];
+
+const MUTATIONS = [
+  { id: 'cx-h17-01-scoped-rules-not-read', files: RE, edits: [{ from: 'if (!item.cls.fields.includes(fieldCode)) return;', to: 'if (fieldCode.length >= 0) return;' }],
+    expectRed: ['① 夹具', '② 两端', '③ 软规则', '④ 设备作用域', '⑦ 放大推演', '⑧ 与编译集'], why: '第二道不读作用域约束规则（修前行为）' },
+  { id: 'cx-h17-02-lower-side-unchecked', files: RE, edits: [{ from: 'const below = ruleLower !== null && value < ruleLower;', to: 'const below = false;' }],
+    expectRed: ['② 两端', '④ 设备作用域', '⑧ 与编译集'], why: '规则下限不校验' },
+  { id: 'cx-h17-03-upper-side-unchecked', files: RE, edits: [{ from: 'const above = ruleUpper !== null && value > ruleUpper;', to: 'const above = false;' }],
+    expectRed: ['① 夹具', '② 两端', '④ 设备作用域', '⑧ 与编译集'], why: '规则上限不校验' },
+  { id: 'cx-h17-04-hard-not-blocking', files: RE, edits: [{ from: '          if (ruleHard) result.passed = false;\n          violations.push({\n            field_code: fieldCode,\n            violation_level: ruleHard', to: '          violations.push({\n            field_code: fieldCode,\n            violation_level: ruleHard' }],
+    expectRed: ['① 夹具', '② 两端', '⑧ 与编译集'], why: '硬规则越界只记违规不翻 passed' },
+  { id: 'cx-h17-05-soft-blocking', files: RE, edits: [{ from: '          if (ruleHard) result.passed = false;\n          violations.push({\n            field_code: fieldCode,\n            violation_level: ruleHard', to: '          result.passed = false;\n          violations.push({\n            field_code: fieldCode,\n            violation_level: ruleHard' }],
+    expectRed: ['③ 软规则', '⑦ 放大推演', '⑧ 与编译集'], why: '软规则越界也阻断' },
+  { id: 'cx-h17-06-endpoints-exclusive', files: RE, edits: [{ from: 'const below = ruleLower !== null && value < ruleLower;', to: 'const below = ruleLower !== null && value <= ruleLower;' }],
+    expectRed: ['② 两端', '⑧ 与编译集'], why: '规则下限端点被当作越界（端点不含在内）' },
+  { id: 'cx-h17-07-uncompilable-not-counted', files: RE, edits: [{ from: 'unresolved: unresolvedCount,', to: 'unresolved: 0,' }],
+    expectRed: ['⑤ 不可编译'], why: '未判定数恒为 0' },
+  { id: 'cx-h17-08-unresolved-summary-silent', files: RE, edits: [{ from: 'if (unresolvedCount > 0) {', to: 'if (false) {' }],
+    expectRed: ['⑤ 不可编译'], why: '摘要不披露未判定' },
+  { id: 'cx-h17-09-bound-uncompilable-no-warning', files: RE, edits: [{ from: "if (item.cls.kind === 'uncompilable' || item.cls.kind === 'expression_invalid' || item.cls.kind === 'bound_invalid') {\n          const dedupe", to: "if (fieldCode.length < 0) {\n          const dedupe" }],
+    expectRed: ['⑤ 不可编译'], why: '绑定到建议字段的不可编译规则不再给警示' },
+  { id: 'cx-h17-10-invalid-hard-fail-open', files: RE, edits: [{ from: "if ((item.cls.kind === 'expression_invalid' || item.cls.kind === 'bound_invalid') && item.cls.hard) {", to: 'if (false) {' }],
+    expectRed: ['⑥ 硬规则的上下界无效'], why: '上下界无效的硬规则放行（fail-open）' },
+  { id: 'cx-h17-11-uncompilable-treated-as-bounded', files: CC, edits: [{ from: "if (notCompilable) return { kind: 'uncompilable', ...common, code: notCompilable.code, reason: notCompilable.reason };", to: '' }],
+    expectRed: ['⑤ 不可编译'], why: '不可编译规则被当成有界规则静默处理' },
+  { id: 'cx-h17-12-scaleup-skips-scoped-rules', files: RE, edits: [{ from: 'const scoped = this.loadScopedRules(taskId);', to: 'const scoped = scaleup ? { items: [], fieldNames: new Map<string, string>(), failed: null } : this.loadScopedRules(taskId);' }],
+    expectRed: ['⑦ 放大推演'], why: '放大推演任务不读作用域约束规则' },
+  { id: 'cx-h17-13-task-process-ignored', files: RE, edits: [{ from: "const processCode = (row?.process_code ?? '').trim();", to: "const processCode = '';" }],
+    expectRed: ['① 夹具', '② 两端', '⑦ 放大推演', '⑧ 与编译集'], why: '不按任务所属工艺定位字段字典' },
+  { id: 'cx-h17-14-disabled-rules-read', files: CC, edits: [{ from: "(db.prepare('SELECT * FROM constraint_rules WHERE enabled = 1 ORDER BY id ASC').all() as ConstraintRuleInput[]).filter(", to: "(db.prepare('SELECT * FROM constraint_rules ORDER BY id ASC').all() as ConstraintRuleInput[]).filter(" }],
+    expectRed: ['④ 设备作用域', '⑧ 与编译集'], why: '停用的约束规则也参与第二道' },
+  { id: 'cx-h17-15-unit-code-not-located', files: CC, edits: [{ from: 'n.node_id === scopeCode || asText(n.node_code) === scopeCode', to: 'n.node_id === scopeCode' }],
+    expectRed: ['④ 设备作用域', '⑧ 与编译集'], why: '设备按位号不能定位（编译器与第二道同源，一起失效）' },
+  { id: 'cx-h17-16-critical-not-hard', files: CC, edits: [{ from: "new Set(['block', 'hard', 'critical'])", to: "new Set(['block', 'hard'])" }],
+    expectRed: ['② 两端', '⑧ 与编译集'], why: 'critical 不再算硬规则' },
+  { id: 'cx-h17-17-missing-action-soft', files: CC, edits: [{ from: 'return normalized ? RULE_BLOCKING_ACTIONS.has(normalized) : true;', to: 'return normalized ? RULE_BLOCKING_ACTIONS.has(normalized) : false;' }],
+    expectRed: ['② 两端', '⑧ 与编译集'], why: '命中动作缺失按软处理（fail-open）' },
+  { id: 'cx-h17-18-evaluated-not-counted', files: RE, edits: [{ from: 'scopedEvaluated.add(index);', to: '' }],
+    expectRed: ['⑤ 不可编译'], why: '已校核数不计' },
+  { id: 'cx-h17-19-rule-code-leaked', files: RE, edits: [{ from: "const name = typeof rule.rule_name === 'string' && rule.rule_name.trim() ? rule.rule_name.trim() : '未命名约束规则';", to: "const name = (typeof rule.rule_name === 'string' ? rule.rule_name.trim() : '') + '(' + rule.rule_code + ')';" }],
+    expectRed: ['① 夹具', '⑤ 不可编译'], why: '违规描述露出规则内部编码' },
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+
+function runGate() {
+  const r = spawnSync(GATE.cmd, GATE.args, { cwd: ROOT, env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 * 1024 * 1024 });
+  const all = ((r.stdout || '') + (r.stderr || '')).split(/\r?\n/);
+  const lines = [];
+  all.forEach((l, i) => { if (/^\s+[✓✗] /.test(l)) { lines.push(l); if (l.includes('✗') && all[i + 1]) lines.push('    ' + all[i + 1].trim().slice(0, 240)); } });
+  if (r.status !== 0 && !lines.some(l => l.includes('✗'))) lines.push('  ✗ 门执行 ' + all.filter(Boolean).slice(-3).join(' | ').slice(0, 300));
+  const tail = all.filter(l => /V6\.8 H17/.test(l));
+  return { gate: 'h17', code: r.status, lines: [...lines, ...tail] };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  const tracked = m.files.map(f => path.join(ROOT, f));
+  const before = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const originals = Object.fromEntries(tracked.map(f => [f, fs.readFileSync(f)]));
+  const target = tracked[0];
+  const text = originals[target].toString('utf8');
+  let mutated = text;
+  for (const e of m.edits) {
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length === 2);
+    if (variants.length === 0 || (variants.length === 2 && variants[0].from !== variants[1].from)) {
+      throw new Error(`${m.id}：锚点不唯一或不存在：${e.from.slice(0, 70)}`);
+    }
+    mutated = mutated.replace(variants[0].from, () => variants[0].to);
+  }
+  if (mutated === text) throw new Error(`${m.id}：变异没有改动任何内容`);
+  const results = [];
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    build();
+    results.push(runGate());
+  } finally {
+    fs.writeFileSync(target, originals[target]);
+    build();
+  }
+  const after = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const restored = tracked.every(f => before[f] === after[f]);
+  const anyRed = results.some(r => r.code !== 0);
+  const redAtExpected = anyRed && m.expectRed.some(e => results.some(r => r.code !== 0 && r.lines.some(l => l.includes('✗') && l.includes(e))));
+  const record = [
+    `# ${m.id}`,
+    `变异：${m.why}`,
+    `文件：${m.files[0]}（含 tsc 重编译）`,
+    ...m.edits.flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    ...results.flatMap(r => [`门 ${r.gate} 退出码：${r.code}`, ...r.lines.map(l => '  ' + l)]),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    ...tracked.map(f => `sha256 ${path.relative(ROOT, f).replace(/\\/g, '/')} 改前 ${before[f]} / 还原后 ${after[f]}`),
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

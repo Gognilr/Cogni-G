@@ -1,0 +1,21 @@
+# cx-h17-17-missing-action-soft
+变异：命中动作缺失按软处理（fail-open）
+文件：src/services/constraint-compiler-service.ts（含 tsc 重编译）
+改前[1]：return normalized ? RULE_BLOCKING_ACTIONS.has(normalized) : true;
+改后[1]：return normalized ? RULE_BLOCKING_ACTIONS.has(normalized) : false;
+门 h17 退出码：1
+    ✓ ① 夹具：字典 [300,700]、block 规则 [500,540]，建议 [550,560] 第二道拦截并指名规则（修前 passed=true）
+    ✓ ③ 软规则（warn / notify）：越界只警示，不阻断
+    ✓ ④ 设备作用域（按位号 / 按节点 id）落到关联参数；他艺字段 / 停用规则 / 无关工段不参与
+    ✓ ⑤ 不可编译规则计「未判定」并披露，不静默算通过；绑定到建议字段的另给警示；已校核数同步
+    ✓ ⑥ 硬规则的上下界无效：与编译器一样 fail-closed（编译集阻断，第二道不放行）
+    ✓ ⑦ 放大推演任务同样生效（停用单步幅度不影响本条）
+    ✓ ⑧ 与编译集（evaluateCandidate）逐值对拍：同一建议两处判定一致
+    ✓ ⑨ 接线：新门接在 test:quality-gates-v68 链尾；任一 npm 脚本不超过 8000 字符
+    ✗ ② 两端：下端越界、上端越界各拦一次；端点含在内；区间合规放行
+      AssertionError [ERR_ASSERTION]: [{"field_code":"h17_free_param","violation_level":"SOFT_WARNING","rule_description":"无规则参数 建议区间下端(10)超出约束规则「命中动作缺失的规则」的提示范围: [20, 80]","actual_value":10,"limit_value":20,"range_end":"lower"}]
+  V6.8 H17：1/9 项失败
+预期转红（任一）：② 两端 | ⑧ 与编译集 → 是
+sha256 src/services/constraint-compiler-service.ts 改前 6b13acbe7cedf1b2a0585d1475a297a040b108a01f52e802bdaa082fdaa2cb2e / 还原后 6b13acbe7cedf1b2a0585d1475a297a040b108a01f52e802bdaa082fdaa2cb2e
+sha256 dist/services/constraint-compiler-service.js 改前 045635e920a6dbc2bfe8f576c143c76c7e99cbcf4de4cceee33cb09b0b4d04cf / 还原后 045635e920a6dbc2bfe8f576c143c76c7e99cbcf4de4cceee33cb09b0b4d04cf
+restored_identical=yes

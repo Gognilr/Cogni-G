@@ -6,6 +6,11 @@ import { expressionRuleService } from './expression-rule-service';
 // 取值属假依赖，已切到中性的 task-field-values。
 import { readTaskNumericValues } from './task-field-values';
 import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
+// H17：第二道规则与约束编译器共用同一套作用域解析与分类（classifyScopedRule），不另写一份。
+import { classifyScopedRule, readScopedRuleContext, type ScopedRuleClass } from './constraint-compiler-service';
+
+/** H17：已分类的约束规则（人话名 + 分类结果）。 */
+interface ScopedRuleItem { name: string; cls: Exclude<ScopedRuleClass, { kind: 'skip' }> }
 
 interface ConstraintRule {
   field_code: string;
@@ -108,6 +113,29 @@ export class RuleEngineService {
     const extrapolation = scaleup
       ? getDatabase().prepare('SELECT scale_ratio, extrapolation_exceeded FROM scaleup_deduction_tasks WHERE task_id = ?').get(taskId) as { scale_ratio: number; extrapolation_exceeded: number } | undefined
       : undefined;
+    // V6.8 H17：约束规则（constraint_rules）按字段 / 设备 / 工段 / 区域作用域参与第二道校核，作用域解析与编译器同源。
+    // 普通任务与放大推演任务都生效（放大模式只停用单步幅度，不影响本条）。
+    const scoped = this.loadScopedRules(taskId);
+    const scopedWarnings: string[] = [];
+    const scopedEvaluated = new Set<number>();
+    const scopedWarnedUnresolved = new Set<string>();
+    if (scoped.failed !== null) {
+      result.determinate = false;
+      scopedWarnings.push(`约束规则（按字段 / 设备 / 工段作用域）读取失败，无法确认建议是否满足这类规则：${scoped.failed}`);
+    }
+    // 硬规则的表达式或上下界本身无效：编译器对这类规则整体阻断（fail-closed），第二道同口径——无法判定它是否被越过，不放行。
+    for (const item of scoped.items) {
+      if ((item.cls.kind === 'expression_invalid' || item.cls.kind === 'bound_invalid') && item.cls.hard) {
+        result.passed = false;
+        violations.push({
+          field_code: item.cls.fields[0] ?? '',
+          violation_level: 'HARD_VIOLATION',
+          rule_description: `约束规则「${item.name}」的${item.cls.kind === 'expression_invalid' ? '触发表达式无法验证' : '上下界无效'}，无法确认建议是否满足它，已按硬违规拦截`,
+          actual_value: 0,
+          limit_value: 0,
+        });
+      }
+    }
     for (const rec of restoredResult.recommendations) {
       const target = this.extractRecommendationTarget(taskId, rec, taskFields);
       if (!target) {
@@ -248,6 +276,48 @@ export class RuleEngineService {
         });
       }
 
+      // V6.8 H17：按作用域落到本字段的约束规则（字段 / 设备关联参数）。硬规则两端各自校验，越界为硬违规并指名规则；
+      // 软规则越界只警示；无法自动校核的规则如实披露为「未判定」，不静默算通过。
+      scoped.items.forEach((item, index) => {
+        if (!item.cls.fields.includes(fieldCode)) return;
+        if (item.cls.kind === 'uncompilable' || item.cls.kind === 'expression_invalid' || item.cls.kind === 'bound_invalid') {
+          const dedupe = `${index}|${fieldCode}`;
+          if (scopedWarnedUnresolved.has(dedupe)) return;
+          scopedWarnedUnresolved.add(dedupe);
+          violations.push({
+            field_code: fieldCode,
+            violation_level: 'SOFT_WARNING',
+            rule_description: `约束规则「${item.name}」无法自动校核${item.cls.kind === 'uncompilable' ? `（${item.cls.reason}）` : ''}，${scoped.fieldNames.get(fieldCode) ?? (rule ? rule.field_name : fieldCode)} 的建议是否满足它需人工确认`,
+            actual_value: target.firstFinite ?? 0,
+            limit_value: 0,
+          });
+          return;
+        }
+        if (item.cls.kind !== 'bounded') return;
+        scopedEvaluated.add(index);
+        const { lower: ruleLower, upper: ruleUpper, hard: ruleHard } = item.cls;
+        const fieldLabel = scoped.fieldNames.get(fieldCode) ?? (rule ? rule.field_name : fieldCode);
+        for (const [end, value] of [['lower', lo], ['upper', hi]] as Array<['lower' | 'upper', number | null]>) {
+          if (value === null) continue;
+          const below = ruleLower !== null && value < ruleLower;
+          const above = ruleUpper !== null && value > ruleUpper;
+          if (!below && !above) continue;
+          const endLabel = end === 'lower' ? '下端' : '上端';
+          const rangeText = `[${ruleLower ?? '-∞'}, ${ruleUpper ?? '+∞'}]`;
+          if (ruleHard) result.passed = false;
+          violations.push({
+            field_code: fieldCode,
+            violation_level: ruleHard ? 'HARD_VIOLATION' : 'SOFT_WARNING',
+            rule_description: ruleHard
+              ? `${fieldLabel} 建议区间${endLabel}(${value})违反约束规则「${item.name}」: ${rangeText}`
+              : `${fieldLabel} 建议区间${endLabel}(${value})超出约束规则「${item.name}」的提示范围: ${rangeText}`,
+            actual_value: value,
+            limit_value: below ? (ruleLower as number) : (ruleUpper as number),
+            range_end: end,
+          });
+        }
+      });
+
       // (b) 字段在任务里但没有可用约束（不在外发过程值表/字典无行/未配置安全范围）：保持放行，不硬拦。
       if (!rule) continue;
 
@@ -328,7 +398,14 @@ export class RuleEngineService {
 
     result.violations = violations;
     result.summary = violations.length === 0 ? '全部通过' : `${violations.length}项违规`;
-    const _secondWarnings = metaEvalErrors.concat(exprWarnings);
+    const _secondWarnings = metaEvalErrors.concat(exprWarnings, scopedWarnings);
+    // H17：作用域约束规则的覆盖——无法自动校核的规则（不可编译 / 表达式或上下界无效）计「未判定」，不计为通过。
+    const unresolvedNames = Array.from(new Set(scoped.items.filter(it => it.cls.kind === 'uncompilable' || it.cls.kind === 'expression_invalid' || it.cls.kind === 'bound_invalid').map(it => it.name)));
+    const unresolvedCount = scoped.items.filter(it => it.cls.kind === 'uncompilable' || it.cls.kind === 'expression_invalid' || it.cls.kind === 'bound_invalid').length;
+    result.scoped_rule_coverage = { evaluated: scopedEvaluated.size, unresolved: unresolvedCount, unresolved_rule_names: unresolvedNames };
+    if (unresolvedCount > 0) {
+      _secondWarnings.push(`约束规则：已校核 ${scopedEvaluated.size} 项 / 未判定 ${unresolvedCount} 项（无法自动校核：${unresolvedNames.slice(0, 5).join('、')}${unresolvedNames.length > 5 ? ` 等 ${unresolvedNames.length} 条` : ''}；未判定项不计为通过）`);
+    }
     if (exprCoverage) {
       result.expression_rule_coverage = exprCoverage;
       _secondWarnings.push(`表达式规则：已校核 ${exprCoverage.evaluated} 项 / 未判定 ${exprCoverage.unresolved} 项（缺少基准值的规则记为未判定，不阻断）`);
@@ -336,6 +413,29 @@ export class RuleEngineService {
     if (_secondWarnings.length) result.summary += ` | ${_secondWarnings.join('；')}`;
     this.saveRuleCheckLog(taskId, 'second', result);
     return result;
+  }
+
+  /**
+   * V6.8 H17：读取并分类本任务工艺下启用的约束规则（作用域解析、硬 / 软口径、不可编译判定全部来自编译器的 classifyScopedRule）。
+   * 全局元规则（G1 等）由本引擎按 rule_code 另行评估，这里不收；读取失败返回 failed，由调用方置 determinate=false。
+   */
+  private loadScopedRules(taskId: number): { items: ScopedRuleItem[]; fieldNames: Map<string, string>; failed: string | null } {
+    try {
+      const db = getDatabase();
+      const row = db.prepare('SELECT process_code FROM analysis_tasks WHERE id = ?').get(taskId) as { process_code: string | null } | undefined;
+      const processCode = (row?.process_code ?? '').trim();
+      const ctx = readScopedRuleContext(db, processCode);
+      const items: ScopedRuleItem[] = [];
+      for (const rule of ctx.rules) {
+        const cls = classifyScopedRule(rule, processCode, ctx.field_codes, ctx.nodes);
+        if (cls.kind === 'skip' || cls.kind === 'meta') continue;
+        const name = typeof rule.rule_name === 'string' && rule.rule_name.trim() ? rule.rule_name.trim() : '未命名约束规则';
+        items.push({ name, cls });
+      }
+      return { items, fieldNames: ctx.field_names, failed: null };
+    } catch (error) {
+      return { items: [], fieldNames: new Map(), failed: (error as Error).message };
+    }
   }
 
   /** V6.8 S4-2b：放大推演停用单步幅度规则时留一行审计（审计失败不影响校核本身）。 */

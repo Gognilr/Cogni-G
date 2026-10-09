@@ -1,0 +1,25 @@
+# cx-h17-04-hard-not-blocking
+变异：硬规则越界只记违规不翻 passed
+文件：src/services/rule-engine-service.ts（含 tsc 重编译）
+改前[1]：          if (ruleHard) result.passed = false;⏎          violations.push({⏎            field_code: fieldCode,⏎            violation_level: ruleHard
+改后[1]：          violations.push({⏎            field_code: fieldCode,⏎            violation_level: ruleHard
+门 h17 退出码：1
+    ✓ ③ 软规则（warn / notify）：越界只警示，不阻断
+    ✓ ⑤ 不可编译规则计「未判定」并披露，不静默算通过；绑定到建议字段的另给警示；已校核数同步
+    ✓ ⑥ 硬规则的上下界无效：与编译器一样 fail-closed（编译集阻断，第二道不放行）
+    ✓ ⑨ 接线：新门接在 test:quality-gates-v68 链尾；任一 npm 脚本不超过 8000 字符
+    ✗ ① 夹具：字典 [300,700]、block 规则 [500,540]，建议 [550,560] 第二道拦截并指名规则（修前 passed=true）
+      AssertionError [ERR_ASSERTION]: 越过 block 规则必须拦
+    ✗ ② 两端：下端越界、上端越界各拦一次；端点含在内；区间合规放行
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+    ✗ ④ 设备作用域（按位号 / 按节点 id）落到关联参数；他艺字段 / 停用规则 / 无关工段不参与
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+    ✗ ⑦ 放大推演任务同样生效（停用单步幅度不影响本条）
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+    ✗ ⑧ 与编译集（evaluateCandidate）逐值对拍：同一建议两处判定一致
+      AssertionError [ERR_ASSERTION]: h17_riser_temp=300：第二道 放 ≠ 编译集 拦
+  V6.8 H17：5/9 项失败
+预期转红（任一）：① 夹具 | ② 两端 | ⑧ 与编译集 → 是
+sha256 src/services/rule-engine-service.ts 改前 73ed6a858830676ec47e5a8b4b3e5d4ae9e2446a4ac9f212313e8d0b6a67b641 / 还原后 73ed6a858830676ec47e5a8b4b3e5d4ae9e2446a4ac9f212313e8d0b6a67b641
+sha256 dist/services/rule-engine-service.js 改前 62b2e62031851fe51ce8640c22bc2c2c52ce6a08c2d9efe73dc5c1cd04f58615 / 还原后 62b2e62031851fe51ce8640c22bc2c2c52ce6a08c2d9efe73dc5c1cd04f58615
+restored_identical=yes

@@ -268,6 +268,12 @@ export interface RuleCheckResult {
    * 表达式规则里缺少基准值的规则记「未判定」、不阻断；这里给出已校核 / 未判定个数，供 L2 如实显示。
    */
   expression_rule_coverage?: { evaluated: number; unresolved: number };
+  /**
+   * V6.8 H17：第二道规则按字段 / 设备 / 工段 / 区域作用域读取约束规则（constraint_rules）的覆盖：
+   * evaluated=本次建议涉及的字段上已按上下界校核的规则数；unresolved=无法自动校核的规则数（不可编译 / 表达式或上下界无效），
+   * 它们不计为通过；unresolved_rule_names 是这些规则的人话名（不含内部编码）。
+   */
+  scoped_rule_coverage?: { evaluated: number; unresolved: number; unresolved_rule_names: string[] };
 }
 
 export interface TaskContextPackage {
