@@ -69,7 +69,9 @@ async function run({
         assert(keys.size > 10, '应能从源码中提取到若干 _t() key（正则失配则本断言先失败提示）');
         for (const k of keys) {
           const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          assert(new RegExp("'" + escaped + "':").test(en), `en.js 缺失 key：${k}`);
+          // H13：en.js 后段（V6.8 起新增文案）统一用双引号键，旧断言只认单引号 → 对已收录的 key 假红。
+          // 改为单/双引号键都认；仍是「key 必须真实存在于 en.js」的断言，缺失 key 照样红。
+          assert(new RegExp("(?:'" + escaped + "'|\"" + escaped + "\")\\s*:").test(en), `en.js 缺失 key：${k}`);
         }
       });
 

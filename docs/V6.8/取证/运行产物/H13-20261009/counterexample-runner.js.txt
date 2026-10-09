@@ -1,0 +1,115 @@
+// H13 变异反例执行器：改源码 →（TS 则编译）→ 跑对应门 → 记录红在哪条 → 逐字节还原 →（TS 则再编译）→ 校验源文件与 dist 均还原。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀]
+// 写法沿用 S3-5 执行器：锚点里的换行按目标文件行尾自适配；每个变异只在一次运行内存在，跑完立刻还原。
+// 注意：v57 门每次约 6–7 分钟（含三次冷启动与完整在线主回归）；g1 / cold 门约 1–2 分钟。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const GATES = {
+  cold: { name: 'test:p0-c-ml-cold-start（契约段）', cmd: 'node', args: ['test/p0-c-ml-cold-start-contract.js'] },
+  g1: { name: 'test:v62-g1-characterization-online', cmd: 'node', args: ['test/v62-g1-characterization-online.js'] },
+  v57: { name: 'test:v57-q1-online', cmd: 'node', args: ['test/v57-q1-isolated-ml-e2e.js'] },
+};
+const BRIDGE = ['src/services/ml-bridge-service.ts', 'dist/services/ml-bridge-service.js'];
+const FORMAL = ['src/services/formal-training-run-service.ts', 'dist/services/formal-training-run-service.js'];
+
+const MUTATIONS = [
+  { id: 'cx-h13-01-status-query-waits', files: BRIDGE, build: true, gate: 'cold',
+    edits: [{ from: '    // P0-C：单次状态查询必须立即返回 alive/warming，绝不把 Dashboard/IPC 阻塞数分钟。', to: '    while (false as boolean) { /* 变异：状态查询里出现轮询 */ }\n    // P0-C：单次状态查询必须立即返回 alive/warming，绝不把 Dashboard/IPC 阻塞数分钟。' }],
+    expectRed: ['常规状态查询不得等待预热完成'], why: 'getTrainStatus 函数体里出现 while 轮询：升级后的切片仍能抓住它（旧切片因夹带 awaitTrainingOutcome 而恒红，新切片只取自身函数体）' },
+  { id: 'cx-h13-02-predict-drops-served-run-id', file: 'ml/server.py', gate: 'g1',
+    edits: [{ from: "                    result['served_training_run_id'] = _served_run", to: "                    result['served_training_run_id'] = None" }],
+    expectRed: ['served_training_run_id', 'B-9'], why: '/predict 不再回传实际服务的训练身份（置 null）：golden 键集不变，但 B-9 具名断言要求等于训练时指定的身份' },
+  { id: 'cx-h13-03-abs-error-n-off-by-one', file: 'ml/engines/training.py', gate: 'g1',
+    edits: [{ from: "'abs_error_n': len(cv_abs_errors),", to: "'abs_error_n': len(cv_abs_errors) + 1," }],
+    expectRed: ['abs_error_n', 'B-10'], why: '交叉验证误差样本数多报 1：golden 已含该键，值偏移即红（B-10 在 golden 被人为刷新后兜底：n 必须等于 120）' },
+  { id: 'cx-h13-04-en-key-renamed', file: 'src/renderer/locales/en.js', gate: 'v57',
+    edits: [{ from: '  "脱敏上下文预览": "Desensitized context preview",', to: '  "脱敏上下文预览X": "Desensitized context preview",' }],
+    expectRed: ['SC2-7'], why: 'en.js 里双引号键「脱敏上下文预览」被改名：升级后的 SC2-7 同时认单/双引号键，缺 key 仍红' },
+  { id: 'cx-h13-05-admission-ignores-receipt-entities', files: FORMAL, build: true, gate: 'v57',
+    edits: [{ from: '  if (receipts.length === 0) {', to: '  if (true as boolean) {' }],
+    expectRed: ['S64-2', 'S64-3'], why: '准入退回只看 field_series（还原 J21 之前）：升级后的测试把 A 级落在 import_receipt_field 上，此时读不到 → 未评估 → 正式训练被挡' },
+  { id: 'cx-h13-06-formula-fallback-treated-as-prediction', files: BRIDGE, build: true, gate: 'v57',
+    edits: [{ from: "    if (parsed && parsed.source === 'formula') {", to: "    if (false as boolean && parsed && parsed.source === 'formula') {" }],
+    expectRed: ['S64-4'], why: '公式回退不再报「没有可用的训练模型」：无模型工艺静默拿公式估算当预测（或被误归成拒答），S64-4 必须红' },
+  { id: 'cx-h13-07-shortfall-masks-no-label-hint', files: ['src/services/historian-import-service.ts', 'dist/services/historian-import-service.js'], build: true, gate: 'v57',
+    edits: [{ from: 'const shortfallReason = trainingShortfalls.length > 0 && anyLabel', to: 'const shortfallReason = trainingShortfalls.length > 0' }],
+    expectRed: ['S64-3'], why: '还原 J28 的无条件 shortfall 优先：无标签的确认被「样本不足」盖住，P2-03 的缺标签提示不可达' },
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+
+function runGate(key) {
+  const g = GATES[key];
+  const r = spawnSync(g.cmd, g.args, { cwd: ROOT, env, encoding: 'utf8', timeout: 1_200_000, maxBuffer: 256 * 1024 * 1024 });
+  const all = ((r.stdout || '') + (r.stderr || '')).replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/);
+  const lines = [];
+  all.forEach((l, i) => {
+    if (/✗/.test(l) && all[i + 1]) { lines.push(l.trim()); lines.push('    ' + all[i + 1].trim().slice(0, 240)); }
+    else if (/^(AssertionError|Error:)|偏移|新增 \d+ 个键|实际=/.test(l.trim())) lines.push(l.trim().slice(0, 240));
+  });
+  return { gate: g.name, code: r.status, lines: lines.slice(0, 30) };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  const files = m.files ? [m.files[0]] : [m.file];
+  const dists = m.files ? [m.files[1]] : [];
+  const tracked = [...files, ...dists].map(f => path.join(ROOT, f));
+  const before = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const originals = Object.fromEntries(tracked.map(f => [f, fs.readFileSync(f)]));
+  const target = path.join(ROOT, files[0]);
+  const text = originals[target].toString('utf8');
+  let mutated = text;
+  for (const e of m.edits) {
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length === 2);
+    if (variants.length === 0 || (variants.length === 2 && variants[0].from !== variants[1].from)) {
+      throw new Error(`${m.id}：锚点不唯一或不存在：${e.from.slice(0, 70)}`);
+    }
+    mutated = mutated.replace(variants[0].from, () => variants[0].to);
+  }
+  const results = [];
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    if (m.build) build();
+    results.push(runGate(m.gate));
+  } finally {
+    fs.writeFileSync(target, originals[target]);
+    if (m.build) build();
+  }
+  const after = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const restored = tracked.every(f => before[f] === after[f]);
+  const anyRed = results.some(r => r.code !== 0);
+  const redAtExpected = anyRed && m.expectRed.some(e => results.some(r => r.code !== 0 && r.lines.some(l => l.includes(e))));
+  const record = [
+    `# ${m.id}`,
+    `变异：${m.why}`,
+    `文件：${files[0]}${m.build ? '（含 tsc 重编译）' : ''}`,
+    ...m.edits.flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    ...results.flatMap(r => [`门 ${r.gate} 退出码：${r.code}`, ...r.lines.map(l => '  ' + l)]),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    ...tracked.map(f => `sha256 ${path.relative(ROOT, f).replace(/[\\]/g, '/')} 改前 ${before[f]} / 还原后 ${after[f]}`),
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

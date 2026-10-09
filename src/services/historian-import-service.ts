@@ -2172,7 +2172,11 @@ export class HistorianImportService {
       const noLabelTpl = '这些稳态窗未包含任何产品质量标签（产品/中间产物字段），仅特征入池不会训练出预测目标。建议先在「化验时滞配对」补标签后再训练。';
       // J28：训练没成是**最要紧**的一条，优先于归属歧义与无标签提示——
       // 用户点的就是"确认为训练样本"，结果没训出模型，这件事不能只写进日志。
-      const shortfallReason = trainingShortfalls.length > 0
+      // H13：**没有任何产品质量标签时，训练没成的根因就是缺标签**——此时「样本不足 / 无目标」只是它的后果，
+      // 更具体、可操作的提示是 noLabelTpl（去做化验时滞配对）。J28 把 shortfall 无条件排第一，
+      // 使 P2-03 的无标签提示在实际流程里永远不可达（无标签必训不成 → 总被 shortfall 盖住）。
+      // 有标签却训不成（样本量不够等）才按 J28 优先报 shortfall；shortfall 本身仍完整随 training_shortfalls 返回。
+      const shortfallReason = trainingShortfalls.length > 0 && anyLabel
         ? (trainingShortfalls[0].message || (trainingShortfalls[0].timedOut ? '训练未在预算内完成' : '训练未完成'))
         : null;
       const warningTpl = shortfallReason ? shortfallTpl

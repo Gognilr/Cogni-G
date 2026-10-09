@@ -56,6 +56,7 @@ const METRIC_ATOL = 2e-4;
 const PROCESS_CODE = 'G1C';
 const FEATURES = ['g1c_temp_c', 'g1c_press_kpa', 'g1c_f_in'];
 const LABEL = 'g1c_f_out';
+const TRAINING_RUN_ID = 'g1c-online-baseline-run';
 
 // ── 确定性样本生成（禁用 Math.random：基线必须可复现） ─────────────────────
 function lcg(seed) {
@@ -163,7 +164,12 @@ async function stopChild(child) {
 const sortedKeys = obj => (obj && typeof obj === 'object' ? Object.keys(obj).sort() : []);
 const round = (v, n = 4) => (typeof v === 'number' && Number.isFinite(v) ? Number(v.toFixed(n)) : v);
 
+// H13：/predict 响应自 H10/H12 起带 served_training_run_id（实际服务的训练运行身份）。
+// 它不进 golden 快照（值由训练时的 training_run_id 决定），改由具名断言 B-9 守住「回传值 = 训练时指定的身份」。
+const servedRunIds = {};
+
 function shapePrediction(raw, label) {
+  servedRunIds[label] = raw.served_training_run_id;
   const parsed = JSON.parse(raw.prediction_json || '{}');
   const first = (parsed.predictions || [])[0] || {};
   return {
@@ -315,7 +321,8 @@ async function main() {
 
     // 2) 训练：120 条确定性样本
     const samples = makeSamples(120);
-    const train = await post(url, '/train', { process_code: PROCESS_CODE, samples, replace_pool: true });
+    // H13：显式带训练身份，/predict 回传的 served_training_run_id 才有可核对的期望值（B-9）。
+    const train = await post(url, '/train', { process_code: PROCESS_CODE, samples, replace_pool: true, training_run_id: TRAINING_RUN_ID });
     if (train.ok === false) throw new Error(`训练入池被拒：${JSON.stringify(train)}`);
     snapshot.contract.train_accepted = { ok: true, sample_count: samples.length };
     const trained = await waitForTrained(url);
@@ -496,6 +503,24 @@ async function main() {
     assert.strictEqual(snapshot.contract.reverse_infer.has_nondominated_marker, false,
       'W-12 解集无 nondominated/pareto_rank 标记');
     assert.strictEqual(snapshot.contract.reverse_infer.solution_count, 3, 'W-12 三组权重出三个解');
+
+    // B-9（H13，原偏移 3 处 predict 响应键 +served_training_run_id）：新增键是 H10/H12 的有意变化，
+    //     语义 = 侧车实际服务的训练运行身份，主进程据此核对「请求版本 = 服务版本」。
+    //     旧 golden 不含它，只刷 golden 会让该身份字段无人看守：此处断言每次预测都回传非空字符串，
+    //     且必须等于训练时指定的 training_run_id（三次预测：域内/域外/缺特征）。
+    for (const label of ['in_domain', 'far_ood', 'missing_features']) {
+      assert.strictEqual(servedRunIds[label], TRAINING_RUN_ID,
+        `B-9 ${label} 预测必须回传训练时的 training_run_id，实际 ${JSON.stringify(servedRunIds[label])}`);
+    }
+
+    // B-10（H13，原偏移 2 处 metrics.train.g1c_f_out.abs_error_p95/n）：训练指标自 H10 起带逐标签的
+    //      交叉验证绝对误差分布（p95 与样本数）。n 必须等于训练样本数（5 折 OOF 每条恰一次），
+    //      p95 必须是有限正数——否则「误差分布」可被空实现冒充。
+    const trainMetrics = snapshot.metrics.train;
+    assert.strictEqual(trainMetrics[`${LABEL}.abs_error_n`], 120, 'B-10 abs_error_n 必须等于训练样本数 120');
+    assert.ok(Number.isFinite(trainMetrics[`${LABEL}.abs_error_p95`]) && trainMetrics[`${LABEL}.abs_error_p95`] > 0
+      && trainMetrics[`${LABEL}.abs_error_p95`] < 10,
+      `B-10 abs_error_p95 必须是 (0,10) 内的有限数，实际 ${trainMetrics[`${LABEL}.abs_error_p95`]}`);
 
     // B-4 CVaR 风险度量可用（正确行为基线，O3 的稳健性起点）。
     assert.strictEqual(snapshot.contract.reverse_infer.risk_return_status, 'available', 'B-4 CVaR 可用');

@@ -48,8 +48,13 @@ async function run(ctx) {
           { fieldCode, unit: '1', calibrationStatus: 'ok', unitRegistered: true },
         );
         assertEq(assessment.grade, 'A', `${fieldCode} 合成干净序列应通过 A 级质量门`);
+        // H13：准入自 J21 起按**导入回执 × 字段**（import_receipt_field / <回执号>#<字段>）查等级，
+        // 不再看 field_series。旧断言把「干净 A 级」写在 field_series 上，而导入服务已用未登记单位的
+        // 字典元数据给同一回执落了 B 级评估 → 正式训练卡在「B 级须专家批准」。
+        // 现改为在真正被准入读取的实体上落更新的 A 级评估（assessed_at DESC, rowid DESC 取最新），
+        // 仍在测「合成干净序列经质量门 A 级 → ml_pool 训练贯通」这一件事。
         dqg64.persistAssessment(zdb, assessment, {
-          entityType: 'field_series', entityId: fieldCode, assessedBy: 'S64-test',
+          entityType: 'import_receipt_field', entityId: `${batchId}#${fieldCode}`, assessedBy: 'S64-test',
         });
       };
 
@@ -93,7 +98,12 @@ async function run(ctx) {
         const ids = det.windows.map(w => w.window_id);
         const conf = await histSvc64.confirmWindows(ids, 'ml_pool', { operatorName: 'tester' });
         assert(conf.confirmed >= 1, '确认窗数≥1');
-        assert(!conf.warning, '含产品标签 → 不应有无标签 warning');
+        // H13：旧断言要求「含产品标签 → 完全没有 warning」，已过时。V6.7 J28 起，确认后若训练没成（这里只有 1 个稳态窗 =
+        // 1 条样本，低于侧车 5 条下限），必须如实回传「样本已入池但没有训出模型」的提示，而不是静悄悄。
+        // 守住的是原意：含产品标签时绝不能给出「缺标签」的 warning；训练没成的提示则必须有且带真实原因。
+        assert(!(conf.warning && /未包含任何产品质量标签/.test(conf.warning)), '含产品标签 → 不应有无标签 warning');
+        assert(Array.isArray(conf.training_shortfalls) && conf.training_shortfalls.length === 1, `样本不足时应如实回传 1 条训练未成就绪，实际 ${JSON.stringify(conf.training_shortfalls)}`);
+        assert(/没有训练出模型/.test(conf.warning || '') && /有效样本不足/.test(conf.warning || ''), `应提示训练未成及真实原因，实际=${conf.warning}`);
         const st = await waitTrained(PC, 30000);
         assert(st && st.sample_count >= 1, `稳态窗样本已入 ${PC} 池`);
       });
@@ -119,7 +129,7 @@ async function run(ctx) {
         assertEq(conf.warning_item && conf.warning_item.tpl, conf.warning, '无标签 warning 应同步返回可翻译模板且保持旧字段兼容');
       });
 
-      await t('S64-4 H5：无模型工艺缺少预测证据 → 明确 ABSTAIN，且不落预测/伪造 confidence/SHAP', async () => {
+      await t('S64-4 J48：无模型工艺 → 明确报「没有可用的训练模型（公式估算非模型预测）」，不当成 H5 拒答，且不落预测/伪造 confidence/SHAP', async () => {
         const PC = S64_NOMODEL_PC;
         await mlBridge.clearMLData(PC).catch(() => {});
         const tk = taskRepo.createTask({ task_name: 'S64_FORMULA', task_type: 'target_achievement', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'F' });
@@ -127,8 +137,13 @@ async function run(ctx) {
         let err = null;
         try { await mlBridge.predict({ task_id: tk.id, context_json: { layer3_process_dynamic: [] } }); }
         catch (e) { err = e; }
-        assert(err && err.code === 'ML_UQ_ABSTAIN', `无模型/无证据必须 H5 拒答，实际=${err && err.code}`);
-        assert(/证据不足/.test(err.message), `拒答应明确证据不足，实际=${err.message}`);
+        // H13：旧断言要求 ML_UQ_ABSTAIN，已过时。V6.7 J48 起 bridge 把「该工艺没有可用模型（侧车回退公式，source='formula'）」
+        // 与「模型运行了但证据不足主动拒答」分成两类：前者抛普通 Error（界面引导去训练/等预热），后者才是 ML_UQ_ABSTAIN
+        // （界面引导去补证据）。无模型工艺只可能落在前者——这是有意区分，不是回归。
+        // 守住的仍是三件事：必须抛错（不得静默返回公式预测）、原因必须明说无模型、绝不能被归成 H5 拒答（误导用户去补证据）。
+        assert(err, '无模型工艺必须抛错，不得静默返回公式估算当预测');
+        assert(err.code !== 'ML_UQ_ABSTAIN', `无模型不是拒答，不得带 ML_UQ_ABSTAIN，实际=${err.code}`);
+        assert(/没有可用的训练模型/.test(err.message) && /公式估算/.test(err.message), `应明确说明无训练模型/公式估算，实际=${err.message}`);
         assertEq(zdb.prepare('SELECT COUNT(*) AS n FROM ml_prediction_results WHERE task_id=?').get(tk.id).n, 0, 'ABSTAIN 不得落可用预测或伪造 confidence/SHAP');
       });
 
