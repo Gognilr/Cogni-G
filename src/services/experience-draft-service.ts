@@ -92,7 +92,11 @@ export class ExperienceDraftService {
   persistForTask(taskId: number): PersistedExperienceDraft[] {
     const db = getDatabase();
     if (isScaleupDeductionTask(db, taskId)) return [];
-    const drafts = closedLoopService.generateExperienceDrafts(taskId);
+    // 统一门复核：草稿落库跑在提交执行反馈的事务里，是辅助动作——形状不合格的草稿（缺编码 / 极性）跳过，
+    // 不得因一条坏草稿让整笔反馈提交回滚（v57-s2a 以桩生成器触发过：缺 experience_code ⇒ TypeError ⇒ 反馈失败）。
+    const drafts = closedLoopService.generateExperienceDrafts(taskId).filter(draft =>
+      !!draft && typeof draft.experience_code === 'string' && draft.experience_code.trim().length > 0
+      && (draft.polarity === 'positive' || draft.polarity === 'negative'));
     if (drafts.length === 0) return [];
     const taskName = (db.prepare('SELECT task_name FROM analysis_tasks WHERE id = ?').get(taskId) as { task_name: string } | undefined)?.task_name ?? null;
     const insert = db.prepare(`INSERT OR IGNORE INTO experience_drafts
