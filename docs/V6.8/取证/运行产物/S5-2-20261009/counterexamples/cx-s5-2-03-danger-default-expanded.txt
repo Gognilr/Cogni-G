@@ -1,0 +1,16 @@
+# cx-s5-2-03-danger-default-expanded
+变异：危险操作默认展开
+文件：src/renderer/pages/page-settings.js
+改前[1]：var _dangerZoneExpanded = false;
+改后[1]：var _dangerZoneExpanded = true;
+门 s5-2 退出码：1
+    ✗ ② 危险操作内容默认折叠：不渲染超级密码与一键清库按钮，展开后才出现
+      折叠时不得有一键清库按钮
+    ✗ ② 每次从别的页签再进入危险操作，都回到折叠态（同页重渲染复位模块状态）
+      Expected values to be strictly equal:
+    ✗ ⑧ 收据：两页亮色截图（PNG、非空）与全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 2 份
+  v68-s5-2-settings-groups: 15 通过，3 失败
+预期转红（任一）：② 危险操作内容默认折叠 | ② 每次从别的页签再进入 → 是
+sha256 src/renderer/pages/page-settings.js 改前 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1 / 还原后 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1
+restored_identical=yes

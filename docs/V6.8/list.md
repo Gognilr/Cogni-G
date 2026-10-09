@@ -164,7 +164,7 @@
 | **S4-1** | ✅ **仓库轴**（2026-10-02，R29 批量收口：方案经 Opus 复核通过、§9 裁定已登记 R29；S4-2 按方案开工；运行时 / 现场 / 发布轴不外推）；原记录：**方案已经 Opus 复核通过，待负责人裁定 §9 Q1–Q9**（2026-10-01，见 §8「S3-b / S4-1 复核」）；裁定前不得开始 S4-2；2026-10-01，**Claude Sonnet 5.5（Windows 本机会话），推理强度低**；只写方案、不改源码与测试；产出文件 [`S4-实现方案-20261001.md`](S4-实现方案-20261001.md)；文件所有权：该方案文件、本清单 S4-1 行与 §8「S4-1」记录；**复核通过前 S4-2 不得开工**；记录见 §8「S4-1」 | **P1** | **放大推演实现方案**：放大推演任务类型、跨工艺上下文、身份投影与目标装置安全校核、界面 7→3 页签（R24） | S1 | 方案 §7「实现方案必须回答的问题」 | Sonnet 🔴（只写方案） |
 | **S4-2** | ✅ **仓库轴**（2026-10-08，S4-2a / S4-2b / S4-2c 三批均经 Claude Opus 5.5 复核通过；九道 S4 门与 171 个变异反例（67 + 45 + 59）全部转红并还原，三批各自的完整 verify 与 test:ui exit 0；实现 Claude Sonnet 5.5；见 §8「S4-2a / S4-2b / S4-2c」及各自复核；运行时 / 现场 / 发布轴不外推，装机取证并入 Z1）；原记录：🔄 **S4-2c 实现完毕，待 Opus 复核（2026-10-08，实现者 Claude Sonnet 5.5，推理强度低；🔴 复核通过前最多标 🔄；记录见 §8「S4-2c」；文件所有权：`src/renderer/pages/page-scaleup-center.js`、`scaleup-api.js`、`scaleup-state.js`、`page-task-data-editor.js` 放大任务只读、`page-decision-center.js` 放大任务实测录入、`src/services/scaleup-deduction-service.ts` 报告与实测、`src/main/ipc/scaleup.ts` / `ipc-capabilities.ts` / `preload.ts` 的 `scaleupDeduction:report` / `exportReport`、`src/repositories/process-repository.ts` / `src/main/ipc/process.ts` 放大任务值行写入守卫、`task-repository.ts` 已归档列表口径、`bias-correction-service.ts` 排除、`locales/en.js`、新门 `test/v68-s4-ui-three-tabs.js` 与 `test/v68-s4-e2e-no-model.js` 及接线 `package.json`、被升级的旧测试、本行与 §8「S4-2c」记录）**；S4-2a、S4-2b 已复核通过（仓库轴）；原：S4-2c 待做**（S4-2b：2026-10-08，Claude Opus 5.5 复核并接手收口；四道新门 12/12/9/9、45 个变异反例全部转红并还原、完整 verify 与 test:ui exit 0；见 §8「S4-2b」「S4-2b 复核」）；原记录：🔄 **S4-2b 进行中（2026-10-08，执行者 Claude Sonnet 5.5，推理强度高；文件所有权：`src/services/outbound/*`（标识清单 `collectScope` 抽取与扩展）、`desensitization-pipeline.ts` `processScaleupContext`、`task-context-builder.ts`、`rule-engine-service.ts` 放大模式、`external-model-call-service.ts` 许可门与先验、`ml-bridge-service.ts` `predictAtOperatingPoint` 抽取、`scaleup-service.ts`/`scaleup-deduction-service.ts` 先验与证据口径、策略模板激活映射、四道新门及接线 `package.json`、本行与 §8「S4-2b」记录）**；**S4-2a 已复核通过（仓库轴，2026-10-08，Claude Opus 5.5：两道新门 21/21、25/25，67 个变异反例复跑全部转红并还原，完整 verify 与 test:ui exit 0；见 §8「S4-2a 复核」）；S4-2b、S4-2c 待做**；原记录：S4-2a 实现完毕，待 Opus 复核（2026-10-03，实现者 Claude Sonnet 5.5，推理强度高；🔴 复核前最多标 🔄；记录见 §8「S4-2a」，迁移 v111，两道门 `test:v68-s4-deduction-task` / `test:v68-s4-train-exclusion`，67 个变异反例全部转红并还原）；S4-2b（出境与安全）、S4-2c（界面）未开工。文件所有权：迁移 v111（`src/main/migrations/v111.ts`、`registry.ts`、`db-migrations.ts`、`test/domains/migration-reliability.js`）、`src/shared/enums/task.ts`、`src/renderer/app.js` 任务类型标签与 `locales/en.js`、新增 `src/services/scaleup-deduction-service.ts`、`task-state-machine.ts` / `renderer/pages/task-readiness.js` 就绪分支、`src/main/ipc/scaleup.ts` / `ipc-capabilities.ts` / `preload.ts` 的 `scaleupDeduction:*` 通道、`seed-data.ts` 出厂模板 r1、§3.6 训练排除普查涉及的各查询点、新增两道门及接线（`package.json`）、`docs/CURRENT_BASELINE.md` 迁移 head、本行与 §8「S4-2a」记录；方案 §6 一句改动 | **P1** | **放大推演实施**（按 Opus 复核通过的 S4-1 方案） | S4-1 复核通过 | 方案 §7.3 完成门 | Sonnet 🔴 |
 | **S5-1** | 🔄（**实现完毕，待 Opus 复核；完整 verify 待统一门**，2026-10-09，执行者 Claude Sonnet 5.5，推理强度低；复核前不标 ✅；文件所有权与改动、门、反例、验证见 §8「S5-1」） | **P1** | **驾驶舱收拢**：开工清单 / 待办（合并分析发现）/ 引擎卡 / 图谱就绪，去掉工程指标（R25） | S3 | 方案 §8 | Sonnet |
-| **S5-2** | ⬜ | **P2** | **系统设置与保密审计分组**；反哺语料页撤下、导出移入设置；危险操作折叠（R25） | S3 | 方案 §8 | Sonnet |
+| **S5-2** | 🔄（**实现完毕，待 Opus 复核；完整 verify 待统一门**，2026-10-09，执行者 Claude Sonnet 5.5，推理强度低；复核前不标 ✅；改动与门见 §8「S5-2」） | **P2** | **系统设置与保密审计分组**；反哺语料页撤下、导出移入设置；危险操作折叠（R25） | S3 | 方案 §8 | Sonnet |
 | **S5-3** | ⬜ | **P2** | **其余入口收拢**：上下文预览进证据抽屉 L3、配置修改记录并入审计日志、组件画廊打包隐藏、决策页移除 DPO 与手动经验草稿按钮、命令面板按状态跳转（R25） | S3 | 方案 §8 | Sonnet |
 | **S6-1** | ⬜ | **P2** | **参数边界卡**：按参数只读汇总六类边界来源，编辑跳原编辑器，数据不迁移（R26） | S5 | 方案 §9 | Sonnet ⚠ |
 | **S6-2** | ⬜ | **P2** | **边界矛盾检查**：五类矛盾提示并进入组态检查（R26） | S6-1 | 方案 §9 | Sonnet ⚠ |
@@ -1247,3 +1247,30 @@
 
 - **结论：通过，待统一完整门**（2026-10-09 负责人改为全部开发项完成后统一跑反例批量复跑、npm test、完整 verify、test:ui；见 R29 后续约定）。复跑：`npm run build` exit 0、`test:v68-s5-1-dashboard` 22/22；四块全貌亮色截图人工过目（开工清单 / 待办四类与夹具计数一致 / 引擎卡并入能力进度 / 图谱一行），网格止血已撤。
 - **裁定**：① 汇聚页撤入口后批量处置（全部确认 / 静默 / 认领）只剩逐条确认——在待办「分析发现」处补「全部确认」（复用既有批量 IPC，带确认弹窗），并入 **S5-3**；② 漂移（新颖度）指标撤出驾驶舱属方案 §8 明文要求，接受，新颖度告警若形成分析发现仍经待办呈现；③ 导入例外口径「未处理且阻断 / 严重、上限 500 显示 N+」接受；④ 汇聚页脚本仍随包加载、`test:v65-r7-r10-ui` 本批未实跑——统一门处理。
+
+### S5-2 · 系统设置与保密审计分组（R25）（2026-10-09，Claude Sonnet 5.5，推理强度低；实现完毕，待 Claude Opus 复核，完整 verify 待统一门，复核前不标 ✅）
+
+- **改动**（只动前端入口，后端服务 / IPC / preload 一个未删）
+  - **系统设置六组**（`page-settings.js` `_settingsNavGroups`，页签 key 一个未丢）：许可证与账户（许可证 / 安全与通知 / 外观与语言 / 用户管理[管理员]）、大模型与路由（模型配置 / 混合推理策略 / ML 引擎打包）、数据与备份（存储维护 / 数据备份 / 工厂日历 / 报告水印）、沙盘培训（训练沙箱[管理员] / 演示数据，演示数据安装入口由数据组移入）、数据与支持（语料导出 / 版本与安装 / 系统体检）、危险操作（最底部，仅管理员）。分组内无可见项时整组不显示。
+  - **危险操作默认折叠**：页签内只有标题与「展开」按钮，超级开发者密码与一键清库按钮展开后才渲染；每次从别的页签再进入都复位为折叠（`_dangerZoneExpanded`，`switchSettingsTab` 复位）。
+  - **语料导出**：新页签「数据与支持 → 语料导出」，单个「导出语料」按钮 → 弹层（最低质量分 + 导出指令微调样本 / 导出优劣偏好对），按钮复用原 `_exportCorpusSFTWithMinScore / DPOWithMinScore` → `corpus.exportSFT / exportDPO`，不另起服务。混合推理策略页里原「查看语料统计」跳转与 `settings.goToCorpusStats` 一并撤掉。
+  - **保密与审计两组**（`page-audit-center.js` `AUDIT_TAB_GROUPS`）：「记录」（审计日志、合规报告）、「外发与知识配置」（脱敏规则、字段分级矩阵、隐私与外发治理、策略模板、提示词模板、本地知识库）；原「高级」折叠开关撤销；「反哺语料」页签与渲染分支撤下，旧状态里的 corpus 页签回落到脱敏规则。语料照常后台积累。
+  - `en.js` 新增 12 条词条；`package.json` 新 `test:v68-s5-2-settings-groups`（接 `test:quality-gates-v68` 链尾）。
+- **门** `test:v68-s5-2-settings-groups`（node + vm 夹具，18 项）：六组归属逐项、演示数据归沙盘、危险操作最底部且默认折叠 / 展开 / 重入复位、非管理员不出管理员项且无空组、每个导航项有渲染分支、审计两组与页签、反哺语料页不可达、后端通道仍在、导出按钮单个可用且点导出最终调 `corpus.exportSFT / exportDPO` 并带阈值、英文词条、收据。
+- **反例**：28 个变异（`取证/运行产物/S5-2-20261009/counterexamples/`，执行器 `counterexample-runner.js.txt`），全部在预期断言转红并逐字节还原（终态 `ALL_COUNTEREXAMPLES_RED_AND_RESTORED`；preload 变异同时记录 dist sha 不变）。
+- **亮色截图**（`screenshots/`，脚本 `screenshot-script.js.txt`，隔离 userData）：设置六组导航、语料导出页与弹层、危险操作折叠 / 展开、审计两组页签（脱敏规则 / 审计日志）。
+- **验证**（`env -u NODE_ENV`）：`npm run build` exit 0；新门 18/18；受影响既有门全部 exit 0：`i18n:check`、`design:lint`、`lint:empty-catch`、`human:label-check`、`lint:inline-handler`、`keyboard:census`、`test:v57-p14-action-delegation`、`test:v67-j38-registration-reach`、`test:v67-j42-batch-dropdown`、`test:v57-a2-audit-slice`、`test:v64-r7-errfield`、`test:v68-s2-sandbox-entry-copy`、`test:v67-a1-token-evidence`、`test:v67-k5-idle-lock`、`test:v67-k6-setting-domain`、`test:v67-j37-governance-grant`、`test:v68-s3-4-engine-card`、`test:v64-a2-data-location`、`test:v68-s1-graph-humanize`、`test:v57-s3-admin`、`test:v68-z1-pg-button-census`、`test:v67-i1-selected-state`（跑完已 git checkout 还原 V6.7 I1 取证文件）。按负责人收口调整，本项未跑 npm test / 完整 verify / test:ui。
+- **如实 / 观察**
+  1. 方案「保密与审计」两组的清单里没有「隐私与外发治理」（重识别检查、每日外发额度、泄漏哨兵），为不让功能失去入口，归入「外发与知识配置」组——请复核确认。
+  2. 设置页其余页签（外观 / 水印 / 版本 / 体检 / 工厂日历）方案未点名，归入：外观→许可证与账户，水印 / 工厂日历→数据与备份，版本 / 体检→数据与支持。
+  3. 「危险操作」折叠做在页签内容区（保持最底部的导航组）；`_CLEAR_SECTIONS` 里的「反哺语料」清除项属后端能力，未动。
+  4. page-audit-center.js 里反哺语料的统计 / 列表 / 详情等函数已无页面入口，暂留（导出函数仍被复用，且避免牵动 design-lint / 空 catch 基线）；真要删留给后续。
+  5. **S0-3 待裁定 ④（DPO 语料 `desens_state` 标签与导出边界）本批未动**，仍待评审；导出弹层只复用原行为。
+  6. 本机 `sed -i` 会吞 CRLF，本批改文件一律用 node 脚本；已核对 list.md / page-settings.js / page-audit-center.js / en.js 仍是 CRLF。
+- **未完成 / 边界**：仓库轴；完整 verify 与 test:ui 待统一门；未提交。
+
+### S5-2 复核（2026-10-09，Claude Opus 5.5；实现者 Claude Sonnet 5.5，非本人）
+
+- **结论：通过，待统一完整门。** 复跑：`npm run build` exit 0、`test:v68-s5-2-settings-groups` 18/18；七张亮色截图过目（设置六组、危险操作默认折叠、语料导出弹层；审计两组）。
+- **裁定**：① 「隐私与外发治理」归入「外发与知识配置」——同意；② 方案未点名页签的归组（外观与语言→许可证与账户；报告水印、工厂日历→数据与备份；版本与安装、系统体检→数据与支持）——同意；③ 危险操作折叠在内容区、导航组置底——同意；④ 反哺语料统计 / 列表 / 详情函数无入口暂留——随后续删页清理；⑤ S0-3 待裁定 ④（DPO 语料 desens_state 与导出边界）仍待评审，不在本项。
+- **移交 S5-3**：保密与审计页签条里的分组标题「记录」「外发与知识配置」与页签视觉过近（同字号、同行、仅颜色略浅），易被误认为可点页签——改为明显的分组样式（更小字号 / 分隔线 / 不可聚焦），并入 S5-3。

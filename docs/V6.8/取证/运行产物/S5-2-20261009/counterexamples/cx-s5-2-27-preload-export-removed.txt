@@ -1,0 +1,13 @@
+# cx-s5-2-27-preload-export-removed
+变异：后端导出通道被删（preload 不再暴露 exportDPO）
+文件：src/main/preload.ts
+改前[1]：ipcRenderer.invoke('corpus:exportDPO', minScore)
+改后[1]：ipcRenderer.invoke('corpus:exportDPX', minScore)
+门 s5-2 退出码：1
+    ✗ ⑤ 后端不删：语料照常后台积累，导出通道与 preload 仍在
+      preload 的导出通道须在
+  v68-s5-2-settings-groups: 17 通过，1 失败
+预期转红（任一）：⑤ 后端不删 → 是
+sha256 src/main/preload.ts 改前 bae4cdf0c8f2bd30cb0ca2d17fd06b6d82ab208de3db6432db540f885ea23a17 / 还原后 bae4cdf0c8f2bd30cb0ca2d17fd06b6d82ab208de3db6432db540f885ea23a17
+sha256 dist/main/preload.js 改前 b15e6e4ea71de57e718f301abc49d7a6c7ae722254ee304daecae7cdb0debd65 / 还原后 b15e6e4ea71de57e718f301abc49d7a6c7ae722254ee304daecae7cdb0debd65
+restored_identical=yes

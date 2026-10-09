@@ -1,0 +1,20 @@
+# cx-s5-2-01-demo-data-back-to-data-group
+变异：演示数据留在「数据与备份」组，没有并入沙盘培训
+文件：src/renderer/pages/page-settings.js
+改前[1]：      { key: 'demo_data', icon: 'zap',   label: '演示数据' },⏎
+改后[1]：
+改前[2]：      { key: 'watermark',  icon: 'file',     label: '报告水印' },⏎
+改后[2]：      { key: 'watermark',  icon: 'file',     label: '报告水印' },⏎      { key: 'demo_data', icon: 'zap',   label: '演示数据' },⏎
+门 s5-2 退出码：1
+    ✗ ① 系统设置六组，组名与顺序固定，管理员视图下每组归属逐项一致
+      Expected values to be strictly deep-equal:
+    ✗ ② 演示数据归入「沙盘培训」，不再在数据组里
+      The expression evaluated to a falsy value:
+    ✗ ③ 非管理员：看不到用户管理 / 训练沙箱 / 危险操作，且不留空组
+      不得有空组
+    ✗ ⑧ 收据：两页亮色截图（PNG、非空）与全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 0 份
+  v68-s5-2-settings-groups: 14 通过，4 失败
+预期转红（任一）：① 系统设置六组 | ② 演示数据归入 → 是
+sha256 src/renderer/pages/page-settings.js 改前 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1 / 还原后 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1
+restored_identical=yes

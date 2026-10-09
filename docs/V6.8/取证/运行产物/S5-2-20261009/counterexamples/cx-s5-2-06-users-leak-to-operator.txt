@@ -1,0 +1,14 @@
+# cx-s5-2-06-users-leak-to-operator
+变异：管理员专属项（用户管理 / 危险操作）对非管理员也出现
+文件：src/renderer/pages/page-settings.js
+改前[1]：  if (isAdmin) {⏎    groups[0].items.push
+改后[1]：  if (true) {⏎    groups[0].items.push
+门 s5-2 退出码：1
+    ✗ ③ 非管理员：看不到用户管理 / 训练沙箱 / 危险操作，且不留空组
+      非管理员不应看到 users
+    ✗ ⑧ 收据：两页亮色截图（PNG、非空）与全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 5 份
+  v68-s5-2-settings-groups: 16 通过，2 失败
+预期转红（任一）：③ 非管理员 → 是
+sha256 src/renderer/pages/page-settings.js 改前 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1 / 还原后 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1
+restored_identical=yes

@@ -1,0 +1,14 @@
+# cx-s5-2-20-audit-advanced-toggle-back
+变异：「高级」折叠开关的状态变量又回来了
+文件：src/renderer/pages/page-audit-center.js
+改前[1]：var AUDIT_TAB_GROUPS = [
+改后[1]：var _auditAdvancedMode = false;⏎var AUDIT_TAB_GROUPS = [
+门 s5-2 退出码：1
+    ✗ ④ 页签栏按分组渲染，不再有「高级」折叠开关
+      「高级」折叠开关应已撤
+    ✗ ⑧ 收据：两页亮色截图（PNG、非空）与全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 19 份
+  v68-s5-2-settings-groups: 16 通过，2 失败
+预期转红（任一）：④ 页签栏按分组渲染 → 是
+sha256 src/renderer/pages/page-audit-center.js 改前 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07 / 还原后 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07
+restored_identical=yes

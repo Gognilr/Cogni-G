@@ -1,0 +1,16 @@
+# cx-s5-2-08-corpus-export-no-branch
+变异：语料导出页签没有渲染分支（点了空白）
+文件：src/renderer/pages/page-settings.js
+改前[1]：currentSettingsTab === 'corpus_export'
+改后[1]：currentSettingsTab === 'corpus_exportX'
+门 s5-2 退出码：1
+    ✗ ③ 导航里的每一项都有渲染分支（可达性按新入口图）
+      页签 corpus_export 没有渲染分支
+    ✗ ⑥ 导出入口在「数据与支持」组，单个按钮、未禁用
+      The expression evaluated to a falsy value:
+    ✗ ⑧ 收据：两页亮色截图（PNG、非空）与全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 7 份
+  v68-s5-2-settings-groups: 15 通过，3 失败
+预期转红（任一）：③ 导航里的每一项 | ⑥ 导出入口 → 是
+sha256 src/renderer/pages/page-settings.js 改前 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1 / 还原后 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1
+restored_identical=yes

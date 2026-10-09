@@ -1,0 +1,12 @@
+# cx-s5-2-24-audit-group-title-invisible
+变异：分组标题的身份对不上（组标题不可识别）
+文件：src/renderer/pages/page-audit-center.js
+改前[1]：data-audit-group="' + (gi === 0 ? 'records' : 'config') + '"
+改后[1]：data-audit-group="x"
+门 s5-2 退出码：1
+    ✗ ④ 页签栏按分组渲染，不再有「高级」折叠开关
+      两组都应有可见的组标题
+  v68-s5-2-settings-groups: 17 通过，1 失败
+预期转红（任一）：④ 页签栏按分组渲染 → 是
+sha256 src/renderer/pages/page-audit-center.js 改前 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07 / 还原后 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07
+restored_identical=yes

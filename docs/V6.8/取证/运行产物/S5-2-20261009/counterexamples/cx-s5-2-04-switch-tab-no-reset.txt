@@ -1,0 +1,14 @@
+# cx-s5-2-04-switch-tab-no-reset
+变异：再次进入危险操作不复位折叠状态
+文件：src/renderer/pages/page-settings.js
+改前[1]：  if (tab === 'danger_zone' && currentSettingsTab !== 'danger_zone') _dangerZoneExpanded = false;⏎
+改后[1]：
+门 s5-2 退出码：1
+    ✗ ② 每次从别的页签再进入危险操作，都回到折叠态（同页重渲染复位模块状态）
+      重新进入应折叠
+    ✗ ⑧ 收据：两页亮色截图（PNG、非空）与全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 3 份
+  v68-s5-2-settings-groups: 16 通过，2 失败
+预期转红（任一）：② 每次从别的页签再进入 → 是
+sha256 src/renderer/pages/page-settings.js 改前 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1 / 还原后 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1
+restored_identical=yes

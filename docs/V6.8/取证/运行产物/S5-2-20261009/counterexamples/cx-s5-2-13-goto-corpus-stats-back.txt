@@ -1,0 +1,14 @@
+# cx-s5-2-13-goto-corpus-stats-back
+变异：设置页又留了一条通往反哺语料页的跳转
+文件：src/renderer/pages/page-settings.js
+改前[1]：'settings.exportCorpus': function () { settingsOpenCorpusExport(); },
+改后[1]：'settings.exportCorpus': function () { settingsOpenCorpusExport(); },⏎  'settings.goToCorpusStats': function () { auditCenterTab = 'corpus'; switchPage('page-audit-center'); },
+门 s5-2 退出码：1
+    ✗ ⑤ 设置页不再有通往反哺语料页的跳转入口；导航与命令面板里没有该页
+      设置页的「查看语料统计」跳转应已撤
+    ✗ ⑧ 收据：两页亮色截图（PNG、非空）与全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 12 份
+  v68-s5-2-settings-groups: 16 通过，2 失败
+预期转红（任一）：⑤ 设置页不再有通往 → 是
+sha256 src/renderer/pages/page-settings.js 改前 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1 / 还原后 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1
+restored_identical=yes

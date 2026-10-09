@@ -1,0 +1,166 @@
+// S5-2 变异反例执行器：改源码 → 跑新门 → 记录红在哪条 → 逐字节还原 → 校验源文件 sha256 回到原值。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀]
+// 本批变异全部落在渲染层 / 静态文件 / preload 源文本（门只读 src），不涉及 TS 编译；
+// 为证明 dist 不受影响，preload 变异同时记录 dist/main/preload.js 的 sha（改前 / 还原后）。
+// 写法沿用 S3-5 执行器：锚点里的换行按目标文件行尾自适配；每个变异只在一次运行内存在，跑完立刻还原。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const GATE = { cmd: process.execPath, args: ['test/v68-s5-2-settings-groups.js'] };
+
+const SET = 'src/renderer/pages/page-settings.js';
+const AUD = 'src/renderer/pages/page-audit-center.js';
+const EN = 'src/renderer/locales/en.js';
+const DIST_PRELOAD = 'dist/main/preload.js';
+
+const MUTATIONS = [
+  { id: 'cx-s5-2-01-demo-data-back-to-data-group', file: SET,
+    edits: [{ from: "      { key: 'demo_data', icon: 'zap',   label: '演示数据' },\n", to: '' }, { from: "      { key: 'watermark',  icon: 'file',     label: '报告水印' },\n", to: "      { key: 'watermark',  icon: 'file',     label: '报告水印' },\n      { key: 'demo_data', icon: 'zap',   label: '演示数据' },\n" }],
+    expectRed: ['① 系统设置六组', '② 演示数据归入'], why: '演示数据留在「数据与备份」组，没有并入沙盘培训' },
+  { id: 'cx-s5-2-02-danger-group-first', file: SET,
+    edits: [{ from: "    groups.push({ title: '危险操作', items: [", to: "    groups.unshift({ title: '危险操作', items: [" }],
+    expectRed: ['① 系统设置六组', '② 危险操作是最后一组'], why: '危险操作组排到了最前，不在最底部' },
+  { id: 'cx-s5-2-03-danger-default-expanded', file: SET,
+    edits: [{ from: 'var _dangerZoneExpanded = false;', to: 'var _dangerZoneExpanded = true;' }],
+    expectRed: ['② 危险操作内容默认折叠', '② 每次从别的页签再进入'], why: '危险操作默认展开' },
+  { id: 'cx-s5-2-04-switch-tab-no-reset', file: SET,
+    edits: [{ from: "  if (tab === 'danger_zone' && currentSettingsTab !== 'danger_zone') _dangerZoneExpanded = false;\n", to: '' }],
+    expectRed: ['② 每次从别的页签再进入'], why: '再次进入危险操作不复位折叠状态' },
+  { id: 'cx-s5-2-05-collapsed-still-renders-buttons', file: SET,
+    edits: [{ from: "    (!_dangerZoneExpanded ? '' :", to: "    (false ? '' :" }],
+    expectRed: ['② 危险操作内容默认折叠'], why: '折叠态仍渲染超级密码与一键清库按钮' },
+  { id: 'cx-s5-2-06-users-leak-to-operator', file: SET,
+    edits: [{ from: '  if (isAdmin) {\n    groups[0].items.push', to: '  if (true) {\n    groups[0].items.push' }],
+    expectRed: ['③ 非管理员'], why: '管理员专属项（用户管理 / 危险操作）对非管理员也出现' },
+  { id: 'cx-s5-2-07-sandbox-not-admin-only', file: SET,
+    edits: [{ from: "label: '训练沙箱', adminOnly: true }", to: "label: '训练沙箱' }" }],
+    expectRed: ['③ 非管理员'], why: '训练沙箱不再限管理员' },
+  { id: 'cx-s5-2-08-corpus-export-no-branch', file: SET,
+    edits: [{ from: "currentSettingsTab === 'corpus_export'", to: "currentSettingsTab === 'corpus_exportX'" }],
+    expectRed: ['③ 导航里的每一项', '⑥ 导出入口'], why: '语料导出页签没有渲染分支（点了空白）' },
+  { id: 'cx-s5-2-09-corpus-export-not-in-group', file: SET,
+    edits: [{ from: "      { key: 'corpus_export', icon: 'download', label: '语料导出' },\n", to: '' }],
+    expectRed: ['① 系统设置六组', '⑥ 导出入口'], why: '「数据与支持」组里没有语料导出入口' },
+  { id: 'cx-s5-2-10-export-button-disabled', file: SET,
+    edits: [{ from: `id="settingsCorpusExportBtn" ' +`, to: `id="settingsCorpusExportBtn" disabled ' +` }],
+    expectRed: ['⑥ 导出入口'], why: '导出按钮被禁用' },
+  { id: 'cx-s5-2-11-sft-button-wired-to-dpo', file: SET,
+    edits: [{ from: "'settings.exportCorpusSft': function () { window._exportCorpusSFTWithMinScore(); }", to: "'settings.exportCorpusSft': function () { window._exportCorpusDPOWithMinScore(); }" }],
+    expectRed: ['⑥ 点按钮打开导出弹层'], why: '「导出指令微调样本」按钮接到了偏好对导出' },
+  { id: 'cx-s5-2-12-export-modal-no-minscore-input', file: SET,
+    edits: [{ from: `'<input id="corpusExportMinScore" class="form-input"`, to: `'<input id="corpusExportMinScoreX" class="form-input"` }],
+    expectRed: ['⑥ 点按钮打开导出弹层'], why: '导出弹层里最低质量分输入框的身份对不上，原服务读不到阈值' },
+  { id: 'cx-s5-2-13-goto-corpus-stats-back', file: SET,
+    edits: [{ from: "'settings.exportCorpus': function () { settingsOpenCorpusExport(); },", to: "'settings.exportCorpus': function () { settingsOpenCorpusExport(); },\n  'settings.goToCorpusStats': function () { auditCenterTab = 'corpus'; switchPage('page-audit-center'); }," }],
+    expectRed: ['⑤ 设置页不再有通往'], why: '设置页又留了一条通往反哺语料页的跳转' },
+  { id: 'cx-s5-2-14-support-group-renamed', file: SET,
+    edits: [{ from: "{ title: '数据与支持', items: [", to: "{ title: '数据与帮助', items: [" }],
+    expectRed: ['① 系统设置六组'], why: '「数据与支持」组改了名' },
+  { id: 'cx-s5-2-15-users-out-of-first-group', file: SET,
+    edits: [{ from: "    groups[0].items.push({ key: 'users', icon: 'user', label: '用户管理' });", to: "    groups[3].items.push({ key: 'users', icon: 'user', label: '用户管理' });" }],
+    expectRed: ['① 系统设置六组', '① 许可证与账户组'], why: '用户管理没有放进「许可证与账户」组' },
+  { id: 'cx-s5-2-16-audit-corpus-tab-back', file: AUD,
+    edits: [{ from: "['knowledge', '本地知识库']", to: "['knowledge', '本地知识库'], ['corpus', '反哺语料']" }],
+    expectRed: ['④ 保密与审计分两组', '⑤ 「反哺语料」页不可达'], why: '审计页的页签表里又出现了反哺语料' },
+  { id: 'cx-s5-2-17-audit-compliance-not-in-records', file: AUD,
+    edits: [{ from: ", ['compliance', '合规报告']]", to: ']' }],
+    expectRed: ['④ 保密与审计分两组'], why: '合规报告不在「记录」组' },
+  { id: 'cx-s5-2-18-audit-group-renamed', file: AUD,
+    edits: [{ from: "{ title: '记录', tabs", to: "{ title: '日志', tabs" }],
+    expectRed: ['④ 保密与审计分两组'], why: '「记录」组改了名' },
+  { id: 'cx-s5-2-19-audit-corpus-branch-back', file: AUD,
+    edits: [{ from: "  } else if (auditCenterTab === 'prompt') {", to: "  } else if (auditCenterTab === 'corpus') {\n    contentHtml = '<div id=\"corpusStatsPanel\"></div>';\n  } else if (auditCenterTab === 'prompt') {" }],
+    expectRed: ['⑤ 「反哺语料」页不可达'], why: '审计页又有了反哺语料的渲染分支' },
+  { id: 'cx-s5-2-20-audit-advanced-toggle-back', file: AUD,
+    edits: [{ from: 'var AUDIT_TAB_GROUPS = [', to: 'var _auditAdvancedMode = false;\nvar AUDIT_TAB_GROUPS = [' }],
+    expectRed: ['④ 页签栏按分组渲染'], why: '「高级」折叠开关的状态变量又回来了' },
+  { id: 'cx-s5-2-21-audit-tabbar-not-from-groups', file: AUD,
+    edits: [{ from: 'AUDIT_TAB_GROUPS.map(function(g, gi) {', to: 'AUDIT_TAB_GROUPS.slice(0).map(function(g, gi) {' }],
+    expectRed: ['④ 页签栏按分组渲染'], why: '页签栏不再由分组表生成' },
+  { id: 'cx-s5-2-22-audit-unknown-tab-no-fallback', file: AUD,
+    edits: [{ from: "  if (!_knownAuditTab) auditCenterTab = 'rules';\n", to: '' }],
+    expectRed: ['⑤ 「反哺语料」页不可达'], why: '旧状态里的未知页签不回落' },
+  { id: 'cx-s5-2-23-audit-state-restore-corpus', file: AUD,
+    edits: [{ from: "auditCenterTab = (s.tab === 'corpus') ? 'rules' : s.tab;", to: 'auditCenterTab = s.tab;' }],
+    expectRed: ['⑤ 「反哺语料」页不可达'], why: '恢复页面状态时旧的 corpus 页签不回落' },
+  { id: 'cx-s5-2-24-audit-group-title-invisible', file: AUD,
+    edits: [{ from: `data-audit-group="' + (gi === 0 ? 'records' : 'config') + '"`, to: `data-audit-group="x"` }],
+    expectRed: ['④ 页签栏按分组渲染'], why: '分组标题的身份对不上（组标题不可识别）' },
+  { id: 'cx-s5-2-25-en-missing-group-title', file: EN,
+    edits: [{ from: '  "外发与知识配置": "Outbound & knowledge setup",\n', to: '' }],
+    expectRed: ['⑦ 新增的分组名'], why: '「外发与知识配置」缺英文词条' },
+  { id: 'cx-s5-2-26-audit-export-skips-service', file: AUD,
+    edits: [{ from: 'var r = await window.api.corpus.exportSFT(minScore);', to: "var r = { ok: true, data: { path: '', count: 0 } };" }],
+    expectRed: ['⑥ 点按钮打开导出弹层'], why: '导出不再走原服务 corpus.exportSFT' },
+  { id: 'cx-s5-2-27-preload-export-removed', file: 'src/main/preload.ts', extraTrack: [DIST_PRELOAD],
+    edits: [{ from: "ipcRenderer.invoke('corpus:exportDPO', minScore)", to: "ipcRenderer.invoke('corpus:exportDPX', minScore)" }],
+    expectRed: ['⑤ 后端不删'], why: '后端导出通道被删（preload 不再暴露 exportDPO）' },
+  { id: 'cx-s5-2-28-index-nav-corpus-entry', file: 'src/renderer/index.html',
+    edits: [{ from: '<div class="sidebar sys-sidebar">', to: '<div class="sidebar sys-sidebar"><!-- 反哺语料 -->' }],
+    expectRed: ['⑤ 设置页不再有通往'], why: '导航里又出现反哺语料入口' },
+];
+
+function runGate() {
+  const r = spawnSync(GATE.cmd, GATE.args, { cwd: ROOT, env, encoding: 'utf8', timeout: 300_000, maxBuffer: 64 * 1024 * 1024 });
+  const all = ((r.stdout || '') + (r.stderr || '')).split(/\r?\n/);
+  const lines = [];
+  all.forEach((l, i) => { if (/^\s+[✓✗] /.test(l)) { lines.push(l); if (l.includes('✗') && all[i + 1]) lines.push('    ' + all[i + 1].trim().slice(0, 240)); } });
+  const tail = all.filter(l => /^v68-s5-2-settings-groups:/.test(l));
+  return { gate: 's5-2', code: r.status, lines: [...lines, ...tail] };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  const tracked = [m.file, ...(m.extraTrack || [])].map(f => path.join(ROOT, f));
+  const before = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const target = path.join(ROOT, m.file);
+  const original = fs.readFileSync(target);
+  let mutated = original.toString('utf8');
+  for (const e of m.edits) {
+    // 行尾自适配：先按 LF 找，找不到再按 CRLF
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length === 2);
+    if (variants.length === 0 || (variants.length === 2 && variants[0].from !== variants[1].from)) {
+      throw new Error(`${m.id}：锚点不唯一或不存在：${e.from.slice(0, 70)}`);
+    }
+    mutated = mutated.replace(variants[0].from, () => variants[0].to);
+  }
+  const results = [];
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    results.push(runGate());
+  } finally {
+    fs.writeFileSync(target, original);
+  }
+  const after = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const restored = tracked.every(f => before[f] === after[f]);
+  const anyRed = results.some(r => r.code !== 0);
+  const redAtExpected = anyRed && m.expectRed.some(e => results.some(r => r.code !== 0 && r.lines.some(l => l.includes('✗') && l.includes(e))));
+  const record = [
+    `# ${m.id}`,
+    `变异：${m.why}`,
+    `文件：${m.file}`,
+    ...m.edits.flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    ...results.flatMap(r => [`门 ${r.gate} 退出码：${r.code}`, ...r.lines.filter(l => l.includes('✗') || /^\s{4}/.test(l) || /^v68/.test(l)).map(l => '  ' + l)]),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    ...tracked.map(f => `sha256 ${path.relative(ROOT, f).replace(/\\/g, '/')} 改前 ${before[f]} / 还原后 ${after[f]}`),
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

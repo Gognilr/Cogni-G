@@ -1,0 +1,108 @@
+// S5-2 亮色截图：Playwright + Electron，隔离 userData（空库首次建管理员），不碰任何真实数据。
+// 截图：系统设置（六组导航 + 语料导出页签 + 危险操作折叠态）、保密与审计（两组页签）。
+// 用法：cd <仓库根> && env -u NODE_ENV node <本脚本> <输出目录>
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const ROOT = process.cwd();
+const { _electron } = require(path.join(ROOT, 'node_modules', 'playwright'));
+const { fillInitFormAndSubmit } = require(path.join(ROOT, 'test', 'helpers', 'ui-first-login'));
+const OUT = process.argv[2];
+const ADMIN = { displayName: 'S5 截图管理员', username: 's5shotadmin', password: 'S5Shot@12345' };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// 管理页有二次密码门（测试管理员的测试口令，仅本隔离库）：弹出就填
+async function gate(win) {
+  try {
+    await win.locator('#adminAuthPwd').waitFor({ state: 'visible', timeout: 3000 });
+    await win.locator('#adminAuthPwd').fill(ADMIN.password);
+    await win.click('[data-action="app.adminAuthSubmit"]');
+    await wait(900);
+  } catch (e) { /* 没有弹门 */ }
+}
+
+(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-s5-2-shot-'));
+  let app = null;
+  const pageErrors = [];
+  try {
+    app = await _electron.launch({
+      executablePath: require(path.join(ROOT, 'node_modules', 'electron')),
+      args: ['--disable-gpu', '--no-sandbox', `--user-data-dir=${userData}`, '.'],
+      cwd: ROOT,
+      env: { ...process.env, GZT_SMOKE: '1', GZT_SMOKE_USERDATA: userData, NODE_ENV: '' },
+    });
+    const win = await app.firstWindow();
+    await win.setViewportSize({ width: 1440, height: 900 });
+    win.on('pageerror', (e) => pageErrors.push(String((e && e.stack) || e)));
+    win.on('dialog', (d) => d.dismiss().catch(() => {}));
+    await win.waitForSelector('#authInitForm', { state: 'visible', timeout: 60000 });
+    await fillInitFormAndSubmit(win, ADMIN, 'v68-s5-2-shot');
+    await win.waitForFunction(() => {
+      const hid = (n) => !n || getComputedStyle(n).display === 'none';
+      return hid(document.getElementById('authOverlay')) && hid(document.getElementById('startupOverlay'));
+    }, null, { timeout: 60000 });
+    await win.evaluate(() => { if (typeof window.setTheme === 'function') window.setTheme('light'); });
+
+    // 系统设置：六组导航
+    await win.evaluate(() => window.switchPage('page-settings'));
+    await gate(win);
+    await win.waitForSelector('#page-settings.active', { timeout: 30000 });
+    await win.waitForSelector('.settings-nav-group', { timeout: 30000 });
+    await wait(800);
+    const nav = await win.evaluate(() => ({
+      theme: document.documentElement.getAttribute('data-theme'),
+      groups: Array.from(document.querySelectorAll('.settings-nav-group')).map((g) => g.querySelector('.settings-nav-group-title').textContent + ':' +
+        Array.from(g.querySelectorAll('.settings-nav-item span')).map((s) => s.textContent).join('/')),
+    }));
+    console.log('nav', JSON.stringify(nav));
+    await win.screenshot({ path: path.join(OUT, 'settings-light-nav-1440x900.png') });
+
+    // 数据与支持 → 语料导出
+    await win.evaluate(() => window.switchSettingsTab('corpus_export'));
+    await win.waitForSelector('#settingsCorpusExportBtn', { timeout: 30000 });
+    await wait(500);
+    await win.screenshot({ path: path.join(OUT, 'settings-light-corpus-export-1440x900.png') });
+    await win.click('#settingsCorpusExportBtn');
+    await win.waitForSelector('#corpusExportMinScore', { timeout: 15000 });
+    await wait(600);
+    await win.screenshot({ path: path.join(OUT, 'settings-light-corpus-export-modal-1440x900.png') });
+    await win.evaluate(() => window.closeModal && window.closeModal());
+    await wait(600);
+
+    // 危险操作：默认折叠
+    await win.evaluate(() => window.switchSettingsTab('danger_zone'));
+    await win.waitForSelector('#dangerZoneToggleBtn', { timeout: 30000 });
+    await wait(500);
+    const danger = await win.evaluate(() => ({ body: !!document.getElementById('dangerZoneBody'), btn: document.getElementById('dangerZoneToggleBtn').textContent.trim() }));
+    console.log('danger', JSON.stringify(danger));
+    await win.screenshot({ path: path.join(OUT, 'settings-light-danger-collapsed-1440x900.png') });
+    await win.click('#dangerZoneToggleBtn');
+    await win.waitForSelector('#dangerZoneBody', { timeout: 15000 });
+    await wait(400);
+    await win.screenshot({ path: path.join(OUT, 'settings-light-danger-expanded-1440x900.png') });
+
+    // 保密与审计：两组页签
+    await win.evaluate(() => window.switchPage('page-audit-center'));
+    await gate(win);
+    await win.waitForSelector('#page-audit-center.active', { timeout: 30000 });
+    await win.waitForSelector('.audit-tab-group-title', { timeout: 30000 });
+    await wait(900);
+    const tabs = await win.evaluate(() => ({
+      titles: Array.from(document.querySelectorAll('.audit-tab-group-title')).map((n) => n.textContent),
+      tabs: Array.from(document.querySelectorAll('.audit-tabs .audit-tab')).map((n) => n.textContent),
+      hasCorpus: /反哺语料/.test(document.querySelector('.audit-tabs').textContent),
+    }));
+    console.log('audit', JSON.stringify(tabs));
+    await win.screenshot({ path: path.join(OUT, 'audit-light-rules-1440x900.png') });
+    await win.evaluate(() => window.switchPage('page-audit-center'));
+    await win.click('.audit-tab:has-text("审计日志")');
+    await wait(900);
+    await win.screenshot({ path: path.join(OUT, 'audit-light-audits-1440x900.png') });
+    console.log('pageErrors', pageErrors.length, pageErrors.slice(0, 3).join(' | '));
+  } finally {
+    if (app) await app.close().catch(() => {});
+    try { fs.rmSync(userData, { recursive: true, force: true }); } catch { /* 忽略 */ }
+  }
+})().catch((e) => { console.error(e); process.exit(1); });

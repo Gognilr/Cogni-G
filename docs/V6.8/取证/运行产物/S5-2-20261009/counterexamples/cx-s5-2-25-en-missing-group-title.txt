@@ -1,0 +1,12 @@
+# cx-s5-2-25-en-missing-group-title
+变异：「外发与知识配置」缺英文词条
+文件：src/renderer/locales/en.js
+改前[1]：  "外发与知识配置": "Outbound & knowledge setup",⏎
+改后[1]：
+门 s5-2 退出码：1
+    ✗ ⑦ 新增的分组名与按钮文案都有英文词条
+      en.js 缺词条：外发与知识配置
+  v68-s5-2-settings-groups: 17 通过，1 失败
+预期转红（任一）：⑦ 新增的分组名 → 是
+sha256 src/renderer/locales/en.js 改前 0bd2643097c53b269c53dde0c79999c0d2249b36e4dc159aa4296d3dc6369daa / 还原后 0bd2643097c53b269c53dde0c79999c0d2249b36e4dc159aa4296d3dc6369daa
+restored_identical=yes

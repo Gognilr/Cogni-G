@@ -6,40 +6,49 @@
 // 旧「通用设置」杂物间拆为 外观与语言/安全与通知/报告水印 三项；ML 引擎打包 + AI 混合推理并入「AI 与计算」组。
 // 各非 general 渲染函数（model_config/storage/backup/release/license/users/health/sandbox/danger_zone）按各自边界维护。
 var currentSettingsTab = 'appearance';
+var _dangerZoneExpanded = false; // V6.8 S5-2：危险操作内容默认折叠
 
-// 导航分组配置（单一事实来源）。admin 专属项整组只在管理员下出现。
+// 导航分组配置（单一事实来源）。V6.8 S5-2（R25）：六组——许可证与账户 / 大模型与路由 / 数据与备份 /
+// 沙盘培训（演示数据安装并入）/ 数据与支持（含反哺语料导出）/ 危险操作（放最底部，内容默认折叠）。
+// admin 专属项（用户管理 / 训练沙箱 / 危险操作）只在管理员下出现；分组内没有可见项时整组不显示。
 function _settingsNavGroups() {
   var isAdmin = typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin';
   var groups = [
-    { title: '常用', items: [
-      { key: 'appearance', icon: 'settings', label: '外观与语言' },
+    { title: '许可证与账户', items: [
+      { key: 'license',    icon: 'key',      label: '许可证' },
       { key: 'security',   icon: 'lock',     label: '安全与通知' },
-      { key: 'watermark',  icon: 'file',     label: '报告水印' },
+      { key: 'appearance', icon: 'settings', label: '外观与语言' },
     ] },
-    { title: 'AI 与计算', items: [
+    { title: '大模型与路由', items: [
       { key: 'model_config', icon: 'plug',    label: '模型配置' },
       { key: 'ai_routing',   icon: 'shuffle', label: '混合推理策略' },
       { key: 'ml_bundle',    icon: 'package', label: 'ML 引擎打包' },
     ] },
-    { title: '数据', items: [
+    { title: '数据与备份', items: [
       { key: 'storage',   icon: 'archive', label: '存储维护' },
       { key: 'backup',    icon: 'save',    label: '数据备份' },
-      { key: 'demo_data', icon: 'zap',     label: '演示数据' },
       { key: 'plant_calendar', icon: 'calendar', label: '工厂日历' },
+      { key: 'watermark',  icon: 'file',     label: '报告水印' },
     ] },
-    { title: '系统', items: [
+    { title: '沙盘培训', items: [
+      { key: 'sandbox',   icon: 'flask', label: '训练沙箱', adminOnly: true },
+      { key: 'demo_data', icon: 'zap',   label: '演示数据' },
+    ] },
+    { title: '数据与支持', items: [
+      { key: 'corpus_export', icon: 'download', label: '语料导出' },
       { key: 'release', icon: 'package',  label: '版本与安装' },
       { key: 'health',  icon: 'activity', label: '系统体检' },
-      { key: 'license', icon: 'key',      label: '许可证' },
     ] },
   ];
   if (isAdmin) {
-    groups.push({ title: '管理', items: [
-      { key: 'users',       icon: 'user',  label: '用户管理' },
-      { key: 'sandbox',     icon: 'flask', label: '训练沙箱' },
+    groups[0].items.push({ key: 'users', icon: 'user', label: '用户管理' });
+    // 危险操作放在最底部（内容区另默认折叠）
+    groups.push({ title: '危险操作', items: [
       { key: 'danger_zone', icon: 'alert', label: '危险操作', danger: true },
     ] });
   }
+  // 训练沙箱只对管理员开放；非管理员只剩演示数据一项
+  groups.forEach(function(g) { g.items = g.items.filter(function(it) { return !it.adminOnly || isAdmin; }); });
   return groups;
 }
 
@@ -115,6 +124,8 @@ function renderSettingsTabContent(allSettings, currentTheme) {
   } else if (currentSettingsTab === 'plant_calendar') {
     tabEl.innerHTML = loading;
     renderPlantCalendarSettingsTab(tabEl);
+  } else if (currentSettingsTab === 'corpus_export') {
+    tabEl.innerHTML = renderCorpusExportSection();
   } else if (currentSettingsTab === 'demo_data') {
     tabEl.innerHTML = renderDemoDataSection();
     _refreshSettingsDemoStatus();
@@ -290,6 +301,8 @@ async function renderPlantCalendarSettingsTab(tabEl) {
 window.switchSettingsTab = function(tab) {
   if (tab === 'models') tab = 'model_config'; // 2026-06-09：模型配置已并入系统设置 Tab
   if (tab === 'general') tab = 'appearance';  // P0/V1：旧「通用设置」拆分后默认落到外观与语言
+  // V6.8 S5-2：每次从别的页签进入危险操作都回到折叠态（同页重渲染要复位模块状态）
+  if (tab === 'danger_zone' && currentSettingsTab !== 'danger_zone') _dangerZoneExpanded = false;
   currentSettingsTab = tab;
   renderSettings();
 };
@@ -581,6 +594,31 @@ function _settingsBindWatermarkMultiListeners() {
   wmEl.addEventListener('keydown', function (event) {
     if (event.key === 'Enter') { wmEl.blur(); }
   });
+}
+
+// ── 数据与支持 · 语料导出（V6.8 S5-2：「反哺语料」页撤下后的唯一导出入口，走原 corpus:exportSFT / exportDPO 服务） ──
+function renderCorpusExportSection() {
+  return '<div class="settings-card">' +
+      '<div class="settings-card-header">' + t('语料导出') + '</div>' +
+      '<div class="settings-card-body" id="settingsCorpusExportBody">' +
+        '<div class="settings-row">' +
+          '<div class="settings-label"><span>' + t('导出反哺语料') + '</span><span>' + t('每次云端调用成功会在后台自动积累语料；需要微调本地模型时，在这里导出训练样本文件') + '</span></div>' +
+          '<button class="btn btn-primary btn-sm" id="settingsCorpusExportBtn" ' + gwAction('settings.exportCorpus') + '>' + icon('download', { size: 13 }) + t('导出语料') + '</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+}
+
+function settingsOpenCorpusExport() {
+  // 复用原导出服务的取数与落盘函数（页面脚本 page-audit-center.js 中的 _exportCorpusSFTWithMinScore / DPO）；
+  // 输入框 id 与原弹层一致，由原函数读取最低质量分。
+  var body = '<div class="gw-card" style="padding:14px"><label style="display:block;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('最低质量分（可选）') +
+    '<input id="corpusExportMinScore" class="form-input" type="number" min="0" max="100" step="1" placeholder="' + escapeHtml(t('留空则不按分数过滤')) + '" style="margin-top:6px"></label>' +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + t('已评分但低于阈值的语料不会导出；尚未评分的语料不会被误排除。只有已验证的语料才会进入训练样本。') + '</div></div>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('settings.exportCorpusSft') + '>' + t('导出指令微调样本') + '</button>' +
+    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('settings.exportCorpusDpo') + '>' + t('导出优劣偏好对') + '</button>';
+  showModal(t('导出反哺语料'), body, footer, true);
 }
 
 // ── 演示数据（U2 / V5.1，复用 U1 首启向导的 demo:status/clear 接口） ────────────
@@ -1118,15 +1156,8 @@ async function _renderAiRoutingCard() {
           ' ' + gwAction.on('change', 'settings.routingToolLoopChange') + '> ' +
         t('启用') +
       '</label>' +
-    '</div>' +
-
-
-    // 反哺语料库（快速入口）—— 问题#5：统计面板归位到「保密与审计中心 → 反哺语料」页，
-    // 这里只保留一个跳转入口，不再用左下角 toast 弹出残缺统计。
-    '<div class="settings-row" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">' +
-      '<div class="settings-label"><span>' + t('反哺语料库') + '</span><span>' + t('每次云端调用成功后自动积累') + '</span></div>' +
-      '<button class="btn btn-outline btn-sm" ' + gwAction('settings.goToCorpusStats') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('chart', { size: 13 }) + t('查看语料统计') + '</button>' +
     '</div>';
+    // V6.8 S5-2：「反哺语料」页已撤下（语料照常后台积累），导出入口在「数据与支持 → 语料导出」。
 
   bodyEl.innerHTML =
     '<div class="ai-routing-2col">' +
@@ -1722,8 +1753,11 @@ async function renderDangerZoneTab(tabEl) {
     '<div class="data-panel-head" style="background:rgba(225,29,72,0.08)">' +
       '<div><div class="data-panel-title" style="color:var(--danger);display:flex;align-items:center;gap:6px">' + icon('alert', { size: 15, color: 'var(--danger)' }) + t('危险操作区') + '</div>' +
       '<div class="card-subtitle">' + t('以下操作不可撤销，执行前系统自动创建备份') + '</div></div>' +
+      // V6.8 S5-2：默认折叠，需要时手动展开
+      '<button class="btn btn-outline btn-sm" id="dangerZoneToggleBtn" ' + gwAction('settings.toggleDangerZone') + '>' + (_dangerZoneExpanded ? t('收起') : t('展开')) + '</button>' +
     '</div>' +
-    '<div class="card-body" style="padding:16px">' +
+    (!_dangerZoneExpanded ? '' :
+    '<div class="card-body" id="dangerZoneBody" style="padding:16px">' +
       // 超级密码状态
       '<div class="settings-row" style="padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--border)">' +
         '<div style="display:flex;align-items:center;justify-content:space-between">' +
@@ -1750,7 +1784,7 @@ async function renderDangerZoneTab(tabEl) {
           t('打开一键清库') +
         '</button>' +
       '</div>' +
-    '</div>' +
+    '</div>') +
   '</div>';
   tabEl.innerHTML = html;
 }
@@ -1941,7 +1975,10 @@ gwRegisterActions({
   'settings.routingCallModeChange': function (el) { window._saveRoutingConfig({ call_mode: el.value }); },
   'settings.routingToolLoopChange': function (el) { window._saveRoutingConfig({ tool_loop_enabled: el.checked }); },
   // 原多语句内联：跳转前先设定语料 Tab
-  'settings.goToCorpusStats': function () { auditCenterTab = 'corpus'; switchPage('page-audit-center'); },
+  'settings.toggleDangerZone': function () { _dangerZoneExpanded = !_dangerZoneExpanded; renderDangerZoneTab(document.getElementById('settingsTabContent')); },
+  'settings.exportCorpus': function () { settingsOpenCorpusExport(); },
+  'settings.exportCorpusSft': function () { window._exportCorpusSFTWithMinScore(); },
+  'settings.exportCorpusDpo': function () { window._exportCorpusDPOWithMinScore(); },
 
   // 用户管理
   'settings.createUser': function () { settingsCreateUser(); },

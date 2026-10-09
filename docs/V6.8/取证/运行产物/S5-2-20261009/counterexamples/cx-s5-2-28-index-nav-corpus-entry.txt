@@ -1,0 +1,12 @@
+# cx-s5-2-28-index-nav-corpus-entry
+变异：导航里又出现反哺语料入口
+文件：src/renderer/index.html
+改前[1]：<div class="sidebar sys-sidebar">
+改后[1]：<div class="sidebar sys-sidebar"><!-- 反哺语料 -->
+门 s5-2 退出码：1
+    ✗ ⑤ 设置页不再有通往反哺语料页的跳转入口；导航与命令面板里没有该页
+      导航里不得有反哺语料入口
+  v68-s5-2-settings-groups: 17 通过，1 失败
+预期转红（任一）：⑤ 设置页不再有通往 → 是
+sha256 src/renderer/index.html 改前 9846b496863297596d1903d94384a3050c1ef97928b50fff08770f965ea1f8f9 / 还原后 9846b496863297596d1903d94384a3050c1ef97928b50fff08770f965ea1f8f9
+restored_identical=yes

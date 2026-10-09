@@ -1,0 +1,16 @@
+# cx-s5-2-09-corpus-export-not-in-group
+变异：「数据与支持」组里没有语料导出入口
+文件：src/renderer/pages/page-settings.js
+改前[1]：      { key: 'corpus_export', icon: 'download', label: '语料导出' },⏎
+改后[1]：
+门 s5-2 退出码：1
+    ✗ ① 系统设置六组，组名与顺序固定，管理员视图下每组归属逐项一致
+      Expected values to be strictly deep-equal:
+    ✗ ⑥ 导出入口在「数据与支持」组，单个按钮、未禁用
+      The expression evaluated to a falsy value:
+    ✗ ⑧ 收据：两页亮色截图（PNG、非空）与全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 8 份
+  v68-s5-2-settings-groups: 15 通过，3 失败
+预期转红（任一）：① 系统设置六组 | ⑥ 导出入口 → 是
+sha256 src/renderer/pages/page-settings.js 改前 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1 / 还原后 2698d3326f996aa0405020ef35d5db61629dc6c4ebfa1c3dc5f47d2ff1e4b2f1
+restored_identical=yes

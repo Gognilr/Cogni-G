@@ -1,0 +1,14 @@
+# cx-s5-2-19-audit-corpus-branch-back
+变异：审计页又有了反哺语料的渲染分支
+文件：src/renderer/pages/page-audit-center.js
+改前[1]：  } else if (auditCenterTab === 'prompt') {
+改后[1]：  } else if (auditCenterTab === 'corpus') {⏎    contentHtml = '<div id="corpusStatsPanel"></div>';⏎  } else if (auditCenterTab === 'prompt') {
+门 s5-2 退出码：1
+    ✗ ⑤ 「反哺语料」页不可达：无页签、无渲染分支、未知旧页签回落
+      不得有 corpus 渲染分支
+    ✗ ⑧ 收据：两页亮色截图（PNG、非空）与全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 18 份
+  v68-s5-2-settings-groups: 16 通过，2 失败
+预期转红（任一）：⑤ 「反哺语料」页不可达 → 是
+sha256 src/renderer/pages/page-audit-center.js 改前 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07 / 还原后 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07
+restored_identical=yes

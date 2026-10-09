@@ -1,0 +1,14 @@
+# cx-s5-2-18-audit-group-renamed
+变异：「记录」组改了名
+文件：src/renderer/pages/page-audit-center.js
+改前[1]：{ title: '记录', tabs
+改后[1]：{ title: '日志', tabs
+门 s5-2 退出码：1
+    ✗ ④ 保密与审计分两组：「记录」与「外发与知识配置」，页签归属逐项一致
+      Expected values to be strictly deep-equal:
+    ✗ ⑧ 收据：两页亮色截图（PNG、非空）与全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 17 份
+  v68-s5-2-settings-groups: 16 通过，2 失败
+预期转红（任一）：④ 保密与审计分两组 → 是
+sha256 src/renderer/pages/page-audit-center.js 改前 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07 / 还原后 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07
+restored_identical=yes

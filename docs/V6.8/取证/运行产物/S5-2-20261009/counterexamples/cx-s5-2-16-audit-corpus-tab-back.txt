@@ -1,0 +1,16 @@
+# cx-s5-2-16-audit-corpus-tab-back
+变异：审计页的页签表里又出现了反哺语料
+文件：src/renderer/pages/page-audit-center.js
+改前[1]：['knowledge', '本地知识库']
+改后[1]：['knowledge', '本地知识库'], ['corpus', '反哺语料']
+门 s5-2 退出码：1
+    ✗ ④ 保密与审计分两组：「记录」与「外发与知识配置」，页签归属逐项一致
+      Expected values to be strictly deep-equal:
+    ✗ ⑤ 「反哺语料」页不可达：无页签、无渲染分支、未知旧页签回落
+      页签表里不得有 corpus
+    ✗ ⑧ 收据：两页亮色截图（PNG、非空）与全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 15 份
+  v68-s5-2-settings-groups: 15 通过，3 失败
+预期转红（任一）：④ 保密与审计分两组 | ⑤ 「反哺语料」页不可达 → 是
+sha256 src/renderer/pages/page-audit-center.js 改前 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07 / 还原后 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07
+restored_identical=yes

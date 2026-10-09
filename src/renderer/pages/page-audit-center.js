@@ -2,16 +2,13 @@
 // 保密与审计中心 — 依赖: app.js 核心工具函数
 // ============================================================
 
-// ── 基础 / 高级 分层（降低门槛）──────────────────────────────────────────────
-// 默认只显示保密核心 4 个 Tab（脱敏规则/字段分级矩阵/隐私与外发治理/审计日志）；
-// 微调与提示词工程相关的 4 个（策略模板/提示词模板/本地知识库/反哺语料）收进「高级」后面。
-var _auditAdvancedMode = false;
-var AUDIT_BASIC_TABS = ['rules', 'classification', 'privacy', 'compliance', 'audits'];
-window.auditToggleAdvanced = function() {
-  _auditAdvancedMode = !_auditAdvancedMode;
-  if (!_auditAdvancedMode && AUDIT_BASIC_TABS.indexOf(auditCenterTab) === -1) auditCenterTab = 'rules';
-  renderAuditCenter();
-};
+// ── V6.8 S5-2（R25）：页签按用途分两组，取代原「基础 / 高级」折叠 ─────────────────────────
+// 「记录」：审计日志、合规报告；「外发与知识配置」：脱敏规则、字段分级矩阵、隐私与外发治理、
+// 策略模板、提示词模板、本地知识库。「反哺语料」页已撤下（语料照常后台积累，导出在「系统设置 → 数据与支持」）。
+var AUDIT_TAB_GROUPS = [
+  { title: '记录', tabs: [['audits', '审计日志'], ['compliance', '合规报告']] },
+  { title: '外发与知识配置', tabs: [['rules', '脱敏规则'], ['classification', '字段分级矩阵'], ['privacy', '隐私与外发治理'], ['templates', '策略模板'], ['prompt', '提示词模板'], ['knowledge', '本地知识库']] },
+];
 
 // 操作码中文映射
 // V6.7 D1：审计动作码 → 中文的**唯一事实源**已收口到 src/renderer/human-labels.js。
@@ -122,6 +119,9 @@ function _auditStdTypeLabel(code) {
 async function renderAuditCenter() {
   var el = getPageContentEl();
   if (!el) return;
+  // V6.8 S5-2：页签集合以 AUDIT_TAB_GROUPS 为准；不在其中的旧值（如已撤下的「反哺语料」）回落到脱敏规则
+  var _knownAuditTab = AUDIT_TAB_GROUPS.some(function(g) { return g.tabs.some(function(tb) { return tb[0] === auditCenterTab; }); });
+  if (!_knownAuditTab) auditCenterTab = 'rules';
   await ensureFieldMeta();
   showSkeleton(el, 5);
 
@@ -175,21 +175,12 @@ async function renderAuditCenter() {
   function tabBtn(key, label) {
     return '<div class="audit-tab' + (auditCenterTab === key ? ' active' : '') + '" ' + gwAction('audit.switchTab', key) + '>' + label + '</div>';
   }
-  // #29 重排页签：按职能聚类。基础=保密核心四件套（脱敏规则/分级矩阵/隐私治理/审计日志）；
-  // 高级=微调与提示词工程（策略模板/提示词模板/本地知识库/反哺语料），默认收起。
+  // V6.8 S5-2：页签分两组——「记录」「外发与知识配置」（见 AUDIT_TAB_GROUPS），不再有「高级」折叠。
   var tabBar = '<div class="audit-tabs" style="display:flex;align-items:center;flex-wrap:wrap">' +
-    tabBtn('rules',t('脱敏规则')) +
-    tabBtn('classification',t('字段分级矩阵')) +
-    tabBtn('privacy',t('隐私与外发治理')) +
-    tabBtn('compliance',t('合规报告')) +
-    tabBtn('audits',t('审计日志')) +
-    '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" ' + gwAction('audit.toggleAdvanced') + ' title="' + t('展开/收起策略模板、提示词模板、本地知识库、反哺语料等高级功能') + '">' + (_auditAdvancedMode ? t('收起高级') : t('高级')) + '</button>' +
-    (_auditAdvancedMode ?
-      tabBtn('templates',t('策略模板')) +
-      tabBtn('prompt',t('提示词模板')) +  // 提示词中心并入：模板/版本/Diff
-      tabBtn('knowledge',t('本地知识库')) +
-      tabBtn('corpus',t('反哺语料'))
-      : '') +
+    AUDIT_TAB_GROUPS.map(function(g, gi) {
+      return '<span class="audit-tab-group-title" data-audit-group="' + (gi === 0 ? 'records' : 'config') + '" style="flex-shrink:0;font-size:calc(11px * var(--font-scale));color:var(--text-muted);padding:0 8px 0 ' + (gi === 0 ? '0' : '18px') + '">' + t(g.title) + '</span>' +
+        g.tabs.map(function(tb) { return tabBtn(tb[0], t(tb[1])); }).join('');
+    }).join('') +
   '</div>';
 
   var contentHtml = '';
@@ -332,34 +323,6 @@ async function renderAuditCenter() {
       '<div id="knowledgeDocsTableWrapper"><div class="loading"><div class="spinner"></div></div></div>' +
     '</div>';
 
-  } else if (auditCenterTab === 'corpus') {
-    // Phase 8 Stage 3 · 8.8/8.9/8.10 反哺语料库管理
-    contentHtml = '<div class="card audit-tab-content">' +
-      '<div class="card-header">' +
-        '<div>' +
-          '<div class="card-subtitle">' + t('每次云端调用成功自动积累，用于本地模型迭代（检索范例 / 示例库 / 指令微调样本 / 优劣偏好对）。') + '</div>' +
-        '</div>' +
-        '<div style="display:flex;gap:8px">' +
-          '<button class="btn btn-outline btn-sm" ' + gwAction('audit.loadCorpusStats') + '>' + t('刷新统计') + '</button>' +
-          '<button class="btn btn-outline btn-sm" ' + gwAction('audit.recalcCorpusQualityScores') + '>' + t('重算评分') + '</button>' +
-          '<button class="btn btn-primary btn-sm" ' + gwAction('audit.showCorpusExportModal', 'sft') + '>' + t('导出指令微调样本') + '</button>' +
-          '<button class="btn btn-primary btn-sm" ' + gwAction('audit.showCorpusExportModal', 'dpo') + '>' + t('导出优劣偏好对') + '</button>' +
-        '</div>' +
-      '</div>' +
-      // 问题#14⑤：明确"在哪导出训练集 + 怎么用"的使用流程说明
-      '<div style="margin:4px 0 14px;padding:12px 14px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;font-size:calc(12px * var(--font-scale));line-height:1.8;color:var(--text-secondary)">' +
-        '<div style="font-weight:600;color:var(--text-primary);margin-bottom:4px">' + t('使用流程') + '</div>' +
-        t('① 云端大模型每次分析成功 → 自动入库为一条语料；') + '<br>' +
-        t('② 在下方列表点条目「验证」按钮，把高质量语料标记为 ') + '<code>validated=1</code>' + t('（只有已验证的语料才会进入训练集，保证质量）；') + '<br>' +
-        t('③ 点右上角「导出指令微调样本/优劣偏好对」→ 生成 .jsonl 文件；') + '<br>' +
-        t('④ 按 ') + '<code>docs/reference/FINETUNE_RUNBOOK.md</code>' + t(' 用导出的训练集微调本地模型，在「系统设置 › 模型配置」热插拔切换迭代后的本地模型。') +
-      '</div>' +
-      '<div id="corpusFlywheelPanel" style="margin-bottom:16px"><div class="loading"><div class="spinner"></div></div></div>' +
-      '<div id="corpusStatsPanel" style="margin-bottom:16px"><div class="loading"><div class="spinner"></div></div></div>' +
-      '<div id="corpusQualityConfigPanel" class="gw-card" style="margin-bottom:16px;padding:14px"><div class="loading"><div class="spinner"></div></div></div>' +
-      '<div id="corpusListPanel"></div>' +
-    '</div>';
-
   } else if (auditCenterTab === 'prompt') {
     // 提示词中心并入：模板列表 + 版本 + Diff（自带 card 与高度，无需 audit-tab-content 外壳）
     contentHtml = buildPromptCenterPaneHtml();
@@ -426,10 +389,6 @@ async function renderAuditCenter() {
     window.AuditCompliance.initDefaults();
   }
 
-  // Phase 8 Stage 3: 反哺语料库
-  if (auditCenterTab === 'corpus') {
-    _loadCorpusStats();
-  }
   // Q1: 本地知识库
   if (auditCenterTab === 'knowledge') {
     _loadKnowledgeDocs();
@@ -2512,7 +2471,6 @@ window.deleteKnowledgeDoc = async function(docUuid) {
 window['getPageState_page-audit-center'] = function() {
   return {
     tab: auditCenterTab,
-    advanced: _auditAdvancedMode,
     clsFilter: _clsFilter,
     desenPage: _desenPage,
     desenFilterPLevel: _desenFilterPLevel,
@@ -2522,8 +2480,8 @@ window['getPageState_page-audit-center'] = function() {
 };
 window['applyPageState_page-audit-center'] = function(s) {
   if (!s) return;
-  if (s.tab) auditCenterTab = s.tab;
-  if (s.advanced) _auditAdvancedMode = true;
+  // 旧状态里的「反哺语料」页已撤下，回落到脱敏规则
+  if (s.tab) auditCenterTab = (s.tab === 'corpus') ? 'rules' : s.tab;
   if (s.clsFilter) _clsFilter = s.clsFilter;
   if (s.desenPage > 1) _desenPage = s.desenPage;
   if (s.desenFilterPLevel) _desenFilterPLevel = s.desenFilterPLevel;
@@ -2542,7 +2500,6 @@ gwRegisterActions({
   'audit.switchLogSubTab': function (key) {
     auditLogSubTab = key; auditLogPage = 1; auditOpLogPage = 1; renderAuditCenter();
   },
-  'audit.toggleAdvanced': function () { auditToggleAdvanced(); },
   'audit.renderCenter': function () { renderAuditCenter(); },
   'audit.closeModal': function () { closeModal(); },
 

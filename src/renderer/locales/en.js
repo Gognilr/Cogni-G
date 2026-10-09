@@ -11194,4 +11194,17 @@ window.__I18N_EN = {
   "在办任务 {n}": "Tasks in progress: {n}",
   "仅显示最近 {n} 条": "Showing the latest {n} only",
   "点击查看能力就绪度详情": "Click to see capability readiness details",
+  // V6.8 S5-2：系统设置六组 / 保密与审计两组 / 语料导出入口
+  "记录": "Records",
+  "外发与知识配置": "Outbound & knowledge setup",
+  "许可证与账户": "License & accounts",
+  "大模型与路由": "Models & routing",
+  "数据与备份": "Data & backup",
+  "数据与支持": "Data & support",
+  "语料导出": "Corpus export",
+  "导出反哺语料": "Export feedback corpus",
+  "导出语料": "Export corpus",
+  "展开": "Expand",
+  "每次云端调用成功会在后台自动积累语料；需要微调本地模型时，在这里导出训练样本文件": "A corpus entry is collected in the background after every successful cloud call; export training samples here when you want to fine-tune the local model",
+  "已评分但低于阈值的语料不会导出；尚未评分的语料不会被误排除。只有已验证的语料才会进入训练样本。": "Scored entries below the threshold are not exported; unscored entries are not excluded by mistake. Only validated entries enter the training samples.",
 };

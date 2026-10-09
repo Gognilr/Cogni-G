@@ -1,0 +1,12 @@
+# cx-s5-2-23-audit-state-restore-corpus
+变异：恢复页面状态时旧的 corpus 页签不回落
+文件：src/renderer/pages/page-audit-center.js
+改前[1]：auditCenterTab = (s.tab === 'corpus') ? 'rules' : s.tab;
+改后[1]：auditCenterTab = s.tab;
+门 s5-2 退出码：1
+    ✗ ⑤ 「反哺语料」页不可达：无页签、无渲染分支、未知旧页签回落
+      恢复页面状态时 corpus 要回落
+  v68-s5-2-settings-groups: 17 通过，1 失败
+预期转红（任一）：⑤ 「反哺语料」页不可达 → 是
+sha256 src/renderer/pages/page-audit-center.js 改前 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07 / 还原后 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07
+restored_identical=yes

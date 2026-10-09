@@ -1,0 +1,12 @@
+# cx-s5-2-26-audit-export-skips-service
+变异：导出不再走原服务 corpus.exportSFT
+文件：src/renderer/pages/page-audit-center.js
+改前[1]：var r = await window.api.corpus.exportSFT(minScore);
+改后[1]：var r = { ok: true, data: { path: '', count: 0 } };
+门 s5-2 退出码：1
+    ✗ ⑥ 点按钮打开导出弹层；两个导出按钮最终调用原服务 corpus.exportSFT / exportDPO 并带上最低质量分
+      Expected values to be strictly deep-equal:
+  v68-s5-2-settings-groups: 17 通过，1 失败
+预期转红（任一）：⑥ 点按钮打开导出弹层 → 是
+sha256 src/renderer/pages/page-audit-center.js 改前 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07 / 还原后 5d33d7a7421196942700ee9fceee8a27178a1ef8fed58c0996447fa092b98f07
+restored_identical=yes
