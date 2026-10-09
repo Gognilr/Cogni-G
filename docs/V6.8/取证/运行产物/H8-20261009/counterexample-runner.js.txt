@@ -19,10 +19,10 @@ const DET = ['src/services/steady-state-detector.ts', 'dist/services/steady-stat
 
 const MUTATIONS = [
   { id: 'cx-h8-01-penalty-scale-halved', files: DET, build: true,
-    edits: [{ from: 'export const PELT_PENALTY_SCALE = 1.5;', to: 'export const PELT_PENALTY_SCALE = 0.5;' }],
+    edits: [{ from: 'export const PELT_PENALTY_SCALE = 1.3;', to: 'export const PELT_PENALTY_SCALE = 0.5;' }],
     expectRed: ['H8-1', 'H8-2'], why: '惩罚项降到半个 BIC：白噪声假变点率回升到远超上限' },
   { id: 'cx-h8-02-penalty-scale-killed-power', files: DET, build: true,
-    edits: [{ from: 'export const PELT_PENALTY_SCALE = 1.5;', to: 'export const PELT_PENALTY_SCALE = 40;' }],
+    edits: [{ from: 'export const PELT_PENALTY_SCALE = 1.3;', to: 'export const PELT_PENALTY_SCALE = 40;' }],
     expectRed: ['H8-3'], why: '靠把惩罚项罚死换低误报：已知台阶检出率崩塌' },
   { id: 'cx-h8-03-flatline-floor-removed', files: DET, build: true,
     edits: [{ from: '    if (!(sigma > sigmaFloor)) return [];' + String.fromCharCode(10) + '  }', to: '  }' }],

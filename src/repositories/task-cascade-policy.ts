@@ -130,6 +130,8 @@ export const TASK_RELATION_LABELS: Record<string, string> = {
   golden_batches: '黄金批次标记',
   // 放大推演任务的来源档案（任务级联删除时随任务一起走）
   scaleup_deduction_tasks: '放大推演档案',
+  // V6.8 H14：待确认经验草稿台账（来源任务删除时随任务一起走）
+  experience_drafts: '待确认经验草稿',
   // ── 外发与审计 ──
   external_call_audits: '外发调用审计',
   outbound_security_audits: '外发安全审计',
