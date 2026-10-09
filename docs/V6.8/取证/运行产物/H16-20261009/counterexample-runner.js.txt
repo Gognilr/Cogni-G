@@ -1,0 +1,326 @@
+// H16 变异反例执行器：改源码 →（TS 则编译）→ 跑新门 → 记录红在哪条 → 逐字节还原 →（TS 则再编译）→ 校验源文件与 dist 均还原。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀]
+// 沿用 S6-1 / S6-2 执行器写法：锚点里的换行按目标文件行尾自适配；每个变异只在一次运行内存在，跑完立刻还原。
+// 说明：2026-10-09 负责人裁定本项实现阶段只写不跑，反例由统一阶段的复核方批量执行；本文件即执行器 + mutations 清单。
+// 逐条预期：expectRed 里的任一子串出现在门输出的某条 ✗ 行里，才算「红在预期位置」。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const GATE = { cmd: ELECTRON, args: ['--no-sandbox', 'test/v68-h16-graph-boundary-editors.js'] };
+
+const SVC = ['src/services/graph-boundary-edit-service.ts', 'dist/services/graph-boundary-edit-service.js'];
+const IPC = ['src/main/ipc/graph.ts', 'dist/main/ipc/graph.js'];
+const CARD = ['src/services/parameter-boundary-card-service.ts', 'dist/services/parameter-boundary-card-service.js'];
+const CONF = ['src/services/boundary-conflict-service.ts', 'dist/services/boundary-conflict-service.js'];
+const BE = 'src/renderer/pages/process-graph/boundary-editors.js';
+const RC = 'src/renderer/pages/page-rules-center.js';
+const PG = 'src/renderer/pages/page-process-graph.js';
+const APP = 'src/renderer/app.js';
+const CSS = 'src/renderer/styles.css';
+const EN = 'src/renderer/locales/en.js';
+const LABELS = 'src/renderer/human-labels.js';
+const PKG = 'package.json';
+
+const MUTATIONS = [
+  // ── 服务：节点物理约束校验 ──
+  { id: 'cx-h16-01-equal-bounds-allowed', files: SVC, build: true,
+    edits: [{ from: "if (lo >= hi) throw new BoundaryEditError('BOUNDS_INVERTED', `「${label}」的下限必须小于上限`);", to: "if (lo > hi) throw new BoundaryEditError('BOUNDS_INVERTED', `「${label}」的下限必须小于上限`);" }],
+    expectRed: ['③ 节点：上下限颠倒'], why: '上下限相等被放行（与编译器 lower>=upper 的口径不一致）' },
+  { id: 'cx-h16-02-inverted-bounds-allowed', files: SVC, build: true,
+    edits: [{ from: "if (lo >= hi) throw new BoundaryEditError('BOUNDS_INVERTED', `「${label}」的下限必须小于上限`);", to: "if ((false as boolean) && lo >= hi) throw new BoundaryEditError('BOUNDS_INVERTED', `「${label}」的下限必须小于上限`);" }],
+    expectRed: ['③ 节点：上下限颠倒'], why: '节点物理约束上下限颠倒不拒绝' },
+  { id: 'cx-h16-03-non-number-allowed', files: SVC, build: true,
+    edits: [
+      { from: "if (!isFiniteNumber(lo) || !isFiniteNumber(hi)) throw new BoundaryEditError('NOT_A_NUMBER'", to: "if (lo === undefined || hi === undefined) throw new BoundaryEditError('NOT_A_NUMBER'" },
+      { from: "if (lo >= hi) throw new BoundaryEditError('BOUNDS_INVERTED', `「${label}」的下限必须小于上限`);", to: "if ((lo as number) >= (hi as number)) throw new BoundaryEditError('BOUNDS_INVERTED', `「${label}」的下限必须小于上限`);" },
+    ],
+    expectRed: ['③ 节点：非数值'], why: '文字 / 数字文本 / null 当作上下限被放行' },
+  { id: 'cx-h16-04-node-unit-mismatch-allowed', files: SVC, build: true,
+    edits: [{ from: "if (ref && normalizeUnitCode(ref) !== normalizeUnitCode(unit)) {\n          throw new BoundaryEditError('UNIT_MISMATCH', `「${label}」", to: "if ((false as boolean) && ref && normalizeUnitCode(ref) !== normalizeUnitCode(unit)) {\n          throw new BoundaryEditError('UNIT_MISMATCH', `「${label}」" }],
+    expectRed: ['③ 节点：单位与字段登记单位不符'], why: '节点约束的单位与字段登记单位不一致被放行' },
+  { id: 'cx-h16-05-node-unit-unknown-allowed', files: SVC, build: true,
+    edits: [{ from: "if (!unitKnown(db, unit, field)) throw new BoundaryEditError('UNIT_UNKNOWN', `「${label}」", to: "if ((false as boolean) && !unitKnown(db, unit, field)) throw new BoundaryEditError('UNIT_UNKNOWN', `「${label}」" }],
+    expectRed: ['③ 节点：单位与字段登记单位不符'], why: '不在单位字典里的单位被放行' },
+  { id: 'cx-h16-06-unknown-field-allowed', files: SVC, build: true,
+    edits: [{ from: "if (!field && !isTopLevelRangeKey) throw", to: "if ((false as boolean) && !field && !isTopLevelRangeKey) throw" }],
+    expectRed: ['③ 节点：未知参数'], why: '字段字典里没有的参数也能写进设备约束' },
+  { id: 'cx-h16-07-array-accepted-as-object', files: SVC, build: true,
+    edits: [
+      { from: "if (!isPlainObject(parsed)) throw new BoundaryEditError('NOT_AN_OBJECT', `${what}必须是「名称 → 内容」的结构`);\n  return parsed;", to: "if (typeof parsed !== 'object') throw new BoundaryEditError('NOT_AN_OBJECT', `${what}必须是「名称 → 内容」的结构`);\n  return parsed as Record<string, unknown>;" },
+    ],
+    expectRed: ['③ 节点：未知参数', '③ 连线：其它设计参数'], why: '数组被当成结构放行（节点约束 / 其它设计参数）' },
+  { id: 'cx-h16-08-invalid-json-swallowed', files: SVC, build: true,
+    edits: [{ from: "catch { throw new BoundaryEditError('INVALID_JSON', `${what}不是合法的结构，无法保存`); }", to: "catch { return null; }" }],
+    expectRed: ['③ 节点：未知参数', '③ 连线：其它设计参数'], why: '坏文本被吞掉并当作清空（静默抹掉原有约束）' },
+  { id: 'cx-h16-09-validate-all-items', files: SVC, build: true,
+    edits: [{ from: "    if (!changed) continue;\n", to: "" }],
+    expectRed: ['④ 老数据不拦无关保存'], why: '连没碰的老项也校验，老数据让无关保存被拦住' },
+  { id: 'cx-h16-10-validate-nothing', files: SVC, build: true,
+    edits: [{ from: "const changed = JSON.stringify(value) !== JSON.stringify(previous[key]);", to: "const changed = false;" }],
+    expectRed: ['③ 节点：上下限颠倒'], why: '一律视为未改动，节点约束完全不校验' },
+  { id: 'cx-h16-11-top-level-bounds-unchecked', files: SVC, build: true,
+    edits: [{ from: "if (isFiniteNumber(loTop) && isFiniteNumber(hiTop) && loTop >= hiTop) {", to: "if ((false as boolean) && isFiniteNumber(loTop) && isFiniteNumber(hiTop) && loTop >= hiTop) {" }],
+    expectRed: ['③ 节点：上下限颠倒'], why: '设备自身的顶层上下限颠倒不校验' },
+  // ── 服务：连线设计参数校验 ──
+  { id: 'cx-h16-12-negative-pressure-allowed', files: SVC, build: true,
+    edits: [{ from: "v < 0) throw new BoundaryEditError('OUT_OF_RANGE', '设计压力不能为负数');", to: "v < -1e9) throw new BoundaryEditError('OUT_OF_RANGE', '设计压力不能为负数');" }],
+    expectRed: ['③ 连线：非数值'], why: '负设计压力被放行' },
+  { id: 'cx-h16-13-below-absolute-zero-allowed', files: SVC, build: true,
+    edits: [{ from: "v < -273.15) throw", to: "v < -2730.15) throw" }],
+    expectRed: ['③ 连线：非数值'], why: '绝对零度以下的设计温度被放行' },
+  { id: 'cx-h16-14-negative-flow-allowed', files: SVC, build: true,
+    edits: [{ from: "v < 0) throw new BoundaryEditError('OUT_OF_RANGE', '设计流量不能为负数');", to: "v < -1e9) throw new BoundaryEditError('OUT_OF_RANGE', '设计流量不能为负数');" }],
+    expectRed: ['③ 连线：非数值'], why: '负设计流量被放行' },
+  { id: 'cx-h16-15-edge-non-number-allowed', files: SVC, build: true,
+    edits: [{ from: "if (!isFiniteNumber(value)) throw new BoundaryEditError('NOT_A_NUMBER', `${label}必须是数值`);\n  return value;", to: "return value as number;" }],
+    expectRed: ['③ 连线：非数值'], why: '设计压力 / 温度 / 流量填文字或数字文本被放行' },
+  { id: 'cx-h16-16-flow-without-unit-allowed', files: SVC, build: true,
+    edits: [{ from: "if (quantity !== null && quantity !== undefined && !unit) throw", to: "if ((false as boolean) && quantity !== null && quantity !== undefined && !unit) throw" }],
+    expectRed: ['③ 连线：有流量没单位'], why: '有设计流量却没有流量单位被放行' },
+  { id: 'cx-h16-17-edge-unit-mismatch-allowed', files: SVC, build: true,
+    edits: [{ from: "if (ref && normalizeUnitCode(ref) !== normalizeUnitCode(unit)) {\n        throw new BoundaryEditError('UNIT_MISMATCH', `流量单位应为", to: "if ((false as boolean) && ref && normalizeUnitCode(ref) !== normalizeUnitCode(unit)) {\n        throw new BoundaryEditError('UNIT_MISMATCH', `流量单位应为" }],
+    expectRed: ['③ 连线：有流量没单位'], why: '流量单位与绑定的流量字段不一致被放行' },
+  { id: 'cx-h16-18-edge-unit-unknown-allowed', files: SVC, build: true,
+    edits: [{ from: "if (!unitKnown(db, unit, field)) throw new BoundaryEditError('UNIT_UNKNOWN', `流量单位", to: "if ((false as boolean) && !unitKnown(db, unit, field)) throw new BoundaryEditError('UNIT_UNKNOWN', `流量单位" }],
+    expectRed: ['③ 连线：有流量没单位', '③ 连线：其它设计参数'], why: '不在字典里的流量单位被放行' },
+  { id: 'cx-h16-19-unit-only-edit-skips-check', files: SVC, build: true,
+    edits: [{ from: "const touchesFlow = params.flowQuantity !== undefined || params.flowUnit !== undefined;", to: "const touchesFlow = params.flowQuantity !== undefined;" }],
+    expectRed: ['③ 连线：有流量没单位'], why: '只改流量单位时不核对单位一致' },
+  { id: 'cx-h16-20-design-params-unvalidated', files: SVC, build: true,
+    edits: [{ from: "const parsed = parseObjectJson(params.designParamsJson, '其它设计参数');", to: "const parsed = null as Record<string, unknown> | null;" }],
+    expectRed: ['③ 连线：其它设计参数', '② 连线设计参数'], why: '其它设计参数不校验（并且被静默丢弃）' },
+  { id: 'cx-h16-21-medium-length-unchecked', files: SVC, build: true,
+    edits: [{ from: "if (m && m.length > 64)", to: "if (m && m.length > 6400)" }],
+    expectRed: ['③ 连线：其它设计参数'], why: '介质名称长度不限' },
+  // ── 服务：留痕与原子性 ──
+  { id: 'cx-h16-22-node-no-change-record', files: SVC, build: true,
+    edits: [{ from: "if (before !== after) {", to: "if (before !== after && (false as boolean)) {" }],
+    expectRed: ['① 节点物理约束：增'], why: '节点物理约束改了不补记修改记录与审计' },
+  { id: 'cx-h16-23-node-audit-code-wrong', files: SVC, build: true,
+    edits: [{ from: "action_code: 'GRAPH_NODE_CONSTRAINTS_UPDATED'", to: "action_code: 'GRAPH_NODE_CONSTRAINTS_UPDATEDX'" }],
+    expectRed: ['① 节点物理约束：增'], why: '审计动作名不对，按动作名查不到' },
+  { id: 'cx-h16-24-edge-change-key-wrong', files: SVC, build: true,
+    edits: [{ from: "`graph_edge|${edgeId}|design_params`", to: "`graph_edge|${edgeId}|design`" }],
+    expectRed: ['② 连线设计参数：增'], why: '连线修改记录的目标键不是约定值' },
+  { id: 'cx-h16-25-edge-audit-code-wrong', files: SVC, build: true,
+    edits: [{ from: "action_code: 'GRAPH_EDGE_DESIGN_UPDATED'", to: "action_code: 'GRAPH_EDGE_DESIGN_UPDATEDX'" }],
+    expectRed: ['② 连线设计参数：增'], why: '连线审计动作名不对' },
+  { id: 'cx-h16-26-trace-failure-swallowed', files: SVC, build: true,
+    edits: [{ from: "configurationChangeSetService.registerAutoApplied(\n            'GRAPH_REVISION', `graph_node|${nodeId}|physical_constraints`,\n            { physical_constraints_json: before }, { physical_constraints_json: after }, actor,\n          );", to: "try { configurationChangeSetService.registerAutoApplied(\n            'GRAPH_REVISION', `graph_node|${nodeId}|physical_constraints`,\n            { physical_constraints_json: before }, { physical_constraints_json: after }, actor,\n          ); } catch { /* 吞掉 */ }" }],
+    expectRed: ['④ 留痕失败则主写入连带回滚'], why: '留痕失败被吞，主写入照样提交（审计黑洞）' },
+  { id: 'cx-h16-27-always-touched', files: SVC, build: true,
+    edits: [{ from: "const touched = hasNodeConstraintChange(params);", to: "const touched = true;" }],
+    expectRed: ['① 原样保存不留痕', '① 节点物理约束：增'], why: '改名称等无关字段也当作改了物理约束（并把约束清空）' },
+  { id: 'cx-h16-28-pressure-key-not-routed', files: SVC, build: true,
+    edits: [{ from: "export const EDGE_DESIGN_KEYS = ['medium', 'designPressure', ", to: "export const EDGE_DESIGN_KEYS = ['medium', " }],
+    expectRed: ['② 连线设计参数', '③ 连线：非数值'], why: '只改设计压力时不进校验与留痕' },
+  // ── IPC 接线 ──
+  { id: 'cx-h16-29-update-node-bypasses-service', files: IPC, build: true,
+    edits: [{ from: "const updated = graphBoundaryEditService.updateNode(nodeId, params ?? {}, boundaryActor());", to: "const updated = graphRepository.updateNode(nodeId, params ?? {});" }],
+    expectRed: ['① 节点物理约束：增', '④ 不存在 / 已删除的目标'], why: 'graph:updateNode 绕过边界编辑服务（无校验无留痕）' },
+  { id: 'cx-h16-30-update-edge-bypasses-service', files: IPC, build: true,
+    edits: [{ from: "const updated = graphBoundaryEditService.updateEdge(edgeId, params ?? {}, boundaryActor());", to: "const updated = graphRepository.updateEdge(edgeId, params ?? {});" }],
+    expectRed: ['② 连线设计参数：增', '④ 不存在 / 已删除的目标'], why: 'graph:updateEdge 绕过边界编辑服务' },
+  { id: 'cx-h16-31-node-error-code-lost', files: IPC, build: true,
+    edits: [{ from: "      if (e instanceof BoundaryEditError) return ipcErr(e.code, e.message);\n      return ipcErr('DB_ERROR', (e as Error).message);\n    }\n  });\n\n  ipcMain.handle('graph:deleteNode'", to: "      return ipcErr('DB_ERROR', (e as Error).message);\n    }\n  });\n\n  ipcMain.handle('graph:deleteNode'" }],
+    expectRed: ['③ 节点：上下限颠倒'], why: '节点校验被拒时原因码丢成 DB_ERROR' },
+  { id: 'cx-h16-32-edge-error-code-lost', files: IPC, build: true,
+    edits: [{ from: "      if (e instanceof BoundaryEditError) return ipcErr(e.code, e.message);\n      return ipcErr('DB_ERROR', (e as Error).message);\n    }\n  });\n\n  ipcMain.handle('graph:deleteEdge'", to: "      return ipcErr('DB_ERROR', (e as Error).message);\n    }\n  });\n\n  ipcMain.handle('graph:deleteEdge'" }],
+    expectRed: ['③ 连线：非数值'], why: '连线校验被拒时原因码丢成 DB_ERROR' },
+  { id: 'cx-h16-33-actor-hardcoded', files: IPC, build: true,
+    edits: [{ from: "return user.display_name || user.username || '系统';", to: "return '系统';" }],
+    expectRed: ['① 节点物理约束：增'], why: '修改记录与审计署名不取认证会话' },
+  // ── 读取方：卡片 / 矛盾检查 ──
+  { id: 'cx-h16-34-card-node-focus-missing', files: CARD, build: true,
+    edits: [{ from: "editor: { kind: 'graph_node', node_id: nodeId, focus: 'node_constraints' },", to: "editor: { kind: 'graph_node', node_id: nodeId },\n" }],
+    expectRed: ['⑥ 卡片编辑器指向'], why: '参数边界卡的设备物理约束不带直达指向' },
+  { id: 'cx-h16-35-card-edge-id-missing', files: CARD, build: true,
+    edits: [{ from: "focus: 'edge_design', edge_id: edge.edge_id },\n        edge: {", to: "focus: 'edge_design' },\n        edge: {" }],
+    expectRed: ['⑥ 卡片编辑器指向'], why: '参数边界卡的连线设计参数不带 edge_id' },
+  { id: 'cx-h16-36-conflict-node-check-removed', files: CONF, build: true,
+    edits: [{ from: "if (tableExists(db, 'cp_graph_nodes')) {", to: "if ((false as boolean) && tableExists(db, 'cp_graph_nodes')) {" }],
+    expectRed: ['⑤ 矛盾检查'], why: '矛盾检查不再检查节点物理约束' },
+  { id: 'cx-h16-37-conflict-inverted-unreported', files: CONF, build: true,
+    edits: [{ from: "if (r.lo !== null && r.hi !== null && r.lo >= r.hi) {", to: "if ((false as boolean) && r.lo !== null && r.hi !== null && r.lo >= r.hi) {" }],
+    expectRed: ['⑤ 矛盾检查'], why: '节点工作范围颠倒不报' },
+  { id: 'cx-h16-38-conflict-lower-side-ignored', files: CONF, build: true,
+    edits: [{ from: "const loOut = outside(r.lo, limit.min_value, limit.max_value);", to: "const loOut = false;" }],
+    expectRed: ['⑤ 矛盾检查'], why: '节点工作范围下端越界不报（side 判错）' },
+  { id: 'cx-h16-39-conflict-node-editor-no-focus', files: CONF, build: true,
+    edits: [{ from: "const nodeEditor: BoundaryEditor = { kind: 'graph_node', node_id: node.node_id, focus: 'node_constraints' };", to: "const nodeEditor: BoundaryEditor = { kind: 'graph_node', node_id: node.node_id };" }],
+    expectRed: ['⑤ 矛盾检查'], why: '节点工作范围矛盾的「在哪里改」不带直达指向' },
+  { id: 'cx-h16-40-conflict-edge-id-missing', files: CONF, build: true,
+    edits: [{ from: "focus: 'edge_design', edge_id: e.edge_id },", to: "focus: 'edge_design' }," }],
+    expectRed: ['⑥ 卡片编辑器指向'], why: '连线流量单位矛盾的「在哪里改」不带 edge_id' },
+  // ── 规则页 ──
+  { id: 'cx-h16-41-pending-never-set', file: RC,
+    edits: [{ from: "window._pgPendingBoundaryEdit = editor.focus ? {", to: "window._pgPendingBoundaryEdit = false ? {" }],
+    expectRed: ['⑥ 规则页「在哪里改」'], why: '「在哪里改」不留工艺组态待办' },
+  { id: 'cx-h16-42-pending-edge-id-dropped', file: RC,
+    edits: [{ from: "edgeId: editor.edge_id || null }", to: "edgeId: null }" }],
+    expectRed: ['⑥ 规则页「在哪里改」'], why: '待办里丢了连线 id' },
+  { id: 'cx-h16-43-hint-not-distinguished', file: RC,
+    edits: [{ from: "editor.focus === 'edge_design' ? t('在工艺组态里修改这条连线的设计参数')", to: "editor.focus === 'edge_designx' ? t('在工艺组态里修改这条连线的设计参数')" }],
+    expectRed: ['⑥ 规则页「在哪里改」'], why: '两类「在哪里改」提示语不区分' },
+  { id: 'cx-h16-44-conflict-text-fallback', file: RC,
+    edits: [{ from: "if (c.subject === 'node_workspace') return t('设备「{rule}」给「{name}」设的工作范围上限", to: "if (false) return t('设备「{rule}」给「{name}」设的工作范围上限" }],
+    expectRed: ['⑥ 矛盾提示文案'], why: '节点工作范围颠倒按字段安全范围的话术显示（设备名丢了）' },
+  // ── 编辑器模块 ──
+  { id: 'cx-h16-45-unit-values-internal-code', file: BE,
+    edits: [{ from: "out.push({ unit_code: label, label: label });", to: "out.push({ unit_code: String(u.unit_code), label: label });" }],
+    expectRed: ['⑦ 节点编辑器'], why: '单位下拉的取值是字典内部归一码而不是人看得懂的符号' },
+  { id: 'cx-h16-46-field-code-shown', file: BE,
+    edits: [{ from: "escapeHtml((f.field_name || f.field_code) + (f.unit ? '（' + f.unit + '）' : ''))", to: "escapeHtml(f.field_code + (f.unit ? '（' + f.unit + '）' : ''))" }],
+    expectRed: ['⑦ 节点编辑器'], why: '参数下拉直接显示字段编码' },
+  { id: 'cx-h16-47-field-name-unescaped', file: BE,
+    edits: [{ from: "escapeHtml((f.field_name || f.field_code) + (f.unit ? '（' + f.unit + '）' : ''))", to: "((f.field_name || f.field_code) + (f.unit ? '（' + f.unit + '）' : ''))" }],
+    expectRed: ['⑦ 节点编辑器'], why: '参数名未转义（XSS）' },
+  { id: 'cx-h16-48-medium-unescaped', file: BE,
+    edits: [{ from: "value=\"' + escapeHtml(edge.medium || '') + '\">", to: "value=\"' + (edge.medium || '') + '\">" }],
+    expectRed: ['⑦ 连线编辑器'], why: '介质名称未转义（XSS）' },
+  { id: 'cx-h16-49-client-inverted-not-blocked', file: BE,
+    edits: [{ from: "if (lo.value >= hi.value) {", to: "if (false) {" }],
+    expectRed: ['⑦ 节点保存'], why: '前端不拦上下限颠倒' },
+  { id: 'cx-h16-50-no-token-still-saves', file: BE,
+    edits: [{ from: "if (!token) { showToast(t('需要二次验证才能保存设备物理约束'), 'error'); return; }", to: "" }],
+    expectRed: ['⑦ 节点保存'], why: '没有二次验证令牌也调用写通道' },
+  { id: 'cx-h16-51-duplicate-field-allowed', file: BE,
+    edits: [{ from: "if (seen[r.field]) {", to: "if (false) {" }],
+    expectRed: ['⑦ 节点保存'], why: '同一个参数设置两项不拦' },
+  { id: 'cx-h16-52-default-unit-not-applied', file: BE,
+    edits: [{ from: "if (row && f && f.unit) row.unit = String(f.unit);", to: "" }],
+    expectRed: ['⑦ 选参数后单位默认'], why: '选参数后单位不带出该参数登记的单位' },
+  { id: 'cx-h16-53-other-keys-dropped', file: BE,
+    edits: [{ from: "Object.keys(st.other).forEach(function (k) { if (!Object.prototype.hasOwnProperty.call(obj, k)) obj[k] = st.other[k]; });", to: "" }],
+    expectRed: ['⑦ 保存时按原样保留'], why: '保存时丢掉编辑器之外的设备约束内容' },
+  { id: 'cx-h16-54-nested-extra-dropped', file: BE,
+    edits: [{ from: "Object.keys(st.extraKept).forEach(function (k) { if (!Object.prototype.hasOwnProperty.call(extraObj, k)) extraObj[k] = st.extraKept[k]; });", to: "" }],
+    expectRed: ['⑦ 连线保存'], why: '保存时丢掉嵌套的其它设计参数' },
+  { id: 'cx-h16-55-flow-unit-not-required-client', file: BE,
+    edits: [{ from: "if (flow.value != null && !flowUnit) {", to: "if (false) {" }],
+    expectRed: ['⑦ 连线保存'], why: '前端不拦有流量没单位' },
+  { id: 'cx-h16-56-edge-number-not-checked-client', file: BE,
+    edits: [{ from: "if (p.bad) { showToast(t('{name}必须是数值', { name: label }), 'error'); return { fail: true }; }", to: "" }],
+    expectRed: ['⑦ 连线保存'], why: '前端不拦非数值' },
+  { id: 'cx-h16-57-labels-not-refreshed', file: BE,
+    edits: [{ from: "if (e.edge_id === st.edgeId && cell) cell.setLabels(", to: "if (false && e.edge_id === st.edgeId && cell) cell.setLabels(" }],
+    expectRed: ['⑦ 连线保存'], why: '保存后连线标签不就地刷新' },
+  { id: 'cx-h16-58-pending-not-cleared', file: BE,
+    edits: [{ from: "  window._pgPendingBoundaryEdit = null;\n  try {", to: "  try {" }],
+    expectRed: ['⑥ 工艺组态消费待办'], why: '待办用后不清空' },
+  { id: 'cx-h16-59-edge-focus-opens-node-editor', file: BE,
+    edits: [{ from: "if (pending.focus === 'edge_design' && pending.edgeId) await pgbOpenEdgeDesign(pending.edgeId);", to: "if (pending.focus === 'edge_design' && pending.edgeId) await pgbOpenNodeConstraints(pending.nodeId);" }],
+    expectRed: ['⑥ 工艺组态消费待办'], why: '连线待办打开成设备编辑器' },
+  { id: 'cx-h16-60-process-not-switched', file: BE,
+    edits: [{ from: "      await pgOnProcessFilterChange(wantProcess);\n", to: "" }],
+    expectRed: ['⑥ 工艺组态消费待办'], why: '目标不在当前工艺视图时不切工艺' },
+  { id: 'cx-h16-61-consume-failure-silent', file: BE,
+    edits: [{ from: "    showToast(t('打开编辑器失败：') + gwApiErr(e, t('未知错误')), 'error');\n  }\n}\n\ngwRegisterActions({", to: "  }\n}\n\ngwRegisterActions({" }],
+    expectRed: ['⑥ 工艺组态消费待办'], why: '消费待办失败静默（没有任何提示）' },
+  // ── 主页面 / 登记 / 样式 / 词条 / 链 ──
+  { id: 'cx-h16-62-entry-not-consuming', file: PG,
+    edits: [{ from: "  await _pgConsumePendingBoundaryEdit();\n}", to: "}" }],
+    expectRed: ['⑧ 面板与入口接线'], why: '渲染入口不消费「在哪里改」待办' },
+  { id: 'cx-h16-63-panel-summary-not-loaded', file: PG,
+    edits: [{ from: "  pgbLoadNodeConstraints(nodeId);\n  await _pgLoadInspectorMetrics(nodeId);", to: "  await _pgLoadInspectorMetrics(nodeId);" }],
+    expectRed: ['⑧ 面板与入口接线'], why: '节点面板的物理约束摘要永远在转圈' },
+  { id: 'cx-h16-64-edge-entry-removed', file: PG,
+    edits: [{ from: "gwAction('pgb.edgeOpen', e.id)", to: "gwAction('pgb.edgeOpenX', e.id)" }],
+    expectRed: ['⑧ 面板与入口接线'], why: '关联边列表没有「设计参数」入口' },
+  { id: 'cx-h16-65-ctx-menu-dead', file: PG,
+    edits: [{ from: "action === 'edit-edge-design'", to: "action === 'edit-edge-designx'" }],
+    expectRed: ['⑧ 面板与入口接线'], why: '连线右键菜单的「编辑设计参数」点了没反应' },
+  { id: 'cx-h16-66-module-not-registered', file: APP,
+    edits: [{ from: "    'pages/process-graph/boundary-editors.js',\n", to: "" }],
+    expectRed: ['⑧ 面板与入口接线'], why: '编辑器模块没进懒加载清单（点编辑报未定义）' },
+  { id: 'cx-h16-67-style-missing', file: CSS,
+    edits: [{ from: ".pgb-pair {", to: ".pgb-pairx {" }],
+    expectRed: ['⑧ 样式、英文词条'], why: '编辑器缺样式' },
+  { id: 'cx-h16-68-english-missing', file: EN,
+    edits: [{ from: "  \"设备物理约束已保存\": \"Equipment physical constraints saved\",\n", to: "" }],
+    expectRed: ['⑧ 样式、英文词条'], why: '保存成功提示缺英文词条' },
+  { id: 'cx-h16-69-audit-label-missing', file: LABELS,
+    edits: [{ from: "GRAPH_EDGE_DESIGN_UPDATED: '修改连线设计参数'", to: "GRAPH_EDGE_DESIGN_UPDATEDX: '修改连线设计参数'" }],
+    expectRed: ['⑧ 样式、英文词条'], why: '审计页看不到「修改连线设计参数」的人话名' },
+  { id: 'cx-h16-70-gate-not-in-chain', file: PKG,
+    edits: [{ from: " && npm run test:v68-h16-graph-boundary-editors\",", to: "\"," }],
+    expectRed: ['⑧ 门接进'], why: '新门没有接进 test:quality-gates-v68 链尾' },
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+
+function runGate() {
+  const r = spawnSync(GATE.cmd, GATE.args, { cwd: ROOT, env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 * 1024 * 1024 });
+  const all = ((r.stdout || '') + (r.stderr || '')).split(/\r?\n/);
+  const lines = [];
+  all.forEach((l, i) => { if (/^\s+[✓✗] /.test(l)) { lines.push(l); if (l.includes('✗') && all[i + 1]) lines.push('    ' + all[i + 1].trim().slice(0, 240)); } });
+  if (r.status !== 0 && !lines.some(l => l.includes('✗'))) lines.push('  ✗ 门执行 ' + all.filter(Boolean).slice(-3).join(' | ').slice(0, 300));
+  const tail = all.filter(l => /V6\.8 H16 graph boundary editors/.test(l));
+  return { gate: 'h16', code: r.status, lines: [...lines, ...tail] };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  const files = m.files ? [m.files[0]] : [m.file];
+  const dists = m.files ? [m.files[1]] : (/^src\/.*\.ts$/.test(files[0]) ? [files[0].replace(/^src\//, 'dist/').replace(/\.ts$/, '.js')] : []);
+  const tracked = [...files, ...dists].map(f => path.join(ROOT, f));
+  const before = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const originals = Object.fromEntries(tracked.map(f => [f, fs.readFileSync(f)]));
+  const target = path.join(ROOT, files[0]);
+  const text = originals[target].toString('utf8');
+  let mutated = text;
+  for (const e of (m.edits || [])) {
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length === 2);
+    if (variants.length === 0 || (variants.length === 2 && variants[0].from !== variants[1].from)) {
+      throw new Error(`${m.id}：锚点不唯一或不存在：${e.from.slice(0, 70)}`);
+    }
+    mutated = mutated.replace(variants[0].from, () => variants[0].to);
+  }
+  if (mutated === text) throw new Error(`${m.id}：变异没有改动任何内容`);
+  const results = [];
+  const needBuild = !!m.build;
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    if (needBuild) build();
+    results.push(runGate());
+  } finally {
+    fs.writeFileSync(target, originals[target]);
+    if (needBuild) build();
+  }
+  const after = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const restored = tracked.every(f => before[f] === after[f]);
+  const anyRed = results.some(r => r.code !== 0);
+  const redAtExpected = anyRed && m.expectRed.some(e => results.some(r => r.code !== 0 && r.lines.some(l => l.includes('✗') && l.includes(e))));
+  const record = [
+    `# ${m.id}`,
+    `变异：${m.why}`,
+    `文件：${files[0]}${needBuild ? '（含 tsc 重编译）' : ''}`,
+    ...(m.edits || []).flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    ...results.flatMap(r => [`门 ${r.gate} 退出码：${r.code}`, ...r.lines.map(l => '  ' + l)]),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    ...tracked.map(f => `sha256 ${path.relative(ROOT, f).replace(/\\/g, '/')} 改前 ${before[f]} / 还原后 ${after[f]}`),
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

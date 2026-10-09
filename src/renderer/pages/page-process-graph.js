@@ -676,6 +676,7 @@ async function _pgInitGraph() {
   await _pgConsumePendingTaskOverlay();
   await _pgConsumePendingConfigCheck();
   await _pgConsumePendingFieldEdit();
+  await _pgConsumePendingBoundaryEdit();
 }
 
 // V6.8 S6-1：参数边界卡的「在哪里改」——打开既有的统一字段编辑器（字段字典里改安全范围 / 是否可调 / 单步最大调整量）。
@@ -1735,6 +1736,15 @@ async function _pgSelectNode(nodeId) {
     '</div>' +
     // 分隔线
     '<div style="height:1px;background:var(--color-border-subtle,rgba(255,255,255,0.04));margin-bottom:12px"></div>' +
+    // ── V6.8 H16：设备物理约束区（摘要 async 填充；编辑走结构化弹窗，保存由服务端校验并留痕）──────────────
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
+      '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5)">' + t('物理约束') + '</span>' +
+      '<button class="btn btn-outline btn-xs" ' + gwAction('pgb.nodeOpen', nd.node_id || '') + ' style="font-size:calc(10px * var(--font-scale))">' + t('编辑') + '</button>' +
+    '</div>' +
+    '<div id="pgbNodeConstraints_' + safeId + '" class="pgb-summary">' +
+      '<div class="loading" style="padding:8px"><div class="spinner" style="width:16px;height:16px"></div></div>' +
+    '</div>' +
+    '<div style="height:1px;background:var(--color-border-subtle,rgba(255,255,255,0.04));margin:12px 0"></div>' +
     // ── 测点绑定区（骨架，async 填充）───────────────────────────────────────
     '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
       '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5)">' +
@@ -1792,6 +1802,7 @@ async function _pgSelectNode(nodeId) {
   }
 
   // 异步加载测点列表并填充
+  pgbLoadNodeConstraints(nodeId);
   await _pgLoadInspectorMetrics(nodeId);
   if (typeof window.moduleEnabled !== 'function' || window.moduleEnabled('economics')) {
     await _pgLoadInspectorLoss(nodeId, nd);
@@ -1843,6 +1854,7 @@ function _pgDetailEdges(nodeId) {
         '<span style="color:' + (_PG_EDGE_COLORS[ed.edge_type] || 'var(--color-legacy-10b981)') + '">' + dir + '</span>' +
         '<span>' + escapeHtml(String(otherName)) + '</span>' +
         '<span style="color:var(--color-text-muted,#5C6A7F)">[' + typeLabel + ']</span>' +
+        '<button class="btn btn-outline btn-xs" ' + gwAction('pgb.edgeOpen', e.id) + ' style="margin-left:auto;font-size:calc(10px * var(--font-scale))">' + t('设计参数') + '</button>' +
       '</div>' +
       extraHtml +
     '</div>';
@@ -2728,6 +2740,7 @@ window.pgRunContextAction = function(item) {
   else if (action === 'delete-node' && typeof args[0] === 'string') pgCtxDeleteNode(args[0]);
   else if (action === 'add-node' && Number.isFinite(args[0]) && Number.isFinite(args[1])) pgAddNodeDialog(args[0], args[1]);
   else if (action === 'edit-edge-ports' && typeof args[0] === 'string') pgCtxEditEdgePorts(args[0]);
+  else if (action === 'edit-edge-design' && typeof args[0] === 'string') { _pgCloseCtxMenu(); pgbOpenEdgeDesign(args[0]); }
   else if (action === 'delete-edge' && typeof args[0] === 'string') pgCtxDeleteEdge(args[0]);
 };
 
@@ -2742,6 +2755,7 @@ function _pgShowCtxMenuEdge(clientX, clientY, edgeId) {
     'border-radius:6px;box-shadow:0 4px 20px rgba(0,0,0,0.4);padding:4px 0;z-index:9999;min-width:160px';
   menu.innerHTML =
     _pgCtxItem(icon('edit',{size:13}) + ' ' + t('编辑端口'), 'edit-edge-ports', [edgeId]) +
+    _pgCtxItem(icon('edit',{size:13}) + ' ' + t('编辑设计参数'), 'edit-edge-design', [edgeId]) +
     _pgCtxItem(icon('trash',{size:13}) + ' ' + t('删除此连线'), 'delete-edge', [edgeId], 'var(--color-status-critical,#E11D48)');
   document.body.appendChild(menu);
   _pgCtxMenu = menu;

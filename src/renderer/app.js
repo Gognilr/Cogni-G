@@ -1655,6 +1655,9 @@ var _pageRuntimeScripts = {
     // V6.6 G1/G2：不确定性上图与传播点亮/桑基化。同上，只声明函数、加载时不渲染，
     // 但必须排在主文件之前——漏登记的表现是「加载叠加后节点徽标不出现且控制台报未定义」。
     'pages/process-graph/uncertainty-propagation.js',
+    // V6.8 H16：设备物理约束 / 连线设计参数编辑器。同上，只声明函数与动作、加载时不渲染；主文件的节点面板与
+    // 「在哪里改」待办消费都调用它，漏登记的表现是「点编辑 / 从参数边界卡跳来时报未定义」。
+    'pages/process-graph/boundary-editors.js',
     'pages/page-process-graph.js'
   ]
 };

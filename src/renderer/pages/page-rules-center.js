@@ -1853,7 +1853,7 @@ function _bcEditHint(editor) {
   if (kind === 'industrial_limit') return t('在物理极值管理里修改');
   if (kind === 'constraint_rule') return t('在约束规则里修改');
   if (kind === 'expression_rule') return t('在表达式约束里修改');
-  if (kind === 'graph_node') return t('在工艺组态里查看');
+  if (kind === 'graph_node') return editor.focus === 'edge_design' ? t('在工艺组态里修改这条连线的设计参数') : t('在工艺组态里修改这台设备的物理约束');
   return '';
 }
 
@@ -1915,11 +1915,13 @@ function _bcConflictText(c) {
   switch (c.kind) {
     case 'bounds_inverted':
       if (c.subject === 'physical_limit') return t('「{name}」的物理极值上限 {hi} 不大于下限 {lo}，这个极值没有意义', { name: name, hi: _bcNum(c.upper), lo: _bcNum(c.lower) });
+      if (c.subject === 'node_workspace') return t('设备「{rule}」给「{name}」设的工作范围上限 {hi} 不大于下限 {lo}', { rule: rule, name: name, hi: _bcNum(c.upper), lo: _bcNum(c.lower) });
       if (c.subject === 'constraint_rule') return name
         ? t('规则「{rule}」（作用于「{name}」）的上限 {hi} 不大于下限 {lo}', { rule: rule, name: name, hi: _bcNum(c.upper), lo: _bcNum(c.lower) })
         : t('规则「{rule}」的上限 {hi} 不大于下限 {lo}', { rule: rule, hi: _bcNum(c.upper), lo: _bcNum(c.lower) });
       return t('「{name}」的安全范围上限 {hi} 不大于下限 {lo}，这个范围没法用', { name: name, hi: _bcNum(c.upper), lo: _bcNum(c.lower) });
     case 'safe_beyond_physical':
+      if (c.subject === 'node_workspace') return t('设备「{rule}」给「{name}」设的工作范围 {range} 超出了物理极值 {ref}', { rule: rule, name: name, range: range, ref: ref });
       return t('「{name}」的安全范围 {range} 超出了物理极值 {ref}', { name: name, range: range, ref: ref });
     case 'rule_beyond_physical':
       return t('规则「{rule}」给「{name}」定的界值 {range} 超出了物理极值 {ref}', { rule: rule, name: name, range: range, ref: ref });
@@ -2121,6 +2123,8 @@ async function _boundaryOpenEditor(editor) {
     switchPage('page-process-graph');
   } else if (editor.kind === 'graph_node') {
     window._pgPendingSelectNodeId = editor.node_id || null;
+    // V6.8 H16：直达对应编辑区——设备物理约束（节点面板「物理约束」区展开）/ 连线设计参数（该连线的设计参数弹窗）
+    window._pgPendingBoundaryEdit = editor.focus ? { processCode: _rulesBoundaryProcess, focus: editor.focus, nodeId: editor.node_id || null, edgeId: editor.edge_id || null } : null;
     switchPage('page-process-graph');
   } else if (editor.kind === 'industrial_limit') {
     _rulesCenterTab = 'industrial_limits';

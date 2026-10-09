@@ -30,6 +30,7 @@ import { artifactVersionService, computeGraphRevisionContent } from '../../servi
 import { graphVersionMocService } from '../../services/graph-version-moc-service';
 import { contentSha256 } from '../../shared/contracts/canonical-hash';
 import { registerGraphCatalogHandlers } from './graph-catalog';
+import { graphBoundaryEditService, BoundaryEditError } from '../../services/graph-boundary-edit-service';
 
 const constraintCompilerInputSchema = z.object({
   process_code: z.string().trim().min(1).max(128),
@@ -83,6 +84,14 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   }
 
+  // V6.8 H16：写入者署名取主进程认证会话（renderer 不能传）；取不到时退回「系统」，与本文件其它图谱审计一致。
+  function boundaryActor(): string {
+    try {
+      const user = ctx.currentUser();
+      return user.display_name || user.username || '系统';
+    } catch { return '系统'; }
+  }
+
   registerGraphCatalogHandlers(ctx, requireGraphEdit);
 
   // ── 节点操作 ────────────────────────────────────────────────────────────────
@@ -131,9 +140,11 @@ export function registerGraphHandlers(ctx: IpcContext): void {
       return ipcErr('INVALID_PARAM', `nodeType 必须是 ${validTypes.join('/')} 之一`);
     }
     try {
-      const updated = graphRepository.updateNode(nodeId, params ?? {});
+      // V6.8 H16：节点物理约束（physicalConstraintsJson）在服务端校验并同事务补记修改记录与审计；其余字段照旧。
+      const updated = graphBoundaryEditService.updateNode(nodeId, params ?? {}, boundaryActor());
       return updated ? ipcOk({ nodeId }) : ipcErr('NOT_FOUND', `节点 ${nodeId} 不存在或已删除`);
     } catch (e) {
+      if (e instanceof BoundaryEditError) return ipcErr(e.code, e.message);
       return ipcErr('DB_ERROR', (e as Error).message);
     }
   });
@@ -241,9 +252,11 @@ export function registerGraphHandlers(ctx: IpcContext): void {
       }
     }
     try {
-      const updated = graphRepository.updateEdge(edgeId, params ?? {});
+      // V6.8 H16：连线设计参数（介质 / 压力 / 温度 / 流量 / 单位 / 其它设计参数）在服务端校验并同事务补记修改记录与审计。
+      const updated = graphBoundaryEditService.updateEdge(edgeId, params ?? {}, boundaryActor());
       return updated ? ipcOk({ edgeId }) : ipcErr('NOT_FOUND', `边 ${edgeId} 不存在或已删除`);
     } catch (e) {
+      if (e instanceof BoundaryEditError) return ipcErr(e.code, e.message);
       return ipcErr('DB_ERROR', (e as Error).message);
     }
   });

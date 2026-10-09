@@ -45,7 +45,8 @@ export type BoundaryEditor =
   | { kind: 'industrial_limit'; param_code: string; param_name: string; min_value: number; max_value: number; unit: string | null }
   | { kind: 'constraint_rule'; rule_id: number }
   | { kind: 'expression_rule'; rule_id: number }
-  | { kind: 'graph_node'; node_id: string };
+  /** V6.8 H16：focus 指明直达工艺组态里的哪一块编辑区——node_constraints = 节点属性面板的「物理约束」区；edge_design = 该连线的「设计参数」编辑。 */
+  | { kind: 'graph_node'; node_id: string; focus?: 'node_constraints' | 'edge_design'; edge_id?: string };
 
 export interface BoundaryItem {
   item_id: string;
@@ -305,7 +306,7 @@ class ParameterBoundaryCardService {
         item_id: `node_workspace|${nodeId}|${c.scope.field_codes.join(',')}|${textOrNull(c.metadata.path) ?? ''}`, type: 'node_workspace', hard: c.hard,
         problem: problemOf(c), lower: c.lower, upper: c.upper, source_name: node?.display_name ?? null,
         source: { source_type: 'cp_graph_nodes', source_id: nodeId },
-        editor: { kind: 'graph_node', node_id: nodeId },
+        editor: { kind: 'graph_node', node_id: nodeId, focus: 'node_constraints' },
       });
       const fields = c.scope.field_codes.filter(code => fieldMap.has(code));
       if (fields.length === 0) processItems.push({ scope: 'node', target_name: node?.display_name ?? null, item });
@@ -325,7 +326,7 @@ class ParameterBoundaryCardService {
         item: baseItem({
           item_id: `node_workspace|${node.node_id}||`, type: 'node_workspace', hard: true, source_name: node.display_name,
           compiled: false, source: { source_type: 'cp_graph_nodes', source_id: node.node_id },
-          editor: { kind: 'graph_node', node_id: node.node_id },
+          editor: { kind: 'graph_node', node_id: node.node_id, focus: 'node_constraints' },
         }),
       });
     }
@@ -347,7 +348,7 @@ class ParameterBoundaryCardService {
       const item = baseItem({
         item_id: `edge_design|${edge.edge_id}`, type: 'edge_design', hard: true, source_name: name, compiled: false,
         source: { source_type: 'cp_graph_edges', source_id: edge.edge_id },
-        editor: { kind: 'graph_node', node_id: (from ?? to)!.node_id },
+        editor: { kind: 'graph_node', node_id: (from ?? to)!.node_id, focus: 'edge_design', edge_id: edge.edge_id },
         edge: { flow_quantity: flow, flow_unit: textOrNull(edge.flow_unit), design_pressure: pressure, design_temperature: temperature, extra_param_count: extra, medium: textOrNull(edge.medium) },
       });
       const bound = textOrNull(edge.linked_flow_field_code);

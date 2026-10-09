@@ -176,7 +176,7 @@ app.whenReady().then(async () => {
       const lim = hits.find(c => c.subject === 'physical_limit');
       assert.deepStrictEqual([lim.unit, lim.ref_unit], ['m3/h', 'kg/h']); assert.strictEqual(lim.editor.kind, 'industrial_limit');
       const edge = hits.find(c => c.subject === 'edge_flow_unit');
-      assert.deepStrictEqual([edge.unit, edge.ref_unit], ['t/h', 'kg/h']); assert.deepStrictEqual(plain(edge.editor), { kind: 'graph_node', node_id: 'cn1' });
+      assert.deepStrictEqual([edge.unit, edge.ref_unit], ['t/h', 'kg/h']); assert.deepStrictEqual(plain(edge.editor), { kind: "graph_node", node_id: "cn1", focus: "edge_design", edge_id: plain(edge.editor).edge_id }); assert.ok(plain(edge.editor).edge_id);
     });
 
     await test('① 可调参数缺少安全范围：两端皆缺 / 缺上限各一条；不可调的无范围参数不算', () => {

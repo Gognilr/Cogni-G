@@ -13,6 +13,10 @@
  *  5. manipulable_no_range：可调参数缺少安全范围（缺上限 / 缺下限 / 两端皆缺）；
  *  6. rule_uncheckable：无法自动校核的规则（H15 复核裁定并入：约束集 DEGRADED / RULE_NOT_COMPILED 的展示面）。
  *
+ * V6.8 H16 增补（S6-2 复核裁定 ①）：节点物理约束（cp_graph_nodes.physical_constraints_json）的工作范围也进
+ * 第 1、2 两类——上下限颠倒记 bounds_inverted、工作范围超出该参数的物理极值记 safe_beyond_physical，
+ * 二者的 subject 为 node_workspace（指向节点属性面板的「物理约束」区）。取值口径与编译器的 extractPhysicalBounds 同形。
+ *
  * 红线：
  *  - **只读、不阻断**：不写任何表，不改任何读取方；没有任何既有调用方，只被 rule:getBoundaryConflicts 引用。
  *    结论只是提示，不进入规则引擎 / 决策流水线 / 提示词 / 脱敏 / 放大推演的任何判定。
@@ -33,7 +37,7 @@ export type BoundaryEditor =
   | { kind: 'industrial_limit'; param_code: string; param_name: string; min_value: number; max_value: number; unit: string | null }
   | { kind: 'constraint_rule'; rule_id: number }
   | { kind: 'expression_rule'; rule_id: number }
-  | { kind: 'graph_node'; node_id: string };
+  | { kind: 'graph_node'; node_id: string; focus?: 'node_constraints' | 'edge_design'; edge_id?: string };
 
 export type BoundaryConflictKind =
   | 'safe_beyond_physical'
@@ -44,7 +48,7 @@ export type BoundaryConflictKind =
   | 'rule_uncheckable';
 
 /** 渲染层据此挑文案；服务不拼句子。 */
-export type BoundaryConflictSubject = 'safe_range' | 'physical_limit' | 'constraint_rule' | 'field_unit' | 'edge_flow_unit' | 'expression_rule';
+export type BoundaryConflictSubject = 'safe_range' | 'physical_limit' | 'constraint_rule' | 'field_unit' | 'edge_flow_unit' | 'expression_rule' | 'node_workspace';
 
 export type UncheckableReason =
   | 'adjustment_semantics'
@@ -219,6 +223,55 @@ class BoundaryConflictService {
       }
     }
 
+    // ── V6.8 H16：节点物理约束（工作范围）颠倒 / 超出物理极值 ───────────────────
+    if (tableExists(db, 'cp_graph_nodes')) {
+      const nodeRows = db.prepare('SELECT node_id, display_name, linked_field_code, physical_constraints_json FROM cp_graph_nodes WHERE is_active = 1 AND physical_constraints_json IS NOT NULL AND (process_code = ? OR process_code IS NULL) ORDER BY node_id ASC').all(processCode) as Array<{ node_id: string; display_name: string | null; linked_field_code: string | null; physical_constraints_json: string | null }>;
+      for (const node of nodeRows) {
+        let parsed: unknown = null;
+        try { parsed = JSON.parse(String(node.physical_constraints_json)); } catch { continue; } // 不可解析的由编译结果以 BLOCKED 收录
+        const ranges: Array<{ code: string; lo: number | null; hi: number | null }> = [];
+        const boundsOf = (o: Record<string, unknown>) => ({ lo: finiteOrNull(o.lower ?? o.min ?? o.safe_range_min), hi: finiteOrNull(o.upper ?? o.max ?? o.safe_range_max) });
+        const walk = (value: unknown): void => {
+          if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+          for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+            if (fieldMap.has(key) && child && typeof child === 'object' && !Array.isArray(child)) {
+              const b = boundsOf(child as Record<string, unknown>);
+              if (b.lo !== null && b.hi !== null) ranges.push({ code: key, ...b });
+            }
+            walk(child);
+          }
+        };
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && node.linked_field_code && fieldMap.has(node.linked_field_code)) {
+          const b = boundsOf(parsed as Record<string, unknown>);
+          if (b.lo !== null && b.hi !== null) ranges.push({ code: node.linked_field_code, ...b });
+        }
+        walk(parsed);
+        const nodeEditor: BoundaryEditor = { kind: 'graph_node', node_id: node.node_id, focus: 'node_constraints' };
+        const nodeName = textOrNull(node.display_name) ?? '';
+        const seen = new Set<string>();
+        for (const r of ranges) {
+          const dedupe = `${r.code}|${r.lo}|${r.hi}`;
+          if (seen.has(dedupe)) continue;
+          seen.add(dedupe);
+          const limit = limitMap.get(r.code);
+          const unit = textOrNull(limit?.unit) ?? textOrNull(fieldMap.get(r.code)?.unit);
+          if (r.lo !== null && r.hi !== null && r.lo >= r.hi) {
+            add({ ...base, kind: 'bounds_inverted', field_code: r.code, field_name: nameOf(r.code), subject: 'node_workspace', subject_name: nodeName, lower: r.lo, upper: r.hi, unit, editor: nodeEditor }, `node|${node.node_id}|${r.code}`);
+            continue; // 颠倒的范围不再叠报越界
+          }
+          if (!validLimit(limit) || r.lo === null || r.hi === null) continue;
+          const loOut = outside(r.lo, limit.min_value, limit.max_value);
+          const hiOut = outside(r.hi, limit.min_value, limit.max_value);
+          if (!loOut && !hiOut) continue;
+          add({
+            ...base, kind: 'safe_beyond_physical', field_code: r.code, field_name: nameOf(r.code), subject: 'node_workspace', subject_name: nodeName,
+            lower: r.lo, upper: r.hi, ref_lower: limit.min_value, ref_upper: limit.max_value, side: loOut && hiOut ? 'both' : loOut ? 'lower' : 'upper',
+            unit, editor: nodeEditor,
+          }, `node|${node.node_id}|${r.code}`);
+        }
+      }
+    }
+
     // ── 约束规则：与编译器同一份作用域分类 ───────────────────────────────────
     const ctx = readScopedRuleContext(db, processCode);
     for (const rule of ctx.rules) {
@@ -268,7 +321,7 @@ class BoundaryConflictService {
         const name = [from?.display_name, to?.display_name].filter(Boolean).join(' → ') || null;
         add({
           ...base, kind: 'unit_mismatch', field_code: code, field_name: nameOf(code), subject: 'edge_flow_unit', subject_name: name,
-          unit: flowUnit, ref_unit: reference, editor: { kind: 'graph_node', node_id: (from ?? to)!.node_id },
+          unit: flowUnit, ref_unit: reference, editor: { kind: 'graph_node', node_id: (from ?? to)!.node_id, focus: 'edge_design', edge_id: e.edge_id },
         }, `edge|${e.edge_id}`);
       }
     }

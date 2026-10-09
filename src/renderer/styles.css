@@ -3695,6 +3695,22 @@ html[lang="en"] .sidebar-brand-text {
 .bc-conflict-text { flex: 1 1 18em; min-width: 0; overflow-wrap: anywhere; }
 .bc-card > .bc-conflict { background: color-mix(in srgb, var(--warning) 7%, transparent); padding-left: 6px; padding-right: 6px; }
 .bc-check { display: inline-flex; align-items: center; gap: 6px; font-size: calc(12px * var(--font-scale)); color: var(--text-secondary); cursor: pointer; }
+/* V6.8 H16：设备物理约束 / 连线设计参数编辑器 */
+.pgb-summary { margin-bottom: 4px; }
+.pgb-sum-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: calc(11px * var(--font-scale)); border-bottom: 1px dashed var(--border); }
+.pgb-sum-name { color: var(--text-secondary); min-width: 0; overflow-wrap: anywhere; }
+.pgb-sum-val { color: var(--text-primary); flex-shrink: 0; }
+.pgb-empty, .pgb-hint { font-size: calc(11px * var(--font-scale)); color: var(--text-muted); line-height: 1.6; }
+.pgb-form { display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
+.pgb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pgb-field { flex: 1 1 12em; min-width: 0; }
+.pgb-name { flex: 1 1 8em; min-width: 0; }
+.pgb-num { flex: 0 1 6.5em; min-width: 0; }
+.pgb-unit { flex: 0 1 7em; min-width: 0; }
+.pgb-sep { color: var(--text-muted); }
+.pgb-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pgb-field-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pgb-label { font-size: calc(12px * var(--font-scale)); color: var(--text-secondary); }
 @keyframes fadeIn { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:translateY(0); } }
 .audit-pagination { display: flex; align-items: center; gap: 8px; padding: 12px 0 4px; border-top: 1px solid var(--border); margin-top: 8px; }
 .audit-page-info { font-size: calc(12px * var(--font-scale)); color: var(--text-muted); flex: 1; }

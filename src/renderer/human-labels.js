@@ -170,6 +170,7 @@
     // ── 图谱 ──
     GRAPH_NODE_ADDED: '新增图谱节点', GRAPH_NODE_DELETED: '删除图谱节点',
     GRAPH_EDGE_ADDED: '新增图谱连线', GRAPH_EDGE_DELETED: '删除图谱连线',
+    GRAPH_NODE_CONSTRAINTS_UPDATED: '修改设备物理约束', GRAPH_EDGE_DESIGN_UPDATED: '修改连线设计参数',
     GRAPH_MODE_ACTIVATED: '启用图谱模式', GRAPH_RESET_TO_BUILTIN: '图谱重置为内置',
     GRAPH_EMPTY_BLOCKED: '空图谱外发拦截', GRAPH_MODE_LOOSE_PARSE_SKIP: '图谱宽松解析跳过',
     GRAPH_MODE_RECOMMENDATION_SAVED: '保存图谱模式建议',
