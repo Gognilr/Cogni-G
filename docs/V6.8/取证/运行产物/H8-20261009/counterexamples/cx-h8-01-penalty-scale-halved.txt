@@ -1,0 +1,17 @@
+# cx-h8-01-penalty-scale-halved
+变异：惩罚项降到半个 BIC：白噪声假变点率回升到远超上限
+文件：src/services/steady-state-detector.ts（含 tsc 重编译）
+改前[1]：export const PELT_PENALTY_SCALE = 1.3;
+改后[1]：export const PELT_PENALTY_SCALE = 0.5;
+门 h8 退出码：1
+    ✗ H8-1 纯白噪声（n=120/300/600/720 × σ=0.01/1/100，各 300 次）假变点发生率 ≤1%
+      白噪声假变点率应 ≤1%，实际 1756/3600 = 48.78%
+    ✗ H8-2 短序列白噪声（n=30，1000 次）假变点发生率 ≤4%
+      n=30 白噪声假变点率应 ≤4%，实际 264/1000
+    ✓ H8-3 已知单变点检出：3σ 台阶（n=60/120/300/720）检出率均 ≥97%，2σ 台阶（n=120/300/720）≥97%
+    ✓ H8-4 恒值序列零变点（卡死仪表不得被切碎）
+  H8 PELT 白噪声误报门：2/4 通过
+预期转红（任一）：H8-1 | H8-2 → 是
+sha256 src/services/steady-state-detector.ts 改前 9b369c5e1df71a3bcd2a78b5596d5dfc37288344f7ec77acb0110d8ce73e14b3 / 还原后 9b369c5e1df71a3bcd2a78b5596d5dfc37288344f7ec77acb0110d8ce73e14b3
+sha256 dist/services/steady-state-detector.js 改前 e90dffb14c74295952d33be81f47d8be5d32c29651c3634eb54c7263981468a1 / 还原后 e90dffb14c74295952d33be81f47d8be5d32c29651c3634eb54c7263981468a1
+restored_identical=yes

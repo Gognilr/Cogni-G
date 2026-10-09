@@ -48,6 +48,14 @@ const MUTATIONS = [
       {
         "from": "if (binding.max_change === null) {\n        violations.push",
         "to": "if (false as boolean) {\n        violations.push"
+      },
+      {
+        "from": "const up = delta > binding.max_change",
+        "to": "const up = delta > (binding.max_change as number)"
+      },
+      {
+        "from": "const down = -delta > binding.max_change",
+        "to": "const down = -delta > (binding.max_change as number)"
       }
     ],
     "expectRed": [
@@ -309,8 +317,8 @@ const MUTATIONS = [
     "file": "package.json",
     "edits": [
       {
-        "from": " && npm run test:v68-h18-structured-constraint-rules\"",
-        "to": "\""
+        "from": " && npm run test:v68-h18-structured-constraint-rules",
+        "to": ""
       }
     ],
     "expectRed": [

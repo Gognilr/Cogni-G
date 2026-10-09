@@ -1,0 +1,122 @@
+[
+  {
+    "id": "cx-h11-01-no-render-gone-listener",
+    "why": "主进程不再登记渲染进程退出：崩溃原因又只剩一句 Target crashed",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ① 注入崩溃后采到 render-process-gone",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-02-exitcode-dropped",
+    "why": "退出事件丢掉 exitCode",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ① 采到 exitCode（undefined）",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-03-reason-dropped",
+    "why": "退出事件丢掉 reason",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ① 退出原因有值且非 clean-exit（reason=）",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-04-page-crash-not-listened",
+    "why": "页面 crash 事件不再记录",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ① Playwright 页面 crash 事件也被记录",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-05-assert-swallows-crash",
+    "why": "断言不再因崩溃而抛：崩溃被吞成通过",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ① 崩溃后 assertNoRendererGone 抛错，信息带 reason 与 exitCode（普查门会红并打印原因）",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-06-assert-message-without-reason",
+    "why": "报告里不带 reason / exitCode",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ① 崩溃后 assertNoRendererGone 抛错，信息带 reason 与 exitCode（普查门会红并打印原因）",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-07-child-format-lost",
+    "why": "GPU / 子进程退出的 reason 不再打印",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ① 子进程（GPU）退出同样格式化出 reason / exitCode",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-08-no-memory-metrics",
+    "why": "内存快照不含系统空闲内存",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ② 内存快照含渲染进程(Tab)与 GPU 进程及系统空闲内存",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-09-classify-timing-as-logic",
+    "why": "晚恢复也归因为逻辑：时序问题无法被识别",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ③ 晚些时候恢复 → 归因时序，并带出 rAF 耗时",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-10-classify-ignores-viewport",
+    "why": "容器尺寸为 0 不再归因视口",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ③ 画布容器尺寸为 0 → 归因视口",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-11-census-drops-assert",
+    "why": "普查结尾不再断言进程退出",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ④ 普查接了页面 crash 采集与结尾的进程退出断言",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-12-census-swallows-in-catch",
+    "why": "普查 catch 吞掉异常：崩溃被吞成通过",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ④ 普查异常路径打印退出原因后重新抛出（不吞）",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-13-threshold-relaxed",
+    "why": "放宽 R4 阈值换绿",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ④ R4 适应阈值仍是 0.85 / 1.49",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-14-wait-lengthened",
+    "why": "拉长等待换绿",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ④ R4 断言时点仍是点击后 800ms",
+    "restored": true
+  },
+  {
+    "id": "cx-h11-15-census-no-attribution",
+    "why": "R4 失败不再带归因",
+    "exit": 1,
+    "redOk": true,
+    "redAt": "AssertionError [ERR_ASSERTION]: ④ R4 失败信息带归因",
+    "restored": true
+  }
+]

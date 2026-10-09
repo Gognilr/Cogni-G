@@ -1,0 +1,26 @@
+# cx-h18-02-forbid-complete-not-enforced
+变异：完全禁调不再「出现即违规」
+文件：src/services/constraint-rule-binding.ts（含 tsc 重编译）
+改前[1]：if (binding.max_change === null) {⏎        violations.push
+改后[1]：if (false as boolean) {⏎        violations.push
+改前[2]：const up = delta > binding.max_change
+改后[2]：const up = delta > (binding.max_change as number)
+改前[3]：const down = -delta > binding.max_change
+改后[3]：const down = -delta > (binding.max_change as number)
+门 h18 退出码：1
+    ✓ ② 聚合量上下限：合计越下限 / 越上限各拦一次并指名；合规放行
+    ✓ ③ 偏差限：最坏偏差超限拦并指名；合规放行；缺当前值记未判定
+    ✓ ④ 旧纯文本规则仍标不可编译、计未判定，不静默通过
+    ✓ ⑤ 编译集收入三类绑定规则（带形态元数据，不再带不可编译原因）
+    ✓ ⑥ 编译集 evaluateCandidate 与第二道逐条对拍（同一建议两处判定一致）
+    ✓ ⑦ 迁移 v112：新库有列与触发器；老库升级保留数据；幂等；触发器挡非法；反向脚本可回退
+    ✓ ⑧ 服务端校验拒非法值（治理服务）：非法形态 / 数值 / 不存在的参数 / 全局规则都拒；合法写入并落规范 JSON
+    ✓ ⑨ 绑定损坏的硬规则 fail-closed（编译阻断 + 第二道拦截）；知识上下文规则界值走 mapBoundPair
+    ✓ ⑩ 接线：链尾 + npm 脚本长度上限 + 随包工艺包绑定可解析且字段在字典内
+    ✗ ① 禁调：完全禁调出现即硬违规并指名；限量禁调两端各自判定，方向只限上调时下调放行
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  H18 结构化约束规则：9/10 通过
+预期转红（任一）：① 禁调 → 是
+sha256 src/services/constraint-rule-binding.ts 改前 64c6279faff2ec0b50a3d92cd6fdb3f60b2a7bd9542a08bfe8039a56d0bf7717 / 还原后 64c6279faff2ec0b50a3d92cd6fdb3f60b2a7bd9542a08bfe8039a56d0bf7717
+sha256 dist/services/constraint-rule-binding.js 改前 b52bb6fc87d5496187ffd934289d46b5d756b8b24d4600b60ea18453473aa6cd / 还原后 b52bb6fc87d5496187ffd934289d46b5d756b8b24d4600b60ea18453473aa6cd
+restored_identical=yes

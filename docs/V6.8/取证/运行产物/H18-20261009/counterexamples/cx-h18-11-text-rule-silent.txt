@@ -1,0 +1,22 @@
+# cx-h18-11-text-rule-silent
+变异：不可编译的旧文本规则不再挂警告（静默）
+文件：src/services/constraint-compiler-service.ts（含 tsc 重编译）
+改前[1]：warnings.push(`RULE_NOT_COMPILED:${ruleId}`);
+改后[1]：
+门 h18 退出码：1
+    ✓ ① 禁调：完全禁调出现即硬违规并指名；限量禁调两端各自判定，方向只限上调时下调放行
+    ✓ ② 聚合量上下限：合计越下限 / 越上限各拦一次并指名；合规放行
+    ✓ ③ 偏差限：最坏偏差超限拦并指名；合规放行；缺当前值记未判定
+    ✓ ⑤ 编译集收入三类绑定规则（带形态元数据，不再带不可编译原因）
+    ✓ ⑥ 编译集 evaluateCandidate 与第二道逐条对拍（同一建议两处判定一致）
+    ✓ ⑦ 迁移 v112：新库有列与触发器；老库升级保留数据；幂等；触发器挡非法；反向脚本可回退
+    ✓ ⑧ 服务端校验拒非法值（治理服务）：非法形态 / 数值 / 不存在的参数 / 全局规则都拒；合法写入并落规范 JSON
+    ✓ ⑨ 绑定损坏的硬规则 fail-closed（编译阻断 + 第二道拦截）；知识上下文规则界值走 mapBoundPair
+    ✓ ⑩ 接线：链尾 + npm 脚本长度上限 + 随包工艺包绑定可解析且字段在字典内
+    ✗ ④ 旧纯文本规则仍标不可编译、计未判定，不静默通过
+      AssertionError [ERR_ASSERTION]: 编译集同样标未编译
+  H18 结构化约束规则：9/10 通过
+预期转红（任一）：④ 旧纯文本 → 是
+sha256 src/services/constraint-compiler-service.ts 改前 35ba2607982ffebf0cd76f9785aefac4994b52d4ba864becbd8ac7277f606c59 / 还原后 35ba2607982ffebf0cd76f9785aefac4994b52d4ba864becbd8ac7277f606c59
+sha256 dist/services/constraint-compiler-service.js 改前 891c3dd778b99623c5a840553d2e49d5007796edef052eb5e7dac8780bf85d9c / 还原后 891c3dd778b99623c5a840553d2e49d5007796edef052eb5e7dac8780bf85d9c
+restored_identical=yes

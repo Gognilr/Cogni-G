@@ -16,7 +16,8 @@ const ONLY = process.argv[4] || '';
 const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const env = { ...process.env };
 delete env.NODE_ENV;
-const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+// 门由 node 启动（门内部用 playwright 拉起 electron）；不得用 electron 当 node 跑（require('electron') 会变成对象）
+// const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
 const MUTATIONS = JSON.parse(fs.readFileSync(path.join(__dirname, 'mutations.json'), 'utf8'));
 
 fs.mkdirSync(OUT, { recursive: true });
@@ -37,7 +38,7 @@ for (const m of MUTATIONS) {
   let r;
   try {
     fs.writeFileSync(file, mutated);
-    r = spawnSync(ELECTRON, ['--no-sandbox', 'test/v68-h11-crash-probe.js'], { cwd: ROOT, env, encoding: 'utf8', timeout: 240000 });
+    r = spawnSync(process.execPath, ['test/v68-h11-crash-probe.js'], { cwd: ROOT, env, encoding: 'utf8', timeout: 240000 });
   } finally {
     fs.writeFileSync(file, orig);
   }
@@ -51,4 +52,6 @@ for (const m of MUTATIONS) {
 }
 fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(results, null, 2));
 console.log(JSON.stringify(results, null, 2));
-process.exit(results.some(x => x.error || x.exit === 0 || !x.redOk || !x.restored) ? 1 : 0);
+const ok = results.length > 0 && !results.some(x => x.error || x.exit === 0 || !x.redOk || !x.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

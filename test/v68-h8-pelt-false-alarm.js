@@ -65,6 +65,10 @@ t('H8-3 已知单变点检出：3σ 台阶（n=60/120/300/720）检出率均 ≥
 
 t('H8-4 恒值序列零变点（卡死仪表不得被切碎）', () => {
   assert.deepStrictEqual(SSD.peltChangePoints(new Array(120).fill(42)), []);
+  // 非整数常值：Σ 的浮点残差给出 var≈1e-25，去掉噪声地板退出时会被切成十几段（整数 42 因求和精确而掩盖了这一点）
+  for (const c of [0.1, 0.3, 3.14159, 1234.5678, -7.77, 0.001, 98.6, 100.1]) {
+    assert.deepStrictEqual(SSD.peltChangePoints(new Array(120).fill(c)), [], '非整数常值序列 ' + c + ' 不得出现变点');
+  }
 });
 
 console.log(`H8 PELT 白噪声误报门：${n}/4 通过`);

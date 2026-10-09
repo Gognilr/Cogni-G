@@ -1483,6 +1483,7 @@
 - **本批实际跑过**：`npm run build` exit 0；新门 32/32；直接受影响的 `test:v68-s6-1-boundary-card`、`test:v68-s6-2-boundary-conflicts`（后者一条断言随编辑器指向升级为带 focus / edge_id）exit 0。按 2026-10-09 收口裁定**未跑** npm test、完整 verify、test:ui、治理链（`test:remediation-main-thread`、`ipc:contract`）——graph.ts 两个通道改了内部调用、未增删通道，但仍请统一门里确认。
 - **变异反例**：执行器与 70 条 mutations 清单落 `docs/V6.8/取证/运行产物/H16-20261009/counterexample-runner.js.txt`，**本项按裁定只写不跑**，由复核方统一批量执行（`node counterexample-runner.js <仓库根> <输出目录>`）；已用试算脚本核过全部 70 条锚点在目标文件中唯一存在（含行尾自适配），未核的是各变异的 tsc 能否编译通过与是否红在预期位置。**亮色截图**同样留到统一阶段（编辑器弹窗 + 节点面板「物理约束」区 + 连线弹窗，参照 S6-1 截图脚本）。
 - **复核注意**：① 校验只对「相对库内现值有变化的项」生效——为不拦老数据；代价是老数据里已有的非规范项在被改动前不会被发现（由矛盾检查的节点工作范围检查兜底）；② 单位一致性按字段登记单位（canonical_unit 优先）判，字段没登记单位则只要求在字典里；连线流量单位只在本次改动了流量 / 单位时才核对，仅改流量字段绑定不会因旧单位被拦；③ 节点约束里的 `unit` 键不被编译器读取（编译器只读上下限），仅作人读与一致性校验；④ 连线设计参数的压力 / 温度单位固定为 MPa / °C（沿用既有界面口径），未做单位选择；⑤ `graph:updateNode` 的其它字段（名称、位号等）仍无服务端校验，不在本项范围；⑥ 反例清单里 `cx-h16-07`、`cx-h16-15` 等为让变异能编译加了类型转换，实际行为等价于去掉对应检查。
+- **统一阶段反例**：70/70 转红并还原（修了门两处：①「链尾」断言已被后续门接线击穿、门在 HEAD 自身为红，改为「在链内」；② cx-h16-61 暴露门缺口——消费待办外层 catch 的提示无断言覆盖，补 e6（切工艺抛错须有「打开编辑器失败」提示）；cx-h16-70 变异改按链内定位）。收据 `docs/V6.8/取证/运行产物/H16-20261009/counterexamples/`
 
 ### H18 · 约束规则结构化绑定（2026-10-09，Claude Sonnet 5.5，推理强度高；实现完毕，待统一复核与统一门，复核前不标 ✅）
 
@@ -1494,6 +1495,7 @@
 - **门**：`test/v68-h18-structured-constraint-rules.js`（10 条，`npm run test:v68-h18-structured-constraint-rules`，接 `test:quality-gates-v68` 链尾）。H19 门 ⑩ 原断言「H19 必须是链尾」已放宽为「在链上」。**变异反例 18 个**：执行器与清单已落盘 `取证/运行产物/H18-20261009/`（counterexample-runner.js.txt / mutations.json，锚点唯一性已只读核对），**按负责人收口调整本轮未运行**，统一复核时执行。
 - **门禁（本轮只跑，退出码）**：`npx tsc` / `npm run build` 通过；新门 exit 0（10/10）；受影响门 h15 / h17 / h19 / s6-2 exit 0。未跑 npm test、完整 verify、test:ui、治理链（remediation-main-thread、ipc:contract），待统一门；`migration-reliability` 的 v112 登记已写但未跑；IPC 入参新增 binding_form / binding 两项，`ipc:contract` / 接口参考生成是否需重生成，统一门里确认。
 - **复核注意**：① evaluateBinding 保守口径与「建议只给一端按点值」的取舍；② 聚合 / 偏差 / 结构化规则未并入 `adapters.*.bounds` 与 `max_step_change`（优化器仍只靠 evaluateCandidate 拦）；③ 结构化规则 `was_predisclosed` 为假（有效边界只披露取值边界）；④ 上述工段负荷 / 区域规则范围收窄。
+- **统一阶段反例**：18/18 转红并还原（修了变异：cx-h18-02 补 `as number` 转型以通过 tsc，并修 cx-h18-17 的链尾锚点为链内定位；门与产品未改）。收据 `docs/V6.8/取证/运行产物/H18-20261009/counterexamples/`
 
 ### H7 · test:v65-r6-field-artifact 恢复（2026-10-09，Claude Sonnet 5.5，推理强度低；实现完毕，待统一复核与统一门，复核前不标 ✅）
 
@@ -1533,6 +1535,7 @@
 - **直接受影响既有门**（均 exit 0）：`test:v63-q1-a3s-steady-state`、`test:v68-s3-6-tail-steady-window`、`test:v62-i4-steady`。已 `npm run build`。
 - **反例**：执行器与 3 条变异（惩罚减半 / 罚死 / 去恒值地板）落在 `H8-20261009/counterexample-runner.js.txt`，**按负责人收口方式未运行**，统一阶段由复核方批量跑（用法同 S3-5：`node counterexample-runner.js <仓库根> <输出目录>`，需先把 .txt 拷成 .js）。
 - **需复核点**：① 系数 1.5 的取舍（n=60/2σ 检出 97%→94%）；② `test/domains/a3s-steady-state.js`（SA3S-3/4b，随 npm test）未单跑，阈值只会因误报下降而更宽松，5σ AR 台阶 ≥90% 需统一门确认；③ 不跑 npm test / verify / test:ui / 治理链。
+- **统一阶段反例**：3/3 转红并还原（修了门：H8-4 原只测整数常值 42，浮点残差不触发，cx-h8-03 恒不红，已补 8 个非整数常值断言；变异与执行器未改）。收据 `docs/V6.8/取证/运行产物/H8-20261009/counterexamples/`
 
 ### H11 · pg-button-census 偶发渲染进程崩溃：退出原因采集 + R4 归因（2026-10-09，Claude Sonnet 5.5，推理强度低；实现完毕，待统一复核与统一门，复核前不标 ✅）
 - **根因未能定，如实写明**：本轮按负责人最终收口方式只跑 build + 新门，没有跑 9 分钟的普查本体，也没有在完整 verify 里复现，故不对「页面内存累积 / GPU 进程 / 资源」下断言。已有事实：普查本就带 `--disable-gpu`，但 Electron 仍起 GPU 进程（新门内存快照实测有 GPU 进程），所以「关 GPU」不是现成可用的修法；未做无依据的“分段重启渲染进程”。本项交付的是**让下一次崩溃必留证据**，复现后由证据定根因。
@@ -1542,6 +1545,7 @@
 - **新门** `test/v68-h11-crash-probe.js`（`npm run test:v68-h11-crash-probe`，接在 verify:body 的 pg 普查之后；verify:body 长 7600 字符，仍在 8000 守卫内）：真实 Electron 里 `forcefullyCrashRenderer()` 注入崩溃，断言采到 reason=crashed、exitCode=2、页面 crash 事件、`assertNoRendererGone` 抛错且信息带两者（= 普查门此时红并打印原因）；健康对照不抛、内存快照含 Tab+GPU 进程；`classifyRefit` 五例；接线断言（探针 / 重抛 / 0.85 阈值 / 800ms / 归因文案）。**18/18 通过，exit 0**；`npm run build` exit 0；`test:v68-z1-test-script-wiring` 4/4。
 - **变异反例（只写不跑）**：执行器与 15 条 mutations 落 `docs/V6.8/取证/运行产物/H11-20261009/`（`counterexample-runner.js.txt` + `mutations.json`；锚点已逐条核对在目标文件中唯一命中；全是 JS，无需编译）。用法：`node counterexample-runner.js <仓库根> <输出目录> [id 前缀]`，每条还原后核 sha256。
 - **需复核点**：① 探针在 ml 普查里同样启动（每 15 秒一次 `app.evaluate`，定时器 unref；app 关闭后采样静默失败），是否接受；② `assertNoRendererGone` 把 `pageCrashes>0` 也算红，是否过严（正常 app.close 不触发 crash 事件）；③ 根因未定，需在统一 verify 中若再现 `Target crashed`，直接读日志里 `[H11 崩溃采集` 段归因；④ 未跑普查本体 / npm test / verify / test:ui / 治理链，按负责人最终收口方式。
+- **统一阶段反例**：15/15 转红并还原（修了执行器：原用 electron.exe 当 node 跑门，`require('electron')` 变对象致启动即失败、redAt 为空；改用 node 启动并补终态行；门与变异未改）。收据 `docs/V6.8/取证/运行产物/H11-20261009/counterexamples/`
 
 ### H14 · 待确认经验草稿进驾驶舱待办（2026-10-09，Claude Sonnet 5.5，推理强度低；实现完毕，待统一复核与统一门，复核前不标 ✅）
 
@@ -1550,3 +1554,4 @@
 - **门**：`test/v68-h14-experience-draft-todo.js`（`npm run test:v68-h14-experience-draft-todo`，已接 `test:quality-gates-v68` 链尾）10/10：① 落库并出现在待办 ② 确认一次入库 / 离开待办 / 审计 ③ 忽略 ④ 重复提交不重复生成且不复活 ⑤ 放大任务不生成 ⑥ 零大模型（静态扫描 + 网络出口计数）⑦ 卡与待办同一份数据 ⑧ 界面纪律 ⑨ 迁移三类证据 ⑩ 接线。同步更新 `test/v68-s5-1-dashboard.js`（待办由四类变五类，夹具增 `experienceDraft.list`），23/23；`ipc-new-handler-gate` 与 `ipc:contract` 手跑通过，`ipc:reference` 已重生成。
 - **变异反例**：18 条已写入 `docs/V6.8/取证/运行产物/H14-20261009/`（`mutations.json` + `counterexample-runner.js.txt`，锚点已校验唯一），**未运行**，统一复核时跑 `node counterexample-runner.js <仓库根> <输出目录>`。
 - **需复核点**：① 取消勾选即「忽略」（沉淀卡原文案「不需要的取消勾选即可」），是否接受；② 经验库已有同编码经验时 `confirm` 直接关联并标已确认，不报错；③ 放大任务排除有两道守卫（生成入口 + persist），persist 那道在生成入口完好时被遮蔽，门只能反例化生成入口；④ 任务中心复盘流程（`loop:generateExperienceDrafts` / `completeReview`）仍走不落库的旧路径，未并入台账；⑤ 未跑 npm test / 完整 verify / test:ui / 治理链，按负责人最终收口方式；本项只跑 build + 新门 + s5-1 + ipc 三门。
+- **统一阶段反例**：18/18 转红并还原（修了变异：cx-h14-17 加 `as string` 以通过 tsc；门与产品未改）。收据 `docs/V6.8/取证/运行产物/H14-20261009/counterexamples/`

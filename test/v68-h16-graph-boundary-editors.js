@@ -377,7 +377,7 @@ app.whenReady().then(async () => {
         _pgRequestEditToken: async () => (overrides.noToken ? null : 'TOKEN'),
         _pgSelectNode: async (id) => { log.selected.push(id); },
         _pgBuildEdgeConfig: (e) => ({ labels: [{ medium: e.medium }] }),
-        pgOnProcessFilterChange: async (code) => { log.process.push(code); },
+        pgOnProcessFilterChange: async (code) => { if (overrides.switchFails) throw new Error('boom-switch'); log.process.push(code); },
         window: { api },
       });
       return { r, log, store, elOf, api };
@@ -500,6 +500,10 @@ app.whenReady().then(async () => {
       await e4.r.context._pgConsumePendingBoundaryEdit(); assert.deepStrictEqual(e4.log.process, ['other_proc'], '目标不在当前视图 → 先切到它所在的工艺');
       const e5 = mkEd(); e5.api.graph.listAll = async () => { throw new Error('boom'); }; e5.r.window._pgPendingBoundaryEdit = { processCode: P, focus: 'edge_design', nodeId: 'hn1', edgeId: 'he1' };
       await e5.r.context._pgConsumePendingBoundaryEdit(); assert.ok(e5.r.toasts.some(t => t.type === 'error'));
+      // 外层 catch 自己的提示：切工艺这一步抛错（不经任何编辑器内部的 try/catch）→ 必须有「打开编辑器失败」提示，不得静默
+      const e6 = mkEd({ switchFails: true }); e6.r.window._pgPendingBoundaryEdit = { processCode: 'other_proc', focus: 'node_constraints', nodeId: 'not_in_view', edgeId: null };
+      await e6.r.context._pgConsumePendingBoundaryEdit();
+      assert.ok(e6.r.toasts.some(x => x.type === 'error' && String(x.message).includes('打开编辑器失败')), '消费待办失败必须给出提示');
     });
 
     // ⑧ 静态：面板接线 / 样式 / 词条 / 审计名 / 登记 / 链尾 ─────────────────────
@@ -528,11 +532,11 @@ app.whenReady().then(async () => {
       assert.ok(/GRAPH_NODE_CONSTRAINTS_UPDATED: '修改设备物理约束'/.test(labels) && /GRAPH_EDGE_DESIGN_UPDATED: '修改连线设计参数'/.test(labels));
       assert.ok(en.includes('"修改设备物理约束"') && en.includes('"修改连线设计参数"'));
     });
-    await test('⑧ 门接进 test:quality-gates-v68 链尾，且各 npm 脚本不超 8000 字符', () => {
+    await test('⑧ 门接进 test:quality-gates-v68 链内，且各 npm 脚本不超 8000 字符', () => {
       const pkg = JSON.parse(read('package.json'));
       assert.strictEqual(pkg.scripts['test:v68-h16-graph-boundary-editors'], 'electron --no-sandbox test/v68-h16-graph-boundary-editors.js');
       const chain = pkg.scripts['test:quality-gates-v68'].split(' && ').map(s => s.trim());
-      assert.strictEqual(chain[chain.length - 1], 'npm run test:v68-h16-graph-boundary-editors', '链尾');
+      assert.ok(chain.includes('npm run test:v68-h16-graph-boundary-editors'), '门须在链内（后续新门可接在其后）');
       for (const [k, v] of Object.entries(pkg.scripts)) assert.ok(v.length <= 8000, k + ' 超长 ' + v.length);
     });
 

@@ -1,0 +1,25 @@
+# cx-h14-01-feedback-not-persisted
+变异：提交反馈时不落库：草稿台账为空，待办与沉淀卡都拿不到候选
+文件：src/services/execution-feedback-workflow-service.ts（含 tsc 重编译）
+改前[1]：candidates = experienceDraftService.persistForTask(input.task_id);
+改后[1]：candidates = [];
+门 h14 退出码：1
+    ✓ ⑤ 放大推演任务的反馈不产生草稿（也不落库、不进候选）
+    ✓ ⑥ 零大模型调用：提交反馈期间网络出口计数为 0；草稿链路源码不引入模型 / 网络模块
+    ✓ ⑦ 沉淀卡与待办读同一份数据：卡的候选就是台账行（同一批 draft_id），卡走新通道确认 / 忽略
+    ✓ ⑧ 界面纪律：弹窗正文转义、不露经验编码与任务编码、新文案有英文、新增代码无内联 JS
+    ✓ ⑨ 迁移 v113：新库有表 / 索引 / 触发器；老库升级保留数据；幂等；触发器挡非法状态；反向脚本可回退
+    ✓ ⑩ 接线：preload 三个出口各有页面消费者、链尾、npm 脚本长度上限
+    ✗ ① 反馈后草稿落库（来源任务 / 生成依据 / 生成时间 / 待确认）并出现在待办
+      AssertionError [ERR_ASSERTION]: 采纳 1 条 + 驳回 1 条 = 2 份草稿
+    ✗ ② 确认一次即入经验库（启用 / 带来源任务 / 可改标题）、写审计、离开待办；再确认被拒且不重复入库
+      TypeError: Cannot read properties of undefined (reading 'id')
+    ✗ ③ 忽略后不再出现、不入经验库；再忽略被拒
+      TypeError: Cannot read properties of undefined (reading 'id')
+    ✗ ④ 重复提交同一反馈不重复生成；已确认 / 已忽略的行不会被再次生成"复活"
+      AssertionError [ERR_ASSERTION]: 重复提交不新增草稿行
+  H14 待确认经验草稿进驾驶舱待办：6/10 通过
+预期转红（任一）：① 反馈后草稿落库 → 是
+sha256 src/services/execution-feedback-workflow-service.ts 改前 c36d3f28dc256bdaf8d3f02437ea77c9764235712261315ec559d40b2ccc8794 / 还原后 c36d3f28dc256bdaf8d3f02437ea77c9764235712261315ec559d40b2ccc8794
+sha256 dist/services/execution-feedback-workflow-service.js 改前 0ef56e2029a07bf7ce967890368e09dd2e518d265e534a818587317594401629 / 还原后 0ef56e2029a07bf7ce967890368e09dd2e518d265e534a818587317594401629
+restored_identical=yes

@@ -1,0 +1,21 @@
+# cx-h14-18-preload-ignore-missing
+变异：preload 出口缺失：页面调用 window.api.experienceDraft.ignore 会抛（悬空 / 断线）
+文件：src/main/preload.ts
+改前[1]：    ignore: (input: unknown) => ipcRenderer.invoke('experienceDraft:ignore', input),
+改后[1]：    ignoreX: (input: unknown) => ipcRenderer.invoke('experienceDraft:ignore', input),
+门 h14 退出码：1
+    ✓ ① 反馈后草稿落库（来源任务 / 生成依据 / 生成时间 / 待确认）并出现在待办
+    ✓ ② 确认一次即入经验库（启用 / 带来源任务 / 可改标题）、写审计、离开待办；再确认被拒且不重复入库
+    ✓ ③ 忽略后不再出现、不入经验库；再忽略被拒
+    ✓ ④ 重复提交同一反馈不重复生成；已确认 / 已忽略的行不会被再次生成"复活"
+    ✓ ⑤ 放大推演任务的反馈不产生草稿（也不落库、不进候选）
+    ✓ ⑥ 零大模型调用：提交反馈期间网络出口计数为 0；草稿链路源码不引入模型 / 网络模块
+    ✓ ⑦ 沉淀卡与待办读同一份数据：卡的候选就是台账行（同一批 draft_id），卡走新通道确认 / 忽略
+    ✓ ⑧ 界面纪律：弹窗正文转义、不露经验编码与任务编码、新文案有英文、新增代码无内联 JS
+    ✓ ⑨ 迁移 v113：新库有表 / 索引 / 触发器；老库升级保留数据；幂等；触发器挡非法状态；反向脚本可回退
+    ✗ ⑩ 接线：preload 三个出口各有页面消费者、链尾、npm 脚本长度上限
+      AssertionError [ERR_ASSERTION]: preload 缺 ignore
+  H14 待确认经验草稿进驾驶舱待办：9/10 通过
+预期转红（任一）：⑩ 接线 → 是
+sha256 src/main/preload.ts 改前 03271b06bfdfda33efada26b07e9bc529e9cd7faa90248b0c28e5f0aa9a58bea / 还原后 03271b06bfdfda33efada26b07e9bc529e9cd7faa90248b0c28e5f0aa9a58bea
+restored_identical=yes

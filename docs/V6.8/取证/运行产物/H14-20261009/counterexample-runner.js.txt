@@ -305,7 +305,7 @@ const MUTATIONS = [
     "edits": [
       {
         "from": "      if (title) draft.experience_title = title;",
-        "to": "      if (false as boolean) draft.experience_title = title;"
+        "to": "      if (false as boolean) draft.experience_title = title as string;"
       }
     ],
     "expectRed": [

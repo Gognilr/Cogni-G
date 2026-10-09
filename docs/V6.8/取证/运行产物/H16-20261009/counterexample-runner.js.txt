@@ -253,8 +253,8 @@ const MUTATIONS = [
     edits: [{ from: "GRAPH_EDGE_DESIGN_UPDATED: '修改连线设计参数'", to: "GRAPH_EDGE_DESIGN_UPDATEDX: '修改连线设计参数'" }],
     expectRed: ['⑧ 样式、英文词条'], why: '审计页看不到「修改连线设计参数」的人话名' },
   { id: 'cx-h16-70-gate-not-in-chain', file: PKG,
-    edits: [{ from: " && npm run test:v68-h16-graph-boundary-editors\",", to: "\"," }],
-    expectRed: ['⑧ 门接进'], why: '新门没有接进 test:quality-gates-v68 链尾' },
+    edits: [{ from: " && npm run test:v68-h16-graph-boundary-editors", to: "" }],
+    expectRed: ['⑧ 门接进'], why: '新门没有接进 test:quality-gates-v68 链内（按在链内定位，后续新门可接在其后）' },
 ];
 
 function build() {

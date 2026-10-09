@@ -1,0 +1,22 @@
+# cx-h18-12-migration-global-allowed
+变异：触发器不再挡全局元规则带绑定
+文件：src/main/migrations/v112.ts（含 tsc 重编译）
+改前[1]：⏎        OR NEW.target_scope_type = 'global'))
+改后[1]：⏎        OR 0))
+门 h18 退出码：1
+    ✓ ① 禁调：完全禁调出现即硬违规并指名；限量禁调两端各自判定，方向只限上调时下调放行
+    ✓ ② 聚合量上下限：合计越下限 / 越上限各拦一次并指名；合规放行
+    ✓ ③ 偏差限：最坏偏差超限拦并指名；合规放行；缺当前值记未判定
+    ✓ ④ 旧纯文本规则仍标不可编译、计未判定，不静默通过
+    ✓ ⑤ 编译集收入三类绑定规则（带形态元数据，不再带不可编译原因）
+    ✓ ⑥ 编译集 evaluateCandidate 与第二道逐条对拍（同一建议两处判定一致）
+    ✓ ⑧ 服务端校验拒非法值（治理服务）：非法形态 / 数值 / 不存在的参数 / 全局规则都拒；合法写入并落规范 JSON
+    ✓ ⑨ 绑定损坏的硬规则 fail-closed（编译阻断 + 第二道拦截）；知识上下文规则界值走 mapBoundPair
+    ✓ ⑩ 接线：链尾 + npm 脚本长度上限 + 随包工艺包绑定可解析且字段在字典内
+    ✗ ⑦ 迁移 v112：新库有列与触发器；老库升级保留数据；幂等；触发器挡非法；反向脚本可回退
+      AssertionError [ERR_ASSERTION]: Missing expected exception.
+  H18 结构化约束规则：9/10 通过
+预期转红（任一）：⑦ 迁移 → 是
+sha256 src/main/migrations/v112.ts 改前 72d9a2d30458f630c8f1a45c14564a1bee8eb8bd4998348969ed9ea2ac766626 / 还原后 72d9a2d30458f630c8f1a45c14564a1bee8eb8bd4998348969ed9ea2ac766626
+sha256 dist/main/migrations/v112.js 改前 62fbec473ef08cca11c9188c5cfc6310f6a8a0f882cc793920b83ea0c88f6df8 / 还原后 62fbec473ef08cca11c9188c5cfc6310f6a8a0f882cc793920b83ea0c88f6df8
+restored_identical=yes
