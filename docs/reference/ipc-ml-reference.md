@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-10-09T04:14:29.228Z
-- 命名空间：87　preload 方法：588　handler：750　ML 端点：36
+- 生成时间：2026-10-09T05:15:22.554Z
+- 命名空间：87　preload 方法：589　handler：751　ML 端点：36
 
 ## 一、IPC 通道（window.api）
 
@@ -824,6 +824,7 @@
 | `rule.deleteExpertExperience` | `rule:deleteExpertExperience` | `expId`, `capabilityToken?` | ipc_result |
 | `rule.deleteExpressionRule` | `rule:deleteExpressionRule` | `ruleId`, `capabilityToken?` | ipc_result |
 | `rule.exportConstraintRules` | `rule:exportConstraintRules` | — | raw_or_unknown |
+| `rule.getBoundaryConflicts` | `rule:getBoundaryConflicts` | `process_code` | ipc_result |
 | `rule.getCaseReviewDetail` | `rule:getCaseReviewDetail` | `caseId` | raw_or_unknown |
 | `rule.getConstraintRuleDetail` | `rule:getConstraintRuleDetail` | `ruleId` | raw_or_unknown |
 | `rule.getExpertExperienceDetail` | `rule:getExpertExperienceDetail` | `expId` | raw_or_unknown |

@@ -1,0 +1,38 @@
+# cx-s6-2-14-disabled-limits-included
+变异：已停用的物理极值也参与对照
+文件：src/services/boundary-conflict-service.ts（含 tsc 重编译）
+改前[1]：FROM industrial_limits WHERE enabled = 1 ORDER BY param_code ASC
+改后[1]：FROM industrial_limits ORDER BY param_code ASC
+门 s6-2 退出码：1
+    ✓ ① 上下限颠倒：安全范围（含上下限相同）、物理极值、约束规则各一条，各指向正确对象与编辑器；他艺字段的颠倒极值不出现
+    ✓ ① 约束规则界值超出物理极值：只比取值边界类规则，指向规则与参数；禁调类（调整幅度）、全局元规则、他艺、停用不比
+    ✓ ① 单位与字段规范单位不一致：字段自己的单位、物理极值的单位、连线设计流量的单位各一条；停用连线不算
+    ✓ ① 可调参数缺少安全范围：两端皆缺 / 缺上限各一条；不可调的无范围参数不算
+    ✓ ① 无法自动校核的规则（H15 复核移交）：六种原因各一条，人话原因分类；全局元规则、他艺、停用不算；表达式规则解析失败也列出
+    ✓ ② 无矛盾夹具零误报：℃ 与 °C 等价、端点相等、全局元规则、不可调无范围、一致的连线单位、干净表达式
+    ✓ ② 空库 / 未登记工艺不抛错，返回零矛盾；入参不合法才抛
+    ✓ ③ 只读且不改约束集：检查前后相关表内容不变、没有产生任何写入、编译集哈希不变；服务源码无写语句
+    ✓ ③ 读取方零变化：规则引擎 / 脱敏 / 提示词 / 放大推演 / 约束编译 / 决策流水线 / 参数边界卡服务都不引用新服务；新服务只被一条只读通道引用
+    ✓ ④ IPC：单一只读通道；严格入参；未登录与无工艺范围被拒；失败走错误信封不抛；preload 只暴露读
+    ✓ ⑤ 卡内提示：与某参数有关的矛盾也显示在它的卡里；没有矛盾的卡里没有
+    ✓ ⑤ 安全：名称一律转义、不露字段编码 / 工艺编码、无内联脚本、无裸 JSON；提示区本身不含「阻断」字样
+    ✓ ⑤ 零矛盾：显示「没有发现边界矛盾」，不出现分组与「在哪里改」提示行
+    ✓ ⑥ 在规则与约束页内点「在哪里改」：字段 → 工艺组态字段编辑器（带工艺）；物理极值 → 物理极值页签并带原值；约束规则 / 表达式规则 → 各自页签编辑该条
+    ✓ ⑥ 从组态检查弹窗点来（当前不在规则与约束页）：规则 / 极值 / 表达式编辑器先切页再等渲染完成后打开；字段与设备直接去工艺组态
+    ✓ ⑦ 不阻断：矛盾检查失败 / 抛错 / 未提供时，组态检查照常弹出（只是少一节）；参数边界页签照常渲染卡片
+    ✓ ⑦ 不阻断：服务端没有任何地方因矛盾而拒绝 / 中止——检查结果只经只读通道返回，约束集状态与流水线不读它（见 ③）；有矛盾的工艺仍可照常编译并给出同一约束集
+    ✓ ⑧ 分组标签（S6-1 复核移交）：与 S5-3 审计页同一类、同一写法（presentation、无动作、不可聚焦），页签条同一布局
+    ✓ ⑧ 样式与英文词条：渲染用到的 bc- 类都有样式；用到的中文词条英文齐全
+    ✗ ① 安全范围超出物理极值：指向裂解温度，带安全范围与物理极值、只有上端越界；端点相等 / 他艺 / 停用不算
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+    ✗ ① 总览：只多不少地汇总计数；正常的参数与规则一条都不出现
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+    ✗ ⑤ 页签顶部出现矛盾提示区：总数、六类分组标题、逐条人话（含数值与单位），指向对应参数 / 规则
+      AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+    ✗ ⑦ 组态检查出现「参数边界矛盾」一节，内容与页签同一份人话与「在哪里改」
+      AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  V6.8 S6-2 边界矛盾检查 19/23
+预期转红（任一）：① 安全范围超出物理极值 → 是
+sha256 src/services/boundary-conflict-service.ts 改前 d60d0af231cb2ecd9306ec7e970bc712bedd1a081937c27f1e18ad23afabcc47 / 还原后 d60d0af231cb2ecd9306ec7e970bc712bedd1a081937c27f1e18ad23afabcc47
+sha256 dist/services/boundary-conflict-service.js 改前 0ad9bd851db9b8d53342539c932ddc6609190afad38647290e0dccbb5c147148 / 还原后 0ad9bd851db9b8d53342539c932ddc6609190afad38647290e0dccbb5c147148
+restored_identical=yes

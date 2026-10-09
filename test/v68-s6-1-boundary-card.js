@@ -245,7 +245,8 @@ app.whenReady().then(async () => {
     // ④ IPC ────────────────────────────────────────────────────────────────
     await test('④ IPC：单一只读通道；严格入参；未登录与无工艺范围被拒；preload 只暴露读', async () => {
       const ruleSrc = read('src', 'main', 'ipc', 'rule.ts');
-      const channels = [...ruleSrc.matchAll(/ipcMain\.handle\('(rule:[A-Za-z]*Boundary[A-Za-z]*)'/g)].map(m => m[1]);
+      // S6-2 起另有只读通道 rule:getBoundaryConflicts（边界矛盾检查）；这里守的是「参数边界卡」自己只有一条通道
+      const channels = [...ruleSrc.matchAll(/ipcMain\.handle\('(rule:[A-Za-z]*ParameterBoundary[A-Za-z]*)'/g)].map(m => m[1]);
       assert.deepStrictEqual(channels, ['rule:getParameterBoundaryCards']);
       const h = ruleSrc.slice(ruleSrc.indexOf("ipcMain.handle('rule:getParameterBoundaryCards'"));
       assert.ok(/ctx\.requireAuth\(\)/.test(h.slice(0, 900)) && /assertProcessScope\(/.test(h.slice(0, 900)) && /\.strict\(\)/.test(h.slice(0, 600)));

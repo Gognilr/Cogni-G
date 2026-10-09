@@ -393,6 +393,8 @@ contextBridge.exposeInMainWorld('api', {
     countDraftRules: () => ipcRenderer.invoke('rule:countDraftRules'),
     // V6.8 S6-1：参数边界卡（只读汇总，无写通道）
     getParameterBoundaryCards: (process_code: string) => ipcRenderer.invoke('rule:getParameterBoundaryCards', { process_code }),
+    // V6.8 S6-2：边界矛盾检查（只读、提示不阻断）
+    getBoundaryConflicts: (process_code: string) => ipcRenderer.invoke('rule:getBoundaryConflicts', { process_code }),
     exportConstraintRules: () => ipcRenderer.invoke('rule:exportConstraintRules'),
     previewConstraintRulesImport: () => ipcRenderer.invoke('rule:previewConstraintRulesImport'),
     importConstraintRules: (previewId: string, capabilityToken?: string) => ipcRenderer.invoke('rule:importConstraintRules', previewId, capabilityToken),

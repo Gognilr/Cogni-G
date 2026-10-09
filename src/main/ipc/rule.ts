@@ -31,6 +31,7 @@ import {
 } from '../../services/constraint-rule-governance-service';
 import { safeXlsxIngestionService, xlsxRowsToRecords } from '../../services/safe-xlsx-ingestion-service';
 import { parameterBoundaryCardService } from '../../services/parameter-boundary-card-service';
+import { boundaryConflictService } from '../../services/boundary-conflict-service';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
 
 const RecommendationActionPackageSchema = z.object({
@@ -271,6 +272,20 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     } catch (error) {
       const err = error as { code?: string; errorCode?: string; message?: string };
       return ipcErr(err.code || err.errorCode || 'PARAMETER_BOUNDARY_CARDS_FAILED', err.message || '参数边界读取失败');
+    }
+  });
+
+  // V6.8 S6-2（R26）：边界矛盾检查——只读、提示不阻断。参数边界页签与工艺组态的「组态检查」共用。
+  ipcMain.handle('rule:getBoundaryConflicts', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({ process_code: z.string().trim().min(1).max(128) }).strict(), raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
+      return ipcOk(boundaryConflictService.check(parsed.data.process_code));
+    } catch (error) {
+      const err = error as { code?: string; errorCode?: string; message?: string };
+      return ipcErr(err.code || err.errorCode || 'BOUNDARY_CONFLICTS_FAILED', err.message || '边界矛盾检查失败');
     }
   });
 

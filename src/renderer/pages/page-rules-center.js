@@ -59,12 +59,20 @@ function _rulesCenterTabBar() {
   }
   var rulesLabel = t('约束规则') + (_rulesDraftCount > 0 ? ' <span class="tag tag-warning" style="font-size:calc(10px * var(--font-scale));padding:1px 5px;vertical-align:middle">' + _rulesDraftCount + ' ' + t('待确认') + '</span>' : '');
   // V6.8 S6-1：默认页签「参数边界」；原三个页签原样保留在「按规则类型查看」下
-  return '<div class="audit-tabs">' + btn('boundary', t('参数边界')) +
+  // S6-2：分组标题与 S5-3 审计页同一写法（同一类、role=presentation、不可聚焦、无悬停、小号）；页签条也用同一布局
+  return '<div class="audit-tabs" style="display:flex;align-items:center;flex-wrap:wrap">' + btn('boundary', t('参数边界')) +
     '<span class="audit-tab-group-title" role="presentation" data-audit-group="config">' + t('按规则类型查看') + '</span>' +
     btn('rules', rulesLabel) + btn('expression_rules', t('表达式约束')) + btn('industrial_limits', t('物理极值管理')) + '</div>';
 }
 
 async function renderRulesCenter() {
+  await _renderRulesCenterTab();
+  // S6-2：从别的页面（组态检查里的矛盾提示）跳来要打开某个原编辑器时，等本页渲染完再开
+  var pending = window._rcPendingEditor;
+  if (pending) { window._rcPendingEditor = null; await _boundaryOpenEditor(pending); }
+}
+
+async function _renderRulesCenterTab() {
   if (_rulesCenterTab === 'boundary') {
     return _renderBoundaryTab();
   }
@@ -1606,6 +1614,8 @@ var _rulesBoundaryOnlyManipulable = false;
 var _boundaryProcessList = null;      // graph.listProcesses 结果缓存
 var _boundaryView = null;             // 最近一次读到的汇总
 var _boundaryItemIndex = [];          // 扁平化的边界项：「在哪里改」按下标取，避免把对象塞进属性
+var _boundaryConflicts = null;        // V6.8 S6-2：边界矛盾检查结果（读不到就为 null，不影响卡片）
+var _bcConflictIndex = [];            // 矛盾提示的「在哪里改」：按下标取 { editor, process_code }
 
 function _bcNum(v) {
   if (v === null || v === undefined || v === '' || !isFinite(Number(v))) return '';
@@ -1680,6 +1690,87 @@ function _bcValueText(item) {
   return _bcRangeText(item);
 }
 
+// ── V6.8 S6-2 边界矛盾检查：只读、提示不阻断；文案全部在这里转人话 ───────────────────────────
+function _bcConflictKindTitle(kind) {
+  switch (kind) {
+    case 'bounds_inverted': return t('上下限颠倒');
+    case 'safe_beyond_physical': return t('安全范围超出物理极值');
+    case 'rule_beyond_physical': return t('约束规则界值超出物理极值');
+    case 'unit_mismatch': return t('单位与规范单位不一致');
+    case 'manipulable_no_range': return t('可调参数缺少安全范围');
+    case 'rule_uncheckable': return t('无法自动校核的规则');
+    default: return t('边界矛盾');
+  }
+}
+
+function _bcUncheckableReason(reason) {
+  switch (reason) {
+    case 'adjustment_semantics': return t('禁调类规则的上下界是调整幅度，不是取值边界');
+    case 'scope_not_bindable': return t('规则的作用范围没有对应到某一个参数');
+    case 'type_unsupported': return t('这类规则的上下界含义尚未约定');
+    case 'no_bounds': return t('规则没有数值上下界，触发条件只是文字描述');
+    case 'expression_invalid': return t('触发条件的表达式无法通过校验');
+    default: return t('原因暂时无法判断');
+  }
+}
+
+function _bcConflictText(c) {
+  var name = c.field_name || '';
+  var range = _bcRangeText({ lower: c.lower, upper: c.upper, unit: c.unit });
+  var ref = _bcRangeText({ lower: c.ref_lower, upper: c.ref_upper, unit: c.unit });
+  var rule = c.subject_name || '';
+  switch (c.kind) {
+    case 'bounds_inverted':
+      if (c.subject === 'physical_limit') return t('「{name}」的物理极值上限 {hi} 不大于下限 {lo}，这个极值没有意义', { name: name, hi: _bcNum(c.upper), lo: _bcNum(c.lower) });
+      if (c.subject === 'constraint_rule') return name
+        ? t('规则「{rule}」（作用于「{name}」）的上限 {hi} 不大于下限 {lo}', { rule: rule, name: name, hi: _bcNum(c.upper), lo: _bcNum(c.lower) })
+        : t('规则「{rule}」的上限 {hi} 不大于下限 {lo}', { rule: rule, hi: _bcNum(c.upper), lo: _bcNum(c.lower) });
+      return t('「{name}」的安全范围上限 {hi} 不大于下限 {lo}，这个范围没法用', { name: name, hi: _bcNum(c.upper), lo: _bcNum(c.lower) });
+    case 'safe_beyond_physical':
+      return t('「{name}」的安全范围 {range} 超出了物理极值 {ref}', { name: name, range: range, ref: ref });
+    case 'rule_beyond_physical':
+      return t('规则「{rule}」给「{name}」定的界值 {range} 超出了物理极值 {ref}', { rule: rule, name: name, range: range, ref: ref });
+    case 'unit_mismatch':
+      if (c.subject === 'physical_limit') return t('「{name}」的物理极值单位 {unit} 与字段规范单位 {ref} 不一致', { name: name, unit: c.unit || '', ref: c.ref_unit || '' });
+      if (c.subject === 'edge_flow_unit') return t('连线「{edge}」的设计流量单位 {unit} 与「{name}」的规范单位 {ref} 不一致', { edge: rule, name: name, unit: c.unit || '', ref: c.ref_unit || '' });
+      return t('「{name}」填写的单位 {unit} 与字段规范单位 {ref} 不一致', { name: name, unit: c.unit || '', ref: c.ref_unit || '' });
+    case 'manipulable_no_range':
+      if (c.side === 'lower') return t('「{name}」是可调参数，但没有设置安全范围的下限', { name: name });
+      if (c.side === 'upper') return t('「{name}」是可调参数，但没有设置安全范围的上限', { name: name });
+      return t('「{name}」是可调参数，但没有设置安全范围', { name: name });
+    case 'rule_uncheckable':
+      return t('规则「{rule}」无法自动校核：{reason}。这类规则只能靠人工把关，不计为已通过', { rule: rule, reason: _bcUncheckableReason(c.reason) });
+    default: return name;
+  }
+}
+
+function _bcConflictRowHtml(c, processCode) {
+  var idx = _bcConflictIndex.length;
+  _bcConflictIndex.push({ editor: c.editor, process_code: processCode });
+  return '<div class="bc-conflict" data-bc-conflict="' + escapeHtml(c.kind) + '">' +
+    '<span class="bc-conflict-text">' + escapeHtml(_bcConflictText(c)) + '</span>' +
+    '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(_bcEditHint(c.editor)) + '" ' + gwAction('rules.boundaryConflictEdit', idx) + '>' + t('在哪里改') + '</button>' +
+  '</div>';
+}
+
+// 矛盾提示区：参数边界页签与工艺组态的「组态检查」共用；view = rule:getBoundaryConflicts 的 data
+window.boundaryConflictsHtml = function (view) {
+  if (!view || !Array.isArray(view.conflicts)) return '';
+  if (view.conflicts.length === 0) {
+    return '<div class="bc-conflicts bc-conflicts--clear" data-bc-conflicts="0">' + escapeHtml(t('没有发现边界矛盾')) + '</div>';
+  }
+  var order = ['bounds_inverted', 'safe_beyond_physical', 'rule_beyond_physical', 'unit_mismatch', 'manipulable_no_range', 'rule_uncheckable'];
+  var html = '<div class="bc-conflicts" data-bc-conflicts="' + view.conflicts.length + '">' +
+    '<div class="bc-conflicts-note">' + escapeHtml(t('发现 {n} 处边界矛盾，仅作提示，不影响使用', { n: view.conflicts.length })) + '</div>';
+  order.forEach(function (kind) {
+    var list = view.conflicts.filter(function (c) { return c.kind === kind; });
+    if (!list.length) return;
+    html += '<div class="bc-conflict-group" data-bc-conflict-group="' + escapeHtml(kind) + '">' + escapeHtml(_bcConflictKindTitle(kind)) + '（' + list.length + '）</div>' +
+      list.map(function (c) { return _bcConflictRowHtml(c, view.process_code); }).join('');
+  });
+  return html + '</div>';
+};
+
 function _bcRowHtml(item, extraLabel) {
   var idx = _boundaryItemIndex.length;
   _boundaryItemIndex.push(item);
@@ -1703,7 +1794,14 @@ function _bcCardHtml(card) {
       (card.unit ? '<span class="bc-unit">' + escapeHtml(card.unit) + '</span>' : '') +
       '<span class="gw-tag ' + (card.manipulable ? 'tag-success' : 'tag-draft') + '" data-bc-manipulable="' + (card.manipulable ? '1' : '0') + '">' + escapeHtml(card.manipulable ? t('可调') : t('不可调')) + '</span>' +
       '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(t('在字段字典里修改')) + '" ' + gwAction('rules.boundaryEditField', card.field_code) + '>' + t('是否可调在哪里改') + '</button>' +
-    '</div>' + rows + '</div>';
+    '</div>' + _bcCardConflictsHtml(card.field_code) + rows + '</div>';
+}
+
+// S6-2：与该参数有关的矛盾提示直接显示在它的卡上
+function _bcCardConflictsHtml(fieldCode) {
+  if (!_boundaryConflicts || !Array.isArray(_boundaryConflicts.conflicts)) return '';
+  return _boundaryConflicts.conflicts.filter(function (c) { return c.field_code === fieldCode; })
+    .map(function (c) { return _bcConflictRowHtml(c, _boundaryConflicts.process_code); }).join('');
 }
 
 function _bcScopeLabel(scope) {
@@ -1720,6 +1818,7 @@ function _bcScopeLabel(scope) {
 
 function _bcBodyHtml() {
   _boundaryItemIndex = [];
+  _bcConflictIndex = [];
   var view = _boundaryView;
   if (!view) return '';
   var kw = (_rulesBoundaryKeyword || '').trim().toLowerCase();
@@ -1730,7 +1829,7 @@ function _bcBodyHtml() {
   var html = '<div class="bc-summary">' + escapeHtml(t('共 {n} 个参数，其中 {m} 个可调', {
     n: view.cards.length,
     m: view.cards.filter(function(c) { return c.manipulable; }).length
-  })) + '</div>';
+  })) + '</div>' + window.boundaryConflictsHtml(_boundaryConflicts);
   if (cards.length === 0) {
     html += gwEmpty({
       icon: 'shield',
@@ -1772,6 +1871,7 @@ async function _renderBoundaryTab() {
     _rulesBoundaryProcess = processes.length ? processes[0].process_code : '';
   }
   _boundaryView = null;
+  _boundaryConflicts = null;
   var failure = '';
   if (_rulesBoundaryProcess) {
     try {
@@ -1779,6 +1879,13 @@ async function _renderBoundaryTab() {
       if (res && res.ok) _boundaryView = res.data;
       else failure = gwApiErr(res, t('未知错误'));
     } catch (e) { failure = gwApiErr(e, t('未知错误')); }
+    // S6-2：矛盾检查是附带的提示，读不到不影响卡片
+    try {
+      if (window.api.rule.getBoundaryConflicts) {
+        var cres = await window.api.rule.getBoundaryConflicts(_rulesBoundaryProcess);
+        if (cres && cres.ok) _boundaryConflicts = cres.data;
+      }
+    } catch (e) { _boundaryConflicts = null; }
   }
   var processSelect = '<select class="gw-select" style="width:200px" ' + gwAction.on('change', 'rules.boundaryProcessChange') + '>' +
     processes.map(function(p) {
@@ -1906,6 +2013,19 @@ gwRegisterActions({
     var item = _boundaryItemIndex[parseInt(idx, 10)];
     if (!item) { showToast(t('记录已失效，请刷新后重试'), 'error'); return; }
     _boundaryOpenEditor(item.editor);
+  },
+  'rules.boundaryConflictEdit': function (idx) {
+    var rec = _bcConflictIndex[parseInt(idx, 10)];
+    if (!rec) { showToast(t('记录已失效，请刷新后重试'), 'error'); return; }
+    if (typeof closeModal === 'function') closeModal();
+    if (rec.process_code) _rulesBoundaryProcess = rec.process_code;
+    var host = document.getElementById('page-rules-center');
+    var onRulesPage = !!(host && host.classList.contains('active'));
+    var kind = rec.editor && rec.editor.kind;
+    if (onRulesPage || kind === 'field_dictionary' || kind === 'graph_node') { _boundaryOpenEditor(rec.editor); return; }
+    // 从组态检查里点来：先切到规则与约束页，等它渲染完再打开原编辑器
+    window._rcPendingEditor = rec.editor;
+    window.openRulesCenterTab('boundary');
   },
   'rules.boundaryEditField': function (fieldCode) { _boundaryOpenEditor({ kind: 'field_dictionary', field_code: String(fieldCode) }); },
 

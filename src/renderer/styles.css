@@ -3685,6 +3685,15 @@ html[lang="en"] .sidebar-brand-text {
 .bc-source { flex: 0 1 10em; min-width: 0; color: var(--text-muted); }
 .bc-edit { margin-left: auto; flex-shrink: 0; }
 .bc-empty { padding: 8px 0; color: var(--text-muted); font-size: calc(12px * var(--font-scale)); }
+/* V6.8 S6-2：边界矛盾提示（只提示不阻断，用警示色而非危险色） */
+.bc-conflicts { margin-bottom: 14px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent); border-radius: var(--radius); background: color-mix(in srgb, var(--warning) 7%, transparent); }
+.bc-conflicts--clear { border-color: var(--border); background: transparent; color: var(--text-muted); font-size: calc(12px * var(--font-scale)); padding: 6px 12px; }
+.bc-conflicts-note { font-size: calc(12px * var(--font-scale)); font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; }
+.bc-conflict-group { font-size: calc(11px * var(--font-scale)); color: var(--text-muted); margin: 8px 0 2px; }
+.bc-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 0; font-size: calc(12px * var(--font-scale)); border-bottom: 1px dashed var(--border); }
+.bc-conflict:last-child { border-bottom: none; }
+.bc-conflict-text { flex: 1 1 18em; min-width: 0; overflow-wrap: anywhere; }
+.bc-card > .bc-conflict { background: color-mix(in srgb, var(--warning) 7%, transparent); padding-left: 6px; padding-right: 6px; }
 .bc-check { display: inline-flex; align-items: center; gap: 6px; font-size: calc(12px * var(--font-scale)); color: var(--text-secondary); cursor: pointer; }
 @keyframes fadeIn { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:translateY(0); } }
 .audit-pagination { display: flex; align-items: center; gap: 8px; padding: 12px 0 4px; border-top: 1px solid var(--border); margin-top: 8px; }

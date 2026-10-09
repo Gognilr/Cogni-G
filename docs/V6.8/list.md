@@ -167,7 +167,7 @@
 | **S5-2** | 🔄（**实现完毕，待 Opus 复核；完整 verify 待统一门**，2026-10-09，执行者 Claude Sonnet 5.5，推理强度低；复核前不标 ✅；改动与门见 §8「S5-2」） | **P2** | **系统设置与保密审计分组**；反哺语料页撤下、导出移入设置；危险操作折叠（R25） | S3 | 方案 §8 | Sonnet |
 | **S5-3** | 🔄（**实现完毕，待 Opus 复核；完整 verify 待统一门**，2026-10-09，执行者 Claude Sonnet 5.5，推理强度低；复核前不标 ✅；文件所有权与改动、门、反例、验证见 §8「S5-3」；含 S5-1 / S5-2 复核移交的两项） | **P2** | **其余入口收拢**：上下文预览进证据抽屉 L3、配置修改记录并入审计日志、组件画廊打包隐藏、决策页移除 DPO 与手动经验草稿按钮、命令面板按状态跳转（R25） | S3 | 方案 §8 | Sonnet |
 | **S6-1** | 🔄（**实现完毕，待 Opus 复核；完整 verify 待统一门**，2026-10-09，执行者 Claude Sonnet 5.5，推理强度高；复核前不标 ✅；文件所有权与改动、门、反例见 §8「S6-1」） | **P2** | **参数边界卡**：按参数只读汇总六类边界来源，编辑跳原编辑器，数据不迁移（R26） | S5 | 方案 §9 | Sonnet ⚠ |
-| **S6-2** | ⬜ | **P2** | **边界矛盾检查**：五类矛盾提示并进入组态检查（R26） | S6-1 | 方案 §9 | Sonnet ⚠ |
+| **S6-2** | 🔄（**实现完毕，待 Opus 复核；完整 verify 待统一门**，2026-10-09，执行者 Claude Sonnet 5.5，推理强度高；复核前不标 ✅；文件所有权与改动、门、反例见 §8「S6-2」） | **P2** | **边界矛盾检查**：五类矛盾提示并进入组态检查（R26）；并入 H15 复核移交的「无法自动校核的规则」一类 | S6-1 | 方案 §9 | Sonnet ⚠ |
 
 ---
 
@@ -1388,3 +1388,33 @@
 - **结论：通过，待统一完整门。** 复跑：`npm run build` exit 0；`test:v68-h17-second-rule-scoped-constraints` 9/9、`test:v68-h15-constraint-compiler-coverage` 10/10（⑨ 观察行已就地升级为「第二道也拦」）、`test:v68-h5-second-rule-both-ends` exit 0。
 - **核对**：作用域解析抽成导出的 `classifyScopedRule` / `readScopedRuleContext`，编译器与第二道同源（未另写）；H15 ⑨ 夹具 [550,560] 第二道硬拦并指名规则人话名；两端各越界均拦；放大任务同路径生效；与 `evaluateCandidate` 逐值对拍一致；规则读取异常置 `determinate=false`（与 GX-10 / H9 同口径，未单独造夹具——接受，H9 ⑦ 已守同类注入写法）。
 - **裁定**：① 不可编译规则计「未判定」与软警示、不置 `determinate=false`——同意（否则出境完成处理器会拒收该工艺全部任务；根治靠 H18 结构化绑定）；② 硬规则上下界无效直接硬拦——同意（fail-closed）；③ 「有规则、无字典范围」字段编译集 BOUNDS_MISSING 拒、第二道按规则界判——编译集更严，安全向，接受；④ 作用域规则未预披露给大模型 → **立 H19（P2）**。
+
+### S6-2 · 边界矛盾检查（R26）（2026-10-09，Claude Sonnet 5.5，推理强度高；实现完毕，待 Claude Opus 复核，完整 verify 待统一门，复核前不标 ✅）
+
+- **改动**（只读、提示不阻断；不改任何读取方；口径基于 H15 / H17 修后的编译集 + 原表）
+  - **新服务** `src/services/boundary-conflict-service.ts`：按工艺找出六类矛盾——① 安全范围超出物理极值；② 上下限颠倒（字段安全范围 / 物理极值 / 约束规则，**上下限相同也算**，与编译器 `lower >= upper` 同口径）；③ 约束规则界值超出物理极值（只比取值边界类 `bounded` 规则；禁调类的上下界是调整幅度、全局元规则的上下界是它自己的阈值，都不比）；④ 单位与字段**规范单位**（`canonical_unit`，缺则字段单位）不一致——字段自己的单位、物理极值的单位、连线设计流量的单位，比较用既有 `normalizeUnitCode`（℃ 与 °C 等价）；⑤ 可调参数缺少安全范围（缺下限 / 缺上限 / 两端皆缺，可调名单取 `compileForProcess` 的 `mv_whitelist`）；⑥ **无法自动校核的规则**（H15 复核移交 ①，见下）。约束规则的作用域与「能否编译」取自 `constraint-compiler-service` 导出的 `classifyScopedRule` / `readScopedRuleContext`（与编译器、第二道规则同源，没另写作用域解析）；无法校核的规则取 `compileForProcess` 结论里的 `not_compilable_code` / `reason`。只给分类、数值与「在哪里改」指向，不拼界面文案；物理极值只取本工艺字段对应的启用行。服务无任何写语句，只被新通道引用。
+  - **无法自动校核的规则**（H15 复核移交 ①）：人话列出规则名与原因（禁调类上下界是调整幅度 / 作用范围没有对应到某一个参数 / 这类规则的上下界含义尚未约定 / 没有数值上下界、触发条件只是文字描述 / 触发条件的表达式无法通过校验），表达式规则解析失败也列入；全局元规则（本就由规则引擎执行）不列；每条带「在哪里改」指向约束规则 / 表达式约束编辑器；视图同时带回约束集整体状态（`READY` / `DEGRADED` / `BLOCKED`）。文案明确「这类规则只能靠人工把关，不计为已通过」。
+  - **新通道** `rule:getBoundaryConflicts`（`src/main/ipc/rule.ts`，只读、登录 + `assertProcessScope` + 严格入参、失败走错误信封）；preload 一行 `rule.getBoundaryConflicts(process_code)`；`npm run ipc:reference` 已重生成 `docs/reference/ipc-ml-reference.*` 与 IPC 域清单。
+  - **参数边界页签**（`page-rules-center.js`）：汇总行下方出现矛盾提示区（`window.boundaryConflictsHtml`，总数 + 六类分组 + 逐条人话含数值与单位，每条「在哪里改」；零矛盾显示「没有发现边界矛盾」），同时与某参数有关的矛盾直接显示在**它的卡里**；矛盾检查读不到 / 抛错时只是不显示，卡片照常。「在哪里改」走新动作 `rules.boundaryConflictEdit`：先关弹窗、带上矛盾所属工艺；在规则页内直接开原编辑器，**从组态检查弹窗点来时**字段 / 设备直接去工艺组态，约束规则 / 物理极值 / 表达式规则则先切到规则与约束页、等渲染完成后再开（`window._rcPendingEditor`，由 `renderRulesCenter` 消费）。
+  - **组态检查**（`page-process-graph.js` `pgRunConfigCheck`）：原「测点与流程」「物料守恒与流向」之后新增一节「参数边界矛盾」，同一份人话与「在哪里改」；读不到 / 抛错只少这一节，组态检查照常弹出。
+  - **S6-1 复核移交 ②（分组标签样式）**：原样式其实已共用 `.audit-tab-group-title`，差在页签条没有审计页那条 `display:flex;align-items:center;flex-wrap:wrap` 的布局（分组标签垂直不居中）——已改成与审计页**逐字节同一** `<div class="audit-tabs" …>` 标签，分组标题仍是 `role="presentation"`、不可聚焦、无悬停、`pointer-events:none`、10px 小号；门 ⑧ 直接与 `page-audit-center.js` 的页签条标签比对。
+  - 样式 `.bc-conflict*`、英文词条 29 条、`package.json` 新 `test:v68-s6-2-boundary-conflicts`（electron，接 `test:quality-gates-v68` 链尾，最长 npm 脚本 7564 字符 < 8000）。
+- **新门** `test/v68-s6-2-boundary-conflicts.js`（23 项，真实隔离库夹具 + 真实 `page-rules-center.js` vm 渲染 + 切出真实 `pgRunConfigCheck` 源码执行）：① 六类矛盾各有夹具、精确到「类 | 参数 | 对象 | 规则名」的 17 条全集，逐条核对数值 / 端 / 编辑器指向；② 零误报夹具（℃ 与 °C、端点相等、全局元规则「数值颠倒」、不可调无范围、一致的连线单位）、未登记工艺与非法入参；③ 只读（相关表前后一致、`total_changes` 不变、编译集哈希不变、服务无写语句）+ 读取方零变化（只有 `rule.ts` 引用新服务，规则引擎 / 提示词 / 放大推演 / 约束编译 / 决策流水线 / 参数边界卡 / 脱敏策略覆盖都不引用）；④ IPC；⑤ 页签提示区与卡内提示（人话、转义、不露字段编码 / 内部分类码、无内联脚本、无裸 JSON、不用「阻断」字样、零矛盾状态）；⑥ 「在哪里改」两种来源（规则页内 / 从组态检查来）；⑦ 组态检查一节 + 不阻断（失败 / 抛错 / 未提供三种情形组态检查与页签照常）；⑧ 分组标签与审计页同一写法、样式与英文词条。
+- **既有门升级（不删、不刷）**：`v68-s6-1-boundary-card` ④ 原按 `rule:*Boundary*` 数通道（新通道 `getBoundaryConflicts` 也命中），改为 `rule:*ParameterBoundary*`，守的仍是「参数边界卡自己只有一条只读通道」；`v68-h17-second-rule-scoped-constraints` ⑨ 原要求本门在链尾，改为「链内」（同 H15 做法，链尾现为 S6-2 门）。
+- **反例**：53 个变异（`取证/运行产物/S6-2-20261009/counterexamples/`，执行器 `counterexample-runner.js.txt`，汇总 `counterexample-summary.log`），全部在预期断言转红并逐字节还原（终态 `ALL_COUNTEREXAMPLES_RED_AND_RESTORED`，53/53 `restored_identical=yes`；.ts 变异含 src 与 dist 的 sha256 前后一致）。覆盖：单端越界漏报、端点误报、上下限相同不算颠倒、极值 / 规则颠倒不检查、禁调类规则被拿去比极值、全局元规则被当取值边界、越界端说不准、℃/°C 误报、字段 / 极值 / 连线三处单位不检查、停用连线与停用 / 他艺极值混入、可调缺一端漏报、不可调误报、表达式规则不列入无法校核、原因不分类、元规则被列为无法校核、约束集状态写死、计数 / id 不对；服务出现写语句、三个读取方各引用新服务；通道缺登录 / 缺工艺范围 / 入参不严 / 名称不一致 / 多出写通道；页签不取 / 不显示 / 卡内不显示 / 卡内显示全部 / 不转义 / 露字段编码 / 零状态缺失 / 分组缺失；不关弹窗 / 挂起编辑器无人打开 / 不先切页 / 不带工艺；组态检查不取 / 无该节 / 失败即阻断；页签条布局 / 标签可聚焦 / 悬停 / 可点击 / 样式缺 / 英文缺。首跑 2 条未转红（20「元规则被列为无法校核」被另一道守卫兜住——变异改为同时拿掉两道；44「不带工艺」门里页面本就在该工艺——门加「用户上次停在别的工艺」前置），门已补强并整体重跑。
+- **验证**（`env -u NODE_ENV`，只认自己写盘的退出码；按负责人调整不跑完整 verify / test:ui / npm test）：`npm run build` exit 0（`npx tsc` exit 0）；新门 23/23 exit 0；受影响既有门 exit 0：`i18n:check`、`design:lint`、`lint:inline-handler`、`lint:empty-catch`、`keyboard:census`、`human:label-check`、`css:var-check`、`table:align-check`、`ipc:new-handler-gate`、`ipc:contract`、`test:ipc-contract`、`test:v62-o1-constraints`、`test:v68-h15-constraint-compiler-coverage`、`test:v68-h17-second-rule-scoped-constraints`（升级后）、`test:v68-s6-1-boundary-card`（升级后 21/21）、`test:v68-s3-7-graph-readiness-line`、`test:v68-s5-1-dashboard`、`test:v57-p14-action-delegation`、`test:v65-light`、`test:p0a-rule-governance`、`test:v63-q1-expression-scaleup-parsing`、`test:v63-q1-ui-governance-static`、`test:v63-q1-shell-navigation-ui`、`test:v67-j38-grant-register`、`test:v67-j38-registration-reach`、`test:v67-j72-j76-failure-envelope`、`test:docs-truth`、`test:v61-r4-role-closure`、`test:v68-s5-2-settings-groups`、`test:v68-s5-3-entry-consolidation`、`test:v57-s3-admin`、`test:v64-u234-ui`、`test:v67-i1-selected-state`（跑完已 `git checkout` 还原其改写的取证文件）。`test:v68-z1-pg-button-census` 首跑 exit 1（R4「全屏后内容占画布 63%」，与本批改动无关的画布适配度量）、同工作区重跑 exit 0（通过 121 / 触发 118 / 排除 3 / 未覆盖 0），按 H11 同类如实记录。收据在 `E:\CogniG-scratch\s6-2-20261009\affected\`。`test:v65-r18-r19` 是真实应用端到端，本批未改其入口调用，未跑。
+- **读取方零变化的证明**：规则引擎 / 提示词 / 放大推演 / 约束编译 / 决策流水线 / 参数边界卡 / 脱敏策略覆盖的源码一个字节未改（`git diff` 只涉及上述文件，`src/services` 下只新增一个文件），门 ③ 断言它们不引用新服务；既有回归原样通过。
+- **如实 / 观察（请 Opus 裁定）**
+  1. **规范单位的口径**：以 `canonical_unit` 为规范单位，缺则用字段 `unit`；`canonical_unit` 与 `unit` 两者都填且不同即报（真实种子里 `canonical_unit` 与 `unit` 是否一致未逐条普查，若有大量写法差异需另补等价表，现仅靠 `normalizeUnitCode` 的 ℃/°/²/³ 归一）。
+  2. **节点物理约束（`physical_constraints_json`）**不在五类检查范围：它的 min/max 解析口径在编译器里（`extractPhysicalBounds`），与字段安全范围的“超出 / 颠倒”如要纳入，应复用同一函数后再做，本批未做；编译集对「设备工作区与安全范围无交集」已有 `CONSTRAINT_CONFLICT` 阻断。
+  3. 「约束规则界值超出物理极值」只比 `bounded` 规则的字段绑定；`hit_action` 为 warn 的软规则也比（越界的软规则同样是写错了的提示），不分软硬。
+  4. 矛盾检查只对**物理极值有效**（`min < max`）的字段比较越界；极值本身颠倒时只报「上下限颠倒」，不再叠报越界。
+  5. 「可调参数缺少安全范围」只看字段安全范围两端，不把物理极值当替代；与编译器 `BOUNDS_MISSING` 对缺范围字段的拒绝同向。
+  6. 未做 UI 截图（任务书未要求）；卡内提示行 / 提示区样式用 `--warning` 警示色而非危险色，表达「提示不阻断」。
+- **未完成 / 边界**：仓库轴；完整 verify / test:ui / npm test 待统一门；未提交。
+
+### S6-2 复核（2026-10-09，Claude Opus 5.5；实现者 Claude Sonnet 5.5，非本人）
+
+- **结论：通过，待统一完整门。** 复跑：`npm run build` exit 0、`test:v68-s6-2-boundary-conflicts` 23/23。五类矛盾 + 第六类「无法自动校核的规则」（H15 移交）均进参数边界页与组态检查；作用域与可编译性直接用 `classifyScopedRule` / `compileForProcess` 结论，未另写解析。
+- **核对**：单位误报风险——活动库字段字典与物理极值 8 组单位原文逐一相同（0 处写法差异），按 `normalizeUnitCode` 归一后比较，暂不需等价表；工艺包扩充后若出现写法差异再补。
+- **裁定**：① 节点 `physical_constraints_json` 不进「超出 / 颠倒」检查——编译集已对无交集阻断，且其编辑器属 H16，H16 落地时一并纳入矛盾检查；② 软规则越界也报、物理极值自身颠倒不叠报越界——同意；③ 「可调缺安全范围」不以物理极值替代——同意（安全范围与物理极值语义不同）；④ 未截图——统一门阶段补亮色截图过目。

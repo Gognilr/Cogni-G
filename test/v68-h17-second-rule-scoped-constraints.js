@@ -243,11 +243,11 @@ app.whenReady().then(async () => {
       }
     });
 
-    await test('⑨ 接线：新门接在 test:quality-gates-v68 链尾；任一 npm 脚本不超过 8000 字符', () => {
+    await test('⑨ 接线：新门接在 test:quality-gates-v68 链内；任一 npm 脚本不超过 8000 字符', () => {
       const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
       assert.ok(pkg.scripts['test:v68-h17-second-rule-scoped-constraints'], '缺少单独脚本');
       const chain = pkg.scripts['test:quality-gates-v68'];
-      assert.ok(chain.trim().endsWith('npm run test:v68-h17-second-rule-scoped-constraints'), '新门必须在 test:quality-gates-v68 链尾');
+      assert.ok(chain.includes('npm run test:v68-h17-second-rule-scoped-constraints'), '新门必须接在 test:quality-gates-v68 链内（S6-2 起链尾是 S6-2 门）');
       for (const [name, body] of Object.entries(pkg.scripts)) assert.ok(String(body).length <= 8000, `${name} 超过 8000 字符`);
     });
   } finally {

@@ -1,0 +1,260 @@
+// S6-2 变异反例执行器：改源码 →（TS 则编译）→ 跑新门 → 记录红在哪条 → 逐字节还原 →（TS 则再编译）→ 校验源文件与 dist 均还原。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀]
+// 沿用 S6-1 执行器写法：锚点里的换行按目标文件行尾自适配；每个变异只在一次运行内存在，跑完立刻还原。
+// 扩展：edits 之外可用 append（在文件末尾追加文本，用于“读取方引用了新服务 / 服务出现写语句”这类变异）。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const GATE = { cmd: ELECTRON, args: ['--no-sandbox', 'test/v68-s6-2-boundary-conflicts.js'] };
+
+const SVC = ['src/services/boundary-conflict-service.ts', 'dist/services/boundary-conflict-service.js'];
+const RULE_IPC = ['src/main/ipc/rule.ts', 'dist/main/ipc/rule.js'];
+const PRELOAD = ['src/main/preload.ts', 'dist/main/preload.js'];
+const RC = 'src/renderer/pages/page-rules-center.js';
+const PG = 'src/renderer/pages/page-process-graph.js';
+const CSS = 'src/renderer/styles.css';
+const EN = 'src/renderer/locales/en.js';
+
+const MUTATIONS = [
+  // ── 服务：六类检查 ──
+  { id: 'cx-s6-2-01-safe-beyond-needs-both-sides', files: SVC, build: true,
+    edits: [{ from: "        if (loOut || hiOut) {\n          add({\n            ...base, kind: 'safe_beyond_physical'", to: "        if (loOut && hiOut) {\n          add({\n            ...base, kind: 'safe_beyond_physical'" }],
+    expectRed: ['① 安全范围超出物理极值', '① 总览'], why: '安全范围只有两端同时越界才算超出（单端越界漏报）' },
+  { id: 'cx-s6-2-02-endpoint-counts-as-outside', files: SVC, build: true,
+    edits: [{ from: 'const outside = (v: number, min: number, max: number): boolean => v < min || v > max;', to: 'const outside = (v: number, min: number, max: number): boolean => v <= min || v >= max;' }],
+    expectRed: ['② 无矛盾夹具零误报'], why: '界值恰好等于物理极值也算超出（端点误报）' },
+  { id: 'cx-s6-2-03-equal-bounds-not-inverted', files: SVC, build: true,
+    edits: [{ from: 'const safeInverted = lo !== null && hi !== null && lo >= hi;', to: 'const safeInverted = lo !== null && hi !== null && lo > hi;' }],
+    expectRed: ['① 上下限颠倒'], why: '安全范围上下限相同不算颠倒（与编译器口径不一致）' },
+  { id: 'cx-s6-2-04-limit-inverted-not-checked', files: SVC, build: true,
+    edits: [{ from: 'for (const limit of limitMap.values()) {\n      if (finiteOrNull(limit.min_value)', to: 'for (const limit of [] as LimitRow[]) {\n      if (finiteOrNull(limit.min_value)' }],
+    expectRed: ['① 上下限颠倒'], why: '物理极值上下限颠倒不检查' },
+  { id: 'cx-s6-2-05-rule-inverted-not-checked', files: SVC, build: true,
+    edits: [{ from: "      if (lo !== null && hi !== null && lo >= hi) {\n        add({ ...base, kind: 'bounds_inverted', field_code: fieldCode", to: "      if (lo !== null && hi !== null && lo >= hi && (false as boolean)) {\n        add({ ...base, kind: 'bounds_inverted', field_code: fieldCode" }],
+    expectRed: ['① 上下限颠倒'], why: '约束规则上下限颠倒不检查' },
+  { id: 'cx-s6-2-06-rule-beyond-compares-non-bounded', files: SVC, build: true,
+    edits: [{ from: "      if (cls.kind !== 'bounded') continue;\n", to: '' }],
+    expectRed: ['① 约束规则界值超出物理极值'], why: '禁调类（上下界是调整幅度）规则也拿去和物理极值比' },
+  { id: 'cx-s6-2-07-meta-rules-included', files: SVC, build: true,
+    edits: [{ from: "if (cls.kind === 'skip' || cls.kind === 'meta') continue;", to: "if (cls.kind === 'skip') continue;" }],
+    expectRed: ['② 无矛盾夹具零误报'], why: '全局元规则的阈值被当取值边界检查（误报）' },
+  { id: 'cx-s6-2-08-rule-beyond-side-always-both', files: SVC, build: true,
+    edits: [{ from: "side: loOut && hiOut ? 'both' : loOut ? 'lower' : 'upper',\n          unit: textOrNull(limit.unit) ?? textOrNull(fieldMap", to: "side: 'both',\n          unit: textOrNull(limit.unit) ?? textOrNull(fieldMap" }],
+    expectRed: ['① 约束规则界值超出物理极值'], why: '约束规则越界的是哪一端说不准' },
+  { id: 'cx-s6-2-09-unit-compare-exact-string', files: SVC, build: true,
+    edits: [{ from: 'const sameUnit = (a: string, b: string): boolean => normalizeUnitCode(a) === normalizeUnitCode(b);', to: 'const sameUnit = (a: string, b: string): boolean => a === b;' }],
+    expectRed: ['② 无矛盾夹具零误报'], why: '单位按原字符串比较，℃ 与 °C 被误报' },
+  { id: 'cx-s6-2-10-field-vs-canonical-skipped', files: SVC, build: true,
+    edits: [{ from: 'if (unit && canonical && !sameUnit(unit, canonical)) {', to: 'if ((false as boolean) && unit && canonical && !sameUnit(unit, canonical)) {' }],
+    expectRed: ['① 单位与字段规范单位不一致'], why: '字段自己的单位与规范单位不一致不检查' },
+  { id: 'cx-s6-2-11-limit-unit-vs-field-unit-only', files: SVC, build: true,
+    edits: [{ from: 'const reference = canonical ?? unit;', to: 'const reference = unit;' }],
+    expectRed: ['① 单位与字段规范单位不一致'], why: '物理极值单位拿字段单位而不是规范单位对照' },
+  { id: 'cx-s6-2-12-edge-unit-not-checked', files: SVC, build: true,
+    edits: [{ from: 'if (!field || !reference || sameUnit(flowUnit, reference)) continue;', to: 'if (!field || !reference || (true as boolean)) continue;' }],
+    expectRed: ['① 单位与字段规范单位不一致'], why: '连线设计流量单位不检查' },
+  { id: 'cx-s6-2-13-inactive-edges-included', files: SVC, build: true,
+    edits: [{ from: "FROM cp_graph_edges WHERE is_active = 1 ORDER BY edge_id ASC').all() as EdgeRow[]", to: "FROM cp_graph_edges ORDER BY edge_id ASC').all() as EdgeRow[]" }],
+    expectRed: ['① 单位与字段规范单位不一致'], why: '已停用的连线也参与单位检查' },
+  { id: 'cx-s6-2-14-disabled-limits-included', files: SVC, build: true,
+    edits: [{ from: 'FROM industrial_limits WHERE enabled = 1 ORDER BY param_code ASC', to: 'FROM industrial_limits ORDER BY param_code ASC' }],
+    expectRed: ['① 安全范围超出物理极值'], why: '已停用的物理极值也参与对照' },
+  { id: 'cx-s6-2-15-other-process-limits-included', files: SVC, build: true,
+    edits: [{ from: 'for (const l of limitRows) if (fieldMap.has(l.param_code)) limitMap.set(l.param_code, l);', to: 'for (const l of limitRows) limitMap.set(l.param_code, l);' }],
+    expectRed: ['① 上下限颠倒'], why: '他艺字段的物理极值也被本工艺检查' },
+  { id: 'cx-s6-2-16-manipulable-needs-both-missing', files: SVC, build: true,
+    edits: [{ from: 'if (mv.has(f.field_code) && (lo === null || hi === null)) {', to: 'if (mv.has(f.field_code) && lo === null && hi === null) {' }],
+    expectRed: ['① 可调参数缺少安全范围'], why: '可调参数只缺一端安全范围时不提示' },
+  { id: 'cx-s6-2-17-all-fields-treated-manipulable', files: SVC, build: true,
+    edits: [{ from: 'if (mv.has(f.field_code) && (lo === null || hi === null)) {', to: 'if ((lo === null || hi === null)) {' }],
+    expectRed: ['② 无矛盾夹具零误报', '① 可调参数缺少安全范围'], why: '不可调的参数缺安全范围也提示（误报）' },
+  { id: 'cx-s6-2-18-expression-rules-uncheckable-dropped', files: SVC, build: true,
+    edits: [{ from: "} else if (c.source.source_type === 'expression_rules' && c.reason) {", to: "} else if ((false as boolean) && c.source.source_type === 'expression_rules' && c.reason) {" }],
+    expectRed: ['① 无法自动校核的规则'], why: '表达式规则解析失败不列入「无法自动校核」' },
+  { id: 'cx-s6-2-19-uncheckable-reason-collapsed', files: SVC, build: true,
+    edits: [{ from: "case 'RULE_ADJUSTMENT_SEMANTICS': return 'adjustment_semantics';", to: "case 'RULE_ADJUSTMENT_SEMANTICS': return 'unknown';" }],
+    expectRed: ['① 无法自动校核的规则'], why: '无法校核的原因没有分类（禁调类说不出原因）' },
+  { id: 'cx-s6-2-20-uncheckable-includes-meta', files: SVC, build: true,
+    edits: [{ from: "      if (meta.enforced_by === 'RULE_ENGINE_META') continue;\n", to: '' }, { from: 'if (c.operator !== \'expression\' || (!code && !c.reason)) continue; // 上下界颠倒（operator=between）另有归类', to: 'if (c.operator !== \'expression\') continue;' }],
+    expectRed: ['① 无法自动校核的规则', '① 总览', '② 无矛盾夹具零误报'], why: '全局元规则（本就由规则引擎执行）被列为无法校核' },
+  { id: 'cx-s6-2-21-constraint-set-status-hardcoded', files: SVC, build: true,
+    edits: [{ from: 'constraint_set_status: set.status,', to: "constraint_set_status: 'READY'," }],
+    expectRed: ['① 无法自动校核的规则'], why: '约束集状态写死 READY（DEGRADED 不披露）' },
+  { id: 'cx-s6-2-22-counts-wrong', files: SVC, build: true,
+    edits: [{ from: 'counts[c.kind] += 1;', to: 'counts[c.kind] += 2;' }],
+    expectRed: ['① 总览'], why: '分类计数不对' },
+  { id: 'cx-s6-2-23-unsorted-ids-not-unique', files: SVC, build: true,
+    edits: [{ from: "conflicts.push({ conflict_id: `${c.kind}|${key}`, ...c });", to: "conflicts.push({ conflict_id: `${c.kind}`, ...c });" }],
+    expectRed: ['① 总览'], why: '矛盾 id 不唯一' },
+  // ── 只读 / 读取方不变 ──
+  { id: 'cx-s6-2-24-service-writes', file: SVC[0], append: "\nexport function __badWrite(db: Database.Database): void { db.prepare('DELETE FROM expression_rules').run(); }\n",
+    expectRed: ['③ 只读且不改约束集'], why: '检查服务里出现写语句' },
+  { id: 'cx-s6-2-25-rule-engine-imports-service', file: 'src/services/rule-engine-service.ts', append: "\nimport './boundary-conflict-service';\n",
+    expectRed: ['③ 读取方零变化'], why: '规则引擎引用了矛盾检查（读取方被改）' },
+  { id: 'cx-s6-2-26-compiler-imports-service', file: 'src/services/constraint-compiler-service.ts', append: "\nimport './boundary-conflict-service';\n",
+    expectRed: ['③ 读取方零变化'], why: '约束编译器引用了矛盾检查' },
+  { id: 'cx-s6-2-27-card-service-imports-service', file: 'src/services/parameter-boundary-card-service.ts', append: "\nimport './boundary-conflict-service';\n",
+    expectRed: ['③ 读取方零变化'], why: '参数边界卡服务引用了矛盾检查' },
+  // ── IPC ──
+  { id: 'cx-s6-2-28-ipc-no-auth', files: RULE_IPC, build: true,
+    edits: [{ from: '      ctx.requireAuth();\n      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);\n      return ipcOk(boundaryConflictService', to: '      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);\n      return ipcOk(boundaryConflictService' }],
+    expectRed: ['④ IPC'], why: '通道不校验登录' },
+  { id: 'cx-s6-2-29-ipc-no-scope', files: RULE_IPC, build: true,
+    edits: [{ from: '      ctx.requireAuth();\n      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);\n      return ipcOk(boundaryConflictService', to: '      ctx.requireAuth();\n      return ipcOk(boundaryConflictService' }],
+    expectRed: ['④ IPC'], why: '通道不校验工艺范围' },
+  { id: 'cx-s6-2-30-ipc-schema-loose', files: RULE_IPC, build: true,
+    edits: [{ from: ".strict(), raw);\n    if (!parsed.ok) return parsed.result;\n    try {\n      ctx.requireAuth();\n      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);\n      return ipcOk(boundaryConflictService", to: ", raw);\n    if (!parsed.ok) return parsed.result;\n    try {\n      ctx.requireAuth();\n      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);\n      return ipcOk(boundaryConflictService" }],
+    expectRed: ['④ IPC'], why: '入参不再严格' },
+  { id: 'cx-s6-2-31-preload-renamed', files: PRELOAD, build: true,
+    edits: [{ from: "ipcRenderer.invoke('rule:getBoundaryConflicts', { process_code })", to: "ipcRenderer.invoke('rule:getBoundaryConflicts2', { process_code })" }],
+    expectRed: ['④ IPC'], why: 'preload 通道名与主进程不一致' },
+  { id: 'cx-s6-2-32-extra-write-channel', files: RULE_IPC, build: true,
+    edits: [{ from: "  ipcMain.handle('rule:getBoundaryConflicts'", to: "  ipcMain.handle('rule:resolveBoundaryConflicts', () => ipcOk(1));\n  ipcMain.handle('rule:getBoundaryConflicts'" }],
+    expectRed: ['④ IPC'], why: '多出一条处理矛盾的写通道' },
+  // ── 参数边界页签 ──
+  { id: 'cx-s6-2-33-conflicts-not-fetched', file: RC,
+    edits: [{ from: 'if (window.api.rule.getBoundaryConflicts) {', to: 'if (false) {' }],
+    expectRed: ['⑤ 页签顶部'], why: '页签不取矛盾检查结果' },
+  { id: 'cx-s6-2-34-conflict-section-not-rendered', file: RC,
+    edits: [{ from: "})) + '</div>' + window.boundaryConflictsHtml(_boundaryConflicts);", to: "})) + '</div>';" }],
+    expectRed: ['⑤ 页签顶部'], why: '页签顶部不显示矛盾提示区' },
+  { id: 'cx-s6-2-35-card-conflicts-dropped', file: RC,
+    edits: [{ from: "'</div>' + _bcCardConflictsHtml(card.field_code) + rows + '</div>';", to: "'</div>' + rows + '</div>';" }],
+    expectRed: ['⑤ 卡内提示'], why: '卡内不显示该参数的矛盾' },
+  { id: 'cx-s6-2-36-card-conflicts-unfiltered', file: RC,
+    edits: [{ from: 'return _boundaryConflicts.conflicts.filter(function (c) { return c.field_code === fieldCode; })', to: 'return _boundaryConflicts.conflicts.filter(function (c) { return true; })' }],
+    expectRed: ['⑤ 卡内提示'], why: '每张卡都显示全部矛盾（指错参数）' },
+  { id: 'cx-s6-2-37-conflict-text-not-escaped', file: RC,
+    edits: [{ from: "'<span class=\"bc-conflict-text\">' + escapeHtml(_bcConflictText(c)) + '</span>' +", to: "'<span class=\"bc-conflict-text\">' + _bcConflictText(c) + '</span>' +" }],
+    expectRed: ['⑤ 安全'], why: '矛盾文案不转义' },
+  { id: 'cx-s6-2-38-field-code-exposed', file: RC,
+    edits: [{ from: "  var name = c.field_name || '';\n  var range = _bcRangeText", to: "  var name = c.field_code || c.field_name || '';\n  var range = _bcRangeText" }],
+    expectRed: ['⑤ 页签顶部', '⑤ 安全'], why: '提示里露出字段编码' },
+  { id: 'cx-s6-2-39-zero-state-missing', file: RC,
+    edits: [{ from: 'if (view.conflicts.length === 0) {', to: 'if (false) {' }],
+    expectRed: ['⑤ 零矛盾'], why: '没有矛盾时不显示「没有发现边界矛盾」' },
+  { id: 'cx-s6-2-40-group-order-lost', file: RC,
+    edits: [{ from: "var order = ['bounds_inverted', 'safe_beyond_physical', 'rule_beyond_physical', 'unit_mismatch', 'manipulable_no_range', 'rule_uncheckable'];", to: "var order = ['bounds_inverted', 'safe_beyond_physical', 'rule_beyond_physical', 'unit_mismatch', 'manipulable_no_range'];" }],
+    expectRed: ['⑤ 页签顶部'], why: '「无法自动校核的规则」分组不显示' },
+  // ── 在哪里改 ──
+  { id: 'cx-s6-2-41-edit-keeps-modal-open', file: RC,
+    edits: [{ from: "    if (!rec) { showToast(t('记录已失效，请刷新后重试'), 'error'); return; }\n    if (typeof closeModal === 'function') closeModal();\n    if (rec.process_code)", to: "    if (!rec) { showToast(t('记录已失效，请刷新后重试'), 'error'); return; }\n    if (rec.process_code)" }],
+    expectRed: ['⑥ 在规则与约束页内'], why: '从组态检查弹窗点「在哪里改」不关弹窗' },
+  { id: 'cx-s6-2-42-pending-editor-not-consumed', file: RC,
+    edits: [{ from: 'if (pending) { window._rcPendingEditor = null; await _boundaryOpenEditor(pending); }', to: 'if (pending) { window._rcPendingEditor = null; }' }],
+    expectRed: ['⑥ 从组态检查弹窗点来'], why: '切页后挂起的编辑器没人打开' },
+  { id: 'cx-s6-2-43-open-editor-before-page-ready', file: RC,
+    edits: [{ from: "if (onRulesPage || kind === 'field_dictionary' || kind === 'graph_node') {", to: 'if (true) {' }],
+    expectRed: ['⑥ 从组态检查弹窗点来'], why: '不在规则页时直接开编辑器，不先切页' },
+  { id: 'cx-s6-2-44-process-not-carried', file: RC,
+    edits: [{ from: '    if (rec.process_code) _rulesBoundaryProcess = rec.process_code;\n', to: '' }],
+    expectRed: ['⑥ 从组态检查弹窗点来'], why: '从组态检查点来时不带上当前工艺（字段编辑器开错工艺）' },
+  // ── 组态检查 ──
+  { id: 'cx-s6-2-45-config-check-not-fetching', file: PG,
+    edits: [{ from: 'if (window.api.rule && window.api.rule.getBoundaryConflicts) conflicts =', to: 'if (false) conflicts =' }],
+    expectRed: ['⑦ 组态检查出现'], why: '组态检查不取矛盾' },
+  { id: 'cx-s6-2-46-config-check-section-dropped', file: PG,
+    edits: [{ from: "(conflictHtml ? '<h4 style=\"margin:16px 0 8px;color:var(--color-text-primary,#DDE3EC)\" data-pg-config-boundary>'", to: "(false ? '<h4 style=\"margin:16px 0 8px;color:var(--color-text-primary,#DDE3EC)\" data-pg-config-boundary>'" }],
+    expectRed: ['⑦ 组态检查出现'], why: '组态检查里没有「参数边界矛盾」一节' },
+  { id: 'cx-s6-2-47-config-check-blocked-by-failure', file: PG,
+    edits: [{ from: '} catch (e) { conflicts = null; }', to: '} catch (e) { throw e; }' }],
+    expectRed: ['⑦ 不阻断'], why: '矛盾检查抛错时组态检查跟着打不开（阻断既有流程）' },
+  // ── 分组标签样式 / 词条 ──
+  { id: 'cx-s6-2-48-tab-bar-layout-differs', file: RC,
+    edits: [{ from: "'<div class=\"audit-tabs\" style=\"display:flex;align-items:center;flex-wrap:wrap\">' + btn('boundary'", to: "'<div class=\"audit-tabs\">' + btn('boundary'" }],
+    expectRed: ['⑧ 分组标签'], why: '页签条与审计页布局不一致（分组标签垂直不居中）' },
+  { id: 'cx-s6-2-49-group-title-focusable', file: RC,
+    edits: [{ from: '<span class="audit-tab-group-title" role="presentation" data-audit-group="config">', to: '<span class="audit-tab-group-title" role="tab" tabindex="0" data-audit-group="config">' }],
+    expectRed: ['⑧ 分组标签'], why: '分组标签变成可聚焦的页签角色' },
+  { id: 'cx-s6-2-50-group-title-hover', file: CSS, append: '\n.audit-tab-group-title:hover { color: var(--text-primary); }\n',
+    expectRed: ['⑧ 分组标签'], why: '分组标签出现悬停样式' },
+  { id: 'cx-s6-2-51-group-title-clickable', file: CSS,
+    edits: [{ from: 'user-select: none; pointer-events: none; white-space: nowrap; }\n.audit-tab-group-title[data-audit-group="config"]', to: 'user-select: none; white-space: nowrap; }\n.audit-tab-group-title[data-audit-group="config"]' }],
+    expectRed: ['⑧ 分组标签'], why: '分组标签可被点击' },
+  { id: 'cx-s6-2-52-conflict-style-missing', file: CSS,
+    edits: [{ from: '.bc-conflict-group {', to: '.bc-conflict-groupx {' }],
+    expectRed: ['⑧ 样式与英文词条'], why: '矛盾分组标题没有样式' },
+  { id: 'cx-s6-2-53-english-missing', file: EN,
+    edits: [{ from: '  "没有发现边界矛盾": "No boundary conflicts found",\n', to: '' }],
+    expectRed: ['⑧ 样式与英文词条'], why: '「没有发现边界矛盾」缺英文词条' },
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+
+function runGate() {
+  const r = spawnSync(GATE.cmd, GATE.args, { cwd: ROOT, env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 * 1024 * 1024 });
+  const all = ((r.stdout || '') + (r.stderr || '')).split(/\r?\n/);
+  const lines = [];
+  all.forEach((l, i) => { if (/^\s+[✓✗] /.test(l)) { lines.push(l); if (l.includes('✗') && all[i + 1]) lines.push('    ' + all[i + 1].trim().slice(0, 240)); } });
+  if (r.status !== 0 && !lines.some(l => l.includes('✗'))) lines.push('  ✗ 门执行 ' + all.filter(Boolean).slice(-3).join(' | ').slice(0, 300));
+  const tail = all.filter(l => /V6\.8 S6-2 边界矛盾检查/.test(l));
+  return { gate: 's6-2', code: r.status, lines: [...lines, ...tail] };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  const files = m.files ? [m.files[0]] : [m.file];
+  const dists = m.files ? [m.files[1]] : (/^src\/.*\.ts$/.test(files[0]) ? [files[0].replace(/^src\//, 'dist/').replace(/\.ts$/, '.js')] : []);
+  const tracked = [...files, ...dists].map(f => path.join(ROOT, f));
+  const before = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const originals = Object.fromEntries(tracked.map(f => [f, fs.readFileSync(f)]));
+  const target = path.join(ROOT, files[0]);
+  const text = originals[target].toString('utf8');
+  let mutated = text;
+  for (const e of (m.edits || [])) {
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length === 2);
+    if (variants.length === 0 || (variants.length === 2 && variants[0].from !== variants[1].from)) {
+      throw new Error(`${m.id}：锚点不唯一或不存在：${e.from.slice(0, 70)}`);
+    }
+    mutated = mutated.replace(variants[0].from, () => variants[0].to);
+  }
+  if (m.append) mutated += m.append.replace(/\n/g, text.includes('\r\n') ? '\r\n' : '\n');
+  if (mutated === text) throw new Error(`${m.id}：变异没有改动任何内容`);
+  const results = [];
+  const needBuild = !!m.build || (!!m.append && /\.ts$/.test(files[0]));
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    if (needBuild) build();
+    results.push(runGate());
+  } finally {
+    fs.writeFileSync(target, originals[target]);
+    if (needBuild) build();
+  }
+  const after = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const restored = tracked.every(f => before[f] === after[f]);
+  const anyRed = results.some(r => r.code !== 0);
+  const redAtExpected = anyRed && m.expectRed.some(e => results.some(r => r.code !== 0 && r.lines.some(l => l.includes('✗') && l.includes(e))));
+  const record = [
+    `# ${m.id}`,
+    `变异：${m.why}`,
+    `文件：${files[0]}${needBuild ? '（含 tsc 重编译）' : ''}`,
+    ...(m.edits || []).flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    ...(m.append ? [`末尾追加：${m.append.replace(/\r?\n/g, '⏎')}`] : []),
+    ...results.flatMap(r => [`门 ${r.gate} 退出码：${r.code}`, ...r.lines.map(l => '  ' + l)]),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    ...tracked.map(f => `sha256 ${path.relative(ROOT, f).replace(/\\/g, '/')} 改前 ${before[f]} / 还原后 ${after[f]}`),
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

@@ -3144,6 +3144,12 @@ window.pgRunConfigCheck = async function () {
     return;
   }
   var readiness = results[0], physics = results[1];
+  // V6.8 S6-2：参数边界矛盾（只读、提示不阻断）；读不到只是不显示这一节，不影响其余检查
+  var conflicts = null;
+  try {
+    if (window.api.rule && window.api.rule.getBoundaryConflicts) conflicts = await window.api.rule.getBoundaryConflicts(_pgCurrentProcessCode);
+  } catch (e) { conflicts = null; }
+  var conflictHtml = (conflicts && conflicts.ok && typeof window.boundaryConflictsHtml === 'function') ? window.boundaryConflictsHtml(conflicts.data) : '';
   var failBox = function (label, r) {
     return '<div class="alert alert-warning" style="margin-bottom:10px">' + escapeHtml(label + gwApiErr(r, t('未知错误'))) + '</div>';
   };
@@ -3152,6 +3158,7 @@ window.pgRunConfigCheck = async function () {
     (readiness && readiness.ok ? _pgReadinessCheckHtml(readiness.data) : failBox(t('测点与流程检查失败：'), readiness)) +
     '<h4 style="margin:16px 0 8px;color:var(--color-text-primary,#DDE3EC)">' + t('物料守恒与流向') + '</h4>' +
     (physics && physics.ok ? _pgPhysicsCheckHtml(physics.data) : failBox(t('物料守恒与流向检查失败：'), physics)) +
+    (conflictHtml ? '<h4 style="margin:16px 0 8px;color:var(--color-text-primary,#DDE3EC)" data-pg-config-boundary>' + t('参数边界矛盾') + '</h4>' + conflictHtml : '') +
     '</div>';
   showModal(t('组态检查'), html, '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>');
 };
