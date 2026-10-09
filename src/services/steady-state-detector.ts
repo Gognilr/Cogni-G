@@ -309,10 +309,17 @@ function medianOf(a: number[]): number {
 export const PELT_MIN_SEGMENT = 5;
 
 /**
+ * 惩罚项安全系数（H8）：标准 BIC 惩罚 ×1.5。实测纯白噪声（n=30..720、σ=0.01..100）假变点率
+ * 1%–9% → 0%–2.2%；≥2σ 台阶检出率不变（n≥60 均 ≥96%）。仅放宽对 1.5σ 以下微小台阶的灵敏度。
+ * 收据：docs/V6.8/取证/运行产物/H8-20261009/。
+ */
+export const PELT_PENALTY_SCALE = 1.5;
+
+/**
  * PELT（Killick et al. 2012）均值变点检测，L2 代价 + BIC 口径惩罚 + 剪枝。
  *
  * 代价：C(a,b) = Σx² − (Σx)²/(b−a)（段内按均值的残差平方和，用前缀和 O(1) 求值）。
- * 惩罚：β = 2·σ̂²·ln(n)·(1+ρ̂)/(1−ρ̂)。
+ * 惩罚：β = PELT_PENALTY_SCALE·2·σ̂²·ln(n)·(1+ρ̂)/(1−ρ̂)（H8：BIC 基础上再乘 1.5 的安全系数）。
  *   - 2σ̂²·ln n **就是标准 BIC**，不是"加倍的保守值"（勿据此下调到 1 倍）：高斯已知方差下
  *     −2lnL = RSS/σ² + const，每增一个变点新增 2 个自由参数（新段均值 + 变点位置），
  *     BIC 罚 = 2·ln n（−2lnL 尺度）→ 折回本函数用的 RSS 尺度即 2σ̂²·ln n。
@@ -353,7 +360,7 @@ export function peltChangePoints(
   }
   const rho = estimateLag1Rho(values);
   const effFactor = (1 + rho) / (1 - rho); // 有效样本量修正（ρ̂ 已夹取到 ≤0.95 → 因子 ≤ 39）
-  const penalty = opts?.penalty ?? 2 * sigma * sigma * Math.log(n) * effFactor;
+  const penalty = opts?.penalty ?? PELT_PENALTY_SCALE * 2 * sigma * sigma * Math.log(n) * effFactor;
 
   // 前缀和（含平方），段代价 O(1)
   const s1 = new Float64Array(n + 1);
