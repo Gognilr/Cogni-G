@@ -391,13 +391,6 @@
       "reason": "本包只注册并合格化一个模型，所有 v2 快照都引用它。多模型引用需要另一轮训练语料。"
     },
     {
-      "id": "evidence-snapshot-model-status",
-      "check": "constant_column",
-      "table": "production_evidence_snapshots",
-      "column": "model_status",
-      "reason": "本包只合格化一个模型，且它在快照期间一直处于 QUALIFIED。模型失格后快照必须落 BLOCKED 的能力由模型资格测试覆盖；在交付语料里放一个失格模型会让整包 readiness 不可用。"
-    },
-    {
       "id": "evidence-snapshot-ood-status",
       "check": "constant_column",
       "table": "production_evidence_snapshots",
@@ -485,6 +478,13 @@
       "table": "execution_feedbacks",
       "column": "feedback_user",
       "reason": "反馈记录人字段在本包用作合成标记；真实的「谁做的决策」维度落在 workflow_action_logs.actor_user_id/actor_role 与任务责任人/执行人上，已按 R22/R28 铺开。"
+    },
+    {
+      "id": "historian-batch-row-count",
+      "check": "constant_column",
+      "table": "historian_import_batches",
+      "column": "row_count",
+      "reason": "DCS 宽表按固定 30 分钟采样周期导出、按固定半日（12 小时）切片，每份回执恰为 24 行；生成器无缺测行注入，故行数恒定是采样周期的必然结果。row_count 不被任何准入、就绪度或证据判据读取（仅作回执展示）；缺测/不等长切片属导入侧能力，由导入中心功能测试覆盖，不靠在交付语料里人为改切片长度来制造。"
     },
     {
       "id": "import-batch-imported-by-marker",
@@ -755,6 +755,13 @@
       "reason": "pack_id 是演示包的隔离键：同一个 V6.5 synthetic corpus 按定义只能有一个值，清除演示数据也靠它定界。把隔离键当成业务多样性缺失是判据用错了对象。"
     },
     {
+      "id": "pairing-window-feature-schema-hash",
+      "check": "constant_column",
+      "table": "label_pairings",
+      "column": "window_feature_schema_hash",
+      "reason": "配对写入时盖的是当前窗口特征 schema 哈希（WINDOW_FEATURE_SCHEMA_CURRENT_HASH），同一套 schema 下必然只有一个值；出现第二个值意味着期间 schema 变过，反而要追查。与 task-window-feature-schema-hash 同理；schema 变更后旧配对被判过期的路径由 historian-import-service 的配对过期判据覆盖。"
+    },
+    {
       "id": "prediction-actual-lineage-null",
       "check": "all_null_column",
       "table": "prediction_observations",
@@ -774,6 +781,20 @@
       "table": "prediction_observations",
       "column": "model_registry_id",
       "reason": "本包只注册并合格化一个模型，预测观测全部来自它。多模型对比需要另一轮训练语料。"
+    },
+    {
+      "id": "prediction-observation-ood-flag-shadow-only",
+      "check": "all_null_column",
+      "table": "prediction_observations",
+      "column": "ood_flag",
+      "reason": "ood_flag 的定义（v110）是『影子预测当时检测器是否判超出应用域』，分析行按设计为空；整列为空是 purpose 恒为 ANALYSIS 的直接结果，理由同 prediction-observation-purpose-analysis-only。"
+    },
+    {
+      "id": "prediction-observation-purpose-analysis-only",
+      "check": "constant_column",
+      "table": "prediction_observations",
+      "column": "purpose",
+      "reason": "SHADOW 影子预测只对候选/已验证（未批准）模型登记（服务层硬规则），而本包只注册并合格化一个已批准模型，因此交付语料里只有 ANALYSIS 台账；给唯一已批准模型塞影子行会违背该规则并污染覆盖率口径。影子台账由 S3-2 专项门覆盖，多模型语料需要另一轮训练。"
     },
     {
       "id": "quality-assessment-balance-score-null",

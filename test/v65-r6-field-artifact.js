@@ -13,6 +13,11 @@ const { spawn } = require('child_process');
 const { app, BrowserWindow, dialog } = require('electron');
 const { startV65MlContractStub } = require('./helpers/v65-ml-contract-stub');
 
+// H7：经济模块默认关闭后 seed-factory 不再生成经济价格账套/核算快照，而 R23 v2 证据发布
+// 硬依赖 ACTUAL 经济核算（economic_calculation_runs）。该要求来自交付语料本身，与随包语料生成口径
+// 一致，故本门显式以经济打开态生成交付库（子进程继承）；不对 R23 做按开关豁免。
+process.env.COGNIG_ECONOMICS = '1';
+
 const root = path.join(__dirname, '..');
 
 function arg(name) {
@@ -297,13 +302,10 @@ async function main() {
     database.closeDatabase();
     app.setPath('userData', restoreDir);
     process.env.ML_MODEL_DIR = path.join(restoreDir, 'ml', 'models');
-    // manifest 签名由源 userData 的 trust anchor 绑定；独立恢复目标必须携带
-    // 同一信任锚才能验证这套备份，而不是用新目录的随机锚冒充同一发布上下文。
-    const sourceTrustAnchor = path.join(artifactDir, 'backup-trust-anchor.v1.enc');
-    const restoreTrustAnchor = path.join(restoreDir, 'backup-trust-anchor.v1.enc');
-    assert.ok(fs.existsSync(sourceTrustAnchor), `源交付目录缺少 trust anchor：${sourceTrustAnchor}`);
+    // H7：备份签名层与 backup-trust-anchor.v1.enc 已于 V6.7 J71 整体退役（见 user-data-layout.ts），
+    // 新库不再产生信任锚，恢复也不再读取它；旧版本在此处断言并拷贝信任锚，现已恒红，故移除。
+    // 独立恢复目录只需存在即可，恢复完整性由三件套 backupId 一致 + restoreBackup 的 COMMITTED 状态保证。
     fs.mkdirSync(restoreDir, { recursive: true });
-    fs.copyFileSync(sourceTrustAnchor, restoreTrustAnchor);
     database.initDatabase(path.join(restoreDir, 'chemical-decision.db'));
     originalFocused = BrowserWindow.getFocusedWindow;
     originalOpen = dialog.showOpenDialog;

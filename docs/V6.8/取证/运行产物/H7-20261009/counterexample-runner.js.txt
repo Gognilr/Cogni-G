@@ -1,0 +1,108 @@
+// H7 变异反例执行器（本轮只写不跑，统一阶段由复核方批量执行）。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> <已生成的交付库 chemical-decision.db 路径> [只跑某个 id 前缀]
+// 前 5 条改豁免清单、用只读退化扫描（--strict-exemptions）对同一份交付库判红；
+// 最后 1 条去掉 r6 的 COGNIG_ECONOMICS 打开态，整门重跑（需 electron，约 10 分钟，使用输出目录下的新 --db-path）。
+// 每个变异只在一次运行内存在，跑完逐字节还原并校验 sha256；锚点换行按目标文件行尾自适配。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const DB = process.argv[4];
+const ONLY = process.argv[5] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const EXEMPT = 'scripts/v65-degeneracy-exemptions.json';
+const R6 = 'test/v65-r6-field-artifact.js';
+
+const MUTATIONS = [
+  { id: 'cx-h7-01-restore-stale-model-status-exemption', file: EXEMPT, gate: 'scan',
+    edits: [{ from: '    {\n      "id": "evidence-snapshot-ood-status",', to: '    {\n      "id": "evidence-snapshot-model-status",\n      "check": "constant_column",\n      "table": "production_evidence_snapshots",\n      "column": "model_status",\n      "reason": "回退：已失效的豁免（model_status 现有 NOT_USED/VALIDATED 两个取值）。"\n    },\n    {\n      "id": "evidence-snapshot-ood-status",' }],
+    expectRed: ['unused:evidence-snapshot-model-status'], why: '把已失效豁免加回清单：--strict-exemptions 必须判僵尸豁免为红' },
+  { id: 'cx-h7-02-drop-row-count-exemption', file: EXEMPT, gate: 'scan',
+    edits: [{ from: '"table": "historian_import_batches",\n      "column": "row_count",', to: '"table": "historian_import_batches",\n      "column": "row_count_x",' }],
+    expectRed: ['unresolved:historian_import_batches.row_count'], why: '撤掉 row_count 的豁免：回执行数恒 24 重新被判退化' },
+  { id: 'cx-h7-03-drop-pairing-schema-hash-exemption', file: EXEMPT, gate: 'scan',
+    edits: [{ from: '"table": "label_pairings",\n      "column": "window_feature_schema_hash",', to: '"table": "label_pairings",\n      "column": "window_feature_schema_hash_x",' }],
+    expectRed: ['unresolved:label_pairings.window_feature_schema_hash'], why: '撤掉配对 schema 哈希的豁免：恒值重新被判退化' },
+  { id: 'cx-h7-04-drop-purpose-exemption', file: EXEMPT, gate: 'scan',
+    edits: [{ from: '"table": "prediction_observations",\n      "column": "purpose",', to: '"table": "prediction_observations",\n      "column": "purpose_x",' }],
+    expectRed: ['unresolved:prediction_observations.purpose'], why: '撤掉台账 purpose 的豁免：恒 ANALYSIS 重新被判退化' },
+  { id: 'cx-h7-05-drop-ood-flag-exemption', file: EXEMPT, gate: 'scan',
+    edits: [{ from: '"table": "prediction_observations",\n      "column": "ood_flag",', to: '"table": "prediction_observations",\n      "column": "ood_flag_x",' }],
+    expectRed: ['unresolved:prediction_observations.ood_flag'], why: '撤掉台账 ood_flag 的豁免：整列为空重新被判退化' },
+  { id: 'cx-h7-06-r6-economics-off', file: R6, gate: 'r6',
+    edits: [{ from: "process.env.COGNIG_ECONOMICS = '1';\n", to: '' }],
+    expectRed: ['seed-factory 失败', 'R23'], why: 'r6 不再以经济打开态生成交付库：seed-factory 在 R23 要 ACTUAL 经济任务处失败' },
+];
+
+function runScan() {
+  const archive = path.join(path.dirname(DB), 'chemical-decision-archive.db');
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'v65-degeneracy-scan.js'), '--db-path', DB, '--archive-db-path', archive, '--strict-exemptions'],
+    { cwd: ROOT, env, encoding: 'utf8', timeout: 300_000, maxBuffer: 64 * 1024 * 1024 });
+  const lines = [];
+  try {
+    const last = (r.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop();
+    const j = JSON.parse(last);
+    for (const f of j.unresolved_findings || []) lines.push(`✗ unresolved:${f.table}.${f.column}`);
+    for (const u of j.unused_exemptions || []) lines.push(`✗ unused:${u.id}`);
+    lines.push(`result=${j.result}`);
+  } catch (e) { lines.push('✗ 扫描输出无法解析：' + String(r.stderr || '').slice(0, 200)); }
+  return { gate: 'degeneracy-scan', code: r.status, lines };
+}
+
+function runR6(tag) {
+  const dbDir = path.join(OUT, `r6-${tag}`);
+  const r = spawnSync(ELECTRON, ['--no-sandbox', R6, '--db-path', path.join(dbDir, 'chemical-decision.db')],
+    { cwd: ROOT, env, encoding: 'utf8', timeout: 2_400_000, maxBuffer: 256 * 1024 * 1024 });
+  const all = ((r.stdout || '') + (r.stderr || '')).split(/\r?\n/);
+  const lines = all.filter(l => /AssertionError|seed-factory 失败|R23|R26|!==|TC65-FIELD/.test(l)).slice(0, 12).map(l => '✗ ' + l.trim().slice(0, 240));
+  return { gate: 'r6', code: r.status, lines };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  const target = path.join(ROOT, m.file);
+  const before = sha(target);
+  const original = fs.readFileSync(target);
+  let mutated = original.toString('utf8');
+  for (const e of m.edits) {
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length === 2);
+    if (variants.length === 0 || (variants.length === 2 && variants[0].from !== variants[1].from)) {
+      throw new Error(`${m.id}：锚点不唯一或不存在：${e.from.slice(0, 70)}`);
+    }
+    mutated = mutated.replace(variants[0].from, () => variants[0].to);
+  }
+  let result;
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    result = m.gate === 'r6' ? runR6(m.id) : runScan();
+  } finally {
+    fs.writeFileSync(target, original);
+  }
+  const after = sha(target);
+  const restored = before === after;
+  const anyRed = result.code !== 0;
+  const redAtExpected = anyRed && m.expectRed.some(e => result.lines.some(l => l.includes(e)));
+  const record = [
+    `# ${m.id}`, `变异：${m.why}`, `文件：${m.file}`,
+    ...m.edits.flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    `门 ${result.gate} 退出码：${result.code}`, ...result.lines.map(l => '  ' + l),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    `sha256 ${m.file} 改前 ${before} / 还原后 ${after}`, `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);
