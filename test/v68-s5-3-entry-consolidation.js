@@ -446,7 +446,9 @@ const FINDINGS = {
       assert.ok(r.modals[0].body.includes('提高进料温度'));
       assert.ok(/showExperienceHarvestCard\(taskId, workflowResult\.data\.experienceCandidates\)/.test(decSrc), '提交反馈后把自动生成的候选交给卡片');
       const wf = read('src/services/execution-feedback-workflow-service.ts');
-      assert.ok(/generateExperienceDrafts\(/.test(wf) && /experienceCandidates/.test(wf), '服务端工作流仍在提交反馈时自动生成草稿');
+      // V6.8 H14：工作流改经待确认草稿台账落库（experienceDraftService.persistForTask 内部仍调本地规则生成器），守的能力不变
+      assert.ok(/experienceDraftService\.persistForTask\(/.test(wf) && /experienceCandidates/.test(wf), '服务端工作流仍在提交反馈时自动生成草稿');
+      assert.ok(/closedLoopService\.generateExperienceDrafts\(/.test(read('src/services/experience-draft-service.ts')), '草稿台账落库仍由本地规则生成器产出候选');
     });
 
     // ⑥ 命令面板：按任务状态跳转 ────────────────────────────────────────────────

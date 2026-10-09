@@ -419,29 +419,29 @@ window._crBindingRead = function (prefix) {
   if (!form) return { binding_form: null, binding: null };
   if (form === 'forbidden') {
     var fields = _crBindingChecked(prefix, 'forbidden');
-    if (!fields.length) return { error: t('请至少勾选一个禁止调整的参数') };
+    if (!fields.length) return { invalidMessage: t('请至少勾选一个禁止调整的参数') };
     var maxChange = _crBindingNum(prefix + 'BindMaxChange');
-    if (maxChange !== null && !(maxChange > 0)) return { error: t('允许的单次调整量必须大于 0，留空表示完全禁止调整') };
+    if (maxChange !== null && !(maxChange > 0)) return { invalidMessage: t('允许的单次调整量必须大于 0，留空表示完全禁止调整') };
     var dirEl = document.getElementById(prefix + 'BindDirection');
     return { binding_form: 'forbidden', binding: { form: 'forbidden', fields: fields, max_change: maxChange, direction: maxChange === null ? 'both' : (dirEl ? dirEl.value : 'both') } };
   }
   if (form === 'aggregate') {
     var aggFields = _crBindingChecked(prefix, 'aggregate');
-    if (!aggFields.length) return { error: t('请至少勾选一个参与合计的参数') };
+    if (!aggFields.length) return { invalidMessage: t('请至少勾选一个参与合计的参数') };
     var lower = _crBindingNum(prefix + 'BindAggLower');
     var upper = _crBindingNum(prefix + 'BindAggUpper');
-    if (lower === null && upper === null) return { error: t('合计的上下限至少填一个') };
-    if (lower !== null && upper !== null && !(lower < upper)) return { error: t('合计上限必须大于下限') };
+    if (lower === null && upper === null) return { invalidMessage: t('合计的上下限至少填一个') };
+    if (lower !== null && upper !== null && !(lower < upper)) return { invalidMessage: t('合计上限必须大于下限') };
     var methodEl = document.getElementById(prefix + 'BindMethod');
     var unitEl = document.getElementById(prefix + 'BindAggUnit');
     return { binding_form: 'aggregate', binding: { form: 'aggregate', fields: aggFields, method: methodEl ? methodEl.value : 'sum', lower: lower, upper: upper, unit: unitEl && unitEl.value ? unitEl.value : null } };
   }
   var a = (document.getElementById(prefix + 'BindFieldA') || {}).value;
   var b = (document.getElementById(prefix + 'BindFieldB') || {}).value;
-  if (!a || !b) return { error: t('请选择设定值参数和实测值参数') };
-  if (a === b) return { error: t('设定值参数和实测值参数不能是同一个') };
+  if (!a || !b) return { invalidMessage: t('请选择设定值参数和实测值参数') };
+  if (a === b) return { invalidMessage: t('设定值参数和实测值参数不能是同一个') };
   var maxDev = _crBindingNum(prefix + 'BindMaxDev');
-  if (maxDev === null || !(maxDev > 0)) return { error: t('请填写大于 0 的最大偏差') };
+  if (maxDev === null || !(maxDev > 0)) return { invalidMessage: t('请填写大于 0 的最大偏差') };
   var devUnitEl = document.getElementById(prefix + 'BindDevUnit');
   return { binding_form: 'deviation', binding: { form: 'deviation', field_a: a, field_b: b, max_deviation: maxDev, unit: devUnitEl && devUnitEl.value ? devUnitEl.value : null } };
 };
@@ -601,7 +601,7 @@ window.createRule = async function() {
   var scopeCode = document.getElementById('crScopeCode').value.trim();
   if (!scopeCode) { showToast(t('请选择作用域编码'), 'error'); return; }
   var bindingRead = _crBindingRead('cr');
-  if (bindingRead.error) { showToast(bindingRead.error, 'error'); return; }
+  if (bindingRead.invalidMessage) { showToast(bindingRead.invalidMessage, 'error'); return; }
   var data = {
     rule_code: code,
     rule_name: name,
@@ -722,7 +722,7 @@ function _crParseBinding(rule) {
 
 window.saveEditRule = async function(ruleId) {
   var bindingRead = document.getElementById('erBindForm') ? _crBindingRead('er') : null;
-  if (bindingRead && bindingRead.error) { showToast(bindingRead.error, 'error'); return; }
+  if (bindingRead && bindingRead.invalidMessage) { showToast(bindingRead.invalidMessage, 'error'); return; }
   var data = {
     rule_code: document.getElementById('erCode').value.trim(),
     rule_name: document.getElementById('erName').value.trim(),

@@ -873,7 +873,7 @@ window.dashExpDraftDecide = async function (draftId, confirm) {
     res = confirm ? await window.api.experienceDraft.confirm({ draft_id: id }) : await window.api.experienceDraft.ignore({ draft_id: id });
   } catch (e) { res = { ok: false, errorMsg: (e && e.message) || '' }; }
   if (!res || res.ok !== true) {
-    if (typeof showToast === 'function') showToast((confirm ? t('确认失败：') : t('忽略失败：')) + ((res && res.errorMsg) || t('未知错误')), 'error');
+    if (typeof showToast === 'function') showToast((confirm ? t('确认失败：') : t('忽略失败：')) + gwApiErr(res, t('未知错误')), 'error');
   } else if (typeof showToast === 'function') {
     showToast(confirm ? t('已存入专家经验库') : t('已忽略这条经验草稿'), 'success');
   }

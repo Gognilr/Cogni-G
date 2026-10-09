@@ -74,7 +74,7 @@ app.whenReady().then(() => {
 
     test('② 随包 FCC：方法齐全；4 项有 r 并标参考值；其余 r 为空；包哈希自洽', () => {
       const parsed = pack.parsePackFile(fccText);   // 哈希不符会抛错
-      assert.strictEqual(parsed.manifest.version, '1.2.0');
+      assert.strictEqual(parsed.manifest.version, '1.2.1'); // V6.8 H18：FCC 包补结构化约束绑定后版本 1.2.0→1.2.1（包内容有意变化，哈希自洽断言照旧）
       const { FCC_LAB_METHODS } = require(path.join(root, 'scripts', 'lib', 'fcc-lab-methods'));
       const dict = Object.fromEntries(parsed.payload.field_dictionary.map((f) => [f.field_code, f]));
       const withR = [];

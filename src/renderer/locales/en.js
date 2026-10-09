@@ -11384,4 +11384,5 @@ window.__I18N_EN = {
   "已忽略这条经验草稿": "This experience draft was ignored",
   "经验草稿已留在驾驶舱待办里，稍后可以确认": "The experience drafts stay in the dashboard to-do list; you can confirm them later",
   "经验沉淀失败（可能已处理过）": "Failed to capture experience (it may already have been handled)",
+  "忽略经验草稿": "Ignore experience draft",
 };
