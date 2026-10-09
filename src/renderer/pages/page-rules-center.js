@@ -349,7 +349,7 @@ window._crBindingEditorHtml = function (prefix, binding) {
   return '<div class="form-group" id="' + prefix + 'BindBox"><label class="form-label">' + t('结构化约束（可选）') + '</label>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' + t('设置后，系统能在方案校核中自动判断这条规则是否被违反；不设置则只作文字说明，校核时会提示「无法自动校核」。') + '</div>' +
     '<select class="form-select" id="' + prefix + 'BindForm" ' + gwAction.on('change', 'rules.bindingFormChange', prefix) + '>' +
-      _crBindingForms.map(function (o) { return '<option value="' + o.v + '"' + (o.v === form ? ' selected' : '') + '>' + t(o.label) + '</option>'; }).join('') +
+      _crBindingForms.map(function (o) { return '<option value="' + escapeHtml(o.v) + '"' + (o.v === form ? ' selected' : '') + '>' + escapeHtml(t(o.label)) + '</option>'; }).join('') +
     '</select>' +
     // 禁止调整
     '<div id="' + prefix + 'BindPanel_forbidden" style="display:none;margin-top:8px">' +

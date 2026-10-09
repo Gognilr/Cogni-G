@@ -4309,6 +4309,8 @@ html[lang="en"] .sidebar-brand-text {
 .dash-block--todo:focus { outline: none; }
 .dash-block--engine { grid-column: 2; }
 .dash-block--graph { grid-column: 1 / -1; }
+/* V6.8 H14：驾驶舱待办「待确认经验草稿」条目（左边框颜色按草稿类别内联给出） */
+.dash-exp-draft { border: 1px solid var(--border-light); border-left: 3px solid var(--border-light); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; }
 .dash-todo-stat { margin-left: auto; font-size: calc(12px * var(--font-scale)); color: var(--text-muted); font-weight: 400; }
 /* 引擎卡里能力进度一节：沿用迷你卡的标题 / 数值 / 副标 */
 .dash-bottom-mini-title { font-size: calc(11px * var(--font-scale)); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 3px; }

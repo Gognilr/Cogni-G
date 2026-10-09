@@ -845,7 +845,7 @@ function _expDraftRowHtml(d) {
   var actionVal = neg ? (d.forbidden_action || '') : (d.recommended_action || '');
   var signalLabel = neg ? t('风险信号') : t('成功信号');
   var signalVal = neg ? (d.risk_signal || '') : (d.success_signal || '');
-  return '<div class="dash-exp-draft" data-exp-draft-id="' + escapeHtml(String(d.draft_id)) + '" style="border:1px solid var(--border-light);border-left:3px solid ' + accent + ';border-radius:6px;padding:10px 12px;margin-bottom:10px">' +
+  return '<div class="dash-exp-draft" data-exp-draft-id="' + escapeHtml(String(d.draft_id)) + '" style="border-left-color:' + accent + '">' +
     '<div style="font-weight:600;margin-bottom:4px">' + escapeHtml(d.experience_title || '') + '</div>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' + escapeHtml(d.basis_text || '') + '</div>' +
     '<div style="font-size:calc(12px * var(--font-scale));line-height:1.6"><b>' + escapeHtml(actionLabel) + '</b>：' + escapeHtml(actionVal) + '</div>' +
