@@ -36,6 +36,8 @@ const LEGACY_PREFIXES = [
   'docs/V2.0/', 'docs/V3.0/', 'docs/V4.0/', 'docs/V5.0/', 'docs/V5.1/', 'docs/V5.2/',
   'docs/V5.3/', 'docs/V5.4/', 'docs/V5.5/', 'docs/V5.6/', 'docs/V5.7/', 'docs/V5.8/',
   'docs/V5.9/', 'docs/deprecated/',
+  // V6.7 已归档；其取证目录（docs/V6.7/取证/运行产物/）被 .gitignore 忽略、不入库，干净检出必然断链。
+  'docs/V6.7/',
 ];
 
 function isLegacy(relPath) {

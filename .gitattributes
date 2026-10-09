@@ -1,0 +1,5 @@
+# V6.8 H6: 渲染层 TS 源码与其生成物行尾固定为 LF，使 autocrlf=true 的新克隆下
+# `npm run build` 产出的 v6-renderer.js(.map)（map 内嵌源码全文）与提交逐字节一致。
+src/renderer/ts/*.ts text eol=lf
+src/renderer/assets/v6-renderer.js text eol=lf
+src/renderer/assets/v6-renderer.js.map text eol=lf
