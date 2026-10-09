@@ -1,0 +1,12 @@
+# cx-s5-3-68-en-missing-ack-all
+变异：「全部确认」缺英文词条
+文件：src/renderer/locales/en.js
+改前[1]：  "全部确认": "Confirm all",⏎
+改后[1]：
+门 s5-3 退出码：1
+    ✗ ⑨ 新增文案都有英文词条
+      en.js 缺词条：全部确认
+  v68-s5-3-entry-consolidation: 29 通过，1 失败
+预期转红（任一）：⑨ 新增文案 → 是
+sha256 src/renderer/locales/en.js 改前 0256b13099732395d71e0df5362faf0b526b254e00ba939a38f3cf4b9ddc5169 / 还原后 0256b13099732395d71e0df5362faf0b526b254e00ba939a38f3cf4b9ddc5169
+restored_identical=yes

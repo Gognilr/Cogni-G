@@ -1,0 +1,12 @@
+# cx-s5-3-67-ack-all-no-key-validation
+变异：不合法的发现键也被放行
+文件：src/renderer/pages/page-dashboard.js
+改前[1]：.filter(function (k) { return /^rec:[1-9]\d*$/.test(k); });
+改后[1]：.filter(function (k) { return true; });
+门 s5-3 退出码：1
+    ✗ ⑧ 点「全部确认」先弹确认窗说明条数，确认之前一次写操作都没有
+      没有合法发现键不弹窗
+  v68-s5-3-entry-consolidation: 29 通过，1 失败
+预期转红（任一）：⑧ 点「全部确认」先弹 → 是
+sha256 src/renderer/pages/page-dashboard.js 改前 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690 / 还原后 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690
+restored_identical=yes

@@ -1,0 +1,12 @@
+# cx-s5-3-42-workflow-stops-generating-drafts
+变异：服务端工作流不再随执行反馈自动生成草稿
+文件：src/services/execution-feedback-workflow-service.ts
+改前[1]：generateExperienceDrafts(
+改后[1]：generateExperienceDraftsX(
+门 s5-3 退出码：1
+    ✗ ⑤ 正：随执行反馈自动生成的候选仍会弹出；服务端工作流仍自动生成草稿；提交后把候选交给卡片
+      服务端工作流仍在提交反馈时自动生成草稿
+  v68-s5-3-entry-consolidation: 29 通过，1 失败
+预期转红（任一）：⑤ 正：随执行反馈 → 是
+sha256 src/services/execution-feedback-workflow-service.ts 改前 89f95d84075ad2d2f7c37b9b268f0d1089feb29abb7ff60b19a93cbd5b6bd08f / 还原后 89f95d84075ad2d2f7c37b9b268f0d1089feb29abb7ff60b19a93cbd5b6bd08f
+restored_identical=yes

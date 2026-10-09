@@ -166,7 +166,7 @@ async function renderAuditCenter() {
   if (auditCenterTab === 'audits') {
     if (auditLogSubTab === 'external') {
       try { extAuditData = await window.api.audit.listExternalCallAudits({ limit: PAGE_SIZE, offset: (auditLogPage - 1) * PAGE_SIZE }); } catch (e) { /* ignore */ }
-    } else {
+    } else if (auditLogSubTab === 'operation') {
       try { opLogData = await window.api.audit.listAuditLogs({ limit: PAGE_SIZE, offset: (auditOpLogPage - 1) * PAGE_SIZE }); } catch (e) { /* ignore */ }
     }
   }
@@ -178,7 +178,7 @@ async function renderAuditCenter() {
   // V6.8 S5-2：页签分两组——「记录」「外发与知识配置」（见 AUDIT_TAB_GROUPS），不再有「高级」折叠。
   var tabBar = '<div class="audit-tabs" style="display:flex;align-items:center;flex-wrap:wrap">' +
     AUDIT_TAB_GROUPS.map(function(g, gi) {
-      return '<span class="audit-tab-group-title" data-audit-group="' + (gi === 0 ? 'records' : 'config') + '" style="flex-shrink:0;font-size:calc(11px * var(--font-scale));color:var(--text-muted);padding:0 8px 0 ' + (gi === 0 ? '0' : '18px') + '">' + t(g.title) + '</span>' +
+      return '<span class="audit-tab-group-title" role="presentation" data-audit-group="' + (gi === 0 ? 'records' : 'config') + '">' + t(g.title) + '</span>' +
         g.tabs.map(function(tb) { return tabBtn(tb[0], t(tb[1])); }).join('');
     }).join('') +
   '</div>';
@@ -338,10 +338,14 @@ async function renderAuditCenter() {
     var subTabBar = '<div class="pm-tab-bar" style="margin-bottom:14px">' +
       subTabBtn('external', t('外发调用记录'), extAuditData.total) +
       subTabBtn('operation', t('操作日志'), opLogData.total) +
+      // V6.8 S5-3（R25）：配置修改记录不再单独成页，作为审计日志的一个筛选项
+      subTabBtn('config', t('配置修改记录'), 0) +
     '</div>';
     var subContent = auditLogSubTab === 'external'
       ? renderExternalAuditList(extAuditData, PAGE_SIZE)
-      : renderOpLogList(opLogData, PAGE_SIZE);
+      : (auditLogSubTab === 'config'
+        ? '<div id="auditConfigChangeHost" style="flex:1;min-height:0;overflow:auto"></div>'
+        : renderOpLogList(opLogData, PAGE_SIZE));
     contentHtml = '<div class="card audit-tab-content" style="flex:1;min-height:0;display:flex;flex-direction:column">' +
       '<div class="card-header" style="flex-shrink:0">' +
         '<div></div>' +
@@ -392,6 +396,11 @@ async function renderAuditCenter() {
   // Q1: 本地知识库
   if (auditCenterTab === 'knowledge') {
     _loadKnowledgeDocs();
+  }
+
+  // V6.8 S5-3：审计日志 → 配置修改记录子页签（宿主容器渲染，复用 page-config-changeset.js）
+  if (auditCenterTab === 'audits' && auditLogSubTab === 'config' && typeof renderConfigChangeSetInto === 'function') {
+    renderConfigChangeSetInto(document.getElementById('auditConfigChangeHost'));
   }
 
   // 审计操作日志虚拟滚动（在 DOM 就绪后初始化，支持大数据量不卡顿）
@@ -2498,7 +2507,9 @@ gwRegisterActions({
     auditCenterTab = key; auditLogPage = 1; auditOpLogPage = 1; renderAuditCenter();
   },
   'audit.switchLogSubTab': function (key) {
-    auditLogSubTab = key; auditLogPage = 1; auditOpLogPage = 1; renderAuditCenter();
+    auditLogSubTab = key; auditLogPage = 1; auditOpLogPage = 1;
+    if (key === 'config' && typeof _ccsSelectedId !== 'undefined') _ccsSelectedId = null;   // 每次进入先回列表
+    renderAuditCenter();
   },
   'audit.renderCenter': function () { renderAuditCenter(); },
   'audit.closeModal': function () { closeModal(); },

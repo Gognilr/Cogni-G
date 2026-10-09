@@ -1,0 +1,18 @@
+# cx-s5-3-60-ack-all-no-confirm
+变异：点「全部确认」不弹确认窗直接写
+文件：src/renderer/pages/page-dashboard.js
+改前[1]：  showConfirmModal(t('将确认当前列出的
+改后[1]：  (function (m, cb) { return cb(); })(t('将确认当前列出的
+门 s5-3 退出码：1
+    ✗ ⑧ 点「全部确认」先弹确认窗说明条数，确认之前一次写操作都没有
+      应弹确认窗
+    ✗ ⑧ 列出的恰好是全部未处理 → 走既有批量确认通道（单次、不带筛选），确认后刷新驾驶舱与角标
+      Cannot read properties of undefined (reading 'cb')
+    ✗ ⑧ 还有没列出的（总数大于列出条数）→ 只逐条确认列出的，绝不走会顺带确认没列出的批量通道
+      Cannot read properties of undefined (reading 'cb')
+    ✗ ⑧ 无权限的条数如实说（警示提示），批量失败时给出原因且不刷新
+      Cannot read properties of undefined (reading 'cb')
+  v68-s5-3-entry-consolidation: 26 通过，4 失败
+预期转红（任一）：⑧ 点「全部确认」先弹 → 是
+sha256 src/renderer/pages/page-dashboard.js 改前 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690 / 还原后 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690
+restored_identical=yes

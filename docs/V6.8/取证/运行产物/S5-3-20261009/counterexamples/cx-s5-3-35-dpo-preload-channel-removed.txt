@@ -1,0 +1,14 @@
+# cx-s5-3-35-dpo-preload-channel-removed
+变异：preload 不再暴露 DPO 评判通道（后端被删）
+文件：src/main/preload.ts
+改前[1]：ipcRenderer.invoke('dpo:judgeAndStore', input, operator)
+改后[1]：ipcRenderer.invoke('dpo:judgeAndStoreX', input, operator)
+门 s5-3 退出码：1
+    ✗ ④ 正：DPO 服务仍可经原 IPC 调用——preload 通道与主进程处理器原样保留，真调用到服务
+      preload 通道
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 34 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：④ 正：DPO 服务仍可经原 IPC → 是
+sha256 src/main/preload.ts 改前 bae4cdf0c8f2bd30cb0ca2d17fd06b6d82ab208de3db6432db540f885ea23a17 / 还原后 bae4cdf0c8f2bd30cb0ca2d17fd06b6d82ab208de3db6432db540f885ea23a17
+restored_identical=yes

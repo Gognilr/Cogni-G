@@ -438,25 +438,45 @@
           model.evidence.fieldName || ''
         ) + '>' + _esc(_t('查看数据来源与血缘')) + '</button>'
       : '';
+    // V6.8 S5-3（R25）：上下文预览不再单独成页，作为技术全文的一节——按需加载（构建六层包 + 脱敏流水线较重）
+    var contextSection = (model.taskId != null && model.taskId !== '')
+      ? '<div class="gw-card" data-ev-context="' + _esc(String(model.taskId)) + '" style="padding:10px;margin-top:8px">' +
+          '<div style="font-weight:600;margin-bottom:4px">' + _esc(_t('脱敏上下文预览')) + '</div>' +
+          '<div class="text-xs" style="color:var(--text-secondary);margin-bottom:8px">' +
+            _esc(_t('核对这个任务将交给大模型的脱敏内容与逐字段脱敏级别；点击后才会构建，不会自动外发。')) + '</div>' +
+          '<button class="gw-btn" ' + gwAction('evidence.loadContext', String(model.taskId)) + '>' + _esc(_t('加载脱敏上下文预览')) + '</button>' +
+          '<div id="evCtxResult" style="margin-top:8px"></div>' +
+        '</div>'
+      : '';
+    var conclusionCard = model.contextOnly ? '' :
+      '<div class="gw-card" style="padding:10px;margin-bottom:8px"><strong>' +
+        _esc(model.conclusion || _t('暂无结论')) + '</strong></div>';
     window.gwDrawer({
       title: _t('结论技术全文'),
       subtitle: _esc(String(technical.snapshotId || technical.status || '')),
       icon: 'file-text',
       width: '620px',
-      body: '<div class="gw-card" style="padding:10px;margin-bottom:8px"><strong>' +
-        _esc(model.conclusion || _t('暂无结论')) + '</strong></div>' +
+      body: conclusionCard +
         cellRows +
         (reasonRows
           ? '<div class="gw-card" style="padding:10px"><div style="font-weight:600;margin-bottom:4px">' +
             _esc(_t('判定理由与条件')) + '</div><ul>' + reasonRows + '</ul></div>'
           : '') +
-        (sourceButton ? '<div style="margin-top:8px;text-align:right">' + sourceButton + '</div>' : ''),
+        (sourceButton ? '<div style="margin-top:8px;text-align:right">' + sourceButton + '</div>' : '') +
+        contextSection,
     });
+  }
+
+  /** 只按任务号打开技术全文抽屉（任务菜单 / 反馈菜单的「上下文预览」入口）：没有结论模型，只有上下文预览一节。 */
+  function openTaskTechnical(taskId) {
+    if (taskId == null || taskId === '') return;
+    openConclusion({ contextOnly: true, taskId: taskId, cells: [], technicalEvidence: {} });
   }
 
   window.EvidenceDrawer = {
     open: open,
     openConclusion: openConclusion,
+    openTaskTechnical: openTaskTechnical,
     renderBadge: renderBadge,
     buildEvidenceModel: Model.buildEvidenceModel,
   };
@@ -465,6 +485,11 @@
     window.gwRegisterActions({
       'evidence.open': function (entityType, entityId, fieldCode, fieldName, currentValues) {
         open({ entityType: entityType, entityId: entityId, fieldCode: fieldCode || null, fieldName: fieldName || null, currentValues: currentValues || {} });
+      },
+      // V6.8 S5-3：技术全文抽屉里按需加载脱敏上下文预览（逻辑在 page-context-view.js）
+      'evidence.loadContext': function (taskId) {
+        var box = document.getElementById('evCtxResult');
+        if (box && typeof window.buildContextPreviewInto === 'function') window.buildContextPreviewInto(taskId, box);
       },
     });
   }

@@ -1,0 +1,16 @@
+# cx-s5-3-03-open-context-switches-page
+变异：菜单入口又切到独立页面
+文件：src/renderer/pages/page-context-view.js
+改前[1]：window.EvidenceDrawer.openTaskTechnical(taskId);
+改后[1]：switchPage('page-context-view');
+门 s5-3 退出码：1
+    ✗ ① 反：上下文预览不再是页面——无容器 / 无路由 / 无标题 / 不在操作员白名单 / 无渲染函数 / 无页面级 action
+      不得再有切到该页的调用
+    ✗ ① 正：任务菜单 / 反馈菜单的「上下文预览」入口改开抽屉，不再切页、不再传来源页
+      switchPage is not a function
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 2 份
+  v68-s5-3-entry-consolidation: 27 通过，3 失败
+预期转红（任一）：① 反：上下文预览不再是页面 | ① 正：任务菜单 / 反馈菜单 → 是
+sha256 src/renderer/pages/page-context-view.js 改前 8d9d3a343cc5c5c98a9f0700c1d8a11873e76b9b9b7bada90587cdc9d023aa11 / 还原后 8d9d3a343cc5c5c98a9f0700c1d8a11873e76b9b9b7bada90587cdc9d023aa11
+restored_identical=yes

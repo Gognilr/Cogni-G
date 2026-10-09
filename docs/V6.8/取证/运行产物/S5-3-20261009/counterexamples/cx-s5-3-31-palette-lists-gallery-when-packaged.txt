@@ -1,0 +1,14 @@
+# cx-s5-3-31-palette-lists-gallery-when-packaged
+变异：命令面板在打包版也列出组件画廊
+文件：src/renderer/pages/command-palette.js
+改前[1]：      if (pid === 'page-design-gallery' && !(typeof window.isDesignGalleryAvailable === 'function' && window.isDesignGalleryAvailable())) return;⏎
+改后[1]：
+门 s5-3 退出码：1
+    ✗ ③ 命令面板：打包态搜不到「组件画廊」，开发态搜得到
+      打包态不得出现：<div class="cmdk-item is-active" data-i="0"><span class="cmdk-item-icon"></span><span class="cmdk-item-label txt-1line">组件画廊</span><span class="cmdk-item-sub">页面</span></div>
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 30 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：③ 命令面板：打包态 → 是
+sha256 src/renderer/pages/command-palette.js 改前 cbe1f602ccc6fa1dca591ab7a70f8cb9dedd5d52546914840e2cb6ccb074dea1 / 还原后 cbe1f602ccc6fa1dca591ab7a70f8cb9dedd5d52546914840e2cb6ccb074dea1
+restored_identical=yes

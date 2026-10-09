@@ -1,0 +1,14 @@
+# cx-s5-3-28-gallery-always-available
+变异：打包版也能看到组件画廊
+文件：src/renderer/app.js
+改前[1]：return window._appPackaged === false;
+改后[1]：return true;
+门 s5-3 退出码：1
+    ✗ ③ 打包态不可用、开发态可用、读不到按不可用（fail-closed）
+      Expected values to be strictly equal:
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 27 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：③ 打包态不可用 | ③ switchPage 直达 | ③ 命令面板：打包态 → 是
+sha256 src/renderer/app.js 改前 f11f6013402a1d16859ed107aa6aa76e44120fb802cc7dcc250fae33e926d02c / 还原后 f11f6013402a1d16859ed107aa6aa76e44120fb802cc7dcc250fae33e926d02c
+restored_identical=yes

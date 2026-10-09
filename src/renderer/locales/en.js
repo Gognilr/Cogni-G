@@ -11207,4 +11207,10 @@ window.__I18N_EN = {
   "展开": "Expand",
   "每次云端调用成功会在后台自动积累语料；需要微调本地模型时，在这里导出训练样本文件": "A corpus entry is collected in the background after every successful cloud call; export training samples here when you want to fine-tune the local model",
   "已评分但低于阈值的语料不会导出；尚未评分的语料不会被误排除。只有已验证的语料才会进入训练样本。": "Scored entries below the threshold are not exported; unscored entries are not excluded by mistake. Only validated entries enter the training samples.",
+  "脱敏上下文预览": "Desensitized context preview",
+  "核对这个任务将交给大模型的脱敏内容与逐字段脱敏级别；点击后才会构建，不会自动外发。": "Review the desensitized content and per-field desensitization levels this task would hand to the large model. It is built only when you click, and nothing is sent out automatically.",
+  "加载脱敏上下文预览": "Load desensitized context preview",
+  "全部确认": "Confirm all",
+  "当前没有可确认的发现": "There are no findings to confirm right now",
+  "将确认当前列出的 {n} 条未处理发现。此操作只标记已确认，不会自动采纳建议或改变任务状态。": "This will confirm the {n} unhandled findings listed here. It only marks them as confirmed; it does not adopt any suggestion or change any task status.",
 };

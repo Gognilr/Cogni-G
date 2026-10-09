@@ -1,0 +1,14 @@
+# cx-s5-3-09-open-task-technical-not-exported
+变异：证据抽屉没有导出按任务号打开的入口
+文件：src/renderer/pages/evidence-drawer.js
+改前[1]：    openTaskTechnical: openTaskTechnical,⏎
+改后[1]：
+门 s5-3 退出码：1
+    ✗ ① 正：按任务号开「技术全文」抽屉——只含上下文预览一节（没有结论卡），按钮带任务号
+      r.window.EvidenceDrawer.openTaskTechnical is not a function
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 8 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：① 正：按任务号开 → 是
+sha256 src/renderer/pages/evidence-drawer.js 改前 12611ff97843026ddcb9582f0a1a8ca95b261b178af44272f50cec4ff16cb4dc / 还原后 12611ff97843026ddcb9582f0a1a8ca95b261b178af44272f50cec4ff16cb4dc
+restored_identical=yes

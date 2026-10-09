@@ -1,0 +1,12 @@
+# cx-s5-3-50-group-title-class-lost
+变异：分组标题丢了专用样式类（又和页签长一样）
+文件：src/renderer/pages/page-audit-center.js
+改前[1]：class="audit-tab-group-title" role="presentation"
+改后[1]：class="audit-tab-groupX" role="presentation"
+门 s5-3 退出码：1
+    ✗ ⑦ 保密与审计页签条：分组标题带专用类、无 tabindex / 无 action / 无 role=button；页签仍可点
+      两组都应有标题：0
+  v68-s5-3-entry-consolidation: 29 通过，1 失败
+预期转红（任一）：⑦ 保密与审计页签条 | ⑦ 样式 → 是
+sha256 src/renderer/pages/page-audit-center.js 改前 85d0c3c92b006fdb2d637a9cae70c26302ee5772aed12f56cd9ea3e417bfbbdd / 还原后 85d0c3c92b006fdb2d637a9cae70c26302ee5772aed12f56cd9ea3e417bfbbdd
+restored_identical=yes

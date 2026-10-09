@@ -3662,6 +3662,10 @@ html[lang="en"] .sidebar-brand-text {
 }
 .audit-tab:hover:not(.active) { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .audit-tab-content { animation: fadeIn 0.15s ease; }
+/* V6.8 S5-3：保密与审计页签条里的分组标题——不是页签：更小字号、全大写感的字距、竖线分隔，
+   不可聚焦、不响应鼠标（pointer-events:none，无 hover），避免与可点页签混淆。 */
+.audit-tab-group-title { flex-shrink: 0; align-self: center; font-size: calc(10px * var(--font-scale)); font-weight: 600; letter-spacing: 0.08em; color: var(--text-muted); opacity: 0.85; padding: 2px 8px; margin-right: 4px; border-radius: 3px; background: var(--bg-secondary); cursor: default; user-select: none; pointer-events: none; white-space: nowrap; }
+.audit-tab-group-title[data-audit-group="config"] { margin-left: 14px; padding-left: 8px; border-left: 2px solid var(--border); border-radius: 0 3px 3px 0; }
 @keyframes fadeIn { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:translateY(0); } }
 .audit-pagination { display: flex; align-items: center; gap: 8px; padding: 12px 0 4px; border-top: 1px solid var(--border); margin-top: 8px; }
 .audit-page-info { font-size: calc(12px * var(--font-scale)); color: var(--text-muted); flex: 1; }

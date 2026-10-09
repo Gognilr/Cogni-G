@@ -1,0 +1,12 @@
+# cx-s5-3-43-palette-task-hardcoded-to-task-center
+变异：搜到的任务一律落在分析任务页
+文件：src/renderer/pages/command-palette.js
+改前[1]：run: function () { _jumpToTask(t2); },
+改后[1]：run: function () { switchPage('page-task-center'); },
+门 s5-3 退出码：1
+    ✗ ⑥ 命令面板里搜到的任务项：上下键选中 + 回车，按各自状态落到不同页面（不再一律分析任务页）
+      Expected values to be strictly deep-equal:
+  v68-s5-3-entry-consolidation: 29 通过，1 失败
+预期转红（任一）：⑥ 命令面板里搜到的任务项 → 是
+sha256 src/renderer/pages/command-palette.js 改前 cbe1f602ccc6fa1dca591ab7a70f8cb9dedd5d52546914840e2cb6ccb074dea1 / 还原后 cbe1f602ccc6fa1dca591ab7a70f8cb9dedd5d52546914840e2cb6ccb074dea1
+restored_identical=yes

@@ -1,0 +1,14 @@
+# cx-s5-3-18-ml-monitor-defines-open-context-again
+变异：ML 监控页又定义了切页的 openContextView
+文件：src/renderer/pages/page-ml-monitor.js
+改前[1]：// V6.8 S5-3：openContextView 已迁往 page-context-view.js（上下文预览不再单独成页，改开证据抽屉）。
+改后[1]：window.openContextView = function(taskId, originPage) { switchPage('page-context-view'); };
+门 s5-3 退出码：1
+    ✗ ① 反：上下文预览不再是页面——无容器 / 无路由 / 无标题 / 不在操作员白名单 / 无渲染函数 / 无页面级 action
+      不得再有切到该页的调用
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 17 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：① 反：上下文预览不再是页面 → 是
+sha256 src/renderer/pages/page-ml-monitor.js 改前 4a74ef55c4cc36ce2a0ae4b062352b84df498b96830205bcdd3307b84b17652e / 还原后 4a74ef55c4cc36ce2a0ae4b062352b84df498b96830205bcdd3307b84b17652e
+restored_identical=yes

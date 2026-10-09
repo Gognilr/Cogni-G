@@ -1,4 +1,4 @@
-﻿// ============================================================
+﻿﻿// ============================================================
 // 决策分析中心 — 依赖: app.js 核心工具函数
 // ============================================================
 
@@ -751,7 +751,7 @@ window.viewDecisionDetail = async function(taskId) {
 
     // V6.8 A5：无历史模型参考时用共享三层披露；L1/L2 只给人话，原因码留在 L3。
     if (window.ThreeTierDisclosure && typeof window.ThreeTierDisclosure.renderMlNotUsedDisclosure === 'function') {
-      var _mlNotUsedDisclosure = window.ThreeTierDisclosure.renderMlNotUsedDisclosure(_decisionAuditLogs);
+      var _mlNotUsedDisclosure = window.ThreeTierDisclosure.renderMlNotUsedDisclosure(_decisionAuditLogs, { taskId: taskId });
       if (_mlNotUsedDisclosure) {
         body += '<div class="data-panel" style="margin-bottom:12px"><div class="data-panel-title">' +
           icon('activity', { size: 14 }) + t('本次模型参考') + '</div>' + _mlNotUsedDisclosure + '</div>';
@@ -981,13 +981,11 @@ window.viewDecisionDetail = async function(taskId) {
       body += _arbTbl;
     }
 
-    // B18: batch buttons + B3 DPO 对比
+    // B18: batch buttons。V6.8 S5-3（R25）：「方案优选对比（DPO 评判）」按钮已撤——服务与 IPC（dpo:judgeAndStore）保留，
+    // 不改为自动调用（避免每次决策都产生大模型调用）。
     if (pendingCount > 0) {
       body += '<div style="display:flex;align-items:center;gap:8px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--border)">' +
         '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);flex:1">' + t('{n} 条待决策', { n: pendingCount }) + '</span>' +
-        (recs && recs.length >= 2 && window.api.dpo
-          ? '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:4px" title="' + escapeHtml(t('DPO 偏好对比：由本地大模型作为裁判，对两条候选建议做优劣评判，结果用于沉淀人工偏好语料（DPO 微调用），不影响你的采纳/驳回决策')) + '" ' + gwAction('dec.launchDpoJudge', taskId) + '>' + icon('scale',{size:13}) + ' ' + t('方案优选对比') + '</button>'
-          : '') +
         '<button class="btn btn-primary btn-sm" ' + gwAction('dec.batchDecideAll', 'accepted', taskId) + '>' + t('全部采纳') + '</button>' +
         '<button class="btn btn-danger btn-sm" ' + gwAction('dec.batchDecideAll', 'rejected', taskId) + '>' + t('全部驳回') + '</button>' +
       '</div>';
@@ -1851,17 +1849,16 @@ window.submitFeedback = async function(taskId) {
 
 // ═══════════════════════════════════════════════════════════════
 // 经验沉淀闭环：反馈完成后的「沉淀为专家经验」卡片
-// 正/反双向候选由 closed-loop-service.generateExperienceDrafts 生成（采纳→推荐动作/成功信号；
+// 正/反双向候选由 closed-loop-service.generateExperienceDrafts 在提交执行反馈时自动生成（采纳→推荐动作/成功信号；
 // 驳回→禁止动作/风险信号）。专家勾选+可就地编辑→convertDraftToExperience 存为 enabled 经验
 // （带 source_task_id），下次同类分析经 prompt-rendering-service 自动注入大模型。
 // ═══════════════════════════════════════════════════════════════
 window._expHarvestDrafts = [];
 
 async function showExperienceHarvestCard(taskId, submittedDrafts) {
+  // V6.8 S5-3（R25）：草稿只来自提交执行反馈时服务端自动生成的候选（本地规则，不调用大模型）；
+  // 决策页不再手动调用 generateExperienceDrafts，没有候选就当没有。
   var drafts = Array.isArray(submittedDrafts) ? submittedDrafts : [];
-  if (!Array.isArray(submittedDrafts)) {
-    try { drafts = (await window.api.loop.generateExperienceDrafts(taskId)) || []; } catch (_e) { drafts = []; }
-  }
   // 无候选（如全 pending / 无决策）→ 维持旧行为：直接前往反馈结果中心
   if (!drafts.length) {
     closeModal();
@@ -2231,69 +2228,8 @@ window['leave_page-decision-center'] = function() {
   _destroyDecisionGraphOverlay();
 };
 
-// ── B3 / #33：方案优选对比（本地裁判；V6.8 S0-3 起不再发往云端）——重设计为「预览选择 → 发送 → 结果留痕」──────
-// 旧版直接取前 2 条、用通用提示词发送、只 toast 优选字母后无痕。现改为：①弹预览框，>2 条可选
-// 哪两条对比、展示将发送的方案文本 + 提示词、确认才发；②返回内联展示优选方案+裁判理由+留痕说明
-// （结果已沉淀到反哺语料，可在审计中心回看）。
-function _dpoCandText(r) {
-  var s = ((r && (r.action_target_name || '')) + ' ' + (r && (r.suggestion_summary || r.goal_text) || '')).trim();
-  return s || window.t('（空建议）');
-}
-window._launchDpoJudge = function(taskId) {
-  var recs = window._currentDecisionRecs || [];
-  if (recs.length < 2) { showToast(t('至少需要 2 条建议才能发起方案优选对比'), 'warning'); return; }
-  var optHtml = function(selIdx) {
-    return recs.map(function(r, i) {
-      var label = '#' + (i + 1) + ' ' + _dpoCandText(r);
-      if (label.length > 90) label = label.slice(0, 90) + '…';
-      return '<option value="' + i + '"' + (i === selIdx ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
-    }).join('');
-  };
-  var body = '<div style="display:flex;flex-direction:column;gap:12px;font-size:calc(12px * var(--font-scale))">' +
-    '<div style="padding:10px 12px;background:var(--bg-secondary);border-radius:6px;color:var(--text-secondary);line-height:1.6">' +
-      t('把两条候选建议交给本地大模型当裁判，判定哪条更优；结果沉淀为「优劣偏好对」语料（供 DPO 微调，可在「保密与审计中心 → 反哺语料」回看），不影响你的采纳/驳回决策。') +
-    '</div>' +
-    '<div><label class="form-label">' + t('方案 A') + '</label><select id="dpoSelA" class="form-select" style="width:100%">' + optHtml(0) + '</select></div>' +
-    '<div><label class="form-label">' + t('方案 B') + '</label><select id="dpoSelB" class="form-select" style="width:100%">' + optHtml(1) + '</select></div>' +
-    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('两方案的文本只交给本机的本地模型评判，不会发往云端；没有本地模型时无法使用本功能。') + '</div>' +
-  '</div>';
-  showModal(t('方案优选对比'), body,
-    '<button class="btn btn-outline" ' + gwAction('dec.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('dec.doDpoJudge', taskId) + '>' + t('开始对比') + '</button>');
-};
-
-window._doDpoJudge = async function(taskId) {
-  var recs = window._currentDecisionRecs || [];
-  var ia = parseInt((document.getElementById('dpoSelA') || {}).value, 10);
-  var ib = parseInt((document.getElementById('dpoSelB') || {}).value, 10);
-  if (isNaN(ia) || isNaN(ib) || ia === ib) { showToast(t('请选择两条不同的方案'), 'warning'); return; }
-  var aText = _dpoCandText(recs[ia]), bText = _dpoCandText(recs[ib]);
-  closeModal();
-  showToast(t('正在发起裁判，请稍候…'), 'info');
-  try {
-    var r = await window.api.dpo.judgeAndStore({
-      task_id: taskId,
-      task_type: '',
-      desensitized_prompt: t('任务 #{id} 方案 A/B 优选对比', { id: taskId }),
-      candidate_a: aText,
-      candidate_b: bText,
-    }, currentOperatorName || t('操作员'));
-    var data = (r && r.data) ? r.data : r;
-    if (data && data.ok) {
-      var win = (String(data.preferred || '').toLowerCase() === 'b') ? 'B' : 'A';
-      var winText = (win === 'A') ? aText : bText;
-      var resBody = '<div style="display:flex;flex-direction:column;gap:12px;font-size:calc(12px * var(--font-scale))">' +
-        '<div style="display:flex;align-items:center;gap:8px"><span class="gw-tag tag-done">' + t('优选方案') + ' ' + win + '</span></div>' +
-        '<div><div class="form-label">' + t('优选方案内容') + '</div><div style="padding:8px 10px;background:var(--bg-secondary);border-radius:6px;line-height:1.6">' + escapeHtml(winText) + '</div></div>' +
-        (data.preference_reason ? '<div><div class="form-label">' + t('裁判理由') + '</div><div style="padding:8px 10px;background:var(--bg-secondary);border-radius:6px;line-height:1.7;white-space:pre-wrap">' + escapeHtml(data.preference_reason) + '</div></div>' : '') +
-        '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('本次对比已存入「保密与审计中心 → 反哺语料」，可随时回看。') + '</div>' +
-      '</div>';
-      showModal(t('方案优选对比结果'), resBody, '<button class="btn btn-primary" ' + gwAction('dec.closeModal') + '>' + t('知道了') + '</button>');
-    } else {
-      showToast(t('裁判失败：') + gwApiErr(data, t('未知错误')), 'error');
-    }
-  } catch (e) { showToast(t('裁判异常：') + gwApiErr(e, t('未知错误')), 'error'); }
-};
+// V6.8 S5-3（R25）：决策页「方案优选对比（DPO 评判）」入口与弹窗已移除；服务端 dpo:judgeAndStore（本地裁判，S0-3）原样保留，
+// 不改为自动调用。
 
 // ════════════════════════════════════════════════════════════════════════════
 // 分析结论上图（P&ID 结论叠加）
@@ -2676,8 +2612,7 @@ gwRegisterActions({
   'dec.acceptModelGroup': function (taskId, modelName) { acceptModelGroup(taskId, modelName); },
   'dec.rejectModelGroup': function (taskId, modelName) { rejectModelGroup(taskId, modelName); },
 
-  // B18 批量决策 + B3 DPO 对比入口
-  'dec.launchDpoJudge': function (taskId) { _launchDpoJudge(taskId); },
+  // B18 批量决策
   'dec.batchDecideAll': function (decision, taskId) { batchDecideAll(decision, taskId); },
 
   // 建议卡：经济推演 / 采纳 / 部分采纳 / 驳回
@@ -2707,9 +2642,6 @@ gwRegisterActions({
   // 经验沉淀闭环弹窗
   'dec.skipExperienceHarvest': function () { skipExperienceHarvest(); },
   'dec.saveExperienceHarvest': function (taskId) { saveExperienceHarvest(taskId); },
-
-  // 方案优选对比（DPO 裁判）
-  'dec.doDpoJudge': function (taskId) { _doDpoJudge(taskId); },
 
   // 分析结论上图：导出 PNG
   'dec.exportOverlay': function () { _exportDecisionOverlay(); },

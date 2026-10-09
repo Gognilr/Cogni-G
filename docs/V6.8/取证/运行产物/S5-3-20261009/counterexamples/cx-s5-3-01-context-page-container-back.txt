@@ -1,0 +1,14 @@
+# cx-s5-3-01-context-page-container-back
+变异：上下文预览的独立页面容器又回来了
+文件：src/renderer/index.html
+改前[1]：      <div id="page-design-gallery" class="page">
+改后[1]：      <div id="page-context-view" class="page"></div>⏎      <div id="page-design-gallery" class="page">
+门 s5-3 退出码：1
+    ✗ ① 反：上下文预览不再是页面——无容器 / 无路由 / 无标题 / 不在操作员白名单 / 无渲染函数 / 无页面级 action
+      页面容器应已撤
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 0 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：① 反：上下文预览不再是页面 → 是
+sha256 src/renderer/index.html 改前 07cb1ed132876b9cc7545ade664ffb306b5fcdd737e4118f5f990f5a11c9383a / 还原后 07cb1ed132876b9cc7545ade664ffb306b5fcdd737e4118f5f990f5a11c9383a
+restored_identical=yes

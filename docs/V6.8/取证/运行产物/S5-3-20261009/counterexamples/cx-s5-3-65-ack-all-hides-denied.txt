@@ -1,0 +1,12 @@
+# cx-s5-3-65-ack-all-hides-denied
+变异：无权限的条数被当成已确认，不如实说
+文件：src/renderer/pages/page-dashboard.js
+改前[1]：    if (denied > 0) showToast(t('已确认 {n} 条；另有 {d} 条因无权限未处理'
+改后[1]：    if (false) showToast(t('已确认 {n} 条；另有 {d} 条因无权限未处理'
+门 s5-3 退出码：1
+    ✗ ⑧ 无权限的条数如实说（警示提示），批量失败时给出原因且不刷新
+      应如实报告无权限条数
+  v68-s5-3-entry-consolidation: 29 通过，1 失败
+预期转红（任一）：⑧ 无权限 → 是
+sha256 src/renderer/pages/page-dashboard.js 改前 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690 / 还原后 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690
+restored_identical=yes

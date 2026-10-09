@@ -764,7 +764,7 @@ window.viewTaskDetail = async function(taskId) {
       '<div class="detail-item"><div class="label">' + window.t('更新时间') + '</div><div class="value">' + formatDate(t.updated_at) + '</div></div>' +
       '</div>';
     if (window.ThreeTierDisclosure && typeof window.ThreeTierDisclosure.renderMlNotUsedDisclosure === 'function') {
-      var _mlNotUsedDisclosure = window.ThreeTierDisclosure.renderMlNotUsedDisclosure(_decisionAuditLogs);
+      var _mlNotUsedDisclosure = window.ThreeTierDisclosure.renderMlNotUsedDisclosure(_decisionAuditLogs, { taskId: taskId });
       if (_mlNotUsedDisclosure) {
         body += '<div class="five-part-section" style="margin-top:12px"><h4>' + window.t('本次模型参考') + '</h4>' + _mlNotUsedDisclosure + '</div>';
       }
@@ -1977,7 +1977,7 @@ window.openReviewModal = async function(taskId) {
 
     var html = '';
     if (window.ThreeTierDisclosure && typeof window.ThreeTierDisclosure.renderMlNotUsedDisclosure === 'function') {
-      var _reviewMlNotUsedDisclosure = window.ThreeTierDisclosure.renderMlNotUsedDisclosure(_reviewAuditLogs);
+      var _reviewMlNotUsedDisclosure = window.ThreeTierDisclosure.renderMlNotUsedDisclosure(_reviewAuditLogs, { taskId: taskId });
       if (_reviewMlNotUsedDisclosure) {
         html += '<div class="five-part-section" style="margin-bottom:16px"><h4>' + t('本次模型参考') + '</h4>' + _reviewMlNotUsedDisclosure + '</div>';
       }
@@ -2849,7 +2849,7 @@ gwRegisterActions({
   'task.menuViewDetail': function (tid) { viewTaskDetail(tid); closeTaskMenu(); },
   'task.menuCloneTask': function (tid) { cloneTask(tid); closeTaskMenu(); },
   'task.menuOpenEconCalc': function (tid) { openEconCalc(tid); closeTaskMenu(); },
-  'task.menuOpenContextView': function (tid) { openContextView(tid, 'page-task-center'); closeTaskMenu(); },
+  'task.menuOpenContextView': function (tid) { openContextView(tid); closeTaskMenu(); },
   'task.menuStartReview': function (tid) { closeTaskMenu(); startReview(tid); },
   'task.menuOpenTaskReport': function (tid) { openTaskReport(tid); closeTaskMenu(); },
   'task.menuSoftArchive': function (tid, tcode) { closeTaskMenu(); softArchiveTask(tid, tcode); },

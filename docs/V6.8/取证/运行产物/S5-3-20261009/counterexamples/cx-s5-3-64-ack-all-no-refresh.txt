@@ -1,0 +1,14 @@
+# cx-s5-3-64-ack-all-no-refresh
+变异：确认后不刷新驾驶舱（已确认的发现还留在列表里）
+文件：src/renderer/pages/page-dashboard.js
+改前[1]：    if (window.refreshAttentionBadge) window.refreshAttentionBadge();⏎    renderDashboard();⏎  });⏎};
+改后[1]：    if (window.refreshAttentionBadge) window.refreshAttentionBadge();⏎  });⏎};
+门 s5-3 退出码：1
+    ✗ ⑧ 列出的恰好是全部未处理 → 走既有批量确认通道（单次、不带筛选），确认后刷新驾驶舱与角标
+      Expected values to be strictly equal:
+    ✗ ⑧ 还有没列出的（总数大于列出条数）→ 只逐条确认列出的，绝不走会顺带确认没列出的批量通道
+      Expected values to be strictly equal:
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：⑧ 列出的恰好是全部 | ⑧ 还有没列出的 → 是
+sha256 src/renderer/pages/page-dashboard.js 改前 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690 / 还原后 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690
+restored_identical=yes

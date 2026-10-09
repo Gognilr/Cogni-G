@@ -468,6 +468,14 @@ function _todoFindings(data) {
   }
   var counts = data.counts || {};
   var active = (data.findings || []).filter(function (f) { return f && f.ackState !== 'muted' && f.ackState !== 'acknowledged'; }).slice(0, 6);
+  // V6.8 S5-3（S5-1 复核移交）：汇聚页撤入口后，批量确认在这里补一个「全部确认」，只作用于下面列出的这些发现
+  if (active.length) {
+    head = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 0 6px">' +
+      '<div class="dash-risk-label" style="font-weight:600">' + escapeHtml(t('分析发现')) + '</div>' +
+      '<button class="btn btn-outline btn-sm" data-todo-ack-all="1" ' +
+        gwAction('dash.ackAllFindings', active.map(function (f) { return String(f.findingKey || ''); })) + '>' +
+        escapeHtml(t('全部确认')) + '</button></div>';
+  }
   var tags = '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">' +
     '<span class="gw-tag tag-high">' + escapeHtml(t('物理拦截')) + ' ' + (parseInt(String(counts.critical), 10) || 0) + '</span>' +
     '<span class="gw-tag tag-medium">' + escapeHtml(t('验证存疑')) + ' ' + (parseInt(String(counts.high), 10) || 0) + '</span>' +
@@ -489,6 +497,37 @@ function _todoCard(d, isOperator) {
     _todoFindings(d.findings) +
   '</div>';
 }
+
+// 待办「分析发现」的「全部确认」。范围 = 当前列出的这几条：
+//   · 确认时重新取一次未处理总数——总数恰好等于列出的条数（没有被截掉的、也没有新冒出来的），
+//     才走汇聚页既有的批量确认通道（attention:bulkAck，单事务，逐条做权限检查，无权的如实计数）；
+//   · 否则（列表被截断或有新发现）逐条确认列出的那几条（attention:setAck），绝不顺带确认没列出的。
+window.dashAckAllFindings = function (findingKeys) {
+  var keys = (Array.isArray(findingKeys) ? findingKeys : []).map(String).filter(function (k) { return /^rec:[1-9]\d*$/.test(k); });
+  if (!keys.length) { showToast(t('当前没有可确认的发现'), 'info'); return; }
+  showConfirmModal(t('将确认当前列出的 {n} 条未处理发现。此操作只标记已确认，不会自动采纳建议或改变任务状态。', { n: keys.length }), async function () {
+    var acked = 0, denied = 0;
+    try {
+      var fresh = await window.api.attention.getOutstanding({ limit: 6 });
+      var fd = (fresh && fresh.ok !== false) ? (fresh.data || fresh) : null;
+      var total = fd && fd.counts ? (parseInt(String(fd.counts.total), 10) || 0) : -1;
+      if (total === keys.length) {
+        var res = await window.api.attention.bulkAck({});
+        if (!res || res.ok === false) { showToast(gwApiErr(res, t('批量确认失败')), 'error'); return; }
+        acked = (res.data || {}).acked || 0; denied = (res.data || {}).denied || 0;
+      } else {
+        for (var i = 0; i < keys.length; i++) {
+          var r = await window.api.attention.setAck({ findingKey: keys[i], state: 'acknowledged' });
+          if (r && r.ok === false) denied++; else acked++;
+        }
+      }
+    } catch (e) { showToast(gwApiErr(e, t('批量确认失败')), 'error'); return; }
+    if (denied > 0) showToast(t('已确认 {n} 条；另有 {d} 条因无权限未处理', { n: acked, d: denied }), 'warning');
+    else showToast(t('已确认 {n} 条发现', { n: acked }), 'success');
+    if (window.refreshAttentionBadge) window.refreshAttentionBadge();
+    renderDashboard();
+  });
+};
 
 // 顶栏「分析发现」角标点击：回驾驶舱全局场景并定位到待办块（独立汇聚页已不再作为入口）
 var _dashFocusTodoPending = false;
@@ -895,6 +934,8 @@ gwRegisterActions({
     try { window._attnFocusTaskId = taskId; } catch (e) { /* ignore */ }
     switchPage('page-decision-center');
   },
+  // 全部确认：先弹确认窗说明条数；只作用于当前列出的未处理发现（findingKeys 来自按钮渲染时的列表）
+  'dash.ackAllFindings': function (findingKeys) { window.dashAckAllFindings(findingKeys); },
   'dash.ackFinding': async function (findingKey) {
     try { await window.api.attention.setAck({ findingKey: findingKey, state: 'acknowledged' }); } catch (e) { /* 失败静默：刷新后仍在，可重试 */ }
     if (window.refreshAttentionBadge) window.refreshAttentionBadge();

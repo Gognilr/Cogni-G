@@ -1,0 +1,14 @@
+# cx-s5-3-45-palette-archived-tab-not-set
+变异：已归档任务跳到反馈页却落在「进行中」页签（看不到它）
+文件：src/renderer/pages/command-palette.js
+改前[1]：        if (typeof window._feedbackCenterTab !== 'undefined') window._feedbackCenterTab = target.archived ? 'archived' : 'active';⏎
+改后[1]：
+门 s5-3 退出码：1
+    ✗ ⑥ 按任务当前状态跳转（沿用任务列表的 taskStagePage）：9 种状态各到对应页面
+      archived：页签
+    ✗ ⑥ 按任务当前状态跳转（无 taskStagePage 时的内置口径）：9 种状态各到对应页面
+      archived：页签
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：⑥ 按任务当前状态跳转 → 是
+sha256 src/renderer/pages/command-palette.js 改前 cbe1f602ccc6fa1dca591ab7a70f8cb9dedd5d52546914840e2cb6ccb074dea1 / 还原后 cbe1f602ccc6fa1dca591ab7a70f8cb9dedd5d52546914840e2cb6ccb074dea1
+restored_identical=yes

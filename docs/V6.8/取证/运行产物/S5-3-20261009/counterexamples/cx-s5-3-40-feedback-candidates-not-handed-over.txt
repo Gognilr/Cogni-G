@@ -1,0 +1,14 @@
+# cx-s5-3-40-feedback-candidates-not-handed-over
+变异：提交执行反馈后自动生成的候选没有交给沉淀卡片
+文件：src/renderer/pages/page-decision-center.js
+改前[1]：showExperienceHarvestCard(taskId, workflowResult.data.experienceCandidates)
+改后[1]：showExperienceHarvestCard(taskId)
+门 s5-3 退出码：1
+    ✗ ⑤ 正：随执行反馈自动生成的候选仍会弹出；服务端工作流仍自动生成草稿；提交后把候选交给卡片
+      提交反馈后把自动生成的候选交给卡片
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 39 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：⑤ 正：随执行反馈 → 是
+sha256 src/renderer/pages/page-decision-center.js 改前 4f480d45880cf13b07d63f45339f937b539c326f0be124d84cd9784983508ac3 / 还原后 4f480d45880cf13b07d63f45339f937b539c326f0be124d84cd9784983508ac3
+restored_identical=yes

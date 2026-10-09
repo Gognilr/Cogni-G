@@ -1,0 +1,14 @@
+# cx-s5-3-21-config-renders-by-page-again
+变异：配置修改记录又按页面容器渲染
+文件：src/renderer/pages/page-config-changeset.js
+改前[1]：  el = el || _ccsHost();
+改后[1]：  el = el || getPageContentEl();
+门 s5-3 退出码：1
+    ✗ ② 反：配置修改记录不在导航、无页面容器、无路由 / 标题 / 副标题、无页面级渲染函数
+      不得再按页面渲染
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 20 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：② 反：配置修改记录不在导航 → 是
+sha256 src/renderer/pages/page-config-changeset.js 改前 b9a375bc9209200947728df8760e51b1d2e1fe4976d7541db66937c2dcc2705a / 还原后 b9a375bc9209200947728df8760e51b1d2e1fe4976d7541db66937c2dcc2705a
+restored_identical=yes

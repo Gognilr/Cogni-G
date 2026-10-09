@@ -1,0 +1,14 @@
+# cx-s5-3-16-task-menu-passes-origin-again
+变异：任务菜单入口又带来源页参数（页面时代的写法）
+文件：src/renderer/pages/page-task-center.js
+改前[1]：openContextView(tid); closeTaskMenu(); },
+改后[1]：openContextView(tid, 'page-task-center'); closeTaskMenu(); },
+门 s5-3 退出码：1
+    ✗ ① 正：任务菜单 / 反馈菜单的「上下文预览」入口改开抽屉，不再切页、不再传来源页
+      任务菜单入口
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 15 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：① 正：任务菜单 / 反馈菜单 → 是
+sha256 src/renderer/pages/page-task-center.js 改前 8ed50b647bb4248a0d259be4da6a2c0ea2bb516bf8adc84bed0e63a850e0aa8d / 还原后 8ed50b647bb4248a0d259be4da6a2c0ea2bb516bf8adc84bed0e63a850e0aa8d
+restored_identical=yes

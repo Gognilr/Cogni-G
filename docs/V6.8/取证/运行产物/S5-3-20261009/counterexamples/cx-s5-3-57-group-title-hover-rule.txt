@@ -1,0 +1,12 @@
+# cx-s5-3-57-group-title-hover-rule
+变异：分组标题有 hover 反馈
+文件：src/renderer/styles.css
+改前[1]：.audit-tab-group-title[data-audit-group="config"] {
+改后[1]：.audit-tab-group-title:hover { color: var(--text-primary); }⏎.audit-tab-group-title[data-audit-group="config"] {
+门 s5-3 退出码：1
+    ✗ ⑦ 样式：标题比页签字号更小、竖线分隔、不响应鼠标、不可选中、没有 hover 规则
+      标题不得有 hover 规则
+  v68-s5-3-entry-consolidation: 29 通过，1 失败
+预期转红（任一）：⑦ 样式 → 是
+sha256 src/renderer/styles.css 改前 d188675822a6de9ac7e12494a6943eb27c6718c163ed783306f22eba321695c9 / 还原后 d188675822a6de9ac7e12494a6943eb27c6718c163ed783306f22eba321695c9
+restored_identical=yes

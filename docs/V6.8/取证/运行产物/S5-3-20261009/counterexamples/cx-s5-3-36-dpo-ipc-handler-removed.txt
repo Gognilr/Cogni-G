@@ -1,0 +1,14 @@
+# cx-s5-3-36-dpo-ipc-handler-removed
+变异：主进程不再注册 DPO 评判处理器（后端被删）
+文件：dist/main/ipc/phase8.js
+改前[1]：electron_1.ipcMain.handle('dpo:judgeAndStore',
+改后[1]：electron_1.ipcMain.handle('dpo:judgeAndStoreX',
+门 s5-3 退出码：1
+    ✗ ④ 正：DPO 服务仍可经原 IPC 调用——preload 通道与主进程处理器原样保留，真调用到服务
+      主进程处理器应仍注册
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 35 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：④ 正：DPO 服务仍可经原 IPC → 是
+sha256 dist/main/ipc/phase8.js 改前 8a35a0c603e553333f44dc363f13bffe965154fc1c5bcef70cb6db1545aa1949 / 还原后 8a35a0c603e553333f44dc363f13bffe965154fc1c5bcef70cb6db1545aa1949
+restored_identical=yes

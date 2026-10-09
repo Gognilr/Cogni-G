@@ -1,0 +1,11 @@
+# cx-s5-3-41-harvest-card-ignores-candidates
+变异：沉淀卡片忽略自动生成的候选（草稿永远弹不出）
+文件：src/renderer/pages/page-decision-center.js
+改前[1]：  var drafts = Array.isArray(submittedDrafts) ? submittedDrafts : [];
+改后[1]：  var drafts = [];
+门 s5-3 退出码：1
+    ✗ ⑤ 正：随执行反馈自动生成的候选仍会弹出；服务端工作流仍自动生成草稿；提交后把候选交给卡片
+      Expected values to be strictly equal:
+预期转红（任一）：⑤ 正：随执行反馈 → 是
+sha256 src/renderer/pages/page-decision-center.js 改前 4f480d45880cf13b07d63f45339f937b539c326f0be124d84cd9784983508ac3 / 还原后 4f480d45880cf13b07d63f45339f937b539c326f0be124d84cd9784983508ac3
+restored_identical=yes

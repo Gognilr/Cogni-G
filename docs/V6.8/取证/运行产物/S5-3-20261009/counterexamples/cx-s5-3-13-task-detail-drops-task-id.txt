@@ -1,0 +1,14 @@
+# cx-s5-3-13-task-detail-drops-task-id
+变异：任务详情的披露不传任务号
+文件：src/renderer/pages/page-task-center.js
+改前[1]：renderMlNotUsedDisclosure(_decisionAuditLogs, { taskId: taskId });
+改后[1]：renderMlNotUsedDisclosure(_decisionAuditLogs);
+门 s5-3 退出码：1
+    ✗ ① 正反：三层披露带任务号 → 点技术全文把任务号交给抽屉；不带则没有；三处调用点都传了任务号
+      任务详情传任务号
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 12 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：① 正反：三层披露带任务号 → 是
+sha256 src/renderer/pages/page-task-center.js 改前 8ed50b647bb4248a0d259be4da6a2c0ea2bb516bf8adc84bed0e63a850e0aa8d / 还原后 8ed50b647bb4248a0d259be4da6a2c0ea2bb516bf8adc84bed0e63a850e0aa8d
+restored_identical=yes

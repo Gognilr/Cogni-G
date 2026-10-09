@@ -1441,14 +1441,7 @@ window.openTaskDataEditor = function(taskId) {
   switchPage('page-task-data-editor');
 };
 
-window.openContextView = function(taskId, originPage) {
-  window._contextViewOrigin = originPage === 'page-feedback-center' ? 'page-feedback-center' : 'page-task-center';
-  switchPage('page-context-view');
-  setTimeout(function() {
-    var inp = document.getElementById('ctxTaskId');
-    if (inp) { inp.value = taskId; loadContextView(); }
-  }, 50);
-};
+// V6.8 S5-3：openContextView 已迁往 page-context-view.js（上下文预览不再单独成页，改开证据抽屉）。
 
 // UI-5: leave_ 生命周期钩子 — 离开 ML 监控页时清理轮询定时器
 window['leave_page-ml-monitor'] = function() {

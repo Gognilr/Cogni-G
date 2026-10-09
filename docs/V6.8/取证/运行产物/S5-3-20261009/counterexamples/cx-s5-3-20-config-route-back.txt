@@ -1,0 +1,14 @@
+# cx-s5-3-20-config-route-back
+变异：路由表里又有配置修改记录页
+文件：src/renderer/app.js
+改前[1]：    case 'page-prompt-center': renderPromptCenter(); break;
+改后[1]：    case 'page-config-changeset': renderConfigChangeSet(); break;⏎    case 'page-prompt-center': renderPromptCenter(); break;
+门 s5-3 退出码：1
+    ✗ ② 反：配置修改记录不在导航、无页面容器、无路由 / 标题 / 副标题、无页面级渲染函数
+      app.js 里不得再有该页
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 19 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：② 反：配置修改记录不在导航 → 是
+sha256 src/renderer/app.js 改前 f11f6013402a1d16859ed107aa6aa76e44120fb802cc7dcc250fae33e926d02c / 还原后 f11f6013402a1d16859ed107aa6aa76e44120fb802cc7dcc250fae33e926d02c
+restored_identical=yes

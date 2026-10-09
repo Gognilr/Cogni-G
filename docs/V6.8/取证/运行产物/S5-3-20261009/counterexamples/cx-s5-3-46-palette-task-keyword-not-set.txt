@@ -1,0 +1,14 @@
+# cx-s5-3-46-palette-task-keyword-not-set
+变异：跳到分析任务页后关键字筛选没设成任务编号
+文件：src/renderer/pages/command-palette.js
+改前[1]：        taskListFilter.keyword = kw; taskListFilter.task_type
+改后[1]：        taskListFilter.task_type
+门 s5-3 退出码：1
+    ✗ ⑥ 按任务当前状态跳转（沿用任务列表的 taskStagePage）：9 种状态各到对应页面
+      draft：任务页关键字应设为任务编号
+    ✗ ⑥ 按任务当前状态跳转（无 taskStagePage 时的内置口径）：9 种状态各到对应页面
+      draft：任务页关键字应设为任务编号
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：⑥ 按任务当前状态跳转 → 是
+sha256 src/renderer/pages/command-palette.js 改前 cbe1f602ccc6fa1dca591ab7a70f8cb9dedd5d52546914840e2cb6ccb074dea1 / 还原后 cbe1f602ccc6fa1dca591ab7a70f8cb9dedd5d52546914840e2cb6ccb074dea1
+restored_identical=yes

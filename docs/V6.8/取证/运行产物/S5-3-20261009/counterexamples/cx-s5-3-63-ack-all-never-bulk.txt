@@ -1,0 +1,14 @@
+# cx-s5-3-63-ack-all-never-bulk
+变异：列出的恰好是全部时也不走既有批量通道
+文件：src/renderer/pages/page-dashboard.js
+改前[1]：      if (total === keys.length) {
+改后[1]：      if (false) {
+门 s5-3 退出码：1
+    ✗ ⑧ 列出的恰好是全部未处理 → 走既有批量确认通道（单次、不带筛选），确认后刷新驾驶舱与角标
+      批量通道调用一次，不带筛选
+    ✗ ⑧ 无权限的条数如实说（警示提示），批量失败时给出原因且不刷新
+      应如实报告无权限条数
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：⑧ 列出的恰好是全部 → 是
+sha256 src/renderer/pages/page-dashboard.js 改前 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690 / 还原后 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690
+restored_identical=yes

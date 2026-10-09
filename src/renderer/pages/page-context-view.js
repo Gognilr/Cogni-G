@@ -1,38 +1,18 @@
 ﻿// ============================================================
 // 上下文预览 — 依赖: app.js 核心工具函数
+//
+// V6.8 S5-3（R25）：不再单独成页（无页面容器、无路由、无导航）。内容并入证据抽屉 L3「技术全文」：
+//   · evidence-drawer.js 的 openConclusion / openTaskTechnical 在抽屉里放一个「加载脱敏上下文预览」按钮，
+//     点击后调用本文件的 buildContextPreviewInto(taskId, 容器)；
+//   · 任务菜单 / 反馈菜单的「上下文预览」入口改调 openContextView(taskId) → 打开同一个抽屉。
+// 本文件保留外发预检（_buildOutboundPreflight）与放行确认（confirmOutboundPreflight），预览逻辑一行未改。
 // ============================================================
 
-async function renderContextView() {
-  var el = getPageContentEl();
-  if (!el) return;
-  var origin = window._contextViewOrigin === 'page-feedback-center' ? 'page-feedback-center' : 'page-task-center';
-  var originLabel = origin === 'page-feedback-center' ? t('返回反馈结果中心') : t('返回分析任务中心');
-  var html =
-    '<div class="page-container flex-col overflow-y-auto">' +
-    // 问题#21：本页无侧边栏导航入口（仅从任务/反馈菜单进入），补「返回」按钮避免无法回到主页面
-    '<div style="max-width:48rem;margin:0 auto;width:100%;padding-top:16px"><button class="gw-btn-outline" ' + gwAction('ctx.returnToOrigin') + '>← ' + originLabel + '</button></div>' +
-    '<div style="max-width:48rem;margin:0 auto;width:100%;padding-bottom:40px">' +
-    '<div class="gw-card p-8 flex flex-col gap-6">' +
-    '<div class="form-group-gw">' +
-      '<label>' + t('任务 ID') + '</label>' +
-      '<div style="display:flex;gap:8px">' +
-        '<input class="gw-input" id="ctxTaskId" type="number" placeholder="' + escapeHtml(t('输入任务ID')) + '" style="max-width:200px">' +
-        '<button class="gw-btn primary" ' + gwAction('ctx.load') + '>' + t('加载') + '</button>' +
-      '</div>' +
-    '</div>' +
-    '<div id="ctxResult">' + gwEmpty({ icon: 'chart', title: t('输入任务ID并加载以预览上下文数据') }) + '</div>' +
-    '</div></div></div>';
-  el.innerHTML = html;
-}
-
-window.contextReturnToOrigin = function() {
-  switchPage(window._contextViewOrigin === 'page-feedback-center' ? 'page-feedback-center' : 'page-task-center');
-};
-
-window.loadContextView = async function() {
-  var taskId = parseInt(document.getElementById('ctxTaskId').value, 10);
+// 把任务的六层数据包、脱敏流水线结果与外发预检渲染进 resultEl（证据抽屉里的容器）。
+window.buildContextPreviewInto = async function(taskId, resultEl) {
+  taskId = parseInt(taskId, 10);
   if (!taskId) { showToast(t('请输入任务ID'), 'error'); return; }
-  var resultEl = document.getElementById('ctxResult');
+  if (!resultEl) return;
   resultEl.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + t('正在构建上下文...') + '</p></div>';
   showProgress(t('构建六层数据包'));
   updateProgress(10, t('读取任务数据...'));
@@ -47,7 +27,7 @@ window.loadContextView = async function() {
     try { preflightHtml = await _buildOutboundPreflight(taskId); } catch (e) { preflightHtml = ''; }
     updateProgress(90, t('渲染预览...'));
     var rules = desenPkg.layer6_constraint_boundary || [];
-    var resultHtml = preflightHtml + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">';
+    var resultHtml = preflightHtml + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">';
     resultHtml += buildContextSection(t('任务摘要'), desenPkg.task_summary);
     resultHtml += buildContextSection(t('数据质量'), { 评分: desenPkg.data_quality && desenPkg.data_quality.overall_score ? (desenPkg.data_quality.overall_score * 100).toFixed(0) + '%' : 'N/A', 标记数: desenPkg.data_quality && desenPkg.data_quality.flags ? desenPkg.data_quality.flags.length : 0 });
     resultHtml += buildContextSection(t('L1-装置区域'), desenPkg.layer1_static);
@@ -65,6 +45,13 @@ window.loadContextView = async function() {
   } catch (e) {
     hideProgress();
     resultEl.innerHTML = gwEmpty({ icon: 'alert', title: t('加载失败'), desc: e.message || '' });
+  }
+};
+
+// 任务菜单 / 反馈菜单的「上下文预览」入口：打开证据抽屉（技术全文），预览在抽屉里按需加载。
+window.openContextView = function(taskId) {
+  if (window.EvidenceDrawer && typeof window.EvidenceDrawer.openTaskTechnical === 'function') {
+    window.EvidenceDrawer.openTaskTechnical(taskId);
   }
 };
 
@@ -222,7 +209,5 @@ window.confirmOutboundPreflight = async function (taskId) {
 
 // P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）
 gwRegisterActions({
-  'ctx.returnToOrigin': function () { contextReturnToOrigin(); },
-  'ctx.load': function () { loadContextView(); },   // 仍保留全局：page-ml-monitor.js 亦调用
   'ctx.confirmOutboundPreflight': function (taskId) { confirmOutboundPreflight(taskId); },
 });

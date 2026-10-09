@@ -1,0 +1,14 @@
+# cx-s5-3-11-preview-no-task-id-check
+变异：非法任务号也去渲染预览
+文件：src/renderer/pages/page-context-view.js
+改前[1]：  if (!taskId) { showToast(t('请输入任务ID'), 'error'); return; }⏎
+改后[1]：
+门 s5-3 退出码：1
+    ✗ ① 正：预览逻辑原样——渲染进容器的内容含外发预检与各层摘要；非法任务号不渲染
+      非法任务号不渲染
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 10 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：① 正：预览逻辑原样 → 是
+sha256 src/renderer/pages/page-context-view.js 改前 8d9d3a343cc5c5c98a9f0700c1d8a11873e76b9b9b7bada90587cdc9d023aa11 / 还原后 8d9d3a343cc5c5c98a9f0700c1d8a11873e76b9b9b7bada90587cdc9d023aa11
+restored_identical=yes

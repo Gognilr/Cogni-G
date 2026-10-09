@@ -1,0 +1,12 @@
+# cx-s5-3-48-task-stage-awaiting-decision-to-feedback
+变异：待专家决策的任务被归到反馈页
+文件：src/renderer/pages/page-task-center.js
+改前[1]：if (status === 'result_generated' || status === 'awaiting_expert_decision') return { key: 'decision'
+改后[1]：if (status === 'result_generated') return { key: 'decision'
+门 s5-3 退出码：1
+    ✗ ⑥ 按任务当前状态跳转（沿用任务列表的 taskStagePage）：9 种状态各到对应页面
+      awaiting_expert_decision 应跳 page-decision-center，实际 ["page-feedback-center"]
+  v68-s5-3-entry-consolidation: 29 通过，1 失败
+预期转红（任一）：⑥ 按任务当前状态跳转 → 是
+sha256 src/renderer/pages/page-task-center.js 改前 8ed50b647bb4248a0d259be4da6a2c0ea2bb516bf8adc84bed0e63a850e0aa8d / 还原后 8ed50b647bb4248a0d259be4da6a2c0ea2bb516bf8adc84bed0e63a850e0aa8d
+restored_identical=yes

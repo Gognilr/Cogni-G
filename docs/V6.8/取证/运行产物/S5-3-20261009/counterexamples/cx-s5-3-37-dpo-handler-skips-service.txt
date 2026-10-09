@@ -1,0 +1,14 @@
+# cx-s5-3-37-dpo-handler-skips-service
+变异：处理器还在但不再调用 DPO 服务
+文件：dist/main/ipc/phase8.js
+改前[1]：await dpoJudgeService.judgeAndStore(inp, operator || '未知')
+改后[1]：({ ok: false, error: 'x' })
+门 s5-3 退出码：1
+    ✗ ④ 正：DPO 服务仍可经原 IPC 调用——preload 通道与主进程处理器原样保留，真调用到服务
+      应真调用到 DPO 服务
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 36 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：④ 正：DPO 服务仍可经原 IPC → 是
+sha256 dist/main/ipc/phase8.js 改前 8a35a0c603e553333f44dc363f13bffe965154fc1c5bcef70cb6db1545aa1949 / 还原后 8a35a0c603e553333f44dc363f13bffe965154fc1c5bcef70cb6db1545aa1949
+restored_identical=yes

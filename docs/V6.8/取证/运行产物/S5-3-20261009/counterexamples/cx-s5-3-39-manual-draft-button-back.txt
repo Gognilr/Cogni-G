@@ -1,0 +1,14 @@
+# cx-s5-3-39-manual-draft-button-back
+变异：决策页又有「生成经验草稿」按钮
+文件：src/renderer/pages/page-decision-center.js
+改前[1]：        '<button class="btn btn-primary btn-sm" ' + gwAction('dec.batchDecideAll', 'accepted', taskId)
+改后[1]：        '<button class="btn btn-outline btn-sm">' + t('生成经验草稿') + '</button>' +⏎        '<button class="btn btn-primary btn-sm" ' + gwAction('dec.batchDecideAll', 'accepted', taskId)
+门 s5-3 退出码：1
+    ✗ ⑤ 反：决策页不再手动生成经验草稿——无「生成经验草稿」按钮、没有候选时不调 generateExperienceDrafts
+      页面里不得有「生成经验草稿」按钮
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 38 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：⑤ 反：决策页不再手动生成 → 是
+sha256 src/renderer/pages/page-decision-center.js 改前 4f480d45880cf13b07d63f45339f937b539c326f0be124d84cd9784983508ac3 / 还原后 4f480d45880cf13b07d63f45339f937b539c326f0be124d84cd9784983508ac3
+restored_identical=yes

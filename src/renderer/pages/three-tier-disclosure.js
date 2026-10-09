@@ -186,7 +186,7 @@
     '</div>';
   }
 
-  function renderMlNotUsedDisclosure(auditLogs) {
+  function renderMlNotUsedDisclosure(auditLogs, opts) {
     var latest = Model.latestDecisionEvidenceFromAuditLogs(auditLogs);
     var evidence = latest && latest.decision_evidence;
     if (!evidence) return '';
@@ -245,6 +245,7 @@
       { reason: _t('是否允许进入专家决策：{allowed}', { allowed: evidence.decision_allowed === true ? _t('是') : evidence.decision_allowed === false ? _t('否') : _t('未知') }) },
     ];
     if (allCodes.length === 0) technicalConditions.push({ reason: _t('ML 原因码未留存') });
+    var contextTaskId = opts && opts.taskId != null ? opts.taskId : null;
 
     var model = Model.buildDisclosureModel({
       conclusion: conclusion,
@@ -265,6 +266,8 @@
         conditions: technicalConditions,
       },
     });
+    // V6.8 S5-3：带任务号时，L3 技术全文抽屉里附「脱敏上下文预览」一节
+    if (contextTaskId != null) model.taskId = contextTaskId;
     return render(model, { compact: true });
   }
 

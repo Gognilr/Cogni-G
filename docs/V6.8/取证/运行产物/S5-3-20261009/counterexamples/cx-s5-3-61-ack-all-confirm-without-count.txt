@@ -1,0 +1,12 @@
+# cx-s5-3-61-ack-all-confirm-without-count
+变异：确认窗没有说明条数
+文件：src/renderer/pages/page-dashboard.js
+改前[1]：{ n: keys.length }), async function () {
+改后[1]：{ n: 0 }), async function () {
+门 s5-3 退出码：1
+    ✗ ⑧ 点「全部确认」先弹确认窗说明条数，确认之前一次写操作都没有
+      应说明条数：将确认当前列出的 0 条未处理发现。此操作只标记已确认，不会自动采纳建议或改变任务状态。
+  v68-s5-3-entry-consolidation: 29 通过，1 失败
+预期转红（任一）：⑧ 点「全部确认」先弹 → 是
+sha256 src/renderer/pages/page-dashboard.js 改前 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690 / 还原后 de779ddd6d7f81033f096b258191a8edb11ff6159c087e20faf705498c78d690
+restored_identical=yes

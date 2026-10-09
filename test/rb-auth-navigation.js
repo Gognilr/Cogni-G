@@ -133,7 +133,8 @@ function testNavigationAndViewport() {
   const i18n = read('src', 'renderer', 'i18n.js');
 
   const navItems = html.match(/<div class="nav-item[^>]+>/g) || [];
-  assert(navItems.length >= 15);
+  // V6.8 S5-3：配置修改记录并入审计日志、撤出导航，侧栏由 15 项降为 14 项（驾驶舱 + 13 个业务入口）
+  assert(navItems.length >= 14);
   for (const item of navItems) {
     assert(/\srole="link"/.test(item), `导航缺 role=link: ${item}`);
     assert(/\stabindex="0"/.test(item), `导航缺 tabindex=0: ${item}`);

@@ -1,0 +1,16 @@
+# cx-s5-3-34-dpo-auto-call
+变异：决策页里出现对 DPO 评判的调用（等于自动调用）
+文件：src/renderer/pages/page-decision-center.js
+改前[1]：// V6.8 S5-3（R25）：决策页「方案优选对比（DPO 评判）」入口与弹窗已移除；
+改后[1]：window._dpoProbe = function () { return window.api.dpo.judgeAndStore({}); };⏎// V6.8 S5-3（R25）：决策页「方案优选对比（DPO 评判）」入口与弹窗已移除；
+门 s5-3 退出码：1
+    ✗ ④ 反：决策页没有 DPO 评判入口——无按钮、无 action、无弹窗函数、不调 window.api.dpo
+      页面源码里不得再有 DPO 评判入口
+    ✗ ④ 正：没有被改成自动调用——决策 / 反馈 / 任务页都不调 dpo.judgeAndStore
+      决策页不得调用 DPO 评判
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 33 份
+  v68-s5-3-entry-consolidation: 27 通过，3 失败
+预期转红（任一）：④ 反：决策页没有 DPO | ④ 正：没有被改成自动调用 → 是
+sha256 src/renderer/pages/page-decision-center.js 改前 4f480d45880cf13b07d63f45339f937b539c326f0be124d84cd9784983508ac3 / 还原后 4f480d45880cf13b07d63f45339f937b539c326f0be124d84cd9784983508ac3
+restored_identical=yes

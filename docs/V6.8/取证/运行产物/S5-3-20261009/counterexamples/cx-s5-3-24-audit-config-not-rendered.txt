@@ -1,0 +1,14 @@
+# cx-s5-3-24-audit-config-not-rendered
+变异：选中配置修改记录子页签却不渲染内容
+文件：src/renderer/pages/page-audit-center.js
+改前[1]：    renderConfigChangeSetInto(document.getElementById('auditConfigChangeHost'));
+改后[1]：    void 0;
+门 s5-3 退出码：1
+    ✗ ② 正：审计日志有「配置修改记录」子页签；选中它才有宿主容器，并真实渲染出修改记录
+      宿主容器里应渲染出修改记录：
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 23 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：② 正：审计日志有 → 是
+sha256 src/renderer/pages/page-audit-center.js 改前 85d0c3c92b006fdb2d637a9cae70c26302ee5772aed12f56cd9ea3e417bfbbdd / 还原后 85d0c3c92b006fdb2d637a9cae70c26302ee5772aed12f56cd9ea3e417bfbbdd
+restored_identical=yes

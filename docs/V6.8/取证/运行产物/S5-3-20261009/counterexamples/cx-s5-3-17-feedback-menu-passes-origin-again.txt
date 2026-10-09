@@ -1,0 +1,14 @@
+# cx-s5-3-17-feedback-menu-passes-origin-again
+变异：反馈菜单入口又带来源页参数
+文件：src/renderer/pages/page-feedback-center.js
+改前[1]：openContextView(tid); closeTaskMenu(); },
+改后[1]：openContextView(tid, 'page-feedback-center'); closeTaskMenu(); },
+门 s5-3 退出码：1
+    ✗ ① 正：任务菜单 / 反馈菜单的「上下文预览」入口改开抽屉，不再切页、不再传来源页
+      反馈菜单入口
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 16 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：① 正：任务菜单 / 反馈菜单 → 是
+sha256 src/renderer/pages/page-feedback-center.js 改前 297eb4516508adcfd696685b03aef9a393a4980650d2993aa3cc980c2c8afcd6 / 还原后 297eb4516508adcfd696685b03aef9a393a4980650d2993aa3cc980c2c8afcd6
+restored_identical=yes

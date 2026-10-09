@@ -1,0 +1,14 @@
+# cx-s5-3-25-audit-config-no-reset-to-list
+变异：再次进入配置修改记录不回到列表
+文件：src/renderer/pages/page-audit-center.js
+改前[1]：    if (key === 'config' && typeof _ccsSelectedId !== 'undefined') _ccsSelectedId = null;   // 每次进入先回列表⏎
+改后[1]：
+门 s5-3 退出码：1
+    ✗ ② 正：点进配置修改记录子页签先回列表；前三个子页签的数据加载口径不变（操作日志只在选中时读）
+      每次进入先回列表
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 24 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：② 正：点进配置修改记录子页签 → 是
+sha256 src/renderer/pages/page-audit-center.js 改前 85d0c3c92b006fdb2d637a9cae70c26302ee5772aed12f56cd9ea3e417bfbbdd / 还原后 85d0c3c92b006fdb2d637a9cae70c26302ee5772aed12f56cd9ea3e417bfbbdd
+restored_identical=yes

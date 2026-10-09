@@ -1,0 +1,14 @@
+# cx-s5-3-33-dpo-action-back
+变异：决策页又注册了 DPO 评判入口动作
+文件：src/renderer/pages/page-decision-center.js
+改前[1]：  // B18 批量决策⏎
+改后[1]：  // B18 批量决策⏎  'dec.launchDpoJudge': function (taskId) { return taskId; },⏎
+门 s5-3 退出码：1
+    ✗ ④ 反：决策页没有 DPO 评判入口——无按钮、无 action、无弹窗函数、不调 window.api.dpo
+      Expected values to be strictly equal:
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 32 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：④ 反：决策页没有 DPO → 是
+sha256 src/renderer/pages/page-decision-center.js 改前 4f480d45880cf13b07d63f45339f937b539c326f0be124d84cd9784983508ac3 / 还原后 4f480d45880cf13b07d63f45339f937b539c326f0be124d84cd9784983508ac3
+restored_identical=yes

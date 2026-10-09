@@ -66,11 +66,48 @@
     try { it.run(); } catch (e) { /* ignore */ }
   }
 
+  // V6.8 S5-3（R25）：搜到任务后按任务【当前状态】直接跳到它所在的页面（而不是一律落在分析任务页）。
+  // 状态 → 页面口径与任务列表的「所在页面」链接一致（taskStagePage）：分析阶段 → 分析任务；
+  // 结果已生成 / 待专家决策 → 决策分析；决策定稿及之后（含已归档）→ 反馈与验证。
+  var _ANALYSIS_STATUSES = ['draft', 'ready_for_review', 'calling_model', 'awaiting_offline_result', 'analysis_failed'];
+  function _taskTarget(task) {
+    var st = task && task.task_status;
+    if (typeof window.taskStagePage === 'function') {
+      var stage = window.taskStagePage(st);
+      if (stage && stage.pageId) return { pageId: stage.pageId, archived: st === 'archived' };
+    }
+    if (_ANALYSIS_STATUSES.indexOf(st) >= 0) return { pageId: 'page-task-center', archived: false };
+    if (st === 'result_generated' || st === 'awaiting_expert_decision') return { pageId: 'page-decision-center', archived: false };
+    return { pageId: 'page-feedback-center', archived: st === 'archived' };
+  }
+  // 跳转并把目标页的关键字筛选设成任务编号，让这条任务一进页面就在列表里（决策页没有关键字筛选，只跳页）。
+  function _jumpToTask(task) {
+    var target = _taskTarget(task);
+    window._cmdFocusTaskId = task && task.id;
+    var kw = (task && (task.task_code || task.task_name)) || '';
+    try {
+      if (target.pageId === 'page-task-center' && typeof taskListFilter !== 'undefined') {
+        taskListFilter.keyword = kw; taskListFilter.task_type = ''; taskListFilter.task_status = '';
+        taskListFilter.task_statuses = null; taskListFilter.stageLabel = ''; taskListFilter.page = 1;
+      } else if (target.pageId === 'page-feedback-center' && typeof _feedbackFilter !== 'undefined') {
+        _feedbackFilter.keyword = kw; _feedbackFilter.task_type = ''; _feedbackFilter.task_status = ''; _feedbackFilter.page = 1;
+        // 顶层 var 即 window 属性：用 window. 读写，跨脚本修改页签状态不依赖裸标识符解析
+        if (typeof window._feedbackCenterTab !== 'undefined') window._feedbackCenterTab = target.archived ? 'archived' : 'active';
+      }
+    } catch (e) { /* 筛选复位失败不影响跳页 */ }
+    switchPage(target.pageId);
+    return target.pageId;
+  }
+  window.cmdkTaskTarget = _taskTarget;
+  window.cmdkJumpToTask = _jumpToTask;
+
   // 页面跳转源（复用全局 pageTitles；中英双语匹配，操作员不可见的管理页由 switchPage 自身把关）
   function _pageMatches(q) {
     var titles = (typeof pageTitles !== 'undefined') ? pageTitles : {};
     var out = [];
     Object.keys(titles).forEach(function (pid) {
+      // V6.8 S5-3：组件画廊是开发用页面，打包版不在命令面板里出现
+      if (pid === 'page-design-gallery' && !(typeof window.isDesignGalleryAvailable === 'function' && window.isDesignGalleryAvailable())) return;
       var zh = titles[pid] || pid;
       var label = _t(zh);
       var hay = (zh + ' ' + label + ' ' + pid).toLowerCase();
@@ -98,7 +135,7 @@
           results.push({
             icon: 'list', label: (t2.task_code ? t2.task_code + ' · ' : '') + (t2.task_name || ''),
             sub: _t('任务'),
-            run: function () { window._cmdFocusTaskId = t2.id; switchPage('page-task-center'); },
+            run: function () { _jumpToTask(t2); },
           });
         });
       } catch (e) { /* ignore */ }

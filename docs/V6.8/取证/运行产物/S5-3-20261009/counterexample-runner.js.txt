@@ -1,0 +1,332 @@
+// S5-3 变异反例执行器：改源码 → 跑新门 → 记录红在哪条 → 逐字节还原 → 校验源文件 sha256 回到原值。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀 | --dry]
+//   --dry：只校验全部锚点唯一存在，不跑门、不写文件。
+// 本批变异落在渲染层 / 静态文件 / preload 与 phase8 的构建产物（门读 src 的文本，或载入 dist 的处理器），
+// 不涉及 TS 重新编译：phase8 一条直接改 dist/main/ipc/phase8.js 并记录改前 / 还原后 sha。
+// 写法沿用 S3-5 / S5-2 执行器：锚点里的换行按目标文件行尾自适配；每个变异只在一次运行内存在，跑完立刻还原。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const DRY = ONLY === '--dry';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const GATE = { cmd: ELECTRON, args: ['--no-sandbox', 'test/v68-s5-3-entry-consolidation.js'] };
+
+const APP = 'src/renderer/app.js';
+const HTML = 'src/renderer/index.html';
+const CSS = 'src/renderer/styles.css';
+const EN = 'src/renderer/locales/en.js';
+const CTX = 'src/renderer/pages/page-context-view.js';
+const EV = 'src/renderer/pages/evidence-drawer.js';
+const TT = 'src/renderer/pages/three-tier-disclosure.js';
+const TASK = 'src/renderer/pages/page-task-center.js';
+const FB = 'src/renderer/pages/page-feedback-center.js';
+const DEC = 'src/renderer/pages/page-decision-center.js';
+const ML = 'src/renderer/pages/page-ml-monitor.js';
+const CCS = 'src/renderer/pages/page-config-changeset.js';
+const AUD = 'src/renderer/pages/page-audit-center.js';
+const CP = 'src/renderer/pages/command-palette.js';
+const DASH = 'src/renderer/pages/page-dashboard.js';
+
+const T = {
+  c1: '① 反：上下文预览不再是页面', c2: '① 正：按任务号开', c3: '① 正反：三层披露的 L3 抽屉', c4: '① 正：点「加载」', c5: '① 正：预览逻辑原样',
+  c6: '① 正：任务菜单 / 反馈菜单', c7: '① 正反：三层披露带任务号',
+  g1: '② 反：配置修改记录不在导航', g2: '② 正：审计日志有', g3: '② 正：点进配置修改记录子页签',
+  p1: '③ 打包态不可用', p2: '③ switchPage 直达', p3: '③ 命令面板：打包态',
+  d1: '④ 反：决策页没有 DPO', d2: '④ 正：DPO 服务仍可经原 IPC', d3: '④ 正：没有被改成自动调用',
+  e1: '⑤ 反：决策页不再手动生成', e2: '⑤ 正：随执行反馈',
+  j1: '⑥ 按任务当前状态跳转', j2: '⑥ 命令面板里搜到的任务项',
+  s1: '⑦ 保密与审计页签条', s2: '⑦ 样式',
+  a1: '⑧ 驾驶舱待办「分析发现」', a2: '⑧ 点「全部确认」先弹', a3: '⑧ 列出的恰好是全部', a4: '⑧ 还有没列出的', a5: '⑧ 无权限',
+  n1: '⑨ 新增文案',
+};
+
+const MUTATIONS = [
+  // ── ① 上下文预览 ──
+  { id: 'cx-s5-3-01-context-page-container-back', file: HTML,
+    edits: [{ from: '      <div id="page-design-gallery" class="page">', to: '      <div id="page-context-view" class="page"></div>\n      <div id="page-design-gallery" class="page">' }],
+    expectRed: [T.c1], why: '上下文预览的独立页面容器又回来了' },
+  { id: 'cx-s5-3-02-context-page-title-back', file: APP,
+    edits: [{ from: "  'page-prompt-center': '提示词中心',", to: "  'page-prompt-center': '提示词中心',\n  'page-context-view': '上下文数据预览'," }],
+    expectRed: [T.c1], why: '页面标题表里又有上下文预览' },
+  { id: 'cx-s5-3-03-open-context-switches-page', file: CTX,
+    edits: [{ from: 'window.EvidenceDrawer.openTaskTechnical(taskId);', to: "switchPage('page-context-view');" }],
+    expectRed: [T.c1, T.c6], why: '菜单入口又切到独立页面' },
+  { id: 'cx-s5-3-04-load-context-action-unregistered', file: EV,
+    edits: [{ from: "'evidence.loadContext': function (taskId) {", to: "'evidence.loadContextX': function (taskId) {" }],
+    expectRed: [T.c4], why: '抽屉里的「加载」按钮没有对应的动作（点了没反应）' },
+  { id: 'cx-s5-3-05-context-section-always-shown', file: EV,
+    edits: [{ from: "var contextSection = (model.taskId != null && model.taskId !== '')", to: 'var contextSection = (true)' }],
+    expectRed: [T.c3], why: '没有任务号的技术全文也带上下文预览一节' },
+  { id: 'cx-s5-3-06-context-only-still-shows-conclusion', file: EV,
+    edits: [{ from: "var conclusionCard = model.contextOnly ? '' :", to: "var conclusionCard = false ? '' :" }],
+    expectRed: [T.c2], why: '只开上下文预览时仍出现空的「暂无结论」卡' },
+  { id: 'cx-s5-3-07-load-button-loses-task-id', file: EV,
+    edits: [{ from: "gwAction('evidence.loadContext', String(model.taskId))", to: "gwAction('evidence.loadContext', '')" }],
+    expectRed: [T.c2, T.c3], why: '「加载」按钮没带任务号' },
+  { id: 'cx-s5-3-08-result-container-id-changed', file: EV,
+    edits: [{ from: '<div id="evCtxResult" style="margin-top:8px"></div>', to: '<div id="evCtxResultX" style="margin-top:8px"></div>' }],
+    expectRed: [T.c2], why: '预览结果容器的身份对不上（加载后无处渲染）' },
+  { id: 'cx-s5-3-09-open-task-technical-not-exported', file: EV,
+    edits: [{ from: '    openTaskTechnical: openTaskTechnical,\n', to: '' }],
+    expectRed: [T.c2], why: '证据抽屉没有导出按任务号打开的入口' },
+  { id: 'cx-s5-3-10-preview-drops-preflight', file: CTX,
+    edits: [{ from: "var resultHtml = preflightHtml + '<div style=", to: "var resultHtml = '<div style=" }],
+    expectRed: [T.c5], why: '预览里丢了外发预检' },
+  { id: 'cx-s5-3-11-preview-no-task-id-check', file: CTX,
+    edits: [{ from: "  if (!taskId) { showToast(t('请输入任务ID'), 'error'); return; }\n", to: '' }],
+    expectRed: [T.c5], why: '非法任务号也去渲染预览' },
+  { id: 'cx-s5-3-12-disclosure-drops-task-id', file: TT,
+    edits: [{ from: '    if (contextTaskId != null) model.taskId = contextTaskId;\n', to: '' }],
+    expectRed: [T.c7], why: '三层披露不把任务号交给技术全文抽屉' },
+  { id: 'cx-s5-3-13-task-detail-drops-task-id', file: TASK,
+    edits: [{ from: 'renderMlNotUsedDisclosure(_decisionAuditLogs, { taskId: taskId });', to: 'renderMlNotUsedDisclosure(_decisionAuditLogs);' }],
+    expectRed: [T.c7], why: '任务详情的披露不传任务号' },
+  { id: 'cx-s5-3-14-decision-detail-drops-task-id', file: DEC,
+    edits: [{ from: 'renderMlNotUsedDisclosure(_decisionAuditLogs, { taskId: taskId });', to: 'renderMlNotUsedDisclosure(_decisionAuditLogs);' }],
+    expectRed: [T.c7], why: '决策详情的披露不传任务号' },
+  { id: 'cx-s5-3-15-review-report-drops-task-id', file: TASK,
+    edits: [{ from: 'renderMlNotUsedDisclosure(_reviewAuditLogs, { taskId: taskId });', to: 'renderMlNotUsedDisclosure(_reviewAuditLogs);' }],
+    expectRed: [T.c7], why: '复盘报告的披露不传任务号' },
+  { id: 'cx-s5-3-16-task-menu-passes-origin-again', file: TASK,
+    edits: [{ from: "openContextView(tid); closeTaskMenu(); },", to: "openContextView(tid, 'page-task-center'); closeTaskMenu(); }," }],
+    expectRed: [T.c6], why: '任务菜单入口又带来源页参数（页面时代的写法）' },
+  { id: 'cx-s5-3-17-feedback-menu-passes-origin-again', file: FB,
+    edits: [{ from: "openContextView(tid); closeTaskMenu(); },", to: "openContextView(tid, 'page-feedback-center'); closeTaskMenu(); }," }],
+    expectRed: [T.c6], why: '反馈菜单入口又带来源页参数' },
+  { id: 'cx-s5-3-18-ml-monitor-defines-open-context-again', file: ML,
+    edits: [{ from: '// V6.8 S5-3：openContextView 已迁往 page-context-view.js（上下文预览不再单独成页，改开证据抽屉）。', to: "window.openContextView = function(taskId, originPage) { switchPage('page-context-view'); };" }],
+    expectRed: [T.c1], why: 'ML 监控页又定义了切页的 openContextView' },
+  // ── ② 配置修改记录 ──
+  { id: 'cx-s5-3-19-config-nav-item-back', file: HTML,
+    edits: [{ from: '          <div class="nav-item" id="navTrainingCenter"', to: '          <div class="nav-item" data-page="page-config-changeset" role="link" tabindex="0"><span data-i18n="配置修改记录">配置修改记录</span></div>\n          <div class="nav-item" id="navTrainingCenter"' }],
+    expectRed: [T.g1], why: '配置修改记录又回到侧栏导航' },
+  { id: 'cx-s5-3-20-config-route-back', file: APP,
+    edits: [{ from: "    case 'page-prompt-center': renderPromptCenter(); break;", to: "    case 'page-config-changeset': renderConfigChangeSet(); break;\n    case 'page-prompt-center': renderPromptCenter(); break;" }],
+    expectRed: [T.g1], why: '路由表里又有配置修改记录页' },
+  { id: 'cx-s5-3-21-config-renders-by-page-again', file: CCS,
+    edits: [{ from: '  el = el || _ccsHost();', to: '  el = el || getPageContentEl();' }],
+    expectRed: [T.g1], why: '配置修改记录又按页面容器渲染' },
+  { id: 'cx-s5-3-22-audit-config-subtab-removed', file: AUD,
+    edits: [{ from: "      subTabBtn('config', t('配置修改记录'), 0) +\n", to: '' }],
+    expectRed: [T.g2], why: '审计日志里没有「配置修改记录」筛选项' },
+  { id: 'cx-s5-3-23-audit-config-host-id-changed', file: AUD,
+    edits: [{ from: '<div id="auditConfigChangeHost" style="flex:1', to: '<div id="auditConfigChangeHostX" style="flex:1' }],
+    expectRed: [T.g2], why: '宿主容器身份对不上（选中后渲染无处落脚）' },
+  { id: 'cx-s5-3-24-audit-config-not-rendered', file: AUD,
+    edits: [{ from: "    renderConfigChangeSetInto(document.getElementById('auditConfigChangeHost'));", to: '    void 0;' }],
+    expectRed: [T.g2], why: '选中配置修改记录子页签却不渲染内容' },
+  { id: 'cx-s5-3-25-audit-config-no-reset-to-list', file: AUD,
+    edits: [{ from: "    if (key === 'config' && typeof _ccsSelectedId !== 'undefined') _ccsSelectedId = null;   // 每次进入先回列表\n", to: '' }],
+    expectRed: [T.g3], why: '再次进入配置修改记录不回到列表' },
+  { id: 'cx-s5-3-26-audit-oplog-loaded-for-any-subtab', file: AUD,
+    edits: [{ from: "    } else if (auditLogSubTab === 'operation') {", to: '    } else {' }],
+    expectRed: [T.g3], why: '切到配置修改记录时仍去读操作日志' },
+  // ── ③ 组件画廊 ──
+  { id: 'cx-s5-3-27-gallery-unknown-state-available', file: APP,
+    edits: [{ from: 'return window._appPackaged === false;', to: 'return window._appPackaged !== true;' }],
+    expectRed: [T.p1], why: '读不到打包状态时画廊按可用处理（不是 fail-closed）' },
+  { id: 'cx-s5-3-28-gallery-always-available', file: APP,
+    edits: [{ from: 'return window._appPackaged === false;', to: 'return true;' }],
+    expectRed: [T.p1, T.p2, T.p3], why: '打包版也能看到组件画廊' },
+  { id: 'cx-s5-3-29-switch-page-guard-removed', file: APP,
+    edits: [{ from: "if (pageId === 'page-design-gallery' && !isDesignGalleryAvailable()) {", to: 'if (false) {' }],
+    expectRed: [T.p2], why: '打包版直达组件画廊不再被挡' },
+  { id: 'cx-s5-3-30-switch-page-guard-inverted', file: APP,
+    edits: [{ from: "if (pageId === 'page-design-gallery' && !isDesignGalleryAvailable()) {", to: "if (pageId === 'page-design-gallery' && isDesignGalleryAvailable()) {" }],
+    expectRed: [T.p2], why: '守卫写反：开发态被挡、打包态放行' },
+  { id: 'cx-s5-3-31-palette-lists-gallery-when-packaged', file: CP,
+    edits: [{ from: "      if (pid === 'page-design-gallery' && !(typeof window.isDesignGalleryAvailable === 'function' && window.isDesignGalleryAvailable())) return;\n", to: '' }],
+    expectRed: [T.p3], why: '命令面板在打包版也列出组件画廊' },
+  { id: 'cx-s5-3-32-palette-hides-gallery-in-dev', file: CP,
+    edits: [{ from: "!(typeof window.isDesignGalleryAvailable === 'function' && window.isDesignGalleryAvailable())) return;", to: 'true) return;' }],
+    expectRed: [T.p3], why: '开发态也搜不到组件画廊' },
+  // ── ④ DPO ──
+  { id: 'cx-s5-3-33-dpo-action-back', file: DEC,
+    edits: [{ from: '  // B18 批量决策\n', to: "  // B18 批量决策\n  'dec.launchDpoJudge': function (taskId) { return taskId; },\n" }],
+    expectRed: [T.d1], why: '决策页又注册了 DPO 评判入口动作' },
+  { id: 'cx-s5-3-34-dpo-auto-call', file: DEC,
+    edits: [{ from: '// V6.8 S5-3（R25）：决策页「方案优选对比（DPO 评判）」入口与弹窗已移除；', to: 'window._dpoProbe = function () { return window.api.dpo.judgeAndStore({}); };\n// V6.8 S5-3（R25）：决策页「方案优选对比（DPO 评判）」入口与弹窗已移除；' }],
+    expectRed: [T.d1, T.d3], why: '决策页里出现对 DPO 评判的调用（等于自动调用）' },
+  { id: 'cx-s5-3-35-dpo-preload-channel-removed', file: 'src/main/preload.ts',
+    edits: [{ from: "ipcRenderer.invoke('dpo:judgeAndStore', input, operator)", to: "ipcRenderer.invoke('dpo:judgeAndStoreX', input, operator)" }],
+    expectRed: [T.d2], why: 'preload 不再暴露 DPO 评判通道（后端被删）' },
+  { id: 'cx-s5-3-36-dpo-ipc-handler-removed', file: 'dist/main/ipc/phase8.js',
+    edits: [{ from: "electron_1.ipcMain.handle('dpo:judgeAndStore',", to: "electron_1.ipcMain.handle('dpo:judgeAndStoreX'," }],
+    expectRed: [T.d2], why: '主进程不再注册 DPO 评判处理器（后端被删）' },
+  { id: 'cx-s5-3-37-dpo-handler-skips-service', file: 'dist/main/ipc/phase8.js',
+    edits: [{ from: "await dpoJudgeService.judgeAndStore(inp, operator || '未知')", to: "({ ok: false, error: 'x' })" }],
+    expectRed: [T.d2], why: '处理器还在但不再调用 DPO 服务' },
+  // ── ⑤ 经验草稿 ──
+  { id: 'cx-s5-3-38-manual-draft-generation-back', file: DEC,
+    edits: [{ from: '  var drafts = Array.isArray(submittedDrafts) ? submittedDrafts : [];\n', to: '  var drafts = Array.isArray(submittedDrafts) ? submittedDrafts : [];\n  if (!Array.isArray(submittedDrafts)) { try { drafts = (await window.api.loop.generateExperienceDrafts(taskId)) || []; } catch (_e) { drafts = []; } }\n' }],
+    expectRed: [T.e1], why: '决策页又在没有候选时手动生成经验草稿' },
+  { id: 'cx-s5-3-39-manual-draft-button-back', file: DEC,
+    edits: [{ from: "        '<button class=\"btn btn-primary btn-sm\" ' + gwAction('dec.batchDecideAll', 'accepted', taskId)", to: "        '<button class=\"btn btn-outline btn-sm\">' + t('生成经验草稿') + '</button>' +\n        '<button class=\"btn btn-primary btn-sm\" ' + gwAction('dec.batchDecideAll', 'accepted', taskId)" }],
+    expectRed: [T.e1], why: '决策页又有「生成经验草稿」按钮' },
+  { id: 'cx-s5-3-40-feedback-candidates-not-handed-over', file: DEC,
+    edits: [{ from: 'showExperienceHarvestCard(taskId, workflowResult.data.experienceCandidates)', to: 'showExperienceHarvestCard(taskId)' }],
+    expectRed: [T.e2], why: '提交执行反馈后自动生成的候选没有交给沉淀卡片' },
+  { id: 'cx-s5-3-41-harvest-card-ignores-candidates', file: DEC,
+    edits: [{ from: '  var drafts = Array.isArray(submittedDrafts) ? submittedDrafts : [];', to: '  var drafts = [];' }],
+    expectRed: [T.e2], why: '沉淀卡片忽略自动生成的候选（草稿永远弹不出）' },
+  { id: 'cx-s5-3-42-workflow-stops-generating-drafts', file: 'src/services/execution-feedback-workflow-service.ts',
+    edits: [{ from: 'generateExperienceDrafts(', to: 'generateExperienceDraftsX(' , all: true }],
+    expectRed: [T.e2], why: '服务端工作流不再随执行反馈自动生成草稿' },
+  // ── ⑥ 命令面板 ──
+  { id: 'cx-s5-3-43-palette-task-hardcoded-to-task-center', file: CP,
+    edits: [{ from: 'run: function () { _jumpToTask(t2); },', to: "run: function () { switchPage('page-task-center'); }," }],
+    expectRed: [T.j2], why: '搜到的任务一律落在分析任务页' },
+  { id: 'cx-s5-3-44-palette-fallback-ignores-decision', file: CP,
+    edits: [{ from: "    if (st === 'result_generated' || st === 'awaiting_expert_decision') return { pageId: 'page-decision-center', archived: false };\n", to: '' }],
+    expectRed: [T.j1], why: '结果已生成 / 待决策的任务不跳决策页' },
+  { id: 'cx-s5-3-45-palette-archived-tab-not-set', file: CP,
+    edits: [{ from: "        if (typeof window._feedbackCenterTab !== 'undefined') window._feedbackCenterTab = target.archived ? 'archived' : 'active';\n", to: '' }],
+    expectRed: [T.j1], why: '已归档任务跳到反馈页却落在「进行中」页签（看不到它）' },
+  { id: 'cx-s5-3-46-palette-task-keyword-not-set', file: CP,
+    edits: [{ from: '        taskListFilter.keyword = kw; taskListFilter.task_type', to: '        taskListFilter.task_type' }],
+    expectRed: [T.j1], why: '跳到分析任务页后关键字筛选没设成任务编号' },
+  { id: 'cx-s5-3-47-palette-feedback-keyword-not-set', file: CP,
+    edits: [{ from: '        _feedbackFilter.keyword = kw; _feedbackFilter.task_type', to: '        _feedbackFilter.task_type' }],
+    expectRed: [T.j1], why: '跳到反馈页后关键字筛选没设成任务编号' },
+  { id: 'cx-s5-3-48-task-stage-awaiting-decision-to-feedback', file: TASK,
+    edits: [{ from: "if (status === 'result_generated' || status === 'awaiting_expert_decision') return { key: 'decision'", to: "if (status === 'result_generated') return { key: 'decision'" }],
+    expectRed: [T.j1], why: '待专家决策的任务被归到反馈页' },
+  { id: 'cx-s5-3-49-palette-fallback-feedback-to-task', file: CP,
+    edits: [{ from: "    return { pageId: 'page-feedback-center', archived: st === 'archived' };\n  }", to: "    return { pageId: 'page-task-center', archived: false };\n  }" }],
+    expectRed: [T.j1], why: '决策定稿之后的任务也落在分析任务页' },
+  // ── ⑦ 分组标题样式 ──
+  { id: 'cx-s5-3-50-group-title-class-lost', file: AUD,
+    edits: [{ from: 'class="audit-tab-group-title" role="presentation"', to: 'class="audit-tab-groupX" role="presentation"' }],
+    expectRed: [T.s1, T.s2], why: '分组标题丢了专用样式类（又和页签长一样）' },
+  { id: 'cx-s5-3-51-group-title-focusable', file: AUD,
+    edits: [{ from: 'role="presentation" data-audit-group', to: 'role="presentation" tabindex="0" data-audit-group' }],
+    expectRed: [T.s1], why: '分组标题可聚焦' },
+  { id: 'cx-s5-3-52-group-title-no-presentation-role', file: AUD,
+    edits: [{ from: 'class="audit-tab-group-title" role="presentation" ', to: 'class="audit-tab-group-title" ' }],
+    expectRed: [T.s1], why: '分组标题没声明为非交互' },
+  { id: 'cx-s5-3-53-group-title-inline-style-back', file: AUD,
+    edits: [{ from: 'class="audit-tab-group-title" role="presentation" ', to: 'class="audit-tab-group-title" role="presentation" style="font-size:calc(11px * var(--font-scale))" ' }],
+    expectRed: [T.s1], why: '分组标题又用内联样式（字号盖过样式表）' },
+  { id: 'cx-s5-3-54-group-title-font-bigger', file: CSS,
+    edits: [{ from: '.audit-tab-group-title { flex-shrink: 0; align-self: center; font-size: calc(10px', to: '.audit-tab-group-title { flex-shrink: 0; align-self: center; font-size: calc(13px' }],
+    expectRed: [T.s2], why: '分组标题字号不比页签小' },
+  { id: 'cx-s5-3-55-group-title-clickable-look', file: CSS,
+    edits: [{ from: 'cursor: default; user-select: none; pointer-events: none;', to: 'cursor: default; user-select: none;' }],
+    expectRed: [T.s2], why: '分组标题仍响应鼠标' },
+  { id: 'cx-s5-3-56-group-separator-removed', file: CSS,
+    edits: [{ from: 'border-left: 2px solid var(--border); border-radius: 0 3px 3px 0;', to: 'border-radius: 0 3px 3px 0;' }],
+    expectRed: [T.s2], why: '两组之间没有竖线分隔' },
+  { id: 'cx-s5-3-57-group-title-hover-rule', file: CSS,
+    edits: [{ from: '.audit-tab-group-title[data-audit-group="config"] {', to: '.audit-tab-group-title:hover { color: var(--text-primary); }\n.audit-tab-group-title[data-audit-group="config"] {' }],
+    expectRed: [T.s2], why: '分组标题有 hover 反馈' },
+  // ── ⑧ 全部确认 ──
+  { id: 'cx-s5-3-58-ack-all-button-removed', file: DASH,
+    edits: [{ from: '  if (active.length) {\n    head = ', to: '  if (false) {\n    head = ' }],
+    expectRed: [T.a1], why: '待办里没有「全部确认」按钮' },
+  { id: 'cx-s5-3-59-ack-all-keys-include-handled', file: DASH,
+    edits: [{ from: "gwAction('dash.ackAllFindings', active.map(function (f)", to: "gwAction('dash.ackAllFindings', (data.findings || []).map(function (f)" }],
+    expectRed: [T.a1], why: '按钮带上了已确认 / 静默的发现（范围超出未处理）' },
+  { id: 'cx-s5-3-60-ack-all-no-confirm', file: DASH,
+    edits: [{ from: "  showConfirmModal(t('将确认当前列出的", to: "  (function (m, cb) { return cb(); })(t('将确认当前列出的" }],
+    expectRed: [T.a2], why: '点「全部确认」不弹确认窗直接写' },
+  { id: 'cx-s5-3-61-ack-all-confirm-without-count', file: DASH,
+    edits: [{ from: '{ n: keys.length }), async function () {', to: '{ n: 0 }), async function () {' }],
+    expectRed: [T.a2], why: '确认窗没有说明条数' },
+  { id: 'cx-s5-3-62-ack-all-always-bulk', file: DASH,
+    edits: [{ from: '      if (total === keys.length) {', to: '      if (true) {' }],
+    expectRed: [T.a4], why: '还有没列出的发现时仍走批量通道（会顺带确认没列出的）' },
+  { id: 'cx-s5-3-63-ack-all-never-bulk', file: DASH,
+    edits: [{ from: '      if (total === keys.length) {', to: '      if (false) {' }],
+    expectRed: [T.a3], why: '列出的恰好是全部时也不走既有批量通道' },
+  { id: 'cx-s5-3-64-ack-all-no-refresh', file: DASH,
+    edits: [{ from: "    if (window.refreshAttentionBadge) window.refreshAttentionBadge();\n    renderDashboard();\n  });\n};", to: "    if (window.refreshAttentionBadge) window.refreshAttentionBadge();\n  });\n};" }],
+    expectRed: [T.a3, T.a4], why: '确认后不刷新驾驶舱（已确认的发现还留在列表里）' },
+  { id: 'cx-s5-3-65-ack-all-hides-denied', file: DASH,
+    edits: [{ from: "    if (denied > 0) showToast(t('已确认 {n} 条；另有 {d} 条因无权限未处理'", to: "    if (false) showToast(t('已确认 {n} 条；另有 {d} 条因无权限未处理'" }],
+    expectRed: [T.a5], why: '无权限的条数被当成已确认，不如实说' },
+  { id: 'cx-s5-3-66-ack-all-swallows-bulk-failure', file: DASH,
+    edits: [{ from: "if (!res || res.ok === false) { showToast(gwApiErr(res, t('批量确认失败')), 'error'); return; }", to: 'if (!res || res.ok === false) { }' }],
+    expectRed: [T.a5], why: '批量确认失败时不报错、照常刷新' },
+  { id: 'cx-s5-3-67-ack-all-no-key-validation', file: DASH,
+    edits: [{ from: '.filter(function (k) { return /^rec:[1-9]\\d*$/.test(k); });', to: '.filter(function (k) { return true; });' }],
+    expectRed: [T.a2], why: '不合法的发现键也被放行' },
+  // ── ⑨ 英文词条 ──
+  { id: 'cx-s5-3-68-en-missing-ack-all', file: EN,
+    edits: [{ from: '  "全部确认": "Confirm all",\n', to: '' }],
+    expectRed: [T.n1], why: '「全部确认」缺英文词条' },
+  { id: 'cx-s5-3-69-en-missing-load-preview', file: EN,
+    edits: [{ from: '  "加载脱敏上下文预览": "Load desensitized context preview",\n', to: '' }],
+    expectRed: [T.n1], why: '「加载脱敏上下文预览」缺英文词条' },
+];
+
+function applyEdits(original, edits, id) {
+  let mutated = original;
+  for (const e of edits) {
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length >= 2);
+    if (variants.length === 0) throw new Error(`${id}：锚点不存在：${e.from.slice(0, 70)}`);
+    const v = variants[0];
+    const count = mutated.split(v.from).length - 1;
+    if (count !== 1 && !e.all) throw new Error(`${id}：锚点出现 ${count} 次：${e.from.slice(0, 70)}`);
+    mutated = e.all ? mutated.split(v.from).join(v.to) : mutated.replace(v.from, () => v.to);
+  }
+  return mutated;
+}
+
+function runGate() {
+  const r = spawnSync(GATE.cmd, GATE.args, { cwd: ROOT, env, encoding: 'utf8', timeout: 240_000, maxBuffer: 64 * 1024 * 1024 });
+  const all = ((r.stdout || '') + (r.stderr || '')).split(/\r?\n/);
+  const lines = [];
+  all.forEach((l, i) => { if (/^\s+[✓✗] /.test(l)) { lines.push(l); if (l.includes('✗') && all[i + 1]) lines.push('    ' + all[i + 1].trim().slice(0, 240)); } });
+  const tail = all.filter(l => /^v68-s5-3-entry-consolidation:/.test(l));
+  return { gate: 's5-3', code: r.status, lines: [...lines, ...tail] };
+}
+
+if (!DRY) fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (!DRY && ONLY && !m.id.startsWith(ONLY)) continue;
+  const target = path.join(ROOT, m.file);
+  const original = fs.readFileSync(target);
+  const mutated = applyEdits(original.toString('utf8'), m.edits, m.id);
+  if (DRY) { console.log('anchor-ok ' + m.id); continue; }
+  const before = sha(target);
+  const results = [];
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    results.push(runGate());
+  } finally {
+    fs.writeFileSync(target, original);
+  }
+  const after = sha(target);
+  const restored = before === after;
+  const anyRed = results.some(r => r.code !== 0);
+  // 红在预期断言：失败行必须是预期测试名；收据测试（⑩）在反例批量运行期间恒红，不算
+  const redAtExpected = anyRed && m.expectRed.some(e => results.some(r => r.code !== 0 && r.lines.some(l => l.includes('✗') && l.includes(e))));
+  const record = [
+    `# ${m.id}`,
+    `变异：${m.why}`,
+    `文件：${m.file}`,
+    ...m.edits.flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    ...results.flatMap(r => [`门 ${r.gate} 退出码：${r.code}`, ...r.lines.filter(l => l.includes('✗') || /^\s{4}/.test(l) || /^v68/.test(l)).map(l => '  ' + l)]),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    `sha256 ${m.file} 改前 ${before} / 还原后 ${after}`,
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+if (DRY) { console.log('DRY_OK ' + MUTATIONS.length); process.exit(0); }
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');
+process.exit(ok ? 0 : 1);

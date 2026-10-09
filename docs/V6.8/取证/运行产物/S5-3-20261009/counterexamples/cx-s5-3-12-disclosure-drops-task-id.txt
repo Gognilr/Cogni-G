@@ -1,0 +1,14 @@
+# cx-s5-3-12-disclosure-drops-task-id
+变异：三层披露不把任务号交给技术全文抽屉
+文件：src/renderer/pages/three-tier-disclosure.js
+改前[1]：    if (contextTaskId != null) model.taskId = contextTaskId;⏎
+改后[1]：
+门 s5-3 退出码：1
+    ✗ ① 正反：三层披露带任务号 → 点技术全文把任务号交给抽屉；不带则没有；三处调用点都传了任务号
+      Expected values to be strictly equal:
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 11 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：① 正反：三层披露带任务号 → 是
+sha256 src/renderer/pages/three-tier-disclosure.js 改前 5dc357b1afbe3eb18e6dab9a318528bdcb86b14cc61ae05fdaf54439d16591fe / 还原后 5dc357b1afbe3eb18e6dab9a318528bdcb86b14cc61ae05fdaf54439d16591fe
+restored_identical=yes

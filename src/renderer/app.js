@@ -4,6 +4,8 @@
 // 页面级代码已拆分至 pages/ 目录
 // ============================================================
 
+// V6.8 S5-3（R25）：「上下文预览」「配置修改记录」不再是独立页面——前者进证据抽屉 L3「技术全文」，
+// 后者并入「保密与审计 → 审计日志」子页签；二者的 page id / 容器 / 标题条目一并撤掉。
 const pageTitles = {
   'page-dashboard': '驾驶舱',
   // E4a：显示名去"中心"后缀（page id 不变，纯 i18n 显示层，与侧栏 data-i18n 保持一致）
@@ -17,11 +19,9 @@ const pageTitles = {
   'page-scaleup-center': '放大推演',
   'page-training-center': '沙盘培训',
   'page-audit-center': '保密与审计',
-  'page-config-changeset': '配置修改记录',
   'page-prompt-center': '提示词中心',
   'page-backup': '数据备份中心',
   'page-settings': '系统设置',
-  'page-context-view': '上下文数据预览',
   'page-ml-monitor': '模型治理',
   'page-task-data-editor': '任务数据编辑',
   'page-license-center': '许可证管理',
@@ -52,13 +52,11 @@ const pageSubtitles = {
   'page-case-review':      '历史复盘 · 经验提炼 · CBR 检索',
   'page-prompt-center':    '提示词模板 · 版本管理 · Diff 对比',
   'page-audit-center':     '脱敏策略 · 字段分级 · 审计日志',
-  'page-config-changeset': '改前改后 · 操作人 · 配置版本（只读）',
   'page-ml-monitor':       'XGBoost · SHAP · OOD · 特征谱系',
   'page-backup':           '加密备份 · 数据恢复 · 完整性校验',
   'page-settings':         '模型配置 · AI 路由策略 · 界面偏好 · 系统参数',
   'page-task-data-editor': '工况录入 · 原料 · 过程 · 产品指标',
   'page-license-center':   '许可证激活 · 机器码 · 功能权限',
-  'page-context-view':     '脱敏上下文预览 · 外发内容核验',
   'page-data-gateway':     '历史数据导入 · 位号映射 · 稳态样本',
   'page-recycle-bin':      '软归档任务 · 随时恢复 · 彻底删除',
   'page-attention-center': '物理拦截 · 验证存疑 · 待决策 · 严重度排序',
@@ -256,7 +254,7 @@ var _taskFilterTimer = null;
 var _openTaskMenuId = null;
 var auditCenterTab = 'rules';
 var auditLogPage = 1;
-var auditLogSubTab = 'external';  // 'external' | 'operation'
+var auditLogSubTab = 'external';  // 'external' | 'operation' | 'config'（V6.8 S5-3：配置修改记录并入审计日志）
 var auditOpLogPage = 1;
 var _desenFilterText = '';
 var _desenFilterCategory = '';
@@ -1450,6 +1448,11 @@ function initNavigation() {
   });
 }
 
+// V6.8 S5-3（R25）：组件画廊是开发用页面，打包安装版隐藏。可用 = 明确知道是开发态（未打包）；
+// window._appPackaged 在启动取到运行时信息前为 undefined，按「不可用」处理（fail-closed）。
+function isDesignGalleryAvailable() { return window._appPackaged === false; }
+window.isDesignGalleryAvailable = isDesignGalleryAvailable;
+
 // 管理员页面列表（需要密码验证才能进入）
 var ADMIN_PAGES = ['page-settings', 'page-license-center', 'page-design-gallery'];
 var _adminUnlocked = false;  // 本次会话是否已验证（登出后重置，见 lockApp）
@@ -1463,7 +1466,7 @@ var _adminUnlocked = false;  // 本次会话是否已验证（登出后重置，
 // operator fail-closed）把关，本闸不替代它，仅降低操作员的认知负担与误入。
 var OPERATOR_VISIBLE_PAGES = [
   'page-dashboard', 'page-data-gateway', 'page-task-center', 'page-decision-center', 'page-feedback-center',
-  'page-case-review', 'page-task-data-editor', 'page-context-view',
+  'page-case-review', 'page-task-data-editor',
   'page-recycle-bin', 'page-training-center'
 ];
 // E2/T2-4：经济模块已下线（默认关）时不把该页列入操作员白名单
@@ -1691,6 +1694,12 @@ function switchPage(pageId) {
     if (typeof showToast === 'function') showToast(t('该功能已下线，已返回驾驶舱'), 'info');
     pageId = 'page-dashboard';
   }
+  // V6.8 S5-3：组件画廊打包版不可达——命令面板不列出只是 UX，直达同样 fail-closed。
+  if (pageId === 'page-design-gallery' && !isDesignGalleryAvailable()) {
+    console.warn('[switchPage] 组件画廊仅开发态可用，回退驾驶舱: ' + pageId);
+    if (typeof showToast === 'function') showToast(t('该功能已下线，已返回驾驶舱'), 'info');
+    pageId = 'page-dashboard';
+  }
   // E2/T2-4：经济模块已下线（默认关）时直达同样必须 fail-closed——菜单/入口隐藏只是 UX，
   // 容器 div 仍在 DOM 里（未删除，见方案红线①），不能只靠隐藏挡住绕过菜单的直达调用。
   if (pageId === 'page-economics-center' && typeof window.moduleEnabled === 'function' && !window.moduleEnabled('economics')) {
@@ -1881,11 +1890,9 @@ function _renderCurrentPageInner() {
     case 'page-decision-center': renderDecisionCenter(); break;
     case 'page-feedback-center': renderFeedbackCenter(); break;
     case 'page-audit-center': renderAuditCenter(); break;
-    case 'page-config-changeset': renderConfigChangeSet(); break;
     case 'page-prompt-center': renderPromptCenter(); break;
     case 'page-backup': renderBackup(); break;
     case 'page-settings': renderSettings(); break;
-    case 'page-context-view': renderContextView(); break;
     case 'page-ml-monitor': renderMLMonitor(); break;
     case 'page-task-data-editor': renderTaskDataEditor(); break;
     case 'page-license-center': renderLicenseCenter(); break;

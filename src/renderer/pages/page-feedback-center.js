@@ -508,7 +508,7 @@ gwRegisterActions({
   'fb.goldenUnpin':   function (goldenId, tcode) { closeTaskMenu(); goldenBatchUnpin(goldenId, tcode); },
   'fb.goldenPin':     function (tid, tcode) { closeTaskMenu(); goldenBatchPin(tid, tcode); },
   'fb.viewDetail':    function (tid) { viewTaskDetail(tid); closeTaskMenu(); },
-  'fb.openContext':   function (tid) { openContextView(tid, 'page-feedback-center'); closeTaskMenu(); },
+  'fb.openContext':   function (tid) { openContextView(tid); closeTaskMenu(); },
   'fb.openScaleup':   function (processCode) { closeTaskMenu(); window.openScaleupWithProcess(processCode); },
   'fb.openReportMenu': function (tid) { openTaskReport(tid); closeTaskMenu(); },
   'fb.reFeedback':    function (tid) { closeTaskMenu(); showFeedbackModal(tid); },

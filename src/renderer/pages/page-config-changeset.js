@@ -1,5 +1,8 @@
 // ============================================================
-// 配置修改记录（原 V6.0 G3c 配置变更集中心）— 依赖 app.js 核心工具（t / escapeHtml / gwAction / getPageContentEl）
+// 配置修改记录（原 V6.0 G3c 配置变更集中心）— 依赖 app.js 核心工具（t / escapeHtml / gwAction）
+//
+// V6.8 S5-3（R25）：不再单独成页、不进导航；作为「保密与审计 → 审计日志」里的一个筛选项
+// （子页签「配置修改记录」），由 page-audit-center.js 在宿主容器 #auditConfigChangeHost 内渲染。
 //
 // R14（负责人 2026-09-29 裁定）：工智策是单机软件，第二人审核没有意义——变更集的
 // 起草 / 影响面预览 / 提交 / 批准 / 生效流程整体下线。本页只读：列出受管配置
@@ -9,6 +12,8 @@
 // ============================================================
 
 var _ccsSelectedId = null;
+var CCS_HOST_ID = 'auditConfigChangeHost';
+function _ccsHost() { return typeof document !== 'undefined' ? document.getElementById(CCS_HOST_ID) : null; }
 
 var CCS_DOMAIN_LABELS = {
   INDUSTRIAL_LIMIT: '物理极值',
@@ -44,8 +49,9 @@ function _ccsCellText(v) {
   return String(v);
 }
 
-async function renderConfigChangeSet() {
-  var el = getPageContentEl();
+// 在审计日志的宿主容器里渲染（列表 / 详情二选一）；宿主不存在（用户已切走）时静默返回。
+async function renderConfigChangeSetInto(el) {
+  el = el || _ccsHost();
   if (!el) return;
   if (_ccsSelectedId) { return _ccsRenderDetail(el); }
   return _ccsRenderList(el);
@@ -126,7 +132,7 @@ async function _ccsRenderDetail(el) {
 
 (function () {
   if (typeof window.gwRegisterActions !== 'function') return;
-  function reload() { renderConfigChangeSet(); }
+  function reload() { renderConfigChangeSetInto(); }
   window.gwRegisterActions({
     'ccs.openDetail': function (id) { _ccsSelectedId = id; reload(); },
     'ccs.backToList': function () { _ccsSelectedId = null; reload(); },

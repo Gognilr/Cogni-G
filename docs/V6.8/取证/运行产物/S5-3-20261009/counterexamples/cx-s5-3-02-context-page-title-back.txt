@@ -1,0 +1,14 @@
+# cx-s5-3-02-context-page-title-back
+变异：页面标题表里又有上下文预览
+文件：src/renderer/app.js
+改前[1]：  'page-prompt-center': '提示词中心',
+改后[1]：  'page-prompt-center': '提示词中心',⏎  'page-context-view': '上下文数据预览',
+门 s5-3 退出码：1
+    ✗ ① 反：上下文预览不再是页面——无容器 / 无路由 / 无标题 / 不在操作员白名单 / 无渲染函数 / 无页面级 action
+      app.js 里不得再有该页（标题 / 副标题 / 路由 / 白名单）
+    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
+      变异反例收据只有 1 份
+  v68-s5-3-entry-consolidation: 28 通过，2 失败
+预期转红（任一）：① 反：上下文预览不再是页面 → 是
+sha256 src/renderer/app.js 改前 f11f6013402a1d16859ed107aa6aa76e44120fb802cc7dcc250fae33e926d02c / 还原后 f11f6013402a1d16859ed107aa6aa76e44120fb802cc7dcc250fae33e926d02c
+restored_identical=yes
