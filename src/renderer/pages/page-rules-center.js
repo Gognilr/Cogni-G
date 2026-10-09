@@ -4,7 +4,7 @@
 
 var _rulesPage = 1;
 var _rulesPageSize = 20;
-var _rulesCenterTab = 'rules'; // 'rules' | 'industrial_limits'（2026-06-09 物理极值管理从保密与审计中心迁入）
+var _rulesCenterTab = 'boundary'; // 'boundary'（V6.8 S6-1 默认：按参数看边界）| 'rules' | 'expression_rules' | 'industrial_limits'（2026-06-09 物理极值管理从保密与审计中心迁入）
 var _ilPage = 1, _ilPageSize = 20;
 var _ilKeyword = ''; // #5① 物理极值检索关键词
 var _rulesDraftCount = 0; // P5-3：待确认草稿规则数量（Tab 徽标）
@@ -58,10 +58,16 @@ function _rulesCenterTabBar() {
     return '<div class="audit-tab' + (_rulesCenterTab === key ? ' active' : '') + '" ' + gwAction('rules.switchTab', key) + '>' + label + '</div>';
   }
   var rulesLabel = t('约束规则') + (_rulesDraftCount > 0 ? ' <span class="tag tag-warning" style="font-size:calc(10px * var(--font-scale));padding:1px 5px;vertical-align:middle">' + _rulesDraftCount + ' ' + t('待确认') + '</span>' : '');
-  return '<div class="audit-tabs">' + btn('rules', rulesLabel) + btn('expression_rules', t('表达式约束')) + btn('industrial_limits', t('物理极值管理')) + '</div>';
+  // V6.8 S6-1：默认页签「参数边界」；原三个页签原样保留在「按规则类型查看」下
+  return '<div class="audit-tabs">' + btn('boundary', t('参数边界')) +
+    '<span class="audit-tab-group-title" role="presentation" data-audit-group="config">' + t('按规则类型查看') + '</span>' +
+    btn('rules', rulesLabel) + btn('expression_rules', t('表达式约束')) + btn('industrial_limits', t('物理极值管理')) + '</div>';
 }
 
 async function renderRulesCenter() {
+  if (_rulesCenterTab === 'boundary') {
+    return _renderBoundaryTab();
+  }
   if (_rulesCenterTab === 'industrial_limits') {
     return _renderIndustrialLimitsTab();
   }
@@ -1586,10 +1592,256 @@ window.deleteIndustrialLimit = function(paramCode) {
   }, true);
 };
 
+// ============================================================
+// 参数边界（V6.8 S6-1，R26）— 默认页签
+// 按工艺列出参数，每个参数一张卡，只读汇总六类边界来源（字段安全范围 / 物理极值 / 约束规则 /
+// 表达式规则 / 节点物理约束 / 连线设计参数）与「是否可调」「单步最大调整量」；数据来自主进程
+// rule:getParameterBoundaryCards（内部走 compileForProcess）。本页签**只读**：每一项旁的
+// 「在哪里改」打开该来源现有的编辑器，编辑仍写回各自原表，规则引擎等读取方不受影响。
+// ============================================================
+
+var _rulesBoundaryProcess = '';       // 当前选中的工艺（下拉选择，不手输编码）
+var _rulesBoundaryKeyword = '';       // 参数名检索
+var _rulesBoundaryOnlyManipulable = false;
+var _boundaryProcessList = null;      // graph.listProcesses 结果缓存
+var _boundaryView = null;             // 最近一次读到的汇总
+var _boundaryItemIndex = [];          // 扁平化的边界项：「在哪里改」按下标取，避免把对象塞进属性
+
+function _bcNum(v) {
+  if (v === null || v === undefined || v === '' || !isFinite(Number(v))) return '';
+  return String(parseFloat(Number(v).toPrecision(10)));
+}
+
+function _bcRangeText(item) {
+  var lo = _bcNum(item.lower), hi = _bcNum(item.upper);
+  var u = item.unit ? ' ' + item.unit : '';
+  if (lo && hi) return lo + ' ~ ' + hi + u;
+  if (lo) return '≥ ' + lo + u;
+  if (hi) return '≤ ' + hi + u;
+  return '';
+}
+
+function _bcTypeLabel(type) {
+  switch (type) {
+    case 'safe_range': return t('安全范围');
+    case 'physical_limit': return t('物理极值');
+    case 'step_limit': return t('单步最大调整量');
+    case 'constraint_rule': return t('约束规则');
+    case 'expression_rule': return t('表达式约束');
+    case 'node_workspace': return t('设备工作区');
+    case 'edge_design': return t('连线设计参数');
+    default: return t('边界');
+  }
+}
+
+function _bcProblemLabel(problem) {
+  switch (problem) {
+    case 'invalid_bounds': return t('上下界无效');
+    case 'range_conflict': return t('与其他范围没有交集');
+    case 'unverifiable': return t('条件无法验证');
+    case 'unreadable': return t('设置无法读取');
+    default: return '';
+  }
+}
+
+function _bcEditHint(editor) {
+  var kind = editor && editor.kind;
+  if (kind === 'field_dictionary') return t('在字段字典里修改');
+  if (kind === 'industrial_limit') return t('在物理极值管理里修改');
+  if (kind === 'constraint_rule') return t('在约束规则里修改');
+  if (kind === 'expression_rule') return t('在表达式约束里修改');
+  if (kind === 'graph_node') return t('在工艺组态里查看');
+  return '';
+}
+
+function _bcTags(item) {
+  var out = '';
+  if (item.type === 'constraint_rule') {
+    var act = item.hit_action === 'block' ? [t('阻断'), 'tag-danger'] : (item.hit_action === 'warn' ? [t('警告'), 'tag-warning'] : [t('通知'), 'tag-draft']);
+    out += '<span class="gw-tag ' + escapeHtml(act[1]) + '">' + escapeHtml(act[0]) + '</span>';
+  } else if (item.type === 'safe_range' || item.type === 'expression_rule') {
+    out += '<span class="gw-tag ' + (item.hard ? 'tag-danger' : 'tag-warning') + '">' + escapeHtml(item.hard ? t('硬约束') : t('软约束')) + '</span>';
+  }
+  if (item.problem) out += '<span class="gw-tag tag-danger">' + escapeHtml(_bcProblemLabel(item.problem)) + '</span>';
+  return out;
+}
+
+function _bcValueText(item) {
+  if (item.type === 'step_limit') return item.upper === null || item.upper === undefined ? '' : t('单次调整不超过') + ' ' + _bcNum(item.upper) + (item.unit ? ' ' + item.unit : '');
+  if (item.type === 'edge_design' && item.edge) {
+    var e = item.edge, parts = [];
+    if (e.flow_quantity !== null && e.flow_quantity !== undefined) parts.push(t('设计流量') + ' ' + _bcNum(e.flow_quantity) + (e.flow_unit ? ' ' + e.flow_unit : ''));
+    if (e.design_pressure !== null && e.design_pressure !== undefined) parts.push(t('设计压力') + ' ' + _bcNum(e.design_pressure) + ' MPa');
+    if (e.design_temperature !== null && e.design_temperature !== undefined) parts.push(t('设计温度') + ' ' + _bcNum(e.design_temperature) + ' °C');
+    if (e.extra_param_count > 0) parts.push(t('另有 {n} 项其他设计参数', { n: e.extra_param_count }));
+    return parts.join(' · ');
+  }
+  if (item.type === 'expression_rule') return t('涉及多个参数之间的关系');
+  return _bcRangeText(item);
+}
+
+function _bcRowHtml(item, extraLabel) {
+  var idx = _boundaryItemIndex.length;
+  _boundaryItemIndex.push(item);
+  var source = item.source_name ? '<span class="bc-source txt-1line" title="' + escapeHtml(item.source_name) + '">' + escapeHtml(item.source_name) + '</span>' : '';
+  var value = _bcValueText(item);
+  return '<div class="bc-row' + (item.problem ? ' bc-row--problem' : '') + '" data-bc-type="' + escapeHtml(item.type) + '">' +
+    '<span class="bc-kind">' + escapeHtml(extraLabel ? extraLabel + ' · ' + _bcTypeLabel(item.type) : _bcTypeLabel(item.type)) + '</span>' +
+    '<span class="bc-val mono-num">' + (value ? escapeHtml(value) : '<span class="cell-empty">—</span>') + '</span>' +
+    '<span class="bc-tags">' + _bcTags(item) + '</span>' +
+    source +
+    '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(_bcEditHint(item.editor)) + '" ' + gwAction('rules.boundaryEdit', idx) + '>' + t('在哪里改') + '</button>' +
+  '</div>';
+}
+
+function _bcCardHtml(card) {
+  var rows = card.items.length
+    ? card.items.map(function(it) { return _bcRowHtml(it); }).join('')
+    : '<div class="bc-empty">' + t('尚未设置任何边界') + '</div>';
+  return '<div class="bc-card" data-bc-card>' +
+    '<div class="bc-head"><span class="bc-name txt-1line" title="' + escapeHtml(card.field_name) + '">' + escapeHtml(card.field_name) + '</span>' +
+      (card.unit ? '<span class="bc-unit">' + escapeHtml(card.unit) + '</span>' : '') +
+      '<span class="gw-tag ' + (card.manipulable ? 'tag-success' : 'tag-draft') + '" data-bc-manipulable="' + (card.manipulable ? '1' : '0') + '">' + escapeHtml(card.manipulable ? t('可调') : t('不可调')) + '</span>' +
+      '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(t('在字段字典里修改')) + '" ' + gwAction('rules.boundaryEditField', card.field_code) + '>' + t('是否可调在哪里改') + '</button>' +
+    '</div>' + rows + '</div>';
+}
+
+function _bcScopeLabel(scope) {
+  switch (scope) {
+    case 'global': return t('全局');
+    case 'area': return t('区域');
+    case 'stage': return t('工段');
+    case 'unit': case 'node': return t('设备');
+    case 'edge': return t('连线');
+    case 'expression': return t('跨参数');
+    default: return t('整体');
+  }
+}
+
+function _bcBodyHtml() {
+  _boundaryItemIndex = [];
+  var view = _boundaryView;
+  if (!view) return '';
+  var kw = (_rulesBoundaryKeyword || '').trim().toLowerCase();
+  var cards = view.cards.filter(function(c) {
+    if (_rulesBoundaryOnlyManipulable && !c.manipulable) return false;
+    return !kw || String(c.field_name).toLowerCase().indexOf(kw) >= 0;
+  });
+  var html = '<div class="bc-summary">' + escapeHtml(t('共 {n} 个参数，其中 {m} 个可调', {
+    n: view.cards.length,
+    m: view.cards.filter(function(c) { return c.manipulable; }).length
+  })) + '</div>';
+  if (cards.length === 0) {
+    html += gwEmpty({
+      icon: 'shield',
+      title: view.cards.length ? t('无匹配参数，请调整检索条件') : t('该工艺还没有登记任何参数边界'),
+      desc: view.cards.length ? '' : t('在字段字典里为参数设置安全范围，或在其他页签登记约束规则。')
+    });
+  } else {
+    html += '<div class="bc-grid">' + cards.map(_bcCardHtml).join('') + '</div>';
+  }
+  if (view.process_items.length) {
+    html += '<div class="bc-section-title">' + t('整体性边界（不针对某一个参数）') + '</div><div class="bc-card bc-card--wide" data-bc-process-items>' +
+      view.process_items.map(function(p) {
+        return _bcRowHtml(p.item, _bcScopeLabel(p.scope) + (p.target_name ? ' ' + p.target_name : ''));
+      }).join('') + '</div>';
+  }
+  return html;
+}
+
+function _bcRenderBody() {
+  var host = document.getElementById('bcBody');
+  if (host) host.innerHTML = _bcBodyHtml();
+}
+
+async function _loadBoundaryProcesses() {
+  if (_boundaryProcessList) return _boundaryProcessList;
+  try {
+    var pr = await window.api.graph.listProcesses();
+    _boundaryProcessList = (pr && pr.data) ? pr.data : (Array.isArray(pr) ? pr : []);
+  } catch (e) { _boundaryProcessList = []; }
+  return _boundaryProcessList;
+}
+
+async function _renderBoundaryTab() {
+  var el = getPageContentEl();
+  if (!el) return;
+  if (!el.querySelector('#bcBody')) showSkeleton(el, 5);
+  var processes = await _loadBoundaryProcesses();
+  if (!processes.some(function(p) { return p.process_code === _rulesBoundaryProcess; })) {
+    _rulesBoundaryProcess = processes.length ? processes[0].process_code : '';
+  }
+  _boundaryView = null;
+  var failure = '';
+  if (_rulesBoundaryProcess) {
+    try {
+      var res = await window.api.rule.getParameterBoundaryCards(_rulesBoundaryProcess);
+      if (res && res.ok) _boundaryView = res.data;
+      else failure = gwApiErr(res, t('未知错误'));
+    } catch (e) { failure = gwApiErr(e, t('未知错误')); }
+  }
+  var processSelect = '<select class="gw-select" style="width:200px" ' + gwAction.on('change', 'rules.boundaryProcessChange') + '>' +
+    processes.map(function(p) {
+      return '<option value="' + escapeHtml(p.process_code) + '"' + (p.process_code === _rulesBoundaryProcess ? ' selected' : '') + '>' + escapeHtml(p.process_name || p.process_code) + '</option>';
+    }).join('') + '</select>';
+  var filters = [
+    processSelect,
+    '<input class="gw-input" id="bcKeyword" style="width:180px" placeholder="' + escapeHtml(t('搜索参数名称...')) + '" value="' + escapeHtml(_rulesBoundaryKeyword) + '" ' + gwAction.on('input', 'rules.boundaryKeywordInput') + '>',
+    '<label class="bc-check"><input type="checkbox"' + (_rulesBoundaryOnlyManipulable ? ' checked' : '') + ' ' + gwAction.on('change', 'rules.boundaryOnlyManipulable') + '> ' + t('只看可调参数') + '</label>'
+  ];
+  var body;
+  if (!processes.length) {
+    body = gwEmpty({ icon: 'shield', title: t('还没有工艺'), desc: t('先在工艺组态里建立工艺和参数，这里才会汇总它们的边界。') });
+  } else if (failure) {
+    body = gwEmpty({ icon: 'shield', title: t('参数边界读取失败'), desc: failure });
+  } else {
+    body = _bcBodyHtml();
+  }
+  el.innerHTML = '<div class="page-container flex-col h-full">' +
+    '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
+    '<div class="toolbar p-3 border-b">' + _rulesCenterTabBar() + '</div>' +
+    '<div class="p-3 border-b"><span class="card-subtitle" style="margin-top:0">' + t('每个参数一张卡，汇总它的安全范围、物理极值、约束规则、表达式约束、设备工作区和连线设计参数；这里只读，点「在哪里改」去对应的编辑器修改。') + '</span></div>' +
+    '<div class="p-4 border-b">' + gwToolbar({ filters: filters, actions: [], count: '' }) + '</div>' +
+    '<div id="bcBody" class="flex-1 overflow-auto bc-body" style="min-height:0">' + body + '</div>' +
+    '</div></div>';
+}
+
+// 外部入口：带着页签跳到规则与约束页（默认页签是「参数边界」；驾驶舱「待确认草稿规则」要落在约束规则列表，草稿在那里确认）
+window.openRulesCenterTab = function (tab) {
+  _rulesCenterTab = tab || 'boundary';
+  window._rulesCenterTabForced = true; // 页面状态记忆（B4）恢复上次页签时，不得盖掉这次明确指定的页签
+  switchPage('page-rules-center');
+};
+
+// 「在哪里改」：打开该来源**现有**的编辑器（不新建编辑能力，也不改写任何数据）
+async function _boundaryOpenEditor(editor) {
+  if (!editor) return;
+  if (editor.kind === 'field_dictionary') {
+    window._pgPendingFieldEdit = { processCode: _rulesBoundaryProcess, fieldCode: editor.field_code };
+    switchPage('page-process-graph');
+  } else if (editor.kind === 'graph_node') {
+    window._pgPendingSelectNodeId = editor.node_id || null;
+    switchPage('page-process-graph');
+  } else if (editor.kind === 'industrial_limit') {
+    _rulesCenterTab = 'industrial_limits';
+    await renderRulesCenter();
+    window.editIndustrialLimit(editor.param_code, editor.param_name, editor.min_value, editor.max_value, editor.unit || '');
+  } else if (editor.kind === 'constraint_rule') {
+    _rulesCenterTab = 'rules';
+    await renderRulesCenter();
+    window.showEditRuleModal(editor.rule_id);
+  } else if (editor.kind === 'expression_rule') {
+    _rulesCenterTab = 'expression_rules';
+    await renderRulesCenter();
+    window.showExpressionRuleModal(editor.rule_id);
+  }
+}
+
 // B4: 状态记忆
 window['getPageState_page-rules-center'] = function() {
   return {
     tab: _rulesCenterTab,
+    boundaryProcess: _rulesBoundaryProcess,
     rulesPage: _rulesPage,
     rulesFilter: _rulesFilter ? { keyword: _rulesFilter.keyword, rule_type: _rulesFilter.rule_type, priority_level: _rulesFilter.priority_level, enabled: _rulesFilter.enabled } : null,
     ilPage: _ilPage, ilKeyword: _ilKeyword
@@ -1597,7 +1849,10 @@ window['getPageState_page-rules-center'] = function() {
 };
 window['applyPageState_page-rules-center'] = function(s) {
   if (!s) return;
-  if (s.tab) _rulesCenterTab = s.tab;
+  var _tabForced = !!window._rulesCenterTabForced;
+  window._rulesCenterTabForced = false;
+  if (s.tab && !_tabForced) _rulesCenterTab = s.tab;
+  if (s.boundaryProcess) _rulesBoundaryProcess = s.boundaryProcess;
   if (s.rulesPage > 1) _rulesPage = s.rulesPage;
   if (s.rulesFilter && _rulesFilter) {
     if (s.rulesFilter.keyword) _rulesFilter.keyword = s.rulesFilter.keyword;
@@ -1642,6 +1897,17 @@ function _ilFilterKeywordInputHandler() {
 gwRegisterActions({
   // 规则列表 Tab 切换
   'rules.switchTab': function (key) { _rulesCenterTab = key; renderRulesCenter(); },
+
+  // V6.8 S6-1 参数边界（只读汇总；「在哪里改」打开各来源现有编辑器）
+  'rules.boundaryProcessChange': function (el) { _rulesBoundaryProcess = el.value; renderRulesCenter(); },
+  'rules.boundaryKeywordInput': function (el) { _rulesBoundaryKeyword = el.value; _bcRenderBody(); },
+  'rules.boundaryOnlyManipulable': function (el) { _rulesBoundaryOnlyManipulable = !!el.checked; _bcRenderBody(); },
+  'rules.boundaryEdit': function (idx) {
+    var item = _boundaryItemIndex[parseInt(idx, 10)];
+    if (!item) { showToast(t('记录已失效，请刷新后重试'), 'error'); return; }
+    _boundaryOpenEditor(item.editor);
+  },
+  'rules.boundaryEditField': function (fieldCode) { _boundaryOpenEditor({ kind: 'field_dictionary', field_code: String(fieldCode) }); },
 
   // 过滤条
   'rules.filterKeywordInput': _rulesFilterKeywordInputHandler,

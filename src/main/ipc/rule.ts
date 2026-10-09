@@ -30,6 +30,8 @@ import {
   RuleGovernanceError,
 } from '../../services/constraint-rule-governance-service';
 import { safeXlsxIngestionService, xlsxRowsToRecords } from '../../services/safe-xlsx-ingestion-service';
+import { parameterBoundaryCardService } from '../../services/parameter-boundary-card-service';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
 
 const RecommendationActionPackageSchema = z.object({
   recommendation_id: z.number().int().positive(),
@@ -255,6 +257,21 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   ipcMain.handle('rule:countDraftRules', () => {
     const ids = ruleRepository.liveDraftRuleIds();
     return ipcOk({ count: ids.length, live_draft_rule_ids: ids });
+  });
+
+  // V6.8 S6-1（R26）：「规则与约束 → 参数边界」页签的只读汇总。按参数把字段安全范围 / 物理极值 / 约束规则 /
+  // 表达式规则 / 节点物理约束 / 连线设计参数并排给出；只读、无写通道，不改任何读取方，编辑仍走各自原编辑器。
+  ipcMain.handle('rule:getParameterBoundaryCards', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({ process_code: z.string().trim().min(1).max(128) }).strict(), raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
+      return ipcOk(parameterBoundaryCardService.getCards(parsed.data.process_code));
+    } catch (error) {
+      const err = error as { code?: string; errorCode?: string; message?: string };
+      return ipcErr(err.code || err.errorCode || 'PARAMETER_BOUNDARY_CARDS_FAILED', err.message || '参数边界读取失败');
+    }
   });
 
   // 约束规则导出为 Excel（规则中心"📤 导出"按钮）

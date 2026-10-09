@@ -675,6 +675,22 @@ async function _pgInitGraph() {
   _pgCheckReturnBtn();
   await _pgConsumePendingTaskOverlay();
   await _pgConsumePendingConfigCheck();
+  await _pgConsumePendingFieldEdit();
+}
+
+// V6.8 S6-1：参数边界卡的「在哪里改」——打开既有的统一字段编辑器（字段字典里改安全范围 / 是否可调 / 单步最大调整量）。
+// 只读取字段清单并打开既有弹窗，不写任何数据；保存仍走原编辑器的原通道。
+async function _pgConsumePendingFieldEdit() {
+  var pending = window._pgPendingFieldEdit;
+  if (!pending) return;
+  window._pgPendingFieldEdit = null;
+  try {
+    var r = await window.api.dict.listFields(undefined, pending.processCode || undefined);
+    _pgDictFieldList = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
+    window.pgDictOpenFieldEditor(pending.fieldCode);
+  } catch (e) {
+    showToast(t('打开字段编辑器失败：') + gwApiErr(e, t('未知错误')), 'error');
+  }
 }
 
 // ── 数据加载与渲染 ──────────────────────────────────────────────────────────

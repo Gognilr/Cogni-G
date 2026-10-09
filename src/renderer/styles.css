@@ -3666,6 +3666,26 @@ html[lang="en"] .sidebar-brand-text {
    不可聚焦、不响应鼠标（pointer-events:none，无 hover），避免与可点页签混淆。 */
 .audit-tab-group-title { flex-shrink: 0; align-self: center; font-size: calc(10px * var(--font-scale)); font-weight: 600; letter-spacing: 0.08em; color: var(--text-muted); opacity: 0.85; padding: 2px 8px; margin-right: 4px; border-radius: 3px; background: var(--bg-secondary); cursor: default; user-select: none; pointer-events: none; white-space: nowrap; }
 .audit-tab-group-title[data-audit-group="config"] { margin-left: 14px; padding-left: 8px; border-left: 2px solid var(--border); border-radius: 0 3px 3px 0; }
+/* V6.8 S6-1：参数边界卡（规则与约束 → 参数边界）。一个参数一张卡，每行一项边界；颜色走现有变量。 */
+.bc-body { padding: 14px 16px; }
+.bc-summary { font-size: calc(12px * var(--font-scale)); color: var(--text-muted); margin-bottom: 10px; }
+.bc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 12px; align-items: start; }
+.bc-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; min-width: 0; }
+.bc-card--wide { margin-bottom: 12px; }
+.bc-section-title { font-size: calc(12px * var(--font-scale)); font-weight: 600; color: var(--text-secondary); margin: 16px 0 8px; }
+.bc-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; margin-bottom: 2px; border-bottom: 1px solid var(--border); }
+.bc-name { flex: 1 1 auto; min-width: 0; font-weight: 600; font-size: calc(13px * var(--font-scale)); }
+.bc-unit { flex-shrink: 0; font-size: calc(11px * var(--font-scale)); color: var(--text-muted); }
+.bc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 0; border-bottom: 1px dashed var(--border); font-size: calc(12px * var(--font-scale)); }
+.bc-row:last-child { border-bottom: none; }
+.bc-row--problem { background: color-mix(in srgb, var(--danger) 6%, transparent); }
+.bc-kind { flex: 0 0 8.5em; color: var(--text-secondary); }
+.bc-val { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; }
+.bc-tags { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.bc-source { flex: 0 1 10em; min-width: 0; color: var(--text-muted); }
+.bc-edit { margin-left: auto; flex-shrink: 0; }
+.bc-empty { padding: 8px 0; color: var(--text-muted); font-size: calc(12px * var(--font-scale)); }
+.bc-check { display: inline-flex; align-items: center; gap: 6px; font-size: calc(12px * var(--font-scale)); color: var(--text-secondary); cursor: pointer; }
 @keyframes fadeIn { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:translateY(0); } }
 .audit-pagination { display: flex; align-items: center; gap: 8px; padding: 12px 0 4px; border-top: 1px solid var(--border); margin-top: 8px; }
 .audit-page-info { font-size: calc(12px * var(--font-scale)); color: var(--text-muted); flex: 1; }

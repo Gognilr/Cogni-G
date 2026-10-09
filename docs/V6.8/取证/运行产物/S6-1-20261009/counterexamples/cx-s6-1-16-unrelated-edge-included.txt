@@ -1,0 +1,12 @@
+# cx-s6-1-16-unrelated-edge-included
+变异：与本工艺无关的连线也显示（或直接崩）
+文件：src/services/parameter-boundary-card-service.ts（含 tsc 重编译）
+改前[1]：if (!from && !to) continue; // 与本工艺没有关系的连线
+改后[1]：if (!from && !to) { /* kept */ }
+门 s6-1 退出码：1
+    ✓ ⓪ 真实种子库：每个工艺都能汇总，启用的全局规则出现在每个工艺的整体性边界里
+    ✗ 门执行 TypeError: Cannot read properties of undefined (reading 'node_id') |     at ParameterBoundaryCardService.getCards (E:\GitHub\Cogni-G\dist\services\parameter-boundary-card-service.js:262:69) |     at E:\GitHub\Cogni-G\test\v68-s6-1-boundary-card.js:119:28
+预期转红（任一）：① 连线设计参数 | 门执行 → 是
+sha256 src/services/parameter-boundary-card-service.ts 改前 85b2b0d3552b7fc7ae01b536cc5b6d1c0921443323114ab59a6cf6c32c6c2b9f / 还原后 85b2b0d3552b7fc7ae01b536cc5b6d1c0921443323114ab59a6cf6c32c6c2b9f
+sha256 dist/services/parameter-boundary-card-service.js 改前 ff5200c3c94e18b1fb9e907f244de7cf71e43348062510aba69dd0a3c2c9c83b / 还原后 ff5200c3c94e18b1fb9e907f244de7cf71e43348062510aba69dd0a3c2c9c83b
+restored_identical=yes

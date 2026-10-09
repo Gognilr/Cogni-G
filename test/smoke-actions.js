@@ -59,6 +59,9 @@ module.exports = {
     {
       desc: '创建规则 Modal 开/关',
       steps: [
+        // V6.8 S6-1：页面默认页签是「参数边界」，创建规则按钮在「按规则类型查看 → 约束规则」页签
+        { click: '[data-action="rules.switchTab"][data-action-args=\'["rules"]\']' },
+        { wait: 500 },
         { click: '[data-action="rules.showCreateModal"]' },
         { wait: 500 },
         { closeModal: true },

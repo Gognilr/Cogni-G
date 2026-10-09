@@ -963,7 +963,11 @@ gwRegisterActions({
     setTimeout(function () { if (typeof showCreateTaskModal === 'function') showCreateTaskModal(); }, 80);
   },
 
-  'dash.switchPage':          function (page) { switchPage(page); },
+  'dash.switchPage':          function (page) {
+    // V6.8 S6-1：规则与约束页默认开「参数边界」；待办里的「待确认草稿规则」要落在约束规则列表
+    if (page === 'page-rules-center' && typeof window.openRulesCenterTab === 'function') { window.openRulesCenterTab('rules'); return; }
+    switchPage(page);
+  },
   // V6.8 S3-4 复核 R1：受控档引擎卡上唯一的导航按钮
   'dash.openModelGovernance': function () { switchPage('page-ml-monitor'); },
   // V6.7 J64：能力就绪度详情（8 项三态）。此前那张卡是死代码，进不了 DOM。

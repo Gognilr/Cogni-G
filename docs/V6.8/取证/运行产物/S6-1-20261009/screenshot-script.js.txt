@@ -1,0 +1,72 @@
+// S6-1 亮色截图：Playwright + Electron，隔离 userData（空库首次建管理员），不碰任何真实数据。
+// 参数边界页签的数据：把门夹具库（test/v68-s6-1-boundary-card.js 的 installFixture）经真实服务汇总出的 view.json 注入为
+// window.api.rule.getParameterBoundaryCards 的返回，其余全部是真实渲染层 + 真实样式。
+// 用法：cd <仓库根> && env -u NODE_ENV node <本脚本> <输出目录> <view.json>
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const ROOT = process.cwd();
+const { _electron } = require(path.join(ROOT, 'node_modules', 'playwright'));
+const { fillInitFormAndSubmit } = require(path.join(ROOT, 'test', 'helpers', 'ui-first-login'));
+const OUT = process.argv[2];
+const VIEW = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+const ADMIN = { displayName: 'S6 截图管理员', username: 's6shotadmin', password: 'S6Shot@12345' };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-s6-1-shot-'));
+  let app = null;
+  const pageErrors = [];
+  try {
+    app = await _electron.launch({
+      executablePath: require(path.join(ROOT, 'node_modules', 'electron')),
+      args: ['--disable-gpu', '--no-sandbox', `--user-data-dir=${userData}`, '.'],
+      cwd: ROOT,
+      env: { ...process.env, GZT_SMOKE: '1', GZT_SMOKE_USERDATA: userData, NODE_ENV: '' },
+    });
+    const win = await app.firstWindow();
+    await win.setViewportSize({ width: 1440, height: 900 });
+    win.on('pageerror', (e) => pageErrors.push(String((e && e.stack) || e)));
+    win.on('dialog', (d) => d.dismiss().catch(() => {}));
+    await win.waitForSelector('#authInitForm', { state: 'visible', timeout: 60000 });
+    await fillInitFormAndSubmit(win, ADMIN, 'v68-s6-1-shot');
+    await win.waitForFunction(() => {
+      const hid = (n) => !n || getComputedStyle(n).display === 'none';
+      return hid(document.getElementById('authOverlay')) && hid(document.getElementById('startupOverlay'));
+    }, null, { timeout: 60000 });
+    await win.evaluate(() => { if (typeof window.setTheme === 'function') window.setTheme('light'); });
+    await win.evaluate((view) => {
+      window.api.graph.listProcesses = async () => ({ ok: true, data: [{ process_code: view.process_code, process_name: '门禁工艺' }] });
+      window.api.rule.getParameterBoundaryCards = async () => ({ ok: true, data: view });
+    }, VIEW);
+    // 默认页签（不预设 _rulesCenterTab）
+    await win.evaluate(() => window.switchPage('page-rules-center'));
+    await win.waitForSelector('#bcBody [data-bc-card]', { timeout: 30000 });
+    await wait(900);
+    const info = await win.evaluate(() => ({
+      theme: document.documentElement.getAttribute('data-theme'),
+      tab: window._rulesCenterTab,
+      tabs: Array.from(document.querySelectorAll('#page-rules-center .audit-tabs > *')).map((n) => n.textContent.trim()),
+      cards: document.querySelectorAll('#bcBody [data-bc-card]').length,
+    }));
+    console.log('boundary', JSON.stringify(info));
+    await win.screenshot({ path: path.join(OUT, 'rules-boundary-light-1440x900.png') });
+    // 窄窗口
+    await win.setViewportSize({ width: 1024, height: 720 });
+    await wait(500);
+    await win.screenshot({ path: path.join(OUT, 'rules-boundary-light-1024x720.png') });
+    await win.setViewportSize({ width: 1440, height: 900 });
+    // 「在哪里改」：字段字典编辑器（空库没有该字段，应给提示而不是卡死）→ 物理极值页签
+    await win.click('#bcBody [data-bc-type="physical_limit"] .bc-edit');
+    await wait(1200);
+    const afterEdit = await win.evaluate(() => ({ tab: window._rulesCenterTab, modal: !!document.querySelector('#globalModal, .modal-overlay'), active: document.querySelector('.page.active')?.id }));
+    console.log('afterEditLimit', JSON.stringify(afterEdit));
+    await win.screenshot({ path: path.join(OUT, 'rules-boundary-edit-limit-light-1440x900.png') });
+    console.log('pageErrors', pageErrors.length, pageErrors.slice(0, 3).join(' | '));
+  } finally {
+    if (app) await app.close().catch(() => {});
+    try { fs.rmSync(userData, { recursive: true, force: true }); } catch { /* 忽略 */ }
+  }
+})().catch((e) => { console.error(e); process.exit(1); });

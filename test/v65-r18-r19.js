@@ -467,7 +467,8 @@ async function runEvidenceLiveness(artifactDir, evidenceDir) {
 }
 
 async function assertRulesCenterEvidence(win, rule, evidence) {
-  await win.evaluate(() => switchPage('page-rules-center'));
+  // V6.8 S6-1：规则与约束页默认页签是「参数边界」；本断言看约束规则列表，先落到该页签
+  await win.evaluate(() => window.openRulesCenterTab('rules'));
   await win.waitForFunction(() => {
     const el = document.querySelector('#page-rules-center .data-table');
     return !!el && el.innerText.includes('当前驳回证据');
@@ -525,7 +526,7 @@ async function runEvidencePanel(artifactDir, evidenceDir) {
     assert.ok(sourceRecommendationCount > 0,
       `R21 夹具缺少触发时锚定来源数：${JSON.stringify(draft.rejection_evidence)}`);
 
-    await launched.win.evaluate(() => switchPage('page-rules-center'));
+    await launched.win.evaluate(() => window.openRulesCenterTab('rules'));
     await launched.win.waitForFunction(() => {
       const el = document.querySelector('#page-rules-center .data-table');
       return !!el && el.innerText.includes('当前驳回证据');
