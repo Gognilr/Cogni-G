@@ -317,6 +317,8 @@ export function registerRuleHandlers(ctx: IpcContext): void {
         hit_action: r.hit_action,
         rule_description: r.rule_description ?? '',
         enabled: r.enabled ? 1 : 0,
+        binding_form: r.binding_form ?? '',
+        binding_json: r.binding_json ?? '',
       }));
       const ws = XLSX.utils.json_to_sheet(rows);
       const wb = XLSX.utils.book_new();

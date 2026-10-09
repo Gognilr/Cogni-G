@@ -1,0 +1,316 @@
+[
+  {
+    "id": "cx-h18-01-classify-ignores-binding",
+    "files": [
+      "src/services/constraint-compiler-service.ts",
+      "dist/services/constraint-compiler-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "if (bindingForm !== null || bindingJson !== null) {",
+        "to": "if (false as boolean) {"
+      }
+    ],
+    "expectRed": [
+      "① 禁调",
+      "⑤ 编译集收入"
+    ],
+    "why": "分类忽略结构化绑定：三类规则仍按旧口径标不可编译，第二道不执行"
+  },
+  {
+    "id": "cx-h18-02-forbid-complete-not-enforced",
+    "files": [
+      "src/services/constraint-rule-binding.ts",
+      "dist/services/constraint-rule-binding.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "if (binding.max_change === null) {\n        violations.push",
+        "to": "if (false as boolean) {\n        violations.push"
+      }
+    ],
+    "expectRed": [
+      "① 禁调"
+    ],
+    "why": "完全禁调不再「出现即违规」"
+  },
+  {
+    "id": "cx-h18-03-decrease-never-limited",
+    "files": [
+      "src/services/constraint-rule-binding.ts",
+      "dist/services/constraint-rule-binding.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "const down = -delta > binding.max_change && binding.direction !== 'increase';",
+        "to": "const down = false as boolean;"
+      }
+    ],
+    "expectRed": [
+      "① 禁调"
+    ],
+    "why": "下调方向不再受限"
+  },
+  {
+    "id": "cx-h18-04-aggregate-lower-skipped",
+    "files": [
+      "src/services/constraint-rule-binding.ts",
+      "dist/services/constraint-rule-binding.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "if (binding.lower !== null && low < binding.lower)",
+        "to": "if (false as boolean && binding.lower !== null && low < binding.lower)"
+      }
+    ],
+    "expectRed": [
+      "② 聚合量"
+    ],
+    "why": "合计下限不校"
+  },
+  {
+    "id": "cx-h18-05-aggregate-upper-skipped",
+    "files": [
+      "src/services/constraint-rule-binding.ts",
+      "dist/services/constraint-rule-binding.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "if (binding.upper !== null && high > binding.upper)",
+        "to": "if (false as boolean && binding.upper !== null && high > binding.upper)"
+      }
+    ],
+    "expectRed": [
+      "② 聚合量"
+    ],
+    "why": "合计上限不校"
+  },
+  {
+    "id": "cx-h18-06-deviation-not-worst-case",
+    "files": [
+      "src/services/constraint-rule-binding.ts",
+      "dist/services/constraint-rule-binding.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "const worst = Math.max(Math.abs(a.lo - b.hi), Math.abs(a.hi - b.lo));",
+        "to": "const worst = Math.abs(a.lo - b.lo);"
+      }
+    ],
+    "expectRed": [
+      "③ 偏差限"
+    ],
+    "why": "偏差不按区间最坏情形算"
+  },
+  {
+    "id": "cx-h18-07-missing-current-passes",
+    "files": [
+      "src/services/constraint-rule-binding.ts",
+      "dist/services/constraint-rule-binding.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "if (!a || !b) return done('undetermined');",
+        "to": "if (!a || !b) return done('passed');"
+      }
+    ],
+    "expectRed": [
+      "③ 偏差限"
+    ],
+    "why": "缺当前值被当成通过（应记未判定）"
+  },
+  {
+    "id": "cx-h18-08-engine-skips-structured",
+    "files": [
+      "src/services/rule-engine-service.ts",
+      "dist/services/rule-engine-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": ".filter(index => index >= 0);",
+        "to": ".filter(index => false as boolean && index >= 0);"
+      }
+    ],
+    "expectRed": [
+      "① 禁调",
+      "⑥ 编译集"
+    ],
+    "why": "第二道不执行结构化规则"
+  },
+  {
+    "id": "cx-h18-09-engine-hard-not-blocking",
+    "files": [
+      "src/services/rule-engine-service.ts",
+      "dist/services/rule-engine-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "if (item.cls.hard) result.passed = false;\n            violations.push({\n              field_code: v.field_code,",
+        "to": "violations.push({\n              field_code: v.field_code,"
+      }
+    ],
+    "expectRed": [
+      "① 禁调"
+    ],
+    "why": "结构化硬规则违规不翻 passed"
+  },
+  {
+    "id": "cx-h18-10-candidate-ignores-structured",
+    "files": [
+      "src/services/constraint-compiler-service.ts",
+      "dist/services/constraint-compiler-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "if (outcome.state === 'violated') reasons.push(`STRUCTURED_RULE_VIOLATION",
+        "to": "if (false as boolean) reasons.push(`STRUCTURED_RULE_VIOLATION"
+      }
+    ],
+    "expectRed": [
+      "⑥ 编译集"
+    ],
+    "why": "evaluateCandidate 不再判结构化违规，与第二道不一致"
+  },
+  {
+    "id": "cx-h18-11-text-rule-silent",
+    "files": [
+      "src/services/constraint-compiler-service.ts",
+      "dist/services/constraint-compiler-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "warnings.push(`RULE_NOT_COMPILED:${ruleId}`);",
+        "to": ""
+      }
+    ],
+    "expectRed": [
+      "④ 旧纯文本"
+    ],
+    "why": "不可编译的旧文本规则不再挂警告（静默）"
+  },
+  {
+    "id": "cx-h18-12-migration-global-allowed",
+    "files": [
+      "src/main/migrations/v112.ts",
+      "dist/main/migrations/v112.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "\n        OR NEW.target_scope_type = 'global'))",
+        "to": "\n        OR 0))"
+      }
+    ],
+    "expectRed": [
+      "⑦ 迁移"
+    ],
+    "why": "触发器不再挡全局元规则带绑定"
+  },
+  {
+    "id": "cx-h18-13-governance-field-unchecked",
+    "files": [
+      "src/services/constraint-rule-governance-service.ts",
+      "dist/services/constraint-rule-governance-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "      assertBindingFieldsExist(db, bindingOf(parsed.data));\n      const saved",
+        "to": "      const saved"
+      }
+    ],
+    "expectRed": [
+      "⑧ 服务端校验"
+    ],
+    "why": "创建时不核对绑定参数是否在字典里"
+  },
+  {
+    "id": "cx-h18-14-governance-global-allowed",
+    "files": [
+      "src/services/constraint-rule-governance-service.ts",
+      "dist/services/constraint-rule-governance-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "if (value.target_scope_type === TargetScopeType.GLOBAL) {\n      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['binding_form']",
+        "to": "if (false as boolean) {\n      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['binding_form']"
+      }
+    ],
+    "expectRed": [
+      "⑧ 服务端校验"
+    ],
+    "why": "服务端放行全局规则带结构化约束"
+  },
+  {
+    "id": "cx-h18-15-broken-binding-skipped",
+    "files": [
+      "src/services/constraint-compiler-service.ts",
+      "dist/services/constraint-compiler-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "if (!parsedBinding.ok) return { kind: 'bound_invalid', ...common };",
+        "to": "if (!parsedBinding.ok) return { kind: 'skip' };"
+      }
+    ],
+    "expectRed": [
+      "⑨ 绑定损坏"
+    ],
+    "why": "损坏的绑定被当作规则不存在而放行（应 fail-closed）"
+  },
+  {
+    "id": "cx-h18-16-knowledge-bounds-per-end",
+    "file": "src/services/prompt-rendering-service.ts",
+    "edits": [
+      {
+        "from": "mapBoundPair(boundCtx.transform, r.target_scope_code, r.lower_bound, r.upper_bound)",
+        "to": "({ lo: r.lower_bound, hi: r.upper_bound })"
+      }
+    ],
+    "expectRed": [
+      "⑨ 绑定损坏"
+    ],
+    "why": "知识上下文规则界值不再走 mapBoundPair（回到未换算 / 未互换）"
+  },
+  {
+    "id": "cx-h18-17-chain-not-wired",
+    "file": "package.json",
+    "edits": [
+      {
+        "from": " && npm run test:v68-h18-structured-constraint-rules\"",
+        "to": "\""
+      }
+    ],
+    "expectRed": [
+      "⑩ 接线"
+    ],
+    "why": "新门未接 quality-gates-v68 链"
+  },
+  {
+    "id": "cx-h18-18-pack-binding-corrupt",
+    "file": "resources/industry-packs/fcc.cgpack",
+    "edits": [
+      {
+        "from": "\"binding_form\": \"forbidden\",",
+        "to": "\"binding_form\": \"weird\","
+      }
+    ],
+    "expectRed": [
+      "⑩ 接线"
+    ],
+    "why": "随包工艺包里的绑定形态非法"
+  }
+]

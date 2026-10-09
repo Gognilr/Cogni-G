@@ -263,7 +263,7 @@ app.whenReady().then(() => {
       assert.deepStrictEqual(coverage.inspectOutboundPolicyCoverage(taskId, outbound), []);
       const pkgJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
       const chain = pkgJson.scripts['test:quality-gates-v68'];
-      assert.ok(chain.trim().endsWith('npm run test:v68-h19-effective-bounds-disclosure'), '新门必须接在 test:quality-gates-v68 链尾');
+      assert.ok(chain.includes('npm run test:v68-h19-effective-bounds-disclosure'), '新门必须接在 test:quality-gates-v68 链上（H18 起其后还有更晚的门）');
       assert.ok(pkgJson.scripts['test:v68-h19-effective-bounds-disclosure'], '脚本未登记');
       for (const [name, body] of Object.entries(pkgJson.scripts)) assert.ok(body.length <= 8000, `${name} 脚本 ${body.length} 字符超过 8000 上限`);
     });

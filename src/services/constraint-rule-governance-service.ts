@@ -6,6 +6,7 @@ import { auditRepository } from '../repositories/audit-repository';
 import { ruleRepository } from '../repositories/rule-repository';
 import { HitAction, RuleType, TargetScopeType } from '../shared/enums';
 import type { ConstraintRule } from '../shared/types';
+import { BINDING_FORMS, bindingFields, canonicalBindingJson, parseBinding, type RuleBinding } from './constraint-rule-binding';
 
 const PREVIEW_TTL_MS = 10 * 60 * 1000;
 const MAX_IMPORT_ROWS = 1_000;
@@ -28,6 +29,9 @@ const ConstraintRuleShape = {
   hit_action: z.nativeEnum(HitAction),
   rule_description: z.string().max(4_000).nullable(),
   enabled: z.boolean(),
+  // V6.8 H18：结构化约束绑定。form 与 binding 同有同无；内容由 parseBinding 校验，库层再有触发器兜底。
+  binding_form: z.enum(BINDING_FORMS).nullable().optional(),
+  binding: z.record(z.string(), z.unknown()).nullable().optional(),
 } as const;
 
 export const ConstraintRuleMutationSchema = z.object(ConstraintRuleShape).strict().superRefine((value, ctx) => {
@@ -37,6 +41,17 @@ export const ConstraintRuleMutationSchema = z.object(ConstraintRuleShape).strict
       path: ['upper_bound'],
       message: '上限必须大于下限',
     });
+  }
+  const bindingForm = value.binding_form ?? null;
+  const bindingBody = value.binding ?? null;
+  if ((bindingForm === null) !== (bindingBody === null)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['binding'], message: '约束形态与内容必须同时提供或同时为空' });
+  } else if (bindingForm !== null) {
+    const parsedBinding = parseBinding(bindingForm, bindingBody);
+    if (!parsedBinding.ok) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['binding'], message: parsedBinding.errors.join('；') });
+    if (value.target_scope_type === TargetScopeType.GLOBAL) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['binding_form'], message: '全局规则由规则引擎内置判定，不能设置结构化约束' });
+    }
   }
   if (value.target_scope_type === TargetScopeType.GLOBAL && value.target_scope_code !== '*') {
     ctx.addIssue({
@@ -60,7 +75,10 @@ export const ConstraintRulePatchSchema = z.object({
   hit_action: ConstraintRuleShape.hit_action.optional(),
   rule_description: ConstraintRuleShape.rule_description.optional(),
   enabled: ConstraintRuleShape.enabled.optional(),
-}).strict().refine(value => Object.keys(value).length > 0, '至少提供一个待修改字段');
+  binding_form: ConstraintRuleShape.binding_form,
+  binding: ConstraintRuleShape.binding,
+}).strict().refine(value => Object.keys(value).length > 0, '至少提供一个待修改字段')
+  .refine(value => (value.binding_form === undefined) === (value.binding === undefined), '约束形态与内容必须一起修改');
 
 export interface ConstraintRuleImportError {
   row: number;
@@ -131,11 +149,57 @@ function booleanCell(value: unknown): boolean | undefined {
   return undefined;
 }
 
+/** 导入表里 binding_json 单元格：空 = 无绑定；非空须是 JSON 对象，否则给一个让 schema 拒绝的占位值。 */
+function bindingCell(value: unknown): Record<string, unknown> | null {
+  const text = stringCell(value);
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : ('__invalid__' as unknown as Record<string, unknown>);
+  } catch { return '__invalid__' as unknown as Record<string, unknown>; }
+}
+
 function issueMessage(error: z.ZodError): string {
   return error.issues.map(issue => {
     const field = issue.path.join('.') || 'row';
     return `${field}: ${issue.message}`;
   }).join('；');
+}
+
+type BindingInput = { binding_form?: ConstraintRule['binding_form']; binding?: Record<string, unknown> | null };
+
+/** 写库前：把 UI 给的 {形态, 内容对象} 规整成两列（规范化 JSON）；没有绑定则两列都为 null。 */
+function bindingColumns(input: BindingInput): { binding_form: ConstraintRule['binding_form']; binding_json: string | null } {
+  if (!input.binding_form || !input.binding) return { binding_form: null, binding_json: null };
+  const parsed = parseBinding(input.binding_form, input.binding);
+  if (!parsed.ok) throw new RuleGovernanceError('SCHEMA_VALIDATION_FAILED', parsed.errors.join('；'));
+  return { binding_form: input.binding_form, binding_json: canonicalBindingJson(parsed.binding) };
+}
+
+function withoutBindingObject<T extends BindingInput>(data: T): Omit<T, 'binding'> {
+  const { binding: _binding, ...rest } = data;
+  return rest;
+}
+
+/** 绑定里的参数必须都在字段字典里（服务端拒不存在的参数；是否属于某工艺由编译时按工艺判定）。 */
+function assertBindingFieldsExist(db: ReturnType<typeof getDatabase>, binding: RuleBinding | null): void {
+  if (!binding) return;
+  for (const code of bindingFields(binding)) {
+    if (!db.prepare('SELECT 1 FROM field_dictionary WHERE field_code = ? LIMIT 1').get(code)) {
+      throw new RuleGovernanceError('SCHEMA_VALIDATION_FAILED', '结构化约束里选择的参数不在字段字典中');
+    }
+  }
+}
+
+function bindingOf(input: BindingInput): RuleBinding | null {
+  if (!input.binding_form || !input.binding) return null;
+  const parsed = parseBinding(input.binding_form, input.binding);
+  return parsed.ok ? parsed.binding : null;
+}
+
+function existingBindingObject(before: ConstraintRule): Record<string, unknown> | null {
+  if (!before.binding_json) return null;
+  try { const value = JSON.parse(before.binding_json); return value && typeof value === 'object' ? value as Record<string, unknown> : null; } catch { return null; }
 }
 
 export class ConstraintRuleGovernanceService {
@@ -195,6 +259,8 @@ export class ConstraintRuleGovernanceService {
         hit_action: stringCell(raw.hit_action || 'block'),
         rule_description: nullableStringCell(raw.rule_description),
         enabled,
+        binding_form: nullableStringCell(raw.binding_form),
+        binding: bindingCell(raw.binding_json),
       };
       const parsed = ConstraintRuleMutationSchema.safeParse(candidate);
       if (!parsed.success) {
@@ -228,7 +294,11 @@ export class ConstraintRuleGovernanceService {
         });
         return;
       }
-      prepared.push({ row: rowNumber, rule: parsed.data as Omit<ConstraintRule, 'id'> });
+      try { assertBindingFieldsExist(getDatabase(), bindingOf(parsed.data)); } catch (error) {
+        errors.push({ row: rowNumber, code: parsed.data.rule_code, errorCode: 'SCHEMA_VALIDATION_FAILED', message: (error as Error).message });
+        return;
+      }
+      prepared.push({ row: rowNumber, rule: { ...withoutBindingObject(parsed.data), ...bindingColumns(parsed.data) } as Omit<ConstraintRule, 'id'> });
     });
 
     if (errors.length > 0) {
@@ -341,7 +411,8 @@ export class ConstraintRuleGovernanceService {
         'SELECT 1 FROM constraint_rules WHERE lower(rule_code)=lower(?) LIMIT 1',
       ).get(parsed.data.rule_code);
       if (duplicate) throw new RuleGovernanceError('DUPLICATE_RULE_CODE', '规则编码已存在');
-      const saved = ruleRepository.createConstraintRule(parsed.data as Omit<ConstraintRule, 'id'>);
+      assertBindingFieldsExist(db, bindingOf(parsed.data));
+      const saved = ruleRepository.createConstraintRule({ ...withoutBindingObject(parsed.data), ...bindingColumns(parsed.data) } as Omit<ConstraintRule, 'id'>);
       auditRepository.writeAuditLog({
         action_code: 'CONSTRAINT_RULE_CREATED',
         action_target_type: 'constraint_rule',
@@ -376,6 +447,8 @@ export class ConstraintRuleGovernanceService {
       hit_action: before.hit_action,
       rule_description: before.rule_description,
       enabled: Boolean(before.enabled),
+      binding_form: before.binding_form ?? null,
+      binding: existingBindingObject(before),
       ...parsedPatch.data,
     });
     if (!full.success) {
@@ -410,6 +483,8 @@ export class ConstraintRuleGovernanceService {
         hit_action: before.hit_action,
         rule_description: before.rule_description,
         enabled: Boolean(before.enabled),
+        binding_form: before.binding_form ?? null,
+        binding: existingBindingObject(before),
         ...parsedPatch.data,
       };
       const full = ConstraintRuleMutationSchema.safeParse(fullCandidate);
@@ -420,7 +495,10 @@ export class ConstraintRuleGovernanceService {
         'SELECT 1 FROM constraint_rules WHERE lower(rule_code)=lower(?) AND id<>? LIMIT 1',
       ).get(full.data.rule_code, ruleId);
       if (duplicate) throw new RuleGovernanceError('DUPLICATE_RULE_CODE', '规则编码已存在');
-      const saved = ruleRepository.updateConstraintRule(ruleId, parsedPatch.data as Partial<ConstraintRule>);
+      assertBindingFieldsExist(db, bindingOf(full.data));
+      const dbPatch: Record<string, unknown> = { ...withoutBindingObject(parsedPatch.data) };
+      if (parsedPatch.data.binding_form !== undefined) Object.assign(dbPatch, bindingColumns(parsedPatch.data));
+      const saved = ruleRepository.updateConstraintRule(ruleId, dbPatch as Partial<ConstraintRule>);
       if (!saved) throw new RuleGovernanceError('STATE_CONFLICT', '规则修改未生效');
       auditRepository.writeAuditLog({
         action_code: 'CONSTRAINT_RULE_UPDATED',

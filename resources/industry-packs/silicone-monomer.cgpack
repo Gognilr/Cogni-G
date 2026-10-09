@@ -3,7 +3,7 @@
     "pack_id": "builtin-silicone-monomer",
     "pack_name": "有机硅单体合成标准装置（预制模板）",
     "industry": "silicone_monomer",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "silicone_monomer",
@@ -897,7 +897,16 @@
         "upper_bound": 5,
         "priority_level": "high",
         "hit_action": "block",
-        "rule_description": "反应温度对 M2 选择性极敏感且过高易烧结结块，单次大幅阶跃风险高，超过 ±5℃ 须先走安全确认流程"
+        "rule_description": "反应温度对 M2 选择性极敏感且过高易烧结结块，单次大幅阶跃风险高，超过 ±5℃ 须先走安全确认流程",
+        "binding_form": "forbidden",
+        "binding": {
+          "form": "forbidden",
+          "fields": [
+            "si_reactor_temp"
+          ],
+          "max_change": 5,
+          "direction": "both"
+        }
       }
     ],
     "cycle_types": [
@@ -1456,5 +1465,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:b52b2c74310e646cdc22a9f5a222f469a60468f78a161f4e2454c426bf98d94f"
+  "sha256": "semantic-sha256:v1:pack.content:c41ce338edbc095148e9484dbcdff59fa0796d3a6abeaf7d96ebf203be06aeb1"
 }

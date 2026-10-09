@@ -3,7 +3,7 @@
     "pack_id": "builtin-ethylene",
     "pack_name": "乙烯裂解标准装置（预制模板）",
     "industry": "ethylene_cracking",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "ethylene",
@@ -997,7 +997,16 @@
         "upper_bound": 15,
         "priority_level": "high",
         "hit_action": "block",
-        "rule_description": "COT 单次大幅阶跃会引发炉管热应力骤变与产品分布剧烈波动，超过 ±15℃ 的单次调整须先走安全确认流程"
+        "rule_description": "COT 单次大幅阶跃会引发炉管热应力骤变与产品分布剧烈波动，超过 ±15℃ 的单次调整须先走安全确认流程",
+        "binding_form": "forbidden",
+        "binding": {
+          "form": "forbidden",
+          "fields": [
+            "ec_col_outlet_temp"
+          ],
+          "max_change": 15,
+          "direction": "both"
+        }
       }
     ],
     "cycle_types": [
@@ -1598,5 +1607,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:f7ff45aa92c7e78c8cf53b9adb970626d303f5132b448630402768df799ec0f6"
+  "sha256": "semantic-sha256:v1:pack.content:1986c9d38eb46f74695d335a648c5697c00ce02f93b1ae6cb8d02ec7f06cd43d"
 }

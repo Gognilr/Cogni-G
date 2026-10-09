@@ -25,6 +25,10 @@ export interface ConstraintRule {
   rule_description: string | null;
   enabled: boolean;
   source?: string | null;
+  /** V6.8 H18：结构化绑定形态（禁调 / 聚合量上下限 / 偏差限）；null = 旧的纯文本规则。 */
+  binding_form?: 'forbidden' | 'aggregate' | 'deviation' | null;
+  /** V6.8 H18：结构化绑定内容（规范化 JSON 文本）；与 binding_form 同有同无。 */
+  binding_json?: string | null;
   /** 自动驳回草稿的当前语料聚合；不落库，读取时从 recommendations 重新计算。 */
   rejection_evidence?: RejectionEvidence | null;
 }

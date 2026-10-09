@@ -3,7 +3,7 @@
     "pack_id": "builtin-sulfur-recovery",
     "pack_name": "硫磺回收 SRU 标准装置（预制模板）",
     "industry": "sulfur_recovery",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "sulfur_recovery",
@@ -700,7 +700,16 @@
         "upper_bound": 0.2,
         "priority_level": "high",
         "hit_action": "block",
-        "rule_description": "H₂S/SO₂ 比经配风精密控制，单次大幅阶跃将引发硫回收率骤降与尾气 SO₂ 超标，须先走安全确认流程"
+        "rule_description": "H₂S/SO₂ 比经配风精密控制，单次大幅阶跃将引发硫回收率骤降与尾气 SO₂ 超标，须先走安全确认流程",
+        "binding_form": "forbidden",
+        "binding": {
+          "form": "forbidden",
+          "fields": [
+            "sru_h2s_so2_ratio"
+          ],
+          "max_change": 0.2,
+          "direction": "both"
+        }
       }
     ],
     "cycle_types": [
@@ -1203,5 +1212,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:b9bc581c983b501aedb35dcf23b077847944ba21a1a175a5aa77a3c72c40d247"
+  "sha256": "semantic-sha256:v1:pack.content:3d6a63e5b6ce8a52101ff2e4f9b9bda05277447c84dc4d5b48413e32afb89d51"
 }

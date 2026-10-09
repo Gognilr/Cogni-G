@@ -19,6 +19,13 @@ import {
   type ConstraintSource,
   withConstraintSetHash,
 } from '../shared/contracts/constraint-set';
+import {
+  bindingFields,
+  canonicalBindingJson,
+  evaluateBinding,
+  parseBinding,
+  type RuleBinding,
+} from './constraint-rule-binding';
 
 type DB = Database.Database;
 type JsonScalar = string | number | boolean | null;
@@ -69,6 +76,9 @@ export interface ConstraintRuleInput {
   rule_description?: string | null;
   enabled?: number | boolean | null;
   process_code?: string | null;
+  /** V6.8 H18：结构化绑定（禁调 / 聚合量上下限 / 偏差限）；缺省或 null = 旧的纯文本规则。 */
+  binding_form?: string | null;
+  binding_json?: string | null;
 }
 
 export interface ConstraintExpressionRuleInput {
@@ -524,6 +534,7 @@ type ParsedTrigger = { ast: ExprNode | null; fields: string[]; error: string | n
 export type ScopedRuleClass =
   | { kind: 'skip' }
   | { kind: 'meta' | 'expression_invalid' | 'bound_invalid' | 'bounded'; hard: boolean; lower: number | null; upper: number | null; parsed: ParsedTrigger | null; fields: string[] }
+  | { kind: 'structured'; hard: boolean; lower: null; upper: null; parsed: null; fields: string[]; binding: RuleBinding }
   | { kind: 'uncompilable'; hard: boolean; lower: number | null; upper: number | null; parsed: ParsedTrigger | null; fields: string[]; code: string; reason: string };
 
 export function classifyScopedRule(rule: ConstraintRuleInput, processCode: string, fieldCodes: Set<string>, nodes: ConstraintGraphNodeInput[]): ScopedRuleClass {
@@ -537,6 +548,21 @@ export function classifyScopedRule(rule: ConstraintRuleInput, processCode: strin
   const common = { hard, lower, upper, parsed, fields: resolved.fields };
   if (parsed && !parsed.ast) return { kind: 'expression_invalid', ...common };
   if (resolved.meta) return { kind: 'meta', ...common };
+  // V6.8 H18：带结构化绑定的规则按绑定解释（禁调 / 聚合量上下限 / 偏差限），不再看规则类型与上下界；
+  // 作用域是否适用仍由 resolveRuleScope 决定（上面 skip 已处理）。没有绑定的旧文本规则走下面原有分类，仍标不可编译。
+  const bindingForm = asText(rule.binding_form);
+  const bindingJson = asText(rule.binding_json);
+  if (bindingForm !== null || bindingJson !== null) {
+    const parsedBinding = parseBinding(bindingForm, bindingJson);
+    // 绑定存在却无法解析：与上下界无效同口径 fail-closed（硬规则编译阻断、第二道拦截）。
+    if (!parsedBinding.ok) return { kind: 'bound_invalid', ...common };
+    const bound = bindingFields(parsedBinding.binding);
+    const unknownField = bound.find(code => !fieldCodes.has(code));
+    if (unknownField !== undefined) {
+      return { kind: 'uncompilable', ...common, fields: bound.filter(code => fieldCodes.has(code)), code: 'RULE_BINDING_FIELD_UNKNOWN', reason: '结构化约束绑定的参数不在本工艺的字段字典里，暂无法编入约束集' };
+    }
+    return { kind: 'structured', hard, lower: null, upper: null, parsed: null, fields: bound, binding: parsedBinding.binding };
+  }
   let notCompilable = resolved.uncompilable;
   if (!notCompilable && lower === null && upper === null) notCompilable = { code: 'RULE_NO_BOUNDS', reason: parsed?.ast ? '规则只有触发表达式、没有上下界，触发条件的违规语义未定义，暂无法编入约束集' : '规则没有数值上下界，触发条件是描述性文本，暂无法编入约束集' };
   if (!notCompilable && lower !== null && upper !== null && lower >= upper) return { kind: 'bound_invalid', ...common };
@@ -727,6 +753,11 @@ export class ConstraintCompilerService {
           constraints.push(makeConstraint({ kind, processCode, fields: cls.fields, source: ruleSource, operator: 'between', hard: ruleHard, status: ruleHard ? 'BLOCKED' : 'READY', lower, upper, metadata: baseMetadata, reason: '规则上下界无效' }));
           continue;
         }
+        if (cls.kind === 'structured') {
+          // H18：结构化绑定——收入约束集（不当取值边界、不并入 bounds）；判定走 evaluateBinding（evaluateCandidate 与第二道规则共用）。
+          constraints.push(makeConstraint({ kind, processCode, fields: cls.fields, source: ruleSource, operator: 'expression', hard: ruleHard, expression: null, metadata: { ...baseMetadata, binding_form: cls.binding.form, binding_json: canonicalBindingJson(cls.binding) } }));
+          continue;
+        }
         if (cls.kind === 'uncompilable') {
           // 不可编译：不静默丢弃——收录一条带原因的约束并给集合挂警告（集合降级为 DEGRADED），调用方据此如实披露。
           warnings.push(`RULE_NOT_COMPILED:${ruleId}`);
@@ -889,6 +920,17 @@ export class ConstraintCompilerService {
           try { if (!evaluateExprAst(expression, values)) reasons.push(`EXPRESSION_VIOLATION:${item.constraint_id}`); }
           catch { reasons.push(`EXPRESSION_EVALUATION_BLOCKED:${item.constraint_id}`); }
         }
+      } else if (typeof item.metadata.binding_form === 'string' && typeof item.metadata.binding_json === 'string') {
+        // V6.8 H18：规则的结构化绑定（禁调 / 聚合量上下限 / 偏差限）。候选值当作点值建议，当前值取基线；与第二道规则共用 evaluateBinding。
+        const parsedBinding = parseBinding(item.metadata.binding_form, item.metadata.binding_json);
+        if (!parsedBinding.ok) { reasons.push(`STRUCTURED_RULE_INVALID:${item.constraint_id}`); continue; }
+        const proposed: Record<string, { lo: number; hi: number }> = {};
+        for (const [fieldCode, value] of Object.entries(candidate)) if (finite(value)) proposed[fieldCode] = { lo: value, hi: value };
+        const outcome = evaluateBinding(parsedBinding.binding, { current: baselineValues, proposed });
+        if (outcome.state === 'not_applicable') continue;
+        checked.add(item.constraint_id);
+        if (outcome.state === 'violated') reasons.push(`STRUCTURED_RULE_VIOLATION:${item.constraint_id}`);
+        else if (outcome.state === 'undetermined') reasons.push(`STRUCTURED_RULE_VALUES_MISSING:${item.constraint_id}`);
       } else if (item.kind === 'MONOTONICITY') {
         checked.add(item.constraint_id);
         const sourceField = item.metadata.source_field;

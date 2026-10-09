@@ -3,7 +3,7 @@
     "pack_id": "builtin-fermentation",
     "pack_name": "大型工业发酵标准装置（预制模板）",
     "industry": "industrial_fermentation",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "fermentation",
@@ -906,7 +906,16 @@
         "upper_bound": 2,
         "priority_level": "high",
         "hit_action": "block",
-        "rule_description": "发酵温度对菌种代谢极敏感，单次大幅阶跃会冲击菌群活性与产物合成，超过 ±2℃ 须先走工艺确认流程"
+        "rule_description": "发酵温度对菌种代谢极敏感，单次大幅阶跃会冲击菌群活性与产物合成，超过 ±2℃ 须先走工艺确认流程",
+        "binding_form": "forbidden",
+        "binding": {
+          "form": "forbidden",
+          "fields": [
+            "ferm_temp"
+          ],
+          "max_change": 2,
+          "direction": "both"
+        }
       }
     ],
     "cycle_types": [
@@ -1445,5 +1454,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:3782fa64491e4923c18fb4100fab1c097389dbd18f05d2b60d5ffe2c6898f9e3"
+  "sha256": "semantic-sha256:v1:pack.content:930fd2ac7c9a5dca8dc28951fc44f567d3ab60a9444e3c804ab9d40c3214ec11"
 }

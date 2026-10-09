@@ -3,7 +3,7 @@
     "pack_id": "builtin-coal-gasification",
     "pack_name": "煤气化标准装置（预制模板）",
     "industry": "coal_gasification",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "coal_gasification",
@@ -986,7 +986,16 @@
         "upper_bound": 0.05,
         "priority_level": "high",
         "hit_action": "block",
-        "rule_description": "氧煤比单次大幅阶跃会引发炉温骤变、超温烧蚀或熄火风险，任何超过 ±0.05 的单次调整须先走安全确认流程"
+        "rule_description": "氧煤比单次大幅阶跃会引发炉温骤变、超温烧蚀或熄火风险，任何超过 ±0.05 的单次调整须先走安全确认流程",
+        "binding_form": "forbidden",
+        "binding": {
+          "form": "forbidden",
+          "fields": [
+            "cg_o2_coal_ratio"
+          ],
+          "max_change": 0.05,
+          "direction": "both"
+        }
       }
     ],
     "cycle_types": [
@@ -1577,5 +1586,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:14a1895d4e03a3009f47837972819ba7babb6c9decdd88bb26f5acc4591e5b77"
+  "sha256": "semantic-sha256:v1:pack.content:221c5689a8847273bb772797c3e4aedd68a931fe7a76dd859c322ea7831a8d14"
 }

@@ -296,6 +296,179 @@ window._populateScopeCodeSelect = function(scopeSelId, codeSelId, selectedCode, 
   if (typeof onChangeFn === 'function') onChangeFn();
 };
 
+// ══ V6.8 H18：结构化约束（禁止调整 / 合计上下限 / 偏差上限）编辑器 ══════════════════════════════
+// 选择优于输入：参数一律从字段字典勾选 / 下拉选择，不让人手敲编码；校验以服务端为准（parseBinding）。
+var _crBindingForms = [
+  { v: '', label: '不设置（只有文字说明，系统无法自动校核）' },
+  { v: 'forbidden', label: '禁止调整某些参数' },
+  { v: 'aggregate', label: '一组参数的合计 / 平均有上下限' },
+  { v: 'deviation', label: '设定值与实测值的偏差不得过大' },
+];
+
+function _crBindingMetricList() {
+  return (window._crScopeSources && window._crScopeSources.metric) || [];
+}
+function _crBindingFieldName(code) {
+  var hit = _crBindingMetricList().filter(function (f) { return f.code === code; })[0];
+  return (hit && hit.name) ? hit.name : t('某参数');
+}
+function _crBindingUnitOptions(selected) {
+  var units = [];
+  _crBindingMetricList().forEach(function (f) { if (f.unit && units.indexOf(f.unit) < 0) units.push(f.unit); });
+  if (selected && units.indexOf(selected) < 0) units.push(selected);
+  return '<option value="">' + t('（无单位）') + '</option>' + units.map(function (u) {
+    return '<option value="' + escapeHtml(u) + '"' + (u === selected ? ' selected' : '') + '>' + escapeHtml(u) + '</option>';
+  }).join('');
+}
+function _crBindingFieldChecks(prefix, kind, selected) {
+  var list = _crBindingMetricList();
+  if (!list.length) return '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('字段字典里还没有参数') + '</div>';
+  return '<div id="' + prefix + 'BindFields_' + kind + '" style="max-height:140px;overflow:auto;border:1px solid var(--border);border-radius:4px;padding:6px 8px">' +
+    list.map(function (f) {
+      var on = selected && selected.indexOf(f.code) >= 0;
+      return '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale));padding:2px 0">' +
+        '<input type="checkbox" value="' + escapeHtml(f.code) + '"' + (on ? ' checked' : '') + '>' +
+        '<span>' + escapeHtml(f.name || t('某参数')) + (f.unit ? ' <span style="color:var(--text-muted)">(' + escapeHtml(f.unit) + ')</span>' : '') + '</span></label>';
+    }).join('') + '</div>';
+}
+function _crBindingFieldSelect(id, selected) {
+  return '<select class="form-select" id="' + id + '"><option value="">' + t('— 请选择 —') + '</option>' +
+    _crBindingMetricList().map(function (f) {
+      return '<option value="' + escapeHtml(f.code) + '"' + (f.code === selected ? ' selected' : '') + '>' + escapeHtml(f.name || t('某参数')) + '</option>';
+    }).join('') + '</select>';
+}
+function _crNumAttr(v) { return (typeof v === 'number' && isFinite(v)) ? ' value="' + v + '"' : ''; }
+
+window._crBindingEditorHtml = function (prefix, binding) {
+  var b = binding || {};
+  var form = b.form || '';
+  var forbidden = form === 'forbidden' ? b : {};
+  var aggregate = form === 'aggregate' ? b : {};
+  var deviation = form === 'deviation' ? b : {};
+  var dir = forbidden.direction || 'both';
+  return '<div class="form-group" id="' + prefix + 'BindBox"><label class="form-label">' + t('结构化约束（可选）') + '</label>' +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' + t('设置后，系统能在方案校核中自动判断这条规则是否被违反；不设置则只作文字说明，校核时会提示「无法自动校核」。') + '</div>' +
+    '<select class="form-select" id="' + prefix + 'BindForm" ' + gwAction.on('change', 'rules.bindingFormChange', prefix) + '>' +
+      _crBindingForms.map(function (o) { return '<option value="' + o.v + '"' + (o.v === form ? ' selected' : '') + '>' + t(o.label) + '</option>'; }).join('') +
+    '</select>' +
+    // 禁止调整
+    '<div id="' + prefix + 'BindPanel_forbidden" style="display:none;margin-top:8px">' +
+      '<div class="form-label">' + t('禁止调整的参数') + '</div>' + _crBindingFieldChecks(prefix, 'forbidden', forbidden.fields) +
+      '<div class="form-row" style="margin-top:6px">' +
+        '<div class="form-group"><label class="form-label">' + t('允许的单次调整量（留空 = 完全禁止调整）') + '</label><input class="form-input" id="' + prefix + 'BindMaxChange" type="number" min="0" step="any"' + _crNumAttr(forbidden.max_change) + '></div>' +
+        '<div class="form-group"><label class="form-label">' + t('限制的方向') + '</label><select class="form-select" id="' + prefix + 'BindDirection">' +
+          '<option value="both"' + (dir === 'both' ? ' selected' : '') + '>' + t('上调和下调都限制') + '</option>' +
+          '<option value="increase"' + (dir === 'increase' ? ' selected' : '') + '>' + t('只限制上调') + '</option>' +
+          '<option value="decrease"' + (dir === 'decrease' ? ' selected' : '') + '>' + t('只限制下调') + '</option>' +
+        '</select></div>' +
+      '</div>' +
+    '</div>' +
+    // 合计上下限
+    '<div id="' + prefix + 'BindPanel_aggregate" style="display:none;margin-top:8px">' +
+      '<div class="form-label">' + t('参与合计的参数') + '</div>' + _crBindingFieldChecks(prefix, 'aggregate', aggregate.fields) +
+      '<div class="form-row" style="margin-top:6px">' +
+        '<div class="form-group"><label class="form-label">' + t('合计方式') + '</label><select class="form-select" id="' + prefix + 'BindMethod">' +
+          '<option value="sum"' + (aggregate.method !== 'mean' ? ' selected' : '') + '>' + t('求和') + '</option>' +
+          '<option value="mean"' + (aggregate.method === 'mean' ? ' selected' : '') + '>' + t('求平均') + '</option></select></div>' +
+        '<div class="form-group"><label class="form-label">' + t('单位') + '</label><select class="form-select" id="' + prefix + 'BindAggUnit">' + _crBindingUnitOptions(aggregate.unit) + '</select></div>' +
+      '</div>' +
+      '<div class="form-row">' +
+        '<div class="form-group"><label class="form-label">' + t('合计下限（可选）') + '</label><input class="form-input" id="' + prefix + 'BindAggLower" type="number" step="any"' + _crNumAttr(aggregate.lower) + '></div>' +
+        '<div class="form-group"><label class="form-label">' + t('合计上限（可选）') + '</label><input class="form-input" id="' + prefix + 'BindAggUpper" type="number" step="any"' + _crNumAttr(aggregate.upper) + '></div>' +
+      '</div>' +
+    '</div>' +
+    // 偏差上限
+    '<div id="' + prefix + 'BindPanel_deviation" style="display:none;margin-top:8px">' +
+      '<div class="form-row">' +
+        '<div class="form-group"><label class="form-label">' + t('设定值参数') + '</label>' + _crBindingFieldSelect(prefix + 'BindFieldA', deviation.field_a) + '</div>' +
+        '<div class="form-group"><label class="form-label">' + t('实测值参数') + '</label>' + _crBindingFieldSelect(prefix + 'BindFieldB', deviation.field_b) + '</div>' +
+      '</div>' +
+      '<div class="form-row">' +
+        '<div class="form-group"><label class="form-label">' + t('允许的最大偏差') + '</label><input class="form-input" id="' + prefix + 'BindMaxDev" type="number" min="0" step="any"' + _crNumAttr(deviation.max_deviation) + '></div>' +
+        '<div class="form-group"><label class="form-label">' + t('单位') + '</label><select class="form-select" id="' + prefix + 'BindDevUnit">' + _crBindingUnitOptions(deviation.unit) + '</select></div>' +
+      '</div>' +
+    '</div>' +
+  '</div>';
+};
+
+window._crBindingSyncPanels = function (prefix) {
+  var sel = document.getElementById(prefix + 'BindForm');
+  var form = sel ? sel.value : '';
+  ['forbidden', 'aggregate', 'deviation'].forEach(function (kind) {
+    var panel = document.getElementById(prefix + 'BindPanel_' + kind);
+    if (panel) panel.style.display = (kind === form) ? '' : 'none';
+  });
+};
+
+function _crBindingNum(id) {
+  var el = document.getElementById(id);
+  if (!el || el.value === '') return null;
+  var n = Number(el.value);
+  return isFinite(n) ? n : NaN;
+}
+function _crBindingChecked(prefix, kind) {
+  var box = document.getElementById(prefix + 'BindFields_' + kind);
+  if (!box) return [];
+  return Array.prototype.slice.call(box.querySelectorAll('input[type=checkbox]:checked')).map(function (el) { return el.value; });
+}
+
+// 读取编辑器内容 → { binding_form, binding }（未设置为 null/null）；客户端只做必填提示，合法性以服务端校验为准。
+window._crBindingRead = function (prefix) {
+  var sel = document.getElementById(prefix + 'BindForm');
+  var form = sel ? sel.value : '';
+  if (!form) return { binding_form: null, binding: null };
+  if (form === 'forbidden') {
+    var fields = _crBindingChecked(prefix, 'forbidden');
+    if (!fields.length) return { error: t('请至少勾选一个禁止调整的参数') };
+    var maxChange = _crBindingNum(prefix + 'BindMaxChange');
+    if (maxChange !== null && !(maxChange > 0)) return { error: t('允许的单次调整量必须大于 0，留空表示完全禁止调整') };
+    var dirEl = document.getElementById(prefix + 'BindDirection');
+    return { binding_form: 'forbidden', binding: { form: 'forbidden', fields: fields, max_change: maxChange, direction: maxChange === null ? 'both' : (dirEl ? dirEl.value : 'both') } };
+  }
+  if (form === 'aggregate') {
+    var aggFields = _crBindingChecked(prefix, 'aggregate');
+    if (!aggFields.length) return { error: t('请至少勾选一个参与合计的参数') };
+    var lower = _crBindingNum(prefix + 'BindAggLower');
+    var upper = _crBindingNum(prefix + 'BindAggUpper');
+    if (lower === null && upper === null) return { error: t('合计的上下限至少填一个') };
+    if (lower !== null && upper !== null && !(lower < upper)) return { error: t('合计上限必须大于下限') };
+    var methodEl = document.getElementById(prefix + 'BindMethod');
+    var unitEl = document.getElementById(prefix + 'BindAggUnit');
+    return { binding_form: 'aggregate', binding: { form: 'aggregate', fields: aggFields, method: methodEl ? methodEl.value : 'sum', lower: lower, upper: upper, unit: unitEl && unitEl.value ? unitEl.value : null } };
+  }
+  var a = (document.getElementById(prefix + 'BindFieldA') || {}).value;
+  var b = (document.getElementById(prefix + 'BindFieldB') || {}).value;
+  if (!a || !b) return { error: t('请选择设定值参数和实测值参数') };
+  if (a === b) return { error: t('设定值参数和实测值参数不能是同一个') };
+  var maxDev = _crBindingNum(prefix + 'BindMaxDev');
+  if (maxDev === null || !(maxDev > 0)) return { error: t('请填写大于 0 的最大偏差') };
+  var devUnitEl = document.getElementById(prefix + 'BindDevUnit');
+  return { binding_form: 'deviation', binding: { form: 'deviation', field_a: a, field_b: b, max_deviation: maxDev, unit: devUnitEl && devUnitEl.value ? devUnitEl.value : null } };
+};
+
+// 详情页：一句人话描述当前结构化约束（不露字段编码）
+window._crBindingSummary = function (rule) {
+  if (!rule || !rule.binding_form || !rule.binding_json) return '';
+  var b;
+  try { b = JSON.parse(rule.binding_json); } catch (e) { return ''; }
+  if (!b) return '';
+  var names = function (codes) { return (codes || []).map(_crBindingFieldName).join('、'); };
+  if (b.form === 'forbidden') {
+    if (b.max_change === null || b.max_change === undefined) return t('禁止调整：{names}', { names: names(b.fields) });
+    var dirText = b.direction === 'increase' ? t('上调') : b.direction === 'decrease' ? t('下调') : t('调整');
+    return t('{names} 单次{dir}不得超过 {n}', { names: names(b.fields), dir: dirText, n: b.max_change });
+  }
+  if (b.form === 'aggregate') {
+    var unit = b.unit || '';
+    var parts = [];
+    if (b.lower !== null && b.lower !== undefined) parts.push(t('不低于 {n}', { n: b.lower + unit }));
+    if (b.upper !== null && b.upper !== undefined) parts.push(t('不高于 {n}', { n: b.upper + unit }));
+    return t('{names} 的{method}', { names: names(b.fields), method: b.method === 'mean' ? t('平均') : t('合计') }) + parts.join('，');
+  }
+  if (b.form === 'deviation') return t('{a} 与 {b} 的偏差不得超过 {n}', { a: _crBindingFieldName(b.field_a), b: _crBindingFieldName(b.field_b), n: b.max_deviation + (b.unit || '') });
+  return '';
+};
+
 window.showCreateRuleModal = async function() {
   // 问题#11：加载作用域来源（区域/工段/字段/单元节点）+ 已有规则编码（自动生成用）
   var existingCodes = [];
@@ -351,10 +524,12 @@ window.showCreateRuleModal = async function() {
       '<div style="margin-top:6px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('表达式预览：') + '<code id="crExprPreview" style="color:var(--text-primary)">—</code></div>' +
       '<input type="hidden" id="crExpr">' +
     '</div>' +
+    _crBindingEditorHtml('cr', null) +
     '<div class="form-group"><label class="form-label">' + t('规则描述（可选）') + '</label><textarea class="form-textarea" id="crDesc" placeholder="' + t('描述规则含义') + '"></textarea></div>';
   showModal(t('创建约束规则'), body, '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" ' + gwAction('rules.createRule') + '>' + t('创建') + '</button>', true);
   _crUpdateScopeCodeOptions();
   _crToggleExprMode(); // #5②：按默认运算符（between）设置区间/单值框初始可见性
+  _crBindingSyncPanels('cr');
 };
 
 // 问题#11②：按作用域类型刷新「作用域编码」下拉
@@ -425,6 +600,8 @@ window.createRule = async function() {
   if (!code || !name) { showToast(t('请填写规则编码和名称'), 'error'); return; }
   var scopeCode = document.getElementById('crScopeCode').value.trim();
   if (!scopeCode) { showToast(t('请选择作用域编码'), 'error'); return; }
+  var bindingRead = _crBindingRead('cr');
+  if (bindingRead.error) { showToast(bindingRead.error, 'error'); return; }
   var data = {
     rule_code: code,
     rule_name: name,
@@ -437,7 +614,9 @@ window.createRule = async function() {
     priority_level: document.getElementById('crPriority').value,
     hit_action: document.getElementById('crAction').value,
     rule_description: document.getElementById('crDesc').value.trim() || null,
-    enabled: true
+    enabled: true,
+    binding_form: bindingRead.binding_form,
+    binding: bindingRead.binding
   };
   var token = await _rulesRequestAdminWriteToken(t('修改全局约束规则会影响规则引擎拦截，请二次验证'));
   if (!token) return;
@@ -464,6 +643,10 @@ window.viewRuleDetail = async function(ruleId) {
       '<div class="detail-item"><div class="label">' + t('下限') + '</div><div class="value">' + (rule.lower_bound !== null ? rule.lower_bound : '-') + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('上限') + '</div><div class="value">' + (rule.upper_bound !== null ? rule.upper_bound : '-') + '</div></div>' +
     '</div>';
+    await _loadScopeSources();
+    var bindingText = _crBindingSummary(rule);
+    body += '<div style="margin-top:12px;font-size:calc(12px * var(--font-scale))"><span style="color:var(--text-secondary)">' + t('结构化约束') + '：</span>' +
+      (bindingText ? escapeHtml(bindingText) : '<span style="color:var(--text-muted)">' + t('未设置（只有文字说明，校核时无法自动判断）') + '</span>') + '</div>';
     if (rule.rule_description) {
       body += '<div style="margin-top:12px;padding:10px;background:var(--bg-tertiary);border-radius:4px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(rule.rule_description) + '</div>';
     }
@@ -521,6 +704,7 @@ window.showEditRuleModal = async function(ruleId) {
       '<div class="form-group"><label class="form-label">' + t('上限') + '</label><input class="form-input" id="erUpper" type="number" value="' + (rule.upper_bound !== null ? rule.upper_bound : '') + '"></div>' +
     '</div>' +
     '<div class="form-group"><label class="form-label">' + t('触发表达式') + '</label><input class="form-input" id="erExpr" value="' + escapeHtml(rule.trigger_expression || '') + '"></div>' +
+    (rule.target_scope_type === 'global' ? '' : _crBindingEditorHtml('er', _crParseBinding(rule))) +
     '<div class="form-group"><label class="form-label">' + t('规则描述') + '</label><textarea class="form-textarea" id="erDesc">' + escapeHtml(rule.rule_description || '') + '</textarea></div>' +
     '<div class="form-group"><label class="form-label">' + t('状态') + '</label><div class="form-check"><input type="checkbox" id="erEnabled" ' + (rule.enabled ? 'checked' : '') + '><label>' + t('启用') + '</label></div></div>';
   showModal(t('编辑规则 — ') + escapeHtml(rule.rule_name), body,
@@ -528,9 +712,17 @@ window.showEditRuleModal = async function(ruleId) {
     '<button class="btn btn-primary" ' + gwAction('rules.saveEdit', ruleId) + '>' + t('保存') + '</button>');
   // 按当前作用域类型填充「编码（名称）」下拉并预选当前值
   _populateScopeCodeSelect('erScope', 'erScopeCode', rule.target_scope_code || '');
+  _crBindingSyncPanels('er');
 };
 
+function _crParseBinding(rule) {
+  if (!rule || !rule.binding_json) return null;
+  try { return JSON.parse(rule.binding_json); } catch (e) { return null; }
+}
+
 window.saveEditRule = async function(ruleId) {
+  var bindingRead = document.getElementById('erBindForm') ? _crBindingRead('er') : null;
+  if (bindingRead && bindingRead.error) { showToast(bindingRead.error, 'error'); return; }
   var data = {
     rule_code: document.getElementById('erCode').value.trim(),
     rule_name: document.getElementById('erName').value.trim(),
@@ -545,6 +737,7 @@ window.saveEditRule = async function(ruleId) {
     rule_description: document.getElementById('erDesc').value.trim() || null,
     enabled: document.getElementById('erEnabled').checked
   };
+  if (bindingRead) { data.binding_form = bindingRead.binding_form; data.binding = bindingRead.binding; }
   if (!data.rule_code || !data.rule_name) { showToast(t('请填写规则编码和名称'), 'error'); return; }
   var token = await _rulesRequestAdminWriteToken(t('修改全局约束规则会影响规则引擎拦截，请二次验证'));
   if (!token) return;
@@ -2078,6 +2271,7 @@ gwRegisterActions({
   // 编辑规则弹窗
   'rules.editScopeTypeChange': function () { _populateScopeCodeSelect('erScope', 'erScopeCode'); },
   'rules.saveEdit': function (id) { saveEditRule(id); },
+  'rules.bindingFormChange': function (prefix) { _crBindingSyncPanels(prefix); },
 
   // 表达式约束列表 + 弹窗
   'rules.exprShowModal': function (id, template) { showExpressionRuleModal(id, template); },

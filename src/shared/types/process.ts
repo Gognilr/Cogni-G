@@ -253,8 +253,8 @@ export interface RuleCheckResult {
     rule_description_en?: string;
     actual_value: number;
     limit_value: number;
-    /** H5：第二道规则的区间违规落在哪一端：lower=下端、upper=上端、range=区间自相矛盾、field=任务外字段、clamped=还原时被夹到安全边界、unrestored=数值未还原无法核对、unverifiable=还原失败无法核对。 */
-    range_end?: 'lower' | 'upper' | 'range' | 'field' | 'clamped' | 'unrestored' | 'unverifiable' | 'point';
+    /** H5：第二道规则的区间违规落在哪一端：lower=下端、upper=上端、range=区间自相矛盾、field=任务外字段、clamped=还原时被夹到安全边界、unrestored=数值未还原无法核对、unverifiable=还原失败无法核对、structured=违反约束规则的结构化绑定（禁调 / 合计上下限 / 偏差上限，H18）。 */
+    range_end?: 'lower' | 'upper' | 'range' | 'field' | 'clamped' | 'unrestored' | 'unverifiable' | 'point' | 'structured';
     /**
      * P1-4 埋点：该违规字段的约束是否已在 prompt 中"前置披露"（hard_constraints 块）。
      * 用于上线后验证"披露 → 拦截率下降"假设（ML 监控中心对比）。

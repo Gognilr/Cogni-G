@@ -8,6 +8,8 @@ import { readTaskNumericValues } from './task-field-values';
 import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 // H17：第二道规则与约束编译器共用同一套作用域解析与分类（classifyScopedRule），不另写一份。
 import { classifyScopedRule, readScopedRuleContext, type ScopedRuleClass } from './constraint-compiler-service';
+// H18：结构化绑定（禁调 / 聚合量上下限 / 偏差限）的判定与编译器 evaluateCandidate 共用同一实现。
+import { describeBinding, evaluateBinding, type BindingViolation } from './constraint-rule-binding';
 
 /** H17：已分类的约束规则（人话名 + 分类结果）。 */
 interface ScopedRuleItem { name: string; cls: Exclude<ScopedRuleClass, { kind: 'skip' }> }
@@ -358,6 +360,63 @@ export class RuleEngineService {
         }
       }
     }
+    // V6.8 H18：结构化绑定的约束规则（禁调 / 聚合量上下限 / 偏差限）——与编译器 evaluateCandidate 共用 evaluateBinding。
+    // 建议取所有可信条目的并集区间；当前值取任务实测值。判不出（缺当前值）记「未判定」，不计为通过。
+    const structuredUnresolved = new Set<number>();
+    const structuredIndexes = scoped.items.map((item, index) => (item.cls.kind === 'structured' ? index : -1)).filter(index => index >= 0);
+    if (structuredIndexes.length > 0) {
+      try {
+        const proposed: Record<string, { lo: number | null; hi: number | null }> = {};
+        for (const rec of restoredResult.recommendations) {
+          const tg = this.extractRecommendationTarget(taskId, rec, taskFields);
+          if (!tg || !tg.field_code || this.hasUntrustedValues(tg)) continue;
+          if (tg.lo === null && tg.hi === null) continue;
+          const prev = proposed[tg.field_code];
+          const lo = tg.lo ?? tg.hi;
+          const hi = tg.hi ?? tg.lo;
+          proposed[tg.field_code] = prev
+            ? { lo: Math.min(prev.lo as number, lo as number), hi: Math.max(prev.hi as number, hi as number) }
+            : { lo, hi };
+        }
+        const current = readTaskNumericValues(taskId);
+        for (const index of structuredIndexes) {
+          const item = scoped.items[index];
+          if (item.cls.kind !== 'structured') continue;
+          const outcome = evaluateBinding(item.cls.binding, { current, proposed });
+          if (outcome.state === 'not_applicable') continue;
+          if (outcome.state === 'undetermined') {
+            structuredUnresolved.add(index);
+            const first = outcome.missing[0];
+            violations.push({
+              field_code: first ?? item.cls.fields[0] ?? '',
+              violation_level: 'SOFT_WARNING',
+              rule_description: `约束规则「${item.name}」缺少 ${outcome.missing.map(code => scoped.fieldNames.get(code) ?? '某参数').join('、')} 的当前值，无法自动校核建议是否满足它，需人工确认`,
+              actual_value: 0,
+              limit_value: 0,
+              range_end: 'structured',
+            });
+            continue;
+          }
+          scopedEvaluated.add(index);
+          for (const v of outcome.violations) {
+            if (item.cls.hard) result.passed = false;
+            violations.push({
+              field_code: v.field_code,
+              violation_level: item.cls.hard ? 'HARD_VIOLATION' : 'SOFT_WARNING',
+              rule_description: this.describeStructuredViolation(item.name, item.cls.binding, v, current, scoped.fieldNames, item.cls.hard),
+              actual_value: v.value,
+              limit_value: v.limit ?? 0,
+              range_end: 'structured',
+            });
+          }
+        }
+      } catch (structuredErr) {
+        // 与其它约束规则读取失败同口径：无法确认建议是否满足结构化规则，不放行。
+        result.determinate = false;
+        scopedWarnings.push(`约束规则（结构化绑定）评估异常，无法确认建议是否满足这类规则：${(structuredErr as Error).message}`);
+      }
+    }
+
     // G1：通用「单次调整幅度」元规则——建议值相对当前值的调整幅度（占量程百分比）
     const metaEvalErrors: string[] = [];
     if (scaleup) {
@@ -403,8 +462,9 @@ export class RuleEngineService {
     result.summary = violations.length === 0 ? '全部通过' : `${violations.length}项违规`;
     const _secondWarnings = metaEvalErrors.concat(exprWarnings, scopedWarnings);
     // H17：作用域约束规则的覆盖——无法自动校核的规则（不可编译 / 表达式或上下界无效）计「未判定」，不计为通过。
-    const unresolvedNames = Array.from(new Set(scoped.items.filter(it => it.cls.kind === 'uncompilable' || it.cls.kind === 'expression_invalid' || it.cls.kind === 'bound_invalid').map(it => it.name)));
-    const unresolvedCount = scoped.items.filter(it => it.cls.kind === 'uncompilable' || it.cls.kind === 'expression_invalid' || it.cls.kind === 'bound_invalid').length;
+    const isUnresolved = (it: ScopedRuleItem, index: number): boolean => it.cls.kind === 'uncompilable' || it.cls.kind === 'expression_invalid' || it.cls.kind === 'bound_invalid' || structuredUnresolved.has(index);
+    const unresolvedNames = Array.from(new Set(scoped.items.filter((it, index) => isUnresolved(it, index)).map(it => it.name)));
+    const unresolvedCount = scoped.items.filter((it, index) => isUnresolved(it, index)).length;
     result.scoped_rule_coverage = { evaluated: scopedEvaluated.size, unresolved: unresolvedCount, unresolved_rule_names: unresolvedNames };
     if (unresolvedCount > 0) {
       _secondWarnings.push(`约束规则：已校核 ${scopedEvaluated.size} 项 / 未判定 ${unresolvedCount} 项（无法自动校核：${unresolvedNames.slice(0, 5).join('、')}${unresolvedNames.length > 5 ? ` 等 ${unresolvedNames.length} 条` : ''}；未判定项不计为通过）`);
@@ -914,6 +974,26 @@ export class RuleEngineService {
       }
     }
     return out;
+  }
+
+  /** V6.8 H18：结构化约束违规的人话说明（指名规则；不含字段编码）。 */
+  private describeStructuredViolation(
+    ruleName: string,
+    binding: Parameters<typeof describeBinding>[0],
+    v: BindingViolation,
+    current: Record<string, number>,
+    fieldNames: Map<string, string>,
+    hard: boolean,
+  ): string {
+    const label = (code: string): string => fieldNames.get(code) ?? '某参数';
+    const rule = hard ? `违反约束规则「${ruleName}」` : `超出约束规则「${ruleName}」的提示范围`;
+    switch (v.kind) {
+      case 'FORBIDDEN_PRESENT': return `${label(v.field_code)} 建议值${rule}：该参数禁止调整，建议里却对它给出了调整`;
+      case 'STEP_EXCEEDED': return `${label(v.field_code)} 建议区间端点(${v.value})相对当前值(${current[v.field_code]})的调整${rule}：单次调整不得超过 ${v.limit}`;
+      case 'AGGREGATE_BELOW': return `${rule}（${describeBinding(binding, code => fieldNames.get(code) ?? null)}）：按建议计算，结果可能低至 ${v.value}，低于下限 ${v.limit}`;
+      case 'AGGREGATE_ABOVE': return `${rule}（${describeBinding(binding, code => fieldNames.get(code) ?? null)}）：按建议计算，结果可能高达 ${v.value}，高于上限 ${v.limit}`;
+      default: return `${rule}（${describeBinding(binding, code => fieldNames.get(code) ?? null)}）：按建议计算，偏差最大可达 ${v.value}，超过上限 ${v.limit}`;
+    }
   }
 
   /** H9：还原标记表明区间数值不可信（还原失败 / 留在脱敏空间 / 被物理边界夹过）。G1 与表达式中点都不得用这些数值。 */

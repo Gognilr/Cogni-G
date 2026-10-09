@@ -24,6 +24,7 @@ const OUT_DIR = path.join(R, 'resources/industry-packs');
 // V6.7 J16：稳态判定关键字段的选取规则与演示包生成器共用同一实现，避免两处分家。
 const { applySteadyStateKeys } = require('./lib/steady-state-keys');
 const { applyFccLabMethods } = require('./lib/fcc-lab-methods');
+const { applyConstraintBindings } = require('./lib/constraint-bindings');
 
 // 约束规则数组 → 对象映射（与 BUILTIN 包同构）
 function rules(rows) {
@@ -3022,6 +3023,7 @@ function main() {
     if (pack.manifest.process_code === 'fcc') applyFccLabMethods(pack.payload);   // V6.8 S3-1：化验方法与重复性参考值
     dedupeMetricsByField(pack);
     applyDemoExpressionRule(pack);
+    applyConstraintBindings(file, pack.payload);   // V6.8 H18：禁调类约束规则的结构化绑定
     assertBootstrapTemplate(pack);
     const text = serializePack(pack);
     const dest = path.join(OUT_DIR, file);

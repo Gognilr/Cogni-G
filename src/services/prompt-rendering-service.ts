@@ -535,6 +535,7 @@ export class PromptRenderingService {
         rule_description: string | null; trigger_expression: string;
         hit_action: string; lower_bound: number | null; upper_bound: number | null;
         target_scope_type: string; target_scope_code: string;
+        binding_form?: string | null;
       }> = ruleRepository.listConstraintRules({ enabled: true });
 
       if (allRules.length > 0) {
@@ -572,18 +573,17 @@ export class PromptRenderingService {
           // 已应用的字段策略变换（与 physical_constraints 同一 transform）；取不到变换（屏蔽、
           // 非线性策略、作用域不是字段）就不写界值。此前原样拼 `[500, 540]` 出境，
           // 字段值做了仿射、界值却是明文，等于把真实量级一并交了出去（装机外发预览实测）。
-          const mapRuleBound = (code: string, raw: number | null): number | null | 'drop' => {
-            if (raw === null) return null;
-            if (!boundCtx) return raw;
-            const mapped = boundCtx.transform(code, raw);
-            return mapped === null ? 'drop' : mapped;
-          };
+          // V6.8 H18（H19 复核移交）：规则自身界值此前逐端各自变换、未做负斜率互换；现与有效边界同一变换 mapBoundPair
+          // （负斜率两端互换、任一端取不到干净变换整对剔除）。带结构化绑定的规则、以及禁调类规则的上下界是调整幅度
+          // 而不是取值边界，不能当取值做仿射变换，云端路径不写界值（本地路径沿用原样）。
           rulesText = scored.slice(0, 30).map(({ r }) => {
-            const lo = mapRuleBound(r.target_scope_code, r.lower_bound);
-            const hi = mapRuleBound(r.target_scope_code, r.upper_bound);
-            const bound = lo === 'drop' || hi === 'drop'
-              ? ''
-              : (lo !== null || hi !== null) ? ` [${lo ?? '-∞'}, ${hi ?? '+∞'}]` : '';
+            let bound = '';
+            if (!boundCtx) {
+              bound = (r.lower_bound !== null || r.upper_bound !== null) ? ` [${r.lower_bound ?? '-∞'}, ${r.upper_bound ?? '+∞'}]` : '';
+            } else if (!r.binding_form && r.rule_type !== 'forbidden_adjustment') {
+              const pair = mapBoundPair(boundCtx.transform, r.target_scope_code, r.lower_bound, r.upper_bound);
+              if (pair && (pair.lo !== null || pair.hi !== null)) bound = ` [${pair.lo ?? '-∞'}, ${pair.hi ?? '+∞'}]`;
+            }
             const desc = r.rule_description || r.trigger_expression || '';
             return `[${r.priority_level}|${r.rule_type}] ${r.target_scope_code}: ${desc}${bound} → ${r.hit_action}`;
           }).join('\n');

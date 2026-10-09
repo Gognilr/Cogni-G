@@ -39,6 +39,11 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.8 H18：v112 给约束规则表加结构化绑定两列（形态 / 内容）与两道校验触发器；
+      // 产物＝两列都在、两道触发器都在（只验一件，另一件没回补也会判通过）。
+      112: { drop: mig.V112_REVERSE_SQL,
+             check: "SELECT 1 WHERE (SELECT COUNT(*) FROM pragma_table_info('constraint_rules') WHERE name IN ('binding_form','binding_json'))=2"
+                    + " AND (SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('trg_constraint_rules_binding_insert','trg_constraint_rules_binding_update'))=2" },
       // V6.8 S4-2a：v111 建放大推演任务档案表 scaleup_deduction_tasks（放大倍数 / 映射快照 / 绝对放大依据只存本地）与两个索引；
       // 产物＝表在、task_id 引用 analysis_tasks、两个索引都在（只验一件，另一件没回补也会判通过）。
       111: { drop: mig.V111_REVERSE_SQL,

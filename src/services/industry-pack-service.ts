@@ -19,6 +19,7 @@ import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import type Database from 'better-sqlite3';
 import { invalidateQuantityMetadataCaches } from './quantity-cache-epoch';
 import { validateExprAst, type ExprNode } from './expression-ast';
+import { canonicalBindingJson, parseBinding } from './constraint-rule-binding';
 
 // ── 行业包格式类型 ──────────────────────────────────────────────────────────
 export interface PackManifest {
@@ -60,6 +61,9 @@ export interface PackConstraintRule {
   rule_code: string; rule_name: string; rule_type: string; target_scope_type: string;
   target_scope_code: string; trigger_expression: string; lower_bound: number | null;
   upper_bound: number | null; priority_level: string; hit_action: string; rule_description: string | null;
+  /** V6.8 H18：结构化绑定（禁调 / 聚合量上下限 / 偏差限）；缺省 = 旧的纯文本规则。包里存对象，导入时规整为 binding_json。 */
+  binding_form?: 'forbidden' | 'aggregate' | 'deviation' | null;
+  binding?: Record<string, unknown> | null;
 }
 export interface PackIndustrialLimit { param_code: string; param_name: string; min_value: number; max_value: number; unit: string | null; }
 /**
@@ -413,6 +417,13 @@ export function cloneWithProcessPrefix(pack: IndustryPack, newProcessCode: strin
   (p.constraint_rules || []).forEach(r => {
     r.rule_code = pfReq(r.rule_code);
     if (SCOPE_PREFIXED.has(r.target_scope_type)) r.target_scope_code = pfReq(r.target_scope_code);
+    // H18：结构化绑定里的参数都来自本包字段字典，克隆时与字典同步前缀，否则新工艺下指向不存在的字段。
+    if (r.binding && typeof r.binding === 'object') {
+      const b = r.binding as Record<string, unknown>;
+      if (Array.isArray(b.fields)) b.fields = b.fields.map(code => pfReq(String(code)));
+      if (typeof b.field_a === 'string') b.field_a = pfReq(b.field_a);
+      if (typeof b.field_b === 'string') b.field_b = pfReq(b.field_b);
+    }
   });
   // D2：表达式约束的 process_code 整体替换；expr_json 里引用的每个 field.code 都来自
   // 本包 field_dictionary（AST 里没有跨包字段的合法用例），故一律前缀重写——遗漏这一步会
@@ -608,15 +619,22 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
       if (onlyIfEmpty && tableCount(db, 'constraint_rules') > 0) { s.skipped += p.constraint_rules.length; }
       else for (const r of p.constraint_rules) {
         const exists = db.prepare('SELECT 1 FROM constraint_rules WHERE rule_code = ?').get(r.rule_code);
-        const vals = [r.rule_name, r.rule_type, r.target_scope_type, r.target_scope_code, r.trigger_expression, r.lower_bound ?? null, r.upper_bound ?? null, r.priority_level || 'medium', r.hit_action || 'warn', r.rule_description ?? null, packId];
+        // H18：结构化绑定先过唯一的 parseBinding；包里写坏的绑定不导入该条绑定（规则本身仍按纯文本规则导入，仍计未判定），不让整包失败。
+        let bindingForm: string | null = null;
+        let bindingJson: string | null = null;
+        if (r.binding_form && r.binding && r.target_scope_type !== 'global') {
+          const parsedBinding = parseBinding(r.binding_form, r.binding);
+          if (parsedBinding.ok) { bindingForm = parsedBinding.binding.form; bindingJson = canonicalBindingJson(parsedBinding.binding); }
+        }
+        const vals = [r.rule_name, r.rule_type, r.target_scope_type, r.target_scope_code, r.trigger_expression, r.lower_bound ?? null, r.upper_bound ?? null, r.priority_level || 'medium', r.hit_action || 'warn', r.rule_description ?? null, packId, bindingForm, bindingJson];
         if (exists) {
           if (strategy === 'overwrite') {
-            db.prepare(`UPDATE constraint_rules SET rule_name=?, rule_type=?, target_scope_type=?, target_scope_code=?, trigger_expression=?, lower_bound=?, upper_bound=?, priority_level=?, hit_action=?, rule_description=?, pack_id=? WHERE rule_code=?`)
+            db.prepare(`UPDATE constraint_rules SET rule_name=?, rule_type=?, target_scope_type=?, target_scope_code=?, trigger_expression=?, lower_bound=?, upper_bound=?, priority_level=?, hit_action=?, rule_description=?, pack_id=?, binding_form=?, binding_json=? WHERE rule_code=?`)
               .run(...vals, r.rule_code);
             s.overwritten++;
           } else { s.skipped++; }
         } else {
-          db.prepare(`INSERT INTO constraint_rules (rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, pack_id, rule_code, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`)
+          db.prepare(`INSERT INTO constraint_rules (rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, pack_id, binding_form, binding_json, rule_code, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`)
             .run(...vals, r.rule_code);
           s.inserted++;
         }
@@ -985,15 +1003,20 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
   // 约束规则按 target_scope_type 分别映射工艺：metric→字段、stage→工段定义、area→区域定义、unit→节点位号。
   const constraint_rules: PackConstraintRule[] = (pc
     ? q<any>(
-        `SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description
+        `SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, binding_form, binding_json
            FROM constraint_rules
           WHERE (target_scope_type='metric' AND target_scope_code IN (SELECT field_code FROM field_dictionary WHERE process_code=?))
              OR (target_scope_type='stage'  AND target_scope_code IN (SELECT stage_code FROM cp_graph_stage_defs WHERE process_code=?))
              OR (target_scope_type='area'   AND target_scope_code IN (SELECT area_code  FROM cp_graph_area_defs  WHERE process_code=?))
              OR (target_scope_type='unit'   AND target_scope_code IN (SELECT node_code  FROM cp_graph_nodes WHERE process_code=? AND node_code IS NOT NULL))
           ORDER BY rule_code`, pc, pc, pc, pc)
-    : q<any>('SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description FROM constraint_rules ORDER BY rule_code'))
-    .map(r => ({ rule_code: r.rule_code, rule_name: r.rule_name, rule_type: r.rule_type, target_scope_type: r.target_scope_type, target_scope_code: r.target_scope_code, trigger_expression: r.trigger_expression, lower_bound: r.lower_bound ?? null, upper_bound: r.upper_bound ?? null, priority_level: r.priority_level, hit_action: r.hit_action, rule_description: r.rule_description ?? null }));
+    : q<any>('SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, binding_form, binding_json FROM constraint_rules ORDER BY rule_code'))
+    .map(r => {
+      const out: PackConstraintRule = { rule_code: r.rule_code, rule_name: r.rule_name, rule_type: r.rule_type, target_scope_type: r.target_scope_type, target_scope_code: r.target_scope_code, trigger_expression: r.trigger_expression, lower_bound: r.lower_bound ?? null, upper_bound: r.upper_bound ?? null, priority_level: r.priority_level, hit_action: r.hit_action, rule_description: r.rule_description ?? null };
+      // H18：带结构化绑定的规则导出绑定（无绑定则不出现这两个键，旧包形态不变）。
+      if (r.binding_form && r.binding_json) { try { out.binding_form = r.binding_form; out.binding = JSON.parse(r.binding_json); } catch { /* 库里坏 JSON：不导出绑定 */ } }
+      return out;
+    });
   // D2：表达式约束（process_code 是本表自带列，不必像 constraint_rules 那样经 field_dictionary 派生）。
   const expression_rules: PackExpressionRule[] = (pc
     ? q<any>('SELECT name, process_code, expr_json, severity, enabled FROM expression_rules WHERE process_code=? ORDER BY id', pc)
@@ -1402,6 +1425,10 @@ export const BUILTIN_NEEDLE_COKE_PACK: IndustryPack = {
       target_scope_type: r[3] as string, target_scope_code: r[4] as string, trigger_expression: r[5] as string,
       lower_bound: r[6] as number | null, upper_bound: r[7] as number | null,
       priority_level: r[8] as string, hit_action: r[9] as string, rule_description: r[10] as string,
+      // V6.8 H18：禁调规则的结构化绑定（与 resources/industry-packs/needle-coke-demo.cgpack 同步；改一处必须改另一处）。
+      ...(r[0] === 'RULE-FORBIDDEN-CALC-TEMP-STEP'
+        ? { binding_form: 'forbidden' as const, binding: { form: 'forbidden', fields: ['calcination_temp'], max_change: 20, direction: 'both' } }
+        : {}),
     })),
     // D2：表达式约束示例（跨字段关系 AST，enabled=0——只做样板，不参与真实拦截）。
     // 与 src/main/db-seeds-demo.ts 的 seedExpressionRuleDemos 使用完全相同的 4 条定义

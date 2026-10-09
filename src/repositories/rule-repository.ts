@@ -9,6 +9,7 @@ const RULE_UPDATABLE_COLS: Record<string, Set<string>> = {
   constraint_rules: new Set([
     'rule_code', 'rule_name', 'rule_type', 'target_scope_type', 'target_scope_code',
     'trigger_expression', 'lower_bound', 'upper_bound', 'priority_level', 'hit_action', 'rule_description', 'enabled', 'source',
+    'binding_form', 'binding_json',
   ]),
   expert_experiences: new Set([
     'enabled', 'experience_title', 'experience_body', 'recommended_action',
@@ -83,11 +84,12 @@ export class RuleRepository {
     const db = getDatabase();
     const result = db.prepare(`
       INSERT INTO constraint_rules (rule_code, rule_name, rule_type, target_scope_type, target_scope_code,
-        trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, enabled)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, enabled, binding_form, binding_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(data.rule_code, data.rule_name, data.rule_type, data.target_scope_type, data.target_scope_code,
       data.trigger_expression, data.lower_bound ?? null, data.upper_bound ?? null,
-      data.priority_level, data.hit_action, data.rule_description ?? null, data.enabled ? 1 : 0);
+      data.priority_level, data.hit_action, data.rule_description ?? null, data.enabled ? 1 : 0,
+      data.binding_form ?? null, data.binding_json ?? null);
     return db.prepare('SELECT * FROM constraint_rules WHERE id = ?').get(result.lastInsertRowid) as ConstraintRule;
   }
 

@@ -3,7 +3,7 @@
     "pack_id": "builtin-air-separation",
     "pack_name": "空分装置 ASU 标准装置（预制模板）",
     "industry": "air_separation",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "air_separation",
@@ -939,7 +939,16 @@
         "upper_bound": 0.05,
         "priority_level": "high",
         "hit_action": "block",
-        "rule_description": "下塔压力单次大幅阶跃会扰动全塔物料/热平衡与主冷温差，影响主冷安全，超过 ±0.05MPa 须先走安全确认流程"
+        "rule_description": "下塔压力单次大幅阶跃会扰动全塔物料/热平衡与主冷温差，影响主冷安全，超过 ±0.05MPa 须先走安全确认流程",
+        "binding_form": "forbidden",
+        "binding": {
+          "form": "forbidden",
+          "fields": [
+            "asu_lower_col_pressure"
+          ],
+          "max_change": 0.05,
+          "direction": "both"
+        }
       }
     ],
     "cycle_types": [
@@ -1500,5 +1509,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:3747ab7a3d3f1b6889a5a4d22f0d8da173b93eb134d58608682e985c0cdf6f31"
+  "sha256": "semantic-sha256:v1:pack.content:fd95b5fbda3c48f390397f33c5612e3b080f59bbfe0fd9fa9ee915587e24e82a"
 }
