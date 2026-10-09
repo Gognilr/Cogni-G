@@ -1,0 +1,22 @@
+# cx-h12-26-driftstatus-preload-reexposed
+变异：ml:driftStatus 的 preload 出口被重新暴露（悬空 preload 回潮）
+文件：src/main/preload.ts
+改前[1]：    // V6.8 S5-1（R-C）：驾驶舱取数已撤，ml:driftStatus 的 preload 出口退役；主进程 handler 与服务保留（backend-only）。
+改后[1]：    driftStatus: (context: unknown, processCode?: string) => ipcRenderer.invoke('ml:driftStatus', context, processCode),
+门 js 退出码：1
+    ✓ 基线：生产模式经 bridge 调各端点，请求上岗版本 V1 并通过版本核对；重型端点先预检版本能否加载
+    ✓ ① 训练候选之后，生产模式经 bridge 调各端点：仍按上岗版本 V1，整份回应与候选之前逐值一致（机理发现拟合工艺数据池，仅校验版本，见下条）
+    ✓ ② 指定候选版本（直连）得到候选结果：与「最近一次训练」入口一致，且不同于上岗版本
+    ✓ ①b 机理发现：生产模式带上岗版本（先预检），拟合数据仍是工艺数据池——结果与不带版本的直连一致，只多回报服务版本
+    ✓ ⑤ 旧调用不变：开发模式不带版本、不预检
+    ✓ ⑦ 生产模式没有上岗模型 → 各调用面 fail-closed 拒用（与 /predict 同口径），且根本不打到侧车；开发模式不受影响
+    ✓ ⑤b 反算异步链：submit 带上岗版本并预检；status / cancel 带上岗版本但不预检（每秒轮询不加额外往返）；状态随版本
+    ✓ ④ 旧侧车（忽略版本参数、不回报 served_training_run_id）：bridge 各方法拒用，不把别的版本的结果当上岗版本的
+    ✓ ③a 上岗版本目录不存在（被挪走）→ bridge 各方法 MlLoadedModelMismatch，不带任何结果、不回退到最近一次训练；还原后恢复
+    ✓ ③b V1 已加载并缓存之后才篡改工件 → bridge 各方法拒用（侧车 409 VERSION_INTEGRITY_FAILED），不回退；还原后恢复
+    ✗ ⑧ ml:driftStatus 的 preload 出口已按 R-C 退役（驾驶舱取数已撤，H12 复核）：preload 不再暴露，主进程 handler 与 bridge 服务仍在并走版本入口，已登记 backend-only
+      AssertionError [ERR_ASSERTION]: preload 不应再暴露 ml:driftStatus
+  v68-h12-versioned-endpoints: 10 通过，1 失败
+预期转红（任一）：⑧ ml:driftStatus 的 preload 出口已按 R-C 退役 → 是
+sha256 src/main/preload.ts 改前 6c8b233f32b4e2f9b3135ce6fcadd2b90128b630082421dbead1525d0576af7d / 还原后 6c8b233f32b4e2f9b3135ce6fcadd2b90128b630082421dbead1525d0576af7d
+restored_identical=yes

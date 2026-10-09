@@ -638,6 +638,58 @@ export class MLBridgeService {
   }
 
   /**
+   * V6.8 H12：其余推断端点（漂移 / 反算 / 主动采样 / 机理发现 / 模型卡证据）的版本解析。
+   * 显式给了版本就用它；否则生产模式取上岗模型的 training_run_id（开发 / 演示模式 → undefined，行为与 H12 之前一致；
+   * 生产模式无上岗模型 → MlLoadedModelMismatchError（fail-closed））。上岗模型没有训练身份 → MlLoadedModelMismatchError。
+   * verifyLoadable：先问侧车该版本能否加载（重型端点用；每秒轮询的 status / cancel 不做，端点自己 fail-closed）。
+   */
+  private async resolveEndpointVersion(processCode: string | undefined, explicit?: unknown, verifyLoadable = false): Promise<string | undefined> {
+    const given = typeof explicit === 'string' ? explicit.trim() : '';
+    if (given) return given;
+    const pc = String(processCode || '').trim();
+    if (!pc || !isProductionMode()) return undefined;
+    const eligibility = resolveActiveQualifiedModel(pc);
+    // R1 复核：生产模式没有上岗模型 → 与 /predict 同口径 fail-closed。不带版本去取「最近一次训练」，
+    // 等于拿未上岗的权重给正式分析出数。
+    if (!eligibility.eligible) {
+      throw new MlLoadedModelMismatchError(`工艺 ${pc} 没有可用于生产的已上岗模型（${eligibility.reasonCode}），本次不使用本地模型`);
+    }
+    const wanted = String(eligibility.model.training_run_id || '').trim();
+    if (!wanted) {
+      throw new MlLoadedModelMismatchError(`上岗模型没有训练身份（工艺 ${pc}），侧车无法指名加载其版本，本次不使用本地模型`);
+    }
+    if (verifyLoadable) await this.requireVersionLoadable(pc, wanted);
+    return wanted;
+  }
+
+  /**
+   * V6.8 H12：带版本调用侧车端点并核对回报版本（与 callVersionedPredict 同口径）。
+   * 请求了版本而侧车回 409 ML_VERSION_UNAVAILABLE / 回报的 served_training_run_id 对不上（含旧侧车不回报）
+   * → MlLoadedModelMismatchError（fail-closed，绝不回退到最近一次训练）。没请求版本 → 原样调用。
+   */
+  private async callVersionedEndpoint<T>(
+    path: string, payload: Record<string, unknown>, timeoutMs: number | undefined,
+    trainingRunId: string | undefined, processCode: string | undefined,
+  ): Promise<T> {
+    if (!trainingRunId) return this.callMLService<T>(path, payload, timeoutMs);
+    let output: T;
+    try {
+      output = await this.callMLService<T>(path, { ...payload, training_run_id: trainingRunId }, timeoutMs);
+    } catch (error) {
+      if (/ML_VERSION_UNAVAILABLE/.test(String((error as Error)?.message || ''))) {
+        throw this.versionUnavailableError(error, processCode || '', trainingRunId);
+      }
+      throw error;
+    }
+    const served = String((output as { served_training_run_id?: unknown } | null)?.served_training_run_id ?? '').trim();
+    if (served !== trainingRunId) {
+      throw new MlLoadedModelMismatchError(
+        `侧车返回的结果不是请求的模型版本（工艺 ${processCode || '未知'}，请求 ${trainingRunId}，实际 ${served || '未声明'}），本次不使用本地模型`);
+    }
+    return output;
+  }
+
+  /**
    * H10：问侧车「这个版本你能不能加载」（同时预热侧车的版本缓存）。侧车回 409 ML_VERSION_UNAVAILABLE、
    * 回应对不上请求的版本、或根本取不到（旧侧车没有该端点 / 不可达）→ 一律 MlLoadedModelMismatchError。
    */
@@ -784,7 +836,8 @@ export class MLBridgeService {
     suggestions?: Array<{ optimizer_generated: true; combo: Record<string, number>; score: number; predicted_value: number | null; interval_width: number | null; gp_mean: number | null; gp_std: number | null; interval_validation?: { passed: boolean; checks: Array<Record<string, unknown>> } }>;
     acquisition_used?: string; fallback_reason?: string | null; target?: string | null; available_targets?: string[]; n_candidates?: number; adjustable?: string[]; note?: string; error?: string; code?: string; constraint_blocked?: boolean; constraint_reason?: string;
   }> {
-    return this.callMLService('/suggest_sampling', payload);
+    const runId = await this.resolveEndpointVersion(payload.process_code, (payload as { training_run_id?: unknown }).training_run_id, true);
+    return this.callVersionedEndpoint('/suggest_sampling', payload as unknown as Record<string, unknown>, undefined, runId, payload.process_code);
   }
 
   /**
@@ -801,7 +854,9 @@ export class MLBridgeService {
     // 页面选的是 A 工艺、跑的却是默认工艺的数据池（Z1 ML 普查发现）。
     const payload: Record<string, unknown> = { target, inputs };
     if (processCode) payload.process_code = processCode;
-    return this.callMLService('/discover_correlations', payload);
+    // V6.8 H12：生产模式带上岗版本——侧车先做同一套版本加载与信任校验（机理发现本身拟合工艺数据池）。
+    const runId = await this.resolveEndpointVersion(processCode, undefined, true);
+    return this.callVersionedEndpoint('/discover_correlations', payload, undefined, runId, processCode);
   }
 
   /** R14 ⑤：当前工艺数据池各字段的有效数值条数（与机理发现门控同口径），供下拉只列有数据的字段。 */
@@ -1048,7 +1103,8 @@ export class MLBridgeService {
     }>;
     error?: string;
   }> {
-    return this.callMLService('/reverse_infer', payload, 120000);
+    const runId = await this.resolveEndpointVersion(payload.process_code, (payload as { training_run_id?: unknown }).training_run_id, true);
+    return this.callVersionedEndpoint('/reverse_infer', payload as unknown as Record<string, unknown>, 120000, runId, payload.process_code);
   }
 
   /**
@@ -1058,7 +1114,9 @@ export class MLBridgeService {
   async reverseInferSubmit(payload: Record<string, unknown>): Promise<{
     ok: boolean; job_id?: string; status?: string; error?: string; errorCode?: string;
   }> {
-    return this.callMLService('/reverse_infer_submit', payload, 8000);
+    const pc = typeof payload['process_code'] === 'string' ? payload['process_code'] : undefined;
+    const runId = await this.resolveEndpointVersion(pc, payload['training_run_id'], true);
+    return this.callVersionedEndpoint('/reverse_infer_submit', payload, 8000, runId, pc);
   }
 
   /**
@@ -1078,14 +1136,16 @@ export class MLBridgeService {
     error?: string;
     errorCode?: string;
   }> {
-    return this.callMLService('/reverse_infer_status', { process_code: processCode }, 8000);
+    const runId = await this.resolveEndpointVersion(processCode);   // 反算任务状态随版本引擎存活：必须问提交时的那一版
+    return this.callVersionedEndpoint('/reverse_infer_status', { process_code: processCode }, 8000, runId, processCode);
   }
 
   /**
    * #24：请求中断当前反算（下一次进度回调时退栈）。
    */
   async reverseInferCancel(processCode?: string): Promise<{ ok: boolean; status?: string }> {
-    return this.callMLService('/reverse_infer_cancel', { process_code: processCode }, 8000);
+    const runId = await this.resolveEndpointVersion(processCode);
+    return this.callVersionedEndpoint('/reverse_infer_cancel', { process_code: processCode }, 8000, runId, processCode);
   }
 
   /**
@@ -1103,7 +1163,8 @@ export class MLBridgeService {
   }> {
     // 必须按工艺路由：训练参考分布存于各工艺引擎的 training_ref_stats，缺省 process_code 会恒取默认工艺
     // （needle_coke）参考分布，非默认工艺任务的漂移结论将错误（与 trainingVersions/getVersionSnapshot 同理）
-    return this.callMLService('/drift_status', processCode ? { context, process_code: processCode } : { context }, 10000);
+    const runId = await this.resolveEndpointVersion(processCode, undefined, true);   // V6.8 H12：生产模式用上岗版本的参考分布
+    return this.callVersionedEndpoint('/drift_status', processCode ? { context, process_code: processCode } : { context }, 10000, runId, processCode);
   }
 
   /**
@@ -1371,7 +1432,9 @@ export class MLBridgeService {
 
   /** K4：训练期固化的模型卡评估证据（无样本 ID / 无原始特征）。 */
   async getModelCardEvidence(processCode?: string): Promise<Record<string, unknown>> {
-    return this.callMLService('/model_card_evidence', processCode ? { process_code: processCode } : {}, 5000);
+    // V6.8 H12：生产模式读上岗版本训练时固化的证据，而不是「最近一次训练」的（可能是候选）
+    const runId = await this.resolveEndpointVersion(processCode, undefined, true);
+    return this.callVersionedEndpoint('/model_card_evidence', processCode ? { process_code: processCode } : {}, 5000, runId, processCode);
   }
 
   /**

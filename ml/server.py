@@ -203,6 +203,31 @@ def _versioned_bundle(process_code: str, run_id):
         return entry
 
 
+def _version_entry_or_none(process_code: str, payload):
+    """V6.8 H12：其余推断端点的版本入口。请求体带 training_run_id（非 null）→ 与 /predict 同一套加载与信任校验
+    （_versioned_bundle → TrainingEngine.load_version），失败抛 ModelVersionUnavailable → HTTP 409，绝不回退；
+    缺省或 null → 返回 None，调用方沿用「最近一次训练」的现行为。"""
+    requested = payload.get('training_run_id') if isinstance(payload, dict) else None
+    if requested is None:
+        return None
+    return _versioned_bundle(process_code, requested)
+
+
+def _version_reverse_engine(entry):
+    """版本引擎束上的反算引擎（惰性建，随缓存条目存活；反算任务状态因此按版本隔离，不会串到别的版本）。"""
+    with _version_cache_lock:
+        if entry.get('reverse') is None:
+            entry['reverse'] = ReverseInferenceEngine(entry['engine'])
+        return entry['reverse']
+
+
+def _stamp_served_version(result, entry, training_engine):
+    """回传实际服务的版本身份（与 /predict 同口径）：主进程据此核对「请求版本 = 服务版本」。"""
+    if isinstance(result, dict):
+        result['served_training_run_id'] = (entry['engine'] if entry is not None else training_engine)._loaded_training_run_id
+    return result
+
+
 def _health_payload(training_engine: TrainingEngine) -> dict:
     """只读服务生命周期快照；不得触发依赖导入或模型加载。
 
@@ -621,27 +646,42 @@ class MLHandler(BaseHTTPRequestHandler):
                 )
 
             elif self.path == '/reverse_infer':
-                result = _re.infer(payload)
+                # V6.8 H12：带 training_run_id → 用该版本的权重反算（不可加载即 409，不回退）；不带 → 最近一次训练
+                _ve = _version_entry_or_none(_pc, payload)
+                _rv = _version_reverse_engine(_ve) if _ve is not None else _re
+                result = _stamp_served_version(_rv.infer(payload), _ve, _te)
 
             elif self.path == '/reverse_infer_submit':
-                # #24：异步反算——提交后立即返回 job_id，真正计算在后台线程跑
-                result = _re.submit(payload)
+                # #24：异步反算——提交后立即返回 job_id，真正计算在后台线程跑（H12：可按版本）
+                _ve = _version_entry_or_none(_pc, payload)
+                _rv = _version_reverse_engine(_ve) if _ve is not None else _re
+                result = _stamp_served_version(_rv.submit(payload), _ve, _te)
 
             elif self.path == '/reverse_infer_status':
-                # #24：轮询反算任务状态（进度 / 完成结果 / 错误）
-                result = _re.get_job()
+                # #24：轮询反算任务状态（进度 / 完成结果 / 错误）（H12：按版本的任务状态随版本引擎存活）
+                _ve = _version_entry_or_none(_pc, payload)
+                _rv = _version_reverse_engine(_ve) if _ve is not None else _re
+                result = _stamp_served_version(_rv.get_job(), _ve, _te)
 
             elif self.path == '/reverse_infer_cancel':
                 # #24：请求中断当前反算
-                result = _re.cancel_job()
+                _ve = _version_entry_or_none(_pc, payload)
+                _rv = _version_reverse_engine(_ve) if _ve is not None else _re
+                result = _stamp_served_version(_rv.cancel_job(), _ve, _te)
 
             elif self.path == '/suggest_sampling':
                 # P5-4/G4：主动采样建议（LHS 候选 + GP(EI/纯探索) 或 区间宽+OOD 评分 + 物理极限过滤）
-                result = _suggest_sampling_handler(_te, payload)
+                # V6.8 H12：带 training_run_id → 用该版本的模型与训练期中位数评分
+                _ve = _version_entry_or_none(_pc, payload)
+                result = _stamp_served_version(
+                    _suggest_sampling_handler(_ve['engine'] if _ve is not None else _te, payload), _ve, _te)
 
             elif self.path == '/discover_correlations':
                 # G5：符号回归机理发现（SINDy，特征库 + LASSO/BIC 稀疏拟合 + 可读工程公式）
-                result = _discover_correlations_handler(_te, payload)
+                # V6.8 H12：机理发现拟合的是工艺**数据池**（不含模型权重，版本目录也不存数据池）。带 training_run_id 时
+                # 只做同一套加载与信任校验（版本不可加载 → 409，不回退），并回报服务版本；拟合数据仍取工艺数据池。
+                _ve = _version_entry_or_none(_pc, payload)
+                result = _stamp_served_version(_discover_correlations_handler(_te, payload), _ve, _te)
 
             elif self.path == '/data_pool_columns':
                 # R14 ⑤：当前工艺数据池各字段的有效数值条数（机理发现下拉只列有数据的字段），只读
@@ -650,7 +690,11 @@ class MLHandler(BaseHTTPRequestHandler):
             elif self.path == '/drift_status':
                 context = payload.get('context', payload)
                 # W3-6：可选 error_stream = 按时间序的绝对误差数组（实时误差漂移检测）
-                result  = _te.compute_drift_status(context, error_stream=payload.get('error_stream'))
+                # V6.8 H12：带 training_run_id → 用该版本训练期固化的参考分布 / 误差漂移结论
+                _ve = _version_entry_or_none(_pc, payload)
+                result  = _stamp_served_version(
+                    (_ve['engine'] if _ve is not None else _te).compute_drift_status(
+                        context, error_stream=payload.get('error_stream')), _ve, _te)
 
             elif self.path == '/training_versions':
                 result = {'ok': True, 'versions': _te.get_versions()}
@@ -687,7 +731,10 @@ class MLHandler(BaseHTTPRequestHandler):
 
             elif self.path == '/model_card_evidence':
                 # K4：仅返回训练时已固化的脱敏 OOF 评估工件；绝不以当前数据临时重算。
-                result = _te.get_model_card_evidence()
+                # V6.8 H12：带 training_run_id → 读该版本训练时固化的证据（meta 内），不是最近一次训练的
+                _ve = _version_entry_or_none(_pc, payload)
+                result = _stamp_served_version(
+                    (_ve['engine'] if _ve is not None else _te).get_model_card_evidence(), _ve, _te)
 
             elif self.path == '/dag_analysis':
                 # 接收 {col_names: [...], data: [[...], ...]}

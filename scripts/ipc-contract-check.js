@@ -58,6 +58,30 @@ const RETIRED_PRELOAD_HANDLER_CHANNELS = Object.freeze([
 
 const BACKEND_ONLY_ALLOWLIST = Object.freeze([
   {
+    channel: 'graph:getStats',
+    reason: 'V6.8 S5-1 (R-C): dashboard data fetch removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.',
+    owner: 'V6.8-S5-1',
+    reviewDate: '2026-12-31',
+  },
+  {
+    channel: 'ml:driftStatus',
+    reason: 'V6.8 S5-1 (R-C): dashboard data fetch removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.',
+    owner: 'V6.8-S5-1',
+    reviewDate: '2026-12-31',
+  },
+  {
+    channel: 'lineage:getModeStats',
+    reason: 'V6.8 S5-1 (R-C): dashboard data fetch removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.',
+    owner: 'V6.8-S5-1',
+    reviewDate: '2026-12-31',
+  },
+  {
+    channel: 'dpo:judgeAndStore',
+    reason: 'V6.8 S5-3 (R-C): decision-page DPO judge button removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.',
+    owner: 'V6.8-S5-3',
+    reviewDate: '2026-12-31',
+  },
+  {
     channel: 'ml:modelCardEvidence',
     reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
     owner: 'V6.8-S2-3',

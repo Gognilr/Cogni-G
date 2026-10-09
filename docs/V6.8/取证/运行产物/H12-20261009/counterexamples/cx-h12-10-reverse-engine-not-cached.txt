@@ -1,0 +1,10 @@
+# cx-h12-10-reverse-engine-not-cached
+变异：版本反算引擎不随缓存条目存活：任务状态每次都丢
+文件：ml/server.py
+改前[1]：        if entry.get('reverse') is None:⏎            entry['reverse'] = ReverseInferenceEngine(entry['engine'])⏎        return entry['reverse']
+改后[1]：        return ReverseInferenceEngine(entry['engine'])
+门 py 退出码：1
+  AssertionError: {'ok': True, 'status': 'idle', 'served_training_run_id': 'run-v1'}
+预期转红（任一）：idle → 是
+sha256 ml/server.py 改前 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40 / 还原后 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40
+restored_identical=yes

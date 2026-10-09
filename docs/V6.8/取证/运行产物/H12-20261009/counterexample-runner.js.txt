@@ -1,0 +1,184 @@
+// H12 变异反例执行器：改源码 →（TS 则编译）→ 跑新门（Python 单测 + Electron 门）→ 记录红在哪条 → 逐字节还原 →（TS 则再编译）→ 校验源文件与 dist 均还原。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀]
+// 写法沿用 H10 / S3-5 的执行器：锚点里的换行按目标文件行尾自适配；每个变异只在一次运行内存在，跑完立刻还原。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const PYTHON = path.join(ROOT, 'ml', '.venv', 'Scripts', 'python.exe');
+
+const SERVER = 'ml/server.py';
+const BRIDGE = ['src/services/ml-bridge-service.ts', 'dist/services/ml-bridge-service.js'];
+const RV_ENG = '                _rv = _version_reverse_engine(_ve) if _ve is not None else _re\n';
+
+const MUTATIONS = [
+  // ── 侧车端（Python）──
+  { id: 'cx-h12-01-version-key-ignored', file: SERVER, gates: ['py'],
+    edits: [{ from: "    if requested is None:\n        return None\n    return _versioned_bundle(process_code, requested)", to: '    return None' }],
+    expectRed: ['训练候选之后'], why: '各端点的版本入口忽略 training_run_id：全部退回「最近一次训练」，候选训练后上岗版本结果被顶掉' },
+  { id: 'cx-h12-02-drift-ignores-version', file: SERVER, gates: ['py'],
+    edits: [{ from: "(_ve['engine'] if _ve is not None else _te).compute_drift_status(", to: '_te.compute_drift_status(' }],
+    expectRed: ['训练候选之后'], why: '/drift_status 带了版本仍用最近一次训练的参考分布' },
+  { id: 'cx-h12-03-reverse-infer-ignores-version', file: SERVER, gates: ['py'],
+    edits: [{ from: RV_ENG + '                result = _stamp_served_version(_rv.infer(payload), _ve, _te)', to: '                _rv = _re\n                result = _stamp_served_version(_rv.infer(payload), _ve, _te)' }],
+    expectRed: ['训练候选之后'], why: '/reverse_infer 带了版本仍用最近一次训练的权重反算' },
+  { id: 'cx-h12-04-suggest-sampling-ignores-version', file: SERVER, gates: ['py'],
+    edits: [{ from: "_suggest_sampling_handler(_ve['engine'] if _ve is not None else _te, payload)", to: '_suggest_sampling_handler(_te, payload)' }],
+    expectRed: ['训练候选之后'], why: '/suggest_sampling 带了版本仍用最近一次训练的模型评分' },
+  { id: 'cx-h12-05-model-card-ignores-version', file: SERVER, gates: ['py'],
+    edits: [{ from: "(_ve['engine'] if _ve is not None else _te).get_model_card_evidence()", to: '_te.get_model_card_evidence()' }],
+    expectRed: ['训练候选之后'], why: '/model_card_evidence 带了版本仍读最近一次训练固化的证据' },
+  { id: 'cx-h12-06-discover-skips-version-check', file: SERVER, gates: ['py'],
+    edits: [{ from: "                _ve = _version_entry_or_none(_pc, payload)\n                result = _stamp_served_version(_discover_correlations_handler(_te, payload), _ve, _te)", to: "                _ve = None\n                result = _stamp_served_version(_discover_correlations_handler(_te, payload), _ve, _te)" }],
+    expectRed: ['机理发现带版本'], why: '/discover_correlations 不做版本加载与信任校验：不存在 / 被篡改的版本照样出结果' },
+  { id: 'cx-h12-07-served-version-not-reported', file: SERVER, gates: ['py'],
+    edits: [{ from: "    if isinstance(result, dict):\n        result['served_training_run_id'] = (entry", to: "    if isinstance(result, dict) and False:\n        result['served_training_run_id'] = (entry" }],
+    expectRed: ['/drift_status'], why: '其余端点不回报实际服务的版本：主进程无法核对「请求版本 = 服务版本」' },
+  { id: 'cx-h12-08-reverse-status-ignores-version', file: SERVER, gates: ['py'],
+    edits: [{ from: RV_ENG + '                result = _stamp_served_version(_rv.get_job(), _ve, _te)', to: '                _rv = _re\n                result = _stamp_served_version(_rv.get_job(), _ve, _te)' }],
+    expectRed: ['idle'], why: '反算轮询不看版本：按版本提交的任务轮询不到' },
+  { id: 'cx-h12-09-reverse-submit-ignores-version', file: SERVER, gates: ['py'],
+    edits: [{ from: RV_ENG + '                result = _stamp_served_version(_rv.submit(payload), _ve, _te)', to: '                _rv = _re\n                result = _stamp_served_version(_rv.submit(payload), _ve, _te)' }],
+    expectRed: ['idle'], why: '反算提交不看版本：任务跑在最近一次训练的权重上，却回报自己是上岗版本' },
+  { id: 'cx-h12-10-reverse-engine-not-cached', file: SERVER, gates: ['py'],
+    edits: [{ from: "        if entry.get('reverse') is None:\n            entry['reverse'] = ReverseInferenceEngine(entry['engine'])\n        return entry['reverse']", to: "        return ReverseInferenceEngine(entry['engine'])" }],
+    expectRed: ['idle'], why: '版本反算引擎不随缓存条目存活：任务状态每次都丢' },
+  { id: 'cx-h12-11-missing-version-falls-back', file: SERVER, gates: ['py'],
+    edits: [{ from: '    return _versioned_bundle(process_code, requested)', to: '    try:\n        return _versioned_bundle(process_code, requested)\n    except ModelVersionUnavailable:\n        return None' }],
+    expectRed: ['必须 409'], why: '版本不可加载时静默回退到最近一次训练' },
+  // ── 主进程（TS，含重编译）──
+  { id: 'cx-h12-12-bridge-never-requests-version', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: '    if (!pc || !isProductionMode()) return undefined;', to: '    if (true as boolean) return undefined;' }],
+    expectRed: ['基线：生产模式经 bridge 调各端点'], why: '生产模式不再请求上岗版本' },
+  { id: 'cx-h12-13-bridge-skips-served-check', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: "(output as { served_training_run_id?: unknown } | null)?.served_training_run_id ?? '').trim();\n    if (served !== trainingRunId) {", to: "(output as { served_training_run_id?: unknown } | null)?.served_training_run_id ?? '').trim();\n    if (false as boolean && served !== trainingRunId) {" }],
+    expectRed: ['④ 旧侧车'], why: '不核对侧车回报的版本：旧侧车忽略版本参数也被放行' },
+  { id: 'cx-h12-14-bridge-409-not-mapped', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: "      if (/ML_VERSION_UNAVAILABLE/.test(String((error as Error)?.message || ''))) {\n        throw this.versionUnavailableError(error, processCode || '', trainingRunId);", to: "      if (/ML_VERSION_UNAVAILABLE_NEVER/.test(String((error as Error)?.message || ''))) {\n        throw this.versionUnavailableError(error, processCode || '', trainingRunId);" }],
+    expectRed: ['③a'], why: '侧车 409 版本不可用不转成「上岗版本无法加载」的明确拒用' },
+  { id: 'cx-h12-15-bridge-no-loadable-precheck', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: '    if (verifyLoadable) await this.requireVersionLoadable(pc, wanted);', to: '    if (false as boolean) await this.requireVersionLoadable(pc, wanted);' }],
+    expectRed: ['基线：生产模式经 bridge 调各端点', '⑤b'], why: '重型端点不先预检版本能否加载' },
+  { id: 'cx-h12-16-status-poll-prechecks', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: '    const runId = await this.resolveEndpointVersion(processCode);   // 反算任务状态随版本引擎存活：必须问提交时的那一版', to: '    const runId = await this.resolveEndpointVersion(processCode, undefined, true);' }],
+    expectRed: ['⑤b'], why: '每秒轮询的反算状态也做版本预检：每次多一次往返' },
+  { id: 'cx-h12-17-status-poll-unversioned', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: '    const runId = await this.resolveEndpointVersion(processCode);   // 反算任务状态随版本引擎存活：必须问提交时的那一版', to: '    const runId = undefined as string | undefined;' }],
+    expectRed: ['⑤b'], why: '反算状态轮询不带版本：看不到按上岗版本提交的任务' },
+  { id: 'cx-h12-18-drift-unversioned', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: '    const runId = await this.resolveEndpointVersion(processCode, undefined, true);   // V6.8 H12：生产模式用上岗版本的参考分布', to: '    const runId = undefined as string | undefined;' }],
+    expectRed: ['基线：生产模式经 bridge 调各端点'], why: 'driftStatus 不带上岗版本' },
+  { id: 'cx-h12-19-card-unversioned', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: "    const runId = await this.resolveEndpointVersion(processCode, undefined, true);\n    return this.callVersionedEndpoint('/model_card_evidence'", to: "    const runId = undefined as string | undefined;\n    return this.callVersionedEndpoint('/model_card_evidence'" }],
+    expectRed: ['基线：生产模式经 bridge 调各端点'], why: 'getModelCardEvidence 不带上岗版本' },
+  { id: 'cx-h12-20-discover-unversioned', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: "    const runId = await this.resolveEndpointVersion(processCode, undefined, true);\n    return this.callVersionedEndpoint('/discover_correlations'", to: "    const runId = undefined as string | undefined;\n    return this.callVersionedEndpoint('/discover_correlations'" }],
+    expectRed: ['基线：生产模式经 bridge 调各端点'], why: 'discoverCorrelations 不带上岗版本' },
+  { id: 'cx-h12-21-sampling-unversioned', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: "    const runId = await this.resolveEndpointVersion(payload.process_code, (payload as { training_run_id?: unknown }).training_run_id, true);\n    return this.callVersionedEndpoint('/suggest_sampling'", to: "    const runId = undefined as string | undefined;\n    return this.callVersionedEndpoint('/suggest_sampling'" }],
+    expectRed: ['基线：生产模式经 bridge 调各端点'], why: 'suggestSampling 不带上岗版本' },
+  { id: 'cx-h12-22-reverse-unversioned', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: "    const runId = await this.resolveEndpointVersion(payload.process_code, (payload as { training_run_id?: unknown }).training_run_id, true);\n    return this.callVersionedEndpoint('/reverse_infer'", to: "    const runId = undefined as string | undefined;\n    return this.callVersionedEndpoint('/reverse_infer'" }],
+    expectRed: ['基线：生产模式经 bridge 调各端点'], why: 'reverseInfer 不带上岗版本' },
+  { id: 'cx-h12-23-reverse-submit-unversioned', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: "    const runId = await this.resolveEndpointVersion(pc, payload['training_run_id'], true);", to: "    const runId = undefined as string | undefined;" }],
+    expectRed: ['⑤b'], why: 'reverseInferSubmit 不带上岗版本' },
+  { id: 'cx-h12-24-dev-mode-requests-version', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: '    if (!pc || !isProductionMode()) return undefined;', to: '    if (!pc) return undefined;' }],
+    expectRed: ['⑤ 旧调用不变'], why: '开发 / 演示模式也请求版本：旧调用行为被改' },
+  { id: 'cx-h12-25-prod-no-active-model-passes', files: BRIDGE, build: true, gates: ['js'],
+    edits: [{ from: '      throw new MlLoadedModelMismatchError(`工艺 ${pc} 没有可用于生产的已上岗模型（${eligibility.reasonCode}），本次不使用本地模型`);', to: '      return undefined;' }],
+    expectRed: ['⑦ 生产模式没有上岗模型'], why: '生产模式没有上岗模型仍放行（不带版本取最近一次训练）' },
+  { id: 'cx-h12-26-driftstatus-preload-reexposed', file: 'src/main/preload.ts', gates: ['js'],
+    edits: [{ from: '    // V6.8 S5-1（R-C）：驾驶舱取数已撤，ml:driftStatus 的 preload 出口退役；主进程 handler 与服务保留（backend-only）。', to: "    driftStatus: (context: unknown, processCode?: string) => ipcRenderer.invoke('ml:driftStatus', context, processCode)," }],
+    expectRed: ['⑧ ml:driftStatus 的 preload 出口已按 R-C 退役'], why: 'ml:driftStatus 的 preload 出口被重新暴露（悬空 preload 回潮）' },
+  { id: 'cx-h12-27-driftstatus-allowlist-removed', file: 'scripts/ipc-contract-check.js', gates: ['js'],
+    edits: [{ from: "    channel: 'ml:driftStatus',", to: "    channel: 'ml:driftStatusX'," }],
+    expectRed: ['⑧ ml:driftStatus 的 preload 出口已按 R-C 退役'], why: '退役出口没有登记 backend-only' },
+];
+
+function build() {
+  const r = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npx tsc'], { cwd: ROOT, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error('tsc 失败：' + (r.stdout || '') + (r.stderr || ''));
+}
+
+function runPy() {
+  const r = spawnSync(PYTHON, ['test/v68-h12-versioned-endpoints.py'], { cwd: ROOT, env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 * 1024 * 1024 });
+  const err = (r.stderr || '').split(/\r?\n/).filter(l => l.trim());
+  const idx = err.map(l => /^(Assertion|\w+Error)/.test(l)).lastIndexOf(true);
+  const lines = idx >= 0 ? err.slice(idx, idx + 4).map(l => l.slice(0, 320)) : (r.status === 0 ? [] : err.slice(-3));
+  return { gate: 'py', code: r.status, lines: [...lines, ...((r.stdout || '').split(/\r?\n/).filter(l => /v68-h12-versioned-endpoints\.py:/.test(l)))] };
+}
+
+function runJs() {
+  const r = spawnSync(ELECTRON, ['--no-sandbox', 'test/v68-h12-versioned-endpoints.js'], { cwd: ROOT, env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 * 1024 * 1024 });
+  const all = ((r.stdout || '') + (r.stderr || '')).split(/\r?\n/);
+  const lines = [];
+  all.forEach((l, i) => { if (/^\s+[✓✗] /.test(l)) { lines.push(l); if (l.includes('✗') && all[i + 1]) lines.push('    ' + all[i + 1].trim().slice(0, 240)); } });
+  const tail = all.filter(l => /v68-h12-versioned-endpoints: /.test(l));
+  return { gate: 'js', code: r.status, lines: [...lines, ...tail] };
+}
+
+fs.mkdirSync(OUT, { recursive: true });
+const summary = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  const files = m.files ? [m.files[0]] : [m.file];
+  const dists = m.files ? [m.files[1]] : [];
+  const tracked = [...files, ...dists].map(f => path.join(ROOT, f));
+  const before = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const originals = Object.fromEntries(tracked.map(f => [f, fs.readFileSync(f)]));
+  const target = path.join(ROOT, files[0]);
+  const text = originals[target].toString('utf8');
+  let mutated = text;
+  for (const e of m.edits) {
+    // 行尾自适配：先按 LF 找，找不到再按 CRLF
+    const variants = ['\n', '\r\n'].map(eol => ({ from: e.from.replace(/\r?\n/g, eol), to: e.to.replace(/\r?\n/g, eol) }))
+      .filter(v => mutated.split(v.from).length === 2);
+    if (variants.length === 0 || (variants.length === 2 && variants[0].from !== variants[1].from)) {
+      throw new Error(`${m.id}：锚点不唯一或不存在：${e.from.slice(0, 70)}`);
+    }
+    mutated = mutated.replace(variants[0].from, () => variants[0].to);
+  }
+  const results = [];
+  try {
+    fs.writeFileSync(target, mutated, 'utf8');
+    if (m.build) build();
+    for (const g of m.gates) {
+      const r = g === 'py' ? runPy() : runJs();
+      results.push(r);
+      if (r.code !== 0) break;   // 已经红了就不必再跑后面的门
+    }
+  } finally {
+    fs.writeFileSync(target, originals[target]);
+    if (m.build) build();
+  }
+  const after = Object.fromEntries(tracked.map(f => [f, sha(f)]));
+  const restored = tracked.every(f => before[f] === after[f]);
+  const anyRed = results.some(r => r.code !== 0);
+  const redAtExpected = anyRed && m.expectRed.some(e => results.some(r => r.code !== 0 && r.lines.some(l => l.includes(e) && (l.includes('✗') || /Error/.test(l)))));
+  const record = [
+    `# ${m.id}`,
+    `变异：${m.why}`,
+    `文件：${files[0]}${m.build ? '（含 tsc 重编译）' : ''}`,
+    ...m.edits.flatMap((e, i) => [`改前[${i + 1}]：${e.from.replace(/\r?\n/g, '⏎')}`, `改后[${i + 1}]：${e.to.replace(/\r?\n/g, '⏎')}`]),
+    ...results.flatMap(r => [`门 ${r.gate} 退出码：${r.code}`, ...r.lines.map(l => '  ' + l)]),
+    `预期转红（任一）：${m.expectRed.join(' | ')} → ${redAtExpected ? '是' : '否'}`,
+    ...tracked.map(f => `sha256 ${path.relative(ROOT, f).replace(/\\/g, '/')} 改前 ${before[f]} / 还原后 ${after[f]}`),
+    `restored_identical=${restored ? 'yes' : 'no'}`,
+  ].join('\n');
+  fs.writeFileSync(path.join(OUT, `${m.id}.txt`), record + '\n');
+  summary.push({ id: m.id, anyRed, redAtExpected, restored });
+  console.log(JSON.stringify(summary[summary.length - 1]));
+}
+const ok = summary.length > 0 && summary.every(s => s.anyRed && s.redAtExpected && s.restored);
+console.log(ok ? 'ALL_COUNTEREXAMPLES_RED_AND_RESTORED' : 'COUNTEREXAMPLE_PROBLEM');

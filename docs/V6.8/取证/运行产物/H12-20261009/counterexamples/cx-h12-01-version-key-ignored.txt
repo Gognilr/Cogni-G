@@ -1,0 +1,10 @@
+# cx-h12-01-version-key-ignored
+变异：各端点的版本入口忽略 training_run_id：全部退回「最近一次训练」，候选训练后上岗版本结果被顶掉
+文件：ml/server.py
+改前[1]：    if requested is None:⏎        return None⏎    return _versioned_bundle(process_code, requested)
+改后[1]：    return None
+门 py 退出码：1
+  AssertionError: 训练候选之后，按上岗版本的各端点结果必须与训练前逐值一致
+预期转红（任一）：训练候选之后 → 是
+sha256 ml/server.py 改前 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40 / 还原后 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40
+restored_identical=yes

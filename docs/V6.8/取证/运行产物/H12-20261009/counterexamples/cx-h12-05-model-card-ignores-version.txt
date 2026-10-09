@@ -1,0 +1,10 @@
+# cx-h12-05-model-card-ignores-version
+变异：/model_card_evidence 带了版本仍读最近一次训练固化的证据
+文件：ml/server.py
+改前[1]：(_ve['engine'] if _ve is not None else _te).get_model_card_evidence()
+改后[1]：_te.get_model_card_evidence()
+门 py 退出码：1
+  AssertionError: 训练候选之后，按上岗版本的各端点结果必须与训练前逐值一致
+预期转红（任一）：训练候选之后 → 是
+sha256 ml/server.py 改前 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40 / 还原后 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40
+restored_identical=yes

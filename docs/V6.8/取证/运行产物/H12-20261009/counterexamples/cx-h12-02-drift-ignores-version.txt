@@ -1,0 +1,10 @@
+# cx-h12-02-drift-ignores-version
+变异：/drift_status 带了版本仍用最近一次训练的参考分布
+文件：ml/server.py
+改前[1]：(_ve['engine'] if _ve is not None else _te).compute_drift_status(
+改后[1]：_te.compute_drift_status(
+门 py 退出码：1
+  AssertionError: 训练候选之后，按上岗版本的各端点结果必须与训练前逐值一致
+预期转红（任一）：训练候选之后 → 是
+sha256 ml/server.py 改前 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40 / 还原后 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40
+restored_identical=yes

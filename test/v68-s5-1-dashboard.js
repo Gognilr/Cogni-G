@@ -340,6 +340,17 @@ app.whenReady().then(async () => {
       assert.ok(/function renderAttentionCenter|async function renderAttentionCenter/.test(read('src', 'renderer', 'pages', 'page-attention-center.js')));
     });
 
+    await test('③ 取数出口退役（H12 复核，R-C）：graph:getStats / ml:driftStatus / lineage:getModeStats 的 preload 出口已撤，主进程 handler 仍在，并登记 backend-only（owner V6.8-S5-1）', () => {
+      const preload = read('src', 'main', 'preload.ts');
+      const ipcAll = fs.readdirSync(path.join(root, 'src', 'main', 'ipc')).filter((n) => n.endsWith('.ts')).map((n) => read('src', 'main', 'ipc', n)).join('\n');
+      for (const ch of ['graph:getStats', 'ml:driftStatus', 'lineage:getModeStats']) {
+        assert.ok(!preload.includes(`ipcRenderer.invoke('${ch}'`), `preload 不应再暴露 ${ch}`);
+        assert.ok(ipcAll.includes(`'${ch}'`), `主进程 handler ${ch} 被删了`);
+        const allow = require(path.join(root, 'scripts', 'ipc-contract-check.js')).BACKEND_ONLY_ALLOWLIST.find((e) => e.channel === ch);
+        assert.ok(allow && allow.owner === 'V6.8-S5-1' && allow.reason && allow.reviewDate, `${ch} 必须登记 backend-only（owner V6.8-S5-1）`);
+      }
+    });
+
     // ④ 角标跳转 ───────────────────────────────────────────────────────────────────
     await test('④ 顶栏角标仍在，点击 → 回驾驶舱全局场景并定位到待办块；定位只发生一次', async () => {
       const html = read('src', 'renderer', 'index.html');

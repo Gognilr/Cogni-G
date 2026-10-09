@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码自动生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 本文档只读分析产出，不改任何 `src/` 业务代码、不删任何接口、不表示"可删除"结论——分类评审是独立的下一步任务。
 
-- 生成时间：2026-10-09T05:15:22.554Z
-- 活口径基线（与 `npm run ipc:contract` 一致）：renderer 585 methods / 940 calls；preload 589；handlers 751；backend-only exceptions 165；exposed without renderer 4
+- 生成时间：2026-10-09T06:25:16.141Z
+- 活口径基线（与 `npm run ipc:contract` 一致）：renderer 585 methods / 940 calls；preload 585；handlers 751；backend-only exceptions 169；exposed without renderer 0
 
 ## 〇、对账：域清单行数 vs. 602 个 handler
 
@@ -311,7 +311,7 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `dpo:judgeAndStore` | `dpo.judgeAndStore` | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
+| `dpo:judgeAndStore` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `dpo:listPairs` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 
 ### `econ`（47 条）
@@ -460,7 +460,7 @@
 | `graph:getEdge` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `graph:getNode` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `graph:getReplayTimeline` | `graph.getReplayTimeline` | src/renderer/pages/page-process-graph.js:1122 | ipc_result | ✓ | — | — |
-| `graph:getStats` | `graph.getStats` | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
+| `graph:getStats` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `graph:getSubgraph` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `graph:listAll` | `graph.listAll` / `graph.list` | src/renderer/pages/page-decision-center.js:2348<br>src/renderer/pages/page-process-graph.js:702<br>src/renderer/pages/page-task-center.js:441<br>src/renderer/pages/process-graph-api.js:2<br>src/renderer/pages/task-data-editor-api.js:2 | ipc_result | — | — | — |
 | `graph:listAllBoundMetrics` | `graph.listAllBoundMetrics` | src/renderer/pages/page-decision-center.js:2317<br>src/renderer/pages/page-process-graph.js:2582<br>src/renderer/pages/page-process-graph.js:4294 | ipc_result | — | — | — |
@@ -605,7 +605,7 @@
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
 | `lineage:getByTask` | `lineage.getByTask` | src/renderer/pages/page-decision-center.js:765 | ipc_result | — | — | — |
-| `lineage:getModeStats` | `lineage.getModeStats` | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
+| `lineage:getModeStats` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 
 ### `llmExtract`（1 条）
 
@@ -700,7 +700,7 @@
 | `ml:dagStatus` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `ml:dataPoolColumns` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
 | `ml:discoverCorrelations` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
-| `ml:driftStatus` | `ml.driftStatus` | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
+| `ml:driftStatus` | — | —（无渲染端消费，见「三、未消费入口」） | raw_or_unknown | — | — | — |
 | `ml:exportExperimentPlanCsv` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `ml:exportTemplate` | `ml.exportTemplate` | src/renderer/pages/page-ml-monitor.js:1190 | raw_or_unknown | — | — | — |
 | `ml:findSimilarArchived` | `ml.findSimilarArchived` | src/renderer/pages/page-decision-center.js:2111 | ipc_result | — | — | — |
@@ -1269,16 +1269,8 @@
 下表按域列出，并在仓库内 `scripts/ test/ docs/ src/main/ src/services/ ml/`（排除 preload.ts 与 handler 注册文件自身）搜索该 channel 字面量的其他引用，作为「谁在用」的事实线索。
 **分类仅描述"在哪类文件中找到引用"，不代表可删除评估；"未发现仓库内其他引用"也不意味着应删除**（可能是预留接口/规划中功能/仅供未来 CDP 网关或外部集成调用），需人工逐条核实。
 
-- 未消费入口总数：**4**（与 `ipc:contract` 活口径一致：4）
+- 未消费入口总数：**0**（与 `ipc:contract` 活口径一致：0）
 - 域分布：
-  - `dpo`：1 条
-  - `graph`：1 条
-  - `lineage`：1 条
-  - `ml`：1 条
 
 | 域 | API | channel | 分类 | 仓库内其他引用 |
 |---|---|---|---|---|
-| `dpo` | `dpo.judgeAndStore` | `dpo:judgeAndStore` | 测试引用 | test/v57-s2b-phase8-access.js:71<br>test/v68-s5-3-entry-consolidation.js:382 |
-| `graph` | `graph.getStats` | `graph:getStats` | 未发现仓库内其他引用（需人工核实是否为预留/规划中接口） | — |
-| `lineage` | `lineage.getModeStats` | `lineage:getModeStats` | 未发现仓库内其他引用（需人工核实是否为预留/规划中接口） | — |
-| `ml` | `ml.driftStatus` | `ml:driftStatus` | 未发现仓库内其他引用（需人工核实是否为预留/规划中接口） | — |

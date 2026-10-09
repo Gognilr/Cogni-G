@@ -248,6 +248,7 @@
         "objective_kind",
         "ok",
         "pareto_solutions",
+        "served_training_run_id",
         "target_requested"
       ],
       "solution_count": 3,

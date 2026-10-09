@@ -1,0 +1,10 @@
+# cx-h12-09-reverse-submit-ignores-version
+变异：反算提交不看版本：任务跑在最近一次训练的权重上，却回报自己是上岗版本
+文件：ml/server.py
+改前[1]：                _rv = _version_reverse_engine(_ve) if _ve is not None else _re⏎                result = _stamp_served_version(_rv.submit(payload), _ve, _te)
+改后[1]：                _rv = _re⏎                result = _stamp_served_version(_rv.submit(payload), _ve, _te)
+门 py 退出码：1
+  AssertionError: {'ok': True, 'status': 'idle', 'served_training_run_id': 'run-v1'}
+预期转红（任一）：idle → 是
+sha256 ml/server.py 改前 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40 / 还原后 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40
+restored_identical=yes

@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-10-09T05:15:22.554Z",
+  "generated_at": "2026-10-09T06:25:16.141Z",
   "note": "本清单由 scripts/ipc-reference-gen.js 从源码自动生成，勿手改；用于本地接口治理，非公网 API。",
   "summary": {
-    "namespaces": 87,
-    "preload_methods": 589,
+    "namespaces": 86,
+    "preload_methods": 585,
     "handlers": 751,
     "ml_endpoints": 36
   },
@@ -1377,20 +1377,6 @@
         "handler_at": "src/main/ipc/graph.ts:882"
       }
     ],
-    "dpo": [
-      {
-        "api": "dpo.judgeAndStore",
-        "method": "judgeAndStore",
-        "channel": "dpo:judgeAndStore",
-        "params": [
-          "input",
-          "operator"
-        ],
-        "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:985",
-        "handler_at": "src/main/ipc/phase8.ts:497"
-      }
-    ],
     "econ": [
       {
         "api": "econ.activateBook",
@@ -2281,15 +2267,6 @@
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:262",
         "handler_at": "src/main/ipc/graph.ts:757"
-      },
-      {
-        "api": "graph.getStats",
-        "method": "getStats",
-        "channel": "graph:getStats",
-        "params": [],
-        "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:248",
-        "handler_at": "src/main/ipc/graph.ts:329"
       },
       {
         "api": "graph.list",
@@ -3298,15 +3275,6 @@
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:964",
         "handler_at": "src/main/ipc/phase8.ts:334"
-      },
-      {
-        "api": "lineage.getModeStats",
-        "method": "getModeStats",
-        "channel": "lineage:getModeStats",
-        "params": [],
-        "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:965",
-        "handler_at": "src/main/ipc/phase8.ts:344"
       }
     ],
     "llmExtract": [
@@ -3680,18 +3648,6 @@
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:535",
         "handler_at": "src/main/ipc/ml-training.ts:200"
-      },
-      {
-        "api": "ml.driftStatus",
-        "method": "driftStatus",
-        "channel": "ml:driftStatus",
-        "params": [
-          "context",
-          "processCode?"
-        ],
-        "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:538",
-        "handler_at": "src/main/ipc/ml.ts:683"
       },
       {
         "api": "ml.engineStatus",
@@ -6749,147 +6705,147 @@
   "ml_endpoints": [
     {
       "path": "/clear_data",
-      "line": 669
+      "line": 713
     },
     {
       "path": "/cluster_info",
-      "line": 676
+      "line": 720
     },
     {
       "path": "/dag_analysis",
-      "line": 692
+      "line": 739
     },
     {
       "path": "/data_pool_columns",
-      "line": 646
+      "line": 686
     },
     {
       "path": "/discover_correlations",
-      "line": 642
+      "line": 679
     },
     {
       "path": "/drift_status",
-      "line": 650
+      "line": 690
     },
     {
       "path": "/export_template",
-      "line": 601
-    },
-    {
-      "path": "/get_version_snapshot",
-      "line": 658
-    },
-    {
-      "path": "/health",
-      "line": 525
-    },
-    {
-      "path": "/model_card_evidence",
-      "line": 688
-    },
-    {
-      "path": "/model_version_status",
-      "line": 499
-    },
-    {
-      "path": "/ocr_extract",
-      "line": 582
-    },
-    {
-      "path": "/parse_historian_xlsx",
-      "line": 568
-    },
-    {
-      "path": "/parse_lab_xlsx",
-      "line": 577
-    },
-    {
-      "path": "/predict",
-      "line": 483
-    },
-    {
-      "path": "/prop_lookup",
-      "line": 588
-    },
-    {
-      "path": "/prune_versions",
-      "line": 504
-    },
-    {
-      "path": "/rag/embed",
-      "line": 742
-    },
-    {
-      "path": "/rag/rebuild",
-      "line": 763
-    },
-    {
-      "path": "/rag/retrieve",
-      "line": 752
-    },
-    {
-      "path": "/rag/status",
-      "line": 796
-    },
-    {
-      "path": "/reconcile",
-      "line": 519
-    },
-    {
-      "path": "/reverse_infer",
-      "line": 623
-    },
-    {
-      "path": "/reverse_infer_cancel",
-      "line": 634
-    },
-    {
-      "path": "/reverse_infer_status",
-      "line": 630
-    },
-    {
-      "path": "/reverse_infer_submit",
       "line": 626
     },
     {
-      "path": "/set_schema",
-      "line": 605
+      "path": "/get_version_snapshot",
+      "line": 702
     },
     {
-      "path": "/similar_batches",
-      "line": 598
+      "path": "/health",
+      "line": 550
     },
     {
-      "path": "/similar_episodes",
+      "path": "/model_card_evidence",
+      "line": 732
+    },
+    {
+      "path": "/model_version_status",
+      "line": 524
+    },
+    {
+      "path": "/ocr_extract",
+      "line": 607
+    },
+    {
+      "path": "/parse_historian_xlsx",
       "line": 593
     },
     {
+      "path": "/parse_lab_xlsx",
+      "line": 602
+    },
+    {
+      "path": "/predict",
+      "line": 508
+    },
+    {
+      "path": "/prop_lookup",
+      "line": 613
+    },
+    {
+      "path": "/prune_versions",
+      "line": 529
+    },
+    {
+      "path": "/rag/embed",
+      "line": 789
+    },
+    {
+      "path": "/rag/rebuild",
+      "line": 810
+    },
+    {
+      "path": "/rag/retrieve",
+      "line": 799
+    },
+    {
+      "path": "/rag/status",
+      "line": 843
+    },
+    {
+      "path": "/reconcile",
+      "line": 544
+    },
+    {
+      "path": "/reverse_infer",
+      "line": 648
+    },
+    {
+      "path": "/reverse_infer_cancel",
+      "line": 666
+    },
+    {
+      "path": "/reverse_infer_status",
+      "line": 660
+    },
+    {
+      "path": "/reverse_infer_submit",
+      "line": 654
+    },
+    {
+      "path": "/set_schema",
+      "line": 630
+    },
+    {
+      "path": "/similar_batches",
+      "line": 623
+    },
+    {
+      "path": "/similar_episodes",
+      "line": 618
+    },
+    {
       "path": "/suggest_sampling",
-      "line": 638
+      "line": 672
     },
     {
       "path": "/train",
-      "line": 547
+      "line": 572
     },
     {
       "path": "/train_from_excel",
-      "line": 558
+      "line": 583
     },
     {
       "path": "/train_status",
-      "line": 673
+      "line": 717
     },
     {
       "path": "/training_versions",
-      "line": 655
+      "line": 699
     },
     {
       "path": "/update_bbn",
-      "line": 708
+      "line": 755
     },
     {
       "path": "/validate_excel",
-      "line": 563
+      "line": 588
     }
   ]
 }

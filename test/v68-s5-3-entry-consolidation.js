@@ -378,8 +378,10 @@ const FINDINGS = {
       assert.ok(/gwAction\('dec\.batchDecideAll', 'accepted', taskId\)/.test(decSrc) && /gwAction\('dec\.batchDecideAll', 'rejected', taskId\)/.test(decSrc), '全部采纳 / 全部驳回仍在');
     });
 
-    await test('④ 正：DPO 服务仍可经原 IPC 调用——preload 通道与主进程处理器原样保留，真调用到服务', async () => {
-      assert.ok(/judgeAndStore:\s*\(input: unknown, operator: string\)\s*=> ipcRenderer\.invoke\('dpo:judgeAndStore', input, operator\)/.test(read('src/main/preload.ts')), 'preload 通道');
+    await test('④ 正：DPO 服务仍可经原 IPC 调用——主进程处理器原样保留、真调用到服务；preload 出口已按 R-C 退役并登记 backend-only（H12 复核升级自「preload 通道保留」）', async () => {
+      assert.ok(!/ipcRenderer\.invoke\('dpo:judgeAndStore'/.test(read('src/main/preload.ts')), 'preload 通道应已退役（无渲染层调用方的悬空出口）');
+      const allow = require(path.join(root, 'scripts', 'ipc-contract-check.js')).BACKEND_ONLY_ALLOWLIST.find((e) => e.channel === 'dpo:judgeAndStore');
+      assert.ok(allow && allow.owner === 'V6.8-S5-3' && allow.reason && allow.reviewDate, 'dpo:judgeAndStore 必须登记为 backend-only（owner V6.8-S5-3）');
       const phase8 = require(path.join(root, 'dist', 'main', 'ipc', 'phase8'));
       const dpo = require(path.join(root, 'dist', 'services', 'dpo-judge-service')).dpoJudgeService;
       const auditRepo = require(path.join(root, 'dist', 'repositories', 'audit-repository')).auditRepository;

@@ -1,0 +1,27 @@
+# cx-h12-12-bridge-never-requests-version
+变异：生产模式不再请求上岗版本
+文件：src/services/ml-bridge-service.ts（含 tsc 重编译）
+改前[1]：    if (!pc || !isProductionMode()) return undefined;
+改后[1]：    if (true as boolean) return undefined;
+门 js 退出码：1
+    ✓ ② 指定候选版本（直连）得到候选结果：与「最近一次训练」入口一致，且不同于上岗版本
+    ✓ ⑤ 旧调用不变：开发模式不带版本、不预检；无上岗模型的生产模式同样不带版本
+    ✗ 基线：生产模式经 bridge 调各端点，请求上岗版本 V1 并通过版本核对；重型端点先预检版本能否加载
+      AssertionError [ERR_ASSERTION]: /drift_status 必须带上岗版本
+    ✗ ① 训练候选之后，生产模式经 bridge 调各端点：仍按上岗版本 V1，整份回应与候选之前逐值一致（机理发现拟合工艺数据池，仅校验版本，见下条）
+      AssertionError [ERR_ASSERTION]: drift 必须与候选之前逐值一致
+    ✗ ①b 机理发现：生产模式带上岗版本（先预检），拟合数据仍是工艺数据池——结果与不带版本的直连一致，只多回报服务版本
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+    ✗ ⑤b 反算异步链：submit 带上岗版本并预检；status / cancel 带上岗版本但不预检（每秒轮询不加额外往返）；状态随版本
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+    ✗ ④ 旧侧车（忽略版本参数、不回报 served_training_run_id）：bridge 各方法拒用，不把别的版本的结果当上岗版本的
+      AssertionError [ERR_ASSERTION]: drift 必须拒用：null
+    ✗ ③a 上岗版本目录不存在（被挪走）→ bridge 各方法 MlLoadedModelMismatch，不带任何结果、不回退到最近一次训练；还原后恢复
+      AssertionError [ERR_ASSERTION]: drift 必须拒用：null
+    ✗ ③b V1 已加载并缓存之后才篡改工件 → bridge 各方法拒用（侧车 409 VERSION_INTEGRITY_FAILED），不回退；还原后恢复
+      AssertionError [ERR_ASSERTION]: drift 必须拒用：null
+  v68-h12-versioned-endpoints: 2 通过，7 失败
+预期转红（任一）：基线：生产模式经 bridge 调各端点 → 是
+sha256 src/services/ml-bridge-service.ts 改前 6f9428cedb65bfeee714dc4d54beeb10585ae36777a3a616da2c8b6b6f9463b4 / 还原后 6f9428cedb65bfeee714dc4d54beeb10585ae36777a3a616da2c8b6b6f9463b4
+sha256 dist/services/ml-bridge-service.js 改前 0381d8420ec9237df2fde841b9c87eeb753c68bbc562aac39a2f63f1bd108d81 / 还原后 0381d8420ec9237df2fde841b9c87eeb753c68bbc562aac39a2f63f1bd108d81
+restored_identical=yes

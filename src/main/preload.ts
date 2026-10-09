@@ -245,7 +245,7 @@ contextBridge.exposeInMainWorld('api', {
     getReadiness: (processCode: string)                    => ipcRenderer.invoke('graphReadiness:get', { process_code: processCode }),
     // G2 拆分模块向后兼容：两个 adapter 仍调用 graph.list()，语义等同全图读取。
     list:       ()                                        => ipcRenderer.invoke('graph:listAll'),
-    getStats:   ()                                        => ipcRenderer.invoke('graph:getStats'),
+    // V6.8 S5-1（R-C）：驾驶舱取数已撤，graph:getStats 的 preload 出口退役；主进程 handler 保留（backend-only）。
     // 阶段 A：工艺定义列表（免令牌）
     listProcesses: ()                                     => ipcRenderer.invoke('graph:listProcesses'),
     // ── Phase 5.4 GraphRAG 物理验证 ──
@@ -535,7 +535,7 @@ contextBridge.exposeInMainWorld('api', {
     clearData: (processCode?: string) => ipcRenderer.invoke('ml:clearData', processCode),
     trainStatus: (processCode?: string) => ipcRenderer.invoke('ml:trainStatus', processCode),
     reverseInferStatus: (processCode?: string) => ipcRenderer.invoke('ml:reverseInferStatus', processCode),
-    driftStatus: (context: unknown, processCode?: string) => ipcRenderer.invoke('ml:driftStatus', context, processCode),
+    // V6.8 S5-1（R-C）：驾驶舱取数已撤，ml:driftStatus 的 preload 出口退役；主进程 handler 与服务保留（backend-only）。
     trainingVersions: (processCode?: string) => ipcRenderer.invoke('ml:trainingVersions', processCode),
     getVersionSnapshot: (versionId: number, processCode?: string) => ipcRenderer.invoke('ml:getVersionSnapshot', versionId, processCode),
     sampleClassStats: () => ipcRenderer.invoke('ml:sampleClassStats'),
@@ -962,7 +962,7 @@ contextBridge.exposeInMainWorld('api', {
   /** GD-5 模型血缘查询 */
   lineage: {
     getByTask:    (taskId: number)                          => ipcRenderer.invoke('lineage:getByTask', taskId),
-    getModeStats: ()                                        => ipcRenderer.invoke('lineage:getModeStats'),
+    // V6.8 S5-1（R-C）：驾驶舱取数已撤，lineage:getModeStats 的 preload 出口退役；主进程 handler 保留（backend-only）。
   },
 
   /** Stage 1 · 8.2 本地模型健康检查（连通性 / 已加载模型 / 延迟） */
@@ -982,7 +982,7 @@ contextBridge.exposeInMainWorld('api', {
 
   /** Stage 4 · 8.12 DPO 偏好采集（云端裁判） */
   dpo: {
-    judgeAndStore: (input: unknown, operator: string)            => ipcRenderer.invoke('dpo:judgeAndStore', input, operator),
+    // V6.8 S5-3（R25/R-C）：决策页 DPO 评判按钮已撤，dpo:judgeAndStore 的 preload 出口退役；主进程 handler 与服务保留（backend-only）。
   },
 
   /** Stage 4 · 8.13 微调热插拔验证（GD-7） */

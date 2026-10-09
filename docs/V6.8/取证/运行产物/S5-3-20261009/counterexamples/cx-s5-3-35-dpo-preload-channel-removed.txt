@@ -1,14 +1,12 @@
 # cx-s5-3-35-dpo-preload-channel-removed
-变异：preload 不再暴露 DPO 评判通道（后端被删）
+变异：H12 复核升级：preload 重新暴露 DPO 评判通道（悬空 preload 回潮；原口径「preload 通道被删」已随 R-C 退役反转）
 文件：src/main/preload.ts
-改前[1]：ipcRenderer.invoke('dpo:judgeAndStore', input, operator)
-改后[1]：ipcRenderer.invoke('dpo:judgeAndStoreX', input, operator)
+改前[1]：    // V6.8 S5-3（R25/R-C）：决策页 DPO 评判按钮已撤，dpo:judgeAndStore 的 preload 出口退役；主进程 handler 与服务保留（backend-only）。
+改后[1]：    judgeAndStore: (input: unknown, operator: string) => ipcRenderer.invoke('dpo:judgeAndStore', input, operator),
 门 s5-3 退出码：1
-    ✗ ④ 正：DPO 服务仍可经原 IPC 调用——preload 通道与主进程处理器原样保留，真调用到服务
-      preload 通道
-    ✗ ⑩ 收据：全部变异反例收据（每条红在预期断言、源文件逐字节还原）
-      变异反例收据只有 34 份
-  v68-s5-3-entry-consolidation: 28 通过，2 失败
+    ✗ ④ 正：DPO 服务仍可经原 IPC 调用——主进程处理器原样保留、真调用到服务；preload 出口已按 R-C 退役并登记 backend-only（H12 复核升级自「preload 通道保留」）
+      preload 通道应已退役（无渲染层调用方的悬空出口）
+  v68-s5-3-entry-consolidation: 29 通过，1 失败
 预期转红（任一）：④ 正：DPO 服务仍可经原 IPC → 是
-sha256 src/main/preload.ts 改前 bae4cdf0c8f2bd30cb0ca2d17fd06b6d82ab208de3db6432db540f885ea23a17 / 还原后 bae4cdf0c8f2bd30cb0ca2d17fd06b6d82ab208de3db6432db540f885ea23a17
+sha256 src/main/preload.ts 改前 6c8b233f32b4e2f9b3135ce6fcadd2b90128b630082421dbead1525d0576af7d / 还原后 6c8b233f32b4e2f9b3135ce6fcadd2b90128b630082421dbead1525d0576af7d
 restored_identical=yes

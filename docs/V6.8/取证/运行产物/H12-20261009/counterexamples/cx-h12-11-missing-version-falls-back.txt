@@ -1,0 +1,10 @@
+# cx-h12-11-missing-version-falls-back
+变异：版本不可加载时静默回退到最近一次训练
+文件：ml/server.py
+改前[1]：    return _versioned_bundle(process_code, requested)
+改后[1]：    try:⏎        return _versioned_bundle(process_code, requested)⏎    except ModelVersionUnavailable:⏎        return None
+门 py 退出码：1
+  AssertionError: ('/drift_status', 'run-nope', '必须 409，不得回退到最近一次训练', 200, {'ok': True, 'metric': 'standardized_novelty', 'interpretation': 'single_point_relative_to_training_distribution', 'standardized_novelty_scores': {'x1': 4.2, 'x2': 6.1}, 'novelty_flags': {'x1': 'high', 'x2': 'high'}, 'overall_novelty': 'high', 'hi
+预期转红（任一）：必须 409 → 是
+sha256 ml/server.py 改前 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40 / 还原后 3289dc306848693ef9282fd382b955b324c6d2bab96f7d3b67e9908e3359da40
+restored_identical=yes
