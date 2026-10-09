@@ -28,7 +28,7 @@ const os = require('os');
 const path = require('path');
 const { _electron } = require('playwright');
 const { firstLogin } = require('./helpers/ui-first-login');
-const { declaredActions: scanDeclared, launchCensusApp, createCensusEngine } = require('./helpers/ui-action-census');
+const { declaredActions: scanDeclared, launchCensusApp, createCensusEngine, assertNoRendererGone, classifyRefit } = require('./helpers/ui-action-census');
 
 const ROOT = path.resolve(__dirname, '..');
 const ADMIN = { displayName: 'PG 普查管理员', username: 'pgcensus', password: 'PgCensus@12345' };
@@ -88,9 +88,10 @@ async function main() {
   assert(fs.existsSync(packFile), '夹具缺失：resources/industry-packs/needle-coke-demo.cgpack');
   let app;
   let userData;
+  let probe;
   try {
     // 文件对话框：打开类按过滤器扩展名返回对应夹具（DXF / 工艺包），其余取消；保存类一律取消
-    ({ app, userData } = await launchCensusApp({
+    ({ app, userData, probe } = await launchCensusApp({
       label: 'v68-pg-census',
       fixtures: { dxf: dxfFile, pack: packFile },
       pickOpenFile: (opts, fx) => {
@@ -101,6 +102,7 @@ async function main() {
       },
     }));
     const win = await app.firstWindow();
+    probe.attachPage(win);   // H11：页面 crash 事件 + 主进程 render-process-gone / child-process-gone 原因采集
     const eng = createCensusEngine({
       win, prefix: 'pg.', pageId: 'page-process-graph', adminPassword: ADMIN.password,
       dispatchers: DISPATCHERS, subAttrRe: /^data-pg-[a-z-]*action$/, highRisk: HIGH_RISK, noDrill: NO_DRILL,
@@ -442,7 +444,30 @@ async function main() {
       await win.waitForTimeout(800);
       const full = await measure();
       // Z1 ㊾：画布尺寸大变后须重新适应（此前全屏后图仍缩在一角）
-      if (full && !(full.fit >= 0.85 || (full.zoom != null && full.zoom >= 1.49))) failures.push(`R4 全屏后没有重新适应视图：内容占画布 ${(full.fit * 100).toFixed(0)}%（缩放 ${full.zoom}）`);
+      if (full && !(full.fit >= 0.85 || (full.zoom != null && full.zoom >= 1.49))) {
+        // H11：近期多次在连跑多个 Electron 门之后偶发、单跑通过。阈值与 800ms 断言时点不动；失败时把「晚一点是否恢复」「两帧 rAF 要多久」
+        // 「画布容器与窗口尺寸」「页面是否可见 / 有焦点」一起采下来，归因为视口 / 时序 / 逻辑，而不是只报一个百分比。
+        const env = await win.evaluate(async () => {
+          const t0 = performance.now();
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const wrap = document.getElementById('pgCanvasWrap');
+          return { rafMs: Math.round(performance.now() - t0), visible: document.visibilityState === 'visible', focused: document.hasFocus(),
+            innerW: window.innerWidth, innerH: window.innerHeight, wrapW: wrap ? wrap.clientWidth : 0, wrapH: wrap ? wrap.clientHeight : 0 };
+        });
+        const series = [{ delayMs: 800, fit: full.fit, zoom: full.zoom }];
+        let waited = 800;
+        for (const at of [1300, 2300, 4300]) {
+          await win.waitForTimeout(at - waited); waited = at;
+          const m = await measure();
+          series.push({ delayMs: at, fit: m ? m.fit : 0, zoom: m ? m.zoom : null });
+        }
+        if (probe) await probe.sample();
+        const lastMem = probe && probe.samples.length ? probe.samples[probe.samples.length - 1] : null;
+        failures.push(`R4 全屏后没有重新适应视图：内容占画布 ${(full.fit * 100).toFixed(0)}%（缩放 ${full.zoom}）`
+          + `；归因 ${classifyRefit(series, env)}；复测 ${series.map(x => x.delayMs + 'ms=' + (x.fit * 100).toFixed(0) + '%').join(' ')}`
+          + `；窗口 ${env.innerW}x${env.innerH} 画布容器 ${env.wrapW}x${env.wrapH}`
+          + (lastMem ? `；系统空闲内存 ${lastMem.freeMB}MB` : ''));
+      }
       if (!before || !full) failures.push('R4 找不到画布主体 #pgMainBody');
       else if (!full.on || full.top > 1 || full.height < full.winH - 2) failures.push(`R4 全屏未铺满窗口：top=${full && full.top} height=${full && full.height} / 窗口 ${full && full.winH}`);
       else if (full.detailH < full.winH - 2) failures.push(`R4 全屏后节点详情未随之变高：${full.detailH} / ${full.winH}`);
@@ -483,7 +508,14 @@ async function main() {
     // 高危操作：普查末尾按记录的路径单独触发；④ 覆盖率
     await eng.runHighRisk();
     eng.coverage(declared, NOT_REACHED, 'TC68-PG-CENSUS');
+    // H11：渲染 / 子进程若曾异常退出（即便被 .catch 吞掉了本次调用），此处也必红并打印 reason / exitCode，不得吞成通过
+    await assertNoRendererGone(probe);
+  } catch (e) {
+    // H11：偶发 `Target crashed` 只有一句话；这里补打退出原因（reason / exitCode）与最近的内存快照
+    if (probe) { try { console.log(await probe.format()); } catch (e2) { /* 采集本身失败不遮蔽原错误 */ } }
+    throw e;
   } finally {
+    if (probe) probe.stop();
     if (app) { try { await app.close(); } catch (e) { /* ignore */ } }
     try { if (userData) fs.rmSync(userData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
     try { fs.rmSync(fixDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }

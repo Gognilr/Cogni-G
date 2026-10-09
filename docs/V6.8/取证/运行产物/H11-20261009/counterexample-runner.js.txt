@@ -1,0 +1,54 @@
+// H11 变异反例执行器（只写不跑，统一阶段由复核方批量跑）。
+// 流程：改源码 → 跑新门 test/v68-h11-crash-probe.js → 记录红在哪条 → 逐字节还原 → 校验 sha256 回到原值。
+// 用法：node counterexample-runner.js <仓库根> <输出目录> [只跑某个 id 前缀]
+// 变异清单与本文件同目录的 mutations.json。全部是 JS 文件，不需要重新编译。
+// 锚点里的换行按目标文件行尾自适配（census 为 CRLF，helper 为 LF）。
+// 注意：cx-h11-11 把结尾断言删掉后，红应落在 ④ 的接线断言上；其余变异红在各自 expectRed 指名的那条。
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = process.argv[2];
+const OUT = process.argv[3];
+const ONLY = process.argv[4] || '';
+const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const env = { ...process.env };
+delete env.NODE_ENV;
+const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
+const MUTATIONS = JSON.parse(fs.readFileSync(path.join(__dirname, 'mutations.json'), 'utf8'));
+
+fs.mkdirSync(OUT, { recursive: true });
+const results = [];
+for (const m of MUTATIONS) {
+  if (ONLY && !m.id.startsWith(ONLY)) continue;
+  const file = path.join(ROOT, m.file);
+  const before = sha(file);
+  const orig = fs.readFileSync(file, 'utf8');
+  const eol = orig.includes('\r\n') ? '\r\n' : '\n';
+  let mutated = orig;
+  for (const e of m.edits) {
+    const from = e.from.replace(/\n/g, eol), to = e.to.replace(/\n/g, eol);
+    if (mutated.split(from).length !== 2) { results.push({ id: m.id, error: '锚点未唯一命中' }); mutated = null; break; }
+    mutated = mutated.split(from).join(to);
+  }
+  if (mutated == null) continue;
+  let r;
+  try {
+    fs.writeFileSync(file, mutated);
+    r = spawnSync(ELECTRON, ['--no-sandbox', 'test/v68-h11-crash-probe.js'], { cwd: ROOT, env, encoding: 'utf8', timeout: 240000 });
+  } finally {
+    fs.writeFileSync(file, orig);
+  }
+  const out = (r.stdout || '') + (r.stderr || '');
+  const restored = sha(file) === before;
+  // 红在哪条：门是顺序断言，第一条失败即抛；记下最后一条通过的 ✓ 之后的 AssertionError 信息
+  const redAt = (out.match(/AssertionError[^\n]*/) || [''])[0].slice(0, 200);
+  const redOk = r.status !== 0 && m.expectRed.some(k => redAt.includes(k));
+  results.push({ id: m.id, why: m.why, exit: r.status, redOk, redAt, restored });
+  fs.writeFileSync(path.join(OUT, m.id + '.log'), out);
+}
+fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(results, null, 2));
+console.log(JSON.stringify(results, null, 2));
+process.exit(results.some(x => x.error || x.exit === 0 || !x.redOk || !x.restored) ? 1 : 0);

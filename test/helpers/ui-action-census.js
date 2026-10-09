@@ -45,6 +45,7 @@ async function launchCensusApp({ label, pickOpenFile, fixtures = {}, stubLicense
     cwd: ROOT,
     env: { ...process.env, GZT_SMOKE: '1', GZT_SMOKE_USERDATA: userData, ...env },
   });
+  const probe = await attachCrashProbe(app, label);
   const pickSource = pickOpenFile ? pickOpenFile.toString() : '() => null';
   await app.evaluate(({ dialog }, { src, fx }) => {
     // eslint-disable-next-line no-new-func
@@ -62,7 +63,105 @@ async function launchCensusApp({ label, pickOpenFile, fixtures = {}, stubLicense
     }, path.join(ROOT, 'dist').replace(/\\/g, '/'));
     if (!stubbed) throw new Error('许可证门未能桩成放行');
   }
-  return { app, userData };
+  return { app, userData, probe };
+}
+
+/**
+ * H11：渲染进程 / 子进程退出原因采集。偶发 `Target crashed` 此前只有 Playwright 的一句话，没有退出原因与当时的内存。
+ * 主进程侧登记 render-process-gone / child-process-gone（reason、exitCode），测试进程侧每 15 秒取一次进程内存快照
+ * （含 GPU 进程）并保留最近 6 条；崩溃时一并打印。`assertNoRendererGone` 让「进程异常退出」不可能被吞成通过。
+ */
+async function attachCrashProbe(app, label) {
+  await app.evaluate(({ app: eApp }) => {
+    if (global.__cgGone) return;
+    global.__cgGone = [];
+    eApp.on('render-process-gone', (_e, wc, d) => {
+      let url = ''; try { url = wc.getURL(); } catch (e) { /* 窗口已销毁 */ }
+      global.__cgGone.push({ kind: 'render', reason: d.reason, exitCode: d.exitCode, url, at: Date.now() });
+    });
+    eApp.on('child-process-gone', (_e, d) => {
+      global.__cgGone.push({ kind: 'child', type: d.type, name: d.name || '', reason: d.reason, exitCode: d.exitCode, at: Date.now() });
+    });
+  });
+  const samples = [];
+  const pageCrashes = [];
+  let stopped = false;
+  const sample = async () => {
+    try {
+      const snap = await Promise.race([
+        app.evaluate(({ app: eApp }) => ({
+          metrics: eApp.getAppMetrics().map(m => ({ type: m.type, pid: m.pid, workingSetMB: Math.round(m.memory.workingSetSize / 1024), privateMB: Math.round((m.memory.privateBytes || 0) / 1024) })),
+          freeMB: Math.round(process.getSystemMemoryInfo().free / 1024),
+          totalMB: Math.round(process.getSystemMemoryInfo().total / 1024),
+        })),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('sample timeout')), 4000)),
+      ]);
+      snap.at = new Date().toISOString();
+      samples.push(snap); if (samples.length > 6) samples.shift();
+    } catch (e) { /* 进程已退出或正在关闭：采不到不影响门 */ }
+  };
+  const timer = setInterval(() => { if (!stopped) sample(); }, 15000);
+  if (timer.unref) timer.unref();
+  const gone = async () => {
+    try {
+      return await Promise.race([
+        app.evaluate(() => (global.__cgGone || []).slice()),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('gone timeout')), 4000)),
+      ]);
+    } catch (e) { return [{ kind: 'main', reason: 'unreachable', exitCode: null, detail: String(e && e.message || e) }]; }
+  };
+  const probe = {
+    label, samples, pageCrashes, gone, sample,
+    attachPage(win) { win.on('crash', () => pageCrashes.push({ at: new Date().toISOString() })); },
+    stop() { stopped = true; clearInterval(timer); },
+    /** 人读的崩溃报告：每个退出事件的 reason / exitCode + 最近内存快照 */
+    async format() {
+      const g = await gone();
+      await sample();
+      return formatCrashReport(label, g, pageCrashes, samples);
+    },
+  };
+  return probe;
+}
+
+function formatCrashReport(label, goneList, pageCrashes, samples) {
+  const lines = [`[H11 崩溃采集 ${label}] 进程退出事件 ${goneList.length} 条，页面 crash 事件 ${(pageCrashes || []).length} 次`];
+  for (const g of goneList) {
+    lines.push(g.kind === 'render'
+      ? `  渲染进程退出：reason=${g.reason} exitCode=${g.exitCode} url=${g.url || '-'}`
+      : g.kind === 'child'
+        ? `  子进程退出：type=${g.type}${g.name ? '(' + g.name + ')' : ''} reason=${g.reason} exitCode=${g.exitCode}`
+        : `  主进程不可达：${g.detail || g.reason}`);
+  }
+  for (const s of (samples || []).slice(-3)) {
+    const procs = s.metrics.map(m => `${m.type}#${m.pid}=${m.workingSetMB}MB`).join(' ');
+    lines.push(`  内存快照 ${s.at}：系统空闲 ${s.freeMB}/${s.totalMB} MB；${procs}`);
+  }
+  return lines.join('\n');
+}
+
+/** 有任何异常的进程退出（reason 非 clean-exit）即抛错，错误信息带 reason / exitCode。 */
+async function assertNoRendererGone(probe) {
+  const g = (await probe.gone()).filter(x => x.reason !== 'clean-exit');
+  if (g.length || probe.pageCrashes.length) {
+    throw new Error('被测应用有进程异常退出（不得吞成通过）：\n' + await probe.format());
+  }
+}
+
+/**
+ * R4 全屏后「没有重新适应」的归因：把 800ms 处的失败与其后的复测序列、rAF 延迟、窗口 / 画布尺寸放在一起判。
+ * series：[{ delayMs, fit, zoom }]；env：{ rafMs, visible, focused, innerW, innerH, wrapW, wrapH }。
+ */
+function classifyRefit(series, env, threshold = 0.85) {
+  const ok = x => x.fit >= threshold || (x.zoom != null && x.zoom >= 1.49);
+  if (!env || !(env.wrapW > 0) || !(env.wrapH > 0) || env.wrapW > env.innerW + 2 || env.wrapH > env.innerH + 2) {
+    return '视口：画布容器尺寸为 0 或超出窗口（全屏铺满本身未完成）';
+  }
+  const recovered = (series || []).find(ok);
+  if (recovered) {
+    return `时序：${recovered.delayMs}ms 后才适应完成（rAF 两帧耗时 ${env.rafMs}ms，页面${env.visible ? '可见' : '不可见'}、${env.focused ? '有' : '无'}焦点）——重新适应晚于断言时点，属资源 / 调度压力`;
+  }
+  return `未恢复：直到最后一次复测仍不满足（rAF 两帧耗时 ${env.rafMs}ms）——不是时序，是适应逻辑或缩放封顶`;
 }
 
 /**
@@ -338,4 +437,4 @@ function createCensusEngine(o) {
   };
 }
 
-module.exports = { ROOT, LEAK_RE, isDestructive, DEFAULT_SUBMIT_RE, DEFAULT_DESTRUCTIVE_RE, declaredActions, launchCensusApp, createCensusEngine };
+module.exports = { ROOT, LEAK_RE, isDestructive, DEFAULT_SUBMIT_RE, DEFAULT_DESTRUCTIVE_RE, declaredActions, launchCensusApp, createCensusEngine, attachCrashProbe, formatCrashReport, assertNoRendererGone, classifyRefit };
