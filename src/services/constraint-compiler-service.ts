@@ -94,6 +94,10 @@ export interface ConstraintMechanismInput {
 
 export interface ConstraintGraphNodeInput {
   node_id: string;
+  /** H15：设备位号 / 所属工段 / 所属区域——约束规则的设备、工段、区域作用域靠它们定位。 */
+  node_code?: string | null;
+  parent_stage_code?: string | null;
+  parent_area_code?: string | null;
   process_code?: string | null;
   linked_field_code?: string | null;
   physical_constraints_json?: string | unknown | null;
@@ -390,8 +394,11 @@ function readSources(db: DB, input: ConstraintCompilerInput): ConstraintCompiler
     out.mechanism_correlations = db.prepare('SELECT * FROM mechanism_correlations WHERE enabled = 1 ORDER BY id ASC').all() as ConstraintMechanismInput[];
   } else out.mechanism_correlations = input.mechanism_correlations ?? [];
   if (!input.graph_nodes && tableExists(db, 'cp_graph_nodes')) {
+    // H15：作用域定位列（位号 / 工段 / 区域）在老库可能缺列，按实有列取，缺的当没有。
+    const nodeColumns = new Set((db.prepare("SELECT name FROM pragma_table_info('cp_graph_nodes')").all() as Array<{ name: string }>).map(row => row.name));
+    const scopeColumns = ['node_code', 'parent_stage_code', 'parent_area_code'].filter(column => nodeColumns.has(column));
     out.graph_nodes = db.prepare(
-      'SELECT node_id, process_code, linked_field_code, physical_constraints_json, equipment_class FROM cp_graph_nodes WHERE is_active = 1 AND (process_code = ? OR process_code IS NULL) ORDER BY node_id ASC'
+      `SELECT node_id, ${scopeColumns.length ? scopeColumns.join(', ') + ', ' : ''}process_code, linked_field_code, physical_constraints_json, equipment_class FROM cp_graph_nodes WHERE is_active = 1 AND (process_code = ? OR process_code IS NULL) ORDER BY node_id ASC`
     ).all(processCode) as ConstraintGraphNodeInput[];
   } else out.graph_nodes = input.graph_nodes ?? [];
   if (!input.reconciliation_models && tableExists(db, 'reconciliation_models')) {
@@ -439,6 +446,70 @@ function hasExplicitMv(field: ConstraintFieldInput): boolean {
   return asText(field.variable_role)?.toUpperCase() === 'MV'
     || asText(field.decision_role)?.toUpperCase() === 'MV'
     || asBool(field.is_manipulable);
+}
+
+/**
+ * H15：约束规则（constraint_rules）的作用域与口径。
+ *
+ * constraint_rules 表**没有** process_code 列；作用域由 target_scope_type + target_scope_code 表达：
+ *  - metric：scope_code 是字段码（旧代码里也写作 field）；
+ *  - unit：scope_code 是设备位号 / 节点 id；
+ *  - stage / area：scope_code 是工段 / 区域码；
+ *  - global：scope_code 恒为 '*'，上下界是元规则自己的阈值参数（占量程百分比、连续点数……），**不是字段取值边界**；
+ *  - 空类型 + 空码或等于工艺码：整工艺规则（沿用旧口径）。
+ * 触发表达式 trigger_expression：库里是自由文本（描述性，仓内没有任何文本解析器，规则引擎也不解析它）；
+ * 只有以 { 开头的才按 AST JSON 走与表达式规则同一套校验。
+ */
+const RULE_VALUE_LIMIT_TYPES = new Set(['safety_boundary', 'parameter_limit', 'equipment_load', 'energy_constraint', 'emission_constraint', 'raw_material_constraint']);
+const RULE_BLOCKING_ACTIONS = new Set(['block', 'hard', 'critical']);
+
+/** 命中动作 → 是否硬：block 才硬；warn / notify 是提示。动作缺失按硬处理（fail-closed）。 */
+function ruleIsHard(hitAction: unknown): boolean {
+  const normalized = asText(hitAction)?.toLowerCase();
+  return normalized ? RULE_BLOCKING_ACTIONS.has(normalized) : true;
+}
+
+type RuleScopeResolution =
+  | { applicable: false }
+  | { applicable: true; fields: string[]; uncompilable: { code: string; reason: string } | null; meta: boolean };
+
+function resolveRuleScope(
+  rule: ConstraintRuleInput,
+  processCode: string,
+  fieldCodes: Set<string>,
+  nodes: ConstraintGraphNodeInput[],
+  triggerFields: string[],
+): RuleScopeResolution {
+  const scopeType = asText(rule.target_scope_type)?.toLowerCase() ?? '';
+  const scopeCode = asText(rule.target_scope_code) ?? '';
+  const ruleType = asText(rule.rule_type)?.toLowerCase() ?? '';
+  if (scopeType === 'global') return { applicable: true, fields: [], uncompilable: null, meta: true };
+  let fields: string[] = [];
+  let unbindable: string | null = null;
+  const processNodes = nodes.filter(n => activeScope(processCode, n.process_code));
+  if (scopeCode === processCode || (scopeType === '' && scopeCode === '')) {
+    // 整工艺规则（沿用旧口径）：不指向某个参数；触发表达式里出现的字段只用于定位展示，不当作被约束的参数。
+    fields = triggerFields.filter(code => fieldCodes.has(code));
+    unbindable = '整工艺规则未绑定到具体参数';
+  } else if (scopeType === 'metric' || scopeType === 'field') {
+    if (!fieldCodes.has(scopeCode)) return { applicable: false };
+    fields = [scopeCode];
+  } else if (scopeType === 'unit') {
+    const node = processNodes.find(n => n.node_id === scopeCode || asText(n.node_code) === scopeCode);
+    if (!node) return { applicable: false };
+    const linked = asText(node.linked_field_code);
+    if (linked && fieldCodes.has(linked)) fields = [linked];
+    else unbindable = '设备作用域的规则未绑定到具体参数';
+  } else if (scopeType === 'stage' || scopeType === 'area') {
+    const hit = processNodes.some(n => asText(scopeType === 'stage' ? n.parent_stage_code : n.parent_area_code) === scopeCode);
+    if (!hit) return { applicable: false };
+    unbindable = scopeType === 'stage' ? '工段作用域的规则不对应单个参数' : '区域作用域的规则不对应单个参数';
+  } else return { applicable: false };
+
+  if (ruleType === 'forbidden_adjustment') return { applicable: true, fields, meta: false, uncompilable: { code: 'RULE_ADJUSTMENT_SEMANTICS', reason: '禁调类规则的上下界是调整幅度而不是取值边界，暂无法编入约束集' } };
+  if (unbindable) return { applicable: true, fields, meta: false, uncompilable: { code: 'RULE_SCOPE_NOT_BINDABLE', reason: unbindable } };
+  if (!RULE_VALUE_LIMIT_TYPES.has(ruleType)) return { applicable: true, fields, meta: false, uncompilable: { code: 'RULE_TYPE_UNSUPPORTED', reason: '规则类型的上下界口径未知，暂无法编入约束集' } };
+  return { applicable: true, fields, uncompilable: null, meta: false };
 }
 
 export class ConstraintCompilerService {
@@ -572,21 +643,59 @@ export class ConstraintCompilerService {
     adapters.strategy_point.mv_whitelist = mvWhitelist.slice();
     adapters.strategy_point.bounds = { ...adapters.gpbo.bounds };
 
-    for (const rule of (input.constraint_rules ?? []).filter(row => row.enabled === undefined || asBool(row.enabled)).filter(row => activeScope(processCode, row.process_code) && activeScope(processCode, row.target_scope_code))) {
-      const fieldsInRule = rule.trigger_expression ? parseExpression(rule.trigger_expression).fields : [];
-      const ruleHard = isHard(rule.hit_action, isHard(rule.rule_type, true));
-      const lower = finite(rule.lower_bound) ? rule.lower_bound : null;
-      const upper = finite(rule.upper_bound) ? rule.upper_bound : null;
-      const kind: ConstraintKind = asText(rule.rule_type)?.toLowerCase().includes('interlock') ? 'INTERLOCK' : 'EXPRESSION_RULE';
-      if (rule.trigger_expression && !parseExpression(rule.trigger_expression).ast) {
-        if (ruleHard) failures.push(`RULE_EXPRESSION_INVALID:${rule.id ?? rule.rule_code ?? 'unknown'}`);
-        constraints.push(makeConstraint({ kind, processCode, fields: fieldsInRule, source: source('constraint_rules', rule.id ?? rule.rule_code), operator: 'expression', hard: ruleHard, status: ruleHard ? 'BLOCKED' : 'READY', expression: null, reason: '约束规则表达式不可验证' }));
-      } else if (lower !== null || upper !== null) {
-        if ((lower !== null && upper !== null && lower >= upper) || (lower === null && upper === null)) {
-          if (ruleHard) failures.push(`RULE_BOUND_INVALID:${rule.id ?? rule.rule_code ?? 'unknown'}`);
-          constraints.push(makeConstraint({ kind, processCode, fields: fieldsInRule, source: source('constraint_rules', rule.id ?? rule.rule_code), operator: 'between', hard: ruleHard, status: ruleHard ? 'BLOCKED' : 'READY', lower, upper, reason: '规则上下界无效' }));
-        } else {
-          constraints.push(makeConstraint({ kind, processCode, fields: fieldsInRule, source: source('constraint_rules', rule.id ?? rule.rule_code), operator: lower !== null && upper !== null ? 'between' : lower !== null ? 'min' : 'max', hard: ruleHard, lower, upper, metadata: { rule_name: asText(rule.rule_name), priority_level: finite(rule.priority_level) ? rule.priority_level : null } }));
+    // H15：约束规则按作用域真实语义收录（见 resolveRuleScope）。bounds 在此之前已含字段安全范围与工业极值，
+    // 硬规则（block）的数值边界与既有边界取交集——与设备工作区同一套做法，使 adapters 与 evaluateCandidate 口径一致。
+    {
+      const ruleFieldCodes = new Set(fields.map(field => field.field_code));
+      const ruleNodes = input.graph_nodes ?? [];
+      for (const rule of (input.constraint_rules ?? []).filter(row => row.enabled === undefined || asBool(row.enabled)).filter(row => activeScope(processCode, row.process_code))) {
+        const triggerRaw = asText(rule.trigger_expression);
+        const resolved = resolveRuleScope(rule, processCode, ruleFieldCodes, ruleNodes, triggerRaw !== null && triggerRaw.startsWith('{') ? parseExpression(triggerRaw).fields : []);
+        if (!resolved.applicable) continue;
+        const ruleId = rule.id ?? rule.rule_code ?? 'unknown';
+        const ruleSource = source('constraint_rules', rule.id ?? rule.rule_code);
+        const ruleHard = ruleIsHard(rule.hit_action);
+        const lower = finite(rule.lower_bound) ? rule.lower_bound : null;
+        const upper = finite(rule.upper_bound) ? rule.upper_bound : null;
+        const kind: ConstraintKind = asText(rule.rule_type)?.toLowerCase().includes('interlock') ? 'INTERLOCK' : 'EXPRESSION_RULE';
+        const triggerText = asText(rule.trigger_expression);
+        const triggerIsAst = triggerText !== null && triggerText.startsWith('{');
+        const parsedTrigger = triggerIsAst ? parseExpression(triggerText) : null;
+        const baseMetadata = { rule_code: asText(rule.rule_code), rule_name: asText(rule.rule_name), scope_type: asText(rule.target_scope_type), scope_code: asText(rule.target_scope_code), hit_action: asText(rule.hit_action), trigger_form: triggerText === null ? 'none' : triggerIsAst ? 'ast' : 'text' };
+        if (parsedTrigger && !parsedTrigger.ast) {
+          // 写成 AST JSON 却校验不过：fail-closed（硬规则整体阻断），与表达式规则同一判据。
+          if (ruleHard) failures.push(`RULE_EXPRESSION_INVALID:${ruleId}`);
+          constraints.push(makeConstraint({ kind, processCode, fields: resolved.fields, source: ruleSource, operator: 'expression', hard: ruleHard, status: ruleHard ? 'BLOCKED' : 'READY', expression: null, metadata: baseMetadata, reason: '约束规则表达式不可验证' }));
+          continue;
+        }
+        if (resolved.meta) {
+          // 全局元规则：上下界是元规则自己的阈值，由规则引擎按 rule_code 判定；编译集如实收录并标明执行方，不当取值边界。
+          constraints.push(makeConstraint({ kind, processCode, source: ruleSource, operator: 'expression', hard: ruleHard, expression: null, metadata: { ...baseMetadata, enforced_by: 'RULE_ENGINE_META', threshold_lower: lower, threshold_upper: upper } }));
+          continue;
+        }
+        let notCompilable = resolved.uncompilable;
+        if (!notCompilable && lower === null && upper === null) notCompilable = { code: 'RULE_NO_BOUNDS', reason: parsedTrigger?.ast ? '规则只有触发表达式、没有上下界，触发条件的违规语义未定义，暂无法编入约束集' : '规则没有数值上下界，触发条件是描述性文本，暂无法编入约束集' };
+        if (!notCompilable && lower !== null && upper !== null && lower >= upper) {
+          if (ruleHard) failures.push(`RULE_BOUND_INVALID:${ruleId}`);
+          constraints.push(makeConstraint({ kind, processCode, fields: resolved.fields, source: ruleSource, operator: 'between', hard: ruleHard, status: ruleHard ? 'BLOCKED' : 'READY', lower, upper, metadata: baseMetadata, reason: '规则上下界无效' }));
+          continue;
+        }
+        if (notCompilable) {
+          // 不可编译：不静默丢弃——收录一条带原因的约束并给集合挂警告（集合降级为 DEGRADED），调用方据此如实披露。
+          warnings.push(`RULE_NOT_COMPILED:${ruleId}`);
+          constraints.push(makeConstraint({ kind, processCode, fields: resolved.fields, source: ruleSource, operator: 'expression', hard: ruleHard, expression: null, metadata: { ...baseMetadata, not_compilable_code: notCompilable.code, lower_bound: lower, upper_bound: upper }, reason: notCompilable.reason }));
+          continue;
+        }
+        const ruleOperator: CompiledConstraint['operator'] = lower !== null && upper !== null ? 'between' : lower !== null ? 'min' : 'max';
+        for (const fieldCode of resolved.fields) {
+          const item = makeConstraint({ kind, processCode, fields: [fieldCode], source: ruleSource, operator: ruleOperator, hard: ruleHard, lower, upper, unit: asText(fieldMap.get(fieldCode)?.unit), metadata: baseMetadata });
+          constraints.push(item);
+          const current = bounds.get(fieldCode);
+          if (!ruleHard || !current) continue;
+          const nextLower = Math.max(current.lower, lower ?? -Infinity);
+          const nextUpper = Math.min(current.upper, upper ?? Infinity);
+          if (nextLower >= nextUpper) failures.push(`CONSTRAINT_CONFLICT:${fieldCode}`);
+          else bounds.set(fieldCode, { ...current, lower: nextLower, upper: nextUpper, ids: [...current.ids, item.constraint_id] });
         }
       }
     }

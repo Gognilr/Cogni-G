@@ -1,0 +1,21 @@
+# cx-h15-23-chain-tail-removed
+变异：新门没有接进 test:quality-gates-v68 链：门写了但从不被执行
+文件：package.json
+改前[1]： && npm run test:v68-h15-constraint-compiler-coverage",
+改后[1]：",
+门 h15 退出码：1
+    ✓ ① 收录：字段 / 设备 / 工段 / 区域 / 全局作用域的真实形态规则（文本触发）都进入编译集，来源可追溯
+    ✓ ② 判定一致：硬规则的编译判定与原表直读口径逐值一致（含端点）；软规则只提示不拦
+    ✓ ③ 越界放行实证并修复：block 规则比字段字典更窄时，候选越过规则被拦（修前被放行）
+    ✓ ④ 全局元规则：收录并标明由规则引擎执行；阈值（百分比等）不被当作字段取值边界
+    ✓ ⑤ 不可编译不静默：带原因收录 + 警告 + 集合降级；写成 AST 却校验不过的硬规则整体阻断
+    ✓ ⑥ 冲突 fail-closed：硬规则与既有边界没有交集 → 集合阻断；上下界颠倒的硬规则阻断
+    ✓ ⑦ 作用域隔离：他艺字段 / 停用 / 无关工段不收；设备按位号与节点 id 都能定位；整工艺规则沿用旧口径
+    ✓ ⑧ 确定性：规则与节点顺序不影响约束集哈希
+    ✓ ⑨ 真实库读取路径：compileForProcess 与 compile(input) 一致；真实种子库逐工艺逐条核对；第二道规则对照（观察）
+    ✗ ⑩ 接线：新门接在 test:quality-gates-v68 链尾；任一 npm 脚本不超过 8000 字符
+      AssertionError [ERR_ASSERTION]: 新门必须在 test:quality-gates-v68 链尾
+  V6.8 H15：1/10 项失败
+预期转红（任一）：⑩ 接线 → 是
+sha256 package.json 改前 b0d1562ccb2d1d6492c2f0106d60328a4c712f0701847f12e10f6e478e673d30 / 还原后 b0d1562ccb2d1d6492c2f0106d60328a4c712f0701847f12e10f6e478e673d30
+restored_identical=yes

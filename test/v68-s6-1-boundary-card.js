@@ -168,7 +168,9 @@ app.whenReady().then(async () => {
       const t = items('bc_temp', 'constraint_rule');
       assert.deepStrictEqual(t.map(i => i.source_name).sort(), ['已编入统一约束集的规则', '温度联锁规则']);
       const r1 = t.find(i => i.source_name === '温度联锁规则');
-      assert.strictEqual(r1.lower, 310); assert.strictEqual(r1.upper, 480); assert.strictEqual(r1.hit_action, 'block'); assert.strictEqual(r1.compiled, false);
+      assert.strictEqual(r1.lower, 310); assert.strictEqual(r1.upper, 480); assert.strictEqual(r1.hit_action, 'block');
+      // H15 之后：字段作用域的规则也进统一约束集（此前恒为 false 正是缺陷本身）；禁调类规则上下界是调整幅度，编不进取值边界 → 收录并标「条件无法验证」。
+      assert.strictEqual(r1.compiled, true); assert.strictEqual(r1.problem, 'unverifiable');
       assert.strictEqual(t.find(i => i.source_name !== '温度联锁规则').compiled, true);
       assert.deepStrictEqual(items('bc_press', 'constraint_rule').map(i => i.source_name).sort(), ['一号反应器设备规则', '压力下限规则']);
       const g = pitems('global'); assert.strictEqual(g.length, 1); assert.strictEqual(g[0].item.lower, null); assert.strictEqual(g[0].item.upper, null, '全局规则的百分比口径不当作参数边界');
