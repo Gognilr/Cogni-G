@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-10-09T06:25:16.141Z
-- 命名空间：86　preload 方法：585　handler：751　ML 端点：36
+- 生成时间：2026-10-09T11:19:39.592Z
+- 命名空间：87　preload 方法：588　handler：754　ML 端点：36
 
 ## 一、IPC 通道（window.api）
 
@@ -305,6 +305,14 @@
 | `event.create` | `event:create` | `params`, `token?` | ipc_result |
 | `event.delete` | `event:delete` | `eventId`, `token?` | ipc_result |
 | `event.list` | `event:list` | `params` | ipc_result |
+
+### `experienceDraft.*`
+
+| API | 通道 | 参数 | 返回契约 |
+|---|---|---|---|
+| `experienceDraft.confirm` | `experienceDraft:confirm` | `input` | ipc_result |
+| `experienceDraft.ignore` | `experienceDraft:ignore` | `input` | ipc_result |
+| `experienceDraft.list` | `experienceDraft:list` | — | ipc_result |
 
 ### `field.*`
 

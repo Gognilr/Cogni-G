@@ -516,6 +516,12 @@ contextBridge.exposeInMainWorld('api', {
     completeReview: (taskId: number, operatorName: string) => ipcRenderer.invoke('loop:completeReview', taskId, operatorName),
     convertDraftToExperience: (draft: unknown, ownerName: string) => ipcRenderer.invoke('loop:convertDraftToExperience', draft, ownerName),
   },
+  // V6.8 H14：待确认经验草稿（驾驶舱待办 + 决策页沉淀卡共用）
+  experienceDraft: {
+    list: () => ipcRenderer.invoke('experienceDraft:list'),
+    confirm: (input: unknown) => ipcRenderer.invoke('experienceDraft:confirm', input),
+    ignore: (input: unknown) => ipcRenderer.invoke('experienceDraft:ignore', input),
+  },
   context: {
     build: (taskId: number) => ipcRenderer.invoke('context:build', taskId),
   },

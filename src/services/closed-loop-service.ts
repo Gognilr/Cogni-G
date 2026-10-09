@@ -5,6 +5,7 @@ import { ruleRepository } from '../repositories/rule-repository';
 import { auditRepository } from '../repositories/audit-repository';
 import { taskStateMachine } from './task-state-machine';
 import { caseAutoSedimentationService } from './case-auto-sedimentation-service';
+import { isScaleupDeductionTaskType } from '../shared/scaleup-deduction-exclusion';
 import { TaskStatus, AuditActionCode, CaseType, ConclusionFlag, ExperienceType } from '../shared/enums';
 
 export interface DeviationSummary {
@@ -119,6 +120,8 @@ export class ClosedLoopService {
     const recommendations = recommendationRepository.listRecommendationsByTask(taskId);
     const task = taskRepository.getTaskById(taskId);
     if (!task || recommendations.length === 0) return [];
+    // V6.8 H14：放大推演任务的数值是起始规模基准值，不是真实观测——其反馈不产生经验草稿（判据单一来源见 shared/scaleup-deduction-exclusion）。
+    if (isScaleupDeductionTaskType((task as { task_type?: string | null }).task_type)) return [];
 
     // 取本任务最新一条执行反馈（getExecutionFeedbacksByTask 按 created_at DESC，[0] 为最新），
     // 用真实结果增强成功/风险信号；无反馈则降级用建议自身字段。

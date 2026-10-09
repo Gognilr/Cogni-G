@@ -1880,6 +1880,7 @@ async function showExperienceHarvestCard(taskId, submittedDrafts) {
           '<span style="font-size:calc(11px * var(--font-scale));color:' + accent + ';font-weight:700;white-space:nowrap">' + tag + '</span>' +
           '<input class="form-input" id="expHarvTitle_' + i + '" value="' + escapeHtml(d.experience_title || '') + '" style="flex:1;height:26px;font-size:calc(12px * var(--font-scale))">' +
         '</label>' +
+        (d.basis_text ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' + escapeHtml(d.basis_text) + '</div>' : '') +
         '<div style="display:flex;flex-direction:column;gap:6px">' +
           '<div><div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:2px">' + actionLabel + '</div>' +
             '<textarea class="form-textarea" id="expHarvAction_' + i + '" rows="2" style="font-size:calc(11px * var(--font-scale));resize:vertical">' + escapeHtml(actionVal) + '</textarea></div>' +
@@ -1901,6 +1902,8 @@ async function showExperienceHarvestCard(taskId, submittedDrafts) {
 }
 
 window.skipExperienceHarvest = function() {
+  // V6.8 H14：跳过不丢草稿——它们已落库，留在驾驶舱「待确认经验草稿」待办里，稍后再确认。
+  showToast(t('经验草稿已留在驾驶舱待办里，稍后可以确认'), 'info');
   closeModal();
   setTimeout(function() { switchPage('page-feedback-center'); }, 200);
 };
@@ -1912,31 +1915,30 @@ window.saveExperienceHarvest = async function(taskId) {
   var saved = 0, failed = 0;
   for (var i = 0; i < drafts.length; i++) {
     var chk = document.getElementById('expHarvChk_' + i);
-    if (!chk || !chk.checked) continue;
-    // 浅拷贝候选 + 覆盖专家就地编辑值
-    var d = {};
-    for (var k in drafts[i]) { if (Object.prototype.hasOwnProperty.call(drafts[i], k)) d[k] = drafts[i][k]; }
+    if (!chk) continue;
+    if (!chk.checked) {
+      // 取消勾选 = 不需要这条：忽略后不再出现在驾驶舱待办里
+      try { await window.api.experienceDraft.ignore({ draft_id: drafts[i].draft_id }); } catch (_e) { /* 忽略失败则留在待办里 */ }
+      continue;
+    }
+    var d = drafts[i];
     var titleEl = document.getElementById('expHarvTitle_' + i);
     var actionEl = document.getElementById('expHarvAction_' + i);
     var signalEl = document.getElementById('expHarvSignal_' + i);
-    if (titleEl && titleEl.value.trim()) d.experience_title = titleEl.value.trim();
-    if (d.polarity === 'negative') {
-      if (actionEl) d.forbidden_action = actionEl.value.trim() || null;
-      if (signalEl) d.risk_signal = signalEl.value.trim() || null;
-    } else {
-      if (actionEl && actionEl.value.trim()) d.recommended_action = actionEl.value.trim();
-      if (signalEl) d.success_signal = signalEl.value.trim() || null;
-    }
+    var edits = { draft_id: d.draft_id };
+    if (titleEl && titleEl.value.trim()) edits.experience_title = titleEl.value.trim();
+    if (actionEl) edits.action_text = actionEl.value.trim() || null;
+    if (signalEl) edits.signal_text = signalEl.value.trim() || null;
     try {
-      var ok = await window.api.loop.convertDraftToExperience(d, currentOperatorName);
-      if (ok) { saved++; } else { failed++; }
+      var res = await window.api.experienceDraft.confirm(edits);
+      if (res && res.ok === true) { saved++; } else { failed++; }
     } catch (_e) { failed++; }
   }
   closeModal();
   if (saved > 0) {
     showToast(t('已沉淀 {n} 条专家经验', { n: saved }) + (failed ? t('（{n} 条失败/重复）', { n: failed }) : ''), 'success');
   } else if (failed > 0) {
-    showToast(t('经验沉淀失败（可能编码重复）'), 'error');
+    showToast(t('经验沉淀失败（可能已处理过）'), 'error');
   } else {
     showToast(t('未选择任何经验'), 'info');
   }

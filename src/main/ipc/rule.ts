@@ -11,6 +11,7 @@ import { mlBridgeService } from '../../services/ml-bridge-service';
 import { ruleEngineService } from '../../services/rule-engine-service';
 import { expressionRuleService } from '../../services/expression-rule-service';
 import { closedLoopService } from '../../services/closed-loop-service';
+import { experienceDraftService, ExperienceDraftError } from '../../services/experience-draft-service';
 import { auditRepository } from '../../repositories/audit-repository';
 import { getDatabase } from '../database';
 import { IPC_POLICIES } from '../ipc-capabilities';
@@ -803,5 +804,59 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     ctx.assertPositiveInt(draft?.source_task_id, 'source_task_id');
     ctx.assertEntityAccess('task', draft.source_task_id, 'read');
     return closedLoopService.convertDraftToExperience(draft, actorName());
+  });
+
+  // V6.8 H14：待确认经验草稿（驾驶舱待办第五类与决策页「沉淀为专家经验」卡读同一份数据）。
+  // 确认一次即入经验库；忽略后不再出现。操作者一律取主进程会话，不信渲染进程传入的名字。
+  const draftIdSchema = z.object({ draft_id: z.number().int().positive() }).strict();
+  const draftError = (error: unknown) => {
+    const err = error as { code?: string; errorCode?: string; message?: string };
+    if (error instanceof ExperienceDraftError) return ipcErr(error.errorCode, error.message);
+    return ipcErr(err.code || err.errorCode || 'EXPERIENCE_DRAFT_FAILED', err.message || '经验草稿操作失败');
+  };
+  ipcMain.handle('experienceDraft:list', (_event, raw?: unknown) => {
+    const parsed = parseIpcInput(z.object({}).strict().optional(), raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      const items = experienceDraftService.listPending().filter(item => {
+        try { ctx.assertEntityAccess('task', item.source_task_id, 'read'); return true; } catch { return false; }
+      });
+      return ipcOk({ count: items.length, items });
+    } catch (error) {
+      return draftError(error);
+    }
+  });
+  ipcMain.handle('experienceDraft:confirm', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(draftIdSchema.extend({
+      experience_title: z.string().max(200).nullable().optional(),
+      action_text: z.string().max(2000).nullable().optional(),
+      signal_text: z.string().max(1000).nullable().optional(),
+    }).strict(), raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      const taskId = experienceDraftService.getSourceTaskId(parsed.data.draft_id);
+      if (taskId === null) return ipcErr('NOT_FOUND', '这条经验草稿不存在');
+      ctx.assertEntityAccess('task', taskId, 'execute');
+      const { draft_id, ...edits } = parsed.data;
+      return ipcOk(experienceDraftService.confirm(draft_id, actorName(), edits));
+    } catch (error) {
+      return draftError(error);
+    }
+  });
+  ipcMain.handle('experienceDraft:ignore', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(draftIdSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      const taskId = experienceDraftService.getSourceTaskId(parsed.data.draft_id);
+      if (taskId === null) return ipcErr('NOT_FOUND', '这条经验草稿不存在');
+      ctx.assertEntityAccess('task', taskId, 'execute');
+      experienceDraftService.ignore(parsed.data.draft_id, actorName());
+      return ipcOk({ ignored: true });
+    } catch (error) {
+      return draftError(error);
+    }
   });
 }

@@ -2,7 +2,7 @@ import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { recommendationRepository } from '../repositories/recommendation-repository';
 import { biasCorrectionService } from './bias-correction-service';
-import { closedLoopService, ExperienceDraft } from './closed-loop-service';
+import { experienceDraftService, type PersistedExperienceDraft } from './experience-draft-service';
 import { stableContentSha256, WorkflowActor, workflowService } from './workflow-service';
 
 export class FeedbackWorkflowError extends Error {
@@ -39,7 +39,8 @@ export interface SubmitExecutionFeedbackInput {
 
 export interface SubmitExecutionFeedbackResult {
   feedback: ReturnType<typeof recommendationRepository.saveExecutionFeedback>;
-  experienceCandidates: ExperienceDraft[];
+  /** V6.8 H14：已落库、仍待确认的经验草稿（带库内 draft_id）；放大推演任务恒为空。 */
+  experienceCandidates: PersistedExperienceDraft[];
   taskStatus: 'feedback_completed';
   idempotent: boolean;
   payloadHash: string;
@@ -185,7 +186,7 @@ class ExecutionFeedbackWorkflowService {
         if (!feedback) throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '幂等日志存在但反馈记录缺失');
         return {
           feedback,
-          experienceCandidates: closedLoopService.generateExperienceDrafts(input.task_id),
+          experienceCandidates: experienceDraftService.listPendingForTask(input.task_id),
           taskStatus: 'feedback_completed', idempotent: true, payloadHash,
         };
       }
@@ -212,7 +213,7 @@ class ExecutionFeedbackWorkflowService {
       if (pending.n > 0) throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '仍有建议尚未完成专家决策');
 
       let feedback!: ReturnType<typeof recommendationRepository.saveExecutionFeedback>;
-      let candidates: ExperienceDraft[] = [];
+      let candidates: PersistedExperienceDraft[] = [];
       workflowService.transition({
         entityType: 'task', entityId: input.task_id, action: 'submit_execution_feedback',
         fromStatus: task.task_status, toStatus: 'feedback_completed', actor,
@@ -242,7 +243,7 @@ class ExecutionFeedbackWorkflowService {
             feedback_evidence_sha256: feedbackEvidenceSha256,
           });
           biasCorrectionService.recomputeAndStoreBias(input.task_id, actualValuesJson);
-          candidates = closedLoopService.generateExperienceDrafts(input.task_id);
+          candidates = experienceDraftService.persistForTask(input.task_id);
           const moved = tx.prepare(`UPDATE analysis_tasks
               SET task_status = 'feedback_completed', feedback_status = 'completed', updated_at = ?
               WHERE id = ? AND task_status = ?`)

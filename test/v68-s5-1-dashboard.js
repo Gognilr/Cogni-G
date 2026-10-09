@@ -65,7 +65,7 @@ const TASKS = [
   { id: 31, task_status: 'calling_model', created_at: '2020-01-01T00:00:00.000Z' },
   { id: 32, task_status: 'archived', created_at: '2020-01-01T00:00:00.000Z' },
 ];
-const EXPECT = { decision: 3, feedback: 2, import_exception: 5, draft_rule: 4 };
+const EXPECT = { decision: 3, feedback: 2, import_exception: 5, draft_rule: 4, experience_draft: 2 };
 const FINDINGS = {
   findings: [
     { findingKey: 'rec:1', taskId: 11, taskCode: 'T-0011', taskName: '催化裂化<b>调优</b>', severity: 'critical', title: '物理拦截', ackState: 'open' },
@@ -87,6 +87,7 @@ function makeApi(over = {}) {
   const base = {
     task: { list: async (q) => { calls.push(['task.list', q]); const st = q && q.task_statuses; return { tasks: st ? TASKS.filter((x) => st.includes(x.task_status)) : TASKS }; } },
     rule: { countDraftRules: async () => { calls.push(['rule.countDraftRules']); return { ok: true, data: { count: EXPECT.draft_rule } }; } },
+    experienceDraft: { list: async () => { calls.push(['experienceDraft.list']); return { ok: true, data: { count: EXPECT.experience_draft, items: [] } }; } },   // V6.8 H14 第五类
     dataQuality: { listEvents: async (q) => { calls.push(['dataQuality.listEvents', q]); return { ok: true, data: new Array(EXPECT.import_exception).fill({ id: 'x' }) }; } },
     attention: { getOutstanding: async (q) => { calls.push(['attention.getOutstanding', q]); return { ok: true, data: FINDINGS }; }, setAck: async (q) => { calls.push(['attention.setAck', q]); return { ok: true }; } },
     license: { getStatus: async () => ({ valid: false }) },
@@ -190,7 +191,7 @@ app.whenReady().then(async () => {
     await test('② 待办四类：待决策 / 待反馈 / 导入例外 / 待确认草稿规则各一行，行上数字与夹具一致（3 / 2 / 5 / 4）', async () => {
       const { api } = makeApi();
       const { html } = await render({ api });
-      assert.deepStrictEqual(todoRows(html), [['decision', EXPECT.decision], ['feedback', EXPECT.feedback], ['import_exception', EXPECT.import_exception], ['draft_rule', EXPECT.draft_rule]]);
+      assert.deepStrictEqual(todoRows(html), [['decision', EXPECT.decision], ['feedback', EXPECT.feedback], ['import_exception', EXPECT.import_exception], ['draft_rule', EXPECT.draft_rule], ['experience_draft', EXPECT.experience_draft]]);
       // 按钮上的数字与跳转目标
       const btn = (kind, act, arg) => {
         const row = html.slice(html.indexOf(`data-todo-kind="${kind}"`)); const end = row.indexOf('</button>');
@@ -202,7 +203,8 @@ app.whenReady().then(async () => {
       assert.ok(btn('feedback', 'dash.switchPage', 'page-feedback-center').includes('dash-action-badge">2<'));
       assert.ok(btn('import_exception', 'dash.openImportExceptions', '').includes('dash-action-badge">5<'));
       assert.ok(btn('draft_rule', 'dash.switchPage', 'page-rules-center').includes('dash-action-badge">4<'));
-      assert.deepStrictEqual(plain(Object.keys(todoRows(html).reduce((o, [k]) => ({ ...o, [k]: 1 }), {}))), ['decision', 'feedback', 'import_exception', 'draft_rule']);
+      assert.ok(btn('experience_draft', 'dash.openExperienceDrafts', '').includes('dash-action-badge">2<'));
+      assert.deepStrictEqual(plain(Object.keys(todoRows(html).reduce((o, [k]) => ({ ...o, [k]: 1 }), {}))), ['decision', 'feedback', 'import_exception', 'draft_rule', 'experience_draft']);
     });
 
     await test('② 数字来自对的来源：待决策 / 待反馈按任务状态集合各查一次，导入例外只数「未处理 + 阻断 / 严重」，草稿规则走 rule.countDraftRules', async () => {
@@ -231,7 +233,7 @@ app.whenReady().then(async () => {
 
     await test('② 操作员没有「导入例外」一行（该项只有管理员能处理），其余三类不变', async () => {
       const { html } = await render({ api: makeApi().api, operator: true });
-      assert.deepStrictEqual(todoRows(html).map(([k]) => k), ['decision', 'feedback', 'draft_rule']);
+      assert.deepStrictEqual(todoRows(html).map(([k]) => k), ['decision', 'feedback', 'draft_rule', 'experience_draft']);
     });
 
     await test('② 读不到的行说「暂不可用」而不是 0，且行上没有按钮；为 0 的行说「无」', async () => {
@@ -241,7 +243,7 @@ app.whenReady().then(async () => {
         rule: { countDraftRules: async () => ({ ok: true, data: { count: 0 } }) },
       });
       const { html } = await render({ api: broken.api });
-      assert.deepStrictEqual(todoRows(html), [['decision', 0], ['feedback', null], ['import_exception', null], ['draft_rule', 0]]);
+      assert.deepStrictEqual(todoRows(html), [['decision', 0], ['feedback', null], ['import_exception', null], ['draft_rule', 0], ['experience_draft', 2]]);
       const seg = (kind) => { const i = html.indexOf(`data-todo-kind="${kind}"`); return html.slice(i, html.indexOf('</div>', i)); };
       assert.ok(seg('feedback').includes('暂不可用') && !seg('feedback').includes('<button'));
       assert.ok(seg('import_exception').includes('暂不可用') && !seg('import_exception').includes('<button'));

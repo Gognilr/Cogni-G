@@ -1,0 +1,312 @@
+[
+  {
+    "id": "cx-h14-01-feedback-not-persisted",
+    "files": [
+      "src/services/execution-feedback-workflow-service.ts",
+      "dist/services/execution-feedback-workflow-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "candidates = experienceDraftService.persistForTask(input.task_id);",
+        "to": "candidates = [];"
+      }
+    ],
+    "expectRed": [
+      "① 反馈后草稿落库"
+    ],
+    "why": "提交反馈时不落库：草稿台账为空，待办与沉淀卡都拿不到候选"
+  },
+  {
+    "id": "cx-h14-02-insert-replaces",
+    "files": [
+      "src/services/experience-draft-service.ts",
+      "dist/services/experience-draft-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "INSERT OR IGNORE INTO experience_drafts",
+        "to": "INSERT OR REPLACE INTO experience_drafts"
+      }
+    ],
+    "expectRed": [
+      "④ 重复提交"
+    ],
+    "why": "同一来源再次生成时覆盖旧行：已确认 / 已忽略的草稿被\"复活\"成待确认"
+  },
+  {
+    "id": "cx-h14-03-closed-loop-no-scaleup-exclusion",
+    "files": [
+      "src/services/closed-loop-service.ts",
+      "dist/services/closed-loop-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "if (isScaleupDeductionTaskType((task as { task_type?: string | null }).task_type)) return [];",
+        "to": "if (false as boolean) return [];"
+      }
+    ],
+    "expectRed": [
+      "⑤ 放大推演"
+    ],
+    "why": "生成入口不再排除放大推演任务（服务层 persist 的守卫是第二道，生成入口本身必须也排除）"
+  },
+  {
+    "id": "cx-h14-04-confirm-not-enabled",
+    "files": [
+      "src/services/experience-draft-service.ts",
+      "dist/services/experience-draft-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "          enabled: true,\n          source_task_id: draft.source_task_id ?? null,\n        }).id;",
+        "to": "          enabled: false,\n          source_task_id: draft.source_task_id ?? null,\n        }).id;"
+      }
+    ],
+    "expectRed": [
+      "② 确认一次"
+    ],
+    "why": "确认入库的经验是停用状态：确认了却不生效，违反「确认一次即生效」"
+  },
+  {
+    "id": "cx-h14-05-confirm-leaves-pending",
+    "files": [
+      "src/services/experience-draft-service.ts",
+      "dist/services/experience-draft-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "UPDATE experience_drafts SET status = 'confirmed', decided_at = ?",
+        "to": "UPDATE experience_drafts SET status = 'pending', decided_at = ?"
+      }
+    ],
+    "expectRed": [
+      "② 确认一次"
+    ],
+    "why": "确认后草稿仍是待确认：待办里一直挂着，重复确认会重复入库"
+  },
+  {
+    "id": "cx-h14-06-ignore-leaves-pending",
+    "files": [
+      "src/services/experience-draft-service.ts",
+      "dist/services/experience-draft-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "UPDATE experience_drafts SET status = 'ignored', decided_at = ?",
+        "to": "UPDATE experience_drafts SET status = 'pending', decided_at = ?"
+      }
+    ],
+    "expectRed": [
+      "③ 忽略后"
+    ],
+    "why": "忽略后仍是待确认：忽略的草稿继续出现在待办里"
+  },
+  {
+    "id": "cx-h14-07-confirm-no-audit",
+    "files": [
+      "src/services/experience-draft-service.ts",
+      "dist/services/experience-draft-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "action_code: AuditActionCode.EXPERIENCE_CREATED,",
+        "to": "action_code: 'EXPERIENCE_DRAFT_UNAUDITED',"
+      }
+    ],
+    "expectRed": [
+      "② 确认一次"
+    ],
+    "why": "确认入库不写「创建经验」审计"
+  },
+  {
+    "id": "cx-h14-08-list-includes-ignored",
+    "files": [
+      "src/services/experience-draft-service.ts",
+      "dist/services/experience-draft-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "WHERE d.status = 'pending' ORDER BY d.generated_at DESC",
+        "to": "WHERE d.status IN ('pending','ignored') ORDER BY d.generated_at DESC"
+      }
+    ],
+    "expectRed": [
+      "③ 忽略后"
+    ],
+    "why": "待办列表把已忽略的也列出：忽略后仍出现"
+  },
+  {
+    "id": "cx-h14-09-dashboard-no-fifth-row",
+    "file": "src/renderer/pages/page-dashboard.js",
+    "build": false,
+    "edits": [
+      {
+        "from": "  rows.push({ kind: 'experience_draft'",
+        "to": "  if (false) rows.push({ kind: 'experience_draft'"
+      }
+    ],
+    "expectRed": [
+      "① 反馈后草稿落库"
+    ],
+    "why": "待办不出第五类行：草稿落了库，驾驶舱里看不见"
+  },
+  {
+    "id": "cx-h14-10-card-uses-old-channel",
+    "file": "src/renderer/pages/page-decision-center.js",
+    "build": false,
+    "edits": [
+      {
+        "from": "window.api.experienceDraft.confirm(edits)",
+        "to": "window.api.loop.convertDraftToExperience(edits, currentOperatorName)"
+      }
+    ],
+    "expectRed": [
+      "⑦ 沉淀卡"
+    ],
+    "why": "沉淀卡走无台账的旧入库通道：卡里确认后，待办里同一条仍待确认（两份数据）"
+  },
+  {
+    "id": "cx-h14-11-skip-drops-drafts",
+    "file": "src/renderer/pages/page-decision-center.js",
+    "build": false,
+    "edits": [
+      {
+        "from": "  showToast(t('经验草稿已留在驾驶舱待办里，稍后可以确认'), 'info');",
+        "to": "  window.api.experienceDraft.ignore({ draft_id: 0 });\n  showToast(t('经验草稿已留在驾驶舱待办里，稍后可以确认'), 'info');"
+      }
+    ],
+    "expectRed": [
+      "⑦ 沉淀卡"
+    ],
+    "why": "卡里点「跳过」把草稿丢了：回到旧行为，待办无从计数"
+  },
+  {
+    "id": "cx-h14-12-llm-call-in-persist",
+    "files": [
+      "src/services/experience-draft-service.ts",
+      "dist/services/experience-draft-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "    const drafts = closedLoopService.generateExperienceDrafts(taskId);\n    if (drafts.length === 0) return [];",
+        "to": "    void fetch('http://127.0.0.1:9/draft').catch(() => undefined);\n    const drafts = closedLoopService.generateExperienceDrafts(taskId);\n    if (drafts.length === 0) return [];"
+      }
+    ],
+    "expectRed": [
+      "⑥ 零大模型"
+    ],
+    "why": "生成草稿时发起网络请求（等价于调用外部模型）"
+  },
+  {
+    "id": "cx-h14-13-modal-title-unescaped",
+    "file": "src/renderer/pages/page-dashboard.js",
+    "build": false,
+    "edits": [
+      {
+        "from": "escapeHtml(d.experience_title || '')",
+        "to": "(d.experience_title || '')"
+      }
+    ],
+    "expectRed": [
+      "⑧ 界面纪律"
+    ],
+    "why": "待确认弹窗标题不转义：草稿里的尖括号会被当成标签"
+  },
+  {
+    "id": "cx-h14-14-no-unique",
+    "files": [
+      "src/main/migrations/v113.ts",
+      "dist/main/migrations/v113.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "    UNIQUE(source_task_id, experience_code)\n  )",
+        "to": "    CHECK(1=1)\n  )"
+      }
+    ],
+    "expectRed": [
+      "④ 重复提交",
+      "⑨ 迁移 v113"
+    ],
+    "why": "台账去掉「同一来源唯一」：INSERT OR IGNORE 失去依据，重复生成产生重复行"
+  },
+  {
+    "id": "cx-h14-15-no-state-guard",
+    "files": [
+      "src/main/migrations/v113.ts",
+      "dist/main/migrations/v113.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "WHEN NEW.status NOT IN ('pending','confirmed','ignored')\n      OR NEW.polarity",
+        "to": "WHEN NEW.status IS NULL\n      OR NEW.polarity"
+      }
+    ],
+    "expectRed": [
+      "⑨ 迁移 v113"
+    ],
+    "why": "状态校验触发器失效：任何字符串都能写进状态"
+  },
+  {
+    "id": "cx-h14-16-basis-without-task",
+    "files": [
+      "src/services/experience-draft-service.ts",
+      "dist/services/experience-draft-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "const name = taskName ? `任务「${taskName}」` : '来源任务';",
+        "to": "const name = '来源任务';"
+      }
+    ],
+    "expectRed": [
+      "① 反馈后草稿落库"
+    ],
+    "why": "生成依据不指名来源任务：专家看不出这条经验来自哪次任务"
+  },
+  {
+    "id": "cx-h14-17-confirm-ignores-edited-title",
+    "files": [
+      "src/services/experience-draft-service.ts",
+      "dist/services/experience-draft-service.js"
+    ],
+    "build": true,
+    "edits": [
+      {
+        "from": "      if (title) draft.experience_title = title;",
+        "to": "      if (false as boolean) draft.experience_title = title;"
+      }
+    ],
+    "expectRed": [
+      "② 确认一次"
+    ],
+    "why": "确认时忽略专家就地改的标题"
+  },
+  {
+    "id": "cx-h14-18-preload-ignore-missing",
+    "file": "src/main/preload.ts",
+    "build": false,
+    "edits": [
+      {
+        "from": "    ignore: (input: unknown) => ipcRenderer.invoke('experienceDraft:ignore', input),",
+        "to": "    ignoreX: (input: unknown) => ipcRenderer.invoke('experienceDraft:ignore', input),"
+      }
+    ],
+    "expectRed": [
+      "⑩ 接线"
+    ],
+    "why": "preload 出口缺失：页面调用 window.api.experienceDraft.ignore 会抛（悬空 / 断线）"
+  }
+]

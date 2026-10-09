@@ -110,7 +110,7 @@ async function _loadDashboard() {
   var FETCHES = [
     ['tasks', _fetchTasks],
     ['pendingDec', _fetchPendingDecisions], ['pendingFb', _fetchPendingFeedbacks],
-    ['importExc', _fetchImportExceptions], ['draftRules', _fetchDraftRules],
+    ['importExc', _fetchImportExceptions], ['draftRules', _fetchDraftRules], ['expDrafts', _fetchExperienceDrafts],
     ['findings', _fetchFindings],
     ['startup', _fetchStartupState],
     ['graphReady', _fetchGraphReadiness],
@@ -123,7 +123,7 @@ async function _loadDashboard() {
   });
 
   var tasks = d.tasks, pendingDec = d.pendingDec, pendingFb = d.pendingFb,
-      importExc = d.importExc, draftRules = d.draftRules, findings = d.findings,
+      importExc = d.importExc, draftRules = d.draftRules, expDrafts = d.expDrafts, findings = d.findings,
       startup = d.startup, graphReady = d.graphReady, engine = d.engine;
   var isOperator = typeof isOperatorRole === 'function' && isOperatorRole();
 
@@ -131,7 +131,7 @@ async function _loadDashboard() {
   body.innerHTML =
     '<div class="dash-grid">' +
       _startupChecklistCard(startup, isOperator) +
-      _todoCard({ tasks: tasks, pendingDec: pendingDec, pendingFb: pendingFb, importExc: importExc, draftRules: draftRules, findings: findings }, isOperator) +
+      _todoCard({ tasks: tasks, pendingDec: pendingDec, pendingFb: pendingFb, importExc: importExc, draftRules: draftRules, expDrafts: expDrafts, findings: findings }, isOperator) +
       _engineCard(engine, !isOperator) +
       _graphReadinessLine(graphReady) +
     '</div>';
@@ -398,7 +398,7 @@ window._dashLoadFamilyBox = async function() {
 // 顶栏角标点击回到这里（window.dashOpenTodo）；独立的汇聚页不再有任何入口。
 function _todoCount(v) { return (typeof v === 'number' && isFinite(v) && v >= 0) ? v : null; }
 
-/** 纯函数：四类待办的行模型（便于测试）。导入例外只有管理员能处理，操作员视图不出这一行。 */
+/** 纯函数：五类待办的行模型（便于测试）。导入例外只有管理员能处理，操作员视图不出这一行。 */
 window.dashTodoModel = function (d, isOperator) {
   d = d || {};
   var imp = d.importExc && typeof d.importExc === 'object' ? d.importExc : null;
@@ -411,6 +411,8 @@ window.dashTodoModel = function (d, isOperator) {
       count: _todoCount(imp ? imp.count : null), capped: !!(imp && imp.capped), action: 'dash.openImportExceptions', arg: '' });
   }
   rows.push({ kind: 'draft_rule', label: '待确认草稿规则（驳回沉淀）', button: '去确认', tone: 'warning', count: _todoCount(d.draftRules), action: 'dash.switchPage', arg: 'page-rules-center' });
+  // V6.8 H14：执行反馈提交时由本地规则整理出的经验草稿，专家确认一次即入经验库（与决策页沉淀卡同一份数据）
+  rows.push({ kind: 'experience_draft', label: '待确认经验草稿（执行反馈沉淀）', button: '去确认', tone: 'warning', count: _todoCount(d.expDrafts ? d.expDrafts.count : null), action: 'dash.openExperienceDrafts', arg: '' });
   var total = rows.reduce(function (sum, r) { return sum + (r.count || 0); }, 0);
   return { rows: rows, total: total };
 };
@@ -828,6 +830,60 @@ async function _fetchDraftRules() {
   if (r && typeof r.data === 'number') return r.data;
   return 0;
 }
+async function _fetchExperienceDrafts() {
+  var r = await window.api.experienceDraft.list();
+  if (r && r.ok && r.data && typeof r.data.count === 'number') return { count: r.data.count, items: Array.isArray(r.data.items) ? r.data.items : [] };
+  return null;
+}
+
+// V6.8 H14：待确认经验草稿弹窗。每条给出来源任务、生成依据与将要入库的内容，专家「确认入库」一次即生效，
+// 「忽略」后不再出现。文字一律转义；不露经验编码、任务编码等内部标识。
+function _expDraftRowHtml(d) {
+  var neg = d.polarity === 'negative';
+  var accent = neg ? 'var(--danger)' : 'var(--success)';
+  var actionLabel = neg ? t('禁止动作') : t('推荐动作');
+  var actionVal = neg ? (d.forbidden_action || '') : (d.recommended_action || '');
+  var signalLabel = neg ? t('风险信号') : t('成功信号');
+  var signalVal = neg ? (d.risk_signal || '') : (d.success_signal || '');
+  return '<div class="dash-exp-draft" data-exp-draft-id="' + escapeHtml(String(d.draft_id)) + '" style="border:1px solid var(--border-light);border-left:3px solid ' + accent + ';border-radius:6px;padding:10px 12px;margin-bottom:10px">' +
+    '<div style="font-weight:600;margin-bottom:4px">' + escapeHtml(d.experience_title || '') + '</div>' +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' + escapeHtml(d.basis_text || '') + '</div>' +
+    '<div style="font-size:calc(12px * var(--font-scale));line-height:1.6"><b>' + escapeHtml(actionLabel) + '</b>：' + escapeHtml(actionVal) + '</div>' +
+    (signalVal ? '<div style="font-size:calc(12px * var(--font-scale));line-height:1.6"><b>' + escapeHtml(signalLabel) + '</b>：' + escapeHtml(signalVal) + '</div>' : '') +
+    '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('dash.expDraftIgnore', String(d.draft_id)) + '>' + escapeHtml(t('忽略')) + '</button>' +
+      '<button class="btn btn-primary btn-sm" ' + gwAction('dash.expDraftConfirm', String(d.draft_id)) + '>' + escapeHtml(t('确认入库')) + '</button>' +
+    '</div></div>';
+}
+window.dashExpDraftModalBody = function (items) {
+  if (!items || !items.length) return '<div class="dash-na">' + escapeHtml(t('当前没有待确认的经验草稿')) + '</div>';
+  return '<div style="padding:10px 12px;background:var(--bg-secondary);border-radius:6px;margin-bottom:12px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.6">' +
+    escapeHtml(t('以下经验由系统按本地规则根据执行反馈整理，未使用大模型。确认后存入专家经验库，今后同类分析会自动提示；不需要的点「忽略」，之后不再出现。')) +
+    '</div>' + items.map(_expDraftRowHtml).join('');
+};
+window.dashOpenExperienceDrafts = async function () {
+  var data = await _fetchExperienceDrafts().catch(function () { return null; });
+  if (!data) { if (typeof showToast === 'function') showToast(t('经验草稿暂时读取不了'), 'error'); return; }
+  showModal(t('待确认经验草稿'), window.dashExpDraftModalBody(data.items), '<button class="btn btn-outline" ' + gwAction('dash.expDraftClose') + '>' + escapeHtml(t('关闭')) + '</button>', true);
+};
+window.dashExpDraftDecide = async function (draftId, confirm) {
+  var id = parseInt(draftId, 10);
+  var res;
+  try {
+    res = confirm ? await window.api.experienceDraft.confirm({ draft_id: id }) : await window.api.experienceDraft.ignore({ draft_id: id });
+  } catch (e) { res = { ok: false, errorMsg: (e && e.message) || '' }; }
+  if (!res || res.ok !== true) {
+    if (typeof showToast === 'function') showToast((confirm ? t('确认失败：') : t('忽略失败：')) + ((res && res.errorMsg) || t('未知错误')), 'error');
+  } else if (typeof showToast === 'function') {
+    showToast(confirm ? t('已存入专家经验库') : t('已忽略这条经验草稿'), 'success');
+  }
+  var data = await _fetchExperienceDrafts().catch(function () { return null; });
+  if (data && data.items.length) {
+    var body = document.querySelector('#globalModal .modal-body');
+    if (body) body.innerHTML = window.dashExpDraftModalBody(data.items);
+  } else if (typeof closeModal === 'function') { closeModal(); }
+  renderDashboard();
+};
 async function _fetchCapabilityProgress() {
   var r = await window.api.dashboard.getCapabilityProgress();
   return (r && r.ok && r.data) ? r.data : null;
@@ -946,6 +1002,11 @@ gwRegisterActions({
     if (typeof window.dgQOpenResolve === 'function') window.dgQOpenResolve();
     else switchPage('page-data-gateway');
   },
+  // V6.8 H14：待确认经验草稿
+  'dash.openExperienceDrafts': function () { window.dashOpenExperienceDrafts(); },
+  'dash.expDraftConfirm': function (id) { window.dashExpDraftDecide(id, true); },
+  'dash.expDraftIgnore': function (id) { window.dashExpDraftDecide(id, false); },
+  'dash.expDraftClose': function () { if (typeof closeModal === 'function') closeModal(); },
   // S1-6 开工清单直达按钮
   'dash.startup.license': function () { switchPage('page-license-center'); },
   'dash.graphReadinessCheck': function (processCode) {

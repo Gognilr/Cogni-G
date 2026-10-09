@@ -39,6 +39,13 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.8 H14：v113 建待确认经验草稿台账 experience_drafts、两个索引与两道状态校验触发器；
+      // 产物＝表在、task 外键在、两个索引都在、两道触发器都在（只验一件，另一件没回补也会判通过）。
+      113: { drop: mig.V113_REVERSE_SQL,
+             check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='experience_drafts')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_foreign_key_list('experience_drafts') WHERE \"table\"='analysis_tasks')"
+                    + " AND (SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_experience_drafts_status','idx_experience_drafts_task'))=2"
+                    + " AND (SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('trg_experience_drafts_state_insert','trg_experience_drafts_state_update'))=2" },
       // V6.8 H18：v112 给约束规则表加结构化绑定两列（形态 / 内容）与两道校验触发器；
       // 产物＝两列都在、两道触发器都在（只验一件，另一件没回补也会判通过）。
       112: { drop: mig.V112_REVERSE_SQL,
