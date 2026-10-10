@@ -1,0 +1,63 @@
+{
+ "step": "Z1-V 执行反馈提交",
+ "started": "2026-10-10T00:19:10.629Z",
+ "ms": {
+  "submit": 4073
+ },
+ "inputs": {},
+ "form_fields": [
+  {
+   "tag": "INPUT",
+   "type": "number",
+   "id": "fbActual_prod_needle_coke_cte",
+   "ph": "—",
+   "val": ""
+  },
+  {
+   "tag": "INPUT",
+   "type": "number",
+   "id": "fbActual_prod_needle_coke_sulfur",
+   "ph": "—",
+   "val": ""
+  },
+  {
+   "tag": "INPUT",
+   "type": "number",
+   "id": "fbActual_prod_needle_coke_true_density",
+   "ph": "—",
+   "val": ""
+  },
+  {
+   "tag": "INPUT",
+   "type": "number",
+   "id": "fbActual_prod_needle_coke_crystallite_size",
+   "ph": "—",
+   "val": ""
+  },
+  {
+   "tag": "TEXTAREA",
+   "type": "textarea",
+   "id": "fbNote",
+   "ph": "例如：已按建议调整进料量至 82 t/h，操作人员同步跟进…",
+   "val": ""
+  },
+  {
+   "tag": "TEXTAREA",
+   "type": "textarea",
+   "id": "fbResult",
+   "ph": "例如：产品收率提升约 1.2%，反应温度稳定在目标区间…",
+   "val": ""
+  },
+  {
+   "tag": "INPUT",
+   "type": "text",
+   "id": "fbDeviation",
+   "ph": "例如：受设备限制，无法完全达到建议值…",
+   "val": ""
+  }
+ ],
+ "toasts": [
+  "反馈提交成功×"
+ ],
+ "modal_after": "沉淀为专家经验\n×\n系统已根据本任务的决策与反馈生成以下经验候选。勾选的将存入专家经验库，并在今后同类分析中自动提示给大模型。可就地编辑，不需要的取消勾选即可。\n经验（推荐动作）\n任务「V6.5 合成闭环任务 0446」：专家采纳了建议并提交了执行反馈；由本地规则整理，未调用大模型\n推荐动作\n成功信号\n跳过\n保存并完成"
+}

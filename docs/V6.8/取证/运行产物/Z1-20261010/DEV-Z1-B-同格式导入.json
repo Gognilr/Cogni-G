@@ -1,0 +1,57 @@
+{
+ "step": "Z1-B 已确认映射后的同格式文件导入",
+ "started": "2026-10-09T23:53:40.108Z",
+ "files": [
+  {
+   "file": "FCC-历史数据-批次1-低苛刻度.csv",
+   "ms_pick_to_ready": 756,
+   "questions": {
+    "candidate_selects": 0,
+    "unit_selects": 0
+   },
+   "summary": "\n已匹配来源档案：操作员确认的文件来源\n本次未使用历史模板，按字段名称/别名重新匹配\n文件布局：宽表（首列时间，其余列为位号）\n29\n自动处理\n0\n需确认\n0\n已阻断\n已按此前确认忽略 2 列（不导入、不询问）\n3\n确认导入\n将按已确认的来源表头、单位和时区写入本次导入。\n确认导入",
+   "judgment_clicks": 1,
+   "ms_confirm_to_done": 1548,
+   "after": "这是什么\n按回执推进：每份导入回执从文件与来源、识别与模板、位号映射、质量检查、稳态与对齐到批次组装，六步状态实时从数据库聚合。\n输入要求\nDCS/PLC 历史导出、LIMS 化验文件、MES/ERP 人工导出，全部仅接受本地文件。\n产出去向\n时序与已导入 LIMS 数据进入历史库和质量门；批次对齐建议仍须在批次组装中人工确认。\n查看例外队列\n下载数据模板包\n三步导入\n流水线状态\n导入时序文件\n导入 LIMS 化验文件\n本次导入工艺范围\n催化裂化 FCC 标准装置（预制模板）\n1\n选择文件\n选择文件 选择化验文件 FCC-历史数据-批次1-低苛刻度.csv\n3\n确认导入\n导入完成（回执 #2196）\n入库样本点 3478 个\n未映射位号 0 个\n用这份数据建任务\n补进已有任务\n继续导入下一份文件",
+   "after_btns": [
+    "dg.introGo:查看例外队列",
+    "dg.pipelineExportTemplates:下载数据模板包",
+    "dg.pipelineSwitchView:三步导入",
+    "dg.pipelineSwitchView:流水线状态",
+    "dg.pipelineStartImport:导入时序文件",
+    "dg.pipelinePickLims:导入 LIMS 化验文件",
+    "op.pickFile:选择文件",
+    "op.pickLimsFile:选择化验文件",
+    "op.openTaskHandoff:用这份数据建任务",
+    "op.openTaskHandoff:补进已有任务",
+    "op.startOver:继续导入下一份文件"
+   ]
+  },
+  {
+   "file": "FCC-历史数据-批次2-中苛刻度.csv",
+   "ms_pick_to_ready": 743,
+   "questions": {
+    "candidate_selects": 0,
+    "unit_selects": 0
+   },
+   "summary": "\n已匹配来源档案：操作员确认的文件来源\n本次未使用历史模板，按字段名称/别名重新匹配\n文件布局：宽表（首列时间，其余列为位号）\n29\n自动处理\n0\n需确认\n0\n已阻断\n已按此前确认忽略 2 列（不导入、不询问）\n3\n确认导入\n将按已确认的来源表头、单位和时区写入本次导入。\n确认导入",
+   "judgment_clicks": 1,
+   "ms_confirm_to_done": 1553,
+   "after": "这是什么\n按回执推进：每份导入回执从文件与来源、识别与模板、位号映射、质量检查、稳态与对齐到批次组装，六步状态实时从数据库聚合。\n输入要求\nDCS/PLC 历史导出、LIMS 化验文件、MES/ERP 人工导出，全部仅接受本地文件。\n产出去向\n时序与已导入 LIMS 数据进入历史库和质量门；批次对齐建议仍须在批次组装中人工确认。\n查看例外队列\n下载数据模板包\n三步导入\n流水线状态\n导入时序文件\n导入 LIMS 化验文件\n本次导入工艺范围\n催化裂化 FCC 标准装置（预制模板）\n1\n选择文件\n选择文件 选择化验文件 FCC-历史数据-批次2-中苛刻度.csv\n3\n确认导入\n导入完成（回执 #2197）\n入库样本点 3478 个\n未映射位号 0 个\n用这份数据建任务\n补进已有任务\n继续导入下一份文件",
+   "after_btns": [
+    "dg.introGo:查看例外队列",
+    "dg.pipelineExportTemplates:下载数据模板包",
+    "dg.pipelineSwitchView:三步导入",
+    "dg.pipelineSwitchView:流水线状态",
+    "dg.pipelineStartImport:导入时序文件",
+    "dg.pipelinePickLims:导入 LIMS 化验文件",
+    "op.pickFile:选择文件",
+    "op.pickLimsFile:选择化验文件",
+    "op.openTaskHandoff:用这份数据建任务",
+    "op.openTaskHandoff:补进已有任务",
+    "op.startOver:继续导入下一份文件"
+   ]
+  }
+ ],
+ "pageErrors": []
+}

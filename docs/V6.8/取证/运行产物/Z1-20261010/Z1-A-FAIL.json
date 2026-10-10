@@ -1,0 +1,15 @@
+{
+ "err": "TimeoutError: page.selectOption: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('#opProcessSelect')\u001b[22m\n",
+ "rec": {
+  "step": "Z1-A 首份时序文件三步导入",
+  "started": "2026-10-10T00:28:38.253Z",
+  "actions": {
+   "select_process": 0,
+   "pick_file": 0,
+   "change_candidate": 0,
+   "confirm_click": 0
+  },
+  "ms": {},
+  "observations": {}
+ }
+}

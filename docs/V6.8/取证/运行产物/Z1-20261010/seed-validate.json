@@ -1,0 +1,30 @@
+{
+  "db_path": "E:\\CogniG-scratch\\packaging-20261010\\seed-db\\chemical-decision.db",
+  "user_version": 113,
+  "quick_check": "ok",
+  "foreign_key_check": [],
+  "active_runtime_profiles": [],
+  "stale_runtime_audits": [],
+  "provenance": {
+    "historian_import_batches": [
+      {
+        "origin": "SYNTHETIC_DEMO",
+        "n": 2190
+      }
+    ],
+    "historian_samples": [
+      {
+        "origin": "SYNTHETIC_DEMO",
+        "n": 218952
+      }
+    ],
+    "steady_state_windows": [
+      {
+        "origin": "SYNTHETIC_DEMO",
+        "n": 2230
+      }
+    ]
+  },
+  "valid": true,
+  "errors": []
+}

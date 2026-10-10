@@ -1,0 +1,45 @@
+{
+ "exe_sha256": "fdd8e36b06d990b67adb694886993245c217b516055ef8b3d25e4b5e3d17a8fc",
+ "results": [
+  {
+   "name": "predict 带 run-v1",
+   "status": 200,
+   "served": "run-v1"
+  },
+  {
+   "name": "predict 带 run-v2",
+   "status": 200,
+   "served": "run-v2"
+  },
+  {
+   "name": "predict 不带版本(最近一次)",
+   "status": 200,
+   "served": "run-v2"
+  },
+  {
+   "name": "predict 版本不存在",
+   "status": 409,
+   "reason": "VERSION_NOT_FOUND"
+  },
+  {
+   "name": "H12 drift_status 带 run-v1",
+   "status": 200,
+   "served": "run-v1"
+  },
+  {
+   "name": "H12 reverse_infer 带 run-v1",
+   "status": 200,
+   "served": "run-v1"
+  },
+  {
+   "name": "H12 model_card_evidence 带 run-v2",
+   "status": 200,
+   "served": "run-v2"
+  },
+  {
+   "name": "H12 drift_status 版本不存在",
+   "status": 409,
+   "reason": "VERSION_NOT_FOUND"
+  }
+ ]
+}

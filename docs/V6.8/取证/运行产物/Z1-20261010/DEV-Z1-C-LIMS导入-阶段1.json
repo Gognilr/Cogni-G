@@ -1,0 +1,63 @@
+{
+ "step": "Z1-C LIMS 化验文件三步导入",
+ "file": "LIMS-FCC-化验记录-第二批.csv",
+ "started": "2026-10-09T23:55:09.358Z",
+ "actions": {
+  "pick_file": 1,
+  "candidate_selects": 1,
+  "unit_selects": 0,
+  "confirm_mapping": 1,
+  "confirm_import": 0
+ },
+ "ms": {
+  "pick_to_ready": 866,
+  "confirm_mapping": 5090
+ },
+ "observations": {
+  "candidate_selects": 7,
+  "blank": 1,
+  "headers": [
+   {
+    "hdr": "催化汽油辛烷值RON",
+    "blank": false
+   },
+   {
+    "hdr": "催化汽油硫含量",
+    "blank": false
+   },
+   {
+    "hdr": "LCO密度(20℃)",
+    "blank": true
+   },
+   {
+    "hdr": "LCO十六烷指数",
+    "blank": false
+   },
+   {
+    "hdr": "液化气C3+C4含量",
+    "blank": false
+   },
+   {
+    "hdr": "油浆密度",
+    "blank": false
+   },
+   {
+    "hdr": "油浆灰分",
+    "blank": false
+   }
+  ],
+  "confirm_disabled": false,
+  "after_mapping": "作员确认的文件来源\n文件共 420 条化验记录，涉及 7 个化验项目、60 个样品；采样时间 2026-06-01 03:15 至 2026-06-20 19:15\n7\n自动处理\n0\n需确认\n0\n已阻断\n3\n确认导入\n将按已确认的化验项目对应关系写入历史库；建任务时再按采样时间与时滞落到任务的产品层。\n确认导入",
+  "after_btns": [
+   "dg.introGo:查看例外队列",
+   "dg.pipelineExportTemplates:下载数据模板包",
+   "dg.pipelineSwitchView:三步导入",
+   "dg.pipelineSwitchView:流水线状态",
+   "dg.pipelineStartImport:导入时序文件",
+   "dg.pipelinePickLims:导入 LIMS 化验文件",
+   "op.pickFile:选择文件",
+   "op.pickLimsFile:选择化验文件",
+   "op.confirmLimsImport:确认导入"
+  ]
+ }
+}

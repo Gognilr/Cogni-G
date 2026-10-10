@@ -1,0 +1,37 @@
+{
+ "step": "Z1-H 建任务（从导入直达）",
+ "started": "2026-10-10T00:31:23.627Z",
+ "ms": {
+  "create": 6116
+ },
+ "actions": "purpose=1,submit=1",
+ "after": "受本地文件。\n产出去向\n时序与已导入 LIMS 数据进入历史库和质量门；批次对齐建议仍须在批次组装中人工确认。\n查看例外队列\n下载数据模板包\n三步导入\n流水线状态\n导入时序文件\n导入 LIMS 化验文件\n本次导入工艺范围\n催化裂化 FCC 标准装置（预制模板）\n1\n选择文件\n选择文件 选择化验文件 FCC-历史数据-批次1-低苛刻度.csv\n3\n确认导入\n该文件已导入过（回执 #1，2026-10-10 00:30:28），以下操作基于这份已有回执\n入库样本点 3478 个\n未映射位号 0 个\n已关联任务 #1\nFCC-历史数据-批次1-低苛刻度 · 文件分析\n已补入 29 个字段；文件来源证据仍标为未核验。\n证据时段：2026-06-01 00:00 — 2026-06-05 23:00\n开始分析\n先看看数据\n继续导入下一份文件\n模式: 纯云端\n数据库: SQLite WAL\nML服务: 初始化中\n外部模型: 待配置\n本地模型: 未配置\n提示词模板: 6 套\n旗舰版 · 2027-09-20 (剩 346 天)\nV1.1.5.6（5.6） · 授权：工智策闭环测试授权",
+ "btns": [
+  "idx.toggleSidebar:工智策",
+  "idx.toggleSidebar:",
+  "idx.toggleUserBar:Z\nZ1 取证管理员\n管理员",
+  "idx.gotoPage:",
+  "idx.openAttention:0",
+  "idx.toggleDisplayMenu:",
+  "idx.winMinimize:",
+  "idx.winMaximize:",
+  "idx.winClose:",
+  "dg.switchTab:导入流水线",
+  "dg.switchTab:例外队列",
+  "dg.showAdvanced:高级数据工具",
+  "dg.introGo:查看例外队列",
+  "dg.pipelineExportTemplates:下载数据模板包",
+  "dg.pipelineSwitchView:三步导入",
+  "dg.pipelineSwitchView:流水线状态",
+  "dg.pipelineStartImport:导入时序文件",
+  "dg.pipelinePickLims:导入 LIMS 化验文件",
+  "op.pickFile:选择文件",
+  "op.pickLimsFile:选择化验文件",
+  "op.startAnalysis:开始分析",
+  "op.viewTaskData:先看看数据",
+  "op.startOver:继续导入下一份文件",
+  "idx.gotoPage:模式: 纯云端",
+  "idx.gotoPage:旗舰版 · 2027-09-"
+ ],
+ "pageErrors": []
+}

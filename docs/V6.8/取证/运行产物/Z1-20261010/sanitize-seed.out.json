@@ -1,0 +1,17 @@
+{
+ "triggers_found": [
+  "trg_audit_logs_append_only_update",
+  "trg_audit_logs_append_only_delete"
+ ],
+ "profile_rows_deleted": 1,
+ "stale_audit_ids": [
+  145
+ ],
+ "first_rechained_id": 146,
+ "rechained_rows": 9689,
+ "chain_ok": true,
+ "chain_rows": 9833,
+ "triggers_restored": 2,
+ "quick_check": "ok",
+ "user_version": 113
+}

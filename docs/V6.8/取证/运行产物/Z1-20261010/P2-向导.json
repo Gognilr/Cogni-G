@@ -1,0 +1,16 @@
+{
+ "step": "P2 PRODUCTION 空库 · 首次使用向导",
+ "started": "2026-10-10T00:27:52.760Z",
+ "clicks": [
+  "粘贴许可证",
+  "验证并导入",
+  "选 FCC",
+  "一键装配"
+ ],
+ "ms": {
+  "launch_to_login": 8080,
+  "license": 3620,
+  "assemble": 7239
+ },
+ "pageErrors": []
+}
