@@ -35,7 +35,8 @@ function candidate(overrides) {
   }, overrides);
 }
 function decision(rawTag, candidates, disposition) {
-  return { raw_tag: rawTag, disposition: disposition || 'NEEDS_CONFIRMATION', method: 'NAME_MATCH', candidates, reason: { message: '需确认' }, source_unit: null };
+  // 使用服务实际返回的明确名称匹配；未知方法不能获得 OBS-9 的预选资格。
+  return { raw_tag: rawTag, disposition: disposition || 'NEEDS_CONFIRMATION', method: 'FIELD_NAME', candidates, reason: { message: '需确认' }, source_unit: null };
 }
 
 /** 加载面板，选择一个文件，返回渲染后的 HTML 与内部动作表。 */

@@ -10,6 +10,18 @@
 <!-- current-baseline:build-node=24.14.1 -->
 <!-- current-baseline:build-npm=11.11.0 -->
 
+## V6.8 OBS-C2 当前安装收口（2026-10-12）
+
+本节为最新功能测试包与本轮机器收据，取代较早同版本包的“当前”身份；历史章节原样保留。
+
+- 完整 `npm run verify` 落盘 exit 0，主测试 **1175 passed / 0 failed / 37 skipped / 1212 total**；`test:ui` exit 0，145.9 秒、失败 0、警告 0；`test:v68-obs-c2` 七组共 46 通过 / 0 失败。六份 mutation 均在命名保护断言 exit 1，原字节恢复一致，mutation 汇总 exit 0。
+- 最新安装器 `E:\GitHub\Cogni-G\release\工智策 Setup 1.1.5.exe`，**401,343,892 字节**，SHA-256 `63b1751bb619859e9296b01897bcad5c7f82baa6f2826be98cf88ebeced12637`；包内及已安装 `app.asar` SHA-256 `41dd18f2f3c52e9c91c15d277b74291f755a5b2aa294677e5154ea3fac367195`。安装 exit 0，32 个相关产品文件与本地构建逐字节相同；seed-factory CLI 按 build 排除规则不入包。
+- 冻结 ML SHA-256 `fdd8e36b06d990b67adb694886993245c217b516055ef8b3d25e4b5e3d17a8fc`；随包主库 SHA-256 `ad4a7b56f946eaad36accdee368c51a1b99985134cc6432c4b44b70772fdf1ba`，迁移版本 113、active profiles 0、quick_check=ok、外键违规 0；沿用同字节验证库，不重封审计。
+- 安装 OBS 四项及离线 DEF-6 通过；独立合成 FCC 任务 2657 的有效图谱两段式两次 HTTP 200、人工预览 1 / 自动沿用 1、双指纹一致，有诊断快照和两阶段语料、无降级，进入专家决策。任务 2656 首轮解析失败后的单段降级仍记 FAILED，根因未确认。本轮 C2 四请求合计 124,966 token，费用响应不可得，不能记 0。
+- 原关键四文件摘要不变；副本审计正常归档 144 条，归档与主库合集保全原 10,022 条，新增 53 条链摘要核对通过。无 Git commit/push、无设备执行。功能测试包仍未签名，独立 Claude 复核、真实现场及正式发布待证。
+
+原始日志与 JSON 在 `docs/V6.8/取证/运行产物/OBS-C2-20261011/`，入口为 [本轮交付收据](V6.8/OBS-C2补修交付与安装收据-20261012.md)。
+
 ## 当前事实
 
 | 事实 | 当前值 | 权威来源 |
@@ -836,3 +848,10 @@
 - ✅ **修复后直接执行钩子实测**：落盘 `exit=0`，输出 `[pre-push] ✓ 门禁通过`，全日志 `wsl` 命中 `0`、`VERIFY_SOURCE_POLLUTION` 命中 `0`。
 - ⚠️ **同轮记下一次假红**：此前一次本地 `npm run verify` 落盘 `exit=74`，日志显示所有门 GREEN，74 来自 `verify-runner` 的前后 git 状态比对——`before: M docs/CURRENT_BASELINE.md` / `after: (clean)`，因负责人在 verify 运行**期间**用 GitHub Desktop 提交了该文件。**74 是"运行期工作区被改动"，不是门禁失败**；判读时必须看 before/after 两行，不能只看退出码。
 - ✅ **纯净源码包已产出**（取消跟踪 12 个构建产物并提交后，`source:package` 由 `exit=1` 转 `exit=0`）：`E:\Cogni-G-source-20260824\cogni-g-source.zip`，**165 150 124 B**、`SHA-256 a863b745912431a67e13609c6054c7c99228e29cd36bcb056d1a1ccb0961b7dd`；清单 `cogni-g-source.manifest.json`、`SHA-256 80a77252c0459815c044b6408a6f661f8fab62b3a2622e3d1213cd746453ce7e`；`source_tree=83d7d5e7d045a14d7331ab15fbc5454b73236a85`、`file_count=1791`。覆盖 `src/` 580、`CdpGateway/` 29、`ml/` 89、`scripts/` 99、`test/` 473、`docs/` 419，许可证四件（`license-service.ts` / `license-tool.js` / `make-license.js` / `page-license-center.js`）齐备，**违禁构建产物命中 `0`**；`npm run test:p1-source-package` 落盘 `exit=0`。
+
+## V6.8 DEF-6 补修与功能安装复验（2026-10-11）
+
+- 当前源码补修已通过完整 `npm run verify`（实际 exit 0）；主回归 1175 通过 / 0 失败 / 37 跳过 / 1212 总数。`npm run test:ui` exit 0，145.7 秒、失败 0、警告 0。原 red 与中途停止 / 状态漂移收据保留，不计为通过。
+- 当前功能测试安装包：`release/工智策 Setup 1.1.5.exe`，401337256 B，SHA-256 `58aab7173d7b294a05d8def5189e9a98c32955d2c9cfbd9623ac30c49a8fd06a`；实际安装主程序 `app.asar` SHA-256 `3e0c1cb2ceca4c5dfbb4d4b382380fe9a631c1ede3c8066fccdbd783fe6f8a78`。19 个相关包内文件逐字一致；冻结 ML 侧车与原重新生成语料 SHA 均保持。临时功能构建配置额外使用原生文件时间保留，避免同字节语料重包触发用户库重植；没有修改正式构建配置或用户来源记录。
+- DEV 安装态真实离线导出 / 回包 / 导入与页面核对 exit 0：新合成任务 2654，结构化区间、约束文字、落盘机理说明为 519.9994–520.0002℃；派生数字待复核，未执行设备，新增真实 API 0。原任务、建议、草稿指纹一致，原 10,010 条审计链记录哈希不变；新增说明复核审计 1 行，条目哈希通过。
+- 这是未签名功能包证据，不升级 Claude 独立复核、5 人真人、真实提供商自动续请求、现场或发布结论。详细收据：[DEF6 补修实施与验证](V6.8/取证/运行产物/DEF6-20261011/补修实施与验证.md)。

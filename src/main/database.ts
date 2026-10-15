@@ -268,7 +268,19 @@ function _takePreUpgradeSnapshot(
 }
 
 export function initDatabase(dbPath?: string): Database.Database {
-  const resolvedPath = dbPath || getDatabasePath();
+  return initializeDatabase(dbPath || getDatabasePath(), false);
+}
+
+/** 全新随包语料专用入口：不替安装用户选择运行模式，不改写任何已有库。 */
+export function createSeedDeliveryDatabase(dbPath: string): Database.Database {
+  if (!path.isAbsolute(dbPath)) throw new Error('SEED_DELIVERY_TARGET_MUST_BE_ABSOLUTE');
+  if ([dbPath, `${dbPath}-wal`, `${dbPath}-shm`].some(p => fs.existsSync(p))) {
+    throw new Error('SEED_DELIVERY_TARGET_EXISTS');
+  }
+  return initializeDatabase(dbPath, true);
+}
+
+function initializeDatabase(resolvedPath: string, seedDelivery: boolean): Database.Database {
   try {
     const dir = path.dirname(resolvedPath);
     if (!fs.existsSync(dir)) {
@@ -288,7 +300,7 @@ export function initDatabase(dbPath?: string): Database.Database {
     if (preVersion >= 1 && LATEST_MIGRATION_VERSION > preVersion) {
       _takePreUpgradeSnapshot(db, resolvedPath, preVersion, LATEST_MIGRATION_VERSION);
     }
-    createAllTables(db);
+    createAllTables(db, seedDelivery);
     return db;
   } catch (err) {
     // R-1 修复：迁移失败必须硬停并**保留原库**，绝不掉进 fallback 空库（会孤儿化真实数据、静默掩盖故障）。
@@ -316,7 +328,7 @@ export function closeDatabase(): void {
   }
 }
 
-function createAllTables(database: Database.Database): void {
+function createAllTables(database: Database.Database, seedDelivery = false): void {
   migrateOldTables(database);
 
   createCoreSchema(database);
@@ -352,7 +364,7 @@ function createAllTables(database: Database.Database): void {
   // ── V6.0 A1：运行模式档案就位（须在迁移之后、任何种子之前）────────────────────
   // 新库按 COGNIG_RUNTIME_MODE 环境变量或默认 DEVELOPMENT 落一条 active 档案；
   // PRODUCTION 下写「生产初始化」审计（TC-RUNTIME-001）并整段跳过下方演示种子。
-  const _runtimeMode = ensureRuntimeProfile(database);
+  const _runtimeMode = seedDelivery ? null : ensureRuntimeProfile(database);
   const _demoSeedAllowed = isDemoSeedAllowed('bootstrap:builtin_needle_coke_demo', database);
   if (_demoSeedAllowed) {
     seedBuiltinNeedleCokeDemo(database);

@@ -15,6 +15,8 @@
 import { getDatabase } from '../main/database';
 import { mlEngineRunRepository } from '../repositories/ml-engine-run-repository';
 import { mlReadinessService } from './ml-readiness-service';
+import { resolveImportDataGroup } from './import-data-group-service';
+import type { SteadyWindow } from './historian-import-service';
 
 export type EnginePhase = 'NOT_STARTED' | 'ACCUMULATING' | 'TRAINING' | 'SHADOW' | 'QUALIFIED' | 'FAILED' | 'RETIRED';
 
@@ -30,6 +32,10 @@ export interface EngineStatus {
   progress: { current: number; required: number } | null;
   paired_sample_count: number | null;
   paired_batch_count: number | null;
+  paired_label_record_count: number | null;
+  paired_label_records_by_target: Array<{ field_code: string; count: number }> | null;
+  confirmed_production_batch_count: number | null;
+  import_data_group_count: number | null;
   /** 上一轮（最近一条已结束运行）的结果；没有则为 null。 */
   last_run: { status: string; reason_code: string | null; finished_at: string | null } | null;
   /** 引擎状态行的最近更新时间。 */
@@ -69,6 +75,26 @@ class MlEngineStatusService {
     } catch { /* 冷启动计数读不到只是少两个数字，不影响引擎卡 */ }
 
     const progressValid = state && state.progress_current !== null && state.progress_required !== null && state.progress_required > 0;
+    // 标签记录、训练资格和文件分组是不同事实；任何读取失败均保留未知。
+    let labels: Array<{ field_code: string; count: number }> | null = null;
+    let productionBatches: number | null = null;
+    let importGroups: number | null = null;
+    try {
+      labels = db.prepare(`SELECT p.label_field_code AS field_code, COUNT(DISTINCT p.id) AS count
+        FROM label_pairings p JOIN steady_state_windows w ON w.window_id=p.window_id
+        JOIN field_dictionary f ON f.field_code=p.label_field_code
+        WHERE w.process_code=? AND (f.process_code=? OR f.process_code IS NULL)
+        GROUP BY p.label_field_code ORDER BY p.label_field_code`).all(processCode, processCode) as Array<{ field_code: string; count: number }>;
+    } catch { /* 标签记录未知，不改变训练资格 */ }
+    try {
+      productionBatches = (db.prepare("SELECT COUNT(*) AS n FROM production_batches WHERE process_code=? AND status='confirmed'").get(processCode) as { n: number }).n;
+    } catch { /* 生产批次未知 */ }
+    try {
+      const windows = db.prepare("SELECT * FROM steady_state_windows WHERE process_code=? AND status='confirmed'").all(processCode) as SteadyWindow[];
+      const groups = new Set<string>();
+      for (const window of windows) { const group = resolveImportDataGroup(db, window); if (group) groups.add(group.id); }
+      importGroups = groups.size;
+    } catch { /* 文件分组未知，不生成生产批次 */ }
     return {
       process_code: processCode,
       phase,
@@ -78,6 +104,10 @@ class MlEngineStatusService {
       progress: progressValid ? { current: Number(state!.progress_current), required: Number(state!.progress_required) } : null,
       paired_sample_count: paired.samples,
       paired_batch_count: paired.batches,
+      paired_label_record_count: labels === null ? null : labels.reduce((sum, item) => sum + item.count, 0),
+      paired_label_records_by_target: labels,
+      confirmed_production_batch_count: productionBatches,
+      import_data_group_count: importGroups,
       last_run: lastFinished,
       updated_at: state ? state.updated_at : null,
       reason_code: state && state.last_run_id ? (mlEngineRunRepository.getRun(state.last_run_id)?.reason_code ?? null) : null,

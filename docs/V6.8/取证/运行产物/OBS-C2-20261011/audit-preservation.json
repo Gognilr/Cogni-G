@@ -1,0 +1,16 @@
+{
+  "readonly": true,
+  "key_fields_read": false,
+  "original_database_opened": false,
+  "original_database_byte_equal_to_backup": true,
+  "original_wal_empty": true,
+  "original_audit_entries": 10022,
+  "original_chain_unchanged": true,
+  "copy_original_prefix_unchanged": true,
+  "comparison_scope": "主库与归档库合集，全历史字段逐项比较；归档锚点连续性核对",
+  "copy_archived_original_entries": 144,
+  "copy_remaining_original_entries": 9878,
+  "copy_archive_anchor_verified": true,
+  "copy_new_entries": 53,
+  "copy_new_entries_hash_verified": true
+}

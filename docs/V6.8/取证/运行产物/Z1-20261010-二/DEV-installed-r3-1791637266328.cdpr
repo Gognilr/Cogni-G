@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "source": "offline_gateway",
+  "task_code": "TASK_DE0A1C66CBAE2C3CEFF5",
+  "process_code": "PROC_C1B5F94162C5AC0A1660",
+  "input_manifest_sha256": "ef5e604f2ae700a3c553b99545fc3536e05b12059d3a3253b3fcf839c3e5aad0",
+  "generated_at": "2026-10-10T13:01:09.719Z",
+  "model_name": "SYNTHETIC-STUB",
+  "model_version": "installed-closure2",
+  "raw_completion": "{\"schema_version\":\"v2\",\"request_id\":\"installed-synthetic\",\"result_summary\":\"合成安装验证：保持参数，不宣称模型或现场效果\",\"recommendations\":[{\"recommendation_code\":\"installed-hold\",\"priority_level\":\"medium\",\"confidence_level\":\"low\",\"suggestion_five_part\":{\"goal\":{\"goal_type\":\"target_achievement\",\"goal_text\":\"安全保持\"},\"action\":{\"action_target_type\":\"process_metric\",\"action_target_code\":\"F_F471D28B07F0437C47E8\",\"action_target_name\":\"F_F471D28B07F0437C47E8\",\"action_direction\":\"hold\"},\"magnitude\":{\"suggested_range_min\":0.22590000000000002,\"suggested_range_max\":0.22590000000000002,\"unit\":\"\"},\"constraints_and_risks\":{\"constraint_notes\":[],\"risk_notes\":[\"合成回包\"],\"risk_level\":\"low\"},\"evidence\":{\"rules\":[],\"experiences\":[],\"cases\":[],\"model_reasoning_summary\":\"合成保持回归\"}}}],\"predicted_results\":[],\"risk_analysis\":{\"overall_risk_level\":\"low\",\"risk_items\":[]},\"explanations\":{\"key_factors\":[],\"sensitivity_analysis\":\"\",\"model_reasoning_summary\":\"合成回归\"},\"target_node\":\"Node_71EFC127\",\"target_metric\":\"F_0001\",\"action_type\":\"HOLD\",\"reasoning_chain\":\"合成拓扑取证：保持当前参数并沿工艺影响路径检查，不宣称真实模型效果\"}",
+  "finish_reason": "stop",
+  "usage": {
+    "total_tokens": 0
+  }
+}

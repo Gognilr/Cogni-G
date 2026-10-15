@@ -1,0 +1,10 @@
+{
+  "id": "scaleup-source-category",
+  "file": "src/services/outbound/outbound-identity-projection.ts",
+  "before_sha256": "6dc87989bc9ab3919ed3f4563f6eaddc505b24d00a8592872dc257d48bd00253",
+  "exit": 1,
+  "named_failure": "应登记为 scaleup_source（实际 task）",
+  "red_at_named_assertion": true,
+  "restored_sha256": "6dc87989bc9ab3919ed3f4563f6eaddc505b24d00a8592872dc257d48bd00253",
+  "restored_bytes_equal": true
+}

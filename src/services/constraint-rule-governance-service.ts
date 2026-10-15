@@ -7,6 +7,7 @@ import { ruleRepository } from '../repositories/rule-repository';
 import { HitAction, RuleType, TargetScopeType } from '../shared/enums';
 import type { ConstraintRule } from '../shared/types';
 import { BINDING_FORMS, bindingFields, canonicalBindingJson, parseBinding, type RuleBinding } from './constraint-rule-binding';
+import { assertConstraintBindingScope } from './constraint-rule-scope-service';
 
 const PREVIEW_TTL_MS = 10 * 60 * 1000;
 const MAX_IMPORT_ROWS = 1_000;
@@ -202,6 +203,18 @@ function existingBindingObject(before: ConstraintRule): Record<string, unknown> 
   try { const value = JSON.parse(before.binding_json); return value && typeof value === 'object' ? value as Record<string, unknown> : null; } catch { return null; }
 }
 
+function assertBindingInput(db: ReturnType<typeof getDatabase>, input: BindingInput & { target_scope_type: string; target_scope_code: string }, before?: ConstraintRule): void {
+  const binding = bindingOf(input);
+  if (!binding) return;
+  // 旧异常绑定仅可在同一作用域原样保留；任何范围或绑定变更重新校验。
+  const previous = before ? bindingOf({ binding_form: before.binding_form, binding: existingBindingObject(before) }) : null;
+  if (before && previous && before.target_scope_type === input.target_scope_type && before.target_scope_code === input.target_scope_code
+    && canonicalBindingJson(previous) === canonicalBindingJson(binding)) return;
+  assertBindingFieldsExist(db, binding);
+  try { assertConstraintBindingScope(db, input, binding); }
+  catch (error) { throw new RuleGovernanceError('SCHEMA_VALIDATION_FAILED', (error as Error).message); }
+}
+
 export class ConstraintRuleGovernanceService {
   private readonly previews = new Map<string, StoredPreview>();
 
@@ -294,7 +307,7 @@ export class ConstraintRuleGovernanceService {
         });
         return;
       }
-      try { assertBindingFieldsExist(getDatabase(), bindingOf(parsed.data)); } catch (error) {
+      try { assertBindingInput(getDatabase(), parsed.data); } catch (error) {
         errors.push({ row: rowNumber, code: parsed.data.rule_code, errorCode: 'SCHEMA_VALIDATION_FAILED', message: (error as Error).message });
         return;
       }
@@ -373,6 +386,7 @@ export class ConstraintRuleGovernanceService {
             `第 ${item.row} 行规则编码 ${item.rule.rule_code} 在确认前已被占用`,
           );
         }
+        assertBindingInput(db, { ...item.rule, binding: item.rule.binding_json ? JSON.parse(item.rule.binding_json) : null });
         const saved = ruleRepository.createConstraintRule(item.rule);
         successes.push({ row: item.row, code: saved.rule_code, id: saved.id });
       }
@@ -411,7 +425,7 @@ export class ConstraintRuleGovernanceService {
         'SELECT 1 FROM constraint_rules WHERE lower(rule_code)=lower(?) LIMIT 1',
       ).get(parsed.data.rule_code);
       if (duplicate) throw new RuleGovernanceError('DUPLICATE_RULE_CODE', '规则编码已存在');
-      assertBindingFieldsExist(db, bindingOf(parsed.data));
+      assertBindingInput(db, parsed.data);
       const saved = ruleRepository.createConstraintRule({ ...withoutBindingObject(parsed.data), ...bindingColumns(parsed.data) } as Omit<ConstraintRule, 'id'>);
       auditRepository.writeAuditLog({
         action_code: 'CONSTRAINT_RULE_CREATED',
@@ -454,6 +468,7 @@ export class ConstraintRuleGovernanceService {
     if (!full.success) {
       throw new RuleGovernanceError('SCHEMA_VALIDATION_FAILED', issueMessage(full.error));
     }
+    assertBindingInput(getDatabase(), full.data, before);
     return parsedPatch.data;
   }
 
@@ -495,7 +510,7 @@ export class ConstraintRuleGovernanceService {
         'SELECT 1 FROM constraint_rules WHERE lower(rule_code)=lower(?) AND id<>? LIMIT 1',
       ).get(full.data.rule_code, ruleId);
       if (duplicate) throw new RuleGovernanceError('DUPLICATE_RULE_CODE', '规则编码已存在');
-      assertBindingFieldsExist(db, bindingOf(full.data));
+      assertBindingInput(db, full.data, before);
       const dbPatch: Record<string, unknown> = { ...withoutBindingObject(parsedPatch.data) };
       if (parsedPatch.data.binding_form !== undefined) Object.assign(dbPatch, bindingColumns(parsedPatch.data));
       const saved = ruleRepository.updateConstraintRule(ruleId, dbPatch as Partial<ConstraintRule>);

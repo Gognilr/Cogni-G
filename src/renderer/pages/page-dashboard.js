@@ -154,13 +154,19 @@ function _capabilityCardSkeleton() {
  * 只读缓存，`_loadCapabilityCardAsync` 每次刷新时覆盖。
  */
 var _dashCapDataCache = null;
+var _dashSelectedProcess = '';
+var _dashEngineEntries = [];
+var _dashEngineWithCapability = false;
+var _dashCapabilityGeneration = 0;
 
 async function _loadCapabilityCardAsync() {
   // V6.8 S5-1：能力进度并入本厂数据引擎卡，只有 #dashCapMini 这一个出口
   var slot = document.getElementById('dashCapMini');
   if (!slot) return;
+  var generation = ++_dashCapabilityGeneration;
   var capData = null;
   try { capData = await _fetchCapabilityProgress(); } catch (_e) { /* 离线静默 */ }
+  if (generation !== _dashCapabilityGeneration) return;
   _dashCapDataCache = capData;
   slot = document.getElementById('dashCapMini');
   if (!slot) return;
@@ -232,7 +238,9 @@ window.dashFreezeCapabilityThreshold = async function (capabilityKey) {
 
 // F1：能力进度迷你卡内层（填入 #dashCapMini）
 function _capabilityMiniContent(capData) {
-  var titleHtml = '<div class="dash-bottom-mini-title">' + escapeHtml(t('能力进度')) + '</div>';
+  var selected = _dashEngineEntries.find(function (entry) { return entry.process_code === _dashSelectedProcess; });
+  var titleHtml = '<div class="dash-bottom-mini-title">' + escapeHtml(t('能力进度')) +
+    (selected ? ' · ' + escapeHtml(selected.process_name) : '') + '</div>';
   if (!capData || !capData.items || !capData.items.length) {
     return titleHtml + '<div class="dash-bottom-mini-value" style="color:var(--text-muted)">—</div>';
   }
@@ -618,10 +626,12 @@ async function _fetchEngineStatus() {
     var p = list[i] || {};
     var code = typeof p === 'string' ? p : (p.process_code || '');
     if (!code) continue;
+    var entry = { process_code: code, process_name: (typeof p === 'object' && (p.process_name || p.name)) || t('工艺'), data: { read_unavailable: true } };
     try {
       var r = await window.api.ml.engineStatus(code);
-      if (r && r.ok && r.data) out.push({ process_code: code, process_name: (typeof p === 'object' && (p.process_name || p.name)) || code, data: r.data });
-    } catch (e) { /* 单个工艺读不到：不显示该行 */ }
+      if (r && r.ok && r.data) entry.data = r.data;
+    } catch (e) { /* 工艺仍可选择，状态读不到保持未知 */ }
+    out.push(entry);
   }
   return out;
 }
@@ -634,6 +644,8 @@ function _engineTime(iso) {
 // 一个工艺的卡片内容：{ tagClass, headline, lines[] }。纯函数，门直接断言它。
 window.dashEngineCardModel = function (st) {
   st = st || {};
+  if (st.read_unavailable) return { tagClass: 'tag-draft', headline: t('暂无法读取'),
+    lines: [t('引擎状态暂无法读取，请稍后刷新')], controlled: true };
   var phase = st.phase || 'NOT_STARTED';
   var lines = [];
   var tagClass = 'tag-draft';
@@ -684,9 +696,12 @@ window.dashEngineCardModel = function (st) {
   }
   if (controlled && phase !== 'NOT_STARTED') lines.push(t('受控档不自动训练，模型由管理员在「模型治理」里人工治理'));
 
-  if (st.paired_sample_count != null && phase !== 'QUALIFIED') {
-    lines.push(t('已配对样本 {n} 条', { n: st.paired_sample_count }) + (st.paired_batch_count != null ? t('，覆盖 {b} 个批次', { b: st.paired_batch_count }) : ''));
-  }
+  [ ['paired_label_record_count', '已配对标签记录 {n} 条'],
+    ['paired_sample_count', '生产合格训练样本 {n} 条'],
+    ['confirmed_production_batch_count', '已确认生产批次 {n} 个'],
+    ['import_data_group_count', '导入数据分组 {n} 个'] ].forEach(function (item) {
+    lines.push(st[item[0]] == null ? t(item[1], { n: t('暂无法读取') }) : t(item[1], { n: st[item[0]] }));
+  });
   var last = st.last_run;
   if (last && last.status && phase !== 'TRAINING') {
     var resultText = last.status === 'SUCCEEDED' ? t('正常完成')
@@ -702,7 +717,16 @@ window.dashEngineCardModel = function (st) {
 function _engineCard(entries, withCapability) {
   var hasEntries = Array.isArray(entries) && entries.length > 0;
   if (!hasEntries && !withCapability) return '';
-  var list = hasEntries ? entries : [];
+  _dashEngineEntries = hasEntries ? entries : [];
+  _dashEngineWithCapability = !!withCapability;
+  if (!_dashEngineEntries.some(function (entry) { return entry.process_code === _dashSelectedProcess; })) {
+    _dashSelectedProcess = _dashEngineEntries.length ? _dashEngineEntries[0].process_code : '';
+    _dashCapDataCache = null;
+  }
+  var list = _dashEngineEntries.filter(function (entry) { return entry.process_code === _dashSelectedProcess; });
+  var selector = _dashEngineEntries.length > 1 ? '<label>' + escapeHtml(t('查看工艺')) + ' <select class="form-select" ' + gwAction.on('change', 'dash.selectEngineProcess') + '>' +
+    _dashEngineEntries.map(function (entry) { return '<option value="' + escapeHtml(entry.process_code) + '"' +
+      (entry.process_code === _dashSelectedProcess ? ' selected' : '') + '>' + escapeHtml(entry.process_name) + '</option>'; }).join('') + '</select></label>' : '';
   var rows = list.map(function (entry) {
     var m = window.dashEngineCardModel(entry.data);
     var name = escapeHtml(String(entry.process_name || entry.process_code || ''));
@@ -732,7 +756,7 @@ function _engineCard(entries, withCapability) {
     '<div style="font-weight:600;margin-bottom:4px">' + escapeHtml(t('本厂数据引擎')) + '</div>' +
     '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale));margin-bottom:4px">' +
       escapeHtml(t('引擎在后台用本厂真实数据自动训练、验证并上岗模型，这里只显示进展，不需要操作')) + '</div>' +
-    govButton + rows + capSlot + '</div>';
+    selector + govButton + rows + capSlot + '</div>';
 }
 
 // ── V6.8 S3-7：一行「图谱可用于分析」──────────────────────────────────────────
@@ -885,8 +909,10 @@ window.dashExpDraftDecide = async function (draftId, confirm) {
   renderDashboard();
 };
 async function _fetchCapabilityProgress() {
-  var r = await window.api.dashboard.getCapabilityProgress();
-  return (r && r.ok && r.data) ? r.data : null;
+  var code = _dashSelectedProcess;
+  if (!code) return null;
+  var r = await window.api.dashboard.getCapabilityProgress(code);
+  return (r && r.ok && r.data && r.data.process_code === code) ? r.data : null;
 }
 
 // ── §B 能力就绪度卡（V6.1 M1）——区分算法可运行与生产证据充分 ────────────
@@ -985,6 +1011,19 @@ function _capabilityCard(capData) {
  * 全局函数（page-scaleup-center.js 定义），bare 调用解析到 window，同原内联口径。
  * ────────────────────────────────────────────────────────────────────────── */
 gwRegisterActions({
+  'dash.selectEngineProcess': function (element, event) {
+    var el = element || (event && event.target);
+    // 委托器也会把控件作为 this 传入；只接受已登记工艺。
+    if (!el && this && this.value != null) el = this;
+    var code = el && el.value;
+    if (!_dashEngineEntries.some(function (entry) { return entry.process_code === code; })) return;
+    _dashSelectedProcess = code;
+    _dashCapDataCache = null;
+    ++_dashCapabilityGeneration;
+    var card = document.getElementById('dashEngineCard');
+    if (card) card.outerHTML = _engineCard(_dashEngineEntries, _dashEngineWithCapability);
+    _loadCapabilityCardAsync();
+  },
   // V6.8 S5-1：待办块
   'dash.openFinding': function (taskId) {
     try { window._attnFocusTaskId = taskId; } catch (e) { /* ignore */ }

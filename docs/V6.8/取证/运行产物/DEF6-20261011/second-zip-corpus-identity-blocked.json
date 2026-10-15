@@ -1,0 +1,8 @@
+{
+  "app_started": false,
+  "installed_mtime_ms": 1791676892459,
+  "expected_mtime_ms": 1791640358000,
+  "reason": "ZIP extraction plugin also fails to restore file timestamp; native NSIS File with SetDateSave preserves date",
+  "original_user_database_modified": false,
+  "status": "STOPPED_BEFORE_STARTUP"
+}

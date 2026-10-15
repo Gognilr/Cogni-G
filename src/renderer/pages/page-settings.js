@@ -653,8 +653,10 @@ async function _refreshSettingsDemoStatus() {
     var res = await window.api.demo.status();
     if (res && res.ok && res.data) {
       var d = res.data;
+      var detailCount = parseInt(String(d.installed_detail_count || 0), 10);
+      var detailCountText = Number.isFinite(detailCount) && detailCount >= 0 ? detailCount.toLocaleString() : '—';
       elText.textContent = d.installed
-        ? (t('已安装') + '（' + fmtInt(d.installed_detail_count || 0) + t(' 行') + '，' + (d.book_active ? t('账套已激活') : t('账套未激活')) + '）')
+        ? (t('已安装') + '（' + detailCountText + t(' 行') + '，' + (d.book_active ? t('账套已激活') : t('账套未激活')) + '）')
         : t('未安装');
     } else {
       elText.textContent = t('检测失败');

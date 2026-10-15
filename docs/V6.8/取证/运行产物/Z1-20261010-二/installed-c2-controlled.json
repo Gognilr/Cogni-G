@@ -1,0 +1,49 @@
+{
+  "initial": {
+    "mode": "confirm",
+    "reason": "initial",
+    "confirmation_request_sha256": null,
+    "new_identity_mapping_indexes": [],
+    "new_field_mapping_indexes": []
+  },
+  "same": {
+    "mode": "auto_bind",
+    "reason": null,
+    "confirmation_request_sha256": "synthetic-request-1",
+    "new_identity_mapping_indexes": [],
+    "new_field_mapping_indexes": []
+  },
+  "added": {
+    "mode": "confirm",
+    "reason": "new_aliases",
+    "confirmation_request_sha256": "synthetic-request-1",
+    "new_identity_mapping_indexes": [
+      1
+    ],
+    "new_field_mapping_indexes": [
+      1
+    ]
+  },
+  "address": {
+    "mode": "confirm",
+    "reason": "new_destination",
+    "confirmation_request_sha256": "synthetic-request-1",
+    "new_identity_mapping_indexes": [
+      0
+    ],
+    "new_field_mapping_indexes": [
+      0
+    ]
+  },
+  "policy": {
+    "mode": "blocked",
+    "reason": "policy_changed",
+    "confirmation_request_sha256": null,
+    "new_identity_mapping_indexes": [],
+    "new_field_mapping_indexes": []
+  },
+  "evidence_tier": "已安装模块真实计划函数及受控预览界面；不等同真实提供商续请求",
+  "real_network_requests": 0,
+  "owner_configuration_changed": false,
+  "key_fields_read": false
+}

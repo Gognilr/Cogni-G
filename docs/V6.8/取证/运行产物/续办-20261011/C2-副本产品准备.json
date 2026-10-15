@@ -1,0 +1,187 @@
+{
+  "created_at": "2026-10-11T04:40:54.806Z",
+  "synthetic_fcc_only": true,
+  "key_fields_read": false,
+  "real_api_requests": 0,
+  "actual": {
+    "userData": "E:\\CogniG-scratch\\remaining-20261011\\C2-profile",
+    "packaged": true,
+    "appPath": "C:\\Users\\Administrator\\AppData\\Local\\Programs\\CogniG\\resources\\app.asar",
+    "forbiddenEnv": [],
+    "economics_normalized_by_app": "0"
+  },
+  "routing_before": {
+    "call_mode": "two_stage",
+    "tool_loop_enabled": false,
+    "policy": "cloud_only"
+  },
+  "resumed_from": "C2-副本产品准备-failure-2.json",
+  "prior_deleted_nodes": [
+    "fcc-f01",
+    "fcc-e01",
+    "fcc-r101",
+    "fcc-f02",
+    "fcc-rg101",
+    "fcc-c101",
+    "fcc-sp01",
+    "fcc-s02",
+    "fcc-t201",
+    "fcc-s01",
+    "fcc-s03",
+    "fcc-s04",
+    "fcc-u01"
+  ],
+  "fcc_nodes_before": 0,
+  "other_nodes_before": 18,
+  "routing_after": {
+    "call_mode": "two_stage",
+    "tool_loop_enabled": false,
+    "policy": "cloud_only"
+  },
+  "numeric_input_counts": {
+    "raw_material_metrics": {
+      "source_graph_task": 7,
+      "new_six_layer_task": 0
+    },
+    "process_metric_values": {
+      "source_graph_task": 10,
+      "new_six_layer_task": 29
+    },
+    "stage_result_values": {
+      "source_graph_task": 3,
+      "new_six_layer_task": 0
+    },
+    "product_result_values": {
+      "source_graph_task": 9,
+      "new_six_layer_task": 0
+    }
+  },
+  "task_id": 2656,
+  "source_task_id": 2652,
+  "import_receipt": {
+    "batch_id": 2196,
+    "file_name": "FCC-历史数据-批次1-低苛刻度.csv",
+    "status": "imported"
+  },
+  "field_scopes": [
+    {
+      "field_code": "fcc_cat_to_oil",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_energy_electricity_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_energy_fuel_gas_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_energy_steam_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_feed_preheat_temp",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_main_frac_top_temp",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_prod_gasoline_ron",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_prod_gasoline_sulfur",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_prod_lco_cetane",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_prod_lco_density",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_prod_lpg_c3c4",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_prod_slurry_ash",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_prod_slurry_density",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_product_prod_fcc_gasoline_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_product_prod_fcc_lco_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_product_prod_fcc_lpg_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_product_prod_fcc_slurry_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_raw_rm_fcc_air_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_raw_rm_fcc_vgo_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_recycle_ratio",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_regen_dense_temp",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_riser_outlet_temp",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_rm_air_o2",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_rm_vgo_ccr",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_rm_vgo_density",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_rm_vgo_metal",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_rm_vgo_sulfur",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_rxn_temp",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_stab_pressure",
+      "process_code": "fcc"
+    }
+  ],
+  "input_contract": "同一已核验FCC合成文件回执经产品普通六层装配；图谱与普通模式字段全集不同，未宣称同题字段全集相等",
+  "status": "PREPARED",
+  "page_errors": []
+}

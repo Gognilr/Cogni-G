@@ -1,0 +1,254 @@
+{
+  "scope": "当前数据/输出协议下历史措辞与新措辞同题比较；合成输入，非现场专家效果",
+  "setup": {
+    "preview_only_task_id": 2647,
+    "new_task_id": 2652,
+    "old_task_id": 2653,
+    "template_code": "current_optimization",
+    "new_version_no": "v1",
+    "old_version_no": "v2",
+    "old_source_commit": "67579159305af2cf891052547b498737276f3ce8",
+    "input_counts": {
+      "raw_material_metrics": [
+        7,
+        7
+      ],
+      "process_metric_values": [
+        10,
+        10
+      ],
+      "stage_result_values": [
+        3,
+        3
+      ],
+      "product_result_values": [
+        9,
+        9
+      ]
+    },
+    "numeric_inputs_equal": true,
+    "protocol_segments_unchanged": true,
+    "active_version_restored": true,
+    "interrupted_new_task_ids": [
+      2650
+    ],
+    "recovery_reason": "取证读取干扰导致原任务中断；保留原任务，不改状态，产品克隆相同输入",
+    "last_active_version": "v1",
+    "interrupted_old_task_ids": [
+      2651
+    ]
+  },
+  "tasks": [
+    {
+      "label": "new",
+      "task_id": 2652,
+      "task_status": "awaiting_expert_decision",
+      "actual_requests": [
+        {
+          "content_sha256": "2a73363ce8b2a1e9fd31613fe87345d1147b2aebc94257f859205eb80d77c24a",
+          "request_sha256": "semantic-sha256:v1:outbound.request:07ca0295a5f7199d87bff9c1eaf35549107073d34b0fb93a8ef832c06d3b6a2d",
+          "sent_at": "2026-10-10T14:32:45.523Z",
+          "usage": [
+            {
+              "prompt_tokens": 18236,
+              "completion_tokens": 12034,
+              "total_tokens": 30270,
+              "prompt_cache_hit_tokens": 0,
+              "prompt_cache_miss_tokens": 18236
+            }
+          ],
+          "provider_cost": null,
+          "http_status": 200
+        }
+      ],
+      "manual_previews": 1,
+      "automatic_bound_requests": 0,
+      "call_audits": [
+        {
+          "request_id": "c757e331-cddb-4bb1-ac88-9104a748324b",
+          "endpoint_name": "https://api.deepseek.com/chat/completions",
+          "request_payload_hash": "semantic-sha256:v1:outbound.request-payload:3d2e436318f36fd9e54b5908a033b849f635e0500f33cd5900cad924b8f30463",
+          "call_status": "success",
+          "prompt_template_code": "current_optimization",
+          "prompt_template_version": "v1",
+          "http_status": 200,
+          "duration_ms": 153009
+        }
+      ],
+      "recommendations": [
+        {
+          "id": 950,
+          "action_target_name": "提升管出口温度 ROT",
+          "action_target_code": "fcc_riser_outlet_temp",
+          "action_direction": "increase",
+          "suggested_range_min": 507.3004,
+          "suggested_range_max": 512.1579,
+          "unit": "℃",
+          "risk_level": "medium",
+          "risk_notes": "该参数为ROT核心控制参数，贴近下限运行会降低裂化深度，上调可提高转化率，但过高会增加干气/焦炭和热裂化风险; ROT严禁单次大幅阶跃，执行时应缓慢小步调整，并同步观察反应-再生热平衡与产品分布",
+          "constraint_notes": "必须落在安全槽位[306.2049,306.3696]内，建议区间为[306.235,306.255]℃，未越界; 单次调整步长相对当前值504.9249999999999℃为0.0098~0.0298℃，约占量程0.1647℃的5.9%~18.1%，低于20%量程安全限",
+          "model_reasoning_summary": "[AI Hypothesis] 异常传播路径：Node_92E7C802预热后的Fluid_Delta进入Node_DF2B3454，ROT(提升管出口温度 ROT)当前[待本地证据复核]℃位于[[待本地证据复核],[待本地证据复核]]下限附近，偏低会沿Node_DF2B3454→Node_8F1C9C56路径降低裂化深度，使重油/LCO收率偏高、汽油收率偏低。物理机制：FCC碳正离子裂化需要足够反应温度提供活化能，ROT偏低时转化率不足，适度上调可改善裂化深度，过高则会引发热裂化和二次反应。定量依据：当前距下限仅[待本地证据复核]℃，距区间中点[待本地证据复核]℃偏低[待本地证据复核]℃；建议上调至306.235~306.255℃，离上限[待本地证据复核]℃余量[待本地证据复核]℃以上，且步长满足通用安全网约束。",
+          "expert_decision_status": "pending"
+        },
+        {
+          "id": 951,
+          "action_target_name": "再生器密相温度",
+          "action_target_code": "fcc_regen_dense_temp",
+          "action_direction": "increase",
+          "suggested_range_min": 692.9211,
+          "suggested_range_max": 696.2385,
+          "unit": "℃",
+          "risk_level": "medium",
+          "risk_notes": "该参数偏低时再生不彻底，催化剂残炭升高、活性下降；上调可改善烧焦完全程度; 过高会引起催化剂水热失活，需监控再生器床层温度，避免接近上限15.2336℃",
+          "constraint_notes": "必须落在安全槽位[15.1131,15.2336]内，建议区间为[15.152,15.162]℃，未越界; 单次调整步长相对当前值689.6708333333333℃为0.0098~0.0198℃，约占量程0.1205℃的8.1%~16.4%，低于20%量程安全限",
+          "model_reasoning_summary": "[AI Hypothesis] 异常传播路径：再生器Node_D13CD0A1通过Fluid_Iota向反应器Node_DF2B3454供应再生催化剂，再生器密相温度实际[待本地证据复核]℃接近下限[待本地证据复核]℃，再生不完全会沿催化剂循环降低催化剂活性与选择性，进而降低转化率并增加焦炭。物理机制：烧焦反应需要适宜温度，过低则再生不彻底，过高则催化剂水热失活。定量依据：当前距下限[待本地证据复核]℃([待本地证据复核]%量程)，距区间中点[待本地证据复核]℃偏低[待本地证据复核]℃；建议上调至15.152~15.162℃，离上限[待本地证据复核]℃余量[待本地证据复核]℃以上，步长满足通用安全网约束。",
+          "expert_decision_status": "pending"
+        },
+        {
+          "id": 952,
+          "action_target_name": "VGO 原料预热温度",
+          "action_target_code": "fcc_feed_preheat_temp",
+          "action_direction": "increase",
+          "suggested_range_min": 217.218,
+          "suggested_range_max": 225.2949,
+          "unit": "℃",
+          "risk_level": "medium",
+          "risk_notes": "当前值偏低会导致雾化变差、未汽化油滴易在提升管结焦，适度上调有利于转化; 过高会增加热裂化和进料/喷嘴结焦风险，须观察压降和温度分布",
+          "constraint_notes": "必须落在安全槽位[220.3795,221.1718]内，建议区间为[220.55,220.63]℃，未越界; 单次调整步长相对当前值209.89166666666674℃为0.0726~0.1526℃，约占量程0.7923℃的9.2%~19.3%，低于20%量程安全限",
+          "model_reasoning_summary": "[AI Hypothesis] 异常传播路径：原料Node_14130EDF经换热器Node_92E7C802预热后以Fluid_Delta进入反应器Node_DF2B3454，VGO 原料预热温度实际[待本地证据复核]℃低于区间中点[待本地证据复核]℃，雾化不充分会沿提升管路径降低剂油接触效率并增加结焦风险。物理机制：提高预热温度可改善进料雾化、减少液滴结焦，并降低提升管为维持ROT所需的催化剂循环量，有利于转化率。定量依据：当前距下限[待本地证据复核]℃，建议上调至220.55~220.63℃，离上限[待本地证据复核]℃余量[待本地证据复核]℃以上，步长满足通用安全网约束。",
+          "expert_decision_status": "pending"
+        },
+        {
+          "id": 953,
+          "action_target_name": "主分馏塔顶温度",
+          "action_target_code": "fcc_main_frac_top_temp",
+          "action_direction": "increase",
+          "suggested_range_min": 107.5542,
+          "suggested_range_max": 112.6038,
+          "unit": "℃",
+          "risk_level": "medium",
+          "risk_notes": "该参数偏低时汽油干点偏低、汽油收率下降，适度上调可提高收率; 过高会使汽油变重、终馏点超标，执行时应同步监控回流和汽油干点",
+          "constraint_notes": "必须落在安全槽位[-5.6976,-4.9055]内，建议区间为[-5.35,-5.25]℃，未越界; 单次调整步长相对当前值104.97833333333335℃为0.051~0.151℃，约占量程0.7921℃的6.4%~19.1%，低于20%量程安全限",
+          "model_reasoning_summary": "[AI Hypothesis] 异常传播路径：主分馏塔Node_8F1C9C56控制汽油干点，主分馏塔顶温度实际[待本地证据复核]℃低于区间中点[待本地证据复核]℃，会沿分馏塔影响汽油终馏点和收率。物理机制：适度提高该控制参数可提高汽油干点与收率，过高则汽油变重。定量依据：当前距下限[待本地证据复核]℃余量[待本地证据复核]℃，建议上调至-5.35~-5.25℃，离上限[待本地证据复核]℃余量[待本地证据复核]℃以上，步长满足通用安全网约束。",
+          "expert_decision_status": "pending"
+        }
+      ],
+      "descriptive_metrics": {
+        "recommendation_count": 4,
+        "reasoning_nonempty_count": 4,
+        "risk_note_nonempty_count": 4,
+        "action_targets": [
+          "fcc_riser_outlet_temp",
+          "fcc_regen_dense_temp",
+          "fcc_feed_preheat_temp",
+          "fcc_main_frac_top_temp"
+        ]
+      }
+    },
+    {
+      "label": "old",
+      "task_id": 2653,
+      "task_status": "awaiting_expert_decision",
+      "actual_requests": [
+        {
+          "content_sha256": "0c656a5196a607d099e358f749382105ee86b2618b146faec5d6552d70782d4f",
+          "request_sha256": "semantic-sha256:v1:outbound.request:f4a25410d9fe876b29f16566d272f411eb6ad3859771306a38952d7ca44a639c",
+          "sent_at": "2026-10-10T14:39:22.420Z",
+          "usage": [
+            {
+              "prompt_tokens": 18028,
+              "completion_tokens": 14549,
+              "total_tokens": 32577,
+              "prompt_cache_hit_tokens": 0,
+              "prompt_cache_miss_tokens": 18028
+            }
+          ],
+          "provider_cost": null,
+          "http_status": 200
+        }
+      ],
+      "manual_previews": 1,
+      "automatic_bound_requests": 0,
+      "call_audits": [
+        {
+          "request_id": "aad1e295-3666-47a2-846c-20b2a648a66e",
+          "endpoint_name": "https://api.deepseek.com/chat/completions",
+          "request_payload_hash": "semantic-sha256:v1:outbound.request-payload:89f833b0d215272b57f04315c20f1952f750bda28aba3ce482771450a0e0e5cb",
+          "call_status": "success",
+          "prompt_template_code": "current_optimization",
+          "prompt_template_version": "v2",
+          "http_status": 200,
+          "duration_ms": 187112
+        }
+      ],
+      "recommendations": [
+        {
+          "id": 954,
+          "action_target_name": "剂油比",
+          "action_target_code": "fcc_cat_to_oil",
+          "action_direction": "increase",
+          "suggested_range_min": 5.6056,
+          "suggested_range_max": 5.8895,
+          "unit": null,
+          "risk_level": "medium",
+          "risk_notes": "裂化强度提升会同步增加焦炭产率，可能推高再生器烧焦负荷和 再生器密相温度 温度; 需分步实施并同步观察 ROT，避免与大幅阶跃调整联动导致反应-再生热平衡波动",
+          "constraint_notes": "候选槽位为 [0.3427, 2.1741]，建议范围 0.62-0.75 处于槽位内; 相对当前值 5.488416666666666 最大上调约 0.18，小于量程 20%（约 0.366）",
+          "model_reasoning_summary": "[AI Hypothesis] 无本厂历史模型预测数据，依据催化裂化碳正离子机理判断：该参数位于提升管反应器 Node_E230F497，为裂化深度/转化率关键变量。当前 [待本地证据复核] 处于安全区间 [[待本地证据复核],[待本地证据复核]] 下半区，偏离中值 [待本地证据复核] 约 [待本地证据复核]，低于 recent_mean [待本地证据复核]；裂化强度不足会降低转化率和液收，影响产品质量。建议小步上调至 0.62-0.75，并同步监控焦炭产率和再生温度。",
+          "expert_decision_status": "pending"
+        },
+        {
+          "id": 955,
+          "action_target_name": "VGO 原料预热温度",
+          "action_target_code": "fcc_feed_preheat_temp",
+          "action_direction": "increase",
+          "suggested_range_min": 223.8524,
+          "suggested_range_max": 225.523,
+          "unit": "℃",
+          "risk_level": "medium",
+          "risk_notes": "预热温度若一次性过快上调，可能加剧换热器或进料喷嘴结焦; 过低雾化差、过高易结焦，需小步调整并连续观察反应压降和产品分布",
+          "constraint_notes": "候选槽位为 [-37.3056, -36.3478]，建议范围 [-37.02, -37.00] 处于槽位内; 上调幅度约 0.17-0.19，未超过量程 20%（约 0.192）",
+          "model_reasoning_summary": "[AI Hypothesis] 该参数位于预热换热器 Node_5C461486，影响提升管进料雾化效果。当前 [待本地证据复核] 低于安全区中值 [待本地证据复核]，说明预热偏不足，雾化不良会降低转化率并增加生焦风险。建议小步升温至 [-37.02, -37.00]，并观察能耗和反应段压降变化。",
+          "expert_decision_status": "pending"
+        },
+        {
+          "id": 956,
+          "action_target_name": "稳定塔操作压力",
+          "action_target_code": "fcc_stab_pressure",
+          "action_direction": "increase",
+          "suggested_range_min": 1.0581,
+          "suggested_range_max": 1.0749,
+          "unit": "MPa",
+          "risk_level": "low",
+          "risk_notes": "升压会增加系统安全阀、密封和压缩机负荷风险，需核对承压边界; 该参数当前仅略低于近期均值，不应作为主要优化动作，避免过度升压",
+          "constraint_notes": "候选槽位为 [0.0429, 1.4773]，建议范围 0.66-0.70 处于槽位内; 相对当前值 1.0510916666666674 最大上调约 0.057，远小于量程 20%（约 0.287）",
+          "model_reasoning_summary": "[AI Hypothesis] 吸收稳定系统压力升高有利于液化气回收，但过高会带来安全风险。当前 [待本地证据复核] 低于安全区中值 [待本地证据复核]，略低于 recent_mean [待本地证据复核]，因此仅建议温和上调至 0.66-0.70，作为辅助优化手段而非主导调整。",
+          "expert_decision_status": "pending"
+        }
+      ],
+      "descriptive_metrics": {
+        "recommendation_count": 3,
+        "reasoning_nonempty_count": 3,
+        "risk_note_nonempty_count": 3,
+        "action_targets": [
+          "fcc_cat_to_oil",
+          "fcc_feed_preheat_temp",
+          "fcc_stab_pressure"
+        ]
+      }
+    }
+  ],
+  "interrupted_attempt_audits": [
+    {
+      "task_id": 2650,
+      "call_status": "timeout",
+      "http_status": null,
+      "duration_ms": null,
+      "prompt_template_version": "v1"
+    }
+  ],
+  "total_actual_requests": 2,
+  "total_reported_tokens": 62847,
+  "actual_provider_cost": "响应未返回费用；供应商账单待核，不按估算计实际费用",
+  "human_quality_rating": null,
+  "no_human_or_field_result": true
+}

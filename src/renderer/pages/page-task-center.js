@@ -1313,7 +1313,7 @@ async function _showRoutePreview(taskId) {
 
 // 加入异步队列（立即返回，后台处理，完成后主进程推送通知）
 window.callModel = async function(taskId, providerIds) {
-  // F 多模型：providerIds 为勾选 ≥2 个 provider 的 id 列表；缺省/单个 → 现有单发主链路
+  // 保留每个显式选择；单个走单发链路，多个走并行分发。
   var isMulti = Array.isArray(providerIds) && providerIds.length >= 2;
   // B5 路由预告：向用户展示本次分析将走哪条路径
   var routeHint = await _showRoutePreview(taskId);
@@ -1323,17 +1323,12 @@ window.callModel = async function(taskId, providerIds) {
   var capToken = await requestCapabilityToken('model:enqueue', hint);
   if (!capToken) return;
   try {
-    var res = await window.api.model.enqueue(taskId, currentOperatorName, capToken, isMulti ? providerIds : undefined);
+    var res = await window.api.model.enqueue(taskId, currentOperatorName, capToken, Array.isArray(providerIds) && providerIds.length ? providerIds : undefined);
     if (!res || !res.success) {
       showToast(gwApiErr(res, t('加入队列失败')), 'warning');
       return;
     }
-    // 立即将任务状态推进到 calling_model，避免 renderTaskCenter() 刷新时仍显示
-    // "重试"按钮（状态机在 callExternalModel 内异步更新，有时间差）。
-    // 状态机允许 ready_for_review / analysis_failed → calling_model。
-    try {
-      await window.api.task.transition(taskId, 'calling_model', currentOperatorName);
-    } catch (_e) { /* 若已处于 calling_model 则跳过，不阻断主流程 */ }
+    // 主进程在入队时统一推进状态；快速失败完成后前端不得再回推「调用中」。
     if (res.position === 0) {
       showToast(t('分析任务已开始，可在工作台继续其他工作'), 'info');
     } else {
@@ -1607,11 +1602,11 @@ window.openDesensPreview = async function(taskId) {
     _twoStageNote +
     '<div style="display:flex;gap:0;border-bottom:2px solid var(--border);margin-bottom:12px">' +
       '<div id="dpTab1Btn" ' + gwAction('task.switchDesensTab', 1) + ' style="' + tabBtnActive + ';display:inline-flex;align-items:center;gap:5px">' + icon('chart') + t('字段脱敏明细') + '</div>' +
-      '<div id="dpTab2Btn" ' + gwAction('task.switchDesensTab', 2) + ' style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('list') + t('发送给AI的完整文本') + '</div>' +
+      '<div id="dpTab2Btn" ' + gwAction('task.switchDesensTab', 2) + ' style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('list') + t('本机分析文本（发送前草稿）') + '</div>' +
       '<div id="dpTab3Btn" ' + gwAction('task.switchDesensTab', 3) + ' style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('eye',{size:13}) + ' ' + t('数据摘要（易读）') + '</div>' +
     '</div>' +
     '<div id="dpTab1Content">' + tab1Html + '</div>' +
-    '<div id="dpTab2Content" style="display:none">' + tab2Html + '</div>' +
+    '<div id="dpTab2Content" style="display:none"><p style="color:var(--text-muted)">' + t('此草稿仍可能含本地标识；最终出境内容以发送前的完整外发预览为准。') + '</p>' + tab2Html + '</div>' +
     '<div id="dpTab3Content" style="display:none">' + tab3Html + '</div>' +
     '</div>';
 
@@ -1731,8 +1726,20 @@ window.chooseOutboundMethod = async function(taskId) {
   try { providers = await window.api.model.listProviders(); } catch(e) {}
   var enabledProviders = (providers || []).filter(function(p) { return p.enabled; });
   var hasProviders = enabledProviders.length > 0;
+  // 仅本地锁：沙箱或本任务锁定 local_only 时云端模型不可选（主进程入队与服务层另有同判据拦截）
+  var _localOnlyReason = '';
+  if (window._sandboxActive) _localOnlyReason = t('沙箱模式仅限本地模型');
+  else {
+    try {
+      var _lockTask = await window.api.task.getById(taskId);
+      if (_lockTask && _lockTask.forced_routing_policy === 'local_only') _localOnlyReason = t('本任务锁定为仅本地分析');
+    } catch (e) { /* 读不到任务时由主进程按同一判据拒绝 */ }
+  }
+  var _cloudBlocked = function(p) { return p.provider_type !== 'local' && (!!_localOnlyReason || p.api_key_configured !== true); };
+  var onlineProviders = enabledProviders.filter(function(p) { return !_cloudBlocked(p); });
+  var hasOnlineProviders = onlineProviders.length > 0;
   // S1-3：默认只勾默认模型（没有默认时勾第一项）；要多模型并行分发，由使用者自己再勾
-  var defaultProvider = enabledProviders.filter(function(p) { return p.is_default; })[0] || enabledProviders[0] || null;
+  var defaultProvider = onlineProviders.filter(function(p) { return p.is_default; })[0] || onlineProviders[0] || null;
 
   // ── 在线直发：模型列表子区域 ──
   var modelListHtml;
@@ -1741,10 +1748,12 @@ window.chooseOutboundMethod = async function(taskId) {
       '<div id="sendOnlineModelList" style="margin-top:8px;border:1px solid var(--border);border-radius:6px;overflow:hidden">' +
       enabledProviders.map(function(p, i) {
         var borderTop = i > 0 ? 'border-top:1px solid var(--border);' : '';
+        var unavailable = _cloudBlocked(p);
         return '<label style="display:flex;align-items:center;gap:10px;padding:8px 12px;cursor:pointer;' + borderTop + '">' +
-          '<input type="checkbox" class="provider-cb" value="' + escapeHtml(p.id) + '"' + (defaultProvider && p.id === defaultProvider.id ? ' data-default="1" checked' : '') + '>' +
+          '<input type="checkbox" class="provider-cb" value="' + escapeHtml(p.id) + '"' + (unavailable ? ' disabled' : '') + (defaultProvider && p.id === defaultProvider.id ? ' data-default="1" checked' : '') + '>' +
           '<span style="flex:1;font-size:calc(12px * var(--font-scale));font-weight:500">' + escapeHtml(p.name || t('未命名')) + '</span>' +
           '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);font-family:var(--font-mono)">' + escapeHtml(p.model_name || '') + '</span>' +
+          (unavailable ? '<span class="gw-tag tag-warning">' + escapeHtml(_localOnlyReason || t('未配置凭据，在线不可用')) + '</span>' : '') +
           (p.is_default ? '<span class="gw-tag tag-success" style="font-size:calc(10px * var(--font-scale))"><span class="dot"></span>' + t('默认') + '</span>' : '') +
         '</label>';
       }).join('') +
@@ -1760,15 +1769,16 @@ window.chooseOutboundMethod = async function(taskId) {
   var _pol = (typeof currentRoutingPolicy !== 'undefined') ? currentRoutingPolicy : 'cloud_only';
 
   // ── 方式一：在线直发 ──
-  var onlineDisabled = !hasProviders;
-  var onlineDisabledReason = !hasProviders ? '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('未配置模型') + '</span>' : '';
+  var onlineDisabled = !hasOnlineProviders;
+  var onlineDisabledReason = !hasOnlineProviders ? '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + escapeHtml(_localOnlyReason || t('在线模型不可用')) + '</span>' : '';
+  if (hasProviders && !hasOnlineProviders && !_localOnlyReason) modelListHtml += '<button class="btn btn-outline btn-sm" ' + gwAction('task.goToModelConfig') + '>' + t('前往模型配置 →') + '</button>';
   var onlineBoxStyle = 'border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:12px';
 
   // H6：沙箱模式——禁止数据外发（离线导出灰掉；在线直发由后端强制 local_only 本地分析）
   var _sandboxOn = !!window._sandboxActive;
   var sandboxBanner = _sandboxOn
     ? '<div style="display:flex;align-items:flex-start;gap:7px;padding:8px 12px;background:rgba(245,158,11,0.12);border:1px solid var(--warning,#f59e0b);border-radius:6px;margin-bottom:12px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
-        icon('shield', { size: 14, color: 'var(--warning,#f59e0b)' }) + '<span>' + t('沙箱模式：已禁止数据外发——离线导出不可用，「在线直发」将强制走本地分析（不消耗云端额度、不污染反哺语料）。') + '</span>' +
+        icon('shield', { size: 14, color: 'var(--warning,#f59e0b)' }) + '<span>' + t('沙箱模式：已禁止数据外发——离线导出不可用，「在线直发」只能选择本地模型（不消耗云端额度、不污染反哺语料）。') + '</span>' +
       '</div>'
     : '';
 
@@ -1802,7 +1812,7 @@ window.chooseOutboundMethod = async function(taskId) {
     // ── 方式二：离线导出（与方式一互斥；H6 沙箱模式下灰掉禁用）──
     '<div style="border:1px solid var(--border);border-radius:8px;padding:14px' + (_sandboxOn ? ';opacity:0.5' : '') + '">' +
       '<label style="display:flex;align-items:center;gap:10px;cursor:' + (_sandboxOn ? 'not-allowed' : 'pointer') + ';margin-bottom:4px">' +
-        '<input type="radio" name="sendMethod" id="chkExportCDP" value="offline"' + ((hasProviders || _sandboxOn) ? '' : ' checked') + (_sandboxOn ? ' disabled' : '') + ' ' + gwAction.on('change', 'task.toggleSendMethod') + ' style="width:16px;height:16px;flex-shrink:0">' +
+        '<input type="radio" name="sendMethod" id="chkExportCDP" value="offline"' + ((hasOnlineProviders || _sandboxOn) ? '' : ' checked') + (_sandboxOn ? ' disabled' : '') + ' ' + gwAction.on('change', 'task.toggleSendMethod') + ' style="width:16px;height:16px;flex-shrink:0">' +
         '<div>' +
           '<div style="font-weight:600;font-size:calc(13px * var(--font-scale))">' + t('方式二：导出 .cdp 离线文件') + (_sandboxOn ? ' <span style="color:var(--text-muted);font-weight:400;font-size:calc(11px * var(--font-scale))">' + t('（沙箱模式禁用）') + '</span>' : '') + '</div>' +
           '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + t('生成带完整性校验的最小化 CDP 数据包（不含原始测量值；文件本身不加密），通过独立外发网关联网分析 → 任务进入「等待离线结果」，需稍后回到任务中心导入处理结果文件') + '</div>' +
@@ -1830,7 +1840,7 @@ window.toggleSendMethod = function() {
   var list = document.getElementById('sendOnlineModelList');
   if (list) list.style.opacity = isOnline ? '1' : '0.4';
   // 切回在线直发时恢复「只勾默认模型」；切到离线导出时全部取消
-  document.querySelectorAll('.provider-cb').forEach(function(cb) { cb.checked = isOnline && cb.getAttribute('data-default') === '1'; });
+  document.querySelectorAll('.provider-cb').forEach(function(cb) { cb.checked = isOnline && !cb.disabled && cb.getAttribute('data-default') === '1'; });
 };
 
 // ── 执行提交（在线 / 离线 二选一） ──
@@ -1849,7 +1859,7 @@ window.executeSubmitTask = async function(taskId) {
   var selectedProviderIds = [];
   if (doOnline) {
     document.querySelectorAll('.provider-cb:checked').forEach(function(cb) {
-      if (cb.value) selectedProviderIds.push(cb.value);
+      if (cb.value && !cb.disabled) selectedProviderIds.push(cb.value);
     });
     if (selectedProviderIds.length === 0) {
       showToast(t('请至少勾选一个大模型'), 'warning');
@@ -1891,8 +1901,8 @@ window.executeSubmitTask = async function(taskId) {
   }
 
   if (doOnline) {
-    // ≥2 个 → 多模型并行分发；否则现有单发主链路（providerIds 留空）
-    await callModel(taskId, selectedProviderIds.length >= 2 ? selectedProviderIds : undefined);
+    // 单选编号同样传入，不能退回到另一默认模型。
+    await callModel(taskId, selectedProviderIds);
   }
 };
 

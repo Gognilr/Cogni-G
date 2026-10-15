@@ -624,7 +624,7 @@ export function runCallingModelWatchdog(): void {
 
     const stuckTasks = db.prepare(
       `SELECT id, task_code FROM analysis_tasks
-       WHERE task_status = 'calling_model' AND updated_at < ?`
+       WHERE task_status = 'calling_model' AND datetime(updated_at) < datetime(?)`
     ).all(thresholdIso) as Array<{ id: number; task_code: string }>;
 
     if (stuckTasks.length === 0) return;
@@ -636,18 +636,25 @@ export function runCallingModelWatchdog(): void {
        WHERE id = ?`
     );
     for (const task of stuckTasks) {
-      updateStmt.run(task.id);
-      auditRepository.writeAuditLog({
-        action_code: 'WATCHDOG_RESET' as any,
-        action_target_type: 'analysis_task',
-        action_target_id: task.id,
-        operator_name: 'system_watchdog',
-        detail_json: JSON.stringify({
-          reason: `calling_model 状态超过阈值 ${watchdogMs / 1000}s，Watchdog 自动回拨`,
-          task_code: task.task_code,
-          threshold_iso: thresholdIso,
-        }),
-      });
+      db.transaction(() => {
+        updateStmt.run(task.id);
+        // OBS-7：被回拨任务的未完成外发记录同步收口，不能留下永久 sending。
+        // 这里只更新可变外发台账；audit_logs 仍仅通过 writeAuditLog 追加封链。
+        db.prepare(`UPDATE external_call_audits SET call_status='timeout',
+          error_message='调用因任务超时由系统回拨；未取得完成回执'
+          WHERE task_id=? AND call_status='sending'`).run(task.id);
+        auditRepository.writeAuditLog({
+          action_code: 'WATCHDOG_RESET' as any,
+          action_target_type: 'analysis_task',
+          action_target_id: task.id,
+          operator_name: 'system_watchdog',
+          detail_json: JSON.stringify({
+            reason: `calling_model 状态超过阈值 ${watchdogMs / 1000}s，Watchdog 自动回拨`,
+            task_code: task.task_code,
+            threshold_iso: thresholdIso,
+          }),
+        });
+      })();
       watchdogLog.warn(`任务 ${task.task_code} (id=${task.id}) 已回拨至 analysis_failed`);
     }
   } catch (err) {

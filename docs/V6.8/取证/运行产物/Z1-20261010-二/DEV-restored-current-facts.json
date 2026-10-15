@@ -1,0 +1,110 @@
+{
+  "runtime": {
+    "mode": "DEVELOPMENT"
+  },
+  "processes": [
+    {
+      "process_code": "needle_coke",
+      "process_name": "针状焦延迟焦化装置（出厂内置）"
+    },
+    {
+      "process_code": "fcc",
+      "process_name": "催化裂化 FCC 标准装置（预制模板）"
+    }
+  ],
+  "receipts": [
+    {
+      "batch_id": 2198,
+      "process_code": "fcc",
+      "file_name": "LIMS-FCC-化验记录-全量.csv"
+    },
+    {
+      "batch_id": 2197,
+      "process_code": "fcc",
+      "file_name": "FCC-历史数据-批次2-中苛刻度.csv"
+    },
+    {
+      "batch_id": 2196,
+      "process_code": "fcc",
+      "file_name": "FCC-历史数据-批次1-低苛刻度.csv"
+    },
+    {
+      "batch_id": 2195,
+      "process_code": "needle_coke",
+      "file_name": "稳态配对示例数据_seed.csv"
+    },
+    {
+      "batch_id": 2194,
+      "process_code": "needle_coke",
+      "file_name": "V65_SYNTHETIC_DEMO-DCS-2189-1.csv"
+    },
+    {
+      "batch_id": 2193,
+      "process_code": "needle_coke",
+      "file_name": "V65_SYNTHETIC_DEMO-DCS-2188-1.csv"
+    },
+    {
+      "batch_id": 2192,
+      "process_code": "needle_coke",
+      "file_name": "V65_SYNTHETIC_DEMO-DCS-2187-1.csv"
+    },
+    {
+      "batch_id": 2191,
+      "process_code": "needle_coke",
+      "file_name": "V65_SYNTHETIC_DEMO-DCS-2186-1.csv"
+    },
+    {
+      "batch_id": 2190,
+      "process_code": "needle_coke",
+      "file_name": "V65_SYNTHETIC_DEMO-DCS-2185-1.csv"
+    },
+    {
+      "batch_id": 2189,
+      "process_code": "needle_coke",
+      "file_name": "V65_SYNTHETIC_DEMO-DCS-2184-1.csv"
+    },
+    {
+      "batch_id": 2188,
+      "process_code": "needle_coke",
+      "file_name": "V65_SYNTHETIC_DEMO-DCS-2183-1.csv"
+    },
+    {
+      "batch_id": 2187,
+      "process_code": "needle_coke",
+      "file_name": "V65_SYNTHETIC_DEMO-DCS-2182-1.csv"
+    }
+  ],
+  "task_count": 2647,
+  "latest_tasks": [
+    {
+      "id": 2647,
+      "task_name": "FCC-历史数据-批次1-低苛刻度 · 文件分析",
+      "process_code": "fcc",
+      "task_status": "analysis_failed"
+    },
+    {
+      "id": 2646,
+      "task_name": "FCC-历史数据-批次2-中苛刻度 · 文件分析",
+      "process_code": "fcc",
+      "task_status": "awaiting_expert_decision"
+    },
+    {
+      "id": 2645,
+      "task_name": "LIMS-FCC-化验记录-全量 · 文件分析",
+      "process_code": "fcc",
+      "task_status": "draft"
+    },
+    {
+      "id": 2644,
+      "task_name": "V6.5 合成闭环任务 0450",
+      "process_code": "needle_coke",
+      "task_status": "reviewing"
+    },
+    {
+      "id": 2643,
+      "task_name": "V6.5 合成闭环任务 0449",
+      "process_code": "needle_coke",
+      "task_status": "feedback_completed"
+    }
+  ]
+}

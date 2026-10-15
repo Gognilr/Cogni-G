@@ -1,0 +1,22 @@
+{
+  "runtime": {
+    "mode": "PRODUCTION"
+  },
+  "windows": 2,
+  "pairings": 360,
+  "production_batches": 0,
+  "registry": [],
+  "window_origins": [
+    {
+      "data_origin": "IMPORTED",
+      "status": "confirmed",
+      "n": 2
+    }
+  ],
+  "pair_origins": [
+    {
+      "data_origin": "IMPORTED",
+      "n": 360
+    }
+  ]
+}

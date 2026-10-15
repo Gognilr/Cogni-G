@@ -1,0 +1,8 @@
+  ✓ page-rules-center（1 个动作）
+  ✓ page-experience-center（2 个动作）
+  ✓ page-case-review
+  ✓ page-scaleup-center
+  ✓ page-audit-center（1 个动作）
+
+══ 冒烟结果 ══
+  耗时 209.3s | 失败 0 | 警告 0

@@ -1,0 +1,10 @@
+{
+  "id": "t5-bootstrap",
+  "file": "src/main/database.ts",
+  "before_sha256": "2e1eb60313491ecc722c7c4dc2e723e6bf86bf9f6ac87aa1e09d67b73cfb533f",
+  "exit": 1,
+  "named_failure": "DELIVERY_PROFILE_MUST_BE_UNSELECTED",
+  "red_at_named_assertion": true,
+  "restored_sha256": "2e1eb60313491ecc722c7c4dc2e723e6bf86bf9f6ac87aa1e09d67b73cfb533f",
+  "restored_bytes_equal": true
+}

@@ -1,0 +1,16 @@
+'use strict';
+const assert=require('assert'),fs=require('fs'),os=require('os'),path=require('path');const {app}=require('electron');
+let passed=0,failed=0;const flush=()=>new Promise(r=>setImmediate(r));async function test(n,fn){try{await fn();passed++;console.log('PASS '+n);}catch(e){failed++;console.error('FAIL '+n+': '+e.stack);}}
+app.whenReady().then(async()=>{const dir=fs.mkdtempSync('E:/CogniG-scratch/v68-queue-db-');let database,svc,original;try{
+app.setPath('userData',dir);database=require('../dist/main/database');database.initDatabase(path.join(dir,'queue.db'));const db=database.getDatabase();
+const repo=require('../dist/repositories/task-repository').taskRepository;svc=require('../dist/services/external-model-call-service').externalModelCallService;original=svc.callExternalModel;
+const queue=require('../dist/main/model-queue'),events=[];queue.mqInit({webContents:{send:(channel,payload)=>events.push({channel,payload})}});let calls=0;
+svc.callExternalModel=async()=>{calls++;return {success:false,call_status:'cancelled',error_message:'合成零发送阻断'};};
+let serial=0;function task(status){const t=repo.createTask({task_name:'合成状态 '+(++serial),task_type:'current_optimization',task_source:'manual',confidentiality_level:'normal',creator_name:'回归',target_summary:'合成状态回归'});if(status!=='draft')db.prepare('UPDATE analysis_tasks SET task_status=? WHERE id=?').run(status,t.id);return t.id;}
+await test('QUEUE_DB 快速失败状态和审计同事务，通知前已完成',async()=>{const id=task('ready_for_review');assert.strictEqual(queue.mqEnqueue(id,'回归').success,true);await flush();assert.strictEqual(repo.getTaskById(id).task_status,'analysis_failed');const rows=db.prepare('SELECT action_code,detail_json FROM audit_logs WHERE action_target_id=? ORDER BY id').all(id);assert.ok(rows.some(r=>r.action_code==='TASK_SUBMITTED'));assert.ok(rows.some(r=>r.action_code==='TASK_STATUS_CHANGED'&&JSON.parse(r.detail_json).to==='analysis_failed'),'兜底状态不得绕过审计');assert.ok(events.some(e=>e.channel==='model:callComplete'&&e.payload.taskId===id));});
+await test('QUEUE_DB 草稿非法推进拒绝，零服务调用',async()=>{const id=task('draft'),before=calls;assert.strictEqual(queue.mqEnqueue(id,'回归').success,false);await flush();assert.strictEqual(calls,before);assert.strictEqual(repo.getTaskById(id).task_status,'draft');});
+await test('QUEUE_DB 服务异常也归入失败并有审计',async()=>{const id=task('ready_for_review');svc.callExternalModel=async()=>{throw Error('合成异常');};queue.mqEnqueue(id,'回归');await flush();assert.strictEqual(repo.getTaskById(id).task_status,'analysis_failed');assert.ok(db.prepare("SELECT 1 FROM audit_logs WHERE action_target_id=? AND action_code='TASK_STATUS_CHANGED'").get(id));});
+await test('QUEUE_DB 服务已成功收尾时不回退终态',async()=>{const id=task('ready_for_review');svc.callExternalModel=async()=>{require('../dist/services/task-state-machine').taskStateMachine.finalizeModelCall(id,'succeeded','回归');return {success:true,call_status:'succeeded'};};queue.mqEnqueue(id,'回归');await flush();assert.strictEqual(repo.getTaskById(id).task_status,'awaiting_expert_decision');assert.strictEqual(queue.mqGetStatus().processing,null);});
+}catch(e){failed++;console.error(e.stack);}finally{if(svc)svc.callExternalModel=original;if(database)database.closeDatabase();console.log('isolated_fixture='+dir);console.log(JSON.stringify({passed,failed}));app.exit(failed?1:0);}});
+
+

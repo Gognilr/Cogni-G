@@ -1,0 +1,289 @@
+{
+  "schema_version": "v2",
+  "request_id": "TASK_964D867B5C5E9EEDA1CB",
+  "result_summary": "当前主要偏差为反应-再生关键温度链同步贴近安全下限：ROT、催化剂再生温度、反应区温度、预热温度均偏低，裂化深度不足并向汽油RON下降风险放大。根因是反应-再生系统供热/再生烧焦不足。优先小幅上调ROT与再生温度，随后联动上调反应区与预热温度，FIELD_1965暂持稳复核。",
+  "recommendations": [
+    {
+      "recommendation_code": "REC-001",
+      "suggestion_five_part": {
+        "goal": {
+          "goal_type": "quality_target",
+          "goal_text": "小幅提高提升管出口温度，避免贴近安全下限导致裂化深度不足和汽油RON下降"
+        },
+        "action": {
+          "action_target_type": "process_metric",
+          "action_target_code": "F_9F54C18B2B7B4B06D85D",
+          "action_target_name": "FIELD_307DF435F422E01CDE0C",
+          "action_direction": "increase"
+        },
+        "magnitude": {
+          "suggested_range_min": 51.596,
+          "suggested_range_max": 51.612,
+          "unit": "℃"
+        },
+        "constraints_and_risks": {
+          "constraint_notes": [
+            "安全槽位为[51.568, 51.7189]℃，建议范围51.596~51.612落在槽内",
+            "相对当前值51.5866增加约0.0094~0.0254，占量程0.1509的约6.2%~16.8%，低于20%单次调整约束",
+            "建议范围距上限约0.1069，距下限约0.028~0.044，留有余量"
+          ],
+          "risk_notes": [
+            "ROT偏低时裂化深度不足、汽油RON存在下降风险；上调过快则可能引发反应-再生热平衡波动和产品分布突变",
+            "必须小步慢调，每次调整后监控再生烟气、产品分布和反应区温度，确认无突变后再继续"
+          ],
+          "risk_level": "medium"
+        },
+        "evidence": {
+          "rules": [
+            "F_9F54C18B2B7B4B06D85D: 提升管出口温度是裂化深度核心控制参数，越限将导致产品分布剧烈偏离并危及反应-再生热平衡"
+          ],
+          "experiences": [],
+          "cases": [],
+          "model_reasoning_summary": "当前ROT偏离度约-0.38，贴近安全下限，且反应区温度同步偏低，表明提升管供热不足。按碳正离子裂化机理，裂化温度偏低会降低转化率和汽油辛烷值，适当上调ROT可直接改善裂化深度。无本厂模型参考，不做数值预测。"
+        }
+      },
+      "priority_level": "high",
+      "confidence_level": "medium",
+      "evidence_fields": [
+        {"field_code": "F_9F54C18B2B7B4B06D85D", "direction": "low", "note": "贴近安全下限51.568℃"},
+        {"field_code": "F_CE730AF1173AA80C86B2", "direction": "low", "note": "反应区温度同步偏低，与ROT联动不足"},
+        {"field_code": "F_648F2E30C5BD652F8879", "direction": "low", "note": "汽油RON相关质量指标存在下降风险"}
+      ],
+      "citations": []
+    },
+    {
+      "recommendation_code": "REC-002",
+      "suggestion_five_part": {
+        "goal": {
+          "goal_type": "stability_target",
+          "goal_text": "小幅提高催化剂再生温度，避免再生烧焦不彻底和催化剂活性下降"
+        },
+        "action": {
+          "action_target_type": "process_metric",
+          "action_target_code": "F_F2D57C4D3633AA7E8FC3",
+          "action_target_name": "FIELD_EB6240CCC0CA348E3487",
+          "action_direction": "increase"
+        },
+        "magnitude": {
+          "suggested_range_min": -301.374,
+          "suggested_range_max": -301.363,
+          "unit": "℃"
+        },
+        "constraints_and_risks": {
+          "constraint_notes": [
+            "安全槽位为[-301.4069, -301.2964]℃，建议范围-301.374~-301.363落在槽内",
+            "相对当前值-301.3802增加约0.0062~0.0172，占量程0.1105的约5.6%~15.6%，低于20%单次调整约束",
+            "建议范围距上限约0.0666，距下限约0.0329~0.0439，余量充足"
+          ],
+          "risk_notes": [
+            "再生温度过低会导致烧焦不彻底、催化剂活性下降；上调过高则会造成催化剂水热失活或烧坏，必须控制在上限以下足够余量",
+            "监控再生器出口烟气O2/CO/CO2及催化剂活性，防止再生温度过高"
+          ],
+          "risk_level": "medium"
+        },
+        "evidence": {
+          "rules": [
+            "F_F2D57C4D3633AA7E8FC3: FIELD_EB6240CCC0CA348E3487过高会导致催化剂水热失活/烧坏，过低则再生不彻底，须严格控制在安全边界内"
+          ],
+          "experiences": [],
+          "cases": [],
+          "model_reasoning_summary": "再生温度当前偏离度约-0.26，贴近安全下限，再生可能不彻底。再生不彻底会降低循环催化剂活性，制约提升管裂化反应深度。适度上调再生温度可改善催化剂再生效果，同时保持距上限足够余量。无本厂模型参考，不做数值预测。"
+        }
+      },
+      "priority_level": "high",
+      "confidence_level": "medium",
+      "evidence_fields": [
+        {"field_code": "F_F2D57C4D3633AA7E8FC3", "direction": "low", "note": "贴近安全下限-301.4069℃"},
+        {"field_code": "F_9F54C18B2B7B4B06D85D", "direction": "low", "note": "ROT偏低与催化剂活性不足相互耦合"}
+      ],
+      "citations": []
+    },
+    {
+      "recommendation_code": "REC-003",
+      "suggestion_five_part": {
+        "goal": {
+          "goal_type": "quality_target",
+          "goal_text": "小幅提高反应区温度，与ROT联动改善产品分布并降低汽油RON不足风险"
+        },
+        "action": {
+          "action_target_type": "process_metric",
+          "action_target_code": "F_CE730AF1173AA80C86B2",
+          "action_target_name": "FIELD_DB971B388EF067E0E49E",
+          "action_direction": "increase"
+        },
+        "magnitude": {
+          "suggested_range_min": 281.071,
+          "suggested_range_max": 281.087,
+          "unit": "℃"
+        },
+        "constraints_and_risks": {
+          "constraint_notes": [
+            "安全槽位为[281.0122, 281.1637]℃，建议范围281.071~281.087落在槽内",
+            "相对当前值281.0611增加约0.0099~0.0259，占量程0.1515的约6.5%~17.1%，低于20%单次调整约束",
+            "建议范围距上限约0.0767，距下限约0.0588~0.0748，余量充足"
+          ],
+          "risk_notes": [
+            "反应区温度与ROT联动控制汽油/柴油/液化气收率结构，上调需与ROT同步小步进行，避免产品分布向轻端进一步偏移",
+            "监控汽油干点、干气量和液化气回收率，确认收率结构不出现突变"
+          ],
+          "risk_level": "medium"
+        },
+        "evidence": {
+          "rules": [
+            "F_CE730AF1173AA80C86B2: 反应区温度与ROT联动控制产品分布，越限将导致汽油/柴油/液化气收率结构偏移"
+          ],
+          "experiences": [],
+          "cases": [],
+          "model_reasoning_summary": "反应区温度当前距下限仅约0.049℃，偏离度约-0.18，与ROT联动不足。适当提高反应区温度可维持裂化深度，改善汽油RON。无本厂模型参考，不做数值预测。"
+        }
+      },
+      "priority_level": "high",
+      "confidence_level": "medium",
+      "evidence_fields": [
+        {"field_code": "F_CE730AF1173AA80C86B2", "direction": "low", "note": "距安全下限仅约0.049℃"},
+        {"field_code": "F_9F54C18B2B7B4B06D85D", "direction": "low", "note": "ROT偏低，需同步调整"},
+        {"field_code": "F_648F2E30C5BD652F8879", "direction": "low", "note": "汽油RON相关质量指标存在下降风险"}
+      ],
+      "citations": []
+    },
+    {
+      "recommendation_code": "REC-004",
+      "suggestion_five_part": {
+        "goal": {
+          "goal_type": "quality_target",
+          "goal_text": "小幅提高进料预热温度，改善进料雾化和汽化效果，降低结焦风险并支持裂化深度"
+        },
+        "action": {
+          "action_target_type": "process_metric",
+          "action_target_code": "F_8B35A3B3B1983B26462B",
+          "action_target_name": "FIELD_31645AB6B063417B2B70",
+          "action_direction": "increase"
+        },
+        "magnitude": {
+          "suggested_range_min": -79.348,
+          "suggested_range_max": -79.316,
+          "unit": "℃"
+        },
+        "constraints_and_risks": {
+          "constraint_notes": [
+            "安全槽位为[-79.462, -78.736]℃，建议范围-79.348~-79.316落在槽内",
+            "相对当前值-79.3722增加约0.0242~0.0562，占量程0.726的约3.3%~7.7%，低于20%单次调整约束",
+            "建议范围距上限约0.58，距下限约0.114~0.146，余量充足"
+          ],
+          "risk_notes": [
+            "预热温度过低会造成雾化差、汽化不良，影响提升管反应；过高则易结焦",
+            "建议范围距上限仍有较大余量，但需监控预热段压降和雾化蒸汽量，防止结焦"
+          ],
+          "risk_level": "medium"
+        },
+        "evidence": {
+          "rules": [
+            "F_8B35A3B3B1983B26462B: 单元6出口预热温度影响提升管进料雾化效果，过低雾化差、过高易结焦"
+          ],
+          "experiences": [],
+          "cases": [],
+          "model_reasoning_summary": "预热温度当前偏离度约-0.38，贴近安全下限，进料雾化/汽化不良会直接影响提升管进料状态，间接拉低ROT和反应区温度。适度上调预热温度可改善进料雾化，但保持远离结焦上限。无本厂模型参考，不做数值预测。"
+        }
+      },
+      "priority_level": "medium",
+      "confidence_level": "medium",
+      "evidence_fields": [
+        {"field_code": "F_8B35A3B3B1983B26462B", "direction": "low", "note": "贴近安全下限-79.462℃"},
+        {"field_code": "F_9F54C18B2B7B4B06D85D", "direction": "low", "note": "预热不足间接制约提升管出口温度"}
+      ],
+      "citations": []
+    },
+    {
+      "recommendation_code": "REC-005",
+      "suggestion_five_part": {
+        "goal": {
+          "goal_type": "stability_target",
+          "goal_text": "暂不主动调整FIELD_1965，待反应-再生温度链调整后复核，避免焦炭产率失衡"
+        },
+        "action": {
+          "action_target_type": "process_metric",
+          "action_target_code": "F_388F90DE1915889DAF2E",
+          "action_target_name": "FIELD_1965BD359AF2F9602792",
+          "action_direction": "hold"
+        },
+        "magnitude": {
+          "suggested_range_min": -2.4962,
+          "suggested_range_max": -2.4962,
+          "unit": ""
+        },
+        "constraints_and_risks": {
+          "constraint_notes": [
+            "安全槽位为[-2.6657, -1.2776]，当前值-2.4962在槽内",
+            "本次不调整，避免与ROT/再生温度上调叠加引发转化率和焦炭产率失衡"
+          ],
+          "risk_notes": [
+            "FIELD_1965影响转化率与焦炭产率，当前偏下限但距下限仍有一定余量",
+            "待ROT、再生温度和反应区温度调整一段时间后复核；若继续下探至接近-2.60，需复核催化剂-原料匹配状态"
+          ],
+          "risk_level": "low"
+        },
+        "evidence": {
+          "rules": [
+            "F_388F90DE1915889DAF2E: FIELD_1965BD359AF2F9602792影响转化率与焦炭产率，超出常规范围提示复核"
+          ],
+          "experiences": [],
+          "cases": [],
+          "model_reasoning_summary": "FIELD_1965当前偏离度约-0.38但仍在槽内，且根因排序置信度较低。宜在ROT/再生温度调整后再复核，不宜单独操作。无本厂模型参考，不做数值预测。"
+        }
+      },
+      "priority_level": "medium",
+      "confidence_level": "low",
+      "evidence_fields": [
+        {"field_code": "F_388F90DE1915889DAF2E", "direction": "low", "note": "偏向下限但未触及安全边界"},
+        {"field_code": "F_CE730AF1173AA80C86B2", "direction": "low", "note": "需与反应区温度协同监控"}
+      ],
+      "citations": []
+    }
+  ],
+  "predicted_results": [],
+  "risk_analysis": {
+    "overall_risk_level": "medium",
+    "risk_items": [
+      {
+        "risk_type": "安全风险",
+        "risk_description": "ROT上调过快可能引发反应-再生热平衡波动和产品分布突变",
+        "affected_target": "FIELD_307DF435F422E01CDE0C",
+        "severity": "medium"
+      },
+      {
+        "risk_type": "质量风险",
+        "risk_description": "再生温度上调过高可能造成催化剂水热失活或烧坏",
+        "affected_target": "FIELD_EB6240CCC0CA348E3487",
+        "severity": "medium"
+      },
+      {
+        "risk_type": "质量风险",
+        "risk_description": "反应区温度与ROT不同步调整会导致汽油/柴油/液化气收率结构偏移",
+        "affected_target": "FIELD_DB971B388EF067E0E49E",
+        "severity": "medium"
+      },
+      {
+        "risk_type": "质量风险",
+        "risk_description": "预热温度过高易结焦，过低雾化差，需控制在中间偏上但远离上限",
+        "affected_target": "FIELD_31645AB6B063417B2B70",
+        "severity": "low"
+      }
+    ]
+  },
+  "explanations": {
+    "key_factors": [
+      "提升管出口温度贴近安全下限，裂化深度不足",
+      "催化剂再生温度贴近安全下限，再生可能不彻底",
+      "反应区温度距下限仅约0.049℃，与ROT联动不足",
+      "进料预热温度偏低，雾化/汽化不良",
+      "汽油RON相关质量指标存在下降风险"
+    ],
+    "sensitivity_analysis": "反应-再生温度链对裂化深度和产品分布影响显著：ROT和反应区温度直接决定碳正离子裂化深度，再生温度影响催化剂活性，预热温度影响进料雾化/汽化。各参数偏离度约-0.13~-0.38，距下限余量仅0.0186~0.0898。建议按'ROT/再生温度→反应区→预热'顺序小步上调，控制单次增量不超过量程20%，以降低热平衡波动风险。",
+    "model_reasoning_summary": "本次无本厂历史数据支撑的模型参考，不引用任何模型预测值、特征重要性或置信区间。全部建议基于催化裂化反应机理、脱敏工艺数据、安全边界和知识约束进行第一原理推理。"
+  },
+  "self_check": {
+    "constraints_reviewed": true,
+    "violations": [],
+    "notes": "已逐条核对7个硬约束安全槽位，所有建议目标值均落在对应候选槽位内；各建议相对当前值的调整幅度均小于对应量程的20%；无持续越限、燃爆裕度、物理合理性或平衡约束违例。"
+  }
+}

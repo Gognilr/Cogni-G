@@ -1,0 +1,25 @@
+{
+  "executor": "Codex",
+  "superseded_verifications": [
+    "NODE_ENV inherited production: stopped",
+    "missing selector class: exit 1",
+    "single provider entry omission: stopped"
+  ],
+  "git_commit_or_push": false,
+  "single_provider_entry": "red_saved_then_fixed_11_pass",
+  "final_verify_exit0_obtained": false,
+  "render_class_gate": "7_pass",
+  "at": "2026-10-11T19:02:00.8176714+09:00",
+  "owner_approved": [
+    "OBS5",
+    "OBS6",
+    "OBS8",
+    "OBS9",
+    "graph_two_stage",
+    "queue_failure_state"
+  ],
+  "installed_new_package": false,
+  "real_api_requests_this_batch": 0,
+  "graph_alias_prefix": "red_saved_then_fixed",
+  "state": "FINAL_VERIFY_RUNNING"
+}

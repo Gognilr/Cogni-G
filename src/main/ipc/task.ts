@@ -466,9 +466,6 @@ export function registerTaskHandlers(ctx: IpcContext): void {
         if (schemaVersion !== 2 || source !== 'offline_gateway' || !modelName || !modelVersion || !processCode || inputHash.length < 16 || !generatedAt || !Number.isFinite(Date.parse(generatedAt))) {
           return rejectEvidence('SCHEMA_VALIDATION_FAILED', '离线结果缺少 schema_version=2、source、模型标识、process_code 或输入 Manifest Hash', ['OFFLINE_ENVELOPE_INCOMPLETE']);
         }
-        if (processCode !== _task.process_code) {
-          return rejectEvidence('PROCESS_MISMATCH', '离线结果 process_code 与任务不一致', ['OFFLINE_PROCESS_MISMATCH'], { expected: _task.process_code, actual: processCode });
-        }
         const hashMatched = [...exportHashes].some(stored => inputHash === stored || inputHash.startsWith(stored) || stored.startsWith(inputHash));
         if (!hashMatched) {
           return rejectEvidence('SOURCE_HASH_MISMATCH', '输入 Manifest Hash 与本任务已导出的 CDP 记录不匹配', ['OFFLINE_SOURCE_HASH_MISMATCH'], { input_manifest_sha256: inputHash });
@@ -507,8 +504,17 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           evidence_refs?: unknown[];
           canonical_hash?: string | null;
           decision_evidence?: Record<string, unknown>;
+          process_binding?: { local_process_code: string; exported_process_code: string };
         } = {};
         try { c5Saved = exportCtxRow.c5_context_json ? JSON.parse(exportCtxRow.c5_context_json) : {}; } catch { c5Saved = {}; }
+        // DEF-4：工艺归属取本机按任务 + 完整导出指纹认领的冻结绑定。
+        // 网关只搬运出境别名，不能让网关获知真实工艺编码，也不能任意接受 PROC_ 前缀。
+        const processBinding = c5Saved.process_binding;
+        const expectedProcessCode = processBinding?.exported_process_code ?? _task.process_code;
+        if ((processBinding && processBinding.local_process_code !== _task.process_code)
+          || processCode !== expectedProcessCode) {
+          return rejectEvidence('PROCESS_MISMATCH', '离线结果 process_code 与任务不一致', ['OFFLINE_PROCESS_MISMATCH'], { expected: expectedProcessCode, actual: processCode });
+        }
         const savedDecisionEvidence = c5Saved.decision_evidence ?? {};
         decisionEvidenceSnapshots.push({
           ml_status: savedDecisionEvidence.ml_status === 'passed' ? 'passed' : 'not_used',

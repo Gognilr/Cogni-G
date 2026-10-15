@@ -1,0 +1,63 @@
+{
+  "installer": "E:/GitHub/Cogni-G/release/工智策 Setup 1.1.5.exe",
+  "bytes": 365585543,
+  "sha256": "ed0a80f4b6f355e93a3aa95114eba58b23a9f552db966cd06c7b5bd5ad6c4040",
+  "asar_sha256": "6f25692e203397d4fc8d1483e350de7f6c83df6f6f61ee93b6fdce03b981c435",
+  "ml_server_sha256": "fdd8e36b06d990b67adb694886993245c217b516055ef8b3d25e4b5e3d17a8fc",
+  "seed_sha256": "ad4a7b56f946eaad36accdee368c51a1b99985134cc6432c4b44b70772fdf1ba",
+  "seed_validation": {
+    "validation": {
+      "db_path": "E:\\CogniG-scratch\\seed-delivery-20261010-closure2\\chemical-decision.db",
+      "user_version": 113,
+      "quick_check": "ok",
+      "foreign_key_check": [],
+      "active_runtime_profiles": [],
+      "stale_runtime_audits": [],
+      "provenance": {
+        "historian_import_batches": [
+          {
+            "origin": "SYNTHETIC_DEMO",
+            "n": 2190
+          }
+        ],
+        "historian_samples": [
+          {
+            "origin": "SYNTHETIC_DEMO",
+            "n": 218952
+          }
+        ],
+        "steady_state_windows": [
+          {
+            "origin": "SYNTHETIC_DEMO",
+            "n": 2230
+          }
+        ]
+      },
+      "valid": true,
+      "errors": []
+    },
+    "user_version": 113,
+    "audit_rows": 9833,
+    "active_profiles": 0,
+    "audit_rewritten": false,
+    "local_ml_contract_stub": true,
+    "real_provider_calls": 0
+  },
+  "source_files_verified": [
+    "dist/services/outbound/context-builders.js",
+    "dist/main/ipc/task.js",
+    "dist/main/bootstrap.js",
+    "dist/services/decryption-engine.js",
+    "dist/services/cdp-export-service.js",
+    "dist/services/ml-engine-sample-service.js",
+    "dist/services/ml-engine-orchestrator.js",
+    "dist/services/import-data-group-service.js",
+    "dist/services/historian-import-service.js",
+    "dist/services/outbound/outbound-identity-projection.js",
+    "src/renderer/pages/page-settings.js",
+    "src/renderer/pages/page-task-center.js",
+    "src/renderer/pages/page-process-graph.js"
+  ],
+  "unsigned_fieldtest_only": true,
+  "real_provider_calls": 0
+}

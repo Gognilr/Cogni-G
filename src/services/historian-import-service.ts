@@ -96,6 +96,7 @@ import {
 } from './mapping-revision-service';
 import type { MappingReceiptFreezeActor, MappingRevisionAuditSink } from '../shared/types/mapping-revision';
 import { auditRepository } from '../repositories/audit-repository';
+import { resolveImportDataGroup, type ImportDataGroup } from './import-data-group-service';
 import {
   streamHistorianFile,
   type HistorianStreamMetadata,
@@ -361,6 +362,8 @@ export interface FieldWindowStats {
 
 /** A3s：`stats_json` 解析结果（字段统计与方法学元数据分离，见 parseWindowStats）。 */
 export interface ParsedWindowStats {
+  /** 引擎确认的独立回执分组；不计作字段或生产批次。 */
+  importDataGroup?: ImportDataGroup;
   /** 逐字段统计（**已剔除 `__meta` 等保留键**，可安全按 field_code 迭代） */
   fields: Record<string, FieldWindowStats>;
   /** 方法学元数据；`null` = 老记录（A3s 之前写入），**不是错误状态** */
@@ -418,7 +421,9 @@ export function parseWindowStats(statsJson: string | null | undefined): ParsedWi
     if (!v || typeof v !== 'object') continue;
     fields[k] = v as FieldWindowStats;
   }
-  return { fields, meta, method: meta?.method || LEGACY_METHOD_ID, legacy: meta === null };
+  const group = raw.__import_data_group;
+  return { fields, meta, method: meta?.method || LEGACY_METHOD_ID, legacy: meta === null,
+    ...(group && typeof group === 'object' && !Array.isArray(group) ? { importDataGroup: group as ImportDataGroup } : {}) };
 }
 
 /** 单字段稳态诊断（解释「为什么 0 候选」：纯结构化数据，人话提示由前端 t() 组装） */
@@ -509,7 +514,7 @@ const TX_BATCH_SIZE = 10_000;
  * 与流式解析 worker 的 chunkReadings 同量级：主进程任一时刻只驻留一页。
  */
 const STAGE_PAGE_ROWS = 5_000;
-const MIN_WINDOW_POINTS = 5;          // 窗内最少样本点数（少于此判定数据不足，非稳态）
+export const MIN_WINDOW_POINTS = 5;   // 窗内最少样本点数（少于此判定数据不足，非稳态）
 const TEMPORAL_TOLERANCE_MS = 15 * 60 * 1000; // queryTemporal 最近邻容差 ±15min
 
 /** 最近邻命中的历史样本身份（样本 id + 所属导入回执），任务回填据此挂血缘。 */
@@ -1485,7 +1490,7 @@ export class HistorianImportService {
   detectSteadyWindows(batchId: number, opts?: SteadyWindowOptions, processScope?: string | null): { windows: SteadyWindow[]; keyFields: string[]; diagnostics: SteadyDiagnostics } {
     const db = getDatabase();
     const alignmentService = new SteadyAlignmentService(db);
-    const windowHours = opts?.windowHours ?? parseFloat(this.getSetting('steady_window_hours') ?? '2');
+    const windowHours = opts?.windowHours ?? this.getConfiguredSteadyWindowHours();
     const stepMinutes = opts?.stepMinutes ?? parseFloat(this.getSetting('steady_step_minutes') ?? '30');
     if (!(windowHours > 0) || !(stepMinutes > 0)) throw new Error('稳态窗参数无效（窗长/步进必须 > 0）');
 
@@ -1851,6 +1856,10 @@ export class HistorianImportService {
       })();
     } catch { /* 回填失败不阻断启动 */ }
     return n;
+  }
+
+  getConfiguredSteadyWindowHours(): number {
+    return parseFloat(this.getSetting('steady_window_hours') ?? '2');
   }
 
   private getSetting(key: string): string | null {
@@ -2395,6 +2404,8 @@ export class HistorianImportService {
     admittedDataOrigins?: readonly string[];
     /** V6.8 S3-c：只配这些标签字段（数据引擎只训练有化验方法重复性的目标）。人工路径不传 = 全部标签字段。 */
     restrictLabelFields?: readonly string[];
+    /** 数据引擎专用：可使用经唯一且置信确认的导入回执分组，不提供生产批次证据。 */
+    allowImportReceiptGroups?: boolean;
   }): Promise<LabelPairingResult> {
     const db = getDatabase();
     const actorName = (opts?.actor?.name || '').trim() || '系统';
@@ -2597,9 +2608,13 @@ export class HistorianImportService {
           continue;
         }
       }
-      // 训练池中的每一行都必须锚定且只锚定一个真实生产批次；零批次和多批次都
-      // 不能以 null/猜测身份进入池，否则 group_batch 无法证明跨批次隔离。
-      if (Number(w.production_batch_count) !== 1 || !w.production_batch_id) {
+      // 默认必须锚定唯一生产批次。引擎显式声明的回执分组是独立文件数据归属，
+      // 不能冒充生产批次；多生产批次仍拒绝，缺批次时保留既有时间验证降级与资格闸。
+      const receiptGroup = opts?.allowImportReceiptGroups && Number(w.production_batch_count) === 0
+        ? resolveImportDataGroup(db, w) : null;
+      const recordedGroup = parseWindowStats(w.stats_json).importDataGroup;
+      const admittedReceiptGroup = receiptGroup && recordedGroup?.id === receiptGroup.id;
+      if ((Number(w.production_batch_count) !== 1 || !w.production_batch_id) && !admittedReceiptGroup) {
         unpaired.push({
           field_code: s.field_code,
           field_name: lf.name,
@@ -2683,6 +2698,8 @@ export class HistorianImportService {
           // 不再让 label_pairings / candidate / run 各自按默认值落成 LEGACY_EXISTING。
           _data_origin: mergeTrainingDataOrigins([w.data_origin, s.data_origin]),
           _production_batch_id: w.production_batch_id || null,
+          _data_group_id: admittedReceiptGroup ? receiptGroup.id : null,
+          _data_group_kind: admittedReceiptGroup ? 'IMPORT_RECEIPT' : null,
           _import_receipt_id: w.batch_id ?? null,
           _label_import_receipt_id: s.batch_id ?? null,
           _source_import_receipt_ids: importReceiptIds,

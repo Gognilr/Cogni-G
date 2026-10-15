@@ -1,0 +1,31 @@
+{
+  "status": "AUTHORIZED_PREPARATION_DELIVERED_PENDING_PRODUCT_SCOPE_DECISIONS",
+  "executor": "Codex / GPT-6",
+  "reasoning_effort": "not_exposed",
+  "head": "8a2147851786673e0b8d804be6e937cb2503175a",
+  "new_product_source_changes": false,
+  "commit_or_push": false,
+  "obs_5_6_8_9": "detailed_plans_delivered_not_implemented",
+  "five_role_simulation": "single_model_evidence_based_rehearsal_delivered_non_human",
+  "technical_self_check": "delivered_not_independent_review",
+  "isolated_c2_attempt": "actual_installed_product_graph_gate_blocked_before_preview",
+  "new_real_provider_requests": 0,
+  "c2_manual_previews": 0,
+  "c2_real_auto_bound_verified": false,
+  "original_db_wal_shm_local_state_hashes_unchanged": true,
+  "key_fields_read": false,
+  "closeout_assertion_exit": 0,
+  "aborted_c2_runner_exit": 1,
+  "document_gate_exits": {
+    "docs_truth_self": 0,
+    "docs_truth": 0,
+    "active_doc_links": 0,
+    "diff_check": 0
+  },
+  "independent_human_field_release_axes_upgraded": false,
+  "pending_decisions": [
+    "OBS-5/6/8/9 detailed plans",
+    "graph two-stage scope or retain real continuation unverified",
+    "fast-failure task status repair"
+  ]
+}

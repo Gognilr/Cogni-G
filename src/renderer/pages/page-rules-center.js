@@ -271,10 +271,10 @@ async function _loadScopeSources() {
   try { var fr = await window.api.dict.listFields(); fields = (fr && fr.data) ? fr.data : (Array.isArray(fr) ? fr : []); } catch (e) {}
   try { var nr = await window.api.graph.listNodes(); nodes = (nr && nr.data) ? nr.data : (Array.isArray(nr) ? nr : []); } catch (e) {}
   window._crScopeSources = {
-    area:   areaDefs.map(function(a){ return { code: a.area_code, name: a.area_name }; }),
-    stage:  stageDefs.map(function(s){ return { code: s.stage_code, name: s.stage_name }; }),
-    metric: fields.map(function(f){ return { code: f.field_code, name: f.field_name, unit: f.unit }; }),
-    unit:   nodes.map(function(n){ return { code: n.node_code || n.node_id, name: n.display_name }; }),
+    area:   areaDefs.map(function(a){ return { code: a.area_code, name: a.area_name, process_code: a.process_code }; }),
+    stage:  stageDefs.map(function(s){ return { code: s.stage_code, name: s.stage_name, process_code: s.process_code }; }),
+    metric: fields.map(function(f){ return { code: f.field_code, name: f.field_name, unit: f.unit, process_code: f.process_code }; }),
+    unit:   nodes.filter(function(n) { return n.is_active !== 0; }).map(function(n){ return { code: n.node_code || n.node_id, node_id: n.node_id, name: n.display_name, process_code: n.process_code, area: n.parent_area_code, stage: n.parent_stage_code }; }),
   };
   return window._crScopeSources;
 }
@@ -294,6 +294,7 @@ window._populateScopeCodeSelect = function(scopeSelId, codeSelId, selectedCode, 
   // 当前编码不在来源列表中（如历史/命名空间码），仍保留可选，避免编辑时丢值
   (selectedCode && !hasSelected ? '<option value="' + escapeHtml(selectedCode) + '" selected>' + escapeHtml(selectedCode) + '</option>' : '');
   if (typeof onChangeFn === 'function') onChangeFn();
+  _crRefreshBindingCandidates(scopeSelId.replace(/Scope$/, ''));
 };
 
 // ══ V6.8 H18：结构化约束（禁止调整 / 合计上下限 / 偏差上限）编辑器 ══════════════════════════════
@@ -305,48 +306,94 @@ var _crBindingForms = [
   { v: 'deviation', label: '设定值与实测值的偏差不得过大' },
 ];
 
-function _crBindingMetricList() {
-  return (window._crScopeSources && window._crScopeSources.metric) || [];
+var _crBindingContexts = {};
+function _crBindingScope(prefix) {
+  var ctx = _crBindingContexts[prefix] || {}, sources = window._crScopeSources || {};
+  var typeEl = document.getElementById(prefix + 'Scope'), codeEl = document.getElementById(prefix + 'ScopeCode');
+  var type = typeEl ? typeEl.value : (ctx.scope && ctx.scope.target_scope_type);
+  var code = codeEl ? codeEl.value : (ctx.scope && ctx.scope.target_scope_code);
+  if (!code || type === 'global') return { kind: 'unknown' };
+  var owners = (sources[type] || []).filter(function(x) { return x.code === code || (type === 'unit' && x.node_id === code); });
+  if (type === 'area' || type === 'stage') owners = owners.concat((sources.unit || []).filter(function(n) { return n[type] === code; }));
+  var pcs = [];
+  owners.forEach(function(x) { if (typeof x.process_code === 'string' && x.process_code.trim() && pcs.indexOf(x.process_code) < 0) pcs.push(x.process_code); });
+  if (pcs.length === 1) return { kind: 'process', process_code: pcs[0] };
+  if (owners.length && owners.every(function(x) { return x.process_code === null; })) return { kind: 'shared' };
+  return { kind: 'unknown' };
+}
+function _crBindingAllowed(field, scope) {
+  return scope.kind !== 'unknown' && (field.process_code === null || (scope.kind === 'process' && field.process_code === scope.process_code));
+}
+function _crBindingMetricList(prefix) {
+  var fields = (window._crScopeSources && window._crScopeSources.metric) || [];
+  if (!prefix) return fields;
+  var scope = _crBindingScope(prefix), existing = (_crBindingContexts[prefix] || {}).existing || [];
+  var list = fields.filter(function(f) { return _crBindingAllowed(f, scope) || existing.indexOf(f.code) >= 0; });
+  existing.forEach(function(code) { if (!list.some(function(f) { return f.code === code; })) list.push({ code: code, name: t('已有参数（字典缺项）') }); });
+  return list;
+}
+function _crBindingCandidateLabel(prefix, f) {
+  return (f.name || t('某参数')) + (_crBindingAllowed(f, _crBindingScope(prefix)) ? '' : ' · ' + t('已有绑定，需核查范围'));
 }
 function _crBindingFieldName(code) {
   var hit = _crBindingMetricList().filter(function (f) { return f.code === code; })[0];
   return (hit && hit.name) ? hit.name : t('某参数');
 }
-function _crBindingUnitOptions(selected) {
+function _crBindingUnitOptions(selected, prefix) {
   var units = [];
-  _crBindingMetricList().forEach(function (f) { if (f.unit && units.indexOf(f.unit) < 0) units.push(f.unit); });
+  _crBindingMetricList(prefix).forEach(function (f) { if (f.unit && units.indexOf(f.unit) < 0) units.push(f.unit); });
   if (selected && units.indexOf(selected) < 0) units.push(selected);
   return '<option value="">' + t('（无单位）') + '</option>' + units.map(function (u) {
     return '<option value="' + escapeHtml(u) + '"' + (u === selected ? ' selected' : '') + '>' + escapeHtml(u) + '</option>';
   }).join('');
 }
 function _crBindingFieldChecks(prefix, kind, selected) {
-  var list = _crBindingMetricList();
-  if (!list.length) return '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('字段字典里还没有参数') + '</div>';
+  var list = _crBindingMetricList(prefix);
   return '<div id="' + prefix + 'BindFields_' + kind + '" style="max-height:140px;overflow:auto;border:1px solid var(--border);border-radius:4px;padding:6px 8px">' +
     list.map(function (f) {
       var on = selected && selected.indexOf(f.code) >= 0;
       return '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale));padding:2px 0">' +
         '<input type="checkbox" value="' + escapeHtml(f.code) + '"' + (on ? ' checked' : '') + '>' +
-        '<span>' + escapeHtml(f.name || t('某参数')) + (f.unit ? ' <span style="color:var(--text-muted)">(' + escapeHtml(f.unit) + ')</span>' : '') + '</span></label>';
+        '<span>' + escapeHtml(_crBindingCandidateLabel(prefix, f)) + (f.unit ? ' <span style="color:var(--text-muted)">(' + escapeHtml(f.unit) + ')</span>' : '') + '</span></label>';
     }).join('') + '</div>';
 }
 function _crBindingFieldSelect(id, selected) {
+  var prefix = id.split('Bind')[0];
   return '<select class="form-select" id="' + id + '"><option value="">' + t('— 请选择 —') + '</option>' +
-    _crBindingMetricList().map(function (f) {
-      return '<option value="' + escapeHtml(f.code) + '"' + (f.code === selected ? ' selected' : '') + '>' + escapeHtml(f.name || t('某参数')) + '</option>';
+    _crBindingMetricList(prefix).map(function (f) {
+      return '<option value="' + escapeHtml(f.code) + '"' + (f.code === selected ? ' selected' : '') + '>' + escapeHtml(_crBindingCandidateLabel(prefix, f)) + '</option>';
     }).join('') + '</select>';
 }
 function _crNumAttr(v) { return (typeof v === 'number' && isFinite(v)) ? ' value="' + v + '"' : ''; }
 
-window._crBindingEditorHtml = function (prefix, binding) {
+function _crRefreshBindingCandidates(prefix) {
+  if (!_crBindingContexts[prefix]) return;
+  ['forbidden', 'aggregate'].forEach(function(kind) {
+    var box = document.getElementById(prefix + 'BindFields_' + kind);
+    if (box) box.outerHTML = _crBindingFieldChecks(prefix, kind, _crBindingChecked(prefix, kind));
+  });
+  ['FieldA', 'FieldB'].forEach(function(suffix) {
+    var el = document.getElementById(prefix + 'Bind' + suffix);
+    if (el) el.outerHTML = _crBindingFieldSelect(prefix + 'Bind' + suffix, el.value);
+  });
+  ['AggUnit', 'DevUnit'].forEach(function(suffix) {
+    var el = document.getElementById(prefix + 'Bind' + suffix);
+    if (el) el.innerHTML = _crBindingUnitOptions(el.value, prefix);
+  });
+  var hint = document.getElementById(prefix + 'BindScopeHint');
+  if (hint) hint.textContent = _crBindingScope(prefix).kind === 'unknown' ? t('先选择明确的规则范围') : '';
+}
+
+window._crBindingEditorHtml = function (prefix, binding, scope) {
   var b = binding || {};
+  _crBindingContexts[prefix] = { scope: scope || null, existing: Array.isArray(b.fields) ? b.fields.slice() : [b.field_a, b.field_b].filter(Boolean) };
   var form = b.form || '';
   var forbidden = form === 'forbidden' ? b : {};
   var aggregate = form === 'aggregate' ? b : {};
   var deviation = form === 'deviation' ? b : {};
   var dir = forbidden.direction || 'both';
   return '<div class="form-group" id="' + prefix + 'BindBox"><label class="form-label">' + t('结构化约束（可选）') + '</label>' +
+    '<div id="' + prefix + 'BindScopeHint" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + (_crBindingScope(prefix).kind === 'unknown' ? t('先选择明确的规则范围') : '') + '</div>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' + t('设置后，系统能在方案校核中自动判断这条规则是否被违反；不设置则只作文字说明，校核时会提示「无法自动校核」。') + '</div>' +
     '<select class="form-select" id="' + prefix + 'BindForm" ' + gwAction.on('change', 'rules.bindingFormChange', prefix) + '>' +
       _crBindingForms.map(function (o) { return '<option value="' + escapeHtml(o.v) + '"' + (o.v === form ? ' selected' : '') + '>' + escapeHtml(t(o.label)) + '</option>'; }).join('') +
@@ -370,7 +417,7 @@ window._crBindingEditorHtml = function (prefix, binding) {
         '<div class="form-group"><label class="form-label">' + t('合计方式') + '</label><select class="form-select" id="' + prefix + 'BindMethod">' +
           '<option value="sum"' + (aggregate.method !== 'mean' ? ' selected' : '') + '>' + t('求和') + '</option>' +
           '<option value="mean"' + (aggregate.method === 'mean' ? ' selected' : '') + '>' + t('求平均') + '</option></select></div>' +
-        '<div class="form-group"><label class="form-label">' + t('单位') + '</label><select class="form-select" id="' + prefix + 'BindAggUnit">' + _crBindingUnitOptions(aggregate.unit) + '</select></div>' +
+          '<div class="form-group"><label class="form-label">' + t('单位') + '</label><select class="form-select" id="' + prefix + 'BindAggUnit">' + _crBindingUnitOptions(aggregate.unit, prefix) + '</select></div>' +
       '</div>' +
       '<div class="form-row">' +
         '<div class="form-group"><label class="form-label">' + t('合计下限（可选）') + '</label><input class="form-input" id="' + prefix + 'BindAggLower" type="number" step="any"' + _crNumAttr(aggregate.lower) + '></div>' +
@@ -385,7 +432,7 @@ window._crBindingEditorHtml = function (prefix, binding) {
       '</div>' +
       '<div class="form-row">' +
         '<div class="form-group"><label class="form-label">' + t('允许的最大偏差') + '</label><input class="form-input" id="' + prefix + 'BindMaxDev" type="number" min="0" step="any"' + _crNumAttr(deviation.max_deviation) + '></div>' +
-        '<div class="form-group"><label class="form-label">' + t('单位') + '</label><select class="form-select" id="' + prefix + 'BindDevUnit">' + _crBindingUnitOptions(deviation.unit) + '</select></div>' +
+        '<div class="form-group"><label class="form-label">' + t('单位') + '</label><select class="form-select" id="' + prefix + 'BindDevUnit">' + _crBindingUnitOptions(deviation.unit, prefix) + '</select></div>' +
       '</div>' +
     '</div>' +
   '</div>';
@@ -541,6 +588,7 @@ window._crUpdateScopeCodeOptions = function() {
     return '<option value="' + escapeHtml(it.code) + '">' + escapeHtml(it.code) + (it.name ? '（' + escapeHtml(it.name) + '）' : '') + '</option>';
   }).join('');
   _crSyncExprPreview();
+  _crRefreshBindingCandidates('cr');
 };
 
 // #5②：运算符切换 → 区间用两个独立框、非区间用单阈值框
@@ -698,13 +746,13 @@ window.showEditRuleModal = async function(ruleId) {
         ['area','stage','unit','metric'].map(function(v) { return '<option value="' + v + '"' + (rule.target_scope_type === v ? ' selected' : '') + '>' + (v === 'area' ? t('区域') : v === 'stage' ? t('阶段') : v === 'unit' ? t('单元') : t('指标')) + '</option>'; }).join('') +
       '</select></div>' +
     '</div>' +
-    '<div class="form-group"><label class="form-label">' + t('作用域编码（按类型自动拉取系统已有项）') + '</label><select class="form-select" id="erScopeCode"></select></div>' +
+    '<div class="form-group"><label class="form-label">' + t('作用域编码（按类型自动拉取系统已有项）') + '</label><select class="form-select" id="erScopeCode" ' + gwAction.on('change', 'rules.editScopeCodeChange') + '></select></div>' +
     '<div class="form-row">' +
       '<div class="form-group"><label class="form-label">' + t('下限') + '</label><input class="form-input" id="erLower" type="number" value="' + (rule.lower_bound !== null ? rule.lower_bound : '') + '"></div>' +
       '<div class="form-group"><label class="form-label">' + t('上限') + '</label><input class="form-input" id="erUpper" type="number" value="' + (rule.upper_bound !== null ? rule.upper_bound : '') + '"></div>' +
     '</div>' +
     '<div class="form-group"><label class="form-label">' + t('触发表达式') + '</label><input class="form-input" id="erExpr" value="' + escapeHtml(rule.trigger_expression || '') + '"></div>' +
-    (rule.target_scope_type === 'global' ? '' : _crBindingEditorHtml('er', _crParseBinding(rule))) +
+    (rule.target_scope_type === 'global' ? '' : _crBindingEditorHtml('er', _crParseBinding(rule), rule)) +
     '<div class="form-group"><label class="form-label">' + t('规则描述') + '</label><textarea class="form-textarea" id="erDesc">' + escapeHtml(rule.rule_description || '') + '</textarea></div>' +
     '<div class="form-group"><label class="form-label">' + t('状态') + '</label><div class="form-check"><input type="checkbox" id="erEnabled" ' + (rule.enabled ? 'checked' : '') + '><label>' + t('启用') + '</label></div></div>';
   showModal(t('编辑规则 — ') + escapeHtml(rule.rule_name), body,
@@ -2261,7 +2309,7 @@ gwRegisterActions({
     document.getElementById('crCode').style.background = el.checked ? '' : 'var(--bg-secondary)';
   },
   'rules.scopeTypeChange': function () { _crUpdateScopeCodeOptions(); },
-  'rules.scopeCodeChange': function () { _crSyncExprPreview(); },
+  'rules.scopeCodeChange': function () { _crRefreshBindingCandidates('cr'); _crSyncExprPreview(); },
   'rules.lowerBoundInput': function (el) { (document.getElementById('crExprLo') || {}).value = el.value; _crSyncExprPreview(); },
   'rules.upperBoundInput': function (el) { (document.getElementById('crExprHi') || {}).value = el.value; _crSyncExprPreview(); },
   'rules.exprOpChange': function () { _crToggleExprMode(); },
@@ -2274,6 +2322,7 @@ gwRegisterActions({
 
   // 编辑规则弹窗
   'rules.editScopeTypeChange': function () { _populateScopeCodeSelect('erScope', 'erScopeCode'); },
+  'rules.editScopeCodeChange': function () { _crRefreshBindingCandidates('er'); },
   'rules.saveEdit': function (id) { saveEditRule(id); },
   'rules.bindingFormChange': function (prefix) { _crBindingSyncPanels(prefix); },
 

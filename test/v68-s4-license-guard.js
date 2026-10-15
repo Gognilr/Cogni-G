@@ -56,7 +56,7 @@ async function main() {
     const taskId = w.create().task_id;
     const cloud = modelConfig.saveProvider({
       id: 's42l-cloud', name: 'S42L Cloud', provider_type: 'cloud', vendor: 'custom',
-      endpoint_url: 'https://example.invalid/v1/chat/completions', model_name: 'stub', enabled: true, timeout_ms: 1000,
+      endpoint_url: 'https://example.invalid/v1/chat/completions', model_name: 'stub', api_key: 'synthetic-test-key', enabled: true, timeout_ms: 1000,
     });
     // 同工艺的普通孪生任务（只有任务类型不同）
     const ordinary = taskRepository.createTask({

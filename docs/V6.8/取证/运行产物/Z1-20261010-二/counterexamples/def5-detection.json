@@ -1,0 +1,10 @@
+{
+  "id": "def5-detection",
+  "file": "src/services/ml-engine-orchestrator.ts",
+  "before_sha256": "4de382eb08c5d25565b04ceea24c4eb29bf2bfc5db2e32a52fcf46a66acf9de8",
+  "exit": 1,
+  "named_failure": "DEF5_OPERATOR_ONLY_PAIR_COUNT_MUST_GROW",
+  "red_at_named_assertion": true,
+  "restored_sha256": "4de382eb08c5d25565b04ceea24c4eb29bf2bfc5db2e32a52fcf46a66acf9de8",
+  "restored_bytes_equal": true
+}

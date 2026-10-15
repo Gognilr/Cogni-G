@@ -21,7 +21,7 @@ import { auditRepository } from '../repositories/audit-repository';
 import { mlEngineRunRepository, EngineRunBusyError, type EngineState } from '../repositories/ml-engine-run-repository';
 import { mlEngineThresholdRegistry, type RegisteredThresholds } from './ml-engine-threshold-registry';
 import { toleranceForTargets } from './lab-repeatability-service';
-import { classifyCandidateWindows, confirmEligibleWindows } from './ml-engine-sample-service';
+import { classifyCandidateWindows, confirmEligibleWindows, detectPendingEngineWindows } from './ml-engine-sample-service';
 import { historianImportService } from './historian-import-service';
 import { modelRegistryService, type RegisteredModelVersion } from './model-registry-service';
 import { mlReadinessConfigService } from './ml-readiness-config-service';
@@ -272,19 +272,19 @@ export class MlEngineOrchestrator {
   private async newCycle(pc: string, runId: number, setStage: (s: string) => void) {
     // ① 冷启动计数 + S3-3 稳态窗自动确认
     setStage('COLD_START');
-    const classification = classifyCandidateWindows(pc);
-    const notes: string[] = [];
+    const notes = detectPendingEngineWindows(pc);
+    const classification = classifyCandidateWindows(pc, { allowImportReceiptGroups: true });
     if (classification.ambiguous.length > 0) {
       notes.push(`${classification.ambiguous.length} 个稳态窗有歧义未确认（${classification.ambiguous.map(v => `#${v.window_id} ${v.detail}`).join('；')}）`);
     }
-    const confirmed = await confirmEligibleWindows(classification.eligible, sysActor, AUTO_APPROVAL_NOTE);
+    const confirmed = await confirmEligibleWindows(classification.eligible, sysActor, AUTO_APPROVAL_NOTE, { allowImportReceiptGroups: true });
     if (confirmed.error) notes.push(`稳态窗确认被拦：${confirmed.error}`);
     const { withR, missing } = this.labelFieldsWithTolerance(pc);
     if (withR.length === 0) {
       throw new StageFailure('PREREGISTER', 'ML_ENGINE_NO_REPEATABILITY', `未提供化验方法重复性：没有任何目标能确定工程精度门的容差${missing.length ? `（还差：${missing.join('、')}）` : ''}`);
     }
     const preview = await historianImportService.pairLabelsWithFeatures({
-      commit: false, admittedDataOrigins: ENGINE_ADMITTED_DATA_ORIGINS, restrictLabelFields: withR,
+      commit: false, admittedDataOrigins: ENGINE_ADMITTED_DATA_ORIGINS, restrictLabelFields: withR, allowImportReceiptGroups: true,
     });
     const pooled = mlReadinessService.getProductionColdStartStatus(pc).paired_sample_count ?? 0;
     const need = 30;
@@ -308,6 +308,7 @@ export class MlEngineOrchestrator {
       paired = await this.serialTraining(() => historianImportService.pairLabelsWithFeatures({
         commit: true, actor: sysActor, trainingApproval: { approvedBy: sysActor.name, note: AUTO_APPROVAL_NOTE },
         admittedDataOrigins: ENGINE_ADMITTED_DATA_ORIGINS, restrictLabelFields: config.target_fields,
+        allowImportReceiptGroups: true,
       }));
     } catch (error) {
       throw new StageFailure('TRAIN', 'ML_ENGINE_TRAINING_BLOCKED', `样本准入或训练被拦：${pretty(error)}`);

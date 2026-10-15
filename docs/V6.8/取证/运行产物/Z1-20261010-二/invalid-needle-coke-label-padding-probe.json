@@ -1,0 +1,1502 @@
+[
+  {
+    "stage": "initial",
+    "values": [
+      {
+        "text": "FCC油浆（催化裂化油浆）原料",
+        "rw": 167.7067413330078,
+        "tw": 157.7067413330078,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "澄清脱固后油浆",
+        "rw": 92.916015625,
+        "tw": 82.916015625,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "调合原料油",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "调合原料油",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "燃料气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "燃料气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦采样",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔底循环油（蜡油）",
+        "rw": 111.83840942382812,
+        "tw": 101.83840942382812,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "循环油回炼",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "循环油采样",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔顶油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化轻烃产品",
+        "rw": 79.0966796875,
+        "tw": 69.0966796875,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "煅烧针状焦",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "成品针状焦",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "VGO 原料",
+        "rw": 64.91177368164062,
+        "tw": 54.911773681640625,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "预热 VGO",
+        "rw": 64.65864562988281,
+        "tw": 54.65864562988281,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "再生主风",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "待生催化剂",
+        "rw": 68.09761810302734,
+        "tw": 58.09762191772461,
+        "padding": 9.999996185302734,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "再生催化剂",
+        "rw": 68.09761810302734,
+        "tw": 58.09762191772461,
+        "padding": 9.999996185302734,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "反应油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "粗汽油+富气",
+        "rw": 78.2595443725586,
+        "tw": 68.2595443725586,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "轻循环油 LCO",
+        "rw": 85.00434875488281,
+        "tw": 75.00434875488281,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔底油浆采样",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "外甩油浆",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "油浆回炼",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "稳定催化汽油",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "液化气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "装置公用工程总入（电力/蒸汽/燃料气）",
+        "rw": 207.94813537597656,
+        "tw": 197.94813537597656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      }
+    ]
+  },
+  {
+    "stage": "light",
+    "values": [
+      {
+        "text": "FCC油浆（催化裂化油浆）原料",
+        "rw": 167.7067413330078,
+        "tw": 157.7067413330078,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "澄清脱固后油浆",
+        "rw": 92.916015625,
+        "tw": 82.916015625,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "调合原料油",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "调合原料油",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "燃料气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "燃料气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦采样",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔底循环油（蜡油）",
+        "rw": 111.83840942382812,
+        "tw": 101.83840942382812,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "循环油回炼",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "循环油采样",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔顶油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化轻烃产品",
+        "rw": 79.0966796875,
+        "tw": 69.0966796875,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "煅烧针状焦",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "成品针状焦",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "VGO 原料",
+        "rw": 64.91177368164062,
+        "tw": 54.911773681640625,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "预热 VGO",
+        "rw": 64.65864562988281,
+        "tw": 54.65864562988281,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "再生主风",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "待生催化剂",
+        "rw": 68.09761810302734,
+        "tw": 58.09762191772461,
+        "padding": 9.999996185302734,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "再生催化剂",
+        "rw": 68.09761810302734,
+        "tw": 58.09762191772461,
+        "padding": 9.999996185302734,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "反应油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "粗汽油+富气",
+        "rw": 78.2595443725586,
+        "tw": 68.2595443725586,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "轻循环油 LCO",
+        "rw": 85.00434875488281,
+        "tw": 75.00434875488281,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔底油浆采样",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "外甩油浆",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "油浆回炼",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "稳定催化汽油",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "液化气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "装置公用工程总入（电力/蒸汽/燃料气）",
+        "rw": 207.94813537597656,
+        "tw": 197.94813537597656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      }
+    ]
+  },
+  {
+    "stage": "dark",
+    "values": [
+      {
+        "text": "FCC油浆（催化裂化油浆）原料",
+        "rw": 167.7067413330078,
+        "tw": 157.7067413330078,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "澄清脱固后油浆",
+        "rw": 92.916015625,
+        "tw": 82.916015625,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "调合原料油",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "调合原料油",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "燃料气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "燃料气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦采样",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔底循环油（蜡油）",
+        "rw": 111.83840942382812,
+        "tw": 101.83840942382812,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "循环油回炼",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "循环油采样",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔顶油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化轻烃产品",
+        "rw": 79.0966796875,
+        "tw": 69.0966796875,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "煅烧针状焦",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "成品针状焦",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "VGO 原料",
+        "rw": 64.91177368164062,
+        "tw": 54.911773681640625,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "预热 VGO",
+        "rw": 64.65864562988281,
+        "tw": 54.65864562988281,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "再生主风",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "待生催化剂",
+        "rw": 68.09761810302734,
+        "tw": 58.09762191772461,
+        "padding": 9.999996185302734,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "再生催化剂",
+        "rw": 68.09761810302734,
+        "tw": 58.09762191772461,
+        "padding": 9.999996185302734,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "反应油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "粗汽油+富气",
+        "rw": 78.2595443725586,
+        "tw": 68.2595443725586,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "轻循环油 LCO",
+        "rw": 85.00434875488281,
+        "tw": 75.00434875488281,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔底油浆采样",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "外甩油浆",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "油浆回炼",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "稳定催化汽油",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "液化气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "装置公用工程总入（电力/蒸汽/燃料气）",
+        "rw": 207.94813537597656,
+        "tw": 197.94813537597656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      }
+    ]
+  },
+  {
+    "stage": "fontWeight500",
+    "values": [
+      {
+        "text": "FCC油浆（催化裂化油浆）原料",
+        "rw": 167.7067413330078,
+        "tw": 157.7067413330078,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "澄清脱固后油浆",
+        "rw": 92.916015625,
+        "tw": 82.916015625,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "调合原料油",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "调合原料油",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "燃料气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "燃料气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "高温重油（约495℃）",
+        "rw": 121.62124633789062,
+        "tw": 111.62124633789062,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "生针状焦采样",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔底循环油（蜡油）",
+        "rw": 111.83840942382812,
+        "tw": 101.83840942382812,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "循环油回炼",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "循环油采样",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔顶油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "焦化轻烃产品",
+        "rw": 79.0966796875,
+        "tw": 69.0966796875,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "煅烧针状焦",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "成品针状焦",
+        "rw": 70.91790008544922,
+        "tw": 60.91790008544922,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "VGO 原料",
+        "rw": 64.91177368164062,
+        "tw": 54.911773681640625,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "预热 VGO",
+        "rw": 64.65864562988281,
+        "tw": 54.65864562988281,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "再生主风",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "待生催化剂",
+        "rw": 68.09761810302734,
+        "tw": 58.09762191772461,
+        "padding": 9.999996185302734,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "再生催化剂",
+        "rw": 68.09761810302734,
+        "tw": 58.09762191772461,
+        "padding": 9.999996185302734,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "反应油气",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "粗汽油+富气",
+        "rw": 78.2595443725586,
+        "tw": 68.2595443725586,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "轻循环油 LCO",
+        "rw": 85.00434875488281,
+        "tw": 75.00434875488281,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "塔底油浆采样",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "外甩油浆",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "油浆回炼",
+        "rw": 59.91883850097656,
+        "tw": 49.91883850097656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "稳定催化汽油",
+        "rw": 81.91696166992188,
+        "tw": 71.91696166992188,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "液化气",
+        "rw": 48.919776916503906,
+        "tw": 38.919776916503906,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      },
+      {
+        "text": "装置公用工程总入（电力/蒸汽/燃料气）",
+        "rw": 207.94813537597656,
+        "tw": 197.94813537597656,
+        "padding": 10,
+        "font": "Inter, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weight": "500",
+        "size": "11px",
+        "attr": null
+      }
+    ]
+  }
+]

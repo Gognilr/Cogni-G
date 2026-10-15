@@ -1,0 +1,10 @@
+{
+  "id": "r5-label-padding",
+  "file": "src/renderer/pages/page-process-graph.js",
+  "before_sha256": "a5076e561395628476266b1db99eaf362f5c265027e39040ec3d01d3c15db2b0",
+  "exit": 1,
+  "named_failure": "R5_LABEL_PADDING_MUST_REMAIN_AT_LEAST_6",
+  "red_at_named_assertion": true,
+  "restored_sha256": "a5076e561395628476266b1db99eaf362f5c265027e39040ec3d01d3c15db2b0",
+  "restored_bytes_equal": true
+}

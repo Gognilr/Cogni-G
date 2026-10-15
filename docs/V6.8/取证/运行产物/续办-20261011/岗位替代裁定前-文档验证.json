@@ -1,0 +1,29 @@
+{
+  "created_at": "2026-10-11T04:55:03.887Z",
+  "tier": "documentation_only",
+  "product_source_changed": false,
+  "real_api_requests": 0,
+  "checks": [
+    {
+      "name": "docs-truth-self",
+      "exit_code": 0,
+      "error": null
+    },
+    {
+      "name": "docs-truth",
+      "exit_code": 0,
+      "error": null
+    },
+    {
+      "name": "doc-links",
+      "exit_code": 0,
+      "error": null
+    },
+    {
+      "name": "diff-check",
+      "exit_code": 0,
+      "error": null
+    }
+  ],
+  "status": "PASS"
+}

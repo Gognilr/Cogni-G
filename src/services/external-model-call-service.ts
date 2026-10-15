@@ -5,6 +5,7 @@ import { TaskType, CallStatus, AuditActionCode, TaskStatus, RecommendationType, 
 import { semanticHashRef, semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import { promptTemplateRepository } from '../repositories/prompt-template-repository';
 import { isSandboxActive } from '../main/sandbox-mode';
+import { resolveLocalOnlyLock } from './routing-lock';
 import { taskRepository } from '../repositories/task-repository';
 import { processRepository } from '../repositories/process-repository';
 import { auditRepository } from '../repositories/audit-repository';
@@ -1161,6 +1162,31 @@ export class ExternalModelCallService {
     } catch { /* 路由解析失败 → 维持队列注入的默认配置（云端脱敏路径） */ }
     const isLocalProvider = _resolvedProviderType === 'local';
 
+    // 仅本地锁：放在路由解析之后统一检查，强制指定模型、编排器退回默认云端、
+    // 路由解析异常退回队列默认配置三条路都在这里被拦（此前只有编排器分支读锁）。
+    const _localOnlyLock = resolveLocalOnlyLock(task);
+    if (_localOnlyLock && !isLocalProvider) {
+      auditRepository.writeAuditLog({
+        action_code: 'OUTBOUND_BLOCKED_LOCAL_ONLY' as any,
+        action_target_type: 'analysis_task',
+        action_target_id: taskId,
+        operator_name: operatorName,
+        detail_json: JSON.stringify({ request_id: requestId, reason: _localOnlyLock.reason, provider_id: _resolvedProviderId }),
+      });
+      return { success: false, request_id: requestId, call_status: CallStatus.FAILED, audit_id: 0,
+        error_message: `ROUTING_LOCAL_ONLY：${_localOnlyLock.message}`,
+        duration_ms: Date.now() - startTime,
+        decision_evidence: createDecisionEvidence(false, ['routing_policy']) };
+    }
+
+    // OBS-5：纵深保护；直接调用或旧客户端也不能用空凭据发云端请求。
+    if (!isLocalProvider && (!this.config.api_key || this.config.api_key.trim().length <= 4)) {
+      return { success: false, request_id: requestId, call_status: CallStatus.FAILED, audit_id: 0,
+        error_message: 'PROVIDER_ONLINE_UNAVAILABLE：云端模型未配置有效凭据，在线不可用',
+        duration_ms: Date.now() - startTime,
+        decision_evidence: createDecisionEvidence(false, ['provider_credentials']) };
+    }
+
     // P3-1：读取调用模式（single | two_stage）。读取失败/旧库无列 → single（向下兼容）。
     // G7：读取工具调用回路开关（默认关闭）。
     let _callMode: 'single' | 'two_stage' = 'single';
@@ -1462,7 +1488,7 @@ export class ExternalModelCallService {
     // ── P3-1 两段式调用：Stage 1 诊断（仅诊断，不开方）────────────────────────────
     // 在 Stage 2（现有五段式开方）之前先做一次"工况诊断"调用，把诊断结论块注入 Stage 2
     // 的 user 消息。两段共用同一脱敏映射（伪名一致性天然保证），各段输出短→根治截断。
-    // 图谱 YAML 模式（_graphModeEnabled）是另一套单发结构化范式，不与两段式组合。
+    // 图谱两段式复用同一脱敏图谱；诊断独立 JSON，开方仍沿用图谱四段契约。
     // V6.1 M8：会话累计 Token 账本。两段式诊断、工具轮与最终开方共用同一本账——
     // 只看单条消息的预算，等于允许把一次会话拆成 N 段绕过上限。
     const _sessionBudget = new OutboundSessionBudget(inputTokenLimit);
@@ -1471,12 +1497,16 @@ export class ExternalModelCallService {
     let _solutionStage: 'single' | 'solution' = 'single'; // Stage 2 语料的 call_stage 标记
     // V6.0 A1（A-01⑤）：本次调用累计的**管线降级**原因码。生产模式下一旦非空即不得产出正式建议。
     const _degradations: string[] = [];
-    if (_callMode === 'two_stage' && !_graphModeEnabled) {
+    if (_callMode === 'two_stage') {
       const _diagInstruction = this.buildDiagnosisInstruction();
       const _stage1User = `${_diagInstruction}\n\n---\n\n${_contextLabel}\n\`\`\`json\n${contextJson}\n\`\`\`${mlBlock ? '\n\n' + mlBlock : ''}`;
-      const _stage1Messages: Array<{ role: string; content: string }> = [];
-      if (_combinedSystem) _stage1Messages.push({ role: 'system', content: _combinedSystem });
-      _stage1Messages.push({ role: 'user', content: _stage1User });
+      const { buildGraphDiagnosisMessages } = require('./outbound/graph-diagnosis-contract') as typeof import('./outbound/graph-diagnosis-contract');
+      const _stage1Messages: Array<{ role: string; content: string }> = _graphModeEnabled
+        ? buildGraphDiagnosisMessages(apiMessages, _diagInstruction) : [];
+      if (!_graphModeEnabled) {
+        if (_combinedSystem) _stage1Messages.push({ role: 'system', content: _combinedSystem });
+        _stage1Messages.push({ role: 'user', content: _stage1User });
+      }
 
       // 出境前兜底清洗整组消息（含 system + mlBlock 等包外自由文本），与金丝雀扫同一文本对齐
       scrubMessagesForOutbound(taskId, _stage1Messages, isLocalProvider);
@@ -1503,6 +1533,12 @@ export class ExternalModelCallService {
         _s1 = await this.runDiagnosisStage({
           taskId, operatorName, requestId, isLocalProvider, previewSession: outboundPreviewSession,
           messages: _stage1Messages,
+          graphDiagnosis: _graphModeEnabled,
+          graphDiagnosisAliases: _graphModeEnabled ? [
+            ...(_graphObfCtx?.exportAliasMap().nodes.map(entry => entry[0]) ?? []),
+            ...(_graphObfCtx?.exportAliasMap().fields.map(entry => entry[0]) ?? []),
+            ...listOutboundIdentityMappings(taskId).filter(entry => entry.kind === 'field_code').map(entry => entry.outbound_value),
+          ] : undefined,
           apiModelName, apiMaxTokens,
           snapshotId, taskType: task.task_type,
           promptTemplateCode: activeTemplate.template_code,
@@ -2719,7 +2755,7 @@ export class ExternalModelCallService {
   /** P3-1：把 Stage 1 诊断结论格式化为注入 Stage 2 prompt 的自然语言块。 */
   private buildDiagnosisBlock(diag: ReturnType<ExternalModelCallService['parseDiagnosis']>): string {
     if (!diag) return '';
-    const lines: string[] = ['【上一步诊断结论（已确认 · 请针对以下主因开方）】'];
+    const lines: string[] = ['【上一步模型诊断结论（待证据核查 · 请针对以下主因开方）】'];
     if (diag.anomalies.length > 0) {
       lines.push('异常观测：');
       for (const a of diag.anomalies.slice(0, 12)) {
@@ -2748,6 +2784,8 @@ export class ExternalModelCallService {
     taskId: number; operatorName: string; requestId: string; isLocalProvider: boolean;
     previewSession: OutboundPreviewSession;
     messages: Array<{ role: string; content: string }>;
+    graphDiagnosis?: boolean;
+    graphDiagnosisAliases?: string[];
     apiModelName: string; apiMaxTokens: number;
     snapshotId: string; taskType: string;
     promptTemplateCode?: string; promptVersionNo?: number;
@@ -2801,6 +2839,10 @@ export class ExternalModelCallService {
         // 正文为空时"解析失败"是错的归因——先问形态（同 J50）。
         const _shapeMsg = diagnoseEmptyCompletion(attempt.completion, args.apiMaxTokens);
         return FAIL(_shapeMsg ? 'Stage1 诊断未产出：' + _shapeMsg : 'Stage1 诊断 JSON 解析失败');
+      }
+      if (args.graphDiagnosis) {
+        const { isGraphDiagnosisInScope } = require('./outbound/graph-diagnosis-contract') as typeof import('./outbound/graph-diagnosis-contract');
+        if (!isGraphDiagnosisInScope(diag, args.messages, args.graphDiagnosisAliases)) return FAIL('Stage1 图谱诊断结构或别名范围不合法');
       }
       const diagnosisJson = JSON.stringify(diag);
 

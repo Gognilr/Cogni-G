@@ -1,0 +1,25 @@
+[
+  {
+    "file": "E:\\CogniG-scratch\\z2-materials-20261010\\FCC-历史数据-批次1-低苛刻度.csv",
+    "bytes": 23816,
+    "sha256": "02b89c6e1c78848ea9e6af7a30b83573a5d1293cc3f5c28bd557bc6038c5a2f5"
+  },
+  {
+    "file": "E:\\CogniG-scratch\\z2-materials-20261010\\FCC-历史数据-批次2-中苛刻度.csv",
+    "bytes": 23893,
+    "sha256": "3d17e0f5c21c9e430ac46741728a5aa08e2e211ed275c5480756ccd39b5945bb"
+  },
+  {
+    "file": "E:\\CogniG-scratch\\z2-materials-20261010\\LIMS-FCC-化验记录-全量.csv",
+    "bytes": 48315,
+    "sha256": "2eb88dbe349e0c776068b8d2f698ba9b302156d8c4bb7e2e44e5da9d9d6cc7ff"
+  },
+  {
+    "file": "E:\\CogniG-scratch\\z2-materials-20261010\\FCC-第三份-变表头-合成.csv",
+    "bytes": 24305,
+    "sha256": "6fccbcee07e348eff937ed5f243ee5b5ac44db6c3ce4684bf50e65fa26661acf",
+    "renamed": "TI-1003 -> TI-1003B",
+    "added": "XX-9999",
+    "data_origin": "SYNTHETIC_FIXTURE"
+  }
+]

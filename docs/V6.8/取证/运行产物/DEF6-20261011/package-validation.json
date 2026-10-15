@@ -1,0 +1,69 @@
+{
+  "installer": "E:/GitHub/Cogni-G/release/工智策 Setup 1.1.5.exe",
+  "bytes": 401337256,
+  "sha256": "58aab7173d7b294a05d8def5189e9a98c32955d2c9cfbd9623ac30c49a8fd06a",
+  "asar_sha256": "3e0c1cb2ceca4c5dfbb4d4b382380fe9a631c1ede3c8066fccdbd783fe6f8a78",
+  "ml_server_sha256": "fdd8e36b06d990b67adb694886993245c217b516055ef8b3d25e4b5e3d17a8fc",
+  "seed_sha256": "ad4a7b56f946eaad36accdee368c51a1b99985134cc6432c4b44b70772fdf1ba",
+  "seed_validation": {
+    "validation": {
+      "db_path": "E:\\CogniG-scratch\\seed-delivery-20261010-closure2\\chemical-decision.db",
+      "user_version": 113,
+      "quick_check": "ok",
+      "foreign_key_check": [],
+      "active_runtime_profiles": [],
+      "stale_runtime_audits": [],
+      "provenance": {
+        "historian_import_batches": [
+          {
+            "origin": "SYNTHETIC_DEMO",
+            "n": 2190
+          }
+        ],
+        "historian_samples": [
+          {
+            "origin": "SYNTHETIC_DEMO",
+            "n": 218952
+          }
+        ],
+        "steady_state_windows": [
+          {
+            "origin": "SYNTHETIC_DEMO",
+            "n": 2230
+          }
+        ]
+      },
+      "valid": true,
+      "errors": []
+    },
+    "user_version": 113,
+    "audit_rows": 9833,
+    "active_profiles": 0,
+    "audit_rewritten": false,
+    "local_ml_contract_stub": true,
+    "real_provider_calls": 0
+  },
+  "source_files_verified": [
+    "src/renderer/human-labels.js",
+    "src/renderer/locales/en.js",
+    "dist/services/outbound/outbound-completion-processor.js",
+    "dist/services/outbound/outbound-narrative-coordinates.js",
+    "dist/services/task-context-builder.js",
+    "dist/repositories/recommendation-repository.js",
+    "dist/services/outbound/context-builders.js",
+    "dist/main/ipc/task.js",
+    "dist/main/bootstrap.js",
+    "dist/services/decryption-engine.js",
+    "dist/services/cdp-export-service.js",
+    "dist/services/ml-engine-sample-service.js",
+    "dist/services/ml-engine-orchestrator.js",
+    "dist/services/import-data-group-service.js",
+    "dist/services/historian-import-service.js",
+    "dist/services/outbound/outbound-identity-projection.js",
+    "src/renderer/pages/page-settings.js",
+    "src/renderer/pages/page-task-center.js",
+    "src/renderer/pages/page-process-graph.js"
+  ],
+  "unsigned_fieldtest_only": true,
+  "real_provider_calls": 0
+}

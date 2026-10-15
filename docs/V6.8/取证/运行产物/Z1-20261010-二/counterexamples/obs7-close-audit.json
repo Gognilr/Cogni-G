@@ -1,0 +1,10 @@
+{
+  "id": "obs7-close-audit",
+  "file": "src/main/bootstrap.ts",
+  "before_sha256": "9b90e63ed1d2460fc7414034c7d773c4d774ed50346e98243cc72e4e631191dc",
+  "exit": 1,
+  "named_failure": "'sending'",
+  "red_at_named_assertion": true,
+  "restored_sha256": "9b90e63ed1d2460fc7414034c7d773c4d774ed50346e98243cc72e4e631191dc",
+  "restored_bytes_equal": true
+}

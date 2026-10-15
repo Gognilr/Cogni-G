@@ -478,6 +478,7 @@
     return '<div class="data-panel" style="margin-top:8px;padding:10px 12px">' +
       '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:4px">' + escapeHtml(isLims ? t('确认化验项目对应的字段和单位') : t('确认表头和来源单位')) + '</div>' +
       '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-bottom:6px">' + escapeHtml(isLims ? t('字段候选来自系统建议；确认后，同格式的化验文件会自动复用。') : t('字段候选来自系统建议；确认后，同一表头会自动复用。')) + '</div>' +
+      '<div style="margin-bottom:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('数值范围相近不足以确定对应关系；陌生列请选择对应参数或不导入。')) + '</div>' +
       rows + timezoneHtml + stopNote +
       '<div style="margin-top:10px"><button class="gw-btn primary" ' + (_tsMappingConfirming || !activePreview || !activePreview.automaticMapping || !activePreview.automaticMapping.plan || activePreview.automaticMapping.plan.summary.blocked !== 0 || !_operatorChoicesReady(decisions) || _tsMappingStopped ? 'disabled ' : '') + gwAction('op.confirmOperatorMappings') + '>' +
         escapeHtml(_tsMappingConfirming ? t('正在保存确认…') : t('确认并复用映射')) + '</button></div>' +
@@ -515,8 +516,7 @@
   }
 
   // 预选规则：只在系统确有依据时预选，其余留给人判断——系统不瞎猜。
-  //  · 名称/别名只命中一个候选；或
-  //  · 按工艺字段排序的第一名分数 ≥3（至少一条线索）且严格领先第二名。
+  // 名称 / 位号 / 登记别名必须唯一命中；数值范围排名只供人工参考。
   function _seedDefaultChoices() {
     var seedPreview = _mappingPreview();
     var plan = seedPreview && seedPreview.automaticMapping && seedPreview.automaticMapping.plan;
@@ -525,12 +525,8 @@
       if (decision.disposition !== 'NEEDS_CONFIRMATION' || _tsChoices[decision.raw_tag]) return;
       var cands = decision.candidates || [];
       if (!cands.length) return;
-      var ranked = decision.method === 'PROCESS_FIELD_RANKED';
-      var first = cands[0];
-      var second = cands[1];
-      var leads = ranked
-        ? ((first.rank_score || 0) >= 3 && (!second || (first.rank_score || 0) > (second.rank_score || 0)))
-        : cands.length === 1;
+      var named = ['NORMALIZED_TAG', 'FIELD_NAME', 'FIELD_ALIAS'].indexOf(decision.method) >= 0;
+      var leads = named && cands.length === 1;
       if (leads) _tsChoices[decision.raw_tag] = _choiceForCandidate(decision, 0);
     });
   }

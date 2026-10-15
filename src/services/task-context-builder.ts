@@ -353,7 +353,12 @@ export class TaskContextBuilder {
       layer6_constraint_boundary: this.buildConstraintBoundary(taskDetail),
       event_timeline: this.buildEventTimeline(taskDetail.task.id, evidenceWindow),
       data_quality: this.buildDataQuality(taskDetail.task.id),
-      lag_config: this.buildLagConfig(),
+      lag_config: this.buildLagConfig(new Set([
+        ...taskDetail.process_metric_values.map(m => m.field_code),
+        ...taskDetail.raw_material_metrics.map(m => m.field_code),
+        ...taskDetail.product_result_values.map(m => m.field_code),
+        ...taskDetail.stage_result_values.map(m => m.result_code),
+      ])),
       // TabLLM 式语义摘要：把关键异常信号转成自然语言句，提升 LLM 少样本理解力（报告 §5.1）
       semantic_summary: this.buildSemanticSummary(taskDetail, evidenceWindow),
       // 结构因果拓扑：脱敏后的物料/能量/控制流向，供 LLM 沿真实流向反推根因（报告 §2.1/§6）
@@ -416,7 +421,7 @@ export class TaskContextBuilder {
 
     // P1-5 负面经验注入：高驳回率 (field+direction) 模式，最多 8 条
     // 驱动 LLM 主动规避历史失败路径，降低专家重复驳回率
-    const negativeExp = this.buildNegativeExperienceBlock();
+    const negativeExp = this.buildNegativeExperienceBlock(t.process_code || null, this.collectTaskFieldCodes(contextPkg));
     if (negativeExp.length > 0) {
       (contextPkg as unknown as Record<string, unknown>).negative_experience_summary = negativeExp;
     }
@@ -807,9 +812,9 @@ export class TaskContextBuilder {
     return goldenBatchComparisonService.buildDeltaBlock(taskId);
   }
 
-  private buildNegativeExperienceBlock(): string[] {
+  private buildNegativeExperienceBlock(processCode: string | null, fieldCodes: Set<string>): string[] {
     try {
-      const patterns = recommendationRepository.aggregateRejectionPatterns(8);
+      const patterns = recommendationRepository.aggregateRejectionPatterns(8, { processCode, fieldCodes: [...fieldCodes] });
       return patterns.map(p => {
         const dirCN = p.action_direction === 'increase' ? '升高'
           : p.action_direction === 'decrease' ? '降低'
@@ -1037,9 +1042,10 @@ export class TaskContextBuilder {
     };
   }
 
-  private buildLagConfig(): unknown[] {
+  private buildLagConfig(taskFields?: Set<string>): unknown[] {
     // SQLite 实际返回 0/1，Repository 类型为 boolean；Boolean 兼容两种运行形态。
-    const configs = processRepository.listLagConfigs().filter(c => Boolean(c.enabled));
+    const configs = processRepository.listLagConfigs().filter(c => Boolean(c.enabled)
+      && (!taskFields || (taskFields.has(c.quality_field_code) && taskFields.has(c.process_field_code))));
     return configs.map(c => ({
       quality_field: c.quality_field_code,
       process_field: c.process_field_code,
@@ -1490,7 +1496,9 @@ export class TaskContextBuilder {
       layer6_constraint_boundary: layer6,
       events: [],
       data_quality: { overall_score: 1.0, flags: [] },
-      lag_config: this.buildLagConfig(),
+      lag_config: this.buildLagConfig(new Set([
+        ...constraintSeen,
+      ])),
       semantic_summary: [],
       causal_topology: this.buildCausalTopology(null),
     };

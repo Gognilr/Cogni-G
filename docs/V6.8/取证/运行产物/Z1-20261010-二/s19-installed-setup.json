@@ -1,0 +1,38 @@
+{
+  "preview_only_task_id": 2647,
+  "new_task_id": 2652,
+  "old_task_id": 2653,
+  "template_code": "current_optimization",
+  "new_version_no": "v1",
+  "old_version_no": "v2",
+  "old_source_commit": "67579159305af2cf891052547b498737276f3ce8",
+  "input_counts": {
+    "raw_material_metrics": [
+      7,
+      7
+    ],
+    "process_metric_values": [
+      10,
+      10
+    ],
+    "stage_result_values": [
+      3,
+      3
+    ],
+    "product_result_values": [
+      9,
+      9
+    ]
+  },
+  "numeric_inputs_equal": true,
+  "protocol_segments_unchanged": true,
+  "active_version_restored": true,
+  "interrupted_new_task_ids": [
+    2650
+  ],
+  "recovery_reason": "取证读取干扰导致原任务中断；保留原任务，不改状态，产品克隆相同输入",
+  "last_active_version": "v1",
+  "interrupted_old_task_ids": [
+    2651
+  ]
+}

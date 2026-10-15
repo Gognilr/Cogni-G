@@ -1,0 +1,10 @@
+{
+  "id": "def3-history",
+  "file": "src/services/outbound/outbound-identity-projection.ts",
+  "before_sha256": "934ad5d97c5c7fbb9b1ed67de52c3cc4fa7f221d85d681af70799e01bab7d564",
+  "exit": 1,
+  "named_failure": "历史任务标识必须出现在映射清单",
+  "red_at_named_assertion": true,
+  "restored_sha256": "934ad5d97c5c7fbb9b1ed67de52c3cc4fa7f221d85d681af70799e01bab7d564",
+  "restored_bytes_equal": true
+}

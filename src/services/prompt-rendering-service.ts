@@ -602,7 +602,7 @@ export class PromptRenderingService {
         recommended_action: string; forbidden_action: string | null;
         trigger_condition: string | null; experience_body: string;
         owner_expert_name: string;
-      }> = ruleRepository.listExpertExperiences({ enabled: true });
+      }> = ruleRepository.listExpertExperiences({ enabled: true, process_code: task.process_code ?? null });
 
       if (allExps.length > 0) {
         const taskType = task.task_type;

@@ -1,0 +1,21 @@
+{
+  "created_at": "2026-10-11T04:42:37.658Z",
+  "label": "first",
+  "evidence_tier": "installed_application_real_provider_requests_in_isolated_synthetic_profile",
+  "synthetic_fcc_only": true,
+  "owner_budget": "不限制",
+  "key_fields_read": false,
+  "previews": [],
+  "actual_requests": [],
+  "task_id": 2656,
+  "actual": {
+    "userData": "E:\\CogniG-scratch\\remaining-20261011\\C2-profile",
+    "packaged": true,
+    "appPath": "C:\\Users\\Administrator\\AppData\\Local\\Programs\\CogniG\\resources\\app.asar",
+    "forbiddenEnv": [],
+    "economics_normalized_by_app": "0"
+  },
+  "after": {
+    "task_status": "draft"
+  }
+}

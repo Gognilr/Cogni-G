@@ -1,0 +1,83 @@
+{
+  "mode": "DEV",
+  "real_provider_calls": 0,
+  "synthetic_reply": true,
+  "no_cognig_environment": true,
+  "task_recreated_via_product_clone": true,
+  "task_id": 2655,
+  "task_code": "AT-20261011-227D91A0",
+  "start_result": {
+    "ok": true,
+    "step": "policy-preview",
+    "reason": "user_requested"
+  },
+  "cdp_file": "E:\\GitHub\\Cogni-G\\docs\\V6.8\\取证\\运行产物\\OBS-C2-20261011\\DEV-installed-r3-1791720824988.cdp",
+  "product_toasts": [
+    ".cdp 文件已导出：E:\\GitHub\\Cogni-G\\docs\\V6.8\\取证\\运行产物\\OBS-C2-20261011\\DEV-installed-r3-1791720824988.cdp\n×"
+  ],
+  "graph_mode": 1,
+  "exported_process": "PROC_8FFDF21AE2B97E21F696",
+  "selected_local_field": "fcc_riser_outlet_temp",
+  "sent_range": [
+    262.11064816299995,
+    262.110651837
+  ],
+  "cdpr_file": "E:\\GitHub\\Cogni-G\\docs\\V6.8\\取证\\运行产物\\OBS-C2-20261011\\DEV-installed-r3-1791720824988.cdpr",
+  "import_result": {
+    "ok": true,
+    "rec_count": 2,
+    "file_count": 1,
+    "manifest_id": 5,
+    "evidence": {
+      "state": "offline_verified",
+      "source_mode": "offline_import",
+      "decision_allowed": true,
+      "reason_codes": [
+        "OFFLINE_HASH_VERIFIED",
+        "OFFLINE_RULES_PASSED"
+      ],
+      "decision_evidence": {
+        "state": "complete",
+        "source_mode": "offline_import",
+        "ml_status": "not_used",
+        "first_rule_status": "not_applicable",
+        "rule_status": "passed",
+        "missing_evidence": [],
+        "decision_allowed": true,
+        "reason_codes": [
+          "ML_NO_QUALIFIED_MODEL"
+        ]
+      },
+      "payload_sha256": [
+        "3bdbc2b1533dd282092f144def3e852510c59422112a036410dc21cf7c8728a5"
+      ]
+    }
+  },
+  "after": {
+    "task_status": "awaiting_expert_decision"
+  },
+  "recommendations": [
+    {
+      "id": 959,
+      "action_target_code": "fcc_cat_to_oil",
+      "suggested_range_min": null,
+      "suggested_range_max": null,
+      "unit": null,
+      "constraint_notes": "来源：图拓扑感知脱敏网关（经外发网关离线搬运）",
+      "risk_notes": null,
+      "model_reasoning_summary": "[SYNTHETIC-STUB] 合成拓扑取证：保持当前参数并沿工艺影响路径检查，不宣称真实模型效果"
+    },
+    {
+      "id": 960,
+      "action_target_code": "fcc_riser_outlet_temp",
+      "suggested_range_min": 519.9993,
+      "suggested_range_max": 520.0001,
+      "unit": "℃",
+      "constraint_notes": "建议区间为[519.9993,520.0001]℃",
+      "risk_notes": "步长[待本地证据复核]℃，占量程[待本地证据复核]%，[待本地证据复核][待本地证据复核]%安全限；合成回包，不执行设备操作",
+      "model_reasoning_summary": "[SYNTHETIC-STUB] 建议上调至519.9993~520.0001℃，仅合成回归"
+    }
+  ],
+  "visible_constraint": true,
+  "page_errors": []
+}

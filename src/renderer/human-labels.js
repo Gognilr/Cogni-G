@@ -73,8 +73,10 @@
     C5_OUTBOUND_CONTEXT_COMPILATION_FAILED: '外发上下文编译失败',
     C5_RESPONSE_EVIDENCE_BLOCKED: '响应证据不足已阻断',
     DP_BUDGET_EXHAUSTED: '差分隐私预算耗尽', DP_BUDGET_LIMIT_UPDATED: '更新差分隐私预算上限',
+    OUTBOUND_BLOCKED_LOCAL_ONLY: '仅本地分析锁拦截外发',
     // ── 脱敏与分级 ──
     desensitization_restore: '脱敏还原', RESTORE_UNCLASSIFIED_FIELDS: '还原未分级字段',
+    NARRATIVE_COORDINATE_REVIEW: '建议说明数值复核',
     DIMENSIONLESS_RESTORED: '无量纲还原', CRITICAL_RECOVERY_OVERFLOW: '关键还原溢出',
     DESEN_RULE_DELETED: '删除脱敏规则', DESENSITIZATION_CONFIG_INVALID: '脱敏配置无效',
     FIELD_CLASSIFICATION_DELETED: '删除字段分级', FIELD_CLASSIFICATION_TOGGLED: '切换字段分级启用',
@@ -108,6 +110,8 @@
     // ── 数据接入与映射 ──
     HISTORIAN_IMPORT: '导入历史数据', HISTORIAN_DELETE: '删除历史数据',
     HISTORIAN_WINDOW_CONFIRMED: '确认稳态窗', HISTORIAN_LABELS_PAIRED: '时滞配对',
+    ENGINE_STEADY_WINDOW_DETECTED: '数据引擎检测稳态窗',
+    ENGINE_STEADY_WINDOW_CONFIRMED: '数据引擎确认稳态数据归属',
     FILE_TASK_BATCH_ALIGNMENT_RECORDED: '记录文件来源任务批次对齐',
     TASK_IMPORT_RECEIPT_LINKED: '关联导入回执与分析任务',
     LIMS_FILE_IMPORT: '导入化验文件',

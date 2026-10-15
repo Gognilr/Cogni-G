@@ -1,0 +1,33 @@
+{
+  "created_at": "2026-10-11T04:37:16.321Z",
+  "synthetic_fcc_only": true,
+  "key_fields_read": false,
+  "real_api_requests": 0,
+  "actual": {
+    "userData": "E:\\CogniG-scratch\\remaining-20261011\\C2-profile",
+    "packaged": true,
+    "appPath": "C:\\Users\\Administrator\\AppData\\Local\\Programs\\CogniG\\resources\\app.asar",
+    "forbiddenEnv": [],
+    "economics_normalized_by_app": "0"
+  },
+  "routing_before": {},
+  "fcc_nodes_before": 13,
+  "other_nodes_before": 18,
+  "deleted_nodes": [
+    "fcc-f01",
+    "fcc-e01",
+    "fcc-r101",
+    "fcc-f02",
+    "fcc-rg101",
+    "fcc-c101",
+    "fcc-sp01",
+    "fcc-s02",
+    "fcc-t201",
+    "fcc-s01",
+    "fcc-s03",
+    "fcc-s04",
+    "fcc-u01"
+  ],
+  "status": "FAILED",
+  "error": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n+ actual - expected\n\n+ undefined\n- 'two_stage'\n"
+}

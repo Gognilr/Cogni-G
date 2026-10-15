@@ -1,0 +1,15 @@
+PASS OBS5L-UI 未锁定任务：有凭据云端照常默认选中
+PASS OBS5L-UI 沙箱：云端禁选、本地默认选中
+PASS OBS5L-UI 锁定仅本地任务：云端禁选、本地默认选中
+PASS OBS5L-UI 锁定且无本地模型：在线禁用、写明锁定原因、不引导填 Key
+PASS OBS5L-0 正向对照：未加锁任务单选云端确实发出 HTTP
+PASS OBS5L-1 TASK_LOCKED：显式单选云端零 HTTP 并留审计
+PASS OBS5L-2 TASK_LOCKED：不指定模型、无本地模型时退回默认云端也被拦
+PASS OBS5L-3 TASK_LOCKED：多模型并行分发含云端零 HTTP
+PASS OBS5L-4 TASK_LOCKED：入队 IPC 选云端在改任务状态前拒绝
+{"mode":"normal","passed":5,"failed":0}
+PASS OBS5L-1 SANDBOX：显式单选云端零 HTTP 并留审计
+PASS OBS5L-2 SANDBOX：不指定模型、无本地模型时退回默认云端也被拦
+PASS OBS5L-3 SANDBOX：多模型并行分发含云端零 HTTP
+PASS OBS5L-4 SANDBOX：入队 IPC 选云端在改任务状态前拒绝
+{"mode":"sandbox","passed":4,"failed":0}

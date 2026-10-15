@@ -17,6 +17,7 @@ import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { licenseService } from '../../services/license-service';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { mqEnqueue, mqGetStatus } from '../model-queue';
+import { resolveLocalOnlyLock } from '../../services/routing-lock';
 import { extendOutboundPreviewApproval, pendingOutboundPreviewTask, resolveOutboundPreviewApproval, setOutboundPreviewWindowProvider } from '../outbound-preview-approval';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
@@ -35,7 +36,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
     if (!p) return p;
     const rec = p as Record<string, unknown>;
     const { api_key, ...safe } = rec;
-    return { ...safe, api_key_configured: !!(api_key && String(api_key).length > 4) };
+    return { ...safe, api_key_configured: !!(api_key && String(api_key).trim().length > 4) };
   };
 
   ipcMain.handle('model:resolveOutboundPreview', (event, previewId: unknown, approvedHash: unknown) => {
@@ -160,7 +161,18 @@ export function registerModelHandlers(ctx: IpcContext): void {
       auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'model:enqueue' }) });
       return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '调用过于频繁，请稍后再试（每分钟最多 30 次）');
     }
-    return mqEnqueue(taskId, operatorName, _pids.length >= 2 ? _pids : undefined);
+    // 仅本地锁（沙箱 / 任务锁定）：显式选了云端模型就在改任务状态之前拒绝；服务层另有同判据的兜底。
+    const _localOnlyLock = resolveLocalOnlyLock(taskRepository.getTaskById(taskId));
+    for (const id of _pids) {
+      const provider = modelConfigService.getProvider(id);
+      if (_localOnlyLock && provider && provider.provider_type !== 'local') {
+        return ipcErr('ROUTING_LOCAL_ONLY', _localOnlyLock.message);
+      }
+      if (!provider || !provider.enabled || (provider.provider_type !== 'local' && (!provider.api_key || provider.api_key.trim().length <= 4))) {
+        return ipcErr('PROVIDER_ONLINE_UNAVAILABLE', '所选模型在线不可用，请检查启用状态和凭据');
+      }
+    }
+    return mqEnqueue(taskId, operatorName, _pids.length ? _pids : undefined);
   });
   ipcMain.handle('model:queueStatus', () => mqGetStatus());
 

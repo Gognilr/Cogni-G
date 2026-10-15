@@ -1,0 +1,10 @@
+{
+  "id": "def5-hourly-window",
+  "file": "src/services/ml-engine-sample-service.ts",
+  "before_sha256": "a17db152247d65c978ecf23d0a6196d51e7affbfdeced3628afa6f79786b7e9e",
+  "exit": 1,
+  "named_failure": "DEF5_OPERATOR_ONLY_PAIR_COUNT_MUST_GROW",
+  "red_at_named_assertion": true,
+  "restored_sha256": "a17db152247d65c978ecf23d0a6196d51e7affbfdeced3628afa6f79786b7e9e",
+  "restored_bytes_equal": true
+}

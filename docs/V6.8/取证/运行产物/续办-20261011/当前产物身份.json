@@ -1,0 +1,32 @@
+{
+  "created_at": "2026-10-11T04:08:29.808Z",
+  "evidence": "read_only_artifact_identity",
+  "source_head": "8a2147851786673e0b8d804be6e937cb2503175a",
+  "real_api_requests": 0,
+  "key_fields_read": false,
+  "product_changed": false,
+  "files": [
+    {
+      "kind": "installer",
+      "path": "E:/GitHub/Cogni-G/release/工智策 Setup 1.1.5.exe",
+      "bytes": 401337256,
+      "sha256": "58aab7173d7b294a05d8def5189e9a98c32955d2c9cfbd9623ac30c49a8fd06a",
+      "matches_prior_receipt": true
+    },
+    {
+      "kind": "installed_asar",
+      "path": "C:/Users/Administrator/AppData/Local/Programs/CogniG/resources/app.asar",
+      "bytes": 57498856,
+      "sha256": "3e0c1cb2ceca4c5dfbb4d4b382380fe9a631c1ede3c8066fccdbd783fe6f8a78",
+      "matches_prior_receipt": true
+    },
+    {
+      "kind": "installed_ml",
+      "path": "C:/Users/Administrator/AppData/Local/Programs/CogniG/resources/cognig-ml-release/ml_server/ml_server.exe",
+      "bytes": 38109714,
+      "sha256": "fdd8e36b06d990b67adb694886993245c217b516055ef8b3d25e4b5e3d17a8fc",
+      "matches_prior_receipt": true
+    }
+  ],
+  "status": "PASS"
+}

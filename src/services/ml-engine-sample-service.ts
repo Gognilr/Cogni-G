@@ -5,14 +5,18 @@
  *   · 来源：窗的 data_origin 必须是本厂真实来源（ml-engine-contract 白名单）；
  *   · 置信：窗里有字段，且没有任何字段的 R 统计判稳结论为否（r_steady===false）；
  *   · 唯一（时间）：与同工艺其它未被拒绝的窗不重叠——两窗重叠说明稳态划分有歧义，两个都不确认；
- *   · 唯一（批次）：恰被一个生产批次的生产周期窗包含——两个候选批次 = 歧义，零个 = 无法归属（配不了对，也不确认）。
+ *   · 唯一（归属）：默认只认一个包含它的生产批次；引擎可显式使用负责人批准的独立导入回执分组。
+ *     两个生产批次仍是歧义，不退回文件分组；回执分组不写生产批次，也不提供跨批次资格证据。
  * 不满足的窗不改状态、不写待办，原因只进 ml_engine_runs.reason（由编排器汇总）。
- * 确认本身仍走既有 historian.confirmWindows('ml_pool')，B 级经系统自动准入（备注 R22），C / D 照旧被闸门拒。
+ * 旧调用仍走 historian.confirmWindows('ml_pool')；引擎只确认稳态事实，随后按化验时滞装配并走原训练准入门。
  */
 import { getDatabase } from '../main/database';
-import { historianImportService, parseWindowStats, type SteadyWindow } from './historian-import-service';
-import { findContainingProductionBatch } from './steady-window-batch-link-service';
+import { historianImportService, MIN_WINDOW_POINTS, parseWindowStats, type SteadyWindow } from './historian-import-service';
+import { findContainingProductionBatch, linkSteadyWindowToProductionBatch } from './steady-window-batch-link-service';
 import { isEngineAdmittedOrigin } from './ml-engine-contract';
+import { resolveImportDataGroup } from './import-data-group-service';
+import { auditRepository } from '../repositories/audit-repository';
+import { SteadyAlignmentService } from './steady-alignment-service';
 
 export type WindowVerdictCode =
   | 'ELIGIBLE' | 'ORIGIN_NOT_ADMITTED' | 'NO_FIELDS' | 'NOT_STEADY'
@@ -30,7 +34,7 @@ export interface WindowClassification {
 
 interface Row extends SteadyWindow { startMs: number; endMs: number }
 
-export function classifyCandidateWindows(processCode: string): WindowClassification {
+export function classifyCandidateWindows(processCode: string, options: { allowImportReceiptGroups?: boolean } = {}): WindowClassification {
   const db = getDatabase();
   const all = (db.prepare("SELECT * FROM steady_state_windows WHERE process_code=? AND status IN ('candidate','confirmed')")
     .all(processCode) as SteadyWindow[]).map(w => ({ ...w, startMs: Date.parse(w.win_start), endMs: Date.parse(w.win_end) })) as Row[];
@@ -59,7 +63,7 @@ export function classifyCandidateWindows(processCode: string): WindowClassificat
     if (containing.ambiguous) {
       out.ambiguous.push({ window_id: w.window_id, code: 'AMBIGUOUS_BATCH', detail: `同时落在多个生产批次内（${containing.candidateBatchIds.join('、')}），不自动选一个` }); continue;
     }
-    if (!containing.batchId) {
+    if (!containing.batchId && !(options.allowImportReceiptGroups && resolveImportDataGroup(db, w))) {
       out.rejected.push({ window_id: w.window_id, code: 'NO_CONTAINING_BATCH', detail: '没有唯一包含它的生产批次，无法配对' }); continue;
     }
     out.eligible.push(w.window_id);
@@ -70,9 +74,40 @@ export function classifyCandidateWindows(processCode: string): WindowClassificat
 /** 确认唯一且置信的窗（系统身份由调用方传入 actor；不需要执行凭据）。 */
 export async function confirmEligibleWindows(
   eligible: number[], actor: { name: string; userId: number }, approvalNote: string,
+  options: { allowImportReceiptGroups?: boolean } = {},
 ): Promise<{ confirmed: number; error: string | null }> {
   if (eligible.length === 0) return { confirmed: 0, error: null };
   try {
+    if (options.allowImportReceiptGroups) {
+      // 引擎先确认判稳事实，后续按化验时滞装配样本；这里绝不以整窗均值训练。
+      const db = getDatabase();
+      let confirmed = 0;
+      db.transaction(() => {
+        for (const id of eligible) {
+          const win = db.prepare("SELECT * FROM steady_state_windows WHERE window_id=? AND status='candidate'").get(id) as SteadyWindow | undefined;
+          if (!win?.process_code) continue;
+          const fresh = classifyCandidateWindows(win.process_code, options);
+          if (!fresh.eligible.includes(id)) continue;
+          const containment = findContainingProductionBatch(db, win);
+          const group = containment.batchId ? null : resolveImportDataGroup(db, win);
+          if (group) {
+            const parsed = parseWindowStats(win.stats_json);
+            const stats = { ...parsed.fields, __meta: parsed.meta, __import_data_group: group };
+            db.prepare('UPDATE steady_state_windows SET stats_json=? WHERE window_id=?').run(JSON.stringify(stats), id);
+          }
+          db.prepare("UPDATE steady_state_windows SET status='confirmed' WHERE window_id=? AND status='candidate'").run(id);
+          if (containment.batchId) {
+            // 生产批次链接仍走唯一包含关系，不把回执分组写到生产表。
+            linkSteadyWindowToProductionBatch(db, id);
+          }
+          auditRepository.writeAuditLog({ action_code: 'ENGINE_STEADY_WINDOW_CONFIRMED', action_target_type: 'steady_window',
+            action_target_id: id, operator_name: actor.name, detail_json: JSON.stringify({ import_data_group: group,
+              production_batch_id: containment.batchId, training_started: false, approval_note: approvalNote }) });
+          confirmed++;
+        }
+      })();
+      return { confirmed, error: null };
+    }
     const res = await historianImportService.confirmWindows(eligible, 'ml_pool', {
       operatorName: actor.name, operatorUserId: actor.userId,
       trainingApproval: { approvedBy: actor.name, note: approvalNote },
@@ -81,4 +116,49 @@ export async function confirmEligibleWindows(
   } catch (error) {
     return { confirmed: 0, error: (error as Error).message };
   }
+}
+
+/** 导入触发时检测同工艺的回执；小时采样自动扩大观察窗，统计阈值与最少点数保持原值。 */
+export function detectPendingEngineWindows(processCode: string): string[] {
+  const db = getDatabase();
+  const notes: string[] = [];
+  const receipts = db.prepare(`SELECT DISTINCT b.batch_id FROM historian_import_batches b
+    JOIN historian_samples s ON s.batch_id=b.batch_id JOIN field_dictionary f ON f.field_code=s.field_code
+    WHERE f.process_code=? AND f.field_category='process' AND b.status IN ('imported','processed')
+      AND NOT EXISTS (SELECT 1 FROM steady_state_windows w WHERE w.batch_id=b.batch_id AND w.process_code=? AND w.status='confirmed')`)
+    .all(processCode, processCode) as Array<{ batch_id: number }>;
+  const profileKeys = new SteadyAlignmentService(db).resolveRequirement(processCode, null, 'DEFAULT').required_fields;
+  const configuredHours = historianImportService.getConfiguredSteadyWindowHours();
+  for (const receipt of receipts) {
+    try {
+      const points = db.prepare(`SELECT s.field_code,s.sampled_at FROM historian_samples s JOIN field_dictionary f ON f.field_code=s.field_code
+        WHERE s.batch_id=? AND (f.process_code=? OR f.process_code IS NULL) AND (f.is_steady_key=1 OR f.is_steady_required=1
+          ${profileKeys.length ? `OR f.field_code IN (${profileKeys.map(() => '?').join(',')})` : ''}) ORDER BY s.field_code,s.sampled_at`)
+        .all(receipt.batch_id, processCode, ...profileKeys) as Array<{ field_code: string; sampled_at: string }>;
+      const gaps = new Map<string, number[]>();
+      const previous = new Map<string, number>();
+      for (const point of points) {
+        const time = Date.parse(point.sampled_at), prev = previous.get(point.field_code);
+        if (!Number.isFinite(time)) continue;
+        if (prev !== undefined && time > prev) {
+          const list = gaps.get(point.field_code) ?? []; list.push(time - prev); gaps.set(point.field_code, list);
+        }
+        previous.set(point.field_code, time);
+      }
+      let actualHours = configuredHours;
+      for (const list of gaps.values()) {
+        list.sort((a, b) => a - b);
+        // 中位间隔只决定观察时长；缺测/波动/事件仍由完整判稳器拒绝。
+        const interval = list[Math.floor(list.length / 2)];
+        actualHours = Math.max(actualHours, interval * MIN_WINDOW_POINTS / 3_600_000);
+      }
+      const result = historianImportService.detectSteadyWindows(receipt.batch_id, { windowHours: actualHours }, processCode);
+      auditRepository.writeAuditLog({ action_code: 'ENGINE_STEADY_WINDOW_DETECTED', action_target_type: 'historian_batch',
+        action_target_id: receipt.batch_id, operator_name: '数据引擎', detail_json: JSON.stringify({ process_code: processCode,
+          configured_window_hours: configuredHours, actual_window_hours: actualHours, min_window_points: MIN_WINDOW_POINTS,
+          windows: result.windows.length, diagnostics: result.diagnostics }) });
+      if (!result.windows.length) notes.push(`导入回执 #${receipt.batch_id} 尚无通过完整判据的稳态窗`);
+    } catch (error) { notes.push(`导入回执 #${receipt.batch_id} 稳态检测未完成：${(error as Error).message}`); }
+  }
+  return notes;
 }

@@ -1,0 +1,6 @@
+{
+  "exit": 1,
+  "product_failure": false,
+  "reason": "Strict selector matched both risk summary span and detail paragraph",
+  "phase": "supplementary_visible_screenshot"
+}

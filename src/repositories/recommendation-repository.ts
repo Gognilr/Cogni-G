@@ -484,7 +484,7 @@ export class RecommendationRepository {
    * 条件：同一 (action_target_code, action_direction) 总建议数 ≥ 3，驳回率 ≥ 60%。
    * 返回按驳回率降序排列，上限 limit 条，供 buildNegativeExperienceBlock() 格式化注入。
    */
-  aggregateRejectionPatterns(limit = 8): Array<{
+  aggregateRejectionPatterns(limit = 8, scope?: { processCode: string | null; fieldCodes: string[] }): Array<{
     action_target_code: string;
     action_direction: string;
     total_count: number;
@@ -493,7 +493,15 @@ export class RecommendationRepository {
     source_recommendation_ids: number[];
     source_task_ids: number[];
   }> {
+    // 外发摘要必须在聚合与截取 Top-N 前限定来源工艺及当前任务字段；
+    // 未提供 scope 的本地全库经验发现仍保留原口径。
+    if (scope && (!scope.processCode || scope.fieldCodes.length === 0)) return [];
     const db = getDatabase();
+    const scopeSql = scope
+      ? ` AND task_id IN (SELECT id FROM analysis_tasks WHERE process_code = ?)
+          AND action_target_code IN (${scope.fieldCodes.map(() => '?').join(',')})`
+      : '';
+    const scopeParams = scope ? [scope.processCode, ...scope.fieldCodes] : [];
     const rows = db.prepare(`
       SELECT
         action_target_code,
@@ -505,11 +513,12 @@ export class RecommendationRepository {
         GROUP_CONCAT(DISTINCT CASE WHEN expert_decision_status = 'rejected' THEN task_id END) AS source_task_ids
       FROM recommendations
       WHERE task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
+      ${scopeSql}
       GROUP BY action_target_code, action_direction
       HAVING total_count >= 3 AND rejection_rate >= 0.6
       ORDER BY rejection_rate DESC, total_count DESC
       LIMIT ?
-    `).all(limit) as Array<{
+    `).all(...scopeParams, limit) as Array<{
       action_target_code: string;
       action_direction: string;
       total_count: number;

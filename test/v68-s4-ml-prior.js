@@ -245,7 +245,7 @@ async function main() {
       const llmGateway = require(dist('services', 'llm-gateway'));
       const cloud = modelConfig.saveProvider({
         id: 's42p-cloud', name: 'S42P Cloud', provider_type: 'cloud', vendor: 'custom',
-        endpoint_url: 'https://example.invalid/v1/chat/completions', model_name: 'stub', enabled: true, timeout_ms: 1000,
+        endpoint_url: 'https://example.invalid/v1/chat/completions', api_key: 'synthetic-test-key', model_name: 'stub', enabled: true, timeout_ms: 1000,
       });
       db.prepare('UPDATE analysis_tasks SET outbound_permission=1 WHERE id=?').run(taskId);
       const run = async (label, ephemeral, loaded = pc => pc === w.FROM) => {
@@ -279,7 +279,7 @@ async function main() {
       const body = out.body;
       assert.ok(body.includes('研发/演示模型参考，未经本厂回测'));
       assert.ok(/predicted_value/.test(body) && /ci_low/.test(body) && /ci_high/.test(body));
-      for (const v of [64.3125, 233.4375, 55.0625, 72.0625, 225.1875, 241.5625]) for (const f of decimalForms(v)) assert.ok(!body.includes(f), `先验原值「${f}」不得出现在正文`);
+      for (const v of [64.3125, 233.4375, 55.0625, 72.0625, 225.1875, 241.5625]) for (const f of decimalForms(v)) assert.ok(!body.includes(f), `先验原值「${f}」不得出现在正文；命中上下文：${body.slice(Math.max(0,body.indexOf(f)-45),body.indexOf(f)+f.length+45)}`);
       assert.ok(!body.includes('ZQ起始釜温'), '关联式名称里的起始级字段名必须被替换');
       assert.ok(/mechanism_verdicts/.test(body));
       assert.deepStrictEqual(require(dist('services', 'outbound', 'outbound-identity-projection')).scanOutboundIdentityLeaks(taskId, body), []);

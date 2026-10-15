@@ -1,7 +1,7 @@
 /** V6.5 S2 唯一种子生成入口。仅通过 Electron 运行：electron --no-sandbox dist/tools/seed-factory/cli.js */
 import * as path from 'path';
 import { app } from 'electron';
-import { initDatabase, closeDatabase } from '../../main/database';
+import { initDatabase, createSeedDeliveryDatabase, closeDatabase } from '../../main/database';
 import { seedFactoryService } from './service';
 import type { SeedFactoryOptions } from './types';
 
@@ -52,9 +52,9 @@ async function main(): Promise<void> {
   }
   await app.whenReady();
   process.env.COGNIG_SEED_FACTORY_AUDIT_TIMELINE = '1';
-  if (options.dbPath) initDatabase(options.dbPath);
-  else initDatabase();
   try {
+    if (options.dbPath) createSeedDeliveryDatabase(options.dbPath);
+    else initDatabase();
     const report = await seedFactoryService.generate(options);
     console.log(JSON.stringify({ gate: 'TC65-SEED-ENTRY', ...report }, null, 2));
     closeDatabase();

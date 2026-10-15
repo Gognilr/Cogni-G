@@ -21,7 +21,8 @@ async function test(name, run) {
   catch (error) { failed++; console.error('  ✗ ' + name + '\n    ' + (error && error.stack || error)); }
 }
 
-const provider = (id, extra) => Object.assign({ id, name: '模型' + id, model_name: 'm-' + id, enabled: true, is_default: false }, extra);
+// 正向默认选择使用可在线调用的 Provider；无凭据反例由 OBS-5 专项门覆盖。
+const provider = (id, extra) => Object.assign({ id, name: '模型' + id, model_name: 'm-' + id, provider_type: 'cloud', api_key_configured: true, enabled: true, is_default: false }, extra);
 
 function boot(providers, doc) {
   const calls = { update: [], submit: [] };

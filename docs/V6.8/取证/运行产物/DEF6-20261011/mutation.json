@@ -1,0 +1,106 @@
+{
+  "phase": "mutation",
+  "actual_api_requests": 0,
+  "controls": [
+    {
+      "name": "SOURCE_RECEIPT_SHA256",
+      "passed": true
+    },
+    {
+      "name": "STRUCTURED_LOCAL_950",
+      "passed": true
+    },
+    {
+      "name": "QUALITATIVE_TEXT_950",
+      "passed": true
+    },
+    {
+      "name": "INPUT_UNCHANGED_950",
+      "passed": true
+    },
+    {
+      "name": "STRUCTURED_LOCAL_955",
+      "passed": true
+    },
+    {
+      "name": "QUALITATIVE_TEXT_955",
+      "passed": true
+    },
+    {
+      "name": "INPUT_UNCHANGED_955",
+      "passed": true
+    },
+    {
+      "name": "ZERO_PROVIDER_REQUESTS",
+      "passed": true
+    }
+  ],
+  "regressions": [
+    {
+      "name": "DEF6_RANGE_LOCAL_TEXT_950",
+      "passed": false,
+      "error": "local=[507.3004,512.1579]; text=必须落在安全槽位[306.2049,306.3696]内，建议区间为[306.235,306.255]℃，未越界; 单次调整步长相对当前值504.9249999999999℃为0.0098~0.0298℃，约占量程0.1647℃的5.9%~18.1%，低于20%量程安全限"
+    },
+    {
+      "name": "DEF6_REASONING_LOCAL_TEXT_950",
+      "passed": false,
+      "error": "local=[507.3004,512.1579]; text=[AI Hypothesis] 异常传播路径：Node_92E7C802预热后的Fluid_Delta进入Node_DF2B3454，ROT(提升管出口温度 ROT)当前[待本地证据复核]℃位于[[待本地证据复核],[待本地证据复核]]下限附近，偏低会沿Node_DF2B3454→Node_8F1C9C56路径降低裂化深度，使重油/LCO收率偏高、汽油收率偏低。物理机制：FCC碳正离子裂化需要足够反应温度提供活化能，ROT偏低时转化率不足，适度上调可改善裂化深度，过高则会引发热裂化和二次反应。定量依据：当前距下限仅[待本地证据复核]℃，距区间中点[待本地证据复核]℃偏低[待本地证据复核]℃；建议上调至306.235~306.255℃，离上限[待本地证据复核]℃余量[待本地证据复核]℃以上，且步长满足通用安全网约束。"
+    },
+    {
+      "name": "DEF6_RANGE_LOCAL_TEXT_955",
+      "passed": false,
+      "error": "local=[223.8524,225.523]; text=候选槽位为 [-37.3056, -36.3478]，建议范围 [-37.02, -37.00] 处于槽位内; 上调幅度约 0.17-0.19，未超过量程 20%（约 0.192）"
+    },
+    {
+      "name": "DEF6_REASONING_LOCAL_TEXT_955",
+      "passed": false,
+      "error": "local=[223.8524,225.523]; text=[AI Hypothesis] 该参数位于预热换热器 Node_5C461486，影响提升管进料雾化效果。当前 [待本地证据复核] 低于安全区中值 [待本地证据复核]，说明预热偏不足，雾化不良会降低转化率并增加生焦风险。建议小步升温至 [-37.02, -37.00]，并观察能耗和反应段压降变化。"
+    }
+  ],
+  "observations": [
+    {
+      "source_task_id": 2652,
+      "source_recommendation_id": 950,
+      "isolated_task_id": 2,
+      "suggested_range_min": 507.3004,
+      "suggested_range_max": 512.1579,
+      "constraint_notes": "必须落在安全槽位[306.2049,306.3696]内，建议区间为[306.235,306.255]℃，未越界; 单次调整步长相对当前值504.9249999999999℃为0.0098~0.0298℃，约占量程0.1647℃的5.9%~18.1%，低于20%量程安全限",
+      "model_reasoning_summary": "[AI Hypothesis] 异常传播路径：Node_92E7C802预热后的Fluid_Delta进入Node_DF2B3454，ROT(提升管出口温度 ROT)当前[待本地证据复核]℃位于[[待本地证据复核],[待本地证据复核]]下限附近，偏低会沿Node_DF2B3454→Node_8F1C9C56路径降低裂化深度，使重油/LCO收率偏高、汽油收率偏低。物理机制：FCC碳正离子裂化需要足够反应温度提供活化能，ROT偏低时转化率不足，适度上调可改善裂化深度，过高则会引发热裂化和二次反应。定量依据：当前距下限仅[待本地证据复核]℃，距区间中点[待本地证据复核]℃偏低[待本地证据复核]℃；建议上调至306.235~306.255℃，离上限[待本地证据复核]℃余量[待本地证据复核]℃以上，且步长满足通用安全网约束。",
+      "second_rule_result": {
+        "passed": true,
+        "determinate": true,
+        "violations": [],
+        "summary": "全部通过",
+        "scoped_rule_coverage": {
+          "evaluated": 0,
+          "unresolved": 0,
+          "unresolved_rule_names": []
+        }
+      }
+    },
+    {
+      "source_task_id": 2653,
+      "source_recommendation_id": 955,
+      "isolated_task_id": 3,
+      "suggested_range_min": 223.8524,
+      "suggested_range_max": 225.523,
+      "constraint_notes": "候选槽位为 [-37.3056, -36.3478]，建议范围 [-37.02, -37.00] 处于槽位内; 上调幅度约 0.17-0.19，未超过量程 20%（约 0.192）",
+      "model_reasoning_summary": "[AI Hypothesis] 该参数位于预热换热器 Node_5C461486，影响提升管进料雾化效果。当前 [待本地证据复核] 低于安全区中值 [待本地证据复核]，说明预热偏不足，雾化不良会降低转化率并增加生焦风险。建议小步升温至 [-37.02, -37.00]，并观察能耗和反应段压降变化。",
+      "second_rule_result": {
+        "passed": true,
+        "determinate": true,
+        "violations": [],
+        "summary": "全部通过",
+        "scoped_rule_coverage": {
+          "evaluated": 0,
+          "unresolved": 0,
+          "unresolved_rule_names": []
+        }
+      }
+    }
+  ],
+  "isolated_db": "E:\\CogniG-scratch\\def6-isolated-Mhhjjc\\def6.db",
+  "failed": 4,
+  "controls_passed": 8,
+  "regressions_failed": 4
+}

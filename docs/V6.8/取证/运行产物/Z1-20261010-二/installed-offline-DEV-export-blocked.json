@@ -1,0 +1,11 @@
+{
+  "mode": "DEV",
+  "real_provider_calls": 0,
+  "synthetic_reply": true,
+  "no_cognig_environment": true,
+  "task_id": 2646,
+  "task_code": "AT-20261010-F22FCB73",
+  "product_toasts": [
+    "导出失败: 当前尚未导入有效的许可证，无法使用「CDP 离线数据包」。请到「系统设置 → 许可证」导入许可证后再使用。\n×"
+  ]
+}

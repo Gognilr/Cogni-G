@@ -1,0 +1,12 @@
+{
+  "at": "2026-10-11T21:08:06.1407548+09:00",
+  "stage": "installer_decompression",
+  "actual_format": "7z",
+  "helper_error": "useZip enabled while differentialPackage remained enabled",
+  "embedded_archive": "C:/Users/Administrator/AppData/Local/Temp/nsnBD7A.tmp/app-64.zip",
+  "key_fields_read": false,
+  "product_source_modified": false,
+  "windows_message": "Error opening ZIP file",
+  "status": "FAILED",
+  "magic": "37-7A-BC-AF-27-1C-00-04"
+}

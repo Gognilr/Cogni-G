@@ -1,0 +1,50 @@
+[
+  {
+    "name": "obs9",
+    "file": "src/renderer/pages/data-gateway/operator-import-panel.js",
+    "before_sha256": "eb110e8111f08990daf2eabe723db46a4cc0ce73ae7b0d148ae8566b720c95eb",
+    "after_sha256": "eb110e8111f08990daf2eabe723db46a4cc0ce73ae7b0d148ae8566b720c95eb",
+    "byte_equal": true,
+    "exit": 1
+  },
+  {
+    "name": "obs8",
+    "file": "dist/services/constraint-rule-scope-service.js",
+    "before_sha256": "a37f96645a48a591485d475e02d57390c2eb11b6dcf733f18bfcff48bb7c6c3a",
+    "after_sha256": "a37f96645a48a591485d475e02d57390c2eb11b6dcf733f18bfcff48bb7c6c3a",
+    "byte_equal": true,
+    "exit": 1
+  },
+  {
+    "name": "obs5",
+    "file": "src/renderer/pages/page-task-center.js",
+    "before_sha256": "580a46bed439374b01d024c412485d8d0dc42a4a834416d6bdc630ca2a520e72",
+    "after_sha256": "580a46bed439374b01d024c412485d8d0dc42a4a834416d6bdc630ca2a520e72",
+    "byte_equal": true,
+    "exit": 1
+  },
+  {
+    "name": "queue-audit",
+    "file": "dist/main/model-queue.js",
+    "before_sha256": "2a278233e02f4502080920aa52b342391b72e3e566ba91da18ceebe6c12fcbf8",
+    "after_sha256": "2a278233e02f4502080920aa52b342391b72e3e566ba91da18ceebe6c12fcbf8",
+    "byte_equal": true,
+    "exit": 1
+  },
+  {
+    "name": "obs6",
+    "file": "dist/services/ml-engine-status-service.js",
+    "before_sha256": "587c5dd73abdc2d2ec54c8ebff68daa0b4ba95ac51e464e58cbc8f7d1f7c0ad3",
+    "after_sha256": "587c5dd73abdc2d2ec54c8ebff68daa0b4ba95ac51e464e58cbc8f7d1f7c0ad3",
+    "byte_equal": true,
+    "exit": 1
+  },
+  {
+    "name": "graph2",
+    "file": "dist/services/external-model-call-service.js",
+    "before_sha256": "354810a10452852df81ad78165770d0d5049fe5a86c488c8ee02d665b2bf1b00",
+    "after_sha256": "354810a10452852df81ad78165770d0d5049fe5a86c488c8ee02d665b2bf1b00",
+    "byte_equal": true,
+    "exit": 1
+  }
+]

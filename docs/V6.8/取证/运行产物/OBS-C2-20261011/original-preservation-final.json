@@ -1,0 +1,32 @@
+{
+  "key_fields_read": false,
+  "original_database_opened": false,
+  "at": "2026-10-12T00:41:59.6985225+09:00",
+  "all_equal": true,
+  "items": [
+    {
+      "name": "chemical-decision.db",
+      "bytes": 221085696,
+      "sha256": "e750edf90f76970ba570d3b62f445885e24219f826e93691387e7be0e285fc8a",
+      "equal": true
+    },
+    {
+      "name": "chemical-decision.db-wal",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "equal": true
+    },
+    {
+      "name": "chemical-decision.db-shm",
+      "bytes": 32768,
+      "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb",
+      "equal": true
+    },
+    {
+      "name": "Local State",
+      "bytes": 490,
+      "sha256": "34f5c2fcfc1b7d41bb4962a1ae4a266ec83e5a49261ff5d71f135bf89ee455e1",
+      "equal": true
+    }
+  ]
+}

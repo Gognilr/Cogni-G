@@ -1,0 +1,4 @@
+{
+  "error": "Error: INSTALLED_CDP_EXPORT_MUST_EXIST: [\"导出失败: 没有启用的外发模型配置，无法构建与直连一致的离线包。请先在系统设置里启用一个模型。\\n×\"]",
+  "stack": "Error: INSTALLED_CDP_EXPORT_MUST_EXIST: [\"导出失败: 没有启用的外发模型配置，无法构建与直连一致的离线包。请先在系统设置里启用一个模型。\\n×\"]\n    at E:\\CogniG-scratch\\closure-20261010\\installed-offline.js:23:165"
+}

@@ -1,0 +1,51 @@
+{
+  "created_at": "2026-10-11T12:27:42.177Z",
+  "evidence_tier": "installed_application_actual_renderer_and_ipc",
+  "key_fields_read": false,
+  "real_api_requests": 0,
+  "scope": "independent_synthetic_copy",
+  "actual": {
+    "userData": "E:\\CogniG-scratch\\obs-c2-20261011\\C2-profile",
+    "packaged": true,
+    "appPath": "C:\\Users\\Administrator\\AppData\\Local\\Programs\\CogniG\\resources\\app.asar",
+    "forbiddenEnv": [],
+    "economics_normalized_by_app": "0"
+  },
+  "obs9_no_existing_tag_mapping": true,
+  "obs5": {
+    "missing_cloud_disabled": true,
+    "missing_cloud_unchecked": true,
+    "key_not_exposed": true
+  },
+  "obs6": {
+    "process_code": "fcc",
+    "counts": {
+      "paired_label_record_count": 0,
+      "paired_sample_count": 0,
+      "confirmed_production_batch_count": 0,
+      "import_data_group_count": 0
+    },
+    "visible": "本厂数据引擎\n引擎在后台用本厂真实数据自动训练、验证并上岗模型，这里只显示进展，不需要操作\n查看工艺 \n催化裂化 FCC 标准装置（预制模板）\n针状焦延迟焦化装置（出厂内置）\n催化裂化 FCC 标准装置（预制模板）\n未开始\n当前使用方式下，数据引擎不会自动运行\n已配对标签记录 0 条\n生产合格训练样本 0 条\n已确认生产批次 0 个\n导入数据分组 0 个\n能力进度 · 催化裂化 FCC 标准装置（预制模板）\n0 / 8\n项生产证据已就绪\n技术可运行 0 / 8",
+    "other_process": {
+      "code": "needle_coke",
+      "name": "针状焦延迟焦化装置（出厂内置）",
+      "visible": "本厂数据引擎\n引擎在后台用本厂真实数据自动训练、验证并上岗模型，这里只显示进展，不需要操作\n查看工艺 \n催化裂化 FCC 标准装置（预制模板）\n针状焦延迟焦化装置（出厂内置）\n针状焦延迟焦化装置（出厂内置）\n已上岗\n正式分析正在引用本厂模型 v65-seed-needle-coke-2.0.0，2026-10-10 02:50 起生效\n已配对标签记录 8325 条\n生产合格训练样本 0 条\n已确认生产批次 2188 个\n导入数据分组 0 个\n能力进度 · 针状焦延迟焦化装置（出厂内置）\n7 / 8\n项生产证据已就绪\n技术可运行 8 / 8"
+    }
+  },
+  "obs8": {
+    "scope_type": "metric",
+    "scope_code": "fcc_cat_to_oil",
+    "candidate_count": 29,
+    "foreign_candidates": 0,
+    "rule_saved": false
+  },
+  "obs9": {
+    "file": "E:\\CogniG-scratch\\obs-c2-20261011\\OBS-陌生列.csv",
+    "column": "XX-9999-OBS-C2-20261011",
+    "selected_candidate": "",
+    "mapping_confirmation_disabled": true,
+    "import_confirmed": false
+  },
+  "page_errors": [],
+  "status": "PASS"
+}

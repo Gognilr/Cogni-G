@@ -313,6 +313,10 @@ export class CdpExportService {
       evidence_refs: ctx.c5EvidenceRefs,
       canonical_hash: ctx.c5Context?.canonical_hash ?? null,
       decision_evidence: decisionEvidence,
+      process_binding: {
+        local_process_code: task.process_code,
+        exported_process_code: (projectedPayload.task as { process_code: string }).process_code,
+      },
     });
     return combined;
   }
@@ -346,6 +350,7 @@ export class CdpExportService {
       evidence_refs: unknown[];
       canonical_hash: string | null;
       decision_evidence: Record<string, unknown>;
+      process_binding: { local_process_code: string; exported_process_code: string };
     },
   ): void {
     const { getDatabase } = require('../main/database') as typeof import('../main/database');

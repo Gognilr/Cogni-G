@@ -1,0 +1,14 @@
+{
+  "entry": "开始菜单快捷方式→explorer.exe",
+  "window": {
+    "app": "process:C:\\Users\\Administrator\\AppData\\Local\\Programs\\CogniG\\CogniG.exe",
+    "id": 8004720,
+    "title": "工智策 · 首次启动"
+  },
+  "accessibility": {
+    "focused_element": "0 ダイアログ 工智策 · 首次启动 Secondary Actions: Raise",
+    "tree": "Window: \"工智策 · 首次启动\", App: CogniG.exe.\n\t0 ダイアログ 工智策 · 首次启动 Secondary Actions: Raise\n\t\t1 イメージ MainInstructionIcon ID: MainIcon\n\t\t2 テキスト 这台机器怎么用？ ID: MainInstruction\n\t\t3 テキスト 正式生产使用：装在真实产线上，用自己的数据。不会写入任何演示数据；分析结论按正式证据门校验。 演示 / 售前：用随软件出厂的虚构演示数据走通流程。所有演示数据都带「演示数据」角标，结论只作展示。 开发调试：允许演示与合成数据并存，用于验证软件本身；结论不作生产证据。 选定后由管理员在「系统设置」里仍可切换，但**已经写进库里的数据不会自动清除**，所以第一次就按这台机器的真实用途选。 ID: ContentText\n\t\t4 ボタン 正式生产使用 ID: CommandButton_100\n\t\t5 ボタン 演示 / 售前 ID: CommandButton_101\n\t\t6 ボタン 开发调试 ID: CommandButton_102\n\t\t7 ボタン 先退出，我再想想 ID: CommandButton_103\n\t\t8 タイトル バー (settable, string) Value: 工智策 · 首次启动\n\t\t\t9 メニュー バー システム ID: MenuBar\n\t\t\t\t10 メニュー項目 システム\n\t\t\t11 ボタン 閉じる\n\nThe focused UI element is 0 ダイアログ 工智策 · 首次启动 Secondary Actions: Raise."
+  },
+  "input": "PowerShell AppActivate + SendKeys Enter",
+  "choice": "PRODUCTION"
+}

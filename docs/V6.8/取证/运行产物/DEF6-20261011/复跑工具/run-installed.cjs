@@ -1,0 +1,15 @@
+const fs=require('fs'),assert=require('assert'),path=require('path'),{spawnSync}=require('child_process');
+const scratch='E:/CogniG-scratch/def6-20261011',out='E:/GitHub/Cogni-G/docs/V6.8/取证/运行产物/DEF6-20261011';
+const root='C:/Users/Administrator/AppData/Local/Programs/CogniG';
+const origin=JSON.parse(fs.readFileSync('C:/Users/Administrator/AppData/Roaming/工智策/.seed-db-origin.json','utf8'));
+assert.strictEqual(Math.floor(fs.statSync(root+'/resources/seed-db/chemical-decision.db').mtimeMs),origin.mainMtimeMs,'Installed corpus identity must match the preserved user origin before startup');
+const seedHash=require('crypto').createHash('sha256').update(fs.readFileSync(root+'/resources/seed-db/chemical-decision.db')).digest('hex');
+assert.strictEqual(seedHash,'ad4a7b56f946eaad36accdee368c51a1b99985134cc6432c4b44b70772fdf1ba');
+fs.writeFileSync(out+'/installed-corpus-identity.json',JSON.stringify({sha256:seedHash,main_mtime_ms:origin.mainMtimeMs,origin_file_modified:false,corpus_identity_matches:true,checked_before_startup:true},null,2));
+const r=spawnSync(process.execPath,[scratch+'/installed-def6.js','DEV'],{cwd:'E:/GitHub/Cogni-G',env:process.env,encoding:'utf8',windowsHide:true,timeout:600000});
+fs.writeFileSync(out+'/installed-def6-DEV.log',(r.stdout||'')+(r.stderr||''));fs.writeFileSync(out+'/installed-def6-DEV.exit',String(r.status)+'\n');
+if(r.error)throw r.error;if(r.status!==0)process.exit(r.status===null?2:r.status);
+const env={...process.env,ELECTRON_RUN_AS_NODE:'1'};
+const h=spawnSync('E:/GitHub/Cogni-G/node_modules/electron/dist/electron.exe',[scratch+'/history-fingerprint.cjs','after'],{env,cwd:'E:/GitHub/Cogni-G',encoding:'utf8',windowsHide:true,timeout:60000});
+fs.writeFileSync(out+'/history-after.log',(h.stdout||'')+(h.stderr||''));fs.writeFileSync(out+'/history-after.exit',String(h.status)+'\n');
+if(h.error)throw h.error;process.exitCode=h.status===null?2:h.status;

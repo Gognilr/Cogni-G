@@ -98,7 +98,7 @@ function makeApi(over = {}) {
       getReadiness: async () => ({ ok: true, data: READY }),
     },
     ml: { engineStatus: async () => ({ ok: true, data: ENGINE('single_user') }) },
-    dashboard: { getCapabilityProgress: async () => ({ ok: true, data: CAPS }) },
+    dashboard: { getCapabilityProgress: async (processCode) => ({ ok: true, data: { ...CAPS, process_code: processCode } }) },
   };
   const merged = { ...base };
   for (const k of Object.keys(over)) merged[k] = { ...(base[k] || {}), ...over[k] };
@@ -410,7 +410,8 @@ app.whenReady().then(async () => {
       assert.ok(!r.html.includes('<img') && r.html.includes('&lt;img'), '工艺名必须转义');
       const none = makeApi({ ml: { engineStatus: async () => ({ ok: false }) } });
       const r2 = await render({ api: none.api, operator: true });
-      assert.ok(!r2.html.includes('dashEngineCard'), '读不到状态源就不显示（不虚报）');
+      assert.ok(r2.html.includes('dashEngineCard') && r2.html.includes('暂无法读取'), '读不到状态保留工艺并明确未知');
+      assert.ok(!r2.html.includes('生产合格训练样本 0 条'), '未知状态不伪装成零');
       const model = plain(r.env.window.dashEngineCardModel(ENGINE('single_user')));
       assert.strictEqual(model.headline, '积累数据中');
     });

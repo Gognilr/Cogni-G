@@ -60,7 +60,7 @@ app.whenReady().then(async () => {
     });
     const cloudProvider = modelConfig.saveProvider({
       id: 'm5-cloud', name: 'M5 Cloud', provider_type: 'cloud', vendor: 'custom',
-      endpoint_url: 'https://example.invalid/v1/chat/completions', model_name: 'stub', enabled: true, timeout_ms: 1000,
+      endpoint_url: 'https://example.invalid/v1/chat/completions', api_key: 'synthetic-test-key', model_name: 'stub', enabled: true, timeout_ms: 1000,
     });
     svc.setConfig(modelConfig.buildProviderCallConfig(provider));
 

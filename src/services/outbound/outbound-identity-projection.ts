@@ -389,8 +389,15 @@ function buildInventory(taskId: number): IdentityInventory {
   const builder: InventoryBuilder = { db, add, rows };
 
   collectScope(builder, { taskId, task, processCode: task.process_code, includeGlobals: true });
-  // 放大推演任务：起始级的标识并入清单兜底（普通任务这里什么都不做）。
+  // 先登记起始级，保留与目标级碰撞时的原有优先级。
   collectScaleupSourceScope(builder, taskId);
+  // DEF-3：经验正文、历史驳回与相似案例里的来源任务也属于本地标识。
+  // 全库补齐清单，但不把已识别的目标级 / 起始级标识重分类成普通历史任务。
+  for (const historical of rows<ScopeTaskRow>('analysis_tasks',
+    'SELECT task_code,task_name,process_code,plant_code FROM analysis_tasks WHERE id != ?', taskId)) {
+    if (!byValue.has(normalized(historical.task_code))) add('task', historical.task_code, '历史任务编码');
+    if (!byValue.has(normalized(historical.task_name))) add('task', historical.task_name, '历史任务名称');
+  }
 
   const longest = (token: IdentityToken): number => Math.max(...token.surfaces.map(surface => surface.length));
   const tokens = [...byValue.values()].sort((a, b) => longest(b) - longest(a) || a.normalized.localeCompare(b.normalized));

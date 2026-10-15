@@ -1,0 +1,50 @@
+[
+  {
+    "sequence": 1,
+    "content_sha256": "5b6974c164898366346f4f483a5f74ee809e845c34b5831ce8fd7bdbb395669c",
+    "request_sha256": "semantic-sha256:v1:outbound.request:aa74dc4036b284003872bdeef54749936bbe8f9d3a68487459104e805109b8ab",
+    "sent_at": "2026-10-11T12:24:00.094Z",
+    "usage": [
+      {
+        "prompt_tokens": 18546,
+        "completion_tokens": 7616,
+        "total_tokens": 26162,
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 18290
+      }
+    ],
+    "provider_cost": null,
+    "http_status": 200,
+    "completion": {
+      "finish_reason": "stop",
+      "content_chars": 2570,
+      "reasoning_chars": 12278,
+      "content_file": "E:\\GitHub\\Cogni-G\\docs\\V6.8\\取证\\运行产物\\OBS-C2-20261011\\C2-retry-shape-response-1.txt"
+    },
+    "response_observation_finished": true
+  },
+  {
+    "sequence": 2,
+    "content_sha256": "fb250e29506399b04a2e8f17acfad5c274057dd0bdb054bafff153f0e1d91b00",
+    "request_sha256": "semantic-sha256:v1:outbound.request:9a9d3f2632c36aa747181b61810428c8656842b9d694cf38e9f202bf20bf6713",
+    "sent_at": "2026-10-11T12:25:16.375Z",
+    "usage": [
+      {
+        "prompt_tokens": 19272,
+        "completion_tokens": 11049,
+        "total_tokens": 30321,
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 19016
+      }
+    ],
+    "provider_cost": null,
+    "http_status": 200,
+    "completion": {
+      "finish_reason": "stop",
+      "content_chars": 10576,
+      "reasoning_chars": 18296,
+      "content_file": "E:\\GitHub\\Cogni-G\\docs\\V6.8\\取证\\运行产物\\OBS-C2-20261011\\C2-retry-shape-response-2.txt"
+    },
+    "response_observation_finished": true
+  }
+]

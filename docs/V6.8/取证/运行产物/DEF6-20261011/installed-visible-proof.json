@@ -1,0 +1,10 @@
+{
+  "task_id": 2654,
+  "constraint": "建议区间为[519.9994,520.0002]℃",
+  "risk": "步长[待本地证据复核]℃，占量程[待本地证据复核]%，[待本地证据复核][待本地证据复核]%安全限；合成回包，不执行设备操作",
+  "reasoning": "[SYNTHETIC-STUB] 建议上调至519.9994~520.0002℃，仅合成回归",
+  "page_errors": [],
+  "real_provider_calls": 0,
+  "readonly_view": true,
+  "reasoning_proof": "saved_record_verified; pending decision card shows range, constraints and risks"
+}

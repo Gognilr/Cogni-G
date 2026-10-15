@@ -1,0 +1,12 @@
+{
+  "mode": "PROD",
+  "real_provider_calls": 0,
+  "synthetic_reply": true,
+  "no_cognig_environment": true,
+  "task_id": 1,
+  "task_code": "AT-20261010-B73BA384",
+  "cdp_file": "E:\\GitHub\\Cogni-G\\docs\\V6.8\\取证\\运行产物\\Z1-20261010-二\\PROD-installed-r3-1791636522187.cdp",
+  "product_toasts": [
+    "导出失败: 没有启用的外发模型配置，无法构建与直连一致的离线包。请先在系统设置里启用一个模型。\n×"
+  ]
+}

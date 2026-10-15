@@ -1,0 +1,26 @@
+{
+  "created_at": "2026-10-11T04:44:39.319Z",
+  "label": "second",
+  "evidence_tier": "installed_application_real_provider_requests_in_isolated_synthetic_profile",
+  "synthetic_fcc_only": true,
+  "owner_budget": "不限制",
+  "key_fields_read": false,
+  "previews": [],
+  "actual_requests": [],
+  "task_id": 2656,
+  "actual": {
+    "userData": "E:\\CogniG-scratch\\remaining-20261011\\C2-profile",
+    "packaged": true,
+    "appPath": "C:\\Users\\Administrator\\AppData\\Local\\Programs\\CogniG\\resources\\app.asar",
+    "forbiddenEnv": [],
+    "economics_normalized_by_app": "0"
+  },
+  "readiness": {
+    "ready": false,
+    "missing": [
+      "至少一个字段勾选\"允许外发\""
+    ]
+  },
+  "status": "FAILED",
+  "error": "AssertionError [ERR_ASSERTION]: 必须通过实际产品就绪判定：[\"至少一个字段勾选\\\"允许外发\\\"\"]\n\nfalse !== true\n"
+}

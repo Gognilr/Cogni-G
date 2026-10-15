@@ -1,0 +1,8 @@
+{
+  "seed_sha256": "ad4a7b56f946eaad36accdee368c51a1b99985134cc6432c4b44b70772fdf1ba",
+  "main_mtime_ms": 1791640358000,
+  "same_corpus_bytes": true,
+  "user_origin_file_modified": false,
+  "user_database_modified": false,
+  "reason": "Repack the same validated T5 corpus without triggering corpus replacement"
+}

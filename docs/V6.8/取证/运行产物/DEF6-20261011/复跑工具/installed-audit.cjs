@@ -1,0 +1,11 @@
+const fs=require('fs'),assert=require('assert'),crypto=require('crypto');
+const root='E:/GitHub/Cogni-G',out=root+'/docs/V6.8/取证/运行产物/DEF6-20261011',Database=require(root+'/node_modules/better-sqlite3');
+const before=new Database('E:/CogniG-scratch/def6-20261011/userdata-before-install/chemical-decision.db',{readonly:true,fileMustExist:true});
+const after=new Database('C:/Users/Administrator/AppData/Roaming/工智策/chemical-decision.db',{readonly:true,fileMustExist:true});
+const original=before.prepare('SELECT id,prev_hash,entry_hash FROM audit_logs ORDER BY id').all(),max=original.at(-1).id;
+const retained=after.prepare('SELECT id,prev_hash,entry_hash FROM audit_logs WHERE id<=? ORDER BY id').all(max);assert.deepStrictEqual(retained,original,'Original audit chain entries must not be rewritten');
+const rows=after.prepare("SELECT * FROM audit_logs WHERE action_code='NARRATIVE_COORDINATE_REVIEW' AND action_target_type='analysis_task' AND action_target_id=2654 ORDER BY id").all();assert.strictEqual(rows.length,1);
+const r=rows[0],canonical=[r.prev_hash,String(r.id),r.action_code,r.action_target_type,String(r.action_target_id),r.action_target_uuid??'',r.operator_name,r.detail_json??'',r.created_at].join('|');assert.strictEqual(crypto.createHash('sha256').update(canonical).digest('hex'),r.entry_hash);
+const detail=JSON.parse(r.detail_json);assert.strictEqual(detail.fact_layer_write_allowed,false);assert.ok(detail.flags.some(f=>f.value==='0.0098'));
+const result={task_id:2654,original_audit_entries_preserved:original.length,old_chain_hashes_unchanged:true,new_review_entries:rows.length,new_entry_hash_verified:true,detail,key_fields_read:false,readonly:true};
+before.close();after.close();fs.writeFileSync(out+'/installed-narrative-audit.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));

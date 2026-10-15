@@ -8,9 +8,10 @@ import { externalModelCallService } from '../services/external-model-call-servic
 import { modelConfigService } from '../services/model-config-service';
 import { taskRepository } from '../repositories/task-repository';
 import { TaskStatus } from '../shared/enums/task';
+import { taskStateMachine } from '../services/task-state-machine';
 
 /**
- * #17 安全网：前端 callModel() 入队时已把任务预推进到 calling_model。若本次调用
+ * 安全网：主进程在开始处理前把入队任务推进到 calling_model。若本次调用
  * 未成功（金丝雀阻断/DP 预算/外发未确认/端点缺失等早退，或服务抛异常），而任务仍停在
  * calling_model，则任务会永久卡在「调用中」无法再操作。此处统一兜底回退到可恢复态
  * ANALYSIS_FAILED（与服务内失败兜底同口径）。正常失败路径已在服务内置为 ANALYSIS_FAILED，
@@ -21,7 +22,7 @@ function _ensureNotStuckCalling(taskId: number | undefined): void {
   try {
     const t = taskRepository.getTaskById(taskId);
     if (t && t.task_status === TaskStatus.CALLING_MODEL) {
-      taskRepository.updateTaskStatus(taskId, TaskStatus.ANALYSIS_FAILED);
+      taskStateMachine.finalizeModelCall(taskId, 'failed', _processing?.operatorName || '模型队列');
     }
   } catch { /* 兜底不抛 */ }
 }
@@ -66,6 +67,15 @@ export function mqEnqueue(
   if (_processing?.taskId === taskId || _queue.some(q => q.taskId === taskId)) {
     return { success: false, error: '该任务已在队列中，请勿重复提交' };
   }
+  // 在任何同步早退或异步调用开始之前，统一由主进程拥有入队状态。
+  try {
+    const task = taskRepository.getTaskById(taskId);
+    if (!task) return { success: false, error: '任务不存在' };
+    if (task.task_status !== TaskStatus.CALLING_MODEL) {
+      const moved = taskStateMachine.transition(taskId, TaskStatus.CALLING_MODEL, operatorName);
+      if (!moved) return { success: false, error: '任务无法开始分析' };
+    }
+  } catch (error) { return { success: false, error: String(error) }; }
   _queue.push({ taskId, operatorName, addedAt: new Date().toISOString(), providerIds });
   const position = _busy ? _queue.length : 0;
   _win?.webContents.send('model:queueUpdate', mqGetStatus());
@@ -94,6 +104,7 @@ async function _processNext(): Promise<void> {
       : await externalModelCallService.callExternalModel(
           _processing.taskId,
           _processing.operatorName,
+          _pids && _pids.length === 1 ? { forceProviderId: _pids[0] } : undefined,
         );
 
     // #17：非成功结果（含金丝雀 CANCELLED 等早退）若任务仍卡在 calling_model，统一回退

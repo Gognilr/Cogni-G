@@ -1,0 +1,10 @@
+{
+  "id": "online-rule-scope",
+  "file": "src/services/outbound/context-builders.ts",
+  "before_sha256": "3c425fb055fc58a813ce285e870a41d9102867074b248c085703f60cf2ccb3e4",
+  "exit": 1,
+  "named_failure": "HIST-RULE_SCOPE：在线知识上下文不得混入异工艺字段规则",
+  "red_at_named_assertion": true,
+  "restored_sha256": "3c425fb055fc58a813ce285e870a41d9102867074b248c085703f60cf2ccb3e4",
+  "restored_bytes_equal": true
+}

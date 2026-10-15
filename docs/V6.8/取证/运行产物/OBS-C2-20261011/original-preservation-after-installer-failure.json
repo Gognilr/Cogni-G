@@ -1,0 +1,26 @@
+{
+  "files": [
+    {
+      "sha256": "e750edf90f76970ba570d3b62f445885e24219f826e93691387e7be0e285fc8a",
+      "name": "chemical-decision.db",
+      "unchanged": true
+    },
+    {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "name": "chemical-decision.db-wal",
+      "unchanged": true
+    },
+    {
+      "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb",
+      "name": "chemical-decision.db-shm",
+      "unchanged": true
+    },
+    {
+      "sha256": "34f5c2fcfc1b7d41bb4962a1ae4a266ec83e5a49261ff5d71f135bf89ee455e1",
+      "name": "Local State",
+      "unchanged": true
+    }
+  ],
+  "at": "2026-10-11T21:10:28.7872071+09:00",
+  "key_fields_read": false
+}

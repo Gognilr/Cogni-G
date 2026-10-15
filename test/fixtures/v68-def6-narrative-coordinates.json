@@ -1,0 +1,65 @@
+{
+  "provenance": "Preserved installed synthetic-input results plus read-only numeric mapping metadata; protocol wrapper reconstructed, not raw HTTP response",
+  "source": "docs/V6.8/取证/运行产物/Z1-20261010-二/s19-installed-comparison.json",
+  "source_sha256": "dc74f86c7828207c60e46b1dc4ca24bab0b70f0797d1eeecc58584edf940f96f",
+  "cases": [
+    {
+      "task_id": 2652,
+      "recommendation_id": 950,
+      "mapping_id": 1389,
+      "strategy_type": "P2_AFFINE",
+      "params": {
+        "a": 0.004117316663155457,
+        "b": -1.5824778121250964,
+        "epsilon": 305.72876136521006
+      },
+      "sent": [
+        306.235,
+        306.255
+      ],
+      "recommendation": {
+        "id": 950,
+        "action_target_name": "提升管出口温度 ROT",
+        "action_target_code": "fcc_riser_outlet_temp",
+        "action_direction": "increase",
+        "suggested_range_min": 507.3004,
+        "suggested_range_max": 512.1579,
+        "unit": "℃",
+        "risk_level": "medium",
+        "risk_notes": "该参数为ROT核心控制参数，贴近下限运行会降低裂化深度，上调可提高转化率，但过高会增加干气/焦炭和热裂化风险; ROT严禁单次大幅阶跃，执行时应缓慢小步调整，并同步观察反应-再生热平衡与产品分布",
+        "constraint_notes": "必须落在安全槽位[306.2049,306.3696]内，建议区间为[306.235,306.255]℃，未越界; 单次调整步长相对当前值504.9249999999999℃为0.0098~0.0298℃，约占量程0.1647℃的5.9%~18.1%，低于20%量程安全限",
+        "model_reasoning_summary": "[AI Hypothesis] 异常传播路径：Node_92E7C802预热后的Fluid_Delta进入Node_DF2B3454，ROT(提升管出口温度 ROT)当前[待本地证据复核]℃位于[[待本地证据复核],[待本地证据复核]]下限附近，偏低会沿Node_DF2B3454→Node_8F1C9C56路径降低裂化深度，使重油/LCO收率偏高、汽油收率偏低。物理机制：FCC碳正离子裂化需要足够反应温度提供活化能，ROT偏低时转化率不足，适度上调可改善裂化深度，过高则会引发热裂化和二次反应。定量依据：当前距下限仅[待本地证据复核]℃，距区间中点[待本地证据复核]℃偏低[待本地证据复核]℃；建议上调至306.235~306.255℃，离上限[待本地证据复核]℃余量[待本地证据复核]℃以上，且步长满足通用安全网约束。",
+        "expert_decision_status": "pending"
+      }
+    },
+    {
+      "task_id": 2653,
+      "recommendation_id": 955,
+      "mapping_id": 1575,
+      "strategy_type": "P2_AFFINE",
+      "params": {
+        "a": 0.011971792071645953,
+        "b": -1.8982629019207826,
+        "epsilon": -37.801651501227774
+      },
+      "sent": [
+        -37.02,
+        -37
+      ],
+      "recommendation": {
+        "id": 955,
+        "action_target_name": "VGO 原料预热温度",
+        "action_target_code": "fcc_feed_preheat_temp",
+        "action_direction": "increase",
+        "suggested_range_min": 223.8524,
+        "suggested_range_max": 225.523,
+        "unit": "℃",
+        "risk_level": "medium",
+        "risk_notes": "预热温度若一次性过快上调，可能加剧换热器或进料喷嘴结焦; 过低雾化差、过高易结焦，需小步调整并连续观察反应压降和产品分布",
+        "constraint_notes": "候选槽位为 [-37.3056, -36.3478]，建议范围 [-37.02, -37.00] 处于槽位内; 上调幅度约 0.17-0.19，未超过量程 20%（约 0.192）",
+        "model_reasoning_summary": "[AI Hypothesis] 该参数位于预热换热器 Node_5C461486，影响提升管进料雾化效果。当前 [待本地证据复核] 低于安全区中值 [待本地证据复核]，说明预热偏不足，雾化不良会降低转化率并增加生焦风险。建议小步升温至 [-37.02, -37.00]，并观察能耗和反应段压降变化。",
+        "expert_decision_status": "pending"
+      }
+    }
+  ]
+}

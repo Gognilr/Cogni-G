@@ -161,8 +161,10 @@ export class DecryptionEngine {
     const targetNodeRestored = ctx.restore(payload.target_node);
 
     // 还原 target_metric（先查字段反查表，再透传）
-    const targetMetricRestored =
-      this.fieldReverseMap.get(payload.target_metric) ?? payload.target_metric;
+    const contextMetric = ctx.restoreField(payload.target_metric);
+    const targetMetricRestored = contextMetric !== payload.target_metric
+      ? contextMetric
+      : (this.fieldReverseMap.get(payload.target_metric) ?? payload.target_metric);
 
     // 还原 reasoning_chain（全文替换所有已知别名）
     const reasoningChainRestored = ctx.restoreText(payload.reasoning_chain);

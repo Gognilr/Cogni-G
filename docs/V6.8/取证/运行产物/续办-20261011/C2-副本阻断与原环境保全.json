@@ -1,0 +1,51 @@
+{
+  "created_at": "2026-10-11T04:51:37.362Z",
+  "status": "OBSERVED_BLOCKED",
+  "real_requests": 0,
+  "previews": 0,
+  "key_fields_read": false,
+  "original_files": [
+    {
+      "name": "chemical-decision.db",
+      "expected": "e750edf90f76970ba570d3b62f445885e24219f826e93691387e7be0e285fc8a",
+      "actual": "e750edf90f76970ba570d3b62f445885e24219f826e93691387e7be0e285fc8a"
+    },
+    {
+      "name": "chemical-decision.db-wal",
+      "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "actual": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "chemical-decision.db-shm",
+      "expected": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb",
+      "actual": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb"
+    },
+    {
+      "name": "Local State",
+      "expected": "34f5c2fcfc1b7d41bb4962a1ae4a266ec83e5a49261ff5d71f135bf89ee455e1",
+      "actual": "34f5c2fcfc1b7d41bb4962a1ae4a266ec83e5a49261ff5d71f135bf89ee455e1"
+    }
+  ],
+  "original_unchanged": true,
+  "actual": {
+    "userData": "E:\\CogniG-scratch\\remaining-20261011\\C2-profile",
+    "packaged": true,
+    "appPath": "C:\\Users\\Administrator\\AppData\\Local\\Programs\\CogniG\\resources\\app.asar",
+    "forbiddenEnv": [],
+    "economics_normalized_by_app": "0"
+  },
+  "task": {
+    "id": 2656,
+    "process_code": "fcc",
+    "task_status": "calling_model"
+  },
+  "external_audits": [],
+  "graph_block_audits": [
+    {
+      "id": 10054,
+      "action_code": "GRAPH_EMPTY_BLOCKED",
+      "detail_json": "{\"reason\":\"工艺图谱节点为空，分析已硬阻断\"}"
+    }
+  ],
+  "page_errors": []
+}

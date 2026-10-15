@@ -1,0 +1,10 @@
+{
+  "id": "def4-binding",
+  "file": "src/main/ipc/task.ts",
+  "before_sha256": "3c0c8691bf32c97a050995e46275ab383baa4e20c790e770930e96b3d676d669",
+  "exit": 1,
+  "named_failure": "OFFLINE_PROCESS_MISMATCH",
+  "red_at_named_assertion": true,
+  "restored_sha256": "3c0c8691bf32c97a050995e46275ab383baa4e20c790e770930e96b3d676d669",
+  "restored_bytes_equal": true
+}

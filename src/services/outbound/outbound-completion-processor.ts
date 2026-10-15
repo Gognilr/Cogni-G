@@ -9,7 +9,7 @@
  *   parseResponsePayload → C5 响应证据门 → LLM 输出策略 → 脱敏还原（内含第二道规则）
  *   → 硬违规过滤 → parseRecommendations
  *
- * ⚠ 不落库、不写决策快照、不改任务状态：那些是两条路各自的事
+ * ⚠ 不写业务事实、建议或决策快照、不改任务状态：那些是两条路各自的事
  * （直连要写审计与快照，离线导入要走它自己的状态机）。这里只负责"把文本变成候选建议"。
  */
 import { v2ProtocolAdapter, V2ResponsePayload } from '../v2-protocol-adapter';
@@ -20,6 +20,7 @@ import { validateC5StructuredResponse, type C5EvidenceReference } from './c5-out
 import { filterHardViolations } from './outbound-scrub';
 import { restoreOutboundIdentityPayload } from './outbound-identity-projection';
 import { restoreEchoedDesensitizedValues } from './outbound-value-echo-restore';
+import { restoreRecommendationNarrativeCoordinates } from './outbound-narrative-coordinates';
 
 export interface CompletionProcessBlocked {
   ok: false;
@@ -128,9 +129,22 @@ export function processOutboundCompletion(input: {
   }
 
   // ㉞：结构化数值已由管线还原；自由文本里模型原样引用的脱敏数值此时才换回真值（排在最后，不会被二次反变换）。
-  const finalPayload = restoreEchoedDesensitizedValues(taskId, (secondRuleResult as unknown as { passed: boolean }).passed
+  const filteredPayload = (secondRuleResult as unknown as { passed: boolean }).passed
     ? restoredResult.restored_json
-    : filterHardViolations(restoredResult.restored_json, secondRuleResult as unknown as { violations: Array<{ field_code: string; violation_level: string }> }));
+    : filterHardViolations(restoredResult.restored_json, secondRuleResult as unknown as { violations: Array<{ field_code: string; violation_level: string }> });
+  // DEF-6: original-value echoes outside recommendations retain their existing path.
+  // Recommendation text is field-scoped; global echoes must not alter another field's
+  // newly proposed endpoints before/after their verified coordinate association.
+  let finalPayload: Record<string, unknown>;
+  try {
+    const echoed = restoreEchoedDesensitizedValues(taskId, { ...filteredPayload, recommendations: [] });
+    finalPayload = restoreRecommendationNarrativeCoordinates(taskId,
+      responsePayload as unknown as Record<string, unknown>, { ...echoed, recommendations: filteredPayload.recommendations }, operatorName);
+  } catch (error) {
+    return { ok: false, reasonCode: 'NARRATIVE_COORDINATE_REVIEW_FAILED',
+      message: `建议说明的本地数值复核失败：${(error as Error).message}`,
+      missingEvidence: ['narrative_coordinate_review'], ruleStatus: 'failed' };
+  }
 
   const recommendations = v2ProtocolAdapter.parseRecommendations(finalPayload as unknown as V2ResponsePayload);
 

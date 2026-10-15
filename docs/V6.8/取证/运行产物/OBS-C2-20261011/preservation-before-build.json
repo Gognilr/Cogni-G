@@ -1,0 +1,31 @@
+{
+  "checked_at": "2026-10-11T18:58:30.0567089+09:00",
+  "backup_database_equal": true,
+  "important": [
+    {
+      "actual": "e750edf90f76970ba570d3b62f445885e24219f826e93691387e7be0e285fc8a",
+      "expected": "e750edf90f76970ba570d3b62f445885e24219f826e93691387e7be0e285fc8a",
+      "equal": true,
+      "name": "chemical-decision.db"
+    },
+    {
+      "actual": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "equal": true,
+      "name": "chemical-decision.db-wal"
+    },
+    {
+      "actual": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb",
+      "expected": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb",
+      "equal": true,
+      "name": "chemical-decision.db-shm"
+    },
+    {
+      "actual": "34f5c2fcfc1b7d41bb4962a1ae4a266ec83e5a49261ff5d71f135bf89ee455e1",
+      "expected": "34f5c2fcfc1b7d41bb4962a1ae4a266ec83e5a49261ff5d71f135bf89ee455e1",
+      "equal": true,
+      "name": "Local State"
+    }
+  ],
+  "key_fields_read": false
+}

@@ -1,0 +1,44 @@
+{
+  "created_at": "2026-10-11T12:23:25.009Z",
+  "scope": "仅独立副本新任务，沿用原FCC合成任务已有字段外发选择",
+  "key_fields_read": false,
+  "real_api_requests": 0,
+  "actual": {
+    "userData": "E:\\CogniG-scratch\\obs-c2-20261011\\C2-profile",
+    "packaged": true,
+    "appPath": "C:\\Users\\Administrator\\AppData\\Local\\Programs\\CogniG\\resources\\app.asar",
+    "forbiddenEnv": [],
+    "economics_normalized_by_app": "0"
+  },
+  "task_id": 2657,
+  "previously_allowed_fields": [
+    "fcc_cat_to_oil",
+    "fcc_riser_outlet_temp",
+    "fcc_rxn_temp",
+    "fcc_energy_electricity_amount",
+    "fcc_energy_fuel_gas_amount",
+    "fcc_energy_steam_amount",
+    "fcc_feed_preheat_temp",
+    "fcc_main_frac_top_temp",
+    "fcc_regen_dense_temp",
+    "fcc_stab_pressure"
+  ],
+  "selected_fields": [
+    "fcc_cat_to_oil",
+    "fcc_riser_outlet_temp",
+    "fcc_rxn_temp",
+    "fcc_energy_electricity_amount",
+    "fcc_energy_fuel_gas_amount",
+    "fcc_energy_steam_amount",
+    "fcc_feed_preheat_temp",
+    "fcc_main_frac_top_temp",
+    "fcc_regen_dense_temp",
+    "fcc_stab_pressure"
+  ],
+  "readiness": {
+    "ready": true,
+    "missing": []
+  },
+  "status": "PASS",
+  "page_errors": []
+}

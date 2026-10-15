@@ -1,0 +1,10 @@
+{
+  "id": "def3-lag",
+  "file": "src/services/task-context-builder.ts",
+  "before_sha256": "d32f186fce71e4a3196f50ab7d01e5917255733966fe13dd8be0914aa64a5116",
+  "exit": 1,
+  "named_failure": "HIST-LAG",
+  "red_at_named_assertion": true,
+  "restored_sha256": "d32f186fce71e4a3196f50ab7d01e5917255733966fe13dd8be0914aa64a5116",
+  "restored_bytes_equal": true
+}

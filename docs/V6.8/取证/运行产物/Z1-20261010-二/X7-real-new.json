@@ -1,0 +1,86 @@
+{
+ "generated_at": "2026-10-10T14:48:46.418Z",
+ "cdp_file": "E:\\GitHub\\Cogni-G\\docs\\V6.8\\取证\\运行产物\\Z1-20261010-二\\DEV-installed-r3-1791641294948.cdp",
+ "direct_file": "E:/GitHub/Cogni-G/docs/V6.8/取证/运行产物/Z1-20261010-二/real-new-preview-0.txt",
+ "identifiers_total": 5424,
+ "cdp_bytes": 73251,
+ "cdp_parse": {
+  "ok": true,
+  "top_keys": [
+   "header",
+   "task",
+   "request",
+   "assumptions",
+   "allowed_action_targets",
+   "__input_manifest_sha256"
+  ],
+  "task": {
+   "task_code": "TASK_ADB28076656DAFA4E1D1",
+   "task_type": "current_optimization",
+   "process_code": "PROC_0DFBFA57A6ECADFCCA94",
+   "confidentiality_level": "normal"
+  }
+ },
+ "fixed_domain_words": {
+  "criterion": "三个固定词仅在完整投影的随包领域背景及逐字等值固定规则描述内豁免；自由文字同词不豁免",
+  "direct_projection_key": "new",
+  "installed_fixture_equal": true,
+  "domain_sha256": "82d40411097e79474b523cb36a16564bee6541adc7e27dbdfe380687b2054ec7",
+  "cdp": [
+   {
+    "cat": "工段",
+    "value": "催化剂再生",
+    "kind": "名称"
+   },
+   {
+    "cat": "工段",
+    "value": "主分馏",
+    "kind": "名称"
+   },
+   {
+    "cat": "工段",
+    "value": "吸收稳定",
+    "kind": "名称"
+   }
+  ],
+  "direct": [
+   {
+    "cat": "工段",
+    "value": "催化剂再生",
+    "kind": "名称"
+   },
+   {
+    "cat": "工段",
+    "value": "主分馏",
+    "kind": "名称"
+   },
+   {
+    "cat": "工段",
+    "value": "吸收稳定",
+    "kind": "名称"
+   }
+  ]
+ },
+ "cdp": {
+  "hit_count": 0,
+  "by_category": {},
+  "hits": [],
+  "code_like_values_total": 28,
+  "code_like_not_F_alias": [
+   {
+    "path": "$.task.task_code",
+    "value": "TASK_ADB28076656DAFA4E1D1"
+   },
+   {
+    "path": "$.task.process_code",
+    "value": "PROC_0DFBFA57A6ECADFCCA94"
+   }
+  ],
+  "code_like_not_F_alias_count": 2
+ },
+ "direct": {
+  "hit_count": 0,
+  "by_category": {},
+  "hits": []
+ }
+}

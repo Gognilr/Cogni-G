@@ -1,0 +1,4 @@
+{
+  "error": "TimeoutError: page.waitForFunction: Timeout 90000ms exceeded.",
+  "stack": "page.waitForFunction: Timeout 90000ms exceeded.\n    at Object.login (E:\\CogniG-scratch\\closure-20261010\\installed-lib.js:25:13)\n    at async E:\\CogniG-scratch\\closure-20261010\\installed-offline.js:8:2"
+}

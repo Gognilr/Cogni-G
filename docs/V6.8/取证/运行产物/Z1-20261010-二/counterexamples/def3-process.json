@@ -1,0 +1,10 @@
+{
+  "id": "def3-process",
+  "file": "src/repositories/rule-repository.ts",
+  "before_sha256": "2045d54c8369c384be5704975ac02de0a31fef408d64ce41a736bd8249357d2b",
+  "exit": 1,
+  "named_failure": "HIST-PROCESS",
+  "red_at_named_assertion": true,
+  "restored_sha256": "2045d54c8369c384be5704975ac02de0a31fef408d64ce41a736bd8249357d2b",
+  "restored_bytes_equal": true
+}

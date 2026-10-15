@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "source": "offline_gateway",
+  "task_code": "TASK_BA780FC0A6B433153678",
+  "process_code": "PROC_879FCDEBD9125D99F45B",
+  "input_manifest_sha256": "bce722c99d975e9f9dbc32879abc20748746143353e283818559e191a7979300",
+  "generated_at": "2026-10-11T00:06:28.945Z",
+  "model_name": "SYNTHETIC-STUB",
+  "model_version": "installed-closure2",
+  "raw_completion": "{\"schema_version\":\"v2\",\"request_id\":\"installed-synthetic\",\"result_summary\":\"合成安装验证：保持参数，不宣称模型或现场效果\",\"recommendations\":[{\"recommendation_code\":\"installed-hold\",\"priority_level\":\"medium\",\"confidence_level\":\"low\",\"suggestion_five_part\":{\"goal\":{\"goal_type\":\"target_achievement\",\"goal_text\":\"安全保持\"},\"action\":{\"action_target_type\":\"process_metric\",\"action_target_code\":\"F_0DD9A35E51B7D4F7A1E1\",\"action_target_name\":\"F_0DD9A35E51B7D4F7A1E1\",\"action_direction\":\"hold\"},\"magnitude\":{\"suggested_range_min\":140.556097528,\"suggested_range_max\":140.55610247200002,\"unit\":\"℃\"},\"constraints_and_risks\":{\"constraint_notes\":[\"建议区间为[140.556097528,140.55610247200002]℃\"],\"risk_notes\":[\"步长0.0098℃，占量程5.9%，未超过20%安全限；合成回包，不执行设备操作\"],\"risk_level\":\"low\"},\"evidence\":{\"rules\":[],\"experiences\":[],\"cases\":[],\"model_reasoning_summary\":\"建议上调至140.556097528~140.55610247200002℃，仅合成回归\"}}}],\"predicted_results\":[],\"risk_analysis\":{\"overall_risk_level\":\"low\",\"risk_items\":[]},\"explanations\":{\"key_factors\":[],\"sensitivity_analysis\":\"\",\"model_reasoning_summary\":\"合成回归\"},\"target_node\":\"Node_6E905ACE\",\"target_metric\":\"F_0001\",\"action_type\":\"HOLD\",\"reasoning_chain\":\"合成拓扑取证：保持当前参数并沿工艺影响路径检查，不宣称真实模型效果\"}",
+  "finish_reason": "stop",
+  "usage": {
+    "total_tokens": 0
+  }
+}

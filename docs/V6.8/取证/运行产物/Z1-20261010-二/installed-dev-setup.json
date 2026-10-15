@@ -1,0 +1,13 @@
+{
+  "before": {
+    "runtime": {
+      "mode": "DEVELOPMENT"
+    },
+    "samples": 219001,
+    "tasks": 2644,
+    "experiences": 108
+  },
+  "fcc_installed": true,
+  "no_cognig_environment": true,
+  "page_errors": []
+}

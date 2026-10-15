@@ -1,0 +1,50 @@
+{
+  "mode": "DEV",
+  "real_provider_calls": 0,
+  "synthetic_reply": true,
+  "no_cognig_environment": true,
+  "task_recreated_via_product_clone": true,
+  "task_id": 2649,
+  "task_code": "AT-20261010-F8C89B68",
+  "cdp_file": "E:\\GitHub\\Cogni-G\\docs\\V6.8\\取证\\运行产物\\Z1-20261010-二\\DEV-installed-r3-1791641294948.cdp",
+  "product_toasts": [
+    ".cdp 文件已导出：E:\\GitHub\\Cogni-G\\docs\\V6.8\\取证\\运行产物\\Z1-20261010-二\\DEV-installed-r3-1791641294948.cdp\n×"
+  ],
+  "graph_mode": 1,
+  "exported_process": "PROC_0DFBFA57A6ECADFCCA94",
+  "cdpr_file": "E:\\GitHub\\Cogni-G\\docs\\V6.8\\取证\\运行产物\\Z1-20261010-二\\DEV-installed-r3-1791641294948.cdpr",
+  "import_result": {
+    "ok": true,
+    "rec_count": 2,
+    "file_count": 1,
+    "manifest_id": 3,
+    "evidence": {
+      "state": "offline_verified",
+      "source_mode": "offline_import",
+      "decision_allowed": true,
+      "reason_codes": [
+        "OFFLINE_HASH_VERIFIED",
+        "OFFLINE_RULES_PASSED"
+      ],
+      "decision_evidence": {
+        "state": "complete",
+        "source_mode": "offline_import",
+        "ml_status": "not_used",
+        "first_rule_status": "not_applicable",
+        "rule_status": "passed",
+        "missing_evidence": [],
+        "decision_allowed": true,
+        "reason_codes": [
+          "ML_NO_QUALIFIED_MODEL"
+        ]
+      },
+      "payload_sha256": [
+        "028dca2c920ca09354502dd92c0b5991f999931493b74936be8440e57f8a2112"
+      ]
+    }
+  },
+  "after": {
+    "task_status": "awaiting_expert_decision"
+  },
+  "page_errors": []
+}

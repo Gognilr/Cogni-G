@@ -245,7 +245,7 @@ async function main() {
       replace(llmGateway, 'buildStructuredPrompt', () => ({ graphMode: false, systemPrompt: '', userPrompt: '' }));
       const cloud = modelConfig.saveProvider({
         id: 's42-cloud', name: 'S42 Cloud', provider_type: 'cloud', vendor: 'custom',
-        endpoint_url: 'https://example.invalid/v1/chat/completions', model_name: 'stub', enabled: true, timeout_ms: 1000,
+        endpoint_url: 'https://example.invalid/v1/chat/completions', api_key: 'synthetic-test-key', model_name: 'stub', enabled: true, timeout_ms: 1000,
       });
       svc.setConfig(modelConfig.buildProviderCallConfig(cloud));
       db.prepare('UPDATE analysis_tasks SET outbound_permission=1 WHERE id=?').run(taskId);

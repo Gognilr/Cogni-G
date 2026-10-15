@@ -1,0 +1,29 @@
+{
+  "task_id": 2654,
+  "original_audit_entries_preserved": 10010,
+  "old_chain_hashes_unchanged": true,
+  "new_review_entries": 1,
+  "new_entry_hash_verified": true,
+  "detail": {
+    "fact_layer_write_allowed": false,
+    "flags": [
+      {
+        "path": "recommendations[0].suggestion_five_part.constraints_and_risks.risk_notes[0]",
+        "value": "0.0098",
+        "reason": "UNVERIFIED_NUMERIC_CLAIM"
+      },
+      {
+        "path": "recommendations[0].suggestion_five_part.constraints_and_risks.risk_notes[0]",
+        "value": "5.9",
+        "reason": "UNVERIFIED_NUMERIC_CLAIM"
+      },
+      {
+        "path": "recommendations[0].suggestion_five_part.constraints_and_risks.risk_notes[0]",
+        "value": "20",
+        "reason": "UNVERIFIED_NUMERIC_CLAIM"
+      }
+    ]
+  },
+  "key_fields_read": false,
+  "readonly": true
+}

@@ -1,0 +1,10 @@
+{
+  "id": "def4-graph-field",
+  "file": "src/services/decryption-engine.ts",
+  "before_sha256": "86fe261075a961a8901190a2a42ab5082fea8436c6dbba1397900e5b519390ad",
+  "exit": 1,
+  "named_failure": "F_0001",
+  "red_at_named_assertion": true,
+  "restored_sha256": "86fe261075a961a8901190a2a42ab5082fea8436c6dbba1397900e5b519390ad",
+  "restored_bytes_equal": true
+}

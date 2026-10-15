@@ -86,7 +86,7 @@ app.whenReady().then(async () => {
 
     const cloudProvider = modelConfig.saveProvider({
       id: 's6-cloud', name: 'S6 Cloud', provider_type: 'cloud', vendor: 'custom',
-      endpoint_url: 'https://example.invalid/v1/chat/completions', model_name: 'stub', enabled: true, timeout_ms: 1000,
+      endpoint_url: 'https://example.invalid/v1/chat/completions', api_key: 'synthetic-test-key', model_name: 'stub', enabled: true, timeout_ms: 1000,
       cost_per_kilo_token: 0.01,
     });
     routingRepo.setConfig({ policy: 'cloud_only', cloud_provider_id: cloudProvider.id, require_outbound_approval: true }, 'S6 Test Setup');

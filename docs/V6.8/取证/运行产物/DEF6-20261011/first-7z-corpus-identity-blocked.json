@@ -1,0 +1,8 @@
+{
+  "original_user_database_modified": false,
+  "expected_mtime_ms": 1791640358000,
+  "reason": "7z archive strips modification timestamps; use documented ZIP format without differential package",
+  "app_started": false,
+  "installed_mtime_ms": 1791676258000,
+  "status": "STOPPED_BEFORE_STARTUP"
+}

@@ -1,0 +1,96 @@
+{
+  "created_at": "2026-10-11T12:13:53.501Z",
+  "synthetic_fcc_only": true,
+  "key_fields_read": false,
+  "real_api_requests": 0,
+  "actual": {
+    "userData": "E:\\CogniG-scratch\\obs-c2-20261011\\C2-profile",
+    "packaged": true,
+    "appPath": "C:\\Users\\Administrator\\AppData\\Local\\Programs\\CogniG\\resources\\app.asar",
+    "forbiddenEnv": [],
+    "economics_normalized_by_app": "0"
+  },
+  "routing_before": {
+    "call_mode": "single",
+    "tool_loop_enabled": false,
+    "policy": "cloud_only"
+  },
+  "fcc_nodes_before": 13,
+  "other_nodes_before": 18,
+  "deleted_nodes": [],
+  "routing_after": {
+    "call_mode": "two_stage",
+    "tool_loop_enabled": false,
+    "policy": "cloud_only"
+  },
+  "numeric_input_counts": {
+    "raw_material_metrics": {
+      "source_graph_task": 7,
+      "new_six_layer_task": 7
+    },
+    "process_metric_values": {
+      "source_graph_task": 10,
+      "new_six_layer_task": 10
+    },
+    "stage_result_values": {
+      "source_graph_task": 3,
+      "new_six_layer_task": 3
+    },
+    "product_result_values": {
+      "source_graph_task": 9,
+      "new_six_layer_task": 9
+    }
+  },
+  "task_id": 2656,
+  "source_task_id": 2652,
+  "import_receipt": {
+    "batch_id": 2196,
+    "file_name": "FCC-历史数据-批次1-低苛刻度.csv",
+    "status": "imported"
+  },
+  "field_scopes": [
+    {
+      "field_code": "fcc_cat_to_oil",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_riser_outlet_temp",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_rxn_temp",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_energy_electricity_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_energy_fuel_gas_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_energy_steam_amount",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_feed_preheat_temp",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_main_frac_top_temp",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_regen_dense_temp",
+      "process_code": "fcc"
+    },
+    {
+      "field_code": "fcc_stab_pressure",
+      "process_code": "fcc"
+    }
+  ],
+  "input_contract": "同一已核验FCC合成文件回执经产品普通六层装配；图谱与普通模式字段全集不同，未宣称同题字段全集相等",
+  "status": "PREPARED",
+  "page_errors": []
+}

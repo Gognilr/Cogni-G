@@ -67,10 +67,22 @@ export function buildKnowledgeContext(
       const areaCodes = new Set((taskDetail?.device_areas || []).map((a: { area_code: string }) => a.area_code));
       const stageCodes = new Set((taskDetail?.process_stages || []).map((s: { stage_code: string }) => s.stage_code));
       const unitCodes = new Set((taskDetail?.process_units || []).map((u: { unit_code: string }) => u.unit_code));
-      const fieldCodes = new Set((taskDetail?.process_metric_values || []).map((m: { field_code: string }) => m.field_code));
+      const fieldCodes = new Set([
+        ...(taskDetail?.raw_material_metrics || []).map(m => m.field_code),
+        ...(taskDetail?.process_metric_values || []).map(m => m.field_code),
+        ...(taskDetail?.stage_result_values || []).map(m => m.result_code),
+        ...(taskDetail?.product_result_values || []).map(m => m.field_code),
+      ]);
 
-      const allRules: Array<Record<string, unknown>> = ruleRepository.listConstraintRules({ enabled: true });
-      const allExps: Array<Record<string, unknown>> = ruleRepository.listExpertExperiences({ enabled: true });
+      // 与提示词知识段的既有 P2-A 口径一致：平台安全网保留，其余仅取任务实际作用域。
+      // 单靠相关性排序会把另一工艺的字段规则塞进在线请求，引发策略未覆盖阻断。
+      const allRules: Array<Record<string, unknown>> = ruleRepository.listConstraintRules({ enabled: true })
+        .filter((r: Record<string, unknown>) => {
+          const scope = String(r['target_scope_code'] || '');
+          return r['target_scope_type'] === 'global' || scope === '*'
+            || areaCodes.has(scope) || stageCodes.has(scope) || unitCodes.has(scope) || fieldCodes.has(scope);
+        });
+      const allExps: Array<Record<string, unknown>> = ruleRepository.listExpertExperiences({ enabled: true, process_code: task.process_code ?? null });
 
       // 规则：优先命中当前任务字段的规则
       const priorityScore: Record<string, number> = { high: 10, medium: 5, low: 1 };

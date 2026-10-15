@@ -1,0 +1,35 @@
+{
+  "created_at": "2026-10-11T04:35:47.525Z",
+  "status": "PASS",
+  "original": "C:/Users/Administrator/AppData/Roaming/工智策",
+  "target": "E:\\CogniG-scratch\\remaining-20261011\\C2-profile",
+  "cold_copy": true,
+  "files": 71,
+  "bytes": 1686816860,
+  "important": [
+    {
+      "name": "chemical-decision.db",
+      "bytes": 221085696,
+      "sha256": "e750edf90f76970ba570d3b62f445885e24219f826e93691387e7be0e285fc8a"
+    },
+    {
+      "name": "chemical-decision.db-wal",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "chemical-decision.db-shm",
+      "bytes": 32768,
+      "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb"
+    },
+    {
+      "name": "Local State",
+      "bytes": 490,
+      "sha256": "34f5c2fcfc1b7d41bb4962a1ae4a266ec83e5a49261ff5d71f135bf89ee455e1"
+    }
+  ],
+  "original_unchanged": true,
+  "opaque_copy_only": true,
+  "key_fields_read": false,
+  "real_api_requests": 0
+}

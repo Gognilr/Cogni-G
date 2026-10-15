@@ -1,0 +1,7 @@
+M1_def4 exit=1 changed=yes restored=yes 
+M2_def5 exit=1 changed=yes restored=yes 
+M3_def3 exit=1 changed=yes restored=yes 
+M4_def6 exit=1 changed=yes restored=yes 
+M5a_service changed=yes tsc=2 exit=1 exit--sandbox=1 restored=yes 
+M5b_ipc changed=yes tsc=2 exit=1 exit--sandbox=1 restored=yes 
+M5c_renderer exit=1 restored=yes（OBS5L-UI 三条转红）

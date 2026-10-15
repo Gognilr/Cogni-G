@@ -171,7 +171,8 @@ app.whenReady().then(async () => {
       const m = model({ ...s, paired_sample_count: 12, paired_batch_count: 3 });
       assert.strictEqual(m.headline, '积累数据中');
       assert.ok(m.lines.some(l => l.includes('已有 12 / 30 条可配对样本')), text(m));
-      assert.ok(m.lines.some(l => l.includes('已配对样本 12 条') && l.includes('覆盖 3 个批次')), text(m));
+      assert.ok(m.lines.some(l => l.includes('生产合格训练样本 12 条')), text(m));
+      assert.ok(m.lines.some(l => l.includes('已确认生产批次 0 个')), '没有生产批次时不得把夹具中覆盖批次数冒充总数');
       assert.ok(m.lines.some(l => /^上一轮：正常完成/.test(l)), text(m));
       const other = model({ ...s, progress: { current: 29, required: 30 } });
       assert.ok(other.lines.some(l => l.includes('已有 29 / 30 条')), '数字必须跟状态源走，不是写死');
@@ -224,7 +225,9 @@ app.whenReady().then(async () => {
       const entries = ALL.map(pc => ({ process_code: pc, process_name: '催化裂化装置', data: plain(status.getStatus(pc, enabledOpts)) }));
       const html = cardHtml(entries);
       assert.ok(html.includes('id="dashEngineCard"'));
-      assert.ok(!/<button|<input|<select|<a\s|data-act|onclick|href=/i.test(html), '引擎卡必须只读：无按钮 / 链接 / 委托动作');
+      assert.ok(!/<button|<input|<a\s|data-act=|onclick|href=/i.test(html), '引擎卡不提供写入动作');
+      assert.strictEqual((html.match(/<select/g)||[]).length,1,'多工艺只有一个只读展示选择器');
+      assert.match(html,/data-on-change="dash\.selectEngineProcess"/);
       const visible = html.replace(/<[^>]+>/g, ' ');
       assert.ok(!INTERNAL_ID.test(visible), `卡片露出了内部标识：${(visible.match(INTERNAL_ID) || [])[0]}`);
       assert.ok(html.includes('催化裂化装置'), '工艺用中文名，不用编码');
@@ -388,7 +391,8 @@ app.whenReady().then(async () => {
       const html = cardHtml([{ process_code: 'a', process_name: '甲', data: ctrl }, { process_code: 'b', process_name: '乙', data: plain(status.getStatus('gate_active', { engineEnabled: false, securityProfile: 'controlled' })) }]);
       assert.strictEqual((html.match(/<button/g) || []).length, 1, '受控档整张卡只有一个按钮');
       assert.ok(/<button[^>]*data-act="dash\.openModelGovernance"/.test(html) && html.includes('打开模型治理'));
-      assert.ok(!/<input|<select|<a\s|href=/i.test(html));
+      assert.ok(!/<input|<a\s|href=/i.test(html));
+      assert.strictEqual((html.match(/<select/g)||[]).length,1,'受控档多工艺同样仅允许展示选择');
       const activeCtrl = model(plain(status.getStatus('gate_active', { engineEnabled: false, securityProfile: 'controlled' })));
       assert.ok(activeCtrl.lines.some(l => /受控档不自动训练/.test(l)), '受控档已上岗的卡也要说明人工治理');
       const single = cardHtml([{ process_code: 'a', process_name: '甲', data: plain(status.getStatus('gate_none', enabledOpts)) }]);
@@ -445,7 +449,8 @@ app.whenReady().then(async () => {
         window: { api: api2 },
       });
       await d2.context._loadDashboard();
-      assert.ok(!emptyBody.innerHTML.includes('dashEngineCard'), '读不到状态源就不显示（不虚报）');
+      assert.ok(emptyBody.innerHTML.includes('dashEngineCard') && emptyBody.innerHTML.includes('暂无法读取'), '读不到状态仍显示工艺和未知状态');
+      assert.ok(!emptyBody.innerHTML.includes('生产合格训练样本 0 条'), '未知状态不伪装成零');
     });
 
     // ⑧ 单机档隐藏职责授权 ───────────────────────────────────────────────────

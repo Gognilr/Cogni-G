@@ -1,0 +1,15 @@
+const fs=require('fs');
+const path=require('path');
+const {spawnSync}=require('child_process');
+const root='E:/GitHub/Cogni-G';
+const evidence=path.join(root,'docs/V6.8/取证/运行产物/DEF6-20261011');
+const env={...process.env,DEF6_RECEIPT_DIR:evidence,DEF6_RECEIPT_NAME:'current'};
+delete env.ELECTRON_RUN_AS_NODE;
+for(const key of Object.keys(env)) if(key.startsWith('COGNIG_')) delete env[key];
+const run=spawnSync(path.join(root,'node_modules/electron/dist/electron.exe'),['--no-sandbox','test/v68-def6-narrative-coordinates.js'],{cwd:root,env,encoding:'utf8',windowsHide:true,timeout:60000});
+fs.writeFileSync(path.join(evidence,'current.log'),(run.stdout||'')+(run.stderr||''));
+fs.writeFileSync(path.join(evidence,'current.exit'),String(run.status)+'\n');
+console.log((run.stdout||'')+(run.stderr||''));
+console.log('CHILD_EXIT='+run.status);
+if(run.error) throw run.error;
+process.exitCode=run.status === null ? 2 : run.status;

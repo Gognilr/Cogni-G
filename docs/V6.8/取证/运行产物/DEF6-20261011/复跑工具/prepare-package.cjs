@@ -1,0 +1,14 @@
+const fs=require('fs'),path=require('path'),crypto=require('crypto'),assert=require('assert');
+const root='E:/GitHub/Cogni-G',out=root+'/docs/V6.8/取证/运行产物/DEF6-20261011';
+const source='E:/CogniG-scratch/seed-delivery-20261010-closure2/chemical-decision.db',target='E:/CogniG-scratch/fieldtest-seed-20261011-def6';
+const hash=f=>crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+for(const gate of ['verify','test-ui'])assert.strictEqual(fs.readFileSync(out+'/'+gate+'.exit','utf8').trim(),'0',gate);
+assert.strictEqual(hash(source),'ad4a7b56f946eaad36accdee368c51a1b99985134cc6432c4b44b70772fdf1ba');
+if(fs.existsSync(target))throw Error('Seed staging must be new');fs.mkdirSync(target);fs.copyFileSync(source,target+'/chemical-decision.db');
+const stat=fs.statSync(source);fs.utimesSync(target+'/chemical-decision.db',stat.atime,stat.mtime);
+const old=root+'/release/工智策 Setup 1.1.5.exe',backup='E:/CogniG-scratch/def6-20261011/prior-closure4-installer.exe';
+fs.copyFileSync(old,backup,fs.constants.COPYFILE_EXCL);
+fs.writeFileSync(out+'/prior-installer.json',JSON.stringify({source:old,preserved:backup,sha256:hash(backup),bytes:fs.statSync(backup).size},null,2));
+fs.copyFileSync(root+'/docs/V6.8/取证/运行产物/Z1-20261010-二/seed-validation.json',out+'/seed-validation.json');
+fs.writeFileSync(out+'/package-seed.json',JSON.stringify({source,target,sha256:hash(source),reused_verified_regenerated_corpus:true,reason:'DEF6 changes completion processing only; retain already regenerated T5 corpus and its audit chain',regenerated_in_prior_round:true,audit_rewritten:false,real_provider_calls:0},null,2));
+console.log('Prior installer preserved; verified regenerated corpus staged unchanged');

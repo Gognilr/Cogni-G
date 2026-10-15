@@ -1,0 +1,27 @@
+{
+  "runtime": {
+    "mode": "PRODUCTION"
+  },
+  "windows": 2,
+  "pairings": 360,
+  "production_batches": 0,
+  "registry_count": 0,
+  "origins": [
+    {
+      "origin": "IMPORTED",
+      "n": 7376
+    }
+  ],
+  "runs": [
+    {
+      "stage": "REGISTER",
+      "status": "FAILED",
+      "reason_code": "ML_ENGINE_REGISTER_BLOCKED"
+    },
+    {
+      "stage": "TRAIN",
+      "status": "FAILED",
+      "reason_code": "ML_ENGINE_TRAINING_BLOCKED"
+    }
+  ]
+}

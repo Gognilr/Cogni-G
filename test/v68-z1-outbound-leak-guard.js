@@ -355,7 +355,9 @@ app.whenReady().then(() => {
       assert(out.risk_notes.includes('ROT 505.2'), '原值直传不参与');
       assert.strictEqual(out.value, 114.8746, '结构化数值由管线还原负责，本步只动字符串');
       const proc = fs.readFileSync(path.join(root, 'src', 'services', 'outbound', 'outbound-completion-processor.ts'), 'utf8');
-      assert(/const finalPayload = restoreEchoedDesensitizedValues\(taskId,/.test(proc), '回包处理没有接上回显值还原（放在管线还原之后）');
+      assert(/restoreEchoedDesensitizedValues\(taskId, \{ \.\.\.filteredPayload, recommendations: \[\] \}\)/.test(proc), '建议外的精确回显必须保留，且不得跨字段改写建议端点');
+      assert(/finalPayload = restoreRecommendationNarrativeCoordinates\(taskId,/.test(proc), '建议说明须接入本条字段的坐标整理');
+      assert(proc.indexOf('const filteredPayload') > proc.indexOf('const secondRuleResult') && proc.indexOf('finalPayload = restoreRecommendationNarrativeCoordinates') > proc.indexOf('filterHardViolations(restoredResult'), '说明整理必须位于还原与硬违规过滤之后');
     });
 
     test('㉟ 决策卡「数据等级」：按字段取本任务输入格血缘的最差等级，没有等级的字段不出现', () => {

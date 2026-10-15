@@ -81,7 +81,7 @@ async function main() {
 
     const cloud = modelConfig.saveProvider({
       id: 's42e-cloud', name: 'S42E Cloud', provider_type: 'cloud', vendor: 'custom',
-      endpoint_url: 'https://example.invalid/v1/chat/completions', model_name: 'stub', enabled: true, timeout_ms: 1000,
+      endpoint_url: 'https://example.invalid/v1/chat/completions', api_key: 'synthetic-test-key', model_name: 'stub', enabled: true, timeout_ms: 1000,
     });
 
     // 桩回包：按「真正发出去的出境代号」与该任务已写下的仿射映射，把真实空间的区间换成模型会给出的脱敏空间区间

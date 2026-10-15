@@ -1,0 +1,137 @@
+{
+  "synthetic_only": true,
+  "no_equipment_execution": true,
+  "key_fields_read": false,
+  "task_id": 2652,
+  "before": [
+    {
+      "id": 950,
+      "action_target_code": "fcc_riser_outlet_temp",
+      "expert_decision_status": "pending"
+    },
+    {
+      "id": 951,
+      "action_target_code": "fcc_regen_dense_temp",
+      "expert_decision_status": "pending"
+    },
+    {
+      "id": 952,
+      "action_target_code": "fcc_feed_preheat_temp",
+      "expert_decision_status": "pending"
+    },
+    {
+      "id": 953,
+      "action_target_code": "fcc_main_frac_top_temp",
+      "expert_decision_status": "pending"
+    }
+  ],
+  "decisions": [
+    {
+      "id": 950,
+      "expert_decision_status": "rejected",
+      "rejection_tags_json": "[{\"id\":\"other.experience\"}]"
+    },
+    {
+      "id": 951,
+      "expert_decision_status": "rejected",
+      "rejection_tags_json": "[{\"id\":\"other.experience\"}]"
+    },
+    {
+      "id": 952,
+      "expert_decision_status": "rejected",
+      "rejection_tags_json": "[{\"id\":\"other.experience\"}]"
+    },
+    {
+      "id": 953,
+      "expert_decision_status": "rejected",
+      "rejection_tags_json": "[{\"id\":\"other.experience\"}]"
+    }
+  ],
+  "drafts": {
+    "ok": true,
+    "data": {
+      "count": 4,
+      "items": [
+        {
+          "experience_code": "EXP-NEG-20261010-74F9D422-REC-002",
+          "experience_title": "禁忌·提高催化剂再生完全程度，降低再生剂残炭，恢复催化剂活性",
+          "experience_type": "abnormal",
+          "recommended_action": "针对「提高催化剂再生完全程度，降低再生剂残炭，恢复催化剂活性」，勿照搬此类 AI 建议（详见禁止动作），需结合专家判断",
+          "forbidden_action": "increase 再生器密相温度（建议范围 692.9211 ~ 696.2385 ℃）——经专家驳回",
+          "success_signal": null,
+          "risk_signal": "合成测试，不代表现场专家验收。",
+          "experience_body": "目标: 提高催化剂再生完全程度，降低再生剂残炭，恢复催化剂活性\n动作: increase 再生器密相温度 (fcc_regen_dense_temp)\n建议范围: 692.9211 ~ 696.2385 ℃\n决策状态: rejected\n来源任务: AT-20261010-74F9D422 - FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)\n驳回原因: 未标注\n专家备注: 无\n执行偏差: 合成测试，不代表现场专家验收。",
+          "source_task_id": 2652,
+          "polarity": "negative",
+          "draft_id": 4,
+          "basis_text": "任务「FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)」：专家驳回了建议；由本地规则整理，未调用大模型",
+          "status": "pending",
+          "generated_at": "2026-10-10T14:43:20.528Z",
+          "source_task_name": "FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)"
+        },
+        {
+          "experience_code": "EXP-NEG-20261010-74F9D422-REC-001",
+          "experience_title": "禁忌·提高催化裂化转化率与汽油选择性，改善产品分布",
+          "experience_type": "abnormal",
+          "recommended_action": "针对「提高催化裂化转化率与汽油选择性，改善产品分布」，勿照搬此类 AI 建议（详见禁止动作），需结合专家判断",
+          "forbidden_action": "increase 提升管出口温度 ROT（建议范围 507.3004 ~ 512.1579 ℃）——经专家驳回",
+          "success_signal": null,
+          "risk_signal": "合成测试，不代表现场专家验收。",
+          "experience_body": "目标: 提高催化裂化转化率与汽油选择性，改善产品分布\n动作: increase 提升管出口温度 ROT (fcc_riser_outlet_temp)\n建议范围: 507.3004 ~ 512.1579 ℃\n决策状态: rejected\n来源任务: AT-20261010-74F9D422 - FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)\n驳回原因: 未标注\n专家备注: 无\n执行偏差: 合成测试，不代表现场专家验收。",
+          "source_task_id": 2652,
+          "polarity": "negative",
+          "draft_id": 3,
+          "basis_text": "任务「FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)」：专家驳回了建议；由本地规则整理，未调用大模型",
+          "status": "pending",
+          "generated_at": "2026-10-10T14:43:20.528Z",
+          "source_task_name": "FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)"
+        },
+        {
+          "experience_code": "EXP-NEG-20261010-74F9D422-REC-004",
+          "experience_title": "禁忌·在汽油干点不超标前提下提高汽油收率",
+          "experience_type": "abnormal",
+          "recommended_action": "针对「在汽油干点不超标前提下提高汽油收率」，勿照搬此类 AI 建议（详见禁止动作），需结合专家判断",
+          "forbidden_action": "increase 主分馏塔顶温度（建议范围 107.5542 ~ 112.6038 ℃）——经专家驳回",
+          "success_signal": null,
+          "risk_signal": "合成测试，不代表现场专家验收。",
+          "experience_body": "目标: 在汽油干点不超标前提下提高汽油收率\n动作: increase 主分馏塔顶温度 (fcc_main_frac_top_temp)\n建议范围: 107.5542 ~ 112.6038 ℃\n决策状态: rejected\n来源任务: AT-20261010-74F9D422 - FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)\n驳回原因: 未标注\n专家备注: 无\n执行偏差: 合成测试，不代表现场专家验收。",
+          "source_task_id": 2652,
+          "polarity": "negative",
+          "draft_id": 2,
+          "basis_text": "任务「FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)」：专家驳回了建议；由本地规则整理，未调用大模型",
+          "status": "pending",
+          "generated_at": "2026-10-10T14:43:20.528Z",
+          "source_task_name": "FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)"
+        },
+        {
+          "experience_code": "EXP-NEG-20261010-74F9D422-REC-003",
+          "experience_title": "禁忌·改善进料雾化与气化效果，降低提升管热负荷，提升剂油接触效",
+          "experience_type": "abnormal",
+          "recommended_action": "针对「改善进料雾化与气化效果，降低提升管热负荷，提升剂油接触效」，勿照搬此类 AI 建议（详见禁止动作），需结合专家判断",
+          "forbidden_action": "increase VGO 原料预热温度（建议范围 217.218 ~ 225.2949 ℃）——经专家驳回",
+          "success_signal": null,
+          "risk_signal": "合成测试，不代表现场专家验收。",
+          "experience_body": "目标: 改善进料雾化与气化效果，降低提升管热负荷，提升剂油接触效率\n动作: increase VGO 原料预热温度 (fcc_feed_preheat_temp)\n建议范围: 217.218 ~ 225.2949 ℃\n决策状态: rejected\n来源任务: AT-20261010-74F9D422 - FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)\n驳回原因: 未标注\n专家备注: 无\n执行偏差: 合成测试，不代表现场专家验收。",
+          "source_task_id": 2652,
+          "polarity": "negative",
+          "draft_id": 1,
+          "basis_text": "任务「FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)」：专家驳回了建议；由本地规则整理，未调用大模型",
+          "status": "pending",
+          "generated_at": "2026-10-10T14:43:20.528Z",
+          "source_task_name": "FCC-历史数据-批次1-低苛刻度 · 文件分析 (副本) (副本)"
+        }
+      ]
+    },
+    "timestamp": "2026-10-10T14:43:22.330Z"
+  },
+  "after": {
+    "task_status": "feedback_completed"
+  },
+  "feedback": [
+    {
+      "actual_execution_note": "仅为合成安装验证：建议已按专家经验判断不适用而驳回，未在任何设备上执行。",
+      "actual_result_summary": "合成闭环验证：保持输入数据，无真实产量、质量或能耗效果；仅核对反馈与待确认经验草稿保存。"
+    }
+  ],
+  "page_errors": []
+}

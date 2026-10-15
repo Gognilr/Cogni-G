@@ -1,0 +1,7 @@
+{
+  "status": "superseded_no_final_exit",
+  "reason": "Add durable append-only narrative review provenance and audit failure blocking before final gate",
+  "final_exit_observed": false,
+  "passed": false,
+  "stopped_tree_pid": 5064
+}

@@ -1,0 +1,12 @@
+{
+  "exit": 74,
+  "reason": "Verification receipt files created while source-status guard was active",
+  "added": [
+    "design.exit",
+    "history-before.json",
+    "i18n.exit",
+    "补修实施与验证.md"
+  ],
+  "passed": false,
+  "product_failure_observed": false
+}

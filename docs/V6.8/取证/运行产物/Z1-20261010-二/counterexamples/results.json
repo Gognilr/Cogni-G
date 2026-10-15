@@ -1,0 +1,142 @@
+[
+  {
+    "id": "def3-history",
+    "file": "src/services/outbound/outbound-identity-projection.ts",
+    "before_sha256": "934ad5d97c5c7fbb9b1ed67de52c3cc4fa7f221d85d681af70799e01bab7d564",
+    "exit": 1,
+    "named_failure": "历史任务标识必须出现在映射清单",
+    "red_at_named_assertion": true,
+    "restored_sha256": "934ad5d97c5c7fbb9b1ed67de52c3cc4fa7f221d85d681af70799e01bab7d564",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "def5-detection",
+    "file": "src/services/ml-engine-orchestrator.ts",
+    "before_sha256": "4de382eb08c5d25565b04ceea24c4eb29bf2bfc5db2e32a52fcf46a66acf9de8",
+    "exit": 1,
+    "named_failure": "DEF5_OPERATOR_ONLY_PAIR_COUNT_MUST_GROW",
+    "red_at_named_assertion": true,
+    "restored_sha256": "4de382eb08c5d25565b04ceea24c4eb29bf2bfc5db2e32a52fcf46a66acf9de8",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "def5-hourly-window",
+    "file": "src/services/ml-engine-sample-service.ts",
+    "before_sha256": "a17db152247d65c978ecf23d0a6196d51e7affbfdeced3628afa6f79786b7e9e",
+    "exit": 1,
+    "named_failure": "DEF5_OPERATOR_ONLY_PAIR_COUNT_MUST_GROW",
+    "red_at_named_assertion": true,
+    "restored_sha256": "a17db152247d65c978ecf23d0a6196d51e7affbfdeced3628afa6f79786b7e9e",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "def5-receipt-group",
+    "file": "src/services/ml-engine-orchestrator.ts",
+    "before_sha256": "4de382eb08c5d25565b04ceea24c4eb29bf2bfc5db2e32a52fcf46a66acf9de8",
+    "exit": 1,
+    "named_failure": "DEF5_OPERATOR_ONLY_PAIR_COUNT_MUST_GROW",
+    "red_at_named_assertion": true,
+    "restored_sha256": "4de382eb08c5d25565b04ceea24c4eb29bf2bfc5db2e32a52fcf46a66acf9de8",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "obs7-close-audit",
+    "file": "src/main/bootstrap.ts",
+    "before_sha256": "9b90e63ed1d2460fc7414034c7d773c4d774ed50346e98243cc72e4e631191dc",
+    "exit": 1,
+    "named_failure": "'sending'",
+    "red_at_named_assertion": true,
+    "restored_sha256": "9b90e63ed1d2460fc7414034c7d773c4d774ed50346e98243cc72e4e631191dc",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "t5-bootstrap",
+    "file": "src/main/database.ts",
+    "before_sha256": "2e1eb60313491ecc722c7c4dc2e723e6bf86bf9f6ac87aa1e09d67b73cfb533f",
+    "exit": 1,
+    "named_failure": "DELIVERY_PROFILE_MUST_BE_UNSELECTED",
+    "red_at_named_assertion": true,
+    "restored_sha256": "2e1eb60313491ecc722c7c4dc2e723e6bf86bf9f6ac87aa1e09d67b73cfb533f",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "def4-binding",
+    "file": "src/main/ipc/task.ts",
+    "before_sha256": "3c0c8691bf32c97a050995e46275ab383baa4e20c790e770930e96b3d676d669",
+    "exit": 1,
+    "named_failure": "OFFLINE_PROCESS_MISMATCH",
+    "red_at_named_assertion": true,
+    "restored_sha256": "3c0c8691bf32c97a050995e46275ab383baa4e20c790e770930e96b3d676d669",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "def4-graph-field",
+    "file": "src/services/decryption-engine.ts",
+    "before_sha256": "86fe261075a961a8901190a2a42ab5082fea8436c6dbba1397900e5b519390ad",
+    "exit": 1,
+    "named_failure": "F_0001",
+    "red_at_named_assertion": true,
+    "restored_sha256": "86fe261075a961a8901190a2a42ab5082fea8436c6dbba1397900e5b519390ad",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "def3-process",
+    "file": "src/repositories/rule-repository.ts",
+    "before_sha256": "2045d54c8369c384be5704975ac02de0a31fef408d64ce41a736bd8249357d2b",
+    "exit": 1,
+    "named_failure": "HIST-PROCESS",
+    "red_at_named_assertion": true,
+    "restored_sha256": "2045d54c8369c384be5704975ac02de0a31fef408d64ce41a736bd8249357d2b",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "def3-lag",
+    "file": "src/services/task-context-builder.ts",
+    "before_sha256": "d32f186fce71e4a3196f50ab7d01e5917255733966fe13dd8be0914aa64a5116",
+    "exit": 1,
+    "named_failure": "HIST-LAG",
+    "red_at_named_assertion": true,
+    "restored_sha256": "d32f186fce71e4a3196f50ab7d01e5917255733966fe13dd8be0914aa64a5116",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "r5-label-padding",
+    "file": "src/renderer/pages/page-process-graph.js",
+    "before_sha256": "a5076e561395628476266b1db99eaf362f5c265027e39040ec3d01d3c15db2b0",
+    "exit": 1,
+    "named_failure": "R5_LABEL_PADDING_MUST_REMAIN_AT_LEAST_6",
+    "red_at_named_assertion": true,
+    "restored_sha256": "a5076e561395628476266b1db99eaf362f5c265027e39040ec3d01d3c15db2b0",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "scaleup-source-category",
+    "file": "src/services/outbound/outbound-identity-projection.ts",
+    "before_sha256": "6dc87989bc9ab3919ed3f4563f6eaddc505b24d00a8592872dc257d48bd00253",
+    "exit": 1,
+    "named_failure": "应登记为 scaleup_source（实际 task）",
+    "red_at_named_assertion": true,
+    "restored_sha256": "6dc87989bc9ab3919ed3f4563f6eaddc505b24d00a8592872dc257d48bd00253",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "online-rule-scope",
+    "file": "src/services/outbound/context-builders.ts",
+    "before_sha256": "3c425fb055fc58a813ce285e870a41d9102867074b248c085703f60cf2ccb3e4",
+    "exit": 1,
+    "named_failure": "HIST-RULE_SCOPE：在线知识上下文不得混入异工艺字段规则",
+    "red_at_named_assertion": true,
+    "restored_sha256": "3c425fb055fc58a813ce285e870a41d9102867074b248c085703f60cf2ccb3e4",
+    "restored_bytes_equal": true
+  },
+  {
+    "id": "negative-experience-scope",
+    "file": "src/services/task-context-builder.ts",
+    "before_sha256": "d22f0201066a2f304de4126b2ae63c70b12dadfcc730cd6f73038f05c1d5fecb",
+    "exit": 1,
+    "named_failure": "HIST-NEGATIVE_SCOPE：仅统计同工艺且当前任务使用字段",
+    "red_at_named_assertion": true,
+    "restored_sha256": "d22f0201066a2f304de4126b2ae63c70b12dadfcc730cd6f73038f05c1d5fecb",
+    "restored_bytes_equal": true
+  }
+]

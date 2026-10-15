@@ -147,12 +147,19 @@ export class RuleRepository {
     return db.prepare('SELECT * FROM expert_experiences WHERE id = ?').get(result.lastInsertRowid) as ExpertExperience;
   }
 
-  listExpertExperiences(params?: { experience_type?: ExperienceType; enabled?: boolean }): ExpertExperience[] {
+  listExpertExperiences(params?: { experience_type?: ExperienceType; enabled?: boolean; process_code?: string | null }): ExpertExperience[] {
     const db = getDatabase();
     const conditions: string[] = [];
     const values: unknown[] = [];
     if (params?.experience_type) { conditions.push('experience_type = ?'); values.push(params.experience_type); }
     if (params?.enabled !== undefined) { conditions.push('enabled = ?'); values.push(params.enabled ? 1 : 0); }
+    // DEF-2：来源任务已知的经验按工艺隔离；手工录入经验仍由调用方匹配适用位置。
+    if (params && 'process_code' in params) {
+      conditions.push(`(source_task_id IS NULL OR EXISTS (
+        SELECT 1 FROM analysis_tasks source_task WHERE source_task.id=expert_experiences.source_task_id
+        AND source_task.process_code IS ?))`);
+      values.push(params.process_code ?? null);
+    }
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     return db.prepare(`SELECT * FROM expert_experiences ${whereClause} ORDER BY id DESC`).all(...values) as ExpertExperience[];
   }

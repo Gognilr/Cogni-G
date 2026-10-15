@@ -154,7 +154,7 @@ function boot(over) {
     const item = dash.window.dashStartupChecklist({}).items.find((i) => i.key === 'model');
     assert.ok(item && item.label === '配置大模型' && item.button === '去配置', '开工清单仍须列出配置大模型并给直达按钮');
     const tc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'pages', 'page-task-center.js'), 'utf8');
-    assert.ok(/var onlineDisabled = !hasProviders;/.test(tc), '没有已启用模型时在线直发必须不可选');
+    assert.ok(/var onlineDisabled = !hasOnlineProviders;/.test(tc), '没有在线可用模型时在线直发必须不可选（云端模型还须配置凭据）');
     assert.ok(tc.includes("gwAction('task.goToModelConfig')") && tc.includes('暂无已启用的大模型'), '没有已启用模型时必须给前往模型配置的入口');
   });
 

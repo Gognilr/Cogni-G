@@ -1,0 +1,38 @@
+{
+  "validation": {
+    "db_path": "E:\\CogniG-scratch\\seed-delivery-20261010-closure2\\chemical-decision.db",
+    "user_version": 113,
+    "quick_check": "ok",
+    "foreign_key_check": [],
+    "active_runtime_profiles": [],
+    "stale_runtime_audits": [],
+    "provenance": {
+      "historian_import_batches": [
+        {
+          "origin": "SYNTHETIC_DEMO",
+          "n": 2190
+        }
+      ],
+      "historian_samples": [
+        {
+          "origin": "SYNTHETIC_DEMO",
+          "n": 218952
+        }
+      ],
+      "steady_state_windows": [
+        {
+          "origin": "SYNTHETIC_DEMO",
+          "n": 2230
+        }
+      ]
+    },
+    "valid": true,
+    "errors": []
+  },
+  "user_version": 113,
+  "audit_rows": 9833,
+  "active_profiles": 0,
+  "audit_rewritten": false,
+  "local_ml_contract_stub": true,
+  "real_provider_calls": 0
+}

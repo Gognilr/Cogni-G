@@ -1,0 +1,277 @@
+{
+  "isolated_db": "E:/CogniG-scratch/def5-diagnosis-20261010-cUkEcX",
+  "production_batches": 8,
+  "before_windows": 6,
+  "detection": [
+    {
+      "batch_id": 1,
+      "windows": 0,
+      "diagnostics": {
+        "windows_total": 235,
+        "min_window_points": 5,
+        "missing_keys": [
+          "nh3_ammonia_net",
+          "nh3_h2_n2_ratio",
+          "nh3_synth_pressure",
+          "nh3_synth_temp"
+        ],
+        "fields": [
+          {
+            "field_code": "fcc_regen_dense_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          },
+          {
+            "field_code": "fcc_riser_outlet_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          },
+          {
+            "field_code": "fcc_rxn_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          }
+        ],
+        "field_labels": {
+          "fcc_regen_dense_temp": "再生器密相温度",
+          "fcc_riser_outlet_temp": "提升管出口温度 ROT",
+          "fcc_rxn_temp": "反应温度",
+          "nh3_ammonia_net": "氨净值",
+          "nh3_h2_n2_ratio": "氢氮比",
+          "nh3_synth_pressure": "氨合成压力",
+          "nh3_synth_temp": "氨合成塔温度"
+        }
+      },
+      "classification": {
+        "eligible": [
+          2,
+          3,
+          4,
+          5
+        ],
+        "ambiguous": [],
+        "rejected": []
+      }
+    },
+    {
+      "batch_id": 2,
+      "windows": 0,
+      "diagnostics": {
+        "windows_total": 235,
+        "min_window_points": 5,
+        "missing_keys": [
+          "nh3_ammonia_net",
+          "nh3_h2_n2_ratio",
+          "nh3_synth_pressure",
+          "nh3_synth_temp"
+        ],
+        "fields": [
+          {
+            "field_code": "fcc_regen_dense_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          },
+          {
+            "field_code": "fcc_riser_outlet_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          },
+          {
+            "field_code": "fcc_rxn_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          }
+        ],
+        "field_labels": {
+          "fcc_regen_dense_temp": "再生器密相温度",
+          "fcc_riser_outlet_temp": "提升管出口温度 ROT",
+          "fcc_rxn_temp": "反应温度",
+          "nh3_ammonia_net": "氨净值",
+          "nh3_h2_n2_ratio": "氢氮比",
+          "nh3_synth_pressure": "氨合成压力",
+          "nh3_synth_temp": "氨合成塔温度"
+        }
+      },
+      "classification": {
+        "eligible": [
+          4,
+          5
+        ],
+        "ambiguous": [],
+        "rejected": []
+      }
+    },
+    {
+      "batch_id": 3,
+      "windows": 0,
+      "diagnostics": {
+        "windows_total": 235,
+        "min_window_points": 5,
+        "missing_keys": [
+          "nh3_ammonia_net",
+          "nh3_h2_n2_ratio",
+          "nh3_synth_pressure",
+          "nh3_synth_temp"
+        ],
+        "fields": [
+          {
+            "field_code": "fcc_regen_dense_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          },
+          {
+            "field_code": "fcc_riser_outlet_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          },
+          {
+            "field_code": "fcc_rxn_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          }
+        ],
+        "field_labels": {
+          "fcc_regen_dense_temp": "再生器密相温度",
+          "fcc_riser_outlet_temp": "提升管出口温度 ROT",
+          "fcc_rxn_temp": "反应温度",
+          "nh3_ammonia_net": "氨净值",
+          "nh3_h2_n2_ratio": "氢氮比",
+          "nh3_synth_pressure": "氨合成压力",
+          "nh3_synth_temp": "氨合成塔温度"
+        }
+      },
+      "classification": {
+        "eligible": [
+          5
+        ],
+        "ambiguous": [],
+        "rejected": []
+      }
+    },
+    {
+      "batch_id": 4,
+      "windows": 0,
+      "diagnostics": {
+        "windows_total": 235,
+        "min_window_points": 5,
+        "missing_keys": [
+          "nh3_ammonia_net",
+          "nh3_h2_n2_ratio",
+          "nh3_synth_pressure",
+          "nh3_synth_temp"
+        ],
+        "fields": [
+          {
+            "field_code": "fcc_regen_dense_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          },
+          {
+            "field_code": "fcc_riser_outlet_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          },
+          {
+            "field_code": "fcc_rxn_temp",
+            "points": 120,
+            "span_hours": 119,
+            "est_points_per_window": 2,
+            "pass_windows": 0,
+            "fail_insufficient": 235,
+            "fail_volatile": 0,
+            "fail_changepoint": 0,
+            "is_blocker": true
+          }
+        ],
+        "field_labels": {
+          "fcc_regen_dense_temp": "再生器密相温度",
+          "fcc_riser_outlet_temp": "提升管出口温度 ROT",
+          "fcc_rxn_temp": "反应温度",
+          "nh3_ammonia_net": "氨净值",
+          "nh3_h2_n2_ratio": "氢氮比",
+          "nh3_synth_pressure": "氨合成压力",
+          "nh3_synth_temp": "氨合成塔温度"
+        }
+      },
+      "classification": {
+        "eligible": [],
+        "ambiguous": [],
+        "rejected": []
+      }
+    }
+  ],
+  "pair_preview": {
+    "paired": 1318,
+    "unpaired": 4341,
+    "reasons": [
+      "DATA_ORIGIN_NOT_ADMITTED",
+      "NO_STEADY_WINDOW"
+    ]
+  }
+}

@@ -619,6 +619,22 @@ async function _pgInitGraph() {
     _pgResizeObserver.observe(wrap);
   }
 
+  // Chromium 的 SVG 字形边界会随实际缩放变化；X6 的标签底板仍缓存旧边界。
+  // 在新变换生效后重测标签，保留既有 10px 几何留白，不改字体或缩放范围。
+  var _pgLabelMeasureGraph = _pgGraph;
+  var _pgLabelMeasureFrame = null;
+  _pgGraph.on('scale', function () {
+    if (_pgLabelMeasureFrame !== null) cancelAnimationFrame(_pgLabelMeasureFrame);
+    _pgLabelMeasureFrame = requestAnimationFrame(function () {
+      _pgLabelMeasureFrame = null;
+      if (_pgGraph !== _pgLabelMeasureGraph) return;
+      _pgLabelMeasureGraph.getEdges().forEach(function (edge) {
+        var view = _pgLabelMeasureGraph.findViewByCell(edge);
+        if (view && typeof view.updateLabels === 'function') view.updateLabels();
+      });
+    });
+  });
+
   // ── 节点点击事件 → 展开详情面板 ─────────────────────────────────────────
   _pgGraph.on('node:click', function (params) {
     var cell = params.node || (params.e && params.cell);
