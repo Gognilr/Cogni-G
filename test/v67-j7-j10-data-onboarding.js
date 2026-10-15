@@ -309,7 +309,9 @@ function runJ8Checks() {
   // V6.8 B3 补：PROCESS_FIELD_RANKED_CANDIDATE（待确认的排序候选）与 IGNORED_BY_OPERATOR（操作员已忽略）也不是阻断。
   // 白名单是手写的，所以下面 C0b 另行证明它们在服务端从不经由 blockedDecision 发出——防止白名单被拿来掩盖真阻断码。
   const NON_BLOCKING = new Set(['APPROVED_PROFILE_EXACT', 'APPROVED_TEMPLATE_EXACT', 'NAME_OR_ALIAS_CANDIDATE',
-    'PROCESS_FIELD_RANKED_CANDIDATE', 'IGNORED_BY_OPERATOR']);
+    'PROCESS_FIELD_RANKED_CANDIDATE', 'IGNORED_BY_OPERATOR',
+    // V6.9 I2：位号表登记的唯一候选（预先填好、待一次确认），不是阻断；位号表冲突 TAG_LIST_CONFLICT 仍是阻断、须有解除路径
+    'TAG_LIST_CANDIDATE']);
   const blockingCodes = allCodes.filter(code => !NON_BLOCKING.has(code));
 
   check('C0b 非阻断白名单里的码在服务端从不经由 blockedDecision 发出（白名单不能掩盖真阻断码）', () => {

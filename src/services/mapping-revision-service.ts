@@ -161,6 +161,7 @@ const MappingDecisionSchema = z.object({
     'FIELD_ALIAS',
     'PROCESS_FIELD_RANKED',
     'OPERATOR_IGNORED',
+    'TAG_LIST_EXACT',
     'NONE',
   ]),
   reason: z.object({

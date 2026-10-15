@@ -12,6 +12,8 @@ export type AutomaticMappingMethod =
   | 'FIELD_ALIAS'
   | 'PROCESS_FIELD_RANKED'
   | 'OPERATOR_IGNORED'
+  /** V6.9 I2 / R30：命中本工艺工厂位号表（正式映射版本）登记的对应。 */
+  | 'TAG_LIST_EXACT'
   | 'NONE';
 
 export type AutomaticMappingReasonCode =
@@ -19,6 +21,8 @@ export type AutomaticMappingReasonCode =
   | 'APPROVED_TEMPLATE_EXACT'
   | 'NAME_OR_ALIAS_CANDIDATE'
   | 'PROCESS_FIELD_RANKED_CANDIDATE'
+  | 'TAG_LIST_CANDIDATE'
+  | 'TAG_LIST_CONFLICT'
   | 'NO_CANDIDATE_FIELD'
   | 'IGNORED_BY_OPERATOR'
   | 'SOURCE_PROFILE_NOT_MATCHED'
@@ -78,6 +82,8 @@ export interface AutomaticMappingCandidate {
   }>;
   sample_values: Array<string | number | boolean | null>;
   recommended_reason: string;
+  /** V6.9 I2：位号前缀（TI / PI / FI…）对应的物理量与该字段一致；界面据此先只列这些候选。 */
+  prefix_match?: boolean;
   conflicts: AutomaticMappingConflict[];
   evidence: AutomaticMappingEvidence[];
   /** B3 操作员路径：需要先从已登记的同量纲单位中选择来源单位。 */

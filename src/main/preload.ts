@@ -466,6 +466,12 @@ contextBridge.exposeInMainWorld('api', {
     commitFacts: (input: unknown, capabilityToken: string) =>
       ipcRenderer.invoke('handoverTemplate:commitFacts', input, capabilityToken),
   },
+  // V6.9 I2 / R30：工厂位号表（点表）导入：选文件 → 预览对应 → 发布为本工艺位号表的正式映射版本
+  tagList: {
+    pickFile: () => ipcRenderer.invoke('tagList:pickFile'),
+    preview: (input: unknown) => ipcRenderer.invoke('tagList:preview', input),
+    publish: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('tagList:publish', input, capabilityToken),
+  },
   sourceProfile: {
     list: (filter?: unknown) => ipcRenderer.invoke('sourceProfile:list', filter),
     saveDraft: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('sourceProfile:saveDraft', input, capabilityToken),

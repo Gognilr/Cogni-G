@@ -73,13 +73,14 @@ function boot(over) {
 }
 
 (async () => {
-  await test('① 管理员三步条，且不再有「安装演示数据」「配置大模型」两步', async () => {
+  // V6.9 I2 / R30：在「选择工艺包」与「导入第一份数据」之间插入可跳过的「导入位号表」，步骤条为四步。
+  await test('① 管理员四步条（含可跳过的导入位号表），且不再有「安装演示数据」「配置大模型」两步', async () => {
     const t = boot({ licenseValid: true, packImported: true });
     await t.open();
-    for (const label of ['导入许可证', '选择工艺包', '导入第一份数据']) assert.ok(t.view.body.includes(label), `缺少步骤：${label}`);
+    for (const label of ['导入许可证', '选择工艺包', '导入位号表', '导入第一份数据']) assert.ok(t.view.body.includes(label), `缺少步骤：${label}`);
     assert.ok(!/演示/.test(t.view.body + t.view.footer), '不得再出现演示数据的说法');
     assert.ok(!t.view.body.includes('配置大模型'), '首启向导不得再有配置大模型一步（R27）');
-    assert.ok(!t.view.body.includes('flow-step-no">4<'), '步骤条只有三步');
+    assert.ok(!t.view.body.includes('flow-step-no">5<'), '步骤条只有四步');
   });
 
   await test('② 打包版正式模式无许可证：不可跳过；非打包版可跳过', async () => {
@@ -144,7 +145,10 @@ function boot(over) {
     await t.env.window._owDoImportLicense();
     t.env.window._owSelectPack('fcc.cgpack');
     await t.env.window._owDoImportPack();
-    assert.ok(t.view.body.includes('导入第一份数据') && t.view.footer.includes('打开数据导入'), '装配完工艺包应直接进入导入第一份数据');
+    // V6.9 I2：装配完工艺包进入可跳过的「导入位号表」，跳过即到首份数据
+    assert.ok(t.view.body.includes('导入工厂位号表') && t.view.footer.includes('没有点表，先跳过'), '装配完工艺包应进入可跳过的导入位号表');
+    t.env.window._owGoStep(4);
+    assert.ok(t.view.body.includes('导入第一份数据') && t.view.footer.includes('打开数据导入'), '跳过位号表应进入导入第一份数据');
     for (let n = 1; n <= 4; n++) { t.env.window._owGoStep(n); assert.ok(!/owApiKey|owProviderSelect|接口密钥/.test(t.view.body), `第 ${n} 步不得出现大模型配置`); }
     assert.deepStrictEqual([t.log.lists, t.log.saves.length, t.log.tests.length], [0, 0, 0], '向导不得读取、保存或测试大模型配置');
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'pages', 'onboarding-wizard.js'), 'utf8');
@@ -158,10 +162,10 @@ function boot(over) {
     assert.ok(tc.includes("gwAction('task.goToModelConfig')") && tc.includes('暂无已启用的大模型'), '没有已启用模型时必须给前往模型配置的入口');
   });
 
-  await test('⑦ 第三步「打开数据导入」直达数据接入的三步导入视图', async () => {
+  await test('⑦ 第四步「打开数据导入」直达数据接入的三步导入视图', async () => {
     const t = boot({ licenseValid: true, packImported: true });
     await t.open();
-    t.env.window._owGoStep(3);
+    t.env.window._owGoStep(4);
     assert.ok(t.view.body.includes('导入第一份数据') && t.view.footer.includes('打开数据导入'));
     t.env.window._owOpenImport();
     assert.deepStrictEqual([t.env.context._dgPipelineView, t.log.pages[0]], ['operator', 'page-data-gateway']);

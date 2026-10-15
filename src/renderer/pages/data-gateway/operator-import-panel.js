@@ -58,6 +58,8 @@
   // V6.9 I0 / R31：本次会话里选了「以后再说」的列（规范化位号 → true）。这些列不对应、不忽略，
   // 原值随导入暂存；之后在同格式文件上确认，可在数据网关「重跑映射」补进字段数据。
   var _tsDeferred = Object.create(null);
+  // V6.9 I2：按位号前缀只列同类参数时，操作员点了「显示全部参数」的列
+  var _tsShowAll = Object.create(null);
 
   // FACTS 分支
   var _factsSourceSystem = 'field_manual';
@@ -250,6 +252,7 @@
     _tsMappingConfirming = false;
     _tsMappingStopped = false;
     _tsDeferred = Object.create(null);
+    _tsShowAll = Object.create(null);
     _factsSourceSystem = FACT_SOURCE_OPTIONS[0];
     _factsDeclaredAt = null;
     _factsPreview = null;
@@ -419,6 +422,14 @@
       body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
         escapeHtml(t('已按此前确认忽略 {n} 列（不导入、不询问）', { n: s.ignored })) + '</div>';
     }
+    // V6.9 I2：还没有位号表、又有列要逐个确认时，告诉管理员可以先导入工厂点表
+    var hasTagList = plan.decisions.some(function (d) { return d.method === 'TAG_LIST_EXACT'; });
+    var adminUser = (typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin');
+    if (needsConfirm.length && !hasTagList && adminUser && window.GwTagListImport) {
+      body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
+        escapeHtml(t('这些位号如果在工厂的 DCS 点表里，先导入位号表，就不用逐列选了。')) + ' ' +
+        '<button class="gw-btn gw-btn-sm" ' + gwAction('op.openTagList') + '>' + escapeHtml(t('导入位号表')) + '</button></div>';
+    }
     if (needsConfirm.length) {
       // S1-1：需确认的列只在下面这一份确认表里出现一次（此前前面还有一份只读列表，同一位号出现两遍）
       body += _operatorConfirmationHtml(needsConfirm);
@@ -432,11 +443,16 @@
     var rows = (decisions || []).map(function (decision, rowIndex) {
       var choice = _tsChoices[decision.raw_tag] || { candidate_index: -1, source_unit: '', unit_action: '' };
       var candidates = decision.candidates || [];
-      var options = [{ value: '', label: t('请选择字段候选') }].concat(candidates.map(function (candidate, index) {
-        return { value: String(index), label: candidate.field_name + (candidate.field_unit ? ' · ' + candidate.field_unit : '') };
-      })).concat([{ value: 'SKIP', label: t('不导入此列') }])
-        .concat(_mode === 'LIMS' ? [] : [{ value: 'LATER', label: t('以后再说（原值先保存）') }]);
       var candidateIndex = (choice.skip || choice.defer) ? -1 : parseInt(String(choice.candidate_index), 10);
+      // V6.9 I2：位号前缀（TI / PI / FI…）对得上物理量的候选先列出来；其余收在「显示全部参数」后面
+      var narrowed = !_tsShowAll[decision.raw_tag] && candidates.some(function (c) { return c.prefix_match === true; });
+      var listed = candidates.map(function (candidate, index) { return { candidate: candidate, index: index }; })
+        .filter(function (item) { return !narrowed || item.candidate.prefix_match === true || item.index === candidateIndex; });
+      var options = [{ value: '', label: t('请选择字段候选') }].concat(listed.map(function (item) {
+        return { value: String(item.index), label: item.candidate.field_name + (item.candidate.field_unit ? ' · ' + item.candidate.field_unit : '') };
+      })).concat(narrowed ? [{ value: 'ALL', label: t('以上都不是，显示全部 {n} 个参数…', { n: candidates.length }) }] : [])
+        .concat([{ value: 'SKIP', label: t('不导入此列') }])
+        .concat(_mode === 'LIMS' ? [] : [{ value: 'LATER', label: t('以后再说（原值先保存）') }]);
       var candidate = candidates[candidateIndex];
       var selectedUnit = choice.source_unit || decision.source_unit || '';
       var unitHtml = '';
@@ -467,6 +483,7 @@
       }
       return '<div id="opConfirmRow_' + String(rowIndex) + '" style="padding:8px 0;border-top:1px solid var(--border)">' +
         '<div style="font-size:calc(12px*var(--font-scale));font-weight:600">' + escapeHtml(decision.raw_tag) + '</div>' +
+        _sampleTrendHtml(decision) +
         gwSelect({ id: 'opCandidate_' + String(rowIndex), value: choice.skip ? 'SKIP' : (choice.defer ? 'LATER' : (candidateIndex >= 0 ? String(candidateIndex) : '')), options: options, attrs: gwAction.on('change', 'op.setCandidate', decision.raw_tag) }) +
         (candidate && candidate.recommended_reason
           ? '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(candidate.recommended_reason) + '</div>'
@@ -528,8 +545,10 @@
     if (!unit && candidate.requires_source_unit_confirmation && candidate.unit_options && candidate.unit_options.length === 1) {
       unit = candidate.unit_options[0].unit_code || '';
     }
+    var same = unit && candidate.field_unit && _normalizeOperatorUnit(unit) === _normalizeOperatorUnit(candidate.field_unit);
+    // V6.9 I2：位号表登记的单位换算是已发布的正式依据（已按已登记换算核过），单位不同即按换算处理
     var action = unit && candidate.field_unit
-      ? (_normalizeOperatorUnit(unit) === _normalizeOperatorUnit(candidate.field_unit) ? 'DIRECT' : '')
+      ? (same ? 'DIRECT' : (decision.method === 'TAG_LIST_EXACT' ? 'CONVERT' : ''))
       : '';
     return { candidate_index: index, source_unit: unit, unit_action: action };
   }
@@ -544,10 +563,33 @@
       if (decision.disposition !== 'NEEDS_CONFIRMATION' || _tsChoices[decision.raw_tag]) return;
       var cands = decision.candidates || [];
       if (!cands.length) return;
-      var named = ['NORMALIZED_TAG', 'FIELD_NAME', 'FIELD_ALIAS'].indexOf(decision.method) >= 0;
+      var named = ['NORMALIZED_TAG', 'FIELD_NAME', 'FIELD_ALIAS', 'TAG_LIST_EXACT'].indexOf(decision.method) >= 0;
       var leads = named && cands.length === 1;
       if (leads) _tsChoices[decision.raw_tag] = _choiceForCandidate(decision, 0);
     });
+    // V6.9 I2 / R31：本工艺有位号表时，表里没有的列默认「以后再说」（原值保存、不挡导入，可以改）；
+    // 没有位号表时不这样做——否则第一份文件会悄悄什么都不导。
+    var tagListActive = _mode !== 'LIMS' && plan.decisions.some(function (d) { return d.method === 'TAG_LIST_EXACT'; });
+    if (tagListActive) {
+      plan.decisions.forEach(function (decision) {
+        if (decision.disposition === 'NEEDS_CONFIRMATION' && !_tsChoices[decision.raw_tag]) _tsChoices[decision.raw_tag] = { defer: true };
+      });
+    }
+  }
+
+  /** V6.9 I2：样例值与走势（让人凭数值判断这一列是什么）。 */
+  function _sampleTrendHtml(decision) {
+    var first = (decision.candidates || [])[0];
+    var values = (first && first.sample_values || []).map(function (v) { return parseFloat(v); }).filter(function (v) { return isFinite(v); });
+    if (!values.length) return '';
+    var min = Math.min.apply(null, values), max = Math.max.apply(null, values);
+    var delta = values[values.length - 1] - values[0];
+    var span = Math.max(Math.abs(max), Math.abs(min), 1e-9);
+    var trend = Math.abs(delta) / span < 0.02 ? t('平稳') : (delta > 0 ? t('上升') : t('下降'));
+    return '<div style="margin-top:2px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
+      escapeHtml(t('样例值：{v}（最小 {min}，最大 {max}，{trend}）', {
+        v: values.slice(0, 4).join(' / '), min: min, max: max, trend: trend,
+      })) + '</div>';
   }
 
   function _operatorChoicesReady(decisions) {
@@ -780,6 +822,13 @@
       items.push({
         text: t('候选字段属于其他工艺。请先把顶部的工艺范围切到该字段所属的工艺，或在数据源接入配置里改用本工艺的字段。'),
         label: t('去数据源接入配置核对工艺'), tab: 'onboarding',
+      });
+    }
+    if (codes.TAG_LIST_CONFLICT) {
+      // V6.9 I2：位号表与报表此前确认的对应不一致——系统不替人选，指出两边都在哪里改
+      items.push({
+        text: t('工厂位号表与这份报表此前确认的对应不一致，系统不替你选。请核对哪一边是对的，在数据源接入配置里撤销错的那一版（位号表或这份报表的映射）。'),
+        label: t('去数据源接入配置核对'), tab: 'onboarding',
       });
     }
     if (codes.UNBOUND_FIELD) {
@@ -1170,6 +1219,11 @@
     'op.setCandidate': function (rawTag, el) {
       var decision = _operatorDecision(rawTag);
       if (!decision) return;
+      if (el && el.value === 'ALL') {
+        _tsShowAll[rawTag] = true;
+        _paint();
+        return;
+      }
       if (el && el.value === 'SKIP') {
         _tsChoices[rawTag] = { skip: true };
       } else if (el && el.value === 'LATER' && _mode !== 'LIMS') {
@@ -1270,6 +1324,13 @@
     'op.pickLimsFile': function () { _pickLimsFile(); },
     'op.confirmLimsImport': function () { _confirmLimsImport(); },
     'op.confirmOperatorMappings': function () { _confirmOperatorMappings(); },
+    'op.openTagList': function () {
+      if (!window.GwTagListImport) return;
+      window.GwTagListImport.open({
+        processCode: _process,
+        onDone: async function () { _tsChoices = Object.create(null); await _runTimeseriesPreview(); _paint(); },
+      });
+    },
     'op.gotoConfirmRow': function (row) {
       var target = document.getElementById('opConfirmRow_' + String(row));
       if (target && target.scrollIntoView) target.scrollIntoView({ block: 'center' });

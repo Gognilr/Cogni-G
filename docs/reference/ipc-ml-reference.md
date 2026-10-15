@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-10-15T15:34:30.562Z
-- 命名空间：87　preload 方法：588　handler：754　ML 端点：36
+- 生成时间：2026-10-15T23:36:22.345Z
+- 命名空间：88　preload 方法：591　handler：757　ML 端点：36
 
 ## 一、IPC 通道（window.api）
 
@@ -960,6 +960,14 @@
 | `sourceProfile.publish` | `sourceProfile:publish` | `input`, `capabilityToken` | ipc_result |
 | `sourceProfile.revokeMappingRevision` | `sourceProfile:revokeMappingRevision` | `input`, `capabilityToken` | ipc_result |
 | `sourceProfile.saveDraft` | `sourceProfile:saveDraft` | `input`, `capabilityToken` | ipc_result |
+
+### `tagList.*`
+
+| API | 通道 | 参数 | 返回契约 |
+|---|---|---|---|
+| `tagList.pickFile` | `tagList:pickFile` | — | ipc_result |
+| `tagList.preview` | `tagList:preview` | `input` | ipc_result |
+| `tagList.publish` | `tagList:publish` | `input`, `capabilityToken` | ipc_result |
 
 ### `task.*`
 

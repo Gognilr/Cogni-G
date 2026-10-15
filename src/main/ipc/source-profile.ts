@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron';
+import { dialog, ipcMain } from 'electron';
 import path from 'path';
 import { z } from 'zod';
 import { IpcContext } from '../ipc-context';
@@ -23,6 +23,8 @@ import {
   type SourceProfileAuditEvent,
 } from '../../services/source-profile-service';
 import { historianImportService } from '../../services/historian-import-service';
+import { TagListError, TagListService } from '../../services/tag-list-service';
+import { supportedExtensions } from '../../services/file-adapters';
 import {
   ConfirmOperatorMappingsSchema,
   OperatorMappingConfirmationService,
@@ -339,6 +341,79 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
       return ipcOk(service().resolveExactMappings(parsed.data));
     } catch (error) {
       return sourceError(error, 'SOURCE_MAPPING_RESOLVE_FAILED');
+    }
+  });
+
+  // ── V6.9 I2 / R30：工厂位号表（点表）导入 ─────────────────────────────────────
+  const TagListPreviewSchema = z.object({
+    file_path: z.string().trim().min(1).max(4096),
+    process_code: z.string().trim().min(1).max(128),
+  }).strict();
+  const TagListPublishSchema = TagListPreviewSchema.extend({
+    choices: z.array(z.object({
+      row: z.number().int().min(1).max(1_000_000),
+      field_code: z.string().trim().min(1).max(128).optional(),
+      skip: z.boolean().optional(),
+    }).strict()).max(20_000),
+  }).strict();
+  const tagListService = () => {
+    const database = getDatabase();
+    const revisionRepository = new MappingRevisionRepository(database);
+    const writeAudit = (event: { actionCode: string; targetType: string; targetId: string; actor: { operatorName: string }; detail: unknown }): void => {
+      auditRepository.writeAuditLog({
+        action_code: event.actionCode,
+        action_target_type: event.targetType,
+        action_target_uuid: event.targetId,
+        operator_name: event.actor.operatorName,
+        detail_json: JSON.stringify(event.detail),
+      });
+    };
+    return new TagListService(
+      database,
+      new SourceProfileService(database, { write: writeAudit as (event: SourceProfileAuditEvent) => void }, revisionRepository),
+      new MappingRevisionService(revisionRepository, { write: writeAudit as (event: MappingRevisionAuditEvent) => void }),
+    );
+  };
+  const tagListError = (error: unknown, fallback: string) =>
+    error instanceof TagListError ? ipcErr(error.errorCode, error.message) : sourceError(error, fallback);
+
+  ipcMain.handle('tagList:pickFile', async (_event, input?: unknown) => {
+    const parsed = parseIpcInput(z.undefined(), input);
+    if (!parsed.ok) return parsed.result;
+    try { ctx.requireAdmin(); } catch (error) { return ipcErr('UNAUTHORIZED', (error as Error).message); }
+    const result = await dialog.showOpenDialog({
+      title: '选择工厂位号表（DCS 点表 / 仪表索引）',
+      filters: [{ name: '位号表 (Excel / CSV)', extensions: supportedExtensions().map(ext => ext.replace(/^\./, '')) }],
+      properties: ['openFile'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return ipcOk(null);
+    return ipcOk(result.filePaths[0]);
+  });
+
+  ipcMain.handle('tagList:preview', async (_event, raw: unknown) => {
+    const parsed = parseIpcInput(TagListPreviewSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAdmin();
+      ctx.assertSafeFilePath(parsed.data.file_path);
+      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
+      return ipcOk(await tagListService().preview(parsed.data.file_path, parsed.data.process_code));
+    } catch (error) {
+      return tagListError(error, 'TAG_LIST_PREVIEW_FAILED');
+    }
+  });
+
+  ipcMain.handle('tagList:publish', async (_event, raw: unknown, capabilityToken?: string) => {
+    const parsed = parseIpcInput(TagListPublishSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    const auth = requireAdminWrite(ctx, capabilityToken);
+    if (auth) return auth;
+    try {
+      ctx.assertSafeFilePath(parsed.data.file_path);
+      productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
+      return ipcOk(await tagListService().publish(parsed.data, actor(ctx)));
+    } catch (error) {
+      return tagListError(error, 'TAG_LIST_PUBLISH_FAILED');
     }
   });
 }

@@ -16,6 +16,7 @@ import type {
   AutomaticMappingReasonCode,
   AutomaticMappingSourceProfileRef,
 } from '../shared/types/automatic-mapping';
+import { descriptionSimilarity, readTagListMappings, type TagListEntry } from './tag-list-registry';
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const MAX_COLUMNS = 5_000;
@@ -24,6 +25,10 @@ const MAX_SAMPLE_VALUES = 8;
 const PreviewColumnSchema = z.object({
   raw_tag: z.string().trim().min(1).max(256),
   source_unit: z.string().trim().min(1).max(64).nullable().optional(),
+  /** V6.9 I2：位号行下方描述行里这一列的描述（读法读出）；只用于给出候选，不作为确定性规则。 */
+  description: z.string().trim().min(1).max(256).nullable().optional(),
+  /** V6.9 I2：单位行里这一列写的单位；只作为建议与排序线索，不当成已确认的来源单位。 */
+  declared_unit: z.string().trim().min(1).max(64).nullable().optional(),
   sample_values: z.array(z.union([
     z.string().max(512),
     z.number().finite(),
@@ -304,6 +309,8 @@ function reasonMessage(code: AutomaticMappingReasonCode): string {
     APPROVED_TEMPLATE_EXACT: '命中已审批受控模板的精确映射，可自动应用',
     NAME_OR_ALIAS_CANDIDATE: '名称、位号或别名只构成候选，需要人工确认',
     PROCESS_FIELD_RANKED_CANDIDATE: '表头与字段名称无直接对应；已按位号类别与样本值范围列出本工艺字段候选，需要人工确认',
+    TAG_LIST_CANDIDATE: '工厂位号表登记了这个位号的对应参数与单位，已预先填好，确认一次后同格式报表自动复用',
+    TAG_LIST_CONFLICT: '工厂位号表与这份报表此前确认的对应不一致，系统不替你选，需要核对后撤销错的一方',
     NO_CANDIDATE_FIELD: '本工艺字段字典中没有可选的候选字段，需要管理员先补充字段定义',
     IGNORED_BY_OPERATOR: '操作员已确认该列不导入，本次按忽略处理',
     SOURCE_PROFILE_NOT_MATCHED: '没有命中已审批来源档案，不能自动决定来源作用域',
@@ -362,6 +369,10 @@ export class AutomaticMappingDecisionService {
       : null;
     const templateByHeader = this.indexTemplate(template);
     const duplicateTags = this.duplicateRawTags(headers);
+    // V6.9 I2 / R30：本工艺工厂位号表（化验文件的待映射项是化验项目名，不按位号表）
+    const tagList: Map<string, TagListEntry> = input.adapter_kind === 'lims'
+      ? new Map<string, TagListEntry>()
+      : readTagListMappings(this.database, input.process_code);
 
     const decisions = input.columns.map(column => this.decideColumn({
       input,
@@ -377,6 +388,7 @@ export class AutomaticMappingDecisionService {
       graphNodesByField,
       operatorConfirmation,
       ignored: ignoredTags.has(normalizeProfileExact(column.raw_tag)),
+      tagEntry: tagList.get(normalizeProfileExact(column.raw_tag)) ?? null,
     }));
 
     const autoApply = decisions.filter(decision => decision.disposition === 'AUTO_APPLY').length;
@@ -603,6 +615,8 @@ export class AutomaticMappingDecisionService {
     operatorConfirmation: boolean;
     /** 该列在当前来源档案映射版本上被操作员明确忽略（仅操作员确认模式读取）。 */
     ignored?: boolean;
+    /** V6.9 I2：本工艺工厂位号表对这个位号登记的对应。 */
+    tagEntry?: TagListEntry | null;
   }): AutomaticMappingDecision {
     const { input, column, selectedProfile, exactRule, templateRule, fields } = context;
     const suggestions = this.candidateFields(
@@ -619,6 +633,10 @@ export class AutomaticMappingDecisionService {
         ]);
       }
       if (context.operatorConfirmation && context.profileReason === 'NO_MATCH') {
+        // V6.9 I2：位号表登记过的位号——候选与单位预先填好，不再让人在全工艺字段里挑
+        if (context.tagEntry) {
+          return this.tagListDecision(column, input.process_code, fields, context.graphNodesByField, context.tagEntry, true);
+        }
         const safeCandidates = suggestions.filter(candidate => candidate.conflicts.length === 0);
         if (safeCandidates.length > 0) {
           return {
@@ -687,6 +705,15 @@ export class AutomaticMappingDecisionService {
         fields,
         context.graphNodesByField,
       );
+      // V6.9 I2：位号表与报表此前确认的对应不一致——停下列出，不自动择一
+      if (context.tagEntry && context.tagEntry.field_code !== deterministicRule.field_code) {
+        const listed = fields.find(item => item.field_code === context.tagEntry!.field_code);
+        return this.blockedDecision(column, [candidate], 'TAG_LIST_CONFLICT', [
+          ...candidate.evidence,
+          evidence('MAPPING_REVISION', '工厂位号表登记的对应', listed ? `${listed.field_name}（${listed.field_code}）` : context.tagEntry.field_code,
+            `${context.tagEntry.profile_id}@${context.tagEntry.profile_version}#${context.tagEntry.mapping_revision}`),
+        ], deterministicRule.method);
+      }
       if (candidate.conflicts.length > 0) {
         const conflict = candidate.conflicts[0];
         return this.blockedDecision(
@@ -750,6 +777,9 @@ export class AutomaticMappingDecisionService {
         disposition: 'IGNORED',
         applied_mapping: null,
       };
+    }
+    if (context.tagEntry) {
+      return this.tagListDecision(column, input.process_code, fields, context.graphNodesByField, context.tagEntry, context.operatorConfirmation);
     }
     if (suggestions.length === 0) {
       if (context.operatorConfirmation) {
@@ -842,7 +872,17 @@ export class AutomaticMappingDecisionService {
   ): AutomaticMappingCandidate[] {
     const token = normalizeMappingCandidateToken(column.raw_tag);
     if (!token) return [];
-    const matched = (index.get(token) ?? []).map(entry =>
+    let entries = index.get(token) ?? [];
+    // V6.9 I2：表头本身对不上时，用描述行里的描述与字段名 / 别名完全一致者作为候选
+    if (entries.length === 0 && column.description) {
+      entries = index.get(normalizeMappingCandidateToken(column.description)) ?? [];
+      if (entries.length) {
+        return entries.map(entry => this.buildCandidate(
+          entry.field, entry.method, column.description as string, column, processCode, graphNodesByField, undefined, operatorConfirmation,
+        )).sort((a, b) => a.field_code.localeCompare(b.field_code));
+      }
+    }
+    const matched = entries.map(entry =>
       this.buildCandidate(
         entry.field,
         entry.method,
@@ -1062,6 +1102,11 @@ export class AutomaticMappingDecisionService {
     return byField;
   }
 
+  /** V6.9 I2：位号表导入复用同一套单位兼容判定（量纲不一致仍拦）。 */
+  assessUnitCompatibility(sourceUnit: string | null, targetUnit: string | null, standardFieldType: string | null): AutomaticMappingConflict | null {
+    return this.checkUnitCompatibility(sourceUnit, targetUnit, standardFieldType);
+  }
+
   private checkUnitCompatibility(
     sourceUnit: string | null,
     targetUnit: string | null,
@@ -1163,6 +1208,54 @@ export class AutomaticMappingDecisionService {
   }
 
   /**
+   * V6.9 I2 / R30：位号表登记过的位号——唯一候选、来源单位与换算都来自位号表（正式映射版本），
+   * 确认一次即固化到这份报表的来源档案；量纲冲突等仍按候选冲突拦下。
+   */
+  private tagListDecision(
+    column: AutomaticMappingPreview['columns'][number],
+    processCode: string,
+    fields: FieldRow[],
+    graphNodesByField: Map<string, GraphNodeRow[]>,
+    entry: TagListEntry,
+    operatorConfirmation: boolean,
+  ): AutomaticMappingDecision {
+    const reference = `${entry.profile_id}@${entry.profile_version}#${entry.mapping_revision}`;
+    const field = fields.find(item => item.field_code === entry.field_code);
+    if (!field) {
+      return this.blockedDecision(column, [], 'TARGET_FIELD_NOT_FOUND', [
+        evidence('MAPPING_REVISION', '工厂位号表指向的字段不存在', entry.field_code, reference),
+      ], 'TAG_LIST_EXACT');
+    }
+    const rule: DeterministicRule = {
+      method: 'APPROVED_PROFILE_EXACT',
+      field_code: entry.field_code,
+      scale_factor: entry.scale,
+      offset_value: entry.offset,
+      source_unit: entry.source_unit,
+      target_unit: entry.target_unit,
+      template_id: null,
+      template_version: null,
+    };
+    const candidate = this.buildCandidate(field, 'TAG_LIST_EXACT', column.raw_tag, column, processCode, graphNodesByField, rule, operatorConfirmation);
+    candidate.recommended_reason = `工厂位号表（第 ${entry.mapping_revision} 版）登记的对应${entry.source_unit ? `，来源单位 ${entry.source_unit}` : ''}`;
+    candidate.evidence.push(evidence('MAPPING_REVISION', '工厂位号表登记的对应', entry.field_code, reference));
+    if (candidate.conflicts.length > 0) {
+      const conflict = candidate.conflicts[0];
+      return this.blockedDecision(column, [candidate], conflict.code, candidate.evidence, 'TAG_LIST_EXACT');
+    }
+    return {
+      raw_tag: column.raw_tag,
+      source_unit: entry.source_unit ?? column.source_unit ?? null,
+      method: 'TAG_LIST_EXACT',
+      reason: { code: 'TAG_LIST_CANDIDATE', message: reasonMessage('TAG_LIST_CANDIDATE') },
+      evidence: candidate.evidence,
+      candidates: [candidate],
+      disposition: 'NEEDS_CONFIRMATION',
+      applied_mapping: null,
+    };
+  }
+
+  /**
    * V6.8 B3 补：表头与字段名/别名无直接对应时，给出本工艺全部无冲突字段作为候选，
    * 按「位号前缀物理量一致」「样本中位数落在安全范围」打分排序。排在第一也只是候选，必须人工确认。
    */
@@ -1199,8 +1292,27 @@ export class AutomaticMappingDecisionService {
         } else if (inRange === false) {
           score -= 2;
         }
+        // V6.9 I2：描述行 / 单位行（读法读出）参与排序：描述越接近字段名分越高，单位量纲不一致扣分
+        if (column.description) {
+          const similarity = Math.max(descriptionSimilarity(column.description, field.field_name),
+            ...aliasesOf(field).map(alias => descriptionSimilarity(column.description as string, alias)), 0);
+          if (similarity >= 0.999) { score += 8; reasons.push(`表头描述「${column.description}」与字段名一致`); }
+          else if (similarity >= 0.75) { score += 5; reasons.push(`表头描述「${column.description}」与字段名相近`); }
+          else if (similarity >= 0.5) { score += 2; reasons.push(`表头描述「${column.description}」与字段名部分相似`); }
+        }
+        let declaredUnitOption: string | null = null;
+        if (column.declared_unit && field.unit) {
+          const unitConflict = this.checkUnitCompatibility(column.declared_unit, field.unit, field.standard_field_type);
+          if (!unitConflict) { score += 2; reasons.push(`表头单位 ${column.declared_unit} 与该字段单位兼容`); }
+          else if (unitConflict.code === 'DIMENSION_CONFLICT') score -= 3;
+          declaredUnitOption = (candidate.unit_options ?? [])
+            .find(option => normalizeUnitCode(option.unit_code) === normalizeUnitCode(column.declared_unit))?.unit_code ?? null;
+        }
+        const prefixMatch = hint ? hintMatchesField(hint, kind) && !(kind === 'unknown_dimensionless' && hint !== 'ratio') : undefined;
         return {
           ...candidate,
+          ...(declaredUnitOption ? { suggested_source_unit: declaredUnitOption } : {}),
+          ...(prefixMatch !== undefined ? { prefix_match: prefixMatch } : {}),
           rank_score: score,
           recommended_reason: (reasons.length ? reasons.join('；') : '本工艺字段，未找到可佐证的线索') + '；仅为候选，需人工确认',
         } as AutomaticMappingCandidate;

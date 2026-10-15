@@ -146,7 +146,8 @@
     var steps = [
       { key: 1, label: '导入许可证' },
       { key: 2, label: '选择工艺包' },
-      { key: 3, label: '导入第一份数据' }
+      { key: 3, label: '导入位号表' },
+      { key: 4, label: '导入第一份数据' }
     ];
     return '<div class="flow-steps" style="margin-bottom:16px;flex-wrap:wrap">' + steps.map(function (s) {
       var state = s.key < _ow.step ? 'done' : (s.key === _ow.step ? 'active' : 'todo');
@@ -209,7 +210,15 @@
       selection + emptyNotice + selectedStatus;
   }
 
-  // ── ③ 第一份数据 ──
+  // ── ③ 工厂位号表（V6.9 I2 / R30，可跳过）──
+  function _owTagListBody() {
+    var done = _ow.tagListDone;
+    return _owLead('list', '导入工厂位号表',
+      '位号表就是工厂的 DCS 点表或仪表索引（有「位号」「描述」「单位」三列最好）。导入一次后，报表里的位号会自动对应到参数和单位，第一份数据就不用逐列去选了。没有点表也可以先跳过，导入数据时再逐列确认。') +
+      (done ? '<div style="display:flex;align-items:center;gap:6px;color:var(--success)">' + window.icon('check', { size: 14 }) + escapeHtml(t('位号表已导入')) + '</div>' : '');
+  }
+
+  // ── ④ 第一份数据 ──
   function _owDataBody() {
     return _owLead('upload', '导入第一份数据',
       '从「数据接入」选一份 DCS/历史数据文件：系统自动识别表头，只在第一次问你确认对应关系，之后同格式文件不再询问；导入后一步就能用这份数据建任务并开始分析。') +
@@ -245,11 +254,17 @@
         onclick: _ow.packImported ? '_owGoStep(3)' : '_owDoImportPack()', disabled: !_ow.packImported && !_ow.packFile
       }) + gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(1)' }) +
         gwButton({ label: '跳过本向导', variant: 'outline', onclick: '_owSkip()' });
+    } else if (_ow.step === 3) {
+      body = _owStepperHtml() + _owTagListBody();
+      footer = gwButton({ label: _ow.tagListDone ? '下一步' : '导入位号表', variant: 'primary',
+        onclick: _ow.tagListDone ? '_owGoStep(4)' : '_owOpenTagList()' }) +
+        (_ow.tagListDone ? '' : gwButton({ label: '没有点表，先跳过', variant: 'outline', onclick: '_owGoStep(4)' })) +
+        gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(2)' });
     } else {
       body = _owStepperHtml() + _owDataBody();
       footer = gwButton({ label: '打开数据导入', variant: 'primary', onclick: '_owOpenImport()' }) +
         gwButton({ label: '稍后再说', variant: 'outline', onclick: '_owFinish()' }) +
-        gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(2)' });
+        gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(3)' });
     }
     // 必需的许可证一步不允许点遮罩/Esc 关掉；其余步骤可以
     showModal(title, '<div style="min-width:360px;max-width:440px">' + body + '</div>', footer, false, { dismissible: !mustImportLicense });
@@ -342,7 +357,17 @@
     _owRender();
   };
 
-  // ── ③ 打开数据接入的三步导入 ──
+  // ── ③ 打开位号表导入；完成后回到向导第 ④ 步，取消则回到本步 ──
+  window._owOpenTagList = function () {
+    if (!window.GwTagListImport) { showToast(t('位号表导入不可用'), 'error'); return; }
+    window.GwTagListImport.open({
+      processCode: _ow.processCode,
+      onDone: function () { _ow.tagListDone = true; _ow.step = 4; _owRender(); },
+      onCancel: function () { _owRender(); },
+    });
+  };
+
+  // ── ④ 打开数据接入的三步导入 ──
   window._owOpenImport = function () {
     closeModal();
     window._dgPipelineView = 'operator';

@@ -728,6 +728,7 @@ export class HistorianImportService {
         parsed,
         validation.layout,
         opts.automaticMapping,
+        recipe,
       );
       // R37：日月顺序有歧义、这次没选，而同一来源以前选过——按记住的选择读
       const profile = result.automaticMapping.plan?.source_profile;
@@ -751,6 +752,7 @@ export class HistorianImportService {
     parsed: ParsedFile,
     inferredLayout: HistorianLayout,
     context: HistorianAutomaticMappingPreviewOptions,
+    recipe?: TimeSeriesRecipe,
   ): HistorianAutomaticMappingPreviewResult {
     const layout = context.layout ?? inferredLayout;
     const block = (reason: string, errorCode = 'AUTOMAP_PREVIEW_UNSAFE'): HistorianAutomaticMappingPreviewResult => ({
@@ -804,10 +806,14 @@ export class HistorianImportService {
         if (typeof value === 'string' && value.trim() === '') continue;
         sampleValues.push(value);
       }
+      // V6.9 I2：读法读出的描述行 / 单位行随列带给决策服务（只作候选与排序线索）
+      const meta = recipe?.columns.find(item => item.col === column.col);
       return {
         raw_tag: column.rawTag,
         source_unit: null,
         sample_values: sampleValues,
+        ...(meta?.description ? { description: meta.description.slice(0, 256) } : {}),
+        ...(meta?.unit ? { declared_unit: meta.unit.slice(0, 64) } : {}),
       };
     });
 
