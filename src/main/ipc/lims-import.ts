@@ -116,6 +116,10 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
   // V6.8 S3-5：操作员逐项确认「化验项目 → 字段」（候选索引 + 已登记单位，字段编码与换算由服务端生成）。
   ipcMain.handle('limsImport:confirmOperatorMappings', async (event, raw: unknown, capabilityToken?: string) => {
     const parsed = parseIpcInput(ConfirmOperatorMappingsSchema, raw); if (!parsed.ok) return parsed.result;
+    // V6.9 I0：「以后再说」只用于时序文件（原值可暂存后补）。化验导入对未对应项目整份拒收，开放它只会造出新的死路。
+    if (parsed.data.choices.some(choice => choice.defer === true)) {
+      return ipcErr('LIMS_DEFER_UNSUPPORTED', '化验项目不能选择「以后再说」：请选择对应的参数，或选择不导入此项目');
+    }
     try {
       ctx.requireAuth();
       capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });

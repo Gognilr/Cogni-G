@@ -126,6 +126,11 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     if (!opts?.filePath || typeof opts.filePath !== 'string') return ipcErr('INVALID_PARAM', 'filePath 不能为空');
     if (opts.layout !== 'wide' && opts.layout !== 'long') return ipcErr('INVALID_PARAM', 'layout 必须是 wide 或 long');
     if (!opts.dataContract || typeof opts.dataContract !== 'object') return ipcErr('INVALID_PARAM', '缺少工业数据准入契约；来源、质量、时区和单位确认均为必填');
+    // V6.9 I0：界面导入一律按已确认的表头对应（映射计划）进行。不带计划会落到无作用域的旧全局映射表，
+    // 那条路没有来源档案、版本与审批证据，正式入口不再开放。
+    if (!opts.mappingPlan || typeof opts.mappingPlan !== 'object') {
+      return ipcErr('INVALID_PARAM', '缺少表头对应确认：请先在三步导入里确认这份文件各列对应的参数，再导入');
+    }
     // Q1：在途防重
     if (_inflightImports.has(opts.filePath)) {
       return ipcErr('IMPORT_IN_FLIGHT', '该文件正在导入中，请等待当前导入完成');

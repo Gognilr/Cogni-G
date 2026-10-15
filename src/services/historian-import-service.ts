@@ -849,10 +849,15 @@ export class HistorianImportService {
    * 主套件显式设置 NODE_ENV=test；独立 Electron 专项则以 test/ 下脚本作为入口。
    * 生产包既不设置该环境变量，也不会以仓库 test/ 脚本启动。
    */
+  /**
+   * 旧全局位号映射（`historian_tag_mappings`，无来源档案作用域）。
+   *
+   * V6.9 I0 / R36：此前这里按「是否测试运行时」分叉——测试里读表、正式环境恒返回空表，
+   * 于是测试一直是绿的，正式环境里重跑映射、批量入库全部恒失效。现在所有运行时同一行为；
+   * 正式入口不再走到这里：`historian:importFile` 必须带映射计划，重跑映射对三步导入产生的
+   * 回执改用所属来源档案的当前映射（见 profileMappingMapForBatch）。只剩旧口径回执会用它。
+   */
   private loadMappingMap(): Map<string, TagMappingEntry> {
-    const regressionRuntime = process.env.NODE_ENV === 'test'
-      || process.argv.some(arg => /(?:^|[\\/])test[\\/][^\\/]+\.(?:js|cjs|mjs)$/i.test(arg));
-    if (!regressionRuntime) return new Map<string, TagMappingEntry>();
     const rows = this.databaseProvider().prepare(`SELECT
       h.tag_name AS raw_tag, h.field_code AS target_field_code,
       h.scale_factor AS value_scale, h.offset_value AS value_offset
@@ -1307,9 +1312,47 @@ export class HistorianImportService {
   }
 
   /** 仅重跑映射：补录映射后对某批次（或全部批次）的未映射暂存行二次匹配入库。 */
+  /**
+   * V6.9 I0：三步导入产生的回执（SCOPED）按其冻结时所属来源档案的**当前**已批准映射版本回灌。
+   * 操作员后来在同格式文件上补确认了某列，之前回执里这列的暂存原值就能补进字段数据。
+   * 档案已停用或当前版本不是已批准状态时返回空表（如实 matched 0），不退回旧全局表。
+   * 键用与确认服务相同的规范化（NFKC + 去空白 + 大写）。
+   */
+  private profileMappingMapForBatch(db: ReturnType<typeof getDatabase>, batchId: number): Map<string, TagMappingEntry> | null {
+    const receipt = db.prepare(`SELECT mapping_scope, profile_id, profile_version
+      FROM historian_import_mapping_receipts WHERE batch_id=?`).get(batchId) as
+      { mapping_scope: string; profile_id: string | null; profile_version: number | null } | undefined;
+    if (!receipt || receipt.mapping_scope !== 'SCOPED') return null;
+    const map = new Map<string, TagMappingEntry>();
+    if (!receipt.profile_id || receipt.profile_version == null) return map;
+    const rows = db.prepare(`SELECT m.raw_tag_normalized, m.field_code, m.scale_factor, m.offset_value
+      FROM source_profiles p
+      JOIN source_profile_mapping_revisions r
+        ON r.profile_id=p.profile_id AND r.profile_version=p.version AND r.mapping_revision=p.current_mapping_revision
+      JOIN source_profile_mappings m
+        ON m.profile_id=r.profile_id AND m.profile_version=r.profile_version AND m.mapping_revision=r.mapping_revision
+      WHERE p.profile_id=? AND p.version=? AND p.status='approved' AND r.status='approved'`).all(
+      receipt.profile_id, receipt.profile_version,
+    ) as Array<{ raw_tag_normalized: string; field_code: string; scale_factor: number; offset_value: number }>;
+    for (const row of rows) {
+      map.set(row.raw_tag_normalized, { field_code: row.field_code, scale: row.scale_factor, offset: row.offset_value });
+    }
+    return map;
+  }
+
   reprocessUnmapped(batchId?: number): { matched: number; inserted: number; remaining: number; conflicts: number } {
     const db = getDatabase();
-    const mappings = this.loadMappingMap();
+    const legacyMappings = this.loadMappingMap();
+    const mappingCache = new Map<number, { map: Map<string, TagMappingEntry>; normalized: boolean }>();
+    const mappingFor = (id: number): { map: Map<string, TagMappingEntry>; normalized: boolean } => {
+      let entry = mappingCache.get(id);
+      if (!entry) {
+        const scoped = this.profileMappingMapForBatch(db, id);
+        entry = scoped ? { map: scoped, normalized: true } : { map: legacyMappings, normalized: false };
+        mappingCache.set(id, entry);
+      }
+      return entry;
+    };
     const rows = (batchId
       ? db.prepare('SELECT id, batch_id, tag_name, sampled_at, value FROM historian_unmapped_rows WHERE batch_id = ?').all(batchId)
       : db.prepare('SELECT id, batch_id, tag_name, sampled_at, value FROM historian_unmapped_rows').all()
@@ -1323,7 +1366,8 @@ export class HistorianImportService {
       const chunk = rows.slice(i, i + TX_BATCH_SIZE);
       db.transaction(() => {
         for (const r of chunk) {
-          const m = mappings.get(r.tag_name.trim());
+          const source = mappingFor(r.batch_id);
+          const m = source.map.get(source.normalized ? r.tag_name.normalize('NFKC').trim().toUpperCase() : r.tag_name.trim());
           if (!m) continue;
           matched++;
           // M7：回灌也走观测解耦——同键异值进冲突队列，不再 INSERT OR IGNORE 后删证据（F-52）。

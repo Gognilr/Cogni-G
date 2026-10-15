@@ -1688,7 +1688,10 @@ function ensurePageRuntime(pageId) {
   return _pageRuntimeLoads[pageId];
 }
 
-function switchPage(pageId) {
+// opts.settingsTab：进入系统设置后要落到的页签。必须随切页一起交给门卫——
+// V6.9 U1：此前入口先 switchPage 再单独调 switchSettingsTab，门卫挡住切页后
+// 第二句照样执行，renderSettings 把整个设置页画进了当前页，取消验证后仍能看到并操作设置。
+function switchPage(pageId, opts) {
   // 退役兜底（V6.0 Q3）：任何进入不存在页面容器的请求（含本地偏好残留的已下线页 id
   // 如 page-doe-center / page-safety-center）一律安全回退到驾驶舱，绝不留白屏/无提示遮罩。
   // 覆盖所有绕过菜单的调用方（登录恢复、互链、直达）。
@@ -1768,6 +1771,7 @@ function switchPage(pageId) {
       '<button class="btn btn-primary" ' + gwAction('app.adminAuthSubmit', pageId) + '>' + t('验证') + '</button>';
     showModal(t('管理员验证'), body, footer, false);
     setTimeout(function() { var el=document.getElementById('adminAuthPwd'); if(el)el.focus(); }, 100);
+    var pendingOpts = opts;
     window._adminAuthSubmit = async function(target) {
       var pwd = (document.getElementById('adminAuthPwd') || {}).value || '';
       if (!pwd) return;
@@ -1776,7 +1780,7 @@ function switchPage(pageId) {
         if (ok) {
           _adminUnlocked = true;
           closeModal();
-          switchPage(target);
+          switchPage(target, pendingOpts);
         } else {
           var errEl = document.getElementById('adminAuthErr');
           if (errEl) { errEl.style.display='block'; errEl.textContent=t('密码错误，请重试'); }
@@ -1787,6 +1791,8 @@ function switchPage(pageId) {
     };
     return;
   }
+  // 门卫已放行：此时才应用目标页签（未解锁时不得改动任何设置页状态）
+  if (pageId === 'page-settings' && opts && opts.settingsTab) window.currentSettingsTab = String(opts.settingsTab);
 
   // UI-5: 统一 leave_ 生命周期钩子 — 离开当前页时调用对应 leave_ 函数
   if (currentPage && currentPage !== pageId) {
@@ -1843,7 +1849,8 @@ function switchPage(pageId) {
     console.error('[page runtime]', err);
   });
   // B4: 进页后恢复页面状态 + 记录最后访问页
-  if (typeof window.restorePageState === 'function') window.restorePageState(pageId);
+  // 入口明确指定了页签时，以入口为准，不再恢复上次记住的页签（否则异步恢复会把它盖掉）
+  if (typeof window.restorePageState === 'function' && !(opts && opts.settingsTab)) window.restorePageState(pageId);
   _saveLastPage(pageId);
   if (typeof renderFlowGuide === 'function') renderFlowGuide(); // 全流程总向导条（所有角色，pages/flow-guide.js）
   // B1：每次进页顺手刷新「分析发现」顶栏徽标（任务派生静态快照，非实时；进页即重算）
@@ -3596,8 +3603,7 @@ window.showQueueStatus = async function() {
       'app.closeModal': function () { closeModal(); },
       'app.openSandboxSettings': function () {
         closeModal();
-        switchPage('page-settings');
-        if (typeof window.switchSettingsTab === 'function') window.switchSettingsTab('sandbox');
+        switchPage('page-settings', { settingsTab: 'sandbox' });
       },
       'app.executeConfirm': function () { window._executeConfirm(); },
       'app.cancelPrompt': function () { window._cancelPrompt(); },

@@ -1054,8 +1054,7 @@ gwRegisterActions({
   },
   'dash.startup.pack': function () { if (typeof window.onboardingOpen === 'function') window.onboardingOpen({ sourcePage: 'page-dashboard' }); },
   'dash.startup.model': function () {
-    switchPage('page-settings');
-    setTimeout(function () { if (typeof switchSettingsTab === 'function') switchSettingsTab('model_config'); }, 80);
+    switchPage('page-settings', { settingsTab: 'model_config' });
   },
   'dash.startup.data': function () { window._dgPipelineView = 'operator'; switchPage('page-data-gateway'); },
   'dash.startup.task': function () {

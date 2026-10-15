@@ -20,6 +20,7 @@ import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../i
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { v2ProtocolAdapter, V2SchemaValidationError } from '../../services/v2-protocol-adapter';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
+import { decodeTextBuffer } from '../../services/file-adapters/shared';
 import { parseIpcInput } from '../ipc-policy';
 import { complianceReportService } from '../../services/compliance-report-service';
 import { configurationChangeSetService, ConfigurationDomain } from '../../services/configuration-change-set-service';
@@ -616,7 +617,11 @@ export function registerAuditHandlers(ctx: IpcContext): void {
       });
       if (canceled || !filePaths.length) return ipcOk({ canceled: true });
       ctx.assertSafeFilePath(filePaths[0]);
-      const csv = parseCsvText(fs.readFileSync(filePaths[0], 'utf-8'));
+      // V6.9 I0⑤：与数据导入同一套编码判定。Excel「另存为 CSV」在中文 Windows 上默认 GBK，
+      // 写死 UTF-8 会把备注列的中文静默变成乱码写进库。两种编码都解不干净时如实拒收。
+      const decoded = decodeTextBuffer(fs.readFileSync(filePaths[0]));
+      if (decoded.lossy) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, '无法识别该 CSV 的文字编码（既不是 UTF-8 也不是 GBK），请在 Excel 里另存为「CSV UTF-8」后重试');
+      const csv = parseCsvText(decoded.text);
       if (csv.length < 2) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'CSV 为空或仅有表头，无数据行');
 
       const db = getDatabase();

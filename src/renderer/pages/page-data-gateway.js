@@ -751,7 +751,7 @@ function _dgFormatHelpHtml() {
     '</div>' +
     '<ul style="max-width:960px;margin:0 auto 16px;text-align:left;padding-left:18px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
       '<li>' + escapeHtml(t('首行均视为表头；时间戳支持 2026-06-01 08:00:00、2026/6/1 8:00、2026-06-01T08:00:00 等格式（按本地时间，不做时区换算）。')) + '</li>' +
-      '<li>' + escapeHtml(t('位号需先在「位号映射」页签绑定到字段字典，未绑定的位号会作为「未映射」暂存、不会丢弃，可补录映射后重跑。')) + '</li>' +
+      '<li>' + escapeHtml(t('这里只导入表头对应已经确认过的格式；新格式请先在「导入流水线」的三步导入里确认一次。没确认的列会作为「未映射」暂存、不会丢弃，在同格式文件上补确认后可点「重跑映射」补进来。')) + '</li>' +
       '<li>' + escapeHtml(t('同一字段同一时刻的重复点会自动去重；整份文件按内容防重，重复导入会被拦截。')) + '</li>' +
     '</ul>';
 }
@@ -791,9 +791,13 @@ window.dgPickFile = async function () {
     var r = await window.api.historian.pickFile();
     if (!r || !r.ok || !r.data) return;
     var filePath = r.data;
-    var pv = await window.api.historian.previewFile(filePath);
+    // V6.9 I0：批量入库与三步导入用同一份正式映射计划（已确认的表头对应）。
+    // 此前这里不带计划，导入落到只在测试里才有数据的旧映射表，正式环境恒为「映射覆盖率 0」。
+    if (!_dgProcess) { showToast(t('请先在顶部选择工艺，系统据此套用已确认的表头对应'), 'error'); return; }
+    var pv = await window.api.historian.previewFile(filePath, { automaticMapping: { processCode: _dgProcess } });
     if (!pv.ok) { showToast(gwApiErr(pv, t('预览失败')), 'error'); return; }
-    _dgPreview = { filePath: filePath, rows: pv.data.rows, inferredLayout: pv.data.inferredLayout, columnCount: pv.data.columnCount };
+    _dgPreview = { filePath: filePath, rows: pv.data.rows, inferredLayout: pv.data.inferredLayout, columnCount: pv.data.columnCount,
+      automaticMapping: pv.data.automaticMapping || null, processCode: _dgProcess };
     _dgRenderPreview();
   } finally {
     _dgPicking = false;
@@ -845,6 +849,21 @@ function _dgRenderPreview() {
     '</div>';
 }
 
+// V6.9 I0：批量入库只用于「表头对应已经确认过」的格式。还有列没确认时指明去三步导入确认一次，不带空计划硬导。
+function _dgBatchImportPlan(preview) {
+  var am = preview && preview.automaticMapping;
+  if (!am || am.status !== 'READY' || !am.plan) {
+    return { ok: false, message: (am && am.blockReason) || t('这份文件还没有可用的表头对应，请先在「导入流水线」的三步导入里确认一次') };
+  }
+  var s = am.plan.summary || {};
+  if ((s.blocked || 0) > 0 || (s.needs_confirmation || 0) > 0) {
+    return { ok: false, message: t('这份文件还有 {n} 列没有确认对应的参数，请先在「导入流水线」的三步导入里确认一次；确认后同格式文件可在这里批量入库', { n: (s.blocked || 0) + (s.needs_confirmation || 0) }) };
+  }
+  if (!(s.auto_apply > 0)) return { ok: false, message: t('这份文件没有任何已确认可导入的列') };
+  return { ok: true, plan: am.plan };
+}
+window._dgBatchImportPlan = _dgBatchImportPlan;
+
 window.dgDoImport = async function () {
   if (!_dgPreview) return;
   var token = await _dgRequestToken();
@@ -857,11 +876,13 @@ window.dgDoImport = async function () {
   if (!unitsEl || !unitsEl.checked) { showToast(t('请先核验源文件单位与受控映射一致'), 'error'); return; }
   var btn = document.getElementById('dgImportBtn');
   if (btn) { btn.disabled = true; btn.textContent = t('导入中…'); }
+  var plan = _dgBatchImportPlan(_dgPreview);
+  if (!plan.ok) { if (btn) { btn.disabled = false; btn.textContent = t('开始导入'); } showToast(plan.message, 'error'); return; }
   var operator = (typeof currentOperatorName !== 'undefined' && currentOperatorName) || '';
   var r = await window.api.historian.importFile({ filePath: _dgPreview.filePath, layout: layout, operatorName: operator, dataContract: {
     sourceSystem: 'historian_export', sourceRecord: _dgPreview.filePath,
     sourceTimezone: tzEl ? tzEl.value : '', qualityCode: qualityEl ? qualityEl.value : '', unitsConfirmed: true
-  } }, token);
+  }, mappingPlan: plan.plan, processCode: _dgPreview.processCode }, token);
   if (btn) { btn.disabled = false; btn.textContent = t('开始导入'); }
   if (!r.ok) { showToast(gwApiErr(r, t('导入失败')), 'error'); return; }
   var rep = r.data;
@@ -1014,7 +1035,8 @@ async function _dgRenderMappingTab(container) {
     : '';
   el.innerHTML =
     _dgIntroCard({
-      what: t('把 DCS 位号与字段字典绑定，让导入数据落到正确字段'),
+      // V6.9 I0：这张旧全局映射表没有来源档案作用域，三步导入与批量入库都不读它；如实说明并指向真正生效的入口。
+      what: t('旧版全局位号映射：只对旧版导入回执生效，新导入不读这里。新格式的表头对应请在三步导入里确认；要让这里的映射对新导入生效，请到「数据源接入配置」把它带入对应来源'),
       input: t('文件导入回执（含位号列）+ 字段字典（已配置工艺图谱后自动填充）'),
       output: t('位号→字段映射关系 → 解锁历史数据进入 ML 特征矩阵'),
       next: [{ label: t('去数据浏览'), tab: 'browse' }]

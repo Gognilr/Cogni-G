@@ -74,6 +74,8 @@ export interface LimsImportResult {
   fileSha256: string;
   timeRange: { from: string | null; to: string | null };
   quality: LimsImportedQuality;
+  /** V6.9 R40：未导入的记录（无法解析的行 + 五项信息不全的记录），逐条列出原因。 */
+  excluded: { badRows: number; incompleteRecords: number; examples: string[] };
 }
 
 export interface LimsAlignmentRecord {
@@ -215,13 +217,35 @@ export class LimsImportService {
     if (!preview.quality.assessable || preview.quality.qualityScore === null) {
       throw new LimsImportError('LIMS_QUALITY_UNASSESSABLE', '文件没有任何可评分的有效化验读数，已阻断正式导入');
     }
-    if (preview.mapped.badRows > 0 || preview.mapped.incompleteRecords > 0) {
-      throw new LimsImportError('LIMS_RECORD_INCOMPLETE', `文件含 ${preview.mapped.badRows} 条无效记录、${preview.mapped.incompleteRecords} 条五项信息不完整记录，须修正后导入`);
-    }
+    // V6.9 R40：部分接收。无法解析的行（适配器已排除）与五项信息不全的记录不导入、逐条列出原因，
+    // 其余有效记录照常导入（仍同一事务）。此前任何一条不全即整份拒收，使用者只能回去改源文件。
+    const missingOf = (record: LabRecord): string[] => [
+      record.testedAt ? '' : '化验完成时间',
+      record.reviewStatus ? '' : '审核状态',
+      record.methodNo ? '' : '检测方法标准号',
+    ].filter(Boolean);
+    const acceptedRecords = preview.mapped.records.filter(record => missingOf(record).length === 0);
+    const incompleteList = preview.mapped.records.filter(record => missingOf(record).length > 0);
+    const excluded = {
+      badRows: preview.mapped.badRows,
+      incompleteRecords: incompleteList.length,
+      examples: [
+        ...preview.mapped.badRowExamples,
+        ...incompleteList.map(record => `第 ${record.sourceRow} 行（${record.itemName}）：缺${missingOf(record).join('、')}`),
+      ].slice(0, 50),
+    };
     if (preview.mapped.unmapped.length > 0) {
       throw new LimsImportError('LIMS_UNMAPPED_ITEMS', `存在 ${preview.mapped.unmapped.length} 条未映射化验项目：${preview.mapped.unmappedItemCounts.map(x => x.itemName).join('、')}`);
     }
-    if (preview.mapped.records.length === 0) throw new LimsImportError('LIMS_NO_RECORDS', '未得到可导入的化验记录');
+    if (acceptedRecords.length === 0) {
+      throw new LimsImportError('LIMS_NO_RECORDS', excluded.badRows + excluded.incompleteRecords > 0
+        ? `没有可导入的化验记录：${excluded.badRows} 条无法解析、${excluded.incompleteRecords} 条信息不全（${excluded.examples.slice(0, 3).join('；')}）`
+        : '未得到可导入的化验记录');
+    }
+    const acceptedRange = acceptedRecords.reduce((range, record) => ({
+      from: range.from === null || record.sampledAt < range.from ? record.sampledAt : range.from,
+      to: range.to === null || record.sampledAt > range.to ? record.sampledAt : range.to,
+    }), { from: null as string | null, to: null as string | null });
 
     const declaration = normalizeSourceDeclaration({ operatorName: input.operatorName, sourceDeclaredAt: input.sourceDeclaredAt });
     const duplicate = findReceiptBySha(preview.fileSha256);
@@ -237,7 +261,7 @@ export class LimsImportService {
     const seen = new Set<string>();
     const fieldExists = db.prepare('SELECT 1 FROM field_dictionary WHERE field_code = ?');
     const sampleExists = db.prepare('SELECT id FROM historian_samples WHERE field_code = ? AND sampled_at = ?');
-    for (const record of preview.mapped.records) {
+    for (const record of acceptedRecords) {
       const key = `${record.fieldCode}\u0000${record.sampledAt}`;
       if (seen.has(key)) throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `文件内存在同一字段同一采样时刻的多条化验值：${record.fieldCode} @ ${record.sampledAt}`);
       seen.add(key);
@@ -250,8 +274,8 @@ export class LimsImportService {
     // S3-5：回执、样本、逐值血缘与（可选的）映射冻结同一事务提交——要么整份文件落库、要么一行都不落。
     return db.transaction((): LimsImportResult => {
     const batchId = writeImportReceipt({
-      fileName: preview.fileName, fileSha256: preview.fileSha256, rowCount: preview.mapped.records.length,
-      timeFrom: preview.timeRange.from, timeTo: preview.timeRange.to, status: 'imported',
+      fileName: preview.fileName, fileSha256: preview.fileSha256, rowCount: acceptedRecords.length,
+      timeFrom: acceptedRange.from, timeTo: acceptedRange.to, status: 'imported',
       importedBy: declaration.declaredBy, processCode: input.processCode ?? null,
       sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
     }, db);
@@ -259,7 +283,7 @@ export class LimsImportService {
     const insert = db.prepare(`INSERT INTO historian_samples (batch_id, field_code, sampled_at, value, data_origin)
       VALUES (?, ?, ?, ?, COALESCE((SELECT data_origin FROM historian_import_batches WHERE batch_id=?), 'LEGACY_EXISTING'))`);
     const inserted: Array<{ id: number; record: LabRecord }> = [];
-    for (const record of preview.mapped.records) {
+    for (const record of acceptedRecords) {
       const result = insert.run(batchId, record.fieldCode, record.sampledAt, record.value, batchId);
       if (result.changes !== 1) throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `化验值未能落库：${record.fieldCode} @ ${record.sampledAt}`);
       inserted.push({ id: Number(result.lastInsertRowid), record });
@@ -280,7 +304,7 @@ export class LimsImportService {
     }
 
     if (input.onCommitted) input.onCommitted(batchId);
-    return { batchId, inserted: inserted.length, lineageRecorded, fileSha256: preview.fileSha256, timeRange: preview.timeRange, quality: preview.quality };
+    return { batchId, inserted: inserted.length, lineageRecorded, fileSha256: preview.fileSha256, timeRange: acceptedRange, quality: preview.quality, excluded };
     })();
   }
 

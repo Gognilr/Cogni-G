@@ -2911,8 +2911,7 @@ gwRegisterActions({
   // 外发方式选择弹窗
   'task.goToModelConfig': function () {
     closeModal();
-    switchPage('page-settings');
-    setTimeout(function () { if (typeof switchSettingsTab === 'function') switchSettingsTab('model_config'); }, 80);
+    switchPage('page-settings', { settingsTab: 'model_config' });
   },
   'task.toggleSendMethod': function () { toggleSendMethod(); },
   'task.executeSubmitTask': function (taskId) { executeSubmitTask(taskId); },

@@ -21,6 +21,8 @@ export interface OperatorMappingChoice {
   raw_tag: string;
   /** V6.8 B3 补：true = 操作员确认该列不导入；此时不得携带候选、单位或处理方式。 */
   skip?: boolean;
+  /** V6.9 I0 / R31：true = 以后再说；本次不对应、不忽略，不得携带候选、单位或处理方式。 */
+  defer?: boolean;
   candidate_index?: number;
   /** 无量纲字段（字段无规范单位且无物理量类别）可省略。 */
   source_unit?: string;
@@ -41,11 +43,19 @@ export const ConfirmOperatorMappingsSchema = z.object({
   choices: z.array(z.object({
     raw_tag: z.string().trim().min(1).max(256),
     skip: z.boolean().optional(),
+    /** V6.9 I0 / R31：「以后再说」——本次不对应、不忽略；原值随导入暂存，同格式文件上补确认后可重跑映射补进字段数据。 */
+    defer: z.boolean().optional(),
     candidate_index: z.number().int().min(0).max(5000).optional(),
     source_unit: z.string().trim().min(1).max(64).optional(),
     unit_action: z.enum(['DIRECT', 'CONVERT']).optional(),
   }).strict().superRefine((choice, ctx) => {
-    if (choice.skip === true) {
+    if (choice.skip === true && choice.defer === true) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 不能同时选择不导入和以后再说` });
+    } else if (choice.defer === true) {
+      if (choice.candidate_index !== undefined || choice.source_unit !== undefined || choice.unit_action !== undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 已选择以后再说，不得同时携带候选或单位` });
+      }
+    } else if (choice.skip === true) {
       if (choice.candidate_index !== undefined || choice.source_unit !== undefined || choice.unit_action !== undefined) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 已选择不导入，不得同时携带候选或单位` });
       }
@@ -115,7 +125,7 @@ export class OperatorMappingConfirmationService {
       sheetName: string | null;
     },
     actor: SourceProfileActor,
-  ): { mapping_revision: number; confirmed_columns: number; reused_columns: number; ignored_columns: number } {
+  ): { mapping_revision: number; confirmed_columns: number; reused_columns: number; ignored_columns: number; deferred_columns: number } {
     if (!this.database) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_SCHEMA_NOT_READY', '数据库连接不可用');
     if (!plan || plan.local_only !== true || plan.summary.disposition === 'BLOCKED') {
       throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PLAN_BLOCKED', '当前文件含阻断项，不能保存操作员映射');
@@ -144,9 +154,11 @@ export class OperatorMappingConfirmationService {
 
     const selected: StoredMapping[] = [];
     const skipped: Array<{ raw_tag: string; raw_tag_normalized: string }> = [];
+    let deferred = 0;
     for (const decision of confirmationDecisions) {
       const choice = choiceByTag.get(normalizedTag(decision.raw_tag));
       if (!choice) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHOICES_INCOMPLETE', `缺少列 ${decision.raw_tag} 的确认`);
+      if (choice.defer === true) { deferred += 1; continue; }
       if (choice.skip === true) {
         skipped.push({ raw_tag: decision.raw_tag, raw_tag_normalized: normalizedTag(decision.raw_tag) });
         continue;
@@ -257,7 +269,7 @@ export class OperatorMappingConfirmationService {
       }
       for (const mapping of selected) byTag.set(mapping.raw_tag_normalized, mapping);
       if (byTag.size === 0) {
-        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_ALL_SKIPPED', '所有列都选择了不导入，本次文件没有可导入的数据');
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_ALL_SKIPPED', '所有列都选择了不导入或以后再说，本次文件没有可导入的数据');
       }
       const previousIgnored = this.readIgnoredTags(profile);
       if (selected.length === 0) {
@@ -268,6 +280,7 @@ export class OperatorMappingConfirmationService {
           confirmed_columns: 0,
           reused_columns: plan.summary.auto_apply,
           ignored_columns: skipped.length,
+          deferred_columns: deferred,
         };
       }
       const proposed = [...byTag.values()]
@@ -299,6 +312,7 @@ export class OperatorMappingConfirmationService {
         confirmed_columns: selected.length,
         reused_columns: plan.summary.auto_apply,
         ignored_columns: skipped.length,
+        deferred_columns: deferred,
       };
     })();
   }

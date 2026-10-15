@@ -293,8 +293,7 @@ async function renderTrainingCenter() {
 }
 
 window.trainingGoSandboxSettings = function() {
-  window.currentSettingsTab = 'sandbox';
-  switchPage('page-settings');
+  switchPage('page-settings', { settingsTab: 'sandbox' });
 };
 
 window.trainingRefresh = function() {

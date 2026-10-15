@@ -160,8 +160,10 @@ export class LimsOperatorImportService {
     const code = String(processCode ?? '').trim();
     if (!code) return blocked(base, '请选择本次文件所属工艺', 'AUTOMAP_PREVIEW_UNSAFE');
     if (!validation.ok || !probe) return blocked(base, validation.errors.join('；'), 'LIMS_SCHEMA_INVALID');
+    // V6.9 R40：无效 / 信息不全的记录不再整份阻断，预览里如实告知「这些不会导入」，其余照常确认与导入。
     if (probe.badRows > 0 || probe.incompleteRecords > 0) {
-      return blocked(base, `文件含 ${probe.badRows} 条无效记录、${probe.incompleteRecords} 条五项信息不完整记录，须修正后导入`, 'LIMS_RECORD_INCOMPLETE');
+      base.warnings = [...base.warnings,
+        `文件里有 ${probe.badRows} 条无法解析、${probe.incompleteRecords} 条信息不全（缺化验完成时间、审核状态或检测方法）的记录，这些记录不会导入，其余记录照常导入`];
     }
     if (probe.unmapped.length === 0) return blocked(base, '未得到可导入的化验记录', 'LIMS_NO_RECORDS');
     const emptyHeader = parsed.header.findIndex(header => !String(header).trim());

@@ -52,6 +52,9 @@
   var _tsChoices = Object.create(null);
   var _tsMappingConfirming = false;
   var _tsMappingStopped = false;
+  // V6.9 I0 / R31：本次会话里选了「以后再说」的列（规范化位号 → true）。这些列不对应、不忽略，
+  // 原值随导入暂存；之后在同格式文件上确认，可在数据网关「重跑映射」补进字段数据。
+  var _tsDeferred = Object.create(null);
 
   // FACTS 分支
   var _factsSourceSystem = 'field_manual';
@@ -241,6 +244,7 @@
     _tsChoices = Object.create(null);
     _tsMappingConfirming = false;
     _tsMappingStopped = false;
+    _tsDeferred = Object.create(null);
     _factsSourceSystem = FACT_SOURCE_OPTIONS[0];
     _factsDeclaredAt = null;
     _factsPreview = null;
@@ -397,10 +401,15 @@
       _encodingNoticeHtml(pv) +
     '</div>';
 
-    var needsConfirm = plan.decisions.filter(function (d) { return d.disposition === 'NEEDS_CONFIRMATION'; });
+    var needsConfirm = plan.decisions.filter(function (d) { return d.disposition === 'NEEDS_CONFIRMATION' && !_isDeferred(d.raw_tag); });
+    var deferredCount = plan.decisions.filter(function (d) { return d.disposition === 'NEEDS_CONFIRMATION' && _isDeferred(d.raw_tag); }).length;
     var blocked = plan.decisions.filter(function (d) { return d.disposition === 'BLOCKED'; });
 
-    var body = head + _countCardsHtml(s.auto_apply, s.needs_confirmation, s.blocked);
+    var body = head + _countCardsHtml(s.auto_apply, needsConfirm.length, s.blocked);
+    if (deferredCount) {
+      body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
+        escapeHtml(t('{n} 列选了以后再说：这次不导入到参数，原值会先保存；以后在同格式文件上确认对应后，可在数据网关点「重跑映射」补进来', { n: deferredCount })) + '</div>';
+    }
     if (s.ignored) {
       body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
         escapeHtml(t('已按此前确认忽略 {n} 列（不导入、不询问）', { n: s.ignored })) + '</div>';
@@ -420,8 +429,9 @@
       var candidates = decision.candidates || [];
       var options = [{ value: '', label: t('请选择字段候选') }].concat(candidates.map(function (candidate, index) {
         return { value: String(index), label: candidate.field_name + (candidate.field_unit ? ' · ' + candidate.field_unit : '') };
-      })).concat([{ value: 'SKIP', label: t('不导入此列') }]);
-      var candidateIndex = choice.skip ? -1 : parseInt(String(choice.candidate_index), 10);
+      })).concat([{ value: 'SKIP', label: t('不导入此列') }])
+        .concat(_mode === 'LIMS' ? [] : [{ value: 'LATER', label: t('以后再说（原值先保存）') }]);
+      var candidateIndex = (choice.skip || choice.defer) ? -1 : parseInt(String(choice.candidate_index), 10);
       var candidate = candidates[candidateIndex];
       var selectedUnit = choice.source_unit || decision.source_unit || '';
       var unitHtml = '';
@@ -450,14 +460,17 @@
           gwSelect({ id: 'opUnitAction_' + String(rowIndex), value: choice.unit_action || '', options: actionOptions, attrs: gwAction.on('change', 'op.setUnitAction', decision.raw_tag) }) +
         '</div>';
       }
-      return '<div style="padding:8px 0;border-top:1px solid var(--border)">' +
+      return '<div id="opConfirmRow_' + String(rowIndex) + '" style="padding:8px 0;border-top:1px solid var(--border)">' +
         '<div style="font-size:calc(12px*var(--font-scale));font-weight:600">' + escapeHtml(decision.raw_tag) + '</div>' +
-        gwSelect({ id: 'opCandidate_' + String(rowIndex), value: choice.skip ? 'SKIP' : (candidateIndex >= 0 ? String(candidateIndex) : ''), options: options, attrs: gwAction.on('change', 'op.setCandidate', decision.raw_tag) }) +
+        gwSelect({ id: 'opCandidate_' + String(rowIndex), value: choice.skip ? 'SKIP' : (choice.defer ? 'LATER' : (candidateIndex >= 0 ? String(candidateIndex) : '')), options: options, attrs: gwAction.on('change', 'op.setCandidate', decision.raw_tag) }) +
         (candidate && candidate.recommended_reason
           ? '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(candidate.recommended_reason) + '</div>'
           : '') +
         (choice.skip
           ? '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('该列不导入；确认后同格式文件不再询问')) + '</div>'
+          : '') +
+        (choice.defer
+          ? '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('这次先不对应，原值会保存；下次同格式文件还会再问这一列')) + '</div>'
           : '') +
         unitHtml + actionHtml +
       '</div>';
@@ -481,7 +494,8 @@
       '<div style="margin-bottom:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('数值范围相近不足以确定对应关系；陌生列请选择对应参数或不导入。')) + '</div>' +
       rows + timezoneHtml + stopNote +
       '<div style="margin-top:10px"><button class="gw-btn primary" ' + (_tsMappingConfirming || !activePreview || !activePreview.automaticMapping || !activePreview.automaticMapping.plan || activePreview.automaticMapping.plan.summary.blocked !== 0 || !_operatorChoicesReady(decisions) || _tsMappingStopped ? 'disabled ' : '') + gwAction('op.confirmOperatorMappings') + '>' +
-        escapeHtml(_tsMappingConfirming ? t('正在保存确认…') : t('确认并复用映射')) + '</button></div>' +
+        escapeHtml(_tsMappingConfirming ? t('正在保存确认…') : t('确认并复用映射')) + '</button>' +
+        _confirmBlockersHtml(activePreview, decisions) + '</div>' +
     '</div>';
   }
 
@@ -535,7 +549,7 @@
     return (decisions || []).every(function (decision) {
       var choice = _tsChoices[decision.raw_tag];
       if (!choice) return false;
-      if (choice.skip) return true;
+      if (choice.skip || choice.defer) return true;
       var candidate = decision.candidates && decision.candidates[choice.candidate_index];
       if (!candidate || candidate.conflicts.length) return false;
       if (_isDimensionlessCandidate(candidate)) return true;
@@ -545,6 +559,60 @@
       var same = _normalizeOperatorUnit(unit) === _normalizeOperatorUnit(candidate.field_unit);
       return same ? choice.unit_action === 'DIRECT' : choice.unit_action === 'CONVERT';
     });
+  }
+
+  function _deferKey(tag) { return String(tag || '').normalize('NFKC').trim().toUpperCase(); }
+  function _isDeferred(tag) { return _mode !== 'LIMS' && !!_tsDeferred[_deferKey(tag)]; }
+
+  /** 时序文件里除「以后再说」以外仍待确认的列数（以后再说的列不挡第三步导入）。 */
+  function _pendingConfirmationCount(plan) {
+    if (!plan) return 0;
+    return plan.decisions.filter(function (d) { return d.disposition === 'NEEDS_CONFIRMATION' && !_isDeferred(d.raw_tag); }).length;
+  }
+
+  /**
+   * V6.9 I0①：确认按钮为什么不能点——逐行说清楚还差什么。此前 5 个置灰条件一个都不显示，
+   * 负责人「全选了按钮还是灰的」就是在 31 行里找不到那几个后冒出的单位下拉。
+   * 与 _operatorChoicesReady 同口径；每一行原因可点击跳到那一行。
+   */
+  function _operatorRowBlocker(decision) {
+    var choice = _tsChoices[decision.raw_tag];
+    if (!choice) return t('还没选对应的参数');
+    if (choice.skip || choice.defer) return '';
+    var candidate = decision.candidates && decision.candidates[choice.candidate_index];
+    if (!candidate) return t('还没选对应的参数');
+    if (candidate.conflicts.length) return t('所选参数与这一列冲突，请换一个');
+    if (_isDimensionlessCandidate(candidate)) return '';
+    if (!candidate.field_unit) return t('所选参数没有登记单位，请换一个或选不导入');
+    var unit = choice.source_unit || decision.source_unit || '';
+    if (!unit) return t('还没选源文件里的单位');
+    var same = _normalizeOperatorUnit(unit) === _normalizeOperatorUnit(candidate.field_unit);
+    if (same) return choice.unit_action === 'DIRECT' ? '' : t('还没选单位处理方式');
+    if (choice.unit_action === 'STOP') return t('选了停止本次导入');
+    return choice.unit_action === 'CONVERT' ? '' : t('单位与参数不一致，还没选怎么处理');
+  }
+
+  function _confirmBlockersHtml(activePreview, decisions) {
+    if (_tsMappingConfirming) return '';
+    var items = [];
+    var plan = activePreview && activePreview.automaticMapping && activePreview.automaticMapping.plan;
+    if (!plan) items.push({ text: t('系统还没生成对应方案，请重新选择文件') });
+    else if (plan.summary.blocked !== 0) items.push({ text: t('有 {n} 列被阻断，需要先按下方说明处理', { n: plan.summary.blocked }) });
+    (decisions || []).forEach(function (decision, rowIndex) {
+      var why = _operatorRowBlocker(decision);
+      if (why) items.push({ text: decision.raw_tag + '：' + why, row: rowIndex });
+    });
+    if (!items.length) return '';
+    var shown = items.slice(0, 8);
+    return '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706));line-height:1.7">' +
+      escapeHtml(t('还差 {n} 项才能确认：', { n: items.length })) +
+      shown.map(function (it) {
+        return it.row == null
+          ? '<div>' + escapeHtml(it.text) + '</div>'
+          : '<div><button type="button" class="gw-btn gw-btn-sm" style="margin-top:2px" ' + gwAction('op.gotoConfirmRow', String(it.row)) + '>' + escapeHtml(it.text) + '</button></div>';
+      }).join('') +
+      (items.length > shown.length ? '<div>' + escapeHtml(t('…另有 {n} 项', { n: items.length - shown.length })) + '</div>' : '') +
+    '</div>';
   }
 
   function _normalizeOperatorUnit(value) {
@@ -633,8 +701,9 @@
     }
     if (codes.UNMAPPED_TAG || codes.TARGET_FIELD_NOT_FOUND) {
       items.push({
-        text: t('有位号还没有对应的字段映射，需要先补录。'),
-        label: t('去补录位号映射'), tab: 'mapping',
+        // V6.9 I0：「位号映射」页签是旧全局表，新导入不读它；来源的映射规则在「数据源接入配置」里改。
+        text: t('有位号还没有对应的字段，需要在该来源的映射规则里补上对应。'),
+        label: t('去数据源接入配置补对应'), tab: 'onboarding',
       });
     }
     // V6.7 J8：**每一类会阻断的原因都必须给得出下一步**。
@@ -651,8 +720,8 @@
     }
     if (codes.AMBIGUOUS_MATCH) {
       items.push({
-        text: t('同一个来源列对应多个候选字段，系统不替你选。请在位号映射里为这些位号指定唯一目标字段。'),
-        label: t('去指定唯一字段'), tab: 'mapping',
+        text: t('同一个来源列对应多个候选字段，系统不替你选。请在数据源接入配置里为这些位号指定唯一目标字段。'),
+        label: t('去指定唯一字段'), tab: 'onboarding',
       });
     }
     if (codes.DETERMINISTIC_RULE_CONFLICT) {
@@ -663,14 +732,14 @@
     }
     if (codes.UNIT_CONFLICT || codes.DIMENSION_CONFLICT) {
       items.push({
-        text: t('来源单位与目标字段的单位（或量纲）不兼容。请在位号映射里补上换算系数，或核对目标字段的单位是否登记正确。'),
-        label: t('去核对单位与换算'), tab: 'mapping',
+        text: t('来源单位与目标字段的单位（或量纲）不兼容。请在数据源接入配置里改正该位号的对应与来源单位，或核对目标字段的单位是否登记正确。'),
+        label: t('去核对单位与换算'), tab: 'onboarding',
       });
     }
     if (codes.PROCESS_CONFLICT) {
       items.push({
-        text: t('候选字段属于其他工艺。请先把顶部的工艺范围切到该字段所属的工艺，或在位号映射里改用本工艺的字段。'),
-        label: t('去位号映射核对工艺'), tab: 'mapping',
+        text: t('候选字段属于其他工艺。请先把顶部的工艺范围切到该字段所属的工艺，或在数据源接入配置里改用本工艺的字段。'),
+        label: t('去数据源接入配置核对工艺'), tab: 'onboarding',
       });
     }
     if (codes.UNBOUND_FIELD) {
@@ -763,7 +832,7 @@
       var automatic = _tsPreview && _tsPreview.automaticMapping;
       var plan = automatic && automatic.plan;
       return !!(automatic && automatic.status === 'READY' && plan
-        && plan.summary.blocked === 0 && plan.summary.needs_confirmation === 0);
+        && plan.summary.blocked === 0 && _pendingConfirmationCount(plan) === 0);
     }
     if (_mode === 'LIMS') {
       if (_limsReport) return true;
@@ -1052,6 +1121,8 @@
       if (!decision) return;
       if (el && el.value === 'SKIP') {
         _tsChoices[rawTag] = { skip: true };
+      } else if (el && el.value === 'LATER' && _mode !== 'LIMS') {
+        _tsChoices[rawTag] = { defer: true };
       } else {
         var index = parseInt(el && el.value, 10);
         _tsChoices[rawTag] = isFinite(index) ? _choiceForCandidate(decision, index) : { candidate_index: -1, source_unit: '', unit_action: '' };
@@ -1148,6 +1219,12 @@
     'op.pickLimsFile': function () { _pickLimsFile(); },
     'op.confirmLimsImport': function () { _confirmLimsImport(); },
     'op.confirmOperatorMappings': function () { _confirmOperatorMappings(); },
+    'op.gotoConfirmRow': function (row) {
+      var target = document.getElementById('opConfirmRow_' + String(row));
+      if (target && target.scrollIntoView) target.scrollIntoView({ block: 'center' });
+      var sel = document.getElementById('opCandidate_' + String(row));
+      if (sel && sel.focus) sel.focus();
+    },
     'op.confirmImport': function () { _confirmImport(); },
     'op.confirmFacts': function () { _confirmFacts(); },
   });
@@ -1242,6 +1319,7 @@
     var choices = decisions.map(function (decision) {
       var choice = _tsChoices[decision.raw_tag];
       if (choice.skip) return { raw_tag: decision.raw_tag, skip: true };
+      if (choice.defer) return { raw_tag: decision.raw_tag, defer: true };
       var candidate = decision.candidates && decision.candidates[choice.candidate_index];
       if (_isDimensionlessCandidate(candidate)) return { raw_tag: decision.raw_tag, candidate_index: choice.candidate_index };
       return {
@@ -1252,8 +1330,8 @@
       };
     });
     var hasAutoApply = plan.summary.auto_apply > 0;
-    if (!hasAutoApply && choices.every(function (choice) { return choice.skip; })) {
-      showToast(t('所有列都选择了不导入，本次文件没有可导入的数据'), 'error');
+    if (!hasAutoApply && choices.every(function (choice) { return choice.skip || choice.defer; })) {
+      showToast(t('所有列都选择了不导入或以后再说，本次文件没有可导入的数据'), 'error');
       return;
     }
     _tsMappingConfirming = true;
@@ -1277,6 +1355,7 @@
       return;
     }
     if (_mode === 'LIMS') _limsPreview = r.data.preview; else _tsPreview = r.data.preview;
+    if (_mode !== 'LIMS') choices.forEach(function (choice) { if (choice.defer) _tsDeferred[_deferKey(choice.raw_tag)] = true; });
     _tsChoices = Object.create(null);
     _seedDefaultChoices();
     var refreshedPreview = _mappingPreview();
@@ -1284,7 +1363,7 @@
     if (_mode !== 'LIMS' && updatedPlan && updatedPlan.source_profile && updatedPlan.source_profile.default_timezone) {
       _tsTimezone = updatedPlan.source_profile.default_timezone;
     }
-    if (updatedPlan && updatedPlan.summary.blocked === 0 && updatedPlan.summary.needs_confirmation === 0) {
+    if (updatedPlan && updatedPlan.summary.blocked === 0 && (_mode === 'LIMS' ? updatedPlan.summary.needs_confirmation : _pendingConfirmationCount(updatedPlan)) === 0) {
       _tsUnitsConfirmed = true;
       showToast(t('映射已确认。后续同结构文件将自动复用。'), 'success');
     }
@@ -1359,7 +1438,16 @@
     }
     _limsReport = r.data;
     _persistReceiptDraft();
-    showToast(t('导入完成：入库 {n} 条化验记录', { n: Number(_limsReport.inserted) || 0 }), 'success');
+    // V6.9 R40：部分接收时如实说出有多少条没导入、为什么（逐条原因在回执的 excluded.examples 里）
+    var limsExcluded = _limsReport.excluded || { badRows: 0, incompleteRecords: 0, examples: [] };
+    var limsSkipped = (Number(limsExcluded.badRows) || 0) + (Number(limsExcluded.incompleteRecords) || 0);
+    if (limsSkipped > 0) {
+      showToast(t('导入完成：入库 {n} 条化验记录；另有 {m} 条无法解析或信息不全，未导入（例：{e}）', {
+        n: Number(_limsReport.inserted) || 0, m: limsSkipped, e: (limsExcluded.examples || [])[0] || '',
+      }), 'info');
+    } else {
+      showToast(t('导入完成：入库 {n} 条化验记录', { n: Number(_limsReport.inserted) || 0 }), 'success');
+    }
     if (window.GwPipelineShell && typeof window.GwPipelineShell.refresh === 'function') window.GwPipelineShell.refresh();
     _paint();
   }

@@ -36,7 +36,8 @@ test('② 提示指向「系统设置 → 训练沙箱」，直达按钮已注�
   assert.ok(/gwAction\('app\.openSandboxSettings'\)/.test(app), '拦截弹窗应有前往训练沙箱的按钮');
   const handler = /'app\.openSandboxSettings': function \(\) \{([\s\S]*?)\n\s*\},/.exec(app);
   assert.ok(handler, '动作 app.openSandboxSettings 必须注册');
-  assert.ok(/switchPage\('page-settings'\)/.test(handler[1]) && /switchSettingsTab\('sandbox'\)/.test(handler[1]), '应直达设置页的训练沙箱页签');
+  // V6.9 U1：页签必须随切页一起交给门卫（不得在 switchPage 之后另调 switchSettingsTab，否则取消验证仍会渲染设置页）
+  assert.ok(/switchPage\('page-settings',\s*\{\s*settingsTab:\s*'sandbox'\s*\}\)/.test(handler[1]) && !/switchSettingsTab\(/.test(handler[1]), '应经门卫直达设置页的训练沙箱页签');
   assert.ok(/key: 'sandbox',\s*icon: 'flask', label: '训练沙箱'/.test(settings), '设置页须有训练沙箱页签');
   assert.ok(/'前往训练沙箱':/.test(en), '按钮文案须有英文词条');
 });

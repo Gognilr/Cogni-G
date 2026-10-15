@@ -53,6 +53,9 @@ function _settingsNavGroups() {
 }
 
 async function renderSettings() {
+  // V6.9 U1：只往系统设置页自己的容器里画。getPageContentEl 取的是「当前页」，
+  // 门卫挡下切页时当前页仍是别的页面，在这里画会把设置页铺进驾驶舱 / 任务中心。
+  if (currentPage !== 'page-settings') return;
   var el = getPageContentEl();
   if (!el) return;
   var allSettings = {};
