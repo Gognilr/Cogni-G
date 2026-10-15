@@ -1,0 +1,19 @@
+{
+  "installer": "E:/GitHub/Cogni-G/release/工智策 Setup 1.1.5.exe",
+  "bytes": 401345816,
+  "sha256": "6f1c6d88e38a62cc2b96ea5ec2bfae02aa1a57a626bc05e598ccdeb51456152a",
+  "asar_sha256": "07d6c9949bade2db31406a548295cc76099e3bbb6cc6ce78b2d2adccbde003b0",
+  "ml_server_sha256": "fdd8e36b06d990b67adb694886993245c217b516055ef8b3d25e4b5e3d17a8fc",
+  "seed_sha256": "ad4a7b56f946eaad36accdee368c51a1b99985134cc6432c4b44b70772fdf1ba",
+  "source_commit": "2583b2160998297f0979f651a4b259574d06a247",
+  "files_verified": [
+    "dist/services/routing-lock.js",
+    "dist/services/external-model-call-service.js",
+    "dist/main/ipc/model.js",
+    "src/renderer/pages/page-task-center.js",
+    "src/renderer/human-labels.js",
+    "src/renderer/locales/en.js"
+  ],
+  "seed_factory_absent": true,
+  "unsigned_fieldtest_only": true
+}

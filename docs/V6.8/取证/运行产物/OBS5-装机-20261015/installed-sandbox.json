@@ -1,0 +1,77 @@
+{
+  "mode": "sandbox",
+  "checks": {
+    "SETUP 沙箱状态与本轮一致": {
+      "pass": true,
+      "sandbox": true,
+      "userData": "E:\\CogniG-scratch\\pack-20261015\\ud\\sandbox"
+    },
+    "U1 锁定下云端模型不可选并写明原因": {
+      "pass": true,
+      "disabled": true,
+      "checked": false,
+      "rowText": "合成云端 obs5-fake-cloud\nstub\n沙箱模式仅限本地模型\n默认",
+      "online": true
+    },
+    "I1 入队选云端被拒且任务状态不变": {
+      "pass": true,
+      "ipc": {
+        "token_ok": true,
+        "ok": false,
+        "errorCode": "ROUTING_LOCAL_ONLY",
+        "msg": "沙箱模式禁止数据外发，只能使用本地模型分析"
+      },
+      "before": "ready_for_review",
+      "after": "ready_for_review"
+    },
+    "S1 显式单选云端：零外发记录并留拦截审计": {
+      "pass": true,
+      "result": {
+        "success": false,
+        "error": "ROUTING_LOCAL_ONLY：沙箱模式禁止数据外发，只能使用本地模型分析"
+      },
+      "calls_delta": 0,
+      "blocked_delta": 1
+    },
+    "S2 不指定模型（无本地模型退回默认云端）：零外发记录并留拦截审计": {
+      "pass": true,
+      "result": {
+        "success": false,
+        "error": "ROUTING_LOCAL_ONLY：沙箱模式禁止数据外发，只能使用本地模型分析"
+      },
+      "calls_delta": 0,
+      "blocked_delta": 1
+    },
+    "S3 多模型并行分发：进入分发且零外发记录": {
+      "pass": true,
+      "result": {
+        "success": false,
+        "error": "所有所选模型均未产出可用建议。逐模型原因：合成云端 obs5-fake-cloud：ROUTING_LOCAL_ONLY：沙箱模式禁止数据外发，只能使用本地模型分析；合成云端 obs5-fake-cloud-b：ROUTING_LOCAL_ONLY：沙箱模式禁止数据外发，只能使用本地模型分析 任务不会进入待决策，可点击「重试」重新调用。",
+        "dispatch_started": 1
+      },
+      "calls_delta": 0,
+      "blocked_delta": 2
+    }
+  },
+  "page_errors": [],
+  "setup": {
+    "sandbox": true,
+    "userData": "E:\\CogniG-scratch\\pack-20261015\\ud\\sandbox",
+    "local_enabled": 0,
+    "tasks": [
+      {
+        "id": 2625,
+        "task_status": "calling_model",
+        "forced_routing_policy": null
+      },
+      {
+        "id": 2636,
+        "task_status": "ready_for_review",
+        "forced_routing_policy": null
+      }
+    ]
+  },
+  "license": {
+    "imported": false
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "mode": "normal",
+  "checks": {
+    "SETUP 沙箱状态与本轮一致": {
+      "pass": true,
+      "sandbox": false,
+      "userData": "E:\\CogniG-scratch\\pack-20261015\\ud"
+    },
+    "U1 锁定下云端模型不可选并写明原因": {
+      "pass": true,
+      "disabled": true,
+      "checked": false,
+      "rowText": "合成云端 obs5-fake-cloud\nstub\n本任务锁定为仅本地分析\n默认",
+      "online": true
+    },
+    "U2 对照：未锁定任务云端模型可选且默认选中": {
+      "pass": true,
+      "disabled": false,
+      "checked": true,
+      "rowText": "合成云端 obs5-fake-cloud\nstub\n默认",
+      "online": false
+    },
+    "I1 入队选云端被拒且任务状态不变": {
+      "pass": true,
+      "ipc": {
+        "token_ok": true,
+        "ok": false,
+        "errorCode": "ROUTING_LOCAL_ONLY",
+        "msg": "本任务已锁定为仅本地分析，不能发往云端模型"
+      },
+      "before": "ready_for_review",
+      "after": "ready_for_review"
+    },
+    "S1 显式单选云端：零外发记录并留拦截审计": {
+      "pass": true,
+      "result": {
+        "success": false,
+        "error": "ROUTING_LOCAL_ONLY：本任务已锁定为仅本地分析，不能发往云端模型"
+      },
+      "calls_delta": 0,
+      "blocked_delta": 1
+    },
+    "S2 不指定模型（无本地模型退回默认云端）：零外发记录并留拦截审计": {
+      "pass": true,
+      "result": {
+        "success": false,
+        "error": "ROUTING_LOCAL_ONLY：本任务已锁定为仅本地分析，不能发往云端模型"
+      },
+      "calls_delta": 0,
+      "blocked_delta": 1
+    },
+    "S3 多模型并行分发：进入分发且零外发记录": {
+      "pass": true,
+      "result": {
+        "success": false,
+        "error": "所有所选模型均未产出可用建议。逐模型原因：合成云端 obs5-fake-cloud：ROUTING_LOCAL_ONLY：本任务已锁定为仅本地分析，不能发往云端模型；合成云端 obs5-fake-cloud-b：ROUTING_LOCAL_ONLY：本任务已锁定为仅本地分析，不能发往云端模型 任务不会进入待决策，可点击「重试」重新调用。",
+        "dispatch_started": 1
+      },
+      "calls_delta": 0,
+      "blocked_delta": 2
+    },
+    "P1 对照：未锁定任务越过锁走到外发预览，取消后未发送": {
+      "pass": true,
+      "previewSeen": true,
+      "result": {
+        "success": false,
+        "error": "OUTBOUND_POLICY_COVERAGE_BLOCKED：外发策略未覆盖，未发送请求。dc101_top_pressure［dc101_top_pressure］：本次任务没有已应用且受支持的脱敏策略映射；h101_outlet_temp［h101_outlet_temp］：本次任务没有已应用且受支持的脱敏策略映射；c101_top_temp［c101_top_temp］：本次任务没有已应用且受支持的脱敏策略映射"
+      },
+      "blocked_delta": 0,
+      "started_delta": 1
+    }
+  },
+  "page_errors": [],
+  "setup": {
+    "sandbox": false,
+    "userData": "E:\\CogniG-scratch\\pack-20261015\\ud",
+    "local_enabled": 0,
+    "tasks": [
+      {
+        "id": 2625,
+        "task_status": "calling_model",
+        "forced_routing_policy": null
+      },
+      {
+        "id": 2636,
+        "task_status": "ready_for_review",
+        "forced_routing_policy": "local_only"
+      }
+    ]
+  },
+  "license": {
+    "imported": true
+  }
+}
