@@ -11435,4 +11435,10 @@ window.__I18N_EN = {
   '这次先不对应，原值会保存；下次同格式文件还会再问这一列': 'Not mapped this time; raw values are kept, and this column will be asked again for the next file of the same format',
   '这里只导入表头对应已经确认过的格式；新格式请先在「导入流水线」的三步导入里确认一次。没确认的列会作为「未映射」暂存、不会丢弃，在同格式文件上补确认后可点「重跑映射」补进来。': 'Only formats whose header mappings have been confirmed are imported here; confirm new formats once in the three-step import under Import Pipeline. Unconfirmed columns are kept as "unmapped" and not discarded; after confirming them on a file of the same format, click "Re-run mapping" to bring them in.',
   '选了停止本次导入': 'Chose to stop this import',
+  // V6.9 I1
+  '日/月/年（06/01/2026 = 2026年1月6日）': 'Day/Month/Year (06/01/2026 = 6 Jan 2026)',
+  '日期写法有歧义，请选一次（同一来源以后会记住）': 'The date format is ambiguous. Choose once (remembered for this source)',
+  '月/日/年（06/01/2026 = 2026年6月1日）': 'Month/Day/Year (06/01/2026 = 1 Jun 2026)',
+  '请选择日期写法': 'Select date format',
+  '读法：{s}': 'How this file is read: {s}',
 };

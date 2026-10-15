@@ -144,6 +144,8 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
       productionBatchAccessService.assertProcessScope(current, parsed.data.process_code);
       const preview = await historianImportService.previewFile(parsed.data.file_path, {
         automaticMapping: { processCode: parsed.data.process_code, operatorConfirmation: true },
+        // V6.9 F6：确认针对的是操作员在预览里选的那张工作表
+        ...(parsed.data.sheet !== undefined ? { sheet: parsed.data.sheet } : {}),
       });
       const automatic = preview.automaticMapping;
       if (!automatic?.plan || automatic.status !== 'READY') {
@@ -191,6 +193,8 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
       }, { userId: currentActor.userId, operatorName: currentActor.name });
       const refreshed = await historianImportService.previewFile(parsed.data.file_path, {
         automaticMapping: { processCode: parsed.data.process_code, operatorConfirmation: true },
+        // V6.9 F6：确认针对的是操作员在预览里选的那张工作表
+        ...(parsed.data.sheet !== undefined ? { sheet: parsed.data.sheet } : {}),
       });
       return ipcOk({ ...result, preview: refreshed });
     } catch (error) {

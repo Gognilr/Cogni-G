@@ -95,6 +95,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     adapterKind: z.enum(['csv', 'excel', 'json']).optional(),
     sheet: z.union([z.string().trim().min(1).max(256), z.number().int().min(0).max(4096)]).optional(),
     automaticMapping: PreviewAutomaticMapping.optional(),
+    /** V6.9 I1 / R37：年份在后的日期有歧义时操作员选的日月顺序。 */
+    dateOrder: z.enum(['DMY', 'MDY']).optional(),
   }).optional();
 
   ipcMain.handle('historian:previewFile', async (_event, filePath: string, opts?: unknown) => {

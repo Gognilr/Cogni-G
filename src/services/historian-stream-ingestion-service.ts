@@ -1,6 +1,8 @@
 import * as path from 'path';
 import { Worker } from 'worker_threads';
 import type { FileAdapterKind, TableLayout, TagMappingEntry } from './file-adapters';
+import type { DateOrder } from './file-adapters/shared';
+import type { TimeSeriesRecipe } from './file-adapters/read-recipe';
 
 export interface HistorianStreamMetadata {
   kind: FileAdapterKind;
@@ -11,6 +13,9 @@ export interface HistorianStreamMetadata {
   header: string[];
   headerRowIndex: number;
   sheetName: string | null;
+  /** V6.9 I1：正式导入实际采用的读法（与预览同一判定函数、同一开头窗口）。 */
+  recipe: TimeSeriesRecipe;
+  encoding: 'utf8' | 'gbk' | null;
 }
 
 export interface HistorianStreamChunk {
@@ -32,6 +37,8 @@ export interface HistorianStreamResult {
   unmappedTagCounts: Array<{ tag: string; count: number }>;
   lineageFields: Array<{ fieldCode: string; tag: string; firstTimestamp: string }>;
   usedTags: string[];
+  recipe: TimeSeriesRecipe;
+  encoding: 'utf8' | 'gbk' | null;
 }
 
 export interface HistorianStreamOptions {
@@ -40,6 +47,8 @@ export interface HistorianStreamOptions {
   sheet?: string | number;
   layout: TableLayout;
   maxDataRows: number;
+  /** V6.9 I1：年份在后的日期有歧义时，操作员的选择或来源档案记住的选择。 */
+  dateOrder?: DateOrder | null;
   mappings: Map<string, TagMappingEntry>;
   signal?: AbortSignal;
   onMetadata(metadata: HistorianStreamMetadata): void;
@@ -71,6 +80,7 @@ export async function streamHistorianFile(options: HistorianStreamOptions): Prom
         sheet: options.sheet,
         layout: options.layout,
         maxDataRows: options.maxDataRows,
+        dateOrder: options.dateOrder ?? null,
         chunkReadings: 5_000,
         mappings: [...options.mappings.entries()],
       },

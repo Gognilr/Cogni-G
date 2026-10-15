@@ -50,7 +50,14 @@ import {
   type TagMappingEntry,
   type UnmappedSampleRow,
 } from './file-adapters';
-import { normalizeTimestamp, parseCsvLine } from './file-adapters/shared';
+import { normalizeTimestamp, parseCsvLine, IMPORT_BUDGET, type DateOrder } from './file-adapters/shared';
+import {
+  describeRecipe,
+  recipeProblem,
+  sniffTimeSeriesRecipe,
+  type TimeSeriesRecipe,
+} from './file-adapters/read-recipe';
+import { settingsRepository } from '../repositories/settings-repository';
 import {
   findReceiptBySha,
   lineageSourceSystem,
@@ -134,6 +141,28 @@ export interface HistorianPreviewOptions {
   adapterKind?: FileAdapterKind;
   sheet?: string | number;
   automaticMapping?: HistorianAutomaticMappingPreviewOptions;
+  /** V6.9 I1 / R37：年份在后的日期有歧义时操作员选的日月顺序。 */
+  dateOrder?: DateOrder | null;
+}
+
+/** V6.9 I1：预览透给界面的读法（与正式导入同一判定）。 */
+export interface PreviewReadRecipe extends TimeSeriesRecipe {
+  encoding: 'utf8' | 'gbk' | null;
+  /** 一行人话摘要，如「GBK 编码 · 第 3 行是位号 · 第 4 行是单位 · 第一行时间 …」。 */
+  summary: string;
+  /** 会拦下正式导入的读法问题（认不出的时间写法、未选的日月顺序）；null = 可以导入。 */
+  problem: { code: string; message: string } | null;
+}
+
+/** 来源档案记住的日月顺序（R37）：随档案版本存放在系统设置表，键不含任何文件内容。 */
+function dateOrderSettingKey(profileId: string, version: number): string {
+  return `historian.read_recipe.date_order.${profileId}@${version}`;
+}
+
+export function rememberedDateOrder(profile: { profile_id: string; version: number } | null | undefined): DateOrder | null {
+  if (!profile) return null;
+  const value = settingsRepository.get(dateOrderSettingKey(profile.profile_id, profile.version));
+  return value === 'DMY' || value === 'MDY' ? value : null;
 }
 
 export interface HistorianAutomaticMappingPreviewResult {
@@ -164,6 +193,10 @@ export interface PreviewResult {
   encoding?: 'utf8' | 'gbk' | null;
   /** V6.7 J15：两种编码都解不干净，界面须提示另存为 UTF-8。 */
   encodingLossy?: boolean;
+  /** V6.9 I1：本次读法（与正式导入同一判定）。 */
+  readRecipe?: PreviewReadRecipe;
+  /** V6.9 F6：Excel 工作簿里全部工作表名（多于一张时界面让人选）。 */
+  sheetNames?: string[];
 }
 
 export interface ImportOptions {
@@ -182,6 +215,8 @@ export interface ImportOptions {
   adapterKind?: FileAdapterKind;
   /** Excel 专用：工作表名或序号。 */
   sheet?: string | number;
+  /** V6.9 I1 / R37：年份在后的日期有歧义时操作员选的日月顺序；缺省时按来源档案记住的选择。 */
+  dateOrder?: DateOrder | null;
   /**
    * V6.1 B8：本次导入实际采纳的自动映射计划——取自同一份文件此前
    * `previewFile(..., { automaticMapping })` 返回的 `plan`（status === 'READY'）原样提交。
@@ -211,6 +246,8 @@ export interface HistorianImportProgress {
 }
 
 export interface ImportReport {
+  /** V6.9 I1：正式导入实际采用的读法（与预览对照）。 */
+  readRecipe?: TimeSeriesRecipe & { encoding: 'utf8' | 'gbk' | null };
   batchId: number;
   totalDataRows: number;     // 文件中的数据行数（不含表头）
   insertedSamples: number;   // 新建 canonical observation 的样本点数
@@ -634,17 +671,44 @@ export class HistorianImportService {
   /** 解析本地文件 → ParsedFile（CSV/Excel/JSON 由扩展名或显式 adapterKind 路由）。 */
   private async parse(filePath: string, maxRows: number, opts?: HistorianPreviewOptions): Promise<{ adapter: ReturnType<typeof resolveAdapter>; parsed: ParsedFile }> {
     const adapter = resolveAdapter(filePath, opts?.adapterKind);
-    const parsed = await adapter.parseLocalFile(filePath, { maxRows, sheet: opts?.sheet });
+    // V6.9 F3：CSV 预览只读文件开头（与正式导入的读法判定同一窗口），不按文件大小拒收
+    const parsed = await adapter.parseLocalFile(filePath, {
+      maxRows,
+      sheet: opts?.sheet,
+      ...(adapter.kind === 'csv' ? { headBytes: IMPORT_BUDGET.previewHeadBytes } : {}),
+    });
     return { adapter, parsed };
   }
 
-  /** 导入向导第一步：预览前 50 行 + 布局推断（含文件指纹，便于导入前判重）。 */
+  /** V6.9 F6：同一工艺已有来源档案认领过工作簿里的某张表时，预览默认读那张表（选择随来源档案记住）。 */
+  private rememberedSheet(processCode: string, sheetNames: string[]): string | null {
+    if (sheetNames.length === 0) return null;
+    const placeholders = sheetNames.map(() => '?').join(',');
+    const row = this.databaseProvider().prepare(`SELECT sheet_name FROM source_profiles
+      WHERE status='approved' AND process_code=? AND adapter_kind='excel' AND sheet_name IN (${placeholders})
+      ORDER BY updated_at DESC LIMIT 1`).get(processCode, ...sheetNames) as { sheet_name: string } | undefined;
+    return row?.sheet_name ?? null;
+  }
+
+  /** 导入向导第一步：预览开头若干行 + 读法 + 布局推断（含文件指纹，便于导入前判重）。 */
   async previewFile(filePath: string, opts?: HistorianPreviewOptions): Promise<PreviewResult> {
-    const { adapter, parsed } = await this.parse(filePath, 50, opts);
+    let { adapter, parsed } = await this.parse(filePath, IMPORT_BUDGET.recipeHeadRows, opts);
+    const processCode = opts?.automaticMapping?.processCode;
+    if (opts?.sheet === undefined && processCode && parsed.sheetNames && parsed.sheetNames.length > 1) {
+      const remembered = this.rememberedSheet(processCode, parsed.sheetNames);
+      if (remembered && remembered !== parsed.sheetName) {
+        ({ adapter, parsed } = await this.parse(filePath, IMPORT_BUDGET.recipeHeadRows, { ...opts, sheet: remembered }));
+      }
+    }
     if (parsed.rows.length === 0) throw new Error('文件为空或无法解析出任何行');
+    // V6.9 I1：读法与正式导入同一判定函数、同一开头窗口
+    let recipe = sniffTimeSeriesRecipe(parsed.rows, parsed.headerRowIndex, { dateOrder: opts?.dateOrder ?? null });
+    parsed.dataStartIndex = recipe.dataStartIndex;
+    parsed.tagStartColumn = recipe.tagStartColumn;
     const validation = adapter.validateSchema(parsed);
     const result: PreviewResult = {
-      rows: parsed.rows,
+      rows: parsed.rows.slice(0, 60),
+      sheetNames: parsed.sheetNames,
       columnCount: parsed.header.length || parsed.rows[0].length,
       inferredLayout: validation.layout,
       totalRowsHint: parsed.totalRowsHint,
@@ -665,7 +729,15 @@ export class HistorianImportService {
         validation.layout,
         opts.automaticMapping,
       );
+      // R37：日月顺序有歧义、这次没选，而同一来源以前选过——按记住的选择读
+      const profile = result.automaticMapping.plan?.source_profile;
+      if (recipe.time.ambiguous && !opts.dateOrder && profile) {
+        const remembered = rememberedDateOrder(profile);
+        if (remembered) recipe = sniffTimeSeriesRecipe(parsed.rows, parsed.headerRowIndex, { dateOrder: remembered });
+      }
     }
+    const encoding = parsed.encoding ?? null;
+    result.readRecipe = { ...recipe, encoding, summary: describeRecipe(recipe, encoding), problem: recipeProblem(recipe) };
     return result;
   }
 
@@ -724,7 +796,7 @@ export class HistorianImportService {
 
     const columns = columnIndexes.map(column => {
       const sampleValues: Array<string | number | null> = [];
-      for (let rowIndex = parsed.headerRowIndex + 1;
+      for (let rowIndex = parsed.dataStartIndex ?? parsed.headerRowIndex + 1;
         rowIndex < parsed.rows.length && sampleValues.length < 8;
         rowIndex++) {
         const value = parsed.rows[rowIndex]?.[column.col];
@@ -992,6 +1064,7 @@ export class HistorianImportService {
         sheet: opts.sheet,
         layout,
         maxDataRows: MAX_DATA_ROWS,
+        dateOrder: opts.dateOrder ?? rememberedDateOrder(validatedPlan?.source_profile ?? null),
         mappings,
         signal: opts.signal,
         onMetadata(value) {
@@ -1205,7 +1278,15 @@ export class HistorianImportService {
             qualityCode: dataContract.qualityCode,
             fields: result.lineageFields,
           }, db);
+          // R37：操作员这次为有歧义的日期选了顺序，随来源档案记住；同一来源以后不再问
+          if (opts.dateOrder && validatedPlan?.source_profile && result.recipe.time.dateOrderSource === 'chosen') {
+            settingsRepository.set(
+              dateOrderSettingKey(validatedPlan.source_profile.profile_id, validatedPlan.source_profile.version),
+              opts.dateOrder,
+            );
+          }
           return {
+            readRecipe: { ...result.recipe, encoding: result.encoding },
             batchId,
             totalDataRows: facts.dataRowCount,
             insertedSamples: inserted,

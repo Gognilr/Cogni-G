@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Worker } from 'worker_threads';
 import { FileAdapterError, type CellValue } from './file-adapters/types';
+import { IMPORT_BUDGET } from './file-adapters/shared';
 
 // adm-zip 0.6.0 修复 GHSA-xcpc-8h2w-3j85；这里只读取中央目录元数据，不在主进程解压 entry。
 const AdmZip = require('adm-zip') as new(buffer: Buffer) => {
@@ -22,7 +23,7 @@ const AdmZip = require('adm-zip') as new(buffer: Buffer) => {
 };
 
 export const SAFE_XLSX_DEFAULTS = Object.freeze({
-  maxFileBytes: 25 * 1024 * 1024,
+  maxFileBytes: IMPORT_BUDGET.maxWholeFileBytes,
   maxEntries: 2_000,
   maxEntryBytes: 32 * 1024 * 1024,
   maxExpandedBytes: 100 * 1024 * 1024,
@@ -66,11 +67,14 @@ export interface SafeXlsxResult {
   fileName: string;
   sha256: string;
   sheets: SafeXlsxSheet[];
+  /** V6.9 F6：工作簿里全部工作表名。 */
+  allSheetNames: string[];
 }
 
 interface WorkerReply {
   ok: boolean;
   sheets?: SafeXlsxSheet[];
+  sheetNames?: string[];
   errorCode?: string;
   message?: string;
 }
@@ -390,6 +394,9 @@ export class SafeXlsxIngestionService {
       fileName: path.basename(file.realPath),
       sha256: file.sha256,
       sheets,
+      allSheetNames: Array.isArray(reply.sheetNames)
+        ? reply.sheetNames.filter((name): name is string => typeof name === 'string').slice(0, 256)
+        : sheets.map(sheet => sheet.name),
     };
   }
 }

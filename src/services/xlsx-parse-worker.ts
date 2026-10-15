@@ -99,6 +99,8 @@ async function run(input: Input): Promise<SafeXlsxSheet[]> {
     throw new WorkerBudgetError('XLSX_PARSE_FAILED', 'Excel 工作簿解析失败');
   }
   const names = selectedSheetNames(book, input.selection);
+  // V6.9 F6：把工作簿里全部工作表名带回去，界面据此让人选（只回名字，不读其它表的内容）
+  allSheetNames = (book.SheetNames || []).slice(0, 256).map(String);
   const budget = { cells: 0, strings: 0 };
   const output: SafeXlsxSheet[] = [];
   for (const name of names) {
@@ -154,8 +156,10 @@ async function run(input: Input): Promise<SafeXlsxSheet[]> {
   return output;
 }
 
+let allSheetNames: string[] = [];
+
 void run(workerData as Input).then(
-  sheets => parentPort?.postMessage({ ok: true, sheets }),
+  sheets => parentPort?.postMessage({ ok: true, sheets, sheetNames: allSheetNames }),
   error => parentPort?.postMessage({
     ok: false,
     errorCode: (error as WorkerBudgetError).errorCode || 'XLSX_PARSE_FAILED',

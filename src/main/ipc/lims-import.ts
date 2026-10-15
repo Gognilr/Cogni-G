@@ -9,6 +9,7 @@ import { parseIpcInput } from '../ipc-policy';
 import { limsImportService } from '../../services/lims-import-service';
 import { limsOperatorImportService } from '../../services/lims-operator-import-service';
 import { ConfirmOperatorMappingsSchema, OperatorMappingConfirmationError } from '../../services/operator-mapping-confirmation-service';
+import { IMPORT_BUDGET } from '../../services/file-adapters/shared';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
 import { auditRepository } from '../../repositories/audit-repository';
 import { assertSelectedFileAccess, grantSelectedFile } from '../selected-file-access';
@@ -66,7 +67,7 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
     if (Object.keys(data.mappings).length > 1000) return ipcErr('INVALID_PARAM', '单次最多 1000 条化验项目映射');
     try {
       const filePath = assertSelectedFileAccess(
-        event.sender.id, data.file_path, ['xlsx', 'csv', 'json'], 25 * 1024 * 1024,
+        event.sender.id, data.file_path, ['xlsx', 'csv', 'json'], IMPORT_BUDGET.maxWholeFileBytes,
       );
       return ipcOk(await limsImportService.preview(filePath, data.mappings, data.process_code));
     }
@@ -80,7 +81,7 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
     const auth = requireImportToken(data.capabilityToken); if (auth) return auth;
     try {
       const filePath = assertSelectedFileAccess(
-        event.sender.id, data.file_path, ['xlsx', 'csv', 'json'], 25 * 1024 * 1024,
+        event.sender.id, data.file_path, ['xlsx', 'csv', 'json'], IMPORT_BUDGET.maxWholeFileBytes,
       );
       const result = await limsImportService.importFile({
         filePath, mappings: data.mappings, operatorName: actor(),
@@ -106,7 +107,7 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
     try {
       ctx.requireAuth();
       productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
-      const filePath = assertSelectedFileAccess(event.sender.id, parsed.data.file_path, ['xlsx', 'csv', 'json'], 25 * 1024 * 1024);
+      const filePath = assertSelectedFileAccess(event.sender.id, parsed.data.file_path, ['xlsx', 'csv', 'json'], IMPORT_BUDGET.maxWholeFileBytes);
       return ipcOk(await limsOperatorImportService.preview(filePath, parsed.data.process_code));
     } catch (e) {
       return ipcErr((e as { errorCode?: string }).errorCode || 'LIMS_PREVIEW_FAILED', (e as Error).message);
@@ -124,7 +125,7 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
       ctx.requireAuth();
       capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });
       productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
-      const filePath = assertSelectedFileAccess(event.sender.id, parsed.data.file_path, ['xlsx', 'csv', 'json'], 25 * 1024 * 1024);
+      const filePath = assertSelectedFileAccess(event.sender.id, parsed.data.file_path, ['xlsx', 'csv', 'json'], IMPORT_BUDGET.maxWholeFileBytes);
       const current = ctx.actor();
       return ipcOk(await limsOperatorImportService.confirmMappings(
         { ...parsed.data, file_path: filePath },
@@ -143,7 +144,7 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
       ctx.requireAuth();
       capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });
       productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
-      const filePath = assertSelectedFileAccess(event.sender.id, parsed.data.file_path, ['xlsx', 'csv', 'json'], 25 * 1024 * 1024);
+      const filePath = assertSelectedFileAccess(event.sender.id, parsed.data.file_path, ['xlsx', 'csv', 'json'], IMPORT_BUDGET.maxWholeFileBytes);
       const current = ctx.actor();
       const result = await limsOperatorImportService.importFile({
         filePath, processCode: parsed.data.process_code, operatorName: current.name, operatorUserId: current.userId,

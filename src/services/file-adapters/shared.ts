@@ -25,35 +25,173 @@ import {
   type UnmappedSampleRow,
 } from './types';
 
-export const DEFAULT_IMPORT_MAX_BYTES = 25 * 1024 * 1024;
+/**
+ * V6.9 F3：导入资源预算的唯一来源。
+ *
+ * 此前「25 MB」散落在 5 个文件 9 处，而且正式导入的流式读取器也按字节一刀切——
+ * 一年分钟级、几十个位号的 CSV 就会超过，预览和导入都拒。现在分两类：
+ *   · 流式通道（时序 CSV 正式导入）与预览：不按文件字节数拒收，只读需要的部分；
+ *     约束改为数据行数、列数、单元格长度与耗时；
+ *   · 整份读入内存才能解析的通道（Excel、JSON、化验、MES）：保留按字节的上限，
+ *     这是内存与解压炸弹的安全边界，不是「文件太大不让导」。
+ */
+export const IMPORT_BUDGET: Readonly<Record<'maxWholeFileBytes' | 'previewHeadBytes' | 'recipeHeadRows' | 'maxRows' | 'maxColumns' | 'maxCellChars' | 'maxStreamMillis', number>> = Object.freeze({
+  /** 整份读入内存解析的文件上限（Excel / JSON / 化验 / MES）。 */
+  maxWholeFileBytes: 25 * 1024 * 1024,
+  /** 预览与读法判定只读文件开头这么多字节（在最后一个换行处截断）。 */
+  previewHeadBytes: 2 * 1024 * 1024,
+  /** 读法判定使用的开头行数；预览与正式导入必须用同一个窗口，读法才一致。 */
+  recipeHeadRows: 200,
+  /** 50 万数据行 + 1 个表头；与 Historian 既有公开上限一致。 */
+  maxRows: 500_001,
+  maxColumns: 2_048,
+  maxCellChars: 65_536,
+  /** 单个文件正式导入的耗时上限（毫秒）。 */
+  maxStreamMillis: 15 * 60 * 1000,
+});
+
+export const DEFAULT_IMPORT_MAX_BYTES = IMPORT_BUDGET.maxWholeFileBytes;
 /** 50 万数据行 + 1 个表头；与 Historian 既有公开上限一致。 */
-export const DEFAULT_IMPORT_MAX_ROWS = 500_001;
-export const DEFAULT_IMPORT_MAX_COLUMNS = 2_048;
-export const DEFAULT_IMPORT_MAX_CELL_CHARS = 65_536;
+export const DEFAULT_IMPORT_MAX_ROWS = IMPORT_BUDGET.maxRows;
+export const DEFAULT_IMPORT_MAX_COLUMNS = IMPORT_BUDGET.maxColumns;
+export const DEFAULT_IMPORT_MAX_CELL_CHARS = IMPORT_BUDGET.maxCellChars;
+
+/** 年份在后的数字日期（`06/01/2026`）的日月顺序：DMY = 日/月/年，MDY = 月/日/年。 */
+export type DateOrder = 'DMY' | 'MDY';
+
+export interface TimestampOptions {
+  /** 年份在后的数字日期按此顺序读；缺省时只有能从数值本身判定（某一段 > 12）才读，否则视为有歧义。 */
+  dateOrder?: DateOrder | null;
+  /** 允许把数字当作 Excel 序列日期（只在读法判定该时间列整列都是序列值时打开）。 */
+  excelSerial?: boolean;
+}
+
+export type TimestampClass = 'ok' | 'ambiguous' | 'unrecognized';
+
+const MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
+  january: 1, february: 2, march: 3, april: 4, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
+};
+/** 时刻部分：H:mm[:ss[.fff]] [AM|PM]；也接受中文「时分秒」。小数秒截断到秒（规范口径只到秒）。 */
+const TIME_PART = '(\\d{1,2})(?::|时)(\\d{1,2})(?:(?::|分)(\\d{1,2})(?:秒)?(?:[.,]\\d{1,6})?)?(?:分)?(?:\\s*([AaPp][Mm]))?';
+const RE_YMD = new RegExp(`^(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})(?:[ T]+${TIME_PART})?$`);
+const RE_CN = new RegExp(`^(\\d{4})年(\\d{1,2})月(\\d{1,2})日?(?:\\s*${TIME_PART})?$`);
+const RE_COMPACT = /^(\d{4})(\d{2})(\d{2})(?:[ T]?(\d{2})(\d{2})(\d{2})?)?$/;
+const RE_DMONY = new RegExp(`^(\\d{1,2})[- ]([A-Za-z]{3,9})\\.?[- ](\\d{4}|\\d{2})(?:[ T:]+${TIME_PART})?$`);
+const RE_MONDY = new RegExp(`^([A-Za-z]{3,9})\\.? (\\d{1,2}),? (\\d{4})(?:[ T]+${TIME_PART})?$`);
+const RE_YEAR_LAST = new RegExp(`^(\\d{1,2})[-/.](\\d{1,2})[-/.](\\d{4})(?:[ T]+${TIME_PART})?$`);
+const RE_TIME_ONLY = new RegExp(`^${TIME_PART}$`);
+const RE_ISO_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** 时、分、秒与 AM/PM 归一；24:00:00 记为次日 00:00:00。 */
+function buildTimestamp(y: number, m: number, d: number, hs?: string, mins?: string, ss?: string, ampm?: string): string | null {
+  let h = hs === undefined ? 0 : parseInt(hs, 10);
+  const min = mins === undefined ? 0 : parseInt(mins, 10);
+  const sec = ss === undefined ? 0 : parseInt(ss, 10);
+  if (ampm) {
+    if (h < 1 || h > 12) return null;
+    const pm = ampm.toLowerCase() === 'pm';
+    h = h % 12 + (pm ? 12 : 0);
+  }
+  if (h === 24 && min === 0 && sec === 0) {
+    if (!isRealCalendarTime(y, m, d, 0, 0, 0)) return null;
+    const next = new Date(Date.UTC(y, m - 1, d + 1));
+    return formatParts(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), 0, 0, 0);
+  }
+  if (!isRealCalendarTime(y, m, d, h, min, sec)) return null;
+  return formatParts(y, m, d, h, min, sec);
+}
+
+/** Excel 序列日期（1900 系统，以 1899-12-30 为 0）→ 墙上时钟；只接受 1954–2119 年的范围，避免把普通数值误当日期。 */
+function fromExcelSerial(value: number): string | null {
+  if (!Number.isFinite(value) || value < 20_000 || value > 80_000) return null;
+  const totalSeconds = Math.round(value * 86_400);
+  const base = Date.UTC(1899, 11, 30);
+  const t = new Date(base + totalSeconds * 1000);
+  return formatParts(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), t.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds());
+}
+
+/**
+ * 判定一个时间值属于哪一类：能读（ok）/ 年份在后且日月两段都 ≤ 12、又没有给定顺序（ambiguous）/ 认不出（unrecognized）。
+ * 读法判定据此决定是否要请人选一次日月顺序；**有歧义时绝不猜**。
+ */
+export function classifyTimestamp(raw: unknown, options?: TimestampOptions): TimestampClass {
+  if (normalizeTimestamp(raw, options) !== null) return 'ok';
+  const s = String(raw ?? '').trim();
+  const m = s.match(RE_YEAR_LAST);
+  if (m && !options?.dateOrder) {
+    const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+    if (a >= 1 && a <= 12 && b >= 1 && b <= 12) {
+      // 两种顺序至少有一种是合法日期才算歧义；都不合法就是认不出
+      const asDmy = normalizeTimestamp(raw, { ...options, dateOrder: 'DMY' });
+      const asMdy = normalizeTimestamp(raw, { ...options, dateOrder: 'MDY' });
+      if (asDmy || asMdy) return 'ambiguous';
+    }
+  }
+  return 'unrecognized';
+}
+
+/** 「HH:mm[:ss]」这类只有时刻的值（日期与时间分两列时的第二列）。 */
+export function isTimeOnlyValue(raw: unknown): boolean {
+  return RE_TIME_ONLY.test(String(raw ?? '').trim());
+}
+
+/** 只有日期、没有时刻的值（判断「日期与时间分两列」用）。 */
+export function isDateOnlyValue(raw: unknown, options?: TimestampOptions): boolean {
+  const s = String(raw ?? '').trim();
+  if (!s || /[:时]/.test(s)) return false;
+  return classifyTimestamp(s, options) !== 'unrecognized';
+}
 
 /**
  * 时间戳唯一 canonical wall-clock 口径：所有出口均为 `YYYY-MM-DDTHH:mm:ss`，不带 `Z` 或 offset。
  * Excel `cellDates: true` 的 Date 代表源文件显示的墙上时钟，因此使用本地 getters；
  * 带 Z/offset 的 ISO 先解析为瞬时值，再使用本地 getters；无时区字符串按原墙上时钟保存。
  * 不要在调用方引入第二种时间形状，否则同一 Excel 时刻会在 Date/文本两条路径间错位。
+ *
+ * V6.9 F2：补齐现场常见写法——带毫秒（截断到秒）、`2026.06.01`、中文年月日、紧凑 `20260601 000000`、
+ * 英文月份（`01-Jun-2026`、`Jun 1, 2026`）、AM/PM、`24:00:00`（次日零点）、CSV 里的 Excel 序列日期（需显式允许）、
+ * 年份在后的数字日期（某段 > 12 时可自判，否则必须给定 dateOrder，**不猜**）。
  */
-export function normalizeTimestamp(raw: unknown): string | null {
+export function normalizeTimestamp(raw: unknown, options?: TimestampOptions): string | null {
   if (raw == null) return null;
   if (raw instanceof Date) {
     if (isNaN(raw.getTime())) return null;
     return formatLocalIso(raw);
   }
+  if (typeof raw === 'number') return options?.excelSerial ? fromExcelSerial(raw) : null;
   const s = String(raw).trim();
   if (!s) return null;
-  const wall = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
-  if (wall) {
-    const [, ys, ms, ds, hs = '0', mins = '0', ss = '0'] = wall;
-    const y = parseInt(ys, 10), m = parseInt(ms, 10), d = parseInt(ds, 10);
-    const h = parseInt(hs, 10), min = parseInt(mins, 10), sec = parseInt(ss, 10);
-    if (!isRealCalendarTime(y, m, d, h, min, sec)) return null;
-    return formatParts(y, m, d, h, min, sec);
+  let m = s.match(RE_YMD) || s.match(RE_CN);
+  if (m) return buildTimestamp(+m[1], +m[2], +m[3], m[4], m[5], m[6], m[7]);
+  m = s.match(RE_COMPACT);
+  if (m) return buildTimestamp(+m[1], +m[2], +m[3], m[4], m[5], m[6]);
+  m = s.match(RE_DMONY);
+  if (m) {
+    const month = MONTHS[m[2].toLowerCase()];
+    if (!month) return null;
+    const year = m[3].length === 2 ? 2000 + parseInt(m[3], 10) : parseInt(m[3], 10);
+    return buildTimestamp(year, month, +m[1], m[4], m[5], m[6], m[7]);
   }
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(s)) return null;
+  m = s.match(RE_MONDY);
+  if (m) {
+    const month = MONTHS[m[1].toLowerCase()];
+    if (!month) return null;
+    return buildTimestamp(+m[3], month, +m[2], m[4], m[5], m[6], m[7]);
+  }
+  m = s.match(RE_YEAR_LAST);
+  if (m) {
+    const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+    let order: DateOrder | null = options?.dateOrder ?? null;
+    if (a > 12 && b <= 12) order = 'DMY';
+    else if (b > 12 && a <= 12) order = 'MDY';
+    else if (a > 12 && b > 12) return null;
+    if (!order) return null; // 两段都 ≤ 12 且没有给定顺序：有歧义，不猜
+    const [day, month] = order === 'DMY' ? [a, b] : [b, a];
+    return buildTimestamp(+m[3], month, day, m[4], m[5], m[6], m[7]);
+  }
+  if (options?.excelSerial && /^\d{5}(?:\.\d+)?$/.test(s)) return fromExcelSerial(parseFloat(s));
+  if (!RE_ISO_OFFSET.test(s)) return null;
   const parsed = new Date(s);
   return Number.isFinite(parsed.getTime()) ? formatLocalIso(parsed) : null;
 }
@@ -268,7 +406,8 @@ export function validateTableSchema(parsed: ParsedFile, spec?: SchemaSpec): Sche
   if (parsed.dataRowCount < 1) errors.push('文件不含任何数据行');
 
   if (layout === 'wide') {
-    for (let c = 1; c < parsed.header.length; c++) {
+    // V6.9 I1：日期、时间分两列时位号从第 3 列起（读法给出 tagStartColumn）
+    for (let c = parsed.tagStartColumn ?? 1; c < parsed.header.length; c++) {
       if (parsed.header[c]) tagColumns.push({ col: c, tag: parsed.header[c] });
     }
     if (parsed.dataRowCount >= 1 && tagColumns.length === 0) {

@@ -46,6 +46,9 @@
   // TIMESERIES 分支
   var _tsPreview = null;      // historian.previewFile() 返回的 PreviewResult
   var _tsTimezone = 'Asia/Shanghai';
+  // V6.9 I1：操作员为有歧义的日期选的日月顺序（DMY / MDY），与 Excel 多工作表时选的表
+  var _tsDateOrder = null;
+  var _tsSheet = null;
   var _tsUnitsConfirmed = false;
   var _tsImporting = false;
   var _tsReport = null;       // importFile() 成功后的 ImportReport
@@ -238,6 +241,8 @@
     _classifyError = '';
     _tsPreview = null;
     _tsTimezone = 'Asia/Shanghai';
+    _tsDateOrder = null;
+    _tsSheet = null;
     _tsUnitsConfirmed = false;
     _tsImporting = false;
     _tsReport = null;
@@ -638,7 +643,42 @@
       return '<br><span style="color:var(--warning,var(--color-legacy-d97706))">' +
         escapeHtml(t('文件编码：GBK（已自动按 GBK 解码）。请核对上方位号中的中文是否正确。')) + '</span>';
     }
-    return '';
+    return _readRecipeHtml(pv);
+  }
+
+  /**
+   * V6.9 I1：读法一行人话 + 需要人定的两件事（多工作表选哪张、有歧义的日期按什么顺序读）。
+   * 读法与正式导入同一判定：这里显示什么，导入就按什么读。认不出的时间写法指名示例值，第三步不放行。
+   */
+  function _readRecipeHtml(pv) {
+    if (!pv) return '';
+    var html = '';
+    if (Array.isArray(pv.sheetNames) && pv.sheetNames.length > 1) {
+      html += '<br><label style="display:inline-flex;align-items:center;gap:6px">' + escapeHtml(t('工作表')) + ' ' +
+        gwSelect({ id: 'opSheetSelect', value: pv.sheetName || pv.sheetNames[0],
+          options: pv.sheetNames.map(function (name) { return { value: name, label: name }; }),
+          attrs: gwAction.on('change', 'op.setSheet') }) + '</label>';
+    }
+    var rr = pv.readRecipe;
+    if (!rr) return html;
+    if (rr.summary) html += '<br>' + escapeHtml(t('读法：{s}', { s: rr.summary }));
+    if (rr.time && rr.time.ambiguous) {
+      html += '<br><label style="display:inline-flex;align-items:center;gap:6px;color:var(--warning,var(--color-legacy-d97706))">' +
+        escapeHtml(t('日期写法有歧义，请选一次（同一来源以后会记住）')) + ' ' +
+        gwSelect({ id: 'opDateOrder', value: _tsDateOrder || '', options: [
+          { value: '', label: t('请选择日期写法') },
+          { value: 'DMY', label: t('日/月/年（06/01/2026 = 2026年1月6日）') },
+          { value: 'MDY', label: t('月/日/年（06/01/2026 = 2026年6月1日）') },
+        ], attrs: gwAction.on('change', 'op.setDateOrder') }) + '</label>';
+    } else if (rr.problem) {
+      html += '<br><span style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(rr.problem.message) + '</span>';
+    }
+    return html;
+  }
+
+  /** 读法有问题（认不出的时间写法、日期顺序未选）时第三步不放行。 */
+  function _readRecipeBlocks(pv) {
+    return !!(pv && pv.readRecipe && pv.readRecipe.problem);
   }
   function _sampleText(values) {
     if (!Array.isArray(values) || !values.length) return t('暂无样例值');
@@ -832,7 +872,7 @@
       var automatic = _tsPreview && _tsPreview.automaticMapping;
       var plan = automatic && automatic.plan;
       return !!(automatic && automatic.status === 'READY' && plan
-        && plan.summary.blocked === 0 && _pendingConfirmationCount(plan) === 0);
+        && plan.summary.blocked === 0 && _pendingConfirmationCount(plan) === 0 && !_readRecipeBlocks(_tsPreview));
     }
     if (_mode === 'LIMS') {
       if (_limsReport) return true;
@@ -1115,6 +1155,17 @@
     },
 
     'op.setTimezone': function (el) { _tsTimezone = (el && el.value) || 'Asia/Shanghai'; },
+    'op.setSheet': async function (el) {
+      _tsSheet = (el && el.value) || null;
+      _tsChoices = Object.create(null);
+      await _runTimeseriesPreview();
+      _paint();
+    },
+    'op.setDateOrder': async function (el) {
+      _tsDateOrder = (el && (el.value === 'DMY' || el.value === 'MDY')) ? el.value : null;
+      await _runTimeseriesPreview();
+      _paint();
+    },
     'op.toggleUnitsConfirmed': function (el) { _tsUnitsConfirmed = !!(el && el.checked); },
     'op.setCandidate': function (rawTag, el) {
       var decision = _operatorDecision(rawTag);
@@ -1266,7 +1317,10 @@
   async function _runTimeseriesPreview() {
     var r = null;
     try {
-      r = await window.api.historian.previewFile(_filePath, { automaticMapping: { processCode: _process, operatorConfirmation: true } });
+      var previewOpts = { automaticMapping: { processCode: _process, operatorConfirmation: true } };
+      if (_tsDateOrder) previewOpts.dateOrder = _tsDateOrder;
+      if (_tsSheet !== null) previewOpts.sheet = _tsSheet;
+      r = await window.api.historian.previewFile(_filePath, previewOpts);
     } catch (e) { r = null; }
     if (!r || !r.ok) {
       _classifyError = gwApiErr(r, t('预览失败，请重新选择文件。'));
@@ -1339,6 +1393,7 @@
     var r = null;
     var confirmPayload = {
       file_path: _filePath,
+      sheet: (_mode !== 'LIMS' && _tsPreview && _tsPreview.sheetName) ? _tsPreview.sheetName : undefined,
       process_code: _process,
       default_timezone: _tsTimezone,
       choices: choices,
@@ -1530,6 +1585,10 @@
         },
         mappingPlan: plan,
         processCode: _process,
+        // V6.9 I1：按预览里的读法导入——同一张工作表、同一日月顺序
+        sheet: _tsPreview.sheetName ? _tsPreview.sheetName : undefined,
+        dateOrder: (_tsPreview.readRecipe && _tsPreview.readRecipe.time && _tsPreview.readRecipe.time.dateOrderSource === 'chosen')
+          ? _tsPreview.readRecipe.time.dateOrder : undefined,
       }, token);
     } catch (e) { r = null; }
     _tsImporting = false;

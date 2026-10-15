@@ -78,6 +78,7 @@ export class ExcelFileAdapter implements FileAdapter {
       totalRowsHint,
       truncated,
       sheetName,
+      sheetNames: result.allSheetNames,
     };
   }
 

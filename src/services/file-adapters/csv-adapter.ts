@@ -1,8 +1,9 @@
 /**
  * V6.0 G1 · CSV 适配器（本地文件，零网络）
  *
- * 差异点：整文件读入内存后剥 BOM、按 CRLF/LF/CR 切行、逗号 CSV 语法解析；
- * 表头恒为第 0 行（机器导出无前置说明行）。
+ * 差异点：剥 BOM、按 CRLF/LF/CR 切行、逗号 CSV 语法解析。
+ * V6.9 I1：表头行与 Excel 共用 locateHeaderRow（跳过标题 / 导出时间 / 说明行）；
+ * 给了 headBytes 时只读文件开头（预览与读法判定），不按文件大小拒收，SHA-256 对整份文件流式计算。
  */
 
 import * as path from 'path';
@@ -29,6 +30,7 @@ import {
   decodeTextBuffer,
   validateTableSchema,
 } from './shared';
+import { locateHeaderRow, readHeadText, sha256OfFile } from './read-recipe';
 
 export class CsvFileAdapter implements FileAdapter {
   readonly kind = 'csv' as const;
@@ -41,13 +43,26 @@ export class CsvFileAdapter implements FileAdapter {
   async parseLocalFile(filePath: string, options?: ParseOptions): Promise<ParsedFile> {
     const requestedRows = parseInt(String(options?.maxRows ?? DEFAULT_IMPORT_MAX_ROWS), 10);
     const maxRows = requestedRows > 0 ? Math.min(requestedRows, DEFAULT_IMPORT_MAX_ROWS) : DEFAULT_IMPORT_MAX_ROWS;
-    const { buffer, sha256 } = readFileWithSha(filePath);
-    // J15：不硬解 UTF-8。国内 DCS 导出多为 GBK，硬解会把中文位号变成乱码，
-    // 一路走到映射阶段才以"未映射"的面目出现，人无从判断是编码问题。
-    const decoded = decodeTextBuffer(buffer);
+    let sha256: string;
+    let decoded: { text: string; encoding: 'utf8' | 'gbk'; lossy: boolean };
+    let headIncomplete = false;
+    if (options?.headBytes && options.headBytes > 0) {
+      const head = readHeadText(filePath, options.headBytes);
+      decoded = head;
+      headIncomplete = !head.complete;
+      sha256 = sha256OfFile(head.realPath);
+    } else {
+      const whole = readFileWithSha(filePath);
+      sha256 = whole.sha256;
+      // J15：不硬解 UTF-8。国内 DCS 导出多为 GBK，硬解会把中文位号变成乱码，
+      // 一路走到映射阶段才以"未映射"的面目出现，人无从判断是编码问题。
+      decoded = decodeTextBuffer(whole.buffer);
+    }
     const text = decoded.text;
-    const { rows, truncated } = parseCsvText(text, maxRows);
-    const headerRowIndex = 0;
+    const parsedText = parseCsvText(text, maxRows);
+    const rows = parsedText.rows;
+    const truncated = parsedText.truncated || headIncomplete;
+    const headerRowIndex = locateHeaderRow(rows);
     const { header, dataRowCount } = buildHeaderMeta(rows, headerRowIndex);
     return {
       kind: this.kind,

@@ -21,6 +21,11 @@ export interface ParseOptions {
   maxRows?: number;
   /** Excel 专用：工作表名或序号（默认首个 sheet） */
   sheet?: string | number;
+  /**
+   * V6.9 F3：文本类适配器只读文件开头这么多字节（在最后一个换行处截断），用于预览与读法判定；
+   * 此时不按文件大小拒收，SHA-256 仍对整份文件流式计算。不给则整份读入（受整份读入上限约束）。
+   */
+  headBytes?: number;
 }
 
 /** parseLocalFile 的统一产物：原始 AOA + 文件级证据（SHA-256）+ 表头定位 */
@@ -48,6 +53,12 @@ export interface ParsedFile {
   encoding?: 'utf8' | 'gbk';
   /** J15：两种编码都解不干净——调用方应提示用户另存为 UTF-8。 */
   encodingLossy?: boolean;
+  /** V6.9 F6：Excel 工作簿里全部工作表名（只有一张或非 Excel 时可缺省）。 */
+  sheetNames?: string[];
+  /** V6.9 I1：第一行数据的下标（表头下方有描述 / 单位行时大于 headerRowIndex + 1）；缺省为 headerRowIndex + 1。 */
+  dataStartIndex?: number;
+  /** V6.9 I1：第一个位号列（日期、时间分两列时为 2）；缺省为 1。 */
+  tagStartColumn?: number;
 }
 
 export interface SchemaSpec {

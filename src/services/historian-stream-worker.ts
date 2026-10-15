@@ -11,12 +11,21 @@ import {
   type TagMappingEntry,
 } from './file-adapters';
 import {
-  DEFAULT_IMPORT_MAX_BYTES,
   DEFAULT_IMPORT_MAX_CELL_CHARS,
   DEFAULT_IMPORT_MAX_COLUMNS,
-  normalizeTimestamp,
+  IMPORT_BUDGET,
+  parseCsvText,
   parseStrictFiniteNumber,
+  type DateOrder,
 } from './file-adapters/shared';
+import {
+  locateHeaderRow,
+  readHeadText,
+  recipeProblem,
+  rowTimestamp,
+  sniffTimeSeriesRecipe,
+  type TimeSeriesRecipe,
+} from './file-adapters/read-recipe';
 
 interface Input {
   filePath: string;
@@ -25,6 +34,7 @@ interface Input {
   layout: TableLayout;
   maxDataRows: number;
   chunkReadings: number;
+  dateOrder?: DateOrder | null;
   mappings: Array<[string, TagMappingEntry]>;
 }
 
@@ -37,6 +47,8 @@ interface Metadata {
   header: string[];
   headerRowIndex: number;
   sheetName: string | null;
+  recipe: TimeSeriesRecipe;
+  encoding: 'utf8' | 'gbk' | null;
 }
 
 interface IndexedRow {
@@ -62,9 +74,8 @@ function safeRegularFile(filePath: string): string {
   const real = fs.realpathSync(resolved);
   const stat = fs.statSync(real);
   if (!stat.isFile()) fail('FILE_TYPE_INVALID', '只允许导入普通文件');
-  if (!Number.isSafeInteger(stat.size) || stat.size <= 0 || stat.size > DEFAULT_IMPORT_MAX_BYTES) {
-    fail('FILE_TOO_LARGE', `文件必须大于 0 且不超过 ${DEFAULT_IMPORT_MAX_BYTES} 字节`);
-  }
+  // V6.9 F3：流式通道不按文件字节数拒收（约束是数据行数、列数、单元格长度与耗时，见 IMPORT_BUDGET）。
+  if (!Number.isSafeInteger(stat.size) || stat.size <= 0) fail('IMPORT_EMPTY', '文件为空');
   return real;
 }
 
@@ -79,7 +90,7 @@ async function sha256File(filePath: string): Promise<string> {
  * “一个物理读块 + 一个单元格 + 一行”。第一遍只计数/取表头，第二遍才映射写入，
  * 因此越过 50 万行时不会先产生任何 staging 事实。
  */
-async function* csvRows(filePath: string): AsyncGenerator<CellValue[]> {
+async function* csvRows(filePath: string, encoding: 'utf8' | 'gbk'): AsyncGenerator<CellValue[]> {
   let row: string[] = [];
   let cell = '';
   let inQuotes = false;
@@ -99,8 +110,21 @@ async function* csvRows(filePath: string): AsyncGenerator<CellValue[]> {
     row = [];
     return completed.some(value => cellText(value) !== '') ? completed : null;
   };
-  for await (const rawChunk of fs.createReadStream(filePath, { encoding: 'utf8', highWaterMark: 64 * 1024 })) {
-    const chunk = String(rawChunk);
+  // V6.9 F1：按读法判定的编码流式解码（此前写死 UTF-8，GBK 中文表头在这里变成乱码、映射覆盖率 0）。
+  // 开头窗口判出的编码在文件后部解不干净时如实拦下，不把乱码写进库。
+  const decoder = new TextDecoder(encoding === 'gbk' ? 'gb18030' : 'utf-8');
+  const decodeChecked = (bytes: Buffer | undefined, final: boolean): string => {
+    const text = final ? decoder.decode() : decoder.decode(bytes, { stream: true });
+    if (text.includes('\uFFFD')) {
+      fail('IMPORT_ENCODING_INCONSISTENT', `文件后部有无法按 ${encoding === 'gbk' ? 'GBK' : 'UTF-8'} 解码的字节（与文件开头的编码不一致），请另存为「CSV UTF-8」后重试`);
+    }
+    return text;
+  };
+  const chunks = (async function* (): AsyncGenerator<string> {
+    for await (const raw of fs.createReadStream(filePath, { highWaterMark: 64 * 1024 })) yield decodeChecked(raw as Buffer, false);
+    yield decodeChecked(undefined, true);
+  })();
+  for await (const chunk of chunks) {
     for (let i = 0; i < chunk.length; i++) {
       const ch = chunk[i];
       if (pendingCr) {
@@ -142,29 +166,39 @@ async function* csvRows(filePath: string): AsyncGenerator<CellValue[]> {
 
 async function csvSource(): Promise<{ metadata: Metadata; rows: AsyncIterable<IndexedRow>; tagColumns: Array<{ col: number; tag: string }> }> {
   const realPath = safeRegularFile(input.filePath);
+  // V6.9 I1：读法判定与预览同一函数、同一开头窗口（编码、表头块、时间写法）。
+  const head = readHeadText(realPath, IMPORT_BUDGET.previewHeadBytes);
+  if (head.lossy) fail('IMPORT_ENCODING_UNRESOLVED', '无法识别这份文件的文字编码（既不是 UTF-8 也不是 GBK），请在 Excel 里另存为「CSV UTF-8」后重试');
+  const headRows = parseCsvText(head.text, IMPORT_BUDGET.recipeHeadRows).rows;
+  const headerRowIndex = locateHeaderRow(headRows);
+  const recipe = sniffTimeSeriesRecipe(headRows, headerRowIndex, { dateOrder: input.dateOrder ?? null });
+  const problem = recipeProblem(recipe);
+  if (problem) fail(problem.code, problem.message);
   let header: string[] | null = null;
   let rowCount = 0;
-  for await (const row of csvRows(realPath)) {
-    if (!header) header = row.map(cellText);
-    else {
+  let rowIndex = 0;
+  for await (const row of csvRows(realPath, head.encoding)) {
+    if (rowIndex === headerRowIndex) header = row.map(cellText);
+    else if (rowIndex >= recipe.dataStartIndex) {
       rowCount++;
       if (rowCount > input.maxDataRows) {
         fail('IMPORT_ROW_LIMIT', `数据行数超过单文件上限 ${input.maxDataRows.toLocaleString()} 行，请分多个文件导出后导入`);
       }
     }
+    rowIndex++;
   }
   if (!header || rowCount < 1) fail('IMPORT_EMPTY', '文件不含任何数据行');
   const tagColumns = input.layout === 'wide'
-    ? header.slice(1).map((tag, index) => ({ col: index + 1, tag })).filter(item => item.tag)
+    ? header.slice(recipe.tagStartColumn).map((tag, index) => ({ col: index + recipe.tagStartColumn, tag })).filter(item => item.tag)
     : [];
   if (input.layout === 'wide' && tagColumns.length === 0) {
     fail('IMPORT_SCHEMA_INVALID', '宽表布局下未在表头找到任何位号列（第一列应为时间戳，其余列为位号）');
   }
   const rows = (async function* (): AsyncGenerator<IndexedRow> {
-    let rowIndex = 0;
-    for await (const row of csvRows(realPath)) {
-      if (rowIndex++ === 0) continue;
-      yield { rowIndex: rowIndex - 1, row };
+    let index = 0;
+    for await (const row of csvRows(realPath, head.encoding)) {
+      if (index >= recipe.dataStartIndex) yield { rowIndex: index, row };
+      index++;
     }
   })();
   return {
@@ -173,10 +207,12 @@ async function csvSource(): Promise<{ metadata: Metadata; rows: AsyncIterable<In
       fileName: path.basename(realPath),
       sha256: await sha256File(realPath),
       dataRowCount: rowCount,
-      totalRowsHint: rowCount + 1,
+      totalRowsHint: rowIndex,
       header,
-      headerRowIndex: 0,
+      headerRowIndex,
       sheetName: null,
+      recipe,
+      encoding: head.encoding,
     },
     rows,
     tagColumns,
@@ -200,9 +236,13 @@ async function boundedAdapterSource(): Promise<{ metadata: Metadata; rows: Async
   }
   const validation = adapter.validateSchema(parsed, { layout: input.layout });
   if (!validation.ok) fail('IMPORT_SCHEMA_INVALID', validation.errors.join('；'));
+  // V6.9 I1：Excel / JSON 与 CSV 同一读法判定（同一开头窗口）
+  const recipe = sniffTimeSeriesRecipe(parsed.rows, parsed.headerRowIndex, { dateOrder: input.dateOrder ?? null });
+  const problem = recipeProblem(recipe);
+  if (problem) fail(problem.code, problem.message);
   const rows = (async function* (): AsyncGenerator<IndexedRow> {
-    let start = parsed.headerRowIndex + 1;
-    if (input.layout === 'long' && normalizeTimestamp(parsed.rows[parsed.headerRowIndex]?.[0]) != null) {
+    let start = recipe.dataStartIndex;
+    if (input.layout === 'long' && rowTimestamp(parsed.rows[parsed.headerRowIndex], recipe) != null) {
       start = parsed.headerRowIndex;
     }
     for (let rowIndex = start; rowIndex < parsed.rows.length; rowIndex++) {
@@ -219,9 +259,13 @@ async function boundedAdapterSource(): Promise<{ metadata: Metadata; rows: Async
       header: parsed.header,
       headerRowIndex: parsed.headerRowIndex,
       sheetName: parsed.sheetName,
+      recipe,
+      encoding: parsed.encoding ?? null,
     },
     rows,
-    tagColumns: validation.tagColumns,
+    tagColumns: input.layout === 'wide'
+      ? parsed.header.slice(recipe.tagStartColumn).map((tag, index) => ({ col: index + recipe.tagStartColumn, tag })).filter(item => item.tag)
+      : validation.tagColumns,
   };
 }
 
@@ -280,8 +324,13 @@ async function run(): Promise<void> {
     if (samples.length + unmapped.length >= input.chunkReadings) flush();
   };
 
+  const recipe = source.metadata.recipe;
+  const startedAt = Date.now();
   for await (const { rowIndex, row } of source.rows) {
-    const sampledAt = normalizeTimestamp(row[0]);
+    if (processedRows % 5_000 === 0 && Date.now() - startedAt > IMPORT_BUDGET.maxStreamMillis) {
+      fail('IMPORT_TIME_BUDGET', `单个文件导入超过 ${Math.round(IMPORT_BUDGET.maxStreamMillis / 60000)} 分钟仍未完成，请分多个文件导出后导入`);
+    }
+    const sampledAt = rowTimestamp(row, recipe);
     if (!sampledAt) {
       noteBad(rowIndex, `时间戳无法解析: "${cellText(row[0]).slice(0, 30)}"`);
       processedRows++;
@@ -299,11 +348,11 @@ async function run(): Promise<void> {
         take(tag, sampledAt, value);
       }
     } else {
-      const tag = cellText(row[1]);
+      const tag = cellText(row[recipe.tagStartColumn]);
       if (!tag) noteBad(rowIndex, '位号列为空');
       else {
-        const value = parseStrictFiniteNumber(row[2]);
-        if (value === null) noteBad(rowIndex, `数值无法解析: "${String(row[2] ?? '').slice(0, 20)}"`);
+        const value = parseStrictFiniteNumber(row[recipe.tagStartColumn + 1]);
+        if (value === null) noteBad(rowIndex, `数值无法解析: "${String(row[recipe.tagStartColumn + 1] ?? '').slice(0, 20)}"`);
         else take(tag, sampledAt, value);
       }
     }
@@ -332,6 +381,8 @@ async function run(): Promise<void> {
         .sort((left, right) => right.count - left.count),
       lineageFields: [...lineageFields.values()],
       usedTags: [...usedTags],
+      recipe,
+      encoding: source.metadata.encoding,
     },
   });
 }

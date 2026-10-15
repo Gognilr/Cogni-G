@@ -94,7 +94,12 @@ function gbk(text) {
   const exec = csvSource
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .split('\n').filter(l => !/^\s*(\/\/|\*)/.test(l)).join('\n');
-  assert(/decodeTextBuffer\(buffer\)/.test(exec), 'J15-5：CSV 适配器没有调用编码嗅探');
+  // V6.9 I1：整份读入走 decodeTextBuffer，只读开头走 readHeadText（内部同一判定）；守的是「走了嗅探」，不是某个变量名。
+  assert(/decodeTextBuffer\(|readHeadText\(/.test(exec), 'J15-5：CSV 适配器没有调用编码嗅探');
+  // V6.9 F1：正式导入的流式读取器也必须按判定出的编码解码（此前只修了预览，GBK 导入整份失败）。
+  const worker = fs.readFileSync(path.join(__dirname, '..', 'src', 'services', 'historian-stream-worker.ts'), 'utf8');
+  assert(/readHeadText\(/.test(worker) && /new TextDecoder\(encoding === 'gbk'/.test(worker) && !/encoding:\s*'utf8',\s*highWaterMark/.test(worker),
+    'J15-5：流式导入仍写死 UTF-8，没有按读法判定的编码解码');
   assert(!/buffer\.toString\('utf8'\)/.test(exec),
     "J15-5：CSV 适配器里仍留着 buffer.toString('utf8') 的硬解写法");
   ok();

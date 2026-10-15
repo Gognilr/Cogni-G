@@ -40,6 +40,8 @@ export const ConfirmOperatorMappingsSchema = z.object({
   file_path: z.string().trim().min(1).max(4096),
   process_code: z.string().trim().min(1).max(128),
   default_timezone: z.string().trim().min(1).max(64),
+  /** V6.9 F6：Excel 多工作表时，操作员在预览里选的那张表。 */
+  sheet: z.union([z.string().trim().min(1).max(256), z.number().int().min(0).max(4096)]).optional(),
   choices: z.array(z.object({
     raw_tag: z.string().trim().min(1).max(256),
     skip: z.boolean().optional(),
