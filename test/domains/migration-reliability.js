@@ -39,6 +39,14 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // V6.9 I3：v114 建原值层四张表（原值块 / 绑定台账 / 重算作业 / 任务更正）、四个索引与两道只写不改触发器；
+      // 产物＝四表都在、两条回执外键与任务外键在、四个索引与两道触发器都在。
+      114: { drop: mig.V114_REVERSE_SQL,
+             check: "SELECT 1 WHERE (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('historian_raw_blocks','historian_receipt_bindings','historian_rebind_jobs','task_binding_corrections'))=4"
+                    + " AND EXISTS (SELECT 1 FROM pragma_foreign_key_list('historian_raw_blocks') WHERE \"table\"='historian_import_batches')"
+                    + " AND EXISTS (SELECT 1 FROM pragma_foreign_key_list('task_binding_corrections') WHERE \"table\"='analysis_tasks')"
+                    + " AND (SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_raw_blocks_batch_tag','idx_receipt_bindings_batch','idx_rebind_jobs_status','idx_task_binding_corrections_task'))=4"
+                    + " AND (SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('trg_raw_blocks_immutable','trg_receipt_bindings_append_only'))=2" },
       // V6.8 H14：v113 建待确认经验草稿台账 experience_drafts、两个索引与两道状态校验触发器；
       // 产物＝表在、task 外键在、两个索引都在、两道触发器都在（只验一件，另一件没回补也会判通过）。
       113: { drop: mig.V113_REVERSE_SQL,

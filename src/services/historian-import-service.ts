@@ -72,6 +72,12 @@ import {
 } from './automatic-mapping-decision-service';
 import { ingestObservations } from './observation-ingestion-service';
 import {
+  bindingFromFrozenPlan,
+  bindingFromLegacyMap,
+  deriveReceiptFields,
+  writeRawColumn,
+} from './historian-raw-layer';
+import {
   recordWindowAggregateLineage,
   type WindowAggregateFactInput,
   type WindowAggregateLineageResult,
@@ -1050,18 +1056,13 @@ export class HistorianImportService {
       stage.exec(`
         PRAGMA journal_mode=DELETE;
         PRAGMA synchronous=NORMAL;
-        CREATE TABLE samples (
-          tag TEXT NOT NULL, field_code TEXT NOT NULL, sampled_at TEXT NOT NULL, value REAL NOT NULL
-        );
-        CREATE TABLE unmapped (
-          tag TEXT NOT NULL, sampled_at TEXT NOT NULL, value REAL NOT NULL
+        CREATE TABLE raw (
+          col INTEGER NOT NULL, tag TEXT NOT NULL, sampled_at TEXT NOT NULL, value REAL NOT NULL
         );
       `);
-      const insertStageSample = stage.prepare(
-        'INSERT INTO samples(tag,field_code,sampled_at,value) VALUES (?,?,?,?)',
-      );
-      const insertStageUnmapped = stage.prepare(
-        'INSERT INTO unmapped(tag,sampled_at,value) VALUES (?,?,?)',
+      // V6.9 I3：暂存只放原始读数（全部位号列）；字段数据在提交事务里由统一推导函数写入
+      const insertStageRaw = stage.prepare(
+        'INSERT INTO raw(col,tag,sampled_at,value) VALUES (?,?,?,?)',
       );
       let progressTotal = 0;
       streamResult = await streamHistorianFile({
@@ -1080,18 +1081,17 @@ export class HistorianImportService {
         },
         onChunk(chunk) {
           stage.transaction(() => {
-            for (const sample of chunk.samples) {
-              insertStageSample.run(sample.tag, sample.fieldCode, sample.sampledAt, sample.value);
-            }
-            for (const row of chunk.unmapped) {
-              if (ignoredTags.has(String(row.tag).trim())) { ignoredReadings += 1; continue; }
-              insertStageUnmapped.run(row.tag, row.sampledAt, row.value);
+            for (const reading of chunk.raw) {
+              insertStageRaw.run(reading.col, reading.tag, reading.sampledAt, reading.value);
+              const key = String(reading.tag).trim();
+              if (!mappings.has(key) && ignoredTags.has(key)) ignoredReadings += 1;
             }
           })();
           reportProgress('writing', chunk.processedRows, progressTotal);
         },
       });
       if (!metadata || !streamResult) throw new Error('流式导入未返回完整文件元数据');
+      stage.exec('CREATE INDEX raw_col ON raw(col)');
       stage.close();
       stageClosed = true;
 
@@ -1247,33 +1247,49 @@ export class HistorianImportService {
               ? new Error(`映射版本冻结失败（${error.errorCode}）：${error.message}`)
               : error;
           }
-          // M7：观测与回执解耦——不再 INSERT OR IGNORE 静默吞冲突。
-          // 从暂存库**流式**读出，经 ingestObservations 写入 canonical 层：
-          //   同键同值复用并追加来源；同键异值进入冲突队列人工裁决。
-          // 按 rowid 分页读，常驻行数封顶 STAGE_PAGE_ROWS。
-          //   不能对整张暂存表 .all()：B5 的有界内存门要求主进程不得驻留整份样本，
-          //     50 万行 / 200 万单元格下会一次物化整张表（还要再 .map() 出第二份）。
-          //   也不能用 .iterate()：better-sqlite3 在游标未读完时禁止同一连接执行其它语句，
-          //     而本循环边读边写，会直接抛 "database connection is busy executing a query"。
+          // V6.9 I3：先把全部位号列的原值按列写成原值块（只写不改），再用统一推导函数按本次冻结的对应关系
+          // 写入字段数据（规范观测 + 来源 + 兼容投影 + 未映射暂存）。改对应后的重算走同一个函数。
+          // 暂存按列、按 rowid 分页读，常驻行数封顶 STAGE_PAGE_ROWS（B5 有界内存门；不能对整表 .all()，也不能 .iterate()）。
+          const columnMeta = new Map((facts.recipe?.columns ?? []).map(column => [column.col, column]));
+          const cols = db.prepare(`SELECT col, MIN(rowid) AS first FROM ${attachment}.raw GROUP BY col ORDER BY col`).all() as Array<{ col: number; first: number }>;
+          const tagOf = db.prepare(`SELECT tag FROM ${attachment}.raw WHERE rowid=?`);
           const pageStmt = db.prepare(
-            `SELECT rowid AS rid, field_code, sampled_at, value FROM ${attachment}.samples
-              WHERE rowid > ? ORDER BY rowid LIMIT ${STAGE_PAGE_ROWS}`
+            `SELECT rowid AS rid, sampled_at, value FROM ${attachment}.raw
+              WHERE col = ? AND rowid > ? ORDER BY rowid LIMIT ${STAGE_PAGE_ROWS}`
           );
-          const ingest = ingestObservations(db, batchId, (function* () {
-            let cursor = 0;
-            for (;;) {
-              const page = pageStmt.all(cursor) as Array<
-                { rid: number; field_code: string; sampled_at: string; value: number }>;
-              if (page.length === 0) return;
-              for (const s of page) {
-                yield { fieldCode: s.field_code, sampledAt: s.sampled_at, value: s.value };
+          for (const { col, first } of cols) {
+            const tag = (tagOf.get(first) as { tag: string }).tag;
+            const meta = layout === 'wide' ? columnMeta.get(col) : undefined;
+            writeRawColumn(db, batchId, { tag, columnIndex: col, declaredUnit: meta?.unit ?? null, description: meta?.description ?? null }, (function* () {
+              let cursor = 0;
+              for (;;) {
+                const page = pageStmt.all(col, cursor) as Array<{ rid: number; sampled_at: string; value: number }>;
+                if (page.length === 0) return;
+                for (const row of page) yield { sampledAt: row.sampled_at, value: row.value };
+                cursor = page[page.length - 1].rid;
               }
-              cursor = page[page.length - 1].rid;
-            }
-          })());
+            })());
+          }
+          const binding = validatedPlan ? bindingFromFrozenPlan(validatedPlan) : bindingFromLegacyMap(mappings);
+          for (const tag of ignoredTags) binding.ignored.add(tag.normalize('NFKC').trim().toUpperCase());
+          const ingest = deriveReceiptFields(db, batchId, binding);
+          // 推导结果必须与工作线程按同一对应关系的统计一致；不一致说明两边对应口径分家了，整份回滚
+          if (ingest.created + ingest.reused + ingest.conflicts + ingest.rejected !== result.mappedReadings
+            || ingest.unmappedStored !== result.unmappedReadings) {
+            throw Object.assign(new Error(`原值推导与解析统计不一致（推导 ${ingest.created + ingest.reused + ingest.conflicts + ingest.rejected} / 统计 ${result.mappedReadings}；`
+              + `未映射 ${ingest.unmappedStored} / ${result.unmappedReadings}），已整份回滚`), { errorCode: 'HISTORIAN_DERIVE_MISMATCH' });
+          }
+          db.prepare(`INSERT INTO historian_receipt_bindings
+            (batch_id, profile_id, profile_version, mapping_revision, reason, job_id, actor_name, created_at)
+            VALUES (?,?,?,?, 'IMPORT', NULL, ?, ?)`).run(
+            batchId,
+            validatedPlan?.source_profile?.profile_id ?? null,
+            validatedPlan?.source_profile?.version ?? null,
+            validatedPlan?.source_profile?.current_mapping_revision ?? null,
+            actor.operatorName ?? null,
+            new Date().toISOString(),
+          );
           const inserted = ingest.created;
-          db.prepare(`INSERT INTO historian_unmapped_rows(batch_id,tag_name,sampled_at,value)
-            SELECT ?,tag,sampled_at,value FROM ${attachment}.unmapped`).run(batchId);
           const lineage = recordAggregateFileLineage({
             batchId,
             fileName: facts.fileName,
@@ -1525,6 +1541,9 @@ export class HistorianImportService {
       // 本回执只是「原值来源」的冲突要留证（责任在对方回执），仅摘除外键引用。
       db.prepare('UPDATE historian_observation_conflicts SET existing_batch = NULL WHERE existing_batch = ?').run(batchId);
       db.prepare('DELETE FROM historian_observation_conflicts WHERE incoming_batch = ?').run(batchId);
+      // V6.9 I3：原值块与绑定台账随回执回收（原值块只禁止修改，不禁止随回执删除）
+      db.prepare('DELETE FROM historian_raw_blocks WHERE batch_id = ?').run(batchId);
+      db.prepare('DELETE FROM historian_receipt_bindings WHERE batch_id = ?').run(batchId);
       db.prepare('DELETE FROM historian_import_batches WHERE batch_id = ?').run(batchId);
     })();
     return { deletedSamples, deletedLineage };

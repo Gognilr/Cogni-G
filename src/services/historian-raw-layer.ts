@@ -1,0 +1,236 @@
+/**
+ * V6.9 I3（R32、R34）· 原值层与统一推导。
+ *
+ * 导入时把每个位号列的原始读数原样存进 historian_raw_blocks（只写不改）；字段数据（规范观测 + 来源 + 兼容投影 +
+ * 未映射暂存）一律由 `deriveReceiptFields(原值, 对应关系)` 推出。导入就是「第一次推导」，改对应后的重算（I3b）
+ * 走同一个函数——同一份原值、同一份对应，推出的字段数据必须相同（对照门 test:v69-i3a-raw-layer）。
+ *
+ * 块格式（版本 1）：'RB01' + uint32 n + Int32[n] 相对 t0 的秒数 + Float64[n] 原值，小端。时间是规范墙上时间
+ * `YYYY-MM-DDTHH:mm:ss`，按 UTC 计秒只为求差，不涉及时区换算。原值不换算、不改单位。
+ */
+
+import * as crypto from 'crypto';
+import type Database from 'better-sqlite3';
+import { ingestObservations } from './observation-ingestion-service';
+
+export const RAW_BLOCK_MAX = 65_536;
+const MAGIC = Buffer.from('RB01', 'ascii');
+
+export interface RawReading { tag: string; sampledAt: string; value: number }
+export interface StoredRawReading extends RawReading { tagNormalized: string; columnIndex: number }
+
+export function normalizeRawTag(tag: string): string {
+  return String(tag ?? '').normalize('NFKC').trim().toUpperCase();
+}
+
+function wallSeconds(iso: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/.exec(iso);
+  if (!m) throw new Error(`原值时间不是规范墙上时间：${iso}`);
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000;
+}
+
+function wallIso(seconds: number): string {
+  return new Date(seconds * 1000).toISOString().slice(0, 19);
+}
+
+export function encodeRawBlock(readings: Array<{ sampledAt: string; value: number }>): { t0: string; n: number; payload: Buffer; sha256: string } {
+  const n = readings.length;
+  if (n <= 0 || n > RAW_BLOCK_MAX) throw new Error(`原值块读数个数越界：${n}`);
+  const t0 = readings[0].sampledAt;
+  const base = wallSeconds(t0);
+  const payload = Buffer.alloc(8 + n * 12);
+  MAGIC.copy(payload, 0);
+  payload.writeUInt32LE(n, 4);
+  for (let i = 0; i < n; i++) {
+    const offset = wallSeconds(readings[i].sampledAt) - base;
+    if (!Number.isInteger(offset) || offset < -2_147_483_648 || offset > 2_147_483_647) throw new Error('原值块时间跨度越界');
+    payload.writeInt32LE(offset, 8 + i * 4);
+    payload.writeDoubleLE(readings[i].value, 8 + n * 4 + i * 8);
+  }
+  return { t0, n, payload, sha256: crypto.createHash('sha256').update(payload).digest('hex') };
+}
+
+export function decodeRawBlock(t0: string, payload: Buffer): Array<{ sampledAt: string; value: number }> {
+  if (payload.length < 8 || !payload.subarray(0, 4).equals(MAGIC)) throw new Error('原值块格式不认识');
+  const n = payload.readUInt32LE(4);
+  if (payload.length !== 8 + n * 12) throw new Error('原值块长度与读数个数不符');
+  const base = wallSeconds(t0);
+  const out: Array<{ sampledAt: string; value: number }> = new Array(n);
+  for (let i = 0; i < n; i++) {
+    out[i] = { sampledAt: wallIso(base + payload.readInt32LE(8 + i * 4)), value: payload.readDoubleLE(8 + n * 4 + i * 8) };
+  }
+  return out;
+}
+
+/** 把一个位号列的读数（按文件顺序）切块写入；返回块数。 */
+export function writeRawColumn(
+  db: Database.Database,
+  batchId: number,
+  column: { tag: string; columnIndex: number; declaredUnit?: string | null; description?: string | null },
+  readings: Iterable<{ sampledAt: string; value: number }>,
+): number {
+  const insert = db.prepare(`INSERT INTO historian_raw_blocks
+    (batch_id, raw_tag, raw_tag_normalized, column_index, block_seq, t0, n, payload, payload_sha256, declared_unit, description, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const now = new Date().toISOString();
+  let buffer: Array<{ sampledAt: string; value: number }> = [];
+  let seq = 0;
+  const flush = (): void => {
+    if (!buffer.length) return;
+    const block = encodeRawBlock(buffer);
+    insert.run(batchId, column.tag, normalizeRawTag(column.tag), column.columnIndex, seq++, block.t0, block.n, block.payload, block.sha256,
+      column.declaredUnit ?? null, column.description ?? null, now);
+    buffer = [];
+  };
+  for (const reading of readings) {
+    buffer.push(reading);
+    if (buffer.length === RAW_BLOCK_MAX) flush();
+  }
+  flush();
+  return seq;
+}
+
+/** 读出回执的原值（可按规范化位号筛选），按列号、块序、块内顺序。 */
+export function readRawReadings(db: Database.Database, batchId: number, tagsNormalized?: Set<string>): StoredRawReading[] {
+  const filter = tagsNormalized ? [...tagsNormalized] : null;
+  const rows = db.prepare(`SELECT raw_tag, raw_tag_normalized, column_index, t0, payload, payload_sha256 FROM historian_raw_blocks
+    WHERE batch_id=?${filter ? ` AND raw_tag_normalized IN (${filter.map(() => '?').join(',')})` : ''}
+    ORDER BY column_index, block_seq`).all(batchId, ...(filter ?? [])) as Array<{
+      raw_tag: string; raw_tag_normalized: string; column_index: number; t0: string; payload: Buffer; payload_sha256: string;
+    }>;
+  const out: StoredRawReading[] = [];
+  for (const row of rows) {
+    if (tagsNormalized && !tagsNormalized.has(row.raw_tag_normalized)) continue;
+    if (crypto.createHash('sha256').update(row.payload).digest('hex') !== row.payload_sha256) {
+      throw new Error(`回执 #${batchId} 位号 ${row.raw_tag} 的原值块指纹不符，原值已损坏`);
+    }
+    for (const reading of decodeRawBlock(row.t0, row.payload)) {
+      out.push({ tag: row.raw_tag, tagNormalized: row.raw_tag_normalized, columnIndex: row.column_index, ...reading });
+    }
+  }
+  return out;
+}
+
+/** 对应关系：规范化位号 → 字段与线性换算；ignored = 明确「不导入此列」的位号（不进未映射暂存）。 */
+export interface ReceiptBinding {
+  byTag: Map<string, { field_code: string; scale: number; offset: number }>;
+  ignored: Set<string>;
+}
+
+/** 由导入时冻结的映射计划（SCOPED 计划或旧口径 applied_mappings）构造对应关系。 */
+export function bindingFromFrozenPlan(plan: unknown): ReceiptBinding {
+  const binding: ReceiptBinding = { byTag: new Map(), ignored: new Set() };
+  const value = plan as {
+    decisions?: Array<{ raw_tag: string; disposition: string; applied_mapping: { field_code: string; scale_factor: number; offset_value: number } | null }>;
+    applied_mappings?: Array<{ raw_tag: string; field_code: string; scale_factor: number; offset_value: number }>;
+  };
+  for (const decision of value.decisions ?? []) {
+    const key = normalizeRawTag(decision.raw_tag);
+    if (decision.disposition === 'AUTO_APPLY' && decision.applied_mapping) {
+      binding.byTag.set(key, { field_code: decision.applied_mapping.field_code, scale: decision.applied_mapping.scale_factor, offset: decision.applied_mapping.offset_value });
+    } else if (decision.disposition === 'IGNORED') {
+      binding.ignored.add(key);
+    }
+  }
+  for (const mapping of value.applied_mappings ?? []) {
+    binding.byTag.set(normalizeRawTag(mapping.raw_tag), { field_code: mapping.field_code, scale: mapping.scale_factor, offset: mapping.offset_value });
+  }
+  return binding;
+}
+
+/** 旧口径（无计划）导入用的全局映射表 → 对应关系（键按原样 trim，与旧路径一致后再规范化）。 */
+export function bindingFromLegacyMap(map: Map<string, { field_code: string; scale: number; offset: number }>): ReceiptBinding {
+  const binding: ReceiptBinding = { byTag: new Map(), ignored: new Set() };
+  for (const [tag, entry] of map) binding.byTag.set(normalizeRawTag(tag), entry);
+  return binding;
+}
+
+export interface DeriveResult {
+  created: number;
+  reused: number;
+  conflicts: number;
+  rejected: number;
+  unmappedStored: number;
+  fields: string[];
+}
+
+/** 本回执当前在哪些字段上有贡献（重算时这些字段都要先清掉）。 */
+function contributedFields(db: Database.Database, batchId: number): string[] {
+  return (db.prepare(`SELECT DISTINCT o.field_code FROM historian_observations o
+    JOIN historian_observation_sources s ON s.observation_id=o.observation_id WHERE s.batch_id=?`).all(batchId) as Array<{ field_code: string }>)
+    .map(row => row.field_code);
+}
+
+/**
+ * 清掉本回执对字段 F 的全部贡献：来源行；失去全部来源的规范观测与投影行；投影仍指向本回执但另有来源的，改指向剩余来源；
+ * 本回执作为「新值一方」的冲突行删除、作为「原值一方」的冲突摘掉引用（与删回执同口径）。必须在调用方事务内。
+ */
+function removeContribution(db: Database.Database, batchId: number, fieldCode: string): void {
+  db.prepare(`DELETE FROM historian_observation_sources WHERE batch_id=? AND observation_id IN
+    (SELECT observation_id FROM historian_observations WHERE field_code=?)`).run(batchId, fieldCode);
+  db.prepare(`DELETE FROM historian_samples WHERE field_code=? AND sampled_at IN
+    (SELECT o.sampled_at FROM historian_observations o WHERE o.field_code=?
+      AND NOT EXISTS (SELECT 1 FROM historian_observation_sources s WHERE s.observation_id=o.observation_id))`).run(fieldCode, fieldCode);
+  db.prepare(`DELETE FROM historian_observations WHERE field_code=?
+    AND NOT EXISTS (SELECT 1 FROM historian_observation_sources s WHERE s.observation_id=historian_observations.observation_id)`).run(fieldCode);
+  db.prepare(`UPDATE historian_samples SET batch_id=(
+      SELECT MIN(s.batch_id) FROM historian_observations o JOIN historian_observation_sources s ON s.observation_id=o.observation_id
+      WHERE o.field_code=historian_samples.field_code AND o.sampled_at=historian_samples.sampled_at)
+    WHERE batch_id=? AND field_code=?`).run(batchId, fieldCode);
+  db.prepare('DELETE FROM historian_observation_conflicts WHERE incoming_batch=? AND field_code=?').run(batchId, fieldCode);
+  db.prepare('UPDATE historian_observation_conflicts SET existing_batch=NULL WHERE existing_batch=? AND field_code=?').run(batchId, fieldCode);
+}
+
+/**
+ * 统一推导：原值 + 对应关系 → 字段数据。必须在调用方事务内执行。
+ * fieldsScope 为空时推导全部字段（导入）；给定时只重算这些字段（改对应），并据原值重建本回执的未映射暂存。
+ * 同一字段由多个位号列提供时，按时间、再按列号合并写入（接近原先逐行的顺序）。
+ */
+export function deriveReceiptFields(
+  db: Database.Database,
+  batchId: number,
+  binding: ReceiptBinding,
+  fieldsScope?: Set<string> | null,
+): DeriveResult {
+  // 逐字段只解码绑定到它的位号列，未映射按位号逐列处理：大文件不把整份原值一次读进主进程内存
+  const tags = db.prepare('SELECT DISTINCT raw_tag_normalized FROM historian_raw_blocks WHERE batch_id=?').all(batchId) as Array<{ raw_tag_normalized: string }>;
+  const boundFields = new Set([...binding.byTag.values()].map(entry => entry.field_code));
+  const fields = fieldsScope
+    ? [...fieldsScope]
+    : [...new Set([...boundFields, ...contributedFields(db, batchId)])];
+  const result: DeriveResult = { created: 0, reused: 0, conflicts: 0, rejected: 0, unmappedStored: 0, fields: fields.sort() };
+  for (const field of result.fields) {
+    removeContribution(db, batchId, field);
+    const fieldTags = new Set(tags.map(t => t.raw_tag_normalized).filter(tag => binding.byTag.get(tag)?.field_code === field));
+    const rows = (fieldTags.size ? readRawReadings(db, batchId, fieldTags) : [])
+      .sort((a, b) => (a.sampledAt < b.sampledAt ? -1 : a.sampledAt > b.sampledAt ? 1 : a.columnIndex - b.columnIndex))
+      .map(reading => {
+        const entry = binding.byTag.get(reading.tagNormalized)!;
+        return { fieldCode: field, sampledAt: reading.sampledAt, value: reading.value * entry.scale + entry.offset };
+      });
+    const ingest = ingestObservations(db, batchId, rows);
+    result.created += ingest.created;
+    result.reused += ingest.reused;
+    result.conflicts += ingest.conflicts;
+    result.rejected += ingest.rejected;
+  }
+  // 未映射暂存：没有对应、也没有明确「不导入」的位号，原值留在暂存里（例外队列、流水线步数照常读它）
+  db.prepare('DELETE FROM historian_unmapped_rows WHERE batch_id=?').run(batchId);
+  const insertUnmapped = db.prepare('INSERT INTO historian_unmapped_rows(batch_id,tag_name,sampled_at,value) VALUES (?,?,?,?)');
+  for (const { raw_tag_normalized: tag } of tags) {
+    if (binding.byTag.has(tag) || binding.ignored.has(tag)) continue;
+    for (const reading of readRawReadings(db, batchId, new Set([tag]))) {
+      insertUnmapped.run(batchId, reading.tag, reading.sampledAt, reading.value);
+      result.unmappedStored += 1;
+    }
+  }
+  return result;
+}
+
+/** 按导入时冻结的计划，用原值块把回执的字段数据重推一遍（重推导应不改变任何字段数据）。 */
+export function rederiveReceiptFromRaw(db: Database.Database, batchId: number): DeriveResult {
+  const frozen = db.prepare('SELECT mapping_plan_json FROM historian_import_mapping_receipts WHERE batch_id=?').get(batchId) as { mapping_plan_json: string } | undefined;
+  if (!frozen) throw new Error(`回执 #${batchId} 没有冻结的映射计划`);
+  const binding = bindingFromFrozenPlan(JSON.parse(frozen.mapping_plan_json));
+  return db.transaction(() => deriveReceiptFields(db, batchId, binding))();
+}

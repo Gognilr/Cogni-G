@@ -19,8 +19,8 @@ export interface HistorianStreamMetadata {
 }
 
 export interface HistorianStreamChunk {
-  samples: Array<{ tag: string; fieldCode: string; sampledAt: string; value: number }>;
-  unmapped: Array<{ tag: string; sampledAt: string; value: number }>;
+  /** V6.9 I3：全部位号列的原始读数（col = 文件里的列号；长表为位号首次出现的序号）。 */
+  raw: Array<{ col: number; tag: string; sampledAt: string; value: number }>;
   processedRows: number;
 }
 
@@ -111,8 +111,7 @@ export async function streamHistorianFile(options: HistorianStreamOptions): Prom
     worker.on('message', (message: {
       type?: string;
       metadata?: HistorianStreamMetadata;
-      samples?: HistorianStreamChunk['samples'];
-      unmapped?: HistorianStreamChunk['unmapped'];
+      raw?: HistorianStreamChunk['raw'];
       processedRows?: number;
       result?: HistorianStreamResult;
       errorCode?: string;
@@ -125,8 +124,7 @@ export async function streamHistorianFile(options: HistorianStreamOptions): Prom
           options.onProgress?.(0, message.metadata.dataRowCount);
         } else if (message.type === 'chunk') {
           const chunk = {
-            samples: message.samples || [],
-            unmapped: message.unmapped || [],
+            raw: message.raw || [],
             processedRows: Number(message.processedRows) || 0,
           };
           options.onChunk(chunk);

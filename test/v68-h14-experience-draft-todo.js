@@ -241,8 +241,9 @@ app.whenReady().then(async () => {
       assert.ok(!old.prepare("SELECT name FROM sqlite_master WHERE name LIKE '%experience_drafts%'").all().length, '反向脚本删表与索引与触发器');
       old.close();
       const head = Math.max(...fs.readdirSync(dist('main', 'migrations')).map(f => /^v(\d+)\.js$/.exec(f)).filter(Boolean).map(m => Number(m[1])));
-      assert.strictEqual(head, 113, '迁移 head 应为 v113（H18 占 v112）');
-      assert.ok(read('docs/CURRENT_BASELINE.md').includes('migration-head=113'), '基线同步');
+      // V6.9 起后续迁移继续往上加：守的是 v113 在链上且基线与源码 head 同步，不是 head 恒为 113
+      assert.ok(head >= 113, '迁移 head 至少为 v113（H18 占 v112）');
+      assert.ok(read('docs/CURRENT_BASELINE.md').includes(`migration-head=${head}`), '基线同步');
       assert.ok(/113: \{ drop: mig\.V113_REVERSE_SQL/.test(read('test/domains/migration-reliability.js')), 'LATEST_PACK_ARTIFACTS 登记');
     });
 

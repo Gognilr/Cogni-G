@@ -277,8 +277,10 @@ async function run(): Promise<void> {
   parentPort?.postMessage({ type: 'metadata', metadata: source.metadata });
 
   const mappings = new Map(input.mappings);
-  const samples: Array<{ tag: string; fieldCode: string; sampledAt: string; value: number }> = [];
-  const unmapped: Array<{ tag: string; sampledAt: string; value: number }> = [];
+  // V6.9 I3：只向主进程发原始读数（全部位号列，含不导入 / 以后再说的列）；字段数据由主进程按对应关系统一推导。
+  // 下面的映射统计（覆盖率、时间范围、血缘首值、未映射计数）口径不变，主进程用它核对推导结果。
+  const raw: Array<{ col: number; tag: string; sampledAt: string; value: number }> = [];
+  const longColumns = new Map<string, number>();
   const unmappedTagCounts = new Map<string, number>();
   const lineageFields = new Map<string, { fieldCode: string; tag: string; firstTimestamp: string }>();
   const usedTags = new Set<string>();
@@ -291,11 +293,10 @@ async function run(): Promise<void> {
   let timeTo: string | null = null;
 
   const flush = (): void => {
-    if (samples.length === 0 && unmapped.length === 0) return;
+    if (raw.length === 0) return;
     parentPort?.postMessage({
       type: 'chunk',
-      samples: samples.splice(0, samples.length),
-      unmapped: unmapped.splice(0, unmapped.length),
+      raw: raw.splice(0, raw.length),
       processedRows,
     });
   };
@@ -303,11 +304,10 @@ async function run(): Promise<void> {
     badRows++;
     if (badRowExamples.length < 20) badRowExamples.push(`第 ${rowIndex + 1} 行: ${reason}`);
   };
-  const take = (tag: string, sampledAt: string, value: number): void => {
+  const take = (col: number, tag: string, sampledAt: string, value: number): void => {
+    raw.push({ col, tag, sampledAt, value });
     const mapping = mappings.get(tag.trim());
     if (mapping) {
-      const transformed = value * mapping.scale + mapping.offset;
-      samples.push({ tag, fieldCode: mapping.field_code, sampledAt, value: transformed });
       mappedReadings++;
       usedTags.add(tag.trim());
       const prior = lineageFields.get(mapping.field_code);
@@ -317,11 +317,10 @@ async function run(): Promise<void> {
       if (timeFrom === null || sampledAt < timeFrom) timeFrom = sampledAt;
       if (timeTo === null || sampledAt > timeTo) timeTo = sampledAt;
     } else {
-      unmapped.push({ tag, sampledAt, value });
       unmappedReadings++;
       unmappedTagCounts.set(tag, (unmappedTagCounts.get(tag) || 0) + 1);
     }
-    if (samples.length + unmapped.length >= input.chunkReadings) flush();
+    if (raw.length >= input.chunkReadings) flush();
   };
 
   const recipe = source.metadata.recipe;
@@ -345,7 +344,7 @@ async function run(): Promise<void> {
           noteBad(rowIndex, `位号 ${tag} 数值无法解析: "${String(raw).slice(0, 20)}"`);
           continue;
         }
-        take(tag, sampledAt, value);
+        take(col, tag, sampledAt, value);
       }
     } else {
       const tag = cellText(row[recipe.tagStartColumn]);
@@ -353,7 +352,11 @@ async function run(): Promise<void> {
       else {
         const value = parseStrictFiniteNumber(row[recipe.tagStartColumn + 1]);
         if (value === null) noteBad(rowIndex, `数值无法解析: "${String(row[recipe.tagStartColumn + 1] ?? '').slice(0, 20)}"`);
-        else take(tag, sampledAt, value);
+        else {
+          // 长表的位号在行里：按首次出现的顺序给每个位号一个列号，原值块按它分列存放
+          if (!longColumns.has(tag)) longColumns.set(tag, longColumns.size);
+          take(longColumns.get(tag) as number, tag, sampledAt, value);
+        }
       }
     }
     processedRows++;

@@ -129,7 +129,8 @@ assert.strictEqual(interpolations.length, 0,
 // ── ⑧ 写操作有 token 与请求中锁 ─────────────────────────────────────────────
 assert(/requestCapabilityToken\(/.test(code), '写操作必须先取 Capability Token');
 assert(/_tsImporting/.test(code) && /_factsCommitting/.test(code), '写操作必须有进行中标志防止重复提交');
-assert(/importFile\([\s\S]{0,400}\},\s*token\)/.test(code), 'historian.importFile 必须携带 token');
+// V6.9 I1 起导入参数多了工作表与日月顺序，窗口放宽；守的是「importFile 第二个参数是令牌」，不是参数对象的长度
+assert(/importFile\(\{[\s\S]{0,1500}?\},\s*token\)/.test(code), 'historian.importFile 必须携带 token');
 assert(/commitFacts\(input,\s*token\)/.test(code), 'handoverTemplate.commitFacts 必须携带 token');
 
 // ── 导出面 ───────────────────────────────────────────────────────────────
