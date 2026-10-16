@@ -1,0 +1,216 @@
+{
+  "generated_at": "2026-10-16T14:04:23.913Z",
+  "base_commit": "56b710d",
+  "task": "V6.9 G10 两条产品路径收口",
+  "implementation": "Luna完成初始结构红门和源码定位后因额度中断，主Codex接手实施；独立正式复核未完成",
+  "migration_head_unchanged": 116,
+  "scope": [
+    "化验报告：工艺权限与能力令牌，原值/冻结计划/统一推导/逐值证据同事务",
+    "旧手动回灌服务/仓储直写/IPC/preload/UI撤除，映射发布持久重算接管",
+    "正式入口成功探针仅替换表格解析依赖；不冒充ML解析器或现场化验验收"
+  ],
+  "gates": [
+    {
+      "name": "special-restored",
+      "exit": 0,
+      "expected_exit": 0,
+      "log_sha256": "574bd697f31e8198091694e4fb6d023ec3d38318f963b5a55b3af04c247c035b",
+      "lines": [
+        "PASS G10_LAB_REPORT_USES_RAW_DERIVATION",
+        "PASS G10_MAPPING_BACKFILL_USES_PERSISTENT_REBIND",
+        "PASS G10_REBIND_PATH_IS_CANONICAL",
+        "PASS G10_REPORT_UI_AND_IPC_PROCESS_SCOPE_ARE_CONNECTED",
+        "PASS G10_PROJECTION_WRITES_HAVE_SINGLE_OWNER",
+        "[V69-G10] 5/5 passed",
+        "PASS G10_REPORT_VISIBLE_IN_CANONICAL_WITH_PROCESS_AND_RAW",
+        "PASS G10_SAME_VALUE_REPORTS_KEEP_BOTH_REAL_SOURCES",
+        "PASS G10_DIFFERENT_REPORT_VALUE_KEEPS_RAW_AND_CONFLICT",
+        "PASS G10_REDERIVE_REPORT_FROM_FROZEN_RAW_IS_IDENTICAL",
+        "PASS G10_INVALID_SCOPE_TIME_AND_NONFINITE_WRITE_NO_RECEIPT",
+        "PASS G10_LINEAGE_FAILURE_ROLLS_BACK_RECEIPT_RAW_AND_CANONICAL",
+        "PASS G10_IPC_VALIDATES_INPUT_CAPABILITY_AND_PROCESS_BEFORE_READ",
+        "PASS G10_AUTHORIZED_IPC_WRITES_CANONICAL",
+        "[V69-G10-PRODUCT] 8/8 passed",
+        "[V69-I3B-REBIND] 5/5 通过"
+      ]
+    },
+    {
+      "name": "outside-final-8",
+      "exit": 0,
+      "expected_exit": 0,
+      "log_sha256": "931fca1786adea954cb487146a63cb10256ac0c1add603f907f28f0f3d7e531c",
+      "lines": [
+        "PASS G10_REPORT_VISIBLE_IN_CANONICAL_WITH_PROCESS_AND_RAW",
+        "PASS G10_SAME_VALUE_REPORTS_KEEP_BOTH_REAL_SOURCES",
+        "PASS G10_DIFFERENT_REPORT_VALUE_KEEPS_RAW_AND_CONFLICT",
+        "PASS G10_REDERIVE_REPORT_FROM_FROZEN_RAW_IS_IDENTICAL",
+        "PASS G10_INVALID_SCOPE_TIME_AND_NONFINITE_WRITE_NO_RECEIPT",
+        "PASS G10_LINEAGE_FAILURE_ROLLS_BACK_RECEIPT_RAW_AND_CANONICAL",
+        "PASS G10_IPC_VALIDATES_INPUT_CAPABILITY_AND_PROCESS_BEFORE_READ",
+        "PASS G10_AUTHORIZED_IPC_WRITES_CANONICAL",
+        "[V69-G10-PRODUCT] 8/8 passed"
+      ]
+    },
+    {
+      "name": "npm-test-final",
+      "exit": 0,
+      "expected_exit": 0,
+      "log_sha256": "eeee56592c42f2b97c36436b801b4b486e82f43365932c0aee8e30e7231d475b",
+      "lines": [
+        "\u001b[1m  \u001b[32m通过: 1175\u001b[0m  \u001b[31m失败:   0\u001b[0m  \u001b[33m跳过:  37\u001b[0m  \u001b[1m共计: 1212\u001b[0m"
+      ]
+    },
+    {
+      "name": "mapping-upgraded",
+      "exit": 0,
+      "expected_exit": 0,
+      "log_sha256": "60df0818718bd0e4a046c709ad784a5eab6db6c3312405a7470bdcb7a6ed4b1f",
+      "lines": [
+        "  ✓ TC61-MAPREV-001 影响预览冻结 changed tags、受影响回执和 hash",
+        "  ✓ TC61-MAPREV-002 revision 审批/影响范围与业务发布同事务",
+        "  ✓ TC61-MAPREV-003 文件导入回执冻结 profile/template/revision/plan hash 与双重身份",
+        "  ✓ TC61-MAPREV-004 回执冻结幂等且不可覆盖",
+        "  ✓ TC61-MAPREV-005 旧手动回灌服务出口已撤除",
+        "  ✓ TC61-MAPREV-006 仓储不得保留投影直写入口",
+        "  ✓ TC61-MAPREV-007 发布不消费未映射原行、不静默写投影；重算由统一推导接管",
+        "  ✓ TC61-MAPREV-008 发布后原回执冻结版本和指纹不变、不造旧回灌事实",
+        "  ✓ TC61-MAPREV-009 冻结审计失败回滚，旧回灌无新增审计",
+        "  ✓ TC61-MAPREV-010 无登录态导入冻结记 null 用户，管理员写与操作者名底线不放松",
+        "V6.1 B8 mapping revision tests passed (10/10)."
+      ]
+    },
+    {
+      "name": "onboarding",
+      "exit": 0,
+      "expected_exit": 0,
+      "log_sha256": "572049e1785771316fa42d60745e183567829f1f585dc4060f41222059472f50",
+      "lines": [
+        "V6.1 P7 source onboarding checks passed"
+      ]
+    },
+    {
+      "name": "ipc-contract",
+      "exit": 0,
+      "expected_exit": 0,
+      "log_sha256": "24b58d9c480fc4bd6787eed22bf1478c14c93104695e7406e92c3e231fbe86ca",
+      "lines": [
+        "[ipc-contract] PASS"
+      ]
+    },
+    {
+      "name": "ipc-new",
+      "exit": 0,
+      "expected_exit": 0,
+      "log_sha256": "e2a7d53085b52afc0898bff31b63cce26bcc52b329facf404cd7d7bb3b7b34a6",
+      "lines": [
+        "✓ ipc-new-handler-gate 通过：760 个 channel（基线 591 个 + 新增 224 个均合规）"
+      ]
+    },
+    {
+      "name": "i18n-final",
+      "exit": 0,
+      "expected_exit": 0,
+      "log_sha256": "a5c6376d50e96eaa88b79952b2f85ca419bf05be2ffa0d17eb0dbd311621f373",
+      "lines": [
+        "✓ i18n 检查通过"
+      ]
+    },
+    {
+      "name": "inline",
+      "exit": 0,
+      "expected_exit": 0,
+      "log_sha256": "8ace1278062ffe5c12a258250dbf0ad3e6552e9699d4f61d3003723269915415",
+      "lines": [
+        "✓ inline-handler 通过：0 文件 / 共 0 处内联处理器 / 0 个内联 script 块，均未超基线（只降不升）"
+      ]
+    },
+    {
+      "name": "doc-links",
+      "exit": 0,
+      "expected_exit": 0,
+      "log_sha256": "c8264e0b93c3db4af775f2718bfabb7c5036c1aab72298654ac62ebbbb13e614",
+      "lines": [
+        "[doc-link-check] 通过：活跃范围零断链。"
+      ]
+    },
+    {
+      "name": "rollback-runner",
+      "exit": 0,
+      "expected_exit": 0,
+      "log_sha256": "f2354014fe7dfbb4a373ed9ad05fc7d9e4f1c6454ae26cd28944b50184bf9466",
+      "lines": [
+        "rollback-report exit=1 FAIL G10_REPORT_VISIBLE_IN_CANONICAL_WITH_PROCESS_AND_RAW",
+        "rollback-backfill exit=1 FAIL G10_MAPPING_BACKFILL_USES_PERSISTENT_REBIND",
+        "G10_ROLLBACKS_RESTORED"
+      ]
+    },
+    {
+      "name": "rollback-report",
+      "exit": 1,
+      "expected_exit": 1,
+      "log_sha256": "3db8b41a3ddce8554be5ec8c330c15f6ef0fa9b8a3f6802eca2aaf49fe730239",
+      "lines": [
+        "PASS G10_IPC_VALIDATES_INPUT_CAPABILITY_AND_PROCESS_BEFORE_READ",
+        "[V69-G10-PRODUCT] 1/8 passed",
+        "FAIL G10_REPORT_VISIBLE_IN_CANONICAL_WITH_PROCESS_AND_RAW: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+        "FAIL G10_SAME_VALUE_REPORTS_KEEP_BOTH_REAL_SOURCES: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
+        "FAIL G10_DIFFERENT_REPORT_VALUE_KEEPS_RAW_AND_CONFLICT: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+        "FAIL G10_REDERIVE_REPORT_FROM_FROZEN_RAW_IS_IDENTICAL: Error: 回执 #1 没有冻结的映射计划",
+        "FAIL G10_INVALID_SCOPE_TIME_AND_NONFINITE_WRITE_NO_RECEIPT: AssertionError [ERR_ASSERTION]: Missing expected exception.",
+        "FAIL G10_LINEAGE_FAILURE_ROLLS_BACK_RECEIPT_RAW_AND_CANONICAL: AssertionError [ERR_ASSERTION]: Missing expected exception.",
+        "FAIL G10_AUTHORIZED_IPC_WRITES_CANONICAL: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:"
+      ]
+    },
+    {
+      "name": "rollback-backfill",
+      "exit": 1,
+      "expected_exit": 1,
+      "log_sha256": "3ca17501c2cfd1266c08207058bc44f7fe20ab0eb0ab1b3d6ed94520cb71ecc7",
+      "lines": [
+        "PASS G10_LAB_REPORT_USES_RAW_DERIVATION",
+        "PASS G10_REBIND_PATH_IS_CANONICAL",
+        "PASS G10_REPORT_UI_AND_IPC_PROCESS_SCOPE_ARE_CONNECTED",
+        "[V69-G10] 3/5 passed",
+        "FAIL G10_MAPPING_BACKFILL_USES_PERSISTENT_REBIND G10_MAPPING_BACKFILL_USES_PERSISTENT_REBIND: obsolete selected-receipt direct-write API remains",
+        "FAIL G10_PROJECTION_WRITES_HAVE_SINGLE_OWNER 产品投影写入只能由统一摄入、清贡献和冲突裁决维护；种子单列"
+      ]
+    }
+  ],
+  "first_failed_main_regression": {
+    "exit": 1,
+    "passed": 1174,
+    "failed": 1,
+    "skipped": 37,
+    "total": 1212,
+    "failure": "SG2-8 第二次服务调用漏传新增必需工艺参数；夹具补齐后原断言保留并复绿"
+  },
+  "main_regression": {
+    "exit": 0,
+    "passed": 1175,
+    "failed": 0,
+    "skipped": 37,
+    "total": 1212
+  },
+  "counterexamples": {
+    "report": "回退报告服务到56b710d，G10_REPORT_VISIBLE_IN_CANONICAL_WITH_PROCESS_AND_RAW命名红，exit1",
+    "backfill": "回退旧回灌服务与仓储到56b710d，G10_MAPPING_BACKFILL_USES_PERSISTENT_REBIND命名红，exit1",
+    "restoration": "finally恢复原字节；专项5/5+8/8+I3b5/5均exit0，目录外无NODE_ENV探针8/8 exit0"
+  },
+  "source_sha256": {
+    "src/services/lab-report-service.ts": "90ff34a961e24e5cbcd72945e8f68c42fb6aee689547d2d7b22f8660425b5187",
+    "src/services/mapping-revision-service.ts": "2736b1d9d5dea997143e92c1a19a668421b259d6087a38bc020fe9eff455ee2f",
+    "src/repositories/mapping-revision-repository.ts": "ca5db264329d825fa0cb067a8e949a4846d2cfa8e4f6bc4a684b71756096252b",
+    "src/main/ipc/lab-report.ts": "7efc21507b7fe83b981512d7d7dfce1b50bab053f3e47074e14f3b40f0d44775",
+    "src/main/ipc/mapping-revision.ts": "a7ed5799519f3e187b68c1ded1c09cde894cf6d5eaefbffbfd4ca7cc364b691e",
+    "src/main/preload.ts": "87ee235aa39170665caa0823df45b9a7173b7e9a9d8bbe713637cff2be9d7255",
+    "src/renderer/pages/page-data-gateway.js": "5adeaa2e1d703dae4b3d500a4b1d4cd47591c5f1f595979e111210fc8e179bb1",
+    "src/renderer/pages/data-gateway/source-onboarding-studio.js": "498b294252665e9782c97a3ea0c1b82657cc2b465f1b0bae94660e97c4d280c9"
+  },
+  "not_verified": [
+    "统一npm run verify",
+    "统一npm run test:ui",
+    "G11修复与独立复核",
+    "I4/G8产品实现与规模门",
+    "安装、现场与发布"
+  ]
+}

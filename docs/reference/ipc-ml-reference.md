@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-10-16T09:02:08.638Z
-- 命名空间：88　preload 方法：596　handler：761　ML 端点：36
+- 生成时间：2026-10-16T14:01:42.425Z
+- 命名空间：88　preload 方法：595　handler：760　ML 端点：36
 
 ## 一、IPC 通道（window.api）
 
@@ -483,7 +483,7 @@
 | `labReport.listTemplates` | `labReport:listTemplates` | — | ipc_result |
 | `labReport.pickFile` | `labReport:pickFile` | — | ipc_result |
 | `labReport.upsertTemplate` | `labReport:upsertTemplate` | `params`, `token?` | ipc_result |
-| `labReport.writeToHistorian` | `labReport:writeToHistorian` | `filePath`, `templateId`, `dataContract`, `token?` | ipc_result |
+| `labReport.writeToHistorian` | `labReport:writeToHistorian` | `filePath`, `templateId`, `dataContract`, `processCode`, `token?` | ipc_result |
 | `labReport.writeToTask` | `labReport:writeToTask` | `taskId`, `filePath`, `templateId`, `dataContract`, `token?` | ipc_result |
 
 ### `license.*`
@@ -552,7 +552,6 @@
 
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
-| `mappingRevision.backfillSelectedReceipts` | `mappingRevision:backfillSelectedReceipts` | `input`, `capabilityToken` | ipc_result |
 | `mappingRevision.getSnapshot` | `mappingRevision:getSnapshot` | `input` | ipc_result |
 | `mappingRevision.listHistory` | `mappingRevision:listHistory` | `input` | ipc_result |
 | `mappingRevision.listReceiptsByScope` | `mappingRevision:listReceiptsByScope` | `scope`, `limit?` | ipc_result |

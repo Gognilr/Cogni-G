@@ -103,6 +103,7 @@ async function run({
 
       await t('SG2-7 化验落库：每个化验值一条血缘行，且带真实文件 SHA', () => {
         db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, data_type, field_category, unit) VALUES ('sg2_moisture', 'SG2 水分', 'number', 'quality', '%')").run();
+        db.prepare("UPDATE field_dictionary SET process_code='fcc' WHERE field_code='sg2_moisture'").run();
         const before = db.prepare("SELECT COUNT(*) n FROM data_lineage_records WHERE entity_type='historian_sample'").get().n;
         const realSha = crypto.createHash('sha256').update(fs.readFileSync(labCsv)).digest('hex');
         const res = labSvc.writeToHistorian(
@@ -111,7 +112,7 @@ async function run({
           '2026-03-01 08:00:00',
           undefined, undefined,
           { sourceSystem: 'lab_report', sourceRecord: 'SG2-RPT-1', sourceTimezone: 'Asia/Shanghai', qualityCode: 'good', unitsConfirmed: true },
-          '化验室张工',
+          '化验室张工', 'fcc',
         );
         assertEq(res.count, 1, '应写入 1 条化验值');
         assertEq(res.lineageRecorded, 1, '应产出 1 条逐值级血缘（不是聚合成 1 行批次级）');
@@ -132,13 +133,13 @@ async function run({
         let blocked = false, msg = '';
         try {
           labSvc.writeToHistorian(labCsv, [{ field_code: 'sg2_moisture', value: 0.35 }],
-            '2026-03-01 08:00:00', undefined, undefined, contract, '化验室张工');
+            '2026-03-01 08:00:00', undefined, undefined, contract, '化验室张工', 'fcc');
         } catch (e) { blocked = true; msg = e.message; }
         assert(blocked, '同文件同取值口径重复导入必须被拦');
         assert(/已于.*导入/.test(msg), `阻断消息应含已导入时间，实际：${msg}`);
         // ② 同文件 + 不同采样时刻 = 合法的多次取值 → 放行（这正是伪 SHA 当初存在的理由）
         const ok = labSvc.writeToHistorian(labCsv, [{ field_code: 'sg2_moisture', value: 0.41 }],
-          '2026-03-01 14:00:00', undefined, undefined, contract, '化验室张工');
+          '2026-03-01 14:00:00', undefined, undefined, contract, '化验室张工', 'fcc');
         assertEq(ok.count, 1, '同一化验报告为不同采样时刻取值必须放行');
         assertEq(ok.lineageRecorded, 1, '合法二次取值同样产出逐值级血缘');
       });

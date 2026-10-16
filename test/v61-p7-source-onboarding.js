@@ -56,14 +56,12 @@ assert(/映射内容尚未预览或已发生变化/.test(code), '未预览或预
 assert(/governance:\s*\{[\s\S]{0,240}change_summary:[\s\S]{0,120}approval_reason:[\s\S]{0,160}expected_impact_scope_sha256:\s*_pubPreview\.impact_scope_sha256/.test(code),
   '发布必须携带审批说明和刚完成预览的影响范围 hash');
 
-// 007：安全回灌必须来自用户逐行显式勾选，且不提供全选/默认选择路径。
-assert(/mappingRevision\.listReceiptsByScope\(/.test(code), '必须经真实回执列表检索可回灌对象');
-assert(/mappingRevision\.backfillSelectedReceipts\(/.test(code), '必须经真实安全回灌 IPC 写入');
-assert(/_bfToggleReceipt/.test(code) && /selected_receipt_ids:\s*unique/.test(code),
-  '回灌入参只能来自逐行显式勾选的回执集合');
-assert(/if \(!unique\.length\)/.test(code), '空选择必须拒绝回灌');
-assert(!/bfSelectAll|bfCheckAll|selectAllReceipts|checkAllReceipts/.test(code),
-  '禁止提供全选/默认全选回灌 action');
+// 007：旧手动直写回灌已退役；发布映射的持久作业接管补齐，追溯入口只读。
+assert(/mappingRevision\.listReceiptsByScope\(/.test(code), '仍须可追溯冻结回执');
+assert(!/mappingRevision\.backfillSelectedReceipts\(/.test(code + preload), '不得留下投影直写回灌出口');
+assert(/fieldMapping\.publishRevision\(/.test(code) && /rebind_job_id/.test(code), '发布映射后必须展示持久重算作业已安排');
+assert(/无需另行回灌/.test(code), '界面必须告知补齐已由作业接管');
+assert(!/gwAction\('src\.confirmBackfill'/.test(code), '不得留下已退役的执行按钮');
 
 // 008：版本不可变；回退必须读取旧快照，再走影响预览与审批发布新的 revision。
 assert(/基于已发布版本创建新版本/.test(code), '来源档案修订必须基于已发布版本创建新版本');

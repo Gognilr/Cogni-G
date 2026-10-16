@@ -9,6 +9,15 @@
  * 正文、表头、提示等留待阶段二逐页迁移。
  */
 window.__I18N_EN = {
+  "写入历史数据": "Save to historical data",
+  "发布映射版本后，系统会自动安排补齐与重算。可在回执列表查看进度，无需另行回灌。": "Publishing a mapping version automatically schedules completion and recalculation. Check progress in the receipt list; no separate backfill is needed.",
+  "回执追溯": "Receipt history",
+  "已写入历史数据，回执编号：": "Saved to historical data. Receipt number: ",
+  "映射版本已发布，共 {n} 条规则": "Mapping version published with {n} rules",
+  "本系统当前没有对应作用域的冻结导入回执。": "There are no frozen import receipts in this scope.",
+  "检索回执": "Find receipts",
+  "没有对应作用域的回执": "No receipts in this scope",
+  "补齐与重算已安排，可在回执列表查看进度": "Completion and recalculation scheduled. Check progress in the receipt list.",
   '打印/导出时间：': 'Printed / exported at: ',
   '导出人：': 'Exported by: ',
   '任务创建：': 'Task created: ',

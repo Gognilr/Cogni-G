@@ -1,16 +1,10 @@
-import crypto from 'crypto';
 import { z } from 'zod';
-import type { AutomaticMappingDecision, AutomaticMappingPlan } from '../shared/types/automatic-mapping';
+import type { AutomaticMappingPlan } from '../shared/types/automatic-mapping';
 import type {
   FrozenMappingReceipt,
   GovernedMappingSnapshotEntry,
   LegacyUnscopedMappingSnapshot,
-  MappingBackfillExceptionCounts,
-  MappingBackfillResult,
-  MappingExceptionConflictKind,
-  MappingExceptionType,
   MappingReceiptFreezeActor,
-  MappingRevisionActor,
   MappingRevisionAuditSink,
   MappingRevisionHistoryItem,
   MappingRevisionSnapshotView,
@@ -21,7 +15,6 @@ import {
   MappingRevisionRepositoryError,
   mappingSha256,
   normalizeMappingRawTag,
-  normalizeMappingUnit,
   stableMappingJson,
 } from '../repositories/mapping-revision-repository';
 
@@ -29,19 +22,13 @@ const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$/;
 const SHA256 = /^[0-9a-f]{64}$/i;
 const MAX_MAPPINGS = 5_000;
-const MAX_SELECTED_RECEIPTS = 500;
-
-const ActorSchema = z.object({
-  userId: z.number().int().positive(),
-  operatorName: z.string().trim().min(1).max(128),
-}).strict();
 
 /**
  * 导入冻结专用 actor（运行时校验，类型见 `MappingReceiptFreezeActor`）：`userId` 可为 null。
  *
  * 只有这一条路径允许无登录态 —— 服务层直连调用（脚本、回归、离线工具）没有 currentUser，
  * 而 v61 已把 `operator_user_id` 放开为可空、身份底线交给 NOT NULL 的 `operator_name`。
- * 影响预览、规则发布、安全回灌等管理员写操作**继续使用严格的 ActorSchema**，
+ * 规则发布仍由 SourceProfileService 校验具名管理员身份，
  * 不得因为这里放开就一并放松。
  */
 const FreezeActorSchema = z.object({
@@ -107,22 +94,6 @@ export const LegacyUnscopedMappingSnapshotSchema = z.object({
     blocked: z.number().int().nonnegative(),
   }).strict(),
 }).strict();
-
-export const BackfillSelectedReceiptsSchema = z.object({
-  idempotency_key: z.string().trim().regex(IDEMPOTENCY_KEY),
-  profile_id: z.string().uuid(),
-  profile_version: z.number().int().positive(),
-  mapping_revision: z.number().int().positive(),
-  selected_receipt_ids: z.array(z.number().int().positive()).min(1).max(MAX_SELECTED_RECEIPTS),
-}).strict().superRefine((value, ctx) => {
-  if (new Set(value.selected_receipt_ids).size !== value.selected_receipt_ids.length) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['selected_receipt_ids'],
-      message: '明确选择的文件导入回执不能重复',
-    });
-  }
-});
 
 export const ListMappingRevisionHistorySchema = z.object({
   profile_id: z.string().uuid(),
@@ -287,22 +258,6 @@ export function validateAutomaticMappingPlan(raw: unknown): AutomaticMappingPlan
   return plan;
 }
 
-function exceptionCounts(): MappingBackfillExceptionCounts {
-  return {
-    total: 0,
-    by_type: {
-      UNMAPPED_TAG: 0,
-      AMBIGUOUS_MATCH: 0,
-      UNIT_CONFLICT: 0,
-      PROCESS_CONFLICT: 0,
-      UNBOUND_FIELD: 0,
-      TEMPLATE_DRIFT: 0,
-      DUPLICATE_CONFLICT: 0,
-    },
-    by_conflict_kind: {},
-  };
-}
-
 export class MappingRevisionService {
   constructor(
     private readonly repository: MappingRevisionRepository,
@@ -398,7 +353,7 @@ export class MappingRevisionService {
   }
 
   // 冻结是唯一允许无登录态的路径，故用放开后的 MappingReceiptFreezeActor；
-  // 影响预览 / 规则发布 / 安全回灌继续要求严格的 MappingRevisionActor。
+  // 规则发布的管理员身份由 SourceProfileService 单独校验。
   freezeImportReceipt(raw: unknown, rawActor: MappingReceiptFreezeActor): FrozenMappingReceipt {
     this.repository.assertSchema();
     // 不走通用 parseInput<T>：mapping_scope 带 .default()，Output≠Input，
@@ -631,335 +586,4 @@ export class MappingRevisionService {
       .map(row => this.repository.frozenReceiptView(row, false));
   }
 
-  backfillSelectedReceipts(raw: unknown, rawActor: MappingRevisionActor): MappingBackfillResult {
-    this.repository.assertSchema();
-    const input = parseInput(BackfillSelectedReceiptsSchema, raw);
-    const actor = parseInput(ActorSchema, rawActor);
-    const selectedReceiptIds = [...input.selected_receipt_ids].sort((a, b) => a - b);
-    const requestHash = mappingSha256({
-      operation: 'BACKFILL_SELECTED_RECEIPTS',
-      profile_id: input.profile_id,
-      profile_version: input.profile_version,
-      mapping_revision: input.mapping_revision,
-      selected_receipt_ids: selectedReceiptIds,
-    });
-    const replay = this.repository.findBackfillByIdempotency(input.idempotency_key);
-    if (replay) {
-      if (replay.request_sha256 !== requestHash || replay.actor_user_id !== actor.userId) {
-        throw new MappingRevisionServiceError(
-          'MAPREV_IDEMPOTENCY_CONFLICT',
-          '同一 idempotency_key 已用于其他映射回灌请求',
-        );
-      }
-      return { ...this.repository.parseBackfillResult(replay.result_json), idempotent: true };
-    }
-
-    return this.repository.transaction(() => {
-      const profile = this.repository.getProfile(input.profile_id, input.profile_version);
-      if (!profile) {
-        throw new MappingRevisionServiceError(
-          'MAPREV_PROFILE_NOT_FOUND',
-          `来源档案不存在：${input.profile_id}@${input.profile_version}`,
-        );
-      }
-      const revision = this.repository.getRevision(
-        input.profile_id,
-        input.profile_version,
-        input.mapping_revision,
-      );
-      if (!revision || revision.status !== 'approved') {
-        throw new MappingRevisionServiceError('MAPREV_REVISION_NOT_APPROVED', '目标映射 revision 不存在或未审批');
-      }
-      if (!this.repository.getGovernance(input.profile_id, input.profile_version, input.mapping_revision)) {
-        throw new MappingRevisionServiceError('MAPREV_GOVERNANCE_REQUIRED', '目标映射 revision 缺少治理事实');
-      }
-      const receiptRows = this.repository.getFrozenReceipts(selectedReceiptIds);
-      if (receiptRows.length !== selectedReceiptIds.length) {
-        const found = new Set(receiptRows.map(receipt => receipt.batch_id));
-        const missing = selectedReceiptIds.filter(batchId => !found.has(batchId));
-        throw new MappingRevisionServiceError(
-          'MAPREV_RECEIPT_NOT_FROZEN',
-          `以下文件导入回执尚未冻结映射计划：${missing.join(', ')}`,
-        );
-      }
-      const receiptPlans = new Map<number, AutomaticMappingPlan>();
-      for (const receipt of receiptRows) {
-        // v60：LEGACY_UNSCOPED 回执没有 profile 三元组（皆为 NULL），必然命中下面的
-        // 不等式判断——这里显式判 mapping_scope 只是让 TS 也能确认窄化到 SCOPED，
-        // 不改变运行期语义（原本 profile_id 不等式已能拦下 legacy 回执）。
-        if (receipt.mapping_scope !== 'SCOPED'
-          || receipt.profile_id !== input.profile_id || receipt.profile_version !== input.profile_version) {
-          throw new MappingRevisionServiceError(
-            'MAPREV_RECEIPT_SCOPE_CONFLICT',
-            `文件导入回执 #${receipt.batch_id} 不属于目标来源档案版本（或为无作用域回执，无法参与安全回灌）`,
-          );
-        }
-        const view = this.repository.frozenReceiptView(receipt, false);
-        receiptPlans.set(receipt.batch_id, view.mapping_plan as AutomaticMappingPlan);
-      }
-
-      const mappings = this.repository.readMappings(
-        input.profile_id,
-        input.profile_version,
-        input.mapping_revision,
-      );
-      if (mappingSha256({
-        profile_id: input.profile_id,
-        profile_version: input.profile_version,
-        process_code: profile.process_code,
-        mappings: mappings.map(mapping => ({
-          raw_tag: mapping.raw_tag,
-          raw_tag_normalized: mapping.raw_tag_normalized,
-          field_code: mapping.field_code,
-          scale_factor: mapping.scale_factor,
-          offset_value: mapping.offset_value,
-          source_unit: mapping.source_unit,
-          target_unit: mapping.target_unit,
-          legacy_mapping_id: mapping.legacy_mapping_id,
-        })),
-      }) !== revision.snapshot_sha256) {
-        throw new MappingRevisionServiceError('MAPREV_SNAPSHOT_CORRUPT', '目标映射 revision 快照 hash 校验失败');
-      }
-      const mappingByTag = new Map(mappings.map(mapping => [mapping.raw_tag_normalized, mapping]));
-      const rows = this.repository.readUnmappedRows(selectedReceiptIds);
-      const operationId = crypto.randomUUID();
-      const completedAt = nowIso();
-      const exceptions = exceptionCounts();
-      let matchedRows = 0;
-      let insertedRows = 0;
-
-      const recordException = (
-        row: (typeof rows)[number],
-        exceptionType: MappingExceptionType,
-        conflictKind: MappingExceptionConflictKind,
-        detail: {
-          field_code?: string | null;
-          existing_sample_id?: number | null;
-          existing_value?: number | null;
-          source_unit?: string | null;
-          target_unit?: string | null;
-          evidence: Record<string, unknown>;
-        },
-      ): void => {
-        const evidence = {
-          import_batch_id: row.batch_id,
-          unmapped_row_id: row.id,
-          raw_tag: row.tag_name,
-          sampled_at: row.sampled_at,
-          candidate_value: row.value,
-          mapping_revision: input.mapping_revision,
-          conflict_kind: conflictKind,
-          ...detail.evidence,
-        };
-        this.repository.insertException({
-          exception_id: crypto.randomUUID(),
-          operation_id: operationId,
-          import_batch_id: row.batch_id,
-          unmapped_row_id: row.id,
-          exception_type: exceptionType,
-          conflict_kind: conflictKind,
-          raw_tag: row.tag_name,
-          raw_tag_normalized: normalizeMappingRawTag(row.tag_name),
-          field_code: detail.field_code ?? null,
-          sampled_at: row.sampled_at,
-          candidate_value: row.value,
-          existing_sample_id: detail.existing_sample_id ?? null,
-          existing_value: detail.existing_value ?? null,
-          source_unit: detail.source_unit ?? null,
-          target_unit: detail.target_unit ?? null,
-          evidence,
-          evidence_sha256: mappingSha256(evidence),
-          created_by_user_id: actor.userId,
-          created_by_name: actor.operatorName,
-          created_at: completedAt,
-        });
-        exceptions.total++;
-        exceptions.by_type[exceptionType]++;
-        exceptions.by_conflict_kind[conflictKind] =
-          (exceptions.by_conflict_kind[conflictKind] ?? 0) + 1;
-      };
-
-      for (const row of rows) {
-        const normalizedTag = normalizeMappingRawTag(row.tag_name);
-        const mapping = mappingByTag.get(normalizedTag);
-        if (!mapping) {
-          recordException(row, 'UNMAPPED_TAG', 'NO_APPROVED_MAPPING', {
-            evidence: { reason: '目标 revision 不含该来源位号的已审批精确映射' },
-          });
-          continue;
-        }
-        matchedRows++;
-        const plan = receiptPlans.get(row.batch_id) as AutomaticMappingPlan;
-        const sourceDecisions = plan.decisions.filter(
-          decision => normalizeMappingRawTag(decision.raw_tag) === normalizedTag,
-        );
-        if (sourceDecisions.length > 1) {
-          recordException(row, 'AMBIGUOUS_MATCH', 'AMBIGUOUS_PLAN_DECISION', {
-            field_code: mapping.field_code,
-            source_unit: mapping.source_unit,
-            target_unit: mapping.target_unit,
-            evidence: { decision_count: sourceDecisions.length },
-          });
-          continue;
-        }
-        const sourceDecision: AutomaticMappingDecision | undefined = sourceDecisions[0];
-        if (mapping.source_unit) {
-          if (!sourceDecision?.source_unit) {
-            recordException(row, 'UNIT_CONFLICT', 'SOURCE_UNIT_MISSING', {
-              field_code: mapping.field_code,
-              source_unit: null,
-              target_unit: mapping.target_unit,
-              evidence: { expected_source_unit: mapping.source_unit },
-            });
-            continue;
-          }
-          if (normalizeMappingUnit(sourceDecision.source_unit) !== normalizeMappingUnit(mapping.source_unit)) {
-            recordException(row, 'UNIT_CONFLICT', 'SOURCE_UNIT_MISMATCH', {
-              field_code: mapping.field_code,
-              source_unit: sourceDecision.source_unit,
-              target_unit: mapping.target_unit,
-              evidence: { expected_source_unit: mapping.source_unit },
-            });
-            continue;
-          }
-        }
-        const field = this.repository.readTargetField(mapping.field_code, profile.process_code);
-        if (!field) {
-          recordException(row, 'UNMAPPED_TAG', 'TARGET_FIELD_NOT_FOUND', {
-            field_code: mapping.field_code,
-            source_unit: sourceDecision?.source_unit ?? null,
-            target_unit: mapping.target_unit,
-            evidence: { reason: '目标字段已不存在' },
-          });
-          continue;
-        }
-        if (field.process_code !== null && field.process_code !== profile.process_code) {
-          recordException(row, 'PROCESS_CONFLICT', 'TARGET_FIELD_PROCESS_CONFLICT', {
-            field_code: mapping.field_code,
-            source_unit: sourceDecision?.source_unit ?? null,
-            target_unit: mapping.target_unit,
-            evidence: { target_process_code: field.process_code, expected_process_code: profile.process_code },
-          });
-          continue;
-        }
-        if (field.bound_to_process !== 1) {
-          recordException(row, 'UNBOUND_FIELD', 'TARGET_FIELD_UNBOUND', {
-            field_code: mapping.field_code,
-            source_unit: sourceDecision?.source_unit ?? null,
-            target_unit: mapping.target_unit,
-            evidence: { process_code: profile.process_code },
-          });
-          continue;
-        }
-        if (mapping.target_unit && field.unit
-          && normalizeMappingUnit(mapping.target_unit) !== normalizeMappingUnit(field.unit)) {
-          recordException(row, 'UNIT_CONFLICT', 'TARGET_UNIT_MISMATCH', {
-            field_code: mapping.field_code,
-            source_unit: sourceDecision?.source_unit ?? null,
-            target_unit: mapping.target_unit,
-            evidence: { field_unit: field.unit },
-          });
-          continue;
-        }
-        const convertedValue = row.value * mapping.scale_factor + mapping.offset_value;
-        if (!Number.isFinite(convertedValue)) {
-          recordException(row, 'UNIT_CONFLICT', 'NON_FINITE_CONVERSION', {
-            field_code: mapping.field_code,
-            source_unit: sourceDecision?.source_unit ?? null,
-            target_unit: mapping.target_unit,
-            evidence: { scale_factor: mapping.scale_factor, offset_value: mapping.offset_value },
-          });
-          continue;
-        }
-        const existing = this.repository.findSample(mapping.field_code, row.sampled_at);
-        if (existing) {
-          const sameValue = Object.is(existing.value, convertedValue) || existing.value === convertedValue;
-          recordException(
-            row,
-            'DUPLICATE_CONFLICT',
-            sameValue ? 'DUPLICATE_SAME_VALUE' : 'DUPLICATE_DIFFERENT_VALUE',
-            {
-              field_code: mapping.field_code,
-              existing_sample_id: existing.id,
-              existing_value: existing.value,
-              source_unit: sourceDecision?.source_unit ?? null,
-              target_unit: mapping.target_unit,
-              evidence: {
-                existing_batch_id: existing.batch_id,
-                converted_value: convertedValue,
-                values_equal: sameValue,
-              },
-            },
-          );
-          continue;
-        }
-        this.repository.insertSample({
-          batch_id: row.batch_id,
-          field_code: mapping.field_code,
-          sampled_at: row.sampled_at,
-          value: convertedValue,
-        });
-        this.repository.deleteUnmappedRow(row.id);
-        insertedRows++;
-      }
-
-      const remainingRows = this.repository.countUnmappedRows(selectedReceiptIds);
-      const resultBody = {
-        operation_id: operationId,
-        profile_id: input.profile_id,
-        profile_version: input.profile_version,
-        mapping_revision: input.mapping_revision,
-        mapping_snapshot_sha256: revision.snapshot_sha256,
-        selected_receipt_ids: selectedReceiptIds,
-        rows_examined: rows.length,
-        matched_rows: matchedRows,
-        inserted_rows: insertedRows,
-        remaining_rows: remainingRows,
-        exceptions,
-        completed_at: completedAt,
-      };
-      const resultSha = mappingSha256(resultBody);
-      const result: MappingBackfillResult = {
-        ...resultBody,
-        result_sha256: resultSha,
-        idempotent: false,
-      };
-      this.repository.insertBackfillOperation({
-        operation_id: operationId,
-        idempotency_key: input.idempotency_key,
-        request_sha256: requestHash,
-        profile_id: input.profile_id,
-        profile_version: input.profile_version,
-        mapping_revision: input.mapping_revision,
-        mapping_snapshot_sha256: revision.snapshot_sha256,
-        selected_receipt_ids: selectedReceiptIds,
-        selected_receipts_sha256: mappingSha256(selectedReceiptIds),
-        actor_user_id: actor.userId,
-        actor_name: actor.operatorName,
-        result,
-        result_sha256: resultSha,
-        completed_at: completedAt,
-      });
-      this.auditSink.write({
-        actionCode: 'MAPPING_BACKFILL_COMPLETED',
-        targetType: 'mapping_backfill_operation',
-        targetId: operationId,
-        actor,
-        detail: {
-          profile_id: input.profile_id,
-          profile_version: input.profile_version,
-          mapping_revision: input.mapping_revision,
-          mapping_snapshot_sha256: revision.snapshot_sha256,
-          selected_receipt_ids: selectedReceiptIds,
-          rows_examined: rows.length,
-          matched_rows: matchedRows,
-          inserted_rows: insertedRows,
-          remaining_rows: remainingRows,
-          exceptions,
-          result_sha256: resultSha,
-        },
-      });
-      return result;
-    });
-  }
 }

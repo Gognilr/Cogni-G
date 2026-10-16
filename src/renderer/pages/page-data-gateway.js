@@ -3011,6 +3011,10 @@ function _labShowApplyPreviewModal(filePath, templateId, applied) {
   var tpl = _labTemplates.find(function(t) { return t.template_id === templateId; });
   var footerHtml =
     '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + t('取消') + '</button>';
+  if (applied.fieldValues.length) {
+    footerHtml += '<button class="gw-btn" ' + gwAction('dg.labDoWriteTaskModal', filePath, templateId) + '>' + t('写入任务') + '</button>' +
+      '<button class="gw-btn primary" ' + gwAction('dg.labDoWriteHistorian', filePath, templateId) + '>' + t('写入历史数据') + '</button>';
+  }
 
   showModal(t('化验报告解析预览'), bodyHtml, footerHtml);
 }
@@ -3018,14 +3022,15 @@ function _labShowApplyPreviewModal(filePath, templateId, applied) {
 var _labPendingDataContract = null;
 
 window._labDoWriteHistorian = async function(filePath, templateId) {
+  if (!_dgProcess) { showToast(t('请先选择工艺范围'), 'error'); return; }
   var token = await _dgRequestToken();
   if (!token) return;
   var contract = _labDataContract(filePath, null);
   if (!contract) return;
   closeModal();
-  var r = await window.api.labReport.writeToHistorian(filePath, templateId, contract, token);
+  var r = await window.api.labReport.writeToHistorian(filePath, templateId, contract, _dgProcess, token);
   if (r.ok) {
-    showToast(window.t('已写入历史库，batch_id=') + r.data.batchId + window.t('，共 ') + r.data.count + window.t(' 条'), 'success');
+    showToast(window.t('已写入历史数据，回执编号：') + r.data.batchId + window.t('，共 ') + r.data.count + window.t(' 条'), 'success');
     _labLoadImportHistory(templateId);  // 刷新该模板的导入历史
   } else {
     showToast(gwApiErr(r, window.t('写入历史库失败')), 'error');

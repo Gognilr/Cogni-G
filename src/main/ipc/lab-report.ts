@@ -6,6 +6,9 @@
  *       读操作（list/parse/applyPreview）免 token。
  */
 import { ipcMain, dialog } from 'electron';
+import { z } from 'zod';
+import { parseIpcInput } from '../ipc-policy';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
 import type { IpcContext } from '../ipc-context';
 import { labReportService } from '../../services/lab-report-service';
 import type { LabFieldMapping, LabAnchorConfig } from '../../services/lab-report-service';
@@ -160,18 +163,16 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('labReport:writeToHistorian', async (_event, params: {
-    file_path: string;
-    template_id: number;
-    data_contract?: IndustrialDataContractInput;
-    capabilityToken?: string;
-  }) => {
+  ipcMain.handle('labReport:writeToHistorian', async (_event, raw: unknown) => {
+    const parsedInput = parseIpcInput(z.object({ file_path: z.string().trim().min(1).max(4096),
+      template_id: z.number().int().positive(), process_code: z.string().trim().min(1).max(128),
+      data_contract: z.unknown().optional(), capabilityToken: z.string().optional() }).strict(), raw);
+    if (!parsedInput.ok) return parsedInput.result;
+    const params = parsedInput.data;
     const guard = requireImportToken(params.capabilityToken);
     if (guard) return guard;
-    if (!params.file_path || !params.template_id) {
-      return ipcErr('INVALID_PARAM', 'file_path / template_id 不能为空');
-    }
     try {
+      productionBatchAccessService.assertProcessScope(ctx.currentUser(), params.process_code);
       const tpl = labReportService.getTemplate(params.template_id);
       if (!tpl) return ipcErr('NOT_FOUND', `模板 ${params.template_id} 不存在`);
       const mapping: LabFieldMapping[] = JSON.parse(tpl.mapping_json);
@@ -180,7 +181,7 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
       const applied = labReportService.applyMapping(parsed.cells, mapping, anchor);
       // G1：导入人写进回执（服务端权威，勿信渲染进程传入）
       const importer = ctx.currentUser().display_name || ctx.currentUser().username;
-      const result = labReportService.writeToHistorian(params.file_path, applied.fieldValues, applied.sampledAt, tpl.template_id, tpl.template_name, params.data_contract, importer);
+      const result = labReportService.writeToHistorian(params.file_path, applied.fieldValues, applied.sampledAt, tpl.template_id, tpl.template_name, params.data_contract as IndustrialDataContractInput, importer, params.process_code);
       auditRepository.writeAuditLog({
         action_code: 'LAB_REPORT_WRITE_HISTORIAN', action_target_type: 'historian_batch', action_target_id: result.batchId,
         operator_name: ctx.currentUser().display_name || ctx.currentUser().username,

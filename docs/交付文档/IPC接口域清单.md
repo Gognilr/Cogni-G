@@ -3,15 +3,15 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码自动生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 本文档只读分析产出，不改任何 `src/` 业务代码、不删任何接口、不表示"可删除"结论——分类评审是独立的下一步任务。
 
-- 生成时间：2026-10-16T09:02:08.638Z
-- 活口径基线（与 `npm run ipc:contract` 一致）：renderer 596 methods / 959 calls；preload 596；handlers 761；backend-only exceptions 168；exposed without renderer 0
+- 生成时间：2026-10-16T14:01:42.425Z
+- 活口径基线（与 `npm run ipc:contract` 一致）：renderer 595 methods / 958 calls；preload 595；handlers 760；backend-only exceptions 168；exposed without renderer 0
 
 ## 〇、对账：域清单行数 vs. 602 个 handler
 
 域清单以 `preload 暴露的 channel ∪ handler 注册的 channel` 为行的并集，逐行标注返回轨/schema/token。
 
-- 域清单总行数：**761**
-- 其中能匹配到 handler 的行数：**761**（应等于 handler 总数 602：实测 761）
+- 域清单总行数：**760**
+- 其中能匹配到 handler 的行数：**760**（应等于 handler 总数 602：实测 760）
 - 无法匹配到 handler 的行数：**0**（正常应为 0——若非 0，说明该 channel 只有 preload 暴露但没有注册 handler，这是 `ipc:contract` 的 `PRELOAD_WITHOUT_HANDLER` 错误项，理论上已被门禁挡住，不应出现在绿色基线里）
 - 差额来源说明：域清单行数按 **channel** 去重（1 channel = 1 行），而不是按 preload **method** 计（因为存在 4 个 channel-alias 例外——report:exportPdf、report:exportDoc、graph:listAll——两个 method 共享同一个 handler，method 数会比 channel 数多；handler 数与 channel 数天然一一对应，故对账以 handler 数 602 为准）。
 
@@ -19,10 +19,10 @@
 
 | 维度 | 数量 | 占比（/handlers=602）|
 |---|---|---|
-| 返回轨 = `ipc_result`（新轨，走 ipcOk/ipcErr/executePolicy） | 577 | 75.8% |
+| 返回轨 = `ipc_result`（新轨，走 ipcOk/ipcErr/executePolicy） | 576 | 75.8% |
 | 返回轨 = `raw_or_unknown`（旧轨，裸返回/未识别） | 184 | 24.2% |
 | 返回轨 = `no_handler`（preload 暴露但无对应 handler，见下方对账） | 0 | — |
-| 有 schema（handler 体内调用 `parseIpcInput(`） | 234 | 30.7% |
+| 有 schema（handler 体内调用 `parseIpcInput(`） | 234 | 30.8% |
 | 判定需要 Capability Token | 72 | 9.5% |
 
 > **schema 判定方法论**：handler 回调体内直接调用 `parseIpcInput(` 记为有 schema；或 handler 使用 `executePolicy(...)` 包装（`src/main/ipc-policy.ts` 内 `executePolicy` 总是先调用 `parseIpcInput` 校验入参，只是该字面量不出现在调用方文本里）也记为有 schema。除此之外的直接 `zod`/`.safeParse(` 用法未纳入统计（当前仅 2 个非 executePolicy 文件直接使用 zod，占比极小）。
@@ -251,10 +251,10 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `dataQuality:admission` | `dataQuality.admission` | src/renderer/pages/page-data-gateway.js:3165 | ipc_result | ✓ | — | — |
-| `dataQuality:approveTraining` | `dataQuality.approveTraining` | src/renderer/pages/page-data-gateway.js:3421 | ipc_result | ✓ | ✓ | consume(training.admission.approve) |
-| `dataQuality:candidates` | `dataQuality.candidates` | src/renderer/pages/page-data-gateway.js:3159 | ipc_result | ✓ | — | — |
-| `dataQuality:dashboard` | `dataQuality.dashboard` | src/renderer/pages/page-data-gateway.js:686<br>src/renderer/pages/page-data-gateway.js:3155 | ipc_result | ✓ | — | — |
+| `dataQuality:admission` | `dataQuality.admission` | src/renderer/pages/page-data-gateway.js:3170 | ipc_result | ✓ | — | — |
+| `dataQuality:approveTraining` | `dataQuality.approveTraining` | src/renderer/pages/page-data-gateway.js:3426 | ipc_result | ✓ | ✓ | consume(training.admission.approve) |
+| `dataQuality:candidates` | `dataQuality.candidates` | src/renderer/pages/page-data-gateway.js:3164 | ipc_result | ✓ | — | — |
+| `dataQuality:dashboard` | `dataQuality.dashboard` | src/renderer/pages/page-data-gateway.js:686<br>src/renderer/pages/page-data-gateway.js:3160 | ipc_result | ✓ | — | — |
 | `dataQuality:listEvents` | `dataQuality.listEvents` | src/renderer/pages/data-gateway/quality-exceptions-drawer.js:37<br>src/renderer/pages/page-dashboard.js:561 | ipc_result | ✓ | — | — |
 | `dataQuality:resolveEvents` | `dataQuality.resolveEvents` | src/renderer/pages/data-gateway/quality-exceptions-drawer.js:136 | ipc_result | ✓ | ✓ | consume(data.quality.event.resolve) |
 
@@ -417,7 +417,7 @@
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `fieldMapping:publishRevision` | `fieldMapping.publishRevision` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1321 | ipc_result | ✓ | — | — |
+| `fieldMapping:publishRevision` | `fieldMapping.publishRevision` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1318 | ipc_result | ✓ | — | — |
 | `fieldMapping:resolveExact` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | ✓ | — | — |
 
 ### `finetune`（2 条）
@@ -583,8 +583,8 @@
 | `labReport:parseFile` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `labReport:pickFile` | `labReport.pickFile` | src/renderer/pages/page-data-gateway.js:2940 | ipc_result | — | — | — |
 | `labReport:upsertTemplate` | `labReport.upsertTemplate` | src/renderer/pages/page-data-gateway.js:2906 | ipc_result | — | — | — |
-| `labReport:writeToHistorian` | `labReport.writeToHistorian` | src/renderer/pages/page-data-gateway.js:3026 | ipc_result | — | — | — |
-| `labReport:writeToTask` | `labReport.writeToTask` | src/renderer/pages/page-data-gateway.js:3071 | ipc_result | — | — | — |
+| `labReport:writeToHistorian` | `labReport.writeToHistorian` | src/renderer/pages/page-data-gateway.js:3031 | ipc_result | ✓ | — | — |
+| `labReport:writeToTask` | `labReport.writeToTask` | src/renderer/pages/page-data-gateway.js:3076 | ipc_result | — | — | — |
 
 ### `license`（4 条）
 
@@ -663,15 +663,14 @@
 | `mappingException:proposeRule` | `mappingException.proposeRule` | src/renderer/pages/data-gateway/pipeline-exception-drawer.js:343<br>src/renderer/pages/page-data-gateway.js:569 | ipc_result | ✓ | — | — |
 | `mappingException:submit` | `mappingException.submit` | src/renderer/pages/data-gateway/pipeline-exception-drawer.js:457 | ipc_result | ✓ | — | — |
 
-### `mappingRevision`（5 条）
+### `mappingRevision`（4 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `mappingRevision:backfillSelectedReceipts` | `mappingRevision.backfillSelectedReceipts` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1524 | ipc_result | ✓ | — | — |
-| `mappingRevision:getSnapshot` | `mappingRevision.getSnapshot` | src/renderer/pages/data-gateway/source-onboarding-studio.js:926<br>src/renderer/pages/data-gateway/source-onboarding-studio.js:1235 | ipc_result | ✓ | — | — |
-| `mappingRevision:listHistory` | `mappingRevision.listHistory` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1167 | ipc_result | ✓ | — | — |
-| `mappingRevision:listReceiptsByScope` | `mappingRevision.listReceiptsByScope` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1493 | ipc_result | ✓ | — | — |
-| `mappingRevision:previewImpact` | `mappingRevision.previewImpact` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1277 | ipc_result | ✓ | — | — |
+| `mappingRevision:getSnapshot` | `mappingRevision.getSnapshot` | src/renderer/pages/data-gateway/source-onboarding-studio.js:923<br>src/renderer/pages/data-gateway/source-onboarding-studio.js:1232 | ipc_result | ✓ | — | — |
+| `mappingRevision:listHistory` | `mappingRevision.listHistory` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1164 | ipc_result | ✓ | — | — |
+| `mappingRevision:listReceiptsByScope` | `mappingRevision.listReceiptsByScope` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1407 | ipc_result | ✓ | — | — |
+| `mappingRevision:previewImpact` | `mappingRevision.previewImpact` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1274 | ipc_result | ✓ | — | — |
 
 ### `measurement`（6 条）
 
@@ -1182,17 +1181,17 @@
 | `sourceProfile:bindHeaderFingerprint` | `sourceProfile.bindHeaderFingerprint` | src/renderer/pages/data-gateway/operator-import-panel.js:1607 | ipc_result | ✓ | — | — |
 | `sourceProfile:changeColumnMapping` | `sourceProfile.changeColumnMapping` | src/renderer/pages/data-gateway/binding-correction-panel.js:110 | ipc_result | ✓ | ✓ | consume(historian.import) |
 | `sourceProfile:confirmOperatorMappings` | `sourceProfile.confirmOperatorMappings` | src/renderer/pages/data-gateway/operator-import-panel.js:1466 | ipc_result | ✓ | ✓ | consume(historian.import) |
-| `sourceProfile:disable` | `sourceProfile.disable` | src/renderer/pages/data-gateway/source-onboarding-studio.js:605 | ipc_result | ✓ | — | — |
+| `sourceProfile:disable` | `sourceProfile.disable` | src/renderer/pages/data-gateway/source-onboarding-studio.js:602 | ipc_result | ✓ | — | — |
 | `sourceProfile:list` | `sourceProfile.list` | src/renderer/pages/data-gateway/source-onboarding-studio.js:148 | ipc_result | ✓ | — | — |
 | `sourceProfile:listLegacyExactMappings` | `sourceProfile.listLegacyExactMappings` | src/renderer/pages/data-gateway/source-onboarding-studio.js:157 | ipc_result | ✓ | — | — |
-| `sourceProfile:listMappingRevocations` | `sourceProfile.listMappingRevocations` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1168 | ipc_result | ✓ | — | — |
-| `sourceProfile:publish` | `sourceProfile.publish` | src/renderer/pages/data-gateway/source-onboarding-studio.js:587 | ipc_result | ✓ | — | — |
+| `sourceProfile:listMappingRevocations` | `sourceProfile.listMappingRevocations` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1165 | ipc_result | ✓ | — | — |
+| `sourceProfile:publish` | `sourceProfile.publish` | src/renderer/pages/data-gateway/source-onboarding-studio.js:584 | ipc_result | ✓ | — | — |
 | `sourceProfile:rebindJob` | `sourceProfile.rebindJob` | src/renderer/pages/data-gateway/binding-correction-panel.js:82 | ipc_result | ✓ | — | — |
 | `sourceProfile:receiptColumnCandidates` | `sourceProfile.receiptColumnCandidates` | src/renderer/pages/data-gateway/binding-correction-panel.js:73 | ipc_result | ✓ | — | — |
 | `sourceProfile:receiptColumnMappings` | `sourceProfile.receiptColumnMappings` | src/renderer/pages/data-gateway/binding-correction-panel.js:62<br>src/renderer/pages/data-gateway/binding-correction-panel.js:90 | ipc_result | ✓ | — | — |
 | `sourceProfile:retryRebindJob` | `sourceProfile.retryRebindJob` | src/renderer/pages/data-gateway/binding-correction-panel.js:130 | ipc_result | ✓ | ✓ | consume(historian.import) |
-| `sourceProfile:revokeMappingRevision` | `sourceProfile.revokeMappingRevision` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1209 | ipc_result | ✓ | — | — |
-| `sourceProfile:saveDraft` | `sourceProfile.saveDraft` | src/renderer/pages/data-gateway/source-onboarding-studio.js:564 | ipc_result | ✓ | — | — |
+| `sourceProfile:revokeMappingRevision` | `sourceProfile.revokeMappingRevision` | src/renderer/pages/data-gateway/source-onboarding-studio.js:1206 | ipc_result | ✓ | — | — |
+| `sourceProfile:saveDraft` | `sourceProfile.saveDraft` | src/renderer/pages/data-gateway/source-onboarding-studio.js:561 | ipc_result | ✓ | — | — |
 
 ### `tagList`（3 条）
 

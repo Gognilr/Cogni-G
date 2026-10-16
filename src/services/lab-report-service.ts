@@ -22,6 +22,11 @@ import { validateIndustrialDataContract, type IndustrialDataContract, type Indus
 import { normalizeSourceDeclaration, writeImportReceipt, findReceiptBySha } from './import-receipt-service';
 import { normalizeTimestamp } from './file-adapters';
 import { recordConsumption, recordOrigin } from './data-provenance-service';
+import { writeRawColumn, deriveReceiptFields, bindingFromFrozenPlan } from './historian-raw-layer';
+import { MappingRevisionRepository } from '../repositories/mapping-revision-repository';
+import { MappingRevisionService } from './mapping-revision-service';
+import type { MappingRevisionAuditSink } from '../shared/types/mapping-revision';
+import { auditRepository } from '../repositories/audit-repository';
 import {
   auditFileEvidenceDeviation,
   currentCellLineageId,
@@ -458,8 +463,8 @@ class LabReportService {
   }
 
   /**
-   * 将化验值写入 historian_samples（field_code 维度，供 P0-D3 化验配对）。
-   * 自动创建一条 lab_report 类型的批次记录（file_sha256 含时间戳保证不重复）。
+   * 化验报告按所属工艺保存原值和冻结对应，再经统一推导写入规范观测与来源。
+   * 回执以真实文件指纹和工艺/模板/采样时刻/字段集合的业务键去重。
    * G1：回执与历史库导入同口径——时间范围（采样时刻）/ 导入人 / 来源声明四项齐全，
    * `operatorName` 为必需（缺具名声明人抛 SOURCE_DECLARATION_REQUIRED）。
    */
@@ -471,11 +476,14 @@ class LabReportService {
     templateName?: string,
     dataContract?: IndustrialDataContractInput,
     operatorName?: string | null,
+    processCode?: string,
   ): { batchId: number; count: number; lineageRecorded: number; dataContract: IndustrialDataContract } {
+    const normalizedTime = normalizeTimestamp(sampledAt);
+    if (!normalizedTime) throw new Error('化验报告缺少有效采样时间，请在模板中设置采样时间单元格');
     const contract = validateIndustrialDataContract(dataContract as IndustrialDataContractInput, 'lab_report', sampledAt || '', `${origFilePath}:${templateId || ''}:${sampledAt || ''}`);
     // G1：采样时间与历史库同口径归一（本地 ISO），使化验值可与 historian_samples 直接配对；
-    // 锚点文本无法解析时保留原文（宁可留下可追问的原始值，也不静默改写成"现在"）。
-    const now = normalizeTimestamp(sampledAt) ?? sampledAt ?? new Date().toISOString().slice(0, 19);
+    // 缺少可解析的采样时间时在落库前提示补齐模板，不猜测采样时刻。
+    const now = normalizedTime;
     // G1：化验链路与历史库链路同一道来源声明门——缺具名声明人即阻断，绝不写"化验报告导入"占位
     const declaration = normalizeSourceDeclaration({ sourceDeclaredBy: operatorName, operatorName });
     // ── G2：真实文件 SHA 与回执唯一键分离（清 G1 转来的「伪 SHA」欠账）──────────────
@@ -489,6 +497,7 @@ class LabReportService {
     const realFileSha = readFileSha256(origFilePath);
     const businessKey = [
       templateId ?? '',
+      processCode?.trim() ?? '',
       now,
       [...new Set(fieldValues.map(fv => fv.field_code))].sort().join(','),
     ].join('|');
@@ -501,67 +510,60 @@ class LabReportService {
       throw new Error(`该化验报告已于 ${dup.imported_at} 以相同取值口径导入（批次 ${dup.batch_id}），如需重新取值请更换模板或采样时刻`);
     }
 
-    // G1：化验写历史库同样走统一回执入口，补齐既有缺项（时间范围/导入人）
-    const batchId = writeImportReceipt({
-      fileName: path.basename(origFilePath),
-      fileSha256: receiptSha,
-      rowCount: fieldValues.length,
-      timeFrom: now,
-      timeTo: now,
-      status: 'imported',
-      importedBy: declaration.declaredBy,
-      templateId: templateId ?? null,
-      templateName: templateName ?? null,
-      sourceDeclaredBy: declaration.declaredBy,
-      sourceDeclaredAt: declaration.declaredAt,
-    });
     const db = getDatabase();
-
-    let count = 0;
-    // V6.8 H1：样本来源必须从刚写入的导入回执继承。
-    const stmt = db.prepare(`
-      INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value, data_origin)
-      VALUES (?, ?, ?, ?, COALESCE((SELECT data_origin FROM historian_import_batches WHERE batch_id=?), 'LEGACY_EXISTING'))
-    `);
-    const inserted: { rowId: number; fieldCode: string }[] = [];
-    db.transaction(() => {
-      for (const fv of fieldValues) {
-        const r = stmt.run(batchId, fv.field_code, now, fv.value, batchId);
-        // INSERT OR IGNORE：重叠采样时刻被幂等吞掉时 changes=0，此行不算新值、也不建血缘
-        if (r.changes > 0) inserted.push({ rowId: Number(r.lastInsertRowid), fieldCode: fv.field_code });
-        count++;
-      }
-    })();
-
-    // ── G2：化验值逐值级血缘（全局裁定 4：LAB_RESULT → PER_VALUE，与时序的聚合级相对）──
-    // 血缘失败不得吞掉已落库的化验值（数据在、证据缺，比两者都无要好），故逐条 try 并计数。
-    let lineageRecorded = 0;
-    for (const row of inserted) {
-      try {
-        recordOrigin({
-          dataClass: 'LAB_RESULT',
-          entityType: 'historian_sample',
-          entityId: String(row.rowId),
-          fieldCode: row.fieldCode,
-          valueKind: 'OBSERVED',
-          acquisitionSource: 'FILE',
-          verificationStatus: 'UNVERIFIED',
-          qualityGrade: 'B',
-          sourceSystem: 'LIMS_FILE_EXPORT',
-          sourceFileSha256: realFileSha ?? receiptSha,  // 证据层记真实文件 SHA
-          sourceLocator: path.basename(origFilePath),
-          importBatchId: batchId,
-          sourceDeclaredBy: declaration.declaredBy,
-          sourceDeclaredAt: declaration.declaredAt,
-          timestamp: now,
-        }, db);
-        lineageRecorded++;
-      } catch (e) {
-        log.warn(`[G2] 化验值血缘写入失败（值已落库，证据缺失）field=${row.fieldCode}: ${(e as Error).message}`);
+    const process = processCode?.trim();
+    if (!process) throw new Error('请先选择化验报告所属工艺');
+    if (!fieldValues.length || fieldValues.some(row => !Number.isFinite(row.value))) throw new Error('化验报告没有可写入的有效读数');
+    if (new Set(fieldValues.map(row => row.field_code)).size !== fieldValues.length) throw new Error('化验报告同一字段有多份取值，请先确认模板对应');
+    const repository = new MappingRevisionRepository(db);
+    for (const fv of fieldValues) {
+      const field = repository.readTargetField(fv.field_code, process);
+      if (!field || (field.process_code !== process && !(field.process_code === null && field.bound_to_process === 1))) {
+        throw new Error('化验报告的字段不属于所选工艺，请核对模板和页面顶部的工艺范围');
       }
     }
-
-    return { batchId, count, lineageRecorded, dataContract: contract };
+    // 回执、冻结计划、原值、统一推导与逐值证据同一事务；失败不留下半份回执。
+    return db.transaction(() => {
+      const batchId = writeImportReceipt({
+        fileName: path.basename(origFilePath), fileSha256: receiptSha, rowCount: fieldValues.length,
+        timeFrom: now, timeTo: now, status: 'imported', importedBy: declaration.declaredBy,
+        processCode: process, templateId: templateId ?? null, templateName: templateName ?? null,
+        sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
+      }, db);
+      const plan = { local_only: true as const, scope: 'LEGACY_UNSCOPED' as const,
+        applied_mappings: fieldValues.map(fv => ({ raw_tag: fv.field_code, field_code: fv.field_code, scale_factor: 1, offset_value: 0 })),
+        summary: { total: fieldValues.length, auto_apply: fieldValues.length, needs_confirmation: 0, blocked: 0 } };
+      const auditSink: MappingRevisionAuditSink = { write(event) {
+        auditRepository.writeAuditLog({ action_code: event.actionCode, action_target_type: event.targetType,
+          action_target_uuid: event.targetId, operator_name: event.actor.operatorName, detail_json: JSON.stringify(event.detail) });
+      } };
+      new MappingRevisionService(repository, auditSink).freezeImportReceipt({
+        idempotency_key: 'lab-report-' + receiptSha, mapping_scope: 'LEGACY_UNSCOPED', batch_id: batchId, mapping_plan: plan,
+      }, { userId: null, operatorName: declaration.declaredBy });
+      for (let i = 0; i < fieldValues.length; i++) {
+        const fv = fieldValues[i];
+        writeRawColumn(db, batchId, { tag: fv.field_code, columnIndex: i,
+          declaredUnit: (db.prepare('SELECT unit FROM field_dictionary WHERE field_code=?').get(fv.field_code) as {unit:string|null}).unit },
+          [{ sampledAt: now, value: fv.value }]);
+      }
+      deriveReceiptFields(db, batchId, bindingFromFrozenPlan(plan));
+      db.prepare(`INSERT INTO historian_receipt_bindings(batch_id,profile_id,profile_version,mapping_revision,reason,job_id,created_at)
+        VALUES (?,NULL,NULL,NULL,'IMPORT',NULL,?)`).run(batchId, new Date().toISOString());
+      let lineageRecorded = 0;
+      for (const fv of fieldValues) {
+        const sample = db.prepare('SELECT id,value FROM historian_samples WHERE field_code=? AND sampled_at=?').get(fv.field_code, now) as {id:number;value:number}|undefined;
+        // 即使是异值冲突也保留本回执真实原值的证据，不给其他来源提供的规范值背书。
+        recordOrigin({ dataClass: 'LAB_RESULT', entityType: sample?.value === fv.value ? 'historian_sample' : 'lab_report_raw_record',
+          entityId: sample?.value === fv.value ? String(sample.id) : batchId + ':' + fv.field_code,
+          fieldCode: fv.field_code, valueKind: 'OBSERVED', acquisitionSource: 'FILE', verificationStatus: 'UNVERIFIED', qualityGrade: 'B',
+          sourceSystem: 'LAB_REPORT_FILE', sourceFileSha256: realFileSha ?? receiptSha, sourceLocator: path.basename(origFilePath),
+          importBatchId: batchId, sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
+          timestamp: now, value: fv.value, originalValue: { value: fv.value, sampledAt: now, fieldCode: fv.field_code },
+        }, db);
+        lineageRecorded++;
+      }
+      return { batchId, count: fieldValues.length, lineageRecorded, dataContract: contract };
+    })();
   }
 }
 

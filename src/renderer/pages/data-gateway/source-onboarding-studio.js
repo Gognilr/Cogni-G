@@ -15,7 +15,7 @@
 //  · 裁定25：映射必须有来源作用域（来源档案 + 工艺 + 原始位号共同确定规则）；
 //  · 裁定26：只自动应用确定性规则，歧义/冲突必须人工确认（本台不做任何"猜测式"自动归属）；
 //  · 裁定29：改规则前必须显示影响（previewImpact 强制前置，见 _confirmPublishMappingRevision），
-//    改后只安全回灌明确选择的回执（见 _confirmBackfill，禁止"全选所有回执"式默认全勾）。
+//    发布映射后由持久重算作业补齐，回执区仅供追溯。
 //
 // 权限边界：全部入口仅管理员可见；非管理员整个模块只渲染一行权限说明，不发起任何写请求、
 // 不渲染任何写按钮（角色判定沿用既有约定：currentUserInfo.role === 'admin'）。
@@ -202,7 +202,7 @@
       ['profiles', t('来源档案')],
       ['legacy', t('旧映射待归属')],
       ['publish', t('映射规则发布')],
-      ['backfill', t('安全回灌')],
+      ['backfill', t('回执追溯')],
     ];
     var body = tabs.map(function (tb) {
       var active = _section === tb[0];
@@ -536,10 +536,7 @@
     'src.confirmPublishMappingRevision': function () { _confirmPublishMappingRevision(); },
 
     'src.bfSwitchScope': function (el) { _bfSwitchScope(el && el.value ? el.value : 'SCOPED'); },
-    'src.bfSelectProfile': function (el) { _bfSelectProfile(el && el.value ? el.value : ''); },
     'src.bfLoadReceipts': function () { _bfLoadReceipts(); },
-    'src.bfToggleReceipt': function (batchIdStr, el) { _bfToggleReceipt(batchIdStr, el); },
-    'src.confirmBackfill': function () { _confirmBackfill(); },
   });
 
   async function _saveDraft() {
@@ -1334,7 +1331,7 @@
     } catch (e) { r = null; }
     _pubPublishing = false;
     if (!r || !r.ok) { showToast(gwApiErr(r, t('发布映射版本失败')), 'error'); _paint(); return; }
-    showToast(t('映射版本已发布，共 {n} 条规则；如有受影响的历史回执，请到"安全回灌"区处理', { n: r.data.mapping_count }), 'success');
+    showToast(t('映射版本已发布，共 {n} 条规则', { n: r.data.mapping_count }) + (r.data.rebind_job_id ? '；' + t('补齐与重算已安排，可在回执列表查看进度') : ''), 'success');
     _pubRows = [_emptyPubRow()];
     _pubPreview = null;
     _pubPreviewSignature = '';
@@ -1352,7 +1349,7 @@
   }
 
   // ══════════════════════════════════════════════════════════════════════
-  // 区⑤：安全回灌（LEGACY_UNSCOPED 独立检索入口；仅回灌用户显式勾选的回执）
+  // 区⑤：回执追溯（只读；映射补齐由发布作业接管）
   // ══════════════════════════════════════════════════════════════════════
 
   function _scopeOptions() {
@@ -1363,74 +1360,16 @@
   }
 
   function _backfillSectionHtml() {
-    var head = '<div class="data-panel" style="padding:12px 14px;margin-bottom:10px">' +
-      '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
-        escapeHtml(t('映射规则变化后，历史导入回执不会自动重算。请在这里检索受影响的回执，明确勾选需要回灌的具体回执后再执行——不支持一键全选所有回执。')) +
-      '</div>' +
-      '<div style="margin-top:8px">' + gwSelect({ id: 'srcBfScopeSelect', value: _bfScope, options: _scopeOptions(), attrs: gwAction.on('change', 'src.bfSwitchScope') }) + '</div>' +
-    '</div>';
-
-    if (_bfScope === 'LEGACY_UNSCOPED') {
-      return head +
-        '<div class="data-panel" style="padding:10px 14px;margin-bottom:10px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' +
-          escapeHtml(t('这些回执在冻结时没有来源档案归属，无法参与安全回灌；此处仅供检索追溯。若需要处理，请先在"映射规则发布"区为对应来源建立作用域规则。')) +
-        '</div>' +
-        '<button class="gw-btn" ' + (_bfLoading ? 'disabled' : '') + ' ' + gwAction('src.bfLoadReceipts') + '>' + escapeHtml(_bfLoading ? t('检索中…') : t('检索无作用域回执')) + '</button>' +
-        _bfReceiptsReadonlyTableHtml();
-    }
-
-    var body = '<div class="data-panel" style="padding:10px 14px;margin-bottom:10px">' +
-      gwSelect({ id: 'srcBfProfileSelect', value: _bfProfileKey, options: _approvedProfileOptions(), placeholder: t('请选择目标来源档案'), attrs: gwAction.on('change', 'src.bfSelectProfile') }) +
-    '</div>';
-    if (!_bfProfile) {
-      return head + body + gwEmpty({ icon: 'info', title: t('请先选择目标来源档案'), desc: t('安全回灌只能针对某个已发布来源档案的已审批映射版本执行。') });
-    }
-    var info = '<div class="data-panel" style="padding:10px 14px;margin-bottom:10px;font-size:calc(12px*var(--font-scale))">' +
-      escapeHtml(t('目标映射版本：{r}（该来源档案的当前审批版本）', { r: _bfMappingRevision })) +
-    '</div>';
-    var loadBtn = '<button class="gw-btn" ' + (_bfLoading ? 'disabled' : '') + ' ' + gwAction('src.bfLoadReceipts') + '>' + escapeHtml(_bfLoading ? t('检索中…') : t('检索待回灌回执')) + '</button>';
-    return head + body + info + loadBtn + _bfReceiptsTableHtml() + _bfResultHtml();
-  }
-
-  function _bfMatchesTarget(receipt) {
-    return receipt.mapping_scope === 'SCOPED' && _bfProfile
-      && receipt.profile_id === _bfProfile.profile_id && receipt.profile_version === _bfProfile.version;
-  }
-
-  function _bfReceiptsTableHtml() {
-    if (!_bfLoaded) return '';
-    var visible = _bfReceipts.filter(_bfMatchesTarget);
-    if (!visible.length) {
-      return gwEmpty({ icon: 'success', title: t('没有属于该来源档案的待回灌回执'), desc: t('可能所有回执都已回灌，或该来源尚无冻结的导入回执。') });
-    }
-    var rows = visible.map(function (r) {
-      var checked = !!_bfSelected[String(r.batch_id)];
-      return '<tr>' +
-        '<td><input type="checkbox" ' + (checked ? 'checked' : '') + ' ' + gwAction.on('change', 'src.bfToggleReceipt', String(r.batch_id)) + '></td>' +
-        '<td class="mono">#' + escapeHtml(String(r.batch_id)) + '</td>' +
-        '<td class="mono-num">' + escapeHtml(String(r.auto_apply_count)) + ' / ' + escapeHtml(String(r.needs_confirmation_count)) + ' / ' + escapeHtml(String(r.blocked_count)) + '</td>' +
-        '<td>' + escapeHtml(r.operator_name || '-') + '</td>' +
-        '<td class="mono" style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(r.frozen_at || '-') + '</td>' +
-      '</tr>';
-    }).join('');
-    var selectedCount = Object.keys(_bfSelected).filter(function (k) { return _bfSelected[k]; }).length;
-    return '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table w-full text-left"><thead><tr>' +
-      '<th>' + escapeHtml(t('勾选')) + '</th>' +
-      '<th>' + escapeHtml(t('回执')) + '</th>' +
-      '<th class="col-num">' + escapeHtml(t('自动/需确认/阻断')) + '</th>' +
-      '<th>' + escapeHtml(t('操作人')) + '</th>' +
-      '<th>' + escapeHtml(t('冻结时间')) + '</th>' +
-    '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
-    '<div style="margin-top:10px;display:flex;align-items:center;gap:10px">' +
-      '<span style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('已勾选 {n} 份', { n: selectedCount })) + '</span>' +
-      '<button class="gw-btn primary" ' + (_bfRunning || !selectedCount ? 'disabled' : '') + ' ' + gwAction('src.confirmBackfill') + '>' +
-        escapeHtml(_bfRunning ? t('回灌中…') : t('确认安全回灌所选回执')) + '</button>' +
-    '</div>';
+    return '<div class="data-panel" style="padding:12px 14px;margin-bottom:10px">' +
+      escapeHtml(t('发布映射版本后，系统会自动安排补齐与重算。可在回执列表查看进度，无需另行回灌。')) +
+      gwSelect({ id: 'srcBfScopeSelect', value: _bfScope, options: _scopeOptions(), attrs: gwAction.on('change', 'src.bfSwitchScope') }) +
+      '<button class="gw-btn" ' + (_bfLoading ? 'disabled' : '') + ' ' + gwAction('src.bfLoadReceipts') + '>' + escapeHtml(t('检索回执')) + '</button></div>' +
+      _bfReceiptsReadonlyTableHtml();
   }
 
   function _bfReceiptsReadonlyTableHtml() {
     if (!_bfLoaded) return '';
-    if (!_bfReceipts.length) return gwEmpty({ icon: 'success', title: t('没有无作用域的旧回执'), desc: t('本系统当前没有未归属来源档案的冻结导入回执。') });
+    if (!_bfReceipts.length) return gwEmpty({ icon: 'success', title: t('没有对应作用域的回执'), desc: t('本系统当前没有对应作用域的冻结导入回执。') });
     var rows = _bfReceipts.map(function (r) {
       return '<tr>' +
         '<td class="mono">#' + escapeHtml(String(r.batch_id)) + '</td>' +
@@ -1447,33 +1386,9 @@
     '</tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
 
-  function _bfResultHtml() {
-    if (!_bfResult) return '';
-    var res = _bfResult;
-    return '<div class="data-panel" style="margin-top:12px;padding:12px 14px;border-left:3px solid var(--success,var(--color-legacy-16a34a))">' +
-      '<div style="font-weight:600;font-size:calc(12px*var(--font-scale));margin-bottom:6px">' + escapeHtml(t('回灌完成')) + '</div>' +
-      '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.8">' +
-        escapeHtml(t('检查 {n} 行，匹配 {m} 行，写入 {i} 行，剩余未映射 {r} 行，例外 {e} 个', {
-          n: res.rows_examined, m: res.matched_rows, i: res.inserted_rows, r: res.remaining_rows, e: res.exceptions.total,
-        })) +
-      '</div>' +
-    '</div>';
-  }
-
   function _bfSwitchScope(scope) {
     if (scope !== 'SCOPED' && scope !== 'LEGACY_UNSCOPED') return;
     _bfScope = scope;
-    _bfReceipts = [];
-    _bfLoaded = false;
-    _bfSelected = Object.create(null);
-    _bfResult = null;
-    _paint();
-  }
-
-  function _bfSelectProfile(key) {
-    _bfProfileKey = key;
-    _bfProfile = _profileByKey(key);
-    _bfMappingRevision = _bfProfile ? _bfProfile.current_mapping_revision : null;
     _bfReceipts = [];
     _bfLoaded = false;
     _bfSelected = Object.create(null);
@@ -1486,7 +1401,6 @@
   // 但检索结果会在渲染层按目标来源档案过滤后才允许勾选回灌。
   async function _bfLoadReceipts() {
     if (_bfLoading) return;
-    if (_bfScope === 'SCOPED' && !_bfProfile) { showToast(t('请先选择目标来源档案'), 'error'); return; }
     _bfLoading = true;
     _paint();
     var r = null;
@@ -1498,43 +1412,6 @@
     _bfSelected = Object.create(null); // 每次重新检索都清空勾选，禁止沿用旧勾选造成误回灌
     _bfResult = null;
     _paint();
-  }
-
-  // 唯一的勾选写入点：只在用户主动点击某一行复选框时才把该 batch_id 记为 true/false，
-  // 初始状态、检索刷新、切换作用域都会清空该集合而不是预置为全选。
-  function _bfToggleReceipt(batchIdStr, el) {
-    var key = String(batchIdStr);
-    var checked = !!(el && el.checked);
-    if (checked) _bfSelected[key] = true;
-    else delete _bfSelected[key];
-  }
-
-  async function _confirmBackfill() {
-    if (_bfRunning || !_bfProfile) return;
-    var selectedIds = Object.keys(_bfSelected).filter(function (k) { return _bfSelected[k]; }).map(function (k) { return parseInt(k, 10); });
-    // 去重（Set 天然去重）+ 拒绝空集合：不存在"默认全选"路径，selected_receipt_ids 只能来自本函数上面这行对用户勾选状态的读取。
-    var unique = Array.from(new Set(selectedIds));
-    if (!unique.length) { showToast(t('请至少勾选一份回执后再回灌'), 'error'); return; }
-    var token = await _requestToken();
-    if (!token) return;
-    _bfRunning = true;
-    _paint();
-    var r = null;
-    try {
-      r = await window.api.mappingRevision.backfillSelectedReceipts({
-        idempotency_key: _idemKey('srcbf'),
-        profile_id: _bfProfile.profile_id,
-        profile_version: _bfProfile.version,
-        mapping_revision: _bfMappingRevision,
-        selected_receipt_ids: unique,
-      }, token);
-    } catch (e) { r = null; }
-    _bfRunning = false;
-    if (!r || !r.ok) { showToast(gwApiErr(r, t('安全回灌失败')), 'error'); _paint(); return; }
-    _bfResult = r.data;
-    _bfSelected = Object.create(null);
-    showToast(t('安全回灌完成'), 'success');
-    await _bfLoadReceipts();
   }
 
   window.GwSourceOnboarding = {

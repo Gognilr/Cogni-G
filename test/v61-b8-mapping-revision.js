@@ -5,6 +5,9 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
+const { app } = require('electron');
+const fixtureDir = fs.mkdtempSync('E:/CogniG-scratch/v69-b8-upgraded-');
+app.setPath('userData', fixtureDir);
 
 const root = path.resolve(__dirname, '..');
 const serviceSource = fs.readFileSync(
@@ -13,8 +16,8 @@ const serviceSource = fs.readFileSync(
 );
 assert(!/INSERT\s+OR\s+IGNORE/i.test(serviceSource),
   'B8 安全回灌不得使用 INSERT OR IGNORE 吞掉冲突');
-assert(/selected_receipt_ids/.test(serviceSource) && !/reprocessUnmapped\(batchId\?\)/.test(serviceSource),
-  'B8 回灌必须只接受明确选择的回执集合');
+assert(!/backfillSelectedReceipts\(/.test(serviceSource) && !/reprocessUnmapped\(batchId\?\)/.test(serviceSource),
+  'G10 旧回灌不得另开绕过原值推导的入口');
 
 const {
   SourceProfileService,
@@ -276,6 +279,11 @@ function expectCode(code, fn) {
 function createHarness() {
   const db = new Database(':memory:');
   db.exec(DDL);
+  db.exec(`CREATE TABLE analysis_tasks(id INTEGER PRIMARY KEY);
+    CREATE TABLE data_lineage_records(id TEXT, import_batch_id INTEGER, source_system TEXT, entity_type TEXT,
+      original_value_json TEXT, source_file_sha256 TEXT, source_locator TEXT, source_declared_by TEXT,
+      source_declared_at TEXT, verification_status TEXT, quality_grade TEXT);`);
+  require(path.join(root,'dist/main/migrations/v114')).migrateV114ForTest(db);
   db.prepare("INSERT INTO process_defs(process_code) VALUES ('PROC-A')").run();
   db.prepare(`INSERT INTO field_dictionary(field_code,field_name,unit,process_code)
     VALUES ('temp_a','温度','c','PROC-A'),('pressure_a','压力','kpa','PROC-A')`).run();
@@ -403,7 +411,7 @@ function insertBatch(db, id, suffix) {
     VALUES (?,?,?,'PROC-A','IMPORTED')`).run(id, `dcs-${suffix}.csv`, String(suffix).repeat(64).slice(0, 64));
 }
 
-(function run() {
+app.whenReady().then(() => {
   const { db, repository, sourceService, mappingService } = createHarness();
   const r1Mappings = [mapping('T1')];
   const firstPreview = mappingService.previewRevisionImpact({
@@ -493,8 +501,6 @@ function insertBatch(db, id, suffix) {
   assert.strictEqual(db.prepare(
     'SELECT COUNT(*) AS n FROM source_profile_mapping_revisions WHERE mapping_revision=2',
   ).get().n, 0);
-  const r2 = publish(sourceService, mappingService, 'maprev-r2-published', 1, r2Mappings);
-  assert.strictEqual(r2.mapping_revision, 2);
 
   for (const row of [
     [1, 'T1', '2026-01-01T00:00:01.000Z', 10],
@@ -510,63 +516,30 @@ function insertBatch(db, id, suffix) {
   db.prepare(`INSERT INTO historian_samples(batch_id,field_code,sampled_at,value)
     VALUES (2,'temp_a','2026-01-01T00:00:02.000Z',20),
            (2,'temp_a','2026-01-01T00:00:03.000Z',31)`).run();
-  const result = mappingService.backfillSelectedReceipts({
-    idempotency_key: 'maprev-backfill-selected-1',
-    profile_id: PROFILE_ID,
-    profile_version: 1,
-    mapping_revision: 2,
-    selected_receipt_ids: [1],
-  }, ACTOR);
-  assert.deepStrictEqual(result.selected_receipt_ids, [1]);
-  assert.strictEqual(db.prepare(
-    'SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id=2',
-  ).get().n, 1);
-  console.log('  ✓ TC61-MAPREV-005 回灌只处理明确选择的文件导入回执');
+  // G10：旧入口本身制造只写投影的缺陷，升级门守住撤除与冻结事实不被改写。
+  const originalUnmapped = db.prepare('SELECT * FROM historian_unmapped_rows ORDER BY id').all();
+  const originalSamples = db.prepare('SELECT * FROM historian_samples ORDER BY id').all();
+  const r2 = publish(sourceService, mappingService, 'maprev-r2-published', 1, r2Mappings);
+  assert.strictEqual(r2.mapping_revision, 2);
 
-  assert.strictEqual(result.rows_examined, 5);
-  assert.strictEqual(result.matched_rows, 4);
-  assert.strictEqual(result.inserted_rows, 1);
-  assert.deepStrictEqual(db.prepare(`SELECT value,data_origin FROM historian_samples
-    WHERE field_code='temp_a' AND sampled_at='2026-01-01T00:00:01.000Z'`).get(), {
-    value: 10, data_origin: 'IMPORTED',
-  }, 'TC61-MAPREV-006：映射回填继承原导入回执来源');
-  assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM historian_unmapped_rows
-    WHERE batch_id=1 AND sampled_at='2026-01-01T00:00:01.000Z'`).get().n, 0);
-  console.log('  ✓ TC61-MAPREV-006 成功行显式 INSERT 后才转移暂存证据');
-
-  assert.strictEqual(result.exceptions.by_type.DUPLICATE_CONFLICT, 2);
-  assert.strictEqual(result.exceptions.by_conflict_kind.DUPLICATE_SAME_VALUE, 1);
-  assert.strictEqual(result.exceptions.by_conflict_kind.DUPLICATE_DIFFERENT_VALUE, 1);
-  assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM historian_unmapped_rows
-    WHERE batch_id=1 AND sampled_at IN (
-      '2026-01-01T00:00:02.000Z','2026-01-01T00:00:03.000Z'
-    )`).get().n, 2);
-  assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM historian_mapping_exceptions
-    WHERE conflict_kind IN ('DUPLICATE_SAME_VALUE','DUPLICATE_DIFFERENT_VALUE')`).get().n, 2);
-  console.log('  ✓ TC61-MAPREV-007 同键同值/异值均保留例外事实与未映射原行');
-
-  assert.strictEqual(result.exceptions.by_type.UNIT_CONFLICT, 1);
-  assert.strictEqual(result.exceptions.by_type.UNMAPPED_TAG, 1);
-  assert.strictEqual(result.remaining_rows, 4);
-  for (const row of db.prepare(`SELECT evidence_json,evidence_sha256
-    FROM historian_mapping_exceptions ORDER BY exception_id`).all()) {
-    assert.doesNotThrow(() => JSON.parse(row.evidence_json));
-    assert.match(row.evidence_sha256, /^[0-9a-f]{64}$/);
-  }
-  console.log('  ✓ TC61-MAPREV-008 单位冲突/未映射逐类计数并保留带 hash 的证据');
-
-  const retry = mappingService.backfillSelectedReceipts({
-    idempotency_key: 'maprev-backfill-selected-1',
-    profile_id: PROFILE_ID,
-    profile_version: 1,
-    mapping_revision: 2,
-    selected_receipt_ids: [1],
-  }, ACTOR);
-  assert.strictEqual(retry.idempotent, true);
-  assert.strictEqual(retry.operation_id, result.operation_id);
-  assert.strictEqual(db.prepare(
-    'SELECT COUNT(*) AS n FROM historian_mapping_backfill_operations',
-  ).get().n, 1);
+  assert.ok(r2.rebind_job_id, '发布必须生成持久重算作业');
+  const queued = db.prepare('SELECT status,receipts_json FROM historian_rebind_jobs WHERE job_id=?').get(r2.rebind_job_id);
+  assert.strictEqual(queued.status, 'QUEUED');
+  assert.deepStrictEqual(JSON.parse(queued.receipts_json), [1,2]);
+  const replay = publish(sourceService, mappingService, 'maprev-r2-published', 1, r2Mappings, r2Preview.impact_scope_sha256);
+  assert.strictEqual(replay.rebind_job_id, r2.rebind_job_id, '同一发布重试复用作业');
+  assert.strictEqual(typeof mappingService.backfillSelectedReceipts, 'undefined');
+  console.log('  ✓ TC61-MAPREV-005 旧手动回灌服务出口已撤除');
+  assert.strictEqual(typeof repository.insertSample, 'undefined');
+  console.log('  ✓ TC61-MAPREV-006 仓储不得保留投影直写入口');
+  assert.deepStrictEqual(db.prepare('SELECT * FROM historian_unmapped_rows ORDER BY id').all(), originalUnmapped);
+  assert.deepStrictEqual(db.prepare('SELECT * FROM historian_samples ORDER BY id').all(), originalSamples);
+  console.log('  ✓ TC61-MAPREV-007 发布不消费未映射原行、不静默写投影；重算由统一推导接管');
+  assert.strictEqual(repository.getFrozenReceipt(1).mapping_plan_sha256, frozen1.mapping_plan_sha256);
+  assert.strictEqual(repository.getFrozenReceipt(1).mapping_revision, 1);
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_mapping_backfill_operations').get().n, 0);
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_mapping_exceptions').get().n, 0);
+  console.log('  ✓ TC61-MAPREV-008 发布后原回执冻结版本和指纹不变、不造旧回灌事实');
   const failingAuditService = new MappingRevisionService(repository, {
     write() { throw new Error('audit unavailable'); },
   });
@@ -577,8 +550,8 @@ function insertBatch(db, id, suffix) {
   }, ACTOR), /audit unavailable/);
   assert.strictEqual(repository.getFrozenReceipt(3), null, '审计失败必须回滚冻结业务事实');
   assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM test_audit
-    WHERE action_code='MAPPING_BACKFILL_COMPLETED'`).get().n, 1);
-  console.log('  ✓ TC61-MAPREV-009 回灌幂等回执、同步审计与失败回滚');
+    WHERE action_code='MAPPING_BACKFILL_COMPLETED'`).get().n, 0);
+  console.log('  ✓ TC61-MAPREV-009 冻结审计失败回滚，旧回灌无新增审计');
 
   // v61：无登录态的服务层直连导入（脚本、回归、离线工具）冻结时记 operator_user_id=null，
   // 身份底线由 NOT NULL 的 operator_name 承担；管理员写路径不得因此放松。
@@ -591,13 +564,7 @@ function insertBatch(db, id, suffix) {
   assert.strictEqual(anonymousFrozen.operator_user_id, null);
   assert.strictEqual(anonymousFrozen.operator_name, '离线导入脚本');
   assert.strictEqual(repository.getFrozenReceipt(4).operator_user_id, null);
-  expectCode('MAPREV_INPUT_INVALID', () => mappingService.backfillSelectedReceipts({
-    idempotency_key: 'maprev-backfill-anonymous',
-    profile_id: PROFILE_ID,
-    profile_version: 1,
-    mapping_revision: 2,
-    selected_receipt_ids: [1],
-  }, { userId: null, operatorName: '离线导入脚本' }));
+  assert.strictEqual(typeof mappingService.backfillSelectedReceipts, 'undefined', '匿名和管理员均不能再调用旧直写路径');
   expectCode('MAPREV_INPUT_INVALID', () => mappingService.freezeImportReceipt({
     idempotency_key: 'maprev-freeze-receipt-noname',
     batch_id: 4,
@@ -607,4 +574,5 @@ function insertBatch(db, id, suffix) {
 
   db.close();
   console.log('V6.1 B8 mapping revision tests passed (10/10).');
-})();
+  app.exit(0);
+}).catch(error => { console.error(error.stack); app.exit(1); });

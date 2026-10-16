@@ -496,16 +496,13 @@ contextBridge.exposeInMainWorld('api', {
     publishRevision: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('fieldMapping:publishRevision', input, capabilityToken),
   },
   // V6.1 P7：映射版本治理出口（管理员数据源接入配置台消费）。
-  // previewImpact / listReceiptsByScope 为只读管理员接口；backfillSelectedReceipts
-  // 是写操作，服务端另验 historian.import Capability Token，且只回灌显式选择的回执。
+  // previewImpact / listReceiptsByScope 为只读管理员接口；映射补齐由发布作业接管。
   mappingRevision: {
     previewImpact: (input: unknown) => ipcRenderer.invoke('mappingRevision:previewImpact', input),
     listHistory: (input: unknown) => ipcRenderer.invoke('mappingRevision:listHistory', input),
     getSnapshot: (input: unknown) => ipcRenderer.invoke('mappingRevision:getSnapshot', input),
     listReceiptsByScope: (scope: 'SCOPED' | 'LEGACY_UNSCOPED', limit?: number) =>
       ipcRenderer.invoke('mappingRevision:listReceiptsByScope', scope, limit),
-    backfillSelectedReceipts: (input: unknown, capabilityToken: string) =>
-      ipcRenderer.invoke('mappingRevision:backfillSelectedReceipts', input, capabilityToken),
   },
   mappingException: {
     list: (input?: unknown) => ipcRenderer.invoke('mappingException:list', input || {}),
@@ -876,7 +873,7 @@ contextBridge.exposeInMainWorld('api', {
     deleteTemplate:  (templateId: number, token?: string)                   => ipcRenderer.invoke('labReport:deleteTemplate', { template_id: templateId, capabilityToken: token }),
     applyAndPreview: (filePath: string, mapping: unknown, anchor?: unknown) => ipcRenderer.invoke('labReport:applyAndPreview', { file_path: filePath, mapping, anchor }),
     writeToTask:     (taskId: number, filePath: string, templateId: number, dataContract: unknown, token?: string) => ipcRenderer.invoke('labReport:writeToTask', { task_id: taskId, file_path: filePath, template_id: templateId, data_contract: dataContract, capabilityToken: token }),
-    writeToHistorian:(filePath: string, templateId: number, dataContract: unknown, token?: string) => ipcRenderer.invoke('labReport:writeToHistorian', { file_path: filePath, template_id: templateId, data_contract: dataContract, capabilityToken: token }),
+    writeToHistorian:(filePath: string, templateId: number, dataContract: unknown, processCode: string, token?: string) => ipcRenderer.invoke('labReport:writeToHistorian', { file_path: filePath, template_id: templateId, data_contract: dataContract, process_code: processCode, capabilityToken: token }),
   },
   // V6.0 G2：结构化 LIMS 本地文件；导入写操作仍必须带 historian.import capability。
   limsImport: {
