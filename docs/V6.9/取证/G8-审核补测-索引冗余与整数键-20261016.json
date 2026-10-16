@@ -1,0 +1,28 @@
+{
+ "generated_at": "2026-10-16T09:28:20.895Z",
+ "readings": 1000000,
+ "sources_per_reading": 1,
+ "results": {
+  "A_current_no_projection": {
+   "bytes": 265035776,
+   "bytes_per_reading": 265.04,
+   "write_ms": 15501,
+   "field_window_rows": 1440,
+   "field_window_ms": 1.75
+  },
+  "B_drop_redundant": {
+   "bytes": 148373504,
+   "bytes_per_reading": 148.37,
+   "write_ms": 16419,
+   "field_window_rows": 1440,
+   "field_window_ms": 1.61
+  },
+  "C_integer_keys": {
+   "bytes": 54026240,
+   "bytes_per_reading": 54.03,
+   "write_ms": 8199,
+   "field_window_rows": 1440,
+   "field_window_ms": 1.35
+  }
+ }
+}
