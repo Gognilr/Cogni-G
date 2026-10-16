@@ -1,0 +1,459 @@
+{
+  "purpose": "隔离 synthetic SQLite DDL 结构对照；不代表产品实施完成、产品性能门或现场容量保证。",
+  "exit_code": 0,
+  "node": "v24.14.1",
+  "better_sqlite3": "13.0.1",
+  "pack_id": "builtin-fcc",
+  "process_code": "fcc",
+  "input_field_codes": [
+    "fcc_feed_preheat_temp",
+    "fcc_riser_outlet_temp",
+    "fcc_rxn_temp",
+    "fcc_cat_to_oil",
+    "fcc_regen_dense_temp",
+    "fcc_main_frac_top_temp",
+    "fcc_stab_pressure",
+    "fcc_recycle_ratio",
+    "fcc_rm_vgo_density",
+    "fcc_rm_vgo_ccr"
+  ],
+  "rows_per_field": 100000,
+  "unique_readings_per_scenario": 1000000,
+  "source_distribution": "单来源：每个观测仅 batch 1；双来源：完全相同 canonical 读数同时关联 batch 1 和 batch 2；冲突为 0。",
+  "query_semantics": "三表结构和无投影结构使用同一 observation/source 查询。按回执扫描从 observation_sources JOIN observations，并按来源回执唯一键逐行处理，避免 join 回执重复观测。",
+  "results": [
+    {
+      "name": "current-single-source",
+      "schema": "three-table projection DDL",
+      "sources_per_observation": 1,
+      "unique_readings": 1000000,
+      "field_codes": [
+        "fcc_feed_preheat_temp",
+        "fcc_riser_outlet_temp",
+        "fcc_rxn_temp",
+        "fcc_cat_to_oil",
+        "fcc_regen_dense_temp",
+        "fcc_main_frac_top_temp",
+        "fcc_stab_pressure",
+        "fcc_recycle_ratio",
+        "fcc_rm_vgo_density",
+        "fcc_rm_vgo_ccr"
+      ],
+      "counts": {
+        "historian_observations": 1000000,
+        "historian_observation_sources": 1000000,
+        "historian_observation_conflicts": 0,
+        "historian_samples": 1000000
+      },
+      "write_ms": 40831.481,
+      "vacuum_ms": 27540.886,
+      "database_bytes_after_vacuum": 535830528,
+      "bytes_per_unique_reading": 535.831,
+      "queries": {
+        "range": {
+          "start": "2026-02-03T08:00:00.000Z",
+          "end": "2026-02-04T07:59:00.000Z"
+        },
+        "field_time_series": {
+          "cold_first_after_reopen_ms": 1.17,
+          "rows": 1440,
+          "warm_ms": [
+            0.921,
+            0.619,
+            0.57,
+            0.699,
+            0.706
+          ],
+          "explain": [
+            {
+              "id": 4,
+              "parent": 0,
+              "detail": "SEARCH historian_observations USING INDEX idx_obs_field_time (field_code=? AND sampled_at>? AND sampled_at<?)"
+            }
+          ]
+        },
+        "receipt_join_scan": {
+          "cold_first_after_reopen_ms": 1244.843,
+          "count": 1000000,
+          "checksum": 149995000,
+          "warm_ms": [
+            1140.282,
+            1185.847,
+            1173.323,
+            1186.655,
+            1202.149
+          ],
+          "explain": [
+            {
+              "id": 5,
+              "parent": 0,
+              "detail": "SEARCH s USING INDEX idx_obs_src_batch (batch_id=?)"
+            },
+            {
+              "id": 12,
+              "parent": 0,
+              "detail": "SEARCH o USING INTEGER PRIMARY KEY (rowid=?)"
+            },
+            {
+              "id": 22,
+              "parent": 0,
+              "detail": "USE TEMP B-TREE FOR ORDER BY"
+            }
+          ]
+        },
+        "time_range_aggregate": {
+          "cold_first_after_reopen_ms": 10.184,
+          "rows": 14400,
+          "field_count": 10,
+          "warm_ms": [
+            8.412,
+            6.154,
+            6.341,
+            6.168,
+            5.983
+          ],
+          "explain": [
+            {
+              "id": 8,
+              "parent": 0,
+              "detail": "SEARCH historian_observations USING INDEX idx_obs_time (sampled_at>? AND sampled_at<?)"
+            },
+            {
+              "id": 18,
+              "parent": 0,
+              "detail": "USE TEMP B-TREE FOR GROUP BY"
+            }
+          ]
+        },
+        "cold_definition": "首次查询发生在写入连接关闭、重新打开数据库后的第一次服务端查询；Windows OS 文件缓存未清空，因此不是物理冷盘测量。warm 为其后连续 5 次。"
+      },
+      "scratch_database_path": "E:\\CogniG-scratch\\v69-g8-structural-probe-20261016\\current-single-source.db"
+    },
+    {
+      "name": "current-two-sources",
+      "schema": "three-table projection DDL",
+      "sources_per_observation": 2,
+      "unique_readings": 1000000,
+      "field_codes": [
+        "fcc_feed_preheat_temp",
+        "fcc_riser_outlet_temp",
+        "fcc_rxn_temp",
+        "fcc_cat_to_oil",
+        "fcc_regen_dense_temp",
+        "fcc_main_frac_top_temp",
+        "fcc_stab_pressure",
+        "fcc_recycle_ratio",
+        "fcc_rm_vgo_density",
+        "fcc_rm_vgo_ccr"
+      ],
+      "counts": {
+        "historian_observations": 1000000,
+        "historian_observation_sources": 2000000,
+        "historian_observation_conflicts": 0,
+        "historian_samples": 1000000
+      },
+      "write_ms": 50008.886,
+      "vacuum_ms": 21100.257,
+      "database_bytes_after_vacuum": 605884416,
+      "bytes_per_unique_reading": 605.884,
+      "queries": {
+        "range": {
+          "start": "2026-02-03T08:00:00.000Z",
+          "end": "2026-02-04T07:59:00.000Z"
+        },
+        "field_time_series": {
+          "cold_first_after_reopen_ms": 0.809,
+          "rows": 1440,
+          "warm_ms": [
+            0.734,
+            0.958,
+            0.815,
+            1.381,
+            0.747
+          ],
+          "explain": [
+            {
+              "id": 4,
+              "parent": 0,
+              "detail": "SEARCH historian_observations USING INDEX idx_obs_field_time (field_code=? AND sampled_at>? AND sampled_at<?)"
+            }
+          ]
+        },
+        "receipt_join_scan": {
+          "cold_first_after_reopen_ms": 1287.664,
+          "count": 1000000,
+          "checksum": 149995000,
+          "warm_ms": [
+            1304.082,
+            1293.187,
+            1314.361,
+            1322.337,
+            1322.778
+          ],
+          "explain": [
+            {
+              "id": 5,
+              "parent": 0,
+              "detail": "SEARCH s USING INDEX idx_obs_src_batch (batch_id=?)"
+            },
+            {
+              "id": 12,
+              "parent": 0,
+              "detail": "SEARCH o USING INTEGER PRIMARY KEY (rowid=?)"
+            },
+            {
+              "id": 22,
+              "parent": 0,
+              "detail": "USE TEMP B-TREE FOR ORDER BY"
+            }
+          ]
+        },
+        "time_range_aggregate": {
+          "cold_first_after_reopen_ms": 8.303,
+          "rows": 14400,
+          "field_count": 10,
+          "warm_ms": [
+            8.756,
+            6.157,
+            6.116,
+            6.14,
+            5.873
+          ],
+          "explain": [
+            {
+              "id": 8,
+              "parent": 0,
+              "detail": "SEARCH historian_observations USING INDEX idx_obs_time (sampled_at>? AND sampled_at<?)"
+            },
+            {
+              "id": 18,
+              "parent": 0,
+              "detail": "USE TEMP B-TREE FOR GROUP BY"
+            }
+          ]
+        },
+        "cold_definition": "首次查询发生在写入连接关闭、重新打开数据库后的第一次服务端查询；Windows OS 文件缓存未清空，因此不是物理冷盘测量。warm 为其后连续 5 次。"
+      },
+      "scratch_database_path": "E:\\CogniG-scratch\\v69-g8-structural-probe-20261016\\current-two-sources.db"
+    },
+    {
+      "name": "no-projection-single-source",
+      "schema": "canonical observation + sources; projection DDL omitted",
+      "sources_per_observation": 1,
+      "unique_readings": 1000000,
+      "field_codes": [
+        "fcc_feed_preheat_temp",
+        "fcc_riser_outlet_temp",
+        "fcc_rxn_temp",
+        "fcc_cat_to_oil",
+        "fcc_regen_dense_temp",
+        "fcc_main_frac_top_temp",
+        "fcc_stab_pressure",
+        "fcc_recycle_ratio",
+        "fcc_rm_vgo_density",
+        "fcc_rm_vgo_ccr"
+      ],
+      "counts": {
+        "historian_observations": 1000000,
+        "historian_observation_sources": 1000000,
+        "historian_observation_conflicts": 0
+      },
+      "write_ms": 11005.011,
+      "vacuum_ms": 9469.079,
+      "database_bytes_after_vacuum": 285982720,
+      "bytes_per_unique_reading": 285.983,
+      "queries": {
+        "range": {
+          "start": "2026-02-03T08:00:00.000Z",
+          "end": "2026-02-04T07:59:00.000Z"
+        },
+        "field_time_series": {
+          "cold_first_after_reopen_ms": 1.049,
+          "rows": 1440,
+          "warm_ms": [
+            0.913,
+            0.656,
+            0.568,
+            0.603,
+            1.141
+          ],
+          "explain": [
+            {
+              "id": 4,
+              "parent": 0,
+              "detail": "SEARCH historian_observations USING INDEX idx_obs_field_time (field_code=? AND sampled_at>? AND sampled_at<?)"
+            }
+          ]
+        },
+        "receipt_join_scan": {
+          "cold_first_after_reopen_ms": 1250.76,
+          "count": 1000000,
+          "checksum": 149995000,
+          "warm_ms": [
+            1224.391,
+            1267.22,
+            1223.092,
+            1170.048,
+            1151.653
+          ],
+          "explain": [
+            {
+              "id": 5,
+              "parent": 0,
+              "detail": "SEARCH s USING INDEX idx_obs_src_batch (batch_id=?)"
+            },
+            {
+              "id": 12,
+              "parent": 0,
+              "detail": "SEARCH o USING INTEGER PRIMARY KEY (rowid=?)"
+            },
+            {
+              "id": 22,
+              "parent": 0,
+              "detail": "USE TEMP B-TREE FOR ORDER BY"
+            }
+          ]
+        },
+        "time_range_aggregate": {
+          "cold_first_after_reopen_ms": 9.777,
+          "rows": 14400,
+          "field_count": 10,
+          "warm_ms": [
+            10.951,
+            6.466,
+            6.15,
+            6.121,
+            7.289
+          ],
+          "explain": [
+            {
+              "id": 8,
+              "parent": 0,
+              "detail": "SEARCH historian_observations USING INDEX idx_obs_time (sampled_at>? AND sampled_at<?)"
+            },
+            {
+              "id": 18,
+              "parent": 0,
+              "detail": "USE TEMP B-TREE FOR GROUP BY"
+            }
+          ]
+        },
+        "cold_definition": "首次查询发生在写入连接关闭、重新打开数据库后的第一次服务端查询；Windows OS 文件缓存未清空，因此不是物理冷盘测量。warm 为其后连续 5 次。"
+      },
+      "scratch_database_path": "E:\\CogniG-scratch\\v69-g8-structural-probe-20261016\\no-projection-single-source.db"
+    },
+    {
+      "name": "no-projection-two-sources",
+      "schema": "canonical observation + sources; projection DDL omitted",
+      "sources_per_observation": 2,
+      "unique_readings": 1000000,
+      "field_codes": [
+        "fcc_feed_preheat_temp",
+        "fcc_riser_outlet_temp",
+        "fcc_rxn_temp",
+        "fcc_cat_to_oil",
+        "fcc_regen_dense_temp",
+        "fcc_main_frac_top_temp",
+        "fcc_stab_pressure",
+        "fcc_recycle_ratio",
+        "fcc_rm_vgo_density",
+        "fcc_rm_vgo_ccr"
+      ],
+      "counts": {
+        "historian_observations": 1000000,
+        "historian_observation_sources": 2000000,
+        "historian_observation_conflicts": 0
+      },
+      "write_ms": 14377.997,
+      "vacuum_ms": 11129.295,
+      "database_bytes_after_vacuum": 356036608,
+      "bytes_per_unique_reading": 356.037,
+      "queries": {
+        "range": {
+          "start": "2026-02-03T08:00:00.000Z",
+          "end": "2026-02-04T07:59:00.000Z"
+        },
+        "field_time_series": {
+          "cold_first_after_reopen_ms": 0.858,
+          "rows": 1440,
+          "warm_ms": [
+            0.773,
+            0.573,
+            0.893,
+            0.617,
+            0.556
+          ],
+          "explain": [
+            {
+              "id": 4,
+              "parent": 0,
+              "detail": "SEARCH historian_observations USING INDEX idx_obs_field_time (field_code=? AND sampled_at>? AND sampled_at<?)"
+            }
+          ]
+        },
+        "receipt_join_scan": {
+          "cold_first_after_reopen_ms": 1389.558,
+          "count": 1000000,
+          "checksum": 149995000,
+          "warm_ms": [
+            1315.164,
+            1426.416,
+            1370.48,
+            1378.302,
+            1420.685
+          ],
+          "explain": [
+            {
+              "id": 5,
+              "parent": 0,
+              "detail": "SEARCH s USING INDEX idx_obs_src_batch (batch_id=?)"
+            },
+            {
+              "id": 12,
+              "parent": 0,
+              "detail": "SEARCH o USING INTEGER PRIMARY KEY (rowid=?)"
+            },
+            {
+              "id": 22,
+              "parent": 0,
+              "detail": "USE TEMP B-TREE FOR ORDER BY"
+            }
+          ]
+        },
+        "time_range_aggregate": {
+          "cold_first_after_reopen_ms": 9.328,
+          "rows": 14400,
+          "field_count": 10,
+          "warm_ms": [
+            8.416,
+            6.045,
+            6.504,
+            7.359,
+            6.116
+          ],
+          "explain": [
+            {
+              "id": 8,
+              "parent": 0,
+              "detail": "SEARCH historian_observations USING INDEX idx_obs_time (sampled_at>? AND sampled_at<?)"
+            },
+            {
+              "id": 18,
+              "parent": 0,
+              "detail": "USE TEMP B-TREE FOR GROUP BY"
+            }
+          ]
+        },
+        "cold_definition": "首次查询发生在写入连接关闭、重新打开数据库后的第一次服务端查询；Windows OS 文件缓存未清空，因此不是物理冷盘测量。warm 为其后连续 5 次。"
+      },
+      "scratch_database_path": "E:\\CogniG-scratch\\v69-g8-structural-probe-20261016\\no-projection-two-sources.db"
+    }
+  ],
+  "limitations": [
+    "DDL 手工摘取自 src/main/migrations/v066.ts、src/main/migrations/legacy-baseline.ts 与 v091 provenance 列，不通过产品迁移器或服务层。",
+    "字段码取当前仓库 resources/industry-packs/fcc.cgpack 的前十个真实 FCC field_dictionary.field_code；时间和值由固定算法合成。",
+    "冷样本是写库关闭后重新打开的首次查询，Windows OS 文件缓存未清空；不等于物理冷盘。",
+    "只比较三张读数存储表与索引，不包括原值层、实际完整库其它表、冲突负载或 Electron 服务编排。",
+    "无投影 DDL 是结构假设；结果不能宣称产品已改造、查询 P95 通过或具备现场容量保证。"
+  ]
+}
