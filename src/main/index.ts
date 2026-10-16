@@ -542,6 +542,8 @@ app.whenReady().then(() => {
   }
   const { registerAllIpcHandlers } = require('./ipc/index') as typeof import('./ipc/index');
   registerAllIpcHandlers(ctx);
+  // V6.9 I3b：上次没跑完的重算作业（改对应 / 撤销后排的）在后台续跑
+  (require('./rebind-scheduler') as typeof import('./rebind-scheduler')).kickRebindJobs();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

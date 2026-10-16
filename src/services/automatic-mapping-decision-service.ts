@@ -346,6 +346,16 @@ export class AutomaticMappingDecisionService {
     if (!database) throw new AutomaticMappingError('AUTOMAP_SCHEMA_NOT_READY', '未提供数据库连接');
   }
 
+  /**
+   * V6.9 I3b（R34）：「改一列对应」的候选——本工艺全部无冲突字段按线索排序（与首次确认的排序候选同一套），
+   * 不受来源档案既有规则、位号表或别名命中影响（那些只给一个候选，改对应时操作员要能看到全部可选字段）。
+   */
+  changeCandidates(column: AutomaticMappingPreview['columns'][number], processCode: string): AutomaticMappingDecision {
+    this.assertSchema();
+    const parsed = PreviewColumnSchema.parse(column);
+    return this.rankedOrNoCandidate(parsed, processCode, this.readFields(), this.readGraphNodes());
+  }
+
   buildPlan(raw: unknown, options: { operatorConfirmation?: boolean } = {}): AutomaticMappingPlan {
     this.assertSchema();
     const parsed = AutomaticMappingPreviewSchema.safeParse(raw);

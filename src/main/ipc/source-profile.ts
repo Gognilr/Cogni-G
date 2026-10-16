@@ -6,6 +6,7 @@ import { capabilityManager } from '../ipc-capabilities';
 import { getDatabase } from '../database';
 import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
+import { kickRebindJobs } from '../rebind-scheduler';
 import { auditRepository } from '../../repositories/audit-repository';
 import {
   MappingRevisionRepository,
@@ -125,10 +126,12 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
     if (auth) return auth;
     try {
       const currentActor = ctx.actor();
-      return ipcOk(revocationService().revoke(parsed.data, {
+      const revoked = revocationService().revoke(parsed.data, {
         userId: currentActor.userId,
         operatorName: currentActor.name,
-      }));
+      });
+      kickRebindJobs(); // V6.9 I3b：撤销与重算作业同一事务排队，这里开始在后台跑
+      return ipcOk(revoked);
     } catch (error) {
       if (error instanceof SourceMappingRevocationError) return ipcErr(error.errorCode, error.message);
       return ipcErr('MAPPING_REVOCATION_FAILED', (error as Error).message);
@@ -193,6 +196,7 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
         headerRow: preview.headerRowIndex + 1,
         sheetName: preview.sheetName ?? null,
       }, { userId: currentActor.userId, operatorName: currentActor.name });
+      kickRebindJobs(); // V6.9 I3b：新确认的列在历史回执上的原值随后台作业补进字段数据
       const refreshed = await historianImportService.previewFile(parsed.data.file_path, {
         automaticMapping: { processCode: parsed.data.process_code, operatorConfirmation: true },
         // V6.9 F6：确认针对的是操作员在预览里选的那张工作表

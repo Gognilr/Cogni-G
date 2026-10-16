@@ -6,6 +6,7 @@ import type { IpcContext } from '../ipc-context';
 import { capabilityManager } from '../ipc-capabilities';
 import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
+import { kickRebindJobs } from '../rebind-scheduler';
 import { limsImportService } from '../../services/lims-import-service';
 import { limsOperatorImportService } from '../../services/lims-operator-import-service';
 import { ConfirmOperatorMappingsSchema, OperatorMappingConfirmationError } from '../../services/operator-mapping-confirmation-service';
@@ -127,10 +128,12 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
       productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
       const filePath = assertSelectedFileAccess(event.sender.id, parsed.data.file_path, ['xlsx', 'csv', 'json'], IMPORT_BUDGET.maxWholeFileBytes);
       const current = ctx.actor();
-      return ipcOk(await limsOperatorImportService.confirmMappings(
+      const confirmed = await limsOperatorImportService.confirmMappings(
         { ...parsed.data, file_path: filePath },
         { userId: current.userId, operatorName: current.name },
-      ));
+      );
+      kickRebindJobs(); // V6.9 I3b：确认发布新版本时同事务排的重算作业（化验回执无原值块，作业如实列为跳过）
+      return ipcOk(confirmed);
     } catch (e) {
       if (e instanceof OperatorMappingConfirmationError) return ipcErr(e.errorCode, e.message);
       return ipcErr((e as { errorCode?: string }).errorCode || 'OPERATOR_MAPPING_CONFIRM_FAILED', (e as Error).message);

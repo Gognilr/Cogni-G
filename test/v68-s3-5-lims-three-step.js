@@ -326,9 +326,15 @@ async function main() {
       assert.deepStrictEqual(tasks, [state.taskCreate, state.taskAttach].sort((a, b) => a - b));
       const receipts = db.prepare('SELECT batch_id FROM source_mapping_revision_revocation_receipts WHERE revocation_id=? ORDER BY batch_id').all(revocation.revocation_id).map(r => r.batch_id);
       assert.deepStrictEqual(receipts, [state.batchA, state.batchB].sort((a, b) => a - b));
+      // V6.9 I3b（G7）：撤销后不得再自动复用已撤销的映射版本——档案退回上一有效版本（这里没有 ⇒ 0，未确认），
+      // 同格式文件重新走确认；此前断言的「BLOCKED」正是撤销后该格式永久导不进的缺陷。
+      assert.strictEqual(db.prepare('SELECT current_mapping_revision AS r FROM source_profiles WHERE profile_id=? AND version=?')
+        .get(profile.profile_id, profile.version).r, 0, '没有更早的有效版本时档案应回到未确认');
       const after = await limsOperatorImportService.preview(files.b, processCode);
-      assert.strictEqual(after.automaticMapping.status, 'BLOCKED', '撤销后不得再自动复用已撤销的映射版本');
-      await assert.rejects(() => limsOperatorImportService.importFile({ filePath: files.b, processCode, operatorName: actor.operatorName, operatorUserId: actor.userId }));
+      assert.notStrictEqual(after.automaticMapping.status, 'BLOCKED', `撤销后同格式文件不得被阻断：${after.automaticMapping.blockReason || ''}`);
+      assert.ok(!(after.automaticMapping.plan.decisions || []).some(d => d.disposition === 'AUTO_APPLY'), '撤销后不得再自动复用已撤销的映射版本');
+      await assert.rejects(() => limsOperatorImportService.importFile({ filePath: files.b, processCode, operatorName: actor.operatorName, operatorUserId: actor.userId }),
+        e => e.errorCode === 'LIMS_OPERATOR_MAPPING_PENDING', '撤销后须先重新确认才能导入');
     });
 
     // ═══ 复核第一轮：⑦ 分层 / ⑧ 与时序交接同表 / ⑨ 台账实绩回填 ═══════════════════════════════

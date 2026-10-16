@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import type { SourceProfileActor } from './source-profile-service';
 import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
+import { enqueueRebindJob } from './historian-rebind-service';
 
 export const RevokeMappingRevisionSchema = z.object({
   profile_id: z.string().uuid(),
@@ -110,6 +111,30 @@ export class SourceMappingRevocationService {
         input.profile_id, input.profile_version, input.mapping_revision,
       );
       if (disabled.changes !== 1) throw new SourceMappingRevocationError('MAPPING_REVOCATION_CONFLICT', '映射版本状态已变化，请重新加载');
+      // V6.9 I3b（G7）：撤销的是档案当前版本时，指针退回此前最近一个仍为已批准的版本；没有就回到 0（未确认，
+      // 下次导入同格式文件重新确认）。此前只停用不退指针，之后读当前对应恒报「未审批」，该格式从此导不进。
+      const profile = this.database.prepare(`SELECT current_mapping_revision FROM source_profiles
+        WHERE profile_id=? AND version=?`).get(input.profile_id, input.profile_version) as { current_mapping_revision: number } | undefined;
+      let fallbackRevision = profile?.current_mapping_revision ?? 0;
+      if (profile && profile.current_mapping_revision === input.mapping_revision) {
+        fallbackRevision = (this.database.prepare(`SELECT COALESCE(MAX(mapping_revision),0) AS m FROM source_profile_mapping_revisions
+          WHERE profile_id=? AND profile_version=? AND status='approved' AND mapping_revision<?`).get(
+          input.profile_id, input.profile_version, input.mapping_revision,
+        ) as { m: number }).m;
+        this.database.prepare(`UPDATE source_profiles SET current_mapping_revision=?, revision=revision+1, updated_at=?
+          WHERE profile_id=? AND version=? AND current_mapping_revision=?`).run(
+          fallbackRevision, now, input.profile_id, input.profile_version, input.mapping_revision,
+        );
+      }
+      // 该档案名下回执按退回后的当前版本重算（被撤销版本推出的字段数据清掉）；与撤销同一事务排队
+      const rebindJobId = enqueueRebindJob(this.database, {
+        profileId: input.profile_id,
+        profileVersion: input.profile_version,
+        fromRevision: input.mapping_revision,
+        toRevision: fallbackRevision,
+        reason: 'REVOKE',
+        actorName: actor.operatorName,
+      });
       this.auditSink.write({
         actionCode: 'SOURCE_MAPPING_REVISION_REVOKED',
         targetType: 'source_mapping_revision',
@@ -124,6 +149,8 @@ export class SourceMappingRevocationService {
           affected_receipts_sha256: receiptHash,
           affected_task_count: uniqueTaskCount,
           affected_tasks_sha256: taskHash,
+          fallback_mapping_revision: fallbackRevision,
+          rebind_job_id: rebindJobId,
         },
       });
       return this.readOne(input.profile_id, input.profile_version, input.mapping_revision) as MappingRevocationSummary;

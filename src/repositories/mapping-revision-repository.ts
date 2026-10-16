@@ -298,11 +298,14 @@ export class MappingRevisionRepository implements SourceMappingRevisionGovernanc
         affectedReceiptIds.push(receipt.batch_id);
       }
     }
+    // V6.9 I3b：与发布同口径——撤销后版本号不复用，新版本号 = max(当前, 已停用的最大号) + 1（已批准的新版本在登记时已插入，不计）
+    const maxUsed = (this.database.prepare(`SELECT COALESCE(MAX(mapping_revision),0) AS m FROM source_profile_mapping_revisions
+      WHERE profile_id=? AND profile_version=? AND status<>'approved'`).get(input.profile_id, input.profile_version) as { m: number }).m;
     const impactScope: MappingRevisionImpactScope = {
       profile_id: input.profile_id,
       profile_version: input.profile_version,
       base_mapping_revision: input.expected_mapping_revision,
-      proposed_mapping_revision: input.expected_mapping_revision + 1,
+      proposed_mapping_revision: Math.max(input.expected_mapping_revision, maxUsed) + 1,
       changed_raw_tags: changedRawTags,
       affected_receipt_ids: affectedReceiptIds,
       receipt_count_examined: receiptRows.length,

@@ -16,6 +16,8 @@ import {
   type SourceProfileActor,
   type SourceProfileView,
 } from './source-profile-service';
+import { enqueueRebindJob } from './historian-rebind-service';
+import { decodeRawBlock, normalizeRawTag } from './historian-raw-layer';
 
 export interface OperatorMappingChoice {
   raw_tag: string;
@@ -36,36 +38,49 @@ export interface ConfirmOperatorMappingsInput {
   choices: OperatorMappingChoice[];
 }
 
+/** 一列的选择：候选字段（+ 来源单位与处理方式）/ 不导入 / 以后再说，三者恰选其一。 */
+export const OperatorMappingChoiceSchema = z.object({
+  raw_tag: z.string().trim().min(1).max(256),
+  skip: z.boolean().optional(),
+  /** V6.9 I0 / R31：「以后再说」——本次不对应、不忽略；原值随导入暂存，同格式文件上补确认后可重跑映射补进字段数据。 */
+  defer: z.boolean().optional(),
+  candidate_index: z.number().int().min(0).max(5000).optional(),
+  source_unit: z.string().trim().min(1).max(64).optional(),
+  unit_action: z.enum(['DIRECT', 'CONVERT']).optional(),
+}).strict().superRefine((choice, ctx) => {
+  if (choice.skip === true && choice.defer === true) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 不能同时选择不导入和以后再说` });
+  } else if (choice.defer === true) {
+    if (choice.candidate_index !== undefined || choice.source_unit !== undefined || choice.unit_action !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 已选择以后再说，不得同时携带候选或单位` });
+    }
+  } else if (choice.skip === true) {
+    if (choice.candidate_index !== undefined || choice.source_unit !== undefined || choice.unit_action !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 已选择不导入，不得同时携带候选或单位` });
+    }
+  } else if (choice.candidate_index === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 必须选择候选字段或选择不导入` });
+  }
+});
+
 export const ConfirmOperatorMappingsSchema = z.object({
   file_path: z.string().trim().min(1).max(4096),
   process_code: z.string().trim().min(1).max(128),
   default_timezone: z.string().trim().min(1).max(64),
   /** V6.9 F6：Excel 多工作表时，操作员在预览里选的那张表。 */
   sheet: z.union([z.string().trim().min(1).max(256), z.number().int().min(0).max(4096)]).optional(),
-  choices: z.array(z.object({
-    raw_tag: z.string().trim().min(1).max(256),
-    skip: z.boolean().optional(),
-    /** V6.9 I0 / R31：「以后再说」——本次不对应、不忽略；原值随导入暂存，同格式文件上补确认后可重跑映射补进字段数据。 */
-    defer: z.boolean().optional(),
-    candidate_index: z.number().int().min(0).max(5000).optional(),
-    source_unit: z.string().trim().min(1).max(64).optional(),
-    unit_action: z.enum(['DIRECT', 'CONVERT']).optional(),
-  }).strict().superRefine((choice, ctx) => {
-    if (choice.skip === true && choice.defer === true) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 不能同时选择不导入和以后再说` });
-    } else if (choice.defer === true) {
-      if (choice.candidate_index !== undefined || choice.source_unit !== undefined || choice.unit_action !== undefined) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 已选择以后再说，不得同时携带候选或单位` });
-      }
-    } else if (choice.skip === true) {
-      if (choice.candidate_index !== undefined || choice.source_unit !== undefined || choice.unit_action !== undefined) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 已选择不导入，不得同时携带候选或单位` });
-      }
-    } else if (choice.candidate_index === undefined) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `列 ${choice.raw_tag} 必须选择候选字段或选择不导入` });
-    }
-  })).min(1).max(5000),
+  choices: z.array(OperatorMappingChoiceSchema).min(1).max(5000),
 }).strict();
+
+/** V6.9 I3b（R34）：在回执上改一列的对应。 */
+export const ChangeColumnMappingSchema = z.object({
+  batch_id: z.number().int().positive(),
+  choice: OperatorMappingChoiceSchema,
+  /** 界面看到的映射版本；与当前不一致即拒绝（别人刚改过）。 */
+  expected_mapping_revision: z.number().int().min(0).optional(),
+  reason: z.string().trim().min(4).max(1_000).optional(),
+}).strict();
+export type ChangeColumnMappingInput = z.infer<typeof ChangeColumnMappingSchema>;
 
 interface StoredMapping {
   raw_tag: string;
@@ -165,63 +180,7 @@ export class OperatorMappingConfirmationService {
         skipped.push({ raw_tag: decision.raw_tag, raw_tag_normalized: normalizedTag(decision.raw_tag) });
         continue;
       }
-      const candidate = decision.candidates[choice.candidate_index as number];
-      if (!candidate || candidate.conflicts.length > 0) {
-        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CANDIDATE_INVALID', `列 ${decision.raw_tag} 的候选已失效或含冲突`);
-      }
-      // 无量纲字段：字段无规范单位、服务端也未要求来源单位 ⇒ 恒等映射，不接受任何单位或换算声明。
-      if (!candidate.field_unit && !candidate.requires_source_unit_confirmation) {
-        if (choice.source_unit !== undefined || (choice.unit_action !== undefined && choice.unit_action !== 'DIRECT')) {
-          throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_DIMENSIONLESS_UNIT', `列 ${decision.raw_tag} 映射到无量纲字段，不得声明单位或换算`);
-        }
-        selected.push({
-          raw_tag: decision.raw_tag,
-          raw_tag_normalized: normalizedTag(decision.raw_tag),
-          field_code: candidate.field_code,
-          scale_factor: 1,
-          offset_value: 0,
-          source_unit: null,
-          target_unit: null,
-          legacy_mapping_id: null,
-          authority_rank: 1000,
-          substitution_order: 0,
-        });
-        continue;
-      }
-      if (!choice.source_unit || !choice.unit_action) {
-        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHOICES_INCOMPLETE', `列 ${decision.raw_tag} 必须确认来源单位和处理方式`);
-      }
-      const sourceUnit = choice.source_unit;
-      if (candidate.requires_source_unit_confirmation
-        && !candidate.unit_options?.some(option => normalizedUnit(option.unit_code) === normalizedUnit(sourceUnit))) {
-        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_UNIT_NOT_REGISTERED', `列 ${decision.raw_tag} 的来源单位不在服务端已登记候选中`);
-      }
-      if (!candidate.requires_source_unit_confirmation
-        && normalizedUnit(sourceUnit) !== normalizedUnit(decision.source_unit)) {
-        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_SOURCE_UNIT_CHANGED', `列 ${decision.raw_tag} 的来源单位与服务端文件预览不一致`);
-      }
-      const targetUnit = candidate.field_unit;
-      if (!targetUnit) {
-        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_TARGET_UNIT_MISSING', `字段 ${candidate.field_name} 没有规范单位`);
-      }
-      const sameUnit = normalizedUnit(sourceUnit) === normalizedUnit(targetUnit);
-      if ((sameUnit && choice.unit_action !== 'DIRECT') || (!sameUnit && choice.unit_action !== 'CONVERT')) {
-        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_UNIT_ACTION_INVALID', `列 ${decision.raw_tag} 必须按已登记单位关系选择直接使用或换算`);
-      }
-      // 同一单位即恒等映射，不查换算表（%、g/cm³、μg/g、kWh、Nm³ 等未登记换算关系的单位只能走这条）。
-      const formula = sameUnit ? { scale: 1, offset: 0 } : this.deriveApprovedConversion(candidate.field_code, sourceUnit, targetUnit);
-      selected.push({
-        raw_tag: decision.raw_tag,
-        raw_tag_normalized: normalizedTag(decision.raw_tag),
-        field_code: candidate.field_code,
-        scale_factor: formula.scale,
-        offset_value: formula.offset,
-        source_unit: sourceUnit,
-        target_unit: targetUnit,
-        legacy_mapping_id: null,
-        authority_rank: 1000,
-        substitution_order: 0,
-      });
+      selected.push(this.resolveMappedChoice(decision, choice));
     }
 
     const prefix = idempotencyPrefix(input, actor, plan.header_fingerprint_sha256);
@@ -277,6 +236,14 @@ export class OperatorMappingConfirmationService {
       if (selected.length === 0) {
         // 只新增忽略、没有新映射：不另起 revision，忽略记录挂在当前 revision 上。
         this.writeIgnoredTags(profile, profile.current_mapping_revision, skipped, previousIgnored, byTag, actor);
+        // V6.9 I3b：新忽略的列从已导入回执的未映射暂存里清掉（重算作业的暂存自检会发现并重建）
+        if (skipped.length > 0) {
+          enqueueRebindJob(this.database, {
+            profileId: profile.profile_id, profileVersion: profile.version,
+            fromRevision: profile.current_mapping_revision, toRevision: profile.current_mapping_revision,
+            reason: 'CHANGE', actorName: actor.operatorName,
+          });
+        }
         return {
           mapping_revision: profile.current_mapping_revision,
           confirmed_columns: 0,
@@ -309,6 +276,12 @@ export class OperatorMappingConfirmationService {
       }, actor);
       // 新 revision 上：沿用此前仍未映射的忽略列 + 本次新忽略的列。
       this.writeIgnoredTags(profile, published.mapping_revision, skipped, previousIgnored, byTag, actor);
+      // V6.9 I3b（R32）：此前「以后再说」或不认识的列在同格式文件上确认后，历史回执里的原值自动补进字段数据
+      enqueueRebindJob(this.database, {
+        profileId: profile.profile_id, profileVersion: profile.version,
+        fromRevision: profile.current_mapping_revision, toRevision: published.mapping_revision,
+        reason: 'LATE_BIND', actorName: actor.operatorName,
+      });
       return {
         mapping_revision: published.mapping_revision,
         confirmed_columns: selected.length,
@@ -325,6 +298,162 @@ export class OperatorMappingConfirmationService {
       WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).all(
       profile.profile_id, profile.version, profile.current_mapping_revision,
     ) as Array<{ raw_tag: string; raw_tag_normalized: string }>;
+  }
+
+  /**
+   * 一列的选择 → 一条映射：候选必须无冲突、无量纲字段不得带单位、来源单位须在已登记候选里、
+   * 同单位直接用 / 不同单位按已登记换算（量纲不一致的候选在服务端已被排除）。表头确认与 V6.9 I3「改一列对应」共用。
+   */
+  private resolveMappedChoice(decision: AutomaticMappingDecision, choice: OperatorMappingChoice): StoredMapping {
+    const candidate = decision.candidates[choice.candidate_index as number];
+    if (!candidate || candidate.conflicts.length > 0) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CANDIDATE_INVALID', `列 ${decision.raw_tag} 的候选已失效或含冲突`);
+    }
+    // 无量纲字段：字段无规范单位、服务端也未要求来源单位 ⇒ 恒等映射，不接受任何单位或换算声明。
+    if (!candidate.field_unit && !candidate.requires_source_unit_confirmation) {
+      if (choice.source_unit !== undefined || (choice.unit_action !== undefined && choice.unit_action !== 'DIRECT')) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_DIMENSIONLESS_UNIT', `列 ${decision.raw_tag} 映射到无量纲字段，不得声明单位或换算`);
+      }
+      return {
+        raw_tag: decision.raw_tag,
+        raw_tag_normalized: normalizedTag(decision.raw_tag),
+        field_code: candidate.field_code,
+        scale_factor: 1,
+        offset_value: 0,
+        source_unit: null,
+        target_unit: null,
+        legacy_mapping_id: null,
+        authority_rank: 1000,
+        substitution_order: 0,
+      };
+    }
+    if (!choice.source_unit || !choice.unit_action) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHOICES_INCOMPLETE', `列 ${decision.raw_tag} 必须确认来源单位和处理方式`);
+    }
+    const sourceUnit = choice.source_unit;
+    if (candidate.requires_source_unit_confirmation
+      && !candidate.unit_options?.some(option => normalizedUnit(option.unit_code) === normalizedUnit(sourceUnit))) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_UNIT_NOT_REGISTERED', `列 ${decision.raw_tag} 的来源单位不在服务端已登记候选中`);
+    }
+    if (!candidate.requires_source_unit_confirmation
+      && normalizedUnit(sourceUnit) !== normalizedUnit(decision.source_unit)) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_SOURCE_UNIT_CHANGED', `列 ${decision.raw_tag} 的来源单位与服务端文件预览不一致`);
+    }
+    const targetUnit = candidate.field_unit;
+    if (!targetUnit) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_TARGET_UNIT_MISSING', `字段 ${candidate.field_name} 没有规范单位`);
+    }
+    const sameUnit = normalizedUnit(sourceUnit) === normalizedUnit(targetUnit);
+    if ((sameUnit && choice.unit_action !== 'DIRECT') || (!sameUnit && choice.unit_action !== 'CONVERT')) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_UNIT_ACTION_INVALID', `列 ${decision.raw_tag} 必须按已登记单位关系选择直接使用或换算`);
+    }
+    // 同一单位即恒等映射，不查换算表（%、g/cm³、μg/g、kWh、Nm³ 等未登记换算关系的单位只能走这条）。
+    const formula = sameUnit ? { scale: 1, offset: 0 } : this.deriveApprovedConversion(candidate.field_code, sourceUnit, targetUnit);
+    return {
+      raw_tag: decision.raw_tag,
+      raw_tag_normalized: normalizedTag(decision.raw_tag),
+      field_code: candidate.field_code,
+      scale_factor: formula.scale,
+      offset_value: formula.offset,
+      source_unit: sourceUnit,
+      target_unit: targetUnit,
+      legacy_mapping_id: null,
+      authority_rank: 1000,
+      substitution_order: 0,
+    };
+  }
+
+  /**
+   * V6.9 I3b（R34）：操作员在某份回执上改一列的对应——改成本工艺另一个字段（单位按已登记单位选择，
+   * 与首次确认同一套校验）、不导入、或以后再说。不能新建字段、不能写换算公式。
+   * 在来源档案当前映射版本基础上改这一列并发布新版本（署名、治理与首次确认相同），同一事务排重算作业：
+   * 该档案名下全部回执按新版本重算受影响字段。候选由服务端从本回执保存的原值现算，渲染层只回传选择。
+   */
+  changeColumnMapping(
+    input: ChangeColumnMappingInput,
+    candidatesFor: (column: { raw_tag: string; source_unit: null; declared_unit: string | null; description: string | null; sample_values: number[] }, processCode: string) => AutomaticMappingDecision,
+    actor: SourceProfileActor,
+  ): { mapping_revision: number; previous_mapping_revision: number; rebind_job_id: string | null } {
+    const parsedInput = ChangeColumnMappingSchema.parse(input);
+    const choice = parsedInput.choice;
+    const key = normalizeRawTag(choice.raw_tag);
+    return this.database.transaction(() => {
+      const ledger = this.database.prepare(`SELECT profile_id, profile_version FROM historian_receipt_bindings
+        WHERE batch_id=? ORDER BY id DESC LIMIT 1`).get(parsedInput.batch_id) as { profile_id: string | null; profile_version: number | null } | undefined;
+      if (!ledger?.profile_id || ledger.profile_version === null) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHANGE_NO_PROFILE', '这份回执不是按来源档案导入的（或没有保存原始读数），不能在回执上改对应；请删除后按新对应重新导入');
+      }
+      const block = this.database.prepare(`SELECT raw_tag, declared_unit, description, t0, payload FROM historian_raw_blocks
+        WHERE batch_id=? AND raw_tag_normalized=? ORDER BY column_index, block_seq LIMIT 1`).get(parsedInput.batch_id, key) as
+        { raw_tag: string; declared_unit: string | null; description: string | null; t0: string; payload: Buffer } | undefined;
+      if (!block) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHANGE_NO_RAW', `回执 #${parsedInput.batch_id} 里没有列 ${choice.raw_tag} 的原始读数`);
+      const profile = this.findSelectedProfile({ source_profile: { profile_id: ledger.profile_id, version: ledger.profile_version } } as AutomaticMappingPlan);
+      if (!profile || profile.status !== 'approved') {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROFILE_INVALID', '来源档案已停用，不能改对应');
+      }
+      if (parsedInput.expected_mapping_revision !== undefined && parsedInput.expected_mapping_revision !== profile.current_mapping_revision) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROFILE_STALE', '映射版本已被其他人更新，请刷新后再改');
+      }
+
+      const mappings = new Map(this.readCurrentMappings(profile).map(mapping => [mapping.raw_tag_normalized, mapping]));
+      const previousIgnored = this.readIgnoredTags(profile);
+      const wasIgnored = previousIgnored.some(item => item.raw_tag_normalized === key);
+      const before = mappings.get(key);
+      let selected: StoredMapping | null = null;
+      if (choice.skip !== true && choice.defer !== true) {
+        const values = decodeRawBlock(block.t0, block.payload).slice(0, 8).map(item => item.value);
+        const decision = candidatesFor({ raw_tag: block.raw_tag, source_unit: null, declared_unit: block.declared_unit, description: block.description, sample_values: values }, profile.process_code);
+        if (decision.disposition === 'BLOCKED' || decision.candidates.length === 0) {
+          throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CANDIDATE_INVALID', `列 ${block.raw_tag} 在本工艺没有可选的无冲突字段`);
+        }
+        selected = this.resolveMappedChoice({ ...decision, raw_tag: before?.raw_tag ?? block.raw_tag }, choice);
+      }
+      const unchanged = selected
+        ? Boolean(before && before.field_code === selected.field_code && before.scale_factor === selected.scale_factor && before.offset_value === selected.offset_value)
+        : choice.skip === true ? (!before && wasIgnored) : (!before && !wasIgnored);
+      if (unchanged) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHANGE_NOOP', `列 ${block.raw_tag} 的对应没有变化`);
+
+      if (selected) mappings.set(key, selected);
+      else mappings.delete(key);
+      if (mappings.size === 0) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_ALL_SKIPPED', '改完以后这个来源档案一列对应都没有了；请改成别的字段，或删除回执');
+      }
+      const ignoredNext = previousIgnored.filter(item => item.raw_tag_normalized !== key);
+      const skipped = choice.skip === true ? [{ raw_tag: block.raw_tag, raw_tag_normalized: key }] : [];
+      const proposed = [...mappings.values()]
+        .sort((a, b) => a.raw_tag_normalized.localeCompare(b.raw_tag_normalized))
+        .map(({ raw_tag_normalized: _normalized, ...mapping }) => mapping);
+      const impact = this.mappingRevisions.previewRevisionImpact({
+        profile_id: profile.profile_id,
+        profile_version: profile.version,
+        expected_mapping_revision: profile.current_mapping_revision,
+        proposed_mappings: proposed,
+      });
+      const target = selected ? `${selected.field_code}${selected.source_unit ? `（来源单位 ${selected.source_unit}）` : ''}` : choice.skip === true ? '不导入' : '以后再说';
+      const published = this.sourceProfiles.publishMappingRevision({
+        idempotency_key: `operator-change.${semanticHashRef('operator-mapping-change.v1', {
+          batch: parsedInput.batch_id, tag: key, choice, actor: actor.userId, base: profile.current_mapping_revision,
+        })}`,
+        profile_id: profile.profile_id,
+        profile_version: profile.version,
+        process_code: profile.process_code,
+        expected_mapping_revision: profile.current_mapping_revision,
+        mappings: proposed,
+        governance: {
+          change_summary: `操作员在回执 #${parsedInput.batch_id} 上把列 ${block.raw_tag} 的对应改为：${target}`,
+          approval_reason: parsedInput.reason
+            ?? '操作员从服务端按本回执原始读数现算的候选中选择；单位按字段规范单位与已登记换算确认，不新建字段、不写换算公式。',
+          expected_impact_scope_sha256: impact.impact_scope_sha256,
+        },
+      }, actor);
+      this.writeIgnoredTags(profile, published.mapping_revision, skipped, ignoredNext, mappings, actor);
+      const jobId = enqueueRebindJob(this.database, {
+        profileId: profile.profile_id, profileVersion: profile.version,
+        fromRevision: profile.current_mapping_revision, toRevision: published.mapping_revision,
+        reason: 'CHANGE', actorName: actor.operatorName,
+      });
+      return { mapping_revision: published.mapping_revision, previous_mapping_revision: profile.current_mapping_revision, rebind_job_id: jobId };
+    })();
   }
 
   private writeIgnoredTags(

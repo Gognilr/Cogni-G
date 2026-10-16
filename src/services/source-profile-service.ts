@@ -1047,7 +1047,11 @@ export class SourceProfileService {
         }
       }
 
-      const nextRevision = input.expected_mapping_revision + 1;
+      // V6.9 I3b：撤销后档案指针会退回此前的已批准版本，被撤销的版本号仍占着——新版本号越过已停用的最大号，
+      // 不能按「当前 + 1」复用停用版本的号（否则撤销后再确认必撞主键）。
+      const maxUsed = (this.database.prepare(`SELECT COALESCE(MAX(mapping_revision),0) AS m FROM source_profile_mapping_revisions
+        WHERE profile_id=? AND profile_version=? AND status<>'approved'`).get(input.profile_id, input.profile_version) as { m: number }).m;
+      const nextRevision = Math.max(input.expected_mapping_revision, maxUsed) + 1;
       const now = nowIso();
       this.database.prepare(`INSERT INTO source_profile_mapping_revisions
         (profile_id, profile_version, mapping_revision, status, snapshot_sha256, mapping_count,

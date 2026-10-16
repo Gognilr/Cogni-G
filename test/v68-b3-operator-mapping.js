@@ -287,15 +287,22 @@ async function main() {
       revokedAuditCountBefore + 1, '幂等撤销不得重复审计');
     assert.strictEqual(revocations.list({ profile_id: profile.profile_id, profile_version: profile.version }).length, 1);
 
-    let stoppedByRevocation = false;
-    try {
-      makePlan(decisions, processCode, ['B3-TEMP'], 'b3-after-revocation.csv');
-    } catch (error) {
-      stoppedByRevocation = error.errorCode === 'AUTOMAP_PROFILE_CORRUPT';
-    }
-    assert.ok(stoppedByRevocation, '撤销 current revision 后必须阻断继续自动应用');
+    // V6.9 I3b（G7）：撤销 current revision 后不得再自动应用被撤销版本；档案退回上一有效版本（rev 1），
+    // 此前只停用不退指针 ⇒ 读当前对应恒报 AUTOMAP_PROFILE_CORRUPT，该格式从此导不进（本条原先断言的就是这个缺陷）。
+    assert.strictEqual(db.prepare('SELECT current_mapping_revision AS r FROM source_profiles WHERE profile_id=? AND version=?')
+      .get(profile.profile_id, profile.version).r, 1, '撤销 current revision 后档案应退回上一有效版本');
+    const afterRevocation = makePlan(decisions, processCode, ['B3-TEMP', 'B3-TEMP-ALT'], 'b3-after-revocation.csv');
+    const keep = afterRevocation.decisions.find(item => item.raw_tag === 'B3-TEMP');
+    const revokedColumn = afterRevocation.decisions.find(item => item.raw_tag === 'B3-TEMP-ALT');
+    assert.strictEqual(keep.disposition, 'AUTO_APPLY', 'rev 1 已有的对应照常自动应用');
+    assert.strictEqual(keep.applied_mapping.mapping_revision, 1);
+    assert.notStrictEqual(revokedColumn.disposition, 'AUTO_APPLY', '只在被撤销版本里的对应不得再自动应用');
+    assert.ok(!afterRevocation.decisions.some(item => item.applied_mapping && item.applied_mapping.mapping_revision === 2), '计划不得引用被撤销版本');
     exitCode = 0;
     console.log('V6.8 B3 operator mapping regression passed (confirmation, reuse, changed-header, rollback, revocation).');
+  } catch (error) {
+    console.error(error); // finally 里 app.exit 会抢在外层 catch 打印之前退出，断言现场必须在这里留下
+    throw error;
   } finally {
     for (const [object, key, value] of originals.reverse()) object[key] = value;
     if (database && database.getDatabase && database.getDatabase()) database.closeDatabase();
