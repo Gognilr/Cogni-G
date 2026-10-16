@@ -1,3 +1,5 @@
+import { copyColumnMappingChoices } from './column-mapping-choices';
+import { enqueueRebindJob, type RebindReason } from './historian-rebind-service';
 import crypto from 'crypto';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
@@ -301,6 +303,7 @@ export interface SourceMappingView {
 }
 
 export interface PublishedMappingRevision {
+  rebind_job_id?: string | null;
   profile_id: string;
   profile_version: number;
   mapping_revision: number;
@@ -845,7 +848,7 @@ export class SourceProfileService {
     return { outcome: 'MATCHED', profile: only, candidates, reason: 'APPROVED_DETERMINISTIC_MATCH' };
   }
 
-  publishMappingRevision(raw: unknown, rawActor: SourceProfileActor): PublishedMappingRevision {
+  publishMappingRevision(raw: unknown, rawActor: SourceProfileActor, options: { forceNewRevision?: boolean; rebindReason?: RebindReason } = {}): PublishedMappingRevision {
     this.assertSchema();
     const input = parseInput(PublishSourceMappingRevisionSchema, raw);
     const actor = this.actor(rawActor);
@@ -1028,7 +1031,7 @@ export class SourceProfileService {
           WHERE profile_id=? AND profile_version=? AND mapping_revision=? AND status='approved'`).get(
           input.profile_id, input.profile_version, input.expected_mapping_revision,
         ) as { snapshot_sha256: string; mapping_count: number } | undefined;
-        if (current?.snapshot_sha256 === snapshotHash) {
+        if (!options.forceNewRevision && current?.snapshot_sha256 === snapshotHash) {
           const mappings = this.readMappings(input.profile_id, input.profile_version, input.expected_mapping_revision);
           const result = {
             profile_id: input.profile_id,
@@ -1103,6 +1106,7 @@ export class SourceProfileService {
       if (updated.changes !== 1) {
         throw new SourceProfileError('SOURCE_MAPPING_REVISION_CONFLICT', '映射 revision 被并发发布');
       }
+      copyColumnMappingChoices(this.database, input.profile_id, input.profile_version, input.expected_mapping_revision, nextRevision);
       this.auditSink.write({
         actionCode: 'SOURCE_MAPPING_REVISION_PUBLISHED',
         targetType: 'source_mapping_revision',
@@ -1117,7 +1121,13 @@ export class SourceProfileService {
           mapping_count: normalized.length,
         },
       });
+      const rebindJobId = enqueueRebindJob(this.database, {
+        profileId: input.profile_id, profileVersion: input.profile_version,
+        fromRevision: input.expected_mapping_revision, toRevision: nextRevision,
+        reason: options.rebindReason ?? 'CHANGE', actorName: actor.operatorName,
+      });
       const published = {
+        rebind_job_id: rebindJobId,
         profile_id: input.profile_id,
         profile_version: input.profile_version,
         mapping_revision: nextRevision,

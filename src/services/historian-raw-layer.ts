@@ -173,9 +173,13 @@ function removeContribution(db: Database.Database, batchId: number, fieldCode: s
       AND NOT EXISTS (SELECT 1 FROM historian_observation_sources s WHERE s.observation_id=o.observation_id))`).run(fieldCode, fieldCode);
   db.prepare(`DELETE FROM historian_observations WHERE field_code=?
     AND NOT EXISTS (SELECT 1 FROM historian_observation_sources s WHERE s.observation_id=historian_observations.observation_id)`).run(fieldCode);
+  // 投影指针与来源身份一起切到剩余回执，仅更新此前指向本回执的投影。
   db.prepare(`UPDATE historian_samples SET batch_id=(
       SELECT MIN(s.batch_id) FROM historian_observations o JOIN historian_observation_sources s ON s.observation_id=o.observation_id
-      WHERE o.field_code=historian_samples.field_code AND o.sampled_at=historian_samples.sampled_at)
+      WHERE o.field_code=historian_samples.field_code AND o.sampled_at=historian_samples.sampled_at),
+    data_origin=COALESCE((SELECT b.data_origin FROM historian_import_batches b WHERE b.batch_id=(
+      SELECT MIN(s.batch_id) FROM historian_observations o JOIN historian_observation_sources s ON s.observation_id=o.observation_id
+      WHERE o.field_code=historian_samples.field_code AND o.sampled_at=historian_samples.sampled_at)), 'LEGACY_EXISTING')
     WHERE batch_id=? AND field_code=?`).run(batchId, fieldCode);
   db.prepare('DELETE FROM historian_observation_conflicts WHERE incoming_batch=? AND field_code=?').run(batchId, fieldCode);
   db.prepare('UPDATE historian_observation_conflicts SET existing_batch=NULL WHERE existing_batch=? AND field_code=?').run(batchId, fieldCode);

@@ -1,3 +1,4 @@
+import { readColumnMappingChoices } from './column-mapping-choices';
 import crypto from 'crypto';
 import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import type Database from 'better-sqlite3';
@@ -378,6 +379,9 @@ export class AutomaticMappingDecisionService {
       ? this.resolveControlledTemplate(selectedProfile, input, headerFingerprint)
       : null;
     const templateByHeader = this.indexTemplate(template);
+    const columnChoices = selectedProfile
+      ? readColumnMappingChoices(this.database, selectedProfile.profile_id, selectedProfile.version, selectedProfile.current_mapping_revision)
+      : new Map();
     const duplicateTags = this.duplicateRawTags(headers);
     // V6.9 I2 / R30：本工艺工厂位号表（化验文件的待映射项是化验项目名，不按位号表）
     const tagList: Map<string, TagListEntry> = input.adapter_kind === 'lims'
@@ -391,13 +395,14 @@ export class AutomaticMappingDecisionService {
       profileReason: profileMatch.reason,
       exactRule: exactByTag.get(normalizeProfileExact(column.raw_tag)) ?? null,
       controlledTemplate: template,
-      templateRule: templateByHeader.get(column.raw_tag.normalize('NFKC').trim()) ?? null,
+      templateRule: columnChoices.has(normalizeProfileExact(column.raw_tag)) ? null : templateByHeader.get(column.raw_tag.normalize('NFKC').trim()) ?? null,
       duplicate: duplicateTags.has(normalizeProfileExact(column.raw_tag)),
       fields,
       fieldCandidateIndex,
       graphNodesByField,
       operatorConfirmation,
-      ignored: ignoredTags.has(normalizeProfileExact(column.raw_tag)),
+      ignored: columnChoices.get(normalizeProfileExact(column.raw_tag)) === 'IGNORED' || ignoredTags.has(normalizeProfileExact(column.raw_tag)),
+      deferred: columnChoices.get(normalizeProfileExact(column.raw_tag)) === 'DEFERRED',
       tagEntry: tagList.get(normalizeProfileExact(column.raw_tag)) ?? null,
     }));
 
@@ -625,6 +630,7 @@ export class AutomaticMappingDecisionService {
     operatorConfirmation: boolean;
     /** 该列在当前来源档案映射版本上被操作员明确忽略（仅操作员确认模式读取）。 */
     ignored?: boolean;
+    deferred?: boolean;
     /** V6.9 I2：本工艺工厂位号表对这个位号登记的对应。 */
     tagEntry?: TagListEntry | null;
   }): AutomaticMappingDecision {
@@ -679,6 +685,7 @@ export class AutomaticMappingDecisionService {
       ]);
     }
 
+    if (context.deferred) return this.rankedOrNoCandidate(column, input.process_code, fields, context.graphNodesByField);
     const profileRule = exactRule ? this.ruleFromProfile(exactRule) : null;
     const controlledTemplateRule = templateRule && context.controlledTemplate
       ? this.ruleFromTemplate(templateRule, context.controlledTemplate)

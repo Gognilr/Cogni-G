@@ -331,7 +331,9 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
     const auth = requireAdminWrite(ctx, capabilityToken);
     if (auth) return auth;
     try {
-      return ipcOk(service().publishMappingRevision(parsed.data, actor(ctx)));
+      const published = service().publishMappingRevision(parsed.data, actor(ctx));
+      kickRebindJobs();
+      return ipcOk(published);
     } catch (error) {
       return sourceError(error, 'SOURCE_MAPPING_PUBLISH_FAILED');
     }

@@ -1,4 +1,5 @@
 import path from 'path';
+import { readColumnMappingChoices, writeColumnMappingChoice } from './column-mapping-choices';
 import { randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
@@ -16,7 +17,7 @@ import {
   type SourceProfileActor,
   type SourceProfileView,
 } from './source-profile-service';
-import { enqueueRebindJob } from './historian-rebind-service';
+import { enqueueRebindJob, receiptBindingNow } from './historian-rebind-service';
 import { decodeRawBlock, normalizeRawTag } from './historian-raw-layer';
 
 export interface OperatorMappingChoice {
@@ -236,6 +237,7 @@ export class OperatorMappingConfirmationService {
       if (selected.length === 0) {
         // 只新增忽略、没有新映射：不另起 revision，忽略记录挂在当前 revision 上。
         this.writeIgnoredTags(profile, profile.current_mapping_revision, skipped, previousIgnored, byTag, actor);
+        for (const item of skipped) writeColumnMappingChoice(this.database, profile.profile_id, profile.version, profile.current_mapping_revision, item.raw_tag_normalized, 'IGNORED');
         // V6.9 I3b：新忽略的列从已导入回执的未映射暂存里清掉（重算作业的暂存自检会发现并重建）
         if (skipped.length > 0) {
           enqueueRebindJob(this.database, {
@@ -273,15 +275,13 @@ export class OperatorMappingConfirmationService {
           approval_reason: '操作员逐列选择候选，并依据字段规范单位确认来源单位；换算仅由已登记单位表计算。',
           expected_impact_scope_sha256: impact.impact_scope_sha256,
         },
-      }, actor);
+      }, actor, { rebindReason: 'LATE_BIND' });
+      for (const mapping of selected) writeColumnMappingChoice(this.database, profile.profile_id, profile.version, published.mapping_revision, mapping.raw_tag_normalized, 'MAPPED');
+      for (const item of skipped) writeColumnMappingChoice(this.database, profile.profile_id, profile.version, published.mapping_revision, item.raw_tag_normalized, 'IGNORED');
       // 新 revision 上：沿用此前仍未映射的忽略列 + 本次新忽略的列。
       this.writeIgnoredTags(profile, published.mapping_revision, skipped, previousIgnored, byTag, actor);
       // V6.9 I3b（R32）：此前「以后再说」或不认识的列在同格式文件上确认后，历史回执里的原值自动补进字段数据
-      enqueueRebindJob(this.database, {
-        profileId: profile.profile_id, profileVersion: profile.version,
-        fromRevision: profile.current_mapping_revision, toRevision: published.mapping_revision,
-        reason: 'LATE_BIND', actorName: actor.operatorName,
-      });
+      // 公共发布服务已在同一事务排入补齐作业，避免按调用路径漏排或重复排队。
       return {
         mapping_revision: published.mapping_revision,
         confirmed_columns: selected.length,
@@ -397,7 +397,23 @@ export class OperatorMappingConfirmationService {
 
       const mappings = new Map(this.readCurrentMappings(profile).map(mapping => [mapping.raw_tag_normalized, mapping]));
       const previousIgnored = this.readIgnoredTags(profile);
-      const wasIgnored = previousIgnored.some(item => item.raw_tag_normalized === key);
+      // 把仍然生效的冻结模板对应带入新版本；显式更正/忽略/以后再说不能再被模板补回来。
+      const current = receiptBindingNow(this.database, parsedInput.batch_id);
+      const frozen = this.database.prepare('SELECT mapping_plan_json FROM historian_import_mapping_receipts WHERE batch_id=?').get(parsedInput.batch_id) as { mapping_plan_json: string } | undefined;
+      const plan = frozen ? JSON.parse(frozen.mapping_plan_json) as AutomaticMappingPlan : null;
+      for (const decision of plan?.decisions ?? []) {
+        const applied = decision.applied_mapping;
+        const tag = normalizeRawTag(decision.raw_tag);
+        const active = current?.binding.byTag.get(tag);
+        if (!applied?.template_id || !active || mappings.has(tag)) continue;
+        mappings.set(tag, {
+          raw_tag: decision.raw_tag, raw_tag_normalized: tag, field_code: active.field_code,
+          scale_factor: active.scale, offset_value: active.offset, source_unit: applied.source_unit,
+          target_unit: applied.target_unit, legacy_mapping_id: null, authority_rank: 1000, substitution_order: 0,
+        });
+      }
+      const wasIgnored = previousIgnored.some(item => item.raw_tag_normalized === key)
+        || readColumnMappingChoices(this.database, profile.profile_id, profile.version, profile.current_mapping_revision).get(key) === 'IGNORED';
       const before = mappings.get(key);
       let selected: StoredMapping | null = null;
       if (choice.skip !== true && choice.defer !== true) {
@@ -445,13 +461,11 @@ export class OperatorMappingConfirmationService {
             ?? '操作员从服务端按本回执原始读数现算的候选中选择；单位按字段规范单位与已登记换算确认，不新建字段、不写换算公式。',
           expected_impact_scope_sha256: impact.impact_scope_sha256,
         },
-      }, actor);
+      }, actor, { forceNewRevision: true });
       this.writeIgnoredTags(profile, published.mapping_revision, skipped, ignoredNext, mappings, actor);
-      const jobId = enqueueRebindJob(this.database, {
-        profileId: profile.profile_id, profileVersion: profile.version,
-        fromRevision: profile.current_mapping_revision, toRevision: published.mapping_revision,
-        reason: 'CHANGE', actorName: actor.operatorName,
-      });
+      writeColumnMappingChoice(this.database, profile.profile_id, profile.version, published.mapping_revision, key,
+        choice.skip ? 'IGNORED' : choice.defer ? 'DEFERRED' : 'MAPPED');
+      const jobId = published.rebind_job_id ?? null;
       return { mapping_revision: published.mapping_revision, previous_mapping_revision: profile.current_mapping_revision, rebind_job_id: jobId };
     })();
   }

@@ -12,6 +12,7 @@
  */
 
 import * as crypto from 'crypto';
+import { readColumnMappingChoices } from './column-mapping-choices';
 import type Database from 'better-sqlite3';
 import {
   bindingFromFrozenPlan,
@@ -77,6 +78,7 @@ export function bindingFromProfileRevision(
     }
   }
   if (mappingRevision <= 0) return binding;
+  const choices = readColumnMappingChoices(db, profileId, profileVersion, mappingRevision);
   const rows = db.prepare(`SELECT raw_tag_normalized, field_code, scale_factor, offset_value FROM source_profile_mappings
     WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).all(profileId, profileVersion, mappingRevision) as Array<{
     raw_tag_normalized: string; field_code: string; scale_factor: number; offset_value: number;
@@ -91,6 +93,15 @@ export function bindingFromProfileRevision(
       const key = normalizeRawTag(row.raw_tag_normalized);
       if (!binding.byTag.has(key)) binding.ignored.add(key);
     }
+  }
+  for (const [tag, choice] of choices) {
+    if (choice === 'MAPPED') {
+      if (!rows.some(row => normalizeRawTag(row.raw_tag_normalized) === tag)) binding.byTag.delete(tag);
+      continue;
+    }
+    binding.byTag.delete(tag);
+    if (choice === 'IGNORED') binding.ignored.add(tag);
+    else binding.ignored.delete(tag);
   }
   return binding;
 }

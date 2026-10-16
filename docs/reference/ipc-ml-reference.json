@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-10-15T23:36:22.345Z",
+  "generated_at": "2026-10-16T06:20:54.652Z",
   "note": "本清单由 scripts/ipc-reference-gen.js 从源码自动生成，勿手改；用于本地接口治理，非公网 API。",
   "summary": {
     "namespaces": 88,
@@ -2051,7 +2051,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:491",
-        "handler_at": "src/main/ipc/source-profile.ts:324"
+        "handler_at": "src/main/ipc/source-profile.ts:328"
       }
     ],
     "finetune": [
@@ -3226,7 +3226,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:884",
-        "handler_at": "src/main/ipc/lims-import.ts:118"
+        "handler_at": "src/main/ipc/lims-import.ts:119"
       },
       {
         "api": "limsImport.importFile",
@@ -3238,7 +3238,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:880",
-        "handler_at": "src/main/ipc/lims-import.ts:77"
+        "handler_at": "src/main/ipc/lims-import.ts:78"
       },
       {
         "api": "limsImport.importOperator",
@@ -3250,7 +3250,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:886",
-        "handler_at": "src/main/ipc/lims-import.ts:141"
+        "handler_at": "src/main/ipc/lims-import.ts:144"
       },
       {
         "api": "limsImport.listForAlignment",
@@ -3261,7 +3261,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:881",
-        "handler_at": "src/main/ipc/lims-import.ts:170"
+        "handler_at": "src/main/ipc/lims-import.ts:173"
       },
       {
         "api": "limsImport.pickFile",
@@ -3272,7 +3272,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:878",
-        "handler_at": "src/main/ipc/lims-import.ts:52"
+        "handler_at": "src/main/ipc/lims-import.ts:53"
       },
       {
         "api": "limsImport.preview",
@@ -3283,7 +3283,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:879",
-        "handler_at": "src/main/ipc/lims-import.ts:64"
+        "handler_at": "src/main/ipc/lims-import.ts:65"
       },
       {
         "api": "limsImport.previewOperator",
@@ -3294,7 +3294,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:883",
-        "handler_at": "src/main/ipc/lims-import.ts:105"
+        "handler_at": "src/main/ipc/lims-import.ts:106"
       }
     ],
     "lineage": [
@@ -3398,7 +3398,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:514",
-        "handler_at": "src/main/ipc/mapping-exception.ts:196"
+        "handler_at": "src/main/ipc/mapping-exception.ts:197"
       },
       {
         "api": "mappingException.assign",
@@ -3410,7 +3410,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:512",
-        "handler_at": "src/main/ipc/mapping-exception.ts:181"
+        "handler_at": "src/main/ipc/mapping-exception.ts:182"
       },
       {
         "api": "mappingException.finish",
@@ -3422,7 +3422,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:516",
-        "handler_at": "src/main/ipc/mapping-exception.ts:211"
+        "handler_at": "src/main/ipc/mapping-exception.ts:214"
       },
       {
         "api": "mappingException.get",
@@ -3433,7 +3433,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:507",
-        "handler_at": "src/main/ipc/mapping-exception.ts:126"
+        "handler_at": "src/main/ipc/mapping-exception.ts:127"
       },
       {
         "api": "mappingException.list",
@@ -3444,7 +3444,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:506",
-        "handler_at": "src/main/ipc/mapping-exception.ts:115"
+        "handler_at": "src/main/ipc/mapping-exception.ts:116"
       },
       {
         "api": "mappingException.materializeReceipt",
@@ -3455,7 +3455,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:508",
-        "handler_at": "src/main/ipc/mapping-exception.ts:137"
+        "handler_at": "src/main/ipc/mapping-exception.ts:138"
       },
       {
         "api": "mappingException.previewRuleImpact",
@@ -3466,7 +3466,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:511",
-        "handler_at": "src/main/ipc/mapping-exception.ts:170"
+        "handler_at": "src/main/ipc/mapping-exception.ts:171"
       },
       {
         "api": "mappingException.proposeRule",
@@ -3477,7 +3477,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:510",
-        "handler_at": "src/main/ipc/mapping-exception.ts:159"
+        "handler_at": "src/main/ipc/mapping-exception.ts:160"
       },
       {
         "api": "mappingException.submit",
@@ -3488,7 +3488,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:509",
-        "handler_at": "src/main/ipc/mapping-exception.ts:148"
+        "handler_at": "src/main/ipc/mapping-exception.ts:149"
       }
     ],
     "mappingRevision": [
@@ -6212,7 +6212,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:482",
-        "handler_at": "src/main/ipc/source-profile.ts:271"
+        "handler_at": "src/main/ipc/source-profile.ts:275"
       },
       {
         "api": "sourceProfile.confirmOperatorMappings",
@@ -6224,7 +6224,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:484",
-        "handler_at": "src/main/ipc/source-profile.ts:138"
+        "handler_at": "src/main/ipc/source-profile.ts:141"
       },
       {
         "api": "sourceProfile.disable",
@@ -6236,7 +6236,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:479",
-        "handler_at": "src/main/ipc/source-profile.ts:247"
+        "handler_at": "src/main/ipc/source-profile.ts:251"
       },
       {
         "api": "sourceProfile.list",
@@ -6247,7 +6247,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:476",
-        "handler_at": "src/main/ipc/source-profile.ts:212"
+        "handler_at": "src/main/ipc/source-profile.ts:216"
       },
       {
         "api": "sourceProfile.listLegacyExactMappings",
@@ -6256,7 +6256,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:480",
-        "handler_at": "src/main/ipc/source-profile.ts:313"
+        "handler_at": "src/main/ipc/source-profile.ts:317"
       },
       {
         "api": "sourceProfile.listMappingRevocations",
@@ -6267,7 +6267,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:486",
-        "handler_at": "src/main/ipc/source-profile.ts:109"
+        "handler_at": "src/main/ipc/source-profile.ts:110"
       },
       {
         "api": "sourceProfile.publish",
@@ -6279,7 +6279,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:478",
-        "handler_at": "src/main/ipc/source-profile.ts:235"
+        "handler_at": "src/main/ipc/source-profile.ts:239"
       },
       {
         "api": "sourceProfile.revokeMappingRevision",
@@ -6291,7 +6291,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:487",
-        "handler_at": "src/main/ipc/source-profile.ts:121"
+        "handler_at": "src/main/ipc/source-profile.ts:122"
       },
       {
         "api": "sourceProfile.saveDraft",
@@ -6303,7 +6303,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:477",
-        "handler_at": "src/main/ipc/source-profile.ts:223"
+        "handler_at": "src/main/ipc/source-profile.ts:227"
       }
     ],
     "tagList": [
@@ -6314,7 +6314,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:471",
-        "handler_at": "src/main/ipc/source-profile.ts:380"
+        "handler_at": "src/main/ipc/source-profile.ts:386"
       },
       {
         "api": "tagList.preview",
@@ -6325,7 +6325,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:472",
-        "handler_at": "src/main/ipc/source-profile.ts:393"
+        "handler_at": "src/main/ipc/source-profile.ts:399"
       },
       {
         "api": "tagList.publish",
@@ -6337,7 +6337,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:473",
-        "handler_at": "src/main/ipc/source-profile.ts:406"
+        "handler_at": "src/main/ipc/source-profile.ts:412"
       }
     ],
     "task": [

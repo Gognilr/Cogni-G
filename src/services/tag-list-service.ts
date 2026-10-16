@@ -267,11 +267,11 @@ export class TagListService {
       byTag.set(key, [...(byTag.get(key) ?? []), row]);
     }
     for (const list of byTag.values()) {
-      const targets = new Set(list.filter(row => row.field_code).map(row => row.field_code));
+      const targets = new Set(list.filter(row => row.field_code).map(row => JSON.stringify([row.field_code, row.scale, row.offset])));
       if (list.length > 1 && targets.size > 1) {
         for (const row of list) {
           row.status = 'BLOCKED';
-          row.note = `位号 ${row.tag} 在点表里出现了 ${list.length} 次且对应不同的参数，请先在点表里改成唯一`;
+          row.note = `位号 ${row.tag} 在点表里出现了 ${list.length} 次且对应参数或单位换算不同，请先在点表里改成唯一`;
         }
       }
     }
@@ -319,6 +319,13 @@ export class TagListService {
       if (!unit.ok) { blocked.push({ ...row, status: 'BLOCKED', field_code: field.field_code, field_name: field.field_name, note: unit.note }); continue; }
       accepted.push({ ...row, status: 'RESOLVED', method: 'CHOSEN', field_code: field.field_code, field_name: field.field_name, field_unit: field.unit,
         source_unit: unit.source, scale: unit.scale, offset: unit.offset, note: unit.note });
+    }
+    // 人工选择也会产生新的冲突：必须在写入任何档案/版本之前按最终选择再检查一遍。
+    this.markConflicts(input.process_code, accepted);
+    const finalBlocked = [...blocked, ...accepted.filter(row => row.status === 'BLOCKED')];
+    if (finalBlocked.length > 0) {
+      throw new TagListError('TAG_LIST_BLOCKED', finalBlocked.map(row =>
+        `第 ${row.row} 行（${row.tag}）：${row.note ?? '对应存在冲突'}`).join('；'));
     }
     // 同一位号只取一行（点表重复且对应相同参数时去重）
     const byTag = new Map<string, TagListRow>();

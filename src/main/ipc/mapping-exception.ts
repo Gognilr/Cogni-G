@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron';
+import { kickRebindJobs } from '../rebind-scheduler';
 import type { IpcContext } from '../ipc-context';
 import { capabilityManager } from '../ipc-capabilities';
 import { getDatabase } from '../database';
@@ -201,7 +202,9 @@ export function registerMappingExceptionHandlers(ctx: IpcContext): void {
       const auth = requireAdminWrite(ctx, capabilityToken);
       if (auth) return auth;
       try {
-        return ipcOk(service().approveRule(parsed.data, actor(ctx)));
+        const approved = service().approveRule(parsed.data, actor(ctx));
+        kickRebindJobs();
+        return ipcOk(approved);
       } catch (error) {
         return errorResult(error, 'MAPPING_EXCEPTION_APPROVE_FAILED');
       }

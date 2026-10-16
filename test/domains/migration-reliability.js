@@ -39,6 +39,9 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      115: { drop: mig.V115_REVERSE_SQL,
+             check: "SELECT 1 WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_profile_column_choices')"
+                    + " AND (SELECT COUNT(*) FROM pragma_foreign_key_list('source_profile_column_choices'))=3" },
       // V6.9 I3：v114 建原值层四张表（原值块 / 绑定台账 / 重算作业 / 任务更正）、四个索引与两道只写不改触发器；
       // 产物＝四表都在、两条回执外键与任务外键在、四个索引与两道触发器都在。
       114: { drop: mig.V114_REVERSE_SQL,

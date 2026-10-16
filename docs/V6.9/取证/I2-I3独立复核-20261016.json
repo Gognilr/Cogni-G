@@ -1,0 +1,240 @@
+{
+  "date": "2026-10-16",
+  "reviewed_commits": [
+    "f1b04d6",
+    "1e60ee0",
+    "0819eca"
+  ],
+  "original_review": {
+    "exit": 1,
+    "assertions": [
+      "PASS OVERLAP_REMAINING_SOURCE",
+      "PASS OVERLAP_CONFLICT_DETACH",
+      "PASS SCHEDULER_ERROR_REPORT",
+      "[V69-INDEPENDENT-REVIEW] 3/6 passed",
+      "FAIL OVERLAP_PROVENANCE :: AssertionError [ERR_ASSERTION]: 投影换到剩余回执后来源属性必须随之更新",
+      "FAIL TEMPLATE_EXPLICIT_IGNORE :: AssertionError [ERR_ASSERTION]: 新版本明确不导入必须覆盖冻结模板",
+      "FAIL TAG_LIST_MIXED_BLOCK_ATOMIC :: AssertionError [ERR_ASSERTION]: 有量纲阻断项时不得发布有效行并替换整版点表"
+    ]
+  },
+  "admin_publish_red": {
+    "exit": 1,
+    "assertions": [
+      "FAIL ADMIN_PUBLISH_ENQUEUES :: AssertionError [ERR_ASSERTION]: 管理员直接发布映射版本也必须同事务排重算作业",
+      "[V69-INDEPENDENT-REVIEW] 0/1 passed"
+    ]
+  },
+  "mutations": [
+    {
+      "id": "origin",
+      "exit": 1,
+      "red": "FAIL OVERLAP_PROVENANCE",
+      "lines": [
+        "FAIL OVERLAP_PROVENANCE :: AssertionError [ERR_ASSERTION]: 投影换到剩余回执后来源属性必须随之更新"
+      ]
+    },
+    {
+      "id": "tag-block",
+      "exit": 1,
+      "red": "FAIL TAG_LIST_MIXED_BLOCK_ATOMIC",
+      "lines": [
+        "FAIL TAG_LIST_MIXED_BLOCK_ATOMIC :: AssertionError [ERR_ASSERTION]: Missing expected rejection: 有量纲阻断项时不得发布有效行并替换整版点表"
+      ]
+    },
+    {
+      "id": "tag-chosen",
+      "exit": 1,
+      "red": "FAIL TAG_LIST_CHOSEN_CONFLICT",
+      "lines": [
+        "FAIL TAG_LIST_CHOSEN_CONFLICT :: AssertionError [ERR_ASSERTION]: Missing expected rejection."
+      ]
+    },
+    {
+      "id": "template-choice",
+      "exit": 1,
+      "red": "FAIL TEMPLATE_EXPLICIT_IGNORE",
+      "lines": [
+        "FAIL TEMPLATE_EXPLICIT_IGNORE :: AssertionError [ERR_ASSERTION]: 新版本明确不导入必须覆盖冻结模板"
+      ]
+    },
+    {
+      "id": "admin-queue",
+      "exit": 1,
+      "red": "FAIL ADMIN_PUBLISH_ENQUEUES",
+      "lines": [
+        "FAIL ADMIN_PUBLISH_ENQUEUES :: AssertionError [ERR_ASSERTION]: 管理员直接发布映射版本也必须同事务排重算作业"
+      ]
+    },
+    {
+      "id": "g7-pointer",
+      "exit": 1,
+      "red": "档案指针应退回",
+      "lines": [
+        "    AssertionError [ERR_ASSERTION]: 档案指针应退回改之前的已批准版本"
+      ]
+    },
+    {
+      "id": "revision-number",
+      "exit": 1,
+      "red": "UNIQUE constraint failed: source_profile_mapping_revisions",
+      "lines": [
+        "    SqliteError: UNIQUE constraint failed: source_profile_mapping_revisions.profile_id, source_profile_mapping_revisions.profile_version, source_profile_mapping_revisions.mapping_revision",
+        "    AssertionError [ERR_ASSERTION]: {\"ok\":false,\"errorCode\":\"OPERATOR_MAPPING_CONFIRM_FAILED\",\"messageCode\":\"OPERATOR_MAPPING_CONFIRM_FAILED\",\"errorMsg\":\"UNIQUE constraint failed: source_profile_mapping_revisions.profile_id, source_profile_mapping_revisions.profile_version, source_profile_mapping_revisions.mapping_revision\",\"timestamp\":\"2026-10-16T06:19:18.788Z\"}"
+      ]
+    },
+    {
+      "id": "old-field",
+      "exit": 1,
+      "red": "只重算新旧两个字段",
+      "lines": [
+        "    AssertionError [ERR_ASSERTION]: 只重算新旧两个字段"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "name": "admin-red.exit",
+      "exit": "1"
+    },
+    {
+      "name": "build-final.exit",
+      "exit": "0"
+    },
+    {
+      "name": "build-fix.exit",
+      "exit": "0"
+    },
+    {
+      "name": "build.exit",
+      "exit": "0"
+    },
+    {
+      "name": "final-ipc-new-handler-gate.exit",
+      "exit": "0"
+    },
+    {
+      "name": "final-test-doc-links.exit",
+      "exit": "0"
+    },
+    {
+      "name": "final-test-docs-truth.exit",
+      "exit": "0"
+    },
+    {
+      "name": "final-test-v61-b7-automatic-mapping.exit",
+      "exit": "0"
+    },
+    {
+      "name": "final-test-v68-b3-operator-mapping.exit",
+      "exit": "0"
+    },
+    {
+      "name": "final-test-v69-i2-tag-list.exit",
+      "exit": "0"
+    },
+    {
+      "name": "final-test-v69-i3b-rebind.exit",
+      "exit": "0"
+    },
+    {
+      "name": "final-test-v69-independent-review.exit",
+      "exit": "0"
+    },
+    {
+      "name": "i2.exit",
+      "exit": "0"
+    },
+    {
+      "name": "i3a.exit",
+      "exit": "0"
+    },
+    {
+      "name": "i3b.exit",
+      "exit": "0"
+    },
+    {
+      "name": "ipc-reference.exit",
+      "exit": "0"
+    },
+    {
+      "name": "mutations.exit",
+      "exit": "0"
+    },
+    {
+      "name": "npm-test-final.exit",
+      "exit": "0"
+    },
+    {
+      "name": "npm-test.exit",
+      "exit": "0"
+    },
+    {
+      "name": "outside-review.exit",
+      "exit": "0"
+    },
+    {
+      "name": "probe.exit",
+      "exit": "1"
+    },
+    {
+      "name": "red-admin-queue.exit",
+      "exit": "1"
+    },
+    {
+      "name": "red-g7-pointer.exit",
+      "exit": "1"
+    },
+    {
+      "name": "red-old-field.exit",
+      "exit": "1"
+    },
+    {
+      "name": "red-origin.exit",
+      "exit": "1"
+    },
+    {
+      "name": "red-revision-number.exit",
+      "exit": "1"
+    },
+    {
+      "name": "red-tag-block.exit",
+      "exit": "1"
+    },
+    {
+      "name": "red-tag-chosen.exit",
+      "exit": "1"
+    },
+    {
+      "name": "red-template-choice.exit",
+      "exit": "1"
+    },
+    {
+      "name": "review-final.exit",
+      "exit": "0"
+    },
+    {
+      "name": "review-fix.exit",
+      "exit": "127"
+    },
+    {
+      "name": "review-fix2.exit",
+      "exit": "0"
+    }
+  ],
+  "green_assertions": [
+    "PASS OVERLAP_REMAINING_SOURCE",
+    "PASS OVERLAP_PROVENANCE",
+    "PASS OVERLAP_CONFLICT_DETACH",
+    "PASS TAG_LIST_MIXED_BLOCK_ATOMIC",
+    "PASS TAG_LIST_CHOSEN_CONFLICT",
+    "PASS ADMIN_PUBLISH_ENQUEUES",
+    "PASS TEMPLATE_EXPLICIT_IGNORE",
+    "PASS TEMPLATE_DEFER_AND_REMAP",
+    "PASS JOB_FAILURE_ATOMIC_AND_REOPEN",
+    "PASS REVISION_AFTER_REVOKE",
+    "PASS SCHEDULER_ERROR_REPORT",
+    "[V69-INDEPENDENT-REVIEW] 11/11 passed"
+  ],
+  "npm_test": [],
+  "scope": "仓库专项与主回归；未执行本批完整 verify/test:ui；未安装、未现场验收、未发布；补修由复核者实施，补修后独立复核仍待非实现者。"
+}
