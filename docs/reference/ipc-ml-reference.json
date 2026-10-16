@@ -1,10 +1,10 @@
 {
-  "generated_at": "2026-10-16T08:36:09.615Z",
+  "generated_at": "2026-10-16T09:02:08.638Z",
   "note": "本清单由 scripts/ipc-reference-gen.js 从源码自动生成，勿手改；用于本地接口治理，非公网 API。",
   "summary": {
     "namespaces": 88,
     "preload_methods": 596,
-    "handlers": 762,
+    "handlers": 761,
     "ml_endpoints": 36
   },
   "ipc": {
@@ -6430,7 +6430,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:124",
-        "handler_at": "src/main/ipc/task.ts:367"
+        "handler_at": "src/main/ipc/task.ts:363"
       },
       {
         "api": "task.getById",
@@ -6452,7 +6452,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:120",
-        "handler_at": "src/main/ipc/task.ts:383"
+        "handler_at": "src/main/ipc/task.ts:379"
       },
       {
         "api": "task.handoffImportedReceipt",
@@ -6485,7 +6485,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:123",
-        "handler_at": "src/main/ipc/task.ts:345"
+        "handler_at": "src/main/ipc/task.ts:341"
       },
       {
         "api": "task.previewDeleteImpact",
@@ -6496,7 +6496,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:126",
-        "handler_at": "src/main/ipc/task.ts:360"
+        "handler_at": "src/main/ipc/task.ts:356"
       },
       {
         "api": "task.previewFromProductionBatch",
@@ -6530,7 +6530,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:108",
-        "handler_at": "src/main/ipc/task.ts:391"
+        "handler_at": "src/main/ipc/task.ts:387"
       },
       {
         "api": "task.receiveOfflineResult",
@@ -6543,7 +6543,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:127",
-        "handler_at": "src/main/ipc/task.ts:408"
+        "handler_at": "src/main/ipc/task.ts:404"
       },
       {
         "api": "task.restoreArchived",
@@ -6554,7 +6554,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:122",
-        "handler_at": "src/main/ipc/task.ts:340"
+        "handler_at": "src/main/ipc/task.ts:336"
       },
       {
         "api": "task.saveLocalNotes",
@@ -6567,7 +6567,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:128",
-        "handler_at": "src/main/ipc/task.ts:811"
+        "handler_at": "src/main/ipc/task.ts:807"
       },
       {
         "api": "task.setUnread",
@@ -6590,7 +6590,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:121",
-        "handler_at": "src/main/ipc/task.ts:335"
+        "handler_at": "src/main/ipc/task.ts:331"
       },
       {
         "api": "task.transition",

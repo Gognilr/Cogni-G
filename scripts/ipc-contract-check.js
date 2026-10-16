@@ -250,12 +250,6 @@ const BACKEND_ONLY_ALLOWLIST = Object.freeze([
     reviewDate: '2026-12-31',
   },
   {
-    channel: 'task:archive',
-    reason: 'The legacy direct archive channel is deliberately retained only to return a stable rejection; archiving must use task:transition with CAS and idempotency.',
-    owner: 'W5-workflow-concurrency',
-    reviewDate: '2026-10-15',
-  },
-  {
     channel: 'task:delete',
     reason: 'R2 retired the legacy preload bridge; the handler remains temporarily for direct main-process compatibility tests until the owning cleanup lane removes it.',
     owner: 'R2-preload-retirement',
@@ -338,21 +332,24 @@ const BACKEND_ONLY_ALLOWLIST = Object.freeze([
 const CHANNEL_ALIAS_ALLOWLIST = Object.freeze([
   {
     channel: 'report:exportPdf',
-    reason: 'The legacy exportPdf method and the registered-report exportPdfRegistered method intentionally share one handler with an optional registration argument.',
+    reason: 'Ordinary report export and registered-record export both remain live. The ordinary preload method inserts undefined in the registration slot; the registered method passes its registration there, and both must reach the same handler without shifting language.',
     owner: 'A1-ipc-dto',
-    reviewDate: '2026-10-14',
+    lastReviewed: '2026-10-16',
+    reviewDate: '2026-12-16',
   },
   {
     channel: 'report:exportDoc',
-    reason: 'The legacy exportDoc method and the registered-report exportDocRegistered method intentionally share one handler with an optional registration argument.',
+    reason: 'Ordinary report export and registered-record export both remain live. The ordinary preload method inserts undefined in the registration slot; the registered method passes its registration there, and both must reach the same handler without shifting language.',
     owner: 'A1-ipc-dto',
-    reviewDate: '2026-10-14',
+    lastReviewed: '2026-10-16',
+    reviewDate: '2026-12-16',
   },
   {
     channel: 'graph:listAll',
-    reason: 'graph.list is a backward-compatible adapter alias used by the G2 page modules; both methods perform the same read-only full-graph query.',
+    reason: 'graph.listAll(processCode) and graph.list() remain used by separate renderer modules. Both invoke this handler; the former forwards processCode for filtering while the latter requests the unfiltered graph.',
     owner: 'A2-renderer-split',
-    reviewDate: '2026-10-14',
+    lastReviewed: '2026-10-16',
+    reviewDate: '2026-12-16',
   },
 ]);
 

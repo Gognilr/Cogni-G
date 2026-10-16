@@ -1,0 +1,113 @@
+{
+  "date": "2026-10-16",
+  "owner": "GPT-6 Luna",
+  "scope": [
+    "G6 IPC alias exception substantive review and focused VM test",
+    "G9 unit-option filter aligned to server conversion semantics",
+    "task:archive obsolete handler removal and focused regression update"
+  ],
+  "files": [
+    "scripts/ipc-contract-check.js",
+    "test/v69-g6-ipc-aliases.js",
+    "src/services/automatic-mapping-decision-service.ts",
+    "test/v69-g9-unit-options.js",
+    "src/main/ipc/task.ts",
+    "test/v57-w5-workflow-concurrency.js"
+  ],
+  "g6": {
+    "aliases": [
+      {
+        "reviewDate": "2026-12-16",
+        "reason": "ordinary renderer and registered/reporting callers pass the supported report payload forms",
+        "reviewed": "2026-10-16",
+        "channel": "report:exportPdf"
+      },
+      {
+        "reviewDate": "2026-12-16",
+        "reason": "ordinary renderer and registered/reporting callers pass the supported report payload forms",
+        "reviewed": "2026-10-16",
+        "channel": "report:exportDoc"
+      },
+      {
+        "reviewDate": "2026-12-16",
+        "reason": "legacy graph.list() and process-scoped graph.listAll(processCode) are both live callers and share handler",
+        "reviewed": "2026-10-16",
+        "channel": "graph:listAll"
+      }
+    ],
+    "focused": "G6 groups PDF/DOC argument shapes and GRAPH handler/call variants",
+    "passExit": 0,
+    "mutation": "Swap PDF ordinary payload language/registration argument order",
+    "mutationExit": 1,
+    "namedFailure": "G6_PDF_ORDINARY_ARGUMENT_SHAPE",
+    "restoredHash": "32678F26891DFE3F6203070343E284E3D90890AF225A1E4F300ECCE9FF132879",
+    "restoreExit": 0,
+    "receiptLogs": [
+      "g6-final2.log",
+      "g6-named-mutation.log",
+      "g6-restored.log"
+    ]
+  },
+  "g9": {
+    "decision": "Do not expand amount field dimensional declarations in this change; filter options through industrialQuantityService conversion using points 0 and 1, requiring finite converted zero and finite slope; same-unit DIRECT remains allowed.",
+    "amountOptions": {
+      "namedFailure": "FCC_AMOUNT_OPTIONS_ONLY_EXECUTABLE",
+      "mutationExit": 1,
+      "passExit": 0,
+      "test": "FCC_AMOUNT_OPTIONS_ONLY_EXECUTABLE"
+    },
+    "declaredAmount": {
+      "namedFailure": "FCC_DECLARED_AMOUNT_UNIT_CONVERSION_BLOCKED",
+      "sameUnitDirectPreserved": true,
+      "test": "FCC_DECLARED_AMOUNT_UNIT_CONVERSION_BLOCKED",
+      "baselineExit": 1,
+      "passExit": 0,
+      "mutationExit": 1
+    },
+    "density": {
+      "namedFailure": "FCC_DENSITY_CANDIDATE_MATCHES_REGISTERED_CONVERSION",
+      "mutationExit": 1,
+      "passExit": 0,
+      "finding": "FCC import has normalized g/cm3 and kg/m3 registered conversions; units.dimension is NULL for historic pack rows, so querying units.dimension omitted the supported kg/m3 candidate. Resolver returns scale_factor 0.001 and offset 0 in the exercised DB.",
+      "test": "FCC_DENSITY_CANDIDATE_MATCHES_REGISTERED_CONVERSION"
+    },
+    "finalFocusedPassExit": 0,
+    "finalBuildExit": 0,
+    "logs": [
+      "g9-final3.log",
+      "g9-mutation.log",
+      "g9-declared-before.log",
+      "g9-declared-mutation.log",
+      "g9-density-mutation.log",
+      "g9-density-restored.log"
+    ]
+  },
+  "taskArchive": {
+    "decision": "Remove obsolete task:archive handler and backend-only exception; no live preload/renderer caller; user/product direction does not retain legacy compatibility.",
+    "focusedConcurrencyExit": 0,
+    "ipcContractExit": 0,
+    "contractCounts": "handlers 761; backend-only exceptions 168",
+    "logs": [
+      "task-transition-final.log",
+      "ipc-contract-final.log"
+    ]
+  },
+  "finalRegression": {
+    "command": "env -u NODE_ENV node C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js test",
+    "exit": 0,
+    "passed": 1175,
+    "failed": 0,
+    "skipped": 37,
+    "total": 1212,
+    "log": "npm-test-final.log",
+    "additional": "Focused G6 and G9 exits 0; ipc:contract exit 0; build exit 0. No full verify or test:ui run."
+  },
+  "evidenceDirectory": "E:\\CogniG-scratch\\v69-luna-g6-g9-20261016",
+  "boundaries": [
+    "No commit/push.",
+    "No package.json, list.md, or CURRENT_BASELINE edits by this agent.",
+    "No I3d service edits.",
+    "No full verify or test:ui.",
+    "Existing shared-worktree edits outside listed scope were preserved."
+  ]
+}

@@ -317,10 +317,6 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     return true;
   });
 
-  // 旧 archive 入口曾直接写归档表及 task_status，绕过状态机、CAS 与幂等审计。
-  // 保留受控错误以防旧渲染包“假成功”；所有归档必须改走 task:transition。
-  ipcMain.handle('task:archive', () => ipcErr('DEPRECATED', '请使用 task:transition 归档，并提供 expected_status 与 idempotency_key'));
-
   ipcMain.handle('task:listArchived', (_event, params: any) => {
     // V6.1 R3：operator 可见自己创建、负责或执行的归档任务。
     const cu = (() => { try { return ctx.currentUser(); } catch { return null; } })();

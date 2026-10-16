@@ -100,10 +100,8 @@ app.whenReady().then(async () => {
     try { await invoke('task:transition', archiveTask, 'draft', 'spoofed', { expected_status: 'archived', idempotency_key: 'w5-archive-1' }); } catch (error) { keyDrift = error; }
     assert.strictEqual(errorCode(keyDrift), 'IDEMPOTENCY_CONFLICT');
 
-    // 旧入口不得再绕过状态机并伪造归档成功。
-    const legacy = await invoke('task:archive', decisionTask, 'spoofed');
-    assert.strictEqual(legacy.ok, false);
-    assert.strictEqual(legacy.errorCode, 'DEPRECATED');
+    // 已删除的旧入口不得残留；失败不会改写任务状态，归档仍由上面的 transition/CAS 完成。
+    assert.strictEqual(handlers.has('task:archive'), false, '旧 task:archive handler 必须撤除');
     assert.strictEqual(db.prepare('SELECT task_status FROM analysis_tasks WHERE id=?').get(decisionTask).task_status, 'decision_finalized');
 
     // 页面必须把 awaiting_feedback 导向真实反馈事务，不得仅将状态改成 feedback_completed。

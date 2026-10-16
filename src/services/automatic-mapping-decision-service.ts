@@ -18,6 +18,7 @@ import type {
   AutomaticMappingSourceProfileRef,
 } from '../shared/types/automatic-mapping';
 import { descriptionSimilarity, readTagListMappings, type TagListEntry } from './tag-list-registry';
+import { industrialQuantityService } from './industrial-quantity-service';
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const MAX_COLUMNS = 5_000;
@@ -1007,7 +1008,7 @@ export class AutomaticMappingDecisionService {
     } else {
       const unitConflict = sourceUnit === null && operatorConfirmation
         ? null
-        : this.checkUnitCompatibility(sourceUnit, targetUnit, field.standard_field_type);
+        : this.checkUnitCompatibility(sourceUnit, targetUnit, field.standard_field_type, field.field_code);
       if (unitConflict) conflicts.push(unitConflict);
     }
     const evidenceList: AutomaticMappingEvidence[] = [
@@ -1031,7 +1032,7 @@ export class AutomaticMappingDecisionService {
     }
     const needsSourceUnit = operatorConfirmation && sourceUnit === null && !dimensionless;
     let unitOptions = needsSourceUnit && targetUnit
-      ? this.registeredCompatibleUnitOptions(targetUnit)
+      ? this.registeredCompatibleUnitOptions(field.field_code, targetUnit)
       : [];
     // V6.8 B3 补：%、g/cm³、μg/g、kWh、Nm³ 等单位在单位表里没有登记量纲或换算关系。此前这里给不出任何选项，
     // 字段被判 UNIT_CONFLICT 排除，操作员根本选不到正确字段。没有换算关系时仍可「按字段规范单位原样导入」——
@@ -1083,24 +1084,43 @@ export class AutomaticMappingDecisionService {
     };
   }
 
-  private registeredCompatibleUnitOptions(targetUnit: string): Array<{ unit_code: string; display_label: string }> {
+  private registeredCompatibleUnitOptions(fieldCode: string, targetUnit: string): Array<{ unit_code: string; display_label: string }> {
     const target = this.unitMetadata(targetUnit);
     if (!target.dimension) return [];
-    const rows = this.database.prepare(`SELECT unit_code, display_label
-      FROM units
-      WHERE dimension=? AND (convertible=1 OR lower(unit_code)=?)
-      ORDER BY sort_order, unit_code`).all(target.dimension, target.normalized) as Array<{
+    // 量纲族来自实际换算登记，而不是 units.dimension（历史/行业包单位行可为空）。
+    // 再用数据落库时相同的工业量值服务逐项验证 source→field→target，避免下拉展示
+    // 只有表面同族、却因字段量纲缺失或换算链不完整而无法提交的选项。
+    const rows = this.database.prepare(`SELECT c.from_unit AS unit_code, COALESCE(u.display_label, c.from_unit) AS display_label,
+        COALESCE(u.sort_order, 2147483647) AS sort_order
+      FROM unit_conversions c
+      LEFT JOIN units u ON lower(u.unit_code)=lower(c.from_unit)
+      WHERE c.dimension=?
+      ORDER BY sort_order, c.from_unit`).all(target.dimension) as Array<{
         unit_code: string;
         display_label: string;
+        sort_order: number;
       }>;
     const byCode = new Map<string, { unit_code: string; display_label: string }>();
     for (const row of rows) {
-      byCode.set(normalizeUnitCode(row.unit_code), {
-        unit_code: row.unit_code,
-        display_label: row.display_label || row.unit_code,
-      });
+      const key = normalizeUnitCode(row.unit_code);
+      if (byCode.has(key)) continue;
+      if (this.canConvertFieldUnit(fieldCode, row.unit_code, targetUnit)) {
+        byCode.set(key, { unit_code: row.unit_code, display_label: row.display_label || row.unit_code });
+      }
     }
     return [...byCode.values()];
+  }
+
+  /** 与映射提交的仿射系数推导保持同口径：实际用工业量值服务走 0/1 两点，并拒绝非有限结果。 */
+  private canConvertFieldUnit(fieldCode: string, sourceUnit: string, targetUnit: string): boolean {
+    if (normalizeUnitCode(sourceUnit) === normalizeUnitCode(targetUnit)) return true;
+    try {
+      const zero = industrialQuantityService.fromField(fieldCode, 0, sourceUnit, this.database);
+      const one = industrialQuantityService.fromField(fieldCode, 1, sourceUnit, this.database);
+      const convertedZero = industrialQuantityService.toDisplay(zero, targetUnit, this.database).value;
+      const convertedOne = industrialQuantityService.toDisplay(one, targetUnit, this.database).value;
+      return Number.isFinite(convertedZero) && Number.isFinite(convertedOne - convertedZero);
+    } catch { return false; }
   }
 
   private readGraphNodes(): Map<string, GraphNodeRow[]> {
@@ -1128,6 +1148,7 @@ export class AutomaticMappingDecisionService {
     sourceUnit: string | null,
     targetUnit: string | null,
     standardFieldType: string | null,
+    fieldCode?: string,
   ): AutomaticMappingConflict | null {
     if (!sourceUnit) {
       return targetUnit || standardFieldType
@@ -1182,6 +1203,12 @@ export class AutomaticMappingDecisionService {
       return {
         code: 'DIMENSION_CONFLICT',
         message: `来源单位 ${sourceUnit} 与目标单位 ${targetUnit} 属于不同单位族`,
+      };
+    }
+    if (fieldCode && !this.canConvertFieldUnit(fieldCode, sourceUnit, targetUnit)) {
+      return {
+        code: 'UNIT_CONFLICT',
+        message: `字段 ${fieldCode} 没有可执行的已登记换算：${sourceUnit} → ${targetUnit}`,
       };
     }
     return null;
@@ -1319,7 +1346,7 @@ export class AutomaticMappingDecisionService {
         }
         let declaredUnitOption: string | null = null;
         if (column.declared_unit && field.unit) {
-          const unitConflict = this.checkUnitCompatibility(column.declared_unit, field.unit, field.standard_field_type);
+          const unitConflict = this.checkUnitCompatibility(column.declared_unit, field.unit, field.standard_field_type, field.field_code);
           if (!unitConflict) { score += 2; reasons.push(`表头单位 ${column.declared_unit} 与该字段单位兼容`); }
           else if (unitConflict.code === 'DIMENSION_CONFLICT') score -= 3;
           declaredUnitOption = (candidate.unit_options ?? [])

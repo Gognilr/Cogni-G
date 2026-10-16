@@ -3,15 +3,15 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码自动生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 本文档只读分析产出，不改任何 `src/` 业务代码、不删任何接口、不表示"可删除"结论——分类评审是独立的下一步任务。
 
-- 生成时间：2026-10-16T08:36:09.615Z
-- 活口径基线（与 `npm run ipc:contract` 一致）：renderer 596 methods / 959 calls；preload 596；handlers 762；backend-only exceptions 169；exposed without renderer 0
+- 生成时间：2026-10-16T09:02:08.638Z
+- 活口径基线（与 `npm run ipc:contract` 一致）：renderer 596 methods / 959 calls；preload 596；handlers 761；backend-only exceptions 168；exposed without renderer 0
 
 ## 〇、对账：域清单行数 vs. 602 个 handler
 
 域清单以 `preload 暴露的 channel ∪ handler 注册的 channel` 为行的并集，逐行标注返回轨/schema/token。
 
-- 域清单总行数：**762**
-- 其中能匹配到 handler 的行数：**762**（应等于 handler 总数 602：实测 762）
+- 域清单总行数：**761**
+- 其中能匹配到 handler 的行数：**761**（应等于 handler 总数 602：实测 761）
 - 无法匹配到 handler 的行数：**0**（正常应为 0——若非 0，说明该 channel 只有 preload 暴露但没有注册 handler，这是 `ipc:contract` 的 `PRELOAD_WITHOUT_HANDLER` 错误项，理论上已被门禁挡住，不应出现在绿色基线里）
 - 差额来源说明：域清单行数按 **channel** 去重（1 channel = 1 行），而不是按 preload **method** 计（因为存在 4 个 channel-alias 例外——report:exportPdf、report:exportDoc、graph:listAll——两个 method 共享同一个 handler，method 数会比 channel 数多；handler 数与 channel 数天然一一对应，故对账以 handler 数 602 为准）。
 
@@ -19,11 +19,11 @@
 
 | 维度 | 数量 | 占比（/handlers=602）|
 |---|---|---|
-| 返回轨 = `ipc_result`（新轨，走 ipcOk/ipcErr/executePolicy） | 578 | 75.9% |
-| 返回轨 = `raw_or_unknown`（旧轨，裸返回/未识别） | 184 | 24.1% |
+| 返回轨 = `ipc_result`（新轨，走 ipcOk/ipcErr/executePolicy） | 577 | 75.8% |
+| 返回轨 = `raw_or_unknown`（旧轨，裸返回/未识别） | 184 | 24.2% |
 | 返回轨 = `no_handler`（preload 暴露但无对应 handler，见下方对账） | 0 | — |
 | 有 schema（handler 体内调用 `parseIpcInput(`） | 234 | 30.7% |
-| 判定需要 Capability Token | 72 | 9.4% |
+| 判定需要 Capability Token | 72 | 9.5% |
 
 > **schema 判定方法论**：handler 回调体内直接调用 `parseIpcInput(` 记为有 schema；或 handler 使用 `executePolicy(...)` 包装（`src/main/ipc-policy.ts` 内 `executePolicy` 总是先调用 `parseIpcInput` 校验入参，只是该字面量不出现在调用方文本里）也记为有 schema。除此之外的直接 `zod`/`.safeParse(` 用法未纳入统计（当前仅 2 个非 executePolicy 文件直接使用 zod，占比极小）。
 >
@@ -1202,11 +1202,10 @@
 | `tagList:preview` | `tagList.preview` | src/renderer/pages/data-gateway/tag-list-import.js:117 | ipc_result | ✓ | — | — |
 | `tagList:publish` | `tagList.publish` | src/renderer/pages/data-gateway/tag-list-import.js:139 | ipc_result | ✓ | — | — |
 
-### `task`（24 条）
+### `task`（23 条）
 
 | channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |
 |---|---|---|---|---|---|---|
-| `task:archive` | — | —（无渲染端消费，见「三、未消费入口」） | ipc_result | — | — | — |
 | `task:clone` | `task.clone` | src/renderer/pages/page-task-center.js:1006 | raw_or_unknown | — | — | — |
 | `task:create` | `task.create` | src/renderer/pages/page-task-center.js:691 | ipc_result | — | — | — |
 | `task:createFromProductionBatch` | `task.createFromProductionBatch` | src/renderer/pages/data-gateway/pipeline-batch-list.js:462<br>src/renderer/pages/page-task-center.js:632 | ipc_result | ✓ | — | — |
