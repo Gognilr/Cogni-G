@@ -153,6 +153,11 @@ export function diffBindings(oldBinding: ReceiptBinding, newBinding: ReceiptBind
   return { fields, lateBoundOnly: lateBoundOnly && fields.size > 0, changed: fields.size > 0 || ignoredChanged };
 }
 
+function hasStaleUnmappedRows(db: Database.Database, batchId: number, target: ReceiptBinding): boolean {
+  return (db.prepare('SELECT DISTINCT tag_name FROM historian_unmapped_rows WHERE batch_id=?').all(batchId) as Array<{ tag_name: string }>)
+    .some(({ tag_name }) => target.byTag.has(normalizeRawTag(tag_name)) || target.ignored.has(normalizeRawTag(tag_name)));
+}
+
 /** 该来源档案名下的回执（台账里挂在这个档案上的 + 冻结回执里记着这个档案的，后者覆盖 I3 之前导入的回执）。 */
 function receiptsOfProfile(db: Database.Database, profileId: string, profileVersion: number): number[] {
   const ids = new Set<number>();
@@ -177,16 +182,33 @@ export function enqueueRebindJob(db: Database.Database, input: {
   reason: RebindReason;
   actorName: string | null;
 }): string | null {
-  const receipts = receiptsOfProfile(db, input.profileId, input.profileVersion);
-  if (receipts.length === 0) return null;
-  const jobId = crypto.randomUUID();
-  db.prepare(`INSERT INTO historian_rebind_jobs
-    (job_id, profile_id, profile_version, from_revision, to_revision, reason, status, fields_json, receipts_json, progress_json, actor_name, created_at)
-    VALUES (?,?,?,?,?,?, 'QUEUED', '[]', ?, ?, ?, ?)`).run(
-    jobId, input.profileId, input.profileVersion, input.fromRevision, input.toRevision, input.reason,
-    JSON.stringify(receipts), JSON.stringify({ done: [], skipped: [], unchanged: [], written: {} } satisfies RebindProgress), input.actorName, new Date().toISOString(),
-  );
-  return jobId;
+  return db.transaction(() => {
+    const receipts = receiptsOfProfile(db, input.profileId, input.profileVersion);
+    if (receipts.length === 0) return null;
+    const jobId = crypto.randomUUID();
+    db.prepare(`INSERT INTO historian_rebind_jobs
+      (job_id, profile_id, profile_version, from_revision, to_revision, reason, status, fields_json, receipts_json, progress_json, actor_name, created_at)
+      VALUES (?,?,?,?,?,?, 'QUEUED', '[]', ?, ?, ?, ?)`).run(
+      jobId, input.profileId, input.profileVersion, input.fromRevision, input.toRevision, input.reason,
+      JSON.stringify(receipts), JSON.stringify({ done: [], skipped: [], unchanged: [], written: {} } satisfies RebindProgress), input.actorName, new Date().toISOString(),
+    );
+
+    // R41：从对应版本发布 / 撤销并入队时就隔离旧下游证据，不能等待可失败的逐回执重算事务。
+    // 外层调用通常已处在发布事务中；此事务在外层用 SAVEPOINT 嵌套，保证 job 与标注同生同死。
+    for (const batchId of receipts) {
+      const hasBlocks = db.prepare('SELECT 1 FROM historian_raw_blocks WHERE batch_id=? LIMIT 1').get(batchId);
+      const hasLabRaw = !hasBlocks && readLabRawRecords(db, batchId).length > 0;
+      if (!hasBlocks && !hasLabRaw) continue;
+      const current = receiptBindingNow(db, batchId);
+      if (!current) continue;
+      const target = bindingFromProfileRevision(db, input.profileId, input.profileVersion, input.toRevision, frozenPlanOf(db, batchId));
+      const diff = diffBindings(current.binding, target);
+      if (diff.changed || hasStaleUnmappedRows(db, batchId, target)) {
+        markRebindDownstream(db, batchId, jobId, [...diff.fields].sort(), current.mappingRevision ?? input.fromRevision, input.toRevision);
+      }
+    }
+    return jobId;
+  })();
 }
 
 function readJobRow(db: Database.Database, jobId: string): (Omit<RebindJobView, 'receipts' | 'progress' | 'result'> & { receipts_json: string; progress_json: string; result_json: string | null; fields_json: string; actor_name: string | null }) | undefined {
@@ -245,8 +267,7 @@ export function runRebindJob(db: Database.Database, jobId: string, options: { ma
           const target = bindingFromProfileRevision(db, row.profile_id, row.profile_version, row.to_revision, frozenPlanOf(db, batchId));
           const diff = diffBindings(current.binding, target);
           // 自检：暂存里若还留着目标对应下已映射或已「不导入」的位号（例如「不导入」直接记在当前版本上），也要重建
-          const staleUnmapped = (db.prepare('SELECT DISTINCT tag_name FROM historian_unmapped_rows WHERE batch_id=?').all(batchId) as Array<{ tag_name: string }>)
-            .some(({ tag_name }) => target.byTag.has(normalizeRawTag(tag_name)) || target.ignored.has(normalizeRawTag(tag_name)));
+          const staleUnmapped = hasStaleUnmappedRows(db, batchId, target);
           if (diff.changed || staleUnmapped) {
             markRebindDownstream(db, batchId, jobId, [...diff.fields].sort(), current.mappingRevision ?? row.from_revision, row.to_revision);
             const derived = deriveReceiptFields(db, batchId, target, diff.fields);

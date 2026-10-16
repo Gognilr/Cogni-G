@@ -1,0 +1,40 @@
+{
+  "date": "2026-10-16",
+  "scope": "I3c binding correction panel unit option labels only",
+  "files": [
+    "src/renderer/pages/data-gateway/binding-correction-panel.js",
+    "test/v69-i3c-ui.js"
+  ],
+  "change": "unit.display_label now has priority, retaining unit_name, symbol, then unit_code fallbacks; option value remains unit.unit_code.",
+  "assertions": [
+    "I3C_SOURCE_UNIT_USES_DISPLAY_LABEL checks both human labels and unit_code option values.",
+    "I3C_SOURCE_UNIT_SUBMITS_UNIT_CODE_ONLY checks submitted source_unit=f and ensures the payload contains no display label."
+  ],
+  "evidence": {
+    "baselineRed": {
+      "exit": 1,
+      "result": "5/6; FAIL I3C_SOURCE_UNIT_USES_DISPLAY_LABEL",
+      "log": "E:\\CogniG-scratch\\v69-luna-i3c-unit-label-20261016\\baseline-red.log"
+    },
+    "finalGreen": {
+      "exit": 0,
+      "result": "6/6",
+      "log": "E:\\CogniG-scratch\\v69-luna-i3c-unit-label-20261016\\final-green.log"
+    },
+    "mutation": {
+      "mutation": "Revert display_label priority to previous unit_name/symbol/code fallback",
+      "exit": 1,
+      "namedFailure": "I3C_SOURCE_UNIT_USES_DISPLAY_LABEL",
+      "log": "E:\\CogniG-scratch\\v69-luna-i3c-unit-label-20261016\\mutation-red.log"
+    },
+    "restore": {
+      "sha256": "D4A69F15EC9D590659F2056389683C77D0E3FE5FE49DC7CC91724FBF0730A0E8",
+      "restoredSha256": "D4A69F15EC9D590659F2056389683C77D0E3FE5FE49DC7CC91724FBF0730A0E8",
+      "hashMatch": true,
+      "exit": 0,
+      "log": "E:\\CogniG-scratch\\v69-luna-i3c-unit-label-20261016\\restored-green.log"
+    },
+    "command": "env -u NODE_ENV node test/v69-i3c-ui.js"
+  },
+  "boundary": "No package.json, list.md, service, or dist changes; no npm test run; no commit."
+}

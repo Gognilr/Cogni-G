@@ -1,0 +1,131 @@
+{
+  "date": "2026-10-16",
+  "implementer": "GPT-6 Luna",
+  "reviewer": "主 Codex（未实施本次行为补修；代码复核与实际日志/退出码核验）",
+  "issue": "Q-I3c-01",
+  "fix": "入队与提前下游标注同一事务；保留逐回执重算标注幂等；排队、运行、失败期间持续排除旧窗，旧任务值和证据不变。",
+  "gates": [
+    {
+      "name": "build",
+      "exit": 0,
+      "sha256": "b8a0ff5d7221340ffd7a7c380a7fa93090ca34e80fd0570f7b806f063c98d22a",
+      "lines": []
+    },
+    {
+      "name": "restore-build",
+      "exit": 0,
+      "sha256": "cc59c2f2ef625a0deb79736502211494b529d5f0ff89458185e0f3e60d280e90",
+      "lines": []
+    },
+    {
+      "name": "red-gate",
+      "exit": 1,
+      "sha256": "685b08bce1a243a571b31a1af51e7ffcf4c483df615dafe0b4751cbe6762620a",
+      "lines": [
+        "FAIL PENDING_REBIND_EXCLUDES_OLD_EVIDENCE AssertionError [ERR_ASSERTION]: 发布入队事务应立即标注旧确认窗",
+        "PASS TASK_CORRECTIONS_MARKED",
+        "PASS DECIDED_TASK_IMMUTABLE",
+        "PASS CORRECTED_WINDOW_ADMISSION",
+        "PASS CORRECTED_GROUP_AND_PAIR_EXCLUDED",
+        "PASS REANALYSIS_NEW_TASK_AND_IDEMPOTENCE",
+        "PASS ENGINE_RECONFIRM_NEW_DATA",
+        "PASS IPC_CAPABILITY_PROCESS_SCOPE_AND_RETIRED_ENTRY",
+        "[V69-I3C-DOWNSTREAM] 7/8 passed"
+      ]
+    },
+    {
+      "name": "mutation-build",
+      "exit": 0,
+      "sha256": "b578fbaea8e729c1dfe0c505368f889d9b521cdb7c5625ac7307c3e807201a1c",
+      "lines": []
+    },
+    {
+      "name": "mutation-red",
+      "exit": 1,
+      "sha256": "6db7dd34dad9741b78c4ae582b3367f89e96f099dab742737d34cc8947f8c340",
+      "lines": [
+        "FAIL PENDING_REBIND_EXCLUDES_OLD_EVIDENCE AssertionError [ERR_ASSERTION]: 发布入队事务应立即标注旧确认窗",
+        "FAIL RUNNING_REBIND_STILL_EXCLUDES_OLD_EVIDENCE AssertionError [ERR_ASSERTION]: RUNNING 状态旧窗不得作为导入数据组",
+        "FAIL FAILED_REBIND_ROLLBACK_RETAINS_EXCLUSION AssertionError [ERR_ASSERTION]: 重算失败回滚后旧窗仍须排除",
+        "FAIL TASK_CORRECTIONS_MARKED AssertionError [ERR_ASSERTION]: 受影响已决策任务必须标注",
+        "PASS DECIDED_TASK_IMMUTABLE",
+        "PASS CORRECTED_WINDOW_ADMISSION",
+        "PASS CORRECTED_GROUP_AND_PAIR_EXCLUDED",
+        "PASS REANALYSIS_NEW_TASK_AND_IDEMPOTENCE",
+        "PASS ENGINE_RECONFIRM_NEW_DATA",
+        "PASS IPC_CAPABILITY_PROCESS_SCOPE_AND_RETIRED_ENTRY",
+        "[V69-I3C-DOWNSTREAM] 6/10 passed"
+      ]
+    },
+    {
+      "name": "i3c-downstream",
+      "exit": 0,
+      "sha256": "baa3ad3e634c1d0d2745581a523ca123b3c1e6abe17098e0c9ce5af060c494b6",
+      "lines": [
+        "PASS PENDING_REBIND_EXCLUDES_OLD_EVIDENCE",
+        "PASS RUNNING_REBIND_STILL_EXCLUDES_OLD_EVIDENCE",
+        "PASS FAILED_REBIND_ROLLBACK_RETAINS_EXCLUSION",
+        "PASS TASK_CORRECTIONS_MARKED",
+        "PASS DECIDED_TASK_IMMUTABLE",
+        "PASS CORRECTED_WINDOW_ADMISSION",
+        "PASS CORRECTED_GROUP_AND_PAIR_EXCLUDED",
+        "PASS REANALYSIS_NEW_TASK_AND_IDEMPOTENCE",
+        "PASS ENGINE_RECONFIRM_NEW_DATA",
+        "PASS IPC_CAPABILITY_PROCESS_SCOPE_AND_RETIRED_ENTRY",
+        "[V69-I3C-DOWNSTREAM] 10/10 passed"
+      ]
+    },
+    {
+      "name": "i3b",
+      "exit": 0,
+      "sha256": "1ab9cc22236394178dcaf71d1dae8c03070865be799835c90222e5be59d577b2",
+      "lines": [
+        "[V69-I3B-REBIND] 5/5 通过"
+      ]
+    },
+    {
+      "name": "independent-review",
+      "exit": 0,
+      "sha256": "fa2fcc5489a6ada13782eecb539b30ac8544b518c556887e64b34c35561a792b",
+      "lines": [
+        "PASS OVERLAP_REMAINING_SOURCE",
+        "PASS OVERLAP_PROVENANCE",
+        "PASS OVERLAP_CONFLICT_DETACH",
+        "PASS TAG_LIST_MIXED_BLOCK_ATOMIC",
+        "PASS TAG_LIST_CHOSEN_CONFLICT",
+        "PASS ADMIN_PUBLISH_ENQUEUES",
+        "PASS TEMPLATE_EXPLICIT_IGNORE",
+        "PASS TEMPLATE_DEFER_AND_REMAP",
+        "PASS JOB_FAILURE_ATOMIC_AND_REOPEN",
+        "PASS REVISION_AFTER_REVOKE",
+        "PASS SCHEDULER_ERROR_REPORT",
+        "[V69-INDEPENDENT-REVIEW] 11/11 passed"
+      ]
+    },
+    {
+      "name": "i3d",
+      "exit": 0,
+      "sha256": "2df62d5c1f1479754abec8472081cfd168d67731902a5542377d9ef864213f6d",
+      "lines": [
+        "PASS LAB_ORIGINAL_BEFORE_CONVERSION",
+        "PASS LAB_INITIAL_BINDING_AND_COLUMNS",
+        "PASS LAB_REBIND_EQUALS_FRESH_IMPORT_AND_REPEAT",
+        "[V69-I3D-LIMS] 3/3 passed"
+      ]
+    },
+    {
+      "name": "npm-test",
+      "exit": 0,
+      "sha256": "b4f5c29e2e4d701b8672b4e85eb31bce82d4d9c0e837a6dd843946c6dcbf0a26",
+      "lines": [
+        "\u001b[1m  \u001b[32m通过: 1175\u001b[0m  \u001b[31m失败:   0\u001b[0m  \u001b[33m跳过:  37\u001b[0m  \u001b[1m共计: 1212\u001b[0m"
+      ]
+    }
+  ],
+  "mutationRestoration": "GOOD=22ADC48E85C9CCA1FD50BDAB2C642E4F6C7AC8CDBD135E747A466D320AF27642\nMUTATED=EF4302705F46E5008E400D589B6650127660E9F694EBBE55F4C76BDFE534B4A8\n",
+  "limits": [
+    "未执行完整 verify/test:ui",
+    "不外推安装、现场、发布",
+    "初始只读探针的 JSON 未留存，不作为本收据证据；以落盘 red-gate / mutation-red 日志为准"
+  ]
+}

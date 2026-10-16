@@ -19,7 +19,7 @@ async function test(name, run) {
     document: { getElementById: () => null },
     window: { api: { sourceProfile: {
       receiptColumnMappings: async () => ({ ok: true, data: { columns: [{ raw_tag: 'TI-1<危险>', field_name: '进料温度', field_unit: '℃' }], jobs: [] } }),
-      receiptColumnCandidates: async input => ({ ok: true, data: { current_mapping_revision: 8, decision: { raw_tag: input.raw_tag, candidates: [{ field_code: 'fcc_riser_outlet_temp', field_name: '提升管出口温度', field_unit: 'c', unit_options: [{ unit_code: 'c' }, { unit_code: 'f' }] }] } } }),
+      receiptColumnCandidates: async input => ({ ok: true, data: { current_mapping_revision: 8, decision: { raw_tag: input.raw_tag, candidates: [{ field_code: 'fcc_riser_outlet_temp', field_name: '提升管出口温度', field_unit: 'c', unit_options: [{ unit_code: 'c', display_label: '摄氏度（℃）' }, { unit_code: 'f', display_label: '华氏度（℉）' }] }] } } }),
       changeColumnMapping: async (input, capability) => { writes.push({ input, capability }); return { ok: true, data: {} }; },
     }, task: { reanalyseBindingCorrection: async () => { throw new Error('取消时不应调用'); } } } },
   });
@@ -32,6 +32,12 @@ async function test(name, run) {
     assert.ok(body().includes('提升管出口温度'));
     assert.ok(!body().includes('fcc_riser_outlet_temp'), '界面不得暴露字段编码');
   });
+  await test('I3C_SOURCE_UNIT_USES_DISPLAY_LABEL', async () => {
+    await ui.actions['bc.select']({ value: '0' });
+    const html = body();
+    assert.ok(html.includes('摄氏度（℃）') && html.includes('华氏度（℉）'), 'I3C_SOURCE_UNIT_USES_DISPLAY_LABEL: 候选应使用服务端 display_label');
+    assert.ok(html.includes('value="c"') && html.includes('value="f"'), 'I3C_SOURCE_UNIT_USES_DISPLAY_LABEL: option value 必须保留 unit_code');
+  });
   await test('CAPABILITY_CANCEL_AND_SELECTION_ONLY', async () => {
     await ui.actions['bc.select']({ value: '0' });
     await ui.actions['bc.unit']({ value: 'f' });
@@ -40,7 +46,7 @@ async function test(name, run) {
     assert.ok(body().includes('保存对应并更新数据'), '取消后应恢复编辑');
     token = 'synthetic-token';
     await ui.actions['bc.save']();
-    assert.deepStrictEqual(JSON.parse(JSON.stringify(writes)), [{ input: { batch_id: 12, expected_mapping_revision: 8, choice: { raw_tag: 'TI-1', candidate_index: 0, source_unit: 'f', unit_action: 'CONVERT' } }, capability: token }]);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(writes)), [{ input: { batch_id: 12, expected_mapping_revision: 8, choice: { raw_tag: 'TI-1', candidate_index: 0, source_unit: 'f', unit_action: 'CONVERT' } }, capability: token }], 'I3C_SOURCE_UNIT_SUBMITS_UNIT_CODE_ONLY');
   });
   await test('TASK_BANNER_JOB_STATE_AND_CANCEL_RESTORE', async () => {
     const banner = ui.window.GwBindingCorrection.taskBanner;

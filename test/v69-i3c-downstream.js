@@ -73,19 +73,96 @@ app.whenReady().then(async () => {
     const labelBatchId = receiptSvc.writeImportReceipt({ fileName: 'i3c-lab.csv', fileSha256: 'b'.repeat(64), rowCount: 1, timeFrom: labelTime, timeTo: labelTime, status: 'imported', importedBy: actor.operatorName, processCode: 'fcc', sourceDeclaredBy: actor.operatorName, sourceDeclaredAt: new Date().toISOString() }, db);
     db.prepare("UPDATE historian_import_batches SET data_origin='IMPORTED' WHERE batch_id=?").run(labelBatchId);
     require('../dist/services/observation-ingestion-service').ingestObservations(db, labelBatchId, [{ fieldCode: labelField, sampledAt: labelTime, value: 92 }]);
+    const crossTimeStart = '2026-06-02T00:00:00', crossTimeEnd = '2026-06-02T05:00:00', crossLabelTime = '2026-06-02T03:00:00';
+    const crossBatchId = receiptSvc.writeImportReceipt({ fileName: 'i3c-cross-window.csv', fileSha256: 'e'.repeat(64), rowCount: 6,
+      timeFrom: crossTimeStart, timeTo: crossTimeEnd, status: 'imported', importedBy: actor.operatorName, processCode: 'fcc',
+      sourceDeclaredBy: actor.operatorName, sourceDeclaredAt: new Date().toISOString(), dataOrigin: 'IMPORTED' }, db);
+    require('../dist/services/observation-ingestion-service').ingestObservations(db, crossBatchId, Array.from({ length: 6 }, (_, hour) => ({
+      fieldCode: 'fcc_feed_preheat_temp', sampledAt: `2026-06-02T0${hour}:00:00`, value: 300 + hour,
+    })));
+    db.prepare(`INSERT INTO historian_import_mapping_receipts(batch_id,idempotency_key,request_sha256,mapping_scope,profile_id,profile_version,mapping_revision,mapping_plan_json,mapping_plan_sha256,auto_apply_count,needs_confirmation_count,blocked_count,operator_user_id,operator_name,frozen_at)
+      VALUES(?,?,?,'SCOPED',?,?,?,?,?,2,0,0,?,?,?)`).run(crossBatchId, 'i3c.cross.receipt', 'e'.repeat(64), profile.profile_id, profile.version, revision.mapping_revision,
+      JSON.stringify(plan), 'e'.repeat(64), uid, actor.operatorName, new Date().toISOString());
+    const crossWindowStats = JSON.stringify({ fcc_feed_preheat_temp: { mean: 302.5, std: 1, n: 6, r_steady: true },
+      __meta: { method: require('../dist/services/steady-state-detector').STEADY_METHOD_ID, alignment_status: 'READY', missing_required_fields: [] } });
+    const crossWindowId = Number(db.prepare("INSERT INTO steady_state_windows(batch_id,win_start,win_end,stats_json,status,process_code,data_origin) VALUES(?,?,?,?,'confirmed','fcc','IMPORTED')")
+      .run(crossBatchId, crossTimeStart, crossTimeEnd, crossWindowStats).lastInsertRowid);
+    let crossWindow = db.prepare('SELECT * FROM steady_state_windows WHERE window_id=?').get(crossWindowId);
+    const crossGroup = groupService.resolveImportDataGroup(db, crossWindow);
+    assert.ok(crossGroup, '跨回执标签夹具的目标确认窗更正前必须可分组');
+    const crossGroupedStats = JSON.parse(crossWindow.stats_json); crossGroupedStats.__import_data_group = crossGroup;
+    crossWindow.stats_json = JSON.stringify(crossGroupedStats);
+    db.prepare('UPDATE steady_state_windows SET stats_json=? WHERE window_id=?').run(crossWindow.stats_json, crossWindowId);
+    raw.writeRawColumn(db, labelBatchId, { tag: 'TI-1', columnIndex: 1 }, [{ sampledAt: crossLabelTime, value: 300 }]);
+    db.prepare(`INSERT INTO historian_import_mapping_receipts(batch_id,idempotency_key,request_sha256,mapping_scope,profile_id,profile_version,mapping_revision,mapping_plan_json,mapping_plan_sha256,auto_apply_count,needs_confirmation_count,blocked_count,operator_user_id,operator_name,frozen_at)
+      VALUES(?,?,?,'SCOPED',?,?,?,?,?,2,0,0,?,?,?)`).run(labelBatchId, 'i3c.lab.receipt', 'f'.repeat(64), profile.profile_id, profile.version, revision.mapping_revision,
+      JSON.stringify(plan), 'f'.repeat(64), uid, actor.operatorName, new Date().toISOString());
+    db.prepare("INSERT INTO historian_receipt_bindings(batch_id,profile_id,profile_version,mapping_revision,reason,created_at) VALUES(?,?,?,?,'IMPORT',?)")
+      .run(labelBatchId, profile.profile_id, profile.version, revision.mapping_revision, new Date().toISOString());
+    require('../dist/services/observation-ingestion-service').ingestObservations(db, labelBatchId, [{ fieldCode: labelField, sampledAt: crossLabelTime, value: 95 }]);
     const groupedStats = JSON.parse(oldWindow.stats_json); groupedStats.__import_data_group = groupService.resolveImportDataGroup(db, oldWindow);
     oldWindow.stats_json = JSON.stringify(groupedStats);
     db.prepare('UPDATE steady_state_windows SET stats_json=? WHERE window_id=?').run(oldWindow.stats_json, windowId);
     const beforePairs = await historian.pairLabelsWithFeatures({ allowImportReceiptGroups: true, restrictLabelFields: [labelField] });
     assert.ok(beforePairs.paired.some(row => row.window_id === windowId), '夹具更正前必须确有可配对化验值：' + JSON.stringify(beforePairs));
+    assert.ok(beforePairs.paired.some(row => row.window_id === crossWindowId), '跨回执标签目标窗更正前必须确有可配对值：' + JSON.stringify(beforePairs));
     const schemaHash = require('../dist/shared/ml/window-feature-schema').WINDOW_FEATURE_SCHEMA_CURRENT_HASH;
     db.prepare('INSERT INTO label_pairings(label_field_code,label_sampled_at,window_id,window_feature_schema_hash,data_origin) VALUES(?,?,?,?,?)').run(labelField, labelTime, windowId, schemaHash, 'IMPORTED');
+    db.prepare('INSERT INTO label_pairings(label_field_code,label_sampled_at,window_id,window_feature_schema_hash,data_origin) VALUES(?,?,?,?,?)').run(labelField, crossLabelTime, crossWindowId, schemaHash, 'IMPORTED');
     const confirmation = new OperatorMappingConfirmationService(db, profiles, revisions);
     const choiceDecision = decisions.changeCandidates({ raw_tag: 'TI-1', source_unit: null, sample_values: [200] }, 'fcc');
     const index = choiceDecision.candidates.findIndex(c => c.field_code === 'fcc_riser_outlet_temp');
     const unit = choiceDecision.candidates[index].unit_options.find(u => /^(℃|c)$/i.test(u.unit_code)).unit_code;
     const changed = confirmation.changeColumnMapping({ batch_id: batchId, choice: { raw_tag: 'TI-1', candidate_index: index, source_unit: unit, unit_action: 'DIRECT' } }, (column, pc) => decisions.changeCandidates(column, pc), actor);
-    assert.strictEqual(rebind.runRebindJob(db, changed.rebind_job_id).status, 'DONE');
+    await test('PENDING_REBIND_EXCLUDES_OLD_EVIDENCE', () => {
+      const queued = rebind.getRebindJob(db, changed.rebind_job_id);
+      assert.strictEqual(queued.status, 'QUEUED', '映射发布应先持久排队');
+      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_corrected_windows WHERE window_id=? AND job_id=?').get(windowId, changed.rebind_job_id).n, 1,
+        '发布入队事务应立即标注旧确认窗');
+      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM task_binding_corrections WHERE task_id=? AND batch_id=? AND job_id=?').get(created.task_id, batchId, changed.rebind_job_id).n, 1,
+        '发布入队事务应立即标注旧任务');
+      assert.strictEqual(groupService.resolveImportDataGroup(db, oldWindow), null, 'QUEUED 状态旧窗不得作为导入数据组');
+      const admission = require('../dist/services/training-admission-service').evaluateTrainingAdmission(db,
+        { purpose: 'RESEARCH', entities: [{ entityType: 'steady_window', entityId: String(windowId) }] });
+      assert.strictEqual(admission.allowed, false, 'QUEUED 状态旧窗不得进入研究训练');
+      assert.strictEqual(taskHash(), beforeHash, '排除标注不能改旧任务值或证据快照');
+      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_corrected_windows WHERE window_id=? AND job_id=?').get(crossWindowId, changed.rebind_job_id).n, 1,
+        '标签来源回执更正时应立即标注其配对到的另一回执旧窗');
+      assert.strictEqual(groupService.resolveImportDataGroup(db, crossWindow), null, '跨回执标签关联的 QUEUED 窗不得作为导入数据组');
+      const crossAdmission = require('../dist/services/training-admission-service').evaluateTrainingAdmission(db,
+        { purpose: 'RESEARCH', entities: [{ entityType: 'steady_window', entityId: String(crossWindowId) }] });
+      assert.strictEqual(crossAdmission.allowed, false, '跨回执标签关联的 QUEUED 窗不得进入研究训练');
+    });
+    await test('RUNNING_REBIND_STILL_EXCLUDES_OLD_EVIDENCE', () => {
+      const runningJob = rebind.runRebindJob(db, changed.rebind_job_id, { maxReceipts: 0 });
+      assert.strictEqual(runningJob.status, 'RUNNING', '作业进入 RUNNING');
+      assert.strictEqual(groupService.resolveImportDataGroup(db, oldWindow), null, 'RUNNING 状态旧窗不得作为导入数据组');
+      const admission = require('../dist/services/training-admission-service').evaluateTrainingAdmission(db,
+        { purpose: 'RESEARCH', entities: [{ entityType: 'steady_window', entityId: String(windowId) }] });
+      assert.strictEqual(admission.allowed, false, 'RUNNING 状态旧窗不得进入研究训练');
+      assert.strictEqual(taskHash(), beforeHash, 'RUNNING 排除标注不能改旧任务证据');
+    });
+    await test('FAILED_REBIND_ROLLBACK_RETAINS_EXCLUSION', () => {
+      const failureTrigger = `probe_fail_rebind_${changed.rebind_job_id.replace(/-/g, '')}`;
+      db.exec(`CREATE TRIGGER ${failureTrigger} BEFORE INSERT ON historian_receipt_bindings
+        WHEN NEW.job_id='${changed.rebind_job_id}' BEGIN SELECT RAISE(ABORT,'probe_rebind_failure_after_annotation'); END`);
+      const failedRebind = rebind.runRebindJob(db, changed.rebind_job_id);
+      db.exec(`DROP TRIGGER ${failureTrigger}`);
+      assert.strictEqual(failedRebind.status, 'FAILED', '注入故障使回执重算事务失败');
+      assert.strictEqual(groupService.resolveImportDataGroup(db, oldWindow), null, '重算失败回滚后旧窗仍须排除');
+      assert.strictEqual(groupService.resolveImportDataGroup(db, crossWindow), null, '重算失败回滚后跨回执标签窗仍须排除');
+      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_corrected_windows WHERE window_id=? AND job_id=?').get(windowId, changed.rebind_job_id).n, 1,
+        '失败事务不能回滚先于作业的更正标注');
+      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_corrected_windows WHERE window_id=? AND job_id=?').get(crossWindowId, changed.rebind_job_id).n, 1,
+        '失败事务不能回滚先于作业的跨回执标签标注');
+      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM task_binding_corrections WHERE task_id=? AND batch_id=? AND job_id=?').get(created.task_id, batchId, changed.rebind_job_id).n, 1,
+        '失败事务不能回滚先于作业的任务标注');
+      assert.strictEqual(taskHash(), beforeHash, '重算失败及提前标注均不能改旧任务证据');
+    });
+    const retryJobId = rebind.enqueueRebindJob(db, { profileId: profile.profile_id, profileVersion: profile.version,
+      fromRevision: revision.mapping_revision, toRevision: changed.mapping_revision, reason: 'CHANGE', actorName: actor.operatorName });
+    assert.ok(retryJobId, '失败重算应可重新排队');
+    assert.strictEqual(rebind.runRebindJob(db, retryJobId).status, 'DONE', '重新排队后应完成正式重算');
     await test('TASK_CORRECTIONS_MARKED', () => {
       assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM task_binding_corrections WHERE task_id=? AND batch_id=? AND job_id=?').get(created.task_id, batchId, changed.rebind_job_id).n, 1, '受影响已决策任务必须标注');
       const detail = require('../dist/services/binding-correction-service').rebindJobDetails(db, changed.rebind_job_id);

@@ -34,7 +34,7 @@
         var units = selected.unit_options || [];
         if (!units.length) units = [{ unit_code: selected.field_unit }];
         body += '<label>' + escapeHtml(t('来源单位')) + gwSelect({ value: s.unit, options: [{ value: '', label: t('请选择来源单位') }].concat(units.map(function (unit) {
-          return { value: unit.unit_code, label: unit.unit_name || unit.symbol || unit.unit_code };
+          return { value: unit.unit_code, label: unit.display_label || unit.unit_name || unit.symbol || unit.unit_code };
         })), attrs: gwAction.on('change', 'bc.unit') }) + '</label>';
       }
       var ready = s.selection === 'SKIP' || s.selection === 'DEFER' || (selected && (!selected.field_unit || s.unit));
