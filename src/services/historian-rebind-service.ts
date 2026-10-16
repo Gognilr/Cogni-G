@@ -12,6 +12,9 @@
  */
 
 import * as crypto from 'crypto';
+import { markRebindDownstream } from './rebind-downstream';
+import { recordAggregateFileLineage } from './import-receipt-service';
+import { auditRepository } from '../repositories/audit-repository';
 import { readColumnMappingChoices } from './column-mapping-choices';
 import type Database from 'better-sqlite3';
 import {
@@ -37,7 +40,7 @@ export interface RebindJobView {
   error: string | null;
 }
 
-interface RebindProgress {
+export interface RebindProgress {
   done: number[];
   skipped: Array<{ batch_id: number; reason: string }>;
   unchanged: number[];
@@ -242,7 +245,24 @@ export function runRebindJob(db: Database.Database, jobId: string, options: { ma
           const staleUnmapped = (db.prepare('SELECT DISTINCT tag_name FROM historian_unmapped_rows WHERE batch_id=?').all(batchId) as Array<{ tag_name: string }>)
             .some(({ tag_name }) => target.byTag.has(normalizeRawTag(tag_name)) || target.ignored.has(normalizeRawTag(tag_name)));
           if (diff.changed || staleUnmapped) {
+            markRebindDownstream(db, batchId, jobId, [...diff.fields].sort(), current.mappingRevision ?? row.from_revision, row.to_revision);
             const derived = deriveReceiptFields(db, batchId, target, diff.fields);
+            const receipt = db.prepare(`SELECT file_name,file_sha256,source_declared_by,source_declared_at FROM historian_import_batches WHERE batch_id=?`).get(batchId) as {
+              file_name: string; file_sha256: string; source_declared_by: string | null; source_declared_at: string | null;
+            };
+            const fields = derived.fields.flatMap(field => {
+              const first = db.prepare(`SELECT MIN(o.sampled_at) sampled_at FROM historian_observations o JOIN historian_observation_sources s ON s.observation_id=o.observation_id WHERE s.batch_id=? AND o.field_code=?`)
+                .get(batchId, field) as { sampled_at: string | null };
+              const tag = [...target.byTag.entries()].find(([, entry]) => entry.field_code === field)?.[0] ?? null;
+              return first.sampled_at ? [{ fieldCode: field, tag, firstTimestamp: first.sampled_at }] : [];
+            });
+            const originalLineage = db.prepare('SELECT source_system,quality_code FROM data_lineage_records WHERE import_batch_id=? ORDER BY rowid LIMIT 1').get(batchId) as { source_system: string; quality_code: string | null } | undefined;
+            const lineage = recordAggregateFileLineage({ batchId, fileName: receipt.file_name, fileSha256: receipt.file_sha256,
+              sourceSystem: originalLineage?.source_system || 'FILE_EXPORT', declaredBy: receipt.source_declared_by || row.actor_name || '对应更正',
+              declaredAt: receipt.source_declared_at || new Date().toISOString(), qualityCode: originalLineage?.quality_code ?? null, fields }, db);
+            if (lineage.skipped.length) throw new Error('更正后的字段血缘未完整保存：' + lineage.skipped.map(item => item.reason).join('；'));
+            auditRepository.writeAuditLog({ action_code: 'HISTORIAN_BINDING_RECALCULATED', action_target_type: 'historian_batch', action_target_id: batchId,
+              operator_name: row.actor_name || '对应更正', detail_json: JSON.stringify({ job_id: jobId, from_revision: current.mappingRevision, to_revision: row.to_revision, fields: derived.fields }) }, db);
             for (const field of derived.fields) fieldsSeen.add(field);
             db.prepare(`INSERT INTO historian_receipt_bindings
               (batch_id, profile_id, profile_version, mapping_revision, reason, job_id, actor_name, created_at)
@@ -294,7 +314,7 @@ let scheduled = false;
  * 主进程里异步跑未完成的作业：每轮推进一个回执后让出事件循环，不卡界面。
  * 重复调用只排一轮；数据库不可用（还没初始化 / 已关闭）时静默放弃，下次启动再续跑。
  */
-export function scheduleRebindJobs(getDb: () => Database.Database, onError?: (error: Error) => void): void {
+export function scheduleRebindJobs(getDb: () => Database.Database, onError?: (error: Error) => void, onComplete?: (job: RebindJobView) => void): void {
   if (scheduled) return;
   scheduled = true;
   const tick = (): void => {
@@ -304,7 +324,8 @@ export function scheduleRebindJobs(getDb: () => Database.Database, onError?: (er
       const next = db.prepare(`SELECT job_id FROM historian_rebind_jobs WHERE status IN ('QUEUED','RUNNING')
         ORDER BY created_at, rowid LIMIT 1`).get() as { job_id: string } | undefined;
       if (next) {
-        runRebindJob(db, next.job_id, { maxReceipts: 1 });
+        const progressed = runRebindJob(db, next.job_id, { maxReceipts: 1 });
+        if (progressed.status === 'DONE') onComplete?.(progressed);
         more = true;
       }
     } catch (error) {

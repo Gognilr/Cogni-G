@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-10-16T06:20:54.652Z
-- 命名空间：88　preload 方法：591　handler：757　ML 端点：36
+- 生成时间：2026-10-16T08:36:09.615Z
+- 命名空间：88　preload 方法：596　handler：762　ML 端点：36
 
 ## 一、IPC 通道（window.api）
 
@@ -447,7 +447,6 @@
 | `historian.querySamples` | `historian:querySamples` | `fieldCode`, `fromIso?`, `toIso?`, `limit?` | ipc_result |
 | `historian.rejectWindow` | `historian:rejectWindow` | `windowId`, `token?` | ipc_result |
 | `historian.replayViolations` | `historian:replayViolations` | `opts?` | ipc_result |
-| `historian.reprocessUnmapped` | `historian:reprocessUnmapped` | `batchId`, `token?` | ipc_result |
 | `historian.saveMappingTemplate` | `historian:saveMappingTemplate` | `params`, `token?` | ipc_result |
 | `historian.upsertMapping` | `historian:upsertMapping` | `params`, `token?` | ipc_result |
 
@@ -952,12 +951,17 @@
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
 | `sourceProfile.bindHeaderFingerprint` | `sourceProfile:bindHeaderFingerprint` | `input`, `capabilityToken` | ipc_result |
+| `sourceProfile.changeColumnMapping` | `sourceProfile:changeColumnMapping` | `input`, `token` | ipc_result |
 | `sourceProfile.confirmOperatorMappings` | `sourceProfile:confirmOperatorMappings` | `input`, `capabilityToken` | ipc_result |
 | `sourceProfile.disable` | `sourceProfile:disable` | `input`, `capabilityToken` | ipc_result |
 | `sourceProfile.list` | `sourceProfile:list` | `filter?` | ipc_result |
 | `sourceProfile.listLegacyExactMappings` | `sourceProfile:listLegacyExactMappings` | — | ipc_result |
 | `sourceProfile.listMappingRevocations` | `sourceProfile:listMappingRevocations` | `input` | ipc_result |
 | `sourceProfile.publish` | `sourceProfile:publish` | `input`, `capabilityToken` | ipc_result |
+| `sourceProfile.rebindJob` | `sourceProfile:rebindJob` | `input` | ipc_result |
+| `sourceProfile.receiptColumnCandidates` | `sourceProfile:receiptColumnCandidates` | `input` | ipc_result |
+| `sourceProfile.receiptColumnMappings` | `sourceProfile:receiptColumnMappings` | `input` | ipc_result |
+| `sourceProfile.retryRebindJob` | `sourceProfile:retryRebindJob` | `input`, `token` | ipc_result |
 | `sourceProfile.revokeMappingRevision` | `sourceProfile:revokeMappingRevision` | `input`, `capabilityToken` | ipc_result |
 | `sourceProfile.saveDraft` | `sourceProfile:saveDraft` | `input`, `capabilityToken` | ipc_result |
 
@@ -985,6 +989,7 @@
 | `task.previewDeleteImpact` | `task:previewDeleteImpact` | `taskId` | ipc_result |
 | `task.previewFromProductionBatch` | `task:previewFromProductionBatch` | `input` | ipc_result |
 | `task.previewImportWindow` | `task:previewImportWindow` | `input` | ipc_result |
+| `task.reanalyseBindingCorrection` | `task:reanalyseBindingCorrection` | `input`, `token` | ipc_result |
 | `task.receiveOfflineResult` | `task:receiveOfflineResult` | `taskId`, `jsonTexts`, `operatorName` | raw_or_unknown |
 | `task.restoreArchived` | `task:restoreArchived` | `taskId` | raw_or_unknown |
 | `task.saveLocalNotes` | `task:saveLocalNotes` | `taskId`, `notes`, `noteType?` | ipc_result |

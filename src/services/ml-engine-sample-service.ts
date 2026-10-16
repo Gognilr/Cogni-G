@@ -11,6 +11,7 @@
  * 旧调用仍走 historian.confirmWindows('ml_pool')；引擎只确认稳态事实，随后按化验时滞装配并走原训练准入门。
  */
 import { getDatabase } from '../main/database';
+import { isCorrectedWindow } from './rebind-downstream';
 import { historianImportService, MIN_WINDOW_POINTS, parseWindowStats, type SteadyWindow } from './historian-import-service';
 import { findContainingProductionBatch, linkSteadyWindowToProductionBatch } from './steady-window-batch-link-service';
 import { isEngineAdmittedOrigin } from './ml-engine-contract';
@@ -37,7 +38,7 @@ interface Row extends SteadyWindow { startMs: number; endMs: number }
 export function classifyCandidateWindows(processCode: string, options: { allowImportReceiptGroups?: boolean } = {}): WindowClassification {
   const db = getDatabase();
   const all = (db.prepare("SELECT * FROM steady_state_windows WHERE process_code=? AND status IN ('candidate','confirmed')")
-    .all(processCode) as SteadyWindow[]).map(w => ({ ...w, startMs: Date.parse(w.win_start), endMs: Date.parse(w.win_end) })) as Row[];
+    .all(processCode) as SteadyWindow[]).filter(w => !isCorrectedWindow(db, w.window_id)).map(w => ({ ...w, startMs: Date.parse(w.win_start), endMs: Date.parse(w.win_end) })) as Row[];
   const out: WindowClassification = { eligible: [], ambiguous: [], rejected: [] };
   for (const w of all) {
     if (w.status !== 'candidate') continue;
@@ -125,7 +126,7 @@ export function detectPendingEngineWindows(processCode: string): string[] {
   const receipts = db.prepare(`SELECT DISTINCT b.batch_id FROM historian_import_batches b
     JOIN historian_samples s ON s.batch_id=b.batch_id JOIN field_dictionary f ON f.field_code=s.field_code
     WHERE f.process_code=? AND f.field_category='process' AND b.status IN ('imported','processed')
-      AND NOT EXISTS (SELECT 1 FROM steady_state_windows w WHERE w.batch_id=b.batch_id AND w.process_code=? AND w.status='confirmed')`)
+      AND NOT EXISTS (SELECT 1 FROM steady_state_windows w WHERE w.batch_id=b.batch_id AND w.process_code=? AND w.status='confirmed' AND NOT EXISTS (SELECT 1 FROM historian_corrected_windows c WHERE c.window_id=w.window_id))`)
     .all(processCode, processCode) as Array<{ batch_id: number }>;
   const profileKeys = new SteadyAlignmentService(db).resolveRequirement(processCode, null, 'DEFAULT').required_fields;
   const configuredHours = historianImportService.getConfiguredSteadyWindowHours();

@@ -187,22 +187,6 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('historian:reprocessUnmapped', (_event, batchId: number | undefined, capabilityToken?: string) => {
-    const authErr = requireImportToken(capabilityToken);
-    if (authErr) return authErr;
-    try {
-      const id = batchId ? parseInt(String(batchId), 10) : undefined;
-      if (id) productionBatchAccessService.assertImportBatch(_ctx.currentUser(), id);
-      else {
-        const adminErr = requireAdmin();
-        if (adminErr) return adminErr;
-      }
-      return ipcOk(historianImportService.reprocessUnmapped(id));
-    } catch (e) {
-      return ipcErr('REPROCESS_FAILED', (e as Error).message);
-    }
-  });
-
   // ── 批次管理 ──────────────────────────────────────────────────────────────
 
   ipcMain.handle('historian:listBatches', () => {

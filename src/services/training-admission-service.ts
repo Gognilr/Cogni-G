@@ -23,6 +23,7 @@
  *  Wave 2 批次主线落地后本聚合无需改造，只是 batch_id 会开始有值。
  */
 import type Database from 'better-sqlite3';
+import { correctedWindowsForAdmission } from './rebind-downstream';
 import { auditRepository } from '../repositories/audit-repository';
 
 // ─── 准入判定（H-03） ─────────────────────────────────────────────────────────
@@ -288,7 +289,10 @@ export function evaluateTrainingAdmission(
 
   const grade = worstGrade(rows.map((r) => r.grade));
   const approval = readApproval(database, input.candidateId);
-  const rule = decideAdmission(grade, input.purpose, approval.approved);
+  const corrected = correctedWindowsForAdmission(database, refs, input.candidateId);
+  const rule = corrected.length
+    ? { decision: 'BLOCKED' as AdmissionDecision, allowed: false, reason: '所依据的对应关系已更正，稳态窗须按新数据重新确认后才能训练' }
+    : decideAdmission(grade, input.purpose, approval.approved);
 
   const worstEntities = rows.filter((r) => r.grade === grade);
   const blockers: AdmissionResult['blockers'] = [];

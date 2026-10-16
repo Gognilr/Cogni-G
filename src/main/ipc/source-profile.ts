@@ -7,6 +7,9 @@ import { getDatabase } from '../database';
 import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { kickRebindJobs } from '../rebind-scheduler';
+import { AutomaticMappingDecisionService } from '../../services/automatic-mapping-decision-service';
+import { enqueueRebindJob, getRebindJob } from '../../services/historian-rebind-service';
+import { receiptMappingScope, receiptColumnMappings, receiptColumnCandidates, rebindJobDetails } from '../../services/binding-correction-service';
 import { auditRepository } from '../../repositories/audit-repository';
 import {
   MappingRevisionRepository,
@@ -28,6 +31,7 @@ import { TagListError, TagListService } from '../../services/tag-list-service';
 import { supportedExtensions } from '../../services/file-adapters';
 import {
   ConfirmOperatorMappingsSchema,
+  ChangeColumnMappingSchema,
   OperatorMappingConfirmationService,
   OperatorMappingConfirmationError,
 } from '../../services/operator-mapping-confirmation-service';
@@ -348,6 +352,86 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
     } catch (error) {
       return sourceError(error, 'SOURCE_MAPPING_RESOLVE_FAILED');
     }
+  });
+
+  // V6.9 I3c：读取、候选和提交都以服务端回执范围为准；渲染层不提供工艺或换算公式。
+  const ReceiptRefSchema = z.object({ batch_id: z.number().int().positive() }).strict();
+  const ColumnRefSchema = ReceiptRefSchema.extend({ raw_tag: z.string().trim().min(1).max(256) }).strict();
+  const JobRefSchema = z.object({ job_id: z.string().uuid() }).strict();
+  const authorizeReceipt = (batchId: number) => {
+    ctx.requireAuth();
+    const scope = receiptMappingScope(getDatabase(), batchId);
+    productionBatchAccessService.assertImportBatch(ctx.currentUser(), batchId);
+    productionBatchAccessService.assertProcessScope(ctx.currentUser(), scope.process_code);
+    return scope;
+  };
+  const authorizeJob = (jobId: string) => {
+    ctx.requireAuth();
+    const db = getDatabase(), job = getRebindJob(db, jobId);
+    if (!job) throw new Error('数据更新作业不存在');
+    const profile = db.prepare('SELECT process_code FROM source_profiles WHERE profile_id=? AND version=?').get(job.profile_id, job.profile_version) as { process_code: string } | undefined;
+    if (!profile) throw new Error('来源档案不存在');
+    productionBatchAccessService.assertProcessScope(ctx.currentUser(), profile.process_code);
+    for (const batchId of job.receipts) if (db.prepare('SELECT 1 FROM historian_import_batches WHERE batch_id=?').get(batchId)) productionBatchAccessService.assertImportBatch(ctx.currentUser(), batchId);
+    return job;
+  };
+  ipcMain.handle('sourceProfile:receiptColumnMappings', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(ReceiptRefSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try { authorizeReceipt(parsed.data.batch_id); return ipcOk(receiptColumnMappings(getDatabase(), parsed.data.batch_id)); }
+    catch (error) { return sourceError(error, 'RECEIPT_MAPPING_READ_FAILED'); }
+  });
+  ipcMain.handle('sourceProfile:receiptColumnCandidates', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(ColumnRefSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try { authorizeReceipt(parsed.data.batch_id); return ipcOk(receiptColumnCandidates(getDatabase(), parsed.data.batch_id, parsed.data.raw_tag)); }
+    catch (error) { return sourceError(error, 'RECEIPT_MAPPING_CANDIDATES_FAILED'); }
+  });
+  ipcMain.handle('sourceProfile:changeColumnMapping', (_event, raw: unknown, capabilityToken?: string) => {
+    const parsed = parseIpcInput(ChangeColumnMappingSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      authorizeReceipt(parsed.data.batch_id);
+      capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });
+      const db = getDatabase(), repo = new MappingRevisionRepository(db);
+      const revisions = new MappingRevisionService(repo, { write(event) {
+        auditRepository.writeAuditLog({ action_code: event.actionCode, action_target_type: event.targetType, action_target_uuid: event.targetId,
+          operator_name: event.actor.operatorName, detail_json: JSON.stringify(event.detail) });
+      } });
+      const confirmation = new OperatorMappingConfirmationService(db, service(), revisions);
+      const decisions = new AutomaticMappingDecisionService(db);
+      const result = confirmation.changeColumnMapping(parsed.data, (column, pc) => decisions.changeCandidates(column, pc), actor(ctx));
+      kickRebindJobs();
+      return ipcOk(result);
+    } catch (error) { return sourceError(error, 'RECEIPT_MAPPING_CHANGE_FAILED'); }
+  });
+  ipcMain.handle('sourceProfile:rebindJob', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(JobRefSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      authorizeJob(parsed.data.job_id);
+      const details = rebindJobDetails(getDatabase(), parsed.data.job_id);
+      details.affected_tasks = details.affected_tasks.filter(task => {
+        try { ctx.assertEntityAccess('task', task.id, 'read'); return true; } catch { return false; }
+      });
+      return ipcOk(details);
+    }
+    catch (error) { return sourceError(error, 'RECEIPT_MAPPING_JOB_FAILED'); }
+  });
+  ipcMain.handle('sourceProfile:retryRebindJob', (_event, raw: unknown, capabilityToken?: string) => {
+    const parsed = parseIpcInput(JobRefSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      const job = authorizeJob(parsed.data.job_id);
+      capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });
+      if (job.status !== 'FAILED') throw new Error('只有失败的数据更新作业可以重试');
+      const db = getDatabase();
+      const profile = db.prepare('SELECT current_mapping_revision r FROM source_profiles WHERE profile_id=? AND version=?').get(job.profile_id, job.profile_version) as { r: number };
+      const retry = db.transaction(() => enqueueRebindJob(db, { profileId: job.profile_id, profileVersion: job.profile_version,
+        fromRevision: job.from_revision, toRevision: profile.r, reason: job.reason, actorName: actor(ctx).operatorName }))();
+      kickRebindJobs();
+      return ipcOk({ job_id: retry });
+    } catch (error) { return sourceError(error, 'RECEIPT_MAPPING_RETRY_FAILED'); }
   });
 
   // ── V6.9 I2 / R30：工厂位号表（点表）导入 ─────────────────────────────────────

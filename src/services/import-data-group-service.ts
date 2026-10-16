@@ -1,5 +1,6 @@
 /** 导入数据分组只表示同一回执的文件数据，不提供生产批次或跨批次验证证据。 */
 import type Database from 'better-sqlite3';
+import { isCorrectedWindow } from './rebind-downstream';
 import { parseWindowStats, type SteadyWindow } from './historian-import-service';
 import { isEngineAdmittedOrigin } from './ml-engine-contract';
 import { STEADY_METHOD_ID } from './steady-state-detector';
@@ -7,6 +8,7 @@ import { STEADY_METHOD_ID } from './steady-state-detector';
 export interface ImportDataGroup { id: string; kind: 'IMPORT_RECEIPT'; importReceiptId: number; processCode: string }
 
 export function resolveImportDataGroup(db: Database.Database, window: SteadyWindow): ImportDataGroup | null {
+  if (isCorrectedWindow(db, window.window_id)) return null;
   if (!window.process_code || !Number.isSafeInteger(window.batch_id) || Number(window.batch_id) <= 0) return null;
   try {
     const stats = parseWindowStats(window.stats_json);

@@ -105,6 +105,7 @@ function economicsApiNamespaces() {
 
 contextBridge.exposeInMainWorld('api', {
   task: {
+    reanalyseBindingCorrection: (input: unknown, token: string) => ipcRenderer.invoke('task:reanalyseBindingCorrection', input, token),
     create: (params: unknown) => ipcRenderer.invoke('task:create', params),
     handoffImportedReceipt: (input: unknown) => ipcRenderer.invoke('task:handoffImportedReceipt', input),
     previewImportWindow: (input: unknown) => ipcRenderer.invoke('task:previewImportWindow', input),
@@ -331,7 +332,6 @@ contextBridge.exposeInMainWorld('api', {
     // 服务端据此返回映射决策计划；表头指纹与映射结论一律服务端计算，前端报不了。
     previewFile:       (filePath: string, opts?: unknown)                       => ipcRenderer.invoke('historian:previewFile', filePath, opts),
     importFile:        (opts: unknown, token?: string)                          => ipcRenderer.invoke('historian:importFile', opts, token),
-    reprocessUnmapped: (batchId: number | undefined, token?: string)            => ipcRenderer.invoke('historian:reprocessUnmapped', batchId, token),
     listBatches:       ()                                                       => ipcRenderer.invoke('historian:listBatches'),
     getBatchDetail:    (batchId: number)                                        => ipcRenderer.invoke('historian:getBatchDetail', batchId),
     deleteBatch:       (batchId: number, token?: string)                        => ipcRenderer.invoke('historian:deleteBatch', batchId, token),
@@ -473,6 +473,11 @@ contextBridge.exposeInMainWorld('api', {
     publish: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('tagList:publish', input, capabilityToken),
   },
   sourceProfile: {
+    receiptColumnMappings: (input: unknown) => ipcRenderer.invoke('sourceProfile:receiptColumnMappings', input),
+    receiptColumnCandidates: (input: unknown) => ipcRenderer.invoke('sourceProfile:receiptColumnCandidates', input),
+    changeColumnMapping: (input: unknown, token: string) => ipcRenderer.invoke('sourceProfile:changeColumnMapping', input, token),
+    rebindJob: (input: unknown) => ipcRenderer.invoke('sourceProfile:rebindJob', input),
+    retryRebindJob: (input: unknown, token: string) => ipcRenderer.invoke('sourceProfile:retryRebindJob', input, token),
     list: (filter?: unknown) => ipcRenderer.invoke('sourceProfile:list', filter),
     saveDraft: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('sourceProfile:saveDraft', input, capabilityToken),
     publish: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('sourceProfile:publish', input, capabilityToken),

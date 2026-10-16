@@ -8,7 +8,7 @@
  * 导入面板四类阻断指引把人引去这个不起作用的页签。本门：
  *   ① 全仓普查：产品代码不得按测试运行时改变业务行为（白名单只有不改变产品默认的 ML 测试地址覆盖）；
  *   ② 正式导入 IPC 不带映射计划一律拒收（不再落到无作用域的旧全局表）；
- *   ③ 重跑映射走正式口径：新文件多出的列先暂存，在同格式文件上补确认后，重跑把暂存原值补进字段数据；
+ *   ③ 新列先保存原值，补确认发布后由持久作业补齐字段数据；旧重跑入口撤除；
  *   ④ 批量入库只接受表头对应已全部确认的计划，否则指明去三步导入确认；
  *   ⑤ 导入面板的阻断指引不再指向旧「位号映射」页签。
  */
@@ -36,7 +36,7 @@ function walk(dir, ext, out = []) {
 }
 
 app.whenReady().then(async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v69-i0-'));
+  const dir = fs.mkdtempSync(path.join('E:/CogniG-scratch', 'cogni-v69-i0-'));
   app.setPath('userData', dir);
   const oldHandle = ipcMain.handle;
   let exitCode = 1;
@@ -99,7 +99,7 @@ app.whenReady().then(async () => {
       assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_import_batches').get().n, before);
     });
 
-    await test('③ 新列先暂存，补确认后「重跑映射」按正式口径补进字段数据', async () => {
+    await test('③ 新列先暂存，补确认后持久作业按正式口径补进字段数据', async () => {
       const readyA = await preview(fileA);
       const impA = await handlers.get('historian:importFile')({}, { filePath: fileA, layout: 'wide', processCode: pc, mappingPlan: readyA.data.automaticMapping.plan, dataContract: contract }, token);
       assert.strictEqual(impA.ok, true, JSON.stringify(impA));
@@ -124,9 +124,10 @@ app.whenReady().then(async () => {
 
       const confirmedC = await confirm(fileB, ['v69_t_c']);
       assert.strictEqual(confirmedC.ok, true, JSON.stringify(confirmedC));
-      const re = await handlers.get('historian:reprocessUnmapped')({}, batchB, token);
-      assert.strictEqual(re.ok, true, JSON.stringify(re));
-      assert.deepStrictEqual([re.data.matched, re.data.remaining], [18, 0], JSON.stringify(re.data));
+      assert.strictEqual(handlers.has('historian:reprocessUnmapped'), false, '旧重跑入口已由补齐作业接管');
+      const job = db.prepare("SELECT job_id FROM historian_rebind_jobs ORDER BY rowid DESC LIMIT 1").get();
+      assert.ok(job, '补确认发布必须持久入队');
+      assert.strictEqual(require('../dist/services/historian-rebind-service').runRebindJob(db, job.job_id).status, 'DONE');
       assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM historian_samples WHERE field_code='v69_t_c'").get().n, 18, '补确认的列应进入字段数据');
     });
 
@@ -173,6 +174,8 @@ app.whenReady().then(async () => {
   } finally {
     ipcMain.handle = oldHandle;
     console.log(`[V69-I0-IMPORT-DEAD-PATHS] ${passed}/${passed + failed} 通过`);
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
     try { require('../dist/main/database').closeDatabase?.(); } catch { /* ignore */ }
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
     app.exit(exitCode);

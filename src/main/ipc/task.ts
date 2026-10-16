@@ -25,6 +25,7 @@ import { stableContentSha256, workflowService } from '../../services/workflow-se
 import { productionBatchTaskService } from '../../services/production-batch-task-service';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
 import { taskImportHandoffService } from '../../services/task-import-handoff-service';
+import { taskBindingCorrections, reanalyseBindingCorrection } from '../../services/binding-correction-service';
 import { isProductionMode } from '../../services/runtime-mode-service';
 import { TaskType, ConfidentialityLevel } from '../../shared/enums';
 import { processOutboundCompletion } from '../../services/outbound/outbound-completion-processor';
@@ -384,7 +385,23 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     // yieldEventLoop：让出事件循环一轮，确保已排队的 IPC 响应先处理，
     // 再执行多张子表的同步 SQLite 查询，减少主进程事件循环独占时间。
     await new Promise(resolve => setImmediate(resolve));
-    return processRepository.getTaskDetail(taskId);
+    return { ...processRepository.getTaskDetail(taskId), binding_corrections: taskBindingCorrections(getDatabase(), taskId) };
+  });
+
+  ipcMain.handle('task:reanalyseBindingCorrection', (_event, raw: unknown, capabilityToken?: string) => {
+    const parsed = parseIpcInput(z.object({ correction_id: z.number().int().positive() }).strict(), raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      const current = ctx.currentUser();
+      capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });
+      const db = getDatabase();
+      const correction = db.prepare(`SELECT c.task_id,p.process_code FROM task_binding_corrections c JOIN historian_rebind_jobs j ON j.job_id=c.job_id
+        JOIN source_profiles p ON p.profile_id=j.profile_id AND p.version=j.profile_version WHERE c.id=?`).get(parsed.data.correction_id) as { task_id: number; process_code: string } | undefined;
+      if (!correction) throw new Error('更正记录不存在');
+      ctx.assertEntityAccess('task', correction.task_id, 'read');
+      productionBatchAccessService.assertProcessScope(current, correction.process_code);
+      return ipcOk(reanalyseBindingCorrection(db, parsed.data.correction_id, { user_id: current.id, name: current.display_name || current.username }));
+    } catch (error) { return ipcErr('BINDING_REANALYSIS_FAILED', (error as Error).message); }
   });
 
   // 接受 jsonTexts 数组（每个元素对应一个模型的返回文件），合并后一次性写库并推进状态

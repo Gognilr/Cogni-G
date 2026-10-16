@@ -186,7 +186,10 @@ export function publishTaskFileEvidenceSnapshot(
   const sourceSha = input.source_file_sha256.toLowerCase();
   const fileName = input.source_file_name.trim() || receipt.file_name;
   const window = input.evidence_window ? { start: input.evidence_window.start, end: input.evidence_window.end } : null;
+  const binding = db.prepare(`SELECT profile_id,profile_version,mapping_revision,reason,job_id FROM historian_receipt_bindings
+    WHERE batch_id=? AND reason<>'IMPORT' ORDER BY id DESC LIMIT 1`).get(input.import_batch_id);
   const payload = {
+    ...(binding ? { corrected_binding: binding } : {}),
     schema: 'task_file_evidence_snapshot.v1',
     task_id: input.task_id,
     process_code: input.process_code,

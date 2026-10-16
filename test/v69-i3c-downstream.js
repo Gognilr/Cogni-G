@@ -1,0 +1,175 @@
+'use strict';
+const assert = require('assert'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { app } = require('electron');
+const root = path.resolve(__dirname, '..');
+const scratch = 'E:/CogniG-scratch'; fs.mkdirSync(scratch, { recursive: true });
+const dir = fs.mkdtempSync(path.join(scratch, 'v69-i3c-'));
+app.setPath('userData', path.join(dir, 'userData'));
+app.whenReady().then(async () => {
+  let passed = 0, failed = 0, exitCode = 1;
+  const test = async (name, fn) => { try { await fn(); passed++; console.log('PASS ' + name); } catch (error) { failed++; console.error('FAIL ' + name, error); } };
+  const database = require('../dist/main/database');
+  try {
+    const db = database.initDatabase(path.join(dir, 'i3c.db'));
+    const packSvc = require('../dist/services/industry-pack-service');
+    const pack = packSvc.parsePackFile(fs.readFileSync(path.join(root, 'resources/industry-packs/fcc.cgpack'), 'utf8'));
+    packSvc.importPack(db, { manifest: pack.manifest, payload: pack.payload }, { strategy: 'skip', packId: pack.manifest.pack_id });
+    const uid = Number(db.prepare("INSERT INTO users(username,display_name,password_hash,role) VALUES('i3c','更正复核','x','admin')").run().lastInsertRowid);
+    const actor = { userId: uid, operatorName: '更正复核' }, sink = { write() {} };
+    const { MappingRevisionRepository } = require('../dist/repositories/mapping-revision-repository');
+    const { SourceProfileService } = require('../dist/services/source-profile-service');
+    const { MappingRevisionService } = require('../dist/services/mapping-revision-service');
+    const { OperatorMappingConfirmationService } = require('../dist/services/operator-mapping-confirmation-service');
+    const { AutomaticMappingDecisionService, computeAutomaticMappingHeaderFingerprint } = require('../dist/services/automatic-mapping-decision-service');
+    const repo = new MappingRevisionRepository(db), profiles = new SourceProfileService(db, sink, repo), revisions = new MappingRevisionService(repo, sink);
+    const headers = ['time', 'TI-1', 'PI-1'];
+    const draft = profiles.saveDraft({ idempotency_key: 'i3c.profile', profile: {
+      source_system_code: 'I3C_REPORT', source_system_name: '更正复核报表', plant_code: null, unit_code: null, process_code: 'fcc', file_name_regex: '^i3c.*\\.csv$',
+      sheet_name: null, adapter_kind: 'csv', layout: 'wide', header_row: 1, unit_row: null, header_fingerprint_sha256: computeAutomaticMappingHeaderFingerprint(headers),
+      default_timezone: 'Asia/Shanghai', quality_code_convention: {}, unit_convention: {}, applicable_scope: '专项夹具',
+    } }, actor);
+    const profile = profiles.publish({ idempotency_key: 'i3c.approve', profile_id: draft.profile_id, version: draft.version, expected_revision: draft.revision }, actor);
+    const mappings = [['TI-1', 'fcc_feed_preheat_temp', '℃'], ['PI-1', 'fcc_stab_pressure', 'MPa']].map(([raw_tag, field_code, unit]) =>
+      ({ raw_tag, field_code, scale_factor: 1, offset_value: 0, source_unit: unit, target_unit: unit, legacy_mapping_id: null, authority_rank: 1000, substitution_order: 0 }));
+    const impact = revisions.previewRevisionImpact({ profile_id: profile.profile_id, profile_version: profile.version, expected_mapping_revision: 0, proposed_mappings: mappings });
+    const revision = profiles.publishMappingRevision({ idempotency_key: 'i3c.mapping', profile_id: profile.profile_id, profile_version: profile.version, process_code: 'fcc', expected_mapping_revision: 0, mappings,
+      governance: { change_summary: '复核初始对应', approval_reason: '为更正下游门建立真实正式映射', expected_impact_scope_sha256: impact.impact_scope_sha256 } }, actor);
+    const decisions = new AutomaticMappingDecisionService(db);
+    const plan = decisions.buildPlan({ file_name: 'i3c.csv', process_code: 'fcc', adapter_kind: 'csv', layout: 'wide', header_row: 1, headers,
+      columns: mappings.map(m => ({ raw_tag: m.raw_tag, source_unit: m.source_unit, sample_values: [200] })) }, { operatorConfirmation: true });
+    const receiptSvc = require('../dist/services/import-receipt-service');
+    const batchId = receiptSvc.writeImportReceipt({ fileName: 'i3c.csv', fileSha256: 'a'.repeat(64), rowCount: 6, timeFrom: '2026-06-01T00:00:00', timeTo: '2026-06-01T05:00:00',
+      status: 'imported', importedBy: actor.operatorName, processCode: 'fcc', sourceDeclaredBy: actor.operatorName, sourceDeclaredAt: new Date().toISOString(), dataOrigin: 'IMPORTED' }, db);
+    db.prepare("UPDATE historian_import_batches SET data_origin='IMPORTED' WHERE batch_id=?").run(batchId);
+    const raw = require('../dist/services/historian-raw-layer'), rebind = require('../dist/services/historian-rebind-service');
+    for (const [index, mapping] of mappings.entries()) raw.writeRawColumn(db, batchId, { tag: mapping.raw_tag, columnIndex: index + 1 }, Array.from({ length: 6 }, (_, hour) => ({ sampledAt: `2026-06-01T0${hour}:00:00`, value: index ? 0.2 : 200 + hour })));
+    db.prepare(`INSERT INTO historian_import_mapping_receipts(batch_id,idempotency_key,request_sha256,mapping_scope,profile_id,profile_version,mapping_revision,mapping_plan_json,mapping_plan_sha256,auto_apply_count,needs_confirmation_count,blocked_count,operator_name,frozen_at)
+      VALUES(?,?,?,'SCOPED',?,?,?,?,?,2,0,0,?,?)`).run(batchId, 'i3c.receipt', '0'.repeat(64), profile.profile_id, profile.version, revision.mapping_revision, JSON.stringify(plan), '0'.repeat(64), actor.operatorName, new Date().toISOString());
+    db.prepare("INSERT INTO historian_receipt_bindings(batch_id,profile_id,profile_version,mapping_revision,reason,created_at) VALUES(?,?,?,?,'IMPORT',?)").run(batchId, profile.profile_id, profile.version, revision.mapping_revision, new Date().toISOString());
+    db.transaction(() => raw.deriveReceiptFields(db, batchId, raw.bindingFromFrozenPlan(plan)))();
+    receiptSvc.recordAggregateFileLineage({ batchId, fileName: 'i3c.csv', fileSha256: 'a'.repeat(64), sourceSystem: 'DCS_FILE_EXPORT', declaredBy: actor.operatorName, declaredAt: new Date().toISOString(), qualityCode: 'GOOD', qualityGrade: 'B',
+      fields: mappings.map(m => ({ fieldCode: m.field_code, tag: m.raw_tag, firstTimestamp: '2026-06-01T00:00:00' })) }, db);
+    const handoff = require('../dist/services/task-import-handoff-service').taskImportHandoffService;
+    const created = handoff.handoff({ batch_id: batchId, process_code: 'fcc', mode: 'create', analysis_purpose: '更正前分析', actor: { user_id: uid, name: actor.operatorName } });
+    db.prepare("UPDATE analysis_tasks SET task_status='decision_finalized' WHERE id=?").run(created.task_id);
+    const taskHash = () => crypto.createHash('sha256').update(JSON.stringify({
+      snapshots: db.prepare('SELECT * FROM task_file_evidence_snapshots WHERE task_id=? ORDER BY id').all(created.task_id),
+      values: db.prepare('SELECT * FROM task_process_metric_values WHERE task_id=? ORDER BY id').all(created.task_id),
+    })).digest('hex');
+    const beforeHash = taskHash();
+    const modelRun = Number(db.prepare(`INSERT INTO model_training_runs(process_code,source_type,training_run_id,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,created_by_name)
+      VALUES('fcc','LOCAL_TRAINING','i3c-existing-run',?,?,'{}','{}','{}',?)`).run(JSON.stringify({ facts: { import_receipt_ids: [batchId] } }), 'c'.repeat(64), actor.operatorName).lastInsertRowid);
+    const modelId = Number(db.prepare(`INSERT INTO ml_model_registry(model_version,process_code,training_run_evidence_id,training_run_id,dataset_sha256,evidence_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name)
+      VALUES('i3c-existing-model','fcc',?,'i3c-existing-run',?,?,'{}','{}','{}','active',?)`).run(modelRun, 'c'.repeat(64), 'd'.repeat(64), actor.operatorName).lastInsertRowid);
+    const modelBefore = JSON.stringify(db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(modelId));
+    const windowStats = JSON.stringify({ fcc_feed_preheat_temp: { mean: 202.5, std: 1, n: 6, r_steady: true }, __meta: { method: require('../dist/services/steady-state-detector').STEADY_METHOD_ID, alignment_status: 'READY', missing_required_fields: [] } });
+    const windowId = Number(db.prepare("INSERT INTO steady_state_windows(batch_id,win_start,win_end,stats_json,status,process_code,data_origin) VALUES(?,?,?,?,'confirmed','fcc','IMPORTED')")
+      .run(batchId, '2026-06-01T00:00:00', '2026-06-01T05:00:00', windowStats).lastInsertRowid);
+    const groupService = require('../dist/services/import-data-group-service');
+    const oldWindow = db.prepare('SELECT * FROM steady_state_windows WHERE window_id=?').get(windowId);
+    assert.ok(groupService.resolveImportDataGroup(db, oldWindow), '夹具旧确认窗在更正前必须可分组');
+    const historian = require('../dist/services/historian-import-service').historianImportService;
+    const labelField = 'fcc_prod_gasoline_ron', labelTime = '2026-06-01T03:00:00';
+    const labelBatchId = receiptSvc.writeImportReceipt({ fileName: 'i3c-lab.csv', fileSha256: 'b'.repeat(64), rowCount: 1, timeFrom: labelTime, timeTo: labelTime, status: 'imported', importedBy: actor.operatorName, processCode: 'fcc', sourceDeclaredBy: actor.operatorName, sourceDeclaredAt: new Date().toISOString() }, db);
+    db.prepare("UPDATE historian_import_batches SET data_origin='IMPORTED' WHERE batch_id=?").run(labelBatchId);
+    require('../dist/services/observation-ingestion-service').ingestObservations(db, labelBatchId, [{ fieldCode: labelField, sampledAt: labelTime, value: 92 }]);
+    const groupedStats = JSON.parse(oldWindow.stats_json); groupedStats.__import_data_group = groupService.resolveImportDataGroup(db, oldWindow);
+    oldWindow.stats_json = JSON.stringify(groupedStats);
+    db.prepare('UPDATE steady_state_windows SET stats_json=? WHERE window_id=?').run(oldWindow.stats_json, windowId);
+    const beforePairs = await historian.pairLabelsWithFeatures({ allowImportReceiptGroups: true, restrictLabelFields: [labelField] });
+    assert.ok(beforePairs.paired.some(row => row.window_id === windowId), '夹具更正前必须确有可配对化验值：' + JSON.stringify(beforePairs));
+    const schemaHash = require('../dist/shared/ml/window-feature-schema').WINDOW_FEATURE_SCHEMA_CURRENT_HASH;
+    db.prepare('INSERT INTO label_pairings(label_field_code,label_sampled_at,window_id,window_feature_schema_hash,data_origin) VALUES(?,?,?,?,?)').run(labelField, labelTime, windowId, schemaHash, 'IMPORTED');
+    const confirmation = new OperatorMappingConfirmationService(db, profiles, revisions);
+    const choiceDecision = decisions.changeCandidates({ raw_tag: 'TI-1', source_unit: null, sample_values: [200] }, 'fcc');
+    const index = choiceDecision.candidates.findIndex(c => c.field_code === 'fcc_riser_outlet_temp');
+    const unit = choiceDecision.candidates[index].unit_options.find(u => /^(℃|c)$/i.test(u.unit_code)).unit_code;
+    const changed = confirmation.changeColumnMapping({ batch_id: batchId, choice: { raw_tag: 'TI-1', candidate_index: index, source_unit: unit, unit_action: 'DIRECT' } }, (column, pc) => decisions.changeCandidates(column, pc), actor);
+    assert.strictEqual(rebind.runRebindJob(db, changed.rebind_job_id).status, 'DONE');
+    await test('TASK_CORRECTIONS_MARKED', () => {
+      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM task_binding_corrections WHERE task_id=? AND batch_id=? AND job_id=?').get(created.task_id, batchId, changed.rebind_job_id).n, 1, '受影响已决策任务必须标注');
+      const detail = require('../dist/services/binding-correction-service').rebindJobDetails(db, changed.rebind_job_id);
+      assert.ok(detail.affected_tasks.some(row => row.id === created.task_id), '作业必须列出受影响任务');
+      assert.ok(detail.affected_models.some(row => row.id === modelId), '作业必须列出使用过回执的模型');
+      assert.strictEqual(JSON.stringify(db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(modelId)), modelBefore, '已训练模型保持原样');
+    });
+    await test('DECIDED_TASK_IMMUTABLE', () => assert.strictEqual(taskHash(), beforeHash, '更正不能改写已决策任务值或证据快照'));
+    await test('CORRECTED_WINDOW_ADMISSION', () => {
+      const admission = require('../dist/services/training-admission-service').evaluateTrainingAdmission(db, { purpose: 'RESEARCH', entities: [{ entityType: 'steady_window', entityId: String(windowId) }] });
+      assert.strictEqual(admission.allowed, false, '已确认旧窗须从训练准入排除，研究用途也不能绕过');
+    });
+    await test('CORRECTED_GROUP_AND_PAIR_EXCLUDED', async () => {
+      assert.strictEqual(groupService.resolveImportDataGroup(db, oldWindow), null, '旧确认窗不得继续用作导入数据分组');
+      const after = await historian.pairLabelsWithFeatures({ allowImportReceiptGroups: true, restrictLabelFields: [labelField] });
+      assert.strictEqual(after.already_paired, 0, '旧窗的配对不能继续冒充当前已配对');
+      assert.ok(!after.paired.some(row => row.window_id === windowId), '旧窗不得继续参与标签配对');
+    });
+    await test('REANALYSIS_NEW_TASK_AND_IDEMPOTENCE', () => {
+      const correction = db.prepare('SELECT id FROM task_binding_corrections WHERE task_id=? ORDER BY id DESC LIMIT 1').get(created.task_id);
+      const svc = require('../dist/services/binding-correction-service');
+      const waiting = rebind.enqueueRebindJob(db, { profileId: profile.profile_id, profileVersion: profile.version, fromRevision: revision.mapping_revision, toRevision: changed.mapping_revision, reason: 'CHANGE', actorName: actor.operatorName });
+      assert.throws(() => svc.reanalyseBindingCorrection(db, correction.id, { user_id: uid, name: actor.operatorName }), /尚未更新完成/, '新作业未完成时不能用混合状态建任务');
+      assert.strictEqual(rebind.runRebindJob(db, waiting).status, 'DONE');
+      const result = svc.reanalyseBindingCorrection(db, correction.id, { user_id: uid, name: actor.operatorName });
+      assert.notStrictEqual(result.task_id, created.task_id, '必须新建任务，不能回放原任务');
+      assert.strictEqual(svc.reanalyseBindingCorrection(db, correction.id, { user_id: uid, name: actor.operatorName }).task_id, result.task_id, '重复点击必须幂等');
+      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM task_process_metric_values WHERE task_id=? AND field_code=?').get(result.task_id, 'fcc_feed_preheat_temp').n, 0);
+      assert.strictEqual(db.prepare('SELECT AVG(actual_value) value FROM task_process_metric_values WHERE task_id=? AND field_code=?').get(result.task_id, 'fcc_riser_outlet_temp').value, 202.5);
+      const snap = JSON.parse(db.prepare('SELECT payload_json FROM task_file_evidence_snapshots WHERE task_id=?').get(result.task_id).payload_json);
+      assert.strictEqual(snap.corrected_binding.mapping_revision, changed.mapping_revision, '新证据须记录当前更正对应');
+      assert.strictEqual(taskHash(), beforeHash, '重新分析仍不能改写原任务值或证据');
+    });
+    await test('ENGINE_RECONFIRM_NEW_DATA', async () => {
+      const stats = JSON.parse(windowStats); stats.fcc_riser_outlet_temp = stats.fcc_feed_preheat_temp; delete stats.fcc_feed_preheat_temp;
+      const nextId = Number(db.prepare("INSERT INTO steady_state_windows(batch_id,win_start,win_end,stats_json,status,process_code,data_origin) VALUES(?,?,?,?,'candidate','fcc','IMPORTED')")
+        .run(batchId, oldWindow.win_start, oldWindow.win_end, JSON.stringify(stats)).lastInsertRowid);
+      const engine = require('../dist/services/ml-engine-sample-service');
+      const classification = engine.classifyCandidateWindows('fcc', { allowImportReceiptGroups: true });
+      assert.ok(classification.eligible.includes(nextId), '旧更正窗不能造成新数据永远重叠阻断');
+      const confirmed = await engine.confirmEligibleWindows([nextId], { name: actor.operatorName, userId: uid }, '更正后重检确认', { allowImportReceiptGroups: true });
+      assert.strictEqual(confirmed.confirmed, 1, JSON.stringify(confirmed));
+      const next = db.prepare('SELECT * FROM steady_state_windows WHERE window_id=?').get(nextId);
+      assert.ok(groupService.resolveImportDataGroup(db, next), '按新数据重新确认后允许新窗分组');
+      const after = await historian.pairLabelsWithFeatures({ allowImportReceiptGroups: true, restrictLabelFields: [labelField] });
+      assert.ok(after.paired.some(row => row.window_id === nextId), '新确认窗可以重新配对');
+      assert.ok(!after.paired.some(row => row.window_id === windowId));
+    });
+    await test('IPC_CAPABILITY_PROCESS_SCOPE_AND_RETIRED_ENTRY', async () => {
+      const { ipcMain } = require('electron'), oldHandle = ipcMain.handle, handlers = new Map();
+      const context = require('../dist/main/ipc-context');
+      context.setCurrentUser({ id: uid, username: 'i3c', display_name: actor.operatorName, role: 'admin' });
+      try {
+        ipcMain.handle = (channel, handler) => handlers.set(channel, handler);
+        require('../dist/main/ipc/source-profile').registerSourceProfileHandlers(context.createIpcContext());
+        require('../dist/main/ipc/historian').registerHistorianHandlers(context.createIpcContext());
+      } finally { ipcMain.handle = oldHandle; }
+      assert.strictEqual(handlers.has('historian:reprocessUnmapped'), false, '重跑映射 IPC 必须撤除');
+      const changeHandler = handlers.get('sourceProfile:changeColumnMapping');
+      const noToken = await changeHandler({}, { batch_id: batchId, choice: { raw_tag: 'TI-1', skip: true } });
+      assert.strictEqual(noToken.ok, false, '改对应必须校验能力令牌');
+      const forged = await changeHandler({}, { batch_id: batchId, choice: { raw_tag: 'TI-1', skip: true, field_code: 'forged' } });
+      assert.strictEqual(forged.ok, false, '渲染层不能提交伪造字段或公式');
+      const operatorId = Number(db.prepare("INSERT INTO users(username,display_name,password_hash,role) VALUES('i3c-noscope','无工艺范围','x','operator')").run().lastInsertRowid);
+      context.setCurrentUser({ id: operatorId, username: 'i3c-noscope', display_name: '无工艺范围', role: 'operator' });
+      assert.strictEqual((await handlers.get('sourceProfile:receiptColumnCandidates')({}, { batch_id: batchId, raw_tag: 'TI-1' })).ok, false, '候选读取必须校验工艺范围');
+      db.prepare('INSERT INTO user_access_scopes(user_id,process_code,granted_by_user_id,created_at) VALUES(?,?,?,?)').run(operatorId, 'fcc', uid, new Date().toISOString());
+      const candidates = await handlers.get('sourceProfile:receiptColumnCandidates')({}, { batch_id: batchId, raw_tag: 'TI-1' });
+      assert.strictEqual(candidates.ok, true, '有范围的操作员可读取服务端候选');
+      assert.ok(candidates.data.decision.candidates.some(c => c.field_code === 'fcc_rxn_temp'));
+      const token = require('../dist/main/ipc-capabilities').capabilityManager.issue('historian.import', operatorId);
+      const allowed = await changeHandler({}, { batch_id: batchId, expected_mapping_revision: candidates.data.current_mapping_revision, choice: { raw_tag: 'PI-1', defer: true } }, token);
+      assert.strictEqual(allowed.ok, true, '有范围与令牌的操作员可修改对应：' + JSON.stringify(allowed));
+      assert.strictEqual(rebind.runRebindJob(db, allowed.data.rebind_job_id).status, 'DONE');
+      context.setCurrentUser({ id: uid, username: 'i3c', display_name: actor.operatorName, role: 'admin' });
+    });
+    exitCode = failed ? 1 : 0;
+  } catch (error) { console.error(error); }
+  finally {
+    console.log(`[V69-I3C-DOWNSTREAM] ${passed}/${passed + failed} passed`);
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    try { database.closeDatabase(); } catch { }
+    try { await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch (error) { console.error(error); exitCode = 1; }
+    app.exit(exitCode);
+  }
+});

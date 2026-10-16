@@ -17,6 +17,8 @@ import {
 
 export interface TaskImportHandoffInput {
   batch_id: number;
+  /** 仅更正后重新分析服务传入；与普通首次交接分开幂等。 */
+  correction_id?: number;
   process_code: string;
   mode: 'create' | 'attach';
   task_id?: number;
@@ -167,6 +169,7 @@ function defaultTaskName(fileName: string): string {
 function idempotencyKey(input: TaskImportHandoffInput, taskId: number | null): string {
   return semanticHashRef('task.import-handoff-key.v1', {
     batch_id: input.batch_id,
+    ...(input.correction_id ? { correction_id: input.correction_id } : {}),
     mode: input.mode,
     task_id: taskId,
   });
@@ -244,6 +247,10 @@ export const taskImportHandoffService = {
       }
     }
 
+    if (input.correction_id) {
+      const correction = db.prepare(`SELECT c.batch_id,j.status FROM task_binding_corrections c JOIN historian_rebind_jobs j ON j.job_id=c.job_id WHERE c.id=?`).get(input.correction_id) as { batch_id: number; status: string } | undefined;
+      if (!correction || correction.batch_id !== batchId || correction.status !== 'DONE' || input.mode !== 'create') fail('BINDING_CORRECTION_INVALID', '更正记录与已完成的数据更新不一致');
+    }
     const key = idempotencyKey(input, requestedTaskId);
     const requestSha = semanticSha256Hex('task.import-handoff-request.v1', {
       batch_id: batchId,

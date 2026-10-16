@@ -1,0 +1,156 @@
+/* 导入完成页、回执列表和任务更正横幅共用。候选与当前对应均由主进程读取。 */
+(function () {
+  'use strict';
+  var state = null;
+  function normUnit(unit) { return String(unit || '').toLowerCase().replace(/℃/g, 'c').replace(/℉/g, 'f').replace(/°/g, ''); }
+  function errorText(result) { return gwApiErr(result, t('读取对应关系失败，请稍后重试')); }
+  function active(s) { return state === s; }
+  function candidate() { return state && state.decision && state.decision.candidates[parseInt(state.selection, 10)]; }
+  function render() {
+    var s = state;
+    if (!s) return;
+    var body = '<div id="bindingCorrectionPanel" class="gw-card">';
+    if (s.error) body += '<p role="alert">' + escapeHtml(s.error) + '</p>';
+    if (s.preview) {
+      body += '<p>' + escapeHtml(t('修改一列后，同来源文件的数据会自动更新。已有分析和决策保持原样，可另建任务重新分析。')) + '</p>';
+      body += '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('位号')) + '</th><th>' + escapeHtml(t('当前对应')) + '</th><th>' + escapeHtml(t('操作')) + '</th></tr></thead><tbody>';
+      s.preview.columns.forEach(function (column) {
+        var name = column.field_name ? column.field_name + (column.field_unit ? ' · ' + column.field_unit : '')
+          : column.disposition === 'IGNORED' ? t('不导入此列') : t('以后再说（原值先保存）');
+        body += '<tr><td>' + escapeHtml(column.raw_tag) + '</td><td>' + escapeHtml(name) + '</td><td><button class="gw-btn" ' +
+          (s.busy ? 'disabled ' : '') + gwAction('bc.edit', column.raw_tag) + '>' + escapeHtml(t('修改')) + '</button></td></tr>';
+      });
+      body += '</tbody></table></div>';
+      if (!s.preview.columns.length) body += '<p>' + escapeHtml(t('这份回执暂没有可修改的原值列')) + '</p>';
+    }
+    if (s.decision) {
+      var options = [{ value: '', label: t('请选择对应参数') }].concat(s.decision.candidates.map(function (field, index) {
+        return { value: String(index), label: field.field_name + (field.field_unit ? ' · ' + field.field_unit : '') };
+      })).concat([{ value: 'SKIP', label: t('不导入此列') }, { value: 'DEFER', label: t('以后再说（原值先保存）') }]);
+      body += '<div class="gw-card"><p>' + escapeHtml(t('正在修改位号：{name}', { name: s.decision.raw_tag })) + '</p>' +
+        gwSelect({ value: s.selection, options: options, attrs: gwAction.on('change', 'bc.select') });
+      var selected = candidate();
+      if (selected && selected.field_unit) {
+        var units = selected.unit_options || [];
+        if (!units.length) units = [{ unit_code: selected.field_unit }];
+        body += '<label>' + escapeHtml(t('来源单位')) + gwSelect({ value: s.unit, options: [{ value: '', label: t('请选择来源单位') }].concat(units.map(function (unit) {
+          return { value: unit.unit_code, label: unit.unit_name || unit.symbol || unit.unit_code };
+        })), attrs: gwAction.on('change', 'bc.unit') }) + '</label>';
+      }
+      var ready = s.selection === 'SKIP' || s.selection === 'DEFER' || (selected && (!selected.field_unit || s.unit));
+      body += '<button class="gw-btn primary" ' + (!ready || s.busy ? 'disabled ' : '') + gwAction('bc.save') + '>' + escapeHtml(t('保存对应并更新数据')) + '</button></div>';
+    }
+    if (s.job) {
+      var job = s.job;
+      var names = { QUEUED: '等待更新', RUNNING: '正在更新', DONE: '更新完成', FAILED: '更新未完成' };
+      body += '<p role="status">' + escapeHtml(t(names[job.status] || '等待更新')) + '：' + escapeHtml(t('已处理 {n} / {total} 份回执', {
+        n: job.progress.done.length + job.progress.skipped.length, total: job.receipts.length })) + '</p>';
+      if (job.status === 'FAILED') body += '<p role="alert">' + escapeHtml(job.error || t('更新未完成')) + '</p><button class="gw-btn" ' + gwAction('bc.retry', job.job_id) + '>' + escapeHtml(t('重试更新')) + '</button>';
+      (job.affected_tasks || []).forEach(function (task) {
+        body += '<p>' + escapeHtml(t('受影响任务：{name}', { name: task.task_name })) + ' <button class="gw-btn" ' + gwAction('bc.task', task.id) + '>' + escapeHtml(t('查看任务')) + '</button></p>';
+      });
+      if ((job.affected_models || []).length) body += '<p>' + escapeHtml(t('已有 {n} 个模型用过这些数据，模型保持原样', { n: job.affected_models.length })) + '</p>';
+      (job.result && job.result.receipts_skipped || []).forEach(function (receipt) { body += '<p>' + escapeHtml(receipt.reason) + '</p>'; });
+    }
+    body += '</div>';
+    showModal(t('查看与修改对应'), body, '<button class="gw-btn" ' + gwAction('bc.close') + '>' + escapeHtml(t('关闭')) + '</button>', false);
+  }
+  async function open(batchId) {
+    var s = { batchId: parseInt(String(batchId), 10), preview: null, decision: null, selection: '', unit: '', job: null, busy: true, error: '' };
+    state = s; render();
+    var result;
+    try { result = await window.api.sourceProfile.receiptColumnMappings({ batch_id: s.batchId }); } catch (error) { result = null; }
+    if (!active(s)) return;
+    s.busy = false;
+    if (!result || !result.ok) s.error = errorText(result);
+    else { s.preview = result.data; if (result.data.jobs.length) poll(s, result.data.jobs[0].job_id); }
+    render();
+  }
+  async function edit(tag) {
+    var s = state;
+    if (!s || s.busy) return;
+    s.busy = true; s.error = ''; render();
+    var result = await window.api.sourceProfile.receiptColumnCandidates({ batch_id: s.batchId, raw_tag: tag });
+    if (!active(s)) return;
+    s.busy = false;
+    if (!result.ok) s.error = errorText(result);
+    else { s.decision = result.data.decision; s.selection = ''; s.unit = ''; s.expectedRevision = result.data.current_mapping_revision; }
+    render();
+  }
+  async function poll(s, jobId) {
+    var result;
+    try { result = await window.api.sourceProfile.rebindJob({ job_id: jobId }); } catch (error) { return; }
+    if (!active(s)) return;
+    if (!result.ok) { s.error = errorText(result); render(); return; }
+    s.job = result.data;
+    if (!document.getElementById('bindingCorrectionPanel')) return;
+    render();
+    if (s.job.status === 'QUEUED' || s.job.status === 'RUNNING') setTimeout(function () { if (active(s)) poll(s, jobId); }, 600);
+    else if (s.job.status === 'DONE') {
+      var latest = await window.api.sourceProfile.receiptColumnMappings({ batch_id: s.batchId });
+      if (active(s) && latest.ok) { s.preview = latest.data; render(); }
+    }
+  }
+  async function save() {
+    var s = state;
+    if (!s || s.busy || !s.decision) return;
+    var choice = { raw_tag: s.decision.raw_tag };
+    if (s.selection === 'SKIP') choice.skip = true;
+    else if (s.selection === 'DEFER') choice.defer = true;
+    else {
+      var selected = candidate();
+      if (!selected) return;
+      choice.candidate_index = parseInt(s.selection, 10);
+      if (selected.field_unit) { if (!s.unit) return; choice.source_unit = s.unit; choice.unit_action = normUnit(s.unit) === normUnit(selected.field_unit) ? 'DIRECT' : 'CONVERT'; }
+    }
+    var token = await requestCapabilityToken('historian.import', t('修改对应并重算同来源的数据，请输入密码确认'));
+    if (!active(s)) return;
+    if (!token) { render(); return; }
+    s.busy = true; s.error = ''; render();
+    var result = await window.api.sourceProfile.changeColumnMapping({ batch_id: s.batchId, expected_mapping_revision: s.expectedRevision, choice: choice }, token);
+    if (!active(s)) return;
+    s.busy = false;
+    if (!result.ok) { s.error = errorText(result); render(); return; }
+    s.decision = null; render();
+    if (result.data.rebind_job_id) poll(s, result.data.rebind_job_id);
+  }
+  async function reanalyse(id, taskId) {
+    var token = await requestCapabilityToken('historian.import', t('用更正后的数据新建分析任务，请输入密码确认'));
+    if (!token) { if (taskId) viewTaskDetail(parseInt(String(taskId), 10)); return; }
+    var result = await window.api.task.reanalyseBindingCorrection({ correction_id: parseInt(String(id), 10) }, token);
+    if (!result.ok) { showToast(errorText(result), 'error'); return; }
+    closeModal(); currentEditTaskId = result.data.task_id; switchPage('page-task-data-editor');
+    showToast(t('已使用更正后的数据建立新任务'), 'success');
+  }
+  var actions = {
+    'bc.open': open, 'bc.edit': edit, 'bc.save': save,
+    'bc.close': function () { state = null; closeModal(); },
+    'bc.select': function (el) { if (state) { state.selection = el.value; var c = candidate(); state.unit = c && c.field_unit ? ((c.unit_options || []).find(function (u) { return normUnit(u.unit_code) === normUnit(c.field_unit); }) || {}).unit_code || c.field_unit : ''; render(); } },
+    'bc.unit': function (el) { if (state) { state.unit = el.value; render(); } },
+    'bc.retry': async function (id) { var s = state; var token = await requestCapabilityToken('historian.import', t('重试数据更新，请输入密码确认')); if (!s) return; if (!token) { render(); return; } var r = await window.api.sourceProfile.retryRebindJob({ job_id: id }, token); if (!r.ok) { s.error = errorText(r); render(); } else if (r.data.job_id) poll(s, r.data.job_id); },
+    'bc.task': function (id) { state = null; viewTaskDetail(parseInt(String(id), 10)); },
+    'bc.reanalyse': reanalyse,
+  };
+  Object.keys(actions).forEach(function (name) {
+    var run = actions[name];
+    actions[name] = function () {
+      try {
+        return Promise.resolve(run.apply(null, arguments)).catch(function () {
+          if (state) { state.busy = false; state.error = t('操作未完成，请稍后重试'); render(); }
+          else showToast(t('操作未完成，请稍后重试'), 'error');
+        });
+      } catch (error) { showToast(t('操作未完成，请稍后重试'), 'error'); }
+    };
+  });
+  gwRegisterActions(actions);
+  window.GwBindingCorrection = {
+    open: open,
+    taskBanner: function (corrections) {
+      var seen = Object.create(null);
+      return (corrections || []).filter(function (row) { if (seen[row.batch_id]) return false; seen[row.batch_id] = true; return true; }).map(function (row) {
+        return '<div class="gw-card" role="status"><strong>' + escapeHtml(t('所依据的对应关系已更正')) + '</strong><p>' + escapeHtml(t('原分析、决策与证据保持原样。可使用更新后的数据另建任务重新分析。')) + '</p>' +
+          (row.job_status === 'DONE' ? '<button class="gw-btn primary" ' + gwAction('bc.reanalyse', row.id, row.task_id) + '>' + escapeHtml(t('用更正后的数据重新分析')) + '</button>' : row.job_status === 'FAILED' ? escapeHtml(t('数据更新未完成')) + '<button class="gw-btn" ' + gwAction('bc.open', row.batch_id) + '>' + escapeHtml(t('查看数据更新')) + '</button>' : escapeHtml(t('数据更新中，完成后可重新分析'))) + '</div>';
+      }).join('');
+    },
+  };
+})();

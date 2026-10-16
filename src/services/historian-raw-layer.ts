@@ -111,6 +111,18 @@ export function readRawReadings(db: Database.Database, batchId: number, tagsNorm
   return out;
 }
 
+/** 候选只需要列事实与少量样例，不为打开下拉而解码整份历史列。 */
+export function readRawColumnPreview(db: Database.Database, batchId: number, tag: string) {
+  const row = db.prepare(`SELECT raw_tag,declared_unit,description,t0,payload,payload_sha256 FROM historian_raw_blocks
+    WHERE batch_id=? AND raw_tag_normalized=? ORDER BY column_index,block_seq LIMIT 1`).get(batchId, normalizeRawTag(tag)) as {
+      raw_tag: string; declared_unit: string | null; description: string | null; t0: string; payload: Buffer; payload_sha256: string;
+    } | undefined;
+  if (!row) throw new Error('该列没有保存原始读数');
+  if (crypto.createHash('sha256').update(row.payload).digest('hex') !== row.payload_sha256) throw new Error('原值块指纹不符，不能生成对应候选');
+  return { raw_tag: row.raw_tag, declared_unit: row.declared_unit, description: row.description,
+    source_unit: null as null, sample_values: decodeRawBlock(row.t0, row.payload).slice(0, 8).map(reading => reading.value) };
+}
+
 /** 对应关系：规范化位号 → 字段与线性换算；ignored = 明确「不导入此列」的位号（不进未映射暂存）。 */
 export interface ReceiptBinding {
   byTag: Map<string, { field_code: string; scale: number; offset: number }>;

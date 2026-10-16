@@ -1,0 +1,163 @@
+{
+  "date": "2026-10-16",
+  "status": "专项及反例已验证；待非实现者复核与统一完整门",
+  "gates": [
+    {
+      "name": "i3c-build-final",
+      "exit": 0,
+      "log_sha256": "4378a4cd9ba0c2b3d5a78d48b565a340c40c9a8052ecaf7b87bfa20a92240435",
+      "lines": []
+    },
+    {
+      "name": "i3c-backend-confirm",
+      "exit": 0,
+      "log_sha256": "ed4a4c8bbfaa37b16d4ca86db033a64f4a9cf6b51a35a90b8fb940e949516fd5",
+      "lines": [
+        "[V69-I3C-DOWNSTREAM] 7/7 passed"
+      ]
+    },
+    {
+      "name": "i3c-ui-confirm",
+      "exit": 0,
+      "log_sha256": "98b93a7f20234d865d6f40409f3b8c459223a75e400862b571846299513b86e4",
+      "lines": [
+        "[V69-I3C-UI] 4/4 passed"
+      ]
+    },
+    {
+      "name": "i3c-i0-confirm",
+      "exit": 0,
+      "log_sha256": "d093aba9b5eb65c674f74278954d99294f6b8dd3242dfe463458b3176cb3ac3f",
+      "lines": [
+        "[V69-I0-IMPORT-DEAD-PATHS] 6/6 通过"
+      ]
+    },
+    {
+      "name": "i3c-handoff",
+      "exit": 0,
+      "log_sha256": "20af61d46086b649153423cee47c8d7f00d8a1d3c09133778c06ae9c964f3c1e",
+      "lines": [
+        "V6.8 B5 import-task handoff regression passed (create, supplement, recovery wiring, idempotency, rollback)"
+      ]
+    },
+    {
+      "name": "i3c-pairing",
+      "exit": 0,
+      "log_sha256": "98b263cf3e9840229217c905b9e58c7a525c6b53c736590b3b4f8b295286772a",
+      "lines": [
+        "v68-s3-3-auto-pairing: 7 通过，0 失败"
+      ]
+    },
+    {
+      "name": "i3c-training",
+      "exit": 0,
+      "log_sha256": "f0c99e6333ccfd1e7ed16d1749bd523607cba749bb3c77c56ae652d1bc724fbc",
+      "lines": [
+        "TC61-MLADMIT-006 通过：快照定版后被改动即阻断",
+        "TC61-MLADMIT-007 通过：成功晋级 validated、失败释放候选且可真正重训",
+        "V6.1 M6 专项全部通过（TC61-MLADMIT-001～010）"
+      ]
+    },
+    {
+      "name": "i3c-npm-test",
+      "exit": 0,
+      "log_sha256": "da6a79f605895c89e454c7ae3c0284a081339aee7d4f974c203d801527022463",
+      "lines": [
+        "V5.9 U13/U16/U17/U19 report export and toast regression passed",
+        "  \u001b[32m✓\u001b[0m \u001b[90mV59-SAFE-1 沙箱克隆必须在线备份、核验后才写启动标记\u001b[0m",
+        "\u001b[1m  \u001b[32m通过: 1175\u001b[0m  \u001b[31m失败:   0\u001b[0m  \u001b[33m跳过:  37\u001b[0m  \u001b[1m共计: 1212\u001b[0m"
+      ]
+    },
+    {
+      "name": "i3c-i18n-final",
+      "exit": 0,
+      "log_sha256": "677571e89723bf5ced78a402d21a31ad3bfafe72e3d5a472a7913457636c0452",
+      "lines": [
+        "✓ i18n 检查通过"
+      ]
+    },
+    {
+      "name": "i3c-ipc-final",
+      "exit": 0,
+      "log_sha256": "405a4b22ec64c8b62aae710f69289d4cb888d9e1bce773e2b330895a9bb58743",
+      "lines": [
+        "  ℹ 发现 225 个基线外新 channel，均合规。建议随手运行 --update 收窄基线（非必须，存量豁免不受影响）。",
+        "✓ ipc-new-handler-gate 通过：762 个 channel（基线 591 个 + 新增 225 个均合规）"
+      ]
+    },
+    {
+      "name": "i3c-design-final",
+      "exit": 0,
+      "log_sha256": "166a91d5bfd1470e2bbde5af2df6d689b918e57625eb9fc3360a74e28f72bd08",
+      "lines": []
+    },
+    {
+      "name": "i3c-docs",
+      "exit": 0,
+      "log_sha256": "f15e2cd8cbb6399dbe4fe1db699e595362c95bc007a68d636bae8dddb4e3dc1f",
+      "lines": [
+        "[docs-truth-check] 通过：34 项任务状态、19 条源码断言、9 份 V5.7 Markdown、动态基线、架构书逐列核验（DDL 事实源 207 表 / 2316 列）已核验。"
+      ]
+    },
+    {
+      "name": "i3c-links",
+      "exit": 0,
+      "log_sha256": "00da78f3dda731bb582fc06767063c50cc26ade73c08de902aee203bf3973f58",
+      "lines": [
+        "[doc-link-check] 通过：活跃范围零断链。"
+      ]
+    },
+    {
+      "name": "i3c-ipc-reference",
+      "exit": 0,
+      "log_sha256": "a7fc35b69002b4bd9fd4689c34ada724dd085d5f14e4cc46c7856bc9dd117a3c",
+      "lines": [
+        "> node scripts/ipc-reference-gen.js",
+        "[ipc-reference] 命名空间 88 · preload 596 · handler 762 · ML 端点 36",
+        "[ipc-reference] 已写入 docs/reference/ipc-ml-reference.{json,md}",
+        "[ipc-reference] 域清单：97 域 · 762 行 · 新轨 578 / 旧轨 184 / 无 handler 0 · schema 234 · token 72",
+        "[ipc-reference] 未消费入口：0（域分布见文档）",
+        "[ipc-reference] 已写入 docs/交付文档/IPC接口域清单.md"
+      ]
+    }
+  ],
+  "mutations": [
+    {
+      "id": "task-marker",
+      "exit": 1,
+      "red": "FAIL TASK_CORRECTIONS_MARKED"
+    },
+    {
+      "id": "window-admission",
+      "exit": 1,
+      "red": "FAIL CORRECTED_WINDOW_ADMISSION"
+    },
+    {
+      "id": "window-group",
+      "exit": 1,
+      "red": "FAIL CORRECTED_GROUP_AND_PAIR_EXCLUDED"
+    },
+    {
+      "id": "task-value",
+      "exit": 1,
+      "red": "FAIL DECIDED_TASK_IMMUTABLE"
+    },
+    {
+      "id": "new-evidence",
+      "exit": 1,
+      "red": "FAIL REANALYSIS_NEW_TASK_AND_IDEMPOTENCE"
+    },
+    {
+      "id": "ui-token",
+      "exit": 1,
+      "red": "FAIL CAPABILITY_CANCEL_AND_SELECTION_ONLY"
+    }
+  ],
+  "restored": "所有变异文件已按原字节恢复并复绿",
+  "unverified": [
+    "完整 npm run verify",
+    "完整 npm run test:ui",
+    "安装与现场",
+    "完整 Electron 强杀重启"
+  ]
+}

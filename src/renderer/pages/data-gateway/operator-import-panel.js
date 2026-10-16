@@ -1155,6 +1155,7 @@
     }
     var buttons = !h.mode
       ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+        '<button class="gw-btn" ' + gwAction('bc.open', batchId) + '>' + escapeHtml(t('查看与修改对应')) + '</button>' +
         '<button class="gw-btn primary" ' + gwAction('op.openTaskHandoff', 'create', batchId, kind) + '>' + escapeHtml(t('用这份数据建任务')) + '</button>' +
         '<button class="gw-btn" ' + gwAction('op.openTaskHandoff', 'attach', batchId, kind) + '>' + escapeHtml(t('补进已有任务')) + '</button>' +
       '</div>'

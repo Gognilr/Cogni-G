@@ -17,6 +17,7 @@
  *   即本地时间，全链路同一规范化路径保证可比性）
  */
 
+import { isCorrectedWindow } from './rebind-downstream';
 import { effectiveValidationForSamples, validationReceiptFields, type EffectiveValidation } from './ml-validation-policy';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -1370,7 +1371,7 @@ export class HistorianImportService {
    * 导入时尚不存在生产批次，故 batch_id 只能留空，由 batch-quality-summary 经
    * 生产批次→工艺窗→回执的血缘把这些评估纳入受控范围。
    */
-  private runImportQualityAssessment(batchId: number, assessedBy: string): void {
+  runImportQualityAssessment(batchId: number, assessedBy: string): void {
     const db = getDatabase();
     const fields = db.prepare(
       `SELECT DISTINCT o.field_code AS field_code
@@ -1644,10 +1645,7 @@ export class HistorianImportService {
     const stepMinutes = opts?.stepMinutes ?? parseFloat(this.getSetting('steady_step_minutes') ?? '30');
     if (!(windowHours > 0) || !(stepMinutes > 0)) throw new Error('稳态窗参数无效（窗长/步进必须 > 0）');
 
-    // #17：自动回灌——导入后才补录的位号映射，其暂存行（historian_unmapped_rows）需二次入库
-    //   才会进入 historian_samples。此前需用户手动点「重跑映射」，极易遗漏 → 误报"无已映射样本"。
-    //   这里在识别前自动 reprocessUnmapped，使"已建映射即可识别"，消除手动断点（无暂存行时为空操作）。
-    try { this.reprocessUnmapped(batchId); } catch { /* 回灌失败不阻断，按现有样本继续/下方报错 */ }
+    // 后补对应由持久化重算作业接管，判稳不再运行旧映射回灌。
 
     // 工艺隔离根治：识别按工艺分区。每个字段经 field_dictionary.process_code 归属唯一工艺，
     //   process_code IS NULL 的字段视作「共享」（如全厂公用仪表），并入每个工艺桶的判稳门 + stats。
@@ -2598,6 +2596,7 @@ export class HistorianImportService {
         WHERE w.status='confirmed'
         GROUP BY w.window_id, w.batch_id, w.win_start, w.win_end, w.stats_json, w.process_code, w.data_origin`
     ).all() as Array<SteadyWindow & { production_batch_id: string | null; production_quality_grade: string | null; production_batch_count: number; source_lineage_ids: string | null }>)
+      .filter(w => !isCorrectedWindow(db, w.window_id))
       .map(w => ({ ...w, startMs: Date.parse(w.win_start), endMs: Date.parse(w.win_end) }))
       .filter(w => isFinite(w.startMs) && isFinite(w.endMs) && w.endMs >= w.startMs)
       .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
@@ -2643,7 +2642,7 @@ export class HistorianImportService {
         const originExpected = mergeTrainingDataOrigins([source?.window_origin, source?.label_origin]);
         if (originCurrent !== originExpected) originCurrent = `STALE:${originExpected}`;
       }
-      if (r.window_feature_schema_hash === WINDOW_FEATURE_SCHEMA_CURRENT_HASH && !originCurrent.startsWith('STALE:')) {
+      if (!isCorrectedWindow(db, r.window_id) && r.window_feature_schema_hash === WINDOW_FEATURE_SCHEMA_CURRENT_HASH && !originCurrent.startsWith('STALE:')) {
         already.add(r.label_field_code + '|' + r.label_sampled_at);
       } else {
         stalePairings += 1;

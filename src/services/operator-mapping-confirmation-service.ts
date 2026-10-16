@@ -18,7 +18,7 @@ import {
   type SourceProfileView,
 } from './source-profile-service';
 import { enqueueRebindJob, receiptBindingNow } from './historian-rebind-service';
-import { decodeRawBlock, normalizeRawTag } from './historian-raw-layer';
+import { readRawColumnPreview, normalizeRawTag } from './historian-raw-layer';
 
 export interface OperatorMappingChoice {
   raw_tag: string;
@@ -417,7 +417,7 @@ export class OperatorMappingConfirmationService {
       const before = mappings.get(key);
       let selected: StoredMapping | null = null;
       if (choice.skip !== true && choice.defer !== true) {
-        const values = decodeRawBlock(block.t0, block.payload).slice(0, 8).map(item => item.value);
+        const values = readRawColumnPreview(this.database, parsedInput.batch_id, choice.raw_tag).sample_values;
         const decision = candidatesFor({ raw_tag: block.raw_tag, source_unit: null, declared_unit: block.declared_unit, description: block.description, sample_values: values }, profile.process_code);
         if (decision.disposition === 'BLOCKED' || decision.candidates.length === 0) {
           throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CANDIDATE_INVALID', `列 ${block.raw_tag} 在本工艺没有可选的无冲突字段`);

@@ -907,8 +907,7 @@ function _dgRenderReport(rep) {
         '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--warning,var(--color-legacy-d97706))">' +
           escapeHtml(t('未映射位号 {n} 个（行已暂存，不丢弃）', { n: rep.unmappedTags.length })) + '</div>' +
         '<div style="margin-top:4px">' + tags + (rep.unmappedTags.length > 30 ? ' …' : '') + '</div>' +
-        '<button class="gw-btn" style="margin-top:6px" ' + gwAction('dg.switchTab', 'mapping') + '>' + escapeHtml(t('去补录映射')) + '</button>' +
-        '<button class="gw-btn" style="margin-top:6px;margin-left:6px" ' + gwAction('dg.reprocessUnmapped', rep.batchId) + '>' + escapeHtml(t('仅重跑映射（补录后）')) + '</button>' +
+        '<button class="gw-btn" ' + gwAction('bc.open', rep.batchId) + '>' + escapeHtml(t('查看与修改对应')) + '</button>' +
       '</div>';
   }
   var badHtml = '';
@@ -942,15 +941,6 @@ function _dgRenderReport(rep) {
     '</div>';
 }
 
-window.dgReprocessUnmapped = async function (batchId) {
-  var token = await _dgRequestToken();
-  if (!token) return;
-  var r = await window.api.historian.reprocessUnmapped(batchId || undefined, token);
-  if (!r.ok) { showToast(gwApiErr(r, t('重跑失败')), 'error'); return; }
-  showToast(t('重跑映射完成：匹配 {m} 行，入库 {i} 个样本点，剩余未映射 {r} 行', { m: r.data.matched, i: r.data.inserted, r: r.data.remaining }), 'success');
-  _dgLoadBatches();
-};
-
 async function _dgLoadBatches() {
   var el = document.getElementById('dgBatchList');
   if (!el) return;
@@ -971,7 +961,7 @@ async function _dgLoadBatches() {
       '<td><span class="gw-tag ' + (b.status === 'processed' ? 'tag-done' : 'tag-draft') + '">' + escapeHtml(b.status === 'processed' ? t('已识别稳态') : t('已导入')) + '</span></td>' +
       '<td style="white-space:nowrap">' +
         '<button class="gw-btn" ' + gwAction('dg.gotoSteady', b.batch_id) + '>' + escapeHtml(t('识别稳态窗')) + '</button> ' +
-        (b.unmapped_count > 0 ? '<button class="gw-btn" ' + gwAction('dg.reprocessUnmapped', b.batch_id) + '>' + escapeHtml(t('重跑映射')) + '</button> ' : '') +
+        '<button class="gw-btn" ' + gwAction('bc.open', b.batch_id) + '>' + escapeHtml(t('查看与修改对应')) + '</button> ' +
         '<button class="gw-btn" ' + gwAction('dg.deleteBatch', b.batch_id) + ' style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(t('删除')) + '</button>' +
       '</td>' +
     '</tr>';
@@ -3473,7 +3463,6 @@ gwRegisterActions({
   'dg.switchTab': function (key) { window.dgSwitchTab(key); },
   'dg.pickFile': function () { window.dgPickFile(); },
   'dg.doImport': function () { window.dgDoImport(); },
-  'dg.reprocessUnmapped': function (batchId) { window.dgReprocessUnmapped(batchId); },
   'dg.gotoSteady': function (batchId) { window.dgGotoSteady(batchId); },
   'dg.deleteBatch': function (batchId) { window.dgDeleteBatch(batchId); },
   'dg.locateMappingRow': function (el) { window._dgLocateMappingRow(el.value); },
