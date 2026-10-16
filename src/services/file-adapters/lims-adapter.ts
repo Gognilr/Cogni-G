@@ -101,6 +101,8 @@ export interface LabRecord {
   itemName: string;
   fieldCode: string;
   value: number;
+  /** 文件中的数值，尚未做字段单位换算。 */
+  rawValue: number;
   unit: string | null;
   analyst: string | null;
   batchNo: string | null;
@@ -109,7 +111,7 @@ export interface LabRecord {
 }
 
 /** 未能映射到 field_code 的化验记录（不静默丢弃）。 */
-export interface UnmappedLabRow {
+export interface UnmappedLabRow extends Omit<LabRecord, 'fieldCode'> {
   itemName: string;
   sampleNo: string;
   sampledAt: string;
@@ -294,9 +296,14 @@ export class LimsFileAdapter {
       if (!methodNo) { missingByKey.methodNo = (missingByKey.methodNo || 0) + 1; miss++; }
       if (miss > 0) incompleteRecords++;
 
+      const original = {
+        sampleNo, sampledAt, testedAt, reviewStatus, reviewState: normalizeReviewStatus(reviewStatus), methodNo, itemName,
+        value: num, rawValue: num, unit: at(row, 'unit') || null, analyst: at(row, 'analyst') || null,
+        batchNo: at(row, 'batchNo') || null, sourceRow: r + 1,
+      };
       const m = mappings.get(itemName) ?? mappings.get(itemName.trim());
       if (!m) {
-        unmapped.push({ itemName, sampleNo, sampledAt, value: num, sourceRow: r + 1 });
+        unmapped.push(original);
         counts.set(itemName, (counts.get(itemName) || 0) + 1);
         continue;
       }
@@ -310,6 +317,7 @@ export class LimsFileAdapter {
         itemName,
         fieldCode: m.field_code,
         value: num * (m.scale ?? 1) + (m.offset ?? 0),
+        rawValue: num,
         unit: at(row, 'unit') || null,
         analyst: at(row, 'analyst') || null,
         batchNo: at(row, 'batchNo') || null,

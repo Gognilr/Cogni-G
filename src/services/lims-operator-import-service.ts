@@ -280,6 +280,9 @@ export class LimsOperatorImportService {
           batch_id: batchId,
           mapping_plan: plan,
         }, { userId: Number.isInteger(input.operatorUserId) && (input.operatorUserId as number) > 0 ? (input.operatorUserId as number) : null, operatorName: input.operatorName });
+        db.prepare(`INSERT INTO historian_receipt_bindings(batch_id,profile_id,profile_version,mapping_revision,reason,actor_name,created_at)
+          VALUES(?,?,?,?,'IMPORT',?,?)`).run(batchId, plan.source_profile?.profile_id ?? null, plan.source_profile?.version ?? null,
+            plan.source_profile?.current_mapping_revision ?? null, input.operatorName, new Date().toISOString());
       },
     });
   }

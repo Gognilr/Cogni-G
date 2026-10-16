@@ -19,6 +19,7 @@ import {
 } from './file-adapters';
 import { findReceiptBySha, normalizeSourceDeclaration, writeImportReceipt } from './import-receipt-service';
 import { recordOrigin } from './data-provenance-service';
+import { ingestObservations } from './observation-ingestion-service';
 import { computeAutomaticMappingHeaderFingerprint } from './automatic-mapping-decision-service';
 import { SourceProfileService } from './source-profile-service';
 
@@ -36,6 +37,8 @@ export interface LimsImportPreview {
   fileSha256: string;
   validation: LimsSchemaValidation;
   mapped: LimsMappedResult;
+  /** 完整但被明确选为不导入的原始记录；不进入字段值与评分。 */
+  ignoredRecords: Omit<LabRecord, 'fieldCode'>[];
   quality: LimsImportedQuality;
   timeRange: { from: string | null; to: string | null };
   mappingResolution: {
@@ -102,7 +105,7 @@ const asMappings = (raw: Record<string, LabItemMapping>): Map<string, LabItemMap
   return out;
 };
 
-const metadataOf = (record: LabRecord): Record<string, unknown> => ({
+const metadataOf = (record: Omit<LabRecord, 'fieldCode'>): Record<string, unknown> => ({
   sampleNo: record.sampleNo,
   sampledAt: record.sampledAt,
   testedAt: record.testedAt,
@@ -114,7 +117,7 @@ const metadataOf = (record: LabRecord): Record<string, unknown> => ({
   analyst: record.analyst,
   batchNo: record.batchNo,
   sourceRow: record.sourceRow,
-  value: record.value,
+  value: record.rawValue,
 });
 
 export class LimsImportService {
@@ -195,6 +198,7 @@ export class LimsImportService {
     const { sha256 } = readFileWithSha(filePath);
     return {
       fileName: path.basename(filePath), fileSha256: sha256, validation, mapped,
+      ignoredRecords: mappedAll.unmapped.filter(row => isIgnored(row.itemName)),
       quality: limsFileAdapter.getImportedQuality(mapped), timeRange: limsFileAdapter.extractTimeRange(mapped),
       mappingResolution: {
         outcome,
@@ -280,13 +284,12 @@ export class LimsImportService {
       sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
     }, db);
     // V6.8 H1：样本投影继承回执来源，避免已声明的文件导入落到 LEGACY_EXISTING 默认值。
-    const insert = db.prepare(`INSERT INTO historian_samples (batch_id, field_code, sampled_at, value, data_origin)
-      VALUES (?, ?, ?, ?, COALESCE((SELECT data_origin FROM historian_import_batches WHERE batch_id=?), 'LEGACY_EXISTING'))`);
     const inserted: Array<{ id: number; record: LabRecord }> = [];
     for (const record of acceptedRecords) {
-      const result = insert.run(batchId, record.fieldCode, record.sampledAt, record.value, batchId);
-      if (result.changes !== 1) throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `化验值未能落库：${record.fieldCode} @ ${record.sampledAt}`);
-      inserted.push({ id: Number(result.lastInsertRowid), record });
+      const result = ingestObservations(db, batchId, [{ fieldCode: record.fieldCode, sampledAt: record.sampledAt, value: record.value }]);
+      if (result.created !== 1) throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `化验值未能落库：${record.fieldCode} @ ${record.sampledAt}`);
+      const sample = sampleExists.get(record.fieldCode, record.sampledAt) as { id: number };
+      inserted.push({ id: sample.id, record });
     }
 
     let lineageRecorded = 0;
@@ -303,6 +306,15 @@ export class LimsImportService {
       lineageRecorded++;
     }
 
+    for (const record of preview.ignoredRecords.filter(record => record.testedAt && record.reviewStatus && record.methodNo)) {
+      recordOrigin({ dataClass: 'LAB_RESULT', entityType: 'lims_raw_record', entityId: `${batchId}:${record.sourceRow}`,
+        valueKind: 'OBSERVED', acquisitionSource: 'FILE', verificationStatus: record.reviewState, qualityGrade: 'B',
+        sourceSystem: 'LIMS_FILE_EXPORT', sourceRecordId: record.sampleNo, sourceFileSha256: preview.fileSha256,
+        sourceLocator: `${preview.fileName}#${record.sourceRow}`, importBatchId: batchId,
+        sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
+        timestamp: record.sampledAt, value: record.rawValue, originalValue: metadataOf(record), unit: record.unit }, db);
+      lineageRecorded++;
+    }
     if (input.onCommitted) input.onCommitted(batchId);
     return { batchId, inserted: inserted.length, lineageRecorded, fileSha256: preview.fileSha256, timeRange: acceptedRange, quality: preview.quality, excluded };
     })();
@@ -318,6 +330,9 @@ export class LimsImportService {
       LEFT JOIN field_dictionary f ON f.field_code = l.field_code
       WHERE json_extract(l.original_value_json, '$.dataClass') = 'LAB_RESULT'
         AND l.source_system = 'LIMS_FILE_EXPORT'
+        AND l.entity_type='historian_sample'
+        AND EXISTS (SELECT 1 FROM historian_samples s WHERE CAST(s.id AS TEXT)=l.entity_id AND s.field_code=l.field_code AND s.sampled_at=l.timestamp)
+        AND l.rowid=(SELECT MAX(latest.rowid) FROM data_lineage_records latest WHERE latest.entity_type=l.entity_type AND latest.entity_id=l.entity_id AND latest.field_code=l.field_code AND latest.source_system=l.source_system)
         AND (? IS NULL OR f.process_code = ?)
       ORDER BY l.timestamp DESC, l.id DESC LIMIT ?
     `).all(processCode ?? null, processCode ?? null, safeLimit) as Array<{ id: string; timestamp: string | null; source_record_id: string | null; original_value_json: string | null }>;

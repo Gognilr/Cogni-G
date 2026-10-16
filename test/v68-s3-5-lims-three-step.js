@@ -161,7 +161,9 @@ async function main() {
     await test('① 导入：回执 / 样本 / 逐值血缘同事务；冻结的映射版本就是驱动本次导入的那一版；忽略的项目不入库', async () => {
       const importedA = await limsOperatorImportService.importFile({ filePath: files.a, processCode, operatorName: actor.operatorName, operatorUserId: actor.userId });
       assert.strictEqual(importedA.inserted, 4, 'RON×2 + DENS×2；杂项被忽略');
-      assert.strictEqual(importedA.lineageRecorded, 4);
+      assert.strictEqual(importedA.lineageRecorded, 5, '四条字段值血缘及一条不导入项目的原值血缘');
+      const ignoredRaw = db.prepare("SELECT original_value_json FROM data_lineage_records WHERE import_batch_id=? AND entity_type='lims_raw_record'").get(importedA.batchId);
+      assert.strictEqual(JSON.parse(ignoredRaw.original_value_json).originalValue.itemName, 'S35-OTHER', '不导入也保留原始项目，供以后更正');
       state.batchA = importedA.batchId;
       assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_samples WHERE batch_id=? AND field_code=?').get(state.batchA, field.noise).n, 0, '被忽略的项目不得入库');
       const frozen = db.prepare('SELECT mapping_scope,mapping_revision,operator_user_id FROM historian_import_mapping_receipts WHERE batch_id=?').get(state.batchA);

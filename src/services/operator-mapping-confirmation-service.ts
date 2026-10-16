@@ -383,10 +383,7 @@ export class OperatorMappingConfirmationService {
       if (!ledger?.profile_id || ledger.profile_version === null) {
         throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHANGE_NO_PROFILE', '这份回执不是按来源档案导入的（或没有保存原始读数），不能在回执上改对应；请删除后按新对应重新导入');
       }
-      const block = this.database.prepare(`SELECT raw_tag, declared_unit, description, t0, payload FROM historian_raw_blocks
-        WHERE batch_id=? AND raw_tag_normalized=? ORDER BY column_index, block_seq LIMIT 1`).get(parsedInput.batch_id, key) as
-        { raw_tag: string; declared_unit: string | null; description: string | null; t0: string; payload: Buffer } | undefined;
-      if (!block) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHANGE_NO_RAW', `回执 #${parsedInput.batch_id} 里没有列 ${choice.raw_tag} 的原始读数`);
+        const block = readRawColumnPreview(this.database, parsedInput.batch_id, choice.raw_tag);
       const profile = this.findSelectedProfile({ source_profile: { profile_id: ledger.profile_id, version: ledger.profile_version } } as AutomaticMappingPlan);
       if (!profile || profile.status !== 'approved') {
         throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROFILE_INVALID', '来源档案已停用，不能改对应');

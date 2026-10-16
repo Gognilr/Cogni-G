@@ -180,7 +180,7 @@ export function writeLabValuesToTask(
   if (isScaleupDeductionTask(db, taskId)) fail('SCALEUP_DEDUCTION_TASK_NO_IMPORT', '放大推演任务的数值来自放大基准，不能再补入文件 / 化验 / 历史库数据（混进来源不同的数据，基准值就分不清了）；请回到放大推演页重新发起。');
   const fieldInfo = db.prepare('SELECT field_name, unit FROM field_dictionary WHERE field_code=?');
   const sampleLineage = db.prepare(`SELECT id FROM data_lineage_records
-    WHERE entity_type='historian_sample' AND entity_id=? AND source_system='LIMS_FILE_EXPORT' ORDER BY rowid LIMIT 1`);
+    WHERE entity_type='historian_sample' AND entity_id=? AND field_code=? AND source_system='LIMS_FILE_EXPORT' ORDER BY rowid DESC LIMIT 1`);
   const placement = new TaskLayerPlacement(db, taskId);
   const planned = selection.picks.map(pick => ({ pick, layer: labLayerFor(db, pick.field_code) }));
 
@@ -275,7 +275,7 @@ export function writeLabValuesToTask(
       // 任务格子血缘不带 timestamp，避免被批次窗口聚合误认成上游（见 task-value-evidence-service）。
       timestamp: null,
     }, db);
-    const upstream = sampleLineage.get(String(pick.sample_id)) as { id: string } | undefined;
+    const upstream = sampleLineage.get(String(pick.sample_id), pick.field_code) as { id: string } | undefined;
     if (upstream) {
       recordTransformation({
         inputLineageIds: upstream.id,

@@ -3,6 +3,7 @@ import { AutomaticMappingDecisionService } from './automatic-mapping-decision-se
 import { readRawColumnPreview } from './historian-raw-layer';
 import { getRebindJob, receiptBindingNow } from './historian-rebind-service';
 import { taskImportHandoffService } from './task-import-handoff-service';
+import { readLabRawColumns } from './lims-raw-layer';
 
 export function receiptMappingScope(db: Database.Database, batchId: number): { process_code: string; profile_id: string; profile_version: number; current_mapping_revision: number } {
   const scope = db.prepare(`SELECT p.process_code,p.profile_id,p.version AS profile_version,p.current_mapping_revision
@@ -15,8 +16,9 @@ export function receiptMappingScope(db: Database.Database, batchId: number): { p
 export function receiptColumnMappings(db: Database.Database, batchId: number) {
   const scope = receiptMappingScope(db, batchId);
   const current = receiptBindingNow(db, batchId);
-  const tags = db.prepare(`SELECT raw_tag,raw_tag_normalized,MIN(column_index) AS column_index FROM historian_raw_blocks
+  let tags = db.prepare(`SELECT raw_tag,raw_tag_normalized,MIN(column_index) AS column_index FROM historian_raw_blocks
     WHERE batch_id=? GROUP BY raw_tag,raw_tag_normalized ORDER BY column_index`).all(batchId) as Array<{ raw_tag: string; raw_tag_normalized: string; column_index: number }>;
+  if (!tags.length) tags = readLabRawColumns(db, batchId);
   const columns = tags.map(tag => {
     const entry = current?.binding.byTag.get(tag.raw_tag_normalized);
     const field = entry ? db.prepare('SELECT field_name,unit FROM field_dictionary WHERE field_code=?').get(entry.field_code) as { field_name: string; unit: string | null } | undefined : null;

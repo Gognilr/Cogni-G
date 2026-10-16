@@ -16,6 +16,12 @@ export function markRebindDownstream(db: Database.Database, batchId: number, job
   }
   db.prepare(`INSERT OR IGNORE INTO historian_corrected_windows(window_id,batch_id,job_id,corrected_at)
     SELECT window_id,batch_id,?,? FROM steady_state_windows WHERE batch_id=? AND status='confirmed'`).run(jobId, now, batchId);
+  // 化验回执的标签可能配到另一份时序回执的窗，不能只按窗本身的回执号排除。
+  db.prepare(`INSERT OR IGNORE INTO historian_corrected_windows(window_id,batch_id,job_id,corrected_at)
+    SELECT DISTINCT w.window_id,COALESCE(w.batch_id,s.batch_id),?,? FROM label_pairings p
+    JOIN historian_samples s ON s.field_code=p.label_field_code AND s.sampled_at=p.label_sampled_at
+    JOIN steady_state_windows w ON w.window_id=p.window_id
+    WHERE s.batch_id=? AND w.status='confirmed'`).run(jobId, now, batchId);
   // 未确认的派生统计不再代表当前数据；已确认/已拒绝的旧记录继续留作证据。
   db.prepare("DELETE FROM steady_state_windows WHERE batch_id=? AND status IN ('candidate','insufficient_data')").run(batchId);
 }

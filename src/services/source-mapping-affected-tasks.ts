@@ -28,4 +28,3 @@ export function readAffectedTasks(database: Database.Database, batchIds: number[
   }
   return [...tasks.values()].sort((a, b) => a.task_id - b.task_id || a.batch_id - b.batch_id);
 }
-

@@ -8,11 +8,12 @@
  *
  * 回执「当前生效的对应」= 绑定台账 historian_receipt_bindings 的最新一行：IMPORT 用导入时冻结的计划，
  * REBIND / REVOKE 用该行记的映射版本。冻结回执本身不改，它只记录导入当时用的是什么。
- * 没有原值块的回执（I3 之前导入、化验回执）跳过并在结果里逐个列出。
+ * 化验回执从逐值血缘取原值；没有可核实原值的回执跳过并在结果里逐个列出。
  */
 
 import * as crypto from 'crypto';
 import { markRebindDownstream } from './rebind-downstream';
+import { readLabRawRecords, recordReboundLabLineage } from './lims-raw-layer';
 import { recordAggregateFileLineage } from './import-receipt-service';
 import { auditRepository } from '../repositories/audit-repository';
 import { readColumnMappingChoices } from './column-mapping-choices';
@@ -234,10 +235,12 @@ export function runRebindJob(db: Database.Database, jobId: string, options: { ma
       db.transaction(() => {
         const skip = (reason: string): void => { progress.skipped.push({ batch_id: batchId, reason }); };
         const exists = db.prepare('SELECT 1 FROM historian_import_batches WHERE batch_id=?').get(batchId);
-        const hasRaw = exists && db.prepare('SELECT 1 FROM historian_raw_blocks WHERE batch_id=? LIMIT 1').get(batchId);
+        const hasBlocks = exists && db.prepare('SELECT 1 FROM historian_raw_blocks WHERE batch_id=? LIMIT 1').get(batchId);
+        const hasLabRaw = exists && !hasBlocks && readLabRawRecords(db, batchId).length > 0;
+        const hasRaw = hasBlocks || hasLabRaw;
         const current = hasRaw ? receiptBindingNow(db, batchId) : null;
         if (!exists) skip('回执已删除');
-        else if (!hasRaw || !current) skip('该回执没有保存原始读数（V6.9 I3 之前导入或化验回执），请删除后重新导入');
+        else if (!hasRaw || !current) skip('该回执没有保存可核实的原始读数与对应台账，无法重算');
         else {
           const target = bindingFromProfileRevision(db, row.profile_id, row.profile_version, row.to_revision, frozenPlanOf(db, batchId));
           const diff = diffBindings(current.binding, target);
@@ -257,10 +260,11 @@ export function runRebindJob(db: Database.Database, jobId: string, options: { ma
               return first.sampled_at ? [{ fieldCode: field, tag, firstTimestamp: first.sampled_at }] : [];
             });
             const originalLineage = db.prepare('SELECT source_system,quality_code FROM data_lineage_records WHERE import_batch_id=? ORDER BY rowid LIMIT 1').get(batchId) as { source_system: string; quality_code: string | null } | undefined;
-            const lineage = recordAggregateFileLineage({ batchId, fileName: receipt.file_name, fileSha256: receipt.file_sha256,
+            const lineage = hasLabRaw ? { skipped: [] } : recordAggregateFileLineage({ batchId, fileName: receipt.file_name, fileSha256: receipt.file_sha256,
               sourceSystem: originalLineage?.source_system || 'FILE_EXPORT', declaredBy: receipt.source_declared_by || row.actor_name || '对应更正',
               declaredAt: receipt.source_declared_at || new Date().toISOString(), qualityCode: originalLineage?.quality_code ?? null, fields }, db);
             if (lineage.skipped.length) throw new Error('更正后的字段血缘未完整保存：' + lineage.skipped.map(item => item.reason).join('；'));
+            if (hasLabRaw) recordReboundLabLineage(db, batchId, target, diff.fields);
             auditRepository.writeAuditLog({ action_code: 'HISTORIAN_BINDING_RECALCULATED', action_target_type: 'historian_batch', action_target_id: batchId,
               operator_name: row.actor_name || '对应更正', detail_json: JSON.stringify({ job_id: jobId, from_revision: current.mappingRevision, to_revision: row.to_revision, fields: derived.fields }) }, db);
             for (const field of derived.fields) fieldsSeen.add(field);
@@ -312,7 +316,7 @@ export function runPendingRebindJobs(db: Database.Database): RebindJobView[] {
 let scheduled = false;
 /**
  * 主进程里异步跑未完成的作业：每轮推进一个回执后让出事件循环，不卡界面。
- * 重复调用只排一轮；数据库不可用（还没初始化 / 已关闭）时静默放弃，下次启动再续跑。
+ * 重复调用只排一轮；调度异常交给 onError 记录，持久作业留待下次调度。
  */
 export function scheduleRebindJobs(getDb: () => Database.Database, onError?: (error: Error) => void, onComplete?: (job: RebindJobView) => void): void {
   if (scheduled) return;

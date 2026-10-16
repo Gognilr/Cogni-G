@@ -1,0 +1,120 @@
+{
+  "date": "2026-10-16",
+  "status": "专项及反例已验证；待非实现者复核和统一完整门",
+  "gates": [
+    {
+      "name": "i3d-build3",
+      "exit": 0,
+      "log_sha256": "71d4088bdb678a6f3de52c9378a96b9bbf1a185c44ff5821e4fd385e60f0e597",
+      "lines": []
+    },
+    {
+      "name": "i3d-confirm",
+      "exit": 0,
+      "log_sha256": "340a3416ca8c52c068ed57c9d2da45558a3ce36a42d99220146d88a8f93d16a3",
+      "lines": [
+        "[V69-I3D-LIMS] 3/3 passed"
+      ]
+    },
+    {
+      "name": "i3d-i3c-regression",
+      "exit": 0,
+      "log_sha256": "1984f41e5a08b9488e79eeec40adea268fd6fde10b9d0ac84abac5710a08ff23",
+      "lines": [
+        "[V69-I3C-DOWNSTREAM] 7/7 passed"
+      ]
+    },
+    {
+      "name": "i3d-ui",
+      "exit": 0,
+      "log_sha256": "e9b0e51fb7d6b3454eb50eec8ee68d561396b6f00e177d10ae8fb9abcb952f91",
+      "lines": [
+        "[V69-I3C-UI] 5/5 passed"
+      ]
+    },
+    {
+      "name": "i3d-lims-three-step2",
+      "exit": 0,
+      "log_sha256": "4d8d7c9394dffda28118bf171b27ac061279d2afb5234a0d1129c7a330b03bc0",
+      "lines": [
+        "V6.8 S3-5 化验文件纳入三步导入：19 通过，0 失败"
+      ]
+    },
+    {
+      "name": "i3d-partial",
+      "exit": 0,
+      "log_sha256": "86acde8462df924b54a0358d68c3397d84387484bc0d2967782d1b31127be31d",
+      "lines": [
+        "[V69-I0-LIMS-PARTIAL-ACCEPT] 3/3 通过"
+      ]
+    },
+    {
+      "name": "i3d-i3b",
+      "exit": 0,
+      "log_sha256": "b52102ca848afe40321c374ef929270690709fc4af36dcef80babf91caf06f9e",
+      "lines": [
+        "[V69-I3B-REBIND] 5/5 通过"
+      ]
+    },
+    {
+      "name": "i3d-review-regression",
+      "exit": 0,
+      "log_sha256": "fc0893d6ea22696554ce904c713364253c0f5a9f4c09752da28b5284479526b3",
+      "lines": [
+        "[V69-INDEPENDENT-REVIEW] 11/11 passed"
+      ]
+    },
+    {
+      "name": "i3d-npm-test",
+      "exit": 0,
+      "log_sha256": "c8fab79b3bb44773cde1df165f8e86db24db4f52383bff32691711070efe942f",
+      "lines": [
+        "V5.9 U13/U16/U17/U19 report export and toast regression passed",
+        "\u001b[1m  \u001b[32m通过: 1175\u001b[0m  \u001b[31m失败:   0\u001b[0m  \u001b[33m跳过:  37\u001b[0m  \u001b[1m共计: 1212\u001b[0m"
+      ]
+    }
+  ],
+  "initial_red": {
+    "exit": 1,
+    "passed": 0,
+    "total": 3,
+    "named": [
+      "LAB_ORIGINAL_BEFORE_CONVERSION",
+      "LAB_INITIAL_BINDING_AND_COLUMNS",
+      "LAB_REBIND_EQUALS_FRESH_IMPORT_AND_REPEAT"
+    ],
+    "note": "初始夹具为密度换算；后改用已登记 f→c 的真实 FCC 温度字段排除单位候选旁支，当前夹具四个命名回退反例均已证红"
+  },
+  "mutations": [
+    {
+      "id": "converted-original",
+      "exit": 1,
+      "red": "FAIL LAB_ORIGINAL_BEFORE_CONVERSION",
+      "assertion": "血缘原值必须是 920"
+    },
+    {
+      "id": "ignored-original",
+      "exit": 1,
+      "red": "FAIL LAB_ORIGINAL_BEFORE_CONVERSION",
+      "assertion": "不导入项目也必须保留"
+    },
+    {
+      "id": "lab-job-skip",
+      "exit": 1,
+      "red": "FAIL LAB_REBIND_EQUALS_FRESH_IMPORT_AND_REPEAT",
+      "assertion": "有血缘原值的化验不得跳过"
+    },
+    {
+      "id": "cross-receipt-pair",
+      "exit": 1,
+      "red": "FAIL LAB_REBIND_EQUALS_FRESH_IMPORT_AND_REPEAT",
+      "assertion": "化验更正必须排除配对到另一回执"
+    }
+  ],
+  "restored": "全部变异文件原字节恢复，当前夹具复绿",
+  "limits": [
+    "无存量兼容或回填",
+    "未运行完整 verify 或 test:ui",
+    "未外推安装、现场、发布"
+  ]
+}

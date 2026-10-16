@@ -12,6 +12,7 @@
 import * as crypto from 'crypto';
 import type Database from 'better-sqlite3';
 import { ingestObservations } from './observation-ingestion-service';
+import { readLabRawColumns, readLabRawRecords } from './lims-raw-layer';
 
 export const RAW_BLOCK_MAX = 65_536;
 const MAGIC = Buffer.from('RB01', 'ascii');
@@ -99,6 +100,7 @@ export function readRawReadings(db: Database.Database, batchId: number, tagsNorm
       raw_tag: string; raw_tag_normalized: string; column_index: number; t0: string; payload: Buffer; payload_sha256: string;
     }>;
   const out: StoredRawReading[] = [];
+  if (!rows.length) return readLabRawRecords(db, batchId).filter(row => !tagsNormalized || tagsNormalized.has(row.tagNormalized));
   for (const row of rows) {
     if (tagsNormalized && !tagsNormalized.has(row.raw_tag_normalized)) continue;
     if (crypto.createHash('sha256').update(row.payload).digest('hex') !== row.payload_sha256) {
@@ -117,7 +119,14 @@ export function readRawColumnPreview(db: Database.Database, batchId: number, tag
     WHERE batch_id=? AND raw_tag_normalized=? ORDER BY column_index,block_seq LIMIT 1`).get(batchId, normalizeRawTag(tag)) as {
       raw_tag: string; declared_unit: string | null; description: string | null; t0: string; payload: Buffer; payload_sha256: string;
     } | undefined;
-  if (!row) throw new Error('该列没有保存原始读数');
+  if (!row) {
+    const records = readLabRawRecords(db, batchId).filter(record => record.tagNormalized === normalizeRawTag(tag));
+    if (!records.length) throw new Error('该列没有保存原始读数');
+    const units = new Set(records.map(record => record.original.unit));
+    if (units.size > 1) throw new Error('同一化验项目有多个来源单位，不能按一套对应重算');
+    return { raw_tag: records[0].tag, declared_unit: records[0].original.unit, description: null as string | null,
+      source_unit: null as null, sample_values: records.slice(0, 8).map(record => record.value) };
+  }
   if (crypto.createHash('sha256').update(row.payload).digest('hex') !== row.payload_sha256) throw new Error('原值块指纹不符，不能生成对应候选');
   return { raw_tag: row.raw_tag, declared_unit: row.declared_unit, description: row.description,
     source_unit: null as null, sample_values: decodeRawBlock(row.t0, row.payload).slice(0, 8).map(reading => reading.value) };
@@ -209,7 +218,8 @@ export function deriveReceiptFields(
   fieldsScope?: Set<string> | null,
 ): DeriveResult {
   // 逐字段只解码绑定到它的位号列，未映射按位号逐列处理：大文件不把整份原值一次读进主进程内存
-  const tags = db.prepare('SELECT DISTINCT raw_tag_normalized FROM historian_raw_blocks WHERE batch_id=?').all(batchId) as Array<{ raw_tag_normalized: string }>;
+  let tags = db.prepare('SELECT DISTINCT raw_tag_normalized FROM historian_raw_blocks WHERE batch_id=?').all(batchId) as Array<{ raw_tag_normalized: string }>;
+  if (!tags.length) tags = readLabRawColumns(db, batchId);
   const boundFields = new Set([...binding.byTag.values()].map(entry => entry.field_code));
   const fields = fieldsScope
     ? [...fieldsScope]

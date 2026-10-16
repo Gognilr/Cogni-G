@@ -60,6 +60,20 @@ async function test(name, run) {
     assert.ok(!/dgReprocessUnmapped|dg\.reprocess|historian\.reprocessUnmapped/.test(gateway));
     assert.ok(!/on(?:click|change)\s*=/.test(body()));
   });
+  await test('FAILED_JOB_HUMAN_MESSAGE', async () => {
+    const failedUi = loadRenderer(['src/renderer/pages/data-gateway/binding-correction-panel.js'], {
+      document: { getElementById: () => ({}) }, window: { api: { sourceProfile: {
+        receiptColumnMappings: async () => ({ ok: true, data: { columns: [], jobs: [{ job_id: 'synthetic-failed' }] } }),
+        rebindJob: async () => ({ ok: true, data: { job_id: 'synthetic-failed', status: 'FAILED', receipts: [1],
+          progress: { done: [], skipped: [] }, error: 'SQLITE_CONSTRAINT: raw_internal_code' } }),
+      } } },
+    });
+    await failedUi.actions['bc.open'](1);
+    await Promise.resolve();
+    const html = failedUi.modals.at(-1).body;
+    assert.ok(html.includes('重试更新'));
+    assert.ok(!/SQLITE|raw_internal_code/.test(html), '失败作业不得直接显示数据库英文代码');
+  });
   console.log(`[V69-I3C-UI] ${passed}/${passed + failed} passed`);
   process.exitCode = failed ? 1 : 0;
 })().catch(error => { console.error(error); process.exitCode = 1; });
