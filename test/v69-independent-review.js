@@ -61,8 +61,8 @@ app.whenReady().then(async () => {
     });
     await test('OVERLAP_PROVENANCE', () => assert.strictEqual(db.prepare('SELECT data_origin FROM historian_samples WHERE field_code=?').get(field).data_origin,
       'SYNTHETIC_DEMO', '投影换到剩余回执后来源属性必须随之更新'));
-    await test('OVERLAP_CONFLICT_DETACH', () => assert.deepStrictEqual(db.prepare('SELECT existing_batch,incoming_batch,incoming_value FROM historian_observation_conflicts WHERE field_code=?').get(field),
-      { existing_batch: null, incoming_batch: c, incoming_value: 201 }));
+    await test('OVERLAP_CONFLICT_REJUDGED_TO_REMAINING_SOURCE', () => assert.deepStrictEqual(db.prepare('SELECT existing_batch,incoming_batch,incoming_value FROM historian_observation_conflicts WHERE field_code=?').get(field),
+      { existing_batch: b, incoming_batch: c, incoming_value: 201 }, 'G11重判应记录当前仍有效的规范来源，不得把回执编号摘成NULL'));
 
     const write = (name, content) => { const p = path.join(dir, name); fs.writeFileSync(p, content); return p; };
     const publishTags = file => tags.publish({ file_path: file, process_code: 'fcc', choices: [] }, actor);

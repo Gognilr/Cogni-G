@@ -76,6 +76,7 @@ import {
   bindingFromFrozenPlan,
   bindingFromLegacyMap,
   deriveReceiptFields,
+  removeReceiptContribution,
   writeRawColumn,
 } from './historian-raw-layer';
 import {
@@ -1516,7 +1517,10 @@ export class HistorianImportService {
     db.transaction(() => {
       // G1：批次血缘随批次一并回收；已被下游消费过的批次由 purgeBatchLineage 阻断删除
       deletedLineage = purgeBatchLineage(batchId, db);
-      deletedSamples = db.prepare('DELETE FROM historian_samples WHERE batch_id = ?').run(batchId).changes;
+      deletedSamples = (db.prepare('SELECT COUNT(*) n FROM historian_samples WHERE batch_id=?').get(batchId) as {n:number}).n;
+      // Rejudge from remaining valid receipt candidates before deleting the parent receipt.
+      removeReceiptContribution(db,batchId);
+      db.prepare('DELETE FROM historian_samples WHERE batch_id = ?').run(batchId);
       db.prepare('DELETE FROM historian_unmapped_rows WHERE batch_id = ?').run(batchId);
       // insufficient_data 与 candidate 同属「本次探测的产物」，一并回收；
       // 漏掉它会在回执删除后留下指向死回执的孤儿窗（该表 batch_id 无外键，不会报错）。
@@ -1526,22 +1530,7 @@ export class HistorianImportService {
       // 注：historian_mapping_exceptions.import_batch_id 刻意无外键（例外事实需在
       // 回执撤销后仍可追溯），故不在此清理。
       db.prepare('DELETE FROM historian_import_mapping_receipts WHERE batch_id = ?').run(batchId);
-      // M7：观测来源/冲突以外键指向本回执，删父行前必须回收。
-      db.prepare('DELETE FROM historian_observation_sources WHERE batch_id = ?').run(batchId);
-      // 回收「已无任何来源」的孤儿 canonical 观测。
-      //   观测身份独立于回执（裁定 19）指的是「不随任一来源消失而消失」，
-      //   不是「最后一个来源也没了还要留着」。留着会造成实测过的数据丢失：
-      //   删回执时投影行同删，重导同一文件时 ingestObservations 命中残留 canonical
-      //   走「同值复用」分支、只补来源不补投影，historian_samples 从此永久为空，
-      //   而稳态检测、质量评估、批次组装读的都是这张投影表。
-      //   （已被下游消费的回执在上面的 purgeBatchLineage 处即被阻断，到不了这里。）
-      db.prepare(`DELETE FROM historian_observations
-        WHERE NOT EXISTS (SELECT 1 FROM historian_observation_sources s
-                          WHERE s.observation_id = historian_observations.observation_id)`).run();
-      // 冲突证据按责任归属处理：以本回执为「新值来源」的冲突随回执回收；
-      // 本回执只是「原值来源」的冲突要留证（责任在对方回执），仅摘除外键引用。
-      db.prepare('UPDATE historian_observation_conflicts SET existing_batch = NULL WHERE existing_batch = ?').run(batchId);
-      db.prepare('DELETE FROM historian_observation_conflicts WHERE incoming_batch = ?').run(batchId);
+      // G11: Keep resolved conflict rows and their original receipt identifiers as immutable audit history.
       // V6.9 I3：原值块与绑定台账随回执回收（原值块只禁止修改，不禁止随回执删除）
       db.prepare('DELETE FROM historian_raw_blocks WHERE batch_id = ?').run(batchId);
       db.prepare('DELETE FROM historian_receipt_bindings WHERE batch_id = ?').run(batchId);

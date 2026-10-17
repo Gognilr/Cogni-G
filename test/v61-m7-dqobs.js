@@ -84,7 +84,7 @@ async function main() {
   assert(/ingestObservations/.test(importSrc), 'M7：导入主链必须经 ingestObservations 写观测');
   // B5 有界内存门：暂存样本必须分页取出，常驻行数封顶。
   // 对整张暂存表 .all() 会一次物化 50 万行；.iterate() 则会与同连接的写入互斥。
-  assert(/WHERE rowid > \? ORDER BY rowid LIMIT \$\{STAGE_PAGE_ROWS\}/.test(importSrc),
+  assert(/WHERE col = \? AND rowid > \? ORDER BY rowid LIMIT \$\{STAGE_PAGE_ROWS\}/.test(importSrc),
     'M7：导入提交阶段必须按 rowid 分页读暂存样本，不得全量物化（B5 内存门）');
   assert(!/FROM \$\{attachment\}\.samples`\s*\)\s*\.all\(\)/.test(importSrc),
     'M7：不得对整张暂存样本表 .all()');
@@ -96,6 +96,8 @@ async function main() {
   const migSrc = fs.readFileSync(path.join(root, 'src', 'main', 'migrations', 'v066.ts'), 'utf8');
   assert(/migrateV66ObservationDecoupling/.test(migSrc), 'M7：v66 迁移必须登记');
   assert(/is_steady_required/.test(migSrc), 'M7：按工艺必需稳态键列必须建立');
+  const g11MigSrc = fs.readFileSync(path.join(root, 'src', 'main', 'migrations', 'v117.ts'), 'utf8');
+  assert(/migrateV117ObservationContributions/.test(g11MigSrc), 'M7：G11贡献事实迁移必须存在');
   const registrySrc = fs.readFileSync(path.join(root, 'src', 'main', 'migrations', 'registry.ts'), 'utf8');
   assert(/^\s*v066,$/m.test(registrySrc), 'M7：v66 未装进迁移登记表');
 
@@ -122,8 +124,10 @@ async function main() {
   // ── TC61-DQOBS-001：同键同值复用 canonical 并追加来源 ────────────────────
   const r1 = ingestObservations(db, batchA, [{ fieldCode: 'T101', sampledAt: '2026-07-01T08:00:00', value: 100 }]);
   assert.strictEqual(r1.created, 1, '001: 首次写入应新建 canonical');
+  assert.strictEqual(r1.created + r1.reused + r1.conflicts + r1.rejected, 1, '001: 每条有效输入只能落入一个结果类别');
   const r2 = ingestObservations(db, batchB, [{ fieldCode: 'T101', sampledAt: '2026-07-01T08:00:00', value: 100 }]);
   assert.strictEqual(r2.reused, 1, '001: 同键同值应复用 canonical');
+  assert.strictEqual(r2.created + r2.reused + r2.conflicts + r2.rejected, 1, '001: 同值来源输入不可重复计数');
   assert.strictEqual(r2.conflicts, 0, '001: 同键同值不应产生冲突');
   assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_observation_sources').get().n, 2,
     '001: 两个回执都应登记来源关系');
@@ -132,6 +136,7 @@ async function main() {
   // ── TC61-DQOBS-002：同键异值进冲突队列，canonical 不被静默改写；重复入队去重 ──
   const r3 = ingestObservations(db, batchB, [{ fieldCode: 'T101', sampledAt: '2026-07-01T08:00:00', value: 105 }]);
   assert.strictEqual(r3.conflicts, 1, '002: 同键异值应进冲突队列');
+  assert.strictEqual(r3.created + r3.reused + r3.conflicts + r3.rejected, 1, '002: 异值输入只能计为冲突');
   // 回灌可对同一批暂存行反复重跑；同一件事不得把裁决队列刷成成百上千条。
   ingestObservations(db, batchB, [{ fieldCode: 'T101', sampledAt: '2026-07-01T08:00:00', value: 105 }]);
   assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM historian_observation_conflicts WHERE status='OPEN'").get().n, 1,
@@ -218,7 +223,7 @@ async function main() {
     '008: 未解决 critical 事件应被聚合');
   console.log('TC61-DQOBS-008 通过：未解决 critical 事件进入批次质量聚合');
 
-  // ── TC61-DQOBS-009：v66 迁移结构校验 ────────────────────────────────────
+  // ── TC61-DQOBS-009：v66/v117 观测结构校验 ──────────────────────────────
   assert.deepStrictEqual(
     db.prepare('PRAGMA table_info(historian_observations)').all().map(c => c.name),
     ['observation_id', 'field_code', 'sampled_at', 'value', 'created_at'], '009: historian_observations 列结构');
@@ -228,9 +233,13 @@ async function main() {
   const cftCols = db.prepare('PRAGMA table_info(historian_observation_conflicts)').all().map(c => c.name);
   assert.ok(cftCols.includes('status') && cftCols.includes('existing_value') && cftCols.includes('incoming_value'),
     '009: historian_observation_conflicts 关键列存在');
+  assert.deepStrictEqual(db.prepare('PRAGMA table_info(historian_observation_contributions)').all().map(c => c.name),
+    ['observation_id', 'batch_id', 'candidate_value'], '009: G11贡献事实表列结构');
+  assert.deepStrictEqual(db.prepare('PRAGMA foreign_key_list(historian_observation_conflicts)').all(), [],
+    '009: 冲突审计保留原receipt编号，不受receipt外键级联/阻断');
   assert.ok(db.prepare('PRAGMA table_info(field_dictionary)').all().map(c => c.name).includes('is_steady_required'),
     '009: field_dictionary.is_steady_required 存在');
-  console.log('TC61-DQOBS-009 通过：v66 迁移结构校验');
+  console.log('TC61-DQOBS-009 通过：v66/v117 观测结构校验');
 
   // ── TC61-DQOBS-010：稳态窗缺必需键生成 insufficient_data ────────────────
   // 夹具一律经 ingestObservations——直接写 historian_samples 会让两表从头不同步，

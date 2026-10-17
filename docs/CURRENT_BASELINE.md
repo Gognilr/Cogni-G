@@ -3,7 +3,7 @@
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
 <!-- current-baseline:active-status=docs/V6.9/list.md -->
-<!-- current-baseline:migration-head=116 -->
+<!-- current-baseline:migration-head=117 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
 <!-- current-baseline:gateway-electron=43.2.0 -->
@@ -15,6 +15,14 @@
 - 负责人新建 V6.9 作为新一轮测试：新机器全新装机（正式生产模式、空库）与导入格式兼容。活跃状态源切换为 `docs/V6.9/list.md`，V6.8 归档。
 - 当前可用功能测试包对应提交 `a6a7259`（V6.8 OBS-5 仅本地锁修复，装机验证普通 / 沙箱两轮通过）；包身份与收据见 `docs/V6.8/取证/运行产物/OBS5-装机-20261015/`。
 - 当日实测的导入兼容缺口（GBK 中文列名正式导入失败、毫秒时间戳不识别、预览 25 MB 整读上限等）登记为 V6.9 F 组。
+
+## V6.9 G11 与统一字段读口开发收据（2026-10-17）
+
+- 迁移 head 为 **v117**：有效回执候选贡献、规范值/来源/当前冲突重判、已裁决冲突保留。无存量贡献回填；真实新库、旧库升级、失败回滚与受保护反向专项 **7/7，exit 0**。
+- G11 与目录外无 NODE_ENV 产品探针均 **13/13**；G10 产品 **9/9**、结构 **5/5**、I3b **5/5**、独立回归 **11/11**、M7 **15/15**，各有落盘 exit 0。四个业务回退反例在指定命名断言 exit 1，原字节恢复后复绿。正式 Opus 复核仍未完成。
+- 本批 npm test 最终 **1175 passed / 0 failed / 37 skipped / 1212 total，exit 0**；首轮 **1160/15/37/1212、exit 1** 保留。真实导入性能首轮为48173ms；首写优化后独立10万行门为9024ms。仅撤快路和撤快路加缓存两次独立回退分别为22542ms、22734ms，仍低于30000ms，**性能回退反例没有成立**，其汇总 exit 1 不能计作通过。
+- 字段读口 mock 为1组通过；真实 SQLite 为 **10个命名场景，exit 0**，覆盖分页、当前绑定、NULL版本与缺账本、同回执多值、实际来源背书、修正窗按用途处理、损坏来源证明。权限负向子进程命中 `I4_SQLITE_UNAUTHORIZED_WINNER_FAIL_CLOSED`、exit 1，期望失败汇总 exit 0；撤掉更正窗关联回执的工艺校验后，`I4_SQLITE_CORRECTION_RECEIPT_PROCESS_SCOPE` 同样命名转红、子进程 exit1。
+- I4 尚未接任务预览/提交/快照/IPC/界面；现有入口真实门 **0通过/2失败、exit 1**（漏第二来源独有字段、快照缺全来源），保持未完成。G8/U2–U7/G1–G5 未实施，I5不代做。统一 verify/test:ui、安装/现场/发布均未验证。详见[开发收据](V6.9/取证/G11与统一读口-开发收据-20261017.json)。
 
 ## V6.9 G10 本地开发验证（2026-10-16）
 
@@ -42,7 +50,7 @@
 | 上一战线 | `docs/V6.8/list.md`（回到本义：导入减负、ML 解绑与脱敏逐项可见，2026-10-15 归档） | 只作历史实现与外部待证边界来源，不再领项；其第三/四轴结论原样继承。仍开着的行（C2、Z1、Z2、T5–T6、T7、S1-9）按 V6.9 list 第 5 节承接 |
 | 再上一战线 | `docs/V6.7/list.md`（界面一致性与首客全链验收，2026-09-23 归档） | 同上；其遗留账已由 V6.8 list §5 承接 |
 | 更早战线 | `docs/V6.6/list.md`（2026-09-12 归档）、`docs/V6.5/list.md`（2026-09-07 归档） | 同上；更早的 `docs/V6.3/list.md` 中 `F1` 仍 `⏸`，不外推现场/发布结论 |
-| 数据库迁移 head | `v116` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v94 为 R43 生产证据快照阻断首因/维度只读投影，v96 为 J30 登记 winfeat.v2 特征契约（化验配对样本按时滞时段取特征）并弃用 v1；v95 为 R42 生命周期 `LEGACY_V1` 第五态与存量归一化，v97 为 J49 给原料/产品/中间产物三张任务值表补窗口标准差列，v98 为 J53 给中间产物值表补 `data_source`/`sampled_at` 两列。v99 为 J58 建 `cdp_export_contexts` 离线外发上下文表；v100 为 J82 建立开发态 synthetic v2 证据快照的受控删除边界；v101 为 V6.8 B2 建立恒 `BLOCKED` 的文件来源任务证据快照，单独冻结文件回执、逐值血缘与导入声明，不替代 C1 生产准入快照；v102 为 V6.8 B3 建立映射 revision 撤销记录及受影响回执/任务标记；v103 为 V6.8 B4 建立文件来源任务的批次事后对齐结果与歧义待复核台账，不改变恒 `BLOCKED` 文件来源快照；v104 为 V6.8 B5 建立导入回执与任务之间的原子幂等关联。活动用户库与本轮开发临时库均以源码 head 为准，未把隔离测试库外推为生产现场结论 v101–v104 为 V6.8 B2–B5；v105 为 V6.8 B3 补：操作员确认「不导入此列」的版本化忽略清单；v106 为 V6.8 Z1 R13：撤除模型治理三道职责分离触发器（单机不设第二审批人）；v107 为 V6.8 Z1 R14：正式衡算两道契约触发器去掉「发起人≠批准人」；v108 为 V6.8 S3-1：字段字典增加化验方法重复性 r 与说明（数据引擎工程精度门的容差来源，非正数由触发器挡住）；v109 为 V6.8 S3-2（S3-b）：数据引擎系统身份与训练前门槛预注册底座（`users.account_kind` 与唯一的系统账号「系统·数据引擎」——不可登录、不可管理、不是 admin、固定 id 900000001；追加式 `ml_engine_threshold_registrations`；单飞的 `ml_engine_runs`；只读引擎卡的 `ml_engine_state`）；v110 为 V6.8 S3-2（S3-c）：预测台账 `prediction_observations` 增加用途 `purpose`（ANALYSIS / SHADOW，用触发器校验）与影子 OOD 标记 `ood_flag`——数据引擎对候选模型的影子预测只写这张台账，现有 `coverage()` 口径（分析台账）不变；v111 为 V6.8 S4-2a：放大推演任务档案表 `scaleup_deduction_tasks`（任务 id 主键引用 analysis_tasks；放大倍数须为有限正数、绝对放大依据只存本地、建任务时已确认映射的冻结快照与哈希；基准任务 id 不加外键）；v112 为 V6.8 H18：约束规则表 `constraint_rules` 增加结构化绑定两列 `binding_form`（禁调 / 聚合量上下限 / 偏差限，NULL = 旧的纯文本规则）与 `binding_json`，两道触发器兜住「两列同有同无、形态合法、内容是 JSON、全局元规则不得带绑定」。 v113 为 V6.8 H14：待确认经验草稿台账 `experience_drafts`（来源任务 + 生成依据 + 状态 待确认 / 已确认 / 已忽略；同一来源唯一，状态由触发器校验）。 v114 为 V6.9 I3：原值层 `historian_raw_blocks`（每次导入全部位号列原值，只写不改）、回执绑定台账 `historian_receipt_bindings`（只追加）、重算作业 `historian_rebind_jobs` 与任务更正标注 `task_binding_corrections`。 v115 为 I3 独立复核修正：`source_profile_column_choices` 按映射版本保存显式列选择，受控模板不能覆盖已更正的对应、不导入或以后再说。 v116 为 I3c：`historian_corrected_windows` 保留已确认旧窗的更正标注，训练与数据分组排除旧窗，按更正数据新建并确认的窗才重新准入。 |
+| 数据库迁移 head | `v117` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`；v94 为 R43 生产证据快照阻断首因/维度只读投影，v96 为 J30 登记 winfeat.v2 特征契约（化验配对样本按时滞时段取特征）并弃用 v1；v95 为 R42 生命周期 `LEGACY_V1` 第五态与存量归一化，v97 为 J49 给原料/产品/中间产物三张任务值表补窗口标准差列，v98 为 J53 给中间产物值表补 `data_source`/`sampled_at` 两列。v99 为 J58 建 `cdp_export_contexts` 离线外发上下文表；v100 为 J82 建立开发态 synthetic v2 证据快照的受控删除边界；v101 为 V6.8 B2 建立恒 `BLOCKED` 的文件来源任务证据快照，单独冻结文件回执、逐值血缘与导入声明，不替代 C1 生产准入快照；v102 为 V6.8 B3 建立映射 revision 撤销记录及受影响回执/任务标记；v103 为 V6.8 B4 建立文件来源任务的批次事后对齐结果与歧义待复核台账，不改变恒 `BLOCKED` 文件来源快照；v104 为 V6.8 B5 建立导入回执与任务之间的原子幂等关联。活动用户库与本轮开发临时库均以源码 head 为准，未把隔离测试库外推为生产现场结论 v101–v104 为 V6.8 B2–B5；v105 为 V6.8 B3 补：操作员确认「不导入此列」的版本化忽略清单；v106 为 V6.8 Z1 R13：撤除模型治理三道职责分离触发器（单机不设第二审批人）；v107 为 V6.8 Z1 R14：正式衡算两道契约触发器去掉「发起人≠批准人」；v108 为 V6.8 S3-1：字段字典增加化验方法重复性 r 与说明（数据引擎工程精度门的容差来源，非正数由触发器挡住）；v109 为 V6.8 S3-2（S3-b）：数据引擎系统身份与训练前门槛预注册底座（`users.account_kind` 与唯一的系统账号「系统·数据引擎」——不可登录、不可管理、不是 admin、固定 id 900000001；追加式 `ml_engine_threshold_registrations`；单飞的 `ml_engine_runs`；只读引擎卡的 `ml_engine_state`）；v110 为 V6.8 S3-2（S3-c）：预测台账 `prediction_observations` 增加用途 `purpose`（ANALYSIS / SHADOW，用触发器校验）与影子 OOD 标记 `ood_flag`——数据引擎对候选模型的影子预测只写这张台账，现有 `coverage()` 口径（分析台账）不变；v111 为 V6.8 S4-2a：放大推演任务档案表 `scaleup_deduction_tasks`（任务 id 主键引用 analysis_tasks；放大倍数须为有限正数、绝对放大依据只存本地、建任务时已确认映射的冻结快照与哈希；基准任务 id 不加外键）；v112 为 V6.8 H18：约束规则表 `constraint_rules` 增加结构化绑定两列 `binding_form`（禁调 / 聚合量上下限 / 偏差限，NULL = 旧的纯文本规则）与 `binding_json`，两道触发器兜住「两列同有同无、形态合法、内容是 JSON、全局元规则不得带绑定」。 v113 为 V6.8 H14：待确认经验草稿台账 `experience_drafts`（来源任务 + 生成依据 + 状态 待确认 / 已确认 / 已忽略；同一来源唯一，状态由触发器校验）。 v114 为 V6.9 I3：原值层 `historian_raw_blocks`（每次导入全部位号列原值，只写不改）、回执绑定台账 `historian_receipt_bindings`（只追加）、重算作业 `historian_rebind_jobs` 与任务更正标注 `task_binding_corrections`。 v115 为 I3 独立复核修正：`source_profile_column_choices` 按映射版本保存显式列选择，受控模板不能覆盖已更正的对应、不导入或以后再说。 v116 为 I3c：`historian_corrected_windows` 保留已确认旧窗的更正标注，训练与数据分组排除旧窗，按更正数据新建并确认的窗才重新准入。 v117 为 G11：保存回执有效候选贡献，规范胜出与冲突按剩余贡献重判；冲突批次号改为历史数值引用，已裁决证据在回执删除后仍保留。不做贡献回填。 |
 | ML 服务端口 | `17765` | `src/main/bootstrap.ts` 与 `ml/server.py` |
 | 主应用 Electron 版本 | `43.2.0`（精确锁定） | 根 `package.json` 与 `package-lock.json` |
 | CdpGateway Electron 版本 | `43.2.0`（精确锁定） | `CdpGateway/package.json` 与 `CdpGateway/package-lock.json` |

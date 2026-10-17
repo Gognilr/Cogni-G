@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-10-16T14:01:42.425Z",
+  "generated_at": "2026-10-17T01:21:44.905Z",
   "note": "本清单由 scripts/ipc-reference-gen.js 从源码自动生成，勿手改；用于本地接口治理，非公网 API。",
   "summary": {
     "namespaces": 88,

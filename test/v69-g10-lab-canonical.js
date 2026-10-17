@@ -55,6 +55,35 @@ app.whenReady().then(async () => {
       assert.strictEqual(db.prepare('SELECT value FROM historian_observations WHERE field_code=? AND sampled_at=?').get(field,time)?.value,200);
       assert.strictEqual(raw.readRawReadings(db,first.batchId)[0].value,200);
     });
+    await test('G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE', () => {
+      const isolatedTime = '2026-06-01T09:30:00';
+      const receipt = write('report-single-source', 205, isolatedTime);
+      const beforeSample = db.prepare('SELECT id,batch_id,value FROM historian_samples WHERE field_code=? AND sampled_at=?')
+        .get(field, isolatedTime);
+      assert.ok(beforeSample, 'single-source report must create a projection sample');
+      const oldLineage = db.prepare(`SELECT id,entity_type,entity_id,import_batch_id,source_file_sha256,source_locator,
+        original_value_json,current_value_json FROM data_lineage_records WHERE import_batch_id=? AND entity_type='historian_sample'`)
+        .get(receipt.batchId);
+      assert.ok(oldLineage, 'single-source report must record lineage on its canonical sample');
+      assert.strictEqual(oldLineage.entity_id, String(beforeSample.id));
+      const oldBytes = JSON.stringify(oldLineage);
+
+      raw.rederiveReceiptFromRaw(db, receipt.batchId);
+
+      const afterSample = db.prepare('SELECT id,batch_id,value FROM historian_samples WHERE field_code=? AND sampled_at=?')
+        .get(field, isolatedTime);
+      assert.ok(afterSample, 'rederive must leave the canonical sample available');
+      console.log(`[G10_SINGLE_SOURCE_REDERIVE_DIAGNOSTIC] sample_id ${beforeSample.id} -> ${afterSample.id}`);
+      const lineage = require(path.join(root, 'dist/services/data-provenance-service'));
+      const visible = lineage.listLineageByEntity('historian_sample', String(afterSample.id), db);
+      assert.ok(visible.some(row => row.id === oldLineage.id),
+        'G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: current sample cannot read its original report lineage');
+      assert.ok(visible.some(row => row.id === oldLineage.id && row.importBatchId === afterSample.batch_id),
+        'G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: lineage batch must match the current sample batch');
+      assert.strictEqual(JSON.stringify(db.prepare(`SELECT id,entity_type,entity_id,import_batch_id,source_file_sha256,source_locator,
+        original_value_json,current_value_json FROM data_lineage_records WHERE id=?`).get(oldLineage.id)), oldBytes,
+        'G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: original lineage bytes must remain unchanged');
+    });
     await test('G10_INVALID_SCOPE_TIME_AND_NONFINITE_WRITE_NO_RECEIPT', () => {
       const before = db.prepare('SELECT COUNT(*) n FROM historian_import_batches').get().n;
       assert.throws(()=>write('invalid-process',1,time,'unknown_process'),/不属于/);

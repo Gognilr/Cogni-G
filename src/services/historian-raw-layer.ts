@@ -11,7 +11,7 @@
 
 import * as crypto from 'crypto';
 import type Database from 'better-sqlite3';
-import { ingestObservations } from './observation-ingestion-service';
+import { ingestObservations, removeReceiptContribution as removeObservationReceiptContribution, pruneEmptyObservationKeys } from './observation-ingestion-service';
 import { readLabRawColumns, readLabRawRecords } from './lims-raw-layer';
 
 export const RAW_BLOCK_MAX = 65_536;
@@ -178,32 +178,16 @@ export interface DeriveResult {
 /** 本回执当前在哪些字段上有贡献（重算时这些字段都要先清掉）。 */
 function contributedFields(db: Database.Database, batchId: number): string[] {
   return (db.prepare(`SELECT DISTINCT o.field_code FROM historian_observations o
-    JOIN historian_observation_sources s ON s.observation_id=o.observation_id WHERE s.batch_id=?`).all(batchId) as Array<{ field_code: string }>)
+    JOIN historian_observation_contributions c ON c.observation_id=o.observation_id WHERE c.batch_id=?`).all(batchId) as Array<{ field_code: string }>)
     .map(row => row.field_code);
 }
 
 /**
- * 清掉本回执对字段 F 的全部贡献：来源行；失去全部来源的规范观测与投影行；投影仍指向本回执但另有来源的，改指向剩余来源；
- * 本回执作为「新值一方」的冲突行删除、作为「原值一方」的冲突摘掉引用（与删回执同口径）。必须在调用方事务内。
+ * 删除指定回执的有效贡献，并从剩余候选重判规范值、来源和当前冲突。
+ * 已裁决记录原样保留；无候选键回收。供回执删除和演示清理共用，必须在调用方事务内。
  */
-function removeContribution(db: Database.Database, batchId: number, fieldCode: string): void {
-  db.prepare(`DELETE FROM historian_observation_sources WHERE batch_id=? AND observation_id IN
-    (SELECT observation_id FROM historian_observations WHERE field_code=?)`).run(batchId, fieldCode);
-  db.prepare(`DELETE FROM historian_samples WHERE field_code=? AND sampled_at IN
-    (SELECT o.sampled_at FROM historian_observations o WHERE o.field_code=?
-      AND NOT EXISTS (SELECT 1 FROM historian_observation_sources s WHERE s.observation_id=o.observation_id))`).run(fieldCode, fieldCode);
-  db.prepare(`DELETE FROM historian_observations WHERE field_code=?
-    AND NOT EXISTS (SELECT 1 FROM historian_observation_sources s WHERE s.observation_id=historian_observations.observation_id)`).run(fieldCode);
-  // 投影指针与来源身份一起切到剩余回执，仅更新此前指向本回执的投影。
-  db.prepare(`UPDATE historian_samples SET batch_id=(
-      SELECT MIN(s.batch_id) FROM historian_observations o JOIN historian_observation_sources s ON s.observation_id=o.observation_id
-      WHERE o.field_code=historian_samples.field_code AND o.sampled_at=historian_samples.sampled_at),
-    data_origin=COALESCE((SELECT b.data_origin FROM historian_import_batches b WHERE b.batch_id=(
-      SELECT MIN(s.batch_id) FROM historian_observations o JOIN historian_observation_sources s ON s.observation_id=o.observation_id
-      WHERE o.field_code=historian_samples.field_code AND o.sampled_at=historian_samples.sampled_at)), 'LEGACY_EXISTING')
-    WHERE batch_id=? AND field_code=?`).run(batchId, fieldCode);
-  db.prepare('DELETE FROM historian_observation_conflicts WHERE incoming_batch=? AND field_code=?').run(batchId, fieldCode);
-  db.prepare('UPDATE historian_observation_conflicts SET existing_batch=NULL WHERE existing_batch=? AND field_code=?').run(batchId, fieldCode);
+export function removeReceiptContribution(db: Database.Database, batchId: number, fields?: Iterable<string>): number[] {
+  return removeObservationReceiptContribution(db,batchId,fields);
 }
 
 /**
@@ -225,8 +209,10 @@ export function deriveReceiptFields(
     ? [...fieldsScope]
     : [...new Set([...boundFields, ...contributedFields(db, batchId)])];
   const result: DeriveResult = { created: 0, reused: 0, conflicts: 0, rejected: 0, unmappedStored: 0, fields: fields.sort() };
+  const affectedObservationIds = new Set<number>();
   for (const field of result.fields) {
-    removeContribution(db, batchId, field);
+    const emptyKeys = new Set(removeObservationReceiptContribution(db, batchId, [field], { preserveEmpty: true }));
+    for (const id of emptyKeys) affectedObservationIds.add(id);
     const fieldTags = new Set(tags.map(t => t.raw_tag_normalized).filter(tag => binding.byTag.get(tag)?.field_code === field));
     const rows = (fieldTags.size ? readRawReadings(db, batchId, fieldTags) : [])
       .sort((a, b) => (a.sampledAt < b.sampledAt ? -1 : a.sampledAt > b.sampledAt ? 1 : a.columnIndex - b.columnIndex))
@@ -234,12 +220,13 @@ export function deriveReceiptFields(
         const entry = binding.byTag.get(reading.tagNormalized)!;
         return { fieldCode: field, sampledAt: reading.sampledAt, value: reading.value * entry.scale + entry.offset };
       });
-    const ingest = ingestObservations(db, batchId, rows);
+    const ingest = ingestObservations(db, batchId, rows, { allowEmptyObservationIds: emptyKeys });
     result.created += ingest.created;
     result.reused += ingest.reused;
     result.conflicts += ingest.conflicts;
     result.rejected += ingest.rejected;
   }
+  pruneEmptyObservationKeys(db, affectedObservationIds);
   // 未映射暂存：没有对应、也没有明确「不导入」的位号，原值留在暂存里（例外队列、流水线步数照常读它）
   db.prepare('DELETE FROM historian_unmapped_rows WHERE batch_id=?').run(batchId);
   const insertUnmapped = db.prepare('INSERT INTO historian_unmapped_rows(batch_id,tag_name,sampled_at,value) VALUES (?,?,?,?)');

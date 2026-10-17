@@ -1,0 +1,453 @@
+{
+  "generated_at": "2026-10-17T01:31:25.994Z",
+  "base_commit": "d88d781",
+  "migration_head": 117,
+  "implementation": "GPT-6 Luna medium完成G11及读口初稿；主Codex集成复核、演示清理、缺陷补修、迁移演练修正与首写性能优化。Luna额度上限后由主Codex接手。正式Opus门未完成。",
+  "gates": [
+    {
+      "name": "initial-npm-wrapper",
+      "exit": 1,
+      "log_sha256": "1b1252cbdd86d8dd2abf35e87114c5214b609388e759076af4ad83688ab05696",
+      "lines": [
+        "<3>WSL (766613 - Relay) ERROR: CreateProcessCommon:818: execvpe(/bin/bash) failed: No such file or directory"
+      ]
+    },
+    {
+      "name": "npm-test-original-red",
+      "exit": 1,
+      "log_sha256": "35799b344a58bb6e80f4662faf6c27310c7bee969d9740f8c26d412b70e6d993",
+      "lines": [
+        "     ↳ 导入耗时 48173ms 应 < 30s",
+        "  通过: 1160  失败:  15  跳过:  37  共计: 1212",
+        "      导入耗时 48173ms 应 < 30s"
+      ]
+    },
+    {
+      "name": "npm-test-fixed",
+      "exit": 0,
+      "log_sha256": "6bde8d2b76f48000b961b45ded5f169c8b755948ca5ea2bfa7978b607ab316be",
+      "lines": [
+        "  通过: 1175  失败:   0  跳过:  37  共计: 1212"
+      ]
+    },
+    {
+      "name": "npm-test-final-after-correction-scope",
+      "exit": 0,
+      "log_sha256": "5b08ab18fdeb08567f77d5fbcf47caf21332fb9bc0ee32394eead2efb0a05905",
+      "lines": [
+        "  通过: 1175  失败:   0  跳过:  37  共计: 1212"
+      ]
+    },
+    {
+      "name": "migration-seven-paths",
+      "exit": 0,
+      "log_sha256": "82207d9f2e9cc3fe6c8e9fdd2f0f64d80b5df1939ec0cd6bb32fa11a6361f3be",
+      "lines": [
+        "PASS G11_MIGRATION_FRESH_DATABASE_HAS_V117_SCHEMA",
+        "PASS G11_MIGRATION_FAILURE_ROLLS_BACK_TABLE_CONFLICT_SCHEMA_ROWS_AND_VERSION",
+        "PASS G11_MIGRATION_V116_FORWARD_PRESERVES_ROWS_WITHOUT_BACKFILL",
+        "PASS G11_MIGRATION_REVERSE_REFUSES_CONTRIBUTION_FACTS_ATOMICALLY",
+        "PASS G11_MIGRATION_REVERSE_REFUSES_ORPHAN_AUDIT_REFERENCE_ATOMICALLY",
+        "PASS G11_MIGRATION_EMPTY_REVERSE_RESTORES_V116_FKS_AND_AUDIT",
+        "PASS G11_MIGRATION_REFORWARD_IS_STRUCTURALLY_AND_AUDIT_EQUIVALENT",
+        "[V69-G11-MIGRATION] 7 passed / 0 failed"
+      ]
+    },
+    {
+      "name": "outside-g11-product",
+      "exit": 0,
+      "log_sha256": "2acbabb36bed0c052de8e80a016835228d7b42e2cad3fb282ef6819d3cf8e175",
+      "lines": [
+        "PASS G11_FIXED_RECEIPT_SET_REPLAY_ORDER_INDEPENDENT",
+        "PASS G11_SAME_RECEIPT_NUMERIC_TIE_BREAK_RETAINS_CONFLICT",
+        "PASS G11_DELETE_WINNER_PROMOTES_REMAINING_VALUE",
+        "PASS G11_DELETE_EQUAL_VALUE_WINNER_REPOINTS_SOURCE",
+        "PASS G11_VALID_MANUAL_REPLACE_PRESERVED",
+        "PASS G11_INVALIDATED_MANUAL_DECISION_FALLS_BACK_WITH_HISTORY_RETAINED",
+        "PASS G11_REJECTED_SOURCE_NOT_CANONICAL_BACKING",
+        "PASS G11_LATEST_MANUAL_DECISION_WINS_WITH_SAME_MILLISECOND",
+        "PASS G11_REDERIVE_PRUNES_ONLY_TOUCHED_EMPTY_KEY",
+        "PASS G11_DEMO_WINNER_BEFORE_CLEAR",
+        "PASS G11_CLEAR_DEMO_PROMOTES_REAL_RECEIPT",
+        "PASS G11_SYNTHETIC_DEMO_WINNER_MARKED_BEFORE_CLEAR",
+        "PASS G11_SYNTHETIC_CLEAR_PROMOTES_REAL_AND_PRESERVES_RESOLVED_AUDIT",
+        "[V69-G11] 13 passed / 0 failed"
+      ]
+    },
+    {
+      "name": "m7-regression",
+      "exit": 0,
+      "log_sha256": "12e81b068896f2f827d0f8489bd1b853a98c49df07841e50bdab23a47a73a18d",
+      "lines": [
+        "TC61-DQOBS-001 通过：同键同值复用 canonical 并追加来源",
+        "TC61-DQOBS-002 通过：同键异值进冲突队列并去重，canonical 不被静默改写",
+        "TC61-DQOBS-003 通过：REPLACE 同步 canonical/投影、摘除旧来源、写审计",
+        "TC61-DQOBS-004 通过：重复裁决与空裁决人被拒绝",
+        "TC61-DQOBS-005 通过：非有限值显式拒绝入库并如实计数",
+        "TC61-DQOBS-006 通过：批次质量聚合取受控范围最差等级（经服务层真模块）",
+        "TC61-DQOBS-007 通过：无评估记 UNASSESSED 并真实阻断确认",
+        "TC61-DQOBS-008 通过：未解决 critical 事件进入批次质量聚合",
+        "TC61-DQOBS-009 通过：v66/v117 观测结构校验",
+        "TC61-DQOBS-010 通过：缺必需稳态键生成 insufficient_data，不生成 candidate",
+        "TC61-DQOBS-011 通过：删回执后重导，canonical 与兼容投影完整恢复",
+        "TC61-DQOBS-012 通过：真实导入链的 H1 评估经血缘纳入批次受控范围",
+        "TC61-DQOBS-013 通过：同实体重评取最新，整改后阻断可解除",
+        "TC61-DQOBS-014 通过：逐字段身份互不覆盖，最差字段不被抹掉",
+        "TC61-DQOBS-015 通过：ingestObservations 接受迭代器（B5 有界内存契约）"
+      ]
+    },
+    {
+      "name": "independent-regression",
+      "exit": 0,
+      "log_sha256": "103fcf91cf4a1aa5bfa8210d61b7e1fee3499e7603f54ad6e865a34e278f0eaa",
+      "lines": [
+        "PASS OVERLAP_REMAINING_SOURCE",
+        "PASS OVERLAP_PROVENANCE",
+        "PASS OVERLAP_CONFLICT_REJUDGED_TO_REMAINING_SOURCE",
+        "PASS TAG_LIST_MIXED_BLOCK_ATOMIC",
+        "PASS TAG_LIST_CHOSEN_CONFLICT",
+        "PASS ADMIN_PUBLISH_ENQUEUES",
+        "PASS TEMPLATE_EXPLICIT_IGNORE",
+        "PASS TEMPLATE_DEFER_AND_REMAP",
+        "PASS JOB_FAILURE_ATOMIC_AND_REOPEN",
+        "PASS REVISION_AFTER_REVOKE",
+        "PASS SCHEDULER_ERROR_REPORT",
+        "[V69-INDEPENDENT-REVIEW] 11/11 passed"
+      ]
+    },
+    {
+      "name": "read-port-mock",
+      "exit": 0,
+      "log_sha256": "e7337b20f7f8b606915b0fc2011c2e825475fdaffc32e1dcf1fb5d5662894f8e",
+      "lines": [
+        "V69_I4_READ_PORT_GATE=PASS"
+      ]
+    },
+    {
+      "name": "read-port-sqlite-ten",
+      "exit": 0,
+      "log_sha256": "10fae956998623ad96c3f4236abebaf2a2c87bf2eba0af1871c85f475e22ce3c",
+      "lines": [
+        "PASS SQLITE_STABLE_PAGE_BOUNDARY",
+        "PASS SQLITE_MISSING_BINDING_LEDGER_FAIL_CLOSED",
+        "PASS SQLITE_PRESENT_BINDING_NULL_DISTINCT",
+        "PASS SQLITE_SELF_CONFLICT_MULTI_VALUE",
+        "PASS SQLITE_EQUAL_REJECTED_CANDIDATE_NOT_SOURCE",
+        "PASS SQLITE_CORRECTED_TASK_ANNOTATES",
+        "PASS SQLITE_CORRECTED_TRAINING_EXCLUDES",
+        "PASS SQLITE_CORRECTED_GROUPING_EXCLUDES",
+        "PASS SQLITE_DANGLING_SOURCE_FAIL_CLOSED",
+        "PASS SQLITE_CORRECTION_RECEIPT_PROCESS_SCOPE",
+        "V69_I4_READ_PORT_SQLITE_GATE=PASS"
+      ]
+    },
+    {
+      "name": "correction-scope-negative-summary",
+      "exit": 0,
+      "log_sha256": "ce22e14e1086bae707745d7bbf94eb250b17dc9dfbaa6d8f99b280be114e2892",
+      "lines": [
+        "V69_I4_READ_PORT_CORRECTION_NEGATIVE=EXPECTED_FAILURE child_exit=1"
+      ]
+    },
+    {
+      "name": "correction-scope-negative-child",
+      "exit": 1,
+      "log_sha256": "6c233ad9c716bdba163f54f008534e97c62f874cc97caab3f250b533c8fd8afc",
+      "lines": [
+        "PASS SQLITE_STABLE_PAGE_BOUNDARY",
+        "PASS SQLITE_MISSING_BINDING_LEDGER_FAIL_CLOSED",
+        "PASS SQLITE_PRESENT_BINDING_NULL_DISTINCT",
+        "PASS SQLITE_SELF_CONFLICT_MULTI_VALUE",
+        "PASS SQLITE_EQUAL_REJECTED_CANDIDATE_NOT_SOURCE",
+        "PASS SQLITE_CORRECTED_TASK_ANNOTATES",
+        "PASS SQLITE_CORRECTED_TRAINING_EXCLUDES",
+        "PASS SQLITE_CORRECTED_GROUPING_EXCLUDES",
+        "PASS SQLITE_DANGLING_SOURCE_FAIL_CLOSED",
+        "AssertionError [ERR_ASSERTION]: I4_SQLITE_CORRECTION_RECEIPT_PROCESS_SCOPE"
+      ]
+    },
+    {
+      "name": "read-port-sqlite-negative-summary",
+      "exit": 0,
+      "log_sha256": "6f4b0fbaee673751ce912836717e3c7e47f1f674c17f6e3e2f76c1a03fabe4dd",
+      "lines": [
+        "V69_I4_READ_PORT_SQLITE_NEGATIVE_CONTROL=EXPECTED_FAILURE child_exit=1"
+      ]
+    },
+    {
+      "name": "read-port-sqlite-negative-child",
+      "exit": 1,
+      "log_sha256": "d9a17d091d18515dcd6384ebf7d1539c1e703019035a462d5a668266390348f2",
+      "lines": [
+        "AssertionError [ERR_ASSERTION]: I4_SQLITE_UNAUTHORIZED_WINNER_FAIL_CLOSED"
+      ]
+    },
+    {
+      "name": "q-g10-original-lineage-red",
+      "exit": 1,
+      "log_sha256": "cd23851fb4ba0e4966803c28c492add20577f7e40c2988b7604de2178dd7c378",
+      "lines": [
+        "PASS G10_REPORT_VISIBLE_IN_CANONICAL_WITH_PROCESS_AND_RAW",
+        "PASS G10_SAME_VALUE_REPORTS_KEEP_BOTH_REAL_SOURCES",
+        "PASS G10_DIFFERENT_REPORT_VALUE_KEEPS_RAW_AND_CONFLICT",
+        "PASS G10_REDERIVE_REPORT_FROM_FROZEN_RAW_IS_IDENTICAL",
+        "FAIL G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: AssertionError [ERR_ASSERTION]: G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: current sample cannot read its original report lineage",
+        "PASS G10_INVALID_SCOPE_TIME_AND_NONFINITE_WRITE_NO_RECEIPT",
+        "PASS G10_LINEAGE_FAILURE_ROLLS_BACK_RECEIPT_RAW_AND_CANONICAL",
+        "PASS G10_IPC_VALIDATES_INPUT_CAPABILITY_AND_PROCESS_BEFORE_READ",
+        "PASS G10_AUTHORIZED_IPC_WRITES_CANONICAL",
+        "[V69-G10-PRODUCT] 8/9 passed"
+      ]
+    },
+    {
+      "name": "q-g11-original-rejected-source-red",
+      "exit": 1,
+      "log_sha256": "d1293edf1e2a9d752328ce0b5b573af931555b7dfe16dd8014cc379c99a1ec57",
+      "lines": []
+    },
+    {
+      "name": "q-g11-independent-fixed",
+      "exit": 0,
+      "log_sha256": "fd0e51113aaba88afe5cec3f041a40e4175c8ffae86cf3bbf223218970213a3d",
+      "lines": [
+        "PASS G11_REJECTED_SOURCE_NOT_CANONICAL_BACKING"
+      ]
+    },
+    {
+      "name": "g11-minbatch-reverse",
+      "exit": 1,
+      "log_sha256": "67ce79a07e65759da6dd3fe27023f08af207e97f90a2ef216292db21489a5aa4",
+      "lines": [
+        "FAIL G11_FIXED_RECEIPT_SET_REPLAY_ORDER_INDEPENDENT",
+        "FAIL G11_SAME_RECEIPT_NUMERIC_TIE_BREAK_RETAINS_CONFLICT",
+        "FAIL G11_DELETE_WINNER_PROMOTES_REMAINING_VALUE",
+        "PASS G11_DELETE_EQUAL_VALUE_WINNER_REPOINTS_SOURCE"
+      ]
+    },
+    {
+      "name": "g11-delete-no-rejudge",
+      "exit": 1,
+      "log_sha256": "1694330c35bf5de4e61dc5847e7b66e55c45f8f76e10f4c783bd75e7eaa4a8c4",
+      "lines": [
+        "PASS G11_FIXED_RECEIPT_SET_REPLAY_ORDER_INDEPENDENT",
+        "PASS G11_SAME_RECEIPT_NUMERIC_TIE_BREAK_RETAINS_CONFLICT",
+        "FAIL G11_DELETE_WINNER_PROMOTES_REMAINING_VALUE",
+        "FAIL G11_DELETE_EQUAL_VALUE_WINNER_REPOINTS_SOURCE",
+        "PASS G11_VALID_MANUAL_REPLACE_PRESERVED",
+        "PASS G11_REJECTED_SOURCE_NOT_CANONICAL_BACKING",
+        "PASS G11_LATEST_MANUAL_DECISION_WINS_WITH_SAME_MILLISECOND",
+        "PASS G11_REDERIVE_PRUNES_ONLY_TOUCHED_EMPTY_KEY",
+        "FAIL G11_INVALIDATED_MANUAL_DECISION_FALLS_BACK_WITH_HISTORY_RETAINED",
+        "PASS G11_DEMO_WINNER_BEFORE_CLEAR",
+        "FAIL G11_CLEAR_DEMO_PROMOTES_REAL_RECEIPT",
+        "PASS G11_SYNTHETIC_DEMO_WINNER_MARKED_BEFORE_CLEAR"
+      ]
+    },
+    {
+      "name": "g11-rejected-source-unfiltered",
+      "exit": 1,
+      "log_sha256": "abde212744bd856575b8363a0883e08755b506c7f219c449ecede03da745af23",
+      "lines": [
+        "PASS G11_FIXED_RECEIPT_SET_REPLAY_ORDER_INDEPENDENT",
+        "PASS G11_SAME_RECEIPT_NUMERIC_TIE_BREAK_RETAINS_CONFLICT",
+        "PASS G11_DELETE_WINNER_PROMOTES_REMAINING_VALUE",
+        "PASS G11_DELETE_EQUAL_VALUE_WINNER_REPOINTS_SOURCE",
+        "PASS G11_VALID_MANUAL_REPLACE_PRESERVED",
+        "PASS G11_INVALIDATED_MANUAL_DECISION_FALLS_BACK_WITH_HISTORY_RETAINED",
+        "FAIL G11_REJECTED_SOURCE_NOT_CANONICAL_BACKING",
+        "PASS G11_LATEST_MANUAL_DECISION_WINS_WITH_SAME_MILLISECOND",
+        "PASS G11_REDERIVE_PRUNES_ONLY_TOUCHED_EMPTY_KEY",
+        "PASS G11_DEMO_WINNER_BEFORE_CLEAR",
+        "PASS G11_CLEAR_DEMO_PROMOTES_REAL_RECEIPT",
+        "PASS G11_SYNTHETIC_DEMO_WINNER_MARKED_BEFORE_CLEAR",
+        "PASS G11_SYNTHETIC_CLEAR_PROMOTES_REAL_AND_PRESERVES_RESOLVED_AUDIT",
+        "[V69-G11] 12 passed / 1 failed"
+      ]
+    },
+    {
+      "name": "g11-preserve-empty-disabled",
+      "exit": 1,
+      "log_sha256": "e7db025b9d71d7c72ead2f59e087527bfedca37e870777c88476baf7aa382666",
+      "lines": [
+        "PASS G10_REPORT_VISIBLE_IN_CANONICAL_WITH_PROCESS_AND_RAW",
+        "PASS G10_SAME_VALUE_REPORTS_KEEP_BOTH_REAL_SOURCES",
+        "PASS G10_DIFFERENT_REPORT_VALUE_KEEPS_RAW_AND_CONFLICT",
+        "PASS G10_REDERIVE_REPORT_FROM_FROZEN_RAW_IS_IDENTICAL",
+        "FAIL G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: AssertionError [ERR_ASSERTION]: G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: current sample cannot read its original report lineage",
+        "PASS G10_INVALID_SCOPE_TIME_AND_NONFINITE_WRITE_NO_RECEIPT",
+        "PASS G10_LINEAGE_FAILURE_ROLLS_BACK_RECEIPT_RAW_AND_CANONICAL",
+        "PASS G10_IPC_VALIDATES_INPUT_CAPABILITY_AND_PROCESS_BEFORE_READ",
+        "PASS G10_AUTHORIZED_IPC_WRITES_CANONICAL",
+        "[V69-G10-PRODUCT] 8/9 passed"
+      ]
+    },
+    {
+      "name": "g11-final-green",
+      "exit": 0,
+      "log_sha256": "82c83946e3977ee2ad57e93189369dacbeabcc79602d630c88468a539c81c746",
+      "lines": [
+        "PASS G11_FIXED_RECEIPT_SET_REPLAY_ORDER_INDEPENDENT",
+        "PASS G11_SAME_RECEIPT_NUMERIC_TIE_BREAK_RETAINS_CONFLICT",
+        "PASS G11_DELETE_WINNER_PROMOTES_REMAINING_VALUE",
+        "PASS G11_DELETE_EQUAL_VALUE_WINNER_REPOINTS_SOURCE",
+        "PASS G11_VALID_MANUAL_REPLACE_PRESERVED",
+        "PASS G11_INVALIDATED_MANUAL_DECISION_FALLS_BACK_WITH_HISTORY_RETAINED",
+        "PASS G11_REJECTED_SOURCE_NOT_CANONICAL_BACKING",
+        "PASS G11_LATEST_MANUAL_DECISION_WINS_WITH_SAME_MILLISECOND",
+        "PASS G11_REDERIVE_PRUNES_ONLY_TOUCHED_EMPTY_KEY",
+        "PASS G11_DEMO_WINNER_BEFORE_CLEAR",
+        "PASS G11_CLEAR_DEMO_PROMOTES_REAL_RECEIPT",
+        "PASS G11_SYNTHETIC_DEMO_WINNER_MARKED_BEFORE_CLEAR",
+        "PASS G11_SYNTHETIC_CLEAR_PROMOTES_REAL_AND_PRESERVES_RESOLVED_AUDIT",
+        "[V69-G11] 13 passed / 0 failed"
+      ]
+    },
+    {
+      "name": "g10-product-final-green",
+      "exit": 0,
+      "log_sha256": "932f459ffe7eca8ebe50ef1992e77578976cf67171373c67c447bfffb8c53687",
+      "lines": [
+        "PASS G10_LAB_REPORT_USES_RAW_DERIVATION",
+        "PASS G10_MAPPING_BACKFILL_USES_PERSISTENT_REBIND",
+        "PASS G10_REBIND_PATH_IS_CANONICAL",
+        "PASS G10_REPORT_UI_AND_IPC_PROCESS_SCOPE_ARE_CONNECTED",
+        "PASS G10_PROJECTION_WRITES_HAVE_SINGLE_OWNER",
+        "[V69-G10] 5/5 passed"
+      ]
+    },
+    {
+      "name": "g10-lab-final-green",
+      "exit": 0,
+      "log_sha256": "b7fbd3cb555964c6b00b8583c39d701a36df59c7b98181cee800f1cd33b3f0b6",
+      "lines": [
+        "PASS G10_REPORT_VISIBLE_IN_CANONICAL_WITH_PROCESS_AND_RAW",
+        "PASS G10_SAME_VALUE_REPORTS_KEEP_BOTH_REAL_SOURCES",
+        "PASS G10_DIFFERENT_REPORT_VALUE_KEEPS_RAW_AND_CONFLICT",
+        "PASS G10_REDERIVE_REPORT_FROM_FROZEN_RAW_IS_IDENTICAL",
+        "PASS G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE",
+        "PASS G10_INVALID_SCOPE_TIME_AND_NONFINITE_WRITE_NO_RECEIPT",
+        "PASS G10_LINEAGE_FAILURE_ROLLS_BACK_RECEIPT_RAW_AND_CANONICAL",
+        "PASS G10_IPC_VALIDATES_INPUT_CAPABILITY_AND_PROCESS_BEFORE_READ",
+        "PASS G10_AUTHORIZED_IPC_WRITES_CANONICAL",
+        "[V69-G10-PRODUCT] 9/9 passed"
+      ]
+    },
+    {
+      "name": "i3b-final-green",
+      "exit": 0,
+      "log_sha256": "242f67a01af09633bd59086964fc9048fd9398e46aaa1cf7e45eab0d96014c35",
+      "lines": [
+        "[V69-I3B-REBIND] 5/5 通过"
+      ]
+    },
+    {
+      "name": "performance-fixed",
+      "exit": 0,
+      "log_sha256": "ebfd610596d71429d1e36529fa5130f0848acf8c213ce7ada24843bc43fbd474",
+      "lines": [
+        "G11_IMPORT_100K_MS=9024",
+        "[V69-G11-PERFORMANCE] 1 passed / 0 failed"
+      ]
+    },
+    {
+      "name": "performance-partial-revert-not-red",
+      "exit": 0,
+      "log_sha256": "7fdd5b8ea43405e56a5f9f0e7505707c5638c425318ccc0b265e3fb580daa561",
+      "lines": [
+        "G11_IMPORT_100K_MS=22542",
+        "[V69-G11-PERFORMANCE] 1 passed / 0 failed"
+      ]
+    },
+    {
+      "name": "performance-full-revert-not-red",
+      "exit": 0,
+      "log_sha256": "cb9ba57b12cb3cc96fc94753327edc58bea67b3a957dc7c5c3a4672b6e2344c8",
+      "lines": [
+        "G11_IMPORT_100K_MS=22734",
+        "[V69-G11-PERFORMANCE] 1 passed / 0 failed"
+      ]
+    },
+    {
+      "name": "performance-restored",
+      "exit": 0,
+      "log_sha256": "0d09dcde84c9181718681f62786e79be1d5c7502e525626afd863c688e243f18",
+      "lines": [
+        "G11_IMPORT_100K_MS=7920",
+        "[V69-G11-PERFORMANCE] 1 passed / 0 failed"
+      ]
+    },
+    {
+      "name": "performance-counterexample-not-satisfied",
+      "exit": 1,
+      "log_sha256": "0de24ce864999c286146018b762228a1bf626a2e972f87ed6588f9558853eb7a",
+      "lines": [
+        "expected a real elapsed-time assertion failure, not an import/setup failure"
+      ]
+    },
+    {
+      "name": "i4-handoff-current-red",
+      "exit": 1,
+      "log_sha256": "95cbc44ba47de489f4e869f8591d44ef75abf29219fa252ffd1f8a8a4b37e88e",
+      "lines": [
+        "FAIL I4_WINDOW_HANDOFF_INCLUDES_SECOND_RECEIPT_ONLY_FIELD: AssertionError [ERR_ASSERTION]: entry receipt #1 handoff omitted in-scope field fcc_stab_pressure from receipt #2",
+        "FAIL I4_WINDOW_SNAPSHOT_FREEZES_SOURCES_AND_OPEN_CONFLICT: AssertionError [ERR_ASSERTION]: snapshot v2 must expose source_receipts",
+        "[V69-I4-WINDOW-HANDOFF] 0 passed / 2 failed"
+      ]
+    },
+    {
+      "name": "docs-truth",
+      "exit": 0,
+      "log_sha256": "3fdeaa94708b938bad3e94543daa89ffd6a840a76c4c53476bb9c65df3fb28d2",
+      "lines": [
+        "[docs-truth-check] 自检通过：不存在的表、IPC、方法与迁移均会失败；列提取覆盖 CREATE/ALTER 且排除约束子句；活跃战线门跟随 active-status 且拒绝自指归档。",
+        "[docs-truth-check] 通过：34 项任务状态、19 条源码断言、9 份 V5.7 Markdown、动态基线、架构书逐列核验（DDL 事实源 208 表 / 2319 列）已核验。"
+      ]
+    },
+    {
+      "name": "ipc-reference",
+      "exit": 0,
+      "log_sha256": "936cdef23c606bb2569de74b797141f8a1b006d87df4a3abe000fe54f4d8be8d",
+      "lines": [
+        "[ipc-reference] 命名空间 88 · preload 595 · handler 760 · ML 端点 36",
+        "[ipc-reference] 已写入 docs/reference/ipc-ml-reference.{json,md}",
+        "[ipc-reference] 域清单：97 域 · 760 行 · 新轨 576 / 旧轨 184 / 无 handler 0 · schema 234 · token 72",
+        "[ipc-reference] 未消费入口：0（域分布见文档）",
+        "[ipc-reference] 已写入 docs/交付文档/IPC接口域清单.md"
+      ]
+    },
+    {
+      "name": "docs-truth-final",
+      "exit": 0,
+      "log_sha256": "3fdeaa94708b938bad3e94543daa89ffd6a840a76c4c53476bb9c65df3fb28d2",
+      "lines": [
+        "[docs-truth-check] 自检通过：不存在的表、IPC、方法与迁移均会失败；列提取覆盖 CREATE/ALTER 且排除约束子句；活跃战线门跟随 active-status 且拒绝自指归档。",
+        "[docs-truth-check] 通过：34 项任务状态、19 条源码断言、9 份 V5.7 Markdown、动态基线、架构书逐列核验（DDL 事实源 208 表 / 2319 列）已核验。"
+      ]
+    },
+    {
+      "name": "doc-links-final",
+      "exit": 0,
+      "log_sha256": "3262cbbb34497777b69be45d22eb83df86c2bdd866b592cc28024de5f3d5e3ea",
+      "lines": [
+        "[doc-link-check] 扫描 345 份 Markdown，校验 1643 条仓库内相对链接。",
+        "[doc-link-check] 历史范围断链 30 条（记录性文档，只报告不 gate）。",
+        "[doc-link-check] 通过：活跃范围零断链。"
+      ]
+    },
+    {
+      "name": "ipc-contract-final",
+      "exit": 0,
+      "log_sha256": "24b58d9c480fc4bd6787eed22bf1478c14c93104695e7406e92c3e231fbe86ca",
+      "lines": [
+        "[ipc-contract] renderer 595 methods/958 calls; preload 595; handlers 760",
+        "[ipc-contract] backend-only exceptions 168; preload-only classified 0",
+        "[ipc-contract] PASS"
+      ]
+    }
+  ],
+  "limits": [
+    "性能修后真实100k门与npm test通过，但两次独立回退仍低于30秒，性能命名反例未完成；不能将预期失败汇总exit1写成通过。",
+    "I4只新增读口及真实库门，任务预览/提交/快照/IPC/界面未接线；I4旧入口两项真实红仍保留，冲突/hash子断言未单独执行。",
+    "统一verify/test:ui、G11/G10正式Opus复核、安装/现场/发布均未完成；I5由负责人组织。"
+  ]
+}

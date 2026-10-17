@@ -3,7 +3,7 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码自动生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 本文档只读分析产出，不改任何 `src/` 业务代码、不删任何接口、不表示"可删除"结论——分类评审是独立的下一步任务。
 
-- 生成时间：2026-10-16T14:01:42.425Z
+- 生成时间：2026-10-17T01:21:44.905Z
 - 活口径基线（与 `npm run ipc:contract` 一致）：renderer 595 methods / 958 calls；preload 595；handlers 760；backend-only exceptions 168；exposed without renderer 0
 
 ## 〇、对账：域清单行数 vs. 602 个 handler

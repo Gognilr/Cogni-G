@@ -3,6 +3,7 @@ import { DEMO_PROCESS_CODE, seedNeedleCokeEconomicDemo, seedNeedleCokeOperationa
 import { DECLARED_TASK_COLUMNS } from '../repositories/task-cascade-policy';
 import { assertDemoSeedAllowed } from './runtime-mode-service';
 import { isEconomicsEnabled } from '../shared/economics-flag';
+import { removeReceiptContribution } from './historian-raw-layer';
 
 const DEMO_PACK_ID = 'builtin-needle-coke-demo';
 
@@ -169,6 +170,8 @@ export class DemoDataService {
       }
 
       const batchIds = collectIds('historian_import_batches', 'batch_id');
+      // 先按有效贡献重判，动态外键清理只能负责回收，不能决定剩余来源的规范值。
+      for (const batchId of batchIds) removeReceiptContribution(db, Number(batchId));
       deleteChildrenOf('historian_import_batches', 'batch_id', batchIds);
       if (hasCol('historian_import_batches', 'pack_id')) {
         del('historian_import_batches', 'DELETE FROM historian_import_batches WHERE pack_id = ?', packId);
@@ -515,8 +518,8 @@ export class DemoDataService {
       deleteIn('recommendations', 'task_id', taskIds);
 
       // canonical observation 通过 import receipt 反向清理；若仍被其他回执引用则保留。
-      deleteIn('historian_observation_conflicts', 'existing_batch', importBatchIds);
-      deleteIn('historian_observation_conflicts', 'incoming_batch', importBatchIds);
+      // 已裁决冲突是不可改写的历史证据；仅由共享贡献重判维护当前 OPEN 队列。
+      for (const batchId of importBatchIds) removeReceiptContribution(db, Number(batchId));
       deleteIn('historian_observation_sources', 'batch_id', importBatchIds);
       deleteIn('batch_process_windows', 'steady_state_window_id', windowIds);
       deleteIn('label_pairings', 'window_id', windowIds);

@@ -364,7 +364,7 @@ async function run({
         fs.copyFileSync(g1Base, g1Up);
         try {
           const d = new BetterSqliteG1(g1Up);
-          d.exec(migG1.V60_REVERSE_SQL + migG1.V59_REVERSE_SQL + V48_REVERSE_SQL);
+          require('../helpers/reverse-v117-fixture')(d,migG1); d.exec(migG1.V60_REVERSE_SQL + migG1.V59_REVERSE_SQL + V48_REVERSE_SQL);
           d.pragma('user_version = 47');
           revStateG1 = {
             cols: d.prepare('PRAGMA table_info(historian_import_batches)').all().map(c => c.name),
@@ -422,7 +422,7 @@ async function run({
         try {
           fs.copyFileSync(g1Base, g1Fail);
           const d = new BetterSqliteG1(g1Fail);
-          d.exec(migG1.V60_REVERSE_SQL + migG1.V59_REVERSE_SQL + V48_REVERSE_SQL);
+          require('../helpers/reverse-v117-fixture')(d,migG1); d.exec(migG1.V60_REVERSE_SQL + migG1.V59_REVERSE_SQL + V48_REVERSE_SQL);
           d.prepare(`INSERT INTO data_lineage_records
             (id, entity_type, entity_id, field_code, value_kind, acquisition_source, verification_status, quality_grade,
              source_system, source_file_sha256, source_locator, import_batch_id, source_declared_by, source_declared_at, created_at)
